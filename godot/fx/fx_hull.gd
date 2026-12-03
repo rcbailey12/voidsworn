@@ -1645,6 +1645,49 @@ func ray(from: Vector3, dir: Vector3) -> Dictionary:
 	return {"p": h["position"], "n": n.normalized()}
 
 
+# Resolve a contact or tear hint in hull-local space. Short casts keep a hit on its own panel
+# rather than replacing it with the first tower along a long ray. The wider cast is for holes or
+# approximate contacts. No box point is ever returned. Torpedo and rocket FX can use this too.
+func contact_surface(point: Vector3, outward: Vector3, allow_other_panel := false) -> Dictionary:
+	if tm == null or not point.is_finite(): return {}
+	var normal := outward.normalized() if outward.is_finite() and not outward.is_zero_approx() else Vector3.UP
+	var near := maxf(float(L) * 0.025, 0.005)
+	var exact := maxf(float(L) * 0.000001, 0.000001)
+	var hit := ray(point + normal * near, -normal)
+	var best: Dictionary = {}
+	var distance := near
+	if not hit.is_empty():
+		var d := point.distance_to(hit.p)
+		if d <= exact: return {"p": point, "n": hit.n}
+		if d <= distance:
+			best = hit
+			distance = d
+	# A tear hint has no exact normal, and the first direction can be tangent to its face.
+	for axis in [Vector3.UP, Vector3.RIGHT, Vector3.BACK]:
+		for side in [-1.0, 1.0]:
+			var dir: Vector3 = axis * side
+			hit = ray(point + dir * near, -dir)
+			if hit.is_empty(): continue
+			var d := point.distance_to(hit.p)
+			if d <= exact: return {"p": point, "n": hit.n}
+			if d <= distance:
+				best = hit
+				distance = d
+	if not best.is_empty(): return best
+	var diag: float = box.size.length() + point.distance_to(c) + 0.01
+	hit = ray(point + normal * diag, -normal)
+	if not hit.is_empty(): return hit
+	if not allow_other_panel: return {}
+	# A tear can land between hull parts. Find real exterior plating near that tear, not the volume centre.
+	var nearest := INF
+	for i in sp.size():
+		var d := point.distance_squared_to(sp[i])
+		if d < nearest:
+			nearest = d
+			hit = {"p": sp[i], "n": sn[i]}
+	return hit
+
+
 func _samples(n: int, cancel: GeometryCancel = null) -> void:
 	var diag = box.size.length() * 1.5 + 2.0
 	var tries = 0

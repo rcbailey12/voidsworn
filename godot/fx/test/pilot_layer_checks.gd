@@ -263,6 +263,21 @@ func _cut_finishes() -> void:
 	var fraction: float = glass.get_shader_parameter("glass_glint_fraction")
 	_check(seam.dot(LUMA) < 0.18 and is_equal_approx(fraction * DEATH.SEAM_COOL, 0.40),
 		"live Glasswright wreck cut is dark glass with a sub-half-second catch")
+	var joint := DEATH._slag_material({"faction": "ithar", "cap_kind": DEATH.CAP_GLASS}, true)
+	_check(joint.shader.code.contains("#define GLASS_JOINT") and joint.shader.code.contains("refract(incident")
+		and not glass.shader.code.contains("#define GLASS_JOINT"), "only authored joint glazing refracts opaque room geometry")
+	var outline := PackedVector3Array([Vector3(0, -2, -3), Vector3(0, 2, -3), Vector3(0, 2, 3), Vector3(0, -2, 3)])
+	var bounds := AABB(Vector3(0, -2, -3), Vector3(7, 4, 6))
+	var cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	DEATH._cap_outline(cap, outline, bounds, 0.0001, {"cap_kind": DEATH.CAP_GLASS, "surfs": [], "cap_loops": 0})
+	var depth := {}
+	for i in cap.c.size():
+		var role: Color = cap.c[i]
+		var vertex: Vector3 = cap.v[i]
+		depth[role] = maxf(depth.get(role, 0.0), vertex.x)
+	_check(depth.get(DEATH.CAP_DECK, 0.0) > 0.2 and depth.get(DEATH.CAP_RIB, 0.0) > 0.2
+		and depth.get(DEATH.CAP_WALL, 0.0) > depth.get(DEATH.CAP_DECK, 0.0),
+		"legacy Glasswright cut builds recessed decks and frames in front of a deeper wall")
 
 
 func _fallback_finishes(root: Node) -> void:
@@ -428,7 +443,7 @@ func _hit_survives_shield_break_kill(root: Node) -> void:
 	world.free()
 
 
-func _paint_hold_cap(root: Node, faction: String, prebuilt: bool) -> void:
+func _paint_hold_cap(root: Node, faction: String, prebuilt: bool, allow_upload := true) -> void:
 	var world := Node3D.new()
 	root.add_child(world)
 	var fx := FX.new()
@@ -451,12 +466,99 @@ func _paint_hold_cap(root: Node, faction: String, prebuilt: bool) -> void:
 	DEATH._break_up_when_ready(fx, s, "big", Color.WHITE, due + 2.5)
 	_check(not s.has_meta("death_hidden"), faction + " still gives wreck paint a grace period at the due time")
 	for i in range(1, 5):
-		# Four slow ticks reach the exact cutoff. Give the budgeted mesh queue no frame time.
+		# Four slow ticks reach the exact cutoff. Uploads have a normal frame slice, never an instant drain.
+		if allow_upload: fx._build_death_pieces(Time.get_ticks_usec() + FX.LIVE_MESH_BUDGET)
 		fx.now = due + i * 0.0625
 		fx._run_later()
-	_check(s.has_meta("death_hidden") and fx.wreck_pieces(s.id) > 0 and not job.get("paint_ready", false),
-		faction + " releases real pieces at due + 0.25 s even with stalled paint")
-	print("PILOT_PAINT_CAP %s prebuilt=%s delay=%.2f s" % [faction, prebuilt, fx.now - due])
+	_check(s.has_meta("death_hidden") and (fx.wreck_pieces(s.id) > 0) == allow_upload and not job.get("paint_ready", false),
+		faction + " releases at due + 0.25 s, using only meshes already uploaded")
+	_check(allow_upload or not job.get("built", false), "paint cap never drains a stalled upload")
+	print("PILOT_PAINT_CAP %s prebuilt=%s upload=%s delay=%.2f s" % [faction, prebuilt, allow_upload, fx.now - due])
+	world.free()
+
+
+func _late_cut_upload(root: Node) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	fx.setup({"quality": "low", "unit": 1.0})
+	var s = _ship(world, fx, "late_upload", "voidsworn", StandardMaterial3D.new())
+	DEATH.precompute(fx, s)
+	fx.death(s.id, "big")
+	var job: Dictionary = s.get_meta("cut_job", {})
+	var due: float = s.get_meta("death_split")
+	fx._later.clear()
+	fx.now = due + DEATH.WRECK_PAINT_GRACE + 0.01
+	if s.has_meta("cut_task"): fx.join_death_cut(s.get_meta("cut_task"), Time.get_ticks_msec() + 2000)
+	DEATH._break_up_when_ready(fx, s, "big", Color.WHITE, due + 2.5)
+	_check(job.get("out") is Array and not job.get("built", false) and not s.has_meta("death_hidden"),
+		"a cut delivered after the paint cap still gets budgeted upload frames")
+	for i in 12: fx.step(1.0 / 60.0)
+	_check(s.has_meta("death_hidden") and fx.wreck_pieces(s.id) > 0, "late upload lays its real wreck after the queue builds it")
+	world.free()
+
+
+# Independent of the placement ray and the cached sample cloud. Measure the nearest point on the
+# mesh triangles, including triangle edges, so overlapping silhouettes cannot hide a detached root.
+func _distance_to_hull(faces: PackedVector3Array, p: Vector3) -> float:
+	var best := INF
+	for i in range(0, faces.size(), 3):
+		var a := faces[i]
+		var b := faces[i + 1]
+		var c := faces[i + 2]
+		var n := (b - a).cross(c - a).normalized()
+		if n == Vector3.ZERO: continue
+		var q := p - n * (p - a).dot(n)
+		if (b - a).cross(q - a).dot(n) >= 0.0 and (c - b).cross(q - b).dot(n) >= 0.0 and (a - c).cross(q - c).dot(n) >= 0.0:
+			best = minf(best, p.distance_to(q))
+		else:
+			best = minf(best, p.distance_to(Geometry3D.get_closest_point_to_segment(p, a, b)))
+			best = minf(best, p.distance_to(Geometry3D.get_closest_point_to_segment(p, b, c)))
+			best = minf(best, p.distance_to(Geometry3D.get_closest_point_to_segment(p, c, a)))
+	return best
+
+
+func _surface_sequence(root: Node, code: String, faction: String) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	fx.setup({"quality": "high", "unit": 1.0, "death_story": "strain"})
+	fx.surface_origins = []
+	var s = _ship(world, fx, code, faction, StandardMaterial3D.new(), Transform3D(Basis(Vector3.FORWARD, 0.24), Vector3(2, 3, -1)))
+	s.root.position = Vector3(8.0, 0.0, -12.0)
+	var faces: PackedVector3Array = s.hull.tm.get_faces()
+	var ray: Dictionary = s.hull.ray(s.hull.c + Vector3.UP * s.hull.L, Vector3.DOWN)
+	var contact: Vector3 = ray.p
+	var detached: Vector3 = contact + Vector3.UP * 0.10 * s.hull.L
+	var limit: float = s.hull.L * 0.001
+	var negative := _distance_to_hull(faces, detached)
+	_check(negative > limit, faction + " off-hull origin on the same incoming ray must fail")
+	if faction == "voidsworn":
+		var before: int = fx.pools["rib"].emitted
+		WEAP._impact(fx, "macro", 3, s, {"p": s.to_world(detached), "n": Vector3.UP}, fx.now, Color.WHITE,
+			Vector3.DOWN, {"hull": 30.0, "crit": true}, 1.0, 0.15)
+		for i in 60: fx.step(1.0 / 60.0)
+		_check(fx.pools["rib"].emitted == before and not fx.dstate.get("heat_pools", {}).has(s.id), "pilot wound uses no ribbon or legacy heat jet")
+	DEATH.precompute(fx, s)
+	if s.has_meta("cut_task"): fx.join_death_cut(s.get_meta("cut_task"), Time.get_ticks_msec() + 3000)
+	DEATH.finish_precompute(fx, s)
+	fx.death(code, "big", {"contact": detached})
+	for i in 300: fx.step(1.0 / 60.0)
+	var counts := {}
+	var far := 0.0
+	for entry in fx.surface_origins:
+		var d := _distance_to_hull(faces, entry[2])
+		far = maxf(far, d)
+		counts[entry[1]] = counts.get(entry[1], 0) + 1
+		_check(d <= limit, "%s %s misses hull by %.4f (limit %.4f)" % [faction, entry[1], d, limit])
+	var expected := ["death flash", "death fireball", "death vent"]
+	if faction == "voidsworn": expected.append_array(["death puff", "death debris", "hit flash", "hit fireball", "hit puff", "hit debris", "hit vent"])
+	for kind in expected: _check(counts.has(kind), "%s logs the %s origin" % [faction, kind])
+	print("PILOT_SURFACE %s origins=%d max=%.5f margin=%.5f negative=%.5f %s" % [faction, fx.surface_origins.size(), far, limit, negative, counts])
 	world.free()
 
 
@@ -644,6 +746,10 @@ func run(root: Node, unbound: bool) -> int:
 	_swap(root, "ithar")
 	_paint_hold_cap(root, "voidsworn", false)
 	_paint_hold_cap(root, "ithar", true)
+	_paint_hold_cap(root, "voidsworn", false, false)
+	_late_cut_upload(root)
+	_surface_sequence(root, "V16_37", "voidsworn")
+	_surface_sequence(root, "I15_11", "ithar")
 	OS.set_environment("VS_LAYER_SPLIT", old)
 	LAYERS.reset()
 	print("PILOT_LAYER_ATLAS %s: live flipbooks, 12 Sunward plates, real glass cuts, no metal line sparks, two paint swaps, %d failures" %

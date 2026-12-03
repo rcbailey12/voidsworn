@@ -3604,6 +3604,7 @@ uniform vec3 cut_at_b = vec3(0.0);
 uniform vec3 cut_axis_b = vec3(1.0, 0.0, 0.0);
 uniform vec3 grow = vec3(0.0, 0.0, -1.0);
 uniform float half_span = 1.0;
+uniform float tear_gain = 1.0;
 uniform float width = 0.1;
 uniform float straight = 0.0;
 uniform vec3 tip = vec3(1.0, 0.94, 0.82);
@@ -3636,6 +3637,7 @@ void fragment() {
 	float pxw = px_world(1.0, view_d, PROJECTION_MATRIX);
 	vec3 col = tear_line(cut_at, cut_axis, open_a, pxw);
 	if (open_b.x >= 0.0) { col += tear_line(cut_at_b, cut_axis_b, open_b, pxw); }
+	col *= tear_gain;
 	if (dot(col, col) < 1e-6) { discard; }
 	ALBEDO = clamp(col * fx_gain, 0.0, 8.0);
 }

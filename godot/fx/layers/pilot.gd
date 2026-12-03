@@ -296,6 +296,9 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 		m.set_shader_parameter("calm_intensity", 1.0)
 		m.set_shader_parameter("fade_soft_opacity", true)
 	fx.record_spawn(src, p, surface, frame)
+	if src != null and frame is Transform3D and key != HIT and not surface:
+		var kind_name := {"flash": "death flash", "core": "death fireball", "smoke": "death puff"}
+		if kind_name.has(layer): fx.record_surface_origin(src, kind_name[layer], pic.global_position, frame)
 	return pic
 
 

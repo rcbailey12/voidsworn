@@ -293,6 +293,7 @@ static func big_core(fx, s, p: Vector3, frame, tier: String, away_w: Vector3, wr
 		var sgn := -1.0 if j == 0 else 1.0
 		var off: Vector3 = axis_w * sgn * L * 0.07 + push * L * 0.03
 		var q: Vector3 = p + off
+		if DEATH._pilot_surface_death(s): q = p  # Atlas fallback lobes move out from the same torn lip.
 		_body(fx, s, q, fx.now + 0.07 + 0.05 * j, DEATH_LIFE - 0.14, world * (0.50 - 0.08 * j), floor_px * 0.5, "fx_core_lobe", mode,
 			(push + axis_w * sgn * 0.8).normalized(), cols[0], cols[1], soot, soft, (3.0 if not soft else 0.9), frame, vel, 0.37 * (j + 1))
 
