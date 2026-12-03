@@ -2951,6 +2951,7 @@ func _build_section(fx, i: int, up: bool) -> void:
 	_ents[i] = _plan(fx, i, st)
 	for e in _ents[i]: e.wound_kind = int(fac.get("wound_kind", 0))
 	if not up or st < 1 or fx.compat: return
+	if not DEATH.rupture_palette(self).is_empty(): return   # the contact already threw its own wet material
 	var a := _anchor(i, "a")
 	if a.is_empty(): return
 	var wp := to_world(a.p)
@@ -3065,6 +3066,8 @@ func _build_damage_emitter(fx, e: Dictionary) -> bool:
 	if e.has("tur") or e.has("mp"):
 		_build_wisp(fx, e)
 		return true
+	if not DEATH.rupture_palette(self).is_empty():
+		return false   # the lip and short leak replace the generic heat and haze over this wound
 	var a := _anchor(e.sec, "a")
 	if a.is_empty(): return false
 	var p: Vector3 = a.p
@@ -3125,7 +3128,7 @@ func _attach_damage_plume(fx, e: Dictionary, p: Vector3, axis: Vector3, length: 
 
 
 func _update_damage_emitters(fx) -> void:
-	if gone or (dead and has_meta("death_hidden")):
+	if gone or (dead and (has_meta("death_hidden") or has_meta("death_rupture"))):
 		for emitters in [_damage_emitters, _fading_emitters]:
 			for e in emitters:
 				if is_instance_valid(e.get("node")):
@@ -3596,6 +3599,9 @@ func power_flicker(t: float, reduce := false) -> float:
 func _blowout(fx, i: int) -> void:
 	if squadron or hull == null:
 		return
+	if not DEATH.rupture_palette(self).is_empty():
+		_wlog(["blowout", i, fx.now])
+		return   # keep the wound and its stage, with no second puff over the contact
 	var a := _anchor(i, "a")
 	if a.is_empty():
 		return

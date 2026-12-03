@@ -16,6 +16,7 @@ const PILOT := preload("res://fx/layers/pilot.gd")
 
 const POOLS := preload("res://fx/fx_pool.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 
 const PLATE_SHADER := """
 shader_type spatial;
@@ -92,8 +93,8 @@ static func clear_static() -> void:
 
 
 # issue 2419 r4: fx.warmup draws the plate material under the loading cover (the fragments use the shared pools).
-static func warm_mats(_fx) -> Array:
-	return [_plate_mat()]
+static func warm_mats(fx) -> Array:
+	return [_plate_mat(), RUPTURE.bone_material(fx)] + RUPTURE.warm_mats(fx, ["tissue_tear", "ichor_jet"])
 
 
 static func _plate_mat() -> ShaderMaterial:
@@ -150,10 +151,15 @@ static func _profile(r: RandomNumberGenerator, glass: bool, rib: bool) -> int:
 
 # ---------------------------------------------------------------- hits
 
-# Replaces the body of fx_weapons.gd _throw_debris for plate and glass targets (the Chorus "drop" branch stays today's).
-# Same contract: everything leaves the struck face, outward of the plate; heat only on hot-plate metal; logged as "debris".
+# Everything leaves the struck face. Organic matter is dispatched before any plate pool is touched.
 static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k: float, count: int, speed: float, size: float,
-		heat: float, fam: String, faction: String, macro: bool, target, response: Dictionary) -> void:
+		heat: float, fam: String, faction: String, macro: bool, target, response: Dictionary,
+		organic := {}, severity := 1) -> void:
+	if not organic.is_empty():
+		var made := organic_throw(fx, organic, p, n, axis, T, size * k, speed * k, severity)
+		for bit in made:
+			W._note(fx, "drop", fam, bit[0], n, bit[1], 0.0, bit[2])
+		return
 	var r := _rng(p, T)
 	var glass: bool = response.debris == "glass"
 	var hot: bool = response.get("hot_plate", false)
@@ -201,6 +207,45 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 		_emit(fx, r, o, T + r.randf() * 0.03, r.randf_range(1.4, 2.8), v, sz, heat if hot else 0.0,
 			spin, r.randf_range(0.12, 0.3), paint, _profile(r, glass, j % 3 == 0), false, finish)
 		W._note(fx, "debris", fam, v, n, 1.4)
+
+
+# The leak stays attached to the pressured surface. Detached chips inherit the velocity of their own face.
+static func organic_jet(fx, look: Dictionary, p: Vector3, n: Vector3, T: float, reach: float, life: float,
+		part: String, parent: Node3D = null) -> MeshInstance3D:
+	return RUPTURE.draw(fx, part, "ichor_jet", look.ichor, p, n, Vector3.UP,
+		Vector2(reach, reach * 0.38), T, life, Vector3.ZERO, parent)
+
+
+static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Vector3, T: float,
+		size: float, speed: float, severity: int, inherited := Vector3.ZERO, piece: Node3D = null) -> Array:
+	var r := _rng(p, T)
+	var velocities := []
+	var parts := ["tissue"]
+	if severity > 0:
+		parts.append("ichor")
+	if severity >= 2:
+		parts.append("bone")
+		if fx.quality != "low":
+			parts.append_array(["tissue", "ichor", "bone"] if severity == 3 else ["tissue"])
+	for i in parts.size():
+		var part: String = parts[i]
+		var d := _out(n, axis.normalized() * 0.28 + n * 0.72 + _rdir(r) * 0.46, 0.34)
+		var vel := d * speed * r.randf_range(0.25, 0.57)
+		var born := T + i * 0.015
+		var life := (0.30 if part == "ichor" else 0.62) + r.randf_range(0.0, 0.15)
+		if part == "bone":
+			if RUPTURE.bone(fx, look.bone, p, d, size * 1.6, born, life, inherited + vel) != null:
+				velocities.append([vel, life, look.bone])
+			continue
+		var asset := "tissue_tear" if part == "tissue" else "ichor_jet"
+		var dims := Vector2(2.9, 1.0) if part == "tissue" else Vector2(4.6, 1.15)
+		var attached := part == "ichor" and i == 1
+		var bit := RUPTURE.draw(fx, part, asset, look[part], p + n * size * 0.10, d, Vector3.UP,
+			dims * size, born, life, Vector3.ZERO if attached else inherited + vel, piece if attached else null,
+			Vector2(0, 9) if part == "tissue" and severity < 2 else Vector2(0, 15))
+		if bit != null:
+			velocities.append([vel, life, look[part]])
+	return velocities
 
 
 # ---------------------------------------------------------------- deaths

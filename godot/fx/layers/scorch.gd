@@ -15,8 +15,23 @@ extends RefCounted
 #     carries ragged heat tongues that shrink back to the edge over about two seconds.
 
 const PILOT := preload("res://fx/layers/pilot.gd")
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 
 static var _patched := {}   # not GPU: patched shader text by source hash
+
+
+static func warm_mats(fx) -> Array:
+	return RUPTURE.warm_mats(fx, ["wound_lip"])
+
+
+static func rupture_lip(fx, look: Dictionary, p: Vector3, n: Vector3, dir: Vector3, size: float, at: float,
+		wreck: Node3D = null) -> MeshInstance3D:
+	var axis := dir.slide(n).normalized()
+	if axis.is_zero_approx():
+		axis = n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
+	return RUPTURE.draw(fx, "wreck_lip" if wreck != null else "wound_lip", "wound_lip", look.tissue,
+		p + n * size * 0.018, axis, n.cross(axis), Vector2(size, size * 0.55),
+		at, 1.5 if wreck != null else 1.1, Vector3.ZERO, wreck, Vector2(7, 15) if wreck != null else Vector2(0, 9), true)
 
 
 # A Sunward lip is only safe to paint when the caller has its moving wreck node and contact.
