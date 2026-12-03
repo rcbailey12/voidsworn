@@ -381,10 +381,12 @@ if [ "$PROOF_ID" = second ]; then echo 'SCRIPT ERROR: fixture failed'; fi
 `, { mode: 0o755 });
   const sentinel = path.join(shared, 'unrelated.txt');
   fs.writeFileSync(sentinel, 'keep');
-  const [pass, fail] = await overlap(shared, [shellPath(path.join(ci, 'run_checks.sh'))], {
+  const env = {
     ...process.env, ...unusablePrimary, TMPDIR: shared, SHARD: '1/1', GODOT_CHECKS_PLAN: '0', GODOT_CHECKS_PLAN_EDIT: '',
     GODOT_CHECKS_TIMES: '', GODOT_CHECKS_BUDGET: '60', GODOT: shellPath(stub), PROOF_ENGINE_TEMP: shellPath(engineTemp),
-  });
+  };
+  const runner = shellPath(path.join(ci, 'run_checks.sh'));
+  const [pass, fail] = await overlap(shared, [runner], { ...env, GITHUB_REF: 'refs/heads/codex/issue-2788' });
   assert.equal(pass.status, 0, pass.out);
   assert.match(pass.out, /: SKIPPED \(\d+ s\): no real fixture was available/);
   assert.match(pass.out, /^PASS: 0 headless Godot checks passed; 1 skipped\./m);
@@ -401,6 +403,16 @@ if [ "$PROOF_ID" = second ]; then echo 'SCRIPT ERROR: fixture failed'; fi
   assert.match(fs.readFileSync(path.join(work, 'logs', name + '.log'), 'utf8'), /SCRIPT ERROR: fixture failed/);
   assert.equal(fs.readFileSync(path.join(work, 'xdg', name, 'proof.txt'), 'utf8').trim(), 'profile proof');
   assert.deepEqual(fs.readdirSync(engineTemp), [], 'only the temporary onboarding aliases are removed on both exits');
+
+  const releasedGate = fs.mkdtempSync(path.join(tmp, 'released-gate-'));
+  fs.writeFileSync(path.join(releasedGate, 'release'), '');
+  const main = shell([runner], { ...env, PROOF_GATE: shellPath(releasedGate), PROOF_ID: 'main', GITHUB_REF: 'refs/heads/main' });
+  assert.equal(main.status, 1, main.out);
+  assert.match(main.out, /: FAIL \(skipped on main, \d+ s\): no real fixture was available/);
+  assert.match(main.out, /^FAIL: 1 Godot check\(s\) failed\./m);
+  assert.match(fs.readFileSync(path.join(scratchRoot(main, 'scratch kept'), 'godot_checks/logs', name + '.log'), 'utf8'),
+    /CI_CHECK_SKIPPED: no real fixture was available/);
+  console.log('PASS godot_shard_tests: a reported skip warns on a PR and fails on main');
 }
 
 verifyConcurrentScratch().then(() => {

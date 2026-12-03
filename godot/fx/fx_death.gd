@@ -4617,12 +4617,16 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	var LYC = preload("res://fx/fx_layers.gd").mod("core")   # issue 2419: the core layer's hot body (off: nothing)
 	if LYC != null:
 		LYC.big_core(fx, s, p, frame, tl.tier, away_w)
+	var LSC = LAYERS.mod("scorch")
+	if LSC != null:
+		LSC.death_lip(fx, s, node, p, away_w, frame)
 	# Labelled hulls only vent through their open joints. Keep the short body fallback for v1 hulls.
 	var needs_body: bool = gas_vents == 0 and s.hull.destruct_v2.is_empty()
 	if needs_body:
 		_queue_body_puff(fx, s, p, frame, 180.0)
 	# Strained and capital wrecks do not get the old broad gas veil.
-	var core_smoke: bool = needs_body and not capital and not fx.death_story and dsmoke(s) >= 0.02
+	var core_smoke: bool = needs_body and not capital and not fx.death_story and dsmoke(s) >= 0.02 \
+		and not (LYC != null and LYC.has_pilot_vent(fx, s))
 	var LY = LAYERS.mod("smoke")   # issue 2419 smoke layer: gas let go once the core's full heat ends (capitals vent at faces, issue 2375; r4: none under the strain story, issue 1077)
 	if LY != null and core_smoke and dsmoke(s) >= 0.02: fx.later(fx.now + CORE_VEIL_DELAY, LY.core_gas.bind(fx, s, node_ref, local, capital))
 	if fx.quality != "low":
@@ -5529,7 +5533,7 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		mat.set_shader_parameter("fade_soft_opacity", true)
 		var LY = LAYERS.mod("flash")
 		if LY != null:
-			LY.death_core(fx, flash, p, px, divisor, soft, dcol(src, "light", Color(0.65, 0.75, 0.91)))
+			LY.death_core(fx, flash, p, px, divisor, soft, dcol(src, "light", Color(0.65, 0.75, 0.91)), src)
 		# Keep the heat tight on the torn lip. The moving vents, not the flash card, supply the cruiser gas.
 		mat.set_shader_parameter("pic_shape", Vector2(0.30, 0.42) if band == "cruiser" else Vector2.ONE)
 		if shrink or band == "cruiser":

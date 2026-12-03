@@ -505,6 +505,7 @@ exit /b 0
 :testfinish
 rem Free integration proof: keep the agent's files but never create a commit or push.
 set "RC=0"
+set "REVIEW_ONLY=fixture-complete"
 goto :finish
 :pushfail
 set /p PRE=<"%O%\pre_commit.txt"
@@ -553,7 +554,7 @@ call :record_spend
 if errorlevel 1 set "RC=14"
 popd
 %COMMON% finish "%O%" "%RC%" "%PARTIAL%" "%PUSHMODE%" "%CHECKS_OK%" "%R%" "%REVIEW_ONLY%"
-if errorlevel 1 set "RC=14"
+if errorlevel 1 set "RC=%ERRORLEVEL%"
 if defined PC_RUN_TEMP set "TEMP=%PC_RUN_TEMP%"
 if defined PC_RUN_TEMP set "TMP=%PC_RUN_TEMP%"
 if defined PC_RUN_TEMP set "TMPDIR=%PC_RUN_TEMP%"

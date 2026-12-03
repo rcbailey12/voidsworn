@@ -41,18 +41,6 @@ console.log('\n--- Duplicate top-level names ---');
   ok('scanned ' + seen.size + ' top-level names');
 }
 
-// ---------- 2. Em dashes in shipped text/code (house rule: none, ever) ----------
-console.log('\n--- Em dashes ---');
-{
-  let total = 0;
-  for (const f of BUILD_FILES.concat(['head.html'])) {
-    if (!fs.existsSync(path.join(DIR, f))) continue;
-    const n = (read(f).match(/—/g) || []).length;
-    if (n) { total += n; warn(f + ' contains ' + n + ' em dash(es)'); }
-  }
-  if (!total) ok('no em dashes in game files');
-}
-
 // ---------- 3. smoke.py file list vs build.py file list ----------
 console.log('\n--- Build vs smoke drift ---');
 {

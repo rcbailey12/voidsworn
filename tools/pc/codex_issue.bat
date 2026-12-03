@@ -27,7 +27,8 @@ if /i "%~1"=="agent-smoke" goto :agent_smoke
 rem The one Codex model pin (Ryan, Nov 17 2026: fresh work on gpt-6.2-sol). Change it here only.
 if not defined CODEX_MODEL set "CODEX_MODEL=gpt-6.2-sol"
 set "N=%~1"
-if "%N%"=="" (echo usage: codex_issue.bat ^<issue number^> & exit /b 2)
+if "%N%"=="" (echo usage: codex_issue.bat ^<issue number^> [queue run number] & exit /b 2)
+if not "%~2"=="" if /i not "%~2"=="locked" set "CODEX_QUEUE_RUN=%~2"
 set "PATH=C:\Program Files\nodejs;C:\Program Files\Git\cmd;%APPDATA%\npm;%PATH%"
 rem Same Node 22 as work_issue.bat for the runner's standing checks and parity.
 if exist "%USERPROFILE%\Downloads\voidsworn_test\node\node.exe" set "PATH=%USERPROFILE%\Downloads\voidsworn_test\node;%PATH%"
@@ -203,6 +204,7 @@ if not "%AGENT_GUARD_EXIT%"=="0" goto :agentfail
 set "CX="
 set /p CX=<"%O%\exit.txt" || goto :agentfail
 echo codex exit %CX% >> "%O%\result.txt"
+if not "%CX%"=="0" if exist "%PC_RUN_SCRATCH%\gpu_failure_kind.txt" goto :probefail
 rem Codex has stopped, but this wrapper still holds the lane and issue. Use the same sandbox to hand back protected ACLs.
 if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" call :scratch_handoff
 rem Restore missing scratch before the Git guard can create an unowned directory for its spool.
@@ -281,9 +283,9 @@ if "%PUSHMODE%"=="dry" (echo dry run: push to %PB% would work, nothing pushed >>
 if not defined PARTIAL if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" if exist "%O%\shots\" call :relayshots
 if defined USAGE_LIMIT goto :limitfinish
 %COMMON% finish "%O%" 0 "%PARTIAL%" "%PUSHMODE%" "%CHECKS_OK%" "%R%"
-if errorlevel 1 (popd & exit /b 14)
+set "FINISH_EXIT=%ERRORLEVEL%"
 popd
-exit /b 0
+exit /b %FINISH_EXIT%
 :pushfail
 set /p PRE=<"%O%\pre_commit.txt"
 git diff --binary --output="%O%\push_failed.patch" %PRE% HEAD
@@ -292,10 +294,10 @@ if errorlevel 1 (echo push failed, could not save patch. The checkout is kept. >
 popd
 exit /b 8
 :testfinish
-%COMMON% finish "%O%" 0 "" "%PUSHMODE%" 0
-if errorlevel 1 (popd & exit /b 14)
+%COMMON% finish "%O%" 0 "" "%PUSHMODE%" 0 "" fixture-complete
+set "FINISH_EXIT=%ERRORLEVEL%"
 popd
-exit /b 0
+exit /b %FINISH_EXIT%
 :stopped
 echo push stopped, the runner's check failed with code %SX%: read the lines above >> "%O%\result.txt"
 %COMMON% finish "%O%" "%SX%" "%PARTIAL%" "%PUSHMODE%" 0 "%R%"
