@@ -2,6 +2,7 @@ extends Control
 # FL5, The Manifest (R285). Selection and held refits are local UI state.
 # All changes still go through the campaign's existing equip, unequip and verb actions.
 const GS = preload("res://ui/theme/glass_shell.gd")
+const Kit = preload("res://ui/theme/orders_kit.gd")
 const View = preload("res://campaign/campaign_view.gd")
 const Portrait = preload("res://ui/campaign/fleet_portrait.gd")
 const RowHover = preload("res://ui/campaign/row_hover.gd")
@@ -94,7 +95,7 @@ func build() -> void:
 		title.mouse_filter = MOUSE_FILTER_PASS; title.tooltip_text = fa["d"] + "\n" + fa["cost"]
 		var cost = str(fa["cost_short"]).replace("credits", "CR").replace("a refit from the hold", "1 refit").replace("experience from your flagship captain", "XP")
 		if cost.begins_with("Free"): cost = "Free"
-		var change_text := "Change  C"
+		var change_text := "Change"
 		var change_w := ceilf(GS.sheet_body().get_string_size(change_text, HORIZONTAL_ALIGNMENT_LEFT, -1, ui.px(18)).x / k) + 4
 		var price = words(cost, Rect2(72 + manifest_w * 0.55, 148, manifest_w * 0.45 - change_w - 12, 28), 17, GS.TEXT2, GS.num())
 		price.mouse_filter = MOUSE_FILTER_PASS; price.tooltip_text = fa["cost"]
@@ -115,9 +116,9 @@ func build() -> void:
 		if group.is_empty(): continue
 		var heading = Control.new(); heading.custom_minimum_size.y = ui.px(40); list.add_child(heading)
 		head(("Damaged" if group == damaged else "Full hull") + "  " + str(group.size()), Rect2(22, 0, manifest_w, 36), 28, heading)
+		words("Command points", Rect2(manifest_w - 148, 4, 148, 28), 17, GS.TEXT2, null, heading)
 		for ship in group: row(ship, group == damaged, list)
 	if C.RUN["fleet"].is_empty(): words("No ships in the fleet.", Rect2(72, 216, manifest_w, 40))
-	words("Hover a ship for its class and ability", Rect2(72, height - 52, manifest_w, 28), 17)
 	workspace = Control.new(); at(workspace, Rect2(middle_x, 216, middle_w, height - 330))
 	detail = Control.new(); at(detail, Rect2(sheet_x, 210, sheet_w, height - 330))
 	primary = link("", Rect2(sheet_x, height - 80, sheet_w, 56), done)
@@ -133,12 +134,7 @@ func build() -> void:
 	label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.size_flags_horizontal = SIZE_EXPAND_FILL
-	var key := words("Enter", Rect2(), 17, GS.TEXT2, GS.num(), footer)
-	key.autowrap_mode = TextServer.AUTOWRAP_OFF
-	key.custom_minimum_size.x = ui.px(80)
-	key.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	GS.bind_sheet_label(primary, label, GS.TEXT)
-	GS.bind_sheet_label(primary, key, GS.TEXT2)
 	refresh()
 	add_child(row_hover)
 
@@ -159,12 +155,16 @@ func row(ship: Dictionary, damaged: bool, parent: Control) -> void:
 		if ev is InputEventMouseButton and not (ev as InputEventMouseButton).pressed:
 			(func() -> void: if is_instance_valid(b) and b.has_focus(): b.release_focus()).call_deferred())
 	var ability = C.ABILITIES.get(hull.get("ab"), {})
-	b.tooltip_text = str(ship["name"]) + "\n" + str(hull["n"]) + " Mk " + C.roman(ship["mk"]) + "\nHull " + C.hull_text(ship["hp"]) + " / " + C.hull_text(derived["maxHp"]) + "\n" + str(ability.get("n", "")) + ": " + str(ability.get("d", ""))
+	var tip := [Kit.preview(str(ship["name"]), Kit.text_cap("Tooltip", "name")[0]),
+		Kit.preview(str(hull["n"]) + " · Mk " + C.roman(ship["mk"]), Kit.text_cap("Tooltip", "label")[0]),
+		"Hull " + C.hull_text(ship["hp"]) + " / " + C.hull_text(derived["maxHp"])]
+	if not ability.is_empty(): tip.append(Kit.preview(str(ability["n"]) + ": " + str(ability["d"]), Kit.text_cap("Tooltip", "effect")[0]))
+	b.tooltip_text = "\n".join(PackedStringArray(tip))
 	row_hover.watch(b)
 	picture(ship, Rect2(22, 5, 150, 40), b)
 	head(ship["name"], Rect2(188, 0, available if wrap_class else name_w + 2, name_height), 28, b)
 	words(hull["n"], Rect2(188 if wrap_class else 206 + name_w, name_height - 4 if wrap_class else 9, available if wrap_class else cls_w + 3, 26), 17, GS.TEXT2, null, b)
-	words(C.numstr(hull["cp"]) + " CP", Rect2(cp_x, 9, 72, 28), 17, GS.TEXT2, GS.num(), b)
+	words(C.numstr(hull["cp"]), Rect2(cp_x, 9, 58, 28), 17, GS.TEXT2, GS.num(), b)
 	if damaged:
 		var y = name_height + (24 if wrap_class else 0)
 		meter(b, Rect2(188, y + 9, 130, 5), ship["hp"], derived["maxHp"], GS.HULL_LOW)
@@ -227,7 +227,7 @@ func refresh() -> void:
 	v.add_child(ui.gap(16))
 	var hull = C.HULLS[ship["tpl"]]
 	v.add_child(body(str(ship["name"]).to_upper(), 32, GS.TEXT, GS.sheet_name()))
-	v.add_child(body(str(hull["n"]) + " · Mk " + C.roman(ship["mk"]) + " · " + C.numstr(hull["cp"]) + " CP"))
+	v.add_child(body(str(hull["n"]) + " · Mk " + C.roman(ship["mk"]) + " · Command points: " + C.numstr(hull["cp"])))
 	v.add_child(ui.gap(20))
 	v.add_child(body("REFITS", 17, GS.TEXT3))
 	for i in int(C.z0(hull.get("slots"))):
@@ -255,7 +255,7 @@ func refresh() -> void:
 			remove.set_meta("remove_slot", i); remove.pressed.connect(func(): state["held"] = {}; C.act("unequip", ship["uid"] + ":" + str(i))); line.add_child(remove)
 	if int(C.z0(hull.get("slots"))) == 0: v.add_child(body("This hull has no refit slots."))
 	v.add_child(body("Refits move between ships freely."))
-	var hold_button = Button.new(); hold_button.text = "In the hold  " + str(C.RUN["inventory"].size()) + "   H"; style_link(hold_button); hold_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var hold_button = Button.new(); hold_button.text = "In the hold  " + str(C.RUN["inventory"].size()); style_link(hold_button); hold_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	hold_button.pressed.connect(func(): mode("hold")); v.add_child(hold_button)
 
 func body(t: String, fs := 18, col := GS.TEXT2, face: Font = null) -> Label:
@@ -265,21 +265,20 @@ func body(t: String, fs := 18, col := GS.TEXT2, face: Font = null) -> Label:
 
 func specification(ship: Dictionary) -> void:
 	var sc = ScrollContainer.new(); sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; sc.set_anchors_preset(PRESET_FULL_RECT); detail.add_child(sc)
+	sc.follow_focus = true
 	var v = VBoxContainer.new(); v.add_theme_constant_override("separation", ui.px(10)); v.size_flags_horizontal = SIZE_EXPAND_FILL; sc.add_child(v)
 	var hull = C.HULLS[ship["tpl"]]; var d = C.derive(ship); var cap = ship["cap"]
 	v.add_child(body(str(ship["name"]).to_upper(), 32, GS.TEXT, GS.sheet_name()))
-	v.add_child(body("Mk " + C.roman(ship["mk"]) + " · " + str(hull["n"]) + " · " + C.numstr(hull["cp"]) + " CP", 17))
+	v.add_child(body("Mk " + C.roman(ship["mk"]) + " · " + str(hull["n"]) + " · Command points: " + C.numstr(hull["cp"]), 17))
+	var st = ui._story()
+	if st != null and C.flagshipOf() != null and C.flagshipOf()["uid"] == ship["uid"]:
+		var rename = Button.new(); rename.text = "Rename flagship"; style_link(rename); rename.pressed.connect(func(): st.open_rename()); v.add_child(rename)
 	if C.jt(ship.get("ripped")): v.add_child(body("Captured prize, links ripped out.", 17))
 	v.add_child(body(C.hull_text(ship["hp"]) + " / " + C.hull_text(d["maxHp"]), 30, GS.HULL_LOW if float(ship["hp"]) < float(d["maxHp"]) else GS.TEXT, GS.num_bold()))
 	var hp = Control.new(); hp.custom_minimum_size.y = ui.px(10); v.add_child(hp); meter(hp, Rect2(0, 0, sheet_w - 14, 8), ship["hp"], d["maxHp"])
 	for line in spec_lines(C, ship):
-		match line["k"]:
-			"shield": v.add_child(body(line["t"], 17, GS.GLACIER, GS.num()))
-			"ability": v.add_child(body(str(line["t"]).to_upper(), 28, GS.TEXT, GS.sheet_name()))
-			"weapon": v.add_child(body(line["t"], 18, GS.TEXT, GS.sheet_medium()))
-			"gun": v.add_child(body(line["t"], 17, GS.TEXT2, GS.num()))
-			"stat": v.add_child(body(line["t"], 17))
-			_: v.add_child(body(line["t"]))
+		var role := str(line["k"])
+		Kit.append_text(v, line["t"], "Full specs", role, ui.k, GS.GLACIER if role == "shield" else GS.TEXT2)
 	v.add_child(body(str(cap["full_name"]).to_upper(), 28, GS.TEXT, GS.sheet_name()))
 	var rank = int(cap["rank"]); var next = C.RANK_XP[rank + 1] if rank + 1 < C.RANK_XP.size() else null
 	var xp = C.rankName(cap) + " · " + C.numstr(cap["xp"])
@@ -298,26 +297,25 @@ func specification(ship: Dictionary) -> void:
 		var promote = Button.new(); promote.text = "Choose promotion perk"; style_link(promote)
 		promote.pressed.connect(func(): C.act("promote", ship["uid"])); v.add_child(promote)
 	v.add_child(body("Repairs and Mark upgrades happen at shipyards and repair docks.", 17))
-	var st = ui._story()
-	if st != null and C.flagshipOf() != null and C.flagshipOf()["uid"] == ship["uid"]:
-		var rename = Button.new(); rename.text = "Rename flagship"; style_link(rename); rename.pressed.connect(func(): st.open_rename()); v.add_child(rename)
-
 # Issue 1449: the one full specification, shared by this sheet and the shipyard's "Full specs" drawer (shop, captured and
 # regrown hulls). Each line is {"t": text, "k": shield | stat | ability | ability_d | weapon | gun}; callers pick the type.
 static func spec_lines(c, ship: Dictionary) -> Array:
 	var hull = c.HULLS[ship["tpl"]]; var d = c.derive(ship); var out = []
 	if ship["uid"] == "" and not ship["cap"].get("full_name", "").is_empty():   # a preview with a recovered captain: say whose perks the numbers include
-		var ps = ship["cap"]["perks"].map(func(p): return str(c.PERKS[p]["n"]))
-		out.append({"k": "captain", "t": "Comes with " + c.rankName(ship["cap"]) + " " + str(ship["cap"]["full_name"]) + ", recovered from the reserve" + ((" (" + ", ".join(PackedStringArray(ps)) + ")") if not ps.is_empty() else "") + ". The numbers include their perks."})
+		out.append({"k": "captain", "t": "Comes with " + c.rankName(ship["cap"]) + " " + str(ship["cap"]["full_name"]) + ", recovered from the reserve. The numbers include their perks."})
+		for p in ship["cap"]["perks"]:
+			out.append({"k": "refit", "t": str(c.PERKS[p]["n"])})
+			out.append({"k": "refit_d", "t": str(c.PERKS[p]["d"])})
 	out.append({"k": "shield", "t": "Shields " + c.numstr(d["shMax"]) + "  +" + c.numstr(d["regen"]) + "/turn"})
-	out.append({"k": "stat", "t": "Armor " + c.pct(d["armor"]) + "   Speed " + c.numstr(d["speed"]) + "\nTurns " + c.numstr(d["turns"]) + "   Evasion " + c.numstr(d["ev"])})
+	out.append({"k": "stat", "t": "Armor " + c.pct(d["armor"]) + " · Speed " + c.numstr(d["speed"])})
+	out.append({"k": "stat", "t": "Turns " + c.numstr(d["turns"]) + " · Evasion " + c.numstr(d["ev"])})
 	var ability = c.ABILITIES.get(hull.get("ab"), {})
 	if not ability.is_empty():
 		out.append({"k": "ability", "t": str(ability["n"])}); out.append({"k": "ability_d", "t": str(ability["d"])})
 	for w in d["weapons"]:
 		out.append({"k": "weapon", "t": str(w["n"])})
 		var arc = "Turret" if w["arc"] == "T" else str(c.ARC_NAME.get(w["arc"], w["arc"]))
-		out.append({"k": "gun", "t": arc + " · " + c.numstr(w["shots"]) + "×" + c.numstr(w["dmg"]) + " · range " + c.numstr(w["r"]) + ((" · reload " + c.numstr(w["cd"])) if c.jt(w.get("cd")) else "")})
+		out.append({"k": "gun", "t": arc + " · " + c.numstr(w["shots"]) + " × " + c.numstr(float(w["dmg"]) * float(d["dmg"])) + " damage · range " + c.numstr(w["r"]) + " · reload " + c.numstr(w.get("cd", 0))})
 	return out
 # A hull as it would arrive (Mk I, no refits), for spec_lines only: never added to the run. Its captain is the one newShip
 # would really install: the nth recovered captain in the reserve when newShip would take one (same test as newShip: no

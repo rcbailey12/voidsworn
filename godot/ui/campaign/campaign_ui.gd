@@ -78,6 +78,17 @@ var _dirty := false
 var _yard_bar: Button = null
 var _yard_tip_dock: HBoxContainer
 var _fs_name := ""
+var _map_overlay_host: Control
+var _map_overlay_panel: Control
+var _map_focus_key := ""
+var _sector_detail_run
+var _sector_detail_number := 0
+var _sector_extra := PackedStringArray()
+const ROUTE_TEACHING := "Pick a route across the sector map. Battles carrying a core's signal pay out that core's protocols, so the route you choose shapes your build. The flagship of the sector waits at the far end."
+
+
+func _plain(value: String, screen: String, role: String, col := BONE, face: Font = null, style := "") -> Label:
+	return Kit.role_label(value, screen, role, k, col, face, style)
 
 func _ready() -> void:
 	layer = 20
@@ -270,6 +281,7 @@ func _arg_of(list: Array, act: String) -> String:   # the arg of the first butto
 # The number key that picks this action in a dialog (1 to 9 pick the dialog's enabled actions in order, _unhandled_input)
 func _key_for(list, act: String, arg) -> String:
 	if list == null or C.modal_d == null or list != _modal_acts: return ""
+	if C.modal_d["kind"] in ["intro", "sector", "abandon", "brokenRun", "sell", "lineagePick", "lineageRespec"]: return ""
 	var on = list.filter(func(a): return a[2] == 1)
 	var a0 = "" if arg == null else str(arg)
 	for i in range(min(9, on.size())):
@@ -353,6 +365,7 @@ func fin(text: String, act: String, arg = "", list = null) -> Button:
 # A footer row: the other buttons on the left of the finishing action, the finishing action last, at the right edge.
 func foot(buttons: Array) -> HBoxContainer:
 	var r = hbox(10); r.add_child(spacer())
+	r.set_meta("modal_actions", true)
 	for b in buttons:
 		if b != null: b.size_flags_vertical = Control.SIZE_SHRINK_END; r.add_child(b)
 	return r
@@ -373,9 +386,11 @@ func choice(title: String, small: String, act: String, arg = "", list = null, ac
 	b.ring = GS.focus_ring(k)
 	var row = hbox(10); row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var v = vbox(2); v.mouse_filter = Control.MOUSE_FILTER_IGNORE; v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	if tag_t != "": v.add_child(lbl(tag_t.to_upper(), 17, BONE3 if off else tagcol, font_caps))
-	v.add_child(lbl(title, 18, BONE3 if off else BONE, font_semi))
-	if small != "": v.add_child(lbl(small, 17, BONE3 if off else BONE2))
+	var screen := "Prizes" if act == "prizeSet" else "Modals"
+	if tag_t != "": v.add_child(_plain(tag_t.to_upper(), screen, "requirement", BONE3 if off else tagcol, font_caps, "hint"))
+	v.add_child(_plain(title, screen, "choice", BONE3 if off else BONE, font_semi))
+	if small != "":
+		Kit.append_text(v, small, screen, ("reason" if off else "quote") if screen == "Prizes" else "consequence", k, BONE3 if off else BONE2)
 	for l in v.get_children():
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(v)
@@ -437,11 +452,11 @@ func render() -> void:
 	if page_key != _page_key:
 		_page_focus_key = ""
 		_page_focus_point = Vector2.INF
-	elif is_instance_valid(_page_scroll):
-		page_scroll = _page_scroll.scroll_vertical
+	else:
+		if is_instance_valid(_page_scroll): page_scroll = _page_scroll.scroll_vertical
 		if focus != null and page_box.is_ancestor_of(focus):
 			_page_focus_key = ModalFocus.focus_key(focus)
-			_page_focus_point = _scroll_focus_point(_page_scroll, focus)
+			_page_focus_point = _scroll_focus_point(_page_scroll, focus) if is_instance_valid(_page_scroll) else Vector2.INF
 	var modal_scroll := 0
 	var modal_focus_key := ""
 	var modal_focus_point := Vector2.INF
@@ -506,6 +521,10 @@ func _restore_view(body: Control, page_scroll: int, modal_scroll: int, sc: Scrol
 	if _page_scroll != null: _page_scroll.scroll_vertical = page_scroll
 	if _modal_scroll != null: _modal_scroll.scroll_vertical = modal_scroll
 	_focus_first(key, sc, point)
+	# ScrollContainer follows focus during keyboard travel. A render restores the
+	# old placement as well as focus, including when a bought choice is now disabled.
+	if page_scroll > 0 and is_instance_valid(_page_scroll): _page_scroll.set_deferred("scroll_vertical", page_scroll)
+	if modal_scroll > 0 and is_instance_valid(_modal_scroll): _modal_scroll.set_deferred("scroll_vertical", modal_scroll)
 func _teaching_screen() -> void:
 	var kind := str(C.page.get("kind", ""))
 	var modal := str(C.modal_d.get("kind", "")) if C.modal_d != null else ""
@@ -530,10 +549,12 @@ func _focus_first(keep_key := "", sc: ScrollContainer = null, point := Vector2.I
 			_restore_focus(panel, sc, keep_key, point)
 		return
 	if C.modal_d == null and C.page.get("kind") in ["fleet", "shipyard"]:
+		if _restore_focus(page_box, sc, keep_key, point): return
 		get_viewport().gui_release_focus()
 		return
 	# The chart takes the keys again when the dialog or drawer closes (issue 1559 item 6).
 	if C.page.get("kind") == "map" and use_3d_map and map3d != null and map3d.visible:
+		if _restore_focus(page_box, sc, keep_key, point): return
 		map3d.grab_focus()
 		return
 	# issue 1261: the Run options drawer holds keyboard and controller focus while it is open (the control that was
@@ -617,7 +638,7 @@ func _kit_page(inner: Control, maxw: float, left_btns: Array) -> Control:
 	veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; veil.stretch_mode = TextureRect.STRETCH_SCALE; veil.mouse_filter = Control.MOUSE_FILTER_IGNORE; host.add_child(veil)
 	var cw = minf(vs.x - px(DESK_PAD) * 2, float(px(maxw)))
 	var left = (vs.x - cw) * 0.5
-	var sc = ScrollContainer.new(); sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var sc = ScrollContainer.new(); sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; sc.follow_focus = true
 	sc.anchor_right = 1.0; sc.anchor_bottom = 1.0; sc.offset_top = px(28); sc.offset_bottom = -px(96)
 	host.add_child(sc); _page_scroll = sc
 	var row = HBoxContainer.new(); row.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sc.add_child(row)
@@ -1224,6 +1245,7 @@ func row0(sep: float = 0) -> HBoxContainer:   # a row whose parts keep the mouse
 func tbtn(text: String, size: float, lh: float, cb: Callable, tip_t: String = "", over_map: bool = false) -> Control:
 	var w = Control.new()
 	var b = Button.new(); b.text = text; b.alignment = HORIZONTAL_ALIGNMENT_LEFT; GS.plain_button(b, k, maxf(17, size), GS.sheet_body())
+	b.name = text.replace(" ", "_").validate_node_name()
 	b.add_theme_color_override("font_color", GS.TEXT2); b.add_theme_color_override("font_hover_color", GS.TEXT); b.add_theme_color_override("font_focus_color", GS.TEXT)
 	if over_map:
 		b.add_theme_color_override("font_outline_color", Color(GS.HALO, 1.0)); b.add_theme_constant_override("outline_size", maxi(6, px(10)))
@@ -1269,8 +1291,12 @@ func _map() -> Control:
 	wrap.add_child(purse)
 	_rail_host = Control.new(); _rail_host.set_anchors_preset(Control.PRESET_FULL_RECT); _rail_host.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	wrap.add_child(_rail_host); _rail_host.add_child(_briefing_column())
-	if _overlay == "dossier": wrap.add_child(_slide_over(_dossier(), COL_W))
-	elif _overlay == "key": wrap.add_child(_slide_over(_map_key(), -1.0))
+	_map_overlay_panel = null
+	_map_overlay_host = Control.new()
+	_map_overlay_host.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_map_overlay_host.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wrap.add_child(_map_overlay_host)
+	_show_map_overlay()
 	return wrap
 # several pieces of text on one baseline (a small label beside a big number): parts are [text, font, size, colour] or [gap]
 func _baseline_row(parts: Array, lh: float) -> Control:
@@ -1337,19 +1363,20 @@ func _briefing_column() -> Control:
 	var upper = vbox(0); upper.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sc.add_child(upper); v.add_child(sc)
 	upper.add_child(_approach_strip(H)); upper.add_child(gap(8))
 	var region_line = row0(12)
-	var region_name = _sheet_name(H["region"] if H["region"] != "" else "Sector " + H["sector_roman"], 70, cw - 52, 1)
+	var region_name = _plain(H["region"] if H["region"] != "" else "Sector " + H["sector_roman"], "Campaign map", "display", GS.TEXT, GS.sheet_name(), "title")
 	region_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL; region_line.add_child(region_name)
 	region_line.add_child(GS.region_emblem(_region_key(H["region"]), k)); upper.add_child(region_line)
 	var _holder := str(S["holder"])
-	upper.add_child(_sheet_words(("Held by " + _holder) if _holder == "Eclipse" else ("Held by the " + _holder.trim_prefix("The ")), 21, GS.TEXT, true))
+	upper.add_child(_plain(("Held by " + _holder) if _holder == "Eclipse" else ("Held by the " + _holder.trim_prefix("The ")), "Campaign map", "label", GS.TEXT))
 	if H["map_trial"]:   # issue 1175: the issue 1050 trial label shows only while the trial is on
 		var trial_status := _sheet_words("Test map package on", 17, GS.TEXT2)
 		trial_status.name = "MapTrialStatus"
 		upper.add_child(trial_status)
-	upper.add_child(gap(4)); var cond = _sheet_words(_condition_line(S), 19, GS.TEXT2); cond.tooltip_text = _wrap_words(S["cond_d"]); upper.add_child(cond)
+	upper.add_child(gap(4)); var cond = _plain(_condition_line(S), "Campaign map", "condition", GS.TEXT2); cond.tooltip_text = _wrap_words(S["cond_d"]); upper.add_child(cond)
 	upper.add_child(gap(28)); _rows.clear()
 	for r in _routes:
 		upper.add_child(_route_row(r)); upper.add_child(gap(8 if _routes.size() >= 4 else 16))
+	v.add_child(gap(8)); v.add_child(_jump_button())
 	if not N.is_empty():
 		v.add_child(gap(12)); v.add_child(_sheet_rule()); v.add_child(gap(16)); v.add_child(_nemesis_block(N, cw)[0]); v.add_child(gap(16))
 	v.add_child(_sheet_rule()); v.add_child(gap(12))
@@ -1401,34 +1428,39 @@ func _objective_line(r: Dictionary) -> String:
 	return str(short.get(r["name"], str(r["objective"]).split(". ")[0].trim_suffix(".") + ".")) if r["objective"] != "" else ""
 
 func _route_row(r: Dictionary) -> Control:
-	var cw = COL_W - COL_PAD * 2.0; var on = r["id"] == picked
+	var on = r["id"] == picked
 	var v = vbox(0); var b = Button.new(); b.name = "Route" + str(r["num"]); b.focus_mode = Control.FOCUS_ALL; b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	var boxes := GS.row_boxes(k, on, 0, 0, false)
 	boxes["normal"] = StyleBoxEmpty.new()
 	for st in boxes: b.add_theme_stylebox_override(st, boxes[st])
 	b.add_theme_stylebox_override("focus", GS.focus_ring(k))
 	var h = row0(20); b.add_child(h); h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var numw = _baseline_row([[str(r["num"]), GS.sheet_name(), 132 if on else 36, GS.MAP_EMBER if on else GS.TEXT]], 132 if on else 36)
-	numw.custom_minimum_size.x = px(60 if on else 20); numw.size_flags_vertical = Control.SIZE_SHRINK_BEGIN; h.add_child(numw)
+	var numw = _plain(str(r["num"]), "Campaign map", "number", GS.MAP_EMBER if on else GS.TEXT, font_num, "label")
+	numw.custom_minimum_size.x = px(24); numw.size_flags_vertical = Control.SIZE_SHRINK_BEGIN; h.add_child(numw)
 	var tv = vbox(0); tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL; tv.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.add_child(tv)
-	var nw = cw - (80 if on else 40)
-	var title = _sheet_name(r["name"], 54 if on else 32, nw)
+	var title = _plain(r["name"], "Campaign map", "title", GS.TEXT, GS.sheet_name(), "heading")
 	var dg: Dictionary = r.get("danger", {})
 	tv.add_child(title)
 	if on:
 		var what = str(r["what"]).replace("Fight against ", "Fight ").replace("Elite fight against ", "Elite fight ")
-		tv.add_child(_sheet_words(what, 20, GS.TEXT, true))
+		tv.add_child(_plain(what, "Campaign map", "fight", GS.TEXT2))
 		var danger = row0(10)
-		if r["fight"] and not dg.is_empty(): danger.add_child(GS.sheet_pips(k, float(dg["level"]), GS.TEXT, 10)); danger.add_child(_sheet_words(str(dg["band"]), 19, GS.TEXT2))
-		elif not r["fight"]: danger.add_child(_sheet_words("No fight", 19, GS.TEXT2))
+		if r["fight"] and not dg.is_empty():
+			danger.add_child(GS.sheet_pips(k, float(dg["level"]), GS.TEXT, 10))
+			var band := _plain(str(dg["band"]), "Campaign map", "danger", GS.TEXT2)
+			band.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			danger.add_child(band)
+		elif not r["fight"]:
+			var no_fight := _plain("No fight", "Campaign map", "danger", GS.TEXT2)
+			no_fight.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			danger.add_child(no_fight)
 		tv.add_child(danger)
 	else:
 		var note = ("Nemesis meeting. " if r.get("nemesis", false) else "") + (str(dg.get("band", "")) + " fight." if r["fight"] else "No fight")   # issue 1175
 		if r.get("nemesis", false) and r["kind"] in ["shipyard", "drydock", "field", "event"]:
 			note = "Nemesis fight, then use the stop."
-		if r["fight"] and r["reward"] != "": note += " Pays " + str(r["reward"])
-		tv.add_child(_sheet_words(note, 18, GS.TEXT2))
-	var row_height = 132 if on else (54 if _routes.size() >= 4 else 62)
+		tv.add_child(_plain(note, "Campaign map", "warning" if r.get("nemesis", false) else "danger", GS.TEXT2))
+	var row_height = 82 if on else 51
 	b.custom_minimum_size.y = maxf(px(row_height), tv.get_combined_minimum_size().y)
 	# Children get their final widths before the minimum height is used, including a wrapped long name.
 	tv.minimum_size_changed.connect(func(): if is_instance_valid(b): b.custom_minimum_size.y = maxf(px(row_height), tv.get_combined_minimum_size().y))
@@ -1446,14 +1478,13 @@ func _route_row(r: Dictionary) -> Control:
 			if e.pressed and not e.echo: _confirm_map_jump())
 	b.tooltip_text = _wrap_words(_detail_text(r)); v.add_child(b)
 	if on:
-		v.add_child(gap(8)); v.add_child(_sheet_words(_objective_line(r), 20)); v.add_child(gap(4))
-		var reward = row0(10); reward.add_child(tl("Pays", 19, 28, GS.TEXT3, GS.sheet_body()))
-		reward.add_child(_sheet_words(str(r["reward"]) if r["reward"] != "" else ("Unknown" if r["kind"] == "event" else "Repairs" if r["kind"] in ["field", "drydock"] else "Shipyard access"), 19)); v.add_child(reward)
-		v.add_child(gap(16)); v.add_child(_jump_button())
+		if r.get("nemesis", false):
+			v.add_child(_plain("Nemesis fight, then use the stop." if r["kind"] in ["shipyard", "drydock", "field", "event"] else "Nemesis meeting", "Campaign map", "warning", ALERT))
+		v.add_child(gap(8)); v.add_child(tbtn("Route details", 17, 28, _open_overlay.bind("route")))
 	_rows.append({"id": id, "btn": b, "num": numw})
 	return v
 # the detail under the list for the picked route: the objective, the enemy's archetype, a modifier, the board, the estimate
-func _detail_text(r: Dictionary) -> String:
+func _route_fields(r: Dictionary) -> PackedStringArray:
 	var parts: Array = []
 	if r["objective"] != "": parts.append(r["objective"])
 	if r["arch"] != "": parts.append(r["arch"] + ": " + r["arch_d"])
@@ -1471,7 +1502,40 @@ func _detail_text(r: Dictionary) -> String:
 			for w in wy: ps.append("%s %s%d%%" % [w[0], "+" if w[1] >= 1.0 else "", int(round((w[1] - 1.0) * 100.0))])
 			t += " (includes " + ", ".join(PackedStringArray(ps)) + ")"
 		parts.append(t + ".")
-	return " ".join(PackedStringArray(parts))
+	return PackedStringArray(parts)
+
+
+func _detail_text(r: Dictionary) -> String:
+	return " ".join(_route_fields(r))
+
+
+func _route_details() -> Control:
+	var v := vbox(12)
+	for r in _routes:
+		if r["id"] != picked: continue
+		v.add_child(_over_head("Route details", GS.TEXT2, str(r["name"])))
+		var body := vbox(8)
+		Kit.append_text(body, _objective_line(r), "Campaign map", "objective", k)
+		for field in _route_fields(r):
+			Kit.append_text(body, field, "Campaign map", "route detail", k)
+		var reward := str(r["reward"])
+		if reward.is_empty():
+			reward = "Unknown" if r["kind"] == "event" else ("Repairs" if r["kind"] in ["field", "drydock"] else "Shipyard access")
+		Kit.append_text(body, "Pays " + reward, "Campaign map", "reward", k)
+		if map3d.intel != null:
+			for way in map3d.intel.routes_through(picked):
+				var stats: Dictionary = way["st"]
+				Kit.append_text(body, "%s way on: %d fight%s, %d repair stop%s, %d shipyard%s. Worst: %s." % [
+					way["name"], stats["fights"], "" if stats["fights"] == 1 else "s",
+					stats["repairs"], "" if stats["repairs"] == 1 else "s",
+					stats["shops"], "" if stats["shops"] == 1 else "s", stats["worst_name"]], "Campaign map", "detail", k)
+				for stop_id in way["path"].slice(1):
+					var stop = C.findNode(stop_id)
+					if stop != null:
+						Kit.append_text(body, "Then " + str(View.stop(C, stop)["name"]), "Campaign map", "detail", k)
+		v.add_child(_over_scroll(body))
+		break
+	return v
 func _jump_button() -> Button:
 	var cur = {}
 	for r in _routes:
@@ -1485,13 +1549,13 @@ func _jump_button() -> Button:
 	b.disabled = not _can_jump()
 	GS.button_pointer(b)
 	var h = row0(12); b.add_child(h); h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); h.offset_left = px(16); h.offset_right = -px(16)
-	var text = "JUMPING WHEN READY" if map3d != null and map3d._queued_jump else "JUMP TO " + str(cur.get("name", "")).to_upper(); var fs = 34.0
-	while fs > 28 and GS.sheet_name().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(fs)).x > px(COL_W - COL_PAD * 2 - 132): fs -= 1
-	var lw = tl(text, fs, 56, GS.MAP_EMBER, GS.sheet_name(), true); _jump_lbl = lw.get_meta("label"); h.add_child(lw)
-	var key = tl("Enter", 19, 56, GS.MAP_EMBER, GS.sheet_body()); h.add_child(key)
+	var text = "JUMPING WHEN READY" if map3d != null and map3d._queued_jump else "JUMP TO " + str(cur.get("name", "")).to_upper()
+	_jump_lbl = _plain(text, "Campaign map", "title", GS.MAP_EMBER, GS.sheet_name(), "display")
+	_jump_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_jump_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	h.add_child(_jump_lbl)
 	var arrow = tl("", 19, 56, GS.MAP_EMBER, GS.sheet_body()); arrow.custom_minimum_size.x = px(12); h.add_child(arrow)
 	GS.bind_sheet_label(b, _jump_lbl, GS.MAP_EMBER, true)
-	GS.bind_sheet_label(b, key.get_meta("label"), GS.MAP_EMBER, true)
 	b.draw.connect(arrow.queue_redraw)
 	arrow.draw.connect(func():
 		var col := GS.sheet_action_colour(b, GS.MAP_EMBER, true)
@@ -1599,23 +1663,55 @@ func _action_line(FA: Dictionary) -> Control:
 
 # ---------------- the two slide-overs: the Dossier and the Map key ----------------
 func _open_overlay(which: String) -> void:
-	_overlay = which; _dirty = true
+	if _overlay == "" and is_instance_valid(_map_overlay_host):
+		_map_focus_key = ModalFocus.focus_key(get_viewport().gui_get_focus_owner())
+	_overlay = which
+	if is_instance_valid(_map_overlay_host): _show_map_overlay()
+	if teaching != null: teaching.set_context(true)
 func _close_overlay() -> void:
 	if _overlay == "": return
-	_overlay = ""; _dirty = true
+	_overlay = ""
+	_show_map_overlay()
+	if teaching != null: teaching.set_context(false)
+	_restore_map_opener.call_deferred()
+
+
+func _restore_map_opener() -> void:
+	await get_tree().process_frame
+	if _overlay != "" or ModalFocus.covered(self): return
+	var opener := ModalFocus.find_focus_key(page_box, _map_focus_key)
+	_map_focus_key = ""
+	if opener != null: opener.grab_focus()
+
+
+func _show_map_overlay() -> void:
+	if not is_instance_valid(_map_overlay_host): return
+	if is_instance_valid(_map_overlay_panel):
+		_map_overlay_panel.hide()
+		_map_overlay_panel.queue_free()
+		_map_overlay_panel = null
+	match _overlay:
+		"dossier": _map_overlay_panel = _slide_over(_dossier(), COL_W)
+		"key": _map_overlay_panel = _slide_over(_map_key(), -1.0)
+		"route": _map_overlay_panel = _slide_over(_route_details(), COL_W)
+	if _map_overlay_panel != null: _map_overlay_host.add_child(_map_overlay_panel)
 # A slide-over: a flat panel the height of the screen (beside the column when left_at >= 0, at the right edge otherwise)
 # and a shade over the rest of the chart. A click on the shade, Close or Esc shuts it.
 func _slide_over(body: Control, left_at: float) -> Control:
 	var host = Control.new(); host.set_anchors_preset(Control.PRESET_FULL_RECT); host.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var shade = ColorRect.new(); shade.color = GS.SHADE; shade.set_anchors_preset(Control.PRESET_FULL_RECT); shade.offset_left = px(COL_W); shade.mouse_filter = Control.MOUSE_FILTER_STOP
+	var shade = ColorRect.new(); shade.color = GS.SHADE; shade.set_anchors_preset(Control.PRESET_FULL_RECT); shade.mouse_filter = Control.MOUSE_FILTER_STOP
+	if _overlay != "route": shade.offset_left = px(COL_W)
 	shade.mouse_force_pass_scroll_events = false
 	shade.gui_input.connect(func(e: InputEvent):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT: _close_overlay())
 	host.add_child(shade)
 	var p = PanelContainer.new(); p.add_theme_stylebox_override("panel", GS.column(k, left_at >= 0.0)); p.mouse_filter = Control.MOUSE_FILTER_STOP
 	p.anchor_bottom = 1.0
-	if left_at >= 0.0: p.offset_left = px(left_at); p.offset_right = px(left_at + OVER_W)
-	else: p.anchor_left = 1.0; p.anchor_right = 1.0; p.offset_left = -px(OVER_W); p.offset_right = 0
+	var available := get_viewport().get_visible_rect().size.x
+	var drawer_width := minf(px(OVER_W), available)
+	if left_at >= 0.0 and px(left_at) + drawer_width <= available:
+		p.offset_left = px(left_at); p.offset_right = p.offset_left + drawer_width
+	else: p.anchor_left = 1.0; p.anchor_right = 1.0; p.offset_left = -drawer_width; p.offset_right = 0
 	var m = MarginContainer.new()
 	for side in ["left", "right"]: m.add_theme_constant_override("margin_" + side, px(COL_PAD))
 	m.add_theme_constant_override("margin_top", px(40)); m.add_theme_constant_override("margin_bottom", px(32))
@@ -1626,7 +1722,7 @@ func _slide_over(body: Control, left_at: float) -> Control:
 func _over_head(kicker: String, kicker_col: Color, title: String) -> Control:
 	var v = VBoxContainer.new(); v.add_theme_constant_override("separation", 0)
 	var h = row0(0); h.add_child(tl(kicker, 17, 24, kicker_col, GS.sheet_medium())); h.add_child(spacer())
-	h.add_child(tbtn("Close", 17, 24, _close_overlay, "Esc"))
+	h.add_child(tbtn("Close", 17, 24, _close_overlay))
 	v.add_child(h); v.add_child(gap(8))
 	v.add_child(_sheet_name(title, 32, OVER_W - COL_PAD * 2) if kicker == "Nemesis" else _sheet_words(title, 28, GS.TEXT, true))
 	return v
@@ -1705,6 +1801,13 @@ func _map_key() -> Control:
 	head.call("This sector")
 	body.add_child(_over_text("[b]" + esc(S["holder"]) + "[/b] hold it. " + esc(S["holder_blurb"]), 17))
 	if S["cond_n"] != "": body.add_child(_over_text("[b]" + esc(S["cond_n"]) + "[/b] " + esc(S["cond_d"]), 17))
+	if int(C.RUN["sector"]) == 1: Kit.append_text(body, ROUTE_TEACHING, "Sector intro", "briefing", k)
+	if is_same(_sector_detail_run, C.RUN) and _sector_detail_number == int(C.RUN["sector"]):
+		for line in _sector_extra: Kit.append_text(body, line, "Sector intro", "voice", k)
+	elif _story() != null:
+		var index := int(C.RUN["sector"]) - 1
+		Kit.append_text(body, _story().said(str(C.RUN["admiral"]), "sector", C.RUN, index), "Sector intro", "voice", k)
+		if index > 0: Kit.append_text(body, _story().sector_cond_line(C.RUN), "Sector intro", "voice", k)
 	if S["rivals"].size() > 0: body.add_child(_over_text("[b]Rival raiders[/b] " + esc(", ".join(PackedStringArray(S["rivals"]))) + ". About one ordinary fight in five comes from a rival outside the sector's main enemy; its row and its card say so.", 17))
 	var cs: Array = []
 	for p in S["cores"]: cs.append(esc(p["short"]))
@@ -1725,8 +1828,8 @@ func _map_key() -> Control:
 		for r in RN["relics"]: body.add_child(_over_text("[b]" + esc(r["n"]) + "[/b] " + esc(r["d"]), 17))
 	else: body.add_child(_over_text("[b]" + term("relics", true) + "[/b] None yet. Elite fleets and flagships carry it.", 17))
 	if RN["hold"] > 0: body.add_child(_over_text(str(RN["hold"]) + " refit" + ("s" if RN["hold"] > 1 else "") + " in the hold.", 17))
-	head.call("Controls")
-	body.add_child(_over_text("Point at a stop to preview it. Click a stop or route, or press its number to pick it. Double-click a stop or route, or press Enter or Space to jump to the picked stop. Click or press Space to skip the flight. Scroll to zoom, right-drag or use WASD to pan, and press Home to reset.", 17))
+	var controls := Kit.disclosure(body, "Controls", "Help", k)
+	_help_keys(controls)
 	head.call("Settings")
 	var sr = row0(32)
 	sr.add_child(tbtn("Map detail: " + ("High" if map_quality != "low" else "Low"), 17, 24, func(): set_map_quality("low" if map_quality != "low" else "high"),
@@ -1810,20 +1913,24 @@ func _fleet(d: Dictionary) -> Control:
 # Issue 1449: a "Full specs" link under a shipyard card opens the full specification (FleetManifest.spec_lines) in place.
 # Open drawers are UI state only (no campaign action), so the card stays short until the player asks.
 var spec_open := {}
-# The short card lines read the same derived ship as the drawer, so the card and its specs never disagree (faction weapon
-# names, fleet-wide bonuses): CP, hull, shields, speed, turns, guns with arcs, the ability name.
+# Stats here and in Full specs come from the same derived ship.
+func _hull_facts(hull: Dictionary, hp, shields, speed) -> String:
+	var points = hull["cp"]
+	return "%s command point%s. Hull %s, shields %s, speed %s." % [
+		C.numstr(points), "" if float(points) == 1.0 else "s", C.hull_text(hp), C.numstr(shields), C.numstr(speed)]
+
+
 func _hull_summary(parent: VBoxContainer, ship: Dictionary, key: String) -> void:
 	var t = C.HULLS[ship["tpl"]]; var d = C.derive(ship)
-	parent.add_child(lbl(C.numstr(t["cp"]) + " CP. Hull " + C.hull_text(d["maxHp"]) + ", shields " + C.numstr(d["shMax"]) + ", speed " + C.numstr(d["speed"]) + ", turns " + C.numstr(d["turns"]) + ".", 17, BONE2))
-	var ws = []
-	for w in d["weapons"]: ws.append(str(w["n"]) + " (" + ("turret" if w["arc"] == "T" else str(C.ARC_NAME.get(w["arc"], w["arc"])).to_lower()) + ")")
-	parent.add_child(lbl(", ".join(PackedStringArray(ws)) + ".", 17, BONE2))
-	parent.add_child(lbl("Ability: " + (str(C.ABILITIES[t["ab"]]["n"]) if C.jt(t.get("ab")) and C.ABILITIES.has(t["ab"]) else "none"), 17, BONE3))
+	parent.add_child(_plain(_hull_facts(t, d["maxHp"], d["shMax"], d["speed"]), "Shipyard list", "stats", BONE2))
+	var captain := str(ship["cap"].get("full_name", ""))
+	parent.add_child(_plain("Captain: " + ("Fresh on purchase" if captain == "" else captain), "Shipyard summary", "captain", BONE2))
 	_spec_drawer(parent, ship, key)
 func _spec_drawer(parent: VBoxContainer, ship: Dictionary, key: String) -> void:
 	var open: bool = spec_open.get(key, false)
 	var b = Button.new(); b.text = ("Hide specs" if open else "Full specs") + "  " + ("▴" if open else "▾"); b.flat = true
-	b.alignment = HORIZONTAL_ALIGNMENT_LEFT; b.focus_mode = Control.FOCUS_ALL; b.add_theme_font_size_override("font_size", int(px(17)))
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT; b.focus_mode = Control.FOCUS_ALL
+	Kit.set_text_role(b, "Full specs", "action", k)
 	b.add_theme_color_override("font_color", BLUE); b.add_theme_color_override("font_hover_color", BONE)
 	b.set_meta("spec_key", key)
 	parent.add_child(b)
@@ -1832,13 +1939,9 @@ func _spec_drawer(parent: VBoxContainer, ship: Dictionary, key: String) -> void:
 		spec_open[key] = not spec_open.get(key, false); box.visible = spec_open[key]
 		b.text = ("Hide specs" if box.visible else "Full specs") + "  " + ("▴" if box.visible else "▾"))
 	for line in FleetManifest.spec_lines(C, ship):
-		match line["k"]:
-			"shield": box.add_child(lbl(line["t"], 17, GS.GLACIER))
-			"captain": box.add_child(lbl(line["t"], 17, VERD))
-			"ability": box.add_child(lbl("Ability: " + str(line["t"]), 17, BONE, font_semi))
-			"ability_d": box.add_child(lbl(line["t"], 17, BONE2))
-			"weapon": box.add_child(lbl(line["t"], 17, BONE, font_semi))
-			_: box.add_child(lbl(line["t"], 17, BONE2))
+		var role := str(line["k"])
+		var tint: Color = {"shield": GS.GLACIER, "captain": VERD, "ability": BONE, "weapon": BONE}.get(role, BONE2)
+		Kit.append_text(box, line["t"], "Full specs", role, k, tint)
 func _preview_row(rows: Array, stat_key: String) -> Dictionary:
 	for row in rows:
 		if row["stat_key"] == stat_key: return row
@@ -1889,15 +1992,22 @@ func _legacy() -> Control:
 	# the heading beside the four numbers that carry between runs
 	var head = hbox(32); v.add_child(head)
 	var hcol = vbox(6); hcol.size_flags_horizontal = Control.SIZE_EXPAND_FILL; head.add_child(hcol)
-	hcol.add_child(Kit.heading("Progression", 44, k))
+	hcol.add_child(_plain("PROGRESSION", "Progression", "title", BONE, Kit.head_font()))
 	var rb = ColorRect.new(); rb.color = GS.MAP_EMBER; rb.custom_minimum_size = Vector2(px(72), maxi(2, px(3))); rb.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN; rb.mouse_filter = Control.MOUSE_FILTER_IGNORE; hcol.add_child(rb)
 	for r in [["Runs launched", C.numstr(st["runs"]), BONE], ["Deepest sector", C.numstr(C.z0(st.get("best"))), BONE], ["Runs won", C.numstr(st["wins"]), BONE], ["Renown", C.numstr(C.z0(M.get("renown"))), GS.MAP_EMBER]]:
-		head.add_child(_readout(r[0], r[1], r[2], true))
-	var tabs = hbox(6)
+		var readout := vbox(0)
+		readout.add_child(_plain(r[1], "Progression", "value", r[2], font_num_b))
+		var name_line := _plain(r[0], "Progression", "label", BONE2)
+		name_line.autowrap_mode = TextServer.AUTOWRAP_OFF
+		readout.add_child(name_line)
+		head.add_child(readout)
+	var tabs = flow(6)
+	tabs.name = "ProgressionTabs"
 	for t in [["variants", "Hull variants"], ["legacy", "Legacy"], ["mastery", "Admiral mastery"], ["favour", "Core sync"], ["heat", "Threat"], ["fallen", "Hall of the fallen"]]:
 		if _find(_acts, "progTab", t[0]).is_empty(): continue
 		var tt = t[0]
 		var tb = Kit.tab_button(t[1], k, C.prog_tab == tt, GS.MAP_EMBER, func(): _campaign_action("progTab", tt))
+		Kit.set_text_role(tb, "Progression", "heading", k, "action")
 		press_tag(tb, "progTab", tt); tabs.add_child(tb)
 	var stc = _story()
 	if stc != null:   # story layer: the Career screen (records, medals, titles, history)
@@ -1905,7 +2015,11 @@ func _legacy() -> Control:
 	v.add_child(tabs)
 	match C.prog_tab:
 		"variants":
-			v.add_child(rich(c("Spend renown to add a variant hull to your faction's shipyards. It sits beside the standard hull whenever that hull is in stock. ", BONE2) + c("You have " + C.numstr(C.z0(M.get("renown"))) + " renown.", BONE) + c(" Renown comes from every run: battles, elites, flagships and sectors reached, plus 10% per Threat level.", BONE2), 17))
+			v.add_child(_plain("Spend renown to unlock hull variants in your faction's shipyards.", "Progression", "lead", BONE2))
+			var renown := Kit.disclosure(v, "How renown works", "Progression", k)
+			Kit.append_text(renown, "Renown comes from every run: battles, elites, flagships and sectors reached, plus 10% per Threat level.", "Progression", "detail", k)
+			Kit.append_text(renown, "Earn 2 per win, 4 extra per elite, 15 extra per flagship, 1 per 4 kills, and 5 per sector reached after the first.", "Progression", "detail", k)
+			Kit.append_text(renown, "A variant sits beside the standard hull whenever that hull is in stock.", "Progression", "detail", k)
 			for f in C.favFirst():
 				var vs = []
 				for vid in C.HULL_VARIANTS.keys():
@@ -1915,10 +2029,21 @@ func _legacy() -> Control:
 				var cards = flow()
 				for vid in vs:
 					var hv = C.HULL_VARIANTS[vid]; var own = C.jt(M["variants"].get(vid)); var t = C.HULLS[vid]
-					var cv = card(own, 320); cv[1].add_child(lbl(hv["n"], 20, BONE, font_semi)); cv[1].add_child(lbl("Variant of the " + str(C.HULLS[hv["base"]]["n"]), 17, BONE3)); cv[1].add_child(lbl(hv["d"], 18, BONE2))
-					var ws = []
-					for e in t["w"]: ws.append(str(C.W_[e[0]]["n"]) + " (" + ("turret" if e[1] == "T" else str(C.ARC_NAME.get(e[1], e[1])).to_lower()) + ")")
-					cv[1].add_child(lbl(C.numstr(t["cp"]) + " CP. Hull " + C.hull_text(t["hp"]) + ", shields " + C.numstr(t["sh"]) + ", speed " + C.numstr(t["sp"]) + ". " + ", ".join(PackedStringArray(ws)) + ".", 17, BONE2))
+					var cv = card(own, 320)
+					cv[1].add_child(_plain(hv["n"], "Progression", "card name", BONE, font_semi))
+					cv[1].add_child(_plain("Variant of the " + str(C.HULLS[hv["base"]]["n"]), "Progression", "subtype", BONE3))
+					var effect := str(hv["d"])
+					var preview := Kit.role_preview(effect, "Progression", "effect", k)
+					cv[1].add_child(preview)
+					var specs := Kit.disclosure(cv[1], "Full specs", "Progression", k)
+					Kit.append_text(specs, effect, "Progression", "detail", k)
+					var base = C.HULLS[hv["base"]]
+					for entry in [[t, "Variant"], [base, "Standard"]]:
+						var hull: Dictionary = entry[0]
+						specs.add_child(_plain(entry[1], "Progression", "label", BONE, font_semi))
+						specs.add_child(_plain(_hull_facts(hull, hull["hp"], hull["sh"], hull["sp"]), "Progression", "stats", BONE2))
+						for e in hull["w"]:
+							specs.add_child(_plain("%s · %s" % [C.W_[e[0]]["n"], C.ARC_NAME.get(e[1], e[1])], "Full specs", "weapon", BONE2))
 					if own: cv[1].add_child(lbl("In your shipyards", 18, VERD))
 					elif C.jt(hv.get("arc")): cv[1].add_child(lbl("Finish the " + str(C.FACTIONS[hv["arc"]]["n"]) + " story to unlock", 17, BONE3))
 					else: add(cv[1], abtn("Unlock for " + C.numstr(hv["cost"]) + " renown", "buyVariant", vid))
@@ -1929,7 +2054,10 @@ func _legacy() -> Control:
 			var lc = flow()
 			for id in C.LEGACY.keys():
 				var u = C.LEGACY[id]; var own = C.jt(M["unlocked"].get(id)); var lock = C.jt(u.get("req")) and not C.jt(M["unlocked"].get(u["req"]))
-				var cv = card(own, 300); cv[1].add_child(lbl(u["n"], 20, BONE, font_semi)); cv[1].add_child(lbl(u.get("group", ""), 17, BONE3)); cv[1].add_child(lbl(u["d"], 18, BONE2))
+				var cv = card(own, 300)
+				cv[1].add_child(_plain(u["n"], "Progression", "card name", BONE, font_semi))
+				cv[1].add_child(_plain(u.get("group", ""), "Progression", "subtype", BONE3))
+				_progression_effect(cv[1], u["d"])
 				if own: cv[1].add_child(lbl("Unlocked", 18, VERD))
 				elif lock: cv[1].add_child(lbl("Needs " + str(C.LEGACY[u["req"]]["n"]) + " first", 17, BONE3))
 				else: add(cv[1], abtn("Unlock for " + C.numstr(u["cost"]) + " renown", "buyLegacy", id))
@@ -1939,7 +2067,11 @@ func _legacy() -> Control:
 			v.add_child(lbl("Every run levels up the admiral who led it: 1 per battle won, 2 per elite, 5 per flagship and 10 for a victory.", 17, BONE2))
 			var mc = flow()
 			for i in range(1, C.MASTERY_PERKS.size()):
-				var cv = card(false, 300); cv[1].add_child(lbl("Level " + str(i) + ": " + str(C.MASTERY_PERKS[i]["n"]), 19, BONE, font_semi)); cv[1].add_child(lbl(C.MASTERY_PERKS[i]["d"], 18, BONE2)); cv[1].add_child(lbl(C.numstr(C.MASTERY_XP[i]) + " mastery", 17, BONE3)); mc.add_child(cv[0])
+				var cv = card(false, 300)
+				cv[1].add_child(_plain("Level " + str(i) + ": " + str(C.MASTERY_PERKS[i]["n"]), "Progression", "card name", BONE, font_semi))
+				_progression_effect(cv[1], C.MASTERY_PERKS[i]["d"])
+				cv[1].add_child(_plain(C.numstr(C.MASTERY_XP[i]) + " mastery", "Progression", "label", BONE3))
+				mc.add_child(cv[0])
 			var cv_m = card(false, 300); cv_m[1].add_child(lbl("Capstone mastery", 19, BONE, font_semi)); cv_m[1].add_child(lbl("Choose a Command evolution at level 8 (230 XP), then keep deepening it at 320, 440 and 600 XP.", 18, BONE2)); mc.add_child(cv_m[0])
 			v.add_child(mc)
 			for f in C.favFirst():
@@ -1965,7 +2097,10 @@ func _legacy() -> Control:
 			v.add_child(lbl("Threat is open. Pick rules on the admiral screen before a run; each level adds 10% renown." if heat_open else "Lose a run to open Threat.", 17, BONE2))
 			var hc = flow()
 			for kk in C.HEAT.keys():
-				var cv = card(false, 300); cv[1].add_child(rich("[b]" + esc(C.HEAT[kk]["n"]) + "[/b] " + c("+" + C.numstr(C.HEAT[kk]["w"]), BONE3), 19)); cv[1].add_child(lbl(C.HEAT[kk]["d"], 18, BONE2)); hc.add_child(cv[0])
+				var cv = card(false, 300)
+				cv[1].add_child(_plain(str(C.HEAT[kk]["n"]) + " · +" + C.numstr(C.HEAT[kk]["w"]), "Progression", "card name", BONE, font_semi))
+				_progression_effect(cv[1], C.HEAT[kk]["d"])
+				hc.add_child(cv[0])
 			v.add_child(hc); v.add_child(Kit.section("Best Threat won", k))
 			var bc = flow()
 			for f in C.RUN_FACTIONS:
@@ -1981,6 +2116,12 @@ func _legacy() -> Control:
 					fc2.add_child(_fallen_card(f))
 				v.add_child(fc2)
 	return v   # Back sits in the page's fixed bar (_kit_page)
+
+
+func _progression_effect(parent: Control, effect: String) -> void:
+	# Effects that define the choice (especially Threat) stay whole. Longer
+	# rules get small blocks rather than losing their last condition.
+	Kit.append_text(parent, effect, "Progression", "effect", k)
 
 
 func _fallen_card(entry: Dictionary) -> Control:
@@ -2043,26 +2184,73 @@ const HELP := [
 	["Between battles", "Hull damage persists between battles. Dock at shipyards to repair, buy hulls, fit modules, or upgrade ship Marks. Captains earn XP and pick perks on promotion, while Salvage grants permanent fleet-wide bonuses for the run."],
 	["Keys", "Plan each ship's turn on its ghost: click a blue hex to move it, Q/E to turn it, click enemies to aim. Enter (or a second click on the hex or a target) plays the plan, Space ends the ship. Tab next ship, Backspace take back the plan's last step (with no plan, the last move, until the ship fires), 1 to 6 aim one weapon, B brace, V firing arcs, Esc clears the plan. On campaign screens: Tab and the arrow keys move between buttons, Enter presses, Esc closes a dialog, 1 to 9 pick a dialog's choices."]]
 # How to play: an index of the sections on the left (a link scrolls to its section), the text in one readable column.
+var _help_topic := "The run"
+
+
 func _help() -> Control:
-	var outer = hbox(40)
-	var idx = vbox(4); idx.custom_minimum_size.x = px(240); idx.size_flags_vertical = Control.SIZE_SHRINK_BEGIN; outer.add_child(idx)
-	var v = vbox(10); v.size_flags_horizontal = Control.SIZE_EXPAND_FILL; outer.add_child(v)
-	v.add_child(Kit.heading("How to play", 44, k))
-	var rb = ColorRect.new(); rb.color = GS.MAP_EMBER; rb.custom_minimum_size = Vector2(px(72), maxi(2, px(3))); rb.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN; rb.mouse_filter = Control.MOUSE_FILTER_IGNORE; v.add_child(rb)
-	idx.add_child(Kit.section("Sections", k))
-	var first = Kit.link("The run", k, Callable(), 18); first.alignment = HORIZONTAL_ALIGNMENT_LEFT; idx.add_child(first)
-	var text_w = (minf(get_viewport().get_visible_rect().size.x - px(DESK_PAD) * 2, float(px(1120))) - px(280)) / k
-	var anchors = []
-	for h in HELP:
-		if h[0] != "":
-			var sh = Kit.section(str(h[0]), k); v.add_child(sh)
-			var lk = Kit.link(str(h[0]), k, Callable(), 18); lk.alignment = HORIZONTAL_ALIGNMENT_LEFT; idx.add_child(lk); anchors.append([lk, sh])
-		var l = Kit.label(str(h[1]), 18, k, GS.TEXT2, null, true, minf(text_w, 820.0)); l.size_flags_horizontal = Control.SIZE_EXPAND_FILL; v.add_child(l)
-	first.pressed.connect(func(): if _page_scroll != null: _page_scroll.scroll_vertical = 0)
-	for a in anchors:
-		var target: Control = a[1]
-		(a[0] as Button).pressed.connect(func(): if _page_scroll != null: _page_scroll.scroll_vertical = int(target.position.y + v.position.y))
-	return outer
+	var page := vbox(14)
+	page.add_child(_plain("HOW TO PLAY", "Help", "title", BONE, Kit.head_font()))
+	page.add_child(GS.rule(k))
+	var compact := get_viewport().get_visible_rect().size.x / k < 880.0
+	var outer: BoxContainer = vbox(14) if compact else hbox(28)
+	page.add_child(outer)
+	var idx: Container = flow(6) if compact else vbox(4)
+	idx.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	outer.add_child(idx)
+	var v := vbox(10)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	outer.add_child(v)
+	var topics := {"The run": []}
+	var topic := "The run"
+	for entry in HELP:
+		if entry[0] != "":
+			topic = entry[0]
+			topics[topic] = []
+		topics[topic].append(entry[1])
+	for name in topics:
+		var b := Kit.tab_button(name, k, name == _help_topic, GS.MAP_EMBER, _select_help.bind(str(name)))
+		b.name = "Help_" + str(name).replace(" ", "_").validate_node_name()
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		Kit.set_text_role(b, "Help", "heading", k, "action")
+		idx.add_child(b)
+	v.add_child(_plain(_help_topic.to_upper(), "Help", "heading", BONE, Kit.head_font()))
+	if _help_topic == "Keys": _help_keys(v)
+	else:
+		for paragraph in topics[_help_topic]: Kit.append_text(v, paragraph, "Help", "body", k)
+	return page
+
+
+func _select_help(topic: String) -> void:
+	_help_topic = topic
+	if is_instance_valid(_page_scroll): _page_scroll.scroll_vertical = 0
+	_dirty = true
+
+
+func _help_keys(v: VBoxContainer) -> void:
+	for group in [
+		["Battle", [["Turn the ghost", "Q / E"], ["Play the plan", "Enter"], ["End the ship", "Space"], ["Take back the last step", "Backspace"]]],
+		["Campaign", [["Move focus", "Tab / arrows"], ["Confirm", "Enter"], ["Close a dialog", "Esc"], ["Pick a dialog choice", "1 to 9"]]],
+		["Map", [["Pick a route", "1 to 9"], ["Jump", "Enter / Space"], ["Skip flight", "Space / click"], ["Zoom", "Scroll"], ["Pan", "WASD / right drag"], ["Reset view", "Home"]]],
+		["Fleet", [["Faction action", "C"], ["Refit hold", "H"], ["Done", "Enter"], ["Back", "Esc"]]],
+		["Debrief and Career", [["Core sync / Nemesis lesson", "S / L"], ["The record / spend renown", "R / P"], ["Full receipt / hull rewards", "B / V"], ["Admiral line / fleet", "A / F"], ["Switch Career tabs", "1 to 5"]]],
+	]:
+		v.add_child(_plain(group[0].to_upper(), "Help", "heading", BONE2, font_caps, "label"))
+		for pair in group[1]:
+			var row := hbox(12)
+			var label := _plain(pair[0], "Help", "label", BONE2)
+			label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(label)
+			var key := _plain(pair[1], "Help", "key", BONE, font_num)
+			key.autowrap_mode = TextServer.AUTOWRAP_OFF
+			row.add_child(key)
+			v.add_child(row)
+	var battle := Kit.disclosure(v, "More battle controls", "Help", k)
+	Kit.append_text(battle, HELP[-1][1], "Help", "detail", k)
+	Kit.append_text(v, "Click a route to select it and double-click to jump. Point at any stop to preview it, or open Route details for the selected stop.", "Help", "detail", k)
+	var tips := Kit.disclosure(v, "First-use tips", "Help", k)
+	for tip in CampaignTips.CARDS:
+		tips.add_child(_plain(tip[1], "Help", "heading", BONE, font_caps, "label"))
+		Kit.append_text(tips, tip[2], "Help", "body", k)
 
 # ---------------- run end ----------------
 # Debrief presentation reads the paid receipt. Local selections never write the profile.
@@ -2308,6 +2496,8 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 			v.add_child(lbl("Captains lost this run: " + ", ".join(PackedStringArray(nm)) + ".", 18, GS.TEXT2))
 	if section == "nemesis": _end_nem(v, R)
 	if section == "record":
+		var ending: String = C.runEnding(R, victory, bool(d["abandoned"]))
+		if ending != "": Kit.append_text(v, ending, "Run debrief", "ending", k)
 		for teaching_card in CampaignTips.CARDS:
 			if teaching_card[0] == "c_loss": v.add_child(lbl(str(teaching_card[2]), 18, GS.TEXT2))
 		v.add_child(lbl(_story_text(), 18, _story_col()))
@@ -2346,42 +2536,58 @@ func _tree_name(key: String) -> String:
 	return str(pair[c2]["n"]) if c2 < pair.size() else key
 func _lineage_node(n) -> Control:
 	var chosen = n["state"] == "chosen"; var cv = card(chosen, 300); var col = cv[1]
-	col.add_child(lbl(n["n"], 19, BONE, font_semi)); col.add_child(lbl(n["d"], 18, BONE2))
+	col.add_child(_plain(n["n"], "Lineage", "skill name", BONE, font_semi))
+	var effect := str(n["d"]).strip_edges()
+	var full := effect.left(1).to_upper() + effect.substr(1)
+	var cue: String = {
+		"Chalked Firing Lanes": "Flank volleys gain +15% damage.",
+		"Held on the Roll": "On Command, hold one ship's volley until it moves.",
+	}.get(n["n"], full)
+	var preview := Kit.role_preview(cue, "Lineage", "effect", k, BONE2, "effect")
+	preview.autowrap_mode = TextServer.AUTOWRAP_OFF
+	preview.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	col.add_child(preview)
+	var detail := Kit.disclosure(col, "Skill details", "Lineage", k)
+	Kit.append_text(detail, full, "Lineage", "detail", k)
 	var labels = {"chosen": "Recorded", "locked": "Locked until reset", "available": "Choose this skill", "future": "Not yet available"}
-	add(col, abtn(labels[n["state"]], "offerLineage", n["key"], n["state"] == "available"))
-	if n["state"] == "locked": cv[0].modulate.a = 0.55
+	if n["state"] == "available":
+		add(col, abtn(labels[n["state"]], "offerLineage", n["key"], true))
+	else:
+		col.add_child(_plain(labels[n["state"]], "Lineage", "state", BONE2))
 	return cv[0]
 func _lineage(id) -> Control:
 	var v = vbox(12); var tree = C.LINEAGE_TREES[id]; var build = C.lineageBuild(id); var nodes = C.lineageNodes(id); var level = C.masteryLevel(id)
 	v.add_child(Kit.section("Lineage", k))
-	v.add_child(Kit.heading(str(C.ADMIRALS[id]["n"]), 44, k))
+	v.add_child(_plain(str(C.ADMIRALS[id]["n"]).to_upper(), "Lineage", "title", BONE, Kit.head_font()))
 	var _lin_lead: String = {"voidsworn": "Chalked into Vesper's fleet doctrine.", "hegemony": "Logged into Meridian command doctrine.", "corsair": "Passed down through the Ashfall dens.", "chorus": "The next brood keeps the taste in its neural sacs.", "ithar": "Recorded in optical glass.", "deathless": "Committed permanently to the Archive."}.get(str(C.ADMIRALS[id].get("fac", "")), "Recorded in fleet doctrine.")
-	v.add_child(lbl(_lin_lead + " Pick one branch skill at levels 5, 6, and 7; its partner locks until you reset this line.", 17, BONE2))
+	v.add_child(_plain("Pick one branch skill at levels 5, 6, and 7; its partner locks until you reset this line.", "Lineage", "body", BONE2))
 	v.add_child(_mastery_bar(id))
-	v.add_child(lbl(str(maxi(0, mini(3, level - 4) - build["picks"].size())) + " branch picks ready. Capstone at level 8 (230 XP).", 17, BONE2))
-	v.add_child(lbl("Command skills and capstones use " + str(C.ADMIRALS[id]["cmd"]["n"]) + ", the primary Command. Fleet and flagship branches open their first tier.", 17, BONE3))
+	v.add_child(_plain(str(maxi(0, mini(3, level - 4) - build["picks"].size())) + " branch picks ready. Capstone at level 8 (230 XP).", "Lineage", "hint", BONE2))
+	var rules := Kit.disclosure(v, "Lineage details", "Lineage", k)
+	Kit.append_text(rules, _lin_lead + " Command skills and capstones use " + str(C.ADMIRALS[id]["cmd"]["n"]) + ", the primary Command. Fleet and flagship branches open their first tier.", "Lineage", "detail", k)
 	if not C.lineageBetweenRuns(): v.add_child(lbl("Finish or abandon your saved run before changing this line.", 17, BLOOD))
-	var columns = flow(16); var trunk = vbox(8); trunk.custom_minimum_size.x = px(300)
-	trunk.add_child(lbl("Trunk: levels 1 to 4", 20, BONE, font_semi))
-	for i in range(1, C.MASTERY_PERKS.size()):
-		var cv = card(false, 300); cv[1].add_child(lbl(str(i) + ". " + str(C.MASTERY_PERKS[i]["n"]), 19, BONE, font_semi)); cv[1].add_child(lbl(C.MASTERY_PERKS[i]["d"], 18, BONE2)); cv[1].add_child(lbl(C.numstr(C.MASTERY_XP[i]) + " XP: " + ("earned" if level >= i else "not yet earned"), 17, BONE3)); trunk.add_child(cv[0])
-	columns.add_child(trunk)
 	for b in tree["branches"].keys():
-		var col = vbox(8); col.custom_minimum_size.x = px(300)
-		var glyph = {"A": "[+] Command", "B": "[=] Fleet", "C": "[*] Flagship and line"}
-		col.add_child(lbl(glyph[b] + ": " + str(tree["branches"][b]["n"]), 20, BONE, font_semi))
+		var glyph = {"A": "Command", "B": "Fleet", "C": "Flagship and line"}
+		var branch := str(tree["branches"][b]["n"])
+		v.add_child(_plain(glyph[b] if glyph[b] == branch else glyph[b] + ": " + branch, "Lineage", "heading", BONE, font_semi, "label"))
 		for t in range(tree["branches"][b]["tiers"].size()):
-			col.add_child(lbl("Tier " + str(t + 1), 18, BONE3))
+			v.add_child(_plain("Tier " + str(t + 1), "Lineage", "state", BONE2))
+			var pair := flow(12)
 			for n in nodes:
-				if n["branch"] == b and n["tier"] == t + 1: col.add_child(_lineage_node(n))
-		columns.add_child(col)
-	v.add_child(columns)
+				if n["branch"] == b and n["tier"] == t + 1: pair.add_child(_lineage_node(n))
+			v.add_child(pair)
 	var cap = panel(BONE3, IRON, 16); var capv = vbox(8); cap.add_child(capv)
 	capv.add_child(lbl("Level 8: Command evolution", 23, BONE, font_goth)); var capnodes = flow()
 	for n in nodes:
 		if n["branch"] == "cap": capnodes.add_child(_lineage_node(n))
 	capv.add_child(capnodes); capv.add_child(_capstone_mastery(id)); v.add_child(cap)
-	v.add_child(lbl("Reset clears all branch picks and the capstone. XP and trunk perks stay. This line has been reset " + C.numstr(build["respecs"]) + " times. You have " + C.numstr(C.z0(C.META.get("renown"))) + " renown.", 18, BONE3))
+	var trunk := Kit.disclosure(v, "Trunk: levels 1 to 4", "Lineage", k)
+	for i in range(1, C.MASTERY_PERKS.size()):
+		var perk: Dictionary = C.MASTERY_PERKS[i]
+		trunk.add_child(_plain(str(i) + ". " + str(perk["n"]), "Lineage", "skill name", BONE, font_semi))
+		Kit.append_text(trunk, perk["d"], "Lineage", "detail", k)
+		trunk.add_child(_plain(C.numstr(C.MASTERY_XP[i]) + " XP: " + ("earned" if level >= i else "not yet earned"), "Lineage", "state", BONE2))
+	Kit.append_text(v, "Reset clears all branch picks and the capstone. XP and trunk perks stay. This line has been reset " + C.numstr(build["respecs"]) + " times. You have " + C.numstr(C.z0(C.META.get("renown"))) + " renown.", "Lineage", "detail", k)
 	return v   # Back (to Admiral mastery) and Reset line sit in the page's fixed bar (_kit_page)
 func _capstone_effect(i: int) -> String:
 	var value = C.CAPSTONE_MASTERY_PERKS[i].get("d")
@@ -2418,7 +2624,7 @@ func _modal(md: Dictionary) -> void:
 	_modal_acts = md["acts"].duplicate(); var acts = _modal_acts; var d = md["data"]
 	var report: bool = md["kind"] in ["victory", "defeat_report"]
 	var view_size := get_viewport().get_visible_rect().size
-	var width := clampf(view_size.x / k - 72.0, 260.0, 1040.0) if report else 700.0
+	var width := minf(1040.0 if report else 700.0, maxf(160.0, view_size.x / k - 72.0))
 	if md["kind"] == "victory":
 		# Taking a prize can fill the room a tow had when the battle ended.
 		for i in range(d["wrecks"].size()):
@@ -2430,11 +2636,18 @@ func _modal(md: Dictionary) -> void:
 	var cc = CenterContainer.new(); cc.set_anchors_preset(Control.PRESET_FULL_RECT); modal_box.add_child(cc)
 	cc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var box = shell_panel(20)   # a dialog: one matte panel (chamfers, scanline, bevel, brackets); its words sit on wells (_well_text)
+	box.name = "CampaignDialog"
+	var stack := vbox(8)
+	box.add_child(stack)
 	var sc = ScrollContainer.new(); sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.follow_focus = true
 	_modal_scroll = sc
-	var v = vbox(8); v.custom_minimum_size.x = px(width); v.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sc.add_child(v); box.add_child(sc); cc.add_child(box)
-	var h2 = func(t: String): v.add_child(lbl(t.to_upper(), 27, BONE, font_goth))
-	var p = func(t: String, col: Color = BONE): v.add_child(lbl(t, 17, col))
+	var v = vbox(8); v.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sc.add_child(v); stack.add_child(sc); cc.add_child(box)
+	sc.custom_minimum_size.x = px(width)
+	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE
+	var screen := "Sector intro" if md["kind"] in ["intro", "sector"] else ("Prizes" if md["kind"] == "prize" else "Modals")
+	var h2 = func(t: String): v.add_child(_plain(t.to_upper(), screen, "title", BONE, font_goth, "display"))
+	var p = func(t: String, col: Color = BONE): Kit.append_text(v, t, screen, "story" if md["kind"] == "event" else "body", k, col)
 	var R = C.RUN
 	match md["kind"]:
 		"lineagePick":
@@ -2445,26 +2658,44 @@ func _modal(md: Dictionary) -> void:
 			v.add_child(foot([abtn("Back", "closeModal", "", false, false, acts), fin("Reset for " + C.numstr(d["cost"]) + " renown", "confirmRespec", d["id"], acts)]))
 		"intro", "sector":
 			var F = C.FACTIONS[d["fac"]]
-			if md["kind"] == "intro":
-				h2.call("Sector I"); v.add_child(rich("The " + C.runWord() + " crosses into contested space. Long-range scans confirm [b]" + esc(F["n"]) + "[/b] activity along every jump route.", 17))
-			else:
-				h2.call("Sector " + C.roman(R["sector"]) + ((": " + str(C.REGIONS[d["region"]]["n"])) if d.get("region") != null and C.REGIONS.has(d["region"]) else ""))
-				v.add_child(rich("With the flagship broken, the fleet jumps deeper. Fleet command expands: [b]" + c("+3 command points", VERD) + "[/b], and crews patch 40% of every hull during the transit.", 17))
-				v.add_child(rich("Scanners confirm [b]" + esc(F["n"]) + "[/b] ahead.", 17))
-			if md["kind"] == "intro": p.call(F.get("blurb", ""), BONE2)
+			var intro: bool = md["kind"] == "intro"
+			var region := str(d.get("region", R["map"].get("region", "")))
+			var region_name := str(C.REGIONS.get(region, {}).get("n", ""))
+			h2.call("Sector " + C.roman(R["sector"]) + (": " + region_name if region_name != "" else ""))
+			v.add_child(_plain("Scanners confirm " + str(F["n"]) + " ahead.", screen, "label", BONE))
+			if not intro:
+				v.add_child(_plain("Command points: +3", screen, "command points", VERD))
+				v.add_child(_plain("Crews patch 40% of every hull during the transit.", screen, "body", BONE2))
+			if d["cond"] != null:
+				var effects: String = {
+					"Ion season": "Shields recharge 25% slower on both sides.",
+					"Dark sector": "More nebula hexes. −15 to hit inside.",
+					"Wreck belt": "More debris hexes. −10 to hit inside. Battle pay +15%.",
+					"War zone": "Reinforcements may help either side. Battle pay +20%.",
+					"Scarcity": "Yard prices +20%. Repairs restore 25% less. Battle pay +25%.",
+				}.get(d["cond"]["n"], d["cond"]["d"])
+				v.add_child(_plain(str(d["cond"]["n"]) + ": " + effects, screen, "detail", BONE2))
+			_sector_detail_run = R
+			_sector_detail_number = int(R["sector"])
+			_sector_extra = _story_text().split("\n", false)
 			if md["kind"] == "sector" and d.get("adapt") != null and d.get("adaptFac") != null and C.nemCanReturn(d["adaptFac"]):
 				var na = d["adapt"]; var nf = d["adaptFac"]
 				# the Nemesis adaptation: its own well with the reserved red bar and the NEMESIS tag, as the battle's Nemesis block
 				var aw = blk(ALERT, 5, 14, 10); aw[0].set_meta("keep", true)
 				var ah = hbox(8); ah.add_child(tagl("Nemesis", ALERT, true)); ah.add_child(lbl("ADAPTED TO YOU", 17, BONE, font_caps, false)); aw[1].add_child(ah)
-				aw[1].add_child(rich(c(esc(str(d.get("adaptWho", ""))) + " has adapted: ", BONE2) + "[b]" + c(esc(C.nemAdaptName(na, nf)), BLOOD) + "[/b] " + c("(" + esc(str(d.get("adaptWhy", ""))) + ")", BONE3), 17))
-				aw[1].add_child(rich(c("If you meet this hunter again: " + esc(C.nemAdaptDesc(na, nf)), BONE2), 18))
-				if str(d.get("adaptLine", "")) != "": aw[1].add_child(rich("[i]" + c(esc(str(d["adaptLine"])), BLOOD) + "[/i]", 17))
+				Kit.append_text(aw[1], str(d.get("adaptWho", "")) + " has adapted: " + str(C.nemAdaptName(na, nf)), screen, "detail", k)
+				Kit.append_text(aw[1], "If you meet this hunter again: " + str(C.nemAdaptDesc(na, nf)), screen, "detail", k)
+				_sector_extra.append(str(d.get("adaptWhy", "")))
+				_sector_extra.append(str(d.get("adaptLine", "")))
 				v.add_child(aw[0])
-			if d["cond"] != null: v.add_child(rich(c("Sector condition: [b]" + esc(d["cond"]["n"]) + "[/b].", EMBER) + " " + c(esc(d["cond"]["d"]), BONE2), 17))
-			if md["kind"] == "sector": p.call(F.get("blurb", ""), BONE2)
-			if md["kind"] == "intro": p.call("Pick a route across the sector map. Battles carrying a core’s signal pay out that core’s protocols, so the route you choose shapes your build. The flagship of the sector waits at the far end.", BONE2)
-			_story_line(v)
+			var briefing := Kit.disclosure(v, "Sector details", screen, k)
+			if intro:
+				Kit.append_text(briefing, "The " + C.runWord() + " crosses into contested space.", screen, "briefing", k)
+				Kit.append_text(briefing, ROUTE_TEACHING, screen, "briefing", k)
+			else: Kit.append_text(briefing, "With the flagship broken, the fleet jumps deeper.", screen, "briefing", k)
+			Kit.append_text(briefing, F.get("blurb", ""), screen, "briefing", k)
+			if d["cond"] != null: Kit.append_text(briefing, d["cond"]["d"], screen, "detail", k)
+			for line in _sector_extra: Kit.append_text(briefing, line, screen, "voice", k)
 			v.add_child(foot([fin("Plot a course", "beat3" if float(R["sector"]) == 3 else "closeModal", "", acts)]))
 		"abandon":
 			h2.call("Abandon the current run?"); p.call("Starting over ends your saved run. Your best result so far is kept either way.", BONE2)
@@ -2567,24 +2798,31 @@ func _modal(md: Dictionary) -> void:
 				if r["k"] == "strip":
 					cred += float(r["o"]["strip"]["cred"])
 					if C.jt(r["o"]["strip"]["mod"]): refits += 1
-			p.call("Command points: " + C.numstr(C.fleetCP()) + " of " + C.numstr(R["cpCap"]) + " used" + ((", " + C.numstr(cpAfter) + " after these join") if joins > 0 else "") + "." + (" Owners pay less for each ship you sell back to them." if (C.jt(R.get("ransoms")) or rows.any(func(x): return x["k"] == "ransom")) else ""), BONE2)
+			var cap := C.numstr(R["cpCap"]) as String
+			v.add_child(_plain("Command points: " + C.numstr(C.fleetCP()) + "/" + cap + " used" + (", " + C.numstr(cpAfter) + "/" + cap + " after joining" if joins > 0 else "") + ".", screen, "command points", BONE2))
 			for i in range(n):
 				var r = rows[i]; var H = C.HULLS[r["p"]["tpl"]]; var hp = int(C.jsround(float(C.or_(r["p"].get("hpf"), 1)) * 100))
 				var pp = panel(IRON3, IRON2, 10); var pv = vbox(6); pp.add_child(pv)
-				pv.add_child(rich("[b]" + esc(r["p"]["name"]) + "[/b] " + c(esc(H["n"]) + ", " + C.numstr(C.or_(H.get("cp"), 1)) + " command point" + ("s" if float(C.or_(H.get("cp"), 1)) > 1 else "") + ", " + str(hp) + "% hull", BONE3), 18))
+				pv.add_child(_plain(r["p"]["name"], screen, "name", BONE, font_semi))
+				pv.add_child(_plain(str(H["n"]), screen, "label", BONE2))
+				pv.add_child(_plain(C.numstr(C.or_(H.get("cp"), 1)) + " command point" + ("s" if float(C.or_(H.get("cp"), 1)) > 1 else "") + " · " + str(hp) + "% hull", screen, "label", BONE2))
 				if C.jt(r.get("rip")) and not C.jt(r.get("cinder")): pv.add_child(lbl("Kept, she joins with her links ripped out.", 17, VERD))
 				_spec_drawer(pv, FleetManifest.preview_ship(C, r["p"]["tpl"], C.jt(r.get("rip")), rows.slice(0, i).filter(func(x): return x["k"] == "add").size()), "prize:" + str(i) + ":" + str(r["p"]["tpl"]))   # issue 1449
-				var g = GridContainer.new(); g.columns = 3; g.add_theme_constant_override("h_separation", px(6))
+				var g = GridContainer.new(); g.columns = 3 if width >= 620 else 1; g.add_theme_constant_override("h_separation", px(6))
 				var sm2 = (C.modName(r["o"]["strip"]["mod"]) + " + ") if C.jt(r["o"]["strip"]["mod"]) else ""
 				for opt in [["add", "Add", ("Joins at " + str(hp) + "% hull") if r["room"] else ("The Cinder Line opens from run 3" if C.jt(r.get("cinder")) else ("Your faction cannot field it" if r.get("gate") != null else "No command points left"))], ["strip", "Strip", sm2 + C.numstr(r["o"]["strip"]["cred"]) + " credits"], ["ransom", "Ransom", C.numstr(r["o"]["ransom"]) + " credits"]]:
 					var b = choice(opt[1], opt[2], "prizeSet", str(i) + ":" + opt[0], acts, null, "", BONE2, r["k"] == opt[0])
-					if b != null: b.custom_minimum_size.x = px(210); g.add_child(b)
+					if b != null:
+						b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+						g.add_child(b)
 				pv.add_child(g); v.add_child(pp)
 			var parts = []
 			if joins > 0: parts.append(str(joins) + " ship" + ("s join" if joins > 1 else " joins"))
 			if refits > 0: parts.append(str(refits) + " refit" + ("s" if refits > 1 else "") + " for the hold")
 			if cred > 0: parts.append("+" + C.numstr(cred) + " credits")
-			p.call("You get: " + (", ".join(PackedStringArray(parts)) if parts.size() > 0 else "Nothing") + ".", BONE2)
+			v.add_child(_plain("You get: " + (", ".join(PackedStringArray(parts)) if parts.size() > 0 else "Nothing") + ".", screen, "total", BONE2))
+			var ransom := Kit.disclosure(v, "Ransom details", screen, k)
+			Kit.append_text(ransom, "Owners pay less for each ship you sell back to them.", screen, "ransom", k)
 			v.add_child(foot([fin("Confirm", "prizeConfirm", "", acts)]))
 		"mod":
 			h2.call("Recovered refits"); p.call("Choose one refit. Fit it now or keep it in the hold.")
@@ -2649,11 +2887,23 @@ func _modal(md: Dictionary) -> void:
 		_:
 			for a in acts: add(v, abtn(a[0] + " " + a[1], a[0], a[1], false, false, acts))
 	_well_text(v)
-	# size the box to its content, up to 90% of the window height
-	var vh = get_viewport().get_visible_rect().size.y
-	sc.custom_minimum_size = Vector2(px(width), min(vh * 0.9 - px(48), v.get_combined_minimum_size().y + px(8)))
-	v.minimum_size_changed.connect(func(): sc.custom_minimum_size.y = min(vh * 0.9 - px(48), v.get_combined_minimum_size().y + px(8)))
-	ModalFocus.attach(box)
+	var actions: Control
+	var last := v.get_child(-1) as Control if v.get_child_count() > 0 else null
+	if last != null and last.has_meta("modal_actions"):
+		actions = last
+		v.remove_child(actions)
+		stack.add_child(actions)
+	# Fixed actions stay in reach while story, warnings and choice detail scroll.
+	var fit := func():
+		if not is_instance_valid(sc) or not is_instance_valid(v) or sc.is_queued_for_deletion(): return
+		var reserved := (actions.get_combined_minimum_size().y + px(8)) if is_instance_valid(actions) else 0.0
+		sc.custom_minimum_size.y = minf(maxf(px(48), view_size.y * 0.9 - px(48) - reserved), v.get_combined_minimum_size().y + px(8))
+	v.minimum_size_changed.connect(fit, CONNECT_DEFERRED)
+	fit.call()
+	var first: Control
+	if is_instance_valid(actions) and md["kind"] in ["intro", "sector", "abandon", "brokenRun", "sell", "lineagePick", "lineageRespec", "retreat"]:
+		first = ModalFocus.first_focusable(actions)
+	ModalFocus.attach(box, first)
 
 func _report_killmail(record: Dictionary) -> void:
 	Killmail.open(modal_box, record, k, C.clsName, true)
@@ -2724,6 +2974,12 @@ func esc_back() -> bool:
 			Kit.play("ui_cancel"); _campaign_action(pair[0], pair[1]); return true
 	return false
 func _input(e: InputEvent) -> void:
+	if e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_ESCAPE and _overlay != "":
+		var top := ModalFocus.top_panel()
+		if top != null and is_instance_valid(_map_overlay_panel) and _map_overlay_panel.is_ancestor_of(top):
+			get_viewport().set_input_as_handled()
+			_close_overlay()
+		return
 	if not (e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT): return
 	# A route expands after the first click. Its original hit area owns the second click of that pair.
 	var route := _route_click_id
