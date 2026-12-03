@@ -568,6 +568,14 @@ try {
             PC_PREPARED_TOOLS_VERSION: version, FIX_RECEIPT: receipt } });
         assert.equal(watched.status, 0, watched.stdout + watched.stderr);
         assert.equal(read(receipt), 'build_g True True');
+        // Issue 2832 live gap: watcher_1120 does not set PC_PREPARED_TOOLS_VERSION; the request reads current.txt.
+        fs.unlinkSync(receipt);
+        write(path.join(root, 'tools_live', 'current.txt'), version + '\r\n');
+        const oldWatcher = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'call', path.basename(request)],
+          { cwd: path.dirname(request), encoding: 'utf8', timeout: 30000, env: { ...process.env, USERPROFILE: profile,
+            PC_PREPARED_TOOLS_VERSION: '', FIX_RECEIPT: receipt } });
+        assert.equal(oldWatcher.status, 0, oldWatcher.stdout + oldWatcher.stderr);
+        assert.equal(read(receipt), 'build_g True True');
       }
       console.log('PASS: Codex lane refresh verifies the whole staged tree, keeps the old copy on interruption, and reports mixed files before loading helpers');
     } finally { removeTestDir(dir); }

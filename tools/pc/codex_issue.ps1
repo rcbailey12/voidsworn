@@ -55,7 +55,10 @@ function Request-CodexToolsRefresh([string]$PcRoot, [string]$Build) {
   $batch = @(
     '@echo off',
     'setlocal EnableExtensions DisableDelayedExpansion',
-    'if not defined PC_PREPARED_TOOLS_VERSION (echo watcher did not prepare tools_live & exit /b 2)',
+    # An older watcher (watcher_1120) never sets PC_PREPARED_TOOLS_VERSION: fall back to tools_live\current.txt, the
+    # same pointer the watcher refreshes, so the refresh still runs from tools_live and never from the refused copy.
+    'if not defined PC_PREPARED_TOOLS_VERSION if exist "%USERPROFILE%\Downloads\voidsworn_test\tools_live\current.txt" set /p PC_PREPARED_TOOLS_VERSION=<"%USERPROFILE%\Downloads\voidsworn_test\tools_live\current.txt"',
+    'if not defined PC_PREPARED_TOOLS_VERSION (echo tools_live has no current version & exit /b 2)',
     'set "TL=%USERPROFILE%\Downloads\voidsworn_test\tools_live\%PC_PREPARED_TOOLS_VERSION%\pc"',
     ('call "%TL%\tmo.bat" 300 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%TL%\lane_tools_refresh.ps1" -Build ' + $Build + ' -WithToolsLive -NoRotate'),
     'exit /b %ERRORLEVEL%'
