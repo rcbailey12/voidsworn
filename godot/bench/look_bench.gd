@@ -48,7 +48,6 @@ const WEAP := preload("res://fx/fx_weapons.gd")
 const SV := preload("res://render/ship_view.gd")
 const HT := preload("res://render/hull_table.gd")
 const CAPTURE_HULLS := preload("res://bench/capture_hulls.gd")
-const PICTURE := preload("res://tools/picture_provenance.gd")
 const LOOK := preload("res://render/look.gd")
 const MM_TRIAL := preload("res://render/mm_trial.gd")
 const CAMRIG := preload("res://render/camera_rig.gd")
@@ -1263,7 +1262,8 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 				var code := str(T.code) if is_instance_valid(T) else id
 				var file := "%s__%s__c%d__%s.png" % [code, id, int(r), stage]
 				var dest := d.path_join(file)
-				if img == null or PICTURE.save_png(_crop(img, crop, crop), dest, PICTURE.capture_stage(), true) != OK:
+				if img == null or preload("res://tools/picture_provenance.gd").save_png(_crop(img, crop, crop), dest,
+						preload("res://tools/picture_provenance.gd").capture_stage(), true) != OK:
 					return _fail_moment(id, r, "could not save review crop " + file)
 				sample["review_file"] = "moments/" + file
 				review_saved[stage] = true
