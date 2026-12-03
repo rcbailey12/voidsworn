@@ -97,6 +97,45 @@ async function test(name, fixture) {
   catch (e) { failures.push(name); console.error('FAIL ' + name + ' - ' + e.message); }
 }
 async function main() {
+  await test('2812 replacement watcher takes the lock while a dispatched GPU batch stays running (2874)', async () => {
+    await withWatchers('GPU watcher restart', false, async (dir, queue, launch) => {
+      const pc = path.join(dir, 'build', 'tools', 'pc');
+      for (const file of ['gpu_queue.js', 'gpu_slots.js', 'facts.json']) copy(pc, file);
+      write(path.join(dir, 'gpu_go.txt'), 'GPU cleared\r\n');
+      const ready = path.join(dir, 'job.ready'), release = path.join(dir, 'job.release');
+      const name = 'restart-proof.bat';
+      bat(path.join(queue, name), '@echo off\nrem PC_GPU_QUEUE=staged\nset "OJ_SLOTS=0"\n' +
+        `> "${ready}" echo started\n` +
+        `powershell -NoProfile -Command "$end=(Get-Date).AddSeconds(75); while (!(Test-Path -LiteralPath '${release}') -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 100 }; if (!(Test-Path -LiteralPath '${release}')) { exit 1 }"\n` +
+        'exit /b %ERRORLEVEL%\n');
+      const startWatcher = () => launch(gpuFixtureEnv(dir));
+      const original = startWatcher();
+      const log = path.join(queue, 'logs', name + '.log');
+      try {
+        await until(() => fs.existsSync(ready) && original.output.includes('queue: ' + name + ' started'),
+          'dummy GPU batch was not dispatched: ' + original.output, 30000);
+        const contender = startWatcher();
+        await until(() => contender.stopped, 'a second watcher did not exit while the first owned the lock');
+        assert.match(contender.output, /could not lock queue\\watcher\.lock/);
+        // Stop only the watcher. Killing the tree would mask the handle leak.
+        await stop(original);
+        const replacement = startWatcher();
+        await until(() => replacement.stopped || replacement.output.includes('Watching '),
+          'replacement watcher did not take the lock within 30 seconds', 30000);
+        assert.match(replacement.output, /Watching .* for run\.request/, replacement.output);
+        await until(() => replacement.output.includes('queue recovery kept ' + name),
+          'replacement watcher did not recognize the still-running batch');
+        assert(fs.existsSync(path.join(queue, 'running', name)));
+        assert.doesNotMatch(read(log), /finished, exit|interrupted:/);
+      } finally {
+        write(release, '');
+        if (fs.existsSync(ready)) {
+          await until(() => fs.existsSync(path.join(queue, 'done', name)),
+            'dummy GPU batch did not finish normally after the watcher stopped');
+        }
+      }
+    });
+  });
   if (!base) await test('2812 tools switch mid-run without a gap or a mixed head bundle (2874)', async () => {
     await withWatchers('dispatch tool pin', false, async (dir, queue, launch) => {
       const live = path.join(dir, 'tools_live');

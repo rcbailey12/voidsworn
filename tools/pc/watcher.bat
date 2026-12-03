@@ -100,7 +100,9 @@ if not exist "%GPU_JS%" (
 )
 powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-slot-check "%~dp0queue" "%J%"
 if errorlevel 1 goto idle_wait
-"%GPU_NODE%" "%GPU_JS%" dispatch "%WATCH_ROOT%" "%J%"
+rem ShellExecute starts the dispatcher without inheriting this cmd's queue lock.
+rem Wait only for the dispatch decision, not the detached worker or its batch.
+powershell -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop'; $q=[char]34; $argsLine=$q+$env:GPU_JS+$q+' dispatch '+$q+$env:WATCH_ROOT+$q+' '+$q+$env:J+$q; $p=Start-Process -FilePath $env:GPU_NODE -ArgumentList $argsLine -WindowStyle Hidden -PassThru; $p.WaitForExit(); exit $p.ExitCode"
 if errorlevel 4 if not errorlevel 5 goto legacy_candidate
 if errorlevel 1 goto idle_wait
 set "GPU_BATCH=1"
