@@ -636,7 +636,7 @@ static func _spawn_ship_debris(fx, s, pos: Vector3, vel: Vector3, count: int, si
 
 static func _debris_spec(s) -> Dictionary:
 	if not s.has_meta("death_debris"):
-		s.set_meta("death_debris", {"leash": s.id, "dstyle": dstyle(s)})
+		s.set_meta("death_debris", {"leash": s.id, "dstyle": dstyle(s), "faction": s.faction})
 	return s.get_meta("death_debris")
 
 
@@ -2289,6 +2289,8 @@ static func _slag_material(pc: Dictionary) -> ShaderMaterial:
 		mat.set_shader_parameter("cap_albedo", _cap_albedo("chorus", "organ", Vector3(0.07, 0.035, 0.028)))
 	mat.set_shader_parameter("section_scale", pc.get("section_scale", 1.0))
 	_style_heat(mat, pc.get("dstyle", {}), "heat_")
+	if LYS != null:
+		LYS.dress_cut_face(mat, str(pc.get("faction", "")), SEAM_COOL)
 	return mat
 
 

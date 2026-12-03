@@ -9,6 +9,56 @@ const SUNWARD := "sunward_death"
 const GLASS := "glasswright_death"
 const HIT := "sunward_heavy_hit"
 const CHANNELS := {"atlas": "color", "motion": "flow", "thickness": "thickness"}
+# Refs #2533. Linear paint, separate from the much brighter flash palette. The Glasswright shell colour is
+# calibrated against the area-weighted I15_11 hull albedo, with its darker stained glass kept on the cut edge.
+const PEARL_SHELL := Vector3(0.54, 0.46, 0.43)
+const SEAM_GLASS := Vector3(0.08, 0.12, 0.15)
+const CHARRED_EDGE := Vector3(0.030, 0.024, 0.020)
+const EMBER := Vector3(0.85, 0.18, 0.035)
+const EMBER_SECONDS := 3.0
+const GLINT_SECONDS := 0.40
+
+const PIECE_FINISH := """
+shader_type spatial;
+render_mode cull_disabled, fog_disabled;
+global uniform float scene_t;
+global uniform float fx_gain;
+uniform float born;
+uniform vec3 pigment;
+uniform vec3 ember_color;
+uniform float cool_seconds;
+uniform float metalness;
+uniform float rough;
+uniform bool glass;
+uniform bool cut_edge;
+varying vec3 local_point;
+
+void vertex() { local_point = VERTEX; }
+
+void fragment() {
+	float age = max(scene_t - born, 0.0);
+	float p = dot(local_point, vec3(21.0, 13.0, 17.0));
+	float grain = 0.5 + 0.3 * sin(p) + 0.2 * sin(p * 2.3 + local_point.z * 31.0);
+	ALBEDO = pigment * mix(0.83, 1.07, grain);
+	METALLIC = metalness;
+	ROUGHNESS = rough;
+	SPECULAR = 0.35;
+	if (cut_edge) {
+		float life = clamp(1.0 - age / max(cool_seconds, 0.001), 0.0, 1.0);
+		float grazing = 1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
+		if (glass) {
+			vec3 prism = mix(vec3(0.28, 0.68, 0.80), vec3(0.71, 0.44, 0.75), grain);
+			ALBEDO *= mix(vec3(0.80, 1.10, 1.10), vec3(1.30, 0.85, 1.20), grain);
+			EMISSION = prism * smoothstep(0.73, 0.98, grazing) * life * life * 0.36 * fx_gain;
+		} else {
+			// Fine, broken heat runs on the authored wall. Most of the cut face stays dark, even at birth.
+			float fold = abs(sin(p * 1.7 + 0.55 * sin(local_point.y * 42.0)));
+			float line = (1.0 - smoothstep(0.06, 0.23, fold)) * smoothstep(0.24, 0.61, grain);
+			EMISSION = ember_color * line * life * life * 0.36 * fx_gain;
+		}
+	}
+}
+"""
 
 static var _events: Dictionary = {}  # not GPU: parsed registry.json (strings and numbers only)
 
@@ -62,6 +112,7 @@ static func _shader() -> String:
 	return SH.DEATH_FLIPBOOK.replace("varying float elapsed;", """
 uniform vec2 pilot_origin = vec2(0.5);
 uniform bool pilot_surface = false;
+uniform bool pilot_death_scorch = false;
 varying float elapsed;
 """).replace("vec2 offset = (right * local.x * mix(1.0, 0.6, directional) + up * local.y) * size;",
 		"""local += vec2(0.5 - pilot_origin.x, pilot_origin.y - 0.5);
@@ -73,7 +124,9 @@ varying float elapsed;
 	} else {
 		POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);
 	}""").replace("atlas_rect.xy + vec2(UV.x, mix(UV.y, 1.0 - UV.y, directional)) * atlas_rect.zw", "UV") \
-		.replace("gas.a * fade * soft *", "gas.a * fade * (pilot_surface ? 1.0 : soft) *")
+		.replace("gas.a * fade * soft *", "gas.a * fade * (pilot_surface ? 1.0 : soft) *") \
+		.replace("keep = clamp(thick.b, 0.0, 1.0);", """keep = clamp(thick.b, 0.0, 1.0);
+	if (pilot_death_scorch) { ALBEDO *= mix(vec3(0.22), vec3(0.56, 0.32, 0.18), keep); }""")
 
 
 static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at: float, width: float, life: float,
@@ -121,6 +174,7 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	var uv: Array = e["origin_uv"]
 	m.set_shader_parameter("pilot_origin", Vector2(uv[0], uv[1]))
 	m.set_shader_parameter("pilot_surface", surface)
+	m.set_shader_parameter("pilot_death_scorch", surface and key == SUNWARD)
 	m.set_shader_parameter("born", at)
 	m.set_shader_parameter("lifetime", life)
 	m.set_shader_parameter("extent", width)
@@ -157,6 +211,28 @@ static func flash(fx, key: String, stock: MeshInstance3D, p: Vector3, normal: Ve
 # GLB vertices are already converted to Y-up by Blender. Motion records are in the original Z-up card coordinates.
 static func _card(values: Array) -> Vector3:
 	return Vector3(values[0], values[2], -values[1])
+
+
+static func _piece_finish(fx, glass: bool, edge: bool) -> ShaderMaterial:
+	var m: ShaderMaterial = fx.mat(PIECE_FINISH, 0, "", "pilot death finish")
+	m.set_shader_parameter("born", fx.now)
+	m.set_shader_parameter("pigment", (SEAM_GLASS if edge else PEARL_SHELL) if glass else CHARRED_EDGE)
+	m.set_shader_parameter("ember_color", EMBER)
+	m.set_shader_parameter("cool_seconds", GLINT_SECONDS if glass else EMBER_SECONDS)
+	m.set_shader_parameter("metalness", (0.12 if edge else 0.58) if glass else 0.25)
+	m.set_shader_parameter("rough", (0.28 if edge else 0.24) if glass else 0.84)
+	m.set_shader_parameter("glass", glass)
+	m.set_shader_parameter("cut_edge", edge)
+	return m
+
+
+static func _dress_piece(node: Node, edge: ShaderMaterial, shell: ShaderMaterial) -> void:
+	if node is MeshInstance3D and node.mesh != null and node.mesh.get_surface_count() == 2:
+		if shell != null:
+			node.set_surface_override_material(0, shell)
+		node.set_surface_override_material(1, edge)
+	for child in node.get_children():
+		_dress_piece(child, edge, shell)
 
 
 class Fracture extends Node3D:
@@ -206,10 +282,15 @@ static func fracture(fx, key: String, ship_frame: Transform3D, length_world: flo
 	cast.travel = (0.5 if fx.reduce_motion else 1.0) * float(e["travel"])
 	cast.inherited = holder.global_transform.basis.inverse() * inherited
 	holder.add_child(cast)
+	# The GLBs supply the fracture geometry. Their early bake's glowing materials are not the live death finish.
+	var glass: bool = e.get("faction") == "ithar"
+	var edge := _piece_finish(fx, glass, true)
+	var shell := _piece_finish(fx, true, false) if glass else null
 	for i in pieces.size():
 		var spec: Dictionary = pieces[i]
 		var part := packed[i].instantiate() as Node3D
 		cast.add_child(part)
+		_dress_piece(part, edge, shell)
 		part.set_meta("pilot_piece", spec["path"])
 		cast.rows.append({"node": part, "pivot": _card(spec["pivot_card"]), "velocity": _card(spec["velocity_card"]),
 			"spin": _card(spec["spin_rad"]), "release_seconds": spec["release_seconds"]})

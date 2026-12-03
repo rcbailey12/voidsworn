@@ -9,6 +9,10 @@ const MAPS := {"sunward_death": ["flash", "core", "smoke", "sparks", "scorch"],
 	"glasswright_death": ["flash", "core", "sparks"], "sunward_heavy_hit": ["flash", "core", "smoke", "sparks", "scorch"]}
 const PIECES := {"sunward_death": 12, "glasswright_death": 24}
 const CHANNELS := {"atlas": "color", "motion": "flow", "thickness": "thickness"}
+# Linear RGB sampled through the I15_11_hull UVs in the f0b89866 capture's real I15_11 GLB, weighted by triangle area.
+# The installed build asset is not shipped in CI, so check the live shard materials against that reference here.
+const HULL_MEAN := Vector3(0.550, 0.472, 0.439)
+const LUMA := Vector3(0.2126, 0.7152, 0.0722)
 
 var fails := 0
 var _fault := false
@@ -66,6 +70,8 @@ func _bound_maps(world: Node3D, key: String) -> void:
 		_check(m != null and node.mesh != null and m.shader != null, kind + " has a drawn quad and shader")
 		if m == null or m.shader == null:
 			continue
+		_check(m.get_shader_parameter("pilot_death_scorch") == (key == PILOT.SUNWARD and layer == "scorch"),
+			kind + " keeps the death-only scorch tint off every other layer")
 		var uniforms := m.shader.get_shader_uniform_list()
 		_check(uniforms.any(func(u): return str(u["name"]) == "pilot_origin"), kind + " shader compiled")
 		if _fault and key == PILOT.SUNWARD and layer == "core":
@@ -104,6 +110,9 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 	_bound_maps(world, key)
 	var pieces := _drawn(world, "pilot_piece")
 	_check(pieces.size() == PIECES[key], key + " drew every authored piece")
+	var mean := Vector3.ZERO
+	var old_mean := Vector3.ZERO
+	var measured := 0
 	for spec in PILOT.event(key)["pieces"]:
 		var path: String = spec["path"]
 		var live: Node3D = pieces.get(path)
@@ -115,8 +124,87 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 			and actual.mesh.get_surface_count() == 2 and actual.get_active_material(0) != null \
 			and actual.get_active_material(1) != null
 		_check(valid, path + " binds its authored mesh, skin and rim")
+		if valid:
+			var edge := actual.get_active_material(1) as ShaderMaterial
+			_check(edge != null and edge.get_shader_parameter("cut_edge") == true, path + " uses a separate cut finish")
+			if edge != null:
+				var cool: float = edge.get_shader_parameter("cool_seconds")
+				_check(is_equal_approx(cool, 3.0 if key == PILOT.SUNWARD else 0.40), path + " uses the short heat clock")
+				_check(edge.get_shader_parameter("born") == 5.0 and edge.shader.code.contains("life * life"),
+					path + " takes heat from the effect clock and reaches zero")
+			if key == PILOT.SUNWARD and edge != null:
+				var pigment: Vector3 = edge.get_shader_parameter("pigment")
+				_check(pigment.dot(LUMA) < 0.045 and edge.get_shader_parameter("rough") >= 0.78,
+					path + " has dark, matte cut metal")
+				_check(actual.get_active_material(0) == expected.get_active_material(0), path + " keeps its hull skin")
+				mean += pigment
+				old_mean += _linear_pigment(expected.get_active_material(1))
+				measured += 1
+			elif key == PILOT.GLASS and edge != null:
+				var shell := actual.get_active_material(0) as ShaderMaterial
+				var seam: Vector3 = edge.get_shader_parameter("pigment")
+				_check(seam.dot(LUMA) < 0.18, path + " cut edge is stained glass, not white")
+				_check(shell != null and shell.get_shader_parameter("cut_edge") == false, path + " shell is lit, not emissive")
+				if shell != null:
+					var pigment: Vector3 = shell.get_shader_parameter("pigment")
+					_check((pigment * 1.07 - HULL_MEAN).length() < 0.06, path + " shell stays near hull colour at its peak")
+					mean += pigment * 0.95  # midpoint of the shader's 0.83 to 1.07 grain range
+					old_mean += _linear_pigment(expected.get_active_material(0))
+					measured += 1
 		if reference != null:
 			reference.free()
+	_check(measured == PIECES[key], key + " measured every authored material")
+	if measured > 0:
+		mean /= measured
+		old_mean /= measured
+		if key == PILOT.SUNWARD:
+			print("PILOT_FINISH Sunward cut linear luma %.3f -> %.3f, ember to zero at 3.0 s" %
+				[old_mean.dot(LUMA), mean.dot(LUMA)])
+		else:
+			var delta := absf(mean.dot(LUMA) - HULL_MEAN.dot(LUMA))
+			_check(delta < 0.06, "Glasswright shard shell mean within 0.06 linear luma of the intact shell")
+			print("PILOT_FINISH Glasswright pane shell linear luma %.3f -> %.3f vs hull %.3f (delta %.3f), edge glint to zero at 0.40 s" %
+				[old_mean.dot(LUMA), mean.dot(LUMA), HULL_MEAN.dot(LUMA), delta])
+	world.free()
+
+
+func _linear_pigment(mat: Material) -> Vector3:
+	if mat is BaseMaterial3D:
+		var c: Color = mat.albedo_color.srgb_to_linear()
+		return Vector3(c.r, c.g, c.b)
+	return Vector3.ZERO
+
+
+func _cut_finishes() -> void:
+	var metal := DEATH._slag_material({"faction": "voidsworn"})
+	var glass := DEATH._slag_material({"faction": "ithar", "cap_kind": DEATH.CAP_GLASS})
+	var other := DEATH._slag_material({"faction": "corsair"})
+	_check(metal.get_shader_parameter("sunward_cut") == true and other.get_shader_parameter("sunward_cut") != true,
+		"shared Sunward cut finish does not touch the other metals")
+	var pigment: Vector3 = metal.get_shader_parameter("sun_cut_pigment")
+	_check(pigment.dot(LUMA) < 0.045 and DEATH.SEAM_COOL == 3.0, "live Sunward wreck cut is dark and cools in 3 s")
+	var seam: Vector3 = glass.get_shader_parameter("glass_seam")
+	var fraction: float = glass.get_shader_parameter("glass_glint_fraction")
+	_check(seam.dot(LUMA) < 0.18 and is_equal_approx(fraction * DEATH.SEAM_COOL, 0.40),
+		"live Glasswright wreck cut is dark glass with a sub-half-second catch")
+
+
+func _fallback_finishes(root: Node) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	fx.setup({"quality": "high", "unit": 1.0})
+	var pool = fx.pools["plate"]
+	for spec in [["voidsworn", -3.0], ["ithar", 0.40], ["corsair", 0.0]]:
+		var faction: String = spec[0]
+		var s = _ship(world, fx, "fallback_" + faction, faction)
+		var before: int = pool.particles.size()
+		LAYERS.mod("debris").death_cloud(fx, DEATH, s, Vector3(0, 1.5, 0), Vector3.RIGHT, Vector3.ZERO, false)
+		_check(pool.particles.size() > before, faction + " non-pilot death emits shared fragments")
+		for row in pool.particles.slice(before):
+			_check(is_equal_approx(row[-1], spec[1]), faction + " fragment carries only its own death finish")
 	world.free()
 
 
@@ -135,6 +223,8 @@ func _hit(root: Node, mode: String, hd: Dictionary, faction: String, expected: b
 	WEAP._impact(fx, "macro", 3, s, {"p": p, "n": Vector3.UP}, fx.now + 0.05, Color.WHITE, Vector3.DOWN, hd, 1.0, 0.0)
 	_check(_drawn(world, "pilot_kind").is_empty(), "hit waits for its own contact time")
 	fx.step(0.06)
+	for row in fx.pools["plate"].particles:
+		_check(is_zero_approx(row[-1]), "hits never use a death finish")
 	if expected:
 		_bound_maps(world, PILOT.HIT)
 	else:
@@ -149,6 +239,8 @@ func run(root: Node, unbound: bool) -> int:
 	LAYERS.reset()
 	_death(root, PILOT.SUNWARD, "V16_37", "voidsworn")
 	_death(root, PILOT.GLASS, "I15_11", "ithar")
+	_cut_finishes()
+	_fallback_finishes(root)
 	_hit(root, "all", {"hull": 30.0}, "voidsworn", true)
 	_hit(root, "all", {"hull": 2.0}, "voidsworn", false)
 	_hit(root, "all", {"hull": 30.0}, "ithar", false)
