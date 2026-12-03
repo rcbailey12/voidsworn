@@ -12,10 +12,11 @@ const script = path.join(root, 'tools/pc/helper_clone.ps1');
 const ps = fs.readFileSync(script, 'utf8');
 const bat = fs.readFileSync(path.join(root, 'tools/pc/helper_clone.bat'), 'utf8');
 const code = ps.split(/\r?\n/).filter(line => !line.trim().startsWith('#')).join('\n');
-assert.match(code, /clone --local -q --no-checkout \$mirror \$repo/, 'clones from the shared mirror with shared objects');
-assert.match(code, /Update-SharedMirror \$mirror \$source \$job/, 'uses the bounded shared mirror refresh');
-assert.match(code, /Open-MirrorWriterLock \$mirror \$job 'git clone --local --no-checkout'/, 'serializes local hardlinks with mirror writers');
-assert.match(code, /finally \{ \$lock.Dispose\(\) \}\s*\}\s*\$depth.*\r?\n\s*Run-Git -C \$repo fetch/, 'fetches into the helper after releasing the mirror lock');
+assert.match(code, /clone --local -q --no-checkout --single-branch --branch main --no-tags \$mirror \$repo/, 'clones from the shared mirror with shared objects');
+assert.match(code, /Open-MirrorWriterLock[\s\S]*?Receive-JobMirror \$mirror \$source \$refs \$refs/, 'prepares exact refs under the shared mirror lock');
+assert.match(code, /Open-MirrorWriterLock \$mirror \$job 'prepare helper checkout'[\s\S]*?clone --local[\s\S]*?finally \{ \$lock.Dispose\(\) \}/, 'serializes local hardlinks with mirror writers');
+assert.match(code, /--unshallow \$mirror \$tip[\s\S]*?Copy-PreparedGitObjects \$mirror[\s\S]*?finally \{ \$lock.Dispose\(\) \}/,
+  'only a legacy shallow helper needs a local fetch; normal reuse copies the prepared objects under the same lock');
 assert.match(code, /'\.voidsworn-run-active'\), 'OpenOrCreate', 'ReadWrite', 'None'/, 'holds the job lease');
 assert.match(code, /status --porcelain --untracked-files=no/, 'checks a reused clone for local edits first');
 assert.match(code, /rev-list HEAD --not --remotes=origin/, 'checks a reused clone for local-only commits first');

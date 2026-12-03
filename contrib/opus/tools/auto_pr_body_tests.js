@@ -5,9 +5,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { workflowTexts } = require('./workflow_patch_fixture');
+const { planTexts } = require('./workflow_patch_fixture');
+const { routes } = require('../../../tools/ci/plan');
 
-const workflow = workflowTexts().get('auto_pr.yml');
+const workflow = planTexts().get('auto_pr.yml');
 const duet = /^  workflow_dispatch:/m.test(workflow);
 const run = /^        run: \|\r?\n((?: {10}[^\n]*\n|\r?\n)*)/m.exec(workflow);
 assert.ok(run, 'auto_pr.yml is missing its Bash step');
@@ -44,11 +45,12 @@ const fakeGh = [
   '    "repos/example/voidsworn/commits/$BRANCH_SHA --jq .commit.message") cat dispatch-message.txt ;;',
   '    "repos/example/voidsworn/commits/$GITHUB_SHA --jq .parents | length") echo "$HEAD_PARENTS" ;;',
   '    "repos/example/voidsworn/pulls -f base=main")',
-  '      [ "$5 $6" = "-f head=$BRANCH" ] && [ "$body_arg" = body.md ] && [ "${!#}" = --silent ] || return 2',
+  // Issue 2755 (PR 2783): the create returns the new number through --jq .number for the late-pr job.
+  '      [ "$5 $6" = "-f head=$BRANCH" ] && [ "$body_arg" = body.md ] && [ "${!#}" = .number ] || return 2',
   // race and down (PR 1492): the create fails; then the lookup sees another run's PR (race) or fails too (down).
   '      if [ "$PR_ACTION" != create ]; then : > created; return 1; fi',
   '      [ "$(wc -c < "$body_arg")" -le 65536 ] || { echo "Body is too long" >&2; return 1; }',
-  '      echo "sent create" ;;',
+  '      echo "sent create" >&2; echo 42 ;;',
   '    "repos/example/voidsworn/compare/main...$BRANCH --jq .ahead_by") echo "$AHEAD" ;;',
   '    "-X PATCH repos/example/voidsworn/pulls/42")',
   '      [ "$PR_ACTION" = edit ] && [ "$body_arg" = body.md ] && [ "${!#}" = --silent ] || return 2',
@@ -77,20 +79,25 @@ function launch(action, head, existingBody, extra = {}) {
     encoding: 'utf8', windowsHide: true, timeout: 30000,
     env: { ...process.env, PR_ACTION: action, BRANCH: head, REPO: 'example/voidsworn',
       STANDING: standingList, GITHUB_EVENT_PATH: 'event.json', GITHUB_EVENT_NAME: 'push',
-      GITHUB_SHA: pushSha, BRANCH_SHA: branchSha, EXISTING_PR_BODY: existingBody, HEAD_PARENTS: '1', AHEAD: '3', ...extra },
+      GITHUB_SHA: pushSha, BRANCH_SHA: branchSha, EXISTING_PR_BODY: existingBody, HEAD_PARENTS: '1', AHEAD: '3',
+      GITHUB_OUTPUT: path.join(tmp, 'github_output.txt'), ...extra },
   });
 }
 
 function send(action, message, head = branch, existingBody = '', dispatch = false) {
   fs.rmSync(path.join(tmp, 'created'), { force: true });
+  fs.writeFileSync(path.join(tmp, 'github_output.txt'), '');
   const payload = JSON.stringify(dispatch ? { inputs: { branch: head } } : { head_commit: { message } });
   fs.writeFileSync(event, payload);
   if (dispatch) fs.writeFileSync(path.join(tmp, 'dispatch-message.txt'), message);
   const result = launch(action, head, existingBody, dispatch ? { GITHUB_EVENT_NAME: 'workflow_dispatch' } : {});
   assert.ifError(result.error);
   assert.equal(result.status, 0, action + '\n' + result.stdout + result.stderr);
-  assert.match(result.stdout, new RegExp('^sent ' + action + '$', 'm'));
+  assert.match(result.stdout + result.stderr, new RegExp('^sent ' + action + '$', 'm'));
   assert.equal(fs.readFileSync(event, 'utf8'), payload, 'head commit message changed');
+  if (action === 'create') {
+    assert.match(fs.readFileSync(path.join(tmp, 'github_output.txt'), 'utf8'), /^opened=42$/m, 'create hands the PR number to late-pr');
+  }
   const bytes = fs.readFileSync(path.join(tmp, 'body.md'));
   assert.ok(bytes.length < 65000, action + ': body must be under 65,000 bytes');
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -213,10 +220,7 @@ if (duet) {
   const dispatched = send('create', refreshMessage, 'codex/issue-1098', '', true);
   assert.match(dispatched, /Summary of the job/);
   assert.match(dispatched, /Opened automatically from branch codex\/issue-1098/);
-  const wrong = launch('create', 'muse/folder/branch', '', { GITHUB_EVENT_NAME: 'workflow_dispatch' });
-  assert.equal(wrong.status, 0, wrong.stderr);
-  assert.match(wrong.stdout, /not a job branch/);
-  assert.doesNotMatch(wrong.stdout, /sent create/);
+  assert.equal(routes('muse/folder/branch').auto_pr, false, 'the route job rejects a nested branch even on dispatch');
   fs.writeFileSync(event, JSON.stringify({ head_commit: { message: refreshMessage } }));
   const zero = launch('create', branch, '', { AHEAD: '0' });
   assert.equal(zero.status, 0, zero.stderr);

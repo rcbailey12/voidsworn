@@ -1,6 +1,6 @@
 'use strict';
 // Issue 2383: decides which slow checks a pull request needs, from the files it changes against its merge base with main.
-// checks.yml's "What changed" job is the only caller that decides; it runs this after tools/ci/docs_only.js.
+// tools/ci/plan.js uses this for the workflow plan. The direct CLI is also useful for replays and fixtures.
 // Usage: node tools/ci/select_checks.js <file with one changed path per line>
 //   prints rules=true|false, skip_rows=<comma list of run_all_checks.js rows> and one "why:" line per decision.
 //   Also prints game_mode=full|area, game_shards=<JSON array>, and game_core_shard=<first selected shard>.
@@ -9,7 +9,7 @@
 //   --group-checks <shard number> prints the named arguments for run_checks.sh with SHARD=1/1 in area mode.
 //   --replay [main ref] prints a 30-PR replay from local main history, with the area flag forced on.
 // Self-test: node tools/ci/select_checks.js --self-test
-// Main, a hand dispatch without a base and a non-main base never reach this file: checks.yml runs everything there.
+// plan.js requests the full selection for main code pushes, a hand dispatch without a base and a non-main base.
 // Kept narrow on purpose: an empty or unreadable list, a workflow change or a change to this selection runs everything.
 // Never weakens what a check tests; it only chooses when a check runs. A path ending in '/' covers that whole folder.
 const fs = require('fs');
@@ -19,6 +19,37 @@ const { classify } = require('./docs_only');
 
 // Any of these runs every check, whatever else changed.
 const RUN_EVERYTHING = ['.github/', 'tools/ci/', 'contrib/opus/tools/run_all_checks.js'];
+
+// Keep the hashed paths in sync with sheet_fixture_hash.py --files. The planner's trusted sparse
+// checkout has only tools/ci, so it cannot read Python or the fixture record when planning a run.
+const A16_INPUTS = [
+  'tools/blender/build_sheets/ships/corsair_A16.py',
+  'tools/blender/build_sheets/kit.py',
+  'tools/blender/build_sheets/interior_kit.py',
+  'tools/blender/kits/hullbreakers/parts.py',
+  'tools/blender/build_sheets/contract.py',
+  'tools/blender/build_sheets/variants.py',
+  'tools/recipe/export7.py',
+  'tools/blender/r209/sheet_hull.py',
+  'tools/recipe/ships/corsair_A16.json',
+  'tools/blender/kits/shared/hardpoints.py',
+  'tools/blender/kits/shared/turrets.py',
+  'tools/recipe/gamedata.py',
+  'tools/recipe/paint_guard.py',
+  'tools/blender/kits/shared/contrast_pilot.py',
+  // The CI hash check and the seam test's direct inputs in fixture mode.
+  'tools/recipe/sheet_fixture_hash.py',
+  'godot/fx/test/fixtures/',
+  // Artoo on PR 2820: the seam test runs through the shared plume material and shaders too, so any effects
+  // script is an input; a hand list of fx files missed fx_damage_plume.gd and fx_shaders.gd.
+  'godot/fx/',
+  'godot/render/hull_table.gd',
+  'godot/rules/data/tables.json',
+  'godot/tools/ci/craft_glb.gd',
+  'godot/tools/ci/check_guard.gd',
+  'godot/tools/ci/world_root.gd',
+];
+const a16InputChanged = paths => paths.some(file => covers(A16_INPUTS, file));
 
 // Sources shared by the whole game, including campaign, round and career save owners.
 const GAME_CORE = [
@@ -45,8 +76,9 @@ const GAME_GROUPS = [
 ];
 const ALL_GAME_SHARDS = GAME_GROUPS.map(g => g.shard);
 const GODOT_DIR = path.join(__dirname, '../../godot');
-const CHECK_LIST = path.join(GODOT_DIR, 'tools/ci/godot_checks.txt');
-const readGodotSource = script => fs.readFileSync(path.join(GODOT_DIR, script), 'utf8');
+const checkList = dir => path.join(dir, 'tools/ci/godot_checks.txt');
+const CHECK_LIST = checkList(GODOT_DIR);
+const readGodotSource = (script, dir = GODOT_DIR) => fs.readFileSync(path.join(dir, script), 'utf8');
 
 // Cross-area coverage not explained by a literal preload or extends in the test script.
 const EXTRA_CHECKS = {
@@ -123,6 +155,9 @@ function groupChecks(list, shard, readSource = readGodotSource) {
   return selected;
 }
 
+const checksForShard = (shard, dir = GODOT_DIR) =>
+  groupChecks(fs.readFileSync(checkList(dir), 'utf8'), shard, script => readGodotSource(script, dir));
+
 function replay(ref) {
   const git = (...args) => execFileSync('git', args, {
     cwd: path.join(__dirname, '../..'), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
@@ -187,6 +222,7 @@ const NAMING_INPUTS = ['godot/', ...OLD_GAME_FILES, ...WORD_LISTS, 'contrib/opus
 // Issue 2731: keep bookkeeping checks on main and branches that change the live bookkeeping docs.
 const BOOKKEEPING_INPUTS = [
   'contrib/opus/FINDINGS.md', 'contrib/opus/LOOP.md', 'HANDOFF.md', 'AGENTS.md', 'CLAUDE.md',
+  'contrib/opus/findings/', 'contrib/opus/loop/', 'contrib/opus/tools/board_logs.js',
   'docs/RULEBOOK.md', '.claude/rules/',
 ];
 const ROW_GROUPS = [
@@ -265,7 +301,8 @@ function selfTest() {
     ['a handbook example', ['docs/examples/AGENTS.md'], false, [...skipDocs, ...bookkeeping]],
     ['a bookkeeping doc plus rules', ['HANDOFF.md', 'godot/rules/data/tables.json'], true, tools],
   ];
-  for (const p of ['contrib/opus/FINDINGS.md', 'contrib/opus/LOOP.md', 'HANDOFF.md', 'AGENTS.md', 'CLAUDE.md',
+  for (const p of ['contrib/opus/FINDINGS.md', 'contrib/opus/LOOP.md', 'contrib/opus/findings/R540.md',
+    'contrib/opus/loop/2026-12-03T0000Z.md', 'HANDOFF.md', 'AGENTS.md', 'CLAUDE.md',
     'docs/RULEBOOK.md', '.claude/rules/pc-harness.md']) cases.push([p, [p], false, skipDocs]);
   let bad = 0;
   for (const [what, paths, rules, skip] of cases) {
@@ -349,7 +386,7 @@ if (require.main === module) {
   if (mode === '--self-test') process.exit(selfTest());
   try {
     if (mode === '--replay') console.log(replay(arg ?? 'origin/main'));
-    else if (mode === '--group-checks') console.log(groupChecks(fs.readFileSync(CHECK_LIST, 'utf8'), Number(arg)).join(' '));
+    else if (mode === '--group-checks') console.log(checksForShard(Number(arg)).join(' '));
     else {
       const r = select(fs.readFileSync(mode, 'utf8').split('\n'), process.env.GODOT_CHANGED_AREA_CHECKS === '1');
       console.log(`rules=${r.rules}`);
@@ -365,4 +402,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { select, skipReason, covers, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS, RULES_INPUTS, ROW_GROUPS };
+module.exports = { select, checksForShard, skipReason, covers, a16InputChanged, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS, RULES_INPUTS, ROW_GROUPS, BOOKKEEPING_INPUTS };

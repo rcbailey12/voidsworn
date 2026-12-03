@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { runHeadlessCheck } = require('../../../tools/pc/godot_check_profile');
 const ROOT = path.resolve(__dirname, '../../..');
 
 const fails = [];
@@ -30,8 +31,16 @@ for (const line of calls) {
   ok(/,\s*(src|s)\b/.test(line), 'a flipbook call does not pass its source ship: ' + line.trim());
 }
 ok(calls.some(l => /,\s*s,\s*true\)/.test(l)) || /fx\.record_spawn\(s, p, false, pose\)/.test(src), 'the death vent is not rooted and recorded on the hull surface');
-ok(calls.filter(l => /atlas_band\(R \/ 0\.16\), src\)/.test(l)).length === 2, 'the flash and cool core pictures do not both record');
-ok(calls.some(l => /atlas_band\(L\), src\)/.test(l)), "a released section's cool picture does not record");
+
+// Issue 2737: atlas selection can use the ship class. Check the picture kind and source, not the atlas expression.
+function recordsPicture(fn, kind) {
+  const body = (src.split(`\nstatic func ${fn}(`)[1] || '').split(/\n\S/)[0];
+  return body.split(/\r?\n/).some(line => /^\s*(?:var \w+ := )?flipbook\(/.test(line)
+    && line.includes(`, "${kind}",`) && /,\s*src\)\s*$/.test(line));
+}
+ok(recordsPicture('_core_flash_inner', 'flash') && recordsPicture('_core_flash_inner', 'cool'),
+  'the flash and cool core pictures do not both record');
+ok(recordsPicture('_section_cooldown', 'cool'), "a released section's cool picture does not record");   // issue 2698: one cooldown card per split
 
 function findGodot() {
   const candidates = [process.env.GODOT,
@@ -53,7 +62,7 @@ if (!godot) {
   console.log('NOTE: wiring only here. Run godot/fx/test/death_spawn_check.gd with Godot on the PC for behaviour.');
   process.exit(0);
 }
-const run = spawnSync(godot, ['--headless', '--path', 'godot', '--script', 'res://fx/test/death_spawn_check.gd'],
+const run = runHeadlessCheck(godot, ['--path', 'godot', '--script', 'res://fx/test/death_spawn_check.gd'],
   { cwd: ROOT, encoding: 'utf8', windowsHide: true, timeout: 300000, maxBuffer: 16 * 1024 * 1024 });
 const out = (run.stdout || '') + (run.stderr || '');
 for (const line of out.trim().split(/\r?\n/)) {

@@ -5,6 +5,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { removeTestDir, onTestChildError, killTestChild } = require('../../contrib/opus/tools/test_teardown');
 
+function installQueueHelper(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(path.join(__dirname, 'runner_common.ps1'), path.join(dir, 'runner_common.ps1'));
+}
+
 // The PC checks .ps1 files out with CRLF; read them as LF so the patterns hold on both.
 const script = fs.readFileSync(path.join(__dirname, 'lane_tools_refresh.ps1'), 'utf8').replace(/\r\n/g, '\n');
 
@@ -36,7 +41,7 @@ for (const [build, board] of [['build_f', 'board_e'], ['build_g', 'board_f'], ['
   assert(seats.includes(`${build} = '${board}'`), `refresh checks the checkout lock in ${board}`);
 }
 assert.match(script, /if \(\$seat -eq 'build'\) \{[\s\S]*?queue\\running[\s\S]*?throw "refused: a queue job is still running/, 'build refuses while a queue job runs');
-const live = script.slice(script.indexOf("if ($seat -eq 'tools_live') {\n    $null = [IO.Directory]::CreateDirectory($liveRoot)"));
+const live = script.slice(script.indexOf('function Install-LiveTools'), script.indexOf('\ntry {\n'));
 assert.match(live, /Test-ToolsMatch \$staged \$snapshot \$sourceFiles[\s\S]*?Write-Hashes \$staged[\s\S]*?\[IO\.Directory\]::Move\(\$staged, \$target\)/, 'tools_live installs a verified, hashed copy in one move');
 assert.match(live, /Switch-LivePointer \(Join-Path \$liveRoot 'current\.txt'\) \$version/, 'current.txt flips through Switch-LivePointer');
 // Issue 1180 (Nov 20 install): PowerShell passes $null to a .NET string parameter as "", which File.Replace rejects, so a
@@ -44,11 +49,12 @@ assert.match(live, /Switch-LivePointer \(Join-Path \$liveRoot 'current\.txt'\) \
 assert.doesNotMatch(script, /::Replace\([^)\n]*\$null\)/, 'File.Replace never gets $null as its backup path');
 assert.match(script, /\[IO\.File\]::Replace\(\$temp, \$Pointer, \[NullString\]::Value\)/, 'current.txt flips in one rename with no backup');
 assert.match(live, /\[IO\.Directory\]::Move\(\$target, \$aside\)/, 'an incomplete version is set aside, not deleted');
-assert.doesNotMatch(live.slice(0, live.indexOf('exit 0')), /Copy-Tools \$liveTools|Move\(\$liveTools/, 'tools_live never edits a version in place');
+assert.doesNotMatch(live, /Copy-Tools \$liveTools|Move\(\$liveTools/, 'tools_live never edits a version in place');
 assert.match(script, /fetch origin\/main[^\n]+--depth=1/, 'fetch main into a shallow source');
 assert.match(script, /\$state\.status -eq 'running'\) \{[\s\S]*?throw "refused: job still running/, 'refuse a running job');
-assert.match(script, /TotalHours -ge 24[\s\S]*?\$null -ne \$commands[\s\S]*?skipped stale record[\s\S]*?continue/, 'a running record over a day old with no live process is skipped, never edited');
-assert.doesNotMatch(script.match(/function Assert-IdleLane[\s\S]*?\n\}/)[0], /Set-Content|WriteAllText|Remove-Item|Move-Item/, 'Assert-IdleLane never changes a record');
+const idle = script.match(/function Assert-IdleLane[\s\S]*?\n\}/)[0];
+assert.match(idle, /\$null -ne \$commands[\s\S]*?\$state.status = 'failed'[\s\S]*?::Replace[\s\S]*?cleared stale running record/, 'a running record with no live process is cleared immediately');
+assert.doesNotMatch(idle, /TotalHours|LastWriteTime/, 'job recovery does not wait for record age');
 assert.match(script, /work217\b[\s\S]*?Join-Path \$run\.FullName 'out\\status\.json'/, 'check workhorse run status');
 assert.match(script, /runner_backups/);
 assert.match(script, /yyyyMMdd_HHmmss/);
@@ -331,6 +337,7 @@ function Move-LaneTools([string]$From, [string]$To) {
           // Drive the production watcher through the real refresh body with the move failures injected above.
           write(path.join(root, 'watcher.bat'), watcher.replace(/^timeout \/t 5 \/nobreak >nul$/m, 'exit /b 0')
             .replace(/^powershell -NoProfile -Command "Start-Sleep -Seconds 300"$/m, 'echo fixture entered 300-second backoff\nexit /b 0').replace(/\n/g, '\r\n'));
+          installQueueHelper(root); // Retain the root fallback even when the build tools cannot be restored.
           write(path.join(root, 'queue', 'proof.bat'), '@exit /b 0\r\n');
           write(path.join(root, 'lane_tools_refresh.ps1'), "param($Build)\nif ($Build -ne 'build') { exit 0 }\n& $env:FIX_REFRESH -Build build -NoRotate\nexit $LASTEXITCODE\n");
           const watched = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'watcher.bat'],
@@ -351,7 +358,7 @@ function Move-LaneTools([string]$From, [string]$To) {
         } else {
           const result = run(scenario, profile);
           output = result.stdout + result.stderr;
-          assert.equal(result.status, scenario === 'install' ? 0 : scenario === 'restore' ? 2 : 1, output);
+          assert.equal(result.status, scenario === 'install' ? 0 : scenario === 'restore' ? 2 : 1, `${scenario}: ${output || result.error || 'no child output'}`);
         }
         assert.doesNotMatch(output, /sibling\.exe/, output);
         if (['busy', 'backup', 'activate'].includes(scenario)) {
@@ -445,7 +452,9 @@ function Move-LaneTools([string]$From, [string]$To) {
   }
   const main = watcher(bats[0]);
   assert.match(main, /:tools_blocked\n[\s\S]*?^powershell -NoProfile -Command "Start-Sleep -Seconds 300"\ngoto loop$/m);
-  assert.match(main, /move \/y "queue\\%J%" "queue\\running\\%J%"[^\n]+\n[\s\S]*?set \/p TOOLS_COMMIT=<"build\\tools_version\.txt"[\s\S]*?set \/p TLV=<"tools_live\\current\.txt"[\s\S]*?started, build tools=!TOOLS_COMMIT! tools_live=!TLV!\n[\s\S]*?pushd build/);
+  // The shared claim now moves the job and records its attempt for retries. The receipt must still follow a successful claim.
+  assert.match(main, /^:claim_job\n[\s\S]*?queue-start "%~dp0queue" "%J%"\nif errorlevel 1 goto claim_failed\n[\s\S]*?set \/p TOOLS_COMMIT=<"build\\tools_version\.txt"[\s\S]*?set \/p TLV=<"tools_live\\current\.txt"[\s\S]*?started, build tools=!TOOLS_COMMIT! tools_live=!TLV!\n[\s\S]*?^pushd build\b/m,
+    'the watcher claims the job and logs both tool versions before entering build');
   if (process.platform === 'win32') {
     const cmd = process.env.ComSpec || 'cmd.exe';
     if (spawnSync(cmd, ['/d', '/c', 'exit 0']).error) {
@@ -483,24 +492,30 @@ function Move-LaneTools([string]$From, [string]$To) {
           put(path.join(root, 'watcher.bat'), main.replace(/^timeout \/t 5 \/nobreak >nul$/m, 'exit /b 0'));
           put(path.join(root, 'queue', 'proof.bat'), '@echo off\necho fixture job output\nexit /b 0\n');
           put(path.join(root, 'build', 'tools', 'pc', 'tmo.bat'), '@exit /b 0\n');
+          installQueueHelper(hasVersions ? path.join(root, 'tools_live', current, 'pc') : path.join(root, 'build', 'tools', 'pc'));
           if (hasVersions) {
             put(path.join(root, 'tools_live', 'current.txt'), prior + '\n');
             put(path.join(root, 'tools_live', prior, 'pc', 'lane_tools_refresh.ps1'),
-              "param([string]$Build)\nif ($Build -ne 'tools_live') { throw 'stale refresh used for build' }\n" +
-              "Set-Content -LiteralPath 'tools_live/current.txt' -Value '" + current + "'\n");
-            put(path.join(root, 'tools_live', current, 'pc', 'lane_tools_refresh.ps1'),
-              "param([string]$Build)\nif ($Build -ne 'build') { throw 'unexpected build target' }\n" +
+              "param([string]$Build,[switch]$WithToolsLive,[string]$PreparedToolsFile)\n" +
+              "if ($Build -ne 'build' -or -not $WithToolsLive) { throw 'expected one combined refresh' }\n" +
+              "Add-Content -LiteralPath 'fixture-refresh-count.txt' -Value 'refresh'\n" +
+              "Set-Content -LiteralPath 'tools_live/current.txt' -Value '" + current + "'\n" +
+              "Set-Content -LiteralPath $PreparedToolsFile -Value '" + current + "'\n" +
               "Set-Content -LiteralPath 'build/tools_version.txt' -Value '" + commit + "'\n");
           }
           const result = launch(profile, root, 'watcher.bat');
           assert.equal(result.status, 0, result.stdout + result.stderr + (result.error || ''));
           assert.ok(fs.existsSync(path.join(root, 'queue', 'done', 'proof.bat')), 'the root watcher ran the job');
           const log = fs.readFileSync(path.join(root, 'queue', 'logs', 'proof.bat.log'), 'utf8').trim().split(/\r?\n/);
-          assert.equal(log.length, 3, log.join('\n'));
+          assert.equal(log.length, hasVersions ? 4 : 3, log.join('\n'));
           assert.ok(log[0].endsWith('started, build tools=' + (hasVersions ? commit : 'unknown') +
             ' tools_live=' + (hasVersions ? current : 'unknown')), log[0]);
-          assert.equal(log[1], 'fixture job output');
-          assert.ok(log[2].endsWith('finished, exit 0'), log[2]);
+          if (hasVersions) {
+            assert.equal(fs.readFileSync(path.join(root, 'fixture-refresh-count.txt'), 'utf8').trim(), 'refresh');
+            assert.equal(log[1], 'prepare tools refresh: build and tools_live; verified version=' + current);
+          }
+          assert.equal(log.at(-2), 'fixture job output');
+          assert.match(log.at(-1), /finished, exit 0; moved running\/proof\.bat to done\/proof\.bat$/);
         }
       } finally { removeTestDir(dir); }
     }

@@ -813,6 +813,27 @@ func _ram_settle_and_vertical_curve() -> void:
 		_check(absf(peak.y - y) < 0.0001 and maxf(absf(peak.y - left.y), absf(peak.y - right.y)) < 0.0001,
 			"an unblocked climb or dive meets the pass height with a smooth vertical tangent")
 		_check(absf(landing.y - 4.0) < 0.0001, "an unblocked band change settles smoothly at the destination")
+	_check_prepared_run()
+
+
+func _check_prepared_run() -> void:
+	var view := SV.new()
+	var points := [Vector3.ZERO, Vector3(10, 2, 0), Vector3(15, 5, 8), Vector3(24, 5, 9)]
+	for raw: Dictionary in [
+		{"pts": points, "round": {1: true}, "weave": {2: true}, "weave_ends": {2: Vector3.RIGHT}},
+		{"pts": points, "sharp": {1: true}, "drift": Vector3(0.5, 0, 0.2)},
+	]:
+		var prepared := raw.duplicate(true)
+		view._prep_run(prepared)
+		var max_gap := 0.0
+		for i in points.size() - 1:
+			for t in [0.0, 0.061, 0.42, 0.5, 0.58, 0.99, 1.0]:
+				var expected := SV._run_point(raw, i, t)
+				var actual := SV._run_point_pre(prepared["is_round"], prepared["seg"][i], t)
+				max_gap = maxf(max_gap, actual.distance_to(expected))
+		_check(max_gap < 0.00001, "prepared %s glide points match the legacy curve (max gap %.8f)"
+			% ["rounded/weaving" if prepared["is_round"] else "sharp/drifting", max_gap])
+	view.free()
 
 
 func _dive() -> void:

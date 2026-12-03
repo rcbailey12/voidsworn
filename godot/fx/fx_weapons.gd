@@ -296,8 +296,8 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 	if lk == "doom" and fac.has("weapon_core"):
 		col = fac["weapon_core"]
 	# Issue 461: a hit is sized by the gun that fired it as well as by the ship it lands on
-	var gk: float = float(GUN_K.get(DEATH.atlas_band(float(A.hull.L)), 1.0)) if A != null else 1.0
-	var tk: float = float(TARGET_K.get(DEATH.atlas_band(float(Tg.hull.L)), 1.0)) if Tg != null else 1.0
+	var gk: float = float(GUN_K[A.hull.fx_band()]) if A != null else 1.0
+	var tk: float = float(TARGET_K[Tg.hull.fx_band()]) if Tg != null else 1.0
 	# mounts: the guns that can bear (never backward), from the attach point service (issue 370): the slot's authored
 	# muzzles, else the plating the station rays found, else none (the volley's effects are skipped and counted)
 	# issue 560 (RULEBOOK 6.17): a muzzle on a turret comes back where the turned barrel will put it, with the time the turret
@@ -2786,7 +2786,7 @@ static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking:
 	var look := "ion" if ion else "auto"
 	var contact := _target(fx, target, center, from, true, hit, quad, scale, {}, null, {}, shield_contact, true)
 	contact["breaking"] = breaking
-	contact["tk"] = TARGET_K.get(DEATH.atlas_band(float(target.hull.L)), 1.0)
+	contact["tk"] = TARGET_K[target.hull.fx_band()]
 	if not hull_damage and not shield_contact and not glance:
 		# An ion lock without damage gets a contact flash, not a hull reaction or a scar.
 		var response := _impact_response(target)
@@ -3380,7 +3380,7 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 	var clean: bool = not response.get("hot_plate", false)
 	var tinted := energy or clean
 	var flash_only := flash_life > 0.0
-	var band := DEATH.atlas_band(float(src.hull.L)) if src != null else "cruiser"
+	var band: String = src.hull.fx_band() if src != null else "cruiser"
 	var target_scale: float = {"small": 0.8, "cruiser": 1.0, "capital": 1.2}[band]
 	var flash_px: float = (float(LADDER_PX["torp"]) if torpedo else float(LADDER_PX["shell"][2])) * target_scale * ks
 	flash_px = rung if rung > 0.0 else flash_px

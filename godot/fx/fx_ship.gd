@@ -15,16 +15,16 @@ const IDLE := preload("res://fx/fx_idle.gd")
 const STATUS_TICK := preload("res://fx/fx_status_tick.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
 const SHIP_VIEW := preload("res://render/ship_view.gd")
+const HT := preload("res://render/hull_table.gd")
 
 const TRAIL_PTS := 96
 const SHIELD_CONTACT_GRID := 9
 const TRAIL_LIFE := 2.6
 const TRAIL_COLD_AGE := 3.5   # issue 1581: a moving ship with its drive cold (braking, a slide) ages its trail this much faster
 const IDLE_GLOW := 0.3                    # engine glow of a parked ship, as a share of cruise (r12)
-# The one scale table's class bands (issue 710, R247; docs/playbooks/scale.md): a death reads as a cruiser or a capital
-# by class, and an effect's size follows the drawn hull length through scale_k.
-const DEATH_BIG_CLASSES := ["Cruiser", "Carrier", "Battleship", "Dreadnought", "Super-dreadnought", "Battle-barge", "Bio-titan", "Ark", "Tomb-ark"]
-const DEATH_CAPITAL_CLASSES := ["Carrier", "Battleship", "Dreadnought", "Super-dreadnought", "Battle-barge", "Bio-titan", "Ark", "Tomb-ark"]
+# Class lists exposed to render/test/scale_check.gd.
+const DEATH_CAPITAL_CLASSES := HT.FX_CAPITAL_CLASSES
+const DEATH_BIG_CLASSES := ["Cruiser"] + DEATH_CAPITAL_CLASSES
 const SCALE_K_DIV := 24.0
 const SCALE_K_MIN := 0.25
 const SCALE_K_MAX := 2.5
@@ -236,10 +236,11 @@ static func _new_hull(fx, r: Node3D, sid: String, squad: bool):
 	return analysis
 
 
-static func begin_hull_analysis(fx, r: Node3D, sid: String, squad: bool, parts: Array) -> Dictionary:
-	var meshes := parts if not parts.is_empty() else _find_meshes(r)
+static func begin_hull_analysis(fx, r: Node3D, sid: String, squad: bool, parts: Array, checkpoint := Callable()) -> Dictionary:
+	var meshes := parts.filter(_live_mesh) if not parts.is_empty() else _find_meshes(r)
 	var analysis = _new_hull(fx, r, sid, squad)
-	return {"analysis": analysis, "meshes": meshes, "geometry": analysis.begin_geometry(r, meshes, hash(sid))}
+	var geometry: Dictionary = await analysis.begin_geometry(r, meshes, hash(sid), true, checkpoint)
+	return {} if geometry.is_empty() else {"analysis": analysis, "meshes": meshes, "geometry": geometry}
 
 
 func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
@@ -251,13 +252,15 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 	_arr_cache = fx.hull_arrays
 	faction = String(info.get("faction", "voidsworn")).to_lower()
 	fac = fx.faction_info(faction)
-	squadron = bool(info.get("squadron", false)) or String(info.get("cls", "")) == "Squadron"
+	var cls := String(info.get("cls", ""))
+	squadron = bool(info.get("squadron", false)) or cls == "Squadron"
 	shielded = bool(info.get("shielded", fac["shielded"])) and not squadron
 	flagship = bool(info.get("flagship", false))
-	death_big = flagship or String(info.get("cls", "")) in DEATH_BIG_CLASSES
+	var class_band := HT.fx_band(cls)
+	death_big = flagship or class_band in ["cruiser", "capital"]
 	# Issue 462: the playbook's capital row covers carriers, barges and the capital classes; a flagship of a smaller
 	# class dies as a cruiser.
-	death_tier = ("capital" if String(info.get("cls", "")) in DEATH_CAPITAL_CLASSES else "cruiser") if death_big else ("wing" if squadron else ("destroyer" if String(info.get("cls", "")) == "Destroyer" else "small"))
+	death_tier = ("capital" if class_band == "capital" else "cruiser") if death_big else ("wing" if squadron else ("destroyer" if cls == "Destroyer" else "small"))
 	var sz = float(info.get("size", 0.8))
 	weight = 0 if squadron else (1 if sz < 0.65 else (2 if sz < 0.9 else (3 if sz < 1.1 else 4)))
 	if flagship:
@@ -267,10 +270,13 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 		meshes = info.get("meshes", [])
 		if meshes.is_empty():
 			meshes = _find_meshes(root)
+		else:
+			meshes = meshes.filter(_live_mesh)
 		hull = _new_hull(fx, root, sid, squadron)
 	else:
 		meshes = prepared["meshes"]
 		hull = prepared["analysis"]
+	hull.fx_class = "Squadron" if squadron else cls
 	_seed = hash(sid)
 	var t_a := Time.get_ticks_usec()   # issue 1289: an arriving ship's parts, named in fx.prof (the arrival bench reads them)
 	hull.analyse(root, meshes, _seed, prepared.get("geometry", {}))
@@ -459,12 +465,17 @@ static func _find_meshes(n: Node) -> Array:
 	var stack: Array = [n]
 	while not stack.is_empty():
 		var c: Node = stack.pop_back()
-		if c is MeshInstance3D and not String(c.name).begins_with("fx_"):
+		if c is MeshInstance3D and not String(c.name).begins_with("fx_") and _live_mesh(c):
 			out.append(c)
 		for ch in c.get_children():
 			if not String(ch.name).begins_with("fx_"):
 				stack.append(ch)
 	return out
+
+
+static func _live_mesh(node: Node) -> bool:
+	var extras = node.get_meta("extras", {})
+	return not (extras is Dictionary and extras.get("kind") == "joint_face")
 
 
 func xf() -> Transform3D:

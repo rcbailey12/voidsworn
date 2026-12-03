@@ -53,11 +53,15 @@ const until = async (condition, message, ms = 12000) => {
 const children = [];
 function start(file, cwd, extraEnv) {
   const child = spawn(cmd, cmdArgs(file), { cwd, env: { ...env, ...extraEnv }, windowsHide: true, windowsVerbatimArguments: true, stdio: ['ignore', 'pipe', 'ignore'] });
-  children.push(child);
   const probe = { child, output: '', stopped: false };
   child.stdout.on('data', chunk => { probe.output += chunk; });
-  child.on('close', () => { probe.stopped = true; });
+  probe.closed = new Promise(resolve => child.once('close', () => { probe.stopped = true; resolve(); }));
+  children.push(probe);
   return probe;
+}
+async function stop({ child, closed }) {
+  if (child.exitCode === null && child.signalCode === null && !child.killed) child.kill();
+  await closed;
 }
 async function withWatchers(name, laneB, fixture) {
   const profile = dirs(name);
@@ -69,17 +73,13 @@ async function withWatchers(name, laneB, fixture) {
   copy(dir, 'runner_common.ps1');
   const offset = children.length;
   try { await fixture(dir, queue, () => start(watcher, dir, { USERPROFILE: profile })); }
-  finally {
-    for (const child of children.slice(offset)) {
-      if (child.exitCode === null && child.signalCode === null && !child.killed) child.kill();
-    }
-  }
+  finally { await Promise.all(children.slice(offset).map(stop)); }
 }
 
 const failures = [];
 async function test(name, fixture) {
   if (process.argv.includes('--r466') && !name.startsWith('R466 ')) return;
-  if (process.argv.includes('--issue-2791') && !/^(R466|2791) /.test(name)) return;
+  if (process.argv.includes('--issue-2791') && !/^(F3|R466|2791) /.test(name)) return;
   try { await fixture(); console.log('PASS ' + name); }
   catch (e) { failures.push(name); console.error('FAIL ' + name + ' - ' + e.message); }
 }
@@ -119,7 +119,11 @@ exit /b %ERRORLEVEL%
         if (!fs.existsSync(path.join(queue, 'done/gpu-retry.bat')) ||
             !fs.existsSync(path.join(queue, 'failed/unverified.bat')) ||
             !fs.existsSync(path.join(queue, 'failed/retry-limit.bat'))) return false;
-        try { return /finished, exit 127/.test(read(path.join(queue, 'logs/retry-limit.bat.log'))); }
+        // Each batch is moved before its receipt is appended and the exclusive log handle closes.
+        try {
+          return [['gpu-retry', 0], ['unverified', 17], ['retry-limit', 127]].every(([name, code]) =>
+            read(path.join(queue, 'logs', name + '.bat.log')).includes(`finished, exit ${code};`));
+        }
         catch (error) { if (['EBUSY','EPERM'].includes(error.code)) return false; throw error; }
       }, 'watcher did not file results: ' + w.output, 45000);
       const status = name => JSON.parse(read(path.join(queue, 'logs', name + '.bat.status.json')));
@@ -140,19 +144,28 @@ exit /b %ERRORLEVEL%
       const two = launch();
       await until(() => two.stopped || two.output.includes('Watching'), 'second watcher did not settle');
       assert(two.stopped && /could not lock/.test(two.output), 'second watcher entered the queue: ' + two.output);
+      // queue-finish moves the batch before it appends the receipt and closes the exclusive log handle.
+      const finished = async (folder, name, code) => {
+        const log = path.join(queue, 'logs', name + '.bat.log');
+        const receipt = new RegExp('finished, exit ' + code + '\\b');
+        await until(() => {
+          if (!fs.existsSync(path.join(queue, folder, name + '.bat'))) return false;
+          try { return receipt.test(read(log)); }
+          catch (error) { if (['EBUSY','EPERM'].includes(error.code)) return false; throw error; }
+        }, 'watcher did not finish or release the log for ' + name);
+      };
       const count = path.join(dir, 'ran.txt');
       bat(path.join(queue, 'fail.bat'), '@echo off\n>> "' + count + '" echo once\nexit 37\n');
-      await until(() => fs.existsSync(path.join(queue, 'failed/fail.bat')), 'plain exit killed the watcher or lost the result');
-      assert.match(read(path.join(queue, 'logs/fail.bat.log')), /finished, exit 37/);
+      await finished('failed', 'fail', 37);
       assert.equal(read(count), 'once');
       bat(path.join(queue, 'next.bat'), '@echo off\nexit /b 0\n');
-      await until(() => fs.existsSync(path.join(queue, 'done/next.bat')), 'watcher did not continue after a failed job');
+      await finished('done', 'next', 0);
       const old = path.join(queue, 'running/conflict.bat');
       bat(old, '@exit /b 29\n');
       const pending = path.join(queue, 'conflict.bat');
       bat(pending, '@exit /b 0\n');
       bat(path.join(queue, 'unblocked.bat'), '@exit /b 0\n');
-      await until(() => fs.existsSync(path.join(queue, 'done/unblocked.bat')), 'interrupted name blocked an unrelated job');
+      await finished('done', 'unblocked', 0);
       assert.equal(read(old), '@exit /b 29');
       assert.equal(read(pending), '@exit /b 0');
     });
@@ -450,8 +463,7 @@ $live = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
   });
 }
 main().catch(e => { failures.push('fixture'); console.error(e); }).finally(async () => {
-  for (const child of children) if (child.exitCode === null && child.signalCode === null && !child.killed) child.kill();
-  await delay(150);
+  await Promise.all(children.map(stop));
   // Only remove the fresh fixture root, never the PC's real queue or job history.
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 4 });
   process.exitCode = failures.length ? 1 : 0;

@@ -1,0 +1,38 @@
+{
+  "source_commit": "e5ad324d4b2178d0b164d13721d18fccd0f986e6",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "wave2_atlas_contact.png",
+  "date": "2026-12-03T00:51:58Z",
+  "sources": [
+    {
+      "source_commit": "e5ad324d4b2178d0b164d13721d18fccd0f986e6",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "sheet built"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    594,
+    432,
+    692
+  ],
+  "strip_size": [
+    432,
+    98
+  ],
+  "strip_sha256": [
+    "6390a7391ecfb5999450a076ed3fe0b80a071dfb9f375f190356b15e83801f81"
+  ],
+  "stamp_template_sha256": "6390a7391ecfb5999450a076ed3fe0b80a071dfb9f375f190356b15e83801f81",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAbAAAABiCAIAAAC+rRHtAAABO0lEQVR4nO3UMQHAMAzAsKwY9u0ef4o9YhgSBB9+3u8fAGaOCADLEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLMugECARjKicUBAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "bcb2df3c6a8f76def935d04beab7d998bff524aca08ac93e35afbdb26ec1866d"
+}

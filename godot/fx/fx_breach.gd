@@ -988,7 +988,13 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 		var src: Array = []
 		for k in ks:
 			var sd: Dictionary = surfs[k]
-			src.append([out_s[k] if out_s[k] != null else sd["arrays"], int(sd["fmt"]) & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES, sd["mat"]])
+			var fmt := int(sd["fmt"])
+			# Rebuilt surfaces keep the custom channel formats as well as the bytes.
+			const CUSTOM_FORMATS := (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) \
+				| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT) \
+				| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT) \
+				| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM3_SHIFT)
+			src.append([out_s[k] if out_s[k] != null else sd["arrays"], fmt & (Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES | CUSTOM_FORMATS), sd["mat"]])
 		mesh_src[key] = src
 	var inside_a = _merged(ents, parts, false)
 	var skin_a = _merged(ents, parts, true)

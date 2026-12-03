@@ -142,7 +142,8 @@ public sealed class RunnerStep : IDisposable {
     public ulong readOps, writeOps, otherOps, readBytes, writeBytes, otherBytes;
     public UIntPtr processMemory, jobMemory, peakProcessMemory, peakJobMemory;
   }
-  [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateJobObject(IntPtr security, IntPtr name);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateJobObject(IntPtr security, string name);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr OpenJobObject(uint access, bool inherit, string name);
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int kind, ref JobLimits limits, int size);
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr size);
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attribute, IntPtr value, IntPtr size, IntPtr previous, IntPtr returned);
@@ -168,16 +169,21 @@ public sealed class RunnerStep : IDisposable {
   }
 
   IntPtr job;
+  readonly bool killOnClose;
   ProcessInfo child;
   public int Pid { get { return child.pid; } }
   void SetJobLimits(uint flags) {
     var limits = new JobLimits { flags = flags };
     if (!SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(typeof(JobLimits)))) throw new Win32Exception();
   }
-  public RunnerStep(string command, string cwd, string output, string error) {
-    job = CreateJobObject(IntPtr.Zero, IntPtr.Zero);
-    if (job == IntPtr.Zero) throw new Win32Exception();
+  public RunnerStep(string command, string cwd, string output, string error) : this(command, cwd, output, error, null) { }
+  public RunnerStep(string command, string cwd, string output, string error, string name) {
+    killOnClose = !String.IsNullOrEmpty(name);
+    job = CreateJobObject(IntPtr.Zero, name);
+    int createError = Marshal.GetLastWin32Error();
+    if (job == IntPtr.Zero) throw new Win32Exception(createError);
     try {
+      if (killOnClose && createError == 183) throw new InvalidOperationException("Agent job already exists");
       SetJobLimits(0x2000); // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
       IntPtr bytes = IntPtr.Zero;
       InitializeProcThreadAttributeList(IntPtr.Zero, 2, 0, ref bytes);
@@ -211,8 +217,10 @@ public sealed class RunnerStep : IDisposable {
               if (!UpdateProcThreadAttribute(attributes, 0, new IntPtr(0x20002), handles,
                   new IntPtr(count * IntPtr.Size), IntPtr.Zero, IntPtr.Zero)) throw new Win32Exception();
               const uint createSuspended = 0x4, extendedStartupInfo = 0x80000;
+              const uint createNoWindow = 0x08000000;
               if (!CreateProcess(null, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, true,
-                  createSuspended | extendedStartupInfo, IntPtr.Zero, cwd, ref startup, out child)) throw new Win32Exception();
+                  createSuspended | extendedStartupInfo | (killOnClose ? createNoWindow : 0),
+                  IntPtr.Zero, cwd, ref startup, out child)) throw new Win32Exception();
             } finally {
               if (handles != IntPtr.Zero) Marshal.FreeHGlobal(handles);
               if (startup.input != IntPtr.Zero) CloseHandle(startup.input);
@@ -225,10 +233,17 @@ public sealed class RunnerStep : IDisposable {
   bool SetJobAttribute(IntPtr attributes, IntPtr jobList) {
     return UpdateProcThreadAttribute(attributes, 0, new IntPtr(0x2000D), jobList, new IntPtr(IntPtr.Size), IntPtr.Zero, IntPtr.Zero);
   }
-  public void Resume() { Resume(false); }
-  public void Resume(bool killOnClose) {
+  public void Resume() {
     if (ResumeThread(child.thread) == uint.MaxValue) throw new Win32Exception();
     if (!killOnClose) SetJobLimits(0);
+  }
+  RunnerStep(IntPtr handle) { job = handle; }
+  public static RunnerStep OpenAgentJob(string name) {
+    IntPtr handle = OpenJobObject(0xC, false, name); // JOB_OBJECT_QUERY | JOB_OBJECT_TERMINATE
+    if (handle != IntPtr.Zero) return new RunnerStep(handle);
+    int error = Marshal.GetLastWin32Error();
+    if (error == 2) return null;
+    throw new Win32Exception(error);
   }
   public Usage ReadUsage() {
     Usage usage;
@@ -527,8 +542,29 @@ function New-GodotProfile($Target, $Arguments) {
   if (-not $script:profileAny -and -not (Test-GodotExecutable $Target)) { return }
   # Warm-cache and capture jobs can supply their own profile. Never accept Ryan's roaming profile for a job.
   $playerAppData = [Environment]::GetFolderPath('ApplicationData')
-  if ($env:PC_REAL_PROFILE -ceq '1' -and $env:APPDATA -and $playerAppData -and
-      [IO.Path]::GetFullPath($env:APPDATA).TrimEnd('\','/') -ne $playerAppData.TrimEnd('\','/')) { return }
+  if ($playerAppData) {
+    $playerAppData = [IO.Path]::GetFullPath($playerAppData).TrimEnd('\','/')
+    $player = (Join-Path $playerAppData 'Godot\app_userdata\Voidsworn').TrimEnd('\','/')
+    foreach ($match in [regex]::Matches($Arguments, '(?:^|\s)"?--log-file"?\s+(?:"([^"]+)"|(\S+))')) {
+      $name = if ($match.Groups[1].Success) { $match.Groups[1].Value } else { $match.Groups[2].Value }
+      if (-not [IO.Path]::IsPathRooted($name)) { continue }
+      $full = [IO.Path]::GetFullPath($name)
+      if ($full -eq $player -or $full.StartsWith("$player\", [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Godot log path points into the player profile; step not started'
+      }
+    }
+  }
+  if ($env:PC_REAL_PROFILE -ceq '1' -and $env:APPDATA -and $playerAppData) {
+    $supplied = [IO.Path]::GetFullPath($env:APPDATA).TrimEnd('\','/')
+    $dir = Get-Item -LiteralPath $supplied -Force -ErrorAction SilentlyContinue
+    if ($dir -is [IO.DirectoryInfo] -and $supplied -ne $playerAppData) {
+      $plain = $true
+      for ($ancestor = $dir; $ancestor; $ancestor = $ancestor.Parent) {
+        if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { $plain = $false; break }
+      }
+      if ($plain) { return }
+    }
+  }
   $scratch = $env:PC_RUN_SCRATCH
   if ($scratch) {
     $owner = Join-Path $scratch '.voidsworn-run-owner'
@@ -621,7 +657,7 @@ function Remove-CreatedProfile {
 }
 function Start-WithGodotProfile($Profile, [scriptblock]$Start) {
   if (-not $Profile) { return (& $Start) }
-  $set = @{ APPDATA = $Profile; LOCALAPPDATA = $Profile }
+  $set = @{ APPDATA = $Profile; LOCALAPPDATA = $Profile; XDG_DATA_HOME = $Profile }
   if ($script:profileAny) {
     # Blender reads these before APPDATA; all of them point into the throwaway profile (issue 1662, Astra finding A).
     foreach ($n in @('RESOURCES', 'CONFIG', 'SCRIPTS', 'DATAFILES', 'EXTENSIONS')) {

@@ -19,7 +19,7 @@ rem   copy <src> <dst> <log> [new]  robocopy /E; exit 8 or more fails the job; "
 rem                                 A missing source is noted, not failed.
 rem   fail "<step>"                 mark a step failed from the job's own check (JW_CONTINUE=1 keeps later steps running)
 rem   note "<text>"                 one status line
-rem init moves an older done.txt to done_previous.txt (nothing is deleted), refreshes tools_live when it can (a busy or
+rem init moves an older done.txt to done_previous.txt (nothing is deleted), uses the watcher preparation, or refreshes tools_live when run alone (a busy or
 rem failed refresh keeps the installed version), stops when the watchdog or slot files differ from that version's hashes,
 rem and runs the tool preflight before the job clones or claims the GPU. Exit 2: a missing tool; exit 1: any other stop.
 rem The preflight sets JW_GODOT, JW_BLENDER, JW_FFMPEG, JW_NODE and JW_PIL (a Python with Pillow) to what it found.
@@ -41,6 +41,7 @@ set "JW_OUT=%~2"
 set "JW_FAILED="
 set "JW_FAILURE_EXIT="
 set "JW_STOP="
+set "JW_VER="
 set "JW_STEP="
 set "JW_OPTIONAL="
 set "JW_CONTINUE="
@@ -78,9 +79,9 @@ if defined JW_CAPTURE_FLAGS (
 if not defined PC_GPU_WAIT_SECONDS set "PC_GPU_WAIT_SECONDS=3600"
 set "JW_VT=%USERPROFILE%\Downloads\voidsworn_test"
 if defined JW_TOOLS goto jw_tools_set
-if not "%JW_NO_REFRESH%"=="1" if exist "%~dp0lane_tools_refresh.ps1" powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0lane_tools_refresh.ps1" -Build tools_live >> "%JW_OUT%\tools_refresh.txt" 2>&1
-set "JW_VER="
-if exist "%JW_VT%\tools_live\current.txt" set /p JW_VER=<"%JW_VT%\tools_live\current.txt"
+if not defined PC_QUEUE_TOOLS_PREPARED if not "%JW_NO_REFRESH%"=="1" if exist "%~dp0lane_tools_refresh.ps1" powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0lane_tools_refresh.ps1" -Build tools_live >> "%JW_OUT%\tools_refresh.txt" 2>&1
+set "JW_VER=%PC_PREPARED_TOOLS_VERSION%"
+if not defined JW_VER if exist "%JW_VT%\tools_live\current.txt" set /p JW_VER=<"%JW_VT%\tools_live\current.txt"
 if defined JW_VER goto jw_ver_ok
 set "JW_FAILED=tools_live"
 >> "%JW_ST%" echo FAILED: no tools_live copy; see %JW_OUT%\tools_refresh.txt
@@ -96,12 +97,14 @@ goto jw_init_fail
 :jw_tmo_ok
 >> "%JW_ST%" echo tools: %JW_TOOLS%
 if not defined JW_HASHES goto jw_hash_ok
+if defined PC_QUEUE_TOOLS_PREPARED if defined PC_PREPARED_TOOLS_VERSION if /i "%JW_TOOLS%"=="%JW_VT%\tools_live\%PC_PREPARED_TOOLS_VERSION%\pc" if /i "%JW_HASHES%"=="%JW_VT%\tools_live\%PC_PREPARED_TOOLS_VERSION%\hashes.txt" goto jw_hash_ok
 powershell -NoProfile -ExecutionPolicy Bypass -File "%JW_TOOLS%\runner_common.ps1" hashcheck "%JW_OUT%" "%JW_TOOLS%" "%JW_HASHES%" strict >> "%JW_ST%" 2>&1
 if not errorlevel 1 goto jw_hash_ok
 set "JW_FAILED=tools hashcheck"
 >> "%JW_ST%" echo FAILED: the watchdog or slot files differ from %JW_HASHES%
 goto jw_init_fail
 :jw_hash_ok
+if defined JW_VER set "PC_PREPARED_TOOLS_VERSION=%JW_VER%"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%JW_TOOLS%\runner_common.ps1" preflight-tools "%JW_OUT%" "%~4" >> "%JW_ST%" 2>&1
 if not errorlevel 1 goto jw_tools_ok
 set "JW_FAILED=preflight: missing tool"
@@ -125,6 +128,7 @@ set "JW_RAW=%*"
 set "JW_F=%JW_FAILED%"
 set "JW_S=%JW_STOP%"
 set "JW_RC=0"
+set "JW_RETRY_EXIT="
 set "JW_NAME=%JW_STEP%"
 if not defined JW_NAME set "JW_NAME=unnamed step"
 if not defined JW_ST goto jw_run_noinit
@@ -168,14 +172,17 @@ if not "%JW_OPTIONAL%"=="1" goto jw_run_fail
 >> "%JW_ST%" echo optional step %JW_NAME% failed; the job goes on
 goto jw_run_out
 :jw_run_fail
-if not defined JW_FAILED set "JW_FAILURE_EXIT=1"
-if not defined JW_FAILED for %%C in (126 127 128) do if "%JW_RC%"=="%%C" set "JW_FAILURE_EXIT=%%C"
+if not defined JW_FAILED for %%C in (126 127 128) do if "%JW_RC%"=="%%C" set "JW_RETRY_EXIT=%%C"
 >> "%JW_ST%" echo FAILED: %JW_NAME%
 if defined JW_F set "JW_F=%JW_F%, %JW_NAME%"
 if not defined JW_F set "JW_F=%JW_NAME%"
 if not "%JW_CONTINUE%"=="1" set "JW_S=1"
 :jw_run_out
-endlocal & set "JW_FAILED=%JW_F%" & set "JW_FAILURE_EXIT=%JW_FAILURE_EXIT%" & set "JW_STOP=%JW_S%" & set "JW_STEP=" & set "JW_OPTIONAL=" & set "JW_CONTINUE=" & set "JW_EXPECT=" & exit /b %JW_RC%
+if defined JW_RETRY_EXIT goto jw_run_retry_out
+endlocal & set "JW_FAILED=%JW_F%" & set "JW_STOP=%JW_S%" & set "JW_STEP=" & set "JW_OPTIONAL=" & set "JW_CONTINUE=" & set "JW_EXPECT=" & exit /b %JW_RC%
+:jw_run_retry_out
+rem Keep only the first required failure's retry exit. Clear the same per-step settings as on a normal return.
+endlocal & set "JW_FAILURE_EXIT=%JW_RETRY_EXIT%" & set "JW_FAILED=%JW_F%" & set "JW_STOP=%JW_S%" & set "JW_STEP=" & set "JW_OPTIONAL=" & set "JW_CONTINUE=" & set "JW_EXPECT=" & exit /b %JW_RC%
 
 rem ------------------------------------------------------------------ copy <src> <dst> <log> [new]
 :jw_copy

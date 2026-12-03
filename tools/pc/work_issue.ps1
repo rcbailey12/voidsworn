@@ -51,11 +51,12 @@ if ($mode -eq 'run') {
     $jobSpan = Start-RunnerTiming 'job' 'job'
     $pcRoot = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
     $settingsRoot = if ($env:WORK_ROOT) { $env:WORK_ROOT } else { Join-Path $pcRoot 'work217' }
-    if ($runMode -ne 'dryrun' -and -not $test) {
+    $diskProof = if ($runMode -ne 'dryrun' -and -not $test) {
       $diskSpan = Start-RunnerTiming 'launch disk check'
       try { Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $settingsRoot 'runner_settings.txt') }
       finally { Stop-RunnerTiming $diskSpan }
     }
+    $start.EnvironmentVariables['PC_PREPARED_DISK'] = [string]$diskProof
     $full = [IO.Path]::GetFullPath($slotRepo).TrimEnd('\','/')
     $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($full))
     Release-RunnerCheckoutDirectory $full
@@ -843,10 +844,8 @@ elseif ($mode -eq 'commit') {
   # Issue 889: check the exact PR body and the full report before truncation can hide a bad link.
   # Partial branches preserve interrupted work. A usage-limit draft uses fixed runner text, not this report.
   if (-not (Read-Txt (Join-Path $out 'partial.txt'))) {
-    foreach ($bodyName in @('last.md', 'commit.txt')) {
-      & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'review_evidence.ps1') check $repo (Join-Path $out $bodyName)
-      if ($LASTEXITCODE -ne 0) { Write-Host 'PR body refused: review picture evidence failed; work kept, nothing committed or pushed'; Pop-Location; exit 13 }
-    }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'review_evidence.ps1') check $repo (Join-Path $out 'last.md') (Join-Path $out 'commit.txt')
+    if ($LASTEXITCODE -ne 0) { Write-Host 'PR body refused: review picture evidence failed; work kept, nothing committed or pushed'; Pop-Location; exit 13 }
   }
   [IO.File]::WriteAllText((Join-Path $out 'pre_commit.txt'), $pre, [Text.Encoding]::ASCII)
   & git diff --cached --quiet 2>$null
@@ -874,9 +873,9 @@ elseif ($mode -eq 'commit') {
   if ($gx -ne 0) { Write-Host "push stopped: could not read branch $br on GitHub, the check failed; change kept as out\change.patch"; Save-Patch $out $pre; Pop-Location; exit 12 }
   if ($ls.Count) {
     $want = ($ls[0] -split '\s+')[0]
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'runner_common.ps1') fetch $repo $out "+refs/heads/${br}:refs/remotes/origin/runner-prev"
-    if ($LASTEXITCODE -ne 0) { Write-Host 'push stopped: earlier tip fetch failed after retries'; Save-Patch $out $pre; Pop-Location; exit 12 }
-    $old = Git-One rev-parse -q --verify 'refs/remotes/origin/runner-prev^{commit}'
+    # The preparation already copied the earlier tip. An origin move still cannot overwrite someone else's work.
+    # Check the exact object locally and fail closed on a cache miss. The next prepare will fetch the latest tip.
+    $old = if ($want -cmatch '\A[0-9a-f]{40,64}\z') { Git-One rev-parse -q --verify "${want}^{commit}" }
     if (-not $old) { Write-Host "push stopped: could not fetch the earlier tip $want of $br, the check failed; change kept as out\change.patch"; Save-Patch $out $pre; Pop-Location; exit 12 }
   }
   [IO.File]::WriteAllText((Join-Path $out 'prev_tip.txt'), $old, [Text.Encoding]::ASCII)
@@ -990,6 +989,16 @@ elseif ($mode -eq 'confirm') {
   }
   Write-Host "pushed diff checked: GitHub's $br ($($remote.Substring(0, 9))) carries exactly out\diffstat.txt ($($num.Count) files)"
   [IO.File]::WriteAllText((Join-Path $out 'confirmed_commit.txt'), $remote, [Text.Encoding]::ASCII)
+  if ($env:PC_RUNNER_LOCKED_ISSUE -and [IO.Path]::GetFileName($repo) -ceq 'repo') {
+    # Save the externally confirmed object for the next prepare, even if GitHub drops the branch after a merge.
+    try {
+      $receipt = Join-Path (Split-Path -Parent $repo) 'repo.published-tip.txt'
+      $file = Get-Item -LiteralPath $receipt -Force -ErrorAction SilentlyContinue
+      if ($file -and ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint))) { throw 'publication receipt is not a plain file' }
+      [IO.File]::WriteAllText($receipt, $remote, [Text.Encoding]::ASCII)
+    }
+    catch { Write-Host "WARNING: next prepare may keep this checkout: $($_.Exception.Message)" }
+  }
   Pop-Location; exit 0
 }
 elseif ($mode -eq 'disk') {

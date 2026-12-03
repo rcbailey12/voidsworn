@@ -1658,3 +1658,8 @@ func ship_debris_pending() -> bool:
 func use_ship_debris(ships: Array) -> void:
 	_debris_ships = ships
 	if _living != null: _living.use_ship_debris(ships)
+
+
+func use_ship_debris_sliced(ships: Array, checkpoint: Callable) -> void:
+	_debris_ships = ships
+	if _living != null: await _living.use_ship_debris_sliced(ships, checkpoint)

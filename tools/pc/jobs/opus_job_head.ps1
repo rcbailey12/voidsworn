@@ -72,8 +72,8 @@
 #   survey                                     read only: every job attempt and ship clone under voidsworn_test with its
 #                                              size and what the rules above would do with it. Deletes nothing.
 # Nothing else is deleted. Test settings (helper_clone's): PC_TEST_HELPER=1, PC_TEST_HELPER_VT, PC_TEST_SOURCE, PC_TEST_REALU.
-param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slothold', 'slotrelease', 'slotcheck', 'slotrehabilitate')][string]$Action,
-      [string]$A = '', [string]$B = '', [string]$C = '', [string]$D = '', [string]$Folder = '')
+param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate')][string]$Action,
+      [string]$A = '', [string]$B = '', [string]$C = '', [string]$D = '', [string]$Folder = '', [scriptblock]$PrepareSlot)
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'runner_common.ps1') publication-library
 $ErrorActionPreference = 'Stop'
 # Git emits the relay tree paths and manifest as UTF-8, even under Windows PowerShell 5.1.
@@ -887,7 +887,7 @@ function Invoke-WithPinnedMirror($pin, [scriptblock]$then) {
     $ErrorActionPreference = 'Stop'
     if (-not $have) {
       Write-Output "fetching the shared mirror for $pin"
-      Run-Git --git-dir $mirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --prune --no-auto-maintenance --no-tags --refmap= origin '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' | Out-Null
+      Run-Git --git-dir $mirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --no-prune --no-prune-tags --no-auto-maintenance --no-tags --refmap= origin '+refs/heads/main:refs/heads/main' "+${pin}:refs/voidsworn/pins/$pin" | Out-Null
       Run-Git --git-dir $mirror symbolic-ref HEAD refs/heads/main | Out-Null
     }
     Run-Git --git-dir $mirror cat-file -e "$pin^{commit}" | Out-Null
@@ -1050,7 +1050,7 @@ function Exit-Slot($attempt, $expect = $null) {
   if (Test-Path -LiteralPath $ready) { Write-Output "slot $($parts[0]): the holder did not end within 30 s; it ends with the job's process" }
   else { Write-Output "slot $($parts[0]) let go" }
 }
-function Reset-Slot($dir, $attempt, $name, $pin) {
+function Reset-Slot($dir, $attempt, $name, [ref]$pin, [scriptblock]$prepare) {
   # Artoo on PR 1728: the lease is held by the holder process, so a holder that dies mid-reset would free the slot while
   # this process is still checking out and cleaning. Every reset therefore also holds the slot's own reset lock
   # (.slot-reset) from before its first check to after its last write, and proves the lease is still this attempt's both
@@ -1067,7 +1067,7 @@ function Reset-Slot($dir, $attempt, $name, $pin) {
     if ($test -and $env:PC_TEST_SLOT_RESET_DELAY) { [IO.File]::WriteAllText((Join-Path $dir 'test_reset_in_flight'), ''); Start-Sleep -Seconds ([int]$env:PC_TEST_SLOT_RESET_DELAY) }
     # and once more under the lease and the reset lock, right before anything in the slot is touched
     if (Test-SlotHold $dir) { throw "slot held: $dir was set aside (hold.txt) after this attempt took it; nothing in it was touched" }
-    Reset-SlotInner $dir $attempt $name $pin
+    Reset-SlotInner $dir $attempt $name $pin $prepare
     if (-not (Test-SlotHeld $dir $token)) { throw "the lease on $dir was lost during the reset; this checkout is not used" }
   } finally { $lock.Dispose() }
 }
@@ -1131,12 +1131,13 @@ function Save-SlotShipRecord($repo, $out, [string[]]$lines) {
   $stamp = Hash (Join-Path $dir 'last_use.txt')
   [IO.File]::WriteAllLines($receipt, [string[]](@("last use $stamp") + $lines))
 }
-function Reset-SlotInner($dir, $attempt, $name, $pin) {
+function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prepare) {
   # The slot's repo at exactly $pin, the last job's own leftovers saved first, ready for the ships step.
   Assert-SlotDir $dir
   $repo = Join-Path $dir 'repo'
   $last = Join-Path $dir 'last_use.txt'
-  if (Test-Path -LiteralPath $repo) {
+  $exists = Test-Path -LiteralPath $repo
+  if ($exists) {
     $u = @{}
     try { $u = Get-SlotLastUse $dir; $work = @(Get-SlotWork $repo $u) }
     catch { Set-SlotHold $dir $_.Exception.Message $u }
@@ -1148,10 +1149,27 @@ function Reset-SlotInner($dir, $attempt, $name, $pin) {
       try { Write-Output (Save-Leftovers $repo $work $dest) }
       catch { Set-SlotHold $dir "the last job's leftovers in $repo could not be saved ($($_.Exception.Message)); the slot is kept as it is" $u }
     }
-    Invoke-WithPinnedMirror $pin { Run-Git -C $repo fetch -q --prune origin | Out-Null }
+  }
+  if ($prepare) {
+    # Codex prepares all needed refs and objects while we hold the slot reset lock. Do not take the mirror lock again.
+    $jobPin.Value = & $prepare $repo
+  }
+  $pin = $jobPin.Value
+  if ($pin -cnotmatch '\A[0-9a-f]{40}\z') { throw 'slot preparation did not return a commit pin' }
+  if ($exists) {
+    if ((Get-PCGitOutput $gitExe @('-C',$repo,'cat-file','-e',"$pin^{commit}")).Code -ne 0) {
+      if ($prepare) { throw 'prepared slot is missing its commit pin' }
+      Invoke-WithPinnedMirror $pin {
+        Run-Git -C $repo fetch -q --no-prune --no-prune-tags --no-auto-maintenance --no-tags --refmap= $mirror $pin | Out-Null
+      }
+    }
+    Write-Output "slot repo reused: $repo"
   } else {
-    Invoke-WithPinnedMirror $pin { Run-Git -c core.autocrlf=false clone --local -q --no-checkout $mirror $repo | Out-Null }
+    if (-not $prepare) {
+      Invoke-WithPinnedMirror $pin { Run-Git -c core.autocrlf=false clone --local -q --no-checkout $mirror $repo | Out-Null }
+    }
     Run-Git -C $repo config gc.auto 0 | Out-Null
+    Write-Output "slot repo seeded: $repo"
   }
   Run-Git -C $repo cat-file -e "$pin^{commit}" | Out-Null
   [IO.File]::WriteAllLines($last, [string[]]@("attempt $attempt", "name $name", "pin $pin", "at $([DateTime]::UtcNow.ToString('o'))"))
@@ -1274,20 +1292,22 @@ switch ($Action) {
     # Issue 1659: the warm-slot form of checkout (OJ_SLOTS=1 in the job bat). The first call of an attempt takes a slot;
     # every call resets that slot's repo to the pin. Writes <attempt>\slot_repo.txt (the repo path, for the bat) and
     # appends "<name> <pin> <repo>" to <attempt>\slots.txt. No checkouts.txt line: nothing per attempt to remove later.
-    if ($C -notmatch '\A[0-9a-f]{40}\z') { throw "a pin must be a full 40-character commit, got: $C" }
+    if ($PrepareSlot) {
+      if ($B -cne 'codex' -or $C) { throw 'only a Codex slot can prepare its own pin' }
+    } elseif ($C -notmatch '\A[0-9a-f]{40}\z') { throw "a pin must be a full 40-character commit, got: $C" }
     if ($B -notmatch '\A[A-Za-z0-9_-]{1,40}\z') { throw "checkout name not accepted: $B" }
     $attempt = [IO.Path]::GetFullPath($A).TrimEnd('\', '/')
     if (-not $attempt.StartsWith($vt + $sep, [StringComparison]::OrdinalIgnoreCase)) { throw "attempt folder must be under $vt" }
     if (-not (Test-Path -LiteralPath $attempt -PathType Container)) { throw "no attempt folder $attempt" }
     $held = Get-HeldSlot $attempt
-    if ($held) { Reset-Slot $held.Dir $attempt $B $C; $dir = $held.Dir }
+    if ($held) { Reset-Slot $held.Dir $attempt $B ([ref]$C) $PrepareSlot; $dir = $held.Dir }
     else {
       # A slot that turns out to need the Board's look (Reset-Slot sets hold.txt) is let go, and the next free one is
       # taken (Artoo on PR 1728). The job's own second checkout never moves: its slot holds its first arm's state.
       while ($true) {
         Enter-Slot $attempt
         $dir = (Get-HeldSlot $attempt).Dir
-        try { Reset-Slot $dir $attempt $B $C; break }
+        try { Reset-Slot $dir $attempt $B ([ref]$C) $PrepareSlot; break }
         catch {
           if ($_.Exception.Message -notlike 'slot held:*') { throw }
           Write-Output $_.Exception.Message
@@ -1339,6 +1359,20 @@ switch ($Action) {
     # passes the lease it was given as OJ_SLOT_EXPECT (<slot>|<token>); a receipt that no longer matches keeps the slot.
     $expect = $env:OJ_SLOT_EXPECT; $env:OJ_SLOT_EXPECT = $null
     Exit-Slot ([IO.Path]::GetFullPath($A).TrimEnd('\', '/')) $expect
+  }
+  'slotdropcache' {
+    $held = Get-HeldSlot ([IO.Path]::GetFullPath($A).TrimEnd('\', '/'))
+    if (-not $held -or (Join-Path $held.Dir 'repo') -ne $B -or
+        (Split-Path -Leaf $held.Dir) -notin (Get-SlotNames gpu)) { throw 'no matching GPU slot lease for import cache removal' }
+    Assert-SlotDir $held.Dir
+    if (Test-SlotHold $held.Dir) { throw 'slot held: import cache kept' }
+    $cache = Join-Path $B 'godot/.godot'
+    if (Test-Path -LiteralPath $cache) {
+      if (-not (Test-PlainDir (Get-Item -LiteralPath $cache -Force))) { throw "$cache is not a plain folder" }
+      Assert-NoLinks $cache
+      $gone = Remove-Owned $cache -InPlace
+      Write-Output ("import cache removed below the disk floor ({0:N1} GB): {1}" -f ($gone / 1GB), $cache)
+    }
   }
   'slotcheck' {
     # Read only (issue 1662, the PC daemon): the live proof that this attempt still holds its slot (Test-SlotHeld: the

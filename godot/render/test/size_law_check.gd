@@ -17,6 +17,8 @@ extends SceneTree
 # (render/test/fixtures/hull_footprints.json, from the installed glbs). Prints one line per row and a SIZE_LAW_CHECK
 # PASS or FAIL summary; exits 1 on any failure.
 #   godot --headless --path godot --script res://render/test/size_law_check.gd
+# Issue 2770: add -- --require-real-assets to require every faction/class hull in these layouts. For an export,
+# use tools/pc/jobs/size_law_pack_check.bat with the staged Voidsworn.pck, before promotion and after rebakes.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const BATTLE := preload("res://scenes/battle/battle.gd")
@@ -28,6 +30,8 @@ const REST := preload("res://render/rest_pose.gd")
 const BV := preload("res://world/blocker_visuals.gd")
 const THRUST := preload("res://fx/thrust_profile.gd")
 const FOOT := "res://render/test/fixtures/hull_footprints.json"
+# Use the same 0.01-unit tolerance as scale_check's manifest length check. Measure the fitted length in board units.
+const FIT_TOL := 0.01
 const FACS := ["hegemony", "voidsworn", "corsair", "chorus", "ithar", "deathless"]
 const FLAGSHIP := {"hegemony": "Super-dreadnought", "voidsworn": "Dreadnought", "corsair": "Battle-barge",
 	"chorus": "Bio-titan", "ithar": "Ark", "deathless": "Tomb-ark"}
@@ -40,6 +44,13 @@ var fails := 0
 var real := 0
 var fixture := 0
 var _n := 0
+var _require_real := false
+var _scenes := {}  # required fleet codes mapped to their checked PackedScenes
+var _spares := {}  # reuse the fitted ShipViews, not just their bounds, across the placement sweep
+var _worst_pair := INF
+var _worst_pair_at := ""
+var _worst_station := INF
+var _worst_station_at := ""
 
 
 func _init() -> void:
@@ -62,14 +73,111 @@ func _classes(fac: String) -> Array:
 	return out
 
 
-func _ship(fac: String, cls: String, q: int, r: int, facing: int) -> SV:
+func _unit(fac: String, cls: String, q: int, r: int, facing: int) -> Dictionary:
 	_n += 1
-	var u := {"id": "s%d" % _n, "fac": fac, "cls": cls, "q": q, "r": r, "facing": facing, "size": 0.9,
+	return {"id": "s%d" % _n, "fac": fac, "cls": cls, "q": q, "r": r, "facing": facing, "size": 0.9,
 		"side": "player", "dead": false, "squadron": false, "two_hex": HT.two_hex(cls)}
+
+
+func _real_view(u: Dictionary, at: Vector3, model: Node3D) -> SV:
 	var sv := SV.new()
 	world.add_child(sv)
+	sv.pre_inst = model   # same path as the battle's worker-instantiated hulls
+	sv.setup(u, at, false)
+	sv.set_process(false)
+	return sv
+
+
+# Read the real fleet before placing anything. A missing/invalid hull never reaches the clearance sweep as a box.
+# A length error still leaves usable geometry, so report the clearance of that geometry too.
+func _check_real_fleet() -> bool:
+	var manifest = JSON.parse_string(FileAccess.get_file_as_string(SV.manifest_path))
+	if not manifest is Dictionary or not manifest.get("ships") is Dictionary:
+		_row("installed hull manifest", false, "missing or invalid %s" % SV.manifest_path)
+		return false
+	var ships: Dictionary = manifest["ships"]
+	var expected_count := 0
+	for fac in FACS:
+		for cls in _classes(fac):
+			expected_count += 1
+			var code := HT.code_for(fac, cls)
+			var name := "fitted %s %s" % [fac, cls]
+			var entry = ships.get(code)
+			var path := str(entry.get("res", "")) if entry is Dictionary else ""
+			if path.is_empty() or not ResourceLoader.exists(path):
+				_row(name, false, "expected %s, measured none (missing hull: %s)" % [code, path if path else "no manifest entry"])
+				continue
+			var scene := ResourceLoader.load(path) as PackedScene
+			var model := scene.instantiate() if scene != null and scene.can_instantiate() else null
+			if not model is Node3D:
+				if model != null:
+					model.free()
+				_row(name, false, "expected %s, measured none (not a 3D hull: %s)" % [code, path])
+				continue
+			var measured_code := str(model.name)
+			var sv := _real_view(_unit(fac, cls, 0, 0, 0), Vector3.ZERO, model)
+			var extents := _fitted_extents(sv)
+			var expected := HT.drawn_length(code, cls)
+			var installed := sv.code == code and measured_code == code and model.get_parent() == sv.hull \
+				and sv.hull_source == "ships" and sv.hull_res == path
+			var usable := installed and extents.is_finite() and extents[extents.min_axis_index()] > 0.0
+			var drift := (extents - 2.0 * sv.flight_half).abs()
+			var fit := absf(extents.x - expected) <= FIT_TOL and drift[drift.max_axis_index()] <= FIT_TOL
+			_row(name, usable and fit, ("expected %s X %.4f, measured %s X/Y/Z %.4f/%.4f/%.4f, "
+				+ "clearance box %s, tolerance %.3f (%s from %s, %s)") % [code, expected, measured_code, extents.x,
+				extents.y, extents.z, 2.0 * sv.flight_half, FIT_TOL, sv.code, sv.hull_source, path])
+			if usable:
+				_scenes[code] = scene
+				_spares[code] = [sv]
+			else:
+				sv.free()
+	var complete := expected_count > 0 and _scenes.size() == expected_count
+	_row("real fleet coverage", complete, "%d of %d required hull codes loaded, no fixture boxes allowed" % [_scenes.size(), expected_count])
+	return complete
+
+
+# Measure the transformed hull meshes, not ShipView.L or the box that the clearance solver uses.
+func _fitted_extents(sv: SV) -> Vector3:
+	var to_pivot := sv.hull_pivot.global_transform.affine_inverse()
+	var box := AABB()
+	var first := true
+	for mi: MeshInstance3D in sv.meshes:
+		if mi.mesh == null:
+			continue
+		var bounds := (to_pivot * mi.global_transform) * mi.get_aabb()
+		box = bounds if first else box.merge(bounds)
+		first = false
+	return box.size
+
+
+func _ship(fac: String, cls: String, q: int, r: int, facing: int) -> SV:
+	var u := _unit(fac, cls, q, r, facing)
 	var at: Vector3 = battle.board.hex_world(q, r)
 	var code := HT.code_for(fac, cls)
+	var sv: SV
+	if _require_real:
+		var pool: Array = _spares[code]
+		if pool.is_empty():
+			var scene: PackedScene = _scenes[code]
+			sv = _real_view(u, at, scene.instantiate() as Node3D)
+		else:
+			sv = pool.pop_back()
+			sv.u = u
+			sv.set_band(0.0)
+			sv.snap_to(at, SV.yaw_of(facing))
+			sv._rest_seen = false   # the next set_rest applies immediately, as on a newly fitted view
+		real += 1
+	else:
+		sv = _ship_or_fixture(u, at, code)
+	battle.views[u.id] = sv
+	battle.VU[u.id] = u
+	battle._set_rest_band(u, sv)
+	return sv
+
+
+func _ship_or_fixture(u: Dictionary, at: Vector3, code: String) -> SV:
+	var sv := SV.new()
+	world.add_child(sv)
 	var man: Dictionary = SV.manifest().get("ships", {})
 	var res := str((man.get(code, {}) as Dictionary).get("res", ""))
 	if not res.is_empty() and ResourceLoader.exists(res):
@@ -79,10 +187,10 @@ func _ship(fac: String, cls: String, q: int, r: int, facing: int) -> SV:
 		var f: Array = feet.get(code, [1.0, 0.25, 0.35])
 		sv.u = u
 		sv.code = code
-		sv.fac = fac
-		sv.tp = THRUST.of(fac)
-		sv.L = HT.drawn_length(code, cls)
-		sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0) if HT.two_hex(cls) else Vector3.ZERO
+		sv.fac = u.fac
+		sv.tp = THRUST.of(u.fac)
+		sv.L = HT.drawn_length(code, u.cls)
+		sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0) if u.two_hex else Vector3.ZERO
 		sv.hull_pivot = Node3D.new()   # the same nodes ShipView.setup makes: hit reactions on the pivot, the drawn hull under it
 		sv.hull_pivot.name = "hull_pivot"
 		sv.add_child(sv.hull_pivot)
@@ -96,19 +204,24 @@ func _ship(fac: String, cls: String, q: int, r: int, facing: int) -> SV:
 		sv.meshes.append(mi)
 		sv._fit()
 		sv._ring()
-		sv.snap_to(at, SV.yaw_of(facing))
+		sv.snap_to(at, SV.yaw_of(u.facing))
 		fixture += 1
 	sv.set_process(false)
-	battle.views[u.id] = sv
-	battle.VU[u.id] = u
-	battle._set_rest_band(u, sv)
 	return sv
 
 
 # The plane gap between two hulls at their drawn rest poses. Height bands are not counted: the rest pose must clear on
 # the plane by itself (bands stay a second aid, RULEBOOK 7.10a).
-func _flat(a: SV, b: SV) -> float:
-	return ALT.flat_gap(a.rest_position(), a.rest_half(), a.rest_heading(), b.rest_position(), b.rest_half(), b.rest_heading())
+func _flat(a: SV, b: SV, layout: String) -> float:
+	var gap := ALT.flat_gap(a.rest_position(), a.rest_half(), a.rest_heading(), b.rest_position(), b.rest_half(), b.rest_heading())
+	if gap < _worst_pair:
+		_worst_pair = gap
+		_worst_pair_at = "%s, %s + %s" % [layout, _placement(a), _placement(b)]
+	return gap
+
+
+func _placement(sv: SV) -> String:
+	return "%s (%d,%d facing %d)" % [sv.code, sv.u.q, sv.u.r, sv.u.facing]
 
 
 # The height gap between two hulls (their bands), the second aid.
@@ -117,8 +230,11 @@ func _high(a: SV, b: SV) -> float:
 
 
 func _clear_up() -> void:
-	for sv in battle.views.values():
-		(sv as Node).free()
+	for sv: SV in battle.views.values():
+		if _require_real:
+			_spares[sv.code].append(sv)
+		else:
+			sv.free()
 	battle.views.clear()
 	battle.VU.clear()
 
@@ -158,11 +274,11 @@ func _pairs() -> void:
 								continue   # R497: a battle never puts a ship on another's bow hex
 							var a := _ship(fac, line[i], 0, 0, f1)
 							var b := _ship(fac, line[j], int(d[0]), int(d[1]), f2)
-							worst = minf(worst, _flat(a, b))
+							worst = minf(worst, _flat(a, b, "pair"))
 							moved += 1 if (absf(a.rest_yaw) > 0.001 or a.rest_shift != Vector3.ZERO
 								or absf(b.rest_yaw) > 0.001 or b.rest_shift != Vector3.ZERO) else 0
 							_clear_up()
-				_row("pair %s %s + %s" % [fac, line[i], line[j]], worst > 0.0,
+				_row("pair %s %s + %s" % [fac, line[i], line[j]], is_finite(worst) and worst > 0.0,
 					"worst plane gap %.2f over 6 directions x 36 facing pairs; %d of 216 turned or slid" % [worst, moved])
 
 
@@ -186,13 +302,13 @@ func _crowds() -> void:
 				ships.append(_ship(fac, cls, int(d[0]), int(d[1]), f))
 			for i in ships.size():
 				for j in range(i + 1, ships.size()):
-					var g := _flat(ships[i], ships[j])
+					var g := _flat(ships[i], ships[j], "flagship crowd")
 					if g <= 0.0 and OS.has_environment("SIZE_DEBUG"):
 						print("  overlap %s(%d,%d f%d) %s(%d,%d f%d) %.2f" % [ships[i].u.cls, ships[i].u.q, ships[i].u.r, ships[i].u.facing,
 							ships[j].u.cls, ships[j].u.q, ships[j].u.r, ships[j].u.facing, g])
 					worst = minf(worst, g)
 			_clear_up()
-		_row("crowd %s flagship plus six" % fac, worst > 0.0, "worst plane gap %.2f over 12 seeded rolls" % worst)
+		_row("crowd %s flagship plus six" % fac, is_finite(worst) and worst > 0.0, "worst plane gap %.2f over 12 seeded rolls" % worst)
 
 
 # The worst plane gap from a hull's drawn rest pose to every solid hex of the board's own inventory.
@@ -201,6 +317,12 @@ func _solid_gap(sv: SV) -> float:
 	for cell: Vector2i in BV.solid_cells(battle.V, battle.TBL.get("BLOCKING", {})):
 		boxes.append_array(REST.solid_hex_boxes(battle.board.hex_world(cell.x, cell.y)))
 	return REST.worst_gap(sv.rest_position(), sv.rest_half(), sv.rest_heading(), boxes)
+
+
+func _note_station(sv: SV, gap: float, layout: String) -> void:
+	if gap < _worst_station:
+		_worst_station = gap
+		_worst_station_at = "%s, %s" % [layout, _placement(sv)]
 
 
 # The board's solid inventory must be exactly the cells a fixture expects, so a missing or extra cell fails here.
@@ -261,7 +383,13 @@ func _solids() -> void:
 						if _clash(_foot(cls, int(d[0]), int(d[1]), f), solid):
 							continue   # R497: a two-hex bow never sits on a solid hex
 						var sv := _ship(fac, cls, int(d[0]), int(d[1]), f)
-						worst = minf(worst, _solid_gap(sv))
+						var gap := _solid_gap(sv)
+						worst = minf(worst, gap)
+						if c[0] in ["station terrain", "station hole", "two-hex station hole"]:
+							_note_station(sv, gap, c[0])
+						elif c[0] == "station and rock pinch":
+							var station := REST.solid_hex_boxes(battle.board.hex_world(1, 0))
+							_note_station(sv, REST.worst_gap(sv.rest_position(), sv.rest_half(), sv.rest_heading(), station), c[0])
 						var at: Vector3 = battle.board.hex_world(int(d[0]), int(d[1]))
 						if sv.position.distance_to(at) > 0.0001 or int(sv.u.q) != int(d[0]) or int(sv.u.r) != int(d[1]):
 							moved += 1
@@ -317,9 +445,11 @@ func _solids() -> void:
 			for k in NB.size():
 				ships.append(_ship(fac, picks[k], int(NB[k][0]), int(NB[k][1]), int(faces[k])))
 			for i in ships.size():
-				worst_solid = minf(worst_solid, _solid_gap(ships[i]))
+				var gap := _solid_gap(ships[i])
+				worst_solid = minf(worst_solid, gap)
+				_note_station(ships[i], gap, "station ring crowd")
 				for j in range(i + 1, ships.size()):
-					var g := _flat(ships[i], ships[j])
+					var g := _flat(ships[i], ships[j], "station ring crowd")
 					worst_pair = minf(worst_pair, g)
 					if g <= 0.0:
 						bad += 1
@@ -512,12 +642,18 @@ func _wings() -> void:
 
 
 func _run() -> void:
-	if FileAccess.file_exists(FOOT):
+	_require_real = "--require-real-assets" in OS.get_cmdline_user_args()
+	print("[size] mode: %s" % ["real assets required" if _require_real else "measured fixture fallback allowed"])
+	if not _require_real and FileAccess.file_exists(FOOT):
 		var parsed = JSON.parse_string(FileAccess.get_file_as_string(FOOT))
 		if parsed is Dictionary:
 			feet = parsed.get("hulls", {})
 	world = Node3D.new()
 	root.add_child(world)
+	if _require_real and not _check_real_fleet():
+		world.free()
+		_finish()
+		return
 	battle = BATTLE.new()
 	battle.board = BOARD.new()
 	var tables = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))
@@ -534,6 +670,17 @@ func _run() -> void:
 	battle.board.free()
 	battle.free()
 	world.free()
-	print("[size] hulls: %d real installed, %d measured fixture boxes" % [real, fixture])
+	_finish()
+
+
+func _finish() -> void:
+	_spares.clear()
+	_scenes.clear()
+	SV.clear_static()
+	print("[size] worst pair clearance: %s" % ("%.4f at %s" % [_worst_pair, _worst_pair_at]
+		if is_finite(_worst_pair) else "not measured"))
+	print("[size] worst station clearance: %s" % ("%.4f at %s" % [_worst_station, _worst_station_at]
+		if is_finite(_worst_station) else "not measured"))
+	print("[size] hull placements: %d real installed, %d measured fixture boxes" % [real, fixture])
 	print("SIZE_LAW_CHECK %s: %d failure(s)" % ["PASS" if fails == 0 else "FAIL", fails])
 	quit(0 if fails == 0 else 1)
