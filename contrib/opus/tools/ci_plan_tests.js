@@ -69,6 +69,9 @@ function samples() {
   assert.equal(forced.run_a16, 'false', 'full game shards alone do not force A16');
   const browser = runPlan(['--sample', write('paths', 'battle.js\n')]).values;
   assert.ok(!browser.skip_rows.split(',').some(row => BROWSER_ROWS.includes(row)));
+  const docs = runPlan(['--sample', write('paths', 'docs/notes.md\n')], { env: { CI_PREPARE: '1' } }).values;
+  assert.equal(docs.run_prepare, 'true', 'docs-only branch still needs the source tree');
+  assert.equal(docs.run_godot_prepare, 'false', 'docs-only branch does not need a Godot import');
   assert.equal(runPlan(['--auto-pr', 'codex/issue-12']).values.open_pr, 'true');
   assert.equal(runPlan(['--auto-pr', 'codex/issue-12-partial']).values.open_pr, 'false');
 }
@@ -128,6 +131,16 @@ async function realGit() {
   assert.equal(main.run_game, 'false');
   assert.equal(main.run_a16, 'true', 'A16 runs even on a docs-only main push');
   assert.equal(main.skip_rows, browserRows);
+  const a16OnlyEnv = { ...env, CI_PREPARE: '1' };
+  const a16Only = runChanges(a16OnlyEnv).values;
+  assert.equal(a16Only.run_game, 'false');
+  assert.equal(a16Only.game_shards, '[]');
+  assert.equal(a16Only.run_parity, 'false');
+  assert.equal(a16Only.run_rules_safety, 'false');
+  assert.equal(a16Only.run_a16, 'true');
+  assert.equal(a16Only.run_prepare, 'true');
+  assert.equal(a16Only.run_godot_prepare, 'true', 'A16 alone needs the prepared Godot import');
+  assert.equal(a16Only.merged_tree, git('rev-parse', 'HEAD^{tree}'));
   assert.equal(runChanges({ ...env, GITHUB_EVENT_PATH: write('push.json', '{"before":"bad"}') }).values.game_shards, allShards);
   git('checkout', '-q', '--detach', pin);
   trust(pin);
@@ -173,7 +186,12 @@ async function realGit() {
       ...Object.entries(JOBS).map(([job, key]) => [job, { result: outputs[key] === false || outputs[key] === 'false' ? 'skipped' : 'success' }]),
     ]);
     assert.equal(verify(resultsFor(exact.outputs), branchEnv, pin).at(-1), 'PASS');
-  assert.equal(verify(resultsFor(main), env, mainDocs).at(-1), 'PASS', 'planned docs-only main jobs');
+    assert.equal(verify(resultsFor(main), env, mainDocs).at(-1), 'PASS', 'planned docs-only main jobs');
+    const a16OnlyJobs = { ...resultsFor(a16Only), prepare: { result: 'success' } };
+    assert.equal(verify(a16OnlyJobs, a16OnlyEnv, mainDocs).at(-1), 'PASS', 'prepared A16-only main jobs');
+    const missingImport = { ...a16Only, run_godot_prepare: 'false' };
+    assert.throws(() => verify({ ...a16OnlyJobs, ...resultsFor(missingImport) }, a16OnlyEnv, mainDocs), /invalid check plan/);
+    console.log('PASS A16-only main push: no game shards or rules jobs, but the plan and verdict both require the Godot import');
     assert.throws(() => verify(resultsFor(orphan.outputs), branchEnv, pin), /No open PR was verified/);
     for (const [job, value] of [['standing-checks', 'skipped'], ['godot-parity', 'failure'], ['godot-game', 'skipped'], ['future-job', 'cancelled']]) {
       assert.throws(() => verify({ ...resultsFor(exact.outputs), [job]: { result: value } }, branchEnv, pin), new RegExp(job));

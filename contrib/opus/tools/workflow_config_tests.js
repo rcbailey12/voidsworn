@@ -122,7 +122,15 @@ if (duet) {
   assert.match(prepare, /run: sh trusted-main\/tools\/ci\/prepare_tree\.sh/);
   assert.equal((prepare.match(/persist-credentials: false/g) || []).length, 2);
   assert.match(prepare, /name: ci-merge-objects/);
-  assert.match(prepare, /needs\.changes\.outputs\.run_game == 'true' && steps\.assets\.outputs\.cache-hit != 'true'/);
+  // A16 can run without game shards. Every Godot prepare step must use the shared consumer flag.
+  const godotPrepareGate = "needs.changes.outputs.run_godot_prepare == 'true'";
+  for (const step of ['Get Godot once', 'Hash the import inputs of the merged tree', 'Restore only an exact import cache',
+    "Import the game's assets once", 'Load every Godot script and scene once', 'Pack the validated import and engine']) {
+    assert.ok(prepare.includes(`- name: ${step}\n        if: ${godotPrepareGate}\n`), step);
+  }
+  assert.ok(prepare.includes(`- name: Save a validated import cache on main or on the branch\n        if: ${godotPrepareGate} && steps.assets.outputs.cache-hit != 'true'\n`));
+  assert.ok(prepare.includes(`- uses: actions/upload-artifact@v4\n        if: ${godotPrepareGate}\n        with:\n          name: ci-prepared-godot\n`));
+  assert.doesNotMatch(prepare, /outputs\.run_game\b/);
   assert.doesNotMatch(prepare, /restore-keys/);
   assert.equal((checks.match(/uses: \.\/\.github\/actions\/setup-godot/g) || []).length, 1);
   assert.equal((checks.match(/run: sh tools\/ci\/prepare_godot\.sh import/g) || []).length, 1);

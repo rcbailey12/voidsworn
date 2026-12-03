@@ -10,16 +10,17 @@ diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
  jobs:
    changes:
      name: What changed (picks the checks this push needs)
-@@ -27,6 +29,8 @@
+@@ -27,6 +29,9 @@
        eligible: ${{ steps.plan.outputs.eligible }}
        main_sha: ${{ steps.plan.outputs.main_sha }}
        pr_head_sha: ${{ steps.plan.outputs.pr_head_sha }}
 +      run_prepare: ${{ steps.plan.outputs.run_prepare }}
++      run_godot_prepare: ${{ steps.plan.outputs.run_godot_prepare }}
 +      merged_tree: ${{ steps.plan.outputs.merged_tree }}
        run_standing: ${{ steps.plan.outputs.run_standing }}
        run_parity: ${{ steps.plan.outputs.run_parity }}
        run_rules_safety: ${{ steps.plan.outputs.run_rules_safety }}
-@@ -62,16 +66,32 @@
+@@ -62,16 +67,32 @@
            GH_TOKEN: ${{ github.token }}
            GODOT_CHANGED_AREA_CHECKS: ${{ vars.GODOT_CHANGED_AREA_CHECKS }}
          run: node ../trusted-main/tools/ci/plan.js
@@ -59,7 +60,7 @@ diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
            filter: blob:none
            sparse-checkout-cone-mode: false
            sparse-checkout: |
-@@ -81,12 +101,101 @@
+@@ -81,12 +102,101 @@
              !/contrib/muse/design/
              !/hulls_hi/
              !/rocks_hi/
@@ -93,40 +94,40 @@ diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
 +          overwrite: true
 +          retention-days: 7
 +      - name: Get Godot once
-+        if: needs.changes.outputs.run_game == 'true'
++        if: needs.changes.outputs.run_godot_prepare == 'true'
 +        uses: ./.github/actions/setup-godot
 +      - name: Hash the import inputs of the merged tree
-+        if: needs.changes.outputs.run_game == 'true'
++        if: needs.changes.outputs.run_godot_prepare == 'true'
 +        id: asset-key
 +        run: |
 +          key=$(sh tools/ci/prepare_godot.sh key)
 +          echo "key=$key" >> "$GITHUB_OUTPUT"
 +      - name: Restore only an exact import cache
-+        if: needs.changes.outputs.run_game == 'true'
++        if: needs.changes.outputs.run_godot_prepare == 'true'
 +        id: assets
 +        uses: actions/cache/restore@v4
 +        with:
 +          path: ${{ runner.temp }}/ci-import.tar
 +          key: ${{ steps.asset-key.outputs.key }}
 +      - name: Import the game's assets once
-+        if: needs.changes.outputs.run_game == 'true'
++        if: needs.changes.outputs.run_godot_prepare == 'true'
 +        env:
 +          CACHE_HIT: ${{ steps.assets.outputs.cache-hit }}
 +        run: sh tools/ci/prepare_godot.sh import "$CACHE_HIT"
 +      - name: Load every Godot script and scene once
-+        if: needs.changes.outputs.run_game == 'true'
++        if: needs.changes.outputs.run_godot_prepare == 'true'
 +        run: sh tools/ci/prepare_godot.sh load
 +      - name: Pack the validated import and engine
-+        if: needs.changes.outputs.run_game == 'true'
++        if: needs.changes.outputs.run_godot_prepare == 'true'
 +        run: sh tools/ci/prepare_godot.sh pack
 +      - name: Save a validated import cache on main or on the branch
-+        if: needs.changes.outputs.run_game == 'true' && steps.assets.outputs.cache-hit != 'true'
++        if: needs.changes.outputs.run_godot_prepare == 'true' && steps.assets.outputs.cache-hit != 'true'
 +        uses: actions/cache/save@v4
 +        with:
 +          path: ${{ runner.temp }}/ci-import.tar
 +          key: ${{ steps.asset-key.outputs.key }}
 +      - uses: actions/upload-artifact@v4
-+        if: needs.changes.outputs.run_game == 'true'
++        if: needs.changes.outputs.run_godot_prepare == 'true'
 +        with:
 +          name: ci-prepared-godot
 +          path: |
@@ -164,7 +165,7 @@ diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
        - name: Fleet page current after merging main
          run: node contrib/opus/tools/fleet_list.js --check-page
        - uses: actions/setup-python@v5
-@@ -101,7 +210,7 @@
+@@ -101,7 +211,7 @@
            PIN: ${{ needs.changes.outputs.main_sha }}
          run: node contrib/opus/tools/check_em_dashes.js "$PIN...HEAD"
        # Issue 2383: rows the changes job found not needed print "SKIP: ... not needed" with the reason; only the rows
@@ -173,7 +174,7 @@ diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
        - name: Run all standing checks
          env:
            CI_PLAN_MAIN: ${{ needs.changes.outputs.main_sha }}
-@@ -109,40 +218,43 @@
+@@ -109,40 +219,43 @@
          run: node contrib/opus/tools/run_all_checks.js --jobs 4 --skip-rows "$SKIP_ROWS"   # issue 1489: four rows at once, same table
    godot-parity:
      name: Godot rules (saved results)
@@ -236,7 +237,7 @@ diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
          env:
            PIN: ${{ needs.changes.outputs.main_sha }}
          run: node godot/rules/test/saved/diff_vs_main.js "$PIN" "$RUNNER_TEMP/saved_changes_vs_main.txt"
-@@ -161,52 +273,52 @@
+@@ -161,52 +274,52 @@
          if: ${{ !cancelled() && steps.parity.outcome == 'success' }}
          run: sh godot/campaign/test/run_campaign_checks.sh 1 30
        - name: Tree hand-off (campaign picks reach the battle)
@@ -313,7 +314,7 @@ diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
      if: needs.changes.outputs.run_game == 'true'
      runs-on: ubuntu-latest
      timeout-minutes: 25
-@@ -217,50 +329,31 @@
+@@ -217,50 +330,31 @@
      env:
        XDG_DATA_HOME: ${{ github.workspace }}/.godot_user   # user:// for every Godot run here; never a real profile
      steps:
@@ -384,7 +385,7 @@ diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
          with:
            ref: ${{ needs.changes.outputs.main_sha }}
            path: trusted-main
-@@ -269,11 +362,12 @@
+@@ -269,11 +363,12 @@
            persist-credentials: false
        # The plan chooses timing shards or named area checks. The runner proves list coverage.
        - name: Headless Godot checks from the list (shard ${{ matrix.shard }})
@@ -398,7 +399,7 @@ diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
            GODOT_CHECKS_BUDGET: 600
          run: |
            node trusted-main/tools/ci/plan.js --game 2>&1 | tee "$RUNNER_TEMP/run_checks.log"; code=${PIPESTATUS[0]}
-@@ -283,7 +377,7 @@
+@@ -283,7 +378,7 @@
        # battle scene. Fail on script errors and unknown events. Rotate 359, 360, 361 by changing this pin in a commit,
        # so rerunning the same revision uses the same seed. No retry. The driver stops at the first error or at 300 s.
        - name: Bot battle from a real campaign start (pinned seed)
@@ -407,7 +408,7 @@ diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
          run: |
            seed=361
            echo "Pinned bot battle seed: $seed" | tee -a "$GITHUB_STEP_SUMMARY"
-@@ -292,7 +386,7 @@
+@@ -292,7 +387,7 @@
            if grep -qE 'SCRIPT ERROR|unknown event' "$RUNNER_TEMP/bot_battle.log"; then echo "SCRIPT ERROR or unknown event lines above"; exit 1; fi
            exit $code
        - name: Campaign read checks (when rules jobs skip)
@@ -416,7 +417,7 @@ diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
          run: sh tools/ci/campaign_checks.sh reads
    # (d) the A16 death seam (issue 600) on its own job, so a stale fixture record never fails a branch by itself (issue 1174).
    # The record (tools/recipe/sheet_fixture_hash.py) hashes shared kit files (kit.py, export7.py, contract.py, variants.py,
-@@ -304,24 +398,32 @@
+@@ -304,24 +399,32 @@
    # godot/tools/ci/godot_checks.txt marks death_seam_check.gd "step:" so the list step does not run it a second time.
    a16-fixture:
      name: A16 death seam (fixture or fresh bake)
@@ -461,7 +462,7 @@ diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
        - name: Is the A16 fixture record fresh? (sheet_fixture_hash.py --check)
          id: record
          timeout-minutes: 2
-@@ -334,8 +436,6 @@
+@@ -334,8 +437,6 @@
                 echo "fixture record stale: refresh before merge (this run bakes A16 fresh and checks the seam on that bake)" | tee -a "$GITHUB_STEP_SUMMARY" ;;
              *) echo "The fixture record is missing or unreadable (exit $code): repair it, a rebake alone will not." | tee -a "$GITHUB_STEP_SUMMARY"; exit 1 ;;
            esac
@@ -470,7 +471,7 @@ diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
        - name: Get Blender 4.5.14 from main's cache (stale record only)
          if: steps.record.outputs.state == 'stale'
          uses: ./.github/actions/setup-blender
-@@ -366,7 +466,7 @@
+@@ -366,7 +467,7 @@
    all-checks:
      name: All checks
      if: ${{ !cancelled() && !github.event.deleted && (needs.changes.result != 'success' || needs.changes.outputs.eligible != 'false') }}

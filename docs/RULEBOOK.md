@@ -795,7 +795,8 @@ Why: a fixture typed by hand let 137 checks pass while real play was broken (R15
 12.3 **Every push to an agent branch runs the checks once; every test script under godot/**/test/ has its line in
 godot/tools/ci/godot_checks.txt.** Why: a missing test must fail loudly (PR 400). Set: Board. Ids: handoff-07, loop-10.
 A push that changes only docs and pictures (tools/ci/docs_only.js) runs the standing checks and skips the Godot
-checks and import. On main that requires a proved diff from the push's previous SHA. If that cannot be proved, main runs every check.
+game shards and rules jobs. On main that requires a proved diff from the push's previous SHA. If that cannot be proved,
+main runs every check. Main always runs A16 and prepares its Godot import, even without game shards or rules jobs.
 Why: docs-only pushes ran 45 runner-minutes of Godot work for nothing (audit GH-03, issues 1487 and 2787).
 Real-hull coverage is reported as skipped when the hulls are absent. `tools/ci/plan.js` routes branches for both
 workflows, pins main once and produces all job and skip decisions. A conflict with pinned main fails the run. Without

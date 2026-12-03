@@ -31,6 +31,8 @@ const JOBS = {
   'godot-game': 'run_game',
   'a16-fixture': 'run_a16',
 };
+const GODOT_CONSUMERS = ['run_game', 'run_a16', 'run_parity', 'run_rules_safety'];
+const needsGodot = outputs => GODOT_CONSUMERS.some(key => outputs[key] === true || outputs[key] === 'true');
 const SHA = /^[a-f0-9]{40}$/;
 const PLAN_ROOT = path.resolve(__dirname, '../..');
 const pathsOf = data => data.split('\0').filter(Boolean);
@@ -57,9 +59,9 @@ function makePlan({ paths = [], main = false, pin = '', prHead = '', eligible = 
     game_shard_count: GAME_SHARD_COUNT,
     skip_rows: !eligible ? '' : (main || !ahead || forceFull
       ? select(paths).browserSkips : selection.skipRows).join(','),
-    // The live envelope opts in after this planner lands on main.
-    ...(prepare ? { run_prepare: eligible, merged_tree: tree } : {}),
   };
+  // The live envelope opts in after this planner lands on main. Standing only needs the source tree.
+  if (prepare) Object.assign(outputs, { run_prepare: eligible, run_godot_prepare: needsGodot(outputs), merged_tree: tree });
   const notes = !eligible ? ['Not a checks branch.'] : [
     'Pinned main ' + pin,
     !trusted ? 'No open PR was verified for this exact commit. All Godot jobs skipped.' :
@@ -179,7 +181,7 @@ function verify(results, env, pin) {
   if (!main && plan?.pr_head_sha !== env.GITHUB_SHA) throw new Error('No open PR was verified for this exact commit.');
   if (plan?.eligible !== 'true' || plan.run_standing !== 'true' || !SHA.test(plan.main_sha) || plan.main_sha !== pin ||
       (main && plan.main_sha !== env.GITHUB_SHA) || Object.values(jobsByOutput).some(key => !['true', 'false'].includes(plan[key])) ||
-      (prepare && (plan.run_prepare !== 'true' || !SHA.test(plan.merged_tree)))) {
+      (prepare && (plan.run_prepare !== 'true' || plan.run_godot_prepare !== String(needsGodot(plan)) || !SHA.test(plan.merged_tree)))) {
     throw new Error('Missing or invalid check plan for this commit.');
   }
   const jobs = new Set([...Object.keys(jobsByOutput), ...Object.keys(results).filter(job => job !== 'changes')]);

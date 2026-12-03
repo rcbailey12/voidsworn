@@ -29,7 +29,9 @@ Pinned planner -> one merge-tree proof and its new Git objects
 The branch import cache key covers the merged Godot tree, the import recipe and the engine binary. The import
 still runs once on a hit to check the restored result. Only a successful import and load can be saved.
 The workflow uses artifacts from the current run to hand off the result. It never restores a cache by prefix.
-Docs-only runs use prepare for source only. A branch merge conflict fails in the planner before prepare can run.
+Docs-only branch runs use prepare for source only. A docs-only main push still runs A16 and prepares Godot for it.
+Any game shard, A16 fixture or rules job in the plan turns on Godot preparation. A branch merge conflict fails in
+the planner before prepare can run.
 
 ## Hosted evidence for the rollout PR
 
