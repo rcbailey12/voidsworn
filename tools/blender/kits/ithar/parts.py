@@ -123,9 +123,7 @@ import sys as _sys
 # R431 (Ryan Nov 23 2026, on the in-game sheets): "the top is how we want it to look across the board", the top being I8_37,
 # baked Nov 20 with one deep-to-hot colour per leaf. That replaces the Nov 21 marble (and its tile swap) for every hull:
 # 'blocks' is the default again; GW_MIX=marble or streaks brings an old mix back for a comparison only.
-# R509 must keep one colour per leaf even if the caller has a legacy proof override set.
-CONTRAST_LEAVES = _os.environ.get('R209_PAINT_VARIANT') in ('contrast_a', 'contrast_b')
-MIX = 'blocks' if CONTRAST_LEAVES else _os.environ.get('GW_MIX', 'blocks')
+MIX = _os.environ.get('GW_MIX', 'blocks')
 
 
 def contrast_leaves():

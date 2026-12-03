@@ -18,9 +18,11 @@ CONTRAST_PILOT = dict(
     part_armour=('carapace', 'chitin', 'bone'),
     recess=('flesh', 'flesh2', 'hide', 'maw', 'pore', 'pit', 'carapace_joint'),
     shadow=.52,
-    # Gentle neutral organic value support preserving olive-umber hide and weathered horn (zero metal, zero hue band).
-    steps=((-.24, -.10), (.12, .26)),
-    gains=(.82, 1.02, 1.22),
+    # Stern, midship and bow value masses, then a brighter, smoother exposed nose.
+    steps=((-.24, -.11), (.10, .23)),
+    gains=(.51, 1.13, 1.86),
+    bow_value=.27,
+    bow_polish=.07,
 )
 EMISSIVE_ATLAS = True
 RECESS_AMBER = (.46, .19, .028)  # linear RGB at unit strength, below the battle glow threshold (0.8)
@@ -228,21 +230,6 @@ def _recess_glow(c, zone, layers, detail):
     elif zone not in ('flesh', 'flesh2', 'hide'):
         return layers
     cavity = ramp(c.nt, c.ao, .90, .35)
-    from contrast_pilot import accent_rgb, band, variant
-    glow = math_(c.nt, 'MULTIPLY', cavity, detail)
-    amber = mixc(c.nt, (0.0, 0.0, 0.0), RECESS_AMBER, glow)
-    if variant() == 'contrast_b' and zone in ('flesh', 'flesh2', 'hide'):
-        # Carry olive on exposed hide, bile light only in occluded folds. No
-        # light on the shell or in open pores and organs.
-        from paint_colors import lin_raw
-        profile = CONTRAST_PILOT
-        belt = band(c, profile['belt'])
-        detail = math_(c.nt, 'MAXIMUM', detail, math_(c.nt, 'MULTIPLY', belt, .55))
-        glow = math_(c.nt, 'MULTIPLY', cavity, detail)
-        bile = tuple(v * .64 for v in accent_rgb(*profile['accent']))
-        amber = mixc(c.nt, (0.0, 0.0, 0.0), RECESS_AMBER, glow)
-        mid = mixc(c.nt, (0.0, 0.0, 0.0), bile, glow)
-        return (*layers, mixc(c.nt, amber, mid, belt))
     glow = math_(c.nt, 'MULTIPLY', cavity, detail)
     amber = mixc(c.nt, (0.0, 0.0, 0.0), RECESS_AMBER, glow)
     return (*layers, amber)

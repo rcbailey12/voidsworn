@@ -462,6 +462,7 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
         layers = S.surface_layers(c, zone, tiles)
         col, height, rough, metal = layers[:4]
         _emit_output(nt, layers[4] if len(layers) > 4 else None)
+        rough, metal = contrast_surface(c, S, zone, group, rough, metal)
         return _zone_outputs(m, bs, c, S, zone, group, contrast_colour(c, S, zone, group, col), height, rough, metal)
     bare_roughness = L.get('bare_roughness')
     if base_image is None:

@@ -44,9 +44,11 @@ CONTRAST_PILOT = dict(
     part_armour=('hgrey', 'hpanel', 'htrim'),
     recess=('hgrey2', 'dark', 'nozzle_hgrey2'),
     shadow=.44,
-    # Gentle neutral prow-to-stern value support keeping the pale steel-blue palette intact.
-    steps=((-.22, -.10), (.12, .26)),
-    gains=(.85, 1.00, 1.18),
+    # Stern, midship and bow value masses, then a brighter, smoother exposed nose.
+    steps=((-.25, -.15), (.10, .23)),
+    gains=(.45, .98, 1.80),
+    bow_value=.37,
+    bow_polish=.10,
     # Machined module finish: symmetric panel roughness & value steps (keep satin .10-.16 and titanium .85-.92).
     plate_val=.34,
     module_val=.18,

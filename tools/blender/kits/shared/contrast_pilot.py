@@ -208,12 +208,24 @@ def _in_armour(profile, zone, group):
     return zone in armour
 
 
+def bow_finish(c, profile):
+    """Polish the exposed nose, not the whole forward block or sheltered seams."""
+    from paint3 import math_, ramp
+    if not hasattr(c, 'contrast_bow'):
+        nt = c.nt
+        nose = ramp(nt, station(c, profile.get('warp', 0.0)), .28, .43)
+        face = ramp(nt, c.nz, -.12, .62)
+        exposed = ramp(nt, c.ao, .45, .92)
+        c.contrast_bow = math_(nt, 'MULTIPLY', nose, math_(nt, 'MULTIPLY', face, exposed))
+    return c.contrast_bow
+
+
 def colour(c, stack, zone, group, col):
-    """Preserve each faction's colour scheme while adding per-plate value steps and gentle form support."""
+    """Lay out broad value masses without replacing the authored colour or texture."""
     if not active():
         return col
     profile = stack.CONTRAST_PILOT
-    from paint3 import math_, mulc, ramp
+    from paint3 import math_, mulc, node, ramp
     nt = c.nt
 
     if zone in profile.get('recess', ()):
@@ -228,32 +240,44 @@ def colour(c, stack, zone, group, col):
     warp = profile.get('warp', 0.0)
     x = station(c, warp)
 
-    # Gentle supportive bow-to-stern value gradient using neutral scalar scaling only so every
-    # faction keeps its exact authored palette, hue relationships, patchwork, and contrast floors.
-    _validate_gains(profile, getattr(stack, '__name__', 'stack'))
+    # Three broad neutral value blocks. Different hulls put their joins at different stations.
     aft, *rest = profile['gains']
     gain = float(aft)
     for edges, target in zip(profile['steps'], rest):
         t = ramp(nt, x, *edges)
         gain = math_(nt, 'ADD', gain, math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', float(target), gain), t))
     face_gain = math_(nt, 'ADD', 1.0, math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', gain, 1.0), upper))
-    col = mulc(nt, col, face_gain)
+    if (accent := profile.get('bow_value', 0.0)) > 0.0:
+        face_gain = math_(nt, 'ADD', face_gain, math_(nt, 'MULTIPLY', bow_finish(c, profile), accent))
 
     # Crisp per-plate value variation aligned to the ship's real panel grid / authored plate islands.
     plate_val = profile.get('plate_val', 0.0)
     if plate_val > 0.0:
         pr = plate_hash(c)
         step = math_(nt, 'ADD', 1.0, math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', pr, 0.5), 2.0 * plate_val))
-        col = mulc(nt, col, step)
+        face_gain = math_(nt, 'MULTIPLY', face_gain, step)
 
     # Subtle alternating step across authored hull module joints (real t_lines / module bands).
     mod_val = profile.get('module_val', 0.0)
     if mod_val > 0.0 and group == 'H' and hasattr(c, 'shell_module'):
         odd = math_(nt, 'MODULO', c.shell_module, 2.0)
         mstep = math_(nt, 'ADD', 1.0 - mod_val * 0.5, math_(nt, 'MULTIPLY', odd, mod_val))
-        col = mulc(nt, col, mstep)
+        face_gain = math_(nt, 'MULTIPLY', face_gain, mstep)
 
-    return col
+    # Roll off the lift before any channel clips in the atlas. Using one gain for all
+    # three channels keeps the underlying material's hue, even for bright pearl or bone.
+    rgb = node(nt, 'ShaderNodeSeparateColor')
+    nt.links.new(col, rgb.inputs[0])
+    cap = getattr(stack, 'CAP_LIN', None)
+    if cap is None:
+        peak = math_(nt, 'MAXIMUM', rgb.outputs[0], math_(nt, 'MAXIMUM', rgb.outputs[1], rgb.outputs[2]))
+        headroom = math_(nt, 'DIVIDE', .96, math_(nt, 'MAXIMUM', peak, .001))
+    else:
+        # Directorate plate values have a stricter cap than the atlas.
+        r, g, b = (math_(nt, 'DIVIDE', ceiling, math_(nt, 'MAXIMUM', rgb.outputs[i], .001))
+                   for i, ceiling in enumerate(cap))
+        headroom = math_(nt, 'MINIMUM', r, math_(nt, 'MINIMUM', g, b))
+    return mulc(nt, col, math_(nt, 'MINIMUM', face_gain, math_(nt, 'MAXIMUM', 1.0, headroom)))
 
 
 def surface(c, stack, zone, group, rough, metal):
@@ -265,6 +289,9 @@ def surface(c, stack, zone, group, rough, metal):
         return rough, metal
     from paint3 import math_
     nt = c.nt
+    if (polish := profile.get('bow_polish', 0.0)) > 0.0:
+        polished = math_(nt, 'SUBTRACT', rough, math_(nt, 'MULTIPLY', bow_finish(c, profile), polish))
+        rough = math_(nt, 'MAXIMUM', polished, .06)
     plate_rough = profile.get('plate_rough', 0.0)
     if plate_rough > 0.0:
         pr = plate_hash(c, 3.71, 0.29)

@@ -38,9 +38,11 @@ CONTRAST_PILOT = dict(
     recess=('soot2', 'dark', 'bell'),
     shadow=.46,
     warp=.045,
-    # Gentle neutral prow-to-stern value support preserving brick red, dried blood, soot, and trophy colours.
-    steps=((-.22, -.10), (.12, .26)),
-    gains=(.82, 1.00, 1.22),
+    # Stern, midship and bow value masses, then a brighter, smoother exposed nose.
+    steps=((-.23, -.12), (.13, .24)),
+    gains=(.44, 1.10, 1.92),
+    bow_value=.38,
+    bow_polish=.09,
     # Salvaged quilt finish: per-plate value & matte-vs-oily roughness contrast, heavy seams, chipped metal edges.
     plate_val=.42,
     module_val=.18,

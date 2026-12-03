@@ -17,16 +17,23 @@ PILOTS = {
     'V16_37': 'voidsworn_S10', 'H10_23': 'hegemony_H10', 'D21_23': 'deathless_E12',
     'C14s_23': 'corsair_A19', 'I15_11': 'ithar_GP1', 'B20_11': 'chorus_C13',
 }
-SIDES = {'control': 'Control | old finish', 'contrast_a': 'A | Finish detail'}
+SIDES = {'control': 'Control | today, same rebuild', 'contrast_a': 'A | Value layout'}
 # PC only: installed baseline beside Control (same rebuild) and opt-in Option A finish detail.
 PC_SIDES = {'today': 'Today | installed', 'control': 'Control | old finish, same rebuild',
-            'contrast_a': 'A | Finish detail'}
+            'contrast_a': 'A | Value layout'}
 CLOUD = 'cloud direction check'
 PC = 'pre-merge capture'
 
 
 def read(path):
     return json.loads(path.read_text(encoding='utf-8'))
+
+
+def verify_bake(report, expected):
+    actual = read(report)['paint'].get('paint_variant', '')
+    if actual != expected:
+        raise ValueError(f'{report}: expected {expected!r}, got {actual!r}')
+    print(f'Paint variant verified: {actual}')
 
 
 def verify_cache(game, previews=None):
@@ -40,6 +47,9 @@ def verify_cache(game, previews=None):
         stamp = json.loads(row['src'])
         name = f'{code}.glb'
         entry = read(previews / code / 'manifest_entry.json')
+        expected = 'contrast_a' if previews.name == 'contrast_a' else ''
+        if entry.get('paint_variant', '') != expected:
+            raise ValueError(f'{code}: export did not preserve the expected {previews.name} variant')
         if name not in stamp or set(stamp) != set(entry['files']):
             raise ValueError(f'{code}: scene did not use the complete preview export')
         if not any(f.endswith('_parts_normal.png') for f in stamp):
@@ -94,7 +104,7 @@ def sheet(out, code, images, stage, pin=None, close=None):
     # Reserve a clean footer below the pictures so the provenance strip never covers a frame (<= 720 px tall).
     board = Image.new('RGB', (len(cols) * cell_w, grid_bottom + 150), '#191e27')
     draw = ImageDraw.Draw(board)
-    draw.text((14, 10), f'{code} | R523 finish detail (Option A) | {stage}', fill='#eeeee9')
+    draw.text((14, 10), f'{code} | R523 value layout (Option A) | {stage}', fill='#eeeee9')
     review = Review(stage)
     for col, side in enumerate(cols):
         x = col * cell_w + 8
@@ -112,7 +122,12 @@ def sheet(out, code, images, stage, pin=None, close=None):
             if rec.get('source_dirty'):
                 rev += '+' + rec['source_diff_sha256'][:8]
             draw.text((x, y), f'{view} | {rev}', fill='#e1e4e9')
-            im = review.open(path).convert('RGB')
+            im = review.open(path)
+            if stage == CLOUD:
+                im = im.convert('RGBA')
+                backdrop = Image.new('RGBA', im.size, '#141a23')
+                im = Image.alpha_composite(backdrop, im)
+            im = im.convert('RGB')
             if view.startswith('170'):
                 im = center_crop(im, cell_w - 16, cell_h - 28)
             else:
@@ -146,4 +161,7 @@ def cloud_sheets(frames, out, pilots=PILOTS):
 
 if __name__ == '__main__':
     mode, *paths = sys.argv[1:]
-    {'verify-cache': verify_cache, 'pc': pc_sheets, 'cloud': cloud_sheets}[mode](*map(Path, paths))
+    if mode == 'verify-bake':
+        verify_bake(Path(paths[0]), paths[1])
+    else:
+        {'verify-cache': verify_cache, 'pc': pc_sheets, 'cloud': cloud_sheets}[mode](*map(Path, paths))

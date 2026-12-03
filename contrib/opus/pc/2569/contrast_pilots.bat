@@ -127,6 +127,9 @@ popd
 if not "%STAGE_RC%"=="0" exit /b 1
 findstr /c:"Cycles device: OPTIX" /c:"Cycles device: CUDA" "%R209_PAINT_ROOT%\%SHIP%\log_bake.txt" | findstr /i /c:"RTX 5080" > nul
 if errorlevel 1 exit /b 1
+set "JW_STEP=%~3 %~1 verify painted variant"
+call "%JW%" run 60 "%JW_PIL%" -B "%C%\contrib\opus\pc\2569\review.py" verify-bake "%R209_PAINT_ROOT%\%SHIP%\%CELL%.json" "%~1" > "%O%\variant.txt" 2>&1
+if errorlevel 1 exit /b 1
 rem The existing exporter converts the stage 5 file to a review-only GLB. No stage 7 .bat or install is run.
 set "PC_GPU_MODE=none"
 set "JW_STEP=%~3 %~1 preview conversion"

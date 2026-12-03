@@ -53,9 +53,11 @@ CONTRAST_PILOT = dict(
     part_armour=('shade', 'shade2', 'violet', 'mauve', 'lilac'),
     recess=('dark', 'bell', 'gunv', 'iron'),
     shadow=.35,
-    # Gentle neutral prow-to-stern value support keeping obsidian-violet palette and >= 0.40 detail floor.
-    steps=((-.24, -.10), (.12, .26)),
-    gains=(.80, 1.02, 1.24),
+    # Give the near-black forward shade arcs enough lift to read beside the reactor.
+    steps=((-.23, -.12), (.08, .18)),
+    gains=(.40, 1.00, 2.95),
+    bow_value=.64,
+    bow_polish=.14,
     # Monolith slab finish: high slab value & sheen contrast, sharp hairline relief, tight cool violet-metal bevels.
     plate_val=.60,
     module_val=.22,

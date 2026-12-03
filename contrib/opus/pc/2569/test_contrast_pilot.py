@@ -102,21 +102,24 @@ class EnvGuard:
 
 
 class TestContrastPilotGains(unittest.TestCase):
-    """Point 1: Zone gains are neutral scalars only with a gentle narrow span."""
+    """R523 layout must separate three armour masses without changing hue."""
 
-    def test_all_stacks_use_neutral_scalar_gains_and_narrow_span(self):
+    def test_all_stacks_have_three_ordered_neutral_values_and_a_bow_finish(self):
         for fac in FACTIONS:
             stack = load_stack(fac)
             profile = stack.CONTRAST_PILOT
             gains = profile['gains']
             steps = profile['steps']
-            self.assertEqual(len(gains), len(steps) + 1, f'{fac}: gains/steps length mismatch')
+            self.assertEqual((len(gains), len(steps)), (3, 2), fac)
             for g in gains:
                 self.assertIsInstance(g, (int, float), f'{fac}: gain {g!r} must be a neutral scalar')
                 self.assertNotIsInstance(g, bool, f'{fac}: gain {g!r} must not be bool')
                 self.assertGreater(g, 0.0, f'{fac}: gain {g!r} must be positive')
-            span = max(gains) / min(gains)
-            self.assertLessEqual(span, 1.60, f'{fac}: gain span {span:.2f}x is too wide ({gains})')
+            self.assertLess(gains[0], gains[1], fac)
+            self.assertLess(gains[1], gains[2], fac)
+            self.assertLess(steps[0][1], steps[1][0], fac)
+            self.assertGreater(profile['bow_value'], 0, fac)
+            self.assertGreater(profile['bow_polish'], 0, fac)
 
     def test_prepare_rejects_rgb_tuple_gains(self):
         class BadStack:
@@ -397,7 +400,7 @@ class TestBlenderSurfaceAndSeams(unittest.TestCase):
         """Point 1: colour() multiplies R, G, B identically across stern, mid, and bow."""
         import paint_stack as PS
         bpy = self.bpy
-        base_rgb = (0.20, 0.30, 0.50)
+        base_rgb = (0.12, 0.18, 0.30)
         for fac, ship_file, cell, zone in (
             ('eclipse', 'deathless_E12.json', 'E12', 'shade'),
             ('chorus', 'chorus_C13.json', 'C13', 'carapace'),
@@ -417,17 +420,21 @@ class TestBlenderSurfaceAndSeams(unittest.TestCase):
                 val_node = nt.nodes.new('ShaderNodeValue')
                 val_node.outputs[0].default_value = 0.5
                 c.plate_rand = val_node.outputs[0]
+                ao = nt.nodes.new('ShaderNodeValue')
+                ao.outputs[0].default_value = 1.0
+                c.ao = ao.outputs[0]
                 rgb_in = nt.nodes.new('ShaderNodeRGB')
                 rgb_in.outputs[0].default_value = (*base_rgb, 1.0)
                 col_out = cp.colour(c, S, zone, 'H', rgb_in.outputs[0])
                 samples = self._eval_socket_at_points(
-                    m, col_out, [(-0.40, 0.0, 0.0), (0.0, 0.0, 0.0), (0.40, 0.0, 0.0)], rgb=True
+                    m, col_out, [(-0.40, 0.0, 0.0), (0.0, 0.0, 0.0), (0.27, 0.0, 0.0), (0.46, 0.0, 0.0)], rgb=True
                 )
                 gains = S.CONTRAST_PILOT['gains']
                 for (r, g, b), expected_g in zip(samples, gains):
                     self.assertAlmostEqual(r / g, base_rgb[0] / base_rgb[1], places=3, msg=f'{fac} R/G hue shifted')
                     self.assertAlmostEqual(b / g, base_rgb[2] / base_rgb[1], places=3, msg=f'{fac} B/G hue shifted')
                     self.assertAlmostEqual(g / base_rgb[1], expected_g, places=3, msg=f'{fac} gain mismatch')
+                self.assertGreater(samples[3][1], samples[2][1], f'{fac}: exposed nose did not lift')
 
     def test_glasswright_and_chorus_keep_no_wear_finish(self):
         """R523: Glasswright and Chorus keep zero metal wear and no shared metal keys."""

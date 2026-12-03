@@ -1,6 +1,6 @@
-# R523/R526 finish detail pilots (Option A, opt-in)
+# R523/R526 value layout pilots (Option A, opt-in)
 
-Option B (faction colour bands) is removed. Under R526, the new finish ships only once a whole faction has it, so Option A (finish detail that makes existing paneling, materials, seams, edge wear, and recesses pop while preserving each faction's colour scheme) is **opt-in for the six pilot recipes only** (`V16_37`/`S10`, `H10_23`/`H10`, `D21_23`/`E12`, `C14s_23`/`A19`, `I15_11`/`GP1`, `B20_11`/`C13`). Leaving `R209_PAINT_VARIANT` unset keeps the old finish on every recipe, pilots included.
+Option B (faction colour bands) is removed. Option A separates stern, midship and bow by value, with a small polished focal area on the nose. The authored colours, recesses and close-up surface detail still carry the faction identity. Under R526, the new finish ships only once a whole faction has it, so A is **opt-in for the six pilot recipes only** (`V16_37`/`S10`, `H10_23`/`H10`, `D21_23`/`E12`, `C14s_23`/`A19`, `I15_11`/`GP1`, `B20_11`/`C13`). Leaving `R209_PAINT_VARIANT` unset keeps the old finish on every recipe, pilots included.
 
 Use the capture scripts below to preview Option A. They set `R209_PAINT_VARIANT=contrast_a` and an isolated `R209_CONTRAST_PREVIEW_ROOT`. A requires a readable pilot recipe in `R209_SHIP` with the exact pilot `cell` and `sheet`. An inherited variant flag alone fails. `R209_PAINT_VARIANT=control` still selects the old finish for comparison, and `contrast_b` is rejected.
 
@@ -17,7 +17,7 @@ Stage 7 and the installer refuse artifacts marked `contrast_a`, even after the f
 
 ## Why the first bake looked unchanged
 
-The RTX 5080 run at `81bcbfbd` baked all three stacks. For V16_37 the stage 5 report recorded the default, `contrast_a` and `contrast_b` as requested. The GLB itself was byte-identical because it points to external textures. All three preview cache checks passed, including the hashes of the GLB and its external maps. The exported hull colour maps had distinct hashes and retained the very small bake differences.
+The saved partial records all three V16_37 stacks reaching stage 5 and the bench cache at `81bcbfbd`. The GLB itself was byte-identical because it points to external textures. The cache checks verified the GLB and those external maps. The exported hull colour maps had distinct hashes and retained the small bake differences.
 
 | V16_37 mean absolute RGB difference, 0 to 255 | Control vs A | Control vs B | A vs B |
 | --- | ---: | ---: | ---: |
@@ -26,11 +26,11 @@ The RTX 5080 run at `81bcbfbd` baked all three stacks. For V16_37 the stage 5 re
 | Frontier bench, camera 170, 160 by 100 centre crop at true pixels | 0.40 | 0.42 | 0.09 |
 | Frontier bench, camera 26, same centre crop for all versions | 0.53 | 0.55 | 0.11 |
 
-The first pass used small gains on already dark paint and omitted the visible fittings from the parts atlas. The saved partial tried stronger paint targets at common hull and part stations. The active finish uses neutral value and material, not hue bands.
+The first pass used small gains on already dark paint, its upward-face mask barely reached the flanks, and it missed the visible fittings in the parts atlas. The retained PC run at the later `9070e778` independently verifies that trail: three different stage 5 albedo hashes, one identical GLB hash, three different external base-map hashes and three passing cache checks. That is evidence for delivery, not a repeat of `81bcbfbd`'s pixel deltas.
 
-## Measured 1024 Cycles CPU proof (all 12 bakes passed `detail_check.py`)
+## Earlier 1024 Cycles CPU reference (all 12 bakes passed `detail_check.py`)
 
-Non-background ship silhouette mean absolute RGB difference (0 to 255, with p90 in parentheses) for opt-in Option A (`R209_PAINT_VARIANT=contrast_a`) vs Control (`R209_PAINT_VARIANT=control`):
+These are the inherited finish-only measurements, before the stronger value layout. Do not use them as proof of the new layout. They report non-background silhouette mean absolute RGB difference (0 to 255, with p90 in parentheses).
 
 | Hull | Cam 170 A vs Control | Cam 26 A vs Control | Close hero A vs Control | `detail_check` (Control + A) |
 | --- | ---: | ---: | ---: | --- |
@@ -46,11 +46,11 @@ Non-background ship silhouette mean absolute RGB difference (0 to 255, with p90 
 On a cloud or CPU Blender 4.5 worker with Pillow and SciPy, run from a clean checkout:
 
 ```sh
-python contrib/opus/pc/2569/cloud_direction.py /path/to/blender docs/shots/issue-2569-codex --pilot V16_37 --check-detail
+python contrib/opus/pc/2569/cloud_direction.py /path/to/blender /path/to/review/shots --metrics /path/to/metrics.json --check-detail
 ```
 
-Omit `--pilot` to render all six hulls. Cycles approximates the game lights and does not reproduce Forward+ reflections or post-processing. Each sheet stamps the camera 170 true-pixel crop of the 1920x1080 game framing, camera 26 fitted view, and close hero view for Control beside opt-in Option A above a reserved provenance footer (`1040 x 707`, `<= 720 px`).
+Use `--pilot V16_37` to try one hull first. The script prints mean absolute RGB difference over shared opaque ship pixels. Cycles approximates the game lights and does not reproduce Forward+ reflections or post-processing. Each sheet shows camera 170 at true pixels from the 1920x1080 game framing, camera 26 and a close hero view. Control is today's finish on the same rebuild, not the live install. The provenance box sits below the pictures (`1040 x 707`).
 
 ## Board pick on the PC
 
-After review and GPU clearance, double-click `contrib/opus/pc/2569/contrast_pilots.bat` from the reviewed checkout. It runs only `ship_job`'s paint stage for `control` (`R209_PAINT_VARIANT=control`) and opt-in Option A (`R209_PAINT_VARIANT=contrast_a`), converts the result to review-only GLBs, and builds six stamped `look_bench` comparisons (`Today | installed`, `Control | old finish, same rebuild`, and `A | Finish detail` at cameras 170 and 26, `1560 x 713`). Nothing is installed or published.
+After review and GPU clearance, double-click `contrib/opus/pc/2569/contrast_pilots.bat` from the reviewed checkout. It uses `job_wrap` and `tmo.bat`, runs `ship_job`'s PAINT stage for Control and A, verifies the bake reports, converts to preview GLBs, checks what the bench loaded, and makes six stamped `look_bench` comparisons. Each has Today (installed), Control (same rebuild), and A at cameras 170 and 26 (`1560 x 713`). Nothing is installed or published.

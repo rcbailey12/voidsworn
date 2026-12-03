@@ -65,9 +65,11 @@ CONTRAST_PILOT = dict(
     part_armour=('gw_pearl', 'gw_lance'),
     recess=('gw_smoke',),
     shadow=.62,
-    # Gentle neutral pearl value support keeping I8_37 warm white luminous, glossy, and free of wear or grime.
-    steps=((-.24, -.12), (.14, .26)),
-    gains=(.88, 1.00, 1.10),
+    # Stern, midship and bow value masses, then a brighter, smoother exposed nose.
+    steps=((-.26, -.14), (.12, .24)),
+    gains=(.65, .96, 1.22),
+    bow_value=.10,
+    bow_polish=.035,
 )
 SOFT_RIM = False
 # Ship exteriors Wave 1 step 1 (issue 2409, plan contrib/opus/plans/ship_exteriors_plan.md): the two-sided PBR split. Every
@@ -608,24 +610,8 @@ def surface_layers(c, zone, tiles):
         spark = node(nt, 'ShaderNodeMapRange', clamp=True); nt.links.new(sps.outputs[1], spark.inputs[0])
         spark.inputs[1].default_value = 1 - L['sparkle']; spark.inputs[4].default_value = .45 if contrast else 2.5
         energy = math_(nt, 'MULTIPLY', math_(nt, 'ADD', inner, spark.outputs[0]), L['emission'] / EMISSIVE_STRENGTH)
-        body_gain = L['body']
-        if contrast == 'contrast_b':
-            # Let violet and sapphire leaves carry the band in reflected colour as
-            # well as glow. Leave the pearl, lead and each leaf's own hue alone.
-            rgb = node(nt, 'ShaderNodeSeparateColor'); nt.links.new(tint, rgb.inputs[0])
-            red_green = math_(nt, 'MAXIMUM', rgb.outputs[0], rgb.outputs[1])
-            blue_share = math_(nt, 'DIVIDE', rgb.outputs[2], math_(nt, 'MAXIMUM', red_green, .001))
-            cool = ramp(nt, blue_share, 1.12, 1.65)
-            belt = band(c, CONTRAST_PILOT['belt'])
-            gain = math_(nt, 'ADD', .35, math_(nt, 'MULTIPLY', cool, 1.55))
-            peak = math_(nt, 'MAXIMUM', red_green, rgb.outputs[2])
-            # Cap the brightest channel before the 8-bit atlas can clip it and shift the hue.
-            ceiling = math_(nt, 'DIVIDE', .95, math_(nt, 'MAXIMUM', peak, .001))
-            lit = math_(nt, 'MINIMUM', math_(nt, 'MULTIPLY', energy, gain), ceiling)
-            energy = math_(nt, 'ADD', energy, math_(nt, 'MULTIPLY', belt, math_(nt, 'SUBTRACT', lit, energy)))
-            body_gain = math_(nt, 'ADD', body_gain, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', belt, cool), .40))
         emission = mulc(nt, tint, energy)
-        body = mulc(nt, tint, body_gain)
+        body = mulc(nt, tint, L['body'])
         col = mixc(nt, L['lead_rgb'], body, lead.outputs[0])      # dark leading between the cells
         metal = math_(nt, 'SUBTRACT', 1.0, lead.outputs[0])
         # Surface relief (issue 1517 floors, Nov 21): raised leading between the stones, each stone tilted its own way, and

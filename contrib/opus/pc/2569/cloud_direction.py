@@ -1,4 +1,4 @@
-"""Run on a cloud Blender CPU worker, never inside a code-only PC lane."""
+"""Bake at 1024 and render the contrast direction sheets using Cycles CPU only."""
 
 import argparse
 import json
@@ -23,16 +23,14 @@ def measure_diffs(frames, pilots):
     for code in pilots:
         rows = {}
         for view in ('170', '26', 'hero'):
-            imgs = {s: np.asarray(open_picture(frames / code / s / f'{view}.png').convert('RGB'), dtype=np.float32)
+            imgs = {s: np.asarray(open_picture(frames / code / s / f'{view}.png').convert('RGBA'), dtype=np.float32)
                     for s in SIDES}
-            # Corner median approximates the uniform Cycles sky backdrop; ship pixels differ from it.
-            bg = imgs['control'][0, 0]
-            mask = np.zeros(imgs['control'].shape[:2], dtype=bool)
-            for arr in imgs.values():
-                mask |= np.abs(arr - bg).max(axis=2) > 6.0
+            control, option = imgs['control'], imgs['contrast_a']
+            # Keep dark armour in the measurement and leave out the sky and antialiased edges.
+            mask = (control[..., 3] >= 250) & (option[..., 3] >= 250)
             if not mask.any():
-                mask[:] = True
-            d = np.abs(imgs['contrast_a'][mask] - imgs['control'][mask])
+                raise ValueError(f'{code} camera {view}: no shared opaque ship pixels')
+            d = np.abs(option[mask, :3] - control[mask, :3])
             rows[view] = dict(
                 a_vs_control=dict(
                     mean_abs=round(float(d.mean()), 2),
@@ -72,7 +70,7 @@ def child(work, frames, config):
     sys.argv = [str(r209 / 'bake_sheet.py'), '--', str(work), 'none', 'none', config['cell'], '1024', '8']
     runpy.run_path(sys.argv[0], run_name='__main__')
     result = json.loads((work / (config['cell'] + '.json')).read_text())
-    want = os.environ.get('R209_EXPECT_VARIANT', os.environ.get('R209_PAINT_VARIANT', ''))
+    want = os.environ['R209_PAINT_VARIANT']
     if (result['paint'].get('paint_variant', '') != want or result['paint']['device'] != 'CPU'
             or (result['res'], result['parts_res']) != (1024, 1024)):
         raise RuntimeError(f'Bake report mismatch: got paint_variant={result["paint"].get("paint_variant")!r}, expected {want!r}')
@@ -95,6 +93,8 @@ def child(work, frames, config):
     sc.cycles.samples = 24
     sc.cycles.use_denoising = True
     sc.render.image_settings.file_format = 'PNG'
+    sc.render.image_settings.color_mode = 'RGBA'
+    sc.render.film_transparent = True
     sc.render.resolution_percentage = 100
     sc.view_settings.view_transform = 'AgX'
     sc.view_settings.exposure = 0
@@ -102,17 +102,9 @@ def child(work, frames, config):
     world = bpy.data.worlds.new('Battle light approximation')
     world.use_nodes = True
     sc.world = world
-    nodes, links = world.node_tree.nodes, world.node_tree.links
-    background = nodes.get('Background')
+    background = world.node_tree.nodes.get('Background')
     background.inputs['Color'].default_value = (.86, .90, 1.0, 1.0)
     background.inputs['Strength'].default_value = ambient
-    sky = nodes.new('ShaderNodeBackground')
-    sky.inputs['Color'].default_value = (.007, .011, .018, 1.0)
-    mix = nodes.new('ShaderNodeMixShader')
-    links.new(nodes.new('ShaderNodeLightPath').outputs['Is Camera Ray'], mix.inputs[0])
-    links.new(background.outputs[0], mix.inputs[1])
-    links.new(sky.outputs[0], mix.inputs[2])
-    links.new(mix.outputs[0], nodes.get('World Output').inputs['Surface'])
     for name, energy in (('KEY', key), ('FILL', key * .25)):
         x, y, z = map(float, re.search(rf'{name}_DIR := Vector3\(([^)]+)\)', sun_code)[1].split(','))
         rgb = tuple(map(float, re.search(rf'{name}_COL := Color\(([^)]+)\)', sun_code)[1].split(',')))
@@ -191,7 +183,6 @@ def main():
             for side in SIDES:
                 # R526: only the private capture may bake Option A.
                 env['R209_PAINT_VARIANT'] = side
-                env['R209_EXPECT_VARIANT'] = side
                 path = temp / code / side
                 with tempfile.TemporaryDirectory(prefix='r509-bake-', dir=temp) as work:
                     env['R209_CONTRAST_PREVIEW_ROOT'] = str(Path(work).resolve())
