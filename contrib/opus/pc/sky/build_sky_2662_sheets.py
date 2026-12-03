@@ -665,7 +665,7 @@ def main() -> None:
     outputs.append(save_sheet(pictures, verify, sheet_a, a.review_dir / "sheet_A_heroes_4k.jpg", src_a, 420))
 
     # ---- Sheet B: Full In-Battle Cohesion (Cam 170 Row 1, Cam 26 + Ship Transit Row 2)
-    bw, bh = 370, 173
+    bw, bh = 370, 160   # three rows end at y 596, clear of the provenance footer (sky r7 failed at 173)
     sheet_b = Image.new("RGB", (16 + 4 * (bw + 8), 720), (12, 15, 22))
     db = ImageDraw.Draw(sheet_b)
     db.text((12, 8), f"{run_label} | Sheet B: Full In-Battle Cohesion (Top: Cam 170 Before / HS1 / HS2 / HS3; Bottom: Cam 26 HS1 / HS2 / HS3 / Ship Transit)", font=f_title, fill="white")
@@ -686,7 +686,7 @@ def main() -> None:
             x = 12 + c_i * (bw + 8)
             sheet_b.paste(fit_tile(im, bw, bh), (x, y))
             db.text((x + 4, y - 18), lbl, font=f_lbl, fill="#dce7f2")
-    outputs.append(save_sheet(pictures, verify, sheet_b, a.review_dir / "sheet_B_battle_cohesion.jpg", src_b, 650))
+    outputs.append(save_sheet(pictures, verify, sheet_b, a.review_dir / "sheet_B_battle_cohesion.jpg", src_b, 52 + 2 * (bh + 32) + bh))
 
     # ---- Sheet C: P1 Galaxy Export A/B (512 vs 1024 vs 2048 vs 1080p mip) + ST-B Stars Before/After
     cw, ch = 360, 210
