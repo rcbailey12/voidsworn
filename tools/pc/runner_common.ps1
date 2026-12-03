@@ -1,7 +1,7 @@
 # Shared PC runner steps (issue 687; issue 722 adds space, hashwrite, hashcheck and model). PowerShell 5.1.
 # No model calls except preflight.
 # init <out> <branch>; wait <out>; checkout <repo> <out> <branch> <sparse>;
-# look-bench-checkout <pins file>: prepare LB_HOME's tool and write the two exact game pins.
+# look-bench-pin <file>: resolve AFTER before acquiring the slot. look-bench-checkout <pins file>: prepare tool and pins.
 # preflight <out> <repo> <opencode|kimi|codex> <exe> <model> <variant>;
 # scratch <out> [repo]: create and record the run's private TEMP directory and profile cache redirects.
 # checks-scratch <out>: restore missing owned scratch and prove the check process can write to it.
@@ -2247,7 +2247,7 @@ function Initialize-LookBenchCheckout($checkout, $mirror, $source, [string[]]$ex
       $hasMirror = Test-Path -LiteralPath (Join-Path $mirror 'HEAD')
       if ($hasMirror) {
         # Explicit --local hardlinks the immutable objects. Bound the locked step even if disk I/O hangs.
-        $clone = Invoke-BoundedMirrorGit @('-c','core.autocrlf=false','clone','-q','--local','--no-checkout',
+        $clone = Invoke-BoundedMirrorGit @('-c','core.autocrlf=false','-c','core.longpaths=true','clone','-q','--local','--no-checkout',
           '--no-tags','--single-branch','--origin','origin',$mirror,$stage) 180 $step -NativeGit
       }
     } finally { $lock.Dispose() }
@@ -2267,6 +2267,7 @@ function Initialize-LookBenchCheckout($checkout, $mirror, $source, [string[]]$ex
     Must-Git @('init','-q',$stage)
   }
   Must-Git @('-C',$stage,'config','core.autocrlf','false')
+  Must-Git @('-C',$stage,'config','core.longpaths','true')
   Must-Git @('-C',$stage,'config','remote.origin.url',$source)
   Must-Git (@('-C',$stage,'sparse-checkout','set','--cone','godot','tools') + $extra)
   if (Test-Path -LiteralPath $checkout) {
@@ -2301,8 +2302,15 @@ function Get-LookBenchPin($ref, $checkout, $source) {
   }
   throw "origin did not report an exact match for look bench ref $ref"
 }
-function Fetch-LookBenchPin($checkout, $mirror, $source, $pin, $slot) {
+function Fetch-LookBenchPin($checkout, $mirror, $source, $pin, $slot, [switch]$PreferLocal) {
   $destination = "refs/look-bench/$slot"
+  if ($PreferLocal) {
+    $null = Git @('-C',$checkout,'cat-file','-e',"${pin}^{commit}")
+    if ($gitExit -eq 0) {
+      Must-Git @('-C',$checkout,'update-ref',$destination,$pin)
+      return
+    }
+  }
   $null = Git @('--git-dir',$mirror,'cat-file','-e',"${pin}^{commit}")
   if ($gitExit -eq 0) { $from = $mirror }
   else {
@@ -3273,13 +3281,71 @@ try {
       Start-Sleep -Milliseconds 500
     }
   }
-  elseif ($mode -eq 'look-bench-checkout') {
+  elseif ($mode -in @('look-bench-pin','look-bench-fresh','look-bench-checkout')) {
     $mirror = Repo-Mirror
     $source = 'https://github.com/rcbailey12/voidsworn'
     if ($test) {
       if (-not $env:PC_TEST_SOURCE -or -not $mirror) { throw 'test checkout requires PC_TEST_SOURCE and PC_TEST_MIRROR (no live network)' }
       $source = $env:PC_TEST_SOURCE
     }
+    if ($mode -eq 'look-bench-pin') {
+      $objects = if ($env:R) { $env:R } else { $mirror }
+      Put $args[1] ((Get-LookBenchPin $env:AFTER $objects $source) + "`r`n")
+      exit 0
+    }
+    if ($mode -eq 'look-bench-fresh') {
+      $scratch = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\','/')
+      Assert-PlainDirectory (Get-Item -LiteralPath $scratch -Force)
+      $marker = Read (Join-Path $scratch '.voidsworn-run-owner')
+      if ($marker -cnotmatch '\A[0-9a-f]{32}\z' -or (Split-Path -Leaf $scratch) -cne "voidsworn-run-$marker") {
+        throw 'fresh look bench needs its own marked scratch folder'
+      }
+      $repo = Join-Path $env:TEMP 'repo'
+      if (Test-Path -LiteralPath $repo) { throw 'fresh look bench scratch already has a checkout' }
+      Initialize-LookBenchCheckout $repo $mirror $source
+      $pin = Get-LookBenchPin $env:AFTER $repo $source
+      Fetch-LookBenchPin $repo $mirror $source $pin 'after'
+      Must-Git @('-C',$repo,'checkout','-f','--detach',$pin)
+      Put $args[1] "$pin`r`n"
+      exit 0
+    }
+    if ($env:LB_EXACT_AFTER) {
+      $repo = $env:R
+      if ($env:LB_BORROW -and (Split-Path -Leaf (Split-Path -Parent $repo)) -notmatch '\Aslot_gpu_[1-9][0-9]*\z') {
+        throw 'look bench can borrow only a GPU slot'
+      }
+      $afterPin = $env:LB_EXACT_AFTER
+      $head = @(Git @('-C',$repo,'rev-parse','--verify','HEAD'))
+      if ($gitExit -ne 0 -or $head[0] -cne $afterPin) { throw 'look bench checkout is not at the requested AFTER pin' }
+      $toolPin = if ($env:AFTER -ceq $env:LB_TOOL_REF) { $afterPin } else { Get-LookBenchPin $env:LB_TOOL_REF $repo $source }
+      if ($toolPin -ne $afterPin) { Fetch-LookBenchPin $repo $mirror $source $toolPin 'tool' -PreferLocal }
+      $before = $env:BEFORE
+      if (-not $before) {
+        $baseline = @(Git @('-C',$repo,'show',"${toolPin}:docs/shots/look_bench/BASELINE.txt"))
+        if ($gitExit -ne 0 -or -not $baseline.Count -or -not $baseline[0].Trim()) { throw 'the selected bench tool has no baseline pin' }
+        $before = $baseline[0].Trim()
+      }
+      $beforePin = 'none'
+      if ($before -ne 'none') {
+        $beforePin = if ($before -ceq $env:AFTER) { $afterPin } elseif ($before -ceq $env:LB_TOOL_REF) { $toolPin }
+                     else { Get-LookBenchPin $before $repo $source }
+        if ($env:LB_BORROW -and $beforePin -ne $afterPin) { throw 'a borrowed GPU slot cannot switch pins; run the comparison as its own job' }
+        if ($beforePin -ne $afterPin) { Fetch-LookBenchPin $repo $mirror $source $beforePin 'before' -PreferLocal }
+      }
+      $zip = Join-Path $env:TEMP 'look_bench_tool.zip'
+      $paths = @('godot/bench/look_bench.gd','godot/bench/look_bench.tscn','godot/bench/capture_hulls.gd',
+        'godot/bench/look_moments*.json','godot/tools/picture_provenance.gd','tools/picture_provenance.py','tools/pc/jobs/look_bench_sheets.py')
+      $paths = @(Git (@('-C',$repo,'ls-tree','-r','--name-only',$toolPin,'--','godot/bench','godot/tools/picture_provenance.gd',
+        'tools/picture_provenance.py','tools/pc/jobs/look_bench_sheets.py')) | Where-Object {
+          $candidate = $_; @($paths | Where-Object { $candidate -clike $_ }).Count
+        })
+      if ($gitExit -ne 0 -or 'godot/bench/look_bench.gd' -cnotin $paths) { throw 'no bench script at the tool pin' }
+      Must-Git (@('-C',$repo,'archive','--format=zip',"--output=$zip",$toolPin,'--') + $paths)
+      Expand-Archive -LiteralPath $zip -DestinationPath $env:TOOL
+      Put $args[1] "$afterPin $beforePin $toolPin`r`n"
+      exit 0
+    }
+    # Compatibility for older installed launchers. New jobs archive just the tool files above.
     $tool = Join-Path $env:LB_HOME 'tool'
     $repo = Join-Path $env:LB_HOME 'repo'
     Initialize-LookBenchCheckout $tool $mirror $source @('docs/shots/look_bench')
@@ -4432,7 +4498,7 @@ try {
     }
   }
   else { Write-Host $why }
-  if ($mode -eq 'look-bench-checkout' -and $failureKind -eq 'mirror_lock_timeout') { exit 128 }
+  if ($mode -in @('look-bench-checkout','look-bench-fresh') -and $failureKind -eq 'mirror_lock_timeout') { exit 128 }
   exit 14
 } finally {
   Stop-RunnerTiming $runnerSpan

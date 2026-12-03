@@ -45,6 +45,7 @@ if not exist "%HEAD%" (echo FAILED: no head at %HEAD% & exit /b 2)
 set "LBAT="
 if defined TLV if exist "%VT%\tools_live\%TLV%\pc\jobs\look_bench.bat" set "LBAT=%VT%\tools_live\%TLV%\pc\jobs\look_bench.bat"
 if not defined LBAT (echo FAILED: no look_bench.bat in tools_live & exit /b 2)
+set "LB_IMPORT=%VT%\tools_live\%TLV%\pc\jobs\look_bench_import.bat"
 set "VS_LAYER_SPLIT="
 call "%HEAD%" init "%JOB%" "%LABEL%" "%TOOLS%"
 if errorlevel 1 exit /b %ERRORLEVEL%
@@ -55,15 +56,16 @@ call "%HEAD%" tail
 exit /b %ERRORLEVEL%
 
 :one
-call "%HEAD%" checkout %1 %2
-call "%HEAD%" ships
+call "%HEAD%" checkout %1 %2 || exit /b 1
+call "%HEAD%" ships || exit /b 1
 set "O=%OJ_OUT%\out_%1"
 if not exist "%O%" mkdir "%O%"
 set "G=%OJ_REPO%\godot"
 set "WA=%G%\fx\atlases\weapons"
 
-set "JW_STEP=%1 import" & set "JW_EXPECT=%O%\import.txt" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%G%" --import > "%O%\import.txt" 2>&1
-if defined JW_STOP exit /b 1
+set "LB_IMPORT_STATE=%OJ_OUT%\look_bench_import.txt"
+set "LB_IMPORT_KEY=%~2"
+call "%LB_IMPORT%" "%G%" "%O%\import.txt" || exit /b 1
 
 rem ---- 1. headless checks, OFF, ON and ALL
 call :checks %1 off off
@@ -114,6 +116,7 @@ set "LB_HOME=%VT%\look_bench_lw2436e_%2"
 set "LB_MOMENTS=%G%\bench\look_moments_layer_weapons.json"
 set "LB_TOOL_REF=%PIN_NEW%"
 set "LB_QUIET=1"
+set "LB_TOOL_REF=%PIN_NEW%"
 set "LB_PRE_RUN=%~4"
 set "LB_RUN_NAME=%~5"
 set "JW_NO_JANITOR=1"
@@ -152,6 +155,7 @@ copy /y "%RD%\bench.json" "%O%\clips_%2_bench.json" > nul
 set "JW_STEP=copy clips %2" & call "%JW%" copy "%RD%\moments" "%O%\clips_%2" "%O%\copy_clips_%2.txt"
 :clips_end
 set "LB_HOME="
+set "LB_TOOL_REF="
 set "LB_MOMENTS="
 set "LB_PRE_RUN="
 set "LB_RUN_NAME="

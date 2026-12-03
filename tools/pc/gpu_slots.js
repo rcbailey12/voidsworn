@@ -216,6 +216,7 @@ async function transaction(fn, check = () => {}, deadline, clock = realClock) {
 class Slots {
   constructor(root, identify = processIdentities, { measure = measureResources, limits = policy } = {}) {
     this.root = root; this.identify = identify; this.measure = measure; this.limits = limits;
+    this.ramFloorGiB = ramFloorGiB;
   }
   names() {
     try { return fs.readdirSync(this.root).filter(name => /^gpu_slot_[1-9][0-9]*$/.test(name)).concat('gpu_solo'); }

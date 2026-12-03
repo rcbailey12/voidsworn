@@ -3,7 +3,8 @@ setlocal EnableExtensions DisableDelayedExpansion
 REM Voidsworn test watcher with a job queue: leave this window open.
 REM Old way still works: drop run.request (runs build\job.bat through run_smoke.bat).
 REM Queue: drop NAME.bat into queue\ ; oldest first, from build\. Mark independent GPU jobs with
-REM rem PC_GPU_QUEUE=shared or solo (optional RAM and VRAM GiB after the mode). Unmarked jobs stay serial.
+REM rem PC_GPU_QUEUE=shared, solo or staged (optional RAM and VRAM GiB). Staged jobs book only their watchdog steps.
+REM Unmarked jobs stay serial.
 REM output and status go to queue\logs. Known timeouts retry twice; exit 0 files as done, other exits as failed.
 set "WATCH_ROOT=%USERPROFILE%\Downloads\voidsworn_test"
 if /i "%~dp0"=="%WATCH_ROOT%\" goto root_watcher
