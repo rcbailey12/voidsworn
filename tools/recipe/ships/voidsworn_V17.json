@@ -1,0 +1,18 @@
+{
+  "ship": "voidsworn_V17",
+  "name": "Bastion-class battleship (Sunward Crusade)",
+  "faction": "voidsworn",
+  "game_ship": "cathedral",
+  "game_code": "V17_37",
+  "sheet": "voidsworn_V17",
+  "concept": "docs/ship_pipeline/build_sheets/voidsworn_V17/concept_beauty.png",
+  "shape_ref_yaw": null,
+  "hull": "sheet_hull",
+  "bake": "stack",
+  "cell": "V17",
+  "outline_gate": 0.9,
+  "outline_third_slack": 5.0,
+  "light_min_px": 2.0,
+  "lights": {},
+  "parts": []
+}

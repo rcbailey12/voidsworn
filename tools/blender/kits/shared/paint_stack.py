@@ -627,7 +627,10 @@ def _zone_outputs(m, bs, c, S, zone, group, col, height, rough, metal, normal_im
     if isinstance(metal, float): bs.inputs['Metallic'].default_value = metal
     else: nt.links.new(metal, bs.inputs['Metallic'])
     # the detail normal: the layers' height through a bump at the trim's own scale
-    bp = node(nt, 'ShaderNodeBump'); bp.inputs['Distance'].default_value = L['bump_distance']; bp.inputs['Strength'].default_value = L['bump_strength']
+    distance = L['bump_distance']
+    if group == 'H' and normal_image is None and hasattr(S, 'hull_bump_distance'):
+        distance = S.hull_bump_distance(float(bpy.context.scene.get('r209_length_world', 0)))
+    bp = node(nt, 'ShaderNodeBump'); bp.inputs['Distance'].default_value = distance; bp.inputs['Strength'].default_value = L['bump_strength']
     if normal_image is not None:
         original_normal = node(nt, 'ShaderNodeNormalMap')
         original_normal.inputs['Strength'].default_value = getattr(S, 'LEGACY_COAT', {}).get(

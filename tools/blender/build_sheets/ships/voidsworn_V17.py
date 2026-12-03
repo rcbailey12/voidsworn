@@ -1,0 +1,121 @@
+"""Bastion V17_37-B Hammer, the Sunward battleship with ten flank guns."""
+
+from voidsworn_capital import Capital
+
+CODE = 'voidsworn_V17'
+NAME = 'Bastion-class battleship (Sunward Crusade)'
+KIT = 'voidsworn'
+FACTION = 'Sunward Crusade (voidsworn)'
+CLASS = 'Battleship'
+LENGTH = 21.0
+BEAUTY = 'docs/ship_pipeline/build_sheets/voidsworn_V17/concept_beauty.png'
+GAME = 'data.js cathedral (Godot tables.json, Battleship)'
+
+# Station from the bow, then half-beam, deck and belly. The split blades
+# continue forward of the pressure hull to station zero.
+STATIONS = (
+    (9.12, 0.78, 0.44, -0.40), (10, 0.87, 0.48, -0.42),
+    (26, 1.68, 0.86, -0.80), (31, 1.99, 0.93, -0.90),
+    (35, 2.40, 1.02, -1.01), (38, 2.75, 1.05, -1.05),
+    (42, 2.58, 1.07, -1.08), (49, 2.55, 1.09, -1.13),
+    (55, 2.60, 1.10, -1.15), (56, 2.60, 1.10, -1.15),
+    (63, 2.93, 1.11, -1.18), (66, 3.15, 1.12, -1.20),
+    (70, 2.94, 1.09, -1.17), (83, 2.52, 0.97, -1.08),
+    (94, 2.05, 0.82, -0.88),
+)
+
+
+def build(K):
+    ship = Capital(K, STATIONS, 0.18)
+    ship.hull()
+    armour = []
+    for side, suffix in ((1, 'P'), (-1, 'S')):
+        armour.append(('blade_' + suffix, ship.body('blade_' + suffix, [
+            (0, side * 0.33, 0.11, -0.12, 0.17),
+            (4, side * 0.47, 0.42, -0.29, 0.36),
+            (10, side * 0.69, 0.63, -0.33, 0.54),
+            (17, side * 0.79, 1.00, -0.35, 0.67),
+            (26, side * 0.90, 1.11, 0.23, 0.87),
+        ], 'siron'), (0, 1, 5, 6, 7)))
+        for lip, z0, z1 in (('crown', 0.54, 0.79), ('sill', -0.55, -0.36)):
+            armour.append((lip + suffix, ship.body(lip + suffix, [
+                (s, side * (ship.dims(s)[0] - 0.13), w, z0, z1)
+                for s, w in ((31, 0.19), (35, 0.45), (38, 0.47), (42, 0.46),
+                             (49, 0.46), (56, 0.46), (63, 0.45), (66, 0.26))
+            ]), (0, 1, 2, 3, 4, 5, 6, 7)))
+
+    ship.body('command_trunk', [(21, 0, 0.34, 0.65, 0.83), (27, 0, 0.88, 0.78, 1.03),
+                              (34, 0, 0.90, 0.85, 1.16), (43, 0, 0.52, 0.97, 1.20),
+                              (56, 0, 0.55, 1.02, 1.19), (65, 0, 0.34, 1.05, 1.13)])
+    ship.window_pair(32, 0.445, 1.074)
+    K.spinal('LA', (ship.x(6.4) - 0.94, 0, 0.39), 1.14, r=0.205, depth=0.30,
+             point=(0.51, 0.32, 0.81), slot='F', weapon='lance',
+             inv='lance', note='Recessed Oath lance between two forged bow blades.')
+    for side, suffix in ((1, 'P'), (-1, 'S')):
+        for i, s in enumerate((35, 42, 49, 56, 63), 1):
+            w = ship.dims(s)[0]
+            K.gun(f'B{suffix}{i}', (ship.x(s), side * (w - 0.045), 0.10),
+                  side * 90, barrels=1, cal=0.11, blen=0.42, normal=(0, side, 0),
+                  slot=suffix, weapon='hbattery', size=0.91, inv='heavy_battery',
+                  note='Fixed heavy sear in a keyed, recessed flank collar.')
+    ship.turret_pair('FL', 47, 1.35, 'flak', 2, 0.57, 0.051, 0.33)
+    cradle = ship.body('radiator_cradle', [
+        (68, 0, 0.70, 1.00, 1.14), (69.2, 0, 1.18, 0.98, 1.19),
+        (85.8, 0, 1.18, 0.85, 1.19), (87, 0, 0.77, 0.85, 1.13),
+    ])
+    for i, (s, h, prof) in enumerate(((69.5, 0.80, 0), (73, 1.00, 3), (77, 1.20, 2),
+                                       (81, 1.00, 1), (85, 0.80, 0)), 1):
+        ship.radiator(f'RAD{i}', s, 1.17, h, 0.56, prof, 0.38)
+    for side, suffix in ((1, 'P'), (-1, 'S')):
+        for i, s in enumerate((74.5, 80.4, 84.4), 1):
+            x = ship.x(s)
+            ship.brace(f'CRADLE{suffix}{i}', (x, side * 0.47, 1.159),
+                       (x, side * 0.87, ship.dims(s)[1] - 0.029),
+                       'The radiator cradle flange ties into the aft deck.')
+    armour.append(('radiator_cradle', cradle, (1, 2, 5, 6, 7)))
+    belly = ship.body('lower_belt', [
+        (22, 0, 0.59, -0.77, -0.60), (31, 0, 1.60, -0.99, -0.81),
+        (45, 0, 2.17, -1.24, -1.05), (65, 0, 2.76, -1.34, -1.13),
+        (79, 0, 2.31, -1.23, -1.03), (90, 0, 1.96, -1.08, -0.84),
+    ])
+    armour.append(('lower_belt', belly, (2, 3, 4, 5)))
+    ship.engine_bank(1.53, 1.45, 1.24, -0.10)
+    ship.fittings(20, 82, (14, 20, 25, 33, 40, 54, 67, 81, 90),
+                  ((20, 0.26), (41, 0.78), (86, 0.83)), ((73, 1.55), (80, 1.55), (87, 1.55)))
+
+    K.armour('Gallery belt', 0.32, 'Separate keyed armour lips and inner gun galleries.')
+    ship.inside_rooms(
+        [
+            ('lance_charge_racks', 'magazine', 13, 25, -0.39, 0.39, -0.25, 0.21),
+            ('fire_control', 'bridge', 31, 64, -0.53, 0.53, 0.38, 0.74),
+            ('magazine_port', 'magazine', 33, 64, 0.75, 1.58, -0.45, 0.32),
+            ('magazine_stbd', 'magazine', 33, 64, -1.58, -0.75, -0.45, 0.32),
+            ('drive_feed', 'machinery', 70, 87, -0.58, 0.58, 0.31, 0.73),
+            ('reactor', 'core', 70, 81, -0.96, 0.96, -0.77, 0.27),
+            ('couplings', 'engroom', 82, 92, -1.41, 1.41, -0.48, 0.39),
+        ],
+        [(f'frame_{s}', s, 0.24) for s in (17, 27, 30, 41, 53, 65.6, 68.8, 80, 92)],
+        [('bow', 12, 27, -0.30, 0.42), ('fire_control', 30, 66, 0.37, 1.20),
+         ('gun_deck', 30, 66, -0.48, 1.32), ('drive_deck', 69, 93, -0.61, 1.11)],
+    )
+    ship.transverse('B1', 28, 0.23, 'Stepped joint behind the lance buttress.')
+    ship.transverse('B2', 67, 0.11, 'Curved aft magazine bulkhead.')
+    ship.peel('B3', 31, 65, 0.67, 'Gun roof peels above the fixed casemates.')
+    ship.peel('B4', 67.5, 87, 1.13, 'The cradle and radiator row shear above the reactor.')
+    ship.staggered_breaches((
+        ('prow', (5.749, 1.509, 0.075), (6.942, -1.288, 0.212)),
+        ('mid', (-0.014, 2.022, -0.923), (-1.207, -2.044, -0.923)),
+        ('eng', (-7.980, 2.306, -0.435), (-7.355, -2.404, 0.567)),
+    ))
+    K.point('core', 'hp_core', (ship.x(54), 0, -0.08))
+    ship.skin_courses(((10, 31, (0, 2, 6, 8, 9, 11, 15, 17)),
+                       (31, 67, (0, 2, 6, 8, 9, 11, 15, 17)),
+                       (67, 94, (0, 2, 4, 6, 8, 9, 11, 13, 15, 17))))
+    for i, (name, rings, faces) in enumerate(armour):
+        ship.plates(name, rings, faces, pitch=(0.20, 0.40), seed=61 + i)
+    K.change('Dorsal heavy turrets replaced with ten fixed flank casemates.',
+             'The weapon slots in the Godot tables govern the fittings.')
+    K.change('Open split bow houses one recessed Oath lance.', 'The approved outline and forward slot both stay.')
+
+
+INV_NOTES = {}

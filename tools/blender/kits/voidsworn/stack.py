@@ -174,6 +174,16 @@ LAYERS = dict(
     grime_z=(-.12, -.04), soot_x=(-.50, -.30), soot_aft=.30,              # soot gathers low and toward the ember bells
     wear_scale=50.0, wear_patch=3.0, bump_distance=.0008, bump_strength=.50, panel_relief=.90,
 )
+
+
+def hull_bump_distance(length_world):
+    """Give battleship-sized Sunward hulls more relief."""
+    # The bake uses a unit-length hull, so the capital's long armour fields
+    # otherwise read too flat. Hearth passed with the base depth. Keep that
+    # depth below the battleship band and on older bakes with no sheet length.
+    return LAYERS['bump_distance'] * (1.28 if length_world >= 21.0 else 1.0)
+
+
 # Grime is carbon soot (GRIME below), with rust 0 everywhere. Recesses keep a rougher coat than exposed iron.
 # Ship exteriors Wave 1 step 1 (issue 2410): a two-sided PBR split, nothing left in the old 0.4 to 0.48 "painted clay" middle.
 # Ryan's pick B (Nov 29 2026, plan section 8 item 3 and the section 10 cloud proof): today's brightness, the body iron a little

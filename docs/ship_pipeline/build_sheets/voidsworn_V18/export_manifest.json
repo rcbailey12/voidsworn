@@ -1,0 +1,70 @@
+{
+ "name": "Hearth-class carrier (Sunward Crusade)",
+ "faction": "voidsworn",
+ "cls": "Carrier",
+ "band": "L",
+ "game_ship": "reliquary",
+ "length_world": 16.5,
+ "hardpoints": {
+  "gun": 6,
+  "engine": 3,
+  "bay": 2,
+  "breach": 6,
+  "core": 1,
+  "rcs": 2,
+  "board": 2
+ },
+ "breaches": 6,
+ "turrets": 4,
+ "files": {
+  "V18_51.glb": {
+   "bytes": 12788592,
+   "sha256": "f8afe0bddc80ea670408a2838ec8a35479cce45e6b88bb9363c6d00c726c7baf"
+  },
+  "V18_51_base.jpg": {
+   "bytes": 1695969,
+   "sha256": "644fe9f414f83bf2f8c8fef086266086392800d861ca1c93203ff9d21508934c"
+  },
+  "V18_51_glow_emission.jpg": {
+   "bytes": 612562,
+   "sha256": "d838bdcfbb9fc1e943e3a9d9a344fade088a412fb148295e0834612cd5a34a7c"
+  },
+  "V18_51_inside_panels_8365db2c_base.jpg": {
+   "bytes": 92358,
+   "sha256": "dedba7674f070a5c0f24121b9f16fed53386c622e48b4c140e06fd48e62b6d35"
+  },
+  "V18_51_inside_panels_8365db2c_emission.jpg": {
+   "bytes": 30285,
+   "sha256": "d09d2d96f9338e0c7298afa0ca40b72e679735bd29c6cf06152e86a48ef89011"
+  },
+  "V18_51_inside_panels_8365db2c_normal.png": {
+   "bytes": 57403,
+   "sha256": "45cd8603a7c1b8b98bedaad0878a7dc1c5bb2916f794bc56aad802acd827a0fc"
+  },
+  "V18_51_inside_panels_8365db2c_orm.png": {
+   "bytes": 324046,
+   "sha256": "190230810ff00001a4d2c7f99a6c4f1f9d2b23e9c0650da81a352b4fa95dcf64"
+  },
+  "V18_51_normal.png": {
+   "bytes": 3815720,
+   "sha256": "bedddb515ca4c83482c7a14b118553b0df70afdbe9a8fde28fcae5193bd39906"
+  },
+  "V18_51_orm.png": {
+   "bytes": 7144859,
+   "sha256": "90e30f450c7cf1258b6919a2b471d10416a4a6463cc1468979a32e2a324b4386"
+  },
+  "V18_51_parts_base.jpg": {
+   "bytes": 1086339,
+   "sha256": "9697f1257dcd20a15b5375f92e1f60a0078c02a0ca3480ddc6f37c8701c0ab9b"
+  },
+  "V18_51_parts_normal.png": {
+   "bytes": 2880602,
+   "sha256": "21ab9d855919974fad209c5982d09839c2577e06b5fde03e8064390c714c3ada"
+  },
+  "V18_51_parts_orm.png": {
+   "bytes": 5178816,
+   "sha256": "7bdc62df5a9e63a8fbc89d818abfbc16264e904961ec6acae7b6a8d953fdd3c3"
+  }
+ },
+ "pc_path": "godot/assets/ships/V18_51/"
+}

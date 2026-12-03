@@ -87,4 +87,12 @@ Seat every brace at both ends on actual metal. Land the gallery web ends on the 
 - Turn the split bow opening into the one recessed Oath lance. Keep the tips visually separate and clear of the emitter.
 - Give the spires dark ribbed caps and visible heat gaps, not tall bare glowing towers. Extend Vigil's plating, fasteners, inspection hatches and running points down both flanks and across the underside.
 
-Written sheet only. The blockout, measured views, geometry fit, manifest, bake and install are not part of this run.
+## Blender build adjustments
+
+The [Blender design](../../../../tools/blender/build_sheets/ships/voidsworn_V17.py) keeps the written feature counts. The tips still lead the outline, but the lance mouth sits at about station 5.5 and Z 0.39. This clears the blade edges across the forward firing arc. Its tapered collar seats in the pressure nose, which starts at station 9.12. The paired command slits sit at station 32 on the trunk's higher face. The first service hatches moved to station 20 and nearer the centreline to clear the blade armour.
+
+The outer bell axes moved to offsets ±1.53 so the thick rolled lips do not touch or block adjacent exhaust cones. Both braking nozzles point forward and out from the lower bevel. The boarding hatches sit on keyed flank flanges. B3 is at Z 0.67 to keep every fixed gun whole, and the cradle braces are structural ties that can shear along B4. The breach points are staggered on bare armour around the three written stations. The midship pair moved to the lower bevel to clear the gun collars.
+
+The [build manifest](manifest.json) records the fitting routes and break pieces. The [saved run 5 export manifest](export_manifest.json) lists that run's GLB and texture hashes. The GLB was not kept and must be rebuilt. Installation in Ryan's game is not part of this job.
+
+Run 5 measured 154,984 triangles, with 79,560 for hull and skin, 65,316 for fittings and hardware, and 10,108 for authored rooms. LODs 0 through 3 had 154,984 / 136,624 / 65,238 / 19,653 triangles. The headless breakup check counted 16 intact surfaces and 86 broken surfaces across 13 piece meshes. These are surface draw submissions before culling and shadow passes. The V2 detail check measured 1.56 degrees of normal relief against the 1.44-degree floor. The stepped relief in the Sunward stack applies to new battleship-sized bakes and leaves smaller ships unchanged.

@@ -1,0 +1,312 @@
+{
+  "code": "voidsworn_V17",
+  "sheet_version": 1,
+  "kit": "tools/blender/kits/voidsworn/parts.py",
+  "design": "tools/blender/build_sheets/ships/voidsworn_V17.py",
+  "routes_note": "Kit fittings use the Sunward kit. Hand-built parts are specific to this hull.",
+  "turret_marking": "Each listed turret pivot carries its own turning parts and child muzzles.",
+  "parts": [
+    {
+      "id": "BP",
+      "what": "Heavy sear flank battery, port",
+      "count": 5,
+      "route": "kit",
+      "source": "designed",
+      "kind": "gun",
+      "objects": [
+        "BP1",
+        "BP2",
+        "BP3",
+        "BP4",
+        "BP5"
+      ],
+      "inventory": [
+        "heavy_battery"
+      ],
+      "turret": false,
+      "weapon": "hbattery",
+      "arc": "P"
+    },
+    {
+      "id": "BS",
+      "what": "Heavy sear flank battery, starboard",
+      "count": 5,
+      "route": "kit",
+      "source": "designed",
+      "kind": "gun",
+      "objects": [
+        "BS1",
+        "BS2",
+        "BS3",
+        "BS4",
+        "BS5"
+      ],
+      "inventory": [
+        "heavy_battery"
+      ],
+      "turret": false,
+      "weapon": "hbattery",
+      "arc": "S"
+    },
+    {
+      "id": "LA",
+      "what": "Oath lance",
+      "count": 1,
+      "route": "kit",
+      "source": "designed",
+      "kind": "gun",
+      "objects": [
+        "LA"
+      ],
+      "inventory": [
+        "lance"
+      ],
+      "turret": false,
+      "weapon": "lance",
+      "arc": "F"
+    },
+    {
+      "id": "FL",
+      "what": "Spark flak twin mounts",
+      "count": 2,
+      "route": "kit",
+      "source": "designed",
+      "kind": "gun",
+      "objects": [
+        "FLP",
+        "FLS"
+      ],
+      "inventory": [
+        "flak"
+      ],
+      "turret": true,
+      "weapon": "flak",
+      "arc": "T",
+      "pivot_objects": [
+        "FLP_turret",
+        "FLS_turret"
+      ],
+      "arc_lo": -180,
+      "arc_hi": 180
+    },
+    {
+      "id": "RAD",
+      "what": "Slatted radiator spires",
+      "count": 5,
+      "route": "kit",
+      "source": "designed",
+      "kind": "radiator",
+      "objects": [
+        "RAD1",
+        "RAD2",
+        "RAD3",
+        "RAD4",
+        "RAD5"
+      ],
+      "inventory": [
+        "radiator"
+      ]
+    },
+    {
+      "id": "ENG",
+      "what": "Deep armoured drive bells",
+      "count": 3,
+      "route": "kit",
+      "source": "designed",
+      "kind": "engine",
+      "objects": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "inventory": [
+        "engines"
+      ]
+    },
+    {
+      "id": "CMD",
+      "what": "Command slit clusters",
+      "count": 2,
+      "route": "kit",
+      "source": "designed",
+      "kind": "slit",
+      "objects": [
+        "CMDP",
+        "CMDS"
+      ],
+      "inventory": [
+        "command"
+      ]
+    },
+    {
+      "id": "VENT",
+      "what": "Heat louvre banks",
+      "count": 6,
+      "route": "kit",
+      "source": "designed",
+      "kind": "vent",
+      "objects": [
+        "V1P",
+        "V2P",
+        "V3P",
+        "V1S",
+        "V2S",
+        "V3S"
+      ],
+      "inventory": [
+        "heat_louvres"
+      ]
+    },
+    {
+      "id": "RCS",
+      "what": "Braking thrusters",
+      "count": 2,
+      "route": "kit",
+      "source": "designed",
+      "kind": "thruster",
+      "objects": [
+        "RCSP",
+        "RCSS"
+      ],
+      "inventory": [
+        "rcs"
+      ]
+    },
+    {
+      "id": "BOARD",
+      "what": "Armoured boarding hatches",
+      "count": 2,
+      "route": "kit",
+      "source": "designed",
+      "kind": "hatch",
+      "objects": [
+        "BOARDP",
+        "BOARDS"
+      ],
+      "inventory": [
+        "boarding"
+      ]
+    },
+    {
+      "id": "HAT",
+      "what": "Service hatches",
+      "count": 6,
+      "route": "kit",
+      "source": "designed",
+      "kind": "hatch",
+      "objects": [
+        "H1P",
+        "H2P",
+        "H3P",
+        "H1S",
+        "H2S",
+        "H3S"
+      ],
+      "inventory": [
+        "service_hatches"
+      ]
+    },
+    {
+      "id": "LAMP",
+      "what": "Hooded running lights",
+      "count": 18,
+      "route": "kit",
+      "source": "designed",
+      "kind": "lamp",
+      "objects": [
+        "L1P",
+        "L2P",
+        "L3P",
+        "L4P",
+        "L5P",
+        "L6P",
+        "L7P",
+        "L8P",
+        "L9P",
+        "L1S",
+        "L2S",
+        "L3S",
+        "L4S",
+        "L5S",
+        "L6S",
+        "L7S",
+        "L8S",
+        "L9S"
+      ],
+      "inventory": [
+        "running_lamps"
+      ]
+    }
+  ],
+  "masses": [
+    {
+      "name": "Split blade and pressure hull",
+      "route": "hand-built"
+    },
+    {
+      "name": "Port and starboard gallery belts",
+      "route": "hand-built"
+    },
+    {
+      "name": "Low spine and radiator cradle",
+      "route": "hand-built"
+    },
+    {
+      "name": "Drive block and belly armour",
+      "route": "hand-built"
+    },
+    {
+      "name": "Plate courses and fasteners",
+      "route": "kit"
+    }
+  ],
+  "break_pieces": [
+    {
+      "name": "bow piece",
+      "stations": "0 to 28 percent",
+      "bounded_by": [
+        "B1"
+      ],
+      "full_interior": true
+    },
+    {
+      "name": "midships piece 1, upper half",
+      "stations": "28 to 67 percent",
+      "bounded_by": [
+        "B1",
+        "B2",
+        "B3"
+      ],
+      "full_interior": true
+    },
+    {
+      "name": "midships piece 1, lower half",
+      "stations": "28 to 67 percent",
+      "bounded_by": [
+        "B1",
+        "B2",
+        "B3"
+      ],
+      "full_interior": true
+    },
+    {
+      "name": "stern piece, upper half",
+      "stations": "67 to 100 percent",
+      "bounded_by": [
+        "B2",
+        "B4"
+      ],
+      "full_interior": true
+    },
+    {
+      "name": "stern piece, lower half",
+      "stations": "67 to 100 percent",
+      "bounded_by": [
+        "B2",
+        "B4"
+      ],
+      "full_interior": true
+    }
+  ],
+  "insides": "Layered skin, section frames, decks and Interior Kit V2 rooms through the bow, midships and stern."
+}

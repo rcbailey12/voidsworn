@@ -1,0 +1,69 @@
+{
+ "name": "Bastion-class battleship (Sunward Crusade)",
+ "faction": "voidsworn",
+ "cls": "Battleship",
+ "band": "L",
+ "game_ship": "cathedral",
+ "length_world": 21.0,
+ "hardpoints": {
+  "gun": 15,
+  "engine": 3,
+  "breach": 6,
+  "core": 1,
+  "rcs": 2,
+  "board": 2
+ },
+ "breaches": 6,
+ "turrets": 2,
+ "files": {
+  "V17_37.glb": {
+   "bytes": 18384204,
+   "sha256": "4a03caba762789a71c8e7375c6bdb1ba6989416131b465ce38fd7dcb74be7684"
+  },
+  "V17_37_base.jpg": {
+   "bytes": 5853235,
+   "sha256": "6cb525a2125343c5b31efb379d2717acade388e246eb64730637a8f957ba056e"
+  },
+  "V17_37_glow_emission.jpg": {
+   "bytes": 681125,
+   "sha256": "603057841c78e8acc4901b22c6777d5260e4c7ac82bcafc4bce3dde6208e0516"
+  },
+  "V17_37_inside_panels_8365db2c_base.jpg": {
+   "bytes": 92358,
+   "sha256": "dedba7674f070a5c0f24121b9f16fed53386c622e48b4c140e06fd48e62b6d35"
+  },
+  "V17_37_inside_panels_8365db2c_emission.jpg": {
+   "bytes": 30285,
+   "sha256": "d09d2d96f9338e0c7298afa0ca40b72e679735bd29c6cf06152e86a48ef89011"
+  },
+  "V17_37_inside_panels_8365db2c_normal.png": {
+   "bytes": 57403,
+   "sha256": "45cd8603a7c1b8b98bedaad0878a7dc1c5bb2916f794bc56aad802acd827a0fc"
+  },
+  "V17_37_inside_panels_8365db2c_orm.png": {
+   "bytes": 324046,
+   "sha256": "190230810ff00001a4d2c7f99a6c4f1f9d2b23e9c0650da81a352b4fa95dcf64"
+  },
+  "V17_37_normal.png": {
+   "bytes": 11758225,
+   "sha256": "a5539e182e72d4e248821ed3e3ccd85b60700e290f242bef6775bc03ee666318"
+  },
+  "V17_37_orm.png": {
+   "bytes": 19124775,
+   "sha256": "ec021bf8352ddfd62ced50f333c18274ce068cf4d3588b4b976c484487c04cc9"
+  },
+  "V17_37_parts_base.jpg": {
+   "bytes": 3271273,
+   "sha256": "8d80881d9f34e323c9b7d4f8a9443422f1b81e765c633cf8406f76a2d7e56c4e"
+  },
+  "V17_37_parts_normal.png": {
+   "bytes": 8500495,
+   "sha256": "797f3b16e4c255ba4c791ed868a4701ef6913ca034fa41ca6910dfb8052dfcd0"
+  },
+  "V17_37_parts_orm.png": {
+   "bytes": 15431510,
+   "sha256": "a6fb124be699985c16cd02cb65628482dbd1e33cd03235c3029fbcaae120ab8b"
+  }
+ },
+ "pc_path": "godot/assets/ships/V17_37/"
+}

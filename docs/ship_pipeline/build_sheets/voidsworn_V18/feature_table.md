@@ -88,4 +88,12 @@ Seat each bay brace and strut between actual frame metal and its matching pressu
 - Give the G cowl its own structural seats and keep a single visible central heat gap. Keep D's shoulders and paired open mouths.
 - Step and fasten the bay faces, line both mouths with seated frames and guide points, detail the hull with Vigil-scale plate courses, and add frost running points on the solid edges. Leave room to see dark bay depth.
 
-Written sheet only. The blockout, measured views, geometry fit, manifest, bake and install are not part of this run.
+## Blender build adjustments
+
+The [Blender design](../../../../tools/blender/build_sheets/ships/voidsworn_V18.py) keeps the D hull and G cowl. The flight floors, back walls and headers are faces of the pressure hull, with separate armoured lips and jambs. The guide points sit just above the sloped sill so the panes stay visible. The radiator sits on a taller cradle, with a shorter slatted stack keeping its top near the written height. The cheek braces are structural ties into the cradle.
+
+The forward turret rings rose by 0.037 units after the fit check found a barrel sweeping into the plating. The outer bell axes moved to offsets ±1.26 to separate the rolled lips and clear the exhausts. The braking nozzles point forward and out from the lower bevel. Both boarding hatches sit on keyed flanges. The bay launch origins sit just above the outer sills instead of in the middle of the opening. The breach pairs are staggered around each written station to keep their side profiles apart. The midship pair is below the bay sill.
+
+The [build manifest](manifest.json) records the fitting routes and break pieces. The [saved run 5 export manifest](export_manifest.json) lists that run's GLB and texture hashes. The GLB was not kept and must be rebuilt. Installation in Ryan's game is not part of this job.
+
+Run 5 measured 110,850 triangles, with 59,850 for hull and skin, 42,112 for fittings and hardware, and 8,888 for authored rooms. LODs 0 through 3 had 110,850 / 92,438 / 42,536 / 15,181 triangles. The headless breakup check counted 21 intact surfaces and 85 broken surfaces across 13 piece meshes. These are surface draw submissions before culling and shadow passes. The V2 detail check measured 1.46 degrees of normal relief against the 1.44-degree floor.
