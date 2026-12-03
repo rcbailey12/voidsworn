@@ -184,21 +184,23 @@ const OLD_GAME_FILES = ['data.js', 'core.js', 'battle.js', 'campaign_meta.js', '
 // allow list and baseline live in contrib/opus/tools/.
 const WORD_LISTS = ['contrib/opus/compute/rename_map_final.md', 'contrib/opus/compute/lore_bible_r8.md'];
 const NAMING_INPUTS = ['godot/', ...OLD_GAME_FILES, ...WORD_LISTS, 'contrib/opus/tools/'];
-function lintInputs(row) {
-  const rel = 'contrib/opus/tools/' + row + '.js';
+function loadOpusTool(name) {
+  const rel = 'contrib/opus/tools/' + name + '.js';
   const root = path.resolve(__dirname, '../..');
   const file = path.join(root, rel);
-  if (fs.existsSync(file)) return require(file).inputGlobs;
-  // The hosted changes job checks out tools/ci without the lint modules. Read the same code
-  // from its checked-out index without widening the checkout.
+  if (fs.existsSync(file)) return require(file);
+  // The hosted changes job omits the lint modules and their sibling helpers. Load the
+  // same tracked code from the index without widening the checkout.
   const Module = require('node:module');
-  const lint = new Module(file, module);
-  lint.filename = file;
-  lint._compile(execFileSync('git', ['show', ':' + rel], { cwd: root, encoding: 'utf8' }), file);
-  return lint.exports.inputGlobs;
+  const tool = new Module(file, module);
+  tool.filename = file;
+  const requireFromTool = tool.require.bind(tool);
+  tool.require = id => /^\.\/[\w-]+(?:\.js)?$/.test(id) ? loadOpusTool(id.slice(2).replace(/\.js$/, '')) : requireFromTool(id);
+  tool._compile(execFileSync('git', ['show', ':' + rel], { cwd: root, encoding: 'utf8' }), file);
+  return tool.exports;
 }
 const BOOKKEEPING = ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint']
-  .map(row => [row, lintInputs(row)]);
+  .map(row => [row, loadOpusTool(row).inputGlobs]);
 const ROW_GROUPS = [
   { what: 'PC tool tests', inputs: PC_TOOL_FOLDERS,
     rows: ['opus_job_head_tests', 'runner_cleanup_tests', 'opus_job_slots_tests', 'janitor_free_space_1739_tests',
@@ -280,11 +282,14 @@ function selfTest() {
     ['an agent skill edit', ['.agents/skills/ship-kit/SKILL.md'], false, skipDocs],
     ['a facts edit', ['tools/pc/facts.json'], false, ['naming_lint_game', ...retired]],
     ['a Codex runner model edit', ['tools/pc/codex_issue.bat'], false, ['naming_lint_game', ...retired]],
+    ['a Board log reader edit', ['contrib/opus/tools/board_logs.js'], false, retired],
     ['a bookkeeping doc plus rules', ['HANDOFF.md', 'godot/rules/data/tables.json'], true, tools],
   ];
   for (const p of ['contrib/opus/LOOP.md', 'HANDOFF.md', 'AGENTS.md', 'CLAUDE.md', 'GLOSSARY.md',
     'docs/RULEBOOK.md', '.claude/rules/pc-harness.md']) cases.push([p, [p], false, skipDocs]);
-  cases.push(['FINDINGS', ['contrib/opus/FINDINGS.md'], false, [...skipDocs, ...retired]]);
+  for (const p of ['contrib/opus/FINDINGS.md', 'contrib/opus/findings/R540.md', 'contrib/opus/loop/2026-12-03T0000Z.md']) {
+    cases.push([p, [p], false, [...skipDocs, ...retired]]);
+  }
   let bad = 0;
   for (const [what, paths, rules, skip] of cases) {
     const got = select(paths);

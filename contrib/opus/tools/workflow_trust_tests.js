@@ -80,7 +80,7 @@ try {
   fs.writeFileSync(workflow, checks);
   for (const file of ['docs_only.js', 'pr_checks.js', 'select_checks.js']) fs.copyFileSync(path.join(root, 'tools/ci', file), at('repo/tools/ci/' + file));
   fs.mkdirSync(at('repo/contrib/opus/tools'), { recursive: true });
-  for (const name of ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint']) {
+  for (const name of ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint', 'board_logs']) {
     const file = 'contrib/opus/tools/' + name + '.js';
     fs.copyFileSync(path.join(root, file), at('repo/' + file));
   }

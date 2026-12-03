@@ -7,7 +7,7 @@
 //      skills under .claude/skills/ and every docs/playbooks/*.md exists (history files are
 //      out of scope: they name paths that are gone on purpose);
 //   2. HANDOFF.md section 0 names a FINDINGS ruling range ("R<a> to R<b>") whose top is not
-//      more than 3 rulings below the newest R row in contrib/opus/FINDINGS.md;
+//      more than 3 rulings below the newest file in contrib/opus/findings/;
 //   3. a README does not state a scenario or golden battle count that differs from
 //      godot/rules/test/scenarios.json, and no README keeps a hand-copied "Latest record"
 //      section (counts and records are generated or deleted, never hand-synced);
@@ -23,7 +23,8 @@ const path = require('path');
 module.exports = { inputGlobs: ['**'] };
 if (require.main !== module) return;
 const ROOT = process.env.VS_ROOT || path.resolve(__dirname, '../../..');
-const inputs = require('./sparse_check_inputs')(ROOT);
+const { RULINGS, readRulings } = require('./board_logs');
+const inputs = require('./sparse_check_inputs')(ROOT, process.env.VS_BOARD_TIP);
 
 const fails = [];
 const fail = what => fails.push(what);
@@ -128,13 +129,13 @@ for (const token of NOT_YET_WRITTEN) {
 
 let rulingLine = '';
 const handoffSection = handoffSection0(read('HANDOFF.md'));
-const rRows = [...read('contrib/opus/FINDINGS.md').matchAll(/^\|\s*R(\d+)\s*\|/gm)].map(m => +m[1]);
+let newest;
+try { newest = readRulings(ROOT).at(-1)?.number; } catch (error) { fail(error.message); }
 if (!handoffSection.trim()) {
   fail('HANDOFF.md has no readable section 0 for the stale hand-over check');
-} else if (!rRows.length) {
-  fail('contrib/opus/FINDINGS.md has no R ruling rows for the stale hand-over check');
+} else if (!newest) {
+  fail(RULINGS + ' has no readable ruling files for the stale hand-over check');
 } else {
-  const newest = Math.max(...rRows);
   const ranges = [...handoffSection.matchAll(/R(\d+)\s+to\s+R(\d+)/g)]
     .map(m => ({ from: +m[1], to: +m[2], text: m[0] }));
   if (ranges.length) {
@@ -181,10 +182,11 @@ const COUNT_PATTERNS = [
 const skippedReadmes = skipped.filter(file => /^readme\.md$/i.test(path.basename(file))).map(file => path.join(ROOT, file));
 const readmes = [...new Set([...walkReadmes(ROOT, []), ...skippedReadmes])].filter(f => !datedSnapshot(rel(f)));
 if (readmes.length === 0) fail('the README scan found no files; check datedSnapshot and walkReadmes');
+const readmeTexts = inputs.readMany(readmes, skipped);
 
 for (const full of readmes) {
   const name = rel(full);
-  const text = inputs.read(full);
+  const text = readmeTexts.get(full);
   for (const re of COUNT_PATTERNS) {
     re.lastIndex = 0;
     let m;

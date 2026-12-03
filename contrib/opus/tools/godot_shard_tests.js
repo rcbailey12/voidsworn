@@ -128,7 +128,7 @@ assert.match(fixtureGit(1, 'merge-tree', '--write-tree', conflictLeft, conflictR
     fs.copyFileSync(path.join(ROOT, 'tools/ci', name), path.join(mergeFixture, 'tools/ci', name));
   }
   fs.mkdirSync(path.join(mergeFixture, 'contrib/opus/tools'), { recursive: true });
-  for (const name of ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint']) {
+  for (const name of ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint', 'board_logs']) {
     const file = 'contrib/opus/tools/' + name + '.js';
     fs.copyFileSync(path.join(ROOT, file), path.join(mergeFixture, file));
   }

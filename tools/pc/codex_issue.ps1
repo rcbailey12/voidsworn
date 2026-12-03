@@ -51,6 +51,7 @@ $mode = $args[0]; $n = $args[1]; $repo = $args[2]; $out = $args[3]
 if ($mode -eq 'run') {
   if ($n -notmatch '^[1-9][0-9]*$') { Write-Host 'invalid job issue number; no agent started'; exit 14 }
   $lock = $null
+  $attempt = $null
   try {
     $repo = [IO.Path]::GetFullPath($repo).TrimEnd('\','/')
     . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
@@ -69,12 +70,17 @@ if ($mode -eq 'run') {
     $start.WorkingDirectory = [IO.Path]::GetDirectoryName($repo)
     $start.UseShellExecute = $false
     $start.EnvironmentVariables['CODEX_LOCKED_REPO'] = $args[2]
+    $start.EnvironmentVariables.Remove('CODEX_SLOT_ATTEMPT')
     $start.EnvironmentVariables['PC_HANDOFF_SID'] = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     # Wait under the lane lock, before any claim, checkout, model probe or agent starts.
     if ($env:PC_RUNNER_TEST -ne '1') {
       $lane = if ($env:CODEX_LANE) { $env:CODEX_LANE } elseif ($env:PC_GPU_LANE) { $env:PC_GPU_LANE } else { 'A' }
       Wait-CodexLaneStart $lane $pcRoot
       Assert-CodexGpuRefusal $lane $pcRoot
+      if ($lane -in @('A','B')) {
+        $attempt = Join-Path (Split-Path -Parent $repo) "issue-$n/slot-$([guid]::NewGuid().ToString('N'))"
+        $start.EnvironmentVariables['CODEX_SLOT_ATTEMPT'] = $attempt
+      }
     }
     exit (Invoke-LockedRunner $start $n)
   } catch {
@@ -82,6 +88,12 @@ if ($mode -eq 'run') {
     else { Write-Host "job stopped: could not run codex_issue.bat ($($_.Exception.Message))" }
     exit 14
   } finally {
+    if ($attempt -and (Test-Path -LiteralPath (Join-Path $attempt 'slot.txt') -PathType Leaf)) {
+      try {
+        & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotrelease $attempt |
+          Tee-Object -FilePath (Join-Path $attempt 'release.txt')
+      } catch { Write-Host "WARNING: GPU slot release failed: $($_.Exception.Message)" }
+    }
     if ($lock) { $lock.Dispose() }
   }
 }
