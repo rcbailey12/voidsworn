@@ -170,7 +170,7 @@ function State($status, $reason, $confirmed = '', $checkpoint = '', $draftPr = $
       $current = Read-AgentPhaseState $script:out
       if ($s.run -cne $current.run) { throw 'run changed during finalization' }
       $s = $current
-      if (Confirm-RecordedAgentStopped $script:out $s.run $key 'runner finalization') {
+      if (Confirm-AgentPhaseStopped $script:out $s.run $key 'runner finalization' -CheckUnrecorded:($s.branch -clike 'codex/*')) {
         $s | Add-Member -NotePropertyName agent_tree -NotePropertyValue 'verified_empty' -Force
       }
     }
@@ -1205,21 +1205,30 @@ function Stop-AgentPhaseTree($job, $rootPid, $source) {
   } while ($clock.Elapsed.TotalSeconds -lt 15)
   throw "agent tree cleanup not verified ($source), surviving PIDs $($job.ActivePids() -join ', ')"
 }
-function Confirm-RecordedAgentStopped($folder, $run, $key, $source) {
-  if (-not $key) { return $false }
-  $receipt = Read (Join-Path $folder 'agent_tree_start.txt')
-  if ($receipt -cnotmatch "\A$run ([1-9][0-9]*)\z") { return $false }
-  $rootPid = $Matches[1]
+function Confirm-AgentPhaseStopped($folder, $run, $key, $source, [switch]$CheckUnrecorded) {
+  if (-not $key -or [Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return $false }
+  $receipt = try { Read (Join-Path $folder 'agent_tree_start.txt') } catch { '' }
+  $recorded = $receipt -cmatch "\A$run ([1-9][0-9]*)\z"
+  if (-not $recorded -and -not $CheckUnrecorded) { return $false }
+  $rootPid = if ($recorded) { $Matches[1] } else { 'unrecorded' }
+  # The receipt is for diagnostics. The run-scoped Job Object is the authority on live members.
   . (Join-Path $PSScriptRoot 'run_timeout.ps1') -LibraryOnly
   Initialize-RunTree
   $job = [RunnerStep]::OpenAgentJob($key)
   if ($job) {
     try { Stop-AgentPhaseTree $job $rootPid $source } finally { $job.Dispose() }
-  } else {
+  } elseif ($recorded) {
     # Only the phase owns a durable handle. Kernel kill-on-close is still armed when it dies.
     Log "agent tree verified empty ($source, Job Object closed, root PID $rootPid)"
-  }
+  } else { return $false }
   return $true
+}
+function Write-AgentPhaseTail($path, $label) {
+  $file = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+  foreach ($line in (Protect-RunnerTail @(Get-Content -LiteralPath $file.FullName -Tail 20 -ErrorAction SilentlyContinue))) {
+    Log "${label}: $line"
+  }
 }
 function Invoke-OwnedAgentPhase($start, $guard, $scratch) {
   $key = Get-AgentJobName $out $guard.run
@@ -1227,7 +1236,7 @@ function Invoke-OwnedAgentPhase($start, $guard, $scratch) {
   Initialize-RunTree
   $stdout = Join-Path $scratch 'agent-phase.stdout'
   $stderr = Join-Path $scratch 'agent-phase.stderr'
-  $job = $null; $process = $null; $source = 'agent setup interrupted'
+  $job = $null; $process = $null; $code = $null; $phaseError = $null; $source = 'agent setup interrupted'
   try {
     $gate = Enter-AgentPhaseGate $key
     try {
@@ -1262,12 +1271,24 @@ function Invoke-OwnedAgentPhase($start, $guard, $scratch) {
       }
       if (-not $exited -and -not $guard.playing) { $guard.playing = Test-ProfilePlayer }
     } until ($exited)
-    $source = "agent phase root exited $($process.ExitCode)"
-    return $process.ExitCode
+    $code = $process.ExitCode
+    $source = "agent phase root exited $code"
+    return $code
+  } catch {
+    $phaseError = $_
+    throw
   } finally {
     if ($job) {
-      try { Stop-AgentPhaseTree $job $job.Pid $source } finally { $job.Dispose(); if ($process) { $process.Dispose() } }
-      foreach ($line in (Protect-RunnerTail @(Get-Content -LiteralPath $stderr -Tail 20 -ErrorAction SilentlyContinue))) { Log "agent phase stderr: $line" }
+      try { Stop-AgentPhaseTree $job $job.Pid $source }
+      catch {
+        if ($phaseError) { Log "agent phase exception: $($phaseError.Exception.Message)" }
+        throw
+      } finally { $job.Dispose(); if ($process) { $process.Dispose() } }
+      Write-AgentPhaseTail $stderr 'agent phase stderr'
+      if ($phaseError -or $code -ne 0) {
+        Write-AgentPhaseTail $stdout 'agent phase stdout'
+        Write-AgentPhaseTail (Join-Path $out 'log.txt') 'agent log'
+      }
     }
   }
 }
@@ -2947,8 +2968,16 @@ try {
       $guardFile = Join-Path $out 'profile_guard.xml'
       if ($mode -eq 'agent-run') {
         $guard = New-GameProfileGuard $s.run (Get-Location).ProviderPath (Split-Path -Parent $profile)
+        $phaseError = $null
         try { $code = Invoke-ProfilePhase $batch 'agent-profile' $profile $guard -OwnAgentTree:($args[2] -eq 'codex_issue.bat') }
-        finally { Assert-GameProfileUnchanged $guard 'agent' }
+        catch { $phaseError = $_; throw }
+        finally {
+          try { Assert-GameProfileUnchanged $guard 'agent' }
+          catch {
+            if (-not $phaseError) { throw }
+            Log $_.Exception.Message
+          }
+        }
         $guard | Export-Clixml -LiteralPath $guardFile -Depth 5
         Put (Join-Path $out 'exit.txt') ([string]$code + [Environment]::NewLine)
       } else {
@@ -2979,8 +3008,9 @@ try {
     $key = Get-AgentJobName $out $s.run
     if (-not $key) { throw 'cannot verify the agent tree without a run ID' }
     $gate = Enter-AgentPhaseGate $key
-    try { $null = Confirm-RecordedAgentStopped $out $s.run $key 'agent setup failure' }
+    try { $null = Confirm-AgentPhaseStopped $out $s.run $key 'agent setup failure' -CheckUnrecorded }
     finally { $gate.ReleaseMutex(); $gate.Dispose() }
+    if ($args[2]) { Write-AgentPhaseTail $args[2] 'agent supervisor stderr' }
   }
   elseif ($mode -eq 'smoke-checks') {
     # Called by the guarded child, not by the main .bat. A test failure reports 1 in the receipt,
