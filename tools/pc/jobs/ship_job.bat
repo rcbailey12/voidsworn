@@ -22,7 +22,7 @@ rem   3. the headless import, then each stage logged with its exit code (stage 7
 rem      never into Ryan's game)
 rem   4. the installed glb must be this run's (written after the run started), else the install counts as failed
 rem   5. the GPU readback, the authored interiors check and the death seam check on the installed glb; all three must pass
-rem   6. the in-game shots at camera 170 and 60, only when everything above passed
+rem   6. battle and close shots, then two full-size build heroes, only when everything above passed
 rem   7. reports, shots and export\CODE this run wrote copied into out\recipe, only when a recipe stage ran in this run
 rem      (1516: a failed mirror fetch once collected an earlier build's files and looked like a build of the new pin);
 rem      older reports go to out\recipe_from_earlier_runs, older pictures and exports stay behind, all listed
@@ -262,6 +262,13 @@ call "%TMO%" %SHIP_SHOTS_CAP% "%GD%" --path "%C%\godot" --resolution 1920x1080 r
 set EL=%ERRORLEVEL%
 echo shots exit %EL% >> "%RES%"
 if not "%EL%"=="0" set "FAILED=shots"
+set "TMO_STEP=ship build heroes"
+if defined FAILED goto collect
+call "%TMO%" %SHIP_SHOTS_CAP% "%GD%" --path "%C%\godot" --rendering-method forward_plus --fixed-fps 60 --resolution 1920x1080 res://bench/look_bench.tscn -- --part build --build-codes %CODE% --build-ships "%C%\godot\assets\ships" --out "%O%\shots" > "%O%\log_hero.txt" 2>&1
+set EL=%ERRORLEVEL%
+echo hero shots exit %EL% >> "%RES%"
+if not "%EL%"=="0" set "FAILED=hero shots"
+for %%V in (front rear) do for %%S in (.jpg .jpg.provenance.json) do if not exist "%O%\shots\hero\%CODE%_hero_%%V%%S" set "FAILED=missing hero shots"
 
 rem 7. Copy the Board's deliverables.
 :collect
