@@ -2868,7 +2868,10 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 		var local: Vector3 = tg.get("lp", inv * (tg["p"] as Vector3))
 		var normal: Vector3 = tg.get("ln", (inv.basis * (tg["n"] as Vector3)).normalized())
 		var site: Dictionary = Tg.hull.contact_surface(local, normal, true)
-		if site.is_empty(): return
+		if site.is_empty():
+			# No mesh answer (no triangle mesh or a probe miss): play the normal hit at its resolved contact, no pilot card (Artoo on PR 2826).
+			_impact_at(fx, lk, w, Tg, tg, T, col, dir, hd, k, sustain, hero_torp, LI0)
+			return
 		contact["lp"] = site.p
 		contact["ln"] = site.n
 		contact["pilot_surface_hit"] = true
