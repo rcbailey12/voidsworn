@@ -105,10 +105,8 @@ void fragment() {
 
 
 static func enabled() -> bool:
-	for layer in ["core", "debris", "scorch", "impact", "flash", "smoke", "sparks"]:
-		if SWITCH.on(layer):
-			return true
-	return false
+	# The whole recipe replaces the legacy contact and death. A partial switch must leave that fallback in place.
+	return SWITCH.on("core") and SWITCH.on("debris") and SWITCH.on("scorch")
 
 
 static func palette(style: Dictionary) -> Dictionary:

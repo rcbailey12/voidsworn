@@ -1,5 +1,5 @@
 extends SceneTree
-# Refs #2827. Exercise the public hit and death routes with the switch on and off.
+# Refs #2827. Exercise the public hit and death routes with full, partial and off switches.
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
@@ -130,19 +130,20 @@ func _contact(weapon: String, kind: String, attacker: String, victim: String, hi
 	for part in expected:
 		_check(saw.has(part), tag + " reached " + part)
 	_check(saw.size() == expected.size(), tag + " drew only its contact layers (%s)" % str(saw.keys()))
-	if victim == "chorus" and mode != "off" and not look.is_empty() and (float(hit.hull) > 0 or WEAP.armor_glance(hit)):
-		_no_old_contact(tag)
-		_check(fx.pools["plate"].emitted == 0 and not fx.spr_kinds.has(20) and not fx.spr_kinds.has(27),
-			tag + " emitted no hot plates, puffs or soot")
-	if mode == "off" and victim == "chorus":
-		_check(fx.spr_kinds.has(15) and fx.spr_kinds.has(20), "off keeps the old wet drops and mist")
+	if victim == "chorus" and (float(hit.hull) > 0 or WEAP.armor_glance(hit)):
+		if expected.is_empty():
+			_check(fx.spr_kinds.has(15) and fx.spr_kinds.has(20), tag + " keeps the old wet drops and mist")
+		else:
+			_no_old_contact(tag)
+			_check(fx.pools["plate"].emitted == 0 and not fx.spr_kinds.has(20) and not fx.spr_kinds.has(27),
+				tag + " emitted no hot plates, puffs or soot")
 	elif attacker == "chorus" and victim == "voidsworn":
 		_check(target.has_meta("acid_spots"), "a Chorus weapon still marks metal without ejecting organic matter")
 	await _close()
 
 
 func _id_only() -> void:
-	_mode("debris", "low")
+	_mode("all", "low")
 	WEAP._throw_debris(fx, Vector3.ZERO, Vector3.UP, Vector3.UP, fx.now, 1.0, 3, 4.0, 0.3, 0.0, "shell", "chorus")
 	_scan(fx, DEATH.rupture_palette(null, "chorus"))
 	_check(saw.keys().size() == 2 and saw.has("tissue") and saw.has("ichor"), "victim id alone resolves the organic material")
@@ -170,7 +171,7 @@ func _kill(cls: String, cause: String, tell: float, mode := "all") -> void:
 	fx.death("T", cause, {"contact": null if cls == "Frigate" else Vector3(0, 0, 3)})
 	_check(is_equal_approx(float(target.get_meta("death_split")) - start, tell), cls + " keeps the tell clock")
 	await _advance(tell + 0.95, look)
-	var organic := mode != "off" and cause != "board"
+	var organic := mode == "all" and cause != "board"
 	if organic:
 		for part in ["tell", "tear", "tissue", "ichor", "bone", "wreck_lip"]:
 			_check(saw.has(part), cls + " death has " + part)
@@ -182,9 +183,9 @@ func _kill(cls: String, cause: String, tell: float, mode := "all") -> void:
 			_check(saw.has("tear") and absf(fx.death_core_at("T") - float(saw.get("tear", -10.0)) - 0.10) < 0.025,
 				cls + " puts the kill cue 0.10 s after the actual split")
 	else:
-		_check(saw.is_empty(), cls + " off/boarding case has no layered organic art")
-		if mode == "off":
-			_check(fx.spr_kinds.has(15) and fx.spr_kinds.has(20), "off retains the legacy organic death")
+		_check(saw.is_empty(), "%s %s %s has no layered organic art" % [mode, cls, cause])
+		if cause != "board":
+			_check(fx.spr_kinds.has(15) and fx.spr_kinds.has(20), mode + " retains the legacy organic death")
 		else:
 			_check(target.get_meta("death_hulk", false), "boarding still leaves a cold hulk")
 	await _close()
@@ -215,19 +216,21 @@ func _run() -> void:
 		var attacker := "chorus" if row[1] == "bio" else "voidsworn"
 		await _contact(row[0], row[1], attacker, "chorus", heavy, ["wound_lip", "tear", "tissue", "ichor", "bone"])
 	await _contact("", "", "voidsworn", "chorus", solid, ["wound_lip", "tissue", "ichor"])
-	await _contact("", "", "voidsworn", "chorus", {"shield": 0, "hull": 0, "armorFraction": 1.0}, ["tissue"], "debris")
+	await _contact("", "", "voidsworn", "chorus", {"shield": 0, "hull": 0, "armorFraction": 1.0}, ["tissue"])
 	await _contact("", "", "voidsworn", "chorus", {"shield": 5, "hull": 0, "breaking": true}, [])
 	await _contact("", "", "voidsworn", "chorus", {"shield": 4, "hull": 30, "killed": true, "breaking": true},
 		["wound_lip", "tear", "tissue", "ichor", "bone"], "all", "low")
-	await _contact("", "", "voidsworn", "chorus", heavy, ["tear"], "core")
-	await _contact("", "", "voidsworn", "chorus", heavy, ["wound_lip"], "scorch")
+	await _contact("", "", "voidsworn", "chorus", heavy, ["wound_lip", "tear", "tissue", "ichor", "bone"], "core,debris,scorch")
 	await _contact("bioplasma", "bio", "chorus", "voidsworn", solid, [])
 	await _contact("", "", "voidsworn", "chorus", solid, [], "off")
+	for mode in ["sparks", "core,debris", "core,scorch", "debris,scorch"]:
+		await _contact("", "", "voidsworn", "chorus", solid, [], mode)
 	await _id_only()
 	await _kill("Frigate", "blast", 0.35)
 	await _kill("Cruiser", "melt", 1.38)
 	await _kill("Bio-titan", "blast", 2.0)
 	await _kill("Cruiser", "board", 0.72)
 	await _kill("Cruiser", "blast", 1.38, "off")
+	await _kill("Cruiser", "blast", 1.38, "sparks")
 	print("CHORUS_RUPTURE failures=", failures)
 	quit(1 if failures else 0)
