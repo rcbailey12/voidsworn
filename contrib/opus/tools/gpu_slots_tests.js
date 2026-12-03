@@ -13,7 +13,7 @@ const { spawn } = require('child_process');
 const { killTestChild, killTestPid, onTestChildError, testPidExists } = require('./test_teardown');
 const pc = path.resolve(__dirname, '../../../tools/pc');
 const helper = path.join(pc, 'gpu_slots.js');
-const { Slots, modeFor, weightFor, claimLabel, codeOnlyLane, admit, transaction, MAX_WAIT_SECONDS } = require(helper);
+const { Slots, modeFor, weightFor, claimLabel, codeOnlyLane, laneForBuild, admit, transaction, MAX_WAIT_SECONDS } = require(helper);
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gpu847 '));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const children = [];
@@ -279,6 +279,10 @@ async function main() {
     await fails(admit(closedSlots, { ...holder(2), token: 'lock', weight: 1 }, { waitSeconds: 1, clock: lockClock }),
       /admission timed out after 1 seconds/);
     assert(lockClock.t >= 1000, 'gave up on a busy lock before the wait ran out');
+    const lockBudget = fakeClock();
+    await fails(admit(closedSlots, { ...holder(2), token: 'long-lock', weight: 1 }, { waitSeconds: 20, clock: lockBudget }),
+      /GPU slot lock timed out/);
+    assert(lockBudget.t >= 5000 && lockBudget.t < 5300, 'busy lock must not spend the full admission wait');
     // The race itself: check() reads the clock just before the deadline, the lock's own reading lands on it.
     const reads = [999];
     const edgeClock = { now: () => (reads.length ? reads.shift() : 1000), sleep: async () => {} };
@@ -389,14 +393,15 @@ async function main() {
   const codex = fs.readFileSync(path.join(pc, 'codex_issue.bat'), 'utf8');
   for (const [dir, board] of [['build_b', 'board'], ['build_c', 'board_b'], ['build_d', 'board_c'], ['build_e', 'board_d'],
     ['build_f', 'board_e'], ['build_g', 'board_f'], ['build_h', 'board_g'], ['build_i', 'board_h'], ['build_j', 'board_i'], ['build_k', 'board_j'], ['build_l', 'board_k'], ['build_m', 'board_l']]) {
-    assert(codex.includes(`if /i "%LANEDIR%"=="${dir}" set "BOARD=${board}"`), `runner maps ${dir} to ${board}`);
+    assert.equal(laneForBuild(dir).board, board, 'runner maps ' + dir + ' to ' + board);
   }
   pass('lane selection: main and B take GPU work, C to L refuse; each tools copy maps to its own board folder');
 
   for (const name of ['codex_issue', 'work_issue']) {
     const bat = fs.readFileSync(path.join(pc, name + '.bat'), 'utf8');
     assert(bat.includes('PC_GPU_ISSUE=%N%'));
-    for (const lane of 'CDEFGHIJKL') assert(bat.includes('PC_GPU_LANE=' + lane));
+    if (name === 'codex_issue') assert(codex.includes('codex-lane') && codex.includes('set "PC_GPU_LANE=%%K"'));
+    else for (const lane of 'CDEFGHIJKL') assert(bat.includes('PC_GPU_LANE=' + lane));
     assert(fs.readFileSync(path.join(pc, name + '.ps1'), 'utf8').includes('tmo.bat'));
     assert(fs.readFileSync(path.join(pc, name + '.ps1'), 'utf8').includes('PC_GPU_WEIGHT=2'));
   }
@@ -541,7 +546,7 @@ setTimeout(()=>process.exit(Number(process.argv[3])), Number(process.argv[4]));`
     assert.equal(JSON.parse(fs.readFileSync(marker, 'utf8')).claims[0].issue, label);
   }
   const anonymous = await run(process.execPath, '-e "process.exit(99)"', { PC_GPU_ISSUE: ' ' });
-  assert.equal(anonymous.code, 126, anonymous.output);
+  assert.equal(anonymous.code, 125, anonymous.output);
   assert.match(anonymous.output, /set PC_GPU_ISSUE or JOB_DIR/);
   assert.equal(used(rs).length, 0);
   pass('Windows watchdog resolves a missing issue label before launching and refuses anonymous launches');

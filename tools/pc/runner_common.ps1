@@ -38,12 +38,14 @@ function Public-RunnerText($status, $reason, $code, $folder) {
     'running' { return 'claimed before checkout and model calls' }
     'checked_push' { return 'non-partial push confirmed and runner checks passed' }
     'review_delivered' { return 'PR comment confirmed on GitHub; no runner checks or push' }
+    'fixture_complete' { return 'fixture completed without delivery' }
     'unverified' {
       if ($reason -eq 'non-partial push confirmed but local checks did not pass') { return 'non-partial push confirmed but local checks did not pass' }
       return 'dry/test push or checks did not pass; chain stays stopped'
     }
     'no_changes' { return 'no changes pushed' }
     'failed' {
+      if ($reason -in @('non-partial push confirmed but local checks did not pass','no confirmed real push; chain stays stopped')) { return $reason }
       if ($reason -eq $mergeFailure) { return $mergeFailure }
       if ($reason -eq $reviewEditsFailure) { return $reviewEditsFailure }
       if ($reason -eq 'PR comment delivery not verified') { return $reason }
@@ -138,7 +140,47 @@ function Invoke-CheckedPCGit([string]$exe, [string[]]$words) {
   $result.Stderr | ForEach-Object { Write-Verbose $_ }
   $result.Stdout
 }
-if ($args[0] -eq 'publication-library') { return }
+function Start-RunnerTiming([string]$step, [string]$kind = 'work') {
+  if ($env:PC_RUN_TIMING_FILE -or $null -ne $script:pendingRunnerTimings) {
+    @{ step = $step; kind = $kind; utc = [DateTime]::UtcNow; tick = [Diagnostics.Stopwatch]::GetTimestamp() }
+  }
+}
+function Stop-RunnerTiming($span, [string]$scope = '') {
+  if (-not $span) { return }
+  try {
+    $end = [DateTime]::UtcNow
+    $tick = [Diagnostics.Stopwatch]::GetTimestamp()
+    $frequency = [double][Diagnostics.Stopwatch]::Frequency
+    $row = [ordered]@{
+      step = $span.step; kind = $span.kind; start = $span.utc.ToString('o'); end = $end.ToString('o')
+      start_ms = [Math]::Round($span.tick * 1000 / $frequency, 3)
+      end_ms = [Math]::Round($tick * 1000 / $frequency, 3)
+      seconds = [Math]::Round(($tick - $span.tick) / $frequency, 6)
+    }
+    if ($scope) { $row.scope = $scope }
+    $line = ($row | ConvertTo-Json -Compress) + "`n"
+    if (-not $env:PC_RUN_TIMING_FILE) {
+      if ($null -ne $script:pendingRunnerTimings) { $script:pendingRunnerTimings.Add($line) }
+      return
+    }
+    # A nested or parallel watchdog can finish at the same time. Append exactly one whole row.
+    for ($i = 0; ; $i++) {
+      try {
+        [IO.File]::AppendAllText($env:PC_RUN_TIMING_FILE, $line, [Text.UTF8Encoding]::new($false))
+        break
+      } catch [IO.IOException] {
+        if ($i -ge 8) { throw }
+        [Threading.Thread]::Sleep(25)
+      }
+    }
+  } catch { Write-Warning 'could not write a runner timing row' }
+}
+function Wait-RunnerTiming([string]$step, [int]$milliseconds) {
+  $span = Start-RunnerTiming $step 'wait'
+  try { Start-Sleep -Milliseconds $milliseconds }
+  finally { Stop-RunnerTiming $span }
+}
+if ($args[0] -in @('publication-library','timing-library')) { return }
 $ErrorActionPreference = 'Stop'
 $mode = $args[0]
 $utf8 = New-Object Text.UTF8Encoding($false)
@@ -156,7 +198,7 @@ function Log($line) {
   try { Add-Content -LiteralPath (Join-Path $script:out 'result.txt') -Value $line -Encoding UTF8 -ErrorAction Stop } catch { }
   Write-Host $line
 }
-function State($status, $reason, $confirmed = '', $checkpoint = '', $draftPr = $null, $failure = '', $reviewComment = '') {
+function State($status, $reason, $confirmed = '', $checkpoint = '', $draftPr = $null, $failure = '', $reviewComment = '', $kind = '') {
   $p = Join-Path $script:out 'status.json'
   $s = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
   # Serialize terminal status with the suspended start. Even a separate finalizer cannot publish an
@@ -168,11 +210,13 @@ function State($status, $reason, $confirmed = '', $checkpoint = '', $draftPr = $
       $current = Read-AgentPhaseState $script:out
       if ($s.run -cne $current.run) { throw 'run changed during finalization' }
       $s = $current
-      if (Confirm-RecordedAgentStopped $script:out $s.run $key 'runner finalization') {
+      if (Confirm-AgentPhaseStopped $script:out $s.run $key 'runner finalization' -CheckUnrecorded:($s.branch -clike 'codex/*')) {
         $s | Add-Member -NotePropertyName agent_tree -NotePropertyValue 'verified_empty' -Force
       }
     }
     $s.status = $status; $s.reason = $reason
+    $s | Add-Member -NotePropertyName failure_kind -NotePropertyValue $kind -Force
+    if ($status -eq 'failed' -and -not $kind) { $s.failure_kind = 'runner_error' }
     $s.finished = if ($status -eq 'running') { '' } else { [DateTime]::UtcNow.ToString('o') }
     $s.commit = Read (Join-Path $script:out 'run_commit.txt')
     $s | Add-Member -NotePropertyName confirmed_commit -NotePropertyValue $confirmed -Force
@@ -185,12 +229,25 @@ function State($status, $reason, $confirmed = '', $checkpoint = '', $draftPr = $
     Save-State $s
   } finally { if ($gate) { $gate.ReleaseMutex(); $gate.Dispose() } }
 }
-function Save-State($s) {
-  $p = Join-Path $script:out 'status.json'
+function Save-State($s, $p = (Join-Path $script:out 'status.json'), [switch]$NoBackup) {
   # Replace in place atomically so a waiter never sees half a JSON document.
   $tmp = "$p.$([guid]::NewGuid().ToString('N')).tmp"
   Put $tmp ($s | ConvertTo-Json)
-  [IO.File]::Replace($tmp, $p, "$tmp.previous")
+  if ([IO.File]::Exists($p)) {
+    if ($NoBackup) { [IO.File]::Replace($tmp, $p, [NullString]::Value) }
+    else { [IO.File]::Replace($tmp, $p, "$tmp.previous") }
+  }
+  else { [IO.File]::Move($tmp, $p) }
+}
+function Test-RetryKind($kind) {
+  return $kind -cin @('preflight_timeout','gpu_wait_timeout','gpu_lock_timeout','mirror_lock_timeout','reboot_orphan')
+}
+function Get-GpuFailureKind($s) {
+  if (-not $s.scratch.path) { return }
+  $item = Get-Item -LiteralPath (Join-Path $s.scratch.path 'gpu_failure_kind.txt') -Force -ErrorAction SilentlyContinue
+  if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 32) { return }
+  $kind = Read $item.FullName
+  if ($kind -cin @('gpu_wait_timeout','gpu_lock_timeout')) { return $kind }
 }
 function Git([string[]]$words) {
   # 'git.exe', never 'git': PowerShell finds this Git function before the program, so 'git' called itself until the
@@ -279,7 +336,7 @@ function Retry-Git($label, [string[]]$words) {
     Log "$label attempt $attempt/3"
     $null = Git $words
     if ($script:gitExit -eq 0) { return }
-    if ($attempt -lt 3) { Log "$label failed (exit $script:gitExit); retry in $delay seconds"; Start-Sleep -Seconds $delay }
+    if ($attempt -lt 3) { Log "$label failed (exit $script:gitExit); retry in $delay seconds"; Wait-RunnerTiming 'git retry' ($delay * 1000) }
   }
   throw "$label failed after 3 attempts; see git_log.txt"
 }
@@ -320,7 +377,7 @@ function Keep-Repo($repo, $tag) {
       }
       $left = $limit - $clock.Elapsed.TotalSeconds
       if ($left -le 0) { throw "checkout rename still held after $limit seconds; earlier checkout kept at ${full}: $failure" }
-      Start-Sleep -Milliseconds ([int][Math]::Min($pause, [Math]::Ceiling($left * 1000)))
+      Wait-RunnerTiming 'checkout rename retry' ([int][Math]::Min($pause, [Math]::Ceiling($left * 1000)))
     }
   }
   if ($tag -eq 'kept') {
@@ -696,14 +753,23 @@ function Cleanup-Paused($pcRoot = '') {
   if (-not (Test-Path -LiteralPath $flag)) { return $false }
   return (Get-Content -LiteralPath $flag -TotalCount 1) -match '^GPU not cleared: paused by the Board\b'
 }
+function Get-PcFacts {
+  if (-not $script:pcFacts) {
+    $file = Join-Path $PSScriptRoot 'facts.json'
+    $script:pcFacts = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file)) -ErrorAction Stop
+  }
+  return $script:pcFacts
+}
 function Get-PcDiskSettings($file) {
-  $floor = 60; $target = 400
+  $defaults = (Get-PcFacts).disk
+  $floor = [int]$defaults.floorGb; $target = [int]$defaults.targetGb
+  if ($floor -lt 1 -or $target -lt $floor) { throw 'facts.json has invalid disk thresholds' }
   if (Test-Path -LiteralPath $file) {
     foreach ($line in [IO.File]::ReadAllLines($file)) {
       if ($line -match '^\s*min_free_gb\s*=\s*(\d+)\s*$') { $floor = [int]$Matches[1] }
       if ($line -match '^\s*janitor_free_gb\s*=\s*(\d+)\s*$') {
         $target = [int]$Matches[1]
-        if ($target -eq 150) { $target = 400 } # PR 2551: migrate the old generated default.
+        if ($target -eq 150) { $target = [int]$defaults.targetGb } # PR 2551: the old generated default follows the current default.
       }
     }
   }
@@ -777,14 +843,16 @@ function Invoke-RunnerDiskJanitor($pcRoot, [switch]$Background) {
 }
 function Wait-PcDiskFloor($pcRoot, $drive, $free, $floor) {
   if ($free -ge $floor * 1GB) { return $free }
+  $clock = [Diagnostics.Stopwatch]::StartNew()
   Log "drive $($drive.Name.TrimEnd('\')) is below the $floor GB floor; running blocking cleanup"
   while ($free -lt $floor * 1GB) {
+    if ($clock.Elapsed.TotalHours -ge 8) { throw 'disk space wait expired after 8 hours; checkout not started' }
     Invoke-RunnerDiskJanitor $pcRoot
     $free = Read-PcFreeBytes $drive
     if ($free -ge $floor * 1GB) { break }
     Update-PcDiskAlert $pcRoot $free $floor @('Cleanup did not restore space. Check the queue log for a lock, pause, GPU deferral or janitor error.') -Fallback
     Log 'waiting for disk space; rechecking in 10 minutes'
-    if (-not $script:spaceSequence) { Start-Sleep -Seconds 600 }
+    if (-not $script:spaceSequence) { Wait-RunnerTiming 'disk space' 600000 }
     elseif ($script:spaceRead -ge $script:spaceSequence.Count) { throw 'fixture disk never recovered' }
     $free = Read-PcFreeBytes $drive
   }
@@ -806,17 +874,150 @@ function Assert-PlainDirectory($directory) {
     }
   }
 }
+function Open-JobTiming($issueFolder) {
+  # Call only after taking the lane/slot lock. Never follow a link into someone else's output.
+  try {
+    Assert-PlainDirectory (Get-Item -LiteralPath (Split-Path -Parent $issueFolder) -Force)
+    $root = [IO.Directory]::CreateDirectory($issueFolder)
+    Assert-PlainDirectory $root
+    $dir = $root.CreateSubdirectory("timing-$([guid]::NewGuid().ToString('N'))")
+    $env:PC_RUN_TIMING_FILE = Join-Path $dir.FullName 'timing.jsonl'
+    [IO.File]::WriteAllText($env:PC_RUN_TIMING_FILE, ($script:pendingRunnerTimings -join ''), $utf8)
+    $script:pendingRunnerTimings = $null
+    return $dir
+  } catch {
+    $env:PC_RUN_TIMING_FILE = ''
+    $script:pendingRunnerTimings = $null
+    Write-Warning 'could not open the job timing file'
+  }
+}
+function Complete-JobTiming($dir, $span, $resultDir, $scope) {
+  if (-not $dir) { return }
+  $result = $null
+  try {
+    if ($resultDir) {
+      Assert-PlainDirectory (Get-Item -LiteralPath $resultDir)
+      $state = Get-Item -LiteralPath (Join-Path $resultDir 'status.json') -Force
+      if ($state -is [IO.FileInfo] -and -not ($state.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        $s = (Read $state.FullName) | ConvertFrom-Json
+        if ($s.timing_id -ceq $dir.Name) { $result = Get-Item -LiteralPath (Join-Path $resultDir 'result.txt') -Force }
+      }
+    }
+  } catch { Write-Warning 'could not find the current job timing summary folder' }
+  if (-not $result -and $scope -eq 'live') { $scope = 'refused' }
+  Stop-RunnerTiming $span $scope
+  # Do not count or recursively time the publication of the finished record itself.
+  $file = $env:PC_RUN_TIMING_FILE
+  $env:PC_RUN_TIMING_FILE = ''
+  try {
+    $line = & node.exe (Join-Path $PSScriptRoot 'runner_timing_report.js') --job $file
+    if ($LASTEXITCODE -ne 0) { throw 'timing report failed' }
+  } catch { Write-Warning 'could not render the job timing summary'; return }
+  Write-Host $line
+  try {
+    if ($result -is [IO.FileInfo] -and -not ($result.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      [IO.File]::AppendAllText($result.FullName, "$line`r`n")
+    }
+  } catch { Write-Warning 'could not save the job timing summary' }
+  # The private relay gets only the timing file, never the agent logs or status.
+  if ($scope -ne 'live') { return }
+  try {
+    & (Join-Path $PSScriptRoot 'tmo.bat') 60 powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'relay_push.ps1') board_logs $dir.FullName timing |
+      ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'timing upload failed; timing file kept on the PC' }
+  } catch { Write-Warning 'timing upload failed; timing file kept on the PC' }
+}
+function Get-QueueRoot($queue) {
+  $root = Get-Item -LiteralPath $queue -Force
+  Assert-PlainDirectory $root
+  if ($root.Name -notin @('queue', 'queue_b')) { throw 'queue operation requires queue or queue_b' }
+  foreach ($name in @('running','done','failed','logs')) {
+    Assert-PlainDirectory (Get-Item -LiteralPath (Join-Path $root.FullName $name) -Force)
+  }
+  return $root.FullName
+}
+function Get-QueueJob($path) {
+  $item = Get-Item -LiteralPath $path -Force
+  if ($item -isnot [IO.FileInfo] -or $item.Extension -ne '.bat' -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "queue job is not a plain batch file: $path"
+  }
+  return $item
+}
+function Get-QueueState($path) {
+  $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  if (-not $item) { return }
+  if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "queue status is not a plain file: $path"
+  }
+  Read $path | ConvertFrom-Json
+}
+function Open-QueueLog($root, $name) {
+  $path = Join-Path $root "logs/$name.log"
+  $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  if ($item -and ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+    throw "queue log is not a plain file: $path"
+  }
+  return [IO.File]::Open($path, 'OpenOrCreate', 'Write', 'None')
+}
+function Start-QueueJob($root, $name) {
+  $job = Get-QueueJob (Join-Path $root $name)
+  $record = Join-Path $root "logs/$name.status.json"
+  $prior = Get-QueueState $record
+  $attempt = if ($prior.status -eq 'queued') { 1 + [int]$prior.attempt } else { 1 }
+  $stream = Open-QueueLog $root $name
+  try {
+    [IO.File]::Move($job.FullName, (Join-Path $root "running/$name"))
+    Save-State @{ status = 'running'; attempt = $attempt; failure_kind = ''; exit = $null } $record -NoBackup
+  } finally { $stream.Dispose() }
+}
+function Complete-QueueJob($root, $job, $stream, $code, $kind) {
+  $name = $job.Name
+  $record = Join-Path $root "logs/$name.status.json"
+  $prior = Get-QueueState $record
+  $attempt = if ($prior.status -eq 'running') { [int]$prior.attempt }
+    elseif ($prior.status -eq 'queued' -and $prior.target -eq 'moved') { 1 + [int]$prior.attempt }
+    else { 1 }
+  $prefix = if ($kind -eq 'reboot_orphan') { 'interrupted: no live job process' } else { "finished, exit $code" }
+  # A restart between saving the verdict and moving the file completes that move, without running it twice.
+  if ($kind -eq 'reboot_orphan' -and $prior.status -in @('queued','done','failed') -and $prior.target -and
+      $prior.target -ne 'moved') {
+    $state = $prior
+    $base = [regex]::Escape($job.BaseName)
+    if ($state.target -notmatch "\A(?:done/|failed/)?${base}(?:\.interrupted-[a-f0-9]{32})?\.bat\z") { throw 'invalid saved queue destination' }
+  } else {
+    $destination = if ($code -eq 0) { 'done' }
+      elseif ((Test-RetryKind $kind) -and $attempt -lt 3 -and -not (Test-Path -LiteralPath (Join-Path $root $name))) { 'queued' }
+      else { 'failed' }
+    $target = if ($destination -eq 'queued') { $name } else { "$destination/$name" }
+    if ($destination -ne 'queued' -and ((Test-Path -LiteralPath (Join-Path $root $target)) -or
+        ($kind -eq 'reboot_orphan' -and (Test-Path -LiteralPath (Join-Path $root $name))))) {
+      $target = "$destination/$($job.BaseName).interrupted-$([guid]::NewGuid().ToString('N')).bat"
+    }
+    $state = [pscustomobject]@{ status = $destination; attempt = $attempt; failure_kind = $kind; exit = $code; target = $target }
+    Save-State $state $record -NoBackup
+  }
+  if ($state.status -eq 'queued' -and (Test-Path -LiteralPath (Join-Path $root $state.target))) {
+    $state.status = 'failed'
+    $state.target = "failed/$($job.BaseName).interrupted-$([guid]::NewGuid().ToString('N')).bat"
+    Save-State $state $record -NoBackup
+  }
+  [IO.File]::Move($job.FullName, (Join-Path $root $state.target))
+  $line = "[$([DateTime]::Now.ToString('s'))] $prefix; moved running/$name to $($state.target)"
+  if ($state.status -eq 'queued') { $line += " (requeued after $($state.failure_kind), retry $($state.attempt) of 2)" }
+  elseif ($state.failure_kind) { $line += " ($($state.failure_kind))" }
+  $state.target = 'moved'
+  Save-State $state $record -NoBackup
+  $null = $stream.Seek(0, [IO.SeekOrigin]::End)
+  $bytes = $utf8.GetBytes($line + [Environment]::NewLine)
+  $stream.Write($bytes, 0, $bytes.Length)
+  Write-Host $line
+}
 function Recover-Queue($queue) {
   # The watcher holds its queue lock before calling this. Every running child cmd
   # inherits the redirected stdout/stderr log, even if its watcher is killed.
   # An exclusive open of that log proves that no such child still holds it.
-  $root = Get-Item -LiteralPath $queue -Force
-  Assert-PlainDirectory $root
-  if ($root.Name -notin @('queue', 'queue_b')) { throw 'queue recovery requires queue or queue_b' }
-  foreach ($name in @('running', 'failed', 'logs')) {
-    Assert-PlainDirectory (Get-Item -LiteralPath (Join-Path $root.FullName $name) -Force)
-  }
-  $jobs = @(Get-ChildItem -LiteralPath (Join-Path $root.FullName 'running') -File -Force -Filter '*.bat' |
+  $root = Get-QueueRoot $queue
+  $jobs = @(Get-ChildItem -LiteralPath (Join-Path $root 'running') -File -Force -Filter '*.bat' |
     Where-Object { $_.Extension -eq '.bat' })
   if (-not $jobs.Count) { return $true }
   $clear = $true
@@ -826,27 +1027,10 @@ function Recover-Queue($queue) {
       $clear = $false
       continue
     }
-    $logPath = Join-Path $root.FullName "logs/$($job.Name).log"
-    $log = Get-Item -LiteralPath $logPath -Force -ErrorAction SilentlyContinue
-    if ($log -and ($log -isnot [IO.FileInfo] -or ($log.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
-      Write-Host "queue recovery kept $($job.Name): log is not a plain file"
-      $clear = $false
-      continue
-    }
-    try { $logStream = [IO.File]::Open($logPath, 'OpenOrCreate', 'Write', 'None') }
-    catch [IO.IOException] { $clear = $false; continue }
-    try {
-      $target = Join-Path $root.FullName "failed/$($job.Name)"
-      if ((Test-Path -LiteralPath $target) -or (Test-Path -LiteralPath (Join-Path $root.FullName $job.Name))) {
-        $target = Join-Path $root.FullName "failed/$($job.BaseName).interrupted-$([guid]::NewGuid().ToString('N')).bat"
-      }
-      [IO.File]::Move($job.FullName, $target)
-      $line = "[$([DateTime]::Now.ToString('s'))] interrupted: no live job process; moved running/$($job.Name) to failed/$(Split-Path -Leaf $target)"
-      $null = $logStream.Seek(0, [IO.SeekOrigin]::End)
-      $bytes = $utf8.GetBytes($line + [Environment]::NewLine)
-      $logStream.Write($bytes, 0, $bytes.Length)
-      Write-Host $line
-    } finally { $logStream.Dispose() }
+    try { $logStream = Open-QueueLog $root $job.Name }
+    catch { Write-Host "queue recovery kept $($job.Name): log is unavailable"; $clear = $false; continue }
+    try { Complete-QueueJob $root $job $logStream 14 'reboot_orphan' }
+    finally { $logStream.Dispose() }
   }
   return $clear
 }
@@ -1123,21 +1307,30 @@ function Stop-AgentPhaseTree($job, $rootPid, $source) {
   } while ($clock.Elapsed.TotalSeconds -lt 15)
   throw "agent tree cleanup not verified ($source), surviving PIDs $($job.ActivePids() -join ', ')"
 }
-function Confirm-RecordedAgentStopped($folder, $run, $key, $source) {
-  if (-not $key) { return $false }
-  $receipt = Read (Join-Path $folder 'agent_tree_start.txt')
-  if ($receipt -cnotmatch "\A$run ([1-9][0-9]*)\z") { return $false }
-  $rootPid = $Matches[1]
+function Confirm-AgentPhaseStopped($folder, $run, $key, $source, [switch]$CheckUnrecorded) {
+  if (-not $key -or [Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return $false }
+  $receipt = try { Read (Join-Path $folder 'agent_tree_start.txt') } catch { '' }
+  $recorded = $receipt -cmatch "\A$run ([1-9][0-9]*)\z"
+  if (-not $recorded -and -not $CheckUnrecorded) { return $false }
+  $rootPid = if ($recorded) { $Matches[1] } else { 'unrecorded' }
+  # The receipt is for diagnostics. The run-scoped Job Object is the authority on live members.
   . (Join-Path $PSScriptRoot 'run_timeout.ps1') -LibraryOnly
   Initialize-RunTree
   $job = [RunnerStep]::OpenAgentJob($key)
   if ($job) {
     try { Stop-AgentPhaseTree $job $rootPid $source } finally { $job.Dispose() }
-  } else {
+  } elseif ($recorded) {
     # Only the phase owns a durable handle. Kernel kill-on-close is still armed when it dies.
     Log "agent tree verified empty ($source, Job Object closed, root PID $rootPid)"
-  }
+  } else { return $false }
   return $true
+}
+function Write-AgentPhaseTail($path, $label) {
+  $file = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+  foreach ($line in (Protect-RunnerTail @(Get-Content -LiteralPath $file.FullName -Tail 20 -ErrorAction SilentlyContinue))) {
+    Log "${label}: $line"
+  }
 }
 function Invoke-OwnedAgentPhase($start, $guard, $scratch) {
   $key = Get-AgentJobName $out $guard.run
@@ -1145,7 +1338,7 @@ function Invoke-OwnedAgentPhase($start, $guard, $scratch) {
   Initialize-RunTree
   $stdout = Join-Path $scratch 'agent-phase.stdout'
   $stderr = Join-Path $scratch 'agent-phase.stderr'
-  $job = $null; $process = $null; $source = 'agent setup interrupted'
+  $job = $null; $process = $null; $code = $null; $phaseError = $null; $source = 'agent setup interrupted'
   try {
     $gate = Enter-AgentPhaseGate $key
     try {
@@ -1153,7 +1346,7 @@ function Invoke-OwnedAgentPhase($start, $guard, $scratch) {
       if ($current.run -cne $guard.run -or $current.status -ne 'running') { throw 'agent setup refused because the run ended' }
       $saved = @{}
       try {
-        foreach ($name in @('APPDATA','LOCALAPPDATA','TEMP','TMP','TMPDIR','PC_RUN_SCRATCH','O')) {
+        foreach ($name in @('APPDATA','LOCALAPPDATA','TEMP','TMP','TMPDIR','PC_RUN_SCRATCH','O','PC_CODEX_GPU_FAILURE')) {
           $saved[$name] = [Environment]::GetEnvironmentVariable($name)
           [Environment]::SetEnvironmentVariable($name, $start.EnvironmentVariables[$name])
         }
@@ -1175,14 +1368,29 @@ function Invoke-OwnedAgentPhase($start, $guard, $scratch) {
         $source = 'agent watchdog found an ended run'
         throw $source
       }
+      if (-not $exited -and $test -and $env:PC_TEST_AGENT_SETUP_FAIL_FILE -and [IO.File]::Exists($env:PC_TEST_AGENT_SETUP_FAIL_FILE)) {
+        throw 'fixture setup failed after the agent and its grandchild started'
+      }
       if (-not $exited -and -not $guard.playing) { $guard.playing = Test-ProfilePlayer }
     } until ($exited)
-    $source = "agent phase root exited $($process.ExitCode)"
-    return $process.ExitCode
+    $code = $process.ExitCode
+    $source = "agent phase root exited $code"
+    return $code
+  } catch {
+    $phaseError = $_
+    throw
   } finally {
     if ($job) {
-      try { Stop-AgentPhaseTree $job $job.Pid $source } finally { $job.Dispose(); if ($process) { $process.Dispose() } }
-      foreach ($line in (Protect-RunnerTail @(Get-Content -LiteralPath $stderr -Tail 20 -ErrorAction SilentlyContinue))) { Log "agent phase stderr: $line" }
+      try { Stop-AgentPhaseTree $job $job.Pid $source }
+      catch {
+        if ($phaseError) { Log "agent phase exception: $($phaseError.Exception.Message)" }
+        throw
+      } finally { $job.Dispose(); if ($process) { $process.Dispose() } }
+      Write-AgentPhaseTail $stderr 'agent phase stderr'
+      if ($phaseError -or $code -ne 0) {
+        Write-AgentPhaseTail $stdout 'agent phase stdout'
+        Write-AgentPhaseTail (Join-Path $out 'log.txt') 'agent log'
+      }
     }
   }
 }
@@ -1197,7 +1405,10 @@ function Invoke-ProfilePhase($batch, $phase, $profile, $guard, [switch]$OwnAgent
   foreach ($name in @('TEMP','TMP','TMPDIR','PC_RUN_SCRATCH')) { $start.EnvironmentVariables[$name] = $scratch }
   $start.EnvironmentVariables['O'] = [IO.Path]::GetFullPath($out)
   if (-not $guard.playing) { $guard.playing = Test-ProfilePlayer }
-  if ($OwnAgentTree) { return (Invoke-OwnedAgentPhase $start $guard $scratch) }
+  if ($OwnAgentTree) {
+    $start.EnvironmentVariables['PC_CODEX_GPU_FAILURE'] = Join-Path $scratch 'gpu_failure_kind.txt'
+    return (Invoke-OwnedAgentPhase $start $guard $scratch)
+  }
   $process = [Diagnostics.Process]::Start($start)
   try {
     while (-not $process.WaitForExit(2000)) {
@@ -1234,9 +1445,17 @@ function Run-SmokeCheck($label, [int]$limit, $exe, [string[]]$words, $godot = $f
   }
   $limit = [Math]::Min($limit, $remaining)
   $elapsed = [Diagnostics.Stopwatch]::StartNew()
+  $savedStep = $env:TMO_STEP
+  $env:TMO_STEP = switch ($label) {
+    'no em dashes in changed files' { 'smoke text lint' }
+    'rules and campaign parity' { 'smoke parity' }
+    default { if ($godot) { 'smoke Godot' } else { 'smoke Node' } }
+  }
   $ErrorActionPreference = 'Continue' # Native stderr is evidence, not a PowerShell exception.
-  $output = @(& $smokeWatchdog $limit $exe @words 2>&1 | ForEach-Object { "$_" })
-  $code = $LASTEXITCODE
+  try {
+    $output = @(& $smokeWatchdog $limit $exe @words 2>&1 | ForEach-Object { "$_" })
+    $code = $LASTEXITCODE
+  } finally { $env:TMO_STEP = $savedStep }
   $result = if ($code -eq 124) { 'FAIL (timed out)' }
     elseif ($code -ne 0 -or $output -match '^\s*FAIL\b' -or ($godot -and $output -match 'SCRIPT ERROR')) { "FAIL (exit $code)" }
     else { 'PASS' }
@@ -1317,6 +1536,7 @@ function Invoke-RunnerSmoke {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
     $words = @($file)
     if ($command.Groups[1].Success) { $words += $command.Groups[1].Value }
+    if ($file -eq 'tools/pc/runner_selftest.js') { $words = @($file, '--smoke', $range) }
     if (-not (Run-SmokeCheck $file 300 $node $words)) { $ok = $false }
   }
   if ($changed -match '^godot/(?:rules/|campaign/data/campaign_tables\.json$)') {
@@ -1571,9 +1791,13 @@ function Open-MirrorWriterLock($mirror, $job = 'cleanup', $command = 'verify and
   while ($true) {
     try { $lock = [IO.File]::Open("$mirror.lock", 'OpenOrCreate', 'ReadWrite', 'None'); break }
     catch [IO.IOException] {
-      if ($clock.Elapsed.TotalSeconds -ge $wait) { throw "shared repo copy stayed locked for $wait s; $(Read-MirrorLockOwner $mirror)" }
+      if ($clock.Elapsed.TotalSeconds -ge $wait) {
+        $errorInfo = [TimeoutException]::new("shared repo copy stayed locked for $wait s; $(Read-MirrorLockOwner $mirror)")
+        $errorInfo.Data['failure_kind'] = 'mirror_lock_timeout'
+        throw $errorInfo
+      }
       if ($ReportWait) { Log 'waiting for the shared repo copy'; $ReportWait = $false }
-      Start-Sleep -Milliseconds 500
+      Wait-RunnerTiming 'mirror writer lock' 500
     }
   }
   try {
@@ -1718,6 +1942,8 @@ function Remove-OlderKeptRepos($board, $mirror, $dryRun = $false, $now = [DateTi
 # Windows command line quoting, including trailing backslashes. Inputs are argument values, never shell snippets.
 function Quote($value) { return '"' + ([regex]::Replace(([string]$value), '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' }
 function Invoke-BoundedMirrorGit([string[]]$words, $seconds, $step = 'mirror fetch', [switch]$NativeGit) {
+  $gitSpan = Start-RunnerTiming $(if ($step -ceq 'branch push') { 'branch push' } else { 'mirror git' })
+  try {
   $exe = 'git.exe'
   $windows = [Environment]::OSVersion.Platform -eq 'Win32NT'
   if (-not $windows) { $exe = @(Get-Command git -CommandType Application -ErrorAction Stop)[0].Source }
@@ -1772,6 +1998,7 @@ function Invoke-BoundedMirrorGit([string[]]$words, $seconds, $step = 'mirror fet
     }
     return @{ Code = $proc.ExitCode; Lines = @($stdout.Result, $stderr.Result) }
   } finally { $proc.Dispose() }
+  } finally { Stop-RunnerTiming $gitSpan }
 }
 function Get-MirrorTempPacks($mirror) {
   $pack = $mirror
@@ -1862,7 +2089,7 @@ function Receive-JobMirror($mirror, $source, [string[]]$branches, [string[]]$req
     if ($attempts -eq 1) { throw "mirror fetch failed ($reason)" }
     if ($attempt -eq $attempts) { throw "mirror fetch failed after $attempts attempts ($reason); see git_log.txt" }
     Log "mirror fetch attempt $attempt/$attempts failed ($reason); retry in $delay seconds"
-    Start-Sleep -Seconds $delay
+    Wait-RunnerTiming 'mirror fetch retry' ($delay * 1000)
   }
 }
 function Update-SharedMirror($mirror, $source, $job, $attempts = 1, $wait = 1800, [switch]$ReportWait,
@@ -1892,7 +2119,7 @@ function Update-SharedMirror($mirror, $source, $job, $attempts = 1, $wait = 1800
     $reason = if ($fetch.Code -eq 124) { "timed out after $seconds s" } else { "exit $($fetch.Code)" }
     if ($attempt -lt $attempts) {
       Log "mirror fetch attempt $attempt/$attempts failed ($reason); lock released, retry in $delay seconds"
-      Start-Sleep -Seconds $delay
+      Wait-RunnerTiming 'mirror fetch retry' ($delay * 1000)
     } else {
       if (-not $script:out) { $fetch.Lines | ForEach-Object { Write-Host $_ } }
       if ($attempts -eq 1) { throw "mirror fetch failed ($reason)" }
@@ -2240,6 +2467,21 @@ function Usage-Draft($branch, $commit = '') {
   if (-not (& $isCheckpoint $pr) -or $pr.head.sha -cne $commit) { throw 'unfinished draft PR could not be verified at the saved commit' }
   return $pr.number
 }
+function Get-CodexEffort([string]$body) {
+  $efforts = @((Get-PcFacts).codexEffort)
+  # Older briefs can carry the effort in a parenthetical note on the Owner line.
+  $lines = [regex]::Matches($body, '(?im)^[ \t]*(?:Owner:[^\r\n]*?)?\bEffort \(Codex\):[^\r\n]*')
+  $pattern = '(?i)\bEffort \(Codex\):'
+  if ($lines.Count -eq 1 -and [regex]::Matches($lines[0].Value, $pattern).Count -eq 1 -and
+      $lines[0].Value -match ($pattern + '[ \t]*([a-z]+)(?=[ \t)]|$)')) {
+    $effort = $Matches[1].ToLowerInvariant()
+    if ($effort -in $efforts) { return $effort }
+  }
+  throw "current instruction refused: Codex fixed block needs Effort (Codex): $($efforts -join ' or '); no agent started"
+}
+function Get-CodexFixedEffort([string]$body) {
+  Get-CodexEffort ([regex]::Match($body, $fixedBlockPattern).Value)
+}
 function Current-Body($body, $prefix, [ref]$assignment) {
   # A marker is a line, not a heading or an occurrence: bold and plain run lines work too.
   $current = @(); $runs = @(); $fence = ''; $offset = 0
@@ -2279,9 +2521,7 @@ function Current-Body($body, $prefix, [ref]$assignment) {
       branch = [regex]::Match($fixed, '(?im)^[ \t]*Branch:[ \t]*([^ \t\r\n]+)').Groups[1].Value.Trim('`')
     }
   }
-  if ($prefix -eq 'codex' -and $fixed -notmatch '(?im)\bEffort \(Codex\):[ \t]*(xhigh|high|medium|low)\b') {
-    throw 'current instruction refused: Codex fixed block needs Effort (Codex): low, medium, high or xhigh; no agent started'
-  }
+  if ($prefix -eq 'codex') { $null = Get-CodexEffort $fixed }
   if ($current.Count -eq 0) {
     # A new job has no run history to select from. Its one fixed block and entire body are current.
     if ($blocks.Count -ne 1 -or $runs.Count) {
@@ -2340,7 +2580,10 @@ function Validate-Job($i, $issue, $seat, $pulls, $branches, $launchBranch = "$se
     $pulls = @(Gh-Pages 'pulls?state=open&per_page=100')
     $branches = @(Gh-Pages 'branches?per_page=100')
   }
-  $jobBranch = "^(codex|work|muse|opus)/issue-$issue(?:-|$)"
+  $issuePrefixes = @((Get-PcFacts).branches.autoPr | Where-Object { $_ -cmatch '^[a-z]+/(?:issue-)?\*$' } |
+    ForEach-Object { [regex]::Escape(($_ -split '/')[0]) })
+  if (-not $issuePrefixes.Count) { throw 'facts.json has no issue branch patterns' }
+  $jobBranch = "^($($issuePrefixes -join '|'))/issue-$issue(?:-|$)"
   foreach ($pr in $pulls) {
     $ref = [string]$pr.head.ref
     if ($ref -match $jobBranch -or "$($pr.title)`n$($pr.body)" -match "(?im)(?:\b(?:issue|refs)\s+#$issue\b|/issues/$issue\b)") {
@@ -2383,7 +2626,7 @@ function Issue-Lock($issue) {
     try { return Open-CleanupLock $path }
     catch [IO.IOException] {
       if ([DateTime]::UtcNow -ge $deadline) { throw 'job claim stayed locked for 30 seconds; no agent started' }
-      Start-Sleep -Milliseconds 100
+      Wait-RunnerTiming 'issue claim lock' 100
     }
   }
 }
@@ -2432,7 +2675,8 @@ function Archive-CodexRecord($folder) {
   # Keep each prior record separately, including a failed push patch. Clear stale current output only after all copies land.
   Assert-PlainDirectory (Get-Item -LiteralPath $folder -Force)
   $names = @('last.md','result.txt','log.txt','git_log.txt','status.json','exit.txt','CODEX_TASK.md','push.txt','push_failed.patch','limit_wip.patch',
-    'resume.txt','stop_reason.txt','confirmed_commit.txt','run_commit.txt','checks_node.txt','checks_parity.txt','checks.txt','smoke_exit.txt','agent_tree_start.txt','prepare.json')
+    'preflight_log.txt','preflight_kill_log.txt','agent_tree_log.txt','agent_tree_start.txt',
+    'resume.txt','stop_reason.txt','confirmed_commit.txt','run_commit.txt','checks_node.txt','checks_parity.txt','checks.txt','smoke_exit.txt','prepare.json')
   $files = @(foreach ($name in $names) {
     $file = Get-Item -LiteralPath (Join-Path $folder $name) -Force -ErrorAction SilentlyContinue
     if ($file) {
@@ -2447,7 +2691,8 @@ function Archive-CodexRecord($folder) {
   $previous = $runs.CreateSubdirectory("previous-$stamp-$([guid]::NewGuid().ToString('N'))")
   foreach ($file in $files) { $null = $file.CopyTo((Join-Path $previous.FullName $file.Name)) }
   foreach ($file in $files) {
-    if ($file.Name -in @('last.md','log.txt','exit.txt','CODEX_TASK.md','push.txt','push_failed.patch','limit_wip.patch','agent_tree_start.txt')) { $file.Delete() }
+    if ($file.Name -in @('last.md','log.txt','exit.txt','CODEX_TASK.md','push.txt','push_failed.patch','limit_wip.patch',
+        'preflight_log.txt','preflight_kill_log.txt','agent_tree_log.txt','agent_tree_start.txt')) { $file.Delete() }
   }
 }
 function Open-HeldLock($path) {
@@ -2459,10 +2704,21 @@ function Open-HeldLock($path) {
   }
   return [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', [IO.FileShare]::Inheritable)
 }
-function Invoke-LockedRunner($start, $issue, [scriptblock]$after = $null) {
+function Invoke-LockedRunner($start, $issue, $queueRun = '', [scriptblock]$after = $null) {
   # Keep the lock until the child finishes recording its result and cleaning its scratch.
   $lock = Open-HeldLock (Issue-LockPath $issue)
   try {
+    if ($queueRun) {
+      if ($queueRun -cnotmatch '\A[1-9][0-9]{0,8}\z') { throw 'Codex queue run number must be a positive integer' }
+      $runPath = "$(Issue-LockPath $issue).run-$queueRun"
+      try {
+        $receipt = [IO.File]::Open($runPath, 'CreateNew', 'Write', 'None')
+        $receipt.Dispose()
+      } catch [IO.IOException] {
+        if ([IO.File]::Exists($runPath)) { throw "Codex issue #$issue run $queueRun was already used; no job started" }
+        throw
+      }
+    }
     $start.EnvironmentVariables['PC_RUNNER_LOCKED_ISSUE'] = $issue
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
@@ -2594,7 +2850,7 @@ function Complete-CodexFailedRun($repo, $folder, $state, [switch]$Real) {
 }
 function Runner-HashFiles {
   @('codex_issue.bat','codex_issue.ps1','runner_common.ps1','work_issue.bat','work_issue.ps1','review_evidence.ps1',
-    'run_timeout.ps1','tmo.bat','gpu_slots.js','disk_space.ps1','janitor.ps1','janitor_salvage.ps1',
+    'run_timeout.ps1','tmo.bat','gpu_slots.js','facts.json','disk_space.ps1','janitor.ps1','janitor_salvage.ps1',
     'janitor_neon.ps1','janitor_relay.ps1','neon_idle_threads.js','janitor.bat','sandbox_handoff.ps1')
 }
 function End-Announcement($s, $code = '', [hashtable]$diagnostic = $null, [switch]$KeepComment) {
@@ -2611,7 +2867,7 @@ function End-Announcement($s, $code = '', [hashtable]$diagnostic = $null, [switc
     $receipt = @{ comment = $g.comment; branch = $s.branch; run = $s.run }
     if (-not (Test-ClaimComment $comment $receipt $g.author)) { Log 'GitHub finish skipped: status comment belongs to another author or run'; return }
     $label = 'failed'
-    if ($s.status -in @('checked_push','review_delivered')) { $label = 'finished' }
+    if ($s.status -in @('checked_push','review_delivered','fixture_complete')) { $label = 'finished' }
     if ($s.status -eq 'unverified') { $label = 'unverified' }
     if ($s.status -eq 'partial') { $label = 'partial' }
     if (-not $KeepComment) {
@@ -2678,13 +2934,13 @@ function Get-RunnerFailure($step, $exitCode, $logs) {
   $block = "Failed step: $step (exit $exitCode)`n${fence}text`n$tail`n$fence"
   return @{ detail = $block; diagnostic = @{ step = $step; exitCode = $exitCode; log = $log } }
 }
-function Report-RunnerFailure($step, $exitCode, $reason, $log = 'result.txt') {
+function Report-RunnerFailure($step, $exitCode, $reason, $log = 'result.txt', $kind = 'runner_error') {
   $failure = Get-RunnerFailure $step $exitCode $log
   if ($step -eq 'checkout' -and $reason -like 'checkout rename still held*') {
     $failure.diagnostic.renameHeld = $true
     $failure.diagnostic.checkoutHolders = @($script:checkoutHolders | ForEach-Object { "PID $($_.Id) $($_.Name)" })
   }
-  State 'failed' $reason '' '' $null $failure.detail
+  State 'failed' $reason '' '' $null $failure.detail '' $kind
   Log $failure.detail
   End-Announcement (Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json) 14 $failure.diagnostic
 }
@@ -2701,8 +2957,7 @@ function Finished-RunFailure($status, $partial, $code, $branch) {
     if ($agentExit -match '\A-?[0-9]{1,10}\z') { $exitCode = $agentExit }
     if ($partial -eq 'spend accounting unknown') { $step = 'spend accounting'; $log = 'result.txt'; $exitCode = 3 }
     if ($partial -eq 'usage limit' -and $exitCode -eq '0') { $exitCode = $code }
-  } elseif ($status -eq 'unverified') {
-    if ((Read (Join-Path $out 'smoke_exit.txt')) -ne '1') { return $null }
+  } elseif ($status -in @('unverified','failed') -and $code -eq '17' -and (Read (Join-Path $out 'smoke_exit.txt')) -eq '1') {
     $step = 'local smoke'; $log = 'checks.txt'; $exitCode = 1
   } else {
     switch ($code) {
@@ -2711,16 +2966,45 @@ function Finished-RunFailure($status, $partial, $code, $branch) {
       '13' { $step = 'delivery guard' }
       '14' { $step = if ($partial -eq 'spend accounting unknown') { 'spend accounting' } else { 'agent setup' } }
       '15' { $step = 'delivery verification' }
+      '17' { $step = 'delivery verification' }
       { $_ -in @('10','11','12') } { $step = if ($pushExit -eq '0') { 'confirm push' } else { 'commit' } }
     }
   }
   return (Get-RunnerFailure $step $exitCode $log)
 }
 if ($mode -eq 'cleanup-library') { return }
+$timedModes = @('init','scratch','agent-run','checks-run','smoke-checks','checks-scratch','wait','wait-file',
+  'checkout','agent-stop','slot-codex-published','tier-brief','base','check-conflicts','announce','fetch','push','preflight','space',
+  'hashcheck','model','effort','preflight-tools','usage-draft-check','finish')
+$runnerSpan = if ($mode -in $timedModes -and ($mode -ne 'wait' -or $env:PC_WAIT_FOR)) {
+  $kind = if ($mode -in @('wait','wait-file')) { 'wait' } else { 'work' }
+  Start-RunnerTiming $mode $kind
+}
 try {
   if ($mode -eq 'queue-recover') {
     if (Recover-Queue $args[1]) { exit 0 }
     exit 14
+  }
+  elseif ($mode -in @('queue-start','queue-finish')) {
+    $root = Get-QueueRoot $args[1]
+    $name = $args[2]
+    if ($name -cnotmatch '\A[^\\/:]+\.[bB][aA][tT]\z') { throw 'invalid queue job filename' }
+    if ($mode -eq 'queue-start') { Start-QueueJob $root $name }
+    else {
+      $code = [int]$args[3]
+      $kind = switch ($code) { 0 { '' }; 17 { 'unverified' }; 126 { 'gpu_wait_timeout' }; 127 { 'gpu_lock_timeout' }; 128 { 'mirror_lock_timeout' }; default { 'job_error' } }
+      $job = Get-QueueJob (Join-Path $root "running/$name")
+      $stream = Open-QueueLog $root $name
+      try { Complete-QueueJob $root $job $stream $code $kind } finally { $stream.Dispose() }
+    }
+  }
+  elseif ($mode -eq 'wait-file') {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $limit = [int]$args[2]
+    while (-not (Test-Path -LiteralPath $args[1] -PathType Leaf)) {
+      if ($clock.Elapsed.TotalSeconds -ge $limit) { Write-Host "wait for $($args[1]) expired after $limit seconds"; exit 124 }
+      Start-Sleep -Seconds 2
+    }
   }
   elseif ($mode -eq 'usage-draft-check') {
     $script:out = $args[1]
@@ -2730,7 +3014,13 @@ try {
   elseif ($mode -eq 'init') {
     $script:out = $args[1]
     if ($args[3] -eq 'archive-codex') { Archive-CodexRecord $out }
-    $s = @{ run = [guid]::NewGuid().ToString('N'); branch = $args[2]; status = 'running'; reason = ''; commit = ''; started = [DateTime]::UtcNow.ToString('o'); finished = '' }
+    $s = @{ run = [guid]::NewGuid().ToString('N'); branch = $args[2]; status = 'running'; reason = ''; failure_kind = ''; commit = ''; started = [DateTime]::UtcNow.ToString('o'); finished = '' }
+    if ($env:PC_RUN_TIMING_FILE) { $s.timing_id = Split-Path -Leaf (Split-Path -Parent $env:PC_RUN_TIMING_FILE) }
+    if ($env:PC_CODEX_LAUNCH_ID) {
+      $s.launch_id = $env:PC_CODEX_LAUNCH_ID
+      $s.queue_run = $env:CODEX_QUEUE_RUN
+      $s.attempt = [int]$env:PC_CODEX_ATTEMPT
+    }
     $oldState = Join-Path $out 'status.json'
     if (Test-Path -LiteralPath $oldState -PathType Leaf) {
       try {
@@ -2815,8 +3105,16 @@ try {
       $guardFile = Join-Path $out 'profile_guard.xml'
       if ($mode -eq 'agent-run') {
         $guard = New-GameProfileGuard $s.run (Get-Location).ProviderPath (Split-Path -Parent $profile)
+        $phaseError = $null
         try { $code = Invoke-ProfilePhase $batch 'agent-profile' $profile $guard -OwnAgentTree:($args[2] -eq 'codex_issue.bat') }
-        finally { Assert-GameProfileUnchanged $guard 'agent' }
+        catch { $phaseError = $_; throw }
+        finally {
+          try { Assert-GameProfileUnchanged $guard 'agent' }
+          catch {
+            if (-not $phaseError) { throw }
+            Log $_.Exception.Message
+          }
+        }
         $guard | Export-Clixml -LiteralPath $guardFile -Depth 5
         Put (Join-Path $out 'exit.txt') ([string]$code + [Environment]::NewLine)
       } else {
@@ -2847,8 +3145,9 @@ try {
     $key = Get-AgentJobName $out $s.run
     if (-not $key) { throw 'cannot verify the agent tree without a run ID' }
     $gate = Enter-AgentPhaseGate $key
-    try { $null = Confirm-RecordedAgentStopped $out $s.run $key 'agent setup failure' }
+    try { $null = Confirm-AgentPhaseStopped $out $s.run $key 'agent setup failure' -CheckUnrecorded }
     finally { $gate.ReleaseMutex(); $gate.Dispose() }
+    if ($args[2]) { Write-AgentPhaseTail $args[2] 'agent supervisor stderr' }
   }
   elseif ($mode -eq 'smoke-checks') {
     # Called by the guarded child, not by the main .bat. A test failure reports 1 in the receipt,
@@ -2898,7 +3197,7 @@ try {
       if (-not $run) { $run = $s.run }
       if (-not $run -or $run -ne $s.run) { throw 'chain stopped: predecessor run changed while waiting' }
       if ($env:PC_WAIT_RUN -and $s.run -ne $env:PC_WAIT_RUN) { throw 'chain stopped: predecessor run id does not match PC_WAIT_RUN' }
-      if ($s.status -in @('checked_push','unverified') -and $s.commit -match '^[0-9a-f]{40,64}$' -and $s.confirmed_commit -eq $s.commit) {
+      if ($s.status -eq 'checked_push' -and $s.commit -match '^[0-9a-f]{40,64}$' -and $s.confirmed_commit -eq $s.commit) {
         Log "chain released: confirmed push $($s.branch) $($s.commit) ($($s.status))"; exit 0
       }
       if ($s.status -ne 'running') { throw "chain stopped: predecessor ended $($s.status): $($s.reason)" }
@@ -3025,7 +3324,7 @@ try {
           $null = Git @('clone','-q','-c','core.autocrlf=false','--local','--no-checkout','--single-branch','--branch','main','--no-tags',$mirror,$stage)
           if ($gitExit -eq 0) { break }
           if ($attempt -eq 3) { throw 'local clone failed after 3 attempts; see git_log.txt' }
-          Log "local clone failed; retry in $delay seconds"; Start-Sleep -Seconds $delay
+          Log "local clone failed; retry in $delay seconds"; Wait-RunnerTiming 'local clone retry' ($delay * 1000)
         }
         if ($reuse) {
           $known = @(Git @('-C',$repo,'rev-parse','--verify','HEAD^{commit}'))
@@ -3096,7 +3395,8 @@ try {
     $run = (Read (Join-Path $out 'status.json') | ConvertFrom-Json).run
     $record = @{ run = $run; branch = $br; repo = $repo; refs = $tips; checkout = $base; reuse = $reuse;
       mirror = $mirror; mirrorLocks = 1; exactFetchAttempts = $received.fetchAttempts; watchdogVersion = $env:PC_PREPARED_TOOLS_VERSION }
-    if ($env:PC_RUNNER_LOCKED_ISSUE -and (Test-Path -LiteralPath (Join-Path $out 'status.json') -PathType Leaf)) {
+    # This receipt authorizes lane checkout recovery only. A warm slot keeps unproven work via its own reset.
+    if (-not $warm -and $env:PC_RUNNER_LOCKED_ISSUE -and (Test-Path -LiteralPath (Join-Path $out 'status.json') -PathType Leaf)) {
       $checkoutRun = (Read (Join-Path $out 'status.json') | ConvertFrom-Json).run
       if ($checkoutRun -match '\A[0-9a-f]{32}\z') { Put (Join-Path $out 'run_checkout.txt') $checkoutRun }
     }
@@ -3464,8 +3764,8 @@ try {
     Put $probeLog ''
     for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
       # A retry must not accept a reply left by a probe that was killed.
-      $probe = Join-Path $out $(if ($attempt -eq 1) { 'preflight' } else { 'preflight-retry' })
-      $null = New-Item -ItemType Directory -Force -Path $probe
+      $probe = Join-Path $s.scratch.path $(if ($attempt -eq 1) { 'preflight' } else { 'preflight-retry' })
+      $null = New-Item -ItemType Directory -Path $probe
       switch ($kind) {
         'opencode' { $words = @('run','--auto','--format','json','-m',$model,'--dir',$probe); if ($variant) { $words += @('--variant',($variant -replace '^--variant\s+','')) }; $words += $prompt }
         'kimi' { $words = @('-m',$model,'--output-format','text','-p',$prompt) }
@@ -3508,6 +3808,7 @@ try {
         Log "preflight attempt $attempt failed: $timeoutReason; retrying once in run $($s.run)"
       } else {
         $failureCode = 124
+        $failureKind = 'preflight_timeout'
         throw "preflight failed: $timeoutReason"
       }
     }
@@ -3622,6 +3923,7 @@ try {
       $required = @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js')
       if ($strictRunner) { $required = Runner-HashFiles }
       elseif (Test-Path -LiteralPath (Join-Path $tools 'job_wrap.bat')) { $required += 'job_wrap.bat' }
+      if (-not $strictRunner -and (Test-Path -LiteralPath (Join-Path $tools 'facts.json'))) { $required += 'facts.json' }
       $absent = @($required | Where-Object { -not $want.ContainsKey($_) })
       if ($absent.Count) { Stop-Strict "the hashes file $hashf leaves out: $($absent -join ', ')" }
     }
@@ -3636,7 +3938,7 @@ try {
     else { Log "runner files match the Board hashes ($($want.Count) checked)" }
     if ($strictRunner -and $bad.Count) { Stop-Strict "lane runner files differ from $($hashf): $($bad -join ', ')" }
     # Issue 1194: a job must not run a watchdog or slot reader other than the one the hashes name.
-    $guarded = @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat')
+    $guarded = @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat', 'facts.json')
     $stop = @($bad | Where-Object { $guarded -contains ($_ -replace ' \(missing\)$', '') })
     if ($args[4] -eq 'strict' -and $stop.Count) {
       $why = "STOPPED: the watchdog or slot files differ from $($hashf): $($stop -join ', ')"
@@ -3935,12 +4237,16 @@ try {
     $old = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
     $status = 'failed'; $reason = "runner exit $code"
     $confirmedPush = ''
-    $reviewComment = ''; $reviewExit = 0
+    $reviewComment = ''; $finishExit = 0
+    $kind = if ($old.failure_kind) { $old.failure_kind } else { 'runner_error' }
     $checkpoint = ''; $draftPr = $null
     if ($old.status -eq 'failed' -and $old.reason) { $reason = $old.reason }
     if ($old.status -eq 'failed' -and $reason -eq $mergeFailure) {
       # Even if the agent timed out or hit a usage limit, an unfinished merge is a failed run, not a checkpoint.
       Put (Join-Path $out 'partial.txt') ''
+    }
+    elseif ($test -and $args[7] -eq 'fixture-complete') {
+      $status = 'fixture_complete'; $reason = 'fixture stopped before commit or push'
     }
     elseif ($args[7] -eq 'review-edits' -or ($code -eq '0' -and -not $partial -and $args[7] -eq 'review-only')) {
       $reviewEdits = $args[7] -eq 'review-edits'
@@ -3953,7 +4259,7 @@ try {
         if (-not $reviewEdits) { $status = 'review_delivered'; $reason = Public-RunnerText $status }
         Log "review confirmed: $reviewComment"
       } catch {
-        if (-not $reviewEdits) { $reason = 'PR comment delivery not verified'; $code = '15'; $reviewExit = 14 }
+        if (-not $reviewEdits) { $reason = 'PR comment delivery not verified'; $code = '15'; $finishExit = 14; $kind = 'unverified' }
         Log "PR comment delivery not verified: $($_.Exception.Message)"
       }
     }
@@ -3963,9 +4269,10 @@ try {
       if ($push -eq 'real' -and $commit -match '^[0-9a-f]{40,64}$' -and $confirmed -eq $commit) {
         $confirmedPush = $confirmed
         if ($checks -eq '1') { $status = 'checked_push'; $reason = 'non-partial push confirmed and runner checks passed' }
-        else { $status = 'unverified'; $reason = 'non-partial push confirmed but local checks did not pass' }
+        else { $reason = 'non-partial push confirmed but local checks did not pass' }
       }
-      else { $status = 'unverified'; $reason = 'no confirmed real push; chain stays stopped' }
+      else { $reason = 'no confirmed real push; chain stays stopped' }
+      if ($status -eq 'failed') { $kind = 'unverified'; $code = '17'; $finishExit = 17 }
     }
     elseif ($partial) {
       $status = 'partial'; $reason = $partial
@@ -3981,9 +4288,14 @@ try {
       }
     }
     elseif ($code -eq '7') { $status = 'no_changes'; $reason = 'no changes pushed' }
+    if (($old.launch_id -or $old.branch -clike 'codex/*') -and $status -in @('no_changes','failed') -and $kind -eq 'runner_error' -and $code -ne '8') {
+      $gpuKind = Get-GpuFailureKind $old
+      if ($gpuKind) { $status = 'failed'; $kind = $gpuKind; $reason = "$gpuKind; GPU command not started" }
+    }
+    if ($status -notin @('failed','partial')) { $kind = '' }
     $alreadyReported = $old.status -eq 'failed' -and $old.failure_detail
     $failure = if (-not $alreadyReported -and $status -in @('failed','partial','unverified')) { Finished-RunFailure $status $partial $code $old.branch }
-    State $status $reason $confirmedPush $checkpoint $draftPr $(if ($alreadyReported) { $old.failure_detail } else { $failure.detail }) $reviewComment
+    State $status $reason $confirmedPush $checkpoint $draftPr $(if ($alreadyReported) { $old.failure_detail } else { $failure.detail }) $reviewComment $kind
     Log "runner status: $status ($reason)"
     if ($failure) { Log $failure.detail }
     # State is authoritative. Release the claim before cleanup, which can scan several large checkouts.
@@ -4008,11 +4320,12 @@ try {
         }
       } catch { Log "run cleanup stopped: $($_.Exception.Message)" }
     }
-    exit $reviewExit
+    exit $finishExit
   }
   else { throw "unknown runner step $mode" }
 } catch {
   $why = $_.Exception.Message
+  if ($_.Exception.Data['failure_kind'] -eq 'mirror_lock_timeout') { $failureKind = 'mirror_lock_timeout'; $failureCode = 128 }
   if ($mode -eq 'agent-stop') { Log $why; exit 14 }
   if ($mode -eq 'agent-run' -and $guard -and $args[2] -eq 'codex_issue.bat') {
     $current = try { Read-AgentPhaseState $out } catch { $null }
@@ -4044,10 +4357,14 @@ try {
         default { 'result.txt' }
       }
       if ($null -eq $failureCode) { $failureCode = 14 }
-      Report-RunnerFailure $mode $failureCode $why $failureLog
+      if (-not $failureKind) { $failureKind = 'runner_error' }
+      Report-RunnerFailure $mode $failureCode $why $failureLog $failureKind
     }
   }
   else { Write-Host $why }
+  if ($mode -eq 'look-bench-checkout' -and $failureKind -eq 'mirror_lock_timeout') { exit 128 }
   exit 14
+} finally {
+  Stop-RunnerTiming $runnerSpan
 }
 exit 0

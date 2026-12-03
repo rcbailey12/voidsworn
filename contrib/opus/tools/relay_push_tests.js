@@ -23,6 +23,17 @@ const runScript = (script, ...args) => {
 const run = (...args) => runScript('relay_push.ps1', ...args);
 try {
   git(['init', '-q', '--bare', relaySource]);
+  const timingName = 'timing-' + 'a'.repeat(32);
+  const timing = path.join(vt, 'board_c', 'issue-2792', timingName);
+  write(path.join(timing, 'timing.jsonl'), '{"seconds":2}\n');
+  write(path.join(timing, 'status.json'), 'this is not a timing row');
+  write(path.join(timing, 'out', 'log.txt'), 'never upload raw runner logs');
+  const timingResult = run('board_logs', timing, 'timing');
+  assert.equal(timingResult.status, 0, timingResult.out);
+  const timingRef = 'refs/heads/pc-out-board_logs';
+  assert.equal(git(['--git-dir', relaySource, 'ls-tree', '-r', '--name-only', timingRef]), `${timingName}/timing.jsonl`);
+  assert.equal(git(['--git-dir', relaySource, 'show', `${timingRef}:${timingName}/timing.jsonl`]), '{"seconds":2}');
+  console.log('PASS: board timing relays only the timing file');
   const at = path.join(vt, 'opus1657', 'out_20261122_140000_1');
   write(path.join(at, 'status.txt'), 'status\n');
   write(path.join(at, 'done.txt'), 'PASS\r\n');
@@ -33,7 +44,7 @@ try {
   let r = run('opus1657', at, 'dry');
   assert.equal(r.status, 0, r.out);
   assert(/would send out_20261122_140000_1\/out_new\/shot\.png/.test(r.out) && /dry run: nothing sent/.test(r.out), 'dry lists: ' + r.out);
-  assert(!fs.existsSync(path.join(vt, 'relay-mirror.git')) && git(['--git-dir', relaySource, 'for-each-ref']) === '', 'dry sends nothing');
+  assert(git(['--git-dir', relaySource, 'for-each-ref', '--format=%(refname)']) === timingRef, 'dry sends nothing');
   r = run('opus1657', at);
   assert.equal(r.status, 0, r.out);
   const ls = git(['--git-dir', relaySource, 'ls-tree', '-r', '--name-only', 'refs/heads/pc-out-opus1657']).split('\n').sort();

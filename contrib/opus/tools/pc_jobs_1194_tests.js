@@ -95,17 +95,23 @@ pass('the five job bats and run_smoke run through job_wrap: preflight first, no 
 }
 pass('look bench: the marker stays open for every step, and a failed bench ends FAILED with a non-zero exit');
 
+const common = read(path.join(PC, 'runner_common.ps1'));
 for (const [name, q, dir] of [['watcher.bat', 'queue', 'build'], ['watcher_b.bat', 'queue_b', 'build_b']]) {
   const w = read(path.join(PC, name)).replace(/\r\n/g, '\n');
   assert(w.includes(`if not exist ${q}\\failed mkdir ${q}\\failed`), name + ' makes the failed folder');
+  const claim = `-File "%RC_HELPER%" queue-start "%~dp0${q}" "%J%"\nif errorlevel 1 goto claim_failed`;
+  assert(w.includes(claim) && w.indexOf(claim) < w.indexOf(`pushd ${dir}`), name + ' claims the job before running it');
   assert(w.includes(`"%ComSpec%" /d /c call "%~dp0${q}\\running\\%J%" >> "%~dp0${q}\\logs\\%J%.log" 2>&1\nset "JX=%ERRORLEVEL%"`), name + ' keeps the job exit code');
-  assert(w.includes(`echo [%date% %time%] finished, exit %JX% >> "${q}\\logs\\%J%.log"`), name + ' logs the exit code');
-  assert(w.includes(`if "%JX%"=="0" (move /y "${q}\\running\\%J%" "${q}\\done\\%J%" >nul) else (move /y "${q}\\running\\%J%" "${q}\\failed\\%J%" >nul)`), name + ' files failed jobs apart');
-  assert(w.includes(`pushd ${dir}`));
+  assert(w.includes(`-File "%RC_HELPER%" queue-finish "%~dp0${q}" "%J%" "%JX%"\nif errorlevel 1 goto claim_failed`), name + ' passes the real exit to the classifier');
 }
 const watcher = read(path.join(PC, 'watcher.bat'));
-assert(watcher.indexOf('-Build tools_live') > 0 && watcher.indexOf('-Build tools_live') < watcher.indexOf('move /y "queue\\%J%" "queue\\running\\%J%"'), 'the main watcher refreshes tools_live before a job');
-assert(watcher.indexOf('-Build build') > 0 && watcher.indexOf('-Build build') < watcher.indexOf('move /y "queue\\%J%" "queue\\running\\%J%"'), 'the main watcher refreshes build\\tools between jobs');
+assert.match(watcher, /call :refresh_tools\nif errorlevel 1 goto tools_blocked[\s\S]*?goto claim_job/, 'the main watcher requires usable tools before claiming');
+assert.match(watcher, /\n:refresh_tools\n[\s\S]*?-Build tools_live[\s\S]*?-Build build[\s\S]*?exit \/b 0\n:claim_job/, 'the main watcher refreshes tools_live and build tools between jobs');
+const queueFinish = common.slice(common.indexOf('function Complete-QueueJob('), common.indexOf('function Recover-Queue('));
+assert.match(common, /\$code = \[int\]\$args\[3\][\s\S]*?Complete-QueueJob \$root \$job \$stream \$code \$kind/, 'queue-finish sends the real exit to the filing code');
+assert.match(queueFinish, /\$destination = if \(\$code -eq 0\) \{ 'done' \}\s+elseif \(\(Test-RetryKind \$kind\) -and \$attempt -lt 3 -and [^\n]+\{ 'queued' \}\s+else \{ 'failed' \}/, 'only known failures below the retry limit can avoid the failed folder');
+assert.match(queueFinish, /Save-State \$state \$record -NoBackup[\s\S]*?\[IO\.File\]::Move\(\$job\.FullName, \(Join-Path \$root \$state\.target\)\)/, 'the helper records the verdict before moving to the chosen folder');
+assert.match(queueFinish, /"finished, exit \$code"[\s\S]*?\$line = "[^\n]+\$prefix[^\n]+"[\s\S]*?\$bytes = \$utf8\.GetBytes\(\$line \+ \[Environment\]::NewLine\)\n  \$stream\.Write/, 'the helper writes the exit code to the queue log');
 pass('watchers log the exit code and move failed jobs to the failed folder; the main one refreshes tools between jobs');
 
 const tmo = read(path.join(PC, 'tmo.bat'));
@@ -124,14 +130,13 @@ assert(ship.includes('if exist "%V%\\tools_live\\" if not defined TMO_OK set "FA
 assert(read(path.join(ROOT, 'contrib/opus/tools/run_all_checks.js')).includes("TMO_OWN_COPY: '1'"), 'the standing checks test this checkout');
 pass('every tmo.bat outside tools_live hands its step to the canonical watchdog');
 
-const common = read(path.join(PC, 'runner_common.ps1'));
 const pre = common.slice(common.indexOf("elseif ($mode -eq 'preflight-tools')"), common.indexOf("elseif ($mode -eq 'model')"));
 for (const tool of ['godot', 'blender', 'ffmpeg', 'node', 'pil']) assert(pre.includes(`'${tool}'`), 'preflight knows ' + tool);
 assert(/if \(\$missing\.Count\) \{ exit 2 \}/.test(pre), 'preflight exits 2 on a missing tool');
 assert(pre.includes('-c "import PIL"'), 'pil means a Python that imports Pillow');
 assert(pre.includes("'tools.cmd'") && pre.includes("'set \"JW_' + $name.ToUpperInvariant()"), 'preflight hands the found paths to the job');
 const hc = common.slice(common.indexOf("elseif ($mode -eq 'hashcheck')"), common.indexOf("elseif ($mode -eq 'preflight-tools')"));
-assert(hc.includes("$guarded = @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat')"));
+assert(hc.includes("$guarded = @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat', 'facts.json')"));
 assert(/if \(\$args\[4\] -eq 'strict' -and \$stop\.Count\) \{[\s\S]*?exit 14/.test(hc), 'strict hashcheck stops on a watchdog or slot file');
 assert(/if \(\$strict -and -not \(Test-Path -LiteralPath \$hashf\)\) \{ Stop-Strict/.test(hc), 'strict stops on a missing manifest');
 assert(/leaves out: [\s\S]*?\n    \}\n    if \(\$want\.Count -eq 0\)/.test(hc), 'strict stops on a partial or empty manifest before the empty-file warning');
@@ -238,12 +243,12 @@ if (hasPwsh) {
   fs.mkdirSync(hashOut);
   const good = path.join(temp, 'good.txt');
   const sum = n => crypto.createHash('sha256').update(fs.readFileSync(path.join(PC, n))).digest('hex');
-  fs.writeFileSync(good, ['tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat'].map(n => sum(n) + '  ' + n).join('\n') + '\n');
+  fs.writeFileSync(good, ['tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat', 'facts.json'].map(n => sum(n) + '  ' + n).join('\n') + '\n');
   r = ps([path.join(PC, 'runner_common.ps1'), 'hashcheck', hashOut, PC, good, 'strict']);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const bad = path.join(temp, 'bad.txt');
   // every guarded file listed (a partial manifest stops earlier), run_timeout.ps1 with a wrong hash
-  fs.writeFileSync(bad, ['tmo.bat', 'gpu_slots.js', 'job_wrap.bat'].map(n => sum(n) + '  ' + n).join('\n') + '\n' + '0'.repeat(64) + '  run_timeout.ps1\n' + '0'.repeat(64) + '  runner_common.ps1\n');
+  fs.writeFileSync(bad, ['tmo.bat', 'gpu_slots.js', 'job_wrap.bat', 'facts.json'].map(n => sum(n) + '  ' + n).join('\n') + '\n' + '0'.repeat(64) + '  run_timeout.ps1\n' + '0'.repeat(64) + '  runner_common.ps1\n');
   r = ps([path.join(PC, 'runner_common.ps1'), 'hashcheck', hashOut, PC, bad, 'strict']);
   assert.equal(r.status, 14, r.stdout + r.stderr);
   assert(read(path.join(hashOut, 'result.txt')).includes('STOPPED: the watchdog or slot files differ from ' + bad + ': run_timeout.ps1'), read(path.join(hashOut, 'result.txt')));
@@ -255,7 +260,7 @@ if (hasPwsh) {
   fs.writeFileSync(partial, sum('tmo.bat') + '  tmo.bat\n');
   r = ps([path.join(PC, 'runner_common.ps1'), 'hashcheck', hashOut, PC, partial, 'strict']);
   assert.equal(r.status, 14, 'strict: a partial manifest stops');
-  assert(read(path.join(hashOut, 'result.txt')).includes('leaves out: run_timeout.ps1, gpu_slots.js, job_wrap.bat'), read(path.join(hashOut, 'result.txt')));
+  assert(read(path.join(hashOut, 'result.txt')).includes('leaves out: run_timeout.ps1, gpu_slots.js, job_wrap.bat, facts.json'), read(path.join(hashOut, 'result.txt')));
   const empty = path.join(temp, 'empty.txt');
   fs.writeFileSync(empty, '');
   r = ps([path.join(PC, 'runner_common.ps1'), 'hashcheck', hashOut, PC, empty, 'strict']);
@@ -302,8 +307,8 @@ put(path.join(tools, 'tmo.bat'), crlf('@echo off\ncall %2 %3 %4 %5 %6\nexit /b %
 fs.copyFileSync(path.join(PC, 'runner_common.ps1'), path.join(tools, 'runner_common.ps1'));
 const hashes = path.join(temp, 'fake tools', 'hashes.txt');
 put(path.join(tools, 'run_timeout.ps1'), 'exit 0\n');
-put(path.join(tools, 'gpu_slots.js'), '// fake\n');
-put(hashes, ['tmo.bat', 'run_timeout.ps1', 'gpu_slots.js'].map(n => sha(path.join(tools, n)) + '  ' + n).join('\n') + '\n');
+for (const file of ['gpu_slots.js', 'facts.json']) fs.copyFileSync(path.join(PC, file), path.join(tools, file));
+put(hashes, ['tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'facts.json'].map(n => sha(path.join(tools, n)) + '  ' + n).join('\n') + '\n');
 const step = path.join(temp, 'step.bat');
 put(step, crlf('@echo off\nif not "%~2"=="" if "%~3"=="empty" type nul > "%~2"\nif not "%~2"=="" if not "%~3"=="empty" echo made> "%~2"\nexit /b %~1\n'));
 const godot = path.join(temp, 'godot.exe');
@@ -497,7 +502,7 @@ put(partialHashes, sha(path.join(tools, 'tmo.bat')) + '  tmo.bat\n');
 const partialRun = job('partial', ['call "%JW%" init "%OUT%" "test1194" ""', 'exit /b %ERRORLEVEL%'].join('\n'), { JW_HASHES: partialHashes });
 assert.equal(partialRun.code, 1, partialRun.text + partialRun.st);
 assert.equal(partialRun.done, 'FAILED: tools hashcheck');
-assert(partialRun.st.includes('leaves out: run_timeout.ps1, gpu_slots.js'), partialRun.st);
+assert(partialRun.st.includes('leaves out: run_timeout.ps1, gpu_slots.js, facts.json'), partialRun.st);
 // The look bench shape: init, then one marked call around every step; a failed bench inside it ends FAILED, exit 1.
 const bench = job('bench', [
   'call "%JW%" init "%OUT%" "test1194" "godot"',
@@ -541,12 +546,14 @@ const version = 'abcdef123456';
 put(path.join(vt, 'tools_live', 'current.txt'), version + '\r\n');
 const marker = path.join(temp, 'handoff.txt');
 put(path.join(vt, 'tools_live', version, 'pc', 'run_timeout.ps1'), `Set-Content -LiteralPath '${marker}' -Value $env:TMO_ARGS\nexit 7\n`);
+// Read this fixture's current.txt, not the prepared tools version of the job that launched the test.
+const handoffEnv = { ...process.env, USERPROFILE: profile, PC_PREPARED_TOOLS_VERSION: '', TMO_OWN_COPY: '', PC_RUNNER_TEST: '' };
 const handoff = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'call', path.join(PC, 'tmo.bat'), '5', 'fake.exe', '--x'],
-  { env: { ...process.env, USERPROFILE: profile, TMO_OWN_COPY: '', PC_RUNNER_TEST: '' }, encoding: 'utf8', windowsHide: true, timeout: 60000 });
+  { env: handoffEnv, encoding: 'utf8', windowsHide: true, timeout: 60000 });
 assert.equal(handoff.status, 7, handoff.stdout + handoff.stderr);
 assert(read(marker).includes('5 fake.exe --x'), 'the arguments reach the canonical watchdog');
 const staleProof = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'call', path.join(PC, 'tmo.bat'), '5', 'fake.exe', '--proof'],
-  { env: { ...process.env, USERPROFILE: profile, TMO_OWN_COPY: '', PC_RUNNER_TEST: '', TMO_GODOT_PROOF: '1' },
+  { env: { ...handoffEnv, TMO_GODOT_PROOF: '1' },
     encoding: 'utf8', windowsHide: true, timeout: 60000 });
 assert.equal(staleProof.status, 125, staleProof.stdout + staleProof.stderr);
 assert(staleProof.stdout.includes('watchdog does not support Godot proof settings'), staleProof.stdout);
@@ -558,7 +565,7 @@ fs.copyFileSync(path.join(PC, 'tmo.bat'), path.join(local, 'tmo.bat'));
 const localMarker = path.join(temp, 'local.txt');
 put(path.join(local, 'run_timeout.ps1'), `Set-Content -LiteralPath '${localMarker}' -Value ran\nexit 0\n`);
 const runLocal = () => spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'call', path.join(local, 'tmo.bat'), '5', 'fake.exe'],
-  { env: { ...process.env, USERPROFILE: profile, TMO_OWN_COPY: '', PC_RUNNER_TEST: '' }, encoding: 'utf8', windowsHide: true, timeout: 60000 });
+  { env: handoffEnv, encoding: 'utf8', windowsHide: true, timeout: 60000 });
 put(path.join(vt, 'tools_live', 'current.txt'), '');
 let broken = runLocal();
 assert.equal(broken.status, 125, broken.stdout + broken.stderr);

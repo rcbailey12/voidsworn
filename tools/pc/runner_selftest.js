@@ -8,12 +8,14 @@ process.env.TMO_OWN_COPY = '1';
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const crypto = require('crypto');
 const zlib = require('zlib');
 const { spawnSync, spawn } = require('child_process');
 const assert = require('assert');
 const { TABLE_PATHS, formatTables, seal, mergeTables } = require('../../godot/rules/tools/table_layout');
 const here = __dirname;
+require('./runner_timing_report').selfTest();
 const read = p => fs.readFileSync(p, 'utf8');
 const write = (p, s) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, s); };
 let passed = 0;
@@ -41,7 +43,7 @@ for (const name of ['work_issue', 'codex_issue']) {
 assert(read(path.join(here, 'codex_issue.ps1')).includes('Never edit anything under .github/workflows'), 'codex_issue.ps1 prompt must forbid .github/workflows edits');
 pass('Codex task prompt forbids .github/workflows edits (issue 873)');
 assert(read(path.join(here, 'chain_issue.bat')).includes('set "PC_WAIT_FOR=%~1"'));
-assert(read(path.join(here, 'work_issue.bat')).includes('min_free_gb=60'), 'work_issue.bat must seed the min_free_gb floor in runner_settings.txt');
+assert(read(path.join(here, 'work_issue.bat')).includes('min_free_gb and janitor_free_gb optionally override the disk defaults in facts.json'));
 assert(read(path.join(here, 'runner_common.ps1')).includes('PC_TEST_SPACE_FREE_MB') && read(path.join(here, 'runner_common.ps1')).includes('PC_TEST_HASHES'), 'runner_common.ps1 must carry the 722 test knobs');
 // The Git helper must call the program, never its own name: PowerShell resolves functions first, so $exe = 'git' recursed
 // until the call depth overflowed on the first live run (Nov 15) while the test stub path passed.
@@ -64,8 +66,7 @@ const workBat = read(path.join(here, 'work_issue.bat'));
 const codexBat = read(path.join(here, 'codex_issue.bat'));
 const newLanes = [['E', 'build_f', 'board_e'], ['F', 'build_g', 'board_f'], ['G', 'build_h', 'board_g'], ['H', 'build_i', 'board_h'], ['I', 'build_j', 'board_i'], ['J', 'build_k', 'board_j'], ['K', 'build_l', 'board_k'], ['L', 'build_m', 'board_l']];
 for (const [lane, build, board] of newLanes) {
-  assert(codexBat.includes(`if /i "%LANEDIR%"=="${build}" set "BOARD=${board}"`));
-  assert(codexBat.includes(`if /i "%BOARD%"=="${board}" set "PC_GPU_LANE=${lane}"`));
+  assert.deepEqual(require('./gpu_slots').laneForBuild(build), { lane, board, codeOnly: lane });
   assert(workBat.replace(/\r\n/g, '\n').includes(`echo %R%| findstr /i /c:"${board}" >nul\nif not errorlevel 1 set "PC_GPU_LANE=${lane}"`));
 }
 pass('Codex E to L use separate tools and boards and pass the code-only GPU flag');
@@ -152,9 +153,34 @@ function testTableLayout() {
     fs.rmSync(checked, { recursive: true, force: true });
   }
 }
-testTableLayout();
+// Local smoke passes the same staged tree comparison it uses for the other checks.
+// Hosted standing checks call this script without args and still run the full matrix.
+const smokeRange = process.argv.includes('--smoke') ? process.argv[process.argv.indexOf('--smoke') + 1] || '' : null;
+let smokeCases = null;
+if (smokeRange !== null) {
+  assert.match(smokeRange, /^(?:[0-9a-f]{40}|[0-9a-f]{64})\.\.(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+  const diff = spawnSync('git', ['diff', '--name-only', '--no-renames', '-z', smokeRange, '--'], {
+    cwd: path.resolve(here, '../..'), encoding: 'utf8', windowsHide: true,
+  });
+  assert.equal(diff.status, 0, diff.error || diff.stderr);
+  const changed = diff.stdout.split('\0');
+  const has = (...names) => names.some(name => changed.includes('tools/pc/' + name));
+  const sharedFixture = has('runner_common.ps1', 'runner_selftest.js', 'runner_selftest_shell.js');
+  const launcher = has('codex_issue.bat', 'codex_issue.ps1', 'work_issue.bat', 'work_issue.ps1');
+  smokeCases = [
+    [sharedFixture || launcher, testSmokeDryRun],
+    [sharedFixture || launcher || has('run_timeout.ps1', 'tmo.bat'), testSmokePreflight],
+    [sharedFixture || launcher || has('run_timeout.ps1', 'tmo.bat'), testSandboxHandoff],
+    [sharedFixture || launcher || has('chain_issue.bat'), testChainRelease],
+  ].filter(([selected]) => selected).map(([, check]) => check);
+  if (changed.includes('godot/rules/tools/table_layout.js')) testTableLayout();
+} else testTableLayout();
 if (process.platform !== 'win32') {
   console.log('SKIP Windows fault matrix: run tools/pc/runner_selftest.bat on the PC');
+  process.exit(0);
+}
+if (smokeCases && !smokeCases.length) {
+  console.log('PASS static runner contract; no changed inputs to the smoke cases');
   process.exit(0);
 }
 // The lane can write to its own TEMP. Keep the fixture path short for PowerShell's Add-Type compiler.
@@ -319,7 +345,8 @@ if (probe) {
     console.log(JSON.stringify({type:'error',error:{message:process.env.STUB_REASON}})); process.exit(0);
   }
   const retry = a[0] === 'exec' && path.basename(a[a.indexOf('-C') + 1]) === 'preflight-retry';
-  if (process.env.STUB_PROBE_TIMEOUT === '1' || (process.env.STUB_PROBE_TIMEOUT === 'first' && !retry)) {
+  if (process.env.STUB_PROBE_TIMEOUT === '1' || (process.env.STUB_PROBE_TIMEOUT === 'first' && !retry) ||
+      (process.env.STUB_PROBE_TIMEOUT === 'first-run' && process.env.PC_CODEX_ATTEMPT === '1')) {
     fs.writeFileSync(process.env.PC_TEST_TRACE + (retry ? '.retry.pid' : '.pid'), String(process.pid));
     console.log('fixture probe hung');
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,15000);
@@ -386,6 +413,7 @@ if (probe) {
   if (process.env.STUB_SMOKE_FIXTURE) {
     fs.mkdirSync('tools/pc', { recursive: true });
     fs.writeFileSync('tools/pc/changed_selftest.js', 'console.log("PASS");\\n');
+    if (process.env.STUB_SMOKE_FIXTURE === 'ui') fs.writeFileSync('tools/pc/runner_selftest.js', 'fixture for scoped smoke\\n');
     const area = process.env.STUB_SMOKE_FIXTURE === 'rules' ? 'rules/test' : 'ui/test';
     fs.mkdirSync('godot/' + area, { recursive: true });
     fs.writeFileSync('godot/' + area + '/changed_check.gd', 'extends SceneTree\\n');
@@ -497,7 +525,7 @@ const defaults = {
   APPDATA: path.join(root, 'player-profile-fixture'), PC_TEST_PROFILE_PLAYING: '',
   PC_RUNNER_TEST: '1', PC_TEST_SOURCE: source, PC_TEST_MIRROR: mirror,
   PC_TEST_PREFLIGHT: agent, PC_TEST_GIT: gitPath, PC_REAL_GIT: gitPath, PC_TEST_RETRY_SECONDS: '0',
-  PC_TEST_STOP_BEFORE_PUBLISH: '1', WORK_TEST_AGENT: agent, CODEX_TEST_AGENT: agent, WORK_SKIP_CHECKS: '1',
+  PC_TEST_STOP_BEFORE_PUBLISH: '1', WORK_TEST_AGENT: agent, CODEX_TEST_AGENT: agent, CODEX_QUEUE_RUN: '', WORK_SKIP_CHECKS: '1',
   PC_WAIT_FOR: '', PC_WAIT_RUN: '', PC_WAIT_SECONDS: '2', STUB_GIT_FAULT: '', STUB_AUTH_FAIL: '',
   STUB_PROBE_TIMEOUT: '', STUB_FETCH_HOLD: '', STUB_CHECKOUT_EDIT: '', STUB_RECHECK_FAIL: '', STUB_CHECKOUT_MARKER: '',
   STUB_CHECKOUT_EDIT_PATH: '',
@@ -518,7 +546,7 @@ function gitEnvironment(env) {
 // Copy the launchers and run their real helpers through the warm fixture shell.
 // Only the agent watchdog is replaced. Its preflight kill path and the separate
 // runner_stall_tests row still exercise the real timeout code.
-const runnerFiles = ['codex_issue.bat', 'codex_issue.ps1', 'runner_common.ps1', 'work_issue.bat', 'work_issue.ps1', 'review_evidence.ps1', 'run_timeout.ps1', 'tmo.bat', 'gpu_slots.js', 'disk_space.ps1', 'janitor.ps1', 'janitor_salvage.ps1',
+const runnerFiles = ['codex_issue.bat', 'codex_issue.ps1', 'runner_common.ps1', 'work_issue.bat', 'work_issue.ps1', 'review_evidence.ps1', 'run_timeout.ps1', 'tmo.bat', 'gpu_slots.js', 'facts.json', 'disk_space.ps1', 'janitor.ps1', 'janitor_salvage.ps1',
     'janitor_neon.ps1', 'janitor_relay.ps1', 'neon_idle_threads.js', 'janitor.bat', 'sandbox_handoff.ps1'];
 const parkScratch = path.join(root, 'park-scratch.js');
 write(parkScratch, `
@@ -552,6 +580,7 @@ function fixtureTools(name, scenario = '') {
     }
     write(path.join(dir, file), body);
   }
+  write(path.join(dir, 'runner_timing_report.js'), read(path.join(here, 'runner_timing_report.js')));
   write(path.join(dir, 'tmo.bat'), [
     '@echo off',
     'setlocal',
@@ -562,6 +591,13 @@ function fixtureTools(name, scenario = '') {
   ].join('\r\n') + '\r\n');
   return dir;
 }
+write(path.join(root, 'park-scratch.js'), `
+const fs = require('fs'), path = require('path'), assert = require('assert/strict');
+const scratch = fs.realpathSync(process.env.PC_RUN_SCRATCH);
+assert.equal(path.dirname(scratch), fs.realpathSync(__dirname));
+assert.match(path.basename(scratch), /^voidsworn-run-687-/);
+fs.renameSync(scratch, scratch + '.parked');
+`);
 write(path.join(root, 'watchdog.js'), `
 const assert = require('assert');
 const fs = require('fs');
@@ -572,6 +608,11 @@ const [, quotedExe, bareExe, args] = /^\\d+ (?:"([^"]+)"|(\\S+)) (.*)$/.exec(STU
 const exe = quotedExe || bareExe;
 assert.strictEqual(process.env.APPDATA, path.join(process.env.PC_RUN_SCRATCH, 'agent-profile'));
 assert.strictEqual(process.env.LOCALAPPDATA, process.env.APPDATA);
+if (args.startsWith('tools/pc/runner_selftest.js')) {
+  assert.match(args, /^tools\\/pc\\/runner_selftest\\.js --smoke [0-9a-f]{40}\\.\\.[0-9a-f]{40}$/);
+  console.log('stub smoke: ' + args);
+  process.exit(0);
+}
 if (/^contrib[\\\\/]opus[\\\\/]tools[\\\\/]check_em_dashes\\.js /.test(args) ||
     /^(?:tools[\\\\/]pc[\\\\/](?:changed|named)_selftest\\.js|--headless --path godot --script res:\\/\\/.*\\.gd)$/.test(args)) {
   const { TEMP, TMP, TMPDIR, PC_RUN_SCRATCH } = process.env;
@@ -770,14 +811,16 @@ async function testSmokeDryRun() {
       USERPROFILE: profile, STUB_RUNNER_TOOLS: smokeTools, PC_TEST_SOURCE: remote,
       PC_TEST_STOP_BEFORE_PUBLISH: '0', WORK_SKIP_CHECKS: '0', STUB_SMOKE_FIXTURE: area, STUB_SMOKE_TIMEOUT: timeout,
     });
-    assert.equal(dry.code, 0, dry.text + dry.result);
-    assert.equal(dry.state.status, 'unverified', 'a dry push never releases the chain');
+    assert.equal(dry.code, 17, dry.text + dry.result);
+    assert.equal(dry.state.status, 'failed', 'a dry push never releases the chain');
+    assert.equal(dry.state.failure_kind, 'unverified');
     assert.equal(read(path.join(dry.out, 'confirmed_commit.txt')).trim(), '');
     assert.match(dry.result, timeout ? /local smoke FAIL; full suite runs on GitHub/ : /local smoke PASS; full suite runs on GitHub/);
     const checks = read(path.join(dry.out, 'checks.txt'));
     assert.match(checks, /outside the issue's Deliver to/, 'scope warnings stay visible');
     assert.match(checks, /PASS no em dashes/);
     assert.match(checks, timeout ? /FAIL \(timed out\) tools\/pc\/changed_selftest\.js/ : /PASS tools\/pc\/changed_selftest\.js/);
+    if (area === 'ui') assert.match(checks, /stub smoke: tools\/pc\/runner_selftest\.js --smoke /);
     for (const check of ['named_selftest.js', 'load_all.gd', 'changed_check.gd', 'named_check.gd']) assert(checks.includes(check), checks);
     assert.doesNotMatch(checks, /unused_|run_all_checks/);
     if (area === 'ui') {
@@ -1348,9 +1391,9 @@ async function testFailureReports() {
     assert.equal(db.comments.length, 1);
     const body = db.comments[0].body.replace(/\r\n/g, '\n');
     assert.doesNotMatch(body, new RegExp(marker));
-    const tree = arm === 'codex' ? '\n- Agent process tree: verified empty. See result.txt for cleanup.' : '';
+    const cleanupReceipt = arm === 'codex' ? '\n- Agent process tree: verified empty. See result.txt for cleanup.' : '';
     assert.equal(body.split('- Result: ')[1].trimEnd(),
-      'agent exit 37\n- Failed step: agent (exit 37)\n- Log: log.txt' + tree);
+      'agent exit 37\n- Failed step: agent (exit 37)\n- Log: log.txt' + cleanupReceipt);
   }
   const clean = await job('codex', 'success-with-log');
   assert.equal(clean.code, 0, clean.text + clean.result);
@@ -1372,12 +1415,13 @@ async function testSandboxHandoff() {
     const npm = path.join(home, 'appdata', 'npm');
     const sid = 'S-1-5-21-1-2-3-1001';
     const env = { ...defaults, USERPROFILE: home, APPDATA: path.dirname(npm), PC_RUN_TEMP: home, PC_RUN_SCRATCH: scratch,
-      TEMP: scratch, TMP: scratch, TMPDIR: scratch, PC_HANDOFF_SID: sid, PC_RUNNER_HANDOFF_EXIT: '',
+      // A real Codex run has already done its own handoff before it starts smoke.
+      TEMP: scratch, TMP: scratch, TMPDIR: scratch, PC_HANDOFF_SID: sid, PC_HANDOFF_DONE: '', PC_RUNNER_HANDOFF_EXIT: '',
       PC_TEST_GH_DB: path.join(home, 'gh-db.json'),
       PC_TEST_GH_TRACE: path.join(home, 'gh.jsonl'), PC_TEST_TRACE: path.join(home, 'probe.txt'),
       TMO_REPO: '', TMO_OUT: '', TMO_LOG: '', TMO_ERR_LOG: '', TMO_FATAL_PATTERN: '' };
     for (const dir of [out, scratch, repo]) fs.mkdirSync(dir, { recursive: true });
-    for (const file of ['tmo.bat', 'run_timeout.ps1', 'gpu_slots.js']) write(path.join(watchdog, file), read(path.join(here, file)));
+    for (const file of ['tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'facts.json']) write(path.join(watchdog, file), read(path.join(here, file)));
     const script = path.join(watchdog, 'sandbox_handoff.ps1');
     write(script, `Write-Output 'handoff child ran'\r\nexit ${childExit}\r\n`);
     write(path.join(npm, 'codex.cmd'), '@node "%~dp0sandbox-stub.js" %*\r\n@exit /b %ERRORLEVEL%\r\n');
@@ -1508,38 +1552,76 @@ async function testAssignedBranch() {
 function testLaneRouting() {
   const profile = path.join(root, 'lane-route');
   const pc = path.join(profile, 'Downloads', 'voidsworn_test');
-  const env = { USERPROFILE: profile, CODEX_TEST_ROOT: '', CODEX_LOCKED_REPO: '', FIX_COMMON: path.join(here, 'runner_common.ps1') };
-  for (const [lane, build, board] of [...newLanes, ['', 'build_n', '']]) {
-    const launchers = path.join(pc, build, 'tools', 'pc');
-    const bat = path.join(launchers, 'codex_issue.bat');
-    write(bat, codexBat.replace(/\r?\n/g, '\r\n'));
-    // Stop at the real batch launcher's handoff. This stand-in neither claims nor starts an issue.
-    write(path.join(launchers, 'codex_issue.ps1'), `
-      . $env:FIX_COMMON cleanup-library
-      $mirror = Repo-Mirror (Split-Path -Leaf (Split-Path -Parent $env:R))
-      @{ repo = $env:R; out = $env:O; lane = $env:PC_GPU_LANE; mirror = $mirror } | ConvertTo-Json -Compress
-    `);
-    const result = run(process.env.COMSPEC, ['/d', '/s', '/c', `""${bat}" 687"`], env);
+  const env = { USERPROFILE: profile, CODEX_TEST_ROOT: '', CODEX_LOCKED_REPO: '', PC_RUNNER_TEST: '0', PC_GPU_WAIT_SECONDS: '' };
+  const upstream = fixtureSource('lane-refresh-upstream');
+  const files = Object.fromEntries(['codex_issue.bat', 'gpu_slots.js', 'facts.json', 'runner_common.ps1']
+    .map(file => ['tools/pc/' + file, read(path.join(here, file)).replace(/\r\n/g, '\n')]));
+  // Stop at the batch handoff, with the real lookup and no issue claim or agent launch.
+  files['tools/pc/codex_issue.ps1'] = `
+    . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
+    $mirror = Repo-Mirror (Split-Path -Leaf (Split-Path -Parent $env:R))
+    @{ repo = $env:R; out = $env:O; lane = $env:CODEX_LANE; gpu = [string]$env:PC_GPU_LANE; mirror = $mirror } | ConvertTo-Json -Compress
+  `;
+  write(path.join(upstream, 'refs/heads/main'), fixtureCommit(files, base, '', upstream) + '\n');
+  // Only a local remote is allowed. Run the actual archive, CRLF conversion and lane install.
+  const refreshed = path.join(pc, 'build_f', 'tools');
+  write(path.join(refreshed, 'old.txt'), 'old tools');
+  const refresh = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+    path.join(here, 'lane_tools_refresh.ps1'), '-Build', 'build_f', '-NoRotate'], {
+    ...env, GIT_ALLOW_PROTOCOL: 'file', GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: `url.${pathToFileURL(upstream).href}.insteadOf`,
+    GIT_CONFIG_VALUE_0: 'https://github.com/rcbailey12/voidsworn.git'
+  });
+  assert.equal(refresh.code, 0, refresh.text);
+  assert.match(refresh.text, /installed origin\/main/, refresh.text);
+  const launch = build => {
+    const bat = path.join(pc, build, 'tools', 'pc', 'codex_issue.bat');
+    return run(process.env.COMSPEC, ['/d', '/s', '/c', `""${bat}" 687"`], env);
+  };
+  const lanes = [['A', 'build_b', 'board'], ['B', 'build_c', 'board_b'], ['C', 'build_d', 'board_c'],
+    ['D', 'build_e', 'board_d'], ...newLanes, ['', 'build_n', '']];
+  for (const [lane, build, board] of lanes) {
+    if (build !== 'build_f') fs.cpSync(refreshed, path.join(pc, build, 'tools'), { recursive: true });
+    const result = launch(build);
     if (!lane) {
       assert.equal(result.code, 2, result.text);
-      assert.match(result.text, /build_n, which is not a lane tools folder/);
+      assert.match(result.text, /build_n is not a lane tools folder/);
       continue;
     }
     assert.equal(result.code, 0, result.text);
     const route = JSON.parse(result.text);
+    const gpuLane = lane >= 'C' ? lane : '';
+    const mirrorName = lane >= 'E' ? `repo-mirror-${lane.toLowerCase()}.git` : 'repo-mirror.git';
     assert.deepEqual(route, {
-      repo: path.join(pc, board, 'repo'), out: path.join(pc, board, 'issue-687'), lane,
-      mirror: path.join(pc, `repo-mirror-${lane.toLowerCase()}.git`)
+      repo: path.join(pc, board, 'repo'), out: path.join(pc, board, 'issue-687'), lane, gpu: gpuLane,
+      mirror: path.join(pc, mirrorName)
     });
+    if (!gpuLane) continue;
     fs.mkdirSync(route.repo, { recursive: true });
-    for (const [flag, cwd] of [[route.lane, root], ['', route.repo]]) {
-      const gpu = run(process.execPath, [path.join(here, 'gpu_slots.js'), 'acquire', pc, '687', String(process.pid), 'shared'],
+    for (const [flag, cwd] of [[route.gpu, root], ['', route.repo]]) {
+      const gpu = run(process.execPath, [path.join(pc, build, 'tools', 'pc', 'gpu_slots.js'), 'acquire', pc, '687', String(process.pid), 'shared'],
         { PC_GPU_LANE: flag, PC_GPU_WAIT_SECONDS: '1' }, cwd);
       assert.notEqual(gpu.code, 0, gpu.text);
       assert(gpu.text.includes(`Lane ${lane} is code only; GPU work refused`), gpu.text);
     }
   }
-  pass('Windows launcher routes E to L to separate repos, outputs and mirrors, refuses GPU claims by flag or folder, and rejects an unknown tools folder');
+  pass('refreshed Windows launcher routes all twelve lanes, refuses code-only GPU claims by flag or folder, and rejects an unknown tools folder');
+
+  const facts = path.join(refreshed, 'pc', 'facts.json');
+  const assertFactsRefusal = () => {
+    const result = launch('build_f');
+    assert.equal(result.code, 14, result.text);
+    assert(result.text.includes(`cannot read PC facts at "${facts}"`), result.text);
+    assert.doesNotMatch(result.text, /not a lane tools folder/);
+  };
+  fs.renameSync(facts, facts + '.saved');
+  assertFactsRefusal();
+  fs.mkdirSync(facts);
+  assertFactsRefusal();
+  fs.renameSync(facts, facts + '.directory');
+  write(facts, '{');
+  assertFactsRefusal();
+  pass('Windows launcher stops before handoff and names the missing, unreadable or invalid facts file');
 }
 async function testLaneOwnership() {
   const fixture = fs.mkdtempSync(path.join(root, 'lane-lock-'));
@@ -1580,7 +1662,7 @@ async function testLaneOwnership() {
     assert(!fs.existsSync(path.join(home, 'issue-688')), 'a different issue cannot create its output folder on this lane');
     write(agentHold + '.release', 'agent may finish');
     await waitForFixtureReady(finishHold, waiting, 'runner never reached final reporting');
-    assert.equal(JSON.parse(read(path.join(out, 'status.json'))).status, 'unverified', 'local state was already finalized');
+    assert.equal(JSON.parse(read(path.join(out, 'status.json'))).status, 'fixture_complete', 'local state was already finalized');
     await refuse(687);
     const refresh = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
       path.join(here, 'lane_tools_refresh.ps1'), '-Build', 'build_e'], { USERPROFILE: profile });
@@ -1600,7 +1682,7 @@ async function testLaneOwnership() {
 }
 async function testDeliveryCleanup(only = '') {
   await parallel([
-    ['failed-checks', 'unverified', { STUB_CHECKS_EXIT: '1' }],
+    ['failed-checks', 'failed', { STUB_CHECKS_EXIT: '1' }],
     ['partial', 'partial', { STUB_AGENT_EXIT: '1' }],
     ['ignored-work', 'checked_push', { STUB_IGNORED_WORK: '1' }],
     ['local-history', 'checked_push', {}],
@@ -1620,7 +1702,7 @@ async function testDeliveryCleanup(only = '') {
     write(path.join(workRoot, 'runner_settings.txt'), 'remove_repo_copy_after_push=yes\n');
     const r = await job('deepseek', label, { ...extra, STUB_RUNNER_TOOLS: deliveryTools, WORK_ROOT: workRoot,
       PC_TEST_STOP_BEFORE_PUBLISH: '0', WORK_SKIP_CHECKS: '0', PC_TEST_SOURCE: source });
-    assert.equal(r.code, 0, r.text + r.result);
+    assert.equal(r.code, scenario === 'failed-checks' ? 17 : 0, r.text + r.result);
     const branch = 'work/issue-687-deepseek' + (scenario === 'partial' ? '-partial' : '');
     const tip = run('git', ['--git-dir', source, 'rev-parse', branch]);
     assert.equal(tip.code, 0, tip.text + r.result);
@@ -2053,7 +2135,7 @@ async function testResumeAndFailures() {
     assert(!fs.existsSync(path.join(r.repo, '.git/objects/info/alternates')));
     const probe = JSON.parse(read(r.env.PC_TEST_TRACE).trim());
     assert.equal(probe[0], arm === 'codex' ? 'exec' : arm === 'kimicode' ? '-m' : 'run');
-    assert.equal(r.state.status, 'unverified');
+    assert.equal(r.state.status, 'fixture_complete');
     assert.equal(path.dirname(r.state.scratch.path), r.env.TEMP);
     assert.equal(read(path.join(r.state.scratch.path, 'agent-scratch.txt')), 'owned by the fixture');
     const expectModel = {
@@ -2349,26 +2431,27 @@ async function testChainRelease() {
   const consumerOut = path.join(root, 'consumer'); fs.mkdirSync(consumerOut); write(path.join(consumerOut, 'result.txt'), '');
   assert.equal((await ps(['init', consumerOut, 'fixture/consumer'], defaults)).code, 0);
   for (const [code, partialReason, push, checks, expected, releases] of [
-    ['0', '', 'real', '1', 'checked_push', true], ['0', '', 'real', '0', 'unverified', true],
-    ['0', '', 'dry', '1', 'unverified', false], ['0', '', 'test', '0', 'unverified', false],
+    ['0', '', 'real', '1', 'checked_push', true], ['0', '', 'real', '0', 'failed', false],
+    ['0', '', 'dry', '1', 'failed', false], ['0', '', 'test', '0', 'failed', false],
     ['0', 'agent exit 124', 'real', '1', 'partial', false], ['7', '', 'real', '1', 'no_changes', false],
     ['8', '', 'real', '1', 'failed', false], ['10', '', 'real', '1', 'failed', false]
   ]) {
     assert.equal((await ps(['init', stateOut, 'fixture/issue-687'], defaults)).code, 0);
     write(path.join(stateOut, 'run_commit.txt'), partial);
     write(path.join(stateOut, 'confirmed_commit.txt'), partial);
-    assert.equal((await ps(['finish', stateOut, code, partialReason, push, checks], defaults)).code, 0);
+    assert.equal((await ps(['finish', stateOut, code, partialReason, push, checks], defaults)).code,
+      code === '0' && !partialReason && !releases ? 17 : 0);
     assert.equal(JSON.parse(read(path.join(stateOut, 'status.json'))).status, expected);
     const wait = await ps(['wait', consumerOut], { ...defaults, PC_WAIT_FOR: path.join(stateOut, 'status.json') });
     assert.equal(wait.code, releases ? 0 : 14, wait.text);
   }
-  pass('a confirmed real non-partial push releases the chain even when smoke fails');
+  pass('only a confirmed real non-partial push with passing smoke releases the chain');
   for (const receipt of ['', base]) {
     assert.equal((await ps(['init', stateOut, 'fixture/issue-687'], defaults)).code, 0);
     write(path.join(stateOut, 'run_commit.txt'), partial);
     write(path.join(stateOut, 'confirmed_commit.txt'), receipt);
-    assert.equal((await ps(['finish', stateOut, '0', '', 'real', '1'], defaults)).code, 0);
-    assert.equal(JSON.parse(read(path.join(stateOut, 'status.json'))).status, 'unverified');
+    assert.equal((await ps(['finish', stateOut, '0', '', 'real', '1'], defaults)).code, 17);
+    assert.equal(JSON.parse(read(path.join(stateOut, 'status.json'))).status, 'failed');
     assert.equal((await ps(['wait', consumerOut], { ...defaults, PC_WAIT_FOR: path.join(stateOut, 'status.json') })).code, 14);
   }
   pass('a success exit with a missing or mismatched confirmation cannot release a chain');
@@ -2380,7 +2463,10 @@ async function testChainRelease() {
   assert.equal((await ps(['wait', consumerOut], { ...defaults, PC_WAIT_FOR: path.join(stateOut, 'status.json'), PC_WAIT_RUN: 'older-run' })).code, 14);
   pass('unfinished predecessor times out; a stale run id stops the chain');
 }
-async function testProbeTimeout() {
+async function testSmokePreflight() {
+  await testProbeTimeout(['codex-requeue']);
+}
+async function testProbeTimeout(scenarios = ['codex', 'deepseek', 'codex-recover', 'codex-requeue']) {
   const deniedKiller = path.join(root, 'denied taskkill.bat'); write(deniedKiller, '@echo off\r\necho Access denied\r\nexit /b 5\r\n');
   const assertProbeKilled = (run, suffix) => {
     const file = run.env.PC_TEST_TRACE + suffix;
@@ -2388,7 +2474,29 @@ async function testProbeTimeout() {
     assert.throws(() => process.kill(pid, 0), e => e.code === 'ESRCH', 'preflight probe survived denied taskkill');
     testPidFiles.splice(testPidFiles.indexOf(file), 1);
   };
-  await parallel(['codex', 'deepseek', 'codex-recover'], async scenario => {
+  await parallel(scenarios, async scenario => {
+    if (scenario === 'codex-requeue') {
+      const run = await job('codex', 'preflight-requeue', { STUB_PROBE_TIMEOUT: 'first-run',
+        PC_TEST_PREFLIGHT_SECONDS: '2', CODEX_QUEUE_RUN: '1' });
+      assert.equal(run.code, 0, run.text + run.result);
+      assert.equal(run.state.status, 'fixture_complete');
+      assert.equal(run.state.attempt, 2);
+      assert.match(run.text, /requeued Codex issue #687 after preflight_timeout \(retry 1 of 2\)/);
+      const previous = fs.readdirSync(path.join(run.out, 'runs'));
+      assert.equal(previous.length, 1);
+      const record = JSON.parse(read(path.join(run.out, 'runs', previous[0], 'status.json')));
+      assert.equal(record.failure_kind, 'preflight_timeout');
+      assert.equal(record.github.claimed, false);
+      assert.equal(record.queue_run, '1');
+      assert(fs.existsSync(path.join(run.repo, 'agent_started.txt')));
+      assertProbeKilled(run, '.pid');
+      assertProbeKilled(run, '.retry.pid');
+      const duplicate = await runEntryPoint('""' + path.join(tools, 'codex_issue.bat') + '" 687 1"', run.env);
+      assert.equal(duplicate.code, 14, duplicate.text);
+      assert.match(duplicate.text, /run 1 was already used; no job started/);
+      pass('Codex: forced preflight timeout releases the claim, requeues and finishes, then rejects the reused Board number');
+      return;
+    }
     if (scenario === 'codex-recover') {
       const recovered = await job('codex', 'preflight-recover', {
         STUB_PROBE_TIMEOUT: 'first', PC_TEST_PREFLIGHT_SECONDS: '1', PC_TEST_TASKKILL: deniedKiller
@@ -2410,9 +2518,12 @@ async function testProbeTimeout() {
     const arm = scenario;
     const slow = await job(arm, 'preflight-timeout', { STUB_PROBE_TIMEOUT: '1', PC_TEST_PREFLIGHT_SECONDS: '1', PC_TEST_TASKKILL: deniedKiller });
     assert.equal(slow.code, 14); assert(slow.result.includes('timed out after 1 seconds')); assert(!fs.existsSync(path.join(slow.repo, 'agent_started.txt')));
-    const attempts = arm === 'codex' ? 2 : 1;
+    const attempts = arm === 'codex' ? 6 : 1;
     assert.equal(read(slow.env.PC_TEST_TRACE).trim().split(/\r?\n/).length, attempts);
-    assert.equal((read(path.join(slow.out, 'preflight_kill_log.txt')).match(/kill verified:/g) || []).length, attempts);
+    if (arm === 'codex') {
+      assert.equal(slow.state.attempt, 3);
+      assert.match(slow.text, /automatic retry limit reached: preflight_timeout/);
+    }
     assertProbeKilled(slow, '.pid');
     if (arm === 'codex') assertProbeKilled(slow, '.retry.pid');
     assert.match(slow.state.failure_detail, /Failed step: preflight \(exit 124\)/);
@@ -2572,6 +2683,13 @@ async function testRunnerStartChecks() {
   pass('a run whose tools folder drifts from the Board hashes still starts and warns');
 }
 (async () => { try {
+  if (smokeCases) {
+    console.log('Runner selftest smoke cases: ' + smokeCases.map(check => check.name).join(', '));
+    shell = await require('./runner_selftest_shell')(root, concurrency, [here, tools, smokeTools]);
+    await parallel(smokeCases, check => check());
+    shell.assertHealthy();
+    return;
+  }
   if (process.argv.includes('--sandbox-handoff')) {
     shell = await require('./runner_selftest_shell')(root, 1, [here]);
     await testSandboxHandoff(); shell.assertHealthy(); return;
@@ -2592,6 +2710,7 @@ async function testRunnerStartChecks() {
   if (process.argv.includes('--issue-2805')) { await testNarrowMirrorAndFetchCleanup(); await testPublishedLaneReuse(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2340')) { await testNarrowMirrorAndFetchCleanup(); await testPRCommentDelivery(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2572')) { await testPRCommentDelivery(); await testProbeTimeout(); shell.assertHealthy(); return; }
+  if (process.argv.includes('--issue-2791')) { await testProbeTimeout(); await testChainRelease(); shell.assertHealthy(); return; }
   if (smokeOnly) { await testSmokeDryRun(); await testChainRelease(); await testProfileGuard(); shell.assertHealthy(); return; }
   const profileTest = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(here, 'runner_profile_selftest.ps1')]);
   assert.equal(profileTest.code, 0, profileTest.text);

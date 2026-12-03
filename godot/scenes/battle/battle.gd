@@ -7184,6 +7184,11 @@ func _classic() -> bool:
 
 
 func _ray_hex(p: Vector2) -> Vector2i:
+	# Hex abilities read the board plane. Ship orders first read the hull the player can see, even mid-glide.
+	if mode not in ["nova", "blink"]:
+		var hull := _drawn_hull_hex(p)
+		if hull.x != 99999:
+			return hull
 	var o: Vector3 = cam.project_ray_origin(p)
 	var d: Vector3 = cam.project_ray_normal(p)
 	if absf(d.y) < 1e-4:
@@ -7191,11 +7196,6 @@ func _ray_hex(p: Vector2) -> Vector2i:
 	var t := -o.y / d.y
 	if t < 0:
 		return Vector2i(99999, 99999)
-	# issue 1582: a hull lifted or lowered off the plane draws away from its hex; a pointer on the middle of that hull
-	# picks the hull's own hex, so clicking the ship you see never lands on the hex beside it
-	var lifted := _lifted_hull_hex(p)
-	if lifted.x != 99999:
-		return lifted
 	var h: Vector2i = board.world_hex(o + d * t)
 	return h if board.on_board(h.x, h.y) or (board.blocker_visuals != null and board.blocker_visuals.visuals.has(board.key(h.x, h.y))) else Vector2i(99999, 99999)
 
@@ -7203,48 +7203,57 @@ func _ray_hex(p: Vector2) -> Vector2i:
 var _hover_uid := ""
 
 
-# issue 1582: the hex of an off-plane hull whose middle is under the pointer, else none. Every drawn ship, raised or on
-# the plane, takes part by camera depth: the hull nearest the eye whose body covers the pointer wins, so a lower escort
-# behind a foreground capital never steals its click (Artoo on PR 1874). Only a raised winner's middle (a third of its
-# length across) overrides the plane pick; an on-plane winner, or a pointer off the middle, keeps the plane pick.
-const PICK_MID := 0.17    # half the picked middle, in hull lengths
-const PICK_BODY := 0.3    # half the body that hides what is behind it, in hull lengths
-const PICK_WING := 5.0    # a wing patrols its whole hex: its picked middle and body are this far round it (world units)
-
-
-func _lifted_hull_hex(p: Vector2) -> Vector2i:
-	var none := Vector2i(99999, 99999)
-	if cam == null or not is_instance_valid(cam):
-		return none
-	var best_id = null
-	var best_d := INF
-	var best_mid := false
+# Refs #2819. The foreground hull wins where pick regions overlap. Only use the nearest centre line
+# for forgiving clicks outside the hulls, including a wing's wider patrol radius.
+func _drawn_hull_hex(p: Vector2) -> Vector2i:
+	var best := Vector2i(99999, 99999)
+	var best_on_hull := false
+	var best_px := 2147483647
+	var best_depth := INF
 	for id in views:
-		var sv = views[id]
-		if not is_instance_valid(sv) or sv.dead or not sv.visible:
+		var sv: ShipView = views[id]
+		if not is_instance_valid(sv) or sv.dead or not sv.is_visible_in_tree() or not VU.has(id):
 			continue
-		if not VU.has(id):
-			continue
-		# wings sit highest of all, so their picture is furthest from their hex: they pick too (Fable, PR 1874 item 2)
-		var wing := bool(VU[id].get("squadron", false))
-		var c: Vector3 = sv.visual_position()
+		var u: Dictionary = VU[id]
+		var c := sv.visual_position()
 		if cam.is_position_behind(c):
 			continue
 		var sc: Vector2 = cam.unproject_position(c)
-		var reach: float = PICK_WING if wing else float(sv.L) * PICK_BODY
-		var mid: float = PICK_WING if wing else float(sv.L) * PICK_MID
-		var unit: float = sc.distance_to(cam.unproject_position(c + cam.global_basis.x))
-		var dd := sc.distance_to(p)
-		if dd > unit * reach:
+		var wing := bool(u.get("squadron", false))
+		var nearest := sc
+		if not wing:
+			var axis := _hull_half_axis(sv) * 0.72
+			if not cam.is_position_behind(c + axis) and not cam.is_position_behind(c - axis):
+				var bow: Vector2 = cam.unproject_position(c + axis)
+				var stern: Vector2 = cam.unproject_position(c - axis)
+				if not bow.is_equal_approx(stern):
+					nearest = Geometry2D.get_closest_point_to_segment(p, bow, stern)
+		# The wider click margin is not solid hull. Use the narrow hull body or a craft-sized
+		# wing centre for depth picking, not the full beam allowance or the patrol radius.
+		var pixels_per_unit := sc.distance_to(cam.unproject_position(c + cam.global_basis.x))
+		var body := (sv.L * 0.5 if wing else minf(sv.half_w, sv.L * 0.15)) * sv._rest_k
+		var reach := 5.0 if wing else clampf(sv.half_w, sv.L * 0.10, sv.L * 0.20) * sv._rest_k
+		var d := p.distance_to(nearest)
+		if d > maxf(4.0, reach * pixels_per_unit):
 			continue
-		var eye := cam.global_position.distance_to(c)
-		if eye < best_d:
-			best_d = eye
-			best_id = id
-			best_mid = dd <= unit * mid and absf(float(sv.band_y)) >= ShipView.DROP_MIN
-	if best_id == null or not best_mid:
-		return none
-	return Vector2i(int(VU[best_id]["q"]), int(VU[best_id]["r"]))
+		var on_hull := d <= body * pixels_per_unit
+		var px := roundi(d)
+		var depth: float = -cam.to_local(c).z
+		if on_hull:
+			if best_on_hull and depth >= best_depth:
+				continue
+		elif best_on_hull or px > best_px or (px == best_px and depth >= best_depth):
+			continue
+		best_on_hull = on_hull
+		best_px = px
+		best_depth = depth
+		best = Vector2i(int(u["q"]), int(u["r"]))
+	return best
+
+
+func _hull_half_axis(sv: ShipView) -> Vector3:
+	var pivot := sv.hull_pivot.basis if is_instance_valid(sv.hull_pivot) else Basis.IDENTITY
+	return (sv.global_basis * pivot * Basis(Vector3.UP, sv._rest_y)).x * sv.L * sv._rest_k * 0.5
 
 
 func _on_hover(p: Vector2) -> void:
@@ -7975,7 +7984,7 @@ func _hex_tip(hk: String, s: Dictionary) -> String:
 		var zi := {"exit": ["Exit", "A ship that ends its move here jumps clear of the battle."], "texit": ["Transport exit", "An enemy transport that reaches this edge gets through."],
 			"guard": ["Station perimeter", "Every enemy ship this close to the station at the start of a round knocks out 1 integrity."]}.get(board.zone_of[hk], ["", ""])
 		return "[b]%s[/b]\n%s" % [zi[0], zi[1]]
-	var terr := str(V["terrain"].get(hk, ""))
+	var terr := str(V.get("terrain", {}).get(hk, ""))
 	if terr != "":
 		var info = TBL.get("TERRAIN_INFO", {}).get(terr, {})
 		if info is Dictionary and not info.is_empty():
@@ -9445,16 +9454,16 @@ func _step_battle_framing() -> void:
 
 func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 	var blockers: Array = hud.hud_blockers()
-	var hover_id := ""
-	if not hud.over_ui(mouse):
-		hover_id = hud.plates_root.hovered_ship(mouse)
-		if hover_id.is_empty():
-			hover_id = str(_unit_at(hover.x, hover.y).get("id", ""))
-	else:
-		hud.plates_root.hovered_ship(Vector2(-1, -1))
-	var target_box := Rect2()
 	var cutting := not cine_saved.is_empty()
 	var kill_cut := cutting and not _cut_plate_target.is_empty()
+	var screen := Rect2(Vector2.ZERO, vs)
+	var hover_id := ""
+	if not cutting and screen.has_point(mouse) and not hud.over_ui(mouse):
+		var h := _ray_hex(mouse)
+		hover_id = str(_unit_at(h.x, h.y).get("id", ""))
+		if hover_id.is_empty():
+			hover_id = hud.plates_root.hovered_ship(mouse)
+	var target_box := Rect2()
 	for id in views:
 		var sv: ShipView = views[id]
 		var u: Dictionary = VU.get(id, {})
@@ -9464,11 +9473,13 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 		if u.is_empty() or (not cut_target and (sv.dead or not sv.visible)) or cut_hidden:
 			hud.plates_root.set_ship(str(id), Vector2.ZERO, {}, false, cam.r, hud.k, 0)
 			continue
+		var aimed: bool = _aimed(id) or id == aim.get("t", "")
+		var full: bool = in_cut or id == sel or id == hover_id or id == target or aimed
 		var position_3d := sv.visual_position()
 		var behind := cam.is_position_behind(position_3d)
 		var ship_sp: Vector2 = cam.unproject_position(position_3d) if not behind else Vector2.INF
 		var sp: Vector2
-		if behind or not Rect2(Vector2.ZERO, vs).grow(50.0).has_point(ship_sp):
+		if behind or not screen.grow(50.0).has_point(ship_sp):
 			if not in_cut:
 				hud.plates_root.set_ship(str(id), Vector2.ZERO, {}, false, cam.r, hud.k, 0)
 				continue
@@ -9479,18 +9490,18 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 			sp = ship_sp
 		else:
 			var lifted: Vector2 = cam.unproject_position(position_3d + Vector3(0, 3.0 + sv.L * 0.18, 0))
-			sp = ship_sp + (lifted - ship_sp).limit_length(36.0 * hud.k)
+			sp = ship_sp + (lifted - ship_sp).limit_length((36.0 if full else 15.0) * hud.k)
 		var data: Dictionary = _plate_state[id].duplicate()
 		var d: Dictionary = disp.get(id, {})
 		data["up"] = not cutting and show_up and id == sel and data["friend"]
-		data["locked"] = bool(d.get("regenLock", false))
+		data["disabled"] = bool(d.get("regenLock", false)) or bool(u.get("shieldOff", false))
+		data["crippled"] = bool(u.get("engHit", false)) or data["sections"].any(func(part: Dictionary) -> bool: return part["lost"])
+		data["spent"] = bool(u.get("activated", false))
 		data["shield"] = float(d.get("shp", 0.0))
 		data["hull_fraction"] = clampf(float(d.get("hp", u["hp"])) / maxf(1.0, float(u["maxHp"])), 0.0, 1.0)
-		var detail: bool = id == sel or id == hover_id
-		var aimed: bool = not aim.is_empty() and (id == aim["t"] or id == aim["a"])
-		var priority := 4 if cut_target else (3 if in_cut or id == sel else (2 if id == hover_id or id == target or aimed else 0))
-		hud.plates_root.set_ship(str(id), sp, data, detail, cam.r, hud.k, priority, ship_sp)
-		if id == target and not data["friend"]:
+		var priority := 4 if cut_target else (3 if in_cut or id == sel else (2 if full else 0))
+		hud.plates_root.set_ship(str(id), sp, data, full, cam.r, hud.k, priority)
+		if id == target and not kill_cut and not data["friend"]:
 			target_box = _ship_target_box(sv, vs)
 	hud.plates_root.place(blockers, vs, hud.k, target_box)
 
@@ -9500,7 +9511,7 @@ func _ship_target_box(sv: ShipView, vs: Vector2) -> Rect2:
 	if cam.is_position_behind(center):
 		return Rect2()
 	var at: Vector2 = cam.unproject_position(center)
-	var axis: Vector3 = (sv.global_basis * sv.hull_pivot.basis * Basis(Vector3.UP, sv._rest_y)).x * sv.L * sv._rest_k * 0.5
+	var axis := _hull_half_axis(sv)
 	var span := Vector2.ZERO
 	for end in [center + axis, center - axis]:
 		if not cam.is_position_behind(end):

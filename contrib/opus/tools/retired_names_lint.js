@@ -2,7 +2,6 @@
 // Refs #2339: lint the live project guidance, not archived docs, review evidence or FINDINGS.
 const fs = require('node:fs');
 const path = require('node:path');
-const checkInputs = require('./sparse_check_inputs');
 const LOOP = 'contrib/opus/LOOP.md';
 
 const GUIDE_FILES = [
@@ -10,6 +9,8 @@ const GUIDE_FILES = [
   LOOP, 'contrib/opus/briefs/muse_standing_rule.md', 'tools/pc/work/README.md',
 ];
 const GUIDE_DIRS = ['docs', '.claude/rules', '.agents/skills'];
+const inputGlobs = [...GUIDE_FILES, ...GUIDE_DIRS.map(dir => dir + '/'), 'contrib/opus/tools/retired_names_lint.js',
+  'contrib/opus/tools/sparse_check_inputs.js'];
 // Quotes, shots and per-ship build records describe what was said or done at the time.
 // Top-level pipeline guidance, including the build-sheet schema, is live. FINDINGS is outside the guide paths.
 const RECORD_DIR = /^(?:docs\/(?:archive|shots|words)(?:\/|$)|docs\/ship_pipeline\/build_sheets\/[^/]+\/)/;
@@ -61,7 +62,7 @@ function findings(file, content) {
 
 function scanGuides(root, guideFiles, guideDirs) {
   const files = guideFiles.slice();
-  const inputs = checkInputs(root);
+  const inputs = require('./sparse_check_inputs')(root);
   function walk(dir) {
     for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
       const file = dir + '/' + entry.name;
@@ -132,7 +133,7 @@ function selfTest() {
   console.log('PASS: retired-name fixtures reject live instructions and preserve history');
 }
 
-module.exports = { scanGuides };
+module.exports = { scanGuides, inputGlobs };
 
 if (require.main === module) {
   selfTest();

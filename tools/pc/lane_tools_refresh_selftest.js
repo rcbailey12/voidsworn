@@ -5,6 +5,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { removeTestDir, onTestChildError, killTestChild } = require('../../contrib/opus/tools/test_teardown');
 
+function installQueueHelper(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(path.join(__dirname, 'runner_common.ps1'), path.join(dir, 'runner_common.ps1'));
+}
+
 // The PC checks .ps1 files out with CRLF; read them as LF so the patterns hold on both.
 const script = fs.readFileSync(path.join(__dirname, 'lane_tools_refresh.ps1'), 'utf8').replace(/\r\n/g, '\n');
 
@@ -332,6 +337,7 @@ function Move-LaneTools([string]$From, [string]$To) {
           // Drive the production watcher through the real refresh body with the move failures injected above.
           write(path.join(root, 'watcher.bat'), watcher.replace(/^timeout \/t 5 \/nobreak >nul$/m, 'exit /b 0')
             .replace(/^powershell -NoProfile -Command "Start-Sleep -Seconds 300"$/m, 'echo fixture entered 300-second backoff\nexit /b 0').replace(/\n/g, '\r\n'));
+          installQueueHelper(root); // Retain the root fallback even when the build tools cannot be restored.
           write(path.join(root, 'queue', 'proof.bat'), '@exit /b 0\r\n');
           write(path.join(root, 'lane_tools_refresh.ps1'), "param($Build)\nif ($Build -ne 'build') { exit 0 }\n& $env:FIX_REFRESH -Build build -NoRotate\nexit $LASTEXITCODE\n");
           const watched = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'watcher.bat'],
@@ -446,7 +452,9 @@ function Move-LaneTools([string]$From, [string]$To) {
   }
   const main = watcher(bats[0]);
   assert.match(main, /:tools_blocked\n[\s\S]*?^powershell -NoProfile -Command "Start-Sleep -Seconds 300"\ngoto loop$/m);
-  assert.match(main, /move \/y "queue\\%J%" "queue\\running\\%J%"[^\n]+\n[\s\S]*?set \/p TOOLS_COMMIT=<"build\\tools_version\.txt"[\s\S]*?set \/p TLV=<"tools_live\\current\.txt"[\s\S]*?started, build tools=!TOOLS_COMMIT! tools_live=!TLV!\n[\s\S]*?pushd build/);
+  // The shared claim now moves the job and records its attempt for retries. The receipt must still follow a successful claim.
+  assert.match(main, /^:claim_job\n[\s\S]*?queue-start "%~dp0queue" "%J%"\nif errorlevel 1 goto claim_failed\n[\s\S]*?set \/p TOOLS_COMMIT=<"build\\tools_version\.txt"[\s\S]*?set \/p TLV=<"tools_live\\current\.txt"[\s\S]*?started, build tools=!TOOLS_COMMIT! tools_live=!TLV!\n[\s\S]*?^pushd build\b/m,
+    'the watcher claims the job and logs both tool versions before entering build');
   if (process.platform === 'win32') {
     const cmd = process.env.ComSpec || 'cmd.exe';
     if (spawnSync(cmd, ['/d', '/c', 'exit 0']).error) {
@@ -484,6 +492,7 @@ function Move-LaneTools([string]$From, [string]$To) {
           put(path.join(root, 'watcher.bat'), main.replace(/^timeout \/t 5 \/nobreak >nul$/m, 'exit /b 0'));
           put(path.join(root, 'queue', 'proof.bat'), '@echo off\necho fixture job output\nexit /b 0\n');
           put(path.join(root, 'build', 'tools', 'pc', 'tmo.bat'), '@exit /b 0\n');
+          installQueueHelper(hasVersions ? path.join(root, 'tools_live', current, 'pc') : path.join(root, 'build', 'tools', 'pc'));
           if (hasVersions) {
             put(path.join(root, 'tools_live', 'current.txt'), prior + '\n');
             put(path.join(root, 'tools_live', prior, 'pc', 'lane_tools_refresh.ps1'),
@@ -506,7 +515,7 @@ function Move-LaneTools([string]$From, [string]$To) {
             assert.equal(log[1], 'prepare tools refresh: build and tools_live; verified version=' + current);
           }
           assert.equal(log.at(-2), 'fixture job output');
-          assert.ok(log.at(-1).endsWith('finished, exit 0'), log.at(-1));
+          assert.match(log.at(-1), /finished, exit 0; moved running\/proof\.bat to done\/proof\.bat$/);
         }
       } finally { removeTestDir(dir); }
     }

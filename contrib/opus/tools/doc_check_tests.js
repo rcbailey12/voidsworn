@@ -18,6 +18,10 @@
 // records of a past run, so the count and latest-record rules do not apply to them.
 const fs = require('fs');
 const path = require('path');
+
+// An entry doc can link to any tracked file, and the README scan spans the tree.
+module.exports = { inputGlobs: ['**'] };
+if (require.main !== module) return;
 const ROOT = process.env.VS_ROOT || path.resolve(__dirname, '../../..');
 const { RULINGS, readRulings } = require('./board_logs');
 const inputs = require('./sparse_check_inputs')(ROOT, process.env.VS_BOARD_TIP);

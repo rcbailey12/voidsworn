@@ -45,8 +45,6 @@ func _init() -> void:
 	if repo == "":
 		repo = ProjectSettings.globalize_path("res://").get_base_dir().get_base_dir()
 	var t0 := Time.get_ticks_msec()
-	for d in ["res://gen", "res://gen/hulls", "res://gen/hi", "res://gen/rocks"]:
-		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(d))
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(gen_root))
 	t_start = Time.get_ticks_msec()
 	var old = _read_json(gen_root.path_join("manifest.json"))
@@ -61,6 +59,8 @@ func _init() -> void:
 		print("[assets] ships refreshed: %d A4 ships in %s" % [manifest["ships"].size(), gen_root.path_join("manifest.json")])
 		quit(0)
 		return
+	for d in ["hulls", "hi", "rocks"]:
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(gen_root.path_join(d)))
 	var codes := {}
 	for k in HT.AI_HULLS:
 		codes[HT.AI_HULLS[k]] = true
@@ -75,19 +75,19 @@ func _init() -> void:
 	# the A3 asteroid field placements (seed 7), used as backdrop dressing round the board (render/backdrop.gd)
 	for p in [env_dir.path_join("asteroids.json"), repo.path_join("contrib/opus/enginetest/assets/env/asteroids.json")]:
 		if p != "" and FileAccess.file_exists(p):
-			var af := FileAccess.open("res://gen/asteroids.json", FileAccess.WRITE)
+			var field_path := gen_root.path_join("asteroids.json")
+			var af := FileAccess.open(field_path, FileAccess.WRITE)
 			af.store_string(FileAccess.get_file_as_string(p))
 			af.close()
-			manifest["field"] = "res://gen/asteroids.json"
+			manifest["field"] = field_path
 			break
 	manifest["version"] = GEN_VERSION
 	if out_of_time:
 		print("[assets] time budget reached: run again to finish (progress kept)")
 	else:
-		var vf := FileAccess.open("res://gen/v%d.txt" % GEN_VERSION, FileAccess.WRITE)
+		var vf := FileAccess.open(gen_root.path_join("v%d.txt" % GEN_VERSION), FileAccess.WRITE)
 		vf.store_string("built")
 		vf.close()
-	# A full fixture build with --gen must not publish its partial ship table as the project's manifest.
 	_save_manifest()
 	print("[assets] done in %.1f s: %d hulls, %d max-detail, %d rocks, sky %s" % [(Time.get_ticks_msec() - t0) / 1000.0,
 		manifest["hulls"].size(), manifest["hi"].size(), manifest["rocks"].size(), manifest["sky"] != ""])
@@ -251,7 +251,7 @@ func _fac_of(code: String) -> String:
 
 
 func _build_hull(code: String) -> void:
-	var out := "res://gen/hulls/%s.res" % code
+	var out := gen_root.path_join("hulls/%s.res" % code)
 	var fac := _fac_of(code)
 	var fin: Array = HT.FINISH[fac]
 	if _current(manifest["hulls"], code, out, HT.finish_key(fin)):
@@ -293,7 +293,7 @@ func idx_tris(d: Dictionary) -> int:
 # ---------------------------------------------------------------- the 8K flagships
 
 func _build_hi(code: String) -> void:
-	var out := "res://gen/hi/%s.scn" % code
+	var out := gen_root.path_join("hi/%s.scn" % code)
 	if _current(manifest["hi"], code, out):
 		return
 	var files: Array = HT.HI_FILES[code]
@@ -553,7 +553,7 @@ func _build_rocks() -> void:
 			continue
 		for k in int(index[set_name]):
 			var code := "%s%02d" % [set_name, k]
-			var out := "res://gen/rocks/%s.res" % code
+			var out := gen_root.path_join("rocks/%s.res" % code)
 			if _current(manifest["rocks"], code, out):
 				continue
 			var jp := repo.path_join(dir).path_join(code + ".json")
@@ -580,7 +580,7 @@ func _build_rocks() -> void:
 
 
 func _build_sky() -> void:
-	var out := "res://gen/sky.res"
+	var out := gen_root.path_join("sky.res")
 	if not force and manifest["sky"] != "" and FileAccess.file_exists(out) and int(manifest.get("sky_v", 0)) >= GEN_VERSION:
 		return
 	var cands := [env_dir.path_join("sky_deadstar_8k.png"), repo.path_join("contrib/opus/enginetest/assets/env/sky_deadstar_8k.png"),

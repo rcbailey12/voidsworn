@@ -2,6 +2,12 @@
 # prepare <repo> <out> <repo destination>, check <repo> <body> [<body> ...]
 $ErrorActionPreference = 'Stop'
 $mode = $args[0]; $repo = $args[1]; $inputPath = $args[2]
+$timing = $null
+if ($env:PC_RUN_TIMING_FILE) {
+  . (Join-Path $PSScriptRoot 'runner_common.ps1') timing-library
+  $timing = Start-RunnerTiming 'review evidence'
+}
+try {
 $bodies = @()
 if ($mode -eq 'prepare') {
   $snapshot = Join-Path $inputPath 'validated_issue.json'
@@ -31,3 +37,4 @@ if ($mode -eq 'prepare') {
   & $python $helper check-body @bodies --repo $repo --staged
 }
 exit $LASTEXITCODE
+} finally { if ($timing) { Stop-RunnerTiming $timing } }

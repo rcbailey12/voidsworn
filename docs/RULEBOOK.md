@@ -234,7 +234,7 @@ Ids: R128, R180e, R205, R206, R219, R234 (retired, R478), R478, R238, R242, R250
 model by accident (Luna) and never switched to another one without his yes (Codex code review jobs run gpt-6.2-sol and plan or roadmap reviews run gpt-6.2-astra, R502: Ryan, Nov 30 2026 22:38 UTC, "Astra review was for big plans and roadmap work ... For code review work, would sol be fine?"; earlier R483: Ryan, Nov 30 2026 01:08 UTC (project chat), "Sure, if we can tackle it. Why terra on reviews? Why not Astra?"); no Codex cloud tasks or cloud reviews,
 because a cloud task runs the default model OpenAI picks and cannot be pinned (OpenAI's Codex models page, Nov 2026). Codex
 runs up to twelve local lanes on the PC, one job per lane. Lanes C to L are code only, with no GPU work (R268, R301, R514, issues 2057, 2389 and 2604).
-Before starting a job, each Codex lane waits for at least 6 GB of free RAM. G to L also wait while a solo GPU bench holds
+Before starting a job, each Codex lane waits for at least 8 GB of free RAM (R539). G to L also wait while a solo GPU bench holds
 or reserves the GPU, so new jobs do not add load during frame-time measurements (issue 2389, R293).
 "Are we able to add another codex lane or two without breaking anything" (Ryan, Nov 24 2026 4:33 PM CT). The PC check found
 room for two more code lanes after cleanup, with 270 GB free, 12 GB RAM free with four lanes and a GPU job running, and no
@@ -535,7 +535,7 @@ Ship a safe double-click Windows `.bat` script (dry-run default first) ... to pr
 solo. Lanes C to L stay code only.** The Board decides per job how many share the card: light captures and probes can run side by
 side, heavy bakes and Blender renders take more of it, and nothing is started that would run the card out of its 16 GB of
 graphics memory. The launchers take and release claims themselves through tools/pc/gpu_slots.js (shared capacity from
-Downloads\voidsworn_test\gpu_slots.json, {"sharedSlots":2} by default, raised by the Board; captures weigh 1, Blender and heavy
+Downloads\voidsworn_test\gpu_slots.json (default 2 shared slots), raised by the Board; captures weigh 1, Blender and heavy
 bakes 2, with PC_GPU_WEIGHT for the job's chosen weight), or a solo claim that waits for every slot
 to empty and blocks new GPU work while it measures. Slot files are replaced atomically. A slot or solo claim with damaged JSON
 is moved to a retained `gpu_slot_corrupt_*` file so admission can resume. Damaged capacity settings stop admission.
@@ -559,7 +559,7 @@ per session. The watchdog counts output, new files in the step's output folder, 
 as progress. The idle limit is 300 seconds for Godot and 600 seconds for other tools. A step can raise it with
 `TMO_IDLE_S`. The Jolt job-system line stops the step immediately. A step may add a pattern through
 `TMO_FATAL_PATTERN`. A stop returns 124, retains the child logs, and records the step and reason in `timeouts.log`.
-GPU admission has a separate clock. It defaults to 1500 seconds in the agent runners, below their 30-minute stall
+Direct GPU admission defaults to 300 seconds. GPU admission defaults to 1500 seconds in the agent runners, below their 30-minute stall
 limit, and 3600 seconds in the shared ship runner. Why: a Jolt stall in the issue 1078 probe held the GPU solo for
 almost an hour and queued work timed out behind it (Board, Nov 19, issue 1192).
 
@@ -794,17 +794,23 @@ Why: a fixture typed by hand let 137 checks pass while real play was broken (R15
 
 12.3 **Every push to an agent branch runs the checks once; every test script under godot/**/test/ has its line in
 godot/tools/ci/godot_checks.txt.** Why: a missing test must fail loudly (PR 400). Set: Board. Ids: handoff-07, loop-10.
-A push that changes only docs and pictures (tools/ci/docs_only.js) runs the standing checks and skips the four Godot
-jobs. On main that requires a proved diff from the push's previous SHA. If that cannot be proved, main runs every check.
+A push that changes only docs and pictures (tools/ci/docs_only.js) runs the standing checks and skips the Godot
+game shards and rules jobs. On main that requires a proved diff from the push's previous SHA. If that cannot be proved,
+main runs every check. Main always runs A16 and prepares its Godot import, even without game shards or rules jobs.
 Why: docs-only pushes ran 45 runner-minutes of Godot work for nothing (audit GH-03, issues 1487 and 2787).
 Real-hull coverage is reported as skipped when the hulls are absent. `tools/ci/plan.js` routes branches for both
 workflows, pins main once and produces all job and skip decisions. A conflict with pinned main fails the run. Without
 proof of an exact open PR head outside main, the Godot jobs are skipped and `All checks` fails (R466).
+The #2818 workflow prepares the planner's exact merged tree once and passes it to every check job. When Godot
+is needed, prepare restores the engine, imports the project and verifies that scripts and scenes load once.
+The game shards, A16 fixture and both rules jobs use that same result. Main and branches can save a validated
+import cache keyed to the merged Godot tree, import recipe and engine. See [the Board rollout](ci/checks_prepare_2818.md).
 For a verified PR, the planner uses the merge-base diff plus the paths the merged tree changes. `tools/ci/select_checks.js`
-lists the inputs for the rules jobs, standing rows and game areas. An area plan can skip game shards, and the first selected
+lists the inputs for the rules jobs, standing rows and game areas. It skips frozen browser fixture rows on a proved
+diff that does not change their inputs. An area plan can skip game shards, and the first selected
 shard runs the seeded bot battle and the campaign reads when the rules jobs skip. Set `GODOT_CHANGED_AREA_CHECKS=0` to use
 all game shards for code changes. A hand run without a base, a non-main base and changes to .github/ or the selection run
-everything for a verified PR. `All checks` accepts a skipped job only if the plan waived it. Why: only 21 of 83 merges
+the full Godot checks for a verified PR. `All checks` accepts a skipped job only if the plan waived it. Why: only 21 of 83 merges
 Nov 27 to 29 touched rules, yet every PR paid 11 to 14 minutes (issue 2383).
 
 12.4 **A rules or data change is made in Godot only and passes the saved-results checks (3.1); a pull request that updates
