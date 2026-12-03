@@ -3,7 +3,7 @@
 ## 0. Start here (true at main b97f4280, Dec 2 2026 21:35 UTC; Board thread "Run the board Dec 2", handing off)
 
 **Read next, only what your job needs.** docs/RULEBOOK.md wins on rules (.claude/rules/ holds 3.5 to 9). LOOP.md "The
-seats". Rulings: search contrib/opus/FINDINGS.md for the R number; R536 is the newest row. Nothing under docs/archive/ is
+seats". Rulings: open the R-numbered file in contrib/opus/findings/. Nothing under docs/archive/ is
 followed. **Order of all open work and who owns what: contrib/opus/plans/backlog_path.md sections 0 and 0a (R498).**
 **Board:** one Opus thread merges (2.1), swaps at milestones or about 12 h (R480). One reviewer per PR, two rounds at most
 (R532); Muse does not review actual work (R528); Neon looks first at pictures and sounds when free, and Ryan's sign-off is

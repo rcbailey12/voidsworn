@@ -144,8 +144,17 @@ if defined CODEX_FAST echo service tier requested, not proof Codex served it: pr
 if errorlevel 1 exit /b 14
 set "SPARSE="
 if defined CODEX_TEST_ROOT set "SPARSE=%CODEX_TEST_SPARSE%"
+if defined CODEX_SLOT_ATTEMPT set "OJ_SLOTS=1"
+if defined CODEX_SLOT_ATTEMPT set "OJ_SLOT_KIND=gpu"
 %COMMON% checkout "%R%" "%O%" "%BR%" "%SPARSE%"
 if errorlevel 1 exit /b 14
+if defined CODEX_SLOT_ATTEMPT (
+  set "R="
+  set /p R=<"%CODEX_SLOT_ATTEMPT%\slot_repo.txt"
+  if not defined R exit /b 14
+  call :slot_origin
+  if errorlevel 1 exit /b 14
+)
 pushd "%R%\.." || (
   %COMMON% finish "%O%" 14 "" "%PUSHMODE%" 0
   exit /b 14
@@ -263,6 +272,7 @@ if errorlevel 1 goto :pushfail
 %PSW% confirm "%R%" "%O%" %PB% %PUSHMODE% >> "%O%\result.txt" 2>&1
 set "SX=%ERRORLEVEL%"
 if not "%SX%"=="0" goto :stopped
+if defined CODEX_SLOT_ATTEMPT call :slot_published
 if "%PUSHMODE%"=="dry" (echo dry run: push to %PB% would work, nothing pushed >> "%O%\result.txt") else (echo pushed %PB% >> "%O%\result.txt")
 if not defined PARTIAL if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" if exist "%O%\shots\" call :relayshots
 if not defined PARTIAL if "%CHECKS_OK%"=="1" call :scratch_handoff -RemoveScratch
@@ -385,6 +395,14 @@ if "%PC_RUNNER_TEST%"=="1" exit /b 0
 if not defined PC_HANDOFF_SID exit /b 0
 if not exist "%PC_RUN_SCRATCH%\" exit /b 0
 setlocal
+if defined CODEX_SLOT_ATTEMPT (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%TP%jobs\opus_job_head.ps1" slotcheck "%CODEX_SLOT_ATTEMPT%" >> "%O%\result.txt" 2>&1
+  if errorlevel 1 (
+    endlocal
+    set "PC_RUNNER_HANDOFF_EXIT=1"
+    exit /b 0
+  )
+)
 rem The watchdog must not hold logs open inside the scratch its child is removing.
 if "%~1"=="-RemoveScratch" set "PC_STEP_SCRATCH_PARENT=%PC_RUN_TEMP%"
 call "%TP%tmo.bat" 300 "%APPDATA%\npm\codex.cmd" sandbox -- powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%TP%sandbox_handoff.ps1" "%O%" "%R%" "%PC_HANDOFF_SID%" -PcRoot "%ROOT%" -ScratchRoot "%PC_RUN_TEMP%" %~1 >> "%O%\result.txt" 2>&1
@@ -398,6 +416,20 @@ if not exist "%PC_RUN_SCRATCH%\" (
   set "TMP=%PC_RUN_TEMP%"
   set "TMPDIR=%PC_RUN_TEMP%"
 )
+exit /b 0
+
+:slot_origin
+rem Keep origin pointing at the local mirror on disk, as the slot reset requires.
+rem Only this runner's Git processes route origin to GitHub for the normal publication checks.
+if not defined GIT_CONFIG_COUNT set "GIT_CONFIG_COUNT=0"
+set "GIT_CONFIG_KEY_%GIT_CONFIG_COUNT%=url.https://github.com/rcbailey12/voidsworn.insteadOf"
+set "GIT_CONFIG_VALUE_%GIT_CONFIG_COUNT%=%ROOT%\repo-mirror.git"
+set /a GIT_CONFIG_COUNT+=1 > nul
+exit /b %ERRORLEVEL%
+
+:slot_published
+%COMMON% slot-codex-published "%R%" "%O%" "%BR%" "%PB%"
+if errorlevel 1 echo WARNING: confirmed push could not be recorded in the local mirror; slot reset will keep unproven work >> "%O%\result.txt"
 exit /b 0
 
 :relayshots

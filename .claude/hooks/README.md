@@ -14,8 +14,7 @@ with `CLAUDE_CODE_IGNORE_PERSISTED_TRUST=1` may not load them (seen in a nested 
   `git add -- <own files>`, `git commit -m`, push), and it cannot push to main or write through the GitHub API.
 
 The hooks cannot tell the Board from an Opus worker thread (cloud threads get a fresh session id and no launch variables).
-"Only the Board commits LOOP.md and FINDINGS.md to main" stays a written rule (R102); the hook only makes sure nothing
-else ever reaches main.
+Only the Board uses the direct bookkeeping exception in RULEBOOK 2.4 (R102). The hook checks the changed paths and the tip.
 
 ## What runs
 
@@ -26,9 +25,9 @@ else ever reaches main.
   and have no configured push mapping. Use an explicit destination such as `HEAD:refs/heads/opus/issue-1660` if Git
   would otherwise infer it. Wildcard and matching refspecs, bulk flags, push
   aliases and shell aliases that run push, send-pack, gh api or command substitutions are refused. A push to main must
-  be a fast-forward, in a Bash call of its own, whose commits each change only `contrib/opus/LOOP.md` or
-  `contrib/opus/FINDINGS.md`. The F9 tip lint switch is off until F6 and the LOOP.md roll land. Once enabled, the checked-out
-  tracked files must match the tip, and both the memory and doc lints must pass. Arbitrary scripts are outside the hook's view.
+  be a fast-forward, in a Bash call of its own, whose commits each change only ruling files in `contrib/opus/findings/`,
+  LATEST files in `contrib/opus/loop/` or the standing state in `contrib/opus/LOOP.md`. Checked-out tracked files must match
+  the tip, and the memory, doc and seat facts lints must pass. Arbitrary scripts are outside the hook's view.
   GitHub has no branch protection configured on main. Its ruleset blocks force-pushes and deletion, but does not block
   ordinary fast-forward pushes. The Board's direct-push rule still applies (RULEBOOK 0.11 and 2.4, R385).
 - **Key file names in shell commands.** A bare word ending in `.key`, `.pem`, `.p12` or `.pfx` counts as a credential only

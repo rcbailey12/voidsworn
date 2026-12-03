@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { FINDINGS, renderFindings } = require('./board_logs');
 const root = path.resolve(__dirname, '../../..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8').replace(/^\uFEFF/, '');
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -25,14 +26,14 @@ const sources = [
     folder => filesUnder(`contrib/${folder}`)),
 ].filter(isText).filter(file => !read(file).includes('\0'));
 
-const findings = 'contrib/opus/FINDINGS.md';
+const findings = FINDINGS;
 const plans = [
   'contrib/opus/next_phase_recommendation_2026_10_31.md',
   ...filesUnder('contrib/opus/briefs'),
   'docs/archive/BACKLOG_2026-11-08.md',
 ];
 const records = [findings, ...plans, 'HANDOFF.md', 'NEXT.md', 'PROGRESS.md']
-  .map(file => ({ file, lines: read(file).split(/\r?\n/) }));
+  .map(file => ({ file, lines: (file === findings ? renderFindings(root) : read(file)).split(/\r?\n/) }));
 const statuses = ['UNCITED', 'CITED-FINDINGS', 'CITED-PLAN', 'CITED-OTHER'];
 
 // Preserve readable punctuation while guaranteeing ASCII in generated artifacts.
