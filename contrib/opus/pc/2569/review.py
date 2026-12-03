@@ -78,7 +78,7 @@ def save_sheet(review, code, output, labels, rows):
         raise ValueError(f'{output}: provenance strip overlaps a frame')
 
 
-def pc_pairs(before, after, pair_root):
+def pc_pairs(before, after, pair_root, commits):
     ranked = (pair_root / 'skies.txt').read_text(encoding='utf-8').splitlines()
     sky, = [line.split()[0] for line in ranked if line.endswith('   darkest')]
     folders = (before, after)
@@ -96,7 +96,7 @@ def pc_pairs(before, after, pair_root):
                 path, length = run[code, cam]
                 images.append(ship_crop(review.open(path).convert('RGB'), length, cam))
             sources = review.take_sources()
-            if [s['source_commit'] for s in sources] != [before.name, after.name] or not all(
+            if [s['source_commit'] for s in sources] != list(commits) or not all(
                 valid_pc_source(s) for s in sources
             ):
                 raise ValueError(f'{code} camera {cam}: unpinned capture')
@@ -248,12 +248,18 @@ if __name__ == '__main__':
     pc = sub.add_parser('pc')
     for name in ('before', 'after', 'pair_root'):
         pc.add_argument(name, type=Path)
+    # The bench names run folders by the 8-character pin; the sidecars carry the full commit.
+    pc.add_argument('--before-commit', required=True)
+    pc.add_argument('--after-commit', required=True)
     cloud = sub.add_parser('cloud')
     cloud.add_argument('frames', type=Path)
     cloud.add_argument('out', type=Path)
     cloud.add_argument('--draft', action='store_true')
     args = parser.parse_args()
     if args.mode == 'pc':
-        pc_pairs(args.before, args.after, args.pair_root)
+        for folder, full in ((args.before, args.before_commit), (args.after, args.after_commit)):
+            if len(full) != 40 or not full.startswith(folder.name):
+                raise SystemExit(f'{folder}: folder does not name the 8-character pin of {full}')
+        pc_pairs(args.before, args.after, args.pair_root, (args.before_commit, args.after_commit))
     else:
         sys.exit(0 if cloud_review(args.frames, args.out, args.draft) else 1)

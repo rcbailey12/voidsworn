@@ -40,13 +40,16 @@ set "BENCH_RC=%ERRORLEVEL%"
 popd
 if not "%BENCH_RC%"=="0" exit /b %BENCH_RC%
 
-set "PAIR_ROOT=%LB_SHEETS%\%BEFORE_SHA%_vs_%AFTER_SHA%"
+rem The bench names runs and sheets by the 8-character pins (look_bench.bat :run_path).
+set "BEFORE_SHORT=%BEFORE_SHA:~0,8%"
+set "AFTER_SHORT=%AFTER_SHA:~0,8%"
+set "PAIR_ROOT=%LB_SHEETS%\%BEFORE_SHORT%_vs_%AFTER_SHORT%"
 set "JW=%SRC%\tools\pc\job_wrap.bat"
 call "%JW%" init "%PAIR_ROOT%\pilots" "2569" "pil"
 if errorlevel 1 exit /b 1
 set "JW_STEP=match pilot crops at 170 and 26"
 set "JW_EXPECT=%PAIR_ROOT%\pilots\pairs.txt"
-call "%JW%" run 90 "%JW_PIL%" -B "%~dp0review.py" pc "%LB_HOME%\runs\%BEFORE_SHA%" "%LB_HOME%\runs\%AFTER_SHA%" "%PAIR_ROOT%" > "%PAIR_ROOT%\pilots\pair_log.txt" 2>&1
+call "%JW%" run 90 "%JW_PIL%" -B "%~dp0review.py" pc "%LB_HOME%\runs\%BEFORE_SHORT%" "%LB_HOME%\runs\%AFTER_SHORT%" "%PAIR_ROOT%" --before-commit %BEFORE_SHA% --after-commit %AFTER_SHA% > "%PAIR_ROOT%\pilots\pair_log.txt" 2>&1
 call "%JW%" end
 if errorlevel 1 exit /b 1
 echo Pilot pairs and effect moments: "%PAIR_ROOT%"
