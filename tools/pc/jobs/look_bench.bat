@@ -20,6 +20,7 @@ rem   LB_RUN_NAME  the run folder name for AFTER (use with LB_PRE_RUN). A differ
 rem   LB_QUIET     1: do not open the sheets folder at the end
 rem   LB_SHEETS    optional parent folder for the revision-labelled sheets
 rem   LB_FRESH     1: use a private off-slot copy. Relay must verify before that copy is removed.
+rem   LB_RESULT_ID optional caller token written to status.txt only when this invocation passes
 rem Issue 1194: every step runs through job_wrap.bat (the installed main watchdog in tools_live, a GPU label on each claim,
 rem PC_GPU_ISSUE, default look_bench). Godot and a Python with Pillow are checked before any clone; a failed step stops it.
 rem LB_HOME\done.txt says PASS or FAILED: <steps> and the exit code is 0 only on PASS.
@@ -43,6 +44,18 @@ set "BEFORE=%~2"
 set "GOWAIT=%~3"
 if "%AFTER%"=="" set "AFTER=origin/main"
 if not exist "%LB_HOME%" mkdir "%LB_HOME%"
+rem Take the home lock before touching status, tools.cmd or scratch_path.txt.
+set "LB_ENTERED="
+call :home_locked 8>"%LB_HOME%\.voidsworn-run-active"
+set "LB_EXIT=%ERRORLEVEL%"
+if not defined LB_ENTERED (
+  echo FAILED: could not lock LB_HOME "%LB_HOME%". Another capture may be using it.
+  exit /b 2
+)
+exit /b %LB_EXIT%
+
+:home_locked
+set "LB_ENTERED=1"
 set "ST=%LB_HOME%\status.txt"
 echo look bench start %date% %time% after=%AFTER% before=%BEFORE% > "%ST%"
 if defined PC_GPU_QUEUE_TOKEN (
@@ -98,11 +111,6 @@ if exist "%~dp0..\scratch_done.ps1" powershell -NoProfile -ExecutionPolicy Bypas
 exit /b %RUN_EL%
 
 :run_tools
-rem Keep the result folders out of the janitor while the bench is using or relaying them.
-call :run_locked 8>"%LB_HOME%\.voidsworn-run-active"
-exit /b %ERRORLEVEL%
-
-:run_locked
 if /i not "%GOWAIT%"=="go" goto gook
 echo waiting for %VT%\look_bench\go.txt >> "%ST%"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\runner_common.ps1" wait-file "%VT%\look_bench\go.txt" 28800 >> "%ST%" 2>&1
@@ -254,7 +262,9 @@ call :release_checkout
 echo look bench done %date% %time% >> "%ST%"
 rem done PASS or done FAILED: <steps>, then all done, in status.txt and done.txt; the exit code follows.
 call "%JW%" end
-exit /b %ERRORLEVEL%
+set "LB_FINISH_RC=%ERRORLEVEL%"
+if "%LB_FINISH_RC%"=="0" if defined LB_RESULT_ID >> "%ST%" echo look bench PASS %LB_RESULT_ID%
+exit /b %LB_FINISH_RC%
 
 :release_checkout
 if not defined LB_OWN_SLOT exit /b 0

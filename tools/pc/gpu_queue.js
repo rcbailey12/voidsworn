@@ -72,7 +72,8 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     }
     // Startup recovery uses the inherited log handle to detect a live batch.
     fd = fs.openSync(log, 'a');
-    append(log, `started, build tools=${toolStamp(root, 'build/tools_version.txt')} tools_live=${toolStamp(root, 'tools_live/current.txt')}`);
+    const toolsVersion = process.env.PC_PREPARED_TOOLS_VERSION || toolStamp(root, 'tools_live/current.txt');
+    append(log, `started, build tools=${toolStamp(root, 'build/tools_version.txt')} tools_live=${toolsVersion}`);
     if (staged) append(log, 'staged job started without a GPU booking; the watchdog admits each render');
     let code = 1;
     try {
