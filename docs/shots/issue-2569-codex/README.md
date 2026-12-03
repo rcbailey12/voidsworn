@@ -1,6 +1,6 @@
 # R523/R526 value layout pilots (Option A, opt-in)
 
-Option B (faction colour bands) is removed. Option A separates stern, midship and bow by value, with a small polished focal area on the nose. The authored colours, recesses and close-up surface detail still carry the faction identity. Under R526, the new finish ships only once a whole faction has it, so A is **opt-in for the six pilot recipes only** (`V16_37`/`S10`, `H10_23`/`H10`, `D21_23`/`E12`, `C14s_23`/`A19`, `I15_11`/`GP1`, `B20_11`/`C13`). Leaving `R209_PAINT_VARIANT` unset keeps the old finish on every recipe, pilots included.
+Option B (faction colour bands) is removed. Option A moves value from the aft and recessed surfaces to exposed armour and the bow. The neutral value layout acts on the finished hull and fittings, after their own texture and wear layers, so it survives at camera 170. It leaves the authored material colours in place. Under R526, the new finish ships only once a whole faction has it, so A is **opt-in for the six pilot recipes only** (`V16_37`/`S10`, `H10_23`/`H10`, `D21_23`/`E12`, `C14s_23`/`A19`, `I15_11`/`GP1`, `B20_11`/`C13`). Leaving `R209_PAINT_VARIANT` unset keeps the old finish on every recipe, pilots included.
 
 Use the capture scripts below to preview Option A. They set `R209_PAINT_VARIANT=contrast_a` and an isolated `R209_CONTRAST_PREVIEW_ROOT`. A requires a readable pilot recipe in `R209_SHIP` with the exact pilot `cell` and `sheet`. An inherited variant flag alone fails. `R209_PAINT_VARIANT=control` still selects the old finish for comparison, and `contrast_b` is rejected.
 
@@ -8,9 +8,9 @@ Stage 7 and the installer refuse artifacts marked `contrast_a`, even after the f
 
 | Hull | Faction | Option A finish detail (preserves existing colour scheme) |
 | --- | --- | --- |
-| V16_37 | Sunward Crusade (`voidsworn`) | Neutral forged-iron plate value and roughness/metal steps across triangular plates and islands, chamfered seam lips catching light, bright forged-iron architectural bevels, deeper carbon-soot recesses, and gentle prow-to-stern value support (zero hue) |
+| V16_37 | Sunward Crusade (`voidsworn`) | Neutral forged-iron plate value and roughness/metal steps across triangular plates and islands, chamfered seam lips catching light, bright forged-iron prow and deeper carbon-soot recesses |
 | H10_23 | Meridian Directorate (`hegemony`) | Symmetric machined panel value and satin-vs-brushed roughness variation on the straight grid and authored slabs, crisper seam relief and chamfers, clean titanium bevel catchlights under the `#626d7d` cap, and deeper recessed module channels |
-| D21_23 | Eclipse (`deathless`) | Mirrored obsidian-to-dusk-violet monolith slab value and sheen steps, sharpened hairline seam relief, tight cool violet-metal bevel catchlights, deeper recesses, and gentle prow-to-stern value support above the `0.400` `detail_check` floor |
+| D21_23 | Eclipse (`deathless`) | Mirrored obsidian-to-dusk-violet monolith slabs with more exposed finish on their crowns and forward arcs, deeper overlaps, and the same fine seams and corona |
 | C14s_23 | Ashfall Hullbreakers (`corsair`) | Keeps brick-red, dried-blood, soot, and salvaged grey/violet trophy plates intact while boosting per-plate matte-vs-oily roughness and value steps, heavier riveted seam relief, chipped bare-steel bevel catchlights, and deeper oil-soot recesses |
 | I15_11 | Glasswrights (`ithar`) | Keeps warm-white I8_37 pearl and single-colour jewel leaves (R431, `hull.py` skew removed); adds glossier unetched pearl vs crisper frosted prism-etching bands (`depth=0, groove=0`), clean cool-pearl optical overlap depth between ribbons, and crisper raised dark leading and hammered glass facets (no wear, no grime) |
 | B20_11 | The Chorus (`chorus`) | Keeps olive-umber hide and weathered bone-to-horn carapace with `metal=0.0` everywhere (no metallic wear); strengthens wet crevice gloss vs dry chalky horn, per-scute tone separation, dry sun-bleached bone lips and keratin ridge relief, and deeper wet hide folds |
@@ -49,7 +49,9 @@ On a cloud or CPU Blender 4.5 worker with Pillow and SciPy, run from a clean che
 python contrib/opus/pc/2569/cloud_direction.py /path/to/blender /path/to/review/shots --metrics /path/to/metrics.json --check-detail
 ```
 
-Use `--pilot V16_37` to try one hull first. The script prints mean absolute RGB difference over shared opaque ship pixels. Cycles approximates the game lights and does not reproduce Forward+ reflections or post-processing. Each sheet shows camera 170 at true pixels from the 1920x1080 game framing, camera 26 and a close hero view. Control is today's finish on the same rebuild, not the live install. The provenance box sits below the pictures (`1040 x 707`).
+Use `--pilot V16_37` to try one hull first. The camera 170 check uses shared opaque ship pixels before any crop enlargement. The bow, midship and stern are equal thirds along the ship's horizontal extent. A second geometry pass marks exterior atlas coverage, baked occlusion and the face's angle to the key light. Sunlit armour uses AO of at least 0.90 and key incidence of at least 0.65. Recess shadows use AO of at most 0.65 and key incidence of at most 0.55 to leave out lit shoulders. Both colours are sampled over the same masks using Rec. 709 display luma. The mean absolute RGB difference uses every shared opaque ship pixel. The command returns nonzero if any of the four camera 170 gates fails.
+
+Cycles approximates the game lights and does not reproduce Forward+ reflections or post-processing. The sheets pair Control (today's finish on the same rebuild, not the live install) and A. Camera 170 is shown at 3x nearest-neighbour from the 1920x1080 game framing. Camera 26 and the hero view are tight native-pixel crops. The renderer splits a sheet in two if it would exceed 720 px. The footer names the source commit and stage. If rendered before the runner's commit, the footer says local edits and the sidecar retains the exact source file hashes.
 
 ## Board pick on the PC
 

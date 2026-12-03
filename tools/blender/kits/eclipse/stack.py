@@ -51,11 +51,18 @@ AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
     armour=('shade', 'shade2', 'violet', 'mauve', 'lilac'),
     part_armour=('shade', 'shade2', 'violet', 'mauve', 'lilac'),
-    recess=('dark', 'bell', 'gunv', 'iron'),
-    shadow=.35,
+    recess=('dark', 'bell', 'gunv', 'iron', 'steel'),
+    shadow=.12,
+    shelter=.99,
+    shelter_reach=.50,
+    shelter_ramp=(.81, .90),
+    exposed_value=11.3,
+    crown_ramp=(.67, .94),
+    waist_crown=.075,
+    flank_depth=.61,
     # Give the near-black forward shade arcs enough lift to read beside the reactor.
-    steps=((-.23, -.12), (.08, .18)),
-    gains=(.40, 1.00, 2.95),
+    steps=((-.26, -.16), (.14, .21)),
+    gains=(.05, .045, 16.4),
     bow_value=.64,
     bow_polish=.14,
     # Monolith slab finish: high slab value & sheen contrast, sharp hairline relief, tight cool violet-metal bevels.

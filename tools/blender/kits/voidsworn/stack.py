@@ -38,10 +38,14 @@ CONTRAST_PILOT = dict(
     armour=('siron', 'sworn'),
     part_armour=('siron', 'sworn', 'siron_gun', 'siron_radiator', 'sworn_gun', 'sworn_radiator'),
     recess=('siron2', 'dark', 'siron2_gun', 'siron2_radiator', 'siron2_engine'),
-    shadow=.42,
+    shadow=.25,
+    shelter=.94,
+    shelter_reach=.50,
+    shelter_ramp=(.64, .90),
+    exposed_value=.99,
     # Stern, midship and bow value masses, then a brighter, smoother exposed nose.
-    steps=((-.24, -.13), (.13, .25)),
-    gains=(.48, 1.20, 2.05),
+    steps=((-.26, -.16), (.07, .18)),
+    gains=(.29, .67, 4.0),
     bow_value=.48,
     bow_polish=.12,
     # Forged-iron finish detail: crisp plate value & sheen contrast, chamfered seams, bright forged bevels, deep soot.

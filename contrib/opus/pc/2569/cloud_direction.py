@@ -16,6 +16,41 @@ from review import CLOUD, PILOTS, ROOT, SIDES, close_size, cloud_sheets  # noqa:
 from picture_provenance import open_picture, stamp_file  # noqa: E402
 
 
+LIMITS = dict(bow_over_mid=25, armour_over_recess=30, mean_shift=10, mean_abs=12)
+
+
+def value_blocks(control, option, opaque, regions):
+    """Measure display luma using the same, colour-independent regions for both paints."""
+    import numpy as np
+    paint, ao, key_facing = regions[..., :3].transpose(2, 0, 1)
+    _, x = np.nonzero(opaque)
+    station = (np.arange(opaque.shape[1]) - x.min()) / max(1, x.max() - x.min())
+    masks = dict(
+        ship=opaque,
+        stern=opaque & (station < 1 / 3),
+        mid=opaque & (station >= 1 / 3) & (station < 2 / 3),
+        bow=opaque & (station >= 2 / 3),
+        armour=opaque & (paint >= 250) & (ao >= 230) & (key_facing >= 166),
+        # A sheltered chamfer can still face the key. Count the shadow side of
+        # those pockets, not their illuminated shoulders.
+        recess=opaque & (paint >= 250) & (ao <= 166) & (key_facing <= 140),
+    )
+    values = {}
+    for side, rgb in [('control', control), ('contrast_a', option)]:
+        luma = rgb[..., :3] @ np.array([.2126, .7152, .0722], dtype=np.float32)
+        values[side] = {}
+        for block, mask in masks.items():
+            if mask.sum() < 8:
+                raise ValueError(f'Camera 170: fewer than eight {block} pixels')
+            values[side][block] = float(luma[mask].mean())
+    a, c = values['contrast_a'], values['control']
+    values['bow_over_mid'] = a['bow'] - a['mid']
+    values['armour_over_recess'] = a['armour'] - a['recess']
+    values['mean_shift'] = a['ship'] - c['ship']
+    values['pixels'] = {block: int(mask.sum()) for block, mask in masks.items()}
+    return values
+
+
 def measure_diffs(frames, pilots):
     """Measure non-background ship silhouette RGB diffs (0..255) for Option A vs Control."""
     import numpy as np
@@ -39,6 +74,17 @@ def measure_diffs(frames, pilots):
                     ship_px=int(mask.sum()),
                 ),
             )
+            if view == '170':
+                from PIL import Image
+                with Image.open(frames / code / 'contrast_a' / 'regions.png') as im:
+                    blocks = value_blocks(control, option, mask, np.asarray(im))
+                rows[view]['value_blocks'] = blocks
+                rows[view]['pass'] = (
+                    blocks['bow_over_mid'] >= LIMITS['bow_over_mid']
+                    and blocks['armour_over_recess'] >= LIMITS['armour_over_recess']
+                    and abs(blocks['mean_shift']) <= LIMITS['mean_shift']
+                    and float(d.mean()) >= LIMITS['mean_abs']
+                )
         summary[code] = rows
         c170 = rows['170']['a_vs_control']
         c26 = rows['26']['a_vs_control']
@@ -50,13 +96,19 @@ def measure_diffs(frames, pilots):
             f'hero mean={hero["mean_abs"]} (p90 {hero["p90"]})',
             flush=True,
         )
+        blocks = rows['170']['value_blocks']
+        for side in SIDES:
+            print(f'{code} {side} luma: ' + ', '.join(
+                f'{name}={val:.2f}' for name, val in blocks[side].items()), flush=True)
+        verdict = 'PASS' if rows['170']['pass'] else 'FAIL'
+        print(f'{code} {verdict}: bow-mid={blocks["bow_over_mid"]:.2f}, '
+              f'armour-recess={blocks["armour_over_recess"]:.2f}, '
+              f'whole ship shift={blocks["mean_shift"]:+.2f}', flush=True)
     return summary
 
 
 def child(work, frames, config):
     import bpy
-    from bpy_extras.object_utils import world_to_camera_view
-    from mathutils import Vector
     import runpy
 
     def cpu(scene):
@@ -67,18 +119,31 @@ def child(work, frames, config):
     sys.path.insert(0, str(r209))
     import cycles_devices
     cycles_devices.configure_cycles_device = cpu
+    if 'paint_stack' in sys.modules:
+        # The stack imports this function by name, so an in-process caller may
+        # already have the original device selector cached.
+        sys.modules['paint_stack'].configure_cycles_device = cpu
     sys.argv = [str(r209 / 'bake_sheet.py'), '--', str(work), 'none', 'none', config['cell'], '1024', '8']
     runpy.run_path(sys.argv[0], run_name='__main__')
     result = json.loads((work / (config['cell'] + '.json')).read_text())
     want = os.environ['R209_PAINT_VARIANT']
     if (result['paint'].get('paint_variant', '') != want or result['paint']['device'] != 'CPU'
             or (result['res'], result['parts_res']) != (1024, 1024)):
-        raise RuntimeError(f'Bake report mismatch: got paint_variant={result["paint"].get("paint_variant")!r}, expected {want!r}')
+        raise RuntimeError(f'Bake report mismatch: paint={result["paint"].get("paint_variant")!r}, '
+                           f'device={result["paint"]["device"]}, size={result["res"]}/{result["parts_res"]}; '
+                           f'expected {want!r}, CPU, 1024/1024')
     if os.environ.get('R209_CHECK_DETAIL') == '1':
         import detail_check
         rc = detail_check.main(str(work), config['cell'], os.environ['R209_SHIP'])
         if rc != 0:
             raise RuntimeError(f'{config["cell"]} {want or "control"} failed detail_check')
+    render_views(frames, config['cell'], want)
+
+
+def render_views(frames, cell, side):
+    import bpy
+    from bpy_extras.object_utils import world_to_camera_view
+    from mathutils import Vector
 
     sc = bpy.context.scene
     sun_code = (ROOT / 'godot' / 'render' / 'look.gd').read_text(encoding='utf-8')
@@ -92,6 +157,10 @@ def child(work, frames, config):
     sc.cycles.device = 'CPU'
     sc.cycles.samples = 24
     sc.cycles.use_denoising = True
+    # The fleet bench has a key, a fill and ambient/sky lighting. It does not
+    # bounce freshly lit armour into its own recesses as a Cycles path would.
+    sc.cycles.diffuse_bounces = 0
+    sc.cycles.glossy_bounces = 1
     sc.render.image_settings.file_format = 'PNG'
     sc.render.image_settings.color_mode = 'RGBA'
     sc.render.film_transparent = True
@@ -113,6 +182,8 @@ def child(work, frames, config):
         obj = bpy.data.objects.new(name, lamp)
         sc.collection.objects.link(obj)
         obj.rotation_euler = Vector((x, -z, y)).to_track_quat('-Z', 'Y').to_euler()
+        if name == 'KEY':
+            to_key = -Vector((x, -z, y)).normalized()
 
     # The stage 5 ship has unit length, +X bow and +Z up. Match the bench's level-zero facing.
     corners = [o.matrix_world @ Vector(p) for o in sc.objects if o.type == 'MESH' and o.get('role') != 'interior'
@@ -157,6 +228,62 @@ def child(work, frames, config):
         sc.render.filepath = str(path)
         bpy.ops.render.render(write_still=True)
         stamp_file(path, CLOUD, repo=ROOT, new_render=True)
+        if view == '170' and side == 'contrast_a':
+            render_regions(sc, cell, to_key, frames / 'regions.png')
+
+
+def render_regions(scene, cell, to_key, path):
+    """Data render of exterior atlas coverage, baked AO and unbumped key incidence."""
+    materials = {mat for obj in scene.objects if obj.type == 'MESH' for mat in obj.data.materials
+                 if mat and mat.use_nodes}
+    outputs = []
+    for mat in materials:
+        nt = mat.node_tree
+        out = next(node for node in nt.nodes if node.type == 'OUTPUT_MATERIAL' and node.is_active_output)
+        old = out.inputs['Surface'].links[0].from_socket
+        nodes = []
+
+        def add(kind):
+            node = nt.nodes.new(kind)
+            nodes.append(node)
+            return node
+
+        emission = add('ShaderNodeEmission')
+        emission.inputs['Color'].default_value = (0, 0, 0, 1)
+        if mat.name in (f'{cell}_hull_mat', f'{cell}_parts_mat'):
+            orm = next(n for n in nt.nodes if n.type == 'TEX_IMAGE' and n.image.name.endswith('_orm'))
+            separate = add('ShaderNodeSeparateColor')
+            nt.links.new(orm.outputs['Color'], separate.inputs[0])
+            geo = add('ShaderNodeNewGeometry')
+            dot = add('ShaderNodeVectorMath')
+            dot.operation = 'DOT_PRODUCT'
+            nt.links.new(geo.outputs['Normal'], dot.inputs[0])
+            dot.inputs[1].default_value = to_key
+            rgb = add('ShaderNodeCombineColor')
+            rgb.inputs[0].default_value = 1
+            nt.links.new(separate.outputs[0], rgb.inputs[1])
+            nt.links.new(dot.outputs['Value'], rgb.inputs[2])
+            nt.links.new(rgb.outputs[0], emission.inputs['Color'])
+        nt.links.new(emission.outputs[0], out.inputs['Surface'])
+        outputs.append((nt, out, old, nodes))
+
+    import bpy
+    settings = scene.view_settings
+    view, samples, denoise = settings.view_transform, scene.cycles.samples, scene.cycles.use_denoising
+    try:
+        settings.view_transform = 'Raw'
+        scene.cycles.samples = 12
+        scene.cycles.use_denoising = False
+        scene.render.filepath = str(path)
+        bpy.ops.render.render(write_still=True)
+    finally:
+        settings.view_transform = view
+        scene.cycles.samples = samples
+        scene.cycles.use_denoising = denoise
+        for nt, out, old, nodes in outputs:
+            for node in nodes:
+                nt.nodes.remove(node)
+            nt.links.new(old, out.inputs['Surface'])
 
 
 def main():
@@ -175,7 +302,7 @@ def main():
         for code in pilots:
             recipe = PILOTS[code]
             env = dict(os.environ, R209_SHIP=str(ROOT / 'tools' / 'recipe' / 'ships' / f'{recipe}.json'),
-                       R209_PARTS_RES='1024', PYTHONDONTWRITEBYTECODE='1')
+                       R209_PARTS_RES='1024', PYTHONDONTWRITEBYTECODE='1', CUDA_VISIBLE_DEVICES='-1')
             if args.check_detail:
                 env['R209_CHECK_DETAIL'] = '1'
             env.pop('GW_MIX', None)
@@ -201,6 +328,8 @@ def main():
         if args.metrics:
             args.metrics.parent.mkdir(parents=True, exist_ok=True)
             args.metrics.write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8')
+        if any(not result['170']['pass'] for result in summary.values()):
+            raise SystemExit(1)
 
 
 if __name__ == '__main__':

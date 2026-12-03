@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 import sys
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -151,12 +151,70 @@ def pc_sheets(out):
 
 
 def cloud_sheets(frames, out, pilots=PILOTS):
+    views = {'170': 'Camera 170 | 3x nearest-neighbour', '26': 'Camera 26 | native pixels',
+             'hero': 'Close hero | native pixels'}
+    top, row_title, footer, gap = 64, 23, 108, 8
+
+    def height(rows):
+        return top + sum(row_title + imgs[0].height + gap for _, imgs, _ in rows) + footer
+
     for code in pilots:
-        images = {side: {label: frames / code / side / f'{view}.png'
-                         for view, label in [('170', '170 | true pixels'), ('26', '26 | fitted for sheet'),
-                                             ('hero', 'Close hero | fitted for sheet')]}
-                  for side in SIDES}
-        sheet(out / f'{code}_cloud_direction.png', code, images, CLOUD)
+        rows = []
+        for view, label in views.items():
+            review = Review(CLOUD)
+            imgs = tuple(review.open(frames / code / side / f'{view}.png').convert('RGBA') for side in SIDES)
+            sources = review.take_sources()
+            if any(rec['stage'] != CLOUD for rec in sources) or len({rec['source_commit'] for rec in sources}) != 1:
+                raise ValueError(f'{code} camera {view}: mismatched stage or source commit')
+            boxes = [im.getchannel('A').getbbox() for im in imgs]
+            if any(box is None for box in boxes) or imgs[0].size != imgs[1].size:
+                raise ValueError(f'{code} camera {view}: frames must share framing and contain a ship')
+            left, top_px = (min(box[i] for box in boxes) for i in (0, 1))
+            right, bottom = (max(box[i] for box in boxes) for i in (2, 3))
+            if left == 0 or top_px == 0 or right == imgs[0].width or bottom == imgs[0].height:
+                raise ValueError(f'{code} camera {view}: ship touches the render border')
+            crop = (left - 2, top_px - 2, right + 2, bottom + 2)
+            fitted = []
+            for im in imgs:
+                im = im.crop(crop)
+                im = Image.alpha_composite(Image.new('RGBA', im.size, '#141a23'), im).convert('RGB')
+                if view == '170':
+                    im = im.resize((im.width * 3, im.height * 3), Image.Resampling.NEAREST)
+                fitted.append(im)
+            rows.append((label, fitted, sources))
+
+        if height(rows) <= 720:
+            pages = [rows]
+        else:
+            splits = [(rows[:1], rows[1:]), (rows[:2], rows[2:]), (rows[::2], rows[1:2])]
+            pages = next((split for split in splits if all(height(page) <= 720 for page in split)), None)
+            if pages is None:
+                raise ValueError(f'{code}: native crops exceed two 720px sheets')
+
+        for index, page in enumerate(pages, 1):
+            cell_w = max(285, max(imgs[0].width for _, imgs, _ in page))
+            board = Image.new('RGB', (2 * cell_w + 3 * gap, height(page)), '#191e27')
+            draw = ImageDraw.Draw(board)
+            font = ImageFont.load_default(size=14)
+            source = page[0][2][0]['source_commit']
+            draw.text((gap, 8), f'{code} | {CLOUD} | {source[:12]} | {index}/{len(pages)}',
+                      fill='#eeeee9', font=font)
+            for col, side in enumerate(SIDES):
+                x = gap + col * (cell_w + gap)
+                draw.text((x, 38), SIDES[side], fill='#f5d18c', font=font)
+            y = top
+            for label, imgs, _ in page:
+                draw.text((gap, y + 2), label, fill='#e1e4e9', font=font)
+                for col, im in enumerate(imgs):
+                    x = gap + col * (cell_w + gap) + (cell_w - im.width) // 2
+                    board.paste(im, (x, y + row_title))
+                y += row_title + imgs[0].height + gap
+            suffix = '' if index == 1 else f'_{index}'
+            path = out / f'{code}_cloud_direction{suffix}.png'
+            sources = [rec for _, _, records in page for rec in records]
+            record = Review(CLOUD).save(board, path, sources=sources, commit_label_only=True)
+            if record['stamp_box'][1] < y:
+                raise ValueError(f'{path}: provenance strip overlaps the pictures')
 
 
 if __name__ == '__main__':

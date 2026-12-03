@@ -234,9 +234,9 @@ def colour(c, stack, zone, group, col):
     if not _in_armour(profile, zone, group):
         return col
 
-    # Broad flanks (nz ~ 0) carry ~92 percent of the finish response at the 34-degree battle camera;
-    # only deep downward belly faces fade back to grounded shadow.
-    upper = ramp(nt, c.nz, -0.70, 0.15)
+    # Keep the value change on the broad flanks, not just the upward-facing skin.
+    # Only deep downward belly faces fade back to their original finish.
+    upper = ramp(nt, c.nz, -0.85, -0.10)
     warp = profile.get('warp', 0.0)
     x = station(c, warp)
 
@@ -263,6 +263,31 @@ def colour(c, stack, zone, group, col):
         odd = math_(nt, 'MODULO', c.shell_module, 2.0)
         mstep = math_(nt, 'ADD', 1.0 - mod_val * 0.5, math_(nt, 'MULTIPLY', odd, mod_val))
         face_gain = math_(nt, 'MULTIPLY', face_gain, mstep)
+
+    if (shelter := profile.get('shelter', 0.0)) > 0.0:
+        # Occlusion separates overlaps and deep joins from open faces even when
+        # both use the same material. Let larger overhangs count on deeper hulls.
+        occ = c.ao
+        if (reach := profile.get('shelter_reach', 0.0)) > 0.0:
+            occ = math_(nt, 'MULTIPLY', occ,
+                        math_(nt, 'ADD', 1.0 - reach, math_(nt, 'MULTIPLY', c.aol, reach)))
+        open_face = ramp(nt, occ, *profile.get('shelter_ramp', (.48, .93)))
+        face_gain = math_(nt, 'MULTIPLY', face_gain,
+                          math_(nt, 'ADD', 1.0 - shelter, math_(nt, 'MULTIPLY', open_face, shelter)))
+        if (lift := profile.get('exposed_value', 0.0)) > 0.0:
+            # Exposed crowns carry a lighter finish without lifting the flank or
+            # baking in a light direction that would be wrong when the ship turns.
+            crown = math_(nt, 'MULTIPLY', ramp(nt, c.nz, *profile.get('crown_ramp', (.45, .88))), open_face)
+            if (waist := profile.get('waist_crown', 1.0)) < 1.0:
+                aft, fore = profile['steps']
+                end = math_(nt, 'MAXIMUM', ramp(nt, x, *reversed(aft)), ramp(nt, x, *fore))
+                crown = math_(nt, 'MULTIPLY', crown,
+                              math_(nt, 'ADD', waist, math_(nt, 'MULTIPLY', end, 1.0 - waist)))
+            face_gain = math_(nt, 'ADD', face_gain, math_(nt, 'MULTIPLY', crown, lift))
+        if (depth := profile.get('flank_depth', 0.0)) > 0.0:
+            flank = ramp(nt, c.nz, .02, .66)
+            face_gain = math_(nt, 'MULTIPLY', face_gain,
+                              math_(nt, 'ADD', 1.0 - depth, math_(nt, 'MULTIPLY', flank, depth)))
 
     # Roll off the lift before any channel clips in the atlas. Using one gain for all
     # three channels keeps the underlying material's hue, even for bright pearl or bone.

@@ -33,14 +33,19 @@ from paint_colors import LIGHT_GAIN, battle_lift, lin as _lin
 AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
     # Keep salvaged grey (pale) and violet Eclipse trophy plates out of the value flow.
-    armour=('soot', 'iron', 'rust', 'blood'),
-    part_armour=('soot', 'iron', 'rust', 'blood', 'slit_frame'),
+    armour=('soot', 'iron', 'rust', 'blood', 'steel'),
+    part_armour=('soot', 'iron', 'rust', 'blood', 'steel', 'slit_frame'),
     recess=('soot2', 'dark', 'bell'),
-    shadow=.46,
+    shadow=.12,
+    shelter=.97,
+    shelter_reach=.50,
+    shelter_ramp=(.64, .90),
+    exposed_value=.85,
+    flank_depth=.48,
     warp=.045,
     # Stern, midship and bow value masses, then a brighter, smoother exposed nose.
-    steps=((-.23, -.12), (.13, .24)),
-    gains=(.44, 1.10, 1.92),
+    steps=((-.25, -.14), (.08, .19)),
+    gains=(.22, .42, 3.8),
     bow_value=.38,
     bow_polish=.09,
     # Salvaged quilt finish: per-plate value & matte-vs-oily roughness contrast, heavy seams, chipped metal edges.

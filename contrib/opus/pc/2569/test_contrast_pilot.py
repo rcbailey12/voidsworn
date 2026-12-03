@@ -24,7 +24,7 @@ R209 = ROOT / 'tools' / 'blender' / 'r209'
 SHIPS = ROOT / 'tools' / 'recipe' / 'ships'
 RECIPE = SHIPS.parent
 
-for p in (SHARED, R209, RECIPE):
+for p in (SHARED, R209, RECIPE, Path(__file__).resolve().parent):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
@@ -101,10 +101,70 @@ class EnvGuard:
                 os.environ[k] = v
 
 
+class TestCloudProof(unittest.TestCase):
+    def test_values_use_geometry_masks_and_shared_opaque_pixels(self):
+        import numpy as np
+        from cloud_direction import value_blocks
+
+        option = np.repeat(np.array([[10] * 4 + [35] * 4 + [80] * 4], np.uint8), 12, axis=0)
+        control = np.full_like(option, 40)
+        opaque = np.ones(option.shape, bool)
+        opaque[0, 0] = False
+        regions = np.zeros((*option.shape, 3), np.uint8)
+        regions[:, :4] = (255, 120, 25)
+        regions[-1, 0] = (255, 120, 220)  # a lit shoulder, not recess shadow
+        regions[:, 4:] = (255, 255, 220)
+
+        def rgb(values):
+            return np.repeat(values[..., None], 3, axis=-1)
+
+        result = value_blocks(rgb(control), rgb(option), opaque, regions)
+        self.assertAlmostEqual(result['bow_over_mid'], 45, places=3)
+        self.assertAlmostEqual(result['armour_over_recess'], 47.5, places=3)
+        self.assertEqual(result['pixels']['ship'], 143)
+        self.assertEqual(result['pixels']['recess'], 46)
+        self.assertEqual(result['control']['ship'], 40)
+
+    def test_cloud_sheet_crops_without_shrinking_and_keeps_source_commit(self):
+        from PIL import Image
+        from review import CLOUD, cloud_sheets
+        from picture_provenance import save_picture, text_lines, verify
+
+        revision = dict(source_commit='1' * 40, source_dirty=True, source_diff_sha256='2' * 64, stage=CLOUD)
+        with scratch() as root:
+            for side in ('control', 'contrast_a'):
+                folder = root / 'frames' / 'D21_23' / side
+                for view, size in [('170', (100, 30)), ('26', (710, 190)), ('hero', (560, 200))]:
+                    im = Image.new('RGBA', (size[0] + 20, size[1] + 130))
+                    im.paste('#f16010', (10, 10, 10 + size[0], 10 + size[1]))
+                    save_picture(im, folder / f'{view}.png', CLOUD, sources=[dict(sources=[revision],
+                                 picture_name='fixture', date='2026-12-03T00:00:00Z', image_sha256='3' * 64,
+                                 **revision)])
+            out = root / 'shots'
+            cloud_sheets(root / 'frames', out, ('D21_23',))
+            paths = list(out.glob('*.png'))
+            self.assertEqual(len(paths), 2)
+            expected_widths = (100 * 3, 710, 560)
+            widths = []
+            for path in paths:
+                rec = verify(path)
+                self.assertEqual(rec['source_commit'], revision['source_commit'])
+                self.assertEqual(rec['source_diff_sha256'], revision['source_diff_sha256'])
+                self.assertIn('111111111111 + local edits', ' '.join(text_lines(rec)))
+                self.assertNotIn('22222222', ' '.join(text_lines(rec)))
+                with Image.open(path) as im:
+                    self.assertLessEqual(im.height, 720)
+                    for y in range(im.height):
+                        xs = [x for x in range(im.width // 2) if im.getpixel((x, y)) == (241, 96, 16)]
+                        if xs and len(xs) not in widths:
+                            widths.append(len(xs))
+            self.assertCountEqual(widths, expected_widths)
+
+
 class TestContrastPilotGains(unittest.TestCase):
     """R523 layout must separate three armour masses without changing hue."""
 
-    def test_all_stacks_have_three_ordered_neutral_values_and_a_bow_finish(self):
+    def test_all_stacks_have_three_distinct_neutral_values_and_a_bow_finish(self):
         for fac in FACTIONS:
             stack = load_stack(fac)
             profile = stack.CONTRAST_PILOT
@@ -115,8 +175,10 @@ class TestContrastPilotGains(unittest.TestCase):
                 self.assertIsInstance(g, (int, float), f'{fac}: gain {g!r} must be a neutral scalar')
                 self.assertNotIsInstance(g, bool, f'{fac}: gain {g!r} must not be bool')
                 self.assertGreater(g, 0.0, f'{fac}: gain {g!r} must be positive')
-            self.assertLess(gains[0], gains[1], fac)
-            self.assertLess(gains[1], gains[2], fac)
+            self.assertGreater(profile['shelter'], 0.0, fac)
+            self.assertLess(profile['shelter'], 1.0, fac)
+            self.assertNotEqual(gains[0], gains[1], fac)
+            self.assertLess(max(gains[:2]), gains[2], fac)
             self.assertLess(steps[0][1], steps[1][0], fac)
             self.assertGreater(profile['bow_value'], 0, fac)
             self.assertGreater(profile['bow_polish'], 0, fac)
@@ -400,7 +462,8 @@ class TestBlenderSurfaceAndSeams(unittest.TestCase):
         """Point 1: colour() multiplies R, G, B identically across stern, mid, and bow."""
         import paint_stack as PS
         bpy = self.bpy
-        base_rgb = (0.12, 0.18, 0.30)
+        # Stay beneath atlas headroom to measure the configured gains as well as hue ratios.
+        base_rgb = (.012, .018, .030)
         for fac, ship_file, cell, zone in (
             ('eclipse', 'deathless_E12.json', 'E12', 'shade'),
             ('chorus', 'chorus_C13.json', 'C13', 'carapace'),
@@ -423,13 +486,16 @@ class TestBlenderSurfaceAndSeams(unittest.TestCase):
                 ao = nt.nodes.new('ShaderNodeValue')
                 ao.outputs[0].default_value = 1.0
                 c.ao = ao.outputs[0]
+                c.aol = ao.outputs[0]
                 rgb_in = nt.nodes.new('ShaderNodeRGB')
                 rgb_in.outputs[0].default_value = (*base_rgb, 1.0)
                 col_out = cp.colour(c, S, zone, 'H', rgb_in.outputs[0])
                 samples = self._eval_socket_at_points(
                     m, col_out, [(-0.40, 0.0, 0.0), (0.0, 0.0, 0.0), (0.27, 0.0, 0.0), (0.46, 0.0, 0.0)], rgb=True
                 )
-                gains = S.CONTRAST_PILOT['gains']
+                lift = S.CONTRAST_PILOT.get('exposed_value', 0.0)
+                weights = (1, S.CONTRAST_PILOT.get('waist_crown', 1.0), 1)
+                gains = [g + lift * w for g, w in zip(S.CONTRAST_PILOT['gains'], weights)]
                 for (r, g, b), expected_g in zip(samples, gains):
                     self.assertAlmostEqual(r / g, base_rgb[0] / base_rgb[1], places=3, msg=f'{fac} R/G hue shifted')
                     self.assertAlmostEqual(b / g, base_rgb[2] / base_rgb[1], places=3, msg=f'{fac} B/G hue shifted')

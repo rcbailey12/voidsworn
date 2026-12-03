@@ -40,13 +40,17 @@ battle_lift = partial(battle_lift, FACTION)
 # them, and its wear and grime tones keep dividing by it (legacy_panel_colour below swaps them in).
 AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
-    armour=('hgrey', 'hpanel', 'htrim'),
-    part_armour=('hgrey', 'hpanel', 'htrim'),
+    armour=('hgrey', 'hpanel', 'htrim', 'hmetal'),
+    part_armour=('hgrey', 'hpanel', 'htrim', 'hmetal', 'nozzle_hgrey', 'nozzle_hpanel', 'nozzle_htrim',
+                 'nozzle_hmetal'),
     recess=('hgrey2', 'dark', 'nozzle_hgrey2'),
-    shadow=.44,
+    shadow=.24,
+    shelter=.46,
+    shelter_reach=.50,
+    exposed_value=.28,
     # Stern, midship and bow value masses, then a brighter, smoother exposed nose.
-    steps=((-.25, -.15), (.10, .23)),
-    gains=(.45, .98, 1.80),
+    steps=((-.25, -.15), (.10, .18)),
+    gains=(.22, .28, 6.0),
     bow_value=.37,
     bow_polish=.10,
     # Machined module finish: symmetric panel roughness & value steps (keep satin .10-.16 and titanium .85-.92).

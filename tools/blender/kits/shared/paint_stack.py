@@ -482,8 +482,6 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
     pw = z.get('patchwork', 0) * (1.0 if group == 'H' else S.LAYERS.get('parts_patchwork', 0.0))
     if base_image is None and pw > 0:
         col, seam = patchwork(c, S, col, pw)
-    if base_image is None:
-        col = contrast_colour(c, S, zone, group, col)
     mottle = c.noise(L['mottle_scale'], 2)
     tone_range = z.get('mottle_range', L.get('mottle_range', .03))
     col = mulc(nt, col, math_(nt, 'ADD', 1 - tone_range / 2, math_(nt, 'MULTIPLY', mottle, tone_range)))
@@ -603,6 +601,10 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
     metal_gain = math_(nt, 'SUBTRACT', 1, metal) if bare_roughness is not None else .6
     metal = math_(nt, 'ADD', metal, math_(nt, 'MULTIPLY', wear, metal_gain), clamp=True)
     height = math_(nt, 'SUBTRACT', height, math_(nt, 'MULTIPLY', wear, .1))
+    if base_image is None:
+        # Apply the broad value layout to the finished material. Grime, bare-metal
+        # wear and the stack's own tones otherwise paint back over the large masses.
+        col = contrast_colour(c, S, zone, group, col)
     nt.links.new(col, bs.inputs['Base Color']); nt.links.new(rough, bs.inputs['Roughness'])
     if isinstance(metal, float): bs.inputs['Metallic'].default_value = metal
     else: nt.links.new(metal, bs.inputs['Metallic'])

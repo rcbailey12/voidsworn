@@ -17,10 +17,14 @@ CONTRAST_PILOT = dict(
     armour=('carapace', 'chitin', 'bone'),
     part_armour=('carapace', 'chitin', 'bone'),
     recess=('flesh', 'flesh2', 'hide', 'maw', 'pore', 'pit', 'carapace_joint'),
-    shadow=.52,
+    shadow=.17,
+    shelter=.94,
+    shelter_reach=.50,
+    shelter_ramp=(.64, .90),
+    exposed_value=.95,
     # Stern, midship and bow value masses, then a brighter, smoother exposed nose.
-    steps=((-.24, -.11), (.10, .23)),
-    gains=(.51, 1.13, 1.86),
+    steps=((-.25, -.15), (.07, .18)),
+    gains=(.30, .70, 3.8),
     bow_value=.27,
     bow_polish=.07,
 )

@@ -64,12 +64,18 @@ CONTRAST_PILOT = dict(
     armour=('gw_pearl', 'gw_lance'),
     part_armour=('gw_pearl', 'gw_lance'),
     recess=('gw_smoke',),
-    shadow=.62,
+    shadow=.40,
+    shelter=.96,
+    shelter_reach=.50,
+    shelter_ramp=(.64, .86),
+    exposed_value=.81,
     # Stern, midship and bow value masses, then a brighter, smoother exposed nose.
-    steps=((-.26, -.14), (.12, .24)),
-    gains=(.65, .96, 1.22),
+    steps=((-.24, -.16), (.10, .19)),
+    gains=(1.85, .267, 4.6),
     bow_value=.10,
     bow_polish=.035,
+    glass_shadow=.24,
+    glass_fore=1.66,
 )
 SOFT_RIM = False
 # Ship exteriors Wave 1 step 1 (issue 2409, plan contrib/opus/plans/ship_exteriors_plan.md): the two-sided PBR split. Every
@@ -528,7 +534,7 @@ def _spread(nt, fac):
 def surface_layers(c, zone, tiles):
     """(colour, height, roughness, metal[, emission]) node sockets for one zone, read by paint_stack.zone_material"""
     from paint3 import math_, mixc, mulc, node, ramp
-    from contrast_pilot import active as contrast_active
+    from contrast_pilot import active as contrast_active, station
     nt = c.nt
     contrast = contrast_active()
     zero = math_(nt, 'ADD', 0.0, 0.0)
@@ -544,7 +550,7 @@ def surface_layers(c, zone, tiles):
         metal = _m(nt, 'ADD', L['metallic'], _m(nt, 'MULTIPLY', line, 1 - L['metallic']))
         # Warming round (issue 1282): the game map is rougher than the review. Godot has no clear coat, so at 0.08 the key
         # light made tiny glints hot enough to bloom into a white halo at camera 170 (PC run W1C, shot q).
-        base_rough = 0.13 if (contrast and zone == 'gw_pearl') else L['game_roughness']
+        base_rough = 0.19 if (contrast and zone == 'gw_pearl') else L['game_roughness']
         rough = _m(nt, 'SUBTRACT', base_rough, _m(nt, 'MULTIPLY', line, 0.05 if contrast else 0.04))
         # Surface relief (issue 1517 floors, Nov 21): a gentle poured ripple, so the pearl is never a flat clay sheen (issue
         # 2440: the strands and silver lines no longer stand proud of it)
@@ -613,6 +619,24 @@ def surface_layers(c, zone, tiles):
         emission = mulc(nt, tint, energy)
         body = mulc(nt, tint, L['body'])
         col = mixc(nt, L['lead_rgb'], body, lead.outputs[0])      # dark leading between the cells
+        if contrast:
+            # The glass is still the same jewel colour. We see less of its
+            # internal light under overlapping pearl and through the waist.
+            occ = math_(nt, 'MULTIPLY', c.ao, math_(nt, 'ADD', .5, math_(nt, 'MULTIPLY', c.aol, .5)))
+            open_glass = ramp(nt, occ, .61, .89)
+            station_x = station(c)
+            aft = ramp(nt, station_x, -.12, -.28)
+            fore = ramp(nt, station_x, .06, .16)
+            end_light = math_(nt, 'ADD', .54, math_(nt, 'ADD', math_(nt, 'MULTIPLY', aft, .72),
+                                                     math_(nt, 'MULTIPLY', fore, CONTRAST_PILOT['glass_fore'])))
+            glass_shadow = CONTRAST_PILOT['glass_shadow']
+            depth = math_(nt, 'ADD', glass_shadow, math_(nt, 'MULTIPLY', open_glass, 1.0 - glass_shadow))
+            col = mulc(nt, col, math_(nt, 'MULTIPLY', depth, math_(nt, 'MINIMUM', end_light, 1.0)))
+            rgb = node(nt, 'ShaderNodeSeparateColor')
+            nt.links.new(emission, rgb.inputs[0])
+            peak = math_(nt, 'MAXIMUM', rgb.outputs[0], math_(nt, 'MAXIMUM', rgb.outputs[1], rgb.outputs[2]))
+            headroom = math_(nt, 'DIVIDE', .98, math_(nt, 'MAXIMUM', peak, .001))
+            emission = mulc(nt, emission, math_(nt, 'MINIMUM', headroom, math_(nt, 'MULTIPLY', depth, end_light)))
         metal = math_(nt, 'SUBTRACT', 1.0, lead.outputs[0])
         # Surface relief (issue 1517 floors, Nov 21): raised leading between the stones, each stone tilted its own way, and
         # hammered glass in every stone, so the panels catch the light like real stained glass, never a flat print
