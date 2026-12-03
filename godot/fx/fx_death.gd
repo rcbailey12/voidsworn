@@ -160,7 +160,7 @@ uniform bool cold_soot = false;
 uniform vec3 cap_albedo = vec3(0.32);
 uniform bool chorus_rupture = false;
 uniform vec3 rupture_tissue;
-uniform vec3 rupture_bone;
+uniform vec3 rupture_chitin;
 // R367: the seam's heat in the faction's death colours (defaults for an unstyled hull).
 uniform vec3 heat_cool = vec3(0.12, 0.025, 0.013);
 uniform vec3 heat_hot = vec3(0.95, 0.40, 0.09);
@@ -189,9 +189,10 @@ void fragment() {
 		ALBEDO = rib ? vec3(0.095, 0.070, 0.040) * (0.65 + coarse * 0.35) : flesh;
 		ROUGHNESS = 0.74;
 		if (chorus_rupture) {
-			ALBEDO = rib ? rupture_bone * mix(0.70, 0.95, coarse) :
+			ALBEDO = rib ? rupture_chitin * mix(0.44, 0.95, coarse) :
 				rupture_tissue * mix(0.47, 1.12, clamp(coarse * 0.55 + fibre * 0.23 + edge * 0.22, 0.0, 1.0));
-			ROUGHNESS = rib ? 0.56 : 0.43;
+			ROUGHNESS = rib ? 0.50 : 0.43;
+			if (rib) { SPECULAR = 0.18; }
 		}
 	} else if (cap_kind == 1) {
 		// Frosted pearl glass keeps its colour even after the stored light fades.
@@ -2245,8 +2246,8 @@ static func _open_edges(indices: PackedInt32Array) -> Dictionary:
 # Neon's work audit (PR 1902, Fable M2): a piece mesh built ahead of the death carries a wreck interior stamped with the
 # time it was built, so its wreck look was fully settled on the first frame. At the break its interior surfaces take the
 # wreck interior of the death moment (fx.wreck_interior keys by it), so the look settles in over WRECK_SETTLE from then.
-static func _restamp_interiors(fx, am: ArrayMesh, pc: Dictionary) -> void:
-	if fx == null or not fx.death_story: return
+static func _restamp_interiors(fx, am: ArrayMesh, pc: Dictionary, rupture := false) -> void:
+	if fx == null or (not fx.death_story and not rupture): return
 	var si := 0
 	for sd in pc["surfs"]:
 		if bool(sd.get("interior", false)) and not sd.has("joint_face") and si < am.get_surface_count():
@@ -5220,7 +5221,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			continue
 		var am: ArrayMesh = meshes[i]
 		var stamp_start := Time.get_ticks_usec()
-		_restamp_interiors(fx, am, pc)   # built ahead: the wreck look starts at the death (PR 1902)
+		_restamp_interiors(fx, am, pc, not wet.is_empty())   # built ahead: the wreck look starts at the death (PR 1902)
 		fx.pend("split:restamp_interiors", stamp_start)
 		var cen: Vector3 = pc["cen"] if pc.has("cen") else Vector3.ZERO
 		if not pc.has("cen"):
@@ -5300,9 +5301,9 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			if not wet.is_empty():
 				mat.set_shader_parameter("chorus_rupture", true)
 				var tissue: Color = wet.tissue
-				var bone: Color = wet.bone
+				var chitin: Color = wet.chitin
 				mat.set_shader_parameter("rupture_tissue", Vector3(tissue.r, tissue.g, tissue.b))
-				mat.set_shader_parameter("rupture_bone", Vector3(bone.r, bone.g, bone.b))
+				mat.set_shader_parameter("rupture_chitin", Vector3(chitin.r, chitin.g, chitin.b))
 			if fx.quality != "low" and not organic and (s.death_big or is_main): piece_mats.append(mat)
 		wreck["mats"].append_array(piece_mats)
 		wreck["nodes"].append(node)

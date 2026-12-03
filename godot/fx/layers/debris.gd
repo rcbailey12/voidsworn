@@ -94,7 +94,7 @@ static func clear_static() -> void:
 
 # issue 2419 r4: fx.warmup draws the plate material under the loading cover (the fragments use the shared pools).
 static func warm_mats(fx) -> Array:
-	return [_plate_mat(), RUPTURE.bone_material(fx)] + RUPTURE.warm_mats(fx, ["tissue_tear", "ichor_jet"])
+	return [_plate_mat(), RUPTURE.chitin_material(fx)] + RUPTURE.warm_mats(fx, ["tissue_tear", "ichor_jet"])
 
 
 static func _plate_mat() -> ShaderMaterial:
@@ -217,7 +217,7 @@ static func organic_jet(fx, look: Dictionary, p: Vector3, n: Vector3, T: float, 
 
 
 static func organic_strut(fx, look: Dictionary, p: Vector3, axis: Vector3, reach: float, wreck: Node3D) -> void:
-	RUPTURE.bone(fx, look.bone, p, axis, reach, fx.now, 1.0, Vector3.ZERO, wreck)
+	RUPTURE.chitin(fx, look.chitin, p, axis, reach, fx.now, 1.0, Vector3.ZERO, wreck)
 
 
 static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Vector3, T: float,
@@ -236,21 +236,21 @@ static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Ve
 		if organic_jet(fx, look, p + n * size * 0.16, aim, T, size * 5.4, life, "ichor", null, width) != null:
 			velocities.append([aim * speed * 0.4, life, look.ichor])
 	if severity >= 2:
-		parts.append("bone")
+		parts.append("chitin")
 		if fx.quality != "low":
 			if not heavy_hit:
 				parts.append("tissue")
 			if severity == 3:
-				parts.append("bone")
+				parts.append("chitin")
 	for i in parts.size():
 		var part: String = parts[i]
 		var d := _out(n, axis.normalized() * 0.28 + n * 0.72 + _rdir(r) * 0.46, 0.34)
 		var vel := d * speed * r.randf_range(0.25, 0.57)
 		var born := T + i * 0.015
 		var life := 0.62 + r.randf_range(0.0, 0.15)
-		if part == "bone":
-			if RUPTURE.bone(fx, look.bone, p, d, size * 1.6, born, life, inherited + vel) != null:
-				velocities.append([vel, life, look.bone])
+		if part == "chitin":
+			if RUPTURE.chitin(fx, look.chitin, p, d, size * 1.6, born, life, inherited + vel) != null:
+				velocities.append([vel, life, look.chitin])
 			continue
 		var bit := RUPTURE.draw(fx, part, "tissue_tear", look.tissue, p + n * size * 0.10, d, Vector3.UP,
 			Vector2(2.9, 1.0) * size, born, life, inherited + vel, null, Vector2(0, 9) if severity < 2 else Vector2(0, 15))

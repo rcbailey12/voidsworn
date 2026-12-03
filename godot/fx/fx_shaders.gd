@@ -2509,6 +2509,7 @@ uniform vec3 v2_scorch_col = vec3(0.1);
 uniform vec3 v2_rim_metal = vec3(0.6);
 uniform vec3 v2_interior_lift = vec3(0.3);
 uniform vec3 v2_interior_accent = vec3(1.0, 0.5, 0.15);
+uniform vec3 v2_rupture_chitin = vec3(0.0);
 uniform float v2_rough = 0.6;
 uniform float v2_soot = 1.0;
 uniform float v2_wreck_soot = 0.3;
@@ -2536,6 +2537,8 @@ void fragment() {
 	int style = int(vD.w + 0.5);
 	vec3 fire = centre - axis * vD.x * 0.55;
 	float part = vC.r;
+	bool chitin = wound_v2 == 3 && v2_rupture_chitin.r > 0.0 &&
+		(part > 0.95 || (part > 0.8 && part < 0.9 && vC.b <= 0.4));
 	float age = max(scene_t - t0, 0.0);
 	float hot = heat * mix(0.45, 1.0, exp(-age / 10.0));
 	float fl = flick(0.7 + 0.3 * vnoise(vec2(scene_t * 7.0, seed)) * vnoise(vec2(scene_t * 17.0, seed + 3.0)) * 2.0, scene_t, seed);
@@ -2644,12 +2647,19 @@ void fragment() {
 		em = glow * 0.015;
 		em_hdr = vec3(0.0);
 	}
+	if (chitin) {
+		base = v2_rupture_chitin * mix(0.44, 1.0, n2);
+		rough = 0.49;
+		metal = 0.0;
+		em = vec3(0.0);
+		em_hdr = vec3(0.0);
+	}
 	ALBEDO = base;
 	ROUGHNESS = rough;
 	METALLIC = metal;
 	AO = ao;
 	AO_LIGHT_AFFECT = 1.0;
-	SPECULAR = 0.3 * ao;
+	SPECULAR = (chitin ? 0.18 : 0.3) * ao;
 	if (wound_v2 >= 0) {
 		// R420 with V2 on: the soft cavity glow is held to 0.25 by scaling the colour (never per channel, so a violet
 		// stays violet); rim heat, bus tips and fresh burns are the HDR band and pass (Fable review H2)
@@ -3292,6 +3302,7 @@ uniform vec3 v2_scorch_col = vec3(0.1);
 uniform vec3 v2_rim_metal = vec3(0.6);
 uniform vec3 v2_interior_lift = vec3(0.3);
 uniform vec3 v2_interior_accent = vec3(1.0, 0.5, 0.15);
+uniform vec3 v2_rupture_chitin = vec3(0.0);
 uniform float v2_wall_max = 0.11;   // the faction's interior wall ceiling (R420 0.11; Glasswrights 0.45, Ryan Nov 24)
 uniform float v2_rough = 0.6;
 uniform float v2_soot = 1.0;
@@ -3433,13 +3444,14 @@ void fragment() {
 	if (role == 1) { r.y *= 0.4; }
 	vec3 tex = texture(base_tex, UV).rgb;
 	vec3 baked = base_albedo.rgb * tex;
+	bool chitin = wound_v2 == 3 && role == 1 && v2_rupture_chitin.r > 0.0;
 	float ao = 1.0 - r.y * 0.65;
 	float wr = clamp(fx_wreck, 0.0, 1.0) * (fx_wreck_t0 < 0.0 ? 1.0 : smoothstep(0.0, 4.0, scene_t - fx_wreck_t0));
 	// Fable review B3: the pattern multiplies over the surface instead of replacing it. A role-table surface keeps its own
 	// colour and trim; an older diagram-coloured surface keeps only its texture's light and dark (luma against the
 	// texture's own mean, its last mip), in the faction's interior colour, so no diagram hue leaks into a breach
 	float detail = 1.0;
-	if (!trusted) {
+	if (!trusted || chitin) {
 		float tl = dot(tex, vec3(0.2126, 0.7152, 0.0722));
 		float tm = dot(textureLod(base_tex, UV, 14.0).rgb, vec3(0.2126, 0.7152, 0.0722));
 		detail = clamp(tl / max(tm, 0.02), 0.4, 1.8);
@@ -3449,6 +3461,7 @@ void fragment() {
 	else if (role == 2) { hue = v2_interior_lift * 0.6; }                  // a core's housing is dark; its light does the work
 	else if (role == 4 && wound_v2 == 3) { hue = vec3(0.075, 0.03, 0.022); }   // wet crimson-umber organ
 	vec3 surf = trusted ? baked : hue * detail;
+	if (chitin) { surf = v2_rupture_chitin * mix(0.38, 1.0, smoothstep(0.4, 1.8, detail)); }
 	vec3 lit = surf * mix(1.0, r.x * ao, trusted ? 0.5 : 1.0);
 	// Keep a little pearl in the deep room, below the brighter shell steps. Full-face fill reads as a solid pane.
 	float glass_reveal = wound_v2 == 4 && fx_wreck == 0.0 ? smoothstep(0.04, 0.32, open_f) : 0.0;
@@ -3460,7 +3473,9 @@ void fragment() {
 	}
 	vec3 wreck = lit * (1.0 - v2_wreck_soot);
 	if (wound_v2 == 3) {
-		if (role == 1) {
+		if (chitin) {
+			wreck = lit * 0.84;
+		} else if (role == 1) {
 			wreck = mix(lit, vec3(0.12, 0.10, 0.075) * r.x, 0.35);
 		} else {
 			// Umber in the furrows, deep crimson on the fibres. Keep the source shading, not its hue.
@@ -3479,10 +3494,15 @@ void fragment() {
 	}
 	// an older surface never shows its diagram colour, even away from a mouth: it fades toward a darker faction tone
 	// (Antigravity audit on PR 1755, finding 1); a role-table surface keeps its own colour there
-	ALBEDO = mix(trusted ? baked : lit * 0.15, lit, open_f);
+	if (chitin) { ALBEDO = lit; }
+	else { ALBEDO = mix(trusted ? baked : lit * 0.15, lit, open_f); }
 	vec3 orm = has_orm ? texture(base_orm, UV).rgb : vec3(1.0, base_rough, base_metal);
 	// Chorus bone is dry and the muscle has only a faint wet sheen. No polish or metal from imported maps.
-	if (wound_v2 == 3) {
+	if (chitin) {
+		ROUGHNESS = 0.53;
+		METALLIC = 0.0;
+		SPECULAR = 0.16 * ao;
+	} else if (wound_v2 == 3) {
 		ROUGHNESS = role == 1 ? 0.88 : 0.78;
 		METALLIC = 0.0;
 		SPECULAR = (role == 1 ? 0.04 : 0.12) * ao;
@@ -3534,7 +3554,7 @@ void fragment() {
 	vec3 soft = em + (hdr_core ? vec3(0.0) : bem);
 	float pk = max(soft.r, max(soft.g, soft.b));
 	soft *= pk > 0.25 ? 0.25 / pk : 1.0;
-	EMISSION = soft + (hdr_core ? bem : vec3(0.0));
+	EMISSION = chitin ? vec3(0.0) : soft + (hdr_core ? bem : vec3(0.0));
 }
 """
 

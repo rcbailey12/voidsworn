@@ -38,7 +38,7 @@ check('resolve_ion_is_cold', () => { const r = T.resolve(base, ctx, { weapon: 'i
 check('resolve_directorate_cut_cold_edge', () => { const r = T.resolve(base, ctx, { weapon: 'lance', cls: 'Cruiser', faction: 'hegemony' }); return r.face === 'cold_blue_white_edge' && !r.tags.includes('hot_glow'); });
 check('resolve_chorus_melt_keeps_rupture', () => T.resolve(base, ctx, { weapon: 'tendril', cls: 'Cruiser', faction: 'chorus' }).where === 'chorus_own_rupture');
 check('chorus_causes_take_the_three_organic_colours', () => {
-  const slots = { rim: 'tissue', fire_mid: 'tissue', spark: 'bone', light: 'bone', fire: 'ichor' };
+  const slots = { rim: 'tissue', fire_mid: 'tissue', spark: 'chitin', light: 'chitin', fire: 'ichor' };
   return Object.keys(base.causes).every(cause => T.resolve(base, ctx, { cause, cls: 'Cruiser', faction: 'chorus' })
     .colours.every(({ key, rgb }) => slots[key] && rgb === ctx.looks.chorus.death[slots[key]]));
 });

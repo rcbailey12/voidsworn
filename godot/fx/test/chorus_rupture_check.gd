@@ -7,9 +7,12 @@ const RUPTURE := preload("res://fx/layers/rupture.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const LOOK := preload("res://fx/faction_look.gd")
+const BREACH := preload("res://fx/fx_breach.gd")
+const HULL := preload("res://fx/fx_hull.gd")
 
 var fx: FX
 var world: Node3D
+var chitin_spur: Mesh
 var failures := 0
 var saw := {}
 var peak_counts := {}
@@ -73,15 +76,15 @@ func _scan(node: Node, look: Dictionary, active := {}) -> void:
 			if fx.now >= float(material.get_shader_parameter("born")):
 				active[part] = int(active.get(part, 0)) + 1
 			if not saw.has(part):
-				var slot := "bone" if asset == "bone_chip" else ("ichor" if asset == "ichor_jet" else "tissue")
+				var slot := "chitin" if asset == "chitin_chip" else ("ichor" if asset == "ichor_jet" else "tissue")
 				var colour: Color = look[slot]
 				var tint: Vector3 = material.get_shader_parameter("pigment")
 				_check(RUPTURE.bound(material, asset), part + " has its actual atlas and data bindings")
 				_check(tint.is_equal_approx(Vector3(colour.r, colour.g, colour.b)), part + " uses the victim's " + slot)
 				_check(material.shader.code.contains("EMISSION = vec3(0.0)"), part + " is lit by the scene without emission")
-				var slots: Array = RUPTURE.MAPS.get(asset, ["bone_map"])
-				if asset == "bone_chip":
-					_check(child.mesh is ArrayMesh, "bone uses textured Chorus kit geometry, not a card")
+				var slots: Array = RUPTURE.MAPS.get(asset, ["chitin_map"])
+				if asset == "chitin_chip":
+					_check(chitin_spur != null and child.mesh == chitin_spur, "chitin uses the kit's textured chitin spur")
 				elif asset == "ichor_jet":
 					var size := (child.mesh as QuadMesh).size
 					_check(size.y >= 0.75 * size.x, part + " keeps the bake's rounded proportions")
@@ -89,7 +92,7 @@ func _scan(node: Node, look: Dictionary, active := {}) -> void:
 					var broken := material.duplicate() as ShaderMaterial
 					broken.set_shader_parameter(uniform, null)
 					_check(not RUPTURE.bound(broken, asset), part + " fails proof with missing " + uniform)
-				if part in ["wreck_lip", "bone_strut"]:
+				if part in ["wreck_lip", "chitin_strut"]:
 					_check(child.get_parent().has_meta("rupture_face"), part + " is parented to its torn face")
 				saw[part] = fx.now
 		if child.get_child_count() > 0:
@@ -189,23 +192,35 @@ func _kill(cls: String, cause: String, tell: float, mode := "all") -> void:
 	await _advance(tell + 0.95, look)
 	var organic := mode == "all" and cause != "board"
 	if organic:
-		for part in ["tell", "tear", "tissue", "ichor", "bone", "wreck_lip"]:
+		for part in ["tell", "tear", "tissue", "ichor", "chitin", "wreck_lip"]:
 			_check(saw.has(part), cls + " death has " + part)
 		var wrecks: Array = fx.dstate["wrecks"]
 		_check(wrecks.size() == 1 and wrecks[0].gas_vents == 0 and wrecks[0].nodes.size() >= 2, cls + " broke without a gas vent")
 		_check(not fx.spr_kinds.has(15) and not fx.spr_kinds.has(20) and not fx.spr_kinds.has(27)
 			and fx._flashes.is_empty(), cls + " death has no globs, smoke or flashes")
+		var chitin: Color = look.chitin
+		var dressed := 0
+		if not wrecks.is_empty():
+			for piece: Node3D in wrecks[0].nodes:
+				var mesh := (piece.get_node("WreckHull") as MeshInstance3D).mesh
+				for i in mesh.get_surface_count():
+					var mat := mesh.surface_get_material(i) as ShaderMaterial
+					if mat != null and mat.get_shader_parameter("chorus_rupture") == true:
+						var tint: Vector3 = mat.get_shader_parameter("rupture_chitin")
+						_check(tint.is_equal_approx(Vector3(chitin.r, chitin.g, chitin.b)), cls + " cut face binds dark chitin")
+						dressed += 1
+		_check(dressed > 0, cls + " death exposed a dressed cut face")
 		if not wrecks.is_empty() and cls != "Frigate":
 			_check(saw.has("tear") and absf(fx.death_core_at("T") - float(saw.get("tear", -10.0)) - 0.10) < 0.025,
 				cls + " puts the kill cue 0.10 s after the actual split")
-			_check(peak_counts.get("wreck_lip", 0) >= 2 and peak_counts.get("bone_strut", 0) >= 2,
-				cls + " dresses both torn faces with tissue and bone")
+			_check(peak_counts.get("wreck_lip", 0) >= 2 and peak_counts.get("chitin_strut", 0) >= 2,
+				cls + " dresses both torn faces with tissue and chitin")
 			_check(peak_counts.get("ichor", 0) in [2, 3], cls + " opens two or three jets")
 			await _advance(0.9, look)
 			var settled := {}
 			_scan(fx, look, settled)
-			_check(not settled.has("ichor") and settled.get("bone_strut", 0) >= 2,
-				cls + " jets fade by settle and bone stays on the wreck")
+			_check(not settled.has("ichor") and settled.get("chitin_strut", 0) >= 2,
+				cls + " jets fade by settle and chitin stays on the wreck")
 	else:
 		_check(saw.is_empty(), "%s %s %s has no layered organic art" % [mode, cls, cause])
 		if cause != "board":
@@ -265,11 +280,17 @@ func _check_jet_art(frame: Image, normals: Image) -> void:
 func _run() -> void:
 	var base := LOOK.of("chorus")
 	var style: Dictionary = base.death
-	_check(style.tissue[0] > 3.0 * style.tissue[1] and style.bone[0] > style.tissue[0]
-		and style.bone[2] > style.tissue[2] and style.ichor[0] < 0.28 and style.ichor[1] < 0.28
-		and absf(style.ichor[0] - style.ichor[1]) < 0.04 and style.ichor[1] > 2.5 * style.ichor[2]
-		and base.wound.interior_lift == base.interior.roles.organ,
-		"rupture pigment reads crimson, pale bone and muted olive-amber while the interior keeps its organ albedo")
+	_check(style.tissue == [0.15, 0.024, 0.018] and base.wound.interior_lift == base.interior.roles.organ,
+		"rupture and interior keep their crimson-umber tissue")
+	_check(style.chitin[0] <= 0.065 and style.chitin[0] > 1.5 * style.chitin[1]
+		and style.chitin[1] > 1.5 * style.chitin[2], "rupture solids are dark umber horn, not cream")
+	_check(style.ichor[0] <= 0.11 and style.ichor[1] <= 0.10 and style.ichor[2] > 0.025
+		and absf(style.ichor[0] - style.ichor[1]) < 0.02 and style.ichor[1] > 2.0 * style.ichor[2],
+		"ichor pigment stays dark, murky olive-amber")
+	var kit := (load(RUPTURE.CHITIN_KIT) as PackedScene).instantiate()
+	chitin_spur = (kit.find_child("chorus_bolt_spur_chitin", true, false) as MeshInstance3D).mesh
+	kit.free()
+	_check_interior_chitin(style.chitin)
 	var manifest: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(RUPTURE.DIR + "bake_manifest.json"))
 	_check(manifest.status in ["placeholder", "blender_bake"] and manifest.grid == 4 and manifest.frames == 16,
 		"atlas status is explicit and uses the 16-frame death layout")
@@ -292,7 +313,7 @@ func _run() -> void:
 				_check(false, "ichor normal atlas loads")
 	var solid := {"shield": 0, "hull": 9, "section": "mid"}
 	var heavy := {"shield": 0, "hull": 29, "section": "mid", "crit": true}
-	var heavy_parts := ["wound_lip", "ichor", "bone"]
+	var heavy_parts := ["wound_lip", "ichor", "chitin"]
 	for row in [["battery", "battery"], ["gsentry", "flak"], ["turbo", "battery"], ["nlance", "lance"],
 			["gauss", "gauss"], ["torp", "torp"], ["bioplasma", "bio"], ["tendril", "bio"]]:
 		var attacker := "chorus" if row[1] == "bio" else "voidsworn"
@@ -316,3 +337,19 @@ func _run() -> void:
 	await _kill("Cruiser", "blast", 1.38, "sparks")
 	print("CHORUS_RUPTURE failures=", failures)
 	quit(1 if failures else 0)
+
+
+func _check_interior_chitin(rgb: Array) -> void:
+	# An authored pale rib can otherwise keep its baked colour through both the wound and the wreck.
+	var source := StandardMaterial3D.new()
+	source.albedo_color = Color(0.9, 0.83, 0.7)
+	source.set_meta("interior_role", "bone")
+	for mode in ["all", "sparks", "off"]:
+		OS.set_environment("VS_LAYER_SPLIT", mode)
+		LAYERS.reset()
+		var wv := BREACH.wound_of("chorus")
+		var expected := Vector3(rgb[0], rgb[1], rgb[2]) if mode == "all" else Vector3.ZERO
+		for wreck in [0.0, 1.0]:
+			var mat := HULL.interior_material_v2(source, Transform3D.IDENTITY, {}, wv, 18.0, wreck)
+			var tint: Vector3 = mat.get_shader_parameter("v2_rupture_chitin")
+			_check(tint.is_equal_approx(expected), "%s authored rib uses the right chitin switch (wreck=%s)" % [mode, wreck])

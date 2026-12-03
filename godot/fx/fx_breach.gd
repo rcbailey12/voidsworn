@@ -23,6 +23,7 @@ const HULL := preload("res://fx/fx_hull.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const WOUNDS := preload("res://fx/fx_wounds_flag.gd")
 const FL := preload("res://fx/faction_look.gd")
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 
 const PART_CUP := 0.0
 const PART_SKIN := 0.25
@@ -1762,6 +1763,8 @@ static func apply(fx, s, job: Dictionary) -> bool:
 		m.set_shader_parameter("wound_kind", int(s.fac.get("wound_kind", 0)))
 		if v2k >= 0:
 			set_v2_look(m, wv)
+			var chitin := wound_col(wv, "rupture_chitin", Color.BLACK)
+			m.set_shader_parameter("v2_rupture_chitin", Vector3(chitin.r, chitin.g, chitin.b))
 			if v2k == 4:
 				m.set_shader_parameter("v2_wall_max", float(wv.get("wall_max", 0.11)))
 		mi.material_override = m
@@ -2049,20 +2052,24 @@ static func v2_on() -> bool:
 
 # The faction's V2 wound profile (faction_looks.json "wound"); {} for an unknown faction.
 static func wound_of(faction: String) -> Dictionary:
-	var w = FL.of(faction).get("wound", {})
+	var look := FL.of(faction)
+	var w = look.get("wound", {})
 	if not w is Dictionary:
 		return {}
 	# Ryan's Glasswright interiors pick (Nov 24: "it's just....dark grey? it will look extremely odd as wreckage"): a
 	# faction's interior wall ceiling is its wound wall_max (Glasswrights 0.45, pale pearl glass); every other faction
 	# keeps the R420 0.11. A built-interior table entry (issue 1743, interior.wall_max) wins where it is set; the
 	# check holds the two equal
-	var iv = FL.of(faction).get("interior", {})
+	var iv = look.get("interior", {})
 	var wm: float = float((w as Dictionary).get("wall_max", 0.11))
 	if iv is Dictionary and (iv as Dictionary).has("wall_max"):
 		wm = float(iv["wall_max"])
 	if not (w as Dictionary).has("wall_max") or float(w["wall_max"]) != wm:
 		w = (w as Dictionary).duplicate()
 		w["wall_max"] = wm
+	var death: Dictionary = look.get("death", {})
+	if death.get("style") == "rupture" and death.has("chitin") and RUPTURE.enabled():
+		w = (w as Dictionary).merged({"rupture_chitin": death.chitin})
 	return w
 
 

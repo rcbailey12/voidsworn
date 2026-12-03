@@ -9,14 +9,14 @@ const MAPS := {
 }
 const FILES := {"atlas": "color", "flow": "flow", "thickness": "thickness",
 	"normal_map": "normal", "roughness_map": "roughness"}
-const BONE_KIT := "res://fx/munition_bodies/chorus_bolt.glb"
-const BONE_PART := "chorus_bolt_spur_bone"
+const CHITIN_KIT := "res://fx/munition_bodies/chorus_bolt.glb"
+const CHITIN_PART := "chorus_bolt_spur_chitin"
 
-const BONE := """
+const CHITIN := """
 shader_type spatial;
 render_mode shadows_disabled;
 global uniform float scene_t;
-uniform sampler2D bone_map : source_color, filter_linear_mipmap;
+uniform sampler2D chitin_map : source_color, filter_linear_mipmap;
 uniform vec3 pigment;
 uniform vec3 velocity;
 uniform vec3 center;
@@ -40,10 +40,11 @@ void vertex() {
 
 void fragment() {
 	if (scene_t < born) { discard; }
-	vec3 colour = texture(bone_map, UV).rgb;
-	ALBEDO = pigment * mix(0.42, 1.15, sqrt(dot(colour, vec3(0.2126, 0.7152, 0.0722))));
-	ROUGHNESS = 0.57;
-	SPECULAR = 0.28;
+	vec3 colour = texture(chitin_map, UV).rgb;
+	float grain = sqrt(dot(colour, vec3(0.2126, 0.7152, 0.0722)));
+	ALBEDO = pigment * mix(0.32, 1.06, grain);
+	ROUGHNESS = mix(0.52, 0.44, grain);
+	SPECULAR = 0.18;
 	EMISSION = vec3(0.0);
 }
 """
@@ -123,7 +124,7 @@ void fragment() {
 	float flight = smoothstep(0.32, 0.98, UV.x);
 	ALBEDO = pigment * mix(vec3(1.0), vec3(1.38, 1.06, 0.58), thin)
 		* mix(0.33, 1.14, body.r) * mix(1.0, 0.73, flight);
-	SPECULAR = mix(0.39, 0.58, thin);
+	SPECULAR = mix(0.27, 0.42, thin);
 	ROUGHNESS = mix(0.22, 0.31, thin);
 	ALPHA = body.a * mix(0.57, 0.9, 1.0 - thin) * mix(1.0, 0.83, flight)
 		* (1.0 - smoothstep(0.40, 1.0, t));
@@ -153,7 +154,7 @@ static func enabled() -> bool:
 static func palette(style: Dictionary) -> Dictionary:
 	if style.get("style") != "rupture":
 		return {}
-	for key in ["tissue", "bone", "ichor"]:
+	for key in ["tissue", "chitin", "ichor"]:
 		if not style.get(key) is Color:
 			return {}
 	return style
@@ -173,8 +174,8 @@ static func _material(fx, asset: String) -> ShaderMaterial:
 static func bound(m: ShaderMaterial, asset: String) -> bool:
 	if m == null:
 		return false
-	if asset == "bone_chip":
-		return m.get_shader_parameter("bone_map") is Texture2D
+	if asset == "chitin_chip":
+		return m.get_shader_parameter("chitin_map") is Texture2D
 	if not MAPS.has(asset):
 		return false
 	var colour := m.get_shader_parameter("atlas") as Texture2D
@@ -195,40 +196,40 @@ static func warm_mats(fx, assets: Array) -> Array:
 	return out
 
 
-static func _bone_mesh(fx) -> Mesh:
-	if fx.dstate.has("rupture_bone_mesh"):
-		return fx.dstate["rupture_bone_mesh"]
-	var scene := load(BONE_KIT) as PackedScene
+static func _chitin_mesh(fx) -> Mesh:
+	if fx.dstate.has("rupture_chitin_mesh"):
+		return fx.dstate["rupture_chitin_mesh"]
+	var scene := load(CHITIN_KIT) as PackedScene
 	if scene == null:
 		return null
 	var state := scene.get_state()
 	for i in state.get_node_count():
-		if state.get_node_name(i) != BONE_PART:
+		if state.get_node_name(i) != CHITIN_PART:
 			continue
 		for p in state.get_node_property_count(i):
 			if state.get_node_property_name(i, p) == &"mesh":
 				var mesh := state.get_node_property_value(i, p) as Mesh
-				fx.dstate["rupture_bone_mesh"] = mesh
+				fx.dstate["rupture_chitin_mesh"] = mesh
 				return mesh
 	return null
 
 
-static func bone_material(fx) -> ShaderMaterial:
-	var mesh := _bone_mesh(fx)
-	var m: ShaderMaterial = fx.mat(BONE, 0, "", "Chorus bone chip")
+static func chitin_material(fx) -> ShaderMaterial:
+	var mesh := _chitin_mesh(fx)
+	var m: ShaderMaterial = fx.mat(CHITIN, 0, "", "Chorus chitin chip")
 	if mesh != null and mesh.get_surface_count() > 0:
 		var paint := mesh.surface_get_material(0) as StandardMaterial3D
 		if paint != null:
-			m.set_shader_parameter("bone_map", paint.albedo_texture)
+			m.set_shader_parameter("chitin_map", paint.albedo_texture)
 	return m
 
 
-static func bone(fx, colour: Color, p: Vector3, axis: Vector3, length: float, at: float,
+static func chitin(fx, colour: Color, p: Vector3, axis: Vector3, length: float, at: float,
 		life: float, velocity: Vector3, wreck: Node3D = null) -> MeshInstance3D:
-	var m := bone_material(fx)
-	if not bound(m, "bone_chip"):
+	var m := chitin_material(fx)
+	if not bound(m, "chitin_chip"):
 		return null
-	var mesh := _bone_mesh(fx)
+	var mesh := _chitin_mesh(fx)
 	var bounds := mesh.get_aabb()
 	m.set_shader_parameter("pigment", Vector3(colour.r, colour.g, colour.b))
 	m.set_shader_parameter("born", at)
@@ -236,7 +237,7 @@ static func bone(fx, colour: Color, p: Vector3, axis: Vector3, length: float, at
 	m.set_shader_parameter("velocity", velocity)
 	m.set_shader_parameter("center", bounds.get_center())
 	m.set_shader_parameter("strut", wreck != null)
-	var node := _spawn(fx, "bone_strut" if wreck != null else "bone", "bone_chip", mesh, m,
+	var node := _spawn(fx, "chitin_strut" if wreck != null else "chitin", "chitin_chip", mesh, m,
 		p, axis, Vector3.UP, at, life, velocity, wreck)
 	var radius := bounds.size.length() * 0.5
 	node.custom_aabb = AABB(-Vector3.ONE * radius, Vector3.ONE * (2.0 * radius))
@@ -281,7 +282,7 @@ static func _spawn(fx, part: String, asset: String, mesh: Mesh, m: ShaderMateria
 	node.set_meta("rupture_asset", asset)
 	(parent if is_instance_valid(parent) else fx).add_child(node)
 	place(node, p, axis, up)
-	if part not in ["wreck_lip", "bone_strut"]:
+	if part not in ["wreck_lip", "chitin_strut"]:
 		fx.later(at + life, _expire.bind(weakref(node)))
 	return node
 

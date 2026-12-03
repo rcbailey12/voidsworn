@@ -656,6 +656,8 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 		var v = wv.get(key)
 		if v is Array and (v as Array).size() >= 3:
 			m.set_shader_parameter("v2_" + key, Vector3(float(v[0]), float(v[1]), float(v[2])))
+	var chitin: Array = wv.get("rupture_chitin", [0.0, 0.0, 0.0])
+	m.set_shader_parameter("v2_rupture_chitin", Vector3(chitin[0], chitin[1], chitin[2]))
 	m.set_shader_parameter("v2_rough", float(wv.get("interior_rough", 0.6)))
 	m.set_shader_parameter("v2_soot", float(wv.get("soot_weight", 1.0)))
 	m.set_shader_parameter("v2_wreck_soot", float(wv.get("wreck_soot", 0.3)))
