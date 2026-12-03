@@ -180,6 +180,12 @@ async function main() {
               'replacement watcher did not leave the unlocked legacy job alone');
             assert(fs.existsSync(survivor));
             assert(!fs.existsSync(path.join(queue, name)), 'legacy job was requeued');
+            const hold = 'legacy GPU hold ' + name + ': no worker identity';
+            assert(read(path.join(queue, 'logs', 'queue_recovery.log')).includes(hold));
+            const doctor = copy(dir, 'pc_doctor.ps1');
+            const report = ps(doctor, ['-Root', dir, '-SampleSeconds', '1']);
+            assert.equal(report.status, 0, detail(report));
+            assert(report.stdout.includes(hold), detail(report));
           }
         } else {
           if (nextMode === 'serial') {
@@ -213,6 +219,45 @@ async function main() {
     });
     await test('2812 replacement watcher handles ' + nextMode + ' work beside a GPU survivor (2874)', runRestartFixture);
   }
+  if (!base) await test('2812 replacement watcher recovers a pre-boot legacy claim exactly once (2874)', async () => {
+    await withWatchers('legacy claim before boot', false, async (dir, queue, launch) => {
+      for (const subdir of ['running', 'logs', 'failed', 'done']) fs.mkdirSync(path.join(queue, subdir));
+      const common = 'runner_common.ps1';
+      const boot = new Date(Date.now() - 3600000);
+      // Simulate the Windows boot clock only in this isolated helper.
+      copy(dir, common, source(common).replace('function Get-QueueBootUtc {',
+        `function Get-QueueBootUtc { return [DateTimeOffset]::Parse('${boot.toISOString()}').UtcDateTime\n`));
+      const pc = path.join(dir, 'build', 'tools', 'pc');
+      for (const file of ['gpu_queue.js', 'gpu_slots.js', 'facts.json']) copy(pc, file);
+      const name = 'dead-before-boot.bat';
+      const running = path.join(queue, 'running', name);
+      const log = path.join(queue, 'logs', name + '.log');
+      const record = path.join(queue, 'logs', name + '.status.json');
+      const serial = 'serial-after-recovery.bat';
+      const ran = path.join(dir, 'retry.ran');
+      bat(running, '@echo off\nrem PC_GPU_QUEUE=staged\nset "OJ_SLOTS=0"\n' +
+        `>> "${ran}" echo once\nexit /b 0\n`);
+      write(log, 'batch processes exited before reboot\r\n');
+      write(record, JSON.stringify({ status: 'running', attempt: 1, failure_kind: '', exit: null }));
+      const beforeBoot = new Date(+boot - 3600000);
+      for (const file of [record, log]) fs.utimesSync(file, beforeBoot, beforeBoot);
+      const watcher = launch();
+      await until(() => watcher.output.includes('legacy GPU claim predates Windows boot'),
+        'the watcher did not recover the pre-boot claim', 15000);
+      await until(() => fs.existsSync(path.join(queue, 'done', name)),
+        'the pre-boot claim did not retry and finish', 30000);
+      bat(path.join(queue, serial), '@echo off\nset "OJ_SLOTS=0"\nexit /b 0\n');
+      await until(() => fs.existsSync(path.join(queue, 'done', serial)),
+        'the pre-boot claim still held serial work', 30000);
+      assert.equal(read(ran), 'once');
+      assert.equal((read(log).match(/requeued after reboot_orphan/g) || []).length, 1);
+      assert.equal((read(log).match(/finished, exit 0;/g) || []).length, 1);
+      assert.deepEqual(JSON.parse(read(record)),
+        { status: 'done', attempt: 2, failure_kind: '', exit: 0, target: 'moved' });
+      assert(!fs.existsSync(running));
+      assert(!fs.existsSync(path.join(queue, name)));
+    });
+  });
   if (!base) await test('2812 tools switch mid-run without a gap or a mixed head bundle (2874)', async () => {
     await withWatchers('dispatch tool pin', false, async (dir, queue, launch) => {
       const live = path.join(dir, 'tools_live');

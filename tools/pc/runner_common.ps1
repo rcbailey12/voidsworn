@@ -1078,6 +1078,33 @@ function Test-QueueWorker($state) {
   try { return -not $worker.HasExited -and [string]$worker.StartTime.ToFileTimeUtc() -eq $state.worker.start }
   finally { $worker.Dispose() }
 }
+function Get-QueueBootUtc {
+  try {
+    $boot = (Get-CimInstance -ClassName Win32_OperatingSystem -OperationTimeoutSec 3).LastBootUpTime
+    if ($boot -is [DateTime] -and $boot.Year -ge 2000 -and $boot.ToUniversalTime() -le [DateTime]::UtcNow) {
+      return $boot.ToUniversalTime()
+    }
+  } catch { } # Unknown boot time is not proof of an orphan.
+}
+function Get-LegacyGpuHold($name, $claimUtc, $bootUtc) {
+  $reason = if (-not $bootUtc) { 'Windows boot time unavailable' }
+    elseif (-not $claimUtc) { 'claim time unavailable' }
+    elseif ($claimUtc -lt $bootUtc) { 'claim predates Windows boot, waiting for recovery' }
+    else { 'current boot, worker exit unverified' }
+  "legacy GPU hold ${name}: no worker identity ($reason)"
+}
+function Get-LegacyGpuHolds($root) {
+  $bootChecked = $false
+  foreach ($job in (Get-RunningQueueJobs $root)) {
+    if (-not (Get-QueueGpuMode $job)) { continue }
+    $record = Join-Path $root "logs/$($job.Name).status.json"
+    $state = Get-QueueState $record
+    if ($state.status -ne 'running' -or $state.worker) { continue }
+    if (-not $bootChecked) { $bootUtc = Get-QueueBootUtc; $bootChecked = $true }
+    $claim = Get-Item -LiteralPath $record -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $job.FullName) { Get-LegacyGpuHold $job.Name $claim.LastWriteTimeUtc $bootUtc }
+  }
+}
 function Recover-Queue($queue, [switch]$AllowOverlap) {
   # The watcher holds its queue lock before calling this. Every running child cmd
   # inherits the redirected stdout/stderr log, even if its watcher is killed.
@@ -1087,6 +1114,7 @@ function Recover-Queue($queue, [switch]$AllowOverlap) {
   $jobs = @(Get-RunningQueueJobs $root)
   if (-not $jobs.Count) { return 0 }
   $result = 0
+  $bootChecked = $false
   foreach ($job in $jobs) {
     if ($job.Attributes -band [IO.FileAttributes]::ReparsePoint) {
       Write-Host "queue recovery kept $($job.Name): running entry is linked"
@@ -1095,13 +1123,26 @@ function Recover-Queue($queue, [switch]$AllowOverlap) {
     }
     $gpuMode = if ($AllowOverlap) { Get-QueueGpuMode $job }
     if ($gpuMode) {
-      $state = Get-QueueState (Join-Path $root "logs/$($job.Name).status.json")
+      $record = Join-Path $root "logs/$($job.Name).status.json"
+      $state = Get-QueueState $record
       if ($state.status -eq 'running' -and -not $state.worker) {
-        # Older detached workers close their log before a separate queue-finish call.
-        # Without a saved identity we cannot distinguish that gap from a dead worker.
-        Write-Host "queue recovery kept $($job.Name): letting legacy GPU worker file its verdict"
-        $result = [Math]::Max($result, 3)
-        continue
+        if (-not $bootChecked) { $bootUtc = Get-QueueBootUtc; $bootChecked = $true }
+        # The old claim wrote the running status at launch. Use that write time,
+        # not the batch's mtime (which survives moving it in and out of running).
+        $claim = Get-Item -LiteralPath $record -Force -ErrorAction SilentlyContinue
+        if (-not (Test-Path -LiteralPath $job.FullName)) { continue }
+        if (-not $bootUtc -or -not $claim -or $claim.LastWriteTimeUtc -ge $bootUtc) {
+          # An unlocked log is also normal while an old worker files its verdict.
+          $hold = Get-LegacyGpuHold $job.Name $claim.LastWriteTimeUtc $bootUtc
+          Write-Host "queue recovery kept $($job.Name): $hold"
+          try {
+            Add-Content -LiteralPath (Join-Path $root 'logs/queue_recovery.log') -Encoding UTF8 -Value (
+              "[$([DateTime]::Now.ToString('s'))] $hold")
+          } catch { Write-Warning 'could not write queue/logs/queue_recovery.log' }
+          $result = [Math]::Max($result, 3)
+          continue
+        }
+        Write-Host "queue recovery found $($job.Name): legacy GPU claim predates Windows boot"
       }
       if (Test-QueueWorker $state) {
         Write-Host "queue recovery kept $($job.Name): GPU worker is active"
@@ -3165,6 +3206,10 @@ try {
   if ($mode -eq 'queue-recover') {
     $allowOverlap = $args[2] -eq 'allow-overlap' -and (Split-Path -Leaf $args[1]) -eq 'queue'
     exit (Recover-Queue $args[1] -AllowOverlap:$allowOverlap)
+  }
+  elseif ($mode -eq 'queue-legacy-holds') {
+    Get-LegacyGpuHolds (Get-QueueRoot $args[1])
+    exit 0
   }
   elseif ($mode -in @('queue-start','queue-slot-check','queue-defer','queue-finish')) {
     $root = Get-QueueRoot $args[1]
