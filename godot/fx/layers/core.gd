@@ -201,7 +201,7 @@ static func rupture_tear(fx, look: Dictionary, p: Vector3, axis: Vector3, length
 		a: Node3D = null, a_local := Vector3.ZERO, b: Node3D = null, b_local := Vector3.ZERO) -> void:
 	var split := is_instance_valid(a) and is_instance_valid(b)
 	var card := RUPTURE.draw(fx, "tear", "tissue_tear", look.tissue, p, axis, Vector3.UP,
-		Vector2(length, length * (0.28 if split else 0.36)), at, 0.62 if split else 0.29,
+		Vector2(length, length * (0.38 if split else 0.42)), at, 0.82 if split else 0.40,
 		Vector3.ZERO, null, Vector2(0, 15) if split else Vector2(0, 9), split)
 	if split:
 		RUPTURE.bridge(fx, card, a, a_local, b, b_local)

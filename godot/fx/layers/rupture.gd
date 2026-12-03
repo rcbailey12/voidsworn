@@ -22,12 +22,19 @@ uniform vec3 velocity;
 uniform vec3 center;
 uniform float born;
 uniform float lifetime = 1.0;
+uniform bool strut = false;
 
 void vertex() {
 	float age = clamp(scene_t - born, 0.0, lifetime);
-	float a = age * 5.7;
+	float a = strut ? 0.0 : age * 5.7;
 	mat3 spin = mat3(vec3(cos(a), 0.0, sin(a)), vec3(0.0, 1.0, 0.0), vec3(-sin(a), 0.0, cos(a)));
-	VERTEX = spin * (VERTEX - center) + center + inverse(mat3(MODEL_MATRIX)) * velocity * age;
+	vec3 p = VERTEX - center;
+	if (strut) {
+		// The kit spur spans local Z. Place that span along the torn face tangent (local X).
+		p = vec3(p.z, p.y, -p.x);
+		NORMAL = vec3(NORMAL.z, NORMAL.y, -NORMAL.x);
+	}
+	VERTEX = spin * p + inverse(mat3(MODEL_MATRIX)) * velocity * age;
 	NORMAL = spin * NORMAL;
 }
 
@@ -64,6 +71,16 @@ uniform float last_frame = 15.0;
 
 void vertex() {
 	float age = clamp(scene_t - born, 0.0, lifetime);
+#ifndef LIP
+	// Roll the ribbon about its long axis so it stays legible without moving its root or aim.
+	vec3 eye = (inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz;
+	vec2 side = vec2(eye.z, -eye.y);
+	if (dot(side, side) > 0.0001) {
+		side = normalize(side);
+		VERTEX.yz = side * VERTEX.y;
+		NORMAL = vec3(0.0, -side.y, side.x);
+	}
+#endif
 	VERTEX += inverse(mat3(MODEL_MATRIX)) * velocity * age;
 }
 
@@ -91,14 +108,16 @@ void fragment() {
 #endif
 	vec4 body = mix(texture(atlas, a), texture(atlas, b), sub);
 	if (scene_t < born || body.a < 0.055) { discard; }
-	ALBEDO = pigment * body.rgb;
+	// Keep baked texture contrast without multiplying a dark bake by a dark albedo.
+	float tone = sqrt(dot(body.rgb, vec3(0.2126, 0.7152, 0.0722)));
+	ALBEDO = pigment * mix(0.55, 1.16, tone);
 	METALLIC = 0.0;
 	SPECULAR = specular_level;
 	EMISSION = vec3(0.0);
 #ifdef LIP
 	ALPHA = body.a;
 #else
-	ALPHA = body.a * (1.0 - smoothstep(0.72, 1.0, t));
+	ALPHA = body.a * (1.0 - smoothstep(0.48, 1.0, t));
 #endif
 }
 """
@@ -182,7 +201,7 @@ static func bone_material(fx) -> ShaderMaterial:
 
 
 static func bone(fx, colour: Color, p: Vector3, axis: Vector3, length: float, at: float,
-		life: float, velocity: Vector3) -> MeshInstance3D:
+		life: float, velocity: Vector3, wreck: Node3D = null) -> MeshInstance3D:
 	var m := bone_material(fx)
 	if not bound(m, "bone_chip"):
 		return null
@@ -193,8 +212,12 @@ static func bone(fx, colour: Color, p: Vector3, axis: Vector3, length: float, at
 	m.set_shader_parameter("lifetime", life)
 	m.set_shader_parameter("velocity", velocity)
 	m.set_shader_parameter("center", bounds.get_center())
-	var node := _spawn(fx, "bone", "bone_chip", mesh, m, p, axis, Vector3.UP, at, life, velocity, null)
-	node.scale *= length / maxf(0.001, bounds.size.length())
+	m.set_shader_parameter("strut", wreck != null)
+	var node := _spawn(fx, "bone_strut" if wreck != null else "bone", "bone_chip", mesh, m,
+		p, axis, Vector3.UP, at, life, velocity, wreck)
+	var radius := bounds.size.length() * 0.5
+	node.custom_aabb = AABB(-Vector3.ONE * radius, Vector3.ONE * (2.0 * radius))
+	node.scale *= length / maxf(0.001, bounds.size.z if wreck != null else bounds.size.length())
 	return node
 
 
@@ -217,7 +240,10 @@ static func draw(fx, part: String, asset: String, colour: Color, p: Vector3, axi
 	mesh.size = size
 	# The moving bakes start at the left edge. The lip is centred on the wound contact.
 	mesh.center_offset.x = 0.0 if centered else size.x * 0.40
-	return _spawn(fx, part, asset, mesh, m, p, axis, up, at, life, velocity, parent)
+	var node := _spawn(fx, part, asset, mesh, m, p, axis, up, at, life, velocity, parent)
+	if asset != "wound_lip":
+		node.extra_cull_margin += size.y * 0.5
+	return node
 
 
 static func _spawn(fx, part: String, asset: String, mesh: Mesh, m: ShaderMaterial, p: Vector3, axis: Vector3,
@@ -232,7 +258,7 @@ static func _spawn(fx, part: String, asset: String, mesh: Mesh, m: ShaderMateria
 	node.set_meta("rupture_asset", asset)
 	(parent if is_instance_valid(parent) else fx).add_child(node)
 	place(node, p, axis, up)
-	if part != "wreck_lip":
+	if part not in ["wreck_lip", "bone_strut"]:
 		fx.later(at + life, _expire.bind(weakref(node)))
 	return node
 
@@ -257,7 +283,7 @@ static func bridge(fx, node: MeshInstance3D, a: Node3D, a_local: Vector3, b: Nod
 	if node == null:
 		return
 	var links: Array = fx.dstate.get_or_add("rupture_links", [])
-	links.append([weakref(node), weakref(a), a_local, weakref(b), b_local])
+	links.append([weakref(node), weakref(a), a_local, weakref(b), b_local, (node.mesh as QuadMesh).size.x * 0.65])
 
 
 static func follow_hull(fx, node: MeshInstance3D, pose: Callable) -> void:
@@ -284,7 +310,7 @@ static func update(fx) -> void:
 			continue
 		place(card, (p + q) * 0.5, delta, Vector3.UP)
 		var card_mesh := card.mesh as QuadMesh
-		card_mesh.size.x = maxf(delta.length() * 1.18, card_mesh.size.y * 1.6)
+		card_mesh.size.x = maxf(delta.length() * 1.18, float(link[5]))
 	var hull_links: Array = fx.dstate.get("rupture_hull_links", [])
 	for i in range(hull_links.size() - 1, -1, -1):
 		var link: Array = hull_links[i]

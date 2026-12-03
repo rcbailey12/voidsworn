@@ -527,6 +527,41 @@ func _crop(img: Image, size: Vector2i, cell: Vector2i) -> Image:
 	return c
 
 
+# Refs #2827. Compare the review cell to the same frozen pose with only the rupture draws hidden.
+# Count changes of at least 12/255. The restored pose rejects pixels that were moving on their own.
+func _rupture_pixels(visible: Image, crop: Vector2i, cell: Vector2i) -> Dictionary:
+	var draws: Array[Node3D] = []
+	for child in fx.find_children("*", "MeshInstance3D", true, false):
+		if child.has_meta("rupture_part") and child.is_visible_in_tree():
+			draws.append(child)
+			child.hide()
+	if draws.is_empty():
+		return {"pixel_area": 0, "mean_rgb": null}
+	await RenderingServer.frame_post_draw
+	var clean := _grab()
+	for child in draws:
+		child.show()
+	await RenderingServer.frame_post_draw
+	var restored := _grab()
+	if clean == null or restored == null:
+		return {}
+	var a := visible.get_data()
+	var b := _crop(clean, crop, cell).get_data()
+	var c := _crop(restored, crop, cell).get_data()
+	var area := 0
+	var rgb := Vector3.ZERO
+	for i in range(0, a.size(), 3):
+		var change := maxi(absi(a[i] - b[i]), maxi(absi(a[i + 1] - b[i + 1]), absi(a[i + 2] - b[i + 2])))
+		var drift := maxi(absi(a[i] - c[i]), maxi(absi(a[i + 1] - c[i + 1]), absi(a[i + 2] - c[i + 2])))
+		if change >= 12 and drift <= 4:
+			area += 1
+			rgb += Vector3(a[i], a[i + 1], a[i + 2])
+	if area == 0:
+		return {"pixel_area": 0, "mean_rgb": null}
+	rgb /= float(area)
+	return {"pixel_area": area, "mean_rgb": [snappedf(rgb.x, 0.1), snappedf(rgb.y, 0.1), snappedf(rgb.z, 0.1)]}
+
+
 # ---------------------------------------------------------------- fleet: all 36 hulls at the battle camera
 
 func _fleet_part() -> void:
@@ -827,6 +862,7 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			fx.set(str(k), opts[k])
 	fx.reduce_flashing = bool(row.get("reduce_flashing", fx.reduce_flashing))
 	fx.reduce_motion = bool(row.get("reduce_motion", fx.reduce_motion))
+	cam.fov = float(row.get("fov_by_camera", {}).get(str(int(r)), 45.0))
 	_cam(Vector3.ZERO, r)
 	if not headless:
 		await fx.warmup(cam)
@@ -969,6 +1005,11 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			if strict:
 				return _fail_moment(id, r, "the volley reported no impact time")
 			_warn("%s: the volley reported no impact time; impact anchor set to fire + 0.6 s" % id)
+		elif row.get("focus") == "impact":
+			var point: Vector3 = res["points"][0]
+			focus = focus.lerp(point, 0.65)
+			_cam(focus, r)
+			settings["impact_point"] = [point.x, point.y, point.z]
 	elif what == "break":
 		# a hit first, so the bubble is up, then the collapse half a second later
 		fx.volley("A", "gauss", "T", {"weapon_id": "gauss", "shots": [true], "hits": _hits(1, true, false)})
@@ -1115,6 +1156,7 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	var strip := Image.create_empty(1 if clip else cell.x * total, cell.y, false, Image.FORMAT_RGB8)
 	var ci := 0
 	var cells: Array = []
+	var review_times: Array = row.get("review_times", [])
 	var focus_by_window: Array = row.get("focus_by_window", [])
 	var event_target: Vector3 = Vector3(float(tat[0]), 0, float(tat[1]))
 	var guard := 0
@@ -1205,6 +1247,12 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 				_cam(hulk.global_position, r)
 				await _step()
 			var img := _grab() if keep and not headless else null
+			var sample := {"t": snappedf(fx.now - t_ev, 0.0001), "step": steps}
+			if int(w["got"]) == 0:
+				for review in review_times:
+					if w["anchor"] == review[1] and is_equal_approx(float(w["at"]), float(review[2])):
+						sample["review"] = str(review[0])
+						break
 			if clip:
 				if keep:
 					var fp := clip_dir.path_join("f%03d.png" % ci)
@@ -1216,10 +1264,17 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 						if se != OK:
 							clip_bad.append("f%03d.png (save error %d)" % [ci, se])
 			elif img != null:
-				strip.blit_rect(_crop(img, crop, cell), Rect2i(Vector2i.ZERO, cell), Vector2i(ci * cell.x, 0))
+				var still := _crop(img, crop, cell)
+				strip.blit_rect(still, Rect2i(Vector2i.ZERO, cell), Vector2i(ci * cell.x, 0))
+				if row.get("measure_rupture", false) and sample.get("review") == "peak":
+					var pixels := await _rupture_pixels(still, crop, cell)
+					if pixels.is_empty():
+						return _fail_moment(id, r, "could not read the frozen comparison cell")
+					sample["rupture_pixels"] = pixels
+					_log("%s cam %d peak: %d px, mean RGB %s" % [id, int(r), pixels.pixel_area, str(pixels.mean_rgb)])
 			elif strict and keep and not headless:
 				clip_bad.append("cell %d (no frame grabbed)" % ci)
-			cells.append({"t": snappedf(fx.now - t_ev, 0.0001), "step": steps})
+			cells.append(sample)
 			ci += 1
 			w["got"] = int(w["got"]) + 1
 			w["next"] = steps + 2   # 30 frames a second: every second 1/60 s frame

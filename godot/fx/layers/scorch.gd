@@ -30,7 +30,7 @@ static func rupture_lip(fx, look: Dictionary, p: Vector3, n: Vector3, dir: Vecto
 	if axis.is_zero_approx():
 		axis = n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
 	return RUPTURE.draw(fx, "wreck_lip" if wreck != null else "wound_lip", "wound_lip", look.tissue,
-		p + n * size * 0.018, axis, n.cross(axis), Vector2(size, size * 0.55),
+		p + n * size * 0.045, axis, n.cross(axis), Vector2(size, size * 0.60),
 		at, 1.5 if wreck != null else 1.1, Vector3.ZERO, wreck, Vector2(7, 15) if wreck != null else Vector2(0, 9), true)
 
 

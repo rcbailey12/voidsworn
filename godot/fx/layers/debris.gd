@@ -211,38 +211,44 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 
 # The leak stays attached to the pressured surface. Detached chips inherit the velocity of their own face.
 static func organic_jet(fx, look: Dictionary, p: Vector3, n: Vector3, T: float, reach: float, life: float,
-		part: String, parent: Node3D = null) -> MeshInstance3D:
+		part: String, parent: Node3D = null, width := 0.34) -> MeshInstance3D:
 	return RUPTURE.draw(fx, part, "ichor_jet", look.ichor, p, n, Vector3.UP,
-		Vector2(reach, reach * 0.38), T, life, Vector3.ZERO, parent)
+		Vector2(reach, reach * width), T, life, Vector3.ZERO, parent)
+
+
+static func organic_strut(fx, look: Dictionary, p: Vector3, axis: Vector3, reach: float, wreck: Node3D) -> void:
+	RUPTURE.bone(fx, look.bone, p, axis, reach, fx.now, 1.0, Vector3.ZERO, wreck)
 
 
 static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Vector3, T: float,
-		size: float, speed: float, severity: int, inherited := Vector3.ZERO, piece: Node3D = null) -> Array:
+		size: float, speed: float, severity: int, inherited := Vector3.ZERO, hit_jet := true) -> Array:
 	var r := _rng(p, T)
 	var velocities := []
 	var parts := ["tissue"]
-	if severity > 0:
-		parts.append("ichor")
+	if severity > 0 and hit_jet:
+		var along := axis.slide(n).normalized()
+		if along.is_zero_approx():
+			along = n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.BACK).normalized()
+		var aim := (n + along * 0.78 + Vector3.UP * 0.25).normalized()
+		var life := 0.54 if severity >= 2 else 0.34
+		if organic_jet(fx, look, p + n * size * 0.16, aim, T, size * 5.4, life, "ichor") != null:
+			velocities.append([aim * speed * 0.4, life, look.ichor])
 	if severity >= 2:
 		parts.append("bone")
 		if fx.quality != "low":
-			parts.append_array(["tissue", "ichor", "bone"] if severity == 3 else ["tissue"])
+			parts.append_array(["tissue", "bone"] if severity == 3 else ["tissue"])
 	for i in parts.size():
 		var part: String = parts[i]
 		var d := _out(n, axis.normalized() * 0.28 + n * 0.72 + _rdir(r) * 0.46, 0.34)
 		var vel := d * speed * r.randf_range(0.25, 0.57)
 		var born := T + i * 0.015
-		var life := (0.30 if part == "ichor" else 0.62) + r.randf_range(0.0, 0.15)
+		var life := 0.62 + r.randf_range(0.0, 0.15)
 		if part == "bone":
 			if RUPTURE.bone(fx, look.bone, p, d, size * 1.6, born, life, inherited + vel) != null:
 				velocities.append([vel, life, look.bone])
 			continue
-		var asset := "tissue_tear" if part == "tissue" else "ichor_jet"
-		var dims := Vector2(2.9, 1.0) if part == "tissue" else Vector2(4.6, 1.15)
-		var attached := part == "ichor" and i == 1
-		var bit := RUPTURE.draw(fx, part, asset, look[part], p + n * size * 0.10, d, Vector3.UP,
-			dims * size, born, life, Vector3.ZERO if attached else inherited + vel, piece if attached else null,
-			Vector2(0, 9) if part == "tissue" and severity < 2 else Vector2(0, 15))
+		var bit := RUPTURE.draw(fx, part, "tissue_tear", look.tissue, p + n * size * 0.10, d, Vector3.UP,
+			Vector2(2.9, 1.0) * size, born, life, inherited + vel, null, Vector2(0, 9) if severity < 2 else Vector2(0, 15))
 		if bit != null:
 			velocities.append([vel, life, look[part]])
 	return velocities

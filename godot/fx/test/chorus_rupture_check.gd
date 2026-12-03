@@ -12,6 +12,7 @@ var fx: FX
 var world: Node3D
 var failures := 0
 var saw := {}
+var peak_counts := {}
 
 
 func _init() -> void:
@@ -38,6 +39,7 @@ func _mode(mode: String, quality := "high") -> void:
 	fx.spr_kinds = {}
 	fx.dstate["hit_logging"] = true
 	saw.clear()
+	peak_counts.clear()
 
 
 func _ship(id: String, faction: String, cls: String, p: Vector3, shield := false) -> void:
@@ -62,14 +64,16 @@ func _close() -> void:
 	await process_frame
 
 
-func _scan(node: Node, look: Dictionary) -> void:
+func _scan(node: Node, look: Dictionary, active := {}) -> void:
 	for child in node.get_children():
 		if child is MeshInstance3D and child.has_meta("rupture_part") and not child.is_queued_for_deletion():
 			var part: String = child.get_meta("rupture_part")
 			var asset: String = child.get_meta("rupture_asset")
+			var material: ShaderMaterial = child.material_override
+			if fx.now >= float(material.get_shader_parameter("born")):
+				active[part] = int(active.get(part, 0)) + 1
 			if not saw.has(part):
-				var material: ShaderMaterial = child.material_override
-				var slot := "bone" if part == "bone" else ("ichor" if part in ["ichor", "tell", "twitch"] else "tissue")
+				var slot := "bone" if asset == "bone_chip" else ("ichor" if asset == "ichor_jet" else "tissue")
 				var colour: Color = look[slot]
 				var tint: Vector3 = material.get_shader_parameter("pigment")
 				_check(RUPTURE.bound(material, asset), part + " has its actual atlas and data bindings")
@@ -82,18 +86,21 @@ func _scan(node: Node, look: Dictionary) -> void:
 					var broken := material.duplicate() as ShaderMaterial
 					broken.set_shader_parameter(uniform, null)
 					_check(not RUPTURE.bound(broken, asset), part + " fails proof with missing " + uniform)
-				if part == "wreck_lip":
-					_check(child.get_parent().has_meta("rupture_face"), "wreck lip is parented to its torn face")
+				if part in ["wreck_lip", "bone_strut"]:
+					_check(child.get_parent().has_meta("rupture_face"), part + " is parented to its torn face")
 				saw[part] = fx.now
 		if child.get_child_count() > 0:
-			_scan(child, look)
+			_scan(child, look, active)
 
 
 func _advance(seconds: float, look: Dictionary) -> void:
 	var until: float = fx.now + seconds
 	while fx.now < until:
 		fx.step(1.0 / 60.0)
-		_scan(fx, look)
+		var active := {}
+		_scan(fx, look, active)
+		for part in active:
+			peak_counts[part] = maxi(int(peak_counts.get(part, 0)), int(active[part]))
 		await process_frame
 
 
@@ -135,6 +142,12 @@ func _contact(weapon: String, kind: String, attacker: String, victim: String, hi
 			_check(fx.spr_kinds.has(15) and fx.spr_kinds.has(20), tag + " keeps the old wet drops and mist")
 		else:
 			_no_old_contact(tag)
+			if "ichor" in expected:
+				_check(peak_counts.get("ichor", 0) == 1, tag + " has one short jet")
+				await _advance(0.62, look)
+				var after := {}
+				_scan(fx, look, after)
+				_check(not after.has("ichor"), tag + " jet is gone by settle")
 			_check(fx.pools["plate"].emitted == 0 and not fx.spr_kinds.has(20) and not fx.spr_kinds.has(27),
 				tag + " emitted no hot plates, puffs or soot")
 	elif attacker == "chorus" and victim == "voidsworn":
@@ -182,6 +195,14 @@ func _kill(cls: String, cause: String, tell: float, mode := "all") -> void:
 		if not wrecks.is_empty() and cls != "Frigate":
 			_check(saw.has("tear") and absf(fx.death_core_at("T") - float(saw.get("tear", -10.0)) - 0.10) < 0.025,
 				cls + " puts the kill cue 0.10 s after the actual split")
+			_check(peak_counts.get("wreck_lip", 0) >= 2 and peak_counts.get("bone_strut", 0) >= 2,
+				cls + " dresses both torn faces with tissue and bone")
+			_check(peak_counts.get("ichor", 0) in [2, 3], cls + " opens two or three jets")
+			await _advance(0.9, look)
+			var settled := {}
+			_scan(fx, look, settled)
+			_check(not settled.has("ichor") and settled.get("bone_strut", 0) >= 2,
+				cls + " jets fade by settle and bone stays on the wreck")
 	else:
 		_check(saw.is_empty(), "%s %s %s has no layered organic art" % [mode, cls, cause])
 		if cause != "board":
@@ -194,9 +215,10 @@ func _kill(cls: String, cause: String, tell: float, mode := "all") -> void:
 func _run() -> void:
 	var base := LOOK.of("chorus")
 	var style: Dictionary = base.death
-	_check(style.tissue == base.wound.interior_lift and style.tissue == base.interior.roles.organ
-		and style.bone == base.interior.roles.bone and style.ichor != style.tissue and style.ichor != style.bone,
-		"palette matches organ and rib albedos, with a separate liquid")
+	_check(style.tissue[0] > 3.0 * style.tissue[1] and style.bone[0] > style.tissue[0]
+		and style.bone[2] > style.tissue[2] and style.ichor[1] > style.ichor[0] and style.ichor[0] > 4.0 * style.ichor[2]
+		and base.wound.interior_lift == base.interior.roles.organ,
+		"rupture pigment reads crimson, pale bone and yellow-green while the interior keeps its organ albedo")
 	var manifest: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(RUPTURE.DIR + "bake_manifest.json"))
 	_check(manifest.status in ["placeholder", "blender_bake"] and manifest.grid == 4 and manifest.frames == 16,
 		"atlas status is explicit and uses the 16-frame death layout")

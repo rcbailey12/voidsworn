@@ -158,6 +158,9 @@ uniform float section_scale = 1.0;
 uniform vec3 scorch_tint = vec3(0.20, 0.21, 0.22);
 uniform bool cold_soot = false;
 uniform vec3 cap_albedo = vec3(0.32);
+uniform bool chorus_rupture = false;
+uniform vec3 rupture_tissue;
+uniform vec3 rupture_bone;
 // R367: the seam's heat in the faction's death colours (defaults for an unstyled hull).
 uniform vec3 heat_cool = vec3(0.12, 0.025, 0.013);
 uniform vec3 heat_hot = vec3(0.95, 0.40, 0.09);
@@ -185,6 +188,11 @@ void fragment() {
 		vec3 flesh = cap_albedo * mix(0.40, 1.20, coarse * 0.7 + fibre * 0.3);
 		ALBEDO = rib ? vec3(0.095, 0.070, 0.040) * (0.65 + coarse * 0.35) : flesh;
 		ROUGHNESS = 0.74;
+		if (chorus_rupture) {
+			ALBEDO = rib ? rupture_bone * mix(0.70, 0.95, coarse) :
+				rupture_tissue * mix(0.47, 1.12, clamp(coarse * 0.55 + fibre * 0.23 + edge * 0.22, 0.0, 1.0));
+			ROUGHNESS = rib ? 0.56 : 0.43;
+		}
 	} else if (cap_kind == 1) {
 		// Frosted pearl glass keeps its colour even after the stored light fades.
 		ALBEDO = cap_albedo * (lip ? 1.0 : 0.86) * (0.88 + coarse * 0.12);
@@ -218,6 +226,7 @@ void fragment() {
 	}
 	// A dim read on structure in deep shadow. It does not turn a cold wall into a light source.
 	EMISSION += ALBEDO * 0.08;
+	if (chorus_rupture) { EMISSION = vec3(0.0); }
 }
 """
 
@@ -5288,6 +5297,12 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			tear_mats.append(pc["cap_mat"])
 		for mat: ShaderMaterial in tear_mats:
 			mat.set_shader_parameter("heat", 0.0)
+			if not wet.is_empty():
+				mat.set_shader_parameter("chorus_rupture", true)
+				var tissue: Color = wet.tissue
+				var bone: Color = wet.bone
+				mat.set_shader_parameter("rupture_tissue", Vector3(tissue.r, tissue.g, tissue.b))
+				mat.set_shader_parameter("rupture_bone", Vector3(bone.r, bone.g, bone.b))
 			if fx.quality != "low" and not organic and (s.death_big or is_main): piece_mats.append(mat)
 		wreck["mats"].append_array(piece_mats)
 		wreck["nodes"].append(node)
@@ -5362,14 +5377,15 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 				var sites := _edge_sites(pc, cen, Vector3(0, 1, 1).normalized(), 2)
 				for site in sites:
 					_organic_spill(fx, node.to_global(site), h.L * 0.35, tint)
-			elif is_main and _has_rupture_face(pc):
-				var site := _edge_sites(pc, cen, face_view, 1)[0]
+			elif _has_rupture_face(pc):
+				var sites := _edge_sites(pc, cen, face_view, 2)
+				var site := sites[0]
 				var axis: Vector3 = pc.get("split_axis", Vector3.RIGHT)
 				var towards: Vector3 = pc.get("split_at", h.c) - cen
 				if axis.dot(towards) < 0.0:
 					axis = -axis
 				node.set_meta("rupture_face", [site, axis])
-				rupture_faces.append([node, site, axis, vel])
+				rupture_faces.append([node, site, axis, vel, sites[1]])
 
 	if not organic and s.has_meta("death_timeline"):
 		wreck["cool"] = (s.get_meta("death_timeline") as DeathTimeline).cool
@@ -5586,15 +5602,32 @@ static func _rupture_break(fx, s, wet: Dictionary, xf: Transform3D, inherited: V
 	var debris = LAYERS.mod("debris")
 	var scorch = LAYERS.mod("scorch")
 	var L: float = s.hull.L
-	for face in faces:
+	for i in faces.size():
+		var face: Array = faces[i]
 		var node: Node3D = face[0]
 		var p := node.to_global(face[1])
+		var q := node.to_global(face[4])
 		var n := (node.global_basis * (face[2] as Vector3)).normalized()
-		var aim := (n + Vector3.UP * 0.25 + node.global_basis.z * (0.28 if n.dot(node.global_basis.x) > 0.0 else -0.18)).normalized()
+		var tangent := (p - q).slide(n).normalized()
+		if tangent.is_zero_approx():
+			tangent = node.global_basis.z.slide(n).normalized()
+		var aim := (n + tangent * 0.78 + Vector3.UP * (0.36 if i == 0 else 0.68)).normalized()
+		var root := p + aim * L * 0.012
 		if scorch != null:
-			scorch.rupture_lip(fx, wet, p, n, node.global_basis.z, L * 0.17, fx.now, node)
+			scorch.rupture_lip(fx, wet, p.lerp(q, 0.28), n, tangent, L * 0.26, fx.now, node)
 		if debris != null:
-			debris.organic_throw(fx, wet, p, n, aim, fx.now, L * 0.036, L * 0.32, 3, face[3], node)
+			var rib := (q - p).slide(n).normalized()
+			if not rib.is_zero_approx():
+				debris.organic_strut(fx, wet, p.lerp(q, 0.30) + n * L * 0.016, rib,
+					minf(L * 0.14, p.distance_to(q) * 0.52), node)
+			debris.organic_throw(fx, wet, root, n, aim, fx.now, L * 0.038, L * 0.32, 3, face[3], false)
+			if i < 2:
+				debris.organic_jet(fx, wet, root, aim, fx.now + 0.025 * i, L * (0.34 if i == 0 else 0.27),
+					1.18 if i == 0 else 0.96, "ichor", node, 0.32)
+			if i == 0 and (faces.size() == 1 or fx.quality != "low"):
+				var fork := (n * 0.6 - tangent * 0.50 + Vector3.UP * 0.78).normalized()
+				debris.organic_jet(fx, wet, p.lerp(q, 0.17) + fork * L * 0.012, fork, fx.now + 0.095,
+					L * 0.22, 1.05, "ichor", node, 0.28)
 	if faces.size() >= 2:
 		if core != null:
 			var a: Node3D = faces[0][0]
@@ -5602,7 +5635,7 @@ static func _rupture_break(fx, s, wet: Dictionary, xf: Transform3D, inherited: V
 			var p := a.to_global(faces[0][1])
 			var q := b.to_global(faces[1][1])
 			var axis := (q - p).normalized() if p.distance_squared_to(q) > 0.0001 else a.global_basis.x.normalized()
-			core.rupture_tear(fx, wet, (p + q) * 0.5, axis, L * 0.27, fx.now, a, faces[0][1], b, faces[1][1])
+			core.rupture_tear(fx, wet, (p + q) * 0.5, axis, L * 0.32, fx.now, a, faces[0][1], b, faces[1][1])
 		return
 	if not faces.is_empty():
 		var a: Node3D = faces[0][0]
