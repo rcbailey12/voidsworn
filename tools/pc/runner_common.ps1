@@ -2301,24 +2301,7 @@ function Current-Body($body, $prefix, [ref]$assignment) {
 function Find-BaseLines($body) {
   [regex]::Matches($body, '(?im)^[ \t]*Base:[ \t]*([^\r\n]*)')
 }
-function Get-JobClaimRefs($issue, $launchBranch) {
-  $prefix = ($launchBranch -split '/', 2)[0]
-  $branches = @(foreach ($seat in @('codex','work','muse','opus') | Where-Object { $_ -cne $prefix }) {
-    $job = "$seat/issue-$issue"
-    # matching-refs is a prefix lookup. Keep only this issue, never issue 1234 when claiming 123.
-    foreach ($ref in @(Require-Gh 'GET' "git/matching-refs/heads/$job")) {
-      if ($ref.ref -ceq "refs/heads/$job" -or $ref.ref -clike "refs/heads/$job-*") {
-        @{ name = $ref.ref.Substring(11); commit = @{ sha = $ref.object.sha } }
-      }
-    }
-  })
-  $pulls = @(foreach ($name in @($launchBranch) + @($branches | ForEach-Object { $_.name })) {
-    $head = [uri]::EscapeDataString("rcbailey12:$name")
-    Gh-Pages "pulls?state=open&head=$head&per_page=100"
-  })
-  return @{ branches = $branches; pulls = $pulls }
-}
-function Validate-Job($i, $issue, $seat, $pulls, $branches, $launchBranch = "$seat/issue-$issue", [switch]$Targeted) {
+function Validate-Job($i, $issue, $seat, $pulls, $branches, $launchBranch = "$seat/issue-$issue", [switch]$ReadClaimRefs) {
   if ($i.state -ne 'open' -or $i.pull_request) { throw "job refused: issue #$issue is not an open job (state: $($i.state)); no agent started" }
   # R468: the issue opener must be Ryan or the Board. REST does not identify the last body editor.
   # Labels, author association, and comments do not establish who opened the issue.
@@ -2343,10 +2326,10 @@ function Validate-Job($i, $issue, $seat, $pulls, $branches, $launchBranch = "$se
   if ($assignment.owner -notin $owners) {
     throw "job refused: Owner: $($assignment.owner) does not match the $seat launch for issue #$issue; no agent started"
   }
-  if ($Targeted) {
-    $jobRefs = Get-JobClaimRefs $issue $launchBranch
-    $pulls = $jobRefs.pulls
-    $branches = $jobRefs.branches
+  if ($ReadClaimRefs) {
+    # A PR can cover the issue in its title or body without using the issue's branch name.
+    $pulls = @(Gh-Pages 'pulls?state=open&per_page=100')
+    $branches = @(Gh-Pages 'branches?per_page=100')
   }
   $jobBranch = "^(codex|work|muse|opus)/issue-$issue(?:-|$)"
   foreach ($pr in $pulls) {
@@ -3251,7 +3234,7 @@ try {
         # Validate the new assignment before changing the stale claim. Keep every other label intact.
         $i.labels = @($i.labels | Where-Object { $_.name -ne 'running' -and $_ -ne 'running' })
       }
-      $body = Validate-Job $i $issue $args[3] @() @() $launchBranch -Targeted
+      $body = Validate-Job $i $issue $args[3] @() @() $launchBranch -ReadClaimRefs
       if ($null -eq $comments) { $comments = @(Gh-Pages "issues/$issue/comments?per_page=100") }
       # Snapshot exactly what was validated. Prep must never re-fetch a possibly changed or older brief.
       $snapshot = @{ number = $issue; title = $i.title; body = $body; run = $s.run }

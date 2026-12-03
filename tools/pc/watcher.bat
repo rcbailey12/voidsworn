@@ -74,15 +74,14 @@ if defined TLV if exist "tools_live\%TLV%\pc\lane_tools_refresh.ps1" (
 )
 set "PC_PREPARED_TOOLS_VERSION="
 set "PC_QUEUE_TOOLS_PREPARED="
-set "PC_QUEUE_TOOLS_REFRESHED="
 set "PREP_TOOLS_FILE=%~dp0queue\prepare-tools.txt"
 type nul > "%PREP_TOOLS_FILE%"
 if exist "%RF%" (
-  set "PC_QUEUE_TOOLS_REFRESHED=1"
   echo [%date% %time%] prepare tools refresh >> "queue\logs\tools_refresh.txt"
   findstr /l /c:"WithToolsLive" "%RF%" >nul 2>&1
   if errorlevel 1 (
-    rem Mixed version: retain the installed watchdog until the Board swaps the refresh helper too.
+    rem Old helpers cannot prepare both copies at once. Refresh the watchdog first during the transition.
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build tools_live >> "queue\logs\tools_refresh.txt" 2>&1
     powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build build >> "queue\logs\tools_refresh.txt" 2>&1
   ) else (
     powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build build -WithToolsLive -PreparedToolsFile "%PREP_TOOLS_FILE%" >> "queue\logs\tools_refresh.txt" 2>&1
@@ -106,7 +105,7 @@ if not defined TOOLS_COMMIT set "TOOLS_COMMIT=unknown"
 if not defined TLV set "TLV=unknown"
 setlocal EnableDelayedExpansion
 >> "queue\logs\!J!.log" echo [%date% %time%] started, build tools=!TOOLS_COMMIT! tools_live=!TLV!
-if defined PC_QUEUE_TOOLS_REFRESHED >> "queue\logs\!J!.log" echo prepare tools refresh: build and tools_live; verified version=!PC_PREPARED_TOOLS_VERSION!
+if defined PC_PREPARED_TOOLS_VERSION >> "queue\logs\!J!.log" echo prepare tools refresh: build and tools_live; verified version=!PC_PREPARED_TOOLS_VERSION!
 endlocal
 set "JX=1"
 pushd build || goto file_result
