@@ -534,11 +534,10 @@ Ship a safe double-click Windows `.bat` script (dry-run default first) ... to pr
 3.4 **GPU work is sized to the job and to what the RTX 5080 can hold, not to a fixed job count; frame-time measurements run
 solo. Lanes C to L stay code only.** The Board decides per job how many share the card: light captures and probes can run side by
 side, heavy bakes and Blender renders take more of it, and nothing is started that would run the card out of its 16 GB of
-graphics memory. The launchers take and release claims themselves through tools/pc/gpu_slots.js (shared capacity from
-Downloads\voidsworn_test\gpu_slots.json, {"sharedSlots":2} by default, raised by the Board; captures weigh 1, Blender and heavy
-bakes 2, with PC_GPU_WEIGHT for the job's chosen weight), or a solo claim that waits for every slot
+graphics memory. The queue and watchdog use `tools/pc/gpu_slots.js` to admit jobs by available RAM, VRAM and C: space,
+with a four-job ceiling in `tools/pc/facts.json` (issue 2812). A solo claim waits for every other GPU job
 to empty and blocks new GPU work while it measures. Slot files are replaced atomically. A slot or solo claim with damaged JSON
-is moved to a retained `gpu_slot_corrupt_*` file so admission can resume. Damaged capacity settings stop admission.
+is moved to a retained `gpu_slot_corrupt_*` file so admission can resume. Missing resource readings stop admission.
 Claims name the issue, job directory or script. The watchdog and its GPU child each have a recorded PID, start time and
 executable name. The child is recorded before it can start work. A failed kill logs the survivors and leaves an
 `orphaned_child` claim until those exact processes are gone. Claims from older ship checkouts stay held while their PID

@@ -39,7 +39,7 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
 - Tool preflight lookup (issue 1352): `ffmpeg` is `FFMPEG`, `FFMPEG_EXE`, `voidsworn_test\ffmpeg\bin`, PATH, WinGet, then `imageio_ffmpeg` asked from each candidate Python, then `site-packages\imageio_ffmpeg\binaries`; `pil` is `PIL_PYTHON`, ComfyUI's Python, `py -0p` (newest first), then `python` on PATH, skipping the WindowsApps stub; each probe has one 20 s deadline covering its exit and its output pipes (a probe that misses it has its process tree stopped and the next candidate is tried), `preflight.txt` names the source that won, and `tools.cmd` keeps non-ASCII paths intact (UTF-8 between two `chcp` lines, only when a path needs it).
 - `checkout <name> <sha>`: a fresh checkout of that exact commit inside the attempt folder, from the shared
   `repo-mirror.git`; HEAD must equal the pin. With `OJ_SLOTS=1` (issue 1659, Ryan Nov 22; the template sets it to 1 since the Windows slot proofs passed, Board Nov 23; a bat sets 0 to opt out) it
-  resets a warm slot instead: `voidsworn_test\slots\slot_gpu_1`, `slot_gpu_2` (`OJ_SLOT_KIND=gpu`) or `slot_cpu` (`cpu`),
+  resets a warm slot instead: `voidsworn_test\slots\slot_gpu_1` through `slot_gpu_4` (`OJ_SLOT_KIND=gpu`) or `slot_cpu` (`cpu`),
   each one reused `clone --local` of the mirror. The first checkout takes a free slot (waits up to `OJ_SLOT_WAIT_MINUTES`,
   360) and a hidden holder keeps its lease until the tail lets it go or the job's cmd ends. Every later checkout of the job
   proves its holder still runs, owner.txt names its token and the lease is locked, or fails without touching the slot.
@@ -194,8 +194,31 @@ On Dec 2 the Board dispatches Codex through `board\queue_1202.ps1`, which reads 
 A and B still write logs to their board folders and take the existing lane lock there. Their agent works in the leased
 slot, which is held through local checks and publishing. A confirmed push is recorded in the local mirror before release.
 The existing slot rules keep unproven local work. Fresh look-bench copies check out only `godot`, `tools` and, on the tool
-side, `docs/shots/look_bench` for the baseline. The watcher refreshes its tools before claiming a queued job and sets
-`JW_NO_REFRESH=1` for that job, so its nested job wrapper uses those tools without a second refresh.
+side, `docs/shots/look_bench` for the baseline.
+
+### GPU queue
+
+Put one declaration in the queued wrapper, such as `rem PC_GPU_QUEUE=shared 1 4` for an independent look job or
+`rem PC_GPU_QUEUE=solo` for a speed test. The optional numbers declare extra RAM and VRAM in GiB. Give each parallel
+job its own output folder and warm checkout or private bench home. Unmarked batches still run alone in the main
+watcher because they may write into the shared build. The watcher tries the oldest eligible batch. If it is held,
+the watcher retries it instead of moving it to `running` or skipping ahead. The watcher refreshes tools before the
+first job in a group and sets `JW_NO_REFRESH=1` so the running jobs do not replace those tools.
+
+`tools/pc/gpu_slots.js` checks RAM after the declared need (at least 12 GiB must remain), free VRAM from
+`nvidia-smi` (at least the job's declared need), and C: space (strictly above `min_free_gb` from
+`work217/runner_settings.txt`, plus 12 GiB for a warm slot, rounded up from 11.41 GiB unique on the PC).
+A job preparing to use the GPU reserves its declared
+memory until the live reading can account for its child. A queue reservation and its watchdog step count as one job.
+The ceiling is four in `tools/pc/facts.json`; the old `gpu_slots.json` count is no longer read. Slots 3 and 4 are
+seeded only when first needed and disk clears the same threshold. The janitor follows the same list and hold rules
+for all four. GPU clearance still wins, timing still runs solo, and the decision and numbers go to
+`queue/logs/gpu_admission.log` and, for the watchdog's check, the job log.
+
+Defaults are 1 GiB RAM and 4 GiB VRAM per job (8 GiB RAM for a Trellis label). For direct `tmo.bat` calls set
+`PC_GPU_RAM_GB` or `PC_GPU_VRAM_GB` to declare a different need. Without an explicit VRAM declaration, the legacy
+`PC_GPU_WEIGHT` multiplies the 4 GiB default (Blender defaults to 2). It does not use up multiple job places.
+On rollout, drain the current GPU jobs, refresh tools_live, then restart the PC root watcher from the new copy.
 
 The pilot, weapon and death bake launchers log a CPU-only Mantaflow sim and then a separate Cycles render. The render
 takes the GPU claim and reads the cache in that attempt's scratch directory. A missing or changed cache stops the render.

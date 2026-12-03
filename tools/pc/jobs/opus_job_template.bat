@@ -15,7 +15,7 @@ rem ---- FILL 4 and 5: exact 40-character commits; OLD may be left empty for a o
 set "PIN_NEW=0000000000000000000000000000000000000000"
 set "PIN_OLD="
 rem Issue 1659: OJ_SLOTS=1 resets a warm slot (voidsworn_test\slots) instead of a fresh clone per attempt. On since the
-rem Windows slot proofs A, B and C passed (Board, Nov 23 2026; relays pc-out-opus1659slota/b/c). Set 0 in one bat to opt out. OJ_SLOT_KIND is gpu (slot_gpu_1 or slot_gpu_2) for
+rem Windows slot proofs A, B and C passed (Board, Nov 23 2026; relays pc-out-opus1659slota/b/c). Set 0 in one bat to opt out. OJ_SLOT_KIND is gpu for
 rem anything that renders, cpu (slot_cpu) for headless-only checks.
 set "OJ_SLOTS=1"
 set "OJ_SLOT_KIND=gpu"

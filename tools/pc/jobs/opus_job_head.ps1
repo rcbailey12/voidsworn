@@ -897,8 +897,9 @@ function Invoke-WithPinnedMirror($pin, [scriptblock]$then) {
 
 # ---------------------------------------------------------------------------------------------- warm slots (issue 1659)
 # Ryan, Nov 22 2026 (Wave 2.1): a job resets a warm slot to its pin instead of making a fresh checkout per attempt (about
-# 10 GB real each: the ships copy and the import cache). Three slots under voidsworn_test\slots: slot_gpu_1, slot_gpu_2
-# (OJ_SLOT_KIND=gpu, the default) and slot_cpu (cpu). Each holds one reused `clone --local` of repo-mirror.git in repo\,
+# one slot's worth of real space: the ships copy and import cache are not linked). The names and buffer come
+# from facts.json; slot_cpu is for CPU jobs.
+# Each holds one reused `clone --local` of repo-mirror.git in repo\,
 # so git objects stay hardlinked and the mirror's locking is unchanged. A slot's lease (.slot-lease) is held open by a
 # hidden holder process for the whole job; it lets go when the job's cmd exits or the tail asks (slotrelease). Before a
 # reset, anything the last job left in the slot that is not proven rebuildable is saved into that job's attempt
@@ -907,9 +908,19 @@ function Invoke-WithPinnedMirror($pin, [scriptblock]$then) {
 # godot\.godot (the warm import cache) and non-ship *.import sidecars; it deletes only inside voidsworn_test\slots.
 $slotsRoot = Join-Path $vt 'slots'
 function Get-SlotNames($kind) {
-  if ($kind -eq 'gpu') { return @('slot_gpu_1', 'slot_gpu_2') }
+  if ($kind -eq 'gpu') { return (Get-PcGpuFacts).warmSlots }
   if ($kind -eq 'cpu') { return @('slot_cpu') }
   throw "OJ_SLOT_KIND must be gpu or cpu, got: $kind"
+}
+function Get-ColdGpuSlotHold($dir, $facts) {
+  $name = Split-Path -Leaf $dir
+  if ([array]::IndexOf($facts.warmSlots, $name) -lt $facts.alwaysAvailableWarmSlots -or
+      (Test-Path -LiteralPath (Join-Path $dir 'repo'))) { return }
+  $disk = Get-PcDiskSettings (Join-Path $vt 'work217/runner_settings.txt')
+  $need = $disk.Floor + $facts.warmSlotGiB
+  $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($vt))
+  $free = Read-PcFreeBytes $drive
+  if ($free -le $need * 1GB) { return ('{0}: disk has {1:F2} GiB free, need > {2} GiB to seed' -f $name, ($free / 1GB), $need) }
 }
 function Get-OwnerProcess {
   # The cmd.exe running the job bat is this script's parent; its exit ends the lease.
@@ -949,13 +960,19 @@ function Enter-Slot($attempt) {
   # attempt's slot.txt: "<slot folder>|<token>". Returns the slot folder.
   $kind = if ($env:OJ_SLOT_KIND) { $env:OJ_SLOT_KIND } else { 'gpu' }
   $names = Get-SlotNames $kind
+  $facts = if ($kind -eq 'gpu') { Get-PcGpuFacts }
   if (-not (Test-Path -LiteralPath $slotsRoot)) { $null = New-Item -ItemType Directory -Path $slotsRoot }
   $owner = Get-OwnerProcess; $ownerStart = Get-ProcStart $owner
   if (-not $ownerStart) { throw "cannot read the job's own process ($owner)" }
   $deadline = [DateTime]::UtcNow.AddMinutes((Get-SlotWaitMinutes)); $said = $false
   while ($true) {
+    $diskHold = ''
     foreach ($n in $names) {
       $dir = Join-Path $slotsRoot $n
+      if ($facts) {
+        $why = Get-ColdGpuSlotHold $dir $facts
+        if ($why) { $diskHold = $why; continue }
+      }
       if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Path $dir }
       Assert-SlotDir $dir
       if (Test-SlotHold $dir) { continue }
@@ -980,7 +997,7 @@ function Enter-Slot($attempt) {
       if (-not $got) { [IO.File]::WriteAllText((Join-Path $dir "release_$token"), 'no answer') }
     }
     if ([DateTime]::UtcNow -ge $deadline) { throw "no free $kind slot after $(Get-SlotWaitMinutes) minutes ($($names -join ', '))" }
-    if (-not $said) { Write-Output "waiting for a free $kind slot ($($names -join ', '))"; $said = $true }
+    if (-not $said) { Write-Output "waiting for a free $kind slot ($($names -join ', ')) $diskHold"; $said = $true }
     Start-Sleep -Seconds $(if ($test) { 1 } else { 15 })
   }
 }
@@ -1067,6 +1084,8 @@ function Reset-Slot($dir, $attempt, $name, $pin) {
     if ($test -and $env:PC_TEST_SLOT_RESET_DELAY) { [IO.File]::WriteAllText((Join-Path $dir 'test_reset_in_flight'), ''); Start-Sleep -Seconds ([int]$env:PC_TEST_SLOT_RESET_DELAY) }
     # and once more under the lease and the reset lock, right before anything in the slot is touched
     if (Test-SlotHold $dir) { throw "slot held: $dir was set aside (hold.txt) after this attempt took it; nothing in it was touched" }
+    $why = Get-ColdGpuSlotHold $dir (Get-PcGpuFacts)
+    if ($why) { throw "slot held: $why" }
     Reset-SlotInner $dir $attempt $name $pin
     if (-not (Test-SlotHeld $dir $token)) { throw "the lease on $dir was lost during the reset; this checkout is not used" }
   } finally { $lock.Dispose() }

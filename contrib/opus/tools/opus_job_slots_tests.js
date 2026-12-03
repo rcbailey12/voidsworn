@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { removeTestDir } = require('./test_teardown');
 const root = path.resolve(__dirname, '../../..');
 const jobs = path.join(root, 'tools/pc/jobs');
 const read = p => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
@@ -32,7 +33,7 @@ console.log('PASS slots static: checkout goes through a slot with OJ_SLOTS=1, si
 // ---------------------------------------------------------------- live fixtures (pwsh)
 const windows = process.platform === 'win32';
 const shell = windows ? 'powershell.exe' : 'pwsh';
-if (windows || spawnSync(shell, ['-NoProfile', '-Command', 'exit 0']).error) {
+if (spawnSync(shell, ['-NoProfile', '-Command', 'exit 0']).error) {
   if (process.env.CI && !windows) throw new Error(`${shell} is required in CI`);
   console.log('SKIP slot fixtures: they need pwsh (Linux CI runs them)');
   process.exit(0);
@@ -40,7 +41,10 @@ if (windows || spawnSync(shell, ['-NoProfile', '-Command', 'exit 0']).error) {
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slots-'));
 const vt = path.join(tmp, 'vt');
 const source = path.join(tmp, 'source.git');
-const env = { ...process.env, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt, PC_TEST_SOURCE: source, POWERSHELL_TELEMETRY_OPTOUT: '1', OJ_SLOT_WAIT_MINUTES: '0' };
+const env = { ...process.env, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt, PC_TEST_SOURCE: source, POWERSHELL_TELEMETRY_OPTOUT: '1',
+  OJ_SLOT_WAIT_MINUTES: '0', PC_TEST_SPACE_FREE_MB: String(72 * 1024) };
+if (windows) env.PC_TEST_SLOT_OWNER_PID = String(process.pid);
+const attempts = [];
 const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
 function git(args, cwd = tmp) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
@@ -56,7 +60,10 @@ function run(extra, ...args) {
 }
 const waitFor = (test, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (test()) return true; spawnSync('sleep', ['0.2']); } return test(); };
 const gone = pid => { try { process.kill(pid, 0); } catch { return true; } return !windows && /^State:\s+Z/m.test((() => { try { return fs.readFileSync(`/proc/${pid}/status`, 'utf8'); } catch { return 'State: Z'; } })()); };
-const attempt = (job, n) => { const a = path.join(vt, job, `out_20261122_18000${n}_1`); fs.mkdirSync(a, { recursive: true }); return a; };
+const attempt = (job, n) => {
+  const a = path.join(vt, job, `out_20261122_18000${n}_1`);
+  fs.mkdirSync(a, { recursive: true }); attempts.push(a); return a;
+};
 const slot = n => path.join(vt, 'slots', n);
 // a stand-in job process: a background process of a shell that has ended (a killed one may stay unreaped; the head
 // counts that as ended)
@@ -91,6 +98,22 @@ try {
   r = run({}, 'slot', a3, 'new', two);
   assert.notEqual(r.status, 0, 'no free gpu slot');
   assert(/no free gpu slot/.test(r.out), r.out);
+  assert(!fs.existsSync(slot('slot_gpu_3')) && !fs.existsSync(slot('slot_gpu_4')), 'no extra slot directory at the disk threshold');
+  const extra = attempt('opus1659extra', 4);
+  r = run({ PC_TEST_SPACE_FREE_MB: String(73 * 1024) }, 'slot', extra, 'new', two);
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /slot slot_gpu_3 taken/);
+  assert(!fs.existsSync(slot('slot_gpu_4')), 'fourth slot stays lazy');
+  const fourth = attempt('opus1659fourth', 5);
+  r = run({ PC_TEST_SPACE_FREE_MB: String(73 * 1024) }, 'slot', fourth, 'new', two);
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /slot slot_gpu_4 taken/);
+  assert.equal(run({}, 'slotrelease', fourth).status, 0);
+  assert.equal(run({}, 'slotrelease', extra).status, 0);
+  console.log('PASS slots cold: 3 and 4 wait at the disk threshold and seed on first use above it');
+  if (windows) return; // The reset/lease race fixtures below use Linux process tools.
+  // Keep the extra slots out of the original two-slot reset and lease race cases.
+  for (const name of ['slot_gpu_3', 'slot_gpu_4']) write(path.join(slot(name), 'hold.txt'), 'extra slot fixture\n');
   r = run({ OJ_SLOT_KIND: 'bogus' }, 'slot', a3, 'new', two);
   assert(r.status !== 0 && /gpu or cpu/.test(r.out), 'an unknown slot kind is refused: ' + r.out);
 
@@ -305,6 +328,8 @@ try {
   }
   console.log('PASS slots live: two gpu slots then none, leftovers saved before a reset, warm import cache, release by tail and by process end, held and linked slots refused, a hold set under the lease kept, a release only for its own lease');
 } finally {
-  spawnSync('sleep', ['1']);
-  fs.rmSync(tmp, { recursive: true, force: true });
+  if (windows) {
+    for (const a of attempts) if (fs.existsSync(path.join(a, 'slot.txt'))) run({}, 'slotrelease', a);
+  } else spawnSync('sleep', ['1']);
+  removeTestDir(tmp);
 }

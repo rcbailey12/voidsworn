@@ -253,6 +253,12 @@ async function t(name, fn) { await fn(); passed++; console.log('ok ' + name); }
     const g1 = mk('slot_gpu_1'), g2 = mk('slot_gpu_2', 'd'.repeat(32), path.join(vt, 'job', 'out_other'));
     fs.writeFileSync(path.join(attempt, 'slot.txt'), `${g1}|${token}\r\n`);
     assert.deepEqual(tools.slotLease(attempt, path.join(g1, 'repo'), 'gpu'), { dir: g1, token });
+    for (const name of ['slot_gpu_3', 'slot_gpu_4']) {
+      const dir = mk(name);
+      fs.writeFileSync(path.join(attempt, 'slot.txt'), `${dir}|${token}\r\n`);
+      assert.deepEqual(tools.slotLease(attempt, path.join(dir, 'repo'), 'gpu'), { dir, token });
+    }
+    fs.writeFileSync(path.join(attempt, 'slot.txt'), `${g1}|${token}\r\n`);
     assert.throws(() => tools.slotLease(attempt, path.join(g2, 'repo'), 'gpu'), /not the leased slot/, 'a receipt naming the other existing slot');
     assert.throws(() => tools.slotLease(attempt, path.join(g1, 'repo'), 'cpu'), /a cpu job got slot_gpu_1/);
     fs.writeFileSync(path.join(attempt, 'slot.txt'), `${g2}|${token}\r\n`);
@@ -708,6 +714,7 @@ async function t(name, fn) { await fn(); passed++; console.log('ok ' + name); }
       fs.mkdirSync(path.join(pc, 'jobs'), { recursive: true });
       fs.copyFileSync(path.join(src, 'run_timeout.ps1'), path.join(pc, 'run_timeout.ps1'));
       fs.copyFileSync(path.join(src, 'gpu_slots.js'), path.join(pc, 'gpu_slots.js'));
+      fs.copyFileSync(path.join(src, 'facts.json'), path.join(pc, 'facts.json'));
       fs.copyFileSync(path.join(src, 'jobs', 'opus_job_head.ps1'), path.join(pc, 'jobs', 'opus_job_head.ps1'));
       for (const f of ['relay_push.ps1', 'runner_common.ps1']) fs.writeFileSync(path.join(pc, f), '');
       fs.writeFileSync(path.join(vt, 'tools_live', 'current.txt'), 'v1\r\n');

@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawn, spawnSync } = require('node:child_process');
+const { fixtureEnv } = require('./gpu_test_fixture');
 const repo = path.resolve(__dirname, '../../..');
 const base = process.argv[2] === '--base' && process.argv[3];
 const source = name => (base
@@ -68,7 +69,7 @@ async function withWatchers(name, laneB, fixture) {
   const watcher = copy(dir, laneB ? 'watcher_b.bat' : 'watcher.bat');
   copy(dir, 'runner_common.ps1');
   const offset = children.length;
-  try { await fixture(dir, queue, () => start(watcher, dir, { USERPROFILE: profile })); }
+  try { await fixture(dir, queue, extra => start(watcher, dir, { USERPROFILE: profile, ...extra })); }
   finally {
     for (const child of children.slice(offset)) {
       if (child.exitCode === null && child.signalCode === null && !child.killed) child.kill();
@@ -79,10 +80,75 @@ async function withWatchers(name, laneB, fixture) {
 const failures = [];
 async function test(name, fixture) {
   if (process.argv.includes('--r466') && !name.startsWith('R466 ')) return;
+  if (process.argv.includes('--gpu-queue') && !name.startsWith('2812 ')) return;
   try { await fixture(); console.log('PASS ' + name); }
   catch (e) { failures.push(name); console.error('FAIL ' + name + ' - ' + e.message); }
 }
 async function main() {
+  if (!base) await test('2812 watcher dispatches three GPU batches and drains for solo', async () => {
+    await withWatchers('GPU overlap', false, async (dir, queue, launch) => {
+      for (const file of ['gpu_queue.js', 'gpu_slots.js', 'facts.json']) copy(path.join(dir, 'build', 'tools', 'pc'), file);
+      write(path.join(dir, 'gpu_go.txt'), 'GPU cleared\r\n');
+      const resources = (override = {}) => write(path.join(dir, 'gpu_test_resources.json'),
+        JSON.stringify({ ram: 18, vram: 16, disk: 75, ...override }));
+      resources();
+      const controls = new Map();
+      const enqueue = (label, mode) => {
+        const ready = path.join(dir, label + '.ready'), release = path.join(dir, label + '.release');
+        const queueFile = path.join(queue, label + '.bat');
+        bat(queueFile, `@echo off\nrem PC_GPU_QUEUE=${mode}\n> "${ready}" echo started\n` +
+          `powershell -NoProfile -Command "$end=(Get-Date).AddSeconds(55); while (!(Test-Path -LiteralPath '${release}') -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 100 }"\nexit /b 0\n`);
+        controls.set(label, { wait: () => until(() => fs.existsSync(ready), label + ' did not start', 22000),
+          done: () => write(release, ''), queueFile });
+      };
+      enqueue('look-1', 'shared');
+      const pathKey = Object.keys(env).find(key => /^path$/i.test(key)) || 'Path';
+      const watcher = launch({ ...fixtureEnv(dir), [pathKey]: path.dirname(process.execPath) + ';' + (env[pathKey] || '') });
+      const log = path.join(queue, 'logs', 'gpu_admission.log');
+      const saw = text => fs.existsSync(log) && read(log).includes(text);
+      try {
+        await controls.get('look-1').wait();
+        enqueue('look-2', 'shared');
+        await controls.get('look-2').wait();
+        resources({ ram: 14.99 });
+        enqueue('look-3', 'shared');
+        for (const [key, override] of [['RAM', null], ['VRAM', { vram: 11.99 }], ['disk', { disk: 72 }]]) {
+          if (override) resources(override);
+          await until(() => fs.existsSync(log) && read(log).split(/\r?\n/).some(line =>
+            line.includes('GPU hold look-3.bat (shared): jobs 2 / 4') && line.endsWith('; ' + key)), 'third job not held for ' + key);
+          assert(fs.existsSync(controls.get('look-3').queueFile), 'third job left the queue with low ' + key);
+        }
+        resources();
+        await controls.get('look-3').wait();
+        assert(saw('GPU admit look-3.bat (shared): jobs 2 / 4'), fs.existsSync(log) ? read(log) : 'no GPU admission log');
+        enqueue('speed-test', 'solo');
+        await until(() => saw('waiting to run solo'), 'speed test was not held');
+        assert(fs.existsSync(controls.get('speed-test').queueFile), 'speed test left the queue too early');
+        for (const label of ['look-1', 'look-2', 'look-3']) controls.get(label).done();
+        await controls.get('speed-test').wait();
+        assert(saw('GPU admit speed-test.bat (solo): jobs 0 / 4'), read(log));
+        enqueue('look-after', 'shared');
+        await until(() => saw('GPU hold look-after'), 'shared job was not held during solo');
+        assert(fs.existsSync(controls.get('look-after').queueFile), 'shared job left while speed was running');
+        controls.get('speed-test').done();
+        await controls.get('look-after').wait();
+        console.log(read(log).split(/\r?\n/).filter(line => /look-3|speed-test|hold look-after/.test(line)).join('\n'));
+      } catch (e) {
+        const logs = path.join(queue, 'logs');
+        throw new Error(e.message + '\n' + watcher.output + '\n' + fs.readdirSync(logs).map(f => f + '\n' + read(path.join(logs, f))).join('\n'));
+      }
+      finally {
+        for (const entry of controls.values()) entry.done();
+        // Stop the fixture watcher and its polling command, not just the outer cmd.
+        // Otherwise that command can keep the fixture root as its current directory.
+        await until(() => !fs.readdirSync(path.join(queue, 'running')).length, 'fixture jobs did not finish', 40000);
+        if (!watcher.stopped) {
+          run('taskkill.exe', ['/PID', String(watcher.child.pid), '/T', '/F']);
+          await until(() => watcher.stopped, 'fixture watcher did not stop');
+        }
+      }
+    });
+  });
   await test('F3 one watcher per queue, isolated job exits, checked claims', async () => {
     for (const laneB of [true, false]) await withWatchers(laneB ? 'double B' : 'double A', laneB, async (dir, queue, launch) => {
       const one = launch();
@@ -397,7 +463,7 @@ main().catch(e => { failures.push('fixture'); console.error(e); }).finally(async
   for (const child of children) if (child.exitCode === null && child.signalCode === null && !child.killed) child.kill();
   await delay(150);
   // Only remove the fresh fixture root, never the PC's real queue or job history.
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 4 });
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
   process.exitCode = failures.length ? 1 : 0;
   if (!failures.length) console.log('PASS issue 2178 Windows runner regressions');
 });

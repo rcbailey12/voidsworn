@@ -1,0 +1,115 @@
+'use strict';
+// Invoked by the root watcher, which owns the queue lock and chooses the oldest batch.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+const { randomUUID } = require('crypto');
+const { Slots, needsFor } = require('./gpu_slots');
+
+function queueSpec(source, label) {
+  const lines = source.split(/\r?\n/).filter(line => /^\s*rem\s+PC_GPU_QUEUE\b/i.test(line));
+  if (!lines.length) return null;
+  const m = /^\s*rem\s+PC_GPU_QUEUE=(shared|solo)(?:\s+(\d+(?:\.\d+)?)(?:\s+(\d+(?:\.\d+)?))?)?\s*$/i.exec(lines[0]);
+  if (!m || lines.length !== 1) throw new Error('expected one rem PC_GPU_QUEUE=shared|solo [RAM_GiB [VRAM_GiB]] line');
+  return { mode: m[1].toLowerCase(), needs: needsFor(label, 1, m[2], m[3]) };
+}
+
+function append(file, line) {
+  fs.appendFileSync(file, `[${new Date().toISOString()}] ${line}\r\n`);
+}
+
+async function runNext(root, name, { slots = new Slots(root), launch, started = () => {} } = {}) {
+  if (!/^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i.test(name)) throw new Error('unsafe GPU queue batch name');
+  const q = path.join(root, 'queue');
+  const pending = path.join(q, name);
+  const running = path.join(q, 'running', name);
+  const admissionLog = path.join(q, 'logs', 'gpu_admission.log');
+  const log = path.join(q, 'logs', name + '.log');
+  const source = fs.lstatSync(pending);
+  if (!source.isFile() || source.isSymbolicLink()) throw new Error('GPU queue entry is not a plain file');
+  const spec = queueSpec(fs.readFileSync(pending, 'utf8'), name);
+  if (!spec) return 4;
+  if (fs.existsSync(running)) return 3;
+  const holder = { ...spec, queue: true, issue: name, token: randomUUID(), pid: process.pid, started: new Date().toISOString() };
+  let reported = false;
+  const report = line => { append(admissionLog, line); reported = true; };
+  if (!await slots.step(holder, holder, { report })) {
+    if (!reported) report(`GPU hold ${name}: claim snapshot changed or process identities unavailable; rechecking`);
+    return 3;
+  }
+  let fd;
+  try {
+    // Keep the inherited log open until the job is filed. Startup recovery uses it
+    // to distinguish a live orphaned batch from a dead running entry.
+    fd = fs.openSync(log, 'a');
+    if (!slots.cleared()) { report(`GPU hold ${name}: gpu_go.txt changed before launch`); return 3; }
+    fs.renameSync(pending, running);
+    append(log, `started, build tools=${toolStamp(root, 'build/tools_version.txt')} tools_live=${toolStamp(root, 'tools_live/current.txt')}`);
+    let code = 1;
+    try {
+      const child = launch(running, holder, fd, root);
+      const completion = new Promise(resolve => {
+        child.once('error', e => append(log, 'launch failed: ' + e.message));
+        child.once('close', code => resolve(code ?? 1));
+      });
+      if (child.pid) {
+        try { await slots.trackProcess(holder.token, child.pid); }
+        catch (e) { append(log, 'GPU queue command identity: ' + e.message); }
+      }
+      started(0);
+      code = await completion;
+    } catch (e) { append(log, 'launch failed: ' + e.message); }
+    append(log, `finished, exit ${code}`);
+    fs.renameSync(running, path.join(q, code === 0 ? 'done' : 'failed', name));
+    return 0;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+    await slots.release(holder.token);
+  }
+}
+
+function toolStamp(root, file) {
+  try { return fs.readFileSync(path.join(root, file), 'utf8').trim() || 'unknown'; }
+  catch { return 'unknown'; }
+}
+
+function launchBatch(batch, holder, log, root) {
+  return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', '""%PC_GPU_QUEUE_BAT%""'], {
+    windowsVerbatimArguments: true, windowsHide: true, cwd: path.join(root, 'build'), stdio: ['ignore', log, log],
+    env: { ...process.env, JW_NO_REFRESH: '1', PC_GPU_QUEUE_BAT: batch, PC_GPU_QUEUE_TOKEN: holder.token,
+      PC_GPU_RAM_GB: String(holder.needs.ram), PC_GPU_VRAM_GB: String(holder.needs.vram) }
+  });
+}
+
+async function main([action, root, name]) {
+  if (process.platform !== 'win32' || !root || !name) throw new Error('GPU queue needs a Windows root and batch name');
+  if (action === 'dispatch') {
+    // The watcher waits for the decision, not the batch. The worker and its command
+    // keep their own lifetime and log, including if the watcher closes.
+    const worker = spawn(process.execPath, [__filename, 'worker', root, name], {
+      cwd: os.tmpdir(), detached: true, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc']
+    });
+    worker.on('error', e => { console.error(e.message); process.exitCode = 1; });
+    worker.on('message', ({ code, error }) => {
+      if (error) console.error(error);
+      process.exitCode = code;
+      if (worker.connected) worker.disconnect();
+      worker.unref();
+    });
+    worker.on('exit', () => { process.exitCode ??= 1; });
+  } else if (action === 'worker' && process.send) {
+    let sent = false;
+    const reply = (code, error) => {
+      if (!sent && process.connected) { sent = true; process.send({ code, error }, () => {}); }
+    };
+    try { reply(await runNext(root, name, { launch: launchBatch, started: reply })); }
+    catch (e) {
+      append(path.join(root, 'queue', 'logs', 'gpu_admission.log'), `GPU hold ${name}: ${e.message}`);
+      reply(1, e.message);
+    }
+  } else throw new Error('expected GPU queue dispatch');
+}
+
+if (require.main === module) main(process.argv.slice(2)).catch(e => { console.error(e.message); process.exitCode = 1; });
+module.exports = { queueSpec, runNext, launchBatch };

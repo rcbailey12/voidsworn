@@ -138,6 +138,30 @@ function Invoke-CheckedPCGit([string]$exe, [string[]]$words) {
   $result.Stderr | ForEach-Object { Write-Verbose $_ }
   $result.Stdout
 }
+function Get-PcGpuFacts {
+  ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'facts.json')) | ConvertFrom-Json).gpu
+}
+function Get-PcDiskSettings($file) {
+  $floor = 60; $target = 400
+  if (Test-Path -LiteralPath $file) {
+    foreach ($line in [IO.File]::ReadAllLines($file)) {
+      if ($line -match '^\s*min_free_gb\s*=\s*(\d+)\s*$') { $floor = [int]$Matches[1] }
+      if ($line -match '^\s*janitor_free_gb\s*=\s*(\d+)\s*$') {
+        $target = [int]$Matches[1]
+        if ($target -eq 150) { $target = 400 } # PR 2551: migrate the old generated default.
+      }
+    }
+  }
+  return @{ Floor = $floor; Target = [math]::Max($floor, $target) }
+}
+function Read-PcFreeBytes($drive) {
+  if ($test -and $script:spaceSequence) {
+    $mb = $script:spaceSequence[[math]::Min($script:spaceRead++, $script:spaceSequence.Count - 1)]
+    return [long]$mb * 1MB
+  }
+  if ($test -and $env:PC_TEST_SPACE_FREE_MB) { return [long]$env:PC_TEST_SPACE_FREE_MB * 1MB }
+  return [long]$drive.AvailableFreeSpace
+}
 if ($args[0] -eq 'publication-library') { return }
 $ErrorActionPreference = 'Stop'
 $mode = $args[0]
@@ -695,27 +719,6 @@ function Cleanup-Paused($pcRoot = '') {
   $flag = Join-Path $pcRoot 'gpu_go.txt'
   if (-not (Test-Path -LiteralPath $flag)) { return $false }
   return (Get-Content -LiteralPath $flag -TotalCount 1) -match '^GPU not cleared: paused by the Board\b'
-}
-function Get-PcDiskSettings($file) {
-  $floor = 60; $target = 400
-  if (Test-Path -LiteralPath $file) {
-    foreach ($line in [IO.File]::ReadAllLines($file)) {
-      if ($line -match '^\s*min_free_gb\s*=\s*(\d+)\s*$') { $floor = [int]$Matches[1] }
-      if ($line -match '^\s*janitor_free_gb\s*=\s*(\d+)\s*$') {
-        $target = [int]$Matches[1]
-        if ($target -eq 150) { $target = 400 } # PR 2551: migrate the old generated default.
-      }
-    }
-  }
-  return @{ Floor = $floor; Target = [math]::Max($floor, $target) }
-}
-function Read-PcFreeBytes($drive) {
-  if ($test -and $script:spaceSequence) {
-    $mb = $script:spaceSequence[[math]::Min($script:spaceRead++, $script:spaceSequence.Count - 1)]
-    return [long]$mb * 1MB
-  }
-  if ($test -and $env:PC_TEST_SPACE_FREE_MB) { return [long]$env:PC_TEST_SPACE_FREE_MB * 1MB }
-  return [long]$drive.AvailableFreeSpace
 }
 function Update-PcDiskAlert($pcRoot, $free, $floor, [string[]]$reasons = @(), [switch]$Fallback) {
   $board = Join-Path $pcRoot 'board'
@@ -2432,7 +2435,7 @@ function Invoke-LockedRunner($start, $issue) {
 }
 function Runner-HashFiles {
   @('codex_issue.bat','codex_issue.ps1','runner_common.ps1','work_issue.bat','work_issue.ps1','review_evidence.ps1',
-    'run_timeout.ps1','tmo.bat','gpu_slots.js','disk_space.ps1','janitor.ps1','janitor_salvage.ps1',
+    'run_timeout.ps1','tmo.bat','gpu_slots.js','facts.json','disk_space.ps1','janitor.ps1','janitor_salvage.ps1',
     'janitor_neon.ps1','janitor_relay.ps1','neon_idle_threads.js','janitor.bat','sandbox_handoff.ps1')
 }
 if ($mode -eq 'cleanup-library') { return }

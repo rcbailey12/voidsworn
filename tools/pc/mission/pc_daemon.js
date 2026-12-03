@@ -47,7 +47,7 @@ const DEFAULT_CEILING_S = 3600;
 const DEFAULT_STALL_MIN = 30;
 const LEASE_PORT = 47662;       // the daemon's one-per-PC lease: an exclusive localhost bind the OS frees on exit
 const PAUSE_LINE = /^GPU not cleared: paused by the Board\b/;
-const SLOT_REPO = /^slot_(?:gpu_1|gpu_2|cpu)$/;
+const { warmSlots } = require('../facts.json').gpu;
 const DONE_MARK = (sha, job) => `<!-- pc-daemon done ${sha} ${job} -->`;
 const DONE_RE = /<!-- pc-daemon done ([0-9a-f]{40}) ([a-z0-9_]{1,40}) -->/g;
 const BAD_ARG = /[|&<>"%^\r\n\t]/; // RULEBOOK 3.5: no |, &, < or > in job arguments; no quotes or cmd expansion either
@@ -297,10 +297,10 @@ function checkRoot(vt, { live, profile = process.env.USERPROFILE } = {}) {
   return root;
 }
 function checkSlotRepo(vt, repo) {
-  // the head's slot receipt must name <vt>\slots\slot_<gpu_1|gpu_2|cpu>\repo, all plain folders
+  // The head's receipt must name a known warm slot under <vt>\slots, all plain folders.
   if (!repo || !path.isAbsolute(repo)) throw new Error(`the slot receipt is not an absolute path: ${repo || '(empty)'}`);
   const r = path.resolve(repo), slot = path.dirname(r);
-  if (path.basename(r) !== 'repo' || !SLOT_REPO.test(path.basename(slot)) || path.dirname(slot).toLowerCase() !== path.join(vt, 'slots').toLowerCase()) {
+  if (path.basename(r) !== 'repo' || ![...warmSlots, 'slot_cpu'].includes(path.basename(slot)) || path.dirname(slot).toLowerCase() !== path.join(vt, 'slots').toLowerCase()) {
     throw new Error(`the slot receipt is not a warm slot under ${path.join(vt, 'slots')}: ${r}`);
   }
   plainChain(r);
@@ -380,7 +380,7 @@ class PcTools {
     if (parts.length !== 2 || !/^[0-9a-f]{32}$/.test(parts[1])) throw new Error('slot.txt is not "<slot>|<token>"');
     const [dir, token] = parts, same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
     if (!same(dir, path.dirname(repo))) throw new Error(`the slot receipt ${repo} is not the leased slot ${dir}`);
-    const names = kind === 'cpu' ? ['slot_cpu'] : ['slot_gpu_1', 'slot_gpu_2'];
+    const names = kind === 'cpu' ? ['slot_cpu'] : warmSlots;
     if (!names.includes(path.basename(dir))) throw new Error(`a ${kind} job got ${path.basename(dir)}`);
     const owner = fs.readFileSync(path.join(dir, 'owner.txt'), 'utf8');
     const lines = owner.split(/\r?\n/);
