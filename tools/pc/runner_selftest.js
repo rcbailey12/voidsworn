@@ -384,9 +384,13 @@ if (probe) {
     fs.writeFileSync(path.join(out, 'last.md'), 'Local evidence: review.png\\n');
   }
   const expectResume = process.env.STUB_EXPECT_FRESH !== '1';
+  const gpuStop = process.env.STUB_GPU_STOP;
+  const firstGpuStop = gpuStop && process.env.PC_CODEX_ATTEMPT === '1';
+  const resumingGpuWork = gpuStop === 'with-edits' && process.env.PC_CODEX_ATTEMPT === '2';
   if (brief.includes('OLD BRIEF MUST NOT REACH AGENT')) process.exit(35);
   if (brief.includes('Resumed by merging') !== expectResume) process.exit(31);
-  if (brief.includes('saved work before stopping') !== expectResume) process.exit(33);
+  if (brief.includes('saved work before stopping') !== (expectResume && !resumingGpuWork)) process.exit(33);
+  if (resumingGpuWork && fs.readFileSync('before-gpu-wait.txt','utf8') !== 'work before waiting') process.exit(33);
   const clash = process.env.STUB_EXPECT_CLASH;
   if (clash) {
     const git = (...args) => require('child_process').execFileSync('git', args, { encoding: 'utf8' });
@@ -407,7 +411,8 @@ if (probe) {
   if (process.env.STUB_TABLE_RESEALED === '1' && (!brief.includes('runner merged and resealed the tables entry by entry') ||
       fs.existsSync('.git/MERGE_HEAD') || brief.includes('Step one:'))) process.exit(32);
   if (process.env.STUB_LEFTOVER_MARKER === '1') fs.writeFileSync('marker.txt', '<<<<<<< side\\n');
-  if (process.env.STUB_AGENT_NO_CHANGE !== '1') {
+  if (firstGpuStop && gpuStop === 'with-edits') fs.writeFileSync('before-gpu-wait.txt', 'work before waiting');
+  else if (!(firstGpuStop && gpuStop === 'no-edits') && process.env.STUB_AGENT_NO_CHANGE !== '1') {
     fs.writeFileSync('agent_started.txt', expectResume ? 'resumed work verified' : 'fresh start verified');
   }
   if (process.env.STUB_SMOKE_FIXTURE) {
@@ -453,6 +458,10 @@ if (probe) {
   }
   if (process.env.STUB_AGENT_MERGE_HEAD) fs.writeFileSync('.git/MERGE_HEAD', process.env.STUB_AGENT_MERGE_HEAD + '\\n');
   if (process.env.STUB_AGENT_USAGE_LIMIT === '1') console.log('ERROR: You have hit your usage limit.');
+  if (firstGpuStop) {
+    fs.writeFileSync(process.env.PC_CODEX_GPU_FAILURE, 'gpu_wait_timeout');
+    process.exit(1);
+  }
   if (process.env.STUB_AGENT_LOG) console.log(process.env.STUB_AGENT_LOG);
   if (process.env.STUB_PROFILE_LEAK === 'agent') fs.appendFileSync(process.env.STUB_PLAYER_FILE, '\\nGodot.exe --headless --path "' + process.env.PC_RUN_SCRATCH + '/godot" --script res://test/profile_test.gd\\n');
   if (process.env.STUB_AGENT_EXIT) process.exit(Number(process.env.STUB_AGENT_EXIT));
@@ -530,7 +539,7 @@ const defaults = {
   STUB_PROBE_TIMEOUT: '', STUB_FETCH_HOLD: '', STUB_CHECKOUT_EDIT: '', STUB_RECHECK_FAIL: '', STUB_CHECKOUT_MARKER: '',
   STUB_CHECKOUT_EDIT_PATH: '',
   STUB_ACCOUNT_FAULT: '', STUB_EXPECT_FRESH: '', STUB_AGENT_HOLD: '', STUB_AGENT_EXIT: '', STUB_AGENT_LOG: '', STUB_CHECKS_EXIT: '', STUB_IGNORED_WORK: '', STUB_REFUSED_WORK: '', STUB_BRIEF_UNREADABLE: '', STUB_PARK_SCRATCH: '',
-  STUB_PROFILE_LEAK: '', STUB_PLAYER_FILE: '', STUB_SMOKE_FIXTURE: '', STUB_SMOKE_TIMEOUT: '',
+  STUB_PROFILE_LEAK: '', STUB_PLAYER_FILE: '', STUB_SMOKE_FIXTURE: '', STUB_SMOKE_TIMEOUT: '', STUB_GPU_STOP: '',
   // Issue 722: about 68 GB fake free space, above the 60 GB floor, so fixture runs pass the space check on any host;
   // the dedicated floor tests force 100 MB instead. Settings and hashes fixtures stay unset unless a test names them.
   PC_TEST_SPACE_FREE_MB: '70000', PC_TEST_SETTINGS: '', PC_TEST_HASHES: '',
@@ -1930,9 +1939,9 @@ async function testCodexPushExits() {
   });
   pass('both Codex push exits use the merged runner tail: success confirms HEAD, failure saves the patch by the job');
 }
-async function testR466UsageLimit() {
+async function testR466UsageLimit(scenarios = ['first','existing','unchanged','merge','draft-api-failed','unsafe-pr','gpu-marker']) {
   const branch='codex/issue-687', ref='refs/heads/'+branch, checkpoint=ref+'-partial';
-  await parallel(['first','existing','unchanged','merge','draft-api-failed','unsafe-pr'], async scenario => {
+  await parallel(scenarios, async scenario => {
     const existing=['existing','unchanged','unsafe-pr'].includes(scenario);
     const remote=fixtureSource('codex-usage-limit-'+scenario);
     const home=path.join(root,'codex-usage-limit-'+scenario);
@@ -1951,6 +1960,7 @@ async function testR466UsageLimit() {
     write(dbFile,JSON.stringify(db)); write(trace,'');
     const r=await job('codex','usage-limit-'+scenario,{STUB_RUNNER_TOOLS:deliveryTools,PC_TEST_STOP_BEFORE_PUBLISH:'0',
       PC_TEST_SOURCE:remote,PC_TEST_DRAFT_REMOTE:remote,STUB_AGENT_USAGE_LIMIT:'1',STUB_AGENT_EXIT:scenario==='existing'?'0':'1',
+      STUB_GPU_STOP:scenario==='gpu-marker'?'with-quota':'',
       STUB_EXPECT_FRESH:existing?'1':'',STUB_AGENT_NO_CHANGE:scenario==='unchanged'?'1':'',
       STUB_AGENT_MERGE_HEAD:scenario==='merge'?base:'',PC_TEST_GH_FAIL:scenario==='draft-api-failed'?'POST repos/rcbailey12/voidsworn/pulls':''});
     assert.equal(r.code,scenario==='merge'?13:9,r.text+r.result);
@@ -1972,6 +1982,9 @@ async function testR466UsageLimit() {
     }
     assert.equal(r.state.status,'partial');
     assert.equal(r.state.reason,'usage limit');
+    assert.equal(r.state.failure_kind,'usage_limit');
+    assert.equal(r.state.attempt,1);
+    assert.doesNotMatch(r.text,/requeued Codex issue/);
     assert.match(comment,/Runner status: partial: usage limit\r?\n/);
     if (['unchanged','unsafe-pr'].includes(scenario)) {
       assert.equal(tip,partial); assert.equal(creates.length,0);
@@ -1992,7 +2005,36 @@ async function testR466UsageLimit() {
     if (scenario==='draft-api-failed') { assert.equal(r.state.draft_pr,null); assert.match(comment,/branch saved, draft PR not verified; not a delivery/); }
     else { assert.equal(after.pulls.at(-1).head.sha,tip); assert.match(comment,/unfinished draft PR #\d+; not a delivery/); }
   });
-  pass('usage limits save an unfinished draft without touching delivery, even on exit 0, and keep merge and zero-edit cases out');
+  if (scenarios.length > 1) pass('usage limits save an unfinished draft without touching delivery, even on exit 0, and keep merge and zero-edit cases out');
+  if (scenarios.includes('gpu-marker')) pass('usage limit beats a GPU wait receipt, pushes the pending edits to a local -partial branch, and does not retry');
+}
+async function testGpuWaitRetry() {
+  const ref = 'refs/heads/codex/issue-687', checkpoint = ref + '-partial';
+  await parallel(['no-edits', 'with-edits'], async scenario => {
+    const label = 'gpu-wait-' + scenario;
+    const remote = fixtureSource(label);
+    const r = await job('codex', label, { STUB_RUNNER_TOOLS: deliveryTools, PC_TEST_STOP_BEFORE_PUBLISH: '0',
+      PC_TEST_SOURCE: remote, STUB_GPU_STOP: scenario });
+    assert.equal(r.code, 0, r.text + r.result);
+    assert.equal(r.state.status, 'checked_push', r.result);
+    assert.equal(r.state.attempt, 2);
+    assert.match(r.text, /requeued Codex issue #687 after gpu_wait_timeout \(retry 1 of 2\)/);
+    const previous = fs.readdirSync(path.join(r.out, 'runs')).filter(name => name.startsWith('previous-'));
+    assert.equal(previous.length, 1);
+    const record = JSON.parse(read(path.join(r.out, 'runs', previous[0], 'status.json')));
+    assert.deepEqual([record.status, record.failure_kind, record.github.claimed], ['failed', 'gpu_wait_timeout', false]);
+    const tip = run('git', ['--git-dir', remote, 'rev-parse', checkpoint]).text.trim();
+    if (scenario === 'no-edits') assert.equal(tip, partial, 'do not push an empty checkpoint');
+    else {
+      assert.equal(tip, record.commit);
+      for (const target of [checkpoint, ref]) {
+        const edit = run('git', ['--git-dir', remote, 'show', target + ':before-gpu-wait.txt']);
+        assert.equal(edit.code, 0, edit.text);
+        assert.equal(edit.text, 'work before waiting');
+      }
+    }
+  });
+  pass('Codex: forced GPU wait retries and finishes, preserving pending edits without pushing an empty checkpoint');
 }
 async function testR466StatusAuthor() {
   const r=await job('codex','spoofed-status');
@@ -2710,7 +2752,10 @@ async function testRunnerStartChecks() {
   if (process.argv.includes('--issue-2805')) { await testNarrowMirrorAndFetchCleanup(); await testPublishedLaneReuse(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2340')) { await testNarrowMirrorAndFetchCleanup(); await testPRCommentDelivery(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2572')) { await testPRCommentDelivery(); await testProbeTimeout(); shell.assertHealthy(); return; }
-  if (process.argv.includes('--issue-2791')) { await testProbeTimeout(); await testChainRelease(); shell.assertHealthy(); return; }
+  if (process.argv.includes('--issue-2791')) {
+    await testR466UsageLimit(['gpu-marker']); await testGpuWaitRetry(); await testProbeTimeout(); await testChainRelease();
+    shell.assertHealthy(); return;
+  }
   if (smokeOnly) { await testSmokeDryRun(); await testChainRelease(); await testProfileGuard(); shell.assertHealthy(); return; }
   const profileTest = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(here, 'runner_profile_selftest.ps1')]);
   assert.equal(profileTest.code, 0, profileTest.text);
@@ -2731,7 +2776,7 @@ async function testRunnerStartChecks() {
     testCleanAndCacheReuse, testSharedShipCopySafety, testKeptLookalikes, testCampaignParityCleanup, testLateCheckoutEdits,
     testIncomingCheckoutCollisions, testKeptCheckoutHistory,
     testClaimRules, testClaimFailures, testFailureReports, testSandboxHandoff, testFinishReleasesClaimBeforeCleanup, testAssignedBranch, testDeliveryCleanup, testPublishedLaneReuse, testNoEditRerun, testCodexPushExits, testR466UsageLimit, testR466StatusAuthor, testResumeAndFailures, testGitRetries,
-    testHeldCheckout, testMergedPartial, testResumeConflict, testTableConflict, testChainRelease, testProbeTimeout,
+    testHeldCheckout, testMergedPartial, testResumeConflict, testTableConflict, testChainRelease, testProbeTimeout, testGpuWaitRetry,
     testMirrorAndConfirmation, testRunnerStartChecks, testNarrowMirrorAndFetchCleanup, testPRCommentDelivery
   ], check => check());
   shell.assertHealthy();

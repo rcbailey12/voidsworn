@@ -8,7 +8,7 @@
 # agent-run <out> <runner bat>: run the agent in its scratch profile and start the player profile guard.
 # checks-run <out> <runner bat> [manual]: run smoke (or the manual full suite) in the guarded profile.
 # smoke-checks <out>: run the bounded check plan inside that profile.
-# finish <out> <exit> <partial> <push mode> <checks ok> [repo] [review-only|review-edits].
+# finish <out> <exit> <partial> <push mode> <checks ok> [repo] [review-only|review-edits|gpu-admission].
 # push <repo> <branch> <real|dry|test>: non-interactive push with HTTP and hard ceilings.
 # queue-recover <queue>: move abandoned running jobs to failed, or wait for a child that still holds its log.
 # usage-draft-check <out> <checkpoint branch>: refuse to update a checkpoint PR that is not an unfinished draft.
@@ -4288,7 +4288,9 @@ try {
       }
     }
     elseif ($code -eq '7') { $status = 'no_changes'; $reason = 'no changes pushed' }
-    if (($old.launch_id -or $old.branch -clike 'codex/*') -and $status -in @('no_changes','failed') -and $kind -eq 'runner_error' -and $code -ne '8') {
+    if ($status -eq 'partial' -and $reason -eq 'usage limit') { $kind = 'usage_limit' }
+    elseif ($args[7] -eq 'gpu-admission' -and $kind -eq 'runner_error' -and $reason -ne $mergeFailure) {
+      # Codex has already saved any work. Only an explicit GPU stop with a valid receipt can retry.
       $gpuKind = Get-GpuFailureKind $old
       if ($gpuKind) { $status = 'failed'; $kind = $gpuKind; $reason = "$gpuKind; GPU command not started" }
     }
