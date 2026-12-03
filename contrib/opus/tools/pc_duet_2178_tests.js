@@ -170,6 +170,7 @@ if (Test-Path -LiteralPath '${requested}') {
     const bench = copy(pc, 'jobs/look_bench.bat');
     write(path.join(dir, 'tools_live', 'current.txt'), '111111111111\r\n');
     const pilot = path.join(repo, 'contrib/opus/pc/2533/capture_pilots.bat');
+    const rows = { CAPTURE_ROWS: path.join(repo, 'contrib/opus/pc/2827/capture_rows.json'), CAPTURE_ISSUE: '2827' };
     const entry = path.join(dir, 'pilot.bat');
     bat(entry, `@call "${pilot}" ${'a'.repeat(40)}\n@exit /b %ERRORLEVEL%\n`);
     const home = dirs('held bench');
@@ -183,24 +184,30 @@ if (Test-Path -LiteralPath '${requested}') {
     const lock = start(holder, dir, {});
     try {
       await until(() => fs.existsSync(ready), 'bench lock not held');
-      const held = cmdRun(entry, { env: { ...env, USERPROFILE: profile, LB_HOME: home } });
+      const held = cmdRun(entry, { env: { ...env, ...rows, USERPROFILE: profile, LB_HOME: home } });
       assert.equal(held.status, 2, detail(held));
       assert.match(held.stdout, /FAILED: could not lock LB_HOME/);
       assert.equal(read(status), 'active capture status');
     } finally { write(release, ''); await lock.closed; }
     bat(bench, '@echo off\necho home="%LB_HOME%"\nexit /b 0\n');
-    const noop = cmdRun(entry, { env: { ...env, USERPROFILE: profile, LB_HOME: home } });
+    const noop = cmdRun(entry, { env: { ...env, ...rows, USERPROFILE: profile, LB_HOME: home } });
     assert.equal(noop.status, 2, detail(noop));
     assert.match(noop.stdout, /did not complete this capture/);
     const defaultHomes = [1, 2].map(() => {
-      const result = cmdRun(entry, { env: { ...env, USERPROFILE: profile, LB_HOME: '' } });
+      const result = cmdRun(entry, { env: { ...env, ...rows, USERPROFILE: profile, LB_HOME: '' } });
       assert.equal(result.status, 2, detail(result));
       return /home="([^"]+)"/.exec(result.stdout)?.[1];
     });
-    for (const defaultHome of defaultHomes) assert.match(defaultHome, /look_bench_2533_aaaaaaaa_[a-f0-9]{32}$/);
+    for (const defaultHome of defaultHomes) assert.match(defaultHome, /look_bench_2827_aaaaaaaa_[a-f0-9]{32}$/);
     assert.notEqual(...defaultHomes);
+    const wrong = cmdRun(entry, { env: { ...env, ...rows, CAPTURE_ISSUE: '2533', USERPROFILE: profile, LB_HOME: home } });
+    assert.equal(wrong.status, 2, detail(wrong));
+    assert.match(wrong.stdout, /does not belong to issue 2533/);
+    const unnamed = cmdRun(entry, { env: { ...env, USERPROFILE: profile, LB_HOME: home, CAPTURE_ROWS: '', CAPTURE_ISSUE: '' } });
+    assert.equal(unnamed.status, 2, detail(unnamed));
+    assert.match(unnamed.stdout, /Usage: set CAPTURE_ROWS/);
     bat(bench, '@echo off\n> "%LB_HOME%\\status.txt" echo look bench PASS %LB_RESULT_ID%\nexit /b 0\n');
-    const passed = cmdRun(entry, { env: { ...env, USERPROFILE: profile, LB_HOME: home } });
+    const passed = cmdRun(entry, { env: { ...env, ...rows, USERPROFILE: profile, LB_HOME: home } });
     assert.equal(passed.status, 0, detail(passed));
   });
   if (!base) await test('2812 clearance lost during the final claim leaves the same retry pending', async () => {

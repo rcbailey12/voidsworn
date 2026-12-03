@@ -1,6 +1,6 @@
 @echo off
 rem Refs #2533. Board GPU queue only, after green checks and review.
-rem Usage: capture_pilots.bat FULL_COMMIT_SHA
+rem Usage: set CAPTURE_ROWS=<rows json> and CAPTURE_ISSUE=<issue>, then capture_pilots.bat FULL_COMMIT_SHA
 setlocal EnableExtensions DisableDelayedExpansion
 set "AFTER=%~1"
 if not defined AFTER goto usage
@@ -16,12 +16,20 @@ if not exist "%BENCH%" (
   echo FAILED: installed PC look_bench.bat not found.
   exit /b 2
 )
-set "LB_MOMENTS=%~dp0capture_pilots_rows.json"
+rem The caller names its own rows and issue, so one issue's rows never pass as another's capture.
+if not defined CAPTURE_ROWS goto usage
+if not defined CAPTURE_ISSUE goto usage
+set CAPTURE_ISSUE | findstr /r /x "CAPTURE_ISSUE=[1-9][0-9]*" >nul || goto usage
+set "LB_MOMENTS=%CAPTURE_ROWS%"
 if not exist "%LB_MOMENTS%" (
-  echo FAILED: capture_pilots_rows.json must sit beside this bat.
+  echo FAILED: CAPTURE_ROWS file not found: "%LB_MOMENTS%".
   exit /b 2
 )
-set "PC_GPU_ISSUE=2533"
+findstr /l /c:"Refs #%CAPTURE_ISSUE%." "%LB_MOMENTS%" >nul || (
+  echo FAILED: CAPTURE_ROWS does not belong to issue %CAPTURE_ISSUE%.
+  exit /b 2
+)
+set "PC_GPU_ISSUE=%CAPTURE_ISSUE%"
 set "VS_LAYER_SPLIT=all"
 set "PC_PREPARED_TOOLS_VERSION=%TLV%"
 set "JW_NO_REFRESH=1"
@@ -31,7 +39,7 @@ if not defined LB_RESULT_ID (
   echo FAILED: could not create a capture run ID.
   exit /b 2
 )
-if not defined LB_HOME set "LB_HOME=%VT%\look_bench_2533_%AFTER:~0,8%_%LB_RESULT_ID%"
+if not defined LB_HOME set "LB_HOME=%VT%\look_bench_%CAPTURE_ISSUE%_%AFTER:~0,8%_%LB_RESULT_ID%"
 if not defined LB_SHEETS set "LB_SHEETS=%LB_HOME%\sheets"
 set "LB_TOOL_REF=%AFTER%"
 set "LB_QUIET=1"
@@ -52,5 +60,5 @@ echo Find the per-effect pictures and provenance under "%LB_SHEETS%" in the revi
 exit /b 0
 
 :usage
-echo Usage: capture_pilots.bat FULL_COMMIT_SHA ^(after green checks and review^)
+echo Usage: set CAPTURE_ROWS and CAPTURE_ISSUE, then capture_pilots.bat FULL_COMMIT_SHA ^(after green checks and review^)
 exit /b 2
