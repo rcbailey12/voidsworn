@@ -2858,8 +2858,8 @@ static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking:
 
 static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, hd: Dictionary, k: float, sustain: float, hero_torp := false) -> void:
 	var LI0 = LAYERS.mod("impact")   # issue 2436 impact layer: the hit's weapon, weight and damage size its baked pieces (R493)
-	if LI0 != null and Tg != null and not _old_look(fx) and not tg.get("shield", false) and PILOT.heavy_hit(lk, Tg.faction, hd) \
-			and PILOT.SWITCH.on("core") and not PILOT.bindings(PILOT.HIT, "core").is_empty():
+	if Tg != null and not _old_look(fx) and not tg.get("shield", false) and PILOT.heavy_hit(lk, Tg.faction, hd) \
+			and not PILOT.bindings(PILOT.HIT, "core").is_empty():
 		var contact := tg.duplicate()
 		var inv: Transform3D = Tg.xf().affine_inverse()
 		contact["lp"] = tg.get("lp", inv * (tg["p"] as Vector3))
@@ -2868,17 +2868,23 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 		# Keep the shield-break beat if the round first opens a shield. _impact_at still owns its timing.
 		var arrival := T + (BREAK_HULL_BEAT if tg.has("through") and tg.get("breaking", false) else 0.0)
 		fx.later(arrival, func l_pilot_impact() -> void:
-			if _live_contact(Tg, contact):
-				_impact_at(fx, lk, w, Tg, contact, T, col, dir, hd, k, sustain, hero_torp, LI0))
+			if Tg.gone or not is_instance_valid(Tg.root) or not Tg.root.is_inside_tree(): return
+			_refresh_pilot_contact(Tg, contact)
+			_impact_at(fx, lk, w, Tg, contact, T, col, dir, hd, k, sustain, hero_torp, LI0))
 		return
 	_impact_at(fx, lk, w, Tg, tg, T, col, dir, hd, k, sustain, hero_torp, LI0)
 
 
-static func _live_contact(target, tg: Dictionary) -> bool:
-	if target.gone or target.dead or not is_instance_valid(target.root): return false
-	tg["p"] = target.to_world(tg["lp"])
-	tg["n"] = target.dir_world(tg["ln"])
-	return true
+# A kill may start during the shield-break beat. The dying hull still has a pose until it splits;
+# after that, keep the last resolved point rather than dropping the scheduled shot or afterbeat.
+static func _refresh_pilot_contact(target, tg: Dictionary) -> Node3D:
+	if target.gone or target.has_meta("death_hidden") or not is_instance_valid(target.root) or not target.root.is_inside_tree():
+		return null
+	var pose: Transform3D = DEATH._death_pose(target, target.get_meta("death_motion", Transform3D.IDENTITY)) \
+		if target.dead and target.has_meta("death_start") else target.xf()
+	tg["p"] = pose * (tg["lp"] as Vector3)
+	tg["n"] = (pose.basis * (tg["ln"] as Vector3)).normalized()
+	return target._dmg_root
 
 
 static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, hd: Dictionary,
@@ -2975,9 +2981,14 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		_energy_hit(fx, lk, w, Tg, tg, T, col, dir, matter_k)
 	else:
 		_shell_hit(fx, lk, w, Tg, tg, T, col, dir, matter_k)
-	var LI = LAYERS.mod("impact")   # issue 2436 impact layer: the contact core, a torpedo's wash, the gauss exit wound
-	if LI != null:
-		LI.contact(fx, load("res://fx/fx_weapons.gd"), lk, w, Tg, tg, T, col, dir, matter_k)
+	if tg.get("pilot_surface_hit", false):
+		if not Tg.has_meta("death_hidden") and not Tg.gone:
+			var width: float = matter_k * load("res://fx/layers/book.gd").size(fx, hd) * 0.75
+			if PILOT.draw(fx, PILOT.HIT, "scorch", p, n, T, width, 1.28, 1.0,
+					0.0, false, Tg, Tg._dmg_root, Vector3.ZERO, null, true) == null and not Tg.dead:
+				_heat_spot(fx, p, T, matter_k, width, "shell", 6.0, 2.0, Tg)
+	elif LI0 != null:   # issue 2436: the optional contact core, a torpedo's wash, the gauss exit wound
+		LI0.contact(fx, load("res://fx/fx_weapons.gd"), lk, w, Tg, tg, T, col, dir, matter_k)
 	if crit:
 		if bio:
 			# Keep the critical beat without layering a generic hot impact over the wet splat.
@@ -2987,7 +2998,9 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		elif tg.get("pilot_surface_hit", false):
 			var at := T + CRIT_BEAT
 			fx.later(at, func l_pilot_crit() -> void:
-				if _live_contact(Tg, tg): _crit(fx, Tg, tg, at, k, col, w))
+				if Tg.gone or not is_instance_valid(Tg.root) or not Tg.root.is_inside_tree(): return
+				_refresh_pilot_contact(Tg, tg)
+				_crit(fx, Tg, tg, at, k, col, w))
 		else:
 			_crit(fx, Tg, tg, T + CRIT_BEAT, k, col, w)
 
@@ -3499,8 +3512,9 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 		fx.later(at, func l_staged_hit() -> void:
 			var origin := centre
 			var normal := n
+			var anchor: Node3D
 			if not surface_hit.is_empty():
-				if not _live_contact(src, surface_hit): return
+				anchor = _refresh_pilot_contact(src, surface_hit)
 				origin = surface_hit["p"]
 				normal = surface_hit["n"]
 			if not body:
@@ -3515,7 +3529,7 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			if not surface_hit.is_empty():
 				var width := (body_px if body else flash_px) * DEATH.STAGING_UNITS_PER_PIXEL
 				var pic := PILOT.draw(fx, PILOT.HIT, "core" if body else "flash", origin, normal, at, width,
-					duration, (1.4 if body else 2.8), 0.0, soft, src, src._dmg_root)
+					duration, (1.4 if body else 2.8), 0.0, soft, src, anchor, Vector3.ZERO, null, true)
 				if pic != null: return
 			if body:
 				var LYC = preload("res://fx/fx_layers.gd").mod("core")   # issue 2419: the core layer's fire body (off: nothing)

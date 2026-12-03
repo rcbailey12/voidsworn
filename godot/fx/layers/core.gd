@@ -3,7 +3,7 @@ extends RefCounted
 const PILOT := preload("res://fx/layers/pilot.gd")
 # Issue 2419, layer-split effects experiment: the CORE layer (the fireball or hot core glow after the flash).
 #
-# Loaded only when VS_LAYER_SPLIT includes "core" (fx/fx_layers.gd). Two call sites, both gated:
+# The default pilots use the authored body below. VS_LAYER_SPLIT gates the other core experiments:
 #   fx_death.gd _big_core: big_core() adds the hot body under the core flash (today a strained death draws none).
 #   fx_weapons.gd _staged_hit: hit_body() draws the torpedo or shell fire body in place of the baked impact picture.
 #
@@ -241,13 +241,13 @@ static func _colours(src, fallback_hot: Color, fallback_mid: Color) -> Array:
 
 
 static func has_pilot_vent(fx, src) -> bool:
-	return fx.quality != "low" and PILOT.SWITCH.on("smoke") and PILOT.death_key(src) == PILOT.SUNWARD \
+	return fx.quality != "low" and PILOT.death_key(src) == PILOT.SUNWARD \
 		and not DEATH.melting(src) and not PILOT.bindings(PILOT.SUNWARD, "smoke").is_empty()
 
 
 # The death's hot body, born under the core flash at the torn lip. A main ball pushed away from the impact and, above
 # low quality, two smaller lobes a beat later along the break, so the body is lopsided and never one round puff.
-static func big_core(fx, s, p: Vector3, frame, tier: String, away_w: Vector3, wreck: Node3D = null) -> void:
+static func big_core(fx, s, p: Vector3, frame, tier: String, away_w: Vector3, wreck: Node3D = null, pilot_only := false) -> void:
 	if s == null or s.faction == "chorus" or DEATH.melting(s): return
 	var key := PILOT.death_key(s)
 	if not key.is_empty():
@@ -257,7 +257,7 @@ static func big_core(fx, s, p: Vector3, frame, tier: String, away_w: Vector3, wr
 		var width: float = s.hull.L * (0.28 if sunward else 0.72)
 		var anchor := wreck if sunward else null
 		var pic := PILOT.draw(fx, key, "core", p, away_w, fx.now, width, 0.38 if sunward else 0.65,
-			2.1, 20.0 if sunward else 38.0, soft_pilot, s, anchor, Vector3.ZERO if sunward else inherited, frame)
+			2.1, 20.0 if sunward else 38.0, soft_pilot, s, anchor, Vector3.ZERO if sunward else inherited, frame, true)
 		if has_pilot_vent(fx, s):
 			var local := wreck.to_local(p) if is_instance_valid(wreck) else p
 			var flow := wreck.global_basis.inverse() * away_w if is_instance_valid(wreck) else away_w
@@ -269,9 +269,10 @@ static func big_core(fx, s, p: Vector3, frame, tier: String, away_w: Vector3, wr
 				var spawn_frame = wreck.global_transform * Transform3D(Basis.IDENTITY,
 					-(wreck.get_meta("piece_cen", Vector3.ZERO) as Vector3)) if anchored else frame
 				PILOT.draw(fx, key, "smoke", site, axis, fx.now, width * 0.82, 0.47, 0.53, 0.0, false,
-					s, wreck, Vector3.ZERO, spawn_frame))
+					s, wreck, Vector3.ZERO, spawn_frame, true))
 		if pic != null:
 			return
+	if pilot_only: return
 	var mode := _mode(s)
 	var cols := _colours(s, Color(1.0, 0.85, 0.6), Color(1.0, 0.45, 0.12))
 	var soot: float = clampf(DEATH.dsmoke(s), 0.0, 1.0) if mode == FLAME else 0.0

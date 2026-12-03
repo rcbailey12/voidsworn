@@ -129,14 +129,18 @@ void fragment() {
 """
 
 static var _events: Dictionary = {}  # not GPU: parsed registry.json (strings and numbers only)
+static var _registry_read := false
 
 
 static func event(key: String) -> Dictionary:
-	if _events.is_empty():
-		var doc: Variant = JSON.parse_string(FileAccess.get_file_as_string(DIR + "registry.json"))
-		if doc is Dictionary:
-			_events = doc.get("events", {})
-	return _events.get(key, {})
+	if not _registry_read:
+		_registry_read = true
+		var file := FileAccess.open(DIR + "registry.json", FileAccess.READ)
+		var doc: Variant = JSON.parse_string(file.get_as_text()) if file != null else null
+		if doc is Dictionary and doc.get("events") is Dictionary:
+			_events = doc["events"]
+	var row: Variant = _events.get(key)
+	return row if row is Dictionary else {}
 
 
 static func death_key(src) -> String:
@@ -159,8 +163,13 @@ static func _path(kind: String, channel: String) -> String:
 
 
 static func bindings(key: String, layer: String) -> Dictionary:
-	var row: Dictionary = event(key).get("maps", {}).get(layer, {})
-	if row.is_empty():
+	var e := event(key)
+	var maps: Variant = e.get("maps")
+	var uv: Variant = e.get("origin_uv")
+	if not maps is Dictionary or not uv is Array or uv.size() != 2 or not _number(uv[0]) or not _number(uv[1]):
+		return {}
+	var row: Variant = maps.get(layer)
+	if not row is Dictionary or not row.get("kind") is String or not _number(row.get("pixels")):
 		return {}
 	var out := {}
 	for uniform in CHANNELS:
@@ -172,6 +181,10 @@ static func bindings(key: String, layer: String) -> Dictionary:
 			return {}
 		out[uniform] = tex
 	return out
+
+
+static func _number(value: Variant) -> bool:
+	return (value is float or value is int) and is_finite(float(value))
 
 
 # The pilot camera baked +U along the jet. Rotate the card in projected space and put the measured bake origin on
@@ -212,8 +225,8 @@ varying float elapsed;
 
 static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at: float, width: float, life: float,
 		power: float, pixels := 0.0, calm := false, src = null, parent: Node3D = null,
-		velocity := Vector3.ZERO, frame = null, shared_metal_hit := false) -> MeshInstance3D:
-	if (not shared_metal_hit and not SWITCH.on(layer)) or not p.is_finite() or life <= 0.0:
+		velocity := Vector3.ZERO, frame = null, default_pilot_layer := false) -> MeshInstance3D:
+	if (not default_pilot_layer and not SWITCH.on(layer)) or not p.is_finite() or life <= 0.0:
 		return null
 	var surface := layer == "scorch"
 	if surface and (not is_instance_valid(parent) or not parent.is_inside_tree()):
@@ -244,7 +257,8 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 		fx.later(at + life, fx.free_picture.bind(weakref(pic), int(pic.get_meta("pic_gen"))))
 	# The hit pack's Blender motes are individual compact meshes on curved paths, with no tail or motion streak.
 	# Hits of all metal factions reuse those motes and the Mantaflow vapour, even on the fallback hit path.
-	if shared_metal_hit:
+	var metal_hit_ejecta := key == HIT and layer in ["sparks", "smoke"]
+	if metal_hit_ejecta:
 		pic.remove_meta("pilot_kind")
 		pic.set_meta("metal_hit_ejecta", "droplets" if layer == "sparks" else "vapour")
 	else:
@@ -267,7 +281,7 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	m.set_shader_parameter("pilot_surface", surface)
 	m.set_shader_parameter("pilot_attached", attached and not surface)
 	m.set_shader_parameter("pilot_death_scorch", surface and key == SUNWARD)
-	m.set_shader_parameter("metal_hit_vapour", shared_metal_hit and layer == "smoke")
+	m.set_shader_parameter("metal_hit_vapour", metal_hit_ejecta and layer == "smoke")
 	m.set_shader_parameter("metal_mote_tint", Color.TRANSPARENT)
 	m.set_shader_parameter("born", at)
 	m.set_shader_parameter("lifetime", life)
@@ -295,7 +309,7 @@ static func flash(fx, key: String, stock: MeshInstance3D, p: Vector3, normal: Ve
 	var frame = stock.get_meta("spawn_frame") if stock.has_meta("spawn_frame") else null
 	var pic := draw(fx, key, "flash", p, normal, float(m.get_shader_parameter("born")), width,
 		float(m.get_shader_parameter("lifetime")), float(m.get_shader_parameter("intensity")), floor_px,
-		float(m.get_shader_parameter("soft_flash")) > 0.0, src, null, Vector3.ZERO, frame)
+		float(m.get_shader_parameter("soft_flash")) > 0.0, src, null, Vector3.ZERO, frame, true)
 	if pic == null:
 		return false
 	stock.hide()
@@ -359,10 +373,11 @@ class Fracture extends Node3D:
 			part.basis = Basis(Vector3.UP, spin.y) * Basis(Vector3.BACK, spin.z) * Basis(Vector3.RIGHT, spin.x)
 
 
-static func fracture(fx, key: String, ship_frame: Transform3D, length_world: float, inherited: Vector3, contact: Vector3) -> bool:
+static func fracture(fx, key: String, ship_frame: Transform3D, length_world: float, inherited: Vector3, contact: Vector3,
+		default_pilot_layer := false) -> bool:
 	var e := event(key)
 	var pieces: Array = e.get("pieces", [])
-	if not SWITCH.on("debris") or pieces.is_empty() or length_world <= 0.0:
+	if (not default_pilot_layer and not SWITCH.on("debris")) or pieces.is_empty() or length_world <= 0.0:
 		return false
 	var packed: Array[PackedScene] = []
 	for spec in pieces:

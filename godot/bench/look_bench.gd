@@ -1132,6 +1132,11 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	if headless and keep and row.get("check_hit_origins", false):
 		hit_probe = load("res://fx/test/pilot_layer_checks.gd").new()
 	var hit_ship = fx.ship("T") if hit_probe != null else null
+	if hit_probe != null:
+		var contacts: Array = res.get("points", [])
+		if hit_ship == null or contacts.size() != 1:
+			return _fail_moment(id, r, "the hit origin check needs one resolved hull contact")
+		hit_probe.hit_contact = hit_ship.xf().affine_inverse() * (contacts[0] as Vector3)
 	while wi < wins.size() and guard < 900:
 		var w: Dictionary = wins[wi]
 		if step_jets and is_instance_valid(A):
@@ -1238,7 +1243,7 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 		if hit_probe != null: hit_probe.sample_hit_origins(cam, fx, hit_ship)
 		guard += 1
 	if hit_probe != null and not hit_probe.finish_hit_origins(cam, hit_ship):
-		return _fail_moment(id, r, "flash, fireball or ejecta did not stay on the hull silhouette")
+		return _fail_moment(id, r, "flash, fireball or ejecta failed the hull contact check")
 	if wi < wins.size():
 		_warn("%s at %d: only %d of %d cells (a window never opened)" % [id, int(r), ci, total])
 		if strict and not keep:

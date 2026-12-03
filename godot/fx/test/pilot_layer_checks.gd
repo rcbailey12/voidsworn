@@ -13,8 +13,10 @@ const CHANNELS := {"atlas": "color", "motion": "flow", "thickness": "thickness"}
 const LUMA := Vector3(0.2126, 0.7152, 0.0722)
 
 var fails := 0
+var hit_contact := Vector3.INF  # Hull-local point from the volley, independent of the effects it spawns.
 var _fault := false
 var _hit_origins := {}
+var _max_hit_distance := 0.0
 
 
 func _check(ok: bool, label: String) -> void:
@@ -34,13 +36,23 @@ func _inside_silhouette(cam: Camera3D, ship, p: Vector3) -> bool:
 	return not ship.hull.ray(origin, axis).is_empty()
 
 
+func _near_hit_contact(ship, local: Vector3) -> bool:
+	# Allow movement within one bench tick and a small normal lift, not an offset at ship scale.
+	return local.distance_to(hit_contact) <= float(ship.hull.L) * 0.01
+
+
 func _sample_origin(cam: Camera3D, ship, kind: String, key, p: Vector3, follow := false) -> void:
 	if not _hit_origins.has(kind): _hit_origins[kind] = {}
 	var seen: Dictionary = _hit_origins[kind]
 	if seen.has(key) and (not follow or not seen[key]): return
 	var inside := _inside_silhouette(cam, ship, p)
-	seen[key] = inside
+	var local: Vector3 = ship.xf().affine_inverse() * p
+	var attached := _near_hit_contact(ship, local)
+	_max_hit_distance = maxf(_max_hit_distance, local.distance_to(hit_contact))
+	seen[key] = inside and attached
 	_check(inside, "%s origin %s projects outside V16_37 at camera %d" % [kind, p, int(cam.r)])
+	_check(attached, "%s origin is %.4f hull units from the contact at camera %d" %
+		[kind, local.distance_to(hit_contact), int(cam.r)])
 
 
 func sample_hit_origins(cam: Camera3D, fx: FX, ship) -> void:
@@ -60,6 +72,13 @@ func sample_hit_origins(cam: Camera3D, fx: FX, ship) -> void:
 func finish_hit_origins(cam: Camera3D, ship) -> bool:
 	_check(not _inside_silhouette(cam, ship, ship.to_world(ship.hull.c) + cam.global_basis.x * ship.hull.L * 2.0),
 		"off-hull control fails the silhouette check")
+	var contact_world: Vector3 = ship.to_world(hit_contact)
+	var screen := cam.unproject_position(contact_world)
+	var along_ray := contact_world + cam.project_ray_normal(screen) * float(ship.hull.L) * 0.25
+	_check(cam.unproject_position(along_ray).distance_to(screen) < 0.05 and _inside_silhouette(cam, ship, along_ray),
+		"along-ray control still passes the silhouette check at the same pixel")
+	_check(not _near_hit_contact(ship, ship.xf().affine_inverse() * along_ray),
+		"along-ray control fails the hull-local contact check")
 	for kind in ["flash", "core", "droplets", "plate"]:
 		var n: int = _hit_origins.get(kind, {}).size()
 		var minimum: int = {"flash": 2, "core": 1, "droplets": 2, "plate": 2}[kind]
@@ -67,9 +86,9 @@ func finish_hit_origins(cam: Camera3D, ship) -> bool:
 	var plate_times: Array = _hit_origins.get("plate", {}).keys().map(func(key: Vector2): return key.x)
 	if plate_times.size() >= 2:
 		_check(plate_times.max() - plate_times.min() > 0.10, "camera %d checked plate births from both hit beats" % int(cam.r))
-	print("PILOT_HIT_SILHOUETTE %s %s camera %d: %d flashes, %d cores, %d droplets, %d plates" %
+	print("PILOT_HIT_CONTACT %s %s camera %d: %d flashes, %d cores, %d droplets, %d plates, max error %.4f hull units" %
 		["PASS" if fails == 0 else "FAIL", ship.hull.code, int(cam.r), _hit_origins.get("flash", {}).size(),
-			_hit_origins.get("core", {}).size(), _hit_origins.get("droplets", {}).size(), _hit_origins.get("plate", {}).size()])
+			_hit_origins.get("core", {}).size(), _hit_origins.get("droplets", {}).size(), _hit_origins.get("plate", {}).size(), _max_hit_distance])
 	return fails == 0
 
 
@@ -156,7 +175,7 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 	_check(not stock.visible, key + " replaces booked stock flash")
 	LAYERS.mod("core").big_core(fx, s, p, frame, "cruiser", Vector3.RIGHT, s._dmg_root)
 	LAYERS.mod("sparks").core_sparks(fx, s, p, false, "big", Vector3.RIGHT, Vector3.FORWARD)
-	LAYERS.mod("scorch").death_lip(fx, s, s._dmg_root, p, Vector3.UP, frame)
+	DEATH._pilot_death_lip(fx, s, s._dmg_root, p, Vector3.UP, frame)
 	LAYERS.mod("debris").death_cloud(fx, DEATH, s, p, Vector3.RIGHT, Vector3.ZERO, false)
 	fx.step(0.15)
 	_bound_maps(world, key)
@@ -344,6 +363,103 @@ func _missing_hit_droplets(root: Node) -> void:
 	world.free()
 
 
+func _default_atlas_fallback(root: Node) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	fx.setup({"quality": "high", "unit": 1.0, "reduce_flashing": true})
+	var s = _ship(world, fx, "V16_37", "voidsworn")
+	var p := Vector3(0.0, 1.5, 0.0)
+	var frame: Transform3D = s.xf()
+	var hit_maps: Dictionary = PILOT.event(PILOT.HIT)["maps"]
+	var death_maps: Dictionary = PILOT.event(PILOT.SUNWARD)["maps"]
+	var flash: Dictionary = death_maps["flash"]
+	var smoke: Dictionary = hit_maps["smoke"]
+	var core: Dictionary = hit_maps["core"]
+	death_maps.erase("flash") # Unbound registry row.
+	hit_maps["smoke"] = smoke.merged({"kind": "missing_pilot_vapour"}, true)
+	hit_maps.erase("core")
+	DEATH._core_flash(fx, p, 3.0, 70.0, Color.WHITE, null, Vector3.ZERO, s, "cruiser", frame)
+	var stock := fx.get_node_or_null("fx_baked_flash") as MeshInstance3D
+	_check(stock != null and stock.visible and _drawn(world, "pilot_kind").is_empty(),
+		"unbound default death atlas leaves the stock flash visible")
+	fx.spr_kinds = {}
+	WEAP._impact(fx, "macro", 3, s, {"p": p, "n": Vector3.UP}, fx.now, Color.WHITE, Vector3.DOWN,
+		{"hull": 30.0}, 1.0, 0.15)
+	fx.step(0.05)
+	_check(is_instance_valid(fx.get_node_or_null("fx_staged_body")),
+		"default hit keeps its stock fireball when the pilot core is unbound")
+	for node in fx.get_children():
+		_check(node.get_meta("metal_hit_ejecta", "") != "vapour", "missing vapour never installs an unbound card")
+	_check(int(fx.spr_kinds.get(27, 0)) > 0, "missing default vapour draws the stock metal soot")
+	_check(fx.get_node_or_null("fx_staged_flash") != null, "default hit still draws its flash without the vapour atlas")
+	death_maps["flash"] = flash
+	hit_maps["smoke"] = smoke
+	hit_maps["core"] = core
+	DEATH._core_flash(fx, p, 3.0, 70.0, Color.WHITE, null, Vector3.ZERO, s, "cruiser", frame)
+	_check(_drawn(world, "pilot_kind").has("lw_flash_sunward_death"), "default death binds its authored flash when present")
+	print("PILOT_DEFAULT_ATLAS_FALLBACK checked missing vapour, unbound death flash, and restored atlas")
+	world.free()
+
+
+func _hit_survives_shield_break_kill(root: Node) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	fx.setup({"quality": "high", "unit": 1.0, "reduce_flashing": true})
+	var s = _ship(world, fx, "dying_hit", "voidsworn")
+	var p := Vector3(0.0, 1.5, 0.0)
+	var at: float = fx.now
+	WEAP._impact(fx, "macro", 3, s, {"p": p, "n": Vector3.UP, "lp": p, "ln": Vector3.UP, "through": {}, "breaking": true},
+		at, Color.WHITE, Vector3.DOWN, {"hull": 30.0, "crit": true}, 1.0, 0.15)
+	fx.step(0.04)
+	_check(_drawn(world, "pilot_kind").is_empty(), "heavy hit still waits for the shield-break beat")
+	fx.death(s.id, "big", {"contact": p})
+	while fx.now < at + WEAP.BREAK_HULL_BEAT + 0.03: fx.step(0.01)
+	var cards := _drawn(s._dmg_root, "pilot_kind")
+	for kind in ["flash", "core", "scorch"]:
+		_check(cards.has("lw_%s_sunward_heavy_hit" % kind), "heavy hit still draws its %s on the dying hull" % kind)
+	_check(not fx.pools["plate"].particles.is_empty(), "heavy hit still throws plate debris when the target dies during the beat")
+	print("PILOT_SHIELD_BREAK checked heavy flash, fireball, scorch and debris after a kill during the beat")
+	world.free()
+
+
+func _paint_hold_cap(root: Node, faction: String, prebuilt: bool) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	fx.setup({"quality": "high", "unit": 1.0})
+	var s = _ship(world, fx, "slow_" + faction, faction, StandardMaterial3D.new())
+	DEATH.precompute(fx, s)
+	if s.has_meta("cut_task"):
+		fx.join_death_cut(s.get_meta("cut_task"), Time.get_ticks_msec() + 2000)
+	DEATH.finish_precompute(fx, s)
+	var job: Dictionary = s.get_meta("cut_job", {})
+	if prebuilt: fx.finish_death_pieces_now(s, job)
+	_check(job.get("out") is Array and job.get("built", false) == prebuilt, faction + " starts with the intended upload state")
+	fx.death(s.id, "big")
+	var due: float = s.get_meta("death_split")
+	fx._later.clear() # Isolate the split from the tell's independent callbacks and power-down work.
+	s.set_meta("death_power_queue", [{}]) # Paint cannot finish, even with a large frame budget.
+	fx.now = due
+	DEATH._break_up_when_ready(fx, s, "big", Color.WHITE, due + 2.5)
+	_check(not s.has_meta("death_hidden"), faction + " still gives wreck paint a grace period at the due time")
+	for i in range(1, 5):
+		# Four slow ticks reach the exact cutoff. Give the budgeted mesh queue no frame time.
+		fx.now = due + i * 0.0625
+		fx._run_later()
+	_check(s.has_meta("death_hidden") and fx.wreck_pieces(s.id) > 0 and not job.get("paint_ready", false),
+		faction + " releases real pieces at due + 0.25 s even with stalled paint")
+	print("PILOT_PAINT_CAP %s prebuilt=%s delay=%.2f s" % [faction, prebuilt, fx.now - due])
+	world.free()
+
+
 func _luma(arr: Array, mat: ShaderMaterial, image: Image) -> Vector2:
 	var points: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
@@ -386,6 +502,7 @@ func _swap(root: Node, faction: String) -> void:
 	var pose := Transform3D(Basis(Vector3.UP, 0.09), Vector3(0.2, 0.0, 0.0))
 	var s = _ship(world, fx, "swap_" + faction, faction, paint, pose)
 	var last_hit := pose * Vector3(-3.0, 1.5, 0.8)
+	var kill_contact := pose * Vector3(3.0, 1.5, -0.8)
 	var live: MeshInstance3D = s.meshes[0]
 	if faction == "ithar":
 		DEATH.precompute(fx, s)
@@ -394,8 +511,12 @@ func _swap(root: Node, faction: String) -> void:
 		DEATH.finish_precompute(fx, s)
 		fx.finish_death_pieces_now(s, s.get_meta("cut_job", {}))
 		_check(bool(s.get_meta("cut_job", {}).get("built", false)), "Glasswright fixture has a cut built before death")
+		s.set_meta("last_hit", [last_hit, Vector3.DOWN, fx.now - 6.0])
+		_check(DEATH._glass_tell_origin(fx, s) != last_hit, "Glasswright ignores six-second-old hits")
 		s.set_meta("last_hit", [last_hit, Vector3.DOWN, fx.now])
-	fx.death(s.id, "big")
+		s.set_meta("death_kill", {"contact": Vector3.INF})
+		_check(DEATH._glass_tell_origin(fx, s) == last_hit, "Glasswright uses a fresh hit when the kill contact is invalid")
+	fx.death(s.id, "big", {"contact": kill_contact} if faction == "ithar" else {})
 	# A different live material value from the template makes resetting the paint at the swap a real test failure.
 	var powered := live.get_active_material(0) as ShaderMaterial
 	if powered != null:
@@ -437,10 +558,10 @@ func _swap(root: Node, faction: String) -> void:
 			_check(uniforms.any(func(u): return str(u["name"]) == "glass_web_span") and
 				span is Vector2 and span.y > 0.0 and before.get_shader_parameter("hull_emission") == texture,
 				"Glasswright cracks sample the pane dye on the intact hull")
-			_check(before.get_shader_parameter("glass_web_hit") == last_hit and
+			_check(before.get_shader_parameter("glass_web_hit") == kill_contact and
 				is_equal_approx(float(before.get_shader_parameter("glass_web_time")), 1.38) and
 				float(before.get_shader_parameter("glass_web_reach")) > 0.5,
-				"Glasswright seam glints travel away from the recorded hit through the tell")
+				"Glasswright seam glints travel away from the kill contact instead of a fresh older hit")
 		for geo: ArrayMesh in job["meshes"]:
 			for si in geo.get_surface_count():
 				var finish := geo.surface_get_material(si) as ShaderMaterial
@@ -506,9 +627,6 @@ func run(root: Node, unbound: bool) -> int:
 	_death(root, PILOT.GLASS, "I15_11", "ithar")
 	_cut_finishes()
 	_fallback_finishes(root)
-	_swap(root, "voidsworn")
-	_swap(root, "ithar")
-	_missing_hit_droplets(root)
 	_hit(root, "all", {"hull": 30.0}, "voidsworn", true)
 	_hit(root, "all", {"hull": 30.0, "crit": true}, "voidsworn", true)
 	_hit(root, "all", {"hull": 30.0}, "hegemony", false, "plasma")
@@ -516,7 +634,16 @@ func run(root: Node, unbound: bool) -> int:
 	_hit(root, "all", {"hull": 2.0}, "voidsworn", false)
 	_hit(root, "all", {"hull": 30.0}, "ithar", false)
 	_hit(root, "all", {"hull": 30.0, "fatal": true}, "voidsworn", false)
-	_hit(root, "off", {"hull": 30.0}, "voidsworn", false)
+	_hit(root, "off", {"hull": 30.0}, "voidsworn", true)
+	_hit_survives_shield_break_kill(root)
+	_hit(root, "off", {"hull": 30.0}, "voidsworn", false, "torp")
+	_hit(root, "off", {"hull": 30.0}, "voidsworn", false, "star")
+	_missing_hit_droplets(root)
+	_default_atlas_fallback(root)
+	_swap(root, "voidsworn")
+	_swap(root, "ithar")
+	_paint_hold_cap(root, "voidsworn", false)
+	_paint_hold_cap(root, "ithar", true)
 	OS.set_environment("VS_LAYER_SPLIT", old)
 	LAYERS.reset()
 	print("PILOT_LAYER_ATLAS %s: live flipbooks, 12 Sunward plates, real glass cuts, no metal line sparks, two paint swaps, %d failures" %

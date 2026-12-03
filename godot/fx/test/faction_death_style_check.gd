@@ -82,10 +82,7 @@ func _run() -> void:
 	# Glasswrights
 	check(glass["prism"], "ithar: its fire has the rainbow edge")
 	check(glass["smoke"] == 0, "ithar: no smoke picture (%d)" % glass["smoke"])
-	if LAYERS.on("debris"):
-		check(int(glass["n_frag"]) == 3, "ithar: layered cruiser keeps three broad panes (%d)" % glass["n_frag"])
-	else:
-		check(int(glass["n_frag"]) > int(today["n_frag"]), "ithar: legacy shatter has more fragments than a plain hull (%d against %d)" % [glass["n_frag"], today["n_frag"]])
+	check(int(glass["n_frag"]) == 3, "ithar: cruiser keeps three broad panes (%d)" % glass["n_frag"])
 	# R518 (Ryan, Dec 2, issue 2669): no death of any size or faction draws the grey death front ring;
 	# Cruiser and frigate metal deaths keep the core flash and light and vent at torn faces.
 	check(not SH.RING.contains("RING_DEATH_FRONT"), "RING shader no longer carries the retired death front ring arm (R518)")

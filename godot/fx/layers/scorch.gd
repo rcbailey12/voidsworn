@@ -19,13 +19,6 @@ const PILOT := preload("res://fx/layers/pilot.gd")
 static var _patched := {}   # not GPU: patched shader text by source hash
 
 
-# A Sunward lip is only safe to paint when the caller has its moving wreck node and contact.
-static func death_lip(fx, src, wreck: Node3D, p: Vector3, normal: Vector3, frame: Transform3D) -> void:
-	if PILOT.death_key(src) == PILOT.SUNWARD and is_instance_valid(wreck):
-		PILOT.draw(fx, PILOT.SUNWARD, "scorch", p, normal, fx.now, src.hull.L * 0.45, 1.2, 1.0,
-			0.0, false, src, wreck, Vector3.ZERO, frame)
-
-
 static func _swap(code: String, old: String, new: String, what: String) -> String:
 	var n := code.count(old)
 	if n != 1:

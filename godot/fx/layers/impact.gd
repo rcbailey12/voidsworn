@@ -23,7 +23,6 @@ extends RefCounted
 
 const BOOK := preload("res://fx/layers/book.gd")
 const SP := preload("res://fx/layers/sparks.gd")   # is_glass only
-const PILOT := preload("res://fx/layers/pilot.gd")
 
 const NO_SMOKE := {"ithar": true, "deathless": true, "chorus": true}
 const LIFT := 0.45          # world units (times k) a glow sits off the plate, clear of the soft depth fade
@@ -246,9 +245,6 @@ static func contact(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	var response: Dictionary = W._impact_response(Tg)
 	if response.debris == "drop":
 		return
-	if tg.get("pilot_surface_hit", false):
-		_pilot_scorch(fx, Tg, p, n, T, k * BOOK.size(fx, hd))
-		return
 	var fam: String = W.family_of(lk)
 	var glow: Color = Color(1.0, 0.62, 0.26) if response.get("hot_plate", false) else Tg.fac.damage_glow
 	var calm := 0.6 if fx.reduce_flashing else 1.0
@@ -266,12 +262,6 @@ static func contact(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	elif lk == "gauss":
 		_gauss_exit(fx, W, Tg, tg, T, k, wk, dir, glow, calm)
 	fx.rng.state = st
-
-
-# The flash and fireball use the shell's staged booking. Only the surface finish is added here.
-static func _pilot_scorch(fx, target, p: Vector3, n: Vector3, at: float, scale: float) -> void:
-	if not target.dead and not target.gone:
-		PILOT.draw(fx, PILOT.HIT, "scorch", p, n, at, scale * 0.75, 1.28, 1.0, 0.0, false, target, target._dmg_root)
 
 
 # A torpedo's blast washes over the plate: the baked impact gas laid along the hull in thin sheets that run out from

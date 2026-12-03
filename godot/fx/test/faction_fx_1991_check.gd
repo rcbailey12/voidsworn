@@ -258,7 +258,8 @@ func _run() -> void:
 	fx.pools["smk"].flush()
 	_check_thrusters(world, fx)
 	_check_chorus_tidal_and_boarding(fx)
-	_check_death_overlays(fx, fx.ship("voidsworn"))
+	# The Sunward pilot uses a dedicated seam mesh. Check overlay teardown on a hull that still uses the overlay.
+	_check_death_overlays(fx, fx.ship("corsair"))
 	_check_directorate_hits(fx, fx.ship("hegemony"))
 	_check_wreck(world)
 	world.free()

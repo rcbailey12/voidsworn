@@ -649,12 +649,16 @@ static func _spawn_ship_debris(fx, s, pos: Vector3, vel: Vector3, count: int, si
 
 
 static func _glass_shard_death(s) -> bool:
-	return s.faction == "ithar" and s.death_big and not melting(s) and LAYERS.on("debris")
+	return s.faction == "ithar" and s.death_big and not melting(s)
 
 
 static func _glass_tell_origin(fx, s) -> Vector3:
+	var kill: Dictionary = s.get_meta("death_kill", {})
+	var contact: Variant = kill.get("contact")
+	if contact is Vector3 and contact.is_finite(): return contact
 	var last: Array = s.get_meta("last_hit", [])
-	if not last.is_empty() and last[0] is Vector3 and last[0].is_finite(): return last[0]
+	if last.size() >= 3 and fx.now - float(last[2]) < 6.0 and last[0] is Vector3 and last[0].is_finite():
+		return last[0]
 	# A kill without a recorded impact starts on visible plating.
 	var h = s.hull
 	var view := Vector3(0.0, 1.0, 1.0).normalized()
@@ -1846,7 +1850,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		"plan": layout["plan"], "authored": s.hull.authored,
 		"ragged": s.death_big, "warp": layout["warp"],
 		"sites": s.death_big and s.faction != "chorus", "sp": s.hull.sp, "sn": s.hull.sn}
-	inputs["seam_tell"] = s.faction == "voidsworn" and s.death_big and LAYERS.on("scorch")
+	inputs["seam_tell"] = s.faction == "voidsworn" and s.death_big
 	if not label_layout.is_empty():
 		label_layout["faces"] = _label_faces(s, label_layout)
 		label_layout["scorch_r"] = minf(s.hull.W, s.hull.L * 0.12) * 0.5
@@ -2190,7 +2194,7 @@ static func build_pieces(fx, s, job: Dictionary, deadline: int) -> bool:
 	job["build_max_usec"] = maxi(int(job.get("build_max_usec", 0)), Time.get_ticks_usec() - t0)
 	fx.pend("piece_meshes", t0)
 	job["built"] = meshes.size() == pieces.size()
-	if job["built"] and s.dead and _keep_wreck_paint(s.faction):
+	if job["built"] and s.dead and _keep_wreck_paint(s.faction) and fx.now < _wreck_paint_deadline(s):
 		return _prepare_wreck_paint(fx, s, job, pieces, meshes, deadline)
 	return job["built"]
 
@@ -2336,6 +2340,13 @@ static func _piece_materials(am: ArrayMesh, pc: Dictionary, weathered := false, 
 
 static func _keep_wreck_paint(faction: String) -> bool:
 	return faction in ["voidsworn", "ithar"]
+
+
+const WRECK_PAINT_GRACE := 0.25
+
+
+static func _wreck_paint_deadline(s) -> float:
+	return float(s.get_meta("death_split", INF)) + WRECK_PAINT_GRACE
 
 
 # Use the same budgeted queue as the mesh build, including for cuts built before death.
@@ -3848,8 +3859,7 @@ const GLASS_WEB_APPLY := """
 		float pane = glass_pane_weight(dye);
 		if (pane > 0.02 && !fx_back_face) {
 			vec2 texel = 1.0 / vec2(textureSize(hull_emission, 0));
-			bool staged = glass_web_time > 0.0;
-			vec2 d = max(texel * (staged ? 1.6 : 1.35), (abs(dx) + abs(dy)) * (staged ? 1.05 : 0.80));
+			vec2 d = max(texel * 1.6, (abs(dx) + abs(dy)) * 1.05);
 			float edge = pane * (1.0 - smoothstep(0.20, 0.86, glass_pane_border(UV, d, dx, dy)));
 			float reach = pane * (1.0 - smoothstep(0.06, 0.85, glass_pane_border(UV, d * 3.4, dx, dy)));
 			float prong = (1.0 - smoothstep(0.05, 0.05 + fork_aa, abs(fork))) * reach * reach;
@@ -3858,16 +3868,14 @@ const GLASS_WEB_APPLY := """
 			vec3 delta = (fx_hull_p - glass_web_hit) / glass_web_span.y;
 			float walk = length(delta * vec3(1.0, 1.5, 1.4)) / max(glass_web_reach, 0.001);
 			float ripple = 0.06 * sin(dot(p, vec3(29.0, 21.0, -41.0))) * smoothstep(0.0, 0.2, walk);
-			float sweep = death_age - (staged ? glass_web_time * (0.12 + clamp(walk + ripple, 0.0, 1.0) * 0.68)
-				: 0.16 + clamp(1.0 - p.x + p.z * 0.28, 0.0, 1.0) * 0.98);
-			float reveal = staged ? smoothstep(0.0, 0.08, sweep) : smoothstep(-0.07, 0.13, sweep);
-			float catch_light = staged ? 1.0 - smoothstep(0.02, 0.19, abs(sweep - 0.075))
-				: 1.0 - smoothstep(0.04, 0.34, abs(sweep - 0.11));
+			float sweep = death_age - glass_web_time * (0.12 + clamp(walk + ripple, 0.0, 1.0) * 0.68);
+			float reveal = smoothstep(0.0, 0.08, sweep);
+			float catch_light = 1.0 - smoothstep(0.02, 0.19, abs(sweep - 0.075));
 			float broken = smoothstep(-0.65, 0.56, sin(dot(p, vec3(71.0, -46.0, 97.0))));
 			float grazing = 1.0 - abs(dot(NORMAL, VIEW));
 			vec3 tint = mix(vec3(0.48, 0.71, 0.93), normalize(dye + vec3(0.001)), 0.42);
-			float seam = staged ? edge * mix(0.32, 0.93, broken) + 0.58 * prong : edge * mix(0.23, 0.75, broken) + 0.44 * prong;
-			EMISSION += tint * seam * reveal * (staged ? 0.31 + 0.93 * catch_light : 0.38 + 0.62 * catch_light)
+			float seam = edge * mix(0.32, 0.93, broken) + 0.58 * prong;
+			EMISSION += tint * seam * reveal * (0.31 + 0.93 * catch_light)
 				* (0.75 + 0.25 * grazing) * glass_web_gain;
 		}
 	}
@@ -3999,15 +4007,14 @@ static func _power_surface(fx, s, mi: MeshInstance3D, i: int, pose: Transform3D)
 	if _glass_shard_death(s):
 		mat.set_shader_parameter("death_glass_pigment", true)
 	var box: AABB = s.hull.box
-	if s.faction == "ithar" and s.death_big and not melting(s) and s.get_meta("death_cause", "") not in ["dark", "hulk", "board"]:
+	if s.has_meta("glass_tell_origin"):
 		mat.set_shader_parameter("glass_web_span", Vector2(box.position.x, maxf(box.size.x, 0.01)))
 		mat.set_shader_parameter("glass_web_gain", 0.55 if fx.reduce_flashing else 1.0)
-		if s.has_meta("glass_tell_origin"):
-			var origin: Vector3 = s.get_meta("glass_tell_origin")
-			var far := (origin - box.position).abs().max((box.end - origin).abs()) * Vector3(1.0, 1.5, 1.4)
-			mat.set_shader_parameter("glass_web_hit", origin)
-			mat.set_shader_parameter("glass_web_reach", far.length() / maxf(box.size.x, 0.01))
-			mat.set_shader_parameter("glass_web_time", 2.0 if s.death_tier == "capital" else 1.38)
+		var origin: Vector3 = s.get_meta("glass_tell_origin")
+		var far := (origin - box.position).abs().max((box.end - origin).abs()) * Vector3(1.0, 1.5, 1.4)
+		mat.set_shader_parameter("glass_web_hit", origin)
+		mat.set_shader_parameter("glass_web_reach", far.length() / maxf(box.size.x, 0.01))
+		mat.set_shader_parameter("glass_web_time", 2.0 if s.death_tier == "capital" else 1.38)
 	if s.death_tier == "capital":
 		# deck by deck, top to bottom
 		mat.set_shader_parameter("death_axis", Vector3.DOWN)
@@ -4177,6 +4184,7 @@ static func _update_dying(fx, s) -> void:
 # The wait is capped: a cut still running cold_cut_wall seconds of real time after the death ends in the no-pieces pop, so
 # the kill camera and the turn (both wait for the core flash) never hold longer than that (Board on PR 1240: well under the
 # first 12 s). A capital's death is 2.67 s, so a late cut adds at most about 2.3 s. Checked in fx/test/cold_kill_check.gd.
+# The default paint-preserving deaths have a tighter cap: at split + 0.25 s use the available cut or the no-cut pop.
 static var cold_cut_wall := 5.0   # a tuning value; fx/test/kill_slowmo_check.gd lowers it to test the pop
 
 static func cut_wait_stage(s) -> String:
@@ -4205,7 +4213,9 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 	var worker_done := finish_precompute(fx, s)
 	var job: Dictionary = s.get_meta("cut_job", {})
 	var prev: Dictionary = s.get_meta("cut_prev", {})
-	var needs_paint: bool = s.dead and _keep_wreck_paint(s.faction)
+	var paint_cap := _wreck_paint_deadline(s) if s.dead and _keep_wreck_paint(s.faction) else INF
+	var paint_expired: bool = fx.now >= paint_cap
+	var needs_paint: bool = paint_cap < INF and not paint_expired
 	var prev_ready: bool = s.cut_matches_damage(prev) and prev.get("built", false) and (not needs_paint or prev.get("paint_ready", false))
 	var current_ready: bool = worker_done and s.cut_matches_damage(job)
 	var split_due: bool = fx.now >= float(s.get_meta("death_split", INF))
@@ -4213,19 +4223,19 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 		if split_due and not needs_paint and not job.get("built", false) and job.get("out") is Array:
 			fx.finish_death_pieces_now(s, job)
 		if job.get("built", false) and (not needs_paint or job.get("paint_ready", false)):
-			if _hold_for_exact_tell(fx, s, cause, tint, deadline, job): return
+			if _hold_for_exact_tell(fx, s, cause, tint, deadline, job, paint_cap): return
 			fx.pend("split:collect_cut", t0)
 			_break_up(fx, s, cause, tint, job)
 			return
 	if not worker_done and prev_ready:
-		if _hold_for_exact_tell(fx, s, cause, tint, deadline, prev): return
+		if _hold_for_exact_tell(fx, s, cause, tint, deadline, prev, paint_cap): return
 		fx.discard_ship_cut(s)
 		fx.pend("split:collect_cut", t0)
 		_break_up(fx, s, cause, tint, prev)
 		return
 	if not job.is_empty() or s.damage_pending():
 		var waited := float(Time.get_ticks_usec() - int(s.get_meta("death_wall_usec", Time.get_ticks_usec()))) / 1e6
-		if fx.now < deadline or waited < cold_cut_wall:
+		if not paint_expired and (fx.now < deadline or waited < cold_cut_wall):
 			if current_ready:
 				job["death_priority"] = true
 				fx.prioritize_death_pieces(s, job)
@@ -4235,7 +4245,8 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 				fx.notes.append("cut wait %s" % str(s.id))
 			# Once the split is due, use the first frame that sees the finished cut.
 			var step := 0.000001 if worker_done or split_due else 0.05
-			fx.later(minf(fx.now + step, deadline) if fx.now < deadline else fx.now + step, func l_break_up() -> void: _break_up_when_ready(fx, s, cause, tint, deadline))
+			var next: float = minf(fx.now + step, deadline) if fx.now < deadline else fx.now + step
+			fx.later(minf(next, paint_cap), _break_up_when_ready.bind(fx, s, cause, tint, deadline))
 			return
 	s.set_meta("death_cut_fallback_stage", cut_wait_stage(s))
 	fx.discard_ship_cut(s)
@@ -4243,12 +4254,12 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 	_break_up(fx, s, cause, tint, prev if prev_ready else {})
 
 
-static func _hold_for_exact_tell(fx, s, cause: String, tint: Color, deadline: float, job: Dictionary) -> bool:
-	if not s.has_meta("death_exact_tell"): return false
+static func _hold_for_exact_tell(fx, s, cause: String, tint: Color, deadline: float, job: Dictionary, paint_cap: float) -> bool:
+	if not s.has_meta("death_exact_tell") or fx.now >= paint_cap: return false
 	var full := _show_exact_tell(fx, s, job)
 	if fx.now >= full + 0.06: return false
 	# A late cut still gets a short, readable warning before it installs. The normal timeline is unchanged.
-	fx.later(full + 0.06, _break_up_when_ready.bind(fx, s, cause, tint, deadline))
+	fx.later(minf(full + 0.06, paint_cap), _break_up_when_ready.bind(fx, s, cause, tint, deadline))
 	return true
 
 
@@ -4353,7 +4364,7 @@ static func _tell(fx, s, T: float, tl: DeathTimeline, cause: String, seeds: Pack
 		m.set_shader_parameter("tip", Vector3(tip.r, tip.g, tip.b))
 	elif cause == "cut":
 		m.set_shader_parameter("ember", Vector3(1.0, 0.72, 0.45))
-	if s.faction == "voidsworn" and LAYERS.on("scorch"):
+	if s.faction == "voidsworn":
 		s.set_meta("death_exact_tell", true)
 	elif s.faction != "ithar":
 		_set_death_overlays(s, m)
@@ -4461,7 +4472,7 @@ static func _strain_begin(fx, s, T: float, tl: DeathTimeline, seeds: PackedVecto
 			nn.append(Vector4(1.0, 0.0, 0.0, 1.0))
 	var full: float = maxf(tl.cut - 0.3, 0.5)
 	# The exact-edge tell sits on the saved mesh, so its hull keeps the rigid lean but not the old plane's vertex bulge.
-	var amp := 0.0 if s.faction == "voidsworn" and LAYERS.on("scorch") else L * STRAIN_AMP
+	var amp := 0.0 if s.faction == "voidsworn" else L * STRAIN_AMP
 	var strain := {"at": at, "n": nn, "lines": use.slice(0, 3), "k": Vector3(amp, TAU / maxf(L * STRAIN_RIPPLE, 0.001), 0.0),
 		"t": Vector2(0.10, full), "hair": Vector3(maxf(L * 0.005, 0.005), TAU / maxf(L * 0.03, 0.001), 3.0),
 		"jag": Vector2(L * STRAIN_JAG, L * STRAIN_PLATE),
@@ -4684,7 +4695,7 @@ const CORE_VEIL_DELAY := 0.45
 
 
 static func _sunward_tear(s) -> bool:
-	return PILOT.SWITCH.on("smoke") and PILOT.death_key(s) == PILOT.SUNWARD and not melting(s)
+	return PILOT.death_key(s) == PILOT.SUNWARD and not melting(s)
 
 
 # Issue 1558 item 2: the unstrained cruiser's gas veil, born after the core's full-heat window.
@@ -4958,18 +4969,19 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	var away_l: Vector3 = (s.get_meta("death_grow", [Vector3.UP])[0] as Vector3)
 	var away_w: Vector3 = (s.xf().basis * away_l).normalized() if away_l.length() > 0.01 else Vector3.UP
 	var LYC = preload("res://fx/fx_layers.gd").mod("core")   # issue 2419: the core layer's hot body (off: nothing)
-	if LYC != null:
-		LYC.big_core(fx, s, p, frame, tl.tier, away_w, node)
-	var LSC = LAYERS.mod("scorch")
-	if LSC != null:
-		LSC.death_lip(fx, s, node, p, away_w, frame)
+	var pilot_core = LYC
+	if pilot_core == null and not PILOT.death_key(s).is_empty():
+		pilot_core = load("res://fx/layers/core.gd")
+	if pilot_core != null:
+		pilot_core.big_core(fx, s, p, frame, tl.tier, away_w, node, LYC == null)
+	_pilot_death_lip(fx, s, node, p, away_w, frame)
 	# Labelled hulls only vent through their open joints. Keep the short body fallback for v1 hulls.
 	var needs_body: bool = gas_vents == 0 and s.hull.destruct_v2.is_empty() and not _sunward_tear(s)
 	if needs_body:
 		_queue_body_puff(fx, s, p, frame, 180.0)
 	# Strained and capital wrecks do not get the old broad gas veil.
 	var core_smoke: bool = needs_body and not capital and not fx.death_story and dsmoke(s) >= 0.02 \
-		and not (LYC != null and LYC.has_pilot_vent(fx, s))
+		and not (pilot_core != null and pilot_core.has_pilot_vent(fx, s))
 	var LY = LAYERS.mod("smoke")   # issue 2419 smoke layer: gas let go once the core's full heat ends (capitals vent at faces, issue 2375; r4: none under the strain story, issue 1077)
 	if LY != null and core_smoke and dsmoke(s) >= 0.02: fx.later(fx.now + CORE_VEIL_DELAY, LY.core_gas.bind(fx, s, node_ref, local, capital))
 	if fx.quality != "low":
@@ -4990,6 +5002,12 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	var style := boom_style(s)
 	if style == "shatter": _glitter(fx, s, p, s.hull.L)
 	if style == "peel": fx.dim_scene(fx.now + 0.20)
+
+
+static func _pilot_death_lip(fx, s, node: Node3D, p: Vector3, normal: Vector3, frame) -> void:
+	if _sunward_tear(s):
+		PILOT.draw(fx, PILOT.SUNWARD, "scorch", p, normal, fx.now, s.hull.L * 0.45, 1.2, 1.0,
+			0.0, false, s, node, Vector3.ZERO, frame, true)
 
 
 static func _queue_body_puff(fx, s, p: Vector3, frame: Transform3D, px: float) -> void:
@@ -5855,6 +5873,8 @@ static func _throw_frags(fx, s, wreck: Dictionary, plan: Dictionary, lip_ref: We
 	if LYD != null:
 		LYD.death_cloud(fx, load("res://fx/fx_death.gd"), s, p, frame.basis * out_l, inherited, big)
 		return
+	if _sunward_tear(s) and PILOT.fracture(fx, PILOT.SUNWARD, s.xf(), L, inherited, p, true):
+		return
 	if fx.death_story:
 		_spawn_ship_debris(fx, s, p, inherited, 6 if big else 4, L * 0.012, STORY_DEBRIS_DAMP)
 		_spawn_ship_debris(fx, s, p, inherited, 2, L * 0.03, STORY_DEBRIS_DAMP)
@@ -5910,7 +5930,7 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 	# Book the floor with that bloom margin, without changing the card's size or the soft variant.
 	var booked_px := maxf(px, read_px * scale * bright_divisor) if staged else px
 	var allowed: bool = fx.flash_ok(fx.now, p, px * STAGING_UNITS_PER_PIXEL if staged else R * 3.0, booked_px, float(row[1]), hero)
-	if src != null and LAYERS.on("core"):   # issue 2419 r5: the core layer's body and lobes follow this booking (off: nothing)
+	if src != null and (LAYERS.on("core") or not PILOT.death_key(src).is_empty()):
 		src.set_meta("ls_core_refused", not allowed)
 	if staged:
 		var soft: bool = fx.reduce_flashing or not allowed
@@ -5930,6 +5950,9 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		var LY = LAYERS.mod("flash")
 		if LY != null:
 			LY.death_core(fx, flash, p, px, divisor, soft, dcol(src, "light", Color(0.65, 0.75, 0.91)), src)
+		else:
+			var key := PILOT.death_key(src)
+			if not key.is_empty(): PILOT.flash(fx, key, flash, p, Vector3.UP, src)
 		# Keep the heat tight on the torn lip. The moving vents, not the flash card, supply the cruiser gas.
 		mat.set_shader_parameter("pic_shape", Vector2(0.30, 0.42) if band == "cruiser" else Vector2.ONE)
 		if shrink or band == "cruiser":
