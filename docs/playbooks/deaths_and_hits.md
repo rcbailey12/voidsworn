@@ -73,8 +73,10 @@ The rest of this page is the Nov 11 morning design; where it disagrees with the 
    job says why in its brief.
    The ship is one model (Ryan Dec 3 2026 23:05 UTC): its exterior, its interior and its anchor points. Weapon effects,
    damage, debris and deaths all read from that model, never patchwork meshes or separate code points laid on top. Each
-   faction looks its own way because its model does; within a faction every stage matches (23:00 UTC). The anchor
-   overlay sheets (contrib/opus/pc/2861/anchor_overlay.bat) are the check, with 0 markers off the hull.
+   faction looks its own way because its model does; within a faction every stage matches (23:00 UTC). Two checks prove
+   it: the anchor overlay sheets (contrib/opus/pc/2861/anchor_overlay.bat) for the model's anchors, with 0 markers off
+   the hull, and the live-effect placement sweep (godot/fx/test/placement_sweep_check.gd, issue 2863) for where each
+   effect actually plays after the ship has moved.
 
 Recipe ships carry authored interiors and weak joints in the GLB (`RECIPE.md`, stage 7, issue 557). The fracture prefers
 those joints with the current ragged tear, bite and chips; wounds and pieces expose the authored rooms. Issue 600 (RULEBOOK
