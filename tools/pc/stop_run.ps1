@@ -46,7 +46,11 @@ function Read-PlainFile($Path) {
   Read-QueueFile $Path
 }
 
-function Get-StopClaim($Target, $Issue, $Run) {
+function Test-StopIdentity($Left, $Right) {
+  return ($Left.run -ceq $Right.run -and $Left.branch -ceq $Right.branch -and $Left.comment -eq $Right.comment)
+}
+
+function Get-StopClaim($Target, $Issue, $Run, $StopReceipt) {
   Assert-PlainDirectory (Get-Item -LiteralPath (Split-Path -Parent $Target.Folder) -Force)
   if (-not (Test-Path -LiteralPath $Target.Folder -PathType Container)) { return }
   Assert-PlainDirectory (Get-Item -LiteralPath $Target.Folder -Force)
@@ -54,13 +58,19 @@ function Get-StopClaim($Target, $Issue, $Run) {
   $receipt = Read-ClaimReceipt $Issue
   $g = $state.github
   # The dispatcher receipt supplies the queue number for older wrappers that did not pass CODEX_QUEUE_RUN.
-  if ($state.status -ceq 'running' -and $state.branch -ceq "codex/issue-$Issue" -and
+  $identity = @{ run = $state.run; branch = $state.branch; comment = $g.comment }
+  if ($state.branch -ceq "codex/issue-$Issue" -and
       (-not $state.queue_run -or $state.queue_run -ceq $Run) -and $state.run -cmatch '\A[0-9a-f]{32}\z' -and
-      $g.claimed -eq $true -and $g.seat -ceq 'codex' -and $g.issue -eq $Issue -and $g.folder -eq $Target.Repo -and
-      $g.author -and $g.comment -match '\A[1-9][0-9]*\z' -and $receipt.comment -eq $g.comment -and
-      $receipt.run -ceq $state.run -and $receipt.branch -ceq $state.branch -and
-      [DateTimeOffset]::Parse($state.started).UtcDateTime -ge $Target.Runner.CreationDate.ToUniversalTime()) {
-    return $state
+      $g.seat -ceq 'codex' -and $g.issue -eq $Issue -and $g.folder -eq $Target.Repo -and
+      $g.author -and $g.comment -match '\A[1-9][0-9]*\z' -and (Test-StopIdentity $receipt $identity)) {
+    if ($StopReceipt) {
+      if ((Test-StopIdentity $StopReceipt $identity) -and $g.author -ceq $StopReceipt.author -and
+          (($g.claimed -eq $true) -or
+           ($state.status -ceq 'stopped' -and $StopReceipt.phase -ceq 'tree verified stopped'))) { return $state }
+    } elseif ($state.status -ceq 'running' -and $g.claimed -and
+        [DateTimeOffset]::Parse($state.started).UtcDateTime -ge $Target.Runner.CreationDate.ToUniversalTime()) {
+      return $state
+    }
   }
 }
 
@@ -140,105 +150,215 @@ function Wait-StopLock($Path) {
   } while ($true)
 }
 
+function Get-SavedStop($BoardRoot, $Issue, $Run) {
+  $found = @(Get-ChildItem -LiteralPath $BoardRoot -Filter "saved_${Issue}r${Run}_stopped_*" -Force | ForEach-Object {
+    Assert-PlainDirectory $_
+    $path = Join-Path $_.FullName 'stop.json'
+    $raw = Read-PlainFile $path
+    if ($raw.Trim()) {
+      $receipt = $raw | ConvertFrom-Json
+      if ($receipt.saved -cne $_.Name -or $receipt.issue -cne $Issue -or $receipt.queueRun -cne $Run -or
+          $receipt.run -cnotmatch '\A[0-9a-f]{32}\z' -or $receipt.branch -cne "codex/issue-$Issue" -or
+          $receipt.comment -notmatch '\A[1-9][0-9]*\z' -or $receipt.phase -cnotin @('stop requested','tree verified stopped')) {
+        throw 'Invalid stop receipt. Nothing changed.'
+      }
+      [pscustomobject]@{ Receipt = $receipt; Path = $path; Folder = $_.FullName }
+    }
+  })
+  if ($found.Count -gt 1) { throw 'Ambiguous saved stop receipts. Nothing changed.' }
+  if ($found.Count) { return $found[0] }
+}
+
+function Open-StopProcess($ProcessId, [long]$Start, [long]$Tolerance = 0) {
+  try { $proc = [Diagnostics.Process]::GetProcessById($ProcessId) }
+  catch [ArgumentException] { return }
+  $keep = $false
+  try {
+    $null = $proc.Handle
+    $keep = -not $proc.HasExited -and [Math]::Abs($proc.StartTime.ToFileTimeUtc() - $Start) -le $Tolerance
+    if ($keep) { return $proc }
+  } catch [InvalidOperationException] {
+    if (-not $proc.HasExited) { throw }
+  } finally { if (-not $keep) { $proc.Dispose() } }
+}
+
+function Save-StopTree($Receipt, $Tree) {
+  $identities = @{}
+  foreach ($row in $Receipt.processes) { $identities[[int]$row.pid] = $row }
+  foreach ($proc in $Tree.Values) {
+    $identities[$proc.Id] = @{ pid = $proc.Id; start = [string]$proc.StartTime.ToFileTimeUtc() }
+  }
+  $Receipt.processes = @($identities.Values)
+}
+
+function Save-StopRecord($Receipt, $Path) {
+  # Publish a whole receipt. On Windows a reader or scanner may briefly block replacement.
+  $temp = "$Path.$([guid]::NewGuid().ToString('N')).tmp"
+  try {
+    Put $temp ($Receipt | ConvertTo-Json -Depth 4)
+    for ($attempt = 0; ; $attempt++) {
+      try {
+        if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temp, $Path, [NullString]::Value) }
+        else { [IO.File]::Move($temp, $Path) }
+        return
+      } catch [IO.IOException] {
+        if ($attempt -ge 20 -or ($_.Exception.HResult -band 0xffff) -notin @(32, 33)) { throw }
+        Start-Sleep -Milliseconds 100
+      }
+    }
+  } finally { [IO.File]::Delete($temp) }
+}
+
 function Stop-CodexDispatch($PcRoot, $Issue, $Run, $Lanes) {
   $boardRoot = Join-Path $PcRoot 'board'
+  Assert-PlainDirectory (Get-Item -LiteralPath $boardRoot -Force)
   $dispatch = Join-Path $boardRoot 'lane_dispatch_1201.txt'
-  $history = Read-PlainFile $dispatch
-  $target = Find-LiveDispatch $history @(Get-CimInstance Win32_Process -OperationTimeoutSec 5) $PcRoot $Issue $Run $Lanes
-  $state = Get-StopClaim $target $Issue $Run
-  if (-not $state) { throw 'No matching live runner claim. Nothing stopped.' }
+  $savedStop = Get-SavedStop $boardRoot $Issue $Run
+  $stop = $savedStop.Receipt
+  if ($stop) {
+    $claim = Read-ClaimReceipt $Issue
+    if (-not $claim.run) { throw "No matching live run or unfinished claim for issue #$Issue run $Run." }
+    if (-not (Test-StopIdentity $stop $claim)) { throw 'Stop receipt no longer matches the issue claim. Nothing changed.' }
+    $lane = @($Lanes | Where-Object { $_[0] -ceq $stop.lane })
+    if ($lane.Count -ne 1) { throw 'Stop receipt names an unknown lane.' }
+    $board = $lane[0][2]
+    $target = @{ Lane = $stop.lane; Repo = Join-Path $PcRoot "$board\repo"; Folder = Join-Path $PcRoot "$board\issue-$Issue" }
+  } else {
+    $target = Find-LiveDispatch (Read-PlainFile $dispatch) @(Get-CimInstance Win32_Process -OperationTimeoutSec 5) $PcRoot $Issue $Run $Lanes
+  }
+  $state = Get-StopClaim $target $Issue $Run $stop
+  if (-not $state) { throw 'No matching runner claim. Nothing stopped.' }
+  $marker = Join-Path $target.Folder "recovered-$($state.run).txt"
+  $markerRaw = Read-PlainFile $marker
+  if ($markerRaw -or (Test-Path -LiteralPath $marker)) {
+    if (-not $stop) { throw 'Run already has a recovery record. Nothing stopped.' }
+    $markerReceipt = $markerRaw | ConvertFrom-Json
+    if (-not (Test-StopIdentity $stop $markerReceipt) -or $stop.saved -cne $markerReceipt.saved) {
+      throw 'Recovery marker belongs to another operation. Nothing changed.'
+    }
+  }
+
   $issueLockPath = Issue-LockPath $Issue
   $laneLockPath = "$($target.Repo).checkout.lock"
   $route = "issues/comments/$($state.github.comment)"
-  $comment = Require-Gh 'GET' $route
-  if (-not (Test-ClaimComment $comment (Read-ClaimReceipt $Issue) $state.github.author) -or
-      ($comment.body -split '\r?\n') -cnotcontains 'Runner status: running') { throw 'GitHub status no longer matches the running claim.' }
-
-  # Keep handles to the proven processes while rechecking the records, so a reused PID cannot become the target.
   $tree = @{}
   $issueLock = $null; $laneLock = $null; $slotLock = $null
   try {
-    foreach ($row in @($target.Process, $target.Runner)) {
-      $proc = [Diagnostics.Process]::GetProcessById($row.ProcessId)
-      $tree[$proc.Id] = $proc
-      $null = $proc.Handle
-      if ($proc.HasExited -or [Math]::Abs(($proc.StartTime - $row.CreationDate).TotalMilliseconds) -gt 1) {
-        throw 'No matching live run: process identity changed.'
+    if (-not $stop -or $stop.phase -ceq 'stop requested') {
+      . (Join-Path $PSScriptRoot 'run_timeout.ps1') -LibraryOnly
+      Initialize-RunTree
+      if ($stop) {
+        foreach ($row in $stop.processes) {
+          $proc = Open-StopProcess $row.pid $row.start
+          if ($proc) { $tree[$proc.Id] = $proc }
+        }
+      } else {
+        # Keep handles to the proven processes so a reused PID cannot become the target.
+        foreach ($row in @($target.Process, $target.Runner)) {
+          $proc = Open-StopProcess $row.ProcessId ($row.CreationDate.ToFileTimeUtc()) 10000
+          if (-not $proc) { throw 'No matching live run: process identity changed.' }
+          $tree[$proc.Id] = $proc
+        }
+        $latest = Find-LiveDispatch (Read-PlainFile $dispatch) @(Get-CimInstance Win32_Process -OperationTimeoutSec 5) $PcRoot $Issue $Run $Lanes
+        if ($latest.Process.ProcessId -ne $target.Process.ProcessId -or $latest.Runner.ProcessId -ne $target.Runner.ProcessId -or
+            (Get-StopClaim $latest $Issue $Run).run -cne $state.run -or -not (Test-StopLockHeld $issueLockPath) -or
+            -not (Test-StopLockHeld $laneLockPath)) { throw 'No matching live run: claim or lane lock changed.' }
+      }
+      if (-not $stop) {
+        $comment = Require-Gh 'GET' $route
+        if (-not (Test-ClaimComment $comment (Read-ClaimReceipt $Issue) $state.github.author) -or
+            ($comment.body -split '\r?\n') -cnotcontains 'Runner status: running') { throw 'GitHub status no longer matches the running claim.' }
+        if (@($tree[[int]$target.Process.ProcessId], $tree[[int]$target.Runner.ProcessId] | Where-Object HasExited).Count) {
+          throw 'No matching live run: runner already exited.'
+        }
+        $stamp = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff')
+        $dir = New-Item -ItemType Directory -Path (Join-Path $boardRoot "saved_${Issue}r${Run}_stopped_$stamp")
+        $stop = [pscustomobject]@{ issue = $Issue; queueRun = $Run; run = $state.run; branch = $state.branch
+          comment = $state.github.comment; author = $state.github.author; lane = $target.Lane
+          saved = $dir.Name; phase = 'stop requested'; processes = @(); finished = ''
+          eventLogged = $false; patchSaved = $false }
+        $savedStop = @{ Path = Join-Path $dir.FullName 'stop.json'; Folder = $dir.FullName }
+      } elseif (@($tree.Values | Where-Object { -not $_.HasExited }).Count) {
+        $comment = Require-Gh 'GET' $route
+        if (-not (Test-ClaimComment $comment $stop $state.github.author)) {
+          throw 'Status comment no longer matches the stop receipt. Nothing changed.'
+        }
+      }
+      Update-RunTree $tree
+      if (-not @($tree.Values | Where-Object { -not $_.HasExited }).Count) { $issueLock = Wait-StopLock $issueLockPath }
+      if (-not (Get-StopClaim $target $Issue $Run $stop)) { throw 'Runner claim changed. Nothing stopped.' }
+      Save-StopTree $stop $tree
+      Save-StopRecord $stop $savedStop.Path
+      # Preserve the checkout even if stopping only part of the tree releases the lane.
+      # The marker carries the same run receipt, not proof that the stop succeeded.
+      Save-StopRecord $stop $marker
+      $script:out = $savedStop.Folder
+      try {
+        Update-RunTree $tree
+        $first = $tree.Values | Where-Object { -not $_.HasExited } | Sort-Object StartTime | Select-Object -First 1
+        if ($first) { Stop-RunTree $first $tree (Join-Path $savedStop.Folder 'kill.txt') | Write-Host }
+        $stop.phase = 'tree verified stopped'
+        $stop.finished = [DateTime]::UtcNow.ToString('o')
+      } finally {
+        Save-StopTree $stop $tree
+        Save-StopRecord $stop $savedStop.Path
+        Save-StopRecord $stop $marker
+        if ($stop.phase -ceq 'stop requested') {
+          $exited = (($tree.Values | Where-Object HasExited | ForEach-Object Id | Sort-Object) -join ',')
+          try { Write-QueueLine $dispatch "$([DateTime]::UtcNow.ToString('s'))Z STOP INCOMPLETE $Issue r$Run on lane $($target.Lane), exited PIDs $exited, details $($savedStop.Folder)" }
+          catch { Write-Warning "Board event not recorded: $($_.Exception.Message)" }
+        }
       }
     }
-    . (Join-Path $PSScriptRoot 'run_timeout.ps1') -LibraryOnly
-    Initialize-RunTree
-    $latest = Find-LiveDispatch (Read-PlainFile $dispatch) @(Get-CimInstance Win32_Process -OperationTimeoutSec 5) $PcRoot $Issue $Run $Lanes
-    if ($latest.Process.ProcessId -ne $target.Process.ProcessId -or $latest.Runner.ProcessId -ne $target.Runner.ProcessId -or
-        (Get-StopClaim $latest $Issue $Run).run -cne $state.run -or -not (Test-StopLockHeld $issueLockPath) -or
-        -not (Test-StopLockHeld $laneLockPath)) { throw 'No matching live run: claim or lane lock changed.' }
-    if (@($tree.Values | Where-Object HasExited).Count) { throw 'No matching live run: runner already exited.' }
 
-    $marker = Join-Path $target.Folder "recovered-$($state.run).txt"
-    if (Test-Path -LiteralPath $marker) { throw 'Run already has a recovery record. Nothing stopped.' }
-    Assert-PlainDirectory (Get-Item -LiteralPath $boardRoot -Force)
-    $stamp = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff')
-    $saved = (New-Item -ItemType Directory -Path (Join-Path $boardRoot "saved_${Issue}r${Run}_stopped_$stamp")).FullName
-    $script:out = $saved
-    # Prevent the dispatcher's crash recovery from resetting the checkout or attempting a rescue push.
-    $handle = [IO.File]::Open($marker, 'CreateNew', 'Write', 'Read')
-    try {
-      $bytes = $utf8.GetBytes('operator stop; keep checkout')
-      $handle.Write($bytes, 0, $bytes.Length)
-    } finally { $handle.Dispose() }
-    $killLog = Join-Path $saved 'kill.txt'
-    $verified = $false
-    $eventFailure = $null
-    try {
-      Stop-RunTree $tree[[int]$target.Process.ProcessId] $tree $killLog | Write-Host
-      $verified = $true
-    } finally {
-      $pids = (($tree.Values | Where-Object HasExited | ForEach-Object Id | Sort-Object) -join ',')
-      $verb = if ($verified) { 'STOPPED' } else { 'STOP INCOMPLETE' }
-      try { Write-QueueLine $dispatch "$([DateTime]::UtcNow.ToString('s'))Z $verb $Issue r$Run on lane $($target.Lane), exited PIDs $pids, details $saved" }
-      catch { $eventFailure = $_.Exception.Message; Write-Warning "Board event not recorded: $eventFailure" }
+    if (-not $issueLock) { $issueLock = Wait-StopLock $issueLockPath }
+    $state = Get-StopClaim $target $Issue $Run $stop
+    if (-not $state) { throw 'Stopped tree, but the issue claim changed. GitHub left alone.' }
+    $script:out = $savedStop.Folder
+    $comment = Require-Gh 'GET' $route
+    if (-not (Test-ClaimComment $comment $stop $state.github.author)) {
+      throw 'Stopped tree, but the status comment now belongs to another run. GitHub left alone.'
     }
-    $issueLock = Wait-StopLock $issueLockPath
-    $receipt = Read-ClaimReceipt $Issue
-    if ($receipt.run -cne $state.run -or $receipt.branch -cne $state.branch -or $receipt.comment -ne $state.github.comment) {
-      throw 'Stopped tree, but the issue claim changed. GitHub left alone.'
+    if (-not $stop.eventLogged) {
+      $exited = (($stop.processes | ForEach-Object pid | Sort-Object) -join ',')
+      Write-QueueLine $dispatch "$([DateTime]::UtcNow.ToString('s'))Z STOPPED $Issue r$Run on lane $($target.Lane), exited PIDs $exited, details $($savedStop.Folder)"
+      $stop.eventLogged = $true
+      Save-StopRecord $stop $savedStop.Path
     }
-
-    $patchFailure = $null
-    try {
+    if (-not $stop.patchSaved) {
       $laneLock = Wait-StopLock $laneLockPath
-      # Read after the kill so an in-flight checkout can finish recording its path before it is stopped.
       $checkout = Get-StopCheckout $target $state $PcRoot
       if ($checkout.Slot) {
         $slotLock = Wait-StopLock (Join-Path $checkout.Slot '.slot-lease')
         if ((Read-PlainFile (Join-Path $checkout.Slot 'owner.txt')) -cne $checkout.Owner) { throw 'Warm slot ownership changed.' }
       }
-      if ($checkout.Repo) { Save-StopPatch $checkout.Repo $state.branch $saved }
-    } catch { $patchFailure = $_.Exception.Message }
+      if ($checkout.Repo) { Save-StopPatch $checkout.Repo $state.branch $savedStop.Folder }
+      $stop.patchSaved = $true
+      Save-StopRecord $stop $savedStop.Path
+    }
 
-    $comment = Require-Gh 'GET' $route
-    if (-not (Test-ClaimComment $comment $receipt $state.github.author)) {
-      throw 'Stopped tree, but the status comment now belongs to another run. GitHub left alone.'
+    $body = [regex]::Replace($comment.body, '(?m)^Runner status: [^\r\n]*', 'Runner status: stopped by Ryan')
+    $body = [regex]::Replace($body, '(?m)^- Finished \(UTC\):[^\r\n]*', "- Finished (UTC): $($stop.finished)")
+    $body = [regex]::Replace($body, '(?m)^- Result:[^\r\n]*', '- Result: stopped by Ryan')
+    if ($body -cne $comment.body) {
+      $null = Invoke-Gh 'PATCH' $route @{ body = $body }
+      if (-not $ghOK) { throw 'GitHub update incomplete: status comment not edited. Rerun the same stop command.' }
+    }
+    $null = Invoke-Gh 'DELETE' "issues/$Issue/labels/running"
+    if (-not $ghOK) {
+      # DELETE can fail after GitHub applied it or if a previous attempt removed the label.
+      $issueState = Require-Gh 'GET' "issues/$Issue"
+      if ($null -eq $issueState.labels -or $issueState.labels.name -contains 'running') {
+        throw 'GitHub update incomplete: running label not cleared. Rerun the same stop command.'
+      }
     }
     $state.status = 'stopped'
     $state.reason = 'stopped by Ryan'
-    $state.finished = [DateTime]::UtcNow.ToString('o')
-    $body = [regex]::Replace($comment.body, '(?m)^Runner status: [^\r\n]*', 'Runner status: stopped by Ryan')
-    $body = [regex]::Replace($body, '(?m)^- Finished \(UTC\):[^\r\n]*', "- Finished (UTC): $($state.finished)")
-    $body = [regex]::Replace($body, '(?m)^- Result:[^\r\n]*', '- Result: stopped by Ryan')
-    $null = Invoke-Gh 'PATCH' $route @{ body = $body }
-    $edited = $ghOK
-    $null = Invoke-Gh 'DELETE' "issues/$Issue/labels/running"
-    $released = $ghOK
-    if ($released) {
-      $state.github.claimed = $false
-      Save-ClaimReceipt $Issue @{}
-    }
+    $state.finished = $stop.finished
+    $state.github.claimed = $false
     Save-State $state (Join-Path $target.Folder 'status.json') -NoBackup
-    Write-Host "Stopped issue #$Issue run $Run on lane $($target.Lane). Checkout left in place. Stop files: $saved"
-    if (-not $edited -or -not $released) { throw "GitHub update incomplete (comment edited: $edited, running label cleared: $released)." }
-    if ($patchFailure) { throw "Patch not saved: $patchFailure" }
-    if ($eventFailure) { throw "Board event not recorded: $eventFailure" }
+    Save-ClaimReceipt $Issue @{}
+    Write-Host "Stopped issue #$Issue run $Run on lane $($target.Lane). Checkout left in place. Stop files: $($savedStop.Folder)"
   } finally {
     foreach ($lock in @($slotLock, $laneLock, $issueLock)) { if ($lock) { $lock.Dispose() } }
     foreach ($proc in $tree.Values) { $proc.Dispose() }

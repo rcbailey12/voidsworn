@@ -2849,6 +2849,8 @@ try { $child.WaitForExit() } finally { $lane.Dispose(); $lock.Dispose() }
 `);
   const wrapper = path.join(pc, 'CODEX_SOL_2870Q_12.bat');
   write(wrapper, `@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "${fixtureRunner}" run "2870" "${laneRepo}"\r\nexit /b %ERRORLEVEL%\r\n`);
+  const denyKill = path.join(root, 'stop-deny-kill.bat');
+  write(denyKill, '@echo off\r\nexit /b 5\r\n');
   const exercise = path.join(root, 'stop-exercise.ps1');
   write(exercise, `
 $ErrorActionPreference = 'Stop'
@@ -2857,6 +2859,9 @@ $stop = ${lit(path.join(here, 'stop_run.bat'))}
 $events = ${lit(runs)}
 $childFile = ${lit(path.join(out, 'child.txt'))}
 $trace = ${lit(trace)}
+$db = ${lit(db)}
+$claimFile = ${lit(lock + '.claim.json')}
+$marker = ${lit(path.join(out, `recovered-${id}.txt`))}
 $other = Start-Process powershell.exe -ArgumentList '-NoProfile -Command Start-Sleep -Seconds 90' -WindowStyle Hidden -PassThru
 $target = $null
 function Invoke-StopFixture($number) {
@@ -2885,10 +2890,60 @@ try {
       [IO.File]::ReadAllLines($events).Length -ne 2) { throw "Ambiguous refusal changed state: $($result.text)" }
   'Ambiguous match refused'
   [IO.File]::WriteAllLines($events, [string[]]@($row))
+  if ($${warm}) {
+    $env:PC_TEST_GH_FAIL = 'DELETE'
+  } else {
+    $env:PC_TEST_TASKKILL = ${lit(denyKill)}
+    $env:PC_TEST_FAIL_KILL = '1'
+  }
+  $result = Invoke-StopFixture 12
+  $env:PC_TEST_GH_FAIL = $null
+  $env:PC_TEST_TASKKILL = $null
+  $env:PC_TEST_FAIL_KILL = $null
+  $saved = @(Get-ChildItem -Directory -LiteralPath ${lit(board)} -Filter 'saved_2870r12_stopped_*')
+  if ($saved.Count -ne 1) { throw "Expected one saved stop folder: $($result.text)" }
+  $receiptFile = Join-Path $saved[0].FullName 'stop.json'
+  $receiptText = [IO.File]::ReadAllText($receiptFile)
+  $receipt = $receiptText | ConvertFrom-Json
+  $phase = if ($${warm}) { 'tree verified stopped' } else { 'stop requested' }
+  $failure = if ($${warm}) { 'running label not cleared' } else { 'KILL FAILED' }
+  $github = [IO.File]::ReadAllText($db) | ConvertFrom-Json
+  if ($result.code -eq 0 -or $result.text -notmatch $failure -or $receipt.phase -cne $phase -or
+      $receipt.run -cne '${id}' -or $receipt.comment -ne 41 -or $receipt.branch -cne '${branch}' -or -not $github.running -or
+      $target.HasExited -ne $${warm} -or $child.HasExited -ne $${warm} -or $other.HasExited -or
+      ([IO.File]::ReadAllText($marker) | ConvertFrom-Json).phase -cne $phase) {
+    throw "First stop did not preserve a resumable receipt and claim: $($result.text)"
+  }
+  if (-not $${warm}) {
+    $claimText = [IO.File]::ReadAllText($claimFile)
+    $before = [IO.File]::ReadAllText($events)
+    $beforeTrace = [IO.File]::ReadAllText($trace)
+    $beforeDb = [IO.File]::ReadAllText($db)
+    foreach ($field in @('run','branch','comment')) {
+      $newClaim = $claimText | ConvertFrom-Json
+      switch ($field) {
+        'run' { $newClaim.run = 'd' * 32 }
+        'branch' { $newClaim.branch = 'codex/issue-2870-other' }
+        'comment' { $newClaim.comment = 42 }
+      }
+      [IO.File]::WriteAllText($claimFile, ($newClaim | ConvertTo-Json -Compress))
+      $changedClaim = [IO.File]::ReadAllText($claimFile)
+      $result = Invoke-StopFixture 12
+      if ($result.code -eq 0 -or $result.text -notmatch 'Stop receipt no longer matches the issue claim' -or
+          $target.HasExited -or $child.HasExited -or [IO.File]::ReadAllText($db) -cne $beforeDb -or
+          [IO.File]::ReadAllText($trace) -cne $beforeTrace -or [IO.File]::ReadAllText($claimFile) -cne $changedClaim -or
+          [IO.File]::ReadAllText($events) -cne $before -or [IO.File]::ReadAllText($receiptFile) -cne $receiptText) {
+        throw "Stale stop receipt ($field) changed state: $($result.text)"
+      }
+    }
+    [IO.File]::WriteAllText($claimFile, $claimText)
+    'Older claim refused'
+  }
   $result = Invoke-StopFixture 12
   if ($result.code -ne 0 -or -not $target.HasExited -or -not $child.HasExited -or $other.HasExited) {
     throw "Expected only the target tree to stop: $($result.text)"
   }
+  if ($${warm}) { 'GitHub retry cleared the label' } else { 'Tree retry verified the stop' }
   $result.text
   $after = [IO.File]::ReadAllText($events)
   $result = Invoke-StopFixture 12
@@ -2909,6 +2964,12 @@ try {
   if (!warm) pass('stop_run refuses a different run number without touching processes, board log or GitHub');
   assert.match(result.text, /Ambiguous match refused/);
   if (!warm) pass('stop_run refuses ambiguous live dispatch receipts without changing anything');
+  assert.match(result.text, warm ? /GitHub retry cleared the label/ : /Tree retry verified the stop/);
+  pass(warm ? 'stop_run resumes after GitHub label removal fails' : 'stop_run resumes after a tree stop fails');
+  if (!warm) {
+    assert.match(result.text, /Older claim refused/);
+    pass('stop_run refuses a receipt for an older run or another branch or comment');
+  }
   const saved = fs.readdirSync(board).filter(name => name.startsWith('saved_2870r12_stopped_'));
   assert.equal(saved.length, 1);
   assert.match(read(path.join(board, saved[0], 'staged.patch')), /\+staged/);
@@ -2919,11 +2980,14 @@ try {
   assert.deepEqual(fs.readFileSync(path.join(repo, 'new.bin')), Buffer.from([0, 255, 7]));
   assert.equal(run('git.exe', ['-C', repo, 'show', ':tracked.txt']).text.trim(), 'staged');
   assert.match(read(runs), /STOPPED 2870 r12 on lane A, exited PIDs \d+(?:,\d+){2,}/);
+  assert.equal(read(runs).match(/ STOPPED 2870 r12 /g).length, 1);
+  assert.equal(JSON.parse(read(path.join(board, saved[0], 'stop.json'))).phase, 'tree verified stopped');
   const after = JSON.parse(read(db));
   assert.equal(after.running, false);
   assert.match(after.comments[0].body, /Runner status: stopped by Ryan/);
   assert.match(after.comments[0].body, /Finished \(UTC\): \d{4}-\d\d-\d\dT/);
-  assert.deepEqual(read(trace).trim().split(/\r?\n/).map(line => JSON.parse(line).method), ['GET', 'GET', 'PATCH', 'DELETE']);
+  assert.deepEqual(read(trace).trim().split(/\r?\n/).map(line => JSON.parse(line).method),
+    warm ? ['GET', 'GET', 'PATCH', 'DELETE', 'GET', 'GET', 'DELETE'] : ['GET', 'GET', 'GET', 'PATCH', 'DELETE']);
   assert.equal(JSON.parse(read(path.join(out, 'status.json'))).status, 'stopped');
   pass(`stop_run stops only the selected tree, keeps the ${warm ? 'warm-slot' : 'lane'} checkout, saves both patches and records the stop locally and via REST`);
 }
