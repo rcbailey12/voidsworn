@@ -41,12 +41,12 @@ Weapon slots and shot counts are from [tables.json](../../../../godot/rules/data
 | FL | Spark flak twin mounts | 2 | 47 | ±1.35 | 1.12 | Forward at rest, all round by rules | 3 `flak T` (3) | kit | Low ring seats on the high shoulder crowns ahead of the fin row. Two muzzles per pivot. Keep both clear of the ridge and each other when traversing. |
 | RAD | Slatted radiator spires | 5 | 69.5, 73, 77, 81, 85 | 0.00 | 1.15 at roots | Upright | - | kit | One forged cradle seated entirely aft of B2. Blade, raked, twin, stepped and blade profiles. Heights above root 0.80, 1.00, 1.20, 1.00, 0.80. Dark fins with ember visible between ribs, `glow='slats'`. |
 | ENG | Deep armoured drive bells | 3 | 100 at exit | 0.00, ±1.42 | -0.10 | Aft | - | kit | Centre exit diameter 1.45, outer 1.24. Key each collar into the drive block. Nozzle lips and throats are visible. |
-| CMD | Command windows | 2 | 32 | ±0.445 | 1.10 | Outboard | - | kit | One larger ember pane behind a dark reveal and worked-iron frame on each side of the low spine blister. |
-| VENT | Heat louvre banks | 6 | 73, 80, 87 | ±1.55 | 0.90 | Outward and up | - | kit | Three per side over the reactor and drives. Recess ends into the support collar, not the fins. |
+| CMD | Command slit clusters | 2 | 32 | ±0.445 | 1.10 | Outboard | - | kit | One larger ember pane behind a dark reveal and worked-iron frame on each side of the low spine blister. |
+| VENT | Unlit heat louvre banks | 6 | 73, 80, 87 | ±1.55 | 0.90 | Outward and up | - | kit | Three per side over the reactor and drives. Recess ends into the support collar, not the fins. |
 | RCS | Braking thrusters | 2 | 20 | ±1.13 | -0.36 | Forward | - | kit | Sunward nozzles set into the lower cheeks. Keep the throats deep and align to the hull axes. |
 | BOARD | Armoured boarding hatches | 2 | 82 | ±2.47 | 0.04 | Outboard | - | kit | Recessed collars behind the gun galleries and clear of the drive bells. |
 | HAT | Service hatches | 6 | 18, 41, 86 | ±0.62, ±0.78, ±0.83 | 0.59, 1.03, 0.89 | Up | - | kit | Three per side, set into their plate lands, with studs and readable stencil ticks. |
-| LAMP | Hooded deck fittings | 18, 4 lit | Lit at 33 and 81 | Mirrored deck edge | On facet | Outboard | - | kit | Larger frost lenses mark the fore gallery and aft deck. The other fittings are unlit inspection detail. |
+| LAMP | Hooded deck fittings, four with frost lenses | 18, 4 lit | Lit at 33 and 81 | Mirrored deck edge | On facet | Outboard | - | kit | Larger frost lenses mark the fore gallery and aft deck. The other fittings are unlit inspection detail. |
 
 ## Major masses
 
@@ -56,7 +56,7 @@ Weapon slots and shot counts are from [tables.json](../../../../godot/rules/data
 | Port and starboard gallery belts | 30 to 67 | hand-built | Recessed wall and deep upper and lower lips. Relieve the roof with a bevel over each port so the armament reads from above. |
 | Low spine and radiator cradle | 13 to 66 (spine), 68 to 87 (cradle) | hand-built | Armour the centreline trunk, taper at command, then key the aft cradle into the cross-frames. No bridge tower. |
 | Drive block and belly armour | 70 to 94 (drive), 22 to 90 (belly) | hand-built | Three stepped engine seats. Layer the underside into two plate heights with recessed service panels and visible frame toes. |
-| Armour and fasteners | 4 to 94 | kit | R540 `forged_plates` uses long riveted strakes and tapered rib buttresses. Break the strakes at loft stations and around mounts. No raised square-panel grid. |
+| Riveted strakes and tapered rib buttresses | 4 to 94 | kit | R540 `forged_plates` uses long riveted strakes and tapered rib buttresses. Break the strakes at loft stations and around mounts. No raised square-panel grid. |
 
 ## INSIDE
 

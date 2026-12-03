@@ -42,13 +42,13 @@ Weapon slots, shot counts and `hangar: 2` are from [tables.json](../../../../god
 | RAD | Slatted radiator fin stack | 1 | 78 | 0.00 | 1.04 at root | Upright | - | kit | One linked core and dark ribs, `glow='slats'`. Top at 1.91, roughly 70% of the unscaled family tower height above its root. Ember reads between ribs at 34 degrees and from above. |
 | COWL | Armoured cowl cheeks | 2 | 72 to 85 | ±0.54 at cheek seats | 1.06 to 1.78 | Along spine | - | hand-built | Pair on one keyed radiator cradle. Chamfer top edges away from the visible core. Leave an open slot, not two banks or a flush cap. Land braces between cheek lugs and the cradle. |
 | ENG | Deep armoured drive bells | 3 | 100 at exit | 0.00, ±1.16 | -0.13 | Aft | - | kit | Centre exit diameter 1.20, outer 1.02. Outer collars seat on the aft block. Keep rings, dark lips and deep ember throats. |
-| CMD | Flight control windows | 2 | 22 | ±0.383 | 0.993 | Outboard | - | kit | One larger ember pane per side of the low command block, behind a dark reveal and worked-iron frame. |
+| CMD | Flight control slit clusters | 2 | 22 | ±0.383 | 0.993 | Outboard | - | kit | One larger ember pane per side of the low command block, behind a dark reveal and worked-iron frame. |
 | RCS | Braking thrusters | 2 | 18 | ±1.84 | -0.32 | Forward | - | kit | Recessed into lower forward shoulders. Seat on keyed collars, outside the bay launch lanes. |
 | BOARD | Armoured boarding hatches | 2 | 76 | ±2.68 | -0.05 | Outboard | - | kit | Recessed in the aft flank past the rear sill. Keep the opening separate from the flight bays. |
 | HAT | Service hatches | 6 | 23, 42, 88 | ±1.03, ±0.68, ±0.70 | On deck | Up | - | kit | Three per side on plate lands, clear of turret rings. Stud rims and stencil ticks match Vigil. |
-| VENT | Heat louvre banks | 4 | 74, 84 | ±1.41 | On deck facet | Outward and up | - | kit | Paired ventilation for bay recovery and drive cooling, with dark recess and windowsill-scale iron framing. |
-| LAMP | Hooded deck fittings | 14, 4 lit | Lit at 34 and 66 | Mirrored deck edge | On facet | Outboard | - | kit | Larger frost lenses mark the ends of the bay. The other fittings are unlit inspection detail. |
-| GUIDE | Recessed bay guides | 10, 4 lit | Lit at 38 and 62 | ±2.70 on sill | -0.46 | Into the bay | - | kit | Only the two larger lane endpoints on each side glow ember. The other guides and the bay interior stay dark. |
+| VENT | Unlit heat louvre banks | 4 | 74, 84 | ±1.41 | On deck facet | Outward and up | - | kit | Paired ventilation for bay recovery and drive cooling, with dark recess and windowsill-scale iron framing. |
+| LAMP | Hooded deck fittings, four with frost lenses | 14, 4 lit | Lit at 34 and 66 | Mirrored deck edge | On facet | Outboard | - | kit | Larger frost lenses mark the ends of the bay. The other fittings are unlit inspection detail. |
+| GUIDE | Recessed bay guide fittings, four lit endpoints | 10, 4 lit | Lit at 38 and 62 | ±2.70 on sill | -0.46 | Into the bay | - | kit | Only the two larger lane endpoints on each side glow ember. The other guides and the bay interior stay dark. |
 
 ## Major masses
 
@@ -57,7 +57,7 @@ Weapon slots, shot counts and `hangar: 2` are from [tables.json](../../../../god
 | Shield nose and pressure hull | 0 to 94 | hand-built | Short faceted shield wedge opens into broad shoulders. Closed pressure spine runs between the two bays, with a flat worked belly under the landing decks. |
 | Port and starboard bay structures | 35 to 65 | hand-built | Each portal has stepped plating, stud rows, replaceable sill and header courses, side frames and seat flanges. Load paths run into the same transverse support frames as the deck. |
 | Aft cowl foundation and drive block | 71 to 94 | hand-built | Low removable saddle for the radiator on the aft spine. Key the pair of cheeks into it. Leave three unobstructed aft bell seats. |
-| Armour and fasteners | 4 to 94 | kit | R540 `forged_plates` uses long riveted strakes and tapered rib buttresses. Follow the bay frames, cowl and underside around their folds, with no raised square-panel grid. |
+| Riveted strakes and tapered rib buttresses | 4 to 94 | kit | R540 `forged_plates` uses long riveted strakes and tapered rib buttresses. Follow the bay frames, cowl and underside around their folds, with no raised square-panel grid. |
 
 ## INSIDE
 
