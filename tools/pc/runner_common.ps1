@@ -140,6 +140,37 @@ function Invoke-CheckedPCGit([string]$exe, [string[]]$words) {
   $result.Stderr | ForEach-Object { Write-Verbose $_ }
   $result.Stdout
 }
+function Get-PcFacts {
+  if (-not $script:pcFacts) {
+    $file = Join-Path $PSScriptRoot 'facts.json'
+    $script:pcFacts = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file)) -ErrorAction Stop
+  }
+  return $script:pcFacts
+}
+function Get-PcDiskSettings($file) {
+  $defaults = (Get-PcFacts).disk
+  $floor = [int]$defaults.floorGb; $target = [int]$defaults.targetGb
+  if ($floor -lt 1 -or $target -lt $floor) { throw 'facts.json has invalid disk thresholds' }
+  if (Test-Path -LiteralPath $file) {
+    foreach ($line in [IO.File]::ReadAllLines($file)) {
+      if ($line -match '^\s*min_free_gb\s*=\s*(\d+)\s*$') { $floor = [int]$Matches[1] }
+      if ($line -match '^\s*janitor_free_gb\s*=\s*(\d+)\s*$') {
+        $target = [int]$Matches[1]
+        if ($target -eq 150) { $target = [int]$defaults.targetGb } # PR 2551: the old generated default follows the current default.
+      }
+    }
+  }
+  return @{ Floor = $floor; Target = [math]::Max($floor, $target) }
+}
+function Read-PcFreeBytes($drive) {
+  if ($test -and $script:spaceSequence) {
+    $mb = $script:spaceSequence[[math]::Min($script:spaceRead++, $script:spaceSequence.Count - 1)]
+    return [long]$mb * 1MB
+  }
+  if ($test -and $env:PC_TEST_SPACE_FREE_MB) { return [long]$env:PC_TEST_SPACE_FREE_MB * 1MB }
+  return [long]$drive.AvailableFreeSpace
+}
+function Get-PcGpuFacts { (Get-PcFacts).gpu }
 function Start-RunnerTiming([string]$step, [string]$kind = 'work') {
   if ($env:PC_RUN_TIMING_FILE -or $null -ne $script:pendingRunnerTimings) {
     @{ step = $step; kind = $kind; utc = [DateTime]::UtcNow; tick = [Diagnostics.Stopwatch]::GetTimestamp() }
@@ -753,36 +784,6 @@ function Cleanup-Paused($pcRoot = '') {
   if (-not (Test-Path -LiteralPath $flag)) { return $false }
   return (Get-Content -LiteralPath $flag -TotalCount 1) -match '^GPU not cleared: paused by the Board\b'
 }
-function Get-PcFacts {
-  if (-not $script:pcFacts) {
-    $file = Join-Path $PSScriptRoot 'facts.json'
-    $script:pcFacts = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file)) -ErrorAction Stop
-  }
-  return $script:pcFacts
-}
-function Get-PcDiskSettings($file) {
-  $defaults = (Get-PcFacts).disk
-  $floor = [int]$defaults.floorGb; $target = [int]$defaults.targetGb
-  if ($floor -lt 1 -or $target -lt $floor) { throw 'facts.json has invalid disk thresholds' }
-  if (Test-Path -LiteralPath $file) {
-    foreach ($line in [IO.File]::ReadAllLines($file)) {
-      if ($line -match '^\s*min_free_gb\s*=\s*(\d+)\s*$') { $floor = [int]$Matches[1] }
-      if ($line -match '^\s*janitor_free_gb\s*=\s*(\d+)\s*$') {
-        $target = [int]$Matches[1]
-        if ($target -eq 150) { $target = [int]$defaults.targetGb } # PR 2551: the old generated default follows the current default.
-      }
-    }
-  }
-  return @{ Floor = $floor; Target = [math]::Max($floor, $target) }
-}
-function Read-PcFreeBytes($drive) {
-  if ($test -and $script:spaceSequence) {
-    $mb = $script:spaceSequence[[math]::Min($script:spaceRead++, $script:spaceSequence.Count - 1)]
-    return [long]$mb * 1MB
-  }
-  if ($test -and $env:PC_TEST_SPACE_FREE_MB) { return [long]$env:PC_TEST_SPACE_FREE_MB * 1MB }
-  return [long]$drive.AvailableFreeSpace
-}
 function Update-PcDiskAlert($pcRoot, $free, $floor, [string[]]$reasons = @(), [switch]$Fallback) {
   $board = Join-Path $pcRoot 'board'
   $path = Join-Path $board 'ALERT_disk.txt'
@@ -977,7 +978,12 @@ function Complete-QueueJob($root, $job, $stream, $code, $kind) {
   $attempt = if ($prior.status -eq 'running') { [int]$prior.attempt }
     elseif ($prior.status -eq 'queued' -and $prior.target -eq 'moved') { 1 + [int]$prior.attempt }
     else { 1 }
-  $prefix = if ($kind -eq 'reboot_orphan') { 'interrupted: no live job process' } else { "finished, exit $code" }
+  $deferred = $kind -eq 'gpu_launch_deferred'
+  if ($deferred) {
+    # The claim charged an attempt, but clearance changed before the batch spawned.
+    if ($prior.status -ne 'running' -or $attempt -lt 1) { throw 'queue deferral requires a running claim' }
+    $attempt--
+  }
   # A restart between saving the verdict and moving the file completes that move, without running it twice.
   if ($kind -eq 'reboot_orphan' -and $prior.status -in @('queued','done','failed') -and $prior.target -and
       $prior.target -ne 'moved') {
@@ -985,7 +991,8 @@ function Complete-QueueJob($root, $job, $stream, $code, $kind) {
     $base = [regex]::Escape($job.BaseName)
     if ($state.target -notmatch "\A(?:done/|failed/)?${base}(?:\.interrupted-[a-f0-9]{32})?\.bat\z") { throw 'invalid saved queue destination' }
   } else {
-    $destination = if ($code -eq 0) { 'done' }
+    $destination = if ($deferred) { 'queued' }
+      elseif ($code -eq 0) { 'done' }
       elseif ((Test-RetryKind $kind) -and $attempt -lt 3 -and -not (Test-Path -LiteralPath (Join-Path $root $name))) { 'queued' }
       else { 'failed' }
     $target = if ($destination -eq 'queued') { $name } else { "$destination/$name" }
@@ -1002,8 +1009,12 @@ function Complete-QueueJob($root, $job, $stream, $code, $kind) {
     Save-State $state $record -NoBackup
   }
   [IO.File]::Move($job.FullName, (Join-Path $root $state.target))
+  $prefix = if ($state.failure_kind -eq 'gpu_launch_deferred') { 'deferred before launch: GPU clearance changed' }
+    elseif ($kind -eq 'reboot_orphan') { 'interrupted: no live job process' }
+    else { "finished, exit $code" }
   $line = "[$([DateTime]::Now.ToString('s'))] $prefix; moved running/$name to $($state.target)"
-  if ($state.status -eq 'queued') { $line += " (requeued after $($state.failure_kind), retry $($state.attempt) of 2)" }
+  if ($state.status -eq 'queued' -and $state.failure_kind -eq 'gpu_launch_deferred') { $line += " ($($state.attempt) attempts used)" }
+  elseif ($state.status -eq 'queued') { $line += " (requeued after $($state.failure_kind), retry $($state.attempt) of 2)" }
   elseif ($state.failure_kind) { $line += " ($($state.failure_kind))" }
   $state.target = 'moved'
   Save-State $state $record -NoBackup
@@ -2992,14 +3003,15 @@ try {
     if (Recover-Queue $args[1]) { exit 0 }
     exit 14
   }
-  elseif ($mode -in @('queue-start','queue-finish')) {
+  elseif ($mode -in @('queue-start','queue-defer','queue-finish')) {
     $root = Get-QueueRoot $args[1]
     $name = $args[2]
     if ($name -cnotmatch '\A[^\\/:]+\.[bB][aA][tT]\z') { throw 'invalid queue job filename' }
     if ($mode -eq 'queue-start') { Start-QueueJob $root $name }
     else {
-      $code = [int]$args[3]
-      $kind = switch ($code) { 0 { '' }; 17 { 'unverified' }; 126 { 'gpu_wait_timeout' }; 127 { 'gpu_lock_timeout' }; 128 { 'mirror_lock_timeout' }; default { 'job_error' } }
+      $code = if ($mode -eq 'queue-finish') { [int]$args[3] }
+      $kind = if ($mode -eq 'queue-defer') { 'gpu_launch_deferred' }
+        else { switch ($code) { 0 { '' }; 17 { 'unverified' }; 126 { 'gpu_wait_timeout' }; 127 { 'gpu_lock_timeout' }; 128 { 'mirror_lock_timeout' }; default { 'job_error' } } }
       $job = Get-QueueJob (Join-Path $root "running/$name")
       $stream = Open-QueueLog $root $name
       try { Complete-QueueJob $root $job $stream $code $kind } finally { $stream.Dispose() }

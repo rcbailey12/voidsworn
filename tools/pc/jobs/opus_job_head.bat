@@ -49,6 +49,9 @@ set "OJ_JOB=%~2"
 set "OJ_OUT="
 set "OJ_REPO="
 set "OJ_SIDE="
+if "%OJ_TEMPLATE_DEFAULTS%"=="1" if "%OJ_SLOTS%"=="0" if not defined OJ_COLD_SLOT_REASON (echo opus_job_head: set OJ_COLD_SLOT_REASON for a fresh checkout & exit /b 2)
+if "%OJ_TEMPLATE_DEFAULTS%"=="1" if "%OJ_SHARED_WORLD%"=="0" if not defined OJ_COLD_WORLD_REASON (echo opus_job_head: set OJ_COLD_WORLD_REASON for a private world cache & exit /b 2)
+if "%OJ_TEMPLATE_DEFAULTS%"=="1" if "%OJ_LEAN_SLOT%"=="0" if not defined OJ_PRIVATE_SLOT_REASON (echo opus_job_head: set OJ_PRIVATE_SLOT_REASON for writable slot files & exit /b 2)
 echo %OJ_JOB%| findstr /r /x "[A-Za-z0-9_-][A-Za-z0-9_-]*" > nul
 if errorlevel 1 (echo opus_job_head: job name not accepted: "%OJ_JOB%" & exit /b 2)
 rem The head itself must be the installed main copy, so every job runs the same reviewed steps.
@@ -101,6 +104,8 @@ if errorlevel 1 (call "%JW%" fail "watchdog files missing in %JW_TOOLS%" & call 
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" hashes "%OJ_OUT%\real_options_before.txt" >> "%OJ_ST%" 2>&1
 if errorlevel 1 (call "%JW%" fail "could not hash Ryan's real options" & call "%JW%" end & exit /b 1)
 >> "%OJ_ST%" echo profile: every Godot start gets a throwaway profile from the watchdog
+if "%OJ_TEMPLATE_DEFAULTS%"=="1" if "%OJ_SHARED_WORLD%"=="0" set "VS_WORLD_CACHE="
+if "%OJ_TEMPLATE_DEFAULTS%"=="1" if "%OJ_SLOTS%"=="0" set "VS_WORLD_CACHE="
 exit /b 0
 
 rem ------------------------------------------------------------------ checkout <name> <sha>
@@ -123,6 +128,11 @@ if errorlevel 1 (call "%JW%" fail "slot checkout %~2 %~3" & exit /b 1)
 if not exist "%OJ_OUT%\slot_repo.txt" (call "%JW%" fail "slot checkout %~2 wrote no slot_repo.txt" & exit /b 1)
 set /p OJ_REPO=<"%OJ_OUT%\slot_repo.txt"
 set "OJ_SIDE=%OJ_OUT%\%~2"
+if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" tracked >> "%OJ_ST%" 2>&1
+if not "%OJ_SHARED_WORLD%"=="1" exit /b 0
+powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" worldcache "%OJ_OUT%" open >> "%OJ_ST%" 2>&1
+if errorlevel 1 (call "%JW%" fail "could not open the shared world cache" & exit /b 1)
+set /p VS_WORLD_CACHE=<"%OJ_OUT%\world_cache.txt"
 exit /b 0
 
 rem ------------------------------------------------------------------ ships
@@ -134,6 +144,7 @@ if not exist "%LB_SHIPS%\gen" (call "%JW%" fail "no built ships at %LB_SHIPS%\ge
 >> "%OJ_ST%" echo ships from %LB_SHIPS% into %OJ_REPO%
 rem The tail's checkout removal proves each copied ship file unchanged against this source.
 > "%OJ_OUT%\ships_source.txt" echo %LB_SHIPS%
+if "%OJ_SLOTS%"=="1" if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" seedships "%LB_SHIPS%" >> "%OJ_ST%" 2>&1
 rem gen is untracked and copied whole with no skip flags, so the source always wins (as get_ship_files.bat does): its
 rem manifest.json is what the game reads to find the built hulls. The /XF list is for assets\ships only, where
 rem manifest.json is the tracked checksum list (RUN1262C dropped gen\manifest.json and every hull drew as a placeholder).
@@ -153,6 +164,8 @@ rem Issue 1497: the hashes of what was copied, so the tail can prove these files
 rem build\godot on during the job. A record that cannot be written only means the tail proves less; it never fails the job.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" shiprecord "%OJ_REPO%" "%OJ_SIDE%_ships_copied.txt" "%LB_SHIPS%" >> "%OJ_ST%" 2>&1
 if errorlevel 1 >> "%OJ_ST%" echo note: the ships copy record could not be written; the tail proves copies against build\godot only
+if "%OJ_SLOTS%"=="1" if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" ships >> "%OJ_ST%" 2>&1
+if "%OJ_SLOTS%"=="1" if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" seedimports "%OJ_SIDE%_ships_identity.txt" "%JW_GODOT%" >> "%OJ_ST%" 2>&1
 rem Every checkout in one job must measure the same fleet: a publish between two checkouts (OLD and NEW arms) would
 rem give each a self-consistent but different set of hulls (Artoo, PR 1324). The first checkout's identity is the
 rem reference; any later one that differs fails the job.
@@ -191,6 +204,7 @@ rem Issue 1659: a slot job has no checkout of its own to remove; its slot is let
 if "%OJ_SLOTS%"=="1" set "OJ_DROP="
 call "%JW%" end
 set "OJ_RC=%ERRORLEVEL%"
+if "%OJ_RC%"=="0" if "%OJ_SLOTS%"=="1" if "%OJ_SHARED_WORLD%"=="1" if defined VS_WORLD_CACHE powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" worldcache "%OJ_OUT%" save >> "%OJ_ST%" 2>&1
 if "%OJ_SLOTS%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotrelease "%OJ_OUT%" >> "%OJ_ST%" 2>&1
 if not "%OJ_RC%"=="0" exit /b %OJ_RC%
 set "OJ_RELAY_LOG=%OJ_VT%\%OJ_JOB%\relay_%OJ_LEAF%.txt"

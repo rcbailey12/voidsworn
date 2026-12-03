@@ -2,7 +2,8 @@
 setlocal EnableExtensions DisableDelayedExpansion
 REM Voidsworn test watcher with a job queue: leave this window open.
 REM Old way still works: drop run.request (runs build\job.bat through run_smoke.bat).
-REM Queue: drop any NAME.bat into queue\ ; jobs run one at a time, oldest first, from build\ ;
+REM Queue: drop NAME.bat into queue\ ; oldest first, from build\. Mark independent GPU jobs with
+REM rem PC_GPU_QUEUE=shared or solo (optional RAM and VRAM GiB after the mode). Unmarked jobs stay serial.
 REM output and status go to queue\logs. Known timeouts retry twice; exit 0 files as done, other exits as failed.
 set "WATCH_ROOT=%USERPROFILE%\Downloads\voidsworn_test"
 if /i "%~dp0"=="%WATCH_ROOT%\" goto root_watcher
@@ -31,6 +32,8 @@ schtasks /query /tn "Voidsworn Janitor" >nul 2>&1 || echo WARNING: Voidsworn Jan
 set "OX_MINUTE="
 set "LP_MINUTE="
 set "TOOLS_BLOCKED_JOB="
+set "GPU_BATCH="
+set "TOOLS_READY_JOB="
 set "TOOLS_BLOCKED_TRIES=0"
 set "QUEUE_RECOVER=1"
 set "RECOVER_TRIES=0"
@@ -45,7 +48,11 @@ if defined QUEUE_RECOVER (
 )
 findstr /b /c:"GPU not cleared: paused by the Board" gpu_go.txt >nul 2>&1 && goto idle_wait
 set "J="
-if exist run.request (
+if defined GPU_BATCH if not exist "queue\running\*.bat" (
+  set "GPU_BATCH="
+  set "TOOLS_READY_JOB="
+)
+if not defined GPU_BATCH if exist run.request (
   if not exist "build\tools\pc\tmo.bat" (
     call :refresh_tools
     if errorlevel 1 goto tools_blocked
@@ -59,13 +66,40 @@ cd /d "%~dp0"
 set "J="
 for /f "delims=" %%F in ('dir /b /od queue\*.bat 2^>nul') do if not defined J if not exist "queue\running\%%F" set "J=%%F"
 if not defined J goto idle
+if defined GPU_BATCH goto dispatch
+if /i "%TOOLS_READY_JOB%"=="%J%" goto dispatch
 call :refresh_tools
 if errorlevel 1 goto tools_blocked
 set "TOOLS_BLOCKED_JOB="
+set "TOOLS_READY_JOB=%J%"
 set "TOOLS_BLOCKED_TRIES=0"
 cd /d "%~dp0"
 findstr /b /c:"GPU not cleared: paused by the Board" gpu_go.txt >nul 2>&1 && goto idle_wait
+:dispatch
+findstr /i /l /c:"rem PC_GPU_QUEUE=" "queue\%J%" >nul 2>&1
+if errorlevel 2 goto idle_wait
+if not errorlevel 1 goto gpu_job
+:legacy_candidate
+if defined GPU_BATCH goto idle_wait
 goto claim_job
+:gpu_job
+set "GPU_JS=%~dp0build\tools\pc\gpu_queue.js"
+set "TLV="
+if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
+if defined TLV set "GPU_JS=%~dp0tools_live\%TLV%\pc\gpu_queue.js"
+set "GPU_NODE=node.exe"
+if exist "%~dp0node\node.exe" set "GPU_NODE=%~dp0node\node.exe"
+if not exist "%GPU_JS%" (
+  >> "queue\logs\gpu_admission.log" echo [%date% %time%] GPU hold %J%: installed queue helper is missing.
+  goto idle_wait
+)
+call :queue_helper
+"%GPU_NODE%" "%GPU_JS%" dispatch "%WATCH_ROOT%" "%J%"
+if errorlevel 4 if not errorlevel 5 goto legacy_candidate
+if errorlevel 1 goto idle_wait
+set "GPU_BATCH=1"
+echo [%date% %time%] queue: %J% started
+goto loop
 :refresh_tools
 rem Prepare build tools and the canonical watchdog from the same main snapshot in one refresh.
 rem A busy or failed refresh keeps the copies it has; the log says why. Nothing here deletes a job's work.
@@ -99,6 +133,7 @@ if not exist "build\tools\pc\tmo.bat" exit /b 1
 exit /b 0
 :claim_job
 rem Keep an older interrupted job, and never run a file this watcher did not claim.
+set "TOOLS_READY_JOB="
 if exist "queue\running\%J%" goto idle
 call :queue_helper
 powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-start "%~dp0queue" "%J%"
@@ -128,6 +163,8 @@ cd /d "%~dp0"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-finish "%~dp0queue" "%J%" "%JX%"
 if errorlevel 1 goto claim_failed
 :idle
+if defined GPU_BATCH goto idle_wait
+set "TOOLS_READY_JOB="
 rem (1663) Overnight, about every 10 minutes while the queue is idle, tools_live's overnight_export.ps1 decides whether to
 rem queue one build\export refresh (its gates: 1 to 5 AM Central, gpu_go clear, 75 GB free, nothing running, main changed
 rem game files). It only ever adds a queue job; it deletes nothing.

@@ -888,6 +888,7 @@ if (-not $watch -and $gateJs) {
 # A forced claim applies to this command only, never a nested watchdog.
 $env:PC_GPU_MODE = ''
 $env:PC_GPU_WEIGHT = ''
+if (-not $env:PC_GPU_QUEUE_TOKEN) { $env:PC_GPU_RAM_GB = ''; $env:PC_GPU_VRAM_GB = '' }
 $env:PC_GPU_SOLO_MAX_S = ''
 $env:TMO_IDLE_S = ''; $env:TMO_STEP = ''; $env:TMO_STEP_OUT = ''
 $env:TMO_FATAL_PATTERN = ''

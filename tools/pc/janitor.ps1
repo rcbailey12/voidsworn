@@ -1189,7 +1189,7 @@ function Review-HeldGpuSlots($dryRun) {
   $slotsRoot = Get-Item -LiteralPath (Join-Path $root 'slots') -Force -ErrorAction SilentlyContinue
   if (-not $slotsRoot) { return }
   Assert-PlainDirectory $slotsRoot
-  foreach ($name in @('slot_gpu_1','slot_gpu_2')) {
+  foreach ($name in (Get-PcGpuFacts).warmSlots) {
     try {
       $slot = Get-Item -LiteralPath (Join-Path $slotsRoot.FullName $name) -Force -ErrorAction SilentlyContinue
       if (-not $slot) { continue }

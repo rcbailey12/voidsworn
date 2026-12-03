@@ -434,8 +434,8 @@ each slot like a board lane's, and accepts a runner-managed sparse copy under th
 checkout per run and picture folders in code jobs drove up disk use (issue 1186).
 
 
-Helper PC jobs with `OJ_SLOTS=1` (issue 1659; the template's switch, off until the Board's Windows proof) reset one of three warm slots under `voidsworn_test\slots`
-(slot_gpu_1, slot_gpu_2, slot_cpu: reused `clone --local` copies of the mirror, the import cache kept) to their pin instead
+Helper PC jobs default to `OJ_SLOTS=1` (issues 1659 and 2812) and reset a warm slot under `voidsworn_test\slots`
+(GPU slots listed in `tools/pc/facts.json`, or `slot_cpu`: reused `clone --local` copies of the mirror, the import cache kept) to their pin instead
 of making a checkout per attempt; the last job's unproven leftovers are saved into its own attempt before each reset, a
 slot whose leftovers cannot be saved is set aside with `hold.txt` for the Board, and the reset deletes only inside `slots`
 (docs/playbooks/pc.md). Why: a fresh checkout cost about 10 GB real per attempt (ships copy plus import cache), measured
@@ -534,11 +534,12 @@ Ship a safe double-click Windows `.bat` script (dry-run default first) ... to pr
 3.4 **GPU work is sized to the job and to what the RTX 5080 can hold, not to a fixed job count; frame-time measurements run
 solo. Lanes C to L stay code only.** The Board decides per job how many share the card: light captures and probes can run side by
 side, heavy bakes and Blender renders take more of it, and nothing is started that would run the card out of its 16 GB of
-graphics memory. The launchers take and release claims themselves through tools/pc/gpu_slots.js (shared capacity from
-Downloads\voidsworn_test\gpu_slots.json (default 2 shared slots), raised by the Board; captures weigh 1, Blender and heavy
-bakes 2, with PC_GPU_WEIGHT for the job's chosen weight), or a solo claim that waits for every slot
-to empty and blocks new GPU work while it measures. Slot files are replaced atomically. A slot or solo claim with damaged JSON
-is moved to a retained `gpu_slot_corrupt_*` file so admission can resume. Damaged capacity settings stop admission.
+graphics memory. The queue and watchdog take and release claims through `tools/pc/gpu_slots.js`. Admission checks available
+RAM, VRAM and C: space, with a four-job ceiling in `tools/pc/facts.json` (issue 2812).
+The RAM floor is 8 GiB after the declared need, set by `ramFloorGb` for all PC launchers (R539).
+A solo claim waits until every other GPU job finishes and blocks new GPU work while it measures.
+Slot files are replaced atomically. A slot or solo claim with damaged JSON
+is moved to a retained `gpu_slot_corrupt_*` file so admission can resume. Missing resource readings stop admission.
 Claims name the issue, job directory or script. The watchdog and its GPU child each have a recorded PID, start time and
 executable name. The child is recorded before it can start work. A failed kill logs the survivors and leaves an
 `orphaned_child` claim until those exact processes are gone. Claims from older ship checkouts stay held while their PID
