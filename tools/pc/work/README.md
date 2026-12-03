@@ -209,18 +209,17 @@ the exact arm. Board-assigned workhorse jobs can use `Owner: codex` or name the 
 the assigned branch. GitHub's runner comment says `finished` after `checked_push` or `review_delivered`.
 
 Lane tools refresh (issue 1018). Before each job, after any predecessor has finished, run
-`powershell -NoProfile -File "%V%\lane_tools_refresh.ps1" -Build build_c` followed by `if errorlevel 1 exit /b 1`.
+`powershell -NoProfile -File "%V%\lane_tools_refresh.ps1" -Build build_c -WithToolsLive` followed by `if errorlevel 1 exit /b 1`.
 Here `%V%` is `%USERPROFILE%\Downloads\voidsworn_test` and `lane_tools_refresh.ps1` is the Board's launcher copy
 outside the folder being refreshed. Use `build_b` through `build_m` or `work217` for the runner being called.
 Lane E uses `build_f\tools`, `board_e\repo`, `repo-mirror-e.git` and `codex_lane_e*.txt`. Lane F uses
 `build_g\tools`, `board_f\repo`, `repo-mirror-f.git` and `codex_lane_f*.txt`. See the [PC playbook lane table](../../../docs/playbooks/pc.md#codex-lanes) for the full mapping and the G to J setup.
-Refresh `tools_live` before starting either lane so the shared watchdog enforces the code-only rule there.
 The command checks that seat's issue status, fetches public `origin/main` through `lane_tools_source`, and keeps the previous
 tools in `runner_backups\<build>_<yyyyMMdd_HHmmss>\tools` when it installs a change. Matching tools use no backup slot.
 A running job stops the refresh. Older backups rotate instead of stopping it (issue 1194): the newest three stay, and an
 older one is removed only when every file in it is kept in the live tools, a newer backup or a saved main snapshot.
-`-Build build` refreshes the main queue's `build\tools` (the watcher runs it between jobs), and `-Build tools_live`
-installs the canonical copy every `tmo.bat` hands its steps to (RULEBOOK 3.5). The installed commit or failure is recorded
+`-Build build -WithToolsLive` is the main watcher's single refresh for `build\tools` and the canonical watchdog.
+`-Build tools_live` alone is for installation or recovery (RULEBOOK 3.5). The installed commit or failure is recorded
 in `lane_tools_refresh.txt`. After a failed restore, the watcher leaves the job queued and waits five minutes before retrying.
 If `build\tools` is missing, the build refresh reinstalls from the verified local `tools_live` version without touching backups.
 

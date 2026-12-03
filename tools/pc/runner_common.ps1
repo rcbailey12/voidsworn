@@ -795,8 +795,9 @@ function Wait-PcDiskFloor($pcRoot, $drive, $free, $floor) {
 function Wait-PcDiskBeforeCheckout($pcRoot, $settings) {
   $limits = Get-PcDiskSettings $settings
   $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($pcRoot))
-  # A waiting launcher is not a running job. Leave its lane and issue locks available to cleanup.
-  $null = Wait-PcDiskFloor $pcRoot $drive (Read-PcFreeBytes $drive) $limits.Floor
+  # Leave both locks available to the janitor while the launcher waits. The batch reuses a fresh reading.
+  $free = Wait-PcDiskFloor $pcRoot $drive (Read-PcFreeBytes $drive) $limits.Floor
+  return "$($drive.Name)|$free|$([DateTime]::UtcNow.Ticks)"
 }
 function Assert-PlainDirectory($directory) {
   for ($dir = $directory; $dir; $dir = $dir.Parent) {
@@ -1820,75 +1821,74 @@ function Get-ExactMirrorHeads($mirror, $source, [string[]]$branches, $seconds, [
 }
 function Get-LocalMirrorTips($mirror, [string[]]$branches) {
   foreach ($branch in $branches) {
-    $tip = @(Git @('--git-dir',$mirror,'rev-parse','--quiet','--verify',"refs/heads/$branch^{commit}"))
+    $tip = @(Git @('--git-dir',$mirror,'rev-parse','--quiet','--verify',"refs/heads/$branch"))
     if ($gitExit -eq 0 -and $tip.Count) { $tip[0] }
   }
 }
-function Seed-JobMirror($mirror, $shared, $job, [string[]]$branches, [string[]]$available, $seconds) {
-  # Both locks cover the transfer. The source is read-only and only the caller's selected refs are eligible.
-  $sharedLock = Open-MirrorWriterLock $shared $job 'seed requested lane refs' 1800 -ReportWait
-  try {
-    $local = Get-ExactMirrorHeads $mirror $shared $branches $seconds -NativeGit
-    if ($local.Code -ne 0) { Log "could not list local seed refs (git exit $($local.Code)); fetching from origin"; return }
-    $new = @($branches | Where-Object {
-      if (-not $local.Heads.ContainsKey($_)) { return $false }
-      $null = Git @('--git-dir',$mirror,'cat-file','-e',"$($local.Heads[$_])^{commit}")
-      $gitExit -ne 0
-    })
-    if ($new.Count) {
-      $seed = Invoke-MirrorFetch $mirror $shared @(Get-JobMirrorRefspecs $new) $seconds -NativeGit -Tips @(Get-LocalMirrorTips $mirror $available)
-      Write-GitLog $seed.Lines
-      if ($seed.Code -ne 0) { Log "local mirror seed failed (git exit $($seed.Code)); fetching from origin" }
-      else { Log "seeded lane mirror from local copy: $($new -join ', ')" }
-    }
-  } finally { $sharedLock.Dispose() }
-}
-function Update-SharedMirror($mirror, $source, $job, $attempts = 1, $wait = 1800, [switch]$ReportWait,
-    [string[]]$Branches, [string[]]$Required, [string]$SeedFrom) {
+function Receive-JobMirror($mirror, $source, [string[]]$branches, [string[]]$required, $attempts = 3) {
+  # The caller owns the writer lock through object transfer and the ref snapshot. Retry transport failures only.
+  if (-not (Test-Path -LiteralPath (Join-Path $mirror 'HEAD'))) {
+    Must-Git @('init','-q','--bare',$mirror)
+    Must-Git @('--git-dir',$mirror,'config','remote.origin.url',$source)
+    Must-Git @('--git-dir',$mirror,'symbolic-ref','HEAD','refs/heads/main')
+  }
+  $url = @(Git @('--git-dir',$mirror,'remote','get-url','origin'))
+  if ($gitExit -ne 0 -or $url[0] -cne $source) { throw 'shared repo copy has an unexpected origin; kept unchanged' }
   $seconds = 180; $delay = 120
   if ($test -and $env:PC_TEST_MIRROR_FETCH_SECONDS) { $seconds = [int]$env:PC_TEST_MIRROR_FETCH_SECONDS }
   if ($test -and $env:PC_TEST_RETRY_SECONDS) { $delay = [int]$env:PC_TEST_RETRY_SECONDS }
   for ($attempt = 1; $attempt -le $attempts; $attempt++) {
-    $command = if ($Branches.Count) { 'git fetch requested refs from origin' } else { 'git fetch --prune origin' }
-    $lock = Open-MirrorWriterLock $mirror $job $command $wait -ReportWait:$ReportWait
+    $result = Get-ExactMirrorHeads $mirror 'origin' $branches $seconds
+    if ($result.Code -eq 0) {
+      foreach ($branch in $required) {
+        if (-not $result.Heads.ContainsKey($branch)) { throw "required branch origin/$branch is missing; no agent started" }
+      }
+      $present = @($branches | Where-Object { $result.Heads.ContainsKey($_) })
+      Log "prepare exact-ref fetch $attempt/$($attempts): $($present -join ', ')"
+      $result = Invoke-MirrorFetch $mirror 'origin' @(Get-JobMirrorRefspecs $present) $seconds -Tips @(Get-LocalMirrorTips $mirror $branches)
+    }
+    Write-GitLog $result.Lines
+    if ($result.Code -eq 0) {
+      $tips = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
+      foreach ($branch in $branches) {
+        if ($branch -cnotin $present) { Must-Git @('--git-dir',$mirror,'update-ref','-d',"refs/heads/$branch"); continue }
+        $tip = @(Git @('--git-dir',$mirror,'rev-parse','--verify',"refs/heads/$branch"))[0]
+        if ($gitExit -ne 0 -or $tip -cnotmatch '\A[0-9a-f]{40,64}\z') { throw "could not pin origin/$branch" }
+        $tips.Add($branch, $tip)
+      }
+      return @{ tips = $tips; fetchAttempts = $attempt }
+    }
+    $reason = if ($result.Code -eq 124) { "timed out after $seconds s" } else { "exit $($result.Code)" }
+    if ($attempts -eq 1) { throw "mirror fetch failed ($reason)" }
+    if ($attempt -eq $attempts) { throw "mirror fetch failed after $attempts attempts ($reason); see git_log.txt" }
+    Log "mirror fetch attempt $attempt/$attempts failed ($reason); retry in $delay seconds"
+    Start-Sleep -Seconds $delay
+  }
+}
+function Update-SharedMirror($mirror, $source, $job, $attempts = 1, $wait = 1800, [switch]$ReportWait,
+    [string[]]$Branches, [string[]]$Required) {
+  if ($Branches.Count) {
+    $lock = Open-MirrorWriterLock $mirror $job 'git fetch requested refs from origin' $wait -ReportWait:$ReportWait
+    try { return (Receive-JobMirror $mirror $source $Branches $Required $attempts).tips }
+    finally { $lock.Dispose() }
+  }
+  $seconds = 180; $delay = 120
+  if ($test -and $env:PC_TEST_MIRROR_FETCH_SECONDS) { $seconds = [int]$env:PC_TEST_MIRROR_FETCH_SECONDS }
+  if ($test -and $env:PC_TEST_RETRY_SECONDS) { $delay = [int]$env:PC_TEST_RETRY_SECONDS }
+  for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+    $lock = Open-MirrorWriterLock $mirror $job 'git fetch --prune origin' $wait -ReportWait:$ReportWait
     try {
       if (-not (Test-Path -LiteralPath (Join-Path $mirror 'HEAD'))) {
         Must-Git @('init','-q','--bare',$mirror)
-        if ($Branches.Count) {
-          Must-Git @('--git-dir',$mirror,'config','remote.origin.url',$source)
-          Must-Git @('--git-dir',$mirror,'config','remote.origin.fetch','+refs/heads/main:refs/heads/main')
-        } else { Must-Git @('--git-dir',$mirror,'remote','add','--mirror=fetch','origin',$source) }
+        Must-Git @('--git-dir',$mirror,'remote','add','--mirror=fetch','origin',$source)
       }
       $url = @(Git @('--git-dir',$mirror,'remote','get-url','origin'))
       if ($gitExit -ne 0 -or $url[0] -ne $source) { throw 'shared repo copy has an unexpected origin; kept unchanged' }
-      if ($Branches.Count) {
-        $fetch = Get-ExactMirrorHeads $mirror 'origin' $Branches $seconds
-        if ($fetch.Code -eq 0) {
-          foreach ($branch in $Required) {
-            if (-not $fetch.Heads.ContainsKey($branch)) { throw "required branch origin/$branch is missing; no agent started" }
-          }
-          $present = @($Branches | Where-Object { $fetch.Heads.ContainsKey($_) })
-          if ($SeedFrom -and (Test-Path -LiteralPath (Join-Path $SeedFrom 'HEAD') -PathType Leaf)) {
-            $missing = @($present | Where-Object {
-              $null = Git @('--git-dir',$mirror,'cat-file','-e',"$($fetch.Heads[$_])^{commit}")
-              $gitExit -ne 0
-            })
-            if ($missing.Count) { Seed-JobMirror $mirror $SeedFrom $job $missing $present $seconds }
-          }
-          $fetch = Invoke-MirrorFetch $mirror 'origin' @(Get-JobMirrorRefspecs $present) $seconds -Tips @(Get-LocalMirrorTips $mirror $Branches)
-          if ($fetch.Code -eq 0) {
-            foreach ($branch in $Branches) {
-              if ($branch -cnotin $present) { Must-Git @('--git-dir',$mirror,'update-ref','-d',"refs/heads/$branch") }
-            }
-          }
-        }
-      } else {
-        $fetch = Invoke-MirrorFetch $mirror 'origin' @('+refs/heads/*:refs/heads/*','+refs/tags/*:refs/tags/*') $seconds -Prune
-      }
+      $fetch = Invoke-MirrorFetch $mirror 'origin' @('+refs/heads/*:refs/heads/*','+refs/tags/*:refs/tags/*') $seconds -Prune
       if ($fetch.Code -eq 0) { Must-Git @('--git-dir',$mirror,'symbolic-ref','HEAD','refs/heads/main') }
     } finally { $lock.Dispose() }
     Write-GitLog $fetch.Lines
-    if ($fetch.Code -eq 0) { return $present }
+    if ($fetch.Code -eq 0) { return }
     $reason = if ($fetch.Code -eq 124) { "timed out after $seconds s" } else { "exit $($fetch.Code)" }
     if ($attempt -lt $attempts) {
       Log "mirror fetch attempt $attempt/$attempts failed ($reason); lock released, retry in $delay seconds"
@@ -1900,23 +1900,57 @@ function Update-SharedMirror($mirror, $source, $job, $attempts = 1, $wait = 1800
     }
   }
 }
-function Update-MirrorAfterPush($repo, $branch) {
-  $slot = Split-Path -Leaf (Split-Path -Parent ([IO.Path]::GetFullPath($repo)))
-  $mirror = Repo-Mirror $slot
-  $source = if ($test) { $env:PC_TEST_SOURCE } else { 'https://github.com/rcbailey12/voidsworn' }
-  if (-not $mirror -or -not $source -or -not (Test-Path -LiteralPath (Join-Path $mirror 'HEAD') -PathType Leaf)) {
-    throw 'lane mirror is unavailable'
-  }
-  $lock = Open-MirrorWriterLock $mirror $branch 'fetch pushed branch' 10
+function Copy-PreparedGitObjects($fromGitDir, $toGitDir, [string[]]$tips, [string[]]$known = @()) {
+  $missing = @(foreach ($tip in $tips) {
+    if (-not $tip) { continue }
+    $null = Git @('--git-dir',$toGitDir,'cat-file','-e',"${tip}^{commit}")
+    if ($gitExit -ne 0) { $tip }
+  })
+  if (-not $missing.Count) { return }
+  # New clones already hardlink the mirror. Reused checkouts get only the missing history, with no alternate and no
+  # second fetch. Git installs the immutable pack and index atomically. The revision input contains only ASCII SHAs.
+  $inputRevs = $missing + @($known | Where-Object { $_ } | ForEach-Object { "^$_" })
+  Assert-PlainDirectory (Get-Item -LiteralPath (Join-Path $toGitDir 'objects') -Force)
+  $packs = Join-Path $toGitDir 'objects/pack'
+  Assert-PlainDirectory (Get-Item -LiteralPath $packs -Force)
+  $start = New-Object Diagnostics.ProcessStartInfo
+  $start.FileName = @(Get-Command git -CommandType Application -ErrorAction Stop)[0].Source
+  $start.Arguments = (@('--git-dir',$fromGitDir,'pack-objects','--quiet','--revs','--non-empty',(Join-Path $packs 'pack')) | ForEach-Object { Quote $_ }) -join ' '
+  $start.UseShellExecute = $false
+  $start.RedirectStandardInput = $true; $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
+  $proc = [Diagnostics.Process]::Start($start)
   try {
-    $url = @(Git @('--git-dir',$mirror,'remote','get-url','origin'))
-    if ($gitExit -ne 0 -or $url[0] -cne $source) { throw 'lane mirror has an unexpected origin' }
-    # The next checkout fetches only its own refs. Keep this branch's published history in the mirror for reuse.
-    $fetch = Invoke-MirrorFetch $mirror 'origin' @(Get-JobMirrorRefspecs @($branch)) 60 -Tips @(Get-LocalMirrorTips $mirror @('main', $branch))
-    Write-GitLog $fetch.Lines
-    if ($fetch.Code -ne 0) { throw "fetch exited $($fetch.Code); see git_log.txt" }
-  } finally { $lock.Dispose() }
-  Log "fetched pushed branch into lane mirror: $branch"
+    $stdout = $proc.StandardOutput.ReadToEndAsync(); $stderr = $proc.StandardError.ReadToEndAsync()
+    # The PowerShell pipeline sends CRLF to native stdin on Windows. pack-objects expects literal LF revisions.
+    $bytes = [Text.Encoding]::ASCII.GetBytes(($inputRevs -join "`n") + "`n")
+    $proc.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+    $proc.StandardInput.BaseStream.Close()
+    if (-not $proc.WaitForExit(180000)) { $proc.Kill(); $proc.WaitForExit(); throw 'local object transfer timed out' }
+    if ($proc.ExitCode -ne 0) { throw "local object transfer failed (git exit $($proc.ExitCode)): $($stderr.Result.Trim())" }
+    $pack = $stdout.Result.Trim()
+  } finally { $proc.Dispose() }
+  foreach ($tip in $missing) { Must-Git @('--git-dir',$toGitDir,'cat-file','-e',"${tip}^{commit}") }
+  Log "prepared local objects: $pack"
+}
+function Preserve-LastPublication($repo, $mirror, $main) {
+  $receipt = Get-Item -LiteralPath (Join-Path (Split-Path -Parent $repo) 'repo.published-tip.txt') -Force -ErrorAction SilentlyContinue
+  if ($receipt -isnot [IO.FileInfo] -or ($receipt.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+      -not (Test-Path -LiteralPath (Join-Path $repo '.git') -PathType Container)) { return }
+  try {
+    Assert-PlainDirectory $receipt.Directory
+    $tip = Read $receipt.FullName
+    if ($tip -cnotmatch '\A[0-9a-f]{40,64}\z') { return }
+    Assert-PlainDirectory (Get-Item -LiteralPath $repo -Force)
+    $gitDir = Join-Path $repo '.git'
+    Assert-PlainDirectory (Get-Item -LiteralPath $gitDir -Force)
+    Assert-NoGitLocalState $repo
+    $null = Git @('--git-dir',$gitDir,'cat-file','-e',"${tip}^{commit}")
+    if ($gitExit -ne 0) { return }
+    $null = Git @('--git-dir',$gitDir,'cat-file','-e',"${main}^{commit}")
+    $known = if ($gitExit -eq 0) { @($main) } else { @() }
+    Copy-PreparedGitObjects $gitDir $mirror @($tip) $known
+    Must-Git @('--git-dir',$mirror,'update-ref',"refs/voidsworn/published/$tip",$tip)
+  } catch { Log "could not preserve previously confirmed publication $tip; ordinary checkout preservation still applies: $($_.Exception.Message)" }
 }
 function Initialize-LookBenchCheckout($checkout, $mirror, $source, [string[]]$extra = @()) {
   $gitDir = Join-Path $checkout '.git'
@@ -2276,7 +2310,7 @@ function Current-Body($body, $prefix, [ref]$assignment) {
 function Find-BaseLines($body) {
   [regex]::Matches($body, '(?im)^[ \t]*Base:[ \t]*([^\r\n]*)')
 }
-function Validate-Job($i, $issue, $seat, $pulls, $branches, $launchBranch = "$seat/issue-$issue") {
+function Validate-Job($i, $issue, $seat, $pulls, $branches, $launchBranch = "$seat/issue-$issue", [switch]$ReadClaimRefs) {
   if ($i.state -ne 'open' -or $i.pull_request) { throw "job refused: issue #$issue is not an open job (state: $($i.state)); no agent started" }
   # R468: the issue opener must be Ryan or the Board. REST does not identify the last body editor.
   # Labels, author association, and comments do not establish who opened the issue.
@@ -2300,6 +2334,11 @@ function Validate-Job($i, $issue, $seat, $pulls, $branches, $launchBranch = "$se
   }
   if ($assignment.owner -notin $owners) {
     throw "job refused: Owner: $($assignment.owner) does not match the $seat launch for issue #$issue; no agent started"
+  }
+  if ($ReadClaimRefs) {
+    # A PR can cover the issue in its title or body without using the issue's branch name.
+    $pulls = @(Gh-Pages 'pulls?state=open&per_page=100')
+    $branches = @(Gh-Pages 'branches?per_page=100')
   }
   $jobBranch = "^(codex|work|muse|opus)/issue-$issue(?:-|$)"
   foreach ($pr in $pulls) {
@@ -2393,7 +2432,7 @@ function Archive-CodexRecord($folder) {
   # Keep each prior record separately, including a failed push patch. Clear stale current output only after all copies land.
   Assert-PlainDirectory (Get-Item -LiteralPath $folder -Force)
   $names = @('last.md','result.txt','log.txt','git_log.txt','status.json','exit.txt','CODEX_TASK.md','push.txt','push_failed.patch','limit_wip.patch',
-    'resume.txt','stop_reason.txt','confirmed_commit.txt','run_commit.txt','checks_node.txt','checks_parity.txt','checks.txt','smoke_exit.txt','agent_tree_start.txt')
+    'resume.txt','stop_reason.txt','confirmed_commit.txt','run_commit.txt','checks_node.txt','checks_parity.txt','checks.txt','smoke_exit.txt','agent_tree_start.txt','prepare.json')
   $files = @(foreach ($name in $names) {
     $file = Get-Item -LiteralPath (Join-Path $folder $name) -Force -ErrorAction SilentlyContinue
     if ($file) {
@@ -2708,7 +2747,7 @@ try {
     $resumePath = Join-Path $out 'resume.txt'
     if (Test-Path -LiteralPath $resumePath) { [IO.File]::Move($resumePath, "$resumePath.$($s.run).previous") }
     # Old run metadata must never turn a later failure into success.
-    foreach ($f in @('stop_reason.txt','run_commit.txt','confirmed_commit.txt','partial.txt','checks_node.txt','checks_parity.txt','scratch_path.txt','review_evidence_path.txt','commit.txt','resume_merge_tips.txt','git_log.txt','push_exit.txt','check_exits.txt','profile_guard.xml','checks.txt','smoke_exit.txt','run_checkout.txt','rescue_commit.txt')) { Put (Join-Path $out $f) '' }
+    foreach ($f in @('stop_reason.txt','run_commit.txt','confirmed_commit.txt','partial.txt','checks_node.txt','checks_parity.txt','scratch_path.txt','review_evidence_path.txt','commit.txt','resume_merge_tips.txt','git_log.txt','push_exit.txt','check_exits.txt','profile_guard.xml','checks.txt','smoke_exit.txt','prepare.json','run_checkout.txt','rescue_commit.txt')) { Put (Join-Path $out $f) '' }
   }
   elseif ($mode -eq 'scratch') {
     $script:out = $args[1]
@@ -2935,59 +2974,85 @@ try {
     }
     $parent = Split-Path -Parent $mirror
     $null = New-Item -ItemType Directory -Force -Path $parent
-    $shared = if ($test) { $env:PC_TEST_SEED_MIRROR } else { Repo-Mirror }
-    if ($shared -eq $mirror) { $shared = '' }
     Set-PCGitNonInteractive
-    $present = @(Update-SharedMirror $mirror $source $br 3 -ReportWait -Branches $jobBranches -Required $required -SeedFrom $shared)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
     $warm = $env:CODEX_SLOT_ATTEMPT
     if ($warm) {
-      if ($test -or $slot -notin @('board','board_b') -or $env:OJ_SLOTS -ne '1' -or
+      if ($test -and ($env:PC_TEST_HELPER -ne '1' -or $env:PC_TEST_HELPER_VT -ne $parent -or
+          $mirror -ne (Join-Path $parent 'repo-mirror.git'))) { throw 'warm slot fixture needs the helper and runner to share one local mirror' }
+      if ($slot -notin @('board','board_b') -or $env:OJ_SLOTS -ne '1' -or
           $env:OJ_SLOT_KIND -ne 'gpu' -or $patterns.Count) { throw 'invalid Codex warm slot request' }
-      $startBranch = if ($br -cin $present) { $br } else { 'main' }
-      $pin = @(Git @('--git-dir',$mirror,'rev-parse','--verify',"refs/heads/$startBranch^{commit}"))[0]
-      if ($gitExit -ne 0 -or $pin -cnotmatch '\A[0-9a-f]{40}\z') { throw 'warm slot start pin not found' }
+      $prepared = @{}
+      $checkoutOut = $script:out
       $null = [IO.Directory]::CreateDirectory($warm)
-      & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slot $warm 'codex' $pin | ForEach-Object { Log "$_" }
+      # Wait for the slot and verify leftovers before taking the shared mirror lock.
+      & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slot $warm 'codex' -PrepareSlot {
+        param($slotRepo)
+        # The callback runs in the slot helper's script scope. Keep its prepare and Git logs with this run.
+        $script:out = $checkoutOut
+        $lock = Open-MirrorWriterLock $mirror $br 'git fetch requested refs from origin' 1800 -ReportWait
+        try {
+          Log 'prepare mirror lock acquired'
+          $prepared.received = Receive-JobMirror $mirror $source $jobBranches $required
+          $slotTips = $prepared.received.tips
+          if (Test-Path -LiteralPath $slotRepo) {
+            $known = @(Git @('-C',$slotRepo,'rev-parse','--verify','HEAD^{commit}'))
+            if ($gitExit -ne 0) { throw 'could not pin reused slot history' }
+            Copy-PreparedGitObjects $mirror (Join-Path $slotRepo '.git') @($slotTips.Values) $known
+          } else {
+            Must-Git @('clone','-q','-c','core.autocrlf=false','--local','--no-checkout','--single-branch','--branch','main','--no-tags',$mirror,$slotRepo)
+          }
+          if ($slotTips.Contains($br)) { $slotTips[$br] } else { $slotTips['main'] }
+        } finally { $lock.Dispose() }
+      } | ForEach-Object { Log "$_" }
+      $received = $prepared.received
       $repo = Read (Join-Path $warm 'slot_repo.txt')
-      if (-not $repo) { throw 'GPU slot checkout wrote no repo receipt' }
+      if (-not $repo -or -not $received) { throw 'GPU slot checkout wrote no preparation receipt' }
+      $reuse = $false
     } else {
-      $abortedMerge = Clear-RunnerOldMerge $repo
-      $reuse = -not $abortedMerge -and (Can-ReuseRepo $repo $mirror $patterns)
-    }
-    # A pinned lane must not hold the shared mirror lock for the ten-minute preservation wait.
-    if (-not $warm) {
-      if (-not $reuse) { Keep-Repo $repo 'kept' }
+      $lock = Open-MirrorWriterLock $mirror $br 'git fetch requested refs from origin' 1800 -ReportWait
+      Log 'prepare mirror lock acquired'
+      $stage = ''
+      $delay = 120; if ($test -and $env:PC_TEST_RETRY_SECONDS) { $delay = [int]$env:PC_TEST_RETRY_SECONDS }
+      try {
+        $received = Receive-JobMirror $mirror $source $jobBranches $required
+        Preserve-LastPublication $repo $mirror $received.tips['main']
+        $reuse = Can-ReuseRepo $repo $mirror $patterns
+        for ($attempt = 1; -not $reuse -and $attempt -le 3; $attempt++) {
+          Log "local clone attempt $attempt/3"
+          # Stage the hardlinks while locked, but do not let a blocked rename hold up other lanes.
+          $stage = Join-Path (Split-Path -Parent $repo) "repo-clone-failed-$([guid]::NewGuid().ToString('N'))"
+          $null = Git @('clone','-q','-c','core.autocrlf=false','--local','--no-checkout','--single-branch','--branch','main','--no-tags',$mirror,$stage)
+          if ($gitExit -eq 0) { break }
+          if ($attempt -eq 3) { throw 'local clone failed after 3 attempts; see git_log.txt' }
+          Log "local clone failed; retry in $delay seconds"; Start-Sleep -Seconds $delay
+        }
+        if ($reuse) {
+          $known = @(Git @('-C',$repo,'rev-parse','--verify','HEAD^{commit}'))
+          if ($gitExit -ne 0) { throw 'could not pin reused checkout history' }
+          Copy-PreparedGitObjects $mirror (Join-Path $repo '.git') @($received.tips.Values) $known
+        }
+      } finally { $lock.Dispose() }
+      if (-not $reuse) {
+        $null = Clear-RunnerOldMerge $repo
+        Keep-Repo $repo 'kept'
+        [IO.Directory]::Move($stage, $repo)
+      }
       Warn-KeptRepos $repo
     }
-    $delay = 120; if ($test -and $env:PC_TEST_RETRY_SECONDS) { $delay = [int]$env:PC_TEST_RETRY_SECONDS }
-    for ($attempt = 1; -not $warm -and -not $reuse -and $attempt -le 3; $attempt++) {
-        Log "local clone attempt $attempt/3"
-        # Reacquire around each local clone: mirror fetch and hardlink cloning must still serialize.
-        $lock = Open-MirrorWriterLock $mirror $br 'git clone --local --no-checkout' 1800 -ReportWait
-        # Clone just main's ref, then fetch the filtered set below. --local still hardlinks the immutable objects.
-        try { $null = Git @('clone','-q','-c','core.autocrlf=false','--local','--no-checkout','--single-branch','--branch','main','--no-tags',$mirror,$repo) }
-        finally { $lock.Dispose() }
-        if ($gitExit -eq 0) { break }
-        Keep-Repo $repo 'clone-failed'
-        if ($attempt -eq 3) { throw 'local clone failed after 3 attempts; see git_log.txt' }
-        Log "local clone failed; retry in $delay seconds"; Start-Sleep -Seconds $delay
-    }
+    $tips = $received.tips
     Add-ProfileCacheExclude $repo
-    # Local hardlinks share immutable objects without alternates. All pushes go to GitHub, never to the mirror.
-    $refs = @(Get-JobMirrorRefspecs $present 'refs/remotes/origin')
-    if (-not $warm) {
-      Must-Git @('-C',$repo,'remote','set-url','origin',$source)
-      Must-Git @('-C',$repo,'config','--replace-all','remote.origin.fetch',$refs[0])
-      foreach ($spec in @($refs | Select-Object -Skip 1)) { Must-Git @('-C',$repo,'config','--add','remote.origin.fetch',$spec) }
+    # Slot origin must stay local on disk for reset validation. The batch routes publication to GitHub.
+    if (-not $warm) { Must-Git @('-C',$repo,'remote','set-url','origin',$source) }
+    $refs = @(Get-JobMirrorRefspecs @($tips.Keys) 'refs/remotes/origin')
+    Must-Git @('-C',$repo,'config','--replace-all','remote.origin.fetch',$refs[0])
+    foreach ($spec in @($refs | Select-Object -Skip 1)) { Must-Git @('-C',$repo,'config','--add','remote.origin.fetch',$spec) }
+    # Apply exactly the tips proved under the lock, not whatever happens to be in the mirror now.
+    foreach ($branch in $jobBranches) {
+      $remoteRef = "refs/remotes/origin/$branch"
+      if ($tips.Contains($branch)) { Must-Git @('-C',$repo,'update-ref',$remoteRef,$tips[$branch]) }
+      else { Must-Git @('-C',$repo,'update-ref','-d',$remoteRef) }
     }
-    $lock = Open-MirrorWriterLock $mirror $br 'git fetch into lane' 1800 -ReportWait
-    try {
-      Retry-Git 'checkout fetch' (@('-C',$repo,'fetch','--no-tags','--no-auto-maintenance','--no-prune','--no-prune-tags','--refmap=',$mirror) + $refs)
-      # Drop only the requested refs that origin no longer has, so a rerun cannot start from a stale tip (PR 1804).
-      foreach ($branch in $jobBranches) {
-        if ($branch -cnotin $present) { Must-Git @('-C',$repo,'update-ref','-d',"refs/remotes/origin/$branch") }
-      }
-    } finally { $lock.Dispose() }
     if (-not $reuse -and $patterns.Count) {
       # Write the patterns file and settings directly; the checkout below applies them. Passing '/*' as an argument let
       # PowerShell on Linux expand it into root folders, which left out every file (issue 1186, CI).
@@ -3000,10 +3065,17 @@ try {
     # parent, so the branch lost run 1's fixes. Start from the delivery tip and only merge main on a conflict.
     # Base and -partial merges follow as before.
     $start = 'refs/remotes/origin/main'
-    $earlier = @(Git @('-C',$repo,'rev-parse','--verify','--quiet',"refs/remotes/origin/$br^{commit}"))
-    $continuing = $gitExit -eq 0 -and $earlier.Count -and $earlier[0] -match '^[0-9a-f]{40,64}$'
+    $earlier = $tips[$br]
+    $continuing = [bool]$earlier
     if ($continuing) { $start = "refs/remotes/origin/$br" }
-    $null = Git @('-C',$repo,'checkout','--no-overwrite-ignore','-q','-B',$br,$start)
+    if ($warm) {
+      # The slot reset already checked out this exact pin. Attach its branch without a second worktree checkout.
+      $pin = if ($continuing) { $earlier } else { $tips['main'] }
+      $head = @(Git @('-C',$repo,'rev-parse','--verify','HEAD'))[0]
+      if ($gitExit -ne 0 -or $head -cne $pin) { throw 'GPU slot HEAD does not match the prepared commit' }
+      Must-Git @('-C',$repo,'update-ref',"refs/heads/$br",$pin)
+      Must-Git @('-C',$repo,'symbolic-ref','HEAD',"refs/heads/$br")
+    } else { $null = Git @('-C',$repo,'checkout','--no-overwrite-ignore','-q','-B',$br,$start) }
     $switchExit = $gitExit
     if ($reuse) {
       # A writer may have changed the checkout after eligibility. Stop without discarding its bytes.
@@ -3020,19 +3092,21 @@ try {
     if ($reuse) { Log 'earlier checkout reused in place; ignored files left in place' }
     $base = @(Git @('-C',$repo,'rev-parse','HEAD'))[0]
     Put (Join-Path $out 'base_commit.txt') $base
-    Put (Join-Path $out 'branch_tip.txt') $(if ($continuing) { $earlier[0] })
+    Put (Join-Path $out 'branch_tip.txt') $(if ($continuing) { $earlier })
+    $run = (Read (Join-Path $out 'status.json') | ConvertFrom-Json).run
+    $record = @{ run = $run; branch = $br; repo = $repo; refs = $tips; checkout = $base; reuse = $reuse;
+      mirror = $mirror; mirrorLocks = 1; exactFetchAttempts = $received.fetchAttempts; watchdogVersion = $env:PC_PREPARED_TOOLS_VERSION }
     if ($env:PC_RUNNER_LOCKED_ISSUE -and (Test-Path -LiteralPath (Join-Path $out 'status.json') -PathType Leaf)) {
       $checkoutRun = (Read (Join-Path $out 'status.json') | ConvertFrom-Json).run
       if ($checkoutRun -match '\A[0-9a-f]{32}\z') { Put (Join-Path $out 'run_checkout.txt') $checkoutRun }
     }
     if ($continuing) {
-      if ($base -ne $earlier[0]) { throw "checkout of the earlier tip of $br did not land on $($earlier[0]); no agent started" }
-      Log "continuing $br from its earlier tip $($earlier[0]), not from main alone (issue 1739)"
-      $note = "Continued from the earlier tip of $br ($($earlier[0])): the earlier runs' work is already in this checkout. Keep it; do not restart from main."
+      if ($base -ne $earlier) { throw "checkout of the earlier tip of $br did not land on $($earlier); no agent started" }
+      Log "continuing $br from its earlier tip $($earlier), not from main alone (issue 1739)"
+      $note = "Continued from the earlier tip of $br ($($earlier)): the earlier runs' work is already in this checkout. Keep it; do not restart from main."
       $null = Git @('-C',$repo,'merge-base','--is-ancestor','refs/remotes/origin/main','HEAD')
       if ($gitExit -eq 1) {
-        $mainTip = @(Git @('-C',$repo,'rev-parse','--verify','refs/remotes/origin/main'))[0]
-        if ($gitExit -ne 0 -or $mainTip -cnotmatch '\A[0-9a-f]{40,64}\z') { throw 'could not pin origin/main; no agent started (see git_log.txt)' }
+        $mainTip = $tips['main']
         $null = Git @('-C',$repo,'merge-tree','--write-tree','--quiet','HEAD',$mainTip)
         if ($gitExit -eq 0) { $note += ' The runner checked origin/main and skipped the merge because there is no conflict.' }
         elseif ($gitExit -eq 1) {
@@ -3050,32 +3124,34 @@ try {
       Put (Join-Path $out 'resume.txt') ("$resume`n$note".Trim())
       Log $note
     }
-    $partial = "refs/remotes/origin/$br-partial"
-    $tip = @(Git @('-C',$repo,'rev-parse','--verify','--quiet',$partial))
-    if ($gitExit -eq 0) {
-      $null = Git @('-C',$repo,'merge-base','--is-ancestor',$tip[0],'HEAD')
+    $tip = $tips["$br-partial"]
+    if ($tip) {
+      $null = Git @('-C',$repo,'merge-base','--is-ancestor',$tip,'HEAD')
       if ($gitExit -eq 0) {
-        Log "skipping $br-partial at $($tip[0]): already in HEAD"
-        exit 0
-      }
-      if ($gitExit -ne 1) { throw "could not tell whether $br-partial is in HEAD; no agent started" }
-      if (Merge-Pending $repo) {
-        Require-MergeTip $tip[0]
-        $resume = "After committing step one, merge the saved $br-partial at $($tip[0]) before working on the brief. Resolve and commit any clash before continuing."
+        Log "skipping $br-partial at $($tip): already in HEAD"
       } else {
-        Log "resuming $br-partial at $($tip[0])"
-        $null = Git @('-C',$repo,'-c','commit.gpgsign=false','merge','--no-edit','--no-gpg-sign',$partial)
-        $resolved = if ($gitExit -ne 0) { Resolve-RunnerConflict $repo "$br-partial" $tip[0] 'ours' }
-        $resume = "Resumed by merging $br-partial ($($tip[0])). Inspect and finish this work; do not restart it from main."
-        if ($resolved) { $resume += " $resolved" }
+        if ($gitExit -ne 1) { throw "could not tell whether $br-partial is in HEAD; no agent started" }
+        if (Merge-Pending $repo) {
+          Require-MergeTip $tip
+          $resume = "After committing step one, merge the saved $br-partial at $($tip) before working on the brief. Resolve and commit any clash before continuing."
+        } else {
+          Log "resuming $br-partial at $($tip)"
+          $null = Git @('-C',$repo,'-c','commit.gpgsign=false','merge','--no-edit','--no-gpg-sign',$tip)
+          $resolved = if ($gitExit -ne 0) { Resolve-RunnerConflict $repo "$br-partial" $tip 'ours' }
+          $resume = "Resumed by merging $br-partial ($($tip)). Inspect and finish this work; do not restart it from main."
+          if ($resolved) { $resume += " $resolved" }
+        }
+        $message = (Git @('-C',$repo,'log','-1','--format=%B',$tip)) -join "`n"
+        $note = [regex]::Match($message, '(?ms)^## Runner resume note \(issue 818\)\r?\n.*?^## End runner resume note')
+        if ($note.Success) { $resume += "`n`n" + $note.Value }
+        # Keep the continuation note written above (issue 1739).
+        $earlierNote = Read (Join-Path $out 'resume.txt')
+        Put (Join-Path $out 'resume.txt') ("$earlierNote`n$resume".Trim())
       }
-      $message = (Git @('-C',$repo,'log','-1','--format=%B',$partial)) -join "`n"
-      $note = [regex]::Match($message, '(?ms)^## Runner resume note \(issue 818\)\r?\n.*?^## End runner resume note')
-      if ($note.Success) { $resume += "`n`n" + $note.Value }
-      # Keep the continuation note written above (issue 1739).
-      $earlierNote = Read (Join-Path $out 'resume.txt')
-      Put (Join-Path $out 'resume.txt') ("$earlierNote`n$resume".Trim())
     }
+    $record.elapsedMs = $clock.ElapsedMilliseconds
+    Put (Join-Path $out 'prepare.json') ($record | ConvertTo-Json -Depth 5)
+    Log "prepare checkout ready: $base ($($record.elapsedMs) ms); prepare.json"
   }
   elseif ($mode -eq 'ship-slot-pins') {
     $script:out = $args[1]
@@ -3089,11 +3165,11 @@ try {
     $source = if ($test) { $env:PC_TEST_SOURCE } else { 'https://github.com/rcbailey12/voidsworn' }
     if (-not $source -or -not $mirror) { throw 'ship checkout needs a source and mirror' }
     Set-PCGitNonInteractive
-    $null = Update-SharedMirror $mirror $source $args[2] 3 -ReportWait -Branches $branches -Required $branches
+    $pins = Update-SharedMirror $mirror $source $args[2] 3 -ReportWait -Branches $branches -Required $branches
     foreach ($pair in @(@('ship_pin.txt',$args[2]), @('paint_pin.txt',$args[3]))) {
       if (-not $pair[1]) { continue }
-      $pin = @(Git @('--git-dir',$mirror,'rev-parse','--verify',"refs/heads/$($pair[1])^{commit}"))[0]
-      if ($gitExit -ne 0 -or $pin -cnotmatch '\A[0-9a-f]{40}\z') { throw "could not pin $($pair[1])" }
+      $pin = $pins[$pair[1]]
+      if ($pin -cnotmatch '\A[0-9a-f]{40}\z') { throw "could not pin $($pair[1])" }
       Put (Join-Path $out $pair[0]) $pin
     }
   }
@@ -3171,8 +3247,17 @@ try {
     # Base: main is the normal starting base, already handled by checkout's rerun conflict check.
     if ($base -ceq 'main') { exit 0 }
     Log "Base: merging the fetched origin/$base before the agent"
-    $tip = @(Git @('-C',$repo,'rev-parse','--verify',"refs/remotes/origin/$base^{commit}"))[0]
-    if ($gitExit -ne 0 -or -not $tip) { throw "Base merge stopped: origin/$base was not fetched during checkout; no agent started" }
+    $prepared = Read (Join-Path $out 'prepare.json')
+    if ($prepared) {
+      $record = $prepared | ConvertFrom-Json
+      $run = (Read (Join-Path $out 'status.json') | ConvertFrom-Json).run
+      if ($record.run -cne $run -or $record.repo -ne [IO.Path]::GetFullPath($repo)) { throw 'Base merge stopped: preparation record is for another run or checkout' }
+      $tip = $record.refs.PSObject.Properties[$base].Value
+    } else {
+      # Direct and mixed-version runner calls do not have a preparation record.
+      $tip = @(Git @('-C',$repo,'rev-parse','--verify',"refs/remotes/origin/$base^{commit}"))[0]
+    }
+    if ($tip -cnotmatch '\A[0-9a-f]{40,64}\z') { throw "Base merge stopped: origin/$base was not fetched during checkout; no agent started" }
     if (Merge-Pending $repo) {
       $known = (Read (Join-Path $out 'resume_merge_tips.txt')) -split '\s+'
       $null = Git @('-C',$repo,'merge-base','--is-ancestor',$tip,'HEAD')
@@ -3184,7 +3269,7 @@ try {
       exit 0
     }
     # --no-ff makes the runner commit a real merge even when a fast-forward is possible. No editor or signing prompt.
-    $null = Git @('-C',$repo,'-c','commit.gpgsign=false','merge','--no-ff','--no-edit','--no-gpg-sign','-m',"Runner Base: origin/$base", "refs/remotes/origin/$base")
+    $null = Git @('-C',$repo,'-c','commit.gpgsign=false','merge','--no-ff','--no-edit','--no-gpg-sign','-m',"Runner Base: origin/$base", $tip)
     if ($gitExit -ne 0) { throw "Base merge failed for origin/$base; checkout and conflict kept; no agent started (see git_log.txt)" }
     $note = "Base already merged by the runner: origin/$base ($tip). The merge is committed; do not merge it yourself."
     $resume = Read (Join-Path $out 'resume.txt')
@@ -3276,9 +3361,7 @@ try {
         # Validate the new assignment before changing the stale claim. Keep every other label intact.
         $i.labels = @($i.labels | Where-Object { $_.name -ne 'running' -and $_ -ne 'running' })
       }
-      $pulls = @(Gh-Pages 'pulls?state=open&per_page=100')
-      $branches = @(Gh-Pages 'branches?per_page=100')
-      $body = Validate-Job $i $issue $args[3] $pulls $branches $launchBranch
+      $body = Validate-Job $i $issue $args[3] @() @() $launchBranch -ReadClaimRefs
       if ($null -eq $comments) { $comments = @(Gh-Pages "issues/$issue/comments?per_page=100") }
       # Snapshot exactly what was validated. Prep must never re-fetch a possibly changed or older brief.
       $snapshot = @{ number = $issue; title = $i.title; body = $body; run = $s.run }
@@ -3289,7 +3372,7 @@ try {
       Save-State $s
       # Dry runs validate read-only. Only fixture tests may write to their fake GitHub.
       if ($args[7] -ne 'real' -and -not $test) { Log "job validated: issue #$issue (dry run, no claim written)"; exit 0 }
-      $head = @($branches | Where-Object { $_.name -eq 'main' } | ForEach-Object { $_.commit.sha }) -join ''
+      $head = (Require-Gh 'GET' 'git/ref/heads/main').object.sha
       # Issue 947: the public status comment names the lane, never the machine or a PC path (folder stays in local state only).
       $board = Split-Path -Leaf (Split-Path -Parent $repo)
       $lane = switch -Regex ($board) {
@@ -3364,11 +3447,6 @@ try {
     }
     $result.Lines | Write-Output
     if ($result.Code -eq 124) { Write-Output 'push timed out after 900 seconds' }
-    if ($result.Code -eq 0 -and $pushMode -ne 'dry') {
-      $script:out = $env:O
-      try { Update-MirrorAfterPush $repo $branch }
-      catch { Log "push succeeded but lane mirror refresh failed: $($_.Exception.Message)" }
-    }
     exit $result.Code
   }
   elseif ($mode -eq 'preflight') {
@@ -3468,7 +3546,15 @@ try {
       ,($env:PC_TEST_SPACE_SEQUENCE_MB -split ',')
     }
     $script:spaceRead = 0
-    $free = Read-PcFreeBytes $drive
+    $free = $null
+    if ($mode -eq 'space' -and -not $test -and $args[4] -eq 'real' -and $env:PC_RUNNER_LOCKED_ISSUE -and
+        $env:PC_PREPARED_DISK -match '\A([^|]+)\|(\d{1,16})\|(\d{1,19})\z' -and $Matches[1] -eq $drive.Name) {
+      $now = [DateTime]::UtcNow
+      $stamp = 0L
+      if ([long]::TryParse($Matches[3], [ref]$stamp) -and $stamp -ge $now.AddSeconds(-60).Ticks -and $stamp -le $now.Ticks -and
+          [long]$Matches[2] -ge $floor * 1GB) { $free = [long]$Matches[2] }
+    }
+    if ($null -eq $free) { $free = Read-PcFreeBytes $drive }
     if ($mode -eq 'space' -and $args[4] -eq 'real' -and (-not $test -or $script:spaceSequence)) {
       if ($free -lt $floor * 1GB) {
         $free = Wait-PcDiskFloor $pcRoot $drive $free $floor

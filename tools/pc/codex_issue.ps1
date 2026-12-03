@@ -83,7 +83,9 @@ if ($mode -eq 'run') {
     $repo = [IO.Path]::GetFullPath($repo).TrimEnd('\','/')
     . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
     $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
-    if ($env:PC_RUNNER_TEST -ne '1') { Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $pcRoot 'work217/runner_settings.txt') }
+    $diskProof = if ($env:PC_RUNNER_TEST -ne '1') {
+      Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $pcRoot 'work217/runner_settings.txt')
+    }
     $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($repo))
     Release-RunnerCheckoutDirectory $repo
     # Keep this file beside the checkout so moving or cloning repo cannot change the lock.
@@ -97,6 +99,7 @@ if ($mode -eq 'run') {
     $start.WorkingDirectory = [IO.Path]::GetDirectoryName($repo)
     $start.UseShellExecute = $false
     $start.EnvironmentVariables['CODEX_LOCKED_REPO'] = $args[2]
+    $start.EnvironmentVariables['PC_PREPARED_DISK'] = [string]$diskProof
     $start.EnvironmentVariables.Remove('CODEX_SLOT_ATTEMPT')
     $start.EnvironmentVariables['PC_HANDOFF_SID'] = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     # Wait under the lane lock, before any claim, checkout, model probe or agent starts.
