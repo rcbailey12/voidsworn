@@ -11,6 +11,7 @@ const FILES := {"atlas": "color", "flow": "flow", "thickness": "thickness",
 	"normal_map": "normal", "roughness_map": "roughness"}
 const CHITIN_KIT := "res://fx/munition_bodies/chorus_bolt.glb"
 const CHITIN_PART := "chorus_bolt_spur_chitin"
+const SCUTE_PART := "chorus_bolt_body_chitin"
 const MAX_HULL_POCKETS := 4
 
 # The same flesh ramp on the wound, flying tissue and split faces. Pigments are linear.
@@ -42,6 +43,13 @@ shader_type spatial;
 render_mode shadows_disabled;
 global uniform float scene_t;
 uniform sampler2D chitin_map : source_color, filter_linear_mipmap;
+uniform sampler2D hull_paint : source_color, filter_linear_mipmap;
+uniform vec3 paint_tint;
+uniform vec2 paint_uv;
+uniform vec2 paint_u;
+uniform vec2 paint_v;
+uniform bool painted = false;
+uniform vec3 piece_scale = vec3(1.0);
 uniform vec3 pigment;
 uniform vec3 velocity;
 uniform vec3 center;
@@ -59,8 +67,8 @@ void vertex() {
 		p = vec3(p.z, p.y, -p.x);
 		NORMAL = vec3(NORMAL.z, NORMAL.y, -NORMAL.x);
 	}
-	VERTEX = spin * p + inverse(mat3(MODEL_MATRIX)) * velocity * age;
-	NORMAL = spin * NORMAL;
+	VERTEX = spin * (p * piece_scale) + inverse(mat3(MODEL_MATRIX)) * velocity * age;
+	NORMAL = spin * (NORMAL / piece_scale);
 }
 
 void fragment() {
@@ -68,6 +76,12 @@ void fragment() {
 	vec3 colour = texture(chitin_map, UV).rgb;
 	float grain = sqrt(dot(colour, vec3(0.2126, 0.7152, 0.0722)));
 	ALBEDO = pigment * mix(0.32, 1.06, grain);
+	if (painted) {
+		vec2 patch = paint_uv + (UV.x - 0.5) * paint_u + (UV.y - 0.5) * paint_v;
+		vec3 hull = texture(hull_paint, patch).rgb * paint_tint;
+		// Keep a torn dark edge even when the source lies beside a bright fitting.
+		ALBEDO = mix(ALBEDO, min(hull, vec3(0.12, 0.080, 0.047)) * mix(0.52, 1.0, grain), 0.70);
+	}
 	ROUGHNESS = mix(0.52, 0.44, grain);
 	SPECULAR = 0.18;
 	EMISSION = vec3(0.0);
@@ -285,7 +299,8 @@ static func bound(m: ShaderMaterial, asset: String) -> bool:
 	if m == null:
 		return false
 	if asset == "chitin_chip":
-		return m.get_shader_parameter("chitin_map") is Texture2D
+		return m.get_shader_parameter("chitin_map") is Texture2D and (m.get_shader_parameter("painted") != true
+			or m.get_shader_parameter("hull_paint") is Texture2D)
 	if not MAPS.has(asset):
 		return false
 	var colour := m.get_shader_parameter("atlas") as Texture2D
@@ -308,26 +323,27 @@ static func warm_mats(fx, assets: Array) -> Array:
 	return out
 
 
-static func _chitin_mesh(fx) -> Mesh:
-	if fx.dstate.has("rupture_chitin_mesh"):
-		return fx.dstate["rupture_chitin_mesh"]
+static func _chitin_mesh(fx, part := CHITIN_PART) -> Mesh:
+	var meshes: Dictionary = fx.dstate.get_or_add("rupture_chitin_meshes", {})
+	if meshes.has(part):
+		return meshes[part]
 	var scene := load(CHITIN_KIT) as PackedScene
 	if scene == null:
 		return null
 	var state := scene.get_state()
 	for i in state.get_node_count():
-		if state.get_node_name(i) != CHITIN_PART:
+		if state.get_node_name(i) != part:
 			continue
 		for p in state.get_node_property_count(i):
 			if state.get_node_property_name(i, p) == &"mesh":
 				var mesh := state.get_node_property_value(i, p) as Mesh
-				fx.dstate["rupture_chitin_mesh"] = mesh
+				meshes[part] = mesh
 				return mesh
 	return null
 
 
-static func chitin_material(fx) -> ShaderMaterial:
-	var mesh := _chitin_mesh(fx)
+static func chitin_material(fx, part := CHITIN_PART) -> ShaderMaterial:
+	var mesh := _chitin_mesh(fx, part)
 	var m: ShaderMaterial = fx.mat(CHITIN, 0, "", "Chorus chitin chip")
 	if mesh != null and mesh.get_surface_count() > 0:
 		var paint := mesh.surface_get_material(0) as StandardMaterial3D
@@ -337,11 +353,20 @@ static func chitin_material(fx) -> ShaderMaterial:
 
 
 static func chitin(fx, colour: Color, p: Vector3, axis: Vector3, length: float, at: float,
-		life: float, velocity: Vector3, wreck: Node3D = null) -> MeshInstance3D:
-	var m := chitin_material(fx)
+		life: float, velocity: Vector3, wreck: Node3D = null, scute := "", paint := {}) -> MeshInstance3D:
+	var piece := SCUTE_PART if scute == "scute_chip" else CHITIN_PART
+	var m := chitin_material(fx, piece)
+	if not paint.is_empty():
+		var tint: Color = paint.tint
+		m.set_shader_parameter("painted", true)
+		m.set_shader_parameter("hull_paint", paint.maps[0])
+		m.set_shader_parameter("paint_tint", Vector3(tint.r, tint.g, tint.b))
+		m.set_shader_parameter("paint_uv", paint.uv)
+		m.set_shader_parameter("paint_u", (paint.u as Vector2) * length)
+		m.set_shader_parameter("paint_v", (paint.v as Vector2) * length)
 	if not bound(m, "chitin_chip"):
 		return null
-	var mesh := _chitin_mesh(fx)
+	var mesh := _chitin_mesh(fx, piece)
 	var bounds := mesh.get_aabb()
 	m.set_shader_parameter("pigment", Vector3(colour.r, colour.g, colour.b))
 	m.set_shader_parameter("born", at)
@@ -349,7 +374,11 @@ static func chitin(fx, colour: Color, p: Vector3, axis: Vector3, length: float, 
 	m.set_shader_parameter("velocity", velocity)
 	m.set_shader_parameter("center", bounds.get_center())
 	m.set_shader_parameter("strut", wreck != null)
-	var node := _spawn(fx, "chitin_strut" if wreck != null else "chitin", "chitin_chip", mesh, m,
+	if not scute.is_empty():
+		# Both authored keratin pieces are thinnest in local X. Flatten before tumbling, not after it.
+		m.set_shader_parameter("piece_scale", Vector3(0.24, 0.82, 1.12) if scute == "scute" else Vector3(0.31, 1.0, 0.84))
+	var part := "chitin_strut" if wreck != null else (scute if not scute.is_empty() else "chitin")
+	var node := _spawn(fx, part, "chitin_chip", mesh, m,
 		p, axis, Vector3.UP, at, life, velocity, wreck)
 	var radius := bounds.size.length() * 0.5
 	node.custom_aabb = AABB(-Vector3.ONE * radius, Vector3.ONE * (2.0 * radius))
@@ -366,10 +395,11 @@ static func draw(fx, part: String, asset: String, look: Dictionary, p: Vector3, 
 	var m := _material(fx, asset, gash)
 	if not bound(m, asset):
 		return null
-	var colour: Color = look.ichor if asset == "ichor_jet" else look.tissue
+	var gristle := part == "gristle"
+	var colour: Color = look.ichor if asset == "ichor_jet" else (look.chitin if gristle else look.tissue)
 	m.set_shader_parameter("pigment", Vector3(colour.r, colour.g, colour.b))
 	if asset != "ichor_jet":
-		var rim: Color = look.tissue_edge
+		var rim: Color = look.chitin if gristle else look.tissue_edge
 		m.set_shader_parameter("tissue_edge", Vector3(rim.r, rim.g, rim.b))
 		m.set_shader_parameter("patch_seed", fposmod(p.dot(Vector3(1.73, 3.11, 2.37)), TAU))
 	m.set_shader_parameter("born", at)
@@ -477,24 +507,54 @@ static func follow_hull(fx, node: MeshInstance3D, pose: Callable) -> void:
 		links.append([weakref(node), pose, pose.call().affine_inverse() * node.global_transform])
 
 
-static func keep_pocket(target, wound: MeshInstance3D, contact: Vector3) -> void:
+static func queue_pocket(fx, target, contact: Vector3, size: float, fit: Callable) -> void:
 	var pockets: Array = target.get_meta("rupture_pockets", [])
-	var radius := wound.mesh.get_aabb().size.x * 0.34
+	var radius := size * 0.34
+	# Pending fits take the same slots as visible wounds. A burst can evict a request without ever seating its grid.
 	for i in range(pockets.size() - 1, -1, -1):
-		var prior := (pockets[i][0] as WeakRef).get_ref() as MeshInstance3D
-		if not is_instance_valid(prior) or prior.is_queued_for_deletion():
-			pockets.remove_at(i)
-		elif contact.distance_to(pockets[i][1]) < radius:
-			prior.queue_free()
+		var ref := pockets[i][0] as WeakRef
+		var prior := ref.get_ref() as MeshInstance3D if ref != null else null
+		if contact.distance_to(pockets[i][1]) < radius or (ref != null and (prior == null or prior.is_queued_for_deletion())):
+			if prior != null: prior.queue_free()
 			pockets.remove_at(i)
 	if pockets.size() >= MAX_HULL_POCKETS:
-		var oldest: Array = pockets.pop_front()
-		(oldest[0] as WeakRef).get_ref().queue_free()
-	pockets.append([weakref(wound), contact])
+		var oldest := (pockets.pop_front() as Array)[0] as WeakRef
+		if oldest != null:
+			var prior := oldest.get_ref() as MeshInstance3D
+			if prior != null: prior.queue_free()
+	pockets.append([null, contact, fit])
 	target.set_meta("rupture_pockets", pockets)
+	var queue: Dictionary = fx.dstate.get_or_add("rupture_pocket_queue", {})
+	queue[target.get_instance_id()] = weakref(target)
+
+
+static func _fit_pockets(fx) -> void:
+	var queue: Dictionary = fx.dstate.get("rupture_pocket_queue", {})
+	for id in queue.keys():
+		var target = (queue[id] as WeakRef).get_ref()
+		if target == null:
+			queue.erase(id)
+			continue
+		var pockets: Array = target.get_meta("rupture_pockets", [])
+		for i in pockets.size():
+			var pocket: Array = pockets[i]
+			if pocket[0] != null:
+				continue
+			var wound := (pocket[2] as Callable).call(target) as MeshInstance3D
+			if wound == null:
+				pockets.remove_at(i)
+			else:
+				pockets[i] = [weakref(wound), pocket[1]]
+			break   # one grid upload per hull per FX step, after the contact callbacks have applied the cap
+		if pockets.is_empty() or pockets.back()[0] != null:
+			queue.erase(id)
+	if queue.is_empty():
+		fx.dstate.erase("rupture_pocket_queue")
 
 
 static func update(fx) -> void:
+	if fx.dstate.has("rupture_pocket_queue"):
+		_fit_pockets(fx)
 	var links: Array = fx.dstate.get("rupture_links", [])
 	for i in range(links.size() - 1, -1, -1):
 		var link: Array = links[i]

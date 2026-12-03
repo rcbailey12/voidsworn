@@ -221,12 +221,12 @@ static func organic_strut(fx, look: Dictionary, p: Vector3, axis: Vector3, reach
 
 
 static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Vector3, T: float,
-		size: float, speed: float, severity: int, inherited := Vector3.ZERO, hit_jet := true) -> Array:
+		size: float, speed: float, severity: int) -> Array:
 	var r := _rng(p, T)
 	var velocities := []
-	var heavy_hit := hit_jet and severity >= 2
+	var heavy_hit := severity >= 2
 	var parts := [] if heavy_hit else ["tissue"]
-	if severity > 0 and hit_jet:
+	if severity > 0:
 		var along := axis.slide(n).normalized()
 		if along.is_zero_approx():
 			along = n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.BACK).normalized()
@@ -250,14 +250,38 @@ static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Ve
 		var born := T + i * 0.015
 		var life := 0.62 + r.randf_range(0.0, 0.15)
 		if part == "chitin":
-			if RUPTURE.chitin(fx, look.chitin, p, d, size * 1.6, born, life, inherited + vel) != null:
+			if RUPTURE.chitin(fx, look.chitin, p, d, size * 1.6, born, life, vel) != null:
 				velocities.append([vel, life, look.chitin])
 			continue
 		var bit := RUPTURE.draw(fx, part, "tissue_tear", look, p + n * size * 0.10, d, Vector3.UP,
-			Vector2(2.9, 1.0) * size, born, life, inherited + vel, null, Vector2(0, 9) if severity < 2 else Vector2(0, 15))
+			Vector2(2.9, 1.0) * size, born, life, vel, null, Vector2(0, 9) if severity < 2 else Vector2(0, 15))
 		if bit != null:
 			velocities.append([vel, life, look[part]])
 	return velocities
+
+
+static func organic_death_throw(fx, look: Dictionary, paint: Dictionary, p: Vector3, n: Vector3, axis: Vector3,
+		size: float, speed: float, inherited: Vector3, gristle: bool) -> void:
+	var T: float = fx.now
+	var r := _rng(p, T)
+	var parts := ["scute", "tissue", "scute_chip"]
+	if fx.quality != "low":
+		parts.append("tissue")
+	if gristle:
+		parts.append("gristle")
+	for i in parts.size():
+		var part: String = parts[i]
+		var d := _out(n, axis * 0.28 + n * 0.72 + _rdir(r) * 0.46, 0.34)
+		var vel := inherited + d * speed * r.randf_range(0.25, 0.57)
+		var born := T + i * 0.015
+		var life := 0.72 + r.randf_range(0.0, 0.20)
+		if part == "scute" or part == "scute_chip":
+			var scale := size * (1.6 if part == "scute" else 0.92)
+			RUPTURE.chitin(fx, look.chitin, p, d, scale, born, life, vel, null, part, paint)
+		else:
+			var span := Vector2(2.8, 0.31) if part == "gristle" else Vector2(1.9, 1.15)
+			RUPTURE.draw(fx, part, "tissue_tear", look, p + n * size * 0.10, d, Vector3.UP,
+				span * size * r.randf_range(0.84, 1.14), born, life, vel, null, Vector2(7, 15))
 
 
 # ---------------------------------------------------------------- deaths
@@ -266,6 +290,10 @@ static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Ve
 # graded cloud of pooled fragments painted from the hull at the bite. p is just outside the bite, out_w its outward.
 static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3, big: bool) -> void:
 	var L: float = s.hull.L
+	var wet: Dictionary = D.rupture_palette(s)
+	if not wet.is_empty():
+		organic_death_throw(fx, wet, s.get_meta("death_scute_paint", {}), p, out_w, out_w, L * 0.038, L * 0.32, inherited, true)
+		return
 	var key := PILOT.death_key(s)
 	if not key.is_empty() and PILOT.fracture(fx, key, s.xf(), L, inherited):
 		return

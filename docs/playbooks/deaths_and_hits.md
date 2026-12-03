@@ -303,7 +303,8 @@ body and the wreck.
   thinner brown-red membranes, dark chitin ribs and sacs with pockets of murky olive ichor. The ruptured
   interior darkens away from the tear, and wet catches break up across the different surfaces. Strands
   stretch across the opening and snap. Dark umber chitin and gristle stay with both lips, with a slight wet sheen like
-  the hull's scutes. Two or three dark, murky olive-amber bursts leave the tear at different angles and times.
+  the hull's scutes. Thin chitin plates and broken scutes carry the struck hull's paint. The loose tissue runs from
+  maroon to brown-red, with a few dark gristle strands. Two or three dark, murky olive-amber bursts leave the tear at different angles and times.
   The thick clumps stretch, pinch off and slow into smaller, partly transparent drops before fading in about a second.
   The wreck keeps its existing twitch. The ichor flipbook
   carries a shaded body and soft edges, with curved normals for wet scene-light highlights and zero emission.

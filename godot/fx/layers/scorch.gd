@@ -36,7 +36,16 @@ static func rupture_lip(fx, look: Dictionary, p: Vector3, n: Vector3, dir: Vecto
 
 
 static func rupture_pocket(fx, target, look: Dictionary, local: Vector3, n: Vector3, dir: Vector3,
-		frame: Transform3D, size: float) -> MeshInstance3D:
+		size: float, pose_of: Callable) -> void:
+	RUPTURE.queue_pocket(fx, target, local, size, _fit_pocket.bind(fx, look, local, n, dir, size, pose_of))
+
+
+static func _fit_pocket(target, fx, look: Dictionary, local: Vector3, n: Vector3, dir: Vector3,
+		size: float, pose_of: Callable) -> MeshInstance3D:
+	var pose := pose_of.bind(target)
+	var frame: Transform3D = pose.call()
+	if not frame.is_finite():
+		return null
 	var x := dir.slide(n).normalized()
 	if x.is_zero_approx():
 		x = n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
@@ -45,8 +54,7 @@ static func rupture_pocket(fx, target, look: Dictionary, local: Vector3, n: Vect
 	var wound := RUPTURE.draw(fx, "heavy_wound", "wound_lip", look, frame * (local + n * size * 0.022),
 		frame.basis * x, frame.basis * y, Vector2(size, size * 0.94), fx.now, 1.1, Vector3.ZERO, null,
 		Vector2(0, 9), true, seat)
-	if wound != null:
-		RUPTURE.keep_pocket(target, wound, local)
+	RUPTURE.follow_hull(fx, wound, pose)
 	return wound
 
 

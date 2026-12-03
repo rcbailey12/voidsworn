@@ -2977,12 +2977,11 @@ static func _rupture_hit(fx, target, tg: Dictionary, at: float, dir: Vector3, k:
 			target.set_meta("rupture_contact", {"p": local, "n": normal})
 		var scorch = LAYERS.mod("scorch")
 		if scorch != null and severity > WW.Severity.GRAZE:
-			var lip: MeshInstance3D
 			if heavy:
-				lip = scorch.rupture_pocket(fx, target, look, local, normal.normalized(), local_dir, frame, size * 4.0)
+				scorch.rupture_pocket(fx, target, look, local, normal.normalized(), local_dir, size * 4.0, _rupture_hit_pose)
 			else:
-				lip = scorch.rupture_lip(fx, look, p, n, d, size * 2.8, fx.now)
-			DEATH.RUPTURE.follow_hull(fx, lip, pose)
+				var lip: MeshInstance3D = scorch.rupture_lip(fx, look, p, n, d, size * 2.8, fx.now)
+				DEATH.RUPTURE.follow_hull(fx, lip, pose)
 		# Tissue stays at the heavy wound lip. The long bridging fibres belong to the death split.
 		_throw_debris(fx, p, n, d, fx.now, 1.0, 1, size * (5.0 + severity), size, 0.0,
 			family_of(lk), target.faction, false, target, severity, look))

@@ -15,6 +15,8 @@ const WW := preload("res://fx/weapon_weight.gd")
 var fx: FX
 var world: Node3D
 var chitin_spur: Mesh
+var chitin_scute: Mesh
+var hull_paint: StandardMaterial3D
 var failures := 0
 var saw := {}
 var peak_counts := {}
@@ -45,9 +47,10 @@ func _mode(mode: String, quality := "high") -> void:
 	fx.dstate["hit_logging"] = true
 	saw.clear()
 	peak_counts.clear()
+	hull_paint = null
 
 
-func _ship(id: String, faction: String, cls: String, p: Vector3, shield := false) -> void:
+func _ship(id: String, faction: String, cls: String, p: Vector3, shield := false, paint: Material = null) -> void:
 	var holder := Node3D.new()
 	world.add_child(holder)
 	holder.position = p
@@ -58,7 +61,11 @@ func _ship(id: String, faction: String, cls: String, p: Vector3, shield := false
 	box.subdivide_height = 4
 	box.subdivide_depth = 5
 	model.mesh = box
-	model.set_surface_override_material(0, StandardMaterial3D.new())
+	if paint != null:
+		var textured := ArrayMesh.new()
+		textured.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
+		model.mesh = textured
+	model.set_surface_override_material(0, paint if paint != null else StandardMaterial3D.new())
 	holder.add_child(model)
 	fx.add_ship(id, holder, {"faction": faction, "cls": cls, "size": 1.0, "shielded": shield, "meshes": [model]})
 
@@ -75,10 +82,16 @@ func _scan(node: Node, look: Dictionary, active := {}) -> void:
 			var part: String = child.get_meta("rupture_part")
 			var asset: String = child.get_meta("rupture_asset")
 			var material: ShaderMaterial = child.material_override
+			if material == null:
+				_check(false, part + " has no bound rupture material")
+				continue
+			var is_scute := part in ["scute", "scute_chip"]
+			if hull_paint != null and part in ["scute", "scute_chip", "tissue", "gristle"]:
+				_check(_victim_debris(material, part, asset, look), part + " uses the victim's bound paint and pigments")
 			if fx.now >= float(material.get_shader_parameter("born")):
 				active[part] = int(active.get(part, 0)) + 1
 			if not saw.has(part):
-				var slot := "chitin" if asset == "chitin_chip" else ("ichor" if asset == "ichor_jet" else "tissue")
+				var slot := "chitin" if asset == "chitin_chip" or part == "gristle" else ("ichor" if asset == "ichor_jet" else "tissue")
 				var colour: Color = look[slot]
 				var tint: Vector3 = material.get_shader_parameter("pigment")
 				_check(RUPTURE.bound(material, asset), part + " has its actual atlas and data bindings")
@@ -89,7 +102,13 @@ func _scan(node: Node, look: Dictionary, active := {}) -> void:
 				_check(material.shader.code.contains("EMISSION = vec3(0.0)"), part + " is lit by the scene without emission")
 				var slots: Array = RUPTURE.MAPS.get(asset, ["chitin_map"])
 				if asset == "chitin_chip":
-					_check(chitin_spur != null and child.mesh == chitin_spur, "chitin uses the kit's textured chitin spur")
+					_check(child.mesh == (chitin_scute if part == "scute_chip" else chitin_spur), part + " uses the kit's textured geometry")
+					if is_scute:
+						_check((material.get_shader_parameter("piece_scale") as Vector3).x < 0.35, part + " is a thin shell, not a lump")
+						slots = ["chitin_map", "hull_paint"]
+				elif part == "gristle":
+					var size := (child.mesh as QuadMesh).size
+					_check(size.x > 8.0 * size.y, "gristle uses a narrow strand of the tear bake")
 				elif asset == "ichor_jet":
 					var size := (child.mesh as QuadMesh).size
 					_check(size.y >= 0.75 * size.x, part + " keeps the bake's rounded proportions")
@@ -109,11 +128,31 @@ func _scan(node: Node, look: Dictionary, active := {}) -> void:
 					var broken := material.duplicate() as ShaderMaterial
 					broken.set_shader_parameter(uniform, null)
 					_check(not RUPTURE.bound(broken, asset), part + " fails proof with missing " + uniform)
+				if hull_paint != null and part in ["scute", "scute_chip", "tissue", "gristle"]:
+					var grey := material.duplicate() as ShaderMaterial
+					grey.set_shader_parameter("pigment", Vector3(0.2, 0.2, 0.2))
+					_check(not _victim_debris(grey, part, asset, look) and not _victim_debris(null, part, asset, look),
+						part + " fails victim proof with fixed grey or no material")
 				if part in ["wreck_lip", "chitin_strut"]:
 					_check(child.get_parent().has_meta("rupture_face"), part + " is parented to its torn face")
 				saw[part] = fx.now
 		if child.get_child_count() > 0:
 			_scan(child, look, active)
+
+
+func _victim_debris(material: ShaderMaterial, part: String, asset: String, look: Dictionary) -> bool:
+	if not RUPTURE.bound(material, asset):
+		return false
+	var shell := part in ["scute", "scute_chip"]
+	var tint: Variant = material.get_shader_parameter("pigment")
+	if not tint is Vector3 or not tint.is_equal_approx(_rgb(look.tissue if part == "tissue" else look.chitin)):
+		return false
+	if shell:
+		var paint_tint: Variant = material.get_shader_parameter("paint_tint")
+		return material.get_shader_parameter("painted") == true and material.get_shader_parameter("hull_paint") == hull_paint.albedo_texture \
+			and paint_tint is Vector3 and paint_tint.is_equal_approx(_rgb(hull_paint.albedo_color.srgb_to_linear()))
+	var edge: Variant = material.get_shader_parameter("tissue_edge")
+	return edge is Vector3 and edge.is_equal_approx(_rgb(look.chitin if part == "gristle" else look.tissue_edge))
 
 
 func _advance(seconds: float, look: Dictionary) -> void:
@@ -222,8 +261,21 @@ func _id_only() -> void:
 
 func _kill(cls: String, cause: String, tell: float, mode := "all") -> void:
 	_mode(mode, "low" if cls == "Frigate" else "high")
-	_ship("T", "chorus", cls, Vector3.ZERO)
+	var organic := mode == "all" and cause != "board"
+	if organic:
+		hull_paint = StandardMaterial3D.new()
+		hull_paint.albedo_color = Color(0.45, 0.25, 0.14)
+		var image := Image.create_empty(2, 2, false, Image.FORMAT_RGB8)
+		image.fill(Color(0.38, 0.23, 0.16))
+		hull_paint.albedo_texture = ImageTexture.create_from_image(image)
+	_ship("T", "chorus", cls, Vector3.ZERO, false, hull_paint)
 	var target = fx.ship("T")
+	if organic:
+		# The victim differs from the shared faction even when the cut worker used the same hull mesh.
+		target.fac = target.fac.duplicate(true)
+		target.fac.death.chitin = [0.061, 0.031, 0.018]
+		target.fac.death.tissue = [0.050, 0.018, 0.016]
+		target.fac.death.tissue_edge = [0.072, 0.039, 0.024]
 	var look := DEATH.rupture_palette(target)
 	if cause == "melt":
 		target.set_stages(fx, [0, 3, 0])
@@ -239,19 +291,25 @@ func _kill(cls: String, cause: String, tell: float, mode := "all") -> void:
 	fx.death("T", cause, {"contact": null if cls == "Frigate" else Vector3(0, 0, 3)})
 	_check(is_equal_approx(float(target.get_meta("death_split")) - start, tell), cls + " keeps the tell clock")
 	await _advance(tell + 0.95, look)
-	var organic := mode == "all" and cause != "board"
 	if organic:
-		for part in ["tell", "tear", "tissue", "ichor", "chitin", "wreck_lip"]:
+		for part in ["tell", "tear", "tissue", "ichor", "scute", "scute_chip", "gristle", "wreck_lip"]:
 			_check(saw.has(part), cls + " death has " + part)
+		_check(fx.pools["plate"].emitted == 0 and fx.pools["shd"].emitted == 0
+			and fx.dstate.get("debris", []).is_empty(), cls + " did not throw generic rocks or shards")
 		var wrecks: Array = fx.dstate["wrecks"]
 		_check(wrecks.size() == 1 and wrecks[0].gas_vents == 0 and wrecks[0].nodes.size() >= 2, cls + " broke without a gas vent")
 		_check(not fx.spr_kinds.has(15) and not fx.spr_kinds.has(20) and not fx.spr_kinds.has(27)
 			and fx._flashes.is_empty(), cls + " death has no globs, smoke or flashes")
 		var chitin: Color = look.chitin
 		var dressed := 0
+		var depths := []
 		if not wrecks.is_empty():
 			for piece: Node3D in wrecks[0].nodes:
-				var mesh := (piece.get_node("WreckHull") as MeshInstance3D).mesh
+				var wreck_hull := piece.get_node("WreckHull") as MeshInstance3D
+				var depth: Variant = wreck_hull.get_instance_shader_parameter(&"rupture_depth_plane")
+				_check(depth is Vector4 and depth != Vector4.ZERO, cls + " binds the split plane on its wreck piece")
+				if depth not in depths: depths.append(depth)
+				var mesh := wreck_hull.mesh
 				for i in mesh.get_surface_count():
 					var mat := mesh.surface_get_material(i) as ShaderMaterial
 					if mat != null and mat.get_shader_parameter("chorus_rupture") == true:
@@ -265,6 +323,7 @@ func _kill(cls: String, cause: String, tell: float, mode := "all") -> void:
 						_check(seep.is_equal_approx(_rgb(look.ichor)), cls + " cut face binds the victim's murky seep colour")
 						dressed += 1
 		_check(dressed > 0, cls + " death exposed a dressed cut face")
+		_check(depths.size() >= 2, cls + " keeps distinct depth planes on opposite sides of the tear")
 		if not wrecks.is_empty() and cls != "Frigate":
 			_check(saw.has("tear") and absf(fx.death_core_at("T") - float(saw.get("tear", -10.0)) - 0.10) < 0.025,
 				cls + " puts the kill cue 0.10 s after the actual split")
@@ -346,6 +405,7 @@ func _run() -> void:
 		"ichor pigment stays dark, murky olive-amber")
 	var kit := (load(RUPTURE.CHITIN_KIT) as PackedScene).instantiate()
 	chitin_spur = (kit.find_child("chorus_bolt_spur_chitin", true, false) as MeshInstance3D).mesh
+	chitin_scute = (kit.find_child(RUPTURE.SCUTE_PART, true, false) as MeshInstance3D).mesh
 	kit.free()
 	_check_interior_palette(style)
 	await _check_wreck_dressing()
@@ -383,6 +443,7 @@ func _run() -> void:
 		heavy_parts, "all", "low")
 	await _contact("", "", "voidsworn", "chorus", heavy, heavy_parts, "core,debris,scorch")
 	await _check_pocket_weight()
+	await _check_pocket_budget()
 	await _check_heavy_cut_guard()
 	await _contact("bioplasma", "bio", "chorus", "voidsworn", solid, [])
 	await _contact("", "", "voidsworn", "chorus", solid, [], "off")
@@ -424,6 +485,50 @@ func _check_pocket_weight() -> void:
 	_check(widths[0] > 0.0 and widths[1] > 1.3 * widths[0] and widths[2] > widths[1],
 		"the same hull shows a larger heavy wound and the heavier weapon has the larger pocket (%s)" % str(widths))
 	await _close()
+
+
+func _check_pocket_budget() -> void:
+	_mode("all")
+	_ship("T", "chorus", "Cruiser", Vector3.ZERO)
+	_ship("B", "chorus", "Cruiser", Vector3.RIGHT * 40.0)
+	var target = fx.ship("T")
+	var other = fx.ship("B")
+	var look := DEATH.rupture_palette(target)
+	var uploads: Array[MeshInstance3D] = []
+	var evicted_before_upload: Array[bool] = []
+	fx.child_entered_tree.connect(func(node: Node) -> void:
+		if node.get_meta("rupture_part", "") == "heavy_wound":
+			evicted_before_upload.append(not uploads.is_empty() and uploads[0].is_queued_for_deletion())
+			uploads.append(node))
+	var at: float = fx.now + 0.01
+	for x in [-7.5, -4.5, -1.5, 1.5, 4.5, 7.5, 7.6]:
+		_wound_at(target, look, at, x, 0.0)
+	_wound_at(other, look, at, 0.0, 40.0)
+	fx.step(1.0 / 60.0)
+	_check(uploads.size() == 2, "a burst fits at most one new wound per hull in the contact step")
+	var slots: Array = target.get_meta("rupture_pockets", [])
+	_check(slots.size() == RUPTURE.MAX_HULL_POCKETS, "pending fits already count toward the four-pocket cap")
+	if uploads.size() == 2:
+		_check(is_equal_approx(uploads[0].global_position.x, -1.5) and is_equal_approx(uploads[1].global_position.x, 40.0),
+			"the cap discards the oldest contacts before any grid is fitted, on each hull independently")
+	for i in 3:
+		fx.step(1.0 / 60.0)
+		_check(uploads.size() == i + 3, "each following step uploads just one remaining wound")
+	if uploads.size() == 5:
+		for i in 3:
+			_check(is_equal_approx(uploads[i + 2].global_position.x, [1.5, 4.5, 7.6][i]),
+				"only surviving contacts are fitted, including the newest overlapping strike")
+		_wound_at(target, look, fx.now + 0.01, -7.5, 0.0)
+		fx.step(1.0 / 60.0)
+		_check(uploads.size() == 6 and evicted_before_upload[5], "a full hull evicts its oldest fitted pocket before uploading another")
+	_check(not fx.dstate.has("rupture_pocket_queue"), "the fit queue drains when no hull is waiting")
+	await _close()
+
+
+func _wound_at(target, look: Dictionary, at: float, x: float, world_x: float) -> void:
+	var contact := Vector3(x, 0.0, 3.0)
+	var tg := {"lp": contact, "ln": Vector3.BACK, "p": contact + Vector3.RIGHT * world_x, "n": Vector3.BACK}
+	WEAP._rupture_hit(fx, target, tg, at, Vector3.FORWARD, 1.0, "spine", look, WW.Severity.HEAVY, 20.0)
 
 
 func _check_heavy_cut_guard() -> void:
@@ -492,7 +597,7 @@ func _check_wreck_dressing() -> void:
 	var look := DEATH.rupture_palette(fx.ship("T"))
 	var mesh := ArrayMesh.new()
 	var surfs := []
-	var cached_depths := []
+	var cached_ichor := []
 	var zones := ["organ", "septum", "gland", "vein", "bone"]
 	for zone in zones:
 		var paint := StandardMaterial3D.new()
@@ -501,23 +606,30 @@ func _check_wreck_dressing() -> void:
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, BoxMesh.new().get_mesh_arrays())
 		surfs.append({"interior": true, "mat": paint})
 		var cached := fx.wreck_interior(paint, "chorus", 18.0) as ShaderMaterial
-		cached_depths.append(cached.get_shader_parameter("rupture_depth_plane"))
+		cached_ichor.append(cached.get_shader_parameter("v2_rupture_ichor"))
 	var pc := {"surfs": surfs, "faction": "chorus", "L": 18.0, "split_at": Vector3.RIGHT, "split_axis": Vector3.RIGHT}
 	var plane := DEATH._rupture_depth_plane(pc, Vector3.RIGHT * 6.0, PackedVector3Array(), 0, Vector3.ZERO, 18.0)
 	var other := DEATH._rupture_depth_plane(pc, Vector3.LEFT * 6.0, PackedVector3Array(), 1, Vector3.ZERO, 18.0)
 	_check(is_zero_approx(plane.dot(Vector4(1, 0, 0, 1))) and plane.dot(Vector4(4, 0, 0, 1)) > 0.8
 		and other.dot(Vector4(-2, 0, 0, 1)) > 0.8, "wreck depth starts at the seam and points into both pieces")
-	DEATH._restamp_interiors(fx, mesh, pc, look, plane)
+	var other_mesh := mesh.duplicate() as ArrayMesh
+	var next_death := mesh.duplicate() as ArrayMesh
+	var finishes := {}
+	DEATH._restamp_interiors(fx, mesh, pc, look, finishes)
+	DEATH._restamp_interiors(fx, other_mesh, pc, look, finishes)
+	DEATH._restamp_interiors(fx, next_death, pc, look.merged({"ichor": Color(0.069, 0.068, 0.029)}, true), {})
+	_check(finishes.size() == zones.size(), "one death creates exactly one finish per distinct source")
 	for i in zones.size():
 		var mat := mesh.surface_get_material(i) as ShaderMaterial
 		var source: Material = surfs[i].mat
 		var cached := fx.wreck_interior(source, "chorus", 18.0) as ShaderMaterial
 		var expected := i if i < 4 else 0
-		_check(mat != null and mat != cached and (mat.get_shader_parameter("rupture_depth_plane") as Vector4).is_equal_approx(plane)
-			and cached.get_shader_parameter("rupture_depth_plane") == cached_depths[i],
-			zones[i] + " receives piece-local depth without editing the shared material")
+		_check(mat != null and mat != cached and mat == other_mesh.surface_get_material(i)
+			and mat != next_death.surface_get_material(i) and cached.get_shader_parameter("v2_rupture_ichor") == cached_ichor[i],
+			zones[i] + " shares one copy across this death without repainting the source or another victim")
 		_check(mat != null and mat.get_shader_parameter("rupture_structure") == expected
 			and mat.get_shader_parameter("role") == (1 if i == 4 else 4)
+			and mat.shader.code.contains("instance uniform vec4 rupture_depth_plane")
 			and (mat.get_shader_parameter("v2_rupture_ichor") as Vector3).is_equal_approx(_rgb(look.ichor)),
 			zones[i] + " keeps its authored material family and the wreck palette")
 	await _close()
