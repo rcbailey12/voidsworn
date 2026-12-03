@@ -31,7 +31,7 @@ These are written layout dimensions, not measurements from a render. The next bu
 
 ## Feature table
 
-Weapon slots and shot counts are from [tables.json](../../../../godot/rules/data/tables.json), in zero-based order. Physical mounts share only the slot named on their row. Start fixed broadside guns at ±90 degrees, let the short bodies read through the upper lip from above, and keep the bores clear.
+Weapon slots and shot counts are from [tables.json](../../../../godot/rules/data/tables.json), in zero-based order. The ten fixed broadside guns stay at ±90 degrees, with 0.76-unit barrels visible beyond their collars. Both turning flak mounts park level at zero bearing, parallel to the ship's axis.
 
 | ID | Fitting | Count | Station % | Offset | Height | Points | Slot (shots) | Route | Seat and detail |
 |---|---|---:|---|---|---|---|---|---|---|
@@ -41,12 +41,12 @@ Weapon slots and shot counts are from [tables.json](../../../../godot/rules/data
 | FL | Spark flak twin mounts | 2 | 47 | ±1.35 | 1.12 | Forward at rest, all round by rules | 3 `flak T` (3) | kit | Low ring seats on the high shoulder crowns ahead of the fin row. Two muzzles per pivot. Keep both clear of the ridge and each other when traversing. |
 | RAD | Slatted radiator spires | 5 | 69.5, 73, 77, 81, 85 | 0.00 | 1.15 at roots | Upright | - | kit | One forged cradle seated entirely aft of B2. Blade, raked, twin, stepped and blade profiles. Heights above root 0.80, 1.00, 1.20, 1.00, 0.80. Dark fins with ember visible between ribs, `glow='slats'`. |
 | ENG | Deep armoured drive bells | 3 | 100 at exit | 0.00, ±1.42 | -0.10 | Aft | - | kit | Centre exit diameter 1.45, outer 1.24. Key each collar into the drive block. Nozzle lips and throats are visible. |
-| CMD | Command slit clusters | 2 | 30 | ±0.46 | 0.86 | Outboard | - | kit | Set into the low spine blister. Each gets a dark reveal, worked-iron mullions and a dark pane. |
+| CMD | Command windows | 2 | 32 | ±0.445 | 1.10 | Outboard | - | kit | One larger ember pane behind a dark reveal and worked-iron frame on each side of the low spine blister. |
 | VENT | Heat louvre banks | 6 | 73, 80, 87 | ±1.55 | 0.90 | Outward and up | - | kit | Three per side over the reactor and drives. Recess ends into the support collar, not the fins. |
 | RCS | Braking thrusters | 2 | 20 | ±1.13 | -0.36 | Forward | - | kit | Sunward nozzles set into the lower cheeks. Keep the throats deep and align to the hull axes. |
 | BOARD | Armoured boarding hatches | 2 | 82 | ±2.47 | 0.04 | Outboard | - | kit | Recessed collars behind the gun galleries and clear of the drive bells. |
 | HAT | Service hatches | 6 | 18, 41, 86 | ±0.62, ±0.78, ±0.83 | 0.59, 1.03, 0.89 | Up | - | kit | Three per side, set into their plate lands, with studs and readable stencil ticks. |
-| LAMP | Hooded running lights | 18 | 14, 20, 25, 33, 40, 54, 67, 81, 90 | Mirrored deck edge | On facet | Outboard | - | kit | Nine frost-white points per side only on the hull. Leave the casemate collars and bells unlit by these points. |
+| LAMP | Hooded deck fittings | 18, 4 lit | Lit at 33 and 81 | Mirrored deck edge | On facet | Outboard | - | kit | Larger frost lenses mark the fore gallery and aft deck. The other fittings are unlit inspection detail. |
 
 ## Major masses
 
@@ -56,7 +56,7 @@ Weapon slots and shot counts are from [tables.json](../../../../godot/rules/data
 | Port and starboard gallery belts | 30 to 67 | hand-built | Recessed wall and deep upper and lower lips. Relieve the roof with a bevel over each port so the armament reads from above. |
 | Low spine and radiator cradle | 13 to 66 (spine), 68 to 87 (cradle) | hand-built | Armour the centreline trunk, taper at command, then key the aft cradle into the cross-frames. No bridge tower. |
 | Drive block and belly armour | 70 to 94 (drive), 22 to 90 (belly) | hand-built | Three stepped engine seats. Layer the underside into two plate heights with recessed service panels and visible frame toes. |
-| Plate courses and fasteners | 4 to 94 | kit | `forged_plates`, `plate_slab` and `panels`. Use Vigil's world-unit pitch as the density reference, with roughly 0.3 by 0.6 cells on general plates and tighter 0.2 by 0.4 cells on the spine and stepped faces. Offset courses, mix plates and reinforcing strips, and keep joins readable at camera 170. |
+| Armour and fasteners | 4 to 94 | kit | R540 `forged_plates` uses long riveted strakes and tapered rib buttresses. Break the strakes at loft stations and around mounts. No raised square-panel grid. |
 
 ## INSIDE
 
@@ -75,7 +75,7 @@ Three paired breach stations at 21, 51 and 88% on exposed iron along the broadsi
 
 ## Paint
 
-Keep all paint choices in stage 5. Use dark `siron` main plates, `siron2` for recessed galleries and stepped fields, worked `sworn` on bands, collars and bolts, dark liner at real openings, ember for the lance bore, spire slats, windows and deep engine throats. Frost markings and the hull code stencil stay below the V2 6% frost cap. Use geometry-baked curvature, AO and wear masks, the stack trim sheet and decals. No projection, rust or blue light. Recheck the shared value layout against the R509 pilot before baking. Review against Vigil at cameras 170 and 26 and in close view without a hull-specific lift.
+Keep all paint choices in stage 5. Use dark `siron` main plates, `siron2` for recessed galleries and stepped fields, worked `sworn` on bands, collars and bolts, dark liner at real openings, ember for the lance bore, spire crowns and cores, command windows and deep engine throats. Frost markings and the hull code stencil stay below the V2 6% frost cap. Use geometry-baked curvature, AO and wear masks, the stack trim sheet and decals. No projection, rust or blue light. Relief and battle lighting carry the contrast (R540, R545). Review against Vigil at cameras 170 and 26 and in close view without a hull-specific lift.
 
 ## Fit and review
 
@@ -85,14 +85,14 @@ Seat every brace at both ends on actual metal. Land the gallery web ends on the 
 
 - Lose the two large dorsal gun turrets. The heavy weapons are fixed in ten side ports on the notched shoulders. Keep only the smaller dorsal flak mounts called for by the rules.
 - Turn the split bow opening into the one recessed Oath lance. Keep the tips visually separate and clear of the emitter.
-- Give the spires dark ribbed caps and visible heat gaps, not tall bare glowing towers. Extend Vigil's plating, fasteners, inspection hatches and running points down both flanks and across the underside.
+- Give the spires thin chamfered fins, worked iron frames and recessed orange crowns, not tall bare glowing towers. Carry the Sunward strakes and fasteners down both flanks and across the underside.
 
 ## Blender build adjustments
 
-The [Blender design](../../../../tools/blender/build_sheets/ships/voidsworn_V17.py) keeps the written feature counts. The tips still lead the outline, but the lance mouth sits at about station 5.5 and Z 0.39. This clears the blade edges across the forward firing arc. Its tapered collar seats in the pressure nose, which starts at station 9.12. The paired command slits sit at station 32 on the trunk's higher face. The first service hatches moved to station 20 and nearer the centreline to clear the blade armour.
+The [Blender design](../../../../tools/blender/build_sheets/ships/voidsworn_V17.py) keeps the weapon and main fitting counts. The tips still lead the outline, but the lance mouth sits at about station 5.5 and Z 0.39. This clears the blade edges across the forward firing arc. Its tapered collar seats in the pressure nose, which starts at station 9.12. The command windows are one larger opening per side, and deck louvres are unlit. The first service hatches moved to station 20 and nearer the centreline to clear the blade armour. Thin chamfered fins extend beyond the dark spire posts, with visible gaps and a caged orange heat crown on a bolted root frame.
 
 The outer bell axes moved to offsets ±1.53 so the thick rolled lips do not touch or block adjacent exhaust cones. Both braking nozzles point forward and out from the lower bevel. The boarding hatches sit on keyed flank flanges. B3 is at Z 0.67 to keep every fixed gun whole, and the cradle braces are structural ties that can shear along B4. The breach points are staggered on bare armour around the three written stations. The midship pair moved to the lower bevel to clear the gun collars.
 
-The [build manifest](manifest.json) records the fitting routes and break pieces. The [saved run 5 export manifest](export_manifest.json) lists that run's GLB and texture hashes. The GLB was not kept and must be rebuilt. Installation in Ryan's game is not part of this job.
+The [build manifest](manifest.json) records the fitting routes and break pieces. The [run 9 export manifest](export_manifest.json) lists the checked GLB and texture hashes. The [destruction record](V17_37_destruct_v2.json) lists five segments, four joints, eight joint faces and seven rooms. Stage 7 checked each of the three glow points against its actual bell opening. Installation in Ryan's game is not part of this job.
 
-Run 5 measured 154,984 triangles, with 79,560 for hull and skin, 65,316 for fittings and hardware, and 10,108 for authored rooms. LODs 0 through 3 had 154,984 / 136,624 / 65,238 / 19,653 triangles. The headless breakup check counted 16 intact surfaces and 86 broken surfaces across 13 piece meshes. These are surface draw submissions before culling and shadow passes. The V2 detail check measured 1.56 degrees of normal relief against the 1.44-degree floor. The stepped relief in the Sunward stack applies to new battleship-sized bakes and leaves smaller ships unchanged.
+Run 9 measured 104,144 intact triangles in the Stage 7 GLB including the labelled skin, fittings and rooms. The studio LODs 0 through 3 had 99,086 / 81,830 / 40,056 / 12,752 triangles before the export adds the damage labels. The headless breakup check counted 15 intact surfaces and 28 broken surfaces across three pieces, with zero split machines or protruding rooms. Those are surface draw submissions before culling and shadow passes. The detail check measured 2.23 degrees of normal relief against the 1.44-degree floor.

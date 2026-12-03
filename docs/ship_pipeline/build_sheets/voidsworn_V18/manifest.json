@@ -186,7 +186,7 @@
     },
     {
       "id": "VENT",
-      "what": "Heat louvre banks",
+      "what": "Unlit heat louvre banks",
       "count": 4,
       "route": "kit",
       "source": "designed",
@@ -203,11 +203,12 @@
     },
     {
       "id": "LAMP",
-      "what": "Hooded running lights",
+      "what": "Hooded deck fittings, four with frost lenses",
       "count": 14,
       "route": "kit",
       "source": "designed",
       "kind": "lamp",
+      "lit_objects": ["L4P", "L5P", "L4S", "L5S"],
       "objects": [
         "L1P",
         "L2P",
@@ -230,11 +231,12 @@
     },
     {
       "id": "GUIDE",
-      "what": "Ember bay guide points",
+      "what": "Recessed bay guide fittings, four lit endpoints",
       "count": 10,
       "route": "kit",
       "source": "designed",
       "kind": "slit",
+      "lit_objects": ["GUIDEP1", "GUIDEP5", "GUIDES1", "GUIDES5"],
       "objects": [
         "GUIDEP1",
         "GUIDEP2",
@@ -266,7 +268,7 @@
       "route": "hand-built"
     },
     {
-      "name": "Plate courses and fasteners",
+      "name": "Riveted strakes and tapered rib buttresses",
       "route": "kit"
     }
   ],

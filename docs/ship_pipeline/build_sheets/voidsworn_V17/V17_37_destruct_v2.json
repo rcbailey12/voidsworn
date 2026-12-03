@@ -1,0 +1,419 @@
+{
+ "code": "V17_37",
+ "version": 2,
+ "label": {
+  "attribute": "TEXCOORD_2",
+  "channel": 0,
+  "godot": "CUSTOM0.r"
+ },
+ "min_piece": 0.15,
+ "max_pieces": 3,
+ "cut_triangles": 5058,
+ "segments": [
+  {
+   "id": 0,
+   "bits": [
+    1,
+    1,
+    0,
+    0
+   ],
+   "sections": [
+    "prow"
+   ],
+   "side": "PS",
+   "mass": 0.08927,
+   "triangles": 9016,
+   "x": [
+    0.21331,
+    0.49937
+   ]
+  },
+  {
+   "id": 1,
+   "bits": [
+    1,
+    0,
+    0,
+    1
+   ],
+   "sections": [
+    "prow",
+    "mid"
+   ],
+   "side": "PS",
+   "mass": 0.08864,
+   "triangles": 7810,
+   "x": [
+    -0.14981,
+    0.18976
+   ]
+  },
+  {
+   "id": 2,
+   "bits": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "sections": [
+    "prow",
+    "mid",
+    "eng"
+   ],
+   "side": "PS",
+   "mass": 0.45944,
+   "triangles": 43058,
+   "x": [
+    -0.17665,
+    0.23919
+   ]
+  },
+  {
+   "id": 3,
+   "bits": [
+    0,
+    0,
+    1,
+    0
+   ],
+   "sections": [
+    "eng"
+   ],
+   "side": "PS",
+   "mass": 0.02387,
+   "triangles": 5623,
+   "x": [
+    -0.36953,
+    -0.17532
+   ]
+  },
+  {
+   "id": 4,
+   "bits": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "sections": [
+    "mid",
+    "eng"
+   ],
+   "side": "PS",
+   "mass": 0.33878,
+   "triangles": 34901,
+   "x": [
+    -0.50063,
+    -0.14981
+   ]
+  }
+ ],
+ "joints": [
+  {
+   "id": 0,
+   "seam": 0,
+   "kind": "transverse",
+   "pairs": [
+    [
+     2,
+     4
+    ]
+   ]
+  },
+  {
+   "id": 1,
+   "seam": 1,
+   "kind": "transverse",
+   "pairs": [
+    [
+     0,
+     2
+    ]
+   ]
+  },
+  {
+   "id": 2,
+   "seam": 2,
+   "kind": "longitudinal",
+   "pairs": [
+    [
+     3,
+     4
+    ]
+   ]
+  },
+  {
+   "id": 3,
+   "seam": 3,
+   "kind": "longitudinal",
+   "pairs": [
+    [
+     1,
+     2
+    ]
+   ]
+  }
+ ],
+ "legal": [
+  [],
+  [
+   0
+  ],
+  [
+   1
+  ],
+  [
+   0,
+   1
+  ],
+  [
+   2
+  ],
+  [
+   0,
+   2
+  ],
+  [
+   1,
+   2
+  ],
+  [
+   3
+  ],
+  [
+   0,
+   3
+  ],
+  [
+   1,
+   3
+  ],
+  [
+   2,
+   3
+  ]
+ ],
+ "joint_faces": [
+  {
+   "node": "joint_1_s0_s2",
+   "joint": 1,
+   "segment": 0,
+   "other": 2,
+   "triangles": 660
+  },
+  {
+   "node": "joint_1_s2_s0",
+   "joint": 1,
+   "segment": 2,
+   "other": 0,
+   "triangles": 660
+  },
+  {
+   "node": "joint_3_s1_s2",
+   "joint": 3,
+   "segment": 1,
+   "other": 2,
+   "triangles": 886
+  },
+  {
+   "node": "joint_3_s2_s1",
+   "joint": 3,
+   "segment": 2,
+   "other": 1,
+   "triangles": 886
+  },
+  {
+   "node": "joint_0_s2_s4",
+   "joint": 0,
+   "segment": 2,
+   "other": 4,
+   "triangles": 632
+  },
+  {
+   "node": "joint_0_s4_s2",
+   "joint": 0,
+   "segment": 4,
+   "other": 2,
+   "triangles": 632
+  },
+  {
+   "node": "joint_2_s3_s4",
+   "joint": 2,
+   "segment": 3,
+   "other": 4,
+   "triangles": 270
+  },
+  {
+   "node": "joint_2_s4_s3",
+   "joint": 2,
+   "segment": 4,
+   "other": 3,
+   "triangles": 270
+  }
+ ],
+ "rooms": [
+  {
+   "name": "couplings",
+   "kind": "ps_inside_engroom",
+   "role": "other",
+   "lo": [
+    -0.419468,
+    -0.022828,
+    -0.067058
+   ],
+   "hi": [
+    -0.319595,
+    0.018548,
+    0.067058
+   ],
+   "segment": 4,
+   "spans": [
+    4
+   ]
+  },
+  {
+   "name": "drive_feed",
+   "kind": "ps_inside_machinery",
+   "role": "other",
+   "lo": [
+    -0.369531,
+    0.014743,
+    -0.027584
+   ],
+   "hi": [
+    -0.199747,
+    0.034718,
+    0.027584
+   ],
+   "segment": 4,
+   "spans": [
+    4
+   ]
+  },
+  {
+   "name": "fire_control",
+   "kind": "ps_inside_bridge",
+   "role": "other",
+   "lo": [
+    -0.139823,
+    0.018072,
+    -0.025206
+   ],
+   "hi": [
+    0.189759,
+    0.035193,
+    0.025206
+   ],
+   "segment": 2,
+   "spans": [
+    1,
+    2
+   ]
+  },
+  {
+   "name": "lance_charge_racks",
+   "kind": "ps_inside_magazine",
+   "role": "other",
+   "lo": [
+    0.249683,
+    -0.01189,
+    -0.018548
+   ],
+   "hi": [
+    0.369531,
+    0.009987,
+    0.018548
+   ],
+   "segment": 0,
+   "spans": [
+    0
+   ]
+  },
+  {
+   "name": "magazine_port",
+   "kind": "ps_inside_magazine",
+   "role": "other",
+   "lo": [
+    -0.139823,
+    -0.021401,
+    -0.075143
+   ],
+   "hi": [
+    0.169785,
+    0.015219,
+    -0.035669
+   ],
+   "segment": 2,
+   "spans": [
+    2
+   ]
+  },
+  {
+   "name": "magazine_stbd",
+   "kind": "ps_inside_magazine",
+   "role": "other",
+   "lo": [
+    -0.139823,
+    -0.021401,
+    0.035669
+   ],
+   "hi": [
+    0.169785,
+    0.015219,
+    0.075143
+   ],
+   "segment": 2,
+   "spans": [
+    2
+   ]
+  },
+  {
+   "name": "reactor",
+   "kind": "ps_inside_machinery",
+   "role": "other",
+   "lo": [
+    -0.309607,
+    -0.03662,
+    -0.045656
+   ],
+   "hi": [
+    -0.199747,
+    0.012841,
+    0.045656
+   ],
+   "segment": 4,
+   "spans": [
+    4
+   ]
+  }
+ ],
+ "owners": {
+  "machines": {
+   "BP1": 2,
+   "BP2": 2,
+   "BP3": 2,
+   "BP4": 2,
+   "BP5": 2,
+   "BS1": 2,
+   "BS2": 2,
+   "BS3": 2,
+   "BS4": 2,
+   "BS5": 2,
+   "E1": 4,
+   "E2": 4,
+   "E3": 4,
+   "FLP": 1,
+   "FLS": 1,
+   "LA": 0,
+   "RCSP": 0,
+   "RCSS": 0
+  },
+  "turrets": {
+   "turret_0": 1,
+   "turret_1": 1
+  },
+  "doors": {}
+ }
+}

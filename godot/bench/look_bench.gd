@@ -513,15 +513,20 @@ func _ship(id: String, fac: String, cls: String, pos: Vector3, facing: int, code
 	if sv.squad_kind.is_empty() and _is_block(sv) and not args.has("allow-blocks"):
 		_placeholder("%s %s drew a block (code %s)" % [fac, cls, str(sv.code)])
 		return null
+	_attach_bench_fx(id, sv, fac, cls, flagship, cut_on_arrival)
+	return sv
+
+
+func _attach_bench_fx(id: String, sv, fac: String, cls: String, flagship: bool, cut_on_arrival: bool) -> void:
 	var info := {"faction": fac, "cls": cls, "size": 1.0, "squadron": cls == "Squadron", "flagship": flagship, "code": sv.code,
 		"cut_on_arrival": cut_on_arrival}
 	if not sv.a4:
 		info["meshes"] = sv.meshes
-	fx.add_ship(id, sv, info)
 	sv.fx_engines = true
+	sv.set_fallback_drive(0.0)
+	fx.add_ship(id, sv, info)
 	fx.set_engine(id, 0.3)
 	fx.sync_ship(id, _unit(1.0, 5))
-	return sv
 
 
 func _unit(hp: float, sh: int) -> Dictionary:
@@ -600,6 +605,13 @@ func _build_part(inputs: Array[Dictionary]) -> void:
 		if sv.hull_res != item["resource"] or not sv.a4:
 			failed = "build did not draw the checked export for " + code
 			return
+		# Use the same parked drive as the fleet views. A bare ShipView shows
+		# guessed glow sprites behind the stern instead of the authored bells.
+		if cls != "Squadron":
+			_attach_bench_fx(code, sv, str(item["faction"]), cls, cls == "Flagship", false)
+		else:
+			sv.fx_engines = true
+			sv.set_fallback_drive(0.0)
 		for view in HERO_VIEWS:
 			cam.a = HERO_VIEWS[view]
 			cam.b = 0.98

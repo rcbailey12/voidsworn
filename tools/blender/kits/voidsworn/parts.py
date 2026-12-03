@@ -1059,7 +1059,8 @@ def spinal(length, r=0.2, seg=8, depth=None, point=None, **kw):
 # topped side outline, an ember wedge and an iron stub above the cap). The one outline change of the detail pass; the
 # combined pass decides.
 _SPIRE_TOP_UNDER_CAP = True
-def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0, lean=None, bars=None, glow='fins', scale=1.0):
+def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0, lean=None, bars=None, glow='fins', scale=1.0,
+             open_fins=False):
     """a radiator spire, standing on the spine block: origin at the root's foot on the spine top, +X forward, +Z up. It sheds
     the reactor's heat (factions.md: the spires glow because they shed the reactor's heat), so it is all radiator: a tapering
     forged column whose two faces are a glowing heat core (the bar) behind a stack of horizontal iron heat fins standing out
@@ -1078,15 +1079,17 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
     Detail pass (issue 2437, R486, fittings agent), the outline from above and the side unchanged: chamfered posts with forged
     straps, thin fins tapering to a crisp edge, tie rods through the fin tips, a bolted root socket and gusset foot pads, and
     a forged cap in courses (riveted skirt, an ember vent in the waist, an ember crown grille under cross bars) that the core
-    and posts now end inside."""
+    and posts now end inside. open_fins extends and trims the iron blades around the same recessed heat core, for the short
+    capital spires and the armoured carrier slot. The outer blades remain unlit."""
     assert glow in ('fins', 'slats')
     if scale != 1.0:
-        part = radiator(h / scale, L / scale, spread / scale, profile, fins, pitch, t, seed, lean, bars, glow=glow)
+        part = radiator(h / scale, L / scale, spread / scale, profile, fins, pitch, t, seed, lean, bars,
+                        glow=glow, open_fins=open_fins)
         return part.transform(Matrix.Scale(scale, 4))
     if glow == 'slats':
         pitch = 0.15
-        spread *= 0.45
-    core_mat, fin_mat = ('embar', 'siron2') if glow == 'slats' else ('siron2', 'embar')
+        spread *= 0.74 if open_fins else 0.45
+    core_mat, fin_mat = ('embar', 'sworn' if open_fins else 'siron2') if glow == 'slats' else ('siron2', 'embar')
     p = Part('radiator')
     p.type = 'radiator'
     zr = 0.26
@@ -1131,6 +1134,11 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
             F.append(tuple(range(m))[::-1]); F.append(tuple(range(o, o + m)))
         return V, F
     cols = [(0, 1)] if profile != 2 else [(-1, 0), (1, 0)]
+    n = fins or (max(3, int((h - zr - 0.3) / pitch) + 1) if glow == 'slats' else max(5, int((h - zr - 0.3) / pitch)))
+    if open_fins and fins is None:
+        # Use the extra blade reach to read the dark gaps, not more glowing specks.
+        n = max(3, round((h - zr - 0.42) / 0.21) + 1)
+    fin_levels = [zr + 0.2 + i * (h - zr - 0.42) / max(1, n - 1) for i in range(n)]
     # (issue 2437, fittings agent) the column is straight between its kinks, so it is lofted through only the rings where its
     # outline bends (the stepped profile's shoulder): the same outline as the old eight-ring stack for far fewer triangles,
     # which pays for the forged detail below. Its top now ends inside the cap, under the cap's own slope: before, the core
@@ -1225,12 +1233,10 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
         lv = []
         # issue 2460's CROSS test: on the swept caps the low end of the cap comes down over the top fins, so a louvre bar there
         # would pass through a fin; such a bar is left out (the fin itself carries the face there)
-        nf_ = fins or (max(3, int((h - zr - 0.3) / pitch) + 1) if glow == 'slats' else max(5, int((h - zr - 0.3) / pitch)))
-        fz_ = [zr + 0.2 + i * (h - zr - 0.42) / max(1, nf_ - 1) for i in range(nf_)]
         for u in (1 / 3, 2 / 3):
             x = vx0 + (vx1 - vx0) * u
             zl = [zc[0] + (zc[1] - zc[0]) * min(1.0, max(0.0, (xx - xa) / max(0.01, xb - xa))) for xx in (x - 0.014, x + 0.014)]
-            if any(min(zl) - 0.088 - 0.03 < f < max(zl) - 0.037 + 0.03 for f in fz_):
+            if any(min(zl) - 0.088 - 0.03 < f < max(zl) - 0.037 + 0.03 for f in fin_levels):
                 continue
             lv.append(course(-0.088, -0.037, wy + 0.022, wy + 0.022, x0=x - 0.014, x1=x + 0.014))
         if lv:
@@ -1275,11 +1281,9 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
     # fin is forged thin and tapers to a crisp outer edge, chamfered top and bottom, so the stack reads as sharp iron blades
     # with dark-edged ember slats between them; iron tie rods run down through the fin tips fore and aft, as a real heat sink
     # stack is held, one pair of rods per tier (the stepped profile's two tiers each get their own)
-    n = fins or (max(3, int((h - zr - 0.3) / pitch) + 1) if glow == 'slats' else max(5, int((h - zr - 0.3) / pitch)))
     fv = []
     rows = []
-    for i in range(n):
-        z = zr + 0.2 + i * (h - zr - 0.42) / max(1, n - 1)
+    for z in fin_levels:
         if profile == 1 and abs((z - zr) / (h - zr) - shoulder) < 0.04:
             continue
         xa, xb, th = span(z)

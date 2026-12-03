@@ -75,7 +75,7 @@ class Capital:
         K.mass('Faceted pressure hull', ob, 'forged iron over a dark liner')
         return ob
 
-    def plates(self, label, rings, faces, pitch=(0.30, 0.60), closed=True, seed=1):
+    def plates(self, label, rings, faces, pitch=(0.30, 0.72), closed=True, seed=1):
         K = self.K
 
         def keep(p, hd):
@@ -91,11 +91,14 @@ class Capital:
         if rv:
             K._obj(f'{self.code}_{label}_rivets', rv, rf, 'sworn', grp='hull')
         K.built.append(dict(id=label, kind='plate', type='plate', inv=[label],
-                            shaped=True, detailed=laid > 0, subs=['slab', 'step', 'bevel', 'rivet']))
+                            shaped=True, detailed=laid > 0, subs=['strake', 'rib', 'rivet']))
 
     def skin_courses(self, runs):
         for i, (lo, hi, faces) in enumerate(runs):
-            self.plates(f'skin_{i}', [self.ring(s) for s in self.samples(lo, hi, 0.55)], faces, seed=31 + i)
+            # Break only at the loft stations. Short, uniform samples would turn
+            # the kit's long strakes back into rows of small rectangular bumps.
+            stations = [lo, *(s for s, *_ in self.stations if lo < s < hi), hi]
+            self.plates(f'skin_{i}', [self.ring(s) for s in stations], faces, seed=31 + i)
 
     def body(self, name, rows, mat='siron2'):
         """Chamfered rectangular mass. Rows give station, centre y, width, bottom, top."""
@@ -124,7 +127,7 @@ class Capital:
         self.K.features.append(dict(id=fid, kind='strut', what='Solid forged tie', count=1,
                                     pos=a, end=b, src='designed', note=note))
 
-    def turret_pair(self, prefix, station, spacing, weapon, barrels, size, cal, blen, rise=0.04):
+    def turret_pair(self, prefix, station, spacing, weapon, barrels, size, cal, blen, rise=0.04, pitch=0):
         top = self.dims(station)[1]
         for side, suffix in ((1, 'P'), (-1, 'S')):
             x, y = self.x(station), side * spacing
@@ -132,16 +135,16 @@ class Capital:
             seat = self.K.cyl(f'{prefix}{suffix}_seat', (x, y, top - 0.18), (x, y, top + rise), r,
                               'siron2', r1=r * 0.90, n=12, grp='hull')
             self.K.mass(f'{prefix}{suffix} ring seat', seat, 'forged turret collar')
-            self.K.gun(f'{prefix}{suffix}', (x, y, top + rise + 0.002), 0, 4 if weapon == 'flak' else 0,
+            self.K.gun(f'{prefix}{suffix}', (x, y, top + rise + 0.002), 0, pitch,
                        barrels=barrels, size=size, cal=cal, blen=blen, slot='T', weapon=weapon, inv=weapon)
 
     def window_pair(self, station, y, z):
         for side, suffix in ((1, 'P'), (-1, 'S')):
-            self.K._surface_part('CMD' + suffix, self.HP.slit(0.31, 0.135, depth=0.10, fr=0.022, panes=3),
+            self.K._surface_part('CMD' + suffix, self.HP.slit(0.43, 0.17, depth=0.10, fr=0.026, panes=1),
                                  (self.x(station), side * y, z), (0, side, 0), (0, 0, 1), 'command',
                                  'Worked-iron command slits', 'slit', 'designed', 'Inset flight or gun control windows.')
 
-    def fittings(self, rcs_station, board_station, lamps, hatches, vents):
+    def fittings(self, rcs_station, board_station, lamp_stations, lit_stations, hatches, vents):
         K = self.K
         for side, suffix, side_name in ((1, 'P', 'port'), (-1, 'S', 'stbd')):
             p, n = self.face(rcs_station, side, 6, 0.46)
@@ -155,23 +158,32 @@ class Capital:
             K.mass('Boarding collar ' + suffix, collar, 'keyed flank flange')
             K.hatch('BOARD' + suffix, p + n * 0.065, n, 0.37, 0.30, inv='boarding')
             K.point('board', 'hp_board_' + suffix, p, side=side_name, dir=n)
-            for i, s in enumerate(lamps, 1):
+            for i, s in enumerate(lamp_stations, 1):
                 p, n = self.face(s, side, 2, 0.19)
-                K._surface_part(f'L{i}{suffix}', self.HP.lamp(0.055), p + n * 0.002, n, (1, 0, 0),
-                                'running_lamps', 'Hooded frost point', 'lamp', 'designed', 'Set into the deck edge.')
+                lit = s in lit_stations
+                part = self.HP.lamp(0.12 if lit else 0.055)
+                if not lit:
+                    next(c for c in part.comps if c['name'] == 'lens')['mat'] = 'dark'
+                K._surface_part(f'L{i}{suffix}', part, p + n * 0.002, n, (1, 0, 0),
+                                'running_lamps', 'Hooded deck fitting', 'lamp', 'designed',
+                                'Frost running light.' if lit else 'Unlit inspection fitting.')
             for i, (s, y) in enumerate(hatches, 1):
                 p = (self.x(s), side * y, self.dims(s)[1] + 0.026)
                 K.hatch(f'H{i}{suffix}', p, (0, 0, 1), 0.24, 0.28, inv='service_hatches')
             for i, (s, y) in enumerate(vents, 1):
                 p = (self.x(s), side * y, self.dims(s)[1])
-                K.vent(f'V{i}{suffix}', p, (0, 0, 1), 0.40, 0.19, slats=4, inv='heat_louvres')
+                part = self.HP.vent(0.40, 0.19, slats=4)
+                next(c for c in part.comps if c['name'] == 'back')['mat'] = 'dark'
+                K._surface_part(f'V{i}{suffix}', part, p, (0, 0, 1), (1, 0, 0),
+                                'heat_louvres', 'Unlit heat louvre', 'vent', 'designed',
+                                'Dark recess behind the iron slats.', aperture=0.4)
 
     def radiator(self, fid, s, z, h, length, profile, width):
         part = self.HP.radiator(h, length, profile=profile, spread=width,
-                                seed=profile, scale=0.72, glow='slats')
+                                seed=profile, scale=0.56, glow='slats', open_fins=True)
         self.K.organ(fid, part, (self.x(s), 0, z), (0, 0, 1), fwd=(1, 0, 0),
                      what='Dark slatted radiator', kind='radiator', inv='radiator',
-                     note='The dark ribs stay visible between the ember slats.')
+                     note='Separated iron fins with worked edge trim and a framed ember crown.')
 
     def transverse(self, name, s, bend, note):
         x = self.x(s)

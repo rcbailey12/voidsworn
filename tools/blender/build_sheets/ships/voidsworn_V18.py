@@ -39,9 +39,14 @@ def flight_gallery(ship, side, suffix, plating):
         plating.append((name, rings, (0, 1, 2, 3, 4, 5, 6, 7)))
     # Paired recessed guide runs stop at the jambs. Nothing crosses the lane.
     for i, s in enumerate((38, 44, 50, 56, 62), 1):
-        K._surface_part(f'GUIDE{suffix}{i}', ship.HP.slit(0.10, 0.048, depth=0.032, fr=0.010, panes=1),
+        lit = s in (38, 62)
+        part = ship.HP.slit(0.21 if lit else 0.10, 0.115 if lit else 0.048, depth=0.032, fr=0.010, panes=1)
+        if not lit:
+            next(c for c in part.comps if c['name'] == 'glass0')['mat'] = 'dark'
+        K._surface_part(f'GUIDE{suffix}{i}', part,
                         (ship.x(s), side * 2.70, -0.429), (0, 0, 1), (1, 0, 0), 'bay_guides',
-                        'Ember guide point in the sill', 'slit', 'designed', 'Set flush with the flight deck.')
+                        'Recessed guide fitting in the sill', 'slit', 'designed',
+                        'Lit lane endpoint.' if lit else 'Unlit sill detail.')
     d = Vector((math.sin(math.radians(10)), side * math.cos(math.radians(10)), 0))
     # The takeoff point is above the outer sill rather than floating in the
     # middle of the recess. The launch ray still points out of the open bay.
@@ -61,9 +66,9 @@ def build(K):
         flight_gallery(ship, side, suffix, plating)
     ship.body('flight_control', [(15, 0, 0.53, 0.56, 0.78), (19, 0, 0.76, 0.65, 0.90),
                                 (25, 0, 0.78, 0.80, 1.01), (29, 0, 0.50, 0.91, 1.02)])
-    ship.window_pair(22, 0.383, 0.967)
+    ship.window_pair(22, 0.383, 0.993)
     ship.turret_pair('DT', 29, 0.88, 'turret', 1, 0.54, 0.067, 0.36, rise=0.077)
-    ship.turret_pair('FL', 51, 1.28, 'flak', 2, 0.53, 0.049, 0.31)
+    ship.turret_pair('FL', 51, 1.28, 'flak', 2, 0.53, 0.049, 0.31, pitch=4)
     cradle = ship.body('cowl_cradle', [(71.5, 0, 0.83, 0.98, 1.11),
                                        (73, 0, 1.75, 0.94, 1.14),
                                        (84, 0, 1.67, 0.86, 1.13),
@@ -85,7 +90,7 @@ def build(K):
                                      (49, 0, 2.19, -1.20, -1.04), (67, 0, 2.23, -1.24, -1.06),
                                      (86, 0, 1.26, -1.04, -0.88)])
     ship.engine_bank(1.26, 1.20, 1.02, -0.13)
-    ship.fittings(18, 76, (13, 22, 30, 34, 66, 78, 89),
+    ship.fittings(18, 76, (13, 22, 30, 34, 66, 78, 89), (34, 66),
                   ((23, 1.03), (42, 0.68), (88, 0.70)), ((74, 1.41), (84, 1.41)))
 
     K.armour('Bay jambs', 0.26, 'Stepped flight gallery framing seated on the shell loft.')
@@ -119,11 +124,13 @@ def build(K):
                        (34, 66, (0, 2, 6, 8, 9, 11, 15, 17)),
                        (66, 94, (0, 2, 4, 6, 8, 9, 11, 13, 15, 17))))
     for i, (name, rings, faces) in enumerate(plating):
-        ship.plates(name, rings, faces, pitch=(0.20, 0.40), seed=71 + i)
+        ship.plates(name, rings, faces, pitch=(0.23, 0.68), seed=71 + i)
     K.change('The D hull carries the chosen G cowl over one slatted radiator.',
              'Leave the slot visibly open and keep one flight floor per side.')
     K.change('The deck carries two Sear turrets and two twin Spark flak mounts.',
              'The Godot rules require two distinct traversing weapon slots.')
+    K.change('Long riveted strakes, sparse lane and deck lights, and open fin edges.',
+             'Keep the bay, cowl and heat read without a field of bright specks.')
 
 
 INV_NOTES = {}

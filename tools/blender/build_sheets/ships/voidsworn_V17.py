@@ -47,7 +47,7 @@ def build(K):
     ship.body('command_trunk', [(21, 0, 0.34, 0.65, 0.83), (27, 0, 0.88, 0.78, 1.03),
                               (34, 0, 0.90, 0.85, 1.16), (43, 0, 0.52, 0.97, 1.20),
                               (56, 0, 0.55, 1.02, 1.19), (65, 0, 0.34, 1.05, 1.13)])
-    ship.window_pair(32, 0.445, 1.074)
+    ship.window_pair(32, 0.445, 1.10)
     K.spinal('LA', (ship.x(6.4) - 0.94, 0, 0.39), 1.14, r=0.205, depth=0.30,
              point=(0.51, 0.32, 0.81), slot='F', weapon='lance',
              inv='lance', note='Recessed Oath lance between two forged bow blades.')
@@ -55,10 +55,10 @@ def build(K):
         for i, s in enumerate((35, 42, 49, 56, 63), 1):
             w = ship.dims(s)[0]
             K.gun(f'B{suffix}{i}', (ship.x(s), side * (w - 0.045), 0.10),
-                  side * 90, barrels=1, cal=0.11, blen=0.42, normal=(0, side, 0),
+                  side * 90, barrels=1, cal=0.11, blen=0.76, normal=(0, side, 0),
                   slot=suffix, weapon='hbattery', size=0.91, inv='heavy_battery',
-                  note='Fixed heavy sear in a keyed, recessed flank collar.')
-    ship.turret_pair('FL', 47, 1.35, 'flak', 2, 0.57, 0.051, 0.33)
+                  note='Long heavy sear barrel in a keyed, recessed flank collar.')
+    ship.turret_pair('FL', 47, 1.35, 'flak', 2, 0.57, 0.051, 0.39, rise=0.07)
     cradle = ship.body('radiator_cradle', [
         (68, 0, 0.70, 1.00, 1.14), (69.2, 0, 1.18, 0.98, 1.19),
         (85.8, 0, 1.18, 0.85, 1.19), (87, 0, 0.77, 0.85, 1.13),
@@ -80,7 +80,7 @@ def build(K):
     ])
     armour.append(('lower_belt', belly, (2, 3, 4, 5)))
     ship.engine_bank(1.53, 1.45, 1.24, -0.10)
-    ship.fittings(20, 82, (14, 20, 25, 33, 40, 54, 67, 81, 90),
+    ship.fittings(20, 82, (14, 20, 25, 33, 40, 54, 67, 81, 90), (33, 81),
                   ((20, 0.26), (41, 0.78), (86, 0.83)), ((73, 1.55), (80, 1.55), (87, 1.55)))
 
     K.armour('Gallery belt', 0.32, 'Separate keyed armour lips and inner gun galleries.')
@@ -112,10 +112,12 @@ def build(K):
                        (31, 67, (0, 2, 6, 8, 9, 11, 15, 17)),
                        (67, 94, (0, 2, 4, 6, 8, 9, 11, 13, 15, 17))))
     for i, (name, rings, faces) in enumerate(armour):
-        ship.plates(name, rings, faces, pitch=(0.20, 0.40), seed=61 + i)
+        ship.plates(name, rings, faces, pitch=(0.23, 0.68), seed=61 + i)
     K.change('Dorsal heavy turrets replaced with ten fixed flank casemates.',
              'The weapon slots in the Godot tables govern the fittings.')
     K.change('Open split bow houses one recessed Oath lance.', 'The approved outline and forward slot both stay.')
+    K.change('Longer flank barrels and level, axis-aligned flak at rest.', 'Make each gun read without changing its slot or arc.')
+    K.change('Long riveted strakes, sparse deck lights and open fin edges.', 'Match the Sunward surface and keep heat behind the iron fins.')
 
 
 INV_NOTES = {}

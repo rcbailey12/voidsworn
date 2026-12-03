@@ -9,6 +9,8 @@
   "shape_ref_yaw": null,
   "hull": "sheet_hull",
   "bake": "stack",
+  "destruct_v2": true,
+  "check_engine_openings": true,
   "cell": "V17",
   "outline_gate": 0.9,
   "outline_third_slack": 5.0,

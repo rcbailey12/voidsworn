@@ -140,7 +140,7 @@
     },
     {
       "id": "VENT",
-      "what": "Heat louvre banks",
+      "what": "Unlit heat louvre banks",
       "count": 6,
       "route": "kit",
       "source": "designed",
@@ -208,11 +208,12 @@
     },
     {
       "id": "LAMP",
-      "what": "Hooded running lights",
+      "what": "Hooded deck fittings, four with frost lenses",
       "count": 18,
       "route": "kit",
       "source": "designed",
       "kind": "lamp",
+      "lit_objects": ["L4P", "L8P", "L4S", "L8S"],
       "objects": [
         "L1P",
         "L2P",
@@ -256,7 +257,7 @@
       "route": "hand-built"
     },
     {
-      "name": "Plate courses and fasteners",
+      "name": "Riveted strakes and tapered rib buttresses",
       "route": "kit"
     }
   ],
