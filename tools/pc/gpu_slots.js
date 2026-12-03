@@ -348,6 +348,7 @@ class Slots {
     let blocked = '';
     if (!this.cleared()) blocked = 'gpu_go.txt';
     else if (holder.queueToken && !own) blocked = 'queue reservation lost';
+    else if (holder.queue && claims.some(item => item.queue && item.issue?.toLowerCase() === holder.issue.toLowerCase())) blocked = 'previous attempt filing';
     else if (lockedSolo || (pending && pending.token !== holder.token && pending.token !== parent?.token && !own)) blocked = 'solo';
     else if (holder.mode === 'solo' && others.length) blocked = 'waiting to run solo';
     else if (ownStages.length) blocked = 'queue job already has a GPU step';

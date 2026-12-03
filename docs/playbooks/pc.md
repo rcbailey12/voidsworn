@@ -216,6 +216,8 @@ job its own output folder and warm checkout or private bench home. Unmarked batc
 watcher because they may write into the shared build. The watcher tries the oldest eligible batch. If it is held,
 the watcher retries it instead of moving it to `running` or skipping ahead. The watcher refreshes tools before the
 first job in a group and sets `JW_NO_REFRESH=1` so the running jobs do not replace those tools.
+Both marked and unmarked batches use the same attempt counts and status files. A watchdog admission or slot-lock
+timeout requeues the batch up to twice. A run that exits unverified goes to `failed`.
 
 `tools/pc/gpu_slots.js` checks RAM after the declared need (at least 12 GiB must remain), free VRAM from
 `nvidia-smi` (at least the job's declared need), and C: space (strictly above `min_free_gb` from

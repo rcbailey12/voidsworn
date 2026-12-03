@@ -93,6 +93,7 @@ if not exist "%GPU_JS%" (
   >> "queue\logs\gpu_admission.log" echo [%date% %time%] GPU hold %J%: installed queue helper is missing.
   goto idle_wait
 )
+call :queue_helper
 "%GPU_NODE%" "%GPU_JS%" dispatch "%WATCH_ROOT%" "%J%"
 if errorlevel 4 if not errorlevel 5 goto legacy_candidate
 if errorlevel 1 goto idle_wait

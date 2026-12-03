@@ -67,6 +67,10 @@ async function stop({ child, closed }, tree = false) {
   }
   await closed;
 }
+function gpuFixtureEnv(dir) {
+  const pathKey = Object.keys(env).find(key => /^path$/i.test(key)) || 'Path';
+  return { ...fixtureEnv(dir), [pathKey]: path.dirname(process.execPath) + ';' + (env[pathKey] || '') };
+}
 async function withWatchers(name, laneB, fixture) {
   const profile = dirs(name);
   const dir = dirs(path.join(name, 'Downloads', 'voidsworn_test'));
@@ -106,8 +110,7 @@ async function main() {
           done: () => write(release, ''), queueFile });
       };
       enqueue('look-1', 'shared');
-      const pathKey = Object.keys(env).find(key => /^path$/i.test(key)) || 'Path';
-      const watcher = launch({ ...fixtureEnv(dir), [pathKey]: path.dirname(process.execPath) + ';' + (env[pathKey] || '') });
+      const watcher = launch(gpuFixtureEnv(dir));
       const log = path.join(queue, 'logs', 'gpu_admission.log');
       const saw = text => fs.existsSync(log) && read(log).includes(text);
       try {
@@ -201,6 +204,50 @@ exit /b %ERRORLEVEL%
       assert.equal(status('unverified').attempt, 1);
       assert.equal(status('unverified').exit, 17);
       assert.equal(status('unverified').failure_kind, 'unverified');
+    });
+  });
+  if (!base) await test('2791 marked GPU batches keep retry counts and unverified verdicts', async () => {
+    await withWatchers('marked GPU retries', false, async (dir, queue, launch) => {
+      const tools = path.join(dir, 'build', 'tools', 'pc');
+      for (const file of ['gpu_queue.js', 'gpu_slots.js', 'facts.json', 'tmo.bat', 'run_timeout.ps1']) copy(tools, file);
+      write(path.join(dir, 'gpu_go.txt'), 'GPU cleared\r\n');
+      const first = path.join(dir, 'first-attempt'), proof = path.join(dir, 'started.txt');
+      const probe = path.join(dir, 'probe.js');
+      write(probe, "require('node:fs').writeFileSync(process.argv[2], 'command ran');");
+      bat(path.join(queue, 'marked-retry.bat'), `@echo off
+rem PC_GPU_QUEUE=shared
+set "PC_RUNNER_TEST=1"
+set "PC_GPU_ISSUE=2791"
+set "PC_GPU_MODE=shared"
+set "PC_GPU_WAIT_SECONDS=5"
+if exist "${first}" goto step
+> "${first}" echo first attempt
+set "PC_GPU_RAM_GB=100"
+:step
+call "${path.join(tools, 'tmo.bat')}" 15 "${process.execPath}" "${probe}" "${proof}"
+exit /b %ERRORLEVEL%
+`);
+      bat(path.join(queue, 'marked-lock.bat'), '@echo off\nrem PC_GPU_QUEUE=shared\nexit /b 127\n');
+      bat(path.join(queue, 'marked-unverified.bat'), '@echo off\nrem PC_GPU_QUEUE=shared\nexit /b 17\n');
+      const w = launch(gpuFixtureEnv(dir));
+      const log = name => path.join(queue, 'logs', name + '.bat.log');
+      try {
+        const results = [['marked-retry', 'done', 0], ['marked-lock', 'failed', 127], ['marked-unverified', 'failed', 17]];
+        await until(() => results.every(([name, folder, code]) => {
+          if (!fs.existsSync(path.join(queue, folder, name + '.bat'))) return false;
+          try { return read(log(name)).includes('finished, exit ' + code + ';'); }
+          catch (e) { if (['EBUSY', 'EPERM'].includes(e.code)) return false; throw e; }
+        }), 'marked GPU batches did not file their verdicts', 65000);
+        const status = name => JSON.parse(read(path.join(queue, 'logs', name + '.bat.status.json')));
+        assert.equal(read(proof), 'command ran');
+        assert.match(read(log('marked-retry')), /GPU admission timed out[\s\S]+requeued after gpu_wait_timeout[\s\S]+finished, exit 0/);
+        assert.equal(status('marked-retry').attempt, 2);
+        assert.equal(status('marked-lock').attempt, 3);
+        assert.equal(status('marked-lock').failure_kind, 'gpu_lock_timeout');
+        assert.equal(status('marked-unverified').attempt, 1);
+        assert.equal(status('marked-unverified').failure_kind, 'unverified');
+        console.log(read(log('marked-retry')).split(/\r?\n/).filter(line => /requeued|finished, exit 0/.test(line)).join('\n'));
+      } finally { await stop(w, true); }
     });
   });
   await test('F3 one watcher per queue, isolated job exits, checked claims', async () => {

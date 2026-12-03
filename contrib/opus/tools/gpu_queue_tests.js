@@ -31,8 +31,14 @@ async function main() {
       jobs.set(label, child);
       return child;
     };
+    const operate = (action, queue, batch, code) => {
+      const move = (from, to) => fs.renameSync(path.join(queue, from), path.join(queue, to));
+      if (action === 'queue-start') move(batch, 'running/' + batch);
+      else if (action === 'queue-finish') move('running/' + batch, (code === '0' ? 'done/' : 'failed/') + batch);
+      else throw new Error('unexpected queue action: ' + action);
+    };
     return {
-      try: () => runNext(root, name, { slots, launch, started: () => ready.emit('ready') }),
+      try: () => runNext(root, name, { slots, launch, operate, started: () => ready.emit('ready') }),
       queued: () => fs.existsSync(path.join(q, name)),
       async start() {
         const result = this.try();

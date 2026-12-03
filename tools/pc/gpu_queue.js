@@ -3,9 +3,11 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const { randomUUID } = require('crypto');
+const { promisify } = require('util');
 const { Slots, needsFor } = require('./gpu_slots');
+const exec = promisify(execFile);
 
 function queueSpec(source, label) {
   const lines = source.split(/\r?\n/).filter(line => /^\s*rem\s+PC_GPU_QUEUE\b/i.test(line));
@@ -19,7 +21,13 @@ function append(file, line) {
   fs.appendFileSync(file, `[${new Date().toISOString()}] ${line}\r\n`);
 }
 
-async function runNext(root, name, { slots = new Slots(root), launch, started = () => {} } = {}) {
+async function queueOp(action, queue, name, ...args) {
+  const helper = process.env.RC_HELPER || path.join(__dirname, 'runner_common.ps1');
+  await exec('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', helper,
+    action, queue, name, ...args], { windowsHide: true });
+}
+
+async function runNext(root, name, { slots = new Slots(root), launch, operate = queueOp, started = () => {} } = {}) {
   if (!/^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i.test(name)) throw new Error('unsafe GPU queue batch name');
   const q = path.join(root, 'queue');
   const pending = path.join(q, name);
@@ -40,11 +48,16 @@ async function runNext(root, name, { slots = new Slots(root), launch, started = 
   }
   let fd;
   try {
-    // Keep the inherited log open until the job is filed. Startup recovery uses it
-    // to distinguish a live orphaned batch from a dead running entry.
-    fd = fs.openSync(log, 'a');
     if (!slots.cleared()) { report(`GPU hold ${name}: gpu_go.txt changed before launch`); return 3; }
-    fs.renameSync(pending, running);
+    // Use the same claim, retry count and verdict as the serial watcher.
+    await operate('queue-start', q, name);
+    if (!slots.cleared()) {
+      report(`GPU hold ${name}: gpu_go.txt changed while claiming the batch`);
+      await operate('queue-finish', q, name, '126');
+      return 3;
+    }
+    // Startup recovery uses the inherited log handle to detect a live batch.
+    fd = fs.openSync(log, 'a');
     append(log, `started, build tools=${toolStamp(root, 'build/tools_version.txt')} tools_live=${toolStamp(root, 'tools_live/current.txt')}`);
     let code = 1;
     try {
@@ -60,8 +73,9 @@ async function runNext(root, name, { slots = new Slots(root), launch, started = 
       started(0);
       code = await completion;
     } catch (e) { append(log, 'launch failed: ' + e.message); }
-    append(log, `finished, exit ${code}`);
-    fs.renameSync(running, path.join(q, code === 0 ? 'done' : 'failed', name));
+    fs.closeSync(fd);
+    fd = undefined;
+    await operate('queue-finish', q, name, String(code));
     return 0;
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
