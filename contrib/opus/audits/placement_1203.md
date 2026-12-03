@@ -1,5 +1,7 @@
 # Battle visual placement audit (issue 2861)
 
+The main cause is that impacts book a world-space contact and play it later after the hull has moved. The fix is issue 2863.
+
 Read against `4698694c0`. No battle behavior was changed. The pilots are the six exterior-stack pilots named for issue 2569 in `contrib/opus/plans/ship_exteriors_plan.md:144`. The production helper from 2533 run 15 and its torpedo/rocket use in 2822 run 2 are not in this checkout. The new probe is independent, under `godot/tools/ci`, and is not used for gameplay.
 
 **Read the verdicts literally.** On mesh means a triangle, mesh sample, or mesh-clipped material supplies the position in the source path. It does not prove it still fits after movement, mesh replacement, visible LOD simplification, or shader animation. An inside core, open barrel bore, motion trail, shield bubble, selection ring, or HUD label is not supposed to touch the outside plating. Unknown means the branch needs a specific hull, pose, LOD or rendered proof. Distances are Godot world units unless given as a fraction of fitted ship length `L`.

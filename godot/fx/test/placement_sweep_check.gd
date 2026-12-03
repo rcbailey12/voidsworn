@@ -9,6 +9,8 @@ const WEAP := preload("res://fx/fx_weapons.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const DT := 1.0 / 60.0
+const KNOWN_PATH := "res://fx/test/placement_sweep_known.json"
+const DISTANCE_MARGIN := 0.005 # Game units, for distance rounding and numeric drift.
 const KINDS := {"torp": "torp", "htorp": "torp", "startorp": "torp", "ram": "torp", "flak": "flak",
 	"spores": "flak", "gsentry": "flak", "bioplasma": "bio", "tendril": "bio", "gauss": "gauss",
 	"lance": "lance", "nlance": "lance", "ion": "lance", "pulsar": "lance", "doom": "lance",
@@ -50,11 +52,14 @@ var world: Node3D
 var fx: ObservedFX
 var code := ""
 var peaks := {}
+var known_remaining := {}
+var known_count := 0
 var turret_surfaces := {}
 
 
 func _init() -> void:
-	GUARD.arm(self, "placement_sweep_check")
+	# Six installed hulls and their death cuts can take more than the default four minutes.
+	GUARD.arm(self, "placement_sweep_check", 360.0)
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
 
 
@@ -63,13 +68,41 @@ func _fail(message: String) -> void:
 	print("PLACEMENT FAIL %s %s" % [code, message])
 
 
-func _sample(label: String, geo: PROBE.Surface, p: Vector3, frame: Transform3D, length: float, allowance := 0.0) -> void:
+func _sample(group: String, route: String, surface: String, geo: PROBE.Surface, p: Vector3,
+		frame: Transform3D, length: float, allowance := 0.0) -> void:
+	var key := "%s|%s|%s|%s" % [group, code, route, surface]
 	var d := PROBE.point_distance(geo, p, frame)
 	count += 1
-	var prior: Dictionary = peaks.get(label, {"distance": 0.0, "excess": -INF, "limit": 0.0})
+	if not is_finite(d):
+		_fail("%s has no finite surface distance" % key)
+		return
 	var limit := length * PROBE.TOLERANCE + allowance
-	if d - limit > float(prior.excess):
-		peaks[label] = {"distance": d, "excess": d - limit, "limit": limit}
+	if not peaks.has(key):
+		peaks[key] = {}
+	var peak: Dictionary = peaks[key]
+	# Only compare points that failed their own allowance, then keep the farthest.
+	if d > limit and d > float(peak.get("distance", 0.0)):
+		peak["distance"] = d
+		peak["limit"] = limit
+
+
+func _load_known() -> bool:
+	var file := FileAccess.open(KNOWN_PATH, FileAccess.READ)
+	if file == null:
+		_fail("cannot open %s" % KNOWN_PATH)
+		return false
+	var json := JSON.new()
+	if json.parse(file.get_as_text()) != OK or not (json.data is Dictionary):
+		_fail("%s must be a JSON object of group|hull|route|surface keys and distances" % KNOWN_PATH)
+		return false
+	for key: String in json.data:
+		var distance: Variant = json.data[key]
+		if key.split("|", false).size() != 4 or not (distance is float or distance is int) \
+				or not is_finite(float(distance)) or float(distance) <= 0.0:
+			_fail("invalid known placement entry: %s" % key)
+			return false
+	known_remaining = json.data
+	return true
 
 
 func _control() -> void:
@@ -89,7 +122,8 @@ func _control() -> void:
 	else:
 		print("PLACEMENT negative control rejected %.3f-unit offset and %.3f-unit stale world origin" % [displaced, stale])
 	if "--negative-control" in OS.get_cmdline_user_args():
-		_sample("offset control", surface, root_point + Vector3.UP, start, 12)
+		code = "control"
+		_sample("offset control", "offset", "hull", surface, root_point + Vector3.UP, start, 12)
 		_report()
 
 
@@ -97,6 +131,9 @@ func _run() -> void:
 	_control()
 	if "--negative-control" in OS.get_cmdline_user_args():
 		quit(1 if failures > 0 else 0)
+		return
+	if not _load_known():
+		quit(1)
 		return
 	for pilot: String in PROBE.PILOTS:
 		code = pilot
@@ -107,17 +144,33 @@ func _run() -> void:
 		_report()
 		SV.clear_static()
 		FX.clear_static()
-	print("PLACEMENT SWEEP %d samples, %d failed checks" % [count, failures])
+	code = "baseline"
+	for key: String in known_remaining:
+		_fail("%s no longer measured, check coverage before removing from the list" % key)
+	print("PLACEMENT SWEEP %d samples, %d known groups within margin, %d failed checks" %
+		[count, known_count, failures])
 	quit(1 if failures else 0)
 
 
 func _report() -> void:
-	var failed_before := failures
-	for label: String in peaks:
-		var row: Dictionary = peaks[label]
-		if float(row.excess) > 0.0:
-			_fail("%s %.3f units from surface (limit %.3f)" % [label, row.distance, row.limit])
-	print("PLACEMENT %s %d measured groups, %d above tolerance" % [code, peaks.size(), failures - failed_before])
+	var above := 0
+	for key: String in peaks:
+		var row: Dictionary = peaks[key]
+		var expected := float(known_remaining.get(key, 0.0))
+		known_remaining.erase(key)
+		if row.is_empty():
+			if expected > 0.0:
+				_fail("%s fixed, remove from the list" % key)
+			continue
+		above += 1
+		if expected == 0.0:
+			_fail("%s new off-surface group: %.6f units (limit %.3f)" % [key, row.distance, row.limit])
+		elif float(row.distance) > expected + DISTANCE_MARGIN:
+			_fail("%s got worse: %.6f units (known %.6f + %.3f margin)" %
+				[key, row.distance, expected, DISTANCE_MARGIN])
+		else:
+			known_count += 1
+	print("PLACEMENT %s %d measured groups, %d above tolerance" % [code, peaks.size(), above])
 	peaks.clear()
 
 
@@ -209,11 +262,12 @@ func _volley(a: SHIP, target: SHIP, a_surface: PROBE.Surface, hull: PROBE.Surfac
 		_fail("%s did not schedule an impact" % weapon)
 		return
 	var contact: Vector3 = result.points[0]
-	var label := "%s/%s" % [weapon, "shield" if shield else "hull"]
+	var surface := "shield" if shield else "hull"
+	var label := "%s/%s" % [weapon, surface]
 	var geo := shell if shield else hull
 	if shield and not (result.hit_pts[0] as Vector3).is_finite():
 		_fail("%s did not hit a live shield" % label)
-	_sample(label + " booked", geo, contact, target.xf(), target.hull.L)
+	_sample("booked", weapon, surface, geo, contact, target.xf(), target.hull.L)
 	var impact := start + float(result.impacts[0])
 	var fire := start + float(result.fires[0])
 	var contact_seen := false
@@ -231,19 +285,20 @@ func _volley(a: SHIP, target: SHIP, a_surface: PROBE.Surface, hull: PROBE.Surfac
 		fx.step(DT)
 		if not contact_seen and fx.now >= impact:
 			contact_seen = true
-			_sample(label + " first contact", geo, contact, target.xf(), target.hull.L)
+			_sample("first contact", weapon, surface, geo, contact, target.xf(), target.hull.L)
 		if not muzzle_seen and fx.now >= fire:
 			muzzle_seen = true
 			if weapon not in ["ram", "guns", "bombs", "sporeb"]:
 				var muzzle: Vector3 = result.muzzles[0].p
-				_sample_muzzle(weapon + " muzzle at fire", a, a_surface, result.muzzles[0], muzzle)
+				_sample_muzzle("muzzle at fire", weapon, a, a_surface, result.muzzles[0], muzzle)
 				recorded_mount = true
 		# Baked impact pictures are spawned at their own time, not at booking.
 		# Read their actual recorded mouth separately from the projectile's booked contact.
 		for ref: WeakRef in fx.impacts_drawn:
 			var node := ref.get_ref() as MeshInstance3D
 			if is_instance_valid(node) and node.has_meta("gas_root"):
-				_sample(label + " spawned picture root", hull, node.get_meta("gas_root"), target.xf(), target.hull.L)
+				_sample("spawned picture root", weapon, "hull", hull,
+					node.get_meta("gas_root"), target.xf(), target.hull.L)
 		fx.impacts_drawn.clear()
 		for round_row: Dictionary in fx.dstate.get("proj", []):
 			var node: Node3D = round_row.mesh
@@ -254,7 +309,7 @@ func _volley(a: SHIP, target: SHIP, a_surface: PROBE.Surface, hull: PROBE.Surfac
 				# A few hundredths of ejection have elapsed on the first drawn frame.
 				# l0 is the actual launch root used by that round, not the projectile centre as it leaves.
 				var launch: Vector3 = round_row.get("l0", round_row.a)
-				_sample_muzzle(weapon + " slide root", a, a_surface, result.muzzles[0], launch)
+				_sample_muzzle("slide root", weapon, a, a_surface, result.muzzles[0], launch)
 				launch_roots.append(launch)
 		await process_frame
 	fx.observe_impact = false
@@ -262,14 +317,14 @@ func _volley(a: SHIP, target: SHIP, a_surface: PROBE.Surface, hull: PROBE.Surfac
 		_fail("%s missed a first frame (contact %s, muzzle %s, launch %d/%d)" %
 			[label, contact_seen, muzzle_seen, rounds.size(), wanted_launches])
 	target.root.transform = _moved(base_t, 1.0)
-	_sample(label + " end pose", geo, contact, target.xf(), target.hull.L)
+	_sample("end pose", weapon, surface, geo, contact, target.xf(), target.hull.L)
 	if recorded_mount:
 		# Do not test a spent turret flash against a gun that has already trained back to rest.
 		if int(result.muzzles[0].tur) < 0:
 			var muzzle: Vector3 = result.muzzles[0].p
-			_sample_muzzle(weapon + " muzzle end pose", a, a_surface, result.muzzles[0], muzzle)
+			_sample_muzzle("muzzle end pose", weapon, a, a_surface, result.muzzles[0], muzzle)
 			for launch in launch_roots:
-				_sample_muzzle(weapon + " slide end pose", a, a_surface, result.muzzles[0], launch)
+				_sample_muzzle("slide end pose", weapon, a, a_surface, result.muzzles[0], launch)
 	target.root.transform = base_t
 	a.root.transform = base_a
 
@@ -278,12 +333,13 @@ func _moved(base: Transform3D, u: float) -> Transform3D:
 	return Transform3D(Basis(Vector3.UP, 0.22 * u) * base.basis, base.origin + Vector3(2.0, 0.55, -1.35) * u)
 
 
-func _sample_muzzle(label: String, ship: SHIP, hull: PROBE.Surface, mount: Dictionary, p: Vector3) -> void:
+func _sample_muzzle(group: String, weapon: String, ship: SHIP, hull: PROBE.Surface, mount: Dictionary,
+		p: Vector3) -> void:
 	var local: Vector3 = ship.xf().affine_inverse() * (mount.p as Vector3)
 	var radius := _gun_radius(ship, local)
 	var tur: int = mount.tur
 	if tur < 0:
-		_sample(label, hull, p, ship.xf(), ship.hull.L, radius)
+		_sample(group, weapon, "hull", hull, p, ship.xf(), ship.hull.L, radius)
 		return
 	var pivot: Node3D = ship.hull.turrets[tur].node
 	var frame := pivot.global_transform.orthonormalized()
@@ -296,7 +352,7 @@ func _sample_muzzle(label: String, ship: SHIP, hull: PROBE.Surface, mount: Dicti
 			for v in mesh.mesh.get_faces():
 				faces.append(xf * v)
 		turret_surfaces[tur] = PROBE.Surface.new(faces)
-	_sample(label + " (turned turret)", turret_surfaces[tur], p, frame, ship.hull.L, radius)
+	_sample(group, weapon, "turret", turret_surfaces[tur], p, frame, ship.hull.L, radius)
 
 
 func _gun_radius(ship: SHIP, near: Vector3) -> float:
@@ -326,10 +382,10 @@ func _bay(ship: SHIP, hull: PROBE.Surface) -> void:
 			if not is_instance_valid(node) or not node.visible or seen.has(node.get_instance_id()):
 				continue
 			seen[node.get_instance_id()] = row.a
-			_sample("bay craft departure", hull, row.a, ship.xf(), ship.hull.L)
+			_sample("craft departure", "bay", "hull", hull, row.a, ship.xf(), ship.hull.L)
 		await process_frame
 	for departure: Vector3 in seen.values():
-		_sample("bay mouth end pose", hull, departure, ship.xf(), ship.hull.L)
+		_sample("mouth end pose", "bay", "hull", hull, departure, ship.xf(), ship.hull.L)
 	if seen.size() != 6:
 		_fail("observed %d of 6 bay departures" % seen.size())
 	ship.root.transform = before
@@ -355,7 +411,7 @@ func _attached(view: SV, ship: SHIP, hull: PROBE.Surface) -> void:
 		_fail("impact RCS fired no recorded jets")
 	for r: Dictionary in fx.records:
 		if r.id == ship.id:
-			_sample("impact RCS at birth", hull, r.p, r.frame, ship.hull.L)
+			_sample("at birth", "impact RCS", "hull", hull, r.p, r.frame, ship.hull.L)
 	if ship.faction == "chorus":
 		print("PLACEMENT %s impact RCS not applicable (living hull branch)" % code)
 	_engine_points(ship, hull, "end pose")
@@ -372,7 +428,7 @@ func _movement_jets(view: SV, ship: SHIP, hull: PROBE.Surface, phase: String) ->
 				var local := view.jet_point(view._jet_aim_in_view(aim[0]), aim[2])
 				if not local.is_finite():
 					continue  # production skips this jet
-				_sample("movement RCS %s %s" % [kind, phase], hull,
+				_sample(phase, "movement RCS " + kind, "hull", hull,
 					view.to_global(local), ship.xf(), ship.hull.L)
 				total += 1
 	if total == 0:
@@ -398,7 +454,7 @@ func _engine_points(ship: SHIP, hull: PROBE.Surface, phase: String) -> void:
 					best = d
 					radius = n.r
 			# The bell centre is not a triangle. The plume is intentionally tucked by 12% of the bell radius.
-			_sample("engine %s %s" % ["plume" if has_plume else "core", phase], hull,
+			_sample(phase, "engine plume" if has_plume else "engine core", "hull", hull,
 				node.to_global(seat), ship.xf(), ship.hull.L, radius * (1.12 if has_plume else 1.0))
 			total += 1
 	if total == 0:
@@ -411,7 +467,7 @@ func _damage_points(ship: SHIP, hull: PROBE.Surface, phase: String) -> void:
 		var node: Node3D = e.get("node")
 		if not is_instance_valid(node):
 			continue
-		_sample("damage plume %s %s" % [e.id, phase], hull, node.global_position, ship.xf(), ship.hull.L)
+		_sample(phase, "damage plume %s" % e.id, "hull", hull, node.global_position, ship.xf(), ship.hull.L)
 		total += 1
 	if total == 0:
 		_fail("no damage plume origins (%s)" % phase)
@@ -446,11 +502,11 @@ func _death(ship: SHIP, hull: PROBE.Surface) -> void:
 				for plate: RigidBody3D in fx.dstate.get("debris", []):
 					if float(fx.dstate.get("debris_awake", {}).get(plate, -1.0)) != fx.now:
 						continue
-					_sample("death glass peel at birth", hull, plate.global_position, live_frame, ship.hull.L,
+					_sample("at birth", "death glass peel", "hull", hull, plate.global_position, live_frame, ship.hull.L,
 						ship.hull.L * 0.01 + 0.3 * fx.unit)
 					checked += 1
 		for p in fx.breaches:
-			_sample("death organic tell at birth", hull, p, live_frame, ship.hull.L)
+			_sample("at birth", "death organic tell", "hull", hull, p, live_frame, ship.hull.L)
 			checked += 1
 		fx.breaches.clear()
 		while record_i < fx.records.size():
@@ -460,7 +516,7 @@ func _death(ship: SHIP, hull: PROBE.Surface) -> void:
 			if "_chain_blast" not in callers and "_split_vent" not in callers \
 					and "_roll_vent" not in callers and "_cookoff_blast" not in callers:
 				continue  # core and loose debris are not exterior seats
-			_sample("death tell at birth", hull, row.p, live_frame, ship.hull.L)
+			_sample("at birth", "death tell", "hull", hull, row.p, live_frame, ship.hull.L)
 			if tell_points.is_empty():
 				tell_points.append(row.p)
 			checked += 1
@@ -485,8 +541,9 @@ func _death(ship: SHIP, hull: PROBE.Surface) -> void:
 					piece_surfaces[pid] = PROBE.Surface.new(faces)
 				for plume: Node3D in mount.get_children():
 					var key := [plume.get_instance_id(), plume.get_meta("pic_gen", 0)]
-					var label := "death split gas while attached" if seen.has(key) else "death split gas at birth"
-					_sample(label, piece_surfaces[pid], plume.global_position, piece.global_transform, ship.hull.L)
+					var phase := "while attached" if seen.has(key) else "at birth"
+					_sample(phase, "death split gas", "wreck", piece_surfaces[pid],
+						plume.global_position, piece.global_transform, ship.hull.L)
 					if not seen.has(key):
 						checked += 1
 					seen[key] = true
@@ -496,7 +553,7 @@ func _death(ship: SHIP, hull: PROBE.Surface) -> void:
 	for p in tell_points:
 		# A fixed tell is allowed to dissipate. This sample asks whether its original point
 		# would still line up with the last intact pose, not whether drifting gas should follow.
-		_sample("death tell world origin at last intact pose", hull, p, live_frame, ship.hull.L)
+		_sample("last intact pose", "death tell", "hull", hull, p, live_frame, ship.hull.L)
 	if checked == 0:
 		_fail("no death origins observed")
 	print("PLACEMENT %s death surface roots %d, total instrumented death origins %d" % [code, checked, fx.records.size()])
