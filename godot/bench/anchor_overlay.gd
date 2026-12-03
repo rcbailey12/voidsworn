@@ -131,7 +131,7 @@ func capture(bench) -> String:
 			var panel_origin := Vector2i((i % 2) * CELL.x, (i / 2) * CELL.y)
 			sheet.blit_rect(bench._crop(frame, crop, CELL), Rect2i(Vector2i.ZERO, CELL), panel_origin)
 		var name := code + "_anchors.png"
-		var saved := PICTURE.save_png(sheet, out.path_join(name), PICTURE.capture_stage(), true)
+		var saved := preload("res://tools/picture_provenance.gd").save_png(sheet, out.path_join(name), PICTURE.capture_stage(), true)
 		if saved != OK:
 			canvas.queue_free()
 			return "could not save " + name
