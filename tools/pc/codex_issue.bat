@@ -380,6 +380,7 @@ if not exist "%PC_RUN_SCRATCH%\" exit /b 0
 setlocal
 rem The watchdog must not hold logs open inside the scratch its child is removing.
 if "%~1"=="-RemoveScratch" set "PC_STEP_SCRATCH_PARENT=%PC_RUN_TEMP%"
+set "TMO_STEP=scratch handoff"
 call "%TP%tmo.bat" 300 "%APPDATA%\npm\codex.cmd" sandbox -- powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%TP%sandbox_handoff.ps1" "%O%" "%R%" "%PC_HANDOFF_SID%" -PcRoot "%ROOT%" -ScratchRoot "%PC_RUN_TEMP%" %~1 >> "%O%\result.txt" 2>&1
 set "HANDOFF_EXIT=%ERRORLEVEL%"
 echo sandbox handoff exit %HANDOFF_EXIT% >> "%O%\result.txt"
@@ -394,8 +395,11 @@ if not exist "%PC_RUN_SCRATCH%\" (
 exit /b 0
 
 :relayshots
+setlocal
+set "TMO_STEP=review picture relay"
 call "%TP%tmo.bat" 300 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%TP%relay_push.ps1" "codex-%BOARD%-%N%" "%O%\shots" results >> "%O%\result.txt" 2>&1
 if errorlevel 1 echo review pictures not relayed, kept locally >> "%O%\result.txt"
+endlocal
 exit /b 0
 
 :prepare_check_scratch

@@ -29,7 +29,7 @@ function Wait-CodexLaneStart([string]$Lane, [string]$PcRoot) {
       Write-Host "Codex lane ${Lane}: waiting to start, $reason. Checking every 60 seconds."
       $logged = $true
     }
-    Start-Sleep -Seconds 60
+    Wait-RunnerTiming $(if ($reason -like 'only *') { 'free RAM' } else { 'solo GPU guard' }) 60000
   }
 }
 function Assert-CodexGpuRefusal([string]$Lane, [string]$PcRoot) {
@@ -51,17 +51,28 @@ $mode = $args[0]; $n = $args[1]; $repo = $args[2]; $out = $args[3]
 if ($mode -eq 'run') {
   if ($n -notmatch '^[1-9][0-9]*$') { Write-Host 'invalid job issue number; no agent started'; exit 14 }
   $lock = $null
+  $timingDir = $null
+  $timingScope = if ($env:PC_RUNNER_TEST -eq '1' -or $env:CODEX_TEST_ROOT) { 'fixture' } else { 'live' }
   try {
     $repo = [IO.Path]::GetFullPath($repo).TrimEnd('\','/')
     . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
+    $env:PC_RUN_TIMING_FILE = ''
+    $script:pendingRunnerTimings = [Collections.Generic.List[string]]::new()
+    $jobSpan = Start-RunnerTiming 'job' 'job'
     $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
-    if ($env:PC_RUNNER_TEST -ne '1') { Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $pcRoot 'work217/runner_settings.txt') }
+    if ($env:PC_RUNNER_TEST -ne '1') {
+      $diskSpan = Start-RunnerTiming 'launch disk check'
+      try { Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $pcRoot 'work217/runner_settings.txt') }
+      finally { Stop-RunnerTiming $diskSpan }
+    }
     $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($repo))
     Release-RunnerCheckoutDirectory $repo
     # Keep this file beside the checkout so moving or cloning repo cannot change the lock.
     # lane_tools_refresh.ps1 opens the same file, also without sharing.
     # Child processes inherit this handle, so the lock outlives this PowerShell while the batch still runs (Artoo, PR 1250).
     $lock = [IO.File]::Open("$repo.checkout.lock", 'OpenOrCreate', 'ReadWrite', [IO.FileShare]::Inheritable)
+    $resultDir = Join-Path ([IO.Path]::GetDirectoryName($repo)) "issue-$n"
+    $timingDir = Open-JobTiming $resultDir
     $runner = Join-Path $PSScriptRoot 'codex_issue.bat'
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = $env:COMSPEC
@@ -76,7 +87,7 @@ if ($mode -eq 'run') {
       Wait-CodexLaneStart $lane $pcRoot
       Assert-CodexGpuRefusal $lane $pcRoot
     }
-    $statusPath = Join-Path ([IO.Path]::GetDirectoryName($repo)) "issue-$n/status.json"
+    $statusPath = Join-Path $resultDir 'status.json'
     $result = 14
     for ($attempt = 1; $attempt -le 3; $attempt++) {
       if ($attempt -gt 1 -and $env:PC_RUNNER_TEST -ne '1') { Wait-CodexLaneStart $lane $pcRoot }
@@ -98,7 +109,8 @@ if ($mode -eq 'run') {
     else { Write-Host "job stopped: could not run codex_issue.bat ($($_.Exception.Message))" }
     exit 14
   } finally {
-    if ($lock) { $lock.Dispose() }
+    try { if ($timingDir) { Complete-JobTiming $timingDir $jobSpan $resultDir $timingScope } }
+    finally { if ($lock) { $lock.Dispose() } }
   }
 }
 $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -152,6 +164,9 @@ function Rewrite-ReportPaths([string]$text, [string]$repo, [string]$branch, [str
   return $text
 }
 
+. (Join-Path $PSScriptRoot 'runner_common.ps1') timing-library
+$helperSpan = if ($mode -in @('prep','msg')) { Start-RunnerTiming "codex-$mode" }
+try {
 if ($mode -eq 'prep') {
   $i = Get-Content -LiteralPath (Join-Path $out 'validated_issue.json') -Raw | ConvertFrom-Json
   $state = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
@@ -239,3 +254,4 @@ $body
   $msg = Rewrite-ReportPaths $msg $repo $branch (Profile-Root)
   [IO.File]::WriteAllText((Join-Path $out 'commit.txt'), $msg, $utf8)
 } else { Write-Host 'usage: codex_issue.ps1 prep|msg <n> <repo> <out>'; exit 2 }
+} finally { Stop-RunnerTiming $helperSpan }

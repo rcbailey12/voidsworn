@@ -2,6 +2,12 @@
 # prepare <repo> <out> <repo destination>, check <repo> <commit body>
 $ErrorActionPreference = 'Stop'
 $mode = $args[0]; $repo = $args[1]; $inputPath = $args[2]
+$timing = $null
+if ($env:PC_RUN_TIMING_FILE) {
+  . (Join-Path $PSScriptRoot 'runner_common.ps1') timing-library
+  $timing = Start-RunnerTiming 'review evidence'
+}
+try {
 $body = $inputPath
 if ($mode -eq 'prepare') {
   $snapshot = Join-Path $inputPath 'validated_issue.json'
@@ -30,3 +36,4 @@ if ($mode -eq 'prepare') {
   & $python $helper check-body $inputPath --repo $repo --staged
 } else { Write-Host 'FAIL unknown review evidence mode'; exit 1 }
 exit $LASTEXITCODE
+} finally { if ($timing) { Stop-RunnerTiming $timing } }

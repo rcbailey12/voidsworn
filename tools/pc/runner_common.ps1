@@ -140,7 +140,47 @@ function Invoke-CheckedPCGit([string]$exe, [string[]]$words) {
   $result.Stderr | ForEach-Object { Write-Verbose $_ }
   $result.Stdout
 }
-if ($args[0] -eq 'publication-library') { return }
+function Start-RunnerTiming([string]$step, [string]$kind = 'work') {
+  if ($env:PC_RUN_TIMING_FILE -or $null -ne $script:pendingRunnerTimings) {
+    @{ step = $step; kind = $kind; utc = [DateTime]::UtcNow; tick = [Diagnostics.Stopwatch]::GetTimestamp() }
+  }
+}
+function Stop-RunnerTiming($span, [string]$scope = '') {
+  if (-not $span) { return }
+  try {
+    $end = [DateTime]::UtcNow
+    $tick = [Diagnostics.Stopwatch]::GetTimestamp()
+    $frequency = [double][Diagnostics.Stopwatch]::Frequency
+    $row = [ordered]@{
+      step = $span.step; kind = $span.kind; start = $span.utc.ToString('o'); end = $end.ToString('o')
+      start_ms = [Math]::Round($span.tick * 1000 / $frequency, 3)
+      end_ms = [Math]::Round($tick * 1000 / $frequency, 3)
+      seconds = [Math]::Round(($tick - $span.tick) / $frequency, 6)
+    }
+    if ($scope) { $row.scope = $scope }
+    $line = ($row | ConvertTo-Json -Compress) + "`n"
+    if (-not $env:PC_RUN_TIMING_FILE) {
+      if ($null -ne $script:pendingRunnerTimings) { $script:pendingRunnerTimings.Add($line) }
+      return
+    }
+    # A nested or parallel watchdog can finish at the same time. Append exactly one whole row.
+    for ($i = 0; ; $i++) {
+      try {
+        [IO.File]::AppendAllText($env:PC_RUN_TIMING_FILE, $line, [Text.UTF8Encoding]::new($false))
+        break
+      } catch [IO.IOException] {
+        if ($i -ge 8) { throw }
+        [Threading.Thread]::Sleep(25)
+      }
+    }
+  } catch { Write-Warning 'could not write a runner timing row' }
+}
+function Wait-RunnerTiming([string]$step, [int]$milliseconds) {
+  $span = Start-RunnerTiming $step 'wait'
+  try { Start-Sleep -Milliseconds $milliseconds }
+  finally { Stop-RunnerTiming $span }
+}
+if ($args[0] -in @('publication-library','timing-library')) { return }
 $ErrorActionPreference = 'Stop'
 $mode = $args[0]
 $utf8 = New-Object Text.UTF8Encoding($false)
@@ -282,7 +322,7 @@ function Retry-Git($label, [string[]]$words) {
     Log "$label attempt $attempt/3"
     $null = Git $words
     if ($script:gitExit -eq 0) { return }
-    if ($attempt -lt 3) { Log "$label failed (exit $script:gitExit); retry in $delay seconds"; Start-Sleep -Seconds $delay }
+    if ($attempt -lt 3) { Log "$label failed (exit $script:gitExit); retry in $delay seconds"; Wait-RunnerTiming 'git retry' ($delay * 1000) }
   }
   throw "$label failed after 3 attempts; see git_log.txt"
 }
@@ -323,7 +363,7 @@ function Keep-Repo($repo, $tag) {
       }
       $left = $limit - $clock.Elapsed.TotalSeconds
       if ($left -le 0) { throw "checkout rename still held after $limit seconds; earlier checkout kept at ${full}: $failure" }
-      Start-Sleep -Milliseconds ([int][Math]::Min($pause, [Math]::Ceiling($left * 1000)))
+      Wait-RunnerTiming 'checkout rename retry' ([int][Math]::Min($pause, [Math]::Ceiling($left * 1000)))
     }
   }
   if ($tag -eq 'kept') {
@@ -789,7 +829,7 @@ function Wait-PcDiskFloor($pcRoot, $drive, $free, $floor) {
     if ($free -ge $floor * 1GB) { break }
     Update-PcDiskAlert $pcRoot $free $floor @('Cleanup did not restore space. Check the queue log for a lock, pause, GPU deferral or janitor error.') -Fallback
     Log 'waiting for disk space; rechecking in 10 minutes'
-    if (-not $script:spaceSequence) { Start-Sleep -Seconds 600 }
+    if (-not $script:spaceSequence) { Wait-RunnerTiming 'disk space' 600000 }
     elseif ($script:spaceRead -ge $script:spaceSequence.Count) { throw 'fixture disk never recovered' }
     $free = Read-PcFreeBytes $drive
   }
@@ -809,6 +849,59 @@ function Assert-PlainDirectory($directory) {
       throw "directory is missing or linked: $($dir.FullName)"
     }
   }
+}
+function Open-JobTiming($issueFolder) {
+  # Call only after taking the lane/slot lock. Never follow a link into someone else's output.
+  try {
+    Assert-PlainDirectory (Get-Item -LiteralPath (Split-Path -Parent $issueFolder) -Force)
+    $root = [IO.Directory]::CreateDirectory($issueFolder)
+    Assert-PlainDirectory $root
+    $dir = $root.CreateSubdirectory("timing-$([guid]::NewGuid().ToString('N'))")
+    $env:PC_RUN_TIMING_FILE = Join-Path $dir.FullName 'timing.jsonl'
+    [IO.File]::WriteAllText($env:PC_RUN_TIMING_FILE, ($script:pendingRunnerTimings -join ''), $utf8)
+    $script:pendingRunnerTimings = $null
+    return $dir
+  } catch {
+    $env:PC_RUN_TIMING_FILE = ''
+    $script:pendingRunnerTimings = $null
+    Write-Warning 'could not open the job timing file'
+  }
+}
+function Complete-JobTiming($dir, $span, $resultDir, $scope) {
+  if (-not $dir) { return }
+  $result = $null
+  try {
+    if ($resultDir) {
+      Assert-PlainDirectory (Get-Item -LiteralPath $resultDir)
+      $state = Get-Item -LiteralPath (Join-Path $resultDir 'status.json') -Force
+      if ($state -is [IO.FileInfo] -and -not ($state.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        $s = (Read $state.FullName) | ConvertFrom-Json
+        if ($s.timing_id -ceq $dir.Name) { $result = Get-Item -LiteralPath (Join-Path $resultDir 'result.txt') -Force }
+      }
+    }
+  } catch { Write-Warning 'could not find the current job timing summary folder' }
+  if (-not $result -and $scope -eq 'live') { $scope = 'refused' }
+  Stop-RunnerTiming $span $scope
+  # Do not count or recursively time the publication of the finished record itself.
+  $file = $env:PC_RUN_TIMING_FILE
+  $env:PC_RUN_TIMING_FILE = ''
+  try {
+    $line = & node.exe (Join-Path $PSScriptRoot 'runner_timing_report.js') --job $file
+    if ($LASTEXITCODE -ne 0) { throw 'timing report failed' }
+  } catch { Write-Warning 'could not render the job timing summary'; return }
+  Write-Host $line
+  try {
+    if ($result -is [IO.FileInfo] -and -not ($result.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      [IO.File]::AppendAllText($result.FullName, "$line`r`n")
+    }
+  } catch { Write-Warning 'could not save the job timing summary' }
+  # The private relay gets only the timing file, never the agent logs or status.
+  if ($scope -ne 'live') { return }
+  try {
+    & (Join-Path $PSScriptRoot 'tmo.bat') 60 powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'relay_push.ps1') board_logs $dir.FullName timing |
+      ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'timing upload failed; timing file kept on the PC' }
+  } catch { Write-Warning 'timing upload failed; timing file kept on the PC' }
 }
 function Get-QueueRoot($queue) {
   $root = Get-Item -LiteralPath $queue -Force
@@ -1237,9 +1330,17 @@ function Run-SmokeCheck($label, [int]$limit, $exe, [string[]]$words, $godot = $f
   }
   $limit = [Math]::Min($limit, $remaining)
   $elapsed = [Diagnostics.Stopwatch]::StartNew()
+  $savedStep = $env:TMO_STEP
+  $env:TMO_STEP = switch ($label) {
+    'no em dashes in changed files' { 'smoke text lint' }
+    'rules and campaign parity' { 'smoke parity' }
+    default { if ($godot) { 'smoke Godot' } else { 'smoke Node' } }
+  }
   $ErrorActionPreference = 'Continue' # Native stderr is evidence, not a PowerShell exception.
-  $output = @(& $smokeWatchdog $limit $exe @words 2>&1 | ForEach-Object { "$_" })
-  $code = $LASTEXITCODE
+  try {
+    $output = @(& $smokeWatchdog $limit $exe @words 2>&1 | ForEach-Object { "$_" })
+    $code = $LASTEXITCODE
+  } finally { $env:TMO_STEP = $savedStep }
   $result = if ($code -eq 124) { 'FAIL (timed out)' }
     elseif ($code -ne 0 -or $output -match '^\s*FAIL\b' -or ($godot -and $output -match 'SCRIPT ERROR')) { "FAIL (exit $code)" }
     else { 'PASS' }
@@ -1580,7 +1681,7 @@ function Open-MirrorWriterLock($mirror, $job = 'cleanup', $command = 'verify and
         throw $errorInfo
       }
       if ($ReportWait) { Log 'waiting for the shared repo copy'; $ReportWait = $false }
-      Start-Sleep -Milliseconds 500
+      Wait-RunnerTiming 'mirror writer lock' 500
     }
   }
   try {
@@ -1725,6 +1826,8 @@ function Remove-OlderKeptRepos($board, $mirror, $dryRun = $false, $now = [DateTi
 # Windows command line quoting, including trailing backslashes. Inputs are argument values, never shell snippets.
 function Quote($value) { return '"' + ([regex]::Replace(([string]$value), '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' }
 function Invoke-BoundedMirrorGit([string[]]$words, $seconds, $step = 'mirror fetch', [switch]$NativeGit) {
+  $gitSpan = Start-RunnerTiming $(if ($step -ceq 'branch push') { 'branch push' } else { 'mirror git' })
+  try {
   $exe = 'git.exe'
   $windows = [Environment]::OSVersion.Platform -eq 'Win32NT'
   if (-not $windows) { $exe = @(Get-Command git -CommandType Application -ErrorAction Stop)[0].Source }
@@ -1779,6 +1882,7 @@ function Invoke-BoundedMirrorGit([string[]]$words, $seconds, $step = 'mirror fet
     }
     return @{ Code = $proc.ExitCode; Lines = @($stdout.Result, $stderr.Result) }
   } finally { $proc.Dispose() }
+  } finally { Stop-RunnerTiming $gitSpan }
 }
 function Get-MirrorTempPacks($mirror) {
   $pack = $mirror
@@ -1900,7 +2004,7 @@ function Update-SharedMirror($mirror, $source, $job, $attempts = 1, $wait = 1800
     $reason = if ($fetch.Code -eq 124) { "timed out after $seconds s" } else { "exit $($fetch.Code)" }
     if ($attempt -lt $attempts) {
       Log "mirror fetch attempt $attempt/$attempts failed ($reason); lock released, retry in $delay seconds"
-      Start-Sleep -Seconds $delay
+      Wait-RunnerTiming 'mirror fetch retry' ($delay * 1000)
     } else {
       if (-not $script:out) { $fetch.Lines | ForEach-Object { Write-Host $_ } }
       if ($attempts -eq 1) { throw "mirror fetch failed ($reason)" }
@@ -2348,7 +2452,7 @@ function Issue-Lock($issue) {
     try { return Open-CleanupLock $path }
     catch [IO.IOException] {
       if ([DateTime]::UtcNow -ge $deadline) { throw 'job claim stayed locked for 30 seconds; no agent started' }
-      Start-Sleep -Milliseconds 100
+      Wait-RunnerTiming 'issue claim lock' 100
     }
   }
 }
@@ -2582,6 +2686,13 @@ function Finished-RunFailure($status, $partial, $code, $branch) {
   }
   return (Write-RunnerFailure $step $exitCode $log)
 }
+$timedModes = @('init','scratch','agent-run','checks-run','smoke-checks','checks-scratch','wait','wait-file',
+  'checkout','tier-brief','base','check-conflicts','announce','fetch','push','preflight','space',
+  'hashcheck','model','effort','preflight-tools','usage-draft-check','finish')
+$runnerSpan = if ($mode -in $timedModes -and ($mode -ne 'wait' -or $env:PC_WAIT_FOR)) {
+  $kind = if ($mode -in @('wait','wait-file')) { 'wait' } else { 'work' }
+  Start-RunnerTiming $mode $kind
+}
 try {
   if ($mode -eq 'queue-recover') {
     if (Recover-Queue $args[1]) { exit 0 }
@@ -2617,6 +2728,7 @@ try {
     $script:out = $args[1]
     if ($args[3] -eq 'archive-codex') { Archive-CodexRecord $out }
     $s = @{ run = [guid]::NewGuid().ToString('N'); branch = $args[2]; status = 'running'; reason = ''; failure_kind = ''; commit = ''; started = [DateTime]::UtcNow.ToString('o'); finished = '' }
+    if ($env:PC_RUN_TIMING_FILE) { $s.timing_id = Split-Path -Leaf (Split-Path -Parent $env:PC_RUN_TIMING_FILE) }
     if ($env:PC_CODEX_LAUNCH_ID) {
       $s.launch_id = $env:PC_CODEX_LAUNCH_ID
       $s.queue_run = $env:CODEX_QUEUE_RUN
@@ -2875,7 +2987,7 @@ try {
         if ($gitExit -eq 0) { break }
         Keep-Repo $repo 'clone-failed'
         if ($attempt -eq 3) { throw 'local clone failed after 3 attempts; see git_log.txt' }
-        Log "local clone failed; retry in $delay seconds"; Start-Sleep -Seconds $delay
+        Log "local clone failed; retry in $delay seconds"; Wait-RunnerTiming 'local clone retry' ($delay * 1000)
     }
     Add-ProfileCacheExclude $repo
     # Local hardlinks share immutable objects without alternates. All pushes go to GitHub, never to the mirror.
@@ -3812,5 +3924,7 @@ try {
   else { Write-Host $why }
   if ($mode -eq 'look-bench-checkout' -and $failureKind -eq 'mirror_lock_timeout') { exit 128 }
   exit 14
+} finally {
+  Stop-RunnerTiming $runnerSpan
 }
 exit 0

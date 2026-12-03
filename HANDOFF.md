@@ -15,7 +15,8 @@ the roadmap (https://claude.ai/artifact/63mD7brsf5LFKYD1aoxBda). Full playtest a
 (R515). Rough size left (Dec 2): about 60 to 75 agent runs, mostly GPU-bound ship and effects work.
 
 **Runner checks.** Local checks are now a quick smoke (2731, merged); GitHub runs the full suite.
-A job takes about 25 minutes.
+Median Codex run was 33.8 minutes across 139 completed PC runner receipts in the 24 hours ending Dec 2 at 23:30 UTC.
+These older receipts measure runner start to recorded finish. Replace this baseline after the first full day of step timing.
 
 **Phase 0 (last checks, all on the PC GPU, in order):** contrast pilots 2569 (rendering; then one labelled picture per
 hull to Ryan), the 2698 death-vent sheet on PR 2703 at ee3ae0b7 (cameras 170, 60, 26; then Ryan), the 2655 cold-load
