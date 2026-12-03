@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
-const { JOBS, checkPlan, verify } = require('../../../tools/ci/plan');
+const { JOBS, checkPlan, makePlan, verify } = require('../../../tools/ci/plan');
 const { planTexts } = require('./workflow_patch_fixture');
 
 const root = path.resolve(__dirname, '../../..');
@@ -41,18 +41,20 @@ function samples() {
     ['docs', 'docs/notes.md', 'none', '[]', 0, false, pcRows + ',r1_tests,naming_lint_game,' + bookRows],
     ['effects', 'godot/fx/fx_weapons.gd', 'area', '[1]', 1, false, pcRows + ',r1_tests,' + bookRows],
     ['tools', 'tools/pc/runner.ps1', 'full', allShards, 1, false, 'naming_lint_game,' + bookRows],
-    ['core', 'godot/rules/data/tables.json', 'full', allShards, 1, true, pcRows + ',' + bookRows],
+    ['core', 'godot/rules/data/tables.json', 'full', allShards, 1, true, pcRows + ',' + bookRows, true],
     ['audio', 'godot/audio/cues.json', 'area', '[4]', 4, false, pcRows + ',r1_tests,' + bookRows],
-    ['no verified PR', 'godot/fx/fx_weapons.gd', 'none', '[]', 0, false, pcRows + ',r1_tests,' + bookRows],
+    ['kit', 'tools/blender/build_sheets/kit.py', 'full', allShards, 1, false, pcRows + ',r1_tests,naming_lint_game,' + bookRows, true],
+    ['death seam', 'godot/fx/test/death_seam_check.gd', 'area', '[1]', 1, false, pcRows + ',r1_tests,' + bookRows, true],
+    ['no verified PR', 'godot/fx/test/death_seam_check.gd', 'none', '[]', 0, false, pcRows + ',r1_tests,' + bookRows],
   ];
-  for (const [label, file, mode, shards, core, rules, skip] of cases) {
+  for (const [label, file, mode, shards, core, rules, skip, a16 = false] of cases) {
     const orphan = label === 'no verified PR';
     const game = mode !== 'none';
     const actual = runPlan(['--sample', write('paths', file + '\n'), ...(orphan ? ['--no-pr'] : [])]).values;
     assert.deepEqual(actual, {
       eligible: 'true', main_sha: 'a'.repeat(40), pr_head_sha: orphan ? '' : 'b'.repeat(40),
       run_standing: 'true', run_parity: String(rules), run_rules_safety: String(rules), run_game: String(game),
-      run_a16: String(game), run_campaign_reads: String(game && !rules), game_mode: mode, game_shards: shards,
+      run_a16: String(a16), run_campaign_reads: String(game && !rules), game_mode: mode, game_shards: shards,
       game_core_shard: String(core), game_shard_count: '5', skip_rows: skip,
     }, label);
     console.log(`PASS ${label}: standing=${actual.run_standing} parity=${actual.run_parity} safety=${actual.run_rules_safety} ` +
@@ -62,8 +64,25 @@ function samples() {
     { env: { GODOT_CHANGED_AREA_CHECKS: '0' } }).values;
   assert.equal(forced.game_shards, allShards);
   assert.equal(forced.run_parity, 'false', 'override forces all game shards, not unrelated rules jobs');
+  assert.equal(forced.run_a16, 'false', 'full game shards alone do not force A16');
   assert.equal(runPlan(['--auto-pr', 'codex/issue-12']).values.open_pr, 'true');
   assert.equal(runPlan(['--auto-pr', 'codex/issue-12-partial']).values.open_pr, 'false');
+}
+
+function a16Inputs() {
+  const dir = 'godot/fx/test/fixtures/';
+  const record = fs.readFileSync(path.join(root, dir, 'C19_51_unbaked.sheet.txt'), 'utf8').split(/\r?\n/);
+  const files = record.slice(1, record.findIndex(line => line.startsWith('#')));
+  assert.ok(files.length, 'record contains the hashed input paths from sheet_fixture_hash.py');
+  const runA16 = (file, options) => makePlan({ paths: [file], prHead: 'b'.repeat(40), ...options }).outputs.run_a16;
+  for (const file of [...files, dir + 'nested/new.glb.gz', 'godot/fx/fx_death.gd', 'godot/rules/data/tables.json']) {
+    assert.equal(runA16(file), true, file);
+  }
+  assert.equal(runA16('godot/fx/fx_death.gd.uid'), false, 'match exact file paths');
+  assert.equal(runA16('godot/fx/test/fixtures_other/ship.glb.gz'), false, 'match the fixture directory only');
+  assert.equal(runA16('docs/notes.md', { forceFull: true }), true, 'forced full checks run A16');
+  assert.equal(runA16(files[0], { ahead: false }), false, 'nothing ahead of main');
+  console.log('PASS A16 inputs: every hashed path, fixture folder, seam dependencies and full-check override');
 }
 
 async function realGit() {
@@ -102,6 +121,7 @@ async function realGit() {
   assert.equal(main.main_sha, mainDocs, 'pin the event SHA even though main already moved');
   assert.equal(main.run_standing, 'true');
   assert.equal(main.run_game, 'false');
+  assert.equal(main.run_a16, 'true', 'A16 runs even on a docs-only main push');
   assert.equal(main.skip_rows, '');
   assert.equal(runChanges({ ...env, GITHUB_EVENT_PATH: write('push.json', '{"before":"bad"}') }).values.game_shards, allShards);
   git('checkout', '-q', '--detach', pin);
@@ -148,7 +168,7 @@ async function realGit() {
       ...Object.entries(JOBS).map(([job, key]) => [job, { result: outputs[key] === false || outputs[key] === 'false' ? 'skipped' : 'success' }]),
     ]);
     assert.equal(verify(resultsFor(exact.outputs), branchEnv, pin).at(-1), 'PASS');
-    assert.equal(verify(resultsFor(main), env, mainDocs).at(-1), 'PASS', 'planned docs-only main skip');
+  assert.equal(verify(resultsFor(main), env, mainDocs).at(-1), 'PASS', 'planned docs-only main jobs');
     assert.throws(() => verify(resultsFor(orphan.outputs), branchEnv, pin), /No open PR was verified/);
     for (const [job, value] of [['standing-checks', 'skipped'], ['godot-parity', 'failure'], ['godot-game', 'skipped'], ['future-job', 'cancelled']]) {
       assert.throws(() => verify({ ...resultsFor(exact.outputs), [job]: { result: value } }, branchEnv, pin), new RegExp(job));
@@ -264,6 +284,7 @@ function godotWiring() {
 (async () => {
   try {
     samples();
+    a16Inputs();
     await realGit();
     godotWiring();
   } finally {

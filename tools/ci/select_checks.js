@@ -20,6 +20,39 @@ const { classify } = require('./docs_only');
 // Any of these runs every check, whatever else changed.
 const RUN_EVERYTHING = ['.github/', 'tools/ci/', 'contrib/opus/tools/run_all_checks.js'];
 
+// Keep the hashed paths in sync with sheet_fixture_hash.py --files. The planner's trusted sparse
+// checkout has only tools/ci, so it cannot read Python or the fixture record when planning a run.
+const A16_INPUTS = [
+  'tools/blender/build_sheets/ships/corsair_A16.py',
+  'tools/blender/build_sheets/kit.py',
+  'tools/blender/build_sheets/interior_kit.py',
+  'tools/blender/kits/hullbreakers/parts.py',
+  'tools/blender/build_sheets/contract.py',
+  'tools/blender/build_sheets/variants.py',
+  'tools/recipe/export7.py',
+  'tools/blender/r209/sheet_hull.py',
+  'tools/recipe/ships/corsair_A16.json',
+  'tools/blender/kits/shared/hardpoints.py',
+  'tools/blender/kits/shared/turrets.py',
+  'tools/recipe/gamedata.py',
+  'tools/recipe/paint_guard.py',
+  'tools/blender/kits/shared/contrast_pilot.py',
+  // The CI hash check and the seam test's direct inputs in fixture mode.
+  'tools/recipe/sheet_fixture_hash.py',
+  'godot/fx/test/fixtures/',
+  'godot/fx/test/death_seam_check.gd',
+  'godot/fx/fx.gd',
+  'godot/fx/fx_death.gd',
+  'godot/fx/fx_breach.gd',
+  'godot/fx/fx_hull.gd',
+  'godot/fx/fx_destruct_labels.gd',
+  'godot/rules/data/tables.json',
+  'godot/tools/ci/craft_glb.gd',
+  'godot/tools/ci/check_guard.gd',
+  'godot/tools/ci/world_root.gd',
+];
+const a16InputChanged = paths => paths.some(file => covers(A16_INPUTS, file));
+
 // Sources shared by the whole game, including campaign, round and career save owners.
 const GAME_CORE = [
   'godot/scenes/battle/battle.gd', 'godot/scenes/battle/battle.tscn', 'godot/world/world.gd',
@@ -371,4 +404,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { select, checksForShard, skipReason, covers, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS, RULES_INPUTS, ROW_GROUPS, BOOKKEEPING_INPUTS };
+module.exports = { select, checksForShard, skipReason, covers, a16InputChanged, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS, RULES_INPUTS, ROW_GROUPS, BOOKKEEPING_INPUTS };
