@@ -383,7 +383,8 @@ if not defined PARTIAL (
 )
 rem #357 / R144: a capture run can re-save tracked .import files; restore them before the commit.
 for /f "usebackq delims=" %%F in (`git ls-files "*.import"`) do git checkout -q -- "%%F"
-git add -A
+rem Lanes with a sparse checkout leave docs/shots out; review_evidence writes there, so stage outside the cone too (2822 r4, exit 13).
+git add -A --sparse
 if errorlevel 1 goto :guardfail
 %COMMON% check-conflicts "%R%" "%O%" staged
 if errorlevel 1 goto :guardfail

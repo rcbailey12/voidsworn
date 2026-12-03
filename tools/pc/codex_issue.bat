@@ -231,7 +231,8 @@ if not defined PARTIAL (
   powershell -NoProfile -ExecutionPolicy Bypass -File "%TP%review_evidence.ps1" prepare "%R%" "%O%" "docs/shots/issue-%N%-codex" >> "%O%\result.txt" 2>&1
   if errorlevel 1 goto :guardfail
 )
-git add -A
+rem Lanes with a sparse checkout leave docs/shots out; review_evidence writes there, so stage outside the cone too (2822 r4, exit 13).
+git add -A --sparse
 if errorlevel 1 goto :guardfail
 %COMMON% check-conflicts "%R%" "%O%" staged
 if errorlevel 1 goto :guardfail
