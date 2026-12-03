@@ -45,12 +45,12 @@ function samples() {
   const cases = [
     ['docs', 'docs/notes.md', 'none', '[]', 0, false, pcRows + ',r1_tests,naming_lint_game,seat_facts_tests'],
     ['docs plan', 'docs/plans/pc/guard.md', 'none', '[]', 0, false, pcRows + ',r1_tests,naming_lint_game'],
-    ['effects', 'godot/fx/fx_weapons.gd', 'area', '[1]', 1, false, pcRows + ',r1_tests,' + bookRows, true],  // any fx script feeds the seam test (Artoo, PR 2820)
+    ['effects', 'godot/fx/fx_weapons.gd', 'full', allShards, 1, false, pcRows + ',r1_tests,' + bookRows, true],  // any fx script feeds the seam test (Artoo, PR 2820)
     ['tools', 'tools/pc/runner.ps1', 'full', allShards, 1, false, 'naming_lint_game,' + bookRows],
     ['core', 'godot/rules/data/tables.json', 'full', allShards, 1, true, pcRows + ',' + bookRows, true],
     ['audio', 'godot/audio/cues.json', 'area', '[4]', 4, false, pcRows + ',r1_tests,' + bookRows],
     ['kit', 'tools/blender/build_sheets/kit.py', 'full', allShards, 1, false, pcRows + ',r1_tests,naming_lint_game,' + bookRows, true],
-    ['death seam', 'godot/fx/test/death_seam_check.gd', 'area', '[1]', 1, false, pcRows + ',r1_tests,' + bookRows, true],
+    ['death seam', 'godot/fx/test/death_seam_check.gd', 'full', allShards, 1, false, pcRows + ',r1_tests,' + bookRows, true],
     ['no verified PR', 'godot/fx/test/death_seam_check.gd', 'none', '[]', 0, false, pcRows + ',r1_tests,' + bookRows],
   ];
   for (const [label, file, mode, shards, core, rules, skip, a16 = false] of cases) {

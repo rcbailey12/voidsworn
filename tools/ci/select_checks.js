@@ -105,6 +105,9 @@ function gamePlan(list, enabled) {
   }
   if (!hits.size) return full('no game paths found, so no area plan is issued (the docs-only gate is separate)');
   if (hits.size === ALL_GAME_SHARDS.length) return full('all five Godot areas changed, so all five shards run');
+  // The battle/fx group selects about three quarters of the list (over 2,000 s by the recorded times), far past one area
+  // job's 600 s budget, so it would run as one overloaded job (PR 2824, Dec 3 2026). Balance it over the five shards.
+  if (hits.has(1)) return full(`${hits.get(1)} is a battle/fx input; that group is most of the list, so all five shards run`);
   const gameShards = ALL_GAME_SHARDS.filter(i => hits.has(i));
   return {
     gameMode: 'area',
@@ -364,12 +367,13 @@ function selfTest() {
   for (const row of ROW_GROUPS.flatMap(g => g.rows)) if (!skipReason(row)) { bad++; console.log(`FAIL: no reason for ${row}`); }
   if (skipReason('naming_lint_game.test') || skipReason('fast_selection_test')) { bad++; console.log('FAIL: a row outside the groups has a skip reason'); }
   const areaCases = [
-    [['godot/fx/fx_weapons.gd'], [1]],
+    [['godot/fx/fx_weapons.gd'], ALL_GAME_SHARDS],
     [['godot/ui/test/front_end_test.gd'], [2]],
     [['godot/campaign/data/campaign_tables.json'], [3]],
     [['godot/audio/a.wav', 'godot/music/b.ogg', 'docs/a.md'], [4]],
     [['godot/portraits/a.webp'], [5]],
-    [['godot/ui/battle/hud.gd', 'godot/ui/campaign/map_intel.gd', 'godot/audio/a.wav'], [1, 2, 3, 4]],
+    [['godot/ui/battle/hud.gd', 'godot/ui/campaign/map_intel.gd', 'godot/audio/a.wav'], ALL_GAME_SHARDS],
+    [['godot/ui/campaign/map_intel.gd', 'godot/audio/a.wav'], [2, 3, 4]],
     [['godot/portraits/a.webp', 'godot/new_area/foo.gd'], ALL_GAME_SHARDS],
     [['godot/fx/a.gd', '.github/workflows/checks.yml'], ALL_GAME_SHARDS],
     [['godot/audio/a.wav', 'tools/ci/select_checks.js'], ALL_GAME_SHARDS],
