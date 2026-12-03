@@ -331,6 +331,12 @@ def private_project(out, install):
             stream.extractall(out, filter='data')
         if archive.wait():
             raise ValueError(f'could not unpack lineup rig {LINEUP}')
+    # Picture provenance reads res://tools/picture_font.json, which lives at the repo root, not under godot/
+    # (2878 armour sheets died with "save error 20" without it). Take it from the same lineup commit.
+    (game / 'tools').mkdir(parents=True, exist_ok=True)
+    (game / 'tools' / 'picture_font.json').write_bytes(
+        subprocess.run(['git', '-C', ROOT, 'show', f'{LINEUP}:tools/picture_font.json'],
+                       check=True, capture_output=True).stdout)
     # This describes the archive's scripts and renderer, not the hull assets
     # layered over it. The latter get their own receipts.
     date = git('show', '-s', '--format=%ct', LINEUP)
