@@ -438,7 +438,8 @@ def _variant_layers(c, zone, variant, base_layers):
         mottled = mixc(nt, (.054, .030, .017), (.132, .083, .047), patches)
         col = mixc(nt, col, mottled, .52 if hard else .72)
         height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', patches, .16))
-        dry = math_(nt, 'ADD', .70, math_(nt, 'MULTIPLY', patches, .19))
+        # Wider dry range: the r1 bake read as flat clay (roughness spread 0.068 under the 0.08 floor).
+        dry = math_(nt, 'ADD', .58, math_(nt, 'MULTIPLY', patches, .36))
         fold_depth = math_(nt, 'MULTIPLY', folds, cavity)
         col, rough = _wet(nt, col, (.027, .013, .008), dry, fold_depth, target_rough=.22)
     elif variant == 'C3':
