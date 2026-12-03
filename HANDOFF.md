@@ -34,10 +34,12 @@ interior owner for every faction but the Chorus, R544; Ryan 17:27 and 17:29 UTC:
 **Ships:** 2851 r1 (per-faction surfaces, Base main, GPU-solo starter armed), then 2483 r9 (PR 2849 Bastion and Hearth;
 re-check it against 2851's surfaces). Sky 2662 r16 (PR 2746): Sun size A/B and gradual lensing; Ryan signs off.
 
-**Anchor overlay (Ryan Dec 3 17:56 UTC liked it as the shared tracker):** godot/bench/anchor_overlay.bat shows every hit,
-gun, engine, RCS and light anchor on a ship at cameras 26, 60 and 170 with off-hull marks ringed. Effects, damage,
-interior and exterior jobs that move anchors show it for their ships; rebuilt ships show 0 off the hull.
-**Waiting on Ryan:** pictures from 2533 r18, 2827 r9, 2822 r3 clips, sky r16, 2569 r6 lighting before/after.
+**Anchor overlay (Ryan Dec 3 17:56 UTC liked it as the shared tracker):** contrib/opus/pc/2861/anchor_overlay.bat (scene godot/bench/anchor_overlay.gd) shows
+every fitted hit, gun, engine, RCS and light anchor on a ship at cameras 26, 60 and 170 with off-hull marks ringed. Effects, damage,
+interior and exterior jobs that move anchors show it for their ships; rebuilt ships show 0 off the hull. It checks fitted anchors, not every live effect spawn: live
+placement is 2863's play-time check.
+**Pictures the Board owes Ryan (runs still going; deliver labelled crops when each capture relays):** 2533 r18, 2827 r9,
+2822 r3 clips, sky r16, 2569 r6 before/after. **Waiting on Ryan now:** nothing.
 **Board to-dos:** merge PR 2868 (R545, interiors owner, ruleset line); review 2869 (workflow edits, PC seat) and 2870;
 close 2858 after tonight's janitor proof and 2777 after the staged numbers; a daily runner_timing_report.js run and GPU
 job timing are still open (2792 follow-up); refresh the roadmap page (it still shows Nov 30).
