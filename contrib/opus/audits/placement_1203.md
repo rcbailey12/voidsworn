@@ -124,5 +124,7 @@ Weapon breakdown below gives the worst over-limit distance for each column, in g
 
 ### Deferred picture tool
 
-`contrib/opus/pc/2861/anchor_overlay.bat` is for the Board after merge. The bench pins each installed pilot, marks contact/attachment points and visible separately addressable light parts, and shows the live debris collider. It saves one labelled sheet per code at cameras 26, 60 and 170 with provenance. No overlay was rendered in this run. Merged emission textures do not carry independent marker coordinates, so a missing gold mark is not evidence a hull has no lights.
+`contrib/opus/pc/2861/anchor_overlay.bat` is for the Board after merge. Each pilot sheet has side views at 26, 60 and 170, plus a three-quarter top view at 26. Faint lines trace the live debris collider without its fill. Bright markers pass the hull depth test and dim markers show behind it. A red ring and distance label mean the marker is more than 1.2% of hull length from the rendered surface, either inside or outside.
+
+The first sheets only searched for separate light nodes. The export joins some light fixtures to the ship mesh but keeps their dedicated window and lamp materials. The overlay uses one point on each connected piece of that exported geometry. Continuous glow, including the Glasswright hull emission atlas, does not identify individual fixture positions. The sheet says so and leaves that glow unmarked. A lack of gold markers does not mean a hull has no lights.
 
