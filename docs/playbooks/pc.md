@@ -237,8 +237,12 @@ side, `docs/shots/look_bench` for the baseline.
 
 ### GPU queue
 
-Put one declaration in the queued wrapper, such as `rem PC_GPU_QUEUE=shared 1 4` for an independent look job or
-`rem PC_GPU_QUEUE=solo` for a speed test. The optional numbers declare extra RAM and VRAM in GiB. Give each parallel
+Put one declaration in the queued wrapper. Use `rem PC_GPU_QUEUE=staged 1 4` for a look bench, clip or contrast capture,
+`rem PC_GPU_QUEUE=shared 1 4` for a job that needs an uninterrupted booking, or `rem PC_GPU_QUEUE=solo` for a speed test.
+A staged job checks RAM, disk, GPU clearance and warm checkout availability before launch. It reserves no GPU or VRAM.
+Each windowed Godot render books through `tmo.bat`, then releases as soon as that render exits. Checkout, headless import,
+sheets and relay do not book. An unmarked batch still runs serially, so mark the outer queued wrapper to allow overlap.
+The optional numbers declare RAM and VRAM in GiB for the watchdog steps. Give each parallel
 job its own output folder and warm checkout or private bench home. Unmarked batches still run alone in the main
 watcher because they may write into the shared build. Before either kind of claim, the watcher looks for a free warm
 GPU slot. If none is free, the oldest batch stays queued without spending an attempt or skipping ahead. A hold on an
@@ -247,6 +251,15 @@ does not need a GPU warm slot. The watcher refreshes tools before the
 first job in a group and sets `JW_NO_REFRESH=1` so the running jobs do not replace those tools.
 Both marked and unmarked batches use the same attempt counts and status files. A watchdog admission or slot-lock
 timeout requeues the batch up to twice. A run that exits unverified goes to `failed`.
+
+`tools/pc/jobs/look_bench.bat` uses one `slot_gpu_N` and archives only the pinned bench tools. It keeps the slot's
+`godot\.godot` cache. Clips already in a leased slot borrow it without resetting or releasing it. For the same pin and
+unchanged project inputs, set `LB_TOOL_REF` to the game pin and use `look_bench_import.bat` for the clip runner's initial
+headless import, with `LB_IMPORT_KEY` set to the full pin and `LB_IMPORT_STATE` set to `%OJ_OUT%\look_bench_import.txt`.
+Off and all can keep separate result homes without more imports. A pre-run hook that changes the project needs its own
+checkout. For an intentionally fresh run, set `LB_FRESH=1` in a dedicated wrapper with `OJ_SLOTS=0`. The bench removes only
+that run's private copy and its import cache after the relay confirms all runs and sheets. If proof fails, it reports the
+path and keeps the copy. The step boundaries and actual render claim and release appear in the bench's `status.txt`.
 
 `tools/pc/gpu_slots.js` checks RAM, free VRAM from `nvidia-smi` (at least the job's declared need), and C: space
 (strictly above `min_free_gb` from `work217/runner_settings.txt`, plus 12 GiB for a warm slot, rounded up from

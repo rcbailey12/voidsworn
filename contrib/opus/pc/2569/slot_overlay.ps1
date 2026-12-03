@@ -9,7 +9,8 @@ function Assert-PlainPath($item) {
 }
 Assert-PlainPath $repoDir
 Assert-PlainPath $outDir
-if ($repoDir.Name -ne 'repo' -or $repoDir.Parent.Name -notin @('slot_gpu_1','slot_gpu_2') -or
+$facts = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../../../../tools/pc/facts.json') | ConvertFrom-Json
+if ($repoDir.Name -ne 'repo' -or $repoDir.Parent.Name -notin @($facts.gpu.warmSlots) -or
     $repoDir.Parent.Parent.Name -ne 'slots' -or $outDir.Parent.FullName -ne $repoDir.Parent.Parent.Parent.FullName -or
     $outDir.Name -notmatch '^r509_[0-9]+_[0-9]+_[0-9]+$') { throw 'not a contrast pilot GPU slot and output folder' }
 $head = & git -C $Repo rev-parse HEAD
