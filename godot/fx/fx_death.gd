@@ -5622,12 +5622,13 @@ static func _rupture_break(fx, s, wet: Dictionary, xf: Transform3D, inherited: V
 					minf(L * 0.14, p.distance_to(q) * 0.52), node)
 			debris.organic_throw(fx, wet, root, n, aim, fx.now, L * 0.038, L * 0.32, 3, face[3], false)
 			if i < 2:
-				debris.organic_jet(fx, wet, root, aim, fx.now + 0.025 * i, L * (0.34 if i == 0 else 0.27),
-					1.18 if i == 0 else 0.96, "ichor", node, 0.32)
+				var jet_aim := aim if i == 0 else (n - tangent * 0.44 + Vector3.UP * 0.57).normalized()
+				debris.organic_jet(fx, wet, root, jet_aim, fx.now + 0.055 * i, L * (0.34 if i == 0 else 0.27),
+					1.18 if i == 0 else 0.95, "ichor", node, 0.36 if i == 0 else 0.32)
 			if i == 0 and (faces.size() == 1 or fx.quality != "low"):
 				var fork := (n * 0.6 - tangent * 0.50 + Vector3.UP * 0.78).normalized()
-				debris.organic_jet(fx, wet, p.lerp(q, 0.17) + fork * L * 0.012, fork, fx.now + 0.095,
-					L * 0.22, 1.05, "ichor", node, 0.28)
+				debris.organic_jet(fx, wet, p.lerp(q, 0.17) + fork * L * 0.012, fork, fx.now + 0.115,
+					L * 0.22, 0.82, "ichor", node, 0.38)
 	if faces.size() >= 2:
 		if core != null:
 			var a: Node3D = faces[0][0]

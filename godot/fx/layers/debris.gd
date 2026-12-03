@@ -231,7 +231,8 @@ static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Ve
 			along = n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.BACK).normalized()
 		var aim := (n + along * 0.78 + Vector3.UP * 0.25).normalized()
 		var life := 0.54 if severity >= 2 else 0.34
-		if organic_jet(fx, look, p + n * size * 0.16, aim, T, size * 5.4, life, "ichor") != null:
+		var width := 0.42 if severity >= 2 else 0.34
+		if organic_jet(fx, look, p + n * size * 0.16, aim, T, size * 5.4, life, "ichor", null, width) != null:
 			velocities.append([aim * speed * 0.4, life, look.ichor])
 	if severity >= 2:
 		parts.append("bone")

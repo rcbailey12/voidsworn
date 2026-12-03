@@ -300,17 +300,17 @@ body and the wreck.
   (In sector 3 the Nemesis's plates drift back together: the comeback.)
 - **The Chorus, CH-DEATH-C (R506).** A leak quickens at the wound, then the torn faces part. Crimson-umber strands
   stretch across the opening and snap, pale bone struts stay with both lips, and two or three tapered yellow-green
-  ichor jets leave the tear and fade in about a second. The wreck keeps its existing twitch. Wet highlights come
-  from scene light, with zero emission.
+  ichor jets leave the tear at different angles and times. Each curves, thins and breaks into dimmer drops as it slows,
+  then fades in about a second. The wreck keeps its existing twitch. Wet highlights come from scene light, with zero emission.
   No flash, smoke, sparks, fireball, soot or round glow. The tell lasts 0.35 s for frigates and destroyers, 1.38 s for
   cruisers, and 2.0 s for capitals and the Bio-Titan. The large-ship kill cue still lands 0.10 s after the actual break.
   Wings keep their short pop and boarding still leaves a cold hulk.
 
   On a living Chorus hull, a graze lifts a fibre, a solid hit leaves a small wet lip, and a heavy hit opens a larger
-  tear with bone chips and one short jet. Shells, flak and energy, beams, gauss, torpedoes, crits and standalone hits use the same
-  victim palette. A shield block makes no wound. An acid weapon keeps its mark on the target without picking the hull's
-  material. Scorch places the lip, core plays the tear, and debris throws fibres, rib chips and ichor. Low quality
-  throws fewer pieces. Enable core, debris and scorch together for this recipe. Off stays the player default.
+  tear with bone chips and one short jet that breaks into drops the same way. Shells, flak and energy, beams, gauss,
+  torpedoes, crits and standalone hits use the same victim palette. A shield block makes no wound. An acid weapon keeps
+  its mark without picking the hull's material. Scorch places the lip, core plays the tear, and debris throws fibres,
+  rib chips and ichor. Low quality throws fewer pieces. Enable core, debris and scorch together for this recipe. Off stays the player default.
 
   The current sheets in `godot/fx/atlases/death/chorus/` are labelled placeholders in the manifest. They prove the
   4 by 4 binding contract, not the final look. The Board runs `tools/blender/vfx/chorus/bake_chorus.bat` on the RTX 5080,

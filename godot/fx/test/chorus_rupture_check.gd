@@ -212,6 +212,33 @@ func _kill(cls: String, cause: String, tell: float, mode := "all") -> void:
 	await _close()
 
 
+func _check_jet_breakup(frame: Image) -> void:
+	# Count readable islands, not single pixels from antialiased edges. The old strokes joined at the root.
+	const EDGE := 64
+	frame.resize(EDGE, EDGE, Image.INTERPOLATE_BILINEAR)
+	var wet := {}
+	for y in EDGE:
+		for x in EDGE:
+			if frame.get_pixel(x, y).a >= 0.40:
+				wet[Vector2i(x, y)] = true
+	var islands := 0
+	for start in wet.keys():
+		if not wet.erase(start):
+			continue
+		var pending: Array[Vector2i] = [start]
+		var area := 0
+		while not pending.is_empty():
+			var p: Vector2i = pending.pop_back()
+			area += 1
+			for step in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+				if wet.erase(p + step):
+					pending.append(p + step)
+		if area >= 3:
+			islands += 1
+	_check(islands >= 3, "ichor flight has a broken silhouette with separate drops (%d islands)" % islands)
+	print("CHORUS_JET islands=", islands)
+
+
 func _run() -> void:
 	var base := LOOK.of("chorus")
 	var style: Dictionary = base.death
@@ -231,6 +258,8 @@ func _run() -> void:
 		for i in 16:
 			var rect := Rect2i(Vector2i(i % 4, i / 4) * tile, Vector2i.ONE * tile)
 			_check(image_data.get_region(rect).detect_alpha() == Image.ALPHA_BLEND, asset + " frame %d has alpha detail" % i)
+		if asset == "ichor_jet":
+			_check_jet_breakup(image_data.get_region(Rect2i(Vector2i(2, 1) * tile, Vector2i.ONE * tile)))
 	var solid := {"shield": 0, "hull": 9, "section": "mid"}
 	var heavy := {"shield": 0, "hull": 29, "section": "mid", "crit": true}
 	for row in [["battery", "battery"], ["gsentry", "flak"], ["turbo", "battery"], ["nlance", "lance"],

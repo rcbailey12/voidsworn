@@ -10,7 +10,7 @@ import bpy
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sheets import FRAMES, pack
+from sheets import FRAMES, ichor_shapes, pack
 
 TILE = 512
 TAU = math.tau
@@ -95,25 +95,9 @@ def tissue_tear(t, channel):
 
 
 def ichor_jet(t, channel):
-    for i in range(6):
-        end = min(0.92, -0.31 + t * 1.37 - i * 0.09)
-        start = -0.83 + max(0, t - 0.59) * (1.12 + i * 0.18)
-        if start >= end:
-            continue
-        pts = []
-        for k in range(8):
-            u = k / 7
-            x = start + (end - start) * u
-            y = -0.085 + ((i % 3 - 1) * 0.27 + i * 0.024) * (x + 0.84) ** 1.16
-            y += 0.038 * math.sin(i + u * 6.4 - t * 7.0)
-            pts.append((x, y, i * 0.014, (1.0 - u * 0.94) * (0.75 + 0.22 * math.sin(u * 13 + i))))
-        tube(f"ichor_ribbon_{i}", pts, 0.077 - i * 0.008, channel, 0.92, 0.22, (0.044, -0.007))
-    for i in range(4):
-        x = -0.42 + t * (1.27 + i * 0.12) - i * 0.12
-        y = (i - 1.8) * t * 0.25 + 0.055
-        if x < 0.86:
-            tube(f"free_drop_{i}", [(x - 0.06, y, 0.02, 0.28), (x, y, 0.02, 1), (x + 0.04, y, 0.02, 0.06)],
-                 0.034 - i * 0.004, channel, 0.89, 0.22, (0.042, -(i - 1.8) * 0.008))
+    for name, points, shade, flow in ichor_shapes(t):
+        radius = max(p[3] for p in points)
+        tube(name, [(x, y, z, r / radius) for x, y, z, r in points], radius, channel, shade, 0.22, flow)
 
 
 def wound_lip(t, channel):

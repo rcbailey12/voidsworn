@@ -118,6 +118,13 @@ void fragment() {
 	ALPHA = body.a;
 #else
 	ALPHA = body.a * (1.0 - smoothstep(0.48, 1.0, t));
+#ifdef ICHOR
+	// The far drops catch less light than the thick, wet neck at the wound.
+	float thin = smoothstep(0.28, 0.95, UV.x);
+	ALBEDO *= mix(1.0, 0.66, thin);
+	SPECULAR *= mix(1.0, 0.44, thin);
+	ALPHA *= mix(1.0, 0.72, thin);
+#endif
 #endif
 }
 """
@@ -138,7 +145,8 @@ static func palette(style: Dictionary) -> Dictionary:
 
 
 static func _material(fx, asset: String) -> ShaderMaterial:
-	var m: ShaderMaterial = fx.mat(SURFACE, 0, "#define LIP\n" if asset == "wound_lip" else "", "Chorus rupture")
+	var defines := "#define LIP\n" if asset == "wound_lip" else ("#define ICHOR\n" if asset == "ichor_jet" else "")
+	var m: ShaderMaterial = fx.mat(SURFACE, 0, defines, "Chorus rupture")
 	for slot in MAPS[asset]:
 		var path := DIR + asset + "_" + str(FILES[slot]) + ".png"
 		if ResourceLoader.exists(path, "Texture2D"):
