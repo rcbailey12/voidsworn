@@ -660,7 +660,7 @@ still lands. Why: Neon's Dec 1 audit
 **The battle-camera read comes from light and relief, not paint (R545, Ryan, Dec 3 2026).** After five contrast pilot
 runs on paint (issue 2569) moved the camera 170 picture by under 1 percent, the read is made by the battle lighting
 (render/look.gd key, fill and ambient, render/look_rim.gd rim light): lit faces and the silhouette catch the sun's side
-and recesses fall into real shadow, so the read moves with the light. The R540 hull surfaces (issue 2851) then add raised
+and recesses fall into real shadow, so the read moves with the light. The hull surfaces Ryan picked on Dec 3 (issue 2851) then add raised
 relief that catches it. Paint stays a gentle support and never paints bands (R523). The lighting pass is judged on real
 battle shots, before and after, at cameras 170 and 26, on ships and effects together, since it changes both.
 
