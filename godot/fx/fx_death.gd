@@ -3348,12 +3348,11 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 				indices.append_array(PackedInt32Array([lo, hi - 1, hi]))
 				hi -= 1
 	var structure := torn and not bool(pc.get("frag", false)) and pc.has("surfs")
-	# Open a glass section onto the authored interior. On a legacy hull, build real recessed decks
-	# and frames with a deep dark backing, not a cap laid over the mouth of the break.
-	var kit := kind == CAP_GLASS and authored and hull_opening
-	if structure and (kind == CAP_GLASS and not authored or kind != CAP_GLASS and authored):
+	# Glass shows the room in front of a recessed backing. Never cover the mouth of an authored glass tear.
+	var kit := false
+	if structure and (authored or kind == CAP_GLASS):
 		kit = _section_kit(cap, pc, outline, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
-	if not kit and (torn or not authored):
+	if not kit and not (kind == CAP_GLASS and authored) and (torn or not authored):
 		# Legacy shells are sealed at the lip. It also closes slivers that cannot fit any interior relief.
 		for i in range(0, indices.size(), 3):
 			_cap_tri(cap, inset[indices[i]], inset[indices[i + 1]], inset[indices[i + 2]], Color(0.9, 0, 0, 1))
@@ -3560,6 +3559,8 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 			# The old hulls have no authored bone; put two curved struts in the membrane opening.
 			if not authored: _section_bone(cap, fit, footprint, rect, narrow)
 			continue
+		# Glasswright decks and frames already come from the authored hull. Add only the backing behind them.
+		if kind == CAP_GLASS and authored: continue
 		var t := narrow * 0.035
 		for level in [0.29, 0.67]:
 			var h := rect.position.y + rect.size.y * float(level)

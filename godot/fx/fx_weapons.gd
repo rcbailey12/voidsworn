@@ -2534,14 +2534,14 @@ static func _impact_flash(fx, target, p: Vector3, n: Vector3, T: float, k: float
 
 
 static func _impact_gas(fx, p: Vector3, n: Vector3, T: float, k: float, col: Color, count: int,
-		size: float, fam: String, alpha: float, response: Dictionary, axis := Vector3.ZERO, surface_src = null) -> void:
+		size: float, fam: String, alpha: float, response: Dictionary, axis := Vector3.ZERO, surface_src = null, surface_frame = null) -> void:
 	if int(response.gas_kind) == 7 and fx.quality != "low":
 		var aim := n if axis.is_zero_approx() else (n + axis.normalized()).normalized()
 		var life := 2.30 if fam == "torp" else 1.18
 		var vapour := PILOT.draw(fx, PILOT.HIT, "smoke", p, aim, T, size * k * fx.unit, life,
 			clampf(alpha * 2.0, 0.36, 0.82), 0.0, false, null, null, aim * 0.25 * k * fx.unit, null, true)
 		if vapour != null:
-			if surface_src != null: fx.record_surface_origin(surface_src, "hit puff", vapour.global_position, _contact_frame(surface_src))
+			if surface_src != null: fx.record_surface_origin(surface_src, "hit puff", vapour.global_position, surface_frame)
 			for j in count:
 				_note(fx, "gas", fam, aim * k * fx.unit, n, life)
 			return
@@ -2550,7 +2550,7 @@ static func _impact_gas(fx, p: Vector3, n: Vector3, T: float, k: float, col: Col
 		return
 	var kind: int = response.gas_kind
 	if kind != 0:
-		_gas_cloud(fx, p, n, T, k, response.get("mist", col), count, size, fam, alpha, kind, axis, GAS_LIFE, surface_src)
+		_gas_cloud(fx, p, n, T, k, response.get("mist", col), count, size, fam, alpha, kind, axis, GAS_LIFE, surface_src, surface_frame)
 
 
 static func _impact_embers(fx, p: Vector3, n: Vector3, T: float, k: float, count: int, fam: String,
@@ -2664,7 +2664,7 @@ static func _throw_sparks(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 # Solid ejecta leaves the same contact as the sparks. The tips of the plume are small and fast;
 # the larger pieces peel off slowly along the surface, with a few loose pieces between them.
 static func _throw_debris(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k: float, count: int, speed: float, size: float,
-		heat: float, fam: String, faction := "metal", macro := false, target = null, surface_origin := false) -> void:
+		heat: float, fam: String, faction := "metal", macro := false, target = null, surface_frame = null) -> void:
 	var response := _response_for(faction)
 	if response.debris == "drop":
 		var tissue: Color = response.tint
@@ -2680,7 +2680,7 @@ static func _throw_debris(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 		return
 	var LYD = LAYERS.mod("debris")
 	if LYD != null:
-		LYD.hit_debris(fx, load("res://fx/fx_weapons.gd"), p, n, axis, T, k, count, speed, size, heat, fam, faction, macro, target, response, surface_origin)
+		LYD.hit_debris(fx, load("res://fx/fx_weapons.gd"), p, n, axis, T, k, count, speed, size, heat, fam, faction, macro, target, response, surface_frame)
 		return
 	var paint: Color = fx.faction_info(faction).fragment_paint
 	# The fragment shader's heated edge is always orange. Glass already has spectral glints.
@@ -2690,7 +2690,8 @@ static func _throw_debris(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 	var pieces := original + extra
 	if pieces <= 0:
 		return
-	var finish := FRAGMENTS.source(target, p, n)
+	var surface_origin := surface_frame is Transform3D
+	var finish := FRAGMENTS.source(target, p, n) if not surface_origin or _pilot_hull_present(target) else {}
 	(fx.pools["plate"] as FRAGMENTS.Pool).bind_finish(finish, fx.now, T + DEBRIS_LIFE.y + 0.025)
 	var shared_state: int = 0
 	for j in pieces:
@@ -2726,7 +2727,7 @@ static func _throw_debris(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 			spin = lerpf(0.75, 2.35, absf(turn * 2.0 - 1.0))
 		var v: Vector3 = _outward(n, aim, 0.34) * speed * speed_share * k
 		var origin := p if surface_origin else p + (n * 0.18 + tangent * (0.26 if lead else 0.11)) * k
-		if surface_origin and target != null: fx.record_surface_origin(target, "hit debris", origin, _contact_frame(target))
+		if surface_origin: fx.record_surface_origin(target, "hit debris", origin, surface_frame)
 		fx.hit_fragment(origin, born, life, v, scale * size * k, fragment_heat,
 			spin if turn >= 0.5 else -spin, drag, paint, profile + variant, lead, finish)
 		_note(fx, "debris", fam, v, n, life)
@@ -2737,7 +2738,7 @@ static func _throw_debris(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 # R303: compact soot peels away from the blast. It never grows into a long-lived pale cloud.
 # Chorus fumes keep kind 20; physical smoke uses the unlit, torn kind 27.
 static func _gas_cloud(fx, p: Vector3, n: Vector3, T: float, k: float, col: Color, count: int, size: float, fam: String,
-		alpha := 0.3, kind := 7, axis := Vector3.ZERO, lifetime := GAS_LIFE, surface_src = null) -> void:
+		alpha := 0.3, kind := 7, axis := Vector3.ZERO, lifetime := GAS_LIFE, surface_src = null, surface_frame = null) -> void:
 	if fx.quality == "low":
 		return
 	var aim: Vector3 = n if axis.length_squared() < 0.01 else _outward(n, axis)
@@ -2752,7 +2753,7 @@ static func _gas_cloud(fx, p: Vector3, n: Vector3, T: float, k: float, col: Colo
 		# Metal soot peels off behind the sparks (the smoke pool draws first). Do not stamp it on the hot centre.
 		var offset: float = fx.rng.randf_range(0.18, 0.30) if shear else fx.rng.randf_range(0.02, 0.10)
 		var origin := p if surface_src != null else p + d * size * offset * k
-		if surface_src != null: fx.record_surface_origin(surface_src, "hit puff", origin, _contact_frame(surface_src))
+		if surface_src != null: fx.record_surface_origin(surface_src, "hit puff", origin, surface_frame)
 		fx.spr(origin, T + (0.08 if shear else 0.035) + j * 0.025, life,
 			soot, alpha if organic else minf(alpha * 1.45, 0.48), s0 * 0.65, s0 * fx.rng.randf_range(1.15, 1.65),
 			27 if shear else kind, v, 0.7)
@@ -2864,7 +2865,8 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 	var LI0 = LAYERS.mod("impact")   # issue 2436 impact layer: the hit's weapon, weight and damage size its baked pieces (R493)
 	if Tg != null and not _old_look(fx) and not tg.get("shield", false) and PILOT.heavy_hit(lk, Tg.faction, hd):
 		var contact := tg.duplicate()
-		var inv: Transform3D = Tg.xf().affine_inverse()
+		var pose: Transform3D = Tg.xf()
+		var inv := pose.affine_inverse()
 		var local: Vector3 = tg.get("lp", inv * (tg["p"] as Vector3))
 		var normal: Vector3 = tg.get("ln", (inv.basis * (tg["n"] as Vector3)).normalized())
 		var site: Dictionary = Tg.hull.contact_surface(local, normal, true)
@@ -2876,10 +2878,10 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 		contact["ln"] = site.n
 		contact["pilot_surface_hit"] = true
 		contact["pilot_cards"] = not PILOT.bindings(PILOT.HIT, "core").is_empty()
+		_set_pilot_contact_frame(contact, pose)
 		# Keep the shield-break beat if the round first opens a shield. _impact_at still owns its timing.
 		var arrival := T + (BREAK_HULL_BEAT if tg.has("through") and tg.get("breaking", false) else 0.0)
 		fx.later(arrival, func l_pilot_impact() -> void:
-			if Tg.gone or not is_instance_valid(Tg.root) or not Tg.root.is_inside_tree(): return
 			_refresh_pilot_contact(Tg, contact)
 			_impact_at(fx, lk, w, Tg, contact, T, col, dir, hd, k, sustain, hero_torp, LI0))
 		return
@@ -2889,13 +2891,20 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 # A kill may start during the shield-break beat. The dying hull still has a pose until it splits;
 # after that, keep the last resolved point rather than dropping the scheduled shot or afterbeat.
 static func _refresh_pilot_contact(target, tg: Dictionary) -> Node3D:
-	if target.gone or target.has_meta("death_hidden") or not is_instance_valid(target.root) or not target.root.is_inside_tree():
-		return null
-	var pose := _contact_frame(target)
+	if not _pilot_hull_present(target): return null
+	_set_pilot_contact_frame(tg, _contact_frame(target))
+	return target._dmg_root
+
+
+static func _pilot_hull_present(target) -> bool:
+	return target != null and not target.gone and not target.has_meta("death_hidden") \
+		and is_instance_valid(target.root) and target.root.is_inside_tree()
+
+
+static func _set_pilot_contact_frame(tg: Dictionary, pose: Transform3D) -> void:
 	tg["surface_frame"] = pose
 	tg["p"] = pose * (tg["lp"] as Vector3)
 	tg["n"] = (pose.basis * (tg["ln"] as Vector3)).normalized()
-	return target._dmg_root
 
 
 static func _contact_frame(target) -> Transform3D:
@@ -2918,11 +2927,14 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	var hull_damage := float(hd.get("hull", 0)) > 0.0
 	var glance := not shield_only and armor_glance(hd)
 	var breaking: bool = bool(tg.get("breaking", false))
+	var pilot_surface: bool = tg.get("pilot_surface_hit", false)
+	# A detached pilot beat still uses the target's palette and size, but has no hull to mark or move.
+	var hull_present := Tg != null and (not pilot_surface or _pilot_hull_present(Tg))
 	if tg.has("through") and breaking:
 		# Let the shield failure read before the hull catches the rest of the shot.
 		T += BREAK_HULL_BEAT
 	# Momentum and the ship's electrical response have separate inputs.
-	if Tg != null:
+	if hull_present:
 		var absorbed := shield_only or (float(hd.get("shield", 0)) > 0.0 and not hull_damage)
 		var imp := _hit_impulse(lk, w, crit and not glance) * (ABSORBED_IMPULSE if absorbed or glance else 1.0)
 		var lhp: Vector3 = tg["lp"] if tg.has("lp") else Tg.xf().affine_inverse() * p
@@ -2948,7 +2960,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	var fraction := 0.0 if breaking else float(hd.get("shieldFraction", -1.0))
 	if not glance and lk == "tendril":
 		THORN.impact(fx, tg, T, col, k, Tg)
-	elif not glance and not beam and lk != "ram" and not tg.get("pilot_surface_hit", false):
+	elif not glance and not beam and lk != "ram" and not pilot_surface:
 		# The projectile's own pop is right at contact. The bubble or hull response develops around it.
 		var size := (1.4 if torp else 0.65) * k
 		var pop_col := _shield_contact_color(Tg) if shield_only else col
@@ -2959,7 +2971,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 			tg["hd"] = hd
 		_shield_impact(fx, lk, w, Tg, tg, T, dir, k, sustain, torp, beam, bio, light, col, fraction, hero_torp)
 		return
-	if tg.has("through") and Tg != null and not breaking:
+	if tg.has("through") and hull_present and not breaking:
 		var th: Dictionary = tg["through"]
 		if lk == "ion":
 			_shield_impact(fx, lk, w, Tg, th, T - 0.02, dir, k, sustain, false, true, false, false, col, fraction)
@@ -2969,7 +2981,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		_ricochet(fx, Tg, p, n, dir, T, k)
 		return
 	# A damaging hull hit leaves the weapon's own mark (R43, fx_breach.marks_for).
-	if hull_damage and Tg != null and tg.has("lp"):
+	if hull_damage and hull_present and tg.has("lp"):
 		var ld: Vector3 = (Tg.xf().basis.inverse() * dir).normalized()
 		var lp0: Vector3 = tg["lp"]
 		var ln0: Vector3 = tg["ln"]
@@ -2981,7 +2993,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		if not Tg.squadron and Tg.weight > 0:
 			var vent_col: Color = Tg.acid_colour() if bio else _penetration_tint(Tg, wound_look, col)
 			_penetration_vent(fx, Tg, lp0, ln0, T + HIT_VENT_DELAY, k * Tg.hit_mark_growth(dealt), vent_col,
-				bio or Tg.faction == "ithar", tg.get("pilot_surface_hit", false))
+				bio or Tg.faction == "ithar", pilot_surface)
 	var matter_k: float = k * sqrt(float(tg.get("gk", 1.0)))
 	if beam:
 		_beam_burn(fx, lk, Tg, tg, T, sustain, col, matter_k, w, dir)
@@ -2997,8 +3009,8 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		_energy_hit(fx, lk, w, Tg, tg, T, col, dir, matter_k)
 	else:
 		_shell_hit(fx, lk, w, Tg, tg, T, col, dir, matter_k)
-	if tg.get("pilot_surface_hit", false):
-		if not Tg.has_meta("death_hidden") and not Tg.gone:
+	if pilot_surface:
+		if hull_present:
 			var width: float = matter_k * load("res://fx/layers/book.gd").size(fx, hd) * 0.75
 			if (not tg.get("pilot_cards", true) or PILOT.draw(fx, PILOT.HIT, "scorch", p, n, T, width, 1.28, 1.0,
 					0.0, false, Tg, Tg._dmg_root, Vector3.ZERO, null, true) == null) and not Tg.dead:
@@ -3011,10 +3023,9 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 			fx.shake(T + CRIT_BEAT, 0.15, p)
 			fx.hit_pause(T + CRIT_BEAT, 2)
 			fx.punch(T + CRIT_BEAT, 0.006, p)
-		elif tg.get("pilot_surface_hit", false):
+		elif pilot_surface:
 			var at := T + CRIT_BEAT
 			fx.later(at, func l_pilot_crit() -> void:
-				if Tg.gone or not is_instance_valid(Tg.root) or not Tg.root.is_inside_tree(): return
 				_refresh_pilot_contact(Tg, tg)
 				_crit(fx, Tg, tg, at, k, col, w))
 		else:
@@ -3061,6 +3072,7 @@ static func _penetration_tint(target, look: String, weapon: Color) -> Color:
 static func _penetration_vent(fx, target, lp: Vector3, ln: Vector3, T: float, k: float, col: Color, light_only: bool, pilot := false) -> void:
 	fx.later(T, func l_penetration_vent() -> void:
 		if target.dead or target.gone or not is_instance_valid(target._dmg_root): return
+		if pilot and not _pilot_hull_present(target): return
 		var p := lp if pilot else lp + ln * 0.06 * k
 		if pilot:
 			# The old VENT_JET draws a bright, straight rod. A short ragged ignition stays at the
@@ -3099,6 +3111,7 @@ static func _shell_hit(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	var tint := _impact_color(response, Tg, Color(0.94, 0.67, 0.33))
 	# Every physical gun gets the same finished sequence, at its own rung of the weapon ladder.
 	var surface: bool = tg.get("pilot_surface_hit", false)
+	var frame = tg.get("surface_frame") if surface else null
 	_staged_hit(fx, Tg, p, T, false, gk, n, px, Color(1, 0.55, 0.15), false, 0.0, 0.0,
 		false, false, Callable(), tg if surface else {})
 	_note(fx, "flash", fam, Vector3.ZERO, n, 0.12, px)
@@ -3109,9 +3122,9 @@ static func _shell_hit(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	if response.debris != "drop":
 		_throw_sparks(fx, p if surface else p + n * 0.15 * k, n, skip, T, k, _spark_faction(Tg), int(round(17.0 * heavy)), 32.0, 0.45, fam)
 	if fam != "flak" or not response.fire_body:
-		_throw_debris(fx, p, n, skip, T, k, int(round(4.0 * heavy)), 11.0, 0.16, 0.7, fam, faction, lk == "macro", Tg, surface)
+		_throw_debris(fx, p, n, skip, T, k, int(round(4.0 * heavy)), 11.0, 0.16, 0.7, fam, faction, lk == "macro", Tg, frame)
 	_impact_gas(fx, p if surface else p + n * 0.3 * k, n, T, k, Color(0.40, 0.38, 0.36), 1 if heavy < 0.9 else 2,
-		1.6 * heavy + 0.6, fam, 0.34, response, skip, Tg if surface else null)
+		1.6 * heavy + 0.6, fam, 0.34, response, skip, Tg if surface else null, frame)
 	_impact_embers(fx, p if surface else p + n * 0.1 * k, n, T + 0.05, k, int(round(6.0 * heavy)), fam, response, Tg)
 	if not surface:
 		_heat_spot(fx, p + n * 0.15 * k, T, k, 0.9 * (1.0 + 0.3 * float(w - 1)), fam, 5.0 + 2.0 * float(w), 2.0, Tg)
@@ -3537,10 +3550,12 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			var origin := centre
 			var normal := n
 			var anchor: Node3D
+			var frame = null
 			if not surface_hit.is_empty():
 				anchor = _refresh_pilot_contact(src, surface_hit)
 				origin = surface_hit["p"]
 				normal = surface_hit["n"]
+				frame = surface_hit["surface_frame"]
 			if not body:
 				# The envelope includes the bloom beyond the quad. The body stays inside that footprint.
 				permit.soft = not fx.flash_at(origin, T, extent / fx.unit, flash_px, life, src != null and not torpedo, hero)
@@ -3551,16 +3566,16 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			var lift: bool = permit.lift
 			var duration: float = (0.30 if energy else (0.65 if torpedo else 0.46)) if body else (1.2 if lift else ((0.50 if torpedo else 0.42) if soft else life))
 			if not surface_hit.is_empty():
-				fx.record_surface_origin(src, "hit fireball" if body else "hit flash", origin, surface_hit["surface_frame"])
+				fx.record_surface_origin(src, "hit fireball" if body else "hit flash", origin, frame)
 			if not surface_hit.is_empty() and surface_hit.get("pilot_cards", true):
 				var width := (body_px if body else flash_px) * DEATH.STAGING_UNITS_PER_PIXEL
 				var pic := PILOT.draw(fx, PILOT.HIT, "core" if body else "flash", origin, normal, at, width,
-					duration, (1.4 if body else 2.8), 0.0, soft, src, anchor, Vector3.ZERO, null, true)
+					duration, (1.4 if body else 2.8), 0.0, soft, src, anchor, Vector3.ZERO, frame, true)
 				if pic != null: return
 			if body:
 				var LYC = preload("res://fx/fx_layers.gd").mod("core")   # issue 2419: the core layer's fire body (off: nothing)
 				if LYC != null:
-					LYC.hit_body(fx, src, origin, normal, at, duration, body_px, soft, (1.0 if soft else 3.8), contact, energy, flash_px)
+					LYC.hit_body(fx, src, origin, normal, at, duration, body_px, soft, (1.0 if soft else 3.8), contact, energy, flash_px, frame)
 					return
 			var mi: MeshInstance3D = fx.picture("impact|" + rel, func() -> ShaderMaterial: return hull_impact_material(fx, rel),
 				"fx_staged_body" if body else "fx_staged_flash")
@@ -3594,7 +3609,7 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 				var LY = LAYERS.mod("flash")
 				if LY != null:
 					LY.hit(fx, mi, p if surface_hit.is_empty() else origin, normal, origin, at, flash_px, 0.98 if soft else 1.35, soft, contact)
-			fx.record_spawn(src, p if surface_hit.is_empty() else origin)
+			fx.record_spawn(src, p if surface_hit.is_empty() else origin, false, frame)
 			fx.later(at + duration + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
 		)
 
@@ -3642,9 +3657,10 @@ static func _crit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, w := 2
 	# tinted contact pass, never the raw orange bake, the warm glass ricochet tint, or the heated metal vent.
 	var glow: Color = Tg.fac.damage_glow if Tg != null else col
 	var surface: bool = tg.get("pilot_surface_hit", false)
+	var frame = tg.get("surface_frame") if surface else null
 	if surface:
 		_staged_hit(fx, Tg, p, T, false, k, n, 40.0, glow, false, 0.25, 0.0, true, false, Callable(), tg)
-		_impact_gas(fx, p, n, T + 0.05, k, glow, 1, 2.1, "shell", 0.28, response, Vector3.ZERO, Tg)
+		_impact_gas(fx, p, n, T + 0.05, k, glow, 1, 2.1, "shell", 0.28, response, Vector3.ZERO, Tg, frame)
 	elif response.get("hot_plate", false):
 		_impact_flash(fx, Tg, p, n, T, k, 6.0 * k, 0.25, glow, 40.0, response, 0.5 * k)
 		_impact_gas(fx, p + n * 0.1 * k, n, T + 0.05, k, glow, 1, 2.1, "shell", 0.28, response)
@@ -3656,7 +3672,7 @@ static func _crit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, w := 2
 		fx.spr(p + n * 0.75 * k, T + 0.04, 0.34, glow, 2.1, 2.0 * k, 0.7 * k, 13, n * 2.0 * k, 0.0, 0.0, 0.0, 25.0)
 	if with_sparks and response.debris != "drop":
 		_throw_sparks(fx, p, n, n, T, k * 1.2, _spark_faction(Tg), 10, 18.0, 0.8, "shell")
-	_throw_debris(fx,p,n,n,T,k,3,8.0,0.2,0.8,"shell",Tg.faction if Tg != null else "metal",false,Tg,surface)
+	_throw_debris(fx, p, n, n, T, k, 3, 8.0, 0.2, 0.8, "shell", Tg.faction if Tg != null else "metal", false, Tg, frame)
 	fx.light(p+n*2.0*k,T,0.3,7.5,glow,0)
 	fx.shake(T,0.15,p); fx.hit_pause(T,2); fx.punch(T,0.006,p)
 

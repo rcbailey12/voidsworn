@@ -301,7 +301,7 @@ static func big_core(fx, s, p: Vector3, frame, tier: String, away_w: Vector3, wr
 # The fire body of a staged hit (torpedo, shell), in place of the baked impact picture: the same pool name
 # (fx_staged_body), clock, size and intensity values, so the hit recipe checks read it the same way.
 static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: float, body_px: float, soft: bool, power: float,
-		contact: Color, energy: bool, flash_px := 0.0) -> void:
+		contact: Color, energy: bool, flash_px := 0.0, frame = null) -> void:
 	var mode := _mode(src) if src != null else FLAME
 	# r4 (Neon on issue 2443): an Eclipse hull hit keeps its body (hit_recipe_check expects one for deathless) but in its own
 	# guttering violet-white core, never flame (Eclipse never-list, deaths_and_hits.md)
@@ -316,7 +316,7 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 	# r4 (Neon on issue 2443): the body stays inside the footprint its parent flash booked with fx.flash_at
 	var booked: float = flash_px * DEATH.STAGING_UNITS_PER_PIXEL if flash_px > 0.0 else INF
 	world = minf(world, booked)
-	var mi := _body(fx, src, centre, at, life, world, body_px * 0.8, "fx_staged_body", mode, n, cols[0], cols[1], soot, soft, power)
+	var mi := _body(fx, src, centre, at, life, world, body_px * 0.8, "fx_staged_body", mode, n, cols[0], cols[1], soot, soft, power, frame)
 	# the checks read the clock and power the baked body would have had. The punch (below) only brightens a booked, bright
 	# hit: a soft or refused one runs calm in the shader, where punch has no effect
 	var m := mi.material_override as ShaderMaterial
