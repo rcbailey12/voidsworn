@@ -166,7 +166,7 @@ func _split_replay() -> void:
 	fx.setup({"seed": 2388, "quality": "low", "camera": null, "shake": 0.0, "death_story": "off"})
 	fx.kill_slowmo = false
 	var first := await _five_section_kill(fx, world, 1.0)
-	fx.step(2.0)
+	fx.step(DEATH.SPLIT_GAS_MAX_LIFE + 0.1)
 	var first_gens := {}
 	for plume: MeshInstance3D in first.get("cards", []):
 		var returned := not plume.is_queued_for_deletion() and plume.get_parent() == fx and not plume.visible
@@ -195,7 +195,7 @@ func _split_replay() -> void:
 			# Borrow a returned card before its previous timer runs. That timer must not even move the new attachment.
 			var borrowed: MeshInstance3D = fx.picture(GAS_KIND, Callable(), "BorrowedSplitGas")
 			borrowed.reparent(world, false)
-			fx.step(2.0)
+			fx.step(DEATH.SPLIT_GAS_MAX_LIFE + 0.1)
 			check(borrowed.get_parent() == world and borrowed.visible, "a stale gas timer leaves the next use attached and visible")
 			borrowed.reparent(fx, false)
 			fx.free_picture(weakref(borrowed), int(borrowed.get_meta("pic_gen")))
@@ -237,7 +237,7 @@ func _five_section_kill(fx, world: Node3D, at: float) -> Dictionary:
 			for event: Dictionary in wreck["cut_events"]: opened[event["section"]] = event["t"]
 			for node: Node3D in wreck["nodes"]:
 				var i := int(node.get_meta("piece_i"))
-				for child in node.get_children():
+				for child in DEATH._split_gas_cards(node):
 					if child.get_meta("fx_picture_kind", "") != GAS_KIND or child in cards: continue
 					var plume := child as MeshInstance3D
 					var mat := plume.material_override as ShaderMaterial
@@ -396,7 +396,7 @@ func _split_gas_probe(fx, s, job: Dictionary, tag: String, snap_time := INF) -> 
 		if w["id"] != s.id: continue
 		for node: Node3D in w["nodes"]:
 			var piece := int(node.get_meta("piece_i"))
-			for child in node.get_children():
+			for child in DEATH._split_gas_cards(node):
 				if child.get_meta("fx_picture_kind", "") != "split_gas": continue
 				var plume := child as MeshInstance3D
 				var mat := plume.material_override as ShaderMaterial
@@ -411,8 +411,10 @@ func _split_gas_probe(fx, s, job: Dictionary, tag: String, snap_time := INF) -> 
 					var n: Vector3 = seam["n"]
 					if absf(DEATH._break_f(seam, p)) <= s.hull.L * 0.07 and axis.dot(n) * (1.0 if i == piece else -1.0) > 0.25:
 						near_open = true
-				check(near_open and dims.y > dims.x * 2.0 and float(mat.get_shader_parameter("core_power")) == 0.0,
-					"%s: gas is narrow, cold and points into a real open crack" % tag)
+				check(near_open and dims.y > dims.x * 2.0 and float(mat.get_shader_parameter("density")) > 0.0,
+					"%s: gas is narrow, dense and points into a real open crack" % tag)
+				check(mat.get_shader_parameter("split_stream") == true,
+					"%s: the real hull's torn faces use rooted gas playback" % tag)
 				densities[mat.get_shader_parameter("density")] = true
 				positions[plume] = plume.global_position
 				pieces[piece] = true
