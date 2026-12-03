@@ -26,6 +26,7 @@ jobs:
           sparse-checkout: |
             .github/workflows
             contrib/opus/tools/stale_work.js
+            tools/ci
           sparse-checkout-cone-mode: false
       - name: Sweep
         env:

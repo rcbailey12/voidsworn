@@ -11,8 +11,8 @@ extends RefCounted
 #     tidal  the Hollow Sun's pull: a white-gold flare on the sunward edge and spall drawn toward the star
 #     dark   a burnout: corridor lights stutter out over about 2 s, one emergency beacon blinks, a slow dead drift
 #   faction beat (at the break, big hulls): Sunward ember ticks on the hot seams for 4 to 6 s, Navy blackout on one frame,
-#     Hullbreaker tether snap with scrap and late cook-offs, Glasswright fracture web in the tell and light shafts at the
-#     split, Eclipse inward snap, Chorus twitches
+#     Hullbreaker tether snap with scrap and late cook-offs, Glasswright fracture web in the tell, Eclipse inward snap,
+#     Chorus twitches
 #   small hulls (frigates, destroyers): one of four seeded archetypes, see ARCH_*
 #   strike craft: a 0.35 s smoky corkscrew and two faction flecks
 #   afterlife: a big wreck gives 2 or 3 quiet micro pops (ember or vent) over the 10 s after it settles (from issue 1587)
@@ -361,7 +361,12 @@ static func on_break(fx, s, wreck: Dictionary, cause: String, center: Vector3, x
 		match s.faction:
 			"voidsworn": _embers(fx, s, nodes, T)
 			"corsair": _tether(fx, s, wreck, nodes, T)
-			"ithar": _shafts(fx, s, center, T)
+			"ithar":
+				# Issue 2814: no shafts across empty space. Keep the old draws so the rest of the death stays seeded.
+				# Each of the four shafts drew two direction values and, only with flash off, one ribbon seed.
+				var shaft_draws := 8 if preload("res://fx/fx_layers.gd").on("flash") else 12
+				for j in shaft_draws:
+					fx.rng.randf()
 			"deathless": _implode(fx, s, center, T)
 			"chorus": _twitch(fx, s, nodes, T)
 		if s.faction != "chorus":
@@ -489,18 +494,6 @@ static func _hold(wreck: Dictionary, nd: Node3D, held: bool) -> void:
 	if not held: nd.remove_meta("tether_v")
 	if rb != null: rb.linear_velocity = out
 	elif not entry.is_empty(): entry["vel"] = out
-
-
-# Glasswrights: soft prismatic shafts of light out of the split, no fire and no smoke.
-static func _shafts(fx, s, center: Vector3, T: float) -> void:
-	note(s, "shafts")
-	var L: float = s.hull.L
-	var cols := [Color(1.0, 0.75, 0.8), Color(0.75, 1.0, 0.85), Color(0.75, 0.82, 1.0), Color(1.0, 0.95, 0.75)]
-	var no_ribs: bool = preload("res://fx/fx_layers.gd").on("flash")   # issue 2419: the flash layer drops the straight shafts
-	for j in 4:
-		var d: Vector3 = (fx.rdir() + Vector3.UP * 0.8).normalized()
-		if no_ribs: continue   # the draw above still runs, so the other layers' random numbers do not move
-		fx.rib(center, d, L * 0.5, T + j * 0.05, 0.9, cols[j], 0.6, L * 0.02 / maxf(fx.unit, 1e-4), L * 0.002 / maxf(fx.unit, 1e-4), 0)
 
 
 # Eclipse: the violet core gutters and snaps inward, a tight dark implosion (the scene dim stays in fx_death, Eclipse only).

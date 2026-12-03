@@ -22,8 +22,8 @@ Ryan, Nov 11 (R189, R190). A rule nobody can give a reason for does not go in th
 playbook, RECIPE.md, AGENTS.md). Why: rulings filed in FINDINGS never reached the documents builders read (R209, R211). Set:
 Ryan, Nov 11 (R214). FINDINGS stays as the dated history; this book is the live source. Each FINDINGS row from R281 on
 says where it landed ("landed in <repo path>") or says "one-off job decision"; the memory lint
-(contrib/opus/tools/memory_lint_tests.js) fails a row that says neither, so a ruling cannot sit in FINDINGS alone (R291,
-issue 890).
+(contrib/opus/tools/memory_lint_tests.js) fails a row that says neither (R291, issue 890).
+Starting with FINDINGS ruling 537, landing alone is not enough for a process rule. Name an enforcer (`Enforced by: <path or test>`), a code issue (`Code: #<issue>`), or an expiry (`Expires: yyyy-mm-dd`) (issue 2789).
 
 0.3 **Which document wins.** This book; then the playbook for the area; then AGENTS.md; then briefs. HANDOFF.md and LOOP.md
 win for current status only. Between two of Ryan's rulings the later one wins, and the entry here is edited, never only a new
@@ -794,19 +794,18 @@ Why: a fixture typed by hand let 137 checks pass while real play was broken (R15
 
 12.3 **Every push to an agent branch runs the checks once; every test script under godot/**/test/ has its line in
 godot/tools/ci/godot_checks.txt.** Why: a missing test must fail loudly (PR 400). Set: Board. Ids: handoff-07, loop-10.
-A push that changes only .md files and pictures under docs/, contrib/ or the repo root (tools/ci/docs_only.js) runs the
-standing checks and skips the four Godot jobs; the "All checks" job gives every run one mark, and a merge conflict with
-main fails the run. Why: docs-only review pushes ran 45 runner-minutes of Godot work for nothing (audit GH-03, issue 1487).
-Real-hull coverage is reported as skipped when the hulls are absent. Once the Board applies the R466 workflow patch, each run
-pins main once, keeps the rules safety net on PR heads and main, and fails `All checks` on branches without proof of the exact
-open PR head. The rollout and proof are in [issue 2341's hand-off](ci/checks_trust_2341.md).
-On a job branch the "What changed" job also picks the slow checks from the merge-base diff plus the paths the merged
-tree changes (tools/ci/select_checks.js
-lists every input): the rules safety net and the Godot rules job run only when godot/rules/, godot/campaign/ or another
-file they read changes (Godot game shard 1 then runs the campaign read checks), and the PC tool tests and naming lint rows
-run only when their own inputs change. Main, a hand run without a base, a non-main base and any change to .github/ or the
-selection run everything; each skip prints its reason, and `All checks` accepts a skipped job only when that plan said
-so. Why: only 21 of 83 merges Nov 27 to 29 touched the rules, yet every PR paid 11 to 14 minutes (issue 2383).
+A push that changes only docs and pictures (tools/ci/docs_only.js) runs the standing checks and skips the four Godot
+jobs. On main that requires a proved diff from the push's previous SHA. If that cannot be proved, main runs every check.
+Why: docs-only pushes ran 45 runner-minutes of Godot work for nothing (audit GH-03, issues 1487 and 2787).
+Real-hull coverage is reported as skipped when the hulls are absent. `tools/ci/plan.js` routes branches for both
+workflows, pins main once and produces all job and skip decisions. A conflict with pinned main fails the run. Without
+proof of an exact open PR head outside main, the Godot jobs are skipped and `All checks` fails (R466).
+For a verified PR, the planner uses the merge-base diff plus the paths the merged tree changes. `tools/ci/select_checks.js`
+lists the inputs for the rules jobs, standing rows and game areas. An area plan can skip game shards, and the first selected
+shard runs the seeded bot battle and the campaign reads when the rules jobs skip. Set `GODOT_CHANGED_AREA_CHECKS=0` to use
+all game shards for code changes. A hand run without a base, a non-main base and changes to .github/ or the selection run
+everything for a verified PR. `All checks` accepts a skipped job only if the plan waived it. Why: only 21 of 83 merges
+Nov 27 to 29 touched rules, yet every PR paid 11 to 14 minutes (issue 2383).
 
 12.4 **A rules or data change is made in Godot only and passes the saved-results checks (3.1); a pull request that updates
 the saved results says why each changed battle or run moved.** Why: the oracle copies drifted (R155); the browser twin is

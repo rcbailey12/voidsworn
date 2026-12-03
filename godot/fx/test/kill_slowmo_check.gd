@@ -105,10 +105,10 @@ func _play(cls: String, size: float, on: bool, skip_at := -1.0, flagship := fals
 					_check(is_equal_approx(float(mat.get_shader_parameter("intensity")), 1.8 if on else 0.9)
 						and bool(mat.get_shader_parameter("fade_soft_opacity")), "capital reactor peaks at 1.8, with a dim transparent soft path")
 				else:
-					_check(is_equal_approx(float(mat.get_shader_parameter("min_pixels")), 302.0)
-						and is_equal_approx(float(mat.get_shader_parameter("read_pixels")), 178.0)
+					_check(is_equal_approx(float(mat.get_shader_parameter("min_pixels")), float(DEATH.CORE_FLASH_PX["cruiser"]))
+						and is_equal_approx(float(mat.get_shader_parameter("read_pixels")), float(DEATH.CORE_READ_PX["cruiser"]))
 						and is_equal_approx(float(mat.get_shader_parameter("intensity")), 6.0),
-						"a cruiser-class flagship still uses its full cruiser core card")
+						"a cruiser-class flagship still uses its cruiser core card, not the capital reactor")
 		if skip_at >= 0.0 and absf(real_t - skip_at) < 0.5 / 60.0:
 			fx.skip_death_slowmo()
 		if fx._death_slow_left > 0.0:

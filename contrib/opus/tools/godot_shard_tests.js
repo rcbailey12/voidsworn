@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
-const { trustTexts, runBlock } = require('./workflow_patch_fixture');
+const { trustTexts, runBlock, PLAN_COMMAND } = require('./workflow_patch_fixture');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const SCRIPT = path.join(ROOT, 'godot/tools/ci/run_checks.sh');
@@ -32,14 +32,15 @@ const scriptOf = l => l.split('|')[1];
 const stepLines = headless.filter(l => l.split('|')[2].startsWith('step:')).map(scriptOf);
 assert.ok(headless.length > 50, 'godot_checks.txt has fewer headless lines than expected');
 
-// The workflow's shard count, read from its matrix, so a change there is exercised here.
+// The rollout switches from a literal matrix to the planner's matrix. Verify timing coverage either way.
 const wf = trustTexts().get('checks.yml');
+const dynamic = wf.includes(PLAN_COMMAND);
 const m = /shard: \[([0-9, ]+)\]/.exec(wf);
-assert.ok(m, 'checks.yml godot-game has no shard matrix');
-const shards = m[1].split(',').map(s => Number(s.trim()));
+const shards = dynamic ? JSON.parse(require('../../../tools/ci/plan').makePlan({ main: true }).outputs.game_shards)
+  : m[1].split(',').map(s => Number(s.trim()));
 const wfCount = shards.length;
 assert.deepEqual(shards, Array.from({ length: wfCount }, (_, i) => i + 1), 'the matrix must list shards 1 to n');
-assert.ok(new RegExp('SHARD: \\$\\{\\{ matrix\\.shard \\}\\}/' + wfCount).test(wf), 'the list step must pass SHARD=<shard>/' + wfCount);
+if (!dynamic) assert.ok(new RegExp('SHARD: \\$\\{\\{ matrix\\.shard \\}\\}/' + wfCount).test(wf), 'the list step must pass SHARD=<shard>/' + wfCount);
 
 function cover(n, extra) {
   const seen = new Map();
@@ -110,7 +111,7 @@ for (const file of unionFiles) {
 const conflictLeft = treeCommit(['ordinary.txt'], 'left', base);
 const conflictRight = treeCommit(['ordinary.txt'], 'right', base);
 assert.match(fixtureGit(1, 'merge-tree', '--write-tree', conflictLeft, conflictRight), /CONFLICT.*ordinary\.txt/);
-{
+if (!dynamic) {
   // Execute the proposed changes job against real refs, including one that is
   // behind main rather than exactly at its tip.
   const step = runBlock(wf, '- name: Docs only, or code too?', 10);
