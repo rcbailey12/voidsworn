@@ -66,14 +66,17 @@ vec3 hs_blackbody_color(float u) {
 	return mix(c, cool, smoothstep(0.30, 1.0, u));
 }
 
-// Shared relativistic Doppler beaming: approaching limb brightens and shifts hotter/whiter;
-// receding limb dims and reddens while staying on Voidsworn's warm ember brand.
-vec3 hs_apply_doppler(vec3 c, float dop, float strength) {
-	float beam = pow(clamp(1.0 + 0.55 * strength * dop, 0.34, 1.82), 2.1);
-	c *= beam;
+// Shared colour shift stays within the Sun's ember look.
+vec3 hs_doppler_tint(vec3 c, float dop, float strength) {
 	c = mix(c, c * vec3(0.84, 0.96, 1.20), clamp(dop, 0.0, 1.0) * 0.35 * strength);
 	c = mix(c, c * vec3(1.12, 0.78, 0.62), clamp(-dop, 0.0, 1.0) * 0.35 * strength);
 	return c;
+}
+
+// Analytic Doppler look for the map, podium, Low and cubemap.
+vec3 hs_apply_doppler(vec3 c, float dop, float strength) {
+	float beam = pow(clamp(1.0 + 0.55 * strength * dop, 0.34, 1.82), 2.1);
+	return hs_doppler_tint(c * beam, dop, strength);
 }
 
 // Shared razor photon-ring profile: tight pixel-aware core plus restrained inner optical halo.
@@ -193,9 +196,21 @@ float hs_n2(vec2 p) {
 		mix(hs_h2(i + vec2(0.0, 1.0)), hs_h2(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 
+// Circular orbital speed projected onto the photon direction. The conserved axial
+// impact parameter keeps the approaching limb on the same side in every lensed image.
+// In units r_s = 1, the Schwarzschild lapse times orbital speed is sqrt(0.5 / r).
+float hs_disc_los_speed(float axial_impact, float r) {
+	return 0.70710678 * axial_impact / (r * sqrt(r));
+}
+
+// Relative to the transverse ray at the same radius. Cap the shift for the game's HDR budget.
+float hs_disc_frequency_ratio(float los_speed, float strength) {
+	return 1.0 / (1.0 - clamp(los_speed * strength, -0.40, 0.18));
+}
+
 // Evaluate accretion disc emission and optical opacity at polar disc hit (r_hit, phi_hit).
 void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
-		float dop, float grazing, float disc_t, bool use_tex, float pixel_footprint,
+		float dop, float grazing, float disc_t, int disc_quality, float pixel_footprint,
 		out vec3 emit_out, out float alpha_out) {
 	float u = clamp((r_hit - r_in) / max(r_outer - r_in, 1e-4), 0.0, 1.0);
 	float inner_edge = smoothstep(0.0, 0.055, u);
@@ -216,24 +231,28 @@ void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
 	float lane = 0.0;
 	float micro = 0.5;
 	float fine_structure = 1.0;
-	if (use_tex) {
+	if (disc_quality >= 2) {
 		// All plane crossings use the same shearing plasma, so the far-side arches carry the same
 		// orbiting filaments as the front disc. Sample two radial scales with long azimuthal strokes.
 		// Use the ray's footprint for mip selection. Screen derivatives are not valid inside
 		// divergent geodesic crossings and would produce seams at the wrapped azimuth.
 		float orbit = phi_s * (1.0 / 6.28318530718);
-		vec2 uv1 = vec2(orbit + log_r * 0.51, u * 1.55);
-		vec2 uv2 = vec2(orbit * 2.0 + log_r * 0.96 + 0.31, u * 4.1 + 0.17);
+		vec2 uv1 = vec2(orbit + log_r * 0.49, u * 1.03);
 		float footprint = pixel_footprint * 512.0 / (max(r_outer - r_in, 0.1) * max(1.0 - grazing, 0.38));
 		float mip = log2(max(footprint, 1e-4));
 		vec4 t1 = textureLod(hs_disc_tex, uv1, max(mip + 0.63, 0.0));
+		// Broad eddies bend the finer filaments across radii so they don't trace even rings.
+		vec2 warp = vec2(t1.g - 0.5, t1.g - t1.a);
+		vec2 uv2 = vec2(orbit * 2.0 + log_r * 0.96 + 0.31, u * 2.8 + 0.17) + warp * vec2(0.13, 0.60);
 		vec4 t2 = textureLod(hs_disc_tex, uv2, max(mip + 2.04, 0.0));
-		fil = mix(t1.r, t2.r, 0.42);
-		eddy = mix(t1.g, t2.g, 0.35);
-		lane = smoothstep(0.23, 0.69, max(t1.b, t2.b * 0.76));
+		fil = mix(t1.r, t2.r, 0.72);
+		eddy = mix(t1.g, t2.g, 0.46);
+		lane = smoothstep(0.22, 0.72, t1.b * (0.50 + t2.g * 0.40) + t2.b * 0.46);
 		micro = t2.a;
-		float braid = smoothstep(0.16, 0.63, t1.a * 0.32 + t2.a * 0.68);
-		fine_structure = mix(0.61, 1.0, braid);
+		float braid = smoothstep(0.17, 0.76, t1.g * 0.46 + t2.a * 0.54);
+		fine_structure = mix(0.48, 1.0, braid);
+		// Soften the luminous inner edge at different radii in each eddy. The separate photon ring stays sharp.
+		radial_env = smoothstep(0.0, mix(0.07, 0.18, eddy), u) * outer_edge * outer_edge;
 	} else {
 		float p1 = hs_n2(vec2(phi_s * 3.0 + log_r * 5.0, u * 6.0));
 		float p2 = hs_n2(vec2(phi_s * 6.0 - log_r * 4.0, u * 12.0 + 3.1));
@@ -250,8 +269,13 @@ void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
 
 	// Blackbody temperature ramp with subtle hot filament highlight
 	float temp_u = clamp(u * 1.05 - 0.10 * fil * (1.0 - u), 0.0, 1.0);
-	if (use_tex) {
+	if (disc_quality >= 2) {
 		temp_u = clamp(temp_u + lane * u * 0.12 - micro * 0.09 * (1.0 - u), 0.0, 1.0);
+	}
+	float shift = 1.0;
+	if (disc_quality > 0) {
+		shift = hs_disc_frequency_ratio(dop, hs_doppler);
+		temp_u = clamp(temp_u - 0.45 * (shift - 1.0), 0.0, 1.0);
 	}
 	vec3 c = hs_blackbody_color(temp_u);
 	// Spread light over the wider image without painting a bright orange band.
@@ -260,7 +284,12 @@ void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
 	c *= radial_lum;
 	// Slight optical thickening when disc is viewed near edge-on
 	c *= 1.0 + 0.42 * grazing * grazing;
-	c = hs_apply_doppler(c, dop, hs_doppler);
+	if (disc_quality > 0) {
+		// Specific intensity scales as frequency cubed. Faster gas shifts toward the hot ivory end.
+		c = hs_doppler_tint(c * (shift * shift * shift), (shift - 1.0) * 3.0, 1.0);
+	} else {
+		c = hs_apply_doppler(c, dop, hs_doppler);
+	}
 	// Compress only the highlight, preserving hue and the approaching limb.
 	float peak = max(c.r, max(c.g, c.b));
 	c *= min(1.0, 1.28 / max(peak, 1e-4));
@@ -293,7 +322,7 @@ void hs_eval_analytic(vec2 q, float theta_shadow, float spx, float disc_t, bool 
 	bool is_front = q.y < 0.0;
 	if (is_front && r_eq > 1.05 && r_eq < r_outer_norm) {
 		vec3 de; float da;
-		hs_eval_disc_sample(r_eq, 1.05, r_outer_norm, atan(eq.y, eq.x), dop_x, 1.0 - sin_t, disc_t, false, 0.0, de, da);
+		hs_eval_disc_sample(r_eq, 1.05, r_outer_norm, atan(eq.y, eq.x), dop_x, 1.0 - sin_t, disc_t, 0, 0.0, de, da);
 		acc += trans * de;
 		trans *= (1.0 - da);
 	}
@@ -317,7 +346,7 @@ void hs_eval_analytic(vec2 q, float theta_shadow, float spx, float disc_t, bool 
 	// Back half of equatorial disc
 	if (!is_front && r_eq > 1.05 && r_eq < r_outer_norm) {
 		vec3 de; float da;
-		hs_eval_disc_sample(r_eq, 1.05, r_outer_norm, atan(eq.y, eq.x), dop_x, 1.0 - sin_t, disc_t, false, 0.0, de, da);
+		hs_eval_disc_sample(r_eq, 1.05, r_outer_norm, atan(eq.y, eq.x), dop_x, 1.0 - sin_t, disc_t, 0, 0.0, de, da);
 		acc += trans * de;
 		trans *= (1.0 - da);
 	}
@@ -366,6 +395,7 @@ void hs_eval_geodesic(vec2 q, float theta_shadow, float spx, float disc_t,
 	vec3 disc_n = vec3(0.0, ct, st);
 	vec3 disc_u = vec3(1.0, 0.0, 0.0);
 	vec3 disc_v = vec3(0.0, -st, ct);
+	float axial_impact = b_vec.x * ct;
 
 	vec3 acc = vec3(0.0);
 	float trans = 1.0;
@@ -403,12 +433,10 @@ void hs_eval_geodesic(vec2 q, float theta_shadow, float spx, float disc_t,
 				float u_h = dot(p_hit, disc_u);
 				float v_h = dot(p_hit, disc_v);
 				float phi_h = atan(v_h, u_h);
-				// Orbital velocity tangent in disc plane (prograde: right side approaching camera -> matches campaign map!)
-				vec3 tang = normalize(v_h * disc_u - u_h * disc_v);
-				float dop = dot(tang, -vel_mid);
+				float dop = hs_disc_los_speed(axial_impact, r_hit);
 				float graz = 1.0 - abs(dot(disc_n, vel_mid));
 				vec3 de; float da;
-				hs_eval_disc_sample(r_hit, r_isco, r_disc_outer, phi_h, dop, graz, disc_t, hs_quality >= 2, px_b, de, da);
+				hs_eval_disc_sample(r_hit, r_isco, r_disc_outer, phi_h, dop, graz, disc_t, hs_quality, px_b, de, da);
 				// Slightly sharpen secondary/lensed crossings (which pass over/under the hole)
 				acc += trans * de;
 				trans *= (1.0 - da);

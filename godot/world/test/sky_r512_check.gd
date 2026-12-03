@@ -418,6 +418,9 @@ func _check_shaders_and_assets() -> void:
 		and _uses_shared(shared_lens, ["hs_blackbody_color(u)", "hs_apply_doppler(c,",
 			"hs_photon_ring_profile(ts -", "0.011 / fw_ts"]),
 		"render bodies call the shared palette, Doppler and ring, and 3D ring energy is bounded at wide zoom")
+	_check(_uses_shared(SKY.SKY_PREVIEW, ["hs_disc_los_speed(axial_impact, r_hit)", "hs_disc_frequency_ratio(dop, hs_doppler)",
+			"hs_eval_disc_sample(r_hit, r_isco, r_disc_outer, phi_h, dop, graz, disc_t, hs_quality,", "shift * shift * shift"]),
+		"geodesic disc crossings drive the palette shift and cubic beaming from signed orbital motion")
 
 	# Verify actual podium build_hollow_sun_backdrop() binds the shared Hollow Sun shaders.
 	var penv := Environment.new()
@@ -810,6 +813,28 @@ func _check_lens_profile() -> void:
 		"background lens rejoins the unbent sky smoothly before the glow boundary")
 
 
+func _check_disc_beaming() -> void:
+	var velocity := Expression.new()
+	var ratio := Expression.new()
+	var velocity_body := HS.SKY_HOLLOW_SUN.get_slice("float hs_disc_los_speed(float axial_impact, float r) {\n\treturn ", 1).get_slice(";", 0)
+	var ratio_body := HS.SKY_HOLLOW_SUN.get_slice("float hs_disc_frequency_ratio(float los_speed, float strength) {\n\treturn ", 1).get_slice(";", 0)
+	var parsed := velocity.parse(velocity_body, ["axial_impact", "r"]) == OK and ratio.parse(ratio_body, ["los_speed", "strength"]) == OK
+	_check(parsed, "disc beaming is sampled from the actual sky shader")
+	if not parsed:
+		return
+	var near_speed: float = velocity.execute([3.0, 4.0])
+	var far_speed: float = velocity.execute([3.0, 8.0])
+	var strength := float(HS.stage_spec(3)["doppler"])
+	var blue: float = ratio.execute([near_speed, strength])
+	var red: float = ratio.execute([-near_speed, strength])
+	var neutral: float = ratio.execute([0.0, strength])
+	var slow_blue: float = ratio.execute([far_speed, strength])
+	var max_blue: float = ratio.execute([1.0, 1.0])
+	_check(is_equal_approx(neutral, 1.0) and red < 1.0 and 1.0 < slow_blue and slow_blue < blue
+		and pow(blue / red, 3.0) >= 2.0 and pow(max_blue, 3.0) < 1.9,
+		"HS3 approaching gas beams at least twice the receding intensity at matched radii, with a bounded highlight")
+
+
 # Headless Godot cannot read sky pixels. Run the scalar/vector math from the actual shader field on the CPU,
 # using the same value noise kernel. Keep the cone falloff out of the measurement so it cannot hide a grid.
 func _veil_sampler(body: String) -> Callable:
@@ -996,6 +1021,7 @@ func _run() -> void:
 	_check_seeded_dome()
 	await _check_seeded_hud()
 	_check_lens_profile()
+	_check_disc_beaming()
 	_check_veil_periodicity()
 	_check_banding_1502()
 	_check_shaders_and_assets()
