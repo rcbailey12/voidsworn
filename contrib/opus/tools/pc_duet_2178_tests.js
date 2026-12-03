@@ -258,6 +258,39 @@ async function main() {
       assert(!fs.existsSync(path.join(queue, name)));
     });
   });
+  if (!base) await test('2812 a lane B watcher left running does not hold the root queue lock (2874)', async () => {
+    // Dec 3 21:08: watcher_b inherited queue\\watcher.lock from a plain start and kept it after the root watcher closed.
+    await withWatchers('sibling keeps no root lock', false, async (dir, queue, launch) => {
+      for (const subdir of ['running', 'logs', 'failed', 'done']) fs.mkdirSync(path.join(queue, subdir));
+      const pc = path.join(dir, 'build', 'tools', 'pc');
+      for (const file of ['gpu_queue.js', 'gpu_slots.js', 'facts.json']) copy(pc, file);
+      copy(path.join(dir, 'build_b', 'tools', 'pc'), 'tmo.bat', '@exit /b 0\n');
+      copy(dir, 'watcher_b.bat');
+      const siblingFile = path.join(dir, 'watcher_b.bat').toLowerCase();
+      const siblings = () => {
+        const r = run('powershell.exe', ['-NoProfile', '-Command',
+          "Get-CimInstance Win32_Process -Filter \"Name='cmd.exe'\" | ForEach-Object { [string]$_.ProcessId + ' ' + $_.CommandLine }"]);
+        return r.stdout.split(/\r?\n/).filter(line => line.toLowerCase().includes(siblingFile)).map(line => line.split(' ')[0]);
+      };
+      try {
+        const first = launch();
+        await until(() => first.output.includes('Watching') && siblings().length === 1,
+          'the root watcher did not start its lane B sibling', 30000);
+        await stop(first);
+        assert.equal(siblings().length, 1, 'stopping only the root watcher also stopped lane B');
+        const second = launch();
+        await until(() => second.output.includes('Watching') || second.stopped,
+          'the replacement root watcher did not start', 30000);
+        assert(!second.output.includes('could not lock'), 'lane B still holds queue\\watcher.lock: ' + second.output);
+        const job = 'after-sibling.bat';
+        bat(path.join(queue, job), '@echo off\nset "OJ_SLOTS=0"\nexit /b 0\n');
+        await until(() => fs.existsSync(path.join(queue, 'done', job)),
+          'the replacement root watcher did not dispatch a job', 30000);
+      } finally {
+        for (const pid of siblings()) run('taskkill.exe', ['/PID', pid, '/T', '/F']);
+      }
+    });
+  });
   if (!base) await test('2812 tools switch mid-run without a gap or a mixed head bundle (2874)', async () => {
     await withWatchers('dispatch tool pin', false, async (dir, queue, launch) => {
       const live = path.join(dir, 'tools_live');
