@@ -11,7 +11,7 @@ async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'voidsworn-gpu-queue-'));
   const q = path.join(root, 'queue');
   const go = line => fs.writeFileSync(path.join(root, 'gpu_go.txt'), line);
-  const good = { ram: 18, vram: 16, disk: 73, diskFloor: 60 };
+  const good = { ram: 14, vram: 16, disk: 73, diskFloor: 60 };
   let readings = good;
   const live = new Set([process.pid]);
   const identify = ids => new Map(ids.filter(pid => live.has(pid)).map(pid => [pid, { pid, startTime: String(pid), exe: 'fixture' }]));
@@ -50,7 +50,7 @@ async function main() {
   try {
     for (const d of ['logs', 'running', 'done', 'failed']) fs.mkdirSync(path.join(q, d), { recursive: true });
     assert.equal(queueSpec('@echo off\n', 'unmarked'), null);
-    assert.deepEqual(queueSpec('rem PC_GPU_QUEUE=shared', 'Trellis'), { mode: 'shared', needs: { ram: 8, vram: 4 } });
+    assert.deepEqual(queueSpec('rem PC_GPU_QUEUE=shared', 'Trellis'), { mode: 'shared', needs: { ram: 13, vram: 4 } });
     assert.deepEqual(queueSpec(' REM PC_GPU_QUEUE=shared 2.5 6', 'look'), { mode: 'shared', needs: { ram: 2.5, vram: 6 } });
     assert.throws(() => queueSpec('rem PC_GPU_QUEUE=auto', 'test'), /expected one/);
     assert.equal(modeFor('Godot.exe', '--script speed_test.gd'), 'solo');
@@ -68,12 +68,12 @@ async function main() {
     await slots.release(stage.token);
     await slots.release(direct.token);
     const c = add('look-3', 'shared');
-    for (const bad of [{ ram: 14.99 }, { vram: 11.99 }, { disk: 72 }, { vram: null }]) {
+    for (const bad of [{ ram: 10.99 }, { vram: 11.99 }, { disk: 72 }, { vram: null }]) {
       readings = { ...good, ...bad };
       assert.equal(await c.try(), 3);
       assert(c.queued());
     }
-    readings = { ...good, ram: 15, vram: 12 };
+    readings = { ...good, ram: 11, vram: 12 };
     go('GPU not cleared: paused by the Board');
     assert.equal(await c.try(), 3);
     go('GPU cleared');

@@ -3,9 +3,9 @@
     "warmSlots": ["slot_gpu_1", "slot_gpu_2", "slot_gpu_3", "slot_gpu_4"],
     "alwaysAvailableWarmSlots": 2,
     "maxJobs": 4,
-    "freeRamGiB": 12,
+    "freeRamGiB": 8,
     "defaultRamGiB": 1,
-    "trellisRamGiB": 8,
+    "trellisRamGiB": 13,
     "defaultVramGiB": 4,
     "defaultDiskFloorGiB": 60,
     "warmSlotGiB": 12

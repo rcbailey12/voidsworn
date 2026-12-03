@@ -219,7 +219,7 @@ first job in a group and sets `JW_NO_REFRESH=1` so the running jobs do not repla
 Both marked and unmarked batches use the same attempt counts and status files. A watchdog admission or slot-lock
 timeout requeues the batch up to twice. A run that exits unverified goes to `failed`.
 
-`tools/pc/gpu_slots.js` checks RAM after the declared need (at least 12 GiB must remain), free VRAM from
+`tools/pc/gpu_slots.js` checks RAM after the declared need (at least 8 GiB must remain, the RAM floor every PC script uses, R539), free VRAM from
 `nvidia-smi` (at least the job's declared need), and C: space (strictly above `min_free_gb` from
 `work217/runner_settings.txt`, plus 12 GiB for a warm slot, rounded up from 11.41 GiB unique on the PC).
 A job preparing to use the GPU reserves its declared
@@ -245,7 +245,7 @@ Git and atomic Godot saves replace a changed file only in the writing slot. A jo
 sets `OJ_LEAN_SLOT=0` and gives `OJ_PRIVATE_SLOT_REASON` so the head makes its protected paths private first.
 A new pin or fleet can still need temporary space during checkout or import. Keep the full disk guard.
 
-Defaults are 1 GiB RAM and 4 GiB VRAM per job (8 GiB RAM for a Trellis label). For direct `tmo.bat` calls set
+Defaults are 1 GiB RAM and 4 GiB VRAM per job (13 GiB RAM for a Trellis label, which took 12.3 GB on Dec 2). For direct `tmo.bat` calls set
 `PC_GPU_RAM_GB` or `PC_GPU_VRAM_GB` to declare a different need. Without an explicit VRAM declaration, the legacy
 `PC_GPU_WEIGHT` multiplies the 4 GiB default (Blender defaults to 2). It does not use up multiple job places.
 On rollout, drain the current GPU jobs, refresh tools_live, then restart the PC root watcher from the new copy.
