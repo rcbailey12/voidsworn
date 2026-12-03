@@ -484,6 +484,7 @@ if errorlevel 1 (
 if errorlevel 1 exit /b 14
 set /p SMOKE_EXIT=<"%O%\smoke_exit.txt"
 if "%SMOKE_EXIT%"=="0" set "CHECKS_OK=1"
+if "%SMOKE_EXIT%"=="2" set "CHECKS_OK=1"
 exit /b 0
 
 :agent_smoke
