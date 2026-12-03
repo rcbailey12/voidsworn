@@ -65,6 +65,12 @@ The rest of this page is the Nov 11 morning design; where it disagrees with the 
    bonus.
 6. **Each faction breaks its own way** (docs/playbooks/factions.md, "How it breaks"). The beats and sizes are shared; the
    matter is the faction's.
+7. **One thread: reuse, scale, never re-invent** (R546, Ryan Dec 3 2026). Death and damage effects are built from what
+   already exists. Debris and scrap take the ship's own exterior material on the outside and the shared interior path
+   (issue 2866) on torn faces and insides, never a separate debris pigment or material. Death fire, flash and smoke reuse
+   the weapon-hit and damage-foundation layers, scaled by force, never a new fire look. A new effect, model or material
+   is made only when nothing in weapon effects, the damage foundation, the interiors or the exteriors covers it, and the
+   job says why in its brief.
 
 Recipe ships carry authored interiors and weak joints in the GLB (`RECIPE.md`, stage 7, issue 557). The fracture prefers
 those joints with the current ragged tear, bite and chips; wounds and pieces expose the authored rooms. Issue 600 (RULEBOOK
