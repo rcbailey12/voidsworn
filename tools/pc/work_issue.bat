@@ -2,7 +2,7 @@
 rem Workhorse (#217, Opus, Nov 7 2026): one job-board issue, one model, OpenCode headless on Ryan's PC. Nobody watches the run.
 rem Usage: work_issue.bat <issue number> <arm: deepseek, deepseekpro, kimi, kimicode, sonnet, opus or openai> [dryrun]
 rem WORK_MODEL overrides an OpenCode model within its provider. kimicode uses Kimi CLI and WORK_KIMI_MODEL.
-rem PC_WAIT_FOR names the predecessor's status.json; only passing local smoke and a confirmed non-partial push release it.
+rem PC_WAIT_FOR names the predecessor's status.json; a confirmed real, non-partial push releases it even if smoke fails.
 rem Each arm shares work217\slot_<arm>\repo, with one run owning the slot at a time.
 rem Each run keeps its own work217\issue-<n>-<arm>\<date_time>\out\ (events, report, stats, balances, shots).
 rem latest.txt in issue-<n>-<arm>\ names the newest run folder.

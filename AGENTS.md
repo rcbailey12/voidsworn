@@ -50,8 +50,10 @@ and naming the commit it read; general sweeps go on issue 906 (RULEBOOK 2.7, R29
   Branch: <agent>/issue-<number>
   Base: <branch>
   Effort (Codex): high | xhigh   or   Models (Muse): <set>
+  Tier: light | normal | heavy
   Done when: <the check that proves it, and what Ryan will see>
   ```
+  The diff sets the tier floor. `Tier:` can raise it, and a missing line defaults to normal (R535, R536).
   Muse's Models line for research, design and review jobs: Rey writes a blind leg first, DeepSeek, Qwen, Grok and Flash each
   write a leg, Rey chairs (R89, R231, RULEBOOK 2.8). Muse's standing instructions: `contrib/opus/briefs/muse_standing_rule.md`.
 - Use the optional Base line for an earlier branch the job needs. The runner merges `origin/<branch>` and commits the

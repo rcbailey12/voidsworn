@@ -29,6 +29,10 @@ headless|world/test/gas_depth_light_check.gd|-|-|issue 2035 (AAA item 9): nebula
 headless|world/test/max_4k_cost_check.gd|-|-|issue 1262: Max skips SSIL, the zero underlay is not drawn, Max storm cards are bounded; VS_1262_OLD brings each back
 headless|world/test/bake_cache_cap_check.gd|-|-|issue 1265: the planet bake cache on disk keeps under its cap, least recently used first, never the running battle's maps or the map just saved; stale .tmp files go
 headless|world/test/rock_scan_check.gd|-|-|issue 1361 (R419, R420 section 6.2): every shipped rock scan keeps a usable COLOR_0.b facet range, a closed surface, its triangle and shape minimums and its scans.json hash; each kind draws on its own scans; no crystal cluster ships (Ryan scrapped them Nov 22; the kind is ice comets)
+headless|render/test/asset_materials_check.gd|-|-|issue 2466: load ship, station and wreck assets and check every active surface material
+headless|render/test/battle_material_retire_check.gd|-|-|issue 2466: painted battle meshes unbind before freeing instance surface overrides
+headless|render/test/ship_warm_2466_check.gd|-|-|issue 2466: hull materials start fog-disabled, setup_look paces unseen shader sigs, StageIn proxies keep shadow_mesh layouts, room partition builds interior surfaces directly, and debris gather slices
+headless|fx/test/hull_geometry_worker_check.gd|-|-|issue 2466: cancel a sliced hull snapshot and compare worker samples with the direct build
 headless|render/test/battle_post_fx_check.gd|-|-|issue 1779: regional Texture3D imports, selective SSR, compositor idle state, terrain surface placement, headless guards and tactical DoF reset
 headless|render/test/big_moments_check.gd|-|-|issue 2032: cut-in framing, eased return, overlay fade, and counted screen-size death effects
 headless|fx/test/effects_2191_check.gd|-|-|issue 2191: bomb bolt in the smoke pool, projected streak axis, reach outline overlay fade, and a headless look bench clip and strict row that pass and link no picture files
@@ -141,6 +145,7 @@ headless|scenes/battle/test/menu_modal_check.gd|-|-|issues 1559 and 1402: the ba
 headless|scenes/battle/test/bot_round_boundary_check.gd|-|-|issue 1499 (Artoo, issue 906): the scene bot passes a ship the rules AI left idle in the same round, but never spends a ship's first move of the next round when the AI's own action ended the round
 headless|scenes/battle/test/hit_timing_check.gd|-|-|issue 1211: a [miss, miss, hit] volley lands its sound, HP drop and number on the hitting shot on the effect clock; a second-of-three hit breaks the shield there; the enemy target is ringed and named
 headless|scenes/battle/test/ship_state_plates_check.gd|-|-|issue 2079: seed 10, Battle 2 round 3 places the packed fleet's plates without overlap and suppresses crossing footprints
+headless|scenes/battle/test/crowded_fight_2760_check.gd|-|--report-only|issue 2760: report ship-centre picks and plate overlaps in a seeded 12-ship fight with wings and glides
 headless|scenes/battle/test/brisk_camera_check.gd|-|-|issue 1871: brisk off matches the saved cut list, brisk keeps flagship beats and kill cuts, and K skips one routine camera kind until the next battle
 headless|scenes/battle/test/council_1404_check.gd|-|-|issue 1404: opening midpoint, camera clearance from the shelf and Log, off-screen enemy and objective markers, enemy follow Log fold and read-only enemy-turn card
 headless|scenes/battle/test/shield_overlap_check.gd|-|-|issue 1211: two overlapping volleys on the fitted and the egg shield, reduced flashing off and on; the clean collapse starts once, on the draining hit
@@ -380,3 +385,4 @@ headless|render/test/craft_trail_unify_check.gd|-|-|issue 2042 item 4: squadron_
 headless|main/test/export_ship_check_test.gd|-|-|issue 1438: the export ship check passes a complete package and fails a missing damage scene, a lost texture, an unpainted ship, a non-mesh row and a shipped source GLB
 headless|fx/test/shared_spark_check.gd|-|-|issue 2018: shared spark packing, faction palette, quiet shield blocks and no low-res spark sprites
 headless|fx/test/weapon_layer_atlas_check.gd|-|-|issue 2436 (R492): every weapon layer recipe kind has its packed flipbook atlas (baked on the PC GPU, OPUS2436_BAKE3), each delivered layer has recipe kinds and draws a baked kind, and every kind a layer draws comes from a recipe
+retired|fx/test/pilot_layer_checks.gd|-|-|issue 2533: helper preloaded by fx/test/weapon_layer_atlas_check.gd, which runs its checks; not a check on its own

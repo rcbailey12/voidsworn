@@ -4,6 +4,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # sounds that follow the camera, the 20-ship salvo soak with node counts (and the churn trace that decides pooling), and the
 # music's objective urgency. Everything runs on the real Sfx node and the real music player; no new sound files.
 const Sfx := preload("res://audio/sfx.gd")
+const FX := preload("res://fx/fx.gd")
 const Music := preload("res://music/music_player.gd")
 const MainScript := preload("res://main/main.gd")
 const Title := preload("res://main/title.gd")
@@ -46,6 +47,7 @@ func _run() -> void:
 	await _stealing()
 	await _refused_salvo()
 	await _follow()
+	await _fx_muzzle_gap()
 	await _soak()
 	_music()
 	s.stop_all()
@@ -335,10 +337,48 @@ func _on_add(_n: Node) -> void:
 func _on_remove(_n: Node) -> void:
 	_removes += 1
 
+func _fx_muzzle_gap() -> void:
+	_fresh()
+	var fx := FX.new()
+	var clock := func(at: float, f: Callable) -> void: fx.later(fx.now + at, f)
+	var pos_a := Vector3.ZERO
+	var pos_b := Vector3(10, 0, 0)
+	var heard: Array = []
+	var ear := func(cue: String, o: Dictionary) -> void:
+		if cue == "gun_shell":
+			heard.append(o.pos)
+	s.cue_started.connect(ear)
+	var shell: Dictionary = s.cues["gun_shell"]
+	var old_gap: float = shell.gap
+	var old_defer: float = shell.defer
+	# Make the gap longer than a frame and turn off deferral, so a refused shot is easy to count.
+	shell.gap = 1.0
+	shell.defer = 0.0
+	s.gun("gun", false, "twin", pos_a, 0.01, "", "", clock)
+	s.gun("gun", false, "twin", pos_b, 0.03, "", "", clock)
+	s.gun("gun", false, "twin", pos_a, 0.09, "", "", clock)
+	_ok(heard.is_empty(), "2734: muzzle cues wait for the FX clock")
+	fx.now = 0.2
+	fx._run_later()
+	_ok(heard == [pos_a, pos_a, pos_a, pos_a],
+		"2734: four shots in one ship's volley stay on time, another ship still spends the cue gap (heard %s)" % str(heard))
+	await process_frame
+	s.gun("gun", false, "twin", pos_a, 0.01, "", "", clock)
+	fx.now = 0.4
+	fx._run_later()
+	_ok(heard.size() == 4, "2734: the same ship's next volley spends the cue gap again (heard %d)" % heard.size())
+	shell.gap = old_gap
+	shell.defer = old_defer
+	s.cue_started.disconnect(ear)
+	fx.free()
+
+
 func _soak() -> void:
 	_fresh()
 	cam.global_position = Vector3(0, 220, 120)
 	await create_timer(0.3).timeout
+	var fx := FX.new()
+	var clock := func(at: float, f: Callable) -> void: fx.later(fx.now + at, f)
 	var base_kids := s.get_child_count()
 	var orphans0 := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
 	s.child_entered_tree.connect(_on_add)
@@ -364,12 +404,14 @@ func _soak() -> void:
 		_removes = 0
 		var el := Time.get_ticks_msec() - t0
 		var us0 := Time.get_ticks_usec()
+		fx.now = float(el) / 1000.0
+		fx._run_later()
 		for round in 2:
 			if not fired[round] and el >= round * 900:
 				fired[round] = true
 				for i in ships.size():
-					s.gun("gun", false, "twin", ships[i], float(i) * 0.012)
-					s.gun("las", false, "las", ships[(i + 7) % 20], float(i) * 0.01)
+					s.gun("gun", false, "twin", ships[i], float(i) * 0.012, "", "", clock)
+					s.gun("las", false, "las", ships[(i + 7) % 20], float(i) * 0.01, "", "", clock)
 					calls += 3
 				for i in range(0, 20, 3):
 					s.hit(ships[i], i % 2 == 0)
@@ -396,6 +438,7 @@ func _soak() -> void:
 			_ok(false, "soak: the voice cap broke (%d)" % s.active.size())
 	s.child_entered_tree.disconnect(_on_add)
 	s.child_exiting_tree.disconnect(_on_remove)
+	fx.free()
 	# the trace: the slowest frames and what they did to the node tree
 	var by_ms := rows.duplicate()
 	by_ms.sort_custom(func(a, b): return float(a.ms) > float(b.ms))

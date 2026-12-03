@@ -184,6 +184,11 @@ const OLD_GAME_FILES = ['data.js', 'core.js', 'battle.js', 'campaign_meta.js', '
 // allow list and baseline live in contrib/opus/tools/.
 const WORD_LISTS = ['contrib/opus/compute/rename_map_final.md', 'contrib/opus/compute/lore_bible_r8.md'];
 const NAMING_INPUTS = ['godot/', ...OLD_GAME_FILES, ...WORD_LISTS, 'contrib/opus/tools/'];
+// Issue 2731: keep bookkeeping checks on main and branches that change the live bookkeeping docs.
+const BOOKKEEPING_INPUTS = [
+  'contrib/opus/FINDINGS.md', 'contrib/opus/LOOP.md', 'HANDOFF.md', 'AGENTS.md', 'CLAUDE.md',
+  'docs/RULEBOOK.md', '.claude/rules/',
+];
 const ROW_GROUPS = [
   { what: 'PC tool tests', inputs: PC_TOOL_FOLDERS,
     rows: ['opus_job_head_tests', 'runner_cleanup_tests', 'opus_job_slots_tests', 'janitor_free_space_1739_tests',
@@ -195,6 +200,8 @@ const ROW_GROUPS = [
       'godot/portraits/nemesis/scars/scars.json'],
     rows: ['r1_tests'] },
   { what: 'naming lint', inputs: NAMING_INPUTS, rows: ['naming_lint_game'] },
+  { what: 'bookkeeping checks', inputs: BOOKKEEPING_INPUTS,
+    rows: ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint'] },
 ];
 
 const covers = (list, file) => list.some(entry => (entry.endsWith('/') ? file.startsWith(entry) : file === entry));
@@ -231,27 +238,35 @@ function skipReason(row) {
 
 function selfTest() {
   const tools = ROW_GROUPS[0].rows;
+  const bookkeeping = ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint'];
+  const skipDocs = [...tools, 'r1_tests', 'naming_lint_game'];
+  const skipRules = [...tools, 'r1_tests', ...bookkeeping];
+  const skipTools = [...tools, ...bookkeeping];
   const cases = [
-    ['an fx-only PR', ['godot/fx/fx_weapons.gd', 'godot/fx/test/fx_weapons_test.gd'], false, [...tools, 'r1_tests']],
-    ['a sound and docs PR', ['godot/audio/cues.json', 'docs/a.md'], false, [...tools, 'r1_tests']],
-    ['a docs-only PR', ['contrib/muse/reviews/x/PACK.md'], false, [...tools, 'r1_tests', 'naming_lint_game']],
-    ['a tables PR', ['godot/rules/data/tables.json'], true, tools],
-    ['a campaign tables PR', ['godot/campaign/data/campaign_tables.json'], true, tools],
-    ['a portraits PR', ['godot/portraits/index.json'], true, [...tools, 'r1_tests']],
-    ['a scar list PR', ['godot/portraits/nemesis/scars/scars.json'], true, tools],
-    ['a campaign UI PR', ['godot/ui/campaign/map_intel.gd'], false, tools],
-    ['a project settings PR', ['godot/project.godot'], true, [...tools, 'r1_tests']],
-    ['a tools/pc PR', ['tools/pc/runner.ps1'], false, ['naming_lint_game']],
-    ['a recipe PR', ['tools/recipe/kit.py'], false, ['naming_lint_game']],
-    ['a contrib/opus/tools PR', ['contrib/opus/tools/memory_lint.js'], false, []],
-    ['an old game file PR', ['ui3d.js'], false, tools],
-    ['a rename map PR', ['contrib/opus/compute/rename_map_final.md'], false, tools],
+    ['an fx-only PR', ['godot/fx/fx_weapons.gd', 'godot/fx/test/fx_weapons_test.gd'], false, skipRules],
+    ['a sound and docs PR', ['godot/audio/cues.json', 'docs/a.md'], false, skipRules],
+    ['a docs-only PR', ['contrib/muse/reviews/x/PACK.md'], false, [...skipDocs, ...bookkeeping]],
+    ['a tables PR', ['godot/rules/data/tables.json'], true, skipTools],
+    ['a campaign tables PR', ['godot/campaign/data/campaign_tables.json'], true, skipTools],
+    ['a portraits PR', ['godot/portraits/index.json'], true, skipRules],
+    ['a scar list PR', ['godot/portraits/nemesis/scars/scars.json'], true, skipTools],
+    ['a campaign UI PR', ['godot/ui/campaign/map_intel.gd'], false, skipTools],
+    ['a project settings PR', ['godot/project.godot'], true, skipRules],
+    ['a tools/pc PR', ['tools/pc/runner.ps1'], false, ['naming_lint_game', ...bookkeeping]],
+    ['a recipe PR', ['tools/recipe/kit.py'], false, ['naming_lint_game', ...bookkeeping]],
+    ['a contrib/opus/tools PR', ['contrib/opus/tools/memory_lint.js'], false, bookkeeping],
+    ['an old game file PR', ['ui3d.js'], false, skipTools],
+    ['a rename map PR', ['contrib/opus/compute/rename_map_final.md'], false, skipTools],
     ['a workflow PR', ['docs/a.md', '.github/workflows/checks.yml'], true, []],
     ['a local action PR', ['.github/actions/setup-godot/action.yml'], true, []],
     ['a selection PR', ['tools/ci/select_checks.js'], true, []],
     ['a runner PR', ['contrib/opus/tools/run_all_checks.js'], true, []],
     ['an empty list', [], true, []],
+    ['a handbook example', ['docs/examples/AGENTS.md'], false, [...skipDocs, ...bookkeeping]],
+    ['a bookkeeping doc plus rules', ['HANDOFF.md', 'godot/rules/data/tables.json'], true, tools],
   ];
+  for (const p of ['contrib/opus/FINDINGS.md', 'contrib/opus/LOOP.md', 'HANDOFF.md', 'AGENTS.md', 'CLAUDE.md',
+    'docs/RULEBOOK.md', '.claude/rules/pc-harness.md']) cases.push([p, [p], false, skipDocs]);
   let bad = 0;
   for (const [what, paths, rules, skip] of cases) {
     const got = select(paths);
