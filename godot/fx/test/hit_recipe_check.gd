@@ -387,7 +387,8 @@ func _substance_hits() -> void:
 				if LAYERS.on("impact"):   # issue 2436 run 2: baked embers and a baked chunk spray (fx.dstate["impact_layer_log"])
 					embers = embers or _lw_has(fx, "lw_impact_embers")
 					plates = plates or (_lw_debris() and _lw_has(fx, "lw_impact_debris"))
-				var vapour: bool = fx.get_children().any(func(n): return n.get_meta("metal_hit_ejecta", "") == "vapour")
+				var vapour_nodes: Array = target._dmg_root.get_children() if LAYERS.on("impact") and look == "torp" else fx.get_children()
+				var vapour: bool = vapour_nodes.any(func(n): return n.get_meta("metal_hit_ejecta", "") == "vapour")
 				var droplets: bool = fx.get_children().any(func(n): return n.get_meta("metal_hit_ejecta", "") == "droplets")
 				_check(plates and vapour and droplets and (look == "crit" or embers) and not kinds.has(27),
 					label + ": metal keeps its plates and embers and uses baked droplets and vapour")
@@ -597,10 +598,14 @@ func _recipes(seen: Dictionary) -> void:
 	_check(int(sh.get("debris", 0)) > 0 and int(sh.get("spark", 0)) >= 8, "shell: a spark cone and torn chips")
 	_check(int(en.get("debris", 0)) == 0 and int(en.get("spark", 0)) > 0, "energy (las): a splash of drops, no torn plate")
 	_check(int(la.get("heat", 0)) >= 4, "lance: the burn crawls (%d glowing points along its line)" % int(la.get("heat", 0)))
-	_check(int(to.get("gas", 0)) >= 2 and int(to.get("debris", 0)) >= 6, "torpedo: gas and thrown debris")
+	var gas_count: int = to.get("gas", 0)
+	var compact: bool = LAYERS.on("impact")
+	_check((gas_count == 1 if compact else gas_count >= 2) and int(to.get("debris", 0)) >= 6, "torpedo: gas and thrown debris")
 	_check(int(io.get("spark", 0)) == 0, "ion: a lance burn with arcs and no molten spray")
 	var to_life: Dictionary = kinds.get("torp", [{}, {}])[1]
-	_check(float(to_life.get("debris", 0.0)) > 1.0 and float(to_life.get("gas", 0.0)) >= 2.0 and float(to_life.get("heat", 0.0)) >= 3.0,
+	var gas_life: float = to_life.get("gas", 0.0)
+	var gas_ok: bool = (gas_life > WEAP.FLAME_CAP and gas_life <= 2.0) if compact else gas_life >= 2.0
+	_check(float(to_life.get("debris", 0.0)) > 1.0 and gas_ok and float(to_life.get("heat", 0.0)) >= 3.0,
 		"torpedo: debris, gas and the wound's glow outlive the flame (%s)" % str(to_life))
 	# the shell's sparks skip up off the plate in a cone; the energy splash skates along it
 	var up_shell := _mean_up(seen.get("hbattery", []))

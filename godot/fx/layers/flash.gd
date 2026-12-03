@@ -60,7 +60,7 @@ static func _toward(fx, p: Vector3, d: float) -> Vector3:
 
 
 static func _dress(fx, mat: ShaderMaterial, p: Vector3, n: Vector3, extent: float, divisor: float, px: float, t: float,
-		col: Color, bright: bool, vel := Vector3.ZERO) -> void:
+		col: Color, bright: bool, vel := Vector3.ZERO, surface := false) -> void:
 	if mat != null:
 		mat.set_shader_parameter("extent", extent * CLOSE_SHARE)
 	if fx.quality == "low" or not p.is_finite():
@@ -71,12 +71,14 @@ static func _dress(fx, mat: ShaderMaterial, p: Vector3, n: Vector3, extent: floa
 	if bright and not fx.reduce_flashing:
 		# the pinpoint: a third of the drawn card up close, its pixel floor a fifth of the card's at the battle camera
 		var s: float = drawn * PIN_SHARE / u
-		fx._emit_spr(_toward(fx, on_plate, drawn * 0.7), t, PIN_LIFE, _white(col, PIN_WHITE), PIN_I, s, s * 0.75,
+		var pin := p if surface else _toward(fx, on_plate, drawn * 0.7)
+		fx._emit_spr(pin, t, PIN_LIFE, _white(col, PIN_WHITE), PIN_I, s, s * 0.75,
 			SPR_DEATH_CORE, vel, 0.0, 0.0, 0.0, maxf(px * PIN_FLOOR, 1.0))
 	# A refused or calm flash gets no kiss: its own light already gives the soft lift (a shape 3 light is not dimmed
 	# again by Reduce Flashing, so a calm kiss would have been the brightest light there; hit_recipe_check caught it).
 	if bright and not fx.reduce_flashing:
-		fx.light(_toward(fx, on_plate, drawn * 0.2), t, KISS_LIFE, KISS_PEAK, _white(col, 0.55), 0,
+		var light := p if surface else _toward(fx, on_plate, drawn * 0.2)
+		fx.light(light, t, KISS_LIFE, KISS_PEAK, _white(col, 0.55), 0,
 			maxf(drawn * KISS_REACH / u, 3.0))
 
 
@@ -101,8 +103,8 @@ static func blast(fx, pic: MeshInstance3D, p: Vector3, n: Vector3, px: float, di
 # fx_weapons._staged_hit, the flash picture (not the fire body): a torpedo or heavy hit. The card floated up to 1.1 k off
 # the plate (the fire body's lift); the tight card sits at a third of that, so it starts on the ship.
 static func hit(fx, mi: MeshInstance3D, p: Vector3, n: Vector3, centre: Vector3, t: float, px: float, divisor: float,
-		soft: bool, col: Color) -> void:
+		soft: bool, col: Color, surface := false) -> void:
 	var mat := mi.material_override as ShaderMaterial
 	var extent: float = float(mat.get_shader_parameter("extent"))
 	mi.global_position = p + (centre - p) * 0.35
-	_dress(fx, mat, p, n, extent, divisor, px, t, col, not soft)
+	_dress(fx, mat, p, n, extent, divisor, px, t, col, not soft, Vector3.ZERO, surface)

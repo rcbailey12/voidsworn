@@ -562,6 +562,114 @@ func _surface_sequence(root: Node, code: String, faction: String) -> void:
 	world.free()
 
 
+func _ordnance_surface(root: Node, look: String, detach: bool) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	fx.setup({"quality": "high", "unit": 1.0, "reduce_flashing": true})
+	fx.surface_origins = []
+	fx.dstate["hit_logging"] = true
+	var s = _ship(world, fx, look, "voidsworn", StandardMaterial3D.new(),
+		Transform3D(Basis(Vector3.FORWARD, 0.24), Vector3(2, 3, -1)))
+	var faces: PackedVector3Array = s.hull.tm.get_faces()
+	var ray: Dictionary = s.hull.ray(s.hull.c + Vector3.UP * s.hull.L, Vector3.DOWN)
+	var contact: Vector3 = ray.p
+	var bad_point := contact + Vector3.UP * 0.10 * float(s.hull.L)
+	var limit: float = s.hull.L * 0.001
+	_check(_distance_to_hull(faces, bad_point) > limit, look + " fixture starts off the hull")
+	var at := 0.5
+	var tg := {"p": s.to_world(bad_point), "n": s.dir_world(Vector3.UP), "lp": bad_point, "ln": Vector3.UP}
+	var hd := {"hull": 30.0, "crit": true}
+	var shield_beat := at
+	if look == "rockets":
+		tg["through"] = s.shield_point(s.to_world(bad_point + Vector3.UP * 30.0), contact)
+		tg["breaking"] = true
+		hd["shield"] = 10.0
+		shield_beat -= WEAP.BREAK_HULL_BEAT
+	WEAP._impact(fx, look, 3, s, tg, shield_beat, Color.WHITE, Vector3.DOWN, hd, 1.0, 0.0)
+	fx.now = at - 0.01
+	fx._run_later()
+	_check(fx.surface_origins.is_empty() and fx.pools["plate"].particles.is_empty(), look + " waits for contact")
+	# The hull has moved a full ship width since aim. The burst must use the new hull pose, not the stale world aim.
+	s.root.position += Vector3(8.0, 2.0, -12.0)
+	s.root.rotation.y = 0.61
+	fx.now = at
+	fx._run_later()
+	fx.now = at + 0.04
+	fx._run_later()
+	var inv: Transform3D = s.xf().affine_inverse()
+	for name in ["fx_staged_flash", "fx_staged_body", "fx_weapon_impact"]:
+		var pic := fx.get_node_or_null(name) as MeshInstance3D
+		_check(pic != null and (inv * pic.global_position).distance_to(contact) <= limit, look + " draws " + name + " at the live wound")
+	var plate: Array = fx.pools["plate"].particles
+	_check(not plate.is_empty(), look + " retains its physical debris")
+	for row in plate:
+		var p := inv * Vector3(row[4], row[5], row[6])
+		_check(p.distance_to(contact) <= limit, look + " emits physical debris from the wound")
+	fx.now = at + 0.13
+	fx._run_later()
+	var puffs: Array = s._dmg_root.get_children().filter(func(n): return n.get_meta("metal_hit_ejecta", "") == "vapour")
+	_check(puffs.size() == 1, look + " has exactly one hull-attached puff")
+	_check(fx.get_children().all(func(n): return n.get_meta("metal_hit_ejecta", "") != "vapour"),
+		look + " has no detached vapour")
+	var puff: MeshInstance3D = puffs[0] if not puffs.is_empty() else null
+	if puff != null:
+		var mat := puff.material_override as ShaderMaterial
+		var extent: float = mat.get_shader_parameter("extent")
+		var life: float = mat.get_shader_parameter("lifetime")
+		var drift: Vector3 = mat.get_shader_parameter("velocity")
+		_check((inv * puff.global_position).distance_to(contact) <= limit, look + " smoke starts at the wound")
+		_check(extent <= s.hull.L * 0.18 + limit and life <= 1.9 and drift.length() * life <= extent * 0.35,
+			look + " smoke remains compact and drifts less than one third of its width")
+	s.root.position += Vector3(-2.0, 3.0, 4.0)
+	fx.now = at + WEAP.CRIT_BEAT + 0.16
+	fx._run_later()
+	if puff != null:
+		_check((s.xf().affine_inverse() * puff.global_position).distance_to(contact) <= limit, look + " smoke follows the moving hull")
+	var gas: Array = fx.dstate.get("hit_log", []).filter(func(e): return e.what == "gas")
+	_check(gas.size() == 1, look + " has no smoke sheets or extra crit haze")
+	var counts := {}
+	var far := 0.0
+	for entry in fx.surface_origins:
+		var point: Vector3 = entry[2]
+		if detach and entry[1] == "hit flash": point = bad_point
+		var d := _distance_to_hull(faces, point)
+		far = maxf(far, d)
+		counts[entry[1]] = counts.get(entry[1], 0) + 1
+		_check(d <= limit, "%s %s misses hull by %.4f (limit %.4f)" % [look, entry[1], d, limit])
+	for kind in ["hit pop", "hit flash", "hit fireball", "hit contact core", "hit puff", "hit debris", "hit vent", "hit heat"]:
+		_check(counts.has(kind), "%s logs the %s origin" % [look, kind])
+	fx.now = at + 2.0
+	fx._run_later()
+	if puff != null: _check(puff.is_queued_for_deletion(), look + " smoke retires within two seconds of impact")
+	print("ORDNANCE_SURFACE %s origins=%d max=%.5f margin=%.5f %s" % [look, fx.surface_origins.size(), far, limit, counts])
+	world.free()
+
+
+func _ordnance_shield(root: Node, look: String) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	fx.setup({"quality": "high", "unit": 1.0, "reduce_flashing": true})
+	fx.surface_origins = []
+	var s = _ship(world, fx, look, "voidsworn")
+	var from := Vector3.UP * 30.0
+	var hd := {"shield": 10.0, "hull": 0.0, "section": "mid"}
+	var tg := WEAP._target(fx, s, s.to_world(s.hull.c), from, true, hd, -1, 1.0, {}, null, {}, true, true)
+	WEAP._impact(fx, look, 3, s, tg, fx.now, Color.WHITE, Vector3.DOWN, hd, 1.0, 0.0)
+	var rows: PackedFloat32Array = fx.pools["spr"].pending
+	var p := Vector3(rows[4], rows[5], rows[6]) if rows.size() >= 7 else Vector3.INF
+	var faces: PackedVector3Array = s.hull.tm.get_faces()
+	_check(p.is_equal_approx(tg["p"]) and _distance_to_hull(faces, s.xf().affine_inverse() * p) > s.hull.L * 0.001,
+		look + " pops on the raised shield, not the hull")
+	_check(fx.surface_origins.is_empty() and fx.pools["plate"].particles.is_empty(), look + " shield block makes no hull wound")
+	world.free()
+
+
 func _luma(arr: Array, mat: ShaderMaterial, image: Image) -> Vector2:
 	var points: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
@@ -750,6 +858,11 @@ func run(root: Node, unbound: bool) -> int:
 	_late_cut_upload(root)
 	_surface_sequence(root, "V16_37", "voidsworn")
 	_surface_sequence(root, "I15_11", "ithar")
+	OS.set_environment("VS_LAYER_SPLIT", "all")
+	LAYERS.reset()
+	for look in ["torp", "rockets"]:
+		_ordnance_surface(root, look, "--ordnance-detached" in OS.get_cmdline_user_args())
+		_ordnance_shield(root, look)
 	OS.set_environment("VS_LAYER_SPLIT", old)
 	LAYERS.reset()
 	print("PILOT_LAYER_ATLAS %s: live flipbooks, 12 Sunward plates, real glass cuts, no metal line sparks, two paint swaps, %d failures" %
