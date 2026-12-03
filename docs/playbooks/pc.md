@@ -363,7 +363,7 @@ Nothing else is deleted (RULEBOOK 3.3, R326).
 
 The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Neon runs one review thread at a time and does not start builds or fixes (R527).
 
-If Gemini runs out of quota, the Board or an Opus review thread takes the review (R528). Muse stays on overall deep dives and audits.
+If Gemini runs out of quota, the Board or an Opus review thread takes the review (R528). Muse stays on overall deep dives and audits, and may add an outside, secondary review of finished work, above all for design (R541).
 
 Post the verdict once, from the PC checkout, using `node tools/pc/review_verdict.js N SHA neon "MERGE" no-ryan-signoff NOTES_FILE` (R537). Use the full SHA you reviewed and a UTF-8 file in TEMP with the one-line summary and any findings. The helper adds the verdict line. The Board and Codex can use the same command with `board` or `codex` in place of `neon`.
 

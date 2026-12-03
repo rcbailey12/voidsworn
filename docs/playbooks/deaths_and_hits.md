@@ -296,7 +296,8 @@ body and the wreck.
   the Doom gun's core was the last green and is deep violet since Nov 21, issue 1503), the scene around it dims for an instant, then one small hard flash and it is
   out. No fire. The plates drift.
   (In sector 3 the Nemesis's plates drift back together: the comeback.)
-- **The Chorus.** It bursts. Sacs rupture in jets of yellow-green; the body tears and trails wet strands; bone shows inside.
+- **The Chorus.** It bursts. Sacs rupture in jets of dark, murky olive to amber-green ichor (never bright green-yellow or lime);
+  the body tears and trails wet strands; dark chitin and gristle show at the break, never white or cream bone (R542).
   A pale bloom, never a hard white. The pieces twitch for about a second. The glow in the sacs fades last.
   Timing today (issue 1238): a Chorus hull holds for its class's tell before it ruptures (frigate and destroyer 0.35 s,
   cruiser 1.38 s, capital and Bio-Titan 2.0 s, the same as the shared rows), bleeding spores faster as it nears the burst,
