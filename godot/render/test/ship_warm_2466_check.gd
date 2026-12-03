@@ -85,7 +85,7 @@ func _box_mesh(surfaces: Array) -> ArrayMesh:
 	return mesh
 
 
-func _check_paint_prime_budget() -> void:
+func _check_paint_prime_pacing() -> void:
 	# Cold run 6 had a new turret layout using the same gem shader as the exterior,
 	# followed by a new interior shader. Shader-only pacing put both in one frame.
 	var shell := StandardMaterial3D.new()
@@ -133,9 +133,89 @@ func _check_paint_prime_budget() -> void:
 			"same shader in the new turret layout gets a separate prime")
 		for job in battle.primes:
 			_check(job["surface"]["vertex_count"] == 3, "each prime carries only one tiny surface")
-	print("covered paint prime budget: %d jobs across %d frames, peak %d" % [battle.primes.size(), per_frame.size(), peak])
+	print("covered paint prime pacing: %d jobs across %d frames, peak %d" % [battle.primes.size(), per_frame.size(), peak])
 	sv.free()
 	battle.free()
+
+
+# A prime is one job, not one pipeline. Replay the GPU bench's full-frame count,
+# which includes every source before and during the draw. The source list is
+# diagnostic only: it covers just the draw. Headless Godot cannot measure either.
+func _covered_pipeline_failures(trace: String, roster: Dictionary, budget: int) -> Array[String]:
+	var failures: Array[String] = []
+	var row := RegEx.create_from_string(r"^([\d.]+) ms \| ([^|]*) \| \d+ ms (?:ships|ship_warm)(?:->[^ ]*)? \(began at \d+ ms\):")
+	var count := RegEx.create_from_string(r", (\d+) pipelines compiled,")
+	var seen := {}
+	var peaks := {}
+	var lines := trace.split("\n")
+	for i in lines.size():
+		var line := lines[i]
+		var covered := row.search(line)
+		if covered == null:
+			continue
+		var elapsed_ms := float(covered.get_string(1))
+		var code := covered.get_string(2)
+		var sample := count.search(line)
+		if sample == null:
+			failures.append("line %d %s: missing full-frame pipeline count" % [i + 1, code])
+			continue
+		seen[code] = true
+		var total := int(sample.get_string(1))
+		var best: Vector2 = peaks[code][0] if peaks.has(code) else Vector2.ZERO
+		if total > budget and (total > best.x or (total == best.x and elapsed_ms > best.y)):
+			peaks[code] = [Vector2(total, elapsed_ms), "line %d: %d > %d pipelines | %s" % [i + 1, total, budget, line.strip_edges()]]
+	for peak in peaks.values():
+		failures.append(peak[1])
+	for code in roster:
+		if not seen.has(code):
+			failures.append("no covered ship frames for %s" % code)
+	return failures
+
+
+func _eclipse_warm_roster() -> Dictionary:
+	var api := BATTLE_SCRIPT.API.new()
+	var error := api.load_rules()
+	_check(error.is_empty(), "load the Eclipse bench rules: " + error)
+	if not error.is_empty():
+		return {}
+	var cfg := LOAD_BENCH.ECLIPSE_2466
+	api.new_battle_scenario(cfg, int(cfg["seed"]))
+	var roster := {}
+	for unit in api.view()["units"]:
+		var path := SHIP_VIEW.hull_path(unit)
+		var code: String = path.get_file().get_basename() if not path.is_empty() else HT.code_for(unit["fac"], unit["cls"])
+		_check(not code.is_empty(), "Eclipse bench unit has a hull code: " + str(unit["id"]))
+		if not code.is_empty():
+			roster[code] = true
+	_check(not roster.is_empty(), "Eclipse bench has a warm roster")
+	return roster
+
+
+func _check_covered_pipeline_trace(roster: Dictionary) -> void:
+	var rows := PackedStringArray()
+	var format := ("16.000 ms | %s | 16 ms %s (began at 100 ms): draw 8 ms, "
+		+ "%d pipelines compiled, 0 world bakes pending (inside the draw by source: %s)")
+	for code in roster:
+		rows.append(format % [code, "ships", 2, "surface 1, mesh 1"])
+	var clean := "\n".join(rows)
+	_check(_covered_pipeline_failures(clean, roster, 2).is_empty(), "all warm ships pass at the exact pipeline budget")
+	for code in roster:
+		for source in ["mesh 3", "surface 3", "draw 3", "canvas 3", "specialization 3", "mesh 1, surface 2", "-"]:
+			# "-" also tests submissions entirely before the draw.
+			var burst := format % [code, "ship_warm->ships", 3, source]
+			var result := _covered_pipeline_failures(clean + "\n" + burst, roster, 2)
+			_check(result.size() == 1 and result[0].contains("| %s |" % code),
+				"reject a covered burst on %s with draw sources %s" % [code, source])
+	if not rows.is_empty():
+		var bad_count := rows[0].replace("2 pipelines compiled", "no count")
+		_check(_covered_pipeline_failures(clean + "\n" + bad_count, roster, 2).size() == 1,
+			"missing full-frame count fails even when the same ship has other samples")
+		var outside := rows[0].replace("16 ms ships", "16 ms world_build->ships").replace("2 pipelines compiled", "9 pipelines compiled")
+		_check(_covered_pipeline_failures(clean + "\n" + outside, roster, 2).is_empty(),
+			"covered warm phase follows the phase at the start of the frame")
+		rows.remove_at(rows.size() - 1)
+		_check(_covered_pipeline_failures("\n".join(rows), roster, 2).size() == 1, "missing warm ship fails trace check")
+	print("covered pipeline trace fixtures checked %d ships and all five pipeline sources" % roster.size())
 
 
 func _check_two_hex_sliced(mesh: ArrayMesh) -> void:
@@ -273,6 +353,22 @@ func _check_ram_lift(view: SHIP_VIEW, steps: Array, opts: Dictionary) -> void:
 
 
 func _run() -> void:
+	# Replay a Board capture without needing a GPU or the installed hulls:
+	# --script res://render/test/ship_warm_2466_check.gd -- <frames_2466.txt> <pipelines-per-frame>
+	var roster := _eclipse_warm_roster()
+	var args := OS.get_cmdline_user_args()
+	if not args.is_empty():
+		if args.size() != 2 or not args[1].is_valid_int() or int(args[1]) < 0 or not FileAccess.file_exists(args[0]):
+			printerr("Usage: ship_warm_2466_check.gd -- <frames_2466.txt> <nonnegative pipelines-per-frame>")
+			quit(1)
+			return
+		for failure in _covered_pipeline_failures(FileAccess.get_file_as_string(args[0]), roster, int(args[1])):
+			_check(false, failure)
+		if fails.is_empty():
+			print("PASS covered pipeline trace: %d ships, at most %d pipelines per frame" % [roster.size(), int(args[1])])
+		quit(0 if fails.is_empty() else 1)
+		return
+	_check_covered_pipeline_trace(roster)
 	# 1. LOOK.hull sets disable_fog = true up front so NebulaHulls never mutates warmed materials.
 	var src_pearl := StandardMaterial3D.new()
 	src_pearl.resource_name = "I15_11_hull"
@@ -523,7 +619,7 @@ func _run() -> void:
 		var om := mi.get_surface_override_material(si) as BaseMaterial3D
 		_check(om != null and om.disable_fog, "surface %d override has disable_fog = true" % si)
 	sv.free()
-	await _check_paint_prime_budget()
+	await _check_paint_prime_pacing()
 
 	# 4. separate_imported_rooms builds interior_rooms from interior surfaces only, preserves LODs and paired shadow_mesh.
 	var hull_root := Node3D.new()
