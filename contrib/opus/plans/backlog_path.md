@@ -82,7 +82,7 @@ Ryan, Nov 30 21:56 and 21:57 UTC: align every ship build and change with the roa
 |---|---|---|---|
 | Ship shapes, kits and build sheets | 2467 fit checks and 2446 Sunward detail pilot landed | 2483 builds Bastion and Hearth on that kit. 2602 collects the per-faction recipes | Hold outgoing Chorus, H7/H8/H9, V17/V18 and Eclipse battleship hulls for 1291, 1412/2094, 2483 and 1423 |
 | Exterior paint and materials | 2569 contrast pilots on merged 2432 and 2447 | Per-detail leads use Ryan's picked layout | One editor per faction stack or kit file |
-| Interiors | 1152 waits for the Phase 2 rebuilds | Preserve current insides and cut faces in the exterior pass | Keep the separate interior split after the rebuilds |
+| Interiors | 2866 owns every death and wound interior except the Chorus (R544, Ryan Dec 3: one cohesive thread), on the shared path from 2827 | Hits, deaths and rebuilds (2533, 2851, 2483) leave interior shaders to 2866 | 1152 folds into 2866 |
 | Destruction | 2494 cold-load trace, then 2503 v2 reader | 11.6 D21_23 proof, then deaths and wreck work | 1362 inventories pieces against the placement on main |
 | Effects | 2419 pilot wiring and death layers, 2436 weapon waves | 2419 integrates the 2533 pilot assets. 2436 continues from merged wave 1. | See section 1 and the hot-file order |
 | Sound and weight | 2465 / PR 2489 shared weight table and 2461 visual consumer landed | 2366 wires accepted takes and compares the mix against wave 1 | Coordinate curve changes through 2465 |
@@ -145,7 +145,7 @@ death integration and wreck work. Weapon waves can use the installed hulls indep
    Assets can be made beside 2503. Game-side breakup waits for the D21_23 proof. Bring back the Sunward and
    Glasswright pilots for labelled kills. Eclipse, Meridian Directorate and Ashfall Hullbreakers each get a run.
    Every faction's run meets R544 (a death break interior as detailed as the exterior, never one flat colour) and
-   records one exact-build interior capture: Chorus 2827, Sunward and Glasswright 2533, the other three 2866.
+   records one exact-build interior capture: Chorus 2827 (which built the shared interior path), every other faction 2866 (Ryan Dec 3 17:27 and 17:29 UTC: one cohesive interior job).
 4. **Step 5, weapons (2436).** Wave 1 landed the baked muzzle, impact and shield layers. The stand-in is gone.
    The installed look check still needs the same weapon on the same shield at graze and heavy from actual results.
    Use the shared curve for the remaining body and trail work (2628 / PR 2643 prep). Keep the drawn torpedo accent at
