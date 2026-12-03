@@ -618,6 +618,10 @@ if (/^contrib[\\\\/]opus[\\\\/]tools[\\\\/]check_em_dashes\\.js /.test(args) ||
   const { TEMP, TMP, TMPDIR, PC_RUN_SCRATCH } = process.env;
   assert(TEMP && TEMP === TMP && TEMP === TMPDIR && TEMP === PC_RUN_SCRATCH);
   console.log('stub smoke: ' + args);
+  if (args.endsWith('/changed_check.gd')) {
+    console.log('ok the asset builder ran without script errors');
+    if (process.env.STUB_SMOKE_SCRIPT_ERROR === '1') console.log('SCRIPT ERROR: planted fixture error');
+  }
   if (process.env.STUB_PROFILE_LEAK === 'smoke') fs.appendFileSync(process.env.STUB_PLAYER_FILE, '\\nGodot.exe --headless --path "' + process.env.PC_RUN_SCRATCH + '/godot" --script res://test/profile_test.gd\\n');
   if (process.env.STUB_SMOKE_TIMEOUT === '1' && args.includes('changed_selftest.js')) process.exit(124);
   process.exit(Number(process.env.STUB_CHECKS_EXIT || 0));
@@ -807,16 +811,20 @@ async function testSmokeDryRun() {
   write(godot, '');
   write(path.join(profile, 'Downloads/voidsworn_test/godot_path.txt'), godot);
   for (const [arm, area, timeout] of [['codex', 'ui', ''], ['deepseek', 'table', '1'], ['codex', 'rules', '']]) {
+    const scriptError = area === 'rules';
     const dry = await job(arm, 'smoke-dry-' + arm + '-' + area, {
       USERPROFILE: profile, STUB_RUNNER_TOOLS: smokeTools, PC_TEST_SOURCE: remote,
       PC_TEST_STOP_BEFORE_PUBLISH: '0', WORK_SKIP_CHECKS: '0', STUB_SMOKE_FIXTURE: area, STUB_SMOKE_TIMEOUT: timeout,
+      STUB_SMOKE_SCRIPT_ERROR: scriptError ? '1' : '',
     });
     assert.equal(dry.code, 17, dry.text + dry.result);
     assert.equal(dry.state.status, 'failed', 'a dry push never releases the chain');
     assert.equal(dry.state.failure_kind, 'unverified');
     assert.equal(read(path.join(dry.out, 'confirmed_commit.txt')).trim(), '');
-    assert.match(dry.result, timeout ? /local smoke FAIL; full suite runs on GitHub/ : /local smoke PASS; full suite runs on GitHub/);
     const checks = read(path.join(dry.out, 'checks.txt'));
+    assert.match(checks, /ok the asset builder ran without script errors/);
+    assert.match(checks, scriptError ? /FAIL \(exit 0\) rules\/test\/changed_check\.gd/ : /PASS (?:ui|rules)\/test\/changed_check\.gd/);
+    assert.match(dry.result, timeout || scriptError ? /local smoke FAIL; full suite runs on GitHub/ : /local smoke PASS; full suite runs on GitHub/);
     assert.match(checks, /outside the issue's Deliver to/, 'scope warnings stay visible');
     assert.match(checks, /PASS no em dashes/);
     assert.match(checks, timeout ? /FAIL \(timed out\) tools\/pc\/changed_selftest\.js/ : /PASS tools\/pc\/changed_selftest\.js/);
@@ -1339,11 +1347,19 @@ async function testClaimFailures() {
 async function testFailureReports() {
   const fakeKey = 'fixture-key-value';
   const fakeToken = 'ghp_fixture_token_not_a_real_credential';
+  const opaqueToken = 'Fixture9+Unlabelled7/Opaque6Value12=';
   const fakeAssignedKey = 'fixture-assignment-value';
   const privatePath = 'C:\\Users\\Fixture Person\\AppData\\private.txt';
   const publicPath = 'C:\\Users\\Fixture Person\\Downloads\\voidsworn_test\\board\\run.log';
+  const runId = 'voidsworn-run-2840-bc12ce26cd7c4119931de84eeef7e563';
+  const runPass = `PASS D:\\Temp\\${runId}\\check.log`;
+  const forwardPass = `PASS D:/Temp/${runId}/check.log`;
+  const profileRun = 'C:\\Users\\Fixture Person\\AppData\\Local\\Temp\\' + runId;
+  const tokenWithPath = `opaque with path ${opaqueToken} D:\\Temp\\${runId}\\check.log`;
   const probeLog = [...Array.from({length: 21}, (_, i) => `probe line ${i + 1}`), `literal ${fakeKey}`,
-    `provider ${fakeToken}`, `OPENAI_API_KEY=${fakeAssignedKey}`, `private ${privatePath}`, `safe ${publicPath}`, '```', 'fixture probe failed'].join('\n');
+    `provider ${fakeToken}`, `OPENAI_API_KEY=${fakeAssignedKey}`, `private ${privatePath}`, `safe ${publicPath}`,
+    runPass, forwardPass, 'PASS ' + profileRun + '\\check.log', tokenWithPath,
+    'traversal ' + profileRun + '\\..\\private.txt', '```', 'fixture probe failed'].join('\n');
   await parallel(['codex', 'deepseek', 'reporting-error'], async arm => {
     const failed = await job(arm === 'reporting-error' ? 'codex' : arm, 'failure-tail-' + arm, {
       STUB_PROBE_EXIT: '37', STUB_PROBE_LOG: probeLog, FIXTURE_API_KEY: fakeKey,
@@ -1362,8 +1378,10 @@ async function testFailureReports() {
     assert.equal(lines.at(-1), '````');
     assert.equal(lines.length, 23);
     assert(!lines.includes('probe line 1') && lines.includes('probe line 21'), block);
-    assert(![fakeKey, fakeToken, fakeAssignedKey, 'Fixture Person'].some(value => block.includes(value)), block);
+    assert(![fakeKey, fakeToken, opaqueToken, fakeAssignedKey, 'Fixture Person'].some(value => block.includes(value)), block);
     assert(lines.includes('literal [redacted]') && lines.includes('safe Downloads\\voidsworn_test\\board\\run.log'), block);
+    assert(lines.includes(runPass) && lines.includes(forwardPass) && lines.includes('PASS TEMP\\' + runId + '\\check.log'), block);
+    assert(!lines.some(line => line.includes('private.txt')), block);
     assert(lines.includes('fixture probe failed'), block);
     assert(failed.result.replace(/\r\n/g, '\n').includes(block), failed.result);
     assert.equal(failed.result.split('Failed step: preflight').length, 2, 'one result block even when finish runs again');
@@ -2693,6 +2711,12 @@ async function testRunnerStartChecks() {
   if (process.argv.includes('--sandbox-handoff')) {
     shell = await require('./runner_selftest_shell')(root, 1, [here]);
     await testSandboxHandoff(); shell.assertHealthy(); return;
+  }
+  if (process.argv.includes('--issue-2844')) {
+    shell = await require('./runner_selftest_shell')(root, concurrency, [here, tools, smokeTools]);
+    await parallel([testSmokeDryRun, testFailureReports], check => check());
+    shell.assertHealthy();
+    return;
   }
   const smokeOnly = process.argv.includes('--issue-2731');
   if (!smokeOnly) {
