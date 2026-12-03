@@ -6,7 +6,7 @@
 seats". Rulings: open the R-numbered file in contrib/opus/findings/. Nothing under docs/archive/ is
 followed. **Order of all open work and who owns what: contrib/opus/plans/backlog_path.md sections 0 and 0a (R498).**
 **Board:** one Opus thread merges (2.1), swaps at milestones or about 12 h (R480). One reviewer per PR, two rounds at most
-(R532); Muse does not review actual work (R528); Neon looks first at pictures and sounds when free, and Ryan's sign-off is
+(R532); Muse only adds an optional outside review of big finished work, never on PR reviews (R541); Neon looks first at pictures and sounds when free, and Ryan's sign-off is
 what lets them merge (R536). Auto-merge on green is on (R533); ruleset 28588337 needs one approval (stale approvals
 dismissed; admin bypass for Board-opened claude/ PRs). Small fixes go on the branch, not a new run (R534).
 
