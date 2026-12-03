@@ -104,6 +104,9 @@ if ($env:FIX_PROFILE_ACTION -eq 'orphan') {
 $expected = Join-Path $env:PC_RUN_SCRATCH 'agent-profile'
 if ($env:APPDATA -ne $expected -or $env:LOCALAPPDATA -ne $expected) { throw 'agent inherited the wrong profile' }
 if ($env:TEMP -ne $env:PC_RUN_SCRATCH -or $env:TMP -ne $env:TEMP -or $env:TMPDIR -ne $env:TEMP) { throw 'agent inherited the wrong TEMP' }
+if ($Phase -eq 'agent' -and $env:PC_CODEX_GPU_FAILURE -ne (Join-Path $env:PC_RUN_SCRATCH 'gpu_failure_kind.txt')) {
+  throw 'agent did not inherit the GPU timeout receipt path for this attempt'
+}
 if ($Phase -eq 'agent' -and (Test-Path -LiteralPath (Join-Path $expected 'Godot\app_userdata'))) { throw 'player data was copied into the profile' }
 foreach ($name in @('windows_release_x86_64.exe', 'windows_release_x86_64_console.exe')) {
   if ([IO.File]::ReadAllText((Join-Path $expected "Godot\export_templates\4.7.2.stable\$name")) -ne $name) { throw 'missing export template' }
@@ -173,8 +176,8 @@ func _initialize() -> void:
   foreach ($processId in ([IO.File]::ReadAllText($env:PC_TEST_AGENT_SETUP_FAIL_FILE) -split ' ')) {
     Assert-Test (-not (Get-Process -Id $processId -ErrorAction SilentlyContinue)) "orphan process $processId survived failure"
   }
-  $treeLog = [IO.File]::ReadAllText((Join-Path $fixture 'out-orphan\agent_tree_log.txt'))
-  Assert-Test ($treeLog -match 'kill verified: all [3-9] processes gone') "agent tree cleanup was not verified: $treeLog"
+  $treeLog = [IO.File]::ReadAllText((Join-Path $fixture 'out-orphan\result.txt'))
+  Assert-Test ($treeLog -match '(?s)agent tree verified empty .* [3-9] processes accounted for.*Failed step: agent-run') "agent tree cleanup was not verified before reporting failure: $treeLog"
   $env:PC_TEST_AGENT_SETUP_FAIL_FILE = ''
   Write-Output 'PASS failed setup kills the agent batch, its child and grandchild before recording failed'
   Write-Fixture $log $oldLog

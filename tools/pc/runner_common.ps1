@@ -1397,6 +1397,7 @@ function Invoke-RunnerSmoke {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
     $words = @($file)
     if ($command.Groups[1].Success) { $words += $command.Groups[1].Value }
+    if ($file -eq 'tools/pc/runner_selftest.js') { $words = @($file, '--smoke', $range) }
     if (-not (Run-SmokeCheck $file 300 $node $words)) { $ok = $false }
   }
   if ($changed -match '^godot/(?:rules/|campaign/data/campaign_tables\.json$)') {

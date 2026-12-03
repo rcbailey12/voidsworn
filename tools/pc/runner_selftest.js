@@ -151,9 +151,33 @@ function testTableLayout() {
     fs.rmSync(checked, { recursive: true, force: true });
   }
 }
-testTableLayout();
+// Local smoke passes the same staged tree comparison it uses for the other checks.
+// Hosted standing checks call this script without args and still run the full matrix.
+const smokeRange = process.argv.includes('--smoke') ? process.argv[process.argv.indexOf('--smoke') + 1] || '' : null;
+let smokeCases = null;
+if (smokeRange !== null) {
+  assert.match(smokeRange, /^(?:[0-9a-f]{40}|[0-9a-f]{64})\.\.(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+  const diff = spawnSync('git', ['diff', '--name-only', '--no-renames', '-z', smokeRange, '--'], {
+    cwd: path.resolve(here, '../..'), encoding: 'utf8', windowsHide: true,
+  });
+  assert.equal(diff.status, 0, diff.error || diff.stderr);
+  const changed = diff.stdout.split('\0');
+  const has = (...names) => names.some(name => changed.includes('tools/pc/' + name));
+  const sharedFixture = has('runner_common.ps1', 'runner_selftest.js', 'runner_selftest_shell.js');
+  const launcher = has('codex_issue.bat', 'codex_issue.ps1', 'work_issue.bat', 'work_issue.ps1');
+  smokeCases = [
+    [sharedFixture || launcher, testSmokeDryRun],
+    [sharedFixture || launcher || has('run_timeout.ps1', 'tmo.bat'), testSmokePreflight],
+    [sharedFixture || launcher || has('chain_issue.bat'), testChainRelease],
+  ].filter(([selected]) => selected).map(([, check]) => check);
+  if (changed.includes('godot/rules/tools/table_layout.js')) testTableLayout();
+} else testTableLayout();
 if (process.platform !== 'win32') {
   console.log('SKIP Windows fault matrix: run tools/pc/runner_selftest.bat on the PC');
+  process.exit(0);
+}
+if (smokeCases && !smokeCases.length) {
+  console.log('PASS static runner contract; no changed inputs to the smoke cases');
   process.exit(0);
 }
 // The lane can write to its own TEMP. Keep the fixture path short for PowerShell's Add-Type compiler.
@@ -386,6 +410,7 @@ if (probe) {
   if (process.env.STUB_SMOKE_FIXTURE) {
     fs.mkdirSync('tools/pc', { recursive: true });
     fs.writeFileSync('tools/pc/changed_selftest.js', 'console.log("PASS");\\n');
+    if (process.env.STUB_SMOKE_FIXTURE === 'ui') fs.writeFileSync('tools/pc/runner_selftest.js', 'fixture for scoped smoke\\n');
     const area = process.env.STUB_SMOKE_FIXTURE === 'rules' ? 'rules/test' : 'ui/test';
     fs.mkdirSync('godot/' + area, { recursive: true });
     fs.writeFileSync('godot/' + area + '/changed_check.gd', 'extends SceneTree\\n');
@@ -565,6 +590,11 @@ const [, quotedExe, bareExe, args] = /^\\d+ (?:"([^"]+)"|(\\S+)) (.*)$/.exec(STU
 const exe = quotedExe || bareExe;
 assert.strictEqual(process.env.APPDATA, path.join(process.env.PC_RUN_SCRATCH, 'agent-profile'));
 assert.strictEqual(process.env.LOCALAPPDATA, process.env.APPDATA);
+if (args.startsWith('tools/pc/runner_selftest.js')) {
+  assert.match(args, /^tools\\/pc\\/runner_selftest\\.js --smoke [0-9a-f]{40}\\.\\.[0-9a-f]{40}$/);
+  console.log('stub smoke: ' + args);
+  process.exit(0);
+}
 if (/^contrib[\\\\/]opus[\\\\/]tools[\\\\/]check_em_dashes\\.js /.test(args) ||
     /^(?:tools[\\\\/]pc[\\\\/](?:changed|named)_selftest\\.js|--headless --path godot --script res:\\/\\/.*\\.gd)$/.test(args)) {
   const { TEMP, TMP, TMPDIR, PC_RUN_SCRATCH } = process.env;
@@ -772,6 +802,7 @@ async function testSmokeDryRun() {
     assert.match(checks, /outside the issue's Deliver to/, 'scope warnings stay visible');
     assert.match(checks, /PASS no em dashes/);
     assert.match(checks, timeout ? /FAIL \(timed out\) tools\/pc\/changed_selftest\.js/ : /PASS tools\/pc\/changed_selftest\.js/);
+    if (area === 'ui') assert.match(checks, /stub smoke: tools\/pc\/runner_selftest\.js --smoke /);
     for (const check of ['named_selftest.js', 'load_all.gd', 'changed_check.gd', 'named_check.gd']) assert(checks.includes(check), checks);
     assert.doesNotMatch(checks, /unused_|run_all_checks/);
     if (area === 'ui') {
@@ -2351,7 +2382,10 @@ async function testChainRelease() {
   assert.equal((await ps(['wait', consumerOut], { ...defaults, PC_WAIT_FOR: path.join(stateOut, 'status.json'), PC_WAIT_RUN: 'older-run' })).code, 14);
   pass('unfinished predecessor times out; a stale run id stops the chain');
 }
-async function testProbeTimeout() {
+async function testSmokePreflight() {
+  await testProbeTimeout(['codex-requeue']);
+}
+async function testProbeTimeout(scenarios = ['codex', 'deepseek', 'codex-recover', 'codex-requeue']) {
   const deniedKiller = path.join(root, 'denied taskkill.bat'); write(deniedKiller, '@echo off\r\necho Access denied\r\nexit /b 5\r\n');
   const assertProbeKilled = (run, suffix) => {
     const file = run.env.PC_TEST_TRACE + suffix;
@@ -2359,7 +2393,7 @@ async function testProbeTimeout() {
     assert.throws(() => process.kill(pid, 0), e => e.code === 'ESRCH', 'preflight probe survived denied taskkill');
     testPidFiles.splice(testPidFiles.indexOf(file), 1);
   };
-  await parallel(['codex', 'deepseek', 'codex-recover', 'codex-requeue'], async scenario => {
+  await parallel(scenarios, async scenario => {
     if (scenario === 'codex-requeue') {
       const run = await job('codex', 'preflight-requeue', { STUB_PROBE_TIMEOUT: 'first-run',
         PC_TEST_PREFLIGHT_SECONDS: '2', CODEX_QUEUE_RUN: '1' });
@@ -2568,6 +2602,13 @@ async function testRunnerStartChecks() {
   pass('a run whose tools folder drifts from the Board hashes still starts and warns');
 }
 (async () => { try {
+  if (smokeCases) {
+    console.log('Runner selftest smoke cases: ' + smokeCases.map(check => check.name).join(', '));
+    shell = await require('./runner_selftest_shell')(root, concurrency, [here, tools, smokeTools]);
+    await parallel(smokeCases, check => check());
+    shell.assertHealthy();
+    return;
+  }
   if (process.argv.includes('--sandbox-handoff')) {
     shell = await require('./runner_selftest_shell')(root, 1, [here]);
     await testSandboxHandoff(); shell.assertHealthy(); return;
