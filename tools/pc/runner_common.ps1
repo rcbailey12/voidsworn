@@ -159,17 +159,31 @@ function Log($line) {
 function State($status, $reason, $confirmed = '', $checkpoint = '', $draftPr = $null, $failure = '', $reviewComment = '') {
   $p = Join-Path $script:out 'status.json'
   $s = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
-  $s.status = $status; $s.reason = $reason
-  $s.finished = if ($status -eq 'running') { '' } else { [DateTime]::UtcNow.ToString('o') }
-  $s.commit = Read (Join-Path $script:out 'run_commit.txt')
-  $s | Add-Member -NotePropertyName confirmed_commit -NotePropertyValue $confirmed -Force
-  if ($reviewComment) { $s | Add-Member -NotePropertyName review_comment -NotePropertyValue $reviewComment -Force }
-  if ($failure) { $s | Add-Member -NotePropertyName failure_detail -NotePropertyValue $failure -Force }
-  if ($checkpoint) {
-    $s | Add-Member -NotePropertyName checkpoint_branch -NotePropertyValue $checkpoint -Force
-    $s | Add-Member -NotePropertyName draft_pr -NotePropertyValue $draftPr -Force
-  }
-  Save-State $s
+  # Serialize terminal status with the suspended start. Even a separate finalizer cannot publish an
+  # ending between the agent's last status check and its release into the Job Object.
+  $key = if ($status -ne 'running') { Get-AgentJobName $script:out $s.run }
+  $gate = if ($key) { Enter-AgentPhaseGate $key }
+  try {
+    if ($gate) {
+      $current = Read-AgentPhaseState $script:out
+      if ($s.run -cne $current.run) { throw 'run changed during finalization' }
+      $s = $current
+      if (Confirm-RecordedAgentStopped $script:out $s.run $key 'runner finalization') {
+        $s | Add-Member -NotePropertyName agent_tree -NotePropertyValue 'verified_empty' -Force
+      }
+    }
+    $s.status = $status; $s.reason = $reason
+    $s.finished = if ($status -eq 'running') { '' } else { [DateTime]::UtcNow.ToString('o') }
+    $s.commit = Read (Join-Path $script:out 'run_commit.txt')
+    $s | Add-Member -NotePropertyName confirmed_commit -NotePropertyValue $confirmed -Force
+    if ($reviewComment) { $s | Add-Member -NotePropertyName review_comment -NotePropertyValue $reviewComment -Force }
+    if ($failure) { $s | Add-Member -NotePropertyName failure_detail -NotePropertyValue $failure -Force }
+    if ($checkpoint) {
+      $s | Add-Member -NotePropertyName checkpoint_branch -NotePropertyValue $checkpoint -Force
+      $s | Add-Member -NotePropertyName draft_pr -NotePropertyValue $draftPr -Force
+    }
+    Save-State $s
+  } finally { if ($gate) { $gate.ReleaseMutex(); $gate.Dispose() } }
 }
 function Save-State($s) {
   $p = Join-Path $script:out 'status.json'
@@ -1065,7 +1079,109 @@ function New-GameProfileGuard($runId) {
   $before = Get-GameProfileSnapshot $root
   return @{ run = $runId; before = $before; playing = $playing }
 }
-function Invoke-ProfilePhase($batch, $phase, $profile, $guard) {
+function Get-AgentJobName($folder, $run) {
+  if ($run -cnotmatch '\A[0-9a-f]{32}\z') { return }
+  $hash = [Security.Cryptography.SHA256]::Create()
+  try {
+    $path = [IO.Path]::GetFullPath($folder).TrimEnd('\','/').ToUpperInvariant()
+    $key = [BitConverter]::ToString($hash.ComputeHash($utf8.GetBytes($path))).Replace('-', '')
+    return "Local\VoidswornAgent-$key-$run"
+  } finally { $hash.Dispose() }
+}
+function Enter-AgentPhaseGate($key) {
+  $gate = [Threading.Mutex]::new($false, "$key-gate")
+  try {
+    try { if (-not $gate.WaitOne(20000)) { throw 'agent phase gate did not open' } }
+    catch [Threading.AbandonedMutexException] { } # The previous owner died. This waiter owns the gate now.
+    return $gate
+  } catch { $gate.Dispose(); throw }
+}
+function Read-AgentPhaseState($folder) {
+  # Status is replaced atomically, including by operator tools. Do not hold it open against replacement.
+  $stream = [IO.File]::Open((Join-Path $folder 'status.json'), 'Open', 'Read', [IO.FileShare]'ReadWrite,Delete')
+  $reader = [IO.StreamReader]::new($stream)
+  try { return ($reader.ReadToEnd() | ConvertFrom-Json) }
+  finally { $reader.Dispose() }
+}
+function Stop-AgentPhaseTree($job, $rootPid, $source) {
+  $pids = @($job.ActivePids() | Sort-Object)
+  if ($pids.Count) { $job.Kill() }
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  do {
+    $usage = $job.ReadUsage()
+    if (-not $usage.Active) {
+      $killed = if ($pids.Count) { ', terminated PIDs ' + ($pids -join ', ') } else { '' }
+      Log "agent tree verified empty ($source, root PID $rootPid, $($usage.Total) processes accounted for$killed)"
+      return
+    }
+    Start-Sleep -Milliseconds 50
+  } while ($clock.Elapsed.TotalSeconds -lt 15)
+  throw "agent tree cleanup not verified ($source), surviving PIDs $($job.ActivePids() -join ', ')"
+}
+function Confirm-RecordedAgentStopped($folder, $run, $key, $source) {
+  if (-not $key) { return $false }
+  $receipt = Read (Join-Path $folder 'agent_tree_start.txt')
+  if ($receipt -cnotmatch "\A$run ([1-9][0-9]*)\z") { return $false }
+  $rootPid = $Matches[1]
+  . (Join-Path $PSScriptRoot 'run_timeout.ps1') -LibraryOnly
+  Initialize-RunTree
+  $job = [RunnerStep]::OpenAgentJob($key)
+  if ($job) {
+    try { Stop-AgentPhaseTree $job $rootPid $source } finally { $job.Dispose() }
+  } else {
+    # Only the phase owns a durable handle. Kernel kill-on-close is still armed when it dies.
+    Log "agent tree verified empty ($source, Job Object closed, root PID $rootPid)"
+  }
+  return $true
+}
+function Invoke-OwnedAgentPhase($start, $guard, $scratch) {
+  $key = Get-AgentJobName $out $guard.run
+  if (-not $key) { throw 'agent phase has no valid run ID' }
+  Initialize-RunTree
+  $stdout = Join-Path $scratch 'agent-phase.stdout'
+  $stderr = Join-Path $scratch 'agent-phase.stderr'
+  $job = $null; $process = $null; $source = 'agent setup interrupted'
+  try {
+    $gate = Enter-AgentPhaseGate $key
+    try {
+      $current = Read-AgentPhaseState $out
+      if ($current.run -cne $guard.run -or $current.status -ne 'running') { throw 'agent setup refused because the run ended' }
+      $saved = @{}
+      try {
+        foreach ($name in @('APPDATA','LOCALAPPDATA','TEMP','TMP','TMPDIR','PC_RUN_SCRATCH','O')) {
+          $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+          [Environment]::SetEnvironmentVariable($name, $start.EnvironmentVariables[$name])
+        }
+        $job = [RunnerStep]::new(((Quote $start.FileName) + ' ' + $start.Arguments), $start.WorkingDirectory, $stdout, $stderr, $key)
+      } finally { foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) } }
+      $process = [Diagnostics.Process]::GetProcessById($job.Pid)
+      $null = $process.Handle
+      Put (Join-Path $out 'agent_tree_start.txt') "$($guard.run) $($job.Pid)"
+      Log "agent setup recorded suspended root PID $($job.Pid)"
+      $job.Resume()
+    } finally { $gate.ReleaseMutex(); $gate.Dispose() }
+    do {
+      $exited = $process.WaitForExit(2000)
+      # If finalization just terminated the root, let it publish the terminal status first.
+      $gate = if ($exited) { Enter-AgentPhaseGate $key }
+      try { $current = Read-AgentPhaseState $out }
+      finally { if ($gate) { $gate.ReleaseMutex(); $gate.Dispose() } }
+      if ($current.run -cne $guard.run -or $current.status -ne 'running') {
+        $source = 'agent watchdog found an ended run'
+        throw $source
+      }
+      if (-not $exited -and -not $guard.playing) { $guard.playing = Test-ProfilePlayer }
+    } until ($exited)
+    $source = "agent phase root exited $($process.ExitCode)"
+    return $process.ExitCode
+  } finally {
+    if ($job) {
+      try { Stop-AgentPhaseTree $job $job.Pid $source } finally { $job.Dispose(); if ($process) { $process.Dispose() } }
+      foreach ($line in (Protect-RunnerTail @(Get-Content -LiteralPath $stderr -Tail 20 -ErrorAction SilentlyContinue))) { Log "agent phase stderr: $line" }
+    }
+  }
+}
+function Invoke-ProfilePhase($batch, $phase, $profile, $guard, [switch]$OwnAgentTree) {
   $start = [Diagnostics.ProcessStartInfo]::new($env:COMSPEC)
   $start.Arguments = '/d /s /c ""' + $batch + '" ' + $phase + '"'
   $start.WorkingDirectory = (Get-Location).Path
@@ -1075,6 +1191,7 @@ function Invoke-ProfilePhase($batch, $phase, $profile, $guard) {
   foreach ($name in @('TEMP','TMP','TMPDIR','PC_RUN_SCRATCH')) { $start.EnvironmentVariables[$name] = $scratch }
   $start.EnvironmentVariables['O'] = [IO.Path]::GetFullPath($out)
   if (-not $guard.playing) { $guard.playing = Test-ProfilePlayer }
+  if ($OwnAgentTree) { return (Invoke-OwnedAgentPhase $start $guard $scratch) }
   $process = [Diagnostics.Process]::Start($start)
   try {
     while (-not $process.WaitForExit(2000)) {
@@ -1965,6 +2082,9 @@ function Status-Body($s, $label, $code, [hashtable]$diagnostic = $null) {
   $commit = $s.commit; if (-not $commit) { $commit = $g.start_commit }
   $reason = Public-RunnerText $s.status $s.reason $code
   $failure = ''
+  $agentTree = if ($s.agent_tree -ceq 'verified_empty' -and $s.status -in @('failed','partial')) {
+    "`n- Agent process tree: verified empty. See result.txt for cleanup."
+  } else { '' }
   # Accept only known step and log names and a numeric exit. Never read the state's local failure_detail.
   if ($diagnostic) {
     $step = $diagnostic.step
@@ -1996,7 +2116,7 @@ Runner status: $label
 - Last commit: $commit
 - How to resume: $($g.resume)
 - Finished (UTC): $($s.finished)
-- Result: $reason$checkpoint$failure
+- Result: $reason$checkpoint$failure$agentTree
 "@
 }
 function Require-Gh($method, $endpoint, $payload = $null, $pages = $false) {
@@ -2263,7 +2383,7 @@ function Archive-CodexRecord($folder) {
   # Keep each prior record separately, including a failed push patch. Clear stale current output only after all copies land.
   Assert-PlainDirectory (Get-Item -LiteralPath $folder -Force)
   $names = @('last.md','result.txt','log.txt','git_log.txt','status.json','exit.txt','CODEX_TASK.md','push.txt','push_failed.patch','limit_wip.patch',
-    'resume.txt','stop_reason.txt','confirmed_commit.txt','run_commit.txt','checks_node.txt','checks_parity.txt','checks.txt','smoke_exit.txt')
+    'resume.txt','stop_reason.txt','confirmed_commit.txt','run_commit.txt','checks_node.txt','checks_parity.txt','checks.txt','smoke_exit.txt','agent_tree_start.txt')
   $files = @(foreach ($name in $names) {
     $file = Get-Item -LiteralPath (Join-Path $folder $name) -Force -ErrorAction SilentlyContinue
     if ($file) {
@@ -2278,7 +2398,7 @@ function Archive-CodexRecord($folder) {
   $previous = $runs.CreateSubdirectory("previous-$stamp-$([guid]::NewGuid().ToString('N'))")
   foreach ($file in $files) { $null = $file.CopyTo((Join-Path $previous.FullName $file.Name)) }
   foreach ($file in $files) {
-    if ($file.Name -in @('last.md','log.txt','exit.txt','CODEX_TASK.md','push.txt','push_failed.patch','limit_wip.patch')) { $file.Delete() }
+    if ($file.Name -in @('last.md','log.txt','exit.txt','CODEX_TASK.md','push.txt','push_failed.patch','limit_wip.patch','agent_tree_start.txt')) { $file.Delete() }
   }
 }
 function Open-HeldLock($path) {
@@ -2377,7 +2497,7 @@ function Protect-RunnerTail($lines) {
     $clean
   }
 }
-function Write-RunnerFailure($step, $exitCode, $logs) {
+function Get-RunnerFailure($step, $exitCode, $logs) {
   $log = 'result.txt'
   try {
     $lines = @()
@@ -2394,17 +2514,16 @@ function Write-RunnerFailure($step, $exitCode, $logs) {
   foreach ($run in [regex]::Matches($tail, '`+')) { $width = [Math]::Max($width, $run.Length + 1) }
   $fence = '`' * $width
   $block = "Failed step: $step (exit $exitCode)`n${fence}text`n$tail`n$fence"
-  # Save the very same block even when GitHub cannot be reached or the run stopped before it owned a claim.
-  Log $block
   return @{ detail = $block; diagnostic = @{ step = $step; exitCode = $exitCode; log = $log } }
 }
 function Report-RunnerFailure($step, $exitCode, $reason, $log = 'result.txt') {
-  $failure = Write-RunnerFailure $step $exitCode $log
+  $failure = Get-RunnerFailure $step $exitCode $log
   if ($step -eq 'checkout' -and $reason -like 'checkout rename still held*') {
     $failure.diagnostic.renameHeld = $true
     $failure.diagnostic.checkoutHolders = @($script:checkoutHolders | ForEach-Object { "PID $($_.Id) $($_.Name)" })
   }
   State 'failed' $reason '' '' $null $failure.detail
+  Log $failure.detail
   End-Announcement (Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json) 14 $failure.diagnostic
 }
 function Finished-RunFailure($status, $partial, $code, $branch) {
@@ -2433,7 +2552,7 @@ function Finished-RunFailure($status, $partial, $code, $branch) {
       { $_ -in @('10','11','12') } { $step = if ($pushExit -eq '0') { 'confirm push' } else { 'commit' } }
     }
   }
-  return (Write-RunnerFailure $step $exitCode $log)
+  return (Get-RunnerFailure $step $exitCode $log)
 }
 try {
   if ($mode -eq 'queue-recover') {
@@ -2533,7 +2652,7 @@ try {
       $guardFile = Join-Path $out 'profile_guard.xml'
       if ($mode -eq 'agent-run') {
         $guard = New-GameProfileGuard $s.run
-        try { $code = Invoke-ProfilePhase $batch 'agent-profile' $profile $guard }
+        try { $code = Invoke-ProfilePhase $batch 'agent-profile' $profile $guard -OwnAgentTree:($args[2] -eq 'codex_issue.bat') }
         finally { Assert-GameProfileUnchanged $guard 'agent' }
         $guard | Export-Clixml -LiteralPath $guardFile -Depth 5
         Put (Join-Path $out 'exit.txt') ([string]$code + [Environment]::NewLine)
@@ -2557,6 +2676,16 @@ try {
       }
       Log ('Guarded check step time: {0:F2} s' -f $checkClock.Elapsed.TotalSeconds)
     }
+  }
+  elseif ($mode -eq 'agent-stop') {
+    # The batch calls this before sandbox handoff if the guard failed or never wrote its exit receipt.
+    $script:out = $args[1]
+    $s = Read-AgentPhaseState $out
+    $key = Get-AgentJobName $out $s.run
+    if (-not $key) { throw 'cannot verify the agent tree without a run ID' }
+    $gate = Enter-AgentPhaseGate $key
+    try { $null = Confirm-RecordedAgentStopped $out $s.run $key 'agent setup failure' }
+    finally { $gate.ReleaseMutex(); $gate.Dispose() }
   }
   elseif ($mode -eq 'smoke-checks') {
     # Called by the guarded child, not by the main .bat. A test failure reports 1 in the receipt,
@@ -3566,10 +3695,11 @@ try {
       }
     }
     elseif ($code -eq '7') { $status = 'no_changes'; $reason = 'no changes pushed' }
-    Log "runner status: $status ($reason)"
     $alreadyReported = $old.status -eq 'failed' -and $old.failure_detail
     $failure = if (-not $alreadyReported -and $status -in @('failed','partial','unverified')) { Finished-RunFailure $status $partial $code $old.branch }
     State $status $reason $confirmedPush $checkpoint $draftPr $(if ($alreadyReported) { $old.failure_detail } else { $failure.detail }) $reviewComment
+    Log "runner status: $status ($reason)"
+    if ($failure) { Log $failure.detail }
     # State is authoritative. Release the claim before cleanup, which can scan several large checkouts.
     $s = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
     # Preflight can record and announce a failure before the batch reaches finish. Do not replace that comment
@@ -3597,6 +3727,14 @@ try {
   else { throw "unknown runner step $mode" }
 } catch {
   $why = $_.Exception.Message
+  if ($mode -eq 'agent-stop') { Log $why; exit 14 }
+  if ($mode -eq 'agent-run' -and $guard -and $args[2] -eq 'codex_issue.bat') {
+    $current = try { Read-AgentPhaseState $out } catch { $null }
+    if ($current -and ($current.run -cne $guard.run -or $current.status -ne 'running')) {
+      Log "agent phase did not finish normally: $why"
+      exit 14
+    }
+  }
   if ($mode -eq 'checks-scratch') {
     Write-Output "checks not started: TEMP scratch is not usable ($why)"
     exit 14
