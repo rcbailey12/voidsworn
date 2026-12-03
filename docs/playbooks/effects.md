@@ -64,8 +64,8 @@ effect: a weapon hit, a shield response, a trail, a death.
   runs on the PC queue so each layer agent gets GPU clips.
   Layers are shared across events (R546, Ryan Dec 3 2026): one core, one smoke, one debris and one interior per
   faction, scaled by force, serve hits, wounds and deaths alike. A death reuses the weapon-hit and damage-foundation
-  layers scaled up; debris takes the ship's exterior material (`FRAGMENTS.source` in godot/fx/fx_fragments.gd) outside
-  and the shared interior path inside. A new atlas, model or material needs its reason in the brief (deaths_and_hits.md
+  layers scaled up; debris takes the ship's own live exterior material and texture outside (through the hull surface
+  lookup the hit fragments share, godot/fx/fx_fragments.gd) and the shared interior path inside. A new atlas, model or material needs its reason in the brief (deaths_and_hits.md
   rule 7).
 - **Weapon effects are layered too (R486, Ryan, Nov 30 2026).** Every weapon effect is built the same way: muzzle flash,
   projectile or beam body, trail, impact, and the shield response, each with its own layer agent and close clip, then a
