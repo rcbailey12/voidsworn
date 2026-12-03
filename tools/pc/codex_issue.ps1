@@ -59,6 +59,7 @@ function Request-CodexToolsRefresh([string]$PcRoot, [string]$Build) {
     # same pointer the watcher refreshes, so the refresh still runs from tools_live and never from the refused copy.
     'if not defined PC_PREPARED_TOOLS_VERSION if exist "%USERPROFILE%\Downloads\voidsworn_test\tools_live\current.txt" set /p PC_PREPARED_TOOLS_VERSION=<"%USERPROFILE%\Downloads\voidsworn_test\tools_live\current.txt"',
     'if not defined PC_PREPARED_TOOLS_VERSION (echo tools_live has no current version & exit /b 2)',
+    ('echo %PC_PREPARED_TOOLS_VERSION%| findstr /r /x "' + ('[0-9a-f]' * 12) + '" >nul || (echo invalid tools_live version & exit /b 2)'),
     'set "TL=%USERPROFILE%\Downloads\voidsworn_test\tools_live\%PC_PREPARED_TOOLS_VERSION%\pc"',
     ('call "%TL%\tmo.bat" 300 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%TL%\lane_tools_refresh.ps1" -Build ' + $Build + ' -WithToolsLive -NoRotate'),
     'exit /b %ERRORLEVEL%'
