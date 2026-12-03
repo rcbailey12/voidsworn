@@ -383,7 +383,11 @@ if not defined PARTIAL (
 )
 rem #357 / R144: a capture run can re-save tracked .import files; restore them before the commit.
 for /f "usebackq delims=" %%F in (`git ls-files "*.import"`) do git checkout -q -- "%%F"
-git add -A
+rem Sparse lanes leave docs/shots out (2822 r4, exit 13). Stage the job without this run's picture folder, then that
+rem folder alone with --sparse, so a stray file outside the cone still stops the run (Artoo on PR 2882).
+git add -A -- . ":(exclude)docs/shots/issue-%N%-%ARM%"
+if errorlevel 1 goto :guardfail
+if exist "docs\shots\issue-%N%-%ARM%\" git add --sparse --ignore-removal -- "docs/shots/issue-%N%-%ARM%"
 if errorlevel 1 goto :guardfail
 %COMMON% check-conflicts "%R%" "%O%" staged
 if errorlevel 1 goto :guardfail
