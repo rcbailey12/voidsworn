@@ -15,7 +15,7 @@ permissions:
   contents: read
   pull-requests: read
 concurrency:
-  group: checks-${{ github.ref }}-${{ github.event_name }}   # issue 1507: a by-hand run no longer cancels the push run
+  group: checks-${{ github.ref }}-${{ github.event_name }}${{ github.run_attempt > 1 && format('-rerun-{0}', github.sha) || '' }}   # issue 1507: a by-hand run no longer cancels the push run
   cancel-in-progress: true
 env:
   CI_PREPARE: '1'
@@ -199,8 +199,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Fleet page current after merging main
-        run: node contrib/opus/tools/fleet_list.js --check-page
+      # issue 2788: Python is set up before the fleet check so the standing table still runs after a fleet failure.
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -208,6 +207,8 @@ jobs:
           cache-dependency-path: tools/ci/requirements.txt
       - name: Picture provenance and detail check self-test dependencies
         run: python -m pip install -r tools/ci/requirements.txt
+      - name: Fleet page current after merging main
+        run: node contrib/opus/tools/fleet_list.js --check-page
       - name: No em dashes in changed text files (house rule)
         env:
           PIN: ${{ needs.changes.outputs.main_sha }}
@@ -215,6 +216,7 @@ jobs:
       # Issue 2383: rows the changes job found not needed print "SKIP: ... not needed" with the reason; only the rows
       # tools/ci/select_checks.js names can be skipped this way. Main only waives frozen browser rows.
       - name: Run all standing checks
+        if: ${{ !cancelled() }}   # issue 2788: an earlier fleet-page or em-dash failure must not hide the standing table
         env:
           CI_PLAN_MAIN: ${{ needs.changes.outputs.main_sha }}
           SKIP_ROWS: ${{ needs.changes.outputs.skip_rows }}
@@ -435,7 +437,11 @@ jobs:
           python3 tools/recipe/sheet_fixture_hash.py --check --quiet-stale; code=$?
           case $code in
             0) echo "state=fresh" >> "$GITHUB_OUTPUT" ;;
-            3) echo "state=stale" >> "$GITHUB_OUTPUT"
+            3) if [ "$GITHUB_REF" = refs/heads/main ]; then   # issue 2790: a temporary bake must not pass a stale record on main
+                 echo "::error::A16 fixture record is stale on main. Rebuild and commit the fixture pair."
+                 exit 1
+               fi
+               echo "state=stale" >> "$GITHUB_OUTPUT"
                echo "fixture record stale: refresh before merge (this run bakes A16 fresh and checks the seam on that bake)" | tee -a "$GITHUB_STEP_SUMMARY" ;;
             *) echo "The fixture record is missing or unreadable (exit $code): repair it, a rebake alone will not." | tee -a "$GITHUB_STEP_SUMMARY"; exit 1 ;;
           esac

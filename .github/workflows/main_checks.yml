@@ -7,6 +7,8 @@ on:
     paths-ignore:
       - 'contrib/opus/LOOP.md'
       - 'contrib/opus/FINDINGS.md'
+      - 'contrib/opus/loop/**'
+      - 'contrib/opus/findings/**'
 permissions:
   contents: read
   pull-requests: read
