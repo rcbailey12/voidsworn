@@ -334,7 +334,7 @@ class Pool:
 		var tint: Color = finish.get("tint", Color.WHITE)
 		var factors: Vector4 = finish.get("finish", Vector4.ONE)
 		particle.append_array(PackedFloat32Array([uv.x, uv.y, u.x, u.y, v.x, v.y, slot, finish.get("normal_scale", 0.0),
-			tint.r, tint.g, tint.b, factors.x, factors.y, factors.z, factors.w, 0.0]))
+			tint.r, tint.g, tint.b, factors.x, factors.y, factors.z, factors.w, finish.get("death_finish", 0.0)]))
 		if particles.size() == cap:
 			_drop_expired(_now)
 		if particles.size() == cap:
