@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { trustTexts, runBlock } = require('./workflow_patch_fixture');
+const { trustTexts, runBlock, PLAN_COMMAND } = require('./workflow_patch_fixture');
 
 const root = path.resolve(__dirname, '../../..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'checks-trust-2341-'));
@@ -89,7 +89,7 @@ try {
 
   let r;
   // On the rollout checkout the old shell still runs. After rollout, ci_plan_tests.js tests its replacement.
-  if (!checks.includes('run: node tools/ci/plan.js')) {
+  if (!checks.includes(PLAN_COMMAND)) {
   assert.match(checks, /if: [^\n]*github\.ref == 'refs\/heads\/main' \|\| needs\.changes\.outputs\.pr_head_sha == github\.sha/);
   const classify = runBlock(checks, '- name: Docs only, or code too?', 10);
   fs.writeFileSync(at('paths.z'), 'godot/rules/test/saved/results.json\0');

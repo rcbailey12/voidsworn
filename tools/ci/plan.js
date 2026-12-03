@@ -2,6 +2,7 @@
 
 // Actions runs this with no arguments. Preview a newline-delimited diff with --sample <file> [--no-pr].
 const fs = require('node:fs');
+const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { classify } = require('./docs_only');
@@ -31,6 +32,7 @@ const JOBS = {
   'a16-fixture': 'run_a16',
 };
 const SHA = /^[a-f0-9]{40}$/;
+const PLAN_ROOT = path.resolve(__dirname, '../..');
 const pathsOf = data => data.split('\0').filter(Boolean);
 const areaEnabled = env => !['0', 'false', 'full'].includes(env.GODOT_CHANGED_AREA_CHECKS?.toLowerCase());
 const GAME_SHARD_COUNT = select([]).gameShards.length;
@@ -80,6 +82,7 @@ function emit(outputs, env = process.env) {
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
 const diff = (...refs) => pathsOf(git('diff', '--name-only', '--no-renames', '-z', ...refs, '--'));
+const checkoutPin = root => git('-C', root, 'rev-parse', '--verify', 'HEAD').trim();
 function compareMain(env, gitRun = git) {
   try {
     if (env.GITHUB_EVENT_NAME !== 'push') return null;
@@ -101,22 +104,24 @@ function pullList(repo, branch) {
   { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'inherit'] }));
 }
 
-async function checkPlan(env, { pulls = pullList, wait = () => delay(5000) } = {}) {
+async function checkPlan(env, { pulls = pullList, wait = () => delay(5000), planRoot = PLAN_ROOT } = {}) {
   const { GITHUB_REF: ref, GITHUB_REF_NAME: branch, GITHUB_SHA: sha, GITHUB_REPOSITORY: repo,
     GITHUB_EVENT_NAME: event, BASE: base } = env;
   const main = ref === 'refs/heads/main';
   if (event === 'push' && !main && !routes(branch).checks) return makePlan({ eligible: false });
   if (!SHA.test(sha) || git('rev-parse', 'HEAD').trim() !== sha) throw new Error('Checkout does not match the event SHA.');
+  // The script location supplies the pin. Git commands without -C read the candidate in the working directory.
+  const pin = checkoutPin(planRoot);
+  if (!SHA.test(pin) || (main && pin !== sha)) throw new Error('Trusted main checkout does not match the plan.');
   const area = areaEnabled(env);
   if (main) {
     const paths = compareMain(env);
     // Main never skips standing rows or area shards. Only a proved docs-only push waives Godot at all.
-    return makePlan({ paths: paths ?? [], main, pin: sha, forceFull: !paths || !classify(paths).docsOnly, area: false });
+    return makePlan({ paths: paths ?? [], main, pin, forceFull: !paths || !classify(paths).docsOnly, area: false });
   }
 
   const deepen = git('rev-parse', '--is-shallow-repository').trim() === 'true' ? ['--unshallow'] : [];
-  git('fetch', '-q', '--no-tags', '--filter=blob:none', ...deepen, 'origin', '+refs/heads/main:refs/remotes/origin/main');
-  const pin = git('rev-parse', '--verify', 'refs/remotes/origin/main').trim();
+  git('fetch', '-q', '--no-tags', '--filter=blob:none', ...deepen, 'origin', pin);
   let tree;
   try {
     tree = git('merge-tree', '--write-tree', sha, pin).split(/\r?\n/)[0];
@@ -141,13 +146,13 @@ async function checkPlan(env, { pulls = pullList, wait = () => delay(5000) } = {
   return makePlan({ paths: paths ?? [], pin, prHead: verdict.prHeadSha, ahead, forceFull, area });
 }
 
-function verify(results, env) {
+function verify(results, env, pin) {
   const lines = Object.entries(results).map(([job, state]) => job + ': ' + state.result);
   const plan = results.changes?.outputs;
   if (results.changes?.result !== 'success') throw new Error('The changes job did not pass, so no check can be waived.');
   const main = env.GITHUB_REF === 'refs/heads/main';
   if (!main && plan?.pr_head_sha !== env.GITHUB_SHA) throw new Error('No open PR was verified for this exact commit.');
-  if (plan?.eligible !== 'true' || plan.run_standing !== 'true' || !SHA.test(plan.main_sha) ||
+  if (plan?.eligible !== 'true' || plan.run_standing !== 'true' || !SHA.test(plan.main_sha) || plan.main_sha !== pin ||
       (main && plan.main_sha !== env.GITHUB_SHA) || Object.values(JOBS).some(key => !['true', 'false'].includes(plan[key]))) {
     throw new Error('Missing or invalid check plan for this commit.');
   }
@@ -163,7 +168,7 @@ function runGame(env) {
   if (!['full', 'area'].includes(mode) || !/^[1-9]\d*$/.test(shard) || !/^[1-9]\d*$/.test(count) || Number(shard) > Number(count)) {
     throw new Error('Invalid Godot shard plan.');
   }
-  const names = mode === 'area' ? checksForShard(Number(shard)) : [];
+  const names = mode === 'area' ? checksForShard(Number(shard), path.resolve('godot')) : [];
   const child = spawnSync('sh', ['godot/tools/ci/run_checks.sh', ...names], {
     env: { ...env, SHARD: mode === 'area' ? '1/1' : `${shard}/${count}` }, stdio: 'inherit',
   });
@@ -173,7 +178,7 @@ function runGame(env) {
 
 async function cli([mode, arg, flag], env) {
   if (mode === '--auto-pr') return emit({ open_pr: routes(arg).auto_pr }, env);
-  if (mode === '--verify') return report(verify(JSON.parse(env.RESULTS), env), env);
+  if (mode === '--verify') return report(verify(JSON.parse(env.RESULTS), env, checkoutPin(PLAN_ROOT)), env);
   if (mode === '--game') { process.exitCode = runGame(env); return; }
   if (mode && mode !== '--sample') throw new Error('Unknown CI plan mode: ' + mode);
   const result = mode === '--sample' ? makePlan({ paths: fs.readFileSync(arg, 'utf8').split(/\r?\n/), area: areaEnabled(env),

@@ -2,23 +2,27 @@
 
 One plan drives CI branch routing, job selection, the Godot matrix and standing-check skips. It keeps exact-head verification and skips Godot when the PR is not verified. Main skips Godot only for a proved docs-only push. Set the Actions variable GODOT_CHANGED_AREA_CHECKS to 0 to force full game shards.
 
-Removed the standing runner's separate memory-lint gate and the workflows' duplicate branch filters, inline selection and verdict, pre-merge fleet check, and direct Godot campaign steps that missed script errors.
+The plan and final verdict load code from the same pinned main commit. Candidate files are data for planning, including the merge diff. Changes to `plan.js` take effect only after they merge into main.
+
+The replacement workflows retire the standing runner's separate memory-lint gate and remove duplicate branch filters, inline selection and verdict, the pre-merge fleet check, and direct Godot campaign steps that missed script errors. The old standing workflow keeps its memory-lint behavior until rollout.
 
 ## Evidence
 
 Before, main scheduled all four Godot jobs even after a docs-only push. The replacement planner kept standing checks on and returned no Godot jobs for a docs-only push from a shallow checkout. In the fixed samples, effects selected shard 1, tools and core used all five shards, and an unverified PR selected none. The named runner also ran audio alone on shard 4. Both campaign wrappers rejected logs with `SCRIPT ERROR` despite exit 0 and PASS text.
 
-Focused planner, workflow config and trust, shard, auto-PR body, and selector checks passed locally. The Board still needs to run the delivered workflows on the PR for a hosted All checks result.
+The trust fixture changes `plan.js` on a real candidate commit. The pinned planner still schedules Godot, and the pinned verifier rejects a skipped Godot job. It also rejects a checkout of a different main commit.
+
+The sample plans and focused planner, workflow, auto-PR, shard, selector, and standing-row tests passed locally. Hosted **All checks** is still pending.
 
 ## Merge danger
 
-Reversible. GitHub schedules a small routing job on non-main branch pushes because trigger filters cannot read repository code. Ineligible pushes start no PR-writing or downstream check jobs. Apply after PR 2783 so its late-PR helper and gate stay together.
+Reversible. GitHub schedules a small routing job on non-main branch pushes because trigger filters cannot read repository code. Ineligible pushes start no PR-writing or downstream check jobs.
 
 <!-- kept on refresh: notes and evidence below -->
 
 ## Board applies
 
-Replace the two files with the exact text below. The kept-notes marker above keeps this section across later PR body refreshes. The pinned checkout was beb6d57c. This includes PR 2783's workflow changes.
+Merge the planner code under the current workflows first. Pinned main does not have `plan.js` before that merge, so applying this YAML on the code PR would fail. Then replace the two files with the exact text below in a Board workflow PR and verify a hosted **All checks** run. No fallback runs a planner from the candidate. This includes PR 2783's late-PR retry.
 
 ### .github/workflows/checks.yml
 
@@ -64,17 +68,29 @@ jobs:
       game_shard_count: ${{ steps.plan.outputs.game_shard_count }}
       skip_rows: ${{ steps.plan.outputs.skip_rows }}
     steps:
+      # Pin the code first. A main run uses its event SHA even if main has moved.
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.ref == 'refs/heads/main' && github.sha || 'refs/heads/main' }}
+          path: trusted-main
+          filter: blob:none
+          sparse-checkout: tools/ci
+          persist-credentials: false
+      # Git operates here for the candidate diff. No candidate script or local action runs in this job.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
           filter: blob:none
           sparse-checkout: tools/ci
       - name: Plan checks
         id: plan
+        working-directory: candidate
         env:
           BASE: ${{ inputs.base }}
           GH_TOKEN: ${{ github.token }}
           GODOT_CHANGED_AREA_CHECKS: ${{ vars.GODOT_CHANGED_AREA_CHECKS }}
-        run: node tools/ci/plan.js
+        run: node ../trusted-main/tools/ci/plan.js
   standing-checks:
     name: Standing checks (rules, text, saves)
     needs: changes
@@ -117,6 +133,7 @@ jobs:
       # tools/ci/select_checks.js names can be skipped this way, and on main the list is always empty.
       - name: Run all standing checks
         env:
+          CI_PLAN_MAIN: ${{ needs.changes.outputs.main_sha }}
           SKIP_ROWS: ${{ needs.changes.outputs.skip_rows }}
         run: node contrib/opus/tools/run_all_checks.js --jobs 4 --skip-rows "$SKIP_ROWS"   # issue 1489: four rows at once, same table
   godot-parity:
@@ -270,6 +287,15 @@ jobs:
         id: import
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
         uses: ./.github/actions/godot-import
+      # Use pinned selection code with the merged candidate's test list as data.
+      - uses: actions/checkout@v4
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
+        with:
+          ref: ${{ needs.changes.outputs.main_sha }}
+          path: trusted-main
+          filter: blob:none
+          sparse-checkout: tools/ci
+          persist-credentials: false
       # The plan chooses timing shards or named area checks. The runner proves list coverage.
       - name: Headless Godot checks from the list (shard ${{ matrix.shard }})
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
@@ -279,7 +305,7 @@ jobs:
           GAME_SHARD_COUNT: ${{ needs.changes.outputs.game_shard_count }}
           GODOT_CHECKS_BUDGET: 600
         run: |
-          node tools/ci/plan.js --game 2>&1 | tee "$RUNNER_TEMP/run_checks.log"; code=${PIPESTATUS[0]}
+          node trusted-main/tools/ci/plan.js --game 2>&1 | tee "$RUNNER_TEMP/run_checks.log"; code=${PIPESTATUS[0]}
           { echo "### Godot checks from the list (shard $GAME_SHARD)"; echo '```'; grep -E '^  [a-z0-9_]+: |^  list: |^Ran |^PASS|^FAIL' "$RUNNER_TEMP/run_checks.log" || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$code"
       # (c) one battle reached from a real campaign start, played to its end by the game's AI on both sides in the real
@@ -373,6 +399,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
+      # Do not let an empty ref default to the candidate checkout.
+      - name: Require a check plan
+        if: ${{ needs.changes.result != 'success' || needs.changes.outputs.main_sha == '' }}
+        run: |
+          echo '::error::The changes job did not produce a pinned check plan, so no check can be waived.'
+          exit 1
       # Issue 2755: this exact step name is the retry signal. A planner failure must not look like a late PR.
       - name: Require exact PR head
         if: ${{ github.ref != 'refs/heads/main' && needs.changes.result == 'success' }}
@@ -386,13 +418,15 @@ jobs:
           echo "Verified PR head $GITHUB_SHA"
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.changes.outputs.main_sha }}
+          path: trusted-main
           filter: blob:none
           sparse-checkout: tools/ci
           persist-credentials: false
       - name: Verify job results against the plan
         env:
           RESULTS: ${{ toJSON(needs) }}
-        run: node tools/ci/plan.js --verify
+        run: node trusted-main/tools/ci/plan.js --verify
 ````
 
 ### .github/workflows/auto_pr.yml
@@ -435,13 +469,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: refs/heads/main
+          path: trusted-main
           filter: blob:none
           sparse-checkout: tools/ci
           persist-credentials: false
       - id: route
         env:
           BRANCH: ${{ github.event_name == 'workflow_dispatch' && inputs.branch || github.ref_name }}
-        run: node tools/ci/plan.js --auto-pr "$BRANCH"
+        run: node trusted-main/tools/ci/plan.js --auto-pr "$BRANCH"
   open-pr:
     needs: route
     if: needs.route.outputs.open_pr == 'true'

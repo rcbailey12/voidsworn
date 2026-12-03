@@ -11,6 +11,7 @@ const { planTexts } = require('./workflow_patch_fixture');
 
 const root = path.resolve(__dirname, '../../..');
 const planFile = path.join(root, 'tools/ci/plan.js');
+const planFiles = ['plan.js', 'select_checks.js', 'docs_only.js', 'pr_checks.js'].map(name => 'tools/ci/' + name);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-plan-2787-'));
 const allShards = '[1,2,3,4,5]';
 const pcRows = 'opus_job_head_tests,runner_cleanup_tests,opus_job_slots_tests,janitor_free_space_1739_tests,janitor_r455_tests,runner_job_tests';
@@ -25,10 +26,10 @@ const write = (name, contents) => {
 const output = write('outputs', '');
 const summary = write('summary', '');
 function runPlan(args, options = {}) {
-  const { cwd = root, env = {}, status = 0, script = planFile } = options;
+  const { cwd = root, env = {}, status = 0, script = planFile, nodeArgs = [] } = options;
   fs.writeFileSync(output, '');
   fs.writeFileSync(summary, '');
-  const r = spawnSync(process.execPath, [script, ...args], { cwd, encoding: 'utf8', timeout: 30000, windowsHide: true,
+  const r = spawnSync(process.execPath, [...nodeArgs, script, ...args], { cwd, encoding: 'utf8', timeout: 30000, windowsHide: true,
     env: { ...process.env, GODOT_CHANGED_AREA_CHECKS: '', GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, ...env } });
   assert.ifError(r.error);
   assert.equal(r.status, status, r.stdout + r.stderr);
@@ -66,44 +67,54 @@ function samples() {
 }
 
 async function realGit() {
-  const cwd = path.join(tmp, 'git');
+  const cwd = path.join(tmp, 'candidate');
+  const trusted = path.join(tmp, 'trusted-main');
   fs.mkdirSync(cwd);
   const git = (...args) => execFileSync('git', ['-c', 'user.name=CI Fixture', '-c', 'user.email=ci@example.invalid',
     '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000 }).trim();
   const commit = (name, contents) => {
-    write('git/' + name, contents);
+    write('candidate/' + name, contents);
     git('add', '--', name);
     git('commit', '-qm', name);
     return git('rev-parse', 'HEAD');
   };
   git('init', '-q', '-b', 'main');
+  for (const file of planFiles) write('candidate/' + file, fs.readFileSync(path.join(root, file)));
+  git('add', '--', ...planFiles);
   const base = commit('README.md', 'start');
   const mainDocs = commit('README.md', 'main docs edit');
   const pin = commit('godot/rules/core.gd', 'main code edit');
   git('remote', 'add', 'origin', '.');
+  git('clone', '-q', cwd, trusted);
+  const trust = sha => git('-C', trusted, 'checkout', '-q', '--detach', sha);
 
-  // Run the exact proposed changes command with real Git history and a push payload, no test double for Git.
+  // Use the proposed workflow's command paths and the same two-checkout layout, with real Git history.
   const checks = planTexts().get('checks.yml');
-  const mainStep = /^ +run: node tools\/ci\/plan\.js$/m.exec(checks);
-  assert.ok(mainStep);
+  const [, changesScript] = /^ +run: node (\S+\/plan\.js)$/m.exec(checks);
+  const [, verifyScript] = /^ +run: node (\S+\/plan\.js) --verify$/m.exec(checks);
+  const runChanges = (env, dataDir = cwd, nodeArgs = []) => runPlan([], { cwd: dataDir, env, script: changesScript, nodeArgs });
+  const checkCandidate = (env, options) => checkPlan(env, { planRoot: trusted, ...options });
   const mainEnv = { GITHUB_REF: 'refs/heads/main', GITHUB_REF_NAME: 'main', GITHUB_EVENT_NAME: 'push' };
   git('checkout', '-q', '--detach', mainDocs);
+  trust(mainDocs);
   const env = { ...mainEnv, GITHUB_SHA: mainDocs, GITHUB_EVENT_PATH: write('push.json', JSON.stringify({ before: base })) };
-  const main = runPlan([], { cwd, env }).values;
+  const main = runChanges(env).values;
   assert.equal(main.main_sha, mainDocs, 'pin the event SHA even though main already moved');
   assert.equal(main.run_standing, 'true');
   assert.equal(main.run_game, 'false');
   assert.equal(main.skip_rows, '');
-  assert.equal(runPlan([], { cwd, env: { ...env, GITHUB_EVENT_PATH: write('push.json', '{"before":"bad"}') } }).values.game_shards, allShards);
+  assert.equal(runChanges({ ...env, GITHUB_EVENT_PATH: write('push.json', '{"before":"bad"}') }).values.game_shards, allShards);
   git('checkout', '-q', '--detach', pin);
-  assert.equal(runPlan([], { cwd, env: { ...env, GITHUB_SHA: pin,
-    GITHUB_EVENT_PATH: write('push.json', JSON.stringify({ before: mainDocs })) } }).values.run_parity, 'true');
+  trust(pin);
+  assert.equal(runChanges({ ...env, GITHUB_SHA: pin,
+    GITHUB_EVENT_PATH: write('push.json', JSON.stringify({ before: mainDocs })) }).values.run_parity, 'true');
   const shallow = path.join(tmp, 'shallow');
   git('branch', 'main-docs', mainDocs);
   git('clone', '-q', '--depth=1', '--branch', 'main-docs', pathToFileURL(cwd).href, shallow);
-  const shallowMain = runPlan([], { cwd: shallow,
-    env: { ...env, GITHUB_EVENT_PATH: write('push.json', JSON.stringify({ before: base })) } }).values;
+  trust(mainDocs);
+  const shallowMain = runChanges({ ...env, GITHUB_EVENT_PATH: write('push.json', JSON.stringify({ before: base })) }, shallow).values;
   assert.equal(shallowMain.run_game, 'false', 'a shallow checkout fetches history for the exact push comparison');
+  trust(pin);
 
   const branch = 'codex/issue-2787';
   const repo = 'fixture/game';
@@ -118,44 +129,77 @@ async function realGit() {
   try {
     let calls = 0, waits = 0;
     const stale = { ...pr, head: { ...pr.head, sha: base } };
-    const exact = await checkPlan(branchEnv, { pulls: () => ++calls <= 2 ? [stale] : [pr], wait: async () => { waits++; } });
+    const exact = await checkCandidate(branchEnv, { pulls: () => ++calls <= 2 ? [stale] : [pr], wait: async () => { waits++; } });
     assert.equal(calls, 3);
     assert.equal(waits, 2);
     assert.equal(exact.outputs.main_sha, pin);
     assert.equal(exact.outputs.pr_head_sha, head);
     assert.equal(exact.outputs.game_shards, '[4]', 'main-only code must not pollute branch selection');
     assert.equal(exact.outputs.game_core_shard, 4);
-    const orphan = await checkPlan(branchEnv, { pulls: () => [stale], wait: async () => {} });
+    const orphan = await checkCandidate(branchEnv, { pulls: () => [stale], wait: async () => {} });
     assert.equal(orphan.outputs.pr_head_sha, '');
     assert.equal(orphan.outputs.game_shards, '[]');
-    await assert.rejects(checkPlan(branchEnv, { pulls: () => { throw Error('API unavailable'); } }), /API unavailable/);
-    const manual = await checkPlan({ ...branchEnv, GITHUB_EVENT_NAME: 'workflow_dispatch' }, { pulls: () => [pr] });
+    await assert.rejects(checkCandidate(branchEnv, { pulls: () => { throw Error('API unavailable'); } }), /API unavailable/);
+    const manual = await checkCandidate({ ...branchEnv, GITHUB_EVENT_NAME: 'workflow_dispatch' }, { pulls: () => [pr] });
     assert.equal(manual.outputs.game_shards, allShards);
 
     const resultsFor = outputs => Object.fromEntries([
       ['changes', { result: 'success', outputs: Object.fromEntries(Object.entries(outputs).map(([k, v]) => [k, String(v)])) }],
       ...Object.entries(JOBS).map(([job, key]) => [job, { result: outputs[key] === false || outputs[key] === 'false' ? 'skipped' : 'success' }]),
     ]);
-    assert.equal(verify(resultsFor(exact.outputs), branchEnv).at(-1), 'PASS');
-    assert.equal(verify(resultsFor(main), env).at(-1), 'PASS', 'planned docs-only main skip');
-    assert.throws(() => verify(resultsFor(orphan.outputs), branchEnv), /No open PR was verified/);
+    assert.equal(verify(resultsFor(exact.outputs), branchEnv, pin).at(-1), 'PASS');
+    assert.equal(verify(resultsFor(main), env, mainDocs).at(-1), 'PASS', 'planned docs-only main skip');
+    assert.throws(() => verify(resultsFor(orphan.outputs), branchEnv, pin), /No open PR was verified/);
     for (const [job, value] of [['standing-checks', 'skipped'], ['godot-parity', 'failure'], ['godot-game', 'skipped'], ['future-job', 'cancelled']]) {
-      assert.throws(() => verify({ ...resultsFor(exact.outputs), [job]: { result: value } }, branchEnv), new RegExp(job));
+      assert.throws(() => verify({ ...resultsFor(exact.outputs), [job]: { result: value } }, branchEnv, pin), new RegExp(job));
     }
     const noPlan = resultsFor(exact.outputs);
     delete noPlan.changes.outputs.run_parity;
-    assert.throws(() => verify(noPlan, branchEnv), /invalid check plan/);
+    assert.throws(() => verify(noPlan, branchEnv, pin), /invalid check plan/);
+
+    // A branch's planner and imports must never load, even while main advances between checkout and planning.
+    git('checkout', '-q', 'main');
+    const laterMain = commit('docs/later.md', 'main moved after the trusted checkout');
+    git('checkout', '-q', '--detach', head);
+    for (const file of planFiles) write('candidate/' + file, 'throw new Error("candidate CI code ran");\n');
+    git('add', '--', ...planFiles);
+    git('commit', '-qm', 'candidate edits CI policy');
+    const changed = git('rev-parse', 'HEAD');
+    const changedEnv = { ...branchEnv, GITHUB_SHA: changed, GITHUB_EVENT_NAME: 'workflow_dispatch', BASE: 'main' };
+    const changedPr = { ...pr, head: { ...pr.head, sha: changed } };
+    // Stub only the REST lookup. The planner command and both Git checkouts are real.
+    const ghStub = write('gh-stub.cjs', `const cp = require('node:child_process');
+const exec = cp.execFileSync;
+cp.execFileSync = (command, ...args) => command === 'gh' ? ${JSON.stringify(JSON.stringify([changedPr]))} : exec(command, ...args);
+`);
+    const full = runChanges(changedEnv, cwd, ['--require', ghStub]).values;
+    assert.notEqual(laterMain, pin);
+    assert.equal(full.main_sha, pin);
+    assert.equal(full.pr_head_sha, changed);
+    assert.equal(full.run_game, 'true');
+    assert.equal(full.game_shards, allShards, 'the candidate CI edit must trigger full checks');
+    assert.equal(full.skip_rows, '');
+    const runVerify = (results, status = 0) => runPlan(['--verify'], { cwd: tmp, script: verifyScript, status,
+      env: { ...changedEnv, RESULTS: JSON.stringify(results) } }).log;
+    const complete = resultsFor(full);
+    assert.match(runVerify(complete), /PASS/);
+    assert.match(runVerify({ ...complete, 'godot-game': { result: 'skipped' } }, 1), /unexpectedly skipped: godot-game/);
+    trust(mainDocs);
+    assert.match(runVerify(complete, 1), /invalid check plan/);
+    trust(pin);
+    git('checkout', '-q', '--detach', head);
+    console.log('PASS trust: the pinned main planner and verifier ignore candidate CI code, reject unplanned skips and require the same pin');
 
     const saved = commit('godot/rules/test/saved/results.json', 'changed results');
     const savedPr = { ...pr, head: { ...pr.head, sha: saved } };
     const savedEnv = { ...branchEnv, GITHUB_SHA: saved, GITHUB_EVENT_NAME: 'workflow_dispatch' };
-    await assert.rejects(checkPlan(savedEnv, { pulls: () => [savedPr] }), /nonempty "Rules change:" line/);
-    assert.equal((await checkPlan(savedEnv, { pulls: () => [{ ...savedPr, body: 'Rules change: fixture diff' }] })).outputs.run_parity, true);
+    await assert.rejects(checkCandidate(savedEnv, { pulls: () => [savedPr] }), /nonempty "Rules change:" line/);
+    assert.equal((await checkCandidate(savedEnv, { pulls: () => [{ ...savedPr, body: 'Rules change: fixture diff' }] })).outputs.run_parity, true);
 
     git('checkout', '-q', '--detach', base);
     const conflict = commit('README.md', 'branch docs edit');
     const conflictEnv = { ...branchEnv, GITHUB_SHA: conflict, GITHUB_STEP_SUMMARY: summary };
-    await assert.rejects(checkPlan(conflictEnv, { pulls: () => assert.fail('conflict before PR lookup') }), /could not merge with pinned main/);
+    await assert.rejects(checkCandidate(conflictEnv, { pulls: () => assert.fail('conflict before PR lookup') }), /could not merge with pinned main/);
     assert.match(fs.readFileSync(summary, 'utf8'), /CONFLICT.*README\.md/);
 
     // An edit made to an fx path can land under rules when main moved the file.
@@ -165,10 +209,12 @@ async function realGit() {
     const moveBase = commit(source, sourceText);
     git('mv', source, target);
     git('commit', '-qm', 'main moves fx into rules');
+    git('-C', trusted, 'fetch', '-q', 'origin', 'main');
+    trust('FETCH_HEAD');
     git('checkout', '-q', '--detach', moveBase);
     const moved = commit(source, sourceText.replace('center', 'branch edit'));
     const movedPr = { ...pr, head: { ...pr.head, sha: moved } };
-    const movedPlan = await checkPlan({ ...branchEnv, GITHUB_SHA: moved }, { pulls: () => [movedPr] });
+    const movedPlan = await checkCandidate({ ...branchEnv, GITHUB_SHA: moved }, { pulls: () => [movedPr] });
     assert.equal(movedPlan.outputs.run_parity, true);
     assert.equal(movedPlan.outputs.game_shards, allShards);
   } finally {
@@ -179,8 +225,8 @@ async function realGit() {
 
 function godotWiring() {
   const prefix = 'game/';
-  for (const file of ['tools/ci/plan.js', 'tools/ci/select_checks.js', 'tools/ci/docs_only.js', 'tools/ci/pr_checks.js',
-    'tools/ci/campaign_checks.sh', 'godot/tools/ci/run_checks.sh', 'godot/tools/ci/check_scratch.js',
+  for (const file of planFiles) write('game-plan/' + file, fs.readFileSync(path.join(root, file)));
+  for (const file of ['tools/ci/campaign_checks.sh', 'godot/tools/ci/run_checks.sh', 'godot/tools/ci/check_scratch.js',
     'godot/tools/ci/check_godot_log.sh']) write(prefix + file, fs.readFileSync(path.join(root, file)));
   const checks = ['fx/test/fx_fixture.gd', 'audio/test/audio_fixture.gd'];
   for (const check of checks) write(prefix + 'godot/' + check, 'extends SceneTree\n');
@@ -198,7 +244,7 @@ function godotWiring() {
   const bin = windows ? path.join(process.env.ProgramFiles, 'Git', 'bin') : '';
   const env = { PATH: bin ? bin + path.delimiter + process.env.PATH : process.env.PATH, RUNNER_TEMP: shellPath(tmp),
     GODOT: shellPath(fakeGodot), GAME_MODE: 'area', GAME_SHARD: '4', GAME_SHARD_COUNT: '5' };
-  const game = runPlan(['--game'], { cwd, env, script: path.join(cwd, 'tools/ci/plan.js') }).log;
+  const game = runPlan(['--game'], { cwd, env, script: path.join(tmp, 'game-plan/tools/ci/plan.js') }).log;
   assert.match(game, /list: PASS/);
   assert.match(game, /audio_fixture: PASS/);
   assert.doesNotMatch(game, /fx_fixture: PASS/);

@@ -31,8 +31,10 @@ for (const [tool, command] of [['godot', 'unzip -q '], ['blender', 'tar -xJf ']]
 for (const [name, workflow] of [['auto_pr', autoPr], ['checks', checks]]) {
   assert.match(workflow, /^on:\n  push:\n    branches-ignore: \[main\]/m, name + ' push envelope');
 }
-assert.match(autoPr, /run: node tools\/ci\/plan\.js --auto-pr "\$BRANCH"\n  open-pr:\n    needs: route\n    if: needs\.route\.outputs\.open_pr == 'true'/);
-assert.doesNotMatch(autoPr.split('\n  open-pr:')[0], /: write\b/, 'branch code runs only in the read-only route job');
+assert.match(autoPr, /run: node trusted-main\/tools\/ci\/plan\.js --auto-pr "\$BRANCH"\n  open-pr:\n    needs: route\n    if: needs\.route\.outputs\.open_pr == 'true'/);
+const routeJob = autoPr.split('\n  open-pr:')[0];
+assert.doesNotMatch(routeJob, /: write\b/, 'routing must stay read-only');
+assert.match(routeJob, /ref: refs\/heads\/main\n +path: trusted-main/);
 assert.match(autoPr, /persist-credentials: false/);
 // [branch, opens a pull request, runs the checks]
 const cases = [
@@ -93,15 +95,24 @@ if (duet) {
   assert.match(logs, /push:\n    branches: \[main\]\n    paths:\n      - 'contrib\/opus\/LOOP\.md'\n      - 'contrib\/opus\/FINDINGS\.md'/);
   assert.match(logs, /node contrib\/opus\/tools\/memory_lint_tests\.js\n +node contrib\/opus\/tools\/doc_check_tests\.js/);
   assert.ok(checks.includes('shard: $' + '{{ fromJSON(needs.changes.outputs.game_shards) }}'));
-  assert.match(checks, /node tools\/ci\/plan\.js --game/);
+  const gameJob = checks.split('\n  godot-game:\n')[1].split('\n  a16-fixture:')[0];
+  assert.match(gameJob, /ref: \$\{\{ needs\.changes\.outputs\.main_sha \}\}\n +path: trusted-main/);
+  assert.match(gameJob, /node trusted-main\/tools\/ci\/plan\.js --game/);
   assert.match(checks, /name: All checks\n +if: [^\n]+needs\.changes\.outputs\.eligible/);
   assert.match(checks, /name: Require exact PR head\n(?: +#.*\n)* +if: [^\n]+github\.ref != 'refs\/heads\/main' && needs\.changes\.result == 'success'/);
   assert.match(autoPr, /node tools\/ci\/late_pr_retry\.js "\$REPO" "\$BRANCH" "\$SHA" "\$PR"/);
-  assert.match(checks, /run: node tools\/ci\/plan\.js --verify/);
+  const verdictJob = checks.split('\n  all-checks:\n')[1];
+  assert.match(verdictJob, /name: Require a check plan\n +if: [^\n]+needs\.changes\.outputs\.main_sha == ''/);
+  assert.match(verdictJob, /ref: \$\{\{ needs\.changes\.outputs\.main_sha \}\}\n +path: trusted-main/);
+  assert.match(verdictJob, /run: node trusted-main\/tools\/ci\/plan\.js --verify/);
+  assert.equal((verdictJob.match(/uses: actions\/checkout@v4/g) || []).length, 1, 'the verdict job never checks out the candidate');
   assert.equal(checks.match(/fleet_list\.js --check-page/g).length, 1);
   assert.match(checks, /cache: pip\n +cache-dependency-path: tools\/ci\/requirements\.txt/);
   const planJob = checks.split('\n  changes:\n')[1].split('\n  standing-checks:')[0];
-  assert.deepEqual([...planJob.matchAll(/\brun: (.+)$/gm)].map(([, x]) => x), ['node tools/ci/plan.js']);
+  assert.match(planJob, /ref: \$\{\{ github\.ref == 'refs\/heads\/main' && github\.sha \|\| 'refs\/heads\/main' \}\}\n +path: trusted-main/);
+  assert.match(planJob, /ref: \$\{\{ github\.sha \}\}\n +path: candidate/);
+  assert.match(planJob, /id: plan\n +working-directory: candidate/);
+  assert.deepEqual([...planJob.matchAll(/\brun: (.+)$/gm)].map(([, x]) => x), ['node ../trusted-main/tools/ci/plan.js']);
   for (const key of Object.keys(makePlan({}).outputs)) {
     assert.ok(planJob.includes(key + ': $' + '{{ steps.plan.outputs.' + key + ' }}'), 'missing plan output ' + key);
   }
@@ -167,7 +178,7 @@ if (duet) {
   assert.match(parity, /run: sh tools\/ci\/campaign_checks\.sh tree/);
   assert.match(game, /needs\.changes\.outputs\.run_campaign_reads == 'true' && matrix\.shard == fromJSON\(needs\.changes\.outputs\.game_core_shard\)/);
   assert.match(game, /run: sh tools\/ci\/campaign_checks\.sh reads/);
-  assert.match(checks, /SKIP_ROWS: \$\{\{ needs\.changes\.outputs\.skip_rows \}\}\n +run: node contrib\/opus\/tools\/run_all_checks\.js --jobs 4 --skip-rows "\$SKIP_ROWS"/);
+  assert.match(checks, /CI_PLAN_MAIN: \$\{\{ needs\.changes\.outputs\.main_sha \}\}\n +SKIP_ROWS: \$\{\{ needs\.changes\.outputs\.skip_rows \}\}\n +run: node contrib\/opus\/tools\/run_all_checks\.js --jobs 4 --skip-rows "\$SKIP_ROWS"/);
   // Fixtures: what each kind of pull request runs.
   const tools = sel.ROW_GROUPS[0].rows;
   const fixtures = [

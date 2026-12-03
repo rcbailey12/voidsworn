@@ -7,6 +7,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const root = path.resolve(__dirname, '../../..');
 const read = (from, name) => fs.readFileSync(path.join(from, name), 'utf8').replace(/\r\n/g, '\n');
+const PLAN_COMMAND = 'run: node ../trusted-main/tools/ci/plan.js';
 
 function workflowTexts() {
   const dir = path.join(root, '.github/workflows');
@@ -71,7 +72,7 @@ function runBlock(yaml, stepName, indent) {
 function planTexts() {
   const live = workflowTexts();
   let body;
-  for (const [name, command] of [['checks.yml', 'run: node tools/ci/plan.js'], ['auto_pr.yml', 'run: node tools/ci/plan.js --auto-pr']]) {
+  for (const [name, command] of [['checks.yml', PLAN_COMMAND], ['auto_pr.yml', 'run: node trusted-main/tools/ci/plan.js --auto-pr']]) {
     const text = live.get(name);
     if (text.includes(command)) continue;
     body ??= read(path.join(root, 'docs/ci'), 'plan_2787_pr_body.md');
@@ -83,4 +84,4 @@ function planTexts() {
   return live;
 }
 
-module.exports = { workflowTexts, trustTexts, runBlock, planTexts };
+module.exports = { workflowTexts, trustTexts, runBlock, planTexts, PLAN_COMMAND };

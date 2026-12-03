@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
-const { trustTexts, runBlock } = require('./workflow_patch_fixture');
+const { trustTexts, runBlock, PLAN_COMMAND } = require('./workflow_patch_fixture');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const SCRIPT = path.join(ROOT, 'godot/tools/ci/run_checks.sh');
@@ -34,7 +34,7 @@ assert.ok(headless.length > 50, 'godot_checks.txt has fewer headless lines than 
 
 // The rollout switches from a literal matrix to the planner's matrix. Verify timing coverage either way.
 const wf = trustTexts().get('checks.yml');
-const dynamic = wf.includes('run: node tools/ci/plan.js');
+const dynamic = wf.includes(PLAN_COMMAND);
 const m = /shard: \[([0-9, ]+)\]/.exec(wf);
 const shards = dynamic ? JSON.parse(require('../../../tools/ci/plan').makePlan({ main: true }).outputs.game_shards)
   : m[1].split(',').map(s => Number(s.trim()));

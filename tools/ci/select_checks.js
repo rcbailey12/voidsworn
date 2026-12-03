@@ -45,8 +45,9 @@ const GAME_GROUPS = [
 ];
 const ALL_GAME_SHARDS = GAME_GROUPS.map(g => g.shard);
 const GODOT_DIR = path.join(__dirname, '../../godot');
-const CHECK_LIST = path.join(GODOT_DIR, 'tools/ci/godot_checks.txt');
-const readGodotSource = script => fs.readFileSync(path.join(GODOT_DIR, script), 'utf8');
+const checkList = dir => path.join(dir, 'tools/ci/godot_checks.txt');
+const CHECK_LIST = checkList(GODOT_DIR);
+const readGodotSource = (script, dir = GODOT_DIR) => fs.readFileSync(path.join(dir, script), 'utf8');
 
 // Cross-area coverage not explained by a literal preload or extends in the test script.
 const EXTRA_CHECKS = {
@@ -123,7 +124,8 @@ function groupChecks(list, shard, readSource = readGodotSource) {
   return selected;
 }
 
-const checksForShard = shard => groupChecks(fs.readFileSync(CHECK_LIST, 'utf8'), shard);
+const checksForShard = (shard, dir = GODOT_DIR) =>
+  groupChecks(fs.readFileSync(checkList(dir), 'utf8'), shard, script => readGodotSource(script, dir));
 
 function replay(ref) {
   const git = (...args) => execFileSync('git', args, {
