@@ -71,6 +71,10 @@ The rest of this page is the Nov 11 morning design; where it disagrees with the 
    the weapon-hit and damage-foundation layers, scaled by force, never a new fire look. A new effect, model or material
    is made only when nothing in weapon effects, the damage foundation, the interiors or the exteriors covers it, and the
    job says why in its brief.
+   The ship is one model (Ryan Dec 3 2026 23:05 UTC): its exterior, its interior and its anchor points. Weapon effects,
+   damage, debris and deaths all read from that model, never patchwork meshes or separate code points laid on top. Each
+   faction looks its own way because its model does; within a faction every stage matches (23:00 UTC). The anchor
+   overlay sheets (contrib/opus/pc/2861/anchor_overlay.bat) are the check, with 0 markers off the hull.
 
 Recipe ships carry authored interiors and weak joints in the GLB (`RECIPE.md`, stage 7, issue 557). The fracture prefers
 those joints with the current ragged tear, bite and chips; wounds and pieces expose the authored rooms. Issue 600 (RULEBOOK
