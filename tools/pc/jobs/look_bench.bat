@@ -46,7 +46,7 @@ if "%AFTER%"=="" set "AFTER=origin/main"
 if not exist "%LB_HOME%" mkdir "%LB_HOME%"
 rem Take the home lock before touching status, tools.cmd or scratch_path.txt.
 set "LB_ENTERED="
-call :bench_locked 8>"%LB_HOME%\.voidsworn-run-active"
+call :home_locked 8>"%LB_HOME%\.voidsworn-run-active"
 set "LB_EXIT=%ERRORLEVEL%"
 if not defined LB_ENTERED (
   echo FAILED: could not lock LB_HOME "%LB_HOME%". Another capture may be using it.
@@ -54,7 +54,7 @@ if not defined LB_ENTERED (
 )
 exit /b %LB_EXIT%
 
-:bench_locked
+:home_locked
 set "LB_ENTERED=1"
 set "ST=%LB_HOME%\status.txt"
 echo look bench start %date% %time% after=%AFTER% before=%BEFORE% > "%ST%"
