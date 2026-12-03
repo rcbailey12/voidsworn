@@ -19,6 +19,9 @@ import os, math
 import bpy
 from mathutils import Vector, Matrix
 
+sys.path.insert(0, str(_PicturePath(__file__).resolve().parents[1] / 'r209'))
+from cycles_devices import configure_cycles_device
+
 args = [a for a in sys.argv[1:] if '=' not in a]
 opts = dict(a.split('=', 1) for a in sys.argv[1:] if '=' in a)
 BLEND, OUT, TITLE = args[-3:]
@@ -66,7 +69,11 @@ def sun(name, toward, strength):
 
 
 sun('key', (0.3, -1.0, -0.45), 3.0); sun('top', (-0.2, -0.3, -1.0), 1.4); sun('fill', (-0.5, -0.6, 0.3), 0.6)
-sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = SAMPLES; sc.cycles.use_denoising = True
+sc.render.engine = 'CYCLES'
+sc.cycles.device = os.environ.get('SHEET_DEVICE', 'GPU' if os.name == 'nt' else 'CPU').upper()
+if sc.cycles.device == 'GPU':
+    configure_cycles_device(sc)
+sc.cycles.samples = SAMPLES; sc.cycles.use_denoising = True
 sc.cycles.transparent_max_bounces = 256      # a ray crosses many cut-away layers on its way in; fewer turns them black
 sc.render.film_transparent = False; sc.view_settings.view_transform = 'Standard'
 sc.render.image_settings.file_format = 'PNG'; sc.render.image_settings.color_mode = 'RGB'; sc.render.resolution_percentage = 100

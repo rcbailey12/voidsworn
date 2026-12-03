@@ -1,6 +1,6 @@
 'use strict';
 // Issue 2383: decides which slow checks a pull request needs, from the files it changes against its merge base with main.
-// checks.yml's "What changed" job is the only caller that decides; it runs this after tools/ci/docs_only.js.
+// tools/ci/plan.js uses this for the workflow plan. The direct CLI is also useful for replays and fixtures.
 // Usage: node tools/ci/select_checks.js <file with one changed path per line>
 //   prints rules=true|false, skip_rows=<comma list of run_all_checks.js rows> and one "why:" line per decision.
 //   Also prints game_mode=full|area, game_shards=<JSON array>, and game_core_shard=<first selected shard>.
@@ -9,7 +9,7 @@
 //   --group-checks <shard number> prints the named arguments for run_checks.sh with SHARD=1/1 in area mode.
 //   --replay [main ref] prints a 30-PR replay from local main history, with the area flag forced on.
 // Self-test: node tools/ci/select_checks.js --self-test
-// Main, a hand dispatch without a base and a non-main base never reach this file: checks.yml runs everything there.
+// plan.js requests the full selection for main code pushes, a hand dispatch without a base and a non-main base.
 // Kept narrow on purpose: an empty or unreadable list, a workflow change or a change to this selection runs everything.
 // Never weakens what a check tests; it only chooses when a check runs. A path ending in '/' covers that whole folder.
 const fs = require('fs');
@@ -19,6 +19,37 @@ const { classify } = require('./docs_only');
 
 // Any of these runs every check, whatever else changed.
 const RUN_EVERYTHING = ['.github/', 'tools/ci/', 'contrib/opus/tools/run_all_checks.js'];
+
+// Keep the hashed paths in sync with sheet_fixture_hash.py --files. The planner's trusted sparse
+// checkout has only tools/ci, so it cannot read Python or the fixture record when planning a run.
+const A16_INPUTS = [
+  'tools/blender/build_sheets/ships/corsair_A16.py',
+  'tools/blender/build_sheets/kit.py',
+  'tools/blender/build_sheets/interior_kit.py',
+  'tools/blender/kits/hullbreakers/parts.py',
+  'tools/blender/build_sheets/contract.py',
+  'tools/blender/build_sheets/variants.py',
+  'tools/recipe/export7.py',
+  'tools/blender/r209/sheet_hull.py',
+  'tools/recipe/ships/corsair_A16.json',
+  'tools/blender/kits/shared/hardpoints.py',
+  'tools/blender/kits/shared/turrets.py',
+  'tools/recipe/gamedata.py',
+  'tools/recipe/paint_guard.py',
+  'tools/blender/kits/shared/contrast_pilot.py',
+  // The CI hash check and the seam test's direct inputs in fixture mode.
+  'tools/recipe/sheet_fixture_hash.py',
+  'godot/fx/test/fixtures/',
+  // Artoo on PR 2820: the seam test runs through the shared plume material and shaders too, so any effects
+  // script is an input; a hand list of fx files missed fx_damage_plume.gd and fx_shaders.gd.
+  'godot/fx/',
+  'godot/render/hull_table.gd',
+  'godot/rules/data/tables.json',
+  'godot/tools/ci/craft_glb.gd',
+  'godot/tools/ci/check_guard.gd',
+  'godot/tools/ci/world_root.gd',
+];
+const a16InputChanged = paths => paths.some(file => covers(A16_INPUTS, file));
 
 // Sources shared by the whole game, including campaign, round and career save owners.
 const GAME_CORE = [
@@ -45,8 +76,9 @@ const GAME_GROUPS = [
 ];
 const ALL_GAME_SHARDS = GAME_GROUPS.map(g => g.shard);
 const GODOT_DIR = path.join(__dirname, '../../godot');
-const CHECK_LIST = path.join(GODOT_DIR, 'tools/ci/godot_checks.txt');
-const readGodotSource = script => fs.readFileSync(path.join(GODOT_DIR, script), 'utf8');
+const checkList = dir => path.join(dir, 'tools/ci/godot_checks.txt');
+const CHECK_LIST = checkList(GODOT_DIR);
+const readGodotSource = (script, dir = GODOT_DIR) => fs.readFileSync(path.join(dir, script), 'utf8');
 
 // Cross-area coverage not explained by a literal preload or extends in the test script.
 const EXTRA_CHECKS = {
@@ -123,6 +155,9 @@ function groupChecks(list, shard, readSource = readGodotSource) {
   return selected;
 }
 
+const checksForShard = (shard, dir = GODOT_DIR) =>
+  groupChecks(fs.readFileSync(checkList(dir), 'utf8'), shard, script => readGodotSource(script, dir));
+
 function replay(ref) {
   const git = (...args) => execFileSync('git', args, {
     cwd: path.join(__dirname, '../..'), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
@@ -180,6 +215,29 @@ const RULES_INPUTS = [
 const PC_TOOL_FOLDERS = ['tools/pc/', 'contrib/opus/tools/', 'tools/recipe/'];
 const OLD_GAME_FILES = ['data.js', 'core.js', 'battle.js', 'campaign_meta.js', 'campaign_run.js', 'campaign3d.js', 'ui3d.js',
   'main3d.js', 'head.html'];
+// R405: these fixtures exercise the retired browser game. Do not waive rows that also check live Godot
+// behavior or saved Godot output (for example eclipse_violet, nemesis_122, and the saved tree fixtures).
+const BROWSER_ROWS = [
+  'b1_tests', 'b3_tests', 'b4_tests', 'backlog_tests', 'campaign_saves_1556_tests', 'campaign_start_test',
+  'capstone_mastery_tests', 'chorus_biomass_1484_tests', 'chorus_eat_core_tests', 'cinder_prizes_tests',
+  'core_sync_tests', 'effect_caps_tests', 'event_fight_retreat_1628_tests', 'free_exit_tests', 'heat_tests',
+  'inheritance_tests', 'ion_pulse_ai_tests', 'ion_tests', 'late_campaign_1384_tests', 'late_stock_1290_tests',
+  'lineage_tests', 'montecarlo_bot_tests', 'nem_unknown_key_tests', 'nemesis_121_tests', 'nemesis_395_tests',
+  'nemesis_clash_tests', 'nemesis_teach_tests', 'relic_trade_1449_tests', 'retreat_nemesis_1480_tests',
+  'rules_1479_tests', 'rules_1481_tests', 'rules_1560_tests', 'shadow_xp_tests', 'shield_pool_tests',
+  'squadron_auto_tests', 'story_beat3_tests', 'teaching_strip_1393_tests', 'tree_handoff_test', 'tree_table_walk_test',
+];
+const BROWSER_INPUTS = [...OLD_GAME_FILES, 'fx3d.js', 'gfx3d.js', 'meshopt3d.js', 'perf3d.js', 'scene3d.js',
+  'sfx.js', 'sfx_data.js', 'ships3d.js', 'sim3d.js', 'tbot3.js', 'vfx3d.js', 'wfx3d.js',
+  ...BROWSER_ROWS.map(row => `contrib/opus/tools/${row}.js`),
+  'contrib/opus/tools/sparse_check_inputs.js', 'godot/campaign/test/node/env.js',
+  'contrib/muse/design/story_beat3_2026_11/', 'contrib/muse/design/nemesis_writing_2026_11/crusade_voice.md',
+  'godot/rules/test/ion_pulse_ai_cases.json',
+  'godot/campaign/test/fixtures/issue_1290/old_yard.json',
+  'godot/campaign/test/fixtures/issue_1449/relic_trade.json',
+  'godot/campaign/test/fixtures/issue_1480/retreat_nemesis.json',
+  'godot/campaign/test/fixtures/issue_1628/event_fight_retreat.json',
+  'contrib/muse/tools/montecarlo/'];
 // naming_lint_game.js scans the old game files and godot/, with the rename map and lore bible as its word lists; its
 // allow list and baseline live in contrib/opus/tools/.
 const WORD_LISTS = ['contrib/opus/compute/rename_map_final.md', 'contrib/opus/compute/lore_bible_r8.md'];
@@ -222,7 +280,9 @@ const named = list => list.slice(0, 3).join(', ') + (list.length > 3 ? ' and ' +
 function select(paths, areaEnabled = false) {
   const list = paths.map(p => p.trim()).filter(Boolean);
   const { why: gameWhy, ...game } = gamePlan(list, areaEnabled);
-  const everything = why => ({ rules: true, skipRows: [], ...game, why: [why, ...gameWhy] });
+  const browserSkips = list.length && !list.some(p => covers(BROWSER_INPUTS, p)) ? BROWSER_ROWS : [];
+  const browserWhy = browserSkips.length ? ['Frozen browser rows skipped: none of their inputs changed.'] : [];
+  const everything = why => ({ rules: true, skipRows: browserSkips, browserSkips, ...game, why: [why, ...browserWhy, ...gameWhy] });
   if (!list.length) return everything('no changed files found, so every check runs');
   const trigger = list.find(p => covers(RUN_EVERYTHING, p));
   if (trigger) return everything(`${trigger} changes the workflow or the check selection, so every check runs`);
@@ -239,11 +299,13 @@ function select(paths, areaEnabled = false) {
       why.push(`${group.what} skipped (${group.rows.join(', ')}): nothing changed under ${named(group.inputs)}`);
     }
   }
-  return { rules: Boolean(rulesHit), skipRows, ...game, why: [...why, ...gameWhy] };
+  return { rules: Boolean(rulesHit), skipRows: [...skipRows, ...browserSkips], browserSkips, ...game,
+    why: [...why, ...browserWhy, ...gameWhy] };
 }
 
 // The reason a row is skipped, for run_all_checks.js; undefined for a row the selection never skips.
 function skipReason(row) {
+  if (BROWSER_ROWS.includes(row)) return 'Frozen browser fixture not needed: none of its inputs changed';
   const group = ROW_GROUPS.find(g => g.rows.includes(row));
   return group && `${group.what} not needed: nothing changed under ${named(group.inputs)}`;
 }
@@ -293,7 +355,8 @@ function selfTest() {
   let bad = 0;
   for (const [what, paths, rules, skip] of cases) {
     const got = select(paths);
-    if (got.rules !== rules || got.skipRows.join() !== skip.join()) {
+    const want = paths.length && !paths.some(p => covers(BROWSER_INPUTS, p)) ? [...skip, ...BROWSER_ROWS] : skip;
+    if (got.rules !== rules || got.skipRows.join() !== want.join()) {
       bad++;
       console.log(`FAIL: ${what} gave rules=${got.rules} skip_rows=${got.skipRows.join()}, want rules=${rules} skip_rows=${skip.join()}`);
     }
@@ -372,7 +435,7 @@ if (require.main === module) {
   if (mode === '--self-test') process.exit(selfTest());
   try {
     if (mode === '--replay') console.log(replay(arg ?? 'origin/main'));
-    else if (mode === '--group-checks') console.log(groupChecks(fs.readFileSync(CHECK_LIST, 'utf8'), Number(arg)).join(' '));
+    else if (mode === '--group-checks') console.log(checksForShard(Number(arg)).join(' '));
     else {
       const r = select(fs.readFileSync(mode, 'utf8').split('\n'), process.env.GODOT_CHANGED_AREA_CHECKS === '1');
       console.log(`rules=${r.rules}`);
@@ -388,4 +451,5 @@ if (require.main === module) {
   }
 }
 
-module.exports = { select, skipReason, covers, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS, RULES_INPUTS, ROW_GROUPS };
+module.exports = { select, checksForShard, skipReason, covers, a16InputChanged, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS,
+  RULES_INPUTS, ROW_GROUPS, BROWSER_ROWS, BROWSER_INPUTS };

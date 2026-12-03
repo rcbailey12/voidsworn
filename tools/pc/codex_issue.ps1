@@ -1,5 +1,6 @@
 # Prepare one job-board issue for Codex (called by codex_issue.bat). PowerShell 5.1.
 # Usage: codex_issue.ps1 run  <n> <repo folder>                holds the checkout lock around the batch run
+# Set CODEX_QUEUE_RUN to the Board's numbered dispatch. Automatic retries keep that number.
 # Usage: codex_issue.ps1 prep <n> <repo folder> <out folder>   writes CODEX_TASK.md, effort.txt, title.txt
 #        codex_issue.ps1 msg  <n> <repo folder> <out folder>   writes commit.txt from title.txt and Codex's last message
 $ErrorActionPreference = 'Stop'
@@ -21,10 +22,12 @@ function Wait-CodexLaneStart([string]$Lane, [string]$PcRoot) {
   # A launch waiting here has no claim or job status yet, so pause_all cannot see it. Check the pause before
   # every guard read, including the one after each wait, so a pending launch never starts work during a PC pause (Artoo, PR 2402).
   $logged = $false
+  $clock = [Diagnostics.Stopwatch]::StartNew()
   while ($true) {
     if (Cleanup-Paused $PcRoot) { throw 'the PC pause is active; no job claimed and no agent started' }
     $reason = Get-CodexStartHold $Lane $PcRoot
     if (-not $reason) { return }
+    if ($clock.Elapsed.TotalHours -ge 8) { throw "lane start wait expired after 8 hours ($reason)" }
     if (-not $logged) {
       Write-Host "Codex lane ${Lane}: waiting to start, $reason. Checking every 60 seconds."
       $logged = $true
@@ -47,7 +50,75 @@ function Assert-CodexGpuRefusal([string]$Lane, [string]$PcRoot) {
   }
   throw "tools_live does not refuse GPU work for lane $Lane. Refresh tools_live from main before starting this lane."
 }
+function Invoke-LockedRunnerWithRetry($start, $issue, $laneId, $root, $repo, [ref]$slotAttempt) {
+  $jobDir = Join-Path $start.WorkingDirectory "issue-$issue"
+  $statusPath = Join-Path $jobDir 'status.json'
+  for ($tryNumber = 1; $tryNumber -le 3; $tryNumber++) {
+    if ($tryNumber -gt 1 -and $env:PC_RUNNER_TEST -ne '1') { Wait-CodexLaneStart $laneId $root }
+    $launch = [guid]::NewGuid().ToString('N')
+    $start.EnvironmentVariables['PC_CODEX_LAUNCH_ID'] = $launch
+    $start.EnvironmentVariables['PC_CODEX_ATTEMPT'] = [string]$tryNumber
+    $number = if ($tryNumber -eq 1) { $env:CODEX_QUEUE_RUN } else { '' }
+    $recover = {
+      try {
+        $record = Read $statusPath
+        if (-not $record) { return }
+        $state = $record | ConvertFrom-Json
+        if ($state.launch_id -cne $launch -or $state.status -notin @('running','failed','partial')) { return }
+        Complete-CodexFailedRun $repo $jobDir $state -Real:($env:PC_RUNNER_TEST -ne '1')
+      } catch { Write-Host "failed-run recovery stopped; checkout kept: $($_.Exception.Message)" }
+    }
+    $result = Invoke-LockedRunner $start $issue -QueueRun $number -After $recover
+    if (-not $result -or -not [IO.File]::Exists($statusPath)) { return $result }
+    $status = (Read $statusPath) | ConvertFrom-Json
+    if ($status.launch_id -cne $launch -or $status.status -ne 'failed' -or -not (Test-RetryKind $status.failure_kind)) { return $result }
+    if ($status.github.claimed) { Write-Host 'automatic retry stopped: GitHub claim release was not confirmed'; return $result }
+    if ($tryNumber -eq 3) { Write-Host "automatic retry limit reached: $($status.failure_kind)"; return $result }
+
+    # Release this attempt's warm slot before the next admission wait. Each retry gets its own receipt.
+    $previousSlot = $slotAttempt.Value
+    if ($previousSlot) {
+      if (Test-Path -LiteralPath (Join-Path $previousSlot 'slot.txt') -PathType Leaf) {
+        & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotrelease $previousSlot |
+          Tee-Object -FilePath (Join-Path $previousSlot 'release.txt') | Write-Host
+      }
+      $slotAttempt.Value = Join-Path $jobDir "slot-$([guid]::NewGuid().ToString('N'))"
+      $start.EnvironmentVariables['CODEX_SLOT_ATTEMPT'] = $slotAttempt.Value
+    }
+    Write-Host "requeued Codex issue #$issue after $($status.failure_kind) (retry $tryNumber of 2)"
+  }
+}
 $mode = $args[0]; $n = $args[1]; $repo = $args[2]; $out = $args[3]
+if ($mode -eq 'recover') {
+  # Dispatcher fallback when the wrapper itself crashed. Only a receipt from checkout can name the run.
+  $repo = [IO.Path]::GetFullPath($n).TrimEnd('\','/')
+  $laneRoot = Split-Path -Parent $repo
+  $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
+  if ((Split-Path -Leaf $repo) -ne 'repo' -or (Split-Path -Leaf $laneRoot) -notmatch '\Aboard(?:_[b-l])?\z' -or
+      (Split-Path -Parent $laneRoot) -ne $pcRoot) { throw 'recovery must name a Codex lane checkout' }
+  . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
+  $laneLock = Open-HeldLock "$repo.checkout.lock"
+  try {
+    $branch = @(Git @('-C',$repo,'symbolic-ref','--short','HEAD'))[0]
+    if ($gitExit -ne 0 -or $branch -cnotmatch '\Acodex/issue-([1-9][0-9]*)\z') { exit 0 }
+    $issue = $Matches[1]
+    $out = Join-Path $laneRoot "issue-$issue"
+    $record = Read (Join-Path $out 'status.json')
+    if (-not $record) { exit 0 }
+    $state = $record | ConvertFrom-Json
+    if ($state.branch -cne $branch -or $state.status -notin @('running','failed','partial')) { exit 0 }
+    $issueLock = Open-HeldLock (Issue-LockPath $issue)
+    $originalLockedIssue = $env:PC_RUNNER_LOCKED_ISSUE
+    try {
+      $env:PC_RUNNER_LOCKED_ISSUE = $issue
+      Complete-CodexFailedRun $repo $out $state -Real
+    } finally {
+      $env:PC_RUNNER_LOCKED_ISSUE = $originalLockedIssue
+      $issueLock.Dispose()
+    }
+  } finally { $laneLock.Dispose() }
+  exit 0
+}
 if ($mode -eq 'run') {
   if ($n -notmatch '^[1-9][0-9]*$') { Write-Host 'invalid job issue number; no agent started'; exit 14 }
   $lock = $null
@@ -56,7 +127,9 @@ if ($mode -eq 'run') {
     $repo = [IO.Path]::GetFullPath($repo).TrimEnd('\','/')
     . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
     $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
-    if ($env:PC_RUNNER_TEST -ne '1') { Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $pcRoot 'work217/runner_settings.txt') }
+    $diskProof = if ($env:PC_RUNNER_TEST -ne '1') {
+      Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $pcRoot 'work217/runner_settings.txt')
+    }
     $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($repo))
     Release-RunnerCheckoutDirectory $repo
     # Keep this file beside the checkout so moving or cloning repo cannot change the lock.
@@ -70,6 +143,7 @@ if ($mode -eq 'run') {
     $start.WorkingDirectory = [IO.Path]::GetDirectoryName($repo)
     $start.UseShellExecute = $false
     $start.EnvironmentVariables['CODEX_LOCKED_REPO'] = $args[2]
+    $start.EnvironmentVariables['PC_PREPARED_DISK'] = [string]$diskProof
     $start.EnvironmentVariables.Remove('CODEX_SLOT_ATTEMPT')
     $start.EnvironmentVariables['PC_HANDOFF_SID'] = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     # Wait under the lane lock, before any claim, checkout, model probe or agent starts.
@@ -82,7 +156,7 @@ if ($mode -eq 'run') {
         $start.EnvironmentVariables['CODEX_SLOT_ATTEMPT'] = $attempt
       }
     }
-    exit (Invoke-LockedRunner $start $n)
+    exit (Invoke-LockedRunnerWithRetry $start $n $lane $pcRoot $repo ([ref]$attempt))
   } catch {
     if (-not $lock) { Write-Host "job refused: cannot take the Codex checkout lock (lane busy or lock unavailable); no agent started" }
     else { Write-Host "job stopped: could not run codex_issue.bat ($($_.Exception.Message))" }
@@ -187,7 +261,7 @@ $resume
 Rules:
 - Do exactly what the job below asks. Change nothing else. Read the brief it names first.
 $tierBrief
-- Godot, if a check needs it: $godot (use --headless).
+- Godot, if a check needs it: call tools\pc\tmo.bat <seconds> "$godot" --headless <arguments>.
 - No em dashes in anything you write. Plain words.
 - Do not push. Commit only a merge explicitly assigned in the Step one resume note above. The runner commits all other work after you finish.
 - Never edit anything under .github/workflows (the PC token has no workflow scope, so the push is refused): if CI needs a change, say exactly what in your report.

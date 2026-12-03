@@ -1,7 +1,7 @@
 # R455. Runs in the same Codex Windows sandbox as the agent, before its lane and issue locks are released.
 # Grant the runner account access to sandbox-created items only. Never change ownership or touch shared hard links.
 param([string]$Out, [string]$Repo, [string]$RunnerSid, [string]$PcRoot, [string]$ScratchRoot,
-  [switch]$RemoveScratch, [switch]$LibraryOnly)
+  [switch]$LibraryOnly)
 
 . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
 function Grant-SandboxCleanupAcl($item, $ownerSid, $runner, $pcRoot) {
@@ -76,14 +76,6 @@ $pcRoot = $targets.PcRoot
 $scratch = $targets.Scratch
 if (Cleanup-Paused $pcRoot) { throw 'PC pause is active' }
 $script:boardKeep = Read-BoardKeepList (Join-Path $pcRoot 'janitor_keep.txt')
-if ($RemoveScratch) {
-  if (Get-BoardKeepReason $scratch.FullName) { throw 'scratch is on the Board keep list' }
-  Assert-NoLinkedChildren $scratch.FullName
-  Remove-CleanupDirectory $scratch $pcRoot
-  Write-Host "run scratch removed by its sandbox: $($scratch.FullName)"
-  exit 0
-}
-
 $failed = 0
 foreach ($root in @($scratch, $targets.Repo)) {
   if (Get-BoardKeepReason $root.FullName) { continue }

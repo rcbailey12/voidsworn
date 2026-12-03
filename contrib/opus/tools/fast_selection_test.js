@@ -7,10 +7,12 @@
 //   - the CLI agrees: --fast --only on an unmarked row prints "SKIP: fast".
 // A plain run still runs every row; that is proven by the delivery run of the
 // suite itself, not inside this test (a nested full run would take minutes).
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { buildChecks, fastSelected, selectionSkips, ROOT } = require('./run_all_checks.js');
-const { ROW_GROUPS } = require('../../../tools/ci/select_checks.js');
+const { BROWSER_ROWS, ROW_GROUPS } = require('../../../tools/ci/select_checks.js');
 
 const failures = [];
 function check(label, ok) {
@@ -51,29 +53,78 @@ const slowProbe = cliProbe('r1_tests');
 check('CLI: --fast --only r1_tests prints SKIP: fast', slowProbe.status === 0 && slowProbe.output.includes('SKIP: fast'));
 
 // Issue 2383: the changes job's --skip-rows list names only real, non-gate rows from tools/ci/select_checks.js.
-const allChecks = buildChecks();
-for (const name of ROW_GROUPS.flatMap(g => g.rows)) {
-  const row = allChecks.find(c => c.name === name);
+for (const name of [...ROW_GROUPS.flatMap(g => g.rows), ...BROWSER_ROWS]) {
+  const row = checks.find(c => c.name === name);
   check('selection row exists and is not a gate: ' + name, Boolean(row) && !row.gate);
 }
 const skips = selectionSkips(checks, 'naming_lint_game, r1_tests');
 check('selectionSkips gives each named row its reason', skips.size === 2 && /^SKIP: naming lint not needed: /.test(skips.get('naming_lint_game')));
 check('an empty --skip-rows list skips nothing', selectionSkips(checks, '').size === 0);
 const refused = name => { try { selectionSkips(checks, name); return false; } catch (e) { return true; } };
-check('a row the selection never skips is refused', refused('b1_tests'));
+// B1 is a frozen browser row. Keep the rejection probe on a live standing row.
+const neverSkipped = 'fast_selection_test';
+check('a row the selection never skips is refused', refused(neverSkipped));
 check('an unknown row is refused', refused('no_such_row'));
 check('memory lint cannot be waived because its links can point anywhere', refused('memory_lint_tests'));
 check('doc check cannot be waived because its links can point anywhere', refused('doc_check_tests'));
+check('a selector row missing from the runner is refused',
+  (() => { try { selectionSkips(checks.filter(c => c.name !== 'naming_lint_game'), 'naming_lint_game'); return false; } catch (e) { return true; } })());
 check('a gate row is refused', (() => { try { selectionSkips([{ name: 'naming_lint_game', gate: true }], 'naming_lint_game'); return false; } catch (e) { return true; } })());
-function cliRun(args) {
-  const r = spawnSync(process.execPath, [path.join(__dirname, 'run_all_checks.js'), ...args],
-    { cwd: ROOT, encoding: 'utf8', timeout: 120000 });
+function cliRun(args, env = process.env, script = path.join(__dirname, 'run_all_checks.js')) {
+  const r = spawnSync(process.execPath, [script, ...args],
+    { cwd: ROOT, env, encoding: 'utf8', timeout: 120000 });
   return { status: r.status, output: (r.stdout || '') + (r.stderr || '') };
 }
 const skipProbe = cliRun(['--only', 'naming_lint_game', '--skip-rows', 'naming_lint_game']);
 check('CLI: a selection skip prints its reason and passes', skipProbe.status === 0 && /^SKIP: naming_lint_game .*naming lint not needed/m.test(skipProbe.output));
-const badProbe = cliRun(['--only', 'b1_tests', '--skip-rows', 'b1_tests']);
-check('CLI: a skip outside the selection fails before any row runs', badProbe.status === 1 && !/Running b1_tests/.test(badProbe.output));
+const browserProbe = cliRun(['--only', 'b1_tests', '--skip-rows', 'b1_tests']);
+check('CLI: a frozen browser row can be skipped', browserProbe.status === 0 && /^SKIP: b1_tests .*Frozen browser fixture not needed/m.test(browserProbe.output));
+const badProbe = cliRun(['--only', neverSkipped, '--skip-rows', neverSkipped]);
+check('CLI: a skip outside the selection fails before any row runs', badProbe.status === 1 &&
+  badProbe.output.includes('--skip-rows may only name rows tools/ci/select_checks.js skips: ' + neverSkipped) && !/^Running /m.test(badProbe.output));
+
+// Issue 2788: use the same two CLIs as the workflow, under the branch-push environment of #2765.
+// This always runs in the standing suite, including when either the selector or the runner changes.
+const branch = { ...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/codex/issue-2788' };
+const pcRows = ['opus_job_head_tests', 'runner_cleanup_tests', 'opus_job_slots_tests', 'janitor_free_space_1739_tests',
+  'janitor_r455_tests', 'runner_job_tests'];
+const bookkeepingRows = ['seat_facts_tests', 'retired_names_lint'];
+// This fixture is independent of the selector so an accidental addition cannot hide in both CLIs.
+const browserRows = [
+  'b1_tests', 'b3_tests', 'b4_tests', 'backlog_tests', 'campaign_saves_1556_tests', 'campaign_start_test',
+  'capstone_mastery_tests', 'chorus_biomass_1484_tests', 'chorus_eat_core_tests', 'cinder_prizes_tests',
+  'core_sync_tests', 'effect_caps_tests', 'event_fight_retreat_1628_tests', 'free_exit_tests', 'heat_tests',
+  'inheritance_tests', 'ion_pulse_ai_tests', 'ion_tests', 'late_campaign_1384_tests', 'late_stock_1290_tests',
+  'lineage_tests', 'montecarlo_bot_tests', 'nem_unknown_key_tests', 'nemesis_121_tests', 'nemesis_395_tests',
+  'nemesis_clash_tests', 'nemesis_teach_tests', 'relic_trade_1449_tests', 'retreat_nemesis_1480_tests',
+  'rules_1479_tests', 'rules_1481_tests', 'rules_1560_tests', 'shadow_xp_tests', 'shield_pool_tests',
+  'squadron_auto_tests', 'story_beat3_tests', 'teaching_strip_1393_tests', 'tree_handoff_test', 'tree_table_walk_test',
+];
+const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skip-row-plan-'));
+const changedFile = path.join(fixtureDir, 'changed.txt');
+try {
+  for (const [label, changed, expected] of [
+    ['docs only', 'docs/fixture.md', [...pcRows, 'r1_tests', 'naming_lint_game', 'seat_facts_tests', ...browserRows]],
+    ['live plan', 'docs/plans/pc/guard.md', [...pcRows, 'r1_tests', 'naming_lint_game', ...browserRows]],
+    ['effects only', 'godot/fx/fx_weapons.gd', [...pcRows, 'r1_tests', ...bookkeepingRows, ...browserRows]],
+    ['tools only', 'tools/pc/runner.ps1', ['naming_lint_game', ...bookkeepingRows, ...browserRows]],
+    ['browser rules', 'battle.js', [...pcRows, ...bookkeepingRows]],
+  ]) {
+    fs.writeFileSync(changedFile, changed + '\n');
+    const plan = cliRun([changedFile], branch, path.join(ROOT, 'tools/ci/select_checks.js'));
+    const skipRows = /^skip_rows=(.*)$/m.exec(plan.output)?.[1];
+    check('selector CLI: ' + label + ' outputs the fixed skip list', plan.status === 0 && skipRows === expected.join(','));
+    if (skipRows === undefined) continue;
+    const dry = cliRun(['--dry-run', '--skip-rows', skipRows], branch);
+    const skipped = [...dry.output.matchAll(/^([^\r\n]+) \| SKIP \| SKIP: /gm)].map(m => m[1]);
+    check('standing CLI: ' + label + ' dry-run skips exactly those rows and starts none',
+      dry.status === 0 && skipped.sort().join(',') === expected.sort().join(',') &&
+      /^fast_selection_test \| RUN$/m.test(dry.output) && !/^Running /m.test(dry.output));
+  }
+} finally {
+  fs.rmSync(changedFile, { force: true });
+  fs.rmdirSync(fixtureDir);
+}
 
 if (failures.length) {
   console.log('FAIL: fast selection broken: ' + failures.join('; '));

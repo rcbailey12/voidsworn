@@ -199,9 +199,11 @@ rem (1194) Every tmo.bat step runs the canonical watchdog in tools_live: stop wh
 set "TLV="
 if not "%PC_RUNNER_TEST%"=="1" if exist "%VT%\tools_live\current.txt" set /p TLV=<"%VT%\tools_live\current.txt"
 if not "%PC_RUNNER_TEST%"=="1" if exist "%VT%\tools_live\" if not defined TLV (echo tools_live is installed but current.txt is blank; stopped >> "%O%\result.txt" & exit /b 14)
+set "PC_PREPARED_TOOLS_VERSION="
 if defined TLV (
   %COMMON% hashcheck "%O%" "%VT%\tools_live\%TLV%\pc" "%VT%\tools_live\%TLV%\hashes.txt" strict
   if errorlevel 1 exit /b 14
+  set "PC_PREPARED_TOOLS_VERSION=%TLV%"
 )
 rem (722) Stamp the resolved model before the wait so every later state of the run names it.
 %COMMON% model "%O%" "%RESOLVED%" "%DEFAULT_MODEL%"
@@ -502,6 +504,7 @@ exit /b 0
 :testfinish
 rem Free integration proof: keep the agent's files but never create a commit or push.
 set "RC=0"
+set "REVIEW_ONLY=fixture-complete"
 goto :finish
 :pushfail
 set /p PRE=<"%O%\pre_commit.txt"
@@ -550,7 +553,7 @@ call :record_spend
 if errorlevel 1 set "RC=14"
 popd
 %COMMON% finish "%O%" "%RC%" "%PARTIAL%" "%PUSHMODE%" "%CHECKS_OK%" "%R%" "%REVIEW_ONLY%"
-if errorlevel 1 set "RC=14"
+if errorlevel 1 set "RC=%ERRORLEVEL%"
 if defined PC_RUN_TEMP set "TEMP=%PC_RUN_TEMP%"
 if defined PC_RUN_TEMP set "TMP=%PC_RUN_TEMP%"
 if defined PC_RUN_TEMP set "TMPDIR=%PC_RUN_TEMP%"

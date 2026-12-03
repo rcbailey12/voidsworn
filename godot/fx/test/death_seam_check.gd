@@ -571,12 +571,12 @@ func _check_label_gas_heat(fx, pieces: Array, id: String, heat: bool) -> void:
 	for i in 40:
 		fx.step(1.0 / 60.0)
 		for node: Node3D in wreck["nodes"]:
-			for child in node.get_children():
-				if child.get_meta("fx_picture_kind", "") != "split_gas": continue
+			for child: MeshInstance3D in DEATH._split_gas_cards(node):
+				if child.get_meta("fx_picture_kind", "") != "split_gas" or not child.get_meta("pic_live", false): continue
 				var pi: int = node.get_meta("piece_i")
 				var cen: Vector3 = node.get_meta("piece_cen")
 				var lip: PackedVector3Array = pieces[pi]["lip"]
-				var site: Vector3 = cen + child.position
+				var site := cen + node.to_local(child.global_position)
 				sources[pi] = Array(lip).any(func(p: Vector3) -> bool: return p.is_equal_approx(site))
 		if sources.size() == 2: break
 		await process_frame

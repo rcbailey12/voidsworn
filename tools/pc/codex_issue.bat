@@ -27,7 +27,8 @@ if /i "%~1"=="agent-smoke" goto :agent_smoke
 rem The one Codex model pin (Ryan, Nov 17 2026: fresh work on gpt-6.2-sol). Change it here only.
 if not defined CODEX_MODEL set "CODEX_MODEL=gpt-6.2-sol"
 set "N=%~1"
-if "%N%"=="" (echo usage: codex_issue.bat ^<issue number^> & exit /b 2)
+if "%N%"=="" (echo usage: codex_issue.bat ^<issue number^> [queue run number] & exit /b 2)
+if not "%~2"=="" if /i not "%~2"=="locked" set "CODEX_QUEUE_RUN=%~2"
 set "PATH=C:\Program Files\nodejs;C:\Program Files\Git\cmd;%APPDATA%\npm;%PATH%"
 rem Same Node 22 as work_issue.bat for the runner's standing checks and parity.
 if exist "%USERPROFILE%\Downloads\voidsworn_test\node\node.exe" set "PATH=%USERPROFILE%\Downloads\voidsworn_test\node;%PATH%"
@@ -91,6 +92,7 @@ set "PSW=powershell -NoProfile -ExecutionPolicy Bypass -File "%TP%work_issue.ps1
 set "COMMON=powershell -NoProfile -ExecutionPolicy Bypass -File "%TP%runner_common.ps1""
 set "CHECKS_OK=0"
 set "PC_RUNNER_HANDOFF_EXIT="
+set "PC_HANDOFF_DONE="
 rem The run's commit carries Ryan's git identity, as before.
 set "GIT_AUTHOR_NAME=Ryan Bailey"
 set "GIT_AUTHOR_EMAIL=rcbailey12@users.noreply.github.com"
@@ -113,9 +115,11 @@ rem (1194) Every tmo.bat step runs the canonical watchdog in tools_live: stop wh
 set "TLV="
 if not "%PC_RUNNER_TEST%"=="1" if exist "%ROOT%\tools_live\current.txt" set /p TLV=<"%ROOT%\tools_live\current.txt"
 if not "%PC_RUNNER_TEST%"=="1" if exist "%ROOT%\tools_live\" if not defined TLV (echo tools_live is installed but current.txt is blank; stopped >> "%O%\result.txt" & exit /b 14)
+set "PC_PREPARED_TOOLS_VERSION="
 if defined TLV (
   %COMMON% hashcheck "%O%" "%ROOT%\tools_live\%TLV%\pc" "%ROOT%\tools_live\%TLV%\hashes.txt" strict
   if errorlevel 1 exit /b 14
+  set "PC_PREPARED_TOOLS_VERSION=%TLV%"
 )
 %COMMON% model "%O%" "%CODEX_MODEL%" "%CODEX_MODEL%"
 %COMMON% wait "%O%"
@@ -187,6 +191,7 @@ if not "%AGENT_GUARD_EXIT%"=="0" goto :agentfail
 set "CX="
 set /p CX=<"%O%\exit.txt" || goto :agentfail
 echo codex exit %CX% >> "%O%\result.txt"
+if not "%CX%"=="0" if exist "%PC_RUN_SCRATCH%\gpu_failure_kind.txt" goto :probefail
 rem Codex has stopped, but this wrapper still holds the lane and issue. Use the same sandbox to hand back protected ACLs.
 if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" call :scratch_handoff
 rem Restore missing scratch before the Git guard can create an unowned directory for its spool.
@@ -250,6 +255,7 @@ if errorlevel 1 goto :guardfail
 set "SX=%ERRORLEVEL%"
 if "%SX%"=="7" goto :nochange
 if not "%SX%"=="0" goto :stopped
+if not defined PARTIAL copy /y "%O%\run_commit.txt" "%O%\rescue_commit.txt" >nul
 if defined USAGE_LIMIT if "%PUSHMODE%"=="real" (
   %COMMON% usage-draft-check "%O%" "%PB%"
   if errorlevel 1 goto :limitfinish
@@ -262,12 +268,11 @@ if not "%SX%"=="0" goto :stopped
 if defined CODEX_SLOT_ATTEMPT call :slot_published
 if "%PUSHMODE%"=="dry" (echo dry run: push to %PB% would work, nothing pushed >> "%O%\result.txt") else (echo pushed %PB% >> "%O%\result.txt")
 if not defined PARTIAL if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" if exist "%O%\shots\" call :relayshots
-if not defined PARTIAL if "%CHECKS_OK%"=="1" call :scratch_handoff -RemoveScratch
 if defined USAGE_LIMIT goto :limitfinish
 %COMMON% finish "%O%" 0 "%PARTIAL%" "%PUSHMODE%" "%CHECKS_OK%" "%R%"
-if errorlevel 1 (popd & exit /b 14)
+set "FINISH_EXIT=%ERRORLEVEL%"
 popd
-exit /b 0
+exit /b %FINISH_EXIT%
 :pushfail
 set /p PRE=<"%O%\pre_commit.txt"
 git diff --binary --output="%O%\push_failed.patch" %PRE% HEAD
@@ -276,10 +281,10 @@ if errorlevel 1 (echo push failed, could not save patch. The checkout is kept. >
 popd
 exit /b 8
 :testfinish
-%COMMON% finish "%O%" 0 "" "%PUSHMODE%" 0
-if errorlevel 1 (popd & exit /b 14)
+%COMMON% finish "%O%" 0 "" "%PUSHMODE%" 0 "" fixture-complete
+set "FINISH_EXIT=%ERRORLEVEL%"
 popd
-exit /b 0
+exit /b %FINISH_EXIT%
 :stopped
 echo push stopped, the runner's check failed with code %SX%: read the lines above >> "%O%\result.txt"
 %COMMON% finish "%O%" "%SX%" "%PARTIAL%" "%PUSHMODE%" 0 "%R%"
@@ -297,7 +302,6 @@ popd
 exit /b 15
 :nochange
 echo Codex made no changes >> "%O%\result.txt"
-if not defined PARTIAL call :scratch_handoff -RemoveScratch
 %COMMON% finish "%O%" 7 "%PARTIAL%" "%PUSHMODE%" 0 "%R%"
 popd
 exit /b 7
@@ -370,7 +374,7 @@ set "REVIEW_DIR_ARG="
 set /p REVIEW_EVIDENCE=<"%O%\review_evidence_path.txt"
 if defined REVIEW_EVIDENCE set REVIEW_DIR_ARG=--add-dir "%REVIEW_EVIDENCE%"
 if defined CODEX_TEST_ROOT if defined CODEX_TEST_AGENT goto :testagent
-call "%TP%tmo.bat" %CODEX_CAP% "%PROBE%" exec --ignore-user-config -c windows.sandbox=unelevated -m %CODEX_MODEL% -c model_reasoning_effort=%EFF% %CODEX_TIER_ARG% --approve-for-me --ephemeral --color never -C "%R%" %REVIEW_DIR_ARG% -o "%O%\last.md" "Read CODEX_TASK.md in this folder and do exactly what it says. Do not push." < nul > "%O%\log.txt" 2>&1
+call "%TP%tmo.bat" %CODEX_CAP% "%PROBE%" exec --ignore-user-config -c windows.sandbox=unelevated -c "shell_environment_policy.set.APPDATA='%APPDATA%'" -c "shell_environment_policy.set.LOCALAPPDATA='%LOCALAPPDATA%'" -c "shell_environment_policy.set.XDG_DATA_HOME='%APPDATA%'" -m %CODEX_MODEL% -c model_reasoning_effort=%EFF% %CODEX_TIER_ARG% --approve-for-me --ephemeral --color never -C "%R%" %REVIEW_DIR_ARG% -o "%O%\last.md" "Read CODEX_TASK.md in this folder and do exactly what it says. Do not push." < nul > "%O%\log.txt" 2>&1
 exit /b %ERRORLEVEL%
 :testagent
 call "%TP%tmo.bat" %CODEX_CAP% "%COMSPEC%" /d /s /c ""%CODEX_TEST_AGENT%"" > "%O%\log.txt" 2>&1
@@ -380,7 +384,9 @@ exit /b %ERRORLEVEL%
 if not "%PUSHMODE%"=="real" exit /b 0
 if "%PC_RUNNER_TEST%"=="1" exit /b 0
 if not defined PC_HANDOFF_SID exit /b 0
+if defined PC_HANDOFF_DONE exit /b 0
 if not exist "%PC_RUN_SCRATCH%\" exit /b 0
+set "PC_HANDOFF_DONE=1"
 setlocal
 if defined CODEX_SLOT_ATTEMPT (
   powershell -NoProfile -ExecutionPolicy Bypass -File "%TP%jobs\opus_job_head.ps1" slotcheck "%CODEX_SLOT_ATTEMPT%" >> "%O%\result.txt" 2>&1
@@ -390,9 +396,7 @@ if defined CODEX_SLOT_ATTEMPT (
     exit /b 0
   )
 )
-rem The watchdog must not hold logs open inside the scratch its child is removing.
-if "%~1"=="-RemoveScratch" set "PC_STEP_SCRATCH_PARENT=%PC_RUN_TEMP%"
-call "%TP%tmo.bat" 300 "%APPDATA%\npm\codex.cmd" sandbox -- powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%TP%sandbox_handoff.ps1" "%O%" "%R%" "%PC_HANDOFF_SID%" -PcRoot "%ROOT%" -ScratchRoot "%PC_RUN_TEMP%" %~1 >> "%O%\result.txt" 2>&1
+call "%TP%tmo.bat" 300 "%APPDATA%\npm\codex.cmd" sandbox -- powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%TP%sandbox_handoff.ps1" "%O%" "%R%" "%PC_HANDOFF_SID%" -PcRoot "%ROOT%" -ScratchRoot "%PC_RUN_TEMP%" >> "%O%\result.txt" 2>&1
 set "HANDOFF_EXIT=%ERRORLEVEL%"
 echo sandbox handoff exit %HANDOFF_EXIT% >> "%O%\result.txt"
 if not "%HANDOFF_EXIT%"=="0" echo WARNING: sandbox cleanup or ACL handoff incomplete, read the lines above >> "%O%\result.txt"

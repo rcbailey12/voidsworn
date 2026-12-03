@@ -799,8 +799,11 @@ function Get-DeepLiveLanes {
         if ((-not $test -and $process.Name -notmatch '^powershell(?:\.exe)?$') -or
             $process.Line -notmatch '(?i)\s-File\s+(?:"([^"]+)"|(\S+))') { continue }
         $path = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+        $queueName = Split-Path -Leaf $path
         if ((Split-Path -Parent $path) -eq (Join-Path $root 'board') -and
-            (Split-Path -Leaf $path) -match '\Alane_queue_\d+\.ps1\z') { $path }
+            $queueName -match '\A(?:lane_queue_\d+|queue_1202)\.ps1\z') { $path }
+        elseif ($queueName -eq 'queue_1202.ps1' -and
+            $path.Replace('\','/') -match ('\A' + [regex]::Escape($root.Replace('\','/')) + '/tools_live/[0-9a-f]{12}/pc/queue_1202\.ps1\z')) { $path }
       }
     ) | Select-Object -Unique
     if (-not $queues) { throw 'no published live lane list or active Board queue inventory' }

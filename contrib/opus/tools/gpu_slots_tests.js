@@ -279,6 +279,10 @@ async function main() {
     await fails(admit(closedSlots, { ...holder(2), token: 'lock', weight: 1 }, { waitSeconds: 1, clock: lockClock }),
       /admission timed out after 1 seconds/);
     assert(lockClock.t >= 1000, 'gave up on a busy lock before the wait ran out');
+    const lockBudget = fakeClock();
+    await fails(admit(closedSlots, { ...holder(2), token: 'long-lock', weight: 1 }, { waitSeconds: 20, clock: lockBudget }),
+      /GPU slot lock timed out/);
+    assert(lockBudget.t >= 5000 && lockBudget.t < 5300, 'busy lock must not spend the full admission wait');
     // The race itself: check() reads the clock just before the deadline, the lock's own reading lands on it.
     const reads = [999];
     const edgeClock = { now: () => (reads.length ? reads.shift() : 1000), sleep: async () => {} };
@@ -542,7 +546,7 @@ setTimeout(()=>process.exit(Number(process.argv[3])), Number(process.argv[4]));`
     assert.equal(JSON.parse(fs.readFileSync(marker, 'utf8')).claims[0].issue, label);
   }
   const anonymous = await run(process.execPath, '-e "process.exit(99)"', { PC_GPU_ISSUE: ' ' });
-  assert.equal(anonymous.code, 126, anonymous.output);
+  assert.equal(anonymous.code, 125, anonymous.output);
   assert.match(anonymous.output, /set PC_GPU_ISSUE or JOB_DIR/);
   assert.equal(used(rs).length, 0);
   pass('Windows watchdog resolves a missing issue label before launching and refuses anonymous launches');

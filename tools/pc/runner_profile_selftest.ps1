@@ -55,7 +55,8 @@ function Run-GuardCase($name, $expectedExit, $expectedLog, [switch]$Checks) {
   }
 }
 $saved = @{}
-foreach ($name in @('APPDATA', 'LOCALAPPDATA', 'PC_RUN_TEMP', 'PC_RUN_SCRATCH', 'PC_RUNNER_TEST', 'PC_TEST_PROFILE_PLAYING', 'FIX_PROFILE_ACTION', 'FIX_PROFILE_PLAYER', 'FIX_GODOT')) {
+foreach ($name in @('APPDATA', 'LOCALAPPDATA', 'PC_RUN_TEMP', 'PC_RUN_SCRATCH', 'PC_RUNNER_TEST', 'PC_TEST_PROFILE_PLAYING',
+    'FIX_PROFILE_ACTION', 'FIX_PROFILE_PLAYER', 'FIX_GODOT', 'PC_TEST_AGENT_SETUP_FAIL_FILE')) {
   $saved[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 $passed = $false
@@ -66,6 +67,7 @@ try {
   $env:PC_RUNNER_TEST = '1'
   $env:PC_TEST_PROFILE_PLAYING = '1'
   $env:FIX_GODOT = $Godot
+  $env:PC_TEST_AGENT_SETUP_FAIL_FILE = Join-Path $fixture 'orphan-pids.txt'
   $null = [IO.Directory]::CreateDirectory($env:PC_RUN_TEMP)
   $env:FIX_PROFILE_PLAYER = Join-Path $env:APPDATA 'Godot\app_userdata\Voidsworn'
   $log = Join-Path $env:FIX_PROFILE_PLAYER 'logs\godot.log'
@@ -93,9 +95,18 @@ exit /b 0
   Write-Fixture (Join-Path $fixture 'agent.ps1') @'
 param([string]$Phase)
 $ErrorActionPreference = 'Stop'
+if ($env:FIX_PROFILE_ACTION -eq 'orphan') {
+  $child = Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile -Command "Start-Sleep -Seconds 30"' -WindowStyle Hidden -PassThru
+  [IO.File]::WriteAllText($env:PC_TEST_AGENT_SETUP_FAIL_FILE, "$PID $($child.Id)")
+  $null = $child.WaitForExit(30000)
+  exit 23
+}
 $expected = Join-Path $env:PC_RUN_SCRATCH 'agent-profile'
 if ($env:APPDATA -ne $expected -or $env:LOCALAPPDATA -ne $expected) { throw 'agent inherited the wrong profile' }
 if ($env:TEMP -ne $env:PC_RUN_SCRATCH -or $env:TMP -ne $env:TEMP -or $env:TMPDIR -ne $env:TEMP) { throw 'agent inherited the wrong TEMP' }
+if ($Phase -eq 'agent' -and $env:PC_CODEX_GPU_FAILURE -ne (Join-Path $env:PC_RUN_SCRATCH 'gpu_failure_kind.txt')) {
+  throw 'agent did not inherit the GPU timeout receipt path for this attempt'
+}
 if ($Phase -eq 'agent' -and (Test-Path -LiteralPath (Join-Path $expected 'Godot\app_userdata'))) { throw 'player data was copied into the profile' }
 foreach ($name in @('windows_release_x86_64.exe', 'windows_release_x86_64_console.exe')) {
   if ([IO.File]::ReadAllText((Join-Path $expected "Godot\export_templates\4.7.2.stable\$name")) -ne $name) { throw 'missing export template' }
@@ -108,9 +119,10 @@ if ($Phase -eq 'agent' -and $env:FIX_PROFILE_ACTION -eq 'clean' -and $env:FIX_GO
       -not (Test-Path -LiteralPath (Join-Path $env:FIX_EXPECTED_USER_DIR 'logs\godot.log'))) { throw 'Godot did not write both files in its own user folder' }
 }
 $log = Join-Path $env:FIX_PROFILE_PLAYER 'logs\godot.log'
+$own = 'Godot.exe --headless --path "' + $env:PC_RUN_SCRATCH + '\project" --script res://fx/test/death_spawn_check.gd'
 switch ($env:FIX_PROFILE_ACTION + '-' + $Phase) {
   { $_ -in @('quiet-leak-agent', 'checks-leak-checks') } {
-    [IO.File]::AppendAllText($log, "ordinary line`n")
+    [IO.File]::AppendAllText($log, "$own`n")
     [IO.File]::WriteAllText((Join-Path $env:FIX_PROFILE_PLAYER 'voidsworn_career.json.bak'), 'changed save')
     [IO.File]::Delete((Join-Path $env:FIX_PROFILE_PLAYER 'world_bakes\v3\sky.cache'))
     [IO.File]::WriteAllText((Join-Path $env:FIX_PROFILE_PLAYER 'world_bakes\v3\sun.cache'), 'new cache')
@@ -122,7 +134,7 @@ switch ($env:FIX_PROFILE_ACTION + '-' + $Phase) {
     [IO.File]::WriteAllText((Join-Path $env:FIX_PROFILE_PLAYER 'world_bakes\v3\sky.cache'), 'updated cache during play')
   }
   playing-leak-checks {
-    [IO.File]::AppendAllText($log, "`0ERROR at: run (res://fx/test/death_spawn_check.gd:7)`n")
+    [IO.File]::AppendAllText($log, "$own`n")
   }
 }
 exit 23
@@ -159,18 +171,54 @@ func _initialize() -> void:
   if ($Godot) { Write-Output 'PASS real headless Godot writes its log and user:// file only in the agent profile' }
   else { Write-Output 'SKIP real engine proof: pass -Godot or set GODOT. Profile and guard fixture checks still run.' }
 
-  $allChanges = 'guard FAILED, changed: .*logs\\godot\.log.*voidsworn_career\.json\.bak.*world_bakes\\v3\\sky\.cache.*world_bakes\\v3\\sun\.cache'
-  Run-GuardCase quiet-leak 14 $allChanges
+  $ownedChange = 'guard FAILED, changed: logs\\godot\.log'
+  Run-GuardCase quiet-leak 14 $ownedChange
+  Run-GuardCase orphan 14 'fixture setup failed after the agent and its grandchild started'
+  foreach ($processId in ([IO.File]::ReadAllText($env:PC_TEST_AGENT_SETUP_FAIL_FILE) -split ' ')) {
+    Assert-Test (-not (Get-Process -Id $processId -ErrorAction SilentlyContinue)) "orphan process $processId survived failure"
+  }
+  $treeLog = [IO.File]::ReadAllText((Join-Path $fixture 'out-orphan\result.txt'))
+  Assert-Test ($treeLog -match '(?s)agent tree verified empty .* [3-9] processes accounted for.*Failed step: agent-run') "agent tree cleanup was not verified before reporting failure: $treeLog"
+  $env:PC_TEST_AGENT_SETUP_FAIL_FILE = ''
+  Write-Output 'PASS failed setup kills the agent batch, its child and grandchild before recording failed'
   Write-Fixture $log $oldLog
   Write-Fixture $save 'player save'
   Write-Fixture $bake 'player cache'
-  Run-GuardCase checks-leak 14 $allChanges -Checks
-  $playingReport = 'game profile isolated \({0}\): Ryan was playing\. No new test log entries found\. Saves and world_bakes were not verified\.'
+  Run-GuardCase checks-leak 14 $ownedChange -Checks
+  $playingReport = 'game profile isolated \({0}\): Ryan was playing\. No log evidence names this run\. Saves and world_bakes were not verified\.'
   Run-GuardCase playing 0 (($playingReport -f 'agent') + '(?s:.*)' + ($playingReport -f 'post-agent checks')) -Checks
   $playingResult = [IO.File]::ReadAllText((Join-Path $fixture 'out-playing\result.txt'))
   Assert-Test ($playingResult -notmatch 'game profile guard passed') 'playing run must not report a full guard pass'
-  Run-GuardCase playing-leak 14 'guard FAILED, changed: logs\\godot\.log \(res://fx/test/death_spawn_check\.gd\)' -Checks
-  Write-Output 'PASS the idle guard fails on log, save and cache changes. During play it reports saves and caches as unverified and still fails on new test log entries.'
+  Run-GuardCase playing-leak 14 $ownedChange -Checks
+
+  # Both lanes see the same baseline and the same script name. Only the checkout
+  # in the command line identifies the leaking lane. A rotated old log is not new evidence.
+  . $common cleanup-library
+  . (Join-Path $fixture 'run_timeout.ps1') -LibraryOnly
+  $env:FIX_PROFILE_ACTION = ''
+  $out = Join-Path $fixture 'out-clean'
+  $laneA = Join-Path $fixture 'lane a\repo'
+  $laneB = Join-Path $fixture 'lane b\repo'
+  $runA = New-GameProfileGuard 'a' $laneA $null
+  $runB = New-GameProfileGuard 'b' $laneB $null
+  $leak = Join-Path (Split-Path -Parent $log) 'godot2026-12-02T08.11.42.log'
+  Write-Fixture $leak ('Godot.exe --headless --path "' + $laneB + '\godot" --script res://fx/test/death_spawn_check.gd')
+  [IO.File]::AppendAllText($log, "ERROR at: run (res://fx/test/death_spawn_check.gd:7)`n")
+  Assert-GameProfileUnchanged $runA 'lane A'
+  $failure = ''
+  try { Assert-GameProfileUnchanged $runB 'lane B' } catch { $failure = $_.Exception.Message }
+  Assert-Test ($failure -match 'guard FAILED, changed: logs\\godot2026-12-02T08\.11\.42\.log') 'other lane did not own its rotated log'
+  $runB = New-GameProfileGuard 'next b' $laneB $null
+  [IO.File]::Move($leak, (Join-Path (Split-Path -Parent $log) 'godot2026-12-02T08.12.02.log'))
+  Assert-GameProfileUnchanged $runB 'next lane B'
+  Write-Output 'PASS two lanes can share a baseline. A new checkout-qualified log fails only its owner. Rotation alone does not fail the next run.'
+
+  $playerLog = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Godot\app_userdata\Voidsworn\logs\godot.log'
+  $failure = ''
+  try { $null = New-GodotProfile 'Godot-fixture.exe' ('--headless --log-file "' + $playerLog + '"') }
+  catch { $failure = $_.Exception.Message }
+  Assert-Test ($failure -match 'log path points into the player profile') 'the watchdog did not refuse an explicit player log path'
+  Write-Output 'PASS the watchdog rejects an explicit log destination in the player profile before starting Godot.'
   $passed = $true
 } finally {
   foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
