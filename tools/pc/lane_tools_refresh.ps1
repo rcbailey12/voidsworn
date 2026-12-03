@@ -24,7 +24,7 @@ $liveTools = Join-Path $root "$Build\tools"
 $liveRoot = Join-Path $root 'tools_live'
 $keepBackups = 3
 # The watchdog, slot and step helper files a job runs; hashcheck strict stops a job when one differs (issue 1194).
-$hashedFiles = @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat', 'runner_common.ps1', 'jobs\opus_job_head.bat', 'jobs\opus_job_head.ps1')
+$hashedFiles = @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat', 'runner_common.ps1', 'facts.json', 'jobs\opus_job_head.bat', 'jobs\opus_job_head.ps1')
 $logPath = Join-Path $root 'lane_tools_refresh.txt'
 $sourceRoot = Join-Path $root 'lane_tools_source'
 $sourceRepo = Join-Path $sourceRoot 'main.git'
@@ -130,8 +130,19 @@ function Test-ToolsMatch([string]$Target, [string]$Source, $SourceFiles, [switch
   return $true
 }
 
+# The version being installed names its own guarded files (facts.json tools.hashed), so an older installer never writes
+# a manifest that leaves out a file the new version's hashcheck requires (Dec 3 2026: facts.json was missed that way).
+function Get-HashedFiles([string]$Version) {
+  $facts = Join-Path $Version 'pc\facts.json'
+  if (Test-Path -LiteralPath $facts -PathType Leaf) {
+    $list = @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($facts)) -ErrorAction Stop).tools.hashed)
+    if ($list.Count) { return $list }
+  }
+  return $hashedFiles
+}
+
 function Write-Hashes([string]$Version) {
-  $lines = foreach ($name in $hashedFiles) {
+  $lines = foreach ($name in (Get-HashedFiles $Version)) {
     $file = Join-Path $Version "pc\$name"
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
       if ($name -in @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js')) { throw "tools copy has no pc\$name" }
@@ -158,7 +169,7 @@ function Test-Hashes([string]$Version) {
     $listed += $name
   }
   # Every guarded file the version holds must be listed (a partial manifest is not a pass).
-  foreach ($name in $hashedFiles) {
+  foreach ($name in (Get-HashedFiles $Version)) {
     if ((Test-Path -LiteralPath (Join-Path $Version "pc\$name") -PathType Leaf) -and $listed -notcontains $name) { return $false }
   }
   return $count -ge 3

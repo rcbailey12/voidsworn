@@ -13,10 +13,13 @@ const { BROWSER_ROWS } = require('../../../tools/ci/select_checks');
 const root = path.resolve(__dirname, '../../..');
 const planFile = path.join(root, 'tools/ci/plan.js');
 const planFiles = ['plan.js', 'select_checks.js', 'docs_only.js', 'pr_checks.js'].map(name => 'tools/ci/' + name);
+const policyFiles = [...planFiles, 'tools/pc/facts.json',
+  ...['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint', 'board_logs']
+    .map(name => 'contrib/opus/tools/' + name + '.js')];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-plan-2787-'));
 const allShards = '[1,2,3,4,5]';
 const pcRows = 'opus_job_head_tests,runner_cleanup_tests,opus_job_slots_tests,janitor_free_space_1739_tests,janitor_r455_tests,runner_job_tests';
-const bookRows = 'memory_lint_tests,doc_check_tests,seat_facts_tests,retired_names_lint';
+const bookRows = 'seat_facts_tests,retired_names_lint';
 const browserRows = BROWSER_ROWS.join(',');
 const values = text => Object.fromEntries(text.trim().split(/\r?\n/).map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
 const write = (name, contents) => {
@@ -32,7 +35,7 @@ function runPlan(args, options = {}) {
   fs.writeFileSync(output, '');
   fs.writeFileSync(summary, '');
   const r = spawnSync(process.execPath, [...nodeArgs, script, ...args], { cwd, encoding: 'utf8', timeout: 30000, windowsHide: true,
-    env: { ...process.env, GODOT_CHANGED_AREA_CHECKS: '', GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, ...env } });
+    env: { ...process.env, GODOT_CHANGED_AREA_CHECKS: '', CI_PREPARE: '', GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, ...env } });
   assert.ifError(r.error);
   assert.equal(r.status, status, r.stdout + r.stderr);
   return { values: values(fs.readFileSync(output, 'utf8')), log: r.stdout + r.stderr };
@@ -40,13 +43,14 @@ function runPlan(args, options = {}) {
 
 function samples() {
   const cases = [
-    ['docs', 'docs/notes.md', 'none', '[]', 0, false, pcRows + ',r1_tests,naming_lint_game,' + bookRows],
-    ['effects', 'godot/fx/fx_weapons.gd', 'area', '[1]', 1, false, pcRows + ',r1_tests,' + bookRows, true],  // any fx script feeds the seam test (Artoo, PR 2820)
+    ['docs', 'docs/notes.md', 'none', '[]', 0, false, pcRows + ',r1_tests,naming_lint_game,seat_facts_tests'],
+    ['docs plan', 'docs/plans/pc/guard.md', 'none', '[]', 0, false, pcRows + ',r1_tests,naming_lint_game'],
+    ['effects', 'godot/fx/fx_weapons.gd', 'full', allShards, 1, false, pcRows + ',r1_tests,' + bookRows, true],  // any fx script feeds the seam test (Artoo, PR 2820)
     ['tools', 'tools/pc/runner.ps1', 'full', allShards, 1, false, 'naming_lint_game,' + bookRows],
     ['core', 'godot/rules/data/tables.json', 'full', allShards, 1, true, pcRows + ',' + bookRows, true],
     ['audio', 'godot/audio/cues.json', 'area', '[4]', 4, false, pcRows + ',r1_tests,' + bookRows],
     ['kit', 'tools/blender/build_sheets/kit.py', 'full', allShards, 1, false, pcRows + ',r1_tests,naming_lint_game,' + bookRows, true],
-    ['death seam', 'godot/fx/test/death_seam_check.gd', 'area', '[1]', 1, false, pcRows + ',r1_tests,' + bookRows, true],
+    ['death seam', 'godot/fx/test/death_seam_check.gd', 'full', allShards, 1, false, pcRows + ',r1_tests,' + bookRows, true],
     ['no verified PR', 'godot/fx/test/death_seam_check.gd', 'none', '[]', 0, false, pcRows + ',r1_tests,' + bookRows],
   ];
   for (const [label, file, mode, shards, core, rules, skip, a16 = false] of cases) {
@@ -106,13 +110,15 @@ async function realGit() {
     return git('rev-parse', 'HEAD');
   };
   git('init', '-q', '-b', 'main');
-  for (const file of planFiles) write('candidate/' + file, fs.readFileSync(path.join(root, file)));
-  git('add', '--', ...planFiles);
+  for (const file of policyFiles) write('candidate/' + file, fs.readFileSync(path.join(root, file)));
+  git('add', '--', ...policyFiles);
   const base = commit('README.md', 'start');
   const mainDocs = commit('README.md', 'main docs edit');
   const pin = commit('godot/rules/core.gd', 'main code edit');
   git('remote', 'add', 'origin', '.');
   git('clone', '-q', cwd, trusted);
+  git('-C', trusted, 'sparse-checkout', 'set', 'tools/ci');
+  assert.ok(!fs.existsSync(path.join(trusted, 'tools/pc/facts.json')), 'hosted checkout omits the facts file');
   const trust = sha => git('-C', trusted, 'checkout', '-q', '--detach', sha);
 
   // Use the proposed workflow's command paths and the same two-checkout layout, with real Git history.
@@ -204,8 +210,8 @@ async function realGit() {
     git('checkout', '-q', 'main');
     const laterMain = commit('docs/later.md', 'main moved after the trusted checkout');
     git('checkout', '-q', '--detach', head);
-    for (const file of planFiles) write('candidate/' + file, 'throw new Error("candidate CI code ran");\n');
-    git('add', '--', ...planFiles);
+    for (const file of policyFiles) write('candidate/' + file, 'throw new Error("candidate CI code ran");\n');
+    git('add', '--', ...policyFiles);
     git('commit', '-qm', 'candidate edits CI policy');
     const changed = git('rev-parse', 'HEAD');
     const changedEnv = { ...branchEnv, GITHUB_SHA: changed, GITHUB_EVENT_NAME: 'workflow_dispatch', BASE: 'main' };
@@ -318,7 +324,7 @@ cp.execFileSync = (command, ...args) => command === 'gh' ? ${JSON.stringify(JSON
 
 function godotWiring() {
   const prefix = 'game/';
-  for (const file of planFiles) write('game-plan/' + file, fs.readFileSync(path.join(root, file)));
+  for (const file of policyFiles) write('game-plan/' + file, fs.readFileSync(path.join(root, file)));
   for (const file of ['tools/ci/campaign_checks.sh', 'tools/ci/prepare_godot.sh', 'godot/tools/ci/run_checks.sh', 'godot/tools/ci/check_scratch.js',
     'godot/tools/ci/check_godot_log.sh']) write(prefix + file, fs.readFileSync(path.join(root, file)));
   const checks = ['fx/test/fx_fixture.gd', 'audio/test/audio_fixture.gd'];

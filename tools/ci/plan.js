@@ -9,19 +9,33 @@ const { classify } = require('./docs_only');
 const { assess } = require('./pr_checks');
 const { select, checksForShard, a16InputChanged } = require('./select_checks');
 
-// One routing table. The YAML push triggers are just envelopes. A manual checks dispatch may still test any branch.
-const BRANCHES = [
-  [/^(?:codex|work|opus|neon)\/.+$/, /^issue-[^/]*$/],
-  [/^muse\/.+$/, /^[^/]+$/],
-  [/^claude\/.+$/, null],
-];
+const PLAN_ROOT = path.resolve(__dirname, '../..');
+const FACTS = 'tools/pc/facts.json';
+function branchFacts() {
+  const file = path.join(PLAN_ROOT, FACTS);
+  // Hosted workflows check out only tools/ci. Read the omitted facts from this trusted checkout, not the candidate.
+  return JSON.parse(fs.existsSync(file) ? fs.readFileSync(file, 'utf8')
+    : execFileSync('git', ['show', ':' + FACTS], { cwd: PLAN_ROOT, encoding: 'utf8' })).branches;
+}
 
-function routes(branch = '') {
-  if (branch.startsWith('muse/wip-') || /^(?:codex|work|opus|neon)\/.*-partial$/.test(branch)) {
-    return { checks: false, auto_pr: false };
+function accepts(patterns, branch) {
+  let accepted = false;
+  for (const pattern of patterns) {
+    const exclude = pattern.startsWith('!');
+    const glob = exclude ? pattern.slice(1) : pattern;
+    const regex = glob.replace(/[.*+?^${}()|[\]\\]/g, c => c === '*' ? '*' : '\\' + c)
+      .replace(/\*\*|\*/g, token => token === '**' ? '.*' : '[^/]*');
+    if (new RegExp('^' + regex + '$').test(branch)) accepted = !exclude;
   }
-  const route = BRANCHES.find(([checks]) => checks.test(branch));
-  return { checks: Boolean(route), auto_pr: Boolean(route?.[1]?.test(branch.split('/').slice(1).join('/')) && !branch.endsWith('-partial')) };
+  return accepted;
+}
+
+// The YAML push triggers are just envelopes. A manual checks dispatch may still test any branch.
+function routes(branch = '') {
+  if (!branch.includes('/') || branch.endsWith('/')) return { checks: false, auto_pr: false };
+  const { checks, autoPr } = branchFacts();
+  const eligible = accepts(checks, branch);
+  return { checks: eligible, auto_pr: eligible && accepts(autoPr, branch) };
 }
 
 const JOBS = {
@@ -34,7 +48,6 @@ const JOBS = {
 const GODOT_CONSUMERS = ['run_game', 'run_a16', 'run_parity', 'run_rules_safety'];
 const needsGodot = outputs => GODOT_CONSUMERS.some(key => outputs[key] === true || outputs[key] === 'true');
 const SHA = /^[a-f0-9]{40}$/;
-const PLAN_ROOT = path.resolve(__dirname, '../..');
 const pathsOf = data => data.split('\0').filter(Boolean);
 const areaEnabled = env => !['0', 'false', 'full'].includes(env.GODOT_CHANGED_AREA_CHECKS?.toLowerCase());
 const prepareEnabled = env => env.CI_PREPARE === '1';

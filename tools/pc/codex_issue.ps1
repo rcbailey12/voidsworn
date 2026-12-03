@@ -88,10 +88,13 @@ function Open-CodexCheckoutGuard([string]$RepoPath) {
   }
 }
 function Get-CodexStartHold([string]$Lane, [string]$PcRoot) {
+  $facts = Get-PcFacts
+  $floor = [int]$facts.ramFloorGb
+  if ($floor -lt 1) { throw 'facts.json has an invalid RAM floor' }
   $bytes = & node.exe -p "require('node:os').freemem()"
   if ($LASTEXITCODE -ne 0 -or "$bytes" -notmatch '^\d+$') { throw 'could not read free physical RAM' }
-  if ([long]$bytes -lt 8GB) { return "only $('{0:N1}' -f ([long]$bytes / 1GB)) GB of RAM free (need 8 GB; Ryan R539)" }
-  if ($Lane -match '^[G-L]$') {
+  if ([long]$bytes -lt ($floor * 1GB)) { return "only $('{0:N1}' -f ([long]$bytes / 1GB)) GB of RAM free (need $floor GB)" }
+  if ($Lane -and $facts.lanes.waitForSolo.Contains($Lane)) {
     $claim = & node.exe (Join-Path $PSScriptRoot 'gpu_slots.js') solo-busy $PcRoot
     if ($LASTEXITCODE -ne 0 -or $claim -notin @('busy', 'clear')) { throw 'could not check the solo GPU claim' }
     if ($claim -eq 'busy') { return 'a solo GPU bench claim is active or waiting' }
@@ -115,7 +118,7 @@ function Wait-CodexLaneStart([string]$Lane, [string]$PcRoot) {
   }
 }
 function Assert-CodexGpuRefusal([string]$Lane, [string]$PcRoot) {
-  if ($Lane -notmatch '^[G-L]$') { return }
+  if (-not $Lane -or -not (Get-PcFacts).lanes.codeOnly.Contains($Lane)) { return }
   $live = Join-Path $PcRoot 'tools_live'
   if (-not (Test-Path -LiteralPath $live)) { return }
   $pointer = Join-Path $live 'current.txt'
@@ -268,7 +271,7 @@ if ($mode -eq 'run') {
     # Wait under the lane lock, before any claim, checkout, model probe or agent starts.
     if ($env:PC_RUNNER_TEST -ne '1') {
       $step = 'waiting for lane admission'
-      $lane = if ($env:PC_GPU_LANE) { $env:PC_GPU_LANE } elseif ($env:BOARD -eq 'board_b') { 'B' } else { 'A' }
+      $lane = if ($env:CODEX_LANE) { $env:CODEX_LANE } elseif ($env:PC_GPU_LANE) { $env:PC_GPU_LANE } else { 'A' }
       Wait-CodexLaneStart $lane $pcRoot
       $step = 'checking the lane GPU guard'
       Assert-CodexGpuRefusal $lane $pcRoot
@@ -349,6 +352,7 @@ function Rewrite-ReportPaths([string]$text, [string]$repo, [string]$branch, [str
 $helperSpan = if ($mode -in @('prep','msg')) { Start-RunnerTiming "codex-$mode" }
 try {
 if ($mode -eq 'prep') {
+  . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
   $i = Get-Content -LiteralPath (Join-Path $out 'validated_issue.json') -Raw | ConvertFrom-Json
   $state = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
   if ($i.number -ne $n -or $i.run -ne $state.run -or $state.instruction_run -ne $state.run -or $state.status -ne 'running') {
@@ -363,9 +367,8 @@ if ($mode -eq 'prep') {
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   $resume = ''; $rp = Join-Path $out 'resume.txt'
   if (Test-Path -LiteralPath $rp) { $resume = [IO.File]::ReadAllText($rp) }
-  $body = [string]$i.body
-  $effort = 'high'
-  if ($body -match '(?im)\bEffort \(Codex\):[ \t]*(xhigh|high|medium|low)\b') { $effort = $Matches[1].ToLower() }
+  $effort = Get-CodexFixedEffort $body
+  $gpuDefault = (Get-PcFacts).gpu.sharedSlots
   $godot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test\godot\Godot_v4.7.2-stable_win64_console.exe'
   $evidence = if ($i.review) { $i.review.rules } else { @"
 - Keep scratch output (logs, temp checks) in %TEMP%, not in this folder.
@@ -392,10 +395,10 @@ $tierBrief
 - Do not push. Commit only a merge explicitly assigned in the Step one resume note above. The runner commits all other work after you finish.
 - Never edit anything under .github/workflows (the PC token has no workflow scope, so the push is refused): if CI needs a change, say exactly what in your report.
 - The runner handles Base and resume merges before you start unless Step one says otherwise. Do not run git merge except for the pinned follow-up merges named in that note. Report a missing base in your report.
-- GPU work must use tools/pc/tmo.bat <seconds> <exe> [args]. Shared capacity comes from Downloads\voidsworn_test\gpu_slots.json (default 2).
+- GPU work must use tools/pc/tmo.bat <seconds> <exe> [args]. Shared capacity comes from Downloads\voidsworn_test\gpu_slots.json (default $gpuDefault).
   Captures weigh 1, Blender weighs 2; set PC_GPU_WEIGHT=2 for other heavy bakes, or the Board's chosen weight;
   frame-time scripts take solo automatically. For a new timing script set PC_GPU_MODE=solo before calling tmo.bat.
-  gpu_go.txt must say GPU cleared. Lanes C to L are code only. Never launch GPU executables directly.
+  gpu_go.txt must say GPU cleared. Code-only lanes are listed in tools/pc/facts.json. Never launch GPU executables directly.
 $evidence
 $report
 
