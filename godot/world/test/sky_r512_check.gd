@@ -361,6 +361,15 @@ func _check_shaders_and_assets() -> void:
 
 	_check(_compiles(SKY.SKY), "production SKY compiles with 0 shader errors")
 	_check(_compiles(SKY.SKY_PREVIEW), "SKY_LOOKDEV variant compiles with 0 shader errors")
+	_check(SKY.SKY_PREVIEW.contains("d_sample = hs_background_ray(d,")
+		and SKY.SKY_PREVIEW.contains("normalize(mix(d, hs_dir, bend))")
+		and SKY.SKY_PREVIEW.contains("dot(d, gal_dir) > gal_cos_cone")
+		and not SKY.SKY_PREVIEW.contains("dot(d_sample, gal_dir) > gal_cos_cone"),
+		"background warp stays local and cannot sample the distant P1 plate")
+	_check(SKY.SKY_PREVIEW.contains("has_neb > 0.5 && gas_detail_k > 0.001")
+		and SKY.SKY_PREVIEW.contains("preview_veil(d, bank, veil, hs_light")
+		and SKY.SKY_PREVIEW.find("col = col * near_trans + near_gas;") > SKY.SKY_PREVIEW.find("col = col * hs_bg_trans"),
+		"unbent foreground gas overlays the disc and is off in the Gas Detail A/B")
 	var prod_uniforms := _shader_uniforms(SKY.SKY)
 	var preview_uniforms := _shader_uniforms(SKY.SKY_PREVIEW)
 	for pname in ["hs_enabled", "gal_tex", "gas_detail_k", "nebula_bank_dir", "star_style", "cubemap_probe_encode", "cubemap_probe_rev"]:
@@ -557,8 +566,9 @@ func _check_world_preview() -> void:
 			"stage %d enables slow disc shear and High/Max geodesic quality" % stage)
 		_check(mat.get_shader_parameter("nebula_bank_dir") == lm["bank_dir"]
 			and mat.get_shader_parameter("gal_dir") == lm["gal_dir"]
-			and rad_to_deg(_pf(mat, "gal_half_w")) <= 4.4 and _pf(mat, "gal_gain") < 1.0,
-			"stage %d binds the seeded bank and the smaller, dimmer P1" % stage)
+			and rad_to_deg(_pf(mat, "gal_half_w")) <= 4.40001 and _pf(mat, "gal_gain") >= 1.15
+			and _pf(mat, "gal_gain") <= 1.30,
+			"stage %d binds the seeded bank and P1 at its small width with restored gain" % stage)
 		var bs: Dictionary = SKY.bake_view(w.setting)
 		bake_keys[BAKE.cache_key("sky|%d|%s|4096" % [int(w.setting["seed"]), w.setting["region"]], SKY.bake_code(),
 			{"seed": float(int(bs["seed"]) % 997) * 0.37, "c1": bs["c1"], "c2": bs["c2"], "c3": bs["c3"],
@@ -612,11 +622,39 @@ func _check_world_preview() -> void:
 		"applying look-dev switches only this material and retains its original seed")
 	w.apply_sky_preview({"stage": 0, "legacy_sun": false, "star_style": "STB"})
 	_check(is_equal_approx(_pf(mat, "sun_k", 1.0), 0.0), "stage 0 can explicitly turn the legacy sun off")
+	var anchor := Vector3(0.2, -0.1, 1.0).normalized()
+	var pinned: Dictionary = w.apply_sky_preview({"stage": 3, "companion": "P1",
+		"hs_dir_world": anchor, "gal_dir_world": anchor})
+	var preview_turn: Basis = mat.get_shader_parameter("turn")
+	var bound_sun: Vector3 = mat.get_shader_parameter("hs_dir")
+	var bound_gal: Vector3 = mat.get_shader_parameter("gal_dir")
+	_check(pinned["hs_world"].is_equal_approx(anchor) and preview_turn * pinned["hs_world"] == bound_sun
+		and (preview_turn * pinned["gal_world"]).is_equal_approx(bound_gal)
+		and bound_sun.angle_to(bound_gal) >= SKY.MIN_HERO_SEPARATION,
+		"real preview uniforms keep the requested Sun, but reject an overlapping P1 override")
 
 	w.queue_free()
 	await process_frame
 	WORLD.clear_static()
 	BAKE.clear_static()
+
+
+func _projected_halos_clear(cam: Camera3D, sun: Vector3, gal: Vector3, hs_radius: float, gal_radius: float) -> bool:
+	var separation := sun.angle_to(gal)
+	if SKY.hero_separation(sun, gal) < SKY.MIN_HERO_SEPARATION or separation <= hs_radius + gal_radius:
+		return false
+	# Centring on either hero must put the other's entire footprint behind the lens.
+	for pair in [[sun, hs_radius, gal, gal_radius], [gal, gal_radius, sun, hs_radius]]:
+		var center: Vector3 = pair[0]
+		var other: Vector3 = pair[2]
+		cam.look_at_from_position(Vector3.ZERO, center, Vector3.UP if absf(center.y) < 0.92 else Vector3.RIGHT)
+		var frame := SHOTS._hero_footprint(cam, center, rad_to_deg(pair[1]))
+		if not frame.has_area() or not frame.has_point(cam.unproject_position(center * 1000.0)):
+			return false
+		var rim := other.slerp(center, float(pair[3]) / separation).normalized()
+		if not cam.is_position_behind(rim * 1000.0) and frame.has_point(cam.unproject_position(rim * 1000.0)):
+			return false
+	return true
 
 
 func _check_seeded_dome() -> void:
@@ -625,9 +663,14 @@ func _check_seeded_dome() -> void:
 	var stable := true
 	var yaw_matches := true
 	var within_bands := true
+	var projected_clear := true
 	var previous := Vector3.ZERO
 	var diagonal := 2.0 * atan(tan(deg_to_rad(45.0) * 0.5) * Vector2(16.0 / 9.0, 1.0).length())
 	var shadow_sizes := [SKY.SUN_HERO_RADIUS_DEG, SKY.GALAXY_HERO_RADIUS_DEG, SKY.NEBULA_HERO_RADIUS_DEG]
+	var camera := Camera3D.new()
+	camera.fov = 45.0
+	root.add_child(camera)
+	var hs_radius := HS.sky_support_radius(3)
 	for sd in range(2500, 2800):
 		var setting := SKY.setting({"rock": "stone", "planet": sd % 8}, "deathless", "storm", false, sd)
 		var turn := Basis(Vector3.UP, setting["yaw"])
@@ -635,6 +678,10 @@ func _check_seeded_dome() -> void:
 		var p := SKY.place_landmarks(sd, setting, setting["yaw"], planet, 0.18)
 		stable = stable and p == SKY.place_landmarks(sd, setting, setting["yaw"], planet, 0.18)
 		var dirs: Array[Vector3] = [p["hs_world"], p["gal_world"], p["bank_world"]]
+		var shader_sun := (turn * (p["hs_dir"] as Vector3)).normalized()
+		var shader_gal := (turn * (p["gal_dir"] as Vector3)).normalized()
+		var gal_radius := maxf(float(p["gal_support"]), deg_to_rad(SKY.GALAXY_VEIL_RADIUS_DEG))
+		projected_clear = _projected_halos_clear(camera, shader_sun, shader_gal, hs_radius, gal_radius) and projected_clear
 		for i in dirs.size():
 			for j in range(i + 1, dirs.size()):
 				var sep := dirs[i].angle_to(dirs[j])
@@ -642,13 +689,19 @@ func _check_seeded_dome() -> void:
 				within_bands = within_bands and sep > diagonal + deg_to_rad(shadow_sizes[i] + shadow_sizes[j])
 		for hero in ["hs", "gal", "bank"]:
 			yaw_matches = yaw_matches and (turn * p[hero + "_dir"]).is_equal_approx(p[hero + "_world"])
-		within_bands = within_bands and dirs[0].y < dirs[2].y + 0.13 and dirs[0].y < dirs[1].y
+		within_bands = within_bands and dirs[0].y < dirs[1].y
 		within_bands = within_bands and dirs[0] != previous
 		previous = dirs[0]
 		distinct[roundi(rad_to_deg(atan2(previous.x, -previous.z)) / 5.0)] = true
 	_check(stable and yaw_matches, "300 battle seeds replay exactly in world and shader space")
 	_check(within_bands and smallest > deg_to_rad(101.0) and distinct.size() > 12,
 		"300 seeded domes vary without sharing a 45-degree 16:9 frame (closest centres %.1f deg)" % rad_to_deg(smallest))
+	_check(projected_clear, "300 seeded Sun and P1 pairs clear the 90-degree minimum and both projected halos")
+	var sun := Vector3.FORWARD
+	_check(not _projected_halos_clear(camera, sun, SKY._dir_from_az_el(89.9, 0.0), hs_radius, deg_to_rad(5.0))
+		and not _projected_halos_clear(camera, sun, sun, hs_radius, deg_to_rad(5.0)),
+		"projection gate rejects a sub-90-degree pair and a shared halo")
+	camera.queue_free()
 
 
 func _check_capture_negatives() -> void:
@@ -687,6 +740,10 @@ func _check_capture_pitch() -> void:
 	_check(footprint.has_area() and SHOTS._hud_clear(footprint, {"area": area, "covers": []})
 		and not SHOTS._hud_clear(footprint, {"area": area, "covers": [edge_overlap]}),
 		"HUD gate rejects a panel that clips only the rim of the projected Sun")
+	var board := PackedVector3Array([Vector3(-25, 2, -25), Vector3(25, 2, -25), Vector3(25, 2, 25), Vector3(-25, 2, 25)])
+	_check(not SHOTS._board_clear(camera, footprint, board)
+		and SHOTS._board_clear(camera, footprint, Transform3D(Basis.IDENTITY, Vector3(1000.0, 0.0, 1000.0)) * board),
+		"board gate rejects the projected board across the sky landmark")
 	camera.queue_free()
 
 

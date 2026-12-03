@@ -1,4 +1,4 @@
-"""Compose labelled, provenance-checked <=720px look-dev sheets for issue #2662 (R512 / R517)."""
+"""Compose provenance-checked look-dev sheets and native battle frames for issue #2662."""
 
 import argparse
 import json
@@ -23,6 +23,8 @@ GODOT_FORMAT_RGBA8 = 5
 GODOT_FORMAT_RGBAH = 15
 SPREAD_SEEDS = (2662, 2663, 2664)
 SPREAD_VIEWS = (("hs", "Hollow Sun", 170), ("gal", "P1 in dust", 26), ("bank", "Nebula bank", 170))
+CONTEXT_VIEWS = (("hs", "Hollow Sun"), ("gal", "P1 galaxy"))
+CONTEXT_SIZE = (1920, 1080)
 # Verified run 7 HS3 native 420x420 crop, capture rev 73052af01c7ab88a5c24e88f59981f8d9935a2b3.
 # This includes the bloom and dark shadow, not just an average of the lit ring pixels.
 RUN7_HS3_MEAN_LINEAR_LUMA = 0.0685051013
@@ -289,6 +291,44 @@ def spread_layouts(receipt: dict) -> list:
     return layouts
 
 
+def context_frames(receipt: dict, spread: list) -> list:
+    layouts = receipt.get("layouts")
+    if not isinstance(layouts, list) or tuple(_as_dict(row).get("seed") for row in layouts) != SPREAD_SEEDS:
+        raise ValueError("Sheet H requires all three battle seeds")
+    results = []
+    for row, dome in zip(layouts, spread):
+        seed = row["seed"]
+        for camera in (170, 26):
+            for tag, label in CONTEXT_VIEWS:
+                key = f"{tag}_c{camera}"
+                entry = _as_dict(_as_dict(row.get("frames")).get(key))
+                expected = f"spread_{seed}_{key}.png"
+                view = _as_dict(entry.get("view"))
+                if (view.get("file") != expected or view.get("camera") != camera or view.get("hud_clear") is not True
+                        or (camera == 170 and entry.get("board_clear") is not True)
+                        or entry.get("size") != list(CONTEXT_SIZE) or view.get("dir") != dome["views"][tag]["dir"]):
+                    raise ValueError(f"Sheet H requires an unobstructed, native battle frame: {expected}")
+                results.append((seed, label, camera, view["file"], f"sheet_H_{seed}_{key}.png"))
+    return results
+
+
+def save_context_frame(pictures, verify, raw_dir: Path, review_dir: Path, candidate: str, run_label: str, frame: tuple) -> Path:
+    seed, label, camera, source, name = frame
+    img, records = open_clean(pictures, raw_dir / source)
+    if img.size != CONTEXT_SIZE or not records or any(rec["source_commit"] != candidate for rec in records):
+        raise ValueError(f"Sheet H frame has the wrong size or revision: {source}")
+    # The title and provenance have their own space. Never resize or cover a battle pixel.
+    panel = Image.new("RGB", (img.width, img.height + 144), (12, 15, 22))
+    panel.paste(img, (0, 36))
+    ImageDraw.Draw(panel).text((12, 8), f"{run_label} | Sheet H | Seed {seed} | {label} | Cam {camera} | HUD on",
+                               font=font(18), fill="white")
+    out = review_dir / name
+    pictures.save(panel, out, sources=records)
+    if verify(out)["stamp_box"][1] < img.height + 36:
+        raise ValueError(f"Sheet H provenance covers battle pixels: {out.name}")
+    return out
+
+
 def check_preview_4k(doc: dict, spread=False) -> bool:
     rows = _as_dict(doc.get("rows"))
     if doc.get("resolution") != "3840x2160":
@@ -507,6 +547,21 @@ def run_self_test() -> None:
             pass
         else:
             raise AssertionError(f"Sheet G accepted {fault}")
+    spread = spread_layouts(fixture)
+    context = {"layouts": [{"seed": row["seed"], "frames": {
+        f"{tag}_c{camera}": {"view": dict(row["views"][tag], file=f"spread_{row['seed']}_{tag}_c{camera}.png",
+                                          camera=camera), "size": list(CONTEXT_SIZE), "board_clear": True}
+        for tag, _ in CONTEXT_VIEWS for camera in (170, 26)}} for row in spread]}
+    assert len(context_frames(context, spread)) == 12
+    for key, value in (("size", [520, 292]), ("board_clear", False), ("view", {})):
+        broken = json.loads(json.dumps(context))
+        broken["layouts"][0]["frames"]["hs_c170"][key] = value
+        try:
+            context_frames(broken, spread)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Sheet H accepted bad {key}")
     assert hs3_mean_linear_luma(Image.new("RGB", (420, 420), (70, 70, 70))) < RUN7_HS3_MEAN_LINEAR_LUMA
     assert hs3_mean_linear_luma(Image.new("RGB", (420, 420), (80, 80, 80))) > RUN7_HS3_MEAN_LINEAR_LUMA
 
@@ -676,7 +731,7 @@ def run_self_test() -> None:
         missed_late_event["late_dirty_negative"]["cubemap_refreshes"] = 0
         assert not check_radiance_probe(missed_late_event)["passes_radiance_proof"]
 
-    print("PASS: build_sky_2662_sheets self-test (spread and HUD receipts, GPU ceilings, banding, luma, shadow and late-dirty)")
+    print("PASS: build_sky_2662_sheets self-test (spread, native context, HUD and board, GPU ceilings, banding, luma, shadow and late-dirty)")
 
 
 def main() -> None:
@@ -700,6 +755,7 @@ def main() -> None:
     candidate = verify(a.raw_dir / "hs3_crop_4k.png")["source_commit"]
     run_label = f"RUN {a.run} / LOOK-DEV | {candidate[:12]}"
     layouts = spread_layouts(read_receipt(a.raw_dir / "spread_1080.json")) if a.run >= 8 else []
+    context = context_frames(read_receipt(a.raw_dir / "context_1080.json"), layouts) if a.run >= 9 else []
 
     meta4k = json.loads((a.raw_dir / "heroes_4k_meta.json").read_text(encoding="utf-8"))
     t1080 = json.loads((a.raw_dir / "timing_1920x1080.json").read_text(encoding="utf-8"))
@@ -939,6 +995,9 @@ def main() -> None:
                         font=f_lbl, fill="#dce7f2")
         outputs.append(save_sheet(pictures, verify, sheet_g, a.review_dir / "sheet_G_seed_spread.jpg", src_g, 645))
 
+    full_frames = [save_context_frame(pictures, verify, a.raw_dir, a.review_dir, candidate, run_label, frame)
+                   for frame in context]
+
     # Write markdown metrics receipt strictly inside review_dir (inside %OJ_OUT%)
     bake_ab = t4k.get("sky_bake_ab", {})
     b8 = bake_ab.get("rgba8", {})
@@ -996,6 +1055,12 @@ def main() -> None:
         summary_lines.append(f"- Extra 4K preview timing in the separate P1 veil and nebula bank views (same 12.5 ms ceiling): `{spread_timings}`.")
         summary_lines.append(f"- HS3 matched 4K crop mean linear luminance `{hs3_luma:.6f}`, run 7 ceiling `{RUN7_HS3_MEAN_LINEAR_LUMA:.6f}`.")
         summary_lines.append("- Sheet G: all nine views HUD-clear, with hero bearings over 101 degrees apart in each of three neighbouring seeds.")
+    if full_frames:
+        summary_lines.extend(["", "## Sheet H | Full battle frames", "",
+                              "All 12 battle frames use native 1920x1080 pixels with the HUD on. The 4K hero crops are extras."])
+        for seed in SPREAD_SEEDS:
+            links = [f"[{label} Cam {camera}]({name})" for row_seed, label, camera, _, name in context if row_seed == seed]
+            summary_lines.append(f"- Seed {seed} | " + " | ".join(links))
     gate_ok = all((b207.get("passes_rulebook_3_9"), band_ok, rad_check.get("passes_radiance_proof"),
                    preview_4k_ok, max(hs3_patch) < 12.0, p1_changed_pct > 0.0,
                    rm_ok is True, _valid_samples(m_px) > 0))
@@ -1007,7 +1072,8 @@ def main() -> None:
         print("FAIL: a capture gate failed; see summary_2662.md. Sheets kept without a PASS marker.")
         sys.exit(1)
     (a.review_dir / "PASS.txt").write_text(
-        f"PASS: {len(outputs)} labelled <=720px look-dev sheets with #207, preview 4K budget, 8-bit/16F banding, radiance and hero checks\n",
+        f"PASS: {len(outputs)} look-dev sheets and {len(full_frames)} native battle frames "
+        "with #207, preview 4K budget, 8-bit/16F banding, radiance and hero checks\n",
         encoding="utf-8",
     )
 

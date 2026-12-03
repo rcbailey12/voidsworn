@@ -44,6 +44,11 @@ static func stage_spec(stage: int) -> Dictionary:
 	return STAGE_SPECS[clampi(stage, 1, 3)]
 
 
+static func sky_support_radius(stage: int) -> float:
+	var half_width := deg_to_rad(float(stage_spec(stage)["width_deg"]) * 0.5)
+	return minf(half_width * 2.45 + 0.025, 0.72)
+
+
 # Shared GLSL helpers used verbatim in both world_sky.gd and map3d_shaders.gd.
 const SHARED_COLOR_LIB := """
 // Shared Hollow Sun 3-zone ember blackbody ramp (ivory ISCO -> solar ember -> smoked crimson).
@@ -146,6 +151,14 @@ const float HS_OUTER_FADE_END = 0.82;
 
 float hs_cone_extent() {
 	return sqrt(max(1.0 - hs_cos_cone * hs_cos_cone, 1e-8));
+}
+
+// Local weak-field background warp. The disc march can wrap around the hole;
+// its exit velocity is not a suitable direction for sampling a nearby sky patch.
+vec3 hs_background_ray(vec3 d, float cone_r, float shadow_r) {
+	float falloff = 1.0 - smoothstep(0.30, 0.91, cone_r);
+	float bend = 0.42 * falloff / (1.0 + 0.35 * shadow_r * shadow_r);
+	return normalize(mix(d, hs_dir, bend));
 }
 
 float hs_h2(vec2 p) {
@@ -310,8 +323,8 @@ void hs_eval_analytic(vec2 q, float theta_shadow, float spx, float disc_t, bool 
 }
 
 // High/Max cone-culled Schwarzschild null geodesic march (r_s = 1.0, b_crit = 2.59807621).
-void hs_eval_geodesic(vec3 d, vec2 q, float theta_shadow, float spx, float disc_t,
-		out vec3 sun_col_out, out float bg_trans_out, out vec3 d_deflected) {
+void hs_eval_geodesic(vec2 q, float theta_shadow, float spx, float disc_t,
+		out vec3 sun_col_out, out float bg_trans_out) {
 	const float B_CRIT = 2.59807621;
 	vec2 b_vec = (q / max(theta_shadow, 1e-5)) * B_CRIT;
 	float b = length(b_vec);
@@ -338,7 +351,6 @@ void hs_eval_geodesic(vec3 d, vec2 q, float theta_shadow, float spx, float disc_
 
 	vec3 acc = vec3(0.0);
 	float trans = 1.0;
-	bool captured = false;
 	float y_prev = dot(pos, disc_n);
 	float front_occlude = 1.0;
 
@@ -347,7 +359,6 @@ void hs_eval_geodesic(vec3 d, vec2 q, float theta_shadow, float spx, float disc_
 		float r2 = dot(pos, pos);
 		float r = sqrt(r2);
 		if (r < 1.06) {
-			captured = true;
 			break;
 		}
 		if (step_i > 6 && r > r_cam * 1.15 && dot(pos, vel) > 0.0) {
@@ -396,7 +407,9 @@ void hs_eval_geodesic(vec3 d, vec2 q, float theta_shadow, float spx, float disc_
 
 	// Crisp pixel-antialiased shadow boundary right at B_CRIT
 	float shadow_aa = smoothstep(B_CRIT - px_b * 1.1, B_CRIT + px_b * 0.9, b);
-	float bg_t = captured ? 0.0 : (trans * shadow_aa);
+	// Only the pixel-antialiased event horizon, not a discrete march result,
+	// can extinguish the background outside a disc crossing.
+	float bg_t = trans * shadow_aa;
 
 	// Razor-sharp viewport-pixel-antialiased photon ring hugging B_CRIT (behind the front equatorial disc!)
 	float rw_old = max(px_b * 1.15, B_CRIT * 0.011);
@@ -418,14 +431,7 @@ void hs_eval_geodesic(vec3 d, vec2 q, float theta_shadow, float spx, float disc_
 		* corona_fade * shadow_aa * (0.014 * hs_gain);
 	acc += vec3(0.95, 0.44, 0.16) * corona * (1.0 + 0.28 * hs_doppler * dop_dir_x);
 
-	// Smoothly blend deflected exit ray back to undeflected ray near cone edge so there is zero seam
-	vec3 d_out = normalize(vel.x * hs_right + vel.y * hs_up + vel.z * hs_dir);
-	// Fade the bent direction and any outer transmittance residual before the fast-path edge.
 	float outer_fade = 1.0 - smoothstep(0.34, HS_OUTER_FADE_END, r_cone_norm);
-	float bend = 1.0 - smoothstep(0.25, 0.72, r_cone_norm);
-	float lens_blend = bend * shadow_aa * (captured ? 0.0 : 1.0);
-	d_deflected = normalize(mix(d, d_out, lens_blend));
-	// Captured rays still see any foreground disc crossing before they hit the shadow.
 	sun_col_out = acc * outer_fade;
 	bg_trans_out = mix(1.0, clamp(bg_t, 0.0, 1.0), outer_fade);
 }

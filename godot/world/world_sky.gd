@@ -470,7 +470,7 @@ uniform vec3 gal_up = vec3(0.01, 0.99, -0.15);
 uniform float gal_half_w = 0.036;
 uniform float gal_half_h = 0.018;
 uniform float gal_cos_cone = 0.995;
-uniform float gal_gain = 0.82;
+uniform float gal_gain = 1.22;
 uniform sampler2D gal_tex : source_color, filter_linear_mipmap, repeat_disable;
 uniform vec3 nebula_bank_dir = vec3(0.0, -0.4, -0.916515);
 // Probe-only cubemap refresh instrumentation (0.0 in production; enables live AT_CUBEMAP_PASS refresh counting).
@@ -503,20 +503,20 @@ float gas_vn3(vec3 x) {
 		f.z);
 }
 
-// Two angular layers: rippled blue gas behind rosier knots and cold, foreground dust pillars.
-// The seed is constant for the whole sky. Both lobes feather to zero outside their cones.
-void preview_veil(vec3 d, float bank, float veil, out vec3 gas, out float trans, out float cluster) {
-	vec3 p = d * vec3(22.0, 11.0, 19.0) + vec3(seed * 0.13, 8.7, 4.3);
+// Round noise cells and a domain warp give the foreground wisps no privileged screen axis.
+void preview_veil(vec3 d, float bank, float veil, float sun_light, out vec3 gas, out float trans, out float cluster) {
+	vec3 p = d * 21.0 + vec3(seed * 0.13, 8.7, 4.3);
 	float fold = gas_vn3(p);
-	float lace = gas_vn3(p * 2.32 + vec3(3.5, fold * 2.3, 7.1));
-	float pillars = gas_vn3(p * vec3(2.6, 0.86, 2.1) + vec3(lace * 1.2, 1.1, -4.6));
+	float lace = gas_vn3(p * 2.37 + vec3(3.5, -2.1, 7.1) + fold * vec3(1.1, -0.8, 0.9));
+	float fine = gas_vn3(p * 5.31 + vec3(6.2, 1.1, -4.6) + lace * vec3(-0.8, 1.1, 0.7));
 	float gas_folds = smoothstep(0.29, 0.78, fold * 0.74 + lace * 0.26);
 	float blue = gas_folds * (0.25 + 0.75 * (1.0 - abs(lace * 2.0 - 1.0)));
 	float rose = smoothstep(0.31, 0.77, lace) * smoothstep(0.36, 0.74, 1.0 - fold);
-	float dust = smoothstep(0.46, 0.76, pillars * 0.76 + (1.0 - fold) * 0.24);
+	float dust = smoothstep(0.43, 0.76, lace * 0.44 + fine * 0.36 + (1.0 - fold) * 0.20);
 	float body = bank + veil;
-	trans = exp(-dust * (1.18 * bank + 1.32 * veil));
-	gas = (blue * vec3(0.044, 0.081, 0.16) + rose * vec3(0.145, 0.052, 0.085)) * body * mix(0.56, 1.0, trans);
+	trans = exp(-dust * (1.05 * bank + 0.96 * veil + 0.30 * sun_light));
+	gas = (blue * vec3(0.034, 0.060, 0.118) + rose * vec3(0.115, 0.041, 0.073)) * body * mix(0.56, 1.0, trans);
+	gas += (blue + rose) * sun_light * vec3(0.0014, 0.00068, 0.00030);
 	cluster = clamp((gas_folds + rose) * (bank + 0.40 * veil), 0.0, 1.0);
 }
 
@@ -623,32 +623,36 @@ void sky() {
 	float spx = px * star_px_scale;
 	vec3 hs_col = vec3(0.0);
 	float hs_bg_trans = 1.0;
+	float hs_light = 0.0;
 
 	// Fidelity upgrade 1 & 6: Cone-culled Hollow Sun sky-shader layer (geodesic on High/Max, analytic on Low/cubemap)
 	if (hs_enabled > 0.5 && dot(d, hs_dir) > hs_cos_cone) {
 		vec2 hq = vec2(dot(d, hs_right), dot(d, hs_up));
+		float h_radius = length(hq) / hs_cone_extent();
 		float theta_shadow = hs_ang / max(hs_r_out, 1.0);
 		float disc_t = AT_CUBEMAP_PASS ? 0.0 : (hs_spin_offset + scene_t * hs_spin_speed);
+		// All background layers share this bounded ray. No ray can leave the Sun cone.
+		if (!AT_CUBEMAP_PASS) {
+			d_sample = hs_background_ray(d, h_radius, length(hq) / max(theta_shadow, 1e-5));
+			hs_light = (1.0 - smoothstep(0.10, 0.96, h_radius)) * hs_gain;
+		}
 		if (AT_CUBEMAP_PASS || hs_quality <= 0) {
 			hs_eval_analytic(hq, theta_shadow, spx, disc_t, AT_CUBEMAP_PASS, hs_col, hs_bg_trans);
-		} else if (length(hq) < HS_OUTER_FADE_END * hs_cone_extent()) {
-			hs_eval_geodesic(d, hq, theta_shadow, spx, disc_t, hs_col, hs_bg_trans, d_sample);
+		} else if (h_radius < HS_OUTER_FADE_END) {
+			hs_eval_geodesic(hq, theta_shadow, spx, disc_t, hs_col, hs_bg_trans);
 		}
 	}
 
-	// Fidelity upgrade 3 & 6: Cone-culled P1 spiral galaxy plate (sampled along deflected ray d_sample)
+	// P1 is outside the Sun cone. Sample its own bearing, never the Sun's ray.
 	vec3 gal_col = vec3(0.0);
 	float gal_alpha = 0.0;
-	if (gal_enabled > 0.5 && dot(d_sample, gal_dir) > gal_cos_cone) {
-		vec2 guv = vec2(dot(d_sample, gal_right) / max(gal_half_w, 1e-4), -dot(d_sample, gal_up) / max(gal_half_h, 1e-4)) * 0.5 + 0.5;
+	if (gal_enabled > 0.5 && dot(d, gal_dir) > gal_cos_cone) {
+		vec2 guv = vec2(dot(d, gal_right) / max(gal_half_w, 1e-4), -dot(d, gal_up) / max(gal_half_h, 1e-4)) * 0.5 + 0.5;
 		if (guv.x >= 0.0 && guv.x <= 1.0 && guv.y >= 0.0 && guv.y <= 1.0) {
 			vec4 gs = AT_CUBEMAP_PASS ? textureLod(gal_tex, guv, 2.0) : texture(gal_tex, guv);
-			// Fade in the tangent plane, before the texture boundary, without bleaching the dust lanes.
-			vec2 edge = abs(guv * 2.0 - 1.0);
-			float feather = (1.0 - smoothstep(0.64, 1.0, edge.x)) * (1.0 - smoothstep(0.67, 1.0, edge.y));
-			vec3 gal_tint = mix(vec3(dot(gs.rgb, vec3(0.2126, 0.7152, 0.0722))), gs.rgb, 0.77);
-			gal_col = gal_tint * vec3(0.95, 0.93, 1.02) * gal_gain * feather;
-			gal_alpha = gs.a * feather * 0.58;
+			// P1 already fades to zero at its elliptical rim, including the opacity channel.
+			gal_col = gs.rgb * gal_gain;
+			gal_alpha = gs.a * 0.58;
 		}
 	}
 
@@ -658,13 +662,25 @@ void sky() {
 	float T = 1.0;
 	if (has_pano > 0.5) {
 		// the painting as the old battle sky drew it (battle.gd: x0.8, capped), the gas over it
-		col = min(textureLod(pano, SKY_COORDS, 4.5).rgb * 0.9, vec3(0.6));
+		vec2 pano_uv = SKY_COORDS;
+#ifdef SKY_LOOKDEV
+		if (hs_light > 0.0) {
+			vec3 a = EYEDIR;
+			vec3 b = transpose(turn) * d_sample;
+			float delta_az = atan(b.x * a.z - b.z * a.x, dot(b.xz, a.xz));
+			pano_uv += vec2(delta_az / 6.28318530718,
+				(asin(clamp(a.y, -1.0, 1.0)) - asin(clamp(b.y, -1.0, 1.0))) / 3.14159265359);
+		}
+#endif
+		col = min(textureLod(pano, pano_uv, 4.5).rgb * 0.9, vec3(0.6));
 	}
 	if (has_neb > 0.5) {
 		vec2 uv = vec2(atan(d_sample.x, -d_sample.z) / 6.28318530718 + 0.5, atan(length(d_sample.xz), d_sample.y) / 3.14159265359);
 		vec4 t = texture(neb_tex, uv);
 		vec3 g = pow(max(t.rgb, vec3(0.0)), vec3(2.2)) * neb_gain * mood_gain;
 #ifdef SKY_LOOKDEV
+		// Light falls on gas that is already there, not on a circular overlay in empty sky.
+		g *= vec3(1.0) + hs_light * vec3(0.50, 0.23, 0.06);
 		// Fidelity upgrade 4: visible-pass procedural gas detail (restores 4K crispness without bigger bake)
 		if (!AT_CUBEMAP_PASS && gas_detail_k > 0.001) {
 			float glum = dot(g, vec3(0.299, 0.587, 0.114));
@@ -694,16 +710,22 @@ void sky() {
 	vec3 near_gas = vec3(0.0);
 	float near_trans = 1.0;
 	float embedded = 0.0;
-	if (has_neb > 0.5) {
-		float bank = smoothstep(0.970296, 0.996195, dot(d_sample, nebula_bank_dir)); // 14..5 degrees
-		float veil = smoothstep(0.978148, 0.999391, dot(d_sample, gal_dir)) * 0.37; // 12..2 degrees
-		if (bank + veil > 0.0) {
-			preview_veil(d_sample, bank, veil, near_gas, near_trans, embedded);
+	if (has_neb > 0.5 && gas_detail_k > 0.001) {
+		float bank = smoothstep(0.970296, 0.996195, dot(d, nebula_bank_dir)); // 14..5 degrees
+		float veil = smoothstep(0.978148, 0.999391, dot(d, gal_dir)) * 0.37; // 12..2 degrees
+		if (bank + veil + hs_light > 0.0) {
+			// Foreground atmosphere and dust follow the camera ray, not the lensed ray.
+			preview_veil(d, bank, veil, hs_light, near_gas, near_trans, embedded);
 		}
 	}
 	float gal_pass = AT_CUBEMAP_PASS ? 0.45 : 1.0;
 	float through_bake = mix(0.30, 1.0, clamp(T, 0.0, 1.0));
-	col = (col * (1.0 - 0.16 * gal_alpha * T * gal_pass) + gal_col * through_bake * gal_pass) * near_trans + near_gas;
+	// Borrow a little of the local gas colour without desaturating the arms and core.
+	if (gal_alpha > 0.0) {
+		vec3 gas_tint = col / max(max(col.r, max(col.g, col.b)), 0.01);
+		col = col * (1.0 - 0.16 * gal_alpha * T * gal_pass)
+			+ gal_col * mix(vec3(1.0), gas_tint, 0.08) * through_bake * gal_pass;
+	}
 #endif
 
 	if (!AT_CUBEMAP_PASS) {
@@ -715,7 +737,7 @@ void sky() {
 			+ star_layer(d_sample, 650.0, 0.994, 0.35, bd * 0.004, false);
 		float gal_star_trans = 1.0;
 #ifdef SKY_LOOKDEV
-		gal_star_trans = (1.0 - gal_alpha) * near_trans;
+		gal_star_trans = 1.0 - gal_alpha;
 		if (star_style >= 0.5) {
 			// Emphasise the tilted galactic band through brightness and gated micro star-dust
 			st *= 1.0 + 0.38 * bd;
@@ -723,16 +745,15 @@ void sky() {
 				st += star_layer(d_sample, 1080.0, 0.9955, 0.12, bd * 0.003, false) * smoothstep(0.14, 0.45, bd);
 			}
 			if (embedded > 0.08) {
-				col += star_layer(d_sample, 410.0, 0.994, 0.36, 0.0, false) * embedded * mix(near_trans, 1.0, 0.5) * star_k;
+				near_gas += star_layer(d, 410.0, 0.994, 0.36, 0.0, false) * embedded * mix(near_trans, 1.0, 0.5) * star_k;
 			}
 		}
 #endif
 		// Mask background stars behind galaxy bulge/dust lanes AND dark sky dust lanes
 		col += st * (1.0 - map_star_void * near_sun) * gal_star_trans * star_k * mix(star_floor, 1.0, T) * (1.0 - 0.6 * has_pano);
 #ifdef SKY_LOOKDEV
-		// Re-use a fraction of the sharp stars in front of the galaxy and foreground dust.
-		// Weight them by the occlusion we just took away, so the clear star field is unchanged.
-		col += st * (1.0 - gal_star_trans) * 0.24 * star_k * mix(star_floor, 1.0, T) * (1.0 - 0.6 * has_pano);
+		// Some stars sit in front of P1 and the foreground veil.
+		near_gas += st * gal_alpha * 0.24 * star_k * mix(star_floor, 1.0, T) * (1.0 - 0.6 * has_pano);
 #endif
 		// the stars inside the gas, with halos (precision-fixed safe_ang; tightened PSF under ST-B)
 		for (int k = 0; k < 6; k++) {
@@ -765,10 +786,11 @@ void sky() {
 	}
 
 #ifdef SKY_LOOKDEV
-	// Composite Hollow Sun over deflected background (shadow core stays pure ink black; outer rim softened slightly by foreground gas)
+	// Composite the disc/shadow over the bent background, then let unbent foreground dust veil it.
 	if (hs_enabled > 0.5) {
 		col = col * hs_bg_trans + hs_col * mix(1.0, T, 0.28);
 	}
+	col = col * near_trans + near_gas;
 
 #endif
 
@@ -832,8 +854,10 @@ static func galaxies(s: Dictionary) -> Array:
 # Three bearings around the dome, not three screen positions. The bright 14-degree bank and both
 # hero silhouettes have room between them even across the 45-degree camera's 16:9 diagonal.
 const SKY_SALT := 5122662
+const MIN_HERO_SEPARATION := PI * 0.5
 const SUN_HERO_RADIUS_DEG := 6.0
 const GALAXY_HERO_RADIUS_DEG := 5.0
+const GALAXY_VEIL_RADIUS_DEG := 12.0
 const NEBULA_HERO_RADIUS_DEG := 14.0
 
 
@@ -852,8 +876,21 @@ static func _tangent_basis(dir: Vector3, roll_rad: float) -> Array:
 	return [r0 * c + u0 * s, -r0 * s + u0 * c]
 
 
+static func galaxy_support_radius(half_w: float, half_h: float) -> float:
+	return asin(minf(Vector2(half_w, half_h).length(), 0.99))
+
+
+static func hero_separation(sun: Vector3, galaxy: Vector3) -> float:
+	var sun_bearing := Vector2(sun.x, sun.z)
+	var gal_bearing := Vector2(galaxy.x, galaxy.z)
+	var arc := sun.angle_to(galaxy)
+	if sun_bearing.length_squared() < 1e-8 or gal_bearing.length_squared() < 1e-8:
+		return arc # Polar diagnostic poses do not have a horizontal bearing.
+	return minf(arc, absf(sun_bearing.angle_to(gal_bearing)))
+
+
 static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
-		planet_dir := Vector3.ZERO, planet_ang := 0.0) -> Dictionary:
+		planet_dir := Vector3.ZERO, planet_ang := 0.0, preview := {}) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash("%d|%d|r512-dome" % [battle_seed, SKY_SALT])
 	var sky_to_world := Basis(Vector3.UP, yaw)
@@ -869,15 +906,34 @@ static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
 		bank_world = _dir_from_az_el(feature_bearing + bank_offset, bank_elevation)
 	var bank_bearing := feature_bearing + bank_offset
 	var side := -1.0 if rng.randf() < 0.5 else 1.0
-	var hs_world := _dir_from_az_el(bank_bearing + side * rng.randf_range(117.0, 123.0), rng.randf_range(-19.0, -15.0))
-	var gal_world := _dir_from_az_el(bank_bearing - side * rng.randf_range(117.0, 123.0), rng.randf_range(-12.0, -8.0))
+	# Keep the silhouettes near the horizon but above the far edge of a battle board.
+	var hs_world := _dir_from_az_el(bank_bearing + side * rng.randf_range(117.0, 123.0), rng.randf_range(-3.0, 0.0))
+	var gal_world := _dir_from_az_el(bank_bearing - side * rng.randf_range(117.0, 123.0), rng.randf_range(1.0, 3.0))
+	var forced_sun: Vector3 = preview["hs_dir_world"] if preview.get("hs_dir_world") is Vector3 else Vector3.ZERO
+	var forced_gal: Vector3 = preview["gal_dir_world"] if preview.get("gal_dir_world") is Vector3 else Vector3.ZERO
+	if not forced_sun.is_zero_approx():
+		hs_world = forced_sun.normalized()
+	if not forced_gal.is_zero_approx():
+		gal_world = forced_gal.normalized()
+	if hero_separation(hs_world, gal_world) < MIN_HERO_SEPARATION:
+		# Diagnostic poses can pin one hero, never put both in the same patch.
+		# When both are pinned, preserve the Sun for the transit/radiance fixture.
+		if forced_sun.is_zero_approx() and not forced_gal.is_zero_approx():
+			hs_world = -gal_world
+		else:
+			gal_world = -hs_world
 	var hs_sky := (turn_inv * hs_world).normalized()
 	var gal_sky := (turn_inv * gal_world).normalized()
 	# Slight 11-degree roll on Hollow Sun (matches campaign map and podium silhouette); seeded roll & width on P1
-	var hs_basis := _tangent_basis(hs_sky, deg_to_rad(-11.0))
+	var hs_basis := _tangent_basis(hs_sky, deg_to_rad(float(preview.get("hs_roll_deg", -11.0))))
 	var gal_roll := deg_to_rad(rng.randf_range(-28.0, 28.0))
+	if not forced_gal.is_zero_approx():
+		gal_roll = deg_to_rad(float(preview.get("gal_roll_deg", -8.0)))
 	var gal_basis := _tangent_basis(gal_sky, gal_roll)
 	var gal_width_deg := rng.randf_range(7.8, 8.8)   # Most of the spiral lives well inside the soft edge.
+	gal_width_deg = clampf(float(preview.get("gal_width_deg", gal_width_deg)), 1.0, 8.8)
+	var gal_half_w := deg_to_rad(gal_width_deg * 0.5)
+	var gal_half_h := gal_half_w * 0.5
 	return {
 		"hs_world": hs_world,
 		"hs_dir": hs_sky,
@@ -887,8 +943,9 @@ static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
 		"gal_dir": gal_sky,
 		"gal_right": gal_basis[0],
 		"gal_up": gal_basis[1],
-		"gal_half_w": deg_to_rad(gal_width_deg * 0.5),
-		"gal_half_h": deg_to_rad(gal_width_deg * 0.25),
+		"gal_half_w": gal_half_w,
+		"gal_half_h": gal_half_h,
+		"gal_support": galaxy_support_radius(gal_half_w, gal_half_h),
 		"gal_roll_deg": rad_to_deg(gal_roll),
 		"bank_world": bank_world,
 		"bank_dir": (turn_inv * bank_world).normalized(),

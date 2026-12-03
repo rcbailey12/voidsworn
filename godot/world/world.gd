@@ -723,33 +723,12 @@ func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 	var deadstar := bool(setting.get("deadstar", false))
 	var show_sun := stage >= 1 and (not deadstar or bool(cfg.get("force_on_deadstar", false)))
 	var seed_val := int(cfg.get("seed", _sky_seed))
-	var lm: Dictionary = SKY.place_landmarks(seed_val, setting, _yaw, _planet_dir, _planet_ang)
-	var turn_inv := Basis(Vector3.UP, -_yaw)
-	if cfg.get("hs_dir_world") is Vector3:
-		var hw := (cfg["hs_dir_world"] as Vector3).normalized()
-		var hs_sky := (turn_inv * hw).normalized()
-		var hb := SKY._tangent_basis(hs_sky, deg_to_rad(float(cfg.get("hs_roll_deg", -11.0))))
-		lm["hs_world"] = hw
-		lm["hs_dir"] = hs_sky
-		lm["hs_right"] = hb[0]
-		lm["hs_up"] = hb[1]
-	if cfg.get("gal_dir_world") is Vector3:
-		var gw := (cfg["gal_dir_world"] as Vector3).normalized()
-		var gal_sky := (turn_inv * gw).normalized()
-		var gb := SKY._tangent_basis(gal_sky, deg_to_rad(float(cfg.get("gal_roll_deg", -8.0))))
-		lm["gal_world"] = gw
-		lm["gal_dir"] = gal_sky
-		lm["gal_right"] = gb[0]
-		lm["gal_up"] = gb[1]
-	if cfg.has("gal_width_deg"):
-		var gwd := float(cfg["gal_width_deg"])
-		lm["gal_half_w"] = deg_to_rad(gwd * 0.5)
-		lm["gal_half_h"] = deg_to_rad(gwd * 0.25)
+	var lm: Dictionary = SKY.place_landmarks(seed_val, setting, _yaw, _planet_dir, _planet_ang, cfg)
 
 	if show_sun:
 		var sp := HS_SKY.stage_spec(stage)
 		var hs_ang := deg_to_rad(float(sp["width_deg"]) * 0.5)
-		var hs_cone := minf(hs_ang * 2.45 + 0.025, 0.72)
+		var hs_cone := HS_SKY.sky_support_radius(stage)
 		var spin_s := 0.0 if (low or reduce_motion or not bool(cfg.get("animate_disc", true))) else float(sp["spin_speed"])
 		_sky_mat.set_shader_parameter("hs_enabled", 1.0)
 		_sky_mat.set_shader_parameter("hs_stage", stage)
@@ -790,7 +769,7 @@ func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 		var gtex := _sky_asset("res://world/sky/p1_galaxy_%d.png" % gal_res)
 		var gw_half := float(lm["gal_half_w"])
 		var gh_half := float(lm["gal_half_h"])
-		var gcone := minf(sqrt(gw_half * gw_half + gh_half * gh_half) + 0.015, 0.5)
+		var gcone := float(lm["gal_support"])
 		_sky_mat.set_shader_parameter("gal_enabled", 1.0 if gtex != null else 0.0)
 		if gtex != null:
 			_sky_mat.set_shader_parameter("gal_tex", gtex)
@@ -799,7 +778,7 @@ func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 		_sky_mat.set_shader_parameter("gal_half_w", gw_half)
 		_sky_mat.set_shader_parameter("gal_half_h", gh_half)
 		_sky_mat.set_shader_parameter("gal_cos_cone", cos(gcone))
-		_sky_mat.set_shader_parameter("gal_gain", float(cfg.get("gal_gain", 0.82)))
+		_sky_mat.set_shader_parameter("gal_gain", float(cfg.get("gal_gain", 1.22)))
 		lm["gal_cone"] = gcone
 		lm["galaxy_res"] = gal_res
 	else:

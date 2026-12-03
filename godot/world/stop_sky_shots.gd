@@ -4,7 +4,7 @@ extends SceneTree
 #   godot --path godot --resolution 1280x720 --script res://world/stop_sky_shots.gd -- --out DIR --stop-kind plain|rival|boss|salvage
 # Look-dev mode (issue 2662):
 #   godot --path godot --rendering-method forward_plus --resolution 3840x2160 --script res://world/stop_sky_shots.gd -- \
-#     --mode r512_lookdev --part heroes_4k|battle_1080|spread_1080|banding|timing|map_podium --out DIR --res 3840x2160
+#     --mode r512_lookdev --part heroes_4k|battle_1080|context_1080|banding|timing|map_podium --out DIR --res 3840x2160
 # VS_SHEET_HIDE_SHIPS=1 hides ship views (cloud copies have no built hulls).
 
 const BATTLE := preload("res://scenes/battle/battle.tscn")
@@ -208,6 +208,9 @@ func _spawn_battle(seed_v: int, biome: Dictionary, fac: String, enemies: Array, 
 		return null
 	b.cam.input_enabled = false
 	b.cam.screen_shift = 0.0
+	# Let the opening Round 1 splash finish. Leave the actual battle HUD and plates on.
+	if mode == "r512_lookdev":
+		await create_timer(1.25).timeout
 	if OS.get_environment("VS_SHEET_HIDE_SHIPS") == "1":
 		for v in b.views.values(): v.visible = false
 	return b
@@ -346,6 +349,7 @@ func _run_r512_lookdev() -> void:
 		"heroes_4k": await _part_heroes_4k()
 		"battle_1080": await _part_battle_1080()
 		"spread_1080": await _part_spread_1080()
+		"context_1080": await _part_spread_1080(true)
 		"banding": await _part_banding()
 		"timing": await _part_timing()
 		"map_podium": await _part_map_podium()
@@ -686,7 +690,7 @@ func _capture_radiance_probe(b) -> Dictionary:
 
 	# 2. Isolated Hollow Sun ONLY (companion=""): beauty reflection + real AT_CUBEMAP_PASS 60-frame refresh count
 	b.world.apply_sky_preview({"stage": 3, "companion": "", "star_style": "STB", "quality": quality,
-		"gas_detail": true, "hs_dir_world": reflect_dir, "gal_dir_world": reflect_dir,
+		"gas_detail": true, "hs_dir_world": reflect_dir,
 		"animate_disc": true, "viewport_height": float(res.y)})
 	var img_sun_only := _crop_center(await _capture_img(24), 420, 420)
 	_assert_free_pose(b, ppose, "radiance_sun_only")
@@ -758,25 +762,78 @@ static func _battle_dome(b) -> Dictionary:
 static func _hero_footprint(cam: Camera3D, dir: Vector3, radius: float) -> Rect2:
 	# Project an angular silhouette (not a viewport-percent estimate) using the live camera.
 	var eye := cam.global_position
+	if cam.is_position_behind(eye + dir * 1000.0):
+		return Rect2()
 	var center := cam.unproject_position(eye + dir * 1000.0)
 	var frame := Rect2(center, Vector2.ZERO)
-	var right := dir.cross(Vector3.UP).normalized()
+	var right := dir.cross(Vector3.UP if absf(dir.y) < 0.92 else Vector3.RIGHT).normalized()
 	var up := right.cross(dir)
 	# Circumscribe the silhouette so the rectangle is conservative between the sampled points.
 	var half_angle := deg_to_rad(radius) / cos(PI / 16.0)
 	for i in 16:
 		var a := TAU * float(i) / 16.0
 		var ray := dir * cos(half_angle) + (right * cos(a) + up * sin(a)) * sin(half_angle)
+		if cam.is_position_behind(eye + ray * 1000.0):
+			return Rect2()
 		frame = frame.expand(cam.unproject_position(eye + ray * 1000.0))
 	return frame
 
 
 static func _hud_clear(footprint: Rect2, safe: Dictionary) -> bool:
 	var area: Rect2 = safe["area"]
-	if not area.encloses(footprint):
+	if not footprint.has_area() or not area.encloses(footprint):
 		return false
 	for rect: Rect2 in safe["covers"]:
 		if rect.intersects(footprint):
+			return false
+	return true
+
+
+static func _board_outline(board) -> PackedVector3Array:
+	var points := PackedVector2Array()
+	var hex_size: float = board.HS + 3.0
+	for cell: Dictionary in board.cells:
+		var p: Vector3 = board.hex_world(cell["q"], cell["r"])
+		for corner in 6:
+			var angle := (float(corner) + 0.5) * TAU / 6.0
+			points.append(Vector2(p.x, p.z) + Vector2.from_angle(angle) * hex_size)
+	var outline := Geometry2D.convex_hull(points)
+	var corners := PackedVector3Array()
+	# convex_hull repeats its first point at the end.
+	for i in maxi(0, outline.size() - 1):
+		corners.append(Vector3(outline[i].x, 2.0, outline[i].y))
+	return corners
+
+
+static func _board_clear(cam: Camera3D, rect: Rect2, corners: PackedVector3Array) -> bool:
+	# Clip the padded board polygon at the near plane before projecting. Near corners
+	# can be behind the camera even when the far edge is visible across the hero.
+	if corners.size() < 3:
+		return false
+	var board := PackedVector2Array()
+	var clip := cam.near + 0.01
+	for i in corners.size():
+		var a := corners[i]
+		var c := corners[(i + 1) % corners.size()]
+		var da := -cam.to_local(a).z
+		var dc := -cam.to_local(c).z
+		if da >= clip:
+			board.append(cam.unproject_position(a))
+		if (da >= clip) != (dc >= clip):
+			board.append(cam.unproject_position(a.lerp(c, (clip - da) / (dc - da))))
+	var hero := PackedVector2Array([rect.position, Vector2(rect.end.x, rect.position.y), rect.end,
+		Vector2(rect.position.x, rect.end.y)])
+	return board.size() < 3 or Geometry2D.intersect_polygons(board, hero).is_empty()
+
+
+static func _battle_hud_clear(b, footprint: Rect2) -> bool:
+	if not b.hud.visible or not _hud_clear(footprint, b.hud.battle_frame(true)):
+		return false
+	var banner: Label = b.hud.banner_lbl
+	if banner.is_visible_in_tree() and banner.modulate.a > 0.03 and banner.get_global_rect().grow(8.0).intersects(footprint):
+		return false
+	for plate: Control in b.hud.plates.values():
+		if plate.is_visible_in_tree() and plate.get_global_rect().grow(12.0).intersects(footprint):
 			return false
 	return true
 
@@ -790,38 +847,62 @@ static func _aim_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, rad
 	var size := cam.get_viewport().get_visible_rect().size
 	var a0 := atan2(dir.z, -dir.x)
 	var start_pitch: float = b.cam.b
-	var fit_pitch := PI * 0.5 + asin(dir.y) - deg_to_rad(10.0)
+	var fit_pitch := PI * 0.5 + asin(dir.y) - deg_to_rad(13.0)
+	var is_hero := radius < SKY.NEBULA_HERO_RADIUS_DEG
+	var check_board := cam_r >= 100.0 and is_hero
+	var outline := _board_outline(b.board) if check_board else PackedVector3Array()
+	var home: Vector3 = b.cam.t
+	var targets: Array[Vector3] = [home]
+	if check_board:
+		var right := dir.cross(Vector3.UP).normalized()
+		for slide: float in [0.0, -28.0, 28.0, -40.0, 40.0]:
+			for lift: float in [10.0, 20.0, 30.0]:
+				targets.append(home + right * slide + Vector3.UP * lift)
+	elif is_hero:
+		for lift: float in [-6.0, 6.0, -10.0, 10.0]:
+			targets.append(home + Vector3.UP * lift)
+		for ship in b.views.values():
+			targets.append(ship.position + Vector3.UP * 3.0)
+		var right := dir.cross(Vector3.UP).normalized()
+		for slide: float in [-14.0, 14.0]:
+			targets.append(home + right * slide)
 	var best := Rect2()
 	var best_pose := Vector2.ZERO
+	var best_target := home
 	var best_score := INF
-	for pitch: float in [start_pitch, fit_pitch, fit_pitch + 0.055, fit_pitch - 0.055, fit_pitch + 0.11, fit_pitch - 0.11]:
-		b.cam.b = clampf(pitch, 0.05, 1.36)
-		for turn: float in [0.0, -0.13, 0.13, -0.25, 0.25]:
-			b.cam.a = a0 + turn
-			b.cam.snap()
-			var footprint := _hero_footprint(cam, dir, radius)
-			if not _hud_clear(footprint, safe):
-				continue
-			var eye := cam.global_position
-			var planet_delta: Vector3 = b.world._planet_pos - eye
-			var planet_angle := asin(clampf(b.world._planet_R / maxf(planet_delta.length(), 1.0), 0.0, 1.0))
-			if planet_angle > 0.0 and dir.angle_to(planet_delta) < planet_angle + deg_to_rad(radius + 2.0):
-				continue
-			var score := absf(footprint.get_center().y / size.y - 0.29) + absf(turn) * 0.2
-			score += absf(b.cam.b - start_pitch) * 0.35
-			for x in [footprint.position.x, footprint.get_center().x, footprint.end.x]:
-				var ray := cam.project_ray_normal(Vector2(x, footprint.end.y))
-				if ray.y < -1e-5:
-					var t: float = (b.world._center.y - eye.y) / ray.y
-					if t > 0.0 and b.world._over_board(eye + ray * t, 16.0):
-						score += 0.35
-			if score < best_score:
-				best_score = score
-				best = footprint
-				best_pose = Vector2(b.cam.a, b.cam.b)
+	for target in targets:
+		b.cam.t = target
+		for pitch: float in [start_pitch, fit_pitch, fit_pitch + 0.055, fit_pitch - 0.055, fit_pitch + 0.11,
+				fit_pitch - 0.11, fit_pitch - 0.17, 1.36]:
+			b.cam.b = clampf(pitch, 0.05, 1.36)
+			for turn: float in [0.0, -0.13, 0.13, -0.25, 0.25, -0.36, 0.36, -0.43, 0.43, -0.50, 0.50]:
+				b.cam.a = a0 + turn
+				b.cam.snap()
+				var footprint := _hero_footprint(cam, dir, radius)
+				if not _hud_clear(footprint, safe):
+					continue
+				if check_board and not _board_clear(cam, footprint, outline):
+					continue
+				var eye := cam.global_position
+				var planet_delta: Vector3 = b.world._planet_pos - eye
+				var planet_angle := asin(clampf(b.world._planet_R / maxf(planet_delta.length(), 1.0), 0.0, 1.0))
+				if planet_angle > 0.0 and dir.angle_to(planet_delta) < planet_angle + deg_to_rad(radius + 2.0):
+					continue
+				var score := absf(footprint.get_center().y / size.y - 0.24) + absf(turn) * 0.2
+				score += absf(b.cam.b - start_pitch) * 0.35 + target.distance_to(home) * 0.006
+				if score < best_score:
+					if is_hero:
+						b._ship_plates(size, Vector2(-1000.0, -1000.0), true)
+						if not _battle_hud_clear(b, footprint):
+							continue
+					best_score = score
+					best = footprint
+					best_pose = Vector2(b.cam.a, b.cam.b)
+					best_target = target
 	if best.has_area():
 		b.cam.a = best_pose.x
 		b.cam.b = best_pose.y
+		b.cam.t = best_target
 		b.cam.snap()
 	return best
 
@@ -829,7 +910,7 @@ static func _aim_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, rad
 func _require_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, radius: float) -> Rect2:
 	var footprint := _aim_preview_hero(b, cam_r, focus, dir, radius)
 	if not footprint.has_area():
-		printerr("r512_lookdev: no HUD/planet clear hero framing at camera ", cam_r, " for ", dir)
+		printerr("r512_lookdev: no HUD/board/planet clear hero framing at camera ", cam_r, " for ", dir)
 		_capture_failed = true
 	return footprint
 
@@ -948,8 +1029,9 @@ func _part_battle_1080() -> void:
 	await _frames(4)
 
 
-func _part_spread_1080() -> void:
+func _part_spread_1080(context := false) -> void:
 	var layouts: Array = []
+	var full_frames: Array = []
 	for battle_seed: int in SPREAD_SEEDS:
 		var b = await _spawn_battle(battle_seed, {"rock": "stone", "planet": 4}, "deathless",
 			["d_harvester", "d_jackal", "d_scythe"], "storm", quality)
@@ -973,26 +1055,44 @@ func _part_spread_1080() -> void:
 		var dome: Dictionary = b.world.apply_sky_preview({"stage": 3, "companion": "P1", "star_style": "STB",
 			"quality": quality, "gas_detail": true, "animate_disc": false, "viewport_height": float(res.y)})
 		var records := {}
-		for view in [["hs", 170.0, focus, SKY.SUN_HERO_RADIUS_DEG],
-				["gal", 26.0, close_focus if found_flagship else focus, SKY.GALAXY_HERO_RADIUS_DEG],
-				["bank", 170.0, focus, SKY.NEBULA_HERO_RADIUS_DEG]]:
+		var frames := {}
+		var outline := _board_outline(b.board)
+		var near_focus := close_focus if found_flagship else focus
+		var views := [["hs", 170.0, focus, SKY.SUN_HERO_RADIUS_DEG],
+			["gal", 26.0, near_focus, SKY.GALAXY_HERO_RADIUS_DEG], ["bank", 170.0, focus, SKY.NEBULA_HERO_RADIUS_DEG]]
+		if context:
+			views.append_array([["hs", 26.0, near_focus, SKY.SUN_HERO_RADIUS_DEG],
+				["gal", 170.0, focus, SKY.GALAXY_HERO_RADIUS_DEG]])
+		for view in views:
 			var hero: String = view[0]
 			var dir: Vector3 = dome[hero + "_world"]
 			if not _require_preview_hero(b, view[1], view[2], dir, view[3]).has_area():
 				return
 			var img := await _capture_img(18)
 			var footprint := _hero_footprint(b.cam, dir, view[3])
-			if not _hud_clear(footprint, b.hud.battle_frame(true)):
-				printerr("r512_lookdev: spread camera drifted behind HUD for ", hero, " seed ", battle_seed)
+			var camera := int(view[1])
+			var board_clear := camera == 170 and _board_clear(b.cam, footprint, outline)
+			if not _hud_clear(footprint, b.hud.battle_frame(true)) or (hero != "bank"
+					and ((camera == 170 and not board_clear) or not _battle_hud_clear(b, footprint))):
+				printerr("r512_lookdev: HUD or board crossed ", hero, " at camera ", camera, " seed ", battle_seed)
 				_capture_failed = true
 				return
-			var fname := "spread_%d_%s_c%d.png" % [battle_seed, hero, int(view[1])]
+			var fname := "spread_%d_%s_c%d.png" % [battle_seed, hero, camera]
 			_save_shot(img, fname, true)
-			records[hero] = {"file": fname, "camera": int(view[1]), "dir": [dir.x, dir.y, dir.z], "hud_clear": true}
+			var record := {"file": fname, "camera": camera, "dir": [dir.x, dir.y, dir.z], "hud_clear": true}
+			if not records.has(hero):
+				records[hero] = record
+			if context and hero != "bank":
+				frames["%s_c%d" % [hero, camera]] = {"view": record, "size": [img.get_width(), img.get_height()],
+					"board_clear": board_clear}
 		layouts.append({"seed": battle_seed, "views": records})
+		if context:
+			full_frames.append({"seed": battle_seed, "frames": frames})
 		b.queue_free()
 		await _frames(4)
 	_write_json("spread_1080.json", {"layouts": layouts})
+	if context:
+		_write_json("context_1080.json", {"layouts": full_frames})
 
 
 func _part_banding() -> void:
