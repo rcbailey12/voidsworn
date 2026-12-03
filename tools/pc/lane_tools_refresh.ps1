@@ -13,6 +13,7 @@ param(
   # backup), so a relayed install needs no new yes from him. The rotation then waits for a run without it.
   [switch]$NoRotate,
   [switch]$WithToolsLive,
+  # The GPU watcher can request this receipt with -Build tools_live alone while build is busy.
   [string]$PreparedToolsFile
 )
 
@@ -219,8 +220,8 @@ function Remove-FailedLaneSwap([string]$Stage, [string]$Backup) {
 }
 
 function Remove-OldLiveVersions([string]$Current) {
-  # Keep the current version, the newest few and anything replaced in the last day (a job resolves its version once at
-  # its start and may run for hours). A version a running process names on its command line stays too.
+  # Keep the current version, the newest few and anything replaced in the last day. A detached GPU queue worker's
+  # command line names its installed gpu_queue.js for the whole job, so rotation keeps its pinned version too.
   $versions = @(Get-ChildItem -LiteralPath $liveRoot -Directory -Force | Where-Object Name -Match '^[0-9a-f]{12}$' |
     Sort-Object CreationTimeUtc -Descending)
   if ($versions.Count -le ($keepBackups + 1)) { return }
@@ -508,6 +509,7 @@ try {
 
   Write-Step 'checking for running jobs'
   Assert-IdleLane
+  if ($seat -eq 'tools_live') { Write-Step 'refreshing immutable tools_live only, leaving lane tools in place' }
   if ($seat -ne 'tools_live') {
     Assert-PlainPath (Get-Item -LiteralPath (Split-Path -Parent $liveTools) -Force)
     if ($seat -like 'board*') {

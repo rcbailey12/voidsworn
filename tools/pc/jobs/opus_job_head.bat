@@ -2,9 +2,9 @@
 rem Issue 1303: one shared head for helper (Opus) PC proof bats. Start from opus_job_template.bat; do not hand-roll these
 rem steps. It sits on job_wrap.bat (issue 1194: the canonical tools_live watchdog, a GPU label, preflight, honest done
 rem lines) and adds what seven sent-back bats missed on Nov 19 and 20:
-rem   init <job> <GPU label> <tools>  refuses unless this head is tools_live\<current.txt>\pc\jobs, the current installed
-rem                                   copy (OPUS_JOB_HEAD_PREMERGE=1 only for a smoke before merge, logged; job_wrap then
-rem                                   still comes from the current tools_live); clears job_wrap's test settings; after
+rem   init <job> <GPU label> <tools>  uses the job's prepared tools_live version, or snapshots current.txt for a direct run.
+rem                                   A pre-merge smoke may override the head with OPUS_JOB_HEAD_PREMERGE=1. It still
+rem                                   gets job_wrap from the installed tools version. Clears job_wrap's test settings; after
 rem                                   job_wrap init, verifies head and watchdog against that version's hashes.txt; makes a
 rem                                   new attempt folder
 rem                                   Downloads\voidsworn_test\<job>\out_<stamp>_<n> (never reused); job_wrap init; logs the
@@ -34,6 +34,15 @@ rem                                   1497); the Board runs the same step right 
 rem                                   free go to status.txt (out_* and logs stay; OJ_KEEP_CHECKOUTS=1 skips it).
 rem Every Godot start in the job goes through: set "JW_STEP=<name>" & call "%JW%" run <seconds> "%JW_GODOT%" ...
 rem The tail removes only the job's own pinned checkouts (RULEBOOK 3.3, R326); nothing else is deleted. The after-job janitor runs only when OPUS_JOB_JANITOR=1 (off by default; Ryan approves turning it on).
+rem Older wrappers may still choose the head via current.txt. Forward every action to the dispatch pin.
+if not defined PC_PREPARED_TOOLS_VERSION goto oj_command
+if "%OPUS_JOB_HEAD_PREMERGE%"=="1" goto oj_command
+set "OJ_PIN_HEAD=%USERPROFILE%\Downloads\voidsworn_test\tools_live\%PC_PREPARED_TOOLS_VERSION%\pc\jobs\opus_job_head.bat"
+if /i "%~f0"=="%OJ_PIN_HEAD%" goto oj_command
+if not exist "%OJ_PIN_HEAD%" (echo opus_job_head: refused, pinned head missing: "%OJ_PIN_HEAD%" & exit /b 2)
+call "%OJ_PIN_HEAD%" %*
+exit /b %ERRORLEVEL%
+:oj_command
 if /i "%~1"=="init" goto oj_init
 if /i "%~1"=="checkout" goto oj_checkout
 if /i "%~1"=="ships" goto oj_ships
@@ -56,9 +65,10 @@ echo %OJ_JOB%| findstr /r /x "[A-Za-z0-9_-][A-Za-z0-9_-]*" > nul
 if errorlevel 1 (echo opus_job_head: job name not accepted: "%OJ_JOB%" & exit /b 2)
 rem The head itself must be the installed main copy, so every job runs the same reviewed steps.
 set "OJ_HERE=%~dp0"
-set "OJ_TLV="
-if exist "%OJ_VT%\tools_live\current.txt" set /p OJ_TLV=<"%OJ_VT%\tools_live\current.txt"
+set "OJ_TLV=%PC_PREPARED_TOOLS_VERSION%"
+if not defined OJ_TLV if exist "%OJ_VT%\tools_live\current.txt" set /p OJ_TLV=<"%OJ_VT%\tools_live\current.txt"
 if not defined OJ_TLV (echo opus_job_head: refused, no tools_live\current.txt & exit /b 2)
+set "PC_PREPARED_TOOLS_VERSION=%OJ_TLV%"
 set "OJ_LIVE="
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" live "%OJ_HERE%." > nul 2>&1
 if not errorlevel 1 set "OJ_LIVE=1"
@@ -68,8 +78,7 @@ set "OJ_OUT=%OJ_VT%\%OJ_JOB%\out_%OJ_STAMP%_%RANDOM%"
 if exist "%OJ_OUT%" (echo opus_job_head: attempt folder already exists: %OJ_OUT% & exit /b 2)
 set "PC_REAL_PROFILE="
 set "PC_KEEP_GODOT_PROFILE="
-rem job_wrap's test settings never pass through (Artoo on PR 1305): it resolves tools_live\current.txt itself and checks
-rem that version's hashes strictly. No refresh mid-job, so the watchdog stays the version this head was checked against.
+rem job_wrap's test settings never pass through (Artoo on PR 1305). It uses the same pin as this head.
 set "JW_TOOLS="
 set "JW_HASHES="
 set "JW_NO_REFRESH=1"
@@ -92,7 +101,7 @@ rem Issue 1657: results go to the private relay repo (voidsworn-relay, branch pc
 >> "%OJ_ST%" echo head %~f0
 if "%OJ_PRE%"=="1" >> "%OJ_ST%" echo head: OPUS_JOB_HEAD_PREMERGE=1, running a pre-merge copy (smoke only); job_wrap from tools_live
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" bundle "%OJ_HERE%." "%JW_TOOLS%" "%JW_HASHES%" %OJ_PRE% >> "%OJ_ST%" 2>&1
-if errorlevel 1 (call "%JW%" fail "the head and watchdog are not one verified current tools_live version" & call "%JW%" end & exit /b 1)
+if errorlevel 1 (call "%JW%" fail "the head and watchdog are not one verified tools_live version" & call "%JW%" end & exit /b 1)
 rem Stay on the bundle verified above for the whole job (Artoo on PR 1305): job_wrap always calls %JW_TOOLS%\tmo.bat, and
 rem with TMO_OWN_COPY=1 that tmo.bat runs its own run_timeout.ps1 instead of rereading current.txt, so a tools refresh by
 rem another process mid-job cannot switch the watchdog under it. Each step logs the watchdog it used.

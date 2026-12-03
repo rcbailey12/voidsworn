@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawn, spawnSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { fixtureEnv } = require('./gpu_test_fixture');
 const repo = path.resolve(__dirname, '../../..');
 const base = process.argv[2] === '--base' && process.argv[3];
@@ -18,7 +19,7 @@ if (process.platform !== 'win32') {
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'runner 2178 '));
 const env = { ...process.env };
 for (const name of Object.keys(env)) {
-  if (/token|api_?key|password|secret|^PC_TEST_|^TMO_|^PC_GPU_|^PC_RUNNER_/i.test(name)) delete env[name];
+  if (/token|api_?key|password|secret|^PC_TEST_|^TMO_|^PC_GPU_|^PC_RUNNER_|^PC_PREPARED_TOOLS_VERSION$|^PC_QUEUE_TOOLS_PREPARED$/i.test(name)) delete env[name];
 }
 const cmd = process.env.ComSpec;
 const dirs = name => {
@@ -89,12 +90,119 @@ const failures = [];
 async function test(name, fixture) {
   if (process.argv.includes('--r466') && !name.startsWith('R466 ')) return;
   if (process.argv.includes('--gpu-queue') && !name.startsWith('2812 ')) return;
+  if (process.argv.includes('--issue-2874') && !name.endsWith('(2874)')) return;
   if (process.argv.includes('--issue-2791') && !/^(F3|R466|2791) /.test(name)) return;
   if (process.argv.includes('--issue-2777') && !name.startsWith('F7 ')) return;
   try { await fixture(); console.log('PASS ' + name); }
   catch (e) { failures.push(name); console.error('FAIL ' + name + ' - ' + e.message); }
 }
 async function main() {
+  if (!base) await test('2812 tools switch mid-run without a gap or a mixed head bundle (2874)', async () => {
+    await withWatchers('dispatch tool pin', false, async (dir, queue, launch) => {
+      const live = path.join(dir, 'tools_live');
+      const pointer = path.join(live, 'current.txt');
+      const requested = path.join(dir, 'install-next');
+      const release = path.join(dir, 'release-first');
+      const ready = path.join(dir, 'first-ready');
+      const secondReady = path.join(dir, 'second-ready');
+      const old = '111111111111', next = '222222222222';
+      const heads = {};
+      for (const version of [old, next]) {
+        const pc = path.join(live, version, 'pc');
+        const hashed = ['tmo.bat', 'run_timeout.ps1', 'jobs/opus_job_head.bat', 'jobs/opus_job_head.ps1'];
+        for (const file of [...hashed, 'runner_common.ps1', 'gpu_slots.js', 'facts.json', 'job_wrap.bat']) copy(pc, file);
+        const head = 'jobs/opus_job_head.bat';
+        heads[version] = copy(pc, head, source(head).replace('\n:oj_checkout\n', `\n:oj_checkout\necho checkout-head=${version}\n`));
+        copy(pc, 'gpu_queue.js', source('gpu_queue.js').replace("'use strict';", "'use strict';\n" +
+          `if (process.argv[2] === 'dispatch') require('fs').appendFileSync(${JSON.stringify(path.join(dir, 'dispatches'))}, '${version}\\n');`));
+        write(path.join(live, version, 'hashes.txt'), hashed.map(file => {
+          const hash = createHash('sha256').update(fs.readFileSync(path.join(pc, file))).digest('hex');
+          return `${hash}  ${file.replaceAll('/', '\\')}`;
+        }).join('\n'));
+      }
+      copy(dir, 'lane_tools_refresh.ps1', `
+param($Build,[switch]$WithToolsLive,$PreparedToolsFile)
+$busy = @(Get-ChildItem -LiteralPath 'queue/running' -Filter '*.bat').Count
+if ($busy -and $Build -ne 'tools_live') { exit 2 }
+if (-not $busy -and ($Build -ne 'build' -or -not $WithToolsLive)) { exit 2 }
+if (Test-Path -LiteralPath '${requested}') {
+  $temp = '${pointer}.tmp'
+  [IO.File]::WriteAllText($temp, "${next}" + [Environment]::NewLine)
+  [IO.File]::Replace($temp, '${pointer}', [NullString]::Value)
+}
+[IO.File]::WriteAllText($PreparedToolsFile, [IO.File]::ReadAllText('${pointer}'))
+`);
+      write(pointer, old + '\r\n');
+      write(path.join(dir, 'gpu_go.txt'), 'GPU cleared\r\n');
+      const job = label => `call "${heads[next]}" init ${label} ${label} ""\n` +
+        'if errorlevel 1 exit /b %ERRORLEVEL%\necho pin=%OJ_TLV% tool="%JW_TOOLS%" head="%OJ_PS%"\n' +
+        `set "JW_STOP=1"\ncall "${heads[next]}" checkout unused unused\nif not errorlevel 1 exit /b 5\nexit /b 0\n`;
+      const staged = '@echo off\nrem PC_GPU_QUEUE=staged\nset "OJ_SLOTS=0"\n';
+      bat(path.join(queue, 'first.bat'), staged +
+        `> "${ready}" echo started\npowershell -NoProfile -Command "$end=(Get-Date).AddSeconds(65); while (!(Test-Path -LiteralPath '${release}') -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 100 }"\n` + job('first'));
+      const watcher = launch({ ...gpuFixtureEnv(dir), PC_GPU_WAIT_SECONDS: '10' });
+      try {
+        await until(() => fs.existsSync(ready), 'first GPU batch did not start', 45000);
+        write(requested, '');
+        bat(path.join(queue, 'second.bat'), staged + `> "${secondReady}" echo started\n` + job('second'));
+        await until(() => fs.existsSync(secondReady),
+          'new tools job did not dispatch while the first was held', 50000);
+        assert(fs.existsSync(path.join(queue, 'running', 'first.bat')));
+        assert.equal(read(pointer), next);
+        assert.deepEqual(read(path.join(dir, 'dispatches')).split('\n'), [old, next]);
+      } finally { write(release, ''); }
+      await until(() => ['first', 'second'].every(name => fs.existsSync(path.join(queue, 'done', name + '.bat'))),
+        'both pinned jobs did not finish after the switch', 75000);
+      for (const [name, version] of [['first', old], ['second', next]]) {
+        const log = read(path.join(queue, 'logs', name + '.bat.log'));
+        const pc = path.join(live, version, 'pc');
+        assert(log.includes('tools_live=' + version), log);
+        assert(log.includes('checkout-head=' + version), log);
+        assert(log.includes(`pin=${version} tool="${pc}" head="${path.join(pc, 'jobs', 'opus_job_head.ps1')}"`), log);
+      }
+      await stop(watcher, true);
+    });
+  });
+  if (!base) await test('2812 pilot capture reports a held bench or a silent no-op (2874)', async () => {
+    const profile = dirs('pilot capture');
+    const dir = dirs('pilot capture/Downloads/voidsworn_test');
+    const pc = path.join(dir, 'tools_live', '111111111111', 'pc');
+    const bench = copy(pc, 'jobs/look_bench.bat');
+    write(path.join(dir, 'tools_live', 'current.txt'), '111111111111\r\n');
+    const pilot = path.join(repo, 'contrib/opus/pc/2533/capture_pilots.bat');
+    const entry = path.join(dir, 'pilot.bat');
+    bat(entry, `@call "${pilot}" ${'a'.repeat(40)}\n@exit /b %ERRORLEVEL%\n`);
+    const home = dirs('held bench');
+    const status = path.join(home, 'status.txt');
+    write(status, 'active capture status\r\n');
+    write(path.join(home, 'done.txt'), 'PASS\r\n');
+    const ready = path.join(dir, 'held'), release = path.join(dir, 'release');
+    const holder = path.join(dir, 'holder.bat');
+    bat(holder, `@echo off\ncall :held 8>"${path.join(home, '.voidsworn-run-active')}"\nexit /b\n:held\n> "${ready}" echo held\n` +
+      `powershell -NoProfile -Command "$end=(Get-Date).AddSeconds(30); while (!(Test-Path -LiteralPath '${release}') -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 100 }"\n`);
+    const lock = start(holder, dir, {});
+    try {
+      await until(() => fs.existsSync(ready), 'bench lock not held');
+      const held = cmdRun(entry, { env: { ...env, USERPROFILE: profile, LB_HOME: home } });
+      assert.equal(held.status, 2, detail(held));
+      assert.match(held.stdout, /FAILED: could not lock LB_HOME/);
+      assert.equal(read(status), 'active capture status');
+    } finally { write(release, ''); await lock.closed; }
+    bat(bench, '@echo off\necho home="%LB_HOME%"\nexit /b 0\n');
+    const noop = cmdRun(entry, { env: { ...env, USERPROFILE: profile, LB_HOME: home } });
+    assert.equal(noop.status, 2, detail(noop));
+    assert.match(noop.stdout, /did not complete this capture/);
+    const defaultHomes = [1, 2].map(() => {
+      const result = cmdRun(entry, { env: { ...env, USERPROFILE: profile, LB_HOME: '' } });
+      assert.equal(result.status, 2, detail(result));
+      return /home="([^"]+)"/.exec(result.stdout)?.[1];
+    });
+    for (const defaultHome of defaultHomes) assert.match(defaultHome, /look_bench_2533_aaaaaaaa_[a-f0-9]{32}$/);
+    assert.notEqual(...defaultHomes);
+    bat(bench, '@echo off\n> "%LB_HOME%\\status.txt" echo look bench PASS %LB_RESULT_ID%\nexit /b 0\n');
+    const passed = cmdRun(entry, { env: { ...env, USERPROFILE: profile, LB_HOME: home } });
+    assert.equal(passed.status, 0, detail(passed));
+  });
   if (!base) await test('2812 clearance lost during the final claim leaves the same retry pending', async () => {
     await withWatchers('GPU claim pause', false, async (dir, queue) => {
       copy(dir, 'facts.json');

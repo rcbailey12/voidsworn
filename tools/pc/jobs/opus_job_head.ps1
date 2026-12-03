@@ -1,8 +1,8 @@
 # Issue 1303: the PowerShell half of opus_job_head.bat (one shared head for helper PC proof bats). Actions:
-#   live <folder>                              exit 0 only when the folder is tools_live\<current.txt>\pc\jobs: the
-#                                              head must be the installed current main copy, never an older version
+#   live <folder>                              exit 0 only when the folder is the selected tools_live version's pc\jobs:
+#                                              the head must come from the same installed copy as job_wrap
 #   bundle <head folder> <JW_TOOLS> <JW_HASHES> <premerge 0|1>
-#                                              after job_wrap init: JW_TOOLS and JW_HASHES must be the current
+#                                              after job_wrap init: JW_TOOLS and JW_HASHES must be the selected
 #                                              version's pc folder and hashes.txt, and hashes.txt must match tmo.bat,
 #                                              run_timeout.ps1 and (unless premerge) this head's .bat and .ps1
 #   watchdog <tools pc folder>                 tmo.bat and run_timeout.ps1 must both exist; prints each path and sha256
@@ -135,12 +135,15 @@ function Run-Git {
   Invoke-CheckedPCGit $gitExe $args
 }
 function Hash($path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLowerInvariant() }
-function Current-Pc {
+function Get-JobToolsPc {
   $live = Join-Path $vt 'tools_live'
-  $file = Join-Path $live 'current.txt'
-  if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "no $file" }
-  $version = ([IO.File]::ReadAllText($file)).Trim()
-  if ($version -notmatch '\A[A-Za-z0-9._-]+\z') { throw "tools_live\current.txt is not a version name: $version" }
+  $version = $env:PC_PREPARED_TOOLS_VERSION
+  if (-not $version) {
+    $file = Join-Path $live 'current.txt'
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "no $file" }
+    $version = ([IO.File]::ReadAllText($file)).Trim()
+  }
+  if ($version -notmatch '\A[A-Za-z0-9][A-Za-z0-9._-]*\z' -or $version.EndsWith('.')) { throw "invalid tools_live version: $version" }
   return [IO.Path]::GetFullPath((Join-Path (Join-Path $live $version) 'pc')).TrimEnd('\', '/')
 }
 
@@ -1590,17 +1593,21 @@ switch ($Action) {
   }
   'live' {
     $here = [IO.Path]::GetFullPath($A).TrimEnd('\', '/')
-    $want = Current-Pc
-    if (-not $here.Equals((Join-Path $want 'jobs'), [StringComparison]::OrdinalIgnoreCase)) { throw "not the current tools_live head: $here (current is $want)" }
-    Write-Output "head runs from the current tools_live copy: $here"
+    $want = Get-JobToolsPc
+    if (-not $here.Equals((Join-Path $want 'jobs'), [StringComparison]::OrdinalIgnoreCase)) { throw "not the selected tools_live head: $here (selected tools are $want)" }
+    Write-Output "head runs from the selected tools_live copy: $here"
   }
   'bundle' {
-    $pc = Current-Pc
+    $pc = Get-JobToolsPc
     $version = Split-Path -Parent $pc
+    $here = [IO.Path]::GetFullPath($A).TrimEnd('\', '/')
+    if ($D -ne '1' -and -not $here.Equals((Join-Path $pc 'jobs'), [StringComparison]::OrdinalIgnoreCase)) {
+      throw "head is $here, not the selected version's jobs folder"
+    }
     $tools = [IO.Path]::GetFullPath($B).TrimEnd('\', '/')
     $hashFile = [IO.Path]::GetFullPath($C)
-    if (-not $tools.Equals($pc, [StringComparison]::OrdinalIgnoreCase)) { throw "job_wrap tools are $tools, not the current $pc" }
-    if (-not $hashFile.Equals((Join-Path $version 'hashes.txt'), [StringComparison]::OrdinalIgnoreCase)) { throw "job_wrap hashes are $hashFile, not the current version's hashes.txt" }
+    if (-not $tools.Equals($pc, [StringComparison]::OrdinalIgnoreCase)) { throw "job_wrap tools are $tools, not the selected $pc" }
+    if (-not $hashFile.Equals((Join-Path $version 'hashes.txt'), [StringComparison]::OrdinalIgnoreCase)) { throw "job_wrap hashes are $hashFile, not the selected version's hashes.txt" }
     $listed = @{}
     foreach ($line in [IO.File]::ReadAllLines($hashFile)) { if ($line -match '\A([0-9a-f]{64})  (\S+)\z') { $listed[$Matches[2].Replace('/', '\')] = $Matches[1] } }
     $names = @('tmo.bat', 'run_timeout.ps1')

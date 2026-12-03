@@ -67,8 +67,12 @@ cd /d "%~dp0"
 set "J="
 for /f "delims=" %%F in ('dir /b /od queue\*.bat 2^>nul') do if not defined J if not exist "queue\running\%%F" set "J=%%F"
 if not defined J goto idle
-if defined GPU_BATCH goto dispatch
-if /i "%TOOLS_READY_JOB%"=="%J%" goto dispatch
+rem A legacy batch needs the shared build to itself. Parallel jobs only refresh immutable tools_live.
+findstr /i /l /c:"rem PC_GPU_QUEUE=" "queue\%J%" >nul 2>&1
+if errorlevel 2 goto idle_wait
+if errorlevel 1 if defined GPU_BATCH goto idle_wait
+call :read_live_version
+if /i "%TOOLS_READY_JOB%"=="%J%" if /i "%PC_PREPARED_TOOLS_VERSION%"=="%TLV%" goto dispatch
 call :refresh_tools
 if errorlevel 1 goto tools_blocked
 call :gpu_queue_helper
@@ -87,9 +91,7 @@ if defined GPU_BATCH goto idle_wait
 goto claim_job
 :gpu_job
 set "GPU_JS=%~dp0build\tools\pc\gpu_queue.js"
-set "TLV="
-if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
-if defined TLV set "GPU_JS=%~dp0tools_live\%TLV%\pc\gpu_queue.js"
+if defined PC_PREPARED_TOOLS_VERSION set "GPU_JS=%~dp0tools_live\%PC_PREPARED_TOOLS_VERSION%\pc\gpu_queue.js"
 set "GPU_NODE=node.exe"
 if exist "%~dp0node\node.exe" set "GPU_NODE=%~dp0node\node.exe"
 if not exist "%GPU_JS%" (
@@ -102,14 +104,14 @@ if errorlevel 1 goto idle_wait
 if errorlevel 4 if not errorlevel 5 goto legacy_candidate
 if errorlevel 1 goto idle_wait
 set "GPU_BATCH=1"
+set "TOOLS_READY_JOB="
 echo [%date% %time%] queue: %J% started
 goto loop
 :refresh_tools
-rem Prepare build tools and the canonical watchdog from the same main snapshot in one refresh.
+rem Prepare only the immutable copy while GPU jobs run. Never swap their shared build folder.
 rem A busy or failed refresh keeps the copies it has; the log says why. Nothing here deletes a job's work.
 set "RF=%~dp0lane_tools_refresh.ps1"
-set "TLV="
-if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
+call :read_live_version
 if defined TLV if exist "tools_live\%TLV%\pc\lane_tools_refresh.ps1" (
   findstr /l /c:"WithToolsLive" "tools_live\%TLV%\pc\lane_tools_refresh.ps1" >nul 2>&1
   if not errorlevel 1 set "RF=%~dp0tools_live\%TLV%\pc\lane_tools_refresh.ps1"
@@ -119,6 +121,7 @@ set "PC_PREPARED_TOOLS_VERSION="
 set "PC_QUEUE_TOOLS_PREPARED="
 set "PREP_TOOLS_FILE=%~dp0queue\prepare-tools.txt"
 type nul > "%PREP_TOOLS_FILE%"
+if defined GPU_BATCH goto refresh_live_only
 if exist "%RF%" (
   echo [%date% %time%] prepare tools refresh >> "queue\logs\tools_refresh.txt"
   findstr /l /c:"WithToolsLive" "%RF%" >nul 2>&1
@@ -131,9 +134,22 @@ if exist "%RF%" (
   )
   if errorlevel 2 exit /b 1
 )
-set /p PC_PREPARED_TOOLS_VERSION=<"%PREP_TOOLS_FILE%"
-set "PC_QUEUE_TOOLS_PREPARED=1"
+goto pin_tools
+:refresh_live_only
+if exist "%RF%" powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build tools_live -PreparedToolsFile "%PREP_TOOLS_FILE%" >> "queue\logs\tools_refresh.txt" 2>&1
+:pin_tools
+rem Use one pointer read for the queue helper, worker and its children. Only skip the job's
+rem hashcheck if this refresh verified the same version we are about to dispatch.
+call :read_live_version
+set "PC_PREPARED_TOOLS_VERSION=%TLV%"
+set "PREP_VER="
+set /p PREP_VER=<"%PREP_TOOLS_FILE%"
+if defined TLV if /i "%PREP_VER%"=="%TLV%" set "PC_QUEUE_TOOLS_PREPARED=1"
 if not exist "build\tools\pc\tmo.bat" exit /b 1
+exit /b 0
+:read_live_version
+set "TLV="
+if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
 exit /b 0
 :claim_job
 rem Keep an older interrupted job, and never run a file this watcher did not claim.
@@ -144,14 +160,13 @@ if errorlevel 1 goto claim_failed
 set "TOOLS_READY_JOB="
 echo [%date% %time%] queue: %J% started
 set "TOOLS_COMMIT="
-set "TLV="
+set "TLV=%PC_PREPARED_TOOLS_VERSION%"
 if exist "build\tools_version.txt" set /p TOOLS_COMMIT=<"build\tools_version.txt"
-if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
 if not defined TOOLS_COMMIT set "TOOLS_COMMIT=unknown"
 if not defined TLV set "TLV=unknown"
 setlocal EnableDelayedExpansion
 >> "queue\logs\!J!.log" echo [%date% %time%] started, build tools=!TOOLS_COMMIT! tools_live=!TLV!
-if defined PC_PREPARED_TOOLS_VERSION >> "queue\logs\!J!.log" echo prepare tools refresh: build and tools_live; verified version=!PC_PREPARED_TOOLS_VERSION!
+if defined PC_QUEUE_TOOLS_PREPARED >> "queue\logs\!J!.log" echo prepare tools refresh: build and tools_live; verified version=!PC_PREPARED_TOOLS_VERSION!
 endlocal
 set "JX=1"
 pushd build || goto file_result
@@ -221,14 +236,13 @@ if exist "%RF%" powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Buil
 exit /b 0
 :recover
 if not exist "queue\running\*.bat" exit /b 0
+call :read_live_version
 call :queue_helper
 powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-recover "%~dp0queue"
 exit /b %ERRORLEVEL%
 :queue_helper
 set "RC_HELPER=%~dp0build\tools\pc\runner_common.ps1"
 if exist "%~dp0runner_common.ps1" set "RC_HELPER=%~dp0runner_common.ps1"
-set "TLV="
-if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
 if defined TLV (
   findstr /l /c:"function Start-QueueJob(" "tools_live\%TLV%\pc\runner_common.ps1" >nul 2>&1
   if not errorlevel 1 set "RC_HELPER=%~dp0tools_live\%TLV%\pc\runner_common.ps1"
@@ -236,6 +250,7 @@ if defined TLV (
 exit /b 0
 :gpu_queue_helper
 rem Recovery can use an older queue helper. Dispatch needs a helper and its matching slot checker.
+set "TLV=%PC_PREPARED_TOOLS_VERSION%"
 call :queue_helper
 for %%H in ("%RC_HELPER%" "%~dp0build\tools\pc\runner_common.ps1" "%~dp0runner_common.ps1") do (
   call :has_gpu_slot_gate "%%~fH"
