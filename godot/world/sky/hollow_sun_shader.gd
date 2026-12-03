@@ -40,13 +40,19 @@ const STAGE_SPECS := {
 	},
 }
 
+const SKY_WIDTH_SCALE := 1.4
+const SKY_MAX_SUPPORT_DEG := 9.8
+
 static func stage_spec(stage: int) -> Dictionary:
 	return STAGE_SPECS[clampi(stage, 1, 3)]
 
 
+static func sky_half_width(stage: int) -> float:
+	return deg_to_rad(float(stage_spec(stage)["width_deg"]) * 0.5 * SKY_WIDTH_SCALE)
+
+
 static func sky_support_radius(stage: int) -> float:
-	var half_width := deg_to_rad(float(stage_spec(stage)["width_deg"]) * 0.5)
-	return minf(half_width * 2.45 + 0.025, 0.72)
+	return minf(sky_half_width(stage) * 1.91 + deg_to_rad(1.5), deg_to_rad(SKY_MAX_SUPPORT_DEG))
 
 
 # Shared GLSL helpers used verbatim in both world_sky.gd and map3d_shaders.gd.
@@ -147,18 +153,30 @@ uniform float hs_spin_offset = 0.0;
 uniform int hs_quality = 2;
 uniform sampler2D hs_disc_tex : filter_linear_mipmap, repeat_enable;
 
-const float HS_OUTER_FADE_END = 0.82;
+// Only the disc needs the geodesic march. The much wider dust light and weak lens are analytic.
+const float HS_OUTER_FADE_END = 0.72;
 
 float hs_cone_extent() {
 	return sqrt(max(1.0 - hs_cos_cone * hs_cos_cone, 1e-8));
 }
 
-// Local weak-field background warp. The disc march can wrap around the hole;
-// its exit velocity is not a suitable direction for sampling a nearby sky patch.
+// Inverse point-lens map in the tangent plane. The source radius changes sign
+// inside the Einstein radius, stretching the *same* background into tangential arcs.
+// Clamp inside the opaque shadow and taper the deflection smoothly to identity.
+float hs_lens_scale(float cone_r, float shadow_r) {
+	return 1.0 - (1.81 * (1.0 - smoothstep(0.36, 0.96, cone_r))) / max(shadow_r * shadow_r, 1.0);
+}
+
 vec3 hs_background_ray(vec3 d, float cone_r, float shadow_r) {
-	float falloff = 1.0 - smoothstep(0.30, 0.91, cone_r);
-	float bend = 0.42 * falloff / (1.0 + 0.35 * shadow_r * shadow_r);
-	return normalize(mix(d, hs_dir, bend));
+	vec3 axis = hs_dir * dot(hs_dir, d);
+	return normalize(axis + (d - axis) * hs_lens_scale(cone_r, shadow_r));
+}
+
+float hs_scattered_light(float cone_r, float shadow_r, float approaching) {
+	float r = max(shadow_r - 1.0, 0.0);
+	float wings = 0.57 * exp(-r * 1.18) + 0.43 * exp(-r * r * 0.060);
+	float fade = 1.0 - smoothstep(0.42, 1.0, cone_r);
+	return wings * fade * (1.0 + 0.27 * hs_doppler * approaching) * hs_gain;
 }
 
 float hs_h2(vec2 p) {
@@ -181,7 +199,7 @@ void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
 		out vec3 emit_out, out float alpha_out) {
 	float u = clamp((r_hit - r_in) / max(r_outer - r_in, 1e-4), 0.0, 1.0);
 	float inner_edge = smoothstep(0.0, 0.055, u);
-	float outer_edge = 1.0 - smoothstep(0.56, 1.0, u);
+	float outer_edge = 1.0 - smoothstep(0.41, 1.0, u);
 	// Smooth radial envelope: hot bright inner ISCO tapering into delicate wispy outer tails
 	float radial_env = inner_edge * outer_edge * outer_edge;
 	if (radial_env < 1e-4) {
@@ -236,9 +254,9 @@ void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
 		temp_u = clamp(temp_u + lane * u * 0.12 - micro * 0.09 * (1.0 - u), 0.0, 1.0);
 	}
 	vec3 c = hs_blackbody_color(temp_u);
-	// Bloom discipline: inner ISCO hot (only approaching inner rim crosses 0.8 glow threshold),
-	// outer 60% of disc sits calmly at 0.10-0.55 linear so filaments stay razor sharp.
-	float radial_lum = mix(1.42, 0.14, pow(u, 0.68));
+	// Spread light over the wider image without painting a bright orange band.
+	// Only the hot, approaching inner rim crosses the glow threshold.
+	float radial_lum = mix(1.30, 0.10, pow(u, 0.54));
 	c *= radial_lum;
 	// Slight optical thickening when disc is viewed near edge-on
 	c *= 1.0 + 0.42 * grazing * grazing;
@@ -308,7 +326,7 @@ void hs_eval_analytic(vec2 q, float theta_shadow, float spx, float disc_t, bool 
 	float rw = max(px_norm * 1.2, 0.014);
 	float ring = hs_photon_ring_profile(b_norm - 1.015, rw, max(rw * 4.0, 0.06));
 	ring *= smoothstep(1.0, 1.0 + px_norm * 0.5, b_norm);
-	float ring_dop = 1.0 + 0.34 * hs_doppler * dop_x;
+	float ring_dop = 0.70 + 0.50 * hs_doppler * dop_x;
 	vec3 ring_col = mix(vec3(1.0, 0.88, 0.66), vec3(1.0, 0.96, 0.90), clamp(dop_x * 0.5 + 0.5, 0.0, 1.0));
 	// Front disc naturally occludes the ring where dense; shadow never hides the ring outside 1.0
 	float ring_vis = mix(1.0, trans, step(0.0, -q.y) * (1.0 - smoothstep(1.02, 1.15, r_eq)));
@@ -417,21 +435,14 @@ void hs_eval_geodesic(vec2 q, float theta_shadow, float spx, float disc_t,
 	float rh = max(px_b * 3.5, B_CRIT * 0.039);
 	float ring = hs_photon_ring_profile(b - B_CRIT * 1.008, rw, rh);
 	ring *= smoothstep(B_CRIT, B_CRIT + px_b * 0.38, b) * min(1.17, rw_old / max(rw, 1e-5));
-	float ring_dop = 1.0 + 0.36 * hs_doppler * dop_dir_x;
+	float ring_dop = 0.75 + 0.66 * hs_doppler * dop_dir_x;
 	vec3 ring_col = mix(vec3(1.0, 0.87, 0.64), vec3(1.0, 0.97, 0.91), clamp(dop_dir_x * 0.5 + 0.5, 0.0, 1.0));
 	// Bloom discipline: tiny 1.5 px peak crosses glow threshold cleanly without screen wash
 	acc += ring_col * ring * hs_ring_peak * ring_dop * hs_gain * front_occlude;
 
-	// Subtle sub-threshold atmospheric corona fading smoothly to zero well inside the cone
+	// Clear the integration cutoff even where a grazing ray finds the last disc crossing.
 	float r_cone_norm = length(q) / hs_cone_extent();
-	float corona_fade = 1.0 - smoothstep(0.25, 0.78, r_cone_norm);
-	float b_norm = b / B_CRIT;
-	float glow_r = max(b_norm - 1.0, 0.0);
-	float corona = (0.68 * exp(-glow_r * 2.0) + 0.32 * exp(-glow_r * glow_r * 1.4))
-		* corona_fade * shadow_aa * (0.014 * hs_gain);
-	acc += vec3(0.95, 0.44, 0.16) * corona * (1.0 + 0.28 * hs_doppler * dop_dir_x);
-
-	float outer_fade = 1.0 - smoothstep(0.34, HS_OUTER_FADE_END, r_cone_norm);
+	float outer_fade = 1.0 - smoothstep(0.49, HS_OUTER_FADE_END, r_cone_norm);
 	sun_col_out = acc * outer_fade;
 	bg_trans_out = mix(1.0, clamp(bg_t, 0.0, 1.0), outer_fade);
 }

@@ -393,7 +393,7 @@ func _part_heroes_4k() -> void:
 		"sky_bake_rgbah": bool(bake_hdr.get("is_rgbah", false)),
 	}
 
-	# 1. Hollow Sun stages 1, 2 and 3 at 4K native 1:1 (420x420 centre cutout + 680x520 HS3 corona check)
+	# Keep the 420x420 reference crop for brightness parity. The corona audit includes the full glow.
 	for st in [1, 2, 3]:
 		b.world.apply_sky_preview({"stage": st, "companion": "", "star_style": "STB", "quality": quality,
 			"gas_detail": true, "hs_dir_world": aim_dir, "animate_disc": false, "spin_offset": 0.0, "viewport_height": float(res.y)})
@@ -401,7 +401,7 @@ func _part_heroes_4k() -> void:
 		_assert_free_pose(b, pose, "hs%d" % st)
 		_save_shot(_crop_center(full, 420, 420), "hs%d_crop_4k.png" % st, true)
 		if st == 3:
-			_save_shot(_crop_center(full, 680, 520), "hs3_corona_4k.png", true)
+			_save_shot(_crop_center(full, 1140, 1140), "hs3_corona_4k.png", true)
 
 	# All three exports use the same live P1 placement and veil. The 12-degree diagnostic FOV
 	# resolves the small spiral at 4K so the 512 export cannot hide behind screen downsampling.
@@ -838,7 +838,8 @@ static func _battle_hud_clear(b, footprint: Rect2) -> bool:
 	return true
 
 
-static func _aim_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, radius: float) -> Rect2:
+static func _aim_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, radius: float,
+		first_clear := false, board_outline := PackedVector3Array()) -> Rect2:
 	# Orbit the camera, never move the landmark. Pick the HUD-safe pose closest to the
 	# normal pitch, favoring sky above the board. The close shot stays at the real min radius.
 	_aim_rig(b, cam_r, focus)
@@ -847,19 +848,22 @@ static func _aim_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, rad
 	var size := cam.get_viewport().get_visible_rect().size
 	var a0 := atan2(dir.z, -dir.x)
 	var start_pitch: float = b.cam.b
-	var fit_pitch := PI * 0.5 + asin(dir.y) - deg_to_rad(13.0)
+	var fit_pitch := PI * 0.5 + asin(dir.y) - deg_to_rad(8.0)
+	# A shallow look-dev orbit can include the whole glow without looking up from below the board.
+	var max_pitch := 1.54 if radius < SKY.NEBULA_HERO_RADIUS_DEG else 1.36
 	var is_hero := radius < SKY.NEBULA_HERO_RADIUS_DEG
-	var check_board := cam_r >= 100.0 and is_hero
-	var outline := _board_outline(b.board) if check_board else PackedVector3Array()
+	var outline := board_outline
+	if is_hero and outline.is_empty():
+		outline = _board_outline(b.board)
 	var home: Vector3 = b.cam.t
 	var targets: Array[Vector3] = [home]
-	if check_board:
+	if is_hero and cam_r >= 100.0:
 		var right := dir.cross(Vector3.UP).normalized()
 		for slide: float in [0.0, -28.0, 28.0, -40.0, 40.0]:
 			for lift: float in [10.0, 20.0, 30.0]:
 				targets.append(home + right * slide + Vector3.UP * lift)
 	elif is_hero:
-		for lift: float in [-6.0, 6.0, -10.0, 10.0]:
+		for lift: float in [-6.0, 6.0, -10.0, 10.0, 16.0, 22.0, 30.0]:
 			targets.append(home + Vector3.UP * lift)
 		for ship in b.views.values():
 			targets.append(ship.position + Vector3.UP * 3.0)
@@ -874,14 +878,14 @@ static func _aim_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, rad
 		b.cam.t = target
 		for pitch: float in [start_pitch, fit_pitch, fit_pitch + 0.055, fit_pitch - 0.055, fit_pitch + 0.11,
 				fit_pitch - 0.11, fit_pitch - 0.17, 1.36]:
-			b.cam.b = clampf(pitch, 0.05, 1.36)
+			b.cam.b = clampf(pitch, 0.05, max_pitch)
 			for turn: float in [0.0, -0.13, 0.13, -0.25, 0.25, -0.36, 0.36, -0.43, 0.43, -0.50, 0.50]:
 				b.cam.a = a0 + turn
 				b.cam.snap()
 				var footprint := _hero_footprint(cam, dir, radius)
 				if not _hud_clear(footprint, safe):
 					continue
-				if check_board and not _board_clear(cam, footprint, outline):
+				if is_hero and not _board_clear(cam, footprint, outline):
 					continue
 				var eye := cam.global_position
 				var planet_delta: Vector3 = b.world._planet_pos - eye
@@ -895,6 +899,8 @@ static func _aim_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, rad
 						b._ship_plates(size, Vector2(-1000.0, -1000.0), true)
 						if not _battle_hud_clear(b, footprint):
 							continue
+					if first_clear:
+						return footprint
 					best_score = score
 					best = footprint
 					best_pose = Vector2(b.cam.a, b.cam.b)
@@ -1071,9 +1077,9 @@ func _part_spread_1080(context := false) -> void:
 			var img := await _capture_img(18)
 			var footprint := _hero_footprint(b.cam, dir, view[3])
 			var camera := int(view[1])
-			var board_clear := camera == 170 and _board_clear(b.cam, footprint, outline)
+			var board_clear := hero != "bank" and _board_clear(b.cam, footprint, outline)
 			if not _hud_clear(footprint, b.hud.battle_frame(true)) or (hero != "bank"
-					and ((camera == 170 and not board_clear) or not _battle_hud_clear(b, footprint))):
+					and (not board_clear or not _battle_hud_clear(b, footprint))):
 				printerr("r512_lookdev: HUD or board crossed ", hero, " at camera ", camera, " seed ", battle_seed)
 				_capture_failed = true
 				return

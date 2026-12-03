@@ -441,7 +441,7 @@ uniform float seed = 0.0;
 uniform float star_k = 1.0;
 uniform float star_floor = 0.15;   // E18/BD8: brightness of a star seen through the nebula body (0.0 in ST-B / RULEBOOK 10.11)
 #ifdef SKY_LOOKDEV
-uniform float star_style = 0.0;    // 0: legacy stars, 1: ST-B tight Airy core + 45-deg spikes + band sparkle
+uniform float star_style = 0.0;    // 0: legacy stars, 1: ST-B pinpoints with a wide magnitude range
 uniform float star_px_scale = 1.0; // live 1080 / viewport_h scale (1.0 at 1080p, 0.5 at 4K)
 uniform float gas_detail_k = 0.0;  // Fidelity upgrade 4: visible-pass high-frequency gas detail (0 on Low/cubemap)
 uniform int gas_detail_octs = 1;
@@ -520,14 +520,22 @@ vec3 preview_veil_field(vec3 p) {
 }
 
 // Broad, low-contrast folds tint and veil what's already in the baked nebula.
-void preview_veil(vec3 d, float bank, float veil, float sun_light, out vec3 gas, out float trans, out float cluster) {
+void preview_veil(vec3 d, float bank, float veil, float sun_light, float sun_shadow_r,
+		out vec3 gas, out float trans, out float cluster) {
 	vec3 p = d * 21.0 + vec3(seed * 0.13, 8.7, 4.3);
 	vec3 field = preview_veil_field(p);
 	float body = bank + veil;
-	trans = exp(-(0.11 + 0.34 * field.z) * (0.85 * bank + 0.82 * veil + 0.27 * sun_light));
+	trans = exp(-(0.11 + 0.34 * field.z) * (0.85 * bank + 0.82 * veil));
 	vec3 tint = mix(vec3(0.027, 0.040, 0.059), vec3(0.052, 0.034, 0.047), 0.17 + 0.65 * field.y);
 	gas = tint * body * (0.16 + 0.50 * field.x) * mix(0.72, 1.0, trans);
-	gas += field.x * sun_light * vec3(0.0011, 0.00058, 0.00030);
+	if (sun_light > 0.0) {
+		// A patchy near dust sheet dims both disc and background. Only the diffuse gas scatters
+		// warm light forward, and the clear sightline into the shadow stays ink black.
+		float lane = smoothstep(0.43, 0.73, field.z);
+		trans *= exp(-(0.075 + 0.72 * lane) * sun_light);
+		float scatter = (0.08 + 0.92 * field.x) * (1.0 - 0.66 * lane);
+		gas += vec3(0.054, 0.023, 0.0095) * scatter * sun_light * smoothstep(1.03, 1.75, sun_shadow_r);
+	}
 	cluster = clamp((0.28 + 0.48 * field.x) * (bank + 0.40 * veil), 0.0, 1.0);
 }
 
@@ -545,48 +553,33 @@ vec3 temp_col(float h) {
 #ifdef SKY_LOOKDEV
 vec3 temp_col_stb(float h) {
 	// Grounded B/A/F/G/K/M spectral spread for ST-B: crisp ice-blue through pure white and solar gold to rare amber-red.
-	vec3 b_star = vec3(0.60, 0.78, 1.00);
+	vec3 b_star = vec3(0.74, 0.86, 1.00);
 	vec3 a_star = vec3(0.95, 0.97, 1.00);
 	vec3 g_star = vec3(1.00, 0.89, 0.66);
-	vec3 k_star = vec3(1.00, 0.68, 0.40);
-	vec3 m_star = vec3(1.00, 0.48, 0.30);
+	vec3 k_star = vec3(1.00, 0.79, 0.56);
+	vec3 m_star = vec3(1.00, 0.65, 0.43);
 	if (h < 0.22) return mix(b_star, a_star, h / 0.22);
 	if (h < 0.62) return mix(a_star, g_star, (h - 0.22) / 0.40);
 	if (h < 0.90) return mix(g_star, k_star, (h - 0.62) / 0.28);
 	return mix(k_star, m_star, (h - 0.90) / 0.10);
 }
 
-// Analytic 45-degree 4-point diffraction spikes in tangent plane of star direction sp.
-float stb_spikes(vec3 diff, vec3 sp, float spx, float m) {
-	vec3 ref_up = abs(sp.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-	vec3 tx = normalize(cross(ref_up, sp));
-	vec3 ty = cross(sp, tx);
-	// 45-degree rotated diagonal axes (avoids UI crosshair / scanline look)
-	vec3 d1 = (tx + ty) * 0.70710678;
-	vec3 d2 = (ty - tx) * 0.70710678;
-	float u = abs(dot(diff, d1));
-	float v = abs(dot(diff, d2));
-	float sw = spx * 0.48;
-	float slen = spx * (5.5 + 15.0 * m);
-	return exp(-u / sw) * exp(-v / slen) + exp(-v / sw) * exp(-u / slen);
-}
-
 #endif
 
 // one layer of stars: one candidate per cell of a 3D grid laid over the sphere; a star is kept if its hash clears thr
-vec3 star_layer(vec3 d, float scale, float thr, float gain, float dens, bool hero_spikes) {
+vec3 star_layer(vec3 d, float scale, float thr, float gain, float dens) {
 	vec3 p = d * scale;
 	vec3 base = floor(p - 0.5);
 	vec3 acc = vec3(0.0);
 #ifdef SKY_LOOKDEV
 	float spx = px * star_px_scale;
+	if (star_style >= 0.5) thr -= 0.0025; // Add faint pinpoints without another full-screen search.
 #endif
 	for (int i = 0; i < 8; i++) {
 		vec3 cell = base + vec3(float(i & 1), float((i >> 1) & 1), float((i >> 2) & 1));
 		vec3 h = sh33(cell + seed);
 		if (h.x < thr - dens) continue;
 		vec3 sp = normalize(cell + 0.25 + h.zyx * 0.5);
-		vec3 diff = d - sp;
 		float ang = safe_ang(sp, d);
 		float u_mag = clamp((h.x - (thr - dens)) / max(1.0 - thr + dens, 1e-4), 0.0, 1.0);
 #ifdef SKY_LOOKDEV
@@ -599,28 +592,16 @@ vec3 star_layer(vec3 d, float scale, float thr, float gain, float dens, bool her
 		}
 #ifdef SKY_LOOKDEV
 		else {
-			float m = pow(u_mag, 4.0);
-			// Tight optical Airy core sized in live screen pixels (crisp 1-1.5 px pinpoints at 1080p and 4K)
-			float sig_c = spx * (0.42 + 0.24 * m);
+			float m = pow(u_mag, 5.0);
+			float sig_c = spx * (0.49 + 0.18 * m);
 			float core = exp(-ang * ang / (sig_c * sig_c));
-			float sig_h = spx * (1.35 + 2.3 * m);
-			float halo = exp(-ang * ang / (sig_h * sig_h)) * (0.18 * m * m);
+			float shoulder = 0.032 * m * m * exp(-ang * ang / (1.75 * spx * spx));
 			vec3 sc = temp_col_stb(sh31(cell * 1.7 + 3.0));
-			float lum = gain * (0.09 + 3.4 * m);
-			vec3 contrib = sc * (core + halo) * lum;
-			// ST-B 45-degree diffraction spikes on top hero stars only (zero texture reads, razor sharp at 4K)
-			// The 8-cell search includes this candidate while p is in cell + [-0.5, 1.5).
-			// Fade at that exact boundary as well as capping the angular reach.
+			float lum = gain * (0.054 + 3.4 * m);
+			// Smoothly hand off the footprint at the boundary of the eight-cell search.
 			vec3 edge = vec3(1.0) - abs(p - cell - 0.5);
 			float neighbourhood = smoothstep(0.0, 0.20, min(edge.x, min(edge.y, edge.z)));
-			float reach = min(spx * 14.0, 0.42 / scale);
-			float cell_fade = 1.0 - smoothstep(0.65 * reach, reach, ang);
-			if (hero_spikes && m > 0.28 && ang < reach) {
-				float spk = stb_spikes(diff, sp, spx, m);
-				float sw_k = smoothstep(0.28, 0.65, m) * 0.34 * gain;
-				contrib += mix(sc, vec3(1.0, 0.98, 0.95), 0.35) * spk * sw_k * cell_fade;
-			}
-			acc += contrib * neighbourhood;
+			acc += sc * (core + shoulder) * lum * neighbourhood;
 		}
 #endif
 	}
@@ -635,6 +616,7 @@ void sky() {
 	vec3 hs_col = vec3(0.0);
 	float hs_bg_trans = 1.0;
 	float hs_light = 0.0;
+	float hs_shadow_r = 0.0;
 
 	// Fidelity upgrade 1 & 6: Cone-culled Hollow Sun sky-shader layer (geodesic on High/Max, analytic on Low/cubemap)
 	if (hs_enabled > 0.5 && dot(d, hs_dir) > hs_cos_cone) {
@@ -642,10 +624,11 @@ void sky() {
 		float h_radius = length(hq) / hs_cone_extent();
 		float theta_shadow = hs_ang / max(hs_r_out, 1.0);
 		float disc_t = AT_CUBEMAP_PASS ? 0.0 : (hs_spin_offset + scene_t * hs_spin_speed);
-		// All background layers share this bounded ray. No ray can leave the Sun cone.
+		hs_shadow_r = length(hq) / max(theta_shadow, 1e-5);
+		// Gas and point stars share the same source ray. Foreground dust is not deflected.
 		if (!AT_CUBEMAP_PASS) {
-			d_sample = hs_background_ray(d, h_radius, length(hq) / max(theta_shadow, 1e-5));
-			hs_light = (1.0 - smoothstep(0.10, 0.96, h_radius)) * hs_gain;
+			d_sample = hs_background_ray(d, h_radius, hs_shadow_r);
+			hs_light = hs_scattered_light(h_radius, hs_shadow_r, hq.x / max(length(hq), 1e-5));
 		}
 		if (AT_CUBEMAP_PASS || hs_quality <= 0) {
 			hs_eval_analytic(hq, theta_shadow, spx, disc_t, AT_CUBEMAP_PASS, hs_col, hs_bg_trans);
@@ -691,11 +674,11 @@ void sky() {
 		vec3 g = pow(max(t.rgb, vec3(0.0)), vec3(2.2)) * neb_gain * mood_gain;
 #ifdef SKY_LOOKDEV
 		// Light falls on gas that is already there, not on a circular overlay in empty sky.
-		g *= vec3(1.0) + hs_light * vec3(0.50, 0.23, 0.06);
+		float gas_lum = dot(g, vec3(0.299, 0.587, 0.114));
+		g += hs_light * min(gas_lum, 0.09) * vec3(1.10, 0.43, 0.12);
 		// Fidelity upgrade 4: visible-pass procedural gas detail (restores 4K crispness without bigger bake)
 		if (!AT_CUBEMAP_PASS && gas_detail_k > 0.001) {
-			float glum = dot(g, vec3(0.299, 0.587, 0.114));
-			float gmask = smoothstep(0.012, 0.14, glum);
+			float gmask = smoothstep(0.012, 0.14, gas_lum);
 			if (gmask > 0.001) {
 				float n1 = gas_vn3(d_sample * 34.0 + seed * 0.17) - 0.5;
 				float det = n1;
@@ -726,7 +709,7 @@ void sky() {
 		float veil = smoothstep(0.978148, 0.999391, dot(d, gal_dir)) * 0.37; // 12..2 degrees
 		if (bank + veil + hs_light > 0.0) {
 			// Foreground atmosphere and dust follow the camera ray, not the lensed ray.
-			preview_veil(d, bank, veil, hs_light, near_gas, near_trans, embedded);
+			preview_veil(d, bank, veil, hs_light, hs_shadow_r, near_gas, near_trans, embedded);
 		}
 	}
 	float gal_pass = AT_CUBEMAP_PASS ? 0.45 : 1.0;
@@ -743,9 +726,9 @@ void sky() {
 		float y = dot(d_sample, band_n);
 		float yb = y / 0.25;   // signed: square by hand, never pow() (undefined for a negative base)
 		float bd = exp(-yb * yb) * band;
-		vec3 st = star_layer(d_sample, 120.0, 0.955, 1.0, bd * 0.03, true)
-			+ star_layer(d_sample, 300.0, 0.985, 0.55, bd * 0.012, false)
-			+ star_layer(d_sample, 650.0, 0.994, 0.35, bd * 0.004, false);
+		vec3 st = star_layer(d_sample, 120.0, 0.955, 1.0, bd * 0.03)
+			+ star_layer(d_sample, 300.0, 0.985, 0.55, bd * 0.012)
+			+ star_layer(d_sample, 650.0, 0.994, 0.35, bd * 0.004);
 		float gal_star_trans = 1.0;
 #ifdef SKY_LOOKDEV
 		gal_star_trans = 1.0 - gal_alpha;
@@ -753,10 +736,10 @@ void sky() {
 			// Emphasise the tilted galactic band through brightness and gated micro star-dust
 			st *= 1.0 + 0.38 * bd;
 			if (bd > 0.14) {
-				st += star_layer(d_sample, 1080.0, 0.9955, 0.12, bd * 0.003, false) * smoothstep(0.14, 0.45, bd);
+				st += star_layer(d_sample, 1080.0, 0.9955, 0.12, bd * 0.003) * smoothstep(0.14, 0.45, bd);
 			}
 			if (embedded > 0.08) {
-				near_gas += star_layer(d, 410.0, 0.994, 0.36, 0.0, false) * embedded * mix(near_trans, 1.0, 0.5) * star_k;
+				near_gas += star_layer(d, 410.0, 0.994, 0.36, 0.0) * embedded * mix(near_trans, 1.0, 0.5) * star_k;
 			}
 		}
 #endif
@@ -779,9 +762,9 @@ void sky() {
 			}
 #ifdef SKY_LOOKDEV
 			else {
-				float lc = exp(-a * a / (spx * spx * 1.15)) * 3.6 + exp(-a * a / (spx * spx * 18.0)) * 0.22 + 0.00018 / (0.00025 + a * a) * 0.035;
-				float lspk = a < spx * 14.0 ? stb_spikes(d_sample - ld, ld, spx, 0.65) * 0.26 * (1.0 - smoothstep(spx * 9.0, spx * 14.0, a)) : 0.0;
-				col += lamp_col[k] * lamp[k].w * (lc + lspk);
+				float a_px = a / spx;
+				float lc = 3.6 * exp(-a_px * a_px / 0.54) + 0.11 * exp(-a_px * a_px / 1.8);
+				col += lamp_col[k] * lamp[k].w * lc;
 			}
 #endif
 		}
@@ -866,7 +849,7 @@ static func galaxies(s: Dictionary) -> Array:
 # hero silhouettes have room between them even across the 45-degree camera's 16:9 diagonal.
 const SKY_SALT := 5122662
 const MIN_HERO_SEPARATION := PI * 0.5
-const SUN_HERO_RADIUS_DEG := 6.0
+const SUN_HERO_RADIUS_DEG := HS.SKY_MAX_SUPPORT_DEG
 const GALAXY_HERO_RADIUS_DEG := 5.0
 const GALAXY_VEIL_RADIUS_DEG := 12.0
 const NEBULA_HERO_RADIUS_DEG := 14.0
@@ -917,9 +900,9 @@ static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
 		bank_world = _dir_from_az_el(feature_bearing + bank_offset, bank_elevation)
 	var bank_bearing := feature_bearing + bank_offset
 	var side := -1.0 if rng.randf() < 0.5 else 1.0
-	# Keep the silhouettes near the horizon but above the far edge of a battle board.
-	var hs_world := _dir_from_az_el(bank_bearing + side * rng.randf_range(117.0, 123.0), rng.randf_range(-3.0, 0.0))
-	var gal_world := _dir_from_az_el(bank_bearing - side * rng.randf_range(117.0, 123.0), rng.randf_range(1.0, 3.0))
+	# Reserve a band above the far edge of the board for the Sun's full glow.
+	var hs_world := _dir_from_az_el(bank_bearing + side * rng.randf_range(117.0, 123.0), rng.randf_range(7.0, 9.0))
+	var gal_world := _dir_from_az_el(bank_bearing - side * rng.randf_range(117.0, 123.0), rng.randf_range(11.0, 13.0))
 	var forced_sun: Vector3 = preview["hs_dir_world"] if preview.get("hs_dir_world") is Vector3 else Vector3.ZERO
 	var forced_gal: Vector3 = preview["gal_dir_world"] if preview.get("gal_dir_world") is Vector3 else Vector3.ZERO
 	if not forced_sun.is_zero_approx():

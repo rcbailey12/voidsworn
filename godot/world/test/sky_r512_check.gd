@@ -12,6 +12,18 @@ const BAKE := preload("res://world/world_bake.gd")
 const MAP_SH := preload("res://ui/campaign/map3d_shaders.gd")
 const MAP_SYS := preload("res://ui/campaign/map3d_system.gd")
 const CAMERA_RIG := preload("res://render/camera_rig.gd")
+const HUD := preload("res://ui/battle/hud.gd")
+const BOARD := preload("res://render/board.gd")
+
+class LayoutBattle:
+	var cam: Camera3D
+	var hud: CanvasLayer
+	var board: Node3D
+	var world := {"_planet_pos": Vector3.ZERO, "_planet_R": 0.0}
+	var views := {}
+	# The live capture also tests moving ship plates. This fixture tests the real fixed panels.
+	func _ship_plates(_size: Vector2, _pointer: Vector2, _show: bool) -> void:
+		pass
 
 class ShaderErrorLogger extends Logger:
 	var count := 0
@@ -362,7 +374,8 @@ func _check_shaders_and_assets() -> void:
 	_check(_compiles(SKY.SKY), "production SKY compiles with 0 shader errors")
 	_check(_compiles(SKY.SKY_PREVIEW), "SKY_LOOKDEV variant compiles with 0 shader errors")
 	_check(SKY.SKY_PREVIEW.contains("d_sample = hs_background_ray(d,")
-		and SKY.SKY_PREVIEW.contains("normalize(mix(d, hs_dir, bend))")
+		and SKY.SKY_PREVIEW.contains("normalize(axis + (d - axis) * hs_lens_scale(cone_r, shadow_r))")
+		and SKY.SKY_PREVIEW.contains("st = star_layer(d_sample,")
 		and SKY.SKY_PREVIEW.contains("dot(d, gal_dir) > gal_cos_cone")
 		and not SKY.SKY_PREVIEW.contains("dot(d_sample, gal_dir) > gal_cos_cone"),
 		"background warp stays local and cannot sample the distant P1 plate")
@@ -371,6 +384,9 @@ func _check_shaders_and_assets() -> void:
 		and SKY.SKY_PREVIEW.contains("vec3 field = preview_veil_field(p);")
 		and SKY.SKY_PREVIEW.find("col = col * near_trans + near_gas;") > SKY.SKY_PREVIEW.find("col = col * hs_bg_trans"),
 		"unbent foreground gas overlays the disc and is off in the Gas Detail A/B")
+	_check(not SKY.SKY_PREVIEW.contains("stb_spikes(") and SKY.SKY_PREVIEW.contains("float m = pow(u_mag, 5.0);")
+		and SKY.SKY_PREVIEW.contains("float shoulder = 0.032 * m * m"),
+		"ST-B keeps round pinpoints with a faint majority and very small bright-star shoulders")
 	var prod_uniforms := _shader_uniforms(SKY.SKY)
 	var preview_uniforms := _shader_uniforms(SKY.SKY_PREVIEW)
 	for pname in ["hs_enabled", "gal_tex", "gas_detail_k", "nebula_bank_dir", "star_style", "cubemap_probe_encode", "cubemap_probe_rev"]:
@@ -705,6 +721,88 @@ func _check_seeded_dome() -> void:
 	camera.queue_free()
 
 
+func _check_seeded_hud() -> void:
+	# Real rescaled HUD and real scenario hexes, without loading meshes or using a GPU.
+	var api := SHOTS.API.new()
+	var load_error := api.load_rules()
+	_check(load_error.is_empty(), "layout fixture loads the real battle rules")
+	if not load_error.is_empty():
+		return
+	api.new_battle_scenario({"seed": 2662, "sector": 2, "admiral": "vex",
+		"fleet": ["penitent", "harrow", "warden", "warden"], "enemies": ["d_harvester", "d_jackal", "d_scythe"],
+		"fac": "deathless", "obj": "rout", "shape": "open", "map": "storm", "dep": "line", "kind": "battle", "node": 7}, 2662)
+	var fixture := LayoutBattle.new()
+	fixture.board = BOARD.new()
+	fixture.board.cells = api.view()["hexes"]
+	var board_bounds := AABB(fixture.board.hex_world(fixture.board.cells[0].q, fixture.board.cells[0].r), Vector3.ZERO)
+	for cell in fixture.board.cells:
+		board_bounds = board_bounds.expand(fixture.board.hex_world(cell.q, cell.r))
+	fixture.board.ox = -board_bounds.get_center().x
+	fixture.board.oz = -board_bounds.get_center().z
+	var outline := SHOTS._board_outline(fixture.board)
+	fixture.board.free()
+	var tested := 0
+	var first_failure := ""
+	for size in [Vector2i(1920, 1080), Vector2i(2560, 1440)]:
+		var vp := SubViewport.new()
+		vp.size = size
+		root.add_child(vp)
+		fixture.cam = CAMERA_RIG.new()
+		fixture.cam.input_enabled = false
+		vp.add_child(fixture.cam)
+		fixture.hud = HUD.new()
+		vp.add_child(fixture.hud)
+		fixture.hud.set_top(1, "Planning", "Rout", "End turn", true, false, false)
+		fixture.hud.set_legend("Storm", "", [["Ion storm", "#84b9e9"], ["Nebula", "#a084b9"], ["Asteroids", "#b8a98d"]])
+		fixture.hud.toggle_log()
+		await process_frame
+		await process_frame
+		var safe: Dictionary = fixture.hud.battle_frame(true)
+		var panels: Array = fixture.hud.hud_blockers()
+		_check(vp.get_visible_rect().size == Vector2(size) and panels.has(fixture.hud.legend.get_global_rect())
+			and panels.has(fixture.hud.log_panel.get_global_rect())
+			and (safe["area"] as Rect2).end.y <= fixture.hud.ledger.sheet_r.position.y,
+			"%dp uses real terrain key, open log, and orders/button shelf rects" % size.y)
+		for sd in range(2500, 2800):
+			var setting := SKY.setting({"rock": "stone", "planet": 4}, "deathless", "storm", false, sd)
+			var planet := Basis(Vector3.UP, setting["yaw"]) * SKY._dir_from_az_el(-27.0 if sd % 2 == 0 else 27.0, -11.0)
+			fixture.world = {"_planet_pos": planet * WORLD.DIST, "_planet_R": WORLD.DIST * sin(0.14)}
+			var dome := SKY.place_landmarks(sd, setting, setting["yaw"], planet, 0.14)
+			for radius: float in [170.0, 26.0]:
+				var focus := Vector3(0.0, 3.0, 34.0) if radius == 26.0 else Vector3(0.0, 3.0, 0.0)
+				for hero in [["hs_world", SKY.SUN_HERO_RADIUS_DEG], ["gal_world", SKY.GALAXY_HERO_RADIUS_DEG]]:
+					var ray: Vector3 = dome[hero[0]]
+					var frame := SHOTS._aim_preview_hero(fixture, radius, focus, ray, hero[1], true, outline)
+					var clear := SHOTS._hud_clear(frame, safe) and SHOTS._board_clear(fixture.cam, frame, outline)
+					if clear:
+						tested += 1
+					elif first_failure.is_empty():
+						first_failure = " first failure at %dp, seed %d, cam %d, %s" % [size.y, sd, int(radius), hero[0]]
+		vp.free()
+	_check(tested == 2400 and deg_to_rad(SKY.SUN_HERO_RADIUS_DEG) >= HS.sky_support_radius(3),
+		"Sun including full glow and P1 clear the HUD and board at both radii (%d/2400 poses)%s" % [tested, first_failure])
+
+
+func _check_lens_profile() -> void:
+	# Evaluate the return expression from the shader itself, not a separate approximation.
+	var expression := Expression.new()
+	var declaration := "float hs_lens_scale(float cone_r, float shadow_r) {\n\treturn "
+	var body := HS.SKY_HOLLOW_SUN.get_slice(declaration, 1).get_slice(";", 0)
+	var parsed := expression.parse(body, ["cone_r", "shadow_r"]) == OK
+	_check(parsed, "point-lens scale is sampled from the actual sky shader")
+	if not parsed:
+		return
+	var inside: float = expression.execute([0.13, 1.0])
+	var critical: float = expression.execute([0.17, sqrt(1.81)])
+	var outside: float = expression.execute([0.23, 1.8])
+	var edge: float = expression.execute([0.96, 7.0])
+	var near_edge: float = expression.execute([0.959, 7.0])
+	_check(inside < -0.5 and absf(critical) < 1e-5 and outside > 0.3 and outside < 0.6,
+		"background rays invert just outside the shadow and stretch tangentially through an Einstein ring")
+	_check(is_equal_approx(edge, 1.0) and absf(near_edge - edge) < 0.00001,
+		"background lens rejoins the unbent sky smoothly before the glow boundary")
+
+
 # Headless Godot cannot read sky pixels. Run the scalar/vector math from the actual shader field on the CPU,
 # using the same value noise kernel. Keep the cone falloff out of the measurement so it cannot hide a grid.
 func _veil_sampler(body: String) -> Callable:
@@ -874,6 +972,8 @@ func _run() -> void:
 	_check_capture_negatives()
 	_check_capture_pitch()
 	_check_seeded_dome()
+	await _check_seeded_hud()
+	_check_lens_profile()
 	_check_veil_periodicity()
 	_check_banding_1502()
 	_check_shaders_and_assets()

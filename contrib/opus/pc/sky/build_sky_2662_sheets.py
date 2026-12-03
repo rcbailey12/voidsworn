@@ -291,7 +291,7 @@ def spread_layouts(receipt: dict) -> list:
     return layouts
 
 
-def context_frames(receipt: dict, spread: list) -> list:
+def context_frames(receipt: dict, spread: list, require_close_board: bool = False) -> list:
     layouts = receipt.get("layouts")
     if not isinstance(layouts, list) or tuple(_as_dict(row).get("seed") for row in layouts) != SPREAD_SEEDS:
         raise ValueError("Sheet H requires all three battle seeds")
@@ -305,7 +305,7 @@ def context_frames(receipt: dict, spread: list) -> list:
                 expected = f"spread_{seed}_{key}.png"
                 view = _as_dict(entry.get("view"))
                 if (view.get("file") != expected or view.get("camera") != camera or view.get("hud_clear") is not True
-                        or (camera == 170 and entry.get("board_clear") is not True)
+                        or ((camera == 170 or require_close_board) and entry.get("board_clear") is not True)
                         or entry.get("size") != list(CONTEXT_SIZE) or view.get("dir") != dome["views"][tag]["dir"]):
                     raise ValueError(f"Sheet H requires an unobstructed, native battle frame: {expected}")
                 results.append((seed, label, camera, view["file"], f"sheet_H_{seed}_{key}.png"))
@@ -553,6 +553,7 @@ def run_self_test() -> None:
                                           camera=camera), "size": list(CONTEXT_SIZE), "board_clear": True}
         for tag, _ in CONTEXT_VIEWS for camera in (170, 26)}} for row in spread]}
     assert len(context_frames(context, spread)) == 12
+    assert len(context_frames(context, spread, require_close_board=True)) == 12
     for key, value in (("size", [520, 292]), ("board_clear", False), ("view", {})):
         broken = json.loads(json.dumps(context))
         broken["layouts"][0]["frames"]["hs_c170"][key] = value
@@ -562,6 +563,14 @@ def run_self_test() -> None:
             pass
         else:
             raise AssertionError(f"Sheet H accepted bad {key}")
+    broken = json.loads(json.dumps(context))
+    broken["layouts"][0]["frames"]["hs_c26"]["board_clear"] = False
+    try:
+        context_frames(broken, spread, require_close_board=True)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Run 11 Sheet H accepted a board crossing at Cam 26")
     assert hs3_mean_linear_luma(Image.new("RGB", (420, 420), (70, 70, 70))) < RUN7_HS3_MEAN_LINEAR_LUMA
     assert hs3_mean_linear_luma(Image.new("RGB", (420, 420), (80, 80, 80))) > RUN7_HS3_MEAN_LINEAR_LUMA
 
@@ -755,7 +764,7 @@ def main() -> None:
     candidate = verify(a.raw_dir / "hs3_crop_4k.png")["source_commit"]
     run_label = f"RUN {a.run} / LOOK-DEV | {candidate[:12]}"
     layouts = spread_layouts(read_receipt(a.raw_dir / "spread_1080.json")) if a.run >= 8 else []
-    context = context_frames(read_receipt(a.raw_dir / "context_1080.json"), layouts) if a.run >= 9 else []
+    context = context_frames(read_receipt(a.raw_dir / "context_1080.json"), layouts, a.run >= 11) if a.run >= 9 else []
 
     meta4k = json.loads((a.raw_dir / "heroes_4k_meta.json").read_text(encoding="utf-8"))
     t1080 = json.loads((a.raw_dir / "timing_1920x1080.json").read_text(encoding="utf-8"))
@@ -785,9 +794,9 @@ def main() -> None:
     hs3_patch = [math.inf] * 3
     hs3_luma = math.inf
     a_items = [
-        ("HS1 (1.5 deg, 4K 1:1)", "hs1_crop_4k.png", False),
-        ("HS2 (3.5 deg, 4K 1:1)", "hs2_crop_4k.png", False),
-        ("HS3 (7.8 deg, 4K 1:1)", "hs3_crop_4k.png", False),
+        ("HS1 (4K 1:1)", "hs1_crop_4k.png", False),
+        ("HS2 (4K 1:1)", "hs2_crop_4k.png", False),
+        ("HS3 (4K 1:1)", "hs3_crop_4k.png", False),
         ("P1 Spiral (2048, 4K source)", "p1_2048_crop_4k.png", False),
         ("HS3 Corona x12 Contrast", "hs3_corona_4k.png", True),
     ]

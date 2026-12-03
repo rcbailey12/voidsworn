@@ -727,7 +727,7 @@ func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 
 	if show_sun:
 		var sp := HS_SKY.stage_spec(stage)
-		var hs_ang := deg_to_rad(float(sp["width_deg"]) * 0.5)
+		var hs_ang := HS_SKY.sky_half_width(stage)
 		var hs_cone := HS_SKY.sky_support_radius(stage)
 		var spin_s := 0.0 if (low or reduce_motion or not bool(cfg.get("animate_disc", true))) else float(sp["spin_speed"])
 		_sky_mat.set_shader_parameter("hs_enabled", 1.0)
