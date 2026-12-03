@@ -399,12 +399,27 @@ def compare_banding_metrics(before_doc: dict, after_doc: dict, after_format=GODO
 
 
 def save_sheet(pictures, verify, sheet: Image.Image, out_path: Path, sources: list, min_y: int) -> Path:
+    """Save with the provenance strip clear of every drawn pixel. The content bottom is measured from the sheet
+    itself (min_y is only a floor). If the strip would cover content, the content is scaled down to fit above it
+    rather than failing the whole compose step (sky r7 lost sheets B and E to hand-guessed min_y values)."""
     if sheet.height > 720:
         raise ValueError(f"Sheet {out_path.name} height {sheet.height} exceeds 720 px limit")
+    bg = sheet.getpixel((sheet.width - 1, sheet.height - 1))
+    rows = np.where((np.asarray(sheet.convert("RGB")) != np.array(bg[:3])).any(axis=(1, 2)))[0]
+    bottom = max(min_y if rows.size == 0 else int(rows[-1]) + 1, 1)
     pictures.save(sheet, out_path, sources=sources, quality=95)
-    meta = verify(out_path)
-    if meta["stamp_box"][1] < min_y:
+    top = int(verify(out_path)["stamp_box"][1])
+    if top >= bottom:
+        return out_path
+    fit_h = top - 4
+    scale = fit_h / bottom
+    content = sheet.crop((0, 0, sheet.width, bottom)).resize((max(1, int(sheet.width * scale)), fit_h), Image.LANCZOS)
+    fitted = Image.new("RGB", sheet.size, bg[:3])
+    fitted.paste(content, ((sheet.width - content.width) // 2, 0))
+    pictures.save(fitted, out_path, sources=sources, quality=95)
+    if int(verify(out_path)["stamp_box"][1]) < fit_h:
         raise ValueError(f"Provenance footer covers content in {out_path.name}")
+    print(f"{out_path.name}: content scaled to {scale:.3f} to clear the provenance strip")
     return out_path
 
 
