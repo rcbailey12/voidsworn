@@ -81,6 +81,7 @@ func _play(cls: String, size: float, on: bool, skip_at := -1.0, flagship := fals
 	var checked_core := false
 	while real_t < 5.0:
 		fx.step(1.0 / 60.0)
+		await process_frame
 		real_t += 1.0 / 60.0
 		if capital and not checked_jolt and real_t >= 0.9:
 			checked_jolt = true
@@ -199,6 +200,7 @@ func _late_cut(stall_through_deadline: bool, release_past_deadline := false, fla
 	while fx.now < nominal + 0.15:
 		fx.step(1.0 / 60.0)
 		early = early or fx._death_slow_left > 0.0
+		await process_frame
 	_check(not early and _core_picture(fx) < 0.0, "a blocked cut has neither the nominal core nor an early slow beat")
 	# Let the old wall-clock hold expire while the actual split is still pending.
 	await create_timer(nominal + 0.9).timeout

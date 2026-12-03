@@ -4,7 +4,8 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # faction_looks.json "death". A box cruiser of each is killed with the strained death on (the game's default), at quality
 # high with physics plates, against a plain control (corsair's look with its death entry removed: today's shared fire):
 #   plain: its death pictures keep the baked colours (fac_fire off), it smokes, its torn faces glow orange;
-#   ithar (shatter): white and rainbow fire, no smoke picture, more and smaller fragments, glittering dust, stored-light faces;
+#   ithar (shatter): white and rainbow fire, no smoke picture, glittering dust, stored-light faces.
+#     The legacy cut has many chips. Layered debris keeps a few broad real panes instead.
 #   deathless (peel): violet-white fire, plates peel off band by band before the split, the scene dims at its core flash
 #     (and no other faction dims it, R389);
 #   voidsworn (drumbeat, round 2): ember fire, a row of magazine pops down the broadside before the split;
@@ -76,11 +77,12 @@ func _run() -> void:
 	for r in [glass, ecl, sun, heg, ash]:
 		check(r["pics"] > 0 and r["styled"] == r["pics"], "%s: all %d death pictures take its own fire (%d styled)" % [r["fac"], r["pics"], r["styled"]])
 		check(r["heat"] == "styled", "%s: torn faces glow its own colour (%s)" % [r["fac"], r["heat"]])
-		check(r.get("ember") is Vector3, "%s: its tear glows its own colour (%s)" % [r["fac"], str(r.get("ember"))])
+		if r["fac"] != "ithar":
+			check(r.get("ember") is Vector3, "%s: its tear glows its own colour (%s)" % [r["fac"], str(r.get("ember"))])
 	# Glasswrights
 	check(glass["prism"], "ithar: its fire has the rainbow edge")
 	check(glass["smoke"] == 0, "ithar: no smoke picture (%d)" % glass["smoke"])
-	check(int(glass["n_frag"]) > int(today["n_frag"]), "ithar: shatters into more fragments than the plain hull (%d against %d)" % [glass["n_frag"], today["n_frag"]])
+	check(int(glass["n_frag"]) == 3, "ithar: cruiser keeps three broad panes (%d)" % glass["n_frag"])
 	# R518 (Ryan, Dec 2, issue 2669): no death of any size or faction draws the grey death front ring;
 	# Cruiser and frigate metal deaths keep the core flash and light and vent at torn faces.
 	check(not SH.RING.contains("RING_DEATH_FRONT"), "RING shader no longer carries the retired death front ring arm (R518)")
@@ -128,7 +130,7 @@ func _run() -> void:
 	var dust_key := "streaks" if LAYERS.on("sparks") else "dust"
 	check(int(glass[dust_key]) > int(today[dust_key]) + 30,
 		"ithar: glittering dust after the core (%d glints against plain %d)" % [glass[dust_key], today[dust_key]])
-	check((glass["ember"] as Vector3).z > 0.9 if glass.get("ember") is Vector3 else false, "ithar: its tear is its stored light")
+	check(glass.get("pane_web", false) and glass.get("ember") == null, "ithar: cracks use the pane material, not the shared tear overlay")
 	# Eclipse
 	check(not ecl["prism"], "deathless: no rainbow edge")
 	check(int(ecl["plates_before_split"]) > int(today["plates_before_split"]), "deathless: plates peel off before the split (%d against plain %d)" % [ecl["plates_before_split"], today["plates_before_split"]])
@@ -250,7 +252,15 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 			hold_task = -1
 		if fx.get("_dim_t0") != null and float(fx.get("_dim_t0")) >= 0.0: res["dimmed"] = true
 		if res.get("ember") == null:
+			if s.has_meta("death_tell_mesh"):
+				var tell := s.get_meta("death_tell_mesh") as MeshInstance3D
+				if is_instance_valid(tell):
+					res["ember"] = (tell.material_override as ShaderMaterial).get_shader_parameter("pigment")
 			for mm in s.meshes:
+				if fac == "ithar" and is_instance_valid(mm):
+					var m := (mm as MeshInstance3D).get_active_material(0) as ShaderMaterial
+					var span: Variant = m.get_shader_parameter("glass_web_span") if m != null else null
+					if span is Vector2 and span.y > 0.0: res["pane_web"] = true
 				if is_instance_valid(mm) and (mm as MeshInstance3D).material_overlay is ShaderMaterial:
 					var e = ((mm as MeshInstance3D).material_overlay as ShaderMaterial).get_shader_parameter("ember")
 					if e is Vector3: res["ember"] = e
@@ -336,6 +346,9 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 						res["cap_kind"] = sm.get_shader_parameter("cap_kind")
 						res["scorch_tint"] = _rgb(sm.get_shader_parameter("scorch_tint"))
 						res["cap_albedo"] = _rgb(sm.get_shader_parameter("cap_albedo"))
+						if res["cap_kind"] == DEATH.CAP_GLASS:
+							res["glass_seam"] = _rgb(sm.get_shader_parameter("glass_seam"))
+							res["glass_glint"] = float(sm.get_shader_parameter("glass_glint_fraction")) * DEATH.SEAM_COOL
 						res["rim_hot"] = _rgb(hh)
 						res["rim_cool"] = _rgb(sm.get_shader_parameter("heat_cool"))
 	print("FACTION_DEATH ", JSON.stringify(res))
@@ -397,11 +410,11 @@ func _wreck_caps(metal: Array, glass: Dictionary, flesh: Dictionary) -> void:
 	check(paints.size() == metal.size(), "2022: all four metal caps have distinct pigments")
 	check(glass.get("cap_kind") == DEATH.CAP_GLASS and glass["seam_hot"] and glass["seam_cold"] and not glass["seam_overrun"],
 		"ithar: stored light fades without a metal rim. Shatter dust stays separate.")
-	var pearl: Vector3 = glass.get("cap_albedo", Vector3.ZERO)
-	var glass_inside: Dictionary = LOOK.of("ithar")["interior"]
-	check(pearl.is_equal_approx(_rgb(glass_inside["roles"]["glass"])) and pearl[pearl.min_axis_index()] >= 0.26
-		and pearl[pearl.max_axis_index()] <= float(glass_inside["wall_max"]) and slag.contains("ALBEDO = cap_albedo * (lip"),
-		"ithar: the unlit lip and bulkhead use pale pearl glass, not the scorched hull tint")
+	var cut: Vector3 = glass.get("glass_seam", Vector3.ZERO)
+	check(cut.x > 0.0 and cut.z > cut.x and cut.z < 0.18 and slag.contains("ALBEDO = glass_seam * dye"),
+		"ithar: the cut stays dark and tinted without changing its authored pearl rooms")
+	check(is_equal_approx(float(glass.get("glass_glint", 0.0)), 0.40) and slag.contains("EMISSION = fringe * rim * glint"),
+		"ithar: only the cut rim gives off a brief glint")
 	check(flesh.get("cap_kind") == DEATH.CAP_FLESH and not flesh["seam_hot"] and not flesh["seam_overrun"],
 		"chorus: ruptured caps keep flesh and no hot seam")
 	var organ: Vector3 = flesh.get("cap_albedo", Vector3.ZERO)

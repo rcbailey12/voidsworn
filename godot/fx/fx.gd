@@ -235,6 +235,8 @@ var fx_atlas := ""
 # landed more than a small share of that ship's hull length from its real plating (see record_spawn).
 var check_radius := false
 var effect_spawns: Array = []
+# Optional headless probe. Each row keeps the real hull and the emission point in its analysis frame.
+var surface_origins: Variant = null
 var well = Vector3.INF     # the dead star, when the board has one (world.gd sets it): tidal deaths fall toward it
 var event_paths := EVENT_PATHS.new()
 var dstate = {}
@@ -1813,7 +1815,8 @@ func prioritize_death_pieces(ship: SHIP, job: Dictionary) -> void:
 				_piece_builds.push_front(_piece_builds.pop_at(i))
 			return
 	# A death with base geometry needs an actual queue entry, not just a priority flag.
-	if job.get("out") != null and job.has("meshes") and not job.get("built", false):
+	var painting: bool = job.has("paint_next") and not job.get("paint_ready", false)
+	if job.get("out") != null and job.has("meshes") and (not job.get("built", false) or painting):
 		queue_death_pieces(ship, job)
 
 
@@ -2289,6 +2292,11 @@ func stray_spawns() -> Array:
 		if float(e[1]) > float(e[2]):
 			out.append(e[0])
 	return out
+
+
+func record_surface_origin(src: SHIP, kind: String, p: Vector3, frame: Transform3D) -> void:
+	if surface_origins is Array and src != null:
+		surface_origins.append([src.hull, kind, frame.affine_inverse() * p])
 
 
 # ---------------------------------------------------------------- weapons, shields, deaths (API.md 3 to 6)

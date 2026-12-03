@@ -95,7 +95,7 @@ func _run() -> void:
 	var small := _shell_burst(fx, streaks, p, 0.5)
 	var heavy := _shell_burst(fx, streaks, p, 1.75)
 	_check(heavy.x > small.x and heavy.y > small.y and heavy.z > small.z,
-		"heavier hits throw more sparks with more width and a longer life")
+		"heavier hits throw stronger, wider and longer-lived molten droplets")
 	_check_shield_sparks(fx, streaks, p)
 	fx.free()
 	FX.clear_static()
@@ -159,12 +159,10 @@ func _check_hull_hits(fx, pool: POOLS.Pool, p: Vector3) -> void:
 	for crit in [false, true]:
 		WEAP._impact(fx, "spine", 2, ship, contact, 1.0, Color.GREEN, Vector3.RIGHT, {"hull": 8, "crit": crit}, 1.0, 0.15)
 		_check(pool.emitted == before, "bio hull hit (crit=%s) has no metal spark spray" % crit)
-	var start: int = pool.pending.size()
 	WEAP._energy_hit(fx, "plasma", 2, ship, contact, 2.0, Color.WHITE, Vector3.RIGHT, 1.0)
-	var slag := WEAP.PLASMA_HOT
-	_check(pool.emitted > before and pool.pending[start + 19] == FX.SPARK_KIND
-		and Vector3(pool.pending[start + 12], pool.pending[start + 13], pool.pending[start + 14]).is_equal_approx(Vector3(slag.r, slag.g, slag.b)),
-		"plasma on metal uses the shared mask with blue slag tint")
+	var m := _last_droplets(fx)
+	_check(pool.emitted == before and m != null and m.get_shader_parameter("metal_mote_tint") == WEAP.PLASMA_HOT,
+		"plasma on metal uses compact blue slag without a streak")
 	ship.root.free()
 
 
@@ -188,15 +186,17 @@ func _check_chorus_wound(fx, pool: POOLS.Pool) -> void:
 func _shell_burst(fx, pool: POOLS.Pool, p: Vector3, scale: float) -> Vector3:
 	fx.rng.seed = 2018
 	var before: int = pool.emitted
-	var start: int = pool.pending.size()
-	if LAYERS.on("impact"):
-		# issue 2436 run 2: hull sparks are baked thread sprays drawn through fx/layers/book.gd and logged in
-		# fx.dstate["impact_layer_log"] as [kind, size, life, colour]: count the sprays, read the first one's size and life
-		fx.dstate["impact_layer_log"] = []
-		WEAP._throw_sparks(fx, p, Vector3.UP, Vector3.RIGHT, 2.0, scale, "corsair", 8, 32.0, 0.45, "shell")
-		var log: Array = fx.dstate.get("impact_layer_log", [])
-		if log.is_empty():
-			return Vector3.ZERO
-		return Vector3(log.size(), float(log[0][1]), float(log[0][2]))
 	WEAP._throw_sparks(fx, p, Vector3.UP, Vector3.RIGHT, 2.0, scale, "corsair", 8, 32.0, 0.45, "shell")
-	return Vector3(pool.emitted - before, pool.pending[start + 17], pool.pending[start + 11])
+	var m := _last_droplets(fx)
+	_check(pool.emitted == before and m != null, "metal shell burst draws droplets, not pooled streaks")
+	if m == null: return Vector3.ZERO
+	return Vector3(m.get_shader_parameter("intensity"), m.get_shader_parameter("extent"), m.get_shader_parameter("lifetime"))
+
+
+func _last_droplets(fx) -> ShaderMaterial:
+	var children: Array = fx.get_children()
+	children.reverse()
+	for node in children:
+		if node.get_meta("metal_hit_ejecta", "") == "droplets":
+			return (node as MeshInstance3D).material_override as ShaderMaterial
+	return null

@@ -11,7 +11,7 @@ const PILOT := preload("res://fx/layers/pilot.gd")
 #   death_cloud  the core throw of a big death (fx_death.gd _throw_frags): the same graded throw out of the bite, painted
 #                from the hull, on top of today's physics plates; Glasswrights throw panes and splinters of glass.
 #   dress_plate  the pooled physics plates: the ship's own metal (not near-black), a hot torn rim that cools white-gold,
-#                faction rim, dark; Glasswright plates are pale glass that holds its stored light and glints.
+#                faction rim, dark; Glasswright plates match the hull and catch light briefly on the cut edge.
 # It draws from its own random sequence, so the other layers' random draws stay the same with this layer on.
 
 const POOLS := preload("res://fx/fx_pool.gd")
@@ -26,6 +26,10 @@ instance uniform float spawn_t = -100.0;
 instance uniform vec3 rim_col = vec3(1.0, 0.34, 0.05);
 instance uniform vec3 paint = vec3(0.2, 0.21, 0.22);
 instance uniform float glass = 0.0;
+instance uniform float death_finish = 0.0; // positive: a glass glint, negative: a Sunward ember (seconds)
+uniform vec3 glass_seam;
+uniform vec3 charred_edge;
+uniform vec3 sun_ember;
 varying vec3 lp;
 varying float rim;
 float eh(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
@@ -42,18 +46,15 @@ void fragment() {
 	float g = en(lp * 9.0);
 	float edge_n = en(lp * 5.0 + 3.0);
 	if (glass > 0.5) {
-		// a pane of pearl glass: smooth, bright where it faces the light, a rainbow fringe at grazing angles, and the
-		// stored light inside fading slowly from the torn edge inward (never orange)
-		float fres = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 3.0);
+		float fres = 1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
 		vec3 spectral = clamp(abs(fract(fres * 1.4 + lp.x * 0.9 + lp.z * 0.6 + vec3(0.0, 0.333, 0.667)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-		ALBEDO = mix(vec3(0.62, 0.68, 0.74), vec3(0.80, 0.86, 0.92), g) * 0.55;
-		METALLIC = 0.0;
-		ROUGHNESS = 0.08 + 0.1 * g;
-		SPECULAR = 0.9;
-		float stored = exp(-age / 2.6);
-		float edge = smoothstep(0.55, 1.0, rim) * (0.55 + 0.45 * edge_n);
-		vec3 light = rim_col * (0.10 + 1.1 * edge) * stored;
-		EMISSION = (light + mix(rim_col, spectral, 0.75) * fres * (0.35 + 0.65 * stored)) * fx_gain;
+		float edge = smoothstep(0.79, 1.0, rim);
+		ALBEDO = mix(paint, glass_seam, edge) * mix(0.86, 1.06, g);
+		METALLIC = mix(0.58, 0.12, edge);
+		ROUGHNESS = 0.24 + 0.08 * g;
+		SPECULAR = 0.35;
+		float stored = 1.0 - smoothstep(0.0, max(death_finish, 0.001), age);
+		EMISSION = mix(rim_col, spectral, 0.75) * smoothstep(0.73, 0.98, fres) * edge * stored * 0.30 * fx_gain;
 	} else {
 		// torn plate of the ship's own metal, sooted toward the tear; the torn rim starts white-gold along most of the
 		// edge, narrows and reddens to the faction rim colour, then goes dark (about two seconds)
@@ -70,6 +71,13 @@ void fragment() {
 		vec3 rim_hue = rim_col / max(max(rim_col.r, max(rim_col.g, rim_col.b)), 1e-3);
 		vec3 heat = mix(rim_col * 0.6, mix(rim_col, mix(rim_hue, vec3(1.0), 0.55), 0.75), hot);
 		EMISSION = heat * edge * (warm * 1.8 + hot * 1.5) * fx_gain;
+		if (death_finish < 0.0) {
+			float band = smoothstep(0.86, 1.0, rim);
+			float cool = clamp(1.0 - age / -death_finish, 0.0, 1.0);
+			ALBEDO = mix(ALBEDO, charred_edge, smoothstep(0.62, 0.94, rim));
+			ROUGHNESS = mix(ROUGHNESS, 0.84, band);
+			EMISSION = sun_ember * band * smoothstep(0.34, 0.68, edge_n) * cool * cool * 0.36 * fx_gain;
+		}
 	}
 }
 """
@@ -94,6 +102,9 @@ static func _plate_mat() -> ShaderMaterial:
 		sh.code = PLATE_SHADER
 		_mat = ShaderMaterial.new()
 		_mat.shader = sh
+		_mat.set_shader_parameter("glass_seam", PILOT.SEAM_GLASS)
+		_mat.set_shader_parameter("charred_edge", PILOT.CHARRED_EDGE)
+		_mat.set_shader_parameter("sun_ember", PILOT.EMBER)
 	return _mat
 
 
@@ -142,7 +153,7 @@ static func _profile(r: RandomNumberGenerator, glass: bool, rib: bool) -> int:
 # Replaces the body of fx_weapons.gd _throw_debris for plate and glass targets (the Chorus "drop" branch stays today's).
 # Same contract: everything leaves the struck face, outward of the plate; heat only on hot-plate metal; logged as "debris".
 static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k: float, count: int, speed: float, size: float,
-		heat: float, fam: String, faction: String, macro: bool, target, response: Dictionary) -> void:
+		heat: float, fam: String, faction: String, macro: bool, target, response: Dictionary, surface_origin := false) -> void:
 	var r := _rng(p, T)
 	var glass: bool = response.debris == "glass"
 	var hot: bool = response.get("hot_plate", false)
@@ -166,7 +177,8 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 		var a := r.randf() * TAU
 		var tang := t1 * cos(a) + t2 * sin(a)
 		var v := _out(n, axis_n * 0.35 + tang * 0.75 + n * 0.45, 0.35) * speed * k * r.randf_range(0.12, 0.22)
-		var o := p + (n * 0.12 + tang * 0.22) * k
+		var o := p if surface_origin else p + (n * 0.12 + tang * 0.22) * k
+		if surface_origin and target != null: fx.record_surface_origin(target, "hit debris", o, W._contact_frame(target))
 		var sz := size * k * (r.randf_range(4.3, 5.0) if j == 0 else r.randf_range(3.4, 4.0))
 		var spin := r.randf_range(0.7, 1.8) * (1.0 if r.randf() < 0.5 else -1.0)
 		_emit(fx, r, o, T + 0.03 + r.randf() * 0.05, r.randf_range(5.0, 6.5), v, sz, heat * 0.45 if hot else 0.0,
@@ -175,7 +187,9 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 	# 2) mid plates and ribs: thrown out of the hole in a wide cone, tumbling
 	for j in n_mid:
 		var v := _out(n, axis_n + _rdir(r) * 0.75, 0.3) * speed * k * r.randf_range(0.3, 0.6)
-		var o := p + (n * 0.14 + _rdir(r).slide(n) * 0.12) * k
+		var spread := _rdir(r).slide(n)
+		var o := p if surface_origin else p + (n * 0.14 + spread * 0.12) * k
+		if surface_origin and target != null: fx.record_surface_origin(target, "hit debris", o, W._contact_frame(target))
 		var sz := size * k * r.randf_range(2.2, 3.2)
 		var spin := r.randf_range(2.5, 5.5) * (1.0 if r.randf() < 0.5 else -1.0)
 		_emit(fx, r, o, T + 0.01 + r.randf() * 0.04, r.randf_range(3.2, 5.0), v, sz, heat * 0.75 if hot else 0.0,
@@ -184,7 +198,8 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 	# 3) chips: small, fast, hot first and cooling, spinning hard, in a tighter cone along the blow
 	for j in n_chip:
 		var v := _out(n, axis_n + _rdir(r) * 0.5, 0.25) * speed * k * r.randf_range(0.6, 1.15)
-		var o := p + n * 0.16 * k
+		var o := p if surface_origin else p + n * 0.16 * k
+		if surface_origin and target != null: fx.record_surface_origin(target, "hit debris", o, W._contact_frame(target))
 		var sz := size * k * r.randf_range(0.9, 1.7) * (0.8 if glass else 1.0)
 		var spin := r.randf_range(7.0, 14.0) * (1.0 if r.randf() < 0.5 else -1.0)
 		_emit(fx, r, o, T + r.randf() * 0.03, r.randf_range(1.4, 2.8), v, sz, heat if hot else 0.0,
@@ -196,17 +211,22 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 
 # The core throw out of the bite (fx_death.gd _throw_frags): today's physics plates (same calls, same counts) plus a
 # graded cloud of pooled fragments painted from the hull at the bite. p is just outside the bite, out_w its outward.
-static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3, big: bool) -> void:
+static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3, big: bool, frame = null) -> void:
+	# The real cut supplies all solid glass. A full-size second hull of pilot plates hides it.
+	if D._glass_shard_death(s): return
 	var L: float = s.hull.L
 	var key := PILOT.death_key(s)
-	if not key.is_empty() and PILOT.fracture(fx, key, s.xf(), L, inherited):
+	var pose: Transform3D = frame if frame is Transform3D else s.xf()
+	var on_surface: bool = frame is Transform3D and D._pilot_surface_death(s)
+	if not key.is_empty() and PILOT.fracture(fx, key, pose, L, inherited, p):
+		if on_surface: fx.record_surface_origin(s, "death debris", p, pose)
 		return
 	if fx.death_story:
-		D._spawn_ship_debris(fx, s, p, inherited, 6 if big else 4, L * 0.012, D.STORY_DEBRIS_DAMP)
-		D._spawn_ship_debris(fx, s, p, inherited, 2, L * 0.03, D.STORY_DEBRIS_DAMP)
+		D._spawn_ship_debris(fx, s, p, inherited, 6 if big else 4, L * 0.012, D.STORY_DEBRIS_DAMP, false, frame)
+		D._spawn_ship_debris(fx, s, p, inherited, 2, L * 0.03, D.STORY_DEBRIS_DAMP, false, frame)
 	else:
-		D._spawn_ship_debris(fx, s, p, inherited, 10 if big else 7, L * 0.012, 0.0)
-		D._spawn_ship_debris(fx, s, p, inherited, 4 if big else 3, L * 0.03, 0.0)
+		D._spawn_ship_debris(fx, s, p, inherited, 10 if big else 7, L * 0.012, 0.0, false, frame)
+		D._spawn_ship_debris(fx, s, p, inherited, 4 if big else 3, L * 0.03, 0.0, false, frame)
 	if not fx.pools.has("plate"):
 		return
 	var T: float = fx.now
@@ -219,8 +239,7 @@ static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3
 	var hot: bool = s.faction in ["voidsworn", "corsair"]
 	var paint: Color = s.fac.get("fragment_paint", Color(0.20, 0.21, 0.22))
 	if glass:
-		# cool pearl glass, a touch blue, so the panes read as glass against the pale hull and not as paper
-		paint = paint.lerp(Color(0.74, 0.84, 0.96), 0.4)
+		paint = Color(PILOT.PEARL_SHELL.x, PILOT.PEARL_SHELL.y, PILOT.PEARL_SHELL.z)
 		# whole panes shear off too: three more of the big pooled plates (dressed as glass by dress_plate)
 		D._spawn_ship_debris(fx, s, p, inherited, 3, L * 0.03, D.STORY_DEBRIS_DAMP if fx.death_story else 0.0)
 	var out := out_w
@@ -228,11 +247,16 @@ static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3
 	out = out.normalized() if out.length() > 1e-4 else Vector3.RIGHT
 	var finish := FRAGMENTS.source(s, p - out * L * 0.03, out)
 	(fx.pools["plate"] as FRAGMENTS.Pool).bind_finish(finish, fx.now, T + 9.0)
+	if glass:
+		finish["death_finish"] = PILOT.GLINT_SECONDS
+	elif s.faction == "voidsworn":
+		finish["death_finish"] = -PILOT.EMBER_SECONDS
 	var share := _share(fx) * (1.5 if big else 1.0)
 	var n_lead := 3 if big else 2
 	var n_mid := int(round((10 if not glass else 12) * share))
 	var n_chip := int(round((22 if not glass else 44) * share))
-	var origin := p - out * L * 0.02
+	var origin := p if on_surface else p - out * L * 0.02
+	if on_surface: fx.record_surface_origin(s, "death debris", origin, pose)
 	# lateral, in the board plane: the cloud spreads round the break, mostly forward out of the bite
 	var side := out.cross(Vector3.UP).normalized()
 	var dirf := func(bias: float) -> Vector3:
@@ -244,14 +268,14 @@ static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3
 		var d: Vector3 = dirf.call(0.8)
 		var v: Vector3 = inherited + d * L * r.randf_range(0.05, 0.10)
 		var sz := L * r.randf_range(0.038, 0.05) * (0.8 if glass else 1.0)
-		_emit(fx, r, origin + d * L * 0.02, T + r.randf() * 0.06, r.randf_range(7.0, 9.0), v, sz,
+		_emit(fx, r, origin if on_surface else origin + d * L * 0.02, T + r.randf() * 0.06, r.randf_range(7.0, 9.0), v, sz,
 			0.5 if hot else 0.0, r.randf_range(0.5, 1.4) * (1.0 if r.randf() < 0.5 else -1.0), 0.45, paint,
 			_profile(r, glass, false), true, finish)
 	for j in n_mid:
 		var d: Vector3 = dirf.call(0.5)
 		var v: Vector3 = inherited + d * L * r.randf_range(0.12, 0.26)
 		var sz := L * r.randf_range(0.018, 0.032) * (0.85 if glass else 1.0)
-		_emit(fx, r, origin + d * L * 0.015, T + r.randf() * 0.05, r.randf_range(4.5, 6.5), v, sz,
+		_emit(fx, r, origin if on_surface else origin + d * L * 0.015, T + r.randf() * 0.05, r.randf_range(4.5, 6.5), v, sz,
 			0.8 if hot else 0.0, r.randf_range(2.0, 5.0) * (1.0 if r.randf() < 0.5 else -1.0), 0.6, paint,
 			_profile(r, glass, j % 2 == 0), false, finish)
 	for j in n_chip:
@@ -277,7 +301,11 @@ static func dress_plate(fx, mesh: MeshInstance3D, piece: Dictionary, rim: Color)
 	var s = fx.ships.get(piece.get("leash", ""))
 	if s != null and is_instance_valid(s) and "fac" in s and s.fac is Dictionary:
 		paint = s.fac.get("fragment_paint", paint)
+	if glass:
+		paint = Color(PILOT.PEARL_SHELL.x, PILOT.PEARL_SHELL.y, PILOT.PEARL_SHELL.z)
 	mesh.set_instance_shader_parameter("spawn_t", fx.now)
 	mesh.set_instance_shader_parameter("rim_col", rim)
 	mesh.set_instance_shader_parameter("paint", paint)
 	mesh.set_instance_shader_parameter("glass", 1.0 if glass else 0.0)
+	var sunward: bool = piece.get("faction", "") == "voidsworn"
+	mesh.set_instance_shader_parameter("death_finish", PILOT.GLINT_SECONDS if glass else (-PILOT.EMBER_SECONDS if sunward else 0.0))

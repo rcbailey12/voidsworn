@@ -137,6 +137,9 @@ uniform bool hull_emission_multiply = false;
 // Issue 1777 (Ship Look V2): the faction micro-detail layer, the same object-space triplanar sum, multiply grain and
 // normal mix as Godot's own detail layer on the undamaged hull (render/look.gd _detail_layer), so a first hit never pops it off
 uniform bool hull_detail = false;
+uniform mat4 wreck_to_part;
+uniform mat3 wreck_normal_to_part;
+uniform bool wreck_part_space = false;
 uniform sampler2D hull_detail_albedo : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D hull_detail_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec3 hull_detail_scale = vec3(1.0);
@@ -154,9 +157,15 @@ vec4 hull_triplanar(sampler2D s, vec3 w, vec3 p) {
 }
 void vertex() {
 	UV = UV * hull_uv_scale.xy + hull_uv_offset.xy; hull_color_v = COLOR;
-	hull_tp_w = pow(abs(NORMAL), vec3(hull_detail_sharpness));
+	vec3 detail_normal = NORMAL;
+	vec3 detail_pos = VERTEX;
+	if (wreck_part_space) {
+		detail_normal = normalize(wreck_normal_to_part * NORMAL);
+		detail_pos = (wreck_to_part * vec4(VERTEX, 1.0)).xyz;
+	}
+	hull_tp_w = pow(abs(detail_normal), vec3(hull_detail_sharpness));
 	hull_tp_w /= max(dot(hull_tp_w, vec3(1.0)), 0.0001);
-	hull_tp_pos = VERTEX * hull_detail_scale * vec3(1.0, -1.0, 1.0);
+	hull_tp_pos = detail_pos * hull_detail_scale * vec3(1.0, -1.0, 1.0);
 }
 void fragment() {
 	ALBEDO = hull_albedo.rgb * texture(hull_color, UV).rgb;
@@ -1025,7 +1034,16 @@ func _authored(root: Node3D) -> void:
 		for part in parts:
 			if not part is MeshInstance3D or part.mesh == null: continue
 			_mark_interior(part, contract)
-		var xf: Transform3D = root.global_transform.affine_inverse() * nd.global_transform
+		var xf := Transform3D.IDENTITY
+		if nd.is_inside_tree():
+			xf = root.global_transform.affine_inverse() * nd.global_transform
+		else:
+			# Imported scenes can be read before being added to a viewport.
+			var part: Node = nd
+			while part != root:
+				if part is Node3D:
+					xf = part.transform * xf
+				part = part.get_parent()
 		for seam in contract.get("seams", []):
 			var p: Array = seam["p"]
 			var n: Array = seam["n"]
@@ -1625,6 +1643,49 @@ func ray(from: Vector3, dir: Vector3) -> Dictionary:
 	if n.dot(dir) > 0.0:
 		n = -n
 	return {"p": h["position"], "n": n.normalized()}
+
+
+# Resolve a contact or tear hint in hull-local space. Short casts keep a hit on its own panel
+# rather than replacing it with the first tower along a long ray. The wider cast is for holes or
+# approximate contacts. No box point is ever returned. Torpedo and rocket FX can use this too.
+func contact_surface(point: Vector3, outward: Vector3, allow_other_panel := false) -> Dictionary:
+	if tm == null or not point.is_finite(): return {}
+	var normal := outward.normalized() if outward.is_finite() and not outward.is_zero_approx() else Vector3.UP
+	var near := maxf(float(L) * 0.025, 0.005)
+	var exact := maxf(float(L) * 0.000001, 0.000001)
+	var hit := ray(point + normal * near, -normal)
+	var best: Dictionary = {}
+	var distance := near
+	if not hit.is_empty():
+		var d := point.distance_to(hit.p)
+		if d <= exact: return {"p": point, "n": hit.n}
+		if d <= distance:
+			best = hit
+			distance = d
+	# A tear hint has no exact normal, and the first direction can be tangent to its face.
+	for axis in [Vector3.UP, Vector3.RIGHT, Vector3.BACK]:
+		for side in [-1.0, 1.0]:
+			var dir: Vector3 = axis * side
+			hit = ray(point + dir * near, -dir)
+			if hit.is_empty(): continue
+			var d := point.distance_to(hit.p)
+			if d <= exact: return {"p": point, "n": hit.n}
+			if d <= distance:
+				best = hit
+				distance = d
+	if not best.is_empty(): return best
+	var diag: float = box.size.length() + point.distance_to(c) + 0.01
+	hit = ray(point + normal * diag, -normal)
+	if not hit.is_empty(): return hit
+	if not allow_other_panel: return {}
+	# A tear can land between hull parts. Find real exterior plating near that tear, not the volume centre.
+	var nearest := INF
+	for i in sp.size():
+		var d := point.distance_squared_to(sp[i])
+		if d < nearest:
+			nearest = d
+			hit = {"p": sp[i], "n": sn[i]}
+	return hit
 
 
 func _samples(n: int, cancel: GeometryCancel = null) -> void:
