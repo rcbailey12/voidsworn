@@ -8,19 +8,11 @@ const net = require('net');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
+const factsPath = path.join(__dirname, 'facts.json');
+const facts = readFacts();
 const queryProcess = promisify(execFile);
-function readPolicy() {
-  try { return require('./facts.json').gpu; }
-  catch (error) {
-    // JSON cannot load another module, so this error means facts.json is absent.
-    if (error.code !== 'MODULE_NOT_FOUND') throw error;
-    // A standalone watchdog or fixture may not have the policy file. Keep the
-    // old two-job ceiling and the same resource floors until the bundle is installed.
-    return { maxJobs: 2, freeRamGiB: 8, defaultRamGiB: 1, trellisRamGiB: 18,
-      defaultVramGiB: 4, defaultDiskFloorGiB: 60, warmSlotGiB: 12 };
-  }
-}
-const policy = readPolicy();
+const policy = facts.gpu;
+const ramFloorGiB = positiveInteger(facts.ramFloorGb, 'facts.json RAM floor');
 const GiB = 2 ** 30;
 const MiB = 2 ** 20;
 const START_RESERVE_MS = 15000;
@@ -32,10 +24,17 @@ const slotName = index => 'gpu_slot_' + index;
 const realClock = { now: () => performance.now(), sleep };
 const POLL_MS = 1000;
 const RELEASE_WAIT_MS = 30000;
-// The longest admission wait. ship_job.bat defaults to it (issue 1174): on Nov 19 three helpers queued at once and the
-// 300 s default failed them. Ship jobs run the helper from their own branch checkout, so raising this only helps once every
-// ship branch carries the change.
-const MAX_WAIT_SECONDS = 3600;
+const MAX_WAIT_SECONDS = positiveInteger(facts.gpu.maxWaitSeconds, 'facts.json GPU wait limit');
+function readFacts() {
+  try {
+    return JSON.parse(fs.readFileSync(factsPath, 'utf8').replace(/^\uFEFF/, ''));
+  } catch (err) {
+    const message = `cannot read PC facts at "${factsPath}": ${err.code || err.message}`;
+    if (require.main !== module) throw new Error(message, { cause: err });
+    console.error(message);
+    process.exit(1);
+  }
+}
 function positiveInteger(value, label) {
   const number = Number(value);
   if (!/^[0-9]+$/.test(String(value)) || !Number.isSafeInteger(number) || number < 1) {
@@ -125,7 +124,7 @@ function sameClaims(before, after) {
 }
 
 function diskFloor(root) {
-  let floor = policy.defaultDiskFloorGiB;
+  let floor = positiveInteger(facts.disk.floorGb, 'facts.json disk floor');
   try {
     const settings = fs.readFileSync(path.join(root, 'work217', 'runner_settings.txt'), 'utf8');
     for (const line of settings.split(/\r?\n/)) {
@@ -169,7 +168,7 @@ function amount(value, label) {
 function decision(holder, resources, active, pending, reserved, limits = policy) {
   const { ram, vram, disk, diskFloor } = resources;
   const needs = holder.needs;
-  const ramNeed = limits.freeRamGiB + needs.ram + reserved.ram;
+  const ramNeed = ramFloorGiB + needs.ram + reserved.ram;
   const vramNeed = needs.vram + reserved.vram;
   const diskNeed = diskFloor + limits.warmSlotGiB;
   const reasons = [];
@@ -454,15 +453,38 @@ function modeFor(exe, args, cwd = process.cwd(), requested = '') {
   return resources.some(measures) ? 'solo' : 'shared';
 }
 
-// Lanes C to L are code only (R268, R301, issues 2057 and 2389). The runner flag or the working folder is enough (issue 947).
+// The runner flag or the working folder is enough (issue 947).
 function codeOnlyLane(flag, cwd) {
-  if (/^[C-L]$/.test(flag)) return flag;
-  const m = /(?:^|[\\/])board_([c-l])(?:[\\/]|$)/i.exec(cwd || '');
-  return m ? m[1].toUpperCase() : '';
+  if (/^[A-Z]$/.test(flag) && facts.lanes.codeOnly.includes(flag)) return flag;
+  for (const part of (cwd || '').split(/[\\/]/)) {
+    const m = /^board(?:_([a-z]))?$/i.exec(part);
+    const lane = m && (m[1] || 'a').toUpperCase();
+    if (lane && facts.lanes.codeOnly.includes(lane)) return lane;
+  }
+  return '';
+}
+
+function laneForBuild(build) {
+  const m = /^build_([b-z])$/i.exec(build);
+  const lane = m && String.fromCharCode(m[1].toUpperCase().charCodeAt(0) - 1);
+  if (!lane || !facts.lanes.ids.includes(lane)) return null;
+  const board = lane === 'A' ? 'board' : 'board_' + lane.toLowerCase();
+  return { lane, board, codeOnly: codeOnlyLane(lane, board) };
 }
 
 async function main() {
   const [action, root, issue, pid, mode, weight = '1'] = process.argv.slice(2);
+  if (action === 'job-wait') { console.log(MAX_WAIT_SECONDS); return; }
+  if (action === 'agent-wait') {
+    console.log(positiveInteger(facts.gpu.agentWaitSeconds, 'facts.json agent GPU wait'));
+    return;
+  }
+  if (action === 'codex-lane') {
+    const lane = laneForBuild(root);
+    // The batch reader distinguishes an unknown folder from a failed lookup (no stdout).
+    console.log(lane ? [lane.board, lane.lane, lane.codeOnly || '-'].join(' ') : '-');
+    return;
+  }
   if (action === 'classify') {
     const input = JSON.parse(fs.readFileSync(0, 'utf8').replace(/^\uFEFF/, ''));
     const mode = modeFor(input.exe, input.args, input.cwd, input.requested);
@@ -488,7 +510,7 @@ async function main() {
   const holder = { token: crypto.randomUUID(), issue: label, pid: Number(pid), mode,
     weight: gpuWeight, started: new Date().toISOString(), queueToken: process.env.PC_GPU_QUEUE_TOKEN,
     needs: needsFor(label, gpuWeight, process.env.PC_GPU_RAM_GB || '', process.env.PC_GPU_VRAM_GB || '') };
-  const waitSeconds = positiveInteger(process.env.PC_GPU_WAIT_SECONDS ?? '300', 'PC_GPU_WAIT_SECONDS');
+  const waitSeconds = positiveInteger(process.env.PC_GPU_WAIT_SECONDS ?? facts.gpu.directWaitSeconds, 'PC_GPU_WAIT_SECONDS');
   if (waitSeconds > MAX_WAIT_SECONDS) throw new Error(`PC_GPU_WAIT_SECONDS must be at most ${MAX_WAIT_SECONDS}`);
   let cancelled = false;
   const cancel = () => { cancelled = true; };
@@ -542,4 +564,4 @@ if (require.main === module) main().catch(e => {
   console.error('GPU claim: ' + e.message);
   process.exitCode = process.argv[2] !== 'acquire' ? 1 : e instanceof LockTimeout ? 127 : e instanceof AdmissionTimeout ? 126 : 1;
 });
-module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, admit, needsFor, diskFloor, MAX_WAIT_SECONDS };
+module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, laneForBuild, admit, needsFor, diskFloor, MAX_WAIT_SECONDS };

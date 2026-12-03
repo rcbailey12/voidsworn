@@ -132,6 +132,13 @@ exit /b %RC%
 }
 
 if ($Library) { return }
+$facts = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'facts.json') -Raw | ConvertFrom-Json
+$ramFloor = [int]$facts.ramFloorGb
+$maxLanes = $facts.lanes.ids.Length
+$defaultCap = [int]$facts.lanes.defaultActive
+if ($ramFloor -lt 1 -or $maxLanes -lt 1 -or $defaultCap -notin (1..$maxLanes)) {
+  throw 'facts.json has invalid dispatcher admission limits'
+}
 $queue = Join-Path $PcRoot 'board\queue_1202.txt'
 $dispatchLog = Join-Path $PcRoot 'board\lane_dispatch_1201.txt'
 $said = @{}
@@ -150,10 +157,10 @@ try {
     $pause = Read-QueueFile (Join-Path $PcRoot 'gpu_go.txt')
     if (-not $pending.Count -or (Test-Path -LiteralPath (Join-Path $PcRoot 'board\pcop_hold_lanes.txt')) -or
         $pause -match '^GPU not cleared: paused by the Board\b') { continue }
-    if ((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB -lt 10) { continue }
+    if ((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB -lt $ramFloor) { continue }
     $capText = (Read-QueueFile (Join-Path $PcRoot 'board\queue_max_lanes.txt')) -split '\r?\n' | Select-Object -First 1
     $cap = $capText -as [int]
-    if ($cap -notin (1..12)) { $cap = 4 }
+    if ($cap -notin (1..$maxLanes)) { $cap = $defaultCap }
     $processes = @(Get-CimInstance Win32_Process)
     $running = @(Get-DispatcherRuns $processes)
     if (@($running | Where-Object { $_.Name -eq 'powershell.exe' -and $_.CommandLine -match 'codex_issue\.ps1"?\s+run\s' }).Count -ge $cap) { continue }

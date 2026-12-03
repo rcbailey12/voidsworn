@@ -198,7 +198,7 @@ async function main() {
   if (!base) await test('2791 GPU timeout requeues through the real watchdog, and unverified files as failed', async () => {
     await withWatchers('retry watchdog', false, async (dir, queue, launch) => {
       const tools = path.join(dir, 'build/tools/pc');
-      for (const file of ['tmo.bat','run_timeout.ps1','gpu_slots.js']) copy(tools, file);
+      for (const file of ['tmo.bat','run_timeout.ps1','gpu_slots.js','facts.json']) copy(tools, file);
       const blocked = dirs('retry blocked GPU'), clear = dirs('retry clear GPU');
       write(path.join(blocked, 'gpu_go.txt'), 'GPU not cleared');
       write(path.join(clear, 'gpu_go.txt'), 'GPU cleared');
@@ -339,12 +339,19 @@ exit /b %ERRORLEVEL%
       await until(() => fs.existsSync(path.join(queue, 'done/held.bat')), 'resume did not release the queued job');
     });
     const dir = dirs('wait default'), wrapper = copy(dir, 'job_wrap.bat');
+    copy(dir, 'facts.json');
+    copy(dir, 'gpu_slots.js');
     bat(path.join(dir, 'tmo.bat'), '@exit /b 0\n');
     write(path.join(dir, 'runner_common.ps1'), 'exit 0\n');
     const driver = path.join(dir, 'driver.bat');
     bat(driver, '@echo off\nset "JW_HASHES="\nset "JW_TOOLS=%~dp0."\ncall "' + wrapper +
       '" init "%~dp0out" fixture ""\nif errorlevel 1 exit /b %ERRORLEVEL%\necho [%PC_GPU_WAIT_SECONDS%]\n');
     assert.match(detail(cmdRun(driver)), /\[3600\]/);
+    const factsFile = path.join(dir, 'facts.json');
+    const facts = JSON.parse(read(factsFile));
+    facts.gpu.maxWaitSeconds = 2100;
+    write(factsFile, JSON.stringify(facts));
+    assert.match(detail(cmdRun(driver)), /\[2100\]/);
     assert.match(detail(cmdRun(driver, { env: { ...env, PC_GPU_WAIT_SECONDS: '17' } })), /\[17\]/);
   });
   if (!base) await test('R466 startup moves dead entries without deleting a prior failed copy or touching a live child', async () => {
@@ -478,6 +485,7 @@ $live = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
   const common = copy(commonDir, 'runner_common.ps1');
   const watchdog = copy(commonDir, 'run_timeout.ps1');
   copy(commonDir, 'gpu_slots.js');
+  copy(commonDir, 'facts.json');
   await test('W3 dead claim is recovered only when this PC owns the exact run', () => {
     const dir = dirs('claims');
     let out = dirs('claims/board_f/issue-2178'), checkout = dirs('claims/board_f/repo');

@@ -158,7 +158,8 @@ set "RC=0"
 set "CHECKS_OK=0"
 rem R276: all nested GPU launchers inherit the issue and the code-only lane.
 set "PC_GPU_ISSUE=%N%"
-if not defined PC_GPU_WAIT_SECONDS set "PC_GPU_WAIT_SECONDS=1500"
+if not defined PC_GPU_WAIT_SECONDS for /f %%W in ('node.exe "%T%gpu_slots.js" agent-wait') do set "PC_GPU_WAIT_SECONDS=%%W"
+if not defined PC_GPU_WAIT_SECONDS (echo job refused: cannot read the agent GPU wait from facts.json & exit /b 14)
 set "PC_GPU_LANE="
 echo %R%| findstr /i /c:"board_c" >nul
 if not errorlevel 1 set "PC_GPU_LANE=C"
@@ -496,9 +497,7 @@ for /f "tokens=2,*" %%a in ('reg query HKCU\Environment /v %1 2^>nul ^| findstr 
 exit /b 0
 :settings
 > "%SETF%" echo # Workhorse runner settings (issue 722). The runner only reads this file after creating it.
->> "%SETF%" echo # min_free_gb: the run refuses to start when the drive holding Downloads\voidsworn_test has less free space than this (issue 722).
->> "%SETF%" echo min_free_gb=60
->> "%SETF%" echo janitor_free_gb=400
+>> "%SETF%" echo # min_free_gb and janitor_free_gb optionally override the disk defaults in facts.json.
 >> "%SETF%" echo # OpenAI monthly estimate budget in USD. November 2026 starts with 94 left.
 >> "%SETF%" echo openai_budget_usd=94
 exit /b 0

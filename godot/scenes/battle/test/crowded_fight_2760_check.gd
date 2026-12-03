@@ -348,6 +348,9 @@ func _capture_close(b, fixture: Dictionary, path: String) -> void:
 		_broken("cannot create picture directory " + out)
 		return
 	b.select(fixture.heavy)
+	# The PC capture runs in a visible window: the live cursor must not reach the battle mid-capture.
+	b.set_process_input(false)
+	b.set_process_unhandled_input(false)
 	b.set_process(false)
 	b.cam.set_process(false)
 	for sv: ShipView in b.views.values():

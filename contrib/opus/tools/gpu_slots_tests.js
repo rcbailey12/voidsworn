@@ -13,7 +13,7 @@ const { spawn } = require('child_process');
 const { killTestChild, killTestPid, onTestChildError, testPidExists } = require('./test_teardown');
 const pc = path.resolve(__dirname, '../../../tools/pc');
 const helper = path.join(pc, 'gpu_slots.js');
-const { Slots: RealSlots, modeFor, weightFor, claimLabel, codeOnlyLane, admit, transaction, MAX_WAIT_SECONDS } = require(helper);
+const { Slots: RealSlots, modeFor, weightFor, claimLabel, codeOnlyLane, laneForBuild, admit, transaction, MAX_WAIT_SECONDS } = require(helper);
 const { fixtureEnv, readings } = require('./gpu_test_fixture');
 class Slots extends RealSlots {
   constructor(root, identify) { super(root, identify, { measure: () => readings(root) }); }
@@ -386,14 +386,15 @@ async function main() {
   const codex = fs.readFileSync(path.join(pc, 'codex_issue.bat'), 'utf8');
   for (const [dir, board] of [['build_b', 'board'], ['build_c', 'board_b'], ['build_d', 'board_c'], ['build_e', 'board_d'],
     ['build_f', 'board_e'], ['build_g', 'board_f'], ['build_h', 'board_g'], ['build_i', 'board_h'], ['build_j', 'board_i'], ['build_k', 'board_j'], ['build_l', 'board_k'], ['build_m', 'board_l']]) {
-    assert(codex.includes(`if /i "%LANEDIR%"=="${dir}" set "BOARD=${board}"`), `runner maps ${dir} to ${board}`);
+    assert.equal(laneForBuild(dir).board, board, 'runner maps ' + dir + ' to ' + board);
   }
   pass('lane selection: main and B take GPU work, C to L refuse; each tools copy maps to its own board folder');
 
   for (const name of ['codex_issue', 'work_issue']) {
     const bat = fs.readFileSync(path.join(pc, name + '.bat'), 'utf8');
     assert(bat.includes('PC_GPU_ISSUE=%N%'));
-    for (const lane of 'CDEFGHIJKL') assert(bat.includes('PC_GPU_LANE=' + lane));
+    if (name === 'codex_issue') assert(codex.includes('codex-lane') && codex.includes('set "PC_GPU_LANE=%%K"'));
+    else for (const lane of 'CDEFGHIJKL') assert(bat.includes('PC_GPU_LANE=' + lane));
     assert(fs.readFileSync(path.join(pc, name + '.ps1'), 'utf8').includes('tmo.bat'));
     const task = fs.readFileSync(path.join(pc, name + '.ps1'), 'utf8');
     assert(task.includes('PC_GPU_RAM_GB') && task.includes('PC_GPU_VRAM_GB'));

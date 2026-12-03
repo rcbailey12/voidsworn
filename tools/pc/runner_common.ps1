@@ -140,17 +140,23 @@ function Invoke-CheckedPCGit([string]$exe, [string[]]$words) {
   $result.Stderr | ForEach-Object { Write-Verbose $_ }
   $result.Stdout
 }
-function Get-PcGpuFacts {
-  ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'facts.json')) | ConvertFrom-Json).gpu
+function Get-PcFacts {
+  if (-not $script:pcFacts) {
+    $file = Join-Path $PSScriptRoot 'facts.json'
+    $script:pcFacts = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file)) -ErrorAction Stop
+  }
+  return $script:pcFacts
 }
 function Get-PcDiskSettings($file) {
-  $floor = 60; $target = 400
+  $defaults = (Get-PcFacts).disk
+  $floor = [int]$defaults.floorGb; $target = [int]$defaults.targetGb
+  if ($floor -lt 1 -or $target -lt $floor) { throw 'facts.json has invalid disk thresholds' }
   if (Test-Path -LiteralPath $file) {
     foreach ($line in [IO.File]::ReadAllLines($file)) {
       if ($line -match '^\s*min_free_gb\s*=\s*(\d+)\s*$') { $floor = [int]$Matches[1] }
       if ($line -match '^\s*janitor_free_gb\s*=\s*(\d+)\s*$') {
         $target = [int]$Matches[1]
-        if ($target -eq 150) { $target = 400 } # PR 2551: migrate the old generated default.
+        if ($target -eq 150) { $target = [int]$defaults.targetGb } # PR 2551: the old generated default follows the current default.
       }
     }
   }
@@ -164,6 +170,7 @@ function Read-PcFreeBytes($drive) {
   if ($test -and $env:PC_TEST_SPACE_FREE_MB) { return [long]$env:PC_TEST_SPACE_FREE_MB * 1MB }
   return [long]$drive.AvailableFreeSpace
 }
+function Get-PcGpuFacts { (Get-PcFacts).gpu }
 function Start-RunnerTiming([string]$step, [string]$kind = 'work') {
   if ($env:PC_RUN_TIMING_FILE -or $null -ne $script:pendingRunnerTimings) {
     @{ step = $step; kind = $kind; utc = [DateTime]::UtcNow; tick = [Diagnostics.Stopwatch]::GetTimestamp() }
@@ -2471,6 +2478,21 @@ function Usage-Draft($branch, $commit = '') {
   if (-not (& $isCheckpoint $pr) -or $pr.head.sha -cne $commit) { throw 'unfinished draft PR could not be verified at the saved commit' }
   return $pr.number
 }
+function Get-CodexEffort([string]$body) {
+  $efforts = @((Get-PcFacts).codexEffort)
+  # Older briefs can carry the effort in a parenthetical note on the Owner line.
+  $lines = [regex]::Matches($body, '(?im)^[ \t]*(?:Owner:[^\r\n]*?)?\bEffort \(Codex\):[^\r\n]*')
+  $pattern = '(?i)\bEffort \(Codex\):'
+  if ($lines.Count -eq 1 -and [regex]::Matches($lines[0].Value, $pattern).Count -eq 1 -and
+      $lines[0].Value -match ($pattern + '[ \t]*([a-z]+)(?=[ \t)]|$)')) {
+    $effort = $Matches[1].ToLowerInvariant()
+    if ($effort -in $efforts) { return $effort }
+  }
+  throw "current instruction refused: Codex fixed block needs Effort (Codex): $($efforts -join ' or '); no agent started"
+}
+function Get-CodexFixedEffort([string]$body) {
+  Get-CodexEffort ([regex]::Match($body, $fixedBlockPattern).Value)
+}
 function Current-Body($body, $prefix, [ref]$assignment) {
   # A marker is a line, not a heading or an occurrence: bold and plain run lines work too.
   $current = @(); $runs = @(); $fence = ''; $offset = 0
@@ -2510,9 +2532,7 @@ function Current-Body($body, $prefix, [ref]$assignment) {
       branch = [regex]::Match($fixed, '(?im)^[ \t]*Branch:[ \t]*([^ \t\r\n]+)').Groups[1].Value.Trim('`')
     }
   }
-  if ($prefix -eq 'codex' -and $fixed -notmatch '(?im)\bEffort \(Codex\):[ \t]*(xhigh|high|medium|low)\b') {
-    throw 'current instruction refused: Codex fixed block needs Effort (Codex): low, medium, high or xhigh; no agent started'
-  }
+  if ($prefix -eq 'codex') { $null = Get-CodexEffort $fixed }
   if ($current.Count -eq 0) {
     # A new job has no run history to select from. Its one fixed block and entire body are current.
     if ($blocks.Count -ne 1 -or $runs.Count) {
@@ -2571,7 +2591,10 @@ function Validate-Job($i, $issue, $seat, $pulls, $branches, $launchBranch = "$se
     $pulls = @(Gh-Pages 'pulls?state=open&per_page=100')
     $branches = @(Gh-Pages 'branches?per_page=100')
   }
-  $jobBranch = "^(codex|work|muse|opus)/issue-$issue(?:-|$)"
+  $issuePrefixes = @((Get-PcFacts).branches.autoPr | Where-Object { $_ -cmatch '^[a-z]+/(?:issue-)?\*$' } |
+    ForEach-Object { [regex]::Escape(($_ -split '/')[0]) })
+  if (-not $issuePrefixes.Count) { throw 'facts.json has no issue branch patterns' }
+  $jobBranch = "^($($issuePrefixes -join '|'))/issue-$issue(?:-|$)"
   foreach ($pr in $pulls) {
     $ref = [string]$pr.head.ref
     if ($ref -match $jobBranch -or "$($pr.title)`n$($pr.body)" -match "(?im)(?:\b(?:issue|refs)\s+#$issue\b|/issues/$issue\b)") {
@@ -3912,6 +3935,7 @@ try {
       $required = @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js')
       if ($strictRunner) { $required = Runner-HashFiles }
       elseif (Test-Path -LiteralPath (Join-Path $tools 'job_wrap.bat')) { $required += 'job_wrap.bat' }
+      if (-not $strictRunner -and (Test-Path -LiteralPath (Join-Path $tools 'facts.json'))) { $required += 'facts.json' }
       $absent = @($required | Where-Object { -not $want.ContainsKey($_) })
       if ($absent.Count) { Stop-Strict "the hashes file $hashf leaves out: $($absent -join ', ')" }
     }
@@ -3926,7 +3950,7 @@ try {
     else { Log "runner files match the Board hashes ($($want.Count) checked)" }
     if ($strictRunner -and $bad.Count) { Stop-Strict "lane runner files differ from $($hashf): $($bad -join ', ')" }
     # Issue 1194: a job must not run a watchdog or slot reader other than the one the hashes name.
-    $guarded = @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat')
+    $guarded = @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat', 'facts.json')
     $stop = @($bad | Where-Object { $guarded -contains ($_ -replace ' \(missing\)$', '') })
     if ($args[4] -eq 'strict' -and $stop.Count) {
       $why = "STOPPED: the watchdog or slot files differ from $($hashf): $($stop -join ', ')"

@@ -65,8 +65,10 @@ const refused = name => { try { selectionSkips(checks, name); return false; } ca
 const neverSkipped = 'fast_selection_test';
 check('a row the selection never skips is refused', refused(neverSkipped));
 check('an unknown row is refused', refused('no_such_row'));
+check('memory lint cannot be waived because its links can point anywhere', refused('memory_lint_tests'));
+check('doc check cannot be waived because its links can point anywhere', refused('doc_check_tests'));
 check('a selector row missing from the runner is refused',
-  (() => { try { selectionSkips(checks.filter(c => c.name !== 'memory_lint_tests'), 'memory_lint_tests'); return false; } catch (e) { return true; } })());
+  (() => { try { selectionSkips(checks.filter(c => c.name !== 'naming_lint_game'), 'naming_lint_game'); return false; } catch (e) { return true; } })());
 check('a gate row is refused', (() => { try { selectionSkips([{ name: 'naming_lint_game', gate: true }], 'naming_lint_game'); return false; } catch (e) { return true; } })());
 function cliRun(args, env = process.env, script = path.join(__dirname, 'run_all_checks.js')) {
   const r = spawnSync(process.execPath, [script, ...args],
@@ -86,7 +88,7 @@ check('CLI: a skip outside the selection fails before any row runs', badProbe.st
 const branch = { ...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/codex/issue-2788' };
 const pcRows = ['opus_job_head_tests', 'runner_cleanup_tests', 'opus_job_slots_tests', 'janitor_free_space_1739_tests',
   'janitor_r455_tests', 'runner_job_tests'];
-const bookkeepingRows = ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint'];
+const bookkeepingRows = ['seat_facts_tests', 'retired_names_lint'];
 // This fixture is independent of the selector so an accidental addition cannot hide in both CLIs.
 const browserRows = [
   'b1_tests', 'b3_tests', 'b4_tests', 'backlog_tests', 'campaign_saves_1556_tests', 'campaign_start_test',
@@ -102,7 +104,8 @@ const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skip-row-plan-'));
 const changedFile = path.join(fixtureDir, 'changed.txt');
 try {
   for (const [label, changed, expected] of [
-    ['docs only', 'docs/fixture.md', [...pcRows, 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
+    ['docs only', 'docs/fixture.md', [...pcRows, 'r1_tests', 'naming_lint_game', 'seat_facts_tests', ...browserRows]],
+    ['live plan', 'docs/plans/pc/guard.md', [...pcRows, 'r1_tests', 'naming_lint_game', ...browserRows]],
     ['effects only', 'godot/fx/fx_weapons.gd', [...pcRows, 'r1_tests', ...bookkeepingRows, ...browserRows]],
     ['tools only', 'tools/pc/runner.ps1', ['naming_lint_game', ...bookkeepingRows, ...browserRows]],
     ['browser rules', 'battle.js', [...pcRows, ...bookkeepingRows]],

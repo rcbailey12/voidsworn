@@ -41,6 +41,7 @@ try {
   const guards = path.join(temp, 'start-guards.ps1');
   const timing = path.join(temp, 'guard-timing.jsonl');
   fs.copyFileSync(path.join(pc, 'runner_common.ps1'), path.join(temp, 'runner_common.ps1'));
+  fs.copyFileSync(path.join(pc, 'facts.json'), path.join(temp, 'facts.json'));
   write(guards, [definition(runner, 'Get-CodexStartHold'), definition(runner, 'Wait-CodexLaneStart'),
     definition(setup, 'Assert-SetupSpace'), `
 $ErrorActionPreference = 'Stop'
@@ -123,6 +124,7 @@ Write-Output 'PASS RAM and solo wait guards, one log, 60-second recheck, PC paus
     write(helper, "exports.codeOnlyLane = lane => /^[C-F]$/.test(lane) ? lane : '';\n");
     write(refusal, definition(runner, 'Assert-CodexGpuRefusal') + `
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
 $root = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
 foreach ($lane in 'G','H','I','J','K','L') {
   try { Assert-CodexGpuRefusal $lane $root } catch {

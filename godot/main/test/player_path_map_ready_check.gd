@@ -37,8 +37,14 @@ func _run() -> void:
 	root.add_child(fm)
 	pp.main = fm
 	root.add_child(pp)
+	# Refs #2818: the prepared CI shard may not have the cache folder yet; create it and fail loudly if the trace cannot open.
+	DirAccess.make_dir_recursive_absolute(OS.get_cache_dir())
 	var log_path := OS.get_cache_dir().path_join("player_path_map_ready_check.jsonl")
 	pp.report_file = FileAccess.open(log_path, FileAccess.WRITE)
+	if pp.report_file == null:
+		printerr("FAIL: could not open the trace log %s (error %d)" % [log_path, FileAccess.get_open_error()])
+		quit(1)
+		return
 	var ui := FakeUI.new()
 	ui.map3d = FakeMap.new()
 	ui.add_child(ui.map3d)

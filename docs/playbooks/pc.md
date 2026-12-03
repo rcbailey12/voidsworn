@@ -192,7 +192,7 @@ never deletes an upstream branch.
 The Board's Dec 2 dispatcher and waiters are in `tools/pc/queue_1202.ps1` and `tools/pc/queue_wait_1202.ps1`.
 When switching to the repo copy, stop the old Board dispatcher first. Start the new one from the verified tools_live version.
 It still reads `board\queue_1202.txt` and writes `board\lane_dispatch_1201.txt` under `Downloads\voidsworn_test`.
-It starts a job only with at least 10 GB of free RAM and runs up to four Codex lanes by default.
+It starts a job only with at least 8 GB of free RAM and defaults to 4 active jobs.
 Append one row per job in the form `<issue> <run> <model> [fast] [ab]`. Use `fast` only for a blocking job under
 RULEBOOK 2.7a. Use `ab` for work that needs lane A or B. The issue body supplies the effort (low, medium, high or xhigh)
 and the current-job brief. The queue run number does not have to match the brief heading. If a run number already has
@@ -391,8 +391,12 @@ open still applies. See `checks.txt` for timings and `result.txt` for the verdic
 A confirmed real, non-partial push releases the next job even if failed or timed-out smoke marks the push `unverified`.
 From a lane checkout, run `tools\pc\codex_issue.bat checks "<existing output folder>"` to run the full local suite and
 parity on demand. The Board still reads hosted **All checks** before a merge or GPU run. On branch pushes, hosted
-standing checks run the bookkeeping group (memory lint, doc check, seat facts and retired names) when the change touches
-FINDINGS, HANDOFF, LOOP, AGENTS, CLAUDE or the rulebook. Main pushes still run the group.
+standing checks use the input paths each bookkeeping lint declares. Seat facts reads the shared PC facts and live guides,
+including plans. Retired names reads live guides. Memory and doc checks run on every push because their links can name any
+tracked file. Main pushes still run every row.
+
+Change PC defaults in `tools/pc/facts.json`, then update the live text that states them. Existing PC disk settings can
+still override the defaults. The runner and installed tools use the facts file shipped beside them.
 
 ## The Node PC daemon (issue 1662, built; not live until the Board's PC proof)
 

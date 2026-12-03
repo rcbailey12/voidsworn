@@ -234,7 +234,7 @@ Ids: R128, R180e, R205, R206, R219, R234 (retired, R478), R478, R238, R242, R250
 model by accident (Luna) and never switched to another one without his yes (Codex code review jobs run gpt-6.2-sol and plan or roadmap reviews run gpt-6.2-astra, R502: Ryan, Nov 30 2026 22:38 UTC, "Astra review was for big plans and roadmap work ... For code review work, would sol be fine?"; earlier R483: Ryan, Nov 30 2026 01:08 UTC (project chat), "Sure, if we can tackle it. Why terra on reviews? Why not Astra?"); no Codex cloud tasks or cloud reviews,
 because a cloud task runs the default model OpenAI picks and cannot be pinned (OpenAI's Codex models page, Nov 2026). Codex
 runs up to twelve local lanes on the PC, one job per lane. Lanes C to L are code only, with no GPU work (R268, R301, R514, issues 2057, 2389 and 2604).
-Before starting a job, each Codex lane waits for at least 6 GB of free RAM. G to L also wait while a solo GPU bench holds
+Before starting a job, each Codex lane waits for at least 8 GB of free RAM (R539). G to L also wait while a solo GPU bench holds
 or reserves the GPU, so new jobs do not add load during frame-time measurements (issue 2389, R293).
 "Are we able to add another codex lane or two without breaking anything" (Ryan, Nov 24 2026 4:33 PM CT). The PC check found
 room for two more code lanes after cleanup, with 270 GB free, 12 GB RAM free with four lanes and a GPU job running, and no
@@ -534,8 +534,9 @@ Ship a safe double-click Windows `.bat` script (dry-run default first) ... to pr
 3.4 **GPU work is sized to the job and to what the RTX 5080 can hold, not to a fixed job count; frame-time measurements run
 solo. Lanes C to L stay code only.** The Board decides per job how many share the card: light captures and probes can run side by
 side, heavy bakes and Blender renders take more of it, and nothing is started that would run the card out of its 16 GB of
-graphics memory. The queue and watchdog use `tools/pc/gpu_slots.js` to admit jobs by available RAM, VRAM and C: space,
-with a four-job ceiling in `tools/pc/facts.json` (issue 2812). A solo claim waits for every other GPU job
+graphics memory. The queue and watchdog take and release claims through `tools/pc/gpu_slots.js`. Admission checks available
+RAM, VRAM and C: space, with a four-job ceiling in `tools/pc/facts.json` (issue 2812). After the declared need, the RAM floor
+is 8 GiB, the same `ramFloorGb` setting used by the other PC launchers (R539). A solo claim waits for every other GPU job
 to empty and blocks new GPU work while it measures. Slot files are replaced atomically. A slot or solo claim with damaged JSON
 is moved to a retained `gpu_slot_corrupt_*` file so admission can resume. Missing resource readings stop admission.
 Claims name the issue, job directory or script. The watchdog and its GPU child each have a recorded PID, start time and
@@ -558,7 +559,7 @@ per session. The watchdog counts output, new files in the step's output folder, 
 as progress. The idle limit is 300 seconds for Godot and 600 seconds for other tools. A step can raise it with
 `TMO_IDLE_S`. The Jolt job-system line stops the step immediately. A step may add a pattern through
 `TMO_FATAL_PATTERN`. A stop returns 124, retains the child logs, and records the step and reason in `timeouts.log`.
-GPU admission has a separate clock. It defaults to 1500 seconds in the agent runners, below their 30-minute stall
+Direct GPU admission defaults to 300 seconds. GPU admission defaults to 1500 seconds in the agent runners, below their 30-minute stall
 limit, and 3600 seconds in the shared ship runner. Why: a Jolt stall in the issue 1078 probe held the GPU solo for
 almost an hour and queued work timed out behind it (Board, Nov 19, issue 1192).
 
