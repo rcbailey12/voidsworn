@@ -4557,11 +4557,15 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	var LYC = preload("res://fx/fx_layers.gd").mod("core")   # issue 2419: the core layer's hot body (off: nothing)
 	if LYC != null:
 		LYC.big_core(fx, s, p, frame, tl.tier, away_w)
+	var LSC = LAYERS.mod("scorch")
+	if LSC != null:
+		LSC.death_lip(fx, s, node, p, away_w, frame)
 	# issue 1077 (prototype): Ryan on pass 4B, "way too much smoke". The strained wreck stays where it broke, so the core's
 	# body and the gas over it sat on the wreck: no body puff and no gas veil
 	var story: bool = fx.death_story
 	# Capitals and labelled cruisers vent at exposed faces instead of drawing a gas body around their core.
-	var core_smoke: bool = not capital and not story and not melting(s) and s.hull.destruct_v2.is_empty()
+	var core_smoke: bool = not capital and not story and not melting(s) and s.hull.destruct_v2.is_empty() \
+		and not (LYC != null and LYC.has_pilot_vent(fx, s))
 	if core_smoke: _smoke_clump(fx, s, p, (away_w + Vector3.UP * 0.5).normalized(), 260.0, 1.6, frame, 0.12, 3, 3)
 	var LY = LAYERS.mod("smoke")   # issue 2419 smoke layer: gas let go once the core's full heat ends (capitals vent at faces, issue 2375; r4: none under the strain story, issue 1077)
 	if LY != null and core_smoke and dsmoke(s) >= 0.02: fx.later(fx.now + CORE_VEIL_DELAY, LY.core_gas.bind(fx, s, node_ref, local, capital))
@@ -5463,7 +5467,7 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		mat.set_shader_parameter("fade_soft_opacity", true)
 		var LY = LAYERS.mod("flash")
 		if LY != null:
-			LY.death_core(fx, flash, p, px, divisor, soft, dcol(src, "light", Color(0.65, 0.75, 0.91)))
+			LY.death_core(fx, flash, p, px, divisor, soft, dcol(src, "light", Color(0.65, 0.75, 0.91)), src)
 		if shrink:
 			# No baked soot around a capital's hot core (issue 2375).
 			mat.set_shader_parameter("fac_smoke", 0.0)
