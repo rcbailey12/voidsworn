@@ -87,7 +87,7 @@ static func on_death(fx, s, cause: String, T: float, cut_at: float) -> void:
 			for j in 5:
 				fx.later(T + 0.08 + j * 0.11, _roll_vent.bind(fx, s))
 	if s.death_big and s.faction == "ithar":
-		_web(fx, s, T, cut_at)
+		note(s, "web")   # fx_death shades the cracks directly on the glass's baked pane seams
 	if s.death_big and s.faction == "hegemony":
 		_blackout(s, T + maxf(cut_at - 0.05, 0.0))   # all dark a few frames before the pieces part
 
@@ -242,24 +242,6 @@ static func _roll_vent(fx, s) -> void:
 	var n: Vector3 = (xf.basis * Vector3(0, 0, 1)).normalized()
 	var glow: Color = s.fac.damage_glow
 	_wisp(fx, s, p, fx.now, 0.45, glow.lerp(Color.WHITE, 0.7), 0.6, s.hull.L * 0.02, s.hull.L * 0.12, n * s.hull.L * 0.9, 2.0)
-
-
-# The Glasswrights' white fracture web races across the panels through the tell (no fire, no smoke).
-static func _web(fx, s, T: float, cut_at: float) -> void:
-	note(s, "web")
-	var n := 10 if s.death_tier == "capital" else 7
-	var L: float = s.hull.L
-	for j in n:
-		var at := T + maxf(cut_at, 0.5) * (0.1 + 0.8 * float(j) / float(n))
-		fx.later(at, func l_web() -> void:
-			if not is_instance_valid(s.root): return
-			var c: Dictionary = s.hull.random_sample(-1, 2.0)
-			if c.is_empty(): return
-			var p: Vector3 = s.to_world(c["p"])
-			var nw: Vector3 = s.dir_world(c["n"])
-			var t: Vector3 = fx.rdir()
-			t = (t - nw * t.dot(nw)).normalized()
-			fx.rib(p + nw * L * 0.004, t, L * fx.rng.randf_range(0.08, 0.18), fx.now, 0.5, Color(0.95, 0.97, 1.0), 1.4, L * 0.0015 / maxf(fx.unit, 1e-4), L * 0.0006 / maxf(fx.unit, 1e-4), 6))
 
 
 # A scuttled hull vents through its airlocks along the mid hull, one after another.

@@ -77,7 +77,8 @@ func _run() -> void:
 	for r in [glass, ecl, sun, heg, ash]:
 		check(r["pics"] > 0 and r["styled"] == r["pics"], "%s: all %d death pictures take its own fire (%d styled)" % [r["fac"], r["pics"], r["styled"]])
 		check(r["heat"] == "styled", "%s: torn faces glow its own colour (%s)" % [r["fac"], r["heat"]])
-		check(r.get("ember") is Vector3, "%s: its tear glows its own colour (%s)" % [r["fac"], str(r.get("ember"))])
+		if r["fac"] != "ithar":
+			check(r.get("ember") is Vector3, "%s: its tear glows its own colour (%s)" % [r["fac"], str(r.get("ember"))])
 	# Glasswrights
 	check(glass["prism"], "ithar: its fire has the rainbow edge")
 	check(glass["smoke"] == 0, "ithar: no smoke picture (%d)" % glass["smoke"])
@@ -132,7 +133,7 @@ func _run() -> void:
 	var dust_key := "streaks" if LAYERS.on("sparks") else "dust"
 	check(int(glass[dust_key]) > int(today[dust_key]) + 30,
 		"ithar: glittering dust after the core (%d glints against plain %d)" % [glass[dust_key], today[dust_key]])
-	check((glass["ember"] as Vector3).z > 0.9 if glass.get("ember") is Vector3 else false, "ithar: its tear is its stored light")
+	check(glass.get("pane_web", false) and glass.get("ember") == null, "ithar: cracks use the pane material, not the shared tear overlay")
 	# Eclipse
 	check(not ecl["prism"], "deathless: no rainbow edge")
 	check(int(ecl["plates_before_split"]) > int(today["plates_before_split"]), "deathless: plates peel off before the split (%d against plain %d)" % [ecl["plates_before_split"], today["plates_before_split"]])
@@ -259,6 +260,10 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 				if is_instance_valid(tell):
 					res["ember"] = (tell.material_override as ShaderMaterial).get_shader_parameter("pigment")
 			for mm in s.meshes:
+				if fac == "ithar" and is_instance_valid(mm):
+					var m := (mm as MeshInstance3D).get_active_material(0) as ShaderMaterial
+					var span: Variant = m.get_shader_parameter("glass_web_span") if m != null else null
+					if span is Vector2 and span.y > 0.0: res["pane_web"] = true
 				if is_instance_valid(mm) and (mm as MeshInstance3D).material_overlay is ShaderMaterial:
 					var e = ((mm as MeshInstance3D).material_overlay as ShaderMaterial).get_shader_parameter("ember")
 					if e is Vector3: res["ember"] = e
@@ -344,6 +349,9 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 						res["cap_kind"] = sm.get_shader_parameter("cap_kind")
 						res["scorch_tint"] = _rgb(sm.get_shader_parameter("scorch_tint"))
 						res["cap_albedo"] = _rgb(sm.get_shader_parameter("cap_albedo"))
+						if res["cap_kind"] == DEATH.CAP_GLASS:
+							res["glass_seam"] = _rgb(sm.get_shader_parameter("glass_seam"))
+							res["glass_glint"] = float(sm.get_shader_parameter("glass_glint_fraction")) * DEATH.SEAM_COOL
 						res["rim_hot"] = _rgb(hh)
 						res["rim_cool"] = _rgb(sm.get_shader_parameter("heat_cool"))
 	print("FACTION_DEATH ", JSON.stringify(res))
@@ -405,11 +413,11 @@ func _wreck_caps(metal: Array, glass: Dictionary, flesh: Dictionary) -> void:
 	check(paints.size() == metal.size(), "2022: all four metal caps have distinct pigments")
 	check(glass.get("cap_kind") == DEATH.CAP_GLASS and glass["seam_hot"] and glass["seam_cold"] and not glass["seam_overrun"],
 		"ithar: stored light fades without a metal rim. Shatter dust stays separate.")
-	var pearl: Vector3 = glass.get("cap_albedo", Vector3.ZERO)
-	var glass_inside: Dictionary = LOOK.of("ithar")["interior"]
-	check(pearl.is_equal_approx(_rgb(glass_inside["roles"]["glass"])) and pearl[pearl.min_axis_index()] >= 0.26
-		and pearl[pearl.max_axis_index()] <= float(glass_inside["wall_max"]) and slag.contains("ALBEDO = cap_albedo * (lip"),
-		"ithar: the unlit lip and bulkhead use pale pearl glass, not the scorched hull tint")
+	var cut: Vector3 = glass.get("glass_seam", Vector3.ZERO)
+	check(cut.x > 0.0 and cut.z > cut.x and cut.z < 0.18 and slag.contains("ALBEDO = glass_seam * dye"),
+		"ithar: the cut stays dark and tinted without changing its authored pearl rooms")
+	check(is_equal_approx(float(glass.get("glass_glint", 0.0)), 0.40) and slag.contains("EMISSION = fringe * rim * glint"),
+		"ithar: only the cut rim gives off a brief glint")
 	check(flesh.get("cap_kind") == DEATH.CAP_FLESH and not flesh["seam_hot"] and not flesh["seam_overrun"],
 		"chorus: ruptured caps keep flesh and no hot seam")
 	var organ: Vector3 = flesh.get("cap_albedo", Vector3.ZERO)

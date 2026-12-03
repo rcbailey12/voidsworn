@@ -2,7 +2,7 @@ extends SceneTree
 const GUARD = preload("res://tools/ci/check_guard.gd")
 # Issue 1586 (Neon's Nov 21-22 death audit): death variety from beats, on box stand-ins with the strained death on.
 # 1. faction beats on a big hull: Sunward ember ticks, Navy blackout on one frame at the split, Hullbreaker tether snap and
-#    cook-offs, Glasswright fracture web without long rays (issue 2814), Eclipse inward snap, Chorus twitches;
+#    cook-offs, Glasswright fracture web on the pane material (issue 2533), Eclipse inward snap, Chorus twitches;
 #    the scene dim stays Eclipse only (R389)
 # 2. kill causes: flay (jets along the shot and extra shreds), ram (crush sparks and an off-centre spin on the pieces),
 #    tidal (with a star), dark (corridor lights, beacon) and board (a dark hulk with airlock vents, no breaking blast)
@@ -19,14 +19,6 @@ const BEATS := preload("res://fx/fx_death_beats.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const CAM_RIG := preload("res://render/camera_rig.gd")
 var failures := 0
-
-
-class RibSpy extends FX:
-	var longest_rib := 0.0
-
-	func rib(p: Vector3, dir: Vector3, length: float, t: float, life: float, col: Color, i: float, w0: float, w1: float, kind: int) -> void:
-		longest_rib = maxf(longest_rib, length)
-		super.rib(p, dir, length, t, life, col, i, w0, w1, kind)
 
 
 func _init() -> void:
@@ -62,11 +54,9 @@ func _run() -> void:
 			continue
 		for radius in [170.0, 60.0, 26.0]:
 			var glass := await _kill(fac, "Cruiser", 1.0, "blast", 12.0, false, Vector3.INF, "k", false, false, -1, false, radius)
-			check(glass.overlay_on and glass.overlay_off, "ithar c%d: tear overlays attach to both hull meshes, then detach at the split" % radius)
-			check(int(glass.web_ribs) >= 5, "ithar c%d: %d white fracture lines before the split" % [radius, glass.web_ribs])
-			# Hull-bound fracture lines reach 0.18 L. The removed rays reached 0.50 L.
-			check(float(glass.longest_rib_fraction) <= 0.20,
-				"ithar c%d: longest death rib is %.3f hull lengths (limit 0.20)" % [radius, glass.longest_rib_fraction])
+			check(glass.pane_webs == 2 and not glass.overlay_on and glass.overlay_off,
+				"ithar c%d: both hull surfaces shade the pane web with no separate overlay" % radius)
+			check(glass.tell_ribs == 0, "ithar c%d: no pre-break ribbons (%d)" % [radius, glass.tell_ribs])
 			if radius == 170.0:
 				res[fac] = glass
 	check(_has(res["voidsworn"]["beats"], "embers"), "voidsworn: ember ticks on the hot seams")
@@ -76,7 +66,7 @@ func _run() -> void:
 	check(_count(res["corsair"]["beats"], "cookoff") == 2, "corsair: two late cook-offs (%d)" % _count(res["corsair"]["beats"], "cookoff"))
 	check(res["hegemony"]["strain_runs"], "hegemony: the plating strain keeps its clock through the blackout tell (Neon on PR 1666)")
 	check(_has(res["ithar"]["beats"], "web"), "ithar: fracture web in the tell")
-	check(int(res["voidsworn"]["web_ribs"]) == 0, "voidsworn: no Glasswright web")
+	check(res["voidsworn"]["pane_webs"] == 0, "voidsworn: no Glasswright web")
 	check(_has(res["deathless"]["beats"], "implode"), "deathless: the core snaps inward")
 	check(_count(res["chorus"]["beats"], "twitch") >= 1 and _count(res["chorus"]["beats"], "twitch_step") >= 16, "chorus: two or three eased twitches really turn the pieces (%d steps)" % _count(res["chorus"]["beats"], "twitch_step"))
 	check(int(res["ithar"]["smoke"]) == 0, "ithar: no smoke or vapour from the beats (clean collapse; %d)" % int(res["ithar"]["smoke"]))
@@ -306,7 +296,7 @@ func _kill(fac: String, cls: String, size: float, cause: String, secs: float, sh
 	mi2.scale = Vector3(0.5, 0.5, 0.5)
 	mi2.set_surface_override_material(0, StandardMaterial3D.new())
 	holder.add_child(mi2)
-	var fx := RibSpy.new()
+	var fx := FX.new()
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "camera": cam, "shake": 0.0, "reduce_flashing": calm})
@@ -326,7 +316,6 @@ func _kill(fac: String, cls: String, size: float, cause: String, secs: float, sh
 	if shot:
 		s.set_meta("last_hit", [s.hull.c + Vector3(0, 0, s.hull.W * 0.5), Vector3(0, 0, -1), fx.now])
 	fx.rib_log.clear()
-	fx.longest_rib = 0.0
 	var spr0 := _kinds(fx)
 	var shard_start: int = fx.pools["shd"].pending.size()
 	var smoke_start: int = fx.pools["smk"].pending.size()
@@ -349,9 +338,17 @@ func _kill(fac: String, cls: String, size: float, cause: String, secs: float, sh
 			if smoke[row + 18] == 20 and Vector3(smoke[row + 12], smoke[row + 13], smoke[row + 14]).is_equal_approx(Vector3(bile.r, bile.g, bile.b)):
 				res.bile_flecks += 1
 	var split_t := T + (float(s.get_meta("death_timeline").cut) if s.has_meta("death_timeline") else 0.72)
+	res["pane_webs"] = 0
 	for i in int(secs * 60.0):
 		fx.step(1.0 / 60.0)
 		await process_frame
+		if i == 29:
+			for hull_mesh in [mi, mi2]:
+				var m := hull_mesh.get_active_material(0) as ShaderMaterial
+				if m != null:
+					var span: Variant = m.get_shader_parameter("glass_web_span")
+					if span is Vector2 and span.y > 0.0 and float(m.get_shader_parameter("death_age")) >= 0.4:
+						res["pane_webs"] += 1
 		if wing and not res.puff:
 			for pic in world.find_children("fx_beat_impact*", "MeshInstance3D", true, false):
 				if pic.visible and pic.get_meta("fx_picture_kind", "") == "impact":
@@ -380,12 +377,9 @@ func _kill(fac: String, cls: String, size: float, cause: String, secs: float, sh
 				res["trail_pts"] = maxi(int(res["trail_pts"]), fresh)
 	res["beats"] = BEATS.beats(s)
 	res["overlay_off"] = mi.material_overlay == null and mi2.material_overlay == null
-	var web_c := Color(0.95, 0.97, 1.0)
-	res["web_ribs"] = 0
+	res["tell_ribs"] = 0
 	for r in fx.rib_log:
-		var rt: float = float(r[0])
-		if (r[1] as Color).is_equal_approx(web_c) and rt < split_t: res["web_ribs"] += 1
-	res["longest_rib_fraction"] = fx.longest_rib / s.hull.L
+		if float(r[0]) < split_t: res["tell_ribs"] += 1
 	var spr1 := _kinds(fx)
 	res["smoke"] = int(spr1.get(3, 0)) - int(spr0.get(3, 0)) + int(spr1.get(7, 0)) - int(spr0.get(7, 0))
 	res["corridor_sprites"] = int(spr1.get(18, 0)) - int(spr0.get(18, 0))

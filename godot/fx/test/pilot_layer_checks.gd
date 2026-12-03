@@ -365,9 +365,21 @@ func _swap(root: Node, faction: String) -> void:
 	if before != null and job.get("built", false):
 		var intact := _luma(live.mesh.surface_get_arrays(0), before, img)
 		var wreck := Vector2.ZERO
+		var glass_faces := 0
+		if faction == "ithar":
+			var span: Variant = before.get_shader_parameter("glass_web_span")
+			var uniforms := before.shader.get_shader_uniform_list()
+			_check(uniforms.any(func(u): return str(u["name"]) == "glass_web_span") and
+				span is Vector2 and span.y > 0.0 and before.get_shader_parameter("hull_emission") == texture,
+				"Glasswright cracks sample the pane dye on the intact hull")
 		for geo: ArrayMesh in job["meshes"]:
 			for si in geo.get_surface_count():
 				var finish := geo.surface_get_material(si) as ShaderMaterial
+				if faction == "ithar" and finish != null and finish.get_shader_parameter("cap_kind") == DEATH.CAP_GLASS:
+					glass_faces += 1
+					_check(finish.get_shader_parameter("glass_seam") == PILOT.SEAM_GLASS and
+						is_equal_approx(float(finish.get_shader_parameter("glass_glint_fraction")) * DEATH.SEAM_COOL, PILOT.GLINT_SECONDS),
+						"Glasswright installs the tinted cut with a brief rim glint")
 				if finish == null or not finish.shader.code.contains("uniform vec4 hull_albedo"): continue
 				_check(finish.shader == before.shader, faction + " reuses the live hull shader at breakup")
 				_check(finish.get_shader_parameter("wreck_part_space") and
@@ -381,7 +393,11 @@ func _swap(root: Node, faction: String) -> void:
 					_check(finish.get_shader_parameter("hull_emission") == texture
 						and is_equal_approx(float(finish.get_shader_parameter("hull_coat")), 0.6),
 						"Glasswright keeps the pane dye mask and clearcoat on the cut surface")
+					_check(finish.get_shader_parameter("glass_web_span") == Vector2.ZERO,
+						"Glasswright keeps pane cracks off the released pieces")
 				wreck += _luma(geo.surface_get_arrays(si), finish, img)
+		if faction == "ithar":
+			_check(glass_faces > 0, "Glasswright fracture exposes tinted cut faces")
 		var intact_mean := intact.x / maxf(intact.y, 0.001)
 		var wreck_mean := wreck.x / maxf(wreck.y, 0.001)
 		var delta := absf(wreck_mean / maxf(intact_mean, 0.001) - 1.0)

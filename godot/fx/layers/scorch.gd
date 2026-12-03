@@ -6,7 +6,7 @@ extends RefCounted
 # The existing scorch paths are shader patches: the shaders keep their own uniforms, vertex data and timing, and this file
 # rewrites only the lines that draw the scorch and heat. No new nodes, particles, lights or random draws.
 #   - wreck cut faces (fx_death SLAG): most factions cool across the bent lip. The Sunward lip starts sooty with a thin
-#     ember seam. Glasswright glass keeps its pearl pigment with only a short prismatic catch on the outside edge.
+#     ember seam. Glasswright cuts take their tinted glass and brief rim glint from the shared SLAG shader.
 #   - wreck and worn plating (fx_hull damage shader, fx_scorch): soot fans out from the wound in radial streaks
 #     instead of a round blot; steel (Sunward, Hullbreakers) keeps a few smooth glowing cracks near the wound that cool
 #     with the wreck, never the old glitter cells; Glasswright plating shows faint pearl fracture lines of stored light.
@@ -191,20 +191,6 @@ static func hull_inside(inside: String) -> String:
 
 # ------------------------------------------------------------------ fx_death.gd: the wreck cut faces (SLAG)
 
-const SLAG_GLASS_OLD := "\t\tEMISSION = heat_hot * edge * (0.24 + 0.38 * coarse) * temperature * temperature * fx_gain;"
-const SLAG_GLASS_NEW := """		// Refs #2533: only the outer cut catches stored light, for the first part of the three-second seam clock.
-		float ls_fr = float(lip) * smoothstep(0.86, 1.0, slag_band.y);
-		float ls_graze = smoothstep(0.58, 0.94, 1.0 - abs(dot(NORMAL, VIEW)));
-		float ls_hue = 0.42 + 0.46 * fract(dot(p, vec3(0.9, 1.7, 1.3)) * 0.35 + (1.0 - abs(dot(NORMAL, VIEW))) * 0.9);
-		vec3 ls_spec = mix(0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + ls_hue)), vec3(0.60, 0.70, 0.76), 0.45);
-		float ls_store = smoothstep(1.0 - glass_glint_fraction, 1.0, temperature);
-		// Even with no light left in the cut, the exposed glass is tinted and catches a narrow reflection.
-		ALBEDO = mix(ALBEDO, glass_seam, mix(0.36, 0.82, ls_fr));
-		ROUGHNESS = mix(0.28, 0.18, ls_fr);
-		CLEARCOAT = mix(0.44, 0.68, ls_fr);
-		CLEARCOAT_ROUGHNESS = 0.16;
-		EMISSION = ls_spec * ls_fr * ls_graze * ls_store * 0.30 * fx_gain;"""
-
 const SLAG_METAL_OLD := """		vec3 hot = mix(heat_cool, heat_hot, smoothstep(0.10, 0.72, temperature));
 		hot = mix(hot, heat_white, 0.18 * smoothstep(0.82, 1.0, temperature));
 		float seam = edge * mix(0.06, 1.0, smoothstep(0.27, 0.68, coarse));
@@ -237,24 +223,17 @@ static func slag(code: String) -> String:
 	var key := code.hash()
 	if _patched.has(key):
 		return _patched[key]
-	var out := _swap(code, SLAG_GLASS_OLD, SLAG_GLASS_NEW, "slag glass")
-	out = _swap(out, SLAG_METAL_OLD, SLAG_METAL_NEW, "slag metal")
+	var out := _swap(code, SLAG_METAL_OLD, SLAG_METAL_NEW, "slag metal")
 	out = _swap(out, "uniform bool cold_soot = false;", """uniform bool cold_soot = false;
 uniform bool sunward_cut = false;
 uniform vec3 sun_cut_pigment;
-uniform vec3 sun_ember;
-uniform vec3 glass_seam;
-uniform float glass_glint_fraction;""", "slag death finish uniforms")
-	out = _swap(out, "EMISSION += ALBEDO * 0.08;", "if (cap_kind != 1) { EMISSION += ALBEDO * 0.08; }", "slag glass no idle glow")
+uniform vec3 sun_ember;""", "slag death finish uniforms")
 	_patched[key] = out
 	return out
 
 
-static func dress_cut_face(m: ShaderMaterial, faction: String, cool_seconds: float) -> void:
+static func dress_cut_face(m: ShaderMaterial, faction: String) -> void:
 	if faction == "voidsworn":
 		m.set_shader_parameter("sunward_cut", true)
 		m.set_shader_parameter("sun_cut_pigment", PILOT.CHARRED_EDGE)
 		m.set_shader_parameter("sun_ember", PILOT.EMBER)
-	elif faction == "ithar":
-		m.set_shader_parameter("glass_seam", PILOT.SEAM_GLASS)
-		m.set_shader_parameter("glass_glint_fraction", PILOT.GLINT_SECONDS / cool_seconds)

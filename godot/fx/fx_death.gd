@@ -158,6 +158,8 @@ uniform float section_scale = 1.0;
 uniform vec3 scorch_tint = vec3(0.20, 0.21, 0.22);
 uniform bool cold_soot = false;
 uniform vec3 cap_albedo = vec3(0.32);
+uniform vec3 glass_seam;
+uniform float glass_glint_fraction;
 // R367: the seam's heat in the faction's death colours (defaults for an unstyled hull).
 uniform vec3 heat_cool = vec3(0.12, 0.025, 0.013);
 uniform vec3 heat_hot = vec3(0.95, 0.40, 0.09);
@@ -186,12 +188,20 @@ void fragment() {
 		ALBEDO = rib ? vec3(0.095, 0.070, 0.040) * (0.65 + coarse * 0.35) : flesh;
 		ROUGHNESS = 0.74;
 	} else if (cap_kind == 1) {
-		// Frosted pearl glass keeps its colour even after the stored light fades.
-		ALBEDO = cap_albedo * (lip ? 1.0 : 0.86) * (0.88 + coarse * 0.12);
-		ROUGHNESS = lip ? 0.30 : 0.48;
-		CLEARCOAT = lip ? 0.68 : 0.32;
-		CLEARCOAT_ROUGHNESS = 0.28;
-		EMISSION = heat_hot * edge * (0.24 + 0.38 * coarse) * temperature * temperature * fx_gain;
+		// The cross section is stained through, not pearl paint over a neutral backing.
+		// Broad bands of darker glass show through the facets, without adding a second light source.
+		float strata = sin(dot(p, vec3(7.0, 12.0, 9.0)) + sin(dot(p, vec3(8.0, -5.0, -3.0))));
+		float rim = float(lip) * edge;
+		float grazing = 1.0 - abs(dot(NORMAL, VIEW));
+		vec3 dye = mix(vec3(0.26, 0.82, 0.88), vec3(0.70, 0.38, 0.94), 0.5 + 0.5 * strata);
+		ALBEDO = glass_seam * dye * mix(0.58, 1.0, coarse) * (0.64 + 0.36 * rim);
+		ROUGHNESS = mix(0.25, 0.14, rim);
+		SPECULAR = mix(0.27, 0.42, rim);
+		CLEARCOAT = mix(0.28, 0.60, rim);
+		CLEARCOAT_ROUGHNESS = 0.16;
+		float glint = smoothstep(1.0 - glass_glint_fraction, 1.0, temperature);
+		vec3 fringe = mix(vec3(0.47, 0.84, 1.0), vec3(0.87, 0.62, 1.0), 0.5 + 0.5 * strata);
+		EMISSION = fringe * rim * glint * (0.12 + 0.22 * smoothstep(0.3, 0.9, grazing)) * fx_gain;
 	} else {
 		// Repeated deck levels and the broken ends of bulkheads interrupt the hot metal, not the glass or flesh.
 		float deck_gap = smoothstep(0.16, 0.48, abs(sin(p.y * 34.0 + coarse * 0.35)));
@@ -217,7 +227,7 @@ void fragment() {
 		EMISSION = min(hot * glow, vec3(heat_peak)) * fx_gain;
 	}
 	// A dim read on structure in deep shadow. It does not turn a cold wall into a light source.
-	EMISSION += ALBEDO * 0.08;
+	if (cap_kind != 1) { EMISSION += ALBEDO * 0.08; }
 }
 """
 
@@ -2363,6 +2373,8 @@ static func _prepare_wreck_surface(s, pc: Dictionary, mesh: ArrayMesh, si: int, 
 			mat.set_shader_parameter("fx_hull_frame", Transform3D.IDENTITY)
 		if code.contains("uniform vec3 fx_strain_k"):
 			mat.set_shader_parameter("fx_strain_k", Vector3.ZERO)
+		if s.faction == "ithar" and code.contains("uniform vec2 glass_web_span"):
+			mat.set_shader_parameter("glass_web_span", Vector2.ZERO)
 		var pose: Transform3D = sd["source_pose"]
 		if code.contains("uniform bool wreck_part_space") and pose != Transform3D.IDENTITY:
 			mat.set_shader_parameter("wreck_part_space", true)
@@ -2402,13 +2414,14 @@ static func _slag_material(pc: Dictionary) -> ShaderMaterial:
 	if pc.get("faction", "") == "corsair":
 		mat.set_shader_parameter("cold_soot", true)
 	if kind == CAP_GLASS:
-		mat.set_shader_parameter("cap_albedo", _cap_albedo("ithar", "glass", Vector3(0.32, 0.32, 0.32)))
+		mat.set_shader_parameter("glass_seam", PILOT.SEAM_GLASS)
+		mat.set_shader_parameter("glass_glint_fraction", PILOT.GLINT_SECONDS / SEAM_COOL)
 	elif kind == CAP_FLESH:
 		mat.set_shader_parameter("cap_albedo", _cap_albedo("chorus", "organ", Vector3(0.07, 0.035, 0.028)))
 	mat.set_shader_parameter("section_scale", pc.get("section_scale", 1.0))
 	_style_heat(mat, pc.get("dstyle", {}), "heat_")
 	if LYS != null:
-		LYS.dress_cut_face(mat, str(pc.get("faction", "")), SEAM_COOL)
+		LYS.dress_cut_face(mat, str(pc.get("faction", "")))
 	return mat
 
 
@@ -3282,7 +3295,7 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 			_cap_tri(cap, inset[indices[i]], inset[indices[i + 1]], inset[indices[i + 2]], Color(0.9, 0, 0, 1))
 	if not authored and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
 		_section_kit(cap, pc, outline, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
-	var edge_col := CAP_LIP if torn and kind != CAP_FLESH else CAP_LIP_INSET
+	var edge_col := CAP_LIP if kind == CAP_GLASS or (torn and kind != CAP_FLESH) else CAP_LIP_INSET
 	for i in outline.size():
 		var j := (i + 1) % outline.size()
 		_cap_tri(cap, outline[i], outline[j], inset[j], edge_col, edge_col, CAP_LIP_INSET)
@@ -3787,6 +3800,54 @@ const DEATH_GLASS_PIGMENT := """if (death_glass_pigment && !fx_back_face) {
 """
 
 
+# Refs #2533. Use the same baked pane colours as the pigment pass. A narrow band reads the real
+# pane boundary, and the short forks only reach into glass next to that boundary. No overlay or world-space ribbon.
+const GLASS_WEB_FN := """
+uniform vec2 glass_web_span;
+uniform float glass_web_gain = 1.0;
+
+float glass_pane_weight(vec3 dye) {
+	float peak = max(dye.r, max(dye.g, dye.b));
+	float chroma = peak - min(dye.r, min(dye.g, dye.b));
+	return smoothstep(0.025, 0.14, chroma) * smoothstep(0.24, 0.64, chroma / max(peak, 0.001));
+}
+
+float glass_pane_border(vec2 uv, vec2 d, vec2 dx, vec2 dy) {
+	float a = glass_pane_weight(textureGrad(hull_emission, uv + vec2(d.x, 0.0), dx, dy).rgb);
+	float b = glass_pane_weight(textureGrad(hull_emission, uv - vec2(d.x, 0.0), dx, dy).rgb);
+	float c = glass_pane_weight(textureGrad(hull_emission, uv + vec2(0.0, d.y), dx, dy).rgb);
+	float e = glass_pane_weight(textureGrad(hull_emission, uv - vec2(0.0, d.y), dx, dy).rgb);
+	return min(min(a, b), min(c, e));
+}
+"""
+const GLASS_WEB_APPLY := """
+	if (glass_web_span.y > 0.0) {
+		vec2 dx = dFdx(UV);
+		vec2 dy = dFdy(UV);
+		vec3 p = (fx_hull_p - vec3(glass_web_span.x, 0.0, 0.0)) / glass_web_span.y;
+		float fork = sin(dot(p, vec3(122.0, 91.0, -87.0)) + 0.6 * sin(p.x * 39.0 - p.z * 51.0));
+		float fork_aa = clamp(fwidth(fork), 0.02, 0.14);
+		vec3 dye = textureGrad(hull_emission, UV, dx, dy).rgb;
+		float pane = glass_pane_weight(dye);
+		if (pane > 0.02 && !fx_back_face) {
+			vec2 texel = 1.0 / vec2(textureSize(hull_emission, 0));
+			vec2 d = max(texel * 1.35, (abs(dx) + abs(dy)) * 0.80);
+			float edge = pane * (1.0 - smoothstep(0.20, 0.86, glass_pane_border(UV, d, dx, dy)));
+			float reach = pane * (1.0 - smoothstep(0.06, 0.85, glass_pane_border(UV, d * 3.4, dx, dy)));
+			float prong = (1.0 - smoothstep(0.05, 0.05 + fork_aa, abs(fork))) * reach * reach;
+			float sweep = death_age - (0.16 + clamp(1.0 - p.x + p.z * 0.28, 0.0, 1.0) * 0.98);
+			float reveal = smoothstep(-0.07, 0.13, sweep);
+			float catch_light = 1.0 - smoothstep(0.04, 0.34, abs(sweep - 0.11));
+			float broken = smoothstep(-0.65, 0.56, sin(dot(p, vec3(71.0, -46.0, 97.0))));
+			float grazing = 1.0 - abs(dot(NORMAL, VIEW));
+			vec3 tint = mix(vec3(0.48, 0.71, 0.93), normalize(dye + vec3(0.001)), 0.42);
+			EMISSION += tint * (edge * mix(0.23, 0.75, broken) + 0.44 * prong)
+				* reveal * (0.38 + 0.62 * catch_light) * (0.75 + 0.25 * grazing) * glass_web_gain;
+		}
+	}
+"""
+
+
 # Death-only variation of the existing surface adapter. No R80 surface state changes.
 # The running lights go out band by band: death_axis and death_span pick the direction (a cruiser bow to stern, a
 # capital deck by deck from the top), death_steps holds (bands, delay per band, fade).
@@ -3805,6 +3866,8 @@ static func power_material(mat: ShaderMaterial, strain := false) -> ShaderMateri
 	if code.contains("uniform float hull_emission_energy") and code.contains(DEATH_LIGHTS_APPLY):
 		code = code.replace("uniform float death_age", "uniform bool death_glass_pigment = false;\nuniform float death_age")
 		code = code.replace(DEATH_LIGHTS_APPLY, DEATH_GLASS_PIGMENT + DEATH_LIGHTS_APPLY)
+		code = SH.patch(code, "void fragment() {", GLASS_WEB_FN + "\nvoid fragment() {")
+		code = HULL._inject(code, "fragment", "", GLASS_WEB_APPLY)
 	code = SH.patch(code, "clamp(fx_power, 0.0, 1.0)", "mix(1.0 - smoothstep(" + band + ", " + band + " + death_steps.z, death_age), clamp(fx_power, 0.0, 1.0), death_hold)")
 	mat.shader = HULL.shared_shader(code, "death power down " + str(code.hash()))
 	return mat
@@ -3910,6 +3973,9 @@ static func _power_surface(fx, s, mi: MeshInstance3D, i: int, pose: Transform3D)
 	if _glass_shard_death(s):
 		mat.set_shader_parameter("death_glass_pigment", true)
 	var box: AABB = s.hull.box
+	if s.faction == "ithar" and s.death_big and not melting(s) and s.get_meta("death_cause", "") not in ["dark", "hulk", "board"]:
+		mat.set_shader_parameter("glass_web_span", Vector2(box.position.x, maxf(box.size.x, 0.01)))
+		mat.set_shader_parameter("glass_web_gain", 0.55 if fx.reduce_flashing else 1.0)
 	if s.death_tier == "capital":
 		# deck by deck, top to bottom
 		mat.set_shader_parameter("death_axis", Vector3.DOWN)
@@ -4257,7 +4323,7 @@ static func _tell(fx, s, T: float, tl: DeathTimeline, cause: String, seeds: Pack
 		m.set_shader_parameter("ember", Vector3(1.0, 0.72, 0.45))
 	if s.faction == "voidsworn" and LAYERS.on("scorch"):
 		s.set_meta("death_exact_tell", true)
-	else:
+	elif s.faction != "ithar":
 		_set_death_overlays(s, m)
 	if s.get_meta("death_breakup", "") == "cookoff":
 		fx.later(T + COOKOFF_START, _cookoff_begin.bind(fx, s, T, tl, cause))
@@ -5636,8 +5702,8 @@ static func _make_frags(fx, s, wreck: Dictionary, job: Dictionary, pieces: Array
 			cm.set_shader_parameter("heat", 0.0)
 			if fx.quality != "low":
 				wreck["mats"].append(cm)
-				# Small fragments start past white heat and cool before the main seams do.
-				wreck["heat_births"][cm] = T - _seam_cool(wreck) * 0.35
+			# Glass needs its short rim catch as it breaks. Metal chips still start past white heat.
+			wreck["heat_births"][cm] = fx.now if pc.get("cap_kind") == CAP_GLASS else T - _seam_cool(wreck) * 0.35
 		wreck["scorch_mats"].append_array(pc.get("hull_mats", []))
 		wreck["frags"].append(node)
 		wreck["fires"].append({"node": node, "vel": inherited, "ang": Vector3.ZERO, "until": hold_until})
