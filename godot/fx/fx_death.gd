@@ -130,10 +130,10 @@ const ATLAS_DIR := "res://fx/atlases/death/"
 # the world extent lets them grow naturally as the player zooms in.
 const STAGING_UNITS_PER_PIXEL := 2.0 * 170.0 * tan(PI / 8.0) / 1080.0
 # The one scale table's death core flash (issue 710, R247; docs/playbooks/scale.md), pixels at the staging camera.
-const CORE_FLASH_PX := {"small": 216.0, "destroyer": 255.0, "cruiser": 302.0, "capital": 423.0}
+const CORE_FLASH_PX := {"small": 216.0, "destroyer": 255.0, "cruiser": 140.0, "capital": 423.0}
 # Minimum core card scale on a 1080-line view. The card floor is after the
 # atlas calibration, so that divisor cannot shrink the far shot below the intended read.
-const CORE_READ_PX := {"small": 112.0, "destroyer": 135.0, "cruiser": 178.0, "capital": 330.0}
+const CORE_READ_PX := {"small": 112.0, "destroyer": 135.0, "cruiser": 104.0, "capital": 330.0}
 const REACTOR_FLASH_SCALE := 0.42   # R466: keep the capital's hot card small
 
 # Issue 354: where the visible gas starts inside the baked vent picture. Measured on today's pictures
@@ -4087,6 +4087,7 @@ static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionar
 	if nodes.size() < 2: return 0
 	var queued := 0
 	var organic: bool = s.faction == "chorus"
+	var metal_cruiser: bool = s.death_tier == "cruiser" and not organic
 	var joints: Array = plan.get("breaks", [])
 	if plan.is_empty():
 		for i in range(1, seeds.size()):
@@ -4102,10 +4103,12 @@ static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionar
 	var core_at: float = fx.now + (tl.core_delay if tl != null else 0.0)
 	# The first face that actually vents gets the flash. A staged or glued joint can open out of plan order.
 	var flash := [_split_flash_power(s)]
+	var core_vent_queued := false
 	# Cruiser pairs have a combined reach of at most half a hull length, including the card width.
+	# Give the metal cruiser's lead jet more of that budget, and leave the Chorus wisp pair alone.
 	# Smaller ships need longer jets in proportion to their hull to read at the battle camera.
 	var reach := Vector2(0.38, 0.26)
-	if s.death_tier == "cruiser": reach = Vector2(0.27, 0.19)
+	if s.death_tier == "cruiser": reach = Vector2(0.31, 0.155) if metal_cruiser else Vector2(0.27, 0.19)
 	elif not s.death_big: reach = Vector2(0.56, 0.42)
 	for i in joints.size():
 		# The Chorus already sheds spores at each piece. Give its rupture at most two narrow vents.
@@ -4124,8 +4127,10 @@ static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionar
 		if across.is_zero_approx(): across = n.cross(Vector3.UP).normalized()
 		if across.is_zero_approx(): across = n.cross(Vector3.RIGHT).normalized()
 		var major := r.randi_range(0, 1)
-		for face in 2:
+		var can_lead := metal_cruiser and not core_vent_queued and i != held and opens_at <= core_at
+		for index in 2:
 			if organic and queued >= 2: break
+			var face := (major + index) % 2 if can_lead else index
 			var piece := a if face == 0 else b
 			var node: Node3D = by_piece[piece]
 			var thick := face == major
@@ -4135,8 +4140,11 @@ static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionar
 			var flow := (n * (0.90 if face == 0 else -0.90) + across * (0.79 if thick else 0.45)
 				+ Vector3.UP * (0.53 if thick else 0.68)).normalized()
 			var length: float = s.hull.L * (reach.x if thick else reach.y) * (1.0 if i == main else 0.82)
-			# Stagger the roots so two faces never look like a symmetrical puff over the core.
+			# The cruiser starts on the core beat, preferably at the stronger face. Stagger the rest.
 			var offset := 0.075 if thick else 0.15
+			if can_lead and not core_vent_queued:
+				offset = 0.0
+				core_vent_queued = true
 			var vent := _vent_split_face.bind(fx, s, weakref(node), p, flow, length, r.randf(), thick, flash)
 			if i == held:
 				if not bu.has("snap_gas"): bu["snap_gas"] = []
@@ -4219,7 +4227,7 @@ static func _vent_split_face(fx, s, node_ref: WeakRef, p: Vector3, axis: Vector3
 		wisp = ichor * 0.82
 		glow = Color(1.0, 0.48, 0.20)
 		density = 0.30
-	if not s.death_big: density += 0.09
+	if not s.death_big or (s.death_tier == "cruiser" and s.faction != "chorus"): density += 0.09
 	mat.set_shader_parameter("split_stream", true)
 	mat.set_shader_parameter("sheath_prism", prism)
 	mat.set_shader_parameter("colour_core", Vector3(glow.r, glow.g, glow.b))
@@ -4308,7 +4316,7 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	var p: Vector3 = node.to_global(local)
 	var frame: Transform3D = node.global_transform * Transform3D(Basis.IDENTITY, -(node.get_meta("piece_cen", Vector3.ZERO) as Vector3))
 	var capital := tl.tier == "capital"
-	_core_flash(fx, p, R, 70.0, tint, null, Vector3.ZERO, s, tl.tier, frame, not capital and gas_vents > 0)
+	_core_flash(fx, p, R, 70.0, tint, null, Vector3.ZERO, s, tl.tier, frame)
 	fx.resolve_death_core(s, true)
 	# light first, then matter: the body is born as the core's full heat ends, so its smoke never covers the flash
 	var away_l: Vector3 = (s.get_meta("death_grow", [Vector3.UP])[0] as Vector3)
@@ -5174,14 +5182,14 @@ const CORE_LIGHT_REACH := {"small": 26.0, "destroyer": 30.0, "cruiser": 35.0, "c
 
 
 static func _core_flash(fx, p: Vector3, R: float, px: float, tint: Color, node: Node3D = null, local_p := Vector3.ZERO,
-		src = null, band_override := "", frame = null, vented_cruiser := false) -> void:
+		src = null, band_override := "", frame = null) -> void:
 	_boom += 1
-	_core_flash_inner(fx, p, R, px, tint, node, local_p, src, band_override, frame, vented_cruiser)
+	_core_flash_inner(fx, p, R, px, tint, node, local_p, src, band_override, frame)
 	_boom -= 1
 
 
 static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, node: Node3D = null, local_p := Vector3.ZERO,
-		src = null, band_override := "", frame = null, vented_cruiser := false) -> void:
+		src = null, band_override := "", frame = null) -> void:
 	if is_instance_valid(node): p = node.to_global(local_p)
 	if not p.is_finite() or R <= 0.0: return
 	# Main core flashes use the approved row. Issue 462: a cruiser or capital death uses its class's row
@@ -5193,7 +5201,7 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 	var shrink := staged and band == "capital"
 	var scale := REACTOR_FLASH_SCALE if shrink else 1.0
 	# Pixel targets, normal/soft life, then normal/soft size calibration including the battle look's bloom.
-	var row: Array = {"small": [CORE_FLASH_PX["small"], 0.18, 0.55, 2.45, 0.884], "destroyer": [CORE_FLASH_PX["destroyer"], 0.19, 0.575, 2.31, 0.9175], "cruiser": [CORE_FLASH_PX["cruiser"], 0.20, 0.60, 1.97, 0.96], "capital": [CORE_FLASH_PX["capital"], 0.22, 0.65, 1.37, 0.96]}[band]
+	var row: Array = {"small": [CORE_FLASH_PX["small"], 0.18, 0.55, 2.45, 0.884], "destroyer": [CORE_FLASH_PX["destroyer"], 0.19, 0.575, 2.31, 0.9175], "cruiser": [CORE_FLASH_PX["cruiser"], 0.16, 0.20, 1.97, 1.50], "capital": [CORE_FLASH_PX["capital"], 0.22, 0.65, 1.37, 0.96]}[band]
 	if staged: px = float(row[0]) * scale
 	var bright_divisor := float(row[3])
 	var read_px := float(CORE_READ_PX[band])
@@ -5221,11 +5229,10 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		var LY = LAYERS.mod("flash")
 		if LY != null:
 			LY.death_core(fx, flash, p, px, divisor, soft, dcol(src, "light", Color(0.65, 0.75, 0.91)))
-		# Keep the booked flash and hull light, but do not let the baked cloud swallow both torn faces. Reset it
-		# otherwise: the pooled card can come back from a vented cruiser (Neon on PR 2703).
-		mat.set_shader_parameter("pic_shape", Vector2(0.52, 0.68) if vented_cruiser else Vector2.ONE)
-		if shrink:
-			# No baked soot around a capital's hot core (issue 2375).
+		# Keep the heat tight on the torn lip. The moving vents, not the flash card, supply the cruiser gas.
+		mat.set_shader_parameter("pic_shape", Vector2(0.30, 0.42) if band == "cruiser" else Vector2.ONE)
+		if shrink or band == "cruiser":
+			# No baked soot around the hot core (issues 2375 and 2698).
 			mat.set_shader_parameter("fac_smoke", 0.0)
 		# R518 (issue 2669): no death of any size or faction draws the grey death front ring.
 		# Keep the faction light and its reach. A soft core gives a gentle rise instead of a sharp peak or no light.

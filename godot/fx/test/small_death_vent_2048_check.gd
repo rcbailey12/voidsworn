@@ -119,15 +119,16 @@ func _split_check(faction: String, cls: String, length: float, cause := "blast",
 	var max_length := 0.0
 	var face_extent := Vector2.ZERO
 	var small_hull: bool = cls in ["Frigate", "Destroyer"]
+	var metal_cruiser := cls == "Cruiser" and faction != "chorus"
 	var chorus_palette := true
 	var warm := true
 	var cooldown := false
 	var short_puff := false
-	var core_shape := Vector2.ZERO
+	var core := {}
 	for tick in 400:
 		fx.step(1.0 / 60.0)
 		if tick % 8 == 0: await process_frame
-		if no_lip or (cls == "Cruiser" and faction != "chorus"):
+		if no_lip or (metal_cruiser and core.is_empty()):
 			for pic in fx.get_children():
 				if not pic is MeshInstance3D or not pic.get_meta("pic_live", false): continue
 				var kind: String = pic.get_meta("fx_picture_kind", "")
@@ -135,9 +136,10 @@ func _split_check(faction: String, cls: String, length: float, cause := "blast",
 				if kind == "cool": cooldown = true
 				if (kind == "impact" and m.get_shader_parameter("min_pixels") == 180.0
 						and m.get_shader_parameter("lifetime") == 1.0): short_puff = true
-				if kind == "flash" and m.get_shader_parameter("read_pixels") == DEATH.CORE_READ_PX["cruiser"]:
-					var shape = m.get_shader_parameter("pic_shape")
-					core_shape = shape if shape is Vector2 else Vector2.ONE
+				if kind == "flash" and pic.get_meta("pic_key", "") == "fbs|cruiser":
+					for param in ["born", "min_pixels", "read_pixels", "pic_shape", "size_divisor", "lifetime",
+							"fac_smoke", "soft_flash", "fade_soft_opacity"]:
+						core[param] = m.get_shader_parameter(param)
 		live = 0
 		for w: Dictionary in fx.dstate["wrecks"]:
 			split_age = minf(split_age, w["t0"])
@@ -193,13 +195,14 @@ func _split_check(faction: String, cls: String, length: float, cause := "blast",
 						chorus_palette = chorus_palette and haze.x > haze.y and haze.y > haze.z and ichor is Vector3
 						if ichor is Vector3:
 							chorus_palette = chorus_palette and ichor.y > ichor.x and ichor.x > ichor.z and ichor.y < 1.0
-					var budget := 0.57 if small_hull else 0.39
-					if quality == "low": budget *= 0.75
-					if not (dims.y >= s.hull.L * (0.13 if quality == "low" else 0.15)
+					var size_scale := 0.75 if quality == "low" else 1.0
+					var budget := (0.57 if small_hull else 0.39) * size_scale
+					var min_reach := 0.12 * size_scale if metal_cruiser else (0.13 if quality == "low" else 0.15)
+					if not (dims.y >= s.hull.L * min_reach
 							and dims.y <= s.hull.L * budget
 							and dims.x >= dims.y * 0.25 and dims.x <= dims.y * 0.34 and axis.is_normalized()
 							and life >= 1.25 and life <= 1.65
-							and density >= 0.17 and density <= (0.401 if small_hull else 0.311)
+							and density >= (0.24 if metal_cruiser else 0.17) and density <= (0.401 if small_hull or metal_cruiser else 0.311)
 							and mat.get_shader_parameter("colour_atlas") is Texture2D
 							and mat.get_shader_parameter("heat_atlas") is Texture2D):
 						bad_cards += 1
@@ -227,9 +230,20 @@ func _split_check(faction: String, cls: String, length: float, cause := "blast",
 				"%s caps each opposed pair at half a hull length (%.3f L)" % [label, pair_reach])
 			_check(watched_fade and tail_alpha <= 0.02,
 				"%s gas alpha is faint at 1.5 s (upper bound %.3f)" % [label, tail_alpha])
-			if faction != "chorus":
-				_check(core_shape.x > 0.0 and core_shape.x <= 0.6 and core_shape.y > 0.0 and core_shape.y <= 0.7,
-					"%s keeps a compact core flash separate from the jets (%s)" % [label, core_shape])
+			if metal_cruiser:
+				var soft: bool = core.get("soft_flash", 0.0) == 1.0
+				_check(core.get("min_pixels") == 140.0 and core.get("read_pixels") == 104.0
+					and core.get("pic_shape") == Vector2(0.30, 0.42)
+					and is_equal_approx(float(core.get("size_divisor", 0.0)), 1.50 if soft else 1.97),
+					"%s keeps a compact core flash separate from the jets (%s)" % [label, core.get("pic_shape", Vector2.ZERO)])
+				_check(core.get("fac_smoke") == 0.0 and core.get("fade_soft_opacity") == true
+					and is_equal_approx(float(core.get("lifetime", 0.0)), 0.20 if soft else 0.16),
+					"%s drops the baked smoke and ends the %s core flash fast" % [label, "soft" if soft else "bright"])
+				var core_born: float = core.get("born", -1.0)
+				_check(is_equal_approx(first_gas, core_born) and is_equal_approx(core_born, fx.death_core_at("split")),
+					"%s first vent and core share a birth frame (vent %.3f, flash %.3f)" % [label, first_gas, core_born])
+				_check(max_length >= s.hull.L * (0.30 if quality != "low" else 0.225),
+					"%s gives the main jet more reach" % label)
 		if small_hull:
 			_check(max_length >= s.hull.L * 0.53, "%s main jet has extra reach for the battle camera" % label)
 		if faction == "chorus":
