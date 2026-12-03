@@ -383,7 +383,7 @@ func _check_shaders_and_assets() -> void:
 	_check(SKY.SKY_PREVIEW.contains("has_neb > 0.5 && gas_detail_k > 0.001")
 		and SKY.SKY_PREVIEW.contains("preview_veil(d, bank, veil, hs_light")
 		and SKY.SKY_PREVIEW.contains("vec3 field = preview_veil_field(p);")
-		and SKY.SKY_PREVIEW.find("col = col * near_trans + near_gas;") > SKY.SKY_PREVIEW.find("col = col * hs_bg_trans"),
+		and SKY.SKY_PREVIEW.find("col = col * near_trans * (1.0 - fore_dust) + near_gas;") > SKY.SKY_PREVIEW.find("col = col * hs_bg_trans"),
 		"unbent foreground gas overlays the disc and is off in the Gas Detail A/B")
 	_check(not SKY.SKY_PREVIEW.contains("stb_spikes(") and SKY.SKY_PREVIEW.contains("float m = pow(u_mag, 5.0);")
 		and SKY.SKY_PREVIEW.contains("float shoulder = 0.032 * m * m"),
@@ -396,10 +396,12 @@ func _check_shaders_and_assets() -> void:
 		and SKY.SKY_PREVIEW.contains("uniform float cubemap_probe_rev = 0.0;")
 		and not SKY.SKY_PREVIEW.contains("TIME"), "preview probe defaults to zero and never reads TIME")
 	_check(MAP_SH.map_sky() == SKY.SKY, "campaign map uses the production variant")
-	_check(HS.shared_disc_shader(HS.SHARED_COLOR_LIB) == ""
-		and HS.shared_haze_shader("global uniform float scene_t;") == ""
-		and HS.shared_lens_shader(shared_lens) == "",
-		"required shader rewrites reject missing or already-replaced call-site text")
+	var drifted_disc := WS.DISC.replace("return c * (2.6 - 2.0 * u);", "return c;")
+	var drifted_haze := WS.DISC_HAZE.replace("0.1, 0.9, u", "0.2, 0.9, u")
+	_check(HS.shared_disc_shader(drifted_disc) == drifted_disc and _compiles(drifted_disc)
+		and HS.shared_haze_shader(drifted_haze) == drifted_haze and _compiles(drifted_haze)
+		and HS.shared_lens_shader(shared_lens) == shared_lens,
+		"failed shader rewrites fall back to the entire base shader, including after a partial match")
 	_check(_compiles(SKY.PANORAMA_SKY), "world_sky.gd PANORAMA_SKY compiles with 0 shader errors")
 	_check(_compiles(SKY.bake_code()), "world_sky.gd bake_code() compiles with 0 shader errors")
 	_check(_compiles(MAP_SH.map_sky()), "map3d_shaders.gd map_sky() compiles with 0 shader errors")
@@ -411,13 +413,13 @@ func _check_shaders_and_assets() -> void:
 	_check(_compiles(shared_haze), "podium/dead-star shared_haze_shader(WS.DISC_HAZE) compiles with 0 shader errors")
 	_check(_compiles(shared_lens), "podium/dead-star shared_lens_shader(WS.LENS) compiles with 0 shader errors")
 	_check(_uses_shared(SKY.SKY_PREVIEW, ["hs_apply_doppler(c,", "hs_blackbody_color(temp_u)", "hs_photon_ring_profile(b -"])
-		and _uses_shared(MAP_SH.BH_DISC, ["hs_blackbody_color(u)", "hs_apply_doppler(c,"])
-		and _uses_shared(MAP_SH.BH_LENSED, ["hs_photon_ring_profile(th -", "0.011 / rw"])
-		and _uses_shared(shared_disc, ["hs_blackbody_color(u)", "hs_apply_doppler(c,"])
-		and _uses_shared(shared_disc_soft, ["hs_blackbody_color(u)", "hs_apply_doppler(c,"])
+		and _uses_shared(MAP_SH.BH_DISC, ["hs_blackbody_color(hs_plasma_temperature(u,", "hs_apply_doppler(c,"])
+		and _uses_shared(MAP_SH.BH_LENSED, ["hs_photon_ring_profile(th -", "0.011 / rw", "hs_ring_structure("])
+		and _uses_shared(shared_disc, ["hs_blackbody_color(hs_plasma_temperature(u,", "hs_apply_doppler(c,"])
+		and _uses_shared(shared_disc_soft, ["hs_blackbody_color(hs_plasma_temperature(u,", "hs_apply_doppler(c,"])
 		and _uses_shared(shared_haze, ["hs_blackbody_color(u)", "hs_apply_doppler(c,"])
-		and _uses_shared(shared_lens, ["hs_blackbody_color(u)", "hs_apply_doppler(c,",
-			"hs_photon_ring_profile(ts -", "0.011 / fw_ts"]),
+		and _uses_shared(shared_lens, ["hs_plasma_temperature(u,", "hs_apply_doppler(c,",
+			"hs_photon_ring_profile(ts -", "0.011 / fw_ts", "hs_ring_structure("]),
 		"render bodies call the shared palette, Doppler and ring, and 3D ring energy is bounded at wide zoom")
 	_check(_uses_shared(SKY.SKY_PREVIEW, ["hs_disc_los_speed(axial_impact, r_hit)", "hs_disc_frequency_ratio(dop, hs_doppler)",
 			"hs_eval_disc_sample(r_hit, r_isco, r_disc_outer, phi_h, dop, graz, disc_t, hs_quality,", "shift * shift * shift"]),
@@ -436,11 +438,11 @@ func _check_shaders_and_assets() -> void:
 			var mi := child as MeshInstance3D
 			if mi.material_override is ShaderMaterial:
 				var scode := ((mi.material_override as ShaderMaterial).shader as Shader).code
-				if _uses_shared(scode, ["hs_blackbody_color(u)", "hs_apply_doppler(c,"]):
+				if _uses_shared(scode, ["hs_blackbody_color(hs_plasma_temperature(u,", "hs_apply_doppler(c,"]):
 					pod_shader_hits += 1
 				if _uses_shared(scode, ["float ring = hs_photon_ring_profile("]):
 					pod_ring_hit = true
-	_check(pod_shader_hits >= 4 and pod_ring_hit,
+	_check(pod_shader_hits >= 3 and pod_ring_hit,
 		"world.build_hollow_sun_backdrop() binds shared Hollow Sun library across podium disc, haze, and lens (%d mats)" % pod_shader_hits)
 	w_pod.queue_free()
 
@@ -469,7 +471,7 @@ func _check_shaders_and_assets() -> void:
 			var mi := child as MeshInstance3D
 			if mi.material_override is ShaderMaterial:
 				var scode := ((mi.material_override as ShaderMaterial).shader as Shader).code
-				if _uses_shared(scode, ["hs_blackbody_color(u)", "hs_apply_doppler(c,"]):
+				if _uses_shared(scode, ["hs_blackbody_color(hs_plasma_temperature(u,", "hs_apply_doppler(c,"]):
 					map_shader_hits += 1
 				if _uses_shared(scode, ["float ring = hs_photon_ring_profile("]):
 					map_ring_hit = true
@@ -503,15 +505,31 @@ func _check_shaders_and_assets() -> void:
 		if img == null: continue
 		if path.contains("p1_galaxy"):
 			var center := img.get_pixel(exp_size.x / 2, exp_size.y / 2)
-			var rim_peak := 0.0
+			# The plate has no baked elliptical cutoff now. Its faint outer glow has
+			# successive falloff bands and the rectangular export ends near black.
+			var border_peak := 0.0
+			var dust_peak := 0.0
+			var rings := [0.0, 0.0, 0.0]
 			var half_size := Vector2(exp_size - Vector2i.ONE) * 0.5
 			for i in 72:
 				var axis := Vector2.from_angle(TAU * float(i) / 72.0)
-				var p := Vector2i((Vector2.ONE + axis * 0.95) * half_size)
-				var c := img.get_pixelv(p)
-				rim_peak = maxf(rim_peak, maxf(maxf(c.r, c.g), maxf(c.b, c.a)))
-			_check(center.a > 0.8 and center.r > 0.5, "%s has bright resolved core (r=%.2f a=%.2f)" % [path.get_file(), center.r, center.a])
-			_check(rim_peak == 0.0, "%s has zero RGB and opacity by the 95%% elliptical rim (peak=%.4f)" % [path.get_file(), rim_peak])
+				axis /= maxf(absf(axis.x), absf(axis.y))
+				var border := img.get_pixelv(Vector2i((Vector2.ONE + axis) * half_size))
+				border_peak = maxf(border_peak, maxf(maxf(border.r, border.g), maxf(border.b, border.a)))
+				for j in rings.size():
+					var c := img.get_pixelv(Vector2i((Vector2.ONE + axis * [0.82, 0.91, 0.98][j]) * half_size))
+					rings[j] += maxf(c.r, maxf(c.g, c.b)) / 72.0
+				for r: float in [0.18, 0.32, 0.49, 0.64]:
+					dust_peak = maxf(dust_peak, img.get_pixelv(Vector2i((Vector2.ONE + axis * r) * half_size)).a)
+			_check(center.r > 0.7 and center.a < 0.12 and dust_peak > 0.6,
+				"%s has a bright core and dust-only alpha with dense lanes (R %.2f, core alpha %.2f, dust peak %.2f)"
+				% [path.get_file(), center.r, center.a, dust_peak])
+			_check(rings[0] > rings[1] and rings[1] > rings[2] * 2.0 and rings[2] > 0.005 and border_peak <= 3.0 / 255.0,
+				"%s has a graded outer halo and a near-black export boundary (rings %s, peak %.4f)"
+				% [path.get_file(), rings, border_peak])
+	var dither := ResourceLoader.load("res://world/sky/hs_dither.png") as Texture2D
+	_check(dither != null and Vector2i(dither.get_size()) == Vector2i(32, 32),
+		"the Sun's imported blue-noise tile matches the viewport sampling scale")
 
 
 func _pf(mat: ShaderMaterial, pname: String, default_val := 0.0) -> float:
@@ -528,7 +546,7 @@ func _check_world_preview() -> void:
 	var hw := func(q: int, r: int) -> Vector3: return Vector3(float(q) * 20.0, 0.0, float(r) * 20.0)
 	var view := {"round": 1, "map": {}, "terrain": {"0,0": "neb"}, "units": [{"q": 0, "r": 0}]}
 
-	# 1. Production battle (no sky_preview) leaves new landmarks AND RGBA16F bake disabled (run 1 scope).
+	# 1. Production world build, with no capture overrides, keeps RGBA8 but enables the new sky.
 	var had_sf := OS.has_environment("VS_STAR_FLOOR")
 	var old_sf := OS.get_environment("VS_STAR_FLOOR")
 	var had_hdr := OS.has_environment("VS_SKY_HDR_BAKE")
@@ -539,16 +557,28 @@ func _check_world_preview() -> void:
 		"hex_world": hw, "environment": env, "quality": "max"})
 	var mat: ShaderMaterial = w._sky_mat
 	_check(mat != null, "world.build created sky material")
-	_check(mat.shader.code == SKY.SKY
-		and is_equal_approx(_pf(mat, "hs_enabled", 0.0), 0.0)
-		and is_equal_approx(_pf(mat, "gal_enabled", 0.0), 0.0)
-		and is_equal_approx(_pf(mat, "star_style", 0.0), 0.0)
-		and is_equal_approx(_pf(mat, "gas_detail_k", 0.0), 0.0)
-		and is_equal_approx(_pf(mat, "cubemap_probe_encode", 0.0), 0.0)
-		and is_equal_approx(_pf(mat, "star_floor", 0.15), 0.15)
-		and is_equal_approx(env.volumetric_fog_sky_affect, 1.0)
+	_check(w.has_player_sky() and w._sky_preview_cfg.is_empty()
+		and int(mat.get_shader_parameter("hs_stage")) == 1
+		and is_equal_approx(_pf(mat, "hs_ang"), HS.sky_half_width(1))
+		and is_equal_approx(_pf(mat, "star_style"), 1.0)
+		and is_zero_approx(_pf(mat, "cubemap_probe_encode"))
+		and is_zero_approx(_pf(mat, "star_floor", 0.15))
+		and is_zero_approx(env.volumetric_fog_sky_affect)
 		and not w._sky_hdr_enabled(),
-		"production build without sky_preview keeps all run-1 defaults and RGBA8 sky bake untouched")
+		"ordinary world draws the unchanged-size HS1 and P1 with ST-B, without capture or HDR bake flags")
+	_check(not bool(mat.get_shader_parameter("hs_fine_march")) and _pf(mat, "hs_lensing") == 1.0,
+		"ordinary world enables background lensing and never selects the diagnostic march")
+	_check(WORLD.sky_stage(3.0) == 3 and WORLD.sky_stage("2") == 1 and WORLD.sky_stage(2.75) == 1,
+		"presentation accepts saved integral stages and ignores malformed input")
+	var player_speed := _pf(mat, "hs_spin_speed")
+	w.set_sky_accessibility(true, true, 10.0)
+	_check(is_zero_approx(_pf(mat, "hs_spin_speed")) and is_equal_approx(_pf(mat, "hs_spin_offset"), 10.0 * player_speed)
+		and _pf(mat, "hs_ring_peak") < float(HS.stage_spec(1)["ring_peak"]),
+		"player setting changes freeze the current disc phase and soften the ring")
+	w.set_sky_accessibility(false, false, 20.0)
+	_check(is_equal_approx(_pf(mat, "hs_spin_speed"), player_speed)
+		and is_equal_approx(_pf(mat, "hs_spin_offset") + 20.0 * player_speed, 10.0 * player_speed),
+		"resuming player motion continues from the frozen disc phase")
 
 	# 2. Forced look-dev preview stages 1, 2 and 3 + P1 + ST-B (and enables RGBA16F sky bake in preview).
 	var prev_ang := 0.0
@@ -589,8 +619,7 @@ func _check_world_preview() -> void:
 			and mat.get_shader_parameter("gal_dir") == lm["gal_dir"]
 			and rad_to_deg(_pf(mat, "gal_half_w")) >= SKY.GALAXY_WIDTH_MIN_DEG * 0.5 - 0.00001
 			and rad_to_deg(_pf(mat, "gal_half_w")) <= SKY.GALAXY_WIDTH_MAX_DEG * 0.5 + 0.00001
-			and _pf(mat, "gal_gain") >= 1.15
-			and _pf(mat, "gal_gain") <= 1.30,
+			and is_equal_approx(_pf(mat, "gal_gain"), 1.38),
 			"stage %d binds the seeded bank and doubled P1 width" % stage)
 		var bs: Dictionary = SKY.bake_view(w.setting)
 		bake_keys[BAKE.cache_key("sky|%d|%s|4096" % [int(w.setting["seed"]), w.setting["region"]], SKY.bake_code(),
@@ -707,7 +736,7 @@ func _check_seeded_dome() -> void:
 		var gal_radius := maxf(float(p["gal_support"]), deg_to_rad(SKY.GALAXY_VEIL_RADIUS_DEG))
 		projected_clear = _projected_halos_clear(camera, shader_sun, shader_gal, hs_radius, gal_radius) and projected_clear
 		for i in [1, 2]:
-			var sep := dirs[0].angle_to(dirs[i])
+			var sep := SKY.hero_separation(dirs[0], dirs[i])
 			smallest = minf(sep, smallest)
 			within_bands = within_bands and sep > diagonal + deg_to_rad(shadow_sizes[0] + shadow_sizes[i])
 		var bank_offset := dirs[1].angle_to(dirs[2])
@@ -719,7 +748,7 @@ func _check_seeded_dome() -> void:
 		previous = dirs[0]
 		distinct[roundi(rad_to_deg(atan2(previous.x, -previous.z)) / 5.0)] = true
 	_check(stable and yaw_matches, "300 battle seeds replay exactly in world and shader space")
-	_check(within_bands and smallest > deg_to_rad(101.0) and distinct.size() > 12,
+	_check(within_bands and smallest > deg_to_rad(SKY.SPREAD_SEPARATION_DEG) and distinct.size() > 12,
 		"300 seeded domes vary and keep the Sun out of the P1 and bank frames (closest centres %.1f deg)" % rad_to_deg(smallest))
 	_check(embedded, "300 seeded P1 plates sit at the bank's edge and fit the full HUD guard radius")
 	_check(projected_clear, "300 seeded Sun and P1 pairs clear the 90-degree minimum and both projected halos")
@@ -794,6 +823,12 @@ func _check_capture_seed_poses(api, fixture: LayoutBattle) -> void:
 				and (hero[0] == "gas bank" or SHOTS._board_clear(fixture.cam, current, outline)),
 				"capture seed %d Cam %d has a legal, HUD-clear %s pose after settling: %s" % [seed, int(radius), hero[0], receipt])
 		if seed == SHOTS.SPREAD_SEEDS[0]:
+			var size_radius := rad_to_deg(HS.sky_support_radius(1)) * 2.0
+			for radius: float in [26.0, 60.0, 170.0]:
+				var size_frame := SHOTS._aim_preview_hero(fixture, radius, focus if radius == 170.0 else close_focus,
+					sun, size_radius, false, outline)
+				_check(size_frame.has_area() and SHOTS._player_pose(fixture.cam, fixture.cam.applied_pose()),
+					"HS1 size ladder fits the 2x lens and glow at Cam %d" % int(radius))
 			# With no moving ship plates the seed walk can pick a lower pitch than the live shot.
 			# Raise the same ray just enough that only the max-pitch candidate fits the viewport.
 			var bearing := rad_to_deg(atan2(sun.x, -sun.z))
@@ -884,9 +919,10 @@ func _check_lens_profile() -> void:
 	var inside: float = expression.execute([0.13, 1.0])
 	var critical: float = expression.execute([0.17, sqrt(1.81)])
 	var outside: float = expression.execute([0.23, 1.8])
+	var wings: float = expression.execute([0.48, 4.0])
 	var edge: float = expression.execute([0.96, 7.0])
 	var near_edge: float = expression.execute([0.959, 7.0])
-	_check(inside < -0.5 and absf(critical) < 1e-5 and outside > 0.3 and outside < 0.6,
+	_check(inside < -0.5 and absf(critical) < 1e-5 and outside > 0.3 and outside < 0.6 and wings > outside and wings < 0.86,
 		"background rays invert just outside the shadow and stretch tangentially through an Einstein ring")
 	_check(is_equal_approx(edge, 1.0) and absf(near_edge - edge) < 0.00001,
 		"background lens rejoins the unbent sky smoothly before the glow boundary")

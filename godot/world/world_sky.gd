@@ -462,7 +462,7 @@ uniform float sun_k = 1.0;
 uniform float dawn = 0.0;
 uniform vec3 dawn_dir = vec3(-0.6, 0.7, -0.2);
 #ifdef SKY_LOOKDEV
-// Fidelity upgrade 3: P1 spiral galaxy plate (cone-culled, premultiplied sRGB + dust/core opacity alpha)
+// Fidelity upgrade 3: P1 spiral galaxy plate (cone-culled, sRGB emission + dust-only opacity alpha)
 uniform float gal_enabled = 0.0;
 uniform vec3 gal_dir = vec3(-0.38, -0.14, -0.91);
 uniform vec3 gal_right = vec3(0.92, 0.05, -0.38);
@@ -470,7 +470,7 @@ uniform vec3 gal_up = vec3(0.01, 0.99, -0.15);
 uniform float gal_half_w = 0.036;
 uniform float gal_half_h = 0.018;
 uniform float gal_cos_cone = 0.995;
-uniform float gal_gain = 1.22;
+uniform float gal_gain = 1.38;
 uniform sampler2D gal_tex : source_color, filter_linear_mipmap, repeat_disable;
 uniform vec3 nebula_bank_dir = vec3(0.0, -0.4, -0.916515);
 // Probe-only cubemap refresh instrumentation (0.0 in production; enables live AT_CUBEMAP_PASS refresh counting).
@@ -521,9 +521,10 @@ vec3 preview_veil_field(vec3 p) {
 
 // Broad, low-contrast folds tint and veil what's already in the baked nebula.
 void preview_veil(vec3 d, float bank, float veil, float sun_light, float sun_shadow_r,
-		out vec3 gas, out float trans, out float cluster) {
+		out vec3 gas, out float trans) {
 	vec3 p = d * 21.0 + vec3(seed * 0.13, 8.7, 4.3);
 	vec3 field = preview_veil_field(p);
+	veil *= mix(0.22, 1.0, field.x) * mix(0.62, 1.0, field.z);
 	float body = bank + veil;
 	trans = exp(-(0.11 + 0.34 * field.z) * (0.85 * bank + 0.82 * veil));
 	vec3 tint = mix(vec3(0.027, 0.040, 0.059), vec3(0.052, 0.034, 0.047), 0.17 + 0.65 * field.y);
@@ -537,7 +538,6 @@ void preview_veil(vec3 d, float bank, float veil, float sun_light, float sun_sha
 		float scatter = (0.08 + 0.92 * field.x) * (1.0 - 0.66 * lane);
 		gas += vec3(0.054, 0.023, 0.0095) * scatter * sun_light * smoothstep(1.03, 1.75, sun_shadow_r);
 	}
-	cluster = clamp((0.28 + 0.48 * field.x) * (bank + 0.40 * veil), 0.0, 1.0);
 }
 
 #endif
@@ -617,6 +617,7 @@ void sky() {
 	float hs_bg_trans = 1.0;
 	float hs_light = 0.0;
 	float hs_shadow_r = 0.0;
+	bool hs_warp = false;
 
 	// Fidelity upgrade 1 & 6: Cone-culled Hollow Sun sky-shader layer (geodesic on High/Max, analytic on Low/cubemap)
 	if (hs_enabled > 0.5 && dot(d, hs_dir) > hs_cos_cone) {
@@ -626,27 +627,47 @@ void sky() {
 		float disc_t = AT_CUBEMAP_PASS ? 0.0 : (hs_spin_offset + scene_t * hs_spin_speed);
 		hs_shadow_r = length(hq) / max(theta_shadow, 1e-5);
 		// Gas and point stars share the same source ray. Foreground dust is not deflected.
-		if (!AT_CUBEMAP_PASS) {
+		if (!AT_CUBEMAP_PASS && hs_lensing > 0.5) {
 			d_sample = hs_background_ray(d, h_radius, hs_shadow_r);
-			hs_light = hs_scattered_light(h_radius, hs_shadow_r, hq.x / max(length(hq), 1e-5));
+			hs_warp = true;
 		}
 		if (AT_CUBEMAP_PASS || hs_quality <= 0) {
 			hs_eval_analytic(hq, theta_shadow, spx, disc_t, AT_CUBEMAP_PASS, hs_col, hs_bg_trans);
 		} else if (h_radius < HS_OUTER_FADE_END) {
 			hs_eval_geodesic(hq, theta_shadow, spx, disc_t, hs_col, hs_bg_trans);
 		}
+		if (!AT_CUBEMAP_PASS) {
+			// Scatter around the disc. Its coverage preserves the shadow and dust lanes.
+			hs_light = hs_scattered_light(h_radius, hs_shadow_r, hq.x / max(length(hq), 1e-5)) * hs_bg_trans;
+		}
 	}
 
 	// P1 is outside the Sun cone. Sample its own bearing, never the Sun's ray.
 	vec3 gal_col = vec3(0.0);
-	float gal_alpha = 0.0;
+	float gal_dust = 0.0;
+	float fore_dust = 0.0;
 	if (gal_enabled > 0.5 && dot(d, gal_dir) > gal_cos_cone) {
 		vec2 guv = vec2(dot(d, gal_right) / max(gal_half_w, 1e-4), -dot(d, gal_up) / max(gal_half_h, 1e-4)) * 0.5 + 0.5;
-		if (guv.x >= 0.0 && guv.x <= 1.0 && guv.y >= 0.0 && guv.y <= 1.0) {
+		float fray = 1.0;
+		if (!AT_CUBEMAP_PASS) {
+			// Sample a world-space field, so wisps continue across the plate instead of rotating with it.
+			vec3 p = d * 23.0 + vec3(seed * 0.13, 8.7, 4.3);
+			float wisp = gas_vn3(p.zxy * vec3(0.52, 1.50, 0.80));
+			float grain = gas_vn3(p.yxz * 2.17 + vec3(4.7, 8.3, 2.4));
+			float rim = smoothstep(0.18, 0.53, length(guv - 0.5));
+			guv += vec2(wisp - 0.5, grain - 0.5) * (0.14 * rim);
+			fray = mix(1.0, mix(0.24, 1.0, smoothstep(0.23, 0.80, 0.64 * wisp + 0.36 * grain)), rim);
+			float lane = gas_vn3(p.xzy * vec3(0.44, 2.55, 0.69) + vec3(7.1, 3.2, -2.0) + wisp * 0.65);
+			float region = smoothstep(gal_cos_cone, mix(gal_cos_cone, 1.0, 0.70), dot(d, gal_dir));
+			fore_dust = 0.46 * smoothstep(0.54, 0.86, lane * 0.77 + grain * 0.23) * region;
+		}
+		// The warp may cross the export boundary. Fade at that boundary before applying the color curve.
+		vec2 inner = min(guv, 1.0 - guv);
+		float border = fray * smoothstep(0.0, 0.055, min(inner.x, inner.y));
+		if (border > 0.0) {
 			vec4 gs = AT_CUBEMAP_PASS ? textureLod(gal_tex, guv, 2.0) : texture(gal_tex, guv);
-			// P1 already fades to zero at its elliptical rim, including the opacity channel.
-			gal_col = gs.rgb * gal_gain;
-			gal_alpha = gs.a * 0.50;
+			gal_dust = gs.a * border;
+			gal_col = pow(max(gs.rgb, vec3(0.0)), vec3(0.78)) * gal_gain * border * (1.0 - 0.50 * gal_dust);
 		}
 	}
 
@@ -658,7 +679,7 @@ void sky() {
 		// the painting as the old battle sky drew it (battle.gd: x0.8, capped), the gas over it
 		vec2 pano_uv = SKY_COORDS;
 #ifdef SKY_LOOKDEV
-		if (hs_light > 0.0) {
+		if (hs_warp) {
 			vec3 a = EYEDIR;
 			vec3 b = transpose(turn) * d_sample;
 			float delta_az = atan(b.x * a.z - b.z * a.x, dot(b.xz, a.xz));
@@ -666,7 +687,19 @@ void sky() {
 				(asin(clamp(a.y, -1.0, 1.0)) - asin(clamp(b.y, -1.0, 1.0))) / 3.14159265359);
 		}
 #endif
-		col = min(textureLod(pano, pano_uv, 4.5).rgb * 0.9, vec3(0.6));
+		vec3 painted = textureLod(pano, pano_uv, 4.5).rgb;
+#ifdef SKY_LOOKDEV
+		// The A3 panorama has a painted red disc at this UV. Keep its gas and
+		// dust, but remove the duplicate when the physical sky Sun is active.
+		vec2 old_sun = vec2(0.391, 0.253);
+		float replace_disc = 1.0 - smoothstep(0.021, 0.045, length((pano_uv - old_sun) * vec2(2.0, 1.0)));
+		if (hs_enabled > 0.5 && replace_disc > 0.0) {
+			vec2 shift = vec2(0.025, 0.0);
+			vec3 adjacent = 0.5 * (textureLod(pano, pano_uv - shift, 5.5).rgb + textureLod(pano, pano_uv + shift, 5.5).rgb);
+			painted = mix(painted, adjacent, replace_disc);
+		}
+#endif
+		col = min(painted * 0.9, vec3(0.6));
 	}
 	if (has_neb > 0.5) {
 		vec2 uv = vec2(atan(d_sample.x, -d_sample.z) / 6.28318530718 + 0.5, atan(length(d_sample.xz), d_sample.y) / 3.14159265359);
@@ -703,24 +736,23 @@ void sky() {
 	// P1 is behind the baked dust and the near veil, not pasted over the baked gas.
 	vec3 near_gas = vec3(0.0);
 	float near_trans = 1.0;
-	float embedded = 0.0;
-	if (has_neb > 0.5 && gas_detail_k > 0.001) {
+	if (!AT_CUBEMAP_PASS && has_neb > 0.5 && gas_detail_k > 0.001) {
 		float bank = smoothstep(0.970296, 0.996195, dot(d, nebula_bank_dir)); // 14..5 degrees
 		float veil = smoothstep(0.978148, 0.996195, dot(d, gal_dir)) * 0.52; // 12..5 degrees
 		if (bank + veil + hs_light > 0.0) {
 			// Foreground atmosphere and dust follow the camera ray, not the lensed ray.
-			preview_veil(d, bank, veil, hs_light, hs_shadow_r, near_gas, near_trans, embedded);
+			preview_veil(d, bank, veil, hs_light, hs_shadow_r, near_gas, near_trans);
 		}
 	}
 	float gal_pass = AT_CUBEMAP_PASS ? 0.45 : 1.0;
 	float through_bake = mix(0.30, 1.0, clamp(T, 0.0, 1.0));
 	// Blend the outskirts into the same gas that covers them. Preserve the ivory bulge.
-	if (gal_alpha > 0.0) {
+	if (gal_dust > 0.0 || max(gal_col.r, max(gal_col.g, gal_col.b)) > 0.0) {
 		vec3 local_gas = col + near_gas;
 		float gas_peak = max(local_gas.r, max(local_gas.g, local_gas.b));
-		vec3 gas_tint = local_gas / max(gas_peak, 0.01);
-		float gas_mix = 0.36 * smoothstep(0.003, 0.040, gas_peak) * (1.0 - smoothstep(0.18, 0.85, gal_col.r));
-		col = col * (1.0 - 0.16 * gal_alpha * T * gal_pass)
+		vec3 gas_tint = mix(vec3(0.79, 0.68, 0.76), local_gas / max(gas_peak, 0.01), smoothstep(0.012, 0.055, gas_peak));
+		float gas_mix = 0.36 * (1.0 - smoothstep(0.12, 0.85, gal_col.r));
+		col = col * (1.0 - 0.50 * gal_dust * gal_pass)
 			+ gal_col * mix(vec3(1.0), gas_tint, gas_mix) * through_bake * gal_pass;
 	}
 #endif
@@ -732,7 +764,7 @@ void sky() {
 		vec3 st;
 		float gal_star_trans = 1.0;
 #ifdef SKY_LOOKDEV
-		gal_star_trans = 1.0 - gal_alpha;
+		gal_star_trans = 1.0 - 0.35 * gal_dust;
 		if (star_style >= 0.5) {
 			// Budget the actual star centres, not just their brightness. Two sparse
 			// shells give about 400 in a 45-degree 16:9 view along the galactic band.
@@ -746,12 +778,8 @@ void sky() {
 				+ star_layer(d_sample, 300.0, 0.985, 0.55, bd * 0.012)
 				+ star_layer(d_sample, 650.0, 0.994, 0.35, bd * 0.004);
 		}
-		// Mask background stars behind galaxy bulge/dust lanes AND dark sky dust lanes
+		// P1 is behind the foreground star field. Only optical dust, not emission, dims the stars.
 		col += st * (1.0 - map_star_void * near_sun) * gal_star_trans * star_k * mix(star_floor, 1.0, T) * (1.0 - 0.6 * has_pano);
-#ifdef SKY_LOOKDEV
-		// Some stars sit in front of P1 and the foreground veil.
-		near_gas += st * gal_alpha * (0.24 + 0.12 * embedded) * star_k * mix(star_floor, 1.0, T) * (1.0 - 0.6 * has_pano);
-#endif
 		// the stars inside the gas, with halos (precision-fixed safe_ang; tightened PSF under ST-B)
 		for (int k = 0; k < 6; k++) {
 			if (lamp[k].w <= 0.0) continue;
@@ -787,7 +815,12 @@ void sky() {
 	if (hs_enabled > 0.5) {
 		col = col * hs_bg_trans + hs_col;
 	}
-	col = col * near_trans + near_gas;
+	col = col * near_trans * (1.0 - fore_dust) + near_gas;
+	if (!AT_CUBEMAP_PASS && hs_bg_trans < 1.0) {
+		// Zero-mean blue noise on the emitted light. No floor on the ink-black shadow.
+		float bn = texture(hs_dither_tex, SCREEN_UV * hs_dither_tiles).r - 0.5;
+		col += vec3(bn * 0.0015 * smoothstep(0.0, 0.12, max(hs_col.r, max(hs_col.g, hs_col.b))));
+	}
 
 #endif
 
@@ -852,6 +885,7 @@ static func galaxies(s: Dictionary) -> Array:
 # hero silhouettes have room between them even across the 45-degree camera's 16:9 diagonal.
 const SKY_SALT := 5122662
 const MIN_HERO_SEPARATION := PI * 0.5
+const SPREAD_SEPARATION_DEG := 101.0
 const SUN_HERO_RADIUS_DEG := HS.SKY_MAX_SUPPORT_DEG
 const GALAXY_WIDTH_MIN_DEG := 15.6
 const GALAXY_WIDTH_MAX_DEG := 17.6
@@ -906,9 +940,20 @@ static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
 	# Keep the run 14 Sun's seeded layout anchor even as the visible bank moves to P1.
 	var anchor_bearing := feature_bearing + bank_offset
 	var side := -1.0 if rng.randf() < 0.5 else 1.0
-	# The full halos must fit above the far board edge at the player's drag pitch, below the old look-dev band.
-	var hs_world := _dir_from_az_el(anchor_bearing + side * rng.randf_range(117.0, 123.0), rng.randf_range(-7.0, -5.0))
-	var gal_world := _dir_from_az_el(anchor_bearing - side * rng.randf_range(117.0, 123.0), rng.randf_range(-6.0, -4.0))
+	# The azimuth windows overlap when wrapped around the back of the dome. Try a
+	# bounded seeded sequence, keeping a fixed safe pair if the rolls are too close.
+	var hs_world := _dir_from_az_el(anchor_bearing + side * 119.0, -6.0)
+	var gal_world := _dir_from_az_el(anchor_bearing - side * 119.0, -5.0)
+	var min_spread := deg_to_rad(SPREAD_SEPARATION_DEG)
+	for attempt in 16:
+		var sun := _dir_from_az_el(anchor_bearing + side * rng.randf_range(105.0, 145.0), rng.randf_range(-9.0, -4.8))
+		var gal := _dir_from_az_el(anchor_bearing - side * rng.randf_range(105.0, 145.0), rng.randf_range(-10.0, -3.8))
+		# Leave room for the bank to move around P1 without letting it and the
+		# Sun share a frame. Check both the true arc and horizontal bearing.
+		if hero_separation(sun, gal) > min_spread + deg_to_rad(11.0):
+			hs_world = sun
+			gal_world = gal
+			break
 	var forced_sun: Vector3 = preview["hs_dir_world"] if preview.get("hs_dir_world") is Vector3 else Vector3.ZERO
 	var forced_gal: Vector3 = preview["gal_dir_world"] if preview.get("gal_dir_world") is Vector3 else Vector3.ZERO
 	if not forced_sun.is_zero_approx():
@@ -934,7 +979,7 @@ static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
 	var gal_sky := (turn_inv * gal_world).normalized()
 	# Slight 11-degree roll on Hollow Sun (matches campaign map and podium silhouette); seeded roll & width on P1
 	var hs_basis := _tangent_basis(hs_sky, deg_to_rad(float(preview.get("hs_roll_deg", -11.0))))
-	var gal_roll := deg_to_rad(rng.randf_range(-28.0, 28.0))
+	var gal_roll := deg_to_rad(rng.randf_range(-55.0, 55.0))
 	if not forced_gal.is_zero_approx():
 		gal_roll = deg_to_rad(float(preview.get("gal_roll_deg", -8.0)))
 	var gal_basis := _tangent_basis(gal_sky, gal_roll)

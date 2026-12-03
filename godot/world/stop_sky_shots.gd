@@ -12,6 +12,7 @@ const API := preload("res://rules/battle_api.gd")
 const BL := preload("res://world/board_look.gd")
 const WORLD := preload("res://world/world.gd")
 const SKY := preload("res://world/world_sky.gd")
+const HS := preload("res://world/sky/hollow_sun_shader.gd")
 const BAKER := preload("res://world/world_bake.gd")
 const MAIN := preload("res://main/main.gd")
 const MAP_SYS := preload("res://ui/campaign/map3d_system.gd")
@@ -61,7 +62,11 @@ func _run() -> void:
 			"--part": part = argv[i + 1]
 			"--res": res = _parse_res(argv[i + 1])
 			"--quality": quality = argv[i + 1]
-	DirAccess.make_dir_recursive_absolute(out)
+	if DisplayServer.get_name() != "headless" or mode != "r512_player":
+		DirAccess.make_dir_recursive_absolute(out)
+	if mode == "r512_player":
+		await _part_player_1080()
+		return
 	if mode == "r512_lookdev":
 		await _run_r512_lookdev()
 		return
@@ -94,6 +99,7 @@ func _run_stop_mode() -> void:
 	api.R.B["biome"] = run["map"]["biome"]
 	api.R.B["cfg"]["node"] = 7
 	b.args["sector_setting"] = WORLD.sector_setting(run)
+	b.args["sky_stage"] = run.get("sector", 1)
 	b.args["stop"] = MAIN.stop_of(api, run)
 	root.add_child(b)
 	b.tips_off = true
@@ -131,7 +137,7 @@ func _frames(n: int) -> void:
 
 func _wait_battle(b) -> bool:
 	var t0 := Time.get_ticks_msec()
-	while b.warming or b.busy or b.world.pending_bakes > 0:
+	while b.warming or b.busy or (b.world != null and b.world.pending_bakes > 0):
 		if Time.get_ticks_msec() - t0 > 600000:
 			printerr("r512_lookdev: battle warm-up timed out")
 			return false
@@ -202,12 +208,15 @@ static func _preview_scenario(seed_v: int, fac: String, enemies: Array, map_name
 		"dep": "line", "kind": "battle", "node": 7}
 
 
-func _spawn_battle(seed_v: int, biome: Dictionary, fac: String, enemies: Array, map_name: String, q: String) -> Node:
+func _spawn_battle(seed_v: int, biome: Dictionary, fac: String, enemies: Array, map_name: String,
+		q: String, legacy_control := false) -> Node:
 	var sc := _preview_scenario(seed_v, fac, enemies, map_name)
 	var b = BATTLE.instantiate()
 	b.external = true
 	b.args["no-tips"] = true
 	b.args["quality"] = q
+	if legacy_control:
+		b.args["legacy-sky-control"] = true
 	var api = API.new()
 	if api.load_rules() != "":
 		return null
@@ -380,6 +389,58 @@ func _run_r512_lookdev() -> void:
 	quit(0)
 
 
+func _part_player_1080() -> void:
+	var headless := DisplayServer.get_name() == "headless"
+	root.size = res
+	root.content_scale_size = res
+	for is_deadstar: bool in ([false, true] if headless else [false]):
+		var scenario := _preview_scenario(2662, "deathless", ["d_harvester", "d_jackal", "d_scythe"], "storm")
+		scenario["sector"] = 3 if is_deadstar else 1
+		scenario["shape"] = "deadstar" if is_deadstar else "open"
+		var b = BATTLE.instantiate()
+		b.external = true
+		root.add_child(b)
+		b.start_scenario(scenario)
+		if not await _wait_battle(b) or b.world == null or not b.world.has_player_sky() or b.world._sky_hdr_enabled():
+			printerr("r512_player: ordinary Battle.start_scenario did not load the new RGBA8 sky")
+			quit(1)
+			return
+		var live: ShaderMaterial = b.env.sky.sky_material
+		if int(live.get_shader_parameter("hs_stage")) != scenario["sector"] \
+				or not is_equal_approx(float(live.get_shader_parameter("hs_ang")), HS.sky_half_width(scenario["sector"])) \
+				or b.world.has_node("DeadStar") != is_deadstar or float(live.get_shader_parameter("star_style")) != 1.0:
+			printerr("r512_player: Sun stage, default size, tactical well or ST-B did not match ordinary launch")
+			quit(1)
+			return
+		if not headless:
+			await create_timer(1.25).timeout
+			b.cam.input_enabled = false
+			var seed_dirs: Dictionary = b.world._sky_landmarks
+			var frames := {}
+			# The heroes are deliberately too far apart to share a single battle view.
+			for tag: String in ["hs", "gal"]:
+				var dir: Vector3 = seed_dirs[tag + "_world"]
+				var radius := rad_to_deg(float(seed_dirs[tag + "_cone"]))
+				if not _require_preview_hero(b, 170.0, b.cam.home, dir, radius).has_area():
+					quit(1)
+					return
+				var player_frame := await _capture_img(24)
+				var file := "player_default_%s_c170.png" % tag
+				_save_shot(player_frame, file, true)
+				if _capture_failed:
+					return
+				frames[tag] = {"file": file, "pose": _pose_receipt(b.cam.applied_pose()), "dir": [dir.x, dir.y, dir.z]}
+			_write_json("player_default_1080.json", {"seed": 2662, "stage": 1, "sky_preview": false,
+				"sky_hdr_bake": false, "frames": frames})
+		print("r512_player: stage %d, player HS/P1/ST-B, tactical well=%s, no preview" % [scenario["sector"], str(is_deadstar)])
+		b.queue_free()
+		await _frames(4)
+	WORLD.clear_static()
+	BAKER.clear_static()
+	print("SKY_R512_PLAYER_DONE")
+	quit(0)
+
+
 func _part_heroes_4k() -> void:
 	# 4K native 1:1 hero crops: HS1..HS3, P1 2048/1024/512 A/B, ST-B before/after + pinpoint count,
 	# gas detail before/after, motion t0/t10, Reduce Motion, Reduce Flashing, Low quality, and 3-frame orbit strip.
@@ -409,13 +470,29 @@ func _part_heroes_4k() -> void:
 
 	# Keep the 420x420 reference crop for brightness parity. The corona audit includes the full glow.
 	for st in [1, 2, 3]:
-		b.world.apply_sky_preview({"stage": st, "companion": "", "star_style": "STB", "quality": quality,
-			"gas_detail": true, "hs_dir_world": aim_dir, "animate_disc": false, "spin_offset": 0.0, "viewport_height": float(res.y)})
+		var sun_cfg := {"stage": st, "companion": "", "star_style": "STB", "quality": quality,
+			"gas_detail": true, "hs_dir_world": aim_dir, "animate_disc": false, "spin_offset": 0.0, "viewport_height": float(res.y)}
+		b.world.apply_sky_preview(sun_cfg)
 		var full := await _capture_img(16)
 		_assert_free_pose(b, pose, "hs%d" % st)
 		_save_shot(_crop_center(full, 420, 420), "hs%d_crop_4k.png" % st, true)
 		if st == 3:
 			_save_shot(_crop_center(full, 1140, 1140), "hs3_corona_4k.png", true)
+			b.world.apply_sky_preview(sun_cfg.merged({"hs_fine_march": true}))
+			var fine := await _capture_img(16)
+			_assert_free_pose(b, pose, "hs3_fine_march")
+			_save_shot(_crop_center(fine, 420, 420), "hs3_steps36_crop_4k.png", true)
+
+	# Put the matched lens pair inside the same gas field, with the disc unchanged.
+	var gas_dir := (Basis(Vector3.UP, b.world._yaw) * (b.world.setting["feature"] as Vector3)).normalized()
+	var gas_pose := _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + gas_dir * 100.0, 45.0)
+	for lens_on: bool in [false, true]:
+		b.world.apply_sky_preview({"stage": 3, "star_style": "STB", "quality": quality,
+			"hs_dir_world": gas_dir, "hs_lensing": lens_on, "animate_disc": false,
+			"viewport_height": float(res.y)})
+		var lens_img := await _capture_img(16)
+		_assert_free_pose(b, gas_pose, "hs3_lens_" + str(lens_on))
+		_save_shot(_crop_center(lens_img, 960, 760), "hs3_lens_%s_4k.png" % ("on" if lens_on else "off"), true)
 
 	# Double the old 12-degree diagnostic FOV with the wider P1. Keep the whole
 	# spiral and its dissolve inside the native crop, at the same pixels per arm.
@@ -960,11 +1037,10 @@ func _require_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, radius
 
 
 func _part_battle_1080() -> void:
-	# Full in-battle cohesion at 1920x1080: before baseline, Stages 1..3 at Cam 170 and Cam 26,
-	# ship transiting Hollow Sun at Cam 26, V2 hull reflection close-up, mirror-sphere radiance probe,
-	# 1080p P1 mip check, and 1080p ST-B pair.
+	# Full in-battle cohesion at 1920x1080: legacy control, three Sun stages,
+	# size ladder, ship transit, hull reflections, and isolated radiance proof.
 	var b = await _spawn_battle(2662, {"rock": "stone", "planet": 4}, "deathless",
-		["d_harvester", "d_jackal", "d_scythe"], "storm", quality)
+		["d_harvester", "d_jackal", "d_scythe"], "storm", quality, true)
 	if b == null:
 		quit(1)
 		return
@@ -998,6 +1074,27 @@ func _part_battle_1080() -> void:
 				"animate_disc": false, "viewport_height": float(res.y)}
 			b.world.apply_sky_preview(cfg)
 			_save_shot(await _capture_img(20), "battle_hs%d_c%d.png" % [st, int(radius)], true)
+
+	# HS1 is the distant stage Ryan called too small. Frame for the largest
+	# option, then keep every camera pose, clock and grade fixed across all three columns.
+	_set_fx_clock_frozen(b, true)
+	for radius: float in [26.0, 60.0, 170.0]:
+		var size_focus: Vector3 = flagship.position if radius < 170.0 and flagship != null else ship_focus
+		if not _require_preview_hero(b, radius, size_focus, sun_dir, rad_to_deg(HS.sky_support_radius(1)) * 2.0).has_area():
+			return
+		var size_pose: Dictionary = b.cam.applied_pose()
+		for entry in [["100", 1.0], ["160", 1.6], ["200", 2.0]]:
+			b.world.apply_sky_preview({"stage": 1, "companion": "P1", "star_style": "STB",
+				"quality": quality, "gas_detail": true, "animate_disc": false, "hs_size_scale": entry[1],
+				"viewport_height": float(res.y)})
+			var size_img := await _capture_img(20)
+			if b.cam.applied_pose() != size_pose:
+				printerr("r512_lookdev: Sun size A/B camera drift")
+				_capture_failed = true
+				return
+			_save_shot(size_img, "hs1_size_%s_c%d.png" % [entry[0], int(radius)], true)
+			if _capture_failed:
+				return
 
 	# 3/4. Matched hull studies. Remove terrain fog and the planet/moon meshes, keep the sky
 	# and the battle's real lighting. Freeze the hull and keep one camera throughout each pair.
@@ -1439,7 +1536,7 @@ func _part_timing() -> void:
 	var warm16: Dictionary = await b.world.rebake_sky_preview(true, tag16)
 
 	var rows := {}
-	# Baseline runs on ordinary RGBA8 sky bake with preview off.
+	# Baseline is the new player default with the ordinary RGBA8 bake and no preview overrides.
 	await b.world.rebake_sky_preview(false, tag8)
 	rows["baseline_rgba8_c170"] = await _measure_case(b, "baseline_rgba8_c170", 170.0, focus, sun_dir, false)
 	rows["baseline_rgba8_c26"] = await _measure_case(b, "baseline_rgba8_c26", 26.0, c26_focus, sun_dir, false)

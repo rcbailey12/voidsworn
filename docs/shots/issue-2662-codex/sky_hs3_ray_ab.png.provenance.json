@@ -39,6 +39,7 @@
     }
   ],
   "inputs": [],
+  "diagnostic": "Historical CPU ray comparison. The two source images were not pinned.",
   "stamp_box": [
     0,
     453,

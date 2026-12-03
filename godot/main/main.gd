@@ -1082,6 +1082,7 @@ func start_battle(run: Dictionary, cfg: Dictionary, opts := {}) -> Dictionary:
 	b.in_campaign = campaign != null
 	if run.get("map") is Dictionary:
 		b.args["sector_setting"] = load("res://world/world.gd").sector_setting(run)
+		b.args["sky_stage"] = run.get("sector", 1)
 	b.can_retreat = campaign != null and str(cfg.get("kind", "")) != "boss"
 	b.args["quality"] = str(settings["quality"])
 	b.args["nebula_wake"] = str(PlayerSettings.nebula_wake(settings))
@@ -1117,6 +1118,7 @@ func play_api(a, opts := {}) -> Dictionary:
 		b.round_save_cb = opts["on_round"]   # issue 1451: the campaign saves each round start
 	if campaign != null and campaign.C.RUN != null:
 		b.args["sector_setting"] = load("res://world/world.gd").sector_setting(campaign.C.RUN)
+		b.args["sky_stage"] = campaign.C.RUN.get("sector", 1)
 		b.args["stop"] = stop_of(a, campaign.C.RUN)   # issue 1272: rival, boss and wreck-field stops change the sky
 		# Issue 1271 (replaces R78 Q18's "fifth run only"): from the fifth run on, the final boss gets dawn.
 		# Keep this visual flag out of the rules and saves.

@@ -25,6 +25,8 @@ SPREAD_SEEDS = (2662, 2663, 2664)
 SPREAD_VIEWS = (("hs", "Hollow Sun", 170), ("gal", "P1 in dust", 26), ("bank", "Nebula bank", 170))
 CONTEXT_VIEWS = (("hs", "Hollow Sun"), ("gal", "P1 galaxy"))
 CONTEXT_SIZE = (1920, 1080)
+SPREAD_SUN_MIN_DEG = 101.0
+P1_BANK_OFFSET_DEG = (5.0, 14.0)
 # Verified run 7 HS3 native 420x420 crop, capture rev 73052af01c7ab88a5c24e88f59981f8d9935a2b3.
 # This includes the bloom and dark shadow, not just an average of the lit ring pixels.
 RUN7_HS3_MEAN_LINEAR_LUMA = 0.0685051013
@@ -265,6 +267,11 @@ def read_receipt(path: Path) -> dict:
         return {}
 
 
+def angle_deg(a, b) -> float:
+    cosine = sum(x * y for x, y in zip(a, b)) / (math.hypot(*a) * math.hypot(*b))
+    return math.degrees(math.acos(max(-1.0, min(1.0, cosine))))
+
+
 def spread_layouts(receipt: dict) -> list:
     layouts = receipt.get("layouts")
     if not isinstance(layouts, list) or tuple(_as_dict(row).get("seed") for row in layouts) != SPREAD_SEEDS:
@@ -280,11 +287,17 @@ def spread_layouts(receipt: dict) -> list:
                 raise ValueError(f"Missing HUD-clear frame {expected}")
             d = view.get("dir")
             if (not isinstance(d, list) or len(d) != 3 or not all(type(x) in (int, float) for x in d)
+                    or math.hypot(d[0], d[2]) < 1e-5
                     or not math.isclose(math.hypot(*d), 1, abs_tol=1e-5)):
                 raise ValueError(f"Invalid dome direction for {expected}")
-            if any(sum(x * y for x, y in zip(d, other)) >= math.cos(math.radians(101)) for other in directions):
-                raise ValueError(f"Hero bearings too close in seed {row['seed']}")
             directions.append(d)
+        sun, galaxy, bank = directions
+        for target, name in ((galaxy, "P1"), (bank, "its gas bank")):
+            horizontal = angle_deg((sun[0], sun[2]), (target[0], target[2]))
+            if min(angle_deg(sun, target), horizontal) <= SPREAD_SUN_MIN_DEG:
+                raise ValueError(f"Sun and {name} too close in seed {row['seed']}")
+        if not P1_BANK_OFFSET_DEG[0] < angle_deg(galaxy, bank) < P1_BANK_OFFSET_DEG[1]:
+            raise ValueError(f"P1 is not embedded at the edge of its gas bank in seed {row['seed']}")
         if previous == directions:
             raise ValueError("Neighbouring seeds have the same sky layout")
         previous = directions
@@ -549,12 +562,12 @@ def run_self_test() -> None:
     fixture = {"layouts": [
         {"seed": seed, "views": {
             tag: {"file": f"spread_{seed}_{tag}_c{camera}.png", "camera": camera, "hud_clear": True,
-                  "dir": [math.sin(i * math.tau / 3 + k / 10), 0.0, -math.cos(i * math.tau / 3 + k / 10)]}
-            for i, (tag, _, camera) in enumerate(SPREAD_VIEWS)
+                  "dir": [math.sin(math.radians(deg) + k / 10), 0.0, -math.cos(math.radians(deg) + k / 10)]}
+            for deg, (tag, _, camera) in zip((0, 115, 125), SPREAD_VIEWS)
         }} for k, seed in enumerate(SPREAD_SEEDS)
     ]}
     assert len(spread_layouts(fixture)) == 3
-    for fault in ("missing_seed", "hud", "overlap", "same_layout"):
+    for fault in ("missing_seed", "hud", "overlap", "too_close", "bank_too_close_to_sun", "detached_bank", "same_layout"):
         broken = json.loads(json.dumps(fixture))
         views = broken["layouts"][1]["views"]
         if fault == "missing_seed":
@@ -563,6 +576,12 @@ def run_self_test() -> None:
             views["bank"]["hud_clear"] = False
         elif fault == "overlap":
             views["gal"]["dir"] = views["hs"]["dir"]
+        elif fault == "too_close":
+            views["gal"]["dir"] = [math.sin(math.radians(103)), 0.0, -math.cos(math.radians(103))]
+        elif fault == "bank_too_close_to_sun":
+            views["bank"]["dir"] = views["hs"]["dir"]
+        elif fault == "detached_bank":
+            views["bank"]["dir"] = [0.0, 0.0, 1.0]
         else:
             for tag in views:
                 views[tag]["dir"] = broken["layouts"][0]["views"][tag]["dir"]
@@ -788,6 +807,51 @@ def run_self_test() -> None:
     print("PASS: build_sky_2662_sheets self-test (spread, native context, HUD and board, GPU ceilings, banding, luma, shadow and late-dirty)")
 
 
+def capture_grid(pictures, verify, raw_dir, review_dir, candidate, filename, title, rows, tile_size):
+    """Every cell reads a named, verified frame. Its revision and input hash reach the sheet sidecar."""
+    tw, th = tile_size
+    sheet = Image.new("RGB", (24 + max(map(len, rows)) * (tw + 8), 720), (12, 15, 22))
+    draw = ImageDraw.Draw(sheet)
+    draw.text((12, 8), title, font=font(18), fill="white")
+    sources = []
+    y = 54
+    for row in rows:
+        for index, (label, name) in enumerate(row):
+            img, records = open_clean(pictures, raw_dir / name)
+            if not records or any(r["source_commit"] != candidate for r in records):
+                raise ValueError(f"Mixed or missing capture provenance for {name}")
+            sources.extend(records)
+            x = 12 + index * (tw + 8)
+            draw.text((x, y - 18), label, font=font(13), fill="#dce7f2")
+            sheet.paste(contain_tile(img, tw, th), (x, y))
+        y += th + 23
+    return save_sheet(pictures, verify, sheet, review_dir / filename, sources, y - 10)
+
+
+def player_default_tiles(receipt: dict):
+    if (receipt.get("seed") != 2662 or receipt.get("stage") != 1 or receipt.get("sky_preview") is not False
+            or receipt.get("sky_hdr_bake") is not False):
+        raise ValueError("Missing ordinary RGBA8 battle launch receipt")
+    frames = _as_dict(receipt.get("frames"))
+    tiles = []
+    bearings = []
+    for tag, label in CONTEXT_VIEWS:
+        expected = f"player_default_{tag}_c170.png"
+        frame = _as_dict(frames.get(tag))
+        pose = _as_dict(frame.get("pose"))
+        ray = frame.get("dir")
+        if (frame.get("file") != expected or not isinstance(ray, list) or len(ray) != 3
+                or not all(type(x) in (int, float) for x in ray)
+                or not math.isclose(math.hypot(*ray), 1.0, abs_tol=1e-5)):
+            raise ValueError(f"Missing ordinary battle frame {expected}")
+        context_pose({"pose": pose, "searched": True}, 170, True, expected)
+        bearings.append(ray)
+        tiles.append((f"{label} | same battle, Cam 170", expected))
+    if angle_deg(*bearings) <= SPREAD_SUN_MIN_DEG:
+        raise ValueError("Player proof must show both separate bearings")
+    return [tiles]
+
+
 def main() -> None:
     if "--self-test" in sys.argv:
         run_self_test()
@@ -830,6 +894,20 @@ def main() -> None:
     f_lbl = font(13)
     f_sm = font(11)
     outputs = []
+
+    if a.run >= 16:
+        size_tiles = [[(f"Cam {camera} | {scale}", f"hs1_size_{tag}_c{camera}.png")
+                       for tag, scale in (("100", "1.0x (default)"), ("160", "1.6x"), ("200", "2.0x"))]
+                      for camera in (26, 60, 170)]
+        outputs.append(capture_grid(pictures, verify, a.raw_dir, a.review_dir, candidate, "sheet_A2_sun_size.jpg",
+                       f"{run_label} | Sheet A2: HS1 apparent size at matched poses", size_tiles, (330, 185)))
+        comparisons = [[("Background lens OFF", "hs3_lens_off_4k.png"), ("Background lens ON", "hs3_lens_on_4k.png")],
+                       [("28 steps (player)", "hs3_crop_4k.png"), ("36 steps (diagnostic)", "hs3_steps36_crop_4k.png")]]
+        outputs.append(capture_grid(pictures, verify, a.raw_dir, a.review_dir, candidate, "sheet_A3_ray_and_lens.jpg",
+                       f"{run_label} | Sheet A3: Matched lens and ray diagnostics", comparisons, (440, 270)))
+        outputs.append(capture_grid(pictures, verify, a.raw_dir, a.review_dir, candidate, "sheet_I_player_default.jpg",
+                       f"{run_label} | Sheet I: Ordinary battle launch, HS1 and P1, no preview flags",
+                       player_default_tiles(read_receipt(a.raw_dir / "player_default_1080.json")), (640, 360)))
 
     # ---- Sheet A: 4K Native 1:1 Hero Close-Ups + x12 Contrast Banding Audit
     tw, th = 310, 310
@@ -1080,15 +1158,15 @@ def main() -> None:
         "",
         "## 2. Separate 4K Preview Ceiling (NOT the #207 gate)",
         "",
-        f"- 1080p Cam 170 GPU median: baseline RGBA8 `{t1080['rows']['baseline_rgba8_c170']['gpu_median_ms']} ms`, HS3+P1+STB RGBA16F static `{t1080['rows']['hs3_p1_stb_static_c170']['gpu_median_ms']} ms` (delta `{t1080['delta_c170_static_gpu_ms']:+.3f} ms`), animated `{t1080['rows']['hs3_p1_stb_anim_c170']['gpu_median_ms']} ms` (delta `{t1080['delta_c170_anim_gpu_ms']:+.3f} ms`)",
-        f"- 4K Cam 170 GPU median: baseline RGBA8 `{t4k['rows']['baseline_rgba8_c170']['gpu_median_ms']} ms`, HS3+P1+STB RGBA16F static `{t4k['rows']['hs3_p1_stb_static_c170']['gpu_median_ms']} ms` (delta `{t4k['delta_c170_static_gpu_ms']:+.3f} ms`), animated `{t4k['rows']['hs3_p1_stb_anim_c170']['gpu_median_ms']} ms` (delta `{t4k['delta_c170_anim_gpu_ms']:+.3f} ms`)",
-        f"- 4K Cam 26 GPU median: baseline RGBA8 `{t4k['rows']['baseline_rgba8_c26']['gpu_median_ms']} ms`, HS3+P1+STB RGBA16F static `{t4k['rows']['hs3_p1_stb_static_c26']['gpu_median_ms']} ms` (delta `{t4k['delta_c26_static_gpu_ms']:+.3f} ms`), animated `{t4k['rows']['hs3_p1_stb_anim_c26']['gpu_median_ms']} ms` (delta `{t4k['delta_c26_anim_gpu_ms']:+.3f} ms`)",
+        f"- 1080p Cam 170 GPU median: player default RGBA8 `{t1080['rows']['baseline_rgba8_c170']['gpu_median_ms']} ms`, HS3+P1+STB RGBA16F static `{t1080['rows']['hs3_p1_stb_static_c170']['gpu_median_ms']} ms` (delta `{t1080['delta_c170_static_gpu_ms']:+.3f} ms`), animated `{t1080['rows']['hs3_p1_stb_anim_c170']['gpu_median_ms']} ms` (delta `{t1080['delta_c170_anim_gpu_ms']:+.3f} ms`)",
+        f"- 4K Cam 170 GPU median: player default RGBA8 `{t4k['rows']['baseline_rgba8_c170']['gpu_median_ms']} ms`, HS3+P1+STB RGBA16F static `{t4k['rows']['hs3_p1_stb_static_c170']['gpu_median_ms']} ms` (delta `{t4k['delta_c170_static_gpu_ms']:+.3f} ms`), animated `{t4k['rows']['hs3_p1_stb_anim_c170']['gpu_median_ms']} ms` (delta `{t4k['delta_c170_anim_gpu_ms']:+.3f} ms`)",
+        f"- 4K Cam 26 GPU median: player default RGBA8 `{t4k['rows']['baseline_rgba8_c26']['gpu_median_ms']} ms`, HS3+P1+STB RGBA16F static `{t4k['rows']['hs3_p1_stb_static_c26']['gpu_median_ms']} ms` (delta `{t4k['delta_c26_static_gpu_ms']:+.3f} ms`), animated `{t4k['rows']['hs3_p1_stb_anim_c26']['gpu_median_ms']} ms` (delta `{t4k['delta_c26_anim_gpu_ms']:+.3f} ms`)",
         f"- Look-dev 4K budget: {PREVIEW_4K_GPU_CEILING_MS} ms GPU median at both cameras, static and animated, at least {MIN_VALID_BENCH_SAMPLES} samples per case: `{'PASS' if preview_4k_ok else 'FAIL'}`",
         f"- Draw calls (4K c170): `{t4k['rows']['hs3_p1_stb_static_c170']['draw_calls']}` vs baseline `{t4k['rows']['baseline_rgba8_c170']['draw_calls']}`",
         "",
         "## 3. Same-Seed RGBA8 vs RGBA16F Sky Bake Memory & Load A/B",
         "",
-        f"- RGBA8 (ordinary Run 1 default): `{b8.get('mib', '?')} MiB` ({b8.get('bytes', '?')} B), cold bake `{b8.get('cold_bake_ms', '?')} ms`, warm disk load `{b8.get('warm_disk_load_ms', '?')} ms`",
+        f"- RGBA8 (ordinary player default): `{b8.get('mib', '?')} MiB` ({b8.get('bytes', '?')} B), cold bake `{b8.get('cold_bake_ms', '?')} ms`, warm disk load `{b8.get('warm_disk_load_ms', '?')} ms`",
         f"- RGBA16F (preview / opt-in): `{b16.get('mib', '?')} MiB` ({b16.get('bytes', '?')} B), cold bake `{b16.get('cold_bake_ms', '?')} ms`, warm disk load `{b16.get('warm_disk_load_ms', '?')} ms`, delta `+{bake_ab.get('vram_delta_mib', '?')} MiB`",
         "",
         "## 4. Isolated Real Cubemap Pass Counts, Motion, Stars & #1502 3-Control Parity",

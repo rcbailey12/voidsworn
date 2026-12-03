@@ -79,6 +79,15 @@ vec3 hs_apply_doppler(vec3 c, float dop, float strength) {
 	return hs_doppler_tint(c * beam, dop, strength);
 }
 
+// Local plasma temperature and photon-ring contrast, shared by spatial and sky variants.
+float hs_plasma_temperature(float u, float filament, float lane, float micro) {
+	return clamp(u * 1.05 - (0.30 * filament + 0.20 * micro) * (1.0 - u) + 0.25 * lane * u, 0.0, 1.0);
+}
+
+float hs_ring_structure(float filament) {
+	return mix(0.55, 1.35, smoothstep(0.20, 0.80, filament));
+}
+
 // Shared razor photon-ring profile: tight pixel-aware core plus restrained inner optical halo.
 float hs_photon_ring_profile(float dr, float rw_core, float rw_halo) {
 	float x1 = dr / max(rw_core, 1e-5);
@@ -92,7 +101,10 @@ float hs_photon_ring_profile(float dr, float rw_core, float rw_halo) {
 # LENS) through SHARED_COLOR_LIB so battle sky, campaign map, and flagship podium share one
 # blackbody ramp, relativistic Doppler law, and pixel-aware photon-ring profile.
 static func _swap_required(code: String, from: String, to: String) -> String:
+	if code.is_empty():
+		return ""
 	if code.count(from) != 1 or from == to:
+		push_warning("Hollow Sun shader rewrite did not match; using the base shader")
 		return ""
 	return code.replace(from, to)
 
@@ -101,13 +113,13 @@ static func shared_disc_shader(base_code: String) -> String:
 	var out := _swap_required(base_code, "global uniform float scene_t;", "global uniform float scene_t;\n" + SHARED_COLOR_LIB)
 	out = _swap_required(out,
 		"\tvec3 c = mix(hot, warm, smoothstep(0.0, 0.3, u));\n\tc = mix(c, cool, smoothstep(0.3, 1.0, u));\n\treturn c * (2.6 - 2.0 * u);",
-		"\tvec3 c = hs_blackbody_color(u);\n\treturn c * (2.6 - 2.0 * u);"
+		"\tvec3 c = hs_blackbody_color(hs_plasma_temperature(u, sp, 1.0 - sp2, sp2));\n\treturn c * (2.6 - 2.0 * u);"
 	)
 	out = _swap_required(out,
 		"\tc *= 1.0 + 0.85 * dop;\n\tc = mix(c, c * vec3(0.8, 0.95, 1.25), clamp(dop, 0.0, 1.0) * 0.4);",
 		"\tc = hs_apply_doppler(c, clamp(dop, -1.0, 1.0), 0.72);"
 	)
-	return out
+	return base_code if out.is_empty() else out
 
 
 static func shared_haze_shader(base_code: String) -> String:
@@ -116,14 +128,14 @@ static func shared_haze_shader(base_code: String) -> String:
 		"\tvec3 c = mix(hot, cool, smoothstep(0.1, 0.9, u)) * (2.0 - 1.5 * u);\n\tvec3 tang = normalize((MODEL_MATRIX * vec4(-q.y, 0.0, q.x, 0.0)).xyz);\n\tc *= 1.0 + 0.6 * dot(tang, V);",
 		"\tvec3 c = hs_blackbody_color(u) * (2.0 - 1.5 * u);\n\tvec3 tang = normalize((MODEL_MATRIX * vec4(-q.y, 0.0, q.x, 0.0)).xyz);\n\tc = hs_apply_doppler(c, clamp(dot(tang, V), -1.0, 1.0), 0.55);"
 	)
-	return out
+	return base_code if out.is_empty() else out
 
 
 static func shared_lens_shader(base_code: String) -> String:
 	var out := _swap_required(base_code, "global uniform float scene_t;", "global uniform float scene_t;\n" + SHARED_COLOR_LIB)
 	out = _swap_required(out,
 		"\tvec3 c = mix(vec3(1.0, 0.92, 0.8), vec3(1.0, 0.55, 0.2), smoothstep(0.0, 0.35, u));\n\tc = mix(c, vec3(0.55, 0.12, 0.04), smoothstep(0.35, 1.0, u)) * (2.2 - 1.6 * u);",
-		"\tvec3 c = hs_blackbody_color(u) * (2.2 - 1.6 * u);"
+		"\tvec3 c = hs_blackbody_color(hs_plasma_temperature(u, sp, 1.0 - sp, 0.35)) * (2.2 - 1.6 * u);"
 	)
 	out = _swap_required(out,
 		"\tc *= 1.0 + 0.45 * beam;\n\tc = mix(c, c * vec3(0.85, 0.97, 1.2), clamp(beam, 0.0, 1.0) * 0.35);\n\tc = mix(c, c * vec3(1.1, 0.8, 0.65), clamp(-beam, 0.0, 1.0) * 0.35);",
@@ -131,9 +143,9 @@ static func shared_lens_shader(base_code: String) -> String:
 	)
 	out = _swap_required(out,
 		"\tfloat r1 = (ts - 1.02) / 0.011;   // signed: squared by hand, never pow()\n\tfloat r2 = (ts - 1.06) / 0.05;\n\tfloat ring = (exp(-r1 * r1) * 3.2 * (1.0 + 0.25 * beam) + exp(-r2 * r2) * 0.35) * photon;",
-		"\tfloat fw_ts = max(fwidth(ts) * 1.15, 0.011);\n\tfloat ring = hs_photon_ring_profile(ts - 1.02, fw_ts, max(fw_ts * 4.5, 0.05)) * 3.2 * (0.011 / fw_ts) * (1.0 + 0.25 * beam) * photon;"
+		"\tfloat fw_ts = max(fwidth(ts) * 1.15, 0.011);\n\tfloat ring = hs_photon_ring_profile(ts - 1.02, fw_ts, max(fw_ts * 4.5, 0.05)) * 3.2 * (0.011 / fw_ts) * (1.0 + 0.25 * beam) * photon * hs_ring_structure(mix(0.5, sp, 1.0 - smoothstep(0.02, 0.08, fw_ts)));"
 	)
-	return out
+	return base_code if out.is_empty() else out
 
 
 # Cone-culled Schwarzschild geodesic Hollow Sun layer for world_sky.gd (SKY).
@@ -154,6 +166,10 @@ uniform float hs_ring_peak = 2.15;
 uniform float hs_spin_speed = 0.0;
 uniform float hs_spin_offset = 0.0;
 uniform int hs_quality = 2;
+uniform float hs_lensing = 1.0;
+uniform bool hs_fine_march = false; // Ray diagnostic only. The player path keeps the existing march.
+uniform sampler2D hs_dither_tex : filter_nearest, repeat_enable;
+uniform vec2 hs_dither_tiles = vec2(60.0, 33.75);
 uniform sampler2D hs_disc_tex : filter_linear_mipmap, repeat_enable;
 
 // Only the disc needs the geodesic march. The much wider dust light and weak lens are analytic.
@@ -167,7 +183,7 @@ float hs_cone_extent() {
 // inside the Einstein radius, stretching the *same* background into tangential arcs.
 // Clamp inside the opaque shadow and taper the deflection smoothly to identity.
 float hs_lens_scale(float cone_r, float shadow_r) {
-	return 1.0 - (1.81 * (1.0 - smoothstep(0.36, 0.96, cone_r))) / max(shadow_r * shadow_r, 1.0);
+	return 1.0 - (1.81 * (1.0 + 0.65 * smoothstep(1.55, 3.0, shadow_r)) * (1.0 - smoothstep(0.52, 0.96, cone_r))) / max(shadow_r * shadow_r, 1.0);
 }
 
 vec3 hs_background_ray(vec3 d, float cone_r, float shadow_r) {
@@ -214,7 +230,7 @@ void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
 		out vec3 emit_out, out float alpha_out) {
 	float u = clamp((r_hit - r_in) / max(r_outer - r_in, 1e-4), 0.0, 1.0);
 	float inner_edge = smoothstep(0.0, 0.055, u);
-	float outer_edge = 1.0 - smoothstep(0.41, 1.0, u);
+	float outer_edge = 1.0 - smoothstep(0.52, 1.0, u);
 	// Smooth radial envelope: hot bright inner ISCO tapering into delicate wispy outer tails
 	float radial_env = inner_edge * outer_edge * outer_edge;
 	if (radial_env < 1e-4) {
@@ -241,7 +257,7 @@ void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
 		// Convert the angular pixel to a texture footprint. Grazing crossings spread it
 		// over more of the disc, especially on the compressed lensed images.
 		float texels = float(textureSize(hs_disc_tex, 0).y);
-		float footprint = pixel_footprint * texels / (max(r_outer - r_in, 0.1) * max(1.0 - grazing, 0.20));
+		float footprint = pixel_footprint * texels / (max(r_outer - r_in, 0.1) * max(1.0 - grazing * 0.65, 0.45));
 		vec4 t1 = textureLod(hs_disc_tex, uv1, log2(max(footprint, 1.0)));
 		// Broad eddies bend the finer filaments across radii so they don't trace even rings.
 		vec2 warp = vec2(t1.g - 0.5, t1.g - t1.a);
@@ -250,7 +266,15 @@ void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
 		fil = mix(t1.r, t2.r, 0.38);
 		eddy = mix(t1.g, t2.g, 0.30);
 		lane = smoothstep(0.22, 0.72, t1.b * (0.50 + t2.g * 0.40) + t2.b * 0.46);
+		// Preserve the authored azimuthal wrap. The third tap only adds fine radial structure
+		// when the ray footprint is small enough to resolve it.
+		float fine_weight = 0.42 * (1.0 - smoothstep(4.0, 18.0, footprint));
 		micro = t2.a;
+		if (fine_weight > 0.001) {
+			vec2 uv3 = vec2(orbit + log_r * 0.47 + 0.17, u * 2.7 + 0.42) + warp * vec2(0.022, 0.053);
+			float grain = textureLod(hs_disc_tex, uv3, log2(max(footprint * 2.7, 1.0))).a;
+			micro = mix(micro, grain, fine_weight);
+		}
 		float braid = smoothstep(0.17, 0.76, t1.g * 0.46 + t2.a * 0.54);
 		fine_structure = mix(0.50, 1.16, braid);
 		// Soften the luminous inner edge at different radii in each eddy. The separate photon ring stays sharp.
@@ -268,33 +292,33 @@ void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
 	float clump = mix(0.90, 0.55 + 0.72 * eddy, turb_k);
 	float dust_cut = 1.0 - lane * (0.48 * turb_k) * smoothstep(0.10, 0.45, u);
 	if (disc_quality >= 2) {
-		streak = mix(0.85, 0.34 + 1.18 * fil + 0.31 * micro, turb_k);
-		clump = mix(0.90, 0.50 + 0.87 * eddy, turb_k);
-		dust_cut = 1.0 - lane * (0.56 * turb_k) * smoothstep(0.025, 0.45, u);
+		streak = mix(0.85, 0.18 + 1.45 * fil + 0.31 * micro, turb_k);
+		clump = mix(0.90, 0.43 + 1.02 * eddy, turb_k);
+		dust_cut = 1.0 - smoothstep(0.20, 0.83, lane) * (0.85 * turb_k) * smoothstep(0.025, 0.33, u);
 	}
 	float dens = radial_env * streak * clump * dust_cut;
 
 	// Blackbody temperature ramp with subtle hot filament highlight
 	float temp_u = clamp(u * 1.05 - 0.10 * fil * (1.0 - u), 0.0, 1.0);
 	if (disc_quality >= 2) {
-		temp_u = clamp(temp_u + lane * u * 0.12 - micro * 0.09 * (1.0 - u), 0.0, 1.0);
+		temp_u = hs_plasma_temperature(u, fil, lane, micro);
 	}
 	float shift = 1.0;
 	if (disc_quality > 0) {
 		shift = hs_disc_frequency_ratio(dop, hs_doppler);
-		temp_u = clamp(temp_u - 0.45 * (shift - 1.0), 0.0, 1.0);
+		temp_u = clamp(temp_u - 0.30 * (shift - 1.0), 0.0, 1.0);
 	}
 	vec3 c = hs_blackbody_color(temp_u);
 	// Spread light over the wider image without painting a bright orange band.
 	// Only the hot, approaching inner rim crosses the glow threshold.
-	float radial_lum = mix(1.30, 0.10, pow(u, 0.54));
+	float radial_lum = mix(1.15, 0.22, pow(u, 0.72));
 	c *= radial_lum;
 	// Slight optical thickening when disc is viewed near edge-on
 	c *= 1.0 + 0.42 * grazing * grazing;
 	if (disc_quality > 0) {
 		// Specific intensity scales as frequency cubed. Faster gas shifts toward the hot ivory end.
 		c = hs_doppler_tint(c, (shift - 1.0) * 3.0, 1.0);
-		c = mix(c, vec3(1.0, 0.98, 0.93), smoothstep(1.08, 1.42, shift) * (1.0 - smoothstep(0.06, 0.48, u)));
+		c = mix(c, vec3(1.0, 0.98, 0.93), 0.55 * smoothstep(1.22, 1.55, shift) * (1.0 - smoothstep(0.06, 0.48, u)));
 		c *= shift * shift * shift;
 	} else {
 		c = hs_apply_doppler(c, dop, hs_doppler);
@@ -307,14 +331,26 @@ void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
 	// A shoulder, not a hard ceiling. Grade the final emitted light so knot-to-knot
 	// contrast survives in the HDR core without blooming the whole limb.
 	if (disc_quality > 0) {
-		float excess = max(max(emit_out.r, max(emit_out.g, emit_out.b)) - 1.35, 0.0);
-		emit_out *= 1.0 / (1.0 + 0.37 * excess);
+		float excess = max(max(emit_out.r, max(emit_out.g, emit_out.b)) - 2.0, 0.0);
+		emit_out *= 1.0 / (1.0 + 0.22 * excess);
 	} else {
 		// Keep Low and the static cube on the previous light budget.
 		float peak = max(c.r, max(c.g, c.b));
 		emit_out *= min(1.0, 1.28 / max(peak, 1e-4));
 	}
 	alpha_out = clamp(dens * (1.35 + 0.65 * grazing), 0.0, 0.96);
+}
+
+float hs_ring_filament(float phi, float disc_t, float pixel_r, bool use_texture) {
+	float orbit = (phi + disc_t) / 6.28318530718;
+	if (use_texture) {
+		// At the ring, azimuthal resolution is proportional to radius in pixels.
+		float footprint = pixel_r * float(textureSize(hs_disc_tex, 0).x) / 6.28318530718;
+		return textureLod(hs_disc_tex, vec2(orbit + 0.04, 0.07), log2(max(footprint, 1.0))).r;
+	}
+	// Periodic analytic fallback for Low and the static cubemap.
+	return 0.5 + (0.20 * sin(5.0 * phi + disc_t * 5.0) + 0.15 * cos(9.0 * phi + disc_t * 9.0))
+		* (1.0 - smoothstep(0.18, 0.45, pixel_r));
 }
 
 // Fast analytic Hollow Sun for Low quality and the static cubemap reflection pass.
@@ -368,9 +404,9 @@ void hs_eval_analytic(vec2 q, float theta_shadow, float spx, float disc_t, bool 
 	}
 
 	// Razor photon ring
-	float rw = max(px_norm * 1.2, 0.014);
+	float rw = max(px_norm * 0.55, 0.0032);
 	float ring = hs_photon_ring_profile(b_norm - 1.015, rw, max(rw * 4.0, 0.06));
-	ring *= smoothstep(1.0, 1.0 + px_norm * 0.5, b_norm);
+	ring *= smoothstep(1.0, 1.0 + px_norm * 0.5, b_norm) * hs_ring_structure(hs_ring_filament(ang, disc_t, px_norm, false));
 	float ring_dop = 0.70 + 0.50 * hs_doppler * dop_x;
 	vec3 ring_col = mix(vec3(1.0, 0.88, 0.66), vec3(1.0, 0.96, 0.90), clamp(dop_x * 0.5 + 0.5, 0.0, 1.0));
 	// Front disc naturally occludes the ring where dense; shadow never hides the ring outside 1.0
@@ -421,7 +457,8 @@ void hs_eval_geodesic(vec2 q, float theta_shadow, float spx, float disc_t,
 	float front_occlude = 1.0;
 
 	// 28 adaptive velocity-Verlet / midpoint steps through the gravitational potential
-	for (int step_i = 0; step_i < 28; step_i++) {
+	int march_steps = hs_fine_march ? 36 : 28;
+	for (int step_i = 0; step_i < march_steps; step_i++) {
 		float r2 = dot(pos, pos);
 		float r = sqrt(r2);
 		if (r < 1.06) {
@@ -431,7 +468,7 @@ void hs_eval_geodesic(vec2 q, float theta_shadow, float spx, float disc_t,
 			break;
 		}
 		// Adaptive step: fine near photon sphere (r ~ 1.5..4), fast far out
-		float ds = clamp(r * 0.18, 0.09, 2.35);
+		float ds = hs_fine_march ? clamp(r * 0.13, 0.06, 2.2) : clamp(r * 0.18, 0.09, 2.35);
 		// Exact Schwarzschild null geodesic acceleration: a = -1.5 * h^2 * pos / r^5
 		vec3 a0 = -1.5 * h2 * pos / (r2 * r2 * r);
 		// Do not normalize derivatives of the affine ray coordinate. Doing so forces
@@ -478,10 +515,11 @@ void hs_eval_geodesic(vec2 q, float theta_shadow, float spx, float disc_t,
 	float bg_t = trans * shadow_aa;
 
 	// Razor-sharp viewport-pixel-antialiased photon ring hugging B_CRIT (behind the front equatorial disc!)
-	float rw = max(px_b * 0.90, B_CRIT * 0.0065);
+	float rw = max(px_b * 0.55, B_CRIT * 0.0032);
 	float rh = max(px_b * 3.5, B_CRIT * 0.047);
 	float ring = hs_photon_ring_profile(b - B_CRIT * 1.013, rw, rh);
-	ring *= smoothstep(B_CRIT - 0.20 * rw, B_CRIT + 0.65 * rw, b);
+	ring *= smoothstep(B_CRIT - 0.20 * rw, B_CRIT + 0.65 * rw, b)
+		* hs_ring_structure(hs_ring_filament(atan(q.y, q.x), disc_t, px_b / B_CRIT, true));
 	float ring_dop = 0.75 + 0.66 * hs_doppler * dop_dir_x;
 	vec3 ring_col = mix(vec3(1.0, 0.87, 0.64), vec3(1.0, 0.97, 0.91), clamp(dop_dir_x * 0.5 + 0.5, 0.0, 1.0));
 	// Bloom discipline: tiny 1.5 px peak crosses glow threshold cleanly without screen wash

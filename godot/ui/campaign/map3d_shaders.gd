@@ -463,7 +463,7 @@ void fragment() {
 	float sp = mfbm2(vec2(a2 * 3.0 + log(r) * 6.0, r * 1.5), 5);
 	float sp2 = mfbm2(vec2(a2 * 7.0 - log(r) * 4.0, r * 4.0 + 3.0), 5);
 	float dens = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.7, 1.0, u)) * (0.55 + 0.7 * sp) * (0.75 + 0.45 * sp2);
-	vec3 c = hs_blackbody_color(u) * (2.6 - 2.0 * u);
+	vec3 c = hs_blackbody_color(hs_plasma_temperature(u, sp, 1.0 - sp2, sp2)) * (2.6 - 2.0 * u);
 	vec3 tang = normalize((MODEL_MATRIX * vec4(-q.y, 0.0, q.x, 0.0)).xyz);
 	vec3 V = normalize(CAMERA_POSITION_WORLD - vW);
 	float dop = dot(tang, V);
@@ -498,7 +498,7 @@ void fragment() {
 	float sp = mfbm2(vec2(a2 * 3.0 + log(r) * 6.0, r * 1.5), 5);
 	float sp2 = mfbm2(vec2(a2 * 7.0 - log(r) * 4.0, r * 4.0 + 3.0), 5);
 	float dens = smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(0.75, 1.0, u)) * (0.45 + 0.75 * sp) * (0.7 + 0.5 * sp2);
-	vec3 c = hs_blackbody_color(u) * (2.4 - 1.8 * u);
+	vec3 c = hs_blackbody_color(hs_plasma_temperature(u, sp, 1.0 - sp2, sp2)) * (2.4 - 1.8 * u);
 	vec3 tang = normalize((MODEL_MATRIX * vec4(-q.y, 0.0, q.x, 0.0)).xyz);
 	vec3 V = normalize(CAMERA_POSITION_WORLD - vW);
 	c = hs_apply_doppler(c, dot(tang, V), 0.75);
@@ -794,7 +794,7 @@ void fragment() {
 	float u = clamp((th - 1.05) / (w_out - 1.05), 0.0, 1.0);
 	float a2 = ang * 3.0 + TIME * spin * 2.0;
 	float sp = mfbm2(vec2(a2 * 4.0 + log(max(th, 1.0)) * 8.0, th * 7.0), 4);   // streaks along the arc, like the disc's own
-	vec3 c = hs_blackbody_color(u) * (2.2 - 1.6 * u);
+	vec3 c = hs_blackbody_color(hs_plasma_temperature(u, sp, 1.0 - sp, 0.35)) * (2.2 - 1.6 * u);
 	// the lower arc (the far side seen under the shadow) is thinner and a little fainter than the upper one
 	float arc = band * pow(across, 0.8) * (0.45 + 0.8 * sp) * mix(1.0, 1.0, up) * 0.95;   // the lower arc as strong as the upper, so it reads at full-map zoom
 	// Doppler beaming: shared law with the battle sky Hollow Sun
@@ -802,7 +802,8 @@ void fragment() {
 	c = hs_apply_doppler(c, beam, 0.52);
 	// the photon ring: thin, sharp, hugging the shadow, pixel-aware via fwidth so it stays crisp at 4K
 	float rw = max(fwidth(th) * 1.1, 0.011);
-	float ring = hs_photon_ring_profile(th - 1.02, rw, max(rw * 4.5, 0.05)) * 3.2 * (0.011 / rw) * (1.0 + 0.25 * beam);
+	float ring = hs_photon_ring_profile(th - 1.02, rw, max(rw * 4.5, 0.05)) * 3.2 * (0.011 / rw) * (1.0 + 0.25 * beam)
+		* hs_ring_structure(mix(0.5, sp, 1.0 - smoothstep(0.02, 0.08, rw)));
 	ALBEDO = (c * arc + vec3(1.0, 0.88, 0.68) * ring) * gain;
 	ALBEDO *= exposure_gain;
 }

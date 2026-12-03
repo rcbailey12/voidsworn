@@ -11,7 +11,7 @@ rem   - Fresh isolated checkouts inside %OJ_OUT%\old and %OJ_OUT%\new (OJ_SLOTS=
 rem   - Fresh isolated world bake caches inside %OJ_OUT%\world_cache_new and %OJ_OUT%\world_cache_old (VS_WORLD_CACHE).
 rem   - Both AFTER_SHA and BEFORE_SHA are checked out and verified BEFORE any GPU capture runs.
 rem   - Both checkouts are kept (OJ_KEEP_CHECKOUTS=1); tail verifies Ryan's options and calls %JW% end directly
-rem     so only the verified Sheet H frames and sidecars are copied outside %OJ_OUT%, to shots\run-RUN-AFTER_SHA.
+rem     so only the verified review images and sidecars are copied outside %OJ_OUT%, to shots\run-RUN-AFTER_SHA.
 setlocal EnableExtensions
 
 set "AFTER=%~1"
@@ -57,7 +57,8 @@ if errorlevel 1 exit /b %ERRORLEVEL%
 set "RAW=%OJ_OUT%\raw"
 set "BENCH207=%OJ_OUT%\bench207"
 set "REVIEW=%OJ_OUT%\sheets"
-set "BOARD_SHOTS=%VT%\board\issue-2662\shots\run-%SKY_SHEET_RUN%-%AFTER%"
+if not defined SKY_REVIEW_ROOT set "SKY_REVIEW_ROOT=%VT%\board\issue-2662\shots"
+set "BOARD_SHOTS=%SKY_REVIEW_ROOT%\run-%SKY_SHEET_RUN%-%AFTER%"
 set "CACHE_NEW=%OJ_OUT%\world_cache_new"
 set "CACHE_OLD=%OJ_OUT%\world_cache_old"
 set "BUILDER=%OJ_OUT%\build_sky_2662_sheets.py"
@@ -109,6 +110,14 @@ rem Board Dec 2: imports run 18 to 32 min on a loaded PC and the isolated world 
 call "%JW%" run 5400 "%JW_GODOT%" --headless --path "%NEW_REPO%\godot" --import > "%OJ_OUT%\import_new.txt" 2>&1
 if errorlevel 1 goto tail
 
+rem Ordinary battle launch proof. No look-dev setup, and the bake format follows the game default.
+if %SKY_SHEET_RUN% GEQ 16 (
+  set "VS_SKY_HDR_BAKE="
+  call :shot "player_1080" 1920x1080 "%RAW%\player_default_hs_c170.png;%RAW%\player_default_gal_c170.png;%RAW%\player_default_1080.json"
+  if errorlevel 1 goto tail
+)
+set "VS_SKY_HDR_BAKE=0"
+
 rem 1. Sheet H uses native 1080p HUD frames of both heroes at both radii plus the unsearched Home view in three seeds.
 call :shot "context_1080" 1920x1080 "%RAW%\spread_1080.json;%RAW%\context_1080.json;%RAW%\spread_2662_default_c170.png;%RAW%\spread_2663_default_c170.png;%RAW%\spread_2664_default_c170.png"
 if errorlevel 1 goto tail
@@ -139,7 +148,8 @@ if errorlevel 1 goto tail
 call :shot "timing" 3840x2160 "%RAW%\timing_3840x2160.json"
 if errorlevel 1 goto tail
 
-rem 6. Binding #207 (production defaults, no look-dev shader or HDR sky bake), GPU solo.
+rem 6. Binding #207 (new player sky defaults, no capture overrides), GPU solo.
+set "VS_SKY_HDR_BAKE="
 set "JW_STEP=scene_gate_207"
 set "JW_EXPECT=%BENCH207%\scene_gate.json"
 set "PC_GPU_MODE=solo"
@@ -179,31 +189,27 @@ if errorlevel 1 (call "%JW%" fail "could not hash Ryan's real options after the 
 fc /b "%OJ_OUT%\real_options_before.txt" "%OJ_OUT%\real_options_after.txt" > nul 2>&1
 if errorlevel 1 (call "%JW%" fail "Ryan's real options changed during the job" & goto tail_end)
 >> "%OJ_ST%" echo Ryan's real options unchanged (battle_opts.json, board_look.cfg)
-if not defined JW_FAILED if exist "%REVIEW%\PASS.txt" call :deliver_h
+if not defined JW_FAILED if exist "%REVIEW%\PASS.txt" call :deliver_sheets
 :tail_end
 >> "%OJ_ST%" echo checkouts kept: OJ_KEEP_CHECKOUTS=1 (both %OJ_OUT%\old and %OJ_OUT%\new retained)
 call "%JW%" end
 exit /b %ERRORLEVEL%
 
-:deliver_h
+:deliver_sheets
 if not exist "%BOARD_SHOTS%\" mkdir "%BOARD_SHOTS%"
-if not exist "%BOARD_SHOTS%\" (call "%JW%" fail "create Sheet H review folder" & exit /b 1)
-for %%S in (2662 2663 2664) do (
-  call :deliver_h_frame sheet_H_%%S_default_c170.png
+if not exist "%BOARD_SHOTS%\" (call "%JW%" fail "create sky review folder" & exit /b 1)
+for %%F in ("%REVIEW%\sheet_*.png" "%REVIEW%\sheet_*.jpg") do if exist "%%~fF" (
+  call :deliver_sheet "%%~fF"
   if errorlevel 1 exit /b 1
-  for %%H in (hs gal) do for %%C in (170 26) do (
-    call :deliver_h_frame sheet_H_%%S_%%H_c%%C.png
-    if errorlevel 1 exit /b 1
-  )
 )
->> "%OJ_ST%" echo verified Sheet H frames and sidecars copied to "%BOARD_SHOTS%"
+>> "%OJ_ST%" echo verified sheets and sidecars copied to "%BOARD_SHOTS%"
 exit /b 0
 
-:deliver_h_frame
-copy /y "%REVIEW%\%~1" "%BOARD_SHOTS%\" > nul
-if errorlevel 1 (call "%JW%" fail "copy Sheet H frame %~1" & exit /b 1)
-copy /y "%REVIEW%\%~1.provenance.json" "%BOARD_SHOTS%\" > nul
-if errorlevel 1 (call "%JW%" fail "copy Sheet H provenance %~1" & exit /b 1)
+:deliver_sheet
+copy /y "%~1" "%BOARD_SHOTS%\" > nul
+if errorlevel 1 (call "%JW%" fail "copy sheet %~nx1" & exit /b 1)
+copy /y "%~1.provenance.json" "%BOARD_SHOTS%\" > nul
+if errorlevel 1 (call "%JW%" fail "copy sheet provenance %~nx1" & exit /b 1)
 exit /b 0
 
 :shot
@@ -212,13 +218,21 @@ set "S_RES=%~2"
 set "JW_EXPECT=%~3"
 set "JW_STEP=sky_%S_PART%_%S_RES%"
 set "S_LOG=%OJ_OUT%\log_%S_PART%_%S_RES%.txt"
+set "S_MODE=r512_lookdev"
+set "S_DONE=SKY_R512_DONE"
+set "S_QUALITY=--quality max"
+if /i "%S_PART%"=="player_1080" (
+  set "S_MODE=r512_player"
+  set "S_DONE=SKY_R512_PLAYER_DONE"
+  set "S_QUALITY="
+)
 set "PC_GPU_MODE=solo"
-call "%JW%" run 1800 "%JW_GODOT%" --path "%NEW_REPO%\godot" --rendering-method forward_plus --disable-vsync --windowed --resolution %S_RES% --script res://world/stop_sky_shots.gd -- --mode r512_lookdev --part %S_PART% --res %S_RES% --quality max --out "%RAW%" > "%S_LOG%" 2>&1
+call "%JW%" run 1800 "%JW_GODOT%" --path "%NEW_REPO%\godot" --rendering-method forward_plus --disable-vsync --windowed --resolution %S_RES% --script res://world/stop_sky_shots.gd -- --mode %S_MODE% --part %S_PART% --res %S_RES% %S_QUALITY% --out "%RAW%" > "%S_LOG%" 2>&1
 set "S_RC=%ERRORLEVEL%"
 set "PC_GPU_MODE="
 if not "%S_RC%"=="0" exit /b %S_RC%
-findstr /c:"SKY_R512_DONE" "%S_LOG%" > nul
-if errorlevel 1 (call "%JW%" fail "%JW_STEP% missing SKY_R512_DONE" & exit /b 1)
+findstr /c:"%S_DONE%" "%S_LOG%" > nul
+if errorlevel 1 (call "%JW%" fail "%JW_STEP% missing %S_DONE%" & exit /b 1)
 findstr /c:"SCRIPT ERROR" /c:"SHADER ERROR" "%S_LOG%" > nul
 if not errorlevel 1 (call "%JW%" fail "%JW_STEP% hit SCRIPT/SHADER ERROR, see %S_LOG%" & exit /b 1)
 exit /b 0
@@ -247,7 +261,7 @@ set "JW_EXPECT=%~3"
 set "JW_STEP=banding_ab_%BD_PREFIX%"
 set "BD_LOG=%OJ_OUT%\log_banding_ab_%BD_PREFIX%.txt"
 set "PC_GPU_MODE=solo"
-call "%JW%" run 1200 "%JW_GODOT%" --path "%BD_REPO%\godot" --rendering-method forward_plus --disable-vsync --windowed --resolution 1920x1080 --script "%BAND_SCRIPT%" -- --out "%RAW%" --prefix %BD_PREFIX% --quality max > "%BD_LOG%" 2>&1
+call "%JW%" run 1200 "%JW_GODOT%" --path "%BD_REPO%\godot" --rendering-method forward_plus --disable-vsync --windowed --resolution 1920x1080 --script "%BAND_SCRIPT%" -- --out "%RAW%" --prefix %BD_PREFIX% --quality max --legacy-sky-control > "%BD_LOG%" 2>&1
 set "BD_RC=%ERRORLEVEL%"
 set "PC_GPU_MODE="
 if not "%BD_RC%"=="0" exit /b %BD_RC%

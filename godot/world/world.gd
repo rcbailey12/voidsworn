@@ -95,6 +95,7 @@ var pending_bakes := 0
 var slice_yield := false
 # Issue 2662 (R512/R517 run 1 look-dev preview): forced sky state, landmarks and single reflection log; off by default.
 var _sky_preview_cfg := {}
+var _sky_player_cfg := {}
 var _sky_landmarks := {}
 var _sky_lamps: Array = []
 var _sky_seed := 0
@@ -113,6 +114,12 @@ static func sector_setting(run: Dictionary) -> Dictionary:
 	for col in map.get("cols", []):
 		for n in col: key += str(n.get("type", "")).left(2)
 	return SKY.planet_variant(SKY.setting(biome, str(map.get("fac", "voidsworn")), "open", false, 0), key)
+
+
+static func sky_stage(value: Variant) -> int:
+	if (value is int or value is float) and is_finite(float(value)) and float(value) == floorf(float(value)):
+		return int(clampf(float(value), 1.0, 3.0))
+	return 1
 
 
 # Issue 1272: the stop's mood and framing on the sector setting. Dead-star boards and the dawn finale are exempt and keep
@@ -251,6 +258,12 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	setting["map"] = mk
 	setting = stop_setting(setting, opts, deadstar, mk)   # issue 1272
 	_yaw = float(setting["yaw"])
+	var use_legacy := bool(opts.get("title_backdrop", false)) or bool(opts.get("legacy_sky_control", false))
+	_sky_player_cfg = {} if use_legacy else {
+		"stage": sky_stage(opts.get("sky_stage", 1)), "companion": "P1",
+		"star_style": "STB", "reduce_motion": bool(opts.get("reduce_motion", false)),
+		"reduce_flashing": bool(opts.get("reduce_flashing", false)), "force_on_deadstar": true,
+	}
 	_baker = BAKER.service(get_tree())
 	var env: Environment = opts.get("environment", null)
 	if opts.get("pano") is Texture2D:
@@ -276,8 +289,11 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 		_look["rim_pos"] = _well
 	if not deadstar:
 		system(mk != "planet")
-	if not _sky_preview_cfg.is_empty() and _sky_mat != null:
-		apply_sky_preview(_sky_preview_cfg)
+	if _sky_mat != null:
+		if not _sky_preview_cfg.is_empty():
+			_configure_sky(_sky_preview_cfg)
+		elif not _sky_player_cfg.is_empty():
+			_configure_sky(_sky_player_cfg)
 	load_step = "system done"   # issue 1434: for the frame log before a close (main.gd)
 	if slice_yield:
 		await get_tree().process_frame
@@ -527,7 +543,7 @@ func build_hollow_sun_backdrop(env: Environment, center: Vector3, scale_factor: 
 
 func _make_sky(env: Environment, bake := true) -> void:
 	var m := ShaderMaterial.new()
-	var sh: Shader = SKEEP.of(SKY.SKY if _sky_preview_cfg.is_empty() else SKY.SKY_PREVIEW)
+	var sh: Shader = SKEEP.of(SKY.SKY if _sky_preview_cfg.is_empty() and _sky_player_cfg.is_empty() else SKY.SKY_PREVIEW)
 	m.shader = sh
 	var lamps: Array = SKY.lamps(SKY.bake_view(setting))   # issue 1272: bake inputs stay the sector's own
 	_sky_lamps = lamps
@@ -670,17 +686,22 @@ static func _sky_asset(path: String) -> Texture2D:
 func _sync_sky_viewport_scale(override_height := 0.0) -> void:
 	if _sky_mat == null: return
 	var h := override_height
+	var viewport_size := Vector2(h * 16.0 / 9.0, h)
 	if h <= 0.0 and is_inside_tree():
 		var vp := get_viewport()
 		if vp != null:
-			h = float(vp.get_visible_rect().size.y)
+			viewport_size = vp.get_visible_rect().size
+			h = viewport_size.y
 			if _sky_vp != vp:
 				if _sky_vp != null and is_instance_valid(_sky_vp) and _sky_vp.size_changed.is_connected(_sync_sky_viewport_scale):
 					_sky_vp.size_changed.disconnect(_sync_sky_viewport_scale)
 				_sky_vp = vp
 				if not vp.size_changed.is_connected(_sync_sky_viewport_scale):
 					vp.size_changed.connect(_sync_sky_viewport_scale)
-	if h <= 0.0: h = 1080.0
+	if h <= 0.0:
+		h = 1080.0
+		viewport_size = Vector2(1920.0, h)
+	_sky_mat.set_shader_parameter("hs_dither_tiles", viewport_size / 32.0)
 	var style := float(_sky_mat.get_shader_parameter("star_style"))
 	_sky_mat.set_shader_parameter("star_px_scale", (1080.0 / maxf(h, 720.0)) if style >= 0.5 else 1.0)
 
@@ -693,9 +714,35 @@ const SKY_BASE_PARAMS := [
 ]
 
 
-# Issue 2662 (R512 / R517 run 1 look-dev preview): configure Hollow Sun stage (1..3), P1 galaxy plate,
-# ST-B stars and visible-pass gas detail without campaign or rules wiring.
+# Capture can override the same renderer without changing its player defaults.
 func apply_sky_preview(cfg: Dictionary) -> Dictionary:
+	_sky_preview_cfg = cfg.duplicate(true)
+	return _configure_sky(cfg)
+
+
+func has_player_sky() -> bool:
+	return not _sky_player_cfg.is_empty() and _sky_preview_cfg.is_empty() and _sky_mat != null \
+		and _sky_mat.shader.code == SKY.SKY_PREVIEW and float(_sky_mat.get_shader_parameter("hs_enabled")) > 0.5 \
+		and float(_sky_mat.get_shader_parameter("gal_enabled")) > 0.5
+
+
+func set_sky_accessibility(motion: bool, flashing: bool, scene_time: float) -> void:
+	if not has_player_sky():
+		return
+	var sp := HS_SKY.stage_spec(int(_sky_player_cfg["stage"]))
+	if bool(_sky_player_cfg["reduce_motion"]) != motion:
+		_sky_player_cfg["reduce_motion"] = motion
+		var speed := 0.0 if (motion or quality == "low") else float(sp["spin_speed"])
+		var old_speed := float(_sky_mat.get_shader_parameter("hs_spin_speed"))
+		var offset := float(_sky_mat.get_shader_parameter("hs_spin_offset"))
+		_sky_mat.set_shader_parameter("hs_spin_offset", offset + scene_time * (old_speed - speed))
+		_sky_mat.set_shader_parameter("hs_spin_speed", speed)
+	if bool(_sky_player_cfg["reduce_flashing"]) != flashing:
+		_sky_player_cfg["reduce_flashing"] = flashing
+		_sky_mat.set_shader_parameter("hs_ring_peak", float(sp["ring_peak"]) * (0.88 if flashing else 1.0))
+
+
+func _configure_sky(cfg: Dictionary) -> Dictionary:
 	if _sky_mat == null: return {}
 	if _sky_mat.shader.code != SKY.SKY_PREVIEW:
 		# The capture tool can opt a live battle in after its ordinary bake.
@@ -709,10 +756,9 @@ func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 			_sky_mat.set_shader_parameter(name, carried[name])
 	# The sky already models its own foreground gas. Don't add the board's froxel haze to
 	# the infinite backdrop too: it lifts even a zero-light horizon to gray in the capture.
-	# This leaves volumetric fog on the ships and terrain, and never touches the ordinary sky.
+	# This leaves volumetric fog on the ships and terrain, and leaves the title sky unchanged.
 	if _sky_env != null:
 		_sky_env.volumetric_fog_sky_affect = 0.0
-	_sky_preview_cfg = cfg.duplicate(true)
 	var q := String(cfg.get("quality", quality))
 	var low := q == "low"
 	var stage := clampi(int(cfg.get("stage", 0)), 0, 3)
@@ -727,8 +773,9 @@ func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 
 	if show_sun:
 		var sp := HS_SKY.stage_spec(stage)
-		var hs_ang := HS_SKY.sky_half_width(stage)
-		var hs_cone := HS_SKY.sky_support_radius(stage)
+		var size_scale := clampf(float(cfg.get("hs_size_scale", 1.0)), 1.0, 2.0)
+		var hs_ang := HS_SKY.sky_half_width(stage) * size_scale
+		var hs_cone := HS_SKY.sky_support_radius(stage) * size_scale
 		var spin_s := 0.0 if (low or reduce_motion or not bool(cfg.get("animate_disc", true))) else float(sp["spin_speed"])
 		_sky_mat.set_shader_parameter("hs_enabled", 1.0)
 		_sky_mat.set_shader_parameter("hs_stage", stage)
@@ -746,6 +793,9 @@ func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 		_sky_mat.set_shader_parameter("hs_spin_speed", spin_s)
 		_sky_mat.set_shader_parameter("hs_spin_offset", float(cfg.get("spin_offset", 0.0)))
 		_sky_mat.set_shader_parameter("hs_quality", 0 if low else 2)
+		_sky_mat.set_shader_parameter("hs_lensing", 1.0 if bool(cfg.get("hs_lensing", true)) else 0.0)
+		_sky_mat.set_shader_parameter("hs_fine_march", bool(cfg.get("hs_fine_march", false)))
+		_sky_mat.set_shader_parameter("hs_dither_tex", _sky_asset("res://world/sky/hs_dither.png"))
 		if not low:
 			var dtex := _sky_asset("res://world/sky/hs_disc_detail.png")
 			if dtex != null:
@@ -778,7 +828,7 @@ func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 		_sky_mat.set_shader_parameter("gal_half_w", gw_half)
 		_sky_mat.set_shader_parameter("gal_half_h", gh_half)
 		_sky_mat.set_shader_parameter("gal_cos_cone", cos(gcone))
-		_sky_mat.set_shader_parameter("gal_gain", float(cfg.get("gal_gain", 1.22)))
+		_sky_mat.set_shader_parameter("gal_gain", float(cfg.get("gal_gain", 1.38)))
 		lm["gal_cone"] = gcone
 		lm["galaxy_res"] = gal_res
 	else:

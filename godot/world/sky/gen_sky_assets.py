@@ -6,7 +6,7 @@ Synthesizes:
      dust lanes carving across the inner arms and lower bulge, luminous pearl-silver
      outer spiral arms beaded with discrete pinpoint OB star clusters, sparse coral-rose
      H-II star-forming knots, and a silky exponential outer halo), exported with
-     premultiplied sRGB + triangular dither + linear dust/core opacity alpha to:
+     sRGB emission + triangular dither + dust-only linear alpha to:
        - p1_galaxy_2048.png (2048 x 1024, High/Max runtime candidate)
        - p1_galaxy_1024.png (1024 x 512, default/A-B candidate)
        - p1_galaxy_512.png  (512 x 256, old-export A/B reference)
@@ -154,11 +154,10 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
 
     env_inner = smoothstep(0.05, 0.20, rw)
     env_outer = np.exp(-np.power(rw / np.float32(0.54), np.float32(1.95)))
-    # In the 2:1 plate this radial taper is elliptical. Start it inside the diffuse disc
-    # so the outer light and opacity die away together before they reach a texture edge.
-    frame_r = np.sqrt(frame_x * frame_x + frame_y * frame_y)
-    soft_edge = np.maximum(frame_r - np.float32(0.30), np.float32(0.0))
-    plate_fade = np.exp(-soft_edge * soft_edge * np.float32(5.0)) * (1.0 - smoothstep(0.62, 0.92, frame_r))
+    # The diffuse halo has its own falloff. Only feather the rectangular export's
+    # last pixels, leaving the visible edge to the irregular arms and local sky dust.
+    frame_edge = np.maximum(np.abs(frame_x), np.abs(frame_y))
+    plate_fade = 1.0 - smoothstep(0.85, 1.0, frame_edge)
 
     # Diffuse stellar disc continuum + sweeping luminous spiral arms (higher arm-to-interarm contrast)
     disc_cont = np.exp(-rw * np.float32(3.35)) * np.float32(0.32) * (0.85 + 0.30 * n_clump)
@@ -189,7 +188,7 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
     # Central bulge: warm 4200K golden-ivory Sersic core + soft exponential outer halo
     bulge_nuc = np.exp(-np.power(r_bulge / np.float32(0.032), np.float32(0.90))) * np.float32(1.75)
     bulge_mid = np.exp(-np.power(r_bulge / np.float32(0.120), np.float32(1.08))) * np.float32(0.76)
-    halo_soft = np.exp(-r_bulge / np.float32(0.22)) * np.float32(0.14)
+    halo_soft = np.exp(-r_bulge / np.float32(0.32)) * np.float32(0.035) * (0.68 + 0.32 * n_clump)
 
     # Four-zone astrophysical colours (linear RGB)
     col_nucleus = np.array([1.00, 0.96, 0.87], dtype=np.float32)
@@ -279,14 +278,9 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
     rgb = np.maximum(rgb, np.float32(0.0))
     rgb_stored = rgb / (np.float32(1.0) + rgb * np.float32(0.42))
 
-    # Optical opacity alpha: occludes background stars behind bulge, dense arms, and dark dust lanes
-    lum = rgb_stored[..., 0] * np.float32(0.2126) + rgb_stored[..., 1] * np.float32(0.7152) + rgb_stored[..., 2] * np.float32(0.0722)
-    alpha_light = smoothstep(0.006, 0.36, lum) * np.float32(0.90)
-    alpha_dust = (np.float32(1.0) - np.exp(-tau_dust * np.float32(1.25))) * np.float32(0.92)
-    alpha_bulge = smoothstep(0.26, 0.03, r_bulge) * np.float32(0.96)
-    alpha = np.clip(np.maximum(np.maximum(alpha_light, alpha_dust), alpha_bulge), 0.0, 1.0)
-
-    master = np.concatenate([rgb_stored, alpha[..., None]], axis=-1) * plate_fade[..., None]
+    # Alpha carries extinction only. The bright bulge must not erase foreground stars.
+    alpha_dust = 1.0 - np.exp(-tau_dust * np.float32(1.65))
+    master = np.concatenate([rgb_stored, alpha_dust[..., None]], axis=-1) * plate_fade[..., None]
 
     img_2048 = downsample_box2(master)
     img_1024 = downsample_box2(img_2048)
@@ -343,6 +337,21 @@ def build_hs_disc_detail(out_dir: Path) -> None:
     print("  [HS] done: hs_disc_detail.png (1024x1024)")
 
 
+def build_hs_dither(out_dir: Path) -> None:
+    """Periodic, ranked blue noise. Remove low-frequency energy without changing the value range."""
+    side = 32
+    rng = np.random.default_rng(266216)
+    freq = np.fft.fftfreq(side)
+    radius_sq = freq[:, None] ** 2 + freq[None, :] ** 2
+    high_pass = 1.0 - np.exp(-radius_sq / 0.08**2)
+    noise = rng.random((side, side))
+    for _ in range(10):
+        filtered = np.fft.ifft2(np.fft.fft2(noise) * high_pass).real
+        ranks = filtered.ravel().argsort().argsort().reshape((side, side))
+        noise = (ranks + 0.5) / (side * side)
+    Image.fromarray(np.rint(noise * 255.0).astype(np.uint8)).save(out_dir / "hs_dither.png")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preview", type=Path, default=None, help="Optional dark-space preview PNG path")
@@ -351,6 +360,7 @@ def main() -> None:
     out_dir = Path(__file__).resolve().parent
     out_dir.mkdir(parents=True, exist_ok=True)
     build_p1_galaxy(out_dir, args.preview)
+    build_hs_dither(out_dir)
     if not args.galaxy_only:
         build_hs_disc_detail(out_dir)
 
