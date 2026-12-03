@@ -9,7 +9,18 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 const queryProcess = promisify(execFile);
-const policy = require('./facts.json').gpu;
+function readPolicy() {
+  try { return require('./facts.json').gpu; }
+  catch (error) {
+    // JSON cannot load another module, so this error means facts.json is absent.
+    if (error.code !== 'MODULE_NOT_FOUND') throw error;
+    // A standalone watchdog or fixture may not have the policy file. Keep the
+    // old two-job ceiling and the same resource floors until the bundle is installed.
+    return { maxJobs: 2, freeRamGiB: 12, defaultRamGiB: 1, trellisRamGiB: 8,
+      defaultVramGiB: 4, defaultDiskFloorGiB: 60, warmSlotGiB: 12 };
+  }
+}
+const policy = readPolicy();
 const GiB = 2 ** 30;
 const MiB = 2 ** 20;
 const START_RESERVE_MS = 15000;

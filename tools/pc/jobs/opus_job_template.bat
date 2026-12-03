@@ -14,11 +14,15 @@ set "TOOLS=godot"
 rem ---- FILL 4 and 5: exact 40-character commits; OLD may be left empty for a one-commit job
 set "PIN_NEW=0000000000000000000000000000000000000000"
 set "PIN_OLD="
-rem Issue 1659: OJ_SLOTS=1 resets a warm slot (voidsworn_test\slots) instead of a fresh clone per attempt. On since the
-rem Windows slot proofs A, B and C passed (Board, Nov 23 2026; relays pc-out-opus1659slota/b/c). Set 0 in one bat to opt out. OJ_SLOT_KIND is gpu for
-rem anything that renders, cpu (slot_cpu) for headless-only checks.
+rem Warm checkout and shared world bakes by default. For a fresh or cold-cache proof, set the corresponding switch to 0
+rem and state why in OJ_COLD_SLOT_REASON or OJ_COLD_WORLD_REASON. Use OJ_SLOT_KIND=cpu for headless-only checks.
+rem Large slot files are shared read-only. A job that edits project inputs in place sets OJ_LEAN_SLOT=0 and names why
+rem in OJ_PRIVATE_SLOT_REASON. Normal Godot imports can replace cached files without changing the shared bytes.
 set "OJ_SLOTS=1"
 set "OJ_SLOT_KIND=gpu"
+set "OJ_LEAN_SLOT=1"
+set "OJ_SHARED_WORLD=1"
+set "OJ_TEMPLATE_DEFAULTS=1"
 
 rem The head is the installed main copy in tools_live (fail closed). OPUS_JOB_HEAD may name another copy only for a
 rem pre-merge smoke, together with OPUS_JOB_HEAD_PREMERGE=1; the head logs that.
@@ -46,6 +50,8 @@ call "%HEAD%" ships
 set "O=%OJ_OUT%\out_%1"
 if not exist "%O%" mkdir "%O%"
 set "JW_STEP=%1 import" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\import.txt" 2>&1
+if errorlevel 1 exit /b 1
+if "%OJ_SLOTS%"=="1" if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" imports "%OJ_SIDE%_ships_identity.txt" "%JW_GODOT%" >> "%OJ_ST%" 2>&1
 rem ---- STEPS: replace this example with the job's own steps; name each one and declare its outputs.
 set "JW_STEP=%1 example" & set "JW_EXPECT=%O%\example.txt" & call "%JW%" run 600 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --script res://tools/ci/load_all.gd > "%O%\example.txt" 2>&1
 exit /b 0

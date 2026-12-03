@@ -215,6 +215,22 @@ seeded only when first needed and disk clears the same threshold. The janitor fo
 for all four. GPU clearance still wins, timing still runs solo, and the decision and numbers go to
 `queue/logs/gpu_admission.log` and, for the watchdog's check, the job log.
 
+New capture bats from `tools/pc/jobs/opus_job_template.bat` use a warm checkout and a shared world bake cache.
+Each slot has its own bake writer folder and usage index. The head links only completed maps to the shared cache,
+so parallel bakes never write the same temporary name. For a deliberately fresh checkout or cold world cache,
+set `OJ_SLOTS=0` or `OJ_SHARED_WORLD=0` and give the corresponding `OJ_COLD_SLOT_REASON` or
+`OJ_COLD_WORLD_REASON`. A fresh checkout also uses a private world cache. Replace older capture bats under a
+new name rather than editing a queued bat.
+
+The capture template shares files of at least 1 MiB through a read-only NTFS pool under `slots`.
+Identical tracked files, generated ships and completed imports use the same backing file across slots.
+An exact pin can seed a cold checkout before Git writes its files. Built ship files already in the pool are
+linked before the copy, with their original timestamps. A matching pin, fleet and Godot executable can seed
+the import cache before Godot starts, with private copies of its small metadata files.
+Git and atomic Godot saves replace a changed file only in the writing slot. A job that edits files in place
+sets `OJ_LEAN_SLOT=0` and gives `OJ_PRIVATE_SLOT_REASON` so the head makes its protected paths private first.
+A new pin or fleet can still need temporary space during checkout or import. Keep the full disk guard.
+
 Defaults are 1 GiB RAM and 4 GiB VRAM per job (8 GiB RAM for a Trellis label). For direct `tmo.bat` calls set
 `PC_GPU_RAM_GB` or `PC_GPU_VRAM_GB` to declare a different need. Without an explicit VRAM declaration, the legacy
 `PC_GPU_WEIGHT` multiplies the 4 GiB default (Blender defaults to 2). It does not use up multiple job places.
