@@ -190,6 +190,7 @@ delta window. Windows caps committed memory for the whole Git process tree at th
 Each mirror gets up to 15 minutes. If GC fails or times out, the janitor keeps the mirror lock until it has tried to
 remove only `objects/pack/tmp_pack_*` files that appeared during that attempt. It leaves older files, linked paths,
 files on the keep list and files still open in another process alone.
+Nightly Git GC needs enough disk for a fresh pack above the job floor, and the janitor sweeps closed `tmp_pack_*` files more than 24 hours old from known mirrors and checkouts, respecting pause, locks and the keep list.
 
 For live helper cleanup, a legacy code-mirror relay tip also has to match the
 current tip on the game repo. The private relay requires the same check against
