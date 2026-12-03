@@ -17,8 +17,7 @@ rem
 rem What it does, in order. Any failure skips the remaining build steps (step 7 still collects logs and other deliverables),
 rem and the last two lines of out\result.txt are "done PASS" or "done FAILED: <step>" and then "all done".
 rem   1. runs from its own copy in JOB_DIR (cmd reads a .bat as it goes, so a checkout must never rewrite the running file)
-rem   2. its own clone JOB_DIR\repo from the shared mirror, the branch checked out (install files restored after a
-rem      saved diff, never a forced checkout; any other local change or file collision stops the job), PAINT_BASE merged if set, a commit= line
+rem   2. leases an existing warm GPU slot at the exact branch pin. PAINT_BASE previews apply without making a local commit.
 rem   3. the headless import, then each stage logged with its exit code (stage 7 installs into the clone's own godot folder,
 rem      never into Ryan's game)
 rem   4. the installed glb must be this run's (written after the run started), else the install counts as failed
@@ -27,8 +26,8 @@ rem   6. the in-game shots at camera 170 and 60, only when everything above pass
 rem   7. reports, shots and export\CODE this run wrote copied into out\recipe, only when a recipe stage ran in this run
 rem      (1516: a failed mirror fetch once collected an earlier build's files and looked like a build of the new pin);
 rem      older reports go to out\recipe_from_earlier_runs, older pictures and exports stay behind, all listed
-rem   8. after a PASS, the clone's Godot import cache godot\.godot goes (issue 1497); the clone stays for the publish,
-rem      which removes it
+rem   8. after a PASS, keeps the warm import cache unless disk space is below the floor. Publish reads the checked install
+rem      saved in out\installed, and can take its own slot at the reviewed pin later.
 rem The earlier out folder becomes out_before_<time>. Backups older than the newest two are listed for the janitor.
 if "%~1"=="ship" goto ship
 setlocal EnableExtensions
@@ -48,9 +47,13 @@ rem 1. run from this job's own copy
 rem Nov 19 chain 1119B: a wrapper's inputs, STAGES above all, stayed set in the calling chain and the next ship ran
 rem with them; 1157 and 1183 started at stage 4 with no stage 1 to 3 outputs. The launcher clears them in the caller on exit.
 if /i not "%~f0"=="%J%\ship_job_running.bat" (
+  set "SHIP_PC_TOOLS="
+  if exist "%~dp0opus_job_head.ps1" set "SHIP_PC_TOOLS=%~dp0.."
   copy /y "%~f0" "%J%\ship_job_running.bat" > nul || exit /b 1
   call "%J%\ship_job_running.bat"
-  if errorlevel 1 endlocal & set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set "SETS=" & set "FACS=" & set "PAINT_BASE=" & set "PC_GPU_ISSUE=" & set "PIN=" & exit /b 1
+  if errorlevel 1 (
+    endlocal & set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set "SETS=" & set "FACS=" & set "PAINT_BASE=" & set "PC_GPU_ISSUE=" & set "PIN=" & exit /b 1
+  )
   endlocal & set "SHIP=" & set "CODE=" & set "BRANCH=" & set "JOB_DIR=" & set "STAGES=" & set "SETS=" & set "FACS=" & set "PAINT_BASE=" & set "PC_GPU_ISSUE=" & set "PIN=" & exit /b 0
 )
 if not defined STAGES set "STAGES=1_concept_in 2_shape_ref 3_trace_hull 4_parts_kit 5_paint_bake 6_lod 7_export"
@@ -62,7 +65,11 @@ rem The Nov 19 cold Godot imports on this PC took up to about 1150 s (opus1077\o
 set "SHIP_IMPORT_CAP=2400"
 set "SHIP_CHECK_CAP=600"
 set "SHIP_SHOTS_CAP=600"
-set "C=%J%\repo"
+set "C="
+set "OJ_SLOTS=1"
+set "OJ_SLOT_KIND=gpu"
+set "TMO_COPY="
+set "PAINT_STAGED="
 set "O=%J%\out"
 set "STAMP="
 for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "(Get-Date).ToString('yyyyMMdd_HHmmss_fffffff')"`) do set "STAMP=%%T"
@@ -72,6 +79,7 @@ if exist "%O%" (
 )
 mkdir "%O%" || exit /b 1
 set "RES=%O%\result.txt"
+set "SHIP_SLOT=%J%\out_slot_%STAMP%"
 for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "[DateTime]::UtcNow.Ticks"`) do set "START_TICKS=%%T"
 set FAILED=
 set STAGES_RAN=
@@ -114,13 +122,15 @@ if exist "%J%\out_before_%STAMP%" echo the earlier run's out folder is now out_b
 set "GD=%V%\godot\Godot_v4.7.2-stable_win64_console.exe"
 rem (1194) The installed main watchdog in tools_live, never the job clone's own copy. Once tools_live is installed, a
 rem blank pointer or a version without a watchdog fails the job before any step (fail closed, Artoo on PR 1254).
-set "TMO=%C%\tools\pc\tmo.bat"
+set "TMO="
 set "TLV="
 if exist "%V%\tools_live\current.txt" set /p TLV=<"%V%\tools_live\current.txt"
 set "TMO_OK="
 if defined TLV if exist "%V%\tools_live\%TLV%\pc\run_timeout.ps1" set "TMO_OK=1"
 if defined TMO_OK set "TMO=%V%\tools_live\%TLV%\pc\tmo.bat"
-echo watchdog %TMO% >> "%RES%"
+if not defined SHIP_PC_TOOLS if defined TLV set "SHIP_PC_TOOLS=%V%\tools_live\%TLV%\pc"
+set "OJ_HEAD=%SHIP_PC_TOOLS%\jobs\opus_job_head.ps1"
+set "SLOT_COMMON=%SHIP_PC_TOOLS%\runner_common.ps1"
 set "RECIPE=%V%\recipe\%SHIP%"
 
 rem Keep the newest two out_before folders out of the janitor list. Listing carries no permission to delete.
@@ -129,113 +139,71 @@ if errorlevel 1 set "FAILED=could not list old out folders for the janitor"
 if exist "%V%\tools_live\" if not defined TMO_OK set "FAILED=tools_live is installed but names no usable watchdog"
 if defined FAILED goto collect
 
-rem 2. Own clone and branch fetches. Use the same mirror lock as runner_common.ps1 around refresh and local Git reads.
-set "MIRROR=%V%\repo-mirror.git"
-powershell -NoProfile -Command ^
-  "$ErrorActionPreference = 'Stop'; $mirror = $env:MIRROR; $source = 'https://github.com/rcbailey12/voidsworn';" ^
-  "function Run-Git { & git.exe @args; if ($LASTEXITCODE -ne 0) { throw ('git failed: ' + ($args -join ' ')) } }" ^
-  "$lock = $null; $deadline = [DateTime]::UtcNow.AddMinutes(30);" ^
-  "while (-not $lock) { try { $lock = [IO.File]::Open($mirror + '.lock', 'OpenOrCreate', 'ReadWrite', 'None') }" ^
-  "  catch [IO.IOException] { if ([DateTime]::UtcNow -ge $deadline) { throw 'shared repo copy stayed locked for 30 minutes' }; Start-Sleep -Milliseconds 500 } }" ^
-  "try {" ^
-  "  if (-not (Test-Path -LiteralPath (Join-Path $mirror 'HEAD'))) { Run-Git init --bare $mirror; Run-Git --git-dir $mirror remote add --mirror=fetch origin $source }" ^
-  "  if ((Run-Git --git-dir $mirror config --get remote.origin.url) -ne $source) { throw 'shared repo copy has an unexpected origin; kept unchanged' }" ^
-  "  Write-Output ('refreshing shared mirror ' + $mirror);" ^
-  "  $refs = foreach ($branch in (@('main', $env:BRANCH, $env:PAINT_BASE) | Where-Object { $_ } | Select-Object -Unique)) { Run-Git check-ref-format ('refs/heads/' + $branch) | Out-Null; '+refs/heads/' + $branch + ':refs/heads/' + $branch };" ^
-  "  $try = 0; while ($true) { $try++; & git.exe --git-dir $mirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch --no-prune --no-prune-tags --no-auto-maintenance --no-tags --refmap= origin @refs; if ($LASTEXITCODE -eq 0) { break };" ^
-  "    if ($try -ge 3) { throw ('mirror fetch failed ' + $try + ' times') }; $wait = 30 * $try * $try; Write-Output ('mirror fetch try ' + $try + ' failed, retrying in ' + $wait + ' s'); Start-Sleep -Seconds $wait };" ^
-  "  Run-Git --git-dir $mirror symbolic-ref HEAD refs/heads/main;" ^
-  "  if (-not (Test-Path -LiteralPath (Join-Path $env:C '.git'))) { Write-Output ('local clone ' + $env:C); Run-Git -c core.autocrlf=false clone --local -q $mirror $env:C }" ^
-  "  $depth = @(); if ((Run-Git -C $env:C rev-parse --is-shallow-repository) -eq 'true') { $depth = @('--unshallow') }" ^
-  "  Run-Git -C $env:C fetch -q --no-tags @depth $mirror ('refs/heads/' + $env:BRANCH);" ^
-  "  if ($env:PAINT_BASE) { Run-Git -C $env:C fetch -q --no-tags --no-write-fetch-head $mirror ('+refs/heads/' + $env:PAINT_BASE + ':refs/ship-job/paint-base') }" ^
-  "} finally { $lock.Dispose() }" >> "%RES%" 2>&1
-if errorlevel 1 set "FAILED=mirror fetch: clone or fetch of %BRANCH% failed, see the Git output above"
+rem 2. Pin the branch before leasing or importing anything.
+rem A normal build needs its own checkout. The internal ship stage entry above is how contrast reuses its lane's slot.
+if defined CODEX_SLOT_ATTEMPT set "FAILED=already inside a Codex GPU slot; queue the full ship job separately"
 if defined FAILED goto collect
-rem the checkout, in this job's own clone: stage 7 rewrites the tracked godot\assets\ships files here (manifest.json, the CODE
-rem folder), and a plain checkout then refuses every rerun after the branch moved. So: list and save every tracked change
-rem (clone_changes_before_checkout.txt and .patch); stop on a tracked change anywhere else (a hand fix in the clone); restore
-rem only godot\assets\ships from the clone's own commit; then a plain checkout, never forced, that also refuses to overwrite
-rem untracked or ignored files, so a local file the branch now tracks stops the job instead of being replaced (Artoo, PR 1179).
-git -C "%C%" status --porcelain --untracked-files=no > "%O%\clone_changes_before_checkout.txt" 2> "%O%\log_clone_status.txt"
-if errorlevel 1 set "FAILED=checkout: could not save the clone's change list or patch, nothing was reset"
+if defined PIN if defined PAINT_BASE set "FAILED=PIN cannot be combined with PAINT_BASE; nothing was built"
+if not defined STAMP set "FAILED=could not name the slot attempt"
+if not exist "%OJ_HEAD%" set "FAILED=no warm slot helper; refresh tools_live"
 if defined FAILED goto collect
-git -C "%C%" diff --binary HEAD > "%O%\clone_changes_before_checkout.patch" 2>> "%O%\log_clone_status.txt"
-if errorlevel 1 set "FAILED=checkout: could not save the clone's change list or patch, nothing was reset"
-if defined FAILED goto collect
-rem (1194, Artoo on PR 1254) a staged change is not in the patch above when the worktree matches HEAD, and the restores
-rem below would erase it: stop before any reset.
-git -C "%C%" diff --cached --quiet HEAD >> "%O%\log_clone_status.txt" 2>&1
-if errorlevel 1 set "FAILED=checkout: the clone has staged changes (git diff --cached); nothing was reset"
-if defined FAILED goto collect
-rem (1194) tools\pc\tmo.bat is restored only when it is byte for byte the hand-off copy the last run made (its hash is in
-rem .git\ship_job_tmo_handoff.txt); any other change to it is a hand edit and stops the job like one anywhere else.
-set "TMO_GEN="
-set "TMO_LEFT="
-set "TMO_REC="
-for /f %%H in ('git -C "%C%" hash-object -- tools/pc/tmo.bat 2^>nul') do set "TMO_LEFT=%%H"
-if exist "%C%\.git\ship_job_tmo_handoff.txt" set /p TMO_REC=<"%C%\.git\ship_job_tmo_handoff.txt"
-if defined TMO_LEFT if defined TMO_REC if /i "%TMO_LEFT%"=="%TMO_REC%" set "TMO_GEN=1"
-set "TMO_EXCL=:(exclude)godot/assets/ships"
-if defined TMO_GEN set "TMO_EXCL=:(exclude)tools/pc/tmo.bat"
-rem git filters the list itself (findstr $ needs a CR and git writes LF only; Fable on PR 1190)
-git -C "%C%" status --porcelain --untracked-files=no -- . ":(exclude)godot/assets/ships" ":(glob,exclude)godot/**/*.import" "%TMO_EXCL%" > "%O%\clone_changes_unexpected.txt" 2>> "%O%\log_clone_status.txt"
-if errorlevel 1 set "FAILED=checkout: git status of the clone failed, nothing was reset"
-if defined FAILED goto collect
-for %%Z in ("%O%\clone_changes_unexpected.txt") do if %%~zZ GTR 0 set "FAILED=checkout: the clone has local changes outside godot\assets\ships, listed in clone_changes_unexpected.txt and saved in clone_changes_before_checkout.patch; nothing was reset"
-if defined FAILED goto collect
-for %%Z in ("%O%\clone_changes_before_checkout.txt") do if %%~zZ GTR 0 echo restoring the clone's install files listed in clone_changes_before_checkout.txt, saved first in clone_changes_before_checkout.patch >> "%RES%"
-git -C "%C%" checkout -q HEAD -- godot/assets/ships >> "%RES%" 2>&1
-if errorlevel 1 set "FAILED=checkout: could not restore godot\assets\ships in the clone"
-if defined FAILED goto collect
-rem the headless import rewrites tracked *.import files under godot (Nov 19: S9 run 2 stopped on 18 death atlas .import
-rem files); they are saved in the patch above and restored from the clone's own commit like the install files
-git -C "%C%" checkout -q HEAD -- ":(glob)godot/**/*.import" >> "%RES%" 2>&1
-if errorlevel 1 set "FAILED=checkout: could not restore the godot *.import files in the clone"
-if defined FAILED goto collect
-rem (1194) the tools_live hand-off copy the last run made (below, checked above); restored like the install files
-if defined TMO_GEN git -C "%C%" checkout -q HEAD -- tools/pc/tmo.bat >> "%RES%" 2>&1
-if errorlevel 1 set "FAILED=checkout: could not restore tools\pc\tmo.bat in the clone"
-if defined FAILED goto collect
-git -C "%C%" checkout -q --no-overwrite-ignore -B shipjob FETCH_HEAD >> "%RES%" 2>&1
-if errorlevel 1 set "FAILED=checkout %BRANCH%"
-if defined FAILED goto collect
-rem (2460, Artoo and Codex sol on PR 2527) optional PIN: the exact commit the job must build. Checked right after the
-rem checkout, before any PAINT_BASE merge, the import or any stage, so a branch that moved builds nothing. A PIN names
-rem one exact commit, so it cannot be combined with a PAINT_BASE merge (a merge could land on the pin from another commit).
-if defined PIN if defined PAINT_BASE set "FAILED=pin: PIN %PIN% cannot be combined with PAINT_BASE %PAINT_BASE%; nothing was built"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%SLOT_COMMON%" ship-slot-pins "%O%" "%BRANCH%" "%PAINT_BASE%" >> "%RES%" 2>&1
+if errorlevel 1 set "FAILED=mirror fetch: could not pin %BRANCH% and paint base"
 if defined FAILED goto collect
 set "PIN_HEAD="
-if defined PIN for /f %%H in ('git -C "%C%" rev-parse HEAD') do set "PIN_HEAD=%%H"
-if defined PIN if /i not "%PIN_HEAD%"=="%PIN%" set "FAILED=pin: %BRANCH% checked out %PIN_HEAD%, not the pinned %PIN%; nothing was built"
+set /p PIN_HEAD=<"%O%\ship_pin.txt"
+if not defined PIN_HEAD set "FAILED=missing branch pin receipt"
+if defined PIN if /i not "%PIN_HEAD%"=="%PIN%" set "FAILED=pin: %BRANCH% is %PIN_HEAD%, not %PIN%; nothing was built"
 if defined FAILED goto collect
 if defined PIN echo pin %PIN% matches the checkout >> "%RES%"
+mkdir "%SHIP_SLOT%" || set "FAILED=could not make the slot attempt folder"
+if defined FAILED goto collect
+powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slot "%SHIP_SLOT%" ship "%PIN_HEAD%" >> "%RES%" 2>&1
+if errorlevel 1 set "FAILED=GPU slot checkout"
+if defined FAILED goto collect
+set /p C=<"%SHIP_SLOT%\slot_repo.txt"
+if not defined C set "FAILED=GPU slot checkout wrote no repo receipt"
+if defined FAILED goto collect
+copy /y "%SHIP_SLOT%\slots.txt" "%O%\slot_checkout.txt" > nul || set "FAILED=could not copy the slot checkout receipt"
+if defined FAILED goto collect
+if not defined TMO set "TMO=%C%\tools\pc\tmo.bat"
+echo watchdog %TMO% >> "%RES%"
 if not defined PAINT_BASE goto based
-git -C "%C%" -c "user.name=%JOB_DIR%" -c "user.email=%JOB_DIR%@localhost" merge -q --no-edit --no-overwrite-ignore refs/ship-job/paint-base >> "%RES%" 2>&1
+set "PAINT_PIN="
+set /p PAINT_PIN=<"%O%\paint_pin.txt"
+if not defined PAINT_PIN set "FAILED=missing paint pin receipt"
+if defined FAILED goto collect
+rem Stay at a mirror commit so the next reset can reuse this slot. Preserve the preview diff before releasing.
+git -C "%C%" -c "user.name=%JOB_DIR%" -c "user.email=%JOB_DIR%@localhost" merge -q --no-commit --no-ff --no-overwrite-ignore "%PAINT_PIN%" >> "%RES%" 2>&1
 if errorlevel 1 set "FAILED=merge PAINT_BASE %PAINT_BASE%"
 if defined FAILED git -C "%C%" merge --abort >> "%RES%" 2>&1
 if defined FAILED goto collect
-echo merged %PAINT_BASE%: the pictures of this run are a PREVIEW of that paint stack >> "%RES%"
+if exist "%C%\.git\MERGE_HEAD" set "PAINT_STAGED=1"
+echo preview paint base %PAINT_BASE% %PAINT_PIN% >> "%RES%"
 :based
 git -C "%C%" log -1 --format=commit=%%H >> "%RES%" 2>&1
-rem (1194, Artoo on PR 1254) The recipe stages of a pinned commit run the clone's own tools\pc\tmo.bat. Copy the
-rem tools_live tmo.bat over it, so every nested Blender and Godot step hands off to the canonical watchdog too. The next
-rem run restores the file from the clone's commit before its checkout (above), only if its hash still matches the record.
-if defined TMO_OK copy /y "%TMO%" "%C%\tools\pc\tmo.bat" > nul
-if defined TMO_OK if errorlevel 1 set "FAILED=could not route the clone's tmo.bat to tools_live"
+if not defined TMO_OK goto import
+rem An older pin can contain an older watchdog. Restore its exact file before releasing this shared slot.
+copy /y "%C%\tools\pc\tmo.bat" "%TEMP%\slot-tmo-original.bat" > nul || set "FAILED=could not back up the slot watchdog"
 if defined FAILED goto collect
-if defined TMO_OK git -C "%C%" hash-object -- tools/pc/tmo.bat > "%C%\.git\ship_job_tmo_handoff.txt" 2>> "%RES%"
-if defined TMO_OK if errorlevel 1 set "FAILED=could not record the hash of the clone's tmo.bat hand-off copy"
+copy /y "%TMO%" "%C%\tools\pc\tmo.bat" > nul || set "FAILED=could not route the slot's tmo.bat to tools_live"
 if defined FAILED goto collect
-if defined TMO_OK echo the clone's tools\pc\tmo.bat hands off to %TMO% >> "%RES%"
+set "TMO_COPY=1"
+git -C "%C%" hash-object -- tools/pc/tmo.bat > "%O%\tmo_handoff.txt" 2>> "%RES%"
+if errorlevel 1 set "FAILED=could not record the slot watchdog hash"
+if defined FAILED goto collect
 
+:import
 rem 3. import, then the stages, each in a fresh cmd so the variables the stages set end with them
-cd /d "%C%"
+cd /d "%C%" || set "FAILED=could not enter the slot repo"
+if defined FAILED goto collect
+if exist "%C%\godot\.godot\global_script_class_cache.cfg" set "SHIP_IMPORT_CAP=120"
+echo import start %TIME% ceiling=%SHIP_IMPORT_CAP%s >> "%RES%"
 set "TMO_STEP_OUT=%C%\godot\.godot"
 set "TMO_STEP=ship import"
 call "%TMO%" %SHIP_IMPORT_CAP% "%GD%" --headless --path "%C%\godot" --import > "%O%\log_import.txt" 2>&1
 set EL=%ERRORLEVEL%
-echo import exit %EL% >> "%RES%"
+echo import exit %EL% at %TIME% >> "%RES%"
 if not "%EL%"=="0" set "FAILED=import"
 if defined FAILED goto collect
 set "STAGES_RAN=1"
@@ -285,7 +253,6 @@ if not defined PICTURE_STAMP_TOOL if defined TLV if exist "%V%\tools_live\%TLV%\
 if defined PICTURE_STAMP_TOOL echo shots stamped with %PICTURE_STAMP_TOOL% >> "%RES%"
 rem (1539) record the install the shots are taken with, so offer_sheet.py can match each dirty file in their stamps:
 rem the watchdog hand-off hash and the manifest before and after this job's install (only its own row may differ)
-if defined TMO_OK copy /y "%C%\.git\ship_job_tmo_handoff.txt" "%O%\tmo_handoff.txt" > nul
 git -C "%C%" show HEAD:godot/assets/ships/manifest.json > "%O%\base_manifest.json" 2>> "%RES%"
 copy /y "%C%\godot\assets\ships\manifest.json" "%O%\installed_manifest.json" > nul
 if defined FAILED goto collect
@@ -339,20 +306,49 @@ if not defined FAILED set "FAILED=collect (no recipe stage ran)"
 :finish
 rem no parenthesised block here: FAILED can hold a ")" that would end the block early
 if defined FAILED goto finish_failed
-rem (1497) A PASS no longer needs the clone's Godot import cache: the publish installs from the export and the clone's
-rem tools, never from it. Removing it here, before the done line, keeps result.txt's tail as the publish receipt reads
-rem it. The clone itself stays until the publish (publish_ship.bat removes it then). A refusal never fails the job.
-set "OJH="
-if defined TLV if exist "%V%\tools_live\%TLV%\pc\jobs\opus_job_head.ps1" set "OJH=%V%\tools_live\%TLV%\pc\jobs\opus_job_head.ps1"
-if defined OJH powershell -NoProfile -ExecutionPolicy Bypass -File "%OJH%" dropcache "%J%" >> "%RES%" 2>&1
-if not defined OJH echo import cache kept: no opus_job_head.ps1 in tools_live >> "%RES%"
+if exist "%O%\recipe\export\%CODE%\%CODE%.glb" (
+  robocopy "%C%\godot\assets\ships\%CODE%" "%O%\installed\%CODE%" /E /XJ /R:1 /W:1 > "%O%\log_installed_copy.txt" 2>&1
+  if errorlevel 8 set "FAILED=could not keep the checked install for publish"
+)
+if defined FAILED goto finish_failed
+powershell -NoProfile -ExecutionPolicy Bypass -File "%SLOT_COMMON%" ship-slot-cache "%SHIP_SLOT%" "%C%" >> "%RES%" 2>&1
+if errorlevel 1 echo import cache kept: see the check above >> "%RES%"
+call :slot_cleanup
+if defined FAILED goto finish_failed
 echo done PASS %DATE% %TIME% >> "%RES%"
 echo all done >> "%RES%"
 exit /b 0
 :finish_failed
+call :slot_cleanup
 echo done FAILED: %FAILED% %DATE% %TIME% >> "%RES%"
 echo all done >> "%RES%"
 exit /b 1
+
+:slot_cleanup
+if defined TMO_COPY (
+  set "TMO_COPY="
+  fc /b "%C%\tools\pc\tmo.bat" "%TMO%" > nul
+  if errorlevel 1 (
+    if not defined FAILED set "FAILED=slot watchdog changed during the job; it was kept"
+  ) else (
+    copy /y "%TEMP%\slot-tmo-original.bat" "%C%\tools\pc\tmo.bat" > nul
+    if errorlevel 1 if not defined FAILED set "FAILED=could not restore the slot watchdog"
+  )
+)
+if defined PAINT_STAGED (
+  set "PAINT_STAGED="
+  git -C "%C%" diff --binary --cached --output="%O%\paint_preview.patch" HEAD >> "%RES%" 2>&1
+  if errorlevel 1 (
+    if not defined FAILED set "FAILED=could not save the paint preview patch"
+  ) else (
+    rem Clear our merge index, not the working files. The existing slot reset preserves any other work.
+    git -C "%C%" reset -q --mixed HEAD >> "%RES%" 2>&1
+    if errorlevel 1 if not defined FAILED set "FAILED=could not clear the paint preview index"
+  )
+)
+if defined C cd /d "%J%"
+if exist "%SHIP_SLOT%\slot.txt" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slotrelease "%SHIP_SLOT%" >> "%RES%" 2>&1
+exit /b 0
 
 :ship
 rem the stages, in their own cmd (called above as: this file ship); SHIP, C, O, RES and STAGES come from the caller

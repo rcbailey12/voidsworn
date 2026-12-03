@@ -7,7 +7,7 @@
 //     death seam through to the shots);
 //   the GPU wait default (3600, the gpu_slots.js MAX_WAIT_SECONDS that every ship checkout's helper accepts) is set before any GPU step;
 //   the last line: every way out of the main job writes "done PASS" or "done FAILED: ..." and then "all done";
-//   both jobs refresh and clone from the local mirror under the runner's lock;
+//   the ship job uses the shared warm-slot reset, and the look bench uses the exact pins from runner_common;
 //   the ship job collects only deliverables, and nothing when no recipe stage ran (1516); it lists backups older than the newest two for the janitor;
 //   no delete or move commands, and output only under the job folder and the helper's own TEMP;
 //   every wrapper in docs/ship_pipeline/ship_job/wrappers/ is three lines that set the inputs and call ship_job.bat.
@@ -63,37 +63,23 @@ assert(fresh > 0 && fresh < main.findIndex(l => l.s.includes('installed_ship_che
 assert(/for %%S in \(%STAGES%\) do call :stage %%S/.test(text), 'the stages loop runs STAGES in order');
 const stage = text.slice(text.indexOf(':stage'));
 assert(/if defined FAILED \(\s*\r?\n\s*echo %1 SKIPPED/.test(stage), 'a failed stage skips the later stages');
-const co = main.findIndex(l => /checkout -q --no-overwrite-ignore -B shipjob FETCH_HEAD/.test(l.s));
-assert(!/checkout[^\r\n]* -f\b|checkout[^\r\n]*--force/.test(text), 'never a forced checkout: it would replace untracked or ignored local files');
-assert(main.some(l => /merge -q --no-edit --no-overwrite-ignore refs\/ship-job\/paint-base/.test(l.s)), 'the PAINT_BASE merge refuses to overwrite ignored files too');
-assert(main.slice(0, co).some(l => /^git -C "%C%" checkout -q HEAD -- godot\/assets\/ships /.test(l.s)), 'only the install folder is restored');
-const pre = main.slice(0, co).map(l => l.s);
-assert(co > 0 && pre.some(s => /status --porcelain/.test(s)) && pre.some(s => /diff --binary HEAD > "%O%\\clone_changes_before_checkout\.patch"/.test(s)),
-  'every tracked change in the clone is listed and saved before the checkout');
-const unexpected = pre.findIndex(s => /status --porcelain --untracked-files=no -- \. ":\(exclude\)godot\/assets\/ships" ":\(glob,exclude\)godot\/\*\*\/\*\.import" "%TMO_EXCL%" > "%O%\\clone_changes_unexpected\.txt"/.test(s));
-assert(unexpected > 0 && /set "FAILED=checkout: git status/.test(pre[unexpected + 1]) && guard.test(pre[unexpected + 2])
-  && /set "FAILED=checkout: the clone has local changes outside/.test(pre[unexpected + 3]) && guard.test(pre[unexpected + 4]),
-  'a change outside godot/assets/ships and the rewritten *.import files stops the job before the checkout (git filters, not findstr: PR 1190)');
-assert(!pre.some(s => /findstr/.test(s)), 'no findstr filter on the git status list (its $ needs a CR)');
-assert(main.slice(0, co).some(l => /^git -C "%C%" checkout -q HEAD -- ":\(glob\)godot\/\*\*\/\*\.import" /.test(l.s)), 'the rewritten *.import files are restored after the patch is saved');
-// Issue 1194 (Artoo on PR 1254): a pinned commit's recipe stages call the clone's own tmo.bat, so the job copies the
-// tools_live tmo.bat over it after the checkout, and restores the committed file before the next checkout.
-assert(main.slice(0, co).some(l => l.s === 'if defined TMO_GEN git -C "%C%" checkout -q HEAD -- tools/pc/tmo.bat >> "%RES%" 2>&1'), 'the hand-off copy is restored before the checkout, only when it is the recorded copy');
-// Artoo on PR 1254 (760e4bad): a staged edit with the worktree equal to HEAD is not in the patch, and the restores erased it.
-const staged = pre.findIndex(s => s === 'git -C "%C%" diff --cached --quiet HEAD >> "%O%\\log_clone_status.txt" 2>&1');
-const firstReset = pre.findIndex(s => /checkout -q HEAD -- /.test(s));
-assert(staged > 0 && staged < firstReset && /set "FAILED=checkout: the clone has staged changes/.test(pre[staged + 1]) && guard.test(pre[staged + 2]),
-  'a staged change stops the job before any reset');
-const gen = pre.findIndex(s => s === 'if defined TMO_LEFT if defined TMO_REC if /i "%TMO_LEFT%"=="%TMO_REC%" set "TMO_GEN=1"');
-const excl = pre.findIndex(s => s === 'if defined TMO_GEN set "TMO_EXCL=:(exclude)tools/pc/tmo.bat"');
-assert(gen > 0 && excl > gen && excl < unexpected && pre[excl - 1] === 'set "TMO_EXCL=:(exclude)godot/assets/ships"', 'tmo.bat leaves the unexpected list only when it is the recorded hand-off copy');
-const record = main.findIndex(l => l.s === 'if defined TMO_OK git -C "%C%" hash-object -- tools/pc/tmo.bat > "%C%\\.git\\ship_job_tmo_handoff.txt" 2>> "%RES%"');
-assert(record > main.findIndex(l => l.s === 'if defined TMO_OK copy /y "%TMO%" "%C%\\tools\\pc\\tmo.bat" > nul'), 'the hand-off copy hash is recorded after the copy');
-assert(text.includes("for /f %%H in ('git -C \"%C%\" hash-object -- tools/pc/tmo.bat 2^>nul') do set \"TMO_LEFT=%%H\""), 'the left-over tmo.bat is hashed the same way');
+const co = main.findIndex(l => /-File "%OJ_HEAD%" slot "%SHIP_SLOT%" ship "%PIN_HEAD%"/.test(l.s));
+const nestedGuard = main.findIndex(l => /^if defined CODEX_SLOT_ATTEMPT set "FAILED=/.test(l.s));
+assert(nestedGuard > runTools && nestedGuard < main.findIndex(l => /ship-slot-pins /.test(l.s)) && guard.test(main[nestedGuard + 1].s),
+  'a nested full job is refused before pinning or trying to lease a slot');
+assert(co > nestedGuard);
+assert.equal(main[co + 1].s, 'if errorlevel 1 set "FAILED=GPU slot checkout"');
+assert(guard.test(main[co + 2].s), 'a failed slot claim stops before the repo is used');
+assert(!code.some(l => /^git\b.*\b(clone|checkout|clean|fetch)\b/.test(l.s)), 'the job cannot bypass the shared slot reset or clone again');
+assert(main.some(l => /merge -q --no-commit --no-ff --no-overwrite-ignore "%PAINT_PIN%"/.test(l.s)),
+  'PAINT_BASE is pinned, leaves no local commit, and cannot overwrite ignored files');
 const based = main.findIndex(l => l.s === ':based');
-const overlay = main.findIndex(l => l.s === 'if defined TMO_OK copy /y "%TMO%" "%C%\\tools\\pc\\tmo.bat" > nul');
+const backup = main.findIndex(l => l.s.startsWith('copy /y "%C%\\tools\\pc\\tmo.bat" "%TEMP%\\slot-tmo-original.bat"'));
+const overlay = main.findIndex(l => l.s.startsWith('copy /y "%TMO%" "%C%\\tools\\pc\\tmo.bat"'));
+const record = main.findIndex(l => l.s.startsWith('git -C "%C%" hash-object -- tools/pc/tmo.bat > "%O%\\tmo_handoff.txt"'));
 const stagesAt = main.findIndex(l => /cmd \/c ""%~f0" ship"/.test(l.s));
-assert(based > 0 && overlay > based && overlay < stagesAt, 'the clone tmo.bat hands off to tools_live before any stage runs');
+assert(based > co && backup > based && overlay > backup && record > overlay && record < stagesAt,
+  'the slot watchdog is backed up and hands off to tools_live before any stage runs');
 pass('the guard: a failed fetch, merge, import, stage, install or check never reaches the shots; all three checks count');
 
 // the wait default
@@ -107,28 +93,31 @@ pass('the GPU wait: 3600 s by default for every GPU step, accepted by gpu_slots.
 // the last line
 const finish = code.findIndex(l => l.s === ':finish');
 const tailLines = code.slice(finish).map(l => l.s);
-// Issue 1497: after a PASS, only the clone's import cache goes, through tools_live's head, before the done line so the
-// publish receipt still reads "done PASS" then "all done" at the end.
-assert.deepEqual(tailLines.slice(1, 6), ['if defined FAILED goto finish_failed', 'set "OJH="',
-  'if defined TLV if exist "%V%\\tools_live\\%TLV%\\pc\\jobs\\opus_job_head.ps1" set "OJH=%V%\\tools_live\\%TLV%\\pc\\jobs\\opus_job_head.ps1"',
-  'if defined OJH powershell -NoProfile -ExecutionPolicy Bypass -File "%OJH%" dropcache "%J%" >> "%RES%" 2>&1',
-  'if not defined OJH echo import cache kept: no opus_job_head.ps1 in tools_live >> "%RES%"']);
-assert.deepEqual([tailLines[1]].concat(tailLines.slice(6, 12)), ['if defined FAILED goto finish_failed', 'echo done PASS %DATE% %TIME% >> "%RES%"',
-  'echo all done >> "%RES%"', 'exit /b 0', ':finish_failed', 'echo done FAILED: %FAILED% %DATE% %TIME% >> "%RES%"',
-  'echo all done >> "%RES%"']);
+const cache = tailLines.findIndex(l => /ship-slot-cache "%SHIP_SLOT%" "%C%"/.test(l));
+const install = tailLines.findIndex(l => /^robocopy .* "%O%\\installed\\%CODE%"/.test(l));
+assert(install > 1 && cache > install && tailLines[1] === 'if defined FAILED goto finish_failed', 'only a passing ship saves the install and checks cache retention');
+assert.equal(tailLines[install + 1], 'if errorlevel 8 set "FAILED=could not keep the checked install for publish"');
+assert.equal(tailLines[cache - 1], 'if defined FAILED goto finish_failed');
+assert.deepEqual(tailLines.slice(cache + 2, cache + 12), ['call :slot_cleanup', 'if defined FAILED goto finish_failed',
+  'echo done PASS %DATE% %TIME% >> "%RES%"', 'echo all done >> "%RES%"', 'exit /b 0', ':finish_failed', 'call :slot_cleanup',
+  'echo done FAILED: %FAILED% %DATE% %TIME% >> "%RES%"', 'echo all done >> "%RES%"', 'exit /b 1']);
 const start = code.findIndex(l => /^echo start /.test(l.s));
 const subs = code.findIndex(l => l.s === ':ship');
-assert(/call "%J%\\ship_job_running\.bat"\s+if errorlevel 1 [^\n]*exit \/b 1\s+[^\n]*exit \/b 0/.test(text),
+assert(/call "%J%\\ship_job_running\.bat"\s+if errorlevel 1 \(\s+endlocal & [^\n]*exit \/b 1\s+\)\s+endlocal & [^\n]*exit \/b 0/.test(text),
   'the launcher returns a failed result from its private script');
 // Nov 19 chain 1119B: the launcher clears the wrapper's inputs in the caller, so a chain's next ship never inherits STAGES
 for (const v of ['SHIP', 'CODE', 'BRANCH', 'JOB_DIR', 'STAGES', 'SETS', 'FACS', 'PAINT_BASE', 'PC_GPU_ISSUE', 'PIN']) {
-  assert(new RegExp(`if errorlevel 1 endlocal & .*set "${v}=" .*& exit \\/b 1`).test(text), `the failed exit does not clear ${v} in the caller`);
+  assert(new RegExp(`if errorlevel 1 \\(\\s+endlocal & .*set "${v}=" .*& exit \\/b 1`).test(text), `the failed exit does not clear ${v} in the caller`);
   assert(new RegExp(`\\n\\s*endlocal & .*set "${v}=" .*& exit \\/b 0`).test(text), `the passed exit does not clear ${v} in the caller`);
 }
 for (let i = start; i < subs; i++) {
   if (/exit \/b/i.test(code[i].s)) assert(i > finish, `line ${code[i].n} leaves the job before the done and all done lines`);
 }
 for (const l of code.slice(start, finish)) {
+  if (l.s === 'if not defined TMO_OK goto import') {
+    assert(code.indexOf(l) > code.indexOf(main[co]) && code.indexOf(l) < at(/^:import$/), 'only skip the watchdog overlay after slot checkout');
+    continue;
+  }
   if (/goto (\w+)/i.test(l.s)) assert(['collect', 'collect_skipped', 'finish', 'based'].includes(/goto (\w+)/i.exec(l.s)[1]), `line ${l.n}: ${l.s}`);
 }
 pass('the last line: every way out of the job writes done PASS or done FAILED, then all done');
@@ -137,16 +126,16 @@ pass('the last line: every way out of the job writes done PASS or done FAILED, t
 {
   const pinFail = code.findIndex(l => /if defined PIN if \/i not "%PIN_HEAD%"=="%PIN%" set "FAILED=pin: /.test(l.s));
   const importAt = code.findIndex(l => /--import > "%O%\\log_import\.txt"/.test(l.s));
-  const checkoutAt = code.findIndex(l => /checkout -q --no-overwrite-ignore -B shipjob FETCH_HEAD/.test(l.s));
-  assert(pinFail > checkoutAt && checkoutAt >= 0, 'the PIN check follows the checkout');
-  assert(importAt > pinFail, 'the PIN check comes before the import');
+  const pinsAt = code.findIndex(l => /ship-slot-pins "%O%" "%BRANCH%" "%PAINT_BASE%"/.test(l.s));
+  assert(pinFail > pinsAt && pinsAt >= 0, 'the PIN check follows resolution of the branch to a commit');
+  assert(code.indexOf(main[co]) > pinFail && importAt > pinFail, 'the PIN check comes before taking any slot or importing');
   assert(/^if defined FAILED goto collect$/.test(code[pinFail + 1].s), 'a PIN mismatch stops the job before the import');
   // Codex sol on PR 2527 (a2b0ffeb): the pin is checked before any PAINT_BASE merge, which could fast-forward onto the pin
-  const mergeAt = code.findIndex(l => /merge -q --no-edit --no-overwrite-ignore refs\/ship-job\/paint-base/.test(l.s));
+  const mergeAt = code.findIndex(l => /merge -q --no-commit --no-ff --no-overwrite-ignore "%PAINT_PIN%"/.test(l.s));
   const paintSkip = code.findIndex(l => /^if not defined PAINT_BASE goto based$/.test(l.s));
   assert(mergeAt > pinFail && paintSkip > pinFail, 'the PIN check comes before the PAINT_BASE merge');
-  const both = code.findIndex(l => /^if defined PIN if defined PAINT_BASE set "FAILED=pin: /.test(l.s));
-  assert(both > checkoutAt && both < pinFail && /^if defined FAILED goto collect$/.test(code[both + 1].s), 'PIN with PAINT_BASE stops the job');
+  const both = code.findIndex(l => /^if defined PIN if defined PAINT_BASE set "FAILED=PIN cannot be combined/.test(l.s));
+  assert(both >= 0 && both < pinsAt && code.slice(both + 1, pinsAt).some(l => guard.test(l.s)), 'PIN with PAINT_BASE stops the job');
   pass('2460: a PIN that does not match the checkout stops the job before the import or any stage');
 }
 
@@ -159,35 +148,28 @@ for (const l of code) {
     const target = m[1].replace(/"/g, '');
     if (target === 'nul' || target === '&1') continue;
     if (l.s.startsWith('call :run_tools 9>') && target === '%TEMP%\\.voidsworn-run-active') continue;
-    // 1194: the hash of the clone's tmo.bat hand-off copy lives in the job's own clone metadata
-    if (target === '%C%\\.git\\ship_job_tmo_handoff.txt') continue;
     assert(/^%(O|RES)%/.test(target), `line ${l.n} writes outside the job's out folder: ${target}`);
   }
 }
 pass('no deletes or moves; logs only under out');
 
-// The ship job still serializes its hardlink clone. The bench uses runner_common's pin setup.
+// The slot helper owns snapshotting and reset safety now. opus_job_slots_tests runs it against real Git repos.
 const look = fs.readFileSync(LOOK, 'utf8');
-for (const [name, script, root] of [['ship job', text, '%V%']]) {
-  assert(script.includes(`set "MIRROR=${root}\\repo-mirror.git"`), `${name} uses the shared PC mirror`);
-  const lock = script.indexOf("[IO.File]::Open($mirror + '.lock', 'OpenOrCreate', 'ReadWrite', 'None')");
-  const refs = script.indexOf("@('main', $env:BRANCH, $env:PAINT_BASE)");
-  const refresh = script.indexOf('fetch --no-prune --no-prune-tags --no-auto-maintenance --no-tags --refmap= origin @refs');
-  const head = script.indexOf('symbolic-ref HEAD refs/heads/main');
-  const clone = script.indexOf('clone --local');
-  const fetch = script.indexOf('fetch -', clone);
-  const unlock = script.indexOf('finally { $lock.Dispose() }');
-  assert(lock >= 0 && lock < refs && refs < refresh && refresh < head && head < clone && clone < fetch && fetch < unlock,
-    `${name} refreshes main, the job branch and its optional base, then clones and fetches under the mirror lock`);
-  assert(!script.includes('refs/heads/*') && !script.includes('refs/tags/*'), `${name} does not fetch unrelated refs`);
-  assert(!/\bclone [^\r\n]*https?:|\bclone [^\r\n]*--depth/i.test(script), `${name} never clones from GitHub or uses a shallow clone`);
+const common = fs.readFileSync(path.join(ROOT, 'tools/pc/runner_common.ps1'), 'utf8');
+const pins = common.slice(common.indexOf("elseif ($mode -eq 'ship-slot-pins')"), common.indexOf("elseif ($mode -eq 'ship-slot-cache')"));
+assert.match(pins, /\$mirror = Repo-Mirror\b[\s\S]*Update-SharedMirror \$mirror \$source \$args\[2\] 3 -ReportWait -Branches \$branches -Required \$branches/);
+assert.match(pins, /@\('ship_pin\.txt',\$args\[2\]\), @\('paint_pin\.txt',\$args\[3\]\)[\s\S]*\$pin = \$pins\[\$pair\[1\]\]/);
+assert(!text.includes('refs/heads/*') && !text.includes('refs/tags/*'), 'the ship job does not fetch unrelated refs');
+assert(matchInOrder(main, 'set "OJ_SLOTS=1"', 'set "OJ_SLOT_KIND=gpu"', 'ship-slot-pins ', 'slot "%SHIP_SLOT%" ship ',
+  'set /p C=<"%SHIP_SLOT%\\slot_repo.txt"', '"%O%\\slot_checkout.txt"'), 'the ship job reads and receipts the exact GPU slot checkout');
+function matchInOrder(source, ...needles) {
+  let i = -1;
+  return needles.every(s => (i = source.findIndex((l, j) => j > i && l.s.includes(s))) !== -1);
 }
-assert(text.includes("fetch -q --no-tags @depth $mirror ('refs/heads/' + $env:BRANCH)"), 'ship job fetches the requested branch from the mirror');
-assert(text.includes("fetch -q --no-tags --no-write-fetch-head $mirror ('+refs/heads/' + $env:PAINT_BASE"), 'PAINT_BASE is fetched from the same mirror without replacing FETCH_HEAD');
 assert(look.includes('runner_common.ps1" look-bench-checkout ') &&
   look.includes('call :bench "%AFTER_PIN%"') && look.includes('call :bench "%BEFORE_PIN%"'), 'look bench uses exact prepared pins');
 assert(!look.includes('refs/heads/*') && !look.includes("'.lock'"), 'look bench has no broad fetch or inline writer lock');
-pass('shared mirror hardlinks for ship job and exact pin setup for look bench');
+pass('shared mirror pins and leased warm checkout for ship job and exact pin setup for look bench');
 
 const collect = code.slice(at(/^:collect$/), finish).map(l => l.s);
 const collectScript = text.slice(text.indexOf(':collect'), text.indexOf(':collect_skipped'));
@@ -225,8 +207,7 @@ pass('collect only reports, shots and the requested export');
   assert(!col.slice(skipped, fin).some(s => /robocopy|copy |xcopy/i.test(s)), 'the skip branch copies nothing');
   const fetchFail = main.find(l => /if errorlevel 1 set "FAILED=mirror fetch: /.test(l.s));
   assert(fetchFail && guard.test(main[main.indexOf(fetchFail) + 1].s), 'a failed fetch says "mirror fetch" and goes straight to collect');
-  assert(text.includes("if ($try -ge 3) { throw ('mirror fetch failed ' + $try + ' times') }"), 'the mirror fetch tries three times, then fails');
-  assert(/\$wait = 30 \* \$try \* \$try;[^\r\n]*Start-Sleep -Seconds \$wait/.test(text), 'with backoff between tries (30 s, then 120 s)');
+  assert(/Update-SharedMirror \$mirror \$source \$args\[2\] 3\b/.test(pins), 'the shared mirror fetch tries three times, then fails');
   // Artoo on PR 1520 (574445c7): a first-stage failure still copied an older export into out\recipe\export. Only files this
   // run wrote go to out\recipe; older reports go to out\recipe_from_earlier_runs; older pictures and exports are not copied.
   assert(collectScript.includes("if ($e.File.LastWriteTimeUtc.Ticks -ge $t) { $dest = Join-Path (Join-Path $env:O 'recipe') $e.Rel"),
@@ -253,13 +234,30 @@ if (process.platform === 'win32') {
     const ticks = (BigInt(Date.now() - 60e3) * 10000n + 621355968000000000n).toString();
     put('concept_in_report.json', '{"run":"this"}\n', 0);
     const section = lines.slice(lines.findIndex(l => l.trim() === ':collect'), lines.findIndex(l => l.trim() === ':ship'));
-    const runCase = (name, extra) => {
+    const importAt = lines.findIndex(l => l.trim() === ':import');
+    const importRun = lines.findIndex((l, i) => i > importAt && /call "%TMO%" .*--import/.test(l));
+    const nestedAt = main[nestedGuard].n - 1;
+    const repo = path.join(tmp, 'warm repo');
+    const installed = path.join(repo, 'godot', 'assets', 'ships', 'G1');
+    fs.mkdirSync(installed, { recursive: true });
+    fs.writeFileSync(path.join(installed, 'G1.glb'), 'checked install');
+    const watchdog = path.join(repo, 'tools', 'pc', 'tmo.bat');
+    const live = path.join(tmp, 'live-tmo.bat');
+    fs.mkdirSync(path.dirname(watchdog), { recursive: true });
+    fs.writeFileSync(live, 'live hand-off\r\n');
+    fs.writeFileSync(path.join(tmp, 'slot-tmo-original.bat'), 'original\r\n');
+    const helper = path.join(tmp, 'slot-helper.ps1');
+    fs.writeFileSync(helper, `if ($args[0] -eq 'ship-slot-cache') { Write-Output 'checked cache retention'; exit 0 }
+      throw 'unexpected request for a slot'`);
+    const runCase = (name, extra, before = []) => {
       const o = path.join(tmp, name);
       fs.mkdirSync(o);
       const probe = path.join(tmp, name + '.bat');
       const head = ['@echo off', 'setlocal', `set "O=${o}"`, 'set "RES=%O%\\result.txt"', `set "RECIPE=${recipe}"`,
+        `set "SHIP_SLOT=${path.join(o, 'lease')}"`, 'set "C="', 'set "TMO_COPY="', 'set "PAINT_STAGED="',
+        `set "J=${tmp}"`, `set "OJ_HEAD=${helper}"`, `set "SLOT_COMMON=${helper}"`,
         'set "SHIP=ithar_GP1"', 'set "CODE=G1"', 'set "STAGES=1_concept_in 7_export"', `set "START_TICKS=${ticks}"`, ...extra];
-      fs.writeFileSync(probe, [...head, ...section].join('\r\n') + '\r\n');
+      fs.writeFileSync(probe, [...head, ...before, ...section].join('\r\n') + '\r\n');
       const run = spawnSync('cmd.exe', ['/d', '/c', probe], { encoding: 'utf8', timeout: 60000 });
       return { status: run.status, o, res: fs.readFileSync(path.join(o, 'result.txt'), 'utf8') };
     };
@@ -267,6 +265,15 @@ if (process.platform === 'win32') {
     assert.equal(failed.status, 1, failed.res);
     assert(!fs.existsSync(path.join(failed.o, 'recipe')), 'a failed fetch copies nothing from the shared recipe folder');
     assert(/collect SKIPPED: no recipe stage ran/.test(failed.res) && /done FAILED: mirror fetch: /.test(failed.res), failed.res);
+    const missingSlot = runCase('missing_slot', [`set "C=${path.join(tmp, 'missing repo')}"`],
+      [...lines.slice(importAt, importRun), 'exit /b 99']);
+    assert.equal(missingSlot.status, 1, missingSlot.res);
+    assert.match(missingSlot.res, /done FAILED: could not enter the slot repo/);
+    assert(!/import start/.test(missingSlot.res), 'a failed cd must not run the import');
+    const nested = runCase('nested_slot_busy', ['set "CODEX_SLOT_ATTEMPT=parent"'],
+      [...lines.slice(nestedAt, nestedAt + 2), 'exit /b 99']);
+    assert.equal(nested.status, 1, nested.res);
+    assert.match(nested.res, /done FAILED: already inside a Codex GPU slot; queue the full ship job separately/);
     const early = runCase('stage1_failed', ['set "STAGES_RAN=1"', 'set "FAILED=1_concept_in"']);
     assert.equal(early.status, 1, early.res);
     assert(fs.existsSync(path.join(early.o, 'recipe', 'concept_in_report.json')), "this run's report is collected");
@@ -279,10 +286,22 @@ if (process.platform === 'win32') {
     assert(/export export\\G1\\G1\.glb \(not copied\)/.test(list) && /picture clay\\front\.png \(not copied\)/.test(list), list);
     assert(/done FAILED: 1_concept_in /.test(early.res), early.res);
     put('export/G1/G1.glb', 'fresh glb', 0);
-    const passed1516 = runCase('stages_passed', ['set "STAGES_RAN=1"']);
+    const passed1516 = runCase('stages_passed', ['set "STAGES_RAN=1"', `set "C=${repo}"`]);
     assert.equal(passed1516.status, 0, passed1516.res);
     assert(fs.existsSync(path.join(passed1516.o, 'recipe', 'export', 'G1', 'G1.glb')), "this run's export is collected");
-    console.log('PASS 1516 real cmd run: fetch failed, stage 1 failed over an old glb, and a fresh export');
+    assert.equal(fs.readFileSync(path.join(passed1516.o, 'installed', 'G1', 'G1.glb'), 'utf8'), 'checked install');
+    assert.match(passed1516.res, /checked cache retention[\s\S]*done PASS/);
+    const cleanup = ['set "STAGES_RAN=1"', `set "C=${repo}"`, `set "TEMP=${tmp}"`, `set "TMO=${live}"`, 'set "TMO_COPY=1"'];
+    fs.copyFileSync(live, watchdog);
+    const restored = runCase('restore_watchdog', cleanup);
+    assert.equal(restored.status, 0, restored.res);
+    assert.equal(fs.readFileSync(watchdog, 'utf8'), 'original\r\n');
+    fs.writeFileSync(watchdog, 'hand edit\r\n');
+    const kept = runCase('keep_edited_watchdog', cleanup);
+    assert.equal(kept.status, 1, kept.res);
+    assert.match(kept.res, /done FAILED: slot watchdog changed during the job; it was kept/);
+    assert.equal(fs.readFileSync(watchdog, 'utf8'), 'hand edit\r\n');
+    console.log('PASS real cmd run: fetch failed, slot cd failed, nested busy slot, fresh export and watchdog cleanup');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
   }
