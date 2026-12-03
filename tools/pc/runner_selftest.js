@@ -14,6 +14,7 @@ const { spawnSync, spawn } = require('child_process');
 const assert = require('assert');
 const { TABLE_PATHS, formatTables, seal, mergeTables } = require('../../godot/rules/tools/table_layout');
 const here = __dirname;
+require('./runner_timing_report').selfTest();
 const read = p => fs.readFileSync(p, 'utf8');
 const write = (p, s) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, s); };
 let passed = 0;
@@ -578,6 +579,7 @@ function fixtureTools(name, scenario = '') {
     }
     write(path.join(dir, file), body);
   }
+  write(path.join(dir, 'runner_timing_report.js'), read(path.join(here, 'runner_timing_report.js')));
   write(path.join(dir, 'tmo.bat'), [
     '@echo off',
     'setlocal',
