@@ -382,7 +382,7 @@ def _look_variant():
     variant = os.environ.get('R209_LOOK_VARIANT', '')
     if not variant:
         return ''
-    if variant not in ('C1', 'C2', 'C3', 'C4', 'C5'):
+    if variant not in ('C1', 'C2', 'C3', 'C4', 'C5', 'A1', 'A2', 'A3'):
         raise ValueError(f'unknown Chorus look variant {variant!r}')
     if Path(os.environ.get('R209_SHIP', '')).name != 'chorus_C11.json':
         raise ValueError(f'{variant} is only for B21_11 (chorus_C11)')
@@ -391,6 +391,8 @@ def _look_variant():
     if not root or os.environ.get('R209_PAINT_VARIANT'):
         raise ValueError(f'{variant} needs its own preview paint root and no contrast pilot')
     require_preview(root)
+    if variant.startswith('A'):
+        return ''  # Geometry only. Keep the ordinary Chorus paint graph.
     if variant not in _REPORTED_LOOK_VARIANTS:
         print(f'[2878] B21_11 {variant} preview stack', flush=True)
         _REPORTED_LOOK_VARIANTS.add(variant)

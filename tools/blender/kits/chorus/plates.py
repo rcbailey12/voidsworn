@@ -615,6 +615,11 @@ def armadillo(K, kit_module, x_bow, x_aft, seed, lo=None, band=0.42, lap=1.4, th
         K.mass('Armour shell', shell, 'grown chitin bands', note=note or 'armadillo bands of grown chitin over the back, lips aft (issue 1291)')
         _attributes(shell, attrs)
     sk = K.hull_detail('armour_skirt', skirt, 'flesh2') if skirt[1] else None
+    if K.code == 'chorus_C11':
+        import os
+        if os.environ.get('R209_LOOK_VARIANT') in ('A1', 'A2', 'A3'):
+            from chorus.armour_variants import replace_after_finish
+            replace_after_finish(K, kit_module, shell, sk)
     return shell, sk
 
 
