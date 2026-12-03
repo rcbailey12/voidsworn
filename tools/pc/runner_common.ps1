@@ -3374,12 +3374,15 @@ try {
       }
       $zip = Join-Path $env:TEMP 'look_bench_tool.zip'
       $paths = @('godot/bench/look_bench.gd','godot/bench/look_bench.tscn','godot/bench/capture_hulls.gd',
-        'godot/bench/look_moments*.json','godot/tools/picture_provenance.gd','tools/picture_provenance.py','tools/pc/jobs/look_bench_sheets.py')
+        'godot/bench/look_moments*.json','godot/tools/picture_provenance.gd','tools/picture_provenance.py','tools/picture_font.json',
+        'tools/pc/jobs/look_bench_sheets.py')
       $paths = @(Git (@('-C',$repo,'ls-tree','-r','--name-only',$toolPin,'--','godot/bench','godot/tools/picture_provenance.gd',
-        'tools/picture_provenance.py','tools/pc/jobs/look_bench_sheets.py')) | Where-Object {
+        'tools/picture_provenance.py','tools/picture_font.json','tools/pc/jobs/look_bench_sheets.py')) | Where-Object {
           $candidate = $_; @($paths | Where-Object { $candidate -clike $_ }).Count
         })
       if ($gitExit -ne 0 -or 'godot/bench/look_bench.gd' -cnotin $paths) { throw 'no bench script at the tool pin' }
+      # The picture stamp reads its glyphs beside the Python helper; without the font every Godot save fails (2822 r3, Dec 3).
+      if ('tools/picture_font.json' -cnotin $paths) { throw 'no picture stamp font at the tool pin' }
       Must-Git (@('-C',$repo,'archive','--format=zip',"--output=$zip",$toolPin,'--') + $paths)
       Expand-Archive -LiteralPath $zip -DestinationPath $env:TOOL
       Put $args[1] "$afterPin $beforePin $toolPin`r`n"
