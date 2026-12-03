@@ -32,7 +32,7 @@ function runPlan(args, options = {}) {
   fs.writeFileSync(output, '');
   fs.writeFileSync(summary, '');
   const r = spawnSync(process.execPath, [...nodeArgs, script, ...args], { cwd, encoding: 'utf8', timeout: 30000, windowsHide: true,
-    env: { ...process.env, GODOT_CHANGED_AREA_CHECKS: '', GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, ...env } });
+    env: { ...process.env, GODOT_CHANGED_AREA_CHECKS: '', CI_PREPARE: '', GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, ...env } });
   assert.ifError(r.error);
   assert.equal(r.status, status, r.stdout + r.stderr);
   return { values: values(fs.readFileSync(output, 'utf8')), log: r.stdout + r.stderr };
