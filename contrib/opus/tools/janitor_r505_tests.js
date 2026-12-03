@@ -247,15 +247,64 @@ try {
   dateTree(nightBench, old);
   put(path.join(root, 'board/live_lanes.txt'), 'board board_b board_d board_e board_h board_k board_l\n');
   const nightSettings = put(path.join(root, 'work217/runner_settings.txt'), 'min_free_gb=60\njanitor_free_gb=120\n');
-  const nightly = (day, mb) => ps(janitor, ['--nightly'], {
+  const facts = JSON.parse(fs.readFileSync(path.join(tools, 'facts.json'), 'utf8'));
+  const neededMiB = (facts.ramFloorGb + facts.janitor.mirrorGcRamGb) * 1024;
+  const gcTrace = path.join(fixture, 'gc-trace.jsonl');
+  const secondMirror = path.join(root, 'repo-mirror-b.git');
+  git('clone', '-q', '--bare', '--no-hardlinks', remote, secondMirror);
+  const nightly = (day, mb, ram = String(neededMiB + 1)) => ps(janitor, ['--nightly'], {
     PC_TEST_JANITOR_NOW: `2026-12-${day}T09:30:00Z`, PC_TEST_SPACE_FREE_MB: String(mb),
+    PC_TEST_JANITOR_RAM_MIB: ram, GIT_TRACE2_EVENT: gcTrace,
+    GIT_TRACE2_CONFIG_PARAMS: 'pack.windowMemory,pack.threads',
   });
-  const targetNight = nightly('03', 122880);
+  const unknownRam = nightly('01', 122880, 'unavailable');
+  assert.match(unknownRam, /nightly git gc deferred until next night: could not read free physical RAM/);
+  const exactFloor = nightly('02', 122880, String(neededMiB));
+  assert.match(exactFloor, /nightly git gc deferred until next night: .*need more than .*floor .* GC budget/);
+  assert(!exists(gcTrace), 'no Git command may run at the threshold or without a RAM reading');
+  assert.match(nightly('02', 122880), /janitor skipped: nightly allowance already used/);
+  const targetNight = nightly('03', 122880, `${neededMiB + 1},${neededMiB - 1}`);
   assert.match(targetNight, /janitor skipped disk scans: free space already meets target/);
-  assert.match(targetNight, /nightly git gc done/);
+  assert(targetNight.includes(`nightly git gc done: ${mirror}`), targetNight);
+  assert.match(targetNight, /nightly git gc deferred until next night/);
+  assert(!targetNight.includes(`nightly git gc admitted: ${secondMirror}`), targetNight);
+  const config = fs.readFileSync(gcTrace, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line))
+    .filter(row => row.event === 'def_param').map(row => `${row.param.toLowerCase()}=${row.value}`);
+  assert(config.includes('pack.windowmemory=512m') && config.includes('pack.threads=1'), config);
   assert(exists(nightBench) && exists(retry), 'nightly at the configured target did not clean');
+  if (process.platform === 'win32') {
+    // The limit belongs to the whole Windows job and must remain in force after Resume().
+    const alloc = put(path.join(fixture, 'gc-allocate.js'), `
+console.log('child started');
+try { Buffer.alloc(256 * 1024 ** 2, 1); console.log('allocation succeeded'); }
+catch { process.exitCode = 7; }
+`);
+    const probe = put(path.join(fixture, 'gc-cap.ps1'), `
+$ErrorActionPreference = 'Stop'
+. (Join-Path $env:GC_PROBE_TOOLS 'run_timeout.ps1') -LibraryOnly
+Initialize-RunTree
+$command = '"' + $env:GC_PROBE_NODE + '" "' + $env:GC_PROBE_ALLOC + '"'
+$tree = [RunnerStep]::new($command, $PWD.Path, 'gc-cap.out', 'gc-cap.err', $null, 128MB)
+$child = $null
+try {
+  $child = [Diagnostics.Process]::GetProcessById($tree.Pid)
+  $null = $child.Handle
+  $tree.Resume()
+  if (-not $child.WaitForExit(10000)) { throw 'GC memory probe timed out' }
+  Write-Output "child exit $($child.ExitCode)"
+  Get-Content -LiteralPath 'gc-cap.out'
+} finally {
+  $tree.Dispose()
+  if ($child) { $child.Dispose() }
+}
+`);
+    const cap = ps(probe, [], { GC_PROBE_TOOLS: tools, GC_PROBE_NODE: process.execPath, GC_PROBE_ALLOC: alloc });
+    assert.match(cap, /child started/);
+    assert.doesNotMatch(cap, /allocation succeeded|child exit 0/);
+  }
   const deepNight = nightly('04', 100000);
   assert.match(deepNight, /deep look bench home removed/);
+  assert(deepNight.includes(`nightly git gc done: ${secondMirror}`), deepNight);
   assert(!exists(nightBench) && !exists(retry), deepNight);
   for (const dir of newLanes.flat()) assert(exists(dir), `nightly must keep live lane storage: ${dir}`);
   const salvage = path.join(root, 'salvage');
@@ -400,7 +449,7 @@ if ($child -and -not $child.WaitForExit(15000)) { throw 'background janitor did 
     const waitAt = source.indexOf('Wait-PcDiskBeforeCheckout');
     assert(waitAt >= 0 && waitAt < source.indexOf(lock), `${file} must wait before taking the checkout lock`);
   }
-  console.log('PASS janitor_r505_tests: deep cleanup and target, preservation, salvage retries, wait and resume, tools_live background receipts');
+  console.log('PASS janitor_r505_tests: deep cleanup and target, salvage retries, nightly RAM gate and bounded Git, tools_live background receipts');
 } finally {
   // The last probe starts a real background PowerShell. Give it time to release its Windows directory handle.
   removeTestDir(fixture);

@@ -1209,6 +1209,20 @@ function Review-HeldGpuSlots($dryRun) {
   }
 }
 
+function Read-JanitorFreeRamBytes($root) {
+  if ($test -and $env:PC_TEST_JANITOR_RAM_MIB) {
+    $samples = $env:PC_TEST_JANITOR_RAM_MIB -split ','
+    $sample = $samples[[Math]::Min($script:janitorRamRead++, $samples.Count - 1)]
+    if ($sample -notmatch '\A[0-9]+\z') { throw 'could not read free physical RAM' }
+    return [long]$sample * 1MB
+  }
+  # Use the same physical RAM reading as GPU admission. A scheduled task may not have the PC's Node on PATH.
+  $node = Join-Path $root 'node/node.exe'
+  if (-not (Test-Path -LiteralPath $node -PathType Leaf)) { $node = 'node' }
+  $bytes = & $node -p "require('node:os').freemem()"
+  if ($LASTEXITCODE -ne 0 -or "$bytes" -notmatch '\A[0-9]+\z') { throw 'could not read free physical RAM' }
+  return [long]$bytes
+}
 function Invoke-StorageUpkeep($root, $now, $dryRun) {
   foreach ($file in (Get-Item -LiteralPath $root -Force).EnumerateFiles('janitor_*.txt')) {
     if ($file.Name -cnotmatch '\Ajanitor_[0-9]{8}-[0-9]{4}(?:-[0-9a-f]{32})?\.txt\z' -or
@@ -1219,6 +1233,10 @@ function Invoke-StorageUpkeep($root, $now, $dryRun) {
     try { [IO.File]::Delete($file.FullName); Log "removed old janitor log: $($file.Name)" }
     catch { Log "kept old janitor log $($file.Name) : $($_.Exception.Message)" }
   }
+  $facts = Get-PcFacts
+  $floor = [int]$facts.ramFloorGb
+  $budget = [int]$facts.janitor.mirrorGcRamGb
+  $script:janitorRamRead = 0
   foreach ($mirror in @(Get-PcStorageMirrors $root)) {
     if ($dryRun) { Log "would run nightly git gc under the mirror lock: $mirror"; continue }
     if (Cleanup-Paused) { break }
@@ -1226,7 +1244,22 @@ function Invoke-StorageUpkeep($root, $now, $dryRun) {
     $lock = $null
     try {
       $lock = Open-MirrorWriterLock $mirror 'janitor' 'nightly git gc' 0
-      $result = Invoke-BoundedMirrorGit (Get-MirrorGcArgs $mirror) 180 'nightly git gc' -NativeGit
+      # Read after getting the lock and again for every mirror. The nightly allowance is already used.
+      try {
+        if ($floor -lt 1 -or $budget -lt 1) { throw 'invalid RAM floor or GC budget in facts.json' }
+        $freeBytes = Read-JanitorFreeRamBytes $root
+      } catch { Log "nightly git gc deferred until next night: $($_.Exception.Message)"; break }
+      if ($freeBytes -le ($floor + $budget) * 1GB) {
+        Log ('nightly git gc deferred until next night: {0:N2} GiB free, need more than {1} GiB ({2} floor + {3} GC budget)' -f `
+          ($freeBytes / 1GB), ($floor + $budget), $floor, $budget)
+        break
+      }
+      if (Cleanup-Paused) { break }
+      Assert-GpuQuiet -SoloOnly
+      Log ('nightly git gc admitted: {0} ({1:N2} GiB free, {2} GiB floor, {3} GiB budget)' -f $mirror, ($freeBytes / 1GB), $floor, $budget)
+      # Git's window limit is per thread and covers only delta searches. The Windows job caps the whole tree.
+      $words = @('-c','pack.windowMemory=512m','-c','pack.threads=1') + (Get-MirrorGcArgs $mirror)
+      $result = Invoke-BoundedMirrorGit $words 180 'nightly git gc' -NativeGit -MemoryLimitBytes ($budget * 1GB)
       if ($result.Code -ne 0) { throw "git gc exit $($result.Code): $($result.Lines -join ' ')" }
       Log "nightly git gc done: $mirror"
     } catch { Log "nightly git gc skipped $mirror : $($_.Exception.Message)" }

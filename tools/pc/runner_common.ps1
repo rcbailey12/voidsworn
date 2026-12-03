@@ -1952,7 +1952,7 @@ function Remove-OlderKeptRepos($board, $mirror, $dryRun = $false, $now = [DateTi
 }
 # Windows command line quoting, including trailing backslashes. Inputs are argument values, never shell snippets.
 function Quote($value) { return '"' + ([regex]::Replace(([string]$value), '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' }
-function Invoke-BoundedMirrorGit([string[]]$words, $seconds, $step = 'mirror fetch', [switch]$NativeGit) {
+function Invoke-BoundedMirrorGit([string[]]$words, $seconds, $step = 'mirror fetch', [switch]$NativeGit, [UInt64]$MemoryLimitBytes) {
   $gitSpan = Start-RunnerTiming $(if ($step -ceq 'branch push') { 'branch push' } else { 'mirror git' })
   try {
   $exe = 'git.exe'
@@ -1970,7 +1970,7 @@ function Invoke-BoundedMirrorGit([string[]]$words, $seconds, $step = 'mirror fet
     $spool = Join-Path (Get-ScratchParent) ('mirror-git-' + [guid]::NewGuid().ToString('N'))
     $stdout = "$spool.stdout"
     $stderr = "$spool.stderr"
-    $tree = [RunnerStep]::new($command, (Get-Location).Path, $stdout, $stderr)
+    $tree = [RunnerStep]::new($command, (Get-Location).Path, $stdout, $stderr, $null, $MemoryLimitBytes)
     $proc = $null
     try {
       $proc = [Diagnostics.Process]::GetProcessById($tree.Pid)
