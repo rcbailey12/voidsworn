@@ -23,8 +23,8 @@ still" (R164); his list (R174). Set: Ryan. Ids: R164c, R174c.
 game, and the pull request lists every moved item. Why: "We don't need to over explain EVERYTHING in this one UI." (R177).
 Set: Ryan. Ids: R177, screens-06, briefing-05, rail-05.
 
-9.4 **Readable: nothing read below 17 px at 1080, 4.5 to 1 contrast over the brightest and darkest board, no overlaps at any
-fleet size.** One floor, 17 (the old 12 px floor is retired). Why: Ryan asked for a readability pass (R176); text overlapped
+9.4 **Readable: nothing read below 17 px at 1080, 4.5 to 1 contrast over the brightest and darkest board, no overlaps among
+the plates shown at any fleet size.** One floor, 17 (the old 12 px floor is retired). Why: Ryan asked for a readability pass (R176); text overlapped
 the flagship name (R177). Set: Ryan (R176); one floor Board. Ids: rail-06, uispec-02, R136b.
 
 9.5 **Battle screen: KEEL, the bottom shelf and two corner blocks.** Ryan picked KEEL v5 on Nov 17 (issue 1021) to open up

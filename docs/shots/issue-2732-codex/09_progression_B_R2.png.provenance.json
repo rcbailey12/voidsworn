@@ -1,0 +1,38 @@
+{
+  "source_commit": "484c61b02a0c1d3f043a8621165f2ca5263f356a",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "09_progression_B_R2.png",
+  "date": "2026-12-02T22:20:12Z",
+  "sources": [
+    {
+      "source_commit": "484c61b02a0c1d3f043a8621165f2ca5263f356a",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "sheet built"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    432,
+    720
+  ],
+  "strip_size": [
+    432,
+    98
+  ],
+  "strip_sha256": [
+    "70d6564e75fa17cf52b9bff506fa7062148121bac0b4e2dd6b6786512a22209b"
+  ],
+  "stamp_template_sha256": "70d6564e75fa17cf52b9bff506fa7062148121bac0b4e2dd6b6786512a22209b",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAbAAAABiCAIAAAC+rRHtAAABO0lEQVR4nO3UMQHAMAzAsKwY9uwaf5Y9YhgSBB9+3u8fAGaOCADLEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLMunwYARA4q5hhAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "59f1c322f2dbf25d6f637bf11514ea2d1028d2e5ec802d30577346deebe6f8d9"
+}

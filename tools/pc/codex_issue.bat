@@ -193,7 +193,9 @@ set "TMO_ERR_LOG="
 set "TMO_COMPLETE_FILE=%O%\last.md"
 rem CODEX_CAP is a hard ceiling in seconds; STALL_MIN defaults to 30 in the watchdog.
 if not defined CODEX_CAP set "CODEX_CAP=21600"
-%COMMON% agent-run "%O%" codex_issue.bat
+rem Keep host startup errors too, without holding result.txt open during the phase.
+set "AGENT_GUARD_ERR=%PC_RUN_SCRATCH%\agent-supervisor.stderr"
+%COMMON% agent-run "%O%" codex_issue.bat 2> "%AGENT_GUARD_ERR%"
 set "AGENT_GUARD_EXIT=%ERRORLEVEL%"
 set "TMO_REPO="
 set "TMO_FATAL_PATTERN="
@@ -346,7 +348,7 @@ echo game profile check failed: nothing committed or pushed by the runner >> "%O
 goto :probefail
 :agentfail
 echo agent phase did not return a verified exit receipt ^(supervisor exit %AGENT_GUARD_EXIT%^) >> "%O%\result.txt"
-%COMMON% agent-stop "%O%"
+%COMMON% agent-stop "%O%" "%AGENT_GUARD_ERR%"
 if errorlevel 1 (
   echo agent tree could not be verified empty, leaving the run open >> "%O%\result.txt"
   popd
@@ -409,6 +411,7 @@ if defined CODEX_SLOT_ATTEMPT (
     exit /b 0
   )
 )
+set "TMO_STEP=scratch handoff"
 call "%TP%tmo.bat" 300 "%APPDATA%\npm\codex.cmd" sandbox -- powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%TP%sandbox_handoff.ps1" "%O%" "%R%" "%PC_HANDOFF_SID%" -PcRoot "%ROOT%" -ScratchRoot "%PC_RUN_TEMP%" >> "%O%\result.txt" 2>&1
 set "HANDOFF_EXIT=%ERRORLEVEL%"
 echo sandbox handoff exit %HANDOFF_EXIT% >> "%O%\result.txt"
@@ -437,8 +440,11 @@ if errorlevel 1 echo WARNING: confirmed push could not be recorded in the local 
 exit /b 0
 
 :relayshots
+setlocal
+set "TMO_STEP=review picture relay"
 call "%TP%tmo.bat" 300 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%TP%relay_push.ps1" "codex-%BOARD%-%N%" "%O%\shots" results >> "%O%\result.txt" 2>&1
 if errorlevel 1 echo review pictures not relayed, kept locally >> "%O%\result.txt"
+endlocal
 exit /b 0
 
 :prepare_check_scratch

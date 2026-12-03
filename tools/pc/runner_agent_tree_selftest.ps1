@@ -74,6 +74,12 @@ function Run-Case($case) {
 
     switch ($case) {
       setup-failure { Put $env:AGENT_TREE_RELEASE 'let the wrapper exit and trigger the receipt write' }
+      'runner-failure-no-receipt' {
+        [IO.File]::Delete((Join-Path $out 'agent_tree_start.txt'))
+        & $common finish $out 14 '' dry 0 | Out-Null
+        Assert-Test ($LASTEXITCODE -eq 0) 'finish failed without the start receipt'
+        Assert-Test (@($members | Where-Object { -not $_.HasExited }).Count -eq 0) 'finish returned before the unrecorded tree stopped'
+      }
       runner-failure {
         & $common finish $out 14 '' dry 0 | Out-Null
         Assert-Test ($LASTEXITCODE -eq 0) 'finish failed'
@@ -101,6 +107,8 @@ function Run-Case($case) {
     $result = Read (Join-Path $out 'result.txt')
     if ($case -eq 'setup-failure') {
       Assert-Test ($state.reason -match 'exit\.txt') 'setup failure did not come from the exit receipt write'
+      Assert-Test ($result -match 'agent phase root exited 37') 'the child exit code was not logged'
+      Assert-Test ($result -match 'fixture agent stopped before it could write a receipt') 'the child output tail was not logged'
     }
     if ($case -ne 'supervisor-crash') {
       Assert-Test ($result -match "agent tree verified empty.*terminated PIDs [\d, ]*\b$pythonPid\b") "$case did not log termination of Python PID $pythonPid"
@@ -152,6 +160,8 @@ $child = [Diagnostics.Process]::Start($start)
 $child.Dispose() # Leave it running when this fixture's wrapper exits.
 $limit = (Get-Date).AddSeconds(35)
 while (!(Test-Path -LiteralPath $env:AGENT_TREE_RELEASE) -and (Get-Date) -lt $limit) { Start-Sleep -Milliseconds 80 }
+Write-Output 'fixture agent stopped before it could write a receipt'
+exit 37
 '@
   Put (Join-Path $fixture 'nested.bat') @'
 @echo off
@@ -171,7 +181,7 @@ staging.write_text(str(os.getpid()))
 staging.rename(ready)
 time.sleep(45)
 '@
-  foreach ($case in 'setup-failure','runner-failure','ended-status','supervisor-crash') { Run-Case $case }
+  foreach ($case in 'setup-failure','runner-failure','runner-failure-no-receipt','ended-status','supervisor-crash') { Run-Case $case }
   $passed = $true
 } finally {
   if ($passed -and (Split-Path -Parent $fixture) -eq $temp) { Remove-Item -LiteralPath $fixture -Recurse -Force }

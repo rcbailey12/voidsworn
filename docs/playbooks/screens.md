@@ -91,9 +91,13 @@ What moved behind a hover or a key (all still reachable):
 | speed, threat map, top-down, grid buttons | Esc menu (and R, T, Z keys) |
 | Brisk camera (Off by default) | skips routine lance, torpedo and volley cut-ins. Press K during a routine cut-in or enemy camera follow to skip that kind for the rest of the battle. |
 | the key line along the bottom | Menu > Controls, and the ship name's hover |
-| nameplates with bars on every ship | hover a ship |
+| nameplates with bars on every ship | full plates only for the selected ship, hover, target and planned aims |
 | the old log | three lines or a one-line ticker above the shelf; L opens the full history |
 | the status line's state words | hover the status line for their definitions |
+
+Battle readouts (issue 2819) stay beside their ships with no edge rail or leader lines. Other ships and wings show team
+markers with hull on top and shield pips below. A bolt means a disabled shield system or recharge, a cross means crippled,
+and a check means spent. The kill cam shows only the attacker and victim plates. Readouts never consume board clicks.
 
 ### Planning a ship's turn (issue 1589, RULEBOOK 9.17a)
 
