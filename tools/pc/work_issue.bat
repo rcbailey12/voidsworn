@@ -158,7 +158,8 @@ set "RC=0"
 set "CHECKS_OK=0"
 rem R276: all nested GPU launchers inherit the issue and the code-only lane.
 set "PC_GPU_ISSUE=%N%"
-if not defined PC_GPU_WAIT_SECONDS set "PC_GPU_WAIT_SECONDS=1500"
+if not defined PC_GPU_WAIT_SECONDS for /f %%W in ('node.exe "%T%gpu_slots.js" agent-wait') do set "PC_GPU_WAIT_SECONDS=%%W"
+if not defined PC_GPU_WAIT_SECONDS (echo job refused: cannot read the agent GPU wait from facts.json & exit /b 14)
 set "PC_GPU_LANE="
 echo %R%| findstr /i /c:"board_c" >nul
 if not errorlevel 1 set "PC_GPU_LANE=C"
@@ -198,9 +199,11 @@ rem (1194) Every tmo.bat step runs the canonical watchdog in tools_live: stop wh
 set "TLV="
 if not "%PC_RUNNER_TEST%"=="1" if exist "%VT%\tools_live\current.txt" set /p TLV=<"%VT%\tools_live\current.txt"
 if not "%PC_RUNNER_TEST%"=="1" if exist "%VT%\tools_live\" if not defined TLV (echo tools_live is installed but current.txt is blank; stopped >> "%O%\result.txt" & exit /b 14)
+set "PC_PREPARED_TOOLS_VERSION="
 if defined TLV (
   %COMMON% hashcheck "%O%" "%VT%\tools_live\%TLV%\pc" "%VT%\tools_live\%TLV%\hashes.txt" strict
   if errorlevel 1 exit /b 14
+  set "PC_PREPARED_TOOLS_VERSION=%TLV%"
 )
 rem (722) Stamp the resolved model before the wait so every later state of the run names it.
 %COMMON% model "%O%" "%RESOLVED%" "%DEFAULT_MODEL%"
@@ -494,15 +497,14 @@ for /f "tokens=2,*" %%a in ('reg query HKCU\Environment /v %1 2^>nul ^| findstr 
 exit /b 0
 :settings
 > "%SETF%" echo # Workhorse runner settings (issue 722). The runner only reads this file after creating it.
->> "%SETF%" echo # min_free_gb: the run refuses to start when the drive holding Downloads\voidsworn_test has less free space than this (issue 722).
->> "%SETF%" echo min_free_gb=60
->> "%SETF%" echo janitor_free_gb=400
+>> "%SETF%" echo # min_free_gb and janitor_free_gb optionally override the disk defaults in facts.json.
 >> "%SETF%" echo # OpenAI monthly estimate budget in USD. November 2026 starts with 94 left.
 >> "%SETF%" echo openai_budget_usd=94
 exit /b 0
 :testfinish
 rem Free integration proof: keep the agent's files but never create a commit or push.
 set "RC=0"
+set "REVIEW_ONLY=fixture-complete"
 goto :finish
 :pushfail
 set /p PRE=<"%O%\pre_commit.txt"
@@ -551,7 +553,7 @@ call :record_spend
 if errorlevel 1 set "RC=14"
 popd
 %COMMON% finish "%O%" "%RC%" "%PARTIAL%" "%PUSHMODE%" "%CHECKS_OK%" "%R%" "%REVIEW_ONLY%"
-if errorlevel 1 set "RC=14"
+if errorlevel 1 set "RC=%ERRORLEVEL%"
 if defined PC_RUN_TEMP set "TEMP=%PC_RUN_TEMP%"
 if defined PC_RUN_TEMP set "TMP=%PC_RUN_TEMP%"
 if defined PC_RUN_TEMP set "TMPDIR=%PC_RUN_TEMP%"

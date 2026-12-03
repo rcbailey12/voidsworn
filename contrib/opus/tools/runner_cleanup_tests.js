@@ -25,21 +25,21 @@ function write(file, value) {
   fs.writeFileSync(file, value);
 }
 function read(file) { return fs.readFileSync(file, 'utf8'); }
-function execute(exe, args, input, extra = {}, timeout = childTimeout) {
+function execute(exe, args, input, extra = {}, timeout = childTimeout, expected = 0) {
   const merged = { ...env, ...extra };
   for (const key of Object.keys(merged)) if (merged[key] === null) delete merged[key];
   // Janitor can start another PowerShell. Its working directory must survive fixture cleanup if its parent times out.
   const r = spawnSync(exe, args, {
     input, cwd: path.dirname(root), env: merged, encoding: 'utf8', windowsHide: true, timeout
   });
-  assert.equal(r.status, 0, `${exe} ${args.join(' ')}: ${r.error || ''}\n${r.stderr}\n${r.stdout}`);
+  assert.equal(r.status, expected, `${exe} ${args.join(' ')}: ${r.error || ''}\n${r.stderr}\n${r.stdout}`);
   return r.stdout.trim();
 }
 const git = (args, input) => execute('git', args, input);
-function shared(args, scratch = '', issue = '', extra = {}) {
+function shared(args, scratch = '', issue = '', extra = {}, expected = 0) {
   const scratchEnv = scratch ? { TEMP: scratch, TMP: scratch, TMPDIR: scratch } : {};
   execute(windows ? 'powershell.exe' : 'pwsh', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', common, ...args], undefined,
-    { ...scratchEnv, PC_RUN_SCRATCH: scratch, PC_RUNNER_LOCKED_ISSUE: issue, ...extra });
+    { ...scratchEnv, PC_RUN_SCRATCH: scratch, PC_RUNNER_LOCKED_ISSUE: issue, ...extra }, childTimeout, expected);
 }
 function start(name, issue = '') {
   const out = path.join(root, name);
@@ -91,7 +91,8 @@ function proveChecksScratch() {
 function finish(run, { code = '0', partial = '', push = 'real', checks = '1', confirmed = true, selected = run.scratch, checkout = '' } = {}) {
   write(path.join(run.out, 'run_commit.txt'), 'a'.repeat(40));
   if (confirmed) write(path.join(run.out, 'confirmed_commit.txt'), 'a'.repeat(40));
-  shared(['finish', run.out, code, partial, push, checks, checkout], selected, run.issue);
+  const unverified = code === '0' && !partial && (!confirmed || push !== 'real' || checks !== '1');
+  shared(['finish', run.out, code, partial, push, checks, checkout], selected, run.issue, {}, unverified ? 17 : 0);
   return read(path.join(run.out, 'result.txt'));
 }
 const keep = run => assert(fs.existsSync(path.join(run.scratch, 'nested', 'proof.txt')), run.out);
@@ -194,6 +195,27 @@ function checkSandboxHandoffTargets() {
     Expect-Rejection { Get-SandboxHandoffTargets $out $repo $sandboxRoot $scratchRoot $scratch '2144' } 'active checkout'
     Expect-Rejection { Get-SandboxHandoffTargets $out $repo $hostRoot $env:PC_RUN_TEMP $scratch '2144' } 'TEMP directory'
     Expect-Rejection { Get-SandboxHandoffTargets $out $repo $hostRoot $scratchRoot $scratch '2145' } 'this issue in the same lane'
+    $warmRoot = Join-Path (Split-Path -Parent $hostRoot) 'warm-fixture/voidsworn_test'
+    $warmRepo = Join-Path $warmRoot 'slots/slot_gpu_2/repo'
+    $warmOut = Join-Path $warmRoot 'board_b/issue-2144'
+    $codeOut = Join-Path $warmRoot 'board_j/issue-2144'
+    $attempt = Join-Path $warmOut ('slot-' + ('1' * 32))
+    $null = [IO.Directory]::CreateDirectory($warmRepo)
+    $null = [IO.Directory]::CreateDirectory($attempt)
+    $null = [IO.Directory]::CreateDirectory($codeOut)
+    [IO.File]::Copy((Join-Path $out 'status.json'), (Join-Path $warmOut 'status.json'))
+    $env:CODEX_SLOT_ATTEMPT = $null
+    Expect-Rejection { Get-SandboxHandoffTargets $warmOut $warmRepo $warmRoot $scratchRoot $scratch '2144' } 'active checkout'
+    $env:CODEX_SLOT_ATTEMPT = $attempt
+    Expect-Rejection { Get-SandboxHandoffTargets $codeOut $warmRepo $warmRoot $scratchRoot $scratch '2144' } 'active checkout'
+    $receipt = Join-Path $attempt 'slot_repo.txt'
+    [IO.File]::WriteAllText($receipt, $repo)
+    Expect-Rejection { Get-SandboxHandoffTargets $warmOut $warmRepo $warmRoot $scratchRoot $scratch '2144' } 'did not match its receipt'
+    [IO.File]::WriteAllText($receipt, $warmRepo)
+    $warm = Get-SandboxHandoffTargets $warmOut $warmRepo $warmRoot $scratchRoot $scratch '2144'
+    if ($warm.PcRoot -ne $warmRoot -or $warm.Repo.FullName -ne $warmRepo -or $warm.Scratch.FullName -ne $scratch) {
+      throw 'did not resolve the warm checkout for the locked host run'
+    }
     if ((Cleanup-Paused) -or -not (Cleanup-Paused $hostRoot)) { throw 'did not read the host pause flag' }
     Expect-Rejection { Remove-CleanupDirectory $targets.Scratch $hostRoot } 'PC pause is active'
     'host handoff targets and pause verified'
@@ -206,7 +228,7 @@ function checkSandboxHandoffTargets() {
   }), /host handoff targets and pause verified/);
   fs.unlinkSync(flag);
   assert(fs.existsSync(scratchPath), 'host pause must preserve scratch');
-  console.log('PASS runner handoff: distinct host and sandbox roots, locked issue, owned scratch, and host pause');
+  console.log('PASS runner handoff: distinct host and sandbox roots, locked issue, owned scratch, warm slot receipt, and host pause');
 }
 function checkProfileCache() {
   const slot = path.join(root, 'work217', 'slot_sonnet', 'repo');

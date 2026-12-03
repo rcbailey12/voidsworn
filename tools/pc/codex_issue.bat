@@ -2,7 +2,7 @@
 rem Work one job-board issue with Codex on Ryan's PC (queued by codex_board.ps1 as a lane B job).
 rem Usage: codex_issue.bat <issue number>
 rem Fresh checkout of main in the lane's Downloads\voidsworn_test\board*\repo (issue 947) on branch codex/issue-<n>, Codex runs at the effort
-rem the issue names (high by default), then the change is committed and pushed. GitHub opens the PR and runs the checks.
+rem the issue names, then the change is committed and pushed. GitHub opens the PR and runs the checks.
 rem If the push fails, the change is saved as the job output as push_failed.patch instead.
 rem Everything for the job (log, Codex's report, result) lands in Downloads\voidsworn_test\board\issue-<n>\.
 rem Runner 2 (issue 377, Opus, Nov 12 2026), the same steps as tools/pc/work_issue.bat through work_issue.ps1:
@@ -27,7 +27,8 @@ if /i "%~1"=="agent-smoke" goto :agent_smoke
 rem The one Codex model pin (Ryan, Nov 17 2026: fresh work on gpt-6.2-sol). Change it here only.
 if not defined CODEX_MODEL set "CODEX_MODEL=gpt-6.2-sol"
 set "N=%~1"
-if "%N%"=="" (echo usage: codex_issue.bat ^<issue number^> & exit /b 2)
+if "%N%"=="" (echo usage: codex_issue.bat ^<issue number^> [queue run number] & exit /b 2)
+if not "%~2"=="" if /i not "%~2"=="locked" set "CODEX_QUEUE_RUN=%~2"
 set "PATH=C:\Program Files\nodejs;C:\Program Files\Git\cmd;%APPDATA%\npm;%PATH%"
 rem Same Node 22 as work_issue.bat for the runner's standing checks and parity.
 if exist "%USERPROFILE%\Downloads\voidsworn_test\node\node.exe" set "PATH=%USERPROFILE%\Downloads\voidsworn_test\node;%PATH%"
@@ -47,19 +48,16 @@ rem hard-coded board\repo sent lanes C and D at the main chain's live checkout.
 for %%I in ("%TP%..\..") do set "LANEDIR=%%~fI"
 for %%I in ("%LANEDIR%") do set "LANEDIR=%%~nxI"
 set "BOARD="
-if /i "%LANEDIR%"=="build_b" set "BOARD=board"
-if /i "%LANEDIR%"=="build_c" set "BOARD=board_b"
-if /i "%LANEDIR%"=="build_d" set "BOARD=board_c"
-if /i "%LANEDIR%"=="build_e" set "BOARD=board_d"
-if /i "%LANEDIR%"=="build_f" set "BOARD=board_e"
-if /i "%LANEDIR%"=="build_g" set "BOARD=board_f"
-if /i "%LANEDIR%"=="build_h" set "BOARD=board_g"
-if /i "%LANEDIR%"=="build_i" set "BOARD=board_h"
-if /i "%LANEDIR%"=="build_j" set "BOARD=board_i"
-if /i "%LANEDIR%"=="build_k" set "BOARD=board_j"
-if /i "%LANEDIR%"=="build_l" set "BOARD=board_k"
-if /i "%LANEDIR%"=="build_m" set "BOARD=board_l"
-if not defined CODEX_TEST_ROOT if not defined BOARD (echo job refused: this runner copy is in %LANEDIR%, which is not a lane tools folder ^(build_b to build_m^); no agent started & exit /b 2)
+set "PC_GPU_LANE="
+set "CODEX_LANE="
+for /f "tokens=1-3" %%I in ('node.exe "%TP%gpu_slots.js" codex-lane "%LANEDIR%"') do (
+  set "BOARD=%%I"
+  set "CODEX_LANE=%%J"
+  if not "%%K"=="-" set "PC_GPU_LANE=%%K"
+)
+if not defined BOARD (echo job refused: cannot load lane settings from "%TP%facts.json"; no agent started & exit /b 14)
+if "%BOARD%"=="-" set "BOARD="
+if not defined CODEX_TEST_ROOT if not defined BOARD (echo job refused: %LANEDIR% is not a lane tools folder in facts.json; no agent started & exit /b 2)
 set "R=%ROOT%\%BOARD%\repo"
 set "O=%ROOT%\%BOARD%\issue-%N%"
 set "ASSIGNED_BRANCH=codex/issue-%N%"
@@ -67,18 +65,8 @@ set "BR=%ASSIGNED_BRANCH%"
 set "PUSHMODE=real"
 rem R276: all nested GPU launchers inherit the issue and the code-only lane.
 set "PC_GPU_ISSUE=%N%"
-if not defined PC_GPU_WAIT_SECONDS set "PC_GPU_WAIT_SECONDS=1500"
-set "PC_GPU_LANE="
-if /i "%BOARD%"=="board_c" set "PC_GPU_LANE=C"
-if /i "%BOARD%"=="board_d" set "PC_GPU_LANE=D"
-if /i "%BOARD%"=="board_e" set "PC_GPU_LANE=E"
-if /i "%BOARD%"=="board_f" set "PC_GPU_LANE=F"
-if /i "%BOARD%"=="board_g" set "PC_GPU_LANE=G"
-if /i "%BOARD%"=="board_h" set "PC_GPU_LANE=H"
-if /i "%BOARD%"=="board_i" set "PC_GPU_LANE=I"
-if /i "%BOARD%"=="board_j" set "PC_GPU_LANE=J"
-if /i "%BOARD%"=="board_k" set "PC_GPU_LANE=K"
-if /i "%BOARD%"=="board_l" set "PC_GPU_LANE=L"
+if not defined PC_GPU_WAIT_SECONDS for /f %%W in ('node.exe "%TP%gpu_slots.js" agent-wait') do set "PC_GPU_WAIT_SECONDS=%%W"
+if not defined PC_GPU_WAIT_SECONDS (echo job refused: cannot read the agent GPU wait from facts.json & exit /b 14)
 if not defined CODEX_TEST_ROOT goto :setup
 set "B=%CODEX_TEST_ROOT%"
 set "R=%CODEX_TEST_ROOT%\repo"
@@ -104,6 +92,7 @@ set "PSW=powershell -NoProfile -ExecutionPolicy Bypass -File "%TP%work_issue.ps1
 set "COMMON=powershell -NoProfile -ExecutionPolicy Bypass -File "%TP%runner_common.ps1""
 set "CHECKS_OK=0"
 set "PC_RUNNER_HANDOFF_EXIT="
+set "PC_HANDOFF_DONE="
 rem The run's commit carries Ryan's git identity, as before.
 set "GIT_AUTHOR_NAME=Ryan Bailey"
 set "GIT_AUTHOR_EMAIL=rcbailey12@users.noreply.github.com"
@@ -126,9 +115,11 @@ rem (1194) Every tmo.bat step runs the canonical watchdog in tools_live: stop wh
 set "TLV="
 if not "%PC_RUNNER_TEST%"=="1" if exist "%ROOT%\tools_live\current.txt" set /p TLV=<"%ROOT%\tools_live\current.txt"
 if not "%PC_RUNNER_TEST%"=="1" if exist "%ROOT%\tools_live\" if not defined TLV (echo tools_live is installed but current.txt is blank; stopped >> "%O%\result.txt" & exit /b 14)
+set "PC_PREPARED_TOOLS_VERSION="
 if defined TLV (
   %COMMON% hashcheck "%O%" "%ROOT%\tools_live\%TLV%\pc" "%ROOT%\tools_live\%TLV%\hashes.txt" strict
   if errorlevel 1 exit /b 14
+  set "PC_PREPARED_TOOLS_VERSION=%TLV%"
 )
 %COMMON% model "%O%" "%CODEX_MODEL%" "%CODEX_MODEL%"
 %COMMON% wait "%O%"
@@ -144,8 +135,17 @@ if defined CODEX_FAST echo service tier requested, not proof Codex served it: pr
 if errorlevel 1 exit /b 14
 set "SPARSE="
 if defined CODEX_TEST_ROOT set "SPARSE=%CODEX_TEST_SPARSE%"
+if defined CODEX_SLOT_ATTEMPT set "OJ_SLOTS=1"
+if defined CODEX_SLOT_ATTEMPT set "OJ_SLOT_KIND=gpu"
 %COMMON% checkout "%R%" "%O%" "%BR%" "%SPARSE%"
 if errorlevel 1 exit /b 14
+if defined CODEX_SLOT_ATTEMPT (
+  set "R="
+  set /p R=<"%CODEX_SLOT_ATTEMPT%\slot_repo.txt"
+  if not defined R exit /b 14
+  call :slot_origin
+  if errorlevel 1 exit /b 14
+)
 pushd "%R%\.." || (
   %COMMON% finish "%O%" 14 "" "%PUSHMODE%" 0
   exit /b 14
@@ -180,16 +180,20 @@ set "TMO_ERR_LOG="
 set "TMO_COMPLETE_FILE=%O%\last.md"
 rem CODEX_CAP is a hard ceiling in seconds; STALL_MIN defaults to 30 in the watchdog.
 if not defined CODEX_CAP set "CODEX_CAP=21600"
-%COMMON% agent-run "%O%" codex_issue.bat
+rem Keep host startup errors too, without holding result.txt open during the phase.
+set "AGENT_GUARD_ERR=%PC_RUN_SCRATCH%\agent-supervisor.stderr"
+%COMMON% agent-run "%O%" codex_issue.bat 2> "%AGENT_GUARD_ERR%"
 set "AGENT_GUARD_EXIT=%ERRORLEVEL%"
 set "TMO_REPO="
 set "TMO_FATAL_PATTERN="
 set "TMO_OUT="
 set "TMO_LOG="
 set "TMO_COMPLETE_FILE="
-if not "%AGENT_GUARD_EXIT%"=="0" goto :probefail
-set /p CX=<"%O%\exit.txt" || goto :probefail
+if not "%AGENT_GUARD_EXIT%"=="0" goto :agentfail
+set "CX="
+set /p CX=<"%O%\exit.txt" || goto :agentfail
 echo codex exit %CX% >> "%O%\result.txt"
+if not "%CX%"=="0" if exist "%PC_RUN_SCRATCH%\gpu_failure_kind.txt" goto :probefail
 rem Codex has stopped, but this wrapper still holds the lane and issue. Use the same sandbox to hand back protected ACLs.
 if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" call :scratch_handoff
 rem Restore missing scratch before the Git guard can create an unowned directory for its spool.
@@ -253,6 +257,7 @@ if errorlevel 1 goto :guardfail
 set "SX=%ERRORLEVEL%"
 if "%SX%"=="7" goto :nochange
 if not "%SX%"=="0" goto :stopped
+if not defined PARTIAL copy /y "%O%\run_commit.txt" "%O%\rescue_commit.txt" >nul
 if defined USAGE_LIMIT if "%PUSHMODE%"=="real" (
   %COMMON% usage-draft-check "%O%" "%PB%"
   if errorlevel 1 goto :limitfinish
@@ -262,14 +267,14 @@ if errorlevel 1 goto :pushfail
 %PSW% confirm "%R%" "%O%" %PB% %PUSHMODE% >> "%O%\result.txt" 2>&1
 set "SX=%ERRORLEVEL%"
 if not "%SX%"=="0" goto :stopped
+if defined CODEX_SLOT_ATTEMPT call :slot_published
 if "%PUSHMODE%"=="dry" (echo dry run: push to %PB% would work, nothing pushed >> "%O%\result.txt") else (echo pushed %PB% >> "%O%\result.txt")
 if not defined PARTIAL if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" if exist "%O%\shots\" call :relayshots
-if not defined PARTIAL if "%CHECKS_OK%"=="1" call :scratch_handoff -RemoveScratch
 if defined USAGE_LIMIT goto :limitfinish
 %COMMON% finish "%O%" 0 "%PARTIAL%" "%PUSHMODE%" "%CHECKS_OK%" "%R%"
-if errorlevel 1 (popd & exit /b 14)
+set "FINISH_EXIT=%ERRORLEVEL%"
 popd
-exit /b 0
+exit /b %FINISH_EXIT%
 :pushfail
 set /p PRE=<"%O%\pre_commit.txt"
 git diff --binary --output="%O%\push_failed.patch" %PRE% HEAD
@@ -278,10 +283,10 @@ if errorlevel 1 (echo push failed, could not save patch. The checkout is kept. >
 popd
 exit /b 8
 :testfinish
-%COMMON% finish "%O%" 0 "" "%PUSHMODE%" 0
-if errorlevel 1 (popd & exit /b 14)
+%COMMON% finish "%O%" 0 "" "%PUSHMODE%" 0 "" fixture-complete
+set "FINISH_EXIT=%ERRORLEVEL%"
 popd
-exit /b 0
+exit /b %FINISH_EXIT%
 :stopped
 echo push stopped, the runner's check failed with code %SX%: read the lines above >> "%O%\result.txt"
 %COMMON% finish "%O%" "%SX%" "%PARTIAL%" "%PUSHMODE%" 0 "%R%"
@@ -299,7 +304,6 @@ popd
 exit /b 15
 :nochange
 echo Codex made no changes >> "%O%\result.txt"
-if not defined PARTIAL call :scratch_handoff -RemoveScratch
 %COMMON% finish "%O%" 7 "%PARTIAL%" "%PUSHMODE%" 0 "%R%"
 popd
 exit /b 7
@@ -328,6 +332,15 @@ popd
 exit /b 6
 :profilefail
 echo game profile check failed: nothing committed or pushed by the runner >> "%O%\result.txt"
+goto :probefail
+:agentfail
+echo agent phase did not return a verified exit receipt ^(supervisor exit %AGENT_GUARD_EXIT%^) >> "%O%\result.txt"
+%COMMON% agent-stop "%O%" "%AGENT_GUARD_ERR%"
+if errorlevel 1 (
+  echo agent tree could not be verified empty, leaving the run open >> "%O%\result.txt"
+  popd
+  exit /b 14
+)
 :probefail
 if defined PC_RUN_SCRATCH if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" call :scratch_handoff
 if exist "%R%\CODEX_TASK.md" move /y "%R%\CODEX_TASK.md" "%O%\CODEX_TASK.md" >> "%O%\result.txt" 2>&1
@@ -363,7 +376,7 @@ set "REVIEW_DIR_ARG="
 set /p REVIEW_EVIDENCE=<"%O%\review_evidence_path.txt"
 if defined REVIEW_EVIDENCE set REVIEW_DIR_ARG=--add-dir "%REVIEW_EVIDENCE%"
 if defined CODEX_TEST_ROOT if defined CODEX_TEST_AGENT goto :testagent
-call "%TP%tmo.bat" %CODEX_CAP% "%PROBE%" exec --ignore-user-config -c windows.sandbox=unelevated -m %CODEX_MODEL% -c model_reasoning_effort=%EFF% %CODEX_TIER_ARG% --approve-for-me --ephemeral --color never -C "%R%" %REVIEW_DIR_ARG% -o "%O%\last.md" "Read CODEX_TASK.md in this folder and do exactly what it says. Do not push." < nul > "%O%\log.txt" 2>&1
+call "%TP%tmo.bat" %CODEX_CAP% "%PROBE%" exec --ignore-user-config -c windows.sandbox=unelevated -c "shell_environment_policy.set.APPDATA='%APPDATA%'" -c "shell_environment_policy.set.LOCALAPPDATA='%LOCALAPPDATA%'" -c "shell_environment_policy.set.XDG_DATA_HOME='%APPDATA%'" -m %CODEX_MODEL% -c model_reasoning_effort=%EFF% %CODEX_TIER_ARG% --approve-for-me --ephemeral --color never -C "%R%" %REVIEW_DIR_ARG% -o "%O%\last.md" "Read CODEX_TASK.md in this folder and do exactly what it says. Do not push." < nul > "%O%\log.txt" 2>&1
 exit /b %ERRORLEVEL%
 :testagent
 call "%TP%tmo.bat" %CODEX_CAP% "%COMSPEC%" /d /s /c ""%CODEX_TEST_AGENT%"" > "%O%\log.txt" 2>&1
@@ -373,11 +386,20 @@ exit /b %ERRORLEVEL%
 if not "%PUSHMODE%"=="real" exit /b 0
 if "%PC_RUNNER_TEST%"=="1" exit /b 0
 if not defined PC_HANDOFF_SID exit /b 0
+if defined PC_HANDOFF_DONE exit /b 0
 if not exist "%PC_RUN_SCRATCH%\" exit /b 0
+set "PC_HANDOFF_DONE=1"
 setlocal
-rem The watchdog must not hold logs open inside the scratch its child is removing.
-if "%~1"=="-RemoveScratch" set "PC_STEP_SCRATCH_PARENT=%PC_RUN_TEMP%"
-call "%TP%tmo.bat" 300 "%APPDATA%\npm\codex.cmd" sandbox -- powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%TP%sandbox_handoff.ps1" "%O%" "%R%" "%PC_HANDOFF_SID%" -PcRoot "%ROOT%" -ScratchRoot "%PC_RUN_TEMP%" %~1 >> "%O%\result.txt" 2>&1
+if defined CODEX_SLOT_ATTEMPT (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%TP%jobs\opus_job_head.ps1" slotcheck "%CODEX_SLOT_ATTEMPT%" >> "%O%\result.txt" 2>&1
+  if errorlevel 1 (
+    endlocal
+    set "PC_RUNNER_HANDOFF_EXIT=1"
+    exit /b 0
+  )
+)
+set "TMO_STEP=scratch handoff"
+call "%TP%tmo.bat" 300 "%APPDATA%\npm\codex.cmd" sandbox -- powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%TP%sandbox_handoff.ps1" "%O%" "%R%" "%PC_HANDOFF_SID%" -PcRoot "%ROOT%" -ScratchRoot "%PC_RUN_TEMP%" >> "%O%\result.txt" 2>&1
 set "HANDOFF_EXIT=%ERRORLEVEL%"
 echo sandbox handoff exit %HANDOFF_EXIT% >> "%O%\result.txt"
 if not "%HANDOFF_EXIT%"=="0" echo WARNING: sandbox cleanup or ACL handoff incomplete, read the lines above >> "%O%\result.txt"
@@ -390,9 +412,26 @@ if not exist "%PC_RUN_SCRATCH%\" (
 )
 exit /b 0
 
+:slot_origin
+rem Keep origin pointing at the local mirror on disk, as the slot reset requires.
+rem Only this runner's Git processes route origin to GitHub for the normal publication checks.
+if not defined GIT_CONFIG_COUNT set "GIT_CONFIG_COUNT=0"
+set "GIT_CONFIG_KEY_%GIT_CONFIG_COUNT%=url.https://github.com/rcbailey12/voidsworn.insteadOf"
+set "GIT_CONFIG_VALUE_%GIT_CONFIG_COUNT%=%ROOT%\repo-mirror.git"
+set /a GIT_CONFIG_COUNT+=1 > nul
+exit /b %ERRORLEVEL%
+
+:slot_published
+%COMMON% slot-codex-published "%R%" "%O%" "%BR%" "%PB%"
+if errorlevel 1 echo WARNING: confirmed push could not be recorded in the local mirror; slot reset will keep unproven work >> "%O%\result.txt"
+exit /b 0
+
 :relayshots
+setlocal
+set "TMO_STEP=review picture relay"
 call "%TP%tmo.bat" 300 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%TP%relay_push.ps1" "codex-%BOARD%-%N%" "%O%\shots" results >> "%O%\result.txt" 2>&1
 if errorlevel 1 echo review pictures not relayed, kept locally >> "%O%\result.txt"
+endlocal
 exit /b 0
 
 :prepare_check_scratch

@@ -8,16 +8,22 @@ function savedResultsChanged(paths) {
     /^godot\/(?:rules|campaign)\/test\/saved\/.*\.(?:json|jsonl|txt)\.br$/.test(p));
 }
 
-function hasRulesChange(body) {
+function rulesChangeLine(body) {
   let fence = '';
   for (const line of (body || '').replace(/<!--[\s\S]*?(?:-->|$)/g, '').split(/\r?\n/)) {
     const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (match) {
       if (!fence) fence = match[1];
       else if (fence[0] === match[1][0] && match[1].length >= fence.length && !match[2].trim()) fence = '';
-    } else if (!fence && /^ {0,3}Rules change:[ \t]*\S/.test(line)) return true;
+    } else if (!fence && /^ {0,3}Rules change:[ \t]*\S/.test(line)) return line.trim();
   }
-  return false;
+  return '';
+}
+
+const hasRulesChange = body => Boolean(rulesChangeLine(body));
+function keepRulesChange(generated, previous) {
+  const line = rulesChangeLine(previous);
+  return line && !hasRulesChange(generated) ? line + '\n\n' + generated : generated;
 }
 
 function assess(pulls, repo, branch, sha, paths) {
@@ -36,6 +42,11 @@ function assess(pulls, repo, branch, sha, paths) {
 if (require.main === module) {
   const [repo, branch, sha, pullsFile, pathsFile] = process.argv.slice(2);
   try {
+    if (repo === '--keep-rules-change' && branch && sha && !pullsFile) {
+      const generated = fs.readFileSync(branch, 'utf8');
+      fs.writeFileSync(branch, keepRulesChange(generated, fs.readFileSync(sha, 'utf8')));
+      process.exit(0);
+    }
     if (!repo || !branch || !/^[0-9a-f]{40}$/.test(sha) || !pullsFile || !pathsFile) throw new Error('Expected repo, branch, full head SHA, PR JSON and NUL-delimited changed paths');
     const pulls = JSON.parse(fs.readFileSync(pullsFile, 'utf8'));
     const paths = fs.readFileSync(pathsFile, 'utf8').split('\0').filter(Boolean);
@@ -48,4 +59,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { assess, savedResultsChanged, hasRulesChange };
+module.exports = { assess, savedResultsChanged, hasRulesChange, keepRulesChange };

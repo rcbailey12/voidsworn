@@ -3,8 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 REM Voidsworn test watcher with a job queue: leave this window open.
 REM Old way still works: drop run.request (runs build\job.bat through run_smoke.bat).
 REM Queue: drop any NAME.bat into queue\ ; jobs run one at a time, oldest first, from build\ ;
-REM output goes to queue\logs\NAME.log with its exit code, and the job file moves to queue\done\ when it exits 0 or to
-REM queue\failed\ when it exits with any other code (issue 1194).
+REM output and status go to queue\logs. Known timeouts retry twice; exit 0 files as done, other exits as failed.
 set "WATCH_ROOT=%USERPROFILE%\Downloads\voidsworn_test"
 if /i "%~dp0"=="%WATCH_ROOT%\" goto root_watcher
 echo Start the PC root copy at "%WATCH_ROOT%\watcher.bat".
@@ -18,9 +17,12 @@ if not exist queue\failed mkdir queue\failed
 if not exist queue\logs mkdir queue\logs
 if not exist queue\running mkdir queue\running
 rem Only one watcher can open this queue lock for writing. The handle stays open for the loop.
-(call :watch) 9>"%~dp0queue\watcher.lock" || echo WARNING: could not lock queue\watcher.lock. Another watcher may be running.
-exit /b
+set "WATCH_ENTERED="
+(call :watch) 9>"%~dp0queue\watcher.lock"
+if not defined WATCH_ENTERED echo WARNING: could not lock queue\watcher.lock. Another watcher may be running.
+exit /b %ERRORLEVEL%
 :watch
+set "WATCH_ENTERED=1"
 rem On a mixed-version restart, refresh the common helper before either watcher tries startup recovery.
 if exist "queue\running\*.bat" (call :recovery_tools) else if exist "queue_b\running\*.bat" call :recovery_tools
 rem Lane B still serves queue_b from build_b. Startup opens only this watcher, so it must start its CPU sibling.
@@ -29,14 +31,16 @@ schtasks /query /tn "Voidsworn Janitor" >nul 2>&1 || echo WARNING: Voidsworn Jan
 set "OX_MINUTE="
 set "LP_MINUTE="
 set "TOOLS_BLOCKED_JOB="
+set "TOOLS_BLOCKED_TRIES=0"
 set "QUEUE_RECOVER=1"
+set "RECOVER_TRIES=0"
 echo Watching %cd% for run.request and queue\*.bat ... (close this window to stop)
 :loop
 cd /d "%~dp0"
 if not "%LP_MINUTE%"=="%time:~0,4%" call :lane_processes
 if defined QUEUE_RECOVER (
   call :recover
-  if errorlevel 1 goto idle_wait
+  if errorlevel 1 goto recover_wait
   set "QUEUE_RECOVER="
 )
 findstr /b /c:"GPU not cleared: paused by the Board" gpu_go.txt >nul 2>&1 && goto idle_wait
@@ -58,31 +62,47 @@ if not defined J goto idle
 call :refresh_tools
 if errorlevel 1 goto tools_blocked
 set "TOOLS_BLOCKED_JOB="
+set "TOOLS_BLOCKED_TRIES=0"
 cd /d "%~dp0"
 findstr /b /c:"GPU not cleared: paused by the Board" gpu_go.txt >nul 2>&1 && goto idle_wait
 goto claim_job
 :refresh_tools
-rem (1194) Between jobs, refresh the main queue's build\tools and the canonical tools_live copy that every tmo.bat uses.
+rem Prepare build tools and the canonical watchdog from the same main snapshot in one refresh.
 rem A busy or failed refresh keeps the copies it has; the log says why. Nothing here deletes a job's work.
 set "RF=%~dp0lane_tools_refresh.ps1"
 set "TLV="
 if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
-if defined TLV if exist "tools_live\%TLV%\pc\lane_tools_refresh.ps1" set "RF=%~dp0tools_live\%TLV%\pc\lane_tools_refresh.ps1"
-if exist "%RF%" powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build tools_live >> "queue\logs\tools_refresh.txt" 2>&1
-rem The version may have changed. Use the newly installed refresh script for build.
-set "TLV="
-if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
-if defined TLV if exist "tools_live\%TLV%\pc\lane_tools_refresh.ps1" set "RF=%~dp0tools_live\%TLV%\pc\lane_tools_refresh.ps1"
+if defined TLV if exist "tools_live\%TLV%\pc\lane_tools_refresh.ps1" (
+  findstr /l /c:"WithToolsLive" "tools_live\%TLV%\pc\lane_tools_refresh.ps1" >nul 2>&1
+  if not errorlevel 1 set "RF=%~dp0tools_live\%TLV%\pc\lane_tools_refresh.ps1"
+  if not exist "%~dp0lane_tools_refresh.ps1" set "RF=%~dp0tools_live\%TLV%\pc\lane_tools_refresh.ps1"
+)
+set "PC_PREPARED_TOOLS_VERSION="
+set "PC_QUEUE_TOOLS_PREPARED="
+set "PREP_TOOLS_FILE=%~dp0queue\prepare-tools.txt"
+type nul > "%PREP_TOOLS_FILE%"
 if exist "%RF%" (
-  powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build build >> "queue\logs\tools_refresh.txt" 2>&1
+  echo [%date% %time%] prepare tools refresh >> "queue\logs\tools_refresh.txt"
+  findstr /l /c:"WithToolsLive" "%RF%" >nul 2>&1
+  if errorlevel 1 (
+    rem Old helpers cannot prepare both copies at once. Refresh the watchdog first during the transition.
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build tools_live >> "queue\logs\tools_refresh.txt" 2>&1
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build build >> "queue\logs\tools_refresh.txt" 2>&1
+  ) else (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build build -WithToolsLive -PreparedToolsFile "%PREP_TOOLS_FILE%" >> "queue\logs\tools_refresh.txt" 2>&1
+  )
   if errorlevel 2 exit /b 1
 )
+set /p PC_PREPARED_TOOLS_VERSION=<"%PREP_TOOLS_FILE%"
+set "PC_QUEUE_TOOLS_PREPARED=1"
 if not exist "build\tools\pc\tmo.bat" exit /b 1
 exit /b 0
 :claim_job
 rem Keep an older interrupted job, and never run a file this watcher did not claim.
 if exist "queue\running\%J%" goto idle
-move /y "queue\%J%" "queue\running\%J%" >nul 2>&1 || goto idle
+call :queue_helper
+powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-start "%~dp0queue" "%J%"
+if errorlevel 1 goto claim_failed
 echo [%date% %time%] queue: %J% started
 set "TOOLS_COMMIT="
 set "TLV="
@@ -92,18 +112,21 @@ if not defined TOOLS_COMMIT set "TOOLS_COMMIT=unknown"
 if not defined TLV set "TLV=unknown"
 setlocal EnableDelayedExpansion
 >> "queue\logs\!J!.log" echo [%date% %time%] started, build tools=!TOOLS_COMMIT! tools_live=!TLV!
+if defined PC_PREPARED_TOOLS_VERSION >> "queue\logs\!J!.log" echo prepare tools refresh: build and tools_live; verified version=!PC_PREPARED_TOOLS_VERSION!
 endlocal
 set "JX=1"
 pushd build || goto file_result
+rem The watcher refreshed tools_live above. Do not fetch it again inside this queued job.
+setlocal
+set "JW_NO_REFRESH=1"
 "%ComSpec%" /d /c call "%~dp0queue\running\%J%" >> "%~dp0queue\logs\%J%.log" 2>&1
 set "JX=%ERRORLEVEL%"
+endlocal & set "JX=%JX%"
 popd
 :file_result
 cd /d "%~dp0"
-rem (1194) The exit code decides where the job file goes: 0 to queue\done, anything else to queue\failed.
-echo [%date% %time%] finished, exit %JX% >> "queue\logs\%J%.log"
-if "%JX%"=="0" (move /y "queue\running\%J%" "queue\done\%J%" >nul) else (move /y "queue\running\%J%" "queue\failed\%J%" >nul)
-if "%JX%"=="0" (echo [%date% %time%] queue: %J% finished) else (echo [%date% %time%] queue: %J% FAILED, exit %JX%, moved to queue\failed)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-finish "%~dp0queue" "%J%" "%JX%"
+if errorlevel 1 goto claim_failed
 :idle
 rem (1663) Overnight, about every 10 minutes while the queue is idle, tools_live's overnight_export.ps1 decides whether to
 rem queue one build\export refresh (its gates: 1 to 5 AM Central, gpu_go clear, 75 GB free, nothing running, main changed
@@ -117,11 +140,25 @@ if defined TLV if exist "tools_live\%TLV%\pc\overnight_export.ps1" powershell -N
 timeout /t 5 /nobreak >nul
 goto loop
 :tools_blocked
+if /i not "%J%"=="%TOOLS_BLOCKED_JOB%" set "TOOLS_BLOCKED_TRIES=0"
 if defined J if /i not "%J%"=="%TOOLS_BLOCKED_JOB%" >> "queue\logs\%J%.log" echo [%date% %time%] Not started: build tools restore failed or the tools are missing. See queue\logs\tools_refresh.txt.
 set "TOOLS_BLOCKED_JOB=%J%"
+set /a TOOLS_BLOCKED_TRIES+=1 >nul
+if %TOOLS_BLOCKED_TRIES% GEQ 13 (
+  echo Queue tools wait expired after 12 retries. Restart the watcher after restoring the tools.
+  exit /b 14
+)
 echo [%date% %time%] Queue held: build tools refresh could not leave usable tools. Retrying in 5 minutes. See queue\logs\tools_refresh.txt.
 powershell -NoProfile -Command "Start-Sleep -Seconds 300"
 goto loop
+:claim_failed
+echo Queue could not record the claim or verdict for %J%. Restart the watcher after checking the log.
+exit /b 14
+:recover_wait
+set /a RECOVER_TRIES+=1 >nul
+if %RECOVER_TRIES% LSS 5760 goto idle_wait
+echo Queue recovery wait expired after 8 hours. Running entries were left in place.
+exit /b 14
 :lane_processes
 set "LP_MINUTE=%time:~0,4%"
 set "LP=%~dp0lane_processes.ps1"
@@ -136,20 +173,23 @@ set "TLV="
 if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
 if defined TLV if exist "tools_live\%TLV%\pc\lane_tools_refresh.ps1" set "RF=%~dp0tools_live\%TLV%\pc\lane_tools_refresh.ps1"
 if defined TLV (
-  findstr /l /c:"function Recover-Queue(" "tools_live\%TLV%\pc\runner_common.ps1" >nul 2>&1
+  findstr /l /c:"function Start-QueueJob(" "tools_live\%TLV%\pc\runner_common.ps1" >nul 2>&1
   if not errorlevel 1 exit /b 0
 )
 if exist "%RF%" powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build tools_live -NoRotate >> "queue\logs\tools_refresh.txt" 2>&1
 exit /b 0
 :recover
 if not exist "queue\running\*.bat" exit /b 0
+call :queue_helper
+powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-recover "%~dp0queue"
+exit /b %ERRORLEVEL%
+:queue_helper
 set "RC_HELPER=%~dp0build\tools\pc\runner_common.ps1"
 if exist "%~dp0runner_common.ps1" set "RC_HELPER=%~dp0runner_common.ps1"
 set "TLV="
 if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
 if defined TLV (
-  findstr /l /c:"function Recover-Queue(" "tools_live\%TLV%\pc\runner_common.ps1" >nul 2>&1
+  findstr /l /c:"function Start-QueueJob(" "tools_live\%TLV%\pc\runner_common.ps1" >nul 2>&1
   if not errorlevel 1 set "RC_HELPER=%~dp0tools_live\%TLV%\pc\runner_common.ps1"
 )
-powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-recover "%~dp0queue"
-exit /b %ERRORLEVEL%
+exit /b 0

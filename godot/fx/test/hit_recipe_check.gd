@@ -26,6 +26,7 @@ const POOLS := preload("res://fx/fx_pool.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419: layer-split experiment switch (off by default)
 const FLOOK := preload("res://fx/faction_look.gd")
+const HT := preload("res://render/hull_table.gd")
 var failures := 0
 
 
@@ -42,13 +43,13 @@ func _check(ok: bool, message: String) -> void:
 		print("  ok  ", message)
 
 
-func _ship(world: Node3D, fx, id: String, cls: String, size: float, at: Vector3, faction := "deathless") -> void:
+func _ship(world: Node3D, fx, id: String, cls: String, size: float, at: Vector3, faction := "deathless", length := 12.0) -> void:
 	var r := Node3D.new()
 	world.add_child(r)
 	r.position = at
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
-	bm.size = Vector3(12, 3, 4)
+	bm.size = Vector3(length, 3, 4)
 	bm.subdivide_width = 11
 	bm.subdivide_height = 2
 	bm.subdivide_depth = 3
@@ -152,6 +153,7 @@ func _world(calm: bool) -> Array:
 func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	_ladder()
+	await _class_ladder()
 	var looks := [["battery", "turret", "voidsworn"], ["battery", "hbattery", "voidsworn"], ["lance", "lance", "voidsworn"],
 		["torp", "torp", "voidsworn"], ["bio", "bioplasma", "chorus"], ["gauss", "gauss", "deathless"], ["lance", "ion", "hegemony"],
 		["battery", "hturbo", "hegemony"], ["battery", "shard", "ithar"], ["torp", "htorp", "corsair"], ["torp", "startorp", "ithar"],
@@ -478,6 +480,75 @@ func _ladder() -> void:
 	var on_small: float = WEAP.ladder_px("macro", 2, {"gk": 1.0, "tk": WEAP.TARGET_K["small"]})
 	var on_cap: float = WEAP.ladder_px("macro", 2, {"gk": 1.0, "tk": WEAP.TARGET_K["capital"]})
 	_check(on_small < macro and macro < on_cap, "the target sizes the hit too")
+
+
+# Issue 2737: use the registered ship class and measured box length, not hand-fed hit multipliers.
+func _class_ladder() -> void:
+	var bands := {
+		"Squadron": "small", "Transport": "small", "Frigate": "small", "Destroyer": "small", "Cruiser": "cruiser",
+		"Carrier": "capital", "Battleship": "capital", "Dreadnought": "capital", "Super-dreadnought": "capital",
+		"Battle-barge": "capital", "Bio-titan": "capital", "Ark": "capital", "Tomb-ark": "capital",
+	}
+	_check(HT.CLS_LEN.keys().all(func(cls): return bands.has(cls)), "every drawn hull class has a ladder case")
+	var wf := _world(true)
+	var world: Node3D = wf[0]
+	var fx: FX = wf[1]
+	var hit := {"shield": 0, "hull": 9, "section": "mid", "crit": false}
+	var opts := {"weapon_id": "battery", "shots": [true], "hits": [hit]}
+	var w := WEAP.recipe_class("battery", "macro", WEAP.weapon_force("battery"))
+	var base := WEAP.ladder_px("macro", w, {})
+	var tables: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://campaign/data/campaign_tables.json"))
+	var variant: Dictionary = tables["tables"]["HULLS"]["d_harvester_t"]
+	var cases := []
+	for cls: String in bands:
+		var length := HT.craft_length() if cls == "Squadron" else HT.drawn_length("", cls)
+		cases.append([cls, cls, length, bands[cls]])
+	cases.append(["d_harvester_t", str(variant["cls"]), HT.drawn_length("d_harvester_t", str(variant["cls"])), "cruiser"])
+	cases.append(["scaled Battleship", "Battleship", 12.0, "capital"])
+	cases.append(["anonymous", "", 20.0, "cruiser"])
+	fx.dstate["hit_logging"] = true
+	for i in cases.size():
+		var test: Array = cases[i]
+		var id: String = test[0]
+		var cls: String = test[1]
+		var length: float = test[2]
+		var band: String = test[3]
+		var at := Vector3(float(i) * 45.0, 0, -30)
+		_ship(world, fx, id + "_gun", cls, 1.0, at + Vector3.BACK * 60.0, "voidsworn", length)
+		_ship(world, fx, id, cls, 1.0, at, "voidsworn", length)
+		fx.dstate["hit_log"] = []
+		fx.volley(id + "_gun", "battery", id, opts)
+		var ratio := _shell_flash_px(fx) / base
+		var expected := float(WEAP.GUN_K[band]) * float(WEAP.TARGET_K[band])
+		_check(is_equal_approx(ratio, expected), "%s at %.3f, same-class gun on target %.2f (want %.2f)" % [id, length, ratio, expected])
+		fx.dstate["hit_log"] = []
+		fx.standalone_hit(id, hit, at + Vector3.BACK * 60.0, false)
+		var single := _shell_flash_px(fx) / WEAP.ladder_px("auto", 1, {})
+		_check(is_equal_approx(single, float(WEAP.TARGET_K[band])), id + " standalone hit takes the target band")
+		if band == "capital" or cls == "Cruiser":
+			DEATH._core_flash(fx, at, length * 0.16, 70.0, Color.WHITE, null, Vector3.ZERO, fx.ship(id))
+			var key := "fbs|" + band
+			_check(fx.get_children().any(func(n): return n.get_meta("pic_key", "") == key and n.global_position == at),
+				id + " death core selects the " + band + " atlas")
+		if id == "Cruiser":
+			DEATH._core_gas_veil(fx, fx.ship(id), weakref(fx.ship(id).root), Vector3.ZERO, Vector3.ZERO)
+			_check(fx.get_children().any(func(n): return n.get_meta("pic_key", "") == "fb|cruiser|cool|" and n.global_position == at),
+				"Cruiser death veil selects the cruiser atlas")
+	fx.dstate["hit_log"] = []
+	fx.volley_at(Vector3.BACK * 30.0, "battery", Vector3.FORWARD * 30.0, opts)
+	_check(is_equal_approx(_shell_flash_px(fx), base), "effect-only volley has neutral gun and target factors")
+	_check(DEATH.atlas_band(17.9) == "small" and DEATH.atlas_band(18.0) == "cruiser"
+		and DEATH.atlas_band(30.0) == "capital", "effect-only pictures keep the length cutoffs")
+	fx.release()
+	world.queue_free()
+	await process_frame
+
+
+func _shell_flash_px(fx: FX) -> float:
+	for entry in fx.dstate["hit_log"]:
+		if entry["what"] == "flash" and entry["fam"] == "shell":
+			return float(entry["px"])
+	return 0.0
 
 
 # 3 and 4: lives and directions of one hit's matter

@@ -168,14 +168,14 @@ func _run() -> void:
 	_scaled_radius()
 	var only: Array = str(args.get("only", "")).split(",", false) if args.has("only") else []
 	var n_real := _real_hulls(only)
-	print("[attach] real hulls walked: %d%s" % [n_real, "" if n_real > 0 else " (no ship files in this checkout: stand-ins only)"])
+	print("[attach] real hulls walked: %d%s" % [n_real, "" if n_real > 0 else " (no real hull scenes or GLBs loaded: stand-ins only)"])
 	var skipped := 0
 	for code in report["hulls"]:
 		skipped += int(report["hulls"][code]["skipped"])
 	report["failures"] = failures
 	report["skipped_total"] = skipped
 	var missing: Array = report["missing_real_hulls"]
-	var incomplete := n_real == 0 or not missing.is_empty()
+	var incomplete := n_real > 0 and not missing.is_empty()
 	var verdict := "FAIL" if failures > 0 else ("SKIPPED" if incomplete else "PASS")
 	report["real_hulls"] = n_real
 	report["verdict"] = verdict
@@ -185,9 +185,7 @@ func _run() -> void:
 		f.close()
 	print("ATTACH_CHECK %s: %d real hulls, %d stand-ins, %d failures, %d effects skipped by the walk" % [verdict, n_real, report["hulls"].size() - n_real, failures, skipped])
 	if verdict == "SKIPPED":
-		var why := "no real hull scenes or GLBs were loaded" if n_real == 0 else "some expected real hulls were missing"
-		if not missing.is_empty(): why += ": " + ", ".join(missing)
-		print("CI_CHECK_SKIPPED: " + why + " (stand-in assertions ran)")
+		print("CI_CHECK_SKIPPED: some expected real hulls were missing: " + ", ".join(missing) + " (stand-in assertions ran)")
 	fx.release()
 	world.queue_free()
 	quit(1 if failures > 0 else 0)

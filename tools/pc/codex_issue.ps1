@@ -1,14 +1,18 @@
 # Prepare one job-board issue for Codex (called by codex_issue.bat). PowerShell 5.1.
 # Usage: codex_issue.ps1 run  <n> <repo folder>                holds the checkout lock around the batch run
+# Set CODEX_QUEUE_RUN to the Board's numbered dispatch. Automatic retries keep that number.
 # Usage: codex_issue.ps1 prep <n> <repo folder> <out folder>   writes CODEX_TASK.md, effort.txt, title.txt
 #        codex_issue.ps1 msg  <n> <repo folder> <out folder>   writes commit.txt from title.txt and Codex's last message
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 function Get-CodexStartHold([string]$Lane, [string]$PcRoot) {
+  $facts = Get-PcFacts
+  $floor = [int]$facts.ramFloorGb
+  if ($floor -lt 1) { throw 'facts.json has an invalid RAM floor' }
   $bytes = & node.exe -p "require('node:os').freemem()"
   if ($LASTEXITCODE -ne 0 -or "$bytes" -notmatch '^\d+$') { throw 'could not read free physical RAM' }
-  if ([long]$bytes -lt 6GB) { return "only $('{0:N1}' -f ([long]$bytes / 1GB)) GB of RAM free (need 6 GB)" }
-  if ($Lane -match '^[G-L]$') {
+  if ([long]$bytes -lt ($floor * 1GB)) { return "only $('{0:N1}' -f ([long]$bytes / 1GB)) GB of RAM free (need $floor GB)" }
+  if ($Lane -and $facts.lanes.waitForSolo.Contains($Lane)) {
     $claim = & node.exe (Join-Path $PSScriptRoot 'gpu_slots.js') solo-busy $PcRoot
     if ($LASTEXITCODE -ne 0 -or $claim -notin @('busy', 'clear')) { throw 'could not check the solo GPU claim' }
     if ($claim -eq 'busy') { return 'a solo GPU bench claim is active or waiting' }
@@ -18,19 +22,21 @@ function Wait-CodexLaneStart([string]$Lane, [string]$PcRoot) {
   # A launch waiting here has no claim or job status yet, so pause_all cannot see it. Check the pause before
   # every guard read, including the one after each wait, so a pending launch never starts work during a PC pause (Artoo, PR 2402).
   $logged = $false
+  $clock = [Diagnostics.Stopwatch]::StartNew()
   while ($true) {
     if (Cleanup-Paused $PcRoot) { throw 'the PC pause is active; no job claimed and no agent started' }
     $reason = Get-CodexStartHold $Lane $PcRoot
     if (-not $reason) { return }
+    if ($clock.Elapsed.TotalHours -ge 8) { throw "lane start wait expired after 8 hours ($reason)" }
     if (-not $logged) {
       Write-Host "Codex lane ${Lane}: waiting to start, $reason. Checking every 60 seconds."
       $logged = $true
     }
-    Start-Sleep -Seconds 60
+    Wait-RunnerTiming $(if ($reason -like 'only *') { 'free RAM' } else { 'solo GPU guard' }) 60000
   }
 }
 function Assert-CodexGpuRefusal([string]$Lane, [string]$PcRoot) {
-  if ($Lane -notmatch '^[G-L]$') { return }
+  if (-not $Lane -or -not (Get-PcFacts).lanes.codeOnly.Contains($Lane)) { return }
   $live = Join-Path $PcRoot 'tools_live'
   if (-not (Test-Path -LiteralPath $live)) { return }
   $pointer = Join-Path $live 'current.txt'
@@ -44,21 +50,101 @@ function Assert-CodexGpuRefusal([string]$Lane, [string]$PcRoot) {
   }
   throw "tools_live does not refuse GPU work for lane $Lane. Refresh tools_live from main before starting this lane."
 }
+function Invoke-LockedRunnerWithRetry($start, $issue, $laneId, $root, $repo, [ref]$slotAttempt) {
+  $jobDir = Join-Path $start.WorkingDirectory "issue-$issue"
+  $statusPath = Join-Path $jobDir 'status.json'
+  for ($tryNumber = 1; $tryNumber -le 3; $tryNumber++) {
+    if ($tryNumber -gt 1 -and $env:PC_RUNNER_TEST -ne '1') { Wait-CodexLaneStart $laneId $root }
+    $launch = [guid]::NewGuid().ToString('N')
+    $start.EnvironmentVariables['PC_CODEX_LAUNCH_ID'] = $launch
+    $start.EnvironmentVariables['PC_CODEX_ATTEMPT'] = [string]$tryNumber
+    $number = if ($tryNumber -eq 1) { $env:CODEX_QUEUE_RUN } else { '' }
+    $recover = {
+      try {
+        $record = Read $statusPath
+        if (-not $record) { return }
+        $state = $record | ConvertFrom-Json
+        if ($state.launch_id -cne $launch -or $state.status -notin @('running','failed','partial')) { return }
+        Complete-CodexFailedRun $repo $jobDir $state -Real:($env:PC_RUNNER_TEST -ne '1')
+      } catch { Write-Host "failed-run recovery stopped; checkout kept: $($_.Exception.Message)" }
+    }
+    $result = Invoke-LockedRunner $start $issue -QueueRun $number -After $recover
+    if (-not $result -or -not [IO.File]::Exists($statusPath)) { return $result }
+    $status = (Read $statusPath) | ConvertFrom-Json
+    if ($status.launch_id -cne $launch -or $status.status -ne 'failed' -or -not (Test-RetryKind $status.failure_kind)) { return $result }
+    if ($status.github.claimed) { Write-Host 'automatic retry stopped: GitHub claim release was not confirmed'; return $result }
+    if ($tryNumber -eq 3) { Write-Host "automatic retry limit reached: $($status.failure_kind)"; return $result }
+
+    # Release this attempt's warm slot before the next admission wait. Each retry gets its own receipt.
+    $previousSlot = $slotAttempt.Value
+    if ($previousSlot) {
+      if (Test-Path -LiteralPath (Join-Path $previousSlot 'slot.txt') -PathType Leaf) {
+        & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotrelease $previousSlot |
+          Tee-Object -FilePath (Join-Path $previousSlot 'release.txt') | Write-Host
+      }
+      $slotAttempt.Value = Join-Path $jobDir "slot-$([guid]::NewGuid().ToString('N'))"
+      $start.EnvironmentVariables['CODEX_SLOT_ATTEMPT'] = $slotAttempt.Value
+    }
+    Write-Host "requeued Codex issue #$issue after $($status.failure_kind) (retry $tryNumber of 2)"
+  }
+}
 $mode = $args[0]; $n = $args[1]; $repo = $args[2]; $out = $args[3]
+if ($mode -eq 'recover') {
+  # Dispatcher fallback when the wrapper itself crashed. Only a receipt from checkout can name the run.
+  $repo = [IO.Path]::GetFullPath($n).TrimEnd('\','/')
+  $laneRoot = Split-Path -Parent $repo
+  $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
+  if ((Split-Path -Leaf $repo) -ne 'repo' -or (Split-Path -Leaf $laneRoot) -notmatch '\Aboard(?:_[b-l])?\z' -or
+      (Split-Path -Parent $laneRoot) -ne $pcRoot) { throw 'recovery must name a Codex lane checkout' }
+  . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
+  $laneLock = Open-HeldLock "$repo.checkout.lock"
+  try {
+    $branch = @(Git @('-C',$repo,'symbolic-ref','--short','HEAD'))[0]
+    if ($gitExit -ne 0 -or $branch -cnotmatch '\Acodex/issue-([1-9][0-9]*)\z') { exit 0 }
+    $issue = $Matches[1]
+    $out = Join-Path $laneRoot "issue-$issue"
+    $record = Read (Join-Path $out 'status.json')
+    if (-not $record) { exit 0 }
+    $state = $record | ConvertFrom-Json
+    if ($state.branch -cne $branch -or $state.status -notin @('running','failed','partial')) { exit 0 }
+    $issueLock = Open-HeldLock (Issue-LockPath $issue)
+    $originalLockedIssue = $env:PC_RUNNER_LOCKED_ISSUE
+    try {
+      $env:PC_RUNNER_LOCKED_ISSUE = $issue
+      Complete-CodexFailedRun $repo $out $state -Real
+    } finally {
+      $env:PC_RUNNER_LOCKED_ISSUE = $originalLockedIssue
+      $issueLock.Dispose()
+    }
+  } finally { $laneLock.Dispose() }
+  exit 0
+}
 if ($mode -eq 'run') {
   if ($n -notmatch '^[1-9][0-9]*$') { Write-Host 'invalid job issue number; no agent started'; exit 14 }
   $lock = $null
+  $timingDir = $null
+  $timingScope = if ($env:PC_RUNNER_TEST -eq '1' -or $env:CODEX_TEST_ROOT) { 'fixture' } else { 'live' }
+  $attempt = $null
   try {
     $repo = [IO.Path]::GetFullPath($repo).TrimEnd('\','/')
     . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
+    $env:PC_RUN_TIMING_FILE = ''
+    $script:pendingRunnerTimings = [Collections.Generic.List[string]]::new()
+    $jobSpan = Start-RunnerTiming 'job' 'job'
     $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
-    if ($env:PC_RUNNER_TEST -ne '1') { Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $pcRoot 'work217/runner_settings.txt') }
+    $diskProof = if ($env:PC_RUNNER_TEST -ne '1') {
+      $diskSpan = Start-RunnerTiming 'launch disk check'
+      try { Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $pcRoot 'work217/runner_settings.txt') }
+      finally { Stop-RunnerTiming $diskSpan }
+    }
     $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($repo))
     Release-RunnerCheckoutDirectory $repo
     # Keep this file beside the checkout so moving or cloning repo cannot change the lock.
     # lane_tools_refresh.ps1 opens the same file, also without sharing.
     # Child processes inherit this handle, so the lock outlives this PowerShell while the batch still runs (Artoo, PR 1250).
     $lock = [IO.File]::Open("$repo.checkout.lock", 'OpenOrCreate', 'ReadWrite', [IO.FileShare]::Inheritable)
+    $resultDir = Join-Path ([IO.Path]::GetDirectoryName($repo)) "issue-$n"
+    $timingDir = Open-JobTiming $resultDir
     $runner = Join-Path $PSScriptRoot 'codex_issue.bat'
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = $env:COMSPEC
@@ -66,20 +152,35 @@ if ($mode -eq 'run') {
     $start.WorkingDirectory = [IO.Path]::GetDirectoryName($repo)
     $start.UseShellExecute = $false
     $start.EnvironmentVariables['CODEX_LOCKED_REPO'] = $args[2]
+    $start.EnvironmentVariables['PC_RUN_TIMING_FILE'] = [string]$env:PC_RUN_TIMING_FILE
+    $start.EnvironmentVariables['PC_PREPARED_DISK'] = [string]$diskProof
+    $start.EnvironmentVariables.Remove('CODEX_SLOT_ATTEMPT')
     $start.EnvironmentVariables['PC_HANDOFF_SID'] = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     # Wait under the lane lock, before any claim, checkout, model probe or agent starts.
     if ($env:PC_RUNNER_TEST -ne '1') {
-      $lane = if ($env:PC_GPU_LANE) { $env:PC_GPU_LANE } elseif ($env:BOARD -eq 'board_b') { 'B' } else { 'A' }
+      $lane = if ($env:CODEX_LANE) { $env:CODEX_LANE } elseif ($env:PC_GPU_LANE) { $env:PC_GPU_LANE } else { 'A' }
       Wait-CodexLaneStart $lane $pcRoot
       Assert-CodexGpuRefusal $lane $pcRoot
+      if ($lane -in @('A','B')) {
+        $attempt = Join-Path (Split-Path -Parent $repo) "issue-$n/slot-$([guid]::NewGuid().ToString('N'))"
+        $start.EnvironmentVariables['CODEX_SLOT_ATTEMPT'] = $attempt
+      }
     }
-    exit (Invoke-LockedRunner $start $n)
+    exit (Invoke-LockedRunnerWithRetry $start $n $lane $pcRoot $repo ([ref]$attempt))
   } catch {
     if (-not $lock) { Write-Host "job refused: cannot take the Codex checkout lock (lane busy or lock unavailable); no agent started" }
     else { Write-Host "job stopped: could not run codex_issue.bat ($($_.Exception.Message))" }
     exit 14
   } finally {
-    if ($lock) { $lock.Dispose() }
+    try {
+      if ($attempt -and (Test-Path -LiteralPath (Join-Path $attempt 'slot.txt') -PathType Leaf)) {
+        try {
+          & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotrelease $attempt |
+            Tee-Object -FilePath (Join-Path $attempt 'release.txt')
+        } catch { Write-Host "WARNING: GPU slot release failed: $($_.Exception.Message)" }
+      }
+      if ($timingDir) { Complete-JobTiming $timingDir $jobSpan $resultDir $timingScope }
+    } finally { if ($lock) { $lock.Dispose() } }
   }
 }
 $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -133,7 +234,11 @@ function Rewrite-ReportPaths([string]$text, [string]$repo, [string]$branch, [str
   return $text
 }
 
+. (Join-Path $PSScriptRoot 'runner_common.ps1') timing-library
+$helperSpan = if ($mode -in @('prep','msg')) { Start-RunnerTiming "codex-$mode" }
+try {
 if ($mode -eq 'prep') {
+  . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
   $i = Get-Content -LiteralPath (Join-Path $out 'validated_issue.json') -Raw | ConvertFrom-Json
   $state = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
   if ($i.number -ne $n -or $i.run -ne $state.run -or $state.instruction_run -ne $state.run -or $state.status -ne 'running') {
@@ -144,11 +249,12 @@ if ($mode -eq 'prep') {
   [IO.File]::WriteAllText($bodyFile, $body, $utf8)
   & (Join-Path $PSScriptRoot 'runner_common.ps1') base $repo $out $bodyFile
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  $tierBrief = (& (Join-Path $PSScriptRoot 'runner_common.ps1') tier-brief $repo $out $bodyFile) -join "`n"
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   $resume = ''; $rp = Join-Path $out 'resume.txt'
   if (Test-Path -LiteralPath $rp) { $resume = [IO.File]::ReadAllText($rp) }
-  $body = [string]$i.body
-  $effort = 'high'
-  if ($body -match '(?im)\bEffort \(Codex\):[ \t]*(xhigh|high|medium)\b') { $effort = $Matches[1].ToLower() }
+  $effort = Get-CodexFixedEffort $body
+  $gpuDefault = (Get-PcFacts).gpu.sharedSlots
   $godot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test\godot\Godot_v4.7.2-stable_win64_console.exe'
   $evidence = if ($i.review) { $i.review.rules } else { @"
 - Keep scratch output (logs, temp checks) in %TEMP%, not in this folder.
@@ -169,16 +275,16 @@ $resume
 
 Rules:
 - Do exactly what the job below asks. Change nothing else. Read the brief it names first.
-- Run only the checks named in the job's "Done when" line and the checks for the files you changed.
-  Godot, if a check needs it: $godot (use --headless).
+$tierBrief
+- Godot, if a check needs it: call tools\pc\tmo.bat <seconds> "$godot" --headless <arguments>.
 - No em dashes in anything you write. Plain words.
 - Do not push. Commit only a merge explicitly assigned in the Step one resume note above. The runner commits all other work after you finish.
 - Never edit anything under .github/workflows (the PC token has no workflow scope, so the push is refused): if CI needs a change, say exactly what in your report.
 - The runner handles Base and resume merges before you start unless Step one says otherwise. Do not run git merge except for the pinned follow-up merges named in that note. Report a missing base in your report.
-- GPU work must use tools/pc/tmo.bat <seconds> <exe> [args]. Shared capacity comes from Downloads\voidsworn_test\gpu_slots.json (default 2).
+- GPU work must use tools/pc/tmo.bat <seconds> <exe> [args]. Shared capacity comes from Downloads\voidsworn_test\gpu_slots.json (default $gpuDefault).
   Captures weigh 1, Blender weighs 2; set PC_GPU_WEIGHT=2 for other heavy bakes, or the Board's chosen weight;
   frame-time scripts take solo automatically. For a new timing script set PC_GPU_MODE=solo before calling tmo.bat.
-  gpu_go.txt must say GPU cleared. Lanes C to L are code only. Never launch GPU executables directly.
+  gpu_go.txt must say GPU cleared. Code-only lanes are listed in tools/pc/facts.json. Never launch GPU executables directly.
 $evidence
 $report
 
@@ -218,3 +324,4 @@ $body
   $msg = Rewrite-ReportPaths $msg $repo $branch (Profile-Root)
   [IO.File]::WriteAllText((Join-Path $out 'commit.txt'), $msg, $utf8)
 } else { Write-Host 'usage: codex_issue.ps1 prep|msg <n> <repo> <out>'; exit 2 }
+} finally { Stop-RunnerTiming $helperSpan }

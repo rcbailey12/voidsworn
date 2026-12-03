@@ -1,0 +1,38 @@
+{
+  "source_commit": "484c61b02a0c1d3f043a8621165f2ca5263f356a",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "07_prizes_B_R2.png",
+  "date": "2026-12-02T22:20:12Z",
+  "sources": [
+    {
+      "source_commit": "484c61b02a0c1d3f043a8621165f2ca5263f356a",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "sheet built"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    432,
+    720
+  ],
+  "strip_size": [
+    432,
+    98
+  ],
+  "strip_sha256": [
+    "cb07edb718443a53070c34c4d25dc9896148b74a174d5558370bb8af6f8d02c4"
+  ],
+  "stamp_template_sha256": "cb07edb718443a53070c34c4d25dc9896148b74a174d5558370bb8af6f8d02c4",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAbAAAABiCAIAAAC+rRHtAAABO0lEQVR4nO3UMQHAMAzAsKwY9uwaf5Y9YhgSBB9+3u8fAGaOCADLEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLMunwYARA4q5hhAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "53d42f99e03576906c2af61dfb0632b0228e08a8c723dfa9fd3a11e7acb7fb83"
+}

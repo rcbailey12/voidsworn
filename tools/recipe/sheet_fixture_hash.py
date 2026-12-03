@@ -1,12 +1,13 @@
 """Check the A16 seam fixture, or rebuild the fixture and its record together.
 
    python tools/recipe/sheet_fixture_hash.py --check
+   python tools/recipe/sheet_fixture_hash.py --files
    python tools/recipe/sheet_fixture_hash.py --bake BLENDER_EXE
    python tools/recipe/sheet_fixture_hash.py --bake BLENDER_EXE --out DIR
 
---out DIR bakes a fresh pair into DIR and leaves the committed fixture alone (issue 1174: CI bakes into its temp folder when
-the record is stale, then runs death_seam_check.gd on DIR/C19_51_unbaked.glb.gz). --check --quiet-stale exits 3, not 1,
-when the record is only stale, so CI can tell "rebake" from a broken record.
+--files lists the hashed paths, one per line, for CI's changed-file gate. --out DIR bakes a fresh pair into DIR and
+leaves the committed fixture alone. --check --quiet-stale exits 3, not 1, when the record is only stale, so CI can
+fail main on stale without treating it like a missing or unreadable record.
 
 The first record line, file list and Godot hull extract also feed death_seam_check.gd.
 The last line pins the exact gzip bytes used by the CI fixture check.
@@ -38,6 +39,8 @@ FILES = (
     'tools/blender/kits/shared/hardpoints.py',
     'tools/blender/kits/shared/turrets.py',
     'tools/recipe/gamedata.py',
+    'tools/recipe/paint_guard.py',
+    'tools/blender/kits/shared/contrast_pilot.py',
 )
 OUT = REPO / 'godot/fx/test/fixtures/C19_51_unbaked.sheet.txt'
 FIXTURE = OUT.with_name('C19_51_unbaked.glb.gz')
@@ -130,12 +133,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check', action='store_true')
+    mode.add_argument('--files', action='store_true', help='list the hashed input paths for CI')
     mode.add_argument('--bake', metavar='BLENDER_EXE')
     parser.add_argument('--out', metavar='DIR', help='with --bake: write the fresh pair here, not over the committed one')
     parser.add_argument('--quiet-stale', action='store_true', help='with --check: exit 3 when the record is only stale')
     args = parser.parse_args()
     if args.out and not args.bake:
         parser.error('--out goes with --bake')
+    if args.files:
+        print(*FILES, sep='\n')
+        return 0
     try:
         if args.check:
             check()

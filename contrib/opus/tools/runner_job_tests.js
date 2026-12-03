@@ -137,6 +137,16 @@ function Wait-After($expected) {
   } finally { $env:PC_WAIT_FOR = $oldWait; $env:PC_WAIT_RUN = $oldRun; $env:PC_WAIT_SECONDS = $oldSeconds }
 }
 $script:git = 'git'; if ($PSVersionTable.Platform -ne 'Unix') { $script:git = 'git.exe' }
+Init 'agent-supervisor-stderr'
+$stderr = Join-Path $out 'agent-supervisor.stderr'
+Put $stderr "fixture supervisor could not start the agent phase\npassword=fixture-secret"
+Shared @('agent-stop',$out,$stderr)
+$log = [IO.File]::ReadAllText((Join-Path $out 'result.txt'))
+Assert ($log.Contains('agent supervisor stderr: fixture supervisor could not start the agent phase')) 'supervisor stderr was lost'
+Assert ($log.Contains('[redacted credential line]') -and -not $log.Contains('fixture-secret')) 'supervisor stderr must be redacted'
+$state = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
+Assert ($state.status -eq 'running') 'agent-stop must leave final status to the runner'
+Pass 'agent-stop saves redacted supervisor startup errors before finish'
 $repo = New-Repo 'repo'
 Init 'normal'
 Announce
@@ -199,9 +209,10 @@ foreach ($case in @('first','existing-draft','ready-checkpoint')) {
   Pass ("usage-limit draft: " + $case)
 }
 $queue = Join-Path $root 'queue'
-foreach ($dir in @('running','failed','logs')) { $null = New-Item -ItemType Directory -Path (Join-Path $queue $dir) -Force }
+foreach ($dir in @('running','done','failed','logs')) { $null = New-Item -ItemType Directory -Path (Join-Path $queue $dir) -Force }
 $kept = Join-Path $root 'not-a-queue-job.bat'
 Put $kept 'outside'; Put (Join-Path $queue 'failed/dead.bat') 'old failure'; Put (Join-Path $queue 'running/dead.bat') 'interrupted'
+Put (Join-Path $queue 'dead.bat') 'other queued job'
 Put (Join-Path $queue 'running/keep.txt') 'not a job'
 Shared @('queue-recover',$queue)
 $moved = @(Get-ChildItem -LiteralPath (Join-Path $queue 'failed') -Filter 'dead.interrupted-*.bat')
@@ -217,12 +228,13 @@ Wait-After 14
 Pass 'failed publish still edits status and clears the label, but stops the chain'
 Init 'failed-checks'; Announce
 Put (Join-Path $out 'run_commit.txt') ('a' * 40); Put (Join-Path $out 'confirmed_commit.txt') ('a' * 40)
-Shared @('finish',$out,'0','','real','0')
+& $common finish $out '0' '' real '0'
+Assert ($LASTEXITCODE -eq 17) 'unverified finish must fail'
 $end = @(Calls | Where-Object { $_.method -eq 'PATCH' })[-1]
-Assert ($end.payload.body.Contains('Runner status: unverified') -and $end.payload.body.Contains('checks did not pass')) 'confirmed push with failed checks stays unverified publicly'
+Assert ($end.payload.body.Contains('Runner status: failed') -and $end.payload.body.Contains('checks did not pass')) 'confirmed push with failed checks fails publicly'
 Assert ((Calls)[-1].method -eq 'DELETE') 'unverified finish still clears the running label'
-Wait-After 0
-Pass 'a confirmed push with failed smoke stays unverified and releases the next job'
+Wait-After 14
+Pass 'a confirmed push with failed smoke is filed as failed and stops the next job'
 foreach ($case in @(
   @{ name = 'dry-push'; mode = 'dry'; confirmed = ('a' * 40) },
   @{ name = 'test-push'; mode = 'test'; confirmed = ('a' * 40) },
@@ -232,8 +244,10 @@ foreach ($case in @(
   Init $case.name
   Put (Join-Path $out 'run_commit.txt') ('a' * 40)
   Put (Join-Path $out 'confirmed_commit.txt') $case.confirmed
-  Shared @('finish',$out,'0','',$case.mode,'0')
-  Assert ((Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json).status -eq 'unverified') "expected unverified: $($case.name)"
+  & $common finish $out '0' '' $case.mode '0'
+  Assert ($LASTEXITCODE -eq 17) 'unverified finish must fail'
+  $record = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
+  Assert ($record.status -eq 'failed' -and $record.failure_kind -eq 'unverified') "expected failed/unverified: $($case.name)"
   Wait-After 14
 }
 Pass 'dry, test, missing and mismatched push confirmations do not release the next job'
@@ -919,15 +933,16 @@ Pass 'lanes C and D and Workhorse slots reuse sparse profiles, honor fixed field
 $slot = Join-Path $root 'continue/repo'
 Init 'continue-tip' 'work/issue-800'
 Shared @('checkout',$slot,$out,'work/issue-800','')
+$bodyFile = Join-Path $out 'issue_body.txt'; Put $bodyFile 'Base: main'
+Shared @('base',$slot,$out,$bodyFile)
 $log = [IO.File]::ReadAllText((Join-Path $out 'result.txt'))
 Assert ($log.Contains('continuing work/issue-800 from its earlier tip ${clean}')) "rerun starts from the earlier tip: $log"
 Assert ([IO.File]::ReadAllText((Join-Path $out 'base_commit.txt')).Trim() -eq '${clean}') 'base commit is the earlier tip'
 Assert ([IO.File]::ReadAllText((Join-Path $slot 'base.txt')) -eq "from base\n") 'the earlier run''s file is in the checkout'
-$parents = (& $script:git -C $slot rev-list --parents -n 1 HEAD) -split ' '
-Assert ($parents.Count -eq 3 -and $parents[1] -eq '${clean}' -and $parents[2] -eq '${main}') 'main is merged on top of the earlier tip'
+Assert ((& $script:git -C $slot rev-parse HEAD) -eq '${clean}') 'conflict-free Base: main did not move HEAD'
 $resume = [IO.File]::ReadAllText((Join-Path $out 'resume.txt'))
-Assert ($resume.Contains('Continued from the earlier tip of work/issue-800') -and $resume.Contains('merged origin/main')) "agent is told: $resume"
-Pass 'a rerun checks out the branch''s earlier tip and merges main on top'
+Assert ($resume.Contains('Continued from the earlier tip of work/issue-800') -and $resume.Contains('skipped the merge because there is no conflict')) "agent is told: $resume"
+Pass 'a conflict-free Base: main rerun starts on the earlier tip without a merge commit'
 # Base: main is already the pending merge. Prep must leave its index alone and put step one first.
 & $script:git -C $upstream update-ref refs/heads/work/issue-801 '${conflict}'
 $clashRepo = Join-Path $root 'continue-clash/repo'

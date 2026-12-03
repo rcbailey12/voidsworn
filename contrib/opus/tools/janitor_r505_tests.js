@@ -307,6 +307,7 @@ try {
   // A runner with a stub janitor and simulated readings takes the real blocking path repeatedly, then resumes.
   const runner = path.join(fixture, 'runner', 'runner_common.ps1');
   put(runner, fs.readFileSync(path.join(tools, 'runner_common.ps1')));
+  put(path.join(path.dirname(runner), 'facts.json'), fs.readFileSync(path.join(tools, 'facts.json')));
   put(path.join(path.dirname(runner), 'janitor.ps1'),
     'Write-Host "fixture janitor $args"\n' +
     'if (Test-Path -LiteralPath $env:R505_ALERT) { Write-Host "alert visible while waiting" }\n' +
@@ -347,7 +348,7 @@ if ($child -and -not $child.WaitForExit(15000)) { throw 'background janitor did 
   const version = 'acf6a005df69';
   const liveTools = path.join(root, 'tools_live', version, 'pc');
   const current = put(path.join(root, 'tools_live/current.txt'), `${version}\n`);
-  const janitorFiles = ['janitor.ps1', 'runner_common.ps1', 'janitor_salvage.ps1', 'janitor_neon.ps1', 'janitor_relay.ps1', 'disk_space.ps1'];
+  const janitorFiles = ['janitor.ps1', 'runner_common.ps1', 'janitor_salvage.ps1', 'janitor_neon.ps1', 'janitor_relay.ps1', 'disk_space.ps1', 'facts.json'];
   for (const name of janitorFiles) put(path.join(liveTools, name), fs.readFileSync(path.join(tools, name)));
   const background = (minutes, extra = {}) => completedBackground(() => ps(runner, ['space', out, settings, root, 'real'], {
     PC_TEST_SPACE_SEQUENCE_MB: '100000,100000', PC_TEST_SPACE_FREE_MB: '100000', PC_JANITOR_CAP_SECONDS: '0',

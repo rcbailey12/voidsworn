@@ -8,7 +8,10 @@ set "ROOT=%CD%\"
 set /p G=<"%ROOT%..\godot_path.txt"
 set "LOG=%USERPROFILE%\Downloads\voidsworn_test\a4\regen_log.txt"
 echo regen %date% %time% > "%LOG%"
-call tools\pc\tmo.bat 1100 "%G%" --headless --path "%ROOT%godot" --script res://render/build_assets.gd -- --repo "%ROOT%." --hi "%ROOT%..\enginetest\assets\hi" --env "%ROOT%..\enginetest\assets\env" --max-seconds 900 >> "%LOG%" 2>&1
+set "TMO_GODOT_PROOF=1"
+set "TMO_EXPECT="
+set "TMO_STEP=A4 refresh assets"
+call "%ROOT%tools\pc\tmo.bat" 1100 "%G%" --headless --path "%ROOT%godot" --script res://render/build_assets.gd -- --repo "%ROOT%." --hi "%ROOT%..\enginetest\assets\hi" --env "%ROOT%..\enginetest\assets\env" --max-seconds 900 >> "%LOG%" 2>&1
+set "CODE=%ERRORLEVEL%"
 type "%LOG%" | findstr /l /c:"[assets]" /c:"ERROR" /c:"out of time"
-endlocal
-exit /b
+endlocal & exit /b %CODE%

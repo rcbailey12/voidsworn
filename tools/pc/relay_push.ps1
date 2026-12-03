@@ -4,6 +4,7 @@
 # removes a checkout (relay_branch.txt "relay/pc-out-<job> <attempt folder name>").
 #   relay_push.bat <job> <attempt folder> [dry | leftovers | results]
 # results includes top-level media and result subfolders for the janitor's exact-file proof.
+# timing sends only timing.jsonl to the private board_logs relay branch.
 # leftovers adds only checkout_leftovers to an existing private relay. It checks that all other
 # attempt results are already there. For a custom location, pass the branch suffix as <job> and -TreePath to the ps1.
 # Sends out and out_* folders and the small text files at the attempt's top (status, done, logs). When the attempt is
@@ -98,10 +99,11 @@ function Assert-BackfillSource($parent) {
   }
 }
 
-if ($Mode -and $Mode -notin @('dry', 'leftovers', 'results')) { throw "the third argument may only be dry, leftovers or results, got: $Mode" }
+if ($Mode -and $Mode -notin @('dry', 'leftovers', 'results', 'timing')) { throw "the third argument may only be dry, leftovers, results or timing, got: $Mode" }
 $dry = $Mode -eq 'dry'
 $leftovers = $Mode -eq 'leftovers'
 $allResults = $Mode -eq 'results'
+$timing = $Mode -eq 'timing'
 if (($TreePath -or $ProvenTip) -and -not $leftovers) { throw 'TreePath and ProvenTip require leftovers mode' }
 if ($ProvenTip -and $ProvenTip -cnotmatch '\A[0-9a-f]{40}\z') { throw 'invalid proven relay tip' }
 if ($Job -notmatch '\A[A-Za-z0-9._-]{1,80}\z' -or $Job.Contains('..')) { throw "not a job name: $Job" }
@@ -119,6 +121,7 @@ while ($walk -and $walk.FullName.TrimEnd('\', '/').Length -gt $vt.Length) {
 if ((Get-Item -LiteralPath $vt -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "voidsworn_test itself is a link: $vt" }
 $leaf = $at.Name
 if ($leaf -notmatch '\A[A-Za-z0-9._-]+\z' -or $leaf -eq '..') { throw "not an attempt folder name: $leaf" }
+if ($timing -and ($Job -cne 'board_logs' -or $leaf -cnotmatch '\Atiming-[0-9a-f]{32}\z')) { throw 'invalid board timing folder' }
 if ($TreePath) {
   if ($TreePath -notmatch '\A[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*\z' -or $TreePath.Contains('..')) { throw "invalid relay tree folder: $TreePath" }
   $leaf = $TreePath
@@ -140,7 +143,12 @@ if (-not $leftovers -and ($at.Name -in $leftoverNames -or (Test-CheckoutRoot $at
   throw "not a results folder: $full"
 }
 foreach ($e in @($at.EnumerateFiles())) {
-  if ($leftovers) {
+  if ($timing) {
+    if ($e.Name -ceq 'timing.jsonl') {
+      if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'timing file is a link' }
+      $files.Add($e)
+    }
+  } elseif ($leftovers) {
     if ($ProvenTip) { continue }
     if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "a link in the results: $($e.FullName)" }
     $originals.Add($e)
@@ -150,7 +158,11 @@ foreach ($e in @($at.EnumerateFiles())) {
     } else { $files.Add($e) }
   }
 }
-if ($ProvenTip) { $roots = @($at.EnumerateDirectories('out_*')) }
+if ($timing) {
+  if ($files.Count -ne 1) { throw 'timing file missing' }
+  $roots = @()
+}
+elseif ($ProvenTip) { $roots = @($at.EnumerateDirectories('out_*')) }
 else {
   $top = @($at.EnumerateDirectories())
   foreach ($d in $top) {

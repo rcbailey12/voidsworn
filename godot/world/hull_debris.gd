@@ -24,6 +24,38 @@ static func gather(ships: Array) -> Array:
 		sources.append({"faction": faction, "surfs": surfaces})
 	return sources
 
+
+# Issue 2466: spread the renderer surface readbacks across frames during a sliced battle load.
+static func gather_sliced(ships: Array, checkpoint: Callable, budget_us := 12000) -> Array:
+	var sources: Array = []
+	var seen := {}
+	var slice_start := Time.get_ticks_usec()
+	for ship in ships:
+		if not is_instance_valid(ship): continue
+		var faction := str(ship.get("fac"))
+		if seen.has(faction): continue
+		var surfaces: Array = []
+		var inv: Transform3D = ship.global_transform.affine_inverse()
+		for node in ship.get("meshes"):
+			var mi := node as MeshInstance3D
+			if mi == null or mi.mesh == null: continue
+			for i in mi.mesh.get_surface_count():
+				if mi.mesh.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES: continue
+				if checkpoint.is_valid() and Time.get_ticks_usec() - slice_start >= budget_us:
+					if not await checkpoint.call():
+						return []
+					slice_start = Time.get_ticks_usec()
+					if not is_instance_valid(ship) or not is_instance_valid(mi) or mi.mesh == null or i >= mi.mesh.get_surface_count():
+						break
+				surfaces.append({"arrays": mi.mesh.surface_get_arrays(i), "xf": inv * mi.global_transform,
+					"mat": mi.get_active_material(i), "fmt": mi.mesh.surface_get_format(i)})
+			if not is_instance_valid(ship):
+				break
+		if surfaces.is_empty(): continue
+		seen[faction] = true
+		sources.append({"faction": faction, "surfs": surfaces})
+	return sources
+
 static func cut(sources: Array, abort: DEATH.CutAbort = null) -> Array:
 	var chunks: Array = []
 	for source in sources:

@@ -1,5 +1,5 @@
 # Refresh a lane's tools before its chain calls the runner. Windows PowerShell 5.1.
-# Issue 1194: -Build build refreshes the main queue's build\tools (the watcher runs it between jobs), and -Build tools_live
+# Issue 1194: -WithToolsLive refreshes a build and the watchdog from the same main fetch. -Build tools_live alone
 # installs the one canonical tools copy every job and every tmo.bat uses: Downloads\voidsworn_test\tools_live\<version>\
 # (a verified, never-edited copy of main's tools folder with its own hashes.txt) named by tools_live\current.txt.
 # A new version never touches a running job's copy. Old lane backups and old tools_live versions rotate instead of
@@ -11,7 +11,9 @@ param(
   [string]$Build,
   # R417 (Ryan, Nov 22 2026): -NoRotate installs or refreshes and deletes nothing (no old tools_live version, no old
   # backup), so a relayed install needs no new yes from him. The rotation then waits for a run without it.
-  [switch]$NoRotate
+  [switch]$NoRotate,
+  [switch]$WithToolsLive,
+  [string]$PreparedToolsFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,7 +24,7 @@ $liveTools = Join-Path $root "$Build\tools"
 $liveRoot = Join-Path $root 'tools_live'
 $keepBackups = 3
 # The watchdog, slot and step helper files a job runs; hashcheck strict stops a job when one differs (issue 1194).
-$hashedFiles = @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat', 'runner_common.ps1', 'jobs\opus_job_head.bat', 'jobs\opus_job_head.ps1')
+$hashedFiles = @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat', 'runner_common.ps1', 'facts.json', 'jobs\opus_job_head.bat', 'jobs\opus_job_head.ps1')
 $logPath = Join-Path $root 'lane_tools_refresh.txt'
 $sourceRoot = Join-Path $root 'lane_tools_source'
 $sourceRepo = Join-Path $sourceRoot 'main.git'
@@ -67,17 +69,22 @@ function Assert-IdleLane {
       throw "refused: cannot verify runner status at $file"
     }
     if ($state.status -eq 'running') {
-      # A record that still says running but was last written over a day ago, with no live process naming its issue
-      # number, is a run that died without closing its record (board_c issue-1194 and board_d issue-1180, Nov 19).
-      # It is skipped and left as it is. Unknown process list or any doubt still refuses. The number must stand alone
-      # (not inside a hex hash or a longer word), or a random process path refuses the swap (build_e, Nov 22).
-      $age = [DateTime]::UtcNow - (Get-Item -LiteralPath $file).LastWriteTimeUtc
+      # We hold the lane/slot lock. Fail closed when the process list is unavailable or still names the job.
+      # The issue number must stand alone, not inside a hex hash or longer word.
       $issueNo = [regex]::Match($file, 'issue-(\d+)').Groups[1].Value
-      if ($age.TotalHours -ge 24 -and $issueNo) {
+      if ($issueNo) {
         $commands = Get-RunningCommandLines
         if ($null -ne $commands -and
             -not @($commands | Where-Object { $_ -and $_ -match "(?<![0-9A-Za-z])$issueNo(?![0-9A-Za-z])" }).Count) {
-          Write-Step "skipped stale record (running, last written $([int]$age.TotalHours) h ago, no live process): $file"
+          Assert-PlainPath (Get-Item -LiteralPath $file -Force)
+          $state.status = 'failed'
+          $state | Add-Member reason 'runner ended without closing its status; no live process found' -Force
+          $state | Add-Member finished ([DateTime]::UtcNow.ToString('o')) -Force
+          # Keep the claim receipt for the next runner to reconcile. Never change GitHub from a tools refresh.
+          $tempStatus = "$file.$([guid]::NewGuid().ToString('N')).tmp"
+          [IO.File]::WriteAllText($tempStatus, ($state | ConvertTo-Json -Depth 12))
+          [IO.File]::Replace($tempStatus, $file, [NullString]::Value)
+          Write-Step "cleared stale running record (no live process): $file"
           continue
         }
       }
@@ -122,8 +129,19 @@ function Test-ToolsMatch([string]$Target, [string]$Source, $SourceFiles) {
   return $true
 }
 
+# The version being installed names its own guarded files (facts.json tools.hashed), so an older installer never writes
+# a manifest that leaves out a file the new version's hashcheck requires (Dec 3 2026: facts.json was missed that way).
+function Get-HashedFiles([string]$Version) {
+  $facts = Join-Path $Version 'pc\facts.json'
+  if (Test-Path -LiteralPath $facts -PathType Leaf) {
+    $list = @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($facts)) -ErrorAction Stop).tools.hashed)
+    if ($list.Count) { return $list }
+  }
+  return $hashedFiles
+}
+
 function Write-Hashes([string]$Version) {
-  $lines = foreach ($name in $hashedFiles) {
+  $lines = foreach ($name in (Get-HashedFiles $Version)) {
     $file = Join-Path $Version "pc\$name"
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
       if ($name -in @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js')) { throw "tools copy has no pc\$name" }
@@ -150,7 +168,7 @@ function Test-Hashes([string]$Version) {
     $listed += $name
   }
   # Every guarded file the version holds must be listed (a partial manifest is not a pass).
-  foreach ($name in $hashedFiles) {
+  foreach ($name in (Get-HashedFiles $Version)) {
     if ((Test-Path -LiteralPath (Join-Path $Version "pc\$name") -PathType Leaf) -and $listed -notcontains $name) { return $false }
   }
   return $count -ge 3
@@ -158,7 +176,7 @@ function Test-Hashes([string]$Version) {
 
 function Get-RunningCommandLines {
   # $null means unknown: then nothing is treated as unused.
-  try { return @(Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { [string]$_.CommandLine }) }
+  try { return ,@(Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { [string]$_.CommandLine }) }
   catch { return $null }
 }
 
@@ -344,6 +362,66 @@ function Move-LaneTools([string]$From, [string]$To) {
 $lock = $null
 $checkoutLock = $null
 $restoreFailed = $false
+function Get-ToolsSnapshot([string]$treePath) {
+  $tree = Invoke-SourceGit 'resolve tools tree' ($gitRepo + @('rev-parse', '--verify', "${commit}:$treePath"))
+  if ($tree -notmatch '^[0-9a-f]{40}$') { throw 'invalid origin/main tools tree' }
+  # Nov 30 2026 (exit 14 on every Codex run): git archive of the tools subtree never sees the root .gitattributes, so
+  # .bat and .cmd files came out LF. cmd mis-jumps labels in LF batch files (codex_issue.bat fell into :probefail
+  # after the agent). Snapshots are now CRLF-normalised and keyed '-crlf2' so an old snapshot is never reused
+  # (a first '-crlf' revision rewrote every file on 5.1).
+  $snapshot = Join-Path $sourceRoot "$tree-crlf2"
+  if (-not (Test-Path -LiteralPath $snapshot)) {
+    # Git archive fetches missing blobs for this tree in one batch from the promisor remote.
+    $export = Join-Path $sourceRoot "export-$([guid]::NewGuid().ToString('N'))"
+    $archive = "$export.zip"
+    $null = Invoke-SourceGit 'archive main tools' ($gitRepo + @('archive', '--format=zip', "--output=$archive", $tree))
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($archive, $export)
+    # Windows PowerShell 5.1 ignores -Include with -LiteralPath (Artoo, PR 2423): filter by extension, or binaries change.
+    foreach ($bat in @(Get-ChildItem -LiteralPath $export -Recurse -File | Where-Object { $_.Extension -in @('.bat', '.cmd') })) {
+      $bytes = [IO.File]::ReadAllBytes($bat.FullName)
+      $text = [Text.Encoding]::GetEncoding(28591).GetString($bytes)
+      $crlf = ($text -replace "`r`n", "`n") -replace "`n", "`r`n"
+      if ($crlf -cne $text) { [IO.File]::WriteAllBytes($bat.FullName, [Text.Encoding]::GetEncoding(28591).GetBytes($crlf)) }
+    }
+    [IO.Directory]::Move($export, $snapshot)
+    Write-Step "saved tools snapshot $tree"
+  }
+
+  return @{ Tree = $tree; Path = $snapshot }
+}
+
+function Install-LiveTools($tree, $snapshot, $sourceFiles) {
+  $null = [IO.Directory]::CreateDirectory($liveRoot)
+  Assert-PlainPath (Get-Item -LiteralPath $liveRoot -Force)
+  $version = $tree.Substring(0, 12)
+  $target = Join-Path $liveRoot $version
+  $verified = (Test-Path -LiteralPath $target) -and (Test-Hashes $target)
+  if ((Test-Path -LiteralPath $target) -and -not $verified) {
+    # An interrupted install: set it aside (never delete it) and install again.
+    $aside = Join-Path $liveRoot "$version-incomplete-$([guid]::NewGuid().ToString('N'))"
+    [IO.Directory]::Move($target, $aside)
+    Write-Step "set aside incomplete tools_live\$version as $aside"
+  }
+  if (-not (Test-Path -LiteralPath $target)) {
+    $staged = Join-Path $liveRoot "stage-$([guid]::NewGuid().ToString('N'))"
+    Copy-Tools $snapshot $staged 'copied main tools to the tools_live stage'
+    if (-not (Test-ToolsMatch $staged $snapshot $sourceFiles)) { throw 'staged tools_live copy failed verification' }
+    Write-Hashes $staged
+    [IO.Directory]::Move($staged, $target)
+    Write-Step "installed tools_live\$version from origin/main $commit"
+  }
+  if (-not $verified -and -not (Test-Hashes $target)) { throw "tools_live\$version does not match its hashes.txt" }
+  # current.txt flips in one rename, so a reader sees the old version or the new one, never half of either.
+  $previous = Switch-LivePointer (Join-Path $liveRoot 'current.txt') $version
+  if ($previous -ne $version) {
+    Write-Step "tools_live now uses $version (was $(if ($previous) { $previous } else { 'none' }))"
+  } else { Write-Step "tools_live already uses $version" }
+  if ($PreparedToolsFile) { [IO.File]::WriteAllText($PreparedToolsFile, $version + [Environment]::NewLine) }
+  if ($NoRotate) { Write-Step 'kept old tools_live versions: -NoRotate (R417)' }
+  else { try { Remove-OldLiveVersions $version } catch { Write-Step "kept old tools_live versions: $($_.Exception.Message)" } }
+}
+
 try {
   if ($seat -like 'board*') {
     $repo = Join-Path $root "$seat\repo"
@@ -432,64 +510,19 @@ try {
 
   # Codex installs tools\pc below tools; the workhorse runner sits directly in tools.
   $treePath = if ($Build -eq 'work217') { 'tools/pc' } else { 'tools' }
-  $tree = Invoke-SourceGit 'resolve tools tree' ($gitRepo + @('rev-parse', '--verify', "${commit}:$treePath"))
-  if ($tree -notmatch '^[0-9a-f]{40}$') { throw 'invalid origin/main tools tree' }
-  # Nov 30 2026 (exit 14 on every Codex run): git archive of the tools subtree never sees the root .gitattributes, so
-  # .bat and .cmd files came out LF. cmd mis-jumps labels in LF batch files (codex_issue.bat fell into :probefail
-  # after the agent). Snapshots are now CRLF-normalised and keyed '-crlf2' so an old snapshot is never reused
-  # (a first '-crlf' revision rewrote every file on 5.1).
-  $snapshot = Join-Path $sourceRoot "$tree-crlf2"
-  if (-not (Test-Path -LiteralPath $snapshot)) {
-    # Git archive fetches missing blobs for this tree in one batch from the promisor remote.
-    $export = Join-Path $sourceRoot "export-$([guid]::NewGuid().ToString('N'))"
-    $archive = "$export.zip"
-    $null = Invoke-SourceGit 'archive main tools' ($gitRepo + @('archive', '--format=zip', "--output=$archive", $tree))
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [IO.Compression.ZipFile]::ExtractToDirectory($archive, $export)
-    # Windows PowerShell 5.1 ignores -Include with -LiteralPath (Artoo, PR 2423): filter by extension, or binaries change.
-    foreach ($bat in @(Get-ChildItem -LiteralPath $export -Recurse -File | Where-Object { $_.Extension -in @('.bat', '.cmd') })) {
-      $bytes = [IO.File]::ReadAllBytes($bat.FullName)
-      $text = [Text.Encoding]::GetEncoding(28591).GetString($bytes)
-      $crlf = ($text -replace "`r`n", "`n") -replace "`n", "`r`n"
-      if ($crlf -cne $text) { [IO.File]::WriteAllBytes($bat.FullName, [Text.Encoding]::GetEncoding(28591).GetBytes($crlf)) }
-    }
-    [IO.Directory]::Move($export, $snapshot)
-    Write-Step "saved tools snapshot $tree"
-  }
-
+  $toolSnapshot = Get-ToolsSnapshot $treePath
+  $tree = $toolSnapshot.Tree; $snapshot = $toolSnapshot.Path
   $runner = if ($Build -eq 'work217') { 'work_issue.bat' } elseif ($seat -like 'board*') { 'pc\codex_issue.bat' } else { 'pc\tmo.bat' }
   if (-not (Test-Path -LiteralPath (Join-Path $snapshot $runner) -PathType Leaf)) { throw 'main tools snapshot has no lane runner' }
   $sourceFiles = @(Get-ToolFiles $snapshot)
 
-  if ($seat -eq 'tools_live') {
-    $null = [IO.Directory]::CreateDirectory($liveRoot)
-    Assert-PlainPath (Get-Item -LiteralPath $liveRoot -Force)
-    $version = $tree.Substring(0, 12)
-    $target = Join-Path $liveRoot $version
-    if ((Test-Path -LiteralPath $target) -and -not (Test-Hashes $target)) {
-      # An interrupted install: set it aside (never delete it) and install again.
-      $aside = Join-Path $liveRoot "$version-incomplete-$([guid]::NewGuid().ToString('N'))"
-      [IO.Directory]::Move($target, $aside)
-      Write-Step "set aside incomplete tools_live\$version as $aside"
-    }
-    if (-not (Test-Path -LiteralPath $target)) {
-      $staged = Join-Path $liveRoot "stage-$([guid]::NewGuid().ToString('N'))"
-      Copy-Tools $snapshot $staged 'copied main tools to the tools_live stage'
-      if (-not (Test-ToolsMatch $staged $snapshot $sourceFiles)) { throw 'staged tools_live copy failed verification' }
-      Write-Hashes $staged
-      [IO.Directory]::Move($staged, $target)
-      Write-Step "installed tools_live\$version from origin/main $commit"
-    }
-    if (-not (Test-Hashes $target)) { throw "tools_live\$version does not match its hashes.txt" }
-    # current.txt flips in one rename, so a reader sees the old version or the new one, never half of either.
-    $previous = Switch-LivePointer (Join-Path $liveRoot 'current.txt') $version
-    if ($previous -ne $version) {
-      Write-Step "tools_live now uses $version (was $(if ($previous) { $previous } else { 'none' }))"
-    } else { Write-Step "tools_live already uses $version" }
-    if ($NoRotate) { Write-Step 'kept old tools_live versions: -NoRotate (R417)' }
-    else { try { Remove-OldLiveVersions $version } catch { Write-Step "kept old tools_live versions: $($_.Exception.Message)" } }
-    exit 0
+  if ($WithToolsLive -and $Build -eq 'work217') {
+    $canonical = Get-ToolsSnapshot 'tools'
+    Install-LiveTools $canonical.Tree $canonical.Path @(Get-ToolFiles $canonical.Path)
+  } elseif ($seat -eq 'tools_live' -or $WithToolsLive) {
+    Install-LiveTools $tree $snapshot $sourceFiles
   }
+  if ($seat -eq 'tools_live') { exit 0 }
   if (Test-ToolsMatch $liveTools $snapshot $sourceFiles) {
     Assert-IdleLane
     Write-Step "tools already match origin/main $commit"

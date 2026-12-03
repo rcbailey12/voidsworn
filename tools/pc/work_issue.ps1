@@ -42,23 +42,48 @@ if ($mode -eq 'run') {
   }
   $start.EnvironmentVariables['WORK_LOCKED_REPO'] = $slotRepo
   $slotLock = $null
+  $timingDir = $null
+  $timingScope = if ($runMode -eq 'dryrun' -or $env:PC_RUNNER_TEST -eq '1') { 'fixture' } else { 'live' }
   try {
     . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
-    if ($runMode -ne 'dryrun' -and -not $test) {
-      $pcRoot = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
-      $settingsRoot = if ($env:WORK_ROOT) { $env:WORK_ROOT } else { Join-Path $pcRoot 'work217' }
-      Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $settingsRoot 'runner_settings.txt')
+    $env:PC_RUN_TIMING_FILE = ''
+    $script:pendingRunnerTimings = [Collections.Generic.List[string]]::new()
+    $jobSpan = Start-RunnerTiming 'job' 'job'
+    $pcRoot = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
+    $settingsRoot = if ($env:WORK_ROOT) { $env:WORK_ROOT } else { Join-Path $pcRoot 'work217' }
+    $diskProof = if ($runMode -ne 'dryrun' -and -not $test) {
+      $diskSpan = Start-RunnerTiming 'launch disk check'
+      try { Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $settingsRoot 'runner_settings.txt') }
+      finally { Stop-RunnerTiming $diskSpan }
     }
+    $start.EnvironmentVariables['PC_PREPARED_DISK'] = [string]$diskProof
     $full = [IO.Path]::GetFullPath($slotRepo).TrimEnd('\','/')
     $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($full))
     Release-RunnerCheckoutDirectory $full
     $start.WorkingDirectory = [IO.Path]::GetDirectoryName($full)
     try { $slotLock = Open-HeldLock "$full.checkout.lock" }
     catch [IO.IOException] { Write-Host 'job refused: workhorse slot busy or slot lock unavailable; no agent started'; exit 14 }
+    $jobDir = Join-Path $settingsRoot "$(if ($runMode -eq 'dryrun') { 'dryrun' } else { 'issue' })-$issue-$arm"
+    $timingDir = Open-JobTiming $jobDir
+    $start.EnvironmentVariables['PC_RUN_TIMING_FILE'] = [string]$env:PC_RUN_TIMING_FILE
     exit (Invoke-LockedRunner $start $issue)
   } catch { Write-Host "job refused: could not hold the issue lock and run work_issue.bat ($($_.Exception.Message))"; exit 14 }
-  finally { if ($slotLock) { $slotLock.Dispose() } }
+  finally {
+    try {
+      if ($timingDir) {
+        $resultDir = $null
+        try {
+          $latest = Read (Join-Path $jobDir 'latest.txt')
+          if ($latest -and (Split-Path -Parent ([IO.Path]::GetFullPath($latest))) -eq [IO.Path]::GetFullPath($jobDir) -and
+              (Split-Path -Leaf $latest) -match '\A\d{8}_\d{6}\z') { $resultDir = Join-Path $latest 'out' }
+        } catch { Write-Warning 'could not find the Workhorse timing summary folder' }
+        Complete-JobTiming $timingDir $jobSpan $resultDir $timingScope
+      }
+    } finally { if ($slotLock) { $slotLock.Dispose() } }
+  }
 }
+
+. (Join-Path $PSScriptRoot 'runner_common.ps1') timing-library
 
 function Start-Utf8InputProcess($start) {
   # Issue 1335: PowerShell 5.1 (.NET Framework) writes redirected stdin in [Console]::InputEncoding and emits its
@@ -263,7 +288,7 @@ function OpenAI-Agent($out, $repo, $exe, $model, $variant, [int]$cap) {
         Add-Content -LiteralPath (Join-Path $out 'result.txt') -Value 'rate limited, too little time left to resume' -Encoding UTF8
         return $code
       }
-      if ($env:PC_RUNNER_TEST -ne '1' -or $env:PC_TEST_OPENAI_NO_WAIT -ne '1') { Start-Sleep -Seconds $delay }
+      if ($env:PC_RUNNER_TEST -ne '1' -or $env:PC_TEST_OPENAI_NO_WAIT -ne '1') { Wait-RunnerTiming 'provider retry' ($delay * 1000) }
       $remaining = [int][Math]::Floor($cap - $timer.Elapsed.TotalSeconds)
       if ($remaining -lt 1) { return $code }
       $resumeArg = " --session $session"
@@ -271,6 +296,10 @@ function OpenAI-Agent($out, $repo, $exe, $model, $variant, [int]$cap) {
   } finally { $log.Dispose() }
 }
 
+$timedWorkModes = @('openai-agent','openai-key','openai-budget','openai-spend','prep','balance','keycheck',
+  'stats','msg','guard','mark-pre-agent','check-brief','head-changed','review-no-change','commit','confirm','disk')
+$helperSpan = if ($mode -in $timedWorkModes) { Start-RunnerTiming "work-$mode" }
+try {
 if ($mode -eq 'openai-agent') {
   . (Join-Path $PSScriptRoot 'runner_common.ps1') publication-library
   try { exit (OpenAI-Agent $args[1] $args[2] $args[3] $args[4] $args[5] $args[6]) }
@@ -302,7 +331,7 @@ function OpenAI-Lock($root) {
   $path = Join-Path $root 'openai_spend.txt'
   for ($attempt = 0; $attempt -lt 100; $attempt++) {
     try { return [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
-    catch [IO.IOException] { Start-Sleep -Milliseconds 100 }
+    catch [IO.IOException] { Wait-RunnerTiming 'spend ledger lock' 100 }
   }
   throw 'OpenAI spend ledger is busy; retry accounting before another run'
 }
@@ -530,6 +559,8 @@ if ($mode -eq 'prep') {
   [IO.File]::WriteAllText($bodyFile, [string]$i.body, $utf8)
   & (Join-Path $PSScriptRoot 'runner_common.ps1') base $repo $out $bodyFile
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  $tierBrief = (& (Join-Path $PSScriptRoot 'runner_common.ps1') tier-brief $repo $out $bodyFile) -join "`n"
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   $resume = Read-Txt (Join-Path $out 'resume.txt')
   $evidence = if ($i.review) { $i.review.rules } else { @"
 - Keep scratch output (logs, temp files) out of this folder, in the system temp folder.
@@ -553,7 +584,7 @@ $resume
 
 Rules:
 - Do exactly what the job below asks. Change nothing else. Read the brief it names first.
-- Run only the checks named in the job's "Done when" line and the checks for the files you changed.
+$tierBrief
 - No em dashes in anything you write. Plain words, plain ASCII.
 - Do not push. Commit only a merge explicitly assigned in the Step one resume note above. The runner commits all other work after you finish.
 - The runner handles Base and resume merges before you start unless Step one says otherwise. Do not run git merge except for the pinned follow-up merges named in that note. Report a missing base in your report.
@@ -573,8 +604,6 @@ Before you finish, check how your change reaches the rest of the game (the revie
 Put one line per item in your report with what you found.
 
 How to run things on this PC (Windows 10; your shell is Git Bash):
-- For changes in godot/rules or to rules tables, run rules and campaign parity (needs Godot):
-  cmd.exe //c "tools\\pc\\parity.bat nopause"
 - Godot 4 console exe: $godot
   Before any Godot run that loads scenes, UI or textures, import once: "$godot" --headless --path godot --import
 - Screenshots of the campaign UI: godot/campaign/test/r1_ui_shots.gd is a worked example of a script that builds a campaign
@@ -815,10 +844,8 @@ elseif ($mode -eq 'commit') {
   # Issue 889: check the exact PR body and the full report before truncation can hide a bad link.
   # Partial branches preserve interrupted work. A usage-limit draft uses fixed runner text, not this report.
   if (-not (Read-Txt (Join-Path $out 'partial.txt'))) {
-    foreach ($bodyName in @('last.md', 'commit.txt')) {
-      & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'review_evidence.ps1') check $repo (Join-Path $out $bodyName)
-      if ($LASTEXITCODE -ne 0) { Write-Host 'PR body refused: review picture evidence failed; work kept, nothing committed or pushed'; Pop-Location; exit 13 }
-    }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'review_evidence.ps1') check $repo (Join-Path $out 'last.md') (Join-Path $out 'commit.txt')
+    if ($LASTEXITCODE -ne 0) { Write-Host 'PR body refused: review picture evidence failed; work kept, nothing committed or pushed'; Pop-Location; exit 13 }
   }
   [IO.File]::WriteAllText((Join-Path $out 'pre_commit.txt'), $pre, [Text.Encoding]::ASCII)
   & git diff --cached --quiet 2>$null
@@ -846,9 +873,9 @@ elseif ($mode -eq 'commit') {
   if ($gx -ne 0) { Write-Host "push stopped: could not read branch $br on GitHub, the check failed; change kept as out\change.patch"; Save-Patch $out $pre; Pop-Location; exit 12 }
   if ($ls.Count) {
     $want = ($ls[0] -split '\s+')[0]
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'runner_common.ps1') fetch $repo $out "+refs/heads/${br}:refs/remotes/origin/runner-prev"
-    if ($LASTEXITCODE -ne 0) { Write-Host 'push stopped: earlier tip fetch failed after retries'; Save-Patch $out $pre; Pop-Location; exit 12 }
-    $old = Git-One rev-parse -q --verify 'refs/remotes/origin/runner-prev^{commit}'
+    # The preparation already copied the earlier tip. An origin move still cannot overwrite someone else's work.
+    # Check the exact object locally and fail closed on a cache miss. The next prepare will fetch the latest tip.
+    $old = if ($want -cmatch '\A[0-9a-f]{40,64}\z') { Git-One rev-parse -q --verify "${want}^{commit}" }
     if (-not $old) { Write-Host "push stopped: could not fetch the earlier tip $want of $br, the check failed; change kept as out\change.patch"; Save-Patch $out $pre; Pop-Location; exit 12 }
   }
   [IO.File]::WriteAllText((Join-Path $out 'prev_tip.txt'), $old, [Text.Encoding]::ASCII)
@@ -962,6 +989,16 @@ elseif ($mode -eq 'confirm') {
   }
   Write-Host "pushed diff checked: GitHub's $br ($($remote.Substring(0, 9))) carries exactly out\diffstat.txt ($($num.Count) files)"
   [IO.File]::WriteAllText((Join-Path $out 'confirmed_commit.txt'), $remote, [Text.Encoding]::ASCII)
+  if ($env:PC_RUNNER_LOCKED_ISSUE -and [IO.Path]::GetFileName($repo) -ceq 'repo') {
+    # Save the externally confirmed object for the next prepare, even if GitHub drops the branch after a merge.
+    try {
+      $receipt = Join-Path (Split-Path -Parent $repo) 'repo.published-tip.txt'
+      $file = Get-Item -LiteralPath $receipt -Force -ErrorAction SilentlyContinue
+      if ($file -and ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint))) { throw 'publication receipt is not a plain file' }
+      [IO.File]::WriteAllText($receipt, $remote, [Text.Encoding]::ASCII)
+    }
+    catch { Write-Host "WARNING: next prepare may keep this checkout: $($_.Exception.Message)" }
+  }
   Pop-Location; exit 0
 }
 elseif ($mode -eq 'disk') {
@@ -978,3 +1015,4 @@ elseif ($mode -eq 'disk') {
   exit 0
 }
 else { Write-Host 'usage: work_issue.ps1 prep|balance|keycheck|lasttext|stats|msg|guard|commit|confirm|disk ...'; exit 2 }
+} finally { Stop-RunnerTiming $helperSpan }

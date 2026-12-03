@@ -9,7 +9,7 @@
 //   node contrib/opus/tools/stale_work_tests.js                                tests
 //
 // Rules (each one a list in the report):
-//   1 job branch, no PR: a branch that auto_pr.yml's own patterns cover, whose tip commit is the head of no pull request
+//   1 job branch, no PR: a branch that auto_pr's branch policy covers (tools/ci/plan.js routes), whose tip commit is the head of no pull request
 //     on that branch in any state, with a tip dated 15 minutes to 14 days ago (REST exposes commit time, not push time).
 //     Live mode confirms the tip is ahead of the default branch before reporting or dispatching it.
 //   2 partial runs: <branch>-partial older than 24 hours whose full branch does not contain the partial tip.
@@ -25,7 +25,10 @@ const HOUR = 3600e3;
 const SEAT_PREFIX = /^(codex|work|opus|muse|neon|claude|deepseek|sonnet)\//;
 const JOB_LABELS = ['codex', 'opus', 'muse', 'neon', 'deepseek', 'sonnet'];
 
+// Since issue 2787 auto_pr.yml only has a static push envelope and tools/ci/plan.js owns the branch policy; read it there.
+const PLAN_POLICY = 'plan.js';
 function branchPatterns(yml) {
+  if (/plan\.js owns branch policy/.test(yml)) return [PLAN_POLICY];
   const block = /^on:\n  push:\n    branches:\n((?:      [^\n]*\n|\s*#[^\n]*\n)*)/m.exec(yml.replace(/\r\n/g, '\n'));
   if (!block) throw new Error('auto_pr.yml: no on.push.branches list');
   return [...block[1].matchAll(/^      - '([^']+)'/gm)].map(m => m[1]);
@@ -36,6 +39,7 @@ function globRe(glob) {
 }
 // GitHub's filter rules: read in order, the last pattern that matches decides.
 function covered(patterns, branch) {
+  if (patterns.length === 1 && patterns[0] === PLAN_POLICY) return require('../../../tools/ci/plan.js').routes(branch).auto_pr;
   let on = false;
   for (const p of patterns) {
     const neg = p.startsWith('!');

@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
-const { trustTexts, runBlock } = require('./workflow_patch_fixture');
+const { trustTexts, runBlock, PLAN_COMMAND } = require('./workflow_patch_fixture');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const SCRIPT = path.join(ROOT, 'godot/tools/ci/run_checks.sh');
@@ -32,14 +32,15 @@ const scriptOf = l => l.split('|')[1];
 const stepLines = headless.filter(l => l.split('|')[2].startsWith('step:')).map(scriptOf);
 assert.ok(headless.length > 50, 'godot_checks.txt has fewer headless lines than expected');
 
-// The workflow's shard count, read from its matrix, so a change there is exercised here.
+// The rollout switches from a literal matrix to the planner's matrix. Verify timing coverage either way.
 const wf = trustTexts().get('checks.yml');
+const dynamic = wf.includes(PLAN_COMMAND);
 const m = /shard: \[([0-9, ]+)\]/.exec(wf);
-assert.ok(m, 'checks.yml godot-game has no shard matrix');
-const shards = m[1].split(',').map(s => Number(s.trim()));
+const shards = dynamic ? JSON.parse(require('../../../tools/ci/plan').makePlan({ main: true }).outputs.game_shards)
+  : m[1].split(',').map(s => Number(s.trim()));
 const wfCount = shards.length;
 assert.deepEqual(shards, Array.from({ length: wfCount }, (_, i) => i + 1), 'the matrix must list shards 1 to n');
-assert.ok(new RegExp('SHARD: \\$\\{\\{ matrix\\.shard \\}\\}/' + wfCount).test(wf), 'the list step must pass SHARD=<shard>/' + wfCount);
+if (!dynamic) assert.ok(new RegExp('SHARD: \\$\\{\\{ matrix\\.shard \\}\\}/' + wfCount).test(wf), 'the list step must pass SHARD=<shard>/' + wfCount);
 
 function cover(n, extra) {
   const seen = new Map();
@@ -110,7 +111,7 @@ for (const file of unionFiles) {
 const conflictLeft = treeCommit(['ordinary.txt'], 'left', base);
 const conflictRight = treeCommit(['ordinary.txt'], 'right', base);
 assert.match(fixtureGit(1, 'merge-tree', '--write-tree', conflictLeft, conflictRight), /CONFLICT.*ordinary\.txt/);
-{
+if (!dynamic) {
   // Execute the proposed changes job against real refs, including one that is
   // behind main rather than exactly at its tip.
   const step = runBlock(wf, '- name: Docs only, or code too?', 10);
@@ -126,6 +127,11 @@ assert.match(fixtureGit(1, 'merge-tree', '--write-tree', conflictLeft, conflictR
   fs.writeFileSync(path.join(mergeFixture, '.github/workflows/checks.yml'), wf);
   for (const name of ['docs_only.js', 'pr_checks.js', 'select_checks.js']) {
     fs.copyFileSync(path.join(ROOT, 'tools/ci', name), path.join(mergeFixture, 'tools/ci', name));
+  }
+  fs.mkdirSync(path.join(mergeFixture, 'contrib/opus/tools'), { recursive: true });
+  for (const name of ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint', 'board_logs']) {
+    const file = 'contrib/opus/tools/' + name + '.js';
+    fs.copyFileSync(path.join(ROOT, file), path.join(mergeFixture, file));
   }
   const repo = 'fixture/game', branch = 'codex/issue-2179';
   const prFile = path.join(tmp, 'pulls-fixture.json');
@@ -154,11 +160,11 @@ assert.match(fixtureGit(1, 'merge-tree', '--write-tree', conflictLeft, conflictR
   classify(conflictRight, 'refs/heads/main', 0, '', 'true', /Running on main/);
   // Issue 2383: the plan lines come from tools/ci/select_checks.js on the merge-base diff.
   const tools = 'opus_job_head_tests,runner_cleanup_tests,opus_job_slots_tests,janitor_free_space_1739_tests,janitor_r455_tests,runner_job_tests';
-  const bookkeeping = ',memory_lint_tests,doc_check_tests,seat_facts_tests,retired_names_lint';
+  const bookkeeping = ',seat_facts_tests,retired_names_lint';
   const docsPlan = 'rules=false\nskip_rows=' + tools + ',r1_tests,naming_lint_game';
   classify(base, branchRef, 0, base, 'false', /Nothing ahead/, 'rules=false\nskip_rows=');
   classify(docs, branchRef, 0, docs, 'false', /Docs-only change/, docsPlan + bookkeeping);
-  classify(findings, branchRef, 0, findings, 'false', /bookkeeping checks run: contrib\/opus\/FINDINGS\.md[^]*Docs-only change/, docsPlan);
+  classify(findings, branchRef, 0, findings, 'false', /seat_facts_tests run: contrib\/opus\/FINDINGS\.md[^]*Docs-only change/, docsPlan + ',retired_names_lint');
   classify(left, branchRef, 0, left, 'true', /rules jobs skipped[^]*Code changed/, 'rules=false\nskip_rows=' + tools + ',r1_tests' + bookkeeping);
   classify(conflictLeft, branchRef, 1, '', '', /CONFLICT.*ordinary\.txt/);
 }
@@ -380,10 +386,12 @@ if [ "$PROOF_ID" = second ]; then echo 'SCRIPT ERROR: fixture failed'; fi
 `, { mode: 0o755 });
   const sentinel = path.join(shared, 'unrelated.txt');
   fs.writeFileSync(sentinel, 'keep');
-  const [pass, fail] = await overlap(shared, [shellPath(path.join(ci, 'run_checks.sh'))], {
+  const env = {
     ...process.env, ...unusablePrimary, TMPDIR: shared, SHARD: '1/1', GODOT_CHECKS_PLAN: '0', GODOT_CHECKS_PLAN_EDIT: '',
     GODOT_CHECKS_TIMES: '', GODOT_CHECKS_BUDGET: '60', GODOT: shellPath(stub), PROOF_ENGINE_TEMP: shellPath(engineTemp),
-  });
+  };
+  const runner = shellPath(path.join(ci, 'run_checks.sh'));
+  const [pass, fail] = await overlap(shared, [runner], { ...env, GITHUB_REF: 'refs/heads/codex/issue-2788' });
   assert.equal(pass.status, 0, pass.out);
   assert.match(pass.out, /: SKIPPED \(\d+ s\): no real fixture was available/);
   assert.match(pass.out, /^PASS: 0 headless Godot checks passed; 1 skipped\./m);
@@ -400,6 +408,16 @@ if [ "$PROOF_ID" = second ]; then echo 'SCRIPT ERROR: fixture failed'; fi
   assert.match(fs.readFileSync(path.join(work, 'logs', name + '.log'), 'utf8'), /SCRIPT ERROR: fixture failed/);
   assert.equal(fs.readFileSync(path.join(work, 'xdg', name, 'proof.txt'), 'utf8').trim(), 'profile proof');
   assert.deepEqual(fs.readdirSync(engineTemp), [], 'only the temporary onboarding aliases are removed on both exits');
+
+  const releasedGate = fs.mkdtempSync(path.join(tmp, 'released-gate-'));
+  fs.writeFileSync(path.join(releasedGate, 'release'), '');
+  const main = shell([runner], { ...env, PROOF_GATE: shellPath(releasedGate), PROOF_ID: 'main', GITHUB_REF: 'refs/heads/main' });
+  assert.equal(main.status, 1, main.out);
+  assert.match(main.out, /: FAIL \(skipped on main, \d+ s\): no real fixture was available/);
+  assert.match(main.out, /^FAIL: 1 Godot check\(s\) failed\./m);
+  assert.match(fs.readFileSync(path.join(scratchRoot(main, 'scratch kept'), 'godot_checks/logs', name + '.log'), 'utf8'),
+    /CI_CHECK_SKIPPED: no real fixture was available/);
+  console.log('PASS godot_shard_tests: a reported skip warns on a PR and fails on main');
 }
 
 verifyConcurrentScratch().then(() => {
