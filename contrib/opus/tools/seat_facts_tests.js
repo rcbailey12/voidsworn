@@ -4,19 +4,19 @@
 // tooling or the newer ruling contradicts:
 //   A. the Codex build model named in a doc differs from the one pin (CODEX_MODEL in tools/pc/codex_issue.bat);
 //   B. a Codex lane count, or the code-only lane range, differs from the lanes codex_issue.bat knows;
-//   C. LOOP.md holds more than LATEST_CAP LATEST lines (RULEBOOK 0.10 target is about 15);
+//   C. LOOP.md or a LATEST file does not follow the Board log format;
 //   D. a line in LOOP.md "The seats" holds a seat OFF or paused "until"/"reset"/"refresh" a date that has passed;
 //   E. a FINDINGS row from R281 on says it overrides, replaces or supersedes R<n>, and R<n>'s status cell does
 //      not say SUPERSEDED (RULEBOOK 0.10), so the memory lint's superseded-citation check stays blind;
 //   F. a branch prefix that auto_pr.yml opens PRs for is missing from RULEBOOK 2.4, or a seat label named in
 //      AGENTS.md is missing from the job template's Owner line.
-// Text inside double quotes is skipped (Ryan's words are history, not a claim). LATEST lines are dated history
-// and skipped by A and B. Usage: node seat_facts_tests.js   (VS_ROOT=<repo> and VS_TODAY=YYYY-MM-DD optional)
+// Text inside double quotes is skipped (Ryan's words are history, not a claim). LATEST files are dated history
+// and not scanned by A and B. Usage: node seat_facts_tests.js   (VS_ROOT=<repo> and VS_TODAY=YYYY-MM-DD optional)
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const LATEST_CAP = 25;
+const { LOOP, readRulings, readLatest, readLoopTemplate, renderLoop } = require('./board_logs');
 const OVERRIDE_FROM = 281;
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 const WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
@@ -27,7 +27,7 @@ const listMd = (root, dir) => { const d = path.join(root, dir); return fs.exists
 const unquote = text => text.replace(/"[^"]*"/g, m => m.replace(/[^\n]/g, ' '));
 
 function scannedDocs(root) {
-  const files = ['AGENTS.md', 'CLAUDE.md', 'HANDOFF.md', 'GLOSSARY.md', 'docs/RULEBOOK.md', 'contrib/opus/LOOP.md',
+  const files = ['AGENTS.md', 'CLAUDE.md', 'HANDOFF.md', 'GLOSSARY.md', 'docs/RULEBOOK.md', LOOP,
     ...listMd(root, '.claude/rules'), ...listMd(root, 'docs/playbooks')];
   const skills = path.join(root, '.agents/skills');
   if (fs.existsSync(skills)) for (const s of fs.readdirSync(skills).sort()) {
@@ -44,17 +44,12 @@ function toolingFacts(root) {
   return { model: pin ? pin[1] : null, family: pin ? pin[2].toLowerCase() : null, lanes, codeOnly };
 }
 
-// LOOP.md lines that are dated history (LATEST lines) are not claims about today. Both bulleted
-// ("- LATEST", "* LATEST") and unbulleted ("LATEST ...") lines count; origin/main writes the newest ones unbulleted.
-const isHistoryLine = (file, line) => file === 'contrib/opus/LOOP.md' && /^\s*(?:[-*]\s+)?LATEST\b/i.test(line);
-
 function checkModelsAndLanes(root, facts) {
   const fails = [];
   const range = facts.codeOnly.length ? facts.codeOnly[0] + '-' + facts.codeOnly[facts.codeOnly.length - 1] : '';
   for (const file of scannedDocs(root)) {
     const lines = unquote(readIf(root, file)).split(/\r?\n/);
     lines.forEach((line, i) => {
-      if (isHistoryLine(file, line)) return;
       const at = file + ':' + (i + 1);
       if (facts.model && /codex/i.test(line)) {
         for (const m of line.matchAll(/\b(?:GPT[ -]?)?(\d+\.\d+)[ -]Sol\b|\bgpt-(\d+\.\d+)-sol\b|\bSol (\d+\.\d+)\b/gi)) {
@@ -92,10 +87,11 @@ function loopSection(text, heading) {
 
 function checkLoop(root, today) {
   const fails = [];
-  const loop = readIf(root, 'contrib/opus/LOOP.md');
-  if (loop === null) return ['C contrib/opus/LOOP.md is missing'];
-  const latest = loop.split(/\r?\n/).filter(l => /^\s*(?:[-*]\s+)?LATEST\b/i.test(l)).length;
-  if (latest > LATEST_CAP) fails.push('C contrib/opus/LOOP.md holds ' + latest + ' LATEST lines (cap ' + LATEST_CAP + '; RULEBOOK 0.10 rolls them up at about 15)');
+  let loop;
+  try {
+    loop = readLoopTemplate(root);
+  } catch (error) { return ['C ' + error.message]; }
+  try { readLatest(root); } catch (error) { fails.push('C ' + error.message); }
   const { body, offset } = loopSection(unquote(loop), 'The seats');
   body.split('\n').forEach((line, i) => {
     if (!/\b(OFF|off|paused|pause)\b/.test(line)) return;
@@ -109,22 +105,16 @@ function checkLoop(root, today) {
 
 function checkOverrides(root) {
   const fails = [];
-  const text = readIf(root, 'contrib/opus/FINDINGS.md');
-  if (text === null) return ['E contrib/opus/FINDINGS.md is missing'];
-  const rows = new Map();
-  text.split(/\r?\n/).forEach((line, i) => {
-    const m = /^\|\s*R(\d+)\s*\|/.exec(line);
-    if (!m) return;
-    const cells = line.split('|').map(c => c.trim()).filter((c, k, a) => !(c === '' && (k === 0 || k === a.length - 1)));
-    rows.set(Number(m[1]), { line, n: i + 1, status: cells[cells.length - 1] || '' });
-  });
+  let rulings;
+  try { rulings = readRulings(root); } catch (error) { return ['E ' + error.message]; }
+  const rows = new Map(rulings.map(row => [row.number, row]));
   for (const [id, row] of rows) {
     if (id < OVERRIDE_FROM) continue;
     for (const m of row.line.matchAll(/\b(?:overrides|replaces|supersedes)\s+((?:R\d+[^|.;]{0,40}?(?:,\s*|\s+and\s+)?)+)/gi)) {
       for (const r of m[1].matchAll(/R(\d+)/g)) {
         const target = rows.get(Number(r[1]));
         if (target && !/\bSUPERSEDED\b/i.test(target.status)) { // a partial override may say SUPERSEDED mid-cell
-          fails.push('E contrib/opus/FINDINGS.md:' + target.n + ' R' + r[1] + ' is overridden by R' + id + ' but its status cell does not say SUPERSEDED ("' + target.status.slice(0, 50) + '")');
+          fails.push('E ' + target.file + ':1 R' + r[1] + ' is overridden by R' + id + ' but its status cell does not say SUPERSEDED ("' + target.status.slice(0, 50) + '")');
         }
       }
     }
@@ -167,10 +157,15 @@ const AUTO = "on:\n  push:\n    branches:\n      - 'codex/issue-*'\n      - 'neo
 function fixture(bad, opts = {}) {
   const count = opts.count != null ? opts.count : (bad ? 30 : 10);
   const prefix = opts.unbulleted ? '' : '- ';
-  const latest = Array.from({ length: count }, (_, k) => prefix + 'LATEST Nov 25 ' + k + ':00 UTC (Board): merged ' + k);
+  const latest = Object.fromEntries(Array.from({ length: count }, (_, k) => [
+    'contrib/opus/loop/2026-11-25T00' + String(k).padStart(2, '0') + 'Z.md',
+    prefix + 'LATEST Nov 25 (Board): merged ' + k + '\n',
+  ]));
   // A history line that would fire A (wrong Codex model) and B (wrong lane count) if it were treated as a claim.
-  if (opts.historyClaim) latest.push(prefix + 'LATEST Nov 24 23:00 UTC (Board): Codex runs GPT 6.1 Sol in four lanes.');
+  if (opts.historyClaim) latest['contrib/opus/loop/2026-11-24T2300Z.md'] = prefix + 'LATEST Nov 24 23:00 UTC (Board): Codex runs GPT 6.1 Sol in four lanes.\n';
+  if (bad) latest['contrib/opus/loop/2026-11-31T1200Z.md'] = 'LATEST (invalid date)\n';
   return plant({
+    ...latest,
     'tools/pc/codex_issue.bat': BAT,
     '.github/workflows/auto_pr.yml': AUTO,
     '.github/ISSUE_TEMPLATE/job.md': bad ? 'Owner: codex | muse\n' : 'Owner: codex | muse | neon\n',
@@ -179,10 +174,9 @@ function fixture(bad, opts = {}) {
       + (bad ? '2.7 Codex runs GPT 6.1 Sol today. One Codex job per lane (nine lanes).\n' : '2.7 Codex runs GPT 6.2 Sol. Ryan: "we usually use Sol 6.1". Was four lanes.\n'),
     'GLOSSARY.md': bad ? '- **Lane**: a queue (lane C and D are code only).\n' : '- **Lane**: a queue (lanes C to L are code only).\n',
     'contrib/opus/LOOP.md': '## The seats\n' + (bad ? '- **API arms: OFF** until the monthly refresh, about Nov 21.\n' : '- **API arms: on** (R446).\n')
-      + '## Current state\n' + latest.join('\n') + '\n',
-    'contrib/opus/FINDINGS.md': '| ID | Decision | Status |\n|---|---|---|\n'
-      + '| R300 | old seat rule | ' + (bad ? 'STANDING' : 'SUPERSEDED by R449') + ' |\n'
-      + '| R449 | new seat rule. Overrides R300. | Landed in docs/RULEBOOK.md |\n',
+      + '## Current state\n<!-- latest -->\n',
+    'contrib/opus/findings/R300.md': '| R300 | old seat rule | ' + (bad ? 'STANDING' : 'SUPERSEDED by R449') + ' |\n',
+    'contrib/opus/findings/R449.md': '| R449 | new seat rule. Overrides R300. | Landed in docs/RULEBOOK.md |\n',
   });
 }
 
@@ -198,12 +192,11 @@ if (require.main === module) {
   }
   console.log((good.length ? 'FAIL' : 'PASS') + ' fixture good tree stays quiet' + (good.length ? ': ' + good.join(' / ') : ''));
   ok = ok && !good.length;
-  // The newest lines on origin/main are unbulleted "LATEST ..." lines. They must count toward the cap and read as
-  // dated history, not as today's claims, exactly like the older bulleted ones.
-  const unbulletedOver = lint(fixture(false, { unbulleted: true, count: 30 }), fixtureDay);
+  const fullView = renderLoop(fixture(false, { unbulleted: true, count: 30 }));
   const unbulletedQuiet = lint(fixture(false, { unbulleted: true, count: 10, historyClaim: true }), fixtureDay);
-  const countedUnbulleted = unbulletedOver.some(f => f.startsWith('C '));
-  console.log((countedUnbulleted ? 'PASS' : 'FAIL') + ' fixture unbulleted LATEST lines count toward the cap');
+  const countedUnbulleted = [...fullView.matchAll(/^LATEST\b/gm)].length === 15
+    && fullView.indexOf('merged 29') < fullView.indexOf('merged 28') && !fullView.includes('merged 14');
+  console.log((countedUnbulleted ? 'PASS' : 'FAIL') + ' fixture LOOP view shows the newest 15 unbulleted LATEST lines');
   ok = ok && countedUnbulleted;
   const skippedUnbulleted = !unbulletedQuiet.some(f => /^[AB] /.test(f));
   console.log((skippedUnbulleted ? 'PASS' : 'FAIL') + ' fixture unbulleted LATEST lines are skipped by checks A and B'

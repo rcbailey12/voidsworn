@@ -77,7 +77,7 @@ that stretches his words past what he named says so and asks him. Board choices 
 wrappers, which seat took a job) are operating notes in LOOP.md, never rules. A new ruling names what it replaces and the old row is
 marked SUPERSEDED, so no two live rules conflict. One live place per kind: rules in this book, what is open and who has it on GitHub itself
 (checked live before any dispatch), what runs on the PC in LOOP.md's newest LATEST lines and The seats, the hand-over in HANDOFF section 0 (about one page; older sections go to docs/archive), history in FINDINGS.
-LOOP.md's LATEST lines roll into contrib/opus/LOOP_LOG.md (newest first, history only) with node contrib/opus/tools/loop_roll.js once they pass about 15; the memory lint fails past 25. The roll writes both files, so each roll goes to main through one branch pull request carrying both, never the direct LOOP.md push (that exception stays LOOP.md and FINDINGS only). Muse audits for stale or conflicting docs now and then.
+The generated LOOP.md view shows the newest 15 LATEST files. Older files stay where they were written, so no roll or shared history edit is needed. Muse audits for stale or conflicting docs now and then.
 Why: several models and fresh chats read the repo cold; on Nov 14 a one-day choice nearly became a rule, an A20 note was stretched to
 every ship before Ryan ratified it (R244), and a summary line inverted Ryan's call on A18 and A19.
 
@@ -157,7 +157,8 @@ passed fit, weapon match, triangles and density while missing their rulings, and
 Effort or Models, Done when; optional `Base: <branch>`; ship builds add Route per part, Inside, Paint stack, Budget, R214). Agents deliver on
 `codex/`, `muse/`, `work/`, `opus/issue-N`, `neon/` or `claude/` branches (Claude cloud threads push
 `claude/project-thread-*`; checks.yml runs on them, but auto_pr.yml does not open their pull request, so the thread opens it);
-nobody pushes to main except LOOP.md and FINDINGS. Why: any agent can
+nobody pushes to main except the Board's bookkeeping commits, limited to `contrib/opus/findings/` ruling files,
+`contrib/opus/loop/` LATEST files and the `contrib/opus/LOOP.md` standing state. Why: any agent can
 pick up a job without asking, and main stays reviewed. Set: Ryan, Nov 2 and 4 (R75, R102). Ids: agents-04, agents-05,
 agents-09. A run brief for a PC job goes into the issue body (under the fixed block, marked as the job now): the runner
 builds the task from the body only and never reads comments (R281).
@@ -321,9 +322,11 @@ Why: PR 327 merged without its bake scripts (R157). Set: Board.
 high for the Board, audits and design passes; medium for first builds judged by eye; low for well-specified code. Why: a miss on
 a look costs a whole extra round (R168). Set: Board.
 
-2.15 **The repo is the record.** Standing rulings go to FINDINGS with Ryan's words and the problem he was reacting to; a one-off
-job decision stays in that job's issue body (no FINDINGS row, R532); board state to LOOP.md, once per batch, not per job; rules
-to this book. Why: the other models only see the repo. Set: Ryan (project instructions; R189).
+2.15 **The repo is the record.** Write each standing ruling to its own R-numbered Markdown file under `contrib/opus/findings/`.
+Keep the single FINDINGS table row, with Ryan's words and the problem he was reacting to, in that file. A one-off job decision
+stays in that issue's body (R532). Write one LATEST file per batch under `contrib/opus/loop/`. Keep standing Board state in
+LOOP.md and rules in this book. The entry pages show how to generate full views without adding them to a commit.
+Why: the other models only see the repo, and separate files keep independent updates from colliding. Set: Ryan (project instructions; R189).
 
 2.16 **Argon stays off.** Why: "My subscription ran out and it just wasn't that useful to justify the cost" (R216). Ends when
 Ryan pays for it again. Set: Ryan, Nov 5 and 11 (R216).
