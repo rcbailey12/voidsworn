@@ -2018,30 +2018,47 @@ function Get-MirrorTempPacks($mirror) {
     if (-not (Test-Path -LiteralPath $pack)) { return }
     Assert-PlainDirectory (Get-Item -LiteralPath $pack -Force)
   }
-  Get-ChildItem -LiteralPath $pack -File -Force -Filter 'tmp_pack_*' |
+  Get-ChildItem -LiteralPath $pack -File -Force -Filter 'tmp_pack_*' -ErrorAction Stop |
     Where-Object { $_.Name -clike 'tmp_pack_*' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }
+}
+function Open-UnusedGitTempPack($file) {
+  Assert-PlainDirectory $file.Directory
+  $file.Refresh()
+  if (-not $file.Exists -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'temporary pack is missing or linked'
+  }
+  # On Windows, deny readers and writers while allowing our own unlink. This also checks other hard links.
+  $share = if ([Environment]::OSVersion.Platform -eq 'Win32NT') { [IO.FileShare]::Delete } else { [IO.FileShare]::None }
+  return [IO.File]::Open($file.FullName, 'Open', 'Read', $share)
+}
+function Remove-FailedGitTempPacks($mirror, [string[]]$before, $operation) {
+  $left = @()
+  foreach ($file in @(Get-MirrorTempPacks $mirror)) {
+    if ($file.Name -in $before) { continue }
+    try {
+      $keep = Get-BoardKeepReason $file.FullName
+      if ($keep) { throw $keep }
+      $handle = Open-UnusedGitTempPack $file
+      try { Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop }
+      finally { $handle.Dispose() }
+      $name = if ($operation -eq 'fetch') { $file.Name } else { $file.FullName }
+      Log "removed failed $operation temporary pack $name"
+    } catch {
+      Log "kept failed $operation temporary pack $($file.FullName): $($_.Exception.Message)"
+      $left += $file.FullName
+    }
+  }
+  return $left
 }
 function Invoke-NightlyMirrorGc($mirror, [int]$seconds, [UInt64]$memoryLimitBytes) {
   # The janitor holds the mirror writer lock from this snapshot through cleanup.
   $before = @(Get-MirrorTempPacks $mirror | ForEach-Object { $_.Name })
   # The delta window is per thread. The Windows job caps the whole process tree.
   $words = @('-c','pack.windowMemory=512m','-c','pack.threads=1') + (Get-MirrorGcArgs $mirror)
-  $result = Invoke-BoundedMirrorGit $words $seconds 'nightly git gc' -MemoryLimitBytes $memoryLimitBytes
-  if ($result.Code -ne 0) {
-    # Git has stopped. Deny readers and writers until removal is done, even if they would share deletion.
-    # On Windows allow the delete itself. -Force is needed for Git's read-only temporary packs.
-    $share = if ([Environment]::OSVersion.Platform -eq 'Win32NT') { [IO.FileShare]::Delete } else { [IO.FileShare]::None }
-    foreach ($file in @(Get-MirrorTempPacks $mirror)) {
-      if ($file.Name -in $before) { continue }
-      try {
-        $keep = Get-BoardKeepReason $file.FullName
-        if ($keep) { throw $keep }
-        $pack = [IO.File]::Open($file.FullName, 'Open', 'Read', $share)
-        try { Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop }
-        finally { $pack.Dispose() }
-        Log "removed failed gc temporary pack $($file.FullName)"
-      } catch { Log "kept failed gc temporary pack $($file.FullName): $($_.Exception.Message)" }
-    }
+  $result = $null
+  try { $result = Invoke-BoundedMirrorGit $words $seconds 'nightly git gc' -MemoryLimitBytes $memoryLimitBytes }
+  finally {
+    if (-not $result -or $result.Code -ne 0) { $null = Remove-FailedGitTempPacks $mirror $before 'gc' }
   }
   return $result
 }
@@ -2052,13 +2069,12 @@ function Invoke-MirrorFetch($mirror, $from, [string[]]$refspecs, $seconds, [swit
     '-c','fetch.writeCommitGraph=false','fetch','--no-auto-maintenance','--no-tags','--no-prune-tags','--refmap=')
   $words += if ($Prune) { '--prune' } else { '--no-prune' }
   foreach ($tip in $Tips) { $words += "--negotiation-tip=$tip" }
-  $result = Invoke-BoundedMirrorGit ($words + @($from) + $refspecs) $seconds -NativeGit:$NativeGit
-  if ($result.Code -ne 0) {
-    foreach ($file in @(Get-MirrorTempPacks $mirror)) {
-      if ($file.Name -notin $before) {
-        try { Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop; Log "removed failed fetch temporary pack $($file.Name)" }
-        catch { throw "could not remove failed fetch temporary pack $($file.FullName); not retrying: $($_.Exception.Message)" }
-      }
+  $result = $null
+  try { $result = Invoke-BoundedMirrorGit ($words + @($from) + $refspecs) $seconds -NativeGit:$NativeGit }
+  finally {
+    if (-not $result -or $result.Code -ne 0) {
+      $left = @(Remove-FailedGitTempPacks $mirror $before 'fetch')
+      if ($result -and $left.Count) { throw "could not remove failed fetch temporary pack(s); not retrying: $($left -join ', ')" }
     }
   }
   return $result

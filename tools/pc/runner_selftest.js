@@ -2292,8 +2292,12 @@ async function testNarrowMirrorAndFetchCleanup() {
   assert.equal(preparation.checkout, jobTip);
   assert.deepEqual(preparation.refs, Object.fromEntries(wanted.map((ref, i) => [ref, [base, otherSeatTip, jobTip, partial][i]])));
   const claims = read(narrow.env.PC_TEST_GH_TRACE).trim().split(/\r?\n/).map(JSON.parse);
-  assert(!claims.some(c => /\/branches\?|\/pulls\?state=open&per_page/.test(c.endpoint)), 'claim does not scan the board');
-  assert(claims.some(c => /\/pulls\?state=open&head=rcbailey12%3Acodex%2Fissue-687/.test(c.endpoint)), 'claim queries its exact PR head');
+  // A PR can name the issue in its title or body even when its head is not an issue branch.
+  for (const query of ['pulls?state=open&per_page=100', 'branches?per_page=100']) {
+    const reads = claims.filter(c => c.method === 'GET' && c.endpoint === `repos/rcbailey12/voidsworn/${query}`);
+    assert.equal(reads.length, 1, `claim reads ${query} once`);
+    assert(reads[0].words.includes('--paginate') && reads[0].words.includes('--slurp'));
+  }
   const fetches = read(trace).trim().split(/\r?\n/).map(JSON.parse);
   assert.equal(fetches.length, 1);
   assert.deepEqual(fetches[0].slice(fetches[0].indexOf('origin') + 1), wanted.map(ref => `+refs/heads/${ref}:refs/heads/${ref}`));
@@ -2304,7 +2308,7 @@ async function testNarrowMirrorAndFetchCleanup() {
       wanted.map(ref => `${namespace}/${ref}`).sort());
     assert.notEqual(run('git', [...args, 'cat-file', '-e', unrelated]).code, 0, 'unrelated branch, relay and tag objects must not be copied');
   }
-  pass('one mirror lock and exact fetch, one checkout receipt, and targeted claim queries');
+  pass('one mirror lock and exact fetch, one checkout receipt, and one paginated scan per claim query');
 
   const retryMirror = path.join(root, 'retry pack mirror.git');
   assert.equal(run('git', ['init', '-q', '--bare', retryMirror]).code, 0);

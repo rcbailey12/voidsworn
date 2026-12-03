@@ -16,6 +16,7 @@ const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'janitor-r505-'));
 const profile = path.join(fixture, 'profile');
 const root = path.join(profile, 'Downloads', 'voidsworn_test');
 const temp = path.join(fixture, 'scratch');
+fs.mkdirSync(temp);
 const mirror = path.join(root, 'repo-mirror.git');
 const remote = path.join(fixture, 'origin.git');
 const seed = path.join(fixture, 'seed');
@@ -63,8 +64,8 @@ function completedBackground(runBackground) {
   }
   assert.fail(`background janitor never logged its exit\n${output}`);
 }
-function checkInterruptedGc() {
-  const testProfile = path.join(fixture, 'gc-profile');
+function checkInterruptedPacks(operation) {
+  const testProfile = path.join(fixture, `${operation}-profile`);
   const testRoot = path.join(testProfile, 'Downloads', 'voidsworn_test');
   const testMirror = path.join(testRoot, 'repo-mirror.git');
   const pack = path.join(testMirror, 'objects', 'pack');
@@ -76,7 +77,9 @@ function checkInterruptedGc() {
 const fs = require('node:fs');
 const path = require('node:path');
 const pack = process.env.GC_PACK;
-for (const name of ['tmp_pack_new', 'tmp_pack_held', 'tmp_pack_kept', 'pack-normal.pack', '../tmp_pack_outside']) {
+const names = ['tmp_pack_new', 'pack-normal.pack', '../tmp_pack_outside'];
+if (process.env.PACK_OPERATION === 'gc') names.push('tmp_pack_held', 'tmp_pack_kept');
+for (const name of names) {
   fs.writeFileSync(path.join(pack, name), name);
 }
 fs.chmodSync(path.join(pack, 'tmp_pack_new'), 0o444);
@@ -91,44 +94,120 @@ else process.exit(Number(process.env.GC_EXIT));
   const probe = put(path.join(fixture, 'gc-probe.ps1'), `
 . $env:GC_COMMON cleanup-library
 $watchdog = \${function:Invoke-BoundedMirrorGit}
-function Invoke-BoundedMirrorGit($words, $seconds, $step, $MemoryLimitBytes) {
+function Invoke-BoundedMirrorGit($words, $seconds, $step, $MemoryLimitBytes, [switch]$NativeGit) {
   $result = & $watchdog @PSBoundParameters
   # Model a reader opening the new pack just before cleanup, even allowing other handles to delete it.
-  $script:held = [IO.File]::Open((Join-Path $env:GC_PACK 'tmp_pack_held'), 'Open', 'Read', 'ReadWrite, Delete')
+  if ($env:PACK_OPERATION -eq 'gc') {
+    $script:held = [IO.File]::Open((Join-Path $env:GC_PACK 'tmp_pack_held'), 'Open', 'Read', 'ReadWrite, Delete')
+  }
+  if ($env:PACK_THROW -eq '1') { throw 'fixture watchdog exception after Git stopped' }
   return $result
 }
-$lock = Open-MirrorWriterLock $env:GC_MIRROR 'fixture' 'nightly git gc' 0
+$lock = Open-MirrorWriterLock $env:GC_MIRROR 'fixture' $env:PACK_OPERATION 0
 try {
-  $result = Invoke-NightlyMirrorGc $env:GC_MIRROR 5 1GB
-  Write-Output "GC exit $($result.Code)"
+  $result = if ($env:PACK_OPERATION -eq 'gc') { Invoke-NightlyMirrorGc $env:GC_MIRROR 5 1GB }
+    else { Invoke-MirrorFetch $env:GC_MIRROR 'origin' @('+refs/heads/main:refs/heads/main') 5 }
+  Write-Output "Git exit $($result.Code)"
+} catch {
+  if ($env:PACK_THROW -ne '1' -or $_.Exception.Message -ne 'fixture watchdog exception after Git stopped') { throw }
+  Write-Output $_.Exception.Message
 } finally {
   if ($script:held) { $script:held.Dispose() }
   $lock.Dispose()
 }
 `);
-  for (const [mode, code] of [['timeout', 124], ['6', 6], ['0', 0]]) {
+  for (const [mode, code] of [['timeout', 124], ['6', 6], ['throw', 6], ['0', 0]]) {
     const output = ps(probe, [], { USERPROFILE: testProfile, PC_TEST_GIT: fakeGit, GC_NODE: process.execPath, GC_WORKER: worker,
-      GC_PACK: pack, GC_MIRROR: testMirror, GC_EXIT: mode, GC_COMMON: path.join(tools, 'runner_common.ps1') });
-    assert.match(output, new RegExp(`GC exit ${code}\\b`));
+      GC_PACK: pack, GC_MIRROR: testMirror, GC_EXIT: mode === 'throw' ? '6' : mode, GC_COMMON: path.join(tools, 'runner_common.ps1'),
+      PACK_OPERATION: operation, PACK_THROW: mode === 'throw' ? '1' : '' });
+    assert.match(output, mode === 'throw' ? /fixture watchdog exception after Git stopped/ : new RegExp(`Git exit ${code}\\b`));
     if (code) {
-      assert.match(output, /removed failed gc temporary pack .*tmp_pack_new/);
-      assert.match(output, /kept failed gc temporary pack .*tmp_pack_held/);
+      assert.match(output, new RegExp(`removed failed ${operation} temporary pack .*tmp_pack_new`));
+      if (operation === 'gc') assert.match(output, /kept failed gc temporary pack .*tmp_pack_held/);
       assert(!exists(inPack('tmp_pack_new')), output);
     } else {
-      assert.doesNotMatch(output, /failed gc temporary pack/);
-      assert(exists(inPack('tmp_pack_new')), 'successful GC must not trigger cleanup');
+      assert.doesNotMatch(output, /failed (gc|fetch) temporary pack/);
+      assert(exists(inPack('tmp_pack_new')), 'success must not trigger failure cleanup');
     }
-    for (const name of ['tmp_pack_held', 'tmp_pack_kept', 'pack-normal.pack', '../tmp_pack_outside']) {
+    for (const name of ['pack-normal.pack', '../tmp_pack_outside', ...(operation === 'gc' ? ['tmp_pack_held', 'tmp_pack_kept'] : [])]) {
       assert.equal(fs.readFileSync(inPack(name), 'utf8'), name);
     }
     assert.equal(fs.readFileSync(oldPack, 'utf8'), 'old pack');
     assert(fs.statSync(inPack('tmp_pack_directory')).isDirectory());
-    if (code) fs.unlinkSync(inPack('tmp_pack_held'));
+    if (code && operation === 'gc') fs.unlinkSync(inPack('tmp_pack_held'));
   }
-  console.log('PASS nightly GC: timed-out and failed runs remove only new, closed temporary packs');
+  console.log(`PASS ${operation}: timeout, nonzero exit and watchdog exception remove only new, closed temporary packs`);
+}
+function checkStalePacks() {
+  const testProfile = path.join(fixture, 'pack-profile');
+  const pc = path.join(testProfile, 'Downloads', 'voidsworn_test');
+  const gitDir = path.join(pc, 'repo-mirror.git');
+  fs.mkdirSync(pc, { recursive: true });
+  git('init', '-q', '--bare', gitDir);
+  const busyMirror = path.join(pc, 'repo-mirror-c.git');
+  git('init', '-q', '--bare', busyMirror);
+  const stores = ['board/repo', 'board_l/repo-kept-proof', 'slots/slot_gpu_1/repo', 'look_bench/issue-101/repo',
+    'look_bench_proof/tool', 'neon_main/repo', 't3_neon', 'work217/slot_kimi/repo', 'work217/issue-123-kimi/run/repo',
+    'opus101/out_20261201_030000_123/repo'].map(rel => path.join(pc, rel, '.git'));
+  for (const store of stores) put(path.join(store, 'HEAD'), 'ref: refs/heads/main\n');
+  const pack = (store, name) => path.join(store, 'objects', 'pack', name);
+  const writePack = (store, name, age = old) => {
+    const file = put(pack(store, name), name);
+    fs.utimesSync(file, age, age);
+    return file;
+  };
+  const stale = writePack(gitDir, 'tmp_pack_stale');
+  const copies = stores.map(store => {
+    const copy = pack(store, 'tmp_pack_stale');
+    fs.mkdirSync(path.dirname(copy), { recursive: true });
+    fs.linkSync(stale, copy);
+    return copy;
+  });
+  const held = writePack(gitDir, 'tmp_pack_held');
+  const heldCopy = pack(stores[0], 'tmp_pack_held');
+  fs.linkSync(held, heldCopy);
+  const busy = writePack(busyMirror, 'tmp_pack_busy');
+  const recentPack = writePack(gitDir, 'tmp_pack_recent', recent);
+  const atCutoff = writePack(gitDir, 'tmp_pack_at_cutoff', new Date('2026-11-30T13:00:00Z'));
+  const keep = writePack(gitDir, 'tmp_pack_kept');
+  const normal = writePack(gitDir, 'pack-normal.pack');
+  const sibling = put(path.join(gitDir, 'objects', 'tmp_pack_outside'), 'outside');
+  const directory = put(pack(gitDir, 'tmp_pack_directory/keep.txt'), 'inside directory');
+  const outside = path.join(fixture, 'pack-outside');
+  const linkedPack = writePack(outside, 'tmp_pack_behind_link');
+  const linkedStore = path.join(pc, 'board_b/repo/.git');
+  put(path.join(linkedStore, 'HEAD'), 'ref: refs/heads/main\n');
+  fs.mkdirSync(path.join(linkedStore, 'objects'));
+  fs.symlinkSync(path.join(outside, 'objects', 'pack'), path.join(linkedStore, 'objects', 'pack'), 'junction');
+  const leftAlone = [held, heldCopy, busy, recentPack, atCutoff, keep, normal, sibling, directory, linkedPack];
+  put(path.join(pc, 'janitor_keep.txt'), keep + '\n');
+  put(path.join(pc, 'work217/runner_settings.txt'), 'min_free_gb=2\njanitor_free_gb=2\n');
+  git('--git-dir', gitDir, 'hash-object', '-w', keep);
+  const probe = put(path.join(fixture, 'hold-pack.ps1'), `
+$ErrorActionPreference = 'Stop'
+$held = [IO.File]::Open($env:PACK_HELD, 'Open', 'Read', 'ReadWrite, Delete')
+$lock = [IO.File]::Open($env:PACK_LOCK, 'OpenOrCreate', 'ReadWrite', 'None')
+try {
+  & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $env:PACK_JANITOR @args
+  exit $LASTEXITCODE
+} finally { $held.Dispose(); $lock.Dispose() }
+`);
+  const packEnv = { USERPROFILE: testProfile, PC_TEST_MIRROR: gitDir, PACK_JANITOR: janitor,
+    PACK_HELD: heldCopy, PACK_LOCK: `${busyMirror}.lock`, PC_TEST_JANITOR_RAM_MIB: '32768', PC_TEST_SPACE_FREE_MB: '2048' };
+  const preview = ps(probe, ['--dry-run'], packEnv);
+  assert.equal((preview.match(/would remove stale Git temporary pack /g) || []).length, stores.length + 1, preview);
+  for (const file of [stale, ...copies, ...leftAlone]) assert(exists(file), file);
+  const traceFile = path.join(fixture, 'pack-gc-trace.jsonl');
+  // At the nightly scan target and job floor, with no room for even this mirror's loose object.
+  const live = ps(probe, ['--nightly'], { ...packEnv, PC_TEST_JANITOR_NOW: '2026-12-02T09:30:00Z', GIT_TRACE2_EVENT: traceFile });
+  assert.equal((live.match(/removed stale Git temporary pack /g) || []).length, stores.length + 2, live);
+  assert.match(live, /nightly git gc skipped .* disk free, need more than .* floor .* repack/);
+  assert.doesNotMatch(fs.readFileSync(traceFile, 'utf8'), /"name":"gc"/);
+  for (const file of [stale, ...copies, atCutoff]) assert(!exists(file), file);
+  for (const file of leftAlone.filter(file => file !== atCutoff)) assert(exists(file), file);
+  console.log('PASS janitor: stale closed hard links swept, fresh and protected packs kept, tight disk skips repack');
 }
 function checkJanitor() {
-  fs.mkdirSync(temp);
   git('init', '-q', '-b', 'main', seed);
   put(path.join(seed, 'tracked.txt'), 'original\n');
   git('-C', seed, 'add', '.');
@@ -523,8 +602,12 @@ if ($child -and -not $child.WaitForExit(15000)) { throw 'background janitor did 
   console.log('PASS janitor_r505_tests: deep cleanup and target, salvage retries, nightly RAM gate and bounded Git, tools_live background receipts');
 }
 try {
-  checkInterruptedGc();
-  if (!process.argv.includes('--issue-2777')) checkJanitor();
+  checkInterruptedPacks('gc');
+  if (!process.argv.includes('--issue-2777')) {
+    checkInterruptedPacks('fetch');
+    checkStalePacks();
+    if (!process.argv.includes('--issue-2858')) checkJanitor();
+  }
 } finally {
   // The last probe starts a real background PowerShell. Give it time to release its Windows directory handle.
   removeTestDir(fixture);

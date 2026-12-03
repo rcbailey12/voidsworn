@@ -1918,8 +1918,14 @@ switch ($Action) {
       $left = ($script:waitUntil - [DateTime]::UtcNow).TotalSeconds
       if ($left -le 0) { Write-Output "checkouts kept: $attempt still lists checkouts after $limit s; the janitor's relay sweep handles it later"; break }
       $tip = ''
-      try { $tip = Invoke-LsRemote $place.Ref ([Math]::Min(120, [Math]::Ceiling($left))) }
-      catch { Write-Output "relay check failed, tried again later: $($_.Exception.Message)" }
+      # A relay query can outlast the pause. Wait here first, and still recheck under the locks before dropping.
+      if (-not $script:dropDry -and (Test-Paused)) {
+        Write-Output "checkouts kept for now: $attempt (the Board PC pause is active); tried again at the next look"
+        $nextTry = [DateTime]::MinValue
+      } else {
+        try { $tip = Invoke-LsRemote $place.Ref ([Math]::Min(120, [Math]::Ceiling($left))) }
+        catch { Write-Output "relay check failed, tried again later: $($_.Exception.Message)" }
+      }
       if ($tip -and ($tip -ne $seen -or [DateTime]::UtcNow -ge $nextTry)) {
         if ($tip -ne $seen) { Write-Output "relay branch $($place.Ref) is on origin at $tip"; $backoff = $poll }
         $seen = $tip
