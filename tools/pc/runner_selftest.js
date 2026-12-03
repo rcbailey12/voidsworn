@@ -636,7 +636,13 @@ if (/^contrib[\\\\/]opus[\\\\/]tools[\\\\/]check_em_dashes\\.js /.test(args) ||
     if (process.env.STUB_SMOKE_SCRIPT_ERROR === '1') console.log('SCRIPT ERROR: planted fixture error');
   }
   if (process.env.STUB_PROFILE_LEAK === 'smoke') fs.appendFileSync(process.env.STUB_PLAYER_FILE, '\\nGodot.exe --headless --path "' + process.env.PC_RUN_SCRATCH + '/godot" --script res://test/profile_test.gd\\n');
-  if (process.env.STUB_SMOKE_TIMEOUT === '1' && args.includes('changed_selftest.js')) process.exit(124);
+  if (process.env.STUB_SMOKE_TIMEOUT && args.includes('changed_selftest.js')) {
+    const reason = process.env.STUB_SMOKE_TIMEOUT === 'ceiling' ? 'CEILING' : 'FATAL Godot script error';
+    fs.writeFileSync(process.env.PC_STEP_RECORD, JSON.stringify({
+      exit: 124, treeEmpty: true, reason: 'TIMEOUT ' + reason + ' at 120 s',
+    }));
+    process.exit(124);
+  }
   process.exit(Number(process.env.STUB_CHECKS_EXIT || 0));
 }
 if (args === 'contrib\\\\opus\\\\tools\\\\run_all_checks.js') {
@@ -727,7 +733,7 @@ async function job(arm, label, extra = {}) {
     }
     if (label === 'no-effort') db.issue.body = db.issue.body.replace('Effort (Codex): high\n', '');
     if (label.startsWith('smoke-dry-')) db.issue.body = db.issue.body.replace('Done when: stub finishes',
-      'Done when: named_selftest.js and res://rules/test/named_check.gd pass.');
+      'Done when: named_selftest.js, res://rules/test/named_check.gd and res://rules/test/slow_check.gd pass.');
     if (label === 'new-job') db.issue.body = db.issue.body.split('\n\n## THIS IS THE JOB NOW')[0]
       .replace('Done when:', 'Tier: light\nDone when:') + '\n\nFinish the new fixture job.\n';
     if (label === 'two-fixed') {
@@ -805,42 +811,61 @@ async function testProfileGuard() {
   pass('standalone Codex checks create their own profile and guard even without a lane scratch directory');
 }
 async function testSmokeDryRun() {
-  // Exercise both real batch tails in dry mode, with only a TEMP remote and stub executables.
-  const remote = fixtureSource('smoke-dry-remote');
+  // Exercise both batch tails with only TEMP remotes, a stub watchdog and a fake GitHub status comment.
   const manifest = [
     'headless|ui/test/changed_check.gd|-|-|changed check',
     'headless|rules/test/changed_check.gd|-|-|changed check',
     'headless|rules/test/named_check.gd|-|-|named check',
+    'headless|rules/test/slow_check.gd|-|-|slow named check',
     'headless|rules/test/unused_check.gd|-|-|unrelated check',
   ].join('\n');
-  write(path.join(remote, 'refs/heads/main'), fixtureCommit({
-    'progress.txt': 'base\n',
-    tools: { pc: { 'named_selftest.js': 'unused stub body', 'unused_selftest.js': 'unused stub body' } },
-    godot: { tools: { ci: { 'godot_checks.txt': manifest } },
-      rules: { test: { 'named_check.gd': '', 'unused_check.gd': '' } } }
-  }, base, '', remote) + '\n');
   const profile = path.join(root, 'smoke-fake-home');
   const godot = path.join(profile, 'fake Godot.exe');
   write(godot, '');
   write(path.join(profile, 'Downloads/voidsworn_test/godot_path.txt'), godot);
-  for (const [arm, area, timeout] of [['codex', 'ui', ''], ['deepseek', 'table', '1'], ['codex', 'rules', '']]) {
+  for (const [arm, area, timeout, deliver] of [
+    ['codex', 'ui', '', false], ['deepseek', 'table', 'ceiling', true], ['codex', 'ui', 'ceiling', true],
+    ['codex', 'rules', 'ceiling', true], ['deepseek', 'ui', 'fatal', true],
+  ]) {
     const scriptError = area === 'rules';
-    const dry = await job(arm, 'smoke-dry-' + arm + '-' + area, {
-      USERPROFILE: profile, STUB_RUNNER_TOOLS: smokeTools, PC_TEST_SOURCE: remote,
+    const name = 'smoke-dry-' + arm + '-' + area + '-' + timeout;
+    const remote = fixtureSource(name);
+    write(path.join(remote, 'refs/heads/main'), fixtureCommit({
+      'progress.txt': 'base\n',
+      tools: { pc: { 'named_selftest.js': 'unused stub body', 'unused_selftest.js': 'unused stub body' } },
+      godot: { tools: { ci: { 'godot_checks.txt': manifest, 'godot_check_times.txt': 'named_check 45\nslow_check 97\n' } },
+        rules: { test: { 'named_check.gd': '', 'slow_check.gd': '', 'unused_check.gd': '' } } }
+    }, base, '', remote) + '\n');
+    const dry = await job(arm, name, {
+      USERPROFILE: profile, STUB_RUNNER_TOOLS: deliver ? deliveryTools : smokeTools, PC_TEST_SOURCE: remote,
       PC_TEST_STOP_BEFORE_PUBLISH: '0', WORK_SKIP_CHECKS: '0', STUB_SMOKE_FIXTURE: area, STUB_SMOKE_TIMEOUT: timeout,
       STUB_SMOKE_SCRIPT_ERROR: scriptError ? '1' : '',
     });
-    assert.equal(dry.code, 17, dry.text + dry.result);
-    assert.equal(dry.state.status, 'failed', 'a dry push never releases the chain');
-    assert.equal(dry.state.failure_kind, 'unverified');
-    assert.equal(read(path.join(dry.out, 'confirmed_commit.txt')).trim(), '');
+    const warned = timeout === 'ceiling';
+    const failed = scriptError || timeout === 'fatal';
+    const checked = deliver && !failed;
+    assert.equal(dry.code, checked ? 0 : 17, dry.text + dry.result);
+    assert.equal(dry.state.status, checked ? 'checked_push' : 'failed', dry.result);
+    assert.equal(read(path.join(dry.out, 'confirmed_commit.txt')).trim(), deliver ? dry.state.commit : '');
+    const waitOut = path.join(root, 'wait-' + name);
+    write(path.join(waitOut, 'result.txt'), '');
+    assert.equal((await ps(['init', waitOut, 'fixture/consumer'], defaults)).code, 0);
+    const wait = await ps(['wait', waitOut], { ...defaults, PC_WAIT_FOR: path.join(dry.out, 'status.json') });
+    assert.equal(wait.code, checked ? 0 : 14, wait.text);
+    const comment = JSON.parse(read(dry.env.PC_TEST_GH_DB)).comments[0].body;
+    assert.equal(comment.includes('Runner warning: local smoke reached a time limit'), warned, comment);
+    assert.equal(comment.includes('Failed step: local smoke (exit 1)'), failed, comment);
     const checks = read(path.join(dry.out, 'checks.txt'));
     assert.match(checks, /ok the asset builder ran without script errors/);
     assert.match(checks, scriptError ? /FAIL \(exit 0\) rules\/test\/changed_check\.gd/ : /PASS (?:ui|rules)\/test\/changed_check\.gd/);
-    assert.match(dry.result, timeout || scriptError ? /local smoke FAIL; full suite runs on GitHub/ : /local smoke PASS; full suite runs on GitHub/);
+    assert.match(dry.result, failed ? /local smoke FAIL/ : warned ? /local smoke WARNING/ : /local smoke PASS/);
     assert.match(checks, /outside the issue's Deliver to/, 'scope warnings stay visible');
     assert.match(checks, /PASS no em dashes/);
-    assert.match(checks, timeout ? /FAIL \(timed out\) tools\/pc\/changed_selftest\.js/ : /PASS tools\/pc\/changed_selftest\.js/);
+    assert.match(checks, warned ? /WARNING \(timed out\) tools\/pc\/changed_selftest\.js/ :
+      failed ? /FAIL \(exit 124\) tools\/pc\/changed_selftest\.js/ : /PASS tools\/pc\/changed_selftest\.js/);
+    assert.match(checks, /SKIP: godot\/rules\/test\/slow_check\.gd takes 97 s in CI/);
+    assert.match(checks, /PASS rules\/test\/named_check\.gd/);
+    assert.doesNotMatch(checks, /--script res:\/\/rules\/test\/slow_check\.gd/);
     if (area === 'ui') assert.match(checks, /stub smoke: tools\/pc\/runner_selftest\.js --smoke /);
     for (const check of ['named_selftest.js', 'load_all.gd', 'changed_check.gd', 'named_check.gd']) assert(checks.includes(check), checks);
     assert.doesNotMatch(checks, /unused_|run_all_checks/);
@@ -852,9 +877,9 @@ async function testSmokeDryRun() {
       assert.match(checks, /stub parity/);
     }
     assert.equal(read(path.join(dry.out, 'check_exits.txt')).trim(), '', 'the legacy full suite did not run');
-    console.log('After (' + arm + ' ' + area + ' dry smoke fixture, stub checks): ' + checks.match(/Smoke time: ([\d.]+ s)/)[1]);
+    console.log('After (' + name + ', ' + dry.state.status + ', stub checks): ' + checks.match(/Smoke time: ([\d.]+ s)/)[1]);
   }
-  pass('dry runners select changed and named checks, run parity only for rules inputs, report timeouts, and do not release a chain');
+  pass('smoke keeps quick checks, warns on a clean timeout, and releases waiters only for confirmed pushes without a failure');
 }
 async function testAccounting() {
   // Issue 985: exercise real PS accounting with only token fixtures, never a key or provider call.
@@ -2292,8 +2317,12 @@ async function testNarrowMirrorAndFetchCleanup() {
   assert.equal(preparation.checkout, jobTip);
   assert.deepEqual(preparation.refs, Object.fromEntries(wanted.map((ref, i) => [ref, [base, otherSeatTip, jobTip, partial][i]])));
   const claims = read(narrow.env.PC_TEST_GH_TRACE).trim().split(/\r?\n/).map(JSON.parse);
-  assert(!claims.some(c => /\/branches\?|\/pulls\?state=open&per_page/.test(c.endpoint)), 'claim does not scan the board');
-  assert(claims.some(c => /\/pulls\?state=open&head=rcbailey12%3Acodex%2Fissue-687/.test(c.endpoint)), 'claim queries its exact PR head');
+  // A PR can name the issue in its title or body even when its head is not an issue branch.
+  for (const query of ['pulls?state=open&per_page=100', 'branches?per_page=100']) {
+    const reads = claims.filter(c => c.method === 'GET' && c.endpoint === `repos/rcbailey12/voidsworn/${query}`);
+    assert.equal(reads.length, 1, `claim reads ${query} once`);
+    assert(reads[0].words.includes('--paginate') && reads[0].words.includes('--slurp'));
+  }
   const fetches = read(trace).trim().split(/\r?\n/).map(JSON.parse);
   assert.equal(fetches.length, 1);
   assert.deepEqual(fetches[0].slice(fetches[0].indexOf('origin') + 1), wanted.map(ref => `+refs/heads/${ref}:refs/heads/${ref}`));
@@ -2304,7 +2333,7 @@ async function testNarrowMirrorAndFetchCleanup() {
       wanted.map(ref => `${namespace}/${ref}`).sort());
     assert.notEqual(run('git', [...args, 'cat-file', '-e', unrelated]).code, 0, 'unrelated branch, relay and tag objects must not be copied');
   }
-  pass('one mirror lock and exact fetch, one checkout receipt, and targeted claim queries');
+  pass('one mirror lock and exact fetch, one checkout receipt, and one paginated scan per claim query');
 
   const retryMirror = path.join(root, 'retry pack mirror.git');
   assert.equal(run('git', ['init', '-q', '--bare', retryMirror]).code, 0);
@@ -2763,7 +2792,7 @@ async function testRunnerStartChecks() {
 (async () => { try {
   if (smokeCases) {
     console.log('Runner selftest smoke cases: ' + smokeCases.map(check => check.name).join(', '));
-    shell = await require('./runner_selftest_shell')(root, concurrency, [here, tools, smokeTools]);
+    shell = await require('./runner_selftest_shell')(root, concurrency, [here, tools, smokeTools, deliveryTools]);
     await parallel(smokeCases, check => check());
     shell.assertHealthy();
     return;
@@ -2773,7 +2802,7 @@ async function testRunnerStartChecks() {
     await testSandboxHandoff(); shell.assertHealthy(); return;
   }
   if (process.argv.includes('--issue-2844')) {
-    shell = await require('./runner_selftest_shell')(root, concurrency, [here, tools, smokeTools]);
+    shell = await require('./runner_selftest_shell')(root, concurrency, [here, tools, smokeTools, deliveryTools]);
     await parallel([testSmokeDryRun, testFailureReports], check => check());
     shell.assertHealthy();
     return;

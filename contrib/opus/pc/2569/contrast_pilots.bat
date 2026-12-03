@@ -17,6 +17,7 @@ if not defined STAMP exit /b 1
 set "OUT=%VT%\r509_%STAMP%"
 set "JW=%SRC%\tools\pc\job_wrap.bat"
 set "HEAD=%SRC%\tools\pc\jobs\opus_job_head.ps1"
+set "TMO_OWN_COPY=1"
 set "OJ_SLOTS=1"
 set "OJ_SLOT_KIND=gpu"
 set "OWN_SLOT="
@@ -25,30 +26,51 @@ set "OVERLAY="
 set "JW_CAPTURE_FIRST=1"
 call "%JW%" init "%OUT%" "2569" "godot blender pil"
 if errorlevel 1 exit /b 1
+if defined PC_GPU_QUEUE_TOKEN (
+  call "%JW%" fail "queue contrast pilots with PC_GPU_QUEUE=staged"
+  goto failed
+)
 set "PC_GPU_ISSUE=2569"
-set "PC_GPU_MODE="
+set "PC_GPU_MODE=none"
 set "PC_GPU_WEIGHT="
 set "VS_SHIP_LOOK_V2=1"
 set "VS_FLEET_LIGHTING=1"
 set "VS_WOUNDS_V2=1"
 set "PICTURE_PYTHON=%JW_PIL%"
 > "%OUT%\commit.txt" echo %PIN%
+>> "%JW_ST%" echo [%date% %time%] checkout start gpu=none
+call :checkout_slot
+set "SLOT_RC=%ERRORLEVEL%"
+type "%OUT%\checkout.txt" >> "%JW_ST%"
+>> "%JW_ST%" echo [%date% %time%] checkout end gpu=none exit=%SLOT_RC%
+if not "%SLOT_RC%"=="0" goto failed
+goto slot_ready
+:checkout_slot
 if not defined CODEX_SLOT_ATTEMPT goto own_slot
 rem Already inside A or B: use its exact live slot. Do not reset it or take another lease.
-powershell -NoProfile -ExecutionPolicy Bypass -File "%HEAD%" slotcheck "%CODEX_SLOT_ATTEMPT%" > "%OUT%\checkout.txt" 2>&1 || goto failed
+powershell -NoProfile -ExecutionPolicy Bypass -File "%HEAD%" slotcheck "%CODEX_SLOT_ATTEMPT%" > "%OUT%\checkout.txt" 2>&1 || exit /b 1
 set /p C=<"%CODEX_SLOT_ATTEMPT%\slot_repo.txt"
-if /i not "%C%"=="%SRC%" goto failed
+if /i not "%C%"=="%SRC%" exit /b 1
 echo slot repo reused from the Codex lane: "%C%" >> "%OUT%\checkout.txt"
-goto slot_ready
+exit /b 0
 :own_slot
 set "OWN_SLOT=1"
-powershell -NoProfile -ExecutionPolicy Bypass -File "%HEAD%" slot "%OUT%" contrast "%PIN%" > "%OUT%\checkout.txt" 2>&1 || goto failed
+powershell -NoProfile -ExecutionPolicy Bypass -File "%HEAD%" slot "%OUT%" contrast "%PIN%" > "%OUT%\checkout.txt" 2>&1 || exit /b 1
 set /p C=<"%OUT%\slot_repo.txt"
-if not defined C goto failed
+if not defined C exit /b 1
+exit /b 0
 :slot_ready
 set "GAME=%C%\godot"
+rem A cold or reseeded slot gets the bounded CPU-only import first (Artoo on PR 2860).
 if not exist "%GAME%\.godot\global_script_class_cache.cfg" (
-  echo No warm Godot import in "%GAME%"; contrast pilots did not start. >> "%OUT%\checkout.txt"
+  echo Cold slot "%GAME%": running the CPU-only import before the bake. >> "%OUT%\checkout.txt"
+  set "LB_IMPORT_KEY=%PIN%"
+  set "LB_IMPORT_STATE="
+  set "LB_IMPORT_LIMIT=1800"
+  call "%SRC%\tools\pc\jobs\look_bench_import.bat" "%GAME%" "%OUT%\cold_import.txt"
+)
+if not exist "%GAME%\.godot\global_script_class_cache.cfg" (
+  echo No Godot import in "%GAME%" after the cold import; contrast pilots did not start. >> "%OUT%\checkout.txt"
   goto failed
 )
 set "PICTURE_STAMP_TOOL=%C%\tools\picture_provenance.py"
@@ -73,11 +95,11 @@ copy /y "%INSTALLED%\assets\ships\manifest.json" "%GAME%\assets\ships\manifest.j
 set "JW_STEP=verify today's six installed cache entries"
 call "%JW%" run 600 "%JW_PIL%" -B "%C%\contrib\opus\pc\2569\review.py" verify-cache "%GAME%" > "%OUT%\today_cache_check.txt" 2>&1
 if errorlevel 1 goto failed
-set "JW_STEP=bench project import"
-echo import start %TIME% ceiling=120s >> "%OUT%\checkout.txt"
-call "%JW%" run 120 "%JW_GODOT%" --headless --path "%GAME%" --import > "%OUT%\import.txt" 2>&1
+set "LB_IMPORT_KEY=%PIN%"
+set "LB_IMPORT_STATE="
+set "LB_IMPORT_LIMIT=120"
+call "%SRC%\tools\pc\jobs\look_bench_import.bat" "%GAME%" "%OUT%\import.txt"
 if errorlevel 1 goto failed
-echo import PASS %TIME% >> "%OUT%\checkout.txt"
 call :capture today || goto failed
 for %%V in (control contrast_a) do (
   call :refresh %%V
@@ -85,9 +107,12 @@ for %%V in (control contrast_a) do (
   call :capture %%V
   if errorlevel 1 goto failed
 )
+>> "%JW_ST%" echo [%date% %time%] sheets start gpu=none
 set "JW_STEP=match 170 and 26 review pairs"
 call "%JW%" run 600 "%JW_PIL%" -B "%C%\contrib\opus\pc\2569\review.py" pc "%OUT%" > "%OUT%\sheets.txt" 2>&1
-if errorlevel 1 goto failed
+set "SHEETS_RC=%ERRORLEVEL%"
+>> "%JW_ST%" echo [%date% %time%] sheets end gpu=none exit=%SHEETS_RC%
+if not "%SHEETS_RC%"=="0" goto failed
 call :restore_slot || goto failed
 call "%JW%" end
 if errorlevel 1 exit /b 1
@@ -120,6 +145,8 @@ if not defined CELL exit /b 1
 call "%JW%" note "%~3 %~1: ship_job PAINT"
 rem Use ship_job's stage dispatcher with the slot already pinned above.
 rem The dispatcher calls the recipe's tmo.bat per step, so do not hold an outer GPU claim.
+set "PC_GPU_MODE="
+set "TMO_OWN_COPY="
 pushd "%C%" || exit /b 1
 cmd /d /c ""%C%\tools\pc\jobs\ship_job.bat" ship"
 set "STAGE_RC=%ERRORLEVEL%"
@@ -128,6 +155,7 @@ if not "%STAGE_RC%"=="0" exit /b 1
 findstr /c:"Cycles device: OPTIX" /c:"Cycles device: CUDA" "%R209_PAINT_ROOT%\%SHIP%\log_bake.txt" | findstr /i /c:"RTX 5080" > nul
 if errorlevel 1 exit /b 1
 rem The existing exporter converts the stage 5 file to a review-only GLB. No stage 7 .bat or install is run.
+set "TMO_OWN_COPY=1"
 set "PC_GPU_MODE=none"
 set "JW_STEP=%~3 %~1 preview conversion"
 set "JW_EXPECT=%OUT%\%~1\%~3\%~3.glb;%OUT%\%~1\%~3\manifest_entry.json"
@@ -146,10 +174,16 @@ exit /b %ERRORLEVEL%
 
 :capture
 set "PC_GPU_WEIGHT=1"
+set "PC_GPU_MODE="
+>> "%JW_ST%" echo [%date% %time%] render %~1 start gpu=watchdog
 set "JW_STEP=%~1 Godot look bench"
 set "JW_EXPECT=%OUT%\%~1_bench\bench.json"
 call "%JW%" run 3600 "%JW_GODOT%" --path "%GAME%" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 res://bench/look_bench.tscn -- --out "%OUT%\%~1_bench" --commit %PIN% --part fleet --fleet-cams 170,26 > "%OUT%\%~1_bench.txt" 2>&1
-if errorlevel 1 exit /b 1
+set "RENDER_RC=%ERRORLEVEL%"
+findstr /b /c:"GPU: acquired " /c:"GPU: released " /c:"GPU: release failed" "%OUT%\%~1_bench.txt" >> "%JW_ST%"
+set "PC_GPU_MODE=none"
+>> "%JW_ST%" echo [%date% %time%] render %~1 end exit=%RENDER_RC%
+if not "%RENDER_RC%"=="0" exit /b %RENDER_RC%
 findstr /c:"SCRIPT ERROR" /c:"LOOK_BENCH placeholder hull" /c:"LOOK_BENCH CODE MISMATCH" "%OUT%\%~1_bench.txt" > nul
 if not errorlevel 1 exit /b 1
 findstr /c:"LOOK_BENCH_DONE" "%OUT%\%~1_bench.txt" > nul
@@ -159,7 +193,7 @@ exit /b %ERRORLEVEL%
 call :restore_slot
 call "%JW%" fail "contrast pilots (see %OUT%)"
 call "%JW%" end
-exit /b 1
+exit /b %ERRORLEVEL%
 :restore_slot
 set "RESTORE_RC=0"
 if defined OVERLAY powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0slot_overlay.ps1" restore "%C%" "%OUT%" "%PIN%" >> "%OUT%\checkout.txt" 2>&1

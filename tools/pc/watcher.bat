@@ -3,7 +3,8 @@ setlocal EnableExtensions DisableDelayedExpansion
 REM Voidsworn test watcher with a job queue: leave this window open.
 REM Old way still works: drop run.request (runs build\job.bat through run_smoke.bat).
 REM Queue: drop NAME.bat into queue\ ; oldest first, from build\. Mark independent GPU jobs with
-REM rem PC_GPU_QUEUE=shared or solo (optional RAM and VRAM GiB after the mode). Unmarked jobs stay serial.
+REM rem PC_GPU_QUEUE=shared, solo or staged (optional RAM and VRAM GiB). Staged jobs book only their watchdog steps.
+REM Unmarked jobs stay serial.
 REM output and status go to queue\logs. Known timeouts retry twice; exit 0 files as done, other exits as failed.
 set "WATCH_ROOT=%USERPROFILE%\Downloads\voidsworn_test"
 if /i "%~dp0"=="%WATCH_ROOT%\" goto root_watcher
@@ -70,6 +71,8 @@ if defined GPU_BATCH goto dispatch
 if /i "%TOOLS_READY_JOB%"=="%J%" goto dispatch
 call :refresh_tools
 if errorlevel 1 goto tools_blocked
+call :gpu_queue_helper
+if errorlevel 1 goto tools_blocked
 set "TOOLS_BLOCKED_JOB="
 set "TOOLS_READY_JOB=%J%"
 set "TOOLS_BLOCKED_TRIES=0"
@@ -93,7 +96,8 @@ if not exist "%GPU_JS%" (
   >> "queue\logs\gpu_admission.log" echo [%date% %time%] GPU hold %J%: installed queue helper is missing.
   goto idle_wait
 )
-call :queue_helper
+powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-slot-check "%~dp0queue" "%J%"
+if errorlevel 1 goto idle_wait
 "%GPU_NODE%" "%GPU_JS%" dispatch "%WATCH_ROOT%" "%J%"
 if errorlevel 4 if not errorlevel 5 goto legacy_candidate
 if errorlevel 1 goto idle_wait
@@ -133,11 +137,11 @@ if not exist "build\tools\pc\tmo.bat" exit /b 1
 exit /b 0
 :claim_job
 rem Keep an older interrupted job, and never run a file this watcher did not claim.
-set "TOOLS_READY_JOB="
 if exist "queue\running\%J%" goto idle
-call :queue_helper
-powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-start "%~dp0queue" "%J%"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-start "%~dp0queue" "%J%" gpu-warm
+if "%ERRORLEVEL%"=="3" goto idle_wait
 if errorlevel 1 goto claim_failed
+set "TOOLS_READY_JOB="
 echo [%date% %time%] queue: %J% started
 set "TOOLS_COMMIT="
 set "TLV="
@@ -210,7 +214,7 @@ set "TLV="
 if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
 if defined TLV if exist "tools_live\%TLV%\pc\lane_tools_refresh.ps1" set "RF=%~dp0tools_live\%TLV%\pc\lane_tools_refresh.ps1"
 if defined TLV (
-  findstr /l /c:"function Start-QueueJob(" "tools_live\%TLV%\pc\runner_common.ps1" >nul 2>&1
+  call :has_gpu_slot_gate "%~dp0tools_live\%TLV%\pc\runner_common.ps1"
   if not errorlevel 1 exit /b 0
 )
 if exist "%RF%" powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build tools_live -NoRotate >> "queue\logs\tools_refresh.txt" 2>&1
@@ -230,3 +234,20 @@ if defined TLV (
   if not errorlevel 1 set "RC_HELPER=%~dp0tools_live\%TLV%\pc\runner_common.ps1"
 )
 exit /b 0
+:gpu_queue_helper
+rem Recovery can use an older queue helper. Dispatch needs a helper and its matching slot checker.
+call :queue_helper
+for %%H in ("%RC_HELPER%" "%~dp0build\tools\pc\runner_common.ps1" "%~dp0runner_common.ps1") do (
+  call :has_gpu_slot_gate "%%~fH"
+  if not errorlevel 1 (
+    set "RC_HELPER=%%~fH"
+    exit /b 0
+  )
+)
+if /i not "%J%"=="%TOOLS_BLOCKED_JOB%" >> "queue\logs\tools_refresh.txt" echo [%date% %time%] No installed queue helper and slot checker support the GPU warm-slot gate.
+exit /b 1
+:has_gpu_slot_gate
+findstr /l /c:"'queue-slot-check'" "%~1" >nul 2>&1
+if errorlevel 1 exit /b 1
+findstr /l /c:"'slotqueuecheck'" "%~dp1jobs\opus_job_head.ps1" >nul 2>&1
+exit /b %ERRORLEVEL%

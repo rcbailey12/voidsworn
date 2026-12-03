@@ -9,14 +9,14 @@
 #      Voidsworn, Godot or Blender process (Ryan playing, or a job still closing);
 #   5. main changed game files: the godot/ tree at origin/main (shared repo-mirror.git, fetched under its writers' lock)
 #      differs from the last commit exported this way.
-# It deletes nothing. Test settings: PC_TEST_HELPER=1, PC_TEST_HELPER_VT, PC_TEST_SOURCE, PC_TEST_NOW (an ISO time),
+# A failed fetch removes only its own temporary packs. Test settings: PC_TEST_HELPER=1, PC_TEST_HELPER_VT, PC_TEST_SOURCE, PC_TEST_NOW (an ISO time),
 # PC_TEST_PROCS (process names, comma separated), PC_TEST_FREE_GB.
 # Artoo on PR 1733: the queued job can start long after this ran, so it asks again. -Check start (before its checkout)
 # and -Check promote (g2_export, just before build\export is replaced) rerun the window, gpu_go and idle gates, leaving
 # out the job's own OVERNIGHT_EXPORT_*.bat queue entry (and, at promotion, its own Godot and GPU claim, which the export
 # and smoke steps use). Exit 0: go on; exit 3 with "skipped: <reason>": the job ends as skipped, not failed.
 param([ValidateSet('', 'start', 'promote')][string]$Check = '')
-. (Join-Path $PSScriptRoot 'runner_common.ps1') publication-library
+. (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
 $ErrorActionPreference = 'Stop'
 $test = [bool]$env:PC_TEST_HELPER
 $unix = $PSVersionTable.Platform -eq 'Unix'
@@ -94,7 +94,9 @@ while (-not $lock) {
 try {
   if (-not (Test-Path -LiteralPath (Join-Path $mirror 'HEAD'))) { Say 'waiting: no shared repo copy yet (a job makes it)'; exit 0 }
   if ((Run-Git --git-dir $mirror config --get remote.origin.url) -ne $source) { throw 'shared repo copy has an unexpected origin' }
-  Run-Git --git-dir $mirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --no-prune --no-prune-tags --no-auto-maintenance --no-tags --refmap= origin '+refs/heads/main:refs/heads/main' | Out-Null
+  $script:boardKeep = Read-BoardKeepList (Join-Path $vt 'janitor_keep.txt')
+  $fetch = Invoke-MirrorFetch $mirror 'origin' @('+refs/heads/main:refs/heads/main') 180 -NativeGit
+  if ($fetch.Code -ne 0) { throw "overnight main fetch exit $($fetch.Code): $($fetch.Lines -join ' ')" }
   $main = (Run-Git --git-dir $mirror rev-parse 'refs/heads/main^{commit}') | Select-Object -Last 1
   $changed = $true
   if ($state.exported -match '\A[0-9a-f]{40}\z') {

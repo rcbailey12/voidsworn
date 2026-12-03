@@ -123,11 +123,11 @@ PANEL = (0.36, 0.62)   # world units across and along: the hull's own forged pla
 
 
 def panels(p, tag, role, mats, x0, x1, r, n, phase, skip=(), th=0.024, size=PANEL, seed=0, rivets=True):
-    """forged plate courses on the flat faces of an n-sided revolve about X (radius r to its corners, phase as revolve's) from
+    """long forged strakes on the flat faces of an n-sided revolve about X (radius r to its corners, phase as revolve's) from
     x0 to x1, laid at the hull's own plate size in world units (issue 618's rule for kit parts, R224), in ordered rows: each a
     chamfered slab with a gap round it, a rivet at each end of its long axis. One comp per material."""
     ap = r * math.cos(math.pi / n); fw = 2 * r * math.sin(math.pi / n)
-    across = max(1, int(round(fw / size[0]))); along = max(1, int(round((x1 - x0) / size[1])))
+    across = max(1, int(round(fw / size[0]))); along = max(1, int(round((x1 - x0) / (size[1] * 3.5))))
     g = min(0.025, fw / across * 0.12, (x1 - x0) / along * 0.12)
     acc = {m: ([], []) for m in mats}; RV = []
     for k in range(n):
@@ -182,95 +182,98 @@ def plate_slab(bot, nrm, t, bevel=0.3, rivets=True, lift=0.0, rr=0.03, sink=0.02
     return (V, F), _join(RV) if RV else ([], [])
 
 
-def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False, offset=True, step_every=5, rr=0.026, closed=True, unit=1.0):
-    """Sunward plating over the quad strips of a loft (rings: lists of world points, the same count each, in order along the
-    mass; faces: the ring edge indices to plate). Forged, never scavenged (paint_direction sunward.md: patch_warp 0): every face
-    is laid in ordered rows at the plate size in world units both ways, rows offset by half a plate on alternate courses (a
-    forged bond, never random), every step_every-th plate carries a narrower reinforcing strip (the thickness step), rivet
-    lines along each plate's long edge. tri=True lays the face in sleek triangles instead (R243, Ryan: "Sunward could have more
-    triangle sleek panels"): each cell an arrow plate pointing forward with two infill triangles beside it. keep(p, r) returns
-    True where a mount claims the surface (no plate there). unit (issue 769, the squadron craft) scales the fixed sizes in world
-    units (the smallest face plated, the gaps, the sink under the surface) for a hull far smaller than a capital ship; 1.0 is the
-    capital ships' plating, unchanged. Returns ({mat: (V, F)}, (rivet V, F), plates laid)."""
-    import random
-    rnd = random.Random(seed)
-    lo, hi = size
-    tlo, thi = thick
-    names = list(mats); wts = [mats[k_] for k_ in names]
-    n = len(rings[0])
-    acc = {k_: ([], []) for k_ in names}
-    RV = []
+def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False, offset=True,
+                  step_every=5, rr=0.026, closed=True, unit=1.0):
+    """R540: long iron strakes with rivet rows and tapered cross ribs, sunk into the hull.
+    The sheet's old plate pitch still sets the scale, but no pitch requests a square grid.
+    A rib is part of the same armour, not a machine or a second layer of plates.
+    """
+    names = tuple(mats)
+    acc = {m: ([], []) for m in names}
+    rivets = []
     laid = 0
-    cen = [sum((Vector(q) for q in r), Vector()) / n for r in rings]
-    count = 0
-    for i in range(len(rings) - 1):
+    n = len(rings[0])
+    faces = tuple(faces)
+    centres = [sum(map(Vector, ring), Vector()) / n for ring in rings]
+
+    def armour(corners, normal, rise, sink):
+        # Export raycasts reject a backwards-facing skin. Loft ring order is not
+        # a reliable winding for mirrored cheeks or for the open belly strips.
+        if (corners[1] - corners[0]).cross(corners[2] - corners[0]).dot(normal) < 0:
+            corners.reverse()
+        mesh, _ = plate_slab(corners, normal, rise, rivets=False, sink=sink)
+        return mesh
+
+    def save(mat, mesh):
+        v, f = mesh
+        vv, ff = acc[mat]
+        start = len(vv)
+        vv.extend(v)
+        ff.extend(tuple(start + i for i in face) for face in f)
+
+    for i, (fore, aft) in enumerate(zip(rings, rings[1:])):
         for j in faces:
-            if not closed and j >= n - 1:
+            if not closed and j == n - 1:
                 continue
-            A, B = Vector(rings[i][j]), Vector(rings[i][(j + 1) % n])
-            Dq, C = Vector(rings[i + 1][j]), Vector(rings[i + 1][(j + 1) % n])
-            flen = ((Dq - A).length + (C - B).length) / 2; fw = ((B - A).length + (C - Dq).length) / 2
-            if flen < 0.25 * unit or fw < 0.18 * unit:
+            k = (j + 1) % n
+            a, b, d, c = map(Vector, (fore[j], fore[k], aft[j], aft[k]))
+            span = ((d - a).length + (c - b).length) / 2
+            width = ((b - a).length + (c - d).length) / 2
+            normal = (b - a).cross(d - a)
+            if span < .09 * unit or width < .12 * unit or normal.length < 1e-7:
                 continue
-            nrm = (B - A).cross(Dq - A)
-            if nrm.length < 1e-7:
-                nrm = (C - B).cross(Dq - B)
-            if nrm.length < 1e-7:
-                continue
-            nrm.normalize()
-            if nrm.dot((A + C) / 2 - (cen[i] + cen[i + 1]) / 2) < 0:
-                nrm = -nrm
+            normal.normalize()
+            if normal.dot((a + c - centres[i] - centres[i + 1]) / 2) < 0:
+                normal.negate()
 
-            def Pq(u, v):
-                return A.lerp(Dq, u).lerp(B.lerp(C, u), v)
-            nv = max(1, int(round(fw / lo)))
-            nu = max(1, int(round(flen / hi)))
-            g = 0.035 * unit
-            for b in range(nv):
-                v0, v1 = b / nv + g / fw, (b + 1) / nv - g / fw
-                sh = (0.5 / nu) if (offset and b % 2) else 0.0
-                us = [0.0] + [min(1.0, max(0.0, (a + sh) / nu)) for a in range(1, nu + 1)]
-                if sh:
-                    us = [0.0] + [(a - 0.5) / nu for a in range(1, nu + 1)] + [1.0]
-                for a0, a1 in zip(us, us[1:]):
-                    u0, u1 = a0 + g / flen, a1 - g / flen
-                    if u1 - u0 < 0.08 * unit / flen or v1 <= v0:
+            def point(u, v):
+                return a.lerp(d, u).lerp(b.lerp(c, u), v)
+
+            count = max(1, round(span / (size[1] * 3.5)))
+            lanes = max(1, round(width / size[0]))
+            gu = min(.012 * unit / span, .08 / count)
+            gv = min(.014 * unit / width, .18 / lanes)
+            rise = min(max(thick), .021 * unit)
+            rib_rise = min(rise * 1.5, .030 * unit)
+            sink = .025 * unit
+            for row in range(lanes):
+                v0, v1 = row / lanes + gv, (row + 1) / lanes - gv
+                stagger = offset and row % 2 and count > 1
+                cuts = [0.] + [(k - (.5 if stagger else 0.)) / count
+                                for k in range(1, count + int(bool(stagger)))] + [1.]
+                mat = names[(j + row + seed) % len(names)]
+                for col, (left, right) in enumerate(zip(cuts, cuts[1:])):
+                    u0, u1 = left + gu, right - gu
+                    lead = (u1 - u0) * (.13 if tri else 0.)
+                    corners = [point(u0 + lead, v0), point(u1, v0),
+                               point(u1 - lead, v1), point(u0, v1)]
+                    mid = sum(corners, Vector()) / 4
+                    reach = max((p - mid).length for p in corners)
+                    if keep and keep(mid, reach):
                         continue
-                    pc = Pq((u0 + u1) / 2, (v0 + v1) / 2); hd = 0.5 * ((u1 - u0) * flen + (v1 - v0) * fw)
-                    if keep and keep(pc, hd):
-                        continue
-                    count += 1
-                    t = tlo + (thi - tlo) * (((count * 2654435761 + seed * 97) % 1000) / 1000.0)
-                    k_ = names[(i * 3 + j * 5 + b + int(a0 * 7)) % len(names)] if len(names) > 1 and rnd.random() < 0.85 else rnd.choices(names, wts)[0]
-                    if tri and (u1 - u0) * flen > 0.3 * unit:
-                        # two sleek triangles per cell, split on the one diagonal so the rows run straight (point forward)
-                        gu, gv = 0.03 * unit / flen, 0.03 * unit / fw
-                        cells = [([Pq(u0 + gu, v0), Pq(u1, v0), Pq(u1, v1 - gv)], k_),
-                                 ([Pq(u0, v0 + gv), Pq(u1 - gu, v1), Pq(u0, v1)], names[(count + 1) % len(names)])]
-                        for bot, mk in cells:
-                            (V, F), (rv, rf) = plate_slab(bot, nrm, t, rivets=True, rr=rr, sink=0.02 * unit, inmax=0.07 * unit)
-                            bv, bf = acc[mk]; o = len(bv); bv.extend(V); bf.extend(tuple(x + o for x in f) for f in F)
-                            if rv:
-                                RV.append((rv, rf))
-                            laid += 1
-                    else:
-                        bot = [Pq(u0, v0), Pq(u1, v0), Pq(u1, v1), Pq(u0, v1)]
-                        (V, F), (rv, rf) = plate_slab(bot, nrm, t, rivets=True, rr=rr, sink=0.02 * unit, inmax=0.07 * unit)
-                        bv, bf = acc[k_]; o = len(bv); bv.extend(V); bf.extend(tuple(x + o for x in f) for f in F)
-                        if rv:
-                            RV.append((rv, rf))
-                        laid += 1
-                        if step_every and count % step_every == 0:
-                            # the thickness step: a narrower reinforcing strip along the plate's middle
-                            cv = (v0 + v1) / 2; hv = (v1 - v0) * 0.22
-                            b2 = [Pq(u0 + (u1 - u0) * 0.12, cv - hv) + nrm * t, Pq(u1 - (u1 - u0) * 0.12, cv - hv) + nrm * t,
-                                  Pq(u1 - (u1 - u0) * 0.12, cv + hv) + nrm * t, Pq(u0 + (u1 - u0) * 0.12, cv + hv) + nrm * t]
-                            (V, F), _ = plate_slab(b2, nrm, t * 0.7, rivets=False, sink=0.02 * unit)
-                            o = len(bv); bv.extend(V); bf.extend(tuple(x + o for x in f) for f in F)
-    return acc, _join(RV) if RV else ([], []), laid
+                    save(mat, armour(corners, normal, rise, sink))
+                    laid += 1
+                    # Round, low rivets run down the strake, not in a two-dimensional grid.
+                    length = (u1 - u0) * span
+                    studs = max(2, round(length / max(size[1] * .75, .10 * unit)))
+                    radius = min(rr, .013 * unit, (v1 - v0) * width * .08)
+                    for r in range(studs):
+                        u = u0 + (u1 - u0) * ((r + .5) / studs)
+                        p = point(u, v0 + (v1 - v0) * .23) + normal * rise
+                        rivets.append(_stud(p, normal, radius))
+                    if step_every and (i + col) % max(2, step_every // 2) == 0:
+                        # Widen the rib at its heel, taper it over the armour toward the ridge.
+                        # The heel starts at the parent shell and never stacks above rib_rise.
+                        u = u0 + (u1 - u0) * .22
+                        half = min(.05 * unit / span, (u1 - u0) * .12)
+                        va = v0 + (v1 - v0) * .08
+                        vb = v1 - (v1 - v0) * .08
+                        heel = [point(u - half, va), point(u + half, va),
+                                point(u + half * .35, vb), point(u - half * .35, vb)]
+                        save(mat, armour(heel, normal, rib_rise, sink))
+    return acc, _join(rivets) if rivets else ([], []), laid
 
 
-# ---------------------------------------------------------------------------------------------------- engine
 def _vane(x0, x1, r0a, r1a, r0b, r1b, th, a):
     """one thin radial vane in the bell (about the local X axis) at angle a: from radius r0 to r1, x0 end (a) to x1 end (b)"""
     c, s = math.cos(a), math.sin(a); nx, ny = -s * th / 2, c * th / 2

@@ -1,6 +1,7 @@
 {
   "ramFloorGb": 8,
   "disk": { "floorGb": 60, "targetGb": 400 },
+  "janitor": { "mirrorGcRamGb": 3 },
   "gpu": {
     "warmSlots": ["slot_gpu_1", "slot_gpu_2", "slot_gpu_3", "slot_gpu_4"],
     "alwaysAvailableWarmSlots": 2,
@@ -9,6 +10,7 @@
     "trellisRamGiB": 18,
     "defaultVramGiB": 4,
     "warmSlotGiB": 12,
+    "holdAlertSeconds": 900,
     "directWaitSeconds": 300,
     "agentWaitSeconds": 1500,
     "maxWaitSeconds": 3600

@@ -280,6 +280,14 @@ ship broke at the same spot, and "we want variety". Since Nov 23:
 The flash core stays white or near white for everyone, so a death always reads as a death. The faction colours the rim, the
 body and the wreck.
 
+Every faction's break shows an inside as detailed as its outside (R544): layered structure at different depths (decks,
+frames, conduits and machinery on metal hulls; glass layers on the Glasswrights; muscle, membranes, sacs, vessels and ribs
+on the Chorus), colour that varies with depth and material, uneven wet or metal sheen, and occlusion so the depths read.
+Never one flat interior colour.
+One interior path serves every faction, the death break and the mid-battle heavy-hit cutout alike: the Chorus job (issue
+2827) built it, and issue 2866 owns it for every other faction, tied to the interior kit roles, each faction's hull
+surfaces and the hit contacts (Ryan, Dec 3 17:27 and 17:29 UTC). Hit and death jobs leave interior shaders to it.
+
 - **Sunward Crusade.** Splits lengthwise between its gun decks. Magazines go off as an even row down the broadside, a
   drumbeat a quarter second apart. The spire line snaps off as one piece and tumbles away still glowing ember. Inside: iron
   decks lit orange.
@@ -296,7 +304,8 @@ body and the wreck.
   the Doom gun's core was the last green and is deep violet since Nov 21, issue 1503), the scene around it dims for an instant, then one small hard flash and it is
   out. No fire. The plates drift.
   (In sector 3 the Nemesis's plates drift back together: the comeback.)
-- **The Chorus.** It bursts. Sacs rupture in jets of yellow-green; the body tears and trails wet strands; bone shows inside.
+- **The Chorus.** It bursts. Sacs rupture in jets of dark, murky olive to amber-green ichor (never bright green-yellow or lime);
+  the body tears and trails wet strands; dark chitin and gristle show at the break, never white or cream bone (R542).
   A pale bloom, never a hard white. The pieces twitch for about a second. The glow in the sacs fades last.
   Timing today (issue 1238): a Chorus hull holds for its class's tell before it ruptures (frigate and destroyer 0.35 s,
   cruiser 1.38 s, capital and Bio-Titan 2.0 s, the same as the shared rows), bleeding spores faster as it nears the burst,

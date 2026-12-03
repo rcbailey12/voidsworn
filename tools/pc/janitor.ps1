@@ -514,6 +514,7 @@ function Write-LegacyJobRepos($root) {
 function Find-JobCheckouts($dir) {
   # Every standalone Git checkout inside a job folder, at any depth (job_head attempts keep theirs inside out_*). Links
   # are never followed, and the search stops at a checkout, so a repository nested inside one is not a candidate.
+  if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
   $found = @()
   $pending = New-Object 'Collections.Generic.Stack[IO.DirectoryInfo]'
   $pending.Push($dir)
@@ -1209,6 +1210,100 @@ function Review-HeldGpuSlots($dryRun) {
   }
 }
 
+function Read-JanitorFreeRamBytes($root) {
+  if ($test -and $env:PC_TEST_JANITOR_RAM_MIB) {
+    $samples = $env:PC_TEST_JANITOR_RAM_MIB -split ','
+    $sample = $samples[[Math]::Min($script:janitorRamRead++, $samples.Count - 1)]
+    if ($sample -notmatch '\A[0-9]+\z') { throw 'could not read free physical RAM' }
+    return [long]$sample * 1MB
+  }
+  # Use the same physical RAM reading as GPU admission. A scheduled task may not have the PC's Node on PATH.
+  $node = Join-Path $root 'node/node.exe'
+  if (-not (Test-Path -LiteralPath $node -PathType Leaf)) { $node = 'node' }
+  $bytes = & $node -p "require('node:os').freemem()"
+  if ($LASTEXITCODE -ne 0 -or "$bytes" -notmatch '\A[0-9]+\z') { throw 'could not read free physical RAM' }
+  return [long]$bytes
+}
+function Get-JanitorCheckoutStores($root) {
+  # Keep the search in the janitor's known checkout layouts. Worktree pointers and junctions are not object stores.
+  $repos = @(
+    Get-DeepChildren $root '\At3_neon\z'
+    Get-DeepChildren (Join-Path $root 'neon_main') '\Arepo\z'
+    foreach ($lane in (Get-DeepChildren $root '\Aboard(?:_[b-l])?\z')) {
+      Get-DeepChildren $lane.FullName '\Arepo(?:-kept-.+)?\z'
+      foreach ($job in (Get-DeepChildren $lane.FullName '\Aissue-[1-9][0-9]*\z')) {
+        foreach ($bench in (Get-DeepChildren $job.FullName '\A(?:bench|look[-_]bench)\z')) { Find-JobCheckouts $bench }
+      }
+    }
+    foreach ($slot in (Get-DeepChildren (Join-Path $root 'slots') '\Aslot_(?:cpu|gpu_[0-9]+)\z')) {
+      Get-DeepChildren $slot.FullName '\Arepo(?:-kept-.+)?\z'
+    }
+    foreach ($slot in (Get-DeepChildren (Join-Path $root 'work217') '\Aslot_(?:deepseek|deepseekpro|kimi|kimicode|sonnet|opus|openai)\z')) {
+      Get-DeepChildren $slot.FullName '\Arepo(?:-kept-.+)?\z'
+    }
+    foreach ($job in (Get-DeepChildren (Join-Path $root 'work217') '\Aissue-[1-9][0-9]*-[a-z]+\z')) { Find-JobCheckouts $job }
+    $benchRoot = Join-Path $root 'look_bench'
+    Get-DeepChildren $benchRoot '\A(?:repo|tool)\z'
+    foreach ($bench in (@(Get-DeepChildren $root '\Alook_bench_[a-z0-9_-]+\z') +
+        @(Get-DeepChildren $benchRoot '\A(?!runs\z|sheets\z|repo\z|tool\z)[a-z0-9_-]+\z'))) {
+      Find-JobCheckouts $bench
+    }
+    foreach ($job in (Get-DeepChildren $root "(?:$helperJobName|$playtestJobName)")) { Find-JobCheckouts $job }
+  )
+  foreach ($repo in $repos) {
+    if ($repo.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+    $git = Get-Item -LiteralPath (Join-Path $repo.FullName '.git') -Force -ErrorAction SilentlyContinue
+    if ($git -isnot [IO.DirectoryInfo] -or ($git.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+    $head = Get-Item -LiteralPath (Join-Path $git.FullName 'HEAD') -Force -ErrorAction SilentlyContinue
+    if ($head -is [IO.FileInfo] -and -not ($head.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $git.FullName }
+  }
+}
+function Clear-StaleGitPacks($root, $now, $dryRun) {
+  $mirrors = @(Get-PcStorageMirrors $root)
+  $cutoff = $now.AddDays(-1)
+  $script:cleanupKind = 'other existing cleanup'
+  foreach ($store in ($mirrors + @(Get-JanitorCheckoutStores $root))) {
+    if (-not $dryRun -and (Cleanup-Paused)) { return }
+    Assert-GpuQuiet -SoloOnly
+    $lock = $null
+    try {
+      $files = @(Get-MirrorTempPacks $store | Where-Object { $_.LastWriteTimeUtc -lt $cutoff })
+      if (-not $files.Count) { continue }
+      # Do not unlink a name while a --local clone is enumerating this mirror under its writer lock.
+      if ($store -in $mirrors) { $lock = Open-CleanupLock "$store.lock" $dryRun }
+      foreach ($file in $files) {
+        if (-not $dryRun -and (Cleanup-Paused)) { return }
+        $keep = Get-BoardKeepReason $file.FullName
+        if ($keep) { Log "kept stale Git temporary pack $($file.FullName) ($keep)"; continue }
+        try {
+          $handle = Open-UnusedGitTempPack $file
+          try {
+            $file.Refresh()
+            if ($file.LastWriteTimeUtc -ge $cutoff) { continue }
+            $tally = New-FreeTally
+            Add-FreeTally $tally $file
+            if (-not $dryRun) { Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop }
+          } finally { $handle.Dispose() }
+          Add-WouldFree ([pscustomobject]@{ FreeBytes = (Complete-FreeTally $tally).Free; FreeTally = $tally })
+          $verb = if ($dryRun) { 'would remove' } else { 'removed' }
+          Log "$verb stale Git temporary pack $($file.FullName)"
+        } catch { Log "kept stale Git temporary pack $($file.FullName) ($($_.Exception.Message))" }
+      }
+    } catch { Log "kept Git temporary packs in $store ($($_.Exception.Message))" }
+    finally { if ($lock) { $lock.Dispose() } }
+  }
+}
+function Get-MirrorRepackBytes($mirror) {
+  # A full repack writes a new copy before old packs can go. Count loose and packed data, not abandoned packs.
+  $lines = @(Read-CleanupGit @('--git-dir',$mirror,'count-objects','-v'))
+  if ($gitExit -ne 0) { throw 'could not measure Git objects for repack' }
+  $sizes = @{}
+  foreach ($line in $lines) {
+    if ($line -cmatch '\A(size|size-pack): ([0-9]+)\z') { $sizes[$Matches[1]] = [long]$Matches[2] * 1KB }
+  }
+  if ($sizes.Count -ne 2) { throw 'could not read loose and packed Git object sizes' }
+  return ($sizes['size'] + $sizes['size-pack'])
+}
 function Invoke-StorageUpkeep($root, $now, $dryRun) {
   foreach ($file in (Get-Item -LiteralPath $root -Force).EnumerateFiles('janitor_*.txt')) {
     if ($file.Name -cnotmatch '\Ajanitor_[0-9]{8}-[0-9]{4}(?:-[0-9a-f]{32})?\.txt\z' -or
@@ -1219,6 +1314,10 @@ function Invoke-StorageUpkeep($root, $now, $dryRun) {
     try { [IO.File]::Delete($file.FullName); Log "removed old janitor log: $($file.Name)" }
     catch { Log "kept old janitor log $($file.Name) : $($_.Exception.Message)" }
   }
+  $facts = Get-PcFacts
+  $floor = [int]$facts.ramFloorGb
+  $budget = [int]$facts.janitor.mirrorGcRamGb
+  $script:janitorRamRead = 0
   foreach ($mirror in @(Get-PcStorageMirrors $root)) {
     if ($dryRun) { Log "would run nightly git gc under the mirror lock: $mirror"; continue }
     if (Cleanup-Paused) { break }
@@ -1226,7 +1325,28 @@ function Invoke-StorageUpkeep($root, $now, $dryRun) {
     $lock = $null
     try {
       $lock = Open-MirrorWriterLock $mirror 'janitor' 'nightly git gc' 0
-      $result = Invoke-BoundedMirrorGit (Get-MirrorGcArgs $mirror) 180 'nightly git gc' -NativeGit
+      # Read after getting the lock and again for every mirror. The nightly allowance is already used.
+      try {
+        if ($floor -lt 1 -or $budget -lt 1) { throw 'invalid RAM floor or GC budget in facts.json' }
+        $freeBytes = Read-JanitorFreeRamBytes $root
+      } catch { Log "nightly git gc deferred until next night: $($_.Exception.Message)"; break }
+      if ($freeBytes -le ($floor + $budget) * 1GB) {
+        Log ('nightly git gc deferred until next night: {0:N2} GiB free, need more than {1} GiB ({2} floor + {3} GC budget)' -f `
+          ($freeBytes / 1GB), ($floor + $budget), $floor, $budget)
+        break
+      }
+      $repackBytes = Get-MirrorRepackBytes $mirror
+      $diskBytes = Read-PcFreeBytes $drive
+      if ($diskBytes -le ($disk.Floor * 1GB + $repackBytes)) {
+        Log ('nightly git gc skipped {0}: {1:N2} GiB disk free, need more than {2:N2} GiB ({3} GiB floor + {4:N2} GiB repack)' -f `
+          $mirror, ($diskBytes / 1GB), ($disk.Floor + $repackBytes / 1GB), $disk.Floor, ($repackBytes / 1GB))
+        continue
+      }
+      if (Cleanup-Paused) { break }
+      Assert-GpuQuiet -SoloOnly
+      Log ('nightly git gc admitted: {0} ({1:N2} GiB free, {2} GiB floor, {3} GiB budget)' -f $mirror, ($freeBytes / 1GB), $floor, $budget)
+      # Large mirrors took about five minutes even before the pack memory cap.
+      $result = Invoke-NightlyMirrorGc $mirror 900 ($budget * 1GB)
       if ($result.Code -ne 0) { throw "git gc exit $($result.Code): $($result.Lines -join ' ')" }
       Log "nightly git gc done: $mirror"
     } catch { Log "nightly git gc skipped $mirror : $($_.Exception.Message)" }
@@ -1314,12 +1434,6 @@ try {
     Log "deferred $($trigger.Substring(2)) disk scans: a GPU solo claim is active"
     exit 0
   }
-  if ($trigger -eq '--nightly' -and (Test-DeepTarget)) {
-    Log 'janitor skipped disk scans: free space already meets target'
-    $script:boardKeep = Read-JanitorKeepList
-    Invoke-StorageUpkeep $root $now $false
-    exit 0
-  }
   $deferJobs = $trigger -eq '--after-job' -and (Test-JanitorGpuClaim)
   if ($deferJobs) { Log 'deferred after-job job-folder pass: a GPU claim is active' }
   $startedScan = $true
@@ -1338,6 +1452,12 @@ try {
   if ($dryRun) { Write-LegacyJobRepos $root }
   $script:boardKeep = Read-JanitorKeepList
   Log "Board keep list: $($script:boardKeep.Count) paths"
+  if ($trigger -ne '--after-job') { Clear-StaleGitPacks $root $now $dryRun }
+  if ($trigger -eq '--nightly' -and (Test-DeepTarget)) {
+    Log 'janitor skipped disk scans: free space already meets target'
+    Invoke-StorageUpkeep $root $now $false
+    exit 0
+  }
   if ($dryRun) { Invoke-StorageUpkeep $root $now $true }
   $mirror = Repo-Mirror
   # Issue 1186: each Workhorse arm's slot folder keeps its set-aside copies beside its one checkout, like a board lane.

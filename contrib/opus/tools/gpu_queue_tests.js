@@ -10,6 +10,7 @@ const { queueSpec, runNext } = require('../../../tools/pc/gpu_queue');
 async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'voidsworn-gpu-queue-'));
   const q = path.join(root, 'queue');
+  const claimHeld = new Set();
   const go = line => fs.writeFileSync(path.join(root, 'gpu_go.txt'), line);
   const good = { ram: 14, vram: 16, disk: 73, diskFloor: 60 };
   let readings = good;
@@ -33,7 +34,11 @@ async function main() {
     };
     const operate = (action, queue, batch, code) => {
       const move = (from, to) => fs.renameSync(path.join(queue, from), path.join(queue, to));
-      if (action === 'queue-start') move(batch, 'running/' + batch);
+      if (action === 'queue-start') {
+        assert.equal(code, 'gpu-warm');
+        if (claimHeld.has(batch)) throw Object.assign(new Error('warm slots held'), { code: 3 });
+        move(batch, 'running/' + batch);
+      }
       else if (action === 'queue-finish') move('running/' + batch, (code === '0' ? 'done/' : 'failed/') + batch);
       else throw new Error('unexpected queue action: ' + action);
     };
@@ -52,9 +57,33 @@ async function main() {
     assert.equal(queueSpec('@echo off\n', 'unmarked'), null);
     assert.deepEqual(queueSpec('rem PC_GPU_QUEUE=shared', 'Trellis'), { mode: 'shared', needs: { ram: 18, vram: 4 } });
     assert.deepEqual(queueSpec(' REM PC_GPU_QUEUE=shared 2.5 6', 'look'), { mode: 'shared', needs: { ram: 2.5, vram: 6 } });
+    assert.deepEqual(queueSpec('rem PC_GPU_QUEUE=staged 2 5', 'look'), { mode: 'staged', needs: { ram: 2, vram: 5 } });
     assert.throws(() => queueSpec('rem PC_GPU_QUEUE=auto', 'test'), /expected one/);
     assert.equal(modeFor('Godot.exe', '--script speed_test.gd'), 'solo');
     go('GPU cleared');
+    const held = add('held-before-claim', 'shared');
+    claimHeld.add('held-before-claim.bat');
+    assert.equal(await held.try(), 3);
+    assert(held.queued());
+    assert(!jobs.has('held-before-claim'));
+    claimHeld.clear();
+    await (await held.start()).finish();
+    const prep = add('staged-look', 'staged 2 5');
+    readings = { ...good, ram: 9.99, vram: null };
+    assert.equal(await prep.try(), 3, 'the installer/import still needs CPU RAM');
+    readings = { ...good, vram: null };
+    const preparing = await prep.start();
+    const occupied = () => [...slots.snapshot().values()].filter(entry => entry.item).length;
+    assert.equal(occupied(), 0, 'checkout and import reserve no GPU');
+    readings = good;
+    const otherRender = { issue: 'other job while staged-look imports', mode: 'shared', token: 'other', pid: process.pid };
+    assert(await slots.step(otherRender), 'another job can render during the import');
+    const benchRender = { issue: 'staged-look render', mode: 'shared', token: 'bench-render', pid: process.pid };
+    assert(await slots.step(benchRender), 'the render books its own independent step');
+    await slots.release(benchRender.token);
+    await slots.release(otherRender.token);
+    assert.equal(occupied(), 0, 'sheets and relay reserve no GPU after rendering');
+    await preparing.finish();
     const a = await add('look-1', 'shared').start();
     const b = await add('look-2', 'shared').start();
     const direct = { issue: 'direct speed', mode: 'solo', token: 'direct', pid: process.pid };

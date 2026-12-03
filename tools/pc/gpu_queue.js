@@ -12,8 +12,8 @@ const exec = promisify(execFile);
 function queueSpec(source, label) {
   const lines = source.split(/\r?\n/).filter(line => /^\s*rem\s+PC_GPU_QUEUE\b/i.test(line));
   if (!lines.length) return null;
-  const m = /^\s*rem\s+PC_GPU_QUEUE=(shared|solo)(?:\s+(\d+(?:\.\d+)?)(?:\s+(\d+(?:\.\d+)?))?)?\s*$/i.exec(lines[0]);
-  if (!m || lines.length !== 1) throw new Error('expected one rem PC_GPU_QUEUE=shared|solo [RAM_GiB [VRAM_GiB]] line');
+  const m = /^\s*rem\s+PC_GPU_QUEUE=(shared|solo|staged)(?:\s+(\d+(?:\.\d+)?)(?:\s+(\d+(?:\.\d+)?))?)?\s*$/i.exec(lines[0]);
+  if (!m || lines.length !== 1) throw new Error('expected one rem PC_GPU_QUEUE=shared|solo|staged [RAM_GiB [VRAM_GiB]] line');
   return { mode: m[1].toLowerCase(), needs: needsFor(label, 1, m[2], m[3]) };
 }
 
@@ -40,9 +40,22 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
   if (!spec) return 4;
   if (fs.existsSync(running)) return 3;
   const holder = { ...spec, queue: true, issue: name, token: randomUUID(), pid: process.pid, started: new Date().toISOString() };
+  const staged = spec.mode === 'staged';
   let reported = false;
   const report = line => { append(admissionLog, line); reported = true; };
-  if (!await slots.step(holder, holder, { report })) {
+  if (staged) {
+    // The watcher serializes dispatch decisions, not jobs. Bound concurrent staged jobs that
+    // have not yet acquired their warm checkout, without reserving a GPU or any VRAM.
+    const active = fs.readdirSync(path.dirname(running), { withFileTypes: true }).filter(entry => {
+      if (!entry.isFile() || !/\.bat$/i.test(entry.name)) return false;
+      try { return queueSpec(fs.readFileSync(path.join(path.dirname(running), entry.name), 'utf8'), entry.name)?.mode === 'staged'; }
+      catch { return false; } // A different worker may have just filed its batch.
+    });
+    const { ram, disk, diskFloor } = await slots.measure(root);
+    const why = !slots.cleared() ? 'gpu_go.txt' : active.length >= slots.limits.maxJobs ? 'staged job ceiling'
+      : !(ram >= slots.ramFloorGiB + spec.needs.ram) ? 'RAM' : !(disk > diskFloor) ? 'disk' : '';
+    if (why) { report(`GPU hold ${name}: staged checkout/import; ${why}`); return 3; }
+  } else if (!await slots.step(holder, holder, { report })) {
     if (!reported) report(`GPU hold ${name}: claim snapshot changed or process identities unavailable; rechecking`);
     return 3;
   }
@@ -50,7 +63,8 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
   try {
     if (!slots.cleared()) { report(`GPU hold ${name}: gpu_go.txt changed before launch`); return 3; }
     // Use the same claim, retry count and verdict as the serial watcher.
-    await operate('queue-start', q, name);
+    try { await operate('queue-start', q, name, 'gpu-warm'); }
+    catch (e) { if (e.code === 3) return 3; throw e; }
     if (!slots.cleared()) {
       report(`GPU hold ${name}: gpu_go.txt changed while claiming the batch`);
       await operate('queue-defer', q, name);
@@ -59,6 +73,7 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     // Startup recovery uses the inherited log handle to detect a live batch.
     fd = fs.openSync(log, 'a');
     append(log, `started, build tools=${toolStamp(root, 'build/tools_version.txt')} tools_live=${toolStamp(root, 'tools_live/current.txt')}`);
+    if (staged) append(log, 'staged job started without a GPU booking; the watchdog admits each render');
     let code = 1;
     try {
       const child = launch(running, holder, fd, root);
@@ -66,7 +81,7 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
         child.once('error', e => append(log, 'launch failed: ' + e.message));
         child.once('close', code => resolve(code ?? 1));
       });
-      if (child.pid) {
+      if (!staged && child.pid) {
         try { await slots.trackProcess(holder.token, child.pid); }
         catch (e) { append(log, 'GPU queue command identity: ' + e.message); }
       }
@@ -79,7 +94,7 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     return 0;
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
-    await slots.release(holder.token);
+    if (!staged) await slots.release(holder.token);
   }
 }
 
@@ -91,7 +106,8 @@ function toolStamp(root, file) {
 function launchBatch(batch, holder, log, root) {
   return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', '""%PC_GPU_QUEUE_BAT%""'], {
     windowsVerbatimArguments: true, windowsHide: true, cwd: path.join(root, 'build'), stdio: ['ignore', log, log],
-    env: { ...process.env, JW_NO_REFRESH: '1', PC_GPU_QUEUE_BAT: batch, PC_GPU_QUEUE_TOKEN: holder.token,
+    env: { ...process.env, JW_NO_REFRESH: '1', PC_GPU_QUEUE_BAT: batch,
+      PC_GPU_QUEUE_TOKEN: holder.mode === 'staged' ? '' : holder.token,
       PC_GPU_RAM_GB: String(holder.needs.ram), PC_GPU_VRAM_GB: String(holder.needs.vram) }
   });
 }

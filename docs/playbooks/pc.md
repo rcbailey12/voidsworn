@@ -49,8 +49,23 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   The tail writes that released line itself for its own token, so a dead holder under the long-lived watcher shell still
   frees the slot when the job ends; a job that dies before its tail keeps its slot until the watcher exits. Before each reset, anything
   the last job left there that is not proven rebuildable is saved into that job's `out_<name>\slot_leftovers`; when it
-  cannot be (over 200 MB, a staged change, a nested repo) the slot gets `hold.txt` and is skipped until the Board has
-  looked and removed it, and a job that just took it moves on to the next free slot. The reset is a forced checkout of the pin and `git clean -ffdx` that keeps only `godot\.godot`
+  cannot be (over 200 MB, a staged change, a nested repo) the slot gets `hold.txt` and is skipped, and a job that just
+  took it moves on to the next free slot. GPU holds report to `board/ALERT_gpu_slots.jsonl` immediately and again when a
+  job starts waiting. Each event names the slot, reason and age in seconds. A hold counts as old at 15 minutes
+  (`gpu.holdAlertSeconds` in `facts.json`). The first queue check that sees an old hold reports it, even when another slot
+  is free. Retries do not repeat the same event unless the hold changes or crosses that age.
+  The runner saves a verified `leftovers.zip` under `board/gpu_slot_recovery/` and records its path in the event log.
+  It includes working changes and unproven files, plus the Git index, merge state and private objects. It reuses identical
+  mirror objects and skips the warm import cache and proven copies. If the ZIP cannot be verified or would cross the disk
+  floor, the event reports that failure and the original stays held.
+  For a conflicted base merge, the Board runs `slotrelease slot_gpu_2 merge` on the current `jobs/opus_job_head.ps1`
+  (substitute the held slot name). Leave `hold.txt` in place. The command locks the idle slot, saves and verifies a fresh
+  ZIP, aborts the merge, restores tracked files to HEAD, and removes the hold only after checking that the index and
+  tracked files are clean. If saving or clearing the merge fails, the slot stays held. Untracked files stay for the
+  normal reset. For other holds, the Board can review the verified ZIP and remove `hold.txt`.
+  If the regular reset still refuses the old work, the next lease keeps the original checkout beside
+  the ZIP and seeds a new one. Nothing is deleted from the original checkout by that recovery step.
+  The reset is a forced checkout of the pin and `git clean -ffdx` that keeps only `godot\.godot`
   and non-ship `*.import` sidecars warm; it deletes only inside `slots`. A generated ship scene or resource can be
   cleared only when its bytes match the installed file at that path or the last copy receipt. Otherwise it is saved or
   the slot is held. The ships step keeps its receipt with the slot as well as the attempt, so relaying an attempt does
@@ -150,8 +165,14 @@ Windows account with limited privileges. Windows starts `janitor.bat --nightly` 
 tools version current at launch. The task can wake the PC and retries every 15 minutes for two hours if a pause or another
 cleanup delays it. A GPU solo claim also defers the nightly run without spending the date. Shared GPU claims allow the
 nightly run. Leave the Windows account signed in overnight so the task can use its Git credentials. The nightly date
-and lock prevent a second cleanup if the old watcher is running too. `janitor_task.bat --dry-run` previews the task and
-prints the exact action Windows will run.
+and lock prevent a second cleanup that night. `janitor_task.bat --dry-run` previews the task and prints the exact action
+Windows will run.
+
+The current GPU watcher checks for the scheduled task once at startup and never runs nightly cleanup itself. For the
+issue 2777 rollout, the Board stages the current `watcher.bat` and `watcher_b.bat` in the PC root and checks Startup points
+to `watcher.bat`. With both queues idle, Ryan closes the old `watcher_1120.bat` and any old Queue B window, runs
+`janitor_task.bat` from current `tools_live`, and starts the new root `watcher.bat`. Do not reuse `SWAP_WATCHER_1120.bat`.
+For the live check, compare the janitor's start and exit lines with a GPU job start in `queue/logs` between them.
 `janitor.bat` and `janitor.bat --dry-run` preview cleanup. A manual live run needs `janitor.bat --live`.
 
 ### Git cache upkeep (issue 2181)
@@ -161,8 +182,15 @@ Mirror writers fetch heads and tags only. A new or reused agent lane does not fe
 janitor runs Git GC under each available mirror's writer lock with a two-week grace
 period and leaves reflogs intact. It drops only its own timestamped logs older than
 30 days, respecting the keep list. Preview both with `janitor.bat --dry-run`.
-The nightly pass saves its lane, TEMP, Neon, bench, Codex shots and job cursors
-before storage upkeep starts. GC skips a mirror another writer holds.
+The nightly pass saves its lane, TEMP, Neon, bench, Codex shots and job cursors before storage upkeep starts. Git GC
+runs one mirror at a time and skips a mirror another writer holds. Before each GC it rereads free physical RAM. It stops
+starting mirrors until the next night if the reading is missing or is not above the `ramFloorGb` floor plus the
+`janitor.mirrorGcRamGb` budget in `tools/pc/facts.json` (8 + 3 GiB by default). Git uses one pack thread and a 512 MiB
+delta window. Windows caps committed memory for the whole Git process tree at the declared budget.
+Each mirror gets up to 15 minutes. If GC fails or times out, the janitor keeps the mirror lock until it has tried to
+remove only `objects/pack/tmp_pack_*` files that appeared during that attempt. It leaves older files, linked paths,
+files on the keep list and files still open in another process alone.
+Nightly Git GC needs enough disk for a fresh pack above the job floor, and the janitor sweeps closed `tmp_pack_*` files more than 24 hours old from known mirrors and checkouts, respecting pause, locks and the keep list.
 
 For live helper cleanup, a legacy code-mirror relay tip also has to match the
 current tip on the game repo. The private relay requires the same check against
@@ -210,14 +238,29 @@ side, `docs/shots/look_bench` for the baseline.
 
 ### GPU queue
 
-Put one declaration in the queued wrapper, such as `rem PC_GPU_QUEUE=shared 1 4` for an independent look job or
-`rem PC_GPU_QUEUE=solo` for a speed test. The optional numbers declare extra RAM and VRAM in GiB. Give each parallel
+Put one declaration in the queued wrapper. Use `rem PC_GPU_QUEUE=staged 1 4` for a look bench, clip or contrast capture,
+`rem PC_GPU_QUEUE=shared 1 4` for a job that needs an uninterrupted booking, or `rem PC_GPU_QUEUE=solo` for a speed test.
+A staged job checks RAM, disk, GPU clearance and warm checkout availability before launch. It reserves no GPU or VRAM.
+Each windowed Godot render books through `tmo.bat`, then releases as soon as that render exits. Checkout, headless import,
+sheets and relay do not book. An unmarked batch still runs serially, so mark the outer queued wrapper to allow overlap.
+The optional numbers declare RAM and VRAM in GiB for the watchdog steps. Give each parallel
 job its own output folder and warm checkout or private bench home. Unmarked batches still run alone in the main
-watcher because they may write into the shared build. The watcher tries the oldest eligible batch. If it is held,
-the watcher retries it instead of moving it to `running` or skipping ahead. The watcher refreshes tools before the
+watcher because they may write into the shared build. Before either kind of claim, the watcher looks for a free warm
+GPU slot. If none is free, the oldest batch stays queued without spending an attempt or skipping ahead. A hold on an
+eligible slot raises a Board event naming the batch. A wrapper that explicitly sets `OJ_SLOTS=0` or `OJ_SLOT_KIND=cpu`
+does not need a GPU warm slot. The watcher refreshes tools before the
 first job in a group and sets `JW_NO_REFRESH=1` so the running jobs do not replace those tools.
 Both marked and unmarked batches use the same attempt counts and status files. A watchdog admission or slot-lock
 timeout requeues the batch up to twice. A run that exits unverified goes to `failed`.
+
+`tools/pc/jobs/look_bench.bat` uses one `slot_gpu_N` and archives only the pinned bench tools. It keeps the slot's
+`godot\.godot` cache. Clips already in a leased slot borrow it without resetting or releasing it. For the same pin and
+unchanged project inputs, set `LB_TOOL_REF` to the game pin and use `look_bench_import.bat` for the clip runner's initial
+headless import, with `LB_IMPORT_KEY` set to the full pin and `LB_IMPORT_STATE` set to `%OJ_OUT%\look_bench_import.txt`.
+Off and all can keep separate result homes without more imports. A pre-run hook that changes the project needs its own
+checkout. For an intentionally fresh run, set `LB_FRESH=1` in a dedicated wrapper with `OJ_SLOTS=0`. The bench removes only
+that run's private copy and its import cache after the relay confirms all runs and sheets. If proof fails, it reports the
+path and keeps the copy. The step boundaries and actual render claim and release appear in the bench's `status.txt`.
 
 `tools/pc/gpu_slots.js` checks RAM, free VRAM from `nvidia-smi` (at least the job's declared need), and C: space
 (strictly above `min_free_gb` from `work217/runner_settings.txt`, plus 12 GiB for a warm slot, rounded up from
@@ -351,7 +394,7 @@ Nothing else is deleted (RULEBOOK 3.3, R326).
 
 The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Neon runs one review thread at a time and does not start builds or fixes (R527).
 
-If Gemini runs out of quota, the Board or an Opus review thread takes the review (R528). Muse stays on overall deep dives and audits.
+If Gemini runs out of quota, the Board or an Opus review thread takes the review (R528). Muse stays on overall deep dives and audits, and may add an optional outside review of big finished work, above all for design, never on PR reviews (R541).
 
 Post the verdict once, from the PC checkout, using `node tools/pc/review_verdict.js N SHA neon "MERGE" no-ryan-signoff NOTES_FILE` (R537). Use the full SHA you reviewed and a UTF-8 file in TEMP with the one-line summary and any findings. The helper adds the verdict line. The Board and Codex can use the same command with `board` or `codex` in place of `neon`.
 
@@ -360,6 +403,9 @@ Use `hold-for-ryan` for any PR whose pictures or sounds need Ryan's sign-off, or
 The janitor can preview eligible Neon worktrees while T3 Code is open. Live worktree removal requires T3 Code to be closed.
 
 ## What the Board checks
+
+When the GPU queue stops advancing, read the latest `board/ALERT_gpu_slots.jsonl` events before restarting the watcher.
+The `hold-saved` event names the verified ZIP to review. A `hold-save-failed` event says why the checkout is still held.
 
 **Single prepare (issue 2805).** Refresh a lane and its watchdog together with `lane_tools_refresh.ps1 -Build <lane> -WithToolsLive`.
 The main watcher does the same for `build` and passes the checked watchdog version to the job wrapper. For live proof, use

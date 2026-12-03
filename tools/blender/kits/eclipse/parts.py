@@ -83,24 +83,14 @@ PANEL = (0.18, 0.36)   # world units across and along: the small end of the hull
 
 
 def panels(p, tag, role, mats, x0, x1, r, n, phase, skip=(), th=0.022, size=PANEL, seed=0):
-    """issue 618 (R224, measured): plate courses on the flat faces of an n-sided revolve (radius r to its corners, phase as
-    revolve's) from x0 to x1, at the hull's own plate size in world units, so a big part carries the hull's detail density as
-    a small one does: each plate a thin chamfered slab with a gap round it, its thickness varied plate to plate. skip: face
-    indices to leave bare (a conduit runs there). One comp per material."""
+    """R540: smooth inlaid bands wrap a fitting. Etching is in its normal map."""
     if x1 - x0 < 0.05:
         return   # issue 2460 (sol round 3): a span too short for a course; its plates came out inside out and crossing
     ap = r * math.cos(math.pi / n); fw = 2 * r * math.sin(math.pi / n)
-    across = max(1, int(round(fw / size[0]))); along = max(1, int(round((x1 - x0) / size[1])))
-    g = min(0.025, fw / across * 0.12, (x1 - x0) / along * 0.12)
+    across = 1; along = max(1, int(round((x1 - x0) / (size[1] * 3.5))))
+    g = min(.001, fw * .02, (x1 - x0) / along * .02)
     acc = {m: ([], []) for m in mats}
 
-    def twin(k, j):
-        """issue 783: the plate's mirror twin across the part's own y = 0 plane (face pi - a, its across order reversed). Tone and
-        thickness are read off the lesser of the two, so the courses match side to side (Eclipse panels dead even, R243)"""
-        a = 2 * math.pi * (k + 0.5) / n + phase
-        f = ((math.pi - a - phase) / (2 * math.pi)) * n - 0.5
-        if abs(f - round(f)) > 1e-6: return (k, j)      # a revolve whose faces are not mirror pairs keeps its own order
-        return min((k, j), (int(round(f)) % n, across - 1 - j))
     for k in range(n):
         if k in skip: continue
         a = 2 * math.pi * (k + 0.5) / n + phase
@@ -109,14 +99,11 @@ def panels(p, tag, role, mats, x0, x1, r, n, phase, skip=(), th=0.022, size=PANE
             xa = x0 + (x1 - x0) * i / along + g; xb = x0 + (x1 - x0) * (i + 1) / along - g
             for j in range(across):
                 ta = -fw / 2 + fw * j / across + g; tb = -fw / 2 + fw * (j + 1) / across - g
-                kc, jc = twin(k, j)
-                h = th * (0.7 + 0.6 * (((kc * 7 + i * 13 + jc * 5 + seed) * 2654435761) % 1000) / 1000.0)
-                e = min(h * 0.8, (xb - xa) * 0.2, (tb - ta) * 0.2)
-                base = [(xa, ta), (xb, ta), (xb, tb), (xa, tb)]
-                top = [(xa + e, ta + e), (xb - e, ta + e), (xb - e, tb - e), (xa + e, tb - e)]
-                V = [Vector((x, 0, 0)) + nv * (ap - 0.004) + tv * t for x, t in base] + [Vector((x, 0, 0)) + nv * (ap + h) + tv * t for x, t in top]
-                F = [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
-                m = mats[(i + jc + kc + seed) % len(mats)]
+                # Colour breaks wrap the fitting as rings, with no proud fasteners or bevel lips.
+                V = [Vector((x, 0, 0)) + nv * (ap + .0004) + tv * t
+                     for x, t in ((xa, ta), (xb, ta), (xb, tb), (xa, tb))]
+                F = [(3, 2, 1, 0)]
+                m = mats[(i + seed) % len(mats)]
                 VV, FF = acc[m]; o = len(VV); VV.extend(tuple(v) for v in V); FF.extend(tuple(q + o for q in f) for f in F)
     for m, (VV, FF) in acc.items():
         if FF: p.add('%s_plate_%s' % (tag, m), role, m, (VV, FF))
@@ -691,8 +678,11 @@ def reactor_core(r):
     # facet centres and hot seams, without adding a colour or changing any other ship's glow.
     p.add('reactor_facet', 'reactor', 'ecore', (vertices, thermal_faces))
     for sign in (-1, 1):
+        # Keep the inner collar seated on the narrow spine without relying on
+        # the old raised hull plates to bridge the gap to the hub.
+        seat = r * .16
         prof = [(sign * r * .55, hr * 1.25), (sign * r * 1.12, hr * 1.25),
-                (sign * r * 1.12, hr * .8), (sign * r * .55, hr * .8)]
+                (sign * r * 1.12, seat), (sign * r * .55, hr * .8)]
         p.add('hub%d' % (sign > 0), 'mount', 'mauve', revolve(prof if sign > 0 else prof[::-1], 8, closed=True, phase=math.pi / 8))
     p.add('gimbal0', 'body', 'gunv', _torus(r * .96, r * .07, 'X', 36, 6))
     p.add('gimbal1', 'body', 'gunv', _torus(r * .9, r * .06, 'Z', 36, 6))
@@ -717,9 +707,8 @@ def reactor_core(r):
                     shell(ph1, a + half_width), shell(ph1, a - half_width)]
             normal = Vector((math.sin((ph0 + ph1) / 2), math.cos((ph0 + ph1) / 2) * math.cos(a),
                              math.cos((ph0 + ph1) / 2) * math.sin(a)))
-            slab, fasteners = plate_slab(base, normal, r * .035, rivets=True, rr=r * .012)
+            slab, _ = plate_slab(base, normal, r * .035, rivets=False)
             p.add('petal%d_%d_armour' % (k, j), 'body', ('shade2', 'violet', 'shade2')[j], slab)
-            p.add('petal%d_%d_fastener' % (k, j), 'body', 'steel', fasteners)
         # The outer load rail joins the plates to the hub and leaves the viewing slot clear.
         pts = [shell(math.radians(t), a) + Vector((0, math.cos(a), math.sin(a))) * r * .055
                for t in (-65, -40, 0, 40, 65)]
@@ -896,65 +885,43 @@ def plate_slab(bot, nrm, t, bevel=0.35, rivets=True, lift=0.0, rr=0.03):
     return (V, F), (RV, RF)
 
 
-# ---------------------------------------------------------------------------------------------------- even panels (R243)
-def even_panels(rings, faces, size=(0.3, 0.3), thick=0.035, gap=0.03, mats=('shade2', 'violet'), band=3, keepouts=(), fasteners=True):
-    """R243 (Ryan, Nov 13 2026: "make the eclipse panels actually panels and dead even and ordered to align"): panels laid in
-    an even, aligned grid over the faces of a loft (rings: section rings of world points, the same count each, in order along
-    the mass; faces: indices into a ring's edges). Each face is split into equal panels, as many along and across as the face
-    holds at `size` (world units across and along, never a count per part, issue 618), every panel the same thickness, a
-    narrow even gap round each. Each face's split comes from that face's own size, so rows meet across sections only where the
-    faces match, and a face under half `size` either way gets none. The panel tone changes in bands of `band` rows along each
-    face (ordered, never patchwork, R243). A panel within a
-    keep-out's radius ((centre, radius), a mount's footprint) is left out. Each panel is the kit's plate_slab: a machine-cut
-    chamfered slab with two flush fasteners. Returns ({mat: (verts, faces)}, (fastener verts, faces), panel count)."""
-    n = len(rings[0])
-    cen = [sum((Vector(v) for v in r), Vector()) / n for r in rings]
+# ---------------------------------------------------------------------------------------------------- machined bands
+def even_panels(rings, faces, size=(0.3, 0.3), thick=0.035, gap=0.03, mats=('shade2', 'violet'),
+                band=3, keepouts=(), fasteners=True):
+    """R540: thin surface inlays, with one tone around a band's section and no raised fasteners."""
+    from geom import flush_skin, loft_surface
     out = {m: ([], []) for m in mats}
-    RV, RF = [], []
     kept = 0
-    for i in range(len(rings) - 1):
-        for j in faces:
-            A, B = Vector(rings[i][j]), Vector(rings[i][(j + 1) % n])
-            D_, C = Vector(rings[i + 1][j]), Vector(rings[i + 1][(j + 1) % n])
-            flen = ((D_ - A).length + (C - B).length) / 2; fw = ((B - A).length + (C - D_).length) / 2
-            if flen < size[1] * 0.5 or fw < size[0] * 0.5:
+    for i, _, corners, normal, span, width in loft_surface(rings, faces):
+        a, b, c, d = corners
+        if min(span, width) < .05:
+            continue
+        length = max(size[1] * max(1, band), .1)
+        count = max(1, round(span / length))
+        inset = min(.001 / span, .05 / count)
+        for k in range(count):
+            u0, u1 = k / count + inset, (k + 1) / count - inset
+            quad = [a.lerp(d, u0), a.lerp(d, u1), b.lerp(c, u1), b.lerp(c, u0)]
+            mid = sum(quad, Vector()) / 4
+            if any((mid - Vector(p)).length < r + span / count * .2 for p, r in keepouts):
                 continue
-            nrm = (B - A).cross(D_ - A)
-            if nrm.length < 1e-9:
-                continue
-            nrm.normalize()
-            if nrm.dot((A + C) / 2 - (cen[i] + cen[i + 1]) / 2) < 0:
-                nrm = -nrm
-            na = max(1, int(round(flen / size[1]))); nc = max(1, int(round(fw / size[0])))
-            gu = min(gap / flen, 0.2 / na); gv = min(gap / fw, 0.2 / nc)
-
-            def Pq(u, v):
-                return A.lerp(D_, u).lerp(B.lerp(C, u), v)
-            for a in range(na):
-                u0, u1 = a / na + gu, (a + 1) / na - gu
-                m = mats[((i * na + a) // max(1, band)) % len(mats)]
-                for c in range(nc):
-                    v0, v1 = c / nc + gv, (c + 1) / nc - gv
-                    pc = Pq((u0 + u1) / 2, (v0 + v1) / 2); hd = 0.5 * ((u1 - u0) * flen + (v1 - v0) * fw)
-                    if any((pc - Vector(k)).length < r + hd * 0.7 for k, r in keepouts):
-                        continue
-                    (V, F), (rv, rf) = plate_slab([Pq(u0, v0), Pq(u1, v0), Pq(u1, v1), Pq(u0, v1)], nrm, thick, rivets=fasteners, rr=min(0.03, thick * 0.6))
-                    VV, FF = out[m]; o = len(VV); VV.extend(V); FF.extend(tuple(q + o for q in f) for f in F)
-                    o = len(RV); RV.extend(rv); RF.extend(tuple(q + o for q in f) for f in rf)
-                    kept += 1
-    return out, (RV, RF), kept
+            vv, ff = out[mats[(i + k) % len(mats)]]
+            v, f = flush_skin(quad, normal)
+            base = len(vv)
+            vv.extend(v)
+            ff.extend(tuple(base + j for j in face) for face in f)
+            kept += 1
+    return out, ([], []), kept
 
 
 def lay_panels(K, name, rings, faces, inv, **kw):
-    """even_panels on a sheet kit (tools/blender/build_sheets/kit.py Kit): one hull object per tone and one for the flush
-    fasteners, the mounts' keep-outs honoured, the panel line registered for the inventory ticks. Call it after every part is
-    placed (the keep-outs are known then)."""
-    out, (RV, RF), kept = even_panels(rings, faces, keepouts=[(tuple(c), r) for c, r in K.keepouts], **kw)
+    """Fit the machined skin to the sheet's hull, keeping the mounts clear."""
+    out, _, kept = even_panels(rings, faces, keepouts=[(tuple(c), r) for c, r in K.keepouts], **kw)
     for m, (V, F) in out.items():
         if F:
             K._obj('%s_panels_%s' % (name, m), V, F, m, grp='hull')
-    if RF:
-        K._obj('%s_fasteners' % name, RV, RF, 'gunv', grp='hull')
-    K.built.append(dict(id=name + '_panels', kind='plate', inv=[inv], shaped=True, detailed=kept > 0 and bool(RF),
-                        subs=['slab', 'step', 'bevel', 'fastener']))
+    if inv:
+        for iid in ([inv] if isinstance(inv, str) else inv):
+            K.built.append(dict(id=name + '_panels', kind='plate', inv=[iid], shaped=True, detailed=kept > 0,
+                                subs=['band', 'etching']))
     return kept

@@ -79,6 +79,7 @@ async function withWatchers(name, laneB, fixture) {
   copy(path.join(dir, laneB ? 'build_b' : 'build', 'tools', 'pc'), 'tmo.bat', '@exit /b 0\n');
   const watcher = copy(dir, laneB ? 'watcher_b.bat' : 'watcher.bat');
   copy(dir, 'runner_common.ps1');
+  if (!laneB) for (const file of ['facts.json', 'jobs/opus_job_head.ps1']) copy(dir, file);
   const offset = children.length;
   try { await fixture(dir, queue, extra => start(watcher, dir, { USERPROFILE: profile, ...extra })); }
   finally { await Promise.all(children.slice(offset).map(stop)); }
@@ -89,6 +90,7 @@ async function test(name, fixture) {
   if (process.argv.includes('--r466') && !name.startsWith('R466 ')) return;
   if (process.argv.includes('--gpu-queue') && !name.startsWith('2812 ')) return;
   if (process.argv.includes('--issue-2791') && !/^(F3|R466|2791) /.test(name)) return;
+  if (process.argv.includes('--issue-2777') && !name.startsWith('F7 ')) return;
   try { await fixture(); console.log('PASS ' + name); }
   catch (e) { failures.push(name); console.error('FAIL ' + name + ' - ' + e.message); }
 }
@@ -109,7 +111,7 @@ async function main() {
       write(record, JSON.stringify({ status: 'queued', attempt: 2, failure_kind: 'gpu_wait_timeout', exit: 126, target: 'moved' }));
       const slots = new Slots(dir, undefined, { measure: async () => ({ ram: 18, vram: 16, disk: 75, diskFloor: 60 }) });
       const operate = (action, ...args) => {
-        const result = ps(path.join(dir, 'runner_common.ps1'), [action, ...args]);
+        const result = ps(path.join(dir, 'runner_common.ps1'), [action, ...args], { PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: dir });
         assert.equal(result.status, 0, detail(result));
       };
       assert.equal(await runNext(dir, name, { slots, launch: launchBatch, operate: (action, ...args) => {
@@ -192,6 +194,9 @@ async function main() {
         // Otherwise that command can keep the fixture root as its current directory.
         await until(() => !fs.readdirSync(path.join(queue, 'running')).length, 'fixture jobs did not finish', 40000);
         await stop(watcher, true);
+        // Finishing moves the batch before the detached worker releases its GPU claim.
+        await until(() => !fs.readdirSync(dir).some(name => /^(gpu_slot_[1-9][0-9]*|gpu_solo)$/.test(name) && read(path.join(dir, name))),
+          'fixture workers did not release their GPU claims');
       }
     });
   });
@@ -225,7 +230,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "${path.join(dir, 'runner_co
 exit /b %ERRORLEVEL%
 `);
       bat(path.join(queue, 'retry-limit.bat'), '@exit /b 127\n');
-      const w = launch();
+      // The real watchdog should test clearance and retry, regardless of how much RAM the host has free.
+      const w = launch(gpuFixtureEnv(dir));
       await until(() => {
         if (!fs.existsSync(path.join(queue, 'done/gpu-retry.bat')) ||
             !fs.existsSync(path.join(queue, 'failed/unverified.bat')) ||
@@ -387,10 +393,12 @@ exit /b %ERRORLEVEL%
     });
   });
   if (!base) await test('R466 main watcher refreshes a stale tools_live before trying recovery', async () => {
-    await withWatchers('stale recovery tools',false,async (dir,queue,launch) => {
+    for (const oldHasQueue of [false, true]) await withWatchers('stale recovery tools ' + oldHasQueue,false,async (dir,queue,launch) => {
       const live=path.join(dir,'tools_live');
-      copy(path.join(live,'old/pc'),'runner_common.ps1','throw "old helper cannot recover"\n');
-      copy(path.join(live,'new/pc'),'runner_common.ps1');
+      const oldHelper = (oldHasQueue ? 'function Start-QueueJob($root, $name) {}\n' : '') + 'throw "stale helper was called"\n';
+      copy(path.join(live,'old/pc'),'runner_common.ps1',oldHelper);
+      for (const file of ['runner_common.ps1', 'facts.json', 'jobs/opus_job_head.ps1']) copy(path.join(live,'new/pc'),file);
+      // Even after refresh the root copy is stale. The refreshed bundle must handle recovery and claims.
       copy(dir,'runner_common.ps1','throw "old build cannot recover"\n');
       write(path.join(live,'current.txt'),'old\r\n');
       copy(path.join(live,'old/pc'),'lane_tools_refresh.ps1',String.raw`
@@ -470,15 +478,34 @@ $live = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
       assert.equal(read(list), after);
     }
   });
-  await test('F7 watcher never calls the janitor and checks its scheduled task', async () => {
+  await test('F7 watcher drains a GPU job while the independent nightly janitor is still running', async () => {
     await withWatchers('janitor', false, async (dir, queue, launch) => {
-      const trap = path.join(dir, 'janitor-started.txt');
-      bat(path.join(dir, 'janitor.bat'), '@echo off\n> "' + trap + '" echo started\nexit /b 0\n');
-      const w = launch();
-      await until(() => w.output.includes('Watching'), 'watcher did not start');
-      await delay(550);
-      assert(!fs.existsSync(trap), 'watcher ran the janitor');
+      const tools = path.join(dir, 'build/tools/pc');
+      for (const file of ['gpu_queue.js', 'gpu_slots.js', 'facts.json']) copy(tools, file);
       assert.match(source('watcher.bat'), /schtasks \/query \/tn "Voidsworn Janitor".*WARNING:/i);
+      assert.doesNotMatch(source('watcher.bat'), /(?:--nightly|schtasks\s+\/run)/i);
+      write(path.join(dir, 'gpu_go.txt'), 'GPU cleared\r\n');
+      const trap = path.join(dir, 'janitor-called-by-watcher.txt');
+      for (const folder of [dir, tools]) bat(path.join(folder, 'janitor.bat'), `@echo off\n> "${trap}" echo started\nexit /b 0\n`);
+      const started = path.join(dir, 'nightly-started.txt'), release = path.join(dir, 'nightly-release.txt');
+      const task = path.join(dir, 'scheduled-janitor.bat');
+      bat(task, `@echo off\n> "${started}" echo running\n` +
+        `powershell -NoProfile -Command "$end=(Get-Date).AddSeconds(40); while (!(Test-Path -LiteralPath '${release}') -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 100 }"\n`);
+      const watcher = launch(gpuFixtureEnv(dir));
+      const nightly = start(task, dir, {}); // The fixture scheduler owns this process, not the watcher.
+      const name = 'nightly-overlap.bat';
+      try {
+        await until(() => fs.existsSync(started), 'scheduled janitor did not start');
+        bat(path.join(queue, name), '@echo off\nrem PC_GPU_QUEUE=shared\necho GPU queue proof\nexit /b 0\n');
+        await until(() => fs.existsSync(path.join(queue, 'done', name)), 'GPU job did not finish during the janitor', 22000);
+        assert(!nightly.stopped, 'GPU job only finished after the nightly janitor stopped');
+        assert.match(read(path.join(queue, 'logs', name + '.log')), /GPU queue proof/);
+        assert(!fs.existsSync(trap), 'watcher ran the janitor');
+      } finally {
+        write(release, '');
+        await nightly.closed;
+        await stop(watcher, true);
+      }
     });
   });
   const commonDir = dirs('common');

@@ -6,8 +6,10 @@ const path = require('node:path');
 const { removeTestDir, onTestChildError, killTestChild } = require('../../contrib/opus/tools/test_teardown');
 
 function installQueueHelper(dir) {
-  fs.mkdirSync(dir, { recursive: true });
-  fs.copyFileSync(path.join(__dirname, 'runner_common.ps1'), path.join(dir, 'runner_common.ps1'));
+  fs.mkdirSync(path.join(dir, 'jobs'), { recursive: true });
+  for (const name of ['runner_common.ps1', 'facts.json', 'jobs/opus_job_head.ps1']) {
+    fs.copyFileSync(path.join(__dirname, name), path.join(dir, name));
+  }
 }
 
 // The PC checks .ps1 files out with CRLF; read them as LF so the patterns hold on both.
@@ -568,6 +570,24 @@ try {
             PC_PREPARED_TOOLS_VERSION: version, FIX_RECEIPT: receipt } });
         assert.equal(watched.status, 0, watched.stdout + watched.stderr);
         assert.equal(read(receipt), 'build_g True True');
+        // Issue 2832 live gap: watcher_1120 does not set PC_PREPARED_TOOLS_VERSION; the request reads current.txt.
+        fs.unlinkSync(receipt);
+        write(path.join(root, 'tools_live', 'current.txt'), version + '\r\n');
+        const oldWatcher = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'call', path.basename(request)],
+          { cwd: path.dirname(request), encoding: 'utf8', timeout: 30000, env: { ...process.env, USERPROFILE: profile,
+            PC_PREPARED_TOOLS_VERSION: '', FIX_RECEIPT: receipt } });
+        assert.equal(oldWatcher.status, 0, oldWatcher.stdout + oldWatcher.stderr);
+        assert.equal(read(receipt), 'build_g True True');
+        // A version that is not a tools_live id is refused before any path is built from it.
+        fs.unlinkSync(receipt);
+        write(path.join(root, 'tools_live', 'current.txt'), 'x" & echo INJECTED & "\r\n');
+        const badVersion = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'call', path.basename(request)],
+          { cwd: path.dirname(request), encoding: 'utf8', timeout: 30000, env: { ...process.env, USERPROFILE: profile,
+            PC_PREPARED_TOOLS_VERSION: '', FIX_RECEIPT: receipt } });
+        assert.equal(badVersion.status, 2, badVersion.stdout + badVersion.stderr);
+        assert.match(badVersion.stdout, /invalid or missing tools_live version/);
+        assert.ok(!fs.existsSync(receipt));
+        assert.doesNotMatch(badVersion.stdout, /INJECTED/);
       }
       console.log('PASS: Codex lane refresh verifies the whole staged tree, keeps the old copy on interruption, and reports mixed files before loading helpers');
     } finally { removeTestDir(dir); }
@@ -588,7 +608,7 @@ try {
   const main = watcher(bats[0]);
   assert.match(main, /:tools_blocked\n[\s\S]*?^powershell -NoProfile -Command "Start-Sleep -Seconds 300"\ngoto loop$/m);
   // The shared claim now moves the job and records its attempt for retries. The receipt must still follow a successful claim.
-  assert.match(main, /^:claim_job\n[\s\S]*?queue-start "%~dp0queue" "%J%"\nif errorlevel 1 goto claim_failed\n[\s\S]*?set \/p TOOLS_COMMIT=<"build\\tools_version\.txt"[\s\S]*?set \/p TLV=<"tools_live\\current\.txt"[\s\S]*?started, build tools=!TOOLS_COMMIT! tools_live=!TLV!\n[\s\S]*?^pushd build\b/m,
+  assert.match(main, /^:claim_job\n[\s\S]*?queue-start "%~dp0queue" "%J%" gpu-warm\nif "%ERRORLEVEL%"=="3" goto idle_wait\nif errorlevel 1 goto claim_failed\n[\s\S]*?set \/p TOOLS_COMMIT=<"build\\tools_version\.txt"[\s\S]*?set \/p TLV=<"tools_live\\current\.txt"[\s\S]*?started, build tools=!TOOLS_COMMIT! tools_live=!TLV!\n[\s\S]*?^pushd build\b/m,
     'the watcher claims the job and logs both tool versions before entering build');
   if (process.platform === 'win32') {
     const cmd = process.env.ComSpec || 'cmd.exe';

@@ -330,6 +330,21 @@ def _seams(c, S, lines):
     return seam
 
 
+def surface_line(c, coord, pitch, width, axis=None, phase=0.0):
+    """Distance and coverage of a straight tool cut in the ship frame."""
+    nt = c.nt
+    q = math_(nt, 'ADD', math_(nt, 'DIVIDE', coord, pitch), phase)
+    f = math_(nt, 'FRACT', q)
+    d = math_(nt, 'MULTIPLY', math_(nt, 'MINIMUM', f, math_(nt, 'SUBTRACT', 1, f)), pitch)
+    mask = math_(nt, 'SUBTRACT', 1, ramp(nt, d, width * .35, width))
+    if axis is not None:
+        n = node(nt, 'ShaderNodeSeparateXYZ')
+        nt.links.new(c.geo.outputs['Normal'], n.inputs[0])
+        tangent = ramp(nt, math_(nt, 'SUBTRACT', 1, math_(nt, 'ABSOLUTE', n.outputs[axis])), .35, .65)
+        mask = math_(nt, 'MULTIPLY', mask, tangent)
+    return d, mask
+
+
 def repair_cluster(c, cell_id):
     """Neighbouring salvage cells share a repair register within the authored shell section."""
     nt = c.nt
@@ -340,12 +355,18 @@ def repair_cluster(c, cell_id):
 
 
 def patchwork(c, S, col, amount, families=None, cells=None):
+    """Apply only the finish the faction owns. No surface style is a fallback."""
+    panel_nodes = getattr(S, 'panel_nodes', None)
+    if panel_nodes is None:
+        return col, None
+    return panel_nodes(c, col, amount, families, cells)
+
+
+def salvaged_patchwork(c, S, col, amount, families=None, cells=None):
     """the plate patchwork (R228, R240; RULEBOOK 0.5, tidy is a fault): two uneven panel grids of different sizes (_grid: no even
     row, no repeated cell, no row running on across a face), the region of each chosen by a broad noise, plus a sparse layer of
     larger patch plates laid over them. Hullbreaker colours follow those same seam cells and their repair clusters.
     Returns the colour and the seam mask."""
-    if hasattr(S, 'panel_nodes'):
-        return S.panel_nodes(c, col, amount, families, cells)
     nt = c.nt; L = S.LAYERS; families = families or S.PATCH_FAMILIES
     big, small, patch = cells or (L['patch_big'], L['patch_small'], L['patch_over'])
     region = ramp(nt, c.noise(L['patch_region'], 2), .42, .58)          # 0: big plates, 1: small plates
@@ -570,7 +591,7 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
             panel_relief = panel_relief * contrast_setting(S, 'seam_relief_boost', 1.0)
             seam_rough = seam_rough + contrast_setting(S, 'seam_rough_add', 0.0)
         col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', seam, seam_dark)))
-        panel_height = math_(nt, 'MULTIPLY', seam, panel_relief)
+        panel_height = math_(nt, 'MULTIPLY', getattr(c, 'seam_normal', seam), panel_relief)
         panel_height.node.label = 'NORMAL_PATCHWORK_HEIGHT'
         height = math_(nt, 'SUBTRACT', height, panel_height)
         rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', seam, seam_rough))   # issue 1413: a faction may set it

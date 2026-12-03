@@ -55,8 +55,16 @@ function Request-CodexToolsRefresh([string]$PcRoot, [string]$Build) {
   $batch = @(
     '@echo off',
     'setlocal EnableExtensions DisableDelayedExpansion',
-    'if not defined PC_PREPARED_TOOLS_VERSION (echo watcher did not prepare tools_live & exit /b 2)',
-    'set "TL=%USERPROFILE%\Downloads\voidsworn_test\tools_live\%PC_PREPARED_TOOLS_VERSION%\pc"',
+    # An older watcher (watcher_1120) never sets PC_PREPARED_TOOLS_VERSION: fall back to tools_live\current.txt, the
+    # same pointer the watcher refreshes, so the refresh still runs from tools_live and never from the refused copy.
+    # PowerShell reads and validates the value as data; CMD only ever sees a checked 12-hex id.
+    'set "TLV="',
+    ('for /f "usebackq delims=" %%V in (`powershell.exe -NoProfile -Command "$v = $env:PC_PREPARED_TOOLS_VERSION; ' +
+      'if (-not $v) { $p = Join-Path $env:USERPROFILE ''Downloads\voidsworn_test\tools_live\current.txt''; ' +
+      'if (Test-Path -LiteralPath $p -PathType Leaf) { $v = ([IO.File]::ReadAllText($p)).Trim() } }; ' +
+      'if ($v -cmatch ''\A[0-9a-f]{12}\z'') { $v } else { exit 2 }"`) do set "TLV=%%V"'),
+    'if not defined TLV (echo invalid or missing tools_live version & exit /b 2)',
+    'set "TL=%USERPROFILE%\Downloads\voidsworn_test\tools_live\%TLV%\pc"',
     ('call "%TL%\tmo.bat" 300 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%TL%\lane_tools_refresh.ps1" -Build ' + $Build + ' -WithToolsLive -NoRotate'),
     'exit /b %ERRORLEVEL%'
   )
