@@ -1,7 +1,7 @@
 @echo off
-rem Issue 2662 (R512 / R517 run 9 battle context + folded #1502 sky banding + #207 scene gate).
+rem Issue 2662 (R512 / R517 run 10 battle context + folded #1502 sky banding + #207 scene gate).
 rem Board GPU job, run ONLY after GitHub checks are green and review passes.
-rem Usage: capture_sky_2662_run9.bat AFTER_SHA [BEFORE_SHA]
+rem Usage: capture_sky_2662_run10.bat AFTER_SHA [BEFORE_SHA]
 rem   AFTER_SHA   required exact 40-hex commit SHA to test (no HEAD fallback).
 rem   BEFORE_SHA  optional exact 40-hex base commit SHA for Map/Podium and #1502 before-vs-after
 rem               (defaults to the merge-base of AFTER_SHA and the checkout mirror's main).
@@ -15,9 +15,11 @@ setlocal EnableExtensions
 
 set "AFTER=%~1"
 set "BEFORE=%~2"
+set "SKY_SHEET_RUN=%~n0"
+set "SKY_SHEET_RUN=%SKY_SHEET_RUN:*_run=%"
 
 if not defined AFTER (
-  echo FAILED: AFTER_SHA is required ^(40-hex commit SHA^). Usage: capture_sky_2662_run9.bat AFTER_SHA [BEFORE_SHA]
+  echo FAILED: AFTER_SHA is required ^(40-hex commit SHA^). Usage: capture_sky_2662_run10.bat AFTER_SHA [BEFORE_SHA]
   exit /b 2
 )
 powershell -NoProfile -Command "if ($env:AFTER -notmatch '^[0-9a-fA-F]{40}$') { exit 1 }"
@@ -160,7 +162,7 @@ rem ---- Phase 3: Compose labelled look-dev sheets and native Sheet H frames und
 set "PICTURE_SOURCE_REPO=%NEW_REPO%"
 set "JW_STEP=compose look-dev sheets"
 set "JW_EXPECT=%REVIEW%\PASS.txt;%REVIEW%\summary_2662.md;%REVIEW%\sheet_G_seed_spread.jpg;%REVIEW%\sheet_G_seed_spread.jpg.provenance.json;%REVIEW%\sheet_H_2664_gal_c26.png;%REVIEW%\sheet_H_2664_gal_c26.png.provenance.json"
-call "%JW%" run 300 "%JW_PIL%" "%BUILDER%" "%NEW_REPO%\tools" "%RAW%" "%BENCH207%" "%REVIEW%" --run 9 > "%OJ_OUT%\sheets.txt" 2>&1
+call "%JW%" run 300 "%JW_PIL%" "%BUILDER%" "%NEW_REPO%\tools" "%RAW%" "%BENCH207%" "%REVIEW%" --run %SKY_SHEET_RUN% > "%OJ_OUT%\sheets.txt" 2>&1
 if errorlevel 1 goto tail
 
 :tail

@@ -503,21 +503,32 @@ float gas_vn3(vec3 x) {
 		f.z);
 }
 
-// Round noise cells and a domain warp give the foreground wisps no privileged screen axis.
+// Different orthonormal frames keep the four octaves from sharing lattice planes.
+vec3 preview_veil_field(vec3 p) {
+	mat3 r0 = mat3(vec3(0.13333333, 0.93333333, -0.33333333), vec3(-0.66666667, 0.33333333, 0.66666667), vec3(0.73333333, 0.13333333, 0.66666667));
+	mat3 r1 = mat3(vec3(0.66666667, 0.33333333, 0.66666667), vec3(-0.73333333, 0.13333333, 0.66666667), vec3(0.13333333, -0.93333333, 0.33333333));
+	mat3 r2 = mat3(vec3(0.33333333, 0.13333333, -0.93333333), vec3(0.66666667, 0.66666667, 0.33333333), vec3(0.66666667, -0.73333333, 0.13333333));
+	mat3 r3 = mat3(vec3(0.56521739, 0.78260870, -0.26086957), vec3(0.26086957, 0.13043478, 0.95652174), vec3(0.78260870, -0.60869565, -0.13043478));
+	float fold = gas_vn3(r0 * p);
+	float lace = gas_vn3(r1 * (p * 2.07 + vec3(3.5, -2.1, 7.1) + (fold - 0.5) * vec3(1.6, -1.0, 1.3)));
+	float fine = gas_vn3(r2 * (p * 4.23 + vec3(6.2, 1.1, -4.6) + (lace - 0.5) * vec3(-1.2, 1.6, 1.1)));
+	float grain = gas_vn3(r3 * (p * 8.81 + vec3(-2.5, 5.3, 2.9) + (fine - 0.5) * vec3(1.3, 1.4, -1.0)));
+	float wisp = smoothstep(0.19, 0.81, fold * 0.48 + lace * 0.33 + fine * 0.19);
+	float tint = smoothstep(0.20, 0.80, lace * 0.59 + fine * 0.31 + grain * 0.10);
+	float dust = smoothstep(0.19, 0.81, (1.0 - fold) * 0.30 + lace * 0.33 + fine * 0.25 + grain * 0.12);
+	return vec3(wisp, tint, dust);
+}
+
+// Broad, low-contrast folds tint and veil what's already in the baked nebula.
 void preview_veil(vec3 d, float bank, float veil, float sun_light, out vec3 gas, out float trans, out float cluster) {
 	vec3 p = d * 21.0 + vec3(seed * 0.13, 8.7, 4.3);
-	float fold = gas_vn3(p);
-	float lace = gas_vn3(p * 2.37 + vec3(3.5, -2.1, 7.1) + fold * vec3(1.1, -0.8, 0.9));
-	float fine = gas_vn3(p * 5.31 + vec3(6.2, 1.1, -4.6) + lace * vec3(-0.8, 1.1, 0.7));
-	float gas_folds = smoothstep(0.29, 0.78, fold * 0.74 + lace * 0.26);
-	float blue = gas_folds * (0.25 + 0.75 * (1.0 - abs(lace * 2.0 - 1.0)));
-	float rose = smoothstep(0.31, 0.77, lace) * smoothstep(0.36, 0.74, 1.0 - fold);
-	float dust = smoothstep(0.43, 0.76, lace * 0.44 + fine * 0.36 + (1.0 - fold) * 0.20);
+	vec3 field = preview_veil_field(p);
 	float body = bank + veil;
-	trans = exp(-dust * (1.05 * bank + 0.96 * veil + 0.30 * sun_light));
-	gas = (blue * vec3(0.034, 0.060, 0.118) + rose * vec3(0.115, 0.041, 0.073)) * body * mix(0.56, 1.0, trans);
-	gas += (blue + rose) * sun_light * vec3(0.0014, 0.00068, 0.00030);
-	cluster = clamp((gas_folds + rose) * (bank + 0.40 * veil), 0.0, 1.0);
+	trans = exp(-(0.11 + 0.34 * field.z) * (0.85 * bank + 0.82 * veil + 0.27 * sun_light));
+	vec3 tint = mix(vec3(0.027, 0.040, 0.059), vec3(0.052, 0.034, 0.047), 0.17 + 0.65 * field.y);
+	gas = tint * body * (0.16 + 0.50 * field.x) * mix(0.72, 1.0, trans);
+	gas += field.x * sun_light * vec3(0.0011, 0.00058, 0.00030);
+	cluster = clamp((0.28 + 0.48 * field.x) * (bank + 0.40 * veil), 0.0, 1.0);
 }
 
 #endif

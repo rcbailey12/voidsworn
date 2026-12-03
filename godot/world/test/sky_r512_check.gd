@@ -368,6 +368,7 @@ func _check_shaders_and_assets() -> void:
 		"background warp stays local and cannot sample the distant P1 plate")
 	_check(SKY.SKY_PREVIEW.contains("has_neb > 0.5 && gas_detail_k > 0.001")
 		and SKY.SKY_PREVIEW.contains("preview_veil(d, bank, veil, hs_light")
+		and SKY.SKY_PREVIEW.contains("vec3 field = preview_veil_field(p);")
 		and SKY.SKY_PREVIEW.find("col = col * near_trans + near_gas;") > SKY.SKY_PREVIEW.find("col = col * hs_bg_trans"),
 		"unbent foreground gas overlays the disc and is off in the Gas Detail A/B")
 	var prod_uniforms := _shader_uniforms(SKY.SKY)
@@ -704,6 +705,120 @@ func _check_seeded_dome() -> void:
 	camera.queue_free()
 
 
+# Headless Godot cannot read sky pixels. Run the scalar/vector math from the actual shader field on the CPU,
+# using the same value noise kernel. Keep the cone falloff out of the measurement so it cannot hide a grid.
+func _veil_sampler(body: String) -> Callable:
+	var translated := body.replace("\tmat3 ", "\tvar ").replace("\tfloat ", "\tvar ")
+	translated = translated.replace("mat3(", "Basis(").replace("vec3(", "Vector3(")
+	translated = translated.replace("gas_vn3(", "noise.call(").replace(";", "")
+	var script := GDScript.new()
+	script.source_code = "extends RefCounted\nfunc sample(p: Vector3, noise: Callable) -> Vector3:\n" + translated + "\n"
+	if body.is_empty() or script.reload() != OK:
+		return Callable()
+	var evaluator: RefCounted = script.new()
+	return func(p: Vector3) -> Vector3: return evaluator.sample(p, _veil_value_noise)
+
+
+func _veil_hash(p: Vector3) -> float:
+	p = (p * 0.1031).posmod(1.0)
+	p += Vector3.ONE * p.dot(Vector3(p.z, p.y, p.x) + Vector3.ONE * 31.32)
+	return fposmod((p.x + p.y) * p.z, 1.0)
+
+
+func _veil_value_noise(p: Vector3) -> float:
+	var i := p.floor()
+	var f := p - i
+	f = f * f * (Vector3.ONE * 3.0 - f * 2.0)
+	return lerpf(
+		lerpf(lerpf(_veil_hash(i), _veil_hash(i + Vector3(1, 0, 0)), f.x),
+			lerpf(_veil_hash(i + Vector3(0, 1, 0)), _veil_hash(i + Vector3(1, 1, 0)), f.x), f.y),
+		lerpf(lerpf(_veil_hash(i + Vector3(0, 0, 1)), _veil_hash(i + Vector3(1, 0, 1)), f.x),
+			lerpf(_veil_hash(i + Vector3(0, 1, 1)), _veil_hash(i + Vector3(1, 1, 1)), f.x), f.y), f.z)
+
+
+func _veil_periodicity(sample: Callable, points: PackedVector3Array, axis: Vector3) -> float:
+	# Total gradient energy can be similar in all directions even for a cube lattice. Instead, measure how
+	# much it pulses in phase with the lattice as you cross planes. Check current and original octave scales.
+	const BINS := 8
+	const BANDS := [1.0, 2.07, 2.37, 4.23, 5.31, 8.81]
+	var energy := PackedVector3Array()
+	var counts := PackedInt32Array()
+	energy.resize(BINS * BANDS.size())
+	counts.resize(energy.size())
+	var lag := axis * 0.035
+	for p in points:
+		var delta: Vector3 = sample.call(p + lag) - sample.call(p - lag)
+		var power := delta * delta
+		var coord := p.dot(axis)
+		for octave in BANDS.size():
+			var k := octave * BINS + int(fposmod(coord * BANDS[octave], 1.0) * BINS)
+			energy[k] += power
+			counts[k] += 1
+	var worst := 0.0
+	for octave in BANDS.size():
+		var total := Vector3.ZERO
+		var cos_sum := Vector3.ZERO
+		var sin_sum := Vector3.ZERO
+		for phase in BINS:
+			var k := octave * BINS + phase
+			if counts[k] == 0:
+				return INF
+			var band := energy[k] / float(counts[k])
+			var a := TAU * (float(phase) + 0.5) / BINS
+			total += band
+			cos_sum += band * cos(a)
+			sin_sum += band * sin(a)
+		for channel in 3:
+			if not is_finite(total[channel]) or total[channel] < 1e-6:
+				return INF
+			worst = maxf(worst, Vector2(cos_sum[channel], sin_sum[channel]).length() / total[channel])
+	return worst
+
+
+func _veil_scores(sample: Callable, points: PackedVector3Array) -> Vector2:
+	var tilted := Basis(Vector3(2.0, -3.0, 4.0).normalized(), 0.93)
+	var scores := Vector2.ZERO
+	for axis in [Vector3.RIGHT, Vector3.UP, Vector3.BACK]:
+		scores.x = maxf(scores.x, _veil_periodicity(sample, points, axis))
+		scores.y = maxf(scores.y, _veil_periodicity(sample, points, tilted * axis))
+	return scores
+
+
+func _veil_is_smooth(scores: Vector2) -> bool:
+	return scores.is_finite() and scores.x < 0.12 and scores.x < scores.y + 0.065
+
+
+func _check_veil_periodicity() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2662
+	var points := PackedVector3Array()
+	for i in 2400:
+		points.append(Vector3(346.06, 1.25, -4.75)
+			+ 12.0 * Vector3(rng.randf(), rng.randf(), rng.randf()))
+	const HEADER := "vec3 preview_veil_field(vec3 p) {\n"
+	var code := SKY.SKY_PREVIEW
+	var start := code.find(HEADER)
+	var end := code.find("\n}", start + HEADER.length())
+	var sampler := _veil_sampler(code.substr(start + HEADER.length(), end - start - HEADER.length())) \
+		if start >= 0 and end > start + HEADER.length() else Callable()
+	_check(sampler.is_valid(), "periodicity probe samples the live preview_veil_field shader")
+	if sampler.is_valid():
+		var scores := _veil_scores(sampler, points)
+		_check(_veil_is_smooth(scores), "veil gradient energy has no strong cube periodicity (axis %.3f, rotated %.3f)" % [scores.x, scores.y])
+	var old := _veil_sampler("""
+	float fold = gas_vn3(p);
+	float lace = gas_vn3(p * 2.37 + vec3(3.5, -2.1, 7.1) + fold * vec3(1.1, -0.8, 0.9));
+	float fine = gas_vn3(p * 5.31 + vec3(6.2, 1.1, -4.6) + lace * vec3(-0.8, 1.1, 0.7));
+	float gas_folds = smoothstep(0.29, 0.78, fold * 0.74 + lace * 0.26);
+	float blue = gas_folds * (0.25 + 0.75 * (1.0 - abs(lace * 2.0 - 1.0)));
+	float rose = smoothstep(0.31, 0.77, lace) * smoothstep(0.36, 0.74, 1.0 - fold);
+	float dust = smoothstep(0.43, 0.76, lace * 0.44 + fine * 0.36 + (1.0 - fold) * 0.20);
+	return vec3(blue, rose, dust);""".trim_prefix("\n"))
+	var before := _veil_scores(old, points) if old.is_valid() else Vector2.INF
+	_check(before.is_finite() and not _veil_is_smooth(before) and before.x > before.y,
+		"run 9 veil trips the lattice gate (axis %.3f, rotated %.3f)" % [before.x, before.y])
+
+
 func _check_capture_negatives() -> void:
 	var im := Image.create(32, 16, false, Image.FORMAT_RGB8)
 	im.fill(Color(0.09, 0.09, 0.09))
@@ -759,6 +874,7 @@ func _run() -> void:
 	_check_capture_negatives()
 	_check_capture_pitch()
 	_check_seeded_dome()
+	_check_veil_periodicity()
 	_check_banding_1502()
 	_check_shaders_and_assets()
 	await _check_world_preview()
