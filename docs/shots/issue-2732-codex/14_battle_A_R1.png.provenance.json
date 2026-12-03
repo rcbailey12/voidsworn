@@ -1,0 +1,38 @@
+{
+  "source_commit": "be0388399c9344db40f9b2829a4965fc378188db",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "14_battle_A_R1.png",
+  "date": "2026-12-02T17:06:55Z",
+  "sources": [
+    {
+      "source_commit": "be0388399c9344db40f9b2829a4965fc378188db",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "sheet built"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    432,
+    720
+  ],
+  "strip_size": [
+    432,
+    98
+  ],
+  "strip_sha256": [
+    "11ad45b1262a832272fcc5b5c4ef7a413920ebf0da94562873fb265865344458"
+  ],
+  "stamp_template_sha256": "11ad45b1262a832272fcc5b5c4ef7a413920ebf0da94562873fb265865344458",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAbAAAABiCAIAAAC+rRHtAAABO0lEQVR4nO3UMQHAMAzAsKwM9uwZf549YhgSBB9+3u8fAGaOCADLEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLMuhX8AQb10w99AAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "20b174fc5878b49dec60a41224dcaf783dda455a015e8142dbb574e8ed36c2e4"
+}
