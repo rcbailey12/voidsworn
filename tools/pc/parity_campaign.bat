@@ -55,7 +55,7 @@ for %%S in (%SEEDS%) do (
   "%NODE%" "%T%node\golden_campaign.js" %%S "%T%golden\c%%S.jsonl" >> "%LOG%" 2>&1
   if errorlevel 1 ( echo   FAIL: the JS run for seed %%S did not finish & set /a FAILS+=1 )
 )
-"%GODOT%" --headless --path "%PROJ%." --script res://campaign/test/parity_campaign.gd -- "%T%out" %SEEDS% >> "%LOG%" 2>&1
+call "%~dp0tmo.bat" 600 "%GODOT%" --headless --path "%PROJ%." --script res://campaign/test/parity_campaign.gd -- "%T%out" %SEEDS% >> "%LOG%" 2>&1
 if errorlevel 1 ( echo   FAIL: the Godot runs did not finish & set /a FAILS+=1 )
 
 echo [3/4] Comparing every click ^(buttons on screen, campaign state, saved copy, PRNG state^)...

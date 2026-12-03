@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { runHeadlessCheck } = require('../../../tools/pc/godot_check_profile');
 const ROOT = path.resolve(__dirname, '../../..');
 
 const fails = [];
@@ -39,7 +40,7 @@ function recordsPicture(fn, kind) {
 }
 ok(recordsPicture('_core_flash_inner', 'flash') && recordsPicture('_core_flash_inner', 'cool'),
   'the flash and cool core pictures do not both record');
-ok(recordsPicture('_release_section', 'cool'), "a released section's cool picture does not record");
+ok(recordsPicture('_section_cooldown', 'cool'), "a released section's cool picture does not record");   // issue 2698: one cooldown card per split
 
 function findGodot() {
   const candidates = [process.env.GODOT,
@@ -61,7 +62,7 @@ if (!godot) {
   console.log('NOTE: wiring only here. Run godot/fx/test/death_spawn_check.gd with Godot on the PC for behaviour.');
   process.exit(0);
 }
-const run = spawnSync(godot, ['--headless', '--path', 'godot', '--script', 'res://fx/test/death_spawn_check.gd'],
+const run = runHeadlessCheck(godot, ['--path', 'godot', '--script', 'res://fx/test/death_spawn_check.gd'],
   { cwd: ROOT, encoding: 'utf8', windowsHide: true, timeout: 300000, maxBuffer: 16 * 1024 * 1024 });
 const out = (run.stdout || '') + (run.stderr || '');
 for (const line of out.trim().split(/\r?\n/)) {

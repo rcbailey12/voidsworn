@@ -542,8 +542,29 @@ function New-GodotProfile($Target, $Arguments) {
   if (-not $script:profileAny -and -not (Test-GodotExecutable $Target)) { return }
   # Warm-cache and capture jobs can supply their own profile. Never accept Ryan's roaming profile for a job.
   $playerAppData = [Environment]::GetFolderPath('ApplicationData')
-  if ($env:PC_REAL_PROFILE -ceq '1' -and $env:APPDATA -and $playerAppData -and
-      [IO.Path]::GetFullPath($env:APPDATA).TrimEnd('\','/') -ne $playerAppData.TrimEnd('\','/')) { return }
+  if ($playerAppData) {
+    $playerAppData = [IO.Path]::GetFullPath($playerAppData).TrimEnd('\','/')
+    $player = (Join-Path $playerAppData 'Godot\app_userdata\Voidsworn').TrimEnd('\','/')
+    foreach ($match in [regex]::Matches($Arguments, '(?:^|\s)"?--log-file"?\s+(?:"([^"]+)"|(\S+))')) {
+      $name = if ($match.Groups[1].Success) { $match.Groups[1].Value } else { $match.Groups[2].Value }
+      if (-not [IO.Path]::IsPathRooted($name)) { continue }
+      $full = [IO.Path]::GetFullPath($name)
+      if ($full -eq $player -or $full.StartsWith("$player\", [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Godot log path points into the player profile; step not started'
+      }
+    }
+  }
+  if ($env:PC_REAL_PROFILE -ceq '1' -and $env:APPDATA -and $playerAppData) {
+    $supplied = [IO.Path]::GetFullPath($env:APPDATA).TrimEnd('\','/')
+    $dir = Get-Item -LiteralPath $supplied -Force -ErrorAction SilentlyContinue
+    if ($dir -is [IO.DirectoryInfo] -and $supplied -ne $playerAppData) {
+      $plain = $true
+      for ($ancestor = $dir; $ancestor; $ancestor = $ancestor.Parent) {
+        if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { $plain = $false; break }
+      }
+      if ($plain) { return }
+    }
+  }
   $scratch = $env:PC_RUN_SCRATCH
   if ($scratch) {
     $owner = Join-Path $scratch '.voidsworn-run-owner'
@@ -636,7 +657,7 @@ function Remove-CreatedProfile {
 }
 function Start-WithGodotProfile($Profile, [scriptblock]$Start) {
   if (-not $Profile) { return (& $Start) }
-  $set = @{ APPDATA = $Profile; LOCALAPPDATA = $Profile }
+  $set = @{ APPDATA = $Profile; LOCALAPPDATA = $Profile; XDG_DATA_HOME = $Profile }
   if ($script:profileAny) {
     # Blender reads these before APPDATA; all of them point into the throwaway profile (issue 1662, Astra finding A).
     foreach ($n in @('RESOURCES', 'CONFIG', 'SCRIPTS', 'DATAFILES', 'EXTENSIONS')) {

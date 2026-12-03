@@ -256,6 +256,10 @@ uniform float core_clip = 0.62;
 uniform float core_power = 0.0;
 uniform float density = 0.0;
 uniform float gate = 1.0;
+uniform bool split_stream = false;
+uniform vec3 split_wisp_tint = vec3(0.12);
+uniform float split_fade_start_s = 0.46;
+uniform float sheath_prism = 0.0;
 varying float plume_depth_v;
 
 vec4 vent_cell(sampler2D sheet, vec2 uv, float frame) {
@@ -286,18 +290,46 @@ void fragment() {
 	float s = 1.0 - UV.y;
 	float x = UV.x - 0.5;
 	float curl = sin(s * 4.6 - age * 1.7 + phase * 6.2832) * s * s * 0.14;
-	float a = fract(age / period + phase);
-	float b = fract(a + 0.5);
-	vec2 uv = vec2(0.5 + (x - curl) * 0.26, mix(0.82, 0.47, s));
-	vec4 sheet = mix(vent_cell(colour_atlas, uv, b * 10.0), vent_cell(colour_atlas, uv, a * 10.0), sin(a * 3.14159265));
-	float sheath = sheet.a * density * smoothstep(0.01, 0.12, s) * (1.0 - smoothstep(0.87, 1.0, s));
+	vec4 sheet;
+	float foot;
+	float edge_x = x;
+	float tip = 1.0 - smoothstep(0.87, 1.0, s);
+	vec3 sheath_light = colour_sheath;
+	if (split_stream) {
+		// Pull two young atlas layers from the lip on different curves. Their soft cores never
+		// cover the whole card, and both thin well before the end instead of forming a cotton-like tip.
+		float flow = age * 3.7 + phase * 6.2832;
+		edge_x = (x - curl * 0.55) / mix(0.58, 0.93, smoothstep(0.0, 0.70, s));
+		float wisp_x = edge_x + sin(s * 8.0 - flow) * s * 0.19;
+		vec2 root_uv = vec2(0.5 + edge_x * 0.54, mix(0.742, 0.616, s));
+		vec2 wisp_uv = vec2(0.5 + wisp_x * 0.61, mix(0.72, 0.596, s));
+		vec4 root_gas = vent_cell(colour_atlas, root_uv, 1.0 + sin(flow) * 0.8);
+		vec4 wisp = vent_cell(colour_atlas, wisp_uv, 2.5 + sin(flow - s * 5.7) * 1.5);
+		float haze = root_gas.a * 0.72;
+		float filament = wisp.a * (1.0 - smoothstep(0.10, 0.31, abs(wisp_x))) * (1.0 - haze);
+		sheet = mix(root_gas, wisp, filament / max(haze + filament, 0.0001));
+		sheet.a = haze + filament;
+		sheath_light = (colour_sheath * haze + split_wisp_tint * filament) / max(sheet.a, 0.0001);
+		// The lip is at s = 0.06. Fade the small overlap behind it before the quad edge.
+		foot = smoothstep(0.0, 0.06, s) * mix(0.68, 1.0, smoothstep(0.0, 0.20, s));
+		tip = 1.0 - smoothstep(0.56, 1.0, s);
+	} else {
+		// Damage, wounds and hulks keep their original loop.
+		float a = fract(age / period + phase);
+		float b = fract(a + 0.5);
+		vec2 uv = vec2(0.5 + (x - curl) * 0.26, mix(0.82, 0.47, s));
+		sheet = mix(vent_cell(colour_atlas, uv, b * 10.0), vent_cell(colour_atlas, uv, a * 10.0), sin(a * 3.14159265));
+		foot = smoothstep(0.01, 0.12, s);
+	}
+	float sheath = sheet.a * density * foot * tip;
 	float core = 0.0;
 	if (core_power > 0.0) {
-		float t = mod(age + phase * period, period);
+		float t = split_stream ? age : mod(age + phase * period, period);
 		if (t < core_clip) {
-			vec2 hot_uv = vec2(0.5 + x * 0.31, mix(0.83, 0.54, clamp(s * 2.5, 0.0, 1.0)));
+			vec2 hot_uv = vec2(0.5 + x * 0.31, mix(split_stream ? 0.74 : 0.83, 0.54, clamp(s * 2.5, 0.0, 1.0)));
 			float heat = vent_cell(heat_atlas, hot_uv, t / core_clip * 9.0).b;
-			float pulse = smoothstep(0.0, 0.10, t) * (1.0 - smoothstep(0.19, core_clip, t));
+			float pulse = smoothstep(0.0, split_stream ? 0.035 : 0.10, t)
+				* (1.0 - smoothstep(split_stream ? 0.055 : 0.19, core_clip, t));
 			core = smoothstep(0.08, 0.76, heat) * pulse * (1.0 - smoothstep(0.24, 0.47, s));
 		}
 	}
@@ -308,15 +340,24 @@ void fragment() {
 	float depth = -hit.z / max(hit.w, 0.000001);
 	soft = smoothstep(0.0, max(dimensions.y * 0.08, 0.035), depth - plume_depth_v);
 #endif
-	float live = smoothstep(0.0, 0.16, age);
+	float live = smoothstep(0.0, split_stream ? 0.07 : 0.16, age);
 	if (life_s > 0.0) {
-		live *= 1.0 - smoothstep(life_s * 0.42, life_s, age);
+		float fade_start = split_stream ? split_fade_start_s : life_s * 0.42;
+		live *= 1.0 - smoothstep(fade_start, life_s, age);
 	}
-	float core_cover = core * mix(0.88, 0.42, fx_calm);
+	float core_cover = core * mix(0.88, 0.42, fx_calm) * (split_stream ? core_power * 0.74 : 1.0);
 	float cover = core_cover + sheath * (1.0 - core_cover);
-	ALBEDO = (colour_core * core_cover * core_power * 2.2 * fx_gain
-		+ colour_sheath * sheath * (1.0 - core_cover) * (0.68 + sheet.g * 0.6)) / max(cover, 0.0001);
-	ALPHA = cover * live * gate * soft * (1.0 - smoothstep(0.36, 0.50, abs(x)));
+	if (sheath_prism > 0.0) {
+		// Tint the soft edges of the baked wisps, including after the stored-light core fades.
+		vec3 spectrum = 0.77 + 0.42 * cos(vec3(0.0, 2.094, 4.189) + 10.0 * edge_x + 5.0 * s - age * 1.4);
+		sheath_light *= mix(vec3(1.0), spectrum, sheath_prism * smoothstep(0.08, 0.38, abs(edge_x)) * 0.65);
+	}
+	sheath_light *= 0.68 + sheet.g * 0.6;
+	// After the one-shot flash this is coloured, translucent gas, never a bloom-white source.
+	if (split_stream) { sheath_light = min(sheath_light, vec3(0.92)); }
+	ALBEDO = (colour_core * core_cover * (split_stream ? 1.0 : core_power) * 2.2 * fx_gain
+		+ sheath_light * sheath * (1.0 - core_cover)) / max(cover, 0.0001);
+	ALPHA = cover * live * gate * soft * (1.0 - smoothstep(0.36, 0.50, abs(edge_x)));
 }
 """
 

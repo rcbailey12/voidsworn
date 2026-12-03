@@ -56,7 +56,12 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   the slot is held. The ships step keeps its receipt with the slot as well as the attempt, so relaying an attempt does
   not erase the proof. The ships step then copies into the slot as below (its
   side files go to `<attempt>\<name>_ships_*.txt`), so a publish during a job changes nothing under it. A slot job has no
-  checkout of its own for the tail to remove. Codex lanes move onto the slots later, after a Windows log of two slot jobs.
+  checkout of its own for the tail to remove. Codex A and B lease these GPU slots for their checkout, while C to L keep
+  their code-only copies. Contrast pilots reuse the lane's live slot when run inside it, or lease a slot at the reviewed
+  pin when run separately. A contrast import requires a warm cache and has a 120-second ceiling. Ship jobs lease a slot
+  at the branch pin and keep its import cache on PASS unless C: is below the configured disk floor. A full ship job refuses
+  to start inside a warm Codex lane. Queue it separately so it can get its own slot. The ship job keeps a
+  checked install in its own output, so a later publish can lease a slot at the reviewed pin after the build slot is reused.
 - `ships`: built hulls from `build\godot`: `gen` whole with plain `/E`, no skip flags, so the source wins (its
   `manifest.json` is how the game finds the hulls, and the job fails without it), `assets\ships` with `/E /XC /XN /XO /XF
   manifest.json README.md a4_props.gd *.uid /XD test previews`; robocopy 8 or more fails; then any tracked file that
@@ -126,8 +131,7 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   folders and kept checkouts) holds the mirror writers' lock `repo-mirror.git.lock` from its last proof through the
   delete, so no lane's fetch or prune can drop a ref the proof read in between (issue 1396, Artoo on PR 1592). A lane
   fetch waits meanwhile; the janitor waits up to 10 minutes for the lock, then keeps the folder. Dry runs never take it.
-- Ship jobs (`ship_job.bat`): after a PASS the clone's Godot import cache `repo\godot\.godot` goes before the done line
-  (`opus_job_head.ps1 dropcache`); the clone stays because the publish installs with its tools. `publish_ship.bat`
+- Older ship job receipts may still have their own clone. For those receipts, `publish_ship.bat`
   removes the clone after a published PASS (`droprepo`: HEAD must be the published commit, every file in the job's
   `out` relayed per `out\\relay_receipt.txt`, which the Board writes when it relays out, or passes as `droprepo <job>
   <commit> <code> <branch> <tree folder>`, every local commit in the shared mirror or a merge of mirror commits, every tag or other non-branch ref in the mirror under the same name and object, no stash or staged change;
@@ -185,8 +189,28 @@ never deletes an upstream branch.
 
 ### Codex lanes
 
-On Dec 2 the Board dispatches Codex through `board\queue_1202.ps1`, which reads `board\queue_1202.txt` under `Downloads\voidsworn_test`. Each row is `<issue> <run> <model>`, with an optional final `fast` for a blocking job under RULEBOOK 2.7a. For example, `2621 2 gpt-6.2-sol fast` requests run 2 on Sol. The dispatcher picks a free lane and calls its `codex_issue.bat`. The issue body supplies the effort and brief.
+The Board's Dec 2 dispatcher and waiters are in `tools/pc/queue_1202.ps1` and `tools/pc/queue_wait_1202.ps1`.
+When switching to the repo copy, stop the old Board dispatcher first. Start the new one from the verified tools_live version.
+It still reads `board\queue_1202.txt` and writes `board\lane_dispatch_1201.txt` under `Downloads\voidsworn_test`.
+It starts a job only with at least 10 GB of free RAM and runs up to four Codex lanes by default.
+Append one row per job in the form `<issue> <run> <model> [fast] [ab]`. Use `fast` only for a blocking job under
+RULEBOOK 2.7a. Use `ab` for work that needs lane A or B. The issue body supplies the effort (low, medium, high or xhigh)
+and the current-job brief. The queue run number does not have to match the brief heading. If a run number already has
+a STARTED entry, the dispatcher logs one REFUSED receipt for that row. Append a new run number. Do not rearrange old rows.
 
+The waiter accepts `-Issue <n> -AfterRun <r>`, `-Branch <branch> -EarlierTip <sha> [-RequireChecks]`, or `-GpuIdle`,
+each with `-Line "<queue row>"`. It appends the row only after the gate passes. The GPU waiter marks the row `ab`
+so a later change in lane availability cannot send that job to a code-only lane. Wait verdicts are in
+`board\queue_wait_1202.txt`.
+
+A and B still write logs to their board folders and take the existing lane lock there. Their agent works in the leased
+slot, which is held through local checks and publishing. A confirmed push is recorded in the local mirror before release.
+The existing slot rules keep unproven local work. Fresh look-bench copies check out only `godot`, `tools` and, on the tool
+side, `docs/shots/look_bench` for the baseline. The watcher refreshes its tools before claiming a queued job and sets
+`JW_NO_REFRESH=1` for that job, so its nested job wrapper uses those tools without a second refresh.
+
+The pilot, weapon and death bake launchers log a CPU-only Mantaflow sim and then a separate Cycles render. The render
+takes the GPU claim and reads the cache in that attempt's scratch directory. A missing or changed cache stops the render.
 **Check tier (R535, R536, issue 2755).** After Base and resume prep, Codex and Workhorse pass the validated issue
 body and the branch diff against the runner's fetched main to `tools/ci/tier_floor.js`. Both record the result in
 `effective_tier.txt`. A fresh checkout has no agent changes yet, so the brief uses the issue tier until there is
@@ -255,7 +279,20 @@ waits logs once and checks again every 60 seconds.
 Refresh each Codex lane's tools before the next job. The launcher refuses to
 claim an issue if the lane's `runner_hashes.txt` is missing, incomplete or no
 longer matches. Lane refresh writes the manifest. The separate tools_live
-watchdog check still applies.
+watchdog check still applies. A refresh that holds the lane lock clears a stale running status as soon as process
+inventory confirms nothing names that job. It keeps the GitHub claim receipt for the next runner to reconcile.
+
+After a failure the runner saves changed work under `issue-<n>\failed-run-<run-id>`. It includes
+`failed_run.patch` against the recorded base, a separate staged patch and a bundle when there are local commits.
+The runner verifies that the binary patch reproduces the saved worktree before cleaning it. Ignored files are left
+alone. The dispatcher can recover a crashed wrapper using the same checkout and issue locks and the run's checkout
+receipt. A delivery commit that already passed the normal commit guard can be retried on its Codex branch as a rescue.
+This is a non-force push and does not report the job as passed or release a chain. If the backup cannot be verified,
+the checkout is kept and the queue says why. Checkpoints for interrupted agents still use the existing `-partial` branch.
+
+A rerun starts from the earlier delivery tip. It checks for a conflict with main without changing that tip.
+A clean merge with main is left to hosted checks. Only a conflict starts a main merge for the worker to resolve.
+A separate non-main Base still follows the usual dependency merge rules.
 
 Low space triggers `--low-space` from the runner, and enabled job tails trigger `--after-job`. They share one run per hour.
 Helper jobs enable their after-job trigger with Ryan's approval via `OPUS_JOB_JANITOR=1`. An admitted after-job run logs
@@ -286,6 +323,13 @@ Only that the bat calls the head (`init`, `checkout`, `ships` when it needs hull
 through `"%JW%" run`. The head and `contrib/opus/tools/opus_job_head_tests.js` hold the rest.
 
 Workhorse arms and Codex lanes send empty or checkout-local `LOCALAPPDATA` and `PSModuleAnalysisCachePath` to per-run TEMP before the probe and append `/Microsoft/` once to each clone's `.git/info/exclude` (issue 1945).
+
+Godot tests and jobs use private profiles. Use `tmo.bat` for an ad hoc Godot launch. The Codex sandbox receives the
+run's private APPDATA explicitly, the watchdog isolates Godot children, and the shard runner and standalone standing
+checks also put the engine log in scratch. The player launch keeps the real profile. A shared log change is a lane
+failure only when new Godot command evidence names that checkout or run scratch. Common `res://` paths and unrelated
+rotations do not prove ownership. The guard reports unattributed shared changes without blaming a lane or modifying
+Ryan's files.
 
 ### Runner checks (issue 2731)
 

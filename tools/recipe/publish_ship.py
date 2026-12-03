@@ -6,7 +6,7 @@
       "all done" or "all done" then "pin ok COMMIT" (the pinned wrappers); scratch_done.ps1's "job scratch ..." and
       "older failed scratch ..." lines after "all done" are set aside first. The collected export JOB/out/recipe/export/CODE
       must hold every file its CODE_export.json lists with that sha256, its glb must be exactly GLB_SHA, and every file the job
-      checked (the clone's installed JOB/repo/godot/assets/ships/CODE, Godot's .import and .uid files aside) must be byte for
+      checked (JOB/out/installed/CODE, or the older clone's installed files, .import and .uid files aside) must be byte for
       byte the export's. JOB/out/recipe/log_detail.txt must hold one surface-detail verdict, a PASS or a dated opt-out
       from Ryan (issue 1517). Writes RECORD.json and prints SHIP=<ship id>.
   publish_ship.py backup GAME CODE BACKUP
@@ -227,10 +227,15 @@ def receipt(job, code, commit, glb_sha, record):
             raise ValueError(f'{name} in the collected export is not the size its {code}_export.json lists')
     if listed[f'{code}.glb'] != glb_sha:
         raise ValueError(f'{code}.glb is {listed[code + ".glb"]}, not the expected {glb_sha}')
-    inst = job / 'repo' / 'godot' / 'assets' / 'ships' / code
+    if (job / 'out' / 'slot_checkout.txt').is_file():
+        if any(line.startswith('preview paint base ') for line in lines):
+            raise ValueError('a paint-base preview is not a publishable ship build')
+        inst = job / 'out' / 'installed' / code
+    else:
+        inst = job / 'repo' / 'godot' / 'assets' / 'ships' / code
     checked = sorted(p.name for p in inst.iterdir() if p.is_file() and p.suffix not in SKIP)
     if f'{code}.glb' not in checked:
-        raise ValueError(f'the job clone has no installed {code}.glb')
+        raise ValueError(f'the job has no checked {code}.glb at {inst}')
     for name in checked:
         if not (export / name).is_file() or sha256(export / name) != sha256(inst / name):
             raise ValueError(f'{name} was checked by the job but differs from (or is missing in) its collected export')
