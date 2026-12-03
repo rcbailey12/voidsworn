@@ -16,6 +16,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { runHeadlessCheck } = require('../../../../tools/pc/godot_check_profile');
 const HERE = __dirname;
 const ROOT = path.resolve(HERE, '..', '..', '..', '..');
 const GODOT = process.argv[2] || process.env.GODOT || 'godot';
@@ -52,7 +53,8 @@ function main() {
 
     const godotDir = path.join(work, 'godot');
     fs.mkdirSync(godotDir, { recursive: true });
-    const gd = run(GODOT, ['--headless', '--path', path.join(ROOT, 'godot'), '--script', 'res://campaign/test/parity_campaign.gd', '--', godotDir, String(SEED)]);
+    const gd = runHeadlessCheck(GODOT, ['--path', path.join(ROOT, 'godot'), '--script', 'res://campaign/test/parity_campaign.gd', '--', godotDir, String(SEED)],
+      { cwd: ROOT, encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 26 });
     if (gd.error) return fail('could not start Godot (' + GODOT + '): ' + gd.error.message);
     if (gd.status !== 0) return fail('the Godot twin did not finish seed ' + SEED + ': ' + tail(gd.stdout + gd.stderr));
     const godotFile = path.join(godotDir, 'c' + SEED + '.jsonl');

@@ -15,7 +15,11 @@
 # far, so every headless check lands in exactly one shard. Shard 1 also runs the list proof. GitHub runs the shard matrix
 # in parallel, each with its own budget. GODOT_CHECKS_PLAN=1 prints the plan and stops (no Godot needed).
 run_godot() {
-  XDG_DATA_HOME="$xdg" APPDATA="$xdg" timeout -k 10 "$@"
+  godot_limit=$1 godot_engine=$2
+  shift 2
+  # Give the engine an absolute log path as well as a private user directory.
+  XDG_DATA_HOME="$xdg" APPDATA="$xdg" LOCALAPPDATA="$xdg" timeout -k 10 "$godot_limit" "$godot_engine" \
+    --log-file "$xdg/godot.log" "$@"
 }
 
 scratch() {
