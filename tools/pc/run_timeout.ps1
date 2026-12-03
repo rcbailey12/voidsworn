@@ -309,7 +309,7 @@ public sealed class RunnerStepFiles : IDisposable {
 
 public sealed class RunnerStepOutput : IDisposable {
   static readonly Regex joltFatal = new Regex("Jolt Physics job system exceeded", RegexOptions.IgnoreCase);
-  static readonly Regex godotFatal = new Regex(@"^\s*(?:\x1b\[[0-9;]*m)*(?:SCRIPT ERROR|(?:ERROR:\s*)?Parse Error):", RegexOptions.IgnoreCase);
+  static readonly Regex godotFatal = new Regex(@"^\s*(?:\x1b\[[0-9;]*m)*(?:SCRIPT ERROR|(?:ERROR:\s*)?Parse Error):");
   readonly bool godotProof;
   readonly Regex extraFatal;
   readonly FileStream source;

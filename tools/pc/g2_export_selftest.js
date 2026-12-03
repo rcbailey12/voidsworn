@@ -54,6 +54,7 @@ put(path.join(build, 'tools/pc/tmo.bat'), [
   // Issue 1365: the smoke's report is the ninth argument after the program; write the one this case needs.
   'shift & shift & shift & shift & shift & shift & shift & shift & shift',
   'echo fixture smoke report path %~nx1',
+  'echo ok the asset builder ran without script errors',
   'if "%FIXTURE_FAILURE%"=="parse" echo SCRIPT ERROR: Parse Error: Expected end of statement',
   'if "%FIXTURE_FAILURE%"=="no-report" exit /b 0',
   // copy keeps the old write time, like a report some earlier run left behind

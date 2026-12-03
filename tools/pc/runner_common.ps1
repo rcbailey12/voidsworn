@@ -1457,7 +1457,7 @@ function Run-SmokeCheck($label, [int]$limit, $exe, [string[]]$words, $godot = $f
     $code = $LASTEXITCODE
   } finally { $env:TMO_STEP = $savedStep }
   $result = if ($code -eq 124) { 'FAIL (timed out)' }
-    elseif ($code -ne 0 -or $output -match '^\s*FAIL\b' -or ($godot -and $output -match 'SCRIPT ERROR')) { "FAIL (exit $code)" }
+    elseif ($code -ne 0 -or $output -match '^\s*FAIL\b' -or ($godot -and $output -cmatch '^\s*(?:\x1b\[[0-9;]*m)*SCRIPT ERROR:')) { "FAIL (exit $code)" }
     else { 'PASS' }
   $seconds = [Math]::Round($elapsed.Elapsed.TotalSeconds, 2)
   Add-Content -LiteralPath $smokeLog -Value (@("$result ${label} ($seconds s, limit $limit s)") + $output) -Encoding UTF8
@@ -2902,12 +2902,19 @@ function Protect-RunnerTail($lines) {
   }
   $profile = '(?i)(?:' + ($homes -join '|') + ')(?=[\\/]|[\s"'']|$)'
   $publicTree = '[\\/]+Downloads[\\/]+voidsworn_test(?=[\\/]|[\s"'']|$)'
+  $runFolder = 'voidsworn-run-(?:[0-9]+-)?[a-f0-9]{32}(?=[\\/]|\s|["'']|$)'
+  $tempRun = $profile + '[\\/]+AppData[\\/]+Local[\\/]+Temp(?=[\\/]+(?:' + $runFolder + '))'
   foreach ($line in $lines) {
     $clean = $line -replace '\x1b\[[0-?]*[ -/]*[@-~]', '' -replace '[\u0000-\u0008\u000b-\u001f\u007f]', ''
     foreach ($key in $keys) { $clean = Remove-RunnerLiteral $clean $key }
-    if ($clean -match '(?i)\b(?:bearer|basic)\s+\S|\b(?:[\w-]*[_-])?(?:authorization|cookie|(?:api|access|private)[ _-]?key|token|password|secret)["'']?\s*[:=]|--(?:api[-_]key|access[-_]token|token|password|secret)\s+\S|://[^\s/]+@|-----.*PRIVATE KEY-----|\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]+|\bAKIA[A-Z0-9]{16}\b|(?<![\w/])[A-Za-z0-9+/=_-]{32,}(?![\w/])') {
+    # Exempt only run folders from the fallback length check. Still scan the original line for credentials.
+    $opaqueScan = $clean -replace $tempRun, 'TEMP' -replace ('(?<=[\\/])' + $runFolder), '.'
+    if ($clean -match '(?i)\b(?:bearer|basic)\s+\S|\b(?:[\w-]*[_-])?(?:authorization|cookie|(?:api|access|private)[ _-]?key|token|password|secret)["'']?\s*[:=]|--(?:api[-_]key|access[-_]token|token|password|secret)\s+\S|://[^\s/]+@|-----.*PRIVATE KEY-----|\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]+|\bAKIA[A-Z0-9]{16}\b' -or
+        $opaqueScan -match '(?<![\w/])[A-Za-z0-9+/=_-]{32,}(?![\w/])') {
       '[redacted credential line]'; continue
     }
+    if ($clean -match ($tempRun + '[^\r\n]*[\\/]+\.\.(?:[\\/]|$)')) { '[redacted profile path]'; continue }
+    $clean = $clean -replace $tempRun, 'TEMP'
     if ($clean -match ($profile + '(?!' + $publicTree + ')') -or
         $clean -match ($profile + $publicTree + '[^\r\n]*[\\/]+\.\.(?:[\\/]|$)')) { '[redacted profile path]'; continue }
     $clean = $clean -replace ($profile + $publicTree), 'Downloads\voidsworn_test'

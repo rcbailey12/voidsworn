@@ -297,7 +297,7 @@ set "PICTURE_SOURCE_REPO=%R%"
 if not "%PRE%"=="" call "%PRE%" "%R%" > "%RUNDIR%\pre_run.txt" 2>&1
 rem Godot can log a parse error and stay open. Let the installed watchdog stop the tree and keep the error in the log.
 set "LB_SAVED_FATAL_PATTERN=!TMO_FATAL_PATTERN!"
-set "TMO_FATAL_PATTERN=Parse Error|SCRIPT ERROR"
+set "TMO_FATAL_PATTERN=(?-i:^\s*(?:\x1b\[[0-9;]*m)*(?:SCRIPT ERROR|(?:ERROR:\s*)?Parse Error):)"
 if defined LB_SAVED_FATAL_PATTERN set "TMO_FATAL_PATTERN=!TMO_FATAL_PATTERN!|!LB_SAVED_FATAL_PATTERN!"
 call :run_bench_godot
 set "BX=%ERRORLEVEL%"

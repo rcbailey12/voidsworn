@@ -27,8 +27,8 @@ set "CHECK_RC=%ERRORLEVEL%"
 type "%LOG%"
 echo Log: "%LOG%"
 if not "%CHECK_RC%"=="0" exit /b %CHECK_RC%
-findstr /i /c:"SCRIPT ERROR" /c:"Parse Error" "%LOG%" >nul
-if not errorlevel 1 exit /b 1
+powershell -NoProfile -Command "if (Select-String -LiteralPath $env:LOG -CaseSensitive -Pattern '^\s*(?:\x1b\[[0-9;]*m)*(?:SCRIPT ERROR|(?:ERROR:\s*)?Parse Error):' -Quiet) { exit 1 }"
+if errorlevel 1 exit /b 1
 findstr /x /c:"SIZE_LAW_CHECK PASS: 0 failure(s)" "%LOG%" >nul
 if errorlevel 1 (
   echo FAIL: the size-law check did not finish with a passing summary.
