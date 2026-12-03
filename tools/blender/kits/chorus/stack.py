@@ -229,8 +229,12 @@ def _recess_glow(c, zone, layers, detail):
         return layers
     cavity = ramp(c.nt, c.ao, .90, .35)
     from contrast_pilot import accent_rgb, band, variant
-    if variant() == 'contrast_b':
-        # Put the colour inside the folds, not on the dry shell. The veil and the organs keep their own finishes.
+    glow = math_(c.nt, 'MULTIPLY', cavity, detail)
+    amber = mixc(c.nt, (0.0, 0.0, 0.0), RECESS_AMBER, glow)
+    if variant() == 'contrast_b' and zone in ('flesh', 'flesh2', 'hide'):
+        # Carry olive on exposed hide, bile light only in occluded folds. No
+        # light on the shell or in open pores and organs.
+        from paint_colors import lin_raw
         profile = CONTRAST_PILOT
         belt = band(c, profile['belt'])
         detail = math_(c.nt, 'MAXIMUM', detail, math_(c.nt, 'MULTIPLY', belt, .55))

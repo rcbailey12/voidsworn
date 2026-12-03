@@ -15,6 +15,19 @@ Stage 7 and the installer refuse artifacts marked `contrast_a`, even after the f
 | I15_11 | Glasswrights (`ithar`) | Keeps warm-white I8_37 pearl and single-colour jewel leaves (R431, `hull.py` skew removed); adds glossier unetched pearl vs crisper frosted prism-etching bands (`depth=0, groove=0`), clean cool-pearl optical overlap depth between ribbons, and crisper raised dark leading and hammered glass facets (no wear, no grime) |
 | B20_11 | The Chorus (`chorus`) | Keeps olive-umber hide and weathered bone-to-horn carapace with `metal=0.0` everywhere (no metallic wear); strengthens wet crevice gloss vs dry chalky horn, per-scute tone separation, dry sun-bleached bone lips and keratin ridge relief, and deeper wet hide folds |
 
+## Why the first bake looked unchanged
+
+The RTX 5080 run at `81bcbfbd` baked all three stacks. For V16_37 the stage 5 report recorded the default, `contrast_a` and `contrast_b` as requested. The GLB itself was byte-identical because it points to external textures. All three preview cache checks passed, including the hashes of the GLB and its external maps. The exported hull colour maps had distinct hashes and retained the very small bake differences.
+
+| V16_37 mean absolute RGB difference, 0 to 255 | Control vs A | Control vs B | A vs B |
+| --- | ---: | ---: | ---: |
+| Stage 5 hull albedo, nonblack control texels | 1.90 | 1.94 | 0.24 |
+| Exported hull colour map, control texels above 5 in any channel | 2.59 | 2.68 | 0.44 |
+| Frontier bench, camera 170, 160 by 100 centre crop at true pixels | 0.40 | 0.42 | 0.09 |
+| Frontier bench, camera 26, same centre crop for all versions | 0.53 | 0.55 | 0.11 |
+
+The first pass used small gains on already dark paint and omitted the visible fittings from the parts atlas. The saved partial tried stronger paint targets at common hull and part stations. The active finish uses neutral value and material, not hue bands.
+
 ## Measured 1024 Cycles CPU proof (all 12 bakes passed `detail_check.py`)
 
 Non-background ship silhouette mean absolute RGB difference (0 to 255, with p90 in parentheses) for opt-in Option A (`R209_PAINT_VARIANT=contrast_a`) vs Control (`R209_PAINT_VARIANT=control`):
