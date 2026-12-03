@@ -7971,7 +7971,7 @@ func _hex_tip(hk: String, s: Dictionary) -> String:
 		var zi := {"exit": ["Exit", "A ship that ends its move here jumps clear of the battle."], "texit": ["Transport exit", "An enemy transport that reaches this edge gets through."],
 			"guard": ["Station perimeter", "Every enemy ship this close to the station at the start of a round knocks out 1 integrity."]}.get(board.zone_of[hk], ["", ""])
 		return "[b]%s[/b]\n%s" % [zi[0], zi[1]]
-	var terr := str(V["terrain"].get(hk, ""))
+	var terr := str(V.get("terrain", {}).get(hk, ""))
 	if terr != "":
 		var info = TBL.get("TERRAIN_INFO", {}).get(terr, {})
 		if info is Dictionary and not info.is_empty():

@@ -17,7 +17,7 @@ try {
 
   $path = 'godot/render/hull_table.gd'
   foreach ($pin in @($After, $Before) | Where-Object { $_ -cne 'none' } | Select-Object -Unique) {
-    $table = & git -C $Repo show "${pin}:$path" 2>$null
+    $table = & git -c core.longpaths=true -C $Repo show "${pin}:$path" 2>$null
     if ($LASTEXITCODE) { throw "cannot read $path at game commit $pin" }
     $source = Remove-GdCommentsAndStrings ($table -join "`n")
     $available = @([regex]::Matches($source, '(?m)^static[ \t]+func[ \t]+([A-Za-z_]\w*)[ \t]*\(') |

@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawn, spawnSync } = require('node:child_process');
+const { fixtureEnv } = require('./gpu_test_fixture');
 const repo = path.resolve(__dirname, '../../..');
 const base = process.argv[2] === '--base' && process.argv[3];
 const source = name => (base
@@ -59,9 +60,16 @@ function start(file, cwd, extraEnv) {
   children.push(probe);
   return probe;
 }
-async function stop({ child, closed }) {
-  if (child.exitCode === null && child.signalCode === null && !child.killed) child.kill();
+async function stop({ child, closed }, tree = false) {
+  if (child.exitCode === null && child.signalCode === null && !child.killed) {
+    if (tree) run('taskkill.exe', ['/PID', String(child.pid), '/T', '/F']);
+    else child.kill();
+  }
   await closed;
+}
+function gpuFixtureEnv(dir) {
+  const pathKey = Object.keys(env).find(key => /^path$/i.test(key)) || 'Path';
+  return { ...fixtureEnv(dir), [pathKey]: path.dirname(process.execPath) + ';' + (env[pathKey] || '') };
 }
 async function withWatchers(name, laneB, fixture) {
   const profile = dirs(name);
@@ -71,23 +79,131 @@ async function withWatchers(name, laneB, fixture) {
   copy(path.join(dir, laneB ? 'build_b' : 'build', 'tools', 'pc'), 'tmo.bat', '@exit /b 0\n');
   const watcher = copy(dir, laneB ? 'watcher_b.bat' : 'watcher.bat');
   copy(dir, 'runner_common.ps1');
+  if (!laneB) for (const file of ['facts.json', 'jobs/opus_job_head.ps1']) copy(dir, file);
   const offset = children.length;
-  try { await fixture(dir, queue, () => start(watcher, dir, { USERPROFILE: profile })); }
+  try { await fixture(dir, queue, extra => start(watcher, dir, { USERPROFILE: profile, ...extra })); }
   finally { await Promise.all(children.slice(offset).map(stop)); }
 }
 
 const failures = [];
 async function test(name, fixture) {
   if (process.argv.includes('--r466') && !name.startsWith('R466 ')) return;
+  if (process.argv.includes('--gpu-queue') && !name.startsWith('2812 ')) return;
   if (process.argv.includes('--issue-2791') && !/^(F3|R466|2791) /.test(name)) return;
+  if (process.argv.includes('--issue-2777') && !name.startsWith('F7 ')) return;
   try { await fixture(); console.log('PASS ' + name); }
   catch (e) { failures.push(name); console.error('FAIL ' + name + ' - ' + e.message); }
 }
 async function main() {
+  if (!base) await test('2812 clearance lost during the final claim leaves the same retry pending', async () => {
+    await withWatchers('GPU claim pause', false, async (dir, queue) => {
+      copy(dir, 'facts.json');
+      const { Slots } = require(copy(dir, 'gpu_slots.js'));
+      const { runNext, launchBatch } = require(copy(dir, 'gpu_queue.js'));
+      for (const folder of ['running', 'done', 'failed', 'logs']) fs.mkdirSync(path.join(queue, folder));
+      const name = 'last-retry.bat', pending = path.join(queue, name);
+      const flag = path.join(dir, 'gpu_go.txt'), proof = path.join(dir, 'ran.txt');
+      const record = path.join(queue, 'logs', name + '.status.json');
+      const state = () => JSON.parse(read(record));
+      const log = path.join(queue, 'logs', name + '.log');
+      write(flag, 'GPU cleared\r\n');
+      bat(pending, `@echo off\nrem PC_GPU_QUEUE=shared\n>> "${proof}" echo ran\nexit /b 0\n`);
+      write(record, JSON.stringify({ status: 'queued', attempt: 2, failure_kind: 'gpu_wait_timeout', exit: 126, target: 'moved' }));
+      const slots = new Slots(dir, undefined, { measure: async () => ({ ram: 18, vram: 16, disk: 75, diskFloor: 60 }) });
+      const operate = (action, ...args) => {
+        const result = ps(path.join(dir, 'runner_common.ps1'), [action, ...args], { PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: dir });
+        assert.equal(result.status, 0, detail(result));
+      };
+      assert.equal(await runNext(dir, name, { slots, launch: launchBatch, operate: (action, ...args) => {
+        operate(action, ...args);
+        if (action === 'queue-start') {
+          assert.equal(state().attempt, 3);
+          assert(fs.existsSync(path.join(queue, 'running', name)));
+          write(flag, 'GPU not cleared: paused during claim\r\n');
+        }
+      } }), 3);
+      assert.deepEqual(state(), { status: 'queued', attempt: 2, failure_kind: 'gpu_launch_deferred', exit: null, target: 'moved' });
+      assert(fs.existsSync(pending), 'the batch did not return to pending');
+      assert.deepEqual(fs.readdirSync(path.join(queue, 'running')), []);
+      assert.deepEqual(fs.readdirSync(path.join(queue, 'failed')), []);
+      assert(!fs.existsSync(proof), 'the paused batch launched');
+      assert.match(read(log), /deferred before launch.*2 attempts used/);
+
+      write(flag, 'GPU cleared\r\n');
+      assert.equal(await runNext(dir, name, { slots, launch: launchBatch, operate }), 0);
+      assert.equal(read(proof), 'ran');
+      assert(fs.existsSync(path.join(queue, 'done', name)));
+      assert.deepEqual(state(), { status: 'done', attempt: 3, failure_kind: '', exit: 0, target: 'moved' });
+      console.log(read(log).split(/\r?\n/).filter(line => /deferred before launch|finished, exit 0/.test(line)).join('\n'));
+    });
+  });
+  if (!base) await test('2812 watcher dispatches three GPU batches and drains for solo', async () => {
+    await withWatchers('GPU overlap', false, async (dir, queue, launch) => {
+      for (const file of ['gpu_queue.js', 'gpu_slots.js', 'facts.json']) copy(path.join(dir, 'build', 'tools', 'pc'), file);
+      write(path.join(dir, 'gpu_go.txt'), 'GPU cleared\r\n');
+      const resources = (override = {}) => write(path.join(dir, 'gpu_test_resources.json'),
+        JSON.stringify({ ram: 18, vram: 16, disk: 75, ...override }));
+      resources();
+      const controls = new Map();
+      const enqueue = (label, mode) => {
+        const ready = path.join(dir, label + '.ready'), release = path.join(dir, label + '.release');
+        const queueFile = path.join(queue, label + '.bat');
+        bat(queueFile, `@echo off\nrem PC_GPU_QUEUE=${mode}\n> "${ready}" echo started\n` +
+          `powershell -NoProfile -Command "$end=(Get-Date).AddSeconds(55); while (!(Test-Path -LiteralPath '${release}') -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 100 }"\nexit /b 0\n`);
+        controls.set(label, { wait: () => until(() => fs.existsSync(ready), label + ' did not start', 22000),
+          done: () => write(release, ''), queueFile });
+      };
+      enqueue('look-1', 'shared');
+      const watcher = launch(gpuFixtureEnv(dir));
+      const log = path.join(queue, 'logs', 'gpu_admission.log');
+      const saw = text => fs.existsSync(log) && read(log).includes(text);
+      try {
+        await controls.get('look-1').wait();
+        enqueue('look-2', 'shared');
+        await controls.get('look-2').wait();
+        resources({ ram: 10.99 }); // 8 GiB floor plus 1 GiB each for the two reservations and the new job.
+        enqueue('look-3', 'shared');
+        for (const [key, override] of [['RAM', null], ['VRAM', { vram: 11.99 }], ['disk', { disk: 72 }]]) {
+          if (override) resources(override);
+          await until(() => fs.existsSync(log) && read(log).split(/\r?\n/).some(line =>
+            line.includes('GPU hold look-3.bat (shared): jobs 2 / 4') && line.endsWith('; ' + key)), 'third job not held for ' + key);
+          assert(fs.existsSync(controls.get('look-3').queueFile), 'third job left the queue with low ' + key);
+        }
+        resources();
+        await controls.get('look-3').wait();
+        assert(saw('GPU admit look-3.bat (shared): jobs 2 / 4'), fs.existsSync(log) ? read(log) : 'no GPU admission log');
+        enqueue('speed-test', 'solo');
+        await until(() => saw('waiting to run solo'), 'speed test was not held');
+        assert(fs.existsSync(controls.get('speed-test').queueFile), 'speed test left the queue too early');
+        for (const label of ['look-1', 'look-2', 'look-3']) controls.get(label).done();
+        await controls.get('speed-test').wait();
+        assert(saw('GPU admit speed-test.bat (solo): jobs 0 / 4'), read(log));
+        enqueue('look-after', 'shared');
+        await until(() => saw('GPU hold look-after'), 'shared job was not held during solo');
+        assert(fs.existsSync(controls.get('look-after').queueFile), 'shared job left while speed was running');
+        controls.get('speed-test').done();
+        await controls.get('look-after').wait();
+        console.log(read(log).split(/\r?\n/).filter(line => /look-3|speed-test|hold look-after/.test(line)).join('\n'));
+      } catch (e) {
+        const logs = path.join(queue, 'logs');
+        throw new Error(e.message + '\n' + watcher.output + '\n' + fs.readdirSync(logs).map(f => f + '\n' + read(path.join(logs, f))).join('\n'));
+      }
+      finally {
+        for (const entry of controls.values()) entry.done();
+        // Stop the fixture watcher and its polling command, not just the outer cmd.
+        // Otherwise that command can keep the fixture root as its current directory.
+        await until(() => !fs.readdirSync(path.join(queue, 'running')).length, 'fixture jobs did not finish', 40000);
+        await stop(watcher, true);
+        // Finishing moves the batch before the detached worker releases its GPU claim.
+        await until(() => !fs.readdirSync(dir).some(name => /^(gpu_slot_[1-9][0-9]*|gpu_solo)$/.test(name) && read(path.join(dir, name))),
+          'fixture workers did not release their GPU claims');
+      }
+    });
+  });
   if (!base) await test('2791 GPU timeout requeues through the real watchdog, and unverified files as failed', async () => {
     await withWatchers('retry watchdog', false, async (dir, queue, launch) => {
       const tools = path.join(dir, 'build/tools/pc');
-      for (const file of ['tmo.bat','run_timeout.ps1','gpu_slots.js']) copy(tools, file);
+      for (const file of ['tmo.bat','run_timeout.ps1','gpu_slots.js','facts.json']) copy(tools, file);
       const blocked = dirs('retry blocked GPU'), clear = dirs('retry clear GPU');
       write(path.join(blocked, 'gpu_go.txt'), 'GPU not cleared');
       write(path.join(clear, 'gpu_go.txt'), 'GPU cleared');
@@ -114,7 +230,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "${path.join(dir, 'runner_co
 exit /b %ERRORLEVEL%
 `);
       bat(path.join(queue, 'retry-limit.bat'), '@exit /b 127\n');
-      const w = launch();
+      // The real watchdog should test clearance and retry, regardless of how much RAM the host has free.
+      const w = launch(gpuFixtureEnv(dir));
       await until(() => {
         if (!fs.existsSync(path.join(queue, 'done/gpu-retry.bat')) ||
             !fs.existsSync(path.join(queue, 'failed/unverified.bat')) ||
@@ -135,6 +252,50 @@ exit /b %ERRORLEVEL%
       assert.equal(status('unverified').attempt, 1);
       assert.equal(status('unverified').exit, 17);
       assert.equal(status('unverified').failure_kind, 'unverified');
+    });
+  });
+  if (!base) await test('2791 marked GPU batches keep retry counts and unverified verdicts', async () => {
+    await withWatchers('marked GPU retries', false, async (dir, queue, launch) => {
+      const tools = path.join(dir, 'build', 'tools', 'pc');
+      for (const file of ['gpu_queue.js', 'gpu_slots.js', 'facts.json', 'tmo.bat', 'run_timeout.ps1']) copy(tools, file);
+      write(path.join(dir, 'gpu_go.txt'), 'GPU cleared\r\n');
+      const first = path.join(dir, 'first-attempt'), proof = path.join(dir, 'started.txt');
+      const probe = path.join(dir, 'probe.js');
+      write(probe, "require('node:fs').writeFileSync(process.argv[2], 'command ran');");
+      bat(path.join(queue, 'marked-retry.bat'), `@echo off
+rem PC_GPU_QUEUE=shared
+set "PC_RUNNER_TEST=1"
+set "PC_GPU_ISSUE=2791"
+set "PC_GPU_MODE=shared"
+set "PC_GPU_WAIT_SECONDS=5"
+if exist "${first}" goto step
+> "${first}" echo first attempt
+set "PC_GPU_RAM_GB=100"
+:step
+call "${path.join(tools, 'tmo.bat')}" 15 "${process.execPath}" "${probe}" "${proof}"
+exit /b %ERRORLEVEL%
+`);
+      bat(path.join(queue, 'marked-lock.bat'), '@echo off\nrem PC_GPU_QUEUE=shared\nexit /b 127\n');
+      bat(path.join(queue, 'marked-unverified.bat'), '@echo off\nrem PC_GPU_QUEUE=shared\nexit /b 17\n');
+      const w = launch(gpuFixtureEnv(dir));
+      const log = name => path.join(queue, 'logs', name + '.bat.log');
+      try {
+        const results = [['marked-retry', 'done', 0], ['marked-lock', 'failed', 127], ['marked-unverified', 'failed', 17]];
+        await until(() => results.every(([name, folder, code]) => {
+          if (!fs.existsSync(path.join(queue, folder, name + '.bat'))) return false;
+          try { return read(log(name)).includes('finished, exit ' + code + ';'); }
+          catch (e) { if (['EBUSY', 'EPERM'].includes(e.code)) return false; throw e; }
+        }), 'marked GPU batches did not file their verdicts', 65000);
+        const status = name => JSON.parse(read(path.join(queue, 'logs', name + '.bat.status.json')));
+        assert.equal(read(proof), 'command ran');
+        assert.match(read(log('marked-retry')), /GPU admission timed out[\s\S]+requeued after gpu_wait_timeout[\s\S]+finished, exit 0/);
+        assert.equal(status('marked-retry').attempt, 2);
+        assert.equal(status('marked-lock').attempt, 3);
+        assert.equal(status('marked-lock').failure_kind, 'gpu_lock_timeout');
+        assert.equal(status('marked-unverified').attempt, 1);
+        assert.equal(status('marked-unverified').failure_kind, 'unverified');
+        console.log(read(log('marked-retry')).split(/\r?\n/).filter(line => /requeued|finished, exit 0/.test(line)).join('\n'));
+      } finally { await stop(w, true); }
     });
   });
   await test('F3 one watcher per queue, isolated job exits, checked claims', async () => {
@@ -184,12 +345,19 @@ exit /b %ERRORLEVEL%
       await until(() => fs.existsSync(path.join(queue, 'done/held.bat')), 'resume did not release the queued job');
     });
     const dir = dirs('wait default'), wrapper = copy(dir, 'job_wrap.bat');
+    copy(dir, 'facts.json');
+    copy(dir, 'gpu_slots.js');
     bat(path.join(dir, 'tmo.bat'), '@exit /b 0\n');
     write(path.join(dir, 'runner_common.ps1'), 'exit 0\n');
     const driver = path.join(dir, 'driver.bat');
     bat(driver, '@echo off\nset "JW_HASHES="\nset "JW_TOOLS=%~dp0."\ncall "' + wrapper +
       '" init "%~dp0out" fixture ""\nif errorlevel 1 exit /b %ERRORLEVEL%\necho [%PC_GPU_WAIT_SECONDS%]\n');
     assert.match(detail(cmdRun(driver)), /\[3600\]/);
+    const factsFile = path.join(dir, 'facts.json');
+    const facts = JSON.parse(read(factsFile));
+    facts.gpu.maxWaitSeconds = 2100;
+    write(factsFile, JSON.stringify(facts));
+    assert.match(detail(cmdRun(driver)), /\[2100\]/);
     assert.match(detail(cmdRun(driver, { env: { ...env, PC_GPU_WAIT_SECONDS: '17' } })), /\[17\]/);
   });
   if (!base) await test('R466 startup moves dead entries without deleting a prior failed copy or touching a live child', async () => {
@@ -225,10 +393,12 @@ exit /b %ERRORLEVEL%
     });
   });
   if (!base) await test('R466 main watcher refreshes a stale tools_live before trying recovery', async () => {
-    await withWatchers('stale recovery tools',false,async (dir,queue,launch) => {
+    for (const oldHasQueue of [false, true]) await withWatchers('stale recovery tools ' + oldHasQueue,false,async (dir,queue,launch) => {
       const live=path.join(dir,'tools_live');
-      copy(path.join(live,'old/pc'),'runner_common.ps1','throw "old helper cannot recover"\n');
-      copy(path.join(live,'new/pc'),'runner_common.ps1');
+      const oldHelper = (oldHasQueue ? 'function Start-QueueJob($root, $name) {}\n' : '') + 'throw "stale helper was called"\n';
+      copy(path.join(live,'old/pc'),'runner_common.ps1',oldHelper);
+      for (const file of ['runner_common.ps1', 'facts.json', 'jobs/opus_job_head.ps1']) copy(path.join(live,'new/pc'),file);
+      // Even after refresh the root copy is stale. The refreshed bundle must handle recovery and claims.
       copy(dir,'runner_common.ps1','throw "old build cannot recover"\n');
       write(path.join(live,'current.txt'),'old\r\n');
       copy(path.join(live,'old/pc'),'lane_tools_refresh.ps1',String.raw`
@@ -308,21 +478,41 @@ $live = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
       assert.equal(read(list), after);
     }
   });
-  await test('F7 watcher never calls the janitor and checks its scheduled task', async () => {
+  await test('F7 watcher drains a GPU job while the independent nightly janitor is still running', async () => {
     await withWatchers('janitor', false, async (dir, queue, launch) => {
-      const trap = path.join(dir, 'janitor-started.txt');
-      bat(path.join(dir, 'janitor.bat'), '@echo off\n> "' + trap + '" echo started\nexit /b 0\n');
-      const w = launch();
-      await until(() => w.output.includes('Watching'), 'watcher did not start');
-      await delay(550);
-      assert(!fs.existsSync(trap), 'watcher ran the janitor');
+      const tools = path.join(dir, 'build/tools/pc');
+      for (const file of ['gpu_queue.js', 'gpu_slots.js', 'facts.json']) copy(tools, file);
       assert.match(source('watcher.bat'), /schtasks \/query \/tn "Voidsworn Janitor".*WARNING:/i);
+      assert.doesNotMatch(source('watcher.bat'), /(?:--nightly|schtasks\s+\/run)/i);
+      write(path.join(dir, 'gpu_go.txt'), 'GPU cleared\r\n');
+      const trap = path.join(dir, 'janitor-called-by-watcher.txt');
+      for (const folder of [dir, tools]) bat(path.join(folder, 'janitor.bat'), `@echo off\n> "${trap}" echo started\nexit /b 0\n`);
+      const started = path.join(dir, 'nightly-started.txt'), release = path.join(dir, 'nightly-release.txt');
+      const task = path.join(dir, 'scheduled-janitor.bat');
+      bat(task, `@echo off\n> "${started}" echo running\n` +
+        `powershell -NoProfile -Command "$end=(Get-Date).AddSeconds(40); while (!(Test-Path -LiteralPath '${release}') -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 100 }"\n`);
+      const watcher = launch(gpuFixtureEnv(dir));
+      const nightly = start(task, dir, {}); // The fixture scheduler owns this process, not the watcher.
+      const name = 'nightly-overlap.bat';
+      try {
+        await until(() => fs.existsSync(started), 'scheduled janitor did not start');
+        bat(path.join(queue, name), '@echo off\nrem PC_GPU_QUEUE=shared\necho GPU queue proof\nexit /b 0\n');
+        await until(() => fs.existsSync(path.join(queue, 'done', name)), 'GPU job did not finish during the janitor', 22000);
+        assert(!nightly.stopped, 'GPU job only finished after the nightly janitor stopped');
+        assert.match(read(path.join(queue, 'logs', name + '.log')), /GPU queue proof/);
+        assert(!fs.existsSync(trap), 'watcher ran the janitor');
+      } finally {
+        write(release, '');
+        await nightly.closed;
+        await stop(watcher, true);
+      }
     });
   });
   const commonDir = dirs('common');
   const common = copy(commonDir, 'runner_common.ps1');
   const watchdog = copy(commonDir, 'run_timeout.ps1');
   copy(commonDir, 'gpu_slots.js');
+  copy(commonDir, 'facts.json');
   await test('W3 dead claim is recovered only when this PC owns the exact run', () => {
     const dir = dirs('claims');
     let out = dirs('claims/board_f/issue-2178'), checkout = dirs('claims/board_f/repo');
@@ -465,7 +655,7 @@ $live = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 main().catch(e => { failures.push('fixture'); console.error(e); }).finally(async () => {
   await Promise.all(children.map(stop));
   // Only remove the fresh fixture root, never the PC's real queue or job history.
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 4 });
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
   process.exitCode = failures.length ? 1 : 0;
   if (!failures.length) console.log('PASS issue 2178 Windows runner regressions');
 });

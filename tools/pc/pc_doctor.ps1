@@ -71,15 +71,8 @@ Say ''
 $go = Join-Path $Root 'gpu_go.txt'
 $goLine = if (Test-Path -LiteralPath $go) { ([IO.File]::ReadAllLines($go) | Select-Object -First 1) } else { '(no gpu_go.txt: no new GPU work starts)' }
 Say "GPU go: $goLine"
-$capacity = '2 (default)'
-$capFile = Join-Path $Root 'gpu_slots.json'
-if (Test-Path -LiteralPath $capFile) {
-  try {
-    $cap = [IO.File]::ReadAllText($capFile) | ConvertFrom-Json
-    if ([int]$cap.sharedSlots -ge 1) { $capacity = [string]$cap.sharedSlots } else { $capacity = 'DAMAGED (sharedSlots missing): admission is stopped' }
-  } catch { $capacity = 'DAMAGED (not JSON): admission is stopped' }
-}
-Say "Shared capacity: $capacity"
+$gpuFacts = ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'facts.json')) | ConvertFrom-Json).gpu
+Say "GPU admission: RAM, VRAM and C: free; ceiling $($gpuFacts.maxJobs) jobs"
 $slotFiles = @(Get-ChildItem -LiteralPath $Root -File -Force -ErrorAction SilentlyContinue |
   Where-Object { $_.Name -match '^gpu_slot_[1-9][0-9]*$' -or $_.Name -eq 'gpu_solo' } | Sort-Object Name)
 $held = 0

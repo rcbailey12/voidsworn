@@ -5,11 +5,104 @@
 #        codex_issue.ps1 msg  <n> <repo folder> <out folder>   writes commit.txt from title.txt and Codex's last message
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+function Get-CodexToolFiles([string]$Directory) {
+  foreach ($file in Get-ChildItem -LiteralPath $Directory -Force) {
+    if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "linked tools path: $($file.FullName)" }
+    if ($file.PSIsContainer) { Get-CodexToolFiles $file.FullName } else { $file }
+  }
+}
+function Assert-CodexToolsVersion([string]$Tools) {
+  $stamp = Join-Path $Tools 'tools_version.json'
+  $item = Get-Item -LiteralPath $stamp -Force -ErrorAction SilentlyContinue
+  if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'missing or invalid tools_version.json'
+  }
+  try { $record = [IO.File]::ReadAllText($stamp) | ConvertFrom-Json }
+  catch { throw "invalid tools_version.json: $($_.Exception.Message)" }
+  if ($record.version -cnotmatch '\A[0-9a-f]{12}\z' -or $record.files -isnot [pscustomobject] -or -not $record.runnerHashes) {
+    throw 'invalid tools_version.json (expected a tools_live version and file hashes)'
+  }
+  $expected = @{}
+  foreach ($entry in $record.files.PSObject.Properties) {
+    if ($entry.Value -notmatch '\A[0-9a-f]{64}\z') { throw "invalid hash in tools_version.json for $($entry.Name)" }
+    $expected[$entry.Name] = $entry.Value
+  }
+  if (-not $expected.Count) { throw 'tools_version.json has no file hashes' }
+
+  $bad = @(foreach ($file in Get-CodexToolFiles $Tools) {
+    $relative = $file.FullName.Substring($Tools.Length + 1)
+    if ($relative -eq 'tools_version.json') { continue }
+    if (-not $expected.ContainsKey($relative)) { "$relative (unexpected)"; continue }
+    if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne $expected[$relative]) { "$relative (changed)" }
+    $expected.Remove($relative)
+  })
+  foreach ($name in $expected.Keys) { $bad += "$name (missing)" }
+  $legacy = Get-Item -LiteralPath (Join-Path (Split-Path -Parent $Tools) 'runner_hashes.txt') -Force -ErrorAction SilentlyContinue
+  if ($legacy -isnot [IO.FileInfo] -or ($legacy.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+      [IO.File]::ReadAllText($legacy.FullName).Trim() -cne $record.runnerHashes) { $bad += '../runner_hashes.txt (missing or changed)' }
+  if ($bad.Count) { throw "tools differ from tools_live/$($record.version): $(($bad | Sort-Object) -join ', ')" }
+  return $record.version
+}
+function Request-CodexToolsRefresh([string]$PcRoot, [string]$Build) {
+  # Hand off to the PC watcher, which runs the refresh from tools_live, never from the refused copy.
+  if ($Build -cnotmatch '\Abuild_[b-m]\z') { throw 'refresh request must name a Codex lane' }
+  $queue = Join-Path $PcRoot 'queue'
+  $null = [IO.Directory]::CreateDirectory($queue)
+  $name = "REFRESH_CODEX_$Build.bat"
+  $request = Join-Path $queue $name
+  $running = Join-Path $queue "running/$name"
+  if ([IO.File]::Exists($request) -or [IO.File]::Exists($running)) { return }
+  $batch = @(
+    '@echo off',
+    'setlocal EnableExtensions DisableDelayedExpansion',
+    # An older watcher (watcher_1120) never sets PC_PREPARED_TOOLS_VERSION: fall back to tools_live\current.txt, the
+    # same pointer the watcher refreshes, so the refresh still runs from tools_live and never from the refused copy.
+    # PowerShell reads and validates the value as data; CMD only ever sees a checked 12-hex id.
+    'set "TLV="',
+    ('for /f "usebackq delims=" %%V in (`powershell.exe -NoProfile -Command "$v = $env:PC_PREPARED_TOOLS_VERSION; ' +
+      'if (-not $v) { $p = Join-Path $env:USERPROFILE ''Downloads\voidsworn_test\tools_live\current.txt''; ' +
+      'if (Test-Path -LiteralPath $p -PathType Leaf) { $v = ([IO.File]::ReadAllText($p)).Trim() } }; ' +
+      'if ($v -cmatch ''\A[0-9a-f]{12}\z'') { $v } else { exit 2 }"`) do set "TLV=%%V"'),
+    'if not defined TLV (echo invalid or missing tools_live version & exit /b 2)',
+    'set "TL=%USERPROFILE%\Downloads\voidsworn_test\tools_live\%TLV%\pc"',
+    ('call "%TL%\tmo.bat" 300 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%TL%\lane_tools_refresh.ps1" -Build ' + $Build + ' -WithToolsLive -NoRotate'),
+    'exit /b %ERRORLEVEL%'
+  )
+  $temp = "$request.$([guid]::NewGuid().ToString('N')).tmp"
+  try {
+    [IO.File]::WriteAllText($temp, (($batch -join "`r`n") + "`r`n"))
+    try { [IO.File]::Move($temp, $request) }
+    catch [IO.IOException] { if (-not ([IO.File]::Exists($request) -or [IO.File]::Exists($running))) { throw } }
+  } finally { if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) } }
+}
+function Confirm-CodexLaneTools([string]$PcRoot, [string]$Build) {
+  try { Assert-CodexToolsVersion (Split-Path -Parent $PSScriptRoot) }
+  catch {
+    $mismatch = $_
+    try {
+      Request-CodexToolsRefresh $PcRoot $Build
+      Write-Host "queued tools refresh for $Build"
+    } catch { Write-Host "could not queue tools refresh for ${Build}: $($_.Exception.Message)" }
+    throw $mismatch
+  }
+}
+function Open-CodexCheckoutGuard([string]$RepoPath) {
+  # Child processes inherit the handle so it outlives this PowerShell while the batch still runs (PR 1250).
+  try { [IO.File]::Open("$RepoPath.checkout.lock", 'OpenOrCreate', 'ReadWrite', [IO.FileShare]::Inheritable) }
+  catch [IO.IOException] {
+    if (($_.Exception.HResult -band 0xFFFF) -notin @(32, 33)) { throw }
+    Write-Host "job refused: cannot take the Codex checkout lock (lane busy): $($_.Exception.Message); no agent started"
+    exit 14
+  }
+}
 function Get-CodexStartHold([string]$Lane, [string]$PcRoot) {
+  $facts = Get-PcFacts
+  $floor = [int]$facts.ramFloorGb
+  if ($floor -lt 1) { throw 'facts.json has an invalid RAM floor' }
   $bytes = & node.exe -p "require('node:os').freemem()"
   if ($LASTEXITCODE -ne 0 -or "$bytes" -notmatch '^\d+$') { throw 'could not read free physical RAM' }
-  if ([long]$bytes -lt 8GB) { return "only $('{0:N1}' -f ([long]$bytes / 1GB)) GB of RAM free (need 8 GB; Ryan R539)" }
-  if ($Lane -match '^[G-L]$') {
+  if ([long]$bytes -lt ($floor * 1GB)) { return "only $('{0:N1}' -f ([long]$bytes / 1GB)) GB of RAM free (need $floor GB)" }
+  if ($Lane -and $facts.lanes.waitForSolo.Contains($Lane)) {
     $claim = & node.exe (Join-Path $PSScriptRoot 'gpu_slots.js') solo-busy $PcRoot
     if ($LASTEXITCODE -ne 0 -or $claim -notin @('busy', 'clear')) { throw 'could not check the solo GPU claim' }
     if ($claim -eq 'busy') { return 'a solo GPU bench claim is active or waiting' }
@@ -29,11 +122,11 @@ function Wait-CodexLaneStart([string]$Lane, [string]$PcRoot) {
       Write-Host "Codex lane ${Lane}: waiting to start, $reason. Checking every 60 seconds."
       $logged = $true
     }
-    Start-Sleep -Seconds 60
+    Wait-RunnerTiming $(if ($reason -like 'only *') { 'free RAM' } else { 'solo GPU guard' }) 60000
   }
 }
 function Assert-CodexGpuRefusal([string]$Lane, [string]$PcRoot) {
-  if ($Lane -notmatch '^[G-L]$') { return }
+  if (-not $Lane -or -not (Get-PcFacts).lanes.codeOnly.Contains($Lane)) { return }
   $live = Join-Path $PcRoot 'tools_live'
   if (-not (Test-Path -LiteralPath $live)) { return }
   $pointer = Join-Path $live 'current.txt'
@@ -119,20 +212,59 @@ if ($mode -eq 'recover') {
 if ($mode -eq 'run') {
   if ($n -notmatch '^[1-9][0-9]*$') { Write-Host 'invalid job issue number; no agent started'; exit 14 }
   $lock = $null
+  $timingDir = $null
+  $timingScope = if ($env:PC_RUNNER_TEST -eq '1' -or $env:CODEX_TEST_ROOT) { 'fixture' } else { 'live' }
   $attempt = $null
+  $step = 'resolving the lane checkout'
   try {
     $repo = [IO.Path]::GetFullPath($repo).TrimEnd('\','/')
-    . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
     $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
-    $diskProof = if ($env:PC_RUNNER_TEST -ne '1') {
-      Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $pcRoot 'work217/runner_settings.txt')
+    $laneRoot = [IO.Path]::GetDirectoryName($repo)
+    if ($env:PC_RUNNER_TEST -ne '1') {
+      $buildRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+      $build = (Split-Path -Leaf $buildRoot).ToLowerInvariant()
+      if ((Split-Path -Parent $buildRoot) -ne $pcRoot -or $build -cnotmatch '\Abuild_[b-m]\z') {
+        throw 'this runner is not in a Codex lane tools folder'
+      }
+      $offset = 'bcdefghijklm'.IndexOf($build[-1])
+      $board = if ($offset -eq 0) { 'board' } else { 'board_' + 'abcdefghijkl'[$offset] }
+      if ($repo -ne (Join-Path $pcRoot "$board/repo")) { throw "this runner belongs to the $board checkout" }
     }
-    $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($repo))
+    $step = 'preparing the lane checkout directory'
+    $null = [IO.Directory]::CreateDirectory($laneRoot)
+    # The refresh uses this same exclusive handle. Verify before loading anything from the lane.
+    $step = 'opening the lane checkout guard'
+    $lock = Open-CodexCheckoutGuard $repo
+    if ($env:PC_RUNNER_TEST -ne '1') {
+      $step = 'checking the lane tools version'
+      $toolsVersion = Confirm-CodexLaneTools $pcRoot $build
+    }
+    $step = 'loading runner_common.ps1'
+    . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
+    $step = 'starting runner timing'
+    $env:PC_RUN_TIMING_FILE = ''
+    $script:pendingRunnerTimings = [Collections.Generic.List[string]]::new()
+    $jobSpan = Start-RunnerTiming 'job' 'job'
+    $step = 'checking launch disk space'
+    $diskProof = if ($env:PC_RUNNER_TEST -ne '1') {
+      # The janitor needs the checkout guard during a low-space wait. Recheck before using the lane again.
+      $lock.Dispose()
+      $lock = $null
+      $diskSpan = Start-RunnerTiming 'launch disk check'
+      try { Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $pcRoot 'work217/runner_settings.txt') }
+      finally { Stop-RunnerTiming $diskSpan }
+    }
+    if (-not $lock) {
+      $step = 'reopening the lane checkout guard'
+      $lock = Open-CodexCheckoutGuard $repo
+      $step = 'rechecking the lane tools after the disk check'
+      if ((Confirm-CodexLaneTools $pcRoot $build) -ne $toolsVersion) { throw 'tools changed during startup; launch the job again' }
+    }
+    $step = 'leaving the checkout directory'
     Release-RunnerCheckoutDirectory $repo
-    # Keep this file beside the checkout so moving or cloning repo cannot change the lock.
-    # lane_tools_refresh.ps1 opens the same file, also without sharing.
-    # Child processes inherit this handle, so the lock outlives this PowerShell while the batch still runs (Artoo, PR 1250).
-    $lock = [IO.File]::Open("$repo.checkout.lock", 'OpenOrCreate', 'ReadWrite', [IO.FileShare]::Inheritable)
+    $step = 'preparing the batch runner'
+    $resultDir = Join-Path ([IO.Path]::GetDirectoryName($repo)) "issue-$n"
+    $timingDir = Open-JobTiming $resultDir
     $runner = Join-Path $PSScriptRoot 'codex_issue.bat'
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = $env:COMSPEC
@@ -140,32 +272,37 @@ if ($mode -eq 'run') {
     $start.WorkingDirectory = [IO.Path]::GetDirectoryName($repo)
     $start.UseShellExecute = $false
     $start.EnvironmentVariables['CODEX_LOCKED_REPO'] = $args[2]
+    $start.EnvironmentVariables['PC_RUN_TIMING_FILE'] = [string]$env:PC_RUN_TIMING_FILE
     $start.EnvironmentVariables['PC_PREPARED_DISK'] = [string]$diskProof
     $start.EnvironmentVariables.Remove('CODEX_SLOT_ATTEMPT')
     $start.EnvironmentVariables['PC_HANDOFF_SID'] = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     # Wait under the lane lock, before any claim, checkout, model probe or agent starts.
     if ($env:PC_RUNNER_TEST -ne '1') {
-      $lane = if ($env:PC_GPU_LANE) { $env:PC_GPU_LANE } elseif ($env:BOARD -eq 'board_b') { 'B' } else { 'A' }
+      $step = 'waiting for lane admission'
+      $lane = if ($env:CODEX_LANE) { $env:CODEX_LANE } elseif ($env:PC_GPU_LANE) { $env:PC_GPU_LANE } else { 'A' }
       Wait-CodexLaneStart $lane $pcRoot
+      $step = 'checking the lane GPU guard'
       Assert-CodexGpuRefusal $lane $pcRoot
       if ($lane -in @('A','B')) {
         $attempt = Join-Path (Split-Path -Parent $repo) "issue-$n/slot-$([guid]::NewGuid().ToString('N'))"
         $start.EnvironmentVariables['CODEX_SLOT_ATTEMPT'] = $attempt
       }
     }
+    $step = 'running codex_issue.bat'
     exit (Invoke-LockedRunnerWithRetry $start $n $lane $pcRoot $repo ([ref]$attempt))
   } catch {
-    if (-not $lock) { Write-Host "job refused: cannot take the Codex checkout lock (lane busy or lock unavailable); no agent started" }
-    else { Write-Host "job stopped: could not run codex_issue.bat ($($_.Exception.Message))" }
+    Write-Host "job stopped during ${step}: $($_.Exception.Message)"
     exit 14
   } finally {
-    if ($attempt -and (Test-Path -LiteralPath (Join-Path $attempt 'slot.txt') -PathType Leaf)) {
-      try {
-        & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotrelease $attempt |
-          Tee-Object -FilePath (Join-Path $attempt 'release.txt')
-      } catch { Write-Host "WARNING: GPU slot release failed: $($_.Exception.Message)" }
-    }
-    if ($lock) { $lock.Dispose() }
+    try {
+      if ($attempt -and (Test-Path -LiteralPath (Join-Path $attempt 'slot.txt') -PathType Leaf)) {
+        try {
+          & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotrelease $attempt |
+            Tee-Object -FilePath (Join-Path $attempt 'release.txt')
+        } catch { Write-Host "WARNING: GPU slot release failed: $($_.Exception.Message)" }
+      }
+      if ($timingDir) { Complete-JobTiming $timingDir $jobSpan $resultDir $timingScope }
+    } finally { if ($lock) { $lock.Dispose() } }
   }
 }
 $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -219,7 +356,11 @@ function Rewrite-ReportPaths([string]$text, [string]$repo, [string]$branch, [str
   return $text
 }
 
+. (Join-Path $PSScriptRoot 'runner_common.ps1') timing-library
+$helperSpan = if ($mode -in @('prep','msg')) { Start-RunnerTiming "codex-$mode" }
+try {
 if ($mode -eq 'prep') {
+  . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
   $i = Get-Content -LiteralPath (Join-Path $out 'validated_issue.json') -Raw | ConvertFrom-Json
   $state = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
   if ($i.number -ne $n -or $i.run -ne $state.run -or $state.instruction_run -ne $state.run -or $state.status -ne 'running') {
@@ -234,9 +375,8 @@ if ($mode -eq 'prep') {
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   $resume = ''; $rp = Join-Path $out 'resume.txt'
   if (Test-Path -LiteralPath $rp) { $resume = [IO.File]::ReadAllText($rp) }
-  $body = [string]$i.body
-  $effort = 'high'
-  if ($body -match '(?im)\bEffort \(Codex\):[ \t]*(xhigh|high|medium|low)\b') { $effort = $Matches[1].ToLower() }
+  $effort = Get-CodexFixedEffort $body
+  $gpuMaxJobs = (Get-PcFacts).gpu.maxJobs
   $godot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test\godot\Godot_v4.7.2-stable_win64_console.exe'
   $evidence = if ($i.review) { $i.review.rules } else { @"
 - Keep scratch output (logs, temp checks) in %TEMP%, not in this folder.
@@ -263,10 +403,11 @@ $tierBrief
 - Do not push. Commit only a merge explicitly assigned in the Step one resume note above. The runner commits all other work after you finish.
 - Never edit anything under .github/workflows (the PC token has no workflow scope, so the push is refused): if CI needs a change, say exactly what in your report.
 - The runner handles Base and resume merges before you start unless Step one says otherwise. Do not run git merge except for the pinned follow-up merges named in that note. Report a missing base in your report.
-- GPU work must use tools/pc/tmo.bat <seconds> <exe> [args]. Shared capacity comes from Downloads\voidsworn_test\gpu_slots.json (default 2).
-  Captures weigh 1, Blender weighs 2; set PC_GPU_WEIGHT=2 for other heavy bakes, or the Board's chosen weight;
+- GPU work must use tools/pc/tmo.bat <seconds> <exe> [args]. Admission checks available RAM, VRAM and C: space.
+  The ceiling is $gpuMaxJobs jobs in tools/pc/facts.json. Declare extra demand with PC_GPU_RAM_GB and PC_GPU_VRAM_GB.
+  Legacy PC_GPU_WEIGHT multiplies the default VRAM need.
   frame-time scripts take solo automatically. For a new timing script set PC_GPU_MODE=solo before calling tmo.bat.
-  gpu_go.txt must say GPU cleared. Lanes C to L are code only. Never launch GPU executables directly.
+  gpu_go.txt must say GPU cleared. Code-only lanes are listed in tools/pc/facts.json. Never launch GPU executables directly.
 $evidence
 $report
 
@@ -306,3 +447,4 @@ $body
   $msg = Rewrite-ReportPaths $msg $repo $branch (Profile-Root)
   [IO.File]::WriteAllText((Join-Path $out 'commit.txt'), $msg, $utf8)
 } else { Write-Host 'usage: codex_issue.ps1 prep|msg <n> <repo> <out>'; exit 2 }
+} finally { Stop-RunnerTiming $helperSpan }

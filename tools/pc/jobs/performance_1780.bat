@@ -30,7 +30,7 @@ git -C "%BEFORE%" rev-parse HEAD > "%OUT%\before-revision.txt" || exit /b 1
 git -C "%AFTER%" rev-parse HEAD > "%OUT%\after-revision.txt" || exit /b 1
 echo 1780 results: "%OUT%"
 set "TMO_STEP=issue-1780"
-set "TMO_FATAL_PATTERN=SCRIPT ERROR|Shader compilation failed"
+set "TMO_FATAL_PATTERN=(?-i:^\s*(?:\x1b\[[0-9;]*m)*SCRIPT ERROR:)|Shader compilation failed"
 set "TMO_REPO="
 set "TMO_OUT="
 set "TMO_LOG="

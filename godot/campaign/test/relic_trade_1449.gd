@@ -112,9 +112,8 @@ func _run() -> void:
 		if not keys.has(want): _fail("no Full specs link for " + want + " in " + str(keys)); return
 	var gun_line: String = lines.filter(func(l): return l["k"] == "gun")[0]["t"]
 	if _visible_text(gun_line): _fail("the drawer is open before the player asks"); return
-	if not await _page("Full specs", "SHIP-1_card", "both"): return
-	ui.spec_open["yard:" + h] = true
-	if not await _page(gun_line, "SHIP-1_specs", "both"): return
+	if not await _page("Offer details", "SHIP-1_card", "both"): return
+	if not await _page(gun_line, "SHIP-1_specs", "both", "yard:" + h): return
 	if before_uid != null and campaign.UID != before_uid: _fail("previewing a hull drew a ship id"); return
 	if campaign.RUN["fleet"].any(func(s): return s["uid"] == ""): _fail("a preview ship joined the fleet"); return
 	print("PASS: shipyard Full specs drawer shows armor, every gun's shots, damage and range, and the ability text")
@@ -129,11 +128,10 @@ func _run() -> void:
 	if float(pd["speed"]) != float(bare["speed"]) + 1: _fail("the preview ignores the reserve captain's Helm perk: " + str(pd["speed"]) + " vs " + str(bare["speed"])); return
 	var rl = FleetManifest.spec_lines(campaign, pv)
 	if not (rl[0]["k"] == "captain" and str(rl[0]["t"]).contains("Reserve Tester")): _fail("the drawer does not name the reserve captain"); return
-	ui.spec_open = {"yard:" + h: true}
 	ui.render(); await process_frame
 	if campaign.RUN["reserve"].size() != 1: _fail("previewing used up the reserve captain"); return
-	if not _visible_text("Reserve Tester"): _fail("the open drawer does not show the reserve captain"); return
-	if not await _page("Reserve Tester", "SHIP-1_reserve_captain", "normal"): return
+	# This name is in the offer summary too. Check the full drawer line with the rank and reserve note.
+	if not await _page(rl[0]["t"], "SHIP-1_reserve_captain", "normal", "yard:" + h): return
 	var n_before = campaign.RUN["fleet"].size()
 	campaign.act("buyHull", h)
 	if campaign.RUN["fleet"].size() != n_before + 1: _fail("buying the previewed hull failed"); return
@@ -150,8 +148,7 @@ func _run() -> void:
 	ui.render(); await process_frame
 	var pkey := "prize:0:" + h
 	if not ui.find_children("*", "Button", true, false).any(func(b): return b.has_meta("spec_key") and str(b.get_meta("spec_key")) == pkey): _fail("no Full specs link on the prize card"); return
-	ui.spec_open[pkey] = true
-	if not await _page(gun_line, "SHIP-1_prize_specs", "normal"): return
+	if not await _page(gun_line, "SHIP-1_prize_specs", "normal", pkey): return
 	print("PASS: a prize ship's card opens the same Full specs drawer")
 	print("PASS: issue 1449")
 	quit(0)
@@ -161,13 +158,33 @@ func _visible_text(must: String) -> bool:
 		if l.is_visible_in_tree() and l.text.contains(must): return true
 	return false
 
+func _open_specs(key: String) -> bool:
+	for spec: Button in ui.find_children("*", "Button", true, false):
+		if spec.get_meta("spec_key", "") != key: continue
+		if not spec.is_visible_in_tree():
+			# The shop card nests Full specs inside the Offer details disclosure.
+			var summary := spec.get_parent()
+			if summary.get_index() == 0: return false
+			var offer := summary.get_parent().get_child(summary.get_index() - 1) as Button
+			if offer == null or offer.get_meta("disclosure", "") != "Offer details" or not offer.is_visible_in_tree(): return false
+			offer.pressed.emit()
+		if not spec.is_visible_in_tree() or not spec.text.begins_with("Full specs"): return false
+		spec.pressed.emit()
+		return true
+	return false
+
 # shows the page, checks the text is on screen; with a display saves <code>_normal / _larger (scales: "normal", "both")
-func _page(must: String, code: String, scales: String) -> bool:
+func _page(must: String, code: String, scales: String, spec_key := "") -> bool:
 	var list := [1.0] if scales != "both" else [1.0, 1.3]
 	for sc in list:
 		UiScale.set_player(sc); ui._rescale()
+		if spec_key != "": ui.spec_open.erase(spec_key)
 		ui.render()
 		for i in range(4): await process_frame
+		if spec_key != "":
+			if not _open_specs(spec_key):
+				_fail(code + ": could not open Full specs for " + spec_key); return false
+			for i in range(4): await process_frame
 		if not _visible_text(must):
 			_fail((code if code != "" else "page") + ": the screen does not show \"" + must + "\""); return false
 		if headless or code == "": continue

@@ -10,6 +10,7 @@ const { spawnSync } = require('child_process');
 const { killTestPid, testPidExists: alive } = require('./test_teardown');
 const pc = path.resolve(__dirname, '../../../tools/pc');
 const { Slots } = require(path.join(pc, 'gpu_slots.js'));
+const { fixtureEnv } = require('./gpu_test_fixture');
 const source = fs.readFileSync(path.join(pc, 'run_timeout.ps1'), 'utf8');
 
 // Run the actual small PowerShell decision on every CI host. Only its arithmetic and variable syntax need translation.
@@ -45,7 +46,7 @@ assert(source.includes("if ($gpuMode -eq 'solo' -and $env:PC_GPU_SOLO_MAX_S)"));
 for (const [runner, cap] of [['codex_issue', 'CODEX_CAP'], ['work_issue', 'WORK_CAP']]) {
   const bat = fs.readFileSync(path.join(pc, runner + '.bat'), 'utf8');
   assert(bat.includes(`if not defined ${cap} set "${cap}=21600"`));
-  assert(bat.includes('if not defined PC_GPU_WAIT_SECONDS set "PC_GPU_WAIT_SECONDS=1500"'));
+  assert(bat.includes('agent-wait') && bat.includes('set "PC_GPU_WAIT_SECONDS=%%W"'));
   assert(1500 < defaultStall * 60);
   for (const name of ['TMO_REPO', 'TMO_OUT', 'TMO_LOG']) {
     assert(bat.includes(`set "${name}=`), runner + ' must set ' + name);
@@ -558,7 +559,7 @@ for (const [mode, reason] of [
   const run = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c',
     `""${tmo}" ${ceiling} "${game}" ${mode} "${folder}" ${flags}"`], {
     cwd: folder, encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: true, timeout: 60000,
-    env: { ...process.env, TMO_REPO: '', TMO_OUT: '', TMO_LOG: '', TMO_ERR_LOG: '', TMO_STEP: 'fake Godot ' + mode,
+    env: { ...process.env, ...fixtureEnv(gpu), TMO_REPO: '', TMO_OUT: '', TMO_LOG: '', TMO_ERR_LOG: '', TMO_STEP: 'fake Godot ' + mode,
       TMO_STEP_OUT: folder, TMO_IDLE_S: solo ? '10' : '1',
       TMO_FATAL_PATTERN: mode === 'opt-in' ? 'assertion failed' : '',
       PC_GPU_SOLO_MAX_S: mode === 'solo-override' ? String(soloCap) : '',
@@ -609,12 +610,12 @@ pidFiles.push(...failedKillPids);
 const brokenKiller = path.join(failedKill, 'taskkill.cmd');
 fs.writeFileSync(brokenKiller, '@echo off\r\nexit /b 5\r\n');
 fs.writeFileSync(path.join(failedKill, 'gpu_go.txt'), 'GPU cleared');
-fs.writeFileSync(path.join(failedKill, 'gpu_slots.json'), '{"sharedSlots":1}');
+fs.writeFileSync(path.join(failedKill, 'gpu_test_resources.json'), '{"vram":4}');
 const failedKillLog = path.join(failedKill, 'timeouts.log');
 const run = spawnSync(process.env.ComSpec, ['/d', '/s', '/c',
   '""' + tmo + '" 12 "' + game + '" failed-kill "' + failedKill + '""'], {
   cwd: failedKill, encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: true, timeout: 60000,
-  env: { ...process.env, TMO_REPO: '', TMO_OUT: '', TMO_LOG: '', TMO_ERR_LOG: '', TMO_STEP: 'fake Godot failed kill',
+  env: { ...process.env, ...fixtureEnv(failedKill), TMO_REPO: '', TMO_OUT: '', TMO_LOG: '', TMO_ERR_LOG: '', TMO_STEP: 'fake Godot failed kill',
     TMO_STEP_OUT: '', TMO_IDLE_S: '8', TMO_FATAL_PATTERN: '', PC_GPU_SOLO_MAX_S: '', PC_GPU_LANE: '',
     PC_GPU_ISSUE: '1192', PC_GPU_WAIT_SECONDS: '5', PC_GPU_MODE: '', PC_GPU_WEIGHT: '',
     PC_RUNNER_TEST: '1', PC_TEST_GPU_ROOT: failedKill, PC_TEST_TIMEOUT_LOG: failedKillLog,
@@ -640,7 +641,7 @@ assert.doesNotMatch(run.stdout, /GPU: released/, run.stdout);
 function claimCommand(args, wait = '1') {
   return spawnSync(process.execPath, [path.join(pc, 'gpu_slots.js'), ...args], {
     cwd: failedKill, encoding: 'utf8', windowsHide: true, timeout: 15000,
-    env: { ...process.env, PC_GPU_LANE: '', PC_GPU_WAIT_SECONDS: wait }
+    env: { ...process.env, ...fixtureEnv(failedKill), PC_GPU_LANE: '', PC_GPU_WAIT_SECONDS: wait }
   });
 }
 function stopFixture(pid) {

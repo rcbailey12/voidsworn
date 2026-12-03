@@ -29,7 +29,7 @@ function Get-SandboxHandoffTargets($out, $repo, $pcRoot, $scratchRoot, $expected
   $repoDir = Get-Item -LiteralPath ([IO.Path]::GetFullPath($repo)) -Force
   Assert-PlainDirectory $repoDir
   $laneRepo = $repoDir.Parent.Name -match '\Aboard(?:_[b-l])?\z' -and $repoDir.Parent.Parent.FullName -eq $hostDir.FullName
-  $slotRepo = $repoDir.Parent.Name -in @('slot_gpu_1','slot_gpu_2') -and
+  $slotRepo = $repoDir.Parent.Name -in (Get-PcGpuFacts).warmSlots -and
     $repoDir.Parent.Parent.FullName -eq (Join-Path $hostDir.FullName 'slots')
   if ($repoDir.Name -ne 'repo' -or -not ($laneRepo -or $slotRepo)) {
     throw 'handoff must name the active checkout in a Codex lane'

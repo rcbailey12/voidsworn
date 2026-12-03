@@ -9,7 +9,6 @@ const pc = path.resolve(__dirname, '../../../tools/pc');
 const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
 const setup = fs.readFileSync(path.join(pc, 'lane_setup_g_to_j.ps1'), 'utf8');
 const runner = fs.readFileSync(path.join(pc, 'codex_issue.ps1'), 'utf8');
-const common = fs.readFileSync(path.join(pc, 'runner_common.ps1'), 'utf8');
 const definition = (source, name) => source.match(new RegExp('^function ' + name + '\\b[\\s\\S]*?^}', 'm'))[0];
 assert(runner.indexOf('Wait-CodexLaneStart $lane $pcRoot') < runner.indexOf('exit (Invoke-LockedRunner'));
 assert.match(setup, /Assert-SetupSpace \(\[IO\.DriveInfo\]::new\('C'\)\.AvailableFreeSpace\)/);
@@ -40,9 +39,14 @@ const write = (file, bytes) => { fs.mkdirSync(path.dirname(file), { recursive: t
 
 try {
   const guards = path.join(temp, 'start-guards.ps1');
-  write(guards, [definition(common, 'Cleanup-Paused'), definition(runner, 'Get-CodexStartHold'), definition(runner, 'Wait-CodexLaneStart'),
+  const timing = path.join(temp, 'guard-timing.jsonl');
+  fs.copyFileSync(path.join(pc, 'runner_common.ps1'), path.join(temp, 'runner_common.ps1'));
+  fs.copyFileSync(path.join(pc, 'facts.json'), path.join(temp, 'facts.json'));
+  write(guards, [definition(runner, 'Get-CodexStartHold'), definition(runner, 'Wait-CodexLaneStart'),
     definition(setup, 'Assert-SetupSpace'), `
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
+$env:PC_RUN_TIMING_FILE = Join-Path $PSScriptRoot 'guard-timing.jsonl'
 function Assert($Condition, $Message) { if (-not $Condition) { throw $Message } }
 function node.exe {
   $global:LASTEXITCODE = 0
@@ -54,32 +58,32 @@ function node.exe {
   $script:reads += 'solo'
   return $script:solo.Dequeue()
 }
-function Start-Sleep { param([int]$Seconds) $script:sleeps += $Seconds }
+function Start-Sleep { param([int]$Milliseconds) $script:sleeps += $Milliseconds }
 foreach ($lane in 'G','H','I','J','K','L') {
   $script:ram = [Collections.Queue]::new(@(7GB, (8GB - 1), 8GB, 8GB, 8GB))
   $script:solo = [Collections.Queue]::new(@('busy','busy','clear'))
   $script:reads = @(); $script:sleeps = @()
   $messages = @(Wait-CodexLaneStart $lane $PSScriptRoot 6>&1)
   Assert (($messages.Count -eq 1) -and ([string]$messages[0] -match "lane \${lane}: waiting.*need 8 GB")) 'hold must log once'
-  Assert (($script:sleeps -join ',') -eq '60,60,60,60') 'waits must use 60 seconds until both guards clear'
+  Assert (($script:sleeps -join ',') -eq '60000,60000,60000,60000') 'waits must use 60 seconds until both guards clear'
   Assert (($script:reads -join ',') -eq 'ram,ram,ram,solo,ram,solo,ram,solo') 'free RAM must be checked each time'
   $script:ram = [Collections.Queue]::new(@(8GB, 8GB))
   $script:solo = [Collections.Queue]::new(@('busy','clear'))
   $script:sleeps = @()
   $messages = @(Wait-CodexLaneStart $lane $PSScriptRoot 6>&1)
   Assert (($messages.Count -eq 1) -and ([string]$messages[0] -match 'solo GPU bench claim')) 'solo hold must log once'
-  Assert (($script:sleeps -join ',') -eq '60') 'solo hold must recheck'
+  Assert (($script:sleeps -join ',') -eq '60000') 'solo hold must recheck'
 }
 foreach ($lane in 'A','B','C','D','E','F') {
   $script:ram = [Collections.Queue]::new(@(7GB, 8GB))
   $script:reads = @(); $script:sleeps = @()
   $null = Wait-CodexLaneStart $lane $PSScriptRoot 6>&1
   Assert (($script:reads -join ',') -eq 'ram,ram') 'existing lanes should wait for RAM only'
-  Assert (($script:sleeps -join ',') -eq '60') 'existing lane below 8 GB did not wait'
+  Assert (($script:sleeps -join ',') -eq '60000') 'existing lane below 8 GB did not wait'
 }
 # Artoo, PR 2402: Ryan pauses while a launch waits for RAM. RAM then recovers, but no claim or start may follow.
 $pauseFlag = Join-Path $PSScriptRoot 'gpu_go.txt'
-function Start-Sleep { param([int]$Seconds) $script:sleeps += $Seconds; [IO.File]::WriteAllText($pauseFlag, "GPU not cleared: paused by the Board (fixture)") }
+function Start-Sleep { param([int]$Milliseconds) $script:sleeps += $Milliseconds; [IO.File]::WriteAllText($pauseFlag, "GPU not cleared: paused by the Board (fixture)") }
 foreach ($lane in 'A','G') {
   $script:ram = [Collections.Queue]::new(@(7GB, 8GB, 8GB))
   $script:solo = [Collections.Queue]::new(@('clear'))
@@ -88,7 +92,7 @@ foreach ($lane in 'A','G') {
   try { $null = Wait-CodexLaneStart $lane $PSScriptRoot 6>&1 } catch { $stopped = $_.Exception.Message -match 'PC pause is active' }
   Assert $stopped "lane $lane started a pending launch during the PC pause"
   Assert (($script:reads -join ',') -eq 'ram') 'no RAM or GPU recheck after the pause'
-  Assert (($script:sleeps -join ',') -eq '60') 'pause must stop the wait at the next pass'
+  Assert (($script:sleeps -join ',') -eq '60000') 'pause must stop the wait at the next pass'
   $script:ram = [Collections.Queue]::new(@(8GB))
   $script:reads = @()
   $stopped = $false
@@ -103,6 +107,11 @@ Assert-SetupSpace 150GB 7GB
 Write-Output 'PASS RAM and solo wait guards, one log, 60-second recheck, PC pause stops a pending launch, exact disk threshold'
 `].join('\n'));
   console.log(ps(guards));
+  const waits = fs.readFileSync(timing, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(waits.map(({ kind, step }) => [kind, step]), [
+    ...Array.from({ length: 6 }, () => ['free RAM', 'free RAM', 'solo GPU guard', 'solo GPU guard', 'solo GPU guard']).flat(),
+    ...Array(8).fill('free RAM'),
+  ].map(step => ['wait', step]));
 
   if (process.platform !== 'win32') {
     console.log('SKIP Windows setup fixture on this host');
@@ -115,6 +124,7 @@ Write-Output 'PASS RAM and solo wait guards, one log, 60-second recheck, PC paus
     write(helper, "exports.codeOnlyLane = lane => /^[C-F]$/.test(lane) ? lane : '';\n");
     write(refusal, definition(runner, 'Assert-CodexGpuRefusal') + `
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
 $root = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
 foreach ($lane in 'G','H','I','J','K','L') {
   try { Assert-CodexGpuRefusal $lane $root } catch {

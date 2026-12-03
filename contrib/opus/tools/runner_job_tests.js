@@ -137,6 +137,16 @@ function Wait-After($expected) {
   } finally { $env:PC_WAIT_FOR = $oldWait; $env:PC_WAIT_RUN = $oldRun; $env:PC_WAIT_SECONDS = $oldSeconds }
 }
 $script:git = 'git'; if ($PSVersionTable.Platform -ne 'Unix') { $script:git = 'git.exe' }
+Init 'agent-supervisor-stderr'
+$stderr = Join-Path $out 'agent-supervisor.stderr'
+Put $stderr "fixture supervisor could not start the agent phase\npassword=fixture-secret"
+Shared @('agent-stop',$out,$stderr)
+$log = [IO.File]::ReadAllText((Join-Path $out 'result.txt'))
+Assert ($log.Contains('agent supervisor stderr: fixture supervisor could not start the agent phase')) 'supervisor stderr was lost'
+Assert ($log.Contains('[redacted credential line]') -and -not $log.Contains('fixture-secret')) 'supervisor stderr must be redacted'
+$state = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
+Assert ($state.status -eq 'running') 'agent-stop must leave final status to the runner'
+Pass 'agent-stop saves redacted supervisor startup errors before finish'
 $repo = New-Repo 'repo'
 Init 'normal'
 Announce

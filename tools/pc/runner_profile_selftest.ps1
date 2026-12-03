@@ -114,7 +114,7 @@ foreach ($name in @('windows_release_x86_64.exe', 'windows_release_x86_64_consol
 if ($Phase -eq 'agent' -and $env:FIX_PROFILE_ACTION -eq 'clean' -and $env:FIX_GODOT) {
   $env:FIX_EXPECTED_USER_DIR = Join-Path $expected 'Godot\app_userdata\Voidsworn'
   $output = @(& $env:FIX_GODOT --headless --path (Join-Path $PSScriptRoot 'project') --quit-after 120 --script res://test/profile_test.gd)
-  if ($LASTEXITCODE -ne 0 -or ($output -join "`n") -notmatch 'PASS direct Godot user dir' -or ($output -join "`n") -match 'SCRIPT ERROR') { throw ($output -join "`n") }
+  if ($LASTEXITCODE -ne 0 -or ($output -join "`n") -notmatch 'PASS direct Godot user dir' -or $output -cmatch '^\s*(?:\x1b\[[0-9;]*m)*SCRIPT ERROR:') { throw ($output -join "`n") }
   if (-not (Test-Path -LiteralPath (Join-Path $env:FIX_EXPECTED_USER_DIR 'profile_probe.txt')) -or
       -not (Test-Path -LiteralPath (Join-Path $env:FIX_EXPECTED_USER_DIR 'logs\godot.log'))) { throw 'Godot did not write both files in its own user folder' }
 }

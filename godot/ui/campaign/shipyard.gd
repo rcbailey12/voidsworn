@@ -14,7 +14,7 @@ const STAT_NAMES := {
 	"mark": "Mark", "refit_count": "Fitted refits", "command_points": "Command points",
 }
 const WEAPON_NAMES := {"damage": "Damage", "shots": "Shots", "range": "Range", "optimal_range": "Optimal range", "reload": "Reload"}
-const SHIP_SECTIONS := {"F": "Prow", "P": "Mid", "S": "Mid", "R": "Engines", "T": "Turret"}
+const Manifest := preload("res://ui/campaign/fleet_manifest.gd")
 
 var ui
 var C
@@ -78,7 +78,7 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 		layout.size_flags_vertical = SIZE_EXPAND_FILL
 		page.add_child(layout)
 	var left := _column(9)
-	left.add_child(_section("Fleet"))
+	left.add_child(_section("Ships in your fleet"))
 	if not _compact: left.custom_minimum_size.x = px(306 if available >= 1350 else 238)
 	layout.add_child(left)
 	market_scroll = _scroll()
@@ -127,15 +127,15 @@ func _build_head(page: VBoxContainer) -> void:
 	# clip_text gives the button no width of its own; without this the full-width repair button squeezes it to a blank square.
 	hold.custom_minimum_size.x = Kit.medium_font().get_string_size(hold.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(44)
 	offers.add_child(hold)
+	var info := Kit.disclosure(page, "Shipyard details", "Shipyard list", k)
 	var biomass: bool = C.hullKey() == "bio"
 	if biomass:
-		page.add_child(_word("The Chorus regrow with biomass: repairs, new hulls and Marks are paid in biomass. Refits, upgrade tracks, protocol rerolls and the late market take biomass first, then credits.", GS.TEXT2))
+		Kit.append_text(info, "The Chorus regrow with biomass: repairs, new hulls and Marks are paid in biomass. Refits, upgrade tracks, protocol rerolls and the late market take biomass first, then credits.", "Shipyard list", "detail", k)
 	var pm: float = C.priceMult()
 	var rate: String = C.numstr(snappedf(pm, 0.0001))
 	var unit: String = "biomass" if biomass else ("credit" if pm == 1.0 else "credits")
 	var rank: String = str(C.CAPTAINS[C.RUN["fac"]]["ranks"][0]).to_lower()
-	var help := _word("Repairs cost %s %s per 2 hull, rounded up. A Mark upgrade adds 20%% hull and shields and 15%% damage. New hulls come with a fresh %s." % [rate, unit, rank], GS.TEXT2)
-	page.add_child(help)
+	Kit.append_text(info, "Repairs cost %s %s per 2 hull, rounded up. A Mark upgrade adds 20%% hull and shields and 15%% damage. New hulls come with a fresh %s." % [rate, unit, rank], "Shipyard list", "detail", k)
 
 
 func _build_bay() -> Control:
@@ -191,7 +191,10 @@ func _roster_row(ship: Dictionary) -> Button:
 	b.set_meta("yard_ship", id)
 	b.custom_minimum_size.y = px(74)
 	b.pressed.connect(_select.bind(ship, true))
-	b.tooltip_text = "%s\n%s · Mk %s\nHull %s/%s" % [ship["name"], hull["n"], C.roman(ship["mk"]), C.hull_text(ship["hp"]), C.hull_text(full)]
+	b.tooltip_text = "%s\n%s\nHull %s/%s" % [
+		Kit.preview(ship["name"], Kit.text_cap("Tooltip", "name")[0]),
+		Kit.preview("%s · Mk %s" % [hull["n"], C.roman(ship["mk"])], Kit.text_cap("Tooltip", "label")[0]),
+		C.hull_text(ship["hp"]), C.hull_text(full)]
 	var inset := MarginContainer.new()
 	inset.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for side in ["left", "right", "top", "bottom"]:
@@ -203,7 +206,10 @@ func _roster_row(ship: Dictionary) -> Button:
 	var words := _column(1)
 	words.size_flags_horizontal = SIZE_EXPAND_FILL
 	line.add_child(words)
-	words.add_child(_line(str(ship["name"]), GS.MAP_EMBER if active else GS.TEXT, Kit.medium_font(), true))
+	var name_line := Kit.role_label(ship["name"], "Shipyard list", "name", k, GS.MAP_EMBER if active else GS.TEXT, Kit.medium_font())
+	name_line.autowrap_mode = TextServer.AUTOWRAP_OFF
+	name_line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	words.add_child(name_line)
 	words.add_child(_line("%s · Mk %s" % [C.clsName(hull["cls"]), C.roman(ship["mk"])], GS.TEXT2, null, true))
 	words.add_child(_meter(float(ship["hp"]), full, GS.HULL_LOW if hurt else GS.HULL, 3))
 	if hurt:
@@ -220,10 +226,10 @@ func _build_inspector() -> void:
 	var t: Dictionary = C.HULLS[selected["tpl"]]
 	var d: Dictionary = C.derive(selected)
 	var cap: Dictionary = selected["cap"]
-	_inspector.add_child(_word(str(selected["name"]).to_upper(), GS.TEXT, 34, Kit.head_font()))
-	var subtitle: String = "%s · %s · Mk %s" % [t["n"], C.clsName(t["cls"]), C.roman(selected["mk"])]
-	if is_same(selected, C.flagshipOf()): subtitle += " · Flagship"
-	_inspector.add_child(_word(subtitle, GS.TEXT2))
+	_inspector.add_child(Kit.role_label(str(selected["name"]).to_upper(), "Shipyard summary", "name", k, GS.TEXT, Kit.head_font(), "display"))
+	_inspector.add_child(Kit.role_label(t["n"], "Shipyard summary", "class", k, GS.TEXT2))
+	var mark := "Mk " + str(C.roman(selected["mk"]))
+	_inspector.add_child(Kit.role_label(mark, "Shipyard summary", "mark", k, GS.TEXT2))
 	inspector_scroll = _scroll()
 	if _compact: inspector_scroll.custom_minimum_size.y = px(370)
 	_inspector.add_child(inspector_scroll)
@@ -241,34 +247,28 @@ func _build_inspector() -> void:
 	if C.jt(selected.get("ripped")): details.add_child(_word("Captured prize, links ripped out.", GS.TEXT2))
 	_live_stats = _column(4)
 	details.add_child(_live_stats)
-	_live_stats.add_child(_section("Armament"))
-	for w: Dictionary in d["weapons"]:
-		var name := _word("%s  ·  %s" % [w["n"], SHIP_SECTIONS.get(w["arc"], "Unassigned")], GS.TEXT)
-		var arc: String = C.ARC_NAME.get(w["arc"], w["arc"])
-		name.mouse_filter = MOUSE_FILTER_PASS
-		name.tooltip_text = "%s · %s × %s damage · range %s · reload %s" % [arc, C.numstr(w["shots"]), C.numstr(float(w["dmg"]) * float(d["dmg"])), C.numstr(w["r"]), C.numstr(w.get("cd", 0))]
-		_live_stats.add_child(name)
-	_live_stats.add_child(_section("Stats"))
-	for key in ["armor", "speed", "turns", "ev", "regen"]:
-		var stat: String = {"ev": "evasion", "regen": "shield_regen"}.get(key, key)
-		_add_row(_live_stats, STAT_NAMES[stat], _fmt(stat, d[key]), GS.GLACIER if key == "regen" else GS.TEXT)
-	if C.jt(t.get("ab")) and C.ABILITIES.has(t["ab"]):
-		var ability: Dictionary = C.ABILITIES[t["ab"]]
-		var text := _word(str(ability["n"]), GS.TEXT2)
-		text.tooltip_text = str(ability["d"])
-		text.mouse_filter = MOUSE_FILTER_PASS
-		_live_stats.add_child(text)
-	_live_stats.add_child(_section("Fitted refits"))
-	var mods := PackedStringArray()
-	var effects := PackedStringArray()
-	for mod in selected["mods"]:
-		mods.append(C.modName(mod))
-		effects.append(str(C.MODULES[mod]["d"]))
-	var equipped := _word("None fitted" if mods.is_empty() else ", ".join(mods), GS.TEXT2)
-	equipped.mouse_filter = MOUSE_FILTER_PASS
-	equipped.tooltip_text = "\n".join(effects)
-	_live_stats.add_child(equipped)
-	_live_stats.add_child(_word("%d of %d slots used" % [mods.size(), int(C.z0(t.get("slots")))], GS.TEXT2))
+	_add_row(_live_stats, "Command points", C.numstr(t["cp"]), GS.TEXT)
+	_add_row(_live_stats, "Speed", C.numstr(d["speed"]), GS.TEXT)
+	_add_row(_live_stats, "Turns", C.numstr(d["turns"]), GS.TEXT)
+	var specs := Kit.disclosure(_live_stats, "Full specs", "Full specs", k)
+	specs.add_child(Kit.role_label(str(selected["name"]), "Full specs", "display", k, GS.TEXT, Kit.head_font()))
+	for line in Manifest.spec_lines(C, selected):
+		var role := str(line["k"])
+		if role == "weapon":
+			specs.add_child(Kit.role_label(line["t"], "Full specs", role, k, GS.TEXT, Kit.medium_font()))
+		elif role == "gun":
+			Kit.append_text(specs, line["t"], "Full specs", role, k)
+			(specs.get_child(-1) as Label).tooltip_text = line["t"]
+			(specs.get_child(-1) as Label).mouse_filter = MOUSE_FILTER_PASS
+		else:
+			Kit.append_text(specs, line["t"], "Full specs", role, k, GS.GLACIER if role == "shield" else GS.TEXT2)
+	specs.add_child(_section("Fitted refits"))
+	var mods: Array = selected["mods"]
+	if mods.is_empty(): specs.add_child(_word("None fitted", GS.TEXT2))
+	for mod in mods:
+		specs.add_child(Kit.role_label(C.modName(mod), "Full specs", "refit", k, GS.TEXT))
+		Kit.append_text(specs, str(C.MODULES[mod]["d"]), "Full specs", "refit_d", k)
+	specs.add_child(_word("%d of %d slots used" % [mods.size(), int(C.z0(t.get("slots")))], GS.TEXT2))
 	_delta_stats = _column(4)
 	_delta_stats.hide()
 	details.add_child(_delta_stats)
@@ -284,17 +284,21 @@ func _captain(parent: VBoxContainer, cap: Dictionary) -> void:
 	var identity := _column(2)
 	identity.size_flags_horizontal = SIZE_EXPAND_FILL
 	row.add_child(identity)
-	identity.add_child(_word(str(cap["callsign"]).to_upper(), GS.TEXT, 28, Kit.head_font()))
-	identity.add_child(_word("%s %s" % [C.rankName(cap), cap["full_name"]], GS.TEXT2))
+	identity.add_child(Kit.role_label(str(cap["callsign"]).to_upper(), "Shipyard summary", "heading", k, GS.TEXT, Kit.head_font()))
+	identity.add_child(Kit.role_label("Captain: " + str(cap["full_name"]), "Shipyard summary", "captain", k, GS.TEXT2))
+	var details := Kit.disclosure(identity, "Captain details", "Shipyard summary", k)
+	details.add_child(_word("%s %s" % [C.rankName(cap), cap["full_name"]], GS.TEXT2))
 	var rank := int(cap["rank"])
 	var xp := float(cap["xp"])
 	var next: float = C.RANK_XP[rank + 1] if rank + 1 < C.RANK_XP.size() else 0.0
-	identity.add_child(_word("XP %s / %s" % [C.numstr(xp), C.numstr(next)] if next > 0 else "%s XP · Highest rank" % C.numstr(xp), GS.TEXT2))
+	details.add_child(_word("XP %s / %s" % [C.numstr(xp), C.numstr(next)] if next > 0 else "%s XP · Highest rank" % C.numstr(xp), GS.TEXT2))
 	if next > 0:
 		var start: float = C.RANK_XP[rank]
-		identity.add_child(_meter(xp - start, next - start, GS.VERD, 3))
+		details.add_child(_meter(xp - start, next - start, GS.VERD, 3))
 	var trait_line: String = str(cap["trait_line"])
-	if not trait_line.is_empty(): identity.add_child(_word(trait_line, GS.TEXT2))
+	if not trait_line.is_empty(): Kit.append_text(details, trait_line, "Shipyard summary", "detail", k)
+	for perk in cap["perks"]:
+		Kit.append_text(details, str(C.PERKS[perk]["n"]) + ". " + str(C.PERKS[perk]["d"]), "Shipyard summary", "detail", k)
 	if C.jt(cap["pending"]):
 		identity.add_child(_campaign_button("Choose promotion perk", "promote", selected["uid"]))
 	parent.add_child(row)
@@ -411,9 +415,13 @@ func _hull_for_sale(tpl: String, captured: bool) -> void:
 	var offer := PreviewOp.plan(C, "buyHull", tpl, -1)
 	var quote: Dictionary = offer["rows"][0]
 	var name: String = hull["n"]
-	_market.add_child(_word(name, GS.TEXT, 19, Kit.medium_font()))
-	if C.jt(hull.get("variant")): _market.add_child(_word(str(C.HULL_VARIANTS[hull["variant"]]["d"]), GS.TEXT2))
-	ui._hull_summary(_market, offer["ship"], ("cap:" if captured else "yard:") + tpl)
+	_market.add_child(Kit.role_label(name, "Shipyard list", "stock name", k, GS.TEXT, Kit.medium_font()))
+	var points: float = hull["cp"]
+	_market.add_child(Kit.role_label("%s · %s command point%s" % [C.clsName(hull["cls"]), C.numstr(points), "" if points == 1 else "s"], "Shipyard list", "stats", k, GS.TEXT2))
+	var summary := Kit.disclosure(_market, "Offer details", "Shipyard list", k)
+	if C.jt(hull.get("variant")):
+		Kit.append_text(summary, str(C.HULL_VARIANTS[hull["variant"]]["d"]), "Shipyard list", "detail", k)
+	ui._hull_summary(summary, offer["ship"], ("cap:" if captured else "yard:") + tpl)
 	var b := _campaign_button("Buy for " + _price(quote), "buyHull", tpl)
 	var item := _with_reason(_market, b, str(quote["disabled_reason"]))
 	_wire_preview(b, "buyHull", tpl, -1, name, item)
@@ -566,11 +574,12 @@ func _price(row: Dictionary, with_credits := true) -> String:
 
 func _campaign_button(text: String, action: String, arg = "") -> Button:
 	var b := Kit.button(text, k, ui.cue_role(action, "quiet"), _activate.bind(action, arg), 17)
+	Kit.set_text_role(b, "Shipyard list", "action", k, "hint")
 	var found: Array = ui._find(C.page["acts"], action, arg)
 	b.disabled = found.is_empty() or found[2] == 0
 	ui.press_tag(b, action, arg)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	b.clip_text = true
+	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	b.tooltip_text = text
 	return b
 
@@ -588,7 +597,7 @@ func _with_reason(parent: Container, button: Button, reason: String) -> VBoxCont
 		item.custom_minimum_size.x = minf(px(310), Kit.medium_font().get_string_size(button.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(28))
 	else: item.size_flags_horizontal = SIZE_EXPAND_FILL
 	if not reason.is_empty():
-		var why := _word(reason, GS.TEXT2)
+		var why := Kit.role_label(reason, "Shipyard list", "hint", k, GS.TEXT2)
 		item.add_child(why)
 		button.tooltip_text = button.text + "\n" + reason
 		if reason in ["Not enough credits.", "Not enough biomass.", "Not enough funds."]:
@@ -615,10 +624,12 @@ func _add_meter(parent: VBoxContainer, key: String, label: String, value: float,
 
 func _add_row(parent: VBoxContainer, label: String, value: String, tint: Color) -> void:
 	var row := _row(6)
-	var word := _word(label, GS.TEXT2)
+	var word := Kit.role_label(label, "Shipyard summary", "stat label", k, GS.TEXT2, null, "hint")
 	word.size_flags_horizontal = SIZE_EXPAND_FILL
 	row.add_child(word)
-	row.add_child(_line(value, tint, Kit.mono_font()))
+	var figure := Kit.role_label(value, "Shipyard summary", "number", k, tint, Kit.mono_font())
+	figure.autowrap_mode = TextServer.AUTOWRAP_OFF
+	row.add_child(figure)
 	parent.add_child(row)
 
 
@@ -686,6 +697,7 @@ func _column(gap: float) -> VBoxContainer:
 
 func _scroll() -> ScrollContainer:
 	var sc := ScrollContainer.new()
+	sc.follow_focus = true
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sc.size_flags_vertical = SIZE_EXPAND_FILL
 	sc.follow_focus = true

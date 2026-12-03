@@ -76,7 +76,6 @@ if defined JW_CAPTURE_FLAGS (
     goto jw_init_fail
   )
 )
-if not defined PC_GPU_WAIT_SECONDS set "PC_GPU_WAIT_SECONDS=3600"
 set "JW_VT=%USERPROFILE%\Downloads\voidsworn_test"
 if defined JW_TOOLS goto jw_tools_set
 if not defined PC_QUEUE_TOOLS_PREPARED if not "%JW_NO_REFRESH%"=="1" if exist "%~dp0lane_tools_refresh.ps1" powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0lane_tools_refresh.ps1" -Build tools_live >> "%JW_OUT%\tools_refresh.txt" 2>&1
@@ -105,6 +104,16 @@ set "JW_FAILED=tools hashcheck"
 goto jw_init_fail
 :jw_hash_ok
 if defined JW_VER set "PC_PREPARED_TOOLS_VERSION=%JW_VER%"
+set "JW_FACTS_NODE=node.exe"
+if exist "%JW_VT%\node\node.exe" set "JW_FACTS_NODE=%JW_VT%\node\node.exe"
+set "JW_WAIT_HELPER=%~dp0gpu_slots.js"
+if exist "%JW_TOOLS%\facts.json" set "JW_WAIT_HELPER=%JW_TOOLS%\gpu_slots.js"
+if not defined PC_GPU_WAIT_SECONDS for /f "usebackq delims=" %%W in (`call "%JW_FACTS_NODE%" "%JW_WAIT_HELPER%" job-wait`) do set "PC_GPU_WAIT_SECONDS=%%W"
+if not defined PC_GPU_WAIT_SECONDS (
+  set "JW_FAILED=GPU wait facts"
+  >> "%JW_ST%" echo FAILED: cannot read the shared GPU wait from facts.json
+  goto jw_init_fail
+)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%JW_TOOLS%\runner_common.ps1" preflight-tools "%JW_OUT%" "%~4" >> "%JW_ST%" 2>&1
 if not errorlevel 1 goto jw_tools_ok
 set "JW_FAILED=preflight: missing tool"

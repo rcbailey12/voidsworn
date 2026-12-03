@@ -7,7 +7,7 @@ const assert = require('assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn } = require('child_process');
+const { execFileSync, spawn } = require('child_process');
 const d = require('./pc_daemon');
 
 const SHA = 'a'.repeat(40), OLD = 'b'.repeat(40);
@@ -253,6 +253,12 @@ async function t(name, fn) { await fn(); passed++; console.log('ok ' + name); }
     const g1 = mk('slot_gpu_1'), g2 = mk('slot_gpu_2', 'd'.repeat(32), path.join(vt, 'job', 'out_other'));
     fs.writeFileSync(path.join(attempt, 'slot.txt'), `${g1}|${token}\r\n`);
     assert.deepEqual(tools.slotLease(attempt, path.join(g1, 'repo'), 'gpu'), { dir: g1, token });
+    for (const name of ['slot_gpu_3', 'slot_gpu_4']) {
+      const dir = mk(name);
+      fs.writeFileSync(path.join(attempt, 'slot.txt'), `${dir}|${token}\r\n`);
+      assert.deepEqual(tools.slotLease(attempt, path.join(dir, 'repo'), 'gpu'), { dir, token });
+    }
+    fs.writeFileSync(path.join(attempt, 'slot.txt'), `${g1}|${token}\r\n`);
     assert.throws(() => tools.slotLease(attempt, path.join(g2, 'repo'), 'gpu'), /not the leased slot/, 'a receipt naming the other existing slot');
     assert.throws(() => tools.slotLease(attempt, path.join(g1, 'repo'), 'cpu'), /a cpu job got slot_gpu_1/);
     fs.writeFileSync(path.join(attempt, 'slot.txt'), `${g2}|${token}\r\n`);
@@ -703,72 +709,101 @@ async function t(name, fn) { await fn(); passed++; console.log('ok ' + name); }
   // scratch folder (Blender's user folders too) and its removal, and the launch gate. Everything is under a new TEMP
   // folder; PC_RUNNER_TEST keeps the watchdog's log, GPU root and pause file there too.
   if (process.platform === 'win32') {
+    await t('Windows: the bare timing library records a step without facts or disk helpers', () => {
+      const pc = tmp(), timing = path.join(pc, 'timing.jsonl');
+      fs.copyFileSync(path.join(__dirname, '..', 'runner_common.ps1'), path.join(pc, 'runner_common.ps1'));
+      execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', [
+        "$ErrorActionPreference = 'Stop'",
+        '. .\\runner_common.ps1 timing-library',
+        "$span = Start-RunnerTiming 'smoke Node'",
+        'Stop-RunnerTiming $span',
+      ].join('\n')], { cwd: pc, env: { ...process.env, PC_RUN_TIMING_FILE: timing }, windowsHide: true, timeout: 10000 });
+      const row = JSON.parse(fs.readFileSync(timing, 'utf8'));
+      assert.equal(row.step, 'smoke Node');
+      assert.equal(row.kind, 'work');
+      assert.ok(row.end_ms >= row.start_ms);
+    });
     await t('Windows: the real watchdog waits for the whole tree, keeps the arguments and the profile in the slot', async () => {
       const vt = tmp(), pc = path.join(vt, 'tools_live', 'v1', 'pc'), src = path.join(__dirname, '..');
       fs.mkdirSync(path.join(pc, 'jobs'), { recursive: true });
       fs.copyFileSync(path.join(src, 'run_timeout.ps1'), path.join(pc, 'run_timeout.ps1'));
       fs.copyFileSync(path.join(src, 'gpu_slots.js'), path.join(pc, 'gpu_slots.js'));
+      fs.copyFileSync(path.join(src, 'facts.json'), path.join(pc, 'facts.json'));
       fs.copyFileSync(path.join(src, 'jobs', 'opus_job_head.ps1'), path.join(pc, 'jobs', 'opus_job_head.ps1'));
-      for (const f of ['relay_push.ps1', 'runner_common.ps1']) fs.writeFileSync(path.join(pc, f), '');
+      fs.writeFileSync(path.join(pc, 'relay_push.ps1'), '');
+      fs.copyFileSync(path.join(src, 'runner_common.ps1'), path.join(pc, 'runner_common.ps1'));
       fs.writeFileSync(path.join(vt, 'tools_live', 'current.txt'), 'v1\r\n');
       const attempt = path.join(vt, 'job', 'out_1'), outDir = path.join(attempt, 'out_job'); fs.mkdirSync(outDir, { recursive: true });
       // a real slot lease: the head's own holder process, owned by this test process, holding slot_cpu's lease file
       const slotDir = path.join(vt, 'slots', 'slot_cpu'); fs.mkdirSync(path.join(slotDir, 'repo'), { recursive: true });
       const token = require('crypto').randomBytes(16).toString('hex');
-      const ticks = require('child_process').execFileSync('powershell.exe', ['-NoProfile', '-Command', `(Get-Process -Id ${process.pid}).StartTime.ToUniversalTime().Ticks`], { encoding: 'utf8' }).trim();
+      const ticks = execFileSync('powershell.exe', ['-NoProfile', '-Command', `(Get-Process -Id ${process.pid}).StartTime.ToUniversalTime().Ticks`], { encoding: 'utf8' }).trim();
       const holder = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(pc, 'jobs', 'opus_job_head.ps1'), 'slothold'],
         { stdio: 'ignore', windowsHide: true, env: { ...process.env, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt, OJ_SLOT_DIR: slotDir, OJ_SLOT_TOKEN: token,
           OJ_SLOT_OWNER: String(process.pid), OJ_SLOT_OWNER_START: ticks, OJ_SLOT_ATTEMPT: attempt } });
       const holderExit = new Promise(r => holder.once('exit', r));
-      const ready = path.join(slotDir, `holder_${token}.txt`);
-      for (let i = 0; i < 600 && !(fs.existsSync(ready) && /^held /.test(fs.readFileSync(ready, 'utf8'))); i++) await new Promise(r => setTimeout(r, 100));
-      fs.writeFileSync(path.join(attempt, 'slot.txt'), `${slotDir}|${token}\r\n`);
-      const later = path.join(vt, 'grandchild_done.txt');
-      const standin = path.join(vt, 'standin.js');
-      fs.writeFileSync(standin, `const fs = require('fs'), { spawn } = require('child_process');
+      const release = () => fs.writeFileSync(path.join(slotDir, `release_${token}`), 'release\r\n');
+      try {
+        const ready = path.join(slotDir, `holder_${token}.txt`);
+        const readyText = () => fs.existsSync(ready) ? fs.readFileSync(ready, 'utf8') : '';
+        for (let i = 0; i < 600 && holder.exitCode === null && holder.signalCode === null && !/^held /.test(readyText()); i++) {
+          await new Promise(r => setTimeout(r, 100));
+        }
+        assert.match(readyText(), /^held /, 'fixture did not acquire the slot');
+        fs.writeFileSync(path.join(attempt, 'slot.txt'), `${slotDir}|${token}\r\n`);
+        const later = path.join(vt, 'grandchild_done.txt');
+        const standin = path.join(vt, 'standin.js');
+        fs.writeFileSync(standin, `const fs = require('fs'), { spawn } = require('child_process');
 const e = process.env;
 fs.writeFileSync(${JSON.stringify(path.join(outDir, 'seen.json'))}, JSON.stringify({ argv: process.argv.slice(2), appdata: e.APPDATA, local: e.LOCALAPPDATA, blender: e.BLENDER_USER_CONFIG, record: e.PC_STEP_RECORD || '' }));
 spawn(process.execPath, ['-e', 'setTimeout(() => require("fs").writeFileSync(' + JSON.stringify(${JSON.stringify(later)}) + ', "x"), 3000)'], { detached: true, stdio: 'ignore' }).unref();
 `);
-      const gateOk = path.join(vt, 'gate_ok.js'), gateNo = path.join(vt, 'gate_no.js');
-      fs.writeFileSync(gateOk, 'console.log("go: test")');
-      fs.writeFileSync(gateNo, 'console.log("not started: test gate"); process.exit(3)');
-      const tools = new d.PcTools({ vt, testEnv: { PC_RUNNER_TEST: '1', PC_TEST_TIMEOUT_LOG: path.join(vt, 'timeouts.log'),
-        PC_TEST_GPU_ROOT: path.join(vt, 'gpu'), PC_CLEANUP_PAUSE_FILE: path.join(vt, 'no_pause.txt'), PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt } });
-      const lease = tools.slotLease(attempt, path.join(slotDir, 'repo'), 'cpu'); // the head's live proof, not saved files
-      const flight = tools.inFlight(lease, attempt), scratch = flight.scratch;
-      const spaced = path.join(vt, 'a dir') + '\\';
-      const args = [standin, spaced, '--next', 'plain'];
-      const run = (record, gateJs) => tools.watchdog({ exe: process.execPath, args, cwd: vt, env: { ...process.env }, ceilingS: 120, stallMin: 5,
-        outDir, label: 'pcd_selftest', gpu: 'auto', logFile: path.join(vt, 'run_log.txt'), record, scratch, gateJs, gateArg: 'x' });
-      const r1 = await run(path.join(vt, 'rec1.json'), gateOk);
-      const rec1 = d.readRecord(path.join(vt, 'rec1.json'));
-      assert.equal(r1.code, 0, r1.output);
-      assert.ok(fs.existsSync(later), 'the step ended only after the stand-in\'s own child had ended');
-      assert.equal(rec1.treeEmpty, true); assert.equal(rec1.started, true);
-      const seen = JSON.parse(fs.readFileSync(path.join(outDir, 'seen.json'), 'utf8'));
-      assert.deepEqual(seen.argv, [spaced, '--next', 'plain'], 'a trailing backslash keeps its argument apart');
-      assert.equal(seen.record, '', 'the step settings never reach the job');
-      assert.ok(rec1.profile && seen.appdata.toLowerCase() === rec1.profile.toLowerCase() && seen.local.toLowerCase() === rec1.profile.toLowerCase(), 'the throwaway profile');
-      assert.ok(seen.blender && seen.blender.toLowerCase().startsWith(rec1.profile.toLowerCase()), 'Blender\'s user folders are in it too');
-      assert.ok(rec1.profile.toLowerCase().startsWith(scratch.toLowerCase() + '\\'), 'inside the slot, not TEMP');
-      assert.equal(rec1.profileRemoved, true); assert.ok(!fs.existsSync(rec1.profile));
-      assert.deepEqual(fs.readdirSync(scratch), [], 'the profile, its run folder and the child logs are all gone');
-      assert.equal(d.readWatchdog(r1, rec1, scratch).ok, true);
-      // the lease is still live after the descendant ended, so the marker comes off under the head's proof
-      tools.clearInFlight(flight); assert.ok(!fs.existsSync(flight.marker));
-      fs.unlinkSync(path.join(outDir, 'seen.json'));
-      const r2 = await run(path.join(vt, 'rec2.json'), gateNo);
-      const rec2 = d.readRecord(path.join(vt, 'rec2.json'));
-      assert.equal(r2.code, 125); assert.equal(rec2.started, false); assert.match(rec2.gated, /not started: test gate/);
-      assert.ok(!fs.existsSync(path.join(outDir, 'seen.json')), 'the gate stopped the start');
-      assert.match(d.readWatchdog(r2, rec2, scratch).gated, /test gate/);
-      // once the lease is let go, nothing proves it held: no marker removal
-      const f3 = tools.inFlight(lease, attempt);
-      fs.writeFileSync(path.join(slotDir, `release_${token}`), 'release\r\n');
-      await holderExit;
-      assert.throws(() => tools.clearInFlight(f3), /slotcheck failed|does not prove/);
-      assert.ok(fs.existsSync(f3.marker), 'kept for the Board');
+        const gateOk = path.join(vt, 'gate_ok.js'), gateNo = path.join(vt, 'gate_no.js');
+        fs.writeFileSync(gateOk, 'console.log("go: test")');
+        fs.writeFileSync(gateNo, 'console.log("not started: test gate"); process.exit(3)');
+        const tools = new d.PcTools({ vt, testEnv: { PC_RUNNER_TEST: '1', PC_TEST_TIMEOUT_LOG: path.join(vt, 'timeouts.log'),
+          PC_TEST_GPU_ROOT: path.join(vt, 'gpu'), PC_CLEANUP_PAUSE_FILE: path.join(vt, 'no_pause.txt'), PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt } });
+        const lease = tools.slotLease(attempt, path.join(slotDir, 'repo'), 'cpu'); // the head's live proof, not saved files
+        const flight = tools.inFlight(lease, attempt), scratch = flight.scratch;
+        const spaced = path.join(vt, 'a dir') + '\\';
+        const args = [standin, spaced, '--next', 'plain'];
+        const timing = path.join(vt, 'watchdog-timing.jsonl');
+        const run = (record, gateJs) => tools.watchdog({ exe: process.execPath, args, cwd: vt, env: { ...process.env, PC_RUN_TIMING_FILE: timing }, ceilingS: 120, stallMin: 5,
+          outDir, label: 'pcd_selftest', gpu: 'auto', logFile: path.join(vt, 'run_log.txt'), record, scratch, gateJs, gateArg: 'x' });
+        const r1 = await run(path.join(vt, 'rec1.json'), gateOk);
+        const rec1 = d.readRecord(path.join(vt, 'rec1.json'));
+        assert.equal(r1.code, 0, r1.output);
+        assert.equal(JSON.parse(fs.readFileSync(timing, 'utf8')).step, 'watchdog command');
+        assert.ok(fs.existsSync(later), 'the step ended only after the stand-in\'s own child had ended');
+        assert.equal(rec1.treeEmpty, true); assert.equal(rec1.started, true);
+        const seen = JSON.parse(fs.readFileSync(path.join(outDir, 'seen.json'), 'utf8'));
+        assert.deepEqual(seen.argv, [spaced, '--next', 'plain'], 'a trailing backslash keeps its argument apart');
+        assert.equal(seen.record, '', 'the step settings never reach the job');
+        assert.ok(rec1.profile && seen.appdata.toLowerCase() === rec1.profile.toLowerCase() && seen.local.toLowerCase() === rec1.profile.toLowerCase(), 'the throwaway profile');
+        assert.ok(seen.blender && seen.blender.toLowerCase().startsWith(rec1.profile.toLowerCase()), 'Blender\'s user folders are in it too');
+        assert.ok(rec1.profile.toLowerCase().startsWith(scratch.toLowerCase() + '\\'), 'inside the slot, not TEMP');
+        assert.equal(rec1.profileRemoved, true); assert.ok(!fs.existsSync(rec1.profile));
+        assert.deepEqual(fs.readdirSync(scratch), [], 'the profile, its run folder and the child logs are all gone');
+        assert.equal(d.readWatchdog(r1, rec1, scratch).ok, true);
+        // the lease is still live after the descendant ended, so the marker comes off under the head's proof
+        tools.clearInFlight(flight); assert.ok(!fs.existsSync(flight.marker));
+        fs.unlinkSync(path.join(outDir, 'seen.json'));
+        const r2 = await run(path.join(vt, 'rec2.json'), gateNo);
+        const rec2 = d.readRecord(path.join(vt, 'rec2.json'));
+        assert.equal(r2.code, 125); assert.equal(rec2.started, false); assert.match(rec2.gated, /not started: test gate/);
+        assert.ok(!fs.existsSync(path.join(outDir, 'seen.json')), 'the gate stopped the start');
+        assert.match(d.readWatchdog(r2, rec2, scratch).gated, /test gate/);
+        // once the lease is let go, nothing proves it held: no marker removal
+        const f3 = tools.inFlight(lease, attempt);
+        release();
+        await holderExit;
+        assert.throws(() => tools.clearInFlight(f3), /slotcheck failed|does not prove/);
+        assert.ok(fs.existsSync(f3.marker), 'kept for the Board');
+      } finally {
+        // A failed watchdog assertion must not keep the Node test alive under the smoke watchdog.
+        if (holder.exitCode === null && holder.signalCode === null) release();
+        await holderExit;
+      }
     });
   }
   console.log(`PASS: pc_daemon ${passed} checks (go comment, gate, step runner, watchdog contract, lease, paths, daemon order, recheck, failures, quarantine, delivery, commands, gh calls)`);

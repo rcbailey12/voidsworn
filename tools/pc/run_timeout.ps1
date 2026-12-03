@@ -172,19 +172,24 @@ public sealed class RunnerStep : IDisposable {
   readonly bool killOnClose;
   ProcessInfo child;
   public int Pid { get { return child.pid; } }
-  void SetJobLimits(uint flags) {
+  void SetJobLimits(uint flags, ulong memoryBytes = 0) {
     var limits = new JobLimits { flags = flags };
+    if (memoryBytes != 0) {
+      limits.flags |= 0x200; // JOB_OBJECT_LIMIT_JOB_MEMORY (total commit for the process tree)
+      limits.jobMemory = new UIntPtr(memoryBytes);
+    }
     if (!SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(typeof(JobLimits)))) throw new Win32Exception();
   }
   public RunnerStep(string command, string cwd, string output, string error) : this(command, cwd, output, error, null) { }
-  public RunnerStep(string command, string cwd, string output, string error, string name) {
-    killOnClose = !String.IsNullOrEmpty(name);
+  public RunnerStep(string command, string cwd, string output, string error, string name) : this(command, cwd, output, error, name, 0) { }
+  public RunnerStep(string command, string cwd, string output, string error, string name, ulong memoryBytes) {
+    killOnClose = !String.IsNullOrEmpty(name) || memoryBytes != 0;
     job = CreateJobObject(IntPtr.Zero, name);
     int createError = Marshal.GetLastWin32Error();
     if (job == IntPtr.Zero) throw new Win32Exception(createError);
     try {
-      if (killOnClose && createError == 183) throw new InvalidOperationException("Agent job already exists");
-      SetJobLimits(0x2000); // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+      if (!String.IsNullOrEmpty(name) && createError == 183) throw new InvalidOperationException("Agent job already exists");
+      SetJobLimits(0x2000, memoryBytes); // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
       IntPtr bytes = IntPtr.Zero;
       InitializeProcThreadAttributeList(IntPtr.Zero, 2, 0, ref bytes);
       IntPtr attributes = Marshal.AllocHGlobal(bytes);
@@ -309,7 +314,7 @@ public sealed class RunnerStepFiles : IDisposable {
 
 public sealed class RunnerStepOutput : IDisposable {
   static readonly Regex joltFatal = new Regex("Jolt Physics job system exceeded", RegexOptions.IgnoreCase);
-  static readonly Regex godotFatal = new Regex(@"^\s*(?:\x1b\[[0-9;]*m)*(?:SCRIPT ERROR|(?:ERROR:\s*)?Parse Error):", RegexOptions.IgnoreCase);
+  static readonly Regex godotFatal = new Regex(@"^\s*(?:\x1b\[[0-9;]*m)*(?:SCRIPT ERROR|(?:ERROR:\s*)?Parse Error):");
   readonly bool godotProof;
   readonly Regex extraFatal;
   readonly FileStream source;
@@ -770,6 +775,8 @@ if ($watch) {
 $playWait = [Diagnostics.Stopwatch]::StartNew(); $said = $false
 # Codex jobs are light (one model session, small node scripts) and do not touch the game's log: they run during play.
 $noWait = ($Exe -match 'codex(\.cmd|\.exe)?$') -or ($env:PC_RUNNER_TEST -eq '1')
+# This private upload sends a small, finished timing file and never touches the game.
+if ($Exe -match '(?i)powershell\.exe$' -and $argLine -match '(?i)[\\/]relay_push\.ps1"?\s+board_logs\s+.+\s+timing\s*$') { $noWait = $true }
 # The isolated capture probe only reads resource metadata (and repairs its checkout). It never opens the game.
 if ($argLine -match '(?:^|\s)--headless\s' -and
     $argLine -match '(?:^|\s)--script\s+(?:"[^"\r\n]*[\\/]capture_hulls\.gd"|[^\s"]*[\\/]capture_hulls\.gd)(?:\s|$)') { $noWait = $true }
@@ -784,8 +791,18 @@ if ($env:PC_RUNNER_TEST -eq '1' -and $env:PC_TEST_GPU_ROOT) { $gpuRoot = $env:PC
 $gpuToken = ''
 $retainGpuClaim = $false
 $OutputEncoding = New-Object Text.UTF8Encoding($false)
+$timingLibrary = Join-Path $PSScriptRoot 'runner_common.ps1'
+if ($env:PC_RUN_TIMING_FILE -and (Test-Path -LiteralPath $timingLibrary -PathType Leaf)) {
+  . $timingLibrary timing-library
+  $knownStep = if ($watch) { 'agent command' }
+               elseif ($stepName -cin @('scratch handoff','review picture relay','smoke text lint','smoke parity','smoke Godot','smoke Node')) { $stepName }
+               else { 'watchdog command' }
+  $watchdogSpan = Start-RunnerTiming $knownStep
+}
+try {
 try {
 while ((-not $noWait) -and (Test-RyanPlaying)) {
+  if (-not $said -and $watchdogSpan) { $playSpan = Start-RunnerTiming 'game open' 'wait' }
   if ($playWait.Elapsed.TotalHours -ge 8) {
     Write-KillLog $log "game-open wait expired after 8 hours; command was not started: $Exe"
     Set-StepRec exit (124); Set-StepRec reason ('game-open wait expired'); Set-StepRec failure_kind ('game_open_timeout')
@@ -794,6 +811,7 @@ while ((-not $noWait) -and (Test-RyanPlaying)) {
   if (-not $said) { Write-KillLog $log "game is open, waiting up to 8 hours: $Exe"; $said = $true }
   Start-Sleep -Seconds 20
 }
+} finally { if ($playSpan) { Stop-RunnerTiming $playSpan } }
 if ($said) { Write-KillLog $log "game closed after $([int]$playWait.Elapsed.TotalMinutes) min: $Exe" }
 $classify = @{ exe = $Exe; args = $argLine; cwd = (Get-Location).Path; requested = [string]$env:PC_GPU_MODE
   weight = [string]$env:PC_GPU_WEIGHT; issue = [string]$env:PC_GPU_ISSUE; jobDir = [string]$env:JOB_DIR } | ConvertTo-Json -Compress
@@ -817,6 +835,7 @@ if ($gpuMode) {
   # Admission has its own clock in gpu_slots.js (PC_GPU_WAIT_SECONDS, default 300).
   # Read the helper's diagnostic even under Windows PowerShell's native stderr handling.
   $ea = $ErrorActionPreference
+  if ($watchdogSpan) { $gpuSpan = Start-RunnerTiming 'GPU admission' 'wait' }
   try {
     $ErrorActionPreference = 'Continue'
     & $gpuNode $gpuHelper acquire $gpuRoot $gpuClass.label $PID $gpuMode $gpuClass.weight 2>&1 | ForEach-Object {
@@ -829,7 +848,10 @@ if ($gpuMode) {
       else { Write-Output $line }
     }
     $admissionExit = $LASTEXITCODE
-  } finally { $ErrorActionPreference = $ea }
+  } finally {
+    $ErrorActionPreference = $ea
+    if ($gpuSpan) { Stop-RunnerTiming $gpuSpan }
+  }
   if ($admissionExit -ne 0 -or -not $gpuToken) {
     Write-Output 'GPU: admission failed; command was not started'
     $kind = switch ($admissionExit) { 126 { 'gpu_wait_timeout' }; 127 { 'gpu_lock_timeout' } }
@@ -871,6 +893,7 @@ if (-not $watch -and $gateJs) {
 # A forced claim applies to this command only, never a nested watchdog.
 $env:PC_GPU_MODE = ''
 $env:PC_GPU_WEIGHT = ''
+if (-not $env:PC_GPU_QUEUE_TOKEN) { $env:PC_GPU_RAM_GB = ''; $env:PC_GPU_VRAM_GB = '' }
 $env:PC_GPU_SOLO_MAX_S = ''
 $env:TMO_IDLE_S = ''; $env:TMO_STEP = ''; $env:TMO_STEP_OUT = ''
 $env:TMO_FATAL_PATTERN = ''
@@ -1127,4 +1150,5 @@ exit 124
   if ($script:stepRecord -and -not $watch) {
     try { Write-StepRecord } catch { Write-Output "run_timeout: step record not written: $($_.Exception.Message)" }
   }
+  if ($watchdogSpan) { Stop-RunnerTiming $watchdogSpan }
 }

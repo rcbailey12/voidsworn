@@ -42,12 +42,19 @@ if ($mode -eq 'run') {
   }
   $start.EnvironmentVariables['WORK_LOCKED_REPO'] = $slotRepo
   $slotLock = $null
+  $timingDir = $null
+  $timingScope = if ($runMode -eq 'dryrun' -or $env:PC_RUNNER_TEST -eq '1') { 'fixture' } else { 'live' }
   try {
     . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
+    $env:PC_RUN_TIMING_FILE = ''
+    $script:pendingRunnerTimings = [Collections.Generic.List[string]]::new()
+    $jobSpan = Start-RunnerTiming 'job' 'job'
+    $pcRoot = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
+    $settingsRoot = if ($env:WORK_ROOT) { $env:WORK_ROOT } else { Join-Path $pcRoot 'work217' }
     $diskProof = if ($runMode -ne 'dryrun' -and -not $test) {
-      $pcRoot = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
-      $settingsRoot = if ($env:WORK_ROOT) { $env:WORK_ROOT } else { Join-Path $pcRoot 'work217' }
-      Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $settingsRoot 'runner_settings.txt')
+      $diskSpan = Start-RunnerTiming 'launch disk check'
+      try { Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $settingsRoot 'runner_settings.txt') }
+      finally { Stop-RunnerTiming $diskSpan }
     }
     $start.EnvironmentVariables['PC_PREPARED_DISK'] = [string]$diskProof
     $full = [IO.Path]::GetFullPath($slotRepo).TrimEnd('\','/')
@@ -56,10 +63,27 @@ if ($mode -eq 'run') {
     $start.WorkingDirectory = [IO.Path]::GetDirectoryName($full)
     try { $slotLock = Open-HeldLock "$full.checkout.lock" }
     catch [IO.IOException] { Write-Host 'job refused: workhorse slot busy or slot lock unavailable; no agent started'; exit 14 }
+    $jobDir = Join-Path $settingsRoot "$(if ($runMode -eq 'dryrun') { 'dryrun' } else { 'issue' })-$issue-$arm"
+    $timingDir = Open-JobTiming $jobDir
+    $start.EnvironmentVariables['PC_RUN_TIMING_FILE'] = [string]$env:PC_RUN_TIMING_FILE
     exit (Invoke-LockedRunner $start $issue)
   } catch { Write-Host "job refused: could not hold the issue lock and run work_issue.bat ($($_.Exception.Message))"; exit 14 }
-  finally { if ($slotLock) { $slotLock.Dispose() } }
+  finally {
+    try {
+      if ($timingDir) {
+        $resultDir = $null
+        try {
+          $latest = Read (Join-Path $jobDir 'latest.txt')
+          if ($latest -and (Split-Path -Parent ([IO.Path]::GetFullPath($latest))) -eq [IO.Path]::GetFullPath($jobDir) -and
+              (Split-Path -Leaf $latest) -match '\A\d{8}_\d{6}\z') { $resultDir = Join-Path $latest 'out' }
+        } catch { Write-Warning 'could not find the Workhorse timing summary folder' }
+        Complete-JobTiming $timingDir $jobSpan $resultDir $timingScope
+      }
+    } finally { if ($slotLock) { $slotLock.Dispose() } }
+  }
 }
+
+. (Join-Path $PSScriptRoot 'runner_common.ps1') timing-library
 
 function Start-Utf8InputProcess($start) {
   # Issue 1335: PowerShell 5.1 (.NET Framework) writes redirected stdin in [Console]::InputEncoding and emits its
@@ -264,7 +288,7 @@ function OpenAI-Agent($out, $repo, $exe, $model, $variant, [int]$cap) {
         Add-Content -LiteralPath (Join-Path $out 'result.txt') -Value 'rate limited, too little time left to resume' -Encoding UTF8
         return $code
       }
-      if ($env:PC_RUNNER_TEST -ne '1' -or $env:PC_TEST_OPENAI_NO_WAIT -ne '1') { Start-Sleep -Seconds $delay }
+      if ($env:PC_RUNNER_TEST -ne '1' -or $env:PC_TEST_OPENAI_NO_WAIT -ne '1') { Wait-RunnerTiming 'provider retry' ($delay * 1000) }
       $remaining = [int][Math]::Floor($cap - $timer.Elapsed.TotalSeconds)
       if ($remaining -lt 1) { return $code }
       $resumeArg = " --session $session"
@@ -272,6 +296,10 @@ function OpenAI-Agent($out, $repo, $exe, $model, $variant, [int]$cap) {
   } finally { $log.Dispose() }
 }
 
+$timedWorkModes = @('openai-agent','openai-key','openai-budget','openai-spend','prep','balance','keycheck',
+  'stats','msg','guard','mark-pre-agent','check-brief','head-changed','review-no-change','commit','confirm','disk')
+$helperSpan = if ($mode -in $timedWorkModes) { Start-RunnerTiming "work-$mode" }
+try {
 if ($mode -eq 'openai-agent') {
   . (Join-Path $PSScriptRoot 'runner_common.ps1') publication-library
   try { exit (OpenAI-Agent $args[1] $args[2] $args[3] $args[4] $args[5] $args[6]) }
@@ -303,7 +331,7 @@ function OpenAI-Lock($root) {
   $path = Join-Path $root 'openai_spend.txt'
   for ($attempt = 0; $attempt -lt 100; $attempt++) {
     try { return [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
-    catch [IO.IOException] { Start-Sleep -Milliseconds 100 }
+    catch [IO.IOException] { Wait-RunnerTiming 'spend ledger lock' 100 }
   }
   throw 'OpenAI spend ledger is busy; retry accounting before another run'
 }
@@ -560,8 +588,8 @@ $tierBrief
 - No em dashes in anything you write. Plain words, plain ASCII.
 - Do not push. Commit only a merge explicitly assigned in the Step one resume note above. The runner commits all other work after you finish.
 - The runner handles Base and resume merges before you start unless Step one says otherwise. Do not run git merge except for the pinned follow-up merges named in that note. Report a missing base in your report.
-- GPU work must use tools/pc/tmo.bat <seconds> <exe> [args]. Shared capacity comes from Downloads\voidsworn_test\gpu_slots.json (default 2).
-  Captures weigh 1, Blender weighs 2; set PC_GPU_WEIGHT=2 for other heavy bakes, or the Board's chosen weight;
+- GPU work must use tools/pc/tmo.bat <seconds> <exe> [args]. Admission checks available RAM, VRAM and C: space.
+  Declare extra demand with PC_GPU_RAM_GB and PC_GPU_VRAM_GB. Legacy PC_GPU_WEIGHT multiplies the default VRAM need;
   frame-time scripts take solo automatically. For a new timing script set PC_GPU_MODE=solo before calling tmo.bat.
   gpu_go.txt must say GPU cleared. Codex lanes C to L are code only. Never launch GPU executables directly.
 $evidence
@@ -987,3 +1015,4 @@ elseif ($mode -eq 'disk') {
   exit 0
 }
 else { Write-Host 'usage: work_issue.ps1 prep|balance|keycheck|lasttext|stats|msg|guard|commit|confirm|disk ...'; exit 2 }
+} finally { Stop-RunnerTiming $helperSpan }

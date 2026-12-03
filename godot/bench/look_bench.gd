@@ -19,6 +19,8 @@ extends Node
 #            render/board.gd itself: DIR/props/<item>__c<cam>.png, 1280x720 at 1 to 1 (VS_1767_OLD=1 draws the old path).
 #            A missing still, station or faction writes PROPS_FAILED.txt and exits 4 with no LOOK_BENCH_DONE line
 #            (--props-smoke, for a cloud parse run with no pictures, lets it finish).
+#   anchors  (issue 2861, only when asked: --part anchors) the installed pilot hulls at 26, 60 and 170 with attach
+#            points and the live physics wireframe. One stamped sheet per row in --anchor-out (default DIR/anchors).
 #   fleet    all 36 hulls of render/hull_table.gd AI_HULLS at the battle camera (170) at true pixel size over every
 #            region's sky and a storm map (the sheet maker names the darkest and brightest by measurement):
 #            DIR/fleet/<sky>/<nn>_<code>.png (400x240, 1 to 1).
@@ -186,7 +188,10 @@ func _run() -> void:
 	var bad: Array = []
 	var part := str(args.get("part", "all"))
 	var only := str(args.get("only", "")).split(",", false)
-	for code in CAPTURE_HULLS.needed(HT.AI_HULLS, cfg, part, only):
+	var needed: Array = CAPTURE_HULLS.needed(HT.AI_HULLS, cfg, part, only)
+	if part == "anchors":
+		needed = cfg.get("rows", []).map(func(row: Dictionary): return str(row.get("code", "")))
+	for code in needed:
 		if CAPTURE_HULLS.built_section(SV.manifest(), code).is_empty():
 			bad.append(code)
 	if not bad.is_empty() and args.has("allow-blocks"):
@@ -204,6 +209,10 @@ func _run() -> void:
 		await _moments_part()
 	if part == "props":   # issue 1767 only (not in "all", so the standing sets do not change)
 		await _props_part()
+	if part == "anchors":
+		# Keep the diagnostic out of standing capture and off the game's export path.
+		var overlay = load("res://bench/anchor_overlay.gd").new()
+		failed = await overlay.capture(self)
 	report["pipelines_compiled"] = _pipelines()
 	report["late_shaders_after_warmup"] = HULL.late_shader_count()
 	report["late_shader_names"] = HULL.late_shader_names()
