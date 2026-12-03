@@ -7,6 +7,7 @@ const HT := preload("res://render/hull_table.gd")
 # Runs the real builder against a temp repo holding only the Chorus bio-titan JSON, in its own user:// folder.
 #   godot --headless --path godot --script res://render/test/fallback_finish_cache_check.gd
 const CODE := "B16_23"   # the Chorus bio-titan, the hull this change recolours
+const PROJECT_MANIFEST := "res://gen/manifest.json"
 var fails := 0
 var run := ""
 
@@ -31,8 +32,28 @@ func builder() -> String:
 	var code := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--script",
 		"res://render/build_assets.gd", "--", "--repo", run.path_join("repo"), "--ships", run.path_join("ships"),
 		"--gen", run.path_join("gen")], out, true)
-	check(code == 0, "the asset builder ran, exit %d" % code)
-	return "\n".join(out)
+	var log := "\n".join(out)
+	var script_error := "SCRIPT ERROR" in log
+	if code != 0 or script_error:
+		printerr(log)
+	check(code == 0 and not script_error, "the asset builder ran without script errors, exit %d" % code)
+	return log
+
+
+func remove_scratch(path: String) -> bool:
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return false
+	var ok := true
+	dir.include_hidden = true
+	for file in dir.get_files():
+		ok = dir.remove(file) == OK and ok
+	for child in dir.get_directories():
+		if dir.is_link(child):
+			ok = dir.remove(child) == OK and ok
+		else:
+			ok = remove_scratch(path.path_join(child)) and ok
+	return DirAccess.remove_absolute(path) == OK and ok
 
 
 func manifest() -> Dictionary:
@@ -70,7 +91,9 @@ func material(res: String) -> StandardMaterial3D:
 
 
 func _run() -> void:
-	run = "user://fallback_finish_cache_check/%d" % int(Time.get_unix_time_from_system())
+	var had_project_manifest := FileAccess.file_exists(PROJECT_MANIFEST)
+	var project_manifest := FileAccess.get_file_as_bytes(PROJECT_MANIFEST) if had_project_manifest else PackedByteArray()
+	run = "user://fallback_finish_cache_check_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()]
 	var hull_dir := run.path_join("repo/hulls")
 	for d in [hull_dir, run.path_join("ships"), run.path_join("gen")]:
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(d))
@@ -98,8 +121,9 @@ func _run() -> void:
 	var key := HT.finish_key(HT.FINISH["chorus"])
 	# 1. a fresh build bakes the current finish and records it in the cache entry
 	builder()
+	check(manifest().has("version"), "the full build finished the manifest under --gen")
 	var e1 := entry()
-	check(e1.has("res"), "the fresh build cached %s" % CODE)
+	check(e1.get("res", "") == run.path_join("gen/hulls/%s.res" % CODE), "the fresh build cached %s under --gen" % CODE)
 	check(str(e1.get("finish", "")) == key, "the cache entry records the finish it was baked with")
 	check(albedo(str(e1.get("res", ""))).is_equal_approx(want), "the fresh fallback hull is the weathered horn finish %s" % want.to_html(false))
 	var mat1 := material(str(e1.get("res", "")))
@@ -110,15 +134,20 @@ func _run() -> void:
 	# 2. a reused entry from another finish is rebuilt, restoring the current colour
 	var m := manifest()
 	var hulls: Dictionary = m.get("hulls", {})
-	hulls[CODE]["finish"] = "#000000|0|0"   # any finish other than hull_table FINISH, as an older cache would carry
-	write_manifest(m)
-	var log2 := builder()
-	check("[assets] hull %s" % CODE in log2, "a reused cache entry with another finish rebuilds the fallback hull")
-	var e2 := entry()
-	check(str(e2.get("finish", "")) == key, "the rebuilt cache entry records the current finish")
-	check(albedo(str(e2.get("res", ""))).is_equal_approx(want), "the rebuilt fallback hull is the weathered horn finish")
-	# 3. a matching entry is kept: the next build does not bake the hull again
-	var log3 := builder()
-	check(not ("[assets] hull %s" % CODE in log3), "a matching finish keeps the warm fallback cache")
+	if hulls.has(CODE):
+		hulls[CODE]["finish"] = "#000000|0|0"   # any finish other than hull_table FINISH, as an older cache would carry
+		write_manifest(m)
+		var log2 := builder()
+		check("[assets] hull %s" % CODE in log2, "a reused cache entry with another finish rebuilds the fallback hull")
+		var e2 := entry()
+		check(str(e2.get("finish", "")) == key, "the rebuilt cache entry records the current finish")
+		check(albedo(str(e2.get("res", ""))).is_equal_approx(want), "the rebuilt fallback hull is the weathered horn finish")
+		# 3. a matching entry is kept: the next build does not bake the hull again
+		var log3 := builder()
+		check(not ("[assets] hull %s" % CODE in log3), "a matching finish keeps the warm fallback cache")
+	check(remove_scratch(run), "removed the fallback test's scratch folder")
+	check(FileAccess.file_exists(PROJECT_MANIFEST) == had_project_manifest
+		and (not had_project_manifest or FileAccess.get_file_as_bytes(PROJECT_MANIFEST) == project_manifest),
+		"the project gen/manifest.json is unchanged")
 	print("FALLBACK FINISH CACHE %s (%s)" % ["PASS" if fails == 0 else "FAIL: %d" % fails, ProjectSettings.globalize_path(run)])
 	quit(0 if fails == 0 else 1)
