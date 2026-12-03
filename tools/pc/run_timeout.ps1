@@ -172,19 +172,24 @@ public sealed class RunnerStep : IDisposable {
   readonly bool killOnClose;
   ProcessInfo child;
   public int Pid { get { return child.pid; } }
-  void SetJobLimits(uint flags) {
+  void SetJobLimits(uint flags, ulong memoryBytes = 0) {
     var limits = new JobLimits { flags = flags };
+    if (memoryBytes != 0) {
+      limits.flags |= 0x200; // JOB_OBJECT_LIMIT_JOB_MEMORY (total commit for the process tree)
+      limits.jobMemory = new UIntPtr(memoryBytes);
+    }
     if (!SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(typeof(JobLimits)))) throw new Win32Exception();
   }
   public RunnerStep(string command, string cwd, string output, string error) : this(command, cwd, output, error, null) { }
-  public RunnerStep(string command, string cwd, string output, string error, string name) {
-    killOnClose = !String.IsNullOrEmpty(name);
+  public RunnerStep(string command, string cwd, string output, string error, string name) : this(command, cwd, output, error, name, 0) { }
+  public RunnerStep(string command, string cwd, string output, string error, string name, ulong memoryBytes) {
+    killOnClose = !String.IsNullOrEmpty(name) || memoryBytes != 0;
     job = CreateJobObject(IntPtr.Zero, name);
     int createError = Marshal.GetLastWin32Error();
     if (job == IntPtr.Zero) throw new Win32Exception(createError);
     try {
-      if (killOnClose && createError == 183) throw new InvalidOperationException("Agent job already exists");
-      SetJobLimits(0x2000); // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+      if (!String.IsNullOrEmpty(name) && createError == 183) throw new InvalidOperationException("Agent job already exists");
+      SetJobLimits(0x2000, memoryBytes); // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
       IntPtr bytes = IntPtr.Zero;
       InitializeProcThreadAttributeList(IntPtr.Zero, 2, 0, ref bytes);
       IntPtr attributes = Marshal.AllocHGlobal(bytes);

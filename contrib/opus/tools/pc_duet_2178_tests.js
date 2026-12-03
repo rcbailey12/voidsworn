@@ -89,6 +89,7 @@ async function test(name, fixture) {
   if (process.argv.includes('--r466') && !name.startsWith('R466 ')) return;
   if (process.argv.includes('--gpu-queue') && !name.startsWith('2812 ')) return;
   if (process.argv.includes('--issue-2791') && !/^(F3|R466|2791) /.test(name)) return;
+  if (process.argv.includes('--issue-2777') && !name.startsWith('F7 ')) return;
   try { await fixture(); console.log('PASS ' + name); }
   catch (e) { failures.push(name); console.error('FAIL ' + name + ' - ' + e.message); }
 }
@@ -225,7 +226,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "${path.join(dir, 'runner_co
 exit /b %ERRORLEVEL%
 `);
       bat(path.join(queue, 'retry-limit.bat'), '@exit /b 127\n');
-      const w = launch();
+      // The real watchdog should test clearance and retry, regardless of how much RAM the host has free.
+      const w = launch(gpuFixtureEnv(dir));
       await until(() => {
         if (!fs.existsSync(path.join(queue, 'done/gpu-retry.bat')) ||
             !fs.existsSync(path.join(queue, 'failed/unverified.bat')) ||
@@ -470,15 +472,34 @@ $live = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
       assert.equal(read(list), after);
     }
   });
-  await test('F7 watcher never calls the janitor and checks its scheduled task', async () => {
+  await test('F7 watcher drains a GPU job while the independent nightly janitor is still running', async () => {
     await withWatchers('janitor', false, async (dir, queue, launch) => {
-      const trap = path.join(dir, 'janitor-started.txt');
-      bat(path.join(dir, 'janitor.bat'), '@echo off\n> "' + trap + '" echo started\nexit /b 0\n');
-      const w = launch();
-      await until(() => w.output.includes('Watching'), 'watcher did not start');
-      await delay(550);
-      assert(!fs.existsSync(trap), 'watcher ran the janitor');
+      const tools = path.join(dir, 'build/tools/pc');
+      for (const file of ['gpu_queue.js', 'gpu_slots.js', 'facts.json']) copy(tools, file);
       assert.match(source('watcher.bat'), /schtasks \/query \/tn "Voidsworn Janitor".*WARNING:/i);
+      assert.doesNotMatch(source('watcher.bat'), /(?:--nightly|schtasks\s+\/run)/i);
+      write(path.join(dir, 'gpu_go.txt'), 'GPU cleared\r\n');
+      const trap = path.join(dir, 'janitor-called-by-watcher.txt');
+      for (const folder of [dir, tools]) bat(path.join(folder, 'janitor.bat'), `@echo off\n> "${trap}" echo started\nexit /b 0\n`);
+      const started = path.join(dir, 'nightly-started.txt'), release = path.join(dir, 'nightly-release.txt');
+      const task = path.join(dir, 'scheduled-janitor.bat');
+      bat(task, `@echo off\n> "${started}" echo running\n` +
+        `powershell -NoProfile -Command "$end=(Get-Date).AddSeconds(40); while (!(Test-Path -LiteralPath '${release}') -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 100 }"\n`);
+      const watcher = launch(gpuFixtureEnv(dir));
+      const nightly = start(task, dir, {}); // The fixture scheduler owns this process, not the watcher.
+      const name = 'nightly-overlap.bat';
+      try {
+        await until(() => fs.existsSync(started), 'scheduled janitor did not start');
+        bat(path.join(queue, name), '@echo off\nrem PC_GPU_QUEUE=shared\necho GPU queue proof\nexit /b 0\n');
+        await until(() => fs.existsSync(path.join(queue, 'done', name)), 'GPU job did not finish during the janitor', 22000);
+        assert(!nightly.stopped, 'GPU job only finished after the nightly janitor stopped');
+        assert.match(read(path.join(queue, 'logs', name + '.log')), /GPU queue proof/);
+        assert(!fs.existsSync(trap), 'watcher ran the janitor');
+      } finally {
+        write(release, '');
+        await nightly.closed;
+        await stop(watcher, true);
+      }
     });
   });
   const commonDir = dirs('common');

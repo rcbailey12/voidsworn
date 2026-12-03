@@ -150,8 +150,14 @@ Windows account with limited privileges. Windows starts `janitor.bat --nightly` 
 tools version current at launch. The task can wake the PC and retries every 15 minutes for two hours if a pause or another
 cleanup delays it. A GPU solo claim also defers the nightly run without spending the date. Shared GPU claims allow the
 nightly run. Leave the Windows account signed in overnight so the task can use its Git credentials. The nightly date
-and lock prevent a second cleanup if the old watcher is running too. `janitor_task.bat --dry-run` previews the task and
-prints the exact action Windows will run.
+and lock prevent a second cleanup that night. `janitor_task.bat --dry-run` previews the task and prints the exact action
+Windows will run.
+
+The current GPU watcher checks for the scheduled task once at startup and never runs nightly cleanup itself. For the
+issue 2777 rollout, the Board stages the current `watcher.bat` and `watcher_b.bat` in the PC root and checks Startup points
+to `watcher.bat`. With both queues idle, Ryan closes the old `watcher_1120.bat` and any old Queue B window, runs
+`janitor_task.bat` from current `tools_live`, and starts the new root `watcher.bat`. Do not reuse `SWAP_WATCHER_1120.bat`.
+For the live check, compare the janitor's start and exit lines with a GPU job start in `queue/logs` between them.
 `janitor.bat` and `janitor.bat --dry-run` preview cleanup. A manual live run needs `janitor.bat --live`.
 
 ### Git cache upkeep (issue 2181)
@@ -161,8 +167,14 @@ Mirror writers fetch heads and tags only. A new or reused agent lane does not fe
 janitor runs Git GC under each available mirror's writer lock with a two-week grace
 period and leaves reflogs intact. It drops only its own timestamped logs older than
 30 days, respecting the keep list. Preview both with `janitor.bat --dry-run`.
-The nightly pass saves its lane, TEMP, Neon, bench, Codex shots and job cursors
-before storage upkeep starts. GC skips a mirror another writer holds.
+The nightly pass saves its lane, TEMP, Neon, bench, Codex shots and job cursors before storage upkeep starts. Git GC
+runs one mirror at a time and skips a mirror another writer holds. Before each GC it rereads free physical RAM. It stops
+starting mirrors until the next night if the reading is missing or is not above the `ramFloorGb` floor plus the
+`janitor.mirrorGcRamGb` budget in `tools/pc/facts.json` (8 + 3 GiB by default). Git uses one pack thread and a 512 MiB
+delta window. Windows caps committed memory for the whole Git process tree at the declared budget.
+Each mirror gets up to 15 minutes. If GC fails or times out, the janitor keeps the mirror lock until it has tried to
+remove only `objects/pack/tmp_pack_*` files that appeared during that attempt. It leaves older files, linked paths,
+files on the keep list and files still open in another process alone.
 
 For live helper cleanup, a legacy code-mirror relay tip also has to match the
 current tip on the game repo. The private relay requires the same check against
