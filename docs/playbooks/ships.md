@@ -657,6 +657,13 @@ still lands. Why: Neon's Dec 1 audit
 170 and the per-detail kit is too small to see there; Ryan picked "Battle-camera contrast first" (decision card, Dec 1
 14:38 UTC), and added: "I specifically do zoom in to look at ships so it's not just battle camera I care about" (14:40 UTC).
 
+**The battle-camera read comes from light and relief, not paint (R545, Ryan, Dec 3 2026).** After five contrast pilot
+runs on paint (issue 2569) moved the camera 170 picture by under 1 percent, the read is made by the battle lighting
+(render/look.gd key, fill and ambient, render/look_rim.gd rim light): lit faces and the silhouette catch the sun's side
+and recesses fall into real shadow, so the read moves with the light. The R540 hull surfaces (issue 2851) then add raised
+relief that catches it. Paint stays a gentle support and never paints bands (R523). The lighting pass is judged on real
+battle shots, before and after, at cameras 170 and 26, on ships and effects together, since it changes both.
+
 **One rebake per faction carries every exterior fix (R511, Ryan, Dec 1 2026).** Fixes that change installed ships (fit check
 fixes such as issue 2460's struts, the damage foundation, the contrast pick and the per-detail kit) are not rebaked one by
 one. Each faction is rebaked once, when its per-detail kit lands, with every pending fix for its ships folded in; a
