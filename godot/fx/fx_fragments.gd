@@ -212,11 +212,11 @@ static func paint_patch(target, p: Vector3, out: Vector3) -> Dictionary:
 	var ids: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
 	if not ids.is_empty(): a = Vector3i(ids[a.x], ids[a.y], ids[a.z])
 	var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV] if arrays[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
-	if uv.is_empty(): return {}
 	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var weights := Geometry3D.get_triangle_barycentric_coords(patch["point"], vertices[a.x], vertices[a.y], vertices[a.z])
 	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] != null else PackedColorArray()
-	return {"material": material, "uv": PackedVector2Array([uv[a.x], uv[a.y], uv[a.z]]), "weights": weights,
+	var chart := PackedVector2Array([uv[a.x], uv[a.y], uv[a.z]]) if not uv.is_empty() else PackedVector2Array()
+	return {"material": material, "source": row["paint"], "uv": chart, "weights": weights,
 		"colors": PackedColorArray([colors[a.x], colors[a.y], colors[a.z]]) if not colors.is_empty() else PackedColorArray()}
 
 
@@ -372,7 +372,7 @@ class Pool:
 		var tint: Color = finish.get("tint", Color.WHITE)
 		var factors: Vector4 = finish.get("finish", Vector4.ONE)
 		particle.append_array(PackedFloat32Array([uv.x, uv.y, u.x, u.y, v.x, v.y, slot, finish.get("normal_scale", 0.0),
-			tint.r, tint.g, tint.b, factors.x, factors.y, factors.z, factors.w, finish.get("death_finish", 0.0)]))
+			tint.r, tint.g, tint.b, factors.x, factors.y, factors.z, factors.w, 0.0]))
 		if particles.size() == cap:
 			_drop_expired(_now)
 		if particles.size() == cap:

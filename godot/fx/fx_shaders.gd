@@ -1981,7 +1981,6 @@ varying flat vec3 paint;
 varying flat vec4 finish_tint; // ship albedo multiplier and roughness
 varying flat vec4 finish_orm; // metallic, specular, packed ORM present, source slot
 varying flat float normal_scale;
-varying flat vec2 death_finish; // signed cooling seconds (glass positive, Sunward negative), remaining heat
 varying vec2 paint_uv;
 varying vec2 tear_uv;
 vec3 turn_fragment(vec3 v, vec3 k, float c, float s) {
@@ -2029,10 +2028,7 @@ void vertex() {
 		vec2 offset = (points.xz + vec2(a3.y - 0.5, fract(a3.y * 7.0) - 0.5) * 0.55) * a3.x;
 		paint_uv = patch_u.xy + patch_u.zw * offset.x + patch_v.xy * offset.y;
 		finish_tint = particle_data(7, slot_index);
-		vec4 finish_factors = particle_data(8, slot_index);
-		finish_orm = vec4(finish_factors.xyz, patch_v.z);
-		float cool = clamp(1.0 - age / max(abs(finish_factors.w), 0.001), 0.0, 1.0);
-		death_finish = vec2(finish_factors.w, cool * cool);
+		finish_orm = vec4(particle_data(8, slot_index).xyz, patch_v.z);
 		normal_scale = patch_v.w;
 		float heat = a4.w * (1.0 - smoothstep(0.08, 1.05, age));
 		surface_data = vec4(normals.w, float(profile >= glass_profile), heat, distance_fade * (1.0 - smoothstep(0.55, 1.0, t)));
@@ -2112,22 +2108,7 @@ void fragment() {
 	}
 	vec3 hot_edge = mix(vec3(0.78, 0.055, 0.009), vec3(1.0, 0.24, 0.045), clamp(heat * 1.7, 0.0, 1.0));
 	EMISSION = hot_edge * heat * mix(2.1 * lip, 3.7, wall) * mix(0.52, 1.0, wear) * fx_gain;
-	if (death_finish.x < 0.0) {
-		float seam = wall * smoothstep(0.24, 0.44, tear_uv.y) * (1.0 - smoothstep(0.53, 0.67, tear_uv.y));
-		seam *= smoothstep(0.32, 0.71, wear);
-		ALBEDO = mix(ALBEDO, charred * 0.66, wall);
-		ROUGHNESS = mix(ROUGHNESS, 0.84, wall);
-		EMISSION = hot_edge * seam * death_finish.y * 0.36 * fx_gain;
-	} else if (death_finish.x > 0.0) {
-		// Keep the sampled hull finish when present, but do not turn its pale chips into light sources.
-		float grazing = 1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
-		vec3 finish = min(baked, paint * 1.17);
-		ALBEDO = mix(finish, finish * vec3(0.24, 0.29, 0.33), wall);
-		METALLIC = mix(0.58, 0.12, wall);
-		SPECULAR = 0.35;
-		ROUGHNESS = clamp(ROUGHNESS, 0.24, 0.45);
-		EMISSION = vec3(0.42, 0.62, 0.75) * wall * smoothstep(0.73, 0.98, grazing) * death_finish.y * 0.30 * fx_gain;
-	} else if (surface_data.y > 0.5) {
+	if (surface_data.y > 0.5) {
 		float rim = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 		float prism = clamp(rim + part_pos.x * 0.55 + part_pos.z * 0.35, 0.0, 1.0);
 		vec3 spectral = mix(vec3(0.32, 0.78, 0.90), vec3(0.78, 0.57, 0.92), prism);

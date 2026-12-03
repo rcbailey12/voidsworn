@@ -26,10 +26,6 @@ instance uniform float spawn_t = -100.0;
 instance uniform vec3 rim_col = vec3(1.0, 0.34, 0.05);
 instance uniform vec3 paint = vec3(0.2, 0.21, 0.22);
 instance uniform float glass = 0.0;
-instance uniform float death_finish = 0.0; // positive: a glass glint, negative: a Sunward ember (seconds)
-uniform vec3 glass_seam;
-uniform vec3 charred_edge;
-uniform vec3 sun_ember;
 varying vec3 lp;
 varying float rim;
 float eh(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
@@ -46,15 +42,18 @@ void fragment() {
 	float g = en(lp * 9.0);
 	float edge_n = en(lp * 5.0 + 3.0);
 	if (glass > 0.5) {
-		float fres = 1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
+		// a pane of pearl glass: smooth, bright where it faces the light, a rainbow fringe at grazing angles, and the
+		// stored light inside fading slowly from the torn edge inward (never orange)
+		float fres = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 3.0);
 		vec3 spectral = clamp(abs(fract(fres * 1.4 + lp.x * 0.9 + lp.z * 0.6 + vec3(0.0, 0.333, 0.667)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-		float edge = smoothstep(0.79, 1.0, rim);
-		ALBEDO = mix(paint, glass_seam, edge) * mix(0.86, 1.06, g);
-		METALLIC = mix(0.58, 0.12, edge);
-		ROUGHNESS = 0.24 + 0.08 * g;
-		SPECULAR = 0.35;
-		float stored = 1.0 - smoothstep(0.0, max(death_finish, 0.001), age);
-		EMISSION = mix(rim_col, spectral, 0.75) * smoothstep(0.73, 0.98, fres) * edge * stored * 0.30 * fx_gain;
+		ALBEDO = mix(vec3(0.62, 0.68, 0.74), vec3(0.80, 0.86, 0.92), g) * 0.55;
+		METALLIC = 0.0;
+		ROUGHNESS = 0.08 + 0.1 * g;
+		SPECULAR = 0.9;
+		float stored = exp(-age / 2.6);
+		float edge = smoothstep(0.55, 1.0, rim) * (0.55 + 0.45 * edge_n);
+		vec3 light = rim_col * (0.10 + 1.1 * edge) * stored;
+		EMISSION = (light + mix(rim_col, spectral, 0.75) * fres * (0.35 + 0.65 * stored)) * fx_gain;
 	} else {
 		// torn plate of the ship's own metal, sooted toward the tear; the torn rim starts white-gold along most of the
 		// edge, narrows and reddens to the faction rim colour, then goes dark (about two seconds)
@@ -71,13 +70,6 @@ void fragment() {
 		vec3 rim_hue = rim_col / max(max(rim_col.r, max(rim_col.g, rim_col.b)), 1e-3);
 		vec3 heat = mix(rim_col * 0.6, mix(rim_col, mix(rim_hue, vec3(1.0), 0.55), 0.75), hot);
 		EMISSION = heat * edge * (warm * 1.8 + hot * 1.5) * fx_gain;
-		if (death_finish < 0.0) {
-			float band = smoothstep(0.86, 1.0, rim);
-			float cool = clamp(1.0 - age / -death_finish, 0.0, 1.0);
-			ALBEDO = mix(ALBEDO, charred_edge, smoothstep(0.62, 0.94, rim));
-			ROUGHNESS = mix(ROUGHNESS, 0.84, band);
-			EMISSION = sun_ember * band * smoothstep(0.34, 0.68, edge_n) * cool * cool * 0.36 * fx_gain;
-		}
 	}
 }
 """
@@ -102,9 +94,6 @@ static func _plate_mat() -> ShaderMaterial:
 		sh.code = PLATE_SHADER
 		_mat = ShaderMaterial.new()
 		_mat.shader = sh
-		_mat.set_shader_parameter("glass_seam", PILOT.SEAM_GLASS)
-		_mat.set_shader_parameter("charred_edge", PILOT.CHARRED_EDGE)
-		_mat.set_shader_parameter("sun_ember", PILOT.EMBER)
 	return _mat
 
 
@@ -219,8 +208,11 @@ static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3
 	var key := PILOT.death_key(s)
 	var pose: Transform3D = frame if frame is Transform3D else s.xf()
 	var on_surface: bool = frame is Transform3D and D._pilot_surface_death(s)
-	if not key.is_empty() and PILOT.fracture(fx, s, key, pose, inherited, p):
-		if on_surface: fx.record_surface_origin(s, "death debris", p, pose)
+	if D._sunward_tear(s):
+		if PILOT.fracture(fx, s, key, pose, inherited, p):
+			if on_surface: fx.record_surface_origin(s, "death debris", p, pose)
+		else:
+			D._spawn_pilot_fallback(fx, s, p, inherited + out_w, L * 0.03, D.STORY_DEBRIS_DAMP, frame)
 		return
 	if fx.death_story:
 		D._spawn_ship_debris(fx, s, p, inherited, 6 if big else 4, L * 0.012, D.STORY_DEBRIS_DAMP, false, frame)
@@ -247,10 +239,6 @@ static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3
 	out = out.normalized() if out.length() > 1e-4 else Vector3.RIGHT
 	var finish := FRAGMENTS.source(s, p - out * L * 0.03, out)
 	(fx.pools["plate"] as FRAGMENTS.Pool).bind_finish(finish, fx.now, T + 9.0)
-	if glass:
-		finish["death_finish"] = PILOT.GLINT_SECONDS
-	elif s.faction == "voidsworn":
-		finish["death_finish"] = -PILOT.EMBER_SECONDS
 	var share := _share(fx) * (1.5 if big else 1.0)
 	var n_lead := 3 if big else 2
 	var n_mid := int(round((10 if not glass else 12) * share))
@@ -305,5 +293,3 @@ static func dress_plate(fx, mesh: MeshInstance3D, piece: Dictionary, rim: Color)
 	mesh.set_instance_shader_parameter("rim_col", rim)
 	mesh.set_instance_shader_parameter("paint", paint)
 	mesh.set_instance_shader_parameter("glass", 1.0 if glass else 0.0)
-	var sunward: bool = piece.get("faction", "") == "voidsworn"
-	mesh.set_instance_shader_parameter("death_finish", PILOT.GLINT_SECONDS if glass else (-PILOT.EMBER_SECONDS if sunward else 0.0))

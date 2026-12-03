@@ -24,13 +24,13 @@ LAYERS = {
     'flash': ('FLASH', 'flash.gd', 'Camera-facing light, short life'),
     'core': ('CORE', 'core.gd', 'Camera-facing cooling light'),
     'smoke': ('GAS', 'smoke.gd', 'Directional vent volume'),
-    'sparks': ('EMBERS / GLINTS', 'sparks.gd', 'Compact moving motes'),
+    'sparks': ('MOLTEN DROPLETS', 'sparks.gd', 'Compact weapon-hit droplets'),
     'scorch': ('SCORCH', 'scorch.gd', 'Surface-aligned hot lip and soot'),
 }
 METAL = {'flash', 'core', 'smoke', 'sparks', 'scorch'}
 PILOTS = {
-    'sunward_death': ('SUNWARD DEATH', METAL),
-    'glasswright_death': ('GLASSWRIGHT DEATH', {'flash', 'core', 'sparks'}),
+    'sunward_death': ('SUNWARD DEATH', {'flash'}),
+    'glasswright_death': ('GLASSWRIGHT DEATH', {'flash', 'core'}),
     'sunward_heavy_hit': ('SUNWARD HEAVY HIT', METAL),
 }
 STAGE = 'paint proof'  # Registered offline evidence stage.

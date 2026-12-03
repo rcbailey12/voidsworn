@@ -143,7 +143,6 @@ func _check_pilot_warmup(fx: FX) -> void:
 	var live: Dictionary = {
 		"layer pilot": ["PilotWarmCard", -1, PILOT.card_material(fx, {})],
 		"Sunward cut tell": ["PilotWarmTell", -1, PILOT.tell_material(fx)],
-		"pilot death finish": ["PilotWarmPlate", 1, PILOT._piece_finish(fx, false, true)],
 	}
 	for label in live:
 		var row: Array = live[label]
@@ -151,11 +150,6 @@ func _check_pilot_warmup(fx: FX) -> void:
 		var warmed: bool = mat != null and mat in kept and mat.shader == row[2].shader
 		check(warmed, label + " was drawn and shares its live shader")
 		if warmed: print("  warmed " + label)
-	var edge := _stage_material(stage, "PilotWarmPane", 1) as ShaderMaterial
-	var rib_edge := _stage_material(stage, "PilotWarmRib", 1) as ShaderMaterial
-	var glass_warmed := edge != null and rib_edge == edge and edge in kept and edge.shader == PILOT._piece_finish(fx, true, true).shader
-	check(glass_warmed, "the cut finish was drawn on both pane and rib debris and kept")
-	if glass_warmed: print("  warmed Glasswright debris edge")
 	var cap := _stage_material(stage, "DeathWarmCap") as ShaderMaterial
 	var backing := DEATH._slag_material({"cap_kind": DEATH.CAP_GLASS})
 	var cap_warmed := cap != null and cap.shader == backing.shader

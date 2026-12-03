@@ -5,6 +5,7 @@ const FX := preload("res://fx/fx.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2436: the impact layer throws hull sparks into its own pool
+const PILOT := preload("res://fx/layers/pilot.gd")
 
 var failures := 0
 var checks := 0
@@ -66,6 +67,9 @@ func _run() -> void:
 			if faction == "chorus":
 				_check(streaks.emitted == before, "Chorus throws no spark in any role")
 				continue
+			if faction == "ithar" and role == FX.SparkRole.DEATH:
+				_check(streaks.emitted == before, "Glasswright death light does not emit a free spark")
+				continue
 			var raw: Array = look["damage_glow"]
 			if faction == "ithar" or (role == FX.SparkRole.DEATH and faction != "deathless"):
 				raw = look["death"]["spark"]
@@ -89,6 +93,7 @@ func _run() -> void:
 			_check(is_equal_approx(a[7], 1.5) and is_equal_approx(a[11], 0.7) and is_equal_approx(a[17], 0.12),
 				label + " uses effect seconds and world units")
 	_check(glow.emitted == 0, "shared sparks do not add a second sprite")
+	_check_glass_shard_light(fx, streaks)
 	_check_compatibility(fx, streaks, p, v)
 	_check_hull_hits(fx, streaks, p)
 	_check_chorus_wound(fx, streaks)
@@ -101,6 +106,35 @@ func _run() -> void:
 	FX.clear_static()
 	print("SHARED_SPARK %s: %d checks, %d failures" % ["PASS" if failures == 0 else "FAIL", checks, failures])
 	quit(0 if failures == 0 else 1)
+
+
+func _check_glass_shard_light(fx: FX, pool: POOLS.Pool) -> void:
+	var root_node := Node3D.new()
+	root.add_child(root_node)
+	var source := StandardMaterial3D.new()
+	source.clearcoat_enabled = true
+	source.clearcoat = 0.42
+	var box := BoxMesh.new()
+	box.size = Vector3(12.0, 3.0, 4.0)
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
+	mesh.surface_set_material(0, source)
+	var live := MeshInstance3D.new()
+	live.mesh = mesh
+	root_node.add_child(live)
+	fx.add_ship("shard_light", root_node, {"faction": "ithar", "cls": "Cruiser", "meshes": [live], "cut_on_arrival": false})
+	var ship := fx.ship("shard_light")
+	var before: int = pool.emitted
+	PILOT.prepare_scrap(fx, ship, PILOT.GLASS, Time.get_ticks_usec() + 5000000)
+	var drawn := PILOT.glass_scrap(fx, ship, ship.xf(), Vector3.UP * 1.5, Vector3.UP, Vector3.ZERO)
+	var cast := fx.find_child("pilot_glasswright_scrap", true, false) as PILOT.Fracture
+	_check(drawn and cast != null and pool.emitted == before, "Glasswright replaces free sparks with real moving shards")
+	if cast != null:
+		var piece := cast.rows[0]["node"] as MeshInstance3D
+		var paint := piece.get_active_material(0) as BaseMaterial3D
+		_check(paint != null and paint.clearcoat_enabled and is_equal_approx(paint.clearcoat, source.clearcoat)
+			and not paint.emission_enabled, "the shard catches light using the hull's coat, not a light sprite or emissive tint")
+	root_node.free()
 
 
 func _check_shield_sparks(fx, streaks: POOLS.Pool, p: Vector3) -> void:

@@ -18,12 +18,6 @@ PROFILES = (
 )
 
 
-def material(name, rgb):
-    mat = bpy.data.materials.new(name)
-    mat.diffuse_color = (*rgb, 1.0)
-    return mat
-
-
 def sweep(profile, verts, faces, ends):
     first = len(verts)
     # A folded pearl channel, with a proud shoulder and narrow flat crown.
@@ -50,8 +44,8 @@ def sweep(profile, verts, faces, ends):
 
 def bake(folder):
     folder.mkdir(parents=True, exist_ok=True)
-    pearl = material("Glasswright pearl lattice", (.54, .46, .43))
-    edge = material("Fractured cold glass", (.12, .20, .32))
+    shell = bpy.data.materials.new("Live hull exterior slot")
+    interior = bpy.data.materials.new("Shared hull interior slot")
     for i, profile in enumerate(PROFILES, 1):
         name = f"glass_lattice_rib_{i:02d}"
         verts, faces, ends = [], [], []
@@ -63,8 +57,8 @@ def bake(folder):
         mesh = bpy.data.meshes.new(name)
         mesh.from_pydata(verts, [], faces)
         mesh.update()
-        mesh.materials.append(pearl)
-        mesh.materials.append(edge)
+        mesh.materials.append(shell)
+        mesh.materials.append(interior)
         for face in ends:
             mesh.polygons[face].material_index = 1
         obj = bpy.data.objects.new(name, mesh)
@@ -76,6 +70,9 @@ def bake(folder):
         bpy.ops.mesh.select_all(action="SELECT")
         bpy.ops.mesh.normals_make_consistent(inside=False)
         bpy.ops.object.mode_set(mode="OBJECT")
+        for face in mesh.polygons:
+            if face.normal.z < 0:
+                face.material_index = 1
         bevel = obj.modifiers.new("Broken pearl shoulders", "BEVEL")
         bevel.width = .008
         bevel.segments = 2

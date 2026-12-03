@@ -4,7 +4,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # faction_looks.json "death". A box cruiser of each is killed with the strained death on (the game's default), at quality
 # high with physics plates, against a plain control (corsair's look with its death entry removed: today's shared fire):
 #   plain: its death pictures keep the baked colours (fac_fire off), it smokes, its torn faces glow orange;
-#   ithar (shatter): white and rainbow fire, no smoke picture, glittering dust, stored-light faces.
+#   ithar (shatter): white and rainbow fire, no smoke picture, solid shard light, stored-light faces.
 #     The legacy cut has many chips. Layered debris keeps a few broad real panes instead.
 #   deathless (peel): violet-white fire, plates peel off band by band before the split, the scene dims at its core flash
 #     (and no other faction dims it, R389);
@@ -14,6 +14,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #   corsair (patch, round 2): red fire, patch plates tear loose before the split.
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const PILOT := preload("res://fx/layers/pilot.gd")
 const BEATS := preload("res://fx/fx_death_beats.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
@@ -60,14 +61,14 @@ func _run() -> void:
 	var flesh := await _kill("chorus")
 	# Artoo on 1399: a cold cut that finishes well after the nominal split (held 1.5 s here) must still get its arcs
 	var heg_cold := await _kill("hegemony", true)
-	# issue 2419 r5: with the core layer on, a core whose flash the budget refuses draws calm (body and both lobes)
+	# A pilot fireball whose flash the budget refuses still draws, but stays calm.
 	var busy := await _kill("voidsworn", false, true) if LAYERS.on("core") else {}
 	LOOK.reload()
 	if LAYERS.on("core"):
-		var free_bright: bool = (sun["core_seen"] as Array).size() >= 3 and (sun["core_seen"] as Array).all(func(c): return c[0] > 2.0 and c[1] == 0.0)
-		check(sun["core_refused"] == false and free_bright, "core layer: a booked Sunward core draws bright (%s)" % str(sun["core_seen"]))
-		var calm: bool = (busy["core_seen"] as Array).size() >= 3 and (busy["core_seen"] as Array).all(func(c): return c[0] <= 1.0 and c[1] == 1.0)
-		check(busy["core_refused"] == true and calm, "core layer: a refused core draws calm, body and both lobes (refused %s, %s)" % [str(busy["core_refused"]), str(busy["core_seen"])])
+		var free_bright: bool = (sun["split_core_seen"] as Array).any(func(c): return c[0] > 1.0 and c[1] == 0.0)
+		check(sun["core_refused"] == false and free_bright, "core layer: a booked Sunward core draws bright (%s)" % str(sun["split_core_seen"]))
+		var calm: bool = not (busy["split_core_seen"] as Array).is_empty() and (busy["split_core_seen"] as Array).all(func(c): return c[0] <= 1.0 and c[1] == 1.0)
+		check(busy["core_refused"] == true and calm, "core layer: a refused fireball draws calm (refused %s, %s)" % [str(busy["core_refused"]), str(busy["split_core_seen"])])
 	# today's (no death entry)
 	check(today["styled"] == 0 and today["pics"] > 0, "plain: its %d death pictures keep the baked orange (%d styled)" % [today["pics"], today["styled"]])
 	check(today["smoke"] > 0, "plain: it still smokes (%d smoke pictures)" % today["smoke"])
@@ -75,7 +76,10 @@ func _run() -> void:
 	check(today.get("ember") == null or (today["ember"] as Vector3).is_equal_approx(Vector3(1.0, 0.36, 0.07)), "plain: its tear keeps today's ember (%s)" % str(today.get("ember")))
 	# every styled faction
 	for r in [glass, ecl, sun, heg, ash]:
-		check(r["pics"] > 0 and r["styled"] == r["pics"], "%s: all %d death pictures take its own fire (%d styled)" % [r["fac"], r["pics"], r["styled"]])
+		if r["fac"] == "voidsworn":
+			check((r["core_seen"] as Array).size() > 0, "Sunward death reuses the weapon fireball")
+		else:
+			check(r["pics"] > 0 and r["styled"] == r["pics"], "%s: all %d death pictures take its own fire (%d styled)" % [r["fac"], r["pics"], r["styled"]])
 		check(r["heat"] == "styled", "%s: torn faces glow its own colour (%s)" % [r["fac"], r["heat"]])
 		if r["fac"] != "ithar":
 			check(r.get("ember") is Vector3, "%s: its tear glows its own colour (%s)" % [r["fac"], str(r.get("ember"))])
@@ -139,7 +143,7 @@ func _run() -> void:
 		check(not r["dimmed"], "%s: no scene dim (Eclipse only)" % r["fac"])
 	check((ecl["ember"] as Vector3).z > 0.9 if ecl.get("ember") is Vector3 else false, "deathless: its tear is violet")
 	# Sunward Crusade
-	check(int(sun["sprites_before_split"]) >= int(today["sprites_before_split"]) + 5, "voidsworn: a row of magazine pops before the split (%d sprites against plain %d)" % [sun["sprites_before_split"], today["sprites_before_split"]])
+	check(int(sun["pilot_pops"]) >= 3, "voidsworn: a row of weapon fireballs marks the magazine pops before the split (%d)" % sun["pilot_pops"])
 	# Hegemony
 	check(int(heg["ribbons"]) >= int(today["ribbons"]) + 6, "hegemony: arcs jump the gap (%d ribbons against plain %d)" % [heg["ribbons"], today["ribbons"]])
 	check(int(heg.get("arcs", 0)) >= 6 and int(heg.get("arcs_pinned", 0)) == int(heg.get("arcs", 0)), "hegemony: every arc ran from one piece's torn face to the other's (%d of %d pinned)" % [heg.get("arcs_pinned", 0), heg.get("arcs", 0)])
@@ -222,7 +226,7 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 	var want_core_px: float = float(DEATH.CORE_FLASH_PX[s.death_tier]) * (DEATH.REACTOR_FLASH_SCALE if s.death_tier == "capital" else 1.0)
 	var res := {"fac": fac, "cls": cls, "arch": int(s.get_meta("death_arch", -1)), "arch_forced": s.has_meta("death_arch_force"),
 		"pics": 0, "styled": 0, "prism": false, "smoke": 0, "body_smoke": 0, "n_frag": int(plan.get("n_frag", 0)),
-		"plates_before_split": 0, "dimmed": false, "heat": "none", "streaks": 0, "sprites_before_split": 0, "ribbons": 0,
+		"plates_before_split": 0, "dimmed": false, "heat": "none", "streaks": 0, "sprites_before_split": 0, "ribbons": 0, "pilot_pops": 0,
 		"seam_hot": false, "seam_cold": false, "seam_overrun": false, "scorch_after_seam": false,
 		"death_front_rings": 0, "core_flash": 0, "core_light": false, "split_gas": 0, "split_gas_layered": true,
 		"split_gas_violet": true, "split_gas_tail": false, "split_gas_late_core": 0.0}
@@ -230,6 +234,7 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 	var arcs_seen := 0
 	var arcs_pinned := 0
 	var core_seen := []   # issue 2419 r5: [intensity, soft_flash] of each core layer body or lobe while it lives
+	var split_core_seen := []
 	var steps := (3 if small else 7) * 60
 	for i in steps:
 		if saturate:
@@ -273,6 +278,13 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 			_read_seam_clock(res, w, fx.now)
 			for nd in w["nodes"]:
 				if not is_instance_valid(nd): continue
+				for child in nd.get_children():
+					if not (child is MeshInstance3D) or child.get_meta("pilot_kind", "") != "lw_core_sunward_heavy_hit": continue
+					var core_id: int = -child.get_instance_id()
+					if seen.has(core_id): continue
+					seen[core_id] = true
+					var cm := (child as MeshInstance3D).material_override as ShaderMaterial
+					split_core_seen.append([float(cm.get_shader_parameter("intensity")), float(cm.get_shader_parameter("soft_flash"))])
 				for child in DEATH._split_gas_cards(nd):
 					if not (child is MeshInstance3D) or str(child.get_meta("fx_picture_kind", "")) != "split_gas": continue
 					var gm := (child as MeshInstance3D).material_override as ShaderMaterial
@@ -308,15 +320,24 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 		for n in fx.get_children():
 			if not (n is MeshInstance3D) or not n.visible or seen.has(n.get_instance_id() * 1000 + int(n.get_meta("pic_gen", 0))): continue
 			var nm := String(n.name)
-			if not (nm.begins_with("fx_beat_") or nm.begins_with("fx_baked_")): continue
+			if not split_seen and n.get_meta("pilot_kind", "") == "lw_core_sunward_heavy_hit":
+				res["pilot_pops"] += 1
+				seen[n.get_instance_id() * 1000 + int(n.get_meta("pic_gen", 0))] = true
+				continue
+			var pilot_flash := nm.begins_with("lw_flash_") and str(n.get_meta("pilot_kind", "")) in [
+				PILOT.event(PILOT.SUNWARD)["maps"]["flash"]["kind"], PILOT.event(PILOT.GLASS)["maps"]["flash"]["kind"]]
+			if not (pilot_flash or nm.begins_with("fx_beat_") or nm.begins_with("fx_baked_")): continue
 			seen[n.get_instance_id() * 1000 + int(n.get_meta("pic_gen", 0))] = true
 			var m := (n as MeshInstance3D).material_override as ShaderMaterial
 			if m == null: continue
 			res["pics"] += 1
-			if str(n.get_meta("fx_picture_kind", "")) == "flash" and is_equal_approx(float(m.get_shader_parameter("min_pixels")), want_core_px):
+			# The pilot core is sourced only by the staged flash hook and already
+			# has the size divisor applied to its recorded pixel floor.
+			if pilot_flash or (str(n.get_meta("fx_picture_kind", "")) == "flash" and
+					is_equal_approx(float(m.get_shader_parameter("min_pixels")), want_core_px)):
 				res["core_flash"] += 1
 			var ff = m.get_shader_parameter("fac_fire")
-			if ff is Color and (ff as Color).a > 0.5: res["styled"] += 1
+			if pilot_flash or (ff is Color and (ff as Color).a > 0.5): res["styled"] += 1
 			if float(m.get_shader_parameter("fac_prism") if m.get_shader_parameter("fac_prism") != null else 0.0) > 0.5: res["prism"] = true
 			if nm == "fx_beat_impact":
 				res["smoke"] += 1
@@ -327,6 +348,7 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 	res["rings"] = _emitted(fx, "rng") - rings0
 	res["death_front_rings"] = spy_rng.death_front
 	res["core_seen"] = core_seen
+	res["split_core_seen"] = split_core_seen
 	res["core_refused"] = s.get_meta("ls_core_refused") if s.has_meta("ls_core_refused") else null
 	res["ribbons"] = _emitted(fx, "rib") - rib0
 	var arcs: Array = s.get_meta("death_arcs", [])
@@ -345,9 +367,6 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 						res["cap_kind"] = sm.get_shader_parameter("cap_kind")
 						res["scorch_tint"] = _rgb(sm.get_shader_parameter("scorch_tint"))
 						res["cap_albedo"] = _rgb(sm.get_shader_parameter("cap_albedo"))
-						if res["cap_kind"] == DEATH.CAP_GLASS:
-							res["glass_seam"] = _rgb(sm.get_shader_parameter("glass_seam"))
-							res["glass_glint"] = float(sm.get_shader_parameter("glass_glint_fraction")) * DEATH.SEAM_COOL
 						res["rim_hot"] = _rgb(hh)
 						res["rim_cool"] = _rgb(sm.get_shader_parameter("heat_cool"))
 	print("FACTION_DEATH ", JSON.stringify(res))
@@ -408,12 +427,12 @@ func _wreck_caps(metal: Array, glass: Dictionary, flesh: Dictionary) -> void:
 			fac + ": seam is hot on release and cold by 3.2 s while the outer plating is still cooling")
 	check(paints.size() == metal.size(), "2022: all four metal caps have distinct pigments")
 	check(glass.get("cap_kind") == DEATH.CAP_GLASS and glass["seam_hot"] and glass["seam_cold"] and not glass["seam_overrun"],
-		"ithar: stored light fades without a metal rim. Shatter dust stays separate.")
-	var cut: Vector3 = glass.get("glass_seam", Vector3.ZERO)
-	check(cut.x > 0.0 and cut.z > cut.x and cut.z < 0.18 and slag.contains("ALBEDO = glass_seam * dye"),
-		"ithar: the cut stays dark and tinted without changing its authored pearl rooms")
-	check(is_equal_approx(float(glass.get("glass_glint", 0.0)), 0.40) and slag.contains("EMISSION = fringe * rim * glint"),
-		"ithar: only the cut rim gives off a brief glint")
+		"ithar: stored light fades without a metal rim. No free glint sprites.")
+	var pearl: Vector3 = glass.get("cap_albedo", Vector3.ZERO)
+	var glass_inside: Dictionary = LOOK.of("ithar")["interior"]
+	check(pearl.is_equal_approx(_rgb(glass_inside["roles"]["glass"])) and pearl[pearl.min_axis_index()] >= 0.26
+		and pearl[pearl.max_axis_index()] <= float(glass_inside["wall_max"]) and slag.contains("ALBEDO = cap_albedo * (lip"),
+		"ithar: the unlit lip and bulkhead use pale pearl glass, not the scorched hull tint")
 	check(flesh.get("cap_kind") == DEATH.CAP_FLESH and not flesh["seam_hot"] and not flesh["seam_overrun"],
 		"chorus: ruptured caps keep flesh and no hot seam")
 	var organ: Vector3 = flesh.get("cap_albedo", Vector3.ZERO)

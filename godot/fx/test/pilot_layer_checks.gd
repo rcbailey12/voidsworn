@@ -8,7 +8,7 @@ const PILOT := preload("res://fx/layers/pilot.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const SV := preload("res://render/ship_view.gd")
-const MAPS := {"sunward_death": ["flash", "core", "smoke", "sparks", "scorch"],
+const MAPS := {"sunward_death": ["flash", "core", "smoke"],
 	"glasswright_death": ["flash", "core"], "sunward_heavy_hit": ["flash", "core", "scorch"]}
 const SUNWARD_PLATES := 12
 const CHANNELS := {"atlas": "color", "motion": "flow", "thickness": "thickness"}
@@ -182,8 +182,6 @@ func _bound_maps(world: Node3D, key: String) -> void:
 		_check(m != null and node.mesh != null and m.shader != null, kind + " has a drawn quad and shader")
 		if m == null or m.shader == null:
 			continue
-		_check(m.get_shader_parameter("pilot_death_scorch") == (key == PILOT.SUNWARD and layer == "scorch"),
-			kind + " keeps the death-only scorch tint off every other layer")
 		var uniforms := m.shader.get_shader_uniform_list()
 		_check(uniforms.any(func(u): return str(u["name"]) == "pilot_origin"), kind + " shader compiled")
 		if _fault and key == PILOT.SUNWARD and layer == "core":
@@ -219,7 +217,7 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 	_check(not stock.visible, key + " replaces booked stock flash")
 	LAYERS.mod("core").big_core(fx, s, p, frame, "cruiser", Vector3.RIGHT, s._dmg_root)
 	LAYERS.mod("sparks").core_sparks(fx, s, p, false, "big", Vector3.RIGHT, Vector3.FORWARD)
-	DEATH._pilot_death_lip(fx, s, s._dmg_root, p, Vector3.UP, frame)
+	PILOT.prepare_scrap(fx, s, key, Time.get_ticks_usec() + 5000000)
 	LAYERS.mod("debris").death_cloud(fx, DEATH, s, p, Vector3.RIGHT, Vector3.ZERO, false)
 	fx.step(0.15)
 	_bound_maps(world, key)
@@ -266,10 +264,9 @@ func _scrap_paint(node: Node3D, path: String) -> void:
 		path + " has a real source paint patch and a separate cut")
 	if actual == null or src == null or chart.size() != 3: return
 	var shell := actual.get_active_material(0)
-	var edge := actual.get_active_material(1) as ShaderMaterial
-	_check(edge != null and edge.get_shader_parameter("cut_edge") == true and
-		(edge.get_shader_parameter("pigment") as Vector3).dot(LUMA) < 0.045,
-		path + " cut and inside take the dark finish")
+	var edge := actual.get_active_material(1)
+	_check(edge != null and edge == node.get_meta("pilot_interior") and edge != shell,
+		path + " cut and inside use the shared wreck interior")
 	for i in range(2, actual.mesh.get_surface_count()):
 		_check(actual.get_active_material(i) == edge, path + " has no paint on the underside")
 	if shell is ShaderMaterial and src is ShaderMaterial:
@@ -294,30 +291,10 @@ func _scrap_paint(node: Node3D, path: String) -> void:
 func _cut_finishes() -> void:
 	var metal := DEATH._slag_material({"faction": "voidsworn"})
 	var glass := DEATH._slag_material({"faction": "ithar", "cap_kind": DEATH.CAP_GLASS})
-	var other := DEATH._slag_material({"faction": "corsair"})
-	_check(metal.get_shader_parameter("sunward_cut") == true and other.get_shader_parameter("sunward_cut") != true,
-		"shared Sunward cut finish does not touch the other metals")
-	var pigment: Vector3 = metal.get_shader_parameter("sun_cut_pigment")
-	_check(pigment.dot(LUMA) < 0.045 and DEATH.SEAM_COOL == 3.0, "live Sunward wreck cut is dark and cools in 3 s")
-	var seam: Vector3 = glass.get_shader_parameter("glass_seam")
-	var fraction: float = glass.get_shader_parameter("glass_glint_fraction")
-	_check(seam.dot(LUMA) < 0.18 and is_equal_approx(fraction * DEATH.SEAM_COOL, 0.40),
-		"live Glasswright wreck cut is dark glass with a sub-half-second catch")
-	_check(not glass.shader.code.contains("hint_screen_texture") and not glass.shader.code.contains("ALPHA =")
-		and glass.shader.code.contains("slag_band.x >= 0.68"),
-		"Glasswright backing is opaque and matte, without screen projection")
-	var outline := PackedVector3Array([Vector3(0, -2, -3), Vector3(0, 2, -3), Vector3(0, 2, 3), Vector3(0, -2, 3)])
-	var bounds := AABB(Vector3(0, -2, -3), Vector3(7, 4, 6))
-	var cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
-	DEATH._cap_outline(cap, outline, bounds, 0.0001, {"cap_kind": DEATH.CAP_GLASS, "surfs": [], "cap_loops": 0})
-	var depth := {}
-	for i in cap.c.size():
-		var role: Color = cap.c[i]
-		var vertex: Vector3 = cap.v[i]
-		depth[role] = maxf(depth.get(role, 0.0), vertex.x)
-	_check(depth.get(DEATH.CAP_DECK, 0.0) > 0.2 and depth.get(DEATH.CAP_RIB, 0.0) > 0.2
-		and depth.get(DEATH.CAP_WALL, 0.0) > depth.get(DEATH.CAP_DECK, 0.0),
-		"legacy Glasswright cut builds recessed decks and frames in front of a deeper wall")
+	_check(not metal.shader.code.contains("sunward_cut") and glass.shader == metal.shader,
+		"pilot wreck cuts use the shared slag shader without a separate Sunward finish")
+	_check(glass.get_shader_parameter("cap_albedo") == DEATH._cap_albedo("ithar", "glass", Vector3.ONE * 0.32),
+		"Glasswright uses the shared glass role from the interior look")
 
 
 func _fallback_finishes(root: Node) -> void:
@@ -337,9 +314,64 @@ func _fallback_finishes(root: Node) -> void:
 		if faction == "ithar":
 			_check(pool.particles.size() == before and fx.dstate["debris"].size() == plates, "Glasswright never adds a generic shard cloud")
 			continue
+		if faction == "voidsworn":
+			_check(pool.particles.size() == before and fx.dstate["debris"].size() == plates + 1,
+				"Sunward with no prepared paint throws one shared physical fallback, not a cloud")
+			continue
 		_check(pool.particles.size() > before, faction + " non-pilot death emits shared fragments")
 		for row in pool.particles.slice(before):
 			_check(is_equal_approx(row[-1], spec[1]), faction + " fragment carries only its own death finish")
+	world.free()
+
+
+func _scrap_prep_fallback(root: Node) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	fx.setup({"quality": "high", "unit": 1.0})
+	var paint := StandardMaterial3D.new()
+	paint.albedo_color = Color(0.21, 0.44, 0.17)
+	var ship = _ship(world, fx, "new_sunward_hull", "voidsworn", paint)
+	var spec := PILOT._scrap_specs(PILOT.SUNWARD)
+	_check(PILOT.death_key(ship) == PILOT.SUNWARD, "a different Sunward hull code still keys by drumbeat")
+	_check(not PILOT.prepare_scrap(fx, ship, PILOT.SUNWARD, 0) and not ship.has_meta("pilot_scrap_paint"),
+		"expired prep budget does not start a mesh build")
+	PILOT.prepare_scrap(fx, ship, PILOT.SUNWARD, Time.get_ticks_usec() + 5000000)
+	var prep: Dictionary = ship.get_meta("pilot_scrap_paint")
+	var first: Dictionary = prep["first"]
+	_check(not first.is_empty(), "an untextured active material still supplies real paint")
+	if first.is_empty():
+		world.free()
+		return
+	var bvh: TriangleMesh = ship.hull.tm
+	ship.hull.tm = null
+	ship.remove_meta("pilot_scrap_paint")
+	PILOT.prepare_scrap(fx, ship, PILOT.SUNWARD, Time.get_ticks_usec() + 5000000)
+	var missed: Dictionary = ship.get_meta("pilot_scrap_paint")["rows"]
+	var failed: Dictionary = missed[spec[1]["path"]]
+	_check(failed.is_empty(), "missing hull paint is recorded as a failed lookup")
+	ship.hull.tm = bvh
+	# The hull is available on release, but release must not use that to rebuild
+	# either the failed row or the rows that missed their time budget.
+	prep["rows"] = {spec[0]["path"]: first, spec[1]["path"]: failed}
+	ship.set_meta("pilot_scrap_paint", prep)
+	_check(PILOT.fracture(fx, ship, PILOT.SUNWARD, ship.xf(), Vector3.ZERO, Vector3.UP * 1.5),
+		"partial prep still releases")
+	var pieces := _drawn(world, "pilot_piece")
+	_check(pieces.size() == SUNWARD_PLATES and not ship.has_meta("pilot_scrap_paint"),
+		"partial prep preserves every thrown piece and consumes its cache")
+	for i in range(1, spec.size()):
+		var part := pieces.get(spec[i]["path"]) as MeshInstance3D
+		_check(part != null and part.mesh == first["mesh"] and part.get_meta("pilot_piece_fallback", "") ==
+			("paint lookup failed" if i == 1 else "prep pending"), "fallback reuses a prepared mesh without rebuilding")
+	_check("\n".join(fx.notes).contains("10 pending, 1 without paint"), "fallback names both reasons")
+	fx.dstate["physics_on"] = false
+	var before: int = fx.pools["plate"].particles.size()
+	DEATH._spawn_ship_debris(fx, ship, Vector3.UP * 1.5, Vector3.RIGHT, 1, 0.3, 0.0, true, ship.xf())
+	_check(fx.pools["plate"].particles.size() == before + 1,
+		"no prepared paint still draws one shared chip when rigid debris is off")
 	world.free()
 
 
@@ -809,9 +841,8 @@ func _swap(root: Node, faction: String) -> void:
 				var finish := geo.surface_get_material(si) as ShaderMaterial
 				if faction == "ithar" and finish != null and finish.get_shader_parameter("cap_kind") == DEATH.CAP_GLASS:
 					glass_faces += 1
-					_check(finish.get_shader_parameter("glass_seam") == PILOT.SEAM_GLASS and
-						is_equal_approx(float(finish.get_shader_parameter("glass_glint_fraction")) * DEATH.SEAM_COOL, PILOT.GLINT_SECONDS),
-						"Glasswright installs the tinted cut with a brief rim glint")
+					_check(finish.get_shader_parameter("cap_albedo") == DEATH._cap_albedo("ithar", "glass", Vector3.ONE * 0.32),
+						"Glasswright uses the shared glass cut colour")
 				if finish == null or not finish.shader.code.contains("uniform vec4 hull_albedo"): continue
 				_check(finish.shader == before.shader, faction + " reuses the live hull shader at breakup")
 				_check(finish.get_shader_parameter("wreck_part_space") and
@@ -917,15 +948,17 @@ func _glass_cut_overlaps(world: Node3D, wreck: Dictionary, negative: bool) -> vo
 			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 			var colors: PackedColorArray = arr[Mesh.ARRAY_COLOR]
 			for k in range(0, verts.size(), 3):
-				# Mesh colour channels are stored at 8-bit precision.
-				if absf(colors[k].r - DEATH.CAP_WALL.r) > 0.01 or colors[k].g > 0.01: continue
+				# Main can use a recessed wall or seal the cut at the lip.
+				# A synthetic hull can lack the room needed for a recessed wall.
+				if colors[k].r < 0.68 and colors[k].g < 0.90: continue
 				var tri := hull.global_transform * verts.slice(k, k + 3)
+				if (tri[1] - tri[0]).cross(tri[2] - tri[0]).length_squared() < 1e-10: continue
 				sample = tri
 				receiver = hull
 				for draw: VisualInstance3D in draws:
 					if not overlaps.has(draw.name) and _draw_hits_cut(draw, hull, tri): overlaps.append(draw.name)
 			if hull.material_overlay != null or mat.next_pass != null: overlaps.append(hull.name)
-	_check(not sample.is_empty() and overlaps.is_empty(), "Glasswright has backing and no cut-face decal or quad (%s)" % [overlaps])
+	_check(not sample.is_empty() and overlaps.is_empty(), "Glasswright has a cut face with no decal or quad (%s)" % [overlaps])
 	if not negative or receiver == null: return
 	var decal := Decal.new()
 	var quad := MeshInstance3D.new()
@@ -1007,7 +1040,7 @@ func _installed_paint(root: Node, code: String, faction: String, count: int) -> 
 	if not hit.is_empty():
 		var p: Vector3 = ship.to_world(hit.p)
 		var frame: Transform3D = ship.xf()
-		PILOT.prepare_scrap(ship, key, Time.get_ticks_usec() + 5000000)
+		PILOT.prepare_scrap(fx, ship, key, Time.get_ticks_usec() + 5000000)
 		if key == PILOT.GLASS:
 			PILOT.glass_scrap(fx, ship, frame, p, frame.basis * hit.n, Vector3.ZERO)
 			var cast := world.find_child("pilot_glasswright_scrap", true, false) as PILOT.Fracture
@@ -1015,10 +1048,12 @@ func _installed_paint(root: Node, code: String, faction: String, count: int) -> 
 				fx.step(0.18)
 				cast._process(0.0)
 		else:
-			PILOT.fracture(fx, ship, key, frame, Vector3.ZERO, p, true)
+			PILOT.fracture(fx, ship, key, frame, Vector3.ZERO, p)
 		var pieces := _drawn(world, "pilot_piece")
 		_check(pieces.size() == count, code + " paints every authored scrap mesh on the installed hull")
-		for path in pieces: _scrap_paint(pieces[path], path)
+		for path in pieces:
+			_check(not pieces[path].has_meta("pilot_piece_fallback"), code + " resolves the live paint for " + path)
+			_scrap_paint(pieces[path], path)
 		print("PILOT_INSTALLED_PAINT %s %d/%d pieces" % [code, pieces.size(), count])
 	world.free()
 
@@ -1032,6 +1067,7 @@ func run(root: Node, unbound: bool) -> int:
 	_death(root, PILOT.GLASS, "I15_11", "ithar")
 	_cut_finishes()
 	_fallback_finishes(root)
+	_scrap_prep_fallback(root)
 	_hit(root, "all", {"hull": 30.0}, "voidsworn", true)
 	_hit(root, "all", {"hull": 30.0, "crit": true}, "voidsworn", true)
 	_hit(root, "all", {"hull": 30.0}, "hegemony", false, "plasma")
@@ -1061,6 +1097,8 @@ func run(root: Node, unbound: bool) -> int:
 	_surface_sequence(root, "I15_11", "ithar")
 	if "--pilot-installed" in OS.get_cmdline_user_args():
 		_installed_paint(root, "V16_37", "voidsworn", SUNWARD_PLATES)
+		_installed_paint(root, "V17_37", "voidsworn", SUNWARD_PLATES)
+		_installed_paint(root, "V18_51", "voidsworn", SUNWARD_PLATES)
 		_installed_paint(root, "I15_11", "ithar", 21)
 	OS.set_environment("VS_LAYER_SPLIT", old)
 	LAYERS.reset()

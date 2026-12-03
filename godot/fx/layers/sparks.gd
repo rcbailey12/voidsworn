@@ -371,10 +371,7 @@ static func tear(fx, p: Vector3, n: Vector3, L: float, inherited: Vector3, facti
 # plane of the break. Returns nothing; the caller burns today's draws.
 static func core_sparks(fx, s, p: Vector3, capital: bool, cause: String, away: Vector3, axis_w: Vector3) -> void:
 	if is_glass(s.faction): return
-	var key := PILOT.death_key(s)
-	if not key.is_empty() and PILOT.draw(fx, key, "sparks", p, away, fx.now, s.hull.L * 0.85, 1.2, 1.5,
-			0.0, false, s, null, s.get_meta("death_velocity", Vector3.ZERO) * 0.5) != null:
-		return
+	if PILOT.death_key(s) == PILOT.SUNWARD: return
 	var tint: Color = fx.spark_colour(s.faction, fx.SparkRole.DEATH)
 	if tint.a <= 0.0:
 		return

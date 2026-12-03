@@ -260,6 +260,10 @@ static func big_core(fx, s, p: Vector3, frame, tier: String, away_w: Vector3, wr
 			var force := lerpf(0.84, 1.16, clampf(DEATH._split_flash_power(s) / 0.60, 0.0, 1.0))
 			if PILOT.death_fireball(fx, s, p, away_w, s.hull.L * (0.45 if capital else 0.36) * force,
 					(32.0 if capital else 24.0) * force, soft_pilot, frame, wreck): return
+			var cols := _colours(s, Color(1.0, 0.82, 0.55), Color(1.0, 0.42, 0.10))
+			hit_body(fx, s, p, away_w, fx.now, 0.30,
+				(32.0 if capital else 24.0) * force, soft_pilot, 1.4, cols[1], false, 0.0, frame)
+			return
 		elif PILOT.draw(fx, key, "core", p, away_w, fx.now, s.hull.L * 0.72, 0.65,
 				2.1, 38.0, soft_pilot, s, null, inherited, frame, true) != null: return
 	if pilot_only: return
