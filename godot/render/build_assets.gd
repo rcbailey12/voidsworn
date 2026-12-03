@@ -47,6 +47,7 @@ func _init() -> void:
 	var t0 := Time.get_ticks_msec()
 	for d in ["res://gen", "res://gen/hulls", "res://gen/hi", "res://gen/rocks"]:
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(d))
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(gen_root))
 	t_start = Time.get_ticks_msec()
 	var old = _read_json(gen_root.path_join("manifest.json"))
 	if old is Dictionary and not force:
@@ -55,7 +56,6 @@ func _init() -> void:
 			if not manifest.has(k):
 				manifest[k] = {}
 	if ships_only:
-		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(gen_root))
 		_build_a4_ships()
 		_save_manifest()
 		print("[assets] ships refreshed: %d A4 ships in %s" % [manifest["ships"].size(), gen_root.path_join("manifest.json")])
@@ -87,9 +87,8 @@ func _init() -> void:
 		var vf := FileAccess.open("res://gen/v%d.txt" % GEN_VERSION, FileAccess.WRITE)
 		vf.store_string("built")
 		vf.close()
-	var f := FileAccess.open("res://gen/manifest.json", FileAccess.WRITE)
-	f.store_string(JSON.stringify(manifest, "  "))
-	f.close()
+	# A full fixture build with --gen must not publish its partial ship table as the project's manifest.
+	_save_manifest()
 	print("[assets] done in %.1f s: %d hulls, %d max-detail, %d rocks, sky %s" % [(Time.get_ticks_msec() - t0) / 1000.0,
 		manifest["hulls"].size(), manifest["hi"].size(), manifest["rocks"].size(), manifest["sky"] != ""])
 	quit(0)
