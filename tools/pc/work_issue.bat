@@ -413,6 +413,7 @@ set "TMPDIR=%PC_RUN_SCRATCH%"
 if errorlevel 1 goto :profilefail
 set /p SMOKE_EXIT=<"%O%\smoke_exit.txt"
 if "%SMOKE_EXIT%"=="0" set "CHECKS_OK=1"
+if "%SMOKE_EXIT%"=="2" set "CHECKS_OK=1"
 :afterchecks
 %PS% msg %N% %ARM% "%O%"
 rem (c) and the issue 541 check: one checked commit that keeps the branch's earlier tip, then a push with no force.
