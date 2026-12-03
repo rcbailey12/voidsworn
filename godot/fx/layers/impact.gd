@@ -234,6 +234,13 @@ static func heavy(lk: String) -> bool:
 	return lk in ["torp", "rockets", "star", "macro", "lance", "ion", "pulsar", "doom", "gauss"]
 
 
+# The star's fracture replaces the secondary glints, below the staged hit's own booked flash.
+static func star_fracture(fx, target, p: Vector3, n: Vector3, at: float, tint: Color, hd: Dictionary) -> bool:
+	var extent: float = 2.0 * BOOK.size(fx, hd)
+	return BOOK.draw(fx, "lw_impact_fracture_star", p, n, at + 0.04, extent, 0.55, tint,
+		1.5 if not fx.reduce_flashing else 0.65, Vector3.ZERO, 1.0, 1.0, 0.0, target)
+
+
 # A penetrating or damaging hull hit, after its family recipe ran. k is the recipe's matter scale.
 static func contact(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, k: float) -> void:
 	var c: Dictionary = fx.dstate.get("impact_layer_ctx", {})

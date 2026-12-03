@@ -922,6 +922,22 @@ static func _weapon_shader(fx, routed := false) -> Shader:
 	return fx.dstate["weapon_flipbook_shader"]
 
 
+# Wave 2 body atlases share a phase, play all cells and wrap without the gas shader's terminal fade.
+static func _weapon_body_shader(fx) -> Shader:
+	if not fx.dstate.has("weapon_body_shader"):
+		_weapon_shader(fx)
+		var code: String = fx.dstate["weapon_flipbook_code"]
+		code = SH.patch(code, "float a = floor(frame); float b = min(a + 1.0, 15.0);",
+			"frame = fract(elapsed * mix(1.4, 0.5, fx_calm)) * 16.0;\n\tfloat a = floor(frame); float b = mod(a + 1.0, 16.0);")
+		code = SH.patch(code, "float fade = mix(1.0 - smoothstep(0.70, 1.0, age), pow(clamp(UV.y, 0.0, 1.0), 0.7), looping);",
+			"float fade = 1.0;")
+		code = SH.patch(code, "float pulse = plasma * (1.0 - smoothstep(0.12, 0.85, age)) + ignition * exp(-elapsed / 0.055);",
+			"float pulse = 1.0;")
+		code = SH.patch(code, "(elapsed < lifetime || looping > 0.5 ? 1.0 : 0.0)", "1.0")
+		fx.dstate["weapon_body_shader"] = fx.mat(code, 2, "#define COMPAT\n" if fx.compat else "").shader
+	return fx.dstate["weapon_body_shader"]
+
+
 static func _burst(fx, p: Vector3, axis: Vector3, T: float, size: float, kind: String, life: float, col: Color,
 		strength := 3.0, px := 0.0, velocity := Vector3.ZERO, opacity := 1.0, aspect := 1.0, gun := true,
 		book := true, seed_override := -1.0) -> void:
@@ -1192,6 +1208,8 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 	if contact:
 		last += float(burst.back()["phase"]) * 0.03
 	var dist := from.distance_to(to)
+	var trail_layer = LAYERS.mod("trail") if not old else null
+	var wake: String = trail_layer.kind_for(lk) if trail_layer != null else ""
 	for j in n:
 		var shot: Dictionary = burst[j]
 		var t0 = tf + float(shot["phase"]) * 0.07
@@ -1205,9 +1223,11 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 		# The capped scale also drives the torpedo's ignition, exhaust trail and shoot-down effects (p["k"]), so an
 		# accented torpedo never trails an uncapped wake behind a capped body (Neon on PR 2489).
 		var body_scale: float = rk
+		var drawn_pulse := vsize * pulse
 		if lk == "torp" and not old:
 			var vs := maxf(vsize, 0.001)
-			body_scale = (k / vs) * minf(vs * pulse, TORP_PULSE_CAP) * round_size
+			drawn_pulse = minf(vs * pulse, TORP_PULSE_CAP)
+			body_scale = (k / vs) * drawn_pulse * round_size
 		# rockets leave a rack: each one from its own cell, a little apart
 		var cell: Vector3 = Vector3.ZERO if old else fx.rdir() * (0.35 * k if lk == "rockets" else 0.0)   # old: no extra draw, main's seeded paths
 		cell -= ed * cell.dot(ed)
@@ -1233,6 +1253,13 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 		var p = {"lk": lk, "t0": t0, "t1": stop, "a": e0, "b": mid, "c": end, "col": col, "eng": eng * float(shot["power"]), "k": body_scale, "k_raw": rk,
 			"seed": fx.rng.randf(), "last": t0, "mesh": _projectile_body(fx, lk, body_scale, eng * float(shot["power"]), faction), "dead_at": INF,
 			"l0": l0, "lt": t0 - ej, "ed": ed, "fac": fac, "faction": faction, "force": noted_force(fx)}
+		var node: Node3D = p["mesh"]
+		if not wake.is_empty() or node.has_meta("baked_body"):
+			p["layer_pulse"] = drawn_pulse
+			if not wake.is_empty():
+				p["baked_wake"] = wake
+			if node.has_meta("baked_body"):
+				LAYERS.mod("body").arm_star(fx, p, node)
 		if contact:
 			var axis := (to - mid).normalized()
 			p["axis"] = axis if axis.length_squared() > 0.5 else (to - from).normalized()
@@ -1275,7 +1302,7 @@ static func _launch_step(fx, p: Dictionary, now: float) -> void:
 # Ignition (launch step 3): a short hot flash at the nozzle, then the drive and the wake take over.
 static func _ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 	_kit_nozzle_dark(p["mesh"], false)
-	_ordnance_layers(p["mesh"], true)
+	_ordnance_layers(p["mesh"], true, p.has("baked_wake"))
 	var d: Vector3 = p["ed"]
 	var k: float = p["k"]
 	var nozzle: Vector3 = (p["a"] as Vector3) - d * 1.2 * k * fx.unit * (0.55 if String(p["lk"]) == "rockets" else 1.0)
@@ -1287,13 +1314,16 @@ static func _ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 	_burst(fx, nozzle - d * 0.4 * k, -d, float(p["t0"]) + 0.02, 1.4 * k, "cool", 0.45, Color(0.4, 0.4, 0.42), 0.5, 0.0, -d * 3.0 * k, 0.35)
 
 
-static func _ordnance_layers(node, enabled: bool) -> void:
+static func _ordnance_layers(node, enabled: bool, baked_wake := false) -> void:
 	if not is_instance_valid(node):
 		return
 	for name in ["exhaust", "corona"]:
 		var layer := (node as Node3D).get_node_or_null(name) as MeshInstance3D
 		if layer != null:
-			layer.visible = enabled
+			layer.visible = enabled and not (baked_wake if name == "exhaust" else node.has_meta("baked_body"))
+	if node.has_meta("baked_body"):
+		# The core is the solid-looking round. Its halo stays dark until ignition and goes out at interception.
+		node.get_meta("baked_body")[1].visible = enabled
 
 
 # Compact, lit casings with a closed nose, a recessed motor and rear fins.
@@ -1529,7 +1559,8 @@ const PROJECTILE_IDLE_CAP := 16   # per body style, enough to keep a four-by-fou
 
 
 static func _projectile_key(lk: String, faction: String) -> String:
-	return "%s|%s|%s" % [lk, faction, str(_old_casing)]
+	var key := "%s|%s|%s" % [lk, faction, str(_old_casing)]
+	return key + "|baked_body" if lk == "star" and not _old_launch and LAYERS.on("body") else key
 
 
 static func _make_projectile_body(fx, lk: String, faction: String, key: String) -> Node3D:
@@ -1563,6 +1594,10 @@ static func _make_projectile_body(fx, lk: String, faction: String, key: String) 
 			body.mesh = _casing(fx, lk == "rockets")
 		body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(body)
+	if lk == "star" and not _old_launch:
+		var body_layer = LAYERS.mod("body")
+		if body_layer != null and body_layer.build_star(fx, node):
+			body.hide()
 	# Only the solid casing determines contact. Lights and exhaust are attached behind it.
 	var bounds: AABB
 	if kit == null:
@@ -1587,6 +1622,7 @@ static func _make_projectile_body(fx, lk: String, faction: String, key: String) 
 		mat.set_shader_parameter("extent", KIT_CORE)
 		node.set_meta("kit", true)
 	drive.material_override = mat
+	drive.visible = not node.has_meta("baked_body")
 	node.set_meta("motor", mat)
 	node.set_meta("wake_nozzle", drive.position.x - 0.02)
 	drive.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1731,7 +1767,7 @@ static func update(fx, dt: float) -> void:
 		if p.has("lt") and not p.has("lit"):
 			p["lit"] = true
 			_ignite(fx, p, p["eng"])
-			if is_instance_valid(p["mesh"]) and p["lk"] != "star" and now < minf(t1, float(p["dead_at"])):
+			if is_instance_valid(p["mesh"]) and p["lk"] != "star" and not p.has("baked_wake") and now < minf(t1, float(p["dead_at"])):
 				_kit_trail_start(fx, p, p["fac"])
 		if now >= float(p["dead_at"]) and float(p["dead_at"]) < t1:
 			# shot down short of the hull (issue 1379 round 5: Ryan could not tell this from a hull hit)
@@ -1786,12 +1822,20 @@ static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
 	last += float(due) / rate
 	p["last"] = last
 	var eng: Color = p["eng"]
+	var wake_layer = LAYERS.mod("trail") if p.has("baked_wake") else null
+	var rng_state: int = fx.rng.state if wake_layer != null else 0
 	for i in count:
 		var tt: float = last - float(count-i-1)/rate
 		var e := _ease(clampf((tt-float(p["t0"])) / maxf(float(p["t1"])-float(p["t0"]),0.001),0.0,1.0))
 		var at := _bez(p["a"],p["b"],p["c"],e)
 		var d: Vector3 = ((p["b"] as Vector3)-(p["a"] as Vector3)).lerp((p["c"] as Vector3)-(p["b"] as Vector3),e).normalized()
 		if d.length_squared() < 0.01: d = dir
+		if wake_layer != null and is_instance_valid(p["mesh"]):
+			var pose := _projectile_pose(p, e)
+			var body: Node3D = p["mesh"]
+			var nozzle := pose * Vector3(float(body.get_meta("wake_nozzle")), 0.0, 0.0)
+			wake_layer.sample(fx, p, nozzle, pose.basis.x.normalized(), tt)
+			continue
 		if p.has("axis") and is_instance_valid(p["mesh"]):
 			at = _projectile_pose(p, e).origin
 		if lk == "rockets":
@@ -1823,6 +1867,8 @@ static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
 			for j in 3:
 				var f := float(j) / 3.0
 				fx.dst(tail-d*size*(0.5+f*4.0), tt, 0.16, size*(0.4+f*0.5), size*(1.1+f), 1, 0.12*(1.0-f)*(1.0-f))
+	if wake_layer != null:
+		fx.rng.state = rng_state
 	return count
 
 
@@ -2891,7 +2937,7 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 	elif lk == "gauss":
 		_gauss_punch(fx, Tg, tg, T, dir, col, matter_k, w)
 	elif torp:
-		_big_hit(fx, Tg, tg, T, matter_k * (1.5 if lk == "ram" else (0.65 if lk == "rockets" else 1.0)), col, lk == "star", lk, hero_torp)
+		_big_hit(fx, Tg, tg, T, matter_k * (1.5 if lk == "ram" else (0.65 if lk == "rockets" else 1.0)), col, lk == "star", lk, hero_torp, hd)
 	elif _old_look(fx):
 		_impact_old(fx, lk, w, Tg, tg, T, col, dir, k, light)
 	elif lk in ["mflak", "gsentry"] or family_of(lk) == "energy":
@@ -3458,7 +3504,7 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 # matter: torn plates and slag thrown off the plate in a cone, sparks, compact soot that clears in a couple of
 # seconds, embers, a wound that glows and cools over about four seconds (the crater, fx_breach, stays), and a light that
 # reaches the hulls about two hexes round it for the length of the flash.
-static func _big_hit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, star: bool, lk := "torp", hero_torp := false) -> void:
+static func _big_hit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, star: bool, lk := "torp", hero_torp := false, hd := {}) -> void:
 	var p: Vector3 = tg["p"]; var n: Vector3 = tg["n"]
 	var response := _impact_response(Tg)
 	var tint := _impact_color(response, Tg, col)
@@ -3476,11 +3522,13 @@ static func _big_hit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, sta
 		_impact_embers(fx, p + n * 0.2 * k, n, T + 0.1, k, int(round(10.0 * m)), "torp", response, Tg)
 	if star and response.debris != "drop":
 		# The little sun breaks into glinting glass and light after the core flash.
-		for j in _amount(fx, 8):
-			var ray := _outward(n, fx.rcone(n, 1.0), 0.2)
-			fx.spr(p + n * 0.3 * k, T + 0.04 + j * 0.014, 0.55, tint, 2.6, 0.78 * k, 0.24 * k,
-				16, ray * fx.rng.randf_range(16.0, 30.0) * k, 0.75, 0.0, 0.0, 15.0)
-		fx.spr(p + n * 0.4 * k, T + 0.12, 0.50, tint, 1.6, 1.8 * k, 0.5 * k, 13, Vector3.ZERO, 0.0, 0.0, 0.0, 23.0)
+		var impact_layer = LAYERS.mod("impact")
+		if impact_layer == null or not impact_layer.star_fracture(fx, Tg, p, n, T, tint, hd):
+			for j in _amount(fx, 8):
+				var ray := _outward(n, fx.rcone(n, 1.0), 0.2)
+				fx.spr(p + n * 0.3 * k, T + 0.04 + j * 0.014, 0.55, tint, 2.6, 0.78 * k, 0.24 * k,
+					16, ray * fx.rng.randf_range(16.0, 30.0) * k, 0.75, 0.0, 0.0, 15.0)
+			fx.spr(p + n * 0.4 * k, T + 0.12, 0.50, tint, 1.6, 1.8 * k, 0.5 * k, 13, Vector3.ZERO, 0.0, 0.0, 0.0, 23.0)
 	else:
 		_impact_gas(fx, p + n * 0.3 * k, n, T + 0.08, k, Color(0.36, 0.34, 0.33), 3, 4.5 * m, "torp", 0.30, response)
 		_heat_spot(fx, p + n * 0.3 * k, T + 0.1, k, 1.6 * m, "torp", 12.0 * m, 1.8, Tg)

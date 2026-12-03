@@ -7,6 +7,8 @@ const SH := preload("res://fx/fx_shaders.gd")
 const FLOOK := preload("res://fx/faction_look.gd")
 const BOOK := preload("res://fx/layers/book.gd")
 const WW := preload("res://fx/weapon_weight.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")
+const CHANNELS := {"atlas": "color", "motion": "flow", "thickness": "thickness"}
 var failures := 0
 
 
@@ -185,7 +187,7 @@ func _muzzle_budget() -> void:
 
 func _ordnance() -> void:
 	var saved := WEAP._old_casing
-	for variant in [["startorp", "ithar", false], ["htorp", "corsair", false], ["torp", "voidsworn", true],
+	for variant in [["startorp", "ithar", false], ["htorp", "corsair", false], ["torp", "voidsworn", false], ["torp", "voidsworn", true],
 			["htorp", "corsair", true]]:
 		var fx := _fx()
 		WEAP._old_casing = variant[2]
@@ -202,6 +204,7 @@ func _ordnance() -> void:
 		elif variant[0] == "htorp":
 			_check(body.has_meta("kit"), "the kit rocket takes the same smoke route as the fallback")
 		_advance(fx, float(p["t0"]) + 0.22)
+		_check(not body.has_meta("baked_body") and not p.has("baked_wake"), "%s keeps Wave 2 off by default" % variant[0])
 		if variant[0] == "startorp":
 			_check(corona != null and corona.visible and corona.global_position.is_equal_approx(body.global_position),
 				"ignited star corona stays on the existing body")
@@ -262,7 +265,80 @@ func _ram_kill() -> void:
 	_check(BOOK.size(fx, killing) > BOOK.size(fx, hit), "a killing ram sizes bigger than the same ram that does not kill")
 
 
+func _live_wgas(fx: RecordFX, kind: String) -> MeshInstance3D:
+	for node in fx.get_children():
+		if node is MeshInstance3D and node.visible and node.get_meta("pic_key", "") == "wgas|" + kind:
+			return node
+	return null
+
+
+func _bound(node: MeshInstance3D, kind: String, unbind := false) -> ShaderMaterial:
+	var mat := node.material_override as ShaderMaterial if node != null else null
+	_check(mat != null and mat.shader != null and node.mesh != null and node.is_visible_in_tree(), kind + " has a visible shaded quad")
+	if mat == null or mat.shader == null:
+		return null
+	if unbind:
+		mat.set_shader_parameter("motion", null)
+	_check(mat.shader.get_shader_uniform_list().any(func(u): return str(u["name"]) == "thickness"), kind + " shader compiled")
+	for uniform in CHANNELS:
+		var expected := BOOK.DIR + "%s/%s_%s.png" % [kind, kind, CHANNELS[uniform]]
+		var bound := mat.get_shader_parameter(uniform) as Texture2D
+		_check(bound != null and bound.resource_path == expected, kind + " binds " + uniform)
+	return mat
+
+
+func _wave_two() -> void:
+	var fault := "--wave2-unbound" in OS.get_cmdline_user_args()
+	for row in [["torp", "voidsworn", "lw_trail_exhaust_torp"], ["htorp", "corsair", "lw_trail_exhaust_rockets"],
+			["startorp", "ithar", "lw_trail_wake_star"]]:
+		var fx := _fx(true)
+		_volley(fx, "torp", row[0], row[1])
+		var shot: Dictionary = fx.dstate["proj"][0]
+		var round_node: Node3D = shot["mesh"]
+		var ignition: float = shot["t0"]
+		WEAP.note_force(fx, WW.fire("autocannon"))  # the wake must not read this frame's newer weapon
+		_advance(fx, lerpf(float(shot["lt"]), ignition, 0.5))
+		_check(_live_wgas(fx, row[2]) == null, row[0] + " has no wake before ignition")
+		_advance(fx, ignition + 0.12)
+		var wake := _live_wgas(fx, row[2])
+		var wake_mat := _bound(wake, row[2], fault)
+		var pulse: float = shot.get("layer_pulse", 0.0)
+		var extent: float = BOOK.size(fx, {}, WW.fire(row[0])) * pulse * fx.unit
+		_check(wake_mat != null and is_equal_approx(float(wake_mat.get_shader_parameter("extent")), extent),
+			row[0] + " wake uses the carried shot weight and pulse")
+		_check(not shot.has("trail") and _sprites(fx, SH.ROCKET_SMOKE).is_empty(), row[0] + " replaces its stock wake")
+		if row[0] == "startorp":
+			var core := _bound(round_node.get_node_or_null("fx_weapon_lw_body_core_star"), "lw_body_core_star")
+			var glints := _bound(round_node.get_node_or_null("fx_weapon_lw_body_glints_star"), "lw_body_glints_star")
+			_check(core != null and glints != null and core.shader == glints.shader
+				and is_equal_approx(float(core.get_shader_parameter("born")), float(glints.get_shader_parameter("born")))
+				and is_equal_approx(float(core.get_shader_parameter("extent")), extent)
+				and is_equal_approx(float(glints.get_shader_parameter("extent")), extent), "star body loops in phase at the carried weight")
+			_bound(_live_wgas(fx, "lw_muzzle_release_star"), "lw_muzzle_release_star")
+		else:
+			_check(round_node.has_meta("kit"), row[0] + " retains its authored casing")
+		if wake != null:
+			var origin := wake.global_position
+			_advance(fx, fx.now + 0.05)
+			_check(wake.visible and wake.global_position.is_equal_approx(origin), row[0] + " wake stays detached")
+		_advance(fx, float(shot["t1"]) + 0.15)
+		if row[0] == "startorp":
+			_bound(_live_wgas(fx, "lw_impact_fracture_star"), "lw_impact_fracture_star")
+		_advance(fx, float(shot["t1"]) + 0.65)
+		_check(fx.dstate["proj"].is_empty() and _live_wgas(fx, row[2]) == null, row[0] + " retires its flight layers")
+		fx.free()
+	var fx := _fx(true)
+	WEAP.note_force(fx, WW.fire("startorp"))
+	WEAP._impact(fx, "star", 3, null, {"p": Vector3.ZERO, "n": Vector3.LEFT, "shield": true}, fx.now,
+		Color.WHITE, Vector3.RIGHT, {"hull": 0.0, "shield": 20.0}, 1.0, 0.0)
+	_bound(_live_wgas(fx, "lw_shield_arc_star"), "lw_shield_arc_star")
+	fx.free()
+
+
 func _run() -> void:
+	var old := OS.get_environment("VS_LAYER_SPLIT")
+	OS.set_environment("VS_LAYER_SPLIT", "off")
+	LAYERS.reset()
 	_bolts()
 	_plasma_palette()
 	_muzzles()
@@ -270,5 +346,10 @@ func _run() -> void:
 	_ordnance()
 	_round_weight()
 	_ram_kill()
+	OS.set_environment("VS_LAYER_SPLIT", "all")
+	LAYERS.reset()
+	_wave_two()
+	OS.set_environment("VS_LAYER_SPLIT", old)
+	LAYERS.reset()
 	print("PASS shared weapon layers" if failures == 0 else "FAIL shared weapon layers: %d" % failures)
 	quit(0 if failures == 0 else 1)

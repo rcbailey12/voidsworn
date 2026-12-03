@@ -9,7 +9,7 @@
 #     through fx/layers/book.gd at the contact, a little outside the skin, its +Y on the shield normal, so the arms run
 #     out along the skin from the contact and curl back as the bubble falls away. Torpedo and rockets: the big, slow tree
 #     (lw_shield_arc_torp); macro and every other round: lw_shield_arc_shell; gauss: a tight, fast one
-#     (lw_shield_arc_gauss) leaning along the slug's travel. The tree's hot root is the contact flare: it rides today's
+#     (lw_shield_arc_gauss) leaning along the slug's travel. The star fans out its own glass arc. The hot root is the flare: it rides today's
 #     booking (flash_at with the arc's own centre, size and life and today's pixel floor), soft when refused
 #     or under Reduce Flashing. Tinted with the contact colour from faction_looks.json (crisp white on the Directorate).
 #     Sized by the weight stand-in (R493) and kept inside the ripple's own cap on the bubble.
@@ -26,6 +26,7 @@ const FLAK := ["flak", "pflak", "gflak", "gsentry", "mflak", "spores", "guns"]
 # per look: ripple strength, spread (world, times k), life; the arc piece, its reach (share of the spread), its life,
 # how far it leans along the shot (gauss)
 const TORP := {"s": 2.2, "spread": 26.0, "life": 1.15, "kind": "lw_shield_arc_torp", "reach": 0.70, "alife": 0.78, "lean": 0.0, "lit": 0.606}
+const STAR := {"kind": "lw_shield_arc_star", "lit": 0.553}
 const SHELL := {"s": 1.4, "spread": 16.0, "life": 0.66, "kind": "lw_shield_arc_shell", "reach": 0.58, "alife": 0.60, "lean": 0.0, "lit": 0.462}
 const GAUSS := {"s": 1.8, "spread": 9.0, "life": 0.45, "kind": "lw_shield_arc_gauss", "reach": 0.95, "alife": 0.62, "lean": 0.55, "lit": 0.251}
 # "lit": the bake's widest lit extent as a share of its cell, measured on the committed atlas at full resolution: every
@@ -51,6 +52,8 @@ static func impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Ve
 	var n: Vector3 = tg["n"]
 	var core: Color = FXW._shield_contact_color(Tg)
 	var spec: Dictionary = TORP if torp else (GAUSS if lk == "gauss" else SHELL)
+	if lk == "star" and BOOK.has(STAR["kind"]):
+		spec = spec.merged(STAR, true)
 	var strength: float = float(spec["s"])
 	if not torp and lk != "gauss" and w <= 2:
 		strength = 1.0

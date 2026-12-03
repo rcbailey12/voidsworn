@@ -565,6 +565,10 @@ jobs 1690 (Wave 1A), 1691 (1B), 1692 (2A), 1693 (2B); the combat sound targets r
    pulse, the tendril an organic lash, and prism, star and nlance their own hull marks. salvo_check fails on any skipped volley.
 8. **Status shows on the board.** Acid leaves a light caustic mist while it burns, an ion lock flickers pale-blue arcs on the
    shield, and a hit on a shield quadrant under 25% strains and crackles. Healthy shields stay hidden at rest.
+9. **Layered ordnance (issue 2822).** With `VS_LAYER_SPLIT=all`, torpedoes and rockets keep their kit casings and leave
+   detached baked wakes. The Glasswright star loops its baked core and glints and uses its own wake, release, hull fracture
+   and shield arc. The baked flight layers use the round's carried weapon force on the shared curve. Torpedoes still fly flat
+   and cap the drawn accent at `min(pulse, 1.12)` for the small casemate (R503, R504). The switch stays off by default.
 
 Order: 1A now; 1B after the held PRs 1646, 1631 and 1666 merge; 2A and 2B after 1A and 1B. Sizes and timings above are starting
 points judged by eye (R187).
