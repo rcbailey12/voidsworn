@@ -205,7 +205,7 @@ float hs_disc_los_speed(float axial_impact, float r) {
 
 // Relative to the transverse ray at the same radius. Cap the shift for the game's HDR budget.
 float hs_disc_frequency_ratio(float los_speed, float strength) {
-	return 1.0 / (1.0 - clamp(los_speed * strength, -0.40, 0.18));
+	return 1.0 / (1.0 - clamp(los_speed * strength, -0.44, 0.32));
 }
 
 // Evaluate accretion disc emission and optical opacity at polar disc hit (r_hit, phi_hit).
@@ -237,22 +237,24 @@ void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
 		// Use the ray's footprint for mip selection. Screen derivatives are not valid inside
 		// divergent geodesic crossings and would produce seams at the wrapped azimuth.
 		float orbit = phi_s * (1.0 / 6.28318530718);
-		vec2 uv1 = vec2(orbit + log_r * 0.49, u * 1.03);
-		float footprint = pixel_footprint * 512.0 / (max(r_outer - r_in, 0.1) * max(1.0 - grazing, 0.38));
-		float mip = log2(max(footprint, 1e-4));
-		vec4 t1 = textureLod(hs_disc_tex, uv1, max(mip + 0.63, 0.0));
+		vec2 uv1 = vec2(orbit + log_r * 0.24, u);
+		// Convert the angular pixel to a texture footprint. Grazing crossings spread it
+		// over more of the disc, especially on the compressed lensed images.
+		float texels = float(textureSize(hs_disc_tex, 0).y);
+		float footprint = pixel_footprint * texels / (max(r_outer - r_in, 0.1) * max(1.0 - grazing, 0.20));
+		vec4 t1 = textureLod(hs_disc_tex, uv1, log2(max(footprint, 1.0)));
 		// Broad eddies bend the finer filaments across radii so they don't trace even rings.
 		vec2 warp = vec2(t1.g - 0.5, t1.g - t1.a);
-		vec2 uv2 = vec2(orbit * 2.0 + log_r * 0.96 + 0.31, u * 2.8 + 0.17) + warp * vec2(0.13, 0.60);
-		vec4 t2 = textureLod(hs_disc_tex, uv2, max(mip + 2.04, 0.0));
-		fil = mix(t1.r, t2.r, 0.72);
-		eddy = mix(t1.g, t2.g, 0.46);
+		vec2 uv2 = vec2(orbit + log_r * 0.37 + 0.31, u * 1.4 + 0.17) + warp * vec2(0.035, 0.075);
+		vec4 t2 = textureLod(hs_disc_tex, uv2, log2(max(footprint * 1.4, 1.0)));
+		fil = mix(t1.r, t2.r, 0.38);
+		eddy = mix(t1.g, t2.g, 0.30);
 		lane = smoothstep(0.22, 0.72, t1.b * (0.50 + t2.g * 0.40) + t2.b * 0.46);
 		micro = t2.a;
 		float braid = smoothstep(0.17, 0.76, t1.g * 0.46 + t2.a * 0.54);
-		fine_structure = mix(0.48, 1.0, braid);
+		fine_structure = mix(0.50, 1.16, braid);
 		// Soften the luminous inner edge at different radii in each eddy. The separate photon ring stays sharp.
-		radial_env = smoothstep(0.0, mix(0.07, 0.18, eddy), u) * outer_edge * outer_edge;
+		radial_env = smoothstep(0.0, mix(0.045, 0.105, eddy), u) * outer_edge * outer_edge;
 	} else {
 		float p1 = hs_n2(vec2(phi_s * 3.0 + log_r * 5.0, u * 6.0));
 		float p2 = hs_n2(vec2(phi_s * 6.0 - log_r * 4.0, u * 12.0 + 3.1));
@@ -265,6 +267,11 @@ void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
 	float streak = mix(0.85, 0.42 + 0.95 * fil + 0.30 * micro, turb_k);
 	float clump = mix(0.90, 0.55 + 0.72 * eddy, turb_k);
 	float dust_cut = 1.0 - lane * (0.48 * turb_k) * smoothstep(0.10, 0.45, u);
+	if (disc_quality >= 2) {
+		streak = mix(0.85, 0.34 + 1.18 * fil + 0.31 * micro, turb_k);
+		clump = mix(0.90, 0.50 + 0.87 * eddy, turb_k);
+		dust_cut = 1.0 - lane * (0.56 * turb_k) * smoothstep(0.025, 0.45, u);
+	}
 	float dens = radial_env * streak * clump * dust_cut;
 
 	// Blackbody temperature ramp with subtle hot filament highlight
@@ -286,18 +293,27 @@ void hs_eval_disc_sample(float r_hit, float r_in, float r_outer, float phi_hit,
 	c *= 1.0 + 0.42 * grazing * grazing;
 	if (disc_quality > 0) {
 		// Specific intensity scales as frequency cubed. Faster gas shifts toward the hot ivory end.
-		c = hs_doppler_tint(c * (shift * shift * shift), (shift - 1.0) * 3.0, 1.0);
+		c = hs_doppler_tint(c, (shift - 1.0) * 3.0, 1.0);
+		c = mix(c, vec3(1.0, 0.98, 0.93), smoothstep(1.08, 1.42, shift) * (1.0 - smoothstep(0.06, 0.48, u)));
+		c *= shift * shift * shift;
 	} else {
 		c = hs_apply_doppler(c, dop, hs_doppler);
 	}
-	// Compress only the highlight, preserving hue and the approaching limb.
-	float peak = max(c.r, max(c.g, c.b));
-	c *= min(1.0, 1.28 / max(peak, 1e-4));
 	// Stage 1 is cooler and paler so it reads as a distant dark eye with a pale ember rim
 	if (hs_stage == 1) {
 		c = mix(c, vec3(dot(c, vec3(0.3, 0.59, 0.11))) * vec3(1.04, 0.92, 0.80), 0.28);
 	}
 	emit_out = c * dens * hs_gain * fine_structure;
+	// A shoulder, not a hard ceiling. Grade the final emitted light so knot-to-knot
+	// contrast survives in the HDR core without blooming the whole limb.
+	if (disc_quality > 0) {
+		float excess = max(max(emit_out.r, max(emit_out.g, emit_out.b)) - 1.35, 0.0);
+		emit_out *= 1.0 / (1.0 + 0.37 * excess);
+	} else {
+		// Keep Low and the static cube on the previous light budget.
+		float peak = max(c.r, max(c.g, c.b));
+		emit_out *= min(1.0, 1.28 / max(peak, 1e-4));
+	}
 	alpha_out = clamp(dens * (1.35 + 0.65 * grazing), 0.0, 0.96);
 }
 
@@ -376,6 +392,8 @@ void hs_eval_geodesic(vec2 q, float theta_shadow, float spx, float disc_t,
 	vec2 b_vec = (q / max(theta_shadow, 1e-5)) * B_CRIT;
 	float b = length(b_vec);
 	float px_b = (spx / max(theta_shadow, 1e-5)) * B_CRIT;
+	// Near the critical ray, adjacent screen pixels separate faster on the disc.
+	float disc_px = px_b * (1.0 + 0.65 * (1.0 - smoothstep(0.0, 0.65, abs(b - B_CRIT))));
 	float dop_dir_x = b_vec.x / max(b, 1e-5);
 
 	// Disc geometry in Schwarzschild units (r_s = 1.0):
@@ -389,12 +407,12 @@ void hs_eval_geodesic(vec2 q, float theta_shadow, float spx, float disc_t,
 	vec3 vel = vec3(0.0, 0.0, 1.0);
 	float h2 = b * b;
 
-	// Tilted equatorial plane normal (tilted around +x so near side drops slightly and upper arch shines)
+	// The eye is at -z. This sign puts the near disc below centre like the analytic view.
 	float ct = cos(hs_tilt);
 	float st = sin(hs_tilt);
-	vec3 disc_n = vec3(0.0, ct, st);
+	vec3 disc_n = vec3(0.0, ct, -st);
 	vec3 disc_u = vec3(1.0, 0.0, 0.0);
-	vec3 disc_v = vec3(0.0, -st, ct);
+	vec3 disc_v = vec3(0.0, st, ct);
 	float axial_impact = b_vec.x * ct;
 
 	vec3 acc = vec3(0.0);
@@ -416,12 +434,14 @@ void hs_eval_geodesic(vec2 q, float theta_shadow, float spx, float disc_t,
 		float ds = clamp(r * 0.18, 0.09, 2.35);
 		// Exact Schwarzschild null geodesic acceleration: a = -1.5 * h^2 * pos / r^5
 		vec3 a0 = -1.5 * h2 * pos / (r2 * r2 * r);
-		vec3 vel_mid = normalize(vel + a0 * (0.5 * ds));
+		// Do not normalize derivatives of the affine ray coordinate. Doing so forces
+		// unit speed at periapsis, overbends marginal rays and leaves a gap by the ring.
+		vec3 vel_mid = vel + a0 * (0.5 * ds);
 		vec3 pos_next = pos + vel_mid * ds;
 		float r2_n = dot(pos_next, pos_next);
 		float r_n = sqrt(r2_n);
 		vec3 a1 = -1.5 * h2 * pos_next / max(r2_n * r2_n * r_n, 1e-4);
-		vec3 vel_next = normalize(vel + 0.5 * (a0 + a1) * ds);
+		vec3 vel_next = vel + 0.5 * (a0 + a1) * ds;
 
 		float y_curr = dot(pos_next, disc_n);
 		// Exact plane crossing test: detects front disc, upper lensed far-side arch, and lower secondary arch
@@ -434,10 +454,9 @@ void hs_eval_geodesic(vec2 q, float theta_shadow, float spx, float disc_t,
 				float v_h = dot(p_hit, disc_v);
 				float phi_h = atan(v_h, u_h);
 				float dop = hs_disc_los_speed(axial_impact, r_hit);
-				float graz = 1.0 - abs(dot(disc_n, vel_mid));
+				float graz = 1.0 - clamp(abs(dot(disc_n, vel_mid)) * inversesqrt(max(dot(vel_mid, vel_mid), 1e-5)), 0.0, 1.0);
 				vec3 de; float da;
-				hs_eval_disc_sample(r_hit, r_isco, r_disc_outer, phi_h, dop, graz, disc_t, hs_quality, px_b, de, da);
-				// Slightly sharpen secondary/lensed crossings (which pass over/under the hole)
+				hs_eval_disc_sample(r_hit, r_isco, r_disc_outer, phi_h, dop, graz, disc_t, hs_quality, disc_px, de, da);
 				acc += trans * de;
 				trans *= (1.0 - da);
 				if (p_hit.z < 0.0) {
@@ -451,22 +470,22 @@ void hs_eval_geodesic(vec2 q, float theta_shadow, float spx, float disc_t,
 		y_prev = y_curr;
 	}
 
-	// Crisp pixel-antialiased shadow boundary right at B_CRIT
-	float shadow_aa = smoothstep(B_CRIT - px_b * 1.1, B_CRIT + px_b * 0.9, b);
+	// A soft optical falloff at the rim, while the deep shadow stays opaque.
+	float shadow_width = max(px_b * 1.45, B_CRIT * 0.012);
+	float shadow_aa = smoothstep(B_CRIT - shadow_width, B_CRIT + shadow_width, b);
 	// Only the pixel-antialiased event horizon, not a discrete march result,
 	// can extinguish the background outside a disc crossing.
 	float bg_t = trans * shadow_aa;
 
 	// Razor-sharp viewport-pixel-antialiased photon ring hugging B_CRIT (behind the front equatorial disc!)
-	float rw_old = max(px_b * 1.15, B_CRIT * 0.011);
 	float rw = max(px_b * 0.90, B_CRIT * 0.0065);
-	float rh = max(px_b * 3.5, B_CRIT * 0.039);
-	float ring = hs_photon_ring_profile(b - B_CRIT * 1.008, rw, rh);
-	ring *= smoothstep(B_CRIT, B_CRIT + px_b * 0.38, b) * min(1.17, rw_old / max(rw, 1e-5));
+	float rh = max(px_b * 3.5, B_CRIT * 0.047);
+	float ring = hs_photon_ring_profile(b - B_CRIT * 1.013, rw, rh);
+	ring *= smoothstep(B_CRIT - 0.20 * rw, B_CRIT + 0.65 * rw, b);
 	float ring_dop = 0.75 + 0.66 * hs_doppler * dop_dir_x;
 	vec3 ring_col = mix(vec3(1.0, 0.87, 0.64), vec3(1.0, 0.97, 0.91), clamp(dop_dir_x * 0.5 + 0.5, 0.0, 1.0));
 	// Bloom discipline: tiny 1.5 px peak crosses glow threshold cleanly without screen wash
-	acc += ring_col * ring * hs_ring_peak * ring_dop * hs_gain * front_occlude;
+	acc += ring_col * ring * hs_ring_peak * ring_dop * hs_gain * front_occlude * 0.75;
 
 	// Clear the integration cutoff even where a grazing ray finds the last disc crossing.
 	float r_cone_norm = length(q) / hs_cone_extent();

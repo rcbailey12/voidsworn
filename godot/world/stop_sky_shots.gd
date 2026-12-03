@@ -28,6 +28,8 @@ var _capture_failed := false
 
 const RADIANCE_HOLD_FRAMES := 24
 const SPREAD_SEEDS := [2662, 2663, 2664]
+const STB_PINPOINT_MIN := 275
+const STB_PINPOINT_MAX := 525
 
 
 func _init() -> void:
@@ -415,10 +417,10 @@ func _part_heroes_4k() -> void:
 		if st == 3:
 			_save_shot(_crop_center(full, 1140, 1140), "hs3_corona_4k.png", true)
 
-	# All three exports use the same live P1 placement and veil. The 12-degree diagnostic FOV
-	# resolves the small spiral at 4K so the 512 export cannot hide behind screen downsampling.
+	# Double the old 12-degree diagnostic FOV with the wider P1. Keep the whole
+	# spiral and its dissolve inside the native crop, at the same pixels per arm.
 	var galaxy_dir: Vector3 = _battle_dome(b)["gal_world"]
-	var p1_pose := _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + galaxy_dir * 100.0, 12.0)
+	var p1_pose := _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + galaxy_dir * 100.0, 24.0)
 	for gres in [2048, 1024, 512]:
 		b.world.apply_sky_preview({"stage": 0, "companion": "P1", "galaxy_res": gres, "star_style": "STB",
 			"quality": quality, "gas_detail": true, "legacy_sun": false, "viewport_height": float(res.y)})
@@ -451,17 +453,30 @@ func _part_heroes_4k() -> void:
 		"gas_detail": false, "legacy_sun": false, "viewport_height": float(res.y)})
 	var mat: ShaderMaterial = b.world._sky_mat
 	var lamps: Variant = mat.get_shader_parameter("lamp")
+	var has_pano: Variant = mat.get_shader_parameter("has_pano")
+	var has_neb: Variant = mat.get_shader_parameter("has_neb")
+	var camera: Camera3D = b.cam
+	var cull_mask := camera.cull_mask
+	mat.set_shader_parameter("has_pano", 0.0)
 	mat.set_shader_parameter("has_neb", 0.0)
 	var dark_lamps := PackedVector4Array()
 	dark_lamps.resize(6)
 	mat.set_shader_parameter("lamp", dark_lamps)
-	b.world.visible = false
+	camera.cull_mask = 0
 	var iso_img := await _capture_img(10)
 	_assert_free_pose(b, ipose, "stars_isolated")
-	meta["stb_pinpoint_count_45deg"] = _count_star_pinpoints(iso_img)
-	b.world.visible = true
+	var pinpoints := _count_star_pinpoints(iso_img)
+	meta["stb_pinpoint_count_45deg"] = pinpoints
+	camera.cull_mask = cull_mask
 	mat.set_shader_parameter("lamp", lamps)
-	mat.set_shader_parameter("has_neb", 1.0)
+	mat.set_shader_parameter("has_pano", has_pano)
+	mat.set_shader_parameter("has_neb", has_neb)
+	if pinpoints < STB_PINPOINT_MIN or pinpoints > STB_PINPOINT_MAX:
+		printerr("r512_lookdev: isolated ST-B 45-degree count %d is outside %d..%d" % [
+			pinpoints, STB_PINPOINT_MIN, STB_PINPOINT_MAX])
+		_capture_failed = true
+		quit(1)
+		return
 
 	# 4. Gas detail layer before vs after at 4K (aimed at the main bank)
 	var feat_dir: Vector3 = _battle_dome(b)["bank_world"]

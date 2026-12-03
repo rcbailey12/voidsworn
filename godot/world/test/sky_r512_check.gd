@@ -482,7 +482,7 @@ func _check_shaders_and_assets() -> void:
 		"res://world/sky/p1_galaxy_2048.png": [Vector2i(2048, 1024), 10],
 		"res://world/sky/p1_galaxy_1024.png": [Vector2i(1024, 512), 9],
 		"res://world/sky/p1_galaxy_512.png": [Vector2i(512, 256), 8],
-		"res://world/sky/hs_disc_detail.png": [Vector2i(512, 512), 8],
+		"res://world/sky/hs_disc_detail.png": [Vector2i(1024, 1024), 10],
 	}
 	for path in expected_assets:
 		var exp_size: Vector2i = expected_assets[path][0]
@@ -587,9 +587,11 @@ func _check_world_preview() -> void:
 			"stage %d enables slow disc shear and High/Max geodesic quality" % stage)
 		_check(mat.get_shader_parameter("nebula_bank_dir") == lm["bank_dir"]
 			and mat.get_shader_parameter("gal_dir") == lm["gal_dir"]
-			and rad_to_deg(_pf(mat, "gal_half_w")) <= 4.40001 and _pf(mat, "gal_gain") >= 1.15
+			and rad_to_deg(_pf(mat, "gal_half_w")) >= SKY.GALAXY_WIDTH_MIN_DEG * 0.5 - 0.00001
+			and rad_to_deg(_pf(mat, "gal_half_w")) <= SKY.GALAXY_WIDTH_MAX_DEG * 0.5 + 0.00001
+			and _pf(mat, "gal_gain") >= 1.15
 			and _pf(mat, "gal_gain") <= 1.30,
-			"stage %d binds the seeded bank and P1 at its small width with restored gain" % stage)
+			"stage %d binds the seeded bank and doubled P1 width" % stage)
 		var bs: Dictionary = SKY.bake_view(w.setting)
 		bake_keys[BAKE.cache_key("sky|%d|%s|4096" % [int(w.setting["seed"]), w.setting["region"]], SKY.bake_code(),
 			{"seed": float(int(bs["seed"]) % 997) * 0.37, "c1": bs["c1"], "c2": bs["c2"], "c3": bs["c3"],
@@ -685,6 +687,7 @@ func _check_seeded_dome() -> void:
 	var yaw_matches := true
 	var within_bands := true
 	var projected_clear := true
+	var embedded := true
 	var previous := Vector3.ZERO
 	var diagonal := 2.0 * atan(tan(deg_to_rad(45.0) * 0.5) * Vector2(16.0 / 9.0, 1.0).length())
 	var shadow_sizes := [SKY.SUN_HERO_RADIUS_DEG, SKY.GALAXY_HERO_RADIUS_DEG, SKY.NEBULA_HERO_RADIUS_DEG]
@@ -703,20 +706,22 @@ func _check_seeded_dome() -> void:
 		var shader_gal := (turn * (p["gal_dir"] as Vector3)).normalized()
 		var gal_radius := maxf(float(p["gal_support"]), deg_to_rad(SKY.GALAXY_VEIL_RADIUS_DEG))
 		projected_clear = _projected_halos_clear(camera, shader_sun, shader_gal, hs_radius, gal_radius) and projected_clear
-		for i in dirs.size():
-			for j in range(i + 1, dirs.size()):
-				var sep := dirs[i].angle_to(dirs[j])
-				smallest = minf(sep, smallest)
-				within_bands = within_bands and sep > diagonal + deg_to_rad(shadow_sizes[i] + shadow_sizes[j])
+		for i in [1, 2]:
+			var sep := dirs[0].angle_to(dirs[i])
+			smallest = minf(sep, smallest)
+			within_bands = within_bands and sep > diagonal + deg_to_rad(shadow_sizes[0] + shadow_sizes[i])
+		var bank_offset := dirs[1].angle_to(dirs[2])
+		embedded = embedded and bank_offset > deg_to_rad(5.0) and bank_offset < deg_to_rad(SKY.NEBULA_HERO_RADIUS_DEG)
+		embedded = embedded and float(p["gal_support"]) <= deg_to_rad(SKY.GALAXY_HERO_RADIUS_DEG)
 		for hero in ["hs", "gal", "bank"]:
 			yaw_matches = yaw_matches and (turn * p[hero + "_dir"]).is_equal_approx(p[hero + "_world"])
-		within_bands = within_bands and dirs[0].y < dirs[1].y
 		within_bands = within_bands and dirs[0] != previous
 		previous = dirs[0]
 		distinct[roundi(rad_to_deg(atan2(previous.x, -previous.z)) / 5.0)] = true
 	_check(stable and yaw_matches, "300 battle seeds replay exactly in world and shader space")
 	_check(within_bands and smallest > deg_to_rad(101.0) and distinct.size() > 12,
-		"300 seeded domes vary without sharing a 45-degree 16:9 frame (closest centres %.1f deg)" % rad_to_deg(smallest))
+		"300 seeded domes vary and keep the Sun out of the P1 and bank frames (closest centres %.1f deg)" % rad_to_deg(smallest))
+	_check(embedded, "300 seeded P1 plates sit at the bank's edge and fit the full HUD guard radius")
 	_check(projected_clear, "300 seeded Sun and P1 pairs clear the 90-degree minimum and both projected halos")
 	var sun := Vector3.FORWARD
 	_check(not _projected_halos_clear(camera, sun, SKY._dir_from_az_el(89.9, 0.0), hs_radius, deg_to_rad(5.0))
@@ -766,20 +771,28 @@ func _check_capture_seed_poses(api, fixture: LayoutBattle) -> void:
 		var planet_dir: Vector3 = planet["dir"]
 		var planet_ang: float = planet["angle"]
 		fixture.world = {"_planet_pos": planet_dir * WORLD.DIST, "_planet_R": WORLD.DIST * sin(planet_ang)}
-		var sun: Vector3 = SKY.place_landmarks(seed, setting, yaw, planet_dir, planet_ang)["hs_world"]
-		for radius: float in [170.0, 26.0]:
+		var dome := SKY.place_landmarks(seed, setting, yaw, planet_dir, planet_ang)
+		var sun: Vector3 = dome["hs_world"]
+		for hero in [["Hollow Sun", "hs_world", SKY.SUN_HERO_RADIUS_DEG, 170.0],
+				["Hollow Sun", "hs_world", SKY.SUN_HERO_RADIUS_DEG, 26.0],
+				["P1", "gal_world", SKY.GALAXY_HERO_RADIUS_DEG, 170.0],
+				["P1", "gal_world", SKY.GALAXY_HERO_RADIUS_DEG, 26.0],
+				["gas bank", "bank_world", SKY.NEBULA_HERO_RADIUS_DEG, 170.0]]:
+			var dir: Vector3 = dome[hero[1]]
+			var hero_radius: float = hero[2]
+			var radius: float = hero[3]
 			var footprint := SHOTS._aim_preview_hero(fixture, radius, close_focus if radius == 26.0 and found_flagship else focus,
-				sun, SKY.SUN_HERO_RADIUS_DEG, false, outline)
+				dir, hero_radius, false, outline)
 			var chosen: Dictionary = fixture.cam.applied_pose()
 			for i in 18:
 				await process_frame
 			var pose: Dictionary = fixture.cam.applied_pose()
-			var current := SHOTS._hero_footprint(fixture.cam, sun, SKY.SUN_HERO_RADIUS_DEG)
+			var current := SHOTS._hero_footprint(fixture.cam, dir, hero_radius)
 			var receipt := SHOTS._pose_receipt(pose)
 			_check(footprint.has_area() and pose == chosen and SHOTS._player_pose(fixture.cam, pose)
 				and receipt["zoom"] == radius and SHOTS._battle_hud_clear(fixture, current)
-				and SHOTS._board_clear(fixture.cam, current, outline),
-				"capture seed %d Cam %d has a legal, HUD-clear Hollow Sun pose after settling: %s" % [seed, int(radius), receipt])
+				and (hero[0] == "gas bank" or SHOTS._board_clear(fixture.cam, current, outline)),
+				"capture seed %d Cam %d has a legal, HUD-clear %s pose after settling: %s" % [seed, int(radius), hero[0], receipt])
 		if seed == SHOTS.SPREAD_SEEDS[0]:
 			# With no moving ship plates the seed walk can pick a lower pitch than the live shot.
 			# Raise the same ray just enough that only the max-pitch candidate fits the viewport.
@@ -897,8 +910,8 @@ func _check_disc_beaming() -> void:
 	var slow_blue: float = ratio.execute([far_speed, strength])
 	var max_blue: float = ratio.execute([1.0, 1.0])
 	_check(is_equal_approx(neutral, 1.0) and red < 1.0 and 1.0 < slow_blue and slow_blue < blue
-		and pow(blue / red, 3.0) >= 2.0 and pow(max_blue, 3.0) < 1.9,
-		"HS3 approaching gas beams at least twice the receding intensity at matched radii, with a bounded highlight")
+		and pow(blue / red, 3.0) >= 2.5 and pow(max_blue, 3.0) > 3.0 and pow(max_blue, 3.0) < 3.3,
+		"HS3 approaching gas beams over 2.5x the receding intensity at matched radii, with room for a hot core")
 
 
 # Headless Godot cannot read sky pixels. Run the scalar/vector math from the actual shader field on the CPU,
@@ -1035,6 +1048,64 @@ func _check_capture_negatives() -> void:
 		"deliberately broken shader is rejected by _compiles()")
 
 
+func _star_cell_hash(cell: Vector3, seed: float) -> Vector3:
+	# Match sh33() and the shader's jittered centres.
+	var p := ((cell + Vector3.ONE * seed) * Vector3(0.1031, 0.103, 0.0973)).posmod(1.0)
+	p += Vector3.ONE * p.dot(Vector3(p.y, p.x, p.z) + Vector3.ONE * 33.33)
+	return ((Vector3(p.x, p.x, p.y) + Vector3(p.y, p.x, p.x)) * Vector3(p.z, p.y, p.x)).posmod(1.0)
+
+
+func _count_star_layer(scale: int, threshold: float, density: float, seed: float) -> int:
+	# Count candidate centres in a 45-degree 16:9 frustum aimed along the band.
+	# The eight-cell lookup reaches one grid unit per axis from a cell centre.
+	# Omit the last 0.05 where neighbourhood smoothstep has almost faded it out.
+	const CELL_REACH := 0.95
+	var shell_margin := sqrt(3.0) * CELL_REACH
+	var half_height := tan(deg_to_rad(22.5))
+	var half_width := half_height * 16.0 / 9.0
+	var max_x := ceili(scale * sin(atan(half_width))) + 1
+	var max_y := ceili(scale * sin(atan(half_height))) + 1
+	var total := 0
+	for y in range(-max_y, max_y):
+		for x in range(-max_x, max_x):
+			var xy2 := Vector2(x + 0.5, y + 0.5).length_squared()
+			var z_min := floori(-sqrt(maxf(0.0, pow(scale + shell_margin, 2) - xy2)) - 0.5)
+			var z_max := ceili(-sqrt(maxf(0.0, pow(scale - shell_margin, 2) - xy2)) - 0.5)
+			for z in range(z_min, z_max + 1):
+				var cell := Vector3(x, y, z)
+				var h := _star_cell_hash(cell, seed)
+				if h.x < threshold - density * 0.6:
+					continue
+				var centre := (cell + Vector3.ONE * 0.25 + Vector3(h.z, h.y, h.x) * 0.5).normalized()
+				if absf(centre.x) >= -centre.z * half_width or absf(centre.y) >= -centre.z * half_height:
+					continue
+				var edge := (centre * scale - cell - Vector3.ONE * 0.5).abs()
+				if maxf(edge.x, maxf(edge.y, edge.z)) >= CELL_REACH:
+					continue
+				var band_y := centre.y / 0.25
+				if h.x >= threshold - density * 0.6 * exp(-band_y * band_y):
+					total += 1
+	return total
+
+
+func _check_stb_star_budget() -> void:
+	var block := SKY.SKY_PREVIEW.get_slice("// Budget the actual star centres", 1).get_slice("} else", 0)
+	var pattern := RegEx.create_from_string("star_layer\\(d_sample, ([0-9.]+), ([0-9.]+), [0-9.]+, bd \\* ([0-9.]+)\\)")
+	var layers := pattern.search_all(block)
+	_check(layers.size() == 2 and block.count("star_layer(") == 2, "ST-B keeps two sparse star layers")
+	if layers.size() != 2:
+		return
+	var counts: Array[int] = []
+	for fixed_seed: float in [0.0, 6.15, 18.4, 148.76]:
+		var centres := 0
+		for layer in layers:
+			centres += _count_star_layer(int(float(layer.get_string(1))), float(layer.get_string(2)),
+				float(layer.get_string(3)), fixed_seed)
+		counts.append(centres)
+	_check(counts.min() >= 320 and counts.max() <= 480,
+		"ST-B shader puts about 400 star centres in a 45-degree band view (%s)" % str(counts))
+
+
 func _check_capture_pitch() -> void:
 	var camera := CAMERA_RIG.new()
 	root.add_child(camera)
@@ -1088,6 +1159,7 @@ func _run() -> void:
 	await _check_seeded_hud()
 	_check_lens_profile()
 	_check_disc_beaming()
+	_check_stb_star_budget()
 	_check_veil_periodicity()
 	_check_banding_1502()
 	_check_shaders_and_assets()

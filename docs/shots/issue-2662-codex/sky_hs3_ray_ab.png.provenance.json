@@ -1,0 +1,60 @@
+{
+  "source_commit": "fc94bbae3eb334fde26ba6444c04a01825d8724e",
+  "source_dirty": true,
+  "source_diff_sha256": "f04099d7993edcb797cddf16ff534afe19c1907f7c3114740136ecbe2fe852a3",
+  "source_dirty_files": {
+    "godot/tools/ci/godot_checks.txt": "8b48851375d3e0b707f5c61a2e639de7ce850335",
+    "godot/world/sky/gen_sky_assets.py": "b5f78707f3d78febac13db2be9273b48876a2260",
+    "godot/world/sky/hollow_sun_shader.gd": "71db7e2c2db5250186cc1342380ec5b52ca7142b",
+    "godot/world/sky/hs_disc_detail.png": "ecc61bfb9fed640952770034073902b75388aad9",
+    "godot/world/sky/p1_galaxy_1024.png": "c827d1b9b503242ea4f1c25402885cc110a45a9c",
+    "godot/world/sky/p1_galaxy_2048.png": "749d2724794a00f8990cfcefb606db99ff584bc1",
+    "godot/world/sky/p1_galaxy_512.png": "aa136b196275d256f5c24816535518f8d99febf6",
+    "godot/world/stop_sky_shots.gd": "0f608123f6ac48d85f3e9aa7521b0c4e905f75f0",
+    "godot/world/test/sky_r512_check.gd": "dbe42edeb048c655792aaa0da33f10e0893d3279",
+    "godot/world/world_sky.gd": "2a8d3782aed3a393d6d0f7406255db02db38f69b"
+  },
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "sky_hs3_ray_ab.png",
+  "date": "2026-12-03T13:24:55Z",
+  "sources": [
+    {
+      "source_commit": "fc94bbae3eb334fde26ba6444c04a01825d8724e",
+      "source_dirty": true,
+      "source_diff_sha256": "f04099d7993edcb797cddf16ff534afe19c1907f7c3114740136ecbe2fe852a3",
+      "source_dirty_files": {
+        "godot/tools/ci/godot_checks.txt": "8b48851375d3e0b707f5c61a2e639de7ce850335",
+        "godot/world/sky/gen_sky_assets.py": "b5f78707f3d78febac13db2be9273b48876a2260",
+        "godot/world/sky/hollow_sun_shader.gd": "71db7e2c2db5250186cc1342380ec5b52ca7142b",
+        "godot/world/sky/hs_disc_detail.png": "ecc61bfb9fed640952770034073902b75388aad9",
+        "godot/world/sky/p1_galaxy_1024.png": "c827d1b9b503242ea4f1c25402885cc110a45a9c",
+        "godot/world/sky/p1_galaxy_2048.png": "749d2724794a00f8990cfcefb606db99ff584bc1",
+        "godot/world/sky/p1_galaxy_512.png": "aa136b196275d256f5c24816535518f8d99febf6",
+        "godot/world/stop_sky_shots.gd": "0f608123f6ac48d85f3e9aa7521b0c4e905f75f0",
+        "godot/world/test/sky_r512_check.gd": "dbe42edeb048c655792aaa0da33f10e0893d3279",
+        "godot/world/world_sky.gd": "2a8d3782aed3a393d6d0f7406255db02db38f69b"
+      },
+      "stage": "sheet built"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    453,
+    282,
+    502
+  ],
+  "strip_size": [
+    282,
+    49
+  ],
+  "strip_sha256": [
+    "3a8c908bea48226f0deba434346326605cba9b03573582de5df16d7c1884a1c8"
+  ],
+  "stamp_template_sha256": "3a8c908bea48226f0deba434346326605cba9b03573582de5df16d7c1884a1c8",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARoAAAAxCAIAAACKzfGsAAAAp0lEQVR4nO3VMREAIBADwQcFUOLfKCau3BWQ7ibr3DdAYScrgJyg5J0gIyfIyAkycoKMnCAjJ8jICTJygoycICMnyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycICMnyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycICMnyMgJMnKCjJwgIyfIyAkycoKMnCAjJ8jICTJygoycICMnmMoHaJMAnFC3llQAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "751f673a4a1f35f9cd5648941cdea9218f49b9e938a9ce6dff5cfacc6f0c923a"
+}

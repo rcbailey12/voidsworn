@@ -3,14 +3,14 @@
 Synthesizes:
   1. A 4096 x 2048 linear float32 master of the P1 inclined grand-design spiral galaxy
      (Hubble M81 / NGC 4414 inspired: warm 4200K golden-ivory bulge, thin branching dark
-     dust lanes carving across the inner arms and lower bulge, luminous sapphire-silver
+     dust lanes carving across the inner arms and lower bulge, luminous pearl-silver
      outer spiral arms beaded with discrete pinpoint OB star clusters, sparse coral-rose
      H-II star-forming knots, and a silky exponential outer halo), exported with
      premultiplied sRGB + triangular dither + linear dust/core opacity alpha to:
        - p1_galaxy_2048.png (2048 x 1024, High/Max runtime candidate)
        - p1_galaxy_1024.png (1024 x 512, default/A-B candidate)
        - p1_galaxy_512.png  (512 x 256, old-export A/B reference)
-  2. A 512 x 512 seamless tileable linear RGBA8 polar accretion disc detail map
+  2. A 1024 x 1024 seamless tileable linear RGBA8 polar accretion disc detail map
      (hs_disc_detail.png) shared by the Hollow Sun sky shader:
        - R: fine azimuthally sheared plasma filaments
        - G: broad sheared turbulent eddies
@@ -157,7 +157,8 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
     # In the 2:1 plate this radial taper is elliptical. Start it inside the diffuse disc
     # so the outer light and opacity die away together before they reach a texture edge.
     frame_r = np.sqrt(frame_x * frame_x + frame_y * frame_y)
-    plate_fade = 1.0 - smoothstep(0.50, 0.92, frame_r)
+    soft_edge = np.maximum(frame_r - np.float32(0.30), np.float32(0.0))
+    plate_fade = np.exp(-soft_edge * soft_edge * np.float32(5.0)) * (1.0 - smoothstep(0.62, 0.92, frame_r))
 
     # Diffuse stellar disc continuum + sweeping luminous spiral arms (higher arm-to-interarm contrast)
     disc_cont = np.exp(-rw * np.float32(3.35)) * np.float32(0.32) * (0.85 + 0.30 * n_clump)
@@ -170,8 +171,8 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
 
     # Razor-thin branching dark dust lanes hugging the INNER concave side of the bright arms
     # Sharp ridge profile so lanes slice cleanly WITHOUT muddying the bright blue arms!
-    dust_band2 = np.power(np.clip(0.5 + 0.5 * np.cos(phase2 + np.float32(0.52)), 0.0, 1.0), np.float32(7.0))
-    dust_band4 = np.power(np.clip(0.5 + 0.5 * np.cos(phase4 + np.float32(1.10)), 0.0, 1.0), np.float32(8.0))
+    dust_band2 = np.power(np.clip(0.5 + 0.5 * np.cos(phase2 + np.float32(0.52)), 0.0, 1.0), np.float32(13.0))
+    dust_band4 = np.power(np.clip(0.5 + 0.5 * np.cos(phase4 + np.float32(1.10)), 0.0, 1.0), np.float32(15.0))
     ridge_a = np.power(np.clip(1.0 - np.abs(n_dust_a * np.float32(2.0) - np.float32(1.0)), 0.0, 1.0), np.float32(3.2))
     ridge_b = np.power(np.clip(1.0 - np.abs(n_dust_b * np.float32(2.0) - np.float32(1.0)), 0.0, 1.0), np.float32(2.6))
     dust_veins = (ridge_a * np.float32(0.70) + ridge_b * np.float32(0.55)) * smoothstep(0.28, 0.72, n_clump)
@@ -182,20 +183,20 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
     tau_dust = dust_env * (
         (dust_band2 * np.float32(2.4) + dust_band4 * np.float32(0.9)) * (np.float32(0.35) + dust_veins * np.float32(1.35))
         * (np.float32(0.55) + np.float32(0.75) * near_side)
-        + near_side * np.exp(-np.power((rw - np.float32(0.20)) / np.float32(0.095), np.float32(2.0))) * ridge_a * np.float32(1.85)
+        + near_side * np.exp(-np.power((rw - np.float32(0.20)) / np.float32(0.065), np.float32(2.0))) * ridge_a * np.float32(1.65)
     )
 
     # Central bulge: warm 4200K golden-ivory Sersic core + soft exponential outer halo
     bulge_nuc = np.exp(-np.power(r_bulge / np.float32(0.032), np.float32(0.90))) * np.float32(1.75)
     bulge_mid = np.exp(-np.power(r_bulge / np.float32(0.120), np.float32(1.08))) * np.float32(0.76)
-    halo_soft = np.exp(-np.power(r_bulge / np.float32(0.30), np.float32(1.8))) * np.float32(0.085)
+    halo_soft = np.exp(-r_bulge / np.float32(0.22)) * np.float32(0.14)
 
     # Four-zone astrophysical colours (linear RGB)
     col_nucleus = np.array([1.00, 0.96, 0.87], dtype=np.float32)
     col_bulge = np.array([1.00, 0.84, 0.58], dtype=np.float32)
     col_inner_arm = np.array([0.92, 0.89, 0.83], dtype=np.float32)
-    col_outer_arm = np.array([0.40, 0.66, 1.00], dtype=np.float32)
-    col_halo = np.array([0.55, 0.67, 0.90], dtype=np.float32)
+    col_outer_arm = np.array([0.67, 0.71, 0.82], dtype=np.float32)
+    col_halo = np.array([0.65, 0.62, 0.72], dtype=np.float32)
 
     arm_blue = smoothstep(0.14, 0.54, rw)[..., None]
     arm_col = col_inner_arm * (1.0 - arm_blue) + col_outer_arm * arm_blue
@@ -253,14 +254,14 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
     stamp_knots(
         count=2200,
         prob_map=ob_prob,
-        col_a=np.array([0.58, 0.80, 1.00], dtype=np.float32),
+        col_a=np.array([0.71, 0.83, 0.98], dtype=np.float32),
         col_b=np.array([0.94, 0.97, 1.00], dtype=np.float32),
         r_min=1.3, r_max=4.2, lum_min=0.35, lum_max=1.30, seed_off=17,
     )
     stamp_knots(
         count=800,
         prob_map=ob_prob * smoothstep(0.18, 0.55, rw),
-        col_a=np.array([0.68, 0.86, 1.00], dtype=np.float32),
+        col_a=np.array([0.78, 0.88, 1.00], dtype=np.float32),
         col_b=np.array([1.00, 0.97, 0.92], dtype=np.float32),
         r_min=0.9, r_max=2.2, lum_min=0.55, lum_max=1.70, seed_off=29,
     )
@@ -306,35 +307,40 @@ def build_p1_galaxy(out_dir: Path, preview_path: Path | None = None) -> None:
 
 
 def build_hs_disc_detail(out_dir: Path) -> None:
-    """Author a 512 x 512 seamless polar accretion disc detail map (linear data RGBA8)."""
-    S = 512
+    """Author seamless polar detail, with long broken streaks along the orbital axis."""
+    S = 1024
     rng = np.random.default_rng(266202)
-    print("  [HS] generating 512x512 seamless sheared polar disc plasma map...")
+    print("  [HS] generating 1024x1024 warped polar disc plasma map...")
+    x = np.arange(S, dtype=np.float32)[None, :]
+    y = x.T
+    folds = tileable_fbm(S, S, 5, 7, 4, 0.51, rng)
+    curl = tileable_fbm(S, S, 9, 14, 4, 0.5, rng)
+    wx = x + np.float32(39) * (folds - 0.5)
+    wy = y + np.float32(35) * (folds - 0.5) + np.float32(14) * (curl - 0.5)
+    ix = np.floor(wx).astype(np.int32)
+    iy = np.floor(wy).astype(np.int32)
+    fx, fy = wx - ix, wy - iy
 
-    # Strongly azimuthally sheared (long streaks along U = horizontal, sharp radial variation along V = vertical)
-    f1 = tileable_fbm(S, S, 24, 2, 5, 0.56, rng)
-    f2 = tileable_fbm(S, S, 48, 4, 4, 0.54, rng)
-    ridge1 = 1.0 - np.abs(f1 * np.float32(2.0) - np.float32(1.0))
-    ridge2 = 1.0 - np.abs(f2 * np.float32(2.0) - np.float32(1.0))
-    chan_r = np.clip(np.power(ridge1, np.float32(2.0)) * np.float32(0.65) + np.power(ridge2, np.float32(2.2)) * np.float32(0.45), 0.0, 1.0)
+    def orbit_field(radial: int, azimuth: int, octaves: int) -> np.ndarray:
+        tex = tileable_fbm(S, S, radial, azimuth, octaves, 0.52, rng)
+        a = tex[iy % S, ix % S] * (1.0 - fx) + tex[iy % S, (ix + 1) % S] * fx
+        b = tex[(iy + 1) % S, ix % S] * (1.0 - fx) + tex[(iy + 1) % S, (ix + 1) % S] * fx
+        return (a * (1.0 - fy) + b * fy).astype(np.float32)
 
-    # G: broad sheared convective plasma waves
-    chan_g = tileable_fbm(S, S, 12, 2, 5, 0.56, rng)
-    chan_g = smoothstep(0.20, 0.84, chan_g)
-
-    # B: crisp dark sheared absorption / magnetic gap lanes
-    d1 = tileable_fbm(S, S, 18, 2, 5, 0.55, rng)
-    dridge = 1.0 - np.abs(d1 * np.float32(2.0) - np.float32(1.0))
-    chan_b = smoothstep(0.45, 0.94, np.power(dridge, np.float32(2.6)))
-
-    # A: fine high-frequency sheared micro-filaments for 4K close-ups
-    m1 = tileable_fbm(S, S, 96, 8, 4, 0.54, rng)
-    mridge = 1.0 - np.abs(m1 * np.float32(2.0) - np.float32(1.0))
-    chan_a = np.clip(np.power(mridge, np.float32(1.8)), 0.0, 1.0)
+    # Break the brightest strands into eddies at different radii and azimuths
+    # so no single bright or dark stripe circles the shadow.
+    chan_g = smoothstep(0.26, 0.74, orbit_field(13, 7, 5) * 0.70 + curl * 0.30)
+    strand = 1.0 - np.abs(2.0 * orbit_field(52, 9, 4) - 1.0)
+    f2 = smoothstep(0.26, 0.74, orbit_field(29, 8, 5))
+    chan_r = (0.30 * f2 + 0.70 * strand ** 4) * (0.36 + 0.64 * chan_g)
+    lane = orbit_field(25, 6, 5)
+    chan_b = smoothstep(0.48, 0.75, lane + 0.17 * (0.5 - curl))
+    mote = 1.0 - np.abs(2.0 * orbit_field(116, 22, 3) - 1.0)
+    chan_a = mote ** 3 * (0.30 + 0.70 * f2)
 
     rgba = np.stack([chan_r, chan_g, chan_b, chan_a], axis=-1)
     save_dithered_rgba8(rgba, out_dir / "hs_disc_detail.png", srgb_rgb=False, seed=5120)
-    print("  [HS] done: hs_disc_detail.png (512x512)")
+    print("  [HS] done: hs_disc_detail.png (1024x1024)")
 
 
 def main() -> None:
