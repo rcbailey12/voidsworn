@@ -47,10 +47,40 @@ function Assert-CodexGpuRefusal([string]$Lane, [string]$PcRoot) {
   }
   throw "tools_live does not refuse GPU work for lane $Lane. Refresh tools_live from main before starting this lane."
 }
+function Invoke-LockedRunnerWithRetry($start, $issue, $laneId, $root, [ref]$slotAttempt) {
+  $jobDir = Join-Path $start.WorkingDirectory "issue-$issue"
+  $statusPath = Join-Path $jobDir 'status.json'
+  for ($tryNumber = 1; $tryNumber -le 3; $tryNumber++) {
+    if ($tryNumber -gt 1 -and $env:PC_RUNNER_TEST -ne '1') { Wait-CodexLaneStart $laneId $root }
+    $launch = [guid]::NewGuid().ToString('N')
+    $start.EnvironmentVariables['PC_CODEX_LAUNCH_ID'] = $launch
+    $start.EnvironmentVariables['PC_CODEX_ATTEMPT'] = [string]$tryNumber
+    $number = if ($tryNumber -eq 1) { $env:CODEX_QUEUE_RUN } else { '' }
+    $result = Invoke-LockedRunner $start $issue $number
+    if (-not $result -or -not [IO.File]::Exists($statusPath)) { return $result }
+    $status = (Read $statusPath) | ConvertFrom-Json
+    if ($status.launch_id -cne $launch -or $status.status -ne 'failed' -or -not (Test-RetryKind $status.failure_kind)) { return $result }
+    if ($status.github.claimed) { Write-Host 'automatic retry stopped: GitHub claim release was not confirmed'; return $result }
+    if ($tryNumber -eq 3) { Write-Host "automatic retry limit reached: $($status.failure_kind)"; return $result }
+
+    # Release this attempt's warm slot before the next admission wait. Each retry gets its own receipt.
+    $previousSlot = $slotAttempt.Value
+    if ($previousSlot) {
+      if (Test-Path -LiteralPath (Join-Path $previousSlot 'slot.txt') -PathType Leaf) {
+        & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotrelease $previousSlot |
+          Tee-Object -FilePath (Join-Path $previousSlot 'release.txt') | Write-Host
+      }
+      $slotAttempt.Value = Join-Path $jobDir "slot-$([guid]::NewGuid().ToString('N'))"
+      $start.EnvironmentVariables['CODEX_SLOT_ATTEMPT'] = $slotAttempt.Value
+    }
+    Write-Host "requeued Codex issue #$issue after $($status.failure_kind) (retry $tryNumber of 2)"
+  }
+}
 $mode = $args[0]; $n = $args[1]; $repo = $args[2]; $out = $args[3]
 if ($mode -eq 'run') {
   if ($n -notmatch '^[1-9][0-9]*$') { Write-Host 'invalid job issue number; no agent started'; exit 14 }
   $lock = $null
+  $attempt = $null
   try {
     $repo = [IO.Path]::GetFullPath($repo).TrimEnd('\','/')
     . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
@@ -76,23 +106,7 @@ if ($mode -eq 'run') {
       Wait-CodexLaneStart $lane $pcRoot
       Assert-CodexGpuRefusal $lane $pcRoot
     }
-    $statusPath = Join-Path ([IO.Path]::GetDirectoryName($repo)) "issue-$n/status.json"
-    $result = 14
-    for ($attempt = 1; $attempt -le 3; $attempt++) {
-      if ($attempt -gt 1 -and $env:PC_RUNNER_TEST -ne '1') { Wait-CodexLaneStart $lane $pcRoot }
-      $launch = [guid]::NewGuid().ToString('N')
-      $start.EnvironmentVariables['PC_CODEX_LAUNCH_ID'] = $launch
-      $start.EnvironmentVariables['PC_CODEX_ATTEMPT'] = [string]$attempt
-      $number = if ($attempt -eq 1) { $env:CODEX_QUEUE_RUN } else { '' }
-      $result = Invoke-LockedRunner $start $n $number
-      if (-not $result -or -not [IO.File]::Exists($statusPath)) { break }
-      $status = (Read $statusPath) | ConvertFrom-Json
-      if ($status.launch_id -cne $launch -or $status.status -ne 'failed' -or -not (Test-RetryKind $status.failure_kind)) { break }
-      if ($status.github.claimed) { Write-Host 'automatic retry stopped: GitHub claim release was not confirmed'; break }
-      if ($attempt -eq 3) { Write-Host "automatic retry limit reached: $($status.failure_kind)"; break }
-      Write-Host "requeued Codex issue #$n after $($status.failure_kind) (retry $attempt of 2)"
-    }
-    exit $result
+    exit (Invoke-LockedRunnerWithRetry $start $n $lane $pcRoot ([ref]$attempt))
   } catch {
     if (-not $lock) { Write-Host "job refused: cannot take the Codex checkout lock (lane busy or lock unavailable); no agent started" }
     else { Write-Host "job stopped: could not run codex_issue.bat ($($_.Exception.Message))" }

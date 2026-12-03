@@ -119,7 +119,11 @@ exit /b %ERRORLEVEL%
         if (!fs.existsSync(path.join(queue, 'done/gpu-retry.bat')) ||
             !fs.existsSync(path.join(queue, 'failed/unverified.bat')) ||
             !fs.existsSync(path.join(queue, 'failed/retry-limit.bat'))) return false;
-        try { return /finished, exit 127/.test(read(path.join(queue, 'logs/retry-limit.bat.log'))); }
+        // Each batch is moved before its receipt is appended and the exclusive log handle closes.
+        try {
+          return [['gpu-retry', 0], ['unverified', 17], ['retry-limit', 127]].every(([name, code]) =>
+            read(path.join(queue, 'logs', name + '.bat.log')).includes(`finished, exit ${code};`));
+        }
         catch (error) { if (['EBUSY','EPERM'].includes(error.code)) return false; throw error; }
       }, 'watcher did not file results: ' + w.output, 45000);
       const status = name => JSON.parse(read(path.join(queue, 'logs', name + '.bat.status.json')));
