@@ -45,7 +45,7 @@ assert(source.includes("if ($gpuMode -eq 'solo' -and $env:PC_GPU_SOLO_MAX_S)"));
 for (const [runner, cap] of [['codex_issue', 'CODEX_CAP'], ['work_issue', 'WORK_CAP']]) {
   const bat = fs.readFileSync(path.join(pc, runner + '.bat'), 'utf8');
   assert(bat.includes(`if not defined ${cap} set "${cap}=21600"`));
-  assert(bat.includes('if not defined PC_GPU_WAIT_SECONDS set "PC_GPU_WAIT_SECONDS=1500"'));
+  assert(bat.includes('agent-wait') && bat.includes('set "PC_GPU_WAIT_SECONDS=%%W"'));
   assert(1500 < defaultStall * 60);
   for (const name of ['TMO_REPO', 'TMO_OUT', 'TMO_LOG']) {
     assert(bat.includes(`set "${name}=`), runner + ' must set ' + name);

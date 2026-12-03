@@ -49,7 +49,7 @@ and naming the commit it read; general sweeps go on issue 906 (RULEBOOK 2.7, R29
   Deliver to: <folder or files>
   Branch: <agent>/issue-<number>
   Base: <branch>
-  Effort (Codex): high | xhigh   or   Models (Muse): <set>
+  Effort (Codex): low | medium | high | xhigh   or   Models (Muse): <set>
   Tier: light | normal | heavy
   Done when: <the check that proves it, and what Ryan will see>
   ```
