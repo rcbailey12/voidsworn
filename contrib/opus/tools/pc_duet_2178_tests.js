@@ -763,8 +763,11 @@ $live = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
     assert.notEqual(failed.status, 0, 'a failed Startup write must not report success');
     assert(fs.existsSync(secondEntry), 'a failed install removed queue B\'s Startup entry before its replacement was written');
     fs.rmSync(mainEntry, { recursive: true, force: true });
-    assert.equal((source('watcher.bat').match(/^if exist watcher_b\.bat start "" \/min "%~dp0watcher_b\.bat"$/gim) || []).length, 1,
-      'the root watcher must start its sibling queue B watcher once');
+    const sibling = source('watcher.bat').split(/\r?\n/).filter(line => /^if exist watcher_b\.bat /i.test(line));
+    assert.equal(sibling.length, 1, 'the root watcher must start its sibling queue B watcher once');
+    // A plain start inherits the queue lock (fd 9); ShellExecute does not (Dec 3, watcher_b held the lock after a restart).
+    assert(/Start-Process -FilePath \$env:ComSpec/.test(sibling[0]) && sibling[0].includes("'\\watcher_b.bat'") && !/ start "" /.test(sibling[0]),
+      'the root watcher must start queue B through ShellExecute so it cannot inherit queue\\watcher.lock');
   });
   await test('F5 one-line Codex queue history', () => {
     const dir = dirs('queue history'), profile = path.join(dir, 'profile');
