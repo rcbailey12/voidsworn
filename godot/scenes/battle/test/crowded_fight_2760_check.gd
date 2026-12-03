@@ -359,7 +359,7 @@ func _capture_close(b, fixture: Dictionary, path: String) -> void:
 		img.resize(roundi(720.0 * img.get_width() / img.get_height()), 720, Image.INTERPOLATE_LANCZOS)
 		var file := out.path_join("2819_crowded_code_c%d.png" % int(distance))
 		var stage := "cloud direction check" if PICTURES.capture_is_direction_check() else "pre-merge capture"
-		if PICTURES.save_png(img, file, stage) != OK:
+		if preload("res://tools/picture_provenance.gd").save_png(img, file, stage) != OK:
 			_broken("could not stamp " + file)
 			return
 		print("Saved ", file)
