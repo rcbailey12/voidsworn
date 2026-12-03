@@ -18,7 +18,8 @@
       "channels": [
         "color",
         "flow",
-        "thickness"
+        "thickness",
+        "normal"
       ],
       "nonempty_frames": 16
     },

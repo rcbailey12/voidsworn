@@ -4,7 +4,7 @@ const SWITCH := preload("res://fx/fx_layers.gd")
 const DIR := "res://fx/atlases/death/chorus/"
 const MAPS := {
 	"tissue_tear": ["atlas", "flow", "thickness"],
-	"ichor_jet": ["atlas", "flow", "thickness"],
+	"ichor_jet": ["atlas", "flow", "thickness", "normal_map"],
 	"wound_lip": ["atlas", "normal_map", "roughness_map"],
 }
 const FILES := {"atlas": "color", "flow": "flow", "thickness": "thickness",
@@ -53,8 +53,10 @@ shader_type spatial;
 render_mode cull_disabled, depth_prepass_alpha, shadows_disabled;
 global uniform float scene_t;
 uniform sampler2D atlas : source_color, filter_linear, repeat_disable;
-#ifdef LIP
+#if defined(LIP) || defined(ICHOR)
 uniform sampler2D normal_map : hint_normal, filter_linear, repeat_disable;
+#endif
+#ifdef LIP
 uniform sampler2D roughness_map : filter_linear, repeat_disable;
 #else
 uniform sampler2D flow : filter_linear, repeat_disable;
@@ -79,6 +81,10 @@ void vertex() {
 		side = normalize(side);
 		VERTEX.yz = side * VERTEX.y;
 		NORMAL = vec3(0.0, -side.y, side.x);
+#ifdef ICHOR
+		TANGENT = vec3(1.0, 0.0, 0.0);
+		BINORMAL = vec3(0.0, side);
+#endif
 	}
 #endif
 	VERTEX += inverse(mat3(MODEL_MATRIX)) * velocity * age;
@@ -107,25 +113,34 @@ void fragment() {
 	ROUGHNESS = mix(texture(roughness_map, a).r, texture(roughness_map, b).r, sub);
 #endif
 	vec4 body = mix(texture(atlas, a), texture(atlas, b), sub);
+#ifdef ICHOR
+	if (scene_t < born || body.a < 0.008) { discard; }
+	NORMAL_MAP = mix(texture(normal_map, a).rgb, texture(normal_map, b).rgb, sub);
+	NORMAL_MAP_DEPTH = 0.85;
+	// Dark, thick cores and thinner amber edges. The baked key keeps the droplet readable
+	// off-axis, while the curved normals pick up specular light from the actual battle.
+	float thin = 1.0 - smoothstep(0.03, 0.7, depth);
+	float flight = smoothstep(0.32, 0.98, UV.x);
+	ALBEDO = pigment * mix(vec3(1.0), vec3(1.38, 1.06, 0.58), thin)
+		* mix(0.33, 1.14, body.r) * mix(1.0, 0.73, flight);
+	SPECULAR = mix(0.39, 0.58, thin);
+	ROUGHNESS = mix(0.22, 0.31, thin);
+	ALPHA = body.a * mix(0.57, 0.9, 1.0 - thin) * mix(1.0, 0.83, flight)
+		* (1.0 - smoothstep(0.40, 1.0, t));
+#else
 	if (scene_t < born || body.a < 0.055) { discard; }
 	// Keep baked texture contrast without multiplying a dark bake by a dark albedo.
 	float tone = sqrt(dot(body.rgb, vec3(0.2126, 0.7152, 0.0722)));
 	ALBEDO = pigment * mix(0.55, 1.16, tone);
-	METALLIC = 0.0;
 	SPECULAR = specular_level;
-	EMISSION = vec3(0.0);
 #ifdef LIP
 	ALPHA = body.a;
 #else
 	ALPHA = body.a * (1.0 - smoothstep(0.48, 1.0, t));
-#ifdef ICHOR
-	// The far drops catch less light than the thick, wet neck at the wound.
-	float thin = smoothstep(0.28, 0.95, UV.x);
-	ALBEDO *= mix(1.0, 0.66, thin);
-	SPECULAR *= mix(1.0, 0.44, thin);
-	ALPHA *= mix(1.0, 0.72, thin);
 #endif
 #endif
+	METALLIC = 0.0;
+	EMISSION = vec3(0.0);
 }
 """
 
@@ -243,11 +258,11 @@ static func draw(fx, part: String, asset: String, colour: Color, p: Vector3, axi
 	m.set_shader_parameter("velocity", velocity)
 	m.set_shader_parameter("first_frame", frames.x)
 	m.set_shader_parameter("last_frame", frames.y)
-	m.set_shader_parameter("surface_roughness", 0.21 if asset == "ichor_jet" else 0.37)
+	m.set_shader_parameter("surface_roughness", 0.37)
 	var mesh := QuadMesh.new()
 	mesh.size = size
 	# The moving bakes start at the left edge. The lip is centred on the wound contact.
-	mesh.center_offset.x = 0.0 if centered else size.x * 0.40
+	mesh.center_offset.x = 0.0 if centered else size.x * (0.44 if asset == "ichor_jet" else 0.40)
 	var node := _spawn(fx, part, asset, mesh, m, p, axis, up, at, life, velocity, parent)
 	if asset != "wound_lip":
 		node.extra_cull_margin += size.y * 0.5

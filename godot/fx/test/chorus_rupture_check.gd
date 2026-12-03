@@ -82,6 +82,9 @@ func _scan(node: Node, look: Dictionary, active := {}) -> void:
 				var slots: Array = RUPTURE.MAPS.get(asset, ["bone_map"])
 				if asset == "bone_chip":
 					_check(child.mesh is ArrayMesh, "bone uses textured Chorus kit geometry, not a card")
+				elif asset == "ichor_jet":
+					var size := (child.mesh as QuadMesh).size
+					_check(size.y >= 0.75 * size.x, part + " keeps the bake's rounded proportions")
 				for uniform in slots:
 					var broken := material.duplicate() as ShaderMaterial
 					broken.set_shader_parameter(uniform, null)
@@ -212,9 +215,27 @@ func _kill(cls: String, cause: String, tell: float, mode := "all") -> void:
 	await _close()
 
 
-func _check_jet_breakup(frame: Image) -> void:
+func _check_jet_art(frame: Image, normals: Image) -> void:
 	# Count readable islands, not single pixels from antialiased edges. The old strokes joined at the root.
 	const EDGE := 64
+	var darkest := 1.0
+	var lightest := 0.0
+	var low_normal := 1.0
+	var high_normal := 0.0
+	var soft_edges := 0
+	for y in frame.get_height():
+		for x in frame.get_width():
+			var colour := frame.get_pixel(x, y)
+			if colour.a >= 0.72:
+				darkest = minf(darkest, colour.r)
+				lightest = maxf(lightest, colour.r)
+				var facing := normals.get_pixel(x, y).g
+				low_normal = minf(low_normal, facing)
+				high_normal = maxf(high_normal, facing)
+			elif colour.a > 0.12 and colour.a < 0.5:
+				soft_edges += 1
+	_check(lightest - darkest > 0.25 and soft_edges > 8, "ichor has internal shade, a wet catchlight and soft edges")
+	_check(low_normal < 0.36 and high_normal > 0.64, "ichor normal bake curves in both directions for scene lighting")
 	frame.resize(EDGE, EDGE, Image.INTERPOLATE_BILINEAR)
 	var wet := {}
 	for y in EDGE:
@@ -227,15 +248,17 @@ func _check_jet_breakup(frame: Image) -> void:
 			continue
 		var pending: Array[Vector2i] = [start]
 		var area := 0
+		var bounds := Rect2i(start, Vector2i.ONE)
 		while not pending.is_empty():
 			var p: Vector2i = pending.pop_back()
 			area += 1
+			bounds = bounds.expand(p + Vector2i.ONE).expand(p)
 			for step in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
 				if wet.erase(p + step):
 					pending.append(p + step)
-		if area >= 3:
+		if area >= 3 and maxf(bounds.size.x, bounds.size.y) <= 2.8 * minf(bounds.size.x, bounds.size.y):
 			islands += 1
-	_check(islands >= 3, "ichor flight has a broken silhouette with separate drops (%d islands)" % islands)
+	_check(islands >= 3, "ichor flight has at least three separate, rounded drop silhouettes (%d)" % islands)
 	print("CHORUS_JET islands=", islands)
 
 
@@ -243,9 +266,10 @@ func _run() -> void:
 	var base := LOOK.of("chorus")
 	var style: Dictionary = base.death
 	_check(style.tissue[0] > 3.0 * style.tissue[1] and style.bone[0] > style.tissue[0]
-		and style.bone[2] > style.tissue[2] and style.ichor[1] > style.ichor[0] and style.ichor[0] > 4.0 * style.ichor[2]
+		and style.bone[2] > style.tissue[2] and style.ichor[0] < 0.28 and style.ichor[1] < 0.28
+		and absf(style.ichor[0] - style.ichor[1]) < 0.04 and style.ichor[1] > 2.5 * style.ichor[2]
 		and base.wound.interior_lift == base.interior.roles.organ,
-		"rupture pigment reads crimson, pale bone and yellow-green while the interior keeps its organ albedo")
+		"rupture pigment reads crimson, pale bone and muted olive-amber while the interior keeps its organ albedo")
 	var manifest: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(RUPTURE.DIR + "bake_manifest.json"))
 	_check(manifest.status in ["placeholder", "blender_bake"] and manifest.grid == 4 and manifest.frames == 16,
 		"atlas status is explicit and uses the 16-frame death layout")
@@ -259,19 +283,26 @@ func _run() -> void:
 			var rect := Rect2i(Vector2i(i % 4, i / 4) * tile, Vector2i.ONE * tile)
 			_check(image_data.get_region(rect).detect_alpha() == Image.ALPHA_BLEND, asset + " frame %d has alpha detail" % i)
 		if asset == "ichor_jet":
-			_check_jet_breakup(image_data.get_region(Rect2i(Vector2i(2, 1) * tile, Vector2i.ONE * tile)))
+			var flight := Rect2i(Vector2i(1, 2) * tile, Vector2i.ONE * tile)
+			var normals := load(RUPTURE.DIR + "ichor_jet_normal.png") as Texture2D
+			_check("normal" in manifest.assets.ichor_jet.channels, "ichor bake declares the curved normal sheet")
+			if normals != null:
+				_check_jet_art(image_data.get_region(flight), normals.get_image().get_region(flight))
+			else:
+				_check(false, "ichor normal atlas loads")
 	var solid := {"shield": 0, "hull": 9, "section": "mid"}
 	var heavy := {"shield": 0, "hull": 29, "section": "mid", "crit": true}
+	var heavy_parts := ["wound_lip", "ichor", "bone"]
 	for row in [["battery", "battery"], ["gsentry", "flak"], ["turbo", "battery"], ["nlance", "lance"],
 			["gauss", "gauss"], ["torp", "torp"], ["bioplasma", "bio"], ["tendril", "bio"]]:
 		var attacker := "chorus" if row[1] == "bio" else "voidsworn"
-		await _contact(row[0], row[1], attacker, "chorus", heavy, ["wound_lip", "tear", "tissue", "ichor", "bone"])
+		await _contact(row[0], row[1], attacker, "chorus", heavy, heavy_parts)
 	await _contact("", "", "voidsworn", "chorus", solid, ["wound_lip", "tissue", "ichor"])
 	await _contact("", "", "voidsworn", "chorus", {"shield": 0, "hull": 0, "armorFraction": 1.0}, ["tissue"])
 	await _contact("", "", "voidsworn", "chorus", {"shield": 5, "hull": 0, "breaking": true}, [])
 	await _contact("", "", "voidsworn", "chorus", {"shield": 4, "hull": 30, "killed": true, "breaking": true},
-		["wound_lip", "tear", "tissue", "ichor", "bone"], "all", "low")
-	await _contact("", "", "voidsworn", "chorus", heavy, ["wound_lip", "tear", "tissue", "ichor", "bone"], "core,debris,scorch")
+		heavy_parts, "all", "low")
+	await _contact("", "", "voidsworn", "chorus", heavy, heavy_parts, "core,debris,scorch")
 	await _contact("bioplasma", "bio", "chorus", "voidsworn", solid, [])
 	await _contact("", "", "voidsworn", "chorus", solid, [], "off")
 	for mode in ["sparks", "core,debris", "core,scorch", "debris,scorch"]:

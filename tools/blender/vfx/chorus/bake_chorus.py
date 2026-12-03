@@ -16,13 +16,14 @@ TILE = 512
 TAU = math.tau
 
 
-def tube(name, points, radius, channel, shade, rough, flow=(0.0, 0.0)):
+def tube(name, points, radius, channel, shade, rough, flow=(0.0, 0.0), liquid=False):
     """Lay out a tapered strip in the bake frame, with a real lit cross-section."""
     curve = bpy.data.curves.new(name, "CURVE")
     curve.dimensions = "3D"
     curve.resolution_u = 6
     curve.bevel_depth = radius
     curve.bevel_resolution = 3
+    curve.use_fill_caps = liquid
     spline = curve.splines.new("BEZIER")
     spline.bezier_points.add(len(points) - 1)
     for knot, (x, y, z, r) in zip(spline.bezier_points, points):
@@ -31,16 +32,34 @@ def tube(name, points, radius, channel, shade, rough, flow=(0.0, 0.0)):
         knot.handle_left_type = knot.handle_right_type = "AUTO"
     obj = bpy.data.objects.new(name, curve)
     bpy.context.collection.objects.link(obj)
-    obj.data.materials.append(surface(channel, shade, rough, radius, flow))
+    obj.data.materials.append(surface(channel, shade, rough, radius, flow, liquid))
 
 
-def surface(channel, shade, rough, radius, flow):
+def surface(channel, shade, rough, radius, flow, liquid=False):
     mat = bpy.data.materials.new(channel)
     mat.use_nodes = True
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
     nodes.clear()
     emit = nodes.new("ShaderNodeEmission")
     links.new(emit.outputs[0], nodes.new("ShaderNodeOutputMaterial").inputs["Surface"])
+
+    def positive_dot(direction):
+        dot = nodes.new("ShaderNodeVectorMath")
+        dot.operation = "DOT_PRODUCT"
+        links.new(nodes.new("ShaderNodeNewGeometry").outputs["Normal"], dot.inputs[0])
+        dot.inputs[1].default_value = direction
+        return scalar("MAXIMUM", dot.outputs["Value"], 0.0)
+
+    def scalar(op, first, second):
+        node = nodes.new("ShaderNodeMath")
+        node.operation = op
+        for value, slot in zip((first, second), node.inputs):
+            if isinstance(value, float):
+                slot.default_value = value
+            else:
+                links.new(value, slot)
+        return node.outputs[0]
+
     if channel == "normal":
         normal = nodes.new("ShaderNodeNewGeometry")
         encode = nodes.new("ShaderNodeVectorMath")
@@ -49,6 +68,13 @@ def surface(channel, shade, rough, radius, flow):
         encode.inputs[2].default_value = (0.5, 0.5, 0.5)
         links.new(normal.outputs["Normal"], encode.inputs[0])
         links.new(encode.outputs["Vector"], emit.inputs["Color"])
+    elif liquid and channel == "color":
+        key = scalar("MULTIPLY", positive_dot((-0.43, 0.76, 0.48)), 0.51)
+        glint = scalar("MULTIPLY", scalar("POWER", positive_dot((-0.25, 0.44, 0.86)), 12.0), 0.27)
+        body = scalar("ADD", scalar("ADD", key, glint), 0.25)
+        links.new(body, emit.inputs["Color"])
+    elif liquid and channel == "thickness":
+        links.new(scalar("MULTIPLY", positive_dot((0.0, 0.0, 1.0)), radius * 8.0), emit.inputs["Color"])
     elif channel == "color":
         tex = nodes.new("ShaderNodeTexNoise")
         tex.inputs["Scale"].default_value = 18.0
@@ -95,9 +121,21 @@ def tissue_tear(t, channel):
 
 
 def ichor_jet(t, channel):
-    for name, points, shade, flow in ichor_shapes(t):
-        radius = max(p[3] for p in points)
-        tube(name, [(x, y, z, r / radius) for x, y, z, r in points], radius, channel, shade, 0.22, flow)
+    for name, points, flow in ichor_shapes(t):
+        if name == "neck":
+            radius = max(p[3] for p in points)
+            tube(name, [(x, y, z, r / radius) for x, y, z, r in points], radius, channel, 1.0, 0.22, flow, liquid=True)
+            continue
+        (x, y, z, radius), (end_x, end_y, _, _) = points
+        dx, dy = end_x - x, end_y - y
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16, location=(x, y, z))
+        obj = bpy.context.object
+        obj.name = name
+        obj.rotation_euler.z = math.atan2(dy, dx)
+        obj.scale = (math.hypot(dx, dy), radius, radius)
+        for polygon in obj.data.polygons:
+            polygon.use_smooth = True
+        obj.data.materials.append(surface(channel, 1.0, 0.22, radius, flow, liquid=True))
 
 
 def wound_lip(t, channel):
@@ -152,7 +190,7 @@ def run(scratch, out):
         for obj in list(scene.objects):
             if obj != scene.camera:
                 bpy.data.objects.remove(obj, do_unlink=True)
-        for bucket in (bpy.data.curves, bpy.data.materials):
+        for bucket in (bpy.data.curves, bpy.data.meshes, bpy.data.materials):
             for item in list(bucket):
                 if item.users == 0:
                     bucket.remove(item)

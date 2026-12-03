@@ -11,50 +11,46 @@ GRID = 4
 FRAMES = GRID ** 2
 CHANNELS = {
     "tissue_tear": ("color", "flow", "thickness"),
-    "ichor_jet": ("color", "flow", "thickness"),
+    "ichor_jet": ("color", "flow", "thickness", "normal"),
     "wound_lip": ("color", "normal", "roughness"),
 }
 
 
 def ichor_shapes(t):
-    """One authored take, in Blender camera space, for the bake and its provisional swatch."""
+    """Blender camera-space blocking, shared with the provisional swatch."""
     def point(u, side, z, radius):
-        return (-0.87 + 1.74 * u, 0.61 * u * u + side - 0.14, z, radius)
+        return (-0.87 + 1.74 * u, 0.33 * u * u + side - 0.05, z, radius)
 
-    # Pressure leaves a thick root and a thinning neck. The root pinches off early.
-    front = 1 - (1 - t) ** 2.4
-    start = 0.38 * (1 - (1 - max(0, (t - 0.20) / 0.80)) ** 2)
-    end = 0.17 + 0.24 * front
-    if end - start > 0.035:
+    # Hold a thick root for the first beat, then pull it into a short, pinched ligament.
+    if t < 0.34:
+        stretch = t / 0.34
+        start = 0.01 + 0.29 * stretch ** 2
+        end = 0.12 + 0.25 * stretch
         points = []
-        for i in range(7):
-            v = i / 6
-            radius = (0.112 - 0.076 * v) * (1 - 0.58 * t) * (1 + 0.20 * math.sin(v * 18 - 8 * t))
-            radius *= (1 - 0.83 * v ** 7) * (0.30 if i == 0 and t > 0.26 else 1)
-            points.append(point(start + (end - start) * v, 0.042 * math.sin(v * 5.4) * v, 0.0, radius))
-        yield "neck", points, 0.94, (0.021, -0.005)
+        for v, radius in [(0, 0.066), (0.22, 0.12), (0.50, 0.047), (0.72, 0.081), (1, 0.028)]:
+            points.append(point(start + (end - start) * v, 0.045 * v * v, 0, radius * (1 - 0.65 * stretch)))
+        yield "neck", points, (0.027, -0.007)
 
-    # Offset the release, travel, spread and volume of each packet. No constant-speed train.
-    for i, (born, reach, side, mass) in enumerate([
-        (-0.22, 0.98, 0.025, 0.067), (-0.13, 0.88, -0.28, 0.056),
-        (-0.02, 0.82, 0.33, 0.078), (0.05, 0.70, -0.37, 0.048),
-        (0.10, 0.64, 0.16, 0.067), (0.17, 0.58, -0.19, 0.052),
-        (0.21, 0.59, 0.43, 0.034), (0.24, 0.48, -0.41, 0.039),
+    # Three offset packets. The small drops start inside a packet, then peel away at different angles.
+    for i, (born, origin, reach, side, mass, elongation) in enumerate([
+        (-0.05, 0.035, 0.92, 0.07, 0.124, 1.74), (0.17, 0.27, 0.80, 0.27, 0.071, 1.30),
+        (0.23, 0.31, 0.92, -0.21, 0.061, 1.33),
+        (0.08, 0.035, 0.74, -0.09, 0.113, 1.56), (0.31, 0.29, 0.67, -0.28, 0.062, 1.37),
+        (0.19, 0.035, 0.57, 0.055, 0.095, 1.55), (0.37, 0.19, 0.56, 0.24, 0.058, 1.24),
     ]):
         age = (t - born) / (1 - born)
         if age <= 0:
             continue
-        advance = 1 - (1 - age) ** 2.5
-        u = 0.035 + (reach - 0.035) * advance
-        size = mass * min(1.0, 0.45 + age * 9) * (1 - age * 0.54)
-        half = size * (1.02 - 0.64 * age)
-        y = side * advance
-        z = 0.026 * (i % 3 - 1)
-        points = [point(u - half, y - side * half, z, size * 0.15),
-                  point(u - half * 0.24, y, z + size * 0.12, size),
-                  point(u + half, y + side * half, z, size * 0.09)]
-        step = (reach - 0.035) * 2.5 * (1 - age) ** 1.5 / ((FRAMES - 1) * (1 - born))
-        yield f"drop_{i}", points, 0.92 - 0.40 * u, (0.87 * step, -(1.22 * u + side) * step * 0.5)
+        advance = 1 - (1 - age) ** 2.2
+        u = origin + (reach - origin) * advance
+        size = mass * min(1.0, 0.42 + age * 10) * (1 - age * 0.41)
+        slope = (0.66 * u + side / (reach - origin)) / 1.74
+        angle = math.atan(slope)
+        half = size * (elongation - (elongation - 1) * age)
+        center = point(u, side * advance, 0.055 * (i % 3 - 1), size)
+        tip = (center[0] + half * math.cos(angle), center[1] + half * math.sin(angle), center[2], size)
+        step = (reach - origin) * 2.2 * (1 - age) ** 1.2 / ((FRAMES - 1) * (1 - born))
+        yield f"drop_{i}", [center, tip], (0.87 * step, -slope * 0.87 * step)
 
 
 def png(path, size, rgba):
@@ -90,7 +86,7 @@ def pack(out, tile, get_frame, status):
         if nonempty != FRAMES:
             raise ValueError(f"{asset}: {nonempty}/{FRAMES} nonempty colour frames")
         manifest["assets"][asset] = {"channels": list(channels), "nonempty_frames": nonempty}
-    (out / "bake_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (out / "bake_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 def placeholder(asset, channel, f, tile=64):
@@ -126,36 +122,59 @@ def placeholder(asset, channel, f, tile=64):
 
 
 def ichor_placeholder(channel, phase, tile):
-    # Project the bake's knots into a provisional colour, motion or thickness swatch.
-    empty = {"color": (0, 0, 0, 0), "flow": (128, 128, 128, 255), "thickness": (0, 0, 0, 255)}
+    # Project the bake blocking into provisional soft, curved surfaces until the Board bake.
+    empty = {"color": (0, 0, 0, 0), "flow": (128, 128, 128, 255), "thickness": (0, 0, 0, 255),
+             "normal": (128, 128, 255, 255)}
     pixels = bytearray(empty[channel] * (tile * tile))
-    cover = [-0.62] * (tile * tile)
     scale = tile / 2
-    for _, points, shade, flow in ichor_shapes(phase):
-        knots = [((x + 1) * scale - 0.5, (1 - y) * scale - 0.5, r * scale) for x, y, _, r in points]
-        for (ax, ay, ar), (bx, by, br) in zip(knots, knots[1:]):
+    cover = [-math.inf] * (tile * tile)
+    for name, points, flow in ichor_shapes(phase):
+        knots = [((x + 1) * scale - 0.5, (1 - y) * scale - 0.5, z * scale, r * scale) for x, y, z, r in points]
+        for (ax, ay, az, ar), (bx, by, bz, br) in zip(knots, knots[1:]):
             dx, dy = bx - ax, by - ay
-            pad = max(ar, br) + 1
+            length = math.hypot(dx, dy)
+            ex, ey = dx / length, dy / length
+            blob = name != "neck"
+            pad = max(ar, br, length if blob else 0) + 1
             for y in range(max(0, math.floor(min(ay, by) - pad)), min(tile, math.ceil(max(ay, by) + pad))):
                 for x in range(max(0, math.floor(min(ax, bx) - pad)), min(tile, math.ceil(max(ax, bx) + pad))):
-                    u = max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)))
-                    r = ar + u * (br - ar)
-                    distance = math.hypot(x - ax - dx * u, y - ay - dy * u)
-                    inside = r - distance
-                    at = y * tile + x
-                    if inside <= cover[at]:
+                    px, py = x - ax, y - ay
+                    if blob:
+                        along, across = (px * ex + py * ey) / length, (-px * ey + py * ex) / ar
+                        q = math.hypot(along, across)
+                        nx, ny = along * ar / length * ex - across * ey, along * ar / length * ey + across * ex
+                        r, z = ar, az
+                    else:
+                        u = max(0, min(1, (px * ex + py * ey) / length))
+                        r, z = ar + u * (br - ar), az + u * (bz - az)
+                        nx, ny = (px - dx * u) / r, (py - dy * u) / r
+                        q = math.hypot(nx, ny)
+                    alpha = max(0, min(1, 0.5 + (1 - q) * r / 1.45))
+                    if alpha == 0:
                         continue
-                    cover[at] = inside
-                    dome = math.sqrt(max(0, 1 - (distance / r) ** 2))
+                    dome = math.sqrt(max(0, 1 - q * q))
+                    depth = r * dome
+                    surface = z + depth - 2.0 * (1.0 - alpha)
+                    at = y * tile + x
+                    if surface <= cover[at]:
+                        continue
+                    cover[at] = surface
+                    norm = math.sqrt(nx * nx + ny * ny + dome * dome)
+                    nx, ny, nz = nx / norm, -ny / norm, dome / norm
                     if channel == "color":
-                        tone = round(255 * shade * (0.58 + 0.42 * dome))
-                        pixel = (tone, tone, tone, round(255 * min(1, 0.62 + inside)))
+                        # A broad side key and a tighter wet catchlight, also used in the Blender pass.
+                        key = max(0, -0.43 * nx + 0.76 * ny + 0.48 * nz)
+                        glint = max(0, -0.25 * nx + 0.44 * ny + 0.86 * nz) ** 12
+                        tone = round(255 * min(1, 0.25 + 0.51 * key + 0.27 * glint))
+                        pixel = (tone, tone, tone, round(255 * alpha))
                     elif channel == "flow":
                         rg = [round(max(0, min(255, 127.5 + 127.5 * v / (32 / 255)))) for v in flow]
                         pixel = (*rg, 128, 255)
+                    elif channel == "normal":
+                        pixel = tuple(round(255 * (0.5 + 0.5 * v)) for v in (nx, ny, nz)) + (255,)
                     else:
-                        depth = round(255 * min(1, r / scale * 14) * dome)
-                        pixel = (depth, depth, depth, 255)
+                        value = round(255 * min(1, depth / scale * 8))
+                        pixel = (value, value, value, 255)
                     pixels[at * 4:at * 4 + 4] = bytes(pixel)
     return pixels
 
