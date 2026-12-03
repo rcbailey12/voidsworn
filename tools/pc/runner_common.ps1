@@ -2344,8 +2344,11 @@ function Usage-Draft($branch, $commit = '') {
 }
 function Get-CodexEffort([string]$body) {
   $efforts = @((Get-PcFacts).codexEffort)
-  $lines = [regex]::Matches($body, '(?im)^[ \t]*Effort \(Codex\):[^\r\n]*')
-  if ($lines.Count -eq 1 -and $lines[0].Value -match '(?i)^\s*Effort \(Codex\):[ \t]*([a-z]+)(?=[ \t]|$)') {
+  # Older briefs can carry the effort in a parenthetical note on the Owner line.
+  $lines = [regex]::Matches($body, '(?im)^[ \t]*(?:Owner:[^\r\n]*?)?\bEffort \(Codex\):[^\r\n]*')
+  $pattern = '(?i)\bEffort \(Codex\):'
+  if ($lines.Count -eq 1 -and [regex]::Matches($lines[0].Value, $pattern).Count -eq 1 -and
+      $lines[0].Value -match ($pattern + '[ \t]*([a-z]+)(?=[ \t)]|$)')) {
     $effort = $Matches[1].ToLowerInvariant()
     if ($effort -in $efforts) { return $effort }
   }

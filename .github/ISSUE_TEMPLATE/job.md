@@ -11,5 +11,5 @@ Brief: <path to the brief, or "below">
 Deliver to: <folder or files>
 Branch: <agent>/issue-<number>
 Base: <branch>
-Effort (Codex): high | xhigh   or   Models (Muse): <set>
+Effort (Codex): low | medium | high | xhigh   or   Models (Muse): <set>
 Done when: <the check that proves it, and what Ryan will see>

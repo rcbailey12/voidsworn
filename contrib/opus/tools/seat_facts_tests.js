@@ -8,8 +8,8 @@
 //   D. a line in LOOP.md "The seats" holds a seat OFF or paused past a date, or a ruling or RULEBOOK expiry has passed;
 //   E. a FINDINGS row from R281 on says it overrides, replaces or supersedes R<n>, and R<n>'s status cell does
 //      not say SUPERSEDED (RULEBOOK 0.10). From R537 on, this also covers narrowing and qualified replacements;
-//   F. a branch prefix that auto_pr.yml opens PRs for is missing from RULEBOOK 2.4, or a seat label named in
-//      AGENTS.md is missing from the job template's Owner line;
+//   F. a workflow stops delegating push routing, a branch prefix is missing from RULEBOOK 2.4, or a seat label
+//      named in AGENTS.md is missing from the job template's Owner line;
 //   G. a live document's policy claim disagrees with facts.json.
 // A, B and the LOOP date check skip double-quoted text (Ryan's words are history, not a claim).
 // A and B do not scan LATEST files. Usage: node seat_facts_tests.js   (VS_ROOT=<repo> and VS_TODAY=YYYY-MM-DD optional)
@@ -157,11 +157,11 @@ function checkRulings(root, today) {
 
 function checkBoardShapes(root, facts) {
   const fails = [];
-  for (const [key, file] of Object.entries(WORKFLOWS)) {
+  for (const file of Object.values(WORKFLOWS)) {
     const yaml = readIf(root, file) || '';
-    const branchBlock = (/^    branches:[\t ]*\r?\n((?:^ {6,}(?:-|#)[^\n]*\n|^[\t ]*\r?\n)+)/m.exec(yaml) || [, ''])[1];
-    const actual = [...branchBlock.matchAll(/^      - ['"]([^'"]+)['"]/gm)].map(m => m[1]);
-    if (actual.join() !== facts.branches[key].join()) fails.push('F ' + file + ' push branch filters differ from ' + FACTS + ' branches.' + key);
+    if (!/^on:\r?\n  push:\r?\n    branches-ignore: \[main\][ \t]*(?:#[^\r\n]*)?\r?$/m.test(yaml)) {
+      fails.push('F ' + file + ' must leave branch routing to tools/ci/plan.js via the static push envelope');
+    }
   }
   const prefixes = [...new Set(facts.branches.checks.filter(glob => !glob.startsWith('!')).map(glob => glob.split('/')[0]))];
   const rulebook = readIf(root, RULEBOOK) || '';
@@ -194,6 +194,7 @@ function checkPolicy(root, facts) {
     ['gpu.agentWaitSeconds', /\bdefaults to (\d+) seconds in the agent runners\b/gi, facts.gpu.agentWaitSeconds, Number],
     ['gpu.maxWaitSeconds', /\b(\d+) (?:seconds in the shared ship runner|s for the GPU)\b|\bPC_GPU_WAIT_SECONDS=(\d+)\b/gi, facts.gpu.maxWaitSeconds, Number],
     ['lanes.waitForSolo', /\b([A-Z]) to ([A-Z]) also wait while a solo GPU bench\b/g, range(facts.lanes.waitForSolo), (a, b) => a + '-' + b],
+    ['lanes.defaultActive', /\bdefaults to (\d+) active jobs\b/gi, facts.lanes.defaultActive, Number],
     ['review.maxRounds', /\b(one|two|three|four|\d+) rounds at most\b/gi, facts.review.maxRounds, number],
     ['review.defaultCount', /\b(one|two|three|four|\d+) reviewers? per (?:PR|pull request)\b/gi, facts.review.defaultCount, number],
     ['review.codexAndDeepSeekCode', /(?:^|: )(.+?) for Codex and DeepSeek code\b/gi, facts.review.codexAndDeepSeekCode],
@@ -241,7 +242,7 @@ function plant(files) {
   return dir;
 }
 const BAT = 'if not defined CODEX_MODEL set "CODEX_MODEL=gpt-6.2-sol"\n';
-const AUTO = "on:\n  push:\n    branches:\n      - 'codex/issue-*'\n      - 'neon/issue-*'\n      - '!neon/issue-*-partial'\njobs: {}\n";
+const AUTO = "on:\n  push:\n    branches-ignore: [main]\njobs: {}\n";
 function fixture(bad, opts = {}) {
   const count = opts.count != null ? opts.count : (bad ? 30 : 10);
   const prefix = opts.unbulleted ? '' : '- ';

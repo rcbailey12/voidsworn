@@ -192,7 +192,7 @@ never deletes an upstream branch.
 The Board's Dec 2 dispatcher and waiters are in `tools/pc/queue_1202.ps1` and `tools/pc/queue_wait_1202.ps1`.
 When switching to the repo copy, stop the old Board dispatcher first. Start the new one from the verified tools_live version.
 It still reads `board\queue_1202.txt` and writes `board\lane_dispatch_1201.txt` under `Downloads\voidsworn_test`.
-It starts a job only with at least 10 GB of free RAM and runs up to four Codex lanes by default.
+It starts a job only with at least 8 GB of free RAM and defaults to 4 active jobs.
 Append one row per job in the form `<issue> <run> <model> [fast] [ab]`. Use `fast` only for a blocking job under
 RULEBOOK 2.7a. Use `ab` for work that needs lane A or B. The issue body supplies the effort (low, medium, high or xhigh)
 and the current-job brief. The queue run number does not have to match the brief heading. If a run number already has
