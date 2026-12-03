@@ -245,7 +245,7 @@ Git and atomic Godot saves replace a changed file only in the writing slot. A jo
 sets `OJ_LEAN_SLOT=0` and gives `OJ_PRIVATE_SLOT_REASON` so the head makes its protected paths private first.
 A new pin or fleet can still need temporary space during checkout or import. Keep the full disk guard.
 
-Defaults are 1 GiB RAM and 4 GiB VRAM per job (13 GiB RAM for a Trellis label, which took 12.3 GB on Dec 2). For direct `tmo.bat` calls set
+Defaults are 1 GiB RAM and 4 GiB VRAM per job (18 GiB RAM for a Trellis label, which took 12.3 GB on Dec 2 and 17.5 GB on Dec 3). For direct `tmo.bat` calls set
 `PC_GPU_RAM_GB` or `PC_GPU_VRAM_GB` to declare a different need. Without an explicit VRAM declaration, the legacy
 `PC_GPU_WEIGHT` multiplies the 4 GiB default (Blender defaults to 2). It does not use up multiple job places.
 On rollout, drain the current GPU jobs, refresh tools_live, then restart the PC root watcher from the new copy.

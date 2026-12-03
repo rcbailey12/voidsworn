@@ -50,7 +50,7 @@ async function main() {
   try {
     for (const d of ['logs', 'running', 'done', 'failed']) fs.mkdirSync(path.join(q, d), { recursive: true });
     assert.equal(queueSpec('@echo off\n', 'unmarked'), null);
-    assert.deepEqual(queueSpec('rem PC_GPU_QUEUE=shared', 'Trellis'), { mode: 'shared', needs: { ram: 13, vram: 4 } });
+    assert.deepEqual(queueSpec('rem PC_GPU_QUEUE=shared', 'Trellis'), { mode: 'shared', needs: { ram: 18, vram: 4 } });
     assert.deepEqual(queueSpec(' REM PC_GPU_QUEUE=shared 2.5 6', 'look'), { mode: 'shared', needs: { ram: 2.5, vram: 6 } });
     assert.throws(() => queueSpec('rem PC_GPU_QUEUE=auto', 'test'), /expected one/);
     assert.equal(modeFor('Godot.exe', '--script speed_test.gd'), 'solo');

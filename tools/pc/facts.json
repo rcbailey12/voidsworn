@@ -5,7 +5,7 @@
     "maxJobs": 4,
     "freeRamGiB": 8,
     "defaultRamGiB": 1,
-    "trellisRamGiB": 13,
+    "trellisRamGiB": 18,
     "defaultVramGiB": 4,
     "defaultDiskFloorGiB": 60,
     "warmSlotGiB": 12

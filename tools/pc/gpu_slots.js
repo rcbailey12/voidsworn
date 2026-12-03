@@ -16,7 +16,7 @@ function readPolicy() {
     if (error.code !== 'MODULE_NOT_FOUND') throw error;
     // A standalone watchdog or fixture may not have the policy file. Keep the
     // old two-job ceiling and the same resource floors until the bundle is installed.
-    return { maxJobs: 2, freeRamGiB: 8, defaultRamGiB: 1, trellisRamGiB: 13,
+    return { maxJobs: 2, freeRamGiB: 8, defaultRamGiB: 1, trellisRamGiB: 18,
       defaultVramGiB: 4, defaultDiskFloorGiB: 60, warmSlotGiB: 12 };
   }
 }
