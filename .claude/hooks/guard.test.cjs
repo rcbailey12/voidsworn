@@ -12,6 +12,9 @@ const work = path.join(temp, 'fixture');
 const remote = path.join(temp, 'origin.git');
 const root = path.resolve(__dirname, '../..');
 const session_id = path.basename(temp);
+const ruling = 'contrib/opus/findings/R1.md';
+const latest = 'contrib/opus/loop/2026-12-02T2140Z.md';
+const loop = 'contrib/opus/LOOP.md';
 // Main seat: no seat variable, as every cloud Opus thread (Board and workers) launches.
 const mainEnv = { ...process.env, CLAUDE_PROJECT_DIR: work };
 delete mainEnv.VOIDSWORN_CLAUDE_SEAT;
@@ -71,14 +74,16 @@ try {
   git('remote', 'add', 'origin', remote);
   write('README.md', 'fixture\n');
   write('.gitignore', 'godot/.godot/\n');
-  write('contrib/opus/LOOP.md', 'before\n');
-  write('contrib/opus/FINDINGS.md', 'before\n');
-  // Stand-ins read the same paths as the two real lints. The other standing rows run the real lints.
-  for (const [lint, log] of [['memory_lint_tests.js', 'FINDINGS.md'], ['doc_check_tests.js', 'LOOP.md']]) {
+  write(loop, 'before\n');
+  write(ruling, '| R1 | First ruling. |\n');
+  write(latest, '- LATEST First note.\n');
+  // Stand-ins exercise hook dispatch and exit handling. The standing rows run the real lints.
+  const lintInputs = [['memory_lint_tests.js', ruling], ['doc_check_tests.js', latest], ['seat_facts_tests.js', loop]];
+  for (const [lint, log] of lintInputs) {
     write('contrib/opus/tools/' + lint, `
       const fs = require('node:fs');
       const path = require('node:path');
-      const log = fs.readFileSync(path.join(process.env.VS_ROOT, 'contrib/opus', ${JSON.stringify(log)}), 'utf8');
+      const log = fs.readFileSync(path.join(process.env.VS_ROOT, ${JSON.stringify(log)}), 'utf8');
       if (log.includes('planted lint error')) {
         console.error('FAIL: planted lint error');
         process.exitCode = 1;
@@ -89,7 +94,8 @@ try {
   write('godot/tools/ci/load_all.gd', fs.readFileSync(path.join(root, 'godot/tools/ci/load_all.gd')));
   git('add', '.');
   git('commit', '-m', 'Seed isolated fixture');
-  git('push', 'origin', 'main');
+  git('--git-dir', remote, 'fetch', work, 'HEAD:refs/heads/main');
+  git('fetch', 'origin', 'main');
 
   const main = {};
   const fence = { env: fencedEnv };
@@ -224,8 +230,8 @@ try {
   console.log('PASS main guard: force, delete, mirror, unverifiable and direct API writes to main blocked; branch writes allowed');
 
   git('switch', '-q', 'main');
-  write('contrib/opus/LOOP.md', 'after\n');
-  write('contrib/opus/FINDINGS.md', 'after\n');
+  write(ruling, '| R1 | Updated ruling. |\n');
+  write(latest, '- LATEST Updated note.\n');
   git('add', 'contrib');
   git('commit', '-m', 'Change only both Board logs');
   permit(shell('git push origin main', main));
@@ -233,16 +239,25 @@ try {
   deny(shell('git push', main), /explicit remote/);
   permit(shell('cd ' + work + ' && git push origin main 2>&1', main));
   const goodLogTip = git('rev-parse', 'HEAD');
-  for (const log of ['FINDINGS.md', 'LOOP.md']) {
-    const file = 'contrib/opus/' + log;
+  for (const [lint, file] of lintInputs) {
     write(file, 'planted lint error\n');
     git('add', file);
     git('commit', '-m', 'Plant a Board log lint error');
-    permit(shell('git push origin main', main)); // F9 stays off until F6 and the LOOP roll land.
+    const blocked = shell('git push origin main', main);
+    deny(blocked, /FAIL: planted lint error/);
+    assert.ok(blocked.stderr.includes(lint));
     write(file, 'unstaged fix\n');
-    permit(shell('git push origin main', main));
+    deny(shell('git push origin main', main), /no tracked changes/);
     git('reset', '-q', '--hard', goodLogTip);
   }
+  write('contrib/opus/findings/R2.md', '| R2 | Uncommitted. |\n');
+  deny(shell('git push origin main', main), /untracked Board log/);
+  fs.unlinkSync(path.join(work, 'contrib/opus/findings/R2.md'));
+  write('contrib/opus/FINDINGS.md', 'Do not commit a generated index.\n');
+  git('add', 'contrib/opus/FINDINGS.md');
+  git('commit', '-m', 'Try a shared Findings edit');
+  deny(shell('git push origin main', main), /Each commit/);
+  git('reset', '-q', '--hard', goodLogTip);
   write('README.md', 'planted outside change\n');
   git('add', 'README.md');
   git('commit', '-m', 'Plant a disallowed change');
@@ -257,16 +272,15 @@ try {
   const boardWorktree = path.join(temp, 'board-worktree');
   git('worktree', 'add', '-b', 'board-log-fixture', boardWorktree, 'origin/main');
   assert.ok(fs.statSync(path.join(boardWorktree, '.git')).isFile());
-  for (const name of ['LOOP.md', 'FINDINGS.md']) {
-    const file = 'contrib/opus/' + name;
+  for (const file of [ruling, latest, loop]) {
     fs.appendFileSync(path.join(boardWorktree, file), 'Board worktree update\n');
     git('-C', boardWorktree, 'add', file);
-    git('-C', boardWorktree, 'commit', '-m', 'Update ' + name);
+    git('-C', boardWorktree, 'commit', '-m', 'Update ' + file);
     permit(shell('git push origin HEAD:refs/heads/main', { cwd: boardWorktree }));
-    git('-C', boardWorktree, 'push', 'origin', 'HEAD:refs/heads/main');
+    git('--git-dir', remote, 'fetch', boardWorktree, 'HEAD:refs/heads/main');
     assert.equal(git('-C', boardWorktree, 'rev-parse', 'HEAD'), git('--git-dir', remote, 'rev-parse', 'main'));
   }
-  console.log('PASS Board log push: LOOP.md and FINDINGS.md fast-forward to main allowed; any other change blocked even if reverted');
+  console.log('PASS Board log push: valid record tips allowed; broken, dirty or out-of-scope tips blocked');
 
   const dash = String.fromCharCode(0x2014);
   const warning = hook('PostToolUse', 'Edit', { new_string: 'one' + dash + 'two' });

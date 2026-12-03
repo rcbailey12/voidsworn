@@ -11,6 +11,7 @@ const SH := preload("res://fx/fx_shaders.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419 layer-split switch, off by default
 const POOLS := preload("res://fx/fx_pool.gd")
 const HULL := preload("res://fx/fx_hull.gd")
+const HT := preload("res://render/hull_table.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const WOUNDS := preload("res://fx/fx_wounds_flag.gd")
 const FLOOK_W := preload("res://fx/faction_look.gd")
@@ -291,7 +292,7 @@ static func setup_physics(fx) -> void:
 # ---------------------------------------------------------------- hull decorations
 
 static func atlas_band(length: float) -> String:
-	return "small" if length < 18.0 else ("cruiser" if length < 30.0 else "capital")
+	return HT.fx_band("", length)
 
 
 # Load once per FX session. No image decode or shader compilation on a death frame.
@@ -4082,7 +4083,7 @@ static func _core_gas_veil(fx, s, node_ref: WeakRef, local: Vector3, vel: Vector
 		return
 	var p: Vector3 = node.to_global(local)
 	var frame: Transform3D = node.global_transform * Transform3D(Basis.IDENTITY, -(node.get_meta("piece_cen", Vector3.ZERO) as Vector3))
-	var gas := flipbook(fx, p, Vector3.UP, s.hull.L * 0.7, "cool", 3.0, vel, 0.38, atlas_band(s.hull.L), null)
+	var gas := flipbook(fx, p, Vector3.UP, s.hull.L * 0.7, "cool", 3.0, vel, 0.38, s.hull.fx_band(), null)
 	gas.set_meta("spawn_frame", frame)
 	fx.record_spawn(s, p, false, frame)
 
@@ -5131,8 +5132,7 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 	# Main core flashes use the approved row. Issue 462: a cruiser or capital death uses its class's row
 	# (band_override), whatever its drawn length.
 	var staged: bool = px >= 70.0 and (src == null or not src.squadron)
-	var band := atlas_band(float(src.hull.L) if src != null else R / 0.16)
-	if src != null and not src.squadron: band = src.death_tier
+	var band: String = atlas_band(R / 0.16) if src == null else (src.hull.fx_band() if src.squadron else src.death_tier)
 	if band_override != "": band = band_override
 	var hero: bool = staged and (band == "capital" or (src != null and src.flagship))
 	var shrink := staged and band == "capital"
@@ -5178,12 +5178,13 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 			fx.light(p, fx.now, life, 5.4 if shrink else 9.0, light_col, 0, CORE_LIGHT_REACH[band], true)
 		return
 	# Only this booking can produce a bright baked flash or its event light.
+	var atlas: String = atlas_band(R / 0.16) if src == null else src.hull.fx_band(R / 0.16)
 	if allowed:
-		var flash := flipbook(fx, p, Vector3.UP, R * 3.0, "flash", 0.20, Vector3.ZERO, 6.0, atlas_band(R / 0.16), src)
+		var flash := flipbook(fx, p, Vector3.UP, R * 3.0, "flash", 0.20, Vector3.ZERO, 6.0, atlas, src)
 		(flash.material_override as ShaderMaterial).set_shader_parameter("min_pixels", px)
 		fx.light(p, fx.now, 0.12, 9.0, dcol(src, "light", Color(0.65, 0.75, 0.91)), 0, CORE_LIGHT_REACH[band])
 	elif not melting(src):
-		flipbook(fx, p, Vector3.UP, R * 2.8, "cool", 0.65, Vector3.ZERO, 0.5, atlas_band(R / 0.16), src)
+		flipbook(fx, p, Vector3.UP, R * 2.8, "cool", 0.65, Vector3.ZERO, 0.5, atlas, src)
 
 
 # A released section has its own cooling clock. Neighbouring sections remain
@@ -5537,7 +5538,8 @@ static func _release_section(fx, wreck: Dictionary, node: Node3D, vel: Vector3, 
 	# issue 1077 (prototype): Ryan on pass 5, no haze at the split: a strained big hull's pieces part without the cool puff
 	var capital: bool = src != null and src.death_tier == "capital"
 	if fx.quality != "low" and not capital and not (big and fx.death_story) and not melting(src):
-		flipbook(fx, node.to_global(node.get_meta("tear_site", Vector3.ZERO)), vel.normalized(), L * (0.35 if big else 0.5), "cool", 1.1, vel * 0.65, 0.4 if big else 0.7, atlas_band(L), src)
+		var band: String = atlas_band(L) if src == null else src.hull.fx_band(L)
+		flipbook(fx, node.to_global(node.get_meta("tear_site", Vector3.ZERO)), vel.normalized(), L * (0.35 if big else 0.5), "cool", 1.1, vel * 0.65, 0.4 if big else 0.7, band, src)
 	if not big and src != null and fx.quality != "low":
 		var p: Vector3 = node.to_global(node.get_meta("tear_site", Vector3.ZERO))
 		fx.spark(p, fx.now, 0.65, src.faction, 4.0, 0.05, 0.08, vel + fx.rdir() * L * 0.55, 0.8, 2.0, 8.0, fx.SparkRole.DEATH)

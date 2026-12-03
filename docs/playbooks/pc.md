@@ -56,7 +56,12 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   the slot is held. The ships step keeps its receipt with the slot as well as the attempt, so relaying an attempt does
   not erase the proof. The ships step then copies into the slot as below (its
   side files go to `<attempt>\<name>_ships_*.txt`), so a publish during a job changes nothing under it. A slot job has no
-  checkout of its own for the tail to remove. Codex lanes move onto the slots later, after a Windows log of two slot jobs.
+  checkout of its own for the tail to remove. Codex A and B lease these GPU slots for their checkout, while C to L keep
+  their code-only copies. Contrast pilots reuse the lane's live slot when run inside it, or lease a slot at the reviewed
+  pin when run separately. A contrast import requires a warm cache and has a 120-second ceiling. Ship jobs lease a slot
+  at the branch pin and keep its import cache on PASS unless C: is below the configured disk floor. A full ship job refuses
+  to start inside a warm Codex lane. Queue it separately so it can get its own slot. The ship job keeps a
+  checked install in its own output, so a later publish can lease a slot at the reviewed pin after the build slot is reused.
 - `ships`: built hulls from `build\godot`: `gen` whole with plain `/E`, no skip flags, so the source wins (its
   `manifest.json` is how the game finds the hulls, and the job fails without it), `assets\ships` with `/E /XC /XN /XO /XF
   manifest.json README.md a4_props.gd *.uid /XD test previews`; robocopy 8 or more fails; then any tracked file that
@@ -126,8 +131,7 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   folders and kept checkouts) holds the mirror writers' lock `repo-mirror.git.lock` from its last proof through the
   delete, so no lane's fetch or prune can drop a ref the proof read in between (issue 1396, Artoo on PR 1592). A lane
   fetch waits meanwhile; the janitor waits up to 10 minutes for the lock, then keeps the folder. Dry runs never take it.
-- Ship jobs (`ship_job.bat`): after a PASS the clone's Godot import cache `repo\godot\.godot` goes before the done line
-  (`opus_job_head.ps1 dropcache`); the clone stays because the publish installs with its tools. `publish_ship.bat`
+- Older ship job receipts may still have their own clone. For those receipts, `publish_ship.bat`
   removes the clone after a published PASS (`droprepo`: HEAD must be the published commit, every file in the job's
   `out` relayed per `out\\relay_receipt.txt`, which the Board writes when it relays out, or passes as `droprepo <job>
   <commit> <code> <branch> <tree folder>`, every local commit in the shared mirror or a merge of mirror commits, every tag or other non-branch ref in the mirror under the same name and object, no stash or staged change;
@@ -187,6 +191,14 @@ never deletes an upstream branch.
 
 On Dec 2 the Board dispatches Codex through `board\queue_1202.ps1`, which reads `board\queue_1202.txt` under `Downloads\voidsworn_test`. Each row is `<issue> <run> <model>`, with an optional final `fast` for a blocking job under RULEBOOK 2.7a. For example, `2621 2 gpt-6.2-sol fast` requests run 2 on Sol. The dispatcher picks a free lane and calls its `codex_issue.bat`. The issue body supplies the effort and brief.
 
+A and B still write logs to their board folders and take the existing lane lock there. Their agent works in the leased
+slot, which is held through local checks and publishing. A confirmed push is recorded in the local mirror before release.
+The existing slot rules keep unproven local work. Fresh look-bench copies check out only `godot`, `tools` and, on the tool
+side, `docs/shots/look_bench` for the baseline. The watcher refreshes its tools before claiming a queued job and sets
+`JW_NO_REFRESH=1` for that job, so its nested job wrapper uses those tools without a second refresh.
+
+The pilot, weapon and death bake launchers log a CPU-only Mantaflow sim and then a separate Cycles render. The render
+takes the GPU claim and reads the cache in that attempt's scratch directory. A missing or changed cache stops the render.
 **Check tier (R535, R536, issue 2755).** After Base and resume prep, Codex and Workhorse pass the validated issue
 body and the branch diff against the runner's fetched main to `tools/ci/tier_floor.js`. Both record the result in
 `effective_tier.txt`. A fresh checkout has no agent changes yet, so the brief uses the issue tier until there is
@@ -248,7 +260,7 @@ Before dispatching K or L, refresh `tools_live` for the same reason. If the
 Board publishes `board/live_lanes.txt`, list `board_k` and `board_l` before
 using those lanes so the janitor treats them as live.
 
-Every Codex lane waits before claiming an issue if free RAM is under 6 GB.
+Every Codex lane waits before claiming an issue if free RAM is under 8 GB (Ryan, Dec 2 2026 23:23 UTC, R539).
 G to L also wait while a solo GPU claim is active or pending. A lane that
 waits logs once and checks again every 60 seconds.
 
@@ -273,6 +285,10 @@ Nothing else is deleted (RULEBOOK 3.3, R326).
 The Board starts Neon in the `t3_neon` clone using T3 Code with the Antigravity provider (R428, issue 1847). Neon runs one review thread at a time and does not start builds or fixes (R527).
 
 If Gemini runs out of quota, the Board or an Opus review thread takes the review (R528). Muse stays on overall deep dives and audits.
+
+Post the verdict once, from the PC checkout, using `node tools/pc/review_verdict.js N SHA neon "MERGE" no-ryan-signoff NOTES_FILE` (R537). Use the full SHA you reviewed and a UTF-8 file in TEMP with the one-line summary and any findings. The helper adds the verdict line. The Board and Codex can use the same command with `board` or `codex` in place of `neon`.
+
+Use `hold-for-ryan` for any PR whose pictures or sounds need Ryan's sign-off, or if that is unclear. The helper posts only a comment for those PRs and for verdicts like `FIX FIRST`. For a ready PR into main from this repo, `MERGE` or `APPROVE` posts the verdict as a real GitHub approval and requests squash auto-merge at the reviewed SHA. GitHub waits for required checks. The Board can turn off auto-merge or request changes to hold a PR. Do not rerun the same verdict to re-enable a hold.
 
 The janitor can preview eligible Neon worktrees while T3 Code is open. Live worktree removal requires T3 Code to be closed.
 

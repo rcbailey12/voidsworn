@@ -3,19 +3,19 @@
 // A normal row in contrib/opus/tools/run_all_checks.js (the runner picks up every *_tests.js).
 // It reads repo text files only: no game, tool or document file is changed by it.
 //
-// Checks on every push (checks 1 to 3 and 5 can FAIL; check 4 is a report only):
+// Checks on bookkeeping pushes (checks 1 to 3 and 5 can FAIL; check 4 is a report only):
 //   1. every ruling id R<n> cited in docs/RULEBOOK.md, docs/playbooks/*.md, HANDOFF.md and
-//      AGENTS.md has a row in contrib/opus/FINDINGS.md;
+//      AGENTS.md has a file in contrib/opus/findings/;
 //   2. a citation of a row whose FINDINGS status column starts with SUPERSEDED is flagged
 //      unless the citing line itself says "supersed";
 //   3. no scanned file names a ruling range such as "R236 to R257" (the old HANDOFF trap:
 //      a range goes stale as soon as the next ruling lands);
 //   4. report only, never FAIL: HANDOFF section 0 line count (target about one page) and
-//      LOOP.md's number of LATEST lines (target 15 or fewer; main() FAILs past LOOP_HARD, 25).
+//      LATEST lines shown by LOOP.md and total notes kept in contrib/opus/loop/.
 //   5. every FINDINGS row from R281 on says where the ruling landed: "landed in <repo path>"
 //      naming a file that exists (docs/RULEBOOK.md, AGENTS.md, a playbook, contrib/opus/LOOP.md),
 //      or the words "one-off job decision" (issue 890, Ryan R291: global fixes). From R537 on,
-//      process rows also name an enforcer, a code issue or an expiry (issue 2789).
+//      process rules also name an enforcer, a code issue or an expiry (issue 2789).
 //
 // Each FAIL prints the file, line and id. A planted fixture pair under
 // contrib/opus/tools/fixtures/memory_lint/ (bad and good) proves checks 1 to 3 fire on a
@@ -31,12 +31,8 @@ const path = require('path');
 
 const ROOT = process.env.VS_ROOT || path.resolve(__dirname, '../../..');
 const FIXTURES = path.join(__dirname, 'fixtures', 'memory_lint');
-const FINDINGS = 'contrib/opus/FINDINGS.md';
+const { RULINGS, LATEST, LATEST_LIMIT, readRulings, readLatest, readLoopTemplate } = require('./board_logs');
 const HANDOFF_TARGET = 50; // "about one page" of markdown
-const LOOP_TARGET = 15;
-// Ways-of-working audit (Nov 25 2026): LOOP.md is read on every Board turn, so past this many LATEST lines the
-// lint FAILs. node contrib/opus/tools/loop_roll.js moves the older lines to contrib/opus/LOOP_LOG.md.
-const LOOP_HARD = 25;
 const LANDING_FROM = 281; // check 5 starts at R281 (issue 890)
 const PROCESS_FROM = 537;
 
@@ -72,24 +68,6 @@ function handoffSection0(text) {
   return next ? rest.slice(0, next.index) : rest;
 }
 
-// A ruling row is `| R<n> | ... |`. Its status column is the last cell. A row is superseded
-// only when that status cell itself starts with SUPERSEDED; a mention inside the decision
-// text (for example R5's "test scope superseded by R20") does not make the whole row dead.
-function parseFindings(text) {
-  const rows = new Map();
-  for (const line of text.split(/\r?\n/)) {
-    const m = /^\|\s*(R\d+)\s*\|/.exec(line);
-    if (!m) continue;
-    let cells = line.split('|');
-    cells.shift();
-    if (cells.length && cells[cells.length - 1].trim() === '') cells.pop();
-    cells = cells.map(c => c.trim());
-    const status = cells[cells.length - 1] || '';
-    rows.set(m[1], { status, superseded: /^SUPERSEDED\b/i.test(status) });
-  }
-  return rows;
-}
-
 function scanCitations(root, rows) {
   const fails = [];
   const cited = new Set();
@@ -112,7 +90,7 @@ function scanCitations(root, rows) {
           fails.push({
             check: 'missing', file, line: lineNo, id,
             key: 'missing|' + file + '|' + id,
-            message: file + ':' + lineNo + ' cites ' + id + ', which has no row in ' + FINDINGS,
+            message: file + ':' + lineNo + ' cites ' + id + ', which has no file at ' + RULINGS + '/' + id + '.md',
           });
           continue;
         }
@@ -169,29 +147,23 @@ function hasEnforcement(line) {
     .some(([, day]) => new Date(day + 'T00:00:00Z').toJSON()?.slice(0, 10) === day);
 }
 
-// Check 5: a row names where it landed, or says it was a one-off. New process rows need more than a landing.
-function scanLandings(root, findingsText) {
-  const { exists } = require('./sparse_check_inputs')(root);
+// Check 5: a row names where it landed, or says it was a one-off. New process rules need more than a landing.
+function scanLandings(root, rows, tip) {
+  const { exists } = require('./sparse_check_inputs')(root, tip);
   const fails = [];
   let checked = 0;
-  const lines = findingsText.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const m = /^\|\s*R(\d+)\s*\|/.exec(lines[i]);
-    if (!m) continue;
-    const number = Number(m[1]);
+  for (const { id, number, file, line } of rows) {
     if (number < LANDING_FROM) continue;
-    const id = 'R' + m[1];
-    const line = lines[i];
     checked++;
     const oneOff = /one-off job decision/i.test(line);
     const landed = /landed in ([^|]*)/i.exec(line);
     const paths = landed ? [...landed[1].matchAll(/[\w./-]+\.(?:md|js|ps1|bat|yml|gd|py|json)\b/g)].map(p => p[0]) : [];
-    // A row that lands a rule can also record a one-off pick. That does not exempt the rule.
+    // A ruling that also records a one-off pick still needs enforcement for the rule it lands.
     if (number >= PROCESS_FROM && (!oneOff || paths.length > 0) && !hasEnforcement(line)) {
       fails.push({
-        check: 'enforcement', file: FINDINGS, line: i + 1, id,
+        check: 'enforcement', file, line: 1, id,
         key: 'enforcement|' + id,
-        message: FINDINGS + ':' + (i + 1) + ' row ' + id
+        message: file + ':1: ' + id
           + ' names no process enforcer or expiry; add "Enforced by: <path or test>", "Code: #<issue>" or "Expires: yyyy-mm-dd" (issue 2789)',
       });
     }
@@ -200,16 +172,16 @@ function scanLandings(root, findingsText) {
       ? 'its "landed in" path (' + paths.join(', ') + ') is not a file in the repo'
       : 'it names no document it landed in';
     fails.push({
-      check: 'landing', file: FINDINGS, line: i + 1, id,
+      check: 'landing', file, line: 1, id,
       key: 'landing|' + id,
-      message: FINDINGS + ':' + (i + 1) + ' row ' + id + ': ' + why
+      message: file + ':1: ' + why
         + '; add "landed in <repo path>" or "one-off job decision" (issue 890)',
     });
   }
   return { fails, checked };
 }
 
-function buildReports(root) {
+function buildReports(root, latestCount) {
   const reports = [];
   const handoff = readIf(root, 'HANDOFF.md');
   const section = handoff === null ? '' : handoffSection0(handoff);
@@ -221,46 +193,38 @@ function buildReports(root) {
     ok: handoffLines <= HANDOFF_TARGET,
     text: 'HANDOFF section 0 holds ' + handoffLines + ' lines (target about ' + HANDOFF_TARGET + ', one page)',
   });
-  const loop = readIf(root, 'contrib/opus/LOOP.md');
-  const latest = loop === null
-    ? 0
-    : loop.split(/\r?\n/).filter(l => /^\s*(?:[-*]\s+)?LATEST\b/i.test(l)).length;
+  const shown = Math.min(latestCount, LATEST_LIMIT);
   reports.push({
     name: 'loop-latest',
-    value: latest,
-    target: LOOP_TARGET,
-    ok: latest <= LOOP_TARGET,
-    text: 'LOOP.md holds ' + latest + ' LATEST lines (target ' + LOOP_TARGET + ' or fewer)',
+    value: shown,
+    total: latestCount,
+    text: 'LOOP.md view shows ' + shown + ' of ' + latestCount + ' LATEST lines',
   });
   return reports;
 }
 
 // Pure lint of one root. No baseline is applied here, so the fixtures see every hit.
-function lint(root) {
+function lint(root, tip) {
   const fails = [];
-  const findingsText = readIf(root, FINDINGS);
-  let rows = new Map();
-  if (findingsText === null) {
-    fails.push({
-      check: 'setup', file: FINDINGS, line: 0, id: '',
-      key: 'setup|findings', message: FINDINGS + ' is missing, so no citation can be checked',
-    });
-  } else {
-    rows = parseFindings(findingsText);
-    if (rows.size === 0) {
-      fails.push({
-        check: 'setup', file: FINDINGS, line: 0, id: '',
-        key: 'setup|findings-rows', message: FINDINGS + ' has no R ruling rows, so no citation can be checked',
-      });
-    }
-  }
+  const setup = (file, message) => fails.push({ check: 'setup', file, line: 0, id: '', key: 'setup|' + file, message });
+  let rulings = [];
+  let latestCount = 0;
+  try {
+    rulings = readRulings(root);
+    if (!rulings.length) setup(RULINGS, RULINGS + ' has no ruling files');
+  } catch (error) { setup(RULINGS, error.message); }
+  try {
+    readLoopTemplate(root);
+    latestCount = readLatest(root).length;
+  } catch (error) { setup(LATEST, error.message); }
+  const rows = new Map(rulings.map(row => [row.id, row]));
   if (docFiles(root).length === 0) {
     fails.push({
       check: 'setup', file: '(documents)', line: 0, id: '',
       key: 'setup|docs', message: 'no scanned documents were found; check docFiles()',
     });
   }
-  const landings = findingsText === null ? { fails: [], checked: 0 } : scanLandings(root, findingsText);
+  const landings = scanLandings(root, rulings, tip);
   for (const f of landings.fails) fails.push(f);
   const cites = scanCitations(root, rows);
   for (const f of cites.fails) fails.push(f);
@@ -270,7 +234,7 @@ function lint(root) {
     cited: cites.cited,
     rowCount: rows.size,
     landingRows: landings.checked,
-    reports: buildReports(root),
+    reports: buildReports(root, latestCount),
   };
 }
 
@@ -334,9 +298,9 @@ function runSelfTest() {
     !hasFail(good, 'landing'), 'the good fixture reported a landing failure');
 
   const enforcement = planted.fails.filter(f => f.check === 'enforcement').map(f => f.id).join(',');
-  assert('fixture check 5 rejects missing or invalid enforcement on new process rows',
+  assert('fixture check 5 rejects missing or invalid enforcement on new process rules',
     enforcement === 'R537,R538,R539', 'expected R537, R538 and R539, got "' + enforcement + '"');
-  assert('fixture check 5 accepts all three enforcement markers and leaves old and one-off rows alone',
+  assert('fixture check 5 accepts all three enforcement markers and leaves old and one-off rulings alone',
     !hasFail(good, 'enforcement'), 'the good fixture reported an enforcement failure');
 
   const plantedHandoff = planted.reports.find(r => r.name === 'handoff-section-0');
@@ -348,9 +312,9 @@ function runSelfTest() {
 
   const plantedLoop = planted.reports.find(r => r.name === 'loop-latest');
   const goodLoop = good.reports.find(r => r.name === 'loop-latest');
-  assert('fixture check 4 reports the LOOP LATEST count without failing',
-    plantedLoop && !plantedLoop.ok && goodLoop && goodLoop.ok,
-    'expected too many LATEST lines in the bad fixture and 15 or fewer in the good fixture');
+  assert('fixture check 4 counts bulleted and unbulleted LATEST files and bounds the view',
+    plantedLoop.total > LATEST_LIMIT && plantedLoop.value === LATEST_LIMIT && goodLoop.value === goodLoop.total,
+    'expected older LATEST entries to remain in the source but fall off the view');
 
   return { checks, bad };
 }
@@ -358,19 +322,13 @@ function runSelfTest() {
 function main() {
   const self = runSelfTest();
 
-  const result = lint(ROOT);
+  const result = lint(ROOT, process.env.VS_BOARD_TIP);
   const { known, unexpected, stale } = applyBaseline(result);
 
   for (const f of known) console.log('KNOWN ' + f.message);
   for (const r of result.reports) console.log('NOTE ' + r.text);
 
-  const loopNow = result.reports.find(r => r.name === 'loop-latest');
-  const loopOver = loopNow && loopNow.value > LOOP_HARD ? 1 : 0;
-  if (loopOver) {
-    console.log('FAIL LOOP.md holds ' + loopNow.value + ' LATEST lines (limit ' + LOOP_HARD
-      + '); run node contrib/opus/tools/loop_roll.js');
-  }
-  const problems = unexpected.length + stale.length + loopOver;
+  const problems = unexpected.length + stale.length;
   for (const f of unexpected) console.log('FAIL ' + f.message);
   for (const k of stale) {
     console.log('FAIL the baseline entry "' + k + '" no longer fires; take it off KNOWN_BASELINE');
@@ -387,15 +345,15 @@ function main() {
 
   const handoff = result.reports.find(r => r.name === 'handoff-section-0');
   const loop = result.reports.find(r => r.name === 'loop-latest');
-  console.log('PASS: ' + result.cited.size + ' cited ruling ids all have a ' + FINDINGS + ' row; '
+  console.log('PASS: ' + result.cited.size + ' cited ruling ids all have a file in ' + RULINGS + '; '
     + result.landingRows + ' rows from R' + LANDING_FROM + ' on name where they landed; '
     + known.length + ' known baseline item(s); ' + self.checks + ' fixture assertions pass; '
     + 'HANDOFF section 0 ' + handoff.value + ' lines (target about ' + handoff.target + '); '
-    + 'LOOP ' + loop.value + ' LATEST lines (target ' + loop.target + ' or fewer)');
+    + loop.text);
 }
 
 if (require.main === module) {
   main();
 }
 
-module.exports = { lint, applyBaseline, parseFindings, handoffSection0, docFiles, KNOWN_BASELINE };
+module.exports = { lint, applyBaseline, handoffSection0, docFiles, KNOWN_BASELINE };

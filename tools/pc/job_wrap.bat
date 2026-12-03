@@ -1,6 +1,6 @@
 @echo off
 rem Issue 1194: the shared step helper for PC job bats. Every step runs under the canonical watchdog (tools_live\<version>\pc
-rem \tmo.bat), a failed step stops the job unless it is marked optional, declared outputs must not be empty, and the job
+rem \tmo.bat), a failed step stops the job unless marked optional or continue, declared outputs must be fresh, and the job
 rem ends with "done PASS" or "done FAILED: <steps>" then "all done" in status.txt, done.txt says PASS or FAILED, and the
 rem exit code is non-zero after any failure.
 rem Use it from a job bat, after the job's own setlocal (the JW_ settings must not outlive the job):
@@ -11,8 +11,8 @@ rem   set "JW_STEP=import" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path
 rem   call "%JW%" end
 rem   exit /b %ERRORLEVEL%
 rem Before each run: JW_STEP names the step (required). JW_OPTIONAL=1: a failure is only noted. JW_CONTINUE=1: a failure
-rem fails the job, but later steps still run (independent checks). JW_EXPECT=<path>;<path>: each must be a non-empty file,
-rem or a folder holding a file, after the step. All four are cleared after every step, so none leaks into the next one.
+rem fails the job, but later steps still run (independent checks). JW_EXPECT=<path>;<path>: the watchdog requires each
+rem file, or a file in each named folder, to be fresh and nonempty. All four settings are cleared after every step.
 rem The GPU label becomes PC_GPU_ISSUE, so every claim the watchdog takes names its owner (PC_DOCTOR.bat shows it).
 rem Other commands:
 rem   copy <src> <dst> <log> [new]  robocopy /E; exit 8 or more fails the job; "new" never overwrites newer files.
@@ -143,17 +143,21 @@ if not defined JW_STEP (>> "%JW_ST%" echo FAILED: a step has no JW_STEP name)
 if not defined JW_STEP goto jw_run_fail
 >> "%JW_ST%" echo [%date% %time%] step %JW_NAME% start
 set "TMO_STEP=%JW_NAME%"
+set "TMO_EXPECT=%JW_EXPECT%"
+if defined JW_GODOT if /i "%~3"=="%JW_GODOT%" set "TMO_GODOT_PROOF=1"
+if "%TMO_GODOT_PROOF%"=="1" goto jw_run_proof
+if not defined TMO_EXPECT goto jw_run_start
+:jw_run_proof
+findstr /l /b /c:"# godot-proof-settings: 1 " "%JW_TOOLS%\run_timeout.ps1" > nul
+if errorlevel 1 (
+  >> "%JW_ST%" echo step %JW_NAME%: installed watchdog does not support proof settings
+  set "JW_RC=125"
+  goto jw_run_bad
+)
+:jw_run_start
 call "%JW_TOOLS%\tmo.bat" %JW_RAW:~4%
 set "JW_RC=%ERRORLEVEL%"
 if not "%JW_RC%"=="0" goto jw_run_bad
-if not defined JW_EXPECT goto jw_run_ok
-set "JW_EMPTY="
-for %%E in ("%JW_EXPECT:;=" "%") do call :jw_expect "%%~E"
-if not defined JW_EMPTY goto jw_run_ok
->> "%JW_ST%" echo step %JW_NAME%: empty or missing output %JW_EMPTY%
-set "JW_RC=3"
-goto jw_run_bad
-:jw_run_ok
 >> "%JW_ST%" echo [%date% %time%] step %JW_NAME% ok
 goto jw_run_out
 :jw_run_bad
@@ -168,19 +172,6 @@ if not defined JW_F set "JW_F=%JW_NAME%"
 if not "%JW_CONTINUE%"=="1" set "JW_S=1"
 :jw_run_out
 endlocal & set "JW_FAILED=%JW_F%" & set "JW_STOP=%JW_S%" & set "JW_STEP=" & set "JW_OPTIONAL=" & set "JW_CONTINUE=" & set "JW_EXPECT=" & exit /b %JW_RC%
-
-:jw_expect
-if "%~1"=="" exit /b 0
-if not exist "%~1" set "JW_EMPTY=%~1"
-if not exist "%~1" exit /b 0
-set "JW_ATTR=%~a1"
-if /i not "%JW_ATTR:~0,1%"=="d" goto jw_expect_file
-dir /b /s /a-d "%~1" 2> nul | findstr /r "." > nul
-if errorlevel 1 set "JW_EMPTY=%~1"
-exit /b 0
-:jw_expect_file
-if "%~z1"=="0" set "JW_EMPTY=%~1"
-exit /b 0
 
 rem ------------------------------------------------------------------ copy <src> <dst> <log> [new]
 :jw_copy

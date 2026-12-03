@@ -56,14 +56,14 @@ function node.exe {
 }
 function Start-Sleep { param([int]$Seconds) $script:sleeps += $Seconds }
 foreach ($lane in 'G','H','I','J','K','L') {
-  $script:ram = [Collections.Queue]::new(@(5GB, (6GB - 1), 6GB, 6GB, 6GB))
+  $script:ram = [Collections.Queue]::new(@(7GB, (8GB - 1), 8GB, 8GB, 8GB))
   $script:solo = [Collections.Queue]::new(@('busy','busy','clear'))
   $script:reads = @(); $script:sleeps = @()
   $messages = @(Wait-CodexLaneStart $lane $PSScriptRoot 6>&1)
-  Assert (($messages.Count -eq 1) -and ([string]$messages[0] -match "lane \${lane}: waiting.*need 6 GB")) 'hold must log once'
+  Assert (($messages.Count -eq 1) -and ([string]$messages[0] -match "lane \${lane}: waiting.*need 8 GB")) 'hold must log once'
   Assert (($script:sleeps -join ',') -eq '60,60,60,60') 'waits must use 60 seconds until both guards clear'
   Assert (($script:reads -join ',') -eq 'ram,ram,ram,solo,ram,solo,ram,solo') 'free RAM must be checked each time'
-  $script:ram = [Collections.Queue]::new(@(6GB, 6GB))
+  $script:ram = [Collections.Queue]::new(@(8GB, 8GB))
   $script:solo = [Collections.Queue]::new(@('busy','clear'))
   $script:sleeps = @()
   $messages = @(Wait-CodexLaneStart $lane $PSScriptRoot 6>&1)
@@ -71,17 +71,17 @@ foreach ($lane in 'G','H','I','J','K','L') {
   Assert (($script:sleeps -join ',') -eq '60') 'solo hold must recheck'
 }
 foreach ($lane in 'A','B','C','D','E','F') {
-  $script:ram = [Collections.Queue]::new(@(5GB, 6GB))
+  $script:ram = [Collections.Queue]::new(@(7GB, 8GB))
   $script:reads = @(); $script:sleeps = @()
   $null = Wait-CodexLaneStart $lane $PSScriptRoot 6>&1
   Assert (($script:reads -join ',') -eq 'ram,ram') 'existing lanes should wait for RAM only'
-  Assert (($script:sleeps -join ',') -eq '60') 'existing lane below 6 GB did not wait'
+  Assert (($script:sleeps -join ',') -eq '60') 'existing lane below 8 GB did not wait'
 }
 # Artoo, PR 2402: Ryan pauses while a launch waits for RAM. RAM then recovers, but no claim or start may follow.
 $pauseFlag = Join-Path $PSScriptRoot 'gpu_go.txt'
 function Start-Sleep { param([int]$Seconds) $script:sleeps += $Seconds; [IO.File]::WriteAllText($pauseFlag, "GPU not cleared: paused by the Board (fixture)") }
 foreach ($lane in 'A','G') {
-  $script:ram = [Collections.Queue]::new(@(5GB, 6GB, 6GB))
+  $script:ram = [Collections.Queue]::new(@(7GB, 8GB, 8GB))
   $script:solo = [Collections.Queue]::new(@('clear'))
   $script:reads = @(); $script:sleeps = @()
   $stopped = $false
@@ -89,7 +89,7 @@ foreach ($lane in 'A','G') {
   Assert $stopped "lane $lane started a pending launch during the PC pause"
   Assert (($script:reads -join ',') -eq 'ram') 'no RAM or GPU recheck after the pause'
   Assert (($script:sleeps -join ',') -eq '60') 'pause must stop the wait at the next pass'
-  $script:ram = [Collections.Queue]::new(@(6GB))
+  $script:ram = [Collections.Queue]::new(@(8GB))
   $script:reads = @()
   $stopped = $false
   try { $null = Wait-CodexLaneStart $lane $PSScriptRoot 6>&1 } catch { $stopped = $true }

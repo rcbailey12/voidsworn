@@ -919,15 +919,16 @@ Pass 'lanes C and D and Workhorse slots reuse sparse profiles, honor fixed field
 $slot = Join-Path $root 'continue/repo'
 Init 'continue-tip' 'work/issue-800'
 Shared @('checkout',$slot,$out,'work/issue-800','')
+$bodyFile = Join-Path $out 'issue_body.txt'; Put $bodyFile 'Base: main'
+Shared @('base',$slot,$out,$bodyFile)
 $log = [IO.File]::ReadAllText((Join-Path $out 'result.txt'))
 Assert ($log.Contains('continuing work/issue-800 from its earlier tip ${clean}')) "rerun starts from the earlier tip: $log"
 Assert ([IO.File]::ReadAllText((Join-Path $out 'base_commit.txt')).Trim() -eq '${clean}') 'base commit is the earlier tip'
 Assert ([IO.File]::ReadAllText((Join-Path $slot 'base.txt')) -eq "from base\n") 'the earlier run''s file is in the checkout'
-$parents = (& $script:git -C $slot rev-list --parents -n 1 HEAD) -split ' '
-Assert ($parents.Count -eq 3 -and $parents[1] -eq '${clean}' -and $parents[2] -eq '${main}') 'main is merged on top of the earlier tip'
+Assert ((& $script:git -C $slot rev-parse HEAD) -eq '${clean}') 'conflict-free Base: main did not move HEAD'
 $resume = [IO.File]::ReadAllText((Join-Path $out 'resume.txt'))
-Assert ($resume.Contains('Continued from the earlier tip of work/issue-800') -and $resume.Contains('merged origin/main')) "agent is told: $resume"
-Pass 'a rerun checks out the branch''s earlier tip and merges main on top'
+Assert ($resume.Contains('Continued from the earlier tip of work/issue-800') -and $resume.Contains('skipped the merge because there is no conflict')) "agent is told: $resume"
+Pass 'a conflict-free Base: main rerun starts on the earlier tip without a merge commit'
 # Base: main is already the pending merge. Prep must leave its index alone and put step one first.
 & $script:git -C $upstream update-ref refs/heads/work/issue-801 '${conflict}'
 $clashRepo = Join-Path $root 'continue-clash/repo'

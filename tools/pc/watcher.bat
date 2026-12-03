@@ -95,8 +95,12 @@ setlocal EnableDelayedExpansion
 endlocal
 set "JX=1"
 pushd build || goto file_result
+rem The watcher refreshed tools_live above. Do not fetch it again inside this queued job.
+setlocal
+set "JW_NO_REFRESH=1"
 "%ComSpec%" /d /c call "%~dp0queue\running\%J%" >> "%~dp0queue\logs\%J%.log" 2>&1
 set "JX=%ERRORLEVEL%"
+endlocal & set "JX=%JX%"
 popd
 :file_result
 cd /d "%~dp0"

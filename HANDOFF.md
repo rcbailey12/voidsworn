@@ -3,7 +3,7 @@
 ## 0. Start here (true at main b97f4280, Dec 2 2026 21:35 UTC; Board thread "Run the board Dec 2", handing off)
 
 **Read next, only what your job needs.** docs/RULEBOOK.md wins on rules (.claude/rules/ holds 3.5 to 9). LOOP.md "The
-seats". Rulings: search contrib/opus/FINDINGS.md for the R number; R536 is the newest row. Nothing under docs/archive/ is
+seats". Rulings: open the R-numbered file in contrib/opus/findings/. Nothing under docs/archive/ is
 followed. **Order of all open work and who owns what: contrib/opus/plans/backlog_path.md sections 0 and 0a (R498).**
 **Board:** one Opus thread merges (2.1), swaps at milestones or about 12 h (R480). One reviewer per PR, two rounds at most
 (R532); Muse does not review actual work (R528); Neon looks first at pictures and sounds when free, and Ryan's sign-off is
@@ -17,11 +17,10 @@ the roadmap (https://claude.ai/artifact/63mD7brsf5LFKYD1aoxBda). Full playtest a
 **Three runner lessons from Dec 2.**
 1. The PC runner reads ONLY the "## THIS IS THE JOB NOW" heading. Before queuing a chained run, promote it there and mark
    the old run "## Done"; a "NEXT: run N" section is never run. The queue skips a used run number silently: use a new one.
-2. Runs that die in the 90 s preflight ("codex timed out after 90 seconds", no agent) and PRs that open after the push's
-   60 s PR wait (All checks fails "No open PR was verified") are NOT fixed yet. Until then: requeue a preflight death
-   under a new run number, and dispatch checks.yml on the branch by hand. The fix is 2755 run 2 (queued, PR 2763 still
-   on run 1; Ryan agreed Dec 2 21:19 UTC); its workflow part comes back as PR-body text the Board applies separately.
-   Keep the manual dispatch until a late-opened PR goes green without it.
+2. Runs that die in the 90 s preflight now retry once by themselves (2755, PR 2763 merged Dec 2 at beb6d57c; live once
+   the PC refreshes its runner tools). A PR that opens after the push's checks started (All checks fails "No open PR
+   was verified") is rerun on its own by auto_pr.yml's late-pr job (Board PR, Dec 3). Keep dispatching checks.yml by
+   hand until one late-opened PR goes green without it, then close 2755.
 3. Local checks are now a quick smoke (2731, merged); GitHub runs the full suite. A job takes about 25 minutes.
 
 **Phase 0 (last checks, all on the PC GPU, in order):** contrast pilots 2569 (rendering; then one labelled picture per
@@ -44,7 +43,7 @@ use the PC GPU when it is free or the cloud would be too slow for that item; whe
 hours of heavy work) and an item is quick on cloud CPU (ship geometry, exports, checks, plain bakes), do it in a cloud
 thread. Pair light GPU jobs when memory allows; timing runs stay solo. No rented cloud GPU.
 
-**PC.** Ryan Dec 2 21:19 UTC: no RAM upgrade (32 GB; the queue waits under 8 GB free), and after the Dec 2 Codex reset
+**PC.** Ryan Dec 2 21:19 UTC: no RAM upgrade (32 GB). The PC free-RAM floor is a Board setting, not his ruling, and the scripts disagree today (queue and watcher 8 GB, ramp and runner 6 GB); one number waits on his pick, and after the Dec 2 Codex reset
 cut lane usage and keep the GPU queue full first. Disk about 100 GB free; the janitor aims for about 400 GB (R505).
 Defender skips Downloads\voidsworn_test. OneDrive, NZXT CAM, ChatGPT and Discord were closed Dec 2 to free memory
 (Desktop has ONEDRIVE_NZXT_ON.bat). Stopping processes or changing settings needs Ryan's own typed words. The new Board

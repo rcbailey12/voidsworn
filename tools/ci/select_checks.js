@@ -187,6 +187,7 @@ const NAMING_INPUTS = ['godot/', ...OLD_GAME_FILES, ...WORD_LISTS, 'contrib/opus
 // Issue 2731: keep bookkeeping checks on main and branches that change the live bookkeeping docs.
 const BOOKKEEPING_INPUTS = [
   'contrib/opus/FINDINGS.md', 'contrib/opus/LOOP.md', 'HANDOFF.md', 'AGENTS.md', 'CLAUDE.md',
+  'contrib/opus/findings/', 'contrib/opus/loop/', 'contrib/opus/tools/board_logs.js',
   'docs/RULEBOOK.md', '.claude/rules/',
 ];
 const ROW_GROUPS = [
@@ -265,7 +266,8 @@ function selfTest() {
     ['a handbook example', ['docs/examples/AGENTS.md'], false, [...skipDocs, ...bookkeeping]],
     ['a bookkeeping doc plus rules', ['HANDOFF.md', 'godot/rules/data/tables.json'], true, tools],
   ];
-  for (const p of ['contrib/opus/FINDINGS.md', 'contrib/opus/LOOP.md', 'HANDOFF.md', 'AGENTS.md', 'CLAUDE.md',
+  for (const p of ['contrib/opus/FINDINGS.md', 'contrib/opus/LOOP.md', 'contrib/opus/findings/R540.md',
+    'contrib/opus/loop/2026-12-03T0000Z.md', 'HANDOFF.md', 'AGENTS.md', 'CLAUDE.md',
     'docs/RULEBOOK.md', '.claude/rules/pc-harness.md']) cases.push([p, [p], false, skipDocs]);
   let bad = 0;
   for (const [what, paths, rules, skip] of cases) {
@@ -365,4 +367,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { select, skipReason, covers, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS, RULES_INPUTS, ROW_GROUPS };
+module.exports = { select, skipReason, covers, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS, RULES_INPUTS, ROW_GROUPS, BOOKKEEPING_INPUTS };
