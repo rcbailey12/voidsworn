@@ -87,7 +87,7 @@ async function main() {
   if (!base) await test('2791 GPU timeout requeues through the real watchdog, and unverified files as failed', async () => {
     await withWatchers('retry watchdog', false, async (dir, queue, launch) => {
       const tools = path.join(dir, 'build/tools/pc');
-      for (const file of ['tmo.bat','run_timeout.ps1','gpu_slots.js']) copy(tools, file);
+      for (const file of ['tmo.bat','run_timeout.ps1','gpu_slots.js','facts.json']) copy(tools, file);
       const blocked = dirs('retry blocked GPU'), clear = dirs('retry clear GPU');
       write(path.join(blocked, 'gpu_go.txt'), 'GPU not cleared');
       write(path.join(clear, 'gpu_go.txt'), 'GPU cleared');
