@@ -212,7 +212,7 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 # The leak stays attached to the pressured surface. Detached chips inherit the velocity of their own face.
 static func organic_jet(fx, look: Dictionary, p: Vector3, n: Vector3, T: float, reach: float, life: float,
 		part: String, parent: Node3D = null, width := 0.34) -> MeshInstance3D:
-	return RUPTURE.draw(fx, part, "ichor_jet", look.ichor, p, n, Vector3.UP,
+	return RUPTURE.draw(fx, part, "ichor_jet", look, p, n, Vector3.UP,
 		Vector2(reach, reach * width / 0.40), T, life, Vector3.ZERO, parent)
 
 
@@ -233,7 +233,8 @@ static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Ve
 		var aim := (n + along * 0.78 + Vector3.UP * 0.25).normalized()
 		var life := 0.68 if severity >= 2 else 0.42
 		var width := 0.42 if severity >= 2 else 0.34
-		if organic_jet(fx, look, p + n * size * 0.16, aim, T, size * 5.4, life, "ichor", null, width) != null:
+		var reach := size * (3.4 if heavy_hit else 5.4)
+		if organic_jet(fx, look, p + n * size * 0.16, aim, T, reach, life, "ichor", null, width) != null:
 			velocities.append([aim * speed * 0.4, life, look.ichor])
 	if severity >= 2:
 		parts.append("chitin")
@@ -252,7 +253,7 @@ static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Ve
 			if RUPTURE.chitin(fx, look.chitin, p, d, size * 1.6, born, life, inherited + vel) != null:
 				velocities.append([vel, life, look.chitin])
 			continue
-		var bit := RUPTURE.draw(fx, part, "tissue_tear", look.tissue, p + n * size * 0.10, d, Vector3.UP,
+		var bit := RUPTURE.draw(fx, part, "tissue_tear", look, p + n * size * 0.10, d, Vector3.UP,
 			Vector2(2.9, 1.0) * size, born, life, inherited + vel, null, Vector2(0, 9) if severity < 2 else Vector2(0, 15))
 		if bit != null:
 			velocities.append([vel, life, look[part]])

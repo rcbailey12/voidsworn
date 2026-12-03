@@ -2769,7 +2769,8 @@ func _hit_marks(look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3, s
 	return marks
 
 
-func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3, hatch_k := 1.0, dealt := -1.0) -> void:
+func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3, hatch_k := 1.0, dealt := -1.0,
+		heavy_rupture := false) -> void:
 	if squadron or weight <= 0 or dead or gone:
 		return
 	_mark_n += 1
@@ -2784,27 +2785,30 @@ func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3,
 		e.t0 = fx.now
 		e.sec = hull.section_of(e.c.x)
 		_place_mark(fx, e)
-	_v2_heavy_hole(fx, look, w, es)
+	_v2_heavy_hole(fx, look, w, es, heavy_rupture)
 	t_m = fx.pend("mark", t_m)
 	_dmg_request(fx)
 	fx.pend("dmg_request", t_m)
 
 
 # R416 5.1 (issue 1741, Wounds V2 on): a heavy hit (torpedo, lance, null lance, star, a gauss exit, or any weight 3+
-# weapon) on a section under 80% HP opens a real cutout where it struck, on an authored-interior hull only, at most
+# weapon) or a heavy layered Chorus rupture on a section under 80% HP opens a real cutout, on an authored hull only, at most
 # V2_HOLES_SHIP per ship and V2_HOLES_SEC per section counting the stage cutouts, clear of turrets and bay doors.
-func _v2_heavy_hole(fx, look: String, w: int, es: Array) -> void:
+func _v2_heavy_hole(fx, look: String, w: int, es: Array, heavy_rupture := false) -> void:
 	if not BREACH.v2_on() or fx.compat or not hull.authored or es.is_empty():
 		return
-	if not (look in ["torp", "lance", "nlance", "star", "gauss"] or w >= 3):
+	if not (heavy_rupture or look in ["torp", "lance", "nlance", "star", "gauss"] or w >= 3):
 		return
 	var at = es[0]
-	for e in es:
-		if e.style == BREACH.S_GAUSS_OUT:
-			at = e
-	if look == "gauss" and at.style != BREACH.S_GAUSS_OUT:
-		return
-	var sec: int = hull.section_of(at.c.x)
+	if not heavy_rupture:
+		for e in es:
+			if e.style == BREACH.S_GAUSS_OUT:
+				at = e
+		if look == "gauss" and at.style != BREACH.S_GAUSS_OUT:
+			return
+	var contact: Vector3 = at.hit_origin if heavy_rupture else at.c
+	var normal: Vector3 = at.hit_normal if heavy_rupture else at.n
+	var sec: int = hull.section_of(contact.x)
 	if section_fraction[sec] >= 0.8:
 		return
 	var all: Array = []
@@ -2814,9 +2818,9 @@ func _v2_heavy_hole(fx, look: String, w: int, es: Array) -> void:
 	if BREACH.count_holes(all) >= BREACH.V2_HOLES_SHIP or BREACH.count_holes(all, sec) >= BREACH.V2_HOLES_SEC:
 		return
 	var R: float = hull.L * float(BREACH.V2_HOLE_L[0]) * minf(at.grow, 1.0)
-	if not _clear_spot(at.c, R):
+	if not _clear_spot(contact, R):
 		return
-	var eh = BREACH.place_hole(hull, at.c, at.n, R, at.seed_v + 0.77, faction)
+	var eh = BREACH.place_hole(hull, contact, normal, R, at.seed_v + 0.77, faction)
 	if not eh.has_cut() or not _clear_spot(eh.c, eh.R):
 		return
 	eh.t0 = fx.now

@@ -2835,6 +2835,8 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 	var hull_damage := float(hd.get("hull", 0)) > 0.0
 	var glance := not shield_only and armor_glance(hd)
 	var organic := {} if shield_only else DEATH.rupture_palette(Tg)
+	var severity := WW.severity(hd, glance, bool(hd.get("fatal", false)))
+	var heavy_rupture := not organic.is_empty() and WW.has_heavy_contact(severity)
 	var breaking: bool = bool(tg.get("breaking", false))
 	if tg.has("through") and breaking:
 		# Let the shield failure read before the hull catches the rest of the shot.
@@ -2895,7 +2897,7 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 		# and makes Build F's single sealed trench with V2 off. Explicit mark overrides still win.
 		var wound_look: String = tg.get("mark_look", {"plasma_cannon": "plasma", "gsentry": "gflak", "junk": "auto"}.get(lk, lk))
 		var dealt := float(hd["hull"])
-		fx.later(T, func l_mark() -> void: Tg.add_mark(fx, wound_look, w, lp0, ln0, ld, 1.0, dealt))
+		fx.later(T, func l_mark() -> void: Tg.add_mark(fx, wound_look, w, lp0, ln0, ld, 1.0, dealt, heavy_rupture))
 		if organic.is_empty() and not Tg.squadron and Tg.weight > 0:
 			var vent_col: Color = Tg.acid_colour() if bio else _penetration_tint(Tg, wound_look, col)
 			_penetration_vent(fx, Tg, lp0, ln0, T + HIT_VENT_DELAY, k * Tg.hit_mark_growth(dealt), vent_col,
@@ -2903,7 +2905,6 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 	var matter_k: float = k * sqrt(float(tg.get("gk", 1.0)))
 	if not organic.is_empty():
 		if hull_damage or glance or bool(hd.get("killed", false)):
-			var severity := WW.severity(hd, glance, bool(hd.get("fatal", false)))
 			var force := WW.fire(str(hd["weapon"])) if hd.has("weapon") else noted_force(fx)
 			_rupture_hit(fx, Tg, tg, T, dir, matter_k, lk, organic, severity, WW.hit(force, severity))
 			if torp:
@@ -2952,7 +2953,8 @@ static func _rupture_hit(fx, target, tg: Dictionary, at: float, dir: Vector3, k:
 	var local_dir := (axes * dir).normalized()
 	var L: float = target.hull.L
 	var size: float = minf(L * 0.12, (0.22 + 0.055 * sqrt(force)) * k)
-	if severity >= WW.Severity.HEAVY:
+	var heavy := WW.has_heavy_contact(severity)
+	if heavy:
 		# A heavy opening has a hull-relative floor. Weapon weight can still make it larger.
 		size = maxf(size, L * 0.050)
 	fx.later(at, func l_rupture_hit() -> void:
@@ -2966,7 +2968,7 @@ static func _rupture_hit(fx, target, tg: Dictionary, at: float, dir: Vector3, k:
 			target.set_meta("rupture_contact", {"p": local, "n": normal})
 		var scorch = LAYERS.mod("scorch")
 		if scorch != null and severity > WW.Severity.GRAZE:
-			var lip: MeshInstance3D = scorch.rupture_lip(fx, look, p, n, d, size * 2.8, fx.now)
+			var lip: MeshInstance3D = scorch.rupture_lip(fx, look, p, n, d, size * (4.0 if heavy else 2.8), fx.now, null, heavy)
 			DEATH.RUPTURE.follow_hull(fx, lip, DEATH.rupture_pose.bind(target))
 		# Tissue stays at the heavy wound lip. The long bridging fibres belong to the death split.
 		_throw_debris(fx, p, n, d, fx.now, 1.0, 1, size * (5.0 + severity), size, 0.0,

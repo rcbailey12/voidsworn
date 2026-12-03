@@ -81,6 +81,9 @@ func _scan(node: Node, look: Dictionary, active := {}) -> void:
 				var tint: Vector3 = material.get_shader_parameter("pigment")
 				_check(RUPTURE.bound(material, asset), part + " has its actual atlas and data bindings")
 				_check(tint.is_equal_approx(Vector3(colour.r, colour.g, colour.b)), part + " uses the victim's " + slot)
+				if slot == "tissue":
+					var edge: Vector3 = material.get_shader_parameter("tissue_edge")
+					_check(edge.is_equal_approx(_rgb(look.tissue_edge)), part + " binds the victim's umber edges")
 				_check(material.shader.code.contains("EMISSION = vec3(0.0)"), part + " is lit by the scene without emission")
 				var slots: Array = RUPTURE.MAPS.get(asset, ["chitin_map"])
 				if asset == "chitin_chip":
@@ -88,6 +91,13 @@ func _scan(node: Node, look: Dictionary, active := {}) -> void:
 				elif asset == "ichor_jet":
 					var size := (child.mesh as QuadMesh).size
 					_check(size.y >= 0.75 * size.x, part + " keeps the bake's rounded proportions")
+				if part == "heavy_wound":
+					var mesh := child.mesh as QuadMesh
+					var scute: Vector3 = material.get_shader_parameter("scute")
+					_check(mesh.subdivide_width > 0 and mesh.subdivide_depth > 0 and material.shader.code.contains("#define GASH"),
+						part + " uses raised scute geometry rather than the light wound plane")
+					_check(scute.is_equal_approx(_rgb(look.chitin)) and float(material.get_shader_parameter("relief")) > 0.0,
+						part + " binds dark chitin and positive curl height")
 				for uniform in slots:
 					var broken := material.duplicate() as ShaderMaterial
 					broken.set_shader_parameter(uniform, null)
@@ -130,6 +140,7 @@ func _contact(weapon: String, kind: String, attacker: String, victim: String, hi
 		# The victim's resolved look wins, even if it differs from the faction default.
 		target.fac = target.fac.duplicate(true)
 		target.fac["death"]["tissue"] = [0.12, 0.04, 0.031]
+		target.fac["death"]["tissue_edge"] = [0.079, 0.040, 0.025]
 	var look := DEATH.rupture_palette(target)
 	var tag := "%s %s into %s (%s)" % [mode, weapon, victim, quality]
 	if weapon.is_empty():
@@ -148,6 +159,19 @@ func _contact(weapon: String, kind: String, attacker: String, victim: String, hi
 			_check(fx.spr_kinds.has(15) and fx.spr_kinds.has(20), tag + " keeps the old wet drops and mist")
 		else:
 			_no_old_contact(tag)
+			if "heavy_wound" in expected:
+				var wound := fx.find_child("Rupture_heavy_wound", false, false) as MeshInstance3D
+				var contact: Dictionary = target.get_meta("rupture_contact", {})
+				if wound != null and not contact.is_empty():
+					var mesh := wound.mesh as QuadMesh
+					var jet := fx.find_child("Rupture_ichor", false, false) as MeshInstance3D
+					var frame := DEATH.rupture_pose(target)
+					var origin := frame.affine_inverse() * wound.global_position
+					_check(origin.distance_to(contact.p) <= mesh.size.x * 0.025, tag + " keeps the tear on the moving contact")
+					_check(mesh.size.x >= target.hull.L * 0.20 - 0.001 and jet != null
+						and (jet.mesh as QuadMesh).size.x < mesh.size.x, tag + " has a hull-sized split with a shorter spill")
+				else:
+					_check(false, tag + " has a live heavy wound at the contact")
 			if "ichor" in expected:
 				_check(peak_counts.get("ichor", 0) == 1, tag + " has one short jet")
 				await _advance(0.62, look)
@@ -208,6 +232,10 @@ func _kill(cls: String, cause: String, tell: float, mode := "all") -> void:
 					if mat != null and mat.get_shader_parameter("chorus_rupture") == true:
 						var tint: Vector3 = mat.get_shader_parameter("rupture_chitin")
 						_check(tint.is_equal_approx(Vector3(chitin.r, chitin.g, chitin.b)), cls + " cut face binds dark chitin")
+						var deep: Vector3 = mat.get_shader_parameter("rupture_tissue")
+						var edge: Vector3 = mat.get_shader_parameter("rupture_tissue_edge")
+						_check(deep.is_equal_approx(_rgb(look.tissue)) and edge.is_equal_approx(_rgb(look.tissue_edge)),
+							cls + " cut face binds both tissue tones")
 						dressed += 1
 		_check(dressed > 0, cls + " death exposed a dressed cut face")
 		if not wrecks.is_empty() and cls != "Frigate":
@@ -280,8 +308,10 @@ func _check_jet_art(frame: Image, normals: Image) -> void:
 func _run() -> void:
 	var base := LOOK.of("chorus")
 	var style: Dictionary = base.death
-	_check(style.tissue == [0.15, 0.024, 0.018] and base.wound.interior_lift == base.interior.roles.organ,
-		"rupture and interior keep their crimson-umber tissue")
+	_check(style.tissue[0] < 0.07 and style.tissue[0] > style.tissue[1] * 2.0
+		and absf(style.tissue[1] - style.tissue[2]) < 0.007, "rupture depths are dark maroon, not stark red")
+	_check(style.tissue_edge[0] < 0.10 and style.tissue_edge[1] > style.tissue[1] * 1.6
+		and style.tissue_edge[0] < style.tissue_edge[1] * 2.0, "rupture edges move toward warm brown")
 	_check(style.chitin[0] <= 0.065 and style.chitin[0] > 1.5 * style.chitin[1]
 		and style.chitin[1] > 1.5 * style.chitin[2], "rupture solids are dark umber horn, not cream")
 	_check(style.ichor[0] <= 0.11 and style.ichor[1] <= 0.10 and style.ichor[2] > 0.025
@@ -290,7 +320,7 @@ func _run() -> void:
 	var kit := (load(RUPTURE.CHITIN_KIT) as PackedScene).instantiate()
 	chitin_spur = (kit.find_child("chorus_bolt_spur_chitin", true, false) as MeshInstance3D).mesh
 	kit.free()
-	_check_interior_chitin(style.chitin)
+	_check_interior_palette(style)
 	var manifest: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(RUPTURE.DIR + "bake_manifest.json"))
 	_check(manifest.status in ["placeholder", "blender_bake"] and manifest.grid == 4 and manifest.frames == 16,
 		"atlas status is explicit and uses the 16-frame death layout")
@@ -313,7 +343,7 @@ func _run() -> void:
 				_check(false, "ichor normal atlas loads")
 	var solid := {"shield": 0, "hull": 9, "section": "mid"}
 	var heavy := {"shield": 0, "hull": 29, "section": "mid", "crit": true}
-	var heavy_parts := ["wound_lip", "ichor", "chitin"]
+	var heavy_parts := ["heavy_wound", "ichor", "chitin"]
 	for row in [["battery", "battery"], ["gsentry", "flak"], ["turbo", "battery"], ["nlance", "lance"],
 			["gauss", "gauss"], ["torp", "torp"], ["bioplasma", "bio"], ["tendril", "bio"]]:
 		var attacker := "chorus" if row[1] == "bio" else "voidsworn"
@@ -324,6 +354,7 @@ func _run() -> void:
 	await _contact("", "", "voidsworn", "chorus", {"shield": 4, "hull": 30, "killed": true, "breaking": true},
 		heavy_parts, "all", "low")
 	await _contact("", "", "voidsworn", "chorus", heavy, heavy_parts, "core,debris,scorch")
+	await _check_heavy_cut_guard()
 	await _contact("bioplasma", "bio", "chorus", "voidsworn", solid, [])
 	await _contact("", "", "voidsworn", "chorus", solid, [], "off")
 	for mode in ["sparks", "core,debris", "core,scorch", "debris,scorch"]:
@@ -339,7 +370,33 @@ func _run() -> void:
 	quit(1 if failures else 0)
 
 
-func _check_interior_chitin(rgb: Array) -> void:
+func _rgb(colour: Color) -> Vector3:
+	return Vector3(colour.r, colour.g, colour.b)
+
+
+func _check_heavy_cut_guard() -> void:
+	_mode("all")
+	_ship("T", "chorus", "Cruiser", Vector3.ZERO)
+	var target = fx.ship("T")
+	target.hull.authored = true
+	var shot := {"shield": 0, "hull": 29, "crit": true, "section": "mid"}
+	var look := DEATH.rupture_palette(target)
+	fx.standalone_hit("T", shot, Vector3.BACK * 25.0, false)
+	await _advance(0.24, look)
+	_check(saw.has("heavy_wound") and BREACH.open_mouths(target).is_empty(), "healthy hull keeps the folded wound without a cutout")
+	target.section_fraction = [0.65, 0.65, 0.65]
+	fx.standalone_hit("T", shot, Vector3.BACK * 25.0, false)
+	await _advance(0.24, look)
+	var mouths := BREACH.open_mouths(target)
+	var contact: Dictionary = target.get_meta("rupture_contact", {})
+	_check(mouths.size() == 1 and not contact.is_empty() and mouths[0].c.distance_to(contact.p) < mouths[0].R,
+		"eligible heavy contact uses the checked hull cutout at the same strike")
+	_check(BREACH.inside_lights(fx, target, world, target._marks, Color.WHITE) == 0,
+		"layered Chorus cutouts use scene light only")
+	await _close()
+
+
+func _check_interior_palette(style: Dictionary) -> void:
 	# An authored pale rib can otherwise keep its baked colour through both the wound and the wreck.
 	var source := StandardMaterial3D.new()
 	source.albedo_color = Color(0.9, 0.83, 0.7)
@@ -348,8 +405,10 @@ func _check_interior_chitin(rgb: Array) -> void:
 		OS.set_environment("VS_LAYER_SPLIT", mode)
 		LAYERS.reset()
 		var wv := BREACH.wound_of("chorus")
-		var expected := Vector3(rgb[0], rgb[1], rgb[2]) if mode == "all" else Vector3.ZERO
 		for wreck in [0.0, 1.0]:
 			var mat := HULL.interior_material_v2(source, Transform3D.IDENTITY, {}, wv, 18.0, wreck)
-			var tint: Vector3 = mat.get_shader_parameter("v2_rupture_chitin")
-			_check(tint.is_equal_approx(expected), "%s authored rib uses the right chitin switch (wreck=%s)" % [mode, wreck])
+			for key in ["chitin", "tissue", "tissue_edge"]:
+				var rgb: Array = style[key]
+				var expected := Vector3(rgb[0], rgb[1], rgb[2]) if mode == "all" else Vector3.ZERO
+				var tint: Vector3 = mat.get_shader_parameter("v2_rupture_" + key)
+				_check(tint.is_equal_approx(expected), "%s authored interior uses the right %s switch (wreck=%s)" % [mode, key, wreck])

@@ -12,6 +12,14 @@ const FILES := {"atlas": "color", "flow": "flow", "thickness": "thickness",
 const CHITIN_KIT := "res://fx/munition_bodies/chorus_bolt.glb"
 const CHITIN_PART := "chorus_bolt_spur_chitin"
 
+# The same flesh ramp on the wound, flying tissue and split faces. Pigments are linear.
+const TISSUE := """
+vec3 tissue_albedo(vec3 deep, vec3 rim, float edge, float grain) {
+	float blend = clamp(edge * 0.76 + grain * 0.30, 0.0, 1.0);
+	return mix(deep, rim, blend) * mix(0.67, 1.04, grain);
+}
+"""
+
 const CHITIN := """
 shader_type spatial;
 render_mode shadows_disabled;
@@ -71,9 +79,35 @@ uniform float specular_level = 0.45;
 uniform float surface_roughness = 0.32;
 uniform float first_frame = 0.0;
 uniform float last_frame = 15.0;
+""" + TISSUE + """
+uniform vec3 tissue_edge;
+uniform vec3 scute;
+uniform float patch_seed;
+
+#ifdef GASH
+uniform float relief = 0.1;
+// Two ragged banks taper to the same ends. The center is a split, not an outline painted over intact scutes.
+float gash_bank(vec2 uv) {
+	float x = uv.x * 2.0 - 1.0;
+	float y = uv.y - 0.5 - 0.075 * x - 0.05 * sin(6.0 * x + patch_seed);
+	float width = max(0.0, 1.0 - x * x * 1.25);
+	float serration = 0.045 * sin(19.0 * x + sign(y) + patch_seed) + 0.027 * sin(39.0 * x - patch_seed);
+	return abs(y) - width * (0.16 + serration);
+}
+float gash_relief(vec2 uv) {
+	float bank = gash_bank(uv);
+	float curl = max(0.0, 1.0 - abs(bank - 0.045) / 0.110);
+	float span = 1.0 - smoothstep(0.29, 0.49, abs(uv.x - 0.5));
+	float pleat = sin(28.0 * uv.x + patch_seed + 1.3 * sin(16.0 * uv.x - patch_seed));
+	return curl * curl * span * (0.56 + 0.44 * pleat * pleat);
+}
+#endif
 
 void vertex() {
 	float age = clamp(scene_t - born, 0.0, lifetime);
+#ifdef GASH
+	VERTEX.z += gash_relief(UV) * relief;
+#endif
 #ifndef LIP
 	// Roll the ribbon about its long axis so it stays legible without moving its root or aim.
 	vec3 eye = (inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz;
@@ -129,15 +163,45 @@ void fragment() {
 	ALPHA = body.a * mix(0.57, 0.9, 1.0 - thin) * mix(1.0, 0.83, flight)
 		* (1.0 - smoothstep(0.40, 1.0, t));
 #else
-	if (scene_t < born || body.a < 0.055) { discard; }
-	// Keep baked texture contrast without multiplying a dark bake by a dark albedo.
+	float edge = 0.0;
+	float wet = 0.0;
+	float alpha = body.a;
 	float tone = sqrt(dot(body.rgb, vec3(0.2126, 0.7152, 0.0722)));
-	ALBEDO = pigment * mix(0.55, 1.16, tone);
-	SPECULAR = specular_level;
-#ifdef LIP
-	ALPHA = body.a;
+#ifdef GASH
+	float bank = gash_bank(UV);
+	float ends = 1.0 - smoothstep(0.405, 0.485, abs(UV.x - 0.5));
+	float cover = ends * (1.0 - smoothstep(0.095, 0.15, bank));
+	alpha = cover * (1.0 - smoothstep(0.72, 1.0, t));
+	edge = smoothstep(-0.12, 0.09, bank);
+#elif defined(LIP)
+	edge = mix(0.36, 0.92, clamp(length((UV - 0.5) * vec2(1.0, 1.35)) * 2.0, 0.0, 1.0));
 #else
-	ALPHA = body.a * (1.0 - smoothstep(0.48, 1.0, t));
+	edge = 1.0 - smoothstep(0.12, 0.78, depth);
+#endif
+	if (scene_t < born || alpha < 0.04) { discard; }
+	float broad = sin(dot(UV, vec2(17.0, 11.0)) + patch_seed + 1.9 * sin(UV.y * 13.0 - patch_seed));
+	float fibre = sin(dot(UV, vec2(31.0, 77.0)) + patch_seed + broad * 2.2);
+	float grain = clamp(0.44 + broad * 0.20 + fibre * 0.12 + tone * 0.24, 0.0, 1.0);
+	wet = smoothstep(0.38, 0.83, grain);
+	ALBEDO = tissue_albedo(pigment, tissue_edge, edge, grain);
+	ROUGHNESS = mix(ROUGHNESS + 0.15, 0.25, wet);
+	SPECULAR = mix(0.19, specular_level, wet);
+#ifdef GASH
+	vec3 slope = cross(dFdx(VERTEX), dFdy(VERTEX));
+	if (dot(slope, slope) > 1e-12) {
+		NORMAL = normalize(dot(slope, NORMAL) < 0.0 ? -slope : slope);
+	}
+	float dark = smoothstep(-0.13, -0.012, bank);
+	float shell = smoothstep(0.025, 0.12, bank + 0.038 * broad);
+	ALBEDO = mix(ALBEDO * mix(0.22, 1.0, dark), scute * mix(0.66, 1.3, grain), shell);
+	ROUGHNESS = mix(mix(0.68, ROUGHNESS, dark), 0.49, shell);
+	SPECULAR *= mix(0.25, 1.0, dark);
+	NORMAL_MAP_DEPTH = 0.50 * body.a;
+#endif
+#ifdef LIP
+	ALPHA = alpha;
+#else
+	ALPHA = alpha * (1.0 - smoothstep(0.48, 1.0, t));
 #endif
 #endif
 	METALLIC = 0.0;
@@ -154,15 +218,24 @@ static func enabled() -> bool:
 static func palette(style: Dictionary) -> Dictionary:
 	if style.get("style") != "rupture":
 		return {}
-	for key in ["tissue", "chitin", "ichor"]:
+	for key in ["tissue", "tissue_edge", "chitin", "ichor"]:
 		if not style.get(key) is Color:
 			return {}
 	return style
 
 
-static func _material(fx, asset: String) -> ShaderMaterial:
+static func bind_interior(mat: ShaderMaterial, wound: Dictionary) -> void:
+	for key: String in ["chitin", "tissue", "tissue_edge"]:
+		var param := "rupture_" + key
+		var rgb: Array = wound.get(param, [0.0, 0.0, 0.0])
+		mat.set_shader_parameter("v2_" + param, Vector3(rgb[0], rgb[1], rgb[2]))
+
+
+static func _material(fx, asset: String, gash := false) -> ShaderMaterial:
 	var defines := "#define LIP\n" if asset == "wound_lip" else ("#define ICHOR\n" if asset == "ichor_jet" else "")
-	var m: ShaderMaterial = fx.mat(SURFACE, 0, defines, "Chorus rupture")
+	if gash:
+		defines += "#define GASH\n"
+	var m: ShaderMaterial = fx.mat(SURFACE, 0, defines, "Chorus heavy wound" if gash else "Chorus rupture")
 	for slot in MAPS[asset]:
 		var path := DIR + asset + "_" + str(FILES[slot]) + ".png"
 		if ResourceLoader.exists(path, "Texture2D"):
@@ -193,6 +266,8 @@ static func warm_mats(fx, assets: Array) -> Array:
 	var out := []
 	for asset: String in assets:
 		out.append(_material(fx, asset))
+		if asset == "wound_lip":
+			out.append(_material(fx, asset, true))
 	return out
 
 
@@ -245,15 +320,21 @@ static func chitin(fx, colour: Color, p: Vector3, axis: Vector3, length: float, 
 	return node
 
 
-static func draw(fx, part: String, asset: String, colour: Color, p: Vector3, axis: Vector3, up: Vector3,
+static func draw(fx, part: String, asset: String, look: Dictionary, p: Vector3, axis: Vector3, up: Vector3,
 		size: Vector2, at: float, life: float, velocity := Vector3.ZERO, parent: Node3D = null,
 		frames := Vector2(0.0, 15.0), centered := false) -> MeshInstance3D:
 	if not p.is_finite() or axis.length_squared() < 0.00001 or life <= 0.0:
 		return null
-	var m := _material(fx, asset)
+	var gash := part == "heavy_wound"
+	var m := _material(fx, asset, gash)
 	if not bound(m, asset):
 		return null
+	var colour: Color = look.ichor if asset == "ichor_jet" else look.tissue
 	m.set_shader_parameter("pigment", Vector3(colour.r, colour.g, colour.b))
+	if asset != "ichor_jet":
+		var rim: Color = look.tissue_edge
+		m.set_shader_parameter("tissue_edge", Vector3(rim.r, rim.g, rim.b))
+		m.set_shader_parameter("patch_seed", fposmod(p.dot(Vector3(1.73, 3.11, 2.37)), TAU))
 	m.set_shader_parameter("born", at)
 	m.set_shader_parameter("lifetime", life)
 	m.set_shader_parameter("velocity", velocity)
@@ -262,11 +343,19 @@ static func draw(fx, part: String, asset: String, colour: Color, p: Vector3, axi
 	m.set_shader_parameter("surface_roughness", 0.37)
 	var mesh := QuadMesh.new()
 	mesh.size = size
+	if gash:
+		var scute: Color = look.chitin
+		m.set_shader_parameter("scute", Vector3(scute.r, scute.g, scute.b))
+		m.set_shader_parameter("relief", size.y * 0.15)
+		mesh.subdivide_width = 18
+		mesh.subdivide_depth = 10
 	# The moving bakes start at the left edge. The lip is centred on the wound contact.
 	mesh.center_offset.x = 0.0 if centered else size.x * (0.44 if asset == "ichor_jet" else 0.40)
 	var node := _spawn(fx, part, asset, mesh, m, p, axis, up, at, life, velocity, parent)
 	if asset != "wound_lip":
 		node.extra_cull_margin += size.y * 0.5
+	elif gash:
+		node.extra_cull_margin += size.y * 0.15
 	return node
 
 

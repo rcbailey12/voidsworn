@@ -160,6 +160,7 @@ uniform bool cold_soot = false;
 uniform vec3 cap_albedo = vec3(0.32);
 uniform bool chorus_rupture = false;
 uniform vec3 rupture_tissue;
+uniform vec3 rupture_tissue_edge;
 uniform vec3 rupture_chitin;
 // R367: the seam's heat in the faction's death colours (defaults for an unstyled hull).
 uniform vec3 heat_cool = vec3(0.12, 0.025, 0.013);
@@ -170,6 +171,7 @@ uniform float cool_pow = 3.0;
 varying vec3 slag_p;
 varying vec2 slag_band;
 void vertex() { slag_p = VERTEX; slag_band = COLOR.rg; }
+""" + RUPTURE.TISSUE + """
 // Continuous waves break the seam into runs. No per-cell noise on the light.
 float bends(vec3 p) {
 	return 0.5 + 0.3 * sin(dot(p, vec3(19.0, 11.0, 23.0)))
@@ -189,10 +191,12 @@ void fragment() {
 		ALBEDO = rib ? vec3(0.095, 0.070, 0.040) * (0.65 + coarse * 0.35) : flesh;
 		ROUGHNESS = 0.74;
 		if (chorus_rupture) {
+			float grain = coarse * 0.68 + fibre * 0.32;
 			ALBEDO = rib ? rupture_chitin * mix(0.44, 0.95, coarse) :
-				rupture_tissue * mix(0.47, 1.12, clamp(coarse * 0.55 + fibre * 0.23 + edge * 0.22, 0.0, 1.0));
-			ROUGHNESS = rib ? 0.50 : 0.43;
-			if (rib) { SPECULAR = 0.18; }
+				tissue_albedo(rupture_tissue, rupture_tissue_edge, max(edge, lip ? 0.75 : 0.0), grain);
+			float wet = smoothstep(0.28, 0.78, grain);
+			ROUGHNESS = rib ? 0.50 : mix(0.60, 0.27, wet);
+			SPECULAR = rib ? 0.18 : mix(0.19, 0.40, wet);
 		}
 	} else if (cap_kind == 1) {
 		// Frosted pearl glass keeps its colour even after the stored light fades.
@@ -5301,8 +5305,10 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			if not wet.is_empty():
 				mat.set_shader_parameter("chorus_rupture", true)
 				var tissue: Color = wet.tissue
+				var tissue_edge: Color = wet.tissue_edge
 				var chitin: Color = wet.chitin
 				mat.set_shader_parameter("rupture_tissue", Vector3(tissue.r, tissue.g, tissue.b))
+				mat.set_shader_parameter("rupture_tissue_edge", Vector3(tissue_edge.r, tissue_edge.g, tissue_edge.b))
 				mat.set_shader_parameter("rupture_chitin", Vector3(chitin.r, chitin.g, chitin.b))
 			if fx.quality != "low" and not organic and (s.death_big or is_main): piece_mats.append(mat)
 		wreck["mats"].append_array(piece_mats)

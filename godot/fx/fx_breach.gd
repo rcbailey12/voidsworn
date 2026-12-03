@@ -1763,8 +1763,7 @@ static func apply(fx, s, job: Dictionary) -> bool:
 		m.set_shader_parameter("wound_kind", int(s.fac.get("wound_kind", 0)))
 		if v2k >= 0:
 			set_v2_look(m, wv)
-			var chitin := wound_col(wv, "rupture_chitin", Color.BLACK)
-			m.set_shader_parameter("v2_rupture_chitin", Vector3(chitin.r, chitin.g, chitin.b))
+			RUPTURE.bind_interior(m, wv)
 			if v2k == 4:
 				m.set_shader_parameter("v2_wall_max", float(wv.get("wall_max", 0.11)))
 		mi.material_override = m
@@ -2068,8 +2067,9 @@ static func wound_of(faction: String) -> Dictionary:
 		w = (w as Dictionary).duplicate()
 		w["wall_max"] = wm
 	var death: Dictionary = look.get("death", {})
-	if death.get("style") == "rupture" and death.has("chitin") and RUPTURE.enabled():
-		w = (w as Dictionary).merged({"rupture_chitin": death.chitin})
+	if death.get("style") == "rupture" and RUPTURE.enabled():
+		w = (w as Dictionary).merged({"rupture_chitin": death.chitin,
+			"rupture_tissue": death.tissue, "rupture_tissue_edge": death.tissue_edge})
 	return w
 
 
@@ -2479,6 +2479,9 @@ static func inside_lights(fx, s, mi: Node3D, ents: Array, accent: Color) -> int:
 	var cuts: Array = []
 	for x in ents:
 		var e: Ent = x
+		# Layered Chorus wounds get their wet catches from scene light, not a green cavity lamp.
+		if e.v2 == 3 and RUPTURE.enabled():
+			continue
 		if e.has_cut() and e.v2 >= 0 and not e.thin_shear:
 			cuts.append(e)
 	cuts.sort_custom(func(a: Ent, b: Ent) -> bool: return a.R > b.R)

@@ -25,12 +25,13 @@ static func warm_mats(fx) -> Array:
 
 
 static func rupture_lip(fx, look: Dictionary, p: Vector3, n: Vector3, dir: Vector3, size: float, at: float,
-		wreck: Node3D = null) -> MeshInstance3D:
+		wreck: Node3D = null, heavy := false) -> MeshInstance3D:
 	var axis := dir.slide(n).normalized()
 	if axis.is_zero_approx():
 		axis = n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
-	return RUPTURE.draw(fx, "wreck_lip" if wreck != null else "wound_lip", "wound_lip", look.tissue,
-		p + n * size * 0.045, axis, n.cross(axis), Vector2(size, size * 0.60),
+	var part := "wreck_lip" if wreck != null else ("heavy_wound" if heavy else "wound_lip")
+	return RUPTURE.draw(fx, part, "wound_lip", look,
+		p + n * size * (0.018 if heavy else 0.045), axis, n.cross(axis), Vector2(size, size * (0.71 if heavy else 0.60)),
 		at, 1.5 if wreck != null else 1.1, Vector3.ZERO, wreck, Vector2(7, 15) if wreck != null else Vector2(0, 9), true)
 
 
