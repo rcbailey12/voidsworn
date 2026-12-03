@@ -71,8 +71,11 @@ try {
     assert.equal(r.status, 0, r.stdout + r.stderr);
     return r.stdout;
   };
+  const recipe = [path.join(skyTmp, 'capture_map_podium.gd'), path.join(skyTmp, 'capture_banding_ab.gd')];
+  fixture(recipe[0], 'map podium v1');
+  fixture(recipe[1], 'banding v1');
   fs.mkdirSync(next);
-  assert.match(ok('get', cache, before, next), /before cache miss/);
+  assert.match(ok('get', cache, before, next, ...recipe), /before cache miss/);
   assert.equal(fs.readdirSync(next).length, 0);
   for (const picture of pictures) {
     fixture(path.join(raw, picture), picture);
@@ -81,16 +84,22 @@ try {
     }));
   }
   fixture(path.join(raw, 'banding_before_metrics.json'), '{"ok":true}');
-  assert.match(ok('put', cache, before, raw), /before cache saved/);
-  assert.match(ok('get', cache, before, next), /before cache reused/);
+  assert.match(ok('put', cache, before, raw, ...recipe), /before cache saved/);
+  assert.match(ok('get', cache, before, next, ...recipe), /before cache reused/);
   assert.equal(read(path.join(next, 'before_commit.txt')).trim(), before);
   for (const file of fs.readdirSync(raw)) assert.deepEqual(fs.readFileSync(path.join(raw, file)), fs.readFileSync(path.join(next, file)));
   const other = path.join(skyTmp, 'other');
   fs.mkdirSync(other);
-  assert.match(ok('get', cache, after, other), /before cache miss/);
+  // A capture script change with the same before pin must miss (Artoo, PR 2876).
+  fixture(recipe[1], 'banding v2');
+  assert.match(ok('get', cache, before, other, ...recipe), /before cache miss/);
+  assert.equal(fs.readdirSync(other).length, 0);
+  fixture(recipe[1], 'banding v1');
+  assert.match(ok('get', cache, after, other, ...recipe), /before cache miss/);
   // A wrongly named bundle still cannot provide before images for the new pin.
-  fs.copyFileSync(path.join(cache, 'before-cache', before + '.zip'), path.join(cache, 'before-cache', after + '.zip'));
-  assert.match(ok('get', cache, after, other), /before commit mismatch/);
+  const bundle = fs.readdirSync(path.join(cache, 'before-cache')).find(name => name.startsWith(before + '-'));
+  fs.copyFileSync(path.join(cache, 'before-cache', bundle), path.join(cache, 'before-cache', bundle.replace(before, after)));
+  assert.match(ok('get', cache, after, other, ...recipe), /before commit mismatch/);
   assert.equal(fs.readdirSync(other).length, 0);
 
   fixture(path.join(capture, 'capture_ready.txt'), `${after} ${before} 16\n`);

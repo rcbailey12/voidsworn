@@ -150,7 +150,7 @@ set "PC_GPU_MODE=none"
 set "JW_STEP=sky before cache lookup"
 set "JW_EXPECT="
 rem A miss is normal. The helper writes before_commit.txt only for a complete, verified hit.
-call "%JW%" run 120 "%JW_PIL%" "%SKY_FILES%" get "%SKY_REVIEW_ROOT%" "%BEFORE%" "%RAW%" > "%OJ_OUT%\before_lookup.txt" 2>&1
+call "%JW%" run 120 "%JW_PIL%" "%SKY_FILES%" get "%SKY_REVIEW_ROOT%" "%BEFORE%" "%RAW%" "%MP_SCRIPT%" "%BAND_SCRIPT%" "%~f0" > "%OJ_OUT%\before_lookup.txt" 2>&1
 set "SKY_FILE_RC=%ERRORLEVEL%"
 type "%OJ_OUT%\before_lookup.txt" >> "%OJ_ST%"
 if not "%SKY_FILE_RC%"=="0" goto tail
@@ -192,7 +192,7 @@ set "SLOT_RELEASED=1"
 set "PC_GPU_MODE=none"
 set "JW_STEP=save sky before cache"
 set "JW_EXPECT=%RAW%\before_commit.txt"
-call "%JW%" run 120 "%JW_PIL%" "%SKY_FILES%" put "%SKY_REVIEW_ROOT%" "%BEFORE%" "%RAW%" > "%OJ_OUT%\before_save.txt" 2>&1
+call "%JW%" run 120 "%JW_PIL%" "%SKY_FILES%" put "%SKY_REVIEW_ROOT%" "%BEFORE%" "%RAW%" "%MP_SCRIPT%" "%BAND_SCRIPT%" "%~f0" > "%OJ_OUT%\before_save.txt" 2>&1
 set "SKY_FILE_RC=%ERRORLEVEL%"
 type "%OJ_OUT%\before_save.txt" >> "%OJ_ST%"
 if not "%SKY_FILE_RC%"=="0" goto tail

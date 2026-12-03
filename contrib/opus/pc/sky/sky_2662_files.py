@@ -12,6 +12,7 @@ import zipfile
 
 
 COMMIT = "before_commit.txt"
+RECIPE = "before_recipe.txt"
 TICKET = "capture_ready.txt"
 PICTURES = ("before_map_hollow_sun.png", "before_podium_hollow_sun.png") + tuple(
     f"banding_{field}_{layer}_before.png"
@@ -33,15 +34,29 @@ def before_inputs(read, pin):
     return data
 
 
-def before_cache(action, review_root, pin, raw):
+def recipe_key(recipe_files):
+    # The before frames depend on the capture scripts and launcher as well as the pin (Artoo, PR 2876):
+    # a script-only change with the same before pin must miss, an unrelated code change must still hit.
+    if not recipe_files:
+        raise ValueError("expected the capture recipe files")
+    digest = hashlib.sha256()
+    for path in recipe_files:
+        digest.update(path.name.encode("utf-8") + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def before_cache(action, review_root, pin, raw, recipe_files):
     if not re.fullmatch(r"[0-9a-f]{40}", pin):
         raise ValueError("expected an exact before commit")
-    cache = review_root / "before-cache" / f"{pin}.zip"
+    recipe = recipe_key(recipe_files)
+    cache = review_root / "before-cache" / f"{pin}-{recipe[:16]}.zip"
     if action == "get":
         try:
             with zipfile.ZipFile(cache) as archive:
                 if archive.read(COMMIT).decode("ascii").strip() != pin:
                     raise ValueError("before commit mismatch")
+                if archive.read(RECIPE).decode("ascii").strip() != recipe:
+                    raise ValueError("before recipe mismatch")
                 data = before_inputs(archive.read, pin)
         except (FileNotFoundError, KeyError, ValueError, zipfile.BadZipFile) as error:
             print(f"before cache miss {pin}: {error}")
@@ -58,6 +73,7 @@ def before_cache(action, review_root, pin, raw):
         try:
             with zipfile.ZipFile(pending, "w") as archive:
                 archive.writestr(COMMIT, pin + "\n")
+                archive.writestr(RECIPE, recipe + "\n")
                 for name, content in data.items():
                     archive.writestr(name, content)
             os.replace(pending, cache)
@@ -104,8 +120,8 @@ def stage_capture(capture, attempt):
 if __name__ == "__main__":
     action, *args = sys.argv[1:]
     if action in ("get", "put"):
-        root, pin, raw = args
-        before_cache(action, Path(root), pin, Path(raw))
+        root, pin, raw, *recipe_files = args
+        before_cache(action, Path(root), pin, Path(raw), [Path(name) for name in recipe_files])
     elif action == "stage":
         stage_capture(*(Path(arg) for arg in args))
     else:
