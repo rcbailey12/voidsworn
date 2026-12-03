@@ -234,6 +234,17 @@ varying float elapsed;
 	}""")
 
 
+static func card_material(fx, maps: Dictionary) -> ShaderMaterial:
+	var m: ShaderMaterial = fx.mat(_shader(), 1, "#define ROUTE_BAKED\n", "layer pilot")
+	for uniform in maps:
+		m.set_shader_parameter(uniform, maps[uniform])
+	return m
+
+
+static func tell_material(fx) -> ShaderMaterial:
+	return fx.mat(SEAM_TELL, 1, "", "Sunward cut tell")
+
+
 static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at: float, width: float, life: float,
 		power: float, pixels := 0.0, calm := false, src = null, parent: Node3D = null,
 		velocity := Vector3.ZERO, frame = null, default_pilot_layer := false) -> MeshInstance3D:
@@ -248,11 +259,7 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 		return null
 	var e := event(key)
 	var kind: String = e["maps"][layer]["kind"]
-	var make := func() -> ShaderMaterial:
-		var m: ShaderMaterial = fx.mat(_shader(), 1, "#define ROUTE_BAKED\n", "layer pilot")
-		for uniform in maps:
-			m.set_shader_parameter(uniform, maps[uniform])
-		return m
+	var make := card_material.bind(fx, maps)
 	var pic: MeshInstance3D
 	var axis := normal.normalized() if normal.length_squared() > 0.0001 else Vector3.UP
 	if attached:
@@ -355,6 +362,7 @@ static func _glass_scrap_finish(pigment: Vector3, pearl: bool) -> StandardMateri
 	mat.metallic = 0.48 if pearl else 0.12
 	mat.metallic_specular = 0.18
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# Match the intact pearl and panes: Look.hull keeps both out of volumetric fog.
 	mat.disable_fog = true
 	return mat
 
@@ -405,6 +413,55 @@ static func _packed_piece(path: String) -> PackedScene:
 	if ResourceLoader.exists(DIR + path, "PackedScene"):
 		return load(DIR + path) as PackedScene
 	return null
+
+
+# Draw the shared card, seam ribbon and the finishes on real debris formats
+# under the battle load cover. Keep their resources after the stand-ins leave.
+static func warm_draws(fx, parent: Node3D) -> Array[Resource]:
+	var card := MeshInstance3D.new()
+	card.name = "PilotWarmCard"
+	card.mesh = fx.pictures().quad
+	var baked := card_material(fx, bindings(SUNWARD, "flash"))
+	baked.set_shader_parameter("born", fx.now)
+	baked.set_shader_parameter("intensity", 0.01)
+	baked.set_shader_parameter("extent", 0.5 * fx.unit)
+	card.material_override = baked
+	card.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(card)
+	var tell := MeshInstance3D.new()
+	tell.name = "PilotWarmTell"
+	tell.mesh = seam_mesh(PackedVector3Array([Vector3.LEFT, Vector3.RIGHT]))
+	var seam := tell_material(fx)
+	seam.set_shader_parameter("opening", Vector2(fx.now - 0.5, fx.now))
+	seam.set_shader_parameter("half_span", 1.0)
+	tell.material_override = seam
+	tell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(tell)
+	var edge := _piece_finish(fx, false, true)
+	var pearl := _glass_scrap_finish(PEARL_SHELL * 0.84, true)
+	var kept: Array[Resource] = [baked, seam, edge, pearl]
+	var first_pieces: Array[String] = []
+	for key in [SUNWARD, GLASS]:
+		var pieces: Array = event(key).get("pieces", [])
+		first_pieces.append(str(pieces[0]["path"]) if not pieces.is_empty() else "")
+	first_pieces.append(GLASS_RIBS[0])
+	for i in first_pieces.size():
+		if first_pieces[i].is_empty(): continue
+		var pack := _packed_piece(first_pieces[i])
+		if pack == null: continue
+		var part := pack.instantiate() as Node3D
+		part.name = ["PilotWarmPlate", "PilotWarmPane", "PilotWarmRib"][i]
+		part.position = Vector3(i - 1, 2, 0) * fx.unit
+		_dress_piece(part, edge, null if i == 0 else pearl, i == 2)
+		kept.append(pack)
+		# The native PBR shader lives as long as a material with its feature set.
+		for mesh in [part] + part.find_children("*", "MeshInstance3D", true, false):
+			if mesh is MeshInstance3D and mesh.mesh != null:
+				for si in mesh.mesh.get_surface_count():
+					var material: Material = mesh.get_active_material(si)
+					if material != null and material not in kept: kept.append(material)
+		parent.add_child(part)
+	return kept
 
 
 # These are the small flying pieces only. The real cut still owns the large panes and the wreck.

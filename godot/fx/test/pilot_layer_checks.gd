@@ -5,6 +5,7 @@ const DEATH := preload("res://fx/fx_death.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
+const LOOK := preload("res://render/look.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const MAPS := {"sunward_death": ["flash", "core", "smoke", "sparks", "scorch"],
 	"glasswright_death": ["flash", "core", "sparks"], "sunward_heavy_hit": ["flash", "core", "scorch"]}
@@ -905,6 +906,8 @@ func _glass_scrap(world: Node3D, fx, ship, wreck: Dictionary) -> void:
 	var origin := parent.global_position
 	var scale := parent.global_basis.x.length()
 	var card_length: float = PILOT.event(PILOT.GLASS)["card_length"]
+	var hull_paint := LOOK.hull(StandardMaterial3D.new(), "ithar") as BaseMaterial3D
+	_check(hull_paint.disable_fog, "the intact Glasswright hull paint opts out of volumetric fog")
 	_check(is_equal_approx(scale * card_length / ship.hull.L, PILOT.SCRAP_LENGTH),
 		"Glasswright scrap uses the same hull-relative scale as Sunward")
 	var ribs := 0
@@ -920,6 +923,8 @@ func _glass_scrap(world: Node3D, fx, ship, wreck: Dictionary) -> void:
 		_check(actual != null and actual.mesh == _mesh(reference).mesh and
 			finish != null and actual.get_active_material(1) == finish and not finish.emission_enabled and not finish.clearcoat_enabled,
 			"Glasswright scrap uses the bound authored mesh without emission or clearcoat: " + path)
+		_check(finish != null and finish.disable_fog == hull_paint.disable_fog,
+			"Glasswright scrap uses the same fog policy as the intact hull: " + path)
 		var pigment := _linear_pigment(finish)
 		_check(node.global_position.is_equal_approx(origin), "Glasswright scraps start at the same break contact")
 		if path in PILOT.GLASS_RIBS:

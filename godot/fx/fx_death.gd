@@ -3484,31 +3484,86 @@ class SectionFit:
 
 # Source geometry between the actual tear and its backing can read as a decal:
 # included parts, the liner and room trim otherwise retain their painted surfaces.
+class GlassCutFace:
+	var rect: Rect2
+	var min_depth: float
+	var max_depth: float
+	var planes: Array[Plane] = []
+
+	func clip(poly: PackedVector3Array) -> PackedVector3Array:
+		for plane in planes:
+			var kept := PackedVector3Array()
+			var a := poly[-1]
+			var da := plane.distance_to(a)
+			for b in poly:
+				var db := plane.distance_to(b)
+				if (da < 0.0) != (db < 0.0): kept.append(a.lerp(b, da / (da - db)))
+				if db >= 0.0: kept.append(b)
+				a = b
+				da = db
+			poly = kept
+			if poly.is_empty(): break
+		return poly
+
+
 class GlassCutClearance:
-	var opening: TriangleMesh
-	var wall: TriangleMesh
+	var centre: Vector3
+	var x: Vector3
+	var y: Vector3
 	var inward: Vector3
-	var reach: float
-	var gap: float
 	var bounds: AABB
+	var mouths: Array[GlassCutFace]
+	var walls: Array[GlassCutFace]
+
+	func _project(p: Vector3) -> Vector3:
+		var d := p - centre
+		return Vector3(d.dot(x), d.dot(y), d.dot(inward))
+
+	func faces(verts: PackedVector3Array, depth_sign: float, slack: float) -> Array[GlassCutFace]:
+		var result: Array[GlassCutFace] = []
+		for i in range(0, verts.size(), 3):
+			var a := _project(verts[i])
+			var b := _project(verts[i + 1])
+			var c := _project(verts[i + 2])
+			var n := (b - a).cross(c - a)
+			if absf(n.z) < 1e-12: continue
+			var winding := signf(n.z)
+			var face := GlassCutFace.new()
+			face.rect = _rect(a, b, c)
+			face.min_depth = minf(a.z, minf(b.z, c.z)) - slack
+			face.max_depth = maxf(a.z, maxf(b.z, c.z)) + slack
+			var corners := [a, b, c]
+			for j in 3:
+				var edge: Vector3 = corners[(j + 1) % 3] - corners[j]
+				var side := Vector3(-edge.y, edge.x, 0.0).normalized() * winding
+				face.planes.append(Plane(side, corners[j]))
+			face.planes.append(Plane(n.normalized() * winding * depth_sign, a - Vector3.BACK * depth_sign * slack))
+			result.append(face)
+		return result
+
+	func _rect(a: Vector3, b: Vector3, c: Vector3) -> Rect2:
+		return Rect2(Vector2(a.x, a.y), Vector2.ZERO).expand(Vector2(b.x, b.y)).expand(Vector2(c.x, c.y))
 
 	func overlaps_triangle(a: Vector3, b: Vector3, c: Vector3, tri: AABB) -> bool:
 		if not bounds.intersects(tri): return false
-		if overlaps(a) or overlaps(b) or overlaps(c) or overlaps((a + b + c) / 3.0): return true
-		# A long thin part or a quad can cross the backing even when none of its
-		# vertices are in the aperture. Check its actual edges as well.
-		return overlaps((a + b) * 0.5) or overlaps((b + c) * 0.5) or overlaps((c + a) * 0.5) \
-			or not wall.intersect_segment(a, b).is_empty() or not wall.intersect_segment(b, c).is_empty() \
-			or not wall.intersect_segment(c, a).is_empty()
-
-	func overlaps(p: Vector3) -> bool:
-		if not bounds.has_point(p): return false
-		var front := p - inward * reach
-		var back := p + inward * reach
-		var mouth := opening.intersect_segment(front, back)
-		if mouth.is_empty() or inward.dot(p - Vector3(mouth["position"])) < -gap * 2.0: return false
-		var backing := wall.intersect_segment(front, back)
-		return not backing.is_empty() and inward.dot(p - Vector3(backing["position"])) <= gap
+		var u := _project(a)
+		var v := _project(b)
+		var w := _project(c)
+		var rect := _rect(u, v, w)
+		var near := minf(u.z, minf(v.z, w.z))
+		var far := maxf(u.z, maxf(v.z, w.z))
+		# Clip in section space. The three side planes check projected overlap;
+		# the sloping fourth plane checks depth at that overlap, even on a ragged cut.
+		var card := PackedVector3Array([u, v, w])
+		for wall in walls:
+			if near > wall.max_depth or not wall.rect.intersects(rect, true): continue
+			var overlap := wall.clip(card)
+			if overlap.is_empty(): continue
+			for mouth in mouths:
+				if far >= mouth.min_depth and mouth.rect.intersects(rect, true) and mouth.rect.intersects(wall.rect, true) \
+						and not mouth.clip(overlap).is_empty():
+					return true
+		return false
 
 
 static func _trim_glass_cut_draws(pc: Dictionary, cuts: Array, abort: CutAbort) -> void:
@@ -3611,6 +3666,8 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 	if not cap.has("shell"): cap["shell"] = _section_shell(pc, abort)
 	fit.shell = cap["shell"]
 	var covered := false
+	var clearance: GlassCutClearance
+	var gap := maxf(maxf(fit.depth * 0.035, quantum * 12.0), float(pc.get("L", 1.0)) * 0.002)
 	for footprint in inset:
 		if abort != null and abort.cancelled(): return covered
 		var first: int = cap["v"].size()
@@ -3619,18 +3676,17 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 		covered = true
 		if authored and kind == CAP_GLASS:
 			var walls: PackedVector3Array = cap["v"].slice(first)
-			var room := GlassCutClearance.new()
-			room.wall = _section_trimesh(walls)
-			if room.wall != null:
-				room.opening = fit.opening
-				room.inward = inward
-				room.gap = maxf(maxf(fit.depth * 0.035, quantum * 12.0), float(pc.get("L", 1.0)) * 0.002)
-				room.reach = bounds.size.length() + room.gap
-				room.bounds = AABB(outline[0], Vector3.ZERO)
-				for p in outline: room.bounds = room.bounds.expand(p)
-				for p in walls: room.bounds = room.bounds.expand(p)
-				room.bounds = room.bounds.grow(room.gap * 2.0)
-				cap.get_or_add("glass_clear", []).append(room)
+			if clearance == null:
+				clearance = GlassCutClearance.new()
+				clearance.centre = centre
+				clearance.x = x
+				clearance.y = y
+				clearance.inward = inward
+				clearance.mouths = clearance.faces(faces, 1.0, gap * 2.0)
+				clearance.bounds = AABB(outline[0], Vector3.ZERO)
+				for p in outline: clearance.bounds = clearance.bounds.expand(p)
+			clearance.walls.append_array(clearance.faces(walls, -1.0, gap))
+			for p in walls: clearance.bounds = clearance.bounds.expand(p)
 		if kind == CAP_FLESH:
 			# The old hulls have no authored bone; put two curved struts in the membrane opening.
 			if not authored: _section_bone(cap, fit, footprint, rect, narrow)
@@ -3646,6 +3702,9 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 			var w := rect.position.x + rect.size.x * float(level)
 			var rib := Rect2(Vector2(w - t * 0.62, rect.position.y), Vector2(t * 1.24, rect.size.y))
 			_section_members(cap, fit, footprint, rib, 0.54, 0.88, CAP_RIB)
+	if clearance != null and not clearance.walls.is_empty():
+		clearance.bounds = clearance.bounds.grow(gap * 2.0)
+		cap.get_or_add("glass_clear", []).append(clearance)
 	return covered
 
 
@@ -4439,7 +4498,7 @@ static func _show_exact_tell(fx, s, job: Dictionary) -> float:
 	var opening := maxf(fx.now, start + tl.tear_open)
 	var full := maxf(opening + 0.30, start + tl.tear_full)
 	var grow: Array = s.get_meta("death_grow")
-	var m: ShaderMaterial = fx.mat(PILOT.SEAM_TELL, 1, "", "Sunward cut tell")
+	var m := PILOT.tell_material(fx)
 	m.set_shader_parameter("opening", Vector2(opening, full))
 	m.set_shader_parameter("grow", grow[0])
 	m.set_shader_parameter("half_span", grow[1])
