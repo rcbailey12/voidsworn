@@ -112,6 +112,12 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 	var pieces := _drawn(world, "pilot_piece")
 	if key == PILOT.GLASS:
 		_check(pieces.is_empty() and fx.dstate["debris"].is_empty(), "Glasswright has no second hull or generic plates")
+		# Artoo on PR 2826: a cold or empty cut still throws the one fallback shard, never light and smoke alone.
+		_check(DEATH._glass_shard_death(s), "Glasswright pilot takes the glass shard route")
+		DEATH._spawn_ship_debris(fx, s, p, Vector3.RIGHT, 1, 0.3, 0.0)
+		_check(fx.dstate["debris"].is_empty(), "Glasswright plate call with a cut throws nothing generic")
+		DEATH._spawn_ship_debris(fx, s, p, Vector3.RIGHT, 1, 0.3, 0.0, true)
+		_check(not fx.dstate["debris"].is_empty(), "Glasswright empty-cut fallback still throws one physical shard")
 		world.free()
 		return
 	_check(pieces.size() == SUNWARD_PLATES, key + " drew every authored piece")

@@ -631,9 +631,10 @@ static func spawn_debris(fx, pos: Vector3, vel: Vector3, count: int, size: float
 	fx.pend("debris", t0)
 
 
-static func _spawn_ship_debris(fx, s, pos: Vector3, vel: Vector3, count: int, size: float, damp: float) -> void:
-	# These generic plates have no pane UVs. A layered glass death throws its actual cut hull instead.
-	if _glass_shard_death(s): return
+static func _spawn_ship_debris(fx, s, pos: Vector3, vel: Vector3, count: int, size: float, damp: float, no_cut := false) -> void:
+	# These generic plates have no pane UVs. A layered glass death throws its actual cut hull instead, unless the cut
+	# never arrived (no_cut): then the one-shard fallback below still throws a physical piece.
+	if not no_cut and _glass_shard_death(s): return
 	spawn_debris(fx, pos, vel, count, size, damp, _debris_spec(s))
 
 
@@ -5576,7 +5577,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		BEATS.roll_end(fx, s, flash_site, inherited)
 		fx.resolve_death_core(s, true)
 		if pieces.is_empty():
-			_spawn_ship_debris(fx, s, center, xf.basis.x * 2.0, 1, maxf(h.L * 0.15, 0.3), 0.0)
+			_spawn_ship_debris(fx, s, center, xf.basis.x * 2.0, 1, maxf(h.L * 0.15, 0.3), 0.0, true)
 		return
 	# A v1 piece may exist without a usable torn edge. Keep one brief puff in that case, never a ring.
 	if gas_vents == 0 and s.death_tier != "capital" and s.hull.destruct_v2.is_empty():
@@ -5591,7 +5592,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		# Restored by the Board (Muse opus_check_701 condition 1): a hull with no pre-cut pieces at the kill frame (a class
 		# without buckets, or a cut job not ready) still throws one pooled physical shard and a visible ember, never light
 		# and smoke alone.
-		_spawn_ship_debris(fx, s, center, xf.basis.x * 2.0, 1, maxf(h.L * 0.15, 0.3), 0.0)
+		_spawn_ship_debris(fx, s, center, xf.basis.x * 2.0, 1, maxf(h.L * 0.15, 0.3), 0.0, true)
 		var kind: int = fx.HOT_FLECK_SPRITE if s.faction in ["voidsworn", "corsair"] else SH.TICK_EMBER
 		fx.spr(center, T, 5.0, tint, 1.2, R * 0.3, R * 0.05, kind, xf.basis.x * 2.0, 0.25, 0.0, 0.0, 12.0)
 
