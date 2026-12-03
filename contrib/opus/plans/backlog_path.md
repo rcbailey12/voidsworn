@@ -136,8 +136,9 @@ death integration and wreck work. Weapon waves can use the installed hulls indep
 2. **Steps 1 to 3.** On the authored switch-on candidate with 2481 and 2501 / PR 2508 at final size, run the same
    commit with explicit `off` and `all`. Verify the actual layer lists in both receipts and test the player
    default separately. Check timing, flash and the installed real-hull clips at 170 and 26. Earlier runs are
-   diagnostic. Repeat timing and flash after a 2503 change to the candidate. Step 3 enables only effects whose
-   authored layers and registry, look and performance checks pass. The other families keep their current path.
+   diagnostic. Repeat timing and flash after a 2503 change to the candidate. New effects are the player default as
+   they land, with no switch-off fallback to the old look (R543); fixes go forward on the new path and the timing
+   and flash budgets still hold.
 3. **Step 4, all six deaths.** Start Chorus with CH-DEATH-C (R506). The lead uses 2596 prep, updates the two
    deaths_and_hits.md recipe passages, and ties the death and wound palettes to the same organic recipe. Show
    torn crimson-umber tissue, bone and yellow-green ichor on hits and deaths, including debris, thorns and ticks.
@@ -191,7 +192,8 @@ shader owner. Judge the HUD and lines against the finished sky. The shared-file 
 1. **Space look first (RC3 and RC4, R512).** Fold 1502's banding check and halo fix into the 2595 SKY-C build
    under one sky and bake owner. Every battle has a distant Hollow Sun that changes with campaign stages 1, 2
    and 3, paired with one other distant feature per map. Preserve the tactical nebula and storm without a
-   second sky layer of either.
+   second sky layer of either. The new sky (Sun, galaxy, stars, the battle dead star and the campaign map Sun) is the
+   player default as it lands, with no fallback to the old look (R543).
 
    Use the approved stage/pair and star finish from 2535 when available. Its r3 sheet refines the chosen direction.
 
