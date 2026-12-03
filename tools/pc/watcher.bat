@@ -70,6 +70,8 @@ if defined GPU_BATCH goto dispatch
 if /i "%TOOLS_READY_JOB%"=="%J%" goto dispatch
 call :refresh_tools
 if errorlevel 1 goto tools_blocked
+call :gpu_queue_helper
+if errorlevel 1 goto tools_blocked
 set "TOOLS_BLOCKED_JOB="
 set "TOOLS_READY_JOB=%J%"
 set "TOOLS_BLOCKED_TRIES=0"
@@ -93,7 +95,6 @@ if not exist "%GPU_JS%" (
   >> "queue\logs\gpu_admission.log" echo [%date% %time%] GPU hold %J%: installed queue helper is missing.
   goto idle_wait
 )
-call :queue_helper
 powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-slot-check "%~dp0queue" "%J%"
 if errorlevel 1 goto idle_wait
 "%GPU_NODE%" "%GPU_JS%" dispatch "%WATCH_ROOT%" "%J%"
@@ -136,7 +137,6 @@ exit /b 0
 :claim_job
 rem Keep an older interrupted job, and never run a file this watcher did not claim.
 if exist "queue\running\%J%" goto idle
-call :queue_helper
 powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-start "%~dp0queue" "%J%" gpu-warm
 if "%ERRORLEVEL%"=="3" goto idle_wait
 if errorlevel 1 goto claim_failed
@@ -213,7 +213,7 @@ set "TLV="
 if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
 if defined TLV if exist "tools_live\%TLV%\pc\lane_tools_refresh.ps1" set "RF=%~dp0tools_live\%TLV%\pc\lane_tools_refresh.ps1"
 if defined TLV (
-  findstr /l /c:"function Start-QueueJob(" "tools_live\%TLV%\pc\runner_common.ps1" >nul 2>&1
+  call :has_gpu_slot_gate "%~dp0tools_live\%TLV%\pc\runner_common.ps1"
   if not errorlevel 1 exit /b 0
 )
 if exist "%RF%" powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build tools_live -NoRotate >> "queue\logs\tools_refresh.txt" 2>&1
@@ -233,3 +233,20 @@ if defined TLV (
   if not errorlevel 1 set "RC_HELPER=%~dp0tools_live\%TLV%\pc\runner_common.ps1"
 )
 exit /b 0
+:gpu_queue_helper
+rem Recovery can use an older queue helper. Dispatch needs a helper and its matching slot checker.
+call :queue_helper
+for %%H in ("%RC_HELPER%" "%~dp0build\tools\pc\runner_common.ps1" "%~dp0runner_common.ps1") do (
+  call :has_gpu_slot_gate "%%~fH"
+  if not errorlevel 1 (
+    set "RC_HELPER=%%~fH"
+    exit /b 0
+  )
+)
+if /i not "%J%"=="%TOOLS_BLOCKED_JOB%" >> "queue\logs\tools_refresh.txt" echo [%date% %time%] No installed queue helper and slot checker support the GPU warm-slot gate.
+exit /b 1
+:has_gpu_slot_gate
+findstr /l /c:"'queue-slot-check'" "%~1" >nul 2>&1
+if errorlevel 1 exit /b 1
+findstr /l /c:"'slotqueuecheck'" "%~dp1jobs\opus_job_head.ps1" >nul 2>&1
+exit /b %ERRORLEVEL%

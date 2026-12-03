@@ -1510,7 +1510,7 @@ function Open-SlotReviewLock($path, $dryRun) {
     if ($file) { return [IO.File]::Open($path, 'Open', 'Read', 'None') }
   } else { return [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'None') }
 }
-function Clear-RebuildableSlotHold($name, $dryRun) {
+function Clear-SlotHold($name, $dryRun, $mergeRelease = $false) {
   if ($name -cnotin (Get-SlotNames gpu)) { throw 'not a warm GPU slot' }
   $dir = Join-Path $slotsRoot $name
   Assert-SlotDir $dir
@@ -1531,23 +1531,45 @@ function Clear-RebuildableSlotHold($name, $dryRun) {
     $u = Get-SlotLastUse $dir
     $repo = Join-Path $dir 'repo'
     $text = [IO.File]::ReadAllText($hold.FullName)
-    $reason = [regex]::Escape("the last job's leftovers in $repo could not be saved (")
+    $reason = if ($mergeRelease) { '[^\r\n]+' }
+      else { [regex]::Escape("the last job's leftovers in $repo could not be saved (") + '[^\r\n]+\); the slot is kept as it is' }
     $lastUse = [regex]::Escape("last use: $($u.attempt) $($u.name)")
-    if ($text -cnotmatch ('\A' + $reason + '[^\r\n]+\); the slot is kept as it is\r?\n' + $lastUse +
+    if ($text -cnotmatch ('\A(?<reason>' + $reason + ')\r?\n' + $lastUse +
         '\r?\nThe Board removes this file once it has looked\.\r?\n\z')) { throw 'not an automatic leftovers hold' }
+    $holdReason = $Matches['reason']
     $mirrorLock = Open-SlotReviewLock ($mirror + '.lock') $dryRun
-    $work = @(Get-SlotWork $repo $u)
-    if ($work.Count) { throw "$($work.Count) leftover(s) not proven rebuildable" }
+    if (-not $mergeRelease) {
+      $work = @(Get-SlotWork $repo $u)
+      if ($work.Count) { throw "$($work.Count) leftover(s) not proven rebuildable" }
+    }
     $keep = Get-JobKeepReason $dir $dir
     if ($keep) { throw $keep }
     if (Test-Paused) { throw 'PC pause is active' }
     if ($dryRun) { Write-Output "GPU slot hold would release: $name (only rebuildable leftovers)"; return }
+
+    if ($mergeRelease) {
+      $mergeHead = Join-Path $repo '.git/MERGE_HEAD'
+      Assert-NoLinks $mergeHead
+      if (-not (Test-Path -LiteralPath $mergeHead -PathType Leaf)) { throw 'no in-progress merge; the slot was left alone' }
+      # A pre-existing hold can predate recovery ZIPs. Save and read back the current state before any Git write.
+      $saved = Save-HeldSlotRecovery $dir $holdReason $u
+      $info = Get-SlotHoldInfo $dir $hold
+      $null = Write-SlotBoardEvent 'hold-saved' $info 'board-release' $saved
+      Write-Output "GPU slot recovery ZIP: $saved"
+      Run-Git -C $repo merge --abort | Out-Null
+      Run-Git -C $repo restore --source=HEAD --staged --worktree -- . | Out-Null
+      if ((Test-Path -LiteralPath $mergeHead) -or
+          @(Run-Git --no-optional-locks -C $repo status --porcelain --untracked-files=no | Where-Object { $_ }).Count) {
+        throw 'merge or tracked changes remain; the slot is still held'
+      }
+    }
     $current = Get-Item -LiteralPath $hold.FullName -Force
     if ($current -isnot [IO.FileInfo] -or ($current.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
         [IO.File]::ReadAllText($current.FullName) -cne $text) { throw 'slot hold changed during proof' }
-    # Leave the checkout alone. The next claimant still proves it again under its own lease before reset.
+    # The next claimant still proves the checkout under its own lease before resetting it.
     [IO.File]::Delete($hold.FullName)
-    Write-Output "GPU slot hold released: $name (only rebuildable leftovers)"
+    $result = if ($mergeRelease) { 'merge aborted, tracked files restored' } else { 'only rebuildable leftovers' }
+    Write-Output "GPU slot hold released: $name ($result)"
   } finally {
     if ($mirrorLock) { $mirrorLock.Dispose() }
     if ($reset) { $reset.Dispose() }
@@ -1676,6 +1698,7 @@ switch ($Action) {
     }
   }
   'slotrelease' {
+    if ($B -eq 'merge') { Clear-SlotHold $A $false $true; break }
     # The tail: lets this attempt's slot go (the holder ends) and waits up to 30 s for the lease to be free. The PC daemon
     # passes the lease it was given as OJ_SLOT_EXPECT (<slot>|<token>); a receipt that no longer matches keeps the slot.
     $expect = $env:OJ_SLOT_EXPECT; $env:OJ_SLOT_EXPECT = $null
@@ -1738,7 +1761,7 @@ switch ($Action) {
     Write-Output "held $($h.Dir)|$($h.Token)"
   }
   'slotrehabilitate' {
-    try { Clear-RebuildableSlotHold $A ($B -eq 'dry') }
+    try { Clear-SlotHold $A ($B -eq 'dry') }
     catch { Write-Output "GPU slot hold kept: $A ($($_.Exception.Message))" }
   }
 

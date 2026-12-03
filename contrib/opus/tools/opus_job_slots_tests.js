@@ -271,18 +271,37 @@ try {
   assert.deepEqual(fs.readdirSync(path.join(queue, 'running')), []);
   assert(!fs.existsSync(path.join(queue, 'logs', watcherJob + '.status.json')), 'the blocked job used no attempt');
 
-  fs.unlinkSync(path.join(first, 'hold.txt'));
+  // A release must back up even a legacy hold with no recovery receipt. If that save fails, keep the conflict and hold.
+  fs.unlinkSync(path.join(first, 'hold_recovery.json'));
+  r = run({ ...holdEnv, PC_TEST_SPACE_FREE_MB: '0' }, 'slotrelease', 'slot_gpu_1', 'merge');
+  assert.notEqual(r.status, 0, r.out);
+  assert.match(r.out, /recovery ZIP would cross the PC disk floor/);
+  assert(fs.existsSync(path.join(first, 'hold.txt')));
+  assert(fs.existsSync(path.join(conflictRepo, '.git', 'MERGE_HEAD')));
+  assert.match(git(['ls-files', '--unmerged'], conflictRepo), new RegExp(stageBlob));
+  assert.equal(read(path.join(conflictRepo, relative)), 'merge work on disk\n');
+
+  r = run(holdEnv, 'slotrelease', 'slot_gpu_1', 'merge');
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /merge aborted, tracked files restored/);
+  const released = events().find(event => event.kind === 'hold-saved' && event.job === 'board-release');
+  assert(released && released.archive !== recovery.archive && fs.existsSync(released.archive), JSON.stringify(events()));
+  assert(!fs.existsSync(path.join(first, 'hold.txt')));
+  assert(!fs.existsSync(path.join(conflictRepo, '.git', 'MERGE_HEAD')));
+  assert.equal(git(['status', '--porcelain', '--untracked-files=no'], conflictRepo), '');
+  assert.equal(read(path.join(conflictRepo, relative)), 'one\n');
+  assert(fs.existsSync(path.join(conflictRepo, 'untracked-result.bin')), 'release leaves untracked files for the normal reset');
   r = claim();
   assert.equal(r.status, 0, r.out);
-  assert(fs.existsSync(path.join(queue, 'running', watcherJob)), 'removing the hold lets the same queued job claim');
+  assert(fs.existsSync(path.join(queue, 'running', watcherJob)), 'releasing the hold lets the same queued job claim');
   r = run(holdEnv, 'slot', entrant, 'new', two);
   assert.equal(r.status, 0, r.out);
   assert.equal(git(['rev-parse', 'HEAD'], conflictRepo), two);
-  const original = path.join(path.dirname(recovery.archive), 'original_repo');
-  assert.equal(read(path.join(original, relative)), 'merge work on disk\n');
-  assert.match(git(['ls-files', '--unmerged'], original), new RegExp(stageBlob));
+  assert(!fs.existsSync(path.join(first, 'hold.txt')), 'the next reset does not re-hold the slot');
+  assert(!fs.existsSync(path.join(path.dirname(released.archive), 'original_repo')), 'the same checkout is reusable');
+  assert(fs.existsSync(path.join(conflictRepo, 'godot/.godot/cache')), 'release and reset keep the import cache warm');
   assert.equal(run(holdEnv, 'slotrelease', entrant).status, 0);
-  console.log('PASS held GPU slots: immediate, wait and aged events, no claim or retry spent, conflict ZIP read back, release re-seeds safely');
+  console.log('PASS held GPU slots: immediate, wait and aged events, no claim or retry spent, backup before merge release, warm slot reused');
 
   if (windows) return; // The reset/lease race fixtures below use Linux process tools.
   // Keep the extra slots out of the original two-slot reset and lease race cases.

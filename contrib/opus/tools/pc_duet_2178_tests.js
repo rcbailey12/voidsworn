@@ -393,10 +393,12 @@ exit /b %ERRORLEVEL%
     });
   });
   if (!base) await test('R466 main watcher refreshes a stale tools_live before trying recovery', async () => {
-    await withWatchers('stale recovery tools',false,async (dir,queue,launch) => {
+    for (const oldHasQueue of [false, true]) await withWatchers('stale recovery tools ' + oldHasQueue,false,async (dir,queue,launch) => {
       const live=path.join(dir,'tools_live');
-      copy(path.join(live,'old/pc'),'runner_common.ps1','throw "old helper cannot recover"\n');
-      copy(path.join(live,'new/pc'),'runner_common.ps1');
+      const oldHelper = (oldHasQueue ? 'function Start-QueueJob($root, $name) {}\n' : '') + 'throw "stale helper was called"\n';
+      copy(path.join(live,'old/pc'),'runner_common.ps1',oldHelper);
+      for (const file of ['runner_common.ps1', 'facts.json', 'jobs/opus_job_head.ps1']) copy(path.join(live,'new/pc'),file);
+      // Even after refresh the root copy is stale. The refreshed bundle must handle recovery and claims.
       copy(dir,'runner_common.ps1','throw "old build cannot recover"\n');
       write(path.join(live,'current.txt'),'old\r\n');
       copy(path.join(live,'old/pc'),'lane_tools_refresh.ps1',String.raw`

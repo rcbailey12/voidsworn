@@ -952,13 +952,13 @@ function Get-QueueState($path) {
   }
   Read $path | ConvertFrom-Json
 }
-function Open-QueueLog($root, $name) {
+function Open-QueueLog($root, $name, [IO.FileShare]$share = 'None') {
   $path = Join-Path $root "logs/$name.log"
   $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
   if ($item -and ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
     throw "queue log is not a plain file: $path"
   }
-  return [IO.File]::Open($path, 'OpenOrCreate', 'Write', 'None')
+  return [IO.File]::Open($path, 'OpenOrCreate', 'Write', $share)
 }
 function Start-QueueJob($root, $name) {
   $job = Get-QueueJob (Join-Path $root $name)
@@ -3044,7 +3044,9 @@ try {
       $kind = if ($mode -eq 'queue-defer') { 'gpu_launch_deferred' }
         else { switch ($code) { 0 { '' }; 17 { 'unverified' }; 126 { 'gpu_wait_timeout' }; 127 { 'gpu_lock_timeout' }; 128 { 'mirror_lock_timeout' }; default { 'job_error' } } }
       $job = Get-QueueJob (Join-Path $root "running/$name")
-      $stream = Open-QueueLog $root $name
+      # The batch has exited. Let readers see its log as soon as the verdict file moves, but keep out other writers
+      # and the startup recovery probe (which still requires an exclusive open).
+      $stream = Open-QueueLog $root $name 'Read'
       try { Complete-QueueJob $root $job $stream $code $kind } finally { $stream.Dispose() }
     }
   }

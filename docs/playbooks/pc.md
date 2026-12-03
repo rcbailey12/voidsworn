@@ -57,8 +57,13 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   The runner saves a verified `leftovers.zip` under `board/gpu_slot_recovery/` and records its path in the event log.
   It includes working changes and unproven files, plus the Git index, merge state and private objects. It reuses identical
   mirror objects and skips the warm import cache and proven copies. If the ZIP cannot be verified or would cross the disk
-  floor, the event reports that failure and the original stays held. After a verified save, the Board can review the ZIP
-  and remove `hold.txt`. If the regular reset still refuses the old work, the next lease keeps the original checkout beside
+  floor, the event reports that failure and the original stays held.
+  For a conflicted base merge, the Board runs `slotrelease slot_gpu_2 merge` on the current `jobs/opus_job_head.ps1`
+  (substitute the held slot name). Leave `hold.txt` in place. The command locks the idle slot, saves and verifies a fresh
+  ZIP, aborts the merge, restores tracked files to HEAD, and removes the hold only after checking that the index and
+  tracked files are clean. If saving or clearing the merge fails, the slot stays held. Untracked files stay for the
+  normal reset. For other holds, the Board can review the verified ZIP and remove `hold.txt`.
+  If the regular reset still refuses the old work, the next lease keeps the original checkout beside
   the ZIP and seeds a new one. Nothing is deleted from the original checkout by that recovery step.
   The reset is a forced checkout of the pin and `git clean -ffdx` that keeps only `godot\.godot`
   and non-ship `*.import` sidecars warm; it deletes only inside `slots`. A generated ship scene or resource can be
