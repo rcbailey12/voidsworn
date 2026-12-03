@@ -86,8 +86,9 @@ jobs:
     env:
       PINNED_MAIN: ${{ needs.changes.outputs.main_sha }}
       MERGED_TREE: ${{ needs.changes.outputs.merged_tree }}
-      XDG_DATA_HOME: ${{ runner.temp }}/ci-godot-user
     steps:
+      # The runner context is not available in job-level env, so set the throwaway Godot profile here.
+      - run: echo "XDG_DATA_HOME=$RUNNER_TEMP/ci-godot-user" >> "$GITHUB_ENV"
       # Reuse the standing job's sparse inputs. The archived index still sees omitted paths.
       - uses: actions/checkout@v4
         with:
