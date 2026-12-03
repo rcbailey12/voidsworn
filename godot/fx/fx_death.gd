@@ -632,7 +632,13 @@ static func spawn_debris(fx, pos: Vector3, vel: Vector3, count: int, size: float
 
 
 static func _spawn_ship_debris(fx, s, pos: Vector3, vel: Vector3, count: int, size: float, damp: float) -> void:
+	# These generic plates have no pane UVs. A layered glass death throws its actual cut hull instead.
+	if _glass_shard_death(s): return
 	spawn_debris(fx, pos, vel, count, size, damp, _debris_spec(s))
+
+
+static func _glass_shard_death(s) -> bool:
+	return s.faction == "ithar" and s.death_big and not melting(s) and LAYERS.on("debris")
 
 
 static func _debris_spec(s) -> Dictionary:
@@ -1431,19 +1437,25 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 		bc = hit.get("p", bc)
 	var ry: float = maxf(W, H) * (0.48 if capital else 0.55)
 	var subs := PackedVector3Array()
-	# R367 (issue 1399): a Glasswright shatters: whole panes shear off, so the bite and the breaks give more, smaller pieces
+	# R367 (issue 1399): Glasswright panes shear off. The layered cut keeps fewer, broader panes than the legacy shatter.
 	var shatter: bool = str(dstyle(s).get("style", "")) == "shatter"
-	var nsub := (9 if capital else 7) if shatter else (6 if capital else 4)
+	var glass_shards := _glass_shard_death(s)
+	var nsub := (4 if capital else 3) if glass_shards else ((9 if capital else 7) if shatter else (6 if capital else 4))
 	for j in nsub:
-		var a := TAU * (float(j) + r.randf_range(-0.3, 0.3)) / float(nsub)
-		subs.append(bc + Vector3(cos(a) * rx * 0.6, 0.0, 0.0) + (Vector3(0.0, sin(a), 0.0) - out_dir * r.randf_range(0.1, 0.6)) * ry * 0.6)
+		if glass_shards:
+			# Keep the full bite, divided into a few broad hull panes instead of a ring of thin splinters.
+			var x := lerpf(-0.68, 0.68, float(j) / float(nsub - 1))
+			subs.append(bc + Vector3(x * rx, ry * r.randf_range(-0.16, 0.12), 0.0) - out_dir * ry * r.randf_range(0.12, 0.28))
+		else:
+			var a := TAU * (float(j) + r.randf_range(-0.3, 0.3)) / float(nsub)
+			subs.append(bc + Vector3(cos(a) * rx * 0.6, 0.0, 0.0) + (Vector3(0.0, sin(a), 0.0) - out_dir * r.randf_range(0.1, 0.6)) * ry * 0.6)
 	var n_main := sizes.size()
 	# a torn rim, but one bite: two long waves (round 1's three waves holed a capital's deck like lace)
 	var bite := {"c": bc, "rx": rx, "ry": ry, "waves": _waves(r, L, 0.22, 2), "subs": subs, "first": n_main,
 		"out": out_dir}
 	if not authored.is_empty(): bite["drill"] = ry * 0.8
 	# 4. chips along each break
-	var per := 4 if shatter else 2
+	var per := 0 if glass_shards else (4 if shatter else 2)
 	var chip_seeds := PackedVector3Array()
 	for b in breaks:
 		for j in per:
@@ -1451,6 +1463,7 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 			if b.has("path"): cs.x = _break_x(b, cs.z)
 			chip_seeds.append(cs)
 	var chips := {"seeds": chip_seeds, "per": per, "band": L * 0.03, "reach": minf(maxf(W, H) * 0.25, L * 0.05), "first": n_main + nsub}
+	if glass_shards: chips = {}
 	# 5. scorch on the plating round the wound: the bite and both sides of each break, fading over about a hull width
 	var scorch: Array = [Vector4(bc.x, bc.y, bc.z, rx + minf(W, L * 0.12) * 0.6)]
 	for b in breaks:
@@ -3754,6 +3767,25 @@ static func _small_trail(fx, s, age: float, motion: Transform3D) -> void:
 		flipbook(fx, p, n, s.hull.L * 0.25, "cool", 0.50, vel, 0.4, "small", s, false, false, pose)
 
 
+const DEATH_LIGHTS_APPLY := "EMISSION *= (1.0 - fx_soot) * clamp(fx_power, 0.0, 1.0)"
+const DEATH_GLASS_PIGMENT := """if (death_glass_pigment && !fx_back_face) {
+	// The pane dye is baked into the hull's emission colour and mask. As the powered light goes out,
+	// keep that hue in the reflected light instead. Neutral pearl and white lights are not stained.
+	vec3 dye = EMISSION / max(hull_emission_energy, 0.0001);
+	float peak = max(dye.r, max(dye.g, dye.b));
+	float chroma = peak - min(dye.r, min(dye.g, dye.b));
+	float pane = smoothstep(0.025, 0.14, chroma) * smoothstep(0.24, 0.64, chroma / max(peak, 0.001));
+	float stain = pane * (1.0 - clamp(fx_power, 0.0, 1.0));
+	vec3 pigment = dye / max(peak, 0.001);
+	float value = clamp(max(ALBEDO.r, max(ALBEDO.g, ALBEDO.b)), 0.30, 0.64);
+	ALBEDO = mix(ALBEDO, pigment * value, stain * 0.94);
+	ROUGHNESS = mix(ROUGHNESS, min(ROUGHNESS, 0.19), stain);
+	CLEARCOAT = max(CLEARCOAT, stain * 0.52);
+	CLEARCOAT_ROUGHNESS = mix(CLEARCOAT_ROUGHNESS, 0.14, stain);
+}
+"""
+
+
 # Death-only variation of the existing surface adapter. No R80 surface state changes.
 # The running lights go out band by band: death_axis and death_span pick the direction (a cruiser bow to stern, a
 # capital deck by deck from the top), death_steps holds (bands, delay per band, fade).
@@ -3769,6 +3801,9 @@ static func power_material(mat: ShaderMaterial, strain := false) -> ShaderMateri
 	var band := "floor(clamp((dot(fx_hull_p, death_axis) - death_span.x) / death_span.y, 0.0, 0.999) * death_steps.x) * death_steps.y"
 	# issue 1586 (Neon on PR 1666): death_hold hands the lights to fx_power (the Navy blackout) while death_age keeps
 	# running the plating strain
+	if code.contains("uniform float hull_emission_energy") and code.contains(DEATH_LIGHTS_APPLY):
+		code = code.replace("uniform float death_age", "uniform bool death_glass_pigment = false;\nuniform float death_age")
+		code = code.replace(DEATH_LIGHTS_APPLY, DEATH_GLASS_PIGMENT + DEATH_LIGHTS_APPLY)
 	code = SH.patch(code, "clamp(fx_power, 0.0, 1.0)", "mix(1.0 - smoothstep(" + band + ", " + band + " + death_steps.z, death_age), clamp(fx_power, 0.0, 1.0), death_hold)")
 	mat.shader = HULL.shared_shader(code, "death power down " + str(code.hash()))
 	return mat
@@ -3871,6 +3906,8 @@ static func _power_surface(fx, s, mi: MeshInstance3D, i: int, pose: Transform3D)
 	else:
 		mat = template.duplicate()
 		HULL.set_damage_pose(mat, pose, {})
+	if _glass_shard_death(s):
+		mat.set_shader_parameter("death_glass_pigment", true)
 	var box: AABB = s.hull.box
 	if s.death_tier == "capital":
 		# deck by deck, top to bottom
@@ -5564,6 +5601,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 # are kinematic (no physics bodies): the 20-death fleet probe keeps its collider count.
 static func _make_frags(fx, s, wreck: Dictionary, job: Dictionary, pieces: Array, n_main: int, xf: Transform3D, inherited: Vector3, T: float, hold_until: float) -> void:
 	var meshes: Array = job["meshes"]
+	var glass_shards := _glass_shard_death(s)
 	for i in range(n_main, pieces.size()):
 		var pc: Dictionary = pieces[i]
 		if (pc["surfs"] as Array).is_empty(): continue
@@ -5579,6 +5617,7 @@ static func _make_frags(fx, s, wreck: Dictionary, job: Dictionary, pieces: Array
 		node.global_transform = Transform3D(xf.basis, xf * cen)
 		fx.pend("split:node_install", node_start)
 		node.set_meta("piece_cen", cen)
+		if glass_shards: node.set_meta("glass_shard_slot", i - n_main)
 		node.set_meta("chip", i >= n_main + int(job.get("plan", {}).get("bite", {}).get("subs", PackedVector3Array()).size()))
 		var chips_d: Dictionary = job.get("plan", {}).get("chips", {})
 		if bool(node.get_meta("chip")) and not chips_d.is_empty():
@@ -5632,11 +5671,24 @@ static func _throw_frags(fx, s, wreck: Dictionary, plan: Dictionary, lip_ref: We
 	var L: float = s.hull.L
 	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
 	var held := int(s.get_meta("death_glued_break", -1))
+	var glass_shards := _glass_shard_death(s)
 	for nd in (wreck["frags"] as Array).duplicate():
 		if not is_instance_valid(nd): continue
 		if held >= 0 and int(nd.get_meta("chip_break", -1)) == held:
 			# issue 1236 round 4 (audit): a chip on the joint that held stays in its notch, riding on the nearest main piece
 			_hold_chip(fx, wreck, nd)
+			continue
+		if glass_shards:
+			var slot := int(nd.get_meta("glass_shard_slot"))
+			var fan := lerpf(-1.25, 1.25, float(slot) / float(bite["subs"].size() - 1))
+			# The cut seeds are ordered along local X. The fan keeps that order on either hit side.
+			var dir := (frame.basis * (out_l * 0.65 + Vector3.RIGHT * fan)).normalized()
+			dir.y *= 0.24
+			var ease := 0.55 if fx.reduce_motion else 1.0
+			var speed := L * (0.21 + absf(fan) * 0.04) * ease
+			wreck["fires"].append({"node": nd, "vel": inherited + dir * speed,
+				"ang": Vector3(0.16, fan * 0.38, -0.12) * ease, "until": fx.now + 8.0, "frag": true,
+				"damp": 0.62, "adamp": 0.48})
 			continue
 		var cen: Vector3 = nd.get_meta("piece_cen", Vector3.ZERO)
 		var chip: bool = nd.get_meta("chip", false)

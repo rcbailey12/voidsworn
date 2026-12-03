@@ -198,7 +198,11 @@ const SLAG_GLASS_NEW := """		// Refs #2533: only the outer cut catches stored li
 		float ls_hue = 0.42 + 0.46 * fract(dot(p, vec3(0.9, 1.7, 1.3)) * 0.35 + (1.0 - abs(dot(NORMAL, VIEW))) * 0.9);
 		vec3 ls_spec = mix(0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + ls_hue)), vec3(0.60, 0.70, 0.76), 0.45);
 		float ls_store = smoothstep(1.0 - glass_glint_fraction, 1.0, temperature);
-		ALBEDO = mix(ALBEDO, glass_seam, ls_fr * 0.78);
+		// Even with no light left in the cut, the exposed glass is tinted and catches a narrow reflection.
+		ALBEDO = mix(ALBEDO, glass_seam, mix(0.36, 0.82, ls_fr));
+		ROUGHNESS = mix(0.28, 0.18, ls_fr);
+		CLEARCOAT = mix(0.44, 0.68, ls_fr);
+		CLEARCOAT_ROUGHNESS = 0.16;
 		EMISSION = ls_spec * ls_fr * ls_graze * ls_store * 0.30 * fx_gain;"""
 
 const SLAG_METAL_OLD := """		vec3 hot = mix(heat_cool, heat_hot, smoothstep(0.10, 0.72, temperature));

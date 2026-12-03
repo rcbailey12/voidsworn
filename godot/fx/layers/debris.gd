@@ -208,6 +208,8 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 # The core throw out of the bite (fx_death.gd _throw_frags): today's physics plates (same calls, same counts) plus a
 # graded cloud of pooled fragments painted from the hull at the bite. p is just outside the bite, out_w its outward.
 static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3, big: bool) -> void:
+	# The real cut supplies all solid glass. A full-size second hull of pilot plates hides it.
+	if D._glass_shard_death(s): return
 	var L: float = s.hull.L
 	var key := PILOT.death_key(s)
 	if not key.is_empty() and PILOT.fracture(fx, key, s.xf(), L, inherited, p):

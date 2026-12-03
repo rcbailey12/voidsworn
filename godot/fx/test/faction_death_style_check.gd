@@ -4,7 +4,8 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # faction_looks.json "death". A box cruiser of each is killed with the strained death on (the game's default), at quality
 # high with physics plates, against a plain control (corsair's look with its death entry removed: today's shared fire):
 #   plain: its death pictures keep the baked colours (fac_fire off), it smokes, its torn faces glow orange;
-#   ithar (shatter): white and rainbow fire, no smoke picture, more and smaller fragments, glittering dust, stored-light faces;
+#   ithar (shatter): white and rainbow fire, no smoke picture, glittering dust, stored-light faces.
+#     The legacy cut has many chips. Layered debris keeps a few broad real panes instead.
 #   deathless (peel): violet-white fire, plates peel off band by band before the split, the scene dims at its core flash
 #     (and no other faction dims it, R389);
 #   voidsworn (drumbeat, round 2): ember fire, a row of magazine pops down the broadside before the split;
@@ -80,7 +81,10 @@ func _run() -> void:
 	# Glasswrights
 	check(glass["prism"], "ithar: its fire has the rainbow edge")
 	check(glass["smoke"] == 0, "ithar: no smoke picture (%d)" % glass["smoke"])
-	check(int(glass["n_frag"]) > int(today["n_frag"]), "ithar: shatters into more fragments than the plain hull (%d against %d)" % [glass["n_frag"], today["n_frag"]])
+	if LAYERS.on("debris"):
+		check(int(glass["n_frag"]) == 3, "ithar: layered cruiser keeps three broad panes (%d)" % glass["n_frag"])
+	else:
+		check(int(glass["n_frag"]) > int(today["n_frag"]), "ithar: legacy shatter has more fragments than a plain hull (%d against %d)" % [glass["n_frag"], today["n_frag"]])
 	# R518 (Ryan, Dec 2, issue 2669): no death of any size or faction draws the grey death front ring;
 	# Cruiser and frigate metal deaths keep the core flash and light and vent at torn faces.
 	check(not SH.RING.contains("RING_DEATH_FRONT"), "RING shader no longer carries the retired death front ring arm (R518)")
