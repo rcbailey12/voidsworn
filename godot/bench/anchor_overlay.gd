@@ -22,7 +22,8 @@ func capture(bench) -> String:
 	var codes: Array = rows.map(func(row): return str(row.get("code", "")))
 	if codes.size() != PROBE.PILOTS.size() or not PROBE.PILOTS.keys().all(func(code): return codes.count(code) == 1):
 		return "anchor rows must name each installed pilot exactly once"
-	if bench.cfg.get("cameras", []) != CAMS:
+	# JSON numbers load as floats, so compare as ints.
+	if (bench.cfg.get("cameras", []) as Array).map(func(c): return int(c)) != CAMS:
 		return "anchor rows need cameras 26, 60 and 170"
 	var canvas := CanvasLayer.new()
 	bench.vp.add_child(canvas)
