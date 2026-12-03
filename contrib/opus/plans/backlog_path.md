@@ -144,6 +144,8 @@ death integration and wreck work. Weapon waves can use the installed hulls indep
    (never bright green-yellow, R542) on hits and deaths, including debris, thorns and ticks.
    Assets can be made beside 2503. Game-side breakup waits for the D21_23 proof. Bring back the Sunward and
    Glasswright pilots for labelled kills. Eclipse, Meridian Directorate and Ashfall Hullbreakers each get a run.
+   Every faction's run meets R544 (a death break interior as detailed as the exterior, never one flat colour) and
+   records one exact-build interior capture: Chorus 2827, Sunward and Glasswright 2533, the other three 2866.
 4. **Step 5, weapons (2436).** Wave 1 landed the baked muzzle, impact and shield layers. The stand-in is gone.
    The installed look check still needs the same weapon on the same shield at graze and heavy from actual results.
    Use the shared curve for the remaining body and trail work (2628 / PR 2643 prep). Keep the drawn torpedo accent at
