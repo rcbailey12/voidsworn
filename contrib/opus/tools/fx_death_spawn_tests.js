@@ -39,7 +39,7 @@ function recordsPicture(fn, kind) {
 }
 ok(recordsPicture('_core_flash_inner', 'flash') && recordsPicture('_core_flash_inner', 'cool'),
   'the flash and cool core pictures do not both record');
-ok(recordsPicture('_release_section', 'cool'), "a released section's cool picture does not record");
+ok(recordsPicture('_section_cooldown', 'cool'), "a released section's cool picture does not record");   // issue 2698: one cooldown card per split
 
 function findGodot() {
   const candidates = [process.env.GODOT,
