@@ -94,7 +94,7 @@ func _scan(node: Node, look: Dictionary, active := {}) -> void:
 				if part == "heavy_wound":
 					var mesh := child.mesh as QuadMesh
 					var scute: Vector3 = material.get_shader_parameter("scute")
-					_check(mesh.subdivide_width > 0 and mesh.subdivide_depth > 0 and material.shader.code.contains("#define GASH"),
+					_check(mesh.subdivide_width >= 20 and mesh.subdivide_depth >= 20 and material.shader.code.contains("#define GASH"),
 						part + " uses raised scute geometry rather than the light wound plane")
 					_check(scute.is_equal_approx(_rgb(look.chitin)) and float(material.get_shader_parameter("relief")) > 0.0,
 						part + " binds dark chitin and positive curl height")
@@ -168,8 +168,12 @@ func _contact(weapon: String, kind: String, attacker: String, victim: String, hi
 					var frame := DEATH.rupture_pose(target)
 					var origin := frame.affine_inverse() * wound.global_position
 					_check(origin.distance_to(contact.p) <= mesh.size.x * 0.025, tag + " keeps the tear on the moving contact")
-					_check(mesh.size.x >= target.hull.L * 0.20 - 0.001 and jet != null
-						and (jet.mesh as QuadMesh).size.x < mesh.size.x, tag + " has a hull-sized split with a shorter spill")
+					var wound_normal := (frame.basis * (contact.n as Vector3)).normalized()
+					_check(wound.global_basis.z.normalized().dot(wound_normal) > 0.999,
+						tag + " seats the wound on the struck face")
+					_check(mesh.size.x >= target.hull.L * 0.10 and mesh.size.x <= target.hull.L * 0.135
+						and mesh.size.y >= mesh.size.x * 0.9 and jet != null
+						and (jet.mesh as QuadMesh).size.x <= mesh.size.x * 0.56, tag + " has one compact opening and a short spill")
 				else:
 					_check(false, tag + " has a live heavy wound at the contact")
 			if "ichor" in expected:
@@ -236,6 +240,8 @@ func _kill(cls: String, cause: String, tell: float, mode := "all") -> void:
 						var edge: Vector3 = mat.get_shader_parameter("rupture_tissue_edge")
 						_check(deep.is_equal_approx(_rgb(look.tissue)) and edge.is_equal_approx(_rgb(look.tissue_edge)),
 							cls + " cut face binds both tissue tones")
+						var seep: Vector3 = mat.get_shader_parameter("rupture_ichor")
+						_check(seep.is_equal_approx(_rgb(look.ichor)), cls + " cut face binds the victim's murky seep colour")
 						dressed += 1
 		_check(dressed > 0, cls + " death exposed a dressed cut face")
 		if not wrecks.is_empty() and cls != "Frigate":
@@ -321,6 +327,7 @@ func _run() -> void:
 	chitin_spur = (kit.find_child("chorus_bolt_spur_chitin", true, false) as MeshInstance3D).mesh
 	kit.free()
 	_check_interior_palette(style)
+	await _check_wreck_dressing()
 	var manifest: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(RUPTURE.DIR + "bake_manifest.json"))
 	_check(manifest.status in ["placeholder", "blender_bake"] and manifest.grid == 4 and manifest.frames == 16,
 		"atlas status is explicit and uses the 16-frame death layout")
@@ -383,7 +390,17 @@ func _check_heavy_cut_guard() -> void:
 	var look := DEATH.rupture_palette(target)
 	fx.standalone_hit("T", shot, Vector3.BACK * 25.0, false)
 	await _advance(0.24, look)
-	_check(saw.has("heavy_wound") and BREACH.open_mouths(target).is_empty(), "healthy hull keeps the folded wound without a cutout")
+	_check(saw.has("heavy_wound") and BREACH.open_mouths(target).is_empty() and target._marks.is_empty(),
+		"healthy hull renders the contact wound without a through-hole or a broad weapon mark")
+	var wound := fx.find_child("Rupture_heavy_wound", false, false) as MeshInstance3D
+	if wound != null:
+		var original: Transform3D = target.root.global_transform
+		var relative: Transform3D = DEATH.rupture_pose(target).affine_inverse() * wound.global_transform
+		target.root.global_transform = Transform3D(Basis(Vector3.UP, 0.7), Vector3(3.0, 1.0, 4.0)) * original
+		RUPTURE.update(fx)
+		_check(wound.global_transform.is_equal_approx(DEATH.rupture_pose(target) * relative),
+			"wound follows both translation and rotation from its play-time contact")
+		target.root.global_transform = original
 	target.section_fraction = [0.65, 0.65, 0.65]
 	fx.standalone_hit("T", shot, Vector3.BACK * 25.0, false)
 	await _advance(0.24, look)
@@ -391,6 +408,8 @@ func _check_heavy_cut_guard() -> void:
 	var contact: Dictionary = target.get_meta("rupture_contact", {})
 	_check(mouths.size() == 1 and not contact.is_empty() and mouths[0].c.distance_to(contact.p) < mouths[0].R,
 		"eligible heavy contact uses the checked hull cutout at the same strike")
+	_check(target._marks.size() == 1 and target._marks[0].look == "v2hole",
+		"eligible heavy contact only adds its localized cutout")
 	_check(BREACH.inside_lights(fx, target, world, target._marks, Color.WHITE) == 0,
 		"layered Chorus cutouts use scene light only")
 	await _close()
@@ -412,3 +431,40 @@ func _check_interior_palette(style: Dictionary) -> void:
 				var expected := Vector3(rgb[0], rgb[1], rgb[2]) if mode == "all" else Vector3.ZERO
 				var tint: Vector3 = mat.get_shader_parameter("v2_rupture_" + key)
 				_check(tint.is_equal_approx(expected), "%s authored interior uses the right %s switch (wreck=%s)" % [mode, key, wreck])
+
+
+func _check_wreck_dressing() -> void:
+	_mode("all")
+	_ship("T", "chorus", "Cruiser", Vector3.ZERO)
+	var look := DEATH.rupture_palette(fx.ship("T"))
+	var mesh := ArrayMesh.new()
+	var surfs := []
+	var cached_depths := []
+	var zones := ["organ", "septum", "gland", "vein", "bone"]
+	for zone in zones:
+		var paint := StandardMaterial3D.new()
+		paint.resource_name = "chorus_inside_" + zone
+		paint.set_meta("interior_role", zone if zone in ["gland", "bone"] else "organ")
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, BoxMesh.new().get_mesh_arrays())
+		surfs.append({"interior": true, "mat": paint})
+		var cached := fx.wreck_interior(paint, "chorus", 18.0) as ShaderMaterial
+		cached_depths.append(cached.get_shader_parameter("rupture_depth_plane"))
+	var pc := {"surfs": surfs, "faction": "chorus", "L": 18.0, "split_at": Vector3.RIGHT, "split_axis": Vector3.RIGHT}
+	var plane := DEATH._rupture_depth_plane(pc, Vector3.RIGHT * 6.0, PackedVector3Array(), 0, Vector3.ZERO, 18.0)
+	var other := DEATH._rupture_depth_plane(pc, Vector3.LEFT * 6.0, PackedVector3Array(), 1, Vector3.ZERO, 18.0)
+	_check(is_zero_approx(plane.dot(Vector4(1, 0, 0, 1))) and plane.dot(Vector4(4, 0, 0, 1)) > 0.8
+		and other.dot(Vector4(-2, 0, 0, 1)) > 0.8, "wreck depth starts at the seam and points into both pieces")
+	DEATH._restamp_interiors(fx, mesh, pc, look, plane)
+	for i in zones.size():
+		var mat := mesh.surface_get_material(i) as ShaderMaterial
+		var source: Material = surfs[i].mat
+		var cached := fx.wreck_interior(source, "chorus", 18.0) as ShaderMaterial
+		var expected := i if i < 4 else 0
+		_check(mat != null and mat != cached and (mat.get_shader_parameter("rupture_depth_plane") as Vector4).is_equal_approx(plane)
+			and cached.get_shader_parameter("rupture_depth_plane") == cached_depths[i],
+			zones[i] + " receives piece-local depth without editing the shared material")
+		_check(mat != null and mat.get_shader_parameter("rupture_structure") == expected
+			and mat.get_shader_parameter("role") == (1 if i == 4 else 4)
+			and (mat.get_shader_parameter("v2_rupture_ichor") as Vector3).is_equal_approx(_rgb(look.ichor)),
+			zones[i] + " keeps its authored material family and the wreck palette")
+	await _close()

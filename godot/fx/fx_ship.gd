@@ -2775,17 +2775,24 @@ func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3,
 		return
 	_mark_n += 1
 	var t_m := Time.get_ticks_usec()
-	var es := _hit_marks(look, w, lp, ln, ldir, float(posmod(_seed, 997)) * 0.013 + _mark_n * 1.37,
-		hit_mark_growth(dealt), 1.0 - section_fraction[hull.section_of(lp.x)], hatch_k)
-	if es.is_empty():
+	var mark_seed := float(posmod(_seed, 997)) * 0.013 + float(_mark_n) * 1.37
+	var growth := hit_mark_growth(dealt)
+	var es := [] if heavy_rupture else _hit_marks(look, w, lp, ln, ldir, mark_seed,
+		growth, 1.0 - section_fraction[hull.section_of(lp.x)], hatch_k)
+	if not heavy_rupture and es.is_empty():
 		return
 	if absf(lp.z) > 1e-3:
 		_hull_side = signf(lp.z)
-	for e in es:
-		e.t0 = fx.now
-		e.sec = hull.section_of(e.c.x)
-		_place_mark(fx, e)
-	_v2_heavy_hole(fx, look, w, es, heavy_rupture)
+	if heavy_rupture:
+		# The layered lip shows the hit immediately. Leave no weapon halo or far-side mark under it.
+		if not _try_v2_hole(fx, lp, ln, growth, mark_seed, w):
+			return
+	else:
+		for e in es:
+			e.t0 = fx.now
+			e.sec = hull.section_of(e.c.x)
+			_place_mark(fx, e)
+		_v2_heavy_hole(fx, look, w, es)
 	t_m = fx.pend("mark", t_m)
 	_dmg_request(fx)
 	fx.pend("dmg_request", t_m)
@@ -2794,41 +2801,42 @@ func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3,
 # R416 5.1 (issue 1741, Wounds V2 on): a heavy hit (torpedo, lance, null lance, star, a gauss exit, or any weight 3+
 # weapon) or a heavy layered Chorus rupture on a section under 80% HP opens a real cutout, on an authored hull only, at most
 # V2_HOLES_SHIP per ship and V2_HOLES_SEC per section counting the stage cutouts, clear of turrets and bay doors.
-func _v2_heavy_hole(fx, look: String, w: int, es: Array, heavy_rupture := false) -> void:
-	if not BREACH.v2_on() or fx.compat or not hull.authored or es.is_empty():
-		return
-	if not (heavy_rupture or look in ["torp", "lance", "nlance", "star", "gauss"] or w >= 3):
+func _v2_heavy_hole(fx, look: String, w: int, es: Array) -> void:
+	if not (look in ["torp", "lance", "nlance", "star", "gauss"] or w >= 3):
 		return
 	var at = es[0]
-	if not heavy_rupture:
-		for e in es:
-			if e.style == BREACH.S_GAUSS_OUT:
-				at = e
-		if look == "gauss" and at.style != BREACH.S_GAUSS_OUT:
-			return
-	var contact: Vector3 = at.hit_origin if heavy_rupture else at.c
-	var normal: Vector3 = at.hit_normal if heavy_rupture else at.n
+	for e in es:
+		if e.style == BREACH.S_GAUSS_OUT:
+			at = e
+	if look != "gauss" or at.style == BREACH.S_GAUSS_OUT:
+		_try_v2_hole(fx, at.c, at.n, at.grow, at.seed_v, w)
+
+
+func _try_v2_hole(fx, contact: Vector3, normal: Vector3, growth: float, mark_seed: float, w: int) -> bool:
+	if not BREACH.v2_on() or fx.compat or not hull.authored:
+		return false
 	var sec: int = hull.section_of(contact.x)
 	if section_fraction[sec] >= 0.8:
-		return
+		return false
 	var all: Array = []
 	for i in 3:
 		all.append_array(_ents[i])
 	all.append_array(_marks)
 	if BREACH.count_holes(all) >= BREACH.V2_HOLES_SHIP or BREACH.count_holes(all, sec) >= BREACH.V2_HOLES_SEC:
-		return
-	var R: float = hull.L * float(BREACH.V2_HOLE_L[0]) * minf(at.grow, 1.0)
+		return false
+	var R: float = hull.L * float(BREACH.V2_HOLE_L[0]) * minf(growth, 1.0)
 	if not _clear_spot(contact, R):
-		return
-	var eh = BREACH.place_hole(hull, contact, normal, R, at.seed_v + 0.77, faction)
+		return false
+	var eh = BREACH.place_hole(hull, contact, normal, R, mark_seed + 0.77, faction)
 	if not eh.has_cut() or not _clear_spot(eh.c, eh.R):
-		return
+		return false
 	eh.t0 = fx.now
 	eh.sec = sec
 	eh.look = "v2hole"
 	eh.wt = maxi(w, 3)
 	eh.section_damage = 1.0 - section_fraction[sec]
 	_marks.append(eh)
+	return true
 
 
 # One new mark into the ship's list (R43 budget). A repeat of the same style close by (anywhere in the section for a

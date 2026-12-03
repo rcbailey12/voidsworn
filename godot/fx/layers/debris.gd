@@ -233,7 +233,7 @@ static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Ve
 		var aim := (n + along * 0.78 + Vector3.UP * 0.25).normalized()
 		var life := 0.68 if severity >= 2 else 0.42
 		var width := 0.42 if severity >= 2 else 0.34
-		var reach := size * (3.4 if heavy_hit else 5.4)
+		var reach := size * (2.2 if heavy_hit else 5.4)
 		if organic_jet(fx, look, p + n * size * 0.16, aim, T, reach, life, "ichor", null, width) != null:
 			velocities.append([aim * speed * 0.4, life, look.ichor])
 	if severity >= 2:

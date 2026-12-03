@@ -299,7 +299,9 @@ body and the wreck.
   out. No fire. The plates drift.
   (In sector 3 the Nemesis's plates drift back together: the comeback.)
 - **The Chorus, CH-DEATH-C (R506, narrowed by R542: never white or cream bone, never bright green-yellow or lime ichor).** A leak quickens at the wound, then the torn faces part. Maroon and oxblood sit in
-  the depths, changing to dark brown-red and umber at the ragged edges. Wet catches vary across the tissue. Strands
+  the depths, changing to dark brown-red and umber at the ragged edges. Folded muscle and vessels sit behind
+  thinner brown-red membranes, dark chitin ribs and sacs with pockets of murky olive ichor. The ruptured
+  interior darkens away from the tear, and wet catches break up across the different surfaces. Strands
   stretch across the opening and snap. Dark umber chitin and gristle stay with both lips, with a slight wet sheen like
   the hull's scutes. Two or three dark, murky olive-amber bursts leave the tear at different angles and times.
   The thick clumps stretch, pinch off and slow into smaller, partly transparent drops before fading in about a second.
@@ -309,9 +311,10 @@ body and the wreck.
   cruisers, and 2.0 s for capitals and the Bio-Titan. The large-ship kill cue still lands 0.10 s after the actual break.
   Wings keep their short pop and boarding still leaves a cold hulk.
 
-  On a living Chorus hull, a graze lifts a fibre and a solid hit leaves a small wet lip. A heavy hit shows curled
-  scutes, a dark split and a short spill of the same droplets. On eligible sections it also opens a checked hull cutout
-  at the strike. No pale bone or free red streaks. Shells, flak
+  On a living Chorus hull, a graze lifts a fibre and a solid hit leaves a small wet lip. A heavy hit opens a ragged
+  pocket a few scutes across at the struck face, with curled scutes, a dark maroon interior and a short murky spill.
+  It does not leave the weapon's broad surface mark underneath. On eligible sections it also opens a checked hull
+  cutout at the strike. No pale bone or free red streaks. Shells, flak
   and energy, beams, gauss, torpedoes, crits and standalone hits use the same victim palette. A shield block makes no wound.
   An acid weapon keeps its mark without picking the hull's material. Scorch places the lip, core plays the tear at the death split, and debris
   handles fibres, chitin chips and ichor. Exposed ribs at the wound and in the wreck take the same dark chitin colour.

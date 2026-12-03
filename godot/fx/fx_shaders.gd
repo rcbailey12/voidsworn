@@ -3291,7 +3291,7 @@ void fragment() {
 const INTERIOR := """
 shader_type spatial;
 render_mode cull_disabled, fog_disabled;
-""" + COMMON + RUPTURE.TISSUE + """
+""" + COMMON + RUPTURE.TISSUE + RUPTURE.INTERIOR_TISSUE + """
 uniform vec4 base_albedo : source_color = vec4(0.5, 0.5, 0.5, 1.0);
 uniform sampler2D base_tex : source_color, hint_default_white;
 uniform vec4 base_emission : source_color = vec4(0.0);
@@ -3315,6 +3315,9 @@ uniform vec3 v2_interior_accent = vec3(1.0, 0.5, 0.15);
 uniform vec3 v2_rupture_chitin = vec3(0.0);
 uniform vec3 v2_rupture_tissue = vec3(0.0);
 uniform vec3 v2_rupture_tissue_edge = vec3(0.0);
+uniform vec3 v2_rupture_ichor = vec3(0.0);
+uniform vec4 rupture_depth_plane = vec4(0.0);
+uniform int rupture_structure = 0; // muscle, membrane, sac, vessel. The existing bone role selects chitin.
 uniform float v2_wall_max = 0.11;   // the faction's interior wall ceiling (R420 0.11; Glasswrights 0.45, Ryan Nov 24)
 uniform float v2_rough = 0.6;
 uniform float v2_soot = 1.0;
@@ -3480,6 +3483,22 @@ void fragment() {
 		surf = tissue_albedo(v2_rupture_tissue, v2_rupture_tissue_edge, 0.15, grain) * mix(0.7, 1.05, detail / 1.8);
 	}
 	vec3 lit = surf * mix(1.0, r.x * ao, trusted ? 0.5 : 1.0);
+	bool dressed = (chitin || organic) && fx_wreck > 0.0 && dot(rupture_depth_plane.xyz, rupture_depth_plane.xyz) > 0.0;
+	float wet_layer = 0.0;
+	if (dressed) {
+		float depth = clamp(dot(rupture_depth_plane, vec4(vP, 1.0)), 0.0, 1.0);
+		vec3 layers = tissue_structure(p * 0.9);
+		float folds = clamp(0.55 * layers.x + 0.25 * grain + 0.20 * (detail / 1.8), 0.0, 1.0);
+		float membrane = rupture_structure == 1 ? 0.87 : (rupture_structure == 2 ? 0.38 : 0.17);
+		float vessel = rupture_structure == 3 ? 1.0 : max(layers.y * 0.58, r.z);
+		float pool = rupture_structure == 2 ? layers.z * (1.0 - layers.x) * 0.54 : 0.0;
+		ao *= tissue_occlusion(depth, folds);
+		vec3 tissue = tissue_albedo(v2_rupture_tissue, v2_rupture_tissue_edge,
+			membrane * (1.0 - depth * 0.6), folds) * mix(0.63, 1.17, detail / 1.8);
+		tissue = mix(tissue * (1.0 - vessel * 0.40), v2_rupture_ichor * 0.72, pool);
+		lit = (chitin ? surf : tissue) * mix(0.52, 1.0, ao);
+		wet_layer = smoothstep(0.30, 0.82, folds + membrane * 0.22 + pool * 0.5 + vessel * 0.10);
+	}
 	// Keep a little pearl in the deep room, below the brighter shell steps. Full-face fill reads as a solid pane.
 	float glass_reveal = wound_v2 == 4 && fx_wreck == 0.0 ? smoothstep(0.04, 0.32, open_f) : 0.0;
 	vec3 glass_pearl = vec3(0.0);
@@ -3490,7 +3509,9 @@ void fragment() {
 	}
 	vec3 wreck = lit * (1.0 - v2_wreck_soot);
 	if (wound_v2 == 3) {
-		if (chitin) {
+		if (dressed) {
+			wreck = lit;
+		} else if (chitin) {
 			wreck = lit * 0.84;
 		} else if (organic) {
 			wreck = tissue_albedo(v2_rupture_tissue, v2_rupture_tissue_edge, 0.30 * ao, grain) * r.x * ao;
@@ -3517,7 +3538,11 @@ void fragment() {
 	else { ALBEDO = mix(trusted ? baked : lit * 0.15, lit, open_f); }
 	vec3 orm = has_orm ? texture(base_orm, UV).rgb : vec3(1.0, base_rough, base_metal);
 	// Chorus bone is dry and the muscle has only a faint wet sheen. No polish or metal from imported maps.
-	if (chitin) {
+	if (dressed) {
+		ROUGHNESS = mix(chitin ? 0.62 : mix(0.71, 0.23, wet_layer), orm.g, has_orm ? 0.20 : 0.0);
+		METALLIC = 0.0;
+		SPECULAR = (chitin ? 0.22 : mix(0.15, 0.46, wet_layer)) * ao;
+	} else if (chitin) {
 		ROUGHNESS = 0.53;
 		METALLIC = 0.0;
 		SPECULAR = 0.16 * ao;

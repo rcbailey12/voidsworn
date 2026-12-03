@@ -631,6 +631,17 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 	var rl := interior_role(src)
 	m.set_shader_parameter("role", int(rl[0]))
 	m.set_shader_parameter("trusted", bool(rl[1]))
+	if src != null and wreck > 0.0 and int(wv.get("kind", 0)) == 3:
+		# The role table groups several organic parts under "organ". Keep the authored zone for their finish.
+		var zone := String(src.get_meta("interior_zone", src.resource_name)).to_lower()
+		var structure := 0
+		if "septum" in zone or "membrane" in zone:
+			structure = 1
+		elif "gland" in zone or "vat" in zone or "brood" in zone:
+			structure = 2
+		elif "vein" in zone or "vessel" in zone:
+			structure = 3
+		m.set_shader_parameter("rupture_structure", structure)
 	if src is BaseMaterial3D:
 		var b := src as BaseMaterial3D
 		m.set_shader_parameter("base_albedo", b.albedo_color)

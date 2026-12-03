@@ -162,6 +162,7 @@ uniform bool chorus_rupture = false;
 uniform vec3 rupture_tissue;
 uniform vec3 rupture_tissue_edge;
 uniform vec3 rupture_chitin;
+uniform vec3 rupture_ichor;
 // R367: the seam's heat in the faction's death colours (defaults for an unstyled hull).
 uniform vec3 heat_cool = vec3(0.12, 0.025, 0.013);
 uniform vec3 heat_hot = vec3(0.95, 0.40, 0.09);
@@ -171,7 +172,7 @@ uniform float cool_pow = 3.0;
 varying vec3 slag_p;
 varying vec2 slag_band;
 void vertex() { slag_p = VERTEX; slag_band = COLOR.rg; }
-""" + RUPTURE.TISSUE + """
+""" + RUPTURE.TISSUE + RUPTURE.INTERIOR_TISSUE + """
 // Continuous waves break the seam into runs. No per-cell noise on the light.
 float bends(vec3 p) {
 	return 0.5 + 0.3 * sin(dot(p, vec3(19.0, 11.0, 23.0)))
@@ -191,12 +192,20 @@ void fragment() {
 		ALBEDO = rib ? vec3(0.095, 0.070, 0.040) * (0.65 + coarse * 0.35) : flesh;
 		ROUGHNESS = 0.74;
 		if (chorus_rupture) {
-			float grain = coarse * 0.68 + fibre * 0.32;
-			ALBEDO = rib ? rupture_chitin * mix(0.44, 0.95, coarse) :
-				tissue_albedo(rupture_tissue, rupture_tissue_edge, max(edge, lip ? 0.75 : 0.0), grain);
-			float wet = smoothstep(0.28, 0.78, grain);
-			ROUGHNESS = rib ? 0.50 : mix(0.60, 0.27, wet);
-			SPECULAR = rib ? 0.18 : mix(0.19, 0.40, wet);
+			vec3 strata = tissue_structure(p * 4.0);
+			float depth = lip ? 0.24 : (rib ? 0.40 : 0.88);
+			float membrane = lip ? 0.78 : strata.z * strata.x * 0.40;
+			float grain = strata.x * 0.58 + coarse * 0.26 + fibre * 0.16;
+			float seep = lip || rib ? 0.0 : strata.z * (1.0 - strata.x) * 0.36;
+			vec3 flesh_layers = tissue_albedo(rupture_tissue, rupture_tissue_edge, membrane, grain);
+			flesh_layers = mix(flesh_layers * (1.0 - 0.34 * strata.y), rupture_ichor * 0.57, seep);
+			ALBEDO = rib ? rupture_chitin * mix(0.40, 1.16, coarse) : flesh_layers;
+			AO = tissue_occlusion(depth, grain);
+			ALBEDO *= mix(0.62, 1.0, AO);
+			AO_LIGHT_AFFECT = 0.5;
+			float wet = max(seep, smoothstep(0.33, 0.82, grain + membrane * 0.16));
+			ROUGHNESS = rib ? mix(0.64, 0.43, coarse) : mix(0.73, 0.23, wet);
+			SPECULAR = (rib ? 0.21 : mix(0.14, 0.45, wet)) * AO;
 		}
 	} else if (cap_kind == 1) {
 		// Frosted pearl glass keeps its colour even after the stored light fades.
@@ -2250,13 +2259,46 @@ static func _open_edges(indices: PackedInt32Array) -> Dictionary:
 # Neon's work audit (PR 1902, Fable M2): a piece mesh built ahead of the death carries a wreck interior stamped with the
 # time it was built, so its wreck look was fully settled on the first frame. At the break its interior surfaces take the
 # wreck interior of the death moment (fx.wreck_interior keys by it), so the look settles in over WRECK_SETTLE from then.
-static func _restamp_interiors(fx, am: ArrayMesh, pc: Dictionary, rupture := false) -> void:
-	if fx == null or (not fx.death_story and not rupture): return
+static func _restamp_interiors(fx, am: ArrayMesh, pc: Dictionary, wet := {}, depth_plane := Vector4.ZERO) -> void:
+	if fx == null or (not fx.death_story and wet.is_empty()): return
 	var si := 0
+	var finishes := {}
 	for sd in pc["surfs"]:
 		if bool(sd.get("interior", false)) and not sd.has("joint_face") and si < am.get_surface_count():
-			am.surface_set_material(si, fx.wreck_interior(sd["mat"], String(pc.get("faction", "")), float(pc.get("L", 1.0))))
+			var mat: Material = fx.wreck_interior(sd["mat"], String(pc.get("faction", "")), float(pc.get("L", 1.0)))
+			if not wet.is_empty() and BREACH.v2_on() and mat is ShaderMaterial:
+				# The cache is shared across pieces. Only the copy gets this piece's depth plane and victim pigments.
+				if not finishes.has(mat):
+					var finish := mat.duplicate() as ShaderMaterial
+					_bind_rupture_colours(finish, wet, "v2_")
+					finish.set_shader_parameter("rupture_depth_plane", depth_plane)
+					finishes[mat] = finish
+				mat = finishes[mat]
+			am.surface_set_material(si, mat)
 		si += 1
+
+
+static func _bind_rupture_colours(mat: ShaderMaterial, look: Dictionary, prefix := "") -> void:
+	for key in ["tissue", "tissue_edge", "chitin", "ichor"]:
+		var colour: Color = look[key]
+		mat.set_shader_parameter(prefix + "rupture_" + key, Vector3(colour.r, colour.g, colour.b))
+
+
+static func _rupture_depth_plane(pc: Dictionary, cen: Vector3, seeds: PackedVector3Array,
+		i: int, mid: Vector3, length: float) -> Vector4:
+	var at: Vector3 = pc.get("split_at", mid)
+	var axis: Vector3 = pc.get("split_axis", Vector3.RIGHT)
+	if not pc.has("split_at") and i < seeds.size() and seeds.size() > 1:
+		var neighbour := 0 if i != 0 else 1
+		for j in seeds.size():
+			if j != i and seeds[i].distance_squared_to(seeds[j]) < seeds[i].distance_squared_to(seeds[neighbour]):
+				neighbour = j
+		at = (seeds[i] + seeds[neighbour]) * 0.5
+		axis = (seeds[i] - seeds[neighbour]).normalized()
+	if axis.dot(cen - at) < 0.0:
+		axis = -axis
+	axis /= maxf(length * 0.18, 0.001)
+	return Vector4(axis.x, axis.y, axis.z, -axis.dot(at))
 
 
 # The piece's materials, in surface order (main thread).
@@ -5224,9 +5266,6 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		if (pc["surfs"] as Array).is_empty():
 			continue
 		var am: ArrayMesh = meshes[i]
-		var stamp_start := Time.get_ticks_usec()
-		_restamp_interiors(fx, am, pc, not wet.is_empty())   # built ahead: the wreck look starts at the death (PR 1902)
-		fx.pend("split:restamp_interiors", stamp_start)
 		var cen: Vector3 = pc["cen"] if pc.has("cen") else Vector3.ZERO
 		if not pc.has("cen"):
 			for p in (pc["pts"] as PackedVector3Array):
@@ -5288,6 +5327,10 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			pc["split_at"] = (seeds[seam] + seeds[seam + 1]) * 0.5
 			pc["split_axis"] = (seeds[seam + 1] - seeds[seam]).normalized()
 			pc["split_width"] = h.L * 0.04
+		var stamp_start := Time.get_ticks_usec()
+		var depth := _rupture_depth_plane(pc, cen, seeds, i, h.c, h.L) if not wet.is_empty() else Vector4.ZERO
+		_restamp_interiors(fx, am, pc, wet, depth)
+		fx.pend("split:restamp_interiors", stamp_start)
 		var mesh_start := Time.get_ticks_usec()
 		var mi = MeshInstance3D.new()
 		mi.name = &"WreckHull"
@@ -5304,12 +5347,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			mat.set_shader_parameter("heat", 0.0)
 			if not wet.is_empty():
 				mat.set_shader_parameter("chorus_rupture", true)
-				var tissue: Color = wet.tissue
-				var tissue_edge: Color = wet.tissue_edge
-				var chitin: Color = wet.chitin
-				mat.set_shader_parameter("rupture_tissue", Vector3(tissue.r, tissue.g, tissue.b))
-				mat.set_shader_parameter("rupture_tissue_edge", Vector3(tissue_edge.r, tissue_edge.g, tissue_edge.b))
-				mat.set_shader_parameter("rupture_chitin", Vector3(chitin.r, chitin.g, chitin.b))
+				_bind_rupture_colours(mat, wet)
 			if fx.quality != "low" and not organic and (s.death_big or is_main): piece_mats.append(mat)
 		wreck["mats"].append_array(piece_mats)
 		wreck["nodes"].append(node)

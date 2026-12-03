@@ -20,6 +20,22 @@ vec3 tissue_albedo(vec3 deep, vec3 rim, float edge, float grain) {
 }
 """
 
+# A common wet finish for exposed kit interiors and the backing visible between them.
+const INTERIOR_TISSUE := """
+vec3 tissue_structure(vec3 p) {
+	float swell = sin(dot(p, vec3(3.7, 1.9, 4.3))) * sin(dot(p, vec3(-2.3, 4.7, 3.1)) + 1.7);
+	float bend = sin(p.y * 4.2 + p.z * 3.1) * 1.55 + swell * 1.7;
+	float fold = 0.5 + 0.5 * sin(dot(p, vec3(15.0, 23.0, 9.0)) + bend);
+	float channel = abs(sin(dot(p, vec3(4.5, -8.0, 6.7)) + bend));
+	float aa = clamp(fwidth(channel), 0.012, 0.17);
+	float vessel = 1.0 - smoothstep(0.10, 0.13 + aa, channel);
+	return vec3(fold, vessel, smoothstep(0.30, 0.80, swell));
+}
+float tissue_occlusion(float depth, float folds) {
+	return mix(0.98, 0.46, depth) * mix(0.62, 1.0, folds);
+}
+"""
+
 const CHITIN := """
 shader_type spatial;
 render_mode shadows_disabled;
@@ -86,27 +102,26 @@ uniform float patch_seed;
 
 #ifdef GASH
 uniform float relief = 0.1;
-// Two ragged banks taper to the same ends. The center is a split, not an outline painted over intact scutes.
-float gash_bank(vec2 uv) {
-	float x = uv.x * 2.0 - 1.0;
-	float y = uv.y - 0.5 - 0.075 * x - 0.05 * sin(6.0 * x + patch_seed);
-	float width = max(0.0, 1.0 - x * x * 1.25);
-	float serration = 0.045 * sin(19.0 * x + sign(y) + patch_seed) + 0.027 * sin(39.0 * x - patch_seed);
-	return abs(y) - width * (0.16 + serration);
-}
-float gash_relief(vec2 uv) {
-	float bank = gash_bank(uv);
-	float curl = max(0.0, 1.0 - abs(bank - 0.045) / 0.110);
-	float span = 1.0 - smoothstep(0.29, 0.49, abs(uv.x - 0.5));
-	float pleat = sin(28.0 * uv.x + patch_seed + 1.3 * sin(16.0 * uv.x - patch_seed));
-	return curl * curl * span * (0.56 + 0.44 * pleat * pleat);
+// Distance from the torn inner edge, the individual scute's crest, and distance from its outer edge.
+vec3 contact_profile(vec2 uv) {
+	vec2 q = uv * 2.0 - 1.0;
+	float r = length(q);
+	float a = r > 0.0001 ? atan(q.y, q.x) : 0.0;
+	float tooth = 1.0 - abs(fract(a * (7.0 / TAU) + patch_seed + 0.14 * sin(3.0 * a)) * 2.0 - 1.0);
+	float mouth = 0.49 + 0.075 * sin(3.0 * a + patch_seed) + 0.032 * sin(11.0 * a - patch_seed);
+	float bank = r - mouth + 0.085 * tooth;
+	float silhouette = bank - mix(0.025, 0.23, tooth);
+	return vec3(bank, tooth, silhouette);
 }
 #endif
 
 void vertex() {
 	float age = clamp(scene_t - born, 0.0, lifetime);
 #ifdef GASH
-	VERTEX.z += gash_relief(UV) * relief;
+	vec3 profile = contact_profile(UV);
+	float curl = smoothstep(-0.17, 0.021, profile.x) * (1.0 - smoothstep(0.02, 0.24, profile.x));
+	// Keep the pocket at contact height and curl individual pieces up around it.
+	VERTEX.z += curl * (0.18 + 0.82 * profile.y * profile.y) * relief;
 #endif
 #ifndef LIP
 	// Roll the ribbon about its long axis so it stays legible without moving its root or aim.
@@ -168,11 +183,12 @@ void fragment() {
 	float alpha = body.a;
 	float tone = sqrt(dot(body.rgb, vec3(0.2126, 0.7152, 0.0722)));
 #ifdef GASH
-	float bank = gash_bank(UV);
-	float ends = 1.0 - smoothstep(0.405, 0.485, abs(UV.x - 0.5));
-	float cover = ends * (1.0 - smoothstep(0.095, 0.15, bank));
+	vec3 profile = contact_profile(UV);
+	float bank = profile.x;
+	float aa = clamp(fwidth(profile.z) * 0.65, 0.002, 0.045);
+	float cover = 1.0 - smoothstep(-aa, aa, profile.z);
 	alpha = cover * (1.0 - smoothstep(0.72, 1.0, t));
-	edge = smoothstep(-0.12, 0.09, bank);
+	edge = smoothstep(-0.30, -0.04, bank);
 #elif defined(LIP)
 	edge = mix(0.36, 0.92, clamp(length((UV - 0.5) * vec2(1.0, 1.35)) * 2.0, 0.0, 1.0));
 #else
@@ -191,12 +207,15 @@ void fragment() {
 	if (dot(slope, slope) > 1e-12) {
 		NORMAL = normalize(dot(slope, NORMAL) < 0.0 ? -slope : slope);
 	}
-	float dark = smoothstep(-0.13, -0.012, bank);
-	float shell = smoothstep(0.025, 0.12, bank + 0.038 * broad);
-	ALBEDO = mix(ALBEDO * mix(0.22, 1.0, dark), scute * mix(0.66, 1.3, grain), shell);
-	ROUGHNESS = mix(mix(0.68, ROUGHNESS, dark), 0.49, shell);
-	SPECULAR *= mix(0.25, 1.0, dark);
-	NORMAL_MAP_DEPTH = 0.50 * body.a;
+	float exposed = smoothstep(-0.33, -0.045, bank);
+	float shell = smoothstep(-0.012, 0.028, bank + 0.020 * broad);
+	float scute_grain = mix(0.58, 1.37, grain) * mix(0.61, 1.08, profile.y);
+	ALBEDO = mix(ALBEDO * mix(0.20, 1.0, exposed), scute * scute_grain, shell);
+	ROUGHNESS = mix(mix(0.65, ROUGHNESS, exposed), 0.47, shell);
+	SPECULAR *= mix(0.25, 1.0, max(exposed, shell));
+	AO = mix(0.30, 1.0, max(exposed, shell));
+	AO_LIGHT_AFFECT = 0.45;
+	NORMAL_MAP_DEPTH = 0.55 * body.a;
 #endif
 #ifdef LIP
 	ALPHA = alpha;
@@ -347,8 +366,8 @@ static func draw(fx, part: String, asset: String, look: Dictionary, p: Vector3, 
 		var scute: Color = look.chitin
 		m.set_shader_parameter("scute", Vector3(scute.r, scute.g, scute.b))
 		m.set_shader_parameter("relief", size.y * 0.15)
-		mesh.subdivide_width = 18
-		mesh.subdivide_depth = 10
+		mesh.subdivide_width = 24
+		mesh.subdivide_depth = 24
 	# The moving bakes start at the left edge. The lip is centred on the wound contact.
 	mesh.center_offset.x = 0.0 if centered else size.x * (0.44 if asset == "ichor_jet" else 0.40)
 	var node := _spawn(fx, part, asset, mesh, m, p, axis, up, at, life, velocity, parent)

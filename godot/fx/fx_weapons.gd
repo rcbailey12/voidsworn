@@ -2955,8 +2955,8 @@ static func _rupture_hit(fx, target, tg: Dictionary, at: float, dir: Vector3, k:
 	var size: float = minf(L * 0.12, (0.22 + 0.055 * sqrt(force)) * k)
 	var heavy := WW.has_heavy_contact(severity)
 	if heavy:
-		# A heavy opening has a hull-relative floor. Weapon weight can still make it larger.
-		size = maxf(size, L * 0.050)
+		# A few scutes even on a capital, regardless of the weapon's blast footprint.
+		size = clampf(size, L * 0.026, L * 0.033)
 	fx.later(at, func l_rupture_hit() -> void:
 		var frame := DEATH.rupture_pose(target)
 		if not frame.is_finite():

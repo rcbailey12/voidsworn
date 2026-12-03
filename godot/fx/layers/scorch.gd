@@ -31,7 +31,7 @@ static func rupture_lip(fx, look: Dictionary, p: Vector3, n: Vector3, dir: Vecto
 		axis = n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
 	var part := "wreck_lip" if wreck != null else ("heavy_wound" if heavy else "wound_lip")
 	return RUPTURE.draw(fx, part, "wound_lip", look,
-		p + n * size * (0.018 if heavy else 0.045), axis, n.cross(axis), Vector2(size, size * (0.71 if heavy else 0.60)),
+		p + n * size * (0.014 if heavy else 0.045), axis, n.cross(axis), Vector2(size, size * (0.94 if heavy else 0.60)),
 		at, 1.5 if wreck != null else 1.1, Vector3.ZERO, wreck, Vector2(7, 15) if wreck != null else Vector2(0, 9), true)
 
 
