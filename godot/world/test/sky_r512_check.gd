@@ -41,7 +41,8 @@ var _shader_log := ShaderErrorLogger.new()
 
 
 func _init() -> void:
-	GUARD.arm(self, "sky_r512_check", 45.0)
+	# The 2,400-pose sweep and scored capture walk can take over a minute on the PC.
+	GUARD.arm(self, "sky_r512_check", 120.0)
 	_run.call_deferred()
 
 
@@ -724,6 +725,74 @@ func _check_seeded_dome() -> void:
 	camera.queue_free()
 
 
+func _layout_board(view: Dictionary) -> Node3D:
+	var board := BOARD.new()
+	board.cells = view["hexes"]
+	var board_bounds := AABB(board.hex_world(board.cells[0].q, board.cells[0].r), Vector3.ZERO)
+	for cell in board.cells:
+		board_bounds = board_bounds.expand(board.hex_world(cell.q, cell.r))
+	board.ox = -board_bounds.get_center().x
+	board.oz = -board_bounds.get_center().z
+	return board
+
+
+func _check_capture_seed_poses(api, fixture: LayoutBattle) -> void:
+	# The capture scores all candidates, reapplies its winner, then waits before taking the receipt.
+	# The 300-seed sweep returns the first clear candidate and cannot exercise that reapply.
+	for seed: int in SHOTS.SPREAD_SEEDS:
+		api.new_battle_scenario(SHOTS._preview_scenario(seed, "deathless",
+			["d_harvester", "d_jackal", "d_scythe"], "storm"), seed)
+		var view: Dictionary = api.view()
+		fixture.board = _layout_board(view)
+		var outline := SHOTS._board_outline(fixture.board)
+		var home: Dictionary = fixture.board.home_view(view["units"])
+		fixture.cam.bounds = fixture.board.bounds()
+		fixture.cam.home = home["target"]
+		fixture.cam.home_r = home["r"]
+		var focus := Vector3.ZERO
+		var close_focus := Vector3.ZERO
+		var found_flagship := false
+		for unit: Dictionary in view["units"]:
+			var p: Vector3 = fixture.board.hex_world(unit["q"], unit["r"])
+			focus += p
+			if not found_flagship and unit["side"] == "player":
+				close_focus = p
+				found_flagship = true
+		focus /= maxf(1.0, float(view["units"].size()))
+		var biome := {"rock": "stone", "planet": 4}
+		var setting := SKY.setting(biome, "deathless", "storm", false, 0)
+		var yaw: float = SKY.setting(biome, "deathless", "storm", false, seed)["yaw"]
+		var planet := WORLD._planet_framing(setting, Basis(Vector3.UP, yaw), RandomNumberGenerator.new())
+		var planet_dir: Vector3 = planet["dir"]
+		var planet_ang: float = planet["angle"]
+		fixture.world = {"_planet_pos": planet_dir * WORLD.DIST, "_planet_R": WORLD.DIST * sin(planet_ang)}
+		var sun: Vector3 = SKY.place_landmarks(seed, setting, yaw, planet_dir, planet_ang)["hs_world"]
+		for radius: float in [170.0, 26.0]:
+			var footprint := SHOTS._aim_preview_hero(fixture, radius, close_focus if radius == 26.0 and found_flagship else focus,
+				sun, SKY.SUN_HERO_RADIUS_DEG, false, outline)
+			var chosen: Dictionary = fixture.cam.applied_pose()
+			for i in 18:
+				await process_frame
+			var pose: Dictionary = fixture.cam.applied_pose()
+			var current := SHOTS._hero_footprint(fixture.cam, sun, SKY.SUN_HERO_RADIUS_DEG)
+			var receipt := SHOTS._pose_receipt(pose)
+			_check(footprint.has_area() and pose == chosen and SHOTS._player_pose(fixture.cam, pose)
+				and receipt["zoom"] == radius and SHOTS._battle_hud_clear(fixture, current)
+				and SHOTS._board_clear(fixture.cam, current, outline),
+				"capture seed %d Cam %d has a legal, HUD-clear Hollow Sun pose after settling: %s" % [seed, int(radius), receipt])
+		if seed == SHOTS.SPREAD_SEEDS[0]:
+			# With no moving ship plates the seed walk can pick a lower pitch than the live shot.
+			# Raise the same ray just enough that only the max-pitch candidate fits the viewport.
+			var bearing := rad_to_deg(atan2(sun.x, -sun.z))
+			var rim_sun := SKY._dir_from_az_el(bearing, -0.85)
+			var frame := SHOTS._aim_preview_hero(fixture, 26.0, close_focus, rim_sun, SKY.SUN_HERO_RADIUS_DEG, false, outline)
+			var boundary: Dictionary = fixture.cam.applied_pose()
+			_check(frame.has_area() and boundary["b"] == CAMERA_RIG.MAX_ORBIT_PITCH
+				and SHOTS._player_pose(fixture.cam, boundary),
+				"scored Cam 26 pose at the pitch limit stays legal when reapplied (%.17f)" % boundary["b"])
+		fixture.board.free()
+
+
 func _check_seeded_hud() -> void:
 	# Real rescaled HUD and real scenario hexes, without loading meshes or using a GPU.
 	var api := SHOTS.API.new()
@@ -731,17 +800,10 @@ func _check_seeded_hud() -> void:
 	_check(load_error.is_empty(), "layout fixture loads the real battle rules")
 	if not load_error.is_empty():
 		return
-	api.new_battle_scenario({"seed": 2662, "sector": 2, "admiral": "vex",
-		"fleet": ["penitent", "harrow", "warden", "warden"], "enemies": ["d_harvester", "d_jackal", "d_scythe"],
-		"fac": "deathless", "obj": "rout", "shape": "open", "map": "storm", "dep": "line", "kind": "battle", "node": 7}, 2662)
+	api.new_battle_scenario(SHOTS._preview_scenario(2662, "deathless",
+		["d_harvester", "d_jackal", "d_scythe"], "storm"), 2662)
 	var fixture := LayoutBattle.new()
-	fixture.board = BOARD.new()
-	fixture.board.cells = api.view()["hexes"]
-	var board_bounds := AABB(fixture.board.hex_world(fixture.board.cells[0].q, fixture.board.cells[0].r), Vector3.ZERO)
-	for cell in fixture.board.cells:
-		board_bounds = board_bounds.expand(fixture.board.hex_world(cell.q, cell.r))
-	fixture.board.ox = -board_bounds.get_center().x
-	fixture.board.oz = -board_bounds.get_center().z
+	fixture.board = _layout_board(api.view())
 	var outline := SHOTS._board_outline(fixture.board)
 	var pan_bounds: Vector2 = fixture.board.bounds()
 	var home_view: Dictionary = fixture.board.home_view(api.view()["units"])
@@ -788,6 +850,10 @@ func _check_seeded_hud() -> void:
 						tested += 1
 					elif first_failure.is_empty():
 						first_failure = " first failure at %dp, seed %d, cam %d, %s" % [size.y, sd, int(radius), hero[0]]
+		if size.y == 1080:
+			fixture.hud.toggle_log()
+			await process_frame
+			await _check_capture_seed_poses(api, fixture)
 		vp.free()
 	_check(tested == 2400 and deg_to_rad(SKY.SUN_HERO_RADIUS_DEG) >= HS.sky_support_radius(3),
 		"Sun including full glow and P1 clear the HUD and board at both radii (%d/2400 player-reachable poses)%s" % [tested, first_failure])

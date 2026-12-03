@@ -11,7 +11,7 @@ rem   - Fresh isolated checkouts inside %OJ_OUT%\old and %OJ_OUT%\new (OJ_SLOTS=
 rem   - Fresh isolated world bake caches inside %OJ_OUT%\world_cache_new and %OJ_OUT%\world_cache_old (VS_WORLD_CACHE).
 rem   - Both AFTER_SHA and BEFORE_SHA are checked out and verified BEFORE any GPU capture runs.
 rem   - Both checkouts are kept (OJ_KEEP_CHECKOUTS=1); tail verifies Ryan's options and calls %JW% end directly
-rem     so only the verified Sheet H frames and sidecars are copied outside %OJ_OUT%, to the issue's shots folder.
+rem     so only the verified Sheet H frames and sidecars are copied outside %OJ_OUT%, to shots\run-RUN-AFTER_SHA.
 setlocal EnableExtensions
 
 set "AFTER=%~1"
@@ -57,7 +57,7 @@ if errorlevel 1 exit /b %ERRORLEVEL%
 set "RAW=%OJ_OUT%\raw"
 set "BENCH207=%OJ_OUT%\bench207"
 set "REVIEW=%OJ_OUT%\sheets"
-set "BOARD_SHOTS=%VT%\board\issue-2662\shots"
+set "BOARD_SHOTS=%VT%\board\issue-2662\shots\run-%SKY_SHEET_RUN%-%AFTER%"
 set "CACHE_NEW=%OJ_OUT%\world_cache_new"
 set "CACHE_OLD=%OJ_OUT%\world_cache_old"
 set "BUILDER=%OJ_OUT%\build_sky_2662_sheets.py"

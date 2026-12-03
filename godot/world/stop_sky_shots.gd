@@ -193,11 +193,15 @@ func _set_fx_clock_frozen(b, frozen: bool) -> void:
 		b.gfx.set_process(not frozen)
 
 
-func _spawn_battle(seed_v: int, biome: Dictionary, fac: String, enemies: Array, map_name: String, q: String) -> Node:
-	var sc := {"seed": seed_v, "sector": 2, "admiral": "vex",
+static func _preview_scenario(seed_v: int, fac: String, enemies: Array, map_name: String) -> Dictionary:
+	return {"seed": seed_v, "sector": 2, "admiral": "vex",
 		"fleet": ["penitent", "harrow", "warden", "warden"],
 		"enemies": enemies, "fac": fac, "obj": "rout", "shape": "open", "map": map_name,
 		"dep": "line", "kind": "battle", "node": 7}
+
+
+func _spawn_battle(seed_v: int, biome: Dictionary, fac: String, enemies: Array, map_name: String, q: String) -> Node:
+	var sc := _preview_scenario(seed_v, fac, enemies, map_name)
 	var b = BATTLE.instantiate()
 	b.external = true
 	b.args["no-tips"] = true
@@ -889,8 +893,7 @@ static func _aim_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, rad
 				if target not in targets:
 					targets.append(target)
 	var best := Rect2()
-	var best_pose := Vector2.ZERO
-	var best_target := focus
+	var best_pose := {}
 	var best_score := INF
 	for target in targets:
 		b.cam.t = target
@@ -912,6 +915,9 @@ static func _aim_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, rad
 				var score := absf(footprint.get_center().y / size.y - 0.24) + absf(turn) * 0.2
 				score += absf(b.cam.b - start_pitch) * 0.35 + target.distance_to(focus) * 0.006
 				if score < best_score:
+					var pose: Dictionary = b.cam.applied_pose()
+					if not _player_pose(b.cam, pose) or pose["r"] != cam_r:
+						continue
 					if is_hero:
 						b._ship_plates(size, Vector2(-1000.0, -1000.0), true)
 						if not _battle_hud_clear(b, footprint):
@@ -920,12 +926,12 @@ static func _aim_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, rad
 						return footprint
 					best_score = score
 					best = footprint
-					best_pose = Vector2(b.cam.a, b.cam.b)
-					best_target = target
+					# Keep the rig's scalar angles. Vector2 can round a legal max pitch above the limit.
+					best_pose = pose
 	if best.has_area():
-		b.cam.a = best_pose.x
-		b.cam.b = best_pose.y
-		b.cam.t = best_target
+		b.cam.a = best_pose["a"]
+		b.cam.b = best_pose["b"]
+		b.cam.t = best_pose["t"]
 		b.cam.snap()
 	return best
 

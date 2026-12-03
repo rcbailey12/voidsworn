@@ -809,21 +809,30 @@ func apply_sky_preview(cfg: Dictionary) -> Dictionary:
 const DIST := 3300.0
 
 
+# Keep the same first four draws for the rendered planet and the capture check.
+static func _planet_framing(s: Dictionary, turn: Basis, r: RandomNumberGenerator) -> Dictionary:
+	r.seed = int(s["seed"]) * 11 + 3
+	var side := -1.0 if r.randf() < 0.5 else 1.0
+	var giant: bool = int(s["planet"]["kind"]) <= 1
+	var ang := r.randf_range(0.15, 0.18) if giant else r.randf_range(0.11, 0.14)
+	ang *= float(s.get("frame_scale", 1.0))   # issue 1272 stop framing (boss stops bring the planet nearer)
+	var az := side * (r.randf_range(0.36, 0.5) + float(s.get("frame_az", 0.0)))
+	var el := -r.randf_range(0.17, 0.22)
+	var dir := turn * Vector3(sin(az) * cos(el), sin(el), -cos(az) * cos(el))
+	return {"side": side, "angle": ang, "dir": dir}
+
+
 # The planet beyond the far side of the board, to one side and a little below the horizon, so the default battle camera
 # (looking down about 34 degrees toward -z) has it filling an upper corner; moons elsewhere in that sky. with_planet off
 # (planet maps, where the board has its own planet): the moons only.
 func system(with_planet: bool) -> void:
 	var P: Dictionary = setting["planet"]
 	var r := RandomNumberGenerator.new()
-	r.seed = int(setting["seed"]) * 11 + 3
 	var turn := Basis(Vector3.UP, _yaw)
-	var side := -1.0 if r.randf() < 0.5 else 1.0
-	var giant: bool = int(P["kind"]) <= 1
-	var ang := r.randf_range(0.15, 0.18) if giant else r.randf_range(0.11, 0.14)
-	ang *= float(setting.get("frame_scale", 1.0))   # issue 1272 stop framing (boss stops bring the planet nearer)
-	var az := side * (r.randf_range(0.36, 0.5) + float(setting.get("frame_az", 0.0)))   # issue 1272 stop framing
-	var el := -r.randf_range(0.17, 0.22)
-	var dir := turn * Vector3(sin(az) * cos(el), sin(el), -cos(az) * cos(el))
+	var planet_frame := _planet_framing(setting, turn, r)
+	var side: float = planet_frame["side"]
+	var ang: float = planet_frame["angle"]
+	var dir: Vector3 = planet_frame["dir"]
 	var bake_q := _planet_size()
 	if with_planet:
 		_planet_dir = dir
