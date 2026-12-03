@@ -708,6 +708,7 @@ async function t(name, fn) { await fn(); passed++; console.log('ok ' + name); }
       fs.mkdirSync(path.join(pc, 'jobs'), { recursive: true });
       fs.copyFileSync(path.join(src, 'run_timeout.ps1'), path.join(pc, 'run_timeout.ps1'));
       fs.copyFileSync(path.join(src, 'gpu_slots.js'), path.join(pc, 'gpu_slots.js'));
+      fs.copyFileSync(path.join(src, 'facts.json'), path.join(pc, 'facts.json'));
       fs.copyFileSync(path.join(src, 'jobs', 'opus_job_head.ps1'), path.join(pc, 'jobs', 'opus_job_head.ps1'));
       for (const f of ['relay_push.ps1', 'runner_common.ps1']) fs.writeFileSync(path.join(pc, f), '');
       fs.writeFileSync(path.join(vt, 'tools_live', 'current.txt'), 'v1\r\n');
