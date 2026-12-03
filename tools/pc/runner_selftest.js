@@ -457,13 +457,10 @@ if (a.includes('checkout') && a.includes('-B') && process.env.STUB_CHECKOUT_EDIT
 if (a.includes('status') && process.env.STUB_RECHECK_FAIL === '1' && fs.existsSync(process.env.STUB_CHECKOUT_MARKER)) {
   console.error('stub status failure after branch switch'); process.exit(55);
 }
-// Fault and count the mirror transfer, not the separate local fetch into the lane checkout.
+// Fault and count the exact mirror fetch. Object transfer into the checkout is local.
 const op = a[0] === '--git-dir' && a.includes('fetch') ? 'fetch' : a[0] === 'clone' ? 'clone' : '';
 if (op === 'fetch' && process.env.STUB_FETCH_TRACE) {
   fs.appendFileSync(process.env.STUB_FETCH_TRACE, JSON.stringify(a) + '\\n');
-  for (const tip of (process.env.STUB_SEED_EXPECTED || '').split(' ').filter(Boolean)) {
-    if (cp.spawnSync(process.env.PC_REAL_GIT, ['--git-dir',a[1],'cat-file','-e',tip]).status !== 0) process.exit(58);
-  }
 }
 const hold = process.env.STUB_FETCH_HOLD;
 if (op === 'fetch' && hold) {
@@ -1665,7 +1662,7 @@ async function testPublishedLaneReuse() {
   assert.match(second.result, /earlier checkout reused in place/);
   assert.doesNotMatch(second.result, /checkout needs keeping|local clone attempt/);
   assert.equal(fs.statSync(path.join(second.repo, '.git')).ino, gitDirectory);
-  assert.equal(readTip(first.env.PC_TEST_MIRROR, 'refs/heads/' + branches[0]), firstTip);
+  assert.equal(readTip(first.env.PC_TEST_MIRROR, 'refs/voidsworn/published/' + firstTip), firstTip);
   assert.equal(read(path.join(second.out, 'confirmed_commit.txt')).trim(), readTip(remote, 'refs/heads/' + branches[1]));
   pass(`two fixture pushes reuse one lane after squash and branch deletion (${first.state.started}, ${second.state.started})`);
 }
@@ -2101,15 +2098,21 @@ async function testNarrowMirrorAndFetchCleanup() {
   }
   const jobTip = fixtureCommit({ 'progress.txt': 'base\n', 'earlier.txt': 'keep the job tip' }, base, '', remote);
   write(path.join(remote, 'refs/heads/codex/issue-687'), jobTip + '\n');
-  const shared = fixtureSource('job-refs-local');
-  fs.cpSync(remote, shared, { recursive: true });
   const trace = path.join(root, 'job-fetch-args.txt');
   const narrow = await job('codex', 'other-branch-base', { CODEX_TEST_ROOT: path.join(root, 'codex-narrow-mirror-proof'),
-    PC_TEST_SOURCE: remote, PC_TEST_SEED_MIRROR: shared,
-    STUB_FETCH_TRACE: trace, STUB_SEED_EXPECTED: [base, otherSeatTip, jobTip, partial].join(' ') });
+    PC_TEST_SOURCE: remote, STUB_FETCH_TRACE: trace });
   assert.equal(narrow.code, 0, narrow.text + narrow.result);
-  assert.match(narrow.result, /seeded lane mirror from local copy: main, opus\/issue-687, codex\/issue-687, codex\/issue-687-partial/);
   const wanted = ['main', 'opus/issue-687', 'codex/issue-687', 'codex/issue-687-partial'];
+  assert.equal((narrow.result.match(/prepare mirror lock acquired/g) || []).length, 1);
+  assert.equal((narrow.result.match(/prepare exact-ref fetch/g) || []).length, 1);
+  assert.equal((narrow.result.match(/prepare checkout ready/g) || []).length, 1);
+  const preparation = JSON.parse(read(path.join(narrow.out, 'prepare.json')));
+  assert.equal(preparation.run, narrow.state.run);
+  assert.equal(preparation.checkout, jobTip);
+  assert.deepEqual(preparation.refs, Object.fromEntries(wanted.map((ref, i) => [ref, [base, otherSeatTip, jobTip, partial][i]])));
+  const claims = read(narrow.env.PC_TEST_GH_TRACE).trim().split(/\r?\n/).map(JSON.parse);
+  assert(!claims.some(c => /\/branches\?|\/pulls\?state=open&per_page/.test(c.endpoint)), 'claim does not scan the board');
+  assert(claims.some(c => /\/pulls\?state=open&head=rcbailey12%3Acodex%2Fissue-687/.test(c.endpoint)), 'claim queries its exact PR head');
   const fetches = read(trace).trim().split(/\r?\n/).map(JSON.parse);
   assert.equal(fetches.length, 1);
   assert.deepEqual(fetches[0].slice(fetches[0].indexOf('origin') + 1), wanted.map(ref => `+refs/heads/${ref}:refs/heads/${ref}`));
@@ -2120,7 +2123,7 @@ async function testNarrowMirrorAndFetchCleanup() {
       wanted.map(ref => `${namespace}/${ref}`).sort());
     assert.notEqual(run('git', [...args, 'cat-file', '-e', unrelated]).code, 0, 'unrelated branch, relay and tag objects must not be copied');
   }
-  pass('lane mirror seeds and fetches only main, Base, job and resume refs, without relay, tag or unrelated objects');
+  pass('one mirror lock and exact fetch, one checkout receipt, and targeted claim queries');
 
   const retryMirror = path.join(root, 'retry pack mirror.git');
   assert.equal(run('git', ['init', '-q', '--bare', retryMirror]).code, 0);
@@ -2557,6 +2560,7 @@ async function testRunnerStartChecks() {
   if (process.argv.includes('--issue-2385')) { await testFailureReports(); await testHeldCheckout(); shell.assertHealthy(); return; }
   if (process.argv.includes('--merge-clashes')) { await testNoEditRerun(); await testResumeConflict(); await testTableConflict(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2786')) { await testPublishedLaneReuse(); await testNoEditRerun(); await testResumeConflict(); await testTableConflict(); shell.assertHealthy(); return; }
+  if (process.argv.includes('--issue-2805')) { await testNarrowMirrorAndFetchCleanup(); await testPublishedLaneReuse(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2340')) { await testNarrowMirrorAndFetchCleanup(); await testPRCommentDelivery(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2572')) { await testPRCommentDelivery(); await testProbeTimeout(); shell.assertHealthy(); return; }
   if (smokeOnly) { await testSmokeDryRun(); await testChainRelease(); await testProfileGuard(); shell.assertHealthy(); return; }

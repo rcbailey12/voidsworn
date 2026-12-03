@@ -887,7 +887,7 @@ function Invoke-WithPinnedMirror($pin, [scriptblock]$then) {
     $ErrorActionPreference = 'Stop'
     if (-not $have) {
       Write-Output "fetching the shared mirror for $pin"
-      Run-Git --git-dir $mirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --prune --no-auto-maintenance --no-tags --refmap= origin '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' | Out-Null
+      Run-Git --git-dir $mirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --no-prune --no-prune-tags --no-auto-maintenance --no-tags --refmap= origin '+refs/heads/main:refs/heads/main' "+${pin}:refs/voidsworn/pins/$pin" | Out-Null
       Run-Git --git-dir $mirror symbolic-ref HEAD refs/heads/main | Out-Null
     }
     Run-Git --git-dir $mirror cat-file -e "$pin^{commit}" | Out-Null
@@ -1148,7 +1148,11 @@ function Reset-SlotInner($dir, $attempt, $name, $pin) {
       try { Write-Output (Save-Leftovers $repo $work $dest) }
       catch { Set-SlotHold $dir "the last job's leftovers in $repo could not be saved ($($_.Exception.Message)); the slot is kept as it is" $u }
     }
-    Invoke-WithPinnedMirror $pin { Run-Git -C $repo fetch -q --prune origin | Out-Null }
+    if ((Get-PCGitOutput $gitExe @('-C',$repo,'cat-file','-e',"$pin^{commit}")).Code -ne 0) {
+      Invoke-WithPinnedMirror $pin {
+        Run-Git -C $repo fetch -q --no-prune --no-prune-tags --no-auto-maintenance --no-tags --refmap= $mirror $pin | Out-Null
+      }
+    }
   } else {
     Invoke-WithPinnedMirror $pin { Run-Git -c core.autocrlf=false clone --local -q --no-checkout $mirror $repo | Out-Null }
     Run-Git -C $repo config gc.auto 0 | Out-Null

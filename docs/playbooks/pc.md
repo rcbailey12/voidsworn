@@ -282,6 +282,12 @@ The janitor can preview eligible Neon worktrees while T3 Code is open. Live work
 
 ## What the Board checks
 
+**Single prepare (issue 2805).** Refresh a lane and its watchdog together with `lane_tools_refresh.ps1 -Build <lane> -WithToolsLive`.
+The main watcher does the same for `build` and passes the checked watchdog version to the job wrapper. For live proof, use
+the refresh log and the lane's `result.txt`. A clean run logs `prepare mirror lock acquired`, `prepare exact-ref fetch 1/3`
+and `prepare checkout ready` once each. `prepare.json` names the run, fetched refs, starting commit and watchdog version.
+Transport failures can retry. GitHub confirmation still checks the exact published commit and diff.
+
 Only that the bat calls the head (`init`, `checkout`, `ships` when it needs hulls, `tail`) and runs every Godot start
 through `"%JW%" run`. The head and `contrib/opus/tools/opus_job_head_tests.js` hold the rest.
 

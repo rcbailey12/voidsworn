@@ -36,7 +36,7 @@ for (const [build, board] of [['build_f', 'board_e'], ['build_g', 'board_f'], ['
   assert(seats.includes(`${build} = '${board}'`), `refresh checks the checkout lock in ${board}`);
 }
 assert.match(script, /if \(\$seat -eq 'build'\) \{[\s\S]*?queue\\running[\s\S]*?throw "refused: a queue job is still running/, 'build refuses while a queue job runs');
-const live = script.slice(script.indexOf("if ($seat -eq 'tools_live') {\n    $null = [IO.Directory]::CreateDirectory($liveRoot)"));
+const live = script.slice(script.indexOf('function Install-LiveTools'), script.indexOf('\ntry {\n'));
 assert.match(live, /Test-ToolsMatch \$staged \$snapshot \$sourceFiles[\s\S]*?Write-Hashes \$staged[\s\S]*?\[IO\.Directory\]::Move\(\$staged, \$target\)/, 'tools_live installs a verified, hashed copy in one move');
 assert.match(live, /Switch-LivePointer \(Join-Path \$liveRoot 'current\.txt'\) \$version/, 'current.txt flips through Switch-LivePointer');
 // Issue 1180 (Nov 20 install): PowerShell passes $null to a .NET string parameter as "", which File.Replace rejects, so a
@@ -44,7 +44,7 @@ assert.match(live, /Switch-LivePointer \(Join-Path \$liveRoot 'current\.txt'\) \
 assert.doesNotMatch(script, /::Replace\([^)\n]*\$null\)/, 'File.Replace never gets $null as its backup path');
 assert.match(script, /\[IO\.File\]::Replace\(\$temp, \$Pointer, \[NullString\]::Value\)/, 'current.txt flips in one rename with no backup');
 assert.match(live, /\[IO\.Directory\]::Move\(\$target, \$aside\)/, 'an incomplete version is set aside, not deleted');
-assert.doesNotMatch(live.slice(0, live.indexOf('exit 0')), /Copy-Tools \$liveTools|Move\(\$liveTools/, 'tools_live never edits a version in place');
+assert.doesNotMatch(live, /Copy-Tools \$liveTools|Move\(\$liveTools/, 'tools_live never edits a version in place');
 assert.match(script, /fetch origin\/main[^\n]+--depth=1/, 'fetch main into a shallow source');
 assert.match(script, /\$state\.status -eq 'running'\) \{[\s\S]*?throw "refused: job still running/, 'refuse a running job');
 assert.match(script, /TotalHours -ge 24[\s\S]*?\$null -ne \$commands[\s\S]*?skipped stale record[\s\S]*?continue/, 'a running record over a day old with no live process is skipped, never edited');
@@ -351,7 +351,7 @@ function Move-LaneTools([string]$From, [string]$To) {
         } else {
           const result = run(scenario, profile);
           output = result.stdout + result.stderr;
-          assert.equal(result.status, scenario === 'install' ? 0 : scenario === 'restore' ? 2 : 1, output);
+          assert.equal(result.status, scenario === 'install' ? 0 : scenario === 'restore' ? 2 : 1, `${scenario}: ${output || result.error || 'no child output'}`);
         }
         assert.doesNotMatch(output, /sibling\.exe/, output);
         if (['busy', 'backup', 'activate'].includes(scenario)) {
@@ -486,21 +486,26 @@ function Move-LaneTools([string]$From, [string]$To) {
           if (hasVersions) {
             put(path.join(root, 'tools_live', 'current.txt'), prior + '\n');
             put(path.join(root, 'tools_live', prior, 'pc', 'lane_tools_refresh.ps1'),
-              "param([string]$Build)\nif ($Build -ne 'tools_live') { throw 'stale refresh used for build' }\n" +
-              "Set-Content -LiteralPath 'tools_live/current.txt' -Value '" + current + "'\n");
-            put(path.join(root, 'tools_live', current, 'pc', 'lane_tools_refresh.ps1'),
-              "param([string]$Build)\nif ($Build -ne 'build') { throw 'unexpected build target' }\n" +
+              "param([string]$Build,[switch]$WithToolsLive,[string]$PreparedToolsFile)\n" +
+              "if ($Build -ne 'build' -or -not $WithToolsLive) { throw 'expected one combined refresh' }\n" +
+              "Add-Content -LiteralPath 'fixture-refresh-count.txt' -Value 'refresh'\n" +
+              "Set-Content -LiteralPath 'tools_live/current.txt' -Value '" + current + "'\n" +
+              "Set-Content -LiteralPath $PreparedToolsFile -Value '" + current + "'\n" +
               "Set-Content -LiteralPath 'build/tools_version.txt' -Value '" + commit + "'\n");
           }
           const result = launch(profile, root, 'watcher.bat');
           assert.equal(result.status, 0, result.stdout + result.stderr + (result.error || ''));
           assert.ok(fs.existsSync(path.join(root, 'queue', 'done', 'proof.bat')), 'the root watcher ran the job');
           const log = fs.readFileSync(path.join(root, 'queue', 'logs', 'proof.bat.log'), 'utf8').trim().split(/\r?\n/);
-          assert.equal(log.length, 3, log.join('\n'));
+          assert.equal(log.length, hasVersions ? 4 : 3, log.join('\n'));
           assert.ok(log[0].endsWith('started, build tools=' + (hasVersions ? commit : 'unknown') +
             ' tools_live=' + (hasVersions ? current : 'unknown')), log[0]);
-          assert.equal(log[1], 'fixture job output');
-          assert.ok(log[2].endsWith('finished, exit 0'), log[2]);
+          if (hasVersions) {
+            assert.equal(fs.readFileSync(path.join(root, 'fixture-refresh-count.txt'), 'utf8').trim(), 'refresh');
+            assert.equal(log[1], 'prepare tools refresh: build and tools_live; verified version=' + current);
+          }
+          assert.equal(log.at(-2), 'fixture job output');
+          assert.ok(log.at(-1).endsWith('finished, exit 0'), log.at(-1));
         }
       } finally { removeTestDir(dir); }
     }
