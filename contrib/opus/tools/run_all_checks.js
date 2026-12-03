@@ -177,11 +177,6 @@ function buildChecks() {
     'runner_job_tests.js': 900,
   };
   fs.readdirSync(__dirname).filter(f => f.endsWith('_tests.js') || f === 'campaign_start_test.js').sort().forEach(f => {
-    // #2731: the old workflow pins origin/main. With a plan, only its --skip-rows decides what to skip.
-    if (f === 'memory_lint_tests.js' && !process.env.CI_PLAN_MAIN && process.env.GITHUB_ACTIONS === 'true' && process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF !== 'refs/heads/main') {
-      const { BOOKKEEPING_INPUTS } = require('../../../tools/ci/select_checks');
-      if (spawnSync('git', ['diff', '--quiet', '--no-ext-diff', 'origin/main', 'HEAD', '--', ...BOOKKEEPING_INPUTS], { cwd: ROOT }).status === 0) return;
-    }
     const timeout = process.platform === 'win32' ? windowsRunnerTimeouts[f] ?? 300 : 300;
     add(OPUS + f, [], 'normal', timeout, false, FAST_AUTO.has(path.basename(f, '.js')));
   });
@@ -235,9 +230,7 @@ function selectionSkips(checks, list) {
   for (const name of names) {
     const row = checks.find(c => c.name === name);
     const why = skipReason(name);
-    // PR 2754: a row this runner already left out (memory_lint_tests on a branch push with no doc changes, #2731) is
-    // not an error when select_checks.js may skip it; anything else unknown still fails.
-    if (!row) { if (why) continue; throw new Error('--skip-rows names an unknown row: ' + name); }
+    if (!row) throw new Error('--skip-rows names an unknown row: ' + name);
     if (!why || row.gate) throw new Error('--skip-rows may only name rows tools/ci/select_checks.js skips: ' + name);
     skips.set(name, 'SKIP: ' + why);
   }
@@ -394,21 +387,29 @@ async function main() {
     if (args[i] === '--only' && args[i + 1] && !args[i + 1].startsWith('--')) only = args[++i];
     else if (args[i] === '--jobs' && /^[1-9][0-9]?$/.test(args[i + 1] || '')) jobs = Number(args[++i]);
     else if (args[i] === '--skip-rows' && i + 1 < args.length && !args[i + 1].startsWith('--')) skipList = args[++i];
-    else if (!['--json', '--fast'].includes(args[i])) { console.error('Usage: node run_all_checks.js [--json] [--fast] [--only <name>] [--jobs <1-99>] [--skip-rows <a,b>]'); process.exit(1); }
+    else if (!['--json', '--fast', '--dry-run'].includes(args[i])) { console.error('Usage: node run_all_checks.js [--json] [--fast] [--dry-run] [--only <name>] [--jobs <1-99>] [--skip-rows <a,b>]'); process.exit(1); }
   }
-  const baseline = readBaseline();
   const checks = buildChecks();
   let skips;
   try { skips = selectionSkips(checks, skipList); } catch (e) { console.error('FAIL: ' + e.message); process.exit(1); }
   if (only && !checks.some(c => c.name === only || c.file === only)) { console.error('Unknown check: ' + only + '\nNames: ' + checks.map(c => c.name).join(', ')); process.exit(1); }
   const selected = checks.filter(c => !only || c.name === only || c.file === only);
+  const skipFor = c => skips.get(c.name) || (args.includes('--fast') && !c.fast && !c.gate ? 'SKIP: fast' : '');
+  if (args.includes('--dry-run')) {
+    for (const c of selected) {
+      const reason = skipFor(c);
+      console.log(c.name + (reason ? ' | SKIP | ' + reason : ' | RUN'));
+    }
+    return;
+  }
+  const baseline = readBaseline();
   const report = new Array(selected.length);
   const runOne = async (c, i) => {
     // A gating row is never downgraded to SKIP: --fast still runs it, and a SKIP that still happens is a FAIL.
     // Issue 946: --fast selects by the fast mark from the timed run, not by the limit.
-    const selectionSkip = skips.get(c.name);
-    if (selectionSkip || (args.includes('--fast') && !c.fast && !c.gate)) {
-      const row = { check: c.name, result: 'SKIP', seconds: 0, detail: selectionSkip || 'SKIP: fast', output: '' };
+    const reason = skipFor(c);
+    if (reason) {
+      const row = { check: c.name, result: 'SKIP', seconds: 0, detail: reason, output: '' };
       report[i] = row;
       console.log('Running ' + c.name + ' (limit ' + c.timeout + ' s)...');
       printRow(row);
