@@ -84,4 +84,23 @@ function planTexts() {
   return live;
 }
 
-module.exports = { workflowTexts, trustTexts, runBlock, planTexts, PLAN_COMMAND };
+function prepareTexts() {
+  const live = planTexts();
+  if (live.get('checks.yml').includes('  prepare:\n')) return live;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'issue-2818-workflow-'));
+  try {
+    fs.writeFileSync(path.join(tmp, 'checks.yml'), live.get('checks.yml'));
+    const patch = path.join(root, 'docs/ci/checks_prepare_2818.patch');
+    const result = spawnSync('git', ['apply', '-p3', '--whitespace=error', patch], {
+      cwd: tmp, encoding: 'utf8', windowsHide: true, timeout: 20000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    live.set('checks.yml', read(tmp, 'checks.yml'));
+    return live;
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+module.exports = { workflowTexts, trustTexts, runBlock, planTexts, prepareTexts, PLAN_COMMAND };

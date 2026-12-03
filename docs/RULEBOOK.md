@@ -794,17 +794,23 @@ Why: a fixture typed by hand let 137 checks pass while real play was broken (R15
 
 12.3 **Every push to an agent branch runs the checks once; every test script under godot/**/test/ has its line in
 godot/tools/ci/godot_checks.txt.** Why: a missing test must fail loudly (PR 400). Set: Board. Ids: handoff-07, loop-10.
-A push that changes only docs and pictures (tools/ci/docs_only.js) runs the standing checks and skips the four Godot
-jobs. On main that requires a proved diff from the push's previous SHA. If that cannot be proved, main runs every check.
+A push that changes only docs and pictures (tools/ci/docs_only.js) runs the standing checks and skips the Godot
+game shards and rules jobs. On main that requires a proved diff from the push's previous SHA. If that cannot be proved,
+main runs every check. Main always runs A16 and prepares its Godot import, even without game shards or rules jobs.
 Why: docs-only pushes ran 45 runner-minutes of Godot work for nothing (audit GH-03, issues 1487 and 2787).
 Real-hull coverage is reported as skipped when the hulls are absent. `tools/ci/plan.js` routes branches for both
 workflows, pins main once and produces all job and skip decisions. A conflict with pinned main fails the run. Without
 proof of an exact open PR head outside main, the Godot jobs are skipped and `All checks` fails (R466).
+The #2818 workflow prepares the planner's exact merged tree once and passes it to every check job. When Godot
+is needed, prepare restores the engine, imports the project and verifies that scripts and scenes load once.
+The game shards, A16 fixture and both rules jobs use that same result. Main and branches can save a validated
+import cache keyed to the merged Godot tree, import recipe and engine. See [the Board rollout](ci/checks_prepare_2818.md).
 For a verified PR, the planner uses the merge-base diff plus the paths the merged tree changes. `tools/ci/select_checks.js`
-lists the inputs for the rules jobs, standing rows and game areas. An area plan can skip game shards, and the first selected
+lists the inputs for the rules jobs, standing rows and game areas. It skips frozen browser fixture rows on a proved
+diff that does not change their inputs. An area plan can skip game shards, and the first selected
 shard runs the seeded bot battle and the campaign reads when the rules jobs skip. Set `GODOT_CHANGED_AREA_CHECKS=0` to use
 all game shards for code changes. A hand run without a base, a non-main base and changes to .github/ or the selection run
-everything for a verified PR. `All checks` accepts a skipped job only if the plan waived it. Why: only 21 of 83 merges
+the full Godot checks for a verified PR. `All checks` accepts a skipped job only if the plan waived it. Why: only 21 of 83 merges
 Nov 27 to 29 touched rules, yet every PR paid 11 to 14 minutes (issue 2383).
 
 12.4 **A rules or data change is made in Godot only and passes the saved-results checks (3.1); a pull request that updates
