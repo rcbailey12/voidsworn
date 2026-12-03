@@ -59,7 +59,8 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   checkout of its own for the tail to remove. Codex A and B lease these GPU slots for their checkout, while C to L keep
   their code-only copies. Contrast pilots reuse the lane's live slot when run inside it, or lease a slot at the reviewed
   pin when run separately. A contrast import requires a warm cache and has a 120-second ceiling. Ship jobs lease a slot
-  at the branch pin and keep its import cache on PASS unless C: is below the configured disk floor. The ship job keeps a
+  at the branch pin and keep its import cache on PASS unless C: is below the configured disk floor. A full ship job refuses
+  to start inside a warm Codex lane. Queue it separately so it can get its own slot. The ship job keeps a
   checked install in its own output, so a later publish can lease a slot at the reviewed pin after the build slot is reused.
 - `ships`: built hulls from `build\godot`: `gen` whole with plain `/E`, no skip flags, so the source wins (its
   `manifest.json` is how the game finds the hulls, and the job fails without it), `assets\ships` with `/E /XC /XN /XO /XF

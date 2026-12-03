@@ -28,15 +28,20 @@ function Get-SandboxHandoffTargets($out, $repo, $pcRoot, $scratchRoot, $expected
   Assert-PlainDirectory $hostDir
   $repoDir = Get-Item -LiteralPath ([IO.Path]::GetFullPath($repo)) -Force
   Assert-PlainDirectory $repoDir
+  $laneRepo = $repoDir.Parent.Name -match '\Aboard(?:_[b-l])?\z' -and $repoDir.Parent.Parent.FullName -eq $hostDir.FullName
+  $slotRepo = $repoDir.Parent.Name -in @('slot_gpu_1','slot_gpu_2') -and
+    $repoDir.Parent.Parent.FullName -eq (Join-Path $hostDir.FullName 'slots')
+  if ($repoDir.Name -ne 'repo' -or -not ($laneRepo -or $slotRepo)) {
+    throw 'handoff must name the active checkout in a Codex lane'
+  }
   $outDir = Get-Item -LiteralPath ([IO.Path]::GetFullPath($out)) -Force
   Assert-PlainDirectory $outDir
-  if ($repoDir.Name -ne 'repo' -or $outDir.Name -ne "issue-$issue" -or
-      $outDir.Parent.Name -notmatch '\Aboard(?:_[b-l])?\z' -or $outDir.Parent.Parent.FullName -ne $hostDir.FullName) {
-    throw 'handoff must name this issue in a Codex lane'
+  if ($outDir.Name -ne "issue-$issue" -or $outDir.Parent.Name -notmatch '\Aboard(?:_[b-l])?\z' -or
+      $outDir.Parent.Parent.FullName -ne $hostDir.FullName -or ($laneRepo -and $outDir.Parent.FullName -ne $repoDir.Parent.FullName)) {
+    throw 'handoff must name this issue in the same lane'
   }
-  if ($outDir.Parent.FullName -ne $repoDir.Parent.FullName) {
-    if ($outDir.Parent.Name -notin @('board','board_b') -or $repoDir.Parent.Name -notin @('slot_gpu_1','slot_gpu_2') -or
-        $repoDir.Parent.Parent.FullName -ne (Join-Path $hostDir.FullName 'slots') -or -not $env:CODEX_SLOT_ATTEMPT) {
+  if ($slotRepo) {
+    if ($outDir.Parent.Name -notin @('board','board_b') -or -not $env:CODEX_SLOT_ATTEMPT) {
       throw 'handoff must name the active checkout in a Codex lane'
     }
     # The host runner checked the live lease before this sandbox call. Match its receipt to the two plain paths.

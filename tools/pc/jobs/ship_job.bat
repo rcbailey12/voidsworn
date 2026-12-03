@@ -140,6 +140,9 @@ if exist "%V%\tools_live\" if not defined TMO_OK set "FAILED=tools_live is insta
 if defined FAILED goto collect
 
 rem 2. Pin the branch before leasing or importing anything.
+rem A normal build needs its own checkout. The internal ship stage entry above is how contrast reuses its lane's slot.
+if defined CODEX_SLOT_ATTEMPT set "FAILED=already inside a Codex GPU slot; queue the full ship job separately"
+if defined FAILED goto collect
 if defined PIN if defined PAINT_BASE set "FAILED=PIN cannot be combined with PAINT_BASE; nothing was built"
 if not defined STAMP set "FAILED=could not name the slot attempt"
 if not exist "%OJ_HEAD%" set "FAILED=no warm slot helper; refresh tools_live"
@@ -192,7 +195,8 @@ if defined FAILED goto collect
 
 :import
 rem 3. import, then the stages, each in a fresh cmd so the variables the stages set end with them
-cd /d "%C%" || (set "FAILED=could not enter the slot repo" & goto collect)
+cd /d "%C%" || set "FAILED=could not enter the slot repo"
+if defined FAILED goto collect
 if exist "%C%\godot\.godot\global_script_class_cache.cfg" set "SHIP_IMPORT_CAP=120"
 echo import start %TIME% ceiling=%SHIP_IMPORT_CAP%s >> "%RES%"
 set "TMO_STEP_OUT=%C%\godot\.godot"
