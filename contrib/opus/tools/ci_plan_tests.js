@@ -7,6 +7,7 @@ const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const { JOBS, checkPlan, makePlan, verify } = require('../../../tools/ci/plan');
+const { selectionSkips } = require('./run_all_checks');
 const { prepareTexts } = require('./workflow_patch_fixture');
 const { BROWSER_ROWS } = require('../../../tools/ci/select_checks');
 
@@ -97,6 +98,18 @@ function a16Inputs() {
   console.log('PASS A16 inputs: every hashed path, fixture folder, seam dependencies and full-check override');
 }
 
+function standingPlan(skipRows, { planRows = skipRows, status = 0 } = {}) {
+  const r = spawnSync(process.execPath, [path.join(__dirname, 'run_all_checks.js'), '--dry-run', '--skip-rows', skipRows], {
+    cwd: root, env: { ...process.env, GITHUB_ACTIONS: 'true', SKIP_ROWS: planRows }, encoding: 'utf8', timeout: 15000,
+  });
+  assert.ifError(r.error);
+  assert.equal(r.status, status, r.stdout + r.stderr);
+  if (status) return r.stderr;
+  const skipped = [...r.stdout.matchAll(/^([^\r\n]+) \| SKIP \| /gm)].map(match => match[1]);
+  assert.deepEqual(skipped.sort(), skipRows.split(',').filter(Boolean).sort());
+  assert.match(r.stdout, /^fast_selection_test \| RUN\r?$/m);
+}
+
 async function realGit() {
   const cwd = path.join(tmp, 'candidate');
   const trusted = path.join(tmp, 'trusted-main');
@@ -111,10 +124,17 @@ async function realGit() {
   };
   git('init', '-q', '-b', 'main');
   for (const file of policyFiles) write('candidate/' + file, fs.readFileSync(path.join(root, file)));
+  // PR 2746's older selector could waive these two rows. Today's policy runs them on any diff.
+  const changedPolicy = ['memory_lint_tests', 'doc_check_tests'].map(row => 'contrib/opus/tools/' + row + '.js');
+  for (const file of changedPolicy) write('candidate/' + file, "exports.inputGlobs = ['HANDOFF.md'];\n");
   git('add', '--', ...policyFiles);
   const base = commit('README.md', 'start');
   const mainDocs = commit('README.md', 'main docs edit');
-  const pin = commit('godot/rules/core.gd', 'main code edit');
+  for (const file of changedPolicy) write('candidate/' + file, fs.readFileSync(path.join(root, file)));
+  git('add', '--', ...changedPolicy);
+  commit('godot/rules/core.gd', 'main code edit');
+  for (let i = 2; i < 47; i++) git('commit', '-qm', 'advance main ' + i, '--allow-empty');
+  const pin = git('rev-parse', 'HEAD');
   git('remote', 'add', 'origin', '.');
   git('clone', '-q', cwd, trusted);
   git('-C', trusted, 'sparse-checkout', 'set', 'tools/ci');
@@ -180,6 +200,28 @@ async function realGit() {
     assert.equal(exact.outputs.pr_head_sha, head);
     assert.equal(exact.outputs.game_shards, '[4]', 'main-only code must not pollute branch selection');
     assert.equal(exact.outputs.game_core_shard, 4);
+    assert.equal(git('rev-list', '--count', `${head}..${pin}`), '47');
+    const tree = git('merge-tree', '--write-tree', head, pin);
+    const branchDiff = git('diff', '--name-only', `${pin}...${head}`);
+    assert.equal(branchDiff, 'godot/audio/cues.json');
+    assert.equal(git('diff', '--name-only', pin, tree), branchDiff);
+    // The old workflow selected on the branch, then loaded the standing runner from the merged tree.
+    const legacy = spawnSync(process.execPath, [path.join(cwd, 'tools/ci/select_checks.js'), write('legacy-paths', branchDiff + '\n')],
+      { cwd, encoding: 'utf8', timeout: 15000 });
+    assert.ifError(legacy.error);
+    assert.equal(legacy.status, 0, legacy.stdout + legacy.stderr);
+    const legacyRows = /^skip_rows=([^\r\n]+)$/m.exec(legacy.stdout)[1];
+    for (const row of ['memory_lint_tests', 'doc_check_tests']) {
+      assert.ok(legacyRows.split(',').includes(row));
+      assert.ok(!exact.outputs.skip_rows.split(',').includes(row));
+    }
+    standingPlan(legacyRows);
+    standingPlan(exact.outputs.skip_rows);
+    standingPlan('');
+    assert.match(standingPlan(legacyRows, { planRows: exact.outputs.skip_rows, status: 1 }), /does not match the CI plan/);
+    assert.match(standingPlan('no_such_row', { status: 1 }), /unknown row/);
+    assert.throws(() => selectionSkips([{ name: 'fixture_gate', gate: true }], 'fixture_gate', 'fixture_gate'), /gate row/);
+    console.log('PASS standing handoff: old and current plans are accepted on a Godot-only branch 47 commits behind main');
     const orphan = await checkCandidate(branchEnv, { pulls: () => [stale], wait: async () => {} });
     assert.equal(orphan.outputs.pr_head_sha, '');
     assert.equal(orphan.outputs.game_shards, '[]');
@@ -209,7 +251,9 @@ async function realGit() {
     // A branch's planner and imports must never load, even while main advances between checkout and planning.
     git('checkout', '-q', 'main');
     const laterMain = commit('docs/later.md', 'main moved after the trusted checkout');
-    git('checkout', '-q', '--detach', head);
+    // Start the policy edit from the clean merged tree so it does not conflict with main's bookkeeping changes.
+    const policyBase = git('commit-tree', tree, '-p', head, '-p', pin, '-m', 'start the policy edit');
+    git('checkout', '-q', '--detach', policyBase);
     for (const file of policyFiles) write('candidate/' + file, 'throw new Error("candidate CI code ran");\n');
     git('add', '--', ...policyFiles);
     git('commit', '-qm', 'candidate edits CI policy');
