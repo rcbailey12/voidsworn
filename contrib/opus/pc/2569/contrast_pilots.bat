@@ -61,8 +61,16 @@ if not defined C exit /b 1
 exit /b 0
 :slot_ready
 set "GAME=%C%\godot"
+rem A cold or reseeded slot gets the bounded CPU-only import first (Artoo on PR 2860).
 if not exist "%GAME%\.godot\global_script_class_cache.cfg" (
-  echo No warm Godot import in "%GAME%"; contrast pilots did not start. >> "%OUT%\checkout.txt"
+  echo Cold slot "%GAME%": running the CPU-only import before the bake. >> "%OUT%\checkout.txt"
+  set "LB_IMPORT_KEY=%PIN%"
+  set "LB_IMPORT_STATE="
+  set "LB_IMPORT_LIMIT=1800"
+  call "%SRC%\tools\pc\jobs\look_bench_import.bat" "%GAME%" "%OUT%\cold_import.txt"
+)
+if not exist "%GAME%\.godot\global_script_class_cache.cfg" (
+  echo No Godot import in "%GAME%" after the cold import; contrast pilots did not start. >> "%OUT%\checkout.txt"
   goto failed
 )
 set "PICTURE_STAMP_TOOL=%C%\tools\picture_provenance.py"
