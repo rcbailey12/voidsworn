@@ -2021,6 +2021,30 @@ function Get-MirrorTempPacks($mirror) {
   Get-ChildItem -LiteralPath $pack -File -Force -Filter 'tmp_pack_*' |
     Where-Object { $_.Name -clike 'tmp_pack_*' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }
 }
+function Invoke-NightlyMirrorGc($mirror, [int]$seconds, [UInt64]$memoryLimitBytes) {
+  # The janitor holds the mirror writer lock from this snapshot through cleanup.
+  $before = @(Get-MirrorTempPacks $mirror | ForEach-Object { $_.Name })
+  # The delta window is per thread. The Windows job caps the whole process tree.
+  $words = @('-c','pack.windowMemory=512m','-c','pack.threads=1') + (Get-MirrorGcArgs $mirror)
+  $result = Invoke-BoundedMirrorGit $words $seconds 'nightly git gc' -MemoryLimitBytes $memoryLimitBytes
+  if ($result.Code -ne 0) {
+    # Git has stopped. Deny readers and writers until removal is done, even if they would share deletion.
+    # On Windows allow the delete itself. -Force is needed for Git's read-only temporary packs.
+    $share = if ([Environment]::OSVersion.Platform -eq 'Win32NT') { [IO.FileShare]::Delete } else { [IO.FileShare]::None }
+    foreach ($file in @(Get-MirrorTempPacks $mirror)) {
+      if ($file.Name -in $before) { continue }
+      try {
+        $keep = Get-BoardKeepReason $file.FullName
+        if ($keep) { throw $keep }
+        $pack = [IO.File]::Open($file.FullName, 'Open', 'Read', $share)
+        try { Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop }
+        finally { $pack.Dispose() }
+        Log "removed failed gc temporary pack $($file.FullName)"
+      } catch { Log "kept failed gc temporary pack $($file.FullName): $($_.Exception.Message)" }
+    }
+  }
+  return $result
+}
 function Invoke-MirrorFetch($mirror, $from, [string[]]$refspecs, $seconds, [switch]$Prune, [switch]$NativeGit, [string[]]$Tips) {
   # Called under the mirror writer lock. Once the Git tree has stopped, only this attempt's new pack files can go.
   $before = @(Get-MirrorTempPacks $mirror | ForEach-Object { $_.Name })

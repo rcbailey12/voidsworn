@@ -226,7 +226,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "${path.join(dir, 'runner_co
 exit /b %ERRORLEVEL%
 `);
       bat(path.join(queue, 'retry-limit.bat'), '@exit /b 127\n');
-      const w = launch();
+      // The real watchdog should test clearance and retry, regardless of how much RAM the host has free.
+      const w = launch(gpuFixtureEnv(dir));
       await until(() => {
         if (!fs.existsSync(path.join(queue, 'done/gpu-retry.bat')) ||
             !fs.existsSync(path.join(queue, 'failed/unverified.bat')) ||

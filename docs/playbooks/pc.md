@@ -172,6 +172,9 @@ runs one mirror at a time and skips a mirror another writer holds. Before each G
 starting mirrors until the next night if the reading is missing or is not above the `ramFloorGb` floor plus the
 `janitor.mirrorGcRamGb` budget in `tools/pc/facts.json` (8 + 3 GiB by default). Git uses one pack thread and a 512 MiB
 delta window. Windows caps committed memory for the whole Git process tree at the declared budget.
+Each mirror gets up to 15 minutes. If GC fails or times out, the janitor keeps the mirror lock until it has tried to
+remove only `objects/pack/tmp_pack_*` files that appeared during that attempt. It leaves older files, linked paths,
+files on the keep list and files still open in another process alone.
 
 For live helper cleanup, a legacy code-mirror relay tip also has to match the
 current tip on the game repo. The private relay requires the same check against

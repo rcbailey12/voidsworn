@@ -1257,9 +1257,8 @@ function Invoke-StorageUpkeep($root, $now, $dryRun) {
       if (Cleanup-Paused) { break }
       Assert-GpuQuiet -SoloOnly
       Log ('nightly git gc admitted: {0} ({1:N2} GiB free, {2} GiB floor, {3} GiB budget)' -f $mirror, ($freeBytes / 1GB), $floor, $budget)
-      # Git's window limit is per thread and covers only delta searches. The Windows job caps the whole tree.
-      $words = @('-c','pack.windowMemory=512m','-c','pack.threads=1') + (Get-MirrorGcArgs $mirror)
-      $result = Invoke-BoundedMirrorGit $words 180 'nightly git gc' -NativeGit -MemoryLimitBytes ($budget * 1GB)
+      # Large mirrors took about five minutes even before the pack memory cap.
+      $result = Invoke-NightlyMirrorGc $mirror 900 ($budget * 1GB)
       if ($result.Code -ne 0) { throw "git gc exit $($result.Code): $($result.Lines -join ' ')" }
       Log "nightly git gc done: $mirror"
     } catch { Log "nightly git gc skipped $mirror : $($_.Exception.Message)" }
