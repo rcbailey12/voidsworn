@@ -17,6 +17,12 @@ const CHARRED_EDGE := Vector3(0.030, 0.024, 0.020)
 const EMBER := Vector3(0.85, 0.18, 0.035)
 const EMBER_SECONDS := 3.0
 const GLINT_SECONDS := 0.40
+const SCRAP_LENGTH := 0.24   # same hull-relative throw scale for both pilot deaths
+const GLASS_RIBS := [
+	"lw_debris_glasswright_death/glass_lattice_rib_01.glb",
+	"lw_debris_glasswright_death/glass_lattice_rib_02.glb",
+	"lw_debris_glasswright_death/glass_lattice_rib_03.glb",
+]
 
 const SEAM_TELL := """
 shader_type spatial;
@@ -337,9 +343,9 @@ static func _piece_finish(fx, glass: bool, edge: bool) -> ShaderMaterial:
 	return m
 
 
-static func _dress_piece(node: Node, edge: ShaderMaterial, shell: ShaderMaterial) -> void:
+static func _dress_piece(node: Node, edge: ShaderMaterial, shell: ShaderMaterial, stain := true) -> void:
 	if node is MeshInstance3D and node.mesh != null and node.mesh.get_surface_count() == 2:
-		if shell != null:
+		if shell != null and stain:
 			# The bake put its per-pane spectral colour on the rim. Bring that colour into the body
 			# without bringing back its white-hot brightness, or losing it when the rim glint goes out.
 			var authored := node.get_active_material(1) as BaseMaterial3D
@@ -351,9 +357,11 @@ static func _dress_piece(node: Node, edge: ShaderMaterial, shell: ShaderMaterial
 				var stained := hue * (PEARL_SHELL.dot(luma) / maxf(hue.dot(luma), 0.01))
 				pane.set_shader_parameter("pigment", PEARL_SHELL.lerp(stained, 0.38))
 			node.set_surface_override_material(0, pane)
+		elif shell != null:
+			node.set_surface_override_material(0, shell)
 		node.set_surface_override_material(1, edge)
 	for child in node.get_children():
-		_dress_piece(child, edge, shell)
+		_dress_piece(child, edge, shell, stain)
 
 
 class Fracture extends Node3D:
@@ -374,6 +382,70 @@ class Fracture extends Node3D:
 			var spin: Vector3 = row["spin"] * t
 			# Blender applies X, then Y, then Z. Keep their order after converting the axes to Y-up.
 			part.basis = Basis(Vector3.UP, spin.y) * Basis(Vector3.BACK, spin.z) * Basis(Vector3.RIGHT, spin.x)
+			if row.has("scale"):
+				part.scale = Vector3.ONE * float(row["scale"])
+				part.visible = age >= float(row["release_seconds"])
+
+
+static func _packed_piece(path: String) -> PackedScene:
+	if ResourceLoader.exists(DIR + path, "PackedScene"):
+		return load(DIR + path) as PackedScene
+	return null
+
+
+# These are the small flying pieces only. The real cut still owns the large panes and the wreck.
+static func glass_scrap(fx, frame: Transform3D, contact: Vector3, normal: Vector3, L: float, inherited: Vector3) -> bool:
+	var event_row := event(GLASS)
+	var panes: Array = event_row.get("pieces", [])
+	if panes.is_empty() or L <= 0.0: return false
+	var specs: Array = []
+	for i in panes.size():
+		if i % 4 == 3: continue
+		var spec: Dictionary = panes[i]
+		specs.append({"path": spec["path"], "spin": _card(spec["spin_rad"]), "rib": false})
+	for i in GLASS_RIBS.size():
+		specs.append({"path": GLASS_RIBS[i], "spin": Vector3(1.9 - i, 0.9 + i, -1.6), "rib": true})
+	var cast := Fracture.new()
+	cast.name = &"pilot_glasswright_scrap"
+	cast.fx = fx
+	cast.born = fx.now
+	cast.drag = 1.25
+	cast.travel = 0.55 if fx.reduce_motion else 1.0
+	var k := L * SCRAP_LENGTH / float(event_row["card_length"])
+	var pose := frame.basis.orthonormalized()
+	var out := normal.normalized()
+	var side := out.cross(Vector3.UP if absf(out.y) < 0.90 else Vector3.RIGHT).normalized()
+	var up := side.cross(out)
+	var edge := _piece_finish(fx, true, true)
+	var pearl := _piece_finish(fx, true, false)
+	for i in specs.size():
+		var spec: Dictionary = specs[i]
+		var pack := _packed_piece(spec["path"])
+		if pack == null: continue
+		var part := pack.instantiate() as Node3D
+		if part == null: continue
+		cast.add_child(part)
+		_dress_piece(part, edge, pearl, not spec["rib"])
+		part.set_meta("pilot_piece", spec["path"])
+		var size := 1.15 if spec["rib"] else [1.35, 0.95, 0.62][i % 3] as float
+		var fan := (fposmod(float(i) * 0.618, 1.0) * 2.0 - 1.0) * 1.22
+		var tilt := (fposmod(float(i) * 0.382, 1.0) * 2.0 - 1.0) * 0.46
+		var v := pose.inverse() * (out * cos(fan) + side * sin(fan) + up * tilt).normalized()
+		var speed := (0.32 + (1.35 - size) * 0.19 + float(i % 4) * 0.016) * L / k
+		cast.rows.append({"node": part, "pivot": Vector3.ZERO, "velocity": v * speed,
+			"spin": spec["spin"] * (0.65 if fx.reduce_motion else 1.0), "scale": size,
+			"release_seconds": float(i % 7) * 0.019})
+	if cast.rows.is_empty():
+		cast.free()
+		return false
+	var holder := Node3D.new()
+	fx.add_child(holder)
+	holder.global_transform = Transform3D(pose.scaled(Vector3.ONE * k), contact)
+	cast.inherited = holder.global_transform.basis.inverse() * inherited
+	holder.add_child(cast)
+	cast._process(0.0)
+	fx.later(fx.now + 4.0, fx.free_effect.bind(weakref(holder)))
+	return true
 
 
 static func fracture(fx, key: String, ship_frame: Transform3D, length_world: float, inherited: Vector3, contact: Vector3,
@@ -384,10 +456,7 @@ static func fracture(fx, key: String, ship_frame: Transform3D, length_world: flo
 		return false
 	var packed: Array[PackedScene] = []
 	for spec in pieces:
-		var path := DIR + str(spec["path"])
-		if not ResourceLoader.exists(path, "PackedScene"):
-			return false
-		var scene := load(path) as PackedScene
+		var scene := _packed_piece(str(spec["path"]))
 		if scene == null:
 			return false
 		packed.append(scene)
@@ -398,7 +467,7 @@ static func fracture(fx, key: String, ship_frame: Transform3D, length_world: flo
 	# Sunward's main wreck is the actual hull cut, not a second hull made from the old pilot card.
 	# Keep all twelve authored plates as small flying scrap, rooted at the real bite.
 	var scrap := key == SUNWARD
-	var size := length_world * (0.24 if scrap else 1.0)
+	var size := length_world * (SCRAP_LENGTH if scrap else 1.0)
 	var card_to_ship := Basis(Vector3.UP, -PI * 0.5).scaled(Vector3.ONE * size / float(e["card_length"]))
 	holder.global_transform = Transform3D(ship_frame.basis.orthonormalized() * card_to_ship, contact if scrap else ship_frame.origin)
 	var cast := Fracture.new()

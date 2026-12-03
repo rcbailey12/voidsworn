@@ -193,7 +193,7 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 		_check(not is_instance_valid(fx.get_node_or_null("fx_beat_impact")), "Sunward chain blast leaves no broad haze card")
 	var pieces := _drawn(world, "pilot_piece")
 	if key == PILOT.GLASS:
-		_check(pieces.is_empty() and fx.dstate["debris"].is_empty(), "Glasswright has no second hull or generic plates")
+		_check(pieces.is_empty() and fx.dstate["debris"].is_empty(), "Glasswright makes no whole-hull debris outside its actual break")
 		# Artoo on PR 2826: a cold or empty cut still throws the one fallback shard, never light and smoke alone.
 		_check(DEATH._glass_shard_death(s), "Glasswright pilot takes the glass shard route")
 		DEATH._spawn_ship_debris(fx, s, p, Vector3.RIGHT, 1, 0.3, 0.0)
@@ -650,8 +650,8 @@ func _surface_sequence(root: Node, code: String, faction: String) -> void:
 		far = maxf(far, d)
 		counts[entry[1]] = counts.get(entry[1], 0) + 1
 		_check(d <= limit, "%s %s misses hull by %.4f (limit %.4f)" % [faction, entry[1], d, limit])
-	var expected := ["death flash", "death fireball", "death vent"]
-	if faction == "voidsworn": expected.append_array(["death puff", "death debris", "hit flash", "hit fireball", "hit puff", "hit debris", "hit vent"])
+	var expected := ["death flash", "death fireball", "death vent", "death debris"]
+	if faction == "voidsworn": expected.append_array(["death puff", "hit flash", "hit fireball", "hit puff", "hit debris", "hit vent"])
 	for kind in expected: _check(counts.has(kind), "%s logs the %s origin" % [faction, kind])
 	print("PILOT_SURFACE %s origins=%d max=%.5f margin=%.5f negative=%.5f %s" % [faction, fx.surface_origins.size(), far, limit, negative, counts])
 	world.free()
@@ -755,6 +755,9 @@ func _swap(root: Node, faction: String) -> void:
 			_check(uniforms.any(func(u): return str(u["name"]) == "glass_web_span") and
 				span is Vector2 and span.y > 0.0 and before.get_shader_parameter("hull_emission") == texture,
 				"Glasswright cracks sample the pane dye on the intact hull")
+			var crack := before.get_shader_parameter("glass_crack") as Texture2D
+			_check(crack != null and crack.resource_path == DEATH.GLASS_CRACK,
+				"Glasswright binds the authored fracture mask on intact panes")
 			_check(before.get_shader_parameter("glass_web_hit") == kill_contact and
 				is_equal_approx(float(before.get_shader_parameter("glass_web_time")), 1.38) and
 				float(before.get_shader_parameter("glass_web_reach")) > 0.5,
@@ -800,6 +803,7 @@ func _swap(root: Node, faction: String) -> void:
 			var wreck: Dictionary = fx.dstate["wrecks"][0]
 			var releases: Array = wreck["cut_events"]
 			_check(releases.size() == 1, "only one Glasswright section releases on the breakup frame")
+			_glass_scrap(world, fx, s, wreck)
 			for i in 70: fx.step(1.0 / 60.0)
 			_check(releases.size() >= 2 and float(releases[1]["t"]) - float(releases[0]["t"]) >= 0.20,
 				"the next Glasswright section follows at least 0.20 s later")
@@ -813,6 +817,47 @@ func _swap(root: Node, faction: String) -> void:
 				"Glasswright shard rim glints start as the shards leave in steps")
 			print("PILOT_GLASS_STAGING section releases %s, shard glints %s" % [releases, births])
 	world.free()
+
+
+func _glass_scrap(world: Node3D, fx, ship, wreck: Dictionary) -> void:
+	var cast := world.find_child("pilot_glasswright_scrap", true, false) as PILOT.Fracture
+	_check(cast != null and cast.born == wreck["t0"], "Glasswright debris begins at the split, before the core")
+	if cast == null: return
+	var parent := cast.get_parent() as Node3D
+	var origin := parent.global_position
+	var scale := parent.global_basis.x.length()
+	var card_length: float = PILOT.event(PILOT.GLASS)["card_length"]
+	_check(is_equal_approx(scale * card_length / ship.hull.L, PILOT.SCRAP_LENGTH),
+		"Glasswright scrap uses the same hull-relative scale as Sunward")
+	var ribs := 0
+	var panes := 0
+	var sizes := {}
+	for row: Dictionary in cast.rows:
+		var node: Node3D = row["node"]
+		var path: String = node.get_meta("pilot_piece")
+		var scene := load(PILOT.DIR + path) as PackedScene
+		var reference := scene.instantiate()
+		var actual := _mesh(node)
+		_check(actual != null and actual.mesh == _mesh(reference).mesh and
+			actual.get_active_material(0) is ShaderMaterial and actual.get_active_material(1) is ShaderMaterial,
+			"Glasswright scrap uses the bound authored mesh and two finishes: " + path)
+		reference.free()
+		_check(node.global_position.is_equal_approx(origin), "Glasswright scraps start at the same break contact")
+		if path in PILOT.GLASS_RIBS:
+			ribs += 1
+			_check(actual.get_active_material(0).get_shader_parameter("pigment") == PILOT.PEARL_SHELL,
+				"Glasswright lattice keeps its pearl finish")
+		else:
+			panes += 1
+			sizes[row["scale"]] = true
+	_check(panes == 18 and ribs == 3 and sizes.size() == 3 and fx.dstate["debris"].is_empty(),
+		"Glasswright throws broad panes, small glass shards and three lattice ribs, not generic plates")
+	for i in 5: fx.step(1.0 / 60.0)
+	cast._process(0.0)
+	var visible: Array = cast.get_children().filter(func(n: Node3D): return n.visible)
+	_check(visible.size() >= 9 and visible.size() < cast.rows.size() and visible[0].global_position.distance_to(origin) > 0.01,
+		"Glasswright debris moves and releases in steps by the first close capture")
+	print("PILOT_GLASS_SCRAP panes=%d ribs=%d moving at +0.083 s=%d" % [panes, ribs, visible.size()])
 
 
 func run(root: Node, unbound: bool) -> int:

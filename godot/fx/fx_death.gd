@@ -3553,7 +3553,8 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 	var covered := false
 	for footprint in inset:
 		if abort != null and abort.cancelled(): return covered
-		if (authored or kind == CAP_GLASS) and not _section_loft(cap, fit, footprint, 0.88 if kind == CAP_GLASS else 0.83, 0.97, CAP_WALL): continue
+		if (authored or kind == CAP_GLASS) and not _section_loft(cap, fit, footprint,
+				0.88 if kind == CAP_GLASS else 0.83, 0.97, CAP_WALL, authored and kind == CAP_GLASS): continue
 		covered = true
 		if kind == CAP_FLESH:
 			# The old hulls have no authored bone; put two curved struts in the membrane opening.
@@ -3581,24 +3582,55 @@ static func _section_members(cap: Dictionary, fit: SectionFit, footprint: Packed
 		_section_loft(cap, fit, clipped, front, back, role)
 
 
-static func _section_loft(cap: Dictionary, fit: SectionFit, ring: PackedVector2Array, front: float, back: float, role: Color) -> bool:
+static func _section_loft(cap: Dictionary, fit: SectionFit, ring: PackedVector2Array,
+		front: float, back: float, role: Color, facing_only := false) -> bool:
 	var tris := Geometry2D.triangulate_polygon(ring)
 	if tris.is_empty(): return false
 	var a := PackedVector3Array()
 	var b := PackedVector3Array()
 	for p in ring:
 		a.append(fit.point(p, front))
-		b.append(fit.point(p, back))
+		if not facing_only: b.append(fit.point(p, back))
 	var first: int = cap["v"].size()
 	for i in range(0, tris.size(), 3):
-		_section_tri(cap, fit, a[tris[i]], a[tris[i + 1]], a[tris[i + 2]], role)
-		_section_tri(cap, fit, b[tris[i]], b[tris[i + 2]], b[tris[i + 1]], role)
+		var p := a[tris[i]]
+		var q := a[tris[i + 1]]
+		var r := a[tris[i + 2]]
+		if facing_only:
+			_glass_backing_tri(cap, fit, p, q, r, 2)
+		else:
+			_section_tri(cap, fit, p, q, r, role)
+		if not facing_only: _section_tri(cap, fit, b[tris[i]], b[tris[i + 2]], b[tris[i + 1]], role)
 	if cap["v"].size() == first: return false
+	# The double-sided glass backing occludes the gap on its own. Where the fitted depth
+	# squeezes against the skin, its side skirt can overlap the pearl shell and flash grey.
+	if facing_only: return true
 	for i in ring.size():
 		var j := (i + 1) % ring.size()
 		_section_tri(cap, fit, a[i], b[i], b[j], role)
 		_section_tri(cap, fit, a[i], b[j], a[j], role)
 	return true
+
+
+# The fitted backing can graze the skin as it crosses a pane fold. Trim just the grazing part,
+# so both the opaque backing and the original hull paint can remain without drawing on each other.
+static func _glass_backing_tri(cap: Dictionary, fit: SectionFit, a: Vector3, b: Vector3, c: Vector3, splits: int) -> void:
+	var normal := (b - a).cross(c - a).normalized()
+	var gap := maxf(fit.depth * 0.035, fit.quantum * 12.0)
+	var ab := (a + b) * 0.5
+	var bc := (b + c) * 0.5
+	var ca := (c + a) * 0.5
+	if fit.shell != null:
+		for p in [a, b, c, ab, bc, ca, (a + b + c) / 3.0]:
+			var ray := normal * gap
+			if fit.shell.intersect_segment(p - ray, p + ray).is_empty(): continue
+			if splits > 0:
+				_glass_backing_tri(cap, fit, a, ab, ca, splits - 1)
+				_glass_backing_tri(cap, fit, ab, b, bc, splits - 1)
+				_glass_backing_tri(cap, fit, ca, bc, c, splits - 1)
+				_glass_backing_tri(cap, fit, ab, bc, ca, splits - 1)
+			return
+	_section_tri(cap, fit, a, b, c, CAP_WALL)
 
 
 static func _section_tri(cap: Dictionary, fit: SectionFit, a: Vector3, b: Vector3, c: Vector3, role: Color) -> void:
@@ -3869,14 +3901,16 @@ const DEATH_GLASS_PIGMENT := """if (death_glass_pigment && !fx_back_face) {
 """
 
 
-# Refs #2533. Use the same baked pane colours as the pigment pass. A narrow band reads the real
-# pane boundary, and the short forks only reach into glass next to that boundary. No overlay or world-space ribbon.
+# Refs #2533. Use the baked pane colours as a mask for the fracture texture and the real pane rims.
+# Both are on the intact surface, never drawn across a gap or copied to a cut face.
+const GLASS_CRACK := "res://fx/atlases/layer_pilots/glass_crack.svg"
 const GLASS_WEB_FN := """
 uniform vec2 glass_web_span;
 uniform float glass_web_gain = 1.0;
 uniform vec3 glass_web_hit;
 uniform float glass_web_time;
 uniform float glass_web_reach;
+uniform sampler2D glass_crack : hint_default_black, repeat_enable, filter_linear_mipmap;
 
 float glass_pane_weight(vec3 dye) {
 	float peak = max(dye.r, max(dye.g, dye.b));
@@ -3897,30 +3931,27 @@ const GLASS_WEB_APPLY := """
 		vec2 dx = dFdx(UV);
 		vec2 dy = dFdy(UV);
 		vec3 p = (fx_hull_p - vec3(glass_web_span.x, 0.0, 0.0)) / glass_web_span.y;
-		float fork = sin(dot(p, vec3(122.0, 91.0, -87.0)) + 0.6 * sin(p.x * 39.0 - p.z * 51.0));
-		float fork_aa = clamp(fwidth(fork), 0.02, 0.14);
 		vec3 dye = textureGrad(hull_emission, UV, dx, dy).rgb;
 		float pane = glass_pane_weight(dye);
 		if (pane > 0.02 && !fx_back_face) {
 			vec2 texel = 1.0 / vec2(textureSize(hull_emission, 0));
-			vec2 d = max(texel * 3.0, (abs(dx) + abs(dy)) * 1.75);
+			vec2 d = max(texel * 3.0, (abs(dx) + abs(dy)) * 2.5);
 			float edge = pane * (1.0 - smoothstep(0.20, 0.86, glass_pane_border(UV, d, dx, dy)));
-			float reach = pane * (1.0 - smoothstep(0.06, 0.85, glass_pane_border(UV, d * 3.4, dx, dy)));
-			float prong = (1.0 - smoothstep(0.05, 0.05 + fork_aa, abs(fork))) * reach * reach;
-			// First the hit pane, then nearby seams, then the far end. Each catch leaves
-			// a dim edge so the next one reads without a hull-wide white band.
+			// Read both the crown and the flanks without stretching the artwork over the curve.
+			float flank = smoothstep(0.24, 0.78, abs(normalize(fx_hull_n).z));
+			float crown_crack = texture(glass_crack, p.xz * vec2(5.0, 6.8)).r;
+			float side_crack = texture(glass_crack, p.xy * vec2(5.0, 7.5) + vec2(0.31, 0.03)).r;
+			float prong = pane * mix(crown_crack, side_crack, flank);
+			// The first pane catches half a second before break. The front crosses the hull
+			// while seams it has passed stay visible at lower gain.
 			vec3 delta = (fx_hull_p - glass_web_hit) / glass_web_span.y;
 			float walk = length(delta * vec3(1.0, 1.5, 1.4)) / max(glass_web_reach, 0.001);
-			float ripple = 0.06 * sin(dot(p, vec3(29.0, 21.0, -41.0))) * smoothstep(0.0, 0.2, walk);
-			float sweep = death_age - mix(0.47, glass_web_time - 0.14, clamp(walk * 1.28 + ripple, 0.0, 1.0));
-			float reveal = smoothstep(0.0, 0.14, sweep);
-			float catch_light = 1.0 - smoothstep(0.03, 0.28, abs(sweep - 0.12));
-			float broken = smoothstep(-0.65, 0.56, sin(dot(p, vec3(71.0, -46.0, 97.0))));
-			float grazing = 1.0 - abs(dot(NORMAL, VIEW));
-			vec3 tint = mix(vec3(0.48, 0.71, 0.93), normalize(dye + vec3(0.001)), 0.42);
-			float seam = edge * mix(0.23, 0.69, broken) + 0.94 * prong;
-			EMISSION += tint * seam * reveal * (0.52 + 0.71 * catch_light)
-				* (0.75 + 0.25 * grazing) * glass_web_gain;
+			float sweep = death_age - (glass_web_time - 0.53 + clamp(walk * 1.12, 0.0, 1.0) * 0.40);
+			float reveal = smoothstep(0.0, 0.07, sweep);
+			float catch_light = 1.0 - smoothstep(0.02, 0.16, abs(sweep - 0.06));
+			vec3 tint = mix(vec3(0.68, 0.86, 1.0), normalize(dye + vec3(0.001)), 0.28);
+			float seam = max(edge * 0.44, prong * 1.65);
+			EMISSION += tint * seam * reveal * (0.70 + 0.55 * catch_light) * glass_web_gain;
 		}
 	}
 """
@@ -4053,12 +4084,15 @@ static func _power_surface(fx, s, mi: MeshInstance3D, i: int, pose: Transform3D)
 	var box: AABB = s.hull.box
 	if s.has_meta("glass_tell_origin"):
 		mat.set_shader_parameter("glass_web_span", Vector2(box.position.x, maxf(box.size.x, 0.01)))
+		if ResourceLoader.exists(GLASS_CRACK, "Texture2D"):
+			mat.set_shader_parameter("glass_crack", load(GLASS_CRACK))
 		mat.set_shader_parameter("glass_web_gain", 0.55 if fx.reduce_flashing else 1.0)
 		var origin: Vector3 = s.get_meta("glass_tell_origin")
 		var far := (origin - box.position).abs().max((box.end - origin).abs()) * Vector3(1.0, 1.5, 1.4)
 		mat.set_shader_parameter("glass_web_hit", origin)
 		mat.set_shader_parameter("glass_web_reach", far.length() / maxf(box.size.x, 0.01))
-		mat.set_shader_parameter("glass_web_time", 2.0 if s.death_tier == "capital" else 1.38)
+		var tl: DeathTimeline = s.get_meta("death_timeline") if s.has_meta("death_timeline") else DeathTimeline.new(true, 1, s.death_tier)
+		mat.set_shader_parameter("glass_web_time", tl.cut)
 	if s.death_tier == "capital":
 		# deck by deck, top to bottom
 		mat.set_shader_parameter("death_axis", Vector3.DOWN)
@@ -5770,6 +5804,8 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	wreck["gas_vents"] = gas_vents
 	if not bu.is_empty() and bu.has("child_node"):
 		_glue(fx, s, wreck, bu)
+	if _glass_shard_death(s) and not wreck["nodes"].is_empty():
+		_glass_break_scrap(fx, s, wreck["nodes"], pane_order, inherited)
 	if story:
 		_gap_lights(fx, s, wreck, plan, xf, -1 if bu.is_empty() or bu["kind"] == "three" else _first_crack(s, plan))
 	fx.dstate["wrecks"].append(wreck)
@@ -5839,6 +5875,24 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		_spawn_ship_debris(fx, s, break_origin, xf.basis.x * 2.0, 1, maxf(h.L * 0.15, 0.3), 0.0, true, xf)
 		var kind: int = fx.HOT_FLECK_SPRITE if s.faction in ["voidsworn", "corsair"] else SH.TICK_EMBER
 		fx.spr(break_origin, T, 5.0, tint, 1.2, R * 0.3, R * 0.05, kind, xf.basis.x * 2.0, 0.25, 0.0, 0.0, 12.0)
+
+
+static func _glass_break_scrap(fx, s, nodes: Array, pane_order: Array[int], inherited: Vector3) -> void:
+	# The first section actually releasing sets the birth and keeps the solid spray ahead of the core flash.
+	var lip: Node3D = nodes[0]
+	for node: Node3D in nodes:
+		if not pane_order.is_empty() and int(node.get_meta("piece_i")) == pane_order[0]:
+			lip = node
+			break
+	var cen: Vector3 = lip.get_meta("piece_cen")
+	var hint: Vector3 = cen + lip.get_meta("tear_site")
+	var frame := lip.global_transform * Transform3D(Basis.IDENTITY, -cen)
+	var hit: Dictionary = s.hull.contact_surface(hint, hint - s.hull.c, true)
+	if hit.is_empty(): return
+	var p: Vector3 = frame * hit["p"]
+	var n: Vector3 = frame.basis * hit["n"]
+	if PILOT.glass_scrap(fx, frame, p, n, s.hull.L, inherited):
+		fx.record_surface_origin(s, "death debris", p, frame)
 
 
 # Issue 484: the bite's fragments and the chips along the break, as real pieces of the hull (capped, glowing faces,

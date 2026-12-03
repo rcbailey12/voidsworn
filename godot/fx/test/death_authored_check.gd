@@ -173,6 +173,15 @@ func _tapered_section_kit() -> void:
 		if not pc.has("cap"): continue
 		var verts: PackedVector3Array = pc["cap"][Mesh.ARRAY_VERTEX]
 		var cols: PackedColorArray = pc["cap"][Mesh.ARRAY_COLOR]
+		if kind == DEATH.CAP_GLASS:
+			var normals: PackedVector3Array = pc["cap"][Mesh.ARRAY_NORMAL]
+			var sheet_sign := 0.0
+			var folded := false
+			for i in range(0, cols.size(), 3):
+				if cols[i] != DEATH.CAP_WALL: continue
+				if sheet_sign == 0.0: sheet_sign = signf(normals[i].x)
+				folded = folded or normals[i].x * sheet_sign < 0.05
+			check(sheet_sign != 0.0 and not folded, "glass: the recessed backing has no rear face or skirt")
 		var leaks := 0
 		var gradients := 0
 		var glowing_structures := 0
@@ -193,6 +202,17 @@ func _tapered_section_kit() -> void:
 	var old_lip: PackedColorArray = old_opening["cap"][Mesh.ARRAY_COLOR]
 	check(not old_lip.is_empty() and old_lip.count(DEATH.CAP_LIP_INSET) == old_lip.size(),
 		"an existing kit opening is neither filled nor heated")
+	var fit := DEATH.SectionFit.new()
+	fit.depth = 1.0
+	fit.shell = TriangleMesh.new()
+	var panel := PackedVector3Array([Vector3.ZERO, Vector3.UP, Vector3.BACK])
+	fit.shell.create_from_faces(panel)
+	var backing := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	DEATH._glass_backing_tri(backing, fit, panel[0], panel[1], panel[2], 2)
+	check(backing.v.is_empty(), "glass: a backing triangle on top of the skin panel is trimmed away")
+	var inside := Vector3.RIGHT * 0.2
+	DEATH._glass_backing_tri(backing, fit, panel[0] + inside, panel[1] + inside, panel[2] + inside, 2)
+	check(backing.v.size() == 3, "glass: the same triangle gives a backing when set clear of the skin")
 
 
 func _lance_joint() -> void:
