@@ -83,6 +83,22 @@ def make_sheets(runs, sheets, prefix, revision, rows_path):
                 x, y = i % 4 * w, 30 + (2 * view + i // 4) * 147
                 sheet.paste(image, (x + (w - image.width) // 2, y + (h - image.height) // 2))
                 draw.text((x + 6, y + h + 2), f"CAM {cam}   {taken['cells'][n]['t']:+.3f} s", fill="white")
+            if row["id"] == "pilot_glasswright_death" and cam == 26:
+                for time in (2.5, 7):
+                    n = next(n for n, (_, t, _) in enumerate(order) if t == time)
+                    crop_review = Review("installed in game")
+                    master = crop_review.open(folder / f"f{n:03d}.png")
+                    # Keep native pixels around the bite and both halves. Exclude the source footer.
+                    crop = master.crop((master.width // 2 - 550, 240, master.width // 2 + 550, 830))
+                    proof = Image.new("RGB", (crop.width, crop.height + 29), (14, 15, 18))
+                    stage = crop_review.sources[-1]["stage"]
+                    ImageDraw.Draw(proof).text((8, 8), f"{row['expect_code']} | {revision[:8]} | "
+                                              f"{stage} | CAM {cam} | {time:g} s",
+                                              fill="white")
+                    proof.paste(crop, (0, 29))
+                    path = out / f"{row['expect_code']}_cut_faces_c{cam}_t{time:g}.jpg"
+                    crop_review.save(proof, path, quality=96)
+                    verify(path)
         path = out / (row["id"] + ".jpg")
         picture.save(sheet, path, quality=92)
         verify(path)
