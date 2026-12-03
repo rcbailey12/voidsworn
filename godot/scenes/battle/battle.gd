@@ -7203,10 +7203,11 @@ func _ray_hex(p: Vector2) -> Vector2i:
 var _hover_uid := ""
 
 
-# Refs #2819. Rank the drawn centre lines before depth so a wing's patrol radius cannot steal the carrier's
-# centre or another wing's centre. When the lines actually coincide on screen, keep the foreground hull (PR 1874).
+# Refs #2819. The foreground hull wins where pick regions overlap. Only use the nearest centre line
+# for forgiving clicks outside the hulls, including a wing's wider patrol radius.
 func _drawn_hull_hex(p: Vector2) -> Vector2i:
 	var best := Vector2i(99999, 99999)
+	var best_on_hull := false
 	var best_px := 2147483647
 	var best_depth := INF
 	for id in views:
@@ -7219,7 +7220,6 @@ func _drawn_hull_hex(p: Vector2) -> Vector2i:
 			continue
 		var sc: Vector2 = cam.unproject_position(c)
 		var wing := bool(u.get("squadron", false))
-		var reach := 5.0 if wing else clampf(sv.half_w, sv.L * 0.10, sv.L * 0.20) * sv._rest_k
 		var nearest := sc
 		if not wing:
 			var axis := _hull_half_axis(sv) * 0.72
@@ -7228,16 +7228,26 @@ func _drawn_hull_hex(p: Vector2) -> Vector2i:
 				var stern: Vector2 = cam.unproject_position(c - axis)
 				if not bow.is_equal_approx(stern):
 					nearest = Geometry2D.get_closest_point_to_segment(p, bow, stern)
-		var radius := sc.distance_to(cam.unproject_position(c + cam.global_basis.x * reach))
+		# The wider click margin is not solid hull. Use the narrow hull body or a craft-sized
+		# wing centre for depth picking, not the full beam allowance or the patrol radius.
+		var pixels_per_unit := sc.distance_to(cam.unproject_position(c + cam.global_basis.x))
+		var body := (sv.L * 0.5 if wing else minf(sv.half_w, sv.L * 0.15)) * sv._rest_k
+		var reach := 5.0 if wing else clampf(sv.half_w, sv.L * 0.10, sv.L * 0.20) * sv._rest_k
 		var d := p.distance_to(nearest)
-		if d > maxf(4.0, radius):
+		if d > maxf(4.0, reach * pixels_per_unit):
 			continue
+		var on_hull := d <= body * pixels_per_unit
 		var px := roundi(d)
 		var depth: float = -cam.to_local(c).z
-		if px < best_px or (px == best_px and depth < best_depth):
-			best_px = px
-			best_depth = depth
-			best = Vector2i(int(u["q"]), int(u["r"]))
+		if on_hull:
+			if best_on_hull and depth >= best_depth:
+				continue
+		elif best_on_hull or px > best_px or (px == best_px and depth >= best_depth):
+			continue
+		best_on_hull = on_hull
+		best_px = px
+		best_depth = depth
+		best = Vector2i(int(u["q"]), int(u["r"]))
 	return best
 
 

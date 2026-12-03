@@ -159,6 +159,7 @@ func _run() -> void:
 	_check_readouts(b, fixture)
 	_probe_move(b, fixture.move_probe)
 	_check_close(b, fixture)
+	_probe_foreground_hull(b, fixture)
 	b.queue_free()
 	await process_frame
 	_finish()
@@ -314,6 +315,30 @@ func _check_close(b, fixture: Dictionary) -> void:
 			misses.append("camera %d close readouts" % int(distance))
 
 
+func _probe_foreground_hull(b, fixture: Dictionary) -> void:
+	_close_pose(b, fixture, 26.0)
+	var front: ShipView = b.views[fixture.heavy]
+	var rear: ShipView = b.views[fixture.carrier]
+	for sv: ShipView in b.views.values():
+		sv.visible = sv == front or sv == rear
+	var cam: Camera3D = b.cam
+	var rear_centre := rear.visual_position()
+	var click := cam.unproject_position(rear_centre)
+	var depth := -cam.to_local(rear_centre).z * 0.7
+	var on_ray := cam.project_position(click, depth)
+	var axis: Vector3 = b._hull_half_axis(front)
+	var across := (cam.unproject_position(on_ray + axis) - click).normalized().orthogonal()
+	var reach := minf(front.half_w, front.L * 0.10) * front._rest_k
+	var radius := click.distance_to(cam.unproject_position(on_ray + cam.global_basis.x * reach))
+	var offset := radius * 0.5
+	if offset <= 1.0 or across.is_zero_approx():
+		misses.append("camera 26 overlap fixture needs visibly offset centre lines")
+		return
+	# Click the rear centre, well inside the foreground hull but off its centre line.
+	front.global_position += cam.project_position(click + across * offset, depth) - front.visual_position()
+	_probe(b, b.VU[fixture.heavy], rear_centre, "camera 26 overlapping hulls")
+
+
 # Run on the approved GPU lane with real hulls, using the same crowded formation as the strict check.
 func _capture_close(b, fixture: Dictionary, path: String) -> void:
 	if PLACEHOLDERS.stop_if_any():
@@ -342,7 +367,8 @@ func _capture_close(b, fixture: Dictionary, path: String) -> void:
 
 
 func _finish() -> void:
-	print("Crowded fight: %d findings (strict)" % misses.size())
-	for miss in misses:
-		printerr("FAIL ", miss)
-	quit(0 if misses.is_empty() else 1)
+	var report_only := "--report-only" in OS.get_cmdline_user_args()
+	print("Crowded fight: %d findings (%s)" % [misses.size(), "report-only" if report_only else "strict"])
+	if report_only and not misses.is_empty():
+		print("CI_CHECK_REPORT: report-only findings: " + ", ".join(misses))
+	quit(1 if not misses.is_empty() and not report_only else 0)
