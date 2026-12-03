@@ -395,10 +395,17 @@ if ($child -and -not $child.WaitForExit(15000)) { throw 'background janitor did 
   assert.match(noFinalSpace.log, /^free space after: unavailable/m);
   assert.match(noFinalSpace.log, /^observed space freed: unavailable/m);
   assert.match(noFinalSpace.log, /janitor exited with code 0\s*$/);
-  for (const [file, lock] of [['codex_issue.ps1', '$lock = [IO.File]::Open'], ['work_issue.ps1', '$slotLock = Open-HeldLock']]) {
+  // The low-space wait must never hold the checkout lock (the janitor needs it). Either the wait comes before the
+  // lock is taken, or the lock taken before it is released first (issue 2832: codex_issue.ps1 checks its tools under
+  // the guard, releases it for the disk wait, then retakes it and rechecks).
+  for (const [file, lock, release] of [['codex_issue.ps1', '$lock = Open-CodexCheckoutGuard', '$lock.Dispose()'],
+    ['work_issue.ps1', '$slotLock = Open-HeldLock', '$slotLock.Dispose()']]) {
     const source = fs.readFileSync(path.join(tools, file), 'utf8');
     const waitAt = source.indexOf('Wait-PcDiskBeforeCheckout');
-    assert(waitAt >= 0 && waitAt < source.indexOf(lock), `${file} must wait before taking the checkout lock`);
+    const lockAt = source.indexOf(lock);
+    const releasedAt = source.lastIndexOf(release, waitAt);
+    assert(waitAt >= 0 && lockAt >= 0, `${file} must have a disk wait and a checkout lock`);
+    assert(waitAt < lockAt || (releasedAt > lockAt && releasedAt < waitAt), `${file} must not hold the checkout lock during the disk wait`);
   }
   console.log('PASS janitor_r505_tests: deep cleanup and target, preservation, salvage retries, wait and resume, tools_live background receipts');
 } finally {

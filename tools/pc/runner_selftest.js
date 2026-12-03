@@ -1,6 +1,10 @@
 'use strict';
 // Issue 1194: test this checkout's tmo.bat, never the PC's installed tools_live copy.
 process.env.TMO_OWN_COPY = '1';
+// Issue 2832: smoke can run inside a live Codex warm slot. These fixtures use their own TEMP checkouts.
+delete process.env.CODEX_SLOT_ATTEMPT;
+delete process.env.OJ_SLOTS;
+delete process.env.OJ_SLOT_KIND;
 // Issue 687: actual Windows .bat runs against tiny local Git fixtures and stub agents.
 // Issue 722 extends it: the resolved-model stamp, the free-space floor and the Board hashes check (audit 706
 // findings 6 and 7), all in test mode through the same entry points.
@@ -1582,8 +1586,13 @@ function testLaneRouting() {
   const pc = path.join(profile, 'Downloads', 'voidsworn_test');
   const env = { USERPROFILE: profile, CODEX_TEST_ROOT: '', CODEX_LOCKED_REPO: '', PC_RUNNER_TEST: '0', PC_GPU_WAIT_SECONDS: '' };
   const upstream = fixtureSource('lane-refresh-upstream');
-  const files = Object.fromEntries(['codex_issue.bat', 'gpu_slots.js', 'facts.json', 'runner_common.ps1']
+  const fixtureFacts = JSON.parse(read(path.join(here, 'facts.json')));
+  const sourceFiles = new Set([...runnerFiles, ...fixtureFacts.tools.hashed.map(file => file.replace(/\\/g, '/'))]);
+  const files = Object.fromEntries([...sourceFiles]
     .map(file => ['tools/pc/' + file, read(path.join(here, file)).replace(/\r\n/g, '\n')]));
+  fixtureFacts.tools.hashed.push('fixture_guarded.txt');
+  files['tools/pc/facts.json'] = JSON.stringify(fixtureFacts) + '\n';
+  files['tools/pc/fixture_guarded.txt'] = 'guarded by the installed version\n';
   // Stop at the batch handoff, with the real lookup and no issue claim or agent launch.
   files['tools/pc/codex_issue.ps1'] = `
     . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
@@ -1595,13 +1604,21 @@ function testLaneRouting() {
   const refreshed = path.join(pc, 'build_f', 'tools');
   write(path.join(refreshed, 'old.txt'), 'old tools');
   const refresh = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-    path.join(here, 'lane_tools_refresh.ps1'), '-Build', 'build_f', '-NoRotate'], {
+    path.join(here, 'lane_tools_refresh.ps1'), '-Build', 'build_f', '-WithToolsLive', '-NoRotate'], {
     ...env, GIT_ALLOW_PROTOCOL: 'file', GIT_CONFIG_COUNT: '1',
     GIT_CONFIG_KEY_0: `url.${pathToFileURL(upstream).href}.insteadOf`,
     GIT_CONFIG_VALUE_0: 'https://github.com/rcbailey12/voidsworn.git'
   });
   assert.equal(refresh.code, 0, refresh.text);
-  assert.match(refresh.text, /installed origin\/main/, refresh.text);
+  assert.match(refresh.text, /installed Codex lane tools from tools_live\/[0-9a-f]{12}/, refresh.text);
+  const live = path.join(pc, 'tools_live');
+  const version = read(path.join(live, 'current.txt')).trim();
+  const fixtureHash = crypto.createHash('sha256').update(fs.readFileSync(path.join(refreshed, 'pc', 'fixture_guarded.txt'))).digest('hex');
+  assert(read(path.join(live, version, 'hashes.txt')).split(/\r?\n/).includes(`${fixtureHash}  fixture_guarded.txt`));
+  const stamp = JSON.parse(read(path.join(refreshed, 'tools_version.json')));
+  assert.equal(stamp.version, version);
+  assert.equal(stamp.files['pc\\fixture_guarded.txt']?.toLowerCase(), fixtureHash);
+  pass('tools_live hashes the staged version\'s own guarded files and the lane stamp names the same version');
   const launch = build => {
     const bat = path.join(pc, build, 'tools', 'pc', 'codex_issue.bat');
     return run(process.env.COMSPEC, ['/d', '/s', '/c', `""${bat}" 687"`], env);
