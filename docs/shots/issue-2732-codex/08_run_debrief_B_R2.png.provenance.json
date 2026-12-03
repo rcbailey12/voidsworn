@@ -1,0 +1,38 @@
+{
+  "source_commit": "484c61b02a0c1d3f043a8621165f2ca5263f356a",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "08_run_debrief_B_R2.png",
+  "date": "2026-12-02T22:20:12Z",
+  "sources": [
+    {
+      "source_commit": "484c61b02a0c1d3f043a8621165f2ca5263f356a",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "sheet built"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    432,
+    720
+  ],
+  "strip_size": [
+    432,
+    98
+  ],
+  "strip_sha256": [
+    "306d2be838c9b6d5b5119bcf6c7096537ed5a58bff67d3283b2d435a837020be"
+  ],
+  "stamp_template_sha256": "306d2be838c9b6d5b5119bcf6c7096537ed5a58bff67d3283b2d435a837020be",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAbAAAABiCAIAAAC+rRHtAAABO0lEQVR4nO3UMQHAMAzAsKwY9uwaf5Y9YhgSBB9+3u8fAGaOCADLEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLMunwYARA4q5hhAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "2506b419c5c13b682333195fe859f6816d8f01d7bb6f7c6f93908e3f1edf2645"
+}

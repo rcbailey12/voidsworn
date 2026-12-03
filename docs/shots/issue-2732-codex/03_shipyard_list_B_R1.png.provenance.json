@@ -1,0 +1,38 @@
+{
+  "source_commit": "be0388399c9344db40f9b2829a4965fc378188db",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "03_shipyard_list_B_R1.png",
+  "date": "2026-12-02T17:11:27Z",
+  "sources": [
+    {
+      "source_commit": "be0388399c9344db40f9b2829a4965fc378188db",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "sheet built"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    432,
+    720
+  ],
+  "strip_size": [
+    432,
+    98
+  ],
+  "strip_sha256": [
+    "b1368baa67ed431cea862a367bf4fea1bce2349def30d6d8c2c9a602c7c4bb98"
+  ],
+  "stamp_template_sha256": "b1368baa67ed431cea862a367bf4fea1bce2349def30d6d8c2c9a602c7c4bb98",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAbAAAABiCAIAAAC+rRHtAAABO0lEQVR4nO3UMQHAMAzAsKwM9uwZf549YhgSBB9+3u8fAGaOCADLEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLMuhX8AQb10w99AAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "cea047940eb2040610bbeeccd1ab53cee842d9542e327b42c0de330511b5530c"
+}
