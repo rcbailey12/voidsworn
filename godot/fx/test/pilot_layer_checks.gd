@@ -657,7 +657,21 @@ func _surface_sequence(root: Node, code: String, faction: String) -> void:
 	world.free()
 
 
-func _ordnance_surface(root: Node, look: String, detach: bool) -> void:
+func _ordnance_debris(fx: FX, pose: Transform3D, contact: Vector3, limit: float, first: int, label: String) -> int:
+	var plate: Array = fx.pools["plate"].particles
+	var inv := pose.affine_inverse()
+	var far := 0.0
+	for i in range(first, plate.size()):
+		var row: PackedFloat32Array = plate[i]
+		var origin := inv * Vector3(row[4], row[5], row[6])
+		far = maxf(far, origin.distance_to(contact))
+	_check(plate.size() > first and far <= limit,
+		"%s physical debris must start at the wound (%d pieces, max %.5f, limit %.5f)" % [label, plate.size() - first, far, limit])
+	print("ORDNANCE_DEBRIS %s pieces=%d max=%.5f margin=%.5f" % [label, plate.size() - first, far, limit])
+	return plate.size()
+
+
+func _ordnance_surface(root: Node, look: String, detach: bool, glance := false) -> void:
 	var world := Node3D.new()
 	root.add_child(world)
 	var fx := FX.new()
@@ -666,7 +680,8 @@ func _ordnance_surface(root: Node, look: String, detach: bool) -> void:
 	fx.setup({"quality": "high", "unit": 1.0, "reduce_flashing": true})
 	fx.surface_origins = []
 	fx.dstate["hit_logging"] = true
-	var s = _ship(world, fx, look, "voidsworn", StandardMaterial3D.new(),
+	# Glass ricochets throw physical shards instead of the metal target's spark motes.
+	var s = _ship(world, fx, look, "ithar" if glance else "voidsworn", StandardMaterial3D.new(),
 		Transform3D(Basis(Vector3.FORWARD, 0.24), Vector3(2, 3, -1)))
 	var faces: PackedVector3Array = s.hull.tm.get_faces()
 	var ray: Dictionary = s.hull.ray(s.hull.c + Vector3.UP * s.hull.L, Vector3.DOWN)
@@ -676,9 +691,9 @@ func _ordnance_surface(root: Node, look: String, detach: bool) -> void:
 	_check(_distance_to_hull(faces, bad_point) > limit, look + " fixture starts off the hull")
 	var at := 0.5
 	var tg := {"p": s.to_world(bad_point), "n": s.dir_world(Vector3.UP), "lp": bad_point, "ln": Vector3.UP}
-	var hd := {"hull": 30.0, "crit": true}
+	var hd := {"hull": 0.0, "armorFraction": 1.0} if glance else {"hull": 30.0, "crit": true}
 	var shield_beat := at
-	if look == "rockets":
+	if look == "rockets" and not glance:
 		tg["through"] = s.shield_point(s.to_world(bad_point + Vector3.UP * 30.0), contact)
 		tg["breaking"] = true
 		hd["shield"] = 10.0
@@ -692,18 +707,18 @@ func _ordnance_surface(root: Node, look: String, detach: bool) -> void:
 	s.root.rotation.y = 0.61
 	fx.now = at
 	fx._run_later()
+	if glance:
+		_ordnance_debris(fx, s.xf(), contact, limit, 0, look + " ricochet")
+		world.free()
+		return
 	fx.now = at + 0.04
 	fx._run_later()
 	var inv: Transform3D = s.xf().affine_inverse()
 	for name in ["fx_staged_flash", "fx_staged_body", "fx_weapon_impact"]:
 		var pic := fx.get_node_or_null(name) as MeshInstance3D
 		_check(pic != null and (inv * pic.global_position).distance_to(contact) <= limit, look + " draws " + name + " at the live wound")
-	var plate: Array = fx.pools["plate"].particles
-	_check(not plate.is_empty(), look + " retains its physical debris")
-	for row in plate:
-		var p := inv * Vector3(row[4], row[5], row[6])
-		_check(p.distance_to(contact) <= limit, look + " emits physical debris from the wound")
-	fx.now = at + 0.13
+	var burst_pieces := _ordnance_debris(fx, s.xf(), contact, limit, 0, look + " burst")
+	fx.now = at + 0.11
 	fx._run_later()
 	var puffs: Array = s._dmg_root.get_children().filter(func(n): return n.get_meta("metal_hit_ejecta", "") == "vapour")
 	_check(puffs.size() == 1, look + " has exactly one hull-attached puff")
@@ -718,9 +733,12 @@ func _ordnance_surface(root: Node, look: String, detach: bool) -> void:
 		_check((inv * puff.global_position).distance_to(contact) <= limit, look + " smoke starts at the wound")
 		_check(extent <= s.hull.L * 0.18 + limit and life <= 1.9 and drift.length() * life <= extent * 0.35,
 			look + " smoke remains compact and drifts less than one third of its width")
+	# Check the late debris against a different hull pose than the original burst.
 	s.root.position += Vector3(-2.0, 3.0, 4.0)
+	s.root.rotation.y -= 0.28
 	fx.now = at + WEAP.CRIT_BEAT + 0.16
 	fx._run_later()
+	_ordnance_debris(fx, s.xf(), contact, limit, burst_pieces, look + " critical")
 	if puff != null:
 		_check((s.xf().affine_inverse() * puff.global_position).distance_to(contact) <= limit, look + " smoke follows the moving hull")
 	var gas: Array = fx.dstate.get("hit_log", []).filter(func(e): return e.what == "gas")
@@ -963,6 +981,7 @@ func run(root: Node, unbound: bool) -> int:
 	LAYERS.reset()
 	for look in ["torp", "rockets"]:
 		_ordnance_surface(root, look, "--ordnance-detached" in OS.get_cmdline_user_args())
+		_ordnance_surface(root, look, false, true)
 		_ordnance_shield(root, look)
 	OS.set_environment("VS_LAYER_SPLIT", old)
 	LAYERS.reset()

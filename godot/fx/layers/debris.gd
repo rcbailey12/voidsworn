@@ -167,7 +167,7 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 		n_mid = 1
 		n_chip = 2
 	var surface_origin := surface_frame is Transform3D
-	var finish := FRAGMENTS.source(target, p, n) if not surface_origin or W._pilot_hull_present(target) else {}
+	var finish := FRAGMENTS.source(target, p, n) if not surface_origin or W._surface_hull_present(target) else {}
 	(fx.pools["plate"] as FRAGMENTS.Pool).bind_finish(finish, fx.now, T + 7.0)
 	# a tangent frame on the plate, so the plates peel along it and the chips fan across it
 	var t1 := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()

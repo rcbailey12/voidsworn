@@ -203,7 +203,7 @@ static func embers(fx, W, p: Vector3, n: Vector3, T: float, k: float, count: int
 
 # The hit's heat on the plate. Returns false for today's path (no hull, energy, tissue).
 static func heat_spot(fx, W, p: Vector3, T: float, k: float, size: float, fam: String, px: float, i: float, src,
-		surface := false) -> bool:
+		surface_frame = null) -> bool:
 	if src == null or fam == "energy":
 		return false
 	var response: Dictionary = W._impact_response(src)
@@ -213,7 +213,8 @@ static func heat_spot(fx, W, p: Vector3, T: float, k: float, size: float, fam: S
 	W._note(fx, "heat", fam, Vector3.ZERO, Vector3.UP, life, px)
 	# lifted clear of the plate (wave 1: half inside the hull it barely showed). No normal here: lift away from the
 	# hull's centre, which is outward on any plate a shot can reach.
-	var xf: Transform3D = src.xf()
+	var surface := surface_frame is Transform3D
+	var xf: Transform3D = surface_frame if surface else src.xf()
 	var out: Vector3 = xf.affine_inverse() * p - src.hull.c
 	var wout: Vector3 = (xf.basis * (out.normalized() if out.length() > 1e-3 else Vector3.UP)).normalized()
 	var metal: bool = response.get("hot_plate", false)
@@ -224,7 +225,7 @@ static func heat_spot(fx, W, p: Vector3, T: float, k: float, size: float, fam: S
 	# run 2 PC clips: at 1.5x and full heat the wound read as a big white ball hanging off the plate for two seconds
 	# (sheets_run2/LW2_lw_torp_close__c26); now about a third the size and half the heat, in the hull's own glow
 	var origin := p if surface else p + wout * LIFT * 0.4 * k
-	if surface: fx.record_surface_origin(src, "hit heat", origin, W._contact_frame(src))
+	if surface: fx.record_surface_origin(src, "hit heat", origin, xf)
 	_draw(fx, "lw_impact_wound", origin, wout, T + 0.03, size * k * WOUND_K * _weight(fx, fam), life,
 		glow, (i if metal else i * 1.2) * calm * WOUND_HEAT, Vector3.ZERO, 1.0, 0.0, px * 0.8, src, true)
 	fx.rng.state = st
