@@ -1,0 +1,170 @@
+{
+  "lw_trail_exhaust_torp": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 188,
+    "nonempty_frames": 14
+  },
+  "lw_trail_exhaust_rockets": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 119,
+    "nonempty_frames": 14
+  },
+  "lw_trail_wake_star": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 230,
+    "nonempty_frames": 14
+  },
+  "lw_body_core_star": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 16
+  },
+  "lw_body_glints_star": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 201,
+    "nonempty_frames": 16
+  },
+  "lw_muzzle_release_star": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 232,
+    "nonempty_frames": 11
+  },
+  "lw_impact_fracture_star": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 14
+  },
+  "lw_shield_arc_star": {
+    "frames": 16,
+    "grid": 4,
+    "tile": 512,
+    "flow_range_uv": 0.125,
+    "max_alpha": 255,
+    "nonempty_frames": 12
+  },
+  "source": {
+    "records": [
+      {
+        "kind": "lw_trail_exhaust_torp",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "piece": "wake",
+        "loop": false,
+        "tile": 512,
+        "samples": 64
+      },
+      {
+        "kind": "lw_trail_exhaust_rockets",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "piece": "wake",
+        "loop": false,
+        "tile": 512,
+        "samples": 64
+      },
+      {
+        "kind": "lw_trail_wake_star",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "piece": "wake",
+        "loop": false,
+        "tile": 512,
+        "samples": 64
+      },
+      {
+        "kind": "lw_body_core_star",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "piece": "core",
+        "loop": true,
+        "tile": 512,
+        "samples": 64
+      },
+      {
+        "kind": "lw_body_glints_star",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "piece": "glints",
+        "loop": true,
+        "tile": 512,
+        "samples": 64
+      },
+      {
+        "kind": "lw_muzzle_release_star",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "piece": "release",
+        "loop": false,
+        "tile": 512,
+        "samples": 64
+      },
+      {
+        "kind": "lw_impact_fracture_star",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "piece": "fracture",
+        "loop": false,
+        "tile": 512,
+        "samples": 64
+      },
+      {
+        "kind": "lw_shield_arc_star",
+        "frames": 16,
+        "device": [
+          "NVIDIA GeForce RTX 5080"
+        ],
+        "authored": true,
+        "paths": 9,
+        "arms": 5,
+        "grow": 4,
+        "hold": 1,
+        "tile": 512,
+        "samples": 64
+      }
+    ],
+    "seconds": 50.116020917892456
+  },
+  "size_class": 1024
+}
