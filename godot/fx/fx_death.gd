@@ -1647,10 +1647,10 @@ static func _cut_layout(fx, s, cause: String) -> Dictionary:
 
 static func _freeze_label_frames(s, inv: Transform3D) -> void:
 	var src: Node3D = s.hull.destruct_node
-	if not is_instance_valid(src): return
+	if not is_instance_valid(src) or not src.is_inside_tree(): return
 	var frames := {src: inv * src.global_transform}
 	for mi in s.hull.destruct_faces.values():
-		if is_instance_valid(mi):
+		if is_instance_valid(mi) and mi.is_inside_tree():
 			frames[mi] = inv * mi.global_transform
 	s.set_meta("death_label_frames", frames)
 
@@ -1774,7 +1774,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		var m = s.meshes[mesh_i]
 		if not is_instance_valid(m): continue   # a ship part freed under a live ship (1204 bot runs)
 		var mi = m as MeshInstance3D
-		if mi == null or mi.mesh == null:
+		if mi == null or mi.mesh == null or not mi.is_inside_tree():
 			continue
 		# A deferred cut must not bake in the jolt or roll that the death animation already applies.
 		var xf: Transform3D = hull_inv * death_poses[mi] if death_poses.has(mi) else inv * mi.global_transform
@@ -1782,7 +1782,8 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 			var mat: Material = mi.get_active_material(si)
 			var src_mat: Material = mi.mesh.surface_get_material(si)
 			var sd := {"arrays": s.current_arrays(mi, si, true), "xf": xf, "mat": mat, "interior": s.hull.authored and HULL.interior_material(src_mat), "fmt": (mi.mesh as ArrayMesh).surface_get_format(si) if mi.mesh is ArrayMesh else 0}
-			if _keep_wreck_paint(s.faction): sd["source_slot"] = Vector2i(mesh_i, si)
+			if _keep_wreck_paint(s.faction) and not sd["interior"]:
+				sd["source_slot"] = Vector2i(mesh_i, si)
 			# issue 600: the hull plating surface (<code>_hull, RECIPE.md stage 7) tears with the insides under it; only the
 			# parts surfaces carry machines
 			if s.hull.authored and src_mat != null and String(src_mat.resource_name).ends_with("_hull"): sd["skin"] = true
@@ -1792,7 +1793,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 			if tk >= 0:
 				sd["tur"] = tk
 				var turret: Node3D = s.hull.turrets[tk]["node"]
-				sd["anchor"] = inv * turret.global_transform.origin
+				sd["anchor"] = inv * turret.global_transform.origin if turret.is_inside_tree() else xf.origin
 				if not label_layout.is_empty():
 					sd["owner"] = s.hull.destruct_v2["owners"].get("turrets", {}).get(String(turret.name), -1)
 			elif not label_layout.is_empty():
@@ -1863,6 +1864,17 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 static func _prepare_death_cut(fx, s, cause: String) -> void:
 	var job: Dictionary = s.get_meta("cut_job", {})
 	if s.cut_matches_damage(job):
+		if _keep_wreck_paint(s.faction):
+			# The fallback can also have been built before death. Neither cut may repaint on the swap.
+			var prev: Dictionary = s.get_meta("cut_prev", {})
+			if s.cut_matches_damage(prev) and prev.get("built", false) and not prev.get("paint_ready", false):
+				prev["death_priority"] = true
+				prev.get_or_add("paint_next", 0)
+				fx.prioritize_death_pieces(s, prev)
+			if job.get("built", false) and not job.get("paint_ready", false):
+				job["death_priority"] = true
+				job.get_or_add("paint_next", 0)
+				fx.prioritize_death_pieces(s, job)
 		if not job.get("built", false) and not job.get("death_priority", false):
 			# An arrival or refresh may already be cutting or uploading when the ship dies.
 			job["death_priority"] = true
@@ -2142,6 +2154,8 @@ static func build_pieces(fx, s, job: Dictionary, deadline: int) -> bool:
 	job["build_max_usec"] = maxi(int(job.get("build_max_usec", 0)), Time.get_ticks_usec() - t0)
 	fx.pend("piece_meshes", t0)
 	job["built"] = meshes.size() == pieces.size()
+	if job["built"] and s.dead and _keep_wreck_paint(s.faction):
+		return _prepare_wreck_paint(fx, s, job, pieces, meshes, deadline)
 	return job["built"]
 
 
@@ -2227,7 +2241,7 @@ static func _restamp_interiors(fx, am: ArrayMesh, pc: Dictionary) -> void:
 	if fx == null or not fx.death_story: return
 	var si := 0
 	for sd in pc["surfs"]:
-		if bool(sd.get("interior", false)) and not sd.has("joint_face") and not sd.has("source_slot") and si < am.get_surface_count():
+		if bool(sd.get("interior", false)) and not sd.has("joint_face") and si < am.get_surface_count():
 			am.surface_set_material(si, fx.wreck_interior(sd["mat"], String(pc.get("faction", "")), float(pc.get("L", 1.0))))
 		si += 1
 
@@ -2288,49 +2302,80 @@ static func _keep_wreck_paint(faction: String) -> bool:
 	return faction in ["voidsworn", "ithar"]
 
 
-# Take the last visible material, not its pristine template. The UVs and base maps carry across unchanged,
-# including non-emissive glass. The only new marks are those around the newly exposed cut.
-static func _snapshot_wreck_paint(s, pieces: Array, meshes: Array) -> void:
-	if not _keep_wreck_paint(s.faction): return
-	for i in mini(pieces.size(), meshes.size()):
+# Use the same budgeted queue as the mesh build, including for cuts built before death.
+# Copy the powered-down plating, never an interior or a cut face, and reuse the live shader.
+static func _prepare_wreck_paint(fx, s, job: Dictionary, pieces: Array, meshes: Array, deadline: int) -> bool:
+	if job.get("paint_ready", false): return true
+	if s.has_meta("death_power_queue"): return false
+	var t0 := Time.get_ticks_usec()
+	var clock: Array = job.get_or_add("paint_clock", [])
+	var shaders: Dictionary = job.get_or_add("paint_shaders", {})
+	var i := int(job.get("paint_next", 0))
+	var si := int(job.get("paint_surface", 0))
+	while i < pieces.size() and (deadline < 0 or Time.get_ticks_usec() < deadline):
 		var pc: Dictionary = pieces[i]
 		var mesh: ArrayMesh = meshes[i]
+		if si == (pc["surfs"] as Array).size():
+			i += 1
+			si = 0
+		else:
+			_prepare_wreck_surface(s, pc, mesh, si, clock, shaders)
+			si += 1
+	job["paint_next"] = i
+	job["paint_surface"] = si
+	job["paint_ready"] = i == pieces.size()
+	if job["paint_ready"]: job.erase("paint_shaders")
+	fx.pend("piece_wreck_paint", t0)
+	return job["paint_ready"]
+
+
+static func _prepare_wreck_surface(s, pc: Dictionary, mesh: ArrayMesh, si: int, clock: Array, shaders: Dictionary) -> void:
+	var sd: Dictionary = pc["surfs"][si]
+	if not sd.has("source_slot"): return
+	var slot: Vector2i = sd["source_slot"]
+	if slot.x >= s.meshes.size(): return
+	var live := s.meshes[slot.x] as MeshInstance3D
+	if not is_instance_valid(live) or live.mesh == null or slot.y >= live.mesh.get_surface_count(): return
+	var source := live.get_active_material(slot.y)
+	if source == null: return
+	var mat := source.duplicate() as Material
+	if mat is ShaderMaterial:
+		if not shaders.has(mat.shader):
+			shaders[mat.shader] = mat.shader.code
+		var code: String = shaders[mat.shader]
+		if code.contains("uniform float death_age"):
+			clock.append([source, mat])
+		if code.contains("uniform mat4 fx_hull_frame;"):
+			mat.set_shader_parameter("fx_hull_frame", Transform3D.IDENTITY)
+		if code.contains("uniform vec3 fx_strain_k"):
+			mat.set_shader_parameter("fx_strain_k", Vector3.ZERO)
+		var pose: Transform3D = sd["source_pose"]
+		if code.contains("uniform bool wreck_part_space") and pose != Transform3D.IDENTITY:
+			mat.set_shader_parameter("wreck_part_space", true)
+			mat.set_shader_parameter("wreck_to_part", pose.affine_inverse())
+			mat.set_shader_parameter("wreck_normal_to_part", pose.basis.transposed())
 		var scorch: Array = pc.get("scorch", [])
-		var hull_mats: Array = []
-		for si in (pc["surfs"] as Array).size():
-			var sd: Dictionary = pc["surfs"][si]
-			if not sd.has("source_slot"): continue
-			var slot: Vector2i = sd["source_slot"]
-			if slot.x >= s.meshes.size(): continue
-			var live := s.meshes[slot.x] as MeshInstance3D
-			if not is_instance_valid(live) or live.mesh == null or slot.y >= live.mesh.get_surface_count(): continue
-			var source := live.get_active_material(slot.y)
-			if source == null: continue
-			var mat := source.duplicate() as Material
-			if mat is ShaderMaterial:
-				var code: String = mat.shader.code
-				if code.contains("uniform mat4 fx_hull_frame;"):
-					mat.set_shader_parameter("fx_hull_frame", Transform3D.IDENTITY)
-				if code.contains("uniform vec3 fx_strain_k"):
-					mat.set_shader_parameter("fx_strain_k", Vector3.ZERO)
-				if code.contains("hull_tp_pos = VERTEX") and sd["source_pose"] != Transform3D.IDENTITY:
-					# The cutter moved these vertices into ship space. Object-space micrograin
-					# still samples the original part's space, like the intact surface did.
-					code = code.replace("uniform bool hull_detail", "uniform mat4 wreck_to_part;\nuniform bool hull_detail")
-					code = code.replace("pow(abs(NORMAL),", "pow(abs(normalize(mat3(wreck_to_part) * NORMAL)),")
-					code = code.replace("hull_tp_pos = VERTEX", "hull_tp_pos = (wreck_to_part * vec4(VERTEX, 1.0)).xyz")
-					mat.shader = HULL.shared_shader(code, "wreck source paint " + str(code.hash()))
-					mat.set_shader_parameter("wreck_to_part", (sd["source_pose"] as Transform3D).affine_inverse())
-				if not scorch.is_empty() and code.contains("uniform vec4 fx_scorch[8]"):
-					var old: Variant = mat.get_shader_parameter("fx_scorch")
-					var marks := scorch.slice(0, 6)
-					if old is Array or old is PackedVector4Array:
-						marks.append_array(Array(old).slice(0, int(mat.get_shader_parameter("fx_scorch_count"))))
-					mat.set_shader_parameter("fx_scorch_count", mini(marks.size(), 8))
-					mat.set_shader_parameter("fx_scorch", marks.slice(0, 8))
-					hull_mats.append(mat)
-			mesh.surface_set_material(si, mat)
-		pc["hull_mats"] = hull_mats
+		if not scorch.is_empty() and code.contains("uniform vec4 fx_scorch[8]"):
+			var old: Variant = mat.get_shader_parameter("fx_scorch")
+			var marks := scorch.slice(0, 6)
+			if old is Array or old is PackedVector4Array:
+				marks.append_array(Array(old).slice(0, int(mat.get_shader_parameter("fx_scorch_count"))))
+			mat.set_shader_parameter("fx_scorch_count", mini(marks.size(), 8))
+			mat.set_shader_parameter("fx_scorch", marks.slice(0, 8))
+			var hull_mats: Array = pc.get("hull_mats", [])
+			var index := hull_mats.find(mesh.surface_get_material(si))
+			if index >= 0: hull_mats[index] = mat
+	mesh.surface_set_material(si, mat)
+
+
+# Only the changing lights-out clock is copied on the swap. All paint and scorch are already installed.
+static func _finish_wreck_paint(job: Dictionary) -> void:
+	for pair: Array in job.get("paint_clock", []):
+		var source: ShaderMaterial = pair[0]
+		var mat: ShaderMaterial = pair[1]
+		for param in [&"death_age", &"death_hold", &"fx_power"]:
+			mat.set_shader_parameter(param, source.get_shader_parameter(param))
+	job.erase("paint_clock")
 
 
 static func _slag_material(pc: Dictionary) -> ShaderMaterial:
@@ -3754,7 +3799,7 @@ static func _power_down(fx, s) -> void:
 	for mesh in s.meshes:
 		if not is_instance_valid(mesh): continue   # a ship part freed under a live ship (1204 bot runs)
 		var mi := mesh as MeshInstance3D
-		if not is_instance_valid(mi) or mi.mesh == null: continue
+		if not is_instance_valid(mi) or mi.mesh == null or not mi.is_inside_tree(): continue
 		var pose: Transform3D = inv * mi.global_transform
 		poses.append({"mi": mi, "pose": pose})
 		queue.append({"mi": mi, "pose": pose, "prepared": []})
@@ -3980,7 +4025,9 @@ static func _update_dying(fx, s) -> void:
 	s.set_meta("death_motion", motion)
 	if not s.death_big: _small_trail(fx, s, age, motion)
 	for pose in s.get_meta("death_poses", []):
-		if is_instance_valid(pose["mi"]): (pose["mi"] as Node3D).global_transform = s.root.global_transform * motion * (pose["pose"] as Transform3D)
+		var mi := pose["mi"] as Node3D
+		if is_instance_valid(mi) and mi.is_inside_tree():
+			mi.global_transform = s.root.global_transform * motion * (pose["pose"] as Transform3D)
 	if s.has_meta("death_exact_tell"):
 		var job: Dictionary = s.get_meta("cut_job", {})
 		if s.cut_matches_damage(job): _show_exact_tell(fx, s, job)
@@ -4004,6 +4051,8 @@ static func cut_wait_stage(s) -> String:
 		return cut.stage() if cut != null else "cut task"
 	var job: Dictionary = s.get_meta("cut_job", {})
 	var pieces: Variant = job.get("out")
+	if job.get("built", false) and _keep_wreck_paint(s.faction) and not job.get("paint_ready", false):
+		return "wreck paint"
 	if pieces is Array:
 		return "upload slice pieces=%d/%d next_surface=%d" % [
 			(job.get("meshes", []) as Array).size(), pieces.size(), int(job.get("upload_surface", 0))]
@@ -4020,13 +4069,14 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 	var worker_done := finish_precompute(fx, s)
 	var job: Dictionary = s.get_meta("cut_job", {})
 	var prev: Dictionary = s.get_meta("cut_prev", {})
-	var prev_ready: bool = s.cut_matches_damage(prev) and prev.get("built", false)
+	var needs_paint: bool = s.dead and _keep_wreck_paint(s.faction)
+	var prev_ready: bool = s.cut_matches_damage(prev) and prev.get("built", false) and (not needs_paint or prev.get("paint_ready", false))
 	var current_ready: bool = worker_done and s.cut_matches_damage(job)
 	var split_due: bool = fx.now >= float(s.get_meta("death_split", INF))
 	if current_ready:
-		if split_due and not job.get("built", false) and job.get("out") is Array:
+		if split_due and not needs_paint and not job.get("built", false) and job.get("out") is Array:
 			fx.finish_death_pieces_now(s, job)
-		if job.get("built", false):
+		if job.get("built", false) and (not needs_paint or job.get("paint_ready", false)):
 			if _hold_for_exact_tell(fx, s, cause, tint, deadline, job): return
 			fx.pend("split:collect_cut", t0)
 			_break_up(fx, s, cause, tint, job)
@@ -5228,7 +5278,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	var xf := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 	center = xf * h.c
 	var hide_start := Time.get_ticks_usec()
-	_snapshot_wreck_paint(s, pieces, meshes)
+	_finish_wreck_paint(job)
 	_hide_ship(s)
 	fx.pend("split:hide_hull", hide_start)
 	var R: float = h.L * 0.16

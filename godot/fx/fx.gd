@@ -1813,7 +1813,8 @@ func prioritize_death_pieces(ship: SHIP, job: Dictionary) -> void:
 				_piece_builds.push_front(_piece_builds.pop_at(i))
 			return
 	# A death with base geometry needs an actual queue entry, not just a priority flag.
-	if job.get("out") != null and job.has("meshes") and not job.get("built", false):
+	var painting: bool = job.has("paint_next") and not job.get("paint_ready", false)
+	if job.get("out") != null and job.has("meshes") and (not job.get("built", false) or painting):
 		queue_death_pieces(ship, job)
 
 

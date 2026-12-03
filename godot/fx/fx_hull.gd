@@ -137,6 +137,9 @@ uniform bool hull_emission_multiply = false;
 // Issue 1777 (Ship Look V2): the faction micro-detail layer, the same object-space triplanar sum, multiply grain and
 // normal mix as Godot's own detail layer on the undamaged hull (render/look.gd _detail_layer), so a first hit never pops it off
 uniform bool hull_detail = false;
+uniform mat4 wreck_to_part;
+uniform mat3 wreck_normal_to_part;
+uniform bool wreck_part_space = false;
 uniform sampler2D hull_detail_albedo : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D hull_detail_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec3 hull_detail_scale = vec3(1.0);
@@ -154,9 +157,15 @@ vec4 hull_triplanar(sampler2D s, vec3 w, vec3 p) {
 }
 void vertex() {
 	UV = UV * hull_uv_scale.xy + hull_uv_offset.xy; hull_color_v = COLOR;
-	hull_tp_w = pow(abs(NORMAL), vec3(hull_detail_sharpness));
+	vec3 detail_normal = NORMAL;
+	vec3 detail_pos = VERTEX;
+	if (wreck_part_space) {
+		detail_normal = normalize(wreck_normal_to_part * NORMAL);
+		detail_pos = (wreck_to_part * vec4(VERTEX, 1.0)).xyz;
+	}
+	hull_tp_w = pow(abs(detail_normal), vec3(hull_detail_sharpness));
 	hull_tp_w /= max(dot(hull_tp_w, vec3(1.0)), 0.0001);
-	hull_tp_pos = VERTEX * hull_detail_scale * vec3(1.0, -1.0, 1.0);
+	hull_tp_pos = detail_pos * hull_detail_scale * vec3(1.0, -1.0, 1.0);
 }
 void fragment() {
 	ALBEDO = hull_albedo.rgb * texture(hull_color, UV).rgb;
@@ -1025,7 +1034,16 @@ func _authored(root: Node3D) -> void:
 		for part in parts:
 			if not part is MeshInstance3D or part.mesh == null: continue
 			_mark_interior(part, contract)
-		var xf: Transform3D = root.global_transform.affine_inverse() * nd.global_transform
+		var xf := Transform3D.IDENTITY
+		if nd.is_inside_tree():
+			xf = root.global_transform.affine_inverse() * nd.global_transform
+		else:
+			# Imported scenes can be read before being added to a viewport.
+			var part: Node = nd
+			while part != root:
+				if part is Node3D:
+					xf = part.transform * xf
+				part = part.get_parent()
 		for seam in contract.get("seams", []):
 			var p: Array = seam["p"]
 			var n: Array = seam["n"]

@@ -5,6 +5,7 @@ const DEATH := preload("res://fx/fx_death.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
+const SH := preload("res://fx/fx_shaders.gd")
 const MAPS := {"sunward_death": ["flash", "core", "smoke", "sparks", "scorch"],
 	"glasswright_death": ["flash", "core", "sparks"], "sunward_heavy_hit": ["flash", "core", "scorch"]}
 const PIECES := {"sunward_death": 12, "glasswright_death": 24}
@@ -24,7 +25,7 @@ func _check(ok: bool, label: String) -> void:
 		fails += 1
 
 
-func _ship(world: Node3D, fx: FX, code: String, faction: String, paint: Material = null):
+func _ship(world: Node3D, fx: FX, code: String, faction: String, paint: Material = null, pose := Transform3D.IDENTITY):
 	var ship := Node3D.new()
 	world.add_child(ship)
 	var hull := MeshInstance3D.new()
@@ -33,6 +34,7 @@ func _ship(world: Node3D, fx: FX, code: String, faction: String, paint: Material
 	mesh.subdivide_width = 14
 	mesh.material = paint
 	hull.mesh = mesh
+	hull.transform = pose
 	ship.add_child(hull)
 	var core := Marker3D.new()
 	core.name = "hp_core"
@@ -263,6 +265,31 @@ func _hit(root: Node, mode: String, hd: Dictionary, faction: String, expected: b
 	world.free()
 
 
+func _missing_hit_droplets(root: Node) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	fx.setup({"quality": "high", "unit": 1.0})
+	fx.spr_kinds = {}
+	var row: Dictionary = PILOT.event(PILOT.HIT)["maps"]["sparks"]
+	var original := row.duplicate()
+	for key in ["pixels", "kind"]:
+		row[key] = original.pixels + 1 if key == "pixels" else original.kind + "_missing"
+		_check(PILOT.bindings(PILOT.HIT, "sparks").is_empty(), "rejects the broken droplet atlas " + key)
+		var streaks: int = fx.pools["stk"].emitted
+		var ribbons: int = fx.pools["rib"].emitted
+		var points := int(fx.spr_kinds.get(SH.TICK_EMBER, 0))
+		WEAP._metal_motes(fx, Vector3.ZERO, Vector3.UP, Vector3.UP, 0.0, 1.0, 6, 24.0, "shell", 7)
+		_check(int(fx.spr_kinds.get(SH.TICK_EMBER, 0)) == points + 6, "broken droplet atlas falls back to six cooling points")
+		_check(fx.pools["stk"].emitted == streaks and fx.pools["rib"].emitted == ribbons,
+			"fallback never draws streaks or ribbons")
+		row[key] = original[key]
+	_check(fx.dstate.has("metal_motes_atlas_warned"), "bad droplet atlas logs a warning")
+	world.free()
+
+
 func _luma(arr: Array, mat: ShaderMaterial, image: Image) -> Vector2:
 	var points: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
@@ -295,8 +322,16 @@ func _swap(root: Node, faction: String) -> void:
 	var texture := ImageTexture.create_from_image(img)
 	var paint := StandardMaterial3D.new()
 	paint.albedo_texture = texture
-	var s = _ship(world, fx, "swap_" + faction, faction, paint)
+	var pose := Transform3D(Basis(Vector3.UP, 0.09), Vector3(0.2, 0.0, 0.0))
+	var s = _ship(world, fx, "swap_" + faction, faction, paint, pose)
 	var live: MeshInstance3D = s.meshes[0]
+	if faction == "ithar":
+		DEATH.precompute(fx, s)
+		if s.has_meta("cut_task"):
+			fx.join_death_cut(s.get_meta("cut_task"), Time.get_ticks_msec() + 2000)
+		DEATH.finish_precompute(fx, s)
+		fx.finish_death_pieces_now(s, s.get_meta("cut_job", {}))
+		_check(bool(s.get_meta("cut_job", {}).get("built", false)), "Glasswright fixture has a cut built before death")
 	fx.death(s.id, "big")
 	# A different live material value from the template makes resetting the paint at the swap a real test failure.
 	var powered := live.get_active_material(0) as ShaderMaterial
@@ -307,15 +342,28 @@ func _swap(root: Node, faction: String) -> void:
 		fx.join_death_cut(s.get_meta("cut_task"), Time.get_ticks_msec() + 2000)
 	var before: ShaderMaterial
 	var saw_seams := false
+	var paint_ahead := false
+	var peak_cpu := 0
+	var swap_cpu := 0
+	var swap_paint := 0
+	fx.prof_take()
 	for i in 180:
 		if live.visible: before = live.get_active_material(0) as ShaderMaterial
 		fx.step(1.0 / 60.0)
-		if not live.visible: break
+		var prof := fx.prof_take()
+		peak_cpu = maxi(peak_cpu, int(prof.get("frame_cpu", 0)))
+		if not live.visible:
+			swap_cpu = int(prof.get("frame_cpu", 0))
+			swap_paint = int(prof.get("piece_wreck_paint", 0))
+			break
+		paint_ahead = paint_ahead or s.get_meta("cut_job", {}).get("paint_ready", false)
 		if s.has_meta("death_tell_mesh"):
 			var tell := s.get_meta("death_tell_mesh") as MeshInstance3D
 			saw_seams = is_instance_valid(tell) and tell.is_visible_in_tree() and tell.mesh.get_surface_count() == 1
 	var job: Dictionary = s.get_meta("cut_job", {})
 	_check(not live.visible and before != null and job.get("built", false), faction + " swaps a textured hull into built wrecks")
+	_check(paint_ahead and swap_paint == 0, faction + " prepares wreck paint before the breakup frame")
+	print("PILOT_SWAP_CPU %s peak fx step %d us, swap %d us, swap paint preparation %d us" % [faction, peak_cpu, swap_cpu, swap_paint])
 	if before != null and job.get("built", false):
 		var intact := _luma(live.mesh.surface_get_arrays(0), before, img)
 		var wreck := Vector2.ZERO
@@ -323,6 +371,10 @@ func _swap(root: Node, faction: String) -> void:
 			for si in geo.get_surface_count():
 				var finish := geo.surface_get_material(si) as ShaderMaterial
 				if finish == null or not finish.shader.code.contains("uniform vec4 hull_albedo"): continue
+				_check(finish.shader == before.shader, faction + " reuses the live hull shader at breakup")
+				_check(finish.get_shader_parameter("wreck_part_space") and
+					(finish.get_shader_parameter("wreck_to_part") as Transform3D).is_equal_approx(pose.affine_inverse()),
+					faction + " keeps original part-space detail on the moved vertices")
 				_check(finish.get_shader_parameter("hull_color") == texture, faction + " retains the living hull's albedo texture")
 				_check(finish.get_shader_parameter("fx_weather") == before.get_shader_parameter("fx_weather"), faction + " retains wear")
 				wreck += _luma(geo.surface_get_arrays(si), finish, img)
@@ -347,6 +399,7 @@ func run(root: Node, unbound: bool) -> int:
 	_fallback_finishes(root)
 	_swap(root, "voidsworn")
 	_swap(root, "ithar")
+	_missing_hit_droplets(root)
 	_hit(root, "all", {"hull": 30.0}, "voidsworn", true)
 	_hit(root, "all", {"hull": 30.0, "crit": true}, "voidsworn", true)
 	_hit(root, "all", {"hull": 30.0}, "hegemony", false, "plasma")

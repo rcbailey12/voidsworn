@@ -2488,7 +2488,7 @@ static func _metal_hit(faction: String) -> bool:
 # other hit layers and weapon events do not change their scatter when this burst replaces the spray.
 static func _metal_motes(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k: float, count: int, speed: float,
 		fam: String, draws: int, tint := Color.TRANSPARENT, spread := 0.55) -> void:
-	if count <= 0:
+	if count <= 0 or not p.is_finite():
 		return
 	var aim := _outward(n, axis.normalized(), 0.10)
 	var life := clampf((0.54 + speed * 0.009) * _spark_size(k), SPARK_LIFE.x, 1.10)
@@ -2497,11 +2497,21 @@ static func _metal_motes(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k:
 	var motes := PILOT.draw(fx, PILOT.HIT, "sparks", p, aim, T, width, life, power, 0.0, false, null, null, Vector3.ZERO, null, true)
 	if motes != null:
 		(motes.material_override as ShaderMaterial).set_shader_parameter("metal_mote_tint", tint)
-	# Keep the hit profiler's historical "spark" category, now counting authored motes, not streaks.
+	elif not fx.dstate.has("metal_motes_atlas_warned"):
+		fx.dstate["metal_motes_atlas_warned"] = true
+		push_warning("Metal hit droplet atlas is missing or has the wrong size. Using compact ember particles.")
+	var fallback_tint := tint if tint.a > 0.0 else Color(1.0, 0.44, 0.12)
+	# Keep the hit profiler's historical "spark" category, now counting compact motes, not streaks.
 	for j in count:
 		var v: Vector3 = _outward(n, fx.rcone(aim, spread), 0.08) * speed * k * fx.unit * 0.55
 		for i in maxi(0, draws - 2):
 			fx.rng.randf()
+		if motes == null:
+			var state: int = fx.rng.state
+			# A round, cooling point with no elongated mesh or tail. Preserve the hit's normal RNG budget.
+			fx.spr(p, T + j * 0.008, life, fallback_tint, 1.8 * power, 0.10 * k, 0.06 * k,
+				SH.TICK_EMBER, v, 2.0, 0.0, 0.35 * k, 4.5)
+			fx.rng.state = state
 		_note(fx, "spark", fam, v, n, life)
 
 
@@ -2622,7 +2632,8 @@ static func _throw_sparks(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 	var shield := fam == "shield"
 	var scale := _spark_size(k)
 	if not shield and _metal_hit(faction):
-		_metal_motes(fx, p, n, axis, T, k, _amount(fx, int(ceil(count * 1.5 * scale))), speed, fam, 7)
+		var tint: Color = fx.faction_info(faction).damage_glow if faction == "hegemony" else Color.TRANSPARENT
+		_metal_motes(fx, p, n, axis, T, k, _amount(fx, int(ceil(count * 1.5 * scale))), speed, fam, 7, tint)
 		return
 	var role: int = fx.SparkRole.SHIELD if shield else fx.SparkRole.HULL
 	var LI = LAYERS.mod("impact")   # issue 2436 impact layer: shaped curved threads per weapon (fx/layers/impact.gd)
