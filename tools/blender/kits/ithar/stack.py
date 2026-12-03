@@ -64,8 +64,10 @@ CONTRAST_PILOT = dict(
     armour=('gw_pearl', 'gw_lance'),
     part_armour=('gw_pearl', 'gw_lance'),
     recess=('gw_smoke',),
-    albedo_bias=.045, fore_roughness=-.045,
-    recess_roughness=.045, cavity_ao=0.0,
+    shadow=.62,
+    # Gentle neutral pearl value support keeping I8_37 warm white luminous, glossy, and free of wear or grime.
+    steps=((-.24, -.12), (.14, .26)),
+    gains=(.88, 1.00, 1.10),
 )
 SOFT_RIM = False
 # Ship exteriors Wave 1 step 1 (issue 2409, plan contrib/opus/plans/ship_exteriors_plan.md): the two-sided PBR split. Every
@@ -540,8 +542,8 @@ def surface_layers(c, zone, tiles):
         metal = _m(nt, 'ADD', L['metallic'], _m(nt, 'MULTIPLY', line, 1 - L['metallic']))
         # Warming round (issue 1282): the game map is rougher than the review. Godot has no clear coat, so at 0.08 the key
         # light made tiny glints hot enough to bloom into a white halo at camera 170 (PC run W1C, shot q).
-        base_rough = 0.25 if (contrast and zone == 'gw_pearl') else L['game_roughness']
-        rough = _m(nt, 'SUBTRACT', base_rough, _m(nt, 'MULTIPLY', line, 0.02 if contrast else 0.04))
+        base_rough = 0.13 if (contrast and zone == 'gw_pearl') else L['game_roughness']
+        rough = _m(nt, 'SUBTRACT', base_rough, _m(nt, 'MULTIPLY', line, 0.05 if contrast else 0.04))
         # Surface relief (issue 1517 floors, Nov 21): a gentle poured ripple, so the pearl is never a flat clay sheen (issue
         # 2440: the strands and silver lines no longer stand proud of it)
         rip = node(nt, 'ShaderNodeTexNoise'); rip.inputs['Scale'].default_value = cells_per_length() * RELIEF['pearl_scale']
@@ -551,11 +553,16 @@ def surface_layers(c, zone, tiles):
         h = _m(nt, 'ADD', _m(nt, 'MULTIPLY', h, RELIEF['pearl_strand']), _m(nt, 'MULTIPLY', rip.outputs['Fac'], RELIEF['pearl_ripple']))
         h = _m(nt, 'ADD', h, _m(nt, 'MULTIPLY', line, RELIEF['silver_line']))
         rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', _spread(nt, rip.outputs['Fac']), RELIEF['pearl_rough']))   # mean unchanged
+        if contrast:
+            # Clean optical depth where ribbons overlap (cool pearl crevice shadow, no wear or grime) plus strand sheen contrast.
+            overlap = math_(nt, 'SUBTRACT', 1.0, ramp(nt, c.ao, 0.40, 0.96))
+            col = mixc(nt, col, (0.50, 0.48, 0.56), math_(nt, 'MULTIPLY', overlap, 0.34))
+            rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', _m(nt, 'SUBTRACT', 0.5, height), 0.06))
         if zone == 'gw_pearl':     # the scale cue (issue 2409): prism etching on the shell; the lance stays smooth
             eh, emask = etching(nt, c.x, across)
             h = _m(nt, 'ADD', h, eh)
-            etch_tint = 0.0 if contrast else ETCH['tint']
-            etch_rough = 0.035 if contrast else ETCH['rough']
+            etch_tint = 0.08 if contrast else ETCH['tint']
+            etch_rough = 0.14 if contrast else ETCH['rough']
             col = _mix(nt, col, L['iris'][3], _m(nt, 'MULTIPLY', emask, etch_tint))
             rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', emask, etch_rough))
         rough = math_(nt, 'MAXIMUM', math_(nt, 'MINIMUM', rough, 0.95), 0.06)
@@ -592,7 +599,7 @@ def surface_layers(c, zone, tiles):
         bright = node(nt, 'ShaderNodeMapRange'); nt.links.new(sep.outputs[0], bright.inputs[0])
         bright.inputs[3].default_value, bright.inputs[4].default_value = (.78, 1.08) if contrast else (L['cell_lo'], L['cell_hi'])
         lead = node(nt, 'ShaderNodeMapRange', clamp=True); nt.links.new(edges.outputs['Distance'], lead.inputs[0])
-        lead_w = L['lead']
+        lead_w = L['lead'] * (1.15 if contrast else 1.0)
         lead.inputs[1].default_value = lead_w * 0.5; lead.inputs[2].default_value = lead_w
         inner = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', bright.outputs[0], lead.outputs[0]), glow)
         sp = node(nt, 'ShaderNodeTexVoronoi', voronoi_dimensions='3D'); sp.inputs['Scale'].default_value = cells_per_length() * 3.1
@@ -611,12 +618,13 @@ def surface_layers(c, zone, tiles):
         ham.inputs['Detail'].default_value = 3.0; ham.inputs['Roughness'].default_value = 0.55
         nt.links.new(c.pos, ham.inputs['Vector'])
         came = math_(nt, 'SUBTRACT', 1.0, lead.outputs[0])
-        h = math_(nt, 'ADD', math_(nt, 'MULTIPLY', sep.outputs[1], RELIEF['tilt']),
-                  math_(nt, 'MULTIPLY', came, RELIEF['came']))
-        h = math_(nt, 'ADD', h, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', ham.outputs['Fac'], lead.outputs[0]), RELIEF['hammer']))
+        relief_k = 1.28 if contrast else 1.0
+        h = math_(nt, 'ADD', math_(nt, 'MULTIPLY', sep.outputs[1], RELIEF['tilt'] * relief_k),
+                  math_(nt, 'MULTIPLY', came, RELIEF['came'] * (1.35 if contrast else 1.0)))
+        h = math_(nt, 'ADD', h, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', ham.outputs['Fac'], lead.outputs[0]), RELIEF['hammer'] * relief_k))
         # the leading is matte; each stone keeps its own sheen, some glossier, some frosted (roughness spread, issue 1517)
         glass_base = 0.075 if contrast else L['roughness']
-        lead_r = RELIEF['lead_rough']
+        lead_r = RELIEF['lead_rough'] + (0.12 if contrast else 0.0)
         rough = math_(nt, 'ADD', glass_base, math_(nt, 'ADD', math_(nt, 'MULTIPLY', came, lead_r),
                                                    math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', sep.outputs[2], 0.5), RELIEF['glass_rough'])))
         return col, h, rough, metal, emission

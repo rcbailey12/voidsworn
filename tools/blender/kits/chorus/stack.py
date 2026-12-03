@@ -17,10 +17,11 @@ CONTRAST_PILOT = dict(
     armour=('carapace', 'chitin', 'bone'),
     part_armour=('carapace', 'chitin', 'bone'),
     recess=('flesh', 'flesh2', 'hide', 'maw', 'pore', 'pit', 'carapace_joint'),
-    albedo_bias=.07, fore_roughness=-.13, cavity_ao=.34,
+    shadow=.52,
+    # Gentle neutral organic value support preserving olive-umber hide and weathered horn (zero metal, zero hue band).
+    steps=((-.24, -.10), (.12, .26)),
+    gains=(.82, 1.02, 1.22),
 )
-# R542: dark horn over living umber, including outside fittings using the old bone zone.
-PILOT_CHITIN = ((.125, .086, .045), (.041, .025, .013))
 EMISSIVE_ATLAS = True
 RECESS_AMBER = (.46, .19, .028)  # linear RGB at unit strength, below the battle glow threshold (0.8)
 LAYERS = dict(ao_short=0.013, ao_long=0.045, edge_radius=0.0008, edge_gain=16,
@@ -146,9 +147,14 @@ def hard_layers(c, zone, base, shade, roughness):
             wet = math_(nt, 'MAXIMUM', ramp(nt, c.ao, .78 if contrast else .72, .38), pores)
             col, rough = _wet(nt, col, shade, rough, wet, target_rough=.10 if contrast else None)
         if contrast:
-            # A grown crest changes the sheen, not the colour of the clay.
-            rim = math_(nt, 'MULTIPLY', c.edge, ramp(nt, c.ao, .55, .92))
-            rough = math_(nt, 'SUBTRACT', rough, math_(nt, 'MULTIPLY', rim, .13), clamp=True)
+            # Dry weathered bone highlights on convex horn ridges and distinct per-piece tone (metal 0.0, no wear).
+            macro_ridge = math_(nt, 'MAXIMUM', c.edge, c.bevel_edge(.006, 18.0))
+            rim = math_(nt, 'MULTIPLY', macro_ridge, ramp(nt, c.ao, .55, .92), clamp=True)
+            col = mixc(nt, col, BONE, math_(nt, 'MULTIPLY', rim, .62))
+            island = c.geo.outputs['Random Per Island']
+            col = mixc(nt, col, shade, math_(nt, 'MULTIPLY', island, .32))
+            rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', rim, .16), clamp=True)
+            height = math_(nt, 'MULTIPLY', height, 1.35)
     return col, height, rough, 0.0
 
 
@@ -309,25 +315,26 @@ def grown_chitin(c, zone, base, shade, roughness):
     dark = math_(nt, 'ADD', dark, math_(nt, 'MULTIPLY', grain, .22))
     from contrast_pilot import active as contrast_active
     contrast = contrast_active()
-    dark = math_(nt, 'ADD', dark, math_(nt, 'MULTIPLY', plate_tone, .19 if contrast else .15))
+    dark = math_(nt, 'ADD', dark, math_(nt, 'MULTIPLY', plate_tone, .55 if contrast else .15))
     mott = ramp(nt, c.noise(4.5, 3, .55, w=2.9), .4, .7)
     dark = math_(nt, 'ADD', dark, math_(nt, 'MULTIPLY', mott, .25))
-    dark = math_(nt, 'SUBTRACT', dark, math_(nt, 'MULTIPLY', pale, .15), clamp=True)
+    dark = math_(nt, 'SUBTRACT', dark, math_(nt, 'MULTIPLY', pale, .40 if contrast else .15), clamp=True)
     col = mixc(nt, base, shade, dark)
-    if not contrast:
-        col = mixc(nt, col, BONE, math_(nt, 'MULTIPLY', ramp(nt, progress, .9, 1.0), .3))
+    col = mixc(nt, col, BONE, math_(nt, 'MULTIPLY', ramp(nt, progress, .82 if contrast else .9, 1.0), .76 if contrast else .3))   # the worn lip pales toward bone
+    if contrast:
+        # Dry weathered bone highlight on exposed horn rims and dorsal crests (metal 0.0, no metallic wear).
+        macro_ridge = math_(nt, 'MAXIMUM', c.edge, c.bevel_edge(.006, 18.0))
+        rim = math_(nt, 'MULTIPLY', macro_ridge, ramp(nt, c.ao, .55, .90), clamp=True)
+        col = mixc(nt, col, BONE, math_(nt, 'MULTIPLY', rim, .60))
     height = math_(nt, 'ADD', math_(nt, 'MULTIPLY', lines, -.2), math_(nt, 'MULTIPLY', grain, -.18))
     height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', pits, -.15))
-    rough = math_(nt, 'ADD', .39 if contrast else .5,
+    rough = math_(nt, 'ADD', .62 if contrast else .5,
                   math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1.0, pale), math_(nt, 'ADD', .12, math_(nt, 'MULTIPLY', grain, .24 if contrast else .2))))
     # issue 2410 scale cues: fine keratin ridges along the growth and sparse pores, raised and pitted in the normal map; the
     # ridges' tops catch the light a little paler, the pores are dark wet pits
     ridges, pores = _keratin_and_pores(c)
     ridges = math_(nt, 'MULTIPLY', ridges, math_(nt, 'SUBTRACT', 1.0, math_(nt, 'MULTIPLY', root, .7)))   # worn off at the root
-    if contrast:
-        rough = math_(nt, 'SUBTRACT', rough, math_(nt, 'MULTIPLY', ridges, .11), clamp=True)
-    else:
-        col = mixc(nt, col, BONE, math_(nt, 'MULTIPLY', ridges, .12))
+    col = mixc(nt, col, BONE, math_(nt, 'MULTIPLY', ridges, .38 if contrast else .12))
     col = mixc(nt, col, shade, math_(nt, 'MULTIPLY', pores, PORE['dark']))
     height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', ridges, KERATIN['lift'] * (1.45 if contrast else 1.0)))
     height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', pores, PORE['depth'] * (1.35 if contrast else 1.0)))
@@ -343,18 +350,16 @@ def grown_chitin(c, zone, base, shade, roughness):
 
 
 def surface_layers(c, zone, _tiles):
-    from contrast_pilot import active as contrast_active
     nt = c.nt
-    grown = LOOK == 'grown' and zone in GROWN
-    base, shade, roughness = (GROWN if grown else ZONES)[zone]
-    if zone in ('chitin', 'bone', 'carapace'):
-        if contrast_active():
-            base, shade = PILOT_CHITIN
-        if grown and zone == 'carapace':
+    base, shade, roughness = ZONES[zone]
+    if LOOK == 'grown' and zone in GROWN:
+        base, shade, roughness = GROWN[zone]
+        if zone == 'carapace':
             return grown_chitin(c, zone, base, shade, roughness)
+        if zone not in ('chitin', 'bone', 'maw', 'pore', 'pit'):
+            return grown_flesh(c, zone, base, shade, roughness)
+    if zone in ('chitin', 'bone', 'carapace'):
         return hard_layers(c, zone, base, shade, roughness)
-    if grown and zone not in ('maw', 'pore', 'pit'):
-        return grown_flesh(c, zone, base, shade, roughness)
     folds = ramp(nt, c.noise(38, 3, .64, stretch=(.31, 1.42, 1.42), w=.19), .37, .62)
     recess = ramp(nt, c.ao, .86, .34)
     dark = math_(nt, 'MAXIMUM', math_(nt, 'MULTIPLY', folds, .75),

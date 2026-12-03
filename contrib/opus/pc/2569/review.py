@@ -1,238 +1,259 @@
-"""R523/R526 pilot review sheets (Control vs opt-in Option A finish detail) and cache check."""
+"""R545 before/after crop sheets. Never replace a frame's source revision."""
 
+import argparse
 import hashlib
 import json
 import math
 from pathlib import Path
 import sys
 
-from PIL import Image, ImageDraw, ImageFont
-
+from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / 'tools'))
-from picture_provenance import Review, verify  # noqa: E402
+from picture_provenance import Review, save_picture  # noqa: E402
 
-PILOTS = {
-    'V16_37': 'voidsworn_S10', 'H10_23': 'hegemony_H10', 'D21_23': 'deathless_E12',
-    'C14s_23': 'corsair_A19', 'I15_11': 'ithar_GP1', 'B20_11': 'chorus_C13',
-}
-SIDES = {'control': 'Control | same rebuild', 'contrast_a': 'A | Light-driven finish'}
-SUNS = ('bench', 'moved')
-# PC only: installed baseline beside Control (same rebuild) and opt-in Option A finish detail.
-PC_SIDES = {'today': 'Today | installed', 'control': 'Control | old finish, same rebuild',
-            'contrast_a': 'A | Light-driven finish'}
-CLOUD = 'cloud direction check'
+PILOTS = ('V16_37', 'H10_23', 'D21_23', 'C14s_23', 'I15_11', 'B20_11')
 PC = 'pre-merge capture'
+CLOUD = 'cloud direction check'
+SHEET_HEAD, SHEET_ROW, SHEET_GAP, SHEET_FOOT = 59, 22, 8, 132
 
 
-def read(path):
-    return json.loads(path.read_text(encoding='utf-8'))
-
-
-def verify_bake(report, expected):
-    actual = read(report)['paint'].get('paint_variant', '')
-    if actual != expected:
-        raise ValueError(f'{report}: expected {expected!r}, got {actual!r}')
-    print(f'Paint variant verified: {actual}')
-
-
-def verify_cache(game, previews=None):
-    rows = read(game / 'gen' / 'manifest.json')['ships']
-    for code in PILOTS:
-        row = rows[code]
-        if row['res'] != f'res://gen/ships/{code}.scn' or not (game / row['res'][6:]).stat().st_size:
-            raise ValueError(f'{code}: missing generated ship scene')
-        if previews is None:
-            continue
-        stamp = json.loads(row['src'])
-        name = f'{code}.glb'
-        entry = read(previews / code / 'manifest_entry.json')
-        expected = 'contrast_a' if previews.name == 'contrast_a' else ''
-        if entry.get('paint_variant', '') != expected:
-            raise ValueError(f'{code}: export did not preserve the expected {previews.name} variant')
-        if name not in stamp or set(stamp) != set(entry['files']):
-            raise ValueError(f'{code}: scene did not use the complete preview export')
-        if not any(f.endswith('_parts_normal.png') for f in stamp):
-            raise ValueError(f'{code}: scene is not using the preview parts atlas')
-        for source, stat in stamp.items():
-            if Path(source).name != source:
-                raise ValueError(f'{code}: unexpected source name {source}')
-            with (previews / code / source).open('rb') as handle:
-                digest = hashlib.file_digest(handle, 'sha256').hexdigest()
-            if not stat or stat[2] != digest:
-                raise ValueError(f'{code}: cache has stale bytes for {source}')
-    print('Cache verified for ' + ', '.join(PILOTS))
-
-
-def read_bench(folder, pin):
-    report = read(folder / 'bench.json')
-    if report.get('commit') != pin or report.get('ship_look_v2') is not True or report.get('fleet_lighting') is not True:
-        raise ValueError(f'{folder.name}: wrong checkout or ship lighting')
-    if 'RTX 5080' not in report.get('adapter', ''):
-        raise ValueError(f'{folder.name}: not captured on RTX 5080')
-    stills = {}
-    lengths = {}
+def pc_stills(folder, sky):
+    report = json.loads((folder / 'bench.json').read_text(encoding='utf-8'))
+    pin = folder.name
+    if report.get('commit') != pin or not all(report.get(k) for k in ('ship_look_v2', 'fleet_lighting', 'battle_grade')):
+        raise ValueError(f'{folder}: wrong commit or lighting flags')
+    if 'RTX 5080' not in report.get('adapter', '') or report.get('failed'):
+        raise ValueError(f'{folder}: incomplete or wrong adapter')
+    rows = {}
     for row in report['stills']:
-        cam = row.get('cam')
-        if row.get('sky') == 'frontier' and row.get('code') in PILOTS and cam in (170, 26):
-            key = (row['code'], cam)
-            if key in stills:
-                raise ValueError(f'{folder.name}: duplicate {key}')
-            stills[key] = folder / row['file']
-            lengths[row['code']] = float(row['length'])
-    return stills, lengths
+        if row.get('sky') == sky and row.get('code') in PILOTS and row.get('cam') in (170, 26):
+            pair = (row['code'], row['cam'])
+            if pair in rows:
+                raise ValueError(f'{folder}: duplicate frame {pair}')
+            rows[pair] = (folder / row['file'], float(row['length']))
+    if rows.keys() != {(code, cam) for code in PILOTS for cam in (170, 26)}:
+        raise ValueError(f'{folder}: missing pilot frames')
+    return rows, (report['bench_sha256'], report['moments_sha256'])
 
 
-def center_crop(im, w, h):
-    w, h = min(im.width, w), min(im.height, h)
-    left, top = (im.width - w) // 2, (im.height - h) // 2
-    return im.crop((left, top, left + w, top + h))
+def center_crop(image, width, height):
+    w, h = min(width, image.width), min(height, image.height)
+    x, y = (image.width - w) // 2, (image.height - h) // 2
+    return image.crop((x, y, x + w, y + h))
 
 
-def close_size(length, fov=45.0):
-    # 25 percent room for depth and fittings, using the bench's 1080 px vertical framing.
-    size = round(1.25 * length * 1080 / (2 * 26 * math.tan(math.radians(fov / 2))))
-    return size, round(size * .56)
+def ship_crop(image, length, radius):
+    # Fit the actual hull length at the bench's 45 degree vertical FOV and 1080 px viewport.
+    # The crop is centred on the fixed camera. It keeps space around the widest ships, never resamples.
+    width = round(1.45 * length * 1080 / (2 * radius * math.tan(math.pi / 8)))
+    return center_crop(image, width, min(round(width * .57), 720 - SHEET_HEAD - SHEET_ROW - SHEET_GAP - SHEET_FOOT))
 
 
-def sheet(out, code, images, stage, pin=None, close=None):
-    cols = tuple(images)
-    rows = tuple(images[cols[0]])
-    cell_w, cell_h = (520, 166) if stage == CLOUD else (520, 252)
-    grid_top = 59
-    grid_bottom = grid_top + len(rows) * cell_h
-    # Reserve a clean footer below the pictures so the provenance strip never covers a frame (<= 720 px tall).
-    board = Image.new('RGB', (len(cols) * cell_w, grid_bottom + 150), '#191e27')
-    draw = ImageDraw.Draw(board)
-    draw.text((14, 10), f'{code} | Option A light-driven finish | PC bake', fill='#eeeee9')
-    review = Review(stage)
-    for col, side in enumerate(cols):
-        x = col * cell_w + 8
-        label = SIDES[side] if stage == CLOUD else PC_SIDES[side]
-        draw.text((x, 34), label, fill='#f5d18c')
-        for row, view in enumerate(rows):
-            y = grid_top + row * cell_h
-            path = images[side][view]
-            rec = verify(path)
-            if rec['stage'] not in ((CLOUD,) if stage == CLOUD else (PC, 'installed in game')):
-                raise ValueError(f'{path}: wrong capture stage {rec["stage"]}')
-            if pin and rec['source_commit'] != pin:
-                raise ValueError(f'{path}: wrong capture revision')
-            rev = rec['source_commit'][:12]
-            if rec.get('source_dirty'):
-                rev += ' + local edits'
-            draw.text((x, y), f'{view} | {rev}', fill='#e1e4e9')
-            im = review.open(path)
-            if stage == CLOUD:
-                im = im.convert('RGBA')
-                backdrop = Image.new('RGBA', im.size, '#141a23')
-                im = Image.alpha_composite(backdrop, im)
-            im = im.convert('RGB')
-            if view.startswith('170'):
-                im = center_crop(im, cell_w - 16, cell_h - 28)
-            else:
-                if view.startswith('26') and close:
-                    im = center_crop(im, *close)
-                im.thumbnail((cell_w - 16, cell_h - 28), Image.Resampling.LANCZOS)
-            board.paste(im, (col * cell_w + (cell_w - im.width) // 2, y + 18))
-    record = review.save(board, out, commit_label_only=True)
-    if record['stamp_box'][1] < grid_bottom:
-        raise ValueError(f'{out}: provenance strip y={record["stamp_box"][1]} overlapped grid_bottom={grid_bottom}')
+def draw_sheet(code, stage, labels, rows):
+    """Return a sheet with room for the two-revision stamp beneath native pixels."""
+    width = max(440, max(im.width for _, pair in rows for im in pair)) + 20
+    height = SHEET_HEAD + sum(SHEET_ROW + pair[0].height + SHEET_GAP for _, pair in rows) + SHEET_FOOT
+    if height > 720 or any(pair[0].size != pair[1].size for _, pair in rows):
+        raise ValueError(f'{code}: split the rows or fix mismatched framing')
+    sheet = Image.new('RGB', (2 * width, height), '#191e27')
+    d = ImageDraw.Draw(sheet)
+    d.text((12, 10), f'{code} | Battle lighting | {stage}', fill='#eeeee9')
+    for column, label in enumerate(labels):
+        d.text((width * column + 12, 34), label, fill='#f5d18c')
+    y = SHEET_HEAD
+    for label, pair in rows:
+        for column, frame in enumerate(pair):
+            d.text((width * column + 12, y), label, fill='#e1e4e9')
+            sheet.paste(frame, (width * column + (width - frame.width) // 2, y + SHEET_ROW))
+        y += SHEET_ROW + pair[0].height + SHEET_GAP
+    return sheet, y
 
 
-def pc_sheets(out):
-    pin = (out / 'commit.txt').read_text().strip()
-    frames = {side: read_bench(out / (side + '_bench'), pin) for side in PC_SIDES}
+def save_sheet(review, code, output, labels, rows):
+    board, grid_bottom = draw_sheet(code, review.stage, labels, rows)
+    rec = review.save(board, output, commit_label_only=True)
+    if rec['stamp_box'][1] < grid_bottom:
+        raise ValueError(f'{output}: provenance strip overlaps a frame')
+
+
+def pc_pairs(before, after, pair_root):
+    ranked = (pair_root / 'skies.txt').read_text(encoding='utf-8').splitlines()
+    sky, = [line.split()[0] for line in ranked if line.endswith('   darkest')]
+    folders = (before, after)
+    (before_rows, before_tool), (after_rows, after_tool) = [pc_stills(folder, sky) for folder in folders]
+    if before_tool != after_tool:
+        raise ValueError('before/after must use the same bench script and moment rows')
+    labels = (f'Before | {before.name[:12]}', f'After | {after.name[:12]}')
+    out = pair_root / 'pilots'
     for code in PILOTS:
-        images = {s: {'170 | true pixels': frames[s][0][code, 170], '26 | fitted for sheet': frames[s][0][code, 26]}
-                  for s in ('today', 'control', 'contrast_a')}
-        close = close_size(max(frames[s][1][code] for s in images))
-        sheet(out / 'sheets' / f'{code}_contrast_a.png', code, images, PC, pin, close)
-
-
-def cloud_sheets(frames, out, pilots=PILOTS):
-    views = (
-        ('bench', '170', 'Camera 170 | bench key | 3x nearest-neighbour'),
-        ('bench', '26', 'Camera 26 | bench key | native pixels'),
-        ('moved', '170', 'Camera 170 | moved key | 3x nearest-neighbour'),
-        ('moved', '26', 'Camera 26 | moved key | native pixels'),
-        ('bench', 'hero', 'Close hero | bench key | native pixels'),
-    )
-    top, row_title, footer, gap = 64, 23, 108, 8
-
-    def height(rows):
-        return top + sum(row_title + imgs[0].height + gap for _, imgs, _ in rows) + footer
-
-    for code in pilots:
-        rows = []
-        for sun, view, label in views:
-            review = Review(CLOUD)
-            imgs = tuple(review.open(frames / code / side / sun / f'{view}.png').convert('RGBA') for side in SIDES)
+        # Separate the detail row so its native crop never has to shrink to fit the sheet.
+        for cam in (170, 26):
+            review = Review(PC)
+            images = []
+            for run in (before_rows, after_rows):
+                path, length = run[code, cam]
+                images.append(ship_crop(review.open(path).convert('RGB'), length, cam))
             sources = review.take_sources()
-            if any(rec['stage'] != CLOUD for rec in sources) or len({rec['source_commit'] for rec in sources}) != 1:
-                raise ValueError(f'{code} camera {view}: mismatched stage or source commit')
-            boxes = [im.getchannel('A').getbbox() for im in imgs]
-            if any(box is None for box in boxes) or imgs[0].size != imgs[1].size:
-                raise ValueError(f'{code} camera {view}: frames must share framing and contain a ship')
-            left, top_px = (min(box[i] for box in boxes) for i in (0, 1))
-            right, bottom = (max(box[i] for box in boxes) for i in (2, 3))
-            if left == 0 or top_px == 0 or right == imgs[0].width or bottom == imgs[0].height:
-                raise ValueError(f'{code} camera {view}: ship touches the render border')
-            crop = (left - 2, top_px - 2, right + 2, bottom + 2)
-            fitted = []
-            for im in imgs:
-                im = im.crop(crop)
-                im = Image.alpha_composite(Image.new('RGBA', im.size, '#141a23'), im).convert('RGB')
-                if view == '170':
-                    im = im.resize((im.width * 3, im.height * 3), Image.Resampling.NEAREST)
-                fitted.append(im)
-            rows.append((label, fitted, sources))
+            if [s['source_commit'] for s in sources] != [before.name, after.name] or not all(
+                valid_pc_source(s) for s in sources
+            ):
+                raise ValueError(f'{code} camera {cam}: unpinned capture')
+            review.sources.extend(sources)
+            save_sheet(review, code, out / f'{code}_c{cam}.png', labels,
+                       [(f'Camera {cam} | native pixels | {sky} sky', images)])
+    (out / 'pairs.txt').write_text(f'{before.name} vs {after.name} | {sky} | 6 pilots x 2 cameras\n',
+                                  encoding='utf-8')
 
-        # Keep the two directions together at each camera. Split natively-sized
-        # rows across extra pages if the ship does not fit under the 720px cap.
-        pages = []
-        for indices in ((0, 2), (1, 3), (4,)):
-            page = [rows[i] for i in indices]
-            if height(page) <= 720:
-                pages.append(page)
+
+def valid_pc_source(src):
+    # The canonical bench overlays the same tool files on both commits, not the game look files.
+    overlays = set(src.get('source_dirty_files', {}))
+    return src['stage'] in (PC, 'installed in game') and (not src['source_dirty'] or bool(overlays)) and all(
+        path in {'godot/bench/look_bench.gd', 'godot/bench/look_bench.tscn', 'godot/bench/capture_hulls.gd',
+                 'godot/tools/picture_provenance.gd'}
+        or (path.startswith('godot/bench/look_moments') and path.endswith('.json'))
+        for path in overlays
+    )
+
+
+def cloud_measure(frames, code):
+    import numpy as np
+
+    masks = np.load(frames / f'{code}_masks.npz')
+    luma = np.array([.2126, .7152, .0722])
+    sides = [(side, key) for side in ('before', 'after') for key in ('battle', 'moved')]
+
+    def image(side, key, cam):
+        with Image.open(frames / f'{code}_{side}_{key}_{cam}.png') as im:
+            return np.array(im.convert('RGBA'))
+
+    images = [image(side, key, 170) for side, key in sides]
+    opaque = np.logical_and.reduce([masks['opaque']] + [im[:, :, 3] >= 240 for im in images])
+    ao = masks['ao']
+    response = []
+    rows = {}
+    for i, (side, key) in enumerate(sides):
+        lum = images[i][:, :, :3] @ luma
+        if side == 'after':
+            response.append(lum)
+        inc, vis = masks['incidence'][i], masks['visible'][i]
+        zones = dict(lit=opaque & vis & (inc >= .40), shadow=opaque & (~vis | (inc <= .08)),
+                     recess=opaque & (ao <= .67), armour=opaque & (ao >= .92), ship=opaque)
+        counts = {name: int(mask.sum()) for name, mask in zones.items()}
+        if min(counts.values()) < 8:
+            raise ValueError(f'{code} {side} {key}: too few geometry-mask samples {counts}')
+        row = {name: float(lum[mask].mean()) for name, mask in zones.items()}
+        row['pixels'] = counts
+        close = image(side, key, 26)
+        rgb = close[close[:, :, 3] >= 240, :3]
+        row['near_white_c26'] = int((rgb.min(axis=1) >= 250).sum())
+        row['peak_c26'] = float((rgb @ luma).max())
+        rows[side, key] = row
+    turn = masks['incidence'][3] - masks['incidence'][2]
+    gain, loss = (turn > .35) & opaque, (turn < -.35) & opaque
+    if not gain.any() or not loss.any():
+        raise ValueError(f'{code}: no moved-key samples')
+    change = response[1] - response[0]
+    return rows, (float(change[gain].mean()), float(change[loss].mean()))
+
+
+def cloud_pair(frames, code, key, cam):
+    pair = []
+    for side in ('before', 'after'):
+        with Image.open(frames / f'{code}_{side}_{key}_{cam}.png') as im:
+            pair.append(im.convert('RGBA'))
+    boxes = [im.getchannel('A').getbbox() for im in pair]
+    if any(b is None for b in boxes) or pair[0].size != pair[1].size:
+        raise ValueError(f'{code} {key} {cam}: missing hull or mismatched framing')
+    box = tuple((min if i < 2 else max)(b[i] for b in boxes) + (-2 if i < 2 else 2) for i in range(4))
+    result = []
+    for im in pair:
+        crop = im.crop(box)
+        crop = Image.alpha_composite(Image.new('RGBA', crop.size, '#141a23'), crop).convert('RGB')
+        if cam == 170:
+            crop = crop.resize((crop.width * 3, crop.height * 3), Image.Resampling.NEAREST)
+        result.append(crop)
+    return result
+
+
+def cloud_sources(frames, capture, code):
+    records = []
+    for side in ('before', 'after'):
+        rev = dict(source_commit=capture[side], source_dirty=False, source_diff_sha256='', stage=CLOUD)
+        for key, cam in (('battle', 170), ('moved', 170), ('battle', 26)):
+            name = f'{code}_{side}_{key}_{cam}.png'
+            digest = hashlib.sha256((frames / name).read_bytes()).hexdigest()
+            if capture['frames'][name] != digest:
+                raise ValueError(f'{name}: changed since the recorded render')
+            records.append(dict(rev, picture_name=name, image_sha256=digest, date=capture['date'], sources=[rev]))
+    return records
+
+
+def cloud_review(frames, out, draft):
+    capture = json.loads((frames / 'capture.json').read_text(encoding='utf-8'))
+    if not draft and not capture['publishable']:
+        raise ValueError('rerender from the clean pushed checkout before publishing')
+    out.mkdir(parents=True, exist_ok=True)
+    labels = (f"Main | {capture['before'][:12]}",
+              'After | local draft, not a commit' if draft else f"After | {capture['after'][:12]}")
+    table = ['| Pilot | Key | Main sun / shadow | After sun / shadow | Main recess / armour | '
+             'After recess / armour | After gap | Mean shift |',
+             '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |']
+    detail = {}
+    passes = True
+    for code in PILOTS:
+        if code not in capture['assets']:
+            raise ValueError(f'{code}: capture did not record an installed hull')
+        sources = [] if draft else cloud_sources(frames, capture, code)
+        measures, response = cloud_measure(frames, code)
+        detail[code] = dict(rows={f'{side}_{key}': row for (side, key), row in measures.items()},
+                            response=response)
+        passes &= response[0] > 0 > response[1]
+        for key in ('battle', 'moved'):
+            b, a = (measures[side, key] for side in ('before', 'after'))
+            gap, shift = a['lit'] - a['shadow'], a['ship'] - b['ship']
+            passes &= gap >= 25 and abs(shift) <= 12
+            table.append(f"| {code} | {key} | {b['lit']:.1f} / {b['shadow']:.1f} | {a['lit']:.1f} / {a['shadow']:.1f} | "
+                         f"{b['recess']:.1f} / {b['armour']:.1f} | {a['recess']:.1f} / {a['armour']:.1f} | {gap:.1f} | {shift:+.1f} |")
+        views = [(f'Camera 170 | {k} key | 3x nearest', cloud_pair(frames, code, k, 170))
+                 for k in ('battle', 'moved')]
+        views.append(('Camera 26 | battle key | native pixels', cloud_pair(frames, code, 'battle', 26)))
+        # Split only where a native row would make the layout taller than 720 px.
+        groups = []
+        for label, pair in views:
+            used = sum(SHEET_ROW + SHEET_GAP + r[1][0].height for r in groups[-1]) if groups else 0
+            if not groups or SHEET_HEAD + used + SHEET_ROW + SHEET_GAP + pair[0].height + SHEET_FOOT > 720:
+                groups.append([])
+            groups[-1].append((label, pair))
+        for i, group in enumerate(groups, 1):
+            path = out / f'{code}_lighting_{i}.png'
+            sheet, bottom = draw_sheet(code, CLOUD, labels, group)
+            if draft:
+                sheet.save(path)
             else:
-                if any(height([row]) > 720 for row in page):
-                    raise ValueError(f'{code}: a native crop exceeds 720px')
-                pages.extend([row] for row in page)
-
-        for index, page in enumerate(pages, 1):
-            cell_w = max(285, max(imgs[0].width for _, imgs, _ in page))
-            board = Image.new('RGB', (2 * cell_w + 3 * gap, height(page)), '#191e27')
-            draw = ImageDraw.Draw(board)
-            font = ImageFont.load_default(size=14)
-            records = [rec for _, _, sources in page for rec in sources]
-            source = records[0]['source_commit'][:12]
-            if any(rec['source_dirty'] for rec in records):
-                source += ' + local edits'
-            draw.text((gap, 8), f'{code} | {CLOUD} | {source} | {index}/{len(pages)}',
-                      fill='#eeeee9', font=font)
-            for col, side in enumerate(SIDES):
-                x = gap + col * (cell_w + gap)
-                draw.text((x, 38), SIDES[side], fill='#f5d18c', font=font)
-            y = top
-            for label, imgs, _ in page:
-                draw.text((gap, y + 2), label, fill='#e1e4e9', font=font)
-                for col, im in enumerate(imgs):
-                    x = gap + col * (cell_w + gap) + (cell_w - im.width) // 2
-                    board.paste(im, (x, y + row_title))
-                y += row_title + imgs[0].height + gap
-            suffix = '' if index == 1 else f'_{index}'
-            path = out / f'{code}_cloud_direction{suffix}.png'
-            sources = [rec for _, _, records in page for rec in records]
-            record = Review(CLOUD).save(board, path, sources=sources, commit_label_only=True)
-            if record['stamp_box'][1] < y:
-                raise ValueError(f'{path}: provenance strip overlaps the pictures')
+                rec = save_picture(sheet, path, CLOUD, sources=sources, commit_label_only=True)
+                if rec['stamp_box'][1] < bottom:
+                    raise ValueError(f'{path}: provenance strip overlaps a frame')
+    (out / 'luminance.md').write_text('\n'.join(table) + '\n', encoding='utf-8')
+    (out / 'luminance.json').write_text(json.dumps(detail, indent=2) + '\n', encoding='utf-8')
+    print('\n'.join(table))
+    return bool(passes)
 
 
 if __name__ == '__main__':
-    mode, *paths = sys.argv[1:]
-    if mode == 'verify-bake':
-        verify_bake(Path(paths[0]), paths[1])
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest='mode', required=True)
+    pc = sub.add_parser('pc')
+    for name in ('before', 'after', 'pair_root'):
+        pc.add_argument(name, type=Path)
+    cloud = sub.add_parser('cloud')
+    cloud.add_argument('frames', type=Path)
+    cloud.add_argument('out', type=Path)
+    cloud.add_argument('--draft', action='store_true')
+    args = parser.parse_args()
+    if args.mode == 'pc':
+        pc_pairs(args.before, args.after, args.pair_root)
     else:
-        {'verify-cache': verify_cache, 'pc': pc_sheets, 'cloud': cloud_sheets}[mode](*map(Path, paths))
+        sys.exit(0 if cloud_review(args.frames, args.out, args.draft) else 1)

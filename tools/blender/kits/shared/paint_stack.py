@@ -447,7 +447,7 @@ def module_finish(c, S, zone, group, joints):
 def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, base_image=None, normal_image=None):
     """the procedural material of one zone in one atlas (group 'H' hull, 'P' parts), from the faction stack S"""
     from contrast_pilot import (colour as contrast_colour, edge_wear as contrast_edge_wear,
-                                seam_lip as contrast_seam_lip,
+                                seam_lip as contrast_seam_lip, setting as contrast_setting,
                                 surface as contrast_surface)
     z = S.ZONES[zone]
     if base_image is not None:
@@ -462,7 +462,6 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
         layers = S.surface_layers(c, zone, tiles)
         col, height, rough, metal = layers[:4]
         _emit_output(nt, layers[4] if len(layers) > 4 else None)
-        rough, metal = contrast_surface(c, S, zone, group, rough, metal)
         return _zone_outputs(m, bs, c, S, zone, group, contrast_colour(c, S, zone, group, col), height, rough, metal)
     bare_roughness = L.get('bare_roughness')
     if base_image is None:
@@ -482,6 +481,8 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
     pw = z.get('patchwork', 0) * (1.0 if group == 'H' else S.LAYERS.get('parts_patchwork', 0.0))
     if base_image is None and pw > 0:
         col, seam = patchwork(c, S, col, pw)
+    if base_image is None:
+        col = contrast_colour(c, S, zone, group, col)
     mottle = c.noise(L['mottle_scale'], 2)
     tone_range = z.get('mottle_range', L.get('mottle_range', .03))
     col = mulc(nt, col, math_(nt, 'ADD', 1 - tone_range / 2, math_(nt, 'MULTIPLY', mottle, tone_range)))
@@ -502,7 +503,7 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
     metal = z.get('metal', L['metal'])
     if base_image is None:
         rough, metal = contrast_surface(c, S, zone, group, rough, metal)
-    wear_amt = z.get('wear', L['wear'])
+    wear_amt = z.get('wear', L['wear']) * (contrast_setting(S, 'wear_boost', 1.0) if base_image is None else 1.0)
     # 2. the trim sheet: scuffs everywhere, rivet rows set back from plate edges, the zone's own rows (grille, tread, stripes)
     sc_c, sc_a = c.tile(tiles['scuffs'], L['scuff_size'])
     scuff = math_(nt, 'MULTIPLY', sc_a, z.get('scuff', L['scuff']))
@@ -536,7 +537,7 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
         metal = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, r), metal)
         height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', r, .06))
     # 4. grime and soot: long-reach occlusion, the lower hull, downward faces, soot toward the engines (the faction runs dark)
-    grime_amt = z.get('grime', L['grime'])
+    grime_amt = z.get('grime', L['grime']) * (contrast_setting(S, 'grime_boost', 1.0) if base_image is None else 1.0)
     g = math_(nt, 'ADD', math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, c.aol), 1.4), math_(nt, 'MULTIPLY', c.down, .35))
     g = math_(nt, 'ADD', g, math_(nt, 'MULTIPLY', ramp(nt, c.z, L['grime_z'][1], L['grime_z'][0]), .35))
     g = math_(nt, 'ADD', g, math_(nt, 'MULTIPLY', ramp(nt, c.x, L['soot_x'][1], L['soot_x'][0]), L['soot_aft']))
@@ -554,9 +555,9 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
     cav = math_(nt, 'POWER', c.ao, L.get('cavity_pow', 1.0))
     ao_dark = L.get('parts_ao_dark', L['ao_dark']) if group == 'P' else L['ao_dark']
     if base_image is None:
-        ao_dark = min(.96, ao_dark)
+        ao_dark = min(.96, ao_dark * contrast_setting(S, 'ao_boost', 1.0))
     col = mulc(nt, col, math_(nt, 'ADD', 1 - ao_dark, math_(nt, 'MULTIPLY', cav, ao_dark)))
-    cav_rough = L.get('cavity_roughness', 0.0)
+    cav_rough = L.get('cavity_roughness', 0.0) + (contrast_setting(S, 'recess_rough_add', 0.0) if base_image is None else 0.0)
     if cav_rough:
         sheltered = math_(nt, 'SUBTRACT', 1, cav)
         rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', sheltered, cav_rough))
@@ -565,7 +566,9 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
         panel_relief = L.get('panel_relief', .5)
         seam_rough = L.get('seam_roughness', .1)
         if base_image is None:
-            seam_dark = min(.97, seam_dark)
+            seam_dark = min(.97, seam_dark * contrast_setting(S, 'seam_dark_boost', 1.0))
+            panel_relief = panel_relief * contrast_setting(S, 'seam_relief_boost', 1.0)
+            seam_rough = seam_rough + contrast_setting(S, 'seam_rough_add', 0.0)
         col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', seam, seam_dark)))
         panel_height = math_(nt, 'MULTIPLY', seam, panel_relief)
         panel_height.node.label = 'NORMAL_PATCHWORK_HEIGHT'
@@ -599,8 +602,6 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
     metal_gain = math_(nt, 'SUBTRACT', 1, metal) if bare_roughness is not None else .6
     metal = math_(nt, 'ADD', metal, math_(nt, 'MULTIPLY', wear, metal_gain), clamp=True)
     height = math_(nt, 'SUBTRACT', height, math_(nt, 'MULTIPLY', wear, .1))
-    if base_image is None:
-        col = contrast_colour(c, S, zone, group, col)
     nt.links.new(col, bs.inputs['Base Color']); nt.links.new(rough, bs.inputs['Roughness'])
     if isinstance(metal, float): bs.inputs['Metallic'].default_value = metal
     else: nt.links.new(metal, bs.inputs['Metallic'])
@@ -618,10 +619,7 @@ def _emit_output(nt, colour):
 
 def _zone_outputs(m, bs, c, S, zone, group, col, height, rough, metal, normal_image=None):
     nt = c.nt
-    from contrast_pilot import floor_roughness, occlusion
     L = S.LAYERS
-    if normal_image is None:
-        rough = floor_roughness(c, S, zone, group, rough)
     if isinstance(col, tuple): col = mixc(nt, col, col, 0.0)
     nt.links.new(col, bs.inputs['Base Color'])
     if isinstance(rough, float): bs.inputs['Roughness'].default_value = rough
@@ -640,7 +638,7 @@ def _zone_outputs(m, bs, c, S, zone, group, col, height, rough, metal, normal_im
     # the bake's labelled outputs (paint3's names, so the same emit switch bakes them)
     orm = node(nt, 'ShaderNodeCombineColor'); orm.label = 'ORM'
     occ = math_(nt, 'MULTIPLY', c.ao, math_(nt, 'ADD', .5, math_(nt, 'MULTIPLY', c.aol, .5)))
-    nt.links.new(occlusion(c, S, zone, group, occ) if normal_image is None else occ, orm.inputs[0])
+    nt.links.new(occ, orm.inputs[0])
     if isinstance(rough, float): orm.inputs[1].default_value = rough
     else: nt.links.new(rough, orm.inputs[1])
     if isinstance(metal, float): orm.inputs[2].default_value = metal

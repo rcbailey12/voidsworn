@@ -38,14 +38,32 @@ CONTRAST_PILOT = dict(
     armour=('siron', 'sworn'),
     part_armour=('siron', 'sworn', 'siron_gun', 'siron_radiator', 'sworn_gun', 'sworn_radiator'),
     recess=('siron2', 'dark', 'siron2_gun', 'siron2_radiator', 'siron2_engine'),
-    albedo_bias=.075, fore_roughness=.09, exposed_metal=-.055,
-    recess_roughness=.13, cavity_ao=.32, rough_floor=.36,
+    shadow=.42,
+    # Gentle neutral prow-to-stern value support in forged iron (zero hue shift).
+    steps=((-.22, -.10), (.12, .26)),
+    gains=(.82, 1.02, 1.24),
+    # Forged-iron finish detail: crisp plate value & sheen contrast, chamfered seams, bright forged bevels, deep soot.
+    plate_val=.44,
+    module_val=.22,
+    plate_rough=.18,
+    plate_metal=.10,
     metal_bounds={
         'siron': (.50, .68), 'siron_gun': (.50, .68), 'siron_radiator': (.50, .68),
         'sworn': (.84, .95), 'sworn_gun': (.84, .95), 'sworn_radiator': (.84, .95),
     },
-    seam_lip_glint=.10, seam_lip_rough=.025, seam_lip_height=.12,
-    edge_glint=.23,
+    seam_relief_boost=1.65,
+    seam_dark_boost=1.08,
+    seam_rough_add=.22,
+    seam_lip_glint=.38,
+    seam_lip_rough=.12,
+    seam_lip_height=.20,
+    wear_boost=1.70,
+    edge_glint=.74,
+    macro_edge_radius=.0052,
+    macro_edge_gain=24.0,
+    grime_boost=1.32,
+    ao_boost=1.08,
+    recess_rough_add=.16,
 )
 
 

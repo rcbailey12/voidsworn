@@ -21,9 +21,10 @@ extends RefCounted
 #        effect, on its own render layer that only hull surfaces join, so a dark hull keeps a bright edge against the
 #        darkest sky while rocks, planet and board keep their light. Godot's material rim cannot do this on a dark hull:
 #        it is multiplied by the albedo (scene_forward_clustered.glsl "diffuse_light *= albedo").
-#     KEY_ENERGY and the glow threshold are unchanged: raising either moves every accepted look at once (issue 362 risk).
+#     Issue 362 left the legacy key and glow threshold alone. R545 moves only the V2 key and keeps the glow threshold.
 
 const KEY_DIR := Vector3(-0.45, -0.70, -0.55)
+const V2_KEY_DIR := Vector3(-0.70, -0.13, -0.70)
 const KEY_COL := Color(1.0, 0.96, 0.90)
 const FILL_DIR := Vector3(0.6, -0.2, 0.75)
 const FILL_COL := Color(0.55, 0.65, 0.85)
@@ -101,8 +102,9 @@ static func ship_look_v2_enabled() -> bool:
 
 
 # What V2 changes, in one place (tuning values judged by eye on the six-faction sheets, RULEBOOK 0.4):
-#   ambient       flat ambient share of the key (was 0.25: 0.50 at key 2.0); the space reflections (world.gd, the #1679 sky
-#                 lobes) now carry the shadow sides' readability, so the flat fill can drop and shadows deepen
+#   key, fill     a low, strong sun and a much weaker opposing fill, without increasing the key's specular budget
+#   ambient       flat ambient share of the key; the space reflections (world.gd, the #1679 sky lobes) carry shadow-side
+#                 readability, so the flat fill can drop and shadows deepen
 #   normal_bias   the key light's shadow normal bias (was 2.0, which floated every turret and rib shadow off its deck)
 #   bias          the key light's depth bias, raised a little with the lower normal bias to keep acne off the plated hulls
 #   rim_spec      the rim light's specular (was 8.0: the wet white streaks on beveled decks, S8, S9, S10)
@@ -113,13 +115,26 @@ static func ship_look_v2_enabled() -> bool:
 #                 contrib/opus/tools/issue1777/make_detail_maps.py): normal relief plus a colour grain, on object-space
 #                 triplanar UVs so every hull gets the same grain size whatever its atlas; tiles is grain tiles per game unit
 const V2 := {
-	"ambient": 0.095, "normal_bias": 0.3, "bias": 0.06, "rim_spec": 3.0,
+	"key": 6.9, "key_spec": 0.28, "ambient": 0.00362, "fill": 0.00681,
+	"normal_bias": 0.22, "bias": 0.06, "rim_spec": 2.2,
+	"rim_energy": 0.32, "rim_alpha": 12.0, "rim_soft_energy": 0.75,
+	# R545: neutral runtime gains, including on authored atlases. No colour or texture change.
+	# [diffuse lift, material rim gain, specular gain, direct-light AO floor]
+	"read": {
+		"voidsworn": [1.43, 0.60, 0.66, 0.72],
+		"hegemony": [0.95, 0.62, 0.72, 0.60],
+		"corsair": [1.00, 0.65, 0.74, 0.62],
+		"chorus": [0.92, 0.52, 0.66, 0.68],
+		"ithar": [1.04, 0.55, 0.40, 0.55],
+		"deathless": [1.78, 0.62, 0.65, 0.72],
+	},
+	"pearl_glow_cap": 0.86, "chorus_membrane_glow": 0.12,
 	"emit": {"voidsworn": 1.6, "hegemony": 1.35, "corsair": 1.3, "chorus": 1.25, "ithar": 1.0, "deathless": 1.45},
 	"tiles": 0.9,
 	# the key light's shadow reach (battle.gd, each frame): the camera's distance to its focus plus the farthest board hex
 	# from that focus plus a margin, at least the floor. Fable's review of the standard (H12): a plain clamp of cam_r x 1.8
 	# at 420 dropped shadows off the far board once the camera pulled past r 233
-	"reach": [120.0, 12.0],   # [floor, margin]
+	"reach": [96.0, 12.0],   # [floor, margin]; keep board coverage, spend less on empty space at close range
 	# Godot 4.7 material channels per faction (Ryan's engine audit, PR 1781), judged on the sheets; damaged hulls keep them
 	# (fx_hull.gd EXTERIOR). aniso: anisotropy (along the glTF tangents); coat/coat_rough: clearcoat; sss: subsurface
 	# scattering strength; back: backlight colour (light through thin membranes). Refraction is
@@ -135,7 +150,7 @@ const V2 := {
 		"hegemony": {"aniso": 0.0},
 		"corsair": {},
 		"chorus": {"coat": 0.35, "coat_rough": 0.35, "back": [0.30, 0.10, 0.08]},
-		"ithar": {"coat": 0.6, "coat_rough": 0.08},
+		"ithar": {"coat": 0.31, "coat_rough": 0.26, "metal_k": 0.5},
 		"deathless": {"coat": 0.25, "coat_rough": 0.2},
 	},
 }
@@ -146,9 +161,15 @@ static func shadow_reach(cam_r: float, board_far: float) -> float:
 	return maxf(cam_r + board_far + float(k[1]), float(k[0]))
 
 
+# The sky's hot reflection lobe, planet side and board shadows all follow the battle key.
+static func sun_direction() -> Vector3:
+	return -(V2_KEY_DIR if ship_look_v2_enabled() else KEY_DIR).normalized()
+
+
 # Issue 1777: the faction's native Godot material channels (V2 "pbr").
 static func _pbr_channels(m: BaseMaterial3D, faction: String) -> void:
 	var p: Dictionary = (v2_of("pbr") as Dictionary).get(faction, {})
+	m.metallic *= float(p.get("metal_k", 1.0))
 	if float(p.get("aniso", 0.0)) > 0.0:
 		m.anisotropy_enabled = true
 		m.anisotropy = float(p["aniso"])
@@ -292,7 +313,10 @@ static func read_of(faction: String) -> Dictionary:
 static func rim_of() -> Dictionary:
 	var r := RIM.duplicate()
 	if ship_look_v2_enabled():
-		r["spec"] = float(v2_of("rim_spec"))   # issue 1777: no wet white glare on beveled decks
+		r["spec"] = float(v2_of("rim_spec"))
+		r["energy"] = float(v2_of("rim_energy"))
+		r["alpha"] = float(v2_of("rim_alpha"))
+		r["soft_energy"] = float(v2_of("rim_soft_energy"))
 	r.merge(tune.get("rim", {}), true)
 	return r
 
@@ -363,7 +387,8 @@ static func ssr_candidate(quality: String, units: Array) -> bool:
 static func apply(env: Environment, key: DirectionalLight3D, fill: DirectionalLight3D, opts := {}) -> void:
 	var tm := String(opts.get("tonemap", TONEMAP))
 	var q := String(opts.get("quality", "max"))
-	var key_e := float(opts.get("key", KEY_ENERGY))
+	var v2 := ship_look_v2_enabled()
+	var key_e := float(opts.get("key", v2_of("key") if v2 else KEY_ENERGY))
 	if tm == "agx":
 		env.tonemap_mode = Environment.TONE_MAPPER_AGX
 		env.tonemap_exposure = 1.0
@@ -377,7 +402,7 @@ static func apply(env: Environment, key: DirectionalLight3D, fill: DirectionalLi
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	# r10 lighting pass: a slightly cool ambient against the warm key, so shadow sides read as depth, not flat grey
 	env.ambient_light_color = Color(0.86, 0.9, 1.0)
-	env.ambient_light_energy = (float(v2_of("ambient")) if ship_look_v2_enabled() else 0.25) * key_e
+	env.ambient_light_energy = (float(v2_of("ambient")) if v2 else 0.25) * key_e
 	env.glow_enabled = true
 	env.glow_hdr_threshold = 0.8
 	env.glow_hdr_scale = 2.0
@@ -399,16 +424,15 @@ static func apply(env: Environment, key: DirectionalLight3D, fill: DirectionalLi
 		env.ssr_enabled = false
 		env.sdfgi_enabled = false
 	if key != null:
-		key.transform = Transform3D(Basis.looking_at(KEY_DIR.normalized(), Vector3.UP), Vector3.ZERO)
+		key.transform = Transform3D(Basis.looking_at(-sun_direction(), Vector3.UP), Vector3.ZERO)
 		key.light_color = KEY_COL
 		key.light_energy = key_e
+		key.light_specular = float(v2_of("key_spec")) if v2 else 1.0
 		key.shadow_enabled = true
 		# Smooth the stippled self-shadows on the densely plated painted hulls.
-		key.shadow_normal_bias = 2.0
-		# Issue 1777: V2 tightens it so turrets, spires and ribs cast real contact shadows onto the decks
-		if ship_look_v2_enabled():
-			key.shadow_normal_bias = float(v2_of("normal_bias"))
-			key.shadow_bias = float(v2_of("bias"))
+		# Issue 1777 and R545: V2 tightens it so turrets, spires and ribs cast contact shadows onto the decks.
+		key.shadow_normal_bias = float(v2_of("normal_bias")) if v2 else 2.0
+		key.shadow_bias = float(v2_of("bias")) if v2 else 0.1
 		# issue 1437 (item 8): Low takes the cheaper soft filter and two splits; Max and High keep today's
 		var low := q == "low"
 		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW if low else RenderingServer.SHADOW_QUALITY_SOFT_HIGH)
@@ -416,7 +440,7 @@ static func apply(env: Environment, key: DirectionalLight3D, fill: DirectionalLi
 	if fill != null:
 		fill.transform = Transform3D(Basis.looking_at(FILL_DIR.normalized(), Vector3.UP), Vector3.ZERO)
 		fill.light_color = FILL_COL
-		fill.light_energy = 0.25 * key_e
+		fill.light_energy = (float(v2_of("fill")) if v2 else 0.25) * key_e
 		fill.shadow_enabled = false
 	if key != null and bool(opts.get("rim", true)):
 		rim_light(key)
@@ -458,6 +482,23 @@ static func _fx_gain(v: float) -> void:
 
 # Per-faction hull material fix (StandardMaterial3D or ORMMaterial3D). Returns the material it changed (a copy when
 # `copy` is true, so shared materials are not changed for every ship).
+static func _lift_albedo(m: BaseMaterial3D, lift: float) -> void:
+	if is_equal_approx(lift, 1.0):
+		return
+	var c := m.albedo_color.srgb_to_linear()
+	var lifted := Color(c.r * lift, c.g * lift, c.b * lift).linear_to_srgb()
+	lifted.a = m.albedo_color.a
+	m.albedo_color = lifted
+
+
+static func _v2_read(m: BaseMaterial3D, response: Array) -> void:
+	if response.is_empty():
+		return
+	_lift_albedo(m, float(response[0]))
+	m.rim *= float(response[1])
+	m.metallic_specular *= float(response[2])
+
+
 static func hull(mat: Material, faction: String, copy := false) -> Material:
 	var m := mat as BaseMaterial3D
 	if m == null:
@@ -473,21 +514,26 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 	# issue 601: a surface the paint stack painted says so in its glTF extras; it takes the soft rim light (RIM soft)
 	var extras = m.get_meta("extras", {})
 	var ex: Dictionary = extras if extras is Dictionary else {}
-	if ex.has("rim_soft"):
+	var v2 := ship_look_v2_enabled()
+	var response: Array = (v2_of("read") as Dictionary).get(faction, []) if v2 else []
+	# Pearl never takes the hard rim. At the lower V2 angle it can take the soft edge without lighting up the shell.
+	var pearl_edge := v2 and faction == "ithar"
+	if ex.has("rim_soft") or pearl_edge:
 		m.set_meta("look_rim_soft", true)
 	# issue 1315: READ rim_light 0 keeps a faction's hulls off both rim lights (render/look_rim.gd). The Glasswright pearl is pale
 	# and near mirror: the rim's specular 8 flared white on its lips and glow spread it over the stern (PC probe 4: 1290 white
 	# stern pixels with the rim, 118 without, 655 with the soft rim). Pale hulls read on black without it.
 	var r := read_of(faction)
-	if float(r.get("rim_light", 1.0)) <= 0.0:
+	if float(r.get("rim_light", 1.0)) <= 0.0 and not pearl_edge:
 		m.set_meta("look_rim_none", true)
 	var authored: bool = ex.get("authored_look", 0) == 1
 	if fleet_lighting_enabled():
 		var ao_light: float = r.get("ao_light", m.ao_light_affect)
 		if authored:
 			ao_light = float(ex.get("ao_light", ao_light))
+		if not response.is_empty():
+			ao_light = maxf(ao_light, float(response[3]))
 		m.ao_light_affect = ao_light
-	var v2 := ship_look_v2_enabled()
 	if v2:
 		_detail_layer(m, faction)
 		_pbr_channels(m, faction)
@@ -497,6 +543,13 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 		m.rim_tint = float(ex.get("rim_tint", 0.15))
 		if v2:
 			m.emission_energy_multiplier *= float((v2_of("emit") as Dictionary).get(faction, 1.0))
+			# Authored glow bypasses READ emit. Keep pearl seams visible without white flashes, and keep Chorus's
+			# lit tail membrane translucent umber instead of a flat cream shape. Bile, weapons and other FX are untouched.
+			if pearl_edge and (ex.has("ps_emission") or ex.has("ps_glow")):
+				m.emission_energy_multiplier = minf(m.emission_energy_multiplier, float(v2_of("pearl_glow_cap")))
+			elif faction == "chorus" and m.resource_name.begins_with("chorus_light_membrane"):
+				m.emission_energy_multiplier *= float(v2_of("chorus_membrane_glow"))
+			_v2_read(m, response)
 		return m
 	if r.is_empty():
 		var f: Array = FLOOK.of(faction).get("hull_fix", [0.1, 0.25, 1.0])
@@ -509,16 +562,11 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 	m.rim_enabled = true
 	m.rim = float(r.get("rim", 0.1))
 	m.rim_tint = float(r.get("rim_tint", 0.25))
-	var lift := float(r.get("lift", 1.0))
-	if lift != 1.0:
-		var a := m.albedo_color.a
-		var c := m.albedo_color.srgb_to_linear()
-		c = Color(c.r * lift, c.g * lift, c.b * lift).linear_to_srgb()
-		c.a = a
-		m.albedo_color = c
+	_lift_albedo(m, float(r.get("lift", 1.0)))
 	m.emission_energy_multiplier *= float(r.get("emit", 1.0))
 	if v2:
 		m.emission_energy_multiplier *= float((v2_of("emit") as Dictionary).get(faction, 1.0))
 	m.metallic *= float(r.get("metal", 1.0))
 	m.metallic_specular = float(r.get("spec", m.metallic_specular))
+	_v2_read(m, response)
 	return m

@@ -40,14 +40,31 @@ battle_lift = partial(battle_lift, FACTION)
 # them, and its wear and grime tones keep dividing by it (legacy_panel_colour below swaps them in).
 AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
-    armour=('hgrey', 'hpanel', 'htrim', 'hmetal'),
-    part_armour=('hgrey', 'hpanel', 'htrim', 'hmetal', 'nozzle_hgrey', 'nozzle_hpanel', 'nozzle_htrim',
-                 'nozzle_hmetal'),
+    armour=('hgrey', 'hpanel', 'htrim'),
+    part_armour=('hgrey', 'hpanel', 'htrim'),
     recess=('hgrey2', 'dark', 'nozzle_hgrey2'),
-    albedo_bias=.075, fore_roughness=-.09,
-    recess_roughness=.14, cavity_ao=.36,
-    seam_lip_glint=.16, seam_lip_rough=.05, seam_lip_height=.10,
-    edge_glint=.25,
+    shadow=.44,
+    # Gentle neutral prow-to-stern value support keeping the pale steel-blue palette intact.
+    steps=((-.22, -.10), (.12, .26)),
+    gains=(.85, 1.00, 1.18),
+    # Machined module finish: symmetric panel roughness & value steps (keep satin .10-.16 and titanium .85-.92).
+    plate_val=.34,
+    module_val=.18,
+    plate_rough=.18,
+    plate_metal=0.0,
+    seam_relief_boost=1.65,
+    seam_dark_boost=1.03,
+    seam_rough_add=.20,
+    seam_lip_glint=.34,
+    seam_lip_rough=.12,
+    seam_lip_height=.16,
+    wear_boost=1.55,
+    edge_glint=.64,
+    macro_edge_radius=.0046,
+    macro_edge_gain=22.0,
+    grime_boost=1.0,
+    ao_boost=1.09,
+    recess_rough_add=.16,
 )
 GAME_LIFT = battle_lift()
 LIFT = 1.0 if AUTHORED_LOOK else GAME_LIFT

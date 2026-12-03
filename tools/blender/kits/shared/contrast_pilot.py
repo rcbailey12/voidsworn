@@ -7,7 +7,6 @@ and a private R209_CONTRAST_PREVIEW_ROOT. R209_PAINT_VARIANT=control is an expli
 """
 
 import json
-import math
 import os
 from pathlib import Path
 
@@ -102,14 +101,15 @@ def _validate_cell(cell, stem, recipe_cell):
         raise ValueError(f'pilot cell {cell!r} does not match non-pilot recipe {stem!r}')
 
 
-def _validate_profile(profile, stack_name=''):
-    """One gentle neutral gradient, with the visible separation left to the PBR response."""
-    for key, lo, hi in (('albedo_bias', 0.0, .12), ('fore_roughness', -.18, .18),
-                        ('exposed_metal', -.25, .15), ('recess_roughness', 0.0, .25),
-                        ('cavity_ao', 0.0, .45), ('rough_floor', 0.0, .55)):
-        value = profile.get(key, 0.0)
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not lo <= value <= hi:
-            raise ValueError(f'{stack_name}: {key} must be a scalar from {lo} to {hi} (got {value!r})')
+def _validate_gains(profile, stack_name=''):
+    """R523: zone gains are positive neutral scalars only (never RGB tint triples)."""
+    gains = profile.get('gains')
+    steps = profile.get('steps', ())
+    if not gains or len(gains) != len(steps) + 1:
+        raise ValueError(f'{stack_name}: gains length must equal len(steps) + 1')
+    for g in gains:
+        if isinstance(g, bool) or not isinstance(g, (int, float)) or g <= 0:
+            raise ValueError(f'{stack_name}: zone gain {g!r} must be a positive neutral scalar')
 
 
 def is_pilot(cell=None):
@@ -154,7 +154,7 @@ def prepare(stack, cell=None):
     if label == 'contrast_a':
         if not hasattr(stack, 'CONTRAST_PILOT'):
             raise ValueError(f'contrast_a is not supported by {stack.__name__}')
-        _validate_profile(stack.CONTRAST_PILOT, getattr(stack, '__name__', 'stack'))
+        _validate_gains(stack.CONTRAST_PILOT, getattr(stack, '__name__', 'stack'))
     import bpy
     scene = bpy.context.scene
     if label == 'contrast_a':
@@ -170,99 +170,120 @@ def reset():
     _BAKE = None
 
 
-def _station_blend(c):
-    """One smooth transition over the full hull, in shared, normalized ship space."""
-    from paint3 import node, ramp
-    if not hasattr(c, 'contrast_station'):
+def setting(stack, key, default):
+    """Read an Option A finish parameter from stack.CONTRAST_PILOT when active."""
+    if not active():
+        return default
+    return stack.CONTRAST_PILOT.get(key, default)
+
+
+def station(c, warp=0.0):
+    """World-space X in ship lengths so hull and parts share the same stations."""
+    from paint3 import math_, node
+    if not hasattr(c, 'contrast_x'):
         xyz = node(c.nt, 'ShaderNodeSeparateXYZ')
         c.nt.links.new(c.geo.outputs['Position'], xyz.inputs[0])
-        c.contrast_station = ramp(c.nt, xyz.outputs[0], -.50, .50)
-    return c.contrast_station
+        c.contrast_x = xyz.outputs[0]
+    x = c.contrast_x
+    if warp:
+        # Coarse plate-scale warp for scavenged factions so transitions follow jagged seams.
+        offset = math_(c.nt, 'MULTIPLY', math_(c.nt, 'SUBTRACT', c.noise(6.0, 2), 0.5), 2.0 * warp)
+        return math_(c.nt, 'ADD', x, offset)
+    return x
 
 
-def _open_face(c):
-    """Continuous geometric shelter, independent of the direction of the scene light."""
-    from paint3 import math_, ramp
-    if not hasattr(c, 'contrast_open'):
-        occ = math_(c.nt, 'MULTIPLY', c.ao, math_(c.nt, 'ADD', .5, math_(c.nt, 'MULTIPLY', c.aol, .5)))
-        c.contrast_open = ramp(c.nt, occ, .35, .96)
-    return c.contrast_open
+def plate_hash(c, mul=1.0, add=0.0):
+    """Per-plate 0..1 random socket aligned to the faction panel grid or mesh islands."""
+    from paint3 import math_
+    base = getattr(c, 'plate_rand', None)
+    if base is None:
+        base = c.geo.outputs['Random Per Island']
+    if mul == 1.0 and add == 0.0:
+        return base
+    return math_(c.nt, 'FRACT', math_(c.nt, 'ADD', math_(c.nt, 'MULTIPLY', base, mul), add))
 
 
 def _in_armour(profile, zone, group):
-    return zone in (profile['armour'] if group == 'H' else profile.get('part_armour', ()))
+    armour = profile['armour'] if group == 'H' else profile.get('part_armour', ())
+    return zone in armour
 
 
 def colour(c, stack, zone, group, col):
-    """A small neutral finish bias over the length, with no static cavity shadow."""
+    """Preserve each faction's colour scheme while adding per-plate value steps and gentle form support."""
     if not active():
         return col
     profile = stack.CONTRAST_PILOT
-    bias = profile.get('albedo_bias', 0.0)
-    if not bias or not _in_armour(profile, zone, group):
-        return col
-    from paint3 import math_, mulc, node
+    from paint3 import math_, mulc, ramp
     nt = c.nt
-    t = _station_blend(c)
-    gain = math_(nt, 'ADD', 1.0 - bias, math_(nt, 'MULTIPLY', t, 2.0 * bias))
-    # Reduce only the positive bias on finishes already at their palette cap.
-    # One scalar keeps the hue and never introduces a new clipped RGB channel.
-    rgb = node(nt, 'ShaderNodeSeparateColor')
-    nt.links.new(col, rgb.inputs[0])
-    headroom = [math_(nt, 'DIVIDE', cap, math_(nt, 'MAXIMUM', rgb.outputs[i], .001))
-                for i, cap in enumerate(getattr(stack, 'CAP_LIN', (1.0, 1.0, 1.0)))]
-    limit = math_(nt, 'MINIMUM', headroom[0], math_(nt, 'MINIMUM', headroom[1], headroom[2]))
-    return mulc(nt, col, math_(nt, 'MINIMUM', gain, math_(nt, 'MAXIMUM', 1.0, limit)))
+
+    if zone in profile.get('recess', ()):
+        return mulc(nt, col, profile.get('shadow', 0.65))
+
+    if not _in_armour(profile, zone, group):
+        return col
+
+    # Broad flanks (nz ~ 0) carry ~92 percent of the finish response at the 34-degree battle camera;
+    # only deep downward belly faces fade back to grounded shadow.
+    upper = ramp(nt, c.nz, -0.70, 0.15)
+    warp = profile.get('warp', 0.0)
+    x = station(c, warp)
+
+    # Gentle supportive bow-to-stern value gradient using neutral scalar scaling only so every
+    # faction keeps its exact authored palette, hue relationships, patchwork, and contrast floors.
+    _validate_gains(profile, getattr(stack, '__name__', 'stack'))
+    aft, *rest = profile['gains']
+    gain = float(aft)
+    for edges, target in zip(profile['steps'], rest):
+        t = ramp(nt, x, *edges)
+        gain = math_(nt, 'ADD', gain, math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', float(target), gain), t))
+    face_gain = math_(nt, 'ADD', 1.0, math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', gain, 1.0), upper))
+    col = mulc(nt, col, face_gain)
+
+    # Crisp per-plate value variation aligned to the ship's real panel grid / authored plate islands.
+    plate_val = profile.get('plate_val', 0.0)
+    if plate_val > 0.0:
+        pr = plate_hash(c)
+        step = math_(nt, 'ADD', 1.0, math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', pr, 0.5), 2.0 * plate_val))
+        col = mulc(nt, col, step)
+
+    # Subtle alternating step across authored hull module joints (real t_lines / module bands).
+    mod_val = profile.get('module_val', 0.0)
+    if mod_val > 0.0 and group == 'H' and hasattr(c, 'shell_module'):
+        odd = math_(nt, 'MODULO', c.shell_module, 2.0)
+        mstep = math_(nt, 'ADD', 1.0 - mod_val * 0.5, math_(nt, 'MULTIPLY', odd, mod_val))
+        col = mulc(nt, col, mstep)
+
+    return col
 
 
 def surface(c, stack, zone, group, rough, metal):
-    """Grade the exposed finish, not the lighting. The real key reveals the shaped faces."""
+    """Per-plate roughness and metallic finish variation so adjacent plates catch light differently."""
     if not active():
         return rough, metal
     profile = stack.CONTRAST_PILOT
-    armour = _in_armour(profile, zone, group)
-    if not armour and zone not in profile.get('recess', ()):
+    if not _in_armour(profile, zone, group):
         return rough, metal
     from paint3 import math_
     nt = c.nt
-    open_face = _open_face(c)
-    cavity = math_(nt, 'SUBTRACT', 1.0, open_face)
-    if amount := profile.get('recess_roughness', 0.0):
-        rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', cavity, amount), clamp=True)
-    if armour:
-        finish = math_(nt, 'MULTIPLY', open_face, _station_blend(c))
-        if delta := profile.get('fore_roughness', 0.0):
-            rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', finish, delta), clamp=True)
-        if delta := profile.get('exposed_metal', 0.0):
-            metal = math_(nt, 'ADD', metal, math_(nt, 'MULTIPLY', open_face, delta), clamp=True)
-        if zone in profile.get('metal_bounds', {}):
-            lo, hi = profile['metal_bounds'][zone]
-            metal = math_(nt, 'MAXIMUM', math_(nt, 'MINIMUM', metal, hi), lo)
+    plate_rough = profile.get('plate_rough', 0.0)
+    if plate_rough > 0.0:
+        pr = plate_hash(c, 3.71, 0.29)
+        rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', pr, 0.5), 2.0 * plate_rough))
+    plate_metal = profile.get('plate_metal', 0.0)
+    if plate_metal > 0.0:
+        # Scale metallic variation down on coated satin zones and clamp inside each zone's PBR band.
+        base_m = metal if isinstance(metal, (int, float)) else 0.5
+        if base_m > 0.05:
+            scale = min(1.0, base_m / 0.45)
+            pm = plate_hash(c, 7.13, 0.53)
+            metal = math_(nt, 'ADD', metal,
+                          math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', pm, 0.5), 2.0 * plate_metal * scale),
+                          clamp=True)
+            bounds = profile.get('metal_bounds', {}).get(zone)
+            if bounds is not None:
+                lo_m, hi_m = bounds
+                metal = math_(nt, 'MAXIMUM', math_(nt, 'MINIMUM', metal, float(hi_m)), float(lo_m))
     return rough, metal
-
-
-def floor_roughness(c, stack, zone, group, rough):
-    """Keep the broad reflection soft even where the wear layer exposes bare metal."""
-    if not active():
-        return rough
-    profile = stack.CONTRAST_PILOT
-    floor = profile.get('rough_floor', 0.0)
-    if not floor or not _in_armour(profile, zone, group):
-        return rough
-    from paint3 import math_
-    return math_(c.nt, 'MAXIMUM', rough, floor)
-
-
-def occlusion(c, stack, zone, group, ao):
-    """Deepen the ORM cavity channel only in occluded geometry, never as an albedo band."""
-    if not active():
-        return ao
-    profile = stack.CONTRAST_PILOT
-    strength = profile.get('cavity_ao', 0.0)
-    if not strength or not (_in_armour(profile, zone, group) or zone in profile.get('recess', ())):
-        return ao
-    from paint3 import math_
-    return math_(c.nt, 'POWER', ao, 1.0 + strength)
 
 
 def seam_lip(c, stack, zone, group, col, height, rough, cav):
@@ -296,5 +317,11 @@ def edge_wear(c, stack, zone, group, wear, wear_amt, cav):
     scale = min(1.0, float(wear_amt))
     if scale <= 0.0:
         return wear
-    bevel = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', c.edge, cav), glint * scale, clamp=True)
+    edge = c.edge
+    macro_r = profile.get('macro_edge_radius', 0.0)
+    if macro_r > 0.0:
+        macro_g = profile.get('macro_edge_gain', 22.0)
+        macro = math_(nt, 'MULTIPLY', c.bevel_edge(macro_r, macro_g), cav, clamp=True)
+        edge = math_(nt, 'MAXIMUM', edge, macro)
+    bevel = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', edge, cav), glint * scale, clamp=True)
     return math_(nt, 'MAXIMUM', wear, bevel)

@@ -24,7 +24,7 @@ R209 = ROOT / 'tools' / 'blender' / 'r209'
 SHIPS = ROOT / 'tools' / 'recipe' / 'ships'
 RECIPE = SHIPS.parent
 
-for p in (SHARED, R209, RECIPE, Path(__file__).resolve().parent):
+for p in (SHARED, R209, RECIPE):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
@@ -101,86 +101,35 @@ class EnvGuard:
                 os.environ[k] = v
 
 
-class TestCloudProof(unittest.TestCase):
-    def test_values_use_geometry_masks_and_shared_opaque_pixels(self):
-        import numpy as np
-        from cloud_direction import value_blocks
+class TestContrastPilotGains(unittest.TestCase):
+    """Point 1: Zone gains are neutral scalars only with a gentle narrow span."""
 
-        option = np.repeat(np.array([[10] * 4 + [35] * 4 + [80] * 4], np.uint8), 12, axis=0)
-        control = np.full_like(option, 40)
-        opaque = np.ones(option.shape, bool)
-        opaque[0, 0] = False
-        regions = np.zeros((*option.shape, 3), np.uint8)
-        regions[:, :4] = (255, 120, 25)
-        regions[-1, 0] = (255, 120, 220)  # a lit shoulder, not recess shadow
-        regions[:, 4:] = (255, 255, 220)
-
-        def rgb(values):
-            return np.repeat(values[..., None], 3, axis=-1)
-
-        result = value_blocks(rgb(control), rgb(option), opaque, regions)
-        self.assertAlmostEqual(result['bow_over_mid'], 45, places=3)
-        self.assertAlmostEqual(result['armour_over_recess'], 47.5, places=3)
-        self.assertEqual(result['pixels']['ship'], 143)
-        self.assertEqual(result['pixels']['recess'], 46)
-        self.assertEqual(result['control']['ship'], 40)
-
-    def test_cloud_sheet_crops_without_shrinking_and_keeps_source_commit(self):
-        from PIL import Image
-        from review import CLOUD, SUNS, cloud_sheets
-        from picture_provenance import save_picture, text_lines, verify
-
-        revision = dict(source_commit='1' * 40, source_dirty=True, source_diff_sha256='2' * 64, stage=CLOUD)
-        with scratch() as root:
-            for side in ('control', 'contrast_a'):
-                for sun in SUNS:
-                    folder = root / 'frames' / 'D21_23' / side / sun
-                    for view, size in [('170', (100, 30)), ('26', (710, 190)), ('hero', (560, 200))]:
-                        im = Image.new('RGBA', (size[0] + 20, size[1] + 130))
-                        im.paste('#f16010', (10, 10, 10 + size[0], 10 + size[1]))
-                        save_picture(im, folder / f'{view}.png', CLOUD, sources=[dict(sources=[revision],
-                                     picture_name='fixture', date='2026-12-03T00:00:00Z', image_sha256='3' * 64,
-                                     **revision)])
-            out = root / 'shots'
-            cloud_sheets(root / 'frames', out, ('D21_23',))
-            paths = list(out.glob('*.png'))
-            self.assertEqual(len(paths), 3)
-            expected_widths = (100 * 3, 710, 560)
-            widths = []
-            for path in paths:
-                rec = verify(path)
-                self.assertEqual(rec['source_commit'], revision['source_commit'])
-                self.assertEqual(rec['source_diff_sha256'], revision['source_diff_sha256'])
-                self.assertIn('111111111111 + local edits', ' '.join(text_lines(rec)))
-                self.assertNotIn('22222222', ' '.join(text_lines(rec)))
-                with Image.open(path) as im:
-                    self.assertLessEqual(im.height, 720)
-                    for y in range(im.height):
-                        xs = [x for x in range(im.width // 2) if im.getpixel((x, y)) == (241, 96, 16)]
-                        if xs and len(xs) not in widths:
-                            widths.append(len(xs))
-            self.assertCountEqual(widths, expected_widths)
-
-
-class TestContrastPilotFinish(unittest.TestCase):
-    def test_all_stacks_have_one_gentle_neutral_gradient_and_surface_response(self):
+    def test_all_stacks_use_neutral_scalar_gains_and_narrow_span(self):
         for fac in FACTIONS:
-            with self.subTest(faction=fac):
-                profile = load_stack(fac).CONTRAST_PILOT
-                cp._validate_profile(profile, fac)
-                self.assertGreater(profile['albedo_bias'], 0.0)
-                self.assertNotEqual(profile['fore_roughness'], 0.0)
-                self.assertTrue({'steps', 'gains', 'bow_value', 'plate_val', 'shadow'}.isdisjoint(profile))
+            stack = load_stack(fac)
+            profile = stack.CONTRAST_PILOT
+            gains = profile['gains']
+            steps = profile['steps']
+            self.assertEqual(len(gains), len(steps) + 1, f'{fac}: gains/steps length mismatch')
+            for g in gains:
+                self.assertIsInstance(g, (int, float), f'{fac}: gain {g!r} must be a neutral scalar')
+                self.assertNotIsInstance(g, bool, f'{fac}: gain {g!r} must not be bool')
+                self.assertGreater(g, 0.0, f'{fac}: gain {g!r} must be positive')
+            span = max(gains) / min(gains)
+            self.assertLessEqual(span, 1.60, f'{fac}: gain span {span:.2f}x is too wide ({gains})')
 
-    def test_prepare_rejects_a_tinted_or_hard_baked_gain(self):
+    def test_prepare_rejects_rgb_tuple_gains(self):
         class BadStack:
             __name__ = 'bad_stack'
+            CONTRAST_PILOT = dict(
+                armour=('a',),
+                steps=((-.2, .2),),
+                gains=((.52, .52, .56), (1.92, 1.92, 2.04)),
+            )
 
         with EnvGuard(ship=SHIPS / 'voidsworn_S10.json', variant='contrast_a'):
-            for value in ((.52, .52, .56), .13, float('nan'), True):
-                BadStack.CONTRAST_PILOT = dict(armour=('a',), albedo_bias=value)
-                with self.assertRaisesRegex(ValueError, 'albedo_bias'):
-                    cp.prepare(BadStack, 'S10')
+            with self.assertRaises(ValueError):
+                cp.prepare(BadStack, 'S10')
 
 
 class TestContrastPilotGating(unittest.TestCase):
@@ -320,12 +269,18 @@ class TestContrastPilotGating(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parts.contrast_leaves()
 
-    def test_review_labels_do_not_call_option_a_default(self):
+    def test_lighting_sheet_keeps_native_pixels_and_provenance_space(self):
         spec = importlib.util.spec_from_file_location('_test_review', ROOT / 'contrib/opus/pc/2569/review.py')
         review = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(review)
-        for label in (review.SIDES['contrast_a'], review.PC_SIDES['contrast_a']):
-            self.assertNotIn('default', label.lower(), f'R526: label must not claim A is default: {label!r}')
+        from PIL import Image
+        before = Image.new('RGB', (23, 17), (65, 30, 12))
+        after = Image.new('RGB', before.size, (33, 98, 17))
+        sheet, grid = review.draw_sheet('V16_37', review.PC, ('Before', 'After'), [('Camera 26', (before, after))])
+        self.assertEqual(sheet.getpixel((sheet.width // 4, 82)), (65, 30, 12))
+        self.assertEqual(sheet.getpixel((sheet.width * 3 // 4, 82)), (33, 98, 17))
+        self.assertGreaterEqual(sheet.height - grid, 100)
+        self.assertLessEqual(sheet.height, 720)
 
 
 class TestPreviewExport(unittest.TestCase):
@@ -444,11 +399,11 @@ class TestBlenderSurfaceAndSeams(unittest.TestCase):
         bpy.data.images.remove(img)
         return results
 
-    def test_full_length_bias_preserves_hue_and_changes_smoothly(self):
-        """One gain across every channel and no short transition anywhere on the hull."""
+    def test_zone_gains_preserve_exact_hue_ratio_in_blender(self):
+        """Point 1: colour() multiplies R, G, B identically across stern, mid, and bow."""
         import paint_stack as PS
         bpy = self.bpy
-        base_rgb = (.012, .018, .030)
+        base_rgb = (0.20, 0.30, 0.50)
         for fac, ship_file, cell, zone in (
             ('eclipse', 'deathless_E12.json', 'E12', 'shade'),
             ('chorus', 'chorus_C13.json', 'C13', 'carapace'),
@@ -465,28 +420,32 @@ class TestBlenderSurfaceAndSeams(unittest.TestCase):
                 nt.nodes.new('ShaderNodeOutputMaterial')
                 masks = PS.new_image('m', 4, colour=False)
                 c = PS.Ctx(nt, masks, S.SCALE)
+                val_node = nt.nodes.new('ShaderNodeValue')
+                val_node.outputs[0].default_value = 0.5
+                c.plate_rand = val_node.outputs[0]
                 rgb_in = nt.nodes.new('ShaderNodeRGB')
                 rgb_in.outputs[0].default_value = (*base_rgb, 1.0)
                 col_out = cp.colour(c, S, zone, 'H', rgb_in.outputs[0])
-                xs = [-.45, -.25, -.15, 0.0, .07, .18, .45]
-                samples = self._eval_socket_at_points(m, col_out, [(x, 0, 0) for x in xs], rgb=True)
-                bias = S.CONTRAST_PILOT['albedo_bias']
-                for x, (r, g, b) in zip(xs, samples):
-                    t = x + .5
-                    expected = 1 + bias * (2 * t * t * (3 - 2 * t) - 1)
+                samples = self._eval_socket_at_points(
+                    m, col_out, [(-0.40, 0.0, 0.0), (0.0, 0.0, 0.0), (0.40, 0.0, 0.0)], rgb=True
+                )
+                gains = S.CONTRAST_PILOT['gains']
+                for (r, g, b), expected_g in zip(samples, gains):
                     self.assertAlmostEqual(r / g, base_rgb[0] / base_rgb[1], places=3, msg=f'{fac} R/G hue shifted')
                     self.assertAlmostEqual(b / g, base_rgb[2] / base_rgb[1], places=3, msg=f'{fac} B/G hue shifted')
-                    self.assertAlmostEqual(g / base_rgb[1], expected, places=3, msg=f'{fac} gain mismatch')
+                    self.assertAlmostEqual(g / base_rgb[1], expected_g, places=3, msg=f'{fac} gain mismatch')
 
     def test_glasswright_and_chorus_keep_no_wear_finish(self):
         """R523: Glasswright and Chorus keep zero metal wear and no shared metal keys."""
         for fac in ('ithar', 'chorus'):
             profile = load_stack(fac).CONTRAST_PILOT
-            for key in ('wear_boost', 'edge_glint', 'exposed_metal', 'seam_lip_glint'):
+            for key in ('wear_boost', 'edge_glint', 'plate_metal', 'seam_lip_glint'):
                 self.assertEqual(profile.get(key, 0.0), 0.0, f'{fac}: unexpected {key} in CONTRAST_PILOT')
 
     def test_directorate_metallic_stays_inside_ships_md_ranges(self):
         """Point 3a: satin .10-.16 and bare titanium .85-.92 must never be exceeded."""
+        import paint_stack as PS
+        bpy = self.bpy
         H = load_stack('hegemony')
         bounds = {
             'hgrey': (0.10, 0.16),
@@ -497,9 +456,28 @@ class TestBlenderSurfaceAndSeams(unittest.TestCase):
             cp.prepare(H, 'H10')
             for zone, (lo, hi) in bounds.items():
                 base_m = H.ZONES[zone]['metal']
-                self.assertGreaterEqual(base_m, lo)
-                self.assertLessEqual(base_m, hi)
-                self.assertEqual(H.CONTRAST_PILOT.get('exposed_metal', 0.0), 0.0)
+                for pr_val in (0.0, 0.5, 1.0):
+                    bpy.ops.wm.read_factory_settings(use_empty=True)
+                    m = bpy.data.materials.new(f'ps_{zone}_H')
+                    m.use_nodes = True
+                    nt = m.node_tree
+                    nt.nodes.clear()
+                    nt.nodes.new('ShaderNodeOutputMaterial')
+                    masks = PS.new_image('m', 4, colour=False)
+                    c = PS.Ctx(nt, masks, H.SCALE)
+                    val_node = nt.nodes.new('ShaderNodeValue')
+                    val_node.outputs[0].default_value = pr_val
+                    c.plate_rand = val_node.outputs[0]
+                    _, metal_sock = cp.surface(c, H, zone, 'H', 0.35, base_m)
+                    val = self._eval_socket_at_points(m, metal_sock, [(0.0, 0.0, 0.0)])[0]
+                    self.assertGreaterEqual(
+                        val, lo - 1e-4,
+                        f'hegemony {zone} (base {base_m}) plate_rand={pr_val}: metal={val:.4f} < {lo}',
+                    )
+                    self.assertLessEqual(
+                        val, hi + 1e-4,
+                        f'hegemony {zone} (base {base_m}) plate_rand={pr_val}: metal={val:.4f} > {hi}',
+                    )
 
     def test_other_metal_stacks_stay_inside_pbr_split(self):
         """Point 3a: eclipse, hullbreakers, and voidsworn also keep their two-sided PBR bands."""
@@ -525,7 +503,7 @@ class TestBlenderSurfaceAndSeams(unittest.TestCase):
                 for zone, (lo, hi) in zone_bounds.items():
                     base_m = S.ZONES[zone]['metal']
                     group = 'H' if zone in S.CONTRAST_PILOT['armour'] else 'P'
-                    for ao_value in (0.35, 0.65, 1.0):
+                    for pr_val in (0.0, 0.5, 1.0):
                         bpy.ops.wm.read_factory_settings(use_empty=True)
                         m = bpy.data.materials.new(f'ps_{zone}_{group}')
                         m.use_nodes = True
@@ -535,17 +513,17 @@ class TestBlenderSurfaceAndSeams(unittest.TestCase):
                         masks = PS.new_image('m', 4, colour=False)
                         c = PS.Ctx(nt, masks, S.SCALE)
                         val_node = nt.nodes.new('ShaderNodeValue')
-                        val_node.outputs[0].default_value = ao_value
-                        c.ao = c.aol = val_node.outputs[0]
+                        val_node.outputs[0].default_value = pr_val
+                        c.plate_rand = val_node.outputs[0]
                         _, metal_sock = cp.surface(c, S, zone, group, 0.35, base_m)
                         val = self._eval_socket_at_points(m, metal_sock, [(0.0, 0.0, 0.0)])[0]
                         self.assertGreaterEqual(
                             val, lo - 1e-4,
-                            f'{fac} {zone} (base {base_m}) ao={ao_value}: metal={val:.4f} < {lo}',
+                            f'{fac} {zone} (base {base_m}) pr={pr_val}: metal={val:.4f} < {lo}',
                         )
                         self.assertLessEqual(
                             val, hi + 1e-4,
-                            f'{fac} {zone} (base {base_m}) ao={ao_value}: metal={val:.4f} > {hi}',
+                            f'{fac} {zone} (base {base_m}) pr={pr_val}: metal={val:.4f} > {hi}',
                         )
 
     def test_hegemony_seam_lip_zero_inside_structural_band(self):

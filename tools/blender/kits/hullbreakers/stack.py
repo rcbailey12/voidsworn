@@ -33,16 +33,33 @@ from paint_colors import LIGHT_GAIN, battle_lift, lin as _lin
 AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
     # Keep salvaged grey (pale) and violet Eclipse trophy plates out of the value flow.
-    armour=('soot', 'iron', 'rust', 'blood', 'steel'),
-    part_armour=('soot', 'iron', 'rust', 'blood', 'steel', 'slit_frame'),
+    armour=('soot', 'iron', 'rust', 'blood'),
+    part_armour=('soot', 'iron', 'rust', 'blood', 'slit_frame'),
     recess=('soot2', 'dark', 'bell'),
-    albedo_bias=.065, fore_roughness=-.075, exposed_metal=.04,
-    recess_roughness=.15, cavity_ao=.38,
+    shadow=.46,
+    warp=.045,
+    # Gentle neutral prow-to-stern value support preserving brick red, dried blood, soot, and trophy colours.
+    steps=((-.22, -.10), (.12, .26)),
+    gains=(.82, 1.00, 1.22),
+    # Salvaged quilt finish: per-plate value & matte-vs-oily roughness contrast, heavy seams, chipped metal edges.
+    plate_val=.42,
+    module_val=.18,
+    plate_rough=.20,
+    plate_metal=.08,
     metal_bounds={
         'soot': (.02, .10), 'rust': (.02, .10), 'blood': (.02, .10),
         'iron': (.80, .95), 'slit_frame': (.80, .95),
     },
-    edge_glint=.30,
+    seam_relief_boost=1.65,
+    seam_dark_boost=1.10,
+    seam_rough_add=.20,
+    wear_boost=1.68,
+    edge_glint=.68,
+    macro_edge_radius=.0050,
+    macro_edge_gain=22.0,
+    grime_boost=1.34,
+    ao_boost=1.09,
+    recess_rough_add=.16,
 )
 LIFT = battle_lift('corsair')
 

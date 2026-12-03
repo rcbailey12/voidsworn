@@ -51,12 +51,30 @@ AUTHORED_LOOK = True
 CONTRAST_PILOT = dict(
     armour=('shade', 'shade2', 'violet', 'mauve', 'lilac'),
     part_armour=('shade', 'shade2', 'violet', 'mauve', 'lilac'),
-    recess=('dark', 'bell', 'gunv', 'iron', 'steel'),
-    albedo_bias=.09, fore_roughness=-.13, exposed_metal=-.10,
-    recess_roughness=.18, cavity_ao=.40,
+    recess=('dark', 'bell', 'gunv', 'iron'),
+    shadow=.35,
+    # Gentle neutral prow-to-stern value support keeping obsidian-violet palette and >= 0.40 detail floor.
+    steps=((-.24, -.10), (.12, .26)),
+    gains=(.80, 1.02, 1.24),
+    # Monolith slab finish: high slab value & sheen contrast, sharp hairline relief, tight cool violet-metal bevels.
+    plate_val=.60,
+    module_val=.22,
+    plate_rough=.18,
+    plate_metal=.06,
     metal_bounds={z: (.15, .35) for z in ('shade', 'shade2', 'violet', 'mauve', 'lilac')},
-    seam_lip_glint=.12, seam_lip_rough=.05, seam_lip_height=.10,
-    edge_glint=.24,
+    seam_relief_boost=1.65,
+    seam_dark_boost=1.04,
+    seam_rough_add=.20,
+    seam_lip_glint=.22,
+    seam_lip_rough=.10,
+    seam_lip_height=.16,
+    wear_boost=1.45,
+    edge_glint=.50,
+    macro_edge_radius=.0028,
+    macro_edge_gain=22.0,
+    grime_boost=1.0,
+    ao_boost=1.18,
+    recess_rough_add=.18,
 )
 GAME_LIFT = battle_lift()
 LIFT = 1.0 if AUTHORED_LOOK else GAME_LIFT

@@ -1604,9 +1604,10 @@ func _debris(ps: Array) -> void:
 	var hot := ShaderMaterial.new()
 	hot.shader = metal.shader
 	hot.set_shader_parameter("hot", 1.0)
+	var sun := LOOK.sun_direction()
 	for wm in [metal, hot]:
 		(wm as ShaderMaterial).set_shader_parameter("tumble_k", TUMBLE_K if tumble_mode == "cap" else 1000.0)
-		(wm as ShaderMaterial).set_shader_parameter("sun_v", W.SUN)
+		(wm as ShaderMaterial).set_shader_parameter("sun_v", sun)
 		(wm as ShaderMaterial).set_shader_parameter("detail_k", 0.0 if low else 1.0)
 	var hot_materials := {}
 	for mk in shard_meshes.size():

@@ -36,7 +36,7 @@ func _ready() -> void:
 func configure() -> void:
 	_cfg = LOOK.rim_of()
 	light_color = _cfg.get("color", Color(0.85, 0.9, 1.0))
-	light_energy = float(_cfg.get("energy", 0.35))
+	light_energy = float(_cfg.get("energy", 0.35)) * (float(_cfg.get("soft_energy", 1.0)) if soft else 1.0)
 	light_specular = float(_cfg.get("spec", 8.0)) * (float(_cfg.get("soft", 0.25)) if soft else 1.0)
 	light_cull_mask = LOOK.RIM_SOFT_LAYER if soft else LOOK.RIM_LAYER
 	shadow_enabled = false
@@ -75,7 +75,7 @@ func _mark(n) -> void:
 	if STAGE_IN.visible_layers(g) & (LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER):
 		return
 	if _is_hull(g):
-		if _has_mark(g, "look_rim_none"):   # issue 1315: a faction with READ rim_light 0 (the Glasswrights) takes no rim light
+		if _has_mark(g, "look_rim_none"):   # issue 1315: legacy Glasswright lighting does not take either rim
 			return
 		if _is_soft(g):      # issue 601: a stack-painted hull joins the soft rim light's layer instead
 			STAGE_IN.add_visible_layer(g, LOOK.RIM_SOFT_LAYER)

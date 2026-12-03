@@ -1,431 +1,331 @@
-"""Bake at 1024 and render the contrast direction sheets using Cycles CPU only."""
-
+"""Directional-light Cycles proxy from unchanged installed hulls (not Godot Forward+)."""
 import argparse
+from datetime import datetime, timezone
+import hashlib
+import subprocess
+
+import bpy
 import json
 import math
-import os
 from pathlib import Path
-import re
-import subprocess
 import sys
-import tempfile
+import numpy as np
+from mathutils import Vector
+from bpy_extras.object_utils import world_to_camera_view
 
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from review import CLOUD, PILOTS, ROOT, SIDES, SUNS, close_size, cloud_sheets  # noqa: E402
-from picture_provenance import open_picture, revision, stamp_file  # noqa: E402
+PILOTS = {
+    'V16_37': (17.3, 1.45, .5, 1.08, .72, .62, 1.6),
+    'H10_23': (20., .4, .5, 1.02, .8, .60, 1.35),
+    'D21_23': (17.3, 2.2, .5, 1.12, .84, .62, 1.45),
+    'C14s_23': (15., 1.25, .5, 1.08, .8, .62, 1.3),
+    'I15_11': (17.3, .4, .3, 1.02, .65, .45, 1.),
+    'B20_11': (15., 1.9, .5, 1., .72, .62, 1.25),
+}
+MAIN_AO = {'V16_37': .50, 'H10_23': .55, 'D21_23': .40, 'C14s_23': .45, 'I15_11': .20, 'B20_11': .35}
+# Godot XYZ -> Blender x, -z, y. The moved sun rotates 90 degrees around +Y in Godot.
+def gd(xyz):
+    x,y,z = xyz
+    return Vector((x,-z,y)).normalized()
 
+def directions(xyz):
+    x,y,z = xyz
+    return gd(xyz), gd((-z,y,x))
 
-LIMITS = dict(bow_over_mid=25, armour_over_recess=30, mean_shift=10)
-LUMA = (.2126, .7152, .0722)
-
-
-def value_blocks(control, option, opaque, regions):
-    """Measure display luma using the same, colour-independent regions for both paints."""
-    import numpy as np
-    paint, ao, key_facing = regions[..., :3].transpose(2, 0, 1)
-    station = ship_station(opaque)
-    masks = dict(
-        ship=opaque,
-        stern=opaque & (station < 1 / 3),
-        mid=opaque & (station >= 1 / 3) & (station < 2 / 3),
-        bow=opaque & (station >= 2 / 3),
-        armour=opaque & (paint >= 250) & (ao >= 230) & (key_facing >= 166),
-        # A sheltered chamfer can still face the key. Count the shadow side of
-        # those pockets, not their illuminated shoulders.
-        recess=opaque & (paint >= 250) & (ao <= 166) & (key_facing <= 140),
-    )
-    values = {}
-    for side, rgb in [('control', control), ('contrast_a', option)]:
-        luma = rgb[..., :3] @ np.array(LUMA, dtype=np.float32)
-        values[side] = {}
-        for block, mask in masks.items():
-            if mask.sum() < 8:
-                raise ValueError(f'Camera 170: fewer than eight {block} pixels')
-            values[side][block] = float(luma[mask].mean())
-    a, c = values['contrast_a'], values['control']
-    values['bow_over_mid'] = a['bow'] - a['mid']
-    values['armour_over_recess'] = a['armour'] - a['recess']
-    values['mean_shift'] = a['ship'] - c['ship']
-    values['pixels'] = {block: int(mask.sum()) for block, mask in masks.items()}
-    return values
-
-
-def ship_station(opaque):
-    import numpy as np
-    _, x = np.nonzero(opaque)
-    return (np.arange(opaque.shape[1]) - x.min()) / max(1, x.max() - x.min())
-
-
-def measure_diffs(frames, pilots):
-    """Measure the same frames that go on the sheets, never a baked colour atlas."""
-    import numpy as np
-    from PIL import Image
-
-    summary = {}
-    for code in pilots:
-        rows, key_frames = {}, {}
-        for sun in SUNS:
-            rows[sun] = {}
-            for view in ('170', '26'):
-                imgs = {side: np.asarray(open_picture(frames / code / side / sun / f'{view}.png').convert('RGBA'),
-                                         dtype=np.float32) for side in SIDES}
-                control, option = imgs['control'], imgs['contrast_a']
-                opaque = (control[..., 3] >= 250) & (option[..., 3] >= 250)
-                if not opaque.any():
-                    raise ValueError(f'{code} {sun} camera {view}: no shared opaque ship pixels')
-                d = np.abs(option[opaque, :3] - control[opaque, :3])
-                row = rows[sun][view] = dict(mean_abs=round(float(d.mean()), 2), ship_px=int(opaque.sum()))
-                if view == '26':
-                    bow = opaque & (ship_station(opaque) >= 2 / 3)
-                    row['bow_near_white'] = int((option[bow, :3].min(axis=1) >= 250).sum())
-                    row['bow_peak_luma'] = round(float((option[bow, :3] @ LUMA).max()), 2)
-                    continue
-
-                with Image.open(frames / code / 'control' / sun / 'regions.png') as im:
-                    regions = np.asarray(im)
-                    blocks = value_blocks(control, option, opaque, regions)
-                row['value_blocks'] = blocks
-                key_frames[sun] = option, opaque, regions[..., 2]
-                row['pass'] = (
-                    (sun != 'bench' or blocks['bow_over_mid'] >= LIMITS['bow_over_mid'])
-                    and blocks['armour_over_recess'] >= LIMITS['armour_over_recess']
-                    and abs(blocks['mean_shift']) <= LIMITS['mean_shift']
-                )
-                print(f'{code} {sun}: bow/mid/stern/armour/recess='
-                      + '/'.join(f'{blocks["contrast_a"][name]:.2f}'
-                                 for name in ('bow', 'mid', 'stern', 'armour', 'recess'))
-                      + f', bow-mid={blocks["bow_over_mid"]:+.2f}, armour-recess={blocks["armour_over_recess"]:+.2f}, '
-                      f'A-Control shift={blocks["mean_shift"]:+.2f}, RGB delta={row["mean_abs"]:.2f}, '
-                      + ('PASS' if row['pass'] else 'FAIL'), flush=True)
-
-        a, a_mask, a_incidence = key_frames['bench']
-        b, b_mask, b_incidence = key_frames['moved']
-        shared = a_mask & b_mask
-        change = (b[shared, :3] - a[shared, :3]) @ LUMA
-        incidence = b_incidence[shared].astype(float) - a_incidence[shared]
-        gains, losses = change[incidence >= 40], change[incidence <= -40]
-        response = dict(
-            mean_abs=round(float(np.abs(change).mean()), 2),
-            toward_key=round(float(gains.mean()), 2) if gains.size else None,
-            away_from_key=round(float(losses.mean()), 2) if losses.size else None,
-            gained_pixels=int(gains.size), lost_pixels=int(losses.size),
-        )
-        response['pass'] = bool(min(gains.size, losses.size) >= 8 and gains.mean() > 0 and losses.mean() < 0)
-        rows['response'] = response
-        summary[code] = rows
-        print(f'{code} key move: {response}, camera 26 bow peak / near white: '
-              + ', '.join(f'{sun} {rows[sun]["26"]["bow_peak_luma"]}/{rows[sun]["26"]["bow_near_white"]}'
-                          for sun in SUNS), flush=True)
-    return summary
-
-
-def child(work, frames, config):
-    import bpy
-    import runpy
-
-    def cpu(scene):
-        scene.cycles.device = 'CPU'
-        return 'CPU'
-
-    r209 = ROOT / 'tools' / 'blender' / 'r209'
-    sys.path.insert(0, str(r209))
-    import cycles_devices
-    cycles_devices.configure_cycles_device = cpu
-    if 'paint_stack' in sys.modules:
-        # The stack imports this function by name, so an in-process caller may
-        # already have the original device selector cached.
-        sys.modules['paint_stack'].configure_cycles_device = cpu
-    sys.argv = [str(r209 / 'bake_sheet.py'), '--', str(work), 'none', 'none', config['cell'], '1024', '8']
-    runpy.run_path(sys.argv[0], run_name='__main__')
-    result = json.loads((work / (config['cell'] + '.json')).read_text())
-    want = os.environ['R209_PAINT_VARIANT']
-    if (result['paint'].get('paint_variant', '') != want or result['paint']['device'] != 'CPU'
-            or (result['res'], result['parts_res']) != (1024, 1024)):
-        raise RuntimeError(f'Bake report mismatch: paint={result["paint"].get("paint_variant")!r}, '
-                           f'device={result["paint"]["device"]}, size={result["res"]}/{result["parts_res"]}; '
-                           f'expected {want!r}, CPU, 1024/1024')
-    if os.environ.get('R209_CHECK_DETAIL') == '1':
-        import detail_check
-        rc = detail_check.main(str(work), config['cell'], os.environ['R209_SHIP'])
-        if rc != 0:
-            raise RuntimeError(f'{config["cell"]} {want or "control"} failed detail_check')
-    render_views(frames, config['cell'], want)
-
-
-def render_views(frames, cell, side):
-    import bpy
-    from bpy_extras.object_utils import world_to_camera_view
-    from mathutils import Vector
-
-    sc = bpy.context.scene
-    sun_code = (ROOT / 'godot' / 'render' / 'look.gd').read_text(encoding='utf-8')
-    cam_code = (ROOT / 'godot' / 'render' / 'camera_rig.gd').read_text(encoding='utf-8')
-    bench_code = (ROOT / 'godot' / 'bench' / 'look_bench.gd').read_text(encoding='utf-8')
-    fov = float(re.search(r'^\s*fov = ([\d.]+)', cam_code, re.M)[1])
-    beta = float(re.search(r'^\s*cam.b = ([\d.]+)', bench_code, re.M)[1])
-    key = float(re.search(r'const KEY_ENERGY := ([\d.]+)', sun_code)[1])
-    ambient = float(re.search(r'"ambient": ([\d.]+)', sun_code)[1]) * key
-    sc.render.engine = 'CYCLES'
-    sc.cycles.device = 'CPU'
-    sc.cycles.samples = 24
-    sc.cycles.use_denoising = True
-    # The fleet bench has a key, a fill and ambient/sky lighting. It does not
-    # bounce freshly lit armour into its own recesses as a Cycles path would.
-    sc.cycles.diffuse_bounces = 0
-    sc.cycles.glossy_bounces = 1
-    sc.render.image_settings.file_format = 'PNG'
-    sc.render.image_settings.color_mode = 'RGBA'
-    sc.render.film_transparent = True
-    sc.render.resolution_percentage = 100
-    sc.view_settings.view_transform = 'AgX'
-    sc.view_settings.exposure = 0
-
-    world = bpy.data.worlds.new('Battle light approximation')
-    world.use_nodes = True
-    sc.world = world
-    background = world.node_tree.nodes.get('Background')
-    background.inputs['Color'].default_value = (.86, .90, 1.0, 1.0)
-    background.inputs['Strength'].default_value = ambient
-    for name, energy in (('KEY', key), ('FILL', key * .25)):
-        x, y, z = map(float, re.search(rf'{name}_DIR := Vector3\(([^)]+)\)', sun_code)[1].split(','))
-        rgb = tuple(map(float, re.search(rf'{name}_COL := Color\(([^)]+)\)', sun_code)[1].split(',')))
-        lamp = bpy.data.lights.new(name, 'SUN')
-        lamp.energy, lamp.color = energy, rgb
-        obj = bpy.data.objects.new(name, lamp)
-        sc.collection.objects.link(obj)
-        obj.rotation_euler = Vector((x, -z, y)).to_track_quat('-Z', 'Y').to_euler()
-        if name == 'KEY':
-            key_object = obj
-            key_ray = Vector((x, -z, y)).normalized()
-    # Cool soft backlight, following the camera as in look_rim.gd. Cycles uses its
-    # own light units and BRDF. Pearl is excluded from the rim in the real bench.
-    recipe = Path(os.environ['R209_SHIP']).stem
-    faction = recipe.split('_', 1)[0]
-    rim_object = None
-    if faction != 'ithar':
-        from mathutils import Quaternion
-        rim = bpy.data.lights.new('Soft rim', 'SUN')
-        rim.energy = float(re.search(r'const RIM := \{"energy": ([\d.]+)', sun_code)[1])
-        rim.color = (.85, .90, 1.0)
-        rim.angle = math.radians(8)
-        rim_object = bpy.data.objects.new(rim.name, rim)
-        sc.collection.objects.link(rim_object)
-        rim_angle = math.radians(float(re.search(r'const RIM := .*?"alpha": ([\d.]+)', sun_code)[1]))
-
-    # Cycles textured() connects ORM roughness and metal, but has no AO input.
-    # Approximate the bench's direct-light AO by weighting only the reflected
-    # lobe with the exported AO map. Leave the original emission untouched.
-    read = re.search(rf'"{faction}": \{{([^}}]+)\}}', sun_code)[1]
-    ao_light = float(re.search(r'"ao_light": ([\d.]+)', read)[1])
-    apply_atlas_ao(bpy, cell, ao_light)
-
-    # The stage 5 ship has unit length, +X bow and +Z up. Match the bench's level-zero facing.
-    corners = [o.matrix_world @ Vector(p) for o in sc.objects if o.type == 'MESH' and o.get('role') != 'interior'
-               for p in o.bound_box]
-    bounds = [(min(p[i] for p in corners), max(p[i] for p in corners)) for i in range(3)]
-    center = Vector(tuple((lo + hi) / 2 for lo, hi in bounds))
-    world_per_unit = sc['r209_length_world'] / (bounds[0][1] - bounds[0][0])
-    camera = bpy.data.cameras.new('Review camera')
-    camera.sensor_fit = 'VERTICAL'
-    camera.angle_y = math.radians(fov)
-    camera.clip_start = .01
-    camera.clip_end = 100
-    obj = bpy.data.objects.new('Review camera', camera)
-    sc.collection.objects.link(obj)
-    sc.camera = obj
-    frames.mkdir(parents=True, exist_ok=True)
-    for view in ('170', '26', 'hero'):
-        if view == 'hero':
-            offset = Vector((.66, -1.18, .59))
-            width, height = 1024, 640
+def set_value(nt, sock, expr):
+    if not isinstance(expr, tuple):
+        if isinstance(expr, bpy.types.NodeSocket):
+            nt.links.new(expr, sock)
         else:
-            offset = Vector((0, -math.sin(beta), math.cos(beta))) * (int(view) / world_per_unit)
-            width, height = 1920, 1080
-        obj.location = center + offset
-        camera_rotation = (-offset).to_track_quat('-Z', 'Y')
-        obj.rotation_euler = camera_rotation.to_euler()
-        if rim_object is not None:
-            right = camera_rotation @ Vector((1, 0, 0))
-            rim_ray = Quaternion(right, rim_angle) @ offset.normalized()
-            rim_object.rotation_euler = rim_ray.to_track_quat('-Z', 'Y').to_euler()
-        sc.render.resolution_x, sc.render.resolution_y = width, height
-        sc.render.use_border = True
-        sc.render.use_crop_to_border = True
-        if view == 'hero':
-            bpy.context.view_layer.update()
-            footprint = [world_to_camera_view(sc, obj, point) for point in corners]
-            sc.render.border_min_x = max(0, min(p.x for p in footprint) - .035)
-            sc.render.border_max_x = min(1, max(p.x for p in footprint) + .035)
-            sc.render.border_min_y = max(0, min(p.y for p in footprint) - .045)
-            sc.render.border_max_y = min(1, max(p.y for p in footprint) + .045)
-        else:
-            # A centre crop of the 1920x1080 bench equivalent, not a reframe or a scale.
-            cell_x, cell_y = (400, 240) if view == '170' else close_size(sc['r209_length_world'], fov)
-            sc.render.border_min_x, sc.render.border_max_x = (width - cell_x) / (2 * width), (width + cell_x) / (2 * width)
-            sc.render.border_min_y, sc.render.border_max_y = (height - cell_y) / (2 * height), (height + cell_y) / (2 * height)
-        for sun in (('bench',) if view == 'hero' else SUNS):
-            # Mirror only the axial component. Elevation, key energy, fill,
-            # rim, camera and the baked atlases are all identical.
-            ray = key_ray.copy()
-            if sun == 'moved':
-                ray.x *= -1
-            key_object.rotation_euler = ray.to_track_quat('-Z', 'Y').to_euler()
-            folder = frames / sun
-            folder.mkdir(exist_ok=True)
-            path = folder / f'{view}.png'
-            sc.render.filepath = str(path)
-            bpy.ops.render.render(write_still=True)
-            stamp_file(path, CLOUD, repo=ROOT, new_render=True)
-            if view == '170' and side == 'control':
-                render_regions(sc, cell, -ray, folder / 'regions.png')
+            sock.default_value = expr
+        return
+    op, a, b = expr
+    n = nt.nodes.new('ShaderNodeMath')
+    n.operation = op
+    set_value(nt, n.inputs[0], a)
+    set_value(nt, n.inputs[1], b)
+    nt.links.new(n.outputs[0], sock)
 
+def world(scene, key, ambient):
+    # The world lobe approximates world_sky.gd. Diffuse ambient is even while glossy
+    # reflections see the coloured hemisphere and key lobe. No grade/bloom proxy.
+    w = bpy.data.worlds.new('Look sky proxy')
+    w.use_nodes = True
+    scene.world = w
+    nt = w.node_tree
+    n, links = nt.nodes, nt.links
+    ambient_bg = n['Background']
+    ambient_bg.inputs[0].default_value = (.86,.9,1.,1.)
+    ambient_bg.inputs[1].default_value = ambient
+    tc = n.new('ShaderNodeTexCoord')
+    dot = n.new('ShaderNodeVectorMath'); dot.operation = 'DOT_PRODUCT'
+    links.new(tc.outputs['Normal'], dot.inputs[0])
+    dot.inputs[1].default_value = -key
+    d = dot.outputs['Value']
+    lobe = n.new('ShaderNodeMath'); lobe.operation = 'POWER'
+    set_value(nt, lobe.inputs[0], ('MAXIMUM',d,0.)); lobe.inputs[1].default_value = 24
+    ramp = n.new('ShaderNodeValToRGB')
+    ramp.color_ramp.elements[0].position = 0.
+    ramp.color_ramp.elements[0].color = (.025,.036,.05,1.)
+    ramp.color_ramp.elements[1].position = 1.
+    ramp.color_ramp.elements[1].color = (.12,.10,.075,1.)
+    set_value(nt, ramp.inputs[0], ('MULTIPLY_ADD', d, .5))
+    ramp.inputs[0].links[0].from_node.inputs[2].default_value = .5
+    add = n.new('ShaderNodeMixRGB'); add.blend_type = 'ADD'
+    links.new(lobe.outputs[0],add.inputs[0])
+    links.new(ramp.outputs[0],add.inputs[1])
+    add.inputs[2].default_value = (.86,.83,.78,1.)
+    spec_bg = n.new('ShaderNodeBackground')
+    links.new(add.outputs[0], spec_bg.inputs[0])
+    spec_bg.inputs[1].default_value = 1.
+    lp=n.new('ShaderNodeLightPath')
+    mix=n.new('ShaderNodeMixShader')
+    links.new(lp.outputs['Is Glossy Ray'],mix.inputs[0])
+    links.new(ambient_bg.outputs[0],mix.inputs[1])
+    links.new(spec_bg.outputs[0],mix.inputs[2])
+    links.new(mix.outputs[0],nt.nodes['World Output'].inputs[0])
 
-def apply_atlas_ao(bpy, cell, fallback):
-    for group in ('hull', 'parts'):
-        mat = bpy.data.materials[f'{cell}_{group}_mat']
-        nt = mat.node_tree
-        ao_light = mat.get('ao_light', fallback)
-        orm = next(n for n in nt.nodes if n.type == 'TEX_IMAGE' and n.image.name.endswith('_orm'))
-        separate = nt.nodes.new('ShaderNodeSeparateColor')
-        nt.links.new(orm.outputs['Color'], separate.inputs[0])
-        weight = nt.nodes.new('ShaderNodeMath')
-        weight.operation = 'MULTIPLY_ADD'
-        nt.links.new(separate.outputs[0], weight.inputs[0])
-        weight.inputs[1].default_value = ao_light
-        weight.inputs[2].default_value = 1.0 - ao_light
-        out = next(n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL' and n.is_active_output)
-        bs = nt.nodes.get('Principled BSDF')
-        # A dark closure makes this a lighting multiplier, not transparency.
-        black = nt.nodes.new('ShaderNodeBsdfDiffuse')
-        black.inputs['Color'].default_value = (0, 0, 0, 1)
-        mix = nt.nodes.new('ShaderNodeMixShader')
-        nt.links.new(weight.outputs[0], mix.inputs[0])
-        nt.links.new(black.outputs[0], mix.inputs[1])
-        nt.links.new(bs.outputs[0], mix.inputs[2])
-        reflected = mix.outputs[0]
-        emission = bs.inputs['Emission Color']
-        if emission.is_linked:
-            glow = nt.nodes.new('ShaderNodeEmission')
-            nt.links.new(emission.links[0].from_socket, glow.inputs['Color'])
-            glow.inputs['Strength'].default_value = bs.inputs['Emission Strength'].default_value
-            bs.inputs['Emission Strength'].default_value = 0.0
-            add = nt.nodes.new('ShaderNodeAddShader')
-            nt.links.new(reflected, add.inputs[0])
-            nt.links.new(glow.outputs[0], add.inputs[1])
-            reflected = add.outputs[0]
-        nt.links.new(reflected, out.inputs['Surface'])
+def light(scene, name, direction, energy, rgb, spec=1., diffuse=1., shadows=True):
+    data = bpy.data.lights.new(name, 'SUN')
+    data.energy = energy
+    data.color = rgb
+    data.angle = math.radians(.9)
+    data.use_shadow = shadows
+    data.diffuse_factor = diffuse
+    data.specular_factor = spec
+    obj = bpy.data.objects.new(name, data)
+    scene.collection.objects.link(obj)
+    obj.rotation_euler = direction.to_track_quat('Z','Y').to_euler()
+    return obj
 
+def setup(code, assets, samples, threads):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene=bpy.context.scene
+    bpy.ops.import_scene.gltf(filepath=str(assets / (code + '.glb')), import_pack_images=False)
+    hulls = [o for o in scene.objects if o.type == 'MESH']
+    points = [o.matrix_world @ Vector(x) for o in hulls for x in o.bound_box]
+    lo, hi = [Vector(f(p[i] for p in points) for i in range(3)) for f in (min,max)]
+    k = PILOTS[code][0] / (hi.x-lo.x)
+    center = (lo + hi)/2
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in hulls:
+        pose = o.matrix_world.copy()
+        o.parent = None
+        o.matrix_world = pose
+        o.scale *= k
+        o.location = (o.location-center)*k
+    scene.render.engine='CYCLES'
+    scene.cycles.device='CPU'
+    scene.cycles.samples=samples
+    scene.cycles.use_denoising=False
+    scene.cycles.max_bounces=2
+    scene.cycles.diffuse_bounces=0
+    scene.cycles.glossy_bounces=1
+    scene.render.threads_mode='FIXED'
+    scene.render.threads=threads
+    scene.render.resolution_x=1920
+    scene.render.resolution_y=1080
+    scene.render.resolution_percentage=100
+    scene.render.use_border=True
+    scene.render.use_crop_to_border=True
+    scene.render.film_transparent=True
+    scene.render.image_settings.file_format='PNG'
+    scene.render.image_settings.color_mode='RGBA'
+    scene.view_settings.view_transform='AgX'
+    cam=bpy.data.objects.new('Battle camera',bpy.data.cameras.new('Camera'))
+    cam.data.sensor_fit='VERTICAL'
+    cam.data.angle_y=math.pi/4
+    scene.collection.objects.link(cam)
+    scene.camera=cam
+    aim=gd((0,math.cos(.98),math.sin(.98)))
+    cam.rotation_euler=(-aim).to_track_quat('-Z','Y').to_euler()
+    return scene, cam, aim, hulls
 
-def render_regions(scene, cell, to_key, path):
-    """Data render of exterior atlas coverage, baked AO and unbumped key incidence."""
-    materials = {mat for obj in scene.objects if obj.type == 'MESH' for mat in obj.data.materials
-                 if mat and mat.use_nodes}
-    outputs = []
-    for mat in materials:
-        nt = mat.node_tree
-        out = next(node for node in nt.nodes if node.type == 'OUTPUT_MATERIAL' and node.is_active_output)
-        old = out.inputs['Surface'].links[0].from_socket
-        nodes = []
+def materials(code, hulls, tuned, profile):
+    # Separate per render to ensure no material settings accumulate.
+    saved = []
+    length, legacy_lift, legacy_spec, gain, spec_gain, ao_floor, emit = PILOTS[code]
+    gain, spec_gain, ao_floor = profile.get('read', {}).get(code, [gain, spec_gain, ao_floor])
+    replacements = {}
+    for obj in hulls:
+        for slot in obj.material_slots:
+            source = slot.material
+            if source is None or not source.use_nodes:
+                continue
+            saved.append((slot,source))
+            if source in replacements:
+                slot.material = replacements[source]
+                continue
+            m=source.copy(); replacements[source]=m; slot.material=m
+            nt=m.node_tree
+            bs=next((n for n in nt.nodes if n.type=='BSDF_PRINCIPLED'), None)
+            if not bs: continue
+            authored=source.get('authored_look',0)==1
+            ao=next((n.inputs['Occlusion'].links[0].from_socket for n in nt.nodes
+                     if n.type=='GROUP' and n.inputs.get('Occlusion') and n.inputs['Occlusion'].is_linked), None)
+            base=bs.inputs['Base Color']
+            mult=(1. if authored else legacy_lift) * (gain if tuned else 1.)
+            # Approximate baked AO's direct-light response. Indirect self-occlusion is traced.
+            if mult != 1. or ao is not None:
+                mix=nt.nodes.new('ShaderNodeMixRGB'); mix.blend_type='MULTIPLY'
+                mix.inputs[0].default_value=1.
+                if base.is_linked: nt.links.new(base.links[0].from_socket,mix.inputs[1])
+                else: mix.inputs[1].default_value=base.default_value
+                if ao is None:
+                    mix.inputs[2].default_value=(mult,mult,mult,1.)
+                else:
+                    a=float(source.get('ao_light',MAIN_AO[code])) if authored else MAIN_AO[code]
+                    if tuned: a=max(a,ao_floor)
+                    set_value(nt,mix.inputs[2],('ADD',(1-a)*mult,('MULTIPLY',a*mult,ao)))
+                nt.links.new(mix.outputs[0],base)
+            bs.inputs['Specular IOR Level'].default_value=(.5 if authored else legacy_spec) * (spec_gain if tuned else 1.)
+            emission = bs.inputs['Emission Strength']
+            if not emission.is_linked:
+                m_emit = emit * (.15 if not authored and code=='I15_11' else 1.)
+                emission.default_value *= m_emit
+                if tuned and authored and code=='I15_11':
+                    emission.default_value=min(emission.default_value,profile.get('pearl_cap',100))
+                if tuned and source.name.startswith('chorus_light_membrane'):
+                    emission.default_value*=profile.get('membrane_scale',1)
+            if code in ('I15_11','B20_11','D21_23'):
+                bs.inputs['Coat Weight'].default_value={'I15_11':.60,'B20_11':.35,'D21_23':.25}[code]
+                bs.inputs['Coat Roughness'].default_value={'I15_11':.08,'B20_11':.35,'D21_23':.20}[code]
+                if tuned and code == 'I15_11':
+                    coat, blur = profile['pearl_coat']
+                    metallic = bs.inputs['Metallic']
+                    if metallic.is_linked:
+                        set_value(nt, metallic, ('MULTIPLY', metallic.links[0].from_socket, profile['pearl_metal']))
+                    else:
+                        metallic.default_value *= profile['pearl_metal']
+                    bs.inputs['Coat Weight'].default_value = coat
+                    bs.inputs['Coat Roughness'].default_value = blur
+    return saved, replacements
 
-        def add(kind):
-            node = nt.nodes.new(kind)
-            nodes.append(node)
-            return node
+def crop(scene, cam, hulls, radius, aim):
+    cam.location=aim*radius
+    bpy.context.view_layer.update()
+    p=[world_to_camera_view(scene,cam,o.matrix_world@Vector(p)) for o in hulls for p in o.bound_box]
+    w,h=1920,1080
+    # Snap bounds to whole pixels, hold the same padded viewport for both keys.
+    left=max(0,math.floor(min(q.x for q in p)*w)-12)
+    right=min(w,math.ceil(max(q.x for q in p)*w)+12)
+    bottom=max(0,math.floor(min(q.y for q in p)*h)-12)
+    top=min(h,math.ceil(max(q.y for q in p)*h)+12)
+    scene.render.border_min_x=(left+.001)/w
+    scene.render.border_max_x=(right+.001)/w
+    scene.render.border_min_y=(bottom+.001)/h
+    scene.render.border_max_y=(top+.001)/h
+    return left,right,bottom,top
 
-        emission = add('ShaderNodeEmission')
-        emission.inputs['Color'].default_value = (0, 0, 0, 1)
-        if mat.name in (f'{cell}_hull_mat', f'{cell}_parts_mat'):
-            orm = next(n for n in nt.nodes if n.type == 'TEX_IMAGE' and n.image.name.endswith('_orm'))
-            separate = add('ShaderNodeSeparateColor')
-            nt.links.new(orm.outputs['Color'], separate.inputs[0])
-            geo = add('ShaderNodeNewGeometry')
-            dot = add('ShaderNodeVectorMath')
-            dot.operation = 'DOT_PRODUCT'
-            nt.links.new(geo.outputs['Normal'], dot.inputs[0])
-            dot.inputs[1].default_value = to_key
-            rgb = add('ShaderNodeCombineColor')
-            rgb.inputs[0].default_value = 1
-            nt.links.new(separate.outputs[0], rgb.inputs[1])
-            nt.links.new(dot.outputs['Value'], rgb.inputs[2])
-            nt.links.new(rgb.outputs[0], emission.inputs['Color'])
-        nt.links.new(emission.outputs[0], out.inputs['Surface'])
-        outputs.append((nt, out, old, nodes))
+def masks(scene, cam, rect, keys, length):
+    # Classify by raw geometry and visibility, never by rendered brightness.
+    left,right,bottom,top=rect
+    dims=(top-bottom,right-left)
+    opaque=np.zeros(dims,bool)
+    incidence=np.zeros((len(keys),*dims),np.float32)
+    sun_visible=np.zeros((len(keys),*dims),bool)
+    ao=np.ones(dims,np.float32)
+    graph=bpy.context.evaluated_depsgraph_get()
+    view=cam.matrix_world.to_quaternion()
+    def incident(origin, direction, distance=300):
+        return scene.ray_cast(graph,origin,direction,distance=distance)
+    start=cam.location.copy()
+    tan=math.tan(math.pi/8)
+    hemi=[]
+    for i in range(12):
+        rr=math.sqrt((i+.5)/12)
+        theta=i*2.399963229728653
+        hemi.append((rr*math.cos(theta), rr*math.sin(theta),math.sqrt(1-rr*rr)))
+    for j in range(top-bottom):
+        for i in range(right-left):
+            d=(view@Vector(((left+i+.5-960)/540*tan,(top-j-.5-540)/540*tan,-1))).normalized()
+            hit,p,n,*_=incident(start,d)
+            if not hit: continue
+            if n.dot(d)>0: n.negate()
+            opaque[j,i]=True
+            origin=p+n*.001
+            for ki,k in enumerate(keys):
+                nk=n.dot(k)
+                incidence[ki,j,i]=nk
+                sun_visible[ki,j,i]=nk>0 and not incident(origin,k)[0]
+            axis=n.cross(Vector((0,0,1)) if abs(n.z)<.95 else Vector((1,0,0))).normalized()
+            other=n.cross(axis)
+            ao[j,i]=sum(not incident(origin,axis*x+other*y+n*z,length*.09)[0] for x,y,z in hemi)/len(hemi)
+    return dict(opaque=opaque,incidence=incidence,visible=sun_visible,ao=ao)
 
-    import bpy
-    settings = scene.view_settings
-    view, samples, denoise = settings.view_transform, scene.cycles.samples, scene.cycles.use_denoising
-    try:
-        settings.view_transform = 'Raw'
-        scene.cycles.samples = 12
-        scene.cycles.use_denoising = False
-        scene.render.filepath = str(path)
-        bpy.ops.render.render(write_still=True)
-    finally:
-        settings.view_transform = view
-        scene.cycles.samples = samples
-        scene.cycles.use_denoising = denoise
-        for nt, out, old, nodes in outputs:
-            for node in nodes:
-                nt.nodes.remove(node)
-            nt.links.new(old, out.inputs['Surface'])
-
+def run(code, assets, out, profiles, samples, threads):
+    scene,cam,aim,hulls=setup(code, assets, samples, threads)
+    shape={}
+    bothkeys=[sun for p in profiles.values() for sun in directions(p['direction'])]
+    for p in (170,26):
+        shape[p]=crop(scene,cam,hulls,p,aim)
+        if p==170:
+            np.savez_compressed(out/(code+'_masks.npz'),**masks(scene,cam,shape[p],bothkeys,PILOTS[code][0]))
+    for side, profile in profiles.items():
+        saved, changed=materials(code,hulls,side=='after',profile)
+        for az,key in zip(('battle','moved'),directions(profile['direction'])):
+            world(scene,key,profile['ambient'])
+            k=light(scene,'Key',key,profile['key'],(1.,.96,.90),profile['key_spec'])
+            fill=light(scene,'Fill',gd((-.6,.2,-.75)),profile['fill'],(.55,.65,.85),shadows=False)
+            # Camera-following rim. Pearl legacy has no extra rim and the other
+            # authored hulls mostly have soft rim surfaces in the installed cache.
+            rim=None
+            if code!='I15_11' or side=='after':
+                a=math.radians(profile['rim_alpha'])
+                rimdir=Vector((0,math.sin(.98-a),-math.cos(.98-a)))
+                rim=light(scene,'Rim',rimdir,profile['rim_energy'],(.85,.9,1.),
+                          profile['rim_spec']*.25,shadows=False)
+            for radius in (170,26):
+                crop(scene,cam,hulls,radius,aim)
+                scene.render.filepath=str(out/f'{code}_{side}_{az}_{radius}.png')
+                bpy.ops.render.render(write_still=True)
+            for o in (k,fill,rim):
+                if o: bpy.data.objects.remove(o,do_unlink=True)
+        for slot,source in saved: slot.material=source
+        for mat in changed.values(): bpy.data.materials.remove(mat)
+    print('R545 DONE '+code,flush=True)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('blender', help='Blender 4.5 executable with SciPy and Pillow available')
-    parser.add_argument('out', type=Path)
-    parser.add_argument('--draft', action='store_true', help='allow local edit proofs outside the review folder')
+    parser.add_argument('--assets', type=Path, required=True, help='GLBs exported from one installed hull cache')
+    parser.add_argument('--out', type=Path, required=True, help='new output directory')
+    parser.add_argument('--profiles', type=Path, default=Path(__file__).with_name('lighting_profiles.json'))
+    parser.add_argument('--samples', type=int, default=16)
     parser.add_argument('--threads', type=int, default=4)
-    parser.add_argument('--pilot', action='append', choices=PILOTS, help='render only this pilot (repeat for more)')
-    parser.add_argument('--metrics', type=Path, help='optional path to write measured pixel deltas JSON')
-    parser.add_argument('--check-detail', action='store_true', help='run detail_check on every baked variant')
-    args = parser.parse_args()
-    if revision(ROOT)['source_dirty'] and not args.draft:
-        parser.error('render final sheets from the clean reviewed revision, or use --draft for local proof')
-    pilots = tuple(dict.fromkeys(args.pilot or PILOTS))
-    with tempfile.TemporaryDirectory(prefix='r509-cloud-') as temporary:
-        temp = Path(temporary)
-        summary = {}
-        for code in pilots:
-            recipe = PILOTS[code]
-            env = dict(os.environ, R209_SHIP=str(ROOT / 'tools' / 'recipe' / 'ships' / f'{recipe}.json'),
-                       R209_PARTS_RES='1024', PYTHONDONTWRITEBYTECODE='1', CUDA_VISIBLE_DEVICES='-1')
-            if args.check_detail:
-                env['R209_CHECK_DETAIL'] = '1'
-            env.pop('GW_MIX', None)
-            env.pop('R209_TUNE_JSON', None)
-            for side in SIDES:
-                # R526: only the private capture may bake Option A.
-                env['R209_PAINT_VARIANT'] = side
-                path = temp / code / side
-                with tempfile.TemporaryDirectory(prefix='r509-bake-', dir=temp) as work:
-                    env['R209_CONTRAST_PREVIEW_ROOT'] = str(Path(work).resolve())
-                    log = Path(work) / 'cycles.log'
-                    with log.open('wb') as handle:
-                        proc = subprocess.run([args.blender, '-b', '-t', str(args.threads), '--python-exit-code', '1',
-                                               '-P', __file__, '--', '--child', work, str(path)],
-                                              cwd=ROOT, env=env, stdout=handle, stderr=subprocess.STDOUT)
-                    output = log.read_text(encoding='utf-8', errors='replace')
-                    guards = r'out of SVM stack space|failed to compile|shader compil(?:ation|e) (?:failed|error)|error compiling'
-                    if proc.returncode or re.search(guards, output, re.I):
-                        raise RuntimeError(f'{code} {side} render failed\n' + '\n'.join(output.splitlines()[-40:]))
-                print(f'{code} {side}: 1024 Cycles CPU proof rendered', flush=True)
-            summary.update(measure_diffs(temp, (code,)))
-            cloud_sheets(temp, args.out, (code,))
-            if args.metrics:
-                args.metrics.parent.mkdir(parents=True, exist_ok=True)
-                args.metrics.write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8')
-        if any(not result['response']['pass'] or any(not result[sun]['170']['pass'] for sun in SUNS)
-               for result in summary.values()) or any(
-                   summary.get('V16_37', {}).get(sun, {}).get('26', {}).get('bow_near_white', 0) for sun in SUNS
-               ):
-            raise SystemExit(1)
+    parser.add_argument('codes', nargs='*', metavar='PILOT')
+    args = parser.parse_args(sys.argv[sys.argv.index('--') + 1:])
+    if set(args.codes) - PILOTS.keys():
+        parser.error('unknown pilot code')
+    args.out.mkdir(parents=True, exist_ok=False)
+    settings = json.loads(args.profiles.read_text(encoding='utf-8'))
+    profiles = {side: settings[side] for side in ('before', 'after')}
+    repo = Path(__file__).resolve().parents[4]
+
+    def git(*words):
+        return subprocess.check_output(['git', '-C', str(repo), *words]).decode().strip()
+
+    after = git('rev-parse', 'HEAD')
+    dirty = bool(git('status', '--porcelain', '--untracked-files=no'))
+    # A draft remains a draft. Never attach a later commit to these captured pixels.
+    published = False
+    if not dirty:
+        branch = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor',
+                                 after, 'refs/remotes/origin/codex/issue-2569'], check=False)
+        published = branch.returncode == 0
+    codes = args.codes or PILOTS
+    assets = {}
+    for code in codes:
+        with (args.assets / (code + '.glb')).open('rb') as hull:
+            assets[code] = hashlib.file_digest(hull, 'sha256').hexdigest()
+        run(code, args.assets, args.out, profiles, args.samples, args.threads)
+    frames = {}
+    for path in args.out.glob('*.png'):
+        with path.open('rb') as frame:
+            frames[path.name] = hashlib.file_digest(frame, 'sha256').hexdigest()
+    receipt = dict(before=settings['before_commit'], after=after, publishable=published,
+                   profiles=profiles, samples=args.samples, assets=assets, renderer='Cycles CPU', frames=frames,
+                   date=datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))
+    (args.out / 'capture.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
 
 
 if __name__ == '__main__':
-    if '--child' in sys.argv:
-        folder, frames = map(Path, sys.argv[-2:])
-        child(folder, frames, json.loads(Path(os.environ['R209_SHIP']).read_text()))
-    else:
-        main()
+    main()
