@@ -115,7 +115,7 @@ func shot(name: String) -> void:
 	if image.get_size() == Vector2i(1920, 1080) and not Provenance.capture_is_direction_check():
 		image.resize(1280, 720, Image.INTERPOLATE_LANCZOS)
 		var path := shots.path_join(name + ".png")
-		check(Provenance.save_png(image, path, Provenance.capture_stage()) == OK, "save " + name)
+		check(preload("res://tools/picture_provenance.gd").save_png(image, path, Provenance.capture_stage()) == OK, "save " + name)
 	else:
 		check(false, "no game-quality capture for " + name)
 	cap.queue_free()

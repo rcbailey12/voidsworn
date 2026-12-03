@@ -1771,7 +1771,8 @@ func _map_key() -> Control:
 	v.add_child(_over_head("Sector map", GS.TEXT2, "Map key")); v.add_child(gap(16)); v.add_child(GS.rule(k)); v.add_child(gap(16))
 	var body = VBoxContainer.new(); body.add_theme_constant_override("separation", px(8))
 	var head = func(t: String): body.add_child(gap(8)); body.add_child(tl(t, 17, 24, GS.TEXT2, GS.sheet_medium()))
-	var region = _region_key(View.header(C)["region"])
+	var HH = View.header(C)
+	var region = _region_key(HH["region"])
 	if C.REGIONS.has(region):
 		var place = row0(12); place.add_child(GS.region_emblem(region, k)); place.add_child(tl(C.REGIONS[region]["n"], 22, 40, GS.TEXT, GS.sheet_medium())); body.add_child(place)
 		var places: Array = []; var names = {"graveyard": "wreck fields", "belt": "asteroid belts", "storm": "ion storms", "station": "stations", "planet": "planets"}
@@ -1801,12 +1802,13 @@ func _map_key() -> Control:
 	head.call("This sector")
 	body.add_child(_over_text("[b]" + esc(S["holder"]) + "[/b] hold it. " + esc(S["holder_blurb"]), 17))
 	if S["cond_n"] != "": body.add_child(_over_text("[b]" + esc(S["cond_n"]) + "[/b] " + esc(S["cond_d"]), 17))
-	if int(C.RUN["sector"]) == 1: Kit.append_text(body, ROUTE_TEACHING, "Sector intro", "briefing", k)
-	if is_same(_sector_detail_run, C.RUN) and _sector_detail_number == int(C.RUN["sector"]):
+	var sector: int = HH["sector"]
+	if sector == 1: Kit.append_text(body, ROUTE_TEACHING, "Sector intro", "briefing", k)
+	if is_same(_sector_detail_run, C.RUN) and _sector_detail_number == sector:
 		for line in _sector_extra: Kit.append_text(body, line, "Sector intro", "voice", k)
 	elif _story() != null:
-		var index := int(C.RUN["sector"]) - 1
-		Kit.append_text(body, _story().said(str(C.RUN["admiral"]), "sector", C.RUN, index), "Sector intro", "voice", k)
+		var index := sector - 1
+		Kit.append_text(body, _story().said(RN["admiral"]["id"], "sector", C.RUN, index), "Sector intro", "voice", k)
 		if index > 0: Kit.append_text(body, _story().sector_cond_line(C.RUN), "Sector intro", "voice", k)
 	if S["rivals"].size() > 0: body.add_child(_over_text("[b]Rival raiders[/b] " + esc(", ".join(PackedStringArray(S["rivals"]))) + ". About one ordinary fight in five comes from a rival outside the sector's main enemy; its row and its card say so.", 17))
 	var cs: Array = []
@@ -1817,7 +1819,7 @@ func _map_key() -> Control:
 		for hh in S["heat"]: hs.append("[b]" + esc(hh["n"]) + "[/b] " + esc(str(hh["d"]).trim_suffix(".")))
 		body.add_child(_over_text("[b]Threat " + C.numstr(S["heat_level"]) + "[/b] " + "; ".join(PackedStringArray(hs)) + ".", 17))
 	head.call("Your run")
-	var A = RN["admiral"]; var HH = View.header(C)
+	var A = RN["admiral"]
 	body.add_child(_over_text("[b]" + esc(_admiral_title(A["id"])) + "[/b] " + esc(A["doc"].to_lower()) + ". Sector " + HH["sector_roman"] + " of III, " + str(HH["fights"]) + " fight" + ("" if HH["fights"] == 1 else "s") + " won this run.", 17))
 	if not RN["aspect"].is_empty(): body.add_child(_over_text("[b]Flagship " + esc(RN["aspect"]["ship"]) + ": " + esc(RN["aspect"]["n"]) + "[/b] " + esc(RN["aspect"]["d"]), 17))
 	if not FA.is_empty(): body.add_child(_over_text("[b]Faction action: " + esc(FA["n"]) + "[/b] " + esc(FA["d"]) + " " + esc("Used this sector." if FA["used"] else FA["cost"] + "."), 17))
