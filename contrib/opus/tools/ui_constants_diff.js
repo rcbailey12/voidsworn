@@ -8,8 +8,8 @@
 //   2. every hex colour literal in each build's UI files, marked on-palette or off-palette (with the nearest palette
 //      colour and its distance), so a one-off colour can be adopted or replaced on the record (MP3, MP11, IC5, IC8);
 //   3. every Color(r, g, b) float literal in the port's UI files, as hex (the transcription drift HD10 found);
-//   4. every text size literal: CSS font-size px in the browser, design sizes passed to s(), px(), _label(), lbl(),
-//      rich() and the like in the port; anything under the ui_scale.gd text floor is listed (TY6);
+//   4. text sizes: CSS font-size px in the browser, design sizes passed to port label helpers, and shared role sizes
+//      at their call sites; anything under the ui_scale.gd text floor is listed (TY6);
 //   5. the named pairs the audit found (HD5, HD7, HD9, HD11, HD13, MN7 and more), each read from both builds by a
 //      pattern, with SAME or DIFFERENT. A pair whose pattern stops matching prints NOT FOUND, so the table never goes
 //      stale silently.
@@ -102,8 +102,62 @@ function args(t, i) {
 const NUM = /^\d+(?:\.\d+)?$/;
 // design text sizes in the port: font size overrides through s() or px(), and the size argument of the label helpers
 const GD_SIZE_CALLS = { lbl: 1, _label: 1, rich: 1, rich_inline: 1, gothic: 1, caps: 1 };
+const ORDERS_KIT = 'godot/ui/theme/orders_kit.gd';
+// A role's first cap is its design font size. Screen overrides only change characters and lines.
+function textRoleSizes() {
+  const table = /^const TEXT_ROLES\s*:=\s*(\{[^}]*\})/m.exec(read(ORDERS_KIT));
+  if (!table) throw new Error('TEXT_ROLES not found in ' + ORDERS_KIT);
+  const roles = Object.entries(JSON.parse(table[1].replace(/,\s*}/g, '}')));
+  if (!roles.some(([role]) => role === 'body') ||
+      roles.some(([, spec]) => !Array.isArray(spec) || !Number.isFinite(spec[0]))) {
+    throw new Error('Missing numeric design size in ' + ORDERS_KIT + ' TEXT_ROLES');
+  }
+  return new Map(roles.map(([role, spec]) => [role, spec[0]]));
+}
+
+function godotRoleSizes(f, t, sizes) {
+  const rows = [];
+  // Keep offsets for args() and the report, but ignore calls inside comments and copy.
+  const code = t.replace(/"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|#[^\r\n]*/g,
+    part => part.replace(/[^\r\n]/g, ' '));
+  const kit = /^\s*const\s+(\w+)\s*(?::=|=)\s*preload\("res:\/\/ui\/theme\/orders_kit\.gd"\)/m.exec(t);
+  const helpers = [];
+  if (kit) helpers.push(kit[1] + '\\.(?:role_label|role_preview|set_text_role|append_text|disclosure|role_px)');
+  const wrapper = {
+    'godot/ui/campaign/campaign_ui.gd': '_plain',
+    'godot/ui/campaign/debrief_ledger.gd': '_compact_words',
+  }[f];
+  if (wrapper) helpers.push(wrapper);
+  if (!helpers.length) return rows;
+  const styleName = /^"([^"]*)"$/;
+  for (const m of code.matchAll(new RegExp('\\b(' + helpers.join('|') + ')\\s*\\(', 'g'))) {
+    if (/\bfunc\s+$/.test(code.slice(Math.max(0, m.index - 6), m.index))) continue;
+    const method = m[1].split('.').pop();
+    const a = args(t, m.index + m[0].length - 1);
+    let text = a[0], role = a[2], style;
+    switch (method) {
+      case '_plain': style = a[5]; break;
+      case 'role_label': style = a[6]; break;
+      case 'role_preview': style = a[5] ?? '"body"'; break;
+      case 'set_text_role': style = a[4]; text = undefined; break;
+      case '_compact_words': style = a[5]; text = a[1]; break;
+      case 'append_text': style = '"body"'; text = a[1]; break;
+      case 'disclosure': style = '"action"'; text = a[1]; break;
+      case 'role_px': role = a[0]; text = undefined; break;
+    }
+    // Count each wrapper caller, not the forwarding line in the wrapper itself.
+    if (wrapper && method === 'role_label' && role === 'role' && style === 'style') continue;
+    // set_text_role uses the style when supplied. Screen-only names fall back to body.
+    // A computed role can select any size, so check its lower bound at that use.
+    const key = styleName.exec(!style || style === '""' ? role : style)?.[1];
+    const v = key === undefined ? Math.min(...sizes.values()) : (sizes.get(key) ?? sizes.get('body'));
+    rows.push({ v, at: f + ':' + lineOf(t, m.index), how: 'orders kit role', text, sizeRole: key });
+  }
+  return rows;
+}
 function godotSizes(files) {
   const rows = [];
+  const sizes = textRoleSizes();
   for (const f of files) {
     const t = read(f);
     for (const m of t.matchAll(/font_size[a-z_]*"?\s*,\s*(?:"[A-Za-z]+"\s*,\s*)?(?:[A-Za-z_][A-Za-z0-9_]*\.)?(?:s|px)\((\d+(?:\.\d+)?)/g)) rows.push({ v: +m[1], at: f + ':' + lineOf(t, m.index), how: 'font size' });
@@ -117,6 +171,7 @@ function godotSizes(files) {
       if (v && NUM.test(v)) rows.push({ v: m[1] === 'gothic' ? +v * 0.7 : +v, at: f + ':' + lineOf(t, m.index), how: m[1] + '()', text: a[0] });
     }
     for (const m of t.matchAll(/\[font_size=%d\][^"]*"\s*%\s*s\((\d+)\)/g)) rows.push({ v: +m[1], at: f + ':' + lineOf(t, m.index), how: 'bbcode font_size' });
+    rows.push(...godotRoleSizes(f, t, sizes));
   }
   return rows;
 }
@@ -200,7 +255,7 @@ function build() {
   for (const [k, at] of Object.entries(fcg).sort((a, b) => b[1].length - a[1].length)) { const n = near(k.slice(0, 7)); L.push(`${k} | ${at.length} | ${n[0]} | ${n[1]} | ${at[0]}`); }
   const js = jsSizes(JS_FILES), gs = godotSizes(gd);
   const hist = rows => { const h = {}; for (const r of rows) h[r.v] = (h[r.v] || 0) + 1; return Object.entries(h).sort((a, b) => +a[0] - +b[0]).map(([v, n]) => `${v} (${n})`).join(', '); };
-  L.push('', '## 6. Text sizes', '', `Sizes at the 1080 design height. The text floor in godot/ui/ui_scale.gd is ${MIN} (TY6).`, '', `- Browser (${js.length} literals, px): ${hist(js)}`, `- Port (${gs.length} literals): ${hist(gs)}`, '');
+  L.push('', '## 6. Text sizes', '', `Sizes at the 1080 design height. The text floor in godot/ui/ui_scale.gd is ${MIN} (TY6).`, '', `- Browser (${js.length} literals, px): ${hist(js)}`, `- Port (${gs.length} literal and role-based uses): ${hist(gs)}`, '');
   const lowJ = js.filter(r => r.v < MIN), lowG = gs.filter(r => r.v < MIN);
   L.push(`Under the floor in the browser build (frozen; recorded, not changed): ${lowJ.length}.`, '');
   for (const r of lowJ) L.push(`- ${r.v} px, ${r.at}`);
@@ -210,7 +265,7 @@ function build() {
   return { text: L.join('\n'), lowG, pairs: PAIRS.map(([id, what, a, b]) => ({ id, what, a: readPair(a), b: readPair(b) })) };
 }
 
-module.exports = { build, godotFiles, godotSizes, jsSizes, palette, hexUses };
+module.exports = { build, godotFiles, godotSizes, godotRoleSizes, textRoleSizes, jsSizes, palette, hexUses };
 if (require.main === module) {
   const r = build();
   if (process.argv.includes('--stdout')) process.stdout.write(r.text);

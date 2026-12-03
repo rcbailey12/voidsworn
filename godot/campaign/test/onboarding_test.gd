@@ -269,17 +269,22 @@ func _run() -> void:
 	for i in 5: await process_frame
 	var tip := ui.teaching.hud.tipcard as Control
 	var tip_rect := tip.get_global_rect()
-	var card_names := 0
+	var expected_names := ship_names.map(func(ship_name: String) -> String: return ship_name.to_lower())
+	var roster_names := []
 	var overlaps := []
 	for node_label in ui.page_box.find_children("*", "Label", true, false):
 		var card_name := node_label as Label
-		if card_name.text not in ship_names: continue
-		card_names += 1
+		if not card_name.is_visible_in_tree(): continue
+		var shown := card_name.text.to_lower()
+		if shown not in expected_names: continue
+		if card_name.get_meta("text_screen", "") == "Shipyard list" and card_name.get_meta("text_role", "") == "name":
+			roster_names.append(shown)
 		if tip_rect.intersects(card_name.get_global_rect()): overlaps.append(card_name.text)
-	check(tip.is_visible_in_tree() and card_names == ship_names.size() and overlaps.is_empty(),
-		"Y1 the visible repair tip clears all %d ship names (overlap %s)" % [card_names, str(overlaps)])
-	var card_grid := ui.page_box.find_children("*", "HFlowContainer", true, false)[0] as Control
-	check(not tip_rect.intersects(card_grid.get_global_rect()), "Y1 the repair tip docks outside the card grid")
+	var all_listed := roster_names.size() == expected_names.size() and expected_names.all(func(n): return n in roster_names)
+	check(tip.is_visible_in_tree() and all_listed and overlaps.is_empty(),
+		"Y1 the visible repair tip clears the ship names (%d/%d roster names, overlap %s)" % [roster_names.size(), ship_names.size(), str(overlaps)])
+	check(tip.get_parent() == ui._yard_tip_dock and tip_rect.end.y <= ui._page_scroll.get_global_rect().position.y,
+		"Y1 the repair tip docks above the shipyard list")
 	ui.queue_free(); await process_frame
 	print("ONBOARDING " + ("PASS" if fails == 0 else "FAIL: %d" % fails))
 	quit(0 if fails == 0 else 1)

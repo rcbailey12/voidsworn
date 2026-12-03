@@ -252,11 +252,14 @@ func run() -> void:
 			var adm = ""
 			for id in C.ADMIRALS:
 				if C.ADMIRALS[id].get("fac", "voidsworn") == fac and (adm == "" or str(C.ADMIRALS[id]["n"]).length() > str(C.ADMIRALS[adm]["n"]).length()): adm = id
-			for state in ["win", "loss"]:   # issue 1990: each faction's two-sentence ending shows under the title, and fits
+			for state in ["win", "loss"]:   # 2732: each full faction ending is one action away, in The record.
 				fixture(state, fac, adm); await frames(); readability(str(sz) + " " + fac + " " + state)
 				var ending: String = C.runEnding({"fac": fac}, state == "win")
 				check(ending.count(". ") + 1 == 2 and ending.ends_with("."), fac + " " + state + " ending is two sentences")
-				check(all_text(ui).contains(ending), fac + " " + state + " ending shows on the end-of-run page")
+				check(not all_text(ui).contains(ending), fac + " " + state + " ending stays out of the recap")
+				key(KEY_R); await frames()
+				check(all_text(ui.debrief.overlay).replace("\n", " ").contains(ending), fac + " " + state + " full ending in The record")
+				key(KEY_ESCAPE); await frames()
 			for p in C.TB["RUN_ENDING"][fac].get("paths", []):   # PR 2020 review: an arc path's own ending follows the same shape
 				for state in ["win", "loss"]:
 					if p.has(state):
