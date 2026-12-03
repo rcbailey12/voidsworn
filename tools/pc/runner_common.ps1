@@ -1909,7 +1909,7 @@ function Update-MirrorAfterPush($repo, $branch) {
   } finally { $lock.Dispose() }
   Log "fetched pushed branch into lane mirror: $branch"
 }
-function Initialize-LookBenchCheckout($checkout, $mirror, $source) {
+function Initialize-LookBenchCheckout($checkout, $mirror, $source, [string[]]$extra = @()) {
   $gitDir = Join-Path $checkout '.git'
   $alternate = Join-Path $gitDir 'objects/info/alternates'
   if ((Test-Path -LiteralPath $gitDir) -and -not (Test-Path -LiteralPath $alternate)) { return }
@@ -1947,6 +1947,7 @@ function Initialize-LookBenchCheckout($checkout, $mirror, $source) {
   }
   Must-Git @('-C',$stage,'config','core.autocrlf','false')
   Must-Git @('-C',$stage,'config','remote.origin.url',$source)
+  Must-Git (@('-C',$stage,'sparse-checkout','set','--cone','godot','tools') + $extra)
   if (Test-Path -LiteralPath $checkout) {
     # Keep the old alternate-based checkout and its worktree intact. Never use it for new pins.
     $kept = "$checkout-kept-$([guid]::NewGuid().ToString('N'))"
@@ -2752,7 +2753,7 @@ try {
     }
     $tool = Join-Path $env:LB_HOME 'tool'
     $repo = Join-Path $env:LB_HOME 'repo'
-    Initialize-LookBenchCheckout $tool $mirror $source
+    Initialize-LookBenchCheckout $tool $mirror $source @('docs/shots/look_bench')
     $toolPin = Get-LookBenchPin $env:LB_TOOL_REF $tool $source
     Fetch-LookBenchPin $tool $mirror $source $toolPin 'tool'
     Must-Git @('-C',$tool,'checkout','-f','--detach',$toolPin)
@@ -2815,13 +2816,28 @@ try {
     if ($shared -eq $mirror) { $shared = '' }
     Set-PCGitNonInteractive
     $present = @(Update-SharedMirror $mirror $source $br 3 -ReportWait -Branches $jobBranches -Required $required -SeedFrom $shared)
-    $abortedMerge = Clear-RunnerOldMerge $repo
-    $reuse = -not $abortedMerge -and (Can-ReuseRepo $repo $mirror $patterns)
+    $warm = $env:CODEX_SLOT_ATTEMPT
+    if ($warm) {
+      if ($test -or $slot -notin @('board','board_b') -or $env:OJ_SLOTS -ne '1' -or
+          $env:OJ_SLOT_KIND -ne 'gpu' -or $patterns.Count) { throw 'invalid Codex warm slot request' }
+      $startBranch = if ($br -cin $present) { $br } else { 'main' }
+      $pin = @(Git @('--git-dir',$mirror,'rev-parse','--verify',"refs/heads/$startBranch^{commit}"))[0]
+      if ($gitExit -ne 0 -or $pin -cnotmatch '\A[0-9a-f]{40}\z') { throw 'warm slot start pin not found' }
+      $null = [IO.Directory]::CreateDirectory($warm)
+      & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slot $warm 'codex' $pin | ForEach-Object { Log "$_" }
+      $repo = Read (Join-Path $warm 'slot_repo.txt')
+      if (-not $repo) { throw 'GPU slot checkout wrote no repo receipt' }
+    } else {
+      $abortedMerge = Clear-RunnerOldMerge $repo
+      $reuse = -not $abortedMerge -and (Can-ReuseRepo $repo $mirror $patterns)
+    }
     # A pinned lane must not hold the shared mirror lock for the ten-minute preservation wait.
-    if (-not $reuse) { Keep-Repo $repo 'kept' }
-    Warn-KeptRepos $repo
+    if (-not $warm) {
+      if (-not $reuse) { Keep-Repo $repo 'kept' }
+      Warn-KeptRepos $repo
+    }
     $delay = 120; if ($test -and $env:PC_TEST_RETRY_SECONDS) { $delay = [int]$env:PC_TEST_RETRY_SECONDS }
-    for ($attempt = 1; -not $reuse -and $attempt -le 3; $attempt++) {
+    for ($attempt = 1; -not $warm -and -not $reuse -and $attempt -le 3; $attempt++) {
         Log "local clone attempt $attempt/3"
         # Reacquire around each local clone: mirror fetch and hardlink cloning must still serialize.
         $lock = Open-MirrorWriterLock $mirror $br 'git clone --local --no-checkout' 1800 -ReportWait
@@ -2835,10 +2851,12 @@ try {
     }
     Add-ProfileCacheExclude $repo
     # Local hardlinks share immutable objects without alternates. All pushes go to GitHub, never to the mirror.
-    Must-Git @('-C',$repo,'remote','set-url','origin',$source)
     $refs = @(Get-JobMirrorRefspecs $present 'refs/remotes/origin')
-    Must-Git @('-C',$repo,'config','--replace-all','remote.origin.fetch',$refs[0])
-    foreach ($spec in @($refs | Select-Object -Skip 1)) { Must-Git @('-C',$repo,'config','--add','remote.origin.fetch',$spec) }
+    if (-not $warm) {
+      Must-Git @('-C',$repo,'remote','set-url','origin',$source)
+      Must-Git @('-C',$repo,'config','--replace-all','remote.origin.fetch',$refs[0])
+      foreach ($spec in @($refs | Select-Object -Skip 1)) { Must-Git @('-C',$repo,'config','--add','remote.origin.fetch',$spec) }
+    }
     $lock = Open-MirrorWriterLock $mirror $br 'git fetch into lane' 1800 -ReportWait
     try {
       Retry-Git 'checkout fetch' (@('-C',$repo,'fetch','--no-tags','--no-auto-maintenance','--no-prune','--no-prune-tags','--refmap=',$mirror) + $refs)
@@ -2931,6 +2949,61 @@ try {
       $earlierNote = Read (Join-Path $out 'resume.txt')
       Put (Join-Path $out 'resume.txt') ("$earlierNote`n$resume".Trim())
     }
+  }
+  elseif ($mode -eq 'ship-slot-pins') {
+    $script:out = $args[1]
+    if (-not $args[2]) { throw 'ship checkout needs a branch' }
+    $branches = @('main', $args[2], $args[3] | Where-Object { $_ } | Select-Object -Unique)
+    foreach ($branch in $branches) {
+      $null = Git @('check-ref-format',"refs/heads/$branch")
+      if ($gitExit -ne 0 -or $branch -clike 'board/pc-out-*') { throw "invalid ship job branch: $branch" }
+    }
+    $mirror = Repo-Mirror
+    $source = if ($test) { $env:PC_TEST_SOURCE } else { 'https://github.com/rcbailey12/voidsworn' }
+    if (-not $source -or -not $mirror) { throw 'ship checkout needs a source and mirror' }
+    Set-PCGitNonInteractive
+    $null = Update-SharedMirror $mirror $source $args[2] 3 -ReportWait -Branches $branches -Required $branches
+    foreach ($pair in @(@('ship_pin.txt',$args[2]), @('paint_pin.txt',$args[3]))) {
+      if (-not $pair[1]) { continue }
+      $pin = @(Git @('--git-dir',$mirror,'rev-parse','--verify',"refs/heads/$($pair[1])^{commit}"))[0]
+      if ($gitExit -ne 0 -or $pin -cnotmatch '\A[0-9a-f]{40}\z') { throw "could not pin $($pair[1])" }
+      Put (Join-Path $out $pair[0]) $pin
+    }
+  }
+  elseif ($mode -eq 'ship-slot-cache') {
+    $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
+    $floor = (Get-PcDiskSettings (Join-Path $pcRoot 'work217/runner_settings.txt')).Floor
+    $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($pcRoot))
+    if ((Read-PcFreeBytes $drive) -ge $floor * 1GB) {
+      Write-Host "import cache kept: free space meets the $floor GB floor"
+    } else {
+      & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotdropcache $args[1] $args[2]
+    }
+  }
+  elseif ($mode -eq 'slot-codex-published') {
+    $script:out = $args[2]; $br = $args[3]; $published = $args[4]
+    $warm = $env:CODEX_SLOT_ATTEMPT
+    if (-not $warm -or $br -cnotmatch '\Acodex/issue-[1-9][0-9]*\z' -or
+        $published -cnotin @($br,"$br-partial")) { throw 'invalid Codex slot publication receipt' }
+    $repo = Read (Join-Path $warm 'slot_repo.txt')
+    $pin = Read (Join-Path $out 'confirmed_commit.txt')
+    if ($repo -ne $args[1] -or $pin -cnotmatch '\A[0-9a-f]{40}\z') { throw 'Codex slot publication was not confirmed' }
+    $head = @(Git @('-C',$repo,'rev-parse','--verify','HEAD'))[0]
+    if ($gitExit -ne 0 -or $head -ne $pin) { throw 'Codex slot HEAD does not match confirmed publication' }
+    $held = & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotcheck $warm
+    if ($held -notmatch '\Aheld (.+)\|[0-9a-f]{32}\z' -or (Join-Path $Matches[1] 'repo') -ne $repo) {
+      throw 'Codex slot lease does not match the publication repo'
+    }
+    # Only confirmed commits are mirrored here. Keep them reachable even after GitHub retires the delivery branch.
+    $mirror = Repo-Mirror
+    $ref = "refs/slot-published/$published"
+    $lock = Open-MirrorWriterLock $mirror $br 'record confirmed GPU slot commit' 1800 -ReportWait
+    try { Must-Git @('--git-dir',$mirror,'fetch','-q','--no-tags','--no-auto-maintenance','--no-write-fetch-head',$repo,"${pin}:$ref") }
+    finally { $lock.Dispose() }
+    Must-Git @('-C',$repo,'checkout','--detach','-q',$pin)
+    $tip = @(Git @('-C',$repo,'rev-parse','--verify','--quiet',"refs/heads/$br"))
+    if ($gitExit -eq 0 -and $tip[0] -eq $pin) { Must-Git @('-C',$repo,'update-ref','-d',"refs/heads/$br",$pin) }
+    Log "GPU slot publication recorded locally at $pin"
   }
   elseif ($mode -eq 'tier-brief') {
     $repo = $args[1]; $script:out = $args[2]; $bodyFile = $args[3]
