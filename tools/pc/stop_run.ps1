@@ -100,7 +100,7 @@ function Get-StopCheckout($Target, $State, $PcRoot) {
   # No checkout for this attempt yet. Never diff a previous job's checkout.
 }
 
-function Save-StopPatch($Repo, $Branch, $Saved) {
+function Save-StopPatch($Repo, $Branch, $Saved, $RunFolder) {
   Assert-PlainDirectory (Get-Item -LiteralPath $Repo -Force)
   Assert-PlainDirectory (Get-Item -LiteralPath (Join-Path $Repo '.git') -Force)
   $gitArgs = @('--no-optional-locks','-C',$Repo,'-c','core.fsmonitor=false')
@@ -108,6 +108,8 @@ function Save-StopPatch($Repo, $Branch, $Saved) {
   if ($gitExit -ne 0 -or $actual -cne $Branch) { throw 'Checkout branch changed; checkout left in place.' }
   $head = @(Git ($gitArgs + @('rev-parse','HEAD')))[0]
   if ($gitExit -ne 0 -or $head -cnotmatch '\A[0-9a-f]{40,64}\z') { throw 'Could not pin checkout HEAD.' }
+  $base = (Read-PlainFile (Join-Path $RunFolder 'base_commit.txt')).Trim()
+  if ($base -cnotmatch '\A[0-9a-f]{40,64}\z') { throw 'Could not pin checkout base; checkout left in place.' }
   Put (Join-Path $Saved 'checkout.txt') "$Repo`n$Branch`n$head"
   $staged = Join-Path $Saved 'staged.patch'
   $patch = Join-Path $Saved 'uncommitted.patch'
@@ -122,6 +124,11 @@ function Save-StopPatch($Repo, $Branch, $Saved) {
   } finally {
     $env:GIT_INDEX_FILE = $null
     [IO.File]::Delete($index)
+  }
+  if ($base -ne $head) {
+    $bundle = Join-Path $Saved 'commits.bundle'
+    Must-Git ($gitArgs + @('bundle','create',$bundle,'HEAD',"^$base"))
+    Must-Git ($gitArgs + @('bundle','verify',$bundle))
   }
 }
 
@@ -332,7 +339,7 @@ function Stop-CodexDispatch($PcRoot, $Issue, $Run, $Lanes) {
         $slotLock = Wait-StopLock (Join-Path $checkout.Slot '.slot-lease')
         if ((Read-PlainFile (Join-Path $checkout.Slot 'owner.txt')) -cne $checkout.Owner) { throw 'Warm slot ownership changed.' }
       }
-      if ($checkout.Repo) { Save-StopPatch $checkout.Repo $state.branch $savedStop.Folder }
+      if ($checkout.Repo) { Save-StopPatch $checkout.Repo $state.branch $savedStop.Folder $target.Folder }
       $stop.patchSaved = $true
       Save-StopRecord $stop $savedStop.Path
     }

@@ -2793,9 +2793,10 @@ async function testRunnerStartChecks() {
 function testStopRun() {
   exerciseStopRun(false);
   exerciseStopRun(true);
+  exerciseStopRun(true, true);
 }
-function exerciseStopRun(warm) {
-  const profile = path.join(root, warm ? 'stop-warm' : 'stop-cold');
+function exerciseStopRun(warm, committed = false) {
+  const profile = path.join(root, committed ? 'stop-committed' : warm ? 'stop-warm' : 'stop-cold');
   const pc = path.join(profile, 'Downloads', 'voidsworn_test');
   const board = path.join(pc, 'board');
   const laneRepo = path.join(board, 'repo');
@@ -2820,16 +2821,34 @@ function exerciseStopRun(warm) {
     write(path.join(out, 'prepare.json'), JSON.stringify({ run: id, branch, repo }));
   } else write(path.join(out, 'run_checkout.txt'), id);
   write(path.join(repo, 'tracked.txt'), 'base\n');
-  const git = (...args) => {
-    const result = run('git.exe', ['-C', repo, '-c', 'commit.gpgsign=false', ...args]);
+  const gitAt = (dir, ...args) => {
+    const result = run('git.exe', ['-C', dir, '-c', 'commit.gpgsign=false', ...args]);
     assert.equal(result.code, 0, result.text);
+    return result.text.trim();
   };
+  const git = (...args) => gitAt(repo, ...args);
   git('init', '-qb', branch); git('add', '.');
   git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'base');
-  write(path.join(repo, 'tracked.txt'), 'staged\n');
-  git('add', 'tracked.txt');
-  write(path.join(repo, 'tracked.txt'), 'unstaged\n');
-  fs.writeFileSync(path.join(repo, 'new.bin'), Buffer.from([0, 255, 7]));
+  const base = git('rev-parse', 'HEAD');
+  write(path.join(out, 'base_commit.txt'), base + '\n');
+  const remote = path.join(profile, 'base-only');
+  let unpushed;
+  if (committed) {
+    git('clone', '--no-local', '--quiet', repo, remote);
+    git('remote', 'add', 'origin', remote);
+    git('fetch', '--quiet', 'origin');
+    write(path.join(repo, 'tracked.txt'), 'committed locally\n');
+    git('add', 'tracked.txt');
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'local only');
+    unpushed = git('rev-parse', 'HEAD');
+    assert.equal(git('rev-list', `origin/${branch}..HEAD`), unpushed);
+    assert.equal(git('status', '--porcelain'), '');
+  } else {
+    write(path.join(repo, 'tracked.txt'), 'staged\n');
+    git('add', 'tracked.txt');
+    write(path.join(repo, 'tracked.txt'), 'unstaged\n');
+    fs.writeFileSync(path.join(repo, 'new.bin'), Buffer.from([0, 255, 7]));
+  }
   const fixtureRunner = path.join(pc, 'build_b', 'tools', 'pc', 'codex_issue.ps1');
   const lit = s => "'" + s.replaceAll("'", "''") + "'";
   write(fixtureRunner, `
@@ -2972,13 +2991,32 @@ try {
   }
   const saved = fs.readdirSync(board).filter(name => name.startsWith('saved_2870r12_stopped_'));
   assert.equal(saved.length, 1);
-  assert.match(read(path.join(board, saved[0], 'staged.patch')), /\+staged/);
-  const patch = read(path.join(board, saved[0], 'uncommitted.patch'));
-  assert.match(patch, /\+unstaged/);
-  assert.match(patch, /new\.bin[\s\S]*GIT binary patch/);
-  assert.equal(read(path.join(repo, 'tracked.txt')), 'unstaged\n');
-  assert.deepEqual(fs.readFileSync(path.join(repo, 'new.bin')), Buffer.from([0, 255, 7]));
-  assert.equal(run('git.exe', ['-C', repo, 'show', ':tracked.txt']).text.trim(), 'staged');
+  const savedDir = path.join(board, saved[0]);
+  const staged = read(path.join(savedDir, 'staged.patch'));
+  const patch = read(path.join(savedDir, 'uncommitted.patch'));
+  const bundle = path.join(savedDir, 'commits.bundle');
+  if (committed) {
+    assert.equal(staged, '');
+    assert.equal(patch, '');
+    assert.equal(git('rev-parse', 'HEAD'), unpushed);
+    git('reset', '--hard', `origin/${branch}`);
+    assert.equal(git('rev-parse', 'HEAD'), base);
+    // Recover in the base-only repo so the reset checkout's reflog cannot supply the commit.
+    assert.notEqual(run('git.exe', ['-C', remote, 'cat-file', '-e', unpushed]).code, 0);
+    gitAt(remote, 'bundle', 'verify', bundle);
+    gitAt(remote, 'fetch', bundle, 'HEAD');
+    assert.equal(gitAt(remote, 'rev-parse', 'FETCH_HEAD'), unpushed);
+    assert.equal(gitAt(remote, 'show', 'FETCH_HEAD:tracked.txt'), 'committed locally');
+    pass('stop_run preserves a clean checkout\'s unpushed commit after the local branch resets');
+  } else {
+    assert(!fs.existsSync(bundle), 'stop_run should not bundle a checkout at its base');
+    assert.match(staged, /\+staged/);
+    assert.match(patch, /\+unstaged/);
+    assert.match(patch, /new\.bin[\s\S]*GIT binary patch/);
+    assert.equal(read(path.join(repo, 'tracked.txt')), 'unstaged\n');
+    assert.deepEqual(fs.readFileSync(path.join(repo, 'new.bin')), Buffer.from([0, 255, 7]));
+    assert.equal(git('show', ':tracked.txt'), 'staged');
+  }
   assert.match(read(runs), /STOPPED 2870 r12 on lane A, exited PIDs \d+(?:,\d+){2,}/);
   assert.equal(read(runs).match(/ STOPPED 2870 r12 /g).length, 1);
   assert.equal(JSON.parse(read(path.join(board, saved[0], 'stop.json'))).phase, 'tree verified stopped');
