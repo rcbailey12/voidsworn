@@ -85,7 +85,8 @@ def cmd_args(*args):
     args = tuple(map(str, args))
     if any(any(c in arg for c in '"%\r\n') for arg in args):
         raise ValueError('unsupported character in PC job command')
-    return '""' + '" "'.join(args) + '""'
+    # A bare count stays unquoted: run_timeout.ps1 needs the seconds as a plain number (2878 r1 bake, exit 125).
+    return '"' + ' '.join(arg if arg.isdigit() else f'"{arg}"' for arg in args) + '"'
 
 
 def run(log, program, *args, env=None):
