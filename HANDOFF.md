@@ -20,7 +20,7 @@ content (R515).
 was 16.5 percent before staged; the RC is measuring the first staged jobs (sky 2662 r16 was the first). Smoke timeouts
 are warnings now (PR 2867); issue 2864 stays open until a busy run shows one. Capture waiters wait for checked_push, then
 All checks, then queue the capture staged and relay to pc-out-<issue>r<run>. Stopping a run needs Ryan's typed words;
-2870 builds the one stop command (it must clear the running label too). 8 GB free-RAM floor, at most 4 Codex lanes.
+2870 builds the one stop command (it must clear the running label too). 8 GB free-RAM floor; Codex lane count follows board\queue_max_lanes.txt and free RAM.
 
 **Phase 0:** done except the 2698 three-death timing row (queued GPU-solo before 2851 r1). 2569 contrast moved to
 lighting (R545): run 6 tunes render/look.gd and look_rim.gd, no paint; PR 2836 becomes the lighting PR.
@@ -34,6 +34,9 @@ interior owner for every faction but the Chorus, R544; Ryan 17:27 and 17:29 UTC:
 **Ships:** 2851 r1 (per-faction surfaces, Base main, GPU-solo starter armed), then 2483 r9 (PR 2849 Bastion and Hearth;
 re-check it against 2851's surfaces). Sky 2662 r16 (PR 2746): Sun size A/B and gradual lensing; Ryan signs off.
 
+**Anchor overlay (Ryan Dec 3 17:56 UTC liked it as the shared tracker):** godot/bench/anchor_overlay.bat shows every hit,
+gun, engine, RCS and light anchor on a ship at cameras 26, 60 and 170 with off-hull marks ringed. Effects, damage,
+interior and exterior jobs that move anchors show it for their ships; rebuilt ships show 0 off the hull.
 **Waiting on Ryan:** pictures from 2533 r18, 2827 r9, 2822 r3 clips, sky r16, 2569 r6 lighting before/after.
 **Board to-dos:** merge PR 2868 (R545, interiors owner, ruleset line); review 2869 (workflow edits, PC seat) and 2870;
 close 2858 after tonight's janitor proof and 2777 after the staged numbers; a daily runner_timing_report.js run and GPU
