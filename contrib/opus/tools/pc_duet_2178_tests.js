@@ -79,6 +79,7 @@ async function withWatchers(name, laneB, fixture) {
   copy(path.join(dir, laneB ? 'build_b' : 'build', 'tools', 'pc'), 'tmo.bat', '@exit /b 0\n');
   const watcher = copy(dir, laneB ? 'watcher_b.bat' : 'watcher.bat');
   copy(dir, 'runner_common.ps1');
+  if (!laneB) for (const file of ['facts.json', 'jobs/opus_job_head.ps1']) copy(dir, file);
   const offset = children.length;
   try { await fixture(dir, queue, extra => start(watcher, dir, { USERPROFILE: profile, ...extra })); }
   finally { await Promise.all(children.slice(offset).map(stop)); }
@@ -110,7 +111,7 @@ async function main() {
       write(record, JSON.stringify({ status: 'queued', attempt: 2, failure_kind: 'gpu_wait_timeout', exit: 126, target: 'moved' }));
       const slots = new Slots(dir, undefined, { measure: async () => ({ ram: 18, vram: 16, disk: 75, diskFloor: 60 }) });
       const operate = (action, ...args) => {
-        const result = ps(path.join(dir, 'runner_common.ps1'), [action, ...args]);
+        const result = ps(path.join(dir, 'runner_common.ps1'), [action, ...args], { PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: dir });
         assert.equal(result.status, 0, detail(result));
       };
       assert.equal(await runNext(dir, name, { slots, launch: launchBatch, operate: (action, ...args) => {
@@ -193,6 +194,9 @@ async function main() {
         // Otherwise that command can keep the fixture root as its current directory.
         await until(() => !fs.readdirSync(path.join(queue, 'running')).length, 'fixture jobs did not finish', 40000);
         await stop(watcher, true);
+        // Finishing moves the batch before the detached worker releases its GPU claim.
+        await until(() => !fs.readdirSync(dir).some(name => /^(gpu_slot_[1-9][0-9]*|gpu_solo)$/.test(name) && read(path.join(dir, name))),
+          'fixture workers did not release their GPU claims');
       }
     });
   });
@@ -389,10 +393,12 @@ exit /b %ERRORLEVEL%
     });
   });
   if (!base) await test('R466 main watcher refreshes a stale tools_live before trying recovery', async () => {
-    await withWatchers('stale recovery tools',false,async (dir,queue,launch) => {
+    for (const oldHasQueue of [false, true]) await withWatchers('stale recovery tools ' + oldHasQueue,false,async (dir,queue,launch) => {
       const live=path.join(dir,'tools_live');
-      copy(path.join(live,'old/pc'),'runner_common.ps1','throw "old helper cannot recover"\n');
-      copy(path.join(live,'new/pc'),'runner_common.ps1');
+      const oldHelper = (oldHasQueue ? 'function Start-QueueJob($root, $name) {}\n' : '') + 'throw "stale helper was called"\n';
+      copy(path.join(live,'old/pc'),'runner_common.ps1',oldHelper);
+      for (const file of ['runner_common.ps1', 'facts.json', 'jobs/opus_job_head.ps1']) copy(path.join(live,'new/pc'),file);
+      // Even after refresh the root copy is stale. The refreshed bundle must handle recovery and claims.
       copy(dir,'runner_common.ps1','throw "old build cannot recover"\n');
       write(path.join(live,'current.txt'),'old\r\n');
       copy(path.join(live,'old/pc'),'lane_tools_refresh.ps1',String.raw`

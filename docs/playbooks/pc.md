@@ -49,8 +49,23 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   The tail writes that released line itself for its own token, so a dead holder under the long-lived watcher shell still
   frees the slot when the job ends; a job that dies before its tail keeps its slot until the watcher exits. Before each reset, anything
   the last job left there that is not proven rebuildable is saved into that job's `out_<name>\slot_leftovers`; when it
-  cannot be (over 200 MB, a staged change, a nested repo) the slot gets `hold.txt` and is skipped until the Board has
-  looked and removed it, and a job that just took it moves on to the next free slot. The reset is a forced checkout of the pin and `git clean -ffdx` that keeps only `godot\.godot`
+  cannot be (over 200 MB, a staged change, a nested repo) the slot gets `hold.txt` and is skipped, and a job that just
+  took it moves on to the next free slot. GPU holds report to `board/ALERT_gpu_slots.jsonl` immediately and again when a
+  job starts waiting. Each event names the slot, reason and age in seconds. A hold counts as old at 15 minutes
+  (`gpu.holdAlertSeconds` in `facts.json`). The first queue check that sees an old hold reports it, even when another slot
+  is free. Retries do not repeat the same event unless the hold changes or crosses that age.
+  The runner saves a verified `leftovers.zip` under `board/gpu_slot_recovery/` and records its path in the event log.
+  It includes working changes and unproven files, plus the Git index, merge state and private objects. It reuses identical
+  mirror objects and skips the warm import cache and proven copies. If the ZIP cannot be verified or would cross the disk
+  floor, the event reports that failure and the original stays held.
+  For a conflicted base merge, the Board runs `slotrelease slot_gpu_2 merge` on the current `jobs/opus_job_head.ps1`
+  (substitute the held slot name). Leave `hold.txt` in place. The command locks the idle slot, saves and verifies a fresh
+  ZIP, aborts the merge, restores tracked files to HEAD, and removes the hold only after checking that the index and
+  tracked files are clean. If saving or clearing the merge fails, the slot stays held. Untracked files stay for the
+  normal reset. For other holds, the Board can review the verified ZIP and remove `hold.txt`.
+  If the regular reset still refuses the old work, the next lease keeps the original checkout beside
+  the ZIP and seeds a new one. Nothing is deleted from the original checkout by that recovery step.
+  The reset is a forced checkout of the pin and `git clean -ffdx` that keeps only `godot\.godot`
   and non-ship `*.import` sidecars warm; it deletes only inside `slots`. A generated ship scene or resource can be
   cleared only when its bytes match the installed file at that path or the last copy receipt. Otherwise it is saved or
   the slot is held. The ships step keeps its receipt with the slot as well as the attempt, so relaying an attempt does
@@ -225,8 +240,10 @@ side, `docs/shots/look_bench` for the baseline.
 Put one declaration in the queued wrapper, such as `rem PC_GPU_QUEUE=shared 1 4` for an independent look job or
 `rem PC_GPU_QUEUE=solo` for a speed test. The optional numbers declare extra RAM and VRAM in GiB. Give each parallel
 job its own output folder and warm checkout or private bench home. Unmarked batches still run alone in the main
-watcher because they may write into the shared build. The watcher tries the oldest eligible batch. If it is held,
-the watcher retries it instead of moving it to `running` or skipping ahead. The watcher refreshes tools before the
+watcher because they may write into the shared build. Before either kind of claim, the watcher looks for a free warm
+GPU slot. If none is free, the oldest batch stays queued without spending an attempt or skipping ahead. A hold on an
+eligible slot raises a Board event naming the batch. A wrapper that explicitly sets `OJ_SLOTS=0` or `OJ_SLOT_KIND=cpu`
+does not need a GPU warm slot. The watcher refreshes tools before the
 first job in a group and sets `JW_NO_REFRESH=1` so the running jobs do not replace those tools.
 Both marked and unmarked batches use the same attempt counts and status files. A watchdog admission or slot-lock
 timeout requeues the batch up to twice. A run that exits unverified goes to `failed`.
@@ -372,6 +389,9 @@ Use `hold-for-ryan` for any PR whose pictures or sounds need Ryan's sign-off, or
 The janitor can preview eligible Neon worktrees while T3 Code is open. Live worktree removal requires T3 Code to be closed.
 
 ## What the Board checks
+
+When the GPU queue stops advancing, read the latest `board/ALERT_gpu_slots.jsonl` events before restarting the watcher.
+The `hold-saved` event names the verified ZIP to review. A `hold-save-failed` event says why the checkout is still held.
 
 **Single prepare (issue 2805).** Refresh a lane and its watchdog together with `lane_tools_refresh.ps1 -Build <lane> -WithToolsLive`.
 The main watcher does the same for `build` and passes the checked watchdog version to the job wrapper. For live proof, use

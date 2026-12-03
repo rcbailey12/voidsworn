@@ -50,7 +50,8 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
   try {
     if (!slots.cleared()) { report(`GPU hold ${name}: gpu_go.txt changed before launch`); return 3; }
     // Use the same claim, retry count and verdict as the serial watcher.
-    await operate('queue-start', q, name);
+    try { await operate('queue-start', q, name, 'gpu-warm'); }
+    catch (e) { if (e.code === 3) return 3; throw e; }
     if (!slots.cleared()) {
       report(`GPU hold ${name}: gpu_go.txt changed while claiming the batch`);
       await operate('queue-defer', q, name);

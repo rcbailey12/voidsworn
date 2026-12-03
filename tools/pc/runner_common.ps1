@@ -952,13 +952,13 @@ function Get-QueueState($path) {
   }
   Read $path | ConvertFrom-Json
 }
-function Open-QueueLog($root, $name) {
+function Open-QueueLog($root, $name, [IO.FileShare]$share = 'None') {
   $path = Join-Path $root "logs/$name.log"
   $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
   if ($item -and ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
     throw "queue log is not a plain file: $path"
   }
-  return [IO.File]::Open($path, 'OpenOrCreate', 'Write', 'None')
+  return [IO.File]::Open($path, 'OpenOrCreate', 'Write', $share)
 }
 function Start-QueueJob($root, $name) {
   $job = Get-QueueJob (Join-Path $root $name)
@@ -3027,17 +3027,26 @@ try {
     if (Recover-Queue $args[1]) { exit 0 }
     exit 14
   }
-  elseif ($mode -in @('queue-start','queue-defer','queue-finish')) {
+  elseif ($mode -in @('queue-start','queue-slot-check','queue-defer','queue-finish')) {
     $root = Get-QueueRoot $args[1]
     $name = $args[2]
     if ($name -cnotmatch '\A[^\\/:]+\.[bB][aA][tT]\z') { throw 'invalid queue job filename' }
-    if ($mode -eq 'queue-start') { Start-QueueJob $root $name }
+    if ($mode -in @('queue-start','queue-slot-check')) {
+      if ((Split-Path -Leaf $root) -eq 'queue' -and ($mode -eq 'queue-slot-check' -or $args[3] -eq 'gpu-warm')) {
+        $job = Get-QueueJob (Join-Path $root $name)
+        & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotqueuecheck $root $job.Name
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      }
+      if ($mode -eq 'queue-start') { Start-QueueJob $root $name }
+    }
     else {
       $code = if ($mode -eq 'queue-finish') { [int]$args[3] }
       $kind = if ($mode -eq 'queue-defer') { 'gpu_launch_deferred' }
         else { switch ($code) { 0 { '' }; 17 { 'unverified' }; 126 { 'gpu_wait_timeout' }; 127 { 'gpu_lock_timeout' }; 128 { 'mirror_lock_timeout' }; default { 'job_error' } } }
       $job = Get-QueueJob (Join-Path $root "running/$name")
-      $stream = Open-QueueLog $root $name
+      # The batch has exited. Let readers see its log as soon as the verdict file moves, but keep out other writers
+      # and the startup recovery probe (which still requires an exclusive open).
+      $stream = Open-QueueLog $root $name 'Read'
       try { Complete-QueueJob $root $job $stream $code $kind } finally { $stream.Dispose() }
     }
   }

@@ -53,13 +53,14 @@ function git(args, cwd = tmp) {
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 }
-function run(extra, ...args) {
-  const r = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(jobs, 'opus_job_head.ps1'), ...args], { env: { ...env, ...extra }, encoding: 'utf8', timeout: 90000 });
+function runScript(script, extra, ...args) {
+  const r = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], { env: { ...env, ...extra }, encoding: 'utf8', timeout: 90000 });
   if (r.error) throw r.error;
   // CI's pwsh wraps error text into a boxed, coloured layout: join it back into one line for the message checks
   const flat = `${r.stdout}\n${r.stderr}`.replace(/\x1b\[[0-9;]*m/g, '').replace(/\s*\n\s*\|\s*/g, ' ').replace(/\s+/g, ' ');
   return { status: r.status, out: flat };
 }
+const run = (extra, ...args) => runScript(path.join(jobs, 'opus_job_head.ps1'), extra, ...args);
 const waitFor = (test, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (test()) return true; spawnSync('sleep', ['0.2']); } return test(); };
 const gone = pid => { try { process.kill(pid, 0); } catch { return true; } return !windows && /^State:\s+Z/m.test((() => { try { return fs.readFileSync(`/proc/${pid}/status`, 'utf8'); } catch { return 'State: Z'; } })()); };
 const attempt = (job, n) => {
@@ -202,6 +203,106 @@ try {
   assert.equal(run({}, 'slotrelease', fourth).status, 0);
   assert.equal(run({}, 'slotrelease', extra).status, 0);
   console.log('PASS slots cold: 3 and 4 wait at the disk threshold and seed on first use above it');
+
+  // Reproduce the GPU queue stall with a real conflicted index and an old hold on the other eligible slot.
+  const holdRoot = path.join(tmp, 'holds'), holdEnv = { PC_TEST_HELPER_VT: holdRoot, PC_TEST_SLOT_OWNER_PID: String(process.pid) };
+  const first = path.join(holdRoot, 'slots', 'slot_gpu_1'), second = path.join(holdRoot, 'slots', 'slot_gpu_2');
+  const prior = path.join(holdRoot, 'last_job', 'out_20261203_000001_1');
+  const entrant = path.join(holdRoot, 'next_job', 'out_20261203_000002_1');
+  for (const folder of [prior, entrant]) fs.mkdirSync(folder, { recursive: true });
+  r = run(holdEnv, 'slot', prior, 'new', one);
+  assert.equal(r.status, 0, r.out);
+  r = run(holdEnv, 'slotrelease', prior);
+  assert.equal(r.status, 0, r.out);
+  const conflictRepo = path.join(first, 'repo'), relative = 'godot/project.godot';
+  const privateBlob = git(['hash-object', '-w', 'godot/project.godot'], conflictRepo); // use a private stage below
+  write(path.join(conflictRepo, relative), 'staged-only work\n');
+  const stageBlob = git(['hash-object', '-w', relative], conflictRepo);
+  assert.notEqual(stageBlob, privateBlob);
+  const incomingBlob = git(['rev-parse', `${two}:${relative}`], conflictRepo);
+  const staged = spawnSync('git', ['update-index', '--index-info'], { cwd: conflictRepo, encoding: 'utf8',
+    input: `0 ${'0'.repeat(40)}\t${relative}\n100644 ${privateBlob} 1\t${relative}\n100644 ${stageBlob} 2\t${relative}\n100644 ${incomingBlob} 3\t${relative}\n` });
+  assert.equal(staged.status, 0, staged.stderr);
+  write(path.join(conflictRepo, relative), 'merge work on disk\n');
+  write(path.join(conflictRepo, '.git', 'MERGE_HEAD'), `${two}\n`);
+  write(path.join(conflictRepo, 'untracked-result.bin'), Buffer.from([0, 17, 255]));
+  write(path.join(conflictRepo, 'godot/.godot/cache'), 'rebuildable\n');
+  const oldHold = path.join(second, 'hold.txt');
+  write(oldHold, 'fixture: old base merge hold\n');
+  fs.utimesSync(oldHold, new Date(), new Date(Date.now() - 2 * 3600000));
+
+  r = run(holdEnv, 'slot', entrant, 'new', two);
+  assert.notEqual(r.status, 0, r.out);
+  assert.match(r.out, /no free gpu slot/);
+  const eventsFile = path.join(holdRoot, 'board', 'ALERT_gpu_slots.jsonl');
+  const events = () => read(eventsFile).trim().split('\n').map(line => JSON.parse(line));
+  const set = events().find(event => event.kind === 'hold-set' && event.slot === 'slot_gpu_1');
+  assert(set && set.age_seconds < 15 && /leftovers.*staged/.test(set.reason), JSON.stringify(events()));
+  const recovery = events().find(event => event.kind === 'hold-saved' && event.slot === 'slot_gpu_1');
+  assert(recovery, JSON.stringify(events()));
+  assert(events().some(event => event.kind === 'runner-wait' && event.slot === 'slot_gpu_2' && event.old &&
+    event.age_seconds >= 7100 && event.reason === 'fixture: old base merge hold' && event.job === entrant));
+  assert(fs.existsSync(path.join(first, 'hold.txt')));
+  assert.equal(read(path.join(conflictRepo, relative)), 'merge work on disk\n');
+  const readZip = spawnSync(shell, ['-NoProfile', '-Command',
+    'Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip=[IO.Compression.ZipFile]::OpenRead($env:FIX_ZIP); ' +
+    'try { $zip.Entries | ForEach-Object { $_.FullName }; $f=$zip.GetEntry("repo/godot/project.godot").Open(); ' +
+    '$reader=New-Object IO.StreamReader($f); try { $reader.ReadToEnd() } finally { $reader.Dispose() } } finally { $zip.Dispose() }'],
+    { env: { ...env, FIX_ZIP: recovery.archive }, encoding: 'utf8', timeout: 15000 });
+  assert.equal(readZip.status, 0, readZip.stderr);
+  for (const entry of ['repo/.git/index', 'repo/.git/MERGE_HEAD', `repo/.git/objects/${stageBlob.slice(0, 2)}/${stageBlob.slice(2)}`,
+    'repo/untracked-result.bin', 'merge work on disk']) assert(readZip.stdout.includes(entry), readZip.stdout);
+  assert(!readZip.stdout.includes('godot/.godot/cache'), readZip.stdout);
+
+  const queue = path.join(holdRoot, 'queue');
+  for (const folder of ['logs', 'running', 'done', 'failed']) fs.mkdirSync(path.join(queue, folder), { recursive: true });
+  const watcherJob = 'pending.bat', pending = path.join(queue, watcherJob);
+  write(pending, '@exit /b 0\r\n');
+  const claim = (mode = 'queue-start') => runScript(path.join(jobs, '..', 'runner_common.ps1'), holdEnv, mode, queue, watcherJob, 'gpu-warm');
+  r = claim('queue-slot-check');
+  assert.equal(r.status, 3, r.out);
+  const queuedEvents = events().filter(event => event.kind === 'queue-wait');
+  assert.deepEqual(queuedEvents.map(event => event.slot), ['slot_gpu_1', 'slot_gpu_2']);
+  assert.equal(queuedEvents[1].old, true);
+  assert.equal(queuedEvents[1].job, watcherJob);
+  assert.equal(claim().status, 3);
+  assert.equal(events().filter(event => event.kind === 'queue-wait').length, 2, 'watcher retries do not flood the Board');
+  assert(fs.existsSync(pending));
+  assert.deepEqual(fs.readdirSync(path.join(queue, 'running')), []);
+  assert(!fs.existsSync(path.join(queue, 'logs', watcherJob + '.status.json')), 'the blocked job used no attempt');
+
+  // A release must back up even a legacy hold with no recovery receipt. If that save fails, keep the conflict and hold.
+  fs.unlinkSync(path.join(first, 'hold_recovery.json'));
+  r = run({ ...holdEnv, PC_TEST_SPACE_FREE_MB: '0' }, 'slotrelease', 'slot_gpu_1', 'merge');
+  assert.notEqual(r.status, 0, r.out);
+  assert.match(r.out, /recovery ZIP would cross the PC disk floor/);
+  assert(fs.existsSync(path.join(first, 'hold.txt')));
+  assert(fs.existsSync(path.join(conflictRepo, '.git', 'MERGE_HEAD')));
+  assert.match(git(['ls-files', '--unmerged'], conflictRepo), new RegExp(stageBlob));
+  assert.equal(read(path.join(conflictRepo, relative)), 'merge work on disk\n');
+
+  r = run(holdEnv, 'slotrelease', 'slot_gpu_1', 'merge');
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /merge aborted, tracked files restored/);
+  const released = events().find(event => event.kind === 'hold-saved' && event.job === 'board-release');
+  assert(released && released.archive !== recovery.archive && fs.existsSync(released.archive), JSON.stringify(events()));
+  assert(!fs.existsSync(path.join(first, 'hold.txt')));
+  assert(!fs.existsSync(path.join(conflictRepo, '.git', 'MERGE_HEAD')));
+  assert.equal(git(['status', '--porcelain', '--untracked-files=no'], conflictRepo), '');
+  assert.equal(read(path.join(conflictRepo, relative)), 'one\n');
+  assert(fs.existsSync(path.join(conflictRepo, 'untracked-result.bin')), 'release leaves untracked files for the normal reset');
+  r = claim();
+  assert.equal(r.status, 0, r.out);
+  assert(fs.existsSync(path.join(queue, 'running', watcherJob)), 'releasing the hold lets the same queued job claim');
+  r = run(holdEnv, 'slot', entrant, 'new', two);
+  assert.equal(r.status, 0, r.out);
+  assert.equal(git(['rev-parse', 'HEAD'], conflictRepo), two);
+  assert(!fs.existsSync(path.join(first, 'hold.txt')), 'the next reset does not re-hold the slot');
+  assert(!fs.existsSync(path.join(path.dirname(released.archive), 'original_repo')), 'the same checkout is reusable');
+  assert(fs.existsSync(path.join(conflictRepo, 'godot/.godot/cache')), 'release and reset keep the import cache warm');
+  assert.equal(run(holdEnv, 'slotrelease', entrant).status, 0);
+  console.log('PASS held GPU slots: immediate, wait and aged events, no claim or retry spent, backup before merge release, warm slot reused');
+
   if (windows) return; // The reset/lease race fixtures below use Linux process tools.
   // Keep the extra slots out of the original two-slot reset and lease race cases.
   for (const name of ['slot_gpu_3', 'slot_gpu_4']) write(path.join(slot(name), 'hold.txt'), 'extra slot fixture\n');
