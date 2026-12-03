@@ -237,7 +237,7 @@ static func _new_hull(fx, r: Node3D, sid: String, squad: bool):
 
 
 static func begin_hull_analysis(fx, r: Node3D, sid: String, squad: bool, parts: Array, checkpoint := Callable()) -> Dictionary:
-	var meshes := parts if not parts.is_empty() else _find_meshes(r)
+	var meshes := parts.filter(_live_mesh) if not parts.is_empty() else _find_meshes(r)
 	var analysis = _new_hull(fx, r, sid, squad)
 	var geometry: Dictionary = await analysis.begin_geometry(r, meshes, hash(sid), true, checkpoint)
 	return {} if geometry.is_empty() else {"analysis": analysis, "meshes": meshes, "geometry": geometry}
@@ -270,6 +270,8 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 		meshes = info.get("meshes", [])
 		if meshes.is_empty():
 			meshes = _find_meshes(root)
+		else:
+			meshes = meshes.filter(_live_mesh)
 		hull = _new_hull(fx, root, sid, squadron)
 	else:
 		meshes = prepared["meshes"]
@@ -463,12 +465,17 @@ static func _find_meshes(n: Node) -> Array:
 	var stack: Array = [n]
 	while not stack.is_empty():
 		var c: Node = stack.pop_back()
-		if c is MeshInstance3D and not String(c.name).begins_with("fx_"):
+		if c is MeshInstance3D and not String(c.name).begins_with("fx_") and _live_mesh(c):
 			out.append(c)
 		for ch in c.get_children():
 			if not String(ch.name).begins_with("fx_"):
 				stack.append(ch)
 	return out
+
+
+static func _live_mesh(node: Node) -> bool:
+	var extras = node.get_meta("extras", {})
+	return not (extras is Dictionary and extras.get("kind") == "joint_face")
 
 
 func xf() -> Transform3D:
