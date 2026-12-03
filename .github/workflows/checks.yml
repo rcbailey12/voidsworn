@@ -99,7 +99,8 @@ jobs:
           sparse-checkout: |
             /*
             !/docs/shots/
-            !/docs/ship_pipeline/build_sheets/
+            !/docs/ship_pipeline/build_sheets/*/*
+            /docs/ship_pipeline/build_sheets/*/checks.json
             !/contrib/muse/design/
             !/hulls_hi/
             !/rocks_hi/
