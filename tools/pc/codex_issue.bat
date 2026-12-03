@@ -2,7 +2,7 @@
 rem Work one job-board issue with Codex on Ryan's PC (queued by codex_board.ps1 as a lane B job).
 rem Usage: codex_issue.bat <issue number>
 rem Fresh checkout of main in the lane's Downloads\voidsworn_test\board*\repo (issue 947) on branch codex/issue-<n>, Codex runs at the effort
-rem the issue names (high by default), then the change is committed and pushed. GitHub opens the PR and runs the checks.
+rem the issue names, then the change is committed and pushed. GitHub opens the PR and runs the checks.
 rem If the push fails, the change is saved as the job output as push_failed.patch instead.
 rem Everything for the job (log, Codex's report, result) lands in Downloads\voidsworn_test\board\issue-<n>\.
 rem Runner 2 (issue 377, Opus, Nov 12 2026), the same steps as tools/pc/work_issue.bat through work_issue.ps1:
@@ -47,19 +47,14 @@ rem hard-coded board\repo sent lanes C and D at the main chain's live checkout.
 for %%I in ("%TP%..\..") do set "LANEDIR=%%~fI"
 for %%I in ("%LANEDIR%") do set "LANEDIR=%%~nxI"
 set "BOARD="
-if /i "%LANEDIR%"=="build_b" set "BOARD=board"
-if /i "%LANEDIR%"=="build_c" set "BOARD=board_b"
-if /i "%LANEDIR%"=="build_d" set "BOARD=board_c"
-if /i "%LANEDIR%"=="build_e" set "BOARD=board_d"
-if /i "%LANEDIR%"=="build_f" set "BOARD=board_e"
-if /i "%LANEDIR%"=="build_g" set "BOARD=board_f"
-if /i "%LANEDIR%"=="build_h" set "BOARD=board_g"
-if /i "%LANEDIR%"=="build_i" set "BOARD=board_h"
-if /i "%LANEDIR%"=="build_j" set "BOARD=board_i"
-if /i "%LANEDIR%"=="build_k" set "BOARD=board_j"
-if /i "%LANEDIR%"=="build_l" set "BOARD=board_k"
-if /i "%LANEDIR%"=="build_m" set "BOARD=board_l"
-if not defined CODEX_TEST_ROOT if not defined BOARD (echo job refused: this runner copy is in %LANEDIR%, which is not a lane tools folder ^(build_b to build_m^); no agent started & exit /b 2)
+set "PC_GPU_LANE="
+set "CODEX_LANE="
+for /f "tokens=1-3" %%I in ('node.exe "%TP%gpu_slots.js" codex-lane "%LANEDIR%"') do (
+  set "BOARD=%%I"
+  set "CODEX_LANE=%%J"
+  if not "%%K"=="-" set "PC_GPU_LANE=%%K"
+)
+if not defined CODEX_TEST_ROOT if not defined BOARD (echo job refused: %LANEDIR% is not a lane tools folder in facts.json; no agent started & exit /b 2)
 set "R=%ROOT%\%BOARD%\repo"
 set "O=%ROOT%\%BOARD%\issue-%N%"
 set "ASSIGNED_BRANCH=codex/issue-%N%"
@@ -67,18 +62,8 @@ set "BR=%ASSIGNED_BRANCH%"
 set "PUSHMODE=real"
 rem R276: all nested GPU launchers inherit the issue and the code-only lane.
 set "PC_GPU_ISSUE=%N%"
-if not defined PC_GPU_WAIT_SECONDS set "PC_GPU_WAIT_SECONDS=1500"
-set "PC_GPU_LANE="
-if /i "%BOARD%"=="board_c" set "PC_GPU_LANE=C"
-if /i "%BOARD%"=="board_d" set "PC_GPU_LANE=D"
-if /i "%BOARD%"=="board_e" set "PC_GPU_LANE=E"
-if /i "%BOARD%"=="board_f" set "PC_GPU_LANE=F"
-if /i "%BOARD%"=="board_g" set "PC_GPU_LANE=G"
-if /i "%BOARD%"=="board_h" set "PC_GPU_LANE=H"
-if /i "%BOARD%"=="board_i" set "PC_GPU_LANE=I"
-if /i "%BOARD%"=="board_j" set "PC_GPU_LANE=J"
-if /i "%BOARD%"=="board_k" set "PC_GPU_LANE=K"
-if /i "%BOARD%"=="board_l" set "PC_GPU_LANE=L"
+if not defined PC_GPU_WAIT_SECONDS for /f %%W in ('node.exe "%TP%gpu_slots.js" agent-wait') do set "PC_GPU_WAIT_SECONDS=%%W"
+if not defined PC_GPU_WAIT_SECONDS (echo job refused: cannot read the agent GPU wait from facts.json & exit /b 14)
 if not defined CODEX_TEST_ROOT goto :setup
 set "B=%CODEX_TEST_ROOT%"
 set "R=%CODEX_TEST_ROOT%\repo"

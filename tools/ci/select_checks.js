@@ -184,11 +184,21 @@ const OLD_GAME_FILES = ['data.js', 'core.js', 'battle.js', 'campaign_meta.js', '
 // allow list and baseline live in contrib/opus/tools/.
 const WORD_LISTS = ['contrib/opus/compute/rename_map_final.md', 'contrib/opus/compute/lore_bible_r8.md'];
 const NAMING_INPUTS = ['godot/', ...OLD_GAME_FILES, ...WORD_LISTS, 'contrib/opus/tools/'];
-// Issue 2731: keep bookkeeping checks on main and branches that change the live bookkeeping docs.
-const BOOKKEEPING_INPUTS = [
-  'contrib/opus/FINDINGS.md', 'contrib/opus/LOOP.md', 'HANDOFF.md', 'AGENTS.md', 'CLAUDE.md',
-  'docs/RULEBOOK.md', '.claude/rules/',
-];
+function lintInputs(row) {
+  const rel = 'contrib/opus/tools/' + row + '.js';
+  const root = path.resolve(__dirname, '../..');
+  const file = path.join(root, rel);
+  if (fs.existsSync(file)) return require(file).inputGlobs;
+  // The hosted changes job checks out tools/ci without the lint modules. Read the same code
+  // from its checked-out index without widening the checkout.
+  const Module = require('node:module');
+  const lint = new Module(file, module);
+  lint.filename = file;
+  lint._compile(execFileSync('git', ['show', ':' + rel], { cwd: root, encoding: 'utf8' }), file);
+  return lint.exports.inputGlobs;
+}
+const BOOKKEEPING = ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint']
+  .map(row => [row, lintInputs(row)]);
 const ROW_GROUPS = [
   { what: 'PC tool tests', inputs: PC_TOOL_FOLDERS,
     rows: ['opus_job_head_tests', 'runner_cleanup_tests', 'opus_job_slots_tests', 'janitor_free_space_1739_tests',
@@ -200,8 +210,8 @@ const ROW_GROUPS = [
       'godot/portraits/nemesis/scars/scars.json'],
     rows: ['r1_tests'] },
   { what: 'naming lint', inputs: NAMING_INPUTS, rows: ['naming_lint_game'] },
-  { what: 'bookkeeping checks', inputs: BOOKKEEPING_INPUTS,
-    rows: ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint'] },
+  ...BOOKKEEPING.filter(([, inputs]) => !inputs.includes('**'))
+    .map(([row, inputs]) => ({ what: row, inputs, rows: [row] })),
 ];
 
 const covers = (list, file) => list.some(entry => (entry.endsWith('/') ? file.startsWith(entry) : file === entry));
@@ -238,13 +248,15 @@ function skipReason(row) {
 
 function selfTest() {
   const tools = ROW_GROUPS[0].rows;
-  const bookkeeping = ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint'];
+  const bookkeeping = ['seat_facts_tests', 'retired_names_lint'];
+  const retired = ['retired_names_lint'];
+  const seat = ['seat_facts_tests'];
   const skipDocs = [...tools, 'r1_tests', 'naming_lint_game'];
   const skipRules = [...tools, 'r1_tests', ...bookkeeping];
   const skipTools = [...tools, ...bookkeeping];
   const cases = [
     ['an fx-only PR', ['godot/fx/fx_weapons.gd', 'godot/fx/test/fx_weapons_test.gd'], false, skipRules],
-    ['a sound and docs PR', ['godot/audio/cues.json', 'docs/a.md'], false, skipRules],
+    ['a sound and docs PR', ['godot/audio/cues.json', 'docs/a.md'], false, [...tools, 'r1_tests', ...seat]],
     ['a docs-only PR', ['contrib/muse/reviews/x/PACK.md'], false, [...skipDocs, ...bookkeeping]],
     ['a tables PR', ['godot/rules/data/tables.json'], true, skipTools],
     ['a campaign tables PR', ['godot/campaign/data/campaign_tables.json'], true, skipTools],
@@ -262,11 +274,17 @@ function selfTest() {
     ['a selection PR', ['tools/ci/select_checks.js'], true, []],
     ['a runner PR', ['contrib/opus/tools/run_all_checks.js'], true, []],
     ['an empty list', [], true, []],
-    ['a handbook example', ['docs/examples/AGENTS.md'], false, [...skipDocs, ...bookkeeping]],
+    ['a handbook example', ['docs/examples/AGENTS.md'], false, [...skipDocs, ...seat]],
+    ['a plan edit', ['docs/plans/pc/guard.md'], false, skipDocs],
+    ['a playbook edit', ['docs/playbooks/pc.md'], false, skipDocs],
+    ['an agent skill edit', ['.agents/skills/ship-kit/SKILL.md'], false, skipDocs],
+    ['a facts edit', ['tools/pc/facts.json'], false, ['naming_lint_game', ...retired]],
+    ['a Codex runner model edit', ['tools/pc/codex_issue.bat'], false, ['naming_lint_game', ...retired]],
     ['a bookkeeping doc plus rules', ['HANDOFF.md', 'godot/rules/data/tables.json'], true, tools],
   ];
-  for (const p of ['contrib/opus/FINDINGS.md', 'contrib/opus/LOOP.md', 'HANDOFF.md', 'AGENTS.md', 'CLAUDE.md',
+  for (const p of ['contrib/opus/LOOP.md', 'HANDOFF.md', 'AGENTS.md', 'CLAUDE.md', 'GLOSSARY.md',
     'docs/RULEBOOK.md', '.claude/rules/pc-harness.md']) cases.push([p, [p], false, skipDocs]);
+  cases.push(['FINDINGS', ['contrib/opus/FINDINGS.md'], false, [...skipDocs, ...retired]]);
   let bad = 0;
   for (const [what, paths, rules, skip] of cases) {
     const got = select(paths);

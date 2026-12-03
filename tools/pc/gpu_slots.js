@@ -1,6 +1,6 @@
 'use strict';
 // R293: shared capacity by load, or one solo measurement. Node 22, no packages.
-// All tools copies read ROOT/gpu_slots.json: { "sharedSlots": 2 } (missing = 2).
+// The PC can override the shared capacity in ROOT/gpu_slots.json.
 // A claim follows the watchdog and its GPU child until both are gone.
 const fs = require('fs');
 const path = require('path');
@@ -8,16 +8,14 @@ const net = require('net');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
+const facts = require('./facts.json');
 const queryProcess = promisify(execFile);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const slotName = index => 'gpu_slot_' + index;
 const realClock = { now: () => performance.now(), sleep };
 const POLL_MS = 1000;
 const RELEASE_WAIT_MS = 30000;
-// The longest admission wait. ship_job.bat defaults to it (issue 1174): on Nov 19 three helpers queued at once and the
-// 300 s default failed them. Ship jobs run the helper from their own branch checkout, so raising this only helps once every
-// ship branch carries the change.
-const MAX_WAIT_SECONDS = 3600;
+const MAX_WAIT_SECONDS = positiveInteger(facts.gpu.maxWaitSeconds, 'facts.json GPU wait limit');
 function positiveInteger(value, label) {
   const number = Number(value);
   if (!/^[0-9]+$/.test(String(value)) || !Number.isSafeInteger(number) || number < 1) {
@@ -140,7 +138,9 @@ class Slots {
   capacity() {
     const config = this.read('gpu_slots.json');
     // Only a missing file uses the default. A damaged setting fails closed.
-    if (config === null && !fs.existsSync(path.join(this.root, 'gpu_slots.json'))) return 2;
+    if (config === null && !fs.existsSync(path.join(this.root, 'gpu_slots.json'))) {
+      return positiveInteger(facts.gpu.sharedSlots, 'facts.json shared GPU slots');
+    }
     return positiveInteger(config?.sharedSlots, 'gpu_slots.json sharedSlots');
   }
   names() {
@@ -354,15 +354,37 @@ function modeFor(exe, args, cwd = process.cwd(), requested = '') {
   return resources.some(measures) ? 'solo' : 'shared';
 }
 
-// Lanes C to L are code only (R268, R301, issues 2057 and 2389). The runner flag or the working folder is enough (issue 947).
+// The runner flag or the working folder is enough (issue 947).
 function codeOnlyLane(flag, cwd) {
-  if (/^[C-L]$/.test(flag)) return flag;
-  const m = /(?:^|[\\/])board_([c-l])(?:[\\/]|$)/i.exec(cwd || '');
-  return m ? m[1].toUpperCase() : '';
+  if (/^[A-Z]$/.test(flag) && facts.lanes.codeOnly.includes(flag)) return flag;
+  for (const part of (cwd || '').split(/[\\/]/)) {
+    const m = /^board(?:_([a-z]))?$/i.exec(part);
+    const lane = m && (m[1] || 'a').toUpperCase();
+    if (lane && facts.lanes.codeOnly.includes(lane)) return lane;
+  }
+  return '';
+}
+
+function laneForBuild(build) {
+  const m = /^build_([b-z])$/i.exec(build);
+  const lane = m && String.fromCharCode(m[1].toUpperCase().charCodeAt(0) - 1);
+  if (!lane || !facts.lanes.ids.includes(lane)) return null;
+  const board = lane === 'A' ? 'board' : 'board_' + lane.toLowerCase();
+  return { lane, board, codeOnly: codeOnlyLane(lane, board) };
 }
 
 async function main() {
   const [action, root, issue, pid, mode, weight = '1'] = process.argv.slice(2);
+  if (action === 'job-wait') { console.log(MAX_WAIT_SECONDS); return; }
+  if (action === 'agent-wait') {
+    console.log(positiveInteger(facts.gpu.agentWaitSeconds, 'facts.json agent GPU wait'));
+    return;
+  }
+  if (action === 'codex-lane') {
+    const lane = laneForBuild(root);
+    if (lane) console.log(lane.board, lane.lane, lane.codeOnly || '-');
+    return;
+  }
   if (action === 'classify') {
     const input = JSON.parse(fs.readFileSync(0, 'utf8').replace(/^\uFEFF/, ''));
     const mode = modeFor(input.exe, input.args, input.cwd, input.requested);
@@ -386,7 +408,7 @@ async function main() {
   if (!label) throw new Error('GPU claim requires a label (PC_GPU_ISSUE, JOB_DIR or script name)');
   const holder = { token: crypto.randomUUID(), issue: label, pid: Number(pid), mode,
     weight: positiveInteger(weight, 'GPU weight'), started: new Date().toISOString() };
-  const waitSeconds = positiveInteger(process.env.PC_GPU_WAIT_SECONDS ?? '300', 'PC_GPU_WAIT_SECONDS');
+  const waitSeconds = positiveInteger(process.env.PC_GPU_WAIT_SECONDS ?? facts.gpu.directWaitSeconds, 'PC_GPU_WAIT_SECONDS');
   if (waitSeconds > MAX_WAIT_SECONDS) throw new Error(`PC_GPU_WAIT_SECONDS must be at most ${MAX_WAIT_SECONDS}`);
   let cancelled = false;
   const cancel = () => { cancelled = true; };
@@ -430,4 +452,4 @@ async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWa
   }
 }
 if (require.main === module) main().catch(e => { console.error('GPU claim: ' + e.message); process.exitCode = 1; });
-module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, admit, MAX_WAIT_SECONDS };
+module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, laneForBuild, admit, MAX_WAIT_SECONDS };

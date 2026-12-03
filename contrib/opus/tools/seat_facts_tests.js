@@ -3,7 +3,7 @@
 // Reads repo text only. It FAILs when a document a seat reads says something about the seats that the
 // tooling or the newer ruling contradicts:
 //   A. the Codex build model named in a doc differs from the one pin (CODEX_MODEL in tools/pc/codex_issue.bat);
-//   B. a Codex lane count, or the code-only lane range, differs from the lanes codex_issue.bat knows;
+//   B. a Codex lane count or lane range differs from facts.json;
 //   C. LOOP.md holds more than LATEST_CAP LATEST lines (RULEBOOK 0.10 target is about 15);
 //   D. a line in LOOP.md "The seats" holds a seat OFF or paused "until"/"reset"/"refresh" a date that has passed;
 //   E. a FINDINGS row from R281 on says it overrides, replaces or supersedes R<n>, and R<n>'s status cell does
@@ -20,28 +20,37 @@ const LATEST_CAP = 25;
 const OVERRIDE_FROM = 281;
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 const WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+const FACTS = 'tools/pc/facts.json';
+const DOC_FILES = ['AGENTS.md', 'CLAUDE.md', 'HANDOFF.md', 'GLOSSARY.md', 'docs/RULEBOOK.md', 'contrib/opus/LOOP.md'];
+const DOC_DIRS = ['.claude/rules', 'docs/playbooks', 'docs/plans', '.agents/skills'];
+const TEMPLATE = '.github/ISSUE_TEMPLATE/job.md';
+const WORKFLOWS = { autoPr: '.github/workflows/auto_pr.yml', checks: '.github/workflows/checks.yml' };
+const inputGlobs = [...DOC_FILES, ...DOC_DIRS.map(dir => dir + '/'), FACTS, TEMPLATE, ...Object.values(WORKFLOWS),
+  'contrib/opus/FINDINGS.md', 'tools/pc/codex_issue.bat', 'contrib/opus/tools/seat_facts_tests.js'];
 
 const readIf = (root, rel) => { const f = path.join(root, rel); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null; };
-const listMd = (root, dir) => { const d = path.join(root, dir); return fs.existsSync(d) ? fs.readdirSync(d).filter(n => /\.md$/i.test(n)).sort().map(n => dir + '/' + n) : []; };
+function listMd(root, dir) {
+  const full = path.join(root, dir);
+  if (!fs.existsSync(full)) return [];
+  return fs.readdirSync(full, { withFileTypes: true }).flatMap(entry => {
+    const file = dir + '/' + entry.name;
+    if (entry.isDirectory() && (dir === 'docs/plans' || dir.startsWith('docs/plans/') || dir === '.agents/skills')) return listMd(root, file);
+    return entry.isFile() && /\.md$/i.test(file) ? [file] : [];
+  }).sort();
+}
 // Blank out quoted text but keep line breaks, so line numbers stay true.
 const unquote = text => text.replace(/"[^"]*"/g, m => m.replace(/[^\n]/g, ' '));
 
 function scannedDocs(root) {
-  const files = ['AGENTS.md', 'CLAUDE.md', 'HANDOFF.md', 'GLOSSARY.md', 'docs/RULEBOOK.md', 'contrib/opus/LOOP.md',
-    ...listMd(root, '.claude/rules'), ...listMd(root, 'docs/playbooks')];
-  const skills = path.join(root, '.agents/skills');
-  if (fs.existsSync(skills)) for (const s of fs.readdirSync(skills).sort()) {
-    if (fs.existsSync(path.join(skills, s, 'SKILL.md'))) files.push('.agents/skills/' + s + '/SKILL.md');
-  }
-  return files.filter(f => readIf(root, f) !== null);
+  return [...DOC_FILES, ...DOC_DIRS.flatMap(dir => listMd(root, dir))].filter(f => readIf(root, f) !== null);
 }
 
 function toolingFacts(root) {
   const bat = readIf(root, 'tools/pc/codex_issue.bat') || '';
   const pin = /set "CODEX_MODEL=gpt-(\d+\.\d+)-([a-z]+)"/i.exec(bat);
-  const lanes = [...bat.matchAll(/if \/i "%LANEDIR%"=="build_\w+" set "BOARD=/gi)].length;
-  const codeOnly = [...bat.matchAll(/set "PC_GPU_LANE=([A-Z])"/g)].map(m => m[1]).sort();
-  return { model: pin ? pin[1] : null, family: pin ? pin[2].toLowerCase() : null, lanes, codeOnly };
+  const policy = JSON.parse(fs.readFileSync(path.join(root, FACTS), 'utf8'));
+  return { model: pin ? pin[1] : null, family: pin ? pin[2].toLowerCase() : null, policy,
+    lanes: policy.lanes.ids.length, codeOnly: [...policy.lanes.codeOnly] };
 }
 
 // LOOP.md lines that are dated history (LATEST lines) are not claims about today. Both bulleted
@@ -67,13 +76,13 @@ function checkModelsAndLanes(root, facts) {
           const before = line.slice(Math.max(0, m.index - 12), m.index).toLowerCase();
           if (/\b(was|with|had|from|then)\s*$/.test(before)) continue; // history or a measurement, not a claim
           const n = WORDS[m[2].toLowerCase()] || Number(m[2]);
-          if (/code/i.test(m[3] || '')) continue; // a count of code-only lanes is checked by range below
-          if (n !== facts.lanes) fails.push('B ' + at + ' says "' + m[0] + '" but tools/pc/codex_issue.bat knows ' + facts.lanes + ' Codex lanes');
+          const expected = /code/i.test(m[3] || '') ? facts.codeOnly.length : facts.lanes;
+          if (n !== expected) fails.push('B ' + at + ' says "' + m[0] + '" but ' + FACTS + ' has ' + expected);
         }
         for (const m of line.matchAll(/\b(?:lanes? )?([A-Z])(?:,? (to|and) ([A-Z]))? (?:are |stay |is )?code[ -]only\b/g)) {
           if (!m[2] && !/lanes? [A-Z] (?:are |stay |is )?code/.test(m[0])) continue;
           const got = m[1] + '-' + (m[3] || m[1]);
-          if (range && got !== range) fails.push('B ' + at + ' says code-only lanes "' + m[0] + '" but codex_issue.bat makes lanes ' + range.replace('-', ' to ') + ' code only');
+          if (got !== range) fails.push('B ' + at + ' says code-only lanes "' + m[0] + '" but ' + FACTS + ' sets ' + (range || 'none'));
         }
       }
     });
@@ -132,26 +141,83 @@ function checkOverrides(root) {
   return fails;
 }
 
-function checkBoardShapes(root) {
+function checkBoardShapes(root, facts) {
   const fails = [];
-  const autoPr = readIf(root, '.github/workflows/auto_pr.yml') || '';
-  const branchBlock = (/branches:\s*\n((?:\s+-[^\n]*\n|\s+#[^\n]*\n)+)/.exec(autoPr) || [, ''])[1];
-  const prefixes = [...new Set([...branchBlock.matchAll(/^\s+- '([a-z]+)\//gm)].map(m => m[1]))];
+  for (const [key, file] of Object.entries(WORKFLOWS)) {
+    const yaml = readIf(root, file) || '';
+    const branchBlock = (/^    branches:[\t ]*\r?\n((?:^ {6,}(?:-|#)[^\n]*\n|^[\t ]*\r?\n)+)/m.exec(yaml) || [, ''])[1];
+    const actual = [...branchBlock.matchAll(/^      - ['"]([^'"]+)['"]/gm)].map(m => m[1]);
+    if (actual.join() !== facts.branches[key].join()) fails.push('F ' + file + ' push branch filters differ from ' + FACTS + ' branches.' + key);
+  }
+  const prefixes = [...new Set(facts.branches.checks.filter(glob => !glob.startsWith('!')).map(glob => glob.split('/')[0]))];
   const rulebook = readIf(root, 'docs/RULEBOOK.md') || '';
   const s24 = (/^2\.4 [\s\S]*?(?=^2\.5 )/m.exec(rulebook) || [''])[0];
-  for (const p of prefixes) if (s24 && !s24.includes('`' + p + '/')) fails.push('F docs/RULEBOOK.md 2.4 does not list the ' + p + '/ branch shape that auto_pr.yml opens pull requests for');
+  for (const p of prefixes) if (s24 && !s24.includes('`' + p + '/')) fails.push('F docs/RULEBOOK.md 2.4 does not list the ' + p + '/ branch shape in ' + FACTS);
   const agents = readIf(root, 'AGENTS.md') || '';
   const labelLine = (/The label says who has it:[^\n]*\n[^\n]*/.exec(agents) || [''])[0];
   const labels = [...labelLine.matchAll(/`([a-z]+)`/g)].map(m => m[1]).filter(l => !['ryan', 'blocked', 'running'].includes(l));
-  const template = readIf(root, '.github/ISSUE_TEMPLATE/job.md') || '';
+  const template = readIf(root, TEMPLATE) || '';
   const owner = (/^Owner:([^\n]*)/m.exec(template) || [, ''])[1];
   for (const l of labels) if (owner && !new RegExp('\\b' + l + '\\b').test(owner)) fails.push('F .github/ISSUE_TEMPLATE/job.md Owner line "' + owner.trim() + '" has no ' + l + ' (AGENTS.md names that label)');
   return fails;
 }
 
+const number = word => WORDS[word.toLowerCase()] || Number(word);
+function checkPolicy(root, facts) {
+  const fails = [];
+  const range = ids => ids[0] + '-' + ids.at(-1);
+  const same = (at, key, actual, expected) => {
+    if (String(actual).toLowerCase() !== String(expected).toLowerCase()) {
+      fails.push('G ' + at + ' says ' + actual + ' for ' + key + ', but ' + FACTS + ' says ' + expected);
+    }
+  };
+  const patterns = [
+    ['ramFloorGb', /(\d+)\s*GB (?:of )?(?:free (?:physical )?RAM|of RAM free)\b|\b(?:free RAM is under|(?:free )?RAM floor (?:is|of))\s*(\d+)\s*GB\b/gi, facts.ramFloorGb, Number],
+    ['disk.floorGb', /\b(?:below (?:the )?|over (?:the )?|default )?(\d+)\s*GB (?:job|disk) floor\b/gi, facts.disk.floorGb, Number],
+    ['disk.targetGb', /\b(?:janitor_free_gb\s*=\s*(\d+)|(?:aims? for|goes for) (?:about )?(\d+)\s*GB free|\(default (\d+) GB, R505\))/gi, facts.disk.targetGb, Number],
+    ['gpu.sharedSlots', /\bgpu_slots\.json[^\n]*?(?:\bdefault (\d+)\b|\bsharedSlots\s*:\s*(\d+)\s*}\s+by default)/gi, facts.gpu.sharedSlots, Number],
+    ['gpu.directWaitSeconds', /\bdirect GPU admission defaults to (\d+) seconds\b/gi, facts.gpu.directWaitSeconds, Number],
+    ['gpu.agentWaitSeconds', /\bdefaults to (\d+) seconds in the agent runners\b/gi, facts.gpu.agentWaitSeconds, Number],
+    ['gpu.maxWaitSeconds', /\b(\d+) (?:seconds in the shared ship runner|s for the GPU)\b|\bPC_GPU_WAIT_SECONDS=(\d+)\b/gi, facts.gpu.maxWaitSeconds, Number],
+    ['lanes.waitForSolo', /\b([A-Z]) to ([A-Z]) also wait while a solo GPU bench\b/g, range(facts.lanes.waitForSolo), (a, b) => a + '-' + b],
+    ['review.maxRounds', /\b(one|two|three|four|\d+) rounds at most\b/gi, facts.review.maxRounds, number],
+    ['review.defaultCount', /\b(one|two|three|four|\d+) reviewers? per (?:PR|pull request)\b/gi, facts.review.defaultCount, number],
+    ['review.codexAndDeepSeekCode', /(?:^|: )(.+?) for Codex and DeepSeek code\b/gi, facts.review.codexAndDeepSeekCode],
+    ['review.visualAudioFx', /(?:^|, )([^,]+?) for visuals, audio and effects\b/gi, facts.review.visualAudioFx],
+    ['review.boardCode', /(?:^|, )([^,]+?) for Board-built code\b/gi, facts.review.boardCode],
+    ['review.visualFallback', /\bwhen Neon is out, the (.+?) reviews\b/gi, facts.review.visualFallback],
+    ['merge.owner', /\bthe ([A-Za-z]+) reviews and merges\b/gi, facts.merge.owner],
+    ['merge.requiredApprovals', /\bneeds (one|two|three|\d+) approvals?\b/gi, facts.merge.requiredApprovals, number],
+    ['merge.autoOnGreen', /\bAuto-merge on green is (on|off)\b/gi, facts.merge.autoOnGreen, state => state.toLowerCase() === 'on'],
+    ['merge.method', /\b(squash|rebase|merge) auto-merge\b/gi, facts.merge.method],
+  ];
+  for (const file of [...scannedDocs(root), TEMPLATE]) {
+    const source = readIf(root, file);
+    if (source === null) continue;
+    unquote(source).split(/\r?\n/).forEach((line, i) => {
+      if (isHistoryLine(file, line)) return;
+      const at = file + ':' + (i + 1);
+      for (const [key, re, expected, convert] of patterns) {
+        for (const m of line.matchAll(re)) {
+          const values = m.slice(1).filter(v => v !== undefined);
+          same(at, key, convert ? convert(...values) : values[0], expected);
+        }
+      }
+      const effort = /^\s*Effort \(Codex\):\s*([a-z]+(?:\s*\|\s*[a-z]+)*)/i.exec(line);
+      if (effort) {
+        const list = effort[1].split(/\s*\|\s*/).map(x => x.toLowerCase());
+        if (list.length > 1 || file === TEMPLATE || file === 'AGENTS.md') same(at, 'codexEffort', list.join(' | '), facts.codexEffort.join(' | '));
+        else if (!facts.codexEffort.includes(list[0])) same(at, 'codexEffort', list[0], facts.codexEffort.join(' | '));
+      }
+    });
+  }
+  return fails;
+}
+
 function lint(root, today) {
   const facts = toolingFacts(root);
-  return [...checkModelsAndLanes(root, facts), ...checkLoop(root, today), ...checkOverrides(root), ...checkBoardShapes(root)];
+  return [...checkModelsAndLanes(root, facts), ...checkLoop(root, today), ...checkOverrides(root),
+    ...checkBoardShapes(root, facts.policy), ...checkPolicy(root, facts.policy)];
 }
 
 // ---------- self-test on planted fixtures ----------
@@ -160,24 +226,34 @@ function plant(files) {
   for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); }
   return dir;
 }
-const BAT = 'if not defined CODEX_MODEL set "CODEX_MODEL=gpt-6.2-sol"\n'
-  + [...'bcdefghijklm'].map((x, k) => 'if /i "%LANEDIR%"=="build_' + x + '" set "BOARD=board' + (k ? '_' + 'bcdefghijkl'[k - 1] : '') + '"').join('\n')
-  + '\n' + [...'CDEFGHIJKL'].map(x => 'if /i "%BOARD%"=="board_' + x.toLowerCase() + '" set "PC_GPU_LANE=' + x + '"').join('\n') + '\n';
+const BAT = 'if not defined CODEX_MODEL set "CODEX_MODEL=gpt-6.2-sol"\n';
 const AUTO = "on:\n  push:\n    branches:\n      - 'codex/issue-*'\n      - 'neon/issue-*'\n      - '!neon/issue-*-partial'\njobs: {}\n";
 function fixture(bad, opts = {}) {
   const count = opts.count != null ? opts.count : (bad ? 30 : 10);
   const prefix = opts.unbulleted ? '' : '- ';
   const latest = Array.from({ length: count }, (_, k) => prefix + 'LATEST Nov 25 ' + k + ':00 UTC (Board): merged ' + k);
   // A history line that would fire A (wrong Codex model) and B (wrong lane count) if it were treated as a claim.
-  if (opts.historyClaim) latest.push(prefix + 'LATEST Nov 24 23:00 UTC (Board): Codex runs GPT 6.1 Sol in four lanes.');
+  if (opts.historyClaim) latest.push(prefix + 'LATEST Nov 24 23:00 UTC (Board): Codex runs GPT 6.1 Sol in seven lanes.');
   return plant({
+    [FACTS]: JSON.stringify({
+      ramFloorGb: 7, disk: { floorGb: 50, targetGb: 200 },
+      gpu: { sharedSlots: 3, directWaitSeconds: 80, agentWaitSeconds: 120, maxWaitSeconds: 600 },
+      lanes: { ids: 'ABCD', codeOnly: 'CD', waitForSolo: 'CD' },
+      codexEffort: ['high', 'xhigh'],
+      review: { codexAndDeepSeekCode: 'Board (Opus)', visualAudioFx: 'Neon', boardCode: 'Codex sol',
+        visualFallback: 'Board (Opus)', maxRounds: 2, defaultCount: 1 },
+      merge: { owner: 'Board', requiredApprovals: 1, autoOnGreen: true, method: 'squash' },
+      branches: { autoPr: ['codex/issue-*', 'neon/issue-*', '!neon/issue-*-partial'], checks: ['codex/issue-*', 'neon/issue-*', '!neon/issue-*-partial'] } }),
     'tools/pc/codex_issue.bat': BAT,
     '.github/workflows/auto_pr.yml': AUTO,
-    '.github/ISSUE_TEMPLATE/job.md': bad ? 'Owner: codex | muse\n' : 'Owner: codex | muse | neon\n',
-    'AGENTS.md': 'The label says who has it: `codex`, `muse`,\n  `ryan`, plus `neon` and `blocked`.\nCodex runs in up to twelve lanes, C to L code only.\n',
+    '.github/workflows/checks.yml': AUTO,
+    [TEMPLATE]: (bad ? 'Owner: codex | muse\n' : 'Owner: codex | muse | neon\n') + 'Effort (Codex): high | xhigh\n',
+    'docs/plans/pc/guard.md': 'Every Codex lane waits before claiming an issue if free RAM is under ' + (bad ? 6 : 7) + ' GB.\n'
+      + (bad ? 'Muse for visuals, audio and effects.\n' : 'Neon for visuals, audio and effects.\n'),
+    'AGENTS.md': 'The label says who has it: `codex`, `muse`,\n  `ryan`, plus `neon` and `blocked`.\nCodex runs in up to four lanes, C to D code only.\n',
     'docs/RULEBOOK.md': '2.4 **Board.** Agents deliver on `codex/`' + (bad ? '' : ', `neon/`') + ' branches.\n2.5 next\n'
       + (bad ? '2.7 Codex runs GPT 6.1 Sol today. One Codex job per lane (nine lanes).\n' : '2.7 Codex runs GPT 6.2 Sol. Ryan: "we usually use Sol 6.1". Was four lanes.\n'),
-    'GLOSSARY.md': bad ? '- **Lane**: a queue (lane C and D are code only).\n' : '- **Lane**: a queue (lanes C to L are code only).\n',
+    'GLOSSARY.md': bad ? '- **Lane**: a queue (lane C and E are code only).\n' : '- **Lane**: a queue (lanes C to D are code only).\n',
     'contrib/opus/LOOP.md': '## The seats\n' + (bad ? '- **API arms: OFF** until the monthly refresh, about Nov 21.\n' : '- **API arms: on** (R446).\n')
       + '## Current state\n' + latest.join('\n') + '\n',
     'contrib/opus/FINDINGS.md': '| ID | Decision | Status |\n|---|---|---|\n'
@@ -191,7 +267,7 @@ if (require.main === module) {
   const fixtureDay = new Date('2026-11-25T00:00:00Z');
   const bad = lint(fixture(true), fixtureDay), good = lint(fixture(false), fixtureDay);
   let ok = true;
-  for (const check of ['A', 'B', 'C', 'D', 'E', 'F']) {
+  for (const check of ['A', 'B', 'C', 'D', 'E', 'F', 'G']) {
     const fired = bad.some(f => f.startsWith(check + ' '));
     console.log((fired ? 'PASS' : 'FAIL') + ' fixture check ' + check + ' fires on a bad tree');
     ok = ok && fired;
@@ -215,4 +291,4 @@ if (require.main === module) {
   if (!ok || fails.length) { console.log('FAIL: ' + fails.length + ' seat fact problem(s)' + (ok ? '' : ' (and the self-test failed)')); process.exit(1); }
   console.log('PASS: seat facts agree with the tooling and the newest rulings');
 }
-module.exports = { lint, toolingFacts };
+module.exports = { lint, toolingFacts, inputGlobs };

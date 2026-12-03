@@ -131,7 +131,7 @@ assert(/if \(\$missing\.Count\) \{ exit 2 \}/.test(pre), 'preflight exits 2 on a
 assert(pre.includes('-c "import PIL"'), 'pil means a Python that imports Pillow');
 assert(pre.includes("'tools.cmd'") && pre.includes("'set \"JW_' + $name.ToUpperInvariant()"), 'preflight hands the found paths to the job');
 const hc = common.slice(common.indexOf("elseif ($mode -eq 'hashcheck')"), common.indexOf("elseif ($mode -eq 'preflight-tools')"));
-assert(hc.includes("$guarded = @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat')"));
+assert(hc.includes("$guarded = @('tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat', 'facts.json')"));
 assert(/if \(\$args\[4\] -eq 'strict' -and \$stop\.Count\) \{[\s\S]*?exit 14/.test(hc), 'strict hashcheck stops on a watchdog or slot file');
 assert(/if \(\$strict -and -not \(Test-Path -LiteralPath \$hashf\)\) \{ Stop-Strict/.test(hc), 'strict stops on a missing manifest');
 assert(/leaves out: [\s\S]*?\n    \}\n    if \(\$want\.Count -eq 0\)/.test(hc), 'strict stops on a partial or empty manifest before the empty-file warning');
@@ -238,12 +238,12 @@ if (hasPwsh) {
   fs.mkdirSync(hashOut);
   const good = path.join(temp, 'good.txt');
   const sum = n => crypto.createHash('sha256').update(fs.readFileSync(path.join(PC, n))).digest('hex');
-  fs.writeFileSync(good, ['tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat'].map(n => sum(n) + '  ' + n).join('\n') + '\n');
+  fs.writeFileSync(good, ['tmo.bat', 'run_timeout.ps1', 'gpu_slots.js', 'job_wrap.bat', 'facts.json'].map(n => sum(n) + '  ' + n).join('\n') + '\n');
   r = ps([path.join(PC, 'runner_common.ps1'), 'hashcheck', hashOut, PC, good, 'strict']);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const bad = path.join(temp, 'bad.txt');
   // every guarded file listed (a partial manifest stops earlier), run_timeout.ps1 with a wrong hash
-  fs.writeFileSync(bad, ['tmo.bat', 'gpu_slots.js', 'job_wrap.bat'].map(n => sum(n) + '  ' + n).join('\n') + '\n' + '0'.repeat(64) + '  run_timeout.ps1\n' + '0'.repeat(64) + '  runner_common.ps1\n');
+  fs.writeFileSync(bad, ['tmo.bat', 'gpu_slots.js', 'job_wrap.bat', 'facts.json'].map(n => sum(n) + '  ' + n).join('\n') + '\n' + '0'.repeat(64) + '  run_timeout.ps1\n' + '0'.repeat(64) + '  runner_common.ps1\n');
   r = ps([path.join(PC, 'runner_common.ps1'), 'hashcheck', hashOut, PC, bad, 'strict']);
   assert.equal(r.status, 14, r.stdout + r.stderr);
   assert(read(path.join(hashOut, 'result.txt')).includes('STOPPED: the watchdog or slot files differ from ' + bad + ': run_timeout.ps1'), read(path.join(hashOut, 'result.txt')));
@@ -255,7 +255,7 @@ if (hasPwsh) {
   fs.writeFileSync(partial, sum('tmo.bat') + '  tmo.bat\n');
   r = ps([path.join(PC, 'runner_common.ps1'), 'hashcheck', hashOut, PC, partial, 'strict']);
   assert.equal(r.status, 14, 'strict: a partial manifest stops');
-  assert(read(path.join(hashOut, 'result.txt')).includes('leaves out: run_timeout.ps1, gpu_slots.js, job_wrap.bat'), read(path.join(hashOut, 'result.txt')));
+  assert(read(path.join(hashOut, 'result.txt')).includes('leaves out: run_timeout.ps1, gpu_slots.js, job_wrap.bat, facts.json'), read(path.join(hashOut, 'result.txt')));
   const empty = path.join(temp, 'empty.txt');
   fs.writeFileSync(empty, '');
   r = ps([path.join(PC, 'runner_common.ps1'), 'hashcheck', hashOut, PC, empty, 'strict']);

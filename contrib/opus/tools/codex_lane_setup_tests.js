@@ -40,7 +40,8 @@ const write = (file, bytes) => { fs.mkdirSync(path.dirname(file), { recursive: t
 
 try {
   const guards = path.join(temp, 'start-guards.ps1');
-  write(guards, [definition(common, 'Cleanup-Paused'), definition(runner, 'Get-CodexStartHold'), definition(runner, 'Wait-CodexLaneStart'),
+  write(path.join(temp, 'facts.json'), fs.readFileSync(path.join(pc, 'facts.json')));
+  write(guards, [definition(common, 'Get-PcFacts'), definition(common, 'Cleanup-Paused'), definition(runner, 'Get-CodexStartHold'), definition(runner, 'Wait-CodexLaneStart'),
     definition(setup, 'Assert-SetupSpace'), `
 $ErrorActionPreference = 'Stop'
 function Assert($Condition, $Message) { if (-not $Condition) { throw $Message } }
@@ -113,7 +114,7 @@ Write-Output 'PASS RAM and solo wait guards, one log, 60-second recheck, PC paus
     const helper = path.join(live, 'aaaaaaaaaaaa/pc/gpu_slots.js');
     write(path.join(live, 'current.txt'), 'aaaaaaaaaaaa\n');
     write(helper, "exports.codeOnlyLane = lane => /^[C-F]$/.test(lane) ? lane : '';\n");
-    write(refusal, definition(runner, 'Assert-CodexGpuRefusal') + `
+    write(refusal, definition(common, 'Get-PcFacts') + '\n' + definition(runner, 'Assert-CodexGpuRefusal') + `
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
 foreach ($lane in 'G','H','I','J','K','L') {

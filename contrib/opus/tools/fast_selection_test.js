@@ -51,12 +51,7 @@ const slowProbe = cliProbe('r1_tests');
 check('CLI: --fast --only r1_tests prints SKIP: fast', slowProbe.status === 0 && slowProbe.output.includes('SKIP: fast'));
 
 // Issue 2383: the changes job's --skip-rows list names only real, non-gate rows from tools/ci/select_checks.js.
-// The full row list, as a run on main builds it: a branch push leaves memory_lint_tests out (#2731), which is not a
-// missing selection row.
-const savedEvent = process.env.GITHUB_EVENT_NAME;
-delete process.env.GITHUB_EVENT_NAME;
 const allChecks = buildChecks();
-if (savedEvent !== undefined) process.env.GITHUB_EVENT_NAME = savedEvent;
 for (const name of ROW_GROUPS.flatMap(g => g.rows)) {
   const row = allChecks.find(c => c.name === name);
   check('selection row exists and is not a gate: ' + name, Boolean(row) && !row.gate);
@@ -67,12 +62,8 @@ check('an empty --skip-rows list skips nothing', selectionSkips(checks, '').size
 const refused = name => { try { selectionSkips(checks, name); return false; } catch (e) { return true; } };
 check('a row the selection never skips is refused', refused('b1_tests'));
 check('an unknown row is refused', refused('no_such_row'));
-// PR 2775: a skippable row the runner already left out (memory_lint_tests on a code-only branch push) is not an error.
-const withoutMemoryLint = allChecks.filter(c => c.name !== 'memory_lint_tests');
-check('a skippable row already left out is ignored, not refused',
-  (() => { try { return selectionSkips(withoutMemoryLint, 'memory_lint_tests, naming_lint_game').size === 1; } catch (e) { return false; } })());
-check('an unknown row is still refused when a left-out row is listed',
-  (() => { try { selectionSkips(withoutMemoryLint, 'memory_lint_tests, no_such_row'); return false; } catch (e) { return true; } })());
+check('memory lint cannot be waived because its links can point anywhere', refused('memory_lint_tests'));
+check('doc check cannot be waived because its links can point anywhere', refused('doc_check_tests'));
 check('a gate row is refused', (() => { try { selectionSkips([{ name: 'naming_lint_game', gate: true }], 'naming_lint_game'); return false; } catch (e) { return true; } })());
 function cliRun(args) {
   const r = spawnSync(process.execPath, [path.join(__dirname, 'run_all_checks.js'), ...args],

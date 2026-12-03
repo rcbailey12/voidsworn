@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { assess, savedResultsChanged, hasRulesChange } = require('../../../tools/ci/pr_checks.js');
+const { assess, savedResultsChanged, hasRulesChange, keepRulesChange } = require('../../../tools/ci/pr_checks.js');
 const repo = 'test/game', branch = 'codex/issue-2341', sha = '1'.repeat(40);
 const pull = { number: 7, state: 'open', base: { ref: 'main', repo: { full_name: repo } }, head: { ref: branch, sha, repo: { full_name: repo } } };
 const paths = ['godot/rules/test/saved/results.json'];
@@ -10,6 +10,11 @@ assert.equal(savedResultsChanged(['godot/campaign/test/saved/results.json']), tr
 assert.equal(savedResultsChanged(['godot/rules/test/saved/diff_vs_main.js', 'godot/campaign/test/saved/changes_2205.txt']), false);
 assert.equal(hasRulesChange('````text\n```\nRules change: copied example\n````\n<!-- Rules change: hidden -->\nRules change: \t'), false);
 assert.equal(hasRulesChange('## Results\r\nRules change: ship fit changes the saved battle\r\n'), true);
+assert.equal(keepRulesChange('Refreshed summary\n', 'Rules change: explain the saved battle\r\n'),
+  'Rules change: explain the saved battle\n\nRefreshed summary\n');
+assert.equal(keepRulesChange('Rules change: newer reason\n', 'Rules change: old reason\n'), 'Rules change: newer reason\n');
+assert.equal(keepRulesChange('Refreshed summary\n', '~~~text\nRules change: example only\n~~~\n'), 'Refreshed summary\n');
+assert.equal(keepRulesChange('Refreshed summary\n', '<!-- Rules change: hidden -->'), 'Refreshed summary\n');
 assert.deepEqual(assess([], repo, branch, sha, []), { prHeadSha: '', error: '' });
 assert.match(assess([], repo, branch, sha, paths).error, /not yet the head/);
 assert.match(assess([pull], repo, branch, sha, paths).error, /Add a nonempty/);

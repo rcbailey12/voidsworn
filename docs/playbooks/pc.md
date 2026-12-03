@@ -300,8 +300,12 @@ open still applies. See `checks.txt` for timings and `result.txt` for the verdic
 A confirmed real, non-partial push releases the next job even if failed or timed-out smoke marks the push `unverified`.
 From a lane checkout, run `tools\pc\codex_issue.bat checks "<existing output folder>"` to run the full local suite and
 parity on demand. The Board still reads hosted **All checks** before a merge or GPU run. On branch pushes, hosted
-standing checks run the bookkeeping group (memory lint, doc check, seat facts and retired names) when the change touches
-FINDINGS, HANDOFF, LOOP, AGENTS, CLAUDE or the rulebook. Main pushes still run the group.
+standing checks use the input paths each bookkeeping lint declares. Seat facts reads the shared PC facts and live guides,
+including plans. Retired names reads live guides. Memory and doc checks run on every push because their links can name any
+tracked file. Main pushes still run every row.
+
+Change PC defaults in `tools/pc/facts.json`, then update the live text that states them. Existing PC disk settings can
+still override the defaults. The runner and installed tools use the facts file shipped beside them.
 
 ## The Node PC daemon (issue 1662, built; not live until the Board's PC proof)
 

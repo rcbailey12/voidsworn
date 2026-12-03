@@ -373,4 +373,5 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { lint, applyBaseline, parseFindings, handoffSection0, docFiles, KNOWN_BASELINE };
+// FINDINGS rows can name any tracked file as a landing, so deleting any path can change the verdict.
+module.exports = { lint, applyBaseline, parseFindings, handoffSection0, docFiles, KNOWN_BASELINE, inputGlobs: ['**'] };
