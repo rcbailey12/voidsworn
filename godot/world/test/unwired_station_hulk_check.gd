@@ -54,10 +54,7 @@ func _run() -> void:
 	# Fable on PR 1772 (item 1): with a built cache (the PC), every hulk code must resolve through the game's own manifest
 	# before the stubs stand in, or a missing Chorus or Glasswright hull would fall back silently
 	A4P._man = null
-	if OS.get_environment("GITHUB_ACTIONS") == "true":
-		# GitHub has no installed A4 hulls. A shard fixture can leave a partial gen/manifest.json, not a PC build (#2840).
-		print("  GitHub uses the checkout ship manifest and hulk stubs, not the generated cache")
-	elif FileAccess.file_exists("res://gen/manifest.json"):
+	if FileAccess.file_exists("res://gen/manifest.json"):
 		var unresolved: Array = []
 		for fac in A4P.HULKS:
 			for code in A4P.HULKS[fac]:
