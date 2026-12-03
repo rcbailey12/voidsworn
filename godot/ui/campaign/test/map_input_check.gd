@@ -139,7 +139,10 @@ func _rail_and_chart(first: String, second: String) -> void:
 	fleet.scroll_vertical = 65
 	var orders_at := orders.scroll_vertical
 	var fleet_at := fleet.scroll_vertical
-	_check(orders_at > 0 and fleet_at > 0, "A4 the seeded rail can scroll both lists")
+	var route_content := orders.get_child(0) as Control
+	var orders_overflow := route_content.size.y > orders.size.y + 1.0
+	_check(fleet_at > 0 and (orders_at > 0 if orders_overflow else orders_at == 0),
+		"A4 the fleet scrolls and the Plain routes either fit or scroll")
 	chart.grab_focus()
 	var stop: Dictionary = chart._nodes[second]
 	var scale: float = ui.k
@@ -273,7 +276,7 @@ func _double_click(first: String, second: String) -> void:
 	ui.pick_route(first)
 	await _frames()
 	var bounds := _route(2).get_global_rect()
-	var at := Vector2(bounds.get_center().x, bounds.position.y + 3.0)
+	var at := Vector2(bounds.get_center().x, bounds.end.y - 3.0)
 	_click(at)
 	await _frames()
 	_check(ui.picked == second and not chart._flying, "A3 the first click picks the collapsed row without flying")

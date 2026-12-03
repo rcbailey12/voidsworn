@@ -3,11 +3,11 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { planTexts } = require('./workflow_patch_fixture');
+const { prepareTexts } = require('./workflow_patch_fixture');
 const { JOBS, makePlan, routes } = require('../../../tools/ci/plan');
 
 const dir = path.join(__dirname, '../../../.github/workflows');
-const workflows = planTexts();
+const workflows = prepareTexts();
 const read = name => workflows.get(name);
 const autoPr = read('auto_pr.yml');
 const checks = read('checks.yml');
@@ -108,13 +108,43 @@ if (duet) {
   assert.equal((verdictJob.match(/uses: actions\/checkout@v4/g) || []).length, 1, 'the verdict job never checks out the candidate');
   assert.equal(checks.match(/fleet_list\.js --check-page/g).length, 1);
   assert.match(checks, /cache: pip\n +cache-dependency-path: tools\/ci\/requirements\.txt/);
-  const planJob = checks.split('\n  changes:\n')[1].split('\n  standing-checks:')[0];
+  const planJob = checks.split('\n  changes:\n')[1].split('\n  prepare:')[0];
   assert.match(planJob, /ref: \$\{\{ github\.ref == 'refs\/heads\/main' && github\.sha \|\| 'refs\/heads\/main' \}\}\n +path: trusted-main/);
   assert.match(planJob, /ref: \$\{\{ github\.sha \}\}\n +path: candidate/);
   assert.match(planJob, /id: plan\n +working-directory: candidate/);
   assert.deepEqual([...planJob.matchAll(/\brun: (.+)$/gm)].map(([, x]) => x), ['node ../trusted-main/tools/ci/plan.js']);
-  for (const key of Object.keys(makePlan({}).outputs)) {
+  for (const key of Object.keys(makePlan({ prepare: true }).outputs)) {
     assert.ok(planJob.includes(key + ': $' + '{{ steps.plan.outputs.' + key + ' }}'), 'missing plan output ' + key);
+  }
+  const prepare = checks.split('\n  prepare:\n')[1].split('\n  standing-checks:')[0];
+  assert.match(checks, /^  CI_PREPARE: '1'$/m);
+  assert.match(prepare, /if: needs\.changes\.outputs\.run_prepare == 'true'/);
+  assert.match(prepare, /run: sh trusted-main\/tools\/ci\/prepare_tree\.sh/);
+  assert.equal((prepare.match(/persist-credentials: false/g) || []).length, 2);
+  assert.match(prepare, /name: ci-merge-objects/);
+  // A16 can run without game shards. Every Godot prepare step must use the shared consumer flag.
+  const godotPrepareGate = "needs.changes.outputs.run_godot_prepare == 'true'";
+  for (const step of ['Get Godot once', 'Hash the import inputs of the merged tree', 'Restore only an exact import cache',
+    "Import the game's assets once", 'Load every Godot script and scene once', 'Pack the validated import and engine']) {
+    assert.ok(prepare.includes(`- name: ${step}\n        if: ${godotPrepareGate}\n`), step);
+  }
+  assert.ok(prepare.includes(`- name: Save a validated import cache on main or on the branch\n        if: ${godotPrepareGate} && steps.assets.outputs.cache-hit != 'true'\n`));
+  assert.ok(prepare.includes(`- uses: actions/upload-artifact@v4\n        if: ${godotPrepareGate}\n        with:\n          name: ci-prepared-godot\n`));
+  assert.doesNotMatch(prepare, /outputs\.run_game\b/);
+  assert.doesNotMatch(prepare, /restore-keys/);
+  assert.equal((checks.match(/uses: \.\/\.github\/actions\/setup-godot/g) || []).length, 1);
+  assert.equal((checks.match(/run: sh tools\/ci\/prepare_godot\.sh import/g) || []).length, 1);
+  assert.doesNotMatch(checks, /uses: \.\/\.github\/actions\/(?:merge-main|godot-import)/);
+  assert.match(verdictJob, /needs: \[changes, prepare,/);
+  for (const job of Object.keys(JOBS)) {
+    const jobConfig = checks.split('\n  ' + job + ':\n')[1].split(/\n  [a-z-]+:\n/)[0];
+    assert.match(jobConfig, /needs: \[changes, prepare\]/);
+    assert.match(jobConfig, /tar -xf "\$RUNNER_TEMP\/ci-source\.tar"/);
+    assert.match(jobConfig, /git checkout-index --all --index/);
+    if (job !== 'standing-checks') {
+      assert.match(jobConfig, /test "\$\(cat "\$RUNNER_TEMP\/ci-godot-tree"\)" = "\$MERGED_TREE"/);
+      assert.match(jobConfig, /tar -xf "\$RUNNER_TEMP\/ci-import\.tar"/);
+    }
   }
   for (const [job, key] of Object.entries(JOBS)) {
     const config = checks.split('\n  ' + job + ':\n')[1];
@@ -185,13 +215,18 @@ if (duet) {
     ['fx-only', ['godot/fx/fx_weapons.gd'], false, s => tools.every(r => s.includes(r)) && !s.includes('naming_lint_game')],
     ['tables', ['godot/rules/data/tables.json'], true, s => tools.every(r => s.includes(r))],
     ['tools/pc', ['tools/pc/runner.ps1'], false, s => !tools.some(r => s.includes(r))],
-    ['workflow', ['.github/workflows/checks.yml', 'godot/fx/fx.gd'], true, s => s.length === 0],
+    ['workflow', ['.github/workflows/checks.yml', 'godot/fx/fx.gd'], true, s => s.join() === sel.BROWSER_ROWS.join()],
+    ['browser rules', ['core.js'], false, s => !sel.BROWSER_ROWS.some(r => s.includes(r))],
   ];
   for (const [what, paths, rules, rows] of fixtures) {
     const got = sel.select(paths);
     assert.equal(got.rules, rules, what + ' PR: rules jobs');
     assert.ok(rows(got.skipRows), what + ' PR: skipped rows ' + got.skipRows.join());
   }
+  const { buildChecks, selectionSkips } = require('./run_all_checks');
+  const rows = buildChecks();
+  for (const row of sel.BROWSER_ROWS) assert.ok(rows.some(r => r.name === row && !r.gate), row);
+  assert.equal(selectionSkips(rows, sel.BROWSER_ROWS.join()).size, sel.BROWSER_ROWS.length);
 }
 
 // Issue 2755 (Artoo on PR 2783): the late-PR gate step runs only when the changes job passed, so a failed planner is

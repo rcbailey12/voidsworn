@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { removeTestDir } = require('./test_teardown');
 const root = path.resolve(__dirname, '../../..');
 const jobs = path.join(root, 'tools/pc/jobs');
 const read = p => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
@@ -27,12 +28,14 @@ const tail = head.slice(head.indexOf('\n:oj_tail\n'));
 assert(/if "%OJ_SLOTS%"=="1" set "OJ_DROP="\ncall "%JW%" end\n/.test(tail), 'a slot job drops no checkout of its own');
 assert(tail.indexOf('slotrelease "%OJ_OUT%"') > tail.indexOf('call "%JW%" end'), 'the slot is let go after the result is written');
 assert(/\nset "OJ_SLOTS=1"\n/.test(tpl) && /\nset "OJ_SLOT_KIND=gpu"\n/.test(tpl), 'the template turns the slot switch on since the Windows slot proofs passed (Board, Nov 23)');
+assert(tpl.includes('set "OJ_SHARED_WORLD=1"') && tpl.includes('set "OJ_LEAN_SLOT=1"'));
+assert(head.includes('if not defined OJ_COLD_SLOT_REASON') && head.includes('if not defined OJ_COLD_WORLD_REASON'));
 console.log('PASS slots static: checkout goes through a slot with OJ_SLOTS=1, side files in the attempt, release after the result');
 
 // ---------------------------------------------------------------- live fixtures (pwsh)
 const windows = process.platform === 'win32';
 const shell = windows ? 'powershell.exe' : 'pwsh';
-if (windows || spawnSync(shell, ['-NoProfile', '-Command', 'exit 0']).error) {
+if (spawnSync(shell, ['-NoProfile', '-Command', 'exit 0']).error) {
   if (process.env.CI && !windows) throw new Error(`${shell} is required in CI`);
   console.log('SKIP slot fixtures: they need pwsh (Linux CI runs them)');
   process.exit(0);
@@ -40,23 +43,30 @@ if (windows || spawnSync(shell, ['-NoProfile', '-Command', 'exit 0']).error) {
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slots-'));
 const vt = path.join(tmp, 'vt');
 const source = path.join(tmp, 'source.git');
-const env = { ...process.env, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt, PC_TEST_SOURCE: source, POWERSHELL_TELEMETRY_OPTOUT: '1', OJ_SLOT_WAIT_MINUTES: '0' };
+const env = { ...process.env, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt, PC_TEST_SOURCE: source, POWERSHELL_TELEMETRY_OPTOUT: '1',
+  OJ_SLOT_WAIT_MINUTES: '0', PC_TEST_SPACE_FREE_MB: String(72 * 1024) };
+if (windows) env.PC_TEST_SLOT_OWNER_PID = String(process.pid);
+const attempts = [];
 const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
 function git(args, cwd = tmp) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 }
-function run(extra, ...args) {
-  const r = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(jobs, 'opus_job_head.ps1'), ...args], { env: { ...env, ...extra }, encoding: 'utf8', timeout: 90000 });
+function runScript(script, extra, ...args) {
+  const r = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], { env: { ...env, ...extra }, encoding: 'utf8', timeout: 90000 });
   if (r.error) throw r.error;
   // CI's pwsh wraps error text into a boxed, coloured layout: join it back into one line for the message checks
   const flat = `${r.stdout}\n${r.stderr}`.replace(/\x1b\[[0-9;]*m/g, '').replace(/\s*\n\s*\|\s*/g, ' ').replace(/\s+/g, ' ');
   return { status: r.status, out: flat };
 }
+const run = (extra, ...args) => runScript(path.join(jobs, 'opus_job_head.ps1'), extra, ...args);
 const waitFor = (test, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (test()) return true; spawnSync('sleep', ['0.2']); } return test(); };
 const gone = pid => { try { process.kill(pid, 0); } catch { return true; } return !windows && /^State:\s+Z/m.test((() => { try { return fs.readFileSync(`/proc/${pid}/status`, 'utf8'); } catch { return 'State: Z'; } })()); };
-const attempt = (job, n) => { const a = path.join(vt, job, `out_20261122_18000${n}_1`); fs.mkdirSync(a, { recursive: true }); return a; };
+const attempt = (job, n) => {
+  const a = path.join(vt, job, `out_20261122_18000${n}_1`);
+  fs.mkdirSync(a, { recursive: true }); attempts.push(a); return a;
+};
 const slot = n => path.join(vt, 'slots', n);
 // a stand-in job process: a background process of a shell that has ended (a killed one may stay unreaped; the head
 // counts that as ended)
@@ -67,12 +77,20 @@ try {
   git(['init', '-q', '-b', 'main', work]);
   write(path.join(work, 'godot', 'project.godot'), 'one\n');
   write(path.join(work, 'godot', 'assets', 'ships', 'a4_props.gd'), 'extends Node\n');
+  const largeRelative = path.join('godot', 'large.bin');
+  if (windows) write(path.join(work, largeRelative), Buffer.alloc(2 ** 20, 5));
   git(['add', '-A'], work);
   git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-q', '-m', 'one'], work);
   const one = git(['rev-parse', 'HEAD'], work);
   write(path.join(work, 'godot', 'project.godot'), 'two\n');
   git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qam', 'two'], work);
   const two = git(['rev-parse', 'HEAD'], work);
+  let changed;
+  if (windows) {
+    write(path.join(work, largeRelative), Buffer.alloc(2 ** 20, 6));
+    git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qam', 'changed payload'], work);
+    changed = git(['rev-parse', 'HEAD'], work);
+  }
   git(['clone', '-q', '--bare', work, source]);
 
   // two gpu jobs take the two gpu slots; a third waits (here: no wait) and is refused
@@ -85,12 +103,209 @@ try {
   assert.equal(git(['rev-parse', 'HEAD'], repo1), one);
   assert(!fs.existsSync(path.join(a1, 'checkouts.txt')), 'a slot is never listed for removal');
   assert.equal(holders('slot_gpu_1').length, 1, 'a holder keeps the lease');
+  if (windows) {
+    r = run({}, 'slotpayloads', a1, 'tracked');
+    assert.equal(r.status, 0, r.out);
+  }
   r = run({}, 'slot', a2, 'new', two);
   assert.equal(r.status, 0, r.out);
   assert(/slot slot_gpu_2 taken/.test(r.out), 'the second job takes the other gpu slot: ' + r.out);
   r = run({}, 'slot', a3, 'new', two);
   assert.notEqual(r.status, 0, 'no free gpu slot');
   assert(/no free gpu slot/.test(r.out), r.out);
+  assert(!fs.existsSync(slot('slot_gpu_3')) && !fs.existsSync(slot('slot_gpu_4')), 'no extra slot directory at the disk threshold');
+  const extra = attempt('opus1659extra', 4);
+  const goodDisk = { PC_TEST_SPACE_FREE_MB: String(73 * 1024), OJ_LEAN_SLOT: '1' };
+  r = run(goodDisk, 'slot', extra, 'new', windows ? one : two);
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /slot slot_gpu_3 taken/);
+  if (windows) assert.match(r.out, /GiB linked before checkout/);
+  assert(!fs.existsSync(slot('slot_gpu_4')), 'fourth slot stays lazy');
+  const fourth = attempt('opus1659fourth', 5);
+  r = run({ PC_TEST_SPACE_FREE_MB: String(73 * 1024) }, 'slot', fourth, 'new', two);
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /slot slot_gpu_4 taken/);
+  if (windows) {
+    const repo3 = path.join(slot('slot_gpu_3'), 'repo');
+    const repo4 = path.join(slot('slot_gpu_4'), 'repo');
+    const anchor = path.join(repo1, largeRelative);
+    const linked = path.join(repo3, largeRelative);
+    const neverChanged = path.join(repo4, largeRelative);
+    const payload = (att, ...args) => {
+      const result = run(goodDisk, 'slotpayloads', att, ...args);
+      assert.equal(result.status, 0, result.out);
+    };
+    assert.equal(fs.statSync(linked, { bigint: true }).ino, fs.statSync(anchor, { bigint: true }).ino, 'cold checkout seeded the same inode');
+    for (const att of [a1, extra, fourth]) payload(att, 'tracked');
+    assert.equal(fs.statSync(anchor).nlink, 4, 'one inode for the pool and all three slots');
+    assert.equal(fs.statSync(linked, { bigint: true }).ino, fs.statSync(anchor, { bigint: true }).ino);
+    assert.throws(() => fs.writeFileSync(linked, 'do not overwrite shared bytes'), /EPERM|EACCES/);
+
+    const ship = path.join('gen', 'example.res');
+    const built = path.join(vt, 'installed_fixture');
+    const installedShip = path.join(built, ship);
+    const originalShip = path.join(repo1, 'godot', ship);
+    const linkedShip = path.join(repo3, 'godot', ship);
+    const stamp = new Date('2026-10-15T12:00:00Z');
+    for (const file of [installedShip, originalShip]) {
+      write(file, Buffer.alloc(2 ** 20, 7));
+      fs.utimesSync(file, stamp, stamp);
+    }
+    payload(a1, 'ships');
+    payload(extra, 'seedships', built);
+    assert.equal(fs.statSync(linkedShip).mtimeMs, stamp.getTime());
+    assert.equal(fs.statSync(linkedShip, { bigint: true }).ino, fs.statSync(originalShip, { bigint: true }).ino);
+    const shipCopy = spawnSync('robocopy.exe', [path.dirname(installedShip), path.dirname(linkedShip), '/E', '/R:0', '/W:0']);
+    assert.equal(shipCopy.status, 0, String(shipCopy.stdout));
+
+    const importPath = path.join('godot', '.godot', 'imported', 'example.ctex');
+    const importStamp = input => path.join(path.dirname(input), 'example.md5');
+    const fleet = att => path.join(att, 'new_ships_identity.txt');
+    write(path.join(repo1, importPath), Buffer.alloc(2 ** 20, 8));
+    write(importStamp(path.join(repo1, importPath)), 'fixture source and dest hashes');
+    for (const att of [a1, extra, fourth]) write(fleet(att), 'same fleet stamp');
+    payload(a1, 'imports', fleet(a1), process.execPath);
+    payload(extra, 'seedimports', fleet(extra), process.execPath);
+    payload(fourth, 'seedimports', fleet(fourth), process.execPath);
+    const imported = path.join(repo3, importPath);
+    assert.equal(fs.statSync(imported, { bigint: true }).ino, fs.statSync(path.join(repo1, importPath), { bigint: true }).ino);
+    assert.equal(fs.readFileSync(importStamp(imported), 'utf8'), 'fixture source and dest hashes');
+    assert(!fs.existsSync(path.join(repo4, importPath)), 'another pin never seeds from this import receipt');
+    console.log('PASS cold slots: identical pinned files, ships and imports link before checkout, copy or import');
+    r = run(goodDisk, 'slot', extra, 'old', changed);
+    assert.equal(r.status, 0, r.out);
+    assert.equal(fs.readFileSync(linked)[0], 6, 'new pin creates a private replacement');
+    assert.equal(fs.readFileSync(neverChanged)[0], 5, 'the third pin change cannot affect the fourth slot');
+    assert.equal(fs.readFileSync(anchor)[0], 5, 'the first slot keeps its pinned bytes');
+    assert.equal(run({}, 'slot', fourth, 'new', two).status, 0, 'a legacy writer gets private slot files');
+    assert.equal(fs.statSync(neverChanged).nlink, 1);
+    fs.writeFileSync(neverChanged, Buffer.alloc(2 ** 20, 5));
+    console.log('PASS slot payloads: 3 MiB becomes 1 MiB across three NTFS checkouts, shared writes are blocked, and changed pins are private');
+
+    const sourceBake = path.join(slot('slot_gpu_1'), 'world_bakes_v3');
+    const newMap = 'a'.repeat(64) + '.bake';
+    r = run({}, 'worldcache', a1, 'open');
+    assert.equal(r.status, 0, r.out);
+    write(path.join(sourceBake, newMap), 'finished world bake');
+    write(path.join(sourceBake, newMap + '.tmp'), 'unfinished bake');
+    write(path.join(sourceBake, 'used.json'), '{}');
+    r = run({}, 'worldcache', a1, 'save');
+    assert.equal(r.status, 0, r.out);
+    r = run({}, 'worldcache', extra, 'open');
+    assert.equal(r.status, 0, r.out);
+    const reader = fs.readFileSync(path.join(extra, 'world_cache.txt'), 'utf8').trim();
+    assert.notEqual(reader, sourceBake);
+    assert.equal(fs.readFileSync(path.join(reader, newMap), 'utf8'), 'finished world bake');
+    assert.equal(fs.statSync(path.join(reader, newMap)).nlink, 3);
+    assert(!fs.existsSync(path.join(reader, newMap + '.tmp')) && !fs.existsSync(path.join(reader, 'used.json')));
+    console.log('PASS world cache: slots share completed maps, not writer temp files or the used index');
+  }
+  assert.equal(run({}, 'slotrelease', fourth).status, 0);
+  assert.equal(run({}, 'slotrelease', extra).status, 0);
+  console.log('PASS slots cold: 3 and 4 wait at the disk threshold and seed on first use above it');
+
+  // Reproduce the GPU queue stall with a real conflicted index and an old hold on the other eligible slot.
+  const holdRoot = path.join(tmp, 'holds'), holdEnv = { PC_TEST_HELPER_VT: holdRoot, PC_TEST_SLOT_OWNER_PID: String(process.pid) };
+  const first = path.join(holdRoot, 'slots', 'slot_gpu_1'), second = path.join(holdRoot, 'slots', 'slot_gpu_2');
+  const prior = path.join(holdRoot, 'last_job', 'out_20261203_000001_1');
+  const entrant = path.join(holdRoot, 'next_job', 'out_20261203_000002_1');
+  for (const folder of [prior, entrant]) fs.mkdirSync(folder, { recursive: true });
+  r = run(holdEnv, 'slot', prior, 'new', one);
+  assert.equal(r.status, 0, r.out);
+  r = run(holdEnv, 'slotrelease', prior);
+  assert.equal(r.status, 0, r.out);
+  const conflictRepo = path.join(first, 'repo'), relative = 'godot/project.godot';
+  const privateBlob = git(['hash-object', '-w', 'godot/project.godot'], conflictRepo); // use a private stage below
+  write(path.join(conflictRepo, relative), 'staged-only work\n');
+  const stageBlob = git(['hash-object', '-w', relative], conflictRepo);
+  assert.notEqual(stageBlob, privateBlob);
+  const incomingBlob = git(['rev-parse', `${two}:${relative}`], conflictRepo);
+  const staged = spawnSync('git', ['update-index', '--index-info'], { cwd: conflictRepo, encoding: 'utf8',
+    input: `0 ${'0'.repeat(40)}\t${relative}\n100644 ${privateBlob} 1\t${relative}\n100644 ${stageBlob} 2\t${relative}\n100644 ${incomingBlob} 3\t${relative}\n` });
+  assert.equal(staged.status, 0, staged.stderr);
+  write(path.join(conflictRepo, relative), 'merge work on disk\n');
+  write(path.join(conflictRepo, '.git', 'MERGE_HEAD'), `${two}\n`);
+  write(path.join(conflictRepo, 'untracked-result.bin'), Buffer.from([0, 17, 255]));
+  write(path.join(conflictRepo, 'godot/.godot/cache'), 'rebuildable\n');
+  const oldHold = path.join(second, 'hold.txt');
+  write(oldHold, 'fixture: old base merge hold\n');
+  fs.utimesSync(oldHold, new Date(), new Date(Date.now() - 2 * 3600000));
+
+  r = run(holdEnv, 'slot', entrant, 'new', two);
+  assert.notEqual(r.status, 0, r.out);
+  assert.match(r.out, /no free gpu slot/);
+  const eventsFile = path.join(holdRoot, 'board', 'ALERT_gpu_slots.jsonl');
+  const events = () => read(eventsFile).trim().split('\n').map(line => JSON.parse(line));
+  const set = events().find(event => event.kind === 'hold-set' && event.slot === 'slot_gpu_1');
+  assert(set && set.age_seconds < 15 && /leftovers.*staged/.test(set.reason), JSON.stringify(events()));
+  const recovery = events().find(event => event.kind === 'hold-saved' && event.slot === 'slot_gpu_1');
+  assert(recovery, JSON.stringify(events()));
+  assert(events().some(event => event.kind === 'runner-wait' && event.slot === 'slot_gpu_2' && event.old &&
+    event.age_seconds >= 7100 && event.reason === 'fixture: old base merge hold' && event.job === entrant));
+  assert(fs.existsSync(path.join(first, 'hold.txt')));
+  assert.equal(read(path.join(conflictRepo, relative)), 'merge work on disk\n');
+  const readZip = spawnSync(shell, ['-NoProfile', '-Command',
+    'Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip=[IO.Compression.ZipFile]::OpenRead($env:FIX_ZIP); ' +
+    'try { $zip.Entries | ForEach-Object { $_.FullName }; $f=$zip.GetEntry("repo/godot/project.godot").Open(); ' +
+    '$reader=New-Object IO.StreamReader($f); try { $reader.ReadToEnd() } finally { $reader.Dispose() } } finally { $zip.Dispose() }'],
+    { env: { ...env, FIX_ZIP: recovery.archive }, encoding: 'utf8', timeout: 15000 });
+  assert.equal(readZip.status, 0, readZip.stderr);
+  for (const entry of ['repo/.git/index', 'repo/.git/MERGE_HEAD', `repo/.git/objects/${stageBlob.slice(0, 2)}/${stageBlob.slice(2)}`,
+    'repo/untracked-result.bin', 'merge work on disk']) assert(readZip.stdout.includes(entry), readZip.stdout);
+  assert(!readZip.stdout.includes('godot/.godot/cache'), readZip.stdout);
+
+  const queue = path.join(holdRoot, 'queue');
+  for (const folder of ['logs', 'running', 'done', 'failed']) fs.mkdirSync(path.join(queue, folder), { recursive: true });
+  const watcherJob = 'pending.bat', pending = path.join(queue, watcherJob);
+  write(pending, '@exit /b 0\r\n');
+  const claim = (mode = 'queue-start') => runScript(path.join(jobs, '..', 'runner_common.ps1'), holdEnv, mode, queue, watcherJob, 'gpu-warm');
+  r = claim('queue-slot-check');
+  assert.equal(r.status, 3, r.out);
+  const queuedEvents = events().filter(event => event.kind === 'queue-wait');
+  assert.deepEqual(queuedEvents.map(event => event.slot), ['slot_gpu_1', 'slot_gpu_2']);
+  assert.equal(queuedEvents[1].old, true);
+  assert.equal(queuedEvents[1].job, watcherJob);
+  assert.equal(claim().status, 3);
+  assert.equal(events().filter(event => event.kind === 'queue-wait').length, 2, 'watcher retries do not flood the Board');
+  assert(fs.existsSync(pending));
+  assert.deepEqual(fs.readdirSync(path.join(queue, 'running')), []);
+  assert(!fs.existsSync(path.join(queue, 'logs', watcherJob + '.status.json')), 'the blocked job used no attempt');
+
+  // A release must back up even a legacy hold with no recovery receipt. If that save fails, keep the conflict and hold.
+  fs.unlinkSync(path.join(first, 'hold_recovery.json'));
+  r = run({ ...holdEnv, PC_TEST_SPACE_FREE_MB: '0' }, 'slotrelease', 'slot_gpu_1', 'merge');
+  assert.notEqual(r.status, 0, r.out);
+  assert.match(r.out, /recovery ZIP would cross the PC disk floor/);
+  assert(fs.existsSync(path.join(first, 'hold.txt')));
+  assert(fs.existsSync(path.join(conflictRepo, '.git', 'MERGE_HEAD')));
+  assert.match(git(['ls-files', '--unmerged'], conflictRepo), new RegExp(stageBlob));
+  assert.equal(read(path.join(conflictRepo, relative)), 'merge work on disk\n');
+
+  r = run(holdEnv, 'slotrelease', 'slot_gpu_1', 'merge');
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /merge aborted, tracked files restored/);
+  const released = events().find(event => event.kind === 'hold-saved' && event.job === 'board-release');
+  assert(released && released.archive !== recovery.archive && fs.existsSync(released.archive), JSON.stringify(events()));
+  assert(!fs.existsSync(path.join(first, 'hold.txt')));
+  assert(!fs.existsSync(path.join(conflictRepo, '.git', 'MERGE_HEAD')));
+  assert.equal(git(['status', '--porcelain', '--untracked-files=no'], conflictRepo), '');
+  assert.equal(read(path.join(conflictRepo, relative)), 'one\n');
+  assert(fs.existsSync(path.join(conflictRepo, 'untracked-result.bin')), 'release leaves untracked files for the normal reset');
+  r = claim();
+  assert.equal(r.status, 0, r.out);
+  assert(fs.existsSync(path.join(queue, 'running', watcherJob)), 'releasing the hold lets the same queued job claim');
+  r = run(holdEnv, 'slot', entrant, 'new', two);
+  assert.equal(r.status, 0, r.out);
+  assert.equal(git(['rev-parse', 'HEAD'], conflictRepo), two);
+  assert(!fs.existsSync(path.join(first, 'hold.txt')), 'the next reset does not re-hold the slot');
+  assert(!fs.existsSync(path.join(path.dirname(released.archive), 'original_repo')), 'the same checkout is reusable');
+  assert(fs.existsSync(path.join(conflictRepo, 'godot/.godot/cache')), 'release and reset keep the import cache warm');
+  assert.equal(run(holdEnv, 'slotrelease', entrant).status, 0);
+  console.log('PASS held GPU slots: immediate, wait and aged events, no claim or retry spent, backup before merge release, warm slot reused');
+
+  if (windows) return; // The reset/lease race fixtures below use Linux process tools.
+  // Keep the extra slots out of the original two-slot reset and lease race cases.
+  for (const name of ['slot_gpu_3', 'slot_gpu_4']) write(path.join(slot(name), 'hold.txt'), 'extra slot fixture\n');
   r = run({ OJ_SLOT_KIND: 'bogus' }, 'slot', a3, 'new', two);
   assert(r.status !== 0 && /gpu or cpu/.test(r.out), 'an unknown slot kind is refused: ' + r.out);
 
@@ -305,6 +520,8 @@ try {
   }
   console.log('PASS slots live: two gpu slots then none, leftovers saved before a reset, warm import cache, release by tail and by process end, held and linked slots refused, a hold set under the lease kept, a release only for its own lease');
 } finally {
-  spawnSync('sleep', ['1']);
-  fs.rmSync(tmp, { recursive: true, force: true });
+  if (windows) {
+    for (const a of attempts) if (fs.existsSync(path.join(a, 'slot.txt'))) run({}, 'slotrelease', a);
+  } else spawnSync('sleep', ['1']);
+  removeTestDir(tmp);
 }

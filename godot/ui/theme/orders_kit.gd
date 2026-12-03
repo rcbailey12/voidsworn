@@ -95,6 +95,185 @@ static func theme(k: float) -> Theme:
 
 # ---------------------------------------------------------------- words
 
+# B3 Plain (2732). A role owns its design size. Screen-specific budgets override the
+# generic ones, in characters and wrapped lines. Detail bodies are scrollable and
+# use separate blocks rather than taking space away from their opener or action.
+const TEXT_ROLES := {
+	"title": [44, 48, 2], "display": [34, 36, 2], "heading": [24, 36, 2],
+	"label": [18, 42, 2], "body": [18, 144, 4], "hint": [17, 72, 2],
+	"detail": [18, 180, 5], "action": [18, 32, 2], "value": [30, 8, 1],
+	"number": [17, 12, 1], "key": [17, 18, 1],
+	"name": [18, 28, 1], "effect": [17, 54, 1],
+	"field": [22, 28, 1],
+}
+const SCREEN_TEXT_CAPS := {
+	"Campaign map": {
+		"display": [26, 1], "label": [42, 2], "condition": [52, 2], "title": [32, 2],
+		"danger": [18, 1], "warning": [48, 2], "reward": [54, 2], "fight": [62, 2],
+		"objective": [100, 3], "route detail": [120, 3], "command points": [30, 1],
+		"action": [26, 1], "heading": [36, 1], "detail": [144, 4],
+	},
+	"Sector intro": {
+		"title": [34, 2], "label": [60, 2], "body": [58, 2], "command points": [28, 1],
+		"briefing": [220, 5], "detail": [144, 4], "voice": [180, 5], "action": [20, 1],
+	},
+	"Shipyard list": {
+		"heading": [26, 1], "mark": [8, 1], "stock name": [36, 2], "class": [16, 1],
+		"stats": [80, 2], "action": [40, 2], "hint": [72, 2], "detail": [160, 4],
+	},
+	"Shipyard summary": {
+		"class": [36, 2], "mark": [8, 1], "stats": [64, 2], "stat label": [16, 1],
+		"ability": [36, 2], "captain": [42, 2], "action": [28, 2],
+	},
+	"Full specs": {
+		"action": [16, 1], "captain": [144, 4], "stat": [28, 1], "weapon": [36, 2],
+		"gun": [50, 2], "ability": [36, 2], "ability_d": [180, 5],
+		"refit": [32, 2], "refit_d": [144, 4],
+	},
+	"Tooltip": {"label": [44, 2], "hull": [22, 1], "gun": [54, 2], "effect": [96, 3]},
+	"Prizes": {
+		"title": [18, 1], "body": [92, 3], "label": [50, 2], "command points": [58, 2],
+		"ransom": [56, 2], "choice": [10, 1], "reason": [46, 2], "quote": [48, 2],
+		"total": [64, 2], "warning": [50, 2], "action": [16, 1],
+	},
+	"Run debrief": {
+		"title": [32, 2], "hint": [48, 2], "outcome": [64, 2], "ending": [260, 6],
+		"stat label": [24, 2], "note": [54, 2], "receipt": [72, 2],
+		"captain": [40, 2], "event": [60, 2], "action": [36, 2], "heading": [38, 2],
+	},
+	"Progression": {
+		"heading": [22, 1], "action": [20, 1], "label": [22, 1], "lead": [132, 3],
+		"card name": [36, 2], "subtype": [46, 2], "effect": [120, 3], "stats": [64, 2],
+		"detail": [144, 4], "loss": [104, 3],
+	},
+	"Lineage": {
+		"heading": [44, 2], "title": [36, 2], "body": [120, 3], "hint": [60, 2],
+		"skill name": [36, 2], "state": [24, 1], "action": [20, 1], "detail": [240, 6],
+		"reset": [30, 1],
+	},
+	"Career": {
+		"heading": [22, 1], "label": [22, 1], "lead": [132, 3], "admiral": [36, 2],
+		"faction": [30, 2], "medal": [30, 2], "requirement": [110, 3], "alias": [32, 2],
+		"rule": [120, 3], "count": [18, 1], "outcome": [52, 2], "stats": [120, 3],
+		"empty": [90, 2], "action": [16, 1],
+	},
+	"Help": {"heading": [34, 2], "action": [16, 1], "disclosure": [24, 1], "body": [220, 5], "label": [42, 2], "detail": [144, 4]},
+	"Modals": {
+		"body": [180, 5], "story": [260, 6], "choice": [48, 2], "consequence": [110, 3],
+		"requirement": [56, 2], "detail": [200, 5], "fleet fit": [180, 5], "action": [28, 2],
+		"field": [28, 1], "rename prompt": [132, 3], "settings": [38, 2], "status": [64, 2],
+	},
+}
+
+
+static func text_cap(screen: String, role: String) -> Array:
+	var spec: Array = TEXT_ROLES.get(role, TEXT_ROLES["label"])
+	return SCREEN_TEXT_CAPS.get(screen, {}).get(role, spec.slice(1))
+
+
+static func role_px(role: String, k: float) -> int:
+	return px(TEXT_ROLES.get(role, TEXT_ROLES["body"])[0], k)
+
+
+static func set_text_role(control: Control, screen: String, role: String, k: float, style := "") -> void:
+	control.set_meta("text_screen", screen)
+	control.set_meta("text_role", role)
+	control.add_theme_font_size_override("font_size", role_px(role if style == "" else style, k))
+
+
+static func role_label(value: String, screen: String, role: String, k: float, col := GS.TEXT, face: Font = null, style := "") -> Label:
+	var l := Label.new()
+	l.text = value
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_font_override("font", face if face != null else body_font())
+	l.add_theme_color_override("font_color", col)
+	set_text_role(l, screen, role, k, style)
+	return l
+
+
+# Long detail is never trimmed. Prefer breaking after a sentence; fall back to
+# the last space. The result is one small block at a time in a scrolling panel.
+static func text_blocks(value: String, max_chars: int) -> PackedStringArray:
+	var out := PackedStringArray()
+	for paragraph in value.split("\n", false):
+		var rest := paragraph.strip_edges()
+		while rest.length() > max_chars:
+			var window := rest.left(max_chars + 1)
+			var end := window.rfind(". ")
+			if end >= max_chars / 3:
+				end += 1
+			else:
+				end = window.rfind(" ")
+			if end < 1:
+				end = rest.find(" ")
+				if end < 0: break
+			out.append(rest.left(end))
+			rest = rest.substr(end).strip_edges()
+		if not rest.is_empty(): out.append(rest)
+	return out
+
+
+static func append_text(parent: Control, value: String, screen: String, role: String, k: float, col := GS.TEXT2) -> void:
+	for block in text_blocks(value, text_cap(screen, role)[0]):
+		parent.add_child(role_label(block, screen, role, k, col, null, "body"))
+
+
+# The readable text, not its markup or stored data, is the test surface.
+static func text_issue(value: String, screen: String, role: String, font: Font, size_px: int, width: float) -> String:
+	var limit := text_cap(screen, role)
+	var paragraph := TextParagraph.new()
+	paragraph.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
+	paragraph.width = maxf(1.0, width)
+	paragraph.add_string(value, font, size_px)
+	var lines := paragraph.get_line_count()
+	var used := 0.0
+	for i in lines:
+		used = maxf(used, paragraph.get_line_size(i).x)
+	if value.length() <= limit[0] and lines <= limit[1] and used <= width + 1: return ""
+	return "FAIL %s / %s: %d/%d characters, %d/%d lines, %.0f/%.0f px" % [screen, role, value.length(), limit[0], lines, limit[1], used, width]
+
+
+# Quiet in-page disclosure. Focus stays on the link; added content enters
+# reading and keyboard order directly after it and does not change the save.
+static func disclosure(parent: Control, title: String, screen: String, k: float) -> VBoxContainer:
+	var b := link(title, k)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	b.set_meta("disclosure", title)
+	set_text_role(b, screen, "disclosure" if screen == "Help" else "action", k, "action")
+	b.toggle_mode = true
+	parent.add_child(b)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", px(4, k))
+	box.hide()
+	parent.add_child(box)
+	# The text stays stable when the button gets toggled by a mouse or by a key.
+	b.pressed.connect(func(): box.visible = not box.visible)
+	return box
+
+
+static func preview(value: String, max_chars: int) -> String:
+	if value.length() <= max_chars: return value
+	var end := value.left(max_chars).rfind(" ")
+	return value.left(end if end > 0 else max_chars - 1).strip_edges() + "…"
+
+
+static func role_preview(value: String, screen: String, role: String, k: float, col := GS.TEXT2, style := "body") -> Label:
+	var cap: int = text_cap(screen, role)[0]
+	var l := role_label(preview(value, cap), screen, role, k, col, null, style)
+	l.resized.connect(func():
+		if l.size.x <= 1: return
+		var font := l.get_theme_font("font")
+		var size := l.get_theme_font_size("font_size")
+		var count := cap
+		var copy := preview(value, count)
+		while count > 8 and text_issue(copy, screen, role, font, size, l.size.x) != "":
+			count = mini(count - 8, copy.length() - 1)
+			copy = preview(value, count)
+		if l.text != copy: l.text = copy)
+	return l
+
 # A label that never pushes its container wider: it wraps by words, and its minimum width is its own one-line width up to
 # cap (in pixels). A short label keeps its natural width (a row of short labels lays out as before); a long one starts at
 # cap and fills whatever width its container gives it, wrapping inside. Replaces the old "wrap past 30 characters" rule

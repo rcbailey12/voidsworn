@@ -1,0 +1,38 @@
+{
+  "source_commit": "be0388399c9344db40f9b2829a4965fc378188db",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "10_lineage_A_R1.png",
+  "date": "2026-12-02T17:06:52Z",
+  "sources": [
+    {
+      "source_commit": "be0388399c9344db40f9b2829a4965fc378188db",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "sheet built"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    432,
+    720
+  ],
+  "strip_size": [
+    432,
+    98
+  ],
+  "strip_sha256": [
+    "3182d98b3f7f2b6f207f6b3bd8a01fdb37fffea87e1199e70bf8cc91fdb5127e"
+  ],
+  "stamp_template_sha256": "3182d98b3f7f2b6f207f6b3bd8a01fdb37fffea87e1199e70bf8cc91fdb5127e",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAbAAAABiCAIAAAC+rRHtAAABO0lEQVR4nO3UMQHAMAzAsKwM9uwZf549YhgSBB9+3u8fAGaOCADLEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLEEAFiiAAxRIAYIkAMESCGCBBDBIghAsQQAWKIADFEgBgiQAwRIIYIEEMEiCECxBABYogAMUSAGCJADBEghggQQwSIIQLMuhX8AQb10w99AAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "cbbe7f9b0687e1cdf5a3400bc2f7b333c9383069f4a47a9f66f8c909d3020eea"
+}

@@ -128,6 +128,11 @@ if (!dynamic) {
   for (const name of ['docs_only.js', 'pr_checks.js', 'select_checks.js']) {
     fs.copyFileSync(path.join(ROOT, 'tools/ci', name), path.join(mergeFixture, 'tools/ci', name));
   }
+  fs.mkdirSync(path.join(mergeFixture, 'contrib/opus/tools'), { recursive: true });
+  for (const name of ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint', 'board_logs']) {
+    const file = 'contrib/opus/tools/' + name + '.js';
+    fs.copyFileSync(path.join(ROOT, file), path.join(mergeFixture, file));
+  }
   const repo = 'fixture/game', branch = 'codex/issue-2179';
   const prFile = path.join(tmp, 'pulls-fixture.json');
   function classify(commit, ref, status, prHeadSha, godot, detail, plan = 'rules=true\nskip_rows=') {
@@ -155,11 +160,11 @@ if (!dynamic) {
   classify(conflictRight, 'refs/heads/main', 0, '', 'true', /Running on main/);
   // Issue 2383: the plan lines come from tools/ci/select_checks.js on the merge-base diff.
   const tools = 'opus_job_head_tests,runner_cleanup_tests,opus_job_slots_tests,janitor_free_space_1739_tests,janitor_r455_tests,runner_job_tests';
-  const bookkeeping = ',memory_lint_tests,doc_check_tests,seat_facts_tests,retired_names_lint';
+  const bookkeeping = ',seat_facts_tests,retired_names_lint';
   const docsPlan = 'rules=false\nskip_rows=' + tools + ',r1_tests,naming_lint_game';
   classify(base, branchRef, 0, base, 'false', /Nothing ahead/, 'rules=false\nskip_rows=');
   classify(docs, branchRef, 0, docs, 'false', /Docs-only change/, docsPlan + bookkeeping);
-  classify(findings, branchRef, 0, findings, 'false', /bookkeeping checks run: contrib\/opus\/FINDINGS\.md[^]*Docs-only change/, docsPlan);
+  classify(findings, branchRef, 0, findings, 'false', /seat_facts_tests run: contrib\/opus\/FINDINGS\.md[^]*Docs-only change/, docsPlan + ',retired_names_lint');
   classify(left, branchRef, 0, left, 'true', /rules jobs skipped[^]*Code changed/, 'rules=false\nskip_rows=' + tools + ',r1_tests' + bookkeeping);
   classify(conflictLeft, branchRef, 1, '', '', /CONFLICT.*ordinary\.txt/);
 }

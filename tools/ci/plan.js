@@ -9,19 +9,33 @@ const { classify } = require('./docs_only');
 const { assess } = require('./pr_checks');
 const { select, checksForShard, a16InputChanged } = require('./select_checks');
 
-// One routing table. The YAML push triggers are just envelopes. A manual checks dispatch may still test any branch.
-const BRANCHES = [
-  [/^(?:codex|work|opus|neon)\/.+$/, /^issue-[^/]*$/],
-  [/^muse\/.+$/, /^[^/]+$/],
-  [/^claude\/.+$/, null],
-];
+const PLAN_ROOT = path.resolve(__dirname, '../..');
+const FACTS = 'tools/pc/facts.json';
+function branchFacts() {
+  const file = path.join(PLAN_ROOT, FACTS);
+  // Hosted workflows check out only tools/ci. Read the omitted facts from this trusted checkout, not the candidate.
+  return JSON.parse(fs.existsSync(file) ? fs.readFileSync(file, 'utf8')
+    : execFileSync('git', ['show', ':' + FACTS], { cwd: PLAN_ROOT, encoding: 'utf8' })).branches;
+}
 
-function routes(branch = '') {
-  if (branch.startsWith('muse/wip-') || /^(?:codex|work|opus|neon)\/.*-partial$/.test(branch)) {
-    return { checks: false, auto_pr: false };
+function accepts(patterns, branch) {
+  let accepted = false;
+  for (const pattern of patterns) {
+    const exclude = pattern.startsWith('!');
+    const glob = exclude ? pattern.slice(1) : pattern;
+    const regex = glob.replace(/[.*+?^${}()|[\]\\]/g, c => c === '*' ? '*' : '\\' + c)
+      .replace(/\*\*|\*/g, token => token === '**' ? '.*' : '[^/]*');
+    if (new RegExp('^' + regex + '$').test(branch)) accepted = !exclude;
   }
-  const route = BRANCHES.find(([checks]) => checks.test(branch));
-  return { checks: Boolean(route), auto_pr: Boolean(route?.[1]?.test(branch.split('/').slice(1).join('/')) && !branch.endsWith('-partial')) };
+  return accepted;
+}
+
+// The YAML push triggers are just envelopes. A manual checks dispatch may still test any branch.
+function routes(branch = '') {
+  if (!branch.includes('/') || branch.endsWith('/')) return { checks: false, auto_pr: false };
+  const { checks, autoPr } = branchFacts();
+  const eligible = accepts(checks, branch);
+  return { checks: eligible, auto_pr: eligible && accepts(autoPr, branch) };
 }
 
 const JOBS = {
@@ -31,14 +45,16 @@ const JOBS = {
   'godot-game': 'run_game',
   'a16-fixture': 'run_a16',
 };
+const GODOT_CONSUMERS = ['run_game', 'run_a16', 'run_parity', 'run_rules_safety'];
+const needsGodot = outputs => GODOT_CONSUMERS.some(key => outputs[key] === true || outputs[key] === 'true');
 const SHA = /^[a-f0-9]{40}$/;
-const PLAN_ROOT = path.resolve(__dirname, '../..');
 const pathsOf = data => data.split('\0').filter(Boolean);
 const areaEnabled = env => !['0', 'false', 'full'].includes(env.GODOT_CHANGED_AREA_CHECKS?.toLowerCase());
+const prepareEnabled = env => env.CI_PREPARE === '1';
 const GAME_SHARD_COUNT = select([]).gameShards.length;
 
 function makePlan({ paths = [], main = false, pin = '', prHead = '', eligible = true, ahead = true,
-  forceFull = false, area = true }) {
+  forceFull = false, area = true, prepare = false, tree = '' }) {
   const selection = select(forceFull ? [] : paths, area && !forceFull);
   const docs = classify(paths);
   const trusted = main || Boolean(prHead);
@@ -54,8 +70,11 @@ function makePlan({ paths = [], main = false, pin = '', prHead = '', eligible = 
     game_shards: JSON.stringify(game ? selection.gameShards : []),
     game_core_shard: game ? selection.gameCoreShard : 0,
     game_shard_count: GAME_SHARD_COUNT,
-    skip_rows: eligible && !main && ahead ? selection.skipRows.join(',') : '',
+    skip_rows: !eligible ? '' : (main || !ahead || forceFull
+      ? select(paths).browserSkips : selection.skipRows).join(','),
   };
+  // The live envelope opts in after this planner lands on main. Standing only needs the source tree.
+  if (prepare) Object.assign(outputs, { run_prepare: eligible, run_godot_prepare: needsGodot(outputs), merged_tree: tree });
   const notes = !eligible ? ['Not a checks branch.'] : [
     'Pinned main ' + pin,
     !trusted ? 'No open PR was verified for this exact commit. All Godot jobs skipped.' :
@@ -85,6 +104,17 @@ function emit(outputs, env = process.env) {
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
 const diff = (...refs) => pathsOf(git('diff', '--name-only', '--no-renames', '-z', ...refs, '--'));
 const checkoutPin = root => git('-C', root, 'rev-parse', '--verify', 'HEAD').trim();
+
+// Send just the objects made by merge-tree. The prepare checkout already has the two input trees.
+function packMerge(file, tree, head, pin) {
+  const objects = git('rev-list', '--objects', '--no-object-names', tree, `^${head}^{tree}`, `^${pin}^{tree}`);
+  const fd = fs.openSync(file, 'w');
+  try {
+    execFileSync('git', ['pack-objects', '--stdout'], { input: objects, stdio: ['pipe', fd, 'inherit'] });
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 function compareMain(env, gitRun = git) {
   try {
     if (env.GITHUB_EVENT_NAME !== 'push') return null;
@@ -110,7 +140,8 @@ async function checkPlan(env, { pulls = pullList, wait = () => delay(5000), plan
   const { GITHUB_REF: ref, GITHUB_REF_NAME: branch, GITHUB_SHA: sha, GITHUB_REPOSITORY: repo,
     GITHUB_EVENT_NAME: event, BASE: base } = env;
   const main = ref === 'refs/heads/main';
-  if (event === 'push' && !main && !routes(branch).checks) return makePlan({ eligible: false });
+  const prepare = prepareEnabled(env);
+  if (event === 'push' && !main && !routes(branch).checks) return makePlan({ eligible: false, prepare });
   if (!SHA.test(sha) || git('rev-parse', 'HEAD').trim() !== sha) throw new Error('Checkout does not match the event SHA.');
   // The script location supplies the pin. Git commands without -C read the candidate in the working directory.
   const pin = checkoutPin(planRoot);
@@ -118,8 +149,9 @@ async function checkPlan(env, { pulls = pullList, wait = () => delay(5000), plan
   const area = areaEnabled(env);
   if (main) {
     const paths = compareMain(env);
-    // Main always runs A16. Only a proved docs-only push waives the game and rules jobs.
-    return makePlan({ paths: paths ?? [], main, pin, forceFull: !paths || !classify(paths).docsOnly, area: false });
+    // Main always runs A16. Only a proved comparison can waive the frozen browser rows or game and rules jobs.
+    return makePlan({ paths: paths ?? [], main, pin, forceFull: !paths || !classify(paths).docsOnly, area: false,
+      prepare, tree: prepare ? git('rev-parse', 'HEAD^{tree}').trim() : '' });
   }
 
   const deepen = git('rev-parse', '--is-shallow-repository').trim() === 'true' ? ['--unshallow'] : [];
@@ -145,7 +177,11 @@ async function checkPlan(env, { pulls = pullList, wait = () => delay(5000), plan
   try { paths = [...new Set([...diff(`${pin}...${sha}`), ...merged])].sort(); } catch { paths = null; }
   const forceFull = !paths || (event === 'workflow_dispatch' && !base) || Boolean(base && base !== 'main');
   const ahead = forceFull || Boolean(git('rev-list', '-1', `${pin}..${sha}`).trim());
-  return makePlan({ paths: paths ?? [], pin, prHead: verdict.prHeadSha, ahead, forceFull, area });
+  if (prepare) {
+    if (!SHA.test(tree)) throw new Error('Merge did not produce a tree.');
+    packMerge(path.join(env.RUNNER_TEMP, 'ci-merge.pack'), tree, sha, pin);
+  }
+  return makePlan({ paths: paths ?? [], pin, prHead: verdict.prHeadSha, ahead, forceFull, area, prepare, tree });
 }
 
 function verify(results, env, pin) {
@@ -153,14 +189,17 @@ function verify(results, env, pin) {
   const plan = results.changes?.outputs;
   if (results.changes?.result !== 'success') throw new Error('The changes job did not pass, so no check can be waived.');
   const main = env.GITHUB_REF === 'refs/heads/main';
+  const prepare = prepareEnabled(env);
+  const jobsByOutput = prepare ? { ...JOBS, prepare: 'run_prepare' } : JOBS;
   if (!main && plan?.pr_head_sha !== env.GITHUB_SHA) throw new Error('No open PR was verified for this exact commit.');
   if (plan?.eligible !== 'true' || plan.run_standing !== 'true' || !SHA.test(plan.main_sha) || plan.main_sha !== pin ||
-      (main && plan.main_sha !== env.GITHUB_SHA) || Object.values(JOBS).some(key => !['true', 'false'].includes(plan[key]))) {
+      (main && plan.main_sha !== env.GITHUB_SHA) || Object.values(jobsByOutput).some(key => !['true', 'false'].includes(plan[key])) ||
+      (prepare && (plan.run_prepare !== 'true' || plan.run_godot_prepare !== String(needsGodot(plan)) || !SHA.test(plan.merged_tree)))) {
     throw new Error('Missing or invalid check plan for this commit.');
   }
-  const jobs = new Set([...Object.keys(JOBS), ...Object.keys(results).filter(job => job !== 'changes')]);
+  const jobs = new Set([...Object.keys(jobsByOutput), ...Object.keys(results).filter(job => job !== 'changes')]);
   const bad = [...jobs].filter(job => results[job]?.result !== 'success' &&
-    !(results[job]?.result === 'skipped' && plan[JOBS[job]] === 'false'));
+    !(results[job]?.result === 'skipped' && plan[jobsByOutput[job]] === 'false'));
   if (bad.length) throw new Error('Jobs failed, were cancelled, or were unexpectedly skipped: ' + bad.join(', '));
   return ['Pinned main ' + plan.main_sha, ...lines, 'PASS'];
 }
@@ -184,7 +223,8 @@ async function cli([mode, arg, flag], env) {
   if (mode === '--game') { process.exitCode = runGame(env); return; }
   if (mode && mode !== '--sample') throw new Error('Unknown CI plan mode: ' + mode);
   const result = mode === '--sample' ? makePlan({ paths: fs.readFileSync(arg, 'utf8').split(/\r?\n/), area: areaEnabled(env),
-    pin: 'a'.repeat(40), prHead: flag === '--no-pr' ? '' : 'b'.repeat(40) }) : await checkPlan(env);
+    pin: 'a'.repeat(40), prHead: flag === '--no-pr' ? '' : 'b'.repeat(40), prepare: prepareEnabled(env),
+    tree: 'c'.repeat(40) }) : await checkPlan(env);
   emit(result.outputs, env);
   report(result.notes, env);
 }

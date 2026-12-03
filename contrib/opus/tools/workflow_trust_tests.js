@@ -79,10 +79,20 @@ try {
   fs.mkdirSync(at('repo/tools/ci'), { recursive: true });
   fs.writeFileSync(workflow, checks);
   for (const file of ['docs_only.js', 'pr_checks.js', 'select_checks.js']) fs.copyFileSync(path.join(root, 'tools/ci', file), at('repo/tools/ci/' + file));
+  fs.mkdirSync(at('repo/contrib/opus/tools'), { recursive: true });
+  for (const name of ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint', 'board_logs']) {
+    const file = 'contrib/opus/tools/' + name + '.js';
+    fs.copyFileSync(path.join(root, file), at('repo/' + file));
+  }
   assert.match(texts.get('main_checks.yml'), /^permissions:\n  contents: read\n  pull-requests: read$/m);
   const cache = texts.get('cache_warm.yml').split('    paths:\n')[1].split('\n  schedule:')[0];
   for (const ext of ['wav', 'ogg', 'mp3']) assert.ok(cache.includes("      - 'godot/**/*." + ext + "'"), 'missing cache trigger for ' + ext);
-  assert.equal(checks.match(/main-sha: \$\{\{ needs\.changes\.outputs\.main_sha \}\}/g)?.length, 5);
+  if (checks.includes('  prepare:\n')) {
+    assert.match(checks, /PINNED_MAIN: \$\{\{ needs\.changes\.outputs\.main_sha \}\}/);
+    assert.doesNotMatch(checks, /uses: \.\/\.github\/actions\/merge-main/);
+  } else {
+    assert.equal(checks.match(/main-sha: \$\{\{ needs\.changes\.outputs\.main_sha \}\}/g)?.length, 5);
+  }
   assert.match(checks, /id: parity\n/);
   assert.match(checks, /name: Campaign, 30 seeded runs[^\n]*\n +if: [^\n]*steps\.parity\.outcome == 'success'/);
   assert.ok(checks.includes('args=(-- --a16-fixture)'));
@@ -134,7 +144,7 @@ try {
   // Issue 2383 (Artoo on PR 2396): the skip plan reads the branch-side diff and the merged-tree paths together.
   fs.writeFileSync(at('prs.json'), JSON.stringify([pr]));
   const tools = 'opus_job_head_tests,runner_cleanup_tests,opus_job_slots_tests,janitor_free_space_1739_tests,janitor_r455_tests,runner_job_tests';
-  const bookkeeping = ',memory_lint_tests,doc_check_tests,seat_facts_tests,retired_names_lint';
+  const bookkeeping = ',seat_facts_tests,retired_names_lint';
   const plans = [
     ['an fx-only PR', 'godot/fx/fx_weapons.gd', 'godot/fx/fx_weapons.gd', 'rules=false\nskip_rows=' + tools + ',r1_tests' + bookkeeping],
     ['main moved an edited path into rules', 'godot/fx/old.gd', 'godot/rules/new.gd', 'rules=true\nskip_rows=' + tools + bookkeeping],
@@ -151,6 +161,13 @@ try {
     assert.equal(r.status, 0, label + '\n' + r.log);
     assert.equal(read(output), 'main_sha=' + pin + '\npr_head_sha=' + head + '\n' + plan + '\ngodot=true\n', label);
   }
+  fs.writeFileSync(at('branch.txt'), 'docs/plans/pc/guard.md\n');
+  fs.writeFileSync(at('paths.z'), 'docs/plans/pc/guard.md\0');
+  r = run(classify, { EVENT: 'push', FIXTURE_BRANCH_PATHS: at('branch.txt') });
+  assert.equal(r.status, 0, r.log);
+  assert.equal(read(output), 'main_sha=' + pin + '\npr_head_sha=' + head +
+    '\nrules=false\nskip_rows=' + tools + ',r1_tests,naming_lint_game\ngodot=false\n');
+  assert.match(read(summary), /seat_facts_tests run: docs\/plans\/pc\/guard\.md/);
   console.log('Patched changes: ' + plans.length + ' skip plans from branch and merged paths, including main moving an edited path into rules');
 
   fs.writeFileSync(workflow, checks.replace(/\n/g, '\r\n'));

@@ -298,7 +298,7 @@ body and the wreck.
   the Doom gun's core was the last green and is deep violet since Nov 21, issue 1503), the scene around it dims for an instant, then one small hard flash and it is
   out. No fire. The plates drift.
   (In sector 3 the Nemesis's plates drift back together: the comeback.)
-- **The Chorus, CH-DEATH-C (R506).** A leak quickens at the wound, then the torn faces part. Maroon and oxblood sit in
+- **The Chorus, CH-DEATH-C (R506, narrowed by R542: never white or cream bone, never bright green-yellow or lime ichor).** A leak quickens at the wound, then the torn faces part. Maroon and oxblood sit in
   the depths, changing to dark brown-red and umber at the ragged edges. Wet catches vary across the tissue. Strands
   stretch across the opening and snap. Dark umber chitin and gristle stay with both lips, with a slight wet sheen like
   the hull's scutes. Two or three dark, murky olive-amber bursts leave the tear at different angles and times.

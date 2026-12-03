@@ -6,7 +6,7 @@
 seats". Rulings: open the R-numbered file in contrib/opus/findings/. Nothing under docs/archive/ is
 followed. **Order of all open work and who owns what: contrib/opus/plans/backlog_path.md sections 0 and 0a (R498).**
 **Board:** one Opus thread merges (2.1), swaps at milestones or about 12 h (R480). One reviewer per PR, two rounds at most
-(R532); Muse does not review actual work (R528); Neon looks first at pictures and sounds when free, and Ryan's sign-off is
+(R532); Muse only adds an optional outside review of big finished work, never on PR reviews (R541); Neon looks first at pictures and sounds when free, and Ryan's sign-off is
 what lets them merge (R536). Auto-merge on green is on (R533); ruleset 28588337 needs one approval (stale approvals
 dismissed; admin bypass for Board-opened claude/ PRs). Small fixes go on the branch, not a new run (R534).
 
@@ -39,8 +39,8 @@ use the PC GPU when it is free or the cloud would be too slow for that item; whe
 hours of heavy work) and an item is quick on cloud CPU (ship geometry, exports, checks, plain bakes), do it in a cloud
 thread. Pair light GPU jobs when memory allows; timing runs stay solo. No rented cloud GPU.
 
-**PC.** Ryan Dec 2 21:19 UTC: no RAM upgrade (32 GB). The PC free-RAM floor is a Board setting, not his ruling, and the scripts disagree today (queue and watcher 8 GB, ramp and runner 6 GB); one number waits on his pick, and after the Dec 2 Codex reset
-cut lane usage and keep the GPU queue full first. Disk about 100 GB free; the janitor aims for about 400 GB (R505).
+**PC.** Ryan Dec 2 21:19 UTC: no RAM upgrade (32 GB). Ryan picked the start floor in R539. After the Dec 2 Codex reset,
+cut lane usage and keep the GPU queue full first. Disk about 100 GB free.
 Defender skips Downloads\voidsworn_test. OneDrive, NZXT CAM, ChatGPT and Discord were closed Dec 2 to free memory
 (Desktop has ONEDRIVE_NZXT_ON.bat). Stopping processes or changing settings needs Ryan's own typed words. The new Board
 subscribes to every open Neon PR and asks the Remote Control session to message it when any job ends or a lane idles.

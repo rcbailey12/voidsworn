@@ -7,15 +7,21 @@ const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const { JOBS, checkPlan, makePlan, verify } = require('../../../tools/ci/plan');
-const { planTexts } = require('./workflow_patch_fixture');
+const { selectionSkips } = require('./run_all_checks');
+const { prepareTexts } = require('./workflow_patch_fixture');
+const { BROWSER_ROWS } = require('../../../tools/ci/select_checks');
 
 const root = path.resolve(__dirname, '../../..');
 const planFile = path.join(root, 'tools/ci/plan.js');
 const planFiles = ['plan.js', 'select_checks.js', 'docs_only.js', 'pr_checks.js'].map(name => 'tools/ci/' + name);
+const policyFiles = [...planFiles, 'tools/pc/facts.json',
+  ...['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint', 'board_logs']
+    .map(name => 'contrib/opus/tools/' + name + '.js')];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-plan-2787-'));
 const allShards = '[1,2,3,4,5]';
 const pcRows = 'opus_job_head_tests,runner_cleanup_tests,opus_job_slots_tests,janitor_free_space_1739_tests,janitor_r455_tests,runner_job_tests';
-const bookRows = 'memory_lint_tests,doc_check_tests,seat_facts_tests,retired_names_lint';
+const bookRows = 'seat_facts_tests,retired_names_lint';
+const browserRows = BROWSER_ROWS.join(',');
 const values = text => Object.fromEntries(text.trim().split(/\r?\n/).map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
 const write = (name, contents) => {
   const file = path.join(tmp, name);
@@ -30,7 +36,7 @@ function runPlan(args, options = {}) {
   fs.writeFileSync(output, '');
   fs.writeFileSync(summary, '');
   const r = spawnSync(process.execPath, [...nodeArgs, script, ...args], { cwd, encoding: 'utf8', timeout: 30000, windowsHide: true,
-    env: { ...process.env, GODOT_CHANGED_AREA_CHECKS: '', GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, ...env } });
+    env: { ...process.env, GODOT_CHANGED_AREA_CHECKS: '', CI_PREPARE: '', GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, ...env } });
   assert.ifError(r.error);
   assert.equal(r.status, status, r.stdout + r.stderr);
   return { values: values(fs.readFileSync(output, 'utf8')), log: r.stdout + r.stderr };
@@ -38,13 +44,14 @@ function runPlan(args, options = {}) {
 
 function samples() {
   const cases = [
-    ['docs', 'docs/notes.md', 'none', '[]', 0, false, pcRows + ',r1_tests,naming_lint_game,' + bookRows],
-    ['effects', 'godot/fx/fx_weapons.gd', 'area', '[1]', 1, false, pcRows + ',r1_tests,' + bookRows, true],  // any fx script feeds the seam test (Artoo, PR 2820)
+    ['docs', 'docs/notes.md', 'none', '[]', 0, false, pcRows + ',r1_tests,naming_lint_game,seat_facts_tests'],
+    ['docs plan', 'docs/plans/pc/guard.md', 'none', '[]', 0, false, pcRows + ',r1_tests,naming_lint_game'],
+    ['effects', 'godot/fx/fx_weapons.gd', 'full', allShards, 1, false, pcRows + ',r1_tests,' + bookRows, true],  // any fx script feeds the seam test (Artoo, PR 2820)
     ['tools', 'tools/pc/runner.ps1', 'full', allShards, 1, false, 'naming_lint_game,' + bookRows],
     ['core', 'godot/rules/data/tables.json', 'full', allShards, 1, true, pcRows + ',' + bookRows, true],
     ['audio', 'godot/audio/cues.json', 'area', '[4]', 4, false, pcRows + ',r1_tests,' + bookRows],
     ['kit', 'tools/blender/build_sheets/kit.py', 'full', allShards, 1, false, pcRows + ',r1_tests,naming_lint_game,' + bookRows, true],
-    ['death seam', 'godot/fx/test/death_seam_check.gd', 'area', '[1]', 1, false, pcRows + ',r1_tests,' + bookRows, true],
+    ['death seam', 'godot/fx/test/death_seam_check.gd', 'full', allShards, 1, false, pcRows + ',r1_tests,' + bookRows, true],
     ['no verified PR', 'godot/fx/test/death_seam_check.gd', 'none', '[]', 0, false, pcRows + ',r1_tests,' + bookRows],
   ];
   for (const [label, file, mode, shards, core, rules, skip, a16 = false] of cases) {
@@ -55,7 +62,7 @@ function samples() {
       eligible: 'true', main_sha: 'a'.repeat(40), pr_head_sha: orphan ? '' : 'b'.repeat(40),
       run_standing: 'true', run_parity: String(rules), run_rules_safety: String(rules), run_game: String(game),
       run_a16: String(a16), run_campaign_reads: String(game && !rules), game_mode: mode, game_shards: shards,
-      game_core_shard: String(core), game_shard_count: '5', skip_rows: skip,
+      game_core_shard: String(core), game_shard_count: '5', skip_rows: skip + ',' + browserRows,
     }, label);
     console.log(`PASS ${label}: standing=${actual.run_standing} parity=${actual.run_parity} safety=${actual.run_rules_safety} ` +
       `game=${actual.run_game} a16=${actual.run_a16} reads=${actual.run_campaign_reads} shards=${shards} core=${core} skip_rows=${skip}`);
@@ -65,6 +72,11 @@ function samples() {
   assert.equal(forced.game_shards, allShards);
   assert.equal(forced.run_parity, 'false', 'override forces all game shards, not unrelated rules jobs');
   assert.equal(forced.run_a16, 'false', 'full game shards alone do not force A16');
+  const browser = runPlan(['--sample', write('paths', 'battle.js\n')]).values;
+  assert.ok(!browser.skip_rows.split(',').some(row => BROWSER_ROWS.includes(row)));
+  const docs = runPlan(['--sample', write('paths', 'docs/notes.md\n')], { env: { CI_PREPARE: '1' } }).values;
+  assert.equal(docs.run_prepare, 'true', 'docs-only branch still needs the source tree');
+  assert.equal(docs.run_godot_prepare, 'false', 'docs-only branch does not need a Godot import');
   assert.equal(runPlan(['--auto-pr', 'codex/issue-12']).values.open_pr, 'true');
   assert.equal(runPlan(['--auto-pr', 'codex/issue-12-partial']).values.open_pr, 'false');
 }
@@ -86,6 +98,18 @@ function a16Inputs() {
   console.log('PASS A16 inputs: every hashed path, fixture folder, seam dependencies and full-check override');
 }
 
+function standingPlan(skipRows, { planRows = skipRows, status = 0 } = {}) {
+  const r = spawnSync(process.execPath, [path.join(__dirname, 'run_all_checks.js'), '--dry-run', '--skip-rows', skipRows], {
+    cwd: root, env: { ...process.env, GITHUB_ACTIONS: 'true', SKIP_ROWS: planRows }, encoding: 'utf8', timeout: 15000,
+  });
+  assert.ifError(r.error);
+  assert.equal(r.status, status, r.stdout + r.stderr);
+  if (status) return r.stderr;
+  const skipped = [...r.stdout.matchAll(/^([^\r\n]+) \| SKIP \| /gm)].map(match => match[1]);
+  assert.deepEqual(skipped.sort(), skipRows.split(',').filter(Boolean).sort());
+  assert.match(r.stdout, /^fast_selection_test \| RUN\r?$/m);
+}
+
 async function realGit() {
   const cwd = path.join(tmp, 'candidate');
   const trusted = path.join(tmp, 'trusted-main');
@@ -99,17 +123,26 @@ async function realGit() {
     return git('rev-parse', 'HEAD');
   };
   git('init', '-q', '-b', 'main');
-  for (const file of planFiles) write('candidate/' + file, fs.readFileSync(path.join(root, file)));
-  git('add', '--', ...planFiles);
+  for (const file of policyFiles) write('candidate/' + file, fs.readFileSync(path.join(root, file)));
+  // PR 2746's older selector could waive these two rows. Today's policy runs them on any diff.
+  const changedPolicy = ['memory_lint_tests', 'doc_check_tests'].map(row => 'contrib/opus/tools/' + row + '.js');
+  for (const file of changedPolicy) write('candidate/' + file, "exports.inputGlobs = ['HANDOFF.md'];\n");
+  git('add', '--', ...policyFiles);
   const base = commit('README.md', 'start');
   const mainDocs = commit('README.md', 'main docs edit');
-  const pin = commit('godot/rules/core.gd', 'main code edit');
+  for (const file of changedPolicy) write('candidate/' + file, fs.readFileSync(path.join(root, file)));
+  git('add', '--', ...changedPolicy);
+  commit('godot/rules/core.gd', 'main code edit');
+  for (let i = 2; i < 47; i++) git('commit', '-qm', 'advance main ' + i, '--allow-empty');
+  const pin = git('rev-parse', 'HEAD');
   git('remote', 'add', 'origin', '.');
   git('clone', '-q', cwd, trusted);
+  git('-C', trusted, 'sparse-checkout', 'set', 'tools/ci');
+  assert.ok(!fs.existsSync(path.join(trusted, 'tools/pc/facts.json')), 'hosted checkout omits the facts file');
   const trust = sha => git('-C', trusted, 'checkout', '-q', '--detach', sha);
 
   // Use the proposed workflow's command paths and the same two-checkout layout, with real Git history.
-  const checks = planTexts().get('checks.yml');
+  const checks = prepareTexts().get('checks.yml');
   const [, changesScript] = /^ +run: node (\S+\/plan\.js)$/m.exec(checks);
   const [, verifyScript] = /^ +run: node (\S+\/plan\.js) --verify$/m.exec(checks);
   const runChanges = (env, dataDir = cwd, nodeArgs = []) => runPlan([], { cwd: dataDir, env, script: changesScript, nodeArgs });
@@ -123,7 +156,17 @@ async function realGit() {
   assert.equal(main.run_standing, 'true');
   assert.equal(main.run_game, 'false');
   assert.equal(main.run_a16, 'true', 'A16 runs even on a docs-only main push');
-  assert.equal(main.skip_rows, '');
+  assert.equal(main.skip_rows, browserRows);
+  const a16OnlyEnv = { ...env, CI_PREPARE: '1' };
+  const a16Only = runChanges(a16OnlyEnv).values;
+  assert.equal(a16Only.run_game, 'false');
+  assert.equal(a16Only.game_shards, '[]');
+  assert.equal(a16Only.run_parity, 'false');
+  assert.equal(a16Only.run_rules_safety, 'false');
+  assert.equal(a16Only.run_a16, 'true');
+  assert.equal(a16Only.run_prepare, 'true');
+  assert.equal(a16Only.run_godot_prepare, 'true', 'A16 alone needs the prepared Godot import');
+  assert.equal(a16Only.merged_tree, git('rev-parse', 'HEAD^{tree}'));
   assert.equal(runChanges({ ...env, GITHUB_EVENT_PATH: write('push.json', '{"before":"bad"}') }).values.game_shards, allShards);
   git('checkout', '-q', '--detach', pin);
   trust(pin);
@@ -157,6 +200,28 @@ async function realGit() {
     assert.equal(exact.outputs.pr_head_sha, head);
     assert.equal(exact.outputs.game_shards, '[4]', 'main-only code must not pollute branch selection');
     assert.equal(exact.outputs.game_core_shard, 4);
+    assert.equal(git('rev-list', '--count', `${head}..${pin}`), '47');
+    const tree = git('merge-tree', '--write-tree', head, pin);
+    const branchDiff = git('diff', '--name-only', `${pin}...${head}`);
+    assert.equal(branchDiff, 'godot/audio/cues.json');
+    assert.equal(git('diff', '--name-only', pin, tree), branchDiff);
+    // The old workflow selected on the branch, then loaded the standing runner from the merged tree.
+    const legacy = spawnSync(process.execPath, [path.join(cwd, 'tools/ci/select_checks.js'), write('legacy-paths', branchDiff + '\n')],
+      { cwd, encoding: 'utf8', timeout: 15000 });
+    assert.ifError(legacy.error);
+    assert.equal(legacy.status, 0, legacy.stdout + legacy.stderr);
+    const legacyRows = /^skip_rows=([^\r\n]+)$/m.exec(legacy.stdout)[1];
+    for (const row of ['memory_lint_tests', 'doc_check_tests']) {
+      assert.ok(legacyRows.split(',').includes(row));
+      assert.ok(!exact.outputs.skip_rows.split(',').includes(row));
+    }
+    standingPlan(legacyRows);
+    standingPlan(exact.outputs.skip_rows);
+    standingPlan('');
+    assert.match(standingPlan(legacyRows, { planRows: exact.outputs.skip_rows, status: 1 }), /does not match the CI plan/);
+    assert.match(standingPlan('no_such_row', { status: 1 }), /unknown row/);
+    assert.throws(() => selectionSkips([{ name: 'fixture_gate', gate: true }], 'fixture_gate', 'fixture_gate'), /gate row/);
+    console.log('PASS standing handoff: old and current plans are accepted on a Godot-only branch 47 commits behind main');
     const orphan = await checkCandidate(branchEnv, { pulls: () => [stale], wait: async () => {} });
     assert.equal(orphan.outputs.pr_head_sha, '');
     assert.equal(orphan.outputs.game_shards, '[]');
@@ -169,7 +234,12 @@ async function realGit() {
       ...Object.entries(JOBS).map(([job, key]) => [job, { result: outputs[key] === false || outputs[key] === 'false' ? 'skipped' : 'success' }]),
     ]);
     assert.equal(verify(resultsFor(exact.outputs), branchEnv, pin).at(-1), 'PASS');
-  assert.equal(verify(resultsFor(main), env, mainDocs).at(-1), 'PASS', 'planned docs-only main jobs');
+    assert.equal(verify(resultsFor(main), env, mainDocs).at(-1), 'PASS', 'planned docs-only main jobs');
+    const a16OnlyJobs = { ...resultsFor(a16Only), prepare: { result: 'success' } };
+    assert.equal(verify(a16OnlyJobs, a16OnlyEnv, mainDocs).at(-1), 'PASS', 'prepared A16-only main jobs');
+    const missingImport = { ...a16Only, run_godot_prepare: 'false' };
+    assert.throws(() => verify({ ...a16OnlyJobs, ...resultsFor(missingImport) }, a16OnlyEnv, mainDocs), /invalid check plan/);
+    console.log('PASS A16-only main push: no game shards or rules jobs, but the plan and verdict both require the Godot import');
     assert.throws(() => verify(resultsFor(orphan.outputs), branchEnv, pin), /No open PR was verified/);
     for (const [job, value] of [['standing-checks', 'skipped'], ['godot-parity', 'failure'], ['godot-game', 'skipped'], ['future-job', 'cancelled']]) {
       assert.throws(() => verify({ ...resultsFor(exact.outputs), [job]: { result: value } }, branchEnv, pin), new RegExp(job));
@@ -181,9 +251,11 @@ async function realGit() {
     // A branch's planner and imports must never load, even while main advances between checkout and planning.
     git('checkout', '-q', 'main');
     const laterMain = commit('docs/later.md', 'main moved after the trusted checkout');
-    git('checkout', '-q', '--detach', head);
-    for (const file of planFiles) write('candidate/' + file, 'throw new Error("candidate CI code ran");\n');
-    git('add', '--', ...planFiles);
+    // Start the policy edit from the clean merged tree so it does not conflict with main's bookkeeping changes.
+    const policyBase = git('commit-tree', tree, '-p', head, '-p', pin, '-m', 'start the policy edit');
+    git('checkout', '-q', '--detach', policyBase);
+    for (const file of policyFiles) write('candidate/' + file, 'throw new Error("candidate CI code ran");\n');
+    git('add', '--', ...policyFiles);
     git('commit', '-qm', 'candidate edits CI policy');
     const changed = git('rev-parse', 'HEAD');
     const changedEnv = { ...branchEnv, GITHUB_SHA: changed, GITHUB_EVENT_NAME: 'workflow_dispatch', BASE: 'main' };
@@ -199,7 +271,7 @@ cp.execFileSync = (command, ...args) => command === 'gh' ? ${JSON.stringify(JSON
     assert.equal(full.pr_head_sha, changed);
     assert.equal(full.run_game, 'true');
     assert.equal(full.game_shards, allShards, 'the candidate CI edit must trigger full checks');
-    assert.equal(full.skip_rows, '');
+    assert.equal(full.skip_rows, browserRows);
     const runVerify = (results, status = 0) => runPlan(['--verify'], { cwd: tmp, script: verifyScript, status,
       env: { ...changedEnv, RESULTS: JSON.stringify(results) } }).log;
     const complete = resultsFor(full);
@@ -238,6 +310,56 @@ cp.execFileSync = (command, ...args) => command === 'gh' ? ${JSON.stringify(JSON
     const movedPlan = await checkCandidate({ ...branchEnv, GITHUB_SHA: moved }, { pulls: () => [movedPr] });
     assert.equal(movedPlan.outputs.run_parity, true);
     assert.equal(movedPlan.outputs.game_shards, allShards);
+
+    // Separate runners with blobless checkouts. A clean merge of two edits in one file creates
+    // both a new tree and a new blob that the prepare runner could not fetch from origin.
+    git('checkout', '-q', 'main');
+    const shared = ['first', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'last'].join('\n') + '\n';
+    const starting = commit('shared.txt', shared);
+    const prepPin = commit('shared.txt', shared.replace('last', 'on main'));
+    git('checkout', '-q', '-b', 'prep-fixture', starting);
+    const prepHead = commit('shared.txt', shared.replace('first', 'on branch'));
+    git('config', 'uploadpack.allowFilter', 'true');
+    git('config', 'uploadpack.allowAnySHA1InWant', 'true');
+    git('-C', trusted, 'fetch', '-q', 'origin', 'main');
+    trust(prepPin);
+    const partial = name => {
+      const dir = path.join(tmp, name);
+      git('clone', '-q', '--no-local', '--depth=1', '--filter=blob:none', '--branch', 'prep-fixture',
+        pathToFileURL(cwd).href, dir);
+      return dir;
+    };
+    const worker = partial('partial-prepare');
+    git('-C', worker, 'sparse-checkout', 'set', '--no-cone', '/shared.txt');
+    process.chdir(partial('partial-plan'));
+    const prepEnv = { ...branchEnv, CI_PREPARE: '1', RUNNER_TEMP: tmp, GITHUB_SHA: prepHead };
+    const planned = (await checkCandidate(prepEnv, { pulls: () => [{ ...pr, head: { ...pr.head, sha: prepHead } }] })).outputs;
+    assert.equal(planned.run_prepare, true);
+    const preparedJobs = { ...resultsFor(planned), prepare: { result: 'success' } };
+    assert.equal(verify(preparedJobs, prepEnv, prepPin).at(-1), 'PASS');
+    assert.throws(() => verify(resultsFor(planned), prepEnv, prepPin), /unexpectedly skipped: prepare/);
+    assert.throws(() => verify({ ...preparedJobs, prepare: { result: 'skipped' } }, prepEnv, prepPin), /unexpectedly skipped: prepare/);
+
+    const shell = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git/bin/bash.exe') : 'sh';
+    const prepareScript = path.join(root, 'tools/ci/prepare_tree.sh').replace(/\\/g, '/');
+    const materialize = tree => spawnSync(shell, [prepareScript], { cwd: worker, encoding: 'utf8', timeout: 30000,
+      env: { ...process.env, ...prepEnv, RUNNER_TEMP: tmp.replace(/\\/g, '/'), PINNED_MAIN: prepPin, MERGED_TREE: tree } });
+    assert.notEqual(materialize('0'.repeat(40)).status, 0, 'the prepare checkout rejects the wrong tree');
+    const prepared = materialize(planned.merged_tree);
+    assert.ifError(prepared.error);
+    assert.equal(prepared.status, 0, prepared.stdout + prepared.stderr);
+    assert.equal(git('-C', worker, 'rev-parse', 'HEAD^{tree}'), planned.merged_tree);
+    assert.equal(git('-C', worker, 'rev-parse', 'origin/main'), prepPin);
+    assert.equal(git('-C', worker, 'show', '-s', '--format=%P'), prepHead + ' ' + prepPin);
+    assert.equal(git('-C', worker, 'show', 'HEAD:shared.txt'), shared.replace('first', 'on branch').replace('last', 'on main').trim());
+    const consumer = path.join(tmp, 'prepared-consumer');
+    fs.cpSync(path.join(worker, '.git'), path.join(consumer, '.git'), { recursive: true });
+    git('-C', consumer, 'checkout-index', '--all', '--index');
+    const checkedOut = fs.readFileSync(path.join(consumer, 'shared.txt'), 'utf8').replace(/\r\n/g, '\n');
+    assert.equal(checkedOut, shared.replace('first', 'on branch').replace('last', 'on main'));
+    assert.ok(!fs.existsSync(path.join(consumer, 'README.md')), 'the sparse index does not materialize omitted paths');
+    assert.equal(git('-C', consumer, 'status', '--porcelain'), '', 'the restored Git index is usable by standing checks');
+    console.log('PASS prepare: one blobless merge hands the new tree and blob to a different checkout, and All checks requires prepare');
   } finally {
     process.chdir(original);
   }
@@ -246,14 +368,19 @@ cp.execFileSync = (command, ...args) => command === 'gh' ? ${JSON.stringify(JSON
 
 function godotWiring() {
   const prefix = 'game/';
-  for (const file of planFiles) write('game-plan/' + file, fs.readFileSync(path.join(root, file)));
-  for (const file of ['tools/ci/campaign_checks.sh', 'godot/tools/ci/run_checks.sh', 'godot/tools/ci/check_scratch.js',
+  for (const file of policyFiles) write('game-plan/' + file, fs.readFileSync(path.join(root, file)));
+  for (const file of ['tools/ci/campaign_checks.sh', 'tools/ci/prepare_godot.sh', 'godot/tools/ci/run_checks.sh', 'godot/tools/ci/check_scratch.js',
     'godot/tools/ci/check_godot_log.sh']) write(prefix + file, fs.readFileSync(path.join(root, file)));
   const checks = ['fx/test/fx_fixture.gd', 'audio/test/audio_fixture.gd'];
   for (const check of checks) write(prefix + 'godot/' + check, 'extends SceneTree\n');
   write(prefix + 'godot/tools/ci/godot_checks.txt', checks.map(check => `headless|${check}|-|-|fixture`).join('\n') + '\n');
   const fakeGodot = write(prefix + 'godot-stub', '#!/bin/sh\n' +
     'case "$*" in\n' +
+    '  *--import*)\n' +
+    '    [ ! -d godot/fx/test ] || [ -f godot/fx/test/.gdignore ] || exit 21\n' +
+    '    if [ "${EXPECT_RESTORE:-0}" = 1 ]; then [ -f godot/.godot/imported/asset.ctex ] && [ -f godot/asset.png.import ] || exit 22; fi\n' +
+    '    mkdir -p godot/.godot/imported && touch godot/.godot/imported/asset.ctex godot/asset.png.import godot/fx/test/fx_fixture.gd.uid || exit 23 ;;\n' +
+    '  *load_all.gd*) echo "load all: 2 scripts, 1 scenes, 0 failed" ;;\n' +
     '  *tree_handoff_test.gd*) echo "PASS: real campaign picks reach the battle for all six factions" ;;\n' +
     '  *nem_read_test.gd*) echo "Nemesis read: PASS" ;;\n' +
     '  *map_readonly_test.gd*) echo "Map read-only: PASS" ;;\n' +
@@ -269,6 +396,47 @@ function godotWiring() {
   assert.match(game, /list: PASS/);
   assert.match(game, /audio_fixture: PASS/);
   assert.doesNotMatch(game, /fx_fixture: PASS/);
+  const tree = 'c'.repeat(40);
+  const gameArgs = { cwd, env: { ...env, GODOT_CI_TREE: tree }, script: path.join(tmp, 'game-plan/tools/ci/plan.js') };
+  assert.match(runPlan(['--game'], { ...gameArgs, status: 1 }).log, /missing Godot import for the planned tree/);
+  fs.mkdirSync(path.join(cwd, 'godot/.godot/imported'), { recursive: true });
+  write('ci-godot-tree', 'b'.repeat(40) + '\n');
+  assert.match(runPlan(['--game'], { ...gameArgs, status: 1 }).log, /missing Godot import for the planned tree/);
+  write('ci-godot-tree', tree + '\n');
+  assert.match(runPlan(['--game'], gameArgs).log, /audio_fixture: PASS/);
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=CI Fixture', '-c', 'user.email=ci@example.invalid',
+    '-c', 'commit.gpgsign=false', ...args], { cwd, stdio: 'pipe' });
+  git('init', '-q');
+  write(prefix + 'godot/asset.png', 'fixture');
+  write(prefix + 'godot/authored.png.import', 'tracked settings');
+  write(prefix + 'godot/.gitignore', '.godot/\n');
+  git('add', 'godot');
+  git('commit', '-qm', 'project inputs');
+  const sh = windows ? path.join(bin, 'bash.exe') : 'sh';
+  const prepare = (args, extra = {}, status = 0) => {
+    const r = spawnSync(sh, ['tools/ci/prepare_godot.sh', ...args], { cwd, encoding: 'utf8', timeout: 20000,
+      env: { ...process.env, ...env, GITHUB_STEP_SUMMARY: shellPath(summary), MERGED_TREE: tree, ...extra } });
+    assert.ifError(r.error);
+    assert.equal(r.status, status, r.stdout + r.stderr);
+    return r.stdout;
+  };
+  const key = prepare(['key']).trim();
+  assert.match(prepare(['import', 'false']), /cache miss/);
+  assert.match(prepare(['load']), /0 failed/);
+  prepare(['load'], { DIRTY: '1' }, 1);
+  prepare(['pack']);
+  for (const file of ['.godot/imported/asset.ctex', 'asset.png.import', 'fx/test/fx_fixture.gd.uid']) {
+    fs.unlinkSync(path.join(cwd, 'godot', file));
+  }
+  write(prefix + 'godot/authored.png.import', 'do not restore this tracked file');
+  assert.match(prepare(['import', 'true'], { EXPECT_RESTORE: '1' }), /cache exact/);
+  assert.ok(fs.existsSync(path.join(cwd, 'godot/fx/test/fx_fixture.gd.uid')));
+  assert.ok(!fs.existsSync(path.join(cwd, 'godot/fx/test/.gdignore')));
+  assert.equal(fs.readFileSync(path.join(cwd, 'godot/authored.png.import'), 'utf8'), 'do not restore this tracked file');
+  git('mv', 'godot/asset.png', 'godot/renamed.png');
+  git('commit', '-qm', 'asset moved without changing bytes');
+  assert.notEqual(prepare(['key']).trim(), key, 'moving an import input must change its key');
+  console.log('PASS import cache: cold and exact restore, generated sidecars only, path-sensitive key, and load error rejection');
   for (const mode of ['tree', 'reads']) {
     for (const dirty of ['0', '1']) {
       const result = spawnSync(windows ? path.join(bin, 'bash.exe') : 'sh', ['tools/ci/campaign_checks.sh', mode], {

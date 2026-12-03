@@ -218,20 +218,22 @@ function fastSelected(checks) {
   return checks.filter(c => c.fast || c.gate);
 }
 
-// Issue 2383: --skip-rows takes the comma list that checks.yml's changes job printed (tools/ci/select_checks.js). Only the
-// rows that file names can be skipped, never a gate row; each prints "SKIP: <reason>" and is not a CI failure, because
-// the selection, not a missing dependency, chose it. An empty list skips nothing.
-function selectionSkips(checks, list) {
+// Issue 2842: CI uses the changes job's exact list. Older workflows plan on the branch but run checks on the
+// merge with main, so the selector beside this runner may have different rules. Local calls still use that selector.
+function selectionSkips(checks, list, planRows) {
+  if (planRows !== undefined && list !== planRows) throw new Error('--skip-rows does not match the CI plan');
   const names = String(list || '').split(',').map(n => n.trim()).filter(Boolean);
   const skips = new Map();
   if (!names.length) return skips;
   // Loaded only when asked, so a copy of this runner outside a full checkout (a PC lane's tools, a test fixture) still runs.
-  const { skipReason } = require('../../../tools/ci/select_checks.js');
+  const skipReason = planRows === undefined ? require('../../../tools/ci/select_checks.js').skipReason
+    : () => 'not needed by the CI plan (see the What changed job)';
   for (const name of names) {
     const row = checks.find(c => c.name === name);
-    const why = skipReason(name);
     if (!row) throw new Error('--skip-rows names an unknown row: ' + name);
-    if (!why || row.gate) throw new Error('--skip-rows may only name rows tools/ci/select_checks.js skips: ' + name);
+    if (row.gate) throw new Error('--skip-rows cannot skip a gate row: ' + name);
+    const why = skipReason(name);
+    if (!why) throw new Error('--skip-rows may only name rows tools/ci/select_checks.js skips: ' + name);
     skips.set(name, 'SKIP: ' + why);
   }
   return skips;
@@ -246,7 +248,8 @@ function selectionSkips(checks, list) {
 const LANE_VARIABLES = /^(?:PC_RUN_[A-Z_]+|PC_RUNNER_[A-Z_]+|PC_TEST_[A-Z_]+|PC_STEP_[A-Z_]+|PC_WAIT_[A-Z_]+|PC_HANDOFF_SID|PC_MIRROR_LOCK_WAIT_SECONDS|CODEX_[A-Z_]+|WORK_[A-Z_]+|TMO_[A-Z_]+|CHECKS_OK|NODE_EXIT|PARITY_EXIT)$/i;
 function rowEnv(env = process.env) {
   const clean = {};
-  for (const [name, value] of Object.entries(env)) if (!LANE_VARIABLES.test(name)) clean[name] = value;
+  // The plan belongs to this standing run, not to a row that starts its own runner fixture.
+  for (const [name, value] of Object.entries(env)) if (!LANE_VARIABLES.test(name) && name.toUpperCase() !== 'SKIP_ROWS') clean[name] = value;
   return clean;
 }
 
@@ -390,8 +393,9 @@ async function main() {
     else if (!['--json', '--fast', '--dry-run'].includes(args[i])) { console.error('Usage: node run_all_checks.js [--json] [--fast] [--dry-run] [--only <name>] [--jobs <1-99>] [--skip-rows <a,b>]'); process.exit(1); }
   }
   const checks = buildChecks();
+  const planRows = process.env.GITHUB_ACTIONS === 'true' ? process.env.SKIP_ROWS : undefined;
   let skips;
-  try { skips = selectionSkips(checks, skipList); } catch (e) { console.error('FAIL: ' + e.message); process.exit(1); }
+  try { skips = selectionSkips(checks, skipList, planRows); } catch (e) { console.error('FAIL: ' + e.message); process.exit(1); }
   if (only && !checks.some(c => c.name === only || c.file === only)) { console.error('Unknown check: ' + only + '\nNames: ' + checks.map(c => c.name).join(', ')); process.exit(1); }
   const selected = checks.filter(c => !only || c.name === only || c.file === only);
   const skipFor = c => skips.get(c.name) || (args.includes('--fast') && !c.fast && !c.gate ? 'SKIP: fast' : '');
