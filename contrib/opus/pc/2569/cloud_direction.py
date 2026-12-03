@@ -182,7 +182,7 @@ def materials(code, hulls, tuned, profile):
             if not emission.is_linked:
                 m_emit = emit * (.15 if not authored and code=='I15_11' else 1.)
                 emission.default_value *= m_emit
-                if tuned and authored and code=='I15_11':
+                if tuned and authored and code=='I15_11' and source.get('ps_glow') and not source.get('ps_emission'):
                     emission.default_value=min(emission.default_value,profile.get('pearl_cap',100))
                 if tuned and source.name.startswith('chorus_light_membrane'):
                     emission.default_value*=profile.get('membrane_scale',1)
@@ -266,10 +266,10 @@ def run(code, assets, out, profiles, samples, threads):
             world(scene,key,profile['ambient'])
             k=light(scene,'Key',key,profile['key'],(1.,.96,.90),profile['key_spec'])
             fill=light(scene,'Fill',gd((-.6,.2,-.75)),profile['fill'],(.55,.65,.85),shadows=False)
-            # Camera-following rim. Pearl legacy has no extra rim and the other
+            # Camera-following rim. Pearl takes neither extra rim and the other
             # authored hulls mostly have soft rim surfaces in the installed cache.
             rim=None
-            if code!='I15_11' or side=='after':
+            if code!='I15_11':
                 a=math.radians(profile['rim_alpha'])
                 rimdir=Vector((0,math.sin(.98-a),-math.cos(.98-a)))
                 rim=light(scene,'Rim',rimdir,profile['rim_energy'],(.85,.9,1.),
@@ -301,13 +301,15 @@ def main():
     repo = Path(__file__).resolve().parents[4]
 
     def git(*words):
-        return subprocess.check_output(['git', '-C', str(repo), *words]).decode().strip()
+        return subprocess.check_output(['git', '-C', str(repo), *words])
 
-    after = git('rev-parse', 'HEAD')
-    dirty = bool(git('status', '--porcelain', '--untracked-files=no'))
+    after = git('rev-parse', 'HEAD').decode().strip()
+    diff = git('diff', '--binary', 'HEAD')
+    source = dict(source_commit=after, source_dirty=bool(diff),
+                  source_diff_sha256=hashlib.sha256(diff).hexdigest() if diff else '')
     # A draft remains a draft. Never attach a later commit to these captured pixels.
     published = False
-    if not dirty:
+    if not diff:
         branch = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor',
                                  after, 'refs/remotes/origin/codex/issue-2569'], check=False)
         published = branch.returncode == 0
@@ -321,7 +323,7 @@ def main():
     for path in args.out.glob('*.png'):
         with path.open('rb') as frame:
             frames[path.name] = hashlib.file_digest(frame, 'sha256').hexdigest()
-    receipt = dict(before=settings['before_commit'], after=after, publishable=published,
+    receipt = dict(before=settings['before_commit'], after=after, after_source=source, publishable=published,
                    profiles=profiles, samples=args.samples, assets=assets, renderer='Cycles CPU', frames=frames,
                    date=datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))
     (args.out / 'capture.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')

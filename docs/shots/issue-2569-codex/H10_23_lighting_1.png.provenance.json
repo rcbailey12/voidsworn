@@ -1,0 +1,146 @@
+{
+  "source_commit": "587e60b120707f2f8a2e8bb8865a869ea6e6d25d",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "H10_23_lighting_1.png",
+  "date": "2026-12-03T21:02:31Z",
+  "sources": [
+    {
+      "source_commit": "587e60b120707f2f8a2e8bb8865a869ea6e6d25d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check"
+    },
+    {
+      "source_commit": "722b089f730f7130e200990b653c0471ba90c241",
+      "source_dirty": true,
+      "source_diff_sha256": "033417cacbfb2d3019c0f8ed02f57f5802264fed3f923c1b7099c404d15f4904",
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "H10_23_before_battle_170.png",
+      "source_commit": "587e60b120707f2f8a2e8bb8865a869ea6e6d25d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-03T21:02:30Z",
+      "image_sha256": "0085e7a2d782e6dafb07d7ea89cc66707c1f9b2a8f5af1610c8b2e8cf570cb27",
+      "sources": [
+        {
+          "source_commit": "587e60b120707f2f8a2e8bb8865a869ea6e6d25d",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "H10_23_before_moved_170.png",
+      "source_commit": "587e60b120707f2f8a2e8bb8865a869ea6e6d25d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-03T21:02:30Z",
+      "image_sha256": "4bffcbf11026c16f7b474f7647d3056cf082aff18262daf033168dc164f1596c",
+      "sources": [
+        {
+          "source_commit": "587e60b120707f2f8a2e8bb8865a869ea6e6d25d",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "H10_23_before_battle_26.png",
+      "source_commit": "587e60b120707f2f8a2e8bb8865a869ea6e6d25d",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-03T21:02:30Z",
+      "image_sha256": "d4624f7bc90015ae21c793f690f9275eb0988b46a64f338da71e42e93cc3a0a3",
+      "sources": [
+        {
+          "source_commit": "587e60b120707f2f8a2e8bb8865a869ea6e6d25d",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "H10_23_after_battle_170.png",
+      "source_commit": "722b089f730f7130e200990b653c0471ba90c241",
+      "source_dirty": true,
+      "source_diff_sha256": "033417cacbfb2d3019c0f8ed02f57f5802264fed3f923c1b7099c404d15f4904",
+      "stage": "cloud direction check",
+      "date": "2026-12-03T21:02:30Z",
+      "image_sha256": "2142a55bff5ecb4f3b8161d3b687860550351e81222c20d786a248eb7f498d97",
+      "sources": [
+        {
+          "source_commit": "722b089f730f7130e200990b653c0471ba90c241",
+          "source_dirty": true,
+          "source_diff_sha256": "033417cacbfb2d3019c0f8ed02f57f5802264fed3f923c1b7099c404d15f4904",
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "H10_23_after_moved_170.png",
+      "source_commit": "722b089f730f7130e200990b653c0471ba90c241",
+      "source_dirty": true,
+      "source_diff_sha256": "033417cacbfb2d3019c0f8ed02f57f5802264fed3f923c1b7099c404d15f4904",
+      "stage": "cloud direction check",
+      "date": "2026-12-03T21:02:30Z",
+      "image_sha256": "0a518bc7f37cb239196fc5d5919e947cc0d4012ce7373dca81abf9224fec209c",
+      "sources": [
+        {
+          "source_commit": "722b089f730f7130e200990b653c0471ba90c241",
+          "source_dirty": true,
+          "source_diff_sha256": "033417cacbfb2d3019c0f8ed02f57f5802264fed3f923c1b7099c404d15f4904",
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "H10_23_after_battle_26.png",
+      "source_commit": "722b089f730f7130e200990b653c0471ba90c241",
+      "source_dirty": true,
+      "source_diff_sha256": "033417cacbfb2d3019c0f8ed02f57f5802264fed3f923c1b7099c404d15f4904",
+      "stage": "cloud direction check",
+      "date": "2026-12-03T21:02:30Z",
+      "image_sha256": "81ae6af8b78cffd1c040e6015767e86669bbeb5e44b8ba939f59b877b60af48e",
+      "sources": [
+        {
+          "source_commit": "722b089f730f7130e200990b653c0471ba90c241",
+          "source_dirty": true,
+          "source_diff_sha256": "033417cacbfb2d3019c0f8ed02f57f5802264fed3f923c1b7099c404d15f4904",
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ],
+  "commit_label_only": true,
+  "stamp_box": [
+    0,
+    445,
+    624,
+    569
+  ],
+  "strip_size": [
+    624,
+    124
+  ],
+  "strip_sha256": [
+    "6480add94a7ad5f120399570c25e275cbcb6a887d18f4252c116d7cd4776b2e9"
+  ],
+  "stamp_template_sha256": "6480add94a7ad5f120399570c25e275cbcb6a887d18f4252c116d7cd4776b2e9",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAnAAAAB8CAIAAABmLBqmAAACA0lEQVR4nO3XoRGAQBAEwYcsMFjyz5AgbsSJbr96aq/n/Q4AMHMP9wCAoAJAw0MFgICgAkBAUAEgIKgAEBBUAAgIKgAEBBUAAoIKAAFBBYCAoAJAQFABICCoABAQVAAICCoABAQVAAKCCgABQQWAgKACQEBQASAgqAAQEFQACAgqAAQEFQACggoAAUEFgICgAkBAUAEgIKgAEBBUAAgIKgAEBBUAAoIKAIIKADt4qAAQEFQACAgqAAQEFQACggoAAUEFgICgAkBAUAEgIKgAEBBUAAgIKgAEBBUAAoIKAAFBBYCAoAJAQFABICCoABAQVAAICCoABAQVAAKCCgABQQWAgKACQEBQASAgqAAQEFQACAgqAAQEFQACggoAAUEFgICgAkBAUAEgIKgAEBBUABBUANjBQwWAgKACQEBQASAgqAAQEFQACAgqAAQEFQACggoAAUEFgICgAkBAUAEgIKgAEBBUAAgIKgAEBBUAAoIKAAFBBYCAoAJAQFABICCoABAQVAAICCoABAQVAAKCCgABQQWAgKACQEBQASAgqAAQEFQACAgqAAQEFQACggoAAUEFgICgAoCgAsAOHioABAQVAAKCCgABQQWAgKACQEBQASAgqAAQEFQACAgqAAQEFQACggoAAUEFgICgAkBAUAEgIKgAEBBUAAgIKgAEBBUAztwPSQIBVgKs4EIAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "aa9a47b87a7bdc04fb4b776f41c10e1e655abab9871bf6847176f8a0684fc812"
+}

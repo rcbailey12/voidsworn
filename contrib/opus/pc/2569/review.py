@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 import sys
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -51,6 +51,30 @@ def ship_crop(image, length, radius):
     return center_crop(image, width, min(round(width * .57), 720 - SHEET_HEAD - SHEET_ROW - SHEET_GAP - SHEET_FOOT))
 
 
+def empty_sky(before, after):
+    # Use flat pixels in both top corners, away from the hull and its engine wake.
+    # Reject local contrast in either frame so stars and moving dust are not sky samples.
+    w, h = before.size
+    if after.size != before.size:
+        raise ValueError('sky comparison needs matching framing')
+    diff = ImageChops.difference(before, after)
+    r, g, b = diff.split()
+    largest = ImageChops.lighter(ImageChops.lighter(r, g), b)
+    local_range = Image.new('L', before.size)
+    for band in (*before.split(), *after.split()):
+        span = ImageChops.subtract(band.filter(ImageFilter.MaxFilter(3)), band.filter(ImageFilter.MinFilter(3)))
+        local_range = ImageChops.lighter(local_range, span)
+    samples = []
+    for x0, x1 in ((.03, .18), (.82, .97)):
+        box = (round(w * x0), round(h * .04), round(w * x1), round(h * .18))
+        samples.extend(delta for delta, span in zip(largest.crop(box).tobytes(), local_range.crop(box).tobytes())
+                       if span <= 3)
+    if len(samples) < 24:
+        raise ValueError('the pilot crop does not contain enough flat sky pixels')
+    samples.sort()
+    return samples[math.ceil(len(samples) * .95) - 1], samples[-1], len(samples)
+
+
 def draw_sheet(code, stage, labels, rows):
     """Return a sheet with room for the two-revision stamp beneath native pixels."""
     width = max(440, max(im.width for _, pair in rows for im in pair)) + 20
@@ -87,6 +111,9 @@ def pc_pairs(before, after, pair_root, commits):
         raise ValueError('before/after must use the same bench script and moment rows')
     labels = (f'Before | {before.name[:12]}', f'After | {after.name[:12]}')
     out = pair_root / 'pilots'
+    sky_rows = ['| Pilot | Camera | Empty sky RGB delta p95 / max | Pixels |',
+                '| --- | ---: | ---: | ---: |']
+    passes = True
     for code in PILOTS:
         # Separate the detail row so its native crop never has to shrink to fit the sheet.
         for cam in (170, 26):
@@ -101,10 +128,17 @@ def pc_pairs(before, after, pair_root, commits):
             ):
                 raise ValueError(f'{code} camera {cam}: unpinned capture')
             review.sources.extend(sources)
+            p95, peak, count = empty_sky(*images)
+            sky_rows.append(f'| {code} | {cam} | {p95} / {peak} | {count} |')
+            passes &= peak <= 2
             save_sheet(review, code, out / f'{code}_c{cam}.png', labels,
                        [(f'Camera {cam} | native pixels | {sky} sky', images)])
+    sky_table = '\n'.join(sky_rows) + '\n'
+    (out / 'empty_sky.md').write_text(sky_table, encoding='utf-8')
+    print(sky_table)
     (out / 'pairs.txt').write_text(f'{before.name} vs {after.name} | {sky} | 6 pilots x 2 cameras\n',
                                   encoding='utf-8')
+    return passes
 
 
 def valid_pc_source(src):
@@ -182,6 +216,8 @@ def cloud_sources(frames, capture, code):
     records = []
     for side in ('before', 'after'):
         rev = dict(source_commit=capture[side], source_dirty=False, source_diff_sha256='', stage=CLOUD)
+        if side == 'after':
+            rev.update(capture.get('after_source', {}))
         for key, cam in (('battle', 170), ('moved', 170), ('battle', 26)):
             name = f'{code}_{side}_{key}_{cam}.png'
             digest = hashlib.sha256((frames / name).read_bytes()).hexdigest()
@@ -193,7 +229,7 @@ def cloud_sources(frames, capture, code):
 
 def cloud_review(frames, out, draft):
     capture = json.loads((frames / 'capture.json').read_text(encoding='utf-8'))
-    if not draft and not capture['publishable']:
+    if not draft and (not capture['publishable'] or capture.get('after_source', {}).get('source_dirty')):
         raise ValueError('rerender from the clean pushed checkout before publishing')
     out.mkdir(parents=True, exist_ok=True)
     labels = (f"Main | {capture['before'][:12]}",
@@ -206,7 +242,7 @@ def cloud_review(frames, out, draft):
     for code in PILOTS:
         if code not in capture['assets']:
             raise ValueError(f'{code}: capture did not record an installed hull')
-        sources = [] if draft else cloud_sources(frames, capture, code)
+        sources = cloud_sources(frames, capture, code) if not draft or 'after_source' in capture else []
         measures, response = cloud_measure(frames, code)
         detail[code] = dict(rows={f'{side}_{key}': row for (side, key), row in measures.items()},
                             response=response)
@@ -230,7 +266,7 @@ def cloud_review(frames, out, draft):
         for i, group in enumerate(groups, 1):
             path = out / f'{code}_lighting_{i}.png'
             sheet, bottom = draw_sheet(code, CLOUD, labels, group)
-            if draft:
+            if not sources:
                 sheet.save(path)
             else:
                 rec = save_picture(sheet, path, CLOUD, sources=sources, commit_label_only=True)
@@ -260,6 +296,6 @@ if __name__ == '__main__':
         for folder, full in ((args.before, args.before_commit), (args.after, args.after_commit)):
             if len(full) != 40 or not full.startswith(folder.name):
                 raise SystemExit(f'{folder}: folder does not name the 8-character pin of {full}')
-        pc_pairs(args.before, args.after, args.pair_root, (args.before_commit, args.after_commit))
+        sys.exit(0 if pc_pairs(args.before, args.after, args.pair_root, (args.before_commit, args.after_commit)) else 1)
     else:
         sys.exit(0 if cloud_review(args.frames, args.out, args.draft) else 1)

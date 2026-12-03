@@ -81,6 +81,7 @@ static func selected_route() -> String:
 # has_volumes (issue 1780): false on a board with no gas hexes, so the empty froxel pass is skipped.
 static func apply_fog(parent: Node, env: Environment, camera_radius: float, quality: String, has_volumes := true) -> void:
 	env.volumetric_fog_enabled = quality == "max" and selected_route() == "fog" and has_volumes
+	LOOK.apply_fog_key(parent, env.volumetric_fog_enabled)
 	if not env.volumetric_fog_enabled:
 		return
 	RenderingServer.environment_set_volumetric_fog_volume_size(128, 128)
@@ -1604,7 +1605,7 @@ func _debris(ps: Array) -> void:
 	var hot := ShaderMaterial.new()
 	hot.shader = metal.shader
 	hot.set_shader_parameter("hot", 1.0)
-	var sun := LOOK.sun_direction()
+	var sun := LOOK.sky_sun_direction()
 	for wm in [metal, hot]:
 		(wm as ShaderMaterial).set_shader_parameter("tumble_k", TUMBLE_K if tumble_mode == "cap" else 1000.0)
 		(wm as ShaderMaterial).set_shader_parameter("sun_v", sun)

@@ -131,6 +131,20 @@ func _run() -> void:
 		"on: preserve a low shadow floor without an opposing key (ambient %.3f, fill %.3f)" % [amb, fill.light_energy])
 	check(key.basis.z.is_equal_approx(LOOK.sun_direction()) and key.basis.z.y < 0.5,
 		"on: key and sky reflection lobe share the grazing sun")
+	check(LOOK.sky_sun_direction().is_equal_approx(-LOOK.KEY_DIR.normalized())
+		and not LOOK.sky_sun_direction().is_equal_approx(key.basis.z), "R545: visible sun keeps its original angle")
+	check(key.light_volumetric_fog_energy == 0.0
+		and is_equal_approx(fill.light_energy * fill.light_volumetric_fog_energy, LOOK.KEY_ENERGY * LOOK.FILL_SHARE),
+		"R545: the hull key stays out of the fog and the fill does not change its fog budget")
+	var stage := on[0] as Node
+	LOOK.apply_fog_key(stage, true)
+	if RenderingServer.get_current_rendering_method() == "forward_plus":
+		var fog_key := stage.get_node_or_null("LookFogKey") as DirectionalLight3D
+		check(fog_key != null and fog_key.visible and not fog_key.shadow_enabled and fog_key.light_cull_mask == 0
+			and fog_key.basis.z.is_equal_approx(LOOK.sky_sun_direction())
+			and is_equal_approx(fog_key.light_energy, LOOK.KEY_ENERGY), "R545: only the original sun lights fog")
+		LOOK.apply_fog_key(stage, false)
+		check(fog_key != null and not fog_key.visible, "R545: no live fog key when the fog pass is off")
 	check(key.light_energy > LOOK.KEY_ENERGY and key.light_energy * key.light_specular <= LOOK.KEY_ENERGY,
 		"on: stronger key without increasing its specular budget")
 	check(float(LOOK.rim_of()["spec"]) < 8.0, "on: rim spec tamed")
@@ -193,8 +207,12 @@ func _run() -> void:
 	authored.emission_energy_multiplier = 4.0
 	authored.set_meta("extras", {"authored_look": 1, "ps_glow": 1})
 	var pearl := LOOK.hull(authored, "ithar", true) as BaseMaterial3D
-	check(pearl.has_meta("look_rim_soft") and not pearl.has_meta("look_rim_none")
-		and pearl.emission_energy_multiplier < 1.0, "R545: authored pearl uses only the soft rim and keeps capped glow")
+	check(pearl.has_meta("look_rim_none") and pearl.rim == 0.0
+		and pearl.emission_energy_multiplier < 1.0, "R545: pearl takes no rim and glow fittings stay capped")
+	authored.set_meta("extras", {"authored_look": 1, "ps_emission": 1})
+	var seam := LOOK.hull(authored, "ithar", true) as BaseMaterial3D
+	check(is_equal_approx(seam.emission_energy_multiplier, authored.emission_energy_multiplier)
+		and seam.emission == authored.emission, "R545: seam-glass atlas keeps its authored emission")
 	authored.resource_name = "chorus_light_membrane"
 	var membrane := LOOK.hull(authored, "chorus", true) as BaseMaterial3D
 	authored.resource_name = "chorus_light_bile"

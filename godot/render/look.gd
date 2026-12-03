@@ -29,6 +29,7 @@ const KEY_COL := Color(1.0, 0.96, 0.90)
 const FILL_DIR := Vector3(0.6, -0.2, 0.75)
 const FILL_COL := Color(0.55, 0.65, 0.85)
 const KEY_ENERGY := 2.0
+const FILL_SHARE := 0.25
 
 # "aces" (the A3 proof's curve), "agx" (Godot 4.7's AgX). See the README for why the default is what it is.
 const TONEMAP := "agx"
@@ -117,7 +118,7 @@ static func ship_look_v2_enabled() -> bool:
 const V2 := {
 	"key": 6.9, "key_spec": 0.28, "ambient": 0.00362, "fill": 0.00681,
 	"normal_bias": 0.22, "bias": 0.06, "rim_spec": 2.2,
-	"rim_energy": 0.32, "rim_alpha": 12.0, "rim_soft_energy": 0.75,
+	"rim_energy": 0.32, "rim_soft_energy": 0.75,
 	# R545: neutral runtime gains, including on authored atlases. No colour or texture change.
 	# [diffuse lift, material rim gain, specular gain, direct-light AO floor]
 	"read": {
@@ -125,7 +126,7 @@ const V2 := {
 		"hegemony": [0.95, 0.62, 0.72, 0.60],
 		"corsair": [1.00, 0.65, 0.74, 0.62],
 		"chorus": [0.92, 0.52, 0.66, 0.68],
-		"ithar": [1.04, 0.55, 0.40, 0.55],
+		"ithar": [0.52, 0.0, 0.24, 0.55],
 		"deathless": [1.78, 0.62, 0.65, 0.72],
 	},
 	"pearl_glow_cap": 0.86, "chorus_membrane_glow": 0.12,
@@ -150,7 +151,7 @@ const V2 := {
 		"hegemony": {"aniso": 0.0},
 		"corsair": {},
 		"chorus": {"coat": 0.35, "coat_rough": 0.35, "back": [0.30, 0.10, 0.08]},
-		"ithar": {"coat": 0.31, "coat_rough": 0.26, "metal_k": 0.5},
+		"ithar": {"coat": 0.08, "coat_rough": 0.42, "metal_k": 0.60},
 		"deathless": {"coat": 0.25, "coat_rough": 0.2},
 	},
 }
@@ -161,9 +162,32 @@ static func shadow_reach(cam_r: float, board_far: float) -> float:
 	return maxf(cam_r + board_far + float(k[1]), float(k[0]))
 
 
-# The sky's hot reflection lobe, planet side and board shadows all follow the battle key.
+# The hot reflection lobe follows the hull key. The drawn sun and fog retain the world direction.
 static func sun_direction() -> Vector3:
 	return -(V2_KEY_DIR if ship_look_v2_enabled() else KEY_DIR).normalized()
+
+
+static func sky_sun_direction() -> Vector3:
+	return -KEY_DIR.normalized()
+
+
+# Fog ignores light cull masks. Keep the accepted sky scattering at its original angle and energy,
+# independently of the grazing hull key. This source neither lights meshes nor spends a shadow map.
+static func apply_fog_key(parent: Node, enabled: bool) -> void:
+	var fog_key := parent.get_node_or_null("LookFogKey") as DirectionalLight3D
+	if enabled and ship_look_v2_enabled() and RenderingServer.get_current_rendering_method() == "forward_plus":
+		if fog_key == null:
+			fog_key = DirectionalLight3D.new()
+			fog_key.name = "LookFogKey"
+			fog_key.transform.basis = Basis.looking_at(-sky_sun_direction(), Vector3.UP)
+			fog_key.light_color = KEY_COL
+			fog_key.light_energy = KEY_ENERGY
+			fog_key.light_cull_mask = 0
+			fog_key.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+			parent.add_child(fog_key)
+		fog_key.show()
+	elif fog_key != null:
+		fog_key.hide()
 
 
 # Issue 1777: the faction's native Godot material channels (V2 "pbr").
@@ -315,7 +339,6 @@ static func rim_of() -> Dictionary:
 	if ship_look_v2_enabled():
 		r["spec"] = float(v2_of("rim_spec"))
 		r["energy"] = float(v2_of("rim_energy"))
-		r["alpha"] = float(v2_of("rim_alpha"))
 		r["soft_energy"] = float(v2_of("rim_soft_energy"))
 	r.merge(tune.get("rim", {}), true)
 	return r
@@ -427,6 +450,7 @@ static func apply(env: Environment, key: DirectionalLight3D, fill: DirectionalLi
 		key.transform = Transform3D(Basis.looking_at(-sun_direction(), Vector3.UP), Vector3.ZERO)
 		key.light_color = KEY_COL
 		key.light_energy = key_e
+		key.light_volumetric_fog_energy = 0.0 if v2 else 1.0
 		key.light_specular = float(v2_of("key_spec")) if v2 else 1.0
 		key.shadow_enabled = true
 		# Smooth the stippled self-shadows on the densely plated painted hulls.
@@ -440,7 +464,8 @@ static func apply(env: Environment, key: DirectionalLight3D, fill: DirectionalLi
 	if fill != null:
 		fill.transform = Transform3D(Basis.looking_at(FILL_DIR.normalized(), Vector3.UP), Vector3.ZERO)
 		fill.light_color = FILL_COL
-		fill.light_energy = (float(v2_of("fill")) if v2 else 0.25) * key_e
+		fill.light_energy = (float(v2_of("fill")) if v2 else FILL_SHARE) * key_e
+		fill.light_volumetric_fog_energy = KEY_ENERGY * FILL_SHARE / fill.light_energy if v2 and fill.light_energy > 0.0 else 1.0
 		fill.shadow_enabled = false
 	if key != null and bool(opts.get("rim", true)):
 		rim_light(key)
@@ -516,15 +541,13 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 	var ex: Dictionary = extras if extras is Dictionary else {}
 	var v2 := ship_look_v2_enabled()
 	var response: Array = (v2_of("read") as Dictionary).get(faction, []) if v2 else []
-	# Pearl never takes the hard rim. At the lower V2 angle it can take the soft edge without lighting up the shell.
-	var pearl_edge := v2 and faction == "ithar"
-	if ex.has("rim_soft") or pearl_edge:
+	if ex.has("rim_soft"):
 		m.set_meta("look_rim_soft", true)
 	# issue 1315: READ rim_light 0 keeps a faction's hulls off both rim lights (render/look_rim.gd). The Glasswright pearl is pale
 	# and near mirror: the rim's specular 8 flared white on its lips and glow spread it over the stern (PC probe 4: 1290 white
 	# stern pixels with the rim, 118 without, 655 with the soft rim). Pale hulls read on black without it.
 	var r := read_of(faction)
-	if float(r.get("rim_light", 1.0)) <= 0.0 and not pearl_edge:
+	if float(r.get("rim_light", 1.0)) <= 0.0:
 		m.set_meta("look_rim_none", true)
 	var authored: bool = ex.get("authored_look", 0) == 1
 	if fleet_lighting_enabled():
@@ -543,9 +566,9 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 		m.rim_tint = float(ex.get("rim_tint", 0.15))
 		if v2:
 			m.emission_energy_multiplier *= float((v2_of("emit") as Dictionary).get(faction, 1.0))
-			# Authored glow bypasses READ emit. Keep pearl seams visible without white flashes, and keep Chorus's
-			# lit tail membrane translucent umber instead of a flat cream shape. Bile, weapons and other FX are untouched.
-			if pearl_edge and (ex.has("ps_emission") or ex.has("ps_glow")):
+			# Keep the seam-glass atlas emission as on main. Only cap the separate glow fittings. The Chorus tail
+			# membrane stays translucent umber instead of flat cream. Bile, weapons and other FX are untouched.
+			if faction == "ithar" and ex.has("ps_glow") and not ex.has("ps_emission"):
 				m.emission_energy_multiplier = minf(m.emission_energy_multiplier, float(v2_of("pearl_glow_cap")))
 			elif faction == "chorus" and m.resource_name.begins_with("chorus_light_membrane"):
 				m.emission_energy_multiplier *= float(v2_of("chorus_membrane_glow"))

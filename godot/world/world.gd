@@ -120,7 +120,7 @@ func prepare_sector(env: Environment, run: Dictionary, q: String) -> void:
 	_baker = BAKER.service(get_tree())
 	_make_sky(env)
 	# Prime the surface even if this map rolled no planet stops.
-	surface_material(LOOK.sun_direction())
+	surface_material(LOOK.sky_sun_direction())
 
 
 func surface_material(sun: Vector3) -> ShaderMaterial:
@@ -531,8 +531,9 @@ func _make_sky(env: Environment, bake := true) -> void:
 	# Issue 232 E18/BD8 sheet: the live star occlusion floor, overridable for the density sweep (default 0.15).
 	var sf := OS.get_environment("VS_STAR_FLOOR")
 	m.set_shader_parameter("star_floor", float(sf) if sf != "" else 0.15)
-	m.set_shader_parameter("sun_dir", LOOK.sun_direction())
+	m.set_shader_parameter("sun_dir", LOOK.sky_sun_direction())
 	if LOOK.fleet_lighting_enabled():
+		m.set_shader_parameter("reflection_sun_dir", LOOK.sun_direction())
 		m.set_shader_parameter("fleet_reflections", true)
 		m.set_shader_parameter("fleet_reflections_v2", LOOK.ship_look_v2_enabled())   # issue 1777: the extra lobes
 		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
@@ -676,7 +677,7 @@ const MOON_LOOKS := [
 func _body_sun(pos: Vector3) -> Vector3:
 	var to_view := (_center - pos).normalized()
 	var right := (-to_view).cross(Vector3.UP)
-	var sun := LOOK.sun_direction()
+	var sun := LOOK.sky_sun_direction()
 	if right.length() < 1e-3:
 		return sun
 	right = right.normalized()
@@ -1243,7 +1244,7 @@ func comets(r: RandomNumberGenerator, ext: Vector3) -> void:
 	if quality == "low":
 		return
 	var mat := _mat("crystal")
-	var sun := LOOK.sun_direction()
+	var sun := LOOK.sky_sun_direction()
 	var away := Vector3(-sun.x, -sun.y * 0.35, -sun.z).normalized()
 	var want := r.randi_range(2, 3)
 	var mm := _quad_mm(want)
