@@ -84,7 +84,7 @@ def make_sheets(runs, sheets, prefix, revision, rows_path):
                 sheet.paste(image, (x + (w - image.width) // 2, y + (h - image.height) // 2))
                 draw.text((x + 6, y + h + 2), f"CAM {cam}   {taken['cells'][n]['t']:+.3f} s", fill="white")
             if row["id"] == "pilot_glasswright_death" and cam == 26:
-                for time in (1.45, 2.5):
+                for time in (2.5, 7):
                     n = next(n for n, (_, t, _) in enumerate(order) if t == time)
                     crop_review = Review("installed in game")
                     master = crop_review.open(folder / f"f{n:03d}.png")
@@ -96,7 +96,7 @@ def make_sheets(runs, sheets, prefix, revision, rows_path):
                                               f"{stage} | CAM {cam} | {time:g} s",
                                               fill="white")
                     proof.paste(crop, (0, 29))
-                    path = out / f"{row['expect_code']}_debris_c{cam}_t{time:g}.jpg"
+                    path = out / f"{row['expect_code']}_cut_faces_c{cam}_t{time:g}.jpg"
                     crop_review.save(proof, path, quality=96)
                     verify(path)
         path = out / (row["id"] + ".jpg")

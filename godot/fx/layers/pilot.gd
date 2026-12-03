@@ -18,6 +18,11 @@ const EMBER := Vector3(0.85, 0.18, 0.035)
 const EMBER_SECONDS := 3.0
 const GLINT_SECONDS := 0.40
 const SCRAP_LENGTH := 0.24   # same hull-relative throw scale for both pilot deaths
+# Upper part of the baked pearl and stone roughness bands in ithar/stack.py. Small flat
+# facets lack the hull's normal-map scatter, so use its matte end and no extra coat or light.
+const PEARL_SCRAP_ROUGH := 0.235
+const PANE_SCRAP_ROUGH := 0.25
+const PANE_SCRAP_VALUE := 0.30  # lower end of the unpowered pane pigment on the hull
 const GLASS_RIBS := [
 	"lw_debris_glasswright_death/glass_lattice_rib_01.glb",
 	"lw_debris_glasswright_death/glass_lattice_rib_02.glb",
@@ -343,25 +348,34 @@ static func _piece_finish(fx, glass: bool, edge: bool) -> ShaderMaterial:
 	return m
 
 
-static func _dress_piece(node: Node, edge: ShaderMaterial, shell: ShaderMaterial, stain := true) -> void:
+static func _glass_scrap_finish(pigment: Vector3, pearl: bool) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(pigment.x, pigment.y, pigment.z).linear_to_srgb()
+	mat.roughness = PEARL_SCRAP_ROUGH if pearl else PANE_SCRAP_ROUGH
+	mat.metallic = 0.48 if pearl else 0.12
+	mat.metallic_specular = 0.18
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.disable_fog = true
+	return mat
+
+
+static func _dress_piece(node: Node, edge: ShaderMaterial, pearl: StandardMaterial3D = null, rib := false) -> void:
 	if node is MeshInstance3D and node.mesh != null and node.mesh.get_surface_count() == 2:
-		if shell != null and stain:
-			# The bake put its per-pane spectral colour on the rim. Bring that colour into the body
-			# without bringing back its white-hot brightness, or losing it when the rim glint goes out.
-			var authored := node.get_active_material(1) as BaseMaterial3D
-			var pane := shell.duplicate() as ShaderMaterial
-			if authored != null:
-				var c := authored.albedo_color.srgb_to_linear()
-				var hue := Vector3(c.r, c.g, c.b)
-				var luma := Vector3(0.2126, 0.7152, 0.0722)
-				var stained := hue * (PEARL_SHELL.dot(luma) / maxf(hue.dot(luma), 0.01))
-				pane.set_shader_parameter("pigment", PEARL_SHELL.lerp(stained, 0.38))
-			node.set_surface_override_material(0, pane)
-		elif shell != null:
-			node.set_surface_override_material(0, shell)
-		node.set_surface_override_material(1, edge)
+		if pearl == null:
+			node.set_surface_override_material(1, edge)
+		else:
+			var finish := pearl
+			if not rib:
+				# The authored rim carries the pane hue. Normalize its peak, not luma:
+				# equal-luma blue/violet can push a single channel above the hull's value.
+				var authored := node.get_active_material(1) as BaseMaterial3D
+				var c := authored.albedo_color.srgb_to_linear() if authored != null else Color(0.08, 0.12, 0.15)
+				var dye := Vector3(c.r, c.g, c.b)
+				finish = _glass_scrap_finish(dye * (PANE_SCRAP_VALUE / maxf(maxf(dye.x, dye.y), maxf(dye.z, 0.001))), false)
+			node.set_surface_override_material(0, finish)
+			node.set_surface_override_material(1, finish)
 	for child in node.get_children():
-		_dress_piece(child, edge, shell, stain)
+		_dress_piece(child, edge, pearl, rib)
 
 
 class Fracture extends Node3D:
@@ -416,8 +430,7 @@ static func glass_scrap(fx, frame: Transform3D, contact: Vector3, normal: Vector
 	var out := normal.normalized()
 	var side := out.cross(Vector3.UP if absf(out.y) < 0.90 else Vector3.RIGHT).normalized()
 	var up := side.cross(out)
-	var edge := _piece_finish(fx, true, true)
-	var pearl := _piece_finish(fx, true, false)
+	var pearl := _glass_scrap_finish(PEARL_SHELL * 0.84, true)
 	for i in specs.size():
 		var spec: Dictionary = specs[i]
 		var pack := _packed_piece(spec["path"])
@@ -425,7 +438,7 @@ static func glass_scrap(fx, frame: Transform3D, contact: Vector3, normal: Vector
 		var part := pack.instantiate() as Node3D
 		if part == null: continue
 		cast.add_child(part)
-		_dress_piece(part, edge, pearl, not spec["rib"])
+		_dress_piece(part, null, pearl, spec["rib"])
 		part.set_meta("pilot_piece", spec["path"])
 		var size := 1.15 if spec["rib"] else [1.35, 0.95, 0.62][i % 3] as float
 		var fan := (fposmod(float(i) * 0.618, 1.0) * 2.0 - 1.0) * 1.22
@@ -479,8 +492,8 @@ static func fracture(fx, key: String, ship_frame: Transform3D, length_world: flo
 	holder.add_child(cast)
 	# The GLBs supply the fracture geometry. Their early bake's glowing materials are not the live death finish.
 	var glass: bool = e.get("faction") == "ithar"
-	var edge := _piece_finish(fx, glass, true)
-	var shell := _piece_finish(fx, true, false) if glass else null
+	var edge := _piece_finish(fx, false, true) if not glass else null
+	var shell := _glass_scrap_finish(PEARL_SHELL * 0.84, true) if glass else null
 	for i in pieces.size():
 		var spec: Dictionary = pieces[i]
 		var part := packed[i].instantiate() as Node3D

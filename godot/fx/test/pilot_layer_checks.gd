@@ -263,9 +263,9 @@ func _cut_finishes() -> void:
 	var fraction: float = glass.get_shader_parameter("glass_glint_fraction")
 	_check(seam.dot(LUMA) < 0.18 and is_equal_approx(fraction * DEATH.SEAM_COOL, 0.40),
 		"live Glasswright wreck cut is dark glass with a sub-half-second catch")
-	var joint := DEATH._slag_material({"faction": "ithar", "cap_kind": DEATH.CAP_GLASS}, true)
-	_check(joint.shader.code.contains("#define GLASS_JOINT") and joint.shader.code.contains("refract(incident")
-		and not glass.shader.code.contains("#define GLASS_JOINT"), "only authored joint glazing refracts opaque room geometry")
+	_check(not glass.shader.code.contains("hint_screen_texture") and not glass.shader.code.contains("ALPHA =")
+		and glass.shader.code.contains("slag_band.x >= 0.68"),
+		"Glasswright backing is opaque and matte, without screen projection")
 	var outline := PackedVector3Array([Vector3(0, -2, -3), Vector3(0, 2, -3), Vector3(0, 2, 3), Vector3(0, -2, 3)])
 	var bounds := AABB(Vector3(0, -2, -3), Vector3(7, 4, 6))
 	var cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
@@ -804,7 +804,8 @@ func _swap(root: Node, faction: String) -> void:
 			var releases: Array = wreck["cut_events"]
 			_check(releases.size() == 1, "only one Glasswright section releases on the breakup frame")
 			_glass_scrap(world, fx, s, wreck)
-			for i in 70: fx.step(1.0 / 60.0)
+			while fx.now < 2.5: fx.step(1.0 / 60.0)
+			_glass_cut_overlaps(world, wreck, true)
 			_check(releases.size() >= 2 and float(releases[1]["t"]) - float(releases[0]["t"]) >= 0.20,
 				"the next Glasswright section follows at least 0.20 s later")
 			var births := []
@@ -816,7 +817,84 @@ func _swap(root: Node, faction: String) -> void:
 			_check(births.size() >= 2 and float(births[1]) - float(births[0]) >= 0.12,
 				"Glasswright shard rim glints start as the shards leave in steps")
 			print("PILOT_GLASS_STAGING section releases %s, shard glints %s" % [releases, births])
+			while fx.now < 7.0: fx.step(1.0 / 60.0)
+			_glass_cut_overlaps(world, wreck, false)
 	world.free()
+
+
+func _draw_hits_cut(draw: VisualInstance3D, hull: MeshInstance3D, tri: PackedVector3Array) -> bool:
+	if draw is Decal and (draw.cull_mask & hull.layers) == 0: return false
+	if draw.get_meta("fx_picture_kind", "") == "split_gas":
+		# These cards are posed in the shader. Check the skin plane rather than the
+		# unposed QuadMesh bounds.
+		var mat := (draw as MeshInstance3D).material_override as ShaderMaterial
+		if mat == null: return true
+		var normal: Variant = mat.get_shader_parameter("split_skin_normal")
+		var axis: Variant = mat.get_shader_parameter("axis_local")
+		return not normal is Vector3 or not axis is Vector3 or normal.length_squared() < 0.99 or axis.dot(normal) <= 0.0
+	var box: AABB = AABB(-draw.size * 0.5, draw.size) if draw is Decal else draw.get_aabb().grow(0.025)
+	var poly := draw.global_transform.affine_inverse() * tri
+	# Clip the triangle against the projection box. A centroid test misses a
+	# small glyph that crosses a corner of a large backing triangle.
+	for axis in 3:
+		for side in [-1.0, 1.0]:
+			var edge: float = box.position[axis] if side < 0.0 else box.end[axis]
+			var clipped := PackedVector3Array()
+			for i in poly.size():
+				var a := poly[i - 1]
+				var b := poly[i]
+				var da: float = side * (a[axis] - edge)
+				var db: float = side * (b[axis] - edge)
+				if (da > 0.0) != (db > 0.0): clipped.append(a.lerp(b, da / (da - db)))
+				if db <= 0.0: clipped.append(b)
+			if clipped.is_empty(): return false
+			poly = clipped
+	return true
+
+
+func _glass_cut_overlaps(world: Node3D, wreck: Dictionary, negative: bool) -> void:
+	var draws := world.find_children("*", "VisualInstance3D", true, false).filter(func(draw: VisualInstance3D) -> bool:
+		return draw.is_visible_in_tree() and (draw is Decal or draw is Label3D or draw is SpriteBase3D
+			or (draw is MeshInstance3D and (draw.mesh is QuadMesh or draw.mesh is PlaneMesh))))
+	var sample := PackedVector3Array()
+	var receiver: MeshInstance3D
+	var overlaps := []
+	for piece: Node3D in wreck["nodes"] + wreck["frags"]:
+		var hull := _mesh(piece)
+		if hull == null: continue
+		for i in hull.mesh.get_surface_count():
+			var mat := hull.get_active_material(i) as ShaderMaterial
+			if mat == null or mat.get_shader_parameter("cap_kind") != DEATH.CAP_GLASS: continue
+			var arr := hull.mesh.surface_get_arrays(i)
+			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var colors: PackedColorArray = arr[Mesh.ARRAY_COLOR]
+			for k in range(0, verts.size(), 3):
+				# Mesh colour channels are stored at 8-bit precision.
+				if absf(colors[k].r - DEATH.CAP_WALL.r) > 0.01 or colors[k].g > 0.01: continue
+				var tri := hull.global_transform * verts.slice(k, k + 3)
+				sample = tri
+				receiver = hull
+				for draw: VisualInstance3D in draws:
+					if not overlaps.has(draw.name) and _draw_hits_cut(draw, hull, tri): overlaps.append(draw.name)
+			if hull.material_overlay != null or mat.next_pass != null: overlaps.append(hull.name)
+	_check(not sample.is_empty() and overlaps.is_empty(), "Glasswright has backing and no cut-face decal or quad (%s)" % [overlaps])
+	if not negative or receiver == null: return
+	var decal := Decal.new()
+	var quad := MeshInstance3D.new()
+	quad.mesh = QuadMesh.new()
+	world.add_child(decal)
+	world.add_child(quad)
+	decal.global_position = (sample[0] + sample[1] + sample[2]) / 3.0
+	quad.global_position = decal.global_position
+	decal.cull_mask = receiver.layers
+	_check(_draw_hits_cut(decal, receiver, sample) and _draw_hits_cut(quad, receiver, sample),
+		"cut-face overlap check catches a deliberate projecting decal and coplanar quad")
+	decal.cull_mask = 1 << 17   # terrain scorch receivers only
+	quad.position += Vector3.ONE * 40.0
+	_check(not _draw_hits_cut(decal, receiver, sample) and not _draw_hits_cut(quad, receiver, sample),
+		"terrain-only decals and clear quads are not counted as backing overlaps")
+	decal.free()
+	quad.free()
 
 
 func _glass_scrap(world: Node3D, fx, ship, wreck: Dictionary) -> void:
@@ -838,18 +916,26 @@ func _glass_scrap(world: Node3D, fx, ship, wreck: Dictionary) -> void:
 		var scene := load(PILOT.DIR + path) as PackedScene
 		var reference := scene.instantiate()
 		var actual := _mesh(node)
+		var finish := actual.get_active_material(0) as StandardMaterial3D
 		_check(actual != null and actual.mesh == _mesh(reference).mesh and
-			actual.get_active_material(0) is ShaderMaterial and actual.get_active_material(1) is ShaderMaterial,
-			"Glasswright scrap uses the bound authored mesh and two finishes: " + path)
-		reference.free()
+			finish != null and actual.get_active_material(1) == finish and not finish.emission_enabled and not finish.clearcoat_enabled,
+			"Glasswright scrap uses the bound authored mesh without emission or clearcoat: " + path)
+		var pigment := _linear_pigment(finish)
 		_check(node.global_position.is_equal_approx(origin), "Glasswright scraps start at the same break contact")
 		if path in PILOT.GLASS_RIBS:
 			ribs += 1
-			_check(actual.get_active_material(0).get_shader_parameter("pigment") == PILOT.PEARL_SHELL,
-				"Glasswright lattice keeps its pearl finish")
+			_check(pigment.is_equal_approx(PILOT.PEARL_SHELL * 0.84)
+				and is_equal_approx(finish.roughness, PILOT.PEARL_SCRAP_ROUGH) and is_equal_approx(finish.metallic_specular, 0.18),
+				"Glasswright lattice keeps a matte pearl finish below the intact shell value")
 		else:
 			panes += 1
 			sizes[row["scale"]] = true
+			var authored := _linear_pigment(_mesh(reference).get_active_material(1))
+			_check(pigment.normalized().is_equal_approx(authored.normalized())
+				and is_equal_approx(maxf(pigment.x, maxf(pigment.y, pigment.z)), PILOT.PANE_SCRAP_VALUE)
+				and is_equal_approx(finish.roughness, PILOT.PANE_SCRAP_ROUGH) and is_equal_approx(finish.metallic_specular, 0.18),
+				"Glasswright pane keeps its authored tint without exceeding hull value")
+		reference.free()
 	_check(panes == 18 and ribs == 3 and sizes.size() == 3 and fx.dstate["debris"].is_empty(),
 		"Glasswright throws broad panes, small glass shards and three lattice ribs, not generic plates")
 	for i in 5: fx.step(1.0 / 60.0)

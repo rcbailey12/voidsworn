@@ -260,7 +260,9 @@ uniform bool split_stream = false;
 uniform vec3 split_wisp_tint = vec3(0.12);
 uniform float split_fade_start_s = 0.46;
 uniform float sheath_prism = 0.0;
+uniform vec3 split_skin_normal = vec3(0.0);
 varying float plume_depth_v;
+varying float plume_skin_distance;
 
 vec4 vent_cell(sampler2D sheet, vec2 uv, float frame) {
 	float f = floor(frame);
@@ -282,6 +284,7 @@ void vertex() {
 	vec2 xy = across * VERTEX.x * dimensions.x + axis * s * dimensions.y * max(0.52, visible_length);
 	vec3 view_p = root + vec3(xy, outwards.z * s * dimensions.y) * scale_k;
 	plume_depth_v = -view_p.z;
+	plume_skin_distance = dot(view_p - root, mat3(MODELVIEW_MATRIX) * split_skin_normal);
 	POSITION = PROJECTION_MATRIX * vec4(view_p, 1.0);
 }
 
@@ -358,6 +361,10 @@ void fragment() {
 	ALBEDO = (colour_core * core_cover * (split_stream ? 1.0 : core_power) * 2.2 * fx_gain
 		+ sheath_light * sheath * (1.0 - core_cover)) / max(cover, 0.0001);
 	ALPHA = cover * live * gate * soft * (1.0 - smoothstep(0.36, 0.50, abs(edge_x)));
+	// A Glasswright vent leaves the outer skin. The card's root and corners cannot shade the cut.
+	if (dot(split_skin_normal, split_skin_normal) > 0.0) {
+		ALPHA *= smoothstep(0.0, max(dimensions.y * 0.04, 0.001), plume_skin_distance);
+	}
 }
 """
 

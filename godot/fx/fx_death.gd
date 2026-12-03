@@ -160,9 +160,6 @@ uniform bool cold_soot = false;
 uniform vec3 cap_albedo = vec3(0.32);
 uniform vec3 glass_seam;
 uniform float glass_glint_fraction;
-#ifdef GLASS_JOINT
-uniform sampler2D glass_scene : hint_screen_texture, filter_linear, repeat_disable;
-#endif
 // R367: the seam's heat in the faction's death colours (defaults for an unstyled hull).
 uniform vec3 heat_cool = vec3(0.12, 0.025, 0.013);
 uniform vec3 heat_hot = vec3(0.95, 0.40, 0.09);
@@ -202,7 +199,8 @@ void fragment() {
 		float grazing = 1.0 - abs(dot(face_n, VIEW));
 		vec3 dye = mix(vec3(0.26, 0.82, 0.88), vec3(0.70, 0.38, 0.94), 0.5 + 0.5 * strata);
 		vec3 dark_structure = vec3(0.038, 0.048, 0.057) * (deck ? 1.15 : (rib ? 0.92 : 0.30));
-		ALBEDO = lip ? glass_seam * dye * mix(0.58, 1.0, coarse) * (0.64 + 0.36 * rim) : dark_structure;
+		ALBEDO = glass_seam * dye * mix(0.58, 1.0, coarse) * (0.64 + 0.36 * rim);
+		if (!lip) { ALBEDO = dark_structure; }
 		ROUGHNESS = mix(0.25, 0.14, rim);
 		SPECULAR = mix(0.27, 0.42, rim);
 		CLEARCOAT = mix(0.28, 0.60, rim);
@@ -210,15 +208,13 @@ void fragment() {
 		float glint = smoothstep(1.0 - glass_glint_fraction, 1.0, temperature);
 		vec3 fringe = mix(vec3(0.47, 0.84, 1.0), vec3(0.87, 0.62, 1.0), 0.5 + 0.5 * strata);
 		EMISSION = fringe * rim * glint * (0.12 + 0.22 * smoothstep(0.3, 0.9, grazing)) * fx_gain;
-		#ifdef GLASS_JOINT
-		// An authored joint window transmits the opaque decks and frames already rendered behind it.
-		// Keep the displacement small so the moving glass doesn't smear the surrounding scene.
-		vec2 shift = (bent.xy - incident.xy) * (0.004 + 0.003 * coarse);
-		vec3 room = textureLod(glass_scene, clamp(SCREEN_UV + shift, vec2(0.001), vec2(0.999)), 0.0).rgb;
-		ALBEDO = glass_seam * dye * 0.18;
-		EMISSION += room * mix(vec3(0.52, 0.65, 0.72), dye, 0.20) * (1.0 - grazing * 0.28);
-		ALPHA = 0.88;
-		#endif
+		// The backing is opaque and matte. Do not project a screen image or a
+		// rectangular reflection of the surroundings onto the cut.
+		if (slag_band.x >= 0.68) {
+			ROUGHNESS = 1.0;
+			SPECULAR = 0.0;
+			CLEARCOAT = 0.0;
+		}
 	} else {
 		// Repeated deck levels and the broken ends of bulkheads interrupt the hot metal, not the glass or flesh.
 		float deck_gap = smoothstep(0.16, 0.48, abs(sin(p.y * 34.0 + coarse * 0.35)));
@@ -2326,7 +2322,7 @@ static func _piece_materials(am: ArrayMesh, pc: Dictionary, weathered := false, 
 	for sd in pc["surfs"]:
 		if sd.has("joint_face"):
 			if not pc.has("joint_mats"): pc["joint_mats"] = []
-			if pc["joint_mats"].is_empty(): pc["joint_mats"].append(_slag_material(pc, true))
+			if pc["joint_mats"].is_empty(): pc["joint_mats"].append(_slag_material(pc))
 			am.surface_set_material(si, pc["joint_mats"][0])
 			si += 1
 			continue
@@ -2461,15 +2457,12 @@ static func _finish_wreck_paint(job: Dictionary) -> void:
 	job.erase("paint_clock")
 
 
-static func _slag_material(pc: Dictionary, joint := false) -> ShaderMaterial:
+static func _slag_material(pc: Dictionary) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	var LYS = FX_LAYERS.mod("scorch")   # issue 2419 scorch layer (off: unchanged)
 	var kind := int(pc.get("cap_kind", CAP_METAL))
 	var code: String = SLAG if LYS == null else LYS.slag(SLAG)
-	if joint and kind == CAP_GLASS:
-		code = code.replace("shader_type spatial;", "shader_type spatial;\n#define GLASS_JOINT\n")
-		code = code.replace("depth_draw_opaque", "depth_draw_never")
-	mat.shader = HULL.shared_shader(code, "glass joint refraction" if joint and kind == CAP_GLASS else "death piece slag")
+	mat.shader = HULL.shared_shader(code, "death piece slag")
 	mat.set_shader_parameter("cap_kind", kind)
 	mat.set_shader_parameter("scorch_tint", pc.get("scorch_tint", Color(0.20, 0.21, 0.22)))
 	if pc.get("faction", "") == "corsair":
@@ -3293,6 +3286,7 @@ static func _seal_loops(pc: Dictionary, abort: CutAbort = null, envelope: Triang
 				walk.resize(seen + 1)
 			else: walk.append(next)
 	if not (cap["v"] as PackedVector3Array).is_empty():
+		_trim_glass_cut_draws(pc, cap.get("glass_clear", []), abort)
 		var arr := []
 		arr.resize(Mesh.ARRAY_MAX)
 		arr[Mesh.ARRAY_VERTEX] = cap["v"]
@@ -3327,6 +3321,8 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 	var kind := int(pc.get("cap_kind", CAP_METAL))
 	var torn := hull_opening and _loop_torn(pc.get("plan", {}), outline)
 	var authored := bool(pc.get("authored", false))
+	# Accessory edges aren't holes in a Glasswright shell. Don't draw a second lip on them.
+	if kind == CAP_GLASS and authored and not hull_opening: return
 	for p in outline:
 		polygon.append(Vector2((p - centre).dot(x), (p - centre).dot(y)))
 		# Keep the outside welded to the skin. Bend the inside of the broken edge, not the whole section.
@@ -3347,8 +3343,10 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 			if hi - lo > 1:
 				indices.append_array(PackedInt32Array([lo, hi - 1, hi]))
 				hi -= 1
-	var structure := torn and not bool(pc.get("frag", false)) and pc.has("surfs")
-	# Glass shows the room in front of a recessed backing. Never cover the mouth of an authored glass tear.
+	# Broad Glasswright shards are cut from the same hull and also need an opaque backing.
+	var glass_shard := kind == CAP_GLASS and authored and hull_opening and bool(pc.get("frag", false))
+	var structure := (glass_shard or (torn and not bool(pc.get("frag", false)))) and pc.has("surfs")
+	# Keep the recessed backing. The mouth remains clear of source meshes until the interior pass.
 	var kit := false
 	if structure and (authored or kind == CAP_GLASS):
 		kit = _section_kit(cap, pc, outline, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
@@ -3484,6 +3482,68 @@ class SectionFit:
 		return enclosed[p]
 
 
+# Source geometry between the actual tear and its backing can read as a decal:
+# included parts, the liner and room trim otherwise retain their painted surfaces.
+class GlassCutClearance:
+	var opening: TriangleMesh
+	var wall: TriangleMesh
+	var inward: Vector3
+	var reach: float
+	var gap: float
+	var bounds: AABB
+
+	func overlaps_triangle(a: Vector3, b: Vector3, c: Vector3, tri: AABB) -> bool:
+		if not bounds.intersects(tri): return false
+		if overlaps(a) or overlaps(b) or overlaps(c) or overlaps((a + b + c) / 3.0): return true
+		# A long thin part or a quad can cross the backing even when none of its
+		# vertices are in the aperture. Check its actual edges as well.
+		return overlaps((a + b) * 0.5) or overlaps((b + c) * 0.5) or overlaps((c + a) * 0.5) \
+			or not wall.intersect_segment(a, b).is_empty() or not wall.intersect_segment(b, c).is_empty() \
+			or not wall.intersect_segment(c, a).is_empty()
+
+	func overlaps(p: Vector3) -> bool:
+		if not bounds.has_point(p): return false
+		var front := p - inward * reach
+		var back := p + inward * reach
+		var mouth := opening.intersect_segment(front, back)
+		if mouth.is_empty() or inward.dot(p - Vector3(mouth["position"])) < -gap * 2.0: return false
+		var backing := wall.intersect_segment(front, back)
+		return not backing.is_empty() and inward.dot(p - Vector3(backing["position"])) <= gap
+
+
+static func _trim_glass_cut_draws(pc: Dictionary, cuts: Array, abort: CutAbort) -> void:
+	if cuts.is_empty(): return
+	var kept := []
+	for sd: Dictionary in pc["surfs"]:
+		if abort != null and abort.cancelled(): return
+		if sd.get("skin", false):
+			kept.append(sd)
+			continue
+		var arrays: Array = sd["arrays"]
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		var clean := PackedInt32Array()
+		for i in range(0, idx.size(), 3):
+			if (i & 1023) == 0 and abort != null and abort.cancelled(): return
+			var a := verts[idx[i]]
+			var b := verts[idx[i + 1]]
+			var c := verts[idx[i + 2]]
+			var tri := AABB(a, Vector3.ZERO).expand(b).expand(c).grow(0.00001)
+			var blocked := false
+			for cut: GlassCutClearance in cuts:
+				if cut.overlaps_triangle(a, b, c, tri):
+					blocked = true
+					break
+			if not blocked:
+				clean.append(idx[i])
+				clean.append(idx[i + 1])
+				clean.append(idx[i + 2])
+		if not clean.is_empty():
+			arrays[Mesh.ARRAY_INDEX] = clean
+			kept.append(sd)
+	pc["surfs"] = kept
+
+
 static func _section_envelope(pieces: Array, abort: CutAbort) -> TriangleMesh:
 	var faces := PackedVector3Array()
 	for pc in pieces:
@@ -3553,9 +3613,24 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 	var covered := false
 	for footprint in inset:
 		if abort != null and abort.cancelled(): return covered
+		var first: int = cap["v"].size()
 		if (authored or kind == CAP_GLASS) and not _section_loft(cap, fit, footprint,
 				0.88 if kind == CAP_GLASS else 0.83, 0.97, CAP_WALL, authored and kind == CAP_GLASS): continue
 		covered = true
+		if authored and kind == CAP_GLASS:
+			var walls: PackedVector3Array = cap["v"].slice(first)
+			var room := GlassCutClearance.new()
+			room.wall = _section_trimesh(walls)
+			if room.wall != null:
+				room.opening = fit.opening
+				room.inward = inward
+				room.gap = maxf(maxf(fit.depth * 0.035, quantum * 12.0), float(pc.get("L", 1.0)) * 0.002)
+				room.reach = bounds.size.length() + room.gap
+				room.bounds = AABB(outline[0], Vector3.ZERO)
+				for p in outline: room.bounds = room.bounds.expand(p)
+				for p in walls: room.bounds = room.bounds.expand(p)
+				room.bounds = room.bounds.grow(room.gap * 2.0)
+				cap.get_or_add("glass_clear", []).append(room)
 		if kind == CAP_FLESH:
 			# The old hulls have no authored bone; put two curved struts in the membrane opening.
 			if not authored: _section_bone(cap, fit, footprint, rect, narrow)
@@ -4818,6 +4893,7 @@ static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionar
 	if nodes.size() < 2: return 0
 	var queued := 0
 	var organic: bool = s.faction == "chorus"
+	var clear_glass: bool = s.faction == "ithar"
 	var metal_cruiser: bool = s.death_tier == "cruiser" and not organic
 	var joints: Array = plan.get("breaks", [])
 	if plan.is_empty():
@@ -4875,20 +4951,27 @@ static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionar
 			var bias := (Vector3.UP + across * (0.65 if thick else -0.30)).normalized()
 			var p := _split_gas_lip(pieces[piece], joint, bias, s.hull.L, b if face == 0 else a)
 			if not p.is_finite(): continue
+			var clear_normal := Vector3.ZERO
 			if _pilot_surface_death(s):
 				var skin: Dictionary = s.hull.contact_surface(p, bias)
 				# A freshly exposed wall may have no intact plating behind it. The indexed rim
 				# is already on this piece, so keep it instead of jumping to another panel.
-				if not skin.is_empty() and p.distance_to(skin.p) <= s.hull.L * 0.04: p = skin.p
+				if not skin.is_empty() and p.distance_to(skin.p) <= s.hull.L * 0.04:
+					p = skin.p
+					if clear_glass: clear_normal = skin.n
+				elif clear_glass:
+					clear_normal = bias
 			var flow := (n * (0.90 if face == 0 else -0.90) + across * (0.79 if thick else 0.45)
 				+ Vector3.UP * (0.53 if thick else 0.68)).normalized()
+			if not clear_normal.is_zero_approx():
+				flow = (flow.slide(clear_normal) * 0.58 + clear_normal * 0.80).normalized()
 			var length: float = s.hull.L * (reach.x if thick else reach.y) * (1.0 if i == main else 0.82)
 			# The cruiser starts on the core beat, preferably at the stronger face. Stagger the rest.
 			var offset := 0.075 if thick else 0.15
 			if can_lead and not core_vent_queued:
 				offset = 0.0
 				core_vent_queued = true
-			var vent := _vent_split_face.bind(fx, s, weakref(node), p, flow, length, r.randf(), thick, flash)
+			var vent := _vent_split_face.bind(fx, s, weakref(node), p, flow, length, r.randf(), thick, flash, clear_normal)
 			if i == held:
 				if not bu.has("snap_gas"): bu["snap_gas"] = []
 				bu["snap_gas"].append(vent)
@@ -4940,7 +5023,7 @@ static func _split_gas_lip(pc: Dictionary, joint: Dictionary, bias: Vector3, L: 
 
 
 static func _vent_split_face(fx, s, node_ref: WeakRef, p: Vector3, axis: Vector3, length: float, phase: float,
-		thick: bool, flash: Array) -> void:
+		thick: bool, flash: Array, clear_normal := Vector3.ZERO) -> void:
 	var node := node_ref.get_ref() as Node3D
 	if not is_instance_valid(node) or node.is_queued_for_deletion() or not node.is_inside_tree(): return
 	var cen: Vector3 = node.get_meta("piece_cen")
@@ -4988,6 +5071,7 @@ static func _vent_split_face(fx, s, node_ref: WeakRef, p: Vector3, axis: Vector3
 	if compact: length *= 0.68
 	mat.set_shader_parameter("dimensions", Vector2(length * (0.21 if compact else (0.33 if thick else 0.29)), length))
 	mat.set_shader_parameter("axis_local", axis)
+	mat.set_shader_parameter("split_skin_normal", clear_normal)
 	mat.set_shader_parameter("phase", phase)
 	mat.set_shader_parameter("born", fx.now)
 	mat.set_shader_parameter("life_s", life)
