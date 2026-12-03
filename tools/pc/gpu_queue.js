@@ -53,7 +53,7 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     await operate('queue-start', q, name);
     if (!slots.cleared()) {
       report(`GPU hold ${name}: gpu_go.txt changed while claiming the batch`);
-      await operate('queue-finish', q, name, '126');
+      await operate('queue-defer', q, name);
       return 3;
     }
     // Startup recovery uses the inherited log handle to detect a live batch.

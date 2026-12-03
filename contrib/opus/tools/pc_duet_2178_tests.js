@@ -93,6 +93,48 @@ async function test(name, fixture) {
   catch (e) { failures.push(name); console.error('FAIL ' + name + ' - ' + e.message); }
 }
 async function main() {
+  if (!base) await test('2812 clearance lost during the final claim leaves the same retry pending', async () => {
+    await withWatchers('GPU claim pause', false, async (dir, queue) => {
+      const { Slots } = require(copy(dir, 'gpu_slots.js'));
+      const { runNext, launchBatch } = require(copy(dir, 'gpu_queue.js'));
+      copy(dir, 'facts.json');
+      for (const folder of ['running', 'done', 'failed', 'logs']) fs.mkdirSync(path.join(queue, folder));
+      const name = 'last-retry.bat', pending = path.join(queue, name);
+      const flag = path.join(dir, 'gpu_go.txt'), proof = path.join(dir, 'ran.txt');
+      const record = path.join(queue, 'logs', name + '.status.json');
+      const state = () => JSON.parse(read(record));
+      const log = path.join(queue, 'logs', name + '.log');
+      write(flag, 'GPU cleared\r\n');
+      bat(pending, `@echo off\nrem PC_GPU_QUEUE=shared\n>> "${proof}" echo ran\nexit /b 0\n`);
+      write(record, JSON.stringify({ status: 'queued', attempt: 2, failure_kind: 'gpu_wait_timeout', exit: 126, target: 'moved' }));
+      const slots = new Slots(dir, undefined, { measure: async () => ({ ram: 18, vram: 16, disk: 75, diskFloor: 60 }) });
+      const operate = (action, ...args) => {
+        const result = ps(path.join(dir, 'runner_common.ps1'), [action, ...args]);
+        assert.equal(result.status, 0, detail(result));
+      };
+      assert.equal(await runNext(dir, name, { slots, launch: launchBatch, operate: (action, ...args) => {
+        operate(action, ...args);
+        if (action === 'queue-start') {
+          assert.equal(state().attempt, 3);
+          assert(fs.existsSync(path.join(queue, 'running', name)));
+          write(flag, 'GPU not cleared: paused during claim\r\n');
+        }
+      } }), 3);
+      assert.deepEqual(state(), { status: 'queued', attempt: 2, failure_kind: 'gpu_launch_deferred', exit: null, target: 'moved' });
+      assert(fs.existsSync(pending), 'the batch did not return to pending');
+      assert.deepEqual(fs.readdirSync(path.join(queue, 'running')), []);
+      assert.deepEqual(fs.readdirSync(path.join(queue, 'failed')), []);
+      assert(!fs.existsSync(proof), 'the paused batch launched');
+      assert.match(read(log), /deferred before launch.*2 attempts used/);
+
+      write(flag, 'GPU cleared\r\n');
+      assert.equal(await runNext(dir, name, { slots, launch: launchBatch, operate }), 0);
+      assert.equal(read(proof), 'ran');
+      assert(fs.existsSync(path.join(queue, 'done', name)));
+      assert.deepEqual(state(), { status: 'done', attempt: 3, failure_kind: '', exit: 0, target: 'moved' });
+      console.log(read(log).split(/\r?\n/).filter(line => /deferred before launch|finished, exit 0/.test(line)).join('\n'));
+    });
+  });
   if (!base) await test('2812 watcher dispatches three GPU batches and drains for solo', async () => {
     await withWatchers('GPU overlap', false, async (dir, queue, launch) => {
       for (const file of ['gpu_queue.js', 'gpu_slots.js', 'facts.json']) copy(path.join(dir, 'build', 'tools', 'pc'), file);
