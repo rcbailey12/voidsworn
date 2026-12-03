@@ -31,7 +31,7 @@ Outside reviews keep coming back half-read or made up. These rules are mandatory
 - A review of a pull request goes on that pull request as one comment (R499, Ryan Nov 30 2026): no branch, no review-record
   pull request. Only a full audit with no pull request to sit on is saved as `contrib/<your-name>/reviews/<topic>.md`. Do not
   edit any file outside `contrib/`.
-- Neon posts that comment directly from T3 Code with its GitHub pull request tools. Start the verdict line with `Neon (review):` (R499).
+- From T3 Code, Neon posts the verdict with the shared PC command in [Neon on the PC](playbooks/pc.md#neon-on-the-pc) (R537). It adds `Neon (review):` and the reviewed commit to the verdict line. An eligible MERGE or APPROVE is posted as the GitHub approval itself. Do not post a separate comment as well. A picture or sound PR waiting for Ryan gets only the verdict comment.
 
 ## Tips for whoever starts the review
 - One system per run (battle rules, then AI, then menus...), not "the whole game".

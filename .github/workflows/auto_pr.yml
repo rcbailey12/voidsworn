@@ -47,8 +47,13 @@ jobs:
     runs-on: ubuntu-latest
     # A hung gh call used to hold a runner for the default 360 minutes (issue 1488, audit GH-06).
     timeout-minutes: 5
+    outputs:
+      opened: ${{ steps.open.outputs.opened }}
+      sha: ${{ steps.open.outputs.sha }}
+      branch: ${{ steps.open.outputs.branch }}
     steps:
       - name: Open the PR if there isn't one (the push itself starts the checks)
+        id: open
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.event_name == 'workflow_dispatch' && inputs.branch || github.ref_name }}
@@ -191,7 +196,10 @@ jobs:
             guard_standing
             limit_body
             # If another run opened it in the meantime, that is a pass, not a failure.
-            gh api "repos/$REPO/pulls" -f base=main -f head="$BRANCH" -f title="$title" -F body=@body.md --silent || {
+            # Issue 2755: hand the new PR to the late-pr job, which reruns the push checks if they missed it.
+            if opened=$(gh api "repos/$REPO/pulls" -f base=main -f head="$BRANCH" -f title="$title" -F body=@body.md --jq .number); then
+              { echo "opened=$opened"; echo "sha=$HEAD_SHA"; echo "branch=$BRANCH"; } >> "$GITHUB_OUTPUT"
+            else
               sleep 3
               # Only a successful lookup with a positive count is a race another run won (Artoo on PR 1492): a failed
               # lookup prints nothing, and an empty answer must not pass as "opened elsewhere".
@@ -206,7 +214,7 @@ jobs:
               else
                 exit 1
               fi
-            }
+            fi
           else
             # A later push from a runner (codex/, muse/, work/) refreshes the text, so the PR describes the newest run
             # (issue 357: PR 543 kept a first run's report after a second run replaced it). opus/ PR bodies are
@@ -248,3 +256,31 @@ jobs:
                 ;;
             esac
           fi
+  # Issue 2755: a push whose checks started before this job opened the PR fails "Require exact PR head". Rerun that
+  # exact push run once (never a fresh run on a moving ref); any other failure is left alone.
+  late-pr:
+    needs: open-pr
+    if: ${{ needs.open-pr.outputs.opened != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: tools/ci
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Rerun the push checks if they missed the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATE_PR_ATTEMPTS: '210'
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ needs.open-pr.outputs.branch }}
+          SHA: ${{ needs.open-pr.outputs.sha }}
+          PR: ${{ needs.open-pr.outputs.opened }}
+        run: node tools/ci/late_pr_retry.js "$REPO" "$BRANCH" "$SHA" "$PR"

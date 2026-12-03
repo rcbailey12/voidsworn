@@ -468,6 +468,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
+      # Issue 2755: its own step, so tools/ci/late_pr_retry.js (run by auto_pr.yml) can tell a late-opened PR from any
+      # other failure and rerun only that case. The same test stays inside the next step.
+      - name: Require exact PR head
+        # Only when the planner passed: a failed changes job has no PR head output and must not look like a late PR
+        # (Artoo on PR 2783). Skipped here means late_pr_retry.js leaves the run alone.
+        if: ${{ github.ref != 'refs/heads/main' && needs.changes.result == 'success' }}
+        shell: bash
+        env:
+          PR_HEAD_SHA: ${{ needs.changes.outputs.pr_head_sha }}
+        run: |
+          if [ "$PR_HEAD_SHA" != "$GITHUB_SHA" ]; then
+            echo "::error::No open PR was verified for this exact commit ($GITHUB_SHA). auto_pr.yml reruns this run once it has opened the PR."
+            exit 1
+          fi
+          echo "Verified PR head $GITHUB_SHA"
       - name: Verify PR head and job results
         shell: bash
         env:

@@ -1,4 +1,6 @@
 extends RefCounted
+
+const PILOT := preload("res://fx/layers/pilot.gd")
 # Issue 2419, layer-split effects experiment: the CORE layer (the fireball or hot core glow after the flash).
 #
 # Loaded only when VS_LAYER_SPLIT includes "core" (fx/fx_layers.gd). Two call sites, both gated:
@@ -238,10 +240,28 @@ static func _colours(src, fallback_hot: Color, fallback_mid: Color) -> Array:
 	return [hot if hot is Color else fallback_hot, mid if mid is Color else fallback_mid]
 
 
+static func has_pilot_vent(fx, src) -> bool:
+	return fx.quality != "low" and PILOT.SWITCH.on("smoke") and PILOT.death_key(src) == PILOT.SUNWARD \
+		and not DEATH.melting(src) and not PILOT.bindings(PILOT.SUNWARD, "smoke").is_empty()
+
+
 # The death's hot body, born under the core flash at the torn lip. A main ball pushed away from the impact and, above
 # low quality, two smaller lobes a beat later along the break, so the body is lopsided and never one round puff.
 static func big_core(fx, s, p: Vector3, frame, tier: String, away_w: Vector3) -> void:
 	if s == null or s.faction == "chorus" or DEATH.melting(s): return
+	var key := PILOT.death_key(s)
+	if not key.is_empty():
+		var soft_pilot: bool = fx.reduce_flashing or bool(s.get_meta("ls_core_refused", false))
+		var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO) * 0.5
+		var width: float = s.hull.L * 0.72
+		var pic := PILOT.draw(fx, key, "core", p, away_w, fx.now, width, 0.65, 2.1, 38.0, soft_pilot,
+			s, null, inherited, frame)
+		if has_pilot_vent(fx, s):
+			fx.later(fx.now + 0.14, func l_pilot_vent() -> void:
+				PILOT.draw(fx, key, "smoke", p, away_w, fx.now, width, 1.2, 0.75, 0.0, false,
+					s, null, inherited, frame))
+		if pic != null:
+			return
 	var mode := _mode(s)
 	var cols := _colours(s, Color(1.0, 0.85, 0.6), Color(1.0, 0.45, 0.12))
 	var soot: float = clampf(DEATH.dsmoke(s), 0.0, 1.0) if mode == FLAME else 0.0

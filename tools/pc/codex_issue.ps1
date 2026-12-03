@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 function Get-CodexStartHold([string]$Lane, [string]$PcRoot) {
   $bytes = & node.exe -p "require('node:os').freemem()"
   if ($LASTEXITCODE -ne 0 -or "$bytes" -notmatch '^\d+$') { throw 'could not read free physical RAM' }
-  if ([long]$bytes -lt 6GB) { return "only $('{0:N1}' -f ([long]$bytes / 1GB)) GB of RAM free (need 6 GB)" }
+  if ([long]$bytes -lt 8GB) { return "only $('{0:N1}' -f ([long]$bytes / 1GB)) GB of RAM free (need 8 GB; Ryan R539)" }
   if ($Lane -match '^[G-L]$') {
     $claim = & node.exe (Join-Path $PSScriptRoot 'gpu_slots.js') solo-busy $PcRoot
     if ($LASTEXITCODE -ne 0 -or $claim -notin @('busy', 'clear')) { throw 'could not check the solo GPU claim' }
@@ -144,6 +144,8 @@ if ($mode -eq 'prep') {
   [IO.File]::WriteAllText($bodyFile, $body, $utf8)
   & (Join-Path $PSScriptRoot 'runner_common.ps1') base $repo $out $bodyFile
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  $tierBrief = (& (Join-Path $PSScriptRoot 'runner_common.ps1') tier-brief $repo $out $bodyFile) -join "`n"
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   $resume = ''; $rp = Join-Path $out 'resume.txt'
   if (Test-Path -LiteralPath $rp) { $resume = [IO.File]::ReadAllText($rp) }
   $body = [string]$i.body
@@ -169,8 +171,8 @@ $resume
 
 Rules:
 - Do exactly what the job below asks. Change nothing else. Read the brief it names first.
-- Run only the checks named in the job's "Done when" line and the checks for the files you changed.
-  Godot, if a check needs it: $godot (use --headless).
+$tierBrief
+- Godot, if a check needs it: $godot (use --headless).
 - No em dashes in anything you write. Plain words.
 - Do not push. Commit only a merge explicitly assigned in the Step one resume note above. The runner commits all other work after you finish.
 - Never edit anything under .github/workflows (the PC token has no workflow scope, so the push is refused): if CI needs a change, say exactly what in your report.
