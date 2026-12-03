@@ -19,7 +19,7 @@ rem PC_GPU_SOLO_MAX_S can set an earlier limit measured from claim acquisition.
 rem For other GPU executables set PC_GPU_MODE=shared, or solo for timing. Waiting does not spend the command's limit.
 rem Godot and Voidsworn get a fresh profile in job scratch. PC_REAL_PROFILE=1 keeps the caller's profile.
 rem Issue 1194: one watchdog for every lane and job. Any other copy of this file hands the step to the canonical copy named
-rem by Downloads\voidsworn_test\tools_live\current.txt (lane_tools_refresh.ps1 -Build tools_live), so an old build\tools or
+rem by the job preparation or by Downloads\voidsworn_test\tools_live\current.txt, so an old build\tools or
 rem branch checkout never runs its own slot reader. Only when no tools_live folder exists at all (before the first install)
 rem does it run its own copy. Once it exists, a blank pointer or a version without run_timeout.ps1 stops the step with
 rem exit 125 and runs nothing (fail closed). Self-tests (PC_RUNNER_TEST=1) and TMO_OWN_COPY=1 run this copy.
@@ -27,8 +27,8 @@ setlocal EnableExtensions DisableDelayedExpansion
 set "TMO_ARGS=%*"
 set "TMO_PS=%~dp0run_timeout.ps1"
 set "TMO_LIVE=%USERPROFILE%\Downloads\voidsworn_test\tools_live"
-set "TMO_VER="
-if exist "%TMO_LIVE%\current.txt" set /p TMO_VER=<"%TMO_LIVE%\current.txt"
+set "TMO_VER=%PC_PREPARED_TOOLS_VERSION%"
+if not defined TMO_VER if exist "%TMO_LIVE%\current.txt" set /p TMO_VER=<"%TMO_LIVE%\current.txt"
 if "%PC_RUNNER_TEST%"=="1" goto run
 if "%TMO_OWN_COPY%"=="1" goto run
 if not exist "%TMO_LIVE%\" goto run

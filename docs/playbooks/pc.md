@@ -189,7 +189,19 @@ never deletes an upstream branch.
 
 ### Codex lanes
 
-On Dec 2 the Board dispatches Codex through `board\queue_1202.ps1`, which reads `board\queue_1202.txt` under `Downloads\voidsworn_test`. Each row is `<issue> <run> <model>`, with an optional final `fast` for a blocking job under RULEBOOK 2.7a. For example, `2621 2 gpt-6.2-sol fast` requests run 2 on Sol. The dispatcher picks a free lane and calls its `codex_issue.bat`. The issue body supplies the effort and brief.
+The Board's Dec 2 dispatcher and waiters are in `tools/pc/queue_1202.ps1` and `tools/pc/queue_wait_1202.ps1`.
+When switching to the repo copy, stop the old Board dispatcher first. Start the new one from the verified tools_live version.
+It still reads `board\queue_1202.txt` and writes `board\lane_dispatch_1201.txt` under `Downloads\voidsworn_test`.
+It starts a job only with at least 10 GB of free RAM and runs up to four Codex lanes by default.
+Append one row per job in the form `<issue> <run> <model> [fast] [ab]`. Use `fast` only for a blocking job under
+RULEBOOK 2.7a. Use `ab` for work that needs lane A or B. The issue body supplies the effort (low, medium, high or xhigh)
+and the current-job brief. The queue run number does not have to match the brief heading. If a run number already has
+a STARTED entry, the dispatcher logs one REFUSED receipt for that row. Append a new run number. Do not rearrange old rows.
+
+The waiter accepts `-Issue <n> -AfterRun <r>`, `-Branch <branch> -EarlierTip <sha> [-RequireChecks]`, or `-GpuIdle`,
+each with `-Line "<queue row>"`. It appends the row only after the gate passes. The GPU waiter marks the row `ab`
+so a later change in lane availability cannot send that job to a code-only lane. Wait verdicts are in
+`board\queue_wait_1202.txt`.
 
 A and B still write logs to their board folders and take the existing lane lock there. Their agent works in the leased
 slot, which is held through local checks and publishing. A confirmed push is recorded in the local mirror before release.
@@ -306,7 +318,20 @@ waits logs once and checks again every 60 seconds.
 Refresh each Codex lane's tools before the next job. The launcher refuses to
 claim an issue if the lane's `runner_hashes.txt` is missing, incomplete or no
 longer matches. Lane refresh writes the manifest. The separate tools_live
-watchdog check still applies.
+watchdog check still applies. A refresh that holds the lane lock clears a stale running status as soon as process
+inventory confirms nothing names that job. It keeps the GitHub claim receipt for the next runner to reconcile.
+
+After a failure the runner saves changed work under `issue-<n>\failed-run-<run-id>`. It includes
+`failed_run.patch` against the recorded base, a separate staged patch and a bundle when there are local commits.
+The runner verifies that the binary patch reproduces the saved worktree before cleaning it. Ignored files are left
+alone. The dispatcher can recover a crashed wrapper using the same checkout and issue locks and the run's checkout
+receipt. A delivery commit that already passed the normal commit guard can be retried on its Codex branch as a rescue.
+This is a non-force push and does not report the job as passed or release a chain. If the backup cannot be verified,
+the checkout is kept and the queue says why. Checkpoints for interrupted agents still use the existing `-partial` branch.
+
+A rerun starts from the earlier delivery tip. It checks for a conflict with main without changing that tip.
+A clean merge with main is left to hosted checks. Only a conflict starts a main merge for the worker to resolve.
+A separate non-main Base still follows the usual dependency merge rules.
 
 Low space triggers `--low-space` from the runner, and enabled job tails trigger `--after-job`. They share one run per hour.
 Helper jobs enable their after-job trigger with Ryan's approval via `OPUS_JOB_JANITOR=1`. An admitted after-job run logs
@@ -333,10 +358,23 @@ The janitor can preview eligible Neon worktrees while T3 Code is open. Live work
 
 ## What the Board checks
 
+**Single prepare (issue 2805).** Refresh a lane and its watchdog together with `lane_tools_refresh.ps1 -Build <lane> -WithToolsLive`.
+The main watcher does the same for `build` and passes the checked watchdog version to the job wrapper. For live proof, use
+the refresh log and the lane's `result.txt`. A clean run logs `prepare mirror lock acquired`, `prepare exact-ref fetch 1/3`
+and `prepare checkout ready` once each. `prepare.json` names the run, fetched refs, starting commit and watchdog version.
+Transport failures can retry. GitHub confirmation still checks the exact published commit and diff.
+
 Only that the bat calls the head (`init`, `checkout`, `ships` when it needs hulls, `tail`) and runs every Godot start
 through `"%JW%" run`. The head and `contrib/opus/tools/opus_job_head_tests.js` hold the rest.
 
 Workhorse arms and Codex lanes send empty or checkout-local `LOCALAPPDATA` and `PSModuleAnalysisCachePath` to per-run TEMP before the probe and append `/Microsoft/` once to each clone's `.git/info/exclude` (issue 1945).
+
+Godot tests and jobs use private profiles. Use `tmo.bat` for an ad hoc Godot launch. The Codex sandbox receives the
+run's private APPDATA explicitly, the watchdog isolates Godot children, and the shard runner and standalone standing
+checks also put the engine log in scratch. The player launch keeps the real profile. A shared log change is a lane
+failure only when new Godot command evidence names that checkout or run scratch. Common `res://` paths and unrelated
+rotations do not prove ownership. The guard reports unattributed shared changes without blaming a lane or modifying
+Ryan's files.
 
 ### Runner checks (issue 2731)
 

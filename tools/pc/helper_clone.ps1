@@ -5,7 +5,7 @@
 # Run mode:
 #   - Holds a lease on <job folder>\.voidsworn-run-active for the whole run, the job steps included, so a second run (or
 #     a release, or the janitor) cannot switch or clear this checkout while it is in use (Artoo on PR 1275).
-#   - Refreshes the shared repo-mirror.git under the same lock as runner_common.ps1 and ship_job.bat.
+#   - Refreshes only main and the job branch under the same lock as runner_common.ps1 and ship_job.bat.
 #   - Makes <job folder>\repo once with `git clone --local` (Git objects are hardlinked from the mirror, near zero bytes),
 #     then reuses it on later runs: fetch the branch and switch to it. A clone with local changes or local-only commits
 #     is never reset; the run stops and says so.
@@ -203,18 +203,29 @@ try {
   if (Test-Path -LiteralPath $attemptResult) { [IO.File]::Delete($attemptResult) }
   [IO.File]::WriteAllText((Join-Path $job 'attempt.txt'), "$attempt`n")
   Write-Output "attempt $attempt"
-  Update-SharedMirror $mirror $source $job
   $fresh = -not (Test-Path -LiteralPath (Join-Path $repo '.git'))
-  if ($fresh) {
-    $lock = Open-MirrorWriterLock $mirror $job 'git clone --local --no-checkout' 1800
-    try {
+  $lock = Open-MirrorWriterLock $mirror $job 'prepare helper checkout' 1800
+  try {
+    Write-Output 'prepare mirror lock acquired'
+    $refs = @('main', $Branch) | Select-Object -Unique
+    $prepared = Receive-JobMirror $mirror $source $refs $refs 1
+    if ($fresh) {
       Write-Output "local clone $repo (objects shared with the mirror)"
-      Run-Git -c core.autocrlf=false clone --local -q --no-checkout $mirror $repo | Out-Null
-    } finally { $lock.Dispose() }
-  }
-  # Fetching INTO this job checkout is a mirror read, even if unshallowing takes a while.
-  $depth = @(); if ((Run-Git -C $repo rev-parse --is-shallow-repository) -eq 'true') { $depth = @('--unshallow') }
-  Run-Git -C $repo fetch -q --no-tags --no-auto-maintenance @depth $mirror "+refs/heads/${Branch}:refs/remotes/origin/$Branch" | Out-Null
+      Run-Git -c core.autocrlf=false clone --local -q --no-checkout --single-branch --branch main --no-tags $mirror $repo | Out-Null
+    }
+    $tip = $prepared.tips[$Branch]
+    if ((Run-Git -C $repo rev-parse --is-shallow-repository) -eq 'true') {
+      # A legacy shallow clone must fill its ancestry even when the tip object is already present.
+      Run-Git -C $repo fetch -q --no-tags --no-auto-maintenance --no-prune --refmap= --unshallow $mirror $tip $prepared.tips['main'] | Out-Null
+    } else {
+      $old = (Get-PCGitOutput $gitExe @('-C',$repo,'rev-parse','--verify','HEAD')).Stdout
+      $known = @(foreach ($id in $old) {
+        if ((Get-PCGitOutput $gitExe @('--git-dir',$mirror,'cat-file','-e',"${id}^{commit}")).Code -eq 0) { $id }
+      })
+      Copy-PreparedGitObjects $mirror (Join-Path $repo '.git') @($tip, $prepared.tips['main']) $known
+    }
+    foreach ($name in $refs) { Run-Git -C $repo update-ref "refs/remotes/origin/$name" $prepared.tips[$name] | Out-Null }
+  } finally { $lock.Dispose() }
   # Never reset someone's work: stop if the clone has tracked edits, staged changes or commits not on any mirror branch.
   if (-not $fresh) {
     $dirty = @(Run-Git -C $repo status --porcelain --untracked-files=no)

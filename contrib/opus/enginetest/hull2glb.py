@@ -20,7 +20,7 @@ n = len(pos)
 ax = np.abs(nor); uv0 = np.zeros((n, 2), np.float32); k = 3.2
 m1 = (ax[:, 1] >= ax[:, 0]) & (ax[:, 1] >= ax[:, 2]); m2 = ~m1 & (ax[:, 0] >= ax[:, 2]); m3 = ~m1 & ~m2
 uv0[m1] = pos[m1][:, [0, 2]] * k; uv0[m2] = pos[m2][:, [2, 1]] * k; uv0[m3] = pos[m3][:, [0, 1]] * k
-HULL = dict(voidsworn='#4a4440', hegemony='#c4ccd5', corsair='#6a2c22', chorus='#57364c', ithar='#e4ebe7', deathless='#2c3431')
+HULL = dict(voidsworn='#4a4440', hegemony='#c4ccd5', corsair='#6a2c22', chorus='#574a38', ithar='#e4ebe7', deathless='#2c3431')
 MET = dict(voidsworn=.3, hegemony=.4, corsair=.35, chorus=.05, ithar=.25, deathless=.55)
 RGH = dict(voidsworn=.55, hegemony=.48, corsair=.62, chorus=.38, ithar=.42, deathless=.5)
 def lin(c): c = c / 255.; return float(c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4)

@@ -158,7 +158,8 @@ const look = fs.readFileSync(LOOK, 'utf8');
 const common = fs.readFileSync(path.join(ROOT, 'tools/pc/runner_common.ps1'), 'utf8');
 const pins = common.slice(common.indexOf("elseif ($mode -eq 'ship-slot-pins')"), common.indexOf("elseif ($mode -eq 'ship-slot-cache')"));
 assert.match(pins, /\$mirror = Repo-Mirror\b[\s\S]*Update-SharedMirror \$mirror \$source \$args\[2\] 3 -ReportWait -Branches \$branches -Required \$branches/);
-assert.match(pins, /@\('ship_pin\.txt',\$args\[2\]\), @\('paint_pin\.txt',\$args\[3\]\)[\s\S]*refs\/heads\/\$\(\$pair\[1\]\)\^\{commit\}/);
+assert.match(pins, /@\('ship_pin\.txt',\$args\[2\]\), @\('paint_pin\.txt',\$args\[3\]\)[\s\S]*\$pin = \$pins\[\$pair\[1\]\]/);
+assert(!text.includes('refs/heads/*') && !text.includes('refs/tags/*'), 'the ship job does not fetch unrelated refs');
 assert(matchInOrder(main, 'set "OJ_SLOTS=1"', 'set "OJ_SLOT_KIND=gpu"', 'ship-slot-pins ', 'slot "%SHIP_SLOT%" ship ',
   'set /p C=<"%SHIP_SLOT%\\slot_repo.txt"', '"%O%\\slot_checkout.txt"'), 'the ship job reads and receipts the exact GPU slot checkout');
 function matchInOrder(source, ...needles) {

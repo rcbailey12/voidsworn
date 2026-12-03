@@ -328,11 +328,14 @@ def picture_targets(body):
 
 def check_body(repo, body, staged=False, tracked=True):
     """Require linked pictures AND sidecars in the PR tree. Never follow PC links."""
+    return check_picture_targets(repo, picture_targets(body), staged, tracked)
+
+
+def check_picture_targets(repo, targets, staged=False, tracked=True):
     repo = Path(repo).resolve()
     errors = []
     # Links inside code fences still reach the published PR and must be checked.
-    targets = picture_targets(body)
-    for target in set(targets):
+    for target in targets:
         target = unquote(target.strip('<>'))
         suffix = Path(urlsplit(target.replace('\\', '/')).path).suffix.lower()
         if suffix not in EXTENSIONS:
@@ -358,7 +361,7 @@ def check_body(repo, body, staged=False, tracked=True):
             errors.append('review picture refused: ' + name + ': ' + str(exc))
     if errors:
         raise ValueError('\n'.join(errors))
-    return len(set(targets))
+    return len(targets)
 
 
 def publish_report(repo, out, destination):
@@ -432,7 +435,7 @@ def main():
     verify_media = sub.add_parser('verify')
     verify_media.add_argument('paths', nargs='+')
     check = sub.add_parser('check-body')
-    check.add_argument('body')
+    check.add_argument('body', nargs='+')
     check.add_argument('--repo', default=str(ROOT))
     check.add_argument('--staged', action='store_true')
     publish = sub.add_parser('publish-report')
@@ -452,7 +455,8 @@ def main():
             for path in args.paths:
                 verify(path)
         elif args.command == 'check-body':
-            check_body(args.repo, Path(args.body).read_text(encoding='utf-8-sig'), args.staged)
+            targets = set().union(*(picture_targets(Path(body).read_text(encoding='utf-8-sig')) for body in args.body))
+            check_picture_targets(args.repo, targets, args.staged)
         else:
             publish_report(args.repo, args.out, args.destination)
         print('PASS picture provenance ' + args.command)

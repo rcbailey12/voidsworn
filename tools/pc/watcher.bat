@@ -95,21 +95,34 @@ set "GPU_BATCH=1"
 echo [%date% %time%] queue: %J% started
 goto loop
 :refresh_tools
-rem (1194) Between jobs, refresh the main queue's build\tools and the canonical tools_live copy that every tmo.bat uses.
+rem Prepare build tools and the canonical watchdog from the same main snapshot in one refresh.
 rem A busy or failed refresh keeps the copies it has; the log says why. Nothing here deletes a job's work.
 set "RF=%~dp0lane_tools_refresh.ps1"
 set "TLV="
 if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
-if defined TLV if exist "tools_live\%TLV%\pc\lane_tools_refresh.ps1" set "RF=%~dp0tools_live\%TLV%\pc\lane_tools_refresh.ps1"
-if exist "%RF%" powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build tools_live >> "queue\logs\tools_refresh.txt" 2>&1
-rem The version may have changed. Use the newly installed refresh script for build.
-set "TLV="
-if exist "tools_live\current.txt" set /p TLV=<"tools_live\current.txt"
-if defined TLV if exist "tools_live\%TLV%\pc\lane_tools_refresh.ps1" set "RF=%~dp0tools_live\%TLV%\pc\lane_tools_refresh.ps1"
+if defined TLV if exist "tools_live\%TLV%\pc\lane_tools_refresh.ps1" (
+  findstr /l /c:"WithToolsLive" "tools_live\%TLV%\pc\lane_tools_refresh.ps1" >nul 2>&1
+  if not errorlevel 1 set "RF=%~dp0tools_live\%TLV%\pc\lane_tools_refresh.ps1"
+  if not exist "%~dp0lane_tools_refresh.ps1" set "RF=%~dp0tools_live\%TLV%\pc\lane_tools_refresh.ps1"
+)
+set "PC_PREPARED_TOOLS_VERSION="
+set "PC_QUEUE_TOOLS_PREPARED="
+set "PREP_TOOLS_FILE=%~dp0queue\prepare-tools.txt"
+type nul > "%PREP_TOOLS_FILE%"
 if exist "%RF%" (
-  powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build build >> "queue\logs\tools_refresh.txt" 2>&1
+  echo [%date% %time%] prepare tools refresh >> "queue\logs\tools_refresh.txt"
+  findstr /l /c:"WithToolsLive" "%RF%" >nul 2>&1
+  if errorlevel 1 (
+    rem Old helpers cannot prepare both copies at once. Refresh the watchdog first during the transition.
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build tools_live >> "queue\logs\tools_refresh.txt" 2>&1
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build build >> "queue\logs\tools_refresh.txt" 2>&1
+  ) else (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%RF%" -Build build -WithToolsLive -PreparedToolsFile "%PREP_TOOLS_FILE%" >> "queue\logs\tools_refresh.txt" 2>&1
+  )
   if errorlevel 2 exit /b 1
 )
+set /p PC_PREPARED_TOOLS_VERSION=<"%PREP_TOOLS_FILE%"
+set "PC_QUEUE_TOOLS_PREPARED=1"
 if not exist "build\tools\pc\tmo.bat" exit /b 1
 exit /b 0
 :claim_job
@@ -126,6 +139,7 @@ if not defined TOOLS_COMMIT set "TOOLS_COMMIT=unknown"
 if not defined TLV set "TLV=unknown"
 setlocal EnableDelayedExpansion
 >> "queue\logs\!J!.log" echo [%date% %time%] started, build tools=!TOOLS_COMMIT! tools_live=!TLV!
+if defined PC_PREPARED_TOOLS_VERSION >> "queue\logs\!J!.log" echo prepare tools refresh: build and tools_live; verified version=!PC_PREPARED_TOOLS_VERSION!
 endlocal
 set "JX=1"
 pushd build || goto file_result

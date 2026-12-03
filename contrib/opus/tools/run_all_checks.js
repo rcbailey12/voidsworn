@@ -177,8 +177,8 @@ function buildChecks() {
     'runner_job_tests.js': 900,
   };
   fs.readdirSync(__dirname).filter(f => f.endsWith('_tests.js') || f === 'campaign_start_test.js').sort().forEach(f => {
-    // #2731: origin/main is pinned before the standing checks.
-    if (f === 'memory_lint_tests.js' && process.env.GITHUB_ACTIONS === 'true' && process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF !== 'refs/heads/main') {
+    // #2731: the old workflow pins origin/main. With a plan, only its --skip-rows decides what to skip.
+    if (f === 'memory_lint_tests.js' && !process.env.CI_PLAN_MAIN && process.env.GITHUB_ACTIONS === 'true' && process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF !== 'refs/heads/main') {
       const { BOOKKEEPING_INPUTS } = require('../../../tools/ci/select_checks');
       if (spawnSync('git', ['diff', '--quiet', '--no-ext-diff', 'origin/main', 'HEAD', '--', ...BOOKKEEPING_INPUTS], { cwd: ROOT }).status === 0) return;
     }
