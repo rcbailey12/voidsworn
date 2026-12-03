@@ -217,6 +217,8 @@ never deletes an upstream branch.
 
 ### Codex lanes
 
+The Remote Control session runs `tools\pc\stop_run.bat <issue> <run>` only on Ryan's typed stop in the Board thread.
+
 The Board's Dec 2 dispatcher and waiters are in `tools/pc/queue_1202.ps1` and `tools/pc/queue_wait_1202.ps1`.
 When switching to the repo copy, stop the old Board dispatcher first. Start the new one from the verified tools_live version.
 It still reads `board\queue_1202.txt` and writes `board\lane_dispatch_1201.txt` under `Downloads\voidsworn_test`.

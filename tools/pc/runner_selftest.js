@@ -176,6 +176,7 @@ if (smokeRange !== null) {
     [sharedFixture || launcher || has('run_timeout.ps1', 'tmo.bat'), testSmokePreflight],
     [sharedFixture || launcher || has('run_timeout.ps1', 'tmo.bat'), testSandboxHandoff],
     [sharedFixture || launcher || has('chain_issue.bat'), testChainRelease],
+    [has('stop_run.ps1', 'stop_run.bat', 'runner_common.ps1', 'queue_1202.ps1', 'run_timeout.ps1'), testStopRun],
   ].filter(([selected]) => selected).map(([, check]) => check);
   if (changed.includes('godot/rules/tools/table_layout.js')) testTableLayout();
 } else testTableLayout();
@@ -2789,6 +2790,143 @@ async function testRunnerStartChecks() {
   assert(hashWarn.result.includes('WARNING: these runner files differ'), hashWarn.result);
   pass('a run whose tools folder drifts from the Board hashes still starts and warns');
 }
+function testStopRun() {
+  exerciseStopRun(false);
+  exerciseStopRun(true);
+}
+function exerciseStopRun(warm) {
+  const profile = path.join(root, warm ? 'stop-warm' : 'stop-cold');
+  const pc = path.join(profile, 'Downloads', 'voidsworn_test');
+  const board = path.join(pc, 'board');
+  const laneRepo = path.join(board, 'repo');
+  const slot = path.join(pc, 'slots', 'slot_gpu_1');
+  const repo = warm ? path.join(slot, 'repo') : laneRepo;
+  const out = path.join(board, 'issue-2870');
+  const runs = path.join(board, 'lane_dispatch_1201.txt');
+  const db = path.join(board, 'gh.json');
+  const trace = path.join(board, 'trace.jsonl');
+  const lock = path.join(board, 'issue-2870.lock');
+  const branch = 'codex/issue-2870';
+  const id = 'a'.repeat(32);
+  const comment = { id: 41, user: { login: 'fixture-runner' },
+    body: `<!-- voidsworn-runner-status branch=${branch} -->\nRunner status: running\n- Run: ${id}\n- Finished (UTC): \n- Result: running` };
+  write(db, JSON.stringify(gh.database(2870, '', { running: true, comments: [comment] })));
+  write(lock + '.claim.json', JSON.stringify({ run: id, comment: 41, branch }));
+  if (warm) {
+    const attempt = path.join(out, 'slot-' + 'b'.repeat(32));
+    write(path.join(slot, '.slot-lease'), '');
+    write(path.join(slot, 'owner.txt'), `attempt ${attempt}\r\ntoken ${'c'.repeat(32)}\r\n`);
+    write(path.join(attempt, 'slot_repo.txt'), repo + '\n');
+    write(path.join(out, 'prepare.json'), JSON.stringify({ run: id, branch, repo }));
+  } else write(path.join(out, 'run_checkout.txt'), id);
+  write(path.join(repo, 'tracked.txt'), 'base\n');
+  const git = (...args) => {
+    const result = run('git.exe', ['-C', repo, '-c', 'commit.gpgsign=false', ...args]);
+    assert.equal(result.code, 0, result.text);
+  };
+  git('init', '-qb', branch); git('add', '.');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'base');
+  write(path.join(repo, 'tracked.txt'), 'staged\n');
+  git('add', 'tracked.txt');
+  write(path.join(repo, 'tracked.txt'), 'unstaged\n');
+  fs.writeFileSync(path.join(repo, 'new.bin'), Buffer.from([0, 255, 7]));
+  const fixtureRunner = path.join(pc, 'build_b', 'tools', 'pc', 'codex_issue.ps1');
+  const lit = s => "'" + s.replaceAll("'", "''") + "'";
+  write(fixtureRunner, `
+$ErrorActionPreference = 'Stop'
+$lock = [IO.File]::Open(${lit(lock)}, 'OpenOrCreate', 'ReadWrite', [IO.FileShare]::Inheritable)
+$lane = [IO.File]::Open(${lit(laneRepo + '.checkout.lock')}, 'OpenOrCreate', 'ReadWrite', [IO.FileShare]::Inheritable)
+$child = Start-Process powershell.exe -ArgumentList '-NoProfile -Command Start-Sleep -Seconds 90' -WindowStyle Hidden -PassThru
+$state = @{
+  status = 'running'; branch = '${branch}'; run = '${id}'; started = [DateTime]::UtcNow.ToString('o')
+  reason = ''; finished = ''; github = @{
+    issue = 2870; seat = 'codex'; folder = ${lit(laneRepo)}; claimed = $true; author = 'fixture-runner'; comment = 41
+  }
+}
+[IO.File]::WriteAllText(${lit(path.join(out, 'status.json'))}, ($state | ConvertTo-Json -Depth 4))
+[IO.File]::WriteAllText(${lit(path.join(out, 'child.txt'))}, [string]$child.Id)
+try { $child.WaitForExit() } finally { $lane.Dispose(); $lock.Dispose() }
+`);
+  const wrapper = path.join(pc, 'CODEX_SOL_2870Q_12.bat');
+  write(wrapper, `@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "${fixtureRunner}" run "2870" "${laneRepo}"\r\nexit /b %ERRORLEVEL%\r\n`);
+  const exercise = path.join(root, 'stop-exercise.ps1');
+  write(exercise, `
+$ErrorActionPreference = 'Stop'
+$wrapper = ${lit(wrapper)}
+$stop = ${lit(path.join(here, 'stop_run.bat'))}
+$events = ${lit(runs)}
+$childFile = ${lit(path.join(out, 'child.txt'))}
+$trace = ${lit(trace)}
+$other = Start-Process powershell.exe -ArgumentList '-NoProfile -Command Start-Sleep -Seconds 90' -WindowStyle Hidden -PassThru
+$target = $null
+function Invoke-StopFixture($number) {
+  $old = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try { $lines = @(& $stop 2870 $number 2>&1) } finally { $ErrorActionPreference = $old }
+  return @{ code = $LASTEXITCODE; text = $lines -join [Environment]::NewLine }
+}
+try {
+  $target = Start-Process -FilePath $env:COMSPEC -ArgumentList ("/d /s /c " + [char]34 + [char]34 + $wrapper + [char]34 + [char]34) -WindowStyle Hidden -PassThru
+  $deadline = [DateTime]::UtcNow.AddSeconds(15)
+  do {
+    if ($target.HasExited -or [DateTime]::UtcNow -ge $deadline) { throw 'Fixture runner did not signal ready' }
+    Start-Sleep -Milliseconds 100
+  } until (Test-Path -LiteralPath $childFile)
+  $child = Get-Process -Id ([int](Get-Content -LiteralPath $childFile))
+  $row = "$([DateTime]::UtcNow.ToString('s'))Z STARTED 2870 r12 on lane A (build_b, board\\repo), model gpt-6.2-sol, fast False, log fixture.txt, PID $($target.Id) [q1202 row 1 gpt-6.2-sol normal any]"
+  [IO.File]::WriteAllLines($events, [string[]]@($row))
+  $result = Invoke-StopFixture 11
+  if ($result.code -eq 0 -or $result.text -notmatch 'No matching live run' -or $target.HasExited -or (Test-Path -LiteralPath $trace) -or
+      [IO.File]::ReadAllText($events).Trim() -cne $row) { throw "No-match refusal changed state: $($result.text)" }
+  'No match refused'
+  [IO.File]::WriteAllLines($events, [string[]]@($row, $row))
+  $result = Invoke-StopFixture 12
+  if ($result.code -eq 0 -or $result.text -notmatch 'Ambiguous live run' -or $target.HasExited -or (Test-Path -LiteralPath $trace) -or
+      [IO.File]::ReadAllLines($events).Length -ne 2) { throw "Ambiguous refusal changed state: $($result.text)" }
+  'Ambiguous match refused'
+  [IO.File]::WriteAllLines($events, [string[]]@($row))
+  $result = Invoke-StopFixture 12
+  if ($result.code -ne 0 -or -not $target.HasExited -or -not $child.HasExited -or $other.HasExited) {
+    throw "Expected only the target tree to stop: $($result.text)"
+  }
+  $result.text
+  $after = [IO.File]::ReadAllText($events)
+  $result = Invoke-StopFixture 12
+  if ($result.code -eq 0 -or $result.text -notmatch 'No matching live run' -or [IO.File]::ReadAllText($events) -cne $after) {
+    throw "Exited dispatch was not refused: $($result.text)"
+  }
+} finally {
+  if ($target -and -not $target.HasExited) { & taskkill.exe /PID $target.Id /T /F | Out-Null }
+  if (-not $other.HasExited) { $other.Kill(); $other.WaitForExit() }
+}
+`);
+  const result = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', exercise], {
+    USERPROFILE: profile, PC_RUNNER_TEST: '1', PC_TEST_GH: gh.fake, PC_TEST_GH_DB: db, PC_TEST_GH_TRACE: trace,
+    PC_TEST_GH_FAIL: '', PC_TEST_TASKKILL: '', PC_TEST_FAIL_KILL: '', PC_TEST_GIT: '',
+  });
+  assert.equal(result.code, 0, result.text);
+  assert.match(result.text, /No match refused/);
+  if (!warm) pass('stop_run refuses a different run number without touching processes, board log or GitHub');
+  assert.match(result.text, /Ambiguous match refused/);
+  if (!warm) pass('stop_run refuses ambiguous live dispatch receipts without changing anything');
+  const saved = fs.readdirSync(board).filter(name => name.startsWith('saved_2870r12_stopped_'));
+  assert.equal(saved.length, 1);
+  assert.match(read(path.join(board, saved[0], 'staged.patch')), /\+staged/);
+  const patch = read(path.join(board, saved[0], 'uncommitted.patch'));
+  assert.match(patch, /\+unstaged/);
+  assert.match(patch, /new\.bin[\s\S]*GIT binary patch/);
+  assert.equal(read(path.join(repo, 'tracked.txt')), 'unstaged\n');
+  assert.deepEqual(fs.readFileSync(path.join(repo, 'new.bin')), Buffer.from([0, 255, 7]));
+  assert.equal(run('git.exe', ['-C', repo, 'show', ':tracked.txt']).text.trim(), 'staged');
+  assert.match(read(runs), /STOPPED 2870 r12 on lane A, exited PIDs \d+(?:,\d+){2,}/);
+  const after = JSON.parse(read(db));
+  assert.equal(after.running, false);
+  assert.match(after.comments[0].body, /Runner status: stopped by Ryan/);
+  assert.match(after.comments[0].body, /Finished \(UTC\): \d{4}-\d\d-\d\dT/);
+  assert.deepEqual(read(trace).trim().split(/\r?\n/).map(line => JSON.parse(line).method), ['GET', 'GET', 'PATCH', 'DELETE']);
+  assert.equal(JSON.parse(read(path.join(out, 'status.json'))).status, 'stopped');
+  pass(`stop_run stops only the selected tree, keeps the ${warm ? 'warm-slot' : 'lane'} checkout, saves both patches and records the stop locally and via REST`);
+}
 (async () => { try {
   if (smokeCases) {
     console.log('Runner selftest smoke cases: ' + smokeCases.map(check => check.name).join(', '));
@@ -2801,6 +2939,7 @@ async function testRunnerStartChecks() {
     shell = await require('./runner_selftest_shell')(root, 1, [here]);
     await testSandboxHandoff(); shell.assertHealthy(); return;
   }
+  if (process.argv.includes('--stop-run')) { testStopRun(); return; }
   if (process.argv.includes('--issue-2844')) {
     shell = await require('./runner_selftest_shell')(root, concurrency, [here, tools, smokeTools, deliveryTools]);
     await parallel([testSmokeDryRun, testFailureReports], check => check());
@@ -2834,6 +2973,7 @@ async function testRunnerStartChecks() {
   const queueTest = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(here, 'runner_queue_recovery_selftest.ps1')]);
   assert.equal(queueTest.code, 0, queueTest.text);
   console.log(queueTest.text.trim());
+  testStopRun();
   if (process.argv.includes('--issue-2721')) { await testProfileGuard(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2458')) { await testProfileGuard(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2731')) { await testProfileGuard(); await testSmokeDryRun(); await testChainRelease(); shell.assertHealthy(); return; }
