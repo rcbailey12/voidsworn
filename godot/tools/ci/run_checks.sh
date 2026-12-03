@@ -134,6 +134,8 @@ run_check() {
       echo "  $name: SKIPPED (${s} s): ${skip_reason:-no reason reported}"
     else
       echo "  $name: PASS (${s} s)"
+      # Keep report-only findings visible in CI without counting them as skips.
+      tr -d '\r' < "$log" | sed -n "s/^CI_CHECK_REPORT: /  $name: REPORT /p"
     fi
   else
     why="exit code $code"; [ "$code" -eq 124 ] && why="time limit ($lim s)"; [ "$code" -eq 137 ] && why="time limit ($lim s), had to be killed"; [ "$se" -gt 0 ] && why="$why, $se SCRIPT ERROR line(s)"

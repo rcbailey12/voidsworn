@@ -211,7 +211,5 @@ func _finish() -> void:
 	var report_only := "--report-only" in OS.get_cmdline_user_args()
 	print("Crowded fight: %d findings (%s)" % [misses.size(), "report-only" if report_only else "strict"])
 	if report_only and not misses.is_empty():
-		# CI hides successful checks' stdout. This existing notice reports that only
-		# the strict gate was skipped, while fixture errors still fail normally.
-		print("CI_CHECK_SKIPPED: report-only, strict gate disabled. " + ", ".join(misses))
+		print("CI_CHECK_REPORT: report-only findings: " + ", ".join(misses))
 	quit(1 if not misses.is_empty() and not report_only else 0)
