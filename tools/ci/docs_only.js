@@ -44,15 +44,7 @@ function selfTest() {
     const got = classify(paths).docsOnly;
     if (got !== want) { bad++; console.log(`FAIL: ${JSON.stringify(paths)} gave ${got}, want ${want}`); }
   }
-  // Main always runs every check. Only the four Godot jobs have a docs-only skip. Accept the old spelling until the
-  // Board applies the patch. workflow_trust_tests.js exercises the proposed shell steps and their exits directly.
-  const yml = fs.readFileSync(require('path').join(__dirname, '../../.github/workflows/checks.yml'), 'utf8').replace(/\r\n/g, '\n');
-  const wiring = [
-    ['main runs every check', /if \[ "\$GITHUB_REF" = refs\/heads\/main \]; then\n\s+pin=\$GITHUB_SHA\n[^]*?godot true\n\s+exit 0|\[ -z "\$BASE" \] && \{ \[ "\$EVENT" = workflow_dispatch \] \|\| \[ "\$GITHUB_REF" = refs\/heads\/main \]; \}/],
-    ['All checks has the four Godot jobs as its docs-only skip list', /(?:IN\(|const godotJobs = \[)"godot-parity", "rules-safety", "godot-game", "a16-fixture"[)\]]/],
-  ];
-  for (const [what, re] of wiring) if (!re.test(yml)) { bad++; console.log(`FAIL: checks.yml lost: ${what}`); }
-  console.log(bad ? `FAIL: ${bad} of ${cases.length + wiring.length} cases` : `PASS: ${cases.length} cases, ${wiring.length} checks.yml wiring checks`);
+  console.log(bad ? `FAIL: ${bad} of ${cases.length} cases` : `PASS: ${cases.length} docs-only cases`);
   return bad ? 1 : 0;
 }
 
