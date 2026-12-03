@@ -1,4 +1,6 @@
 extends RefCounted
+
+const PILOT := preload("res://fx/layers/pilot.gd")
 # Issue 2419, layer-split effects experiment: the DEBRIS layer (thrown matter: hull fragments, plates, chips and shards).
 # Loaded only when VS_LAYER_SPLIT includes "debris" (fx/fx_layers.gd); with the switch off nothing here runs.
 #
@@ -196,6 +198,9 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 # graded cloud of pooled fragments painted from the hull at the bite. p is just outside the bite, out_w its outward.
 static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3, big: bool) -> void:
 	var L: float = s.hull.L
+	var key := PILOT.death_key(s)
+	if not key.is_empty() and PILOT.fracture(fx, key, s.xf(), L, inherited):
+		return
 	if fx.death_story:
 		D._spawn_ship_debris(fx, s, p, inherited, 6 if big else 4, L * 0.012, D.STORY_DEBRIS_DAMP)
 		D._spawn_ship_debris(fx, s, p, inherited, 2, L * 0.03, D.STORY_DEBRIS_DAMP)

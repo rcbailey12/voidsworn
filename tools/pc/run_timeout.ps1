@@ -43,6 +43,22 @@ function Test-RunProgress($Before, $After) {
   }
   return $false
 }
+function Get-StepOutputStamp($Path) {
+  # Record nonempty files, not the directory timestamp. Stale evidence stays on disk but cannot pass.
+  $stamp = @{}
+  $todo = New-Object 'System.Collections.Generic.Stack[string]'
+  $todo.Push($Path)
+  while ($todo.Count) {
+    $item = Get-Item -LiteralPath $todo.Pop() -Force -ErrorAction SilentlyContinue
+    if (-not $item -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+    if ($item.PSIsContainer) {
+      foreach ($child in (Get-ChildItem -LiteralPath $item.FullName -Force)) { $todo.Push($child.FullName) }
+    } elseif ($item.Length -gt 0) {
+      $stamp[$item.FullName] = "$($item.LastWriteTimeUtc.Ticks):$($item.Length)"
+    }
+  }
+  return $stamp
+}
 function Save-RunResume($Repo, $Out, $Logs, $Reason, $Base) {
   $utf8 = New-Object Text.UTF8Encoding($false)
   $changed = @(& git.exe --no-optional-locks -C $Repo -c core.quotepath=off diff --name-only $Base -- 2>$null)
@@ -126,7 +142,8 @@ public sealed class RunnerStep : IDisposable {
     public ulong readOps, writeOps, otherOps, readBytes, writeBytes, otherBytes;
     public UIntPtr processMemory, jobMemory, peakProcessMemory, peakJobMemory;
   }
-  [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateJobObject(IntPtr security, IntPtr name);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateJobObject(IntPtr security, string name);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr OpenJobObject(uint access, bool inherit, string name);
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int kind, ref JobLimits limits, int size);
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr size);
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attribute, IntPtr value, IntPtr size, IntPtr previous, IntPtr returned);
@@ -152,16 +169,21 @@ public sealed class RunnerStep : IDisposable {
   }
 
   IntPtr job;
+  readonly bool killOnClose;
   ProcessInfo child;
   public int Pid { get { return child.pid; } }
   void SetJobLimits(uint flags) {
     var limits = new JobLimits { flags = flags };
     if (!SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(typeof(JobLimits)))) throw new Win32Exception();
   }
-  public RunnerStep(string command, string cwd, string output, string error) {
-    job = CreateJobObject(IntPtr.Zero, IntPtr.Zero);
-    if (job == IntPtr.Zero) throw new Win32Exception();
+  public RunnerStep(string command, string cwd, string output, string error) : this(command, cwd, output, error, null) { }
+  public RunnerStep(string command, string cwd, string output, string error, string name) {
+    killOnClose = !String.IsNullOrEmpty(name);
+    job = CreateJobObject(IntPtr.Zero, name);
+    int createError = Marshal.GetLastWin32Error();
+    if (job == IntPtr.Zero) throw new Win32Exception(createError);
     try {
+      if (killOnClose && createError == 183) throw new InvalidOperationException("Agent job already exists");
       SetJobLimits(0x2000); // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
       IntPtr bytes = IntPtr.Zero;
       InitializeProcThreadAttributeList(IntPtr.Zero, 2, 0, ref bytes);
@@ -195,8 +217,10 @@ public sealed class RunnerStep : IDisposable {
               if (!UpdateProcThreadAttribute(attributes, 0, new IntPtr(0x20002), handles,
                   new IntPtr(count * IntPtr.Size), IntPtr.Zero, IntPtr.Zero)) throw new Win32Exception();
               const uint createSuspended = 0x4, extendedStartupInfo = 0x80000;
+              const uint createNoWindow = 0x08000000;
               if (!CreateProcess(null, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, true,
-                  createSuspended | extendedStartupInfo, IntPtr.Zero, cwd, ref startup, out child)) throw new Win32Exception();
+                  createSuspended | extendedStartupInfo | (killOnClose ? createNoWindow : 0),
+                  IntPtr.Zero, cwd, ref startup, out child)) throw new Win32Exception();
             } finally {
               if (handles != IntPtr.Zero) Marshal.FreeHGlobal(handles);
               if (startup.input != IntPtr.Zero) CloseHandle(startup.input);
@@ -211,7 +235,15 @@ public sealed class RunnerStep : IDisposable {
   }
   public void Resume() {
     if (ResumeThread(child.thread) == uint.MaxValue) throw new Win32Exception();
-    SetJobLimits(0);
+    if (!killOnClose) SetJobLimits(0);
+  }
+  RunnerStep(IntPtr handle) { job = handle; }
+  public static RunnerStep OpenAgentJob(string name) {
+    IntPtr handle = OpenJobObject(0xC, false, name); // JOB_OBJECT_QUERY | JOB_OBJECT_TERMINATE
+    if (handle != IntPtr.Zero) return new RunnerStep(handle);
+    int error = Marshal.GetLastWin32Error();
+    if (error == 2) return null;
+    throw new Win32Exception(error);
   }
   public Usage ReadUsage() {
     Usage usage;
@@ -277,6 +309,8 @@ public sealed class RunnerStepFiles : IDisposable {
 
 public sealed class RunnerStepOutput : IDisposable {
   static readonly Regex joltFatal = new Regex("Jolt Physics job system exceeded", RegexOptions.IgnoreCase);
+  static readonly Regex godotFatal = new Regex(@"^\s*(?:\x1b\[[0-9;]*m)*(?:SCRIPT ERROR|(?:ERROR:\s*)?Parse Error):", RegexOptions.IgnoreCase);
+  readonly bool godotProof;
   readonly Regex extraFatal;
   readonly FileStream source;
   readonly Stream target;
@@ -284,11 +318,13 @@ public sealed class RunnerStepOutput : IDisposable {
   readonly char[] chars = new char[65536];
   readonly Decoder decoder = Encoding.UTF8.GetDecoder();
   readonly StringBuilder line = new StringBuilder();
+  bool lineStart = true;
   public string KnownFatal { get; private set; }
   public bool Pending { get { return source.Position < source.Length; } }
-  public RunnerStepOutput(string path, bool stderr, Regex extraFatal) {
+  public RunnerStepOutput(string path, bool stderr, bool godotProof, Regex extraFatal) {
     source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
     target = stderr ? Console.OpenStandardError() : Console.OpenStandardOutput();
+    this.godotProof = godotProof;
     this.extraFatal = extraFatal;
   }
   public bool Drain(bool scan) {
@@ -302,9 +338,11 @@ public sealed class RunnerStepOutput : IDisposable {
       if (chars[i] == '\n') {
         ScanFatal(line.ToString().Trim());
         line.Clear();
+        lineStart = true;
       } else if (line.Length == 8192) {
         ScanFatal(line.ToString());
         line.Remove(0, 4096);
+        lineStart = false;
         line.Append(chars[i]);
       } else line.Append(chars[i]);
     }
@@ -314,6 +352,7 @@ public sealed class RunnerStepOutput : IDisposable {
   void ScanFatal(string text) {
     if (KnownFatal != null) return;
     var match = joltFatal.Match(text);
+    if (!match.Success && godotProof && lineStart) match = godotFatal.Match(text);
     if (!match.Success && extraFatal != null) match = extraFatal.Match(text);
     if (match.Success) KnownFatal = match.Value;
   }
@@ -492,13 +531,15 @@ function Copy-GodotExportTemplates($Profile, $Templates) {
     Copy-Item -LiteralPath (Join-Path $Templates $name) -Destination $destination
   }
 }
+function Test-GodotExecutable($Target) {
+  if ([IO.Path]::GetFileName($Target) -match '^(Godot|Voidsworn)(.*\.exe)?$') { return $true }
+  # A caller can override the engine path and rename the Windows executable.
+  $app = Get-Command -Name $Target -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  return ($app -and $app.FileVersionInfo.FileDescription -like 'Godot Engine*')
+}
 function New-GodotProfile($Target, $Arguments) {
   # PC_STEP_PROFILE_ANY=1 (the PC daemon, issue 1662): every target gets the throwaway profile, Blender too.
-  if (-not $script:profileAny -and [IO.Path]::GetFileName($Target) -notmatch '^(Godot|Voidsworn)(.*\.exe)?$') {
-    # A caller can override the engine path and rename the Windows executable.
-    $app = Get-Command -Name $Target -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $app -or $app.FileVersionInfo.FileDescription -notlike 'Godot Engine*') { return }
-  }
+  if (-not $script:profileAny -and -not (Test-GodotExecutable $Target)) { return }
   # Warm-cache and capture jobs can supply their own profile. Never accept Ryan's roaming profile for a job.
   $playerAppData = [Environment]::GetFolderPath('ApplicationData')
   if ($playerAppData) {
@@ -662,6 +703,7 @@ function Test-RyanPlaying {
   return $false
 }
 if ($LibraryOnly) { return }
+# godot-proof-settings: 1 (the batch callers check for this before relying on the proof settings)
 # pc-step-settings: 1
 # (the PC daemon checks for the line above before it launches anything: a watchdog without these settings is refused)
 $script:pcStepRec = [ordered]@{ version = 1; exit = $null; reason = ''; started = $false; treeEmpty = $null; gated = ''; profile = ''; profileRemoved = $false }
@@ -688,6 +730,12 @@ if (-not (Test-Path $logDir)) { $logDir = $PSScriptRoot }
 $log = Join-Path $logDir 'timeouts.log'
 if ($env:PC_RUNNER_TEST -eq '1' -and $env:PC_TEST_TIMEOUT_LOG) { $log = $env:PC_TEST_TIMEOUT_LOG }
 $watch = $env:TMO_REPO -and $env:TMO_OUT -and $env:TMO_LOG
+$requireGodotProof = $env:TMO_GODOT_PROOF -ceq '1'
+$expected = @($env:TMO_EXPECT -split ';' | Where-Object { $_ })
+if ($watch -and ($requireGodotProof -or $expected.Count)) {
+  Write-Output 'run_timeout: proof settings need a single step; clear TMO_REPO, TMO_OUT and TMO_LOG'
+  exit 125
+}
 $watchRepo = $env:TMO_REPO; $watchOut = $env:TMO_OUT
 $stall = 30.0
 if ($watch -and $env:STALL_MIN) { $stall = [double]::Parse($env:STALL_MIN, [Globalization.CultureInfo]::InvariantCulture) }
@@ -810,6 +858,7 @@ $env:PC_GPU_WEIGHT = ''
 $env:PC_GPU_SOLO_MAX_S = ''
 $env:TMO_IDLE_S = ''; $env:TMO_STEP = ''; $env:TMO_STEP_OUT = ''
 $env:TMO_FATAL_PATTERN = ''
+$env:TMO_GODOT_PROOF = ''; $env:TMO_EXPECT = ''
 # Child commands may use tmo.bat too. Their own timeout must never overwrite this agent's resume note.
 $env:TMO_REPO = ''; $env:TMO_OUT = ''; $env:TMO_LOG = ''; $env:TMO_ERR_LOG = ''
 $env:TMO_COMPLETE_FILE = ''; $env:TMO_EXIT_GRACE_S = ''
@@ -825,6 +874,7 @@ if (-not $watch) {
       $cwd = (Get-Location).Path
       $target = if (Test-Path -LiteralPath $Exe -PathType Leaf) { (Get-Item -LiteralPath $Exe).FullName }
                 else { (Get-Command -Name $Exe -CommandType Application | Select-Object -First 1 -ErrorAction Stop).Source }
+      $godotProof = $requireGodotProof -or (Test-GodotExecutable $target)
       $command = '"' + $target + '" ' + $argLine
       if ($target -match '\.(bat|cmd)$') { $command = '"' + $env:ComSpec + '" /d /s /c "' + $command + '"' }
       if ($stepOut) { $stepOut = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($stepOut) }
@@ -836,12 +886,14 @@ if (-not $watch) {
       $job = Start-WithGodotProfile $profile { [RunnerStep]::new($command, $cwd, $outPath, $errPath) }
       $p = [Diagnostics.Process]::GetProcessById($job.Pid)
       $null = $p.Handle
-      $stdout = [RunnerStepOutput]::new($outPath, $false, $extraFatal)
-      $stderr = [RunnerStepOutput]::new($errPath, $true, $extraFatal)
+      $stdout = [RunnerStepOutput]::new($outPath, $false, $godotProof, $extraFatal)
+      $stderr = [RunnerStepOutput]::new($errPath, $true, $godotProof, $extraFatal)
       if ($gpuToken) {
         Update-GpuClaim track @($p)
         $retainGpuClaim = $true
       }
+      $beforeOutputs = @{}
+      foreach ($path in $expected) { $beforeOutputs[$path] = Get-StepOutputStamp $path }
       $timer = [Diagnostics.Stopwatch]::StartNew()
       $mayBeRunning = $true
       Set-StepRec started ($true)
@@ -854,33 +906,49 @@ if (-not $watch) {
     $lastProgress = 0.0
     $lastCpu = 0
     $lastFiles = 0
+    $waitForTree = $gpuToken -or $waitTree -or $godotProof -or $expected.Count
     while ($true) {
+      # Observe exit before draining. Once the required writers have exited, even their final stderr bytes are visible.
+      $rootExited = $p.HasExited
+      $usage = $job.ReadUsage()
       $readOut = $stdout.Drain($true)
       $readErr = $stderr.Drain($true)
       $fatal = if ($stdout.KnownFatal) { $stdout.KnownFatal } else { $stderr.KnownFatal }
       $elapsed = $timer.Elapsed.TotalSeconds
-      $usage = $job.ReadUsage()
       $fileCount = $files.Changes
       if ($readOut -or $readErr -or $usage.CpuTime -gt $lastCpu -or $fileCount -ne $lastFiles) {
         $lastProgress = $elapsed
       }
       $lastCpu = $usage.CpuTime
       $lastFiles = $fileCount
-      # Once the root has exited, its final output is visible to the pending check.
-      $rootExited = $p.HasExited
       $pendingOutput = $stdout.Pending -or $stderr.Pending
       if ($fatal) { $reason = "FATAL $fatal"; break }
       if ($soloMax -and $claimTimer.Elapsed.TotalSeconds -ge $soloMax) { $reason = "SOLO CAP after $soloMax s"; break }
-      # PC_STEP_WAIT_TREE=1 (the PC daemon, Astra finding 3): like a GPU step, the step ends only with an empty Job
-      # Object; descendants that outlive the root stay under the idle stop and the ceiling.
-      if ($rootExited -and (-not ($gpuToken -or $waitTree) -or -not $usage.Active) -and -not $pendingOutput) {
+      # Godot console launchers and steps that promise output also wait for their writers, like GPU and daemon steps.
+      if ($rootExited -and (-not $waitForTree -or -not $usage.Active) -and -not $pendingOutput) {
         $finished = $true
         $retainGpuClaim = $false # GPU steps reach this branch only with an empty job.
         $keepSpool = [bool]$usage.Active
         Set-StepRec treeEmpty (-not $keepSpool)
         if ($keepSpool) { Write-Output "run_timeout: background output continues in $spool" }
-        Set-StepRec exit ($p.ExitCode); Set-StepRec reason ('exited')
-        exit $p.ExitCode
+        $code = $p.ExitCode
+        $reason = 'exited'
+        if ($code -eq 0) {
+          foreach ($path in $expected) {
+            $after = Get-StepOutputStamp $path
+            $fresh = $false
+            foreach ($file in $after.Keys) {
+              if ($after[$file] -ne $beforeOutputs[$path][$file]) { $fresh = $true; break }
+            }
+            if (-not $fresh) {
+              $code = 3; $reason = "missing, empty or stale output: $path"
+              Write-Output "run_timeout: $stepName`: $reason"
+              break
+            }
+          }
+        }
+        Set-StepRec exit ($code); Set-StepRec reason ($reason)
+        exit $code
       }
       if ($elapsed -ge $Seconds) { $reason = 'CEILING'; break }
       if ($elapsed - $lastProgress -ge $idleSeconds) {
