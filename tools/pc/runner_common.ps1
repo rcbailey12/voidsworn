@@ -792,7 +792,7 @@ function Wait-PcDiskFloor($pcRoot, $drive, $free, $floor) {
   Log 'disk space recovered; starting the waiting job'
   return $free
 }
-function Prepare-PcDiskBeforeCheckout($pcRoot, $settings) {
+function Wait-PcDiskBeforeCheckout($pcRoot, $settings) {
   $limits = Get-PcDiskSettings $settings
   $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($pcRoot))
   # Leave both locks available to the janitor while the launcher waits. The batch reuses a fresh reading.
@@ -1812,7 +1812,7 @@ function Get-ExactMirrorHeads($mirror, $source, [string[]]$branches, $seconds, [
 }
 function Get-LocalMirrorTips($mirror, [string[]]$branches) {
   foreach ($branch in $branches) {
-    $tip = @(Git @('--git-dir',$mirror,'rev-parse','--quiet','--verify',"refs/heads/$branch^{commit}"))
+    $tip = @(Git @('--git-dir',$mirror,'rev-parse','--quiet','--verify',"refs/heads/$branch"))
     if ($gitExit -eq 0 -and $tip.Count) { $tip[0] }
   }
 }
@@ -1843,13 +1843,14 @@ function Receive-JobMirror($mirror, $source, [string[]]$branches, [string[]]$req
       $tips = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
       foreach ($branch in $branches) {
         if ($branch -cnotin $present) { Must-Git @('--git-dir',$mirror,'update-ref','-d',"refs/heads/$branch"); continue }
-        $tip = @(Git @('--git-dir',$mirror,'rev-parse','--verify',"refs/heads/$branch^{commit}"))[0]
+        $tip = @(Git @('--git-dir',$mirror,'rev-parse','--verify',"refs/heads/$branch"))[0]
         if ($gitExit -ne 0 -or $tip -cnotmatch '\A[0-9a-f]{40,64}\z') { throw "could not pin origin/$branch" }
         $tips.Add($branch, $tip)
       }
       return @{ tips = $tips; fetchAttempts = $attempt }
     }
     $reason = if ($result.Code -eq 124) { "timed out after $seconds s" } else { "exit $($result.Code)" }
+    if ($attempts -eq 1) { throw "mirror fetch failed ($reason)" }
     if ($attempt -eq $attempts) { throw "mirror fetch failed after $attempts attempts ($reason); see git_log.txt" }
     Log "mirror fetch attempt $attempt/$attempts failed ($reason); retry in $delay seconds"
     Start-Sleep -Seconds $delay
@@ -2871,14 +2872,19 @@ try {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $warm = $env:CODEX_SLOT_ATTEMPT
     if ($warm) {
-      if ($test -or $slot -notin @('board','board_b') -or $env:OJ_SLOTS -ne '1' -or
+      if ($test -and ($env:PC_TEST_HELPER -ne '1' -or $env:PC_TEST_HELPER_VT -ne $parent -or
+          $mirror -ne (Join-Path $parent 'repo-mirror.git'))) { throw 'warm slot fixture needs the helper and runner to share one local mirror' }
+      if ($slot -notin @('board','board_b') -or $env:OJ_SLOTS -ne '1' -or
           $env:OJ_SLOT_KIND -ne 'gpu' -or $patterns.Count) { throw 'invalid Codex warm slot request' }
       $prepared = @{}
+      $checkoutOut = $script:out
       $null = [IO.Directory]::CreateDirectory($warm)
       # Wait for the slot and verify leftovers before taking the shared mirror lock.
       & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slot $warm 'codex' -PrepareSlot {
         param($slotRepo)
-        $lock = Open-MirrorWriterLock $mirror $br 'prepare job refs and checkout objects' 1800 -ReportWait
+        # The callback runs in the slot helper's script scope. Keep its prepare and Git logs with this run.
+        $script:out = $checkoutOut
+        $lock = Open-MirrorWriterLock $mirror $br 'git fetch requested refs from origin' 1800 -ReportWait
         try {
           Log 'prepare mirror lock acquired'
           $prepared.received = Receive-JobMirror $mirror $source $jobBranches $required
@@ -2898,7 +2904,7 @@ try {
       if (-not $repo -or -not $received) { throw 'GPU slot checkout wrote no preparation receipt' }
       $reuse = $false
     } else {
-      $lock = Open-MirrorWriterLock $mirror $br 'prepare job refs and checkout objects' 1800 -ReportWait
+      $lock = Open-MirrorWriterLock $mirror $br 'git fetch requested refs from origin' 1800 -ReportWait
       Log 'prepare mirror lock acquired'
       $stage = ''
       $delay = 120; if ($test -and $env:PC_TEST_RETRY_SECONDS) { $delay = [int]$env:PC_TEST_RETRY_SECONDS }

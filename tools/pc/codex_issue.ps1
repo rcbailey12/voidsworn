@@ -54,7 +54,7 @@ if ($mode -eq 'run') {
     . (Join-Path $PSScriptRoot 'runner_common.ps1') cleanup-library
     $pcRoot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
     $diskProof = if ($env:PC_RUNNER_TEST -ne '1') {
-      Prepare-PcDiskBeforeCheckout $pcRoot (Join-Path $pcRoot 'work217/runner_settings.txt')
+      Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $pcRoot 'work217/runner_settings.txt')
     }
     $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($repo))
     Release-RunnerCheckoutDirectory $repo

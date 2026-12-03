@@ -208,7 +208,7 @@ try {
   try {
     Write-Output 'prepare mirror lock acquired'
     $refs = @('main', $Branch) | Select-Object -Unique
-    $prepared = Receive-JobMirror $mirror $source $refs $refs
+    $prepared = Receive-JobMirror $mirror $source $refs $refs 1
     if ($fresh) {
       Write-Output "local clone $repo (objects shared with the mirror)"
       Run-Git -c core.autocrlf=false clone --local -q --no-checkout --single-branch --branch main --no-tags $mirror $repo | Out-Null

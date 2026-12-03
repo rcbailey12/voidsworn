@@ -47,7 +47,7 @@ if ($mode -eq 'run') {
     $diskProof = if ($runMode -ne 'dryrun' -and -not $test) {
       $pcRoot = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
       $settingsRoot = if ($env:WORK_ROOT) { $env:WORK_ROOT } else { Join-Path $pcRoot 'work217' }
-      Prepare-PcDiskBeforeCheckout $pcRoot (Join-Path $settingsRoot 'runner_settings.txt')
+      Wait-PcDiskBeforeCheckout $pcRoot (Join-Path $settingsRoot 'runner_settings.txt')
     }
     $start.EnvironmentVariables['PC_PREPARED_DISK'] = [string]$diskProof
     $full = [IO.Path]::GetFullPath($slotRepo).TrimEnd('\','/')
