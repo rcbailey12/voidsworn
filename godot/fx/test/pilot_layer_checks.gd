@@ -6,7 +6,7 @@ const WEAP := preload("res://fx/fx_weapons.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
 const MAPS := {"sunward_death": ["flash", "core", "smoke", "sparks", "scorch"],
-	"glasswright_death": ["flash", "core", "sparks"], "sunward_heavy_hit": ["flash", "core", "smoke", "sparks", "scorch"]}
+	"glasswright_death": ["flash", "core", "sparks"], "sunward_heavy_hit": ["flash", "core", "scorch"]}
 const PIECES := {"sunward_death": 12, "glasswright_death": 24}
 const CHANNELS := {"atlas": "color", "motion": "flow", "thickness": "thickness"}
 # Linear RGB sampled through the I15_11_hull UVs in the f0b89866 capture's real I15_11 GLB, weighted by triangle area.
@@ -24,12 +24,14 @@ func _check(ok: bool, label: String) -> void:
 		fails += 1
 
 
-func _ship(world: Node3D, fx: FX, code: String, faction: String):
+func _ship(world: Node3D, fx: FX, code: String, faction: String, paint: Material = null):
 	var ship := Node3D.new()
 	world.add_child(ship)
 	var hull := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
 	mesh.size = Vector3(12, 3, 4)
+	mesh.subdivide_width = 14
+	mesh.material = paint
 	hull.mesh = mesh
 	ship.add_child(hull)
 	var core := Marker3D.new()
@@ -113,6 +115,7 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 	var mean := Vector3.ZERO
 	var old_mean := Vector3.ZERO
 	var measured := 0
+	var pane_colours := {}
 	for spec in PILOT.event(key)["pieces"]:
 		var path: String = spec["path"]
 		var live: Node3D = pieces.get(path)
@@ -147,7 +150,8 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 				_check(shell != null and shell.get_shader_parameter("cut_edge") == false, path + " shell is lit, not emissive")
 				if shell != null:
 					var pigment: Vector3 = shell.get_shader_parameter("pigment")
-					_check((pigment * 1.07 - HULL_MEAN).length() < 0.06, path + " shell stays near hull colour at its peak")
+					_check(absf((pigment * 1.07 - HULL_MEAN).dot(LUMA)) < 0.06, path + " shell stays near hull value at its peak")
+					pane_colours[pigment] = true
 					mean += pigment * 0.95  # midpoint of the shader's 0.83 to 1.07 grain range
 					old_mean += _linear_pigment(expected.get_active_material(0))
 					measured += 1
@@ -161,6 +165,7 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 			print("PILOT_FINISH Sunward cut linear luma %.3f -> %.3f, ember to zero at 3.0 s" %
 				[old_mean.dot(LUMA), mean.dot(LUMA)])
 		else:
+			_check(pane_colours.size() >= 4, "Glasswright bodies carry their authored spectral hues after the glint dies")
 			var delta := absf(mean.dot(LUMA) - HULL_MEAN.dot(LUMA))
 			_check(delta < 0.06, "Glasswright shard shell mean within 0.06 linear luma of the intact shell")
 			print("PILOT_FINISH Glasswright pane shell linear luma %.3f -> %.3f vs hull %.3f (delta %.3f), edge glint to zero at 0.40 s" %
@@ -208,7 +213,7 @@ func _fallback_finishes(root: Node) -> void:
 	world.free()
 
 
-func _hit(root: Node, mode: String, hd: Dictionary, faction: String, expected: bool) -> void:
+func _hit(root: Node, mode: String, hd: Dictionary, faction: String, expected: bool, look := "macro") -> void:
 	OS.set_environment("VS_LAYER_SPLIT", mode)
 	LAYERS.reset()
 	var world := Node3D.new()
@@ -220,7 +225,10 @@ func _hit(root: Node, mode: String, hd: Dictionary, faction: String, expected: b
 	fx.now = 5.0
 	var s = _ship(world, fx, "hit_fixture", faction)
 	var p := Vector3(0.0, 1.5, 0.0)
-	WEAP._impact(fx, "macro", 3, s, {"p": p, "n": Vector3.UP}, fx.now + 0.05, Color.WHITE, Vector3.DOWN, hd, 1.0, 0.0)
+	var stock: int = fx.pools["stk"].emitted
+	var ribbons: int = fx.pools["rib"].emitted
+	var curved: int = fx.pools["lsp"].emitted if fx.pools.has("lsp") else 0
+	WEAP._impact(fx, look, 3, s, {"p": p, "n": Vector3.UP}, fx.now + 0.05, Color.WHITE, Vector3.DOWN, hd, 1.0, 0.15)
 	_check(_drawn(world, "pilot_kind").is_empty(), "hit waits for its own contact time")
 	fx.step(0.06)
 	for row in fx.pools["plate"].particles:
@@ -229,6 +237,102 @@ func _hit(root: Node, mode: String, hd: Dictionary, faction: String, expected: b
 		_bound_maps(world, PILOT.HIT)
 	else:
 		_check(_drawn(world, "pilot_kind").is_empty(), "no pilot on %s %s %s" % [mode, faction, hd])
+	if WEAP._metal_hit(faction):
+		var kinds := []
+		for child in fx.get_children():
+			if child.has_meta("metal_hit_ejecta"):
+				kinds.append(child.get_meta("metal_hit_ejecta"))
+				var m := (child as MeshInstance3D).material_override as ShaderMaterial
+				var vapour: bool = child.get_meta("metal_hit_ejecta") == "vapour"
+				var maps := PILOT.bindings(PILOT.HIT, "smoke" if vapour else "sparks")
+				_check(not maps.is_empty(), "metal ejecta has its authored maps")
+				for uniform in CHANNELS:
+					_check(m.get_shader_parameter(uniform) == maps.get(uniform), "metal ejecta binds its own baked " + uniform)
+				_check(m.get_shader_parameter("metal_hit_vapour") == vapour, "only the gas layer uses the hot-to-grey finish")
+		var label := "%s %s %s" % [mode, faction, look]
+		_check("droplets" in kinds, label + " throws authored droplets")
+		if look in ["macro", "plasma"] and hd.get("hull", 0.0) >= 25.0:
+			_check("vapour" in kinds, label + " has a hot-to-grey gas pass")
+			_check(not fx.pools["plate"].particles.is_empty(), label + " throws metal flakes")
+		for i in 36: fx.step(0.025)
+		_check(fx.pools["stk"].emitted == stock, label + " no analytic line sparks, including the delayed crit")
+		_check(fx.pools["rib"].emitted == ribbons, label + " no line ribbons in physical or plasma ejecta")
+		_check((fx.pools["lsp"].emitted if fx.pools.has("lsp") else 0) == curved, label + " no curved spark strips")
+		for rec in fx.dstate.get("impact_layer_log", []):
+			_check(not str(rec[0]).contains("threads") and rec[0] != "lw_impact_gauss_jet", label + " no baked line sparks")
+	world.free()
+
+
+func _luma(arr: Array, mat: ShaderMaterial, image: Image) -> Vector2:
+	var points: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	var paint: Color = mat.get_shader_parameter("hull_albedo")
+	paint = paint.srgb_to_linear()
+	var sum := Vector2.ZERO
+	for i in range(0, idx.size(), 3):
+		var a := idx[i]
+		var b := idx[i + 1]
+		var c := idx[i + 2]
+		var area := (points[b] - points[a]).cross(points[c] - points[a]).length() * 0.5
+		var at := (uv[a] + uv[b] + uv[c]) / 3.0
+		var texel := image.get_pixel(int(fposmod(at.x, 1.0) * image.get_width()), int(fposmod(at.y, 1.0) * image.get_height())).srgb_to_linear()
+		var colour := paint * texel
+		sum += Vector2(Vector3(colour.r, colour.g, colour.b).dot(LUMA) * area, area)
+	return sum
+
+
+func _swap(root: Node, faction: String) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	fx.setup({"quality": "high", "unit": 1.0})
+	var img := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.4, 0.25, 0.17) if faction == "voidsworn" else Color(0.12, 0.56, 0.76))
+	img.fill_rect(Rect2i(4, 0, 4, 8), Color(0.22, 0.14, 0.09) if faction == "voidsworn" else Color(0.48, 0.14, 0.57))
+	var texture := ImageTexture.create_from_image(img)
+	var paint := StandardMaterial3D.new()
+	paint.albedo_texture = texture
+	var s = _ship(world, fx, "swap_" + faction, faction, paint)
+	var live: MeshInstance3D = s.meshes[0]
+	fx.death(s.id, "big")
+	# A different live material value from the template makes resetting the paint at the swap a real test failure.
+	var powered := live.get_active_material(0) as ShaderMaterial
+	if powered != null:
+		powered.set_shader_parameter("hull_albedo", Color(0.68, 0.78, 0.83))
+		powered.set_shader_parameter("fx_weather", 0.25 if faction == "voidsworn" else 0.0)
+	if s.has_meta("cut_task"):
+		fx.join_death_cut(s.get_meta("cut_task"), Time.get_ticks_msec() + 2000)
+	var before: ShaderMaterial
+	var saw_seams := false
+	for i in 180:
+		if live.visible: before = live.get_active_material(0) as ShaderMaterial
+		fx.step(1.0 / 60.0)
+		if not live.visible: break
+		if s.has_meta("death_tell_mesh"):
+			var tell := s.get_meta("death_tell_mesh") as MeshInstance3D
+			saw_seams = is_instance_valid(tell) and tell.is_visible_in_tree() and tell.mesh.get_surface_count() == 1
+	var job: Dictionary = s.get_meta("cut_job", {})
+	_check(not live.visible and before != null and job.get("built", false), faction + " swaps a textured hull into built wrecks")
+	if before != null and job.get("built", false):
+		var intact := _luma(live.mesh.surface_get_arrays(0), before, img)
+		var wreck := Vector2.ZERO
+		for geo: ArrayMesh in job["meshes"]:
+			for si in geo.get_surface_count():
+				var finish := geo.surface_get_material(si) as ShaderMaterial
+				if finish == null or not finish.shader.code.contains("uniform vec4 hull_albedo"): continue
+				_check(finish.get_shader_parameter("hull_color") == texture, faction + " retains the living hull's albedo texture")
+				_check(finish.get_shader_parameter("fx_weather") == before.get_shader_parameter("fx_weather"), faction + " retains wear")
+				wreck += _luma(geo.surface_get_arrays(si), finish, img)
+		var intact_mean := intact.x / maxf(intact.y, 0.001)
+		var wreck_mean := wreck.x / maxf(wreck.y, 0.001)
+		var delta := absf(wreck_mean / maxf(intact_mean, 0.001) - 1.0)
+		_check(intact_mean > 0.01 and wreck.y > 0.0 and delta <= 0.10, faction + " wreck luma is within 10% of the previous frame")
+		print("PILOT_SWAP %s mean linear paint luma %.4f -> %.4f (%.2f%%)" % [faction, intact_mean, wreck_mean, delta * 100.0])
+	if faction == "voidsworn":
+		_check(saw_seams and not s.has_meta("death_tell_mesh"), "Sunward shows the shared cut edges before release and clears the tell on swap")
 	world.free()
 
 
@@ -241,13 +345,18 @@ func run(root: Node, unbound: bool) -> int:
 	_death(root, PILOT.GLASS, "I15_11", "ithar")
 	_cut_finishes()
 	_fallback_finishes(root)
+	_swap(root, "voidsworn")
+	_swap(root, "ithar")
 	_hit(root, "all", {"hull": 30.0}, "voidsworn", true)
+	_hit(root, "all", {"hull": 30.0, "crit": true}, "voidsworn", true)
+	_hit(root, "all", {"hull": 30.0}, "hegemony", false, "plasma")
+	_hit(root, "all", {"hull": 30.0}, "corsair", false, "gauss")
 	_hit(root, "all", {"hull": 2.0}, "voidsworn", false)
 	_hit(root, "all", {"hull": 30.0}, "ithar", false)
 	_hit(root, "all", {"hull": 30.0, "fatal": true}, "voidsworn", false)
 	_hit(root, "off", {"hull": 30.0}, "voidsworn", false)
 	OS.set_environment("VS_LAYER_SPLIT", old)
 	LAYERS.reset()
-	print("PILOT_LAYER_ATLAS %s: 13 live flipbooks, 36 fracture pieces, %d failures" %
+	print("PILOT_LAYER_ATLAS %s: live flipbooks, 36 fracture pieces, no metal line sparks, two paint swaps, %d failures" %
 		["PASS" if fails == 0 else "FAIL", fails])
 	return fails

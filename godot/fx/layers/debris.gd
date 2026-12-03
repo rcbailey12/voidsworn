@@ -210,7 +210,7 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3, big: bool) -> void:
 	var L: float = s.hull.L
 	var key := PILOT.death_key(s)
-	if not key.is_empty() and PILOT.fracture(fx, key, s.xf(), L, inherited):
+	if not key.is_empty() and PILOT.fracture(fx, key, s.xf(), L, inherited, p):
 		return
 	if fx.death_story:
 		D._spawn_ship_debris(fx, s, p, inherited, 6 if big else 4, L * 0.012, D.STORY_DEBRIS_DAMP)

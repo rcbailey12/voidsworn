@@ -250,6 +250,10 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 			hold_task = -1
 		if fx.get("_dim_t0") != null and float(fx.get("_dim_t0")) >= 0.0: res["dimmed"] = true
 		if res.get("ember") == null:
+			if s.has_meta("death_tell_mesh"):
+				var tell := s.get_meta("death_tell_mesh") as MeshInstance3D
+				if is_instance_valid(tell):
+					res["ember"] = (tell.material_override as ShaderMaterial).get_shader_parameter("pigment")
 			for mm in s.meshes:
 				if is_instance_valid(mm) and (mm as MeshInstance3D).material_overlay is ShaderMaterial:
 					var e = ((mm as MeshInstance3D).material_overlay as ShaderMaterial).get_shader_parameter("ember")

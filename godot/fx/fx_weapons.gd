@@ -24,6 +24,7 @@ extends RefCounted
 
 const POOLS := preload("res://fx/fx_pool.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
+const PILOT := preload("res://fx/layers/pilot.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419: the layer-split experiment switch (off by default)
 const HULL := preload("res://fx/fx_hull.gd")
 const SH := preload("res://fx/fx_shaders.gd")
@@ -1072,6 +1073,9 @@ static func _impact_sparks(fx, p: Vector3, axis: Vector3, T: float, k: float, fa
 	var scale := _spark_size(k)
 	var n := maxi(1, roundi(count * scale))
 	var amount: int = n if fx.quality == "max" else maxi(3, n / 2)
+	if role == fx.SparkRole.HULL and _metal_hit(faction):
+		_metal_motes(fx, p, axis, axis, T, k, amount, speed, "impact", 7)
+		return
 	var LY = LAYERS.mod("sparks")
 	if LY != null:   # issue 2419: curved sparks (fx/layers/sparks.gd); today's draws are burned
 		LY.hit_sparks(fx, p, Vector3.ZERO, axis, T, k, faction, count, speed * 0.75, 0.8, "weapon" if role == fx.SparkRole.WEAPON else "impact",
@@ -2476,6 +2480,31 @@ static func _impact_response(target) -> Dictionary:
 	return _response_for(target.faction) if target != null else IMPACT_RESPONSE["metal"]
 
 
+static func _metal_hit(faction: String) -> bool:
+	return HULL.target_substance(faction) == "metal"
+
+
+# Reuse the Blender-baked individual droplets. The old streak recipes keep their random budget, so
+# other hit layers and weapon events do not change their scatter when this burst replaces the spray.
+static func _metal_motes(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k: float, count: int, speed: float,
+		fam: String, draws: int, tint := Color.TRANSPARENT, spread := 0.55) -> void:
+	if count <= 0:
+		return
+	var aim := _outward(n, axis.normalized(), 0.10)
+	var life := clampf((0.54 + speed * 0.009) * _spark_size(k), SPARK_LIFE.x, 1.10)
+	var width: float = k * fx.unit * clampf(1.4 + speed * 0.065, 1.7, 4.0)
+	var power := clampf(float(count) * 0.085, 0.34, 1.2) * (0.68 if fx.reduce_flashing else 1.0)
+	var motes := PILOT.draw(fx, PILOT.HIT, "sparks", p, aim, T, width, life, power, 0.0, false, null, null, Vector3.ZERO, null, true)
+	if motes != null:
+		(motes.material_override as ShaderMaterial).set_shader_parameter("metal_mote_tint", tint)
+	# Keep the hit profiler's historical "spark" category, now counting authored motes, not streaks.
+	for j in count:
+		var v: Vector3 = _outward(n, fx.rcone(aim, spread), 0.08) * speed * k * fx.unit * 0.55
+		for i in maxi(0, draws - 2):
+			fx.rng.randf()
+		_note(fx, "spark", fam, v, n, life)
+
+
 static func _response_for(faction: String) -> Dictionary:
 	return IMPACT_RESPONSE[faction if faction == "hegemony" else HULL.target_substance(faction)]
 
@@ -2496,6 +2525,15 @@ static func _impact_flash(fx, target, p: Vector3, n: Vector3, T: float, k: float
 
 static func _impact_gas(fx, p: Vector3, n: Vector3, T: float, k: float, col: Color, count: int,
 		size: float, fam: String, alpha: float, response: Dictionary, axis := Vector3.ZERO) -> void:
+	if int(response.gas_kind) == 7 and fx.quality != "low":
+		var aim := n if axis.is_zero_approx() else (n + axis.normalized()).normalized()
+		var life := 2.30 if fam == "torp" else 1.18
+		var vapour := PILOT.draw(fx, PILOT.HIT, "smoke", p, aim, T, size * k * fx.unit, life,
+			clampf(alpha * 2.0, 0.36, 0.82), 0.0, false, null, null, aim * 0.25 * k * fx.unit, null, true)
+		if vapour != null:
+			for j in count:
+				_note(fx, "gas", fam, aim * k * fx.unit, n, life)
+			return
 	var LY = LAYERS.mod("smoke")   # issue 2419 smoke layer
 	if LY != null and LY.impact_gas(fx, p, n, T, k, col, count, size, fam, alpha, response, axis):
 		return
@@ -2512,7 +2550,7 @@ static func _impact_embers(fx, p: Vector3, n: Vector3, T: float, k: float, count
 	if response.fire_body:
 		var ember: Color = target.fac.damage_glow * 0.35 if response.get("faction_glow", false) else col
 		var LY = LAYERS.mod("sparks")
-		if LY != null:   # issue 2419: drifting embers that cool into the faction tint (fx/layers/sparks.gd); draws burned
+		if LY != null and not _metal_hit(_spark_faction(target)):
 			var n_pts := _amount(fx, int(ceil(count * 1.5)))
 			for e in LY.hit_embers(fx, p, n, T, k, n_pts, ember, _spark_faction(target), EMBER_LIFE.x, EMBER_LIFE.y):
 				_note(fx, "ember", fam, e[0], n, e[1])
@@ -2583,6 +2621,9 @@ static func _throw_sparks(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 		spread: float, fam: String) -> void:
 	var shield := fam == "shield"
 	var scale := _spark_size(k)
+	if not shield and _metal_hit(faction):
+		_metal_motes(fx, p, n, axis, T, k, _amount(fx, int(ceil(count * 1.5 * scale))), speed, fam, 7)
+		return
 	var role: int = fx.SparkRole.SHIELD if shield else fx.SparkRole.HULL
 	var LI = LAYERS.mod("impact")   # issue 2436 impact layer: shaped curved threads per weapon (fx/layers/impact.gd)
 	if LI != null and LI.sparks(fx, load("res://fx/fx_weapons.gd"), p, n, axis, T, k, faction, count, speed, spread, fam):
@@ -2923,6 +2964,9 @@ static func _ricochet(fx, target, p: Vector3, n: Vector3, dir: Vector3, T: float
 		along = n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT)
 	var skip := (along.normalized() + n * 0.14).normalized()
 	var response := _impact_response(target)
+	if _metal_hit(faction):
+		_metal_motes(fx, pos, n, skip, T, k, _amount(fx, 9), 22.0, "glance", 4, Color.TRANSPARENT, 0.20)
+		return
 	if response.debris == "drop" or response.debris == "glass":
 		_throw_debris(fx, pos, n, skip, T, k, 3, 9.0, 0.10, 0.0, "glance", faction, false, target)
 		return
@@ -3011,7 +3055,11 @@ static func _energy_hit(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, co
 	var t2: Vector3 = n.cross(t1)
 	var run: Vector3 = (dir - n * dir.dot(n))
 	run = run.normalized() if run.length() > 0.05 else t1
-	if response.fire_body or response.debris == "glass":
+	if _metal_hit(_spark_faction(Tg)):
+		var slag := PLASMA_HOT if lk == "plasma" else (col if lk == "plasma_cannon" else Color.TRANSPARENT)
+		_metal_motes(fx, p + n * 0.05 * k, n, run + n * 0.25, T, k,
+			_amount(fx, roundi((9 + 4 * w) * _spark_size(k))), 10.0, "energy", 4, slag)
+	elif response.fire_body or response.debris == "glass":
 		# Plasma leaves blue slag on metal. Obsidian and glass keep their own response.
 		var slag_tint := Color.TRANSPARENT
 		if response.get("hot_plate", false):
@@ -3212,9 +3260,12 @@ static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: fl
 		if not null_lance:
 			_heat_spot(fx, pj + nj * 0.1 * k, at, k, 0.55, "lance", 5.0, 1.5, Tg)
 		if not ion and not null_lance and (response.fire_body or response.debris == "glass"):
-			# molten metal sprays off the plate: drips with a short trail, and sparks
 			var scale := _spark_size(k)
-			for s in _amount(fx, roundi(5.0 * scale)):
+			var count := _amount(fx, roundi(5.0 * scale))
+			if _metal_hit(_spark_faction(Tg)):
+				_metal_motes(fx, pj, nj, nj + run * 0.6, at, k, count, 8.0, "lance", 5)
+				count = 0
+			for s in count:
 				var d := _outward(nj, fx.rcone((nj + run * 0.6).normalized(), 0.55), 0.2)
 				var v: Vector3 = d * fx.rng.randf_range(4.0, 11.0) * k
 				var life: float = clampf(fx.rng.randf_range(SPARK_LIFE.x, SPARK_LIFE.y) * scale, SPARK_LIFE.x, SPARK_LIFE.y)
@@ -3498,7 +3549,7 @@ static func _crit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, w := 2
 	var glow: Color = Tg.fac.damage_glow if Tg != null else col
 	if response.get("hot_plate", false):
 		_impact_flash(fx, Tg, p, n, T, k, 6.0 * k, 0.25, glow, 40.0, response, 0.5 * k)
-		_vent(fx,p+n*k,n,T+0.05,6.0*k,0.45,glow,0.8,n*5.0*k,0.6,1.0,w,Tg,true,with_sparks)
+		_impact_gas(fx, p + n * 0.1 * k, n, T + 0.05, k, glow, 1, 2.1, "shell", 0.28, response)
 	else:
 		_staged_hit(fx, Tg, p, T, false, k, n, 40.0 / BURST_PX_K, glow, true, 0.25, 0.5 * k, true)
 		if response.debris == "drop":

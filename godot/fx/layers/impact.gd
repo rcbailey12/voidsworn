@@ -281,9 +281,6 @@ static func _pilot_contact(fx, target, p: Vector3, n: Vector3, at: float, scale:
 		var calm: bool = fx.reduce_flashing
 		PILOT.draw(fx, key, "flash", p + n * 0.18 * scale, n, at, scale, 0.4, 0.8, 0.0, true, target)
 		PILOT.draw(fx, key, "core", p + n * 0.18 * scale, n, at, scale, 0.42, 1.4, 0.0, calm, target)
-		if fx.quality != "low":
-			PILOT.draw(fx, key, "smoke", p, n, at, scale * 1.6, 1.28, 0.85, 0.0, false, target)
-			PILOT.draw(fx, key, "sparks", p, n, at, scale * 1.7, 1.02, 1.5, 0.0, false, target)
 		if is_instance_valid(parent) and not target.dead and not target.gone:
 			var now_xf: Transform3D = target.xf()
 			PILOT.draw(fx, key, "scorch", now_xf * local_p, (now_xf.basis * local_n).normalized(), at,
@@ -323,8 +320,10 @@ static func _gauss_exit(fx, W, Tg, tg: Dictionary, T: float, k: float, wk: float
 		return
 	var xp: Vector3 = ex["p"]; var xn: Vector3 = ex["n"]
 	_core(fx, xp + xn * LIFT * k, xn, T + 0.05, glow, calm, 0.6 * k * wk, 10.0, Tg)
-	_draw(fx, "lw_impact_gauss_jet", xp + xn * 0.1 * k, _out(xn, dir), T + 0.05, 2.2 * k * wk, 0.45, glow.lerp(Color.WHITE, 0.4),
-		2.6 * calm, Vector3.ZERO, 1.0, 1.0, 6.0, Tg)
+	# The old jet bake contains threads. On metal the exit already throws the shared compact droplets.
+	if not W._metal_hit(Tg.faction):
+		_draw(fx, "lw_impact_gauss_jet", xp + xn * 0.1 * k, _out(xn, dir), T + 0.05, 2.2 * k * wk, 0.45, glow.lerp(Color.WHITE, 0.4),
+			2.6 * calm, Vector3.ZERO, 1.0, 1.0, 6.0, Tg)
 	heat_spot(fx, W, xp + xn * 0.12 * k, T + 0.04, k, 0.65, "shell", 6.0, 2.0, Tg)
 
 

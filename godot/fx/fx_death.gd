@@ -21,6 +21,7 @@ const FX_LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419
 const SKEEP := preload("res://render/shader_keep.gd")   # issue 1434: one Shader per code for the session
 const BEATS := preload("res://fx/fx_death_beats.gd")   # issue 1586: cause, faction, archetype and afterlife beats
 const LABELS := preload("res://fx/fx_destruct_labels.gd")
+const PILOT := preload("res://fx/layers/pilot.gd")
 
 const HULL_LAYER := 1
 const DEBRIS_LAYER := 2
@@ -1769,7 +1770,8 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 	for pose: Dictionary in s.get_meta("death_poses", []):
 		if is_instance_valid(pose["mi"]):
 			death_poses[pose["mi"]] = pose["pose"]
-	for m in s.meshes:
+	for mesh_i in s.meshes.size():
+		var m = s.meshes[mesh_i]
 		if not is_instance_valid(m): continue   # a ship part freed under a live ship (1204 bot runs)
 		var mi = m as MeshInstance3D
 		if mi == null or mi.mesh == null:
@@ -1780,6 +1782,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 			var mat: Material = mi.get_active_material(si)
 			var src_mat: Material = mi.mesh.surface_get_material(si)
 			var sd := {"arrays": s.current_arrays(mi, si, true), "xf": xf, "mat": mat, "interior": s.hull.authored and HULL.interior_material(src_mat), "fmt": (mi.mesh as ArrayMesh).surface_get_format(si) if mi.mesh is ArrayMesh else 0}
+			if _keep_wreck_paint(s.faction): sd["source_slot"] = Vector2i(mesh_i, si)
 			# issue 600: the hull plating surface (<code>_hull, RECIPE.md stage 7) tears with the insides under it; only the
 			# parts surfaces carry machines
 			if s.hull.authored and src_mat != null and String(src_mat.resource_name).ends_with("_hull"): sd["skin"] = true
@@ -1806,6 +1809,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		"plan": layout["plan"], "authored": s.hull.authored,
 		"ragged": s.death_big, "warp": layout["warp"],
 		"sites": s.death_big and s.faction != "chorus", "sp": s.hull.sp, "sn": s.hull.sn}
+	inputs["seam_tell"] = s.faction == "voidsworn" and s.death_big and LAYERS.on("scorch")
 	if not label_layout.is_empty():
 		label_layout["faces"] = _label_faces(s, label_layout)
 		label_layout["scorch_r"] = minf(s.hull.W, s.hull.L * 0.12) * 0.5
@@ -1964,6 +1968,12 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 		if not pieces.is_empty():
 			work.split_route = "labels"
 			job = job.merged({"plan": job["labels"]["plan"], "seeds": job["labels"]["seeds"]}, true)
+			if job.get("seam_tell", false):
+				for pc in pieces:
+					if abort.cancelled(): return
+					_seal_edges(pc, abort)
+				_trace_tell(pieces)
+				for pc in pieces: pc.erase("_seal")
 	if pieces.is_empty():
 		pieces = _cut(job, abort, share_lanes, work)
 	if abort.cancelled():
@@ -2217,7 +2227,7 @@ static func _restamp_interiors(fx, am: ArrayMesh, pc: Dictionary) -> void:
 	if fx == null or not fx.death_story: return
 	var si := 0
 	for sd in pc["surfs"]:
-		if bool(sd.get("interior", false)) and not sd.has("joint_face") and si < am.get_surface_count():
+		if bool(sd.get("interior", false)) and not sd.has("joint_face") and not sd.has("source_slot") and si < am.get_surface_count():
 			am.surface_set_material(si, fx.wreck_interior(sd["mat"], String(pc.get("faction", "")), float(pc.get("L", 1.0))))
 		si += 1
 
@@ -2272,6 +2282,55 @@ static func _piece_materials(am: ArrayMesh, pc: Dictionary, weathered := false, 
 		am.surface_set_material(mini(si, am.get_surface_count() - 1), mat)
 		pc["cap_mat"] = mat
 	return am
+
+
+static func _keep_wreck_paint(faction: String) -> bool:
+	return faction in ["voidsworn", "ithar"]
+
+
+# Take the last visible material, not its pristine template. The UVs and base maps carry across unchanged,
+# including non-emissive glass. The only new marks are those around the newly exposed cut.
+static func _snapshot_wreck_paint(s, pieces: Array, meshes: Array) -> void:
+	if not _keep_wreck_paint(s.faction): return
+	for i in mini(pieces.size(), meshes.size()):
+		var pc: Dictionary = pieces[i]
+		var mesh: ArrayMesh = meshes[i]
+		var scorch: Array = pc.get("scorch", [])
+		var hull_mats: Array = []
+		for si in (pc["surfs"] as Array).size():
+			var sd: Dictionary = pc["surfs"][si]
+			if not sd.has("source_slot"): continue
+			var slot: Vector2i = sd["source_slot"]
+			if slot.x >= s.meshes.size(): continue
+			var live := s.meshes[slot.x] as MeshInstance3D
+			if not is_instance_valid(live) or live.mesh == null or slot.y >= live.mesh.get_surface_count(): continue
+			var source := live.get_active_material(slot.y)
+			if source == null: continue
+			var mat := source.duplicate() as Material
+			if mat is ShaderMaterial:
+				var code: String = mat.shader.code
+				if code.contains("uniform mat4 fx_hull_frame;"):
+					mat.set_shader_parameter("fx_hull_frame", Transform3D.IDENTITY)
+				if code.contains("uniform vec3 fx_strain_k"):
+					mat.set_shader_parameter("fx_strain_k", Vector3.ZERO)
+				if code.contains("hull_tp_pos = VERTEX") and sd["source_pose"] != Transform3D.IDENTITY:
+					# The cutter moved these vertices into ship space. Object-space micrograin
+					# still samples the original part's space, like the intact surface did.
+					code = code.replace("uniform bool hull_detail", "uniform mat4 wreck_to_part;\nuniform bool hull_detail")
+					code = code.replace("pow(abs(NORMAL),", "pow(abs(normalize(mat3(wreck_to_part) * NORMAL)),")
+					code = code.replace("hull_tp_pos = VERTEX", "hull_tp_pos = (wreck_to_part * vec4(VERTEX, 1.0)).xyz")
+					mat.shader = HULL.shared_shader(code, "wreck source paint " + str(code.hash()))
+					mat.set_shader_parameter("wreck_to_part", (sd["source_pose"] as Transform3D).affine_inverse())
+				if not scorch.is_empty() and code.contains("uniform vec4 fx_scorch[8]"):
+					var old: Variant = mat.get_shader_parameter("fx_scorch")
+					var marks := scorch.slice(0, 6)
+					if old is Array or old is PackedVector4Array:
+						marks.append_array(Array(old).slice(0, int(mat.get_shader_parameter("fx_scorch_count"))))
+					mat.set_shader_parameter("fx_scorch_count", mini(marks.size(), 8))
+					mat.set_shader_parameter("fx_scorch", marks.slice(0, 8))
+					hull_mats.append(mat)
+			mesh.surface_set_material(si, mat)
+		pc["hull_mats"] = hull_mats
 
 
 static func _slag_material(pc: Dictionary) -> ShaderMaterial:
@@ -2648,6 +2707,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 		var seal: Dictionary = pc.get("_seal", {})
 		for key in seal.get("ends", {}).values():
 			sides[key] = int(sides.get(key, 0)) + 1
+	if job.get("seam_tell", false): _trace_tell(pieces)
 	if lanes == 0:
 		for pc in pieces:
 			if abort != null and abort.cancelled(): return []
@@ -2655,6 +2715,32 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	else:
 		_run_cut_batch(func(i: int) -> void: _seal_loops(pieces[i], abort, envelope, sides), pieces.size(), lanes, "death cut seals")
 	return pieces
+
+
+static func _trace_tell(pieces: Array) -> void:
+	if pieces.is_empty(): return
+	var seen := {}
+	var edges := PackedVector3Array()
+	var grid := maxf(float(pieces[0]["L"]) * 0.000001, 0.000001)
+	for i in pieces.size():
+		var pc: Dictionary = pieces[i]
+		var seal: Dictionary = pc.get("_seal", {})
+		var all_edges: Dictionary = seal.get("edges", {})
+		var ends: Dictionary = seal.get("ends", {})
+		var skin_only: bool = (pc["surfs"] as Array).any(func(sd: Dictionary) -> bool: return sd.get("skin", false))
+		for id in all_edges:
+			var ref: Vector3i = all_edges[id]
+			var sd: Dictionary = pc["surfs"][ref.x]
+			if sd.has("joint_face") or sd.get("interior", false) or (skin_only and not sd.get("skin", false)):
+				continue
+			var edge: AABB = ends[id]   # _seal_edges stores the two snapped endpoints in position and size.
+			if not seen.has(edge):
+				seen[edge] = i
+			elif seen[edge] >= 0 and seen[edge] != i:
+				edges.append(edge.position * grid)
+				edges.append(edge.size * grid)
+				seen[edge] = -1
+	pieces[0]["tell_mesh"] = PILOT.seam_mesh(edges)
 
 
 static func _blank_pieces(job: Dictionary, plan: Dictionary, ns: int, n_main: int) -> Array:
@@ -2924,6 +3010,9 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 		na[Mesh.ARRAY_INDEX] = nidx
 		var pc: Dictionary = pieces[c]
 		pc["surfs"].append({"arrays": na, "mat": sd["mat"], "interior": sd.get("interior", false), "fmt": int(sd.get("fmt", 0)), "tur": int(sd.get("tur", -1)), "skin": bool(sd.get("skin", false))})
+		if sd.has("source_slot"):
+			pc["surfs"][-1]["source_slot"] = sd["source_slot"]
+			pc["surfs"][-1]["source_pose"] = xf
 		if sd.has("joint_face"):
 			pc["surfs"][-1]["joint_face"] = sd["joint_face"]
 			pc["surfs"][-1]["joint"] = sd["joint"]
@@ -3892,6 +3981,11 @@ static func _update_dying(fx, s) -> void:
 	if not s.death_big: _small_trail(fx, s, age, motion)
 	for pose in s.get_meta("death_poses", []):
 		if is_instance_valid(pose["mi"]): (pose["mi"] as Node3D).global_transform = s.root.global_transform * motion * (pose["pose"] as Transform3D)
+	if s.has_meta("death_exact_tell"):
+		var job: Dictionary = s.get_meta("cut_job", {})
+		if s.cut_matches_damage(job): _show_exact_tell(fx, s, job)
+		var tell := s.get_meta("death_tell_mesh", null) as MeshInstance3D if s.has_meta("death_tell_mesh") else null
+		if is_instance_valid(tell): tell.global_transform = _death_pose(s, motion)
 
 
 # Never join an unfinished worker on the split frame. If the base cut is ready, finish its attachment when the split is
@@ -3933,10 +4027,12 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 		if split_due and not job.get("built", false) and job.get("out") is Array:
 			fx.finish_death_pieces_now(s, job)
 		if job.get("built", false):
+			if _hold_for_exact_tell(fx, s, cause, tint, deadline, job): return
 			fx.pend("split:collect_cut", t0)
 			_break_up(fx, s, cause, tint, job)
 			return
 	if not worker_done and prev_ready:
+		if _hold_for_exact_tell(fx, s, cause, tint, deadline, prev): return
 		fx.discard_ship_cut(s)
 		fx.pend("split:collect_cut", t0)
 		_break_up(fx, s, cause, tint, prev)
@@ -3959,6 +4055,49 @@ static func _break_up_when_ready(fx, s, cause: String, tint: Color, deadline: fl
 	fx.discard_ship_cut(s)
 	fx.pend("split:collect_cut", t0)
 	_break_up(fx, s, cause, tint, prev if prev_ready else {})
+
+
+static func _hold_for_exact_tell(fx, s, cause: String, tint: Color, deadline: float, job: Dictionary) -> bool:
+	if not s.has_meta("death_exact_tell"): return false
+	var full := _show_exact_tell(fx, s, job)
+	if fx.now >= full + 0.06: return false
+	# A late cut still gets a short, readable warning before it installs. The normal timeline is unchanged.
+	fx.later(full + 0.06, _break_up_when_ready.bind(fx, s, cause, tint, deadline))
+	return true
+
+
+static func _show_exact_tell(fx, s, job: Dictionary) -> float:
+	var pieces: Variant = job.get("out")
+	if not pieces is Array or pieces.is_empty(): return -INF
+	var mesh := pieces[0].get("tell_mesh") as ArrayMesh
+	if mesh == null: return -INF
+	var old := s.get_meta("death_tell_mesh") as MeshInstance3D if s.has_meta("death_tell_mesh") else null
+	if is_instance_valid(old):
+		if old.mesh == mesh: return float(old.get_meta("full"))
+		old.hide()
+		old.queue_free()
+	var tl: DeathTimeline = s.get_meta("death_timeline")
+	var start: float = s.get_meta("death_start")
+	var opening := maxf(fx.now, start + tl.tear_open)
+	var full := maxf(opening + 0.30, start + tl.tear_full)
+	var grow: Array = s.get_meta("death_grow")
+	var m: ShaderMaterial = fx.mat(PILOT.SEAM_TELL, 1, "", "Sunward cut tell")
+	m.set_shader_parameter("opening", Vector2(opening, full))
+	m.set_shader_parameter("grow", grow[0])
+	m.set_shader_parameter("half_span", grow[1])
+	m.set_shader_parameter("centre", s.hull.c)
+	m.set_shader_parameter("lift", minf(s.hull.L * 0.0006, 0.025))
+	m.set_shader_parameter("pigment", PILOT.EMBER)
+	var node := MeshInstance3D.new()
+	node.name = "SunwardCutTell"
+	node.mesh = mesh
+	node.material_override = m
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.set_meta("full", full)
+	s.root.add_child(node)
+	node.global_transform = _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
+	s.set_meta("death_tell_mesh", node)
+	return full
 
 
 # ---------------------------------------------------------------- issue 462: the tell, chain blasts, the aftermath
@@ -4028,7 +4167,10 @@ static func _tell(fx, s, T: float, tl: DeathTimeline, cause: String, seeds: Pack
 		m.set_shader_parameter("tip", Vector3(tip.r, tip.g, tip.b))
 	elif cause == "cut":
 		m.set_shader_parameter("ember", Vector3(1.0, 0.72, 0.45))
-	_set_death_overlays(s, m)
+	if s.faction == "voidsworn" and LAYERS.on("scorch"):
+		s.set_meta("death_exact_tell", true)
+	else:
+		_set_death_overlays(s, m)
 	if s.get_meta("death_breakup", "") == "cookoff":
 		fx.later(T + COOKOFF_START, _cookoff_begin.bind(fx, s, T, tl, cause))
 	else:
@@ -4132,7 +4274,9 @@ static func _strain_begin(fx, s, T: float, tl: DeathTimeline, seeds: PackedVecto
 			at.append(Vector4.ZERO)
 			nn.append(Vector4(1.0, 0.0, 0.0, 1.0))
 	var full: float = maxf(tl.cut - 0.3, 0.5)
-	var strain := {"at": at, "n": nn, "lines": use.slice(0, 3), "k": Vector3(L * STRAIN_AMP, TAU / maxf(L * STRAIN_RIPPLE, 0.001), 0.0),
+	# The exact-edge tell sits on the saved mesh, so its hull keeps the rigid lean but not the old plane's vertex bulge.
+	var amp := 0.0 if s.faction == "voidsworn" and LAYERS.on("scorch") else L * STRAIN_AMP
+	var strain := {"at": at, "n": nn, "lines": use.slice(0, 3), "k": Vector3(amp, TAU / maxf(L * STRAIN_RIPPLE, 0.001), 0.0),
 		"t": Vector2(0.10, full), "hair": Vector3(maxf(L * 0.005, 0.005), TAU / maxf(L * 0.03, 0.001), 3.0),
 		"jag": Vector2(L * STRAIN_JAG, L * STRAIN_PLATE),
 		"groans": STRAIN_GROANS.get(s.death_tier, STRAIN_GROANS["cruiser"])}
@@ -4978,6 +5122,12 @@ static func _secondary_on(fx, s, node_ref: WeakRef, ship_p: Vector3) -> void:
 
 
 static func _hide_ship(s) -> void:
+	if s.has_meta("death_tell_mesh"):
+		var tell := s.get_meta("death_tell_mesh") as MeshInstance3D
+		if is_instance_valid(tell):
+			tell.hide()
+			tell.queue_free()
+		s.remove_meta("death_tell_mesh")
 	# Eclipse keeps the tear paint on its hidden original hull until ShipView restores the live paint on a rise.
 	# Detach the other tear overlays and all melt overlays before the renderer tears down the hull.
 	if s.has_meta("death_melt_spots") or (s.has_meta("death_grow") and s.faction != "deathless"):
@@ -5078,6 +5228,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	var xf := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 	center = xf * h.c
 	var hide_start := Time.get_ticks_usec()
+	_snapshot_wreck_paint(s, pieces, meshes)
 	_hide_ship(s)
 	fx.pend("split:hide_hull", hide_start)
 	var R: float = h.L * 0.16

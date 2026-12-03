@@ -1,11 +1,13 @@
 {
-  "about": "Refs #2533. The f0b89866 real-hull pilot rows with extra 0.16 s and 0.88 s close frames. Death times are from the kill, hit times are from impact. Run with VS_LAYER_SPLIT=all.",
+  "about": "Refs #2533 run 9. The same three real-hull rows, with native close frames at both cameras and extra samples around the wreck swap. Death times are from the kill, hit times from impact. Run with VS_LAYER_SPLIT=all.",
   "cameras": [60, 26],
-  "cell": [640, 320],
-  "crop": {"60": [1280, 640], "26": [1920, 960]},
+  "cell": [1920, 960],
+  "crop": {"60": [1920, 960], "26": [1920, 960]},
   "rows": [
     {
       "id": "pilot_sunward_death",
+      "clip": true,
+      "review_times": [0.16, 0.5, 0.88, 1.1, 1.32, 1.45, 2.5, 7],
       "group": "layered pilot",
       "label": "V16_37 | Sunward cruiser death (layered pilot)",
       "att": ["deathless", "Cruiser"],
@@ -18,12 +20,14 @@
       "windows": [
         ["event", 0, 1], ["event", 0.0166667, 1], ["event", 0.16, 1], ["event", 0.2, 1],
         ["event", 0.5, 1], ["event", 0.733333, 1], ["event", 0.88, 1], ["event", 1.1, 1],
-        ["event", 1.7, 1], ["event", 2.5, 1], ["event", 3.5, 1], ["event", 4.5, 1], ["event", 6, 1], ["event", 7, 1]
+        ["event", 1.32, 1], ["event", 1.45, 1], ["event", 1.7, 1], ["event", 2.5, 1], ["event", 3.5, 1], ["event", 4.5, 1], ["event", 6, 1], ["event", 7, 1]
       ],
       "key": 1
     },
     {
       "id": "pilot_glasswright_death",
+      "clip": true,
+      "review_times": [0.16, 0.5, 0.88, 1.1, 1.32, 1.45, 2.5, 7],
       "group": "layered pilot",
       "label": "I15_11 | Glasswright cruiser death (layered pilot)",
       "att": ["deathless", "Cruiser"],
@@ -36,14 +40,16 @@
       "windows": [
         ["event", 0, 1], ["event", 0.0166667, 1], ["event", 0.16, 1], ["event", 0.2, 1],
         ["event", 0.5, 1], ["event", 0.733333, 1], ["event", 0.88, 1], ["event", 1.1, 1],
-        ["event", 1.7, 1], ["event", 2.5, 1], ["event", 3.5, 1], ["event", 4.5, 1], ["event", 6, 1], ["event", 7, 1]
+        ["event", 1.32, 1], ["event", 1.45, 1], ["event", 1.7, 1], ["event", 2.5, 1], ["event", 3.5, 1], ["event", 4.5, 1], ["event", 6, 1], ["event", 7, 1]
       ],
       "key": 1
     },
     {
       "id": "pilot_sunward_heavy_hit",
+      "clip": true,
+      "review_times": [0, 0.1, 0.16, 0.35, 0.5, 0.88, 1.7, 3],
       "group": "layered pilot",
-      "label": "V16_37 | Sunward heavy macro hit on metal (unchanged control)",
+      "label": "V16_37 | Sunward heavy macro hit on metal (run 9)",
       "att": ["hegemony", "Cruiser"],
       "tgt": ["voidsworn", "Cruiser"],
       "expect_code": "V16_37",
@@ -58,7 +64,7 @@
       "windows": [
         ["impact", -0.05, 1], ["impact", 0, 1], ["impact", 0.0333333, 1], ["impact", 0.0666667, 1],
         ["impact", 0.1, 1], ["impact", 0.16, 1], ["impact", 0.2, 1], ["impact", 0.35, 1], ["impact", 0.5, 1],
-        ["impact", 0.8, 1], ["impact", 0.88, 1], ["impact", 1.2, 1], ["impact", 2, 1], ["impact", 3, 1]
+        ["impact", 0.8, 1], ["impact", 0.88, 1], ["impact", 1.2, 1], ["impact", 1.7, 1], ["impact", 2, 1], ["impact", 3, 1]
       ],
       "key": 1
     }
