@@ -26,6 +26,8 @@ if not exist "%GODOT%" (
 set "OUT=%ROOT%\godot\audio\test\results"
 if not exist "%OUT%" mkdir "%OUT%"
 set "FAILS=0"
+set "TMO_GODOT_PROOF=1"
+set "TMO_EXPECT="
 call :check audio res://audio/test/audio_check.gd "AUDIO CHECK PASS"
 call :check salvo res://audio/test/salvo_check.gd "SALVO CHECK PASS"
 call :check mix2034 res://audio/test/mix_2034_check.gd "MIX 2034 CHECK PASS"
@@ -38,7 +40,8 @@ exit /b %RESULT%
 
 :check
 echo Running %~1 check...
-"%GODOT%" --headless --path "%ROOT%\godot" --log-file "%OUT%\%~1_engine.log" --script %~2 > "%OUT%\%~1.log" 2>&1
+set "TMO_STEP=audio %~1"
+call "%~dp0tmo.bat" 300 "%GODOT%" --headless --path "%ROOT%\godot" --log-file "%OUT%\%~1_engine.log" --script %~2 > "%OUT%\%~1.log" 2>&1
 if errorlevel 1 goto :failed
 findstr /x /c:%3 "%OUT%\%~1.log" >nul
 if errorlevel 1 goto :failed

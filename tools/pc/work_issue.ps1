@@ -530,6 +530,8 @@ if ($mode -eq 'prep') {
   [IO.File]::WriteAllText($bodyFile, [string]$i.body, $utf8)
   & (Join-Path $PSScriptRoot 'runner_common.ps1') base $repo $out $bodyFile
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  $tierBrief = (& (Join-Path $PSScriptRoot 'runner_common.ps1') tier-brief $repo $out $bodyFile) -join "`n"
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   $resume = Read-Txt (Join-Path $out 'resume.txt')
   $evidence = if ($i.review) { $i.review.rules } else { @"
 - Keep scratch output (logs, temp files) out of this folder, in the system temp folder.
@@ -553,7 +555,7 @@ $resume
 
 Rules:
 - Do exactly what the job below asks. Change nothing else. Read the brief it names first.
-- Run only the checks named in the job's "Done when" line and the checks for the files you changed.
+$tierBrief
 - No em dashes in anything you write. Plain words, plain ASCII.
 - Do not push. Commit only a merge explicitly assigned in the Step one resume note above. The runner commits all other work after you finish.
 - The runner handles Base and resume merges before you start unless Step one says otherwise. Do not run git merge except for the pinned follow-up merges named in that note. Report a missing base in your report.
@@ -573,8 +575,6 @@ Before you finish, check how your change reaches the rest of the game (the revie
 Put one line per item in your report with what you found.
 
 How to run things on this PC (Windows 10; your shell is Git Bash):
-- For changes in godot/rules or to rules tables, run rules and campaign parity (needs Godot):
-  cmd.exe //c "tools\\pc\\parity.bat nopause"
 - Godot 4 console exe: $godot
   Before any Godot run that loads scenes, UI or textures, import once: "$godot" --headless --path godot --import
 - Screenshots of the campaign UI: godot/campaign/test/r1_ui_shots.gd is a worked example of a script that builds a campaign

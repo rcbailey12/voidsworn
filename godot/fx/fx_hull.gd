@@ -735,49 +735,91 @@ static func separate_imported_rooms(root: Node3D) -> void:
 				_partition_rooms(part)
 
 
-static func _partition_rooms(mi: MeshInstance3D) -> void:
-	var src := mi.mesh as ArrayMesh
-	if src == null or mi.skin != null or src.get_blend_shape_count() > 0:
-		return
-	var inside := PackedInt32Array()
-	var outside := PackedInt32Array()
-	for si in src.get_surface_count():
-		if interior_material(src.surface_get_material(si)):
-			inside.append(si)
+# Issue 2466 / 2655 run 6: sliced room partition for battle loads. Reads raw surface
+# dicts on the main thread, decodes interior LOD index buffers on a worker thread,
+# and checks the slice budget between surfaces via checkpoint(force_yield, last_step).
+# Returns false if cancelled via checkpoint.
+static func separate_imported_rooms_sliced(root: Node3D, checkpoint := Callable(), on_worker := Callable()) -> bool:
+	var nodes: Array = [root]
+	nodes.append_array(root.find_children("*", "Node3D", true, false))
+	for nd in nodes:
+		var contract = nd.get_meta("voidsworn_destruct", nd.get_meta("extras", {}).get("voidsworn_destruct", {}))
+		if not contract is Dictionary or int(contract.get("version", 0)) != 1:
+			continue
+		var parts: Array = [nd]
+		parts.append_array(nd.find_children("*", "MeshInstance3D", true, false))
+		for part in parts:
+			if part is MeshInstance3D and part.mesh != null:
+				_mark_interior(part, contract)
+				if not await _partition_rooms_sliced(part, checkpoint, on_worker):
+					return false
+	return true
+
+
+static func _decode_surface_lods(surf: Dictionary) -> Dictionary:
+	var raw_lods: Array = surf.get("lods", [])
+	if raw_lods.is_empty():
+		return {"ok": true, "lods": {}}
+	var vertex_count := int(surf.get("vertex_count", 0))
+	if vertex_count <= 0:
+		return {"ok": false, "lods": {}}
+	# Godot packs 16-bit indices when max vertex index fits in u16 (vertex_count <= 65536), else u32.
+	var stride := 2 if vertex_count <= 65536 else 4
+	var index_count := int(surf.get("index_count", 0))
+	var index_bytes: PackedByteArray = surf.get("index_data", PackedByteArray()) if surf.get("index_data") is PackedByteArray else PackedByteArray()
+	if index_count > 0 and index_bytes.size() != index_count * stride:
+		return {"ok": false, "lods": {}}
+	var primitive := int(surf.get("primitive", Mesh.PRIMITIVE_TRIANGLES))
+	var out := {}
+	for lod in raw_lods:
+		if not (lod is Dictionary):
+			return {"ok": false, "lods": {}}
+		var raw_data = lod.get("index_data")
+		if not (raw_data is PackedByteArray):
+			return {"ok": false, "lods": {}}
+		var data: PackedByteArray = raw_data
+		if data.is_empty() or data.size() % stride != 0:
+			return {"ok": false, "lods": {}}
+		var n := data.size() / stride
+		if index_count > 0 and n >= index_count:
+			return {"ok": false, "lods": {}}
+		if primitive == Mesh.PRIMITIVE_TRIANGLES and (n < 3 or n % 3 != 0):
+			return {"ok": false, "lods": {}}
+		var indices: PackedInt32Array
+		if stride == 2:
+			indices = PackedInt32Array()
+			indices.resize(n)
+			for k in n:
+				var idx := data.decode_u16(k * 2)
+				if idx < 0 or idx >= vertex_count:
+					return {"ok": false, "lods": {}}
+				indices[k] = idx
 		else:
-			outside.append(si)
-	if inside.is_empty() or outside.is_empty():
-		return
-	if not _render_partitions.has(src):
-		var skin := src.duplicate() as ArrayMesh
-		var rooms := src.duplicate() as ArrayMesh
-		# An imported shadow mesh can still include the room triangles. Its
-		# vertex layout must match the visible surfaces, so only split a
-		# paired shadow mesh. Otherwise cast from the remaining skin itself.
-		var shadow := src.shadow_mesh as ArrayMesh
-		var skin_shadow: ArrayMesh
-		if shadow != null and shadow.get_surface_count() == src.get_surface_count():
-			var paired := true
-			for si in src.get_surface_count():
-				if shadow.surface_get_primitive_type(si) != src.surface_get_primitive_type(si) \
-						or shadow.surface_get_array_len(si) != src.surface_get_array_len(si):
-					paired = false
+			indices = data.to_int32_array()
+			for k in n:
+				var idx := indices[k]
+				if idx < 0 or idx >= vertex_count:
+					return {"ok": false, "lods": {}}
+		if primitive == Mesh.PRIMITIVE_TRIANGLES:
+			var has_tri := false
+			for t in range(0, n, 3):
+				if indices[t] != indices[t + 1] and indices[t + 1] != indices[t + 2] and indices[t] != indices[t + 2]:
+					has_tri = true
 					break
-			if paired:
-				skin_shadow = shadow.duplicate() as ArrayMesh
-		skin.shadow_mesh = null
-		rooms.shadow_mesh = null
-		# Remove in reverse to keep the surviving surface IDs in order.
-		for j in range(inside.size() - 1, -1, -1):
-			skin.surface_remove(inside[j])
-			if skin_shadow != null:
-				skin_shadow.surface_remove(inside[j])
-		for j in range(outside.size() - 1, -1, -1):
-			rooms.surface_remove(outside[j])
-		skin.shadow_mesh = skin_shadow
-		if _render_partitions.size() >= GEO_LIMIT:
-			_render_partitions.erase(_render_partitions.keys()[0])
-		_render_partitions[src] = [skin, rooms]
+			if not has_tri:
+				return {"ok": false, "lods": {}}
+		var edge := float(lod.get("edge_length", 0.0))
+		if out.has(edge):
+			return {"ok": false, "lods": {}}
+		out[edge] = indices
+	return {"ok": out.size() == raw_lods.size(), "lods": out}
+
+
+static func _surface_lods(src: ArrayMesh, si: int) -> Dictionary:
+	return _decode_surface_lods(RenderingServer.mesh_get_surface(src.get_rid(), si))
+
+
+static func _apply_room_partition(mi: MeshInstance3D, src: ArrayMesh, inside: PackedInt32Array, outside: PackedInt32Array) -> void:
 	var room := MeshInstance3D.new()
 	room.name = "interior_rooms"
 	room.set_meta("interior_partition", true)
@@ -800,6 +842,166 @@ static func _partition_rooms(mi: MeshInstance3D) -> void:
 	# Rendering is split, but collision still sees the original mixed mesh's
 	# bounds and unsnapped exterior arrays.
 	mi.set_meta("room_partition_bounds", src.get_aabb())
+
+
+static func _paired_shadow_mesh(src: ArrayMesh) -> ArrayMesh:
+	var shadow := src.shadow_mesh as ArrayMesh
+	if shadow == null or shadow.get_surface_count() != src.get_surface_count():
+		return null
+	for si in src.get_surface_count():
+		if shadow.surface_get_primitive_type(si) != src.surface_get_primitive_type(si) \
+				or shadow.surface_get_array_len(si) != src.surface_get_array_len(si):
+			return null
+	return shadow.duplicate() as ArrayMesh
+
+
+static func _store_room_partition(src: ArrayMesh, skin: ArrayMesh, rooms: ArrayMesh) -> void:
+	if _render_partitions.size() >= GEO_LIMIT:
+		_render_partitions.erase(_render_partitions.keys()[0])
+	_render_partitions[src] = [skin, rooms]
+
+
+static func _partition_rooms(mi: MeshInstance3D) -> void:
+	var src := mi.mesh as ArrayMesh
+	if src == null or mi.skin != null or src.get_blend_shape_count() > 0:
+		return
+	var inside := PackedInt32Array()
+	var outside := PackedInt32Array()
+	for si in src.get_surface_count():
+		if interior_material(src.surface_get_material(si)):
+			inside.append(si)
+		else:
+			outside.append(si)
+	if inside.is_empty() or outside.is_empty():
+		return
+	if not _render_partitions.has(src):
+		var skin := src.duplicate() as ArrayMesh
+		# Build rooms from only the interior surfaces (preserving their LODs) instead of
+		# duplicating the full exterior mesh and removing every exterior surface one by one.
+		var rooms := ArrayMesh.new()
+		for si in inside:
+			var arrays := src.surface_get_arrays(si)
+			if arrays.is_empty():
+				break
+			var lod_info := _surface_lods(src, si)
+			if not bool(lod_info["ok"]):
+				break
+			var flags := src.surface_get_format(si) & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+			rooms.add_surface_from_arrays(src.surface_get_primitive_type(si), arrays, [], lod_info["lods"], flags)
+			var dst := rooms.get_surface_count() - 1
+			rooms.surface_set_material(dst, src.surface_get_material(si))
+			rooms.surface_set_name(dst, src.surface_get_name(si))
+		if rooms.get_surface_count() != inside.size():
+			rooms = src.duplicate() as ArrayMesh
+			rooms.shadow_mesh = null
+			for j in range(outside.size() - 1, -1, -1):
+				rooms.surface_remove(outside[j])
+		# An imported shadow mesh can still include the room triangles. Its
+		# vertex layout must match the visible surfaces, so only split a
+		# paired shadow mesh. Otherwise cast from the remaining skin itself.
+		var skin_shadow := _paired_shadow_mesh(src)
+		skin.shadow_mesh = null
+		# Remove in reverse to keep the surviving surface IDs in order.
+		for j in range(inside.size() - 1, -1, -1):
+			skin.surface_remove(inside[j])
+			if skin_shadow != null:
+				skin_shadow.surface_remove(inside[j])
+		skin.shadow_mesh = skin_shadow
+		_store_room_partition(src, skin, rooms)
+	_apply_room_partition(mi, src, inside, outside)
+
+
+static func _partition_rooms_sliced(mi: MeshInstance3D, checkpoint: Callable, on_worker: Callable) -> bool:
+	var src := mi.mesh as ArrayMesh
+	if src == null or mi.skin != null or src.get_blend_shape_count() > 0:
+		return true
+	var inside := PackedInt32Array()
+	var outside := PackedInt32Array()
+	for si in src.get_surface_count():
+		if interior_material(src.surface_get_material(si)):
+			inside.append(si)
+		else:
+			outside.append(si)
+	if inside.is_empty() or outside.is_empty():
+		return true
+	if not _render_partitions.has(src):
+		var raw_surfs: Array[Dictionary] = []
+		var any_lods := false
+		for si in inside:
+			var raw := RenderingServer.mesh_get_surface(src.get_rid(), si)
+			raw_surfs.append(raw)
+			if not (raw.get("lods", []) as Array).is_empty():
+				any_lods = true
+			if checkpoint.is_valid():
+				if not await checkpoint.call(false, "read interior surface"):
+					return false
+		var decoded_lods: Array = []
+		if any_lods:
+			var out: Array = []
+			out.resize(raw_surfs.size())
+			var tid := WorkerThreadPool.add_task(func() -> void:
+				for k in raw_surfs.size():
+					out[k] = _decode_surface_lods(raw_surfs[k]))
+			if on_worker.is_valid():
+				on_worker.call(tid)
+			while not WorkerThreadPool.is_task_completed(tid):
+				if checkpoint.is_valid():
+					if not await checkpoint.call(true, "poll room LOD worker"):
+						return false
+				else:
+					OS.delay_msec(1)
+			WorkerThreadPool.wait_for_task_completion(tid)
+			if on_worker.is_valid():
+				on_worker.call(-1)
+			decoded_lods = out
+		else:
+			for _k in raw_surfs.size():
+				decoded_lods.append({"ok": true, "lods": {}})
+		if checkpoint.is_valid():
+			if not await checkpoint.call(false, "prepare room surface copies"):
+				return false
+		var rooms := ArrayMesh.new()
+		for k in inside.size():
+			var si := inside[k]
+			var arrays := src.surface_get_arrays(si)
+			if arrays.is_empty():
+				break
+			var lod_info: Dictionary = decoded_lods[k]
+			if not bool(lod_info["ok"]):
+				break
+			var flags := src.surface_get_format(si) & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+			rooms.add_surface_from_arrays(src.surface_get_primitive_type(si), arrays, [], lod_info["lods"], flags)
+			var dst := rooms.get_surface_count() - 1
+			rooms.surface_set_material(dst, src.surface_get_material(si))
+			rooms.surface_set_name(dst, src.surface_get_name(si))
+			if checkpoint.is_valid():
+				if not await checkpoint.call(false, "copy interior surface"):
+					return false
+		if rooms.get_surface_count() != inside.size():
+			if checkpoint.is_valid():
+				if not await checkpoint.call(false, "read fallback room surface"):
+					return false
+			rooms = src.duplicate() as ArrayMesh
+			rooms.shadow_mesh = null
+			for j in range(outside.size() - 1, -1, -1):
+				rooms.surface_remove(outside[j])
+			if checkpoint.is_valid():
+				if not await checkpoint.call(false, "build fallback room mesh"):
+					return false
+		var skin := src.duplicate() as ArrayMesh
+		var skin_shadow := _paired_shadow_mesh(src)
+		if checkpoint.is_valid():
+			if not await checkpoint.call(false, "duplicate skin and shadow mesh"):
+				return false
+		skin.shadow_mesh = null
+		for j in range(inside.size() - 1, -1, -1):
+			skin.surface_remove(inside[j])
+			if skin_shadow != null:
+				skin_shadow.surface_remove(inside[j])
+		skin.shadow_mesh = skin_shadow
+		_store_room_partition(src, skin, rooms)
+	_apply_room_partition(mi, src, inside, outside)
+	return true
 
 
 func _authored(root: Node3D) -> void:
@@ -926,7 +1128,7 @@ static func face_corners(triangle: int, strip: bool) -> Vector3i:
 
 
 func analyse(root: Node3D, meshes: Array, seed_v: int, build := {}) -> void:
-	var pending := begin_geometry(root, meshes, seed_v, false) if build.is_empty() else build
+	var pending := call("begin_geometry", root, meshes, seed_v, false) if build.is_empty() else build
 	var geo := _join_geometry(pending)
 	var samples: Dictionary = geo["sample_sets"][seed_v]
 	_rng.seed = seed_v
@@ -963,9 +1165,9 @@ func fx_band(fallback_length := -1.0) -> String:
 	return HT.fx_band(fx_class, float(L) if fallback_length < 0.0 else fallback_length)
 
 
-# LOAD39: only the main thread sees the ship or its resources. On a miss it snapshots
-# the packed arrays and mount pose. Direct callers use the same geometry pass inline.
-func begin_geometry(root: Node3D, meshes: Array, seed_v: int, threaded := true) -> Dictionary:
+# Only the main thread sees the ship or its resources. On a cache miss, read
+# the surfaces in slices before handing detached arrays and mount poses to a worker.
+func begin_geometry(root: Node3D, meshes: Array, seed_v: int, threaded := true, checkpoint := Callable()) -> Dictionary:
 	if code == "" and root.get("code") != null:
 		code = str(root.get("code"))
 	_authored(root)   # mark interior materials before taking the outside geometry
@@ -1014,7 +1216,12 @@ func begin_geometry(root: Node3D, meshes: Array, seed_v: int, threaded := true) 
 				result[0] = _build_sample_set(bounds, collider, seed_v)
 			return work
 	var resources: Array[Mesh] = []
-	var input := _geometry_input(root, meshes, inv, resources)
+	var reads: Array = []
+	var input := _geometry_input(root, meshes, inv, resources, reads)
+	for read in reads:
+		if checkpoint.is_valid() and not await checkpoint.call():
+			return {}   # the build left the tree during readback
+		_read_geometry_surface(read)
 	input["sample_seed"] = seed_v
 	var build := {"key": key, "resources": resources, "tid": -1}
 	if threaded:
@@ -1051,7 +1258,7 @@ func _join_geometry(build: Dictionary) -> Dictionary:
 	return geo
 
 
-func _geometry_input(root: Node3D, meshes: Array, inv: Transform3D, resources: Array[Mesh]) -> Dictionary:
+func _geometry_input(root: Node3D, meshes: Array, inv: Transform3D, resources: Array[Mesh], reads: Array) -> Dictionary:
 	var parts: Array = []
 	var has_turning_mesh := false
 	for i in meshes.size():
@@ -1064,7 +1271,9 @@ func _geometry_input(root: Node3D, meshes: Array, inv: Transform3D, resources: A
 		var xf := inv * mi.global_transform
 		var turning := not turrets.is_empty() and _turret_above(mi, root) >= 0
 		has_turning_mesh = has_turning_mesh or turning
-		parts.append([i, xf, _geometry_surfaces(mesh, mi.has_meta("room_partition_bounds")), turning])
+		var surfaces: Array = []
+		_plan_geometry_reads(mesh, surfaces, reads, mi.has_meta("room_partition_bounds"))
+		parts.append([i, xf, surfaces, turning])
 		resources.append(mesh)
 	var mounts_at_rest: Array = []
 	for t in turrets:
@@ -1077,7 +1286,7 @@ func _geometry_input(root: Node3D, meshes: Array, inv: Transform3D, resources: A
 		"need_fixed_bvh": has_turning_mesh, "need_core": points["core"].is_empty(), "code": code, "stb_z": stb_z}
 
 
-static func _geometry_surfaces(mesh: Mesh, was_mixed := false) -> Array:
+static func _plan_geometry_reads(mesh: Mesh, surfaces: Array, reads: Array, was_mixed: bool) -> void:
 	var array_mesh := mesh as ArrayMesh
 	var inside := {}
 	for si in mesh.get_surface_count():
@@ -1085,18 +1294,141 @@ static func _geometry_surfaces(mesh: Mesh, was_mixed := false) -> Array:
 			inside[si] = true
 	if array_mesh == null and not mesh is PrimitiveMesh and inside.is_empty():
 		# For other Mesh subclasses only the native call knows the primitive types.
-		return [[-1, mesh.get_faces(), PackedInt32Array(), false, false]]
-	var surfaces: Array = []
+		reads.append([mesh, surfaces, -1, -1, false, false])
+		return
 	for si in mesh.get_surface_count():
 		var primitive := array_mesh.surface_get_primitive_type(si) if array_mesh != null else Mesh.PRIMITIVE_TRIANGLES
 		if inside.has(si) or (primitive != Mesh.PRIMITIVE_TRIANGLES and primitive != Mesh.PRIMITIVE_TRIANGLE_STRIP):
 			continue
-		var arrays := mesh.surface_get_arrays(si)
-		if not arrays.is_empty() and arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array:
-			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
-			surfaces.append([si if array_mesh != null else -1, arrays[Mesh.ARRAY_VERTEX], indices,
-				primitive == Mesh.PRIMITIVE_TRIANGLE_STRIP, inside.is_empty() and not was_mixed])
-	return surfaces
+		reads.append([mesh, surfaces, si, si if array_mesh != null else -1, primitive == Mesh.PRIMITIVE_TRIANGLE_STRIP, inside.is_empty() and not was_mixed])
+
+
+static func _read_geometry_surface(read: Array) -> void:
+	var mesh: Mesh = read[0]
+	var surfaces: Array = read[1]
+	if read[2] == -1:
+		surfaces.append([-1, mesh.get_faces(), PackedInt32Array(), false, false])
+		return
+	var array_mesh := mesh as ArrayMesh
+	if array_mesh != null and array_mesh.get_blend_shape_count() == 0:
+		var raw := RenderingServer.mesh_get_surface(array_mesh.get_rid(), read[2])
+		var packed := _pack_raw_geometry_surface(raw)
+		if not packed.is_empty():
+			surfaces.append([read[3], packed, PackedInt32Array(), read[4], read[5]])
+			return
+	var arrays := mesh.surface_get_arrays(read[2])
+	if not arrays.is_empty() and arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array:
+		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+		surfaces.append([read[3], arrays[Mesh.ARRAY_VERTEX], indices, read[4], read[5]])
+
+
+# Whitelist of surface attribute bits supported by the raw position/index worker decode.
+# Any unsupported flag (2D vertices, dynamic update, empty vertex array, skinning/bones,
+# or unknown future flags) fails the check and falls back to surface_get_arrays.
+const RAW_GEO_SUPPORTED_ATTRS := (
+	Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT
+	| Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2
+	| Mesh.ARRAY_FORMAT_CUSTOM0 | Mesh.ARRAY_FORMAT_CUSTOM1 | Mesh.ARRAY_FORMAT_CUSTOM2 | Mesh.ARRAY_FORMAT_CUSTOM3
+	| Mesh.ARRAY_FORMAT_INDEX
+	| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT)
+	| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT)
+	| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM3_SHIFT)
+)
+
+
+# Pull only packed position and index bytes on the main thread so large hulls
+# decode vertices on the worker thread instead of unpacking unused attributes.
+static func _pack_raw_geometry_surface(raw: Dictionary) -> Dictionary:
+	if raw.is_empty():
+		return {}
+	var fmt := int(raw.get("format", 0))
+	if (fmt & Mesh.ARRAY_FORMAT_VERTEX) == 0:
+		return {}
+	var ver_mask := RenderingServer.ARRAY_FLAG_FORMAT_VERSION_MASK << RenderingServer.ARRAY_FLAG_FORMAT_VERSION_SHIFT
+	if (fmt & ver_mask) != RenderingServer.ARRAY_FLAG_FORMAT_CURRENT_VERSION:
+		return {}
+	var allowed_mask := RAW_GEO_SUPPORTED_ATTRS | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES | ver_mask
+	if (fmt & ~allowed_mask) != 0:
+		return {}
+	var vcnt := int(raw.get("vertex_count", 0))
+	if vcnt <= 0:
+		return {}
+	var compressed := (fmt & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES) != 0
+	if compressed and (fmt & Mesh.ARRAY_FORMAT_NORMAL) == 0:
+		return {}
+	var pos_stride := 8 if compressed else 12
+	if RenderingServer.mesh_surface_get_format_offset(fmt, vcnt, Mesh.ARRAY_VERTEX) != 0:
+		return {}
+	if RenderingServer.mesh_surface_get_format_vertex_stride(fmt, vcnt) != pos_stride:
+		return {}
+	var nt_stride := RenderingServer.mesh_surface_get_format_normal_tangent_stride(fmt, vcnt)
+	var vb = raw.get("vertex_data")
+	if not (vb is PackedByteArray) or (vb as PackedByteArray).size() != vcnt * (pos_stride + nt_stride):
+		return {}
+	var icnt := int(raw.get("index_count", 0))
+	var ib: PackedByteArray = raw.get("index_data", PackedByteArray()) if raw.get("index_data") is PackedByteArray else PackedByteArray()
+	var expected_istride := 2 if vcnt <= 65536 else 4
+	if icnt > 0 and ib.size() != icnt * expected_istride:
+		return {}
+	var aabb = raw.get("aabb")
+	if compressed and not (aabb is AABB):
+		return {}
+	return {
+		"vertex_data": vb,
+		"index_data": ib if icnt > 0 else PackedByteArray(),
+		"vertex_count": vcnt,
+		"index_count": icnt,
+		"compressed": compressed,
+		"aabb": aabb if aabb is AABB else AABB(),
+	}
+
+
+static func _decode_raw_vertices(packed: Dictionary, cancel: GeometryCancel = null) -> PackedVector3Array:
+	var vb: PackedByteArray = packed["vertex_data"]
+	var vcnt: int = packed["vertex_count"]
+	var out := PackedVector3Array()
+	out.resize(vcnt)
+	if bool(packed["compressed"]):
+		var aabb: AABB = packed["aabb"]
+		var px := aabb.position.x
+		var py := aabb.position.y
+		var pz := aabb.position.z
+		var sx := aabb.size.x / 65535.0
+		var sy := aabb.size.y / 65535.0
+		var sz := aabb.size.z / 65535.0
+		for i in vcnt:
+			if cancel != null and (i & 4095) == 0 and cancel.stopped():
+				return PackedVector3Array()
+			var o := i * 8
+			out[i] = Vector3(float(vb.decode_u16(o)) * sx + px, float(vb.decode_u16(o + 2)) * sy + py, float(vb.decode_u16(o + 4)) * sz + pz)
+	else:
+		for i in vcnt:
+			if cancel != null and (i & 4095) == 0 and cancel.stopped():
+				return PackedVector3Array()
+			var o := i * 12
+			out[i] = Vector3(vb.decode_float(o), vb.decode_float(o + 4), vb.decode_float(o + 8))
+	return out
+
+
+static func _decode_raw_indices(packed: Dictionary, cancel: GeometryCancel = null) -> PackedInt32Array:
+	var icnt: int = packed["index_count"]
+	if icnt <= 0:
+		return PackedInt32Array()
+	var ib: PackedByteArray = packed["index_data"]
+	var out := PackedInt32Array()
+	out.resize(icnt)
+	if ib.size() == icnt * 2:
+		for i in icnt:
+			if cancel != null and (i & 8191) == 0 and cancel.stopped():
+				return PackedInt32Array()
+			out[i] = ib.decode_u16(i * 2)
+	elif ib.size() == icnt * 4:
+		for i in icnt:
+			if cancel != null and (i & 8191) == 0 and cancel.stopped():
+				return PackedInt32Array()
+			out[i] = ib.decode_u32(i * 4)
+	return out
 
 
 static func _queue_geometry(input: Dictionary, out: Array, cancel: GeometryCancel) -> int:
@@ -1125,8 +1457,19 @@ static func _build_geometry(input: Dictionary, cancel: GeometryCancel = null) ->
 			if cancel != null and cancel.stopped():
 				return {}
 			var start: int = (faces.size() + part_faces.size()) / 3
-			var v: PackedVector3Array = surf[1]
-			var idx: PackedInt32Array = surf[2]
+			var v: PackedVector3Array
+			var idx: PackedInt32Array
+			if surf[1] is Dictionary:
+				var packed: Dictionary = surf[1]
+				v = _decode_raw_vertices(packed, cancel)
+				if cancel != null and cancel.stopped():
+					return {}
+				idx = _decode_raw_indices(packed, cancel)
+				if cancel != null and cancel.stopped():
+					return {}
+			else:
+				v = surf[1]
+				idx = surf[2]
 			var strip: bool = surf[3]
 			# Mesh.get_faces() goes through a native TriangleMesh, which snaps in
 			# mesh space first. The authored-interior path used raw outside arrays.
