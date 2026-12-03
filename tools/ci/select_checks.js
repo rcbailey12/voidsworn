@@ -40,12 +40,10 @@ const A16_INPUTS = [
   // The CI hash check and the seam test's direct inputs in fixture mode.
   'tools/recipe/sheet_fixture_hash.py',
   'godot/fx/test/fixtures/',
-  'godot/fx/test/death_seam_check.gd',
-  'godot/fx/fx.gd',
-  'godot/fx/fx_death.gd',
-  'godot/fx/fx_breach.gd',
-  'godot/fx/fx_hull.gd',
-  'godot/fx/fx_destruct_labels.gd',
+  // Artoo on PR 2820: the seam test runs through the shared plume material and shaders too, so any effects
+  // script is an input; a hand list of fx files missed fx_damage_plume.gd and fx_shaders.gd.
+  'godot/fx/',
+  'godot/render/hull_table.gd',
   'godot/rules/data/tables.json',
   'godot/tools/ci/craft_glb.gd',
   'godot/tools/ci/check_guard.gd',

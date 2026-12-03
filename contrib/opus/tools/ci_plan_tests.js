@@ -39,7 +39,7 @@ function runPlan(args, options = {}) {
 function samples() {
   const cases = [
     ['docs', 'docs/notes.md', 'none', '[]', 0, false, pcRows + ',r1_tests,naming_lint_game,' + bookRows],
-    ['effects', 'godot/fx/fx_weapons.gd', 'area', '[1]', 1, false, pcRows + ',r1_tests,' + bookRows],
+    ['effects', 'godot/fx/fx_weapons.gd', 'area', '[1]', 1, false, pcRows + ',r1_tests,' + bookRows, true],  // any fx script feeds the seam test (Artoo, PR 2820)
     ['tools', 'tools/pc/runner.ps1', 'full', allShards, 1, false, 'naming_lint_game,' + bookRows],
     ['core', 'godot/rules/data/tables.json', 'full', allShards, 1, true, pcRows + ',' + bookRows, true],
     ['audio', 'godot/audio/cues.json', 'area', '[4]', 4, false, pcRows + ',r1_tests,' + bookRows],
@@ -60,7 +60,7 @@ function samples() {
     console.log(`PASS ${label}: standing=${actual.run_standing} parity=${actual.run_parity} safety=${actual.run_rules_safety} ` +
       `game=${actual.run_game} a16=${actual.run_a16} reads=${actual.run_campaign_reads} shards=${shards} core=${core} skip_rows=${skip}`);
   }
-  const forced = runPlan(['--sample', write('paths', 'godot/fx/fx_weapons.gd\n')],
+  const forced = runPlan(['--sample', write('paths', 'godot/audio/cues.json\n')],
     { env: { GODOT_CHANGED_AREA_CHECKS: '0' } }).values;
   assert.equal(forced.game_shards, allShards);
   assert.equal(forced.run_parity, 'false', 'override forces all game shards, not unrelated rules jobs');
@@ -78,8 +78,9 @@ function a16Inputs() {
   for (const file of [...files, dir + 'nested/new.glb.gz', 'godot/fx/fx_death.gd', 'godot/rules/data/tables.json']) {
     assert.equal(runA16(file), true, file);
   }
-  assert.equal(runA16('godot/fx/fx_death.gd.uid'), false, 'match exact file paths');
-  assert.equal(runA16('godot/fx/test/fixtures_other/ship.glb.gz'), false, 'match the fixture directory only');
+  assert.equal(runA16('godot/fx_death.gd'), false, 'match exact paths and folders, not name prefixes');
+  assert.equal(runA16('godot/fx_extra/ship.glb.gz'), false, 'a folder entry matches that folder only');
+  assert.equal(runA16('godot/fx/fx_damage_plume.gd'), true, 'the shared plume material feeds the seam test (Artoo, PR 2820)');
   assert.equal(runA16('docs/notes.md', { forceFull: true }), true, 'forced full checks run A16');
   assert.equal(runA16(files[0], { ahead: false }), false, 'nothing ahead of main');
   console.log('PASS A16 inputs: every hashed path, fixture folder, seam dependencies and full-check override');
