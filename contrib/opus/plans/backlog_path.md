@@ -141,7 +141,8 @@ death integration and wreck work. Weapon waves can use the installed hulls indep
    and flash budgets still hold.
 3. **Step 4, all six deaths.** Start Chorus with CH-DEATH-C (R506). The lead uses 2596 prep, updates the two
    deaths_and_hits.md recipe passages, and ties the death and wound palettes to the same organic recipe. Show
-   torn crimson-umber tissue, bone and yellow-green ichor on hits and deaths, including debris, thorns and ticks.
+   torn crimson-umber tissue, dark chitin and gristle (never white bone) and dark, murky olive to amber-green ichor
+   (never bright green-yellow, R542) on hits and deaths, including debris, thorns and ticks.
    Assets can be made beside 2503. Game-side breakup waits for the D21_23 proof. Bring back the Sunward and
    Glasswright pilots for labelled kills. Eclipse, Meridian Directorate and Ashfall Hullbreakers each get a run.
 4. **Step 5, weapons (2436).** Wave 1 landed the baked muzzle, impact and shield layers. The stand-in is gone.
