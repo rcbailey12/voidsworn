@@ -28,7 +28,9 @@ set "WATCH_ENTERED=1"
 rem On a mixed-version restart, refresh the common helper before either watcher tries startup recovery.
 if exist "queue\running\*.bat" (call :recovery_tools) else if exist "queue_b\running\*.bat" call :recovery_tools
 rem Lane B still serves queue_b from build_b. Startup opens only this watcher, so it must start its CPU sibling.
-if exist watcher_b.bat start "" /min "%~dp0watcher_b.bat"
+rem ShellExecute starts it without inheriting this cmd's queue lock: a plain start let watcher_b hold
+rem queue\watcher.lock after the root watcher closed, so no new root watcher could start (Dec 3, 21:08).
+if exist watcher_b.bat powershell -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop'; Start-Process -FilePath $env:ComSpec -ArgumentList ('/c '+[char]34+[char]34+$env:WATCH_ROOT+'\watcher_b.bat'+[char]34+[char]34) -WorkingDirectory $env:WATCH_ROOT -WindowStyle Minimized"
 schtasks /query /tn "Voidsworn Janitor" >nul 2>&1 || echo WARNING: Voidsworn Janitor task missing or unreadable. Run janitor_task.bat from the current tools_live pc folder.
 set "OX_MINUTE="
 set "LP_MINUTE="
