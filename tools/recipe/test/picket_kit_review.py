@@ -7,6 +7,7 @@ Use --selftest in place of OUTPUT_DIR to run the geometry checks without renderi
 
 import json
 from math import ceil
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -18,10 +19,11 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE = ROOT / 'contrib/codex/picket_astra_1122'
-for folder in (ROOT / 'tools', ROOT / 'tools/blender/build_sheets', ROOT / 'tools/recipe', SOURCE):
+for folder in (ROOT / 'tools', ROOT / 'tools/blender/build_sheets', ROOT / 'tools/blender/r209', ROOT / 'tools/recipe', SOURCE):
     sys.path.insert(0, str(folder))
 
 import contract
+from cycles_devices import configure_cycles_device
 import hegemony_H7A as astra
 import variants
 from hull_methods import (FlatSoleLoft, belly_cover, broken_stripe, loft_module,
@@ -172,7 +174,9 @@ def build(use_shared):
 
 def render(scene, directory, label):
     scene.render.engine = 'CYCLES'
-    scene.cycles.device = 'CPU'
+    scene.cycles.device = os.environ.get('SHEET_DEVICE', 'GPU' if os.name == 'nt' else 'CPU').upper()
+    if scene.cycles.device == 'GPU':
+        configure_cycles_device(scene)
     scene.cycles.samples = 16
     scene.cycles.use_denoising = True
     scene.render.resolution_x = 600

@@ -1,4 +1,4 @@
-# Issue 209 round 7: the sandbox preview (CPU Cycles, no bake). Builds a cell, paints it with the procedural materials directly and
+# Issue 209 round 7: a Cycles preview (no bake). Builds a cell, paints it with the procedural materials directly and
 # renders the views the round 7 sheets need. The PC run (bakeAb6.py, render.py) is the full-quality version of the same pictures.
 # usage: python3.11 preview7.py OUT_DIR MODULE [name=TAG] [res=1024] [samples=16] [views=concept,side,top,...] [clay=0|1]
 #                               [light=studio|concept|game] [paint=paint] [crop=x0,y0,x1,y1] [save=1]
@@ -12,6 +12,7 @@ import os, sys, math, json, importlib, time
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import bpy
 from mathutils import Vector, Matrix
+from cycles_devices import configure_cycles_device
 a = sys.argv[1:]; OUT, MOD = a[0], a[1]
 kw = dict(x.split('=', 1) for x in a[2:] if '=' in x)
 RES = int(kw.get('res', 1024)); SAMP = int(kw.get('samples', 16)); VIEWS = kw.get('views', 'concept').split(','); CLAY = kw.get('clay', '0') == '1'
@@ -22,7 +23,11 @@ S, Pl, hard, gen, notes, prox = M.build_geometry()
 import common as C
 P = importlib.import_module(kw.get('paint', 'paint'))
 P.assign(S + Pl + hard, S + Pl)
-sc = bpy.context.scene; sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = SAMP; sc.cycles.use_denoising = True
+sc = bpy.context.scene; sc.render.engine = 'CYCLES'
+sc.cycles.device = os.environ.get('SHEET_DEVICE', 'GPU' if os.name == 'nt' else 'CPU').upper()
+if sc.cycles.device == 'GPU':
+    configure_cycles_device(sc)
+sc.cycles.samples = SAMP; sc.cycles.use_denoising = True
 sc.view_settings.view_transform = 'AgX'
 w = bpy.data.worlds.new('w'); sc.world = w; w.use_nodes = True; bg = w.node_tree.nodes['Background']
 bg.inputs['Color'].default_value = (.035, .037, .042, 1)
