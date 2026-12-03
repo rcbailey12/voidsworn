@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { removeTestDir } = require('./test_teardown');
 const root = path.resolve(__dirname, '../../..');
 const jobs = path.join(root, 'tools/pc/jobs');
@@ -16,6 +17,7 @@ const read = p => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 const head = read(path.join(jobs, 'opus_job_head.bat'));
 const tpl = read(path.join(jobs, 'opus_job_template.bat'));
 const sky = read(path.join(root, 'contrib/opus/pc/sky/capture_sky_2662.bat'));
+const timing = read(path.join(root, 'contrib/opus/pc/sky/timing_sky_2662.bat'));
 
 // ---------------------------------------------------------------- static contract
 const co = head.slice(head.indexOf('\n:oj_checkout\n'), head.indexOf('\n:oj_ships\n'));
@@ -35,8 +37,83 @@ assert(sky.includes('set "OJ_SLOTS=1"') && !sky.includes('OJ_KEEP_CHECKOUTS'));
 assert(sky.indexOf(' slotcompare ') < sky.indexOf('call :shot'));
 assert.match(sky, /if \/i "%BEFORE%"=="%AFTER%" goto sky_old_ready[\s\S]+call :release_slot[\s\S]+checkout old/);
 assert.match(sky, /look_bench_import\.bat" "%OLD_REPO%\\godot"/);
-assert(sky.indexOf('call :release_slot', sky.indexOf('rem ---- Phase 3')) < sky.indexOf('compose look-dev sheets'));
+assert(sky.indexOf(' sky before cache lookup') < sky.indexOf('checkout old'), 'a cache hit skips the old checkout and renders');
+assert.match(sky, /if exist "%RAW%\\before_commit.txt" goto capture_ready/);
+assert.doesNotMatch(sky, /call :shot "timing"|scene_gate\.tscn|compose look-dev sheets/);
+assert.match(timing, /checkout timing "%AFTER%"[\s\S]+look_bench_import\.bat[\s\S]+call :timing_ab 1920x1080[\s\S]+call :timing_ab 3840x2160/);
+assert.match(timing, /PC_GPU_MODE=solo"[\s\S]+scene_gate\.tscn[\s\S]+call :release_slot[\s\S]+PC_GPU_MODE=none"[\s\S]+compose look-dev sheets/);
+assert.match(timing, /:timing_ab[\s\S]+PC_GPU_MODE=solo"[\s\S]+--part timing/);
+assert.match(timing, /if not defined JW_FAILED if exist "%REVIEW%\\PASS.txt" call :relay_sheets/);
 console.log('PASS slots static: checkout goes through a slot with OJ_SLOTS=1, side files in the attempt, release after the result');
+
+// Cache lookups and timing handoffs do not need a live PC queue or Godot.
+const skyTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sky2662-files-'));
+try {
+  const capture = path.join(skyTmp, 'capture'), raw = path.join(capture, 'raw');
+  const cache = path.join(skyTmp, 'shots'), next = path.join(skyTmp, 'next');
+  const before = 'a'.repeat(40), after = 'b'.repeat(40);
+  const pictures = [
+    'before_map_hollow_sun.png', 'before_podium_hollow_sun.png',
+    ...['nebula_storm', 'deep_storm'].flatMap(field => ['gas', 'sun'].map(layer => `banding_${field}_${layer}_before.png`)),
+  ];
+  const fixture = (file, data) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, data);
+  };
+  const files = (...args) => {
+    const r = spawnSync(process.platform === 'win32' ? 'python' : 'python3',
+      [path.join(root, 'contrib/opus/pc/sky/sky_2662_files.py'), ...args], { encoding: 'utf8' });
+    if (r.error) throw r.error;
+    return r;
+  };
+  const ok = (...args) => {
+    const r = files(...args);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    return r.stdout;
+  };
+  fs.mkdirSync(next);
+  assert.match(ok('get', cache, before, next), /before cache miss/);
+  assert.equal(fs.readdirSync(next).length, 0);
+  for (const picture of pictures) {
+    fixture(path.join(raw, picture), picture);
+    fixture(path.join(raw, picture + '.provenance.json'), JSON.stringify({
+      source_commit: before, image_sha256: createHash('sha256').update(picture).digest('hex'),
+    }));
+  }
+  fixture(path.join(raw, 'banding_before_metrics.json'), '{"ok":true}');
+  assert.match(ok('put', cache, before, raw), /before cache saved/);
+  assert.match(ok('get', cache, before, next), /before cache reused/);
+  assert.equal(read(path.join(next, 'before_commit.txt')).trim(), before);
+  for (const file of fs.readdirSync(raw)) assert.deepEqual(fs.readFileSync(path.join(raw, file)), fs.readFileSync(path.join(next, file)));
+  const other = path.join(skyTmp, 'other');
+  fs.mkdirSync(other);
+  assert.match(ok('get', cache, after, other), /before cache miss/);
+  // A wrongly named bundle still cannot provide before images for the new pin.
+  fs.copyFileSync(path.join(cache, 'before-cache', before + '.zip'), path.join(cache, 'before-cache', after + '.zip'));
+  assert.match(ok('get', cache, after, other), /before commit mismatch/);
+  assert.equal(fs.readdirSync(other).length, 0);
+
+  fixture(path.join(capture, 'capture_ready.txt'), `${after} ${before} 16\n`);
+  fixture(path.join(capture, 'done.txt'), 'FAILED: context\n');
+  assert.notEqual(files('stage', capture, other).status, 0);
+  assert.equal(fs.readdirSync(other).length, 0);
+  fixture(path.join(capture, 'done.txt'), 'PASS\n');
+  fixture(path.join(raw, 'hs3_crop_4k.png.provenance.json'), JSON.stringify({ source_commit: before }));
+  assert.notEqual(files('stage', capture, other).status, 0);
+  fixture(path.join(raw, 'hs3_crop_4k.png.provenance.json'), JSON.stringify({ source_commit: after }));
+  for (const name of ['build_sky_2662_sheets.py', 'stamp_tools/picture_provenance.py', 'stamp_tools/picture_font.json', 'new_ships_identity.txt']) {
+    fixture(path.join(capture, name), name);
+  }
+  assert.match(ok('stage', capture, other), /staged capture/);
+  assert.equal(read(path.join(other, 'capture_ready.txt')).trim(), `${after} ${before} 16`);
+  assert.equal(read(path.join(other, 'raw', pictures[0])), pictures[0]);
+  fixture(path.join(other, 'raw', 'timing_1920x1080.json'), '{}');
+  assert(!fs.existsSync(path.join(raw, 'timing_1920x1080.json')), 'timing never writes into the original capture');
+  console.log('PASS sky 2662: same pin reuses complete before proof, a changed pin misses, and timing needs a successful matching capture');
+} finally {
+  removeTestDir(skyTmp);
+}
+if (process.argv.includes('--sky-only')) return;
 
 // ---------------------------------------------------------------- live fixtures (pwsh)
 const windows = process.platform === 'win32';
@@ -172,6 +249,9 @@ try {
   if (engine) runImport(bench, 0);
   const surprise = path.join(fleetRepo, 'godot/assets/ships/fixture/unique.scn');
   write(surprise, 'one-off job output\n');
+  const retired = 'godot/assets/ships/retired/retired.glb';
+  write(path.join(fleetRepo, retired), 'not in the installed fleet\n');
+  write(path.join(fleetRepo, retired + '.import'), 'stale import settings\n');
   const modified = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAANSURBVBhXY2Bg+P8fAAMCAf/Jsq3uAAAAAElFTkSuQmCC', 'base64');
   assert.equal(modified.length, image.length);
   write(installedHull, modified);
@@ -182,6 +262,7 @@ try {
   assert.deepEqual(fs.readFileSync(hull), modified);
   assert.equal(read(hull + '.import'), importSettings.replace(/\r\n/g, '\n'), 'replacing the source keeps the local settings and UID');
   assert.equal(read(hull + '.uid'), 'local uid\n');
+  assert(!fs.existsSync(path.dirname(path.join(fleetRepo, retired))), 'non-fleet hull, sidecar and empty folder cleared');
   if (engine) runImport(newer, 1); // Same timestamp and length, but the editor must see new bytes.
   assert.equal(fs.readFileSync(path.join(bench, 'out_bench/slot_leftovers/files/godot/assets/ships/fixture/unique.scn'), 'utf8'), 'one-off job output\n');
   const split = attempt('fleetSplitSky', 1, fleetVt);

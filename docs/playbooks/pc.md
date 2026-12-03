@@ -299,6 +299,15 @@ Git and atomic Godot saves replace a changed file only in the writing slot. A jo
 sets `OJ_LEAN_SLOT=0` and gives `OJ_PRIVATE_SLOT_REASON` so the head makes its protected paths private first.
 A new pin or fleet can still need temporary space during checkout or import. Keep the full disk guard.
 
+For sky #2662, stage `capture_sky_2662.bat`, `timing_sky_2662.bat` and `sky_2662_files.py` in the same job folder.
+Queue the capture wrapper as staged. The before bundle in `shots/before-cache` carries its exact before commit and picture
+provenance. A matching bundle skips the before checkout, import and captures. Keep the capture attempt until timing is done.
+After capture PASS, put a new staged wrapper at the back of the GPU queue. Have it call `timing_sky_2662.bat` with the
+`out_...` folder name printed in the capture handoff. The timing job reuses the after pin in a warm slot, books solo for
+the two preview resolutions and the #207 scene gate, then releases the slot. It checks that the fleet still matches the
+capture and runs the pinned sheet builder with the new timing receipts. Only after the combined gates pass does it copy
+the sheets and sidecars to `shots/run-RUN-AFTER_SHA`. Pass the same `SKY_REVIEW_ROOT` to both wrappers if overriding it.
+
 Defaults are 1 GiB RAM and 4 GiB VRAM per job (18 GiB RAM for a Trellis label, which took 12.3 GB on Dec 2 and 17.5 GB on Dec 3). For direct `tmo.bat` calls set
 `PC_GPU_RAM_GB` or `PC_GPU_VRAM_GB` to declare a different need. Without an explicit VRAM declaration, the legacy
 `PC_GPU_WEIGHT` multiplies the 4 GiB default (Blender defaults to 2). It does not use up multiple job places.

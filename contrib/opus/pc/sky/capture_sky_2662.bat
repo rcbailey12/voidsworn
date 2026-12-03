@@ -1,5 +1,5 @@
 @echo off
-rem Issue 2662 (R512 / R517 look-dev and reachable battle context + folded #1502 sky banding + #207 scene gate).
+rem Issue 2662 (R512 / R517 look-dev and reachable battle context + folded #1502 sky banding).
 rem Board GPU job, run ONLY after GitHub checks are green and review passes.
 rem Usage: capture_sky_2662.bat AFTER_SHA RUN [BEFORE_SHA]
 rem   AFTER_SHA   required exact 40-hex commit SHA to test (no HEAD fallback).
@@ -9,9 +9,9 @@ rem               (defaults to the merge-base of AFTER_SHA and the checkout mirr
 rem Isolation (RULEBOOK 3.4 / 3.5):
 rem   - Warm GPU slots, with one lease at a time. Share the slot when the import inputs agree.
 rem   - Fresh isolated world bake caches inside %OJ_OUT%\world_cache_new and %OJ_OUT%\world_cache_old (VS_WORLD_CACHE).
-rem   - Both pins are verified before any GPU capture runs. The tail releases the slot and copies only
-rem     the verified review images and sidecars outside %OJ_OUT%, to shots\run-RUN-AFTER_SHA.
-setlocal EnableExtensions
+rem   - Both pins are verified before any GPU capture runs. Only the before pictures are cached between runs.
+rem   - After this attempt passes, the Board queues timing_sky_2662.bat at the back of the GPU queue.
+setlocal EnableExtensions DisableDelayedExpansion
 
 set "AFTER=%~1"
 set "SKY_SHEET_RUN=%~2"
@@ -60,10 +60,8 @@ if defined PC_GPU_QUEUE_TOKEN (call "%JW%" fail "queue sky with PC_GPU_QUEUE=sta
 if defined CODEX_SLOT_ATTEMPT (call "%JW%" fail "queue sky separately from a Codex slot" & goto tail)
 
 set "RAW=%OJ_OUT%\raw"
-set "BENCH207=%OJ_OUT%\bench207"
-set "REVIEW=%OJ_OUT%\sheets"
 if not defined SKY_REVIEW_ROOT set "SKY_REVIEW_ROOT=%VT%\board\issue-2662\shots"
-set "BOARD_SHOTS=%SKY_REVIEW_ROOT%\run-%SKY_SHEET_RUN%-%AFTER%"
+set "SKY_FILES=%~dp0sky_2662_files.py"
 set "CACHE_NEW=%OJ_OUT%\world_cache_new"
 set "CACHE_OLD=%OJ_OUT%\world_cache_old"
 set "BUILDER=%OJ_OUT%\build_sky_2662_sheets.py"
@@ -74,14 +72,8 @@ set "PICTURE_PYTHON=%JW_PIL%"
 
 mkdir "%RAW%"
 if errorlevel 1 (call "%JW%" fail "create raw output folder" & goto tail)
-mkdir "%BENCH207%"
-if errorlevel 1 (call "%JW%" fail "create bench207 output folder" & goto tail)
-mkdir "%REVIEW%"
-if errorlevel 1 (call "%JW%" fail "create sheets output folder" & goto tail)
 mkdir "%CACHE_NEW%"
 if errorlevel 1 (call "%JW%" fail "create world_cache_new folder" & goto tail)
-mkdir "%CACHE_OLD%"
-if errorlevel 1 (call "%JW%" fail "create world_cache_old folder" & goto tail)
 set "VS_WORLD_CACHE=%CACHE_NEW%"
 set "VS_SHEET_HIDE_SHIPS="
 
@@ -153,25 +145,18 @@ rem 4. Candidate (AFTER_SHA) Map (Sector 3) and Flagship Podium Hollow Sun parit
 call :map_podium "%NEW_REPO%" "after" "%RAW%\after_map_hollow_sun.png;%RAW%\after_podium_hollow_sun.png"
 if errorlevel 1 goto tail
 
-rem 5. Diagnostic preview A/B timing + same-seed RGBA8 vs RGBA16F bake/load/VRAM A/B (GPU solo)
-call :shot "timing" 1920x1080 "%RAW%\timing_1920x1080.json"
-if errorlevel 1 goto tail
-call :shot "timing" 3840x2160 "%RAW%\timing_3840x2160.json"
-if errorlevel 1 goto tail
-
-rem 6. Binding #207 (new player sky defaults, no capture overrides), GPU solo.
-set "VS_SKY_HDR_BAKE="
-set "JW_STEP=scene_gate_207"
-set "JW_EXPECT=%BENCH207%\scene_gate.json"
-set "PC_GPU_MODE=solo"
-call "%JW%" run 2400 "%JW_GODOT%" --path "%NEW_REPO%\godot" --rendering-method forward_plus --disable-vsync --windowed --resolution 1920x1080 res://bench/scene_gate.tscn -- --out "%BENCH207%" --modes base,res_2160 --sessions 1 --warmup 120 --frames 360 --build-wait-s 240 > "%OJ_OUT%\log_scene_gate_207.txt" 2>&1
-set "SG_RC=%ERRORLEVEL%"
-set "PC_GPU_MODE="
-if not "%SG_RC%"=="0" goto tail
-findstr /c:"[scene_gate] DONE" "%OJ_OUT%\log_scene_gate_207.txt" > nul
-if errorlevel 1 (call "%JW%" fail "scene_gate_207 missing DONE marker" & goto tail)
-
 rem ---- Phase 2: Base Map/Podium and #1502 banding. A split hands the first lease back before asking for the second.
+set "PC_GPU_MODE=none"
+set "JW_STEP=sky before cache lookup"
+set "JW_EXPECT="
+rem A miss is normal. The helper writes before_commit.txt only for a complete, verified hit.
+call "%JW%" run 120 "%JW_PIL%" "%SKY_FILES%" get "%SKY_REVIEW_ROOT%" "%BEFORE%" "%RAW%" > "%OJ_OUT%\before_lookup.txt" 2>&1
+set "SKY_FILE_RC=%ERRORLEVEL%"
+type "%OJ_OUT%\before_lookup.txt" >> "%OJ_ST%"
+if not "%SKY_FILE_RC%"=="0" goto tail
+if exist "%RAW%\before_commit.txt" goto capture_ready
+mkdir "%CACHE_OLD%"
+if errorlevel 1 (call "%JW%" fail "create world_cache_old folder" & goto tail)
 set "VS_WORLD_CACHE=%CACHE_OLD%"
 if /i "%BEFORE%"=="%AFTER%" goto sky_old_ready
 if "%SLOT_LAYOUT%"=="split" (
@@ -200,26 +185,30 @@ set "VS_SKY_HDR_BAKE="
 call :banding_ab "%OLD_REPO%" "before" "%RAW%\banding_nebula_storm_gas_before.png;%RAW%\banding_nebula_storm_sun_before.png;%RAW%\banding_deep_storm_gas_before.png;%RAW%\banding_deep_storm_sun_before.png;%RAW%\banding_before_metrics.json"
 if errorlevel 1 goto tail
 
-rem ---- Phase 3: Compose labelled look-dev sheets and native Sheet H frames under %OJ_OUT%\sheets
+rem ---- Phase 3: Leave the exact-pinned visual inputs for the separate timing and final review job.
 call :release_slot
 if errorlevel 1 goto tail
 set "SLOT_RELEASED=1"
-set "PICTURE_SOURCE_REPO="
 set "PC_GPU_MODE=none"
-set "JW_STEP=compose look-dev sheets"
-set "JW_EXPECT=%REVIEW%\PASS.txt;%REVIEW%\summary_2662.md;%REVIEW%\sheet_G_seed_spread.jpg;%REVIEW%\sheet_G_seed_spread.jpg.provenance.json;%REVIEW%\sheet_H_2664_gal_c26.png;%REVIEW%\sheet_H_2664_gal_c26.png.provenance.json;%REVIEW%\sheet_H_2664_default_c170.png;%REVIEW%\sheet_H_2664_default_c170.png.provenance.json"
-call "%JW%" run 300 "%JW_PIL%" "%BUILDER%" "%STAMP_TOOLS%" "%RAW%" "%BENCH207%" "%REVIEW%" --run %SKY_SHEET_RUN% > "%OJ_OUT%\sheets.txt" 2>&1
-if errorlevel 1 goto tail
+set "JW_STEP=save sky before cache"
+set "JW_EXPECT=%RAW%\before_commit.txt"
+call "%JW%" run 120 "%JW_PIL%" "%SKY_FILES%" put "%SKY_REVIEW_ROOT%" "%BEFORE%" "%RAW%" > "%OJ_OUT%\before_save.txt" 2>&1
+set "SKY_FILE_RC=%ERRORLEVEL%"
+type "%OJ_OUT%\before_save.txt" >> "%OJ_ST%"
+if not "%SKY_FILE_RC%"=="0" goto tail
+:capture_ready
+> "%OJ_OUT%\capture_ready.txt" echo %AFTER% %BEFORE% %SKY_SHEET_RUN%
+if not exist "%OJ_OUT%\capture_ready.txt" (call "%JW%" fail "write sky capture receipt" & goto tail)
+>> "%OJ_ST%" echo timing handoff: queue timing_sky_2662.bat %OJ_LEAF% after capture PASS
 
 :tail
-rem Confined tail: release even on failure and verify Ryan's real options before the board-folder relay.
+rem Confined tail: release even on failure and verify Ryan's options. The next job makes the final relay.
 if not defined SLOT_RELEASED call :release_slot
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" hashes "%OJ_OUT%\real_options_after.txt" >> "%OJ_ST%" 2>&1
 if errorlevel 1 (call "%JW%" fail "could not hash Ryan's real options after the job" & goto tail_end)
 fc /b "%OJ_OUT%\real_options_before.txt" "%OJ_OUT%\real_options_after.txt" > nul 2>&1
 if errorlevel 1 (call "%JW%" fail "Ryan's real options changed during the job" & goto tail_end)
 >> "%OJ_ST%" echo Ryan's real options unchanged (battle_opts.json, board_look.cfg)
-if not defined JW_FAILED if exist "%REVIEW%\PASS.txt" call :relay_sheets
 :tail_end
 call "%JW%" end
 exit /b %ERRORLEVEL%
@@ -228,30 +217,6 @@ exit /b %ERRORLEVEL%
 if not exist "%OJ_OUT%\slot.txt" exit /b 0
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotrelease "%OJ_OUT%" >> "%OJ_ST%" 2>&1
 if errorlevel 1 (call "%JW%" fail "release sky slot" & exit /b 1)
-exit /b 0
-
-:relay_sheets
->> "%OJ_ST%" echo [%date% %time%] relay start gpu=none
-call :deliver_sheets
-set "RELAY_RC=%ERRORLEVEL%"
->> "%OJ_ST%" echo [%date% %time%] relay end gpu=none exit=%RELAY_RC%
-exit /b %RELAY_RC%
-
-:deliver_sheets
-if not exist "%BOARD_SHOTS%\" mkdir "%BOARD_SHOTS%"
-if not exist "%BOARD_SHOTS%\" (call "%JW%" fail "create sky review folder" & exit /b 1)
-for %%F in ("%REVIEW%\sheet_*.png" "%REVIEW%\sheet_*.jpg") do if exist "%%~fF" (
-  call :deliver_sheet "%%~fF"
-  if errorlevel 1 exit /b 1
-)
->> "%OJ_ST%" echo verified sheets and sidecars copied to "%BOARD_SHOTS%"
-exit /b 0
-
-:deliver_sheet
-copy /y "%~1" "%BOARD_SHOTS%\" > nul
-if errorlevel 1 (call "%JW%" fail "copy sheet %~nx1" & exit /b 1)
-copy /y "%~1.provenance.json" "%BOARD_SHOTS%\" > nul
-if errorlevel 1 (call "%JW%" fail "copy sheet provenance %~nx1" & exit /b 1)
 exit /b 0
 
 :shot
@@ -268,7 +233,7 @@ if /i "%S_PART%"=="player_1080" (
   set "S_DONE=SKY_R512_PLAYER_DONE"
   set "S_QUALITY="
 )
-set "PC_GPU_MODE=solo"
+set "PC_GPU_MODE=shared"
 call "%JW%" run 1800 "%JW_GODOT%" --path "%NEW_REPO%\godot" --rendering-method forward_plus --disable-vsync --windowed --resolution %S_RES% --script res://world/stop_sky_shots.gd -- --mode %S_MODE% --part %S_PART% --res %S_RES% %S_QUALITY% --out "%RAW%" > "%S_LOG%" 2>&1
 set "S_RC=%ERRORLEVEL%"
 set "PC_GPU_MODE="
@@ -285,7 +250,7 @@ set "MP_PREFIX=%~2"
 set "JW_EXPECT=%~3"
 set "JW_STEP=map_podium_%MP_PREFIX%"
 set "MP_LOG=%OJ_OUT%\log_map_podium_%MP_PREFIX%.txt"
-set "PC_GPU_MODE=solo"
+set "PC_GPU_MODE=shared"
 call "%JW%" run 900 "%JW_GODOT%" --path "%MP_REPO%\godot" --rendering-method forward_plus --disable-vsync --windowed --resolution 1280x720 --script "%MP_SCRIPT%" -- --out "%RAW%" --prefix %MP_PREFIX% > "%MP_LOG%" 2>&1
 set "MP_RC=%ERRORLEVEL%"
 set "PC_GPU_MODE="
@@ -302,7 +267,7 @@ set "BD_PREFIX=%~2"
 set "JW_EXPECT=%~3"
 set "JW_STEP=banding_ab_%BD_PREFIX%"
 set "BD_LOG=%OJ_OUT%\log_banding_ab_%BD_PREFIX%.txt"
-set "PC_GPU_MODE=solo"
+set "PC_GPU_MODE=shared"
 call "%JW%" run 1200 "%JW_GODOT%" --path "%BD_REPO%\godot" --rendering-method forward_plus --disable-vsync --windowed --resolution 1920x1080 --script "%BAND_SCRIPT%" -- --out "%RAW%" --prefix %BD_PREFIX% --quality max --legacy-sky-control > "%BD_LOG%" 2>&1
 set "BD_RC=%ERRORLEVEL%"
 set "PC_GPU_MODE="

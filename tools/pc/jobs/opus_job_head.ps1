@@ -242,8 +242,8 @@ function Get-KeptWork($repo, $src, $rec, $codeDir, $export, [switch]$Slot, $Warm
   }
   foreach ($rel in $sidecars) {
     $own = $rel -replace '\.(import|uid)\z', ''
-    if ($Warm -and $Warm.Old.Contains($rel) -and
-        ($paths.ContainsKey($own) -or ($Warm.Source.ContainsKey($own) -and $proven.ContainsKey($own)))) {
+    if ($Warm -and $Warm.Old.Contains($rel) -and $Warm.Source.ContainsKey($own) -and
+        ($paths.ContainsKey($own) -or $proven.ContainsKey($own))) {
       $Warm.Sidecars[$rel] = $own
     }
     if (-not ($paths.ContainsKey($own) -or $proven.ContainsKey($own))) { $keep += "new: $rel" }
@@ -1442,12 +1442,11 @@ function Get-SlotWork($repo, $u, $warm = $null) {
 function Get-WarmFleet($source) {
   $fleet = @{ Source = @{}; Imports = @{}; Keep = @{}; Sidecars = @{}; Old = New-Object 'Collections.Generic.List[string]' }
   $manifest = Join-Path $source 'gen/manifest.json'
+  Assert-NoLinks $manifest
   if (-not [IO.File]::Exists($manifest)) {
-    # Code-only fixtures do not install a fleet. On the PC an unavailable build must not clear the last good copies.
-    if (-not $test -and $env:PC_RUNNER_TEST -ne '1') { throw "installed fleet not available: $manifest" }
+    # Loose files in build/godot are not an installed fleet without its manifest.
     return $fleet
   }
-  Assert-NoLinks $manifest
   $fleet.ManifestHash = Hash $manifest
   # Use one installed fleet. The pin always owns tracked files and the slot owns Godot's generated sidecars.
   foreach ($sub in 'gen', 'assets/ships') {
@@ -1484,6 +1483,21 @@ function Clear-SlotShipPaths($repo, [string[]]$paths) {
     $batch.Add($rel); $chars += $rel.Length + 3
   }
   if ($batch.Count) { Run-Git --literal-pathspecs -C $repo clean -q -ffx -- @batch | Out-Null }
+  # Exact file pathspecs leave their parents behind, and the broad clean excludes the fleet trees.
+  # Remove only empty parents of the cleared files, stopping at the roots or a surviving sibling.
+  $seen = @{}
+  foreach ($rel in $paths) {
+    $parent = $rel -replace '/[^/]+$', ''
+    while ($parent -match '^godot/(?:gen|assets/ships)/' -and -not $seen.ContainsKey($parent)) {
+      $dir = Assert-PayloadPath $repo $parent
+      if ([IO.Directory]::Exists($dir)) {
+        if ([IO.Directory]::GetFileSystemEntries($dir).Length) { break }
+        [IO.Directory]::Delete($dir)
+      }
+      $seen[$parent] = $true
+      $parent = $parent -replace '/[^/]+$', ''
+    }
+  }
 }
 function Reset-SlotImportFingerprint($repo, $rel) {
   # Godot names the stamp by resource path, not file content. If a publish changes bytes without changing mtime,
@@ -1629,7 +1643,7 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
     }
   }
   Run-Git -C $repo cat-file -e "$pin^{commit}" | Out-Null
-  if ($exists) {
+  if ($exists -and $warm.ManifestHash) {
     $remove = @(foreach ($rel in $warm.Old) {
       if (-not $warm.Keep.ContainsKey($rel) -and -not $warm.Sidecars.ContainsKey($rel)) { $rel }
     })
@@ -1637,7 +1651,11 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
   } else { $warm.Keep.Clear(); $warm.Sidecars.Clear() }
   [IO.File]::WriteAllLines($last, [string[]]@("attempt $attempt", "name $name", "pin $pin", "at $([DateTime]::UtcNow.ToString('o'))"))
   Run-Git -C $repo -c core.autocrlf=false -c advice.detachedHead=false checkout -q -f --detach $pin | Out-Null
-  Run-Git -C $repo clean -q -ffdx -e /godot/.godot/ -e '*.import' -e /godot/gen/ -e /godot/assets/ships/ | Out-Null
+  if ($warm.ManifestHash) {
+    Run-Git -C $repo clean -q -ffdx -e /godot/.godot/ -e '*.import' -e /godot/gen/ -e /godot/assets/ships/ | Out-Null
+  } else {
+    Run-Git -C $repo clean -q -ffdx -e /godot/.godot/ -e '*.import' -e '!/godot/gen/**/*.import' -e '!/godot/assets/ships/**/*.import' | Out-Null
+  }
   Sync-SlotFleet $repo $dir $last $warm $installed
   if ($env:OJ_LEAN_SLOT -ne '1' -and (Test-Path -LiteralPath (Join-Path $dir 'shared_payloads.txt'))) {
     Materialize-SlotPayloads $dir $repo
