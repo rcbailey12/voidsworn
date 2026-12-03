@@ -63,14 +63,15 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
   try {
     if (!slots.cleared()) { report(`GPU hold ${name}: gpu_go.txt changed before launch`); return 3; }
     // Use the same claim, retry count and verdict as the serial watcher.
-    try { await operate('queue-start', q, name, 'gpu-warm'); }
+    try { await operate('queue-start', q, name, 'gpu-warm', String(process.pid)); }
     catch (e) { if (e.code === 3) return 3; throw e; }
     if (!slots.cleared()) {
       report(`GPU hold ${name}: gpu_go.txt changed while claiming the batch`);
       await operate('queue-defer', q, name);
       return 3;
     }
-    // Startup recovery uses the inherited log handle to detect a live batch.
+    // The worker identity covers claim and finish. The inherited log also
+    // keeps startup recovery from moving a batch that outlives its worker.
     fd = fs.openSync(log, 'a');
     const toolsVersion = process.env.PC_PREPARED_TOOLS_VERSION || toolStamp(root, 'tools_live/current.txt');
     append(log, `started, build tools=${toolStamp(root, 'build/tools_version.txt')} tools_live=${toolsVersion}`);

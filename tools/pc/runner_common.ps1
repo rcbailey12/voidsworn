@@ -10,7 +10,7 @@
 # smoke-checks <out>: run the bounded check plan inside that profile.
 # finish <out> <exit> <partial> <push mode> <checks ok> [repo] [review-only|review-edits|gpu-admission].
 # push <repo> <branch> <real|dry|test>: non-interactive push with HTTP and hard ceilings.
-# queue-recover <queue>: move abandoned running jobs to failed, or wait for a child that still holds its log.
+# queue-recover <queue>: recover abandoned jobs. With allow-overlap, exit 3 if only survivors remain.
 # usage-draft-check <out> <checkpoint branch>: refuse to update a checkpoint PR that is not an unfinished draft.
 # space <out> <settings file> <target path> <real|dry>: real jobs wait for min_free_gb (default 60).
 #   Test knobs: PC_TEST_SETTINGS, PC_TEST_SPACE_FREE_MB, PC_TEST_SPACE_SEQUENCE_MB.
@@ -949,13 +949,24 @@ function Get-QueueJob($path) {
   }
   return $item
 }
+function Read-QueueText($path) {
+  # A detached worker can file its verdict while the watcher inspects the queue.
+  # Reading must not pin the batch or the status file against a move or replace.
+  try { $stream = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete') }
+  catch [IO.FileNotFoundException] { return }
+  try {
+    $reader = [IO.StreamReader]::new($stream)
+    try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+  } finally { $stream.Dispose() }
+}
 function Get-QueueState($path) {
   $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
   if (-not $item) { return }
   if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
     throw "queue status is not a plain file: $path"
   }
-  Read $path | ConvertFrom-Json
+  $content = Read-QueueText $path
+  if ($content) { $content | ConvertFrom-Json }
 }
 function Open-QueueLog($root, $name, [IO.FileShare]$share = 'None') {
   $path = Join-Path $root "logs/$name.log"
@@ -965,15 +976,21 @@ function Open-QueueLog($root, $name, [IO.FileShare]$share = 'None') {
   }
   return [IO.File]::Open($path, 'OpenOrCreate', 'Write', $share)
 }
-function Start-QueueJob($root, $name) {
+function Start-QueueJob($root, $name, $workerPid) {
   $job = Get-QueueJob (Join-Path $root $name)
   $record = Join-Path $root "logs/$name.status.json"
   $prior = Get-QueueState $record
   $attempt = if ($prior.status -eq 'queued') { 1 + [int]$prior.attempt } else { 1 }
+  $state = @{ status = 'running'; attempt = $attempt; failure_kind = ''; exit = $null }
+  if ($workerPid) {
+    $worker = Get-Process -Id ([int]$workerPid) -ErrorAction Stop
+    try { $state.worker = @{ pid = $worker.Id; start = [string]$worker.StartTime.ToFileTimeUtc() } }
+    finally { $worker.Dispose() }
+  }
   $stream = Open-QueueLog $root $name
   try {
     [IO.File]::Move($job.FullName, (Join-Path $root "running/$name"))
-    Save-State @{ status = 'running'; attempt = $attempt; failure_kind = ''; exit = $null } $record -NoBackup
+    Save-State $state $record -NoBackup
   } finally { $stream.Dispose() }
 }
 function Complete-QueueJob($root, $job, $stream, $code, $kind) {
@@ -1028,27 +1045,126 @@ function Complete-QueueJob($root, $job, $stream, $code, $kind) {
   $stream.Write($bytes, 0, $bytes.Length)
   Write-Host $line
 }
-function Recover-Queue($queue) {
+function Get-RunningQueueJobs($root) {
+  Get-ChildItem -LiteralPath (Join-Path $root 'running') -File -Force -Filter '*.bat' |
+    Where-Object { $_.Extension -eq '.bat' }
+}
+function Get-QueueGpuMode($job) {
+  if ($job.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+  $lines = @((Read-QueueText $job.FullName) -split '\r?\n' | Where-Object { $_ -match '^\s*rem\s+PC_GPU_QUEUE\b' })
+  # The watcher routes only the literal "rem PC_GPU_QUEUE=" prefix to the GPU helper.
+  if ($lines.Count -eq 1 -and $lines[0] -match '^\s*rem PC_GPU_QUEUE=(shared|solo|staged)(?:\s+[0-9]+(?:\.[0-9]+)?(?:\s+[0-9]+(?:\.[0-9]+)?)?)?\s*$') {
+    return $Matches[1].ToLowerInvariant()
+  }
+}
+function Get-QueueDispatchHold($root, $job) {
+  $running = @(Get-RunningQueueJobs $root)
+  if (-not $running.Count) { return }
+  $cap = [int](Get-PcGpuFacts).maxJobs
+  if ($cap -lt 1) { throw 'facts.json has an invalid GPU job ceiling' }
+  $mode = Get-QueueGpuMode $job
+  if ($mode -eq 'solo') { return 'waiting to run solo' }
+  if ($mode -notin @('shared','staged')) { return 'waiting to run serially' }
+  if ($running.Count -ge $cap) { return 'queue job ceiling' }
+  foreach ($active in $running) {
+    if ((Get-QueueGpuMode $active) -notin @('shared','staged') -and
+        (Test-Path -LiteralPath $active.FullName)) { return 'solo or serial job is active' }
+  }
+}
+function Test-QueueWorker($state) {
+  if ($state.status -ne 'running' -or -not $state.worker) { return $false }
+  $worker = Get-Process -Id ([int]$state.worker.pid) -ErrorAction SilentlyContinue
+  if (-not $worker) { return $false }
+  try { return -not $worker.HasExited -and [string]$worker.StartTime.ToFileTimeUtc() -eq $state.worker.start }
+  finally { $worker.Dispose() }
+}
+function Get-QueueBootUtc {
+  try {
+    $boot = (Get-CimInstance -ClassName Win32_OperatingSystem -OperationTimeoutSec 3).LastBootUpTime
+    if ($boot -is [DateTime] -and $boot.Year -ge 2000 -and $boot.ToUniversalTime() -le [DateTime]::UtcNow) {
+      return $boot.ToUniversalTime()
+    }
+  } catch { } # Unknown boot time is not proof of an orphan.
+}
+function Get-LegacyGpuHold($name, $claimUtc, $bootUtc) {
+  $reason = if (-not $bootUtc) { 'Windows boot time unavailable' }
+    elseif (-not $claimUtc) { 'claim time unavailable' }
+    elseif ($claimUtc -lt $bootUtc) { 'claim predates Windows boot, waiting for recovery' }
+    else { 'current boot, worker exit unverified' }
+  "legacy GPU hold ${name}: no worker identity ($reason)"
+}
+function Get-LegacyGpuHolds($root) {
+  $bootChecked = $false
+  foreach ($job in (Get-RunningQueueJobs $root)) {
+    if (-not (Get-QueueGpuMode $job)) { continue }
+    $record = Join-Path $root "logs/$($job.Name).status.json"
+    $state = Get-QueueState $record
+    if ($state.status -ne 'running' -or $state.worker) { continue }
+    if (-not $bootChecked) { $bootUtc = Get-QueueBootUtc; $bootChecked = $true }
+    $claim = Get-Item -LiteralPath $record -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $job.FullName) { Get-LegacyGpuHold $job.Name $claim.LastWriteTimeUtc $bootUtc }
+  }
+}
+function Recover-Queue($queue, [switch]$AllowOverlap) {
   # The watcher holds its queue lock before calling this. Every running child cmd
   # inherits the redirected stdout/stderr log, even if its watcher is killed.
-  # An exclusive open of that log proves that no such child still holds it.
+  # The detached GPU worker also owns the claim before launch and while filing
+  # the verdict, when neither the batch nor the worker may have the log open.
   $root = Get-QueueRoot $queue
-  $jobs = @(Get-ChildItem -LiteralPath (Join-Path $root 'running') -File -Force -Filter '*.bat' |
-    Where-Object { $_.Extension -eq '.bat' })
-  if (-not $jobs.Count) { return $true }
-  $clear = $true
+  $jobs = @(Get-RunningQueueJobs $root)
+  if (-not $jobs.Count) { return 0 }
+  $result = 0
+  $bootChecked = $false
   foreach ($job in $jobs) {
     if ($job.Attributes -band [IO.FileAttributes]::ReparsePoint) {
       Write-Host "queue recovery kept $($job.Name): running entry is linked"
-      $clear = $false
+      $result = 14
       continue
     }
+    $gpuMode = if ($AllowOverlap) { Get-QueueGpuMode $job }
+    if ($gpuMode) {
+      $record = Join-Path $root "logs/$($job.Name).status.json"
+      $state = Get-QueueState $record
+      if ($state.status -eq 'running' -and -not $state.worker) {
+        if (-not $bootChecked) { $bootUtc = Get-QueueBootUtc; $bootChecked = $true }
+        # The old claim wrote the running status at launch. Use that write time,
+        # not the batch's mtime (which survives moving it in and out of running).
+        $claim = Get-Item -LiteralPath $record -Force -ErrorAction SilentlyContinue
+        if (-not (Test-Path -LiteralPath $job.FullName)) { continue }
+        if (-not $bootUtc -or -not $claim -or $claim.LastWriteTimeUtc -ge $bootUtc) {
+          # An unlocked log is also normal while an old worker files its verdict.
+          $hold = Get-LegacyGpuHold $job.Name $claim.LastWriteTimeUtc $bootUtc
+          Write-Host "queue recovery kept $($job.Name): $hold"
+          try {
+            Add-Content -LiteralPath (Join-Path $root 'logs/queue_recovery.log') -Encoding UTF8 -Value (
+              "[$([DateTime]::Now.ToString('s'))] $hold")
+          } catch { Write-Warning 'could not write queue/logs/queue_recovery.log' }
+          $result = [Math]::Max($result, 3)
+          continue
+        }
+        Write-Host "queue recovery found $($job.Name): legacy GPU claim predates Windows boot"
+      }
+      if (Test-QueueWorker $state) {
+        Write-Host "queue recovery kept $($job.Name): GPU worker is active"
+        $result = [Math]::Max($result, 3)
+        continue
+      }
+    }
     try { $logStream = Open-QueueLog $root $job.Name }
-    catch { Write-Host "queue recovery kept $($job.Name): log is unavailable"; $clear = $false; continue }
-    try { Complete-QueueJob $root $job $logStream 14 'reboot_orphan' }
+    catch {
+      if (-not (Test-Path -LiteralPath $job.FullName)) { continue }
+      Write-Host "queue recovery kept $($job.Name): log is unavailable"
+      $heldLog = ($_.Exception.GetBaseException().HResult -band 0xffff) -in @(32,33)
+      if ($gpuMode -and $heldLog) { $result = [Math]::Max($result, 3) }
+      else { $result = 14 }
+      continue
+    }
+    try {
+      if (Test-Path -LiteralPath $job.FullName) { Complete-QueueJob $root $job $logStream 14 'reboot_orphan' }
+    }
     finally { $logStream.Dispose() }
   }
-  return $clear
+  return $result
 }
 function Get-PcStorageMirrors($root) {
   Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
@@ -3088,8 +3204,12 @@ $runnerSpan = if ($mode -in $timedModes -and ($mode -ne 'wait' -or $env:PC_WAIT_
 }
 try {
   if ($mode -eq 'queue-recover') {
-    if (Recover-Queue $args[1]) { exit 0 }
-    exit 14
+    $allowOverlap = $args[2] -eq 'allow-overlap' -and (Split-Path -Leaf $args[1]) -eq 'queue'
+    exit (Recover-Queue $args[1] -AllowOverlap:$allowOverlap)
+  }
+  elseif ($mode -eq 'queue-legacy-holds') {
+    Get-LegacyGpuHolds (Get-QueueRoot $args[1])
+    exit 0
   }
   elseif ($mode -in @('queue-start','queue-slot-check','queue-defer','queue-finish')) {
     $root = Get-QueueRoot $args[1]
@@ -3098,10 +3218,16 @@ try {
     if ($mode -in @('queue-start','queue-slot-check')) {
       if ((Split-Path -Leaf $root) -eq 'queue' -and ($mode -eq 'queue-slot-check' -or $args[3] -eq 'gpu-warm')) {
         $job = Get-QueueJob (Join-Path $root $name)
+        $hold = Get-QueueDispatchHold $root $job
+        if ($hold) {
+          $line = "[$([DateTime]::Now.ToString('s'))] GPU hold ${name}: $hold"
+          [IO.File]::AppendAllText((Join-Path $root 'logs/gpu_admission.log'), $line + [Environment]::NewLine)
+          exit 3
+        }
         & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotqueuecheck $root $job.Name
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       }
-      if ($mode -eq 'queue-start') { Start-QueueJob $root $name }
+      if ($mode -eq 'queue-start') { Start-QueueJob $root $name $args[4] }
     }
     else {
       $code = if ($mode -eq 'queue-finish') { [int]$args[3] }
