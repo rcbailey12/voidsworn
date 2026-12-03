@@ -14,7 +14,7 @@ rem                the hull table functions it calls. Completed runs can still b
 rem   LB_ARGS      extra bench words, e.g. --part moments --moments res://bench/look_moments_acid_thorn.json (issue 1877)
 rem   LB_MOMENTS   full path to a rows file, runs only those moments on both revisions (overrides LB_ARGS)
 rem   LB_VIDEO     1: require ffmpeg before the bench starts for a job that will turn frames into video
-rem   LB_SHIPS     a godot folder that has the PC-built hulls (gen, assets\ships, .godot) to copy from (copy only)
+rem   LB_SHIPS     a built Godot folder for LB_FRESH only. Slots always start with build\godot.
 rem   LB_PRE_RUN   a .bat called with the game checkout's folder after checkout (bench proofs: change one number)
 rem   LB_RUN_NAME  the run folder name for AFTER (use with LB_PRE_RUN). A different cached pin adds a revision suffix.
 rem   LB_QUIET     1: do not open the sheets folder at the end
@@ -37,6 +37,7 @@ if not exist "%LB_MOMENTS%" (
 set LB_ARGS=--part moments --moments "%LB_MOMENTS%"
 :rows_ok
 rem Built ships: the shared PC build (build\godot), else the old audit2 checkout. LB_SHIPS overrides both (issue 1223).
+if not "%LB_FRESH%"=="1" set "LB_SHIPS=%VT%\build\godot"
 if "%LB_SHIPS%"=="" if exist "%VT%\build\godot\gen" set "LB_SHIPS=%VT%\build\godot"
 if "%LB_SHIPS%"=="" set "LB_SHIPS=%VT%\audit2\repo\godot"
 set "AFTER=%~1"
@@ -401,7 +402,10 @@ if /i "%~1"=="check" (
   set "LB_PROBE=%TOOL%\godot\bench\capture_hulls.gd"
   if not exist "!LB_PROBE!" set "LB_PROBE=%~dp0..\..\..\godot\bench\capture_hulls.gd"
   if not exist "!LB_PROBE!" set "LB_PROBE=%VT%\build\godot\bench\capture_hulls.gd"
-  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\capture_preflight.ps1" -Gpu -Godot "%G%" -Project "%R%\godot" -Shared "%LB_SHIPS%" -Probe "!LB_PROBE!"
+  rem A slot has already synced its fleet. The probe checks it without patching from a later publish.
+  set "LB_PROBE_SOURCE=%LB_SHIPS%"
+  if not "%LB_FRESH%"=="1" set "LB_PROBE_SOURCE=%R%\godot"
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\capture_preflight.ps1" -Gpu -Godot "%G%" -Project "%R%\godot" -Shared "!LB_PROBE_SOURCE!" -Probe "!LB_PROBE!"
   if errorlevel 1 (
     call "%JW%" fail "hull preflight %SHA%"
     exit /b 2
@@ -409,8 +413,8 @@ if /i "%~1"=="check" (
   exit /b 0
 )
 git -C "%R%" log -1 --format=%%H > "%RUNDIR%\commit.txt"
-rem PC-built hulls, without overwriting the fleet a caller already prepared in its slot.
-if defined LB_BORROW goto hulls_ready
+rem The slot already has the shared fleet. Only a private copy needs its own hull copy.
+if not "%LB_FRESH%"=="1" goto hulls_ready
 if exist "%LB_SHIPS%\gen" robocopy "%LB_SHIPS%\gen" "%R%\godot\gen" /E /XC /XN /XO /NFL /NDL /NJH /NJS /R:1 /W:1 > "%RUNDIR%\copy_gen.txt" 2>&1
 if exist "%LB_SHIPS%\assets\ships" robocopy "%LB_SHIPS%\assets\ships" "%R%\godot\assets\ships" /E /XC /XN /XO /NFL /NDL /NJH /NJS /R:1 /W:1 > "%RUNDIR%\copy_ships.txt" 2>&1
 :hulls_ready
@@ -472,7 +476,7 @@ set "JW_STEP=render %SHA%" & set "JW_EXPECT=%RUNDIR%\bench.json" & call "%JW%" r
 set "LB_RC=%ERRORLEVEL%"
 findstr /b /c:"GPU: acquired " /c:"GPU: released " /c:"GPU: release failed" "%RUNDIR%\bench_log.txt" >> "%ST%"
 set "PC_GPU_MODE=none"
-echo [%date% %time%] render %SHA% end exit=%LB_RC% >> "%ST%"
+echo [%date% %time%] render %SHA% end gpu=watchdog exit=%LB_RC% >> "%ST%"
 exit /b %LB_RC%
 
 :checkout_pin

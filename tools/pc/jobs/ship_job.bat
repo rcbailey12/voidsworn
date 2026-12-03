@@ -201,6 +201,7 @@ if exist "%C%\godot\.godot\global_script_class_cache.cfg" set "SHIP_IMPORT_CAP=1
 echo import start %TIME% ceiling=%SHIP_IMPORT_CAP%s >> "%RES%"
 set "TMO_STEP_OUT=%C%\godot\.godot"
 set "TMO_STEP=ship import"
+set "JW_ST=%RES%"
 call "%TMO%" %SHIP_IMPORT_CAP% "%GD%" --headless --path "%C%\godot" --import > "%O%\log_import.txt" 2>&1
 set EL=%ERRORLEVEL%
 echo import exit %EL% at %TIME% >> "%RES%"
