@@ -312,8 +312,10 @@ body and the wreck.
   Wings keep their short pop and boarding still leaves a cold hulk.
 
   On a living Chorus hull, a graze lifts a fibre and a solid hit leaves a small wet lip. A heavy hit opens a ragged
-  pocket a few scutes across at the struck face, with curled scutes, a dark maroon interior and a short murky spill.
-  It does not leave the weapon's broad surface mark underneath. On eligible sections it also opens a checked hull
+  pocket a few scutes across at the struck face. The lip follows the local skin and curls above darker maroon
+  tissue, shaded with the same folds, vessels and depth as the split interior. The olive-amber spill fades, but
+  the wet lip stays on the living hull. Heavy bioplasma also approaches a Chorus hull in murky olive-amber.
+  The pocket scales with hit weight. It leaves no broad weapon mark underneath. On eligible sections it also opens a checked hull
   cutout at the strike. No pale bone or free red streaks. Shells, flak
   and energy, beams, gauss, torpedoes, crits and standalone hits use the same victim palette. A shield block makes no wound.
   An acid weapon keeps its mark without picking the hull's material. Scorch places the lip, core plays the tear at the death split, and debris

@@ -25,14 +25,29 @@ static func warm_mats(fx) -> Array:
 
 
 static func rupture_lip(fx, look: Dictionary, p: Vector3, n: Vector3, dir: Vector3, size: float, at: float,
-		wreck: Node3D = null, heavy := false) -> MeshInstance3D:
+		wreck: Node3D = null) -> MeshInstance3D:
 	var axis := dir.slide(n).normalized()
 	if axis.is_zero_approx():
 		axis = n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
-	var part := "wreck_lip" if wreck != null else ("heavy_wound" if heavy else "wound_lip")
+	var part := "wreck_lip" if wreck != null else "wound_lip"
 	return RUPTURE.draw(fx, part, "wound_lip", look,
-		p + n * size * (0.014 if heavy else 0.045), axis, n.cross(axis), Vector2(size, size * (0.94 if heavy else 0.60)),
+		p + n * size * 0.045, axis, n.cross(axis), Vector2(size, size * 0.60),
 		at, 1.5 if wreck != null else 1.1, Vector3.ZERO, wreck, Vector2(7, 15) if wreck != null else Vector2(0, 9), true)
+
+
+static func rupture_pocket(fx, target, look: Dictionary, local: Vector3, n: Vector3, dir: Vector3,
+		frame: Transform3D, size: float) -> MeshInstance3D:
+	var x := dir.slide(n).normalized()
+	if x.is_zero_approx():
+		x = n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
+	var y := n.cross(x)
+	var seat := {"hull": target.hull, "frame": Transform3D(Basis(x, y, n), local)}
+	var wound := RUPTURE.draw(fx, "heavy_wound", "wound_lip", look, frame * (local + n * size * 0.022),
+		frame.basis * x, frame.basis * y, Vector2(size, size * 0.94), fx.now, 1.1, Vector3.ZERO, null,
+		Vector2(0, 9), true, seat)
+	if wound != null:
+		RUPTURE.keep_pocket(target, wound, local)
+	return wound
 
 
 # A Sunward lip is only safe to paint when the caller has its moving wreck node and contact.

@@ -418,6 +418,7 @@ varying vec4 vInfo;
 varying float vLife;
 varying float vDepth;
 varying float vPastContact;
+varying float vWetBolt;
 #ifdef SOFT
 """ + DEPTH + """
 #endif
@@ -427,6 +428,7 @@ void vertex() {
 	float age = pAge(a, a4.x);
 	float life = a1.w;
 	vUv = vec2(0.0); vCol = vec4(0.0); vInfo = vec4(0.0); vLife = life; vPastContact = 0.0;
+	vWetBolt = int(a3.z + 0.5) == 31 && a4.w < 0.0 ? 1.0 : 0.0;
 	if (a < 0.0 || age >= life || (a4.x < 0.0 && scene_t >= -a4.x) || gate <= 0.0 || a2.a <= 0.0) {
 		""" + HIDE + """
 	} else {
@@ -663,11 +665,16 @@ void fragment() {
 		add = (mix(vCol.rgb, vec3(1.0, 0.98, 0.9), 0.6) * sphere * (1.2 + 0.8 * n) + vCol.rgb * exp(-r * r * 4.0) * 0.8 + vCol.rgb * ray * 1.2) * I;
 	} else if (k >= 30 && k <= 32) {
 		vec2 bolt = bolt_sprite(p, k, age, seed);
-		vec3 hot = mix(vCol.rgb, vec3(1.0), k == 31 ? 0.30 : 0.72);
-		add = (hot * bolt.x * 0.88 + vCol.rgb * bolt.y * 0.38) * I;
-		if (k == 32) {
-			alpha = bolt.y * 0.72;
-			base = vCol.rgb * 0.095;
+		if (vWetBolt > 0.5) {
+			alpha = clamp(max(bolt.x, bolt.y) * I, 0.0, 0.86);
+			base = vCol.rgb * mix(0.48, 1.38, clamp(bolt.x, 0.0, 1.0));
+		} else {
+			vec3 hot = mix(vCol.rgb, vec3(1.0), k == 31 ? 0.30 : 0.72);
+			add = (hot * bolt.x * 0.88 + vCol.rgb * bolt.y * 0.38) * I;
+			if (k == 32) {
+				alpha = bolt.y * 0.72;
+				base = vCol.rgb * 0.095;
+			}
 		}
 	} else if (k >= 33 && k <= 36) {
 		float env = smoothstep(0.0, 0.13, t) * (1.0 - smoothstep(0.22, 1.0, t));

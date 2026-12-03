@@ -724,15 +724,22 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			var gsz = 1.5 * ka
 			var ft: float = dist / spd + hull_delay
 			ti = tf + ft
-			_sprite_bolt(fx, from, tf, ft, col, 2.35, gsz, BOLT_BIO, dv / ft, 15.0, ti if contact else 0.0)
+			# The tell just before a heavy Chorus contact is still the incoming bolt and its drips.
+			var wet := DEATH.rupture_palette(Tg) if contact and not bool(tg.get("shield", false)) \
+				and WW.has_heavy_contact(WW.severity(hd, false, bool(hd.get("fatal", false)))) else {}
+			var flight_col: Color = wet.get("ichor", col)
+			var body_power := 2.35 if wet.is_empty() else 0.90
+			var drip_power := 1.6 if wet.is_empty() else 0.75
+			_sprite_bolt(fx, from, tf, ft, flight_col, body_power, gsz, BOLT_BIO, dv / ft, 15.0,
+				ti if contact else 0.0, not wet.is_empty())
 			# dripping trail
 			for s in 8:
 				var u := (s + 0.5) / 8.0
 				var fall: Vector3 = Vector3(0, -3, 0) + fx.rdir() * 1.5
 				if contact:
 					fall = fall.slide(dir) - dir * (0.2 + 2.7 * maxf(dir.dot(Vector3.DOWN), 0.0))
-				fx.flight_streak(from + dir * dist * u, tf + ft * u, 0.6, col, 1.6, 0.06, 0.1 * ka, 6, fall, 1.0)
-			fx.light(from + dir, tf, ft, 1.6, col, 1)
+				fx.flight_streak(from + dir * dist * u, tf + ft * u, 0.6, flight_col, drip_power, 0.06, 0.1 * ka, 6, fall, 1.0)
+			fx.light(from + dir, tf, ft, drip_power, flight_col, 1)
 		"tendril":
 			# Acid Thorns (issue 1877, R437): one built bone thorn a shot (fx_acid_thorn.gd); the old tendril lash is gone
 			tg["mark_look"] = "thorn"  # the etched burn, no drawn spines: the built thorn is the spine (issue 1877)
@@ -1094,8 +1101,9 @@ static func _impact_sparks(fx, p: Vector3, axis: Vector3, T: float, k: float, fa
 # ---------------------------------------------------------------- fire
 
 static func _sprite_bolt(fx, p: Vector3, t: float, life: float, col: Color, power: float,
-		size: float, profile: int, vel: Vector3, px: float, contact_at := 0.0) -> void:
-	fx.spr(p, t, life, col, power, size, size, profile, vel, 0.0, 0.0, 0.0, px, contact_at)
+		size: float, profile: int, vel: Vector3, px: float, contact_at := 0.0, wet_body := false) -> void:
+	# Directional bolts use the velocity for roll. A negative spin bit selects the muted bio body.
+	fx.spr(p, t, life, col, power, size, size, profile, vel, 0.0, -1.0 if wet_body else 0.0, 0.0, px, contact_at)
 
 
 # One muzzle kit. Actual cartridge blasts keep the approved gas. Light guns and
@@ -2952,13 +2960,14 @@ static func _rupture_hit(fx, target, tg: Dictionary, at: float, dir: Vector3, k:
 	var normal: Vector3 = tg.get("ln", (axes * (tg["n"] as Vector3)).normalized())
 	var local_dir := (axes * dir).normalized()
 	var L: float = target.hull.L
-	var size: float = minf(L * 0.12, (0.22 + 0.055 * sqrt(force)) * k)
+	var size: float = minf(L * 0.034, (0.22 + 0.055 * sqrt(force)) * k)
 	var heavy := WW.has_heavy_contact(severity)
 	if heavy:
-		# A few scutes even on a capital, regardless of the weapon's blast footprint.
-		size = clampf(size, L * 0.026, L * 0.033)
+		# Keep the mouth a few scutes across. The shared hit force still separates lighter and heavier weapons.
+		size = L * lerpf(0.125, 0.205, force / (force + 16.0)) * 0.25
+	var pose := _rupture_hit_pose.bind(target)
 	fx.later(at, func l_rupture_hit() -> void:
-		var frame := DEATH.rupture_pose(target)
+		var frame: Transform3D = pose.call()
 		if not frame.is_finite():
 			return
 		var p := frame * local
@@ -2968,11 +2977,19 @@ static func _rupture_hit(fx, target, tg: Dictionary, at: float, dir: Vector3, k:
 			target.set_meta("rupture_contact", {"p": local, "n": normal})
 		var scorch = LAYERS.mod("scorch")
 		if scorch != null and severity > WW.Severity.GRAZE:
-			var lip: MeshInstance3D = scorch.rupture_lip(fx, look, p, n, d, size * (4.0 if heavy else 2.8), fx.now, null, heavy)
-			DEATH.RUPTURE.follow_hull(fx, lip, DEATH.rupture_pose.bind(target))
+			var lip: MeshInstance3D
+			if heavy:
+				lip = scorch.rupture_pocket(fx, target, look, local, normal.normalized(), local_dir, frame, size * 4.0)
+			else:
+				lip = scorch.rupture_lip(fx, look, p, n, d, size * 2.8, fx.now)
+			DEATH.RUPTURE.follow_hull(fx, lip, pose)
 		# Tissue stays at the heavy wound lip. The long bridging fibres belong to the death split.
 		_throw_debris(fx, p, n, d, fx.now, 1.0, 1, size * (5.0 + severity), size, 0.0,
 			family_of(lk), target.faction, false, target, severity, look))
+
+
+static func _rupture_hit_pose(target) -> Transform3D:
+	return Transform3D(Basis.IDENTITY, Vector3.INF) if target.gone else DEATH.rupture_pose(target)
 
 
 static func _ricochet(fx, target, p: Vector3, n: Vector3, dir: Vector3, T: float, k: float) -> void:

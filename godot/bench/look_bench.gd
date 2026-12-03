@@ -48,6 +48,7 @@ const WEAP := preload("res://fx/fx_weapons.gd")
 const SV := preload("res://render/ship_view.gd")
 const HT := preload("res://render/hull_table.gd")
 const CAPTURE_HULLS := preload("res://bench/capture_hulls.gd")
+const PICTURE := preload("res://tools/picture_provenance.gd")
 const LOOK := preload("res://render/look.gd")
 const MM_TRIAL := preload("res://render/mm_trial.gd")
 const CAMRIG := preload("res://render/camera_rig.gd")
@@ -658,7 +659,8 @@ func _moments_part() -> void:
 		if not only.is_empty() and not only.has(str(row["id"])):
 			continue
 		for c in cams:
-			var crop_a: Array = cfg["crop"].get(str(int(c)), cfg["cell"])
+			var key := str(int(c))
+			var crop_a: Array = row.get("crop", {}).get(key, cfg["crop"].get(key, cfg["cell"]))
 			var ok: bool = await _moment(row, float(c), Vector2i(int(crop_a[0]), int(crop_a[1])), cell, d)
 			if not ok:
 				return
@@ -1157,6 +1159,9 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	var ci := 0
 	var cells: Array = []
 	var review_times: Array = row.get("review_times", [])
+	# Opt-in native pixels for the named frames, alongside the usual strip or clip.
+	var save_review := bool(row.get("save_review_crops", false)) and keep and not headless
+	var review_saved := {}
 	var focus_by_window: Array = row.get("focus_by_window", [])
 	var event_target: Vector3 = Vector3(float(tat[0]), 0, float(tat[1]))
 	var guard := 0
@@ -1253,6 +1258,15 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 					if w["anchor"] == review[1] and is_equal_approx(float(w["at"]), float(review[2])):
 						sample["review"] = str(review[0])
 						break
+			if save_review and sample.has("review"):
+				var stage: String = sample["review"]
+				var code := str(T.code) if is_instance_valid(T) else id
+				var file := "%s__%s__c%d__%s.png" % [code, id, int(r), stage]
+				var dest := d.path_join(file)
+				if img == null or PICTURE.save_png(_crop(img, crop, crop), dest, PICTURE.capture_stage(), true) != OK:
+					return _fail_moment(id, r, "could not save review crop " + file)
+				sample["review_file"] = "moments/" + file
+				review_saved[stage] = true
 			if clip:
 				if keep:
 					var fp := clip_dir.path_join("f%03d.png" % ci)
@@ -1293,6 +1307,10 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			return _fail_moment(id, r, "warm pass took %d of %d cells" % [ci, total])
 	if not keep:
 		return true
+	if save_review:
+		for review in review_times:
+			if not review_saved.has(str(review[0])):
+				return _fail_moment(id, r, "missing review crop " + str(review[0]))
 	# issue 1777 (Artoo on PR 1786): record the hull the target resolved to; a row naming "expect_code" says loudly when
 	# the faction and class drew a different hull (a later remap), so a capture bat can fail on it
 	var tcode := str(T.code) if is_instance_valid(T) else ""

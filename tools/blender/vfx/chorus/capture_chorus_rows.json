@@ -1,5 +1,5 @@
 {
-  "about": "Refs #2827. Set LB_MOMENTS to this file, LB_TOOL_REF to the full PR head, and VS_LAYER_SPLIT=all. Run look_bench.bat with the full head followed by none go. The bench stamps the head. Camera 26 uses a wider lens to keep the break and near flank in frame. The peak hit measurements go to the review sheets, bench log and bench.json.",
+  "about": "Refs #2827. Set LB_MOMENTS to this file, LB_TOOL_REF to the full PR head, and VS_LAYER_SPLIT=all. Run look_bench.bat with the same full head followed by none go. The heavy hit saves six native review crops under moments/ with provenance sidecars. The peak hit measurements go to the review sheets, bench log and bench.json.",
   "cameras": [60, 26],
   "cell": [600, 300],
   "crop": {"60": [1280, 640], "26": [1920, 960]},
@@ -25,7 +25,9 @@
       "shots": 1,
       "focus": "impact",
       "fov_by_camera": {"26": 58},
+      "crop": {"60": [1200, 600], "26": [1320, 660]},
       "strict": true,
+      "save_review_crops": true,
       "measure_rupture": true,
       "review_times": [["tell", "impact", -0.05], ["peak", "impact", 0.16], ["settle", "impact", 1.2]],
       "windows": [

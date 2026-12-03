@@ -11,6 +11,7 @@ const FILES := {"atlas": "color", "flow": "flow", "thickness": "thickness",
 	"normal_map": "normal", "roughness_map": "roughness"}
 const CHITIN_KIT := "res://fx/munition_bodies/chorus_bolt.glb"
 const CHITIN_PART := "chorus_bolt_spur_chitin"
+const MAX_HULL_POCKETS := 4
 
 # The same flesh ramp on the wound, flying tissue and split faces. Pigments are linear.
 const TISSUE := """
@@ -102,26 +103,33 @@ uniform float patch_seed;
 
 #ifdef GASH
 uniform float relief = 0.1;
+uniform vec4 rupture_depth_plane;
+uniform vec3 pocket_ichor;
+varying vec3 pocket_p;
 // Distance from the torn inner edge, the individual scute's crest, and distance from its outer edge.
 vec3 contact_profile(vec2 uv) {
-	vec2 q = uv * 2.0 - 1.0;
+	vec2 q = (uv * 2.0 - 1.0) * vec2(1.0, 1.08);
 	float r = length(q);
 	float a = r > 0.0001 ? atan(q.y, q.x) : 0.0;
-	float tooth = 1.0 - abs(fract(a * (7.0 / TAU) + patch_seed + 0.14 * sin(3.0 * a)) * 2.0 - 1.0);
-	float mouth = 0.49 + 0.075 * sin(3.0 * a + patch_seed) + 0.032 * sin(11.0 * a - patch_seed);
-	float bank = r - mouth + 0.085 * tooth;
-	float silhouette = bank - mix(0.025, 0.23, tooth);
+	float tooth = 1.0 - abs(fract(a * (6.0 / TAU) + patch_seed + 0.14 * sin(3.0 * a)) * 2.0 - 1.0);
+	float mouth = 0.64 + 0.10 * sin(3.0 * a + patch_seed) + 0.045 * sin(11.0 * a - patch_seed);
+	float bank = r - mouth + 0.11 * tooth;
+	float silhouette = bank - mix(0.04, 0.23, tooth);
 	return vec3(bank, tooth, silhouette);
 }
+""" + INTERIOR_TISSUE + """
 #endif
 
 void vertex() {
 	float age = clamp(scene_t - born, 0.0, lifetime);
 #ifdef GASH
 	vec3 profile = contact_profile(UV);
-	float curl = smoothstep(-0.17, 0.021, profile.x) * (1.0 - smoothstep(0.02, 0.24, profile.x));
-	// Keep the pocket at contact height and curl individual pieces up around it.
-	VERTEX.z += curl * (0.18 + 0.82 * profile.y * profile.y) * relief;
+	float curl = smoothstep(-0.17, 0.013, profile.x) * (1.0 - smoothstep(0.018, 0.23, profile.x));
+	// Keep the scute roots on the fitted skin. Lift the broken tips around the recessed floor.
+	float tip = curl * (0.22 + 0.78 * profile.y * profile.y);
+	VERTEX.z += tip * relief;
+	// Depth below the mouth in local relief space, independent of the hull's curvature.
+	pocket_p = vec3(UV - vec2(0.5), tip - 0.62 * (1.0 - smoothstep(-0.56, -0.04, profile.x)));
 #endif
 #ifndef LIP
 	// Roll the ribbon about its long axis so it stays legible without moving its root or aim.
@@ -185,10 +193,9 @@ void fragment() {
 #ifdef GASH
 	vec3 profile = contact_profile(UV);
 	float bank = profile.x;
-	float aa = clamp(fwidth(profile.z) * 0.65, 0.002, 0.045);
-	float cover = 1.0 - smoothstep(-aa, aa, profile.z);
-	alpha = cover * (1.0 - smoothstep(0.72, 1.0, t));
-	edge = smoothstep(-0.30, -0.04, bank);
+	if (profile.z > 0.0 || COLOR.r < 0.48) { discard; }
+	alpha = 1.0;
+	edge = smoothstep(-0.40, -0.035, bank);
 #elif defined(LIP)
 	edge = mix(0.36, 0.92, clamp(length((UV - 0.5) * vec2(1.0, 1.35)) * 2.0, 0.0, 1.0));
 #else
@@ -207,20 +214,30 @@ void fragment() {
 	if (dot(slope, slope) > 1e-12) {
 		NORMAL = normalize(dot(slope, NORMAL) < 0.0 ? -slope : slope);
 	}
-	float exposed = smoothstep(-0.33, -0.045, bank);
-	float shell = smoothstep(-0.012, 0.028, bank + 0.020 * broad);
-	float scute_grain = mix(0.58, 1.37, grain) * mix(0.61, 1.08, profile.y);
-	ALBEDO = mix(ALBEDO * mix(0.20, 1.0, exposed), scute * scute_grain, shell);
-	ROUGHNESS = mix(mix(0.65, ROUGHNESS, exposed), 0.47, shell);
-	SPECULAR *= mix(0.25, 1.0, max(exposed, shell));
-	AO = mix(0.30, 1.0, max(exposed, shell));
-	AO_LIGHT_AFFECT = 0.45;
-	NORMAL_MAP_DEPTH = 0.55 * body.a;
+	float depth = clamp(dot(rupture_depth_plane, vec4(pocket_p, 1.0)), 0.0, 1.0);
+	vec3 strata = tissue_structure(pocket_p * vec3(1.6, 1.6, 0.7));
+	float folds = mix(grain, strata.x, 0.62);
+	float membrane = edge * (0.46 + 0.32 * strata.z);
+	float pool = depth * strata.z * (1.0 - strata.x) * 0.28;
+	float shell = smoothstep(-0.005, 0.018, bank + 0.024 * broad);
+	float catchlight = smoothstep(0.31, 0.85, folds + membrane * 0.22);
+	vec3 floor_tissue = tissue_albedo(pigment, tissue_edge, membrane * (1.0 - depth * 0.6), folds);
+	floor_tissue = mix(floor_tissue * (1.0 - 0.38 * strata.y), pocket_ichor * 0.55, pool);
+	AO = tissue_occlusion(depth, folds);
+	AO_LIGHT_AFFECT = 0.65;
+	float scute_grain = mix(0.69, 1.48, grain) * mix(0.68, 1.12, profile.y);
+	ALBEDO = mix(floor_tissue * mix(0.22, 1.0, AO), scute * scute_grain, shell);
+	float damp = mix(1.0, 0.64, smoothstep(0.27, 1.0, t));
+	ROUGHNESS = mix(mix(0.73, 0.24, membrane * catchlight * damp), mix(0.47, 0.33, wet * damp), shell);
+	SPECULAR = mix(mix(0.095, 0.52, membrane * catchlight * damp), 0.28, shell);
+	NORMAL_MAP_DEPTH = 0.70 * body.a;
 #endif
+#ifndef GASH
 #ifdef LIP
 	ALPHA = alpha;
 #else
 	ALPHA = alpha * (1.0 - smoothstep(0.48, 1.0, t));
+#endif
 #endif
 #endif
 	METALLIC = 0.0;
@@ -254,7 +271,8 @@ static func _material(fx, asset: String, gash := false) -> ShaderMaterial:
 	var defines := "#define LIP\n" if asset == "wound_lip" else ("#define ICHOR\n" if asset == "ichor_jet" else "")
 	if gash:
 		defines += "#define GASH\n"
-	var m: ShaderMaterial = fx.mat(SURFACE, 0, defines, "Chorus heavy wound" if gash else "Chorus rupture")
+	var code := SURFACE.replace("depth_prepass_alpha, ", "") if gash else SURFACE
+	var m: ShaderMaterial = fx.mat(code, 0, defines, "Chorus heavy wound" if gash else "Chorus rupture")
 	for slot in MAPS[asset]:
 		var path := DIR + asset + "_" + str(FILES[slot]) + ".png"
 		if ResourceLoader.exists(path, "Texture2D"):
@@ -341,7 +359,7 @@ static func chitin(fx, colour: Color, p: Vector3, axis: Vector3, length: float, 
 
 static func draw(fx, part: String, asset: String, look: Dictionary, p: Vector3, axis: Vector3, up: Vector3,
 		size: Vector2, at: float, life: float, velocity := Vector3.ZERO, parent: Node3D = null,
-		frames := Vector2(0.0, 15.0), centered := false) -> MeshInstance3D:
+		frames := Vector2(0.0, 15.0), centered := false, seat := {}) -> MeshInstance3D:
 	if not p.is_finite() or axis.length_squared() < 0.00001 or life <= 0.0:
 		return null
 	var gash := part == "heavy_wound"
@@ -364,18 +382,53 @@ static func draw(fx, part: String, asset: String, look: Dictionary, p: Vector3, 
 	mesh.size = size
 	if gash:
 		var scute: Color = look.chitin
+		var fluid: Color = look.ichor
 		m.set_shader_parameter("scute", Vector3(scute.r, scute.g, scute.b))
-		m.set_shader_parameter("relief", size.y * 0.15)
-		mesh.subdivide_width = 24
-		mesh.subdivide_depth = 24
+		m.set_shader_parameter("pocket_ichor", Vector3(fluid.r, fluid.g, fluid.b))
+		m.set_shader_parameter("rupture_depth_plane", Vector4(0, 0, -1.0, 0.32))
+		m.set_shader_parameter("relief", size.y * 0.20)
+		mesh.subdivide_width = 19
+		mesh.subdivide_depth = 19
 	# The moving bakes start at the left edge. The lip is centred on the wound contact.
 	mesh.center_offset.x = 0.0 if centered else size.x * (0.44 if asset == "ichor_jet" else 0.40)
-	var node := _spawn(fx, part, asset, mesh, m, p, axis, up, at, life, velocity, parent)
+	var surface: Mesh = _seat_pocket(mesh, seat) if gash else mesh
+	var node := _spawn(fx, part, asset, surface, m, p, axis, up, at, life, velocity, parent)
 	if asset != "wound_lip":
 		node.extra_cull_margin += size.y * 0.5
 	elif gash:
-		node.extra_cull_margin += size.y * 0.15
+		node.extra_cull_margin += size.y * 0.20
 	return node
+
+
+static func _seat_pocket(grid: QuadMesh, seat: Dictionary) -> ArrayMesh:
+	# Fit to the strike-side plating, not an infinite tangent plane. A distant return or an
+	# opposing face is not this scute. Unseated edges die out before they can hang over a gap.
+	var arrays := grid.get_mesh_arrays()
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var coverage := PackedColorArray()
+	coverage.resize(verts.size())
+	var reach := grid.size.x * 0.38
+	var hull = seat.hull
+	var frame: Transform3D = seat.frame
+	var n := frame.basis.z
+	for i in verts.size():
+		var v := verts[i]
+		var at := frame * v
+		var hit: Dictionary = hull.ray(at + n * reach, -n)
+		var height := 0.0
+		var on_skin := v.length_squared() < 1e-8
+		if not hit.is_empty():
+			var offset := n.dot((hit.p as Vector3) - at)
+			if absf(offset) < reach and n.dot(hit.n) > 0.12:
+				height = offset
+				on_skin = true
+		verts[i].z = height
+		coverage[i] = Color(1.0 if on_skin else 0.0, 0.0, 0.0)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_COLOR] = coverage
+	var fitted := ArrayMesh.new()
+	fitted.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return fitted
 
 
 static func _spawn(fx, part: String, asset: String, mesh: Mesh, m: ShaderMaterial, p: Vector3, axis: Vector3,
@@ -390,7 +443,7 @@ static func _spawn(fx, part: String, asset: String, mesh: Mesh, m: ShaderMateria
 	node.set_meta("rupture_asset", asset)
 	(parent if is_instance_valid(parent) else fx).add_child(node)
 	place(node, p, axis, up)
-	if part not in ["wreck_lip", "chitin_strut"]:
+	if part not in ["wreck_lip", "chitin_strut", "heavy_wound"]:
 		fx.later(at + life, _expire.bind(weakref(node)))
 	return node
 
@@ -422,6 +475,23 @@ static func follow_hull(fx, node: MeshInstance3D, pose: Callable) -> void:
 	if node != null:
 		var links: Array = fx.dstate.get_or_add("rupture_hull_links", [])
 		links.append([weakref(node), pose, pose.call().affine_inverse() * node.global_transform])
+
+
+static func keep_pocket(target, wound: MeshInstance3D, contact: Vector3) -> void:
+	var pockets: Array = target.get_meta("rupture_pockets", [])
+	var radius := wound.mesh.get_aabb().size.x * 0.34
+	for i in range(pockets.size() - 1, -1, -1):
+		var prior := (pockets[i][0] as WeakRef).get_ref() as MeshInstance3D
+		if not is_instance_valid(prior) or prior.is_queued_for_deletion():
+			pockets.remove_at(i)
+		elif contact.distance_to(pockets[i][1]) < radius:
+			prior.queue_free()
+			pockets.remove_at(i)
+	if pockets.size() >= MAX_HULL_POCKETS:
+		var oldest: Array = pockets.pop_front()
+		(oldest[0] as WeakRef).get_ref().queue_free()
+	pockets.append([weakref(wound), contact])
+	target.set_meta("rupture_pockets", pockets)
 
 
 static func update(fx) -> void:

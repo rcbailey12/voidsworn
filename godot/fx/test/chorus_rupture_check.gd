@@ -9,6 +9,8 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const LOOK := preload("res://fx/faction_look.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const HULL := preload("res://fx/fx_hull.gd")
+const POOLS := preload("res://fx/fx_pool.gd")
+const WW := preload("res://fx/weapon_weight.gd")
 
 var fx: FX
 var world: Node3D
@@ -92,12 +94,17 @@ func _scan(node: Node, look: Dictionary, active := {}) -> void:
 					var size := (child.mesh as QuadMesh).size
 					_check(size.y >= 0.75 * size.x, part + " keeps the bake's rounded proportions")
 				if part == "heavy_wound":
-					var mesh := child.mesh as QuadMesh
 					var scute: Vector3 = material.get_shader_parameter("scute")
-					_check(mesh.subdivide_width >= 20 and mesh.subdivide_depth >= 20 and material.shader.code.contains("#define GASH"),
-						part + " uses raised scute geometry rather than the light wound plane")
+					var mesh := child.mesh as ArrayMesh
+					var plane: Vector4 = material.get_shader_parameter("rupture_depth_plane")
+					_check(mesh != null and mesh.surface_get_array_len(0) > 300
+						and mesh.surface_get_format(0) & Mesh.ARRAY_FORMAT_COLOR != 0,
+						part + " has a fitted skin grid with a coverage mask")
 					_check(scute.is_equal_approx(_rgb(look.chitin)) and float(material.get_shader_parameter("relief")) > 0.0,
 						part + " binds dark chitin and positive curl height")
+					_check(plane.z < 0.0 and plane.w < 0.5 and material.shader.code.contains(RUPTURE.INTERIOR_TISSUE)
+						and (material.get_shader_parameter("pocket_ichor") as Vector3).is_equal_approx(_rgb(look.ichor)),
+						part + " shades the recessed floor with the split's tissue and depth-dependent occlusion")
 				for uniform in slots:
 					var broken := material.duplicate() as ShaderMaterial
 					broken.set_shader_parameter(uniform, null)
@@ -150,6 +157,8 @@ func _contact(weapon: String, kind: String, attacker: String, victim: String, hi
 		var shot := fx.volley("A", kind, "T", {"weapon_id": weapon, "shots": [true], "hits": [hit]})
 		var impacts: Array = shot.get("impacts", [])
 		_check(impacts.size() == 1, tag + " reached its public contact")
+		if weapon == "bioplasma" and "heavy_wound" in expected:
+			_check_bioplasma_tell(look.ichor)
 		await _advance(float(impacts[0]) + 0.28 if not impacts.is_empty() else 2.0, look)
 	for part in expected:
 		_check(saw.has(part), tag + " reached " + part)
@@ -163,17 +172,17 @@ func _contact(weapon: String, kind: String, attacker: String, victim: String, hi
 				var wound := fx.find_child("Rupture_heavy_wound", false, false) as MeshInstance3D
 				var contact: Dictionary = target.get_meta("rupture_contact", {})
 				if wound != null and not contact.is_empty():
-					var mesh := wound.mesh as QuadMesh
+					var size := wound.mesh.get_aabb().size
 					var jet := fx.find_child("Rupture_ichor", false, false) as MeshInstance3D
 					var frame := DEATH.rupture_pose(target)
 					var origin := frame.affine_inverse() * wound.global_position
-					_check(origin.distance_to(contact.p) <= mesh.size.x * 0.025, tag + " keeps the tear on the moving contact")
+					_check(origin.distance_to(contact.p) <= size.x * 0.025, tag + " keeps the tear on the moving contact")
 					var wound_normal := (frame.basis * (contact.n as Vector3)).normalized()
 					_check(wound.global_basis.z.normalized().dot(wound_normal) > 0.999,
 						tag + " seats the wound on the struck face")
-					_check(mesh.size.x >= target.hull.L * 0.10 and mesh.size.x <= target.hull.L * 0.135
-						and mesh.size.y >= mesh.size.x * 0.9 and jet != null
-						and (jet.mesh as QuadMesh).size.x <= mesh.size.x * 0.56, tag + " has one compact opening and a short spill")
+					_check(size.x > target.hull.L * 0.125 and size.x < target.hull.L * 0.205
+						and size.y >= size.x * 0.9 and jet != null
+						and (jet.mesh as QuadMesh).size.x <= size.x * 0.56, tag + " has one compact opening and a short spill")
 				else:
 					_check(false, tag + " has a live heavy wound at the contact")
 			if "ichor" in expected:
@@ -187,6 +196,18 @@ func _contact(weapon: String, kind: String, attacker: String, victim: String, hi
 	elif attacker == "chorus" and victim == "voidsworn":
 		_check(target.has_meta("acid_spots"), "a Chorus weapon still marks metal without ejecting organic matter")
 	await _close()
+
+
+func _check_bioplasma_tell(ichor: Color) -> void:
+	var bright: POOLS.Pool = fx.pools["spr"]
+	var matched := false
+	for offset in range(0, bright.pending.size(), POOLS.STRIDE * bright.vpp):
+		if int(bright.pending[offset + 18]) != FX.SpriteKind.BOLT_BIO:
+			continue
+		var pigment := Vector3(bright.pending[offset + 12], bright.pending[offset + 13], bright.pending[offset + 14])
+		matched = pigment.is_equal_approx(_rgb(ichor)) and bright.pending[offset + 15] <= 1.0 \
+			and bright.pending[offset + 3] < 0.0
+	_check(matched, "heavy bioplasma approaches the Chorus hull in dim victim ichor, not bright green")
 
 
 func _id_only() -> void:
@@ -361,6 +382,7 @@ func _run() -> void:
 	await _contact("", "", "voidsworn", "chorus", {"shield": 4, "hull": 30, "killed": true, "breaking": true},
 		heavy_parts, "all", "low")
 	await _contact("", "", "voidsworn", "chorus", heavy, heavy_parts, "core,debris,scorch")
+	await _check_pocket_weight()
 	await _check_heavy_cut_guard()
 	await _contact("bioplasma", "bio", "chorus", "voidsworn", solid, [])
 	await _contact("", "", "voidsworn", "chorus", solid, [], "off")
@@ -381,6 +403,29 @@ func _rgb(colour: Color) -> Vector3:
 	return Vector3(colour.r, colour.g, colour.b)
 
 
+func _check_pocket_weight() -> void:
+	_mode("all")
+	_ship("T", "chorus", "Cruiser", Vector3.ZERO)
+	var target = fx.ship("T")
+	var look := DEATH.rupture_palette(target)
+	var at := {"lp": Vector3(0, 0, 3), "ln": Vector3.BACK, "p": Vector3(0, 0, 3), "n": Vector3.BACK}
+	var widths := PackedFloat32Array()
+	for hit: Array in [[WW.Severity.SOLID, "bioplasma"], [WW.Severity.HEAVY, "bioplasma"],
+			[WW.Severity.HEAVY, "torp"]]:
+		WEAP._rupture_hit(fx, target, at, fx.now + 0.01, Vector3.FORWARD, 1.0, "spine", look, hit[0],
+			WW.hit(WW.fire(hit[1]), hit[0]))
+		await _advance(0.06, look)
+		var wound := fx.find_child("Rupture_wound_lip", false, false) as MeshInstance3D
+		if hit[0] == WW.Severity.HEAVY:
+			var pockets: Array = target.get_meta("rupture_pockets", [])
+			_check(pockets.size() == 1, "a repeated strike replaces its old pocket")
+			wound = (pockets[0][0] as WeakRef).get_ref() as MeshInstance3D if not pockets.is_empty() else null
+		widths.append(wound.mesh.get_aabb().size.x if wound != null else 0.0)
+	_check(widths[0] > 0.0 and widths[1] > 1.3 * widths[0] and widths[2] > widths[1],
+		"the same hull shows a larger heavy wound and the heavier weapon has the larger pocket (%s)" % str(widths))
+	await _close()
+
+
 func _check_heavy_cut_guard() -> void:
 	_mode("all")
 	_ship("T", "chorus", "Cruiser", Vector3.ZERO)
@@ -394,6 +439,10 @@ func _check_heavy_cut_guard() -> void:
 		"healthy hull renders the contact wound without a through-hole or a broad weapon mark")
 	var wound := fx.find_child("Rupture_heavy_wound", false, false) as MeshInstance3D
 	if wound != null:
+		await _advance(1.25, look)
+		_check(is_instance_valid(wound) and not wound.is_queued_for_deletion()
+			and not is_instance_valid(fx.find_child("Rupture_ichor", false, false)), "wet pocket stays after the spill settles")
+	if is_instance_valid(wound):
 		var original: Transform3D = target.root.global_transform
 		var relative: Transform3D = DEATH.rupture_pose(target).affine_inverse() * wound.global_transform
 		target.root.global_transform = Transform3D(Basis(Vector3.UP, 0.7), Vector3(3.0, 1.0, 4.0)) * original
@@ -412,6 +461,10 @@ func _check_heavy_cut_guard() -> void:
 		"eligible heavy contact only adds its localized cutout")
 	_check(BREACH.inside_lights(fx, target, world, target._marks, Color.WHITE) == 0,
 		"layered Chorus cutouts use scene light only")
+	fx.remove_ship("T")
+	await _advance(0.04, look)
+	_check(fx.find_child("Rupture_heavy_wound", false, false) == null
+		and fx.dstate.get("rupture_hull_links", []).is_empty(), "removing the hull releases the persistent pocket")
 	await _close()
 
 
