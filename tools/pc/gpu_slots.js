@@ -179,8 +179,10 @@ function decision(holder, resources, active, pending, reserved, limits = policy)
   if (!Number.isFinite(disk) || !Number.isFinite(diskNeed) || disk <= diskNeed) reasons.push('disk');
   const capacityBlocked = reasons.includes('job ceiling') ||
     (Number.isFinite(ram) && reasons.includes('RAM')) || (Number.isFinite(vram) && reasons.includes('VRAM'));
+  // A disk floor or a failed probe is its own reason to hold, never explained by a live job ahead.
+  const independent = reasons.includes('disk') || !Number.isFinite(ram) || !Number.isFinite(vram);
   const show = n => Number.isFinite(n) ? n.toFixed(2) : 'unavailable';
-  return { ok: !reasons.length, capacityBlocked, line: `GPU ${reasons.length ? 'hold' : 'admit'} ${holder.issue} (${holder.mode}): ` +
+  return { ok: !reasons.length, capacityBlocked, independent, line: `GPU ${reasons.length ? 'hold' : 'admit'} ${holder.issue} (${holder.mode}): ` +
     `jobs ${active} / ${limits.maxJobs}; RAM ${show(ram)} GiB free, need >= ${show(ramNeed)}; ` +
     `VRAM ${show(vram)} GiB free, need >= ${show(vramNeed)}; C: ${show(disk)} GiB free, need > ${show(diskNeed)}` +
     (reasons.length ? `; ${reasons.join(', ')}` : '') };
@@ -371,8 +373,11 @@ class Slots {
     }
     const verdict = decision(holder, resources, others.length, blocked, reserved, this.limits);
     if (!blocked && verdict.capacityBlocked) ahead = others.flat();
+    // Only a shared job held behind a live solo claim may wait past PC_GPU_WAIT_SECONDS (issue 2891, Artoo on PR 2892).
+    // A solo waiter, a capacity hold, a disk floor or a failed probe keeps the normal limit.
     // A surviving child keeps its claim, but cannot explain an extended wait on a dead owner.
-    report(verdict.line, ahead, ahead.length > 0 && ahead.every(item => matches(item, identities)));
+    const extend = holder.mode === 'shared' && blocked === 'solo' && !verdict.independent;
+    report(verdict.line, ahead, extend && ahead.length > 0 && ahead.every(item => matches(item, identities)));
     if (!verdict.ok) return null;
     let index = 1;
     while (held.has(slotName(index))) index++;

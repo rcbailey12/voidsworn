@@ -475,6 +475,16 @@ async function liveClaimWaits() {
   assert.equal(capClock.t, 3600000);
   assert.equal(capped.read('gpu_solo').token, solo.token);
   pass('a live blocker cannot extend admission past 3600 s');
+
+  // Artoo on PR 2892: a solo waiter behind a live shared job keeps the normal limit with the gate open.
+  const soloWait = setup('solo-behind-shared');
+  assert(await soloWait.step({ ...holder(3), issue: 'render' }, undefined, { tx }));
+  const soloWaitClock = fakeClock();
+  await fails(admit(soloWait, { ...holder(4, 'solo'), issue: 'timing run' }, { waitSeconds: 300, clock: soloWaitClock, tx }),
+    /admission timed out after 300 seconds/);
+  assert.equal(soloWaitClock.t, 300000);
+  assert.equal(soloWait.read('gpu_solo'), null, 'timeout must release the pending solo reservation');
+  pass('a solo waiter behind a live shared job still times out at 300 s');
 }
 
 async function lookupContention() {
