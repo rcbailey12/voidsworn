@@ -164,8 +164,11 @@ uniform bool metal_death_vapour = false;
 uniform vec4 metal_mote_tint : source_color = vec4(0.0);
 uniform float impact_cell_end = 0.0;
 uniform bool impact_fire = false;
+uniform float staged_impact_scale = 0.0;
 varying float elapsed;
-""").replace("vec2 axis = (VIEW_MATRIX * vec4(tear_normal, 0.0)).xy;",
+""").replace("size /= size_divisor;",
+		"size /= size_divisor;\n\tif (staged_impact_scale > 0.0) { size *= staged_impact_scale; }") \
+		.replace("vec2 axis = (VIEW_MATRIX * vec4(tear_normal, 0.0)).xy;",
 		"vec2 axis = (VIEW_MATRIX * vec4(pilot_attached ? mat3(MODEL_MATRIX) * tear_normal : tear_normal, 0.0)).xy;") \
 		.replace("vec2 offset = (right * local.x * mix(1.0, 0.6, directional) + up * local.y) * size;",
 		"""if (impact_cell_end <= 0.0) {
@@ -199,7 +202,8 @@ varying float elapsed;
 		vec3 near_white = vec3(1.0, 0.93, 0.83);
 		// The thick, bright body is hot at the centre of the authored fireball,
 		// not a separate round glow. The flash permit gates the peak of both.
-		ALBEDO += near_white * hot * heat * mix(0.22, impact_fire ? 3.2 : 4.2, 1.0 - softened) * fx_gain;
+		float peak = staged_impact_scale > 0.0 ? power : (impact_fire ? 3.2 : 4.2);
+		ALBEDO += near_white * hot * heat * mix(0.22, peak, 1.0 - softened) * fx_gain;
 	} else if (metal_death_vapour) {
 		ALBEDO = vec3(dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722))) * 0.45;
 	} else if (metal_hit_vapour) {
@@ -221,6 +225,14 @@ static func card_material(fx, maps: Dictionary) -> ShaderMaterial:
 
 static func tell_material(fx) -> ShaderMaterial:
 	return fx.mat(SEAM_TELL, 1, "", "Sunward cut tell")
+
+
+static func set_impact_cells(m: ShaderMaterial, fire: bool) -> void:
+	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, IMPACT_CROP, IMPACT_CROP))
+	m.set_shader_parameter("impact_cell_end", 6.0 if fire else 2.0)
+	m.set_shader_parameter("impact_fire", fire)
+	var uv: Array = event(HIT)["origin_uv"]
+	m.set_shader_parameter("pilot_origin", Vector2(uv[0], uv[1]))
 
 
 static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at: float, width: float, life: float,
@@ -307,10 +319,7 @@ static func impact_blast(fx, s, p: Vector3, n: Vector3, at: float, width: float,
 	var pic := draw(fx, HIT, "core" if fire else "flash", p, n, at, width, life,
 		3.8 if fire else 4.2, pixels, soft, s, anchor, Vector3.ZERO, frame, true, death)
 	if pic != null:
-		var m := pic.material_override as ShaderMaterial
-		m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, IMPACT_CROP, IMPACT_CROP))
-		m.set_shader_parameter("impact_cell_end", 6.0 if fire else 2.0)
-		m.set_shader_parameter("impact_fire", fire)
+		set_impact_cells(pic.material_override as ShaderMaterial, fire)
 	return pic
 
 
@@ -579,16 +588,25 @@ static func _interior_source(source) -> Material:
 	return null
 
 
-static func fallback_interior(fx, source, frame: Transform3D, p: Vector3) -> Material:
+static func cache_fallback_finish(fx, source) -> void:
+	if death_key(source).is_empty(): return
 	var inside := _interior_source(source)
 	if inside == null:
-		var local := frame.affine_inverse() * p
-		var n: Vector3 = (local - source.hull.c).normalized()
-		var patch := FRAGMENTS.paint_patch(source, local, n if not n.is_zero_approx() else Vector3.UP)
-		if patch.is_empty(): patch = FRAGMENTS.paint_patch(source, source.hull.c, Vector3.UP)
-		inside = patch.get("source")
-		if inside == null: inside = patch.get("material")
-	return fx.wreck_interior(inside, source.faction, source.hull.L)
+		inside = _shell_source(source)
+	if inside != null:
+		source.set_meta("pilot_fallback_finish", fx.wreck_interior(inside, source.faction, source.hull.L))
+
+
+# An unprepared chip only needs a representative finish, not a UV patch.
+static func _shell_source(source) -> Material:
+	for mi: MeshInstance3D in source.meshes:
+		if not is_instance_valid(mi) or mi.mesh == null: continue
+		for i in mi.mesh.get_surface_count():
+			if HULL.interior_material(mi.mesh.surface_get_material(i)): continue
+			var active := mi.get_active_material(i)
+			if active != null:
+				return active.get_meta("fx_hull_source") if active.has_meta("fx_hull_source") else active
+	return null
 
 
 # Rechart one mesh at a time during the tell, after power-down has installed the

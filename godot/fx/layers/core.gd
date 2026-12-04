@@ -261,22 +261,25 @@ static func sunward_scale(tier: String, flagship: bool, chain: float) -> Vector3
 	return Vector3(cruiser_card * row.x * chain, row.y * lerpf(0.84, 1.0, chain), row.z)
 
 
-static func sunward_blast(fx, s, p: Vector3, n: Vector3, frame, tier: String, chain := 1.0,
-		wreck: Node3D = null, tint := Color.WHITE) -> bool:
+static func sunward_chain_blast(fx, s, p: Vector3, n: Vector3, frame, tier: String, chain: float, tint: Color) -> bool:
 	if PILOT.bindings(PILOT.HIT, "flash").is_empty() or PILOT.bindings(PILOT.HIT, "core").is_empty(): return false
 	var size := sunward_scale(tier, s.flagship, chain)
 	var width := size.x * DEATH.STAGING_UNITS_PER_PIXEL
 	# Same booking envelope as the gun. One decision for the flash, baked hot
 	# core and fireball together. Only the split can use the hero slot.
-	var bright: bool = not fx.reduce_flashing and fx.flash_at(p, fx.now, width / WEAP.BURST_PX_K,
-		size.x / WEAP.BURST_PX_K, size.z, false, chain == 1.0 and (tier == "capital" or s.flagship))
+	var bright := sunward_flash_ok(fx, p, size.x, size.z, false)
 	var flash_life := size.z if bright else 0.48
-	PILOT.impact_blast(fx, s, p, n, fx.now, width, size.x, flash_life, not bright, false, frame, wreck, true)
+	PILOT.impact_blast(fx, s, p, n, fx.now, width, size.x, flash_life, not bright, false, frame, null, true)
 	PILOT.death_fireball(fx, s, p, n, width * PILOT.IMPACT_FIRE_SHARE, size.x * PILOT.IMPACT_FIRE_SHARE,
-		not bright, frame, wreck, Vector3.ZERO, size.y)
+		not bright, frame, null, Vector3.ZERO, size.y)
 	fx.light(p, fx.now, flash_life, 7.0 if bright else 2.0, tint, 0 if bright else 3,
 		DEATH.CORE_LIGHT_REACH[tier] * chain, bright)
 	return true
+
+
+static func sunward_flash_ok(fx, p: Vector3, px: float, life: float, hero: bool) -> bool:
+	var booked_px := px / WEAP.BURST_PX_K
+	return fx.flash_at(p, fx.now, booked_px * DEATH.STAGING_UNITS_PER_PIXEL, booked_px, life, false, hero)
 
 
 # The death's hot body, born under the core flash at the torn lip. A main ball pushed away from the impact and, above

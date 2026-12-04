@@ -211,8 +211,20 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 	var p := Vector3(0.0, 1.5, 0.0)
 	var frame: Transform3D = s.xf()
 	if key == PILOT.SUNWARD:
-		_check(CORE.sunward_blast(fx, s, p, Vector3.RIGHT, frame, "cruiser", 1.0, s._dmg_root),
+		_check(DEATH._core_flash(fx, p, 1.0, 70.0, Color.WHITE, null, Vector3.ZERO, s, "cruiser", frame, s._dmg_root, Vector3.RIGHT),
 			"Sunward split plays the full weapon blast")
+		var flash := _drawn(world, "pilot_kind").get("lw_flash_sunward_heavy_hit") as MeshInstance3D
+		_check(flash != null and flash.get_parent() == fx and flash.get_meta("pic_key", "") == "fbs|cruiser"
+			and flash.get_meta("fx_picture_kind", "") == "flash", "the authored flash itself is the staged core picture")
+		if flash != null:
+			var mat := flash.material_override as ShaderMaterial
+			var world_px := float(mat.get_shader_parameter("extent")) / DEATH.STAGING_UNITS_PER_PIXEL
+			var scale := float(mat.get_shader_parameter("staged_impact_scale")) * (mat.get_shader_parameter("pic_shape") as Vector2).x \
+				/ float(mat.get_shader_parameter("size_divisor"))
+			var expected := CORE.sunward_scale("cruiser", false, 1.0).x
+			_check(is_equal_approx(world_px * scale, expected)
+				and is_equal_approx(float(mat.get_shader_parameter("min_pixels")) * scale, expected),
+				"the staged core keeps the scaled impact footprint up close and at the pixel floor")
 	else:
 		var stock: MeshInstance3D = DEATH.flipbook(fx, p, Vector3.UP, 3.0, "flash", 0.22, Vector3.ZERO, 1.8, "cruiser", s,
 			false, true, frame)
@@ -508,9 +520,8 @@ func _default_atlas_fallback(root: Node) -> void:
 	death_maps.erase("flash") # Unbound registry row.
 	hit_maps["smoke"] = smoke.merged({"kind": "missing_pilot_vapour"}, true)
 	hit_maps.erase("core")
-	_check(not CORE.sunward_blast(fx, s, p, Vector3.UP, frame, "cruiser"),
+	_check(not DEATH._core_flash(fx, p, 3.0, 70.0, Color.WHITE, null, Vector3.ZERO, s, "cruiser", frame),
 		"an incomplete shared blast leaves the split to the stock flash and fallback body")
-	DEATH._core_flash(fx, p, 3.0, 70.0, Color.WHITE, null, Vector3.ZERO, s, "cruiser", frame)
 	var stock := fx.get_node_or_null("fx_baked_flash") as MeshInstance3D
 	_check(stock != null and stock.visible and _drawn(world, "pilot_kind").is_empty(),
 		"unbound default death atlas leaves the stock flash visible")
@@ -527,8 +538,13 @@ func _default_atlas_fallback(root: Node) -> void:
 	death_maps["flash"] = flash
 	hit_maps["smoke"] = smoke
 	hit_maps["core"] = core
-	DEATH._core_flash(fx, p, 3.0, 70.0, Color.WHITE, null, Vector3.ZERO, s, "cruiser", frame)
-	_check(_drawn(world, "pilot_kind").has("lw_flash_sunward_death"), "default death binds its authored flash when present")
+	fx.step(0.30)
+	_check(DEATH._core_flash(fx, p, 3.0, 70.0, Color.WHITE, null, Vector3.ZERO, s, "cruiser", frame),
+		"default death binds the shared impact flash when restored")
+	var authored := _drawn(world, "pilot_kind").get("lw_flash_sunward_heavy_hit") as MeshInstance3D
+	_check(authored != null and authored != stock and not stock.visible and authored.name == &"fx_baked_flash"
+		and authored.get_meta("pic_key", "") == stock.get_meta("pic_key", ""),
+		"the shared and stock core materials use separate banks for the same staged picture")
 	print("PILOT_DEFAULT_ATLAS_FALLBACK checked missing vapour, unbound death flash, and restored atlas")
 	world.free()
 
@@ -790,7 +806,7 @@ func _luma(arr: Array, mat: ShaderMaterial, image: Image) -> Vector2:
 	return sum
 
 
-func _swap(root: Node, faction: String) -> void:
+func _swap(root: Node, faction: String, miss_scrap := false) -> void:
 	var world := Node3D.new()
 	root.add_child(world)
 	var fx := FX.new()
@@ -843,9 +859,18 @@ func _swap(root: Node, faction: String) -> void:
 	var peak_cpu := 0
 	var swap_cpu := 0
 	var swap_paint := 0
+	var dropped_scrap := false
 	fx.prof_take()
 	for i in 180:
 		if live.visible: before = live.get_active_material(0) as ShaderMaterial
+		if miss_scrap and not dropped_scrap and s.has_meta("pilot_scrap_paint"):
+			var prep: Dictionary = s.get_meta("pilot_scrap_paint")
+			if prep["rows"].size() == PILOT._scrap_specs(PILOT.GLASS).size():
+				_check(PILOT._interior_source(s) == null, "the fallback timing fixture has no authored interior")
+				s.remove_meta("pilot_scrap_paint")
+				# Keep the BVH for the tear contact. Face-to-material lookup is unavailable at release.
+				s.hull.bvh_ranges = []
+				dropped_scrap = true
 		fx.step(1.0 / 60.0)
 		var prof := fx.prof_take()
 		peak_cpu = maxi(peak_cpu, int(prof.get("frame_cpu", 0)))
@@ -860,6 +885,16 @@ func _swap(root: Node, faction: String) -> void:
 	var job: Dictionary = s.get_meta("cut_job", {})
 	_check(not live.visible and before != null and job.get("built", false), faction + " swaps a textured hull into built wrecks")
 	_check(paint_ahead and swap_paint == 0, faction + " prepares wreck paint before the breakup frame")
+	if miss_scrap:
+		var cached := s.get_meta("pilot_fallback_finish") as Material if s.has_meta("pilot_fallback_finish") else null
+		var chip := world.find_child("pilot_cold_cut_chip", true, false) as MeshInstance3D
+		var rigid: bool = fx.dstate["debris"].any(func(node): return node.get_node("mesh").material_override == cached)
+		_check(dropped_scrap and cached != null and (rigid or (chip != null and chip.material_override == cached)),
+			"unprepared Glasswright breakup uses the cached shell finish without a live paint lookup")
+		print("PILOT_SWAP_CPU ithar unprepared peak fx step %d us, swap %d us, swap paint preparation %d us" %
+			[peak_cpu, swap_cpu, swap_paint])
+		world.free()
+		return
 	print("PILOT_SWAP_CPU %s peak fx step %d us, swap %d us, swap paint preparation %d us" % [faction, peak_cpu, swap_cpu, swap_paint])
 	if before != null and job.get("built", false):
 		var intact := _luma(live.mesh.surface_get_arrays(0), before, img)
@@ -1201,6 +1236,7 @@ func run(root: Node, unbound: bool) -> int:
 	_default_atlas_fallback(root)
 	_swap(root, "voidsworn")
 	_swap(root, "ithar")
+	_swap(root, "ithar", true)
 	_paint_hold_cap(root, "voidsworn", false)
 	_paint_hold_cap(root, "ithar", true)
 	_paint_hold_cap(root, "voidsworn", false, false)

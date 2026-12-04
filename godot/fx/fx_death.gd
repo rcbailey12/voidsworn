@@ -449,7 +449,7 @@ static func _style_pic(m: ShaderMaterial, src) -> void:
 
 
 # `pool_tag` keeps a caller that changes the material's shader (the weapon bursts) in a pool of its own (issue 1237).
-static func flipbook(fx, p: Vector3, n: Vector3, size: float, kind: String, life: float, velocity := Vector3.ZERO, strength := 1.0, band := "capital", src = null, root_on_surface := false, staged := false, frame = null, pool_tag := "") -> Node3D:
+static func flipbook(fx, p: Vector3, n: Vector3, size: float, kind: String, life: float, velocity := Vector3.ZERO, strength := 1.0, band := "capital", src = null, root_on_surface := false, staged := false, frame = null, pool_tag := "", impact_maps := {}) -> Node3D:
 	var b: String = "small" if band == "destroyer" else band
 	var key: String = ("fbs|" + b) if staged else ("fb|" + b + "|" + kind + "|" + pool_tag)
 	# Issue 461 (carried from issue 484, Board comment on 507): the core flash always uses the lopsided baked seed
@@ -457,7 +457,12 @@ static func flipbook(fx, p: Vector3, n: Vector3, size: float, kind: String, life
 	# identical puffs at about 2.3 s on a capital death ("a little too even and weird", Ryan, Nov 11).
 	var make := (func() -> ShaderMaterial: return route_material(fx, SH.DEATH_FLIPBOOK, "death/" + b + "/flash_", true, 0)) if staged \
 		else (func() -> ShaderMaterial: return flipbook_material(fx, kind, b))
-	var mi: MeshInstance3D = fx.picture(key, make, "fx_baked_" + kind)
+	var mi: MeshInstance3D
+	if staged and not impact_maps.is_empty():
+		# The authored and stock materials have separate banks under the same staged picture key.
+		mi = fx.pictures().take(fx, key, PILOT.card_material.bind(fx, impact_maps), "fx_baked_" + kind, "sunward_impact")
+	else:
+		mi = fx.picture(key, make, "fx_baked_" + kind)
 	mi.set_meta("fx_picture_kind", kind)
 	mi.extra_cull_margin = size * 3.0 + velocity.length() * life
 	var m := mi.material_override as ShaderMaterial
@@ -653,7 +658,7 @@ static func _spawn_ship_debris(fx, s, pos: Vector3, vel: Vector3, count: int, si
 static func _spawn_pilot_fallback(fx, s, p: Vector3, v: Vector3, size: float, damp: float, frame = null) -> void:
 	if frame is Transform3D: fx.record_surface_origin(s, "death debris", p, frame)
 	var pose: Transform3D = frame if frame is Transform3D else s.xf()
-	var inside := PILOT.fallback_interior(fx, s, pose, p)
+	var inside := s.get_meta("pilot_fallback_finish") as Material if s.has_meta("pilot_fallback_finish") else null
 	if inside == null:
 		push_warning("Pilot fallback has no hull or interior material for " + s.id)
 		return
@@ -4890,14 +4895,14 @@ static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color
 	var compact := _sunward_tear(src)
 	# The tear and cook-off already choose the sites and beats. Each now
 	# plays the weapon blast below the main split's size, not a weak puff.
-	if compact and staged_chain and not pale and load("res://fx/layers/core.gd").sunward_blast(fx, src, p, n, frame,
-			src.death_tier, remap(clampf(px, 84.0, 128.0), 84.0, 128.0, 0.80, 0.94), null, tint):
+	if compact and staged_chain and not pale and load("res://fx/layers/core.gd").sunward_chain_blast(fx, src, p, n, frame,
+			src.death_tier, remap(clampf(px, 84.0, 128.0), 84.0, 128.0, 0.80, 0.94), tint):
 		if fx.quality != "low": _burn_split_sparks(fx, 5, 4)
 		return
 	# Keep the existing secondary flash beats after the split, at their
 	# smaller scale. They never repeat a full chain blast on the wreck.
-	if compact and not staged_chain and load("res://fx/layers/core.gd").sunward_blast(fx, src, p, n, frame,
-			src.death_tier, remap(clampf(px, 76.0, 140.0), 76.0, 140.0, 0.25, 0.42), null, tint):
+	if compact and not staged_chain and load("res://fx/layers/core.gd").sunward_chain_blast(fx, src, p, n, frame,
+			src.death_tier, remap(clampf(px, 76.0, 140.0), 76.0, 140.0, 0.25, 0.42), tint):
 		if fx.quality != "low": _burn_split_sparks(fx, 5, 4)
 		return
 	var soft: bool = pale or fx.reduce_flashing or not fx.flash_at(p, fx.now, px * STAGING_UNITS_PER_PIXEL, px, 0.16)
@@ -5208,11 +5213,10 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	var pilot_core = LYC
 	if pilot_core == null and not PILOT.death_key(s).is_empty():
 		pilot_core = load("res://fx/layers/core.gd")
-	if not _sunward_tear(s) or not pilot_core.sunward_blast(fx, s, p, away_w, frame, tl.tier, 1.0, node, tint):
-		_core_flash(fx, p, R, 70.0, tint, null, Vector3.ZERO, s, tl.tier, frame)
-		if pilot_core != null:
-			pilot_core.big_core(fx, s, p, frame, tl.tier, away_w, node, LYC == null)
+	var authored := _core_flash(fx, p, R, 70.0, tint, null, Vector3.ZERO, s, tl.tier, frame, node, away_w)
 	fx.resolve_death_core(s, true)
+	if not authored and pilot_core != null:
+		pilot_core.big_core(fx, s, p, frame, tl.tier, away_w, node, LYC == null)
 	# Labelled hulls only vent through their open joints. Keep the short body fallback for v1 hulls.
 	var needs_body: bool = gas_vents == 0 and s.hull.destruct_v2.is_empty() and not _sunward_tear(s)
 	if needs_body:
@@ -5970,11 +5974,8 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		_queue_body_puff(fx, s, flash_site, flash_frame, 218.0 if s.death_tier == "destroyer" else 180.0,
 			wreck["nodes"][0] if not wreck["nodes"].is_empty() else null)
 	var flash_start := Time.get_ticks_usec()
-	var pilot_blast: bool = _sunward_tear(s) and load("res://fx/layers/core.gd").sunward_blast(fx, s,
-		flash_site, flash_frame.basis.y.normalized(), flash_frame, s.death_tier, 1.0,
-		wreck["nodes"][0] if not wreck["nodes"].is_empty() else null, tint)
-	if not pilot_blast:
-		_core_flash(fx, flash_site, R, 70.0, tint, null, Vector3.ZERO, s, s.death_tier, flash_frame)
+	var pilot_blast := _core_flash(fx, flash_site, R, 70.0, tint, null, Vector3.ZERO, s, s.death_tier, flash_frame,
+		wreck["nodes"][0] if not wreck["nodes"].is_empty() else null, flash_frame.basis.y.normalized())
 	if boom_style(s) == "shatter" and fx.quality != "low": _burn_split_sparks(fx, 36)
 	if not dstyle(s).is_empty() and not pilot_blast: _fac_pop(fx, s, flash_site, h.L, gas_vents)
 	fx.pend("split:pop", flash_start)
@@ -6180,16 +6181,17 @@ const CORE_LIGHT_REACH := {"small": 26.0, "destroyer": 30.0, "cruiser": 35.0, "c
 
 
 static func _core_flash(fx, p: Vector3, R: float, px: float, tint: Color, node: Node3D = null, local_p := Vector3.ZERO,
-		src = null, band_override := "", frame = null) -> void:
+		src = null, band_override := "", frame = null, wreck: Node3D = null, away := Vector3.UP) -> bool:
 	_boom += 1
-	_core_flash_inner(fx, p, R, px, tint, node, local_p, src, band_override, frame)
+	var authored := _core_flash_inner(fx, p, R, px, tint, node, local_p, src, band_override, frame, wreck, away)
 	_boom -= 1
+	return authored
 
 
 static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, node: Node3D = null, local_p := Vector3.ZERO,
-		src = null, band_override := "", frame = null) -> void:
+		src = null, band_override := "", frame = null, wreck: Node3D = null, away := Vector3.UP) -> bool:
 	if is_instance_valid(node): p = node.to_global(local_p)
-	if not p.is_finite() or R <= 0.0: return
+	if not p.is_finite() or R <= 0.0: return false
 	if _pilot_surface_death(src) and frame is Transform3D: fx.record_surface_origin(src, "death flash", p, frame)
 	# Main core flashes use the approved row. Issue 462: a cruiser or capital death uses its class's row
 	# (band_override), whatever its drawn length.
@@ -6207,7 +6209,16 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 	# The shader applies the readability floor to the pre-bloom card after dividing by bright_divisor.
 	# Book the floor with that bloom margin, without changing the card's size or the soft variant.
 	var booked_px := maxf(px, read_px * scale * bright_divisor) if staged else px
-	var allowed: bool = fx.flash_ok(fx.now, p, px * STAGING_UNITS_PER_PIXEL if staged else R * 3.0, booked_px, float(row[1]), hero)
+	var impact_maps := PILOT.bindings(PILOT.HIT, "flash") if staged and _sunward_tear(src) else {}
+	var authored := not impact_maps.is_empty() and not PILOT.bindings(PILOT.HIT, "core").is_empty()
+	var impact := Vector3.ZERO
+	var allowed: bool
+	if authored:
+		var core = load("res://fx/layers/core.gd")
+		impact = core.sunward_scale(band, src.flagship, 1.0)
+		allowed = core.sunward_flash_ok(fx, p, impact.x, float(row[1]), hero)
+	else:
+		allowed = fx.flash_ok(fx.now, p, px * STAGING_UNITS_PER_PIXEL if staged else R * 3.0, booked_px, float(row[1]), hero)
 	if src != null and (LAYERS.on("core") or not PILOT.death_key(src).is_empty()):
 		src.set_meta("ls_core_refused", not allowed)
 	if staged:
@@ -6216,7 +6227,8 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		var divisor: float = float(row[4]) if soft and not shrink else bright_divisor
 		var soft_power := 0.9 if shrink else 1.25
 		var power := soft_power if soft else (1.8 if shrink else 6.0)
-		var flash := flipbook(fx, p, Vector3.UP, 0.0, "flash", life, Vector3.ZERO, power, band, src, false, true, frame)
+		var flash := flipbook(fx, p, Vector3.UP, 0.0, "flash", life, Vector3.ZERO, power, band, src, false, true, frame,
+			"", impact_maps if authored else {})
 		var mat := flash.material_override as ShaderMaterial
 		mat.set_shader_parameter("min_pixels", px)
 		mat.set_shader_parameter("read_pixels", read_px * scale)
@@ -6225,17 +6237,29 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		mat.set_shader_parameter("soft_flash", 1.0 if soft else 0.0)
 		mat.set_shader_parameter("calm_intensity", soft_power)
 		mat.set_shader_parameter("fade_soft_opacity", true)
-		var LY = LAYERS.mod("flash")
-		if LY != null:
-			LY.death_core(fx, flash, p, px, divisor, soft, dcol(src, "light", Color(0.65, 0.75, 0.91)), src)
-		else:
-			var key := PILOT.death_key(src)
-			if not key.is_empty(): PILOT.flash(fx, key, flash, p, Vector3.UP, src)
 		# Keep the heat tight on the torn lip. The moving vents, not the flash card, supply the cruiser gas.
-		mat.set_shader_parameter("pic_shape", Vector2(0.30, 0.42) if band == "cruiser" else Vector2.ONE)
+		var shape := Vector2(0.30, 0.42) if band == "cruiser" else Vector2.ONE
+		mat.set_shader_parameter("pic_shape", shape)
 		if shrink or band == "cruiser":
 			# No baked soot around the hot core (issues 2375 and 2698).
 			mat.set_shader_parameter("fac_smoke", 0.0)
+		if authored:
+			flash.set_meta("pilot_kind", PILOT.event(PILOT.HIT)["maps"]["flash"]["kind"])
+			PILOT.set_impact_cells(mat, false)
+			mat.set_shader_parameter("pic_spin", 0.0)
+			# Calibrate the crop in world space as well as at the pixel floor, before the staged read minimum.
+			var card_px := px * shape.x / divisor
+			mat.set_shader_parameter("staged_impact_scale", impact.x / card_px)
+			var fire_px := impact.x * PILOT.IMPACT_FIRE_SHARE
+			PILOT.death_fireball(fx, src, p, away, fire_px * STAGING_UNITS_PER_PIXEL, fire_px, soft,
+				frame, wreck, Vector3.ZERO, impact.y)
+		else:
+			var LY = LAYERS.mod("flash")
+			if LY != null:
+				LY.death_core(fx, flash, p, px, divisor, soft, dcol(src, "light", Color(0.65, 0.75, 0.91)), src)
+			else:
+				var key := PILOT.death_key(src)
+				if not key.is_empty(): PILOT.flash(fx, key, flash, p, Vector3.UP, src)
 		# R518 (issue 2669): no death of any size or faction draws the grey death front ring.
 		# Keep the faction light and its reach. A soft core gives a gentle rise instead of a sharp peak or no light.
 		var light_col := dcol(src, "light", Color(0.65, 0.75, 0.91))
@@ -6243,7 +6267,7 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 			fx.light(p, fx.now, life, 2.0, light_col, 3, CORE_LIGHT_REACH[band])
 		else:
 			fx.light(p, fx.now, life, 5.4 if shrink else 9.0, light_col, 0, CORE_LIGHT_REACH[band], true)
-		return
+		return authored
 	# Only this booking can produce a bright baked flash or its event light.
 	var atlas: String = atlas_band(R / 0.16) if src == null else src.hull.fx_band(R / 0.16)
 	if allowed:
@@ -6252,6 +6276,7 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		fx.light(p, fx.now, 0.12, 9.0, dcol(src, "light", Color(0.65, 0.75, 0.91)), 0, CORE_LIGHT_REACH[band])
 	elif not melting(src):
 		flipbook(fx, p, Vector3.UP, R * 2.8, "cool", 0.65, Vector3.ZERO, 0.5, atlas, src)
+	return false
 
 
 # A released section has its own cooling clock. Neighbouring sections remain
