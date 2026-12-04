@@ -339,7 +339,6 @@ static func with_interior(finish: Dictionary, faction: String) -> Dictionary:
 static func bind_interiors(mat: ShaderMaterial) -> void:
 	var roles := PackedVector3Array()
 	var cut := PackedVector3Array()
-	var shape := PackedVector4Array()
 	var light := PackedVector4Array()
 	for faction: String in RUPTURE.INTERIOR_FACTIONS:
 		var look := RUPTURE.interior_of(faction)
@@ -347,12 +346,10 @@ static func bind_interiors(mat: ShaderMaterial) -> void:
 		var edge := RUPTURE.section_cut(look)
 		roles.append_array(PackedVector3Array([rooms.x, rooms.y, rooms.z]))
 		cut.append_array(PackedVector3Array([edge.x, edge.y, edge.z]))
-		shape.append(RUPTURE.section_shape(look))
 		var glow := RUPTURE.light_rgb(look)
 		light.append(Vector4(glow.x, glow.y, glow.z, float(look.get("wall_max", 0.11))))
 	mat.set_shader_parameter("fragment_roles", roles)
 	mat.set_shader_parameter("fragment_cut", cut)
-	mat.set_shader_parameter("fragment_structure", shape)
 	mat.set_shader_parameter("fragment_light", light)
 
 

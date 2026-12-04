@@ -56,6 +56,8 @@ const CAP_LIP_INSET := Color(0.25, 0.30, 0, 1)
 const CAP_RIB := Color(0.45, 0, 0, 1)
 const CAP_DECK := Color(0.60, 0, 0, 1)
 const CAP_WALL := Color(0.75, 0, 0, 1)
+const CAP_MACHINERY := Color(0.82, 0, 0, 1)
+const CAP_CORE := Color(0.86, 0, 0, 1)
 
 # Issue 462 (docs/playbooks/deaths_and_hits.md, "A death in three beats"): times are seconds from the killing blow.
 # A cruiser: the tell to 1.38 (lights die, engines flare and go black, a tear opens from the hit side with three chain
@@ -214,25 +216,33 @@ void fragment() {
 			SPECULAR = (rib ? 0.21 : mix(0.14, 0.45, wet)) * AO;
 		}
 	} else {
-		bool backing = slag_band.x >= 0.68;
-		int layer_role = lip ? 3 : (rib ? 2 : (deck ? 1 : 0));
+		// Baked joint strips encode the two sides of the rim in red, not the roles
+		// of the fitted section kit. Their blue channel is 1 at both ends.
+		bool joint = slag_band.z > 0.99;
+		if (joint) { lip = slag_band.y > 0.62; }
+		bool machine = !joint && slag_band.x > 0.80 && slag_band.x < 0.84;
+		bool core = !joint && slag_band.x >= 0.84 && slag_band.x < 0.89;
+		int layer_role = lip ? 3 : (joint ? 0 : (rib || machine || core ? 2 : (deck ? 1 : 0)));
+		bool backing = layer_role == 0;
 		float nominal_depth = lip ? 0.06 : (rib ? 0.50 : (deck ? 0.30 : 0.90));
 		float plane_depth = section_depth(rupture_depth_plane, slag_p, nominal_depth);
 		// Each opening has its own fit. Do not let a plane for the opposite side of a middle piece
 		// make this lip or backing swap depths.
-		float fitted_depth = slag_band.z > 0.0 ? slag_band.z : nominal_depth;
+		float fitted_depth = joint ? 1.0 - slag_band.y : (slag_band.z > 0.0 ? slag_band.z : nominal_depth);
 		float depth = mix(fitted_depth, plane_depth, 0.26);
 		vec4 finish;
 		vec3 grain_p = p * 7.0;
-		ALBEDO = section_colour(grain_p, depth, layer_role, interior_roles, interior_cut,
-			interior_structure, interior_wall_max, finish);
+		mat3 roles = mat3(interior_hardware[2], interior_roles[1],
+			machine ? interior_hardware[0] : (core ? interior_hardware[1] : interior_roles[2]));
+		ALBEDO = section_colour(grain_p, depth, layer_role, roles, interior_cut,
+			interior_light_depth, interior_wall_max, finish);
 		AO = finish.x;
 		AO_LIGHT_AFFECT = 0.6;
 		ROUGHNESS = mix(min(1.0, interior_roughness + 0.20), interior_roughness * 0.70, finish.y);
-		SPECULAR = mix(0.23, 0.43, finish.y) * AO;
-		METALLIC = lip ? 0.56 : 0.32;
+		SPECULAR = (backing ? 0.10 : mix(0.18, 0.36, finish.y)) * AO;
+		METALLIC = backing ? 0.0 : (lip ? 0.56 : 0.32);
 		if (cap_kind == 1) {
-			ALBEDO = mix(ALBEDO, cap_albedo * (0.54 + 0.38 * AO), backing ? 0.0 : 0.24);
+			if (!backing && !core) { ALBEDO = mix(ALBEDO, cap_albedo * (0.18 + 0.43 * AO), 0.24); }
 			ALBEDO *= section_prism(grain_p, depth, finish.y, interior_prism);
 			// Preserve pearl on the torn edge, show ribs and panes through the opening,
 			// and leave the wall in their shadow instead of presenting it as a face.
@@ -244,7 +254,7 @@ void fragment() {
 			CLEARCOAT_ROUGHNESS = 0.28;
 			METALLIC = 0.0;
 			EMISSION = heat_hot * edge * (0.24 + 0.38 * coarse) * temperature * temperature * fx_gain;
-			EMISSION += section_light(interior_light, finish.z, backing ? 0.012 : 0.12);
+			if (core) { EMISSION += section_light(interior_light, finish.z, 0.18); }
 		} else {
 			if (cold_soot) {
 				float soot = (1.0 - temperature * temperature) * (1.0 - depth) * (0.32 + 0.44 * finish.y);
@@ -258,11 +268,11 @@ void fragment() {
 			float seam = edge * mix(0.06, 1.0, smoothstep(0.27, 0.68, coarse));
 			float glow = heat_peak * pow(temperature, cool_pow) * seam * structure;
 			EMISSION = min(hot * glow, vec3(heat_peak)) * fx_gain;
-			EMISSION += section_light(interior_light, finish.z, backing ? 0.045 : 0.15);
+			if (core) { EMISSION += section_light(interior_light, finish.z, 0.07); }
 		}
 	}
 	// A dim read on structure in deep shadow. It does not turn a cold wall into a light source.
-	EMISSION += ALBEDO * 0.08;
+	if (cap_kind == 2) { EMISSION += ALBEDO * 0.08; }
 	if (chorus_rupture) { EMISSION = vec3(0.0); }
 }
 """
@@ -1933,6 +1943,9 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 			var mat: Material = mi.get_active_material(si)
 			var src_mat: Material = mi.mesh.surface_get_material(si)
 			var sd := {"arrays": s.current_arrays(mi, si, true), "xf": xf, "mat": mat, "interior": s.hull.authored and HULL.interior_material(src_mat), "fmt": (mi.mesh as ArrayMesh).surface_get_format(si) if mi.mesh is ArrayMesh else 0}
+			if sd["interior"]:
+				var role := str(src_mat.get_meta("interior_role", src_mat.resource_name)).to_lower()
+				sd["kit_detail"] = role in ["core", "machinery", "frame", "glass_strut"] or "core" in role
 			if _keep_wreck_paint(s.faction) and not sd["interior"]:
 				sd["source_slot"] = Vector2i(mesh_i, si)
 			# issue 600: the hull plating surface (<code>_hull, RECIPE.md stage 7) tears with the insides under it; only the
@@ -3238,6 +3251,7 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 		na[Mesh.ARRAY_INDEX] = nidx
 		var pc: Dictionary = pieces[c]
 		pc["surfs"].append({"arrays": na, "mat": sd["mat"], "interior": sd.get("interior", false), "fmt": int(sd.get("fmt", 0)), "tur": int(sd.get("tur", -1)), "skin": bool(sd.get("skin", false))})
+		if sd.get("kit_detail", false): pc["surfs"][-1]["kit_detail"] = true
 		if sd.has("source_slot"):
 			pc["surfs"][-1]["source_slot"] = sd["source_slot"]
 			pc["surfs"][-1]["source_pose"] = xf
@@ -3444,13 +3458,13 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 				indices.append_array(PackedInt32Array([lo, hi - 1, hi]))
 				hi -= 1
 	var kit := false
-	if authored and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
+	if (authored or kind != CAP_FLESH) and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
 		kit = _section_kit(cap, pc, outline, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
 	if not kit and (torn or not authored):
 		# Legacy shells are sealed at the lip. It also closes slivers that cannot fit any interior relief.
 		for i in range(0, indices.size(), 3):
 			_cap_tri(cap, inset[indices[i]], inset[indices[i + 1]], inset[indices[i + 2]], Color(0.9, 0, 0, 1))
-	if not authored and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
+	if not authored and kind == CAP_FLESH and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
 		_section_kit(cap, pc, outline, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
 	var edge_col := CAP_LIP if torn and kind != CAP_FLESH else CAP_LIP_INSET
 	for i in outline.size():
@@ -3667,7 +3681,7 @@ static func _trim_glass_cut_draws(pc: Dictionary, cuts: Array, abort: CutAbort) 
 	var kept := []
 	for sd: Dictionary in pc["surfs"]:
 		if abort != null and abort.cancelled(): return
-		if sd.get("skin", false):
+		if sd.get("skin", false) or sd.get("kit_detail", false):
 			kept.append(sd)
 			continue
 		var arrays: Array = sd["arrays"]
@@ -3730,8 +3744,8 @@ static func _section_shell(pc: Dictionary, abort: CutAbort) -> TriangleMesh:
 	return _section_trimesh(faces)
 
 
-# Runtime fit of the part kit in build_sheets/kit.py: a hull-following bulkhead loft, flat deck lofts and raised
-# frame bars. Authored kit surfaces remain in front when present. No diagram paints or bright cross-section grid.
+# The torn hull keeps the actual kit rooms. Where a break needs a new wall, fit the Interior Kit V2 section
+# profiles (girders, bulkhead pass-through and collared machinery) to the real opening and skin.
 static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3Array, indices: PackedInt32Array,
 		polygon: PackedVector2Array, centre: Vector3, x: Vector3, y: Vector3, inward: Vector3, lip_depth: float,
 		bounds: AABB, quantum: float, abort: CutAbort) -> bool:
@@ -3755,23 +3769,24 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 	fit.bounds = bounds
 	fit.quantum = quantum
 	var authored := bool(pc.get("authored", false))
-	# On older shells the detail sits in front of the already sealed backing, not behind it.
-	fit.depth = minf(lip_depth * (4.0 if authored else 0.56), narrow * 0.52)
+	var kind := int(pc.get("cap_kind", CAP_METAL))
+	# Keep the approved Chorus fit and Glasswright clearance. Metal gets a deeper bay, not a slab at the lip.
+	var reach := 6.2 if kind == CAP_METAL else (4.0 if authored else 0.56)
+	fit.depth = minf(lip_depth * reach, narrow * (0.66 if kind == CAP_METAL else 0.52))
 	fit.envelope = cap.get("envelope")
 	if not cap.has("shell"): cap["shell"] = _section_shell(pc, abort)
 	fit.shell = cap["shell"]
-	var kind := int(pc.get("cap_kind", CAP_METAL))
 	var covered := false
 	var clearance: GlassCutClearance
 	var gap := maxf(maxf(fit.depth * 0.035, quantum * 12.0), float(pc.get("L", 1.0)) * 0.002)
-	var shape := RUPTURE.section_shape(RUPTURE.interior_of(str(pc.get("faction", "voidsworn"))))
+	var faction := str(pc.get("faction", "voidsworn"))
+	var bend := float(RUPTURE.interior_of(faction).get("cut", {}).get("bend", 0.0))
 	for footprint in inset:
 		if abort != null and abort.cancelled(): return covered
 		var first: int = cap["v"].size()
-		if not authored and kind == CAP_GLASS: continue
-		if authored and not _section_loft(cap, fit, footprint, 0.87 if kind == CAP_GLASS else 0.83, 0.97, CAP_WALL): continue
+		if (authored or kind != CAP_FLESH) and not _section_loft(cap, fit, footprint, 0.83 if kind == CAP_FLESH else 0.88, 0.97, CAP_WALL): continue
 		covered = true
-		if kind == CAP_GLASS:
+		if kind == CAP_GLASS and authored:
 			var walls: PackedVector3Array = cap["v"].slice(first)
 			if clearance == null:
 				clearance = GlassCutClearance.new()
@@ -3788,27 +3803,79 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 			# The old hulls have no authored bone; put two curved struts in the membrane opening.
 			if not authored: _section_bone(cap, fit, footprint, rect, narrow)
 			continue
-		# The fitted kit stays behind the lip and in front of the wall. Glass leaves open space
-		# between the backed panes and their narrow lattice so the depth survives at a slant.
-		var glass := kind == CAP_GLASS
-		var t := narrow * (0.076 if glass else 0.035)
-		var levels := [0.20, 0.49, 0.76] if glass else [0.29, 0.67]
-		for k in levels.size():
-			var level: float = levels[k]
-			var h := rect.position.y + rect.size.y * level
-			var deck := Rect2(Vector2(rect.position.x, h - t), Vector2(rect.size.x, 2.0 * t))
-			var front := 0.23 + 0.18 * k if glass else (0.27 if k == 0 else 0.45)
-			_section_members(cap, fit, footprint, deck, front, front + (0.10 if glass else 0.18), CAP_DECK, shape.z)
-		for k in 3:
-			var level: float = [0.23, 0.54, 0.78][k]
-			var w := rect.position.x + rect.size.x * level
-			var rib := Rect2(Vector2(w - t * 0.62, rect.position.y), Vector2(t * 1.24, rect.size.y))
-			var front := 0.39 + 0.085 * k
-			_section_members(cap, fit, footprint, rib, front, front + 0.15, CAP_RIB, shape.z * -0.45)
+		_section_liner(cap, fit, footprint, rect.get_center())
+		_section_modules(cap, fit, footprint, rect, narrow, kind == CAP_GLASS, faction, bend)
 	if clearance != null and not clearance.walls.is_empty():
 		clearance.bounds = clearance.bounds.grow(gap * 2.0)
 		cap.get_or_add("glass_clear", []).append(clearance)
 	return covered
+
+
+static func _section_liner(cap: Dictionary, fit: SectionFit, footprint: PackedVector2Array, centre: Vector2) -> void:
+	for i in footprint.size():
+		var a := footprint[i]
+		var b := footprint[(i + 1) % footprint.size()]
+		var near_a := fit.point(a, 0.13)
+		var near_b := fit.point(b, 0.13)
+		# The liner turns inward after the narrow rim, so it reads even straight into a break.
+		var far_a := fit.point(a.lerp(centre, 0.055), 0.86)
+		var far_b := fit.point(b.lerp(centre, 0.055), 0.86)
+		_section_tri(cap, fit, near_a, far_b, near_b, CAP_WALL, 0.13, 0.86, 0.13)
+		_section_tri(cap, fit, near_a, far_a, far_b, CAP_WALL, 0.13, 0.86, 0.86)
+
+
+static func _section_modules(cap: Dictionary, fit: SectionFit, footprint: PackedVector2Array, rect: Rect2,
+		narrow: float, glass: bool, faction: String, bend: float) -> void:
+	var left := rect.position.x
+	var floor_y := rect.position.y
+	var w := rect.size.x
+	var h := rect.size.y
+	var t := narrow * (0.076 if glass else 0.043)
+	if glass:
+		var levels := [0.20, 0.49, 0.76]
+		for k in levels.size():
+			var vertical := floor_y + h * float(levels[k])
+			var deck := Rect2(left, vertical - t, w, 2.0 * t)
+			var front := 0.23 + 0.18 * k
+			_section_members(cap, fit, footprint, deck, front, front + 0.10, CAP_DECK, bend)
+		for k in 3:
+			var across := left + w * float([0.23, 0.54, 0.78][k])
+			_section_members(cap, fit, footprint, Rect2(across - t * 0.62, floor_y, t * 1.24, h),
+				0.39 + 0.085 * k, 0.54 + 0.085 * k, CAP_RIB, bend * -0.45)
+	else:
+		# Deck slabs have a deeper run and a separate flange underneath. The rear portal is open,
+		# not a flat bulkhead with a picture of a doorway.
+		for k in 2:
+			var vertical := floor_y + h * (0.24 + 0.42 * k)
+			var front := 0.25 + 0.14 * k
+			var skew := bend * 1.5 * (1.0 if k == 0 else -1.0)
+			_section_members(cap, fit, footprint, Rect2(left, vertical - t * 0.4, w, t * 0.8),
+				front, 0.78, CAP_DECK, skew)
+			_section_members(cap, fit, footprint, Rect2(left, vertical - t * 1.24, w, t * 0.68),
+				front + 0.06, 0.51 + 0.13 * k, CAP_RIB, skew)
+		var portal_w := w * (0.62 if faction == "hegemony" else 0.53)
+		var portal := Rect2(Vector2(left + (w - portal_w) * 0.45, floor_y + h * 0.28), Vector2(portal_w, h * 0.36))
+		for edge_x in [portal.position.x, portal.end.x]:
+			var skew := (float(edge_x) - portal.get_center().x) * 0.74 if faction == "deathless" else bend * t * 1.8
+			var leg := Rect2(float(edge_x) - t, portal.position.y, 2.0 * t, portal.size.y)
+			var corners := PackedVector2Array([leg.position, Vector2(leg.end.x, leg.position.y),
+				leg.end - Vector2(skew, 0.0), Vector2(leg.position.x - skew, leg.end.y)])
+			_section_profile(cap, fit, footprint, corners, 0.50, 0.73, CAP_RIB)
+		_section_members(cap, fit, footprint, Rect2(portal.position.x, portal.end.y - t * 0.5, portal.size.x, t),
+			0.51, 0.73, CAP_RIB)
+	# A nested collar and a smaller inset lens/cap are separate solids at the back of one bay.
+	# Use the kit's hexagonal crystal section for glass and octagonal machinery collars for metal.
+	var centre := Vector2(left + w * (0.38 if glass else 0.63), floor_y + h * (0.36 if glass else 0.47))
+	var radius := narrow * (0.11 if glass else 0.12)
+	var sides := 6 if glass else 8
+	var collar := PackedVector2Array()
+	var lens := PackedVector2Array()
+	for i in sides:
+		var radial := Vector2.from_angle(TAU * i / sides)
+		collar.append(centre + radial * radius)
+		lens.append(centre + radial * radius * 0.56)
+	_section_profile(cap, fit, footprint, collar, 0.68, 0.84, CAP_MACHINERY)
+	_section_profile(cap, fit, footprint, lens, 0.63, 0.69, CAP_CORE)
 
 
 static func _section_members(cap: Dictionary, fit: SectionFit, footprint: PackedVector2Array, strip: Rect2,
@@ -3818,7 +3885,12 @@ static func _section_members(cap: Dictionary, fit: SectionFit, footprint: Packed
 	var rise := minf(strip.size.x, strip.size.y) * skew
 	corners[1].y += rise
 	corners[2].y += rise
-	for clipped in Geometry2D.intersect_polygons(footprint, corners):
+	_section_profile(cap, fit, footprint, corners, front, back, role)
+
+
+static func _section_profile(cap: Dictionary, fit: SectionFit, footprint: PackedVector2Array, profile: PackedVector2Array,
+		front: float, back: float, role: Color) -> void:
+	for clipped in Geometry2D.intersect_polygons(footprint, profile):
 		_section_loft(cap, fit, clipped, front, back, role)
 
 

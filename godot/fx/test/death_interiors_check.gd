@@ -23,6 +23,11 @@ func _check(ok: bool, what: String) -> void:
 
 
 func _run() -> void:
+	_check(not RUPTURE.SECTION.contains("fract(") and not RUPTURE.SECTION.contains("floor(")
+		and not RUPTURE.SECTION.contains("fwidth(") and not RUPTURE.SECTION.contains("section_line"),
+		"the shared finish no longer projects deck, frame or conduit tiles")
+	_check(SH.INTERIOR.contains("if (open_f > 0.0 && wound_v2 == 3) {")
+		and not SH.INTERIOR.contains("vec4 pat("), "only Chorus flesh gets the existing projected fibre")
 	var debris := ShaderMaterial.new()
 	debris.shader = HULL.shared_shader(SH.hit_fragment_code(1), "interior proof fragments")
 	FRAGMENTS.bind_interiors(debris)
@@ -66,95 +71,158 @@ func _measure_break(faction: String, debris: ShaderMaterial) -> void:
 		and cols[row] == roles.x and cols[row + 1] == roles.y and cols[row + 2] == roles.z,
 		faction + ": break, live wound, wreck room and fragment share the bound role palette")
 	var geom: Array = pc["cap"]
-	var open := _measure(geom, cap, plane, false)
-	var flat := _measure(geom, cap, plane, true)
-	_check(open.layers == 3 and open.backing > maxf(open.deck, open.frame) + 0.10,
-		faction + ": deck and frame fronts are physically ahead of the backing")
-	_check(open.variance > 0.000016 and flat.variance < 0.00000001 and open.variance > flat.variance * 10.0,
-		faction + ": bound colour and depth model rejects a flat-colour control on the same geometry")
-	var front_share := _front_coverage(geom)
+	var finish := {
+		"roles": roles, "cut": cap.get_shader_parameter("interior_cut"),
+		"hardware": cap.get_shader_parameter("interior_hardware"),
+		"max_rgb": cap.get_shader_parameter("interior_wall_max"),
+		"scale": cap.get_shader_parameter("section_scale"),
+	}
+	var open := _measure(geom, plane, finish, false)
+	var flat := _measure(geom, plane, finish, true)
+	_check(open.counts[0] > 10 and open.counts[1] > 10 and open.counts[2] > 20 and open.counts[3] > 0
+		and open.counts[4] > 0 and open.counts[5] > 0
+		and open.nearest[2] > maxf(open.nearest[0], open.nearest[1]) + 0.10
+		and open.nearest[4] > open.nearest[0] + 0.08,
+		faction + ": rays see the liner, open deck and frame fronts, collared core and deeper backing")
+	_check(open.variance > 0.000016 and flat.variance < 0.00000001,
+		faction + ": visible material and depth vary when the same geometry in flat paint does not")
 	if faction == "ithar":
-		_check(front_share > 0.5 and front_share < 0.9, "glass panes and lattice cover most of the mouth without filling it")
-	var flat_mesh := _measure(geom, cap, Vector4.ZERO, false)
-	_check(flat_mesh.layers == 0, faction + ": a missing cut plane fails depth proof")
-	print("DEATH_INTERIORS %s layers=%d deck=%.3f frame=%.3f backing=%.3f rgb_var=%.7f flat_var=%.7f front=%.2f"
-		% [faction, open.layers, open.deck, open.frame, open.backing, open.variance, flat.variance, front_share])
+		_check(open.front > 0.50 and open.front < 0.90, "glass panes cover most of the mouth without closing it")
+	var solid_wall := _measure(_flat_wall(), plane, finish, false)
+	_check(solid_wall.counts[0] == 0 and solid_wall.counts[4] == 0 and solid_wall.front == 0.0,
+		faction + ": a painted flat cross-section cannot deliver the layer coverage")
+	var tile := _tile_score(finish, false)
+	if faction == "hegemony":
+		var grid := _tile_score(finish, true)
+		_check(grid > 0.002 and tile < grid * 0.20, "the run 3 Meridian tile fails with the same geometry and palette")
+		print("DEATH_INTERIORS run3_grid_edge=%.6f live_edge=%.6f" % [grid, tile])
+	_check(tile < 0.001, faction + ": no repeated perpendicular step on a single material at one depth")
+	print("DEATH_INTERIORS %s hits=%s depths=%s rgb_var=%.7f flat_var=%.7f front=%.2f"
+		% [faction, open.counts, open.nearest, open.variance, flat.variance, open.front])
 
 
-func _front_coverage(arr: Array) -> float:
-	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-	var tint: PackedColorArray = arr[Mesh.ARRAY_COLOR]
-	var layers := PackedVector3Array()
-	var back := PackedVector3Array()
-	for i in range(0, verts.size(), 3):
-		if tint[i].r >= 0.68:
-			back.append_array(verts.slice(i, i + 3))
-		elif tint[i].r >= 0.4:
-			layers.append_array(verts.slice(i, i + 3))
-	var frame := TriangleMesh.new()
-	var wall := TriangleMesh.new()
-	if not frame.create_from_faces(layers) or not wall.create_from_faces(back): return 0.0
-	var front_hits := 0
-	var wall_hits := 0
-	for v in 35:
-		for u in 49:
-			var ray := Vector3(-1.0, lerpf(-1.80, 1.80, v / 34.0), lerpf(-2.80, 2.80, u / 48.0))
-			var end := ray + Vector3.RIGHT * 4.0
-			var w := wall.intersect_segment(ray, end)
-			if w.is_empty(): continue
-			wall_hits += 1
-			var face := frame.intersect_segment(ray, end)
-			if not face.is_empty() and (face.position as Vector3).x < (w.position as Vector3).x:
-				front_hits += 1
-	return float(front_hits) / maxi(wall_hits, 1)
+func _layer(c: Color) -> int:
+	if is_equal_approx(c.r, DEATH.CAP_DECK.r): return 0
+	if is_equal_approx(c.r, DEATH.CAP_RIB.r): return 1
+	if is_equal_approx(c.r, DEATH.CAP_MACHINERY.r): return 3
+	if is_equal_approx(c.r, DEATH.CAP_CORE.r): return 4
+	if is_equal_approx(c.r, DEATH.CAP_WALL.r): return 2 if c.b >= 0.87 else 5
+	return -1
 
 
-func _measure(arr: Array, mat: ShaderMaterial, plane: Vector4, flat: bool) -> Dictionary:
+func _flat_wall() -> Array:
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	var a := Vector3(0.3, -2, -3)
+	var b := Vector3(0.3, 2, -3)
+	var c := Vector3(0.3, 2, 3)
+	var d := Vector3(0.3, -2, 3)
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([a, b, c, a, c, d])
+	var colours := PackedColorArray()
+	colours.resize(6)
+	colours.fill(Color(DEATH.CAP_WALL.r, 0.0, 0.9))
+	arr[Mesh.ARRAY_COLOR] = colours
+	return arr
+
+
+# Sample what rays actually reach rather than counting triangles hidden behind a backing slab.
+func _measure(arr: Array, plane: Vector4, finish: Dictionary, flat: bool) -> Dictionary:
 	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var paint: PackedColorArray = arr[Mesh.ARRAY_COLOR]
-	var nearest := [INF, INF, INF]
-	var total := 0.0
+	var faces: Array[PackedVector3Array] = []
+	for i in 6: faces.append(PackedVector3Array())
+	for i in range(0, verts.size(), 3):
+		var layer := _layer(paint[i])
+		if layer >= 0: faces[layer].append_array(verts.slice(i, i + 3))
+	var surfaces: Array[TriangleMesh] = []
+	for group in faces:
+		var mesh := TriangleMesh.new()
+		surfaces.append(mesh if not group.is_empty() and mesh.create_from_faces(group) else null)
+	var counts := [0, 0, 0, 0, 0, 0]
+	var nearest := [INF, INF, INF, INF, INF, INF]
+	var total := 0
 	var sum := Vector3.ZERO
 	var energy := 0.0
-	var rooms: Basis = mat.get_shader_parameter("interior_roles")
-	var cut: Basis = mat.get_shader_parameter("interior_cut")
-	var shape: Vector4 = mat.get_shader_parameter("interior_structure")
-	var scale: float = mat.get_shader_parameter("section_scale")
-	for i in range(0, verts.size(), 3):
-		var role := paint[i].r
-		if role < 0.4: continue
-		var and_back := role >= 0.68
-		var layer := 2 if and_back else (0 if role >= 0.53 else 1)
-		var centre := (verts[i] + verts[i + 1] + verts[i + 2]) / 3.0
-		var measured := plane.dot(Vector4(centre.x, centre.y, centre.z, 1.0))
-		if measured > 0.0:
-			nearest[layer] = minf(nearest[layer], measured)
-		var depth := lerpf((paint[i].b + paint[i + 1].b + paint[i + 2].b) / 3.0, clampf(measured, 0.0, 1.0), 0.26)
-		var c := cut.z if flat else _colour_model(centre * (7.0 / scale), depth, layer, rooms, cut, shape)
-		var area := (verts[i + 1] - verts[i]).cross(verts[i + 2] - verts[i]).length() * 0.5
-		total += area
-		sum += c * area
-		energy += c.length_squared() * area
-	var mean := sum / maxf(total, 0.0001)
-	var variance := maxf(0.0, energy / maxf(total, 0.0001) - mean.length_squared())
-	return {"layers": nearest.size() - nearest.count(INF), "deck": nearest[0], "frame": nearest[1],
-		"backing": nearest[2], "variance": variance}
+	var cut: Basis = finish.cut
+	for v in 35:
+		for u in 49:
+			var start := Vector3(-1.0, lerpf(-1.92, 1.92, v / 34.0), lerpf(-2.92, 2.92, u / 48.0))
+			var end := start + Vector3.RIGHT * 4.0
+			var hit := Vector3(INF, start.y, start.z)
+			var first := -1
+			for i in surfaces.size():
+				if surfaces[i] == null: continue
+				var result := surfaces[i].intersect_segment(start, end)
+				if not result.is_empty() and (result.position as Vector3).x < hit.x:
+					hit = result.position
+					first = i
+			if first < 0: continue
+			counts[first] += 1
+			var measured := plane.dot(Vector4(hit.x, hit.y, hit.z, 1.0))
+			nearest[first] = minf(nearest[first], measured)
+			var depth := lerpf(float([0.32, 0.55, 0.90, 0.72, 0.65, 0.60][first]), clampf(measured, 0.0, 1.0), 0.26)
+			# Variance is shift-invariant. Subtract the control colour before summing,
+			# so its exactly zero variance isn't lost to float cancellation.
+			var pigment := cut.z if flat else _colour_model(hit * (7.0 / float(finish.scale)), depth, first, finish)
+			var c := pigment - cut.z
+			total += 1
+			sum += c
+			energy += c.length_squared()
+	var mean := sum / maxi(total, 1)
+	var variance := maxf(0.0, energy / maxi(total, 1) - mean.length_squared())
+	var front := float(total - counts[2] - counts[5]) / maxi(total - counts[5], 1)
+	return {"counts": counts, "nearest": nearest, "variance": variance, "front": front}
 
 
-# CPU reference for the linear pigment and AO leading into the shader. This deliberately omits the GPU's derivative
-# filtering, specular and scene lights. A capture is still needed to judge their final on-screen read.
-func _colour_model(p: Vector3, depth: float, layer: int, rooms: Basis, cut: Basis, shape: Vector4) -> Vector3:
-	var warp := sin(p.z * 2.8 + p.x * 1.7) * shape.z
-	var deck := _line(p.y * shape.x + warp, 0.12)
-	var frame := _line(p.z * shape.y + p.x * 0.48 + warp * 0.40, 0.10)
+# CPU reference for the shared pigment, without the renderer's highlights, fire, or reflections.
+func _colour_model(p: Vector3, depth: float, layer: int, finish: Dictionary) -> Vector3:
+	var rooms: Basis = finish.roles
+	var cut: Basis = finish.cut
+	var hw: Basis = finish.hardware
+	var mottle := 0.5 + 0.5 * sin(p.dot(Vector3(0.47, 0.83, 0.62)) + depth * 1.7) * sin(p.dot(Vector3(-0.91, 0.38, 0.54)))
+	var stock: Vector3 = [rooms.y, rooms.z, hw.z, hw.x, hw.y, hw.z][layer]
+	var tint := (0.08 + 0.26 * mottle) * (1.0 - smoothstep(0.10, 0.75, depth))
+	var occ := lerpf(1.0, 0.43, depth)
+	var out := stock.lerp(cut.z, tint) * (0.88 + 0.20 * mottle) * lerpf(0.45, 1.0, occ)
+	if layer == 2 or layer == 5: out *= 0.34
+	var avg := (out.x + out.y + out.z) / 3.0
+	return out * minf(1.0, float(finish.max_rgb) / maxf(avg, 0.00001))
+
+
+# Sweep through the edges of multiple tiles on each axis, at fixed depth and material.
+# The control freezes the run 3 Meridian pitch and shader; use the same palette and sampling for both.
+func _tile_score(finish: Dictionary, control: bool) -> float:
+	var pitch := Vector2(4.5, 4.1)
+	var strength := Vector2.ZERO
+	for axis in 2:
+		for line in range(-8, 9):
+			for offset in [-0.35, 0.27, 0.44]:
+				var a := Vector2.ZERO
+				a[axis] = (line + 0.08) / pitch[axis]
+				a[1 - axis] = float(offset) / pitch[1 - axis]
+				var b := a
+				b[axis] += 0.10 / pitch[axis]
+				var p := Vector3(0, a.x, a.y)
+				var q := Vector3(0, b.x, b.y)
+				var c := _run3_grid(p, finish) if control else _colour_model(p, 0.42, 0, finish)
+				var d := _run3_grid(q, finish) if control else _colour_model(q, 0.42, 0, finish)
+				strength[axis] += c.distance_to(d)
+	return minf(strength.x, strength.y) / 51.0
+
+
+func _run3_grid(p: Vector3, finish: Dictionary) -> Vector3:
+	var depth := 0.42
+	var rooms: Basis = finish.roles
+	var cut: Basis = finish.cut
+	var deck := _run3_line(p.y * 4.5, 0.12)
+	var frame := _run3_line(p.z * 4.1, 0.10)
 	var band := sin(p.dot(Vector3(1.7, 2.9, 3.4)) + depth * 5.3)
 	var mottle := 0.5 + 0.5 * band * sin(p.dot(Vector3(3.1, -2.1, 0.7)))
-	var occ := lerpf(0.98, 0.40, depth) * lerpf(1.0, 0.52, 1.0 - maxf(deck, frame))
-	var pigment := ([rooms.y, rooms.z, rooms.x][layer] as Vector3).lerp(cut.x,
-		maxf(deck * 0.38, frame * 0.55) * (0.36 + 0.64 * mottle))
+	var occ := lerpf(0.98, 0.40, depth) * lerpf(0.52, 1.0, maxf(deck, frame))
+	var pigment := rooms.y.lerp(cut.x, maxf(deck * 0.38, frame * 0.55) * (0.36 + 0.64 * mottle))
 	pigment = pigment.lerp(cut.z, (1.0 - smoothstep(0.20, 0.82, depth)) * (0.12 + 0.53 * mottle))
 	return pigment * (0.72 + 0.40 * mottle) * lerpf(0.46, 1.0, occ)
 
 
-func _line(at: float, width: float) -> float:
+func _run3_line(at: float, width: float) -> float:
 	return 1.0 - smoothstep(width, width + 0.005, absf(fposmod(at + 0.5, 1.0) - 0.5))

@@ -515,14 +515,15 @@ if (fx_back_face) {
 	vec3 section = fx_hull_p / max(fx_burnt_cell, vec3(0.001));
 	float depth = section_depth(rupture_depth_plane, fx_hull_p, fx_inner_depth);
 	vec4 finish;
-	vec3 pigment = section_colour(section, depth, 0, interior_roles, interior_cut, interior_structure, interior_wall_max, finish);
+	mat3 roles = mat3(interior_hardware[2], interior_roles[1], interior_roles[2]);
+	vec3 pigment = section_colour(section, depth, 0, roles, interior_cut, interior_light_depth, interior_wall_max, finish);
 	float opening = max(fx_near, step(0.00001, dot(rupture_depth_plane.xyz, rupture_depth_plane.xyz)));
 	ALBEDO = pigment * mix(0.26, 1.0, opening);
 	ROUGHNESS = mix(0.95, interior_roughness, finish.y * opening);
 	METALLIC = (fx_organic || fx_v2 == 4) ? 0.0 : 0.38 * opening;
 	SPECULAR = 0.36 * finish.x * opening;
 	AO = finish.x;
-	EMISSION = pigment * 0.08 + section_light(interior_light, finish.z, 0.045 * opening);
+	EMISSION = vec3(0.0);
 	if (fx_organic) {
 		// Keep the Chorus liner's dry rib and umber fibre finish, sourced from the same kit palette.
 		float rib = 1.0 - smoothstep(0.02, 0.065, abs(fract(section.y * 0.65) - 0.5));
@@ -730,6 +731,8 @@ static func _section_role(src: Material) -> int:
 	var name := str(src.get_meta("interior_role", src.resource_name)).to_lower()
 	if "frame" in name or "rib" in name or "strut" in name: return 2
 	if "deck" in name or "glass" in name: return 1
+	if "machinery" in name or "rack" in name or "turbine" in name: return 4
+	if "core" in name or "reactor" in name: return 5
 	return 0
 
 

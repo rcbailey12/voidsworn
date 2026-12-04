@@ -28,7 +28,8 @@ vec3 tissue_albedo(vec3 deep, vec3 rim, float edge, float grain) {
 const SECTION_UNIFORMS := """
 uniform mat3 interior_roles;
 uniform mat3 interior_cut;
-uniform vec4 interior_structure;
+uniform mat3 interior_hardware;
+uniform float interior_light_depth;
 uniform vec3 interior_light;
 uniform mat3 interior_prism;
 uniform float interior_roughness = 0.6;
@@ -38,36 +39,24 @@ const SECTION_DEPTH := """
 instance uniform vec4 rupture_depth_plane : instance_index(15) = vec4(0.0);
 """
 const SECTION := """
-float section_line(float at, float width) {
-	float aa = clamp(fwidth(at), 0.005, 0.35);
-	return (1.0 - smoothstep(width, width + aa, abs(fract(at + 0.5) - 0.5)))
-		* (1.0 - smoothstep(0.30, 0.66, aa));
-}
 float section_depth(vec4 plane, vec3 p, float fallback) {
 	return dot(plane.xyz, plane.xyz) > 0.0 ? clamp(dot(plane, vec4(p, 1.0)), 0.0, 1.0) : fallback;
 }
-// Roles 0 wall, 1 deck, 2 frame, 3 cut edge. Light is returned as a mask, not baked into the pigment.
-vec3 section_colour(vec3 p, float depth, int role, mat3 roles, mat3 cut, vec4 shape,
+// Roles 0 liner, 1 deck, 2 frame, 3 cut edge. No projected structure: the cut and kit meshes supply it.
+vec3 section_colour(vec3 p, float depth, int role, mat3 roles, mat3 cut, float light_bias,
 		float wall_max, out vec4 finish) {
-	float warp = sin(p.z * 2.8 + p.x * 1.7) * shape.z;
-	float deck = section_line(p.y * shape.x + warp, 0.12);
-	float frame = section_line(p.z * shape.y + p.x * 0.48 + warp * 0.40, 0.10);
-	float conduit = section_line(p.y * shape.x + warp + 0.29, 0.038) * (0.23 + 0.77 * frame);
-	float band = sin(dot(p, vec3(1.7, 2.9, 3.4)) + depth * 5.3);
-	float mottling = 0.5 + 0.5 * band * sin(dot(p, vec3(3.1, -2.1, 0.7)));
-	float level = smoothstep(0.20, 0.82, depth);
-	float edge = role == 3 ? 1.0 : 0.0;
-	float recess = (1.0 - max(deck, frame)) * (1.0 - edge);
-	float occlusion = mix(0.98, 0.40, depth) * mix(1.0, 0.52, recess);
-	vec3 pigment = roles[min(role, 2)];
-	pigment = mix(pigment, cut[0], max(deck * 0.38, frame * 0.55) * (0.36 + 0.64 * mottling));
-	pigment = mix(pigment, cut[2], (1.0 - level) * (0.12 + 0.53 * mottling) * (1.0 - edge));
-	pigment = mix(pigment, cut[1] * (0.61 + 0.39 * mottling), edge);
-	pigment *= (0.72 + 0.40 * mottling) * mix(0.46, 1.0, occlusion);
+	float mottle = 0.5 + 0.5 * sin(dot(p, vec3(0.47, 0.83, 0.62)) + depth * 1.7)
+		* sin(dot(p, vec3(-0.91, 0.38, 0.54)));
+	bool edge = role == 3;
+	float occlusion = mix(1.0, 0.43, depth);
+	float tint = (0.08 + 0.26 * mottle) * (1.0 - smoothstep(0.10, 0.75, depth));
+	vec3 pigment = edge ? mix(cut[2], cut[1], 0.33 + mottle * 0.24)
+		: mix(roles[min(role, 2)], cut[2], tint);
+	pigment *= (0.88 + 0.20 * mottle) * (role == 0 ? 0.34 : 1.0) * mix(0.45, 1.0, occlusion);
 	float mean_rgb = dot(pigment, vec3(0.333333));
 	pigment *= mean_rgb > wall_max ? wall_max / mean_rgb : 1.0;
-	float light_depth = mix(1.0, shape.w < 0.0 ? 1.0 - depth : depth, abs(shape.w));
-	finish = vec4(occlusion, mottling, conduit * light_depth * (1.0 - edge), recess);
+	float light_depth = mix(1.0, light_bias < 0.0 ? 1.0 - depth : depth, abs(light_bias));
+	finish = vec4(occlusion, mottle, light_depth, 1.0 - occlusion);
 	return pigment;
 }
 vec3 section_prism(vec3 p, float depth, float sheen, mat3 tints) {
@@ -369,22 +358,21 @@ static func section_cut(profile: Dictionary) -> Basis:
 	return Basis(role_rgb(profile, "trim"), role_rgb(profile, "cut_edge"), role_rgb(profile, "scorched"))
 
 
-static func section_shape(profile: Dictionary) -> Vector4:
-	var v: Array = profile.get("cut", {}).get("structure", [3.2, 3.7, 0.12, -0.70])
-	return Vector4(v[0], v[1], v[2], v[3])
-
-
 static func bind_interior(mat: ShaderMaterial, profile: Dictionary) -> void:
+	var cut: Dictionary = profile.get("cut", {})
 	mat.set_shader_parameter("interior_roles", section_roles(profile))
 	mat.set_shader_parameter("interior_cut", section_cut(profile))
-	mat.set_shader_parameter("interior_structure", section_shape(profile))
+	mat.set_shader_parameter("interior_hardware", Basis(
+		role_rgb(profile, "machinery"), role_rgb(profile, "core"),
+		role_rgb(profile, str(profile.get("skin", {}).get("role", "wall")))))
+	mat.set_shader_parameter("interior_light_depth", float(cut.get("light_depth", 0.0)))
 	mat.set_shader_parameter("interior_light", light_rgb(profile))
 	var zones: Dictionary = profile.get("zone_tint", {})
 	mat.set_shader_parameter("interior_prism", Basis(
 		rgb(zones.get("gw_in_amber", [1.0, 1.0, 1.0])),
 		rgb(zones.get("gw_in_green", [1.0, 1.0, 1.0])),
 		rgb(zones.get("gw_in_violet", [1.0, 1.0, 1.0]))))
-	mat.set_shader_parameter("interior_roughness", float(profile.get("cut", {}).get("roughness", 0.6)))
+	mat.set_shader_parameter("interior_roughness", float(cut.get("roughness", 0.6)))
 	mat.set_shader_parameter("interior_wall_max", float(profile.get("wall_max", 0.11)))
 
 

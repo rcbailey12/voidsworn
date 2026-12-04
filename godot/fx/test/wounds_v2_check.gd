@@ -681,16 +681,9 @@ func _review_fixes() -> void:
 	var rv = fx.ship(rid)
 	check(had > 0 and rv != null and rv._marks.is_empty() and BREACH.open_mouths(rv).is_empty(), "Wave 0: a revived ship (removed and added again) starts with no marks or open cutouts (had %d)" % had)
 	fx.remove_ship(rid)
-	# B2: the pattern's line() is 1 on a seam and 0 across the panel (the shader's own text, mirrored here)
 	var code: String = SH.INTERIOR
-	check(code.contains("float line(float x, float w) { return smoothstep(0.0, w, abs(fract(x) - 0.5) * 2.0 - (1.0 - w * 2.0)); }"), "B2: the interior seam line is not inverted")
-	var on_seam := smoothstep(0.0, 0.03, absf(fposmod(0.0, 1.0) - 0.5) * 2.0 - (1.0 - 0.03 * 2.0))
-	var mid_panel := smoothstep(0.0, 0.03, absf(fposmod(0.5, 1.0) - 0.5) * 2.0 - (1.0 - 0.03 * 2.0))
-	var lit := 0
-	for k in 1000:
-		var x := float(k) / 1000.0
-		lit += 1 if smoothstep(0.0, 0.025, absf(fposmod(x, 1.0) - 0.5) * 2.0 - (1.0 - 0.025 * 2.0)) > 0.5 else 0
-	check(on_seam > 0.99 and mid_panel < 0.01 and lit < 40, "B2: a 0.025 line lights %d of 1000 samples (seam %.2f, panel %.2f)" % [lit, on_seam, mid_panel])
+	check(code.contains("if (open_f > 0.0 && wound_v2 == 3) {")
+		and not code.contains("vec4 pat("), "the projected flesh finish is exclusive to Chorus")
 	# B3: surface roles. A role-table surface (glTF extras interior_role) is trusted; an older one is read by name and light
 	var bone := StandardMaterial3D.new()
 	bone.set_meta("extras", {"interior_role": "bone"})
