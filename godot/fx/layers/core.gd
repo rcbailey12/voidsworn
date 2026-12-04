@@ -17,6 +17,7 @@ const PILOT := preload("res://fx/layers/pilot.gd")
 
 const SH := preload("res://fx/fx_shaders.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const WEAP := preload("res://fx/fx_weapons.gd")
 
 const FLAME := 0.0
 const GLASS := 1.0
@@ -246,6 +247,38 @@ static func has_pilot_vent(fx, src) -> bool:
 		and not PILOT.bindings(PILOT.HIT, "smoke").is_empty()
 
 
+# Size the painted flash, not the empty card around it. About 32 percent of
+# the crop is bright at the peak. At camera 60 this matches the old cruiser
+# core's 140 px before bloom, then grows by hull tier and flagship status.
+static func sunward_scale(tier: String, flagship: bool, chain: float) -> Vector3:
+	var row: Vector3 = {
+		"small": Vector3(0.53, 0.44, 0.14), "destroyer": Vector3(0.66, 0.48, 0.16),
+		"cruiser": Vector3(1.0, 0.58, 0.19), "capital": Vector3(1.23, 0.64, 0.21),
+	}[tier]
+	if flagship: row = Vector3(maxf(row.x * 1.16, 1.40), 0.68, 0.23)
+	var cruiser_card := float(DEATH.CORE_FLASH_PX["cruiser"]) * (60.0 / 170.0) / 0.32
+	if chain < 0.5: return Vector3(cruiser_card * row.x * chain, 0.30, 0.13)
+	return Vector3(cruiser_card * row.x * chain, row.y * lerpf(0.84, 1.0, chain), row.z)
+
+
+static func sunward_blast(fx, s, p: Vector3, n: Vector3, frame, tier: String, chain := 1.0,
+		wreck: Node3D = null, tint := Color.WHITE) -> bool:
+	if PILOT.bindings(PILOT.HIT, "flash").is_empty() or PILOT.bindings(PILOT.HIT, "core").is_empty(): return false
+	var size := sunward_scale(tier, s.flagship, chain)
+	var width := size.x * DEATH.STAGING_UNITS_PER_PIXEL
+	# Same booking envelope as the gun. One decision for the flash, baked hot
+	# core and fireball together. Only the split can use the hero slot.
+	var bright: bool = not fx.reduce_flashing and fx.flash_at(p, fx.now, width / WEAP.BURST_PX_K,
+		size.x / WEAP.BURST_PX_K, size.z, false, chain == 1.0 and (tier == "capital" or s.flagship))
+	var flash_life := size.z if bright else 0.48
+	PILOT.impact_blast(fx, s, p, n, fx.now, width, size.x, flash_life, not bright, false, frame, wreck, true)
+	PILOT.death_fireball(fx, s, p, n, width * PILOT.IMPACT_FIRE_SHARE, size.x * PILOT.IMPACT_FIRE_SHARE,
+		not bright, frame, wreck, Vector3.ZERO, size.y)
+	fx.light(p, fx.now, flash_life, 7.0 if bright else 2.0, tint, 0 if bright else 3,
+		DEATH.CORE_LIGHT_REACH[tier] * chain, bright)
+	return true
+
+
 # The death's hot body, born under the core flash at the torn lip. A main ball pushed away from the impact and, above
 # low quality, two smaller lobes a beat later along the break, so the body is lopsided and never one round puff.
 static func big_core(fx, s, p: Vector3, frame, tier: String, away_w: Vector3, wreck: Node3D = null, pilot_only := false) -> void:
@@ -256,13 +289,12 @@ static func big_core(fx, s, p: Vector3, frame, tier: String, away_w: Vector3, wr
 		var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO) * 0.5
 		var sunward := key == PILOT.SUNWARD
 		if sunward:
-			var capital := tier == "capital"
-			var force := lerpf(0.84, 1.16, clampf(DEATH._split_flash_power(s) / 0.60, 0.0, 1.0))
-			if PILOT.death_fireball(fx, s, p, away_w, s.hull.L * (0.45 if capital else 0.36) * force,
-					(32.0 if capital else 24.0) * force, soft_pilot, frame, wreck): return
+			# The staged blast normally draws both baked layers. This is the
+			# stock flash's fallback body if the pilot atlas is unavailable.
+			var size := sunward_scale(tier, s.flagship, 1.0)
 			var cols := _colours(s, Color(1.0, 0.82, 0.55), Color(1.0, 0.42, 0.10))
-			hit_body(fx, s, p, away_w, fx.now, 0.30,
-				(32.0 if capital else 24.0) * force, soft_pilot, 1.4, cols[1], false, 0.0, frame)
+			hit_body(fx, s, p, away_w, fx.now, size.y, size.x * PILOT.IMPACT_FIRE_SHARE,
+				soft_pilot, 3.8, cols[1], false, float(DEATH.CORE_FLASH_PX[tier]), frame)
 			return
 		elif PILOT.draw(fx, key, "core", p, away_w, fx.now, s.hull.L * 0.72, 0.65,
 				2.1, 38.0, soft_pilot, s, null, inherited, frame, true) != null: return

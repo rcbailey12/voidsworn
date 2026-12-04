@@ -2877,7 +2877,10 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 		contact["lp"] = site.p
 		contact["ln"] = site.n
 		contact["pilot_surface_hit"] = true
-		contact["pilot_cards"] = not PILOT.bindings(PILOT.HIT, "core").is_empty()
+		contact["pilot_cards"] = not PILOT.bindings(PILOT.HIT, "core").is_empty() \
+			and not PILOT.bindings(PILOT.HIT, "flash").is_empty()
+		# Snapshot the shot's R493 size before the arrival callback can see another weapon.
+		contact["pilot_weight"] = load("res://fx/layers/book.gd").size(fx, hd)
 		_set_pilot_contact_frame(contact, pose)
 		# Keep the shield-break beat if the round first opens a shield. _impact_at still owns its timing.
 		var arrival := T + (BREAK_HULL_BEAT if tg.has("through") and tg.get("breaking", false) else 0.0)
@@ -3117,6 +3120,10 @@ static func _shell_hit(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	_note(fx, "flash", fam, Vector3.ZERO, n, 0.12, px)
 	var skip: Vector3 = _outward(n, (dir - n * 2.0 * dir.dot(n)) * 0.8 + n * 0.35, 0.25)
 	var heavy: float = [0.0, 0.7, 1.0, 1.35][clampi(w, 1, 3)] * gk
+	if surface:
+		var weight: float = tg["pilot_weight"]
+		heavy = 1.35 * weight
+		k *= weight
 	if fam == "flak":
 		heavy *= 0.5
 	if response.debris != "drop":
@@ -3537,6 +3544,10 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 		lift_from_plate = minf(float(src.hull.L) * 0.045, 1.1 * target_scale * ks) if src != null else 0.85
 	var centre := p + n * (lift_from_plate if surface_hit.is_empty() else 0.0)
 	var extent: float = flash_px * DEATH.STAGING_UNITS_PER_PIXEL
+	var pilot_cards: bool = not surface_hit.is_empty() and surface_hit.get("pilot_cards", true)
+	# A reference width per R493 unit of weight, not the old shell row's fixed floor.
+	var pilot_px: float = 29.0 * float(surface_hit.get("pilot_weight", 1.0))
+	var pilot_world: float = pilot_px * DEATH.STAGING_UNITS_PER_PIXEL
 	# The flash callback goes first. Its one permit also sets the look of the later fire body.
 	var permit := {"soft": false, "lift": false}
 	var spin: float = fx.rng.randf() * TAU
@@ -3558,7 +3569,9 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 				frame = surface_hit["surface_frame"]
 			if not body:
 				# The envelope includes the bloom beyond the quad. The body stays inside that footprint.
-				permit.soft = not fx.flash_at(origin, T, extent / fx.unit, flash_px, life, src != null and not torpedo, hero)
+				var booked_world: float = pilot_world / BURST_PX_K if pilot_cards else extent / fx.unit
+				var booked_px := pilot_px / BURST_PX_K if pilot_cards else flash_px
+				permit.soft = not fx.flash_at(origin, T, booked_world, booked_px, life, src != null and not torpedo, hero)
 				permit.lift = permit.soft and fx.flash_lift
 				if flash_light.is_valid():
 					flash_light.call(not permit.soft)
@@ -3567,10 +3580,10 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			var duration: float = (0.30 if energy else (0.65 if torpedo else 0.46)) if body else (1.2 if lift else ((0.50 if torpedo else 0.42) if soft else life))
 			if not surface_hit.is_empty():
 				fx.record_surface_origin(src, "hit fireball" if body else "hit flash", origin, frame)
-			if not surface_hit.is_empty() and surface_hit.get("pilot_cards", true):
-				var width := (body_px if body else flash_px) * DEATH.STAGING_UNITS_PER_PIXEL
-				var pic := PILOT.draw(fx, PILOT.HIT, "core" if body else "flash", origin, normal, at, width,
-					duration, (1.4 if body else 2.8), 0.0, soft, src, anchor, Vector3.ZERO, frame, true)
+			if pilot_cards:
+				var share := PILOT.IMPACT_FIRE_SHARE if body else 1.0
+				var pic := PILOT.impact_blast(fx, src, origin, normal, at, pilot_world * share, pilot_px * share,
+					PILOT.HIT_FLAME_LIFE if body else duration, soft, body, frame, anchor)
 				if pic != null: return
 			if body:
 				var LYC = preload("res://fx/fx_layers.gd").mod("core")   # issue 2419: the core layer's fire body (off: nothing)

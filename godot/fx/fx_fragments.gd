@@ -216,7 +216,10 @@ static func paint_patch(target, p: Vector3, out: Vector3) -> Dictionary:
 	var weights := Geometry3D.get_triangle_barycentric_coords(patch["point"], vertices[a.x], vertices[a.y], vertices[a.z])
 	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] != null else PackedColorArray()
 	var chart := PackedVector2Array([uv[a.x], uv[a.y], uv[a.z]]) if not uv.is_empty() else PackedVector2Array()
+	var from_part: Transform3D = (row["to_part"] as Transform3D).affine_inverse()
 	return {"material": material, "source": row["paint"], "uv": chart, "weights": weights,
+		"triangle": PackedVector3Array([from_part * vertices[a.x], from_part * vertices[a.y], from_part * vertices[a.z]]),
+		"contact": hit["position"],
 		"colors": PackedColorArray([colors[a.x], colors[a.y], colors[a.z]]) if not colors.is_empty() else PackedColorArray()}
 
 

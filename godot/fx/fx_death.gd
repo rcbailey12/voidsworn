@@ -644,7 +644,7 @@ static func _spawn_ship_debris(fx, s, pos: Vector3, vel: Vector3, count: int, si
 		fx.record_surface_origin(s, "death debris", pos, pose)
 		if no_cut and not key.is_empty():
 			if not PILOT.no_cut_scrap(fx, s, key, pose, pos, vel, size):
-				_spawn_pilot_fallback(fx, s, pos, vel, size, damp)
+				_spawn_pilot_fallback(fx, s, pos, vel, size, damp, pose)
 			return
 		spec = spec.merged({"surface_origin": true})
 	spawn_debris(fx, pos, vel, count, size, damp, spec)
@@ -652,13 +652,20 @@ static func _spawn_ship_debris(fx, s, pos: Vector3, vel: Vector3, count: int, si
 
 static func _spawn_pilot_fallback(fx, s, p: Vector3, v: Vector3, size: float, damp: float, frame = null) -> void:
 	if frame is Transform3D: fx.record_surface_origin(s, "death debris", p, frame)
+	var pose: Transform3D = frame if frame is Transform3D else s.xf()
+	var inside := PILOT.fallback_interior(fx, s, pose, p)
+	if inside == null:
+		push_warning("Pilot fallback has no hull or interior material for " + s.id)
+		return
 	if fx.dstate.get("physics_on", false):
-		spawn_debris(fx, p, v, 1, size, damp, _debris_spec(s).merged({"surface_origin": true}))
+		spawn_debris(fx, p, v, 1, size, damp, _debris_spec(s).merged({"surface_origin": true, "hull_interior": inside}))
 	else:
-		# Low quality disables rigid plates, but its shared chip pool still draws.
-		var paint: Color = s.fac.get("fragment_paint", Color.GRAY)
-		var profile := FRAGMENTS.GLASS if s.faction == "ithar" else FRAGMENTS.PLATE
-		fx.hit_fragment(p, fx.now, 2.0, v, size / maxf(fx.unit, 0.001), 0.0, 1.8, damp, paint, profile, true)
+		# Low quality keeps one kinematic chip with the same finish as the rigid shard.
+		var chip := MeshInstance3D.new()
+		chip.name = "pilot_cold_cut_chip"
+		chip.mesh = fx.dstate["debris_meshes"][0][0]
+		chip.material_override = inside
+		PILOT.throw_scrap(fx, chip, pose, p, v, size)
 
 
 static func _pilot_surface_death(s) -> bool:
@@ -784,6 +791,13 @@ static func _spawn_debris_inner(fx, pos: Vector3, vel: Vector3, count: int, size
 		b.visible = true
 		awake[b] = fx.now
 		var mesh := b.get_node("mesh") as MeshInstance3D
+		if piece.has("hull_interior"):
+			mesh.material_override = piece["hull_interior"]
+			mesh.set_meta("pilot_plate_finish", true)
+			continue
+		if mesh.has_meta("pilot_plate_finish"):
+			mesh.material_override = st["debris_mat"]
+			mesh.remove_meta("pilot_plate_finish")
 		var LYD = LAYERS.mod("debris")
 		if LYD != null:
 			LYD.dress_plate(fx, mesh, piece, _debris_rim(piece))
@@ -4865,21 +4879,28 @@ static func _pic(fx, src, p: Vector3, rel: String, px: float, life: float, divis
 # gas behind it and a light on the hull it sits on. A refused or reduce-flashing flash
 # draws its softened twin at the same size (0.50 s rise and fall, no full-heat hold). `pale`: the melt look, no hard
 # white (always the softened picture).
-static func _blast(fx, src, p: Vector3, n: Vector3, px: float, tint: Color, frame = null, pale := false) -> void:
+static func _blast(fx, src, p: Vector3, n: Vector3, px: float, tint: Color, frame = null, pale := false, staged_chain := true) -> void:
 	_boom += 1
-	_blast_inner(fx, src, p, n, px, tint, frame, pale)
+	_blast_inner(fx, src, p, n, px, tint, frame, pale, staged_chain)
 	_boom -= 1
 
 
-static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color, frame = null, pale := false) -> void:
+static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color, frame = null, pale := false, staged_chain := true) -> void:
 	if not p.is_finite(): return
 	var compact := _sunward_tear(src)
-	if compact: px *= 0.48
-	var soft: bool = pale or fx.reduce_flashing or not fx.flash_at(p, fx.now, px * STAGING_UNITS_PER_PIXEL, px, 0.16)
-	if compact and PILOT.death_fireball(fx, src, p, n, px * STAGING_UNITS_PER_PIXEL, px, soft, frame):
-		fx.light(p + n * 0.6, fx.now, 0.20, 2.0 if soft else 5.0, tint, 0)
+	# The tear and cook-off already choose the sites and beats. Each now
+	# plays the weapon blast below the main split's size, not a weak puff.
+	if compact and staged_chain and not pale and load("res://fx/layers/core.gd").sunward_blast(fx, src, p, n, frame,
+			src.death_tier, remap(clampf(px, 84.0, 128.0), 84.0, 128.0, 0.80, 0.94), null, tint):
 		if fx.quality != "low": _burn_split_sparks(fx, 5, 4)
 		return
+	# Keep the existing secondary flash beats after the split, at their
+	# smaller scale. They never repeat a full chain blast on the wreck.
+	if compact and not staged_chain and load("res://fx/layers/core.gd").sunward_blast(fx, src, p, n, frame,
+			src.death_tier, remap(clampf(px, 76.0, 140.0), 76.0, 140.0, 0.25, 0.42), null, tint):
+		if fx.quality != "low": _burn_split_sparks(fx, 5, 4)
+		return
+	var soft: bool = pale or fx.reduce_flashing or not fx.flash_at(p, fx.now, px * STAGING_UNITS_PER_PIXEL, px, 0.16)
 	var flash_pic := _pic(fx, src, p, "weapons/impact/flash_", px, 0.50 if soft else 0.16, 0.97 if soft else 3.0, 1.25 if soft else 5.2, soft, "flash", frame)
 	var LY = LAYERS.mod("flash")
 	if LY != null:
@@ -5181,17 +5202,17 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	var frame: Transform3D = node.global_transform * Transform3D(Basis.IDENTITY, -(node.get_meta("piece_cen", Vector3.ZERO) as Vector3))
 	if _pilot_surface_death(s): fx.record_surface_origin(s, "death fireball", p, frame)
 	var capital := tl.tier == "capital"
-	_core_flash(fx, p, R, 70.0, tint, null, Vector3.ZERO, s, tl.tier, frame)
-	fx.resolve_death_core(s, true)
-	# light first, then matter: the body is born as the core's full heat ends, so its smoke never covers the flash
 	var away_l: Vector3 = (s.get_meta("death_grow", [Vector3.UP])[0] as Vector3)
 	var away_w: Vector3 = (s.xf().basis * away_l).normalized() if away_l.length() > 0.01 else Vector3.UP
 	var LYC = preload("res://fx/fx_layers.gd").mod("core")   # issue 2419: the core layer's hot body (off: nothing)
 	var pilot_core = LYC
 	if pilot_core == null and not PILOT.death_key(s).is_empty():
 		pilot_core = load("res://fx/layers/core.gd")
-	if pilot_core != null:
-		pilot_core.big_core(fx, s, p, frame, tl.tier, away_w, node, LYC == null)
+	if not _sunward_tear(s) or not pilot_core.sunward_blast(fx, s, p, away_w, frame, tl.tier, 1.0, node, tint):
+		_core_flash(fx, p, R, 70.0, tint, null, Vector3.ZERO, s, tl.tier, frame)
+		if pilot_core != null:
+			pilot_core.big_core(fx, s, p, frame, tl.tier, away_w, node, LYC == null)
+	fx.resolve_death_core(s, true)
 	# Labelled hulls only vent through their open joints. Keep the short body fallback for v1 hulls.
 	var needs_body: bool = gas_vents == 0 and s.hull.destruct_v2.is_empty() and not _sunward_tear(s)
 	if needs_body:
@@ -5344,7 +5365,7 @@ static func _drum_pop_inner(fx, s, b: int, n: int, side: float) -> void:
 	var origin: Vector3 = pw if _pilot_surface_death(s) else pw + nw * h.L * 0.015
 	if _pilot_surface_death(s): fx.record_surface_origin(s, "death flash", origin, pose)
 	# Magazine pops stay soft. The first bright beat on a big hull belongs to its chain blast.
-	if not _sunward_tear(s) or not PILOT.death_fireball(fx, s, origin, nw, h.L * 0.13, 24.0,
+	if not _sunward_tear(s) or not PILOT.death_fireball(fx, s, origin, nw, h.L * 0.13, 24.0 * PILOT.IMPACT_CROP,
 			true, pose, null, inherited):
 		fx.spr(origin, fx.now, 0.3, dcol(s, "light", Color(1.0, 0.78, 0.5)), 3.6, h.L * 0.04, h.L * 0.13, 0, inherited, 0.0, 0.0, 0.0, 24.0)
 	else:
@@ -5537,7 +5558,8 @@ static func _secondary_on(fx, s, node_ref: WeakRef, ship_p: Vector3) -> void:
 	var frame: Transform3D = node.global_transform * Transform3D(Basis.IDENTITY, -(node.get_meta("piece_cen", Vector3.ZERO) as Vector3))
 	var p: Vector3 = frame * ship_p
 	# issue 484: secondaries vary plainly in size (the playbook floor is 75 px)
-	_blast(fx, s, p, frame.basis.y.normalized(), _death_rng(s).randf_range(76.0, 140.0), boom_col(s, "spark", Color(1.0, 0.6, 0.26)), frame)
+	_blast(fx, s, p, frame.basis.y.normalized(), _death_rng(s).randf_range(76.0, 140.0),
+		boom_col(s, "spark", Color(1.0, 0.6, 0.26)), frame, false, false)
 
 
 static func _hide_ship(s) -> void:
@@ -5948,9 +5970,13 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		_queue_body_puff(fx, s, flash_site, flash_frame, 218.0 if s.death_tier == "destroyer" else 180.0,
 			wreck["nodes"][0] if not wreck["nodes"].is_empty() else null)
 	var flash_start := Time.get_ticks_usec()
-	_core_flash(fx, flash_site, R, 70.0, tint, null, Vector3.ZERO, s, s.death_tier, flash_frame)
+	var pilot_blast: bool = _sunward_tear(s) and load("res://fx/layers/core.gd").sunward_blast(fx, s,
+		flash_site, flash_frame.basis.y.normalized(), flash_frame, s.death_tier, 1.0,
+		wreck["nodes"][0] if not wreck["nodes"].is_empty() else null, tint)
+	if not pilot_blast:
+		_core_flash(fx, flash_site, R, 70.0, tint, null, Vector3.ZERO, s, s.death_tier, flash_frame)
 	if boom_style(s) == "shatter" and fx.quality != "low": _burn_split_sparks(fx, 36)
-	if not dstyle(s).is_empty(): _fac_pop(fx, s, flash_site, h.L, gas_vents)
+	if not dstyle(s).is_empty() and not pilot_blast: _fac_pop(fx, s, flash_site, h.L, gas_vents)
 	fx.pend("split:pop", flash_start)
 	fx.resolve_death_core(s, true)
 	if pieces.is_empty():

@@ -12,6 +12,12 @@ const GLASS := "glasswright_death"
 const HIT := "sunward_heavy_hit"
 const CHANNELS := {"atlas": "color", "motion": "flow", "thickness": "thickness"}
 const SCRAP_LENGTH := 0.24   # same hull-relative throw scale for both pilot deaths
+# The hit bake has a 256 px cell. Its useful flash and fire occupy only the
+# middle third, and their last live cells are 1 and 5. Frame the authored
+# blast around its impact origin and spend the effect clock on those cells.
+const IMPACT_CROP := 0.35
+const IMPACT_FIRE_SHARE := 0.96
+const HIT_FLAME_LIFE := 0.43
 const GLASS_RIBS := [
 	"lw_debris_glasswright_death/glass_lattice_rib_01.glb",
 	"lw_debris_glasswright_death/glass_lattice_rib_02.glb",
@@ -156,11 +162,15 @@ uniform bool pilot_attached = false;
 uniform bool metal_hit_vapour = false;
 uniform bool metal_death_vapour = false;
 uniform vec4 metal_mote_tint : source_color = vec4(0.0);
+uniform float impact_cell_end = 0.0;
+uniform bool impact_fire = false;
 varying float elapsed;
 """).replace("vec2 axis = (VIEW_MATRIX * vec4(tear_normal, 0.0)).xy;",
 		"vec2 axis = (VIEW_MATRIX * vec4(pilot_attached ? mat3(MODEL_MATRIX) * tear_normal : tear_normal, 0.0)).xy;") \
 		.replace("vec2 offset = (right * local.x * mix(1.0, 0.6, directional) + up * local.y) * size;",
-		"""local += vec2(0.5 - pilot_origin.x, pilot_origin.y - 0.5);
+		"""if (impact_cell_end <= 0.0) {
+		local += vec2(0.5 - pilot_origin.x, pilot_origin.y - 0.5);
+	}
 	vec2 along = mix(vec2(1.0, 0.0), axis, directional);
 	vec2 offset = (along * local.x + vec2(-along.y, along.x) * local.y) * size;""") \
 		.replace("POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);",
@@ -168,10 +178,29 @@ varying float elapsed;
 		POSITION = PROJECTION_MATRIX * VIEW_MATRIX * (MODEL_MATRIX * vec4(local * size, 0.0, 1.0));
 	} else {
 		POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);
-	}""").replace("atlas_rect.xy + vec2(UV.x, mix(UV.y, 1.0 - UV.y, directional)) * atlas_rect.zw", "UV") \
+	}""").replace("particle_depth = -view_c.z;", """// Keep a little depth softness at contact without swallowing the blast in the plate.
+	if (impact_cell_end > 0.0) {
+		view_c.z += min(extent * 0.05, 0.35);
+	}
+	particle_depth = -view_c.z;""") \
+		.replace("max(extent * 0.1, 0.05)", "max(extent * (impact_cell_end > 0.0 ? 0.012 : 0.1), 0.05)") \
+		.replace("float a = floor(frame);", """if (impact_cell_end > 0.0) {
+		// The core begins on the first hot sample instead of waiting through an empty cell.
+		frame = impact_fire ? mix(1.0, impact_cell_end, age) : mix(age, max(0.0, age * 2.0 - 1.0), softened) * impact_cell_end;
+	}
+	float a = floor(frame);""") \
+		.replace("atlas_rect.xy + vec2(UV.x, mix(UV.y, 1.0 - UV.y, directional)) * atlas_rect.zw",
+			"impact_cell_end > 0.0 ? pilot_origin + (UV - 0.5) * atlas_rect.zw : UV") \
 		.replace("gas.a * fade * soft *", "gas.a * fade * (pilot_surface ? 1.0 : soft) *") \
 		.replace("keep = clamp(thick.b, 0.0, 1.0);", """keep = clamp(thick.b, 0.0, 1.0);
-	if (metal_death_vapour) {
+	if (impact_cell_end > 0.0) {
+		float hot = smoothstep(0.08, 0.54, keep);
+		float heat = 1.0 - smoothstep(0.10, 0.21, elapsed);
+		vec3 near_white = vec3(1.0, 0.93, 0.83);
+		// The thick, bright body is hot at the centre of the authored fireball,
+		// not a separate round glow. The flash permit gates the peak of both.
+		ALBEDO += near_white * hot * heat * mix(0.22, impact_fire ? 3.2 : 4.2, 1.0 - softened) * fx_gain;
+	} else if (metal_death_vapour) {
 		ALBEDO = vec3(dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722))) * 0.45;
 	} else if (metal_hit_vapour) {
 		float lum = dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722));
@@ -250,6 +279,8 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	m.set_shader_parameter("metal_hit_vapour", metal_hit_ejecta and layer == "smoke")
 	m.set_shader_parameter("metal_death_vapour", death_blast and layer == "smoke")
 	m.set_shader_parameter("metal_mote_tint", Color.TRANSPARENT)
+	m.set_shader_parameter("impact_cell_end", 0.0)
+	m.set_shader_parameter("impact_fire", false)
 	m.set_shader_parameter("born", at)
 	m.set_shader_parameter("lifetime", life)
 	m.set_shader_parameter("extent", width)
@@ -269,23 +300,36 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	return pic
 
 
+## The shared baked flash and hot fireball. Width is the cropped card, which
+## is also the footprint the caller books before either layer can go bright.
+static func impact_blast(fx, s, p: Vector3, n: Vector3, at: float, width: float, pixels: float,
+		life: float, soft: bool, fire: bool, frame, anchor: Node3D = null, death := false) -> MeshInstance3D:
+	var pic := draw(fx, HIT, "core" if fire else "flash", p, n, at, width, life,
+		3.8 if fire else 4.2, pixels, soft, s, anchor, Vector3.ZERO, frame, true, death)
+	if pic != null:
+		var m := pic.material_override as ShaderMaterial
+		m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, IMPACT_CROP, IMPACT_CROP))
+		m.set_shader_parameter("impact_cell_end", 6.0 if fire else 2.0)
+		m.set_shader_parameter("impact_fire", fire)
+	return pic
+
+
 ## The weapon fireball, then only its dark vapour. Use the caller's blast size and flash permit.
 static func death_fireball(fx, s, p: Vector3, n: Vector3, width: float, pixels: float, soft: bool,
-		frame, anchor: Node3D = null, push := Vector3.ZERO) -> bool:
-	var body := draw(fx, HIT, "core", p, n, fx.now, width, 0.30,
-		1.4, pixels, soft, s, anchor, Vector3.ZERO, frame, true, true)
+		frame, anchor: Node3D = null, push := Vector3.ZERO, life := 0.30) -> bool:
+	var body := impact_blast(fx, s, p, n, fx.now, width, pixels, life, soft, true, frame, anchor, true)
 	if body == null: return false
 	if fx.quality == "low": return true
 	var attached := is_instance_valid(anchor) and anchor.is_inside_tree()
 	var local := anchor.to_local(p) if attached else p
 	var local_dir := anchor.global_basis.inverse() * n if attached else n
-	fx.later(fx.now + 0.12, func l_death_vapour() -> void:
+	fx.later(fx.now + life * 0.40, func l_death_vapour() -> void:
 		if attached and (not is_instance_valid(anchor) or not anchor.is_inside_tree() or anchor.is_queued_for_deletion()): return
 		var site := anchor.to_global(local) if attached else local
 		var axis := (anchor.global_basis * local_dir).normalized() if attached else n
 		var pose = anchor.global_transform * Transform3D(Basis.IDENTITY,
 			-Vector3(anchor.get_meta("piece_cen", Vector3.ZERO))) if attached else frame
-		draw(fx, HIT, "smoke", site, axis, fx.now, width * 0.76, 0.43, 0.72,
+		draw(fx, HIT, "smoke", site, axis, fx.now, width * 1.2, 0.43, 0.72,
 			0.0, false, s, anchor if attached else null, push, pose, true, true))
 	return true
 
@@ -323,7 +367,7 @@ static func _cold_shell(source: Material) -> Material:
 	if mat is ShaderMaterial:
 		# Keep the live shader, textures and paint settings. Detached skin has no running lights,
 		# active holes or crawling fracture web. The hull's original finish still catches light.
-		for key in ["fx_power", "fx_mouth_count", "fx_scorch_count"]:
+		for key in ["fx_power", "fx_mouth_count", "fx_scorch_count", "fx_weather"]:
 			mat.set_shader_parameter(key, 0)
 		# The powered-down glass reads its dye from the emission map before the
 		# death shader shuts off the light. Preserve that map and its paint mask.
@@ -335,13 +379,53 @@ static func _cold_shell(source: Material) -> Material:
 	return mat
 
 
-static func _painted_mesh(baked: Mesh, patch: Dictionary) -> ArrayMesh:
+static func _chart_weights(p: Vector3, tri: PackedVector3Array) -> Vector3:
+	var w := Geometry3D.get_triangle_barycentric_coords(p, tri[0], tri[1], tri[2])
+	if w.x >= 0.0 and w.y >= 0.0 and w.z >= 0.0:
+		return w
+	# Stop at the selected chart's edge, rather than pulling an unrelated
+	# pane, label or light out of the next UV island.
+	var closest := tri[0]
+	var best := INF
+	for i in 3:
+		var q := Geometry3D.get_closest_point_to_segment(p, tri[i], tri[(i + 1) % 3])
+		var d := p.distance_squared_to(q)
+		if d < best:
+			best = d
+			closest = q
+	return Geometry3D.get_triangle_barycentric_coords(closest, tri[0], tri[1], tri[2])
+
+
+static func _chart_tangents(tri: PackedVector3Array, uv: PackedVector2Array, normals: PackedVector3Array,
+		to_card: Basis) -> PackedFloat32Array:
+	var u1 := uv[1] - uv[0]
+	var u2 := uv[2] - uv[0]
+	var det := u1.cross(u2)
+	if absf(det) < 1e-12: return PackedFloat32Array()
+	var e1 := to_card * (tri[1] - tri[0])
+	var e2 := to_card * (tri[2] - tri[0])
+	var u := ((e1 * u2.y - e2 * u1.y) / det).normalized()
+	var v := ((e2 * u1.x - e1 * u2.x) / det).normalized()
+	var tangents := PackedFloat32Array()
+	tangents.resize(normals.size() * 4)
+	for i in normals.size():
+		var n := normals[i]
+		var t := u.slide(n).normalized()
+		if t.is_zero_approx(): t = v.cross(n).normalized()
+		tangents[i * 4] = t.x
+		tangents[i * 4 + 1] = t.y
+		tangents[i * 4 + 2] = t.z
+		tangents[i * 4 + 3] = -1.0 if n.cross(t).dot(v) < 0.0 else 1.0
+	return tangents
+
+
+static func _painted_mesh(baked: Mesh, patch: Dictionary, metres_per_card_unit := 0.0) -> ArrayMesh:
 	if baked == null or baked.get_surface_count() != 2: return null
 	var arrays := baked.surface_get_arrays(0)
 	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	# The geometry-only GLB separates its two surfaces but has no hull UVs.
-	# Rechart the outer skin inside the actual source
-	# triangle's UV island, around the hit. No baked scrap tint or unrelated texture tile.
+	# Glass uses the live triangle's UVs per hull unit, not a rescale of its
+	# atlas island to fit the shard's bounds. The edge and underside are separate.
 	var chart: PackedVector2Array = patch["uv"]
 	var w: Vector3 = (patch["weights"] as Vector3).clamp(Vector3.ZERO, Vector3.ONE)
 	w /= maxf(w.x + w.y + w.z, 0.001)
@@ -351,26 +435,36 @@ static func _painted_mesh(baked: Mesh, patch: Dictionary) -> ArrayMesh:
 	if not colors.is_empty(): painted_colors.resize(points.size())
 	var uv := PackedVector2Array()
 	if not chart.is_empty(): uv.resize(points.size())
+	var tri: PackedVector3Array = patch["triangle"]
+	var contact: Vector3 = patch["contact"]
+	var to_hull := Basis(Vector3.UP, -PI * 0.5).scaled(Vector3.ONE * metres_per_card_unit)
 	for i in points.size():
 		var u := clampf((points[i].x - bounds.position.x) / maxf(bounds.size.x, 0.001), 0, 1)
 		var v := clampf((points[i].z - bounds.position.z) / maxf(bounds.size.z, 0.001), 0, 1) * (1.0 - u)
 		var bary := w.lerp(Vector3(1.0 - u - v, u, v), 0.55)
+		if metres_per_card_unit > 0.0:
+			bary = _chart_weights(contact + to_hull * points[i], tri)
 		if not chart.is_empty(): uv[i] = chart[0] * bary.x + chart[1] * bary.y + chart[2] * bary.z
 		if not colors.is_empty(): painted_colors[i] = colors[0] * bary.x + colors[1] * bary.y + colors[2] * bary.z
 	var mesh := ArrayMesh.new()
-	if not uv.is_empty(): arrays[Mesh.ARRAY_TEX_UV] = uv
+	if not uv.is_empty():
+		arrays[Mesh.ARRAY_TEX_UV] = uv
+		if metres_per_card_unit > 0.0 and arrays[Mesh.ARRAY_NORMAL] != null:
+			# Geometry-only GLBs have no tangents. Keep the hull's normal/finish
+			# maps in the new UV frame, even where the UV edge is clamped.
+			var tangents := _chart_tangents(tri, chart, arrays[Mesh.ARRAY_NORMAL], to_hull.inverse())
+			if not tangents.is_empty(): arrays[Mesh.ARRAY_TANGENT] = tangents
 	if not painted_colors.is_empty(): arrays[Mesh.ARRAY_COLOR] = painted_colors
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, baked.surface_get_arrays(1))
 	return mesh
 
 
-static func _scrap_data(fx, part: Node3D, source, card_site: Vector3, fallback: Vector3,
-		card_length: float, interior_source: Material) -> Dictionary:
+static func _scrap_data(fx, part: Node3D, source, spec: Dictionary, card_length: float, interior_source: Material) -> Dictionary:
 	var mi := _piece_mesh(part)
 	if mi == null: return {}
 	var l: float = source.hull.L
-	var hint: Vector3 = source.hull.c + Basis(Vector3.UP, -PI * 0.5) * card_site * (l / card_length)
+	var hint: Vector3 = source.hull.c + Basis(Vector3.UP, -PI * 0.5) * Vector3(spec["site"]) * (l / card_length)
 	var patch := FRAGMENTS.paint_patch(source, hint, Vector3.UP)
 	if patch.is_empty():
 		# A real ring has empty space between its panes. Use the nearest plating to
@@ -378,15 +472,19 @@ static func _scrap_data(fx, part: Node3D, source, card_site: Vector3, fallback: 
 		var contact: Dictionary = source.hull.contact_surface(hint, Vector3.UP, true)
 		if not contact.is_empty(): patch = FRAGMENTS.paint_patch(source, contact.p, contact.n)
 	if patch.is_empty():
-		var axis: Vector3 = (fallback - source.hull.c).normalized()
-		patch = FRAGMENTS.paint_patch(source, fallback, axis if not axis.is_zero_approx() else Vector3.UP)
+		patch = FRAGMENTS.paint_patch(source, source.hull.c, Vector3.UP)
 	if patch.is_empty(): return {}
-	var mesh := _painted_mesh(mi.mesh, patch)
-	if mesh == null: return {}
 	var inside_src: Material = interior_source if interior_source != null else patch.get("source")
 	if inside_src == null: inside_src = patch["material"]
-	return {"mesh": mesh, "surface": patch["material"], "skin": _cold_shell(patch["material"]), "uv": patch["uv"],
-		"interior": fx.wreck_interior(inside_src, source.faction, l)}
+	var inside: Material = fx.wreck_interior(inside_src, source.faction, l)
+	# The forked lattice rib is structure, not a pane. Projecting a window's
+	# emission dye onto that narrow crown made it a solid amber L.
+	if spec["rib"]:
+		return {"mesh": mi.mesh, "surface": inside_src, "skin": inside, "uv": PackedVector2Array(), "interior": inside}
+	var texel_scale := l * SCRAP_LENGTH * float(spec["scale"]) / card_length if source.faction == "ithar" else 0.0
+	var mesh := _painted_mesh(mi.mesh, patch, texel_scale)
+	if mesh == null: return {}
+	return {"mesh": mesh, "surface": patch["material"], "skin": _cold_shell(patch["material"]), "uv": patch["uv"], "interior": inside}
 
 
 static func _mount_scrap(data: Dictionary) -> MeshInstance3D:
@@ -462,10 +560,12 @@ static func _scrap_specs(key: String) -> Array:
 	for i in baked.size():
 		if key == GLASS and i % 4 == 3: continue
 		var spec: Dictionary = baked[i]
-		specs.append(spec.merged({"spin": _card(spec["spin_rad"]), "site": _card(spec["pivot_card"]), "rib": false}))
+		specs.append(spec.merged({"spin": _card(spec["spin_rad"]), "site": _card(spec["pivot_card"]), "rib": false,
+			"scale": [1.35, 0.95, 0.62][specs.size() % 3] if key == GLASS else 1.0}))
 	if key == GLASS and not baked.is_empty():
 		for i in GLASS_RIBS.size():
-			specs.append({"path": GLASS_RIBS[i], "spin": Vector3(1.9 - i, 0.9 + i, -1.6), "site": Vector3(0.1, 0.0, (i - 1) * 0.38), "rib": true})
+			specs.append({"path": GLASS_RIBS[i], "spin": Vector3(1.9 - i, 0.9 + i, -1.6),
+				"site": Vector3(0.1, 0.0, (i - 1) * 0.38), "rib": true, "scale": 1.15})
 	return specs
 
 
@@ -479,6 +579,18 @@ static func _interior_source(source) -> Material:
 	return null
 
 
+static func fallback_interior(fx, source, frame: Transform3D, p: Vector3) -> Material:
+	var inside := _interior_source(source)
+	if inside == null:
+		var local := frame.affine_inverse() * p
+		var n: Vector3 = (local - source.hull.c).normalized()
+		var patch := FRAGMENTS.paint_patch(source, local, n if not n.is_zero_approx() else Vector3.UP)
+		if patch.is_empty(): patch = FRAGMENTS.paint_patch(source, source.hull.c, Vector3.UP)
+		inside = patch.get("source")
+		if inside == null: inside = patch.get("material")
+	return fx.wreck_interior(inside, source.faction, source.hull.L)
+
+
 # Rechart one mesh at a time during the tell, after power-down has installed the
 # live paint. A finished attempt with no paint is distinct from a pending row.
 static func prepare_scrap(fx, source, key: String, deadline: int) -> bool:
@@ -490,13 +602,12 @@ static func prepare_scrap(fx, source, key: String, deadline: int) -> bool:
 		source.set_meta("pilot_scrap_paint", prep)
 	var paints: Dictionary = prep["rows"]
 	var length := float(event(key).get("card_length", 1.0))
-	var fallback: Vector3 = source.hull.c
 	for i in range(paints.size(), specs.size()):
 		if Time.get_ticks_usec() >= deadline: break
 		var spec: Dictionary = specs[i]
 		var pack := _packed_piece(spec["path"])
 		var part := pack.instantiate() as Node3D if pack != null else null
-		var data := _scrap_data(fx, part, source, spec["site"], fallback, length, prep["interior_source"]) if part != null else {}
+		var data := _scrap_data(fx, part, source, spec, length, prep["interior_source"]) if part != null else {}
 		if not data.is_empty() and prep["first"].is_empty(): prep["first"] = data
 		paints[spec["path"]] = data
 		if part != null: part.free()
@@ -537,6 +648,11 @@ static func no_cut_scrap(fx, source, key: String, frame: Transform3D, p: Vector3
 	if prep["first"].is_empty(): return false
 	var part := _mount_scrap(prep["first"])
 	part.set_meta("pilot_fallback_scrap", key)
+	throw_scrap(fx, part, frame, p, vel, size)
+	return true
+
+
+static func throw_scrap(fx, part: MeshInstance3D, frame: Transform3D, p: Vector3, vel: Vector3, size: float) -> void:
 	var holder := Node3D.new()
 	fx.add_child(holder)
 	var scale := size / maxf(part.mesh.get_aabb().get_longest_axis_size(), 0.001)
@@ -552,7 +668,6 @@ static func no_cut_scrap(fx, source, key: String, frame: Transform3D, p: Vector3
 		"spin": Vector3(1.3, 0.5, -0.8), "release_seconds": 0.0})
 	holder.add_child(cast)
 	fx.later(fx.now + 4.0, fx.free_effect.bind(weakref(holder)))
-	return true
 
 
 # These are the small flying pieces only. The real cut still owns the large panes and the wreck.
@@ -578,7 +693,7 @@ static func glass_scrap(fx, source, frame: Transform3D, contact: Vector3, normal
 		var spec: Dictionary = specs[i]
 		var part := _release_part(prep, spec)
 		cast.add_child(part)
-		var size := 1.15 if spec["rib"] else [1.35, 0.95, 0.62][i % 3] as float
+		var size := float(spec["scale"])
 		var fan := (fposmod(float(i) * 0.618, 1.0) * 2.0 - 1.0) * 1.22
 		var tilt := (fposmod(float(i) * 0.382, 1.0) * 2.0 - 1.0) * 0.46
 		var v := pose.inverse() * (out * cos(fan) + side * sin(fan) + up * tilt).normalized()
