@@ -3811,12 +3811,31 @@ try {
     if ($held -notmatch '\Aheld (.+)\|[0-9a-f]{32}\z' -or (Join-Path $Matches[1] 'repo') -ne $repo) {
       throw 'Codex slot lease does not match the publication repo'
     }
-    # Only confirmed commits are mirrored here. Keep them reachable even after GitHub retires the delivery branch.
+    $snapshot = Read (Join-Path $out 'validated_issue.json')
+    $body = if ($snapshot) { ($snapshot | ConvertFrom-Json).body } else { '' }
+    $baseLines = @(Find-BaseLines $body)
+    if ($baseLines.Count -gt 1) { throw 'Codex slot publication requires at most one Base branch' }
+    $base = if ($baseLines.Count) { $baseLines[0].Groups[1].Value.Trim() } else { 'main' }
+    $null = Git @('check-ref-format',"refs/heads/$base")
+    if (-not $base -or $gitExit -ne 0 -or $base -clike 'board/pc-out-*') { throw 'invalid Base branch for Codex slot publication' }
     $mirror = Repo-Mirror
+    $source = if ($test) { $env:PC_TEST_SOURCE } else { 'https://github.com/rcbailey12/voidsworn' }
+    if (-not $mirror -or -not $source) { throw 'Codex slot publication fetch needs a source and mirror' }
     $ref = "refs/slot-published/$published"
+    Set-PCGitNonInteractive
     $lock = Open-MirrorWriterLock $mirror $br 'record confirmed GPU slot commit' 1800 -ReportWait
-    try { Must-Git @('--git-dir',$mirror,'fetch','-q','--no-tags','--no-auto-maintenance','--no-write-fetch-head',$repo,"${pin}:$ref") }
-    finally { $lock.Dispose() }
+    try {
+      try {
+        $fetch = Invoke-MirrorFetch $mirror $source @(Get-JobMirrorRefspecs @($base,$published)) 180 -NoWriteFetchHead
+        Write-GitLog $fetch.Lines
+        if ($fetch.Code -ne 0) { throw "git fetch exited $($fetch.Code)" }
+      } catch {
+        throw "confirmed push to $published, but mirror fetch failed for $base and ${published}: $($_.Exception.Message); see git_log.txt"
+      }
+      # Keep the confirmed commit, not a newer branch tip, even after GitHub retires the delivery branch.
+      $null = Git @('--git-dir',$mirror,'update-ref',$ref,$pin)
+      if ($gitExit -ne 0) { throw "confirmed push to $published, but could not record $pin in the mirror; see git_log.txt" }
+    } finally { $lock.Dispose() }
     Must-Git @('-C',$repo,'checkout','--detach','-q',$pin)
     $tip = @(Git @('-C',$repo,'rev-parse','--verify','--quiet',"refs/heads/$br"))
     if ($gitExit -eq 0 -and $tip[0] -eq $pin) { Must-Git @('-C',$repo,'update-ref','-d',"refs/heads/$br",$pin) }
@@ -4699,7 +4718,8 @@ try {
   }
   if ($script:out) {
     Log $why
-    if (Test-Path (Join-Path $out 'status.json')) {
+    # Slot recording runs after confirmation and is best effort. Leave the push verdict to finish.
+    if ($mode -ne 'slot-codex-published' -and (Test-Path (Join-Path $out 'status.json'))) {
       $failureLog = switch ($mode) {
         'preflight' { 'preflight_log.txt' }
         'checkout' { if ($why -like 'checkout rename still held*') { 'result.txt' } else { 'git_log.txt' } }
