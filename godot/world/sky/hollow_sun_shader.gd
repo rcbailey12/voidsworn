@@ -41,18 +41,28 @@ const STAGE_SPECS := {
 }
 
 const SKY_WIDTH_SCALE := 1.4
-const SKY_MAX_SUPPORT_DEG := 9.8
+const RUN16_MAX_SUPPORT_DEG := 9.8
+const DEFAULT_SIZE_SCALE := 2.0
+const MAX_SIZE_SCALE := 3.0
+const SKY_ROLL_DEG := -11.0
+# Tangent-plane extent of the visible disc and shadow. The much wider, faint
+# background deflection has no solid silhouette and does not reserve HUD space.
+const DISC_EXTENT := Vector2(1.16, 0.58)
 
 static func stage_spec(stage: int) -> Dictionary:
 	return STAGE_SPECS[clampi(stage, 1, 3)]
 
 
-static func sky_half_width(stage: int) -> float:
-	return deg_to_rad(float(stage_spec(stage)["width_deg"]) * 0.5 * SKY_WIDTH_SCALE)
+static func sky_half_width(stage: int, size_scale := DEFAULT_SIZE_SCALE) -> float:
+	return deg_to_rad(float(stage_spec(stage)["width_deg"]) * 0.5 * SKY_WIDTH_SCALE) * size_scale
 
 
-static func sky_support_radius(stage: int) -> float:
-	return minf(sky_half_width(stage) * 1.91 + deg_to_rad(1.5), deg_to_rad(SKY_MAX_SUPPORT_DEG))
+static func sky_support_radius(stage: int, size_scale := DEFAULT_SIZE_SCALE) -> float:
+	return minf(sky_half_width(stage, 1.0) * 1.91 + deg_to_rad(1.5), deg_to_rad(RUN16_MAX_SUPPORT_DEG)) * size_scale
+
+
+static func sky_disc_extent(stage: int, size_scale := DEFAULT_SIZE_SCALE) -> Vector2:
+	return DISC_EXTENT * sky_half_width(stage, size_scale)
 
 
 # Shared GLSL helpers used verbatim in both world_sky.gd and map3d_shaders.gd.
@@ -156,6 +166,7 @@ uniform vec3 hs_dir = vec3(0.35, -0.18, -0.92);
 uniform vec3 hs_right = vec3(0.93, 0.0, 0.36);
 uniform vec3 hs_up = vec3(0.06, 0.98, -0.18);
 uniform float hs_ang = 0.0567;
+uniform vec2 hs_disc_extent;
 uniform float hs_cos_cone = 0.985;
 uniform float hs_gain = 1.0;
 uniform float hs_tilt = 0.25;

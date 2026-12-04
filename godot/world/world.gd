@@ -780,9 +780,10 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 
 	if show_sun:
 		var sp := HS_SKY.stage_spec(stage)
-		var size_scale := clampf(float(cfg.get("hs_size_scale", 1.0)), 1.0, 2.0)
-		var hs_ang := HS_SKY.sky_half_width(stage) * size_scale
-		var hs_cone := HS_SKY.sky_support_radius(stage) * size_scale
+		var size_scale: float = lm["hs_size_scale"]
+		var hs_ang := HS_SKY.sky_half_width(stage, size_scale)
+		var hs_cone := HS_SKY.sky_support_radius(stage, size_scale)
+		var hs_extent := HS_SKY.sky_disc_extent(stage, size_scale)
 		var spin_s := 0.0 if (low or reduce_motion or not bool(cfg.get("animate_disc", true))) else float(sp["spin_speed"])
 		_sky_mat.set_shader_parameter("hs_enabled", 1.0)
 		_sky_mat.set_shader_parameter("hs_stage", stage)
@@ -790,6 +791,7 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 		_sky_mat.set_shader_parameter("hs_right", lm["hs_right"])
 		_sky_mat.set_shader_parameter("hs_up", lm["hs_up"])
 		_sky_mat.set_shader_parameter("hs_ang", hs_ang)
+		_sky_mat.set_shader_parameter("hs_disc_extent", hs_extent)
 		_sky_mat.set_shader_parameter("hs_cos_cone", cos(hs_cone))
 		_sky_mat.set_shader_parameter("hs_gain", float(sp["gain"]) * float(cfg.get("hs_gain_scale", 1.0)))
 		_sky_mat.set_shader_parameter("hs_tilt", float(sp["tilt"]))
@@ -810,6 +812,7 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 		_sky_mat.set_shader_parameter("sun_k", 0.0)
 		lm["hs_cone"] = hs_cone
 		lm["hs_ang"] = hs_ang
+		lm["hs_extent"] = hs_extent
 	else:
 		_sky_mat.set_shader_parameter("hs_enabled", 0.0)
 		_sky_mat.set_shader_parameter("hs_stage", 0)
@@ -1066,7 +1069,8 @@ func dead_star(c: Vector3, s: float) -> void:
 	root.name = "DeadStar"
 	root.position = c
 	add_child(root)
-	var Rsh := 15.0 * s
+	var base_radius := 15.0 * s
+	var Rsh := base_radius * HS_SKY.DEFAULT_SIZE_SCALE
 	_well_radius = Rsh
 	# the black core (writes depth: ships behind it are hidden, as they would be)
 	var core := MeshInstance3D.new()
@@ -1159,7 +1163,7 @@ func dead_star(c: Vector3, s: float) -> void:
 	var l := OmniLight3D.new()
 	l.light_color = Color(1.0, 0.6, 0.3)
 	l.light_energy = 1.6
-	l.omni_range = Rsh * 14.0
+	l.omni_range = base_radius * 14.0
 	l.omni_attenuation = 1.6
 	l.shadow_enabled = false
 	root.add_child(l)

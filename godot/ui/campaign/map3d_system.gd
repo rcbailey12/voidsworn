@@ -7,6 +7,7 @@ extends RefCounted
 # Faction looks follow the approved lore (lore_bible_r8.md, R59): colours and visuals only; ids never change.
 
 const SH := preload("res://ui/campaign/map3d_shaders.gd")
+const HS := preload("res://world/sky/hollow_sun_shader.gd")
 
 # One presentation table, indexed by RUN.sector. Distances, light and atmosphere never enter the run or its PRNG.
 const APPROACH := [
@@ -268,8 +269,12 @@ func backdrop(parent: Node3D, fac: String, px_scale: float) -> void:
 # glow the only warm light in the system, and a battlefield debris ring round it.
 # Returns {"root", "debris"} (the debris turns in map3d's _process).
 const DISC_TILT := -40.0     # degrees about x: the disc's near side rises toward the camera, close to edge-on, so the lens arcs read
+func sun_core_radius(core_r: float) -> float:
+	return core_r * float(approach["sun_scale"]) * HS.DEFAULT_SIZE_SCALE
+
+
 func hollow_sun(parent: Node3D, core_r: float = 5.0) -> Dictionary:
-	core_r *= float(approach["sun_scale"])
+	core_r = sun_core_radius(core_r)
 	var root = Node3D.new(); root.name = "HollowSun"; root.position = sun_pos; parent.add_child(root)
 	var cm = StandardMaterial3D.new(); cm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; cm.albedo_color = Color.BLACK
 	root.add_child(mi(sphere(core_r, 48, 24), cm))   # the shadow writes depth: what passes behind it is hidden

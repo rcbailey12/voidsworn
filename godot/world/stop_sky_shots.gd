@@ -30,7 +30,12 @@ var _capture_failed := false
 
 const RADIANCE_HOLD_FRAMES := 24
 const SPREAD_SEEDS := [2662, 2663, 2664]
+const SEEDED_SIZE_SHOTS := [[2662, 26.0], [2664, 60.0], [2660, 170.0]]
 const STB_PINPOINT_MIN := 275
+# Run 16 (1a195185, relay e66e40b6), native sparse 4K crop at the band pole.
+const RUN16_SPARSE_PINPOINTS := 7
+const RUN16_BAND_LUMA := 23.818 / 255.0
+const STAR_MEASURE_SIZE := Vector2i(520, 420) # Native pixels before the appended provenance footer.
 const STB_PINPOINT_MAX := 525
 
 
@@ -363,6 +368,21 @@ static func _count_star_pinpoints(img: Image) -> int:
 	return count
 
 
+static func _sky_crop_metrics(img: Image) -> Dictionary:
+	if img == null or img.get_size() != STAR_MEASURE_SIZE:
+		return {}
+	var sum := 0.0
+	for y in img.get_height():
+		for x in img.get_width():
+			sum += _luma(img.get_pixel(x, y))
+	return {"pinpoints": _count_star_pinpoints(img), "mean_luma": sum / float(STAR_MEASURE_SIZE.x * STAR_MEASURE_SIZE.y)}
+
+
+static func _meets_run16_sky(sparse: Dictionary, band: Dictionary) -> bool:
+	return int(sparse.get("pinpoints", -1)) >= RUN16_SPARSE_PINPOINTS \
+		and float(band.get("mean_luma", -1.0)) >= RUN16_BAND_LUMA
+
+
 func _run_r512_lookdev() -> void:
 	root.mode = Window.MODE_WINDOWED
 	root.size = res
@@ -408,7 +428,8 @@ func _part_player_1080() -> void:
 			return
 		var live: ShaderMaterial = b.env.sky.sky_material
 		if int(live.get_shader_parameter("hs_stage")) != scenario["sector"] \
-				or not is_equal_approx(float(live.get_shader_parameter("hs_ang")), HS.sky_half_width(scenario["sector"])) \
+				or not is_equal_approx(float(live.get_shader_parameter("hs_ang")), HS.sky_half_width(
+					scenario["sector"], SKY.sun_size_scale(b.world._sky_seed))) \
 				or b.world.has_node("DeadStar") != is_deadstar or float(live.get_shader_parameter("star_style")) != 1.0:
 			printerr("r512_player: Sun stage, default size, tactical well or ST-B did not match ordinary launch")
 			quit(1)
@@ -430,7 +451,7 @@ func _part_player_1080() -> void:
 			# The heroes are deliberately too far apart to share a single battle view.
 			for tag: String in ["hs", "gal"]:
 				var dir: Vector3 = seed_dirs[tag + "_world"]
-				var radius := rad_to_deg(float(seed_dirs[tag + "_cone"]))
+				var radius: Variant = seed_dirs["hs_extent"] if tag == "hs" else rad_to_deg(float(seed_dirs["gal_cone"]))
 				if not _require_preview_hero(b, 170.0, b.cam.home, dir, radius).has_area():
 					quit(1)
 					return
@@ -478,20 +499,24 @@ func _part_heroes_4k() -> void:
 		"sky_bake_rgbah": bool(bake_hdr.get("is_rgbah", false)),
 	}
 
-	# Keep the 420x420 reference crop for brightness parity. The corona audit includes the full glow.
+	# Measure the same field in Sun radii as the original 420px brightness
+	# reference. A fixed 420px crop now mostly measures the bright inner disc.
+	var size_scale := SKY.sun_size_scale(b.world._sky_seed)
+	var hero_crop := roundi(420.0 * size_scale)
+	meta["hs_crop_scale"] = size_scale
 	for st in [1, 2, 3]:
 		var sun_cfg := {"stage": st, "companion": "", "star_style": "STB", "quality": quality,
 			"gas_detail": true, "hs_dir_world": aim_dir, "animate_disc": false, "spin_offset": 0.0, "viewport_height": float(res.y)}
 		b.world.apply_sky_preview(sun_cfg)
 		var full := await _capture_img(16)
 		_assert_free_pose(b, pose, "hs%d" % st)
-		_save_shot(_crop_center(full, 420, 420), "hs%d_crop_4k.png" % st, true)
+		_save_shot(_crop_center(full, hero_crop, hero_crop), "hs%d_crop_4k.png" % st, true)
 		if st == 3:
 			_save_shot(_crop_center(full, 1140, 1140), "hs3_corona_4k.png", true)
 			b.world.apply_sky_preview(sun_cfg.merged({"hs_fine_march": true}))
 			var fine := await _capture_img(16)
 			_assert_free_pose(b, pose, "hs3_fine_march")
-			_save_shot(_crop_center(fine, 420, 420), "hs3_steps36_crop_4k.png", true)
+			_save_shot(_crop_center(fine, hero_crop, hero_crop), "hs3_steps36_crop_4k.png", true)
 
 	# Put the matched lens pair inside the same gas field, with the disc unchanged.
 	var gas_dir := (Basis(Vector3.UP, b.world._yaw) * (b.world.setting["feature"] as Vector3)).normalized()
@@ -532,7 +557,13 @@ func _part_heroes_4k() -> void:
 			"gas_detail": true, "viewport_height": float(res.y)})
 		var img_after := await _capture_img(12)
 		_assert_free_pose(b, rpose, "stars_after_" + rname)
-		_save_shot(_crop_center(img_after, 520, 420), "stars_after_%s_4k.png" % rname, true)
+		var crop := _crop_center(img_after, 520, 420)
+		meta["stb_" + rname + "_crop"] = _sky_crop_metrics(crop)
+		_save_shot(crop, "stars_after_%s_4k.png" % rname, true)
+	if not _meets_run16_sky(meta["stb_sparse_crop"], meta["stb_band_crop"]):
+		printerr("r512_lookdev: 4K sky fell below Run 16: sparse ", meta["stb_sparse_crop"], ", band ", meta["stb_band_crop"])
+		_capture_failed = true
+		return
 
 	# Count the actual 4K frame without downsampling away subpixel points.
 	var ipose := _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + band_dir * 100.0, 45.0)
@@ -884,7 +915,7 @@ static func _battle_dome(b) -> Dictionary:
 	return SKY.place_landmarks(b.world._sky_seed, b.world.setting, b.world._yaw, b.world._planet_dir, b.world._planet_ang)
 
 
-static func _hero_footprint(cam: Camera3D, dir: Vector3, radius: float) -> Rect2:
+static func _hero_footprint(cam: Camera3D, dir: Vector3, radius: Variant) -> Rect2:
 	# Project an angular silhouette (not a viewport-percent estimate) using the live camera.
 	var eye := cam.global_position
 	if cam.is_position_behind(eye + dir * 1000.0):
@@ -893,11 +924,22 @@ static func _hero_footprint(cam: Camera3D, dir: Vector3, radius: float) -> Rect2
 	var frame := Rect2(center, Vector2.ZERO)
 	var right := dir.cross(Vector3.UP if absf(dir.y) < 0.92 else Vector3.RIGHT).normalized()
 	var up := right.cross(dir)
-	# Circumscribe the silhouette so the rectangle is conservative between the sampled points.
-	var half_angle := deg_to_rad(radius) / cos(PI / 16.0)
+	var extent: Vector2
+	if radius is Vector2:
+		# Match the visible Sun ellipse. The gradual gas/lensing field behind it is
+		# not a solid silhouette and can run behind the HUD like the rest of the sky.
+		extent = radius
+		var roll := deg_to_rad(HS.SKY_ROLL_DEG)
+		var r0 := right
+		right = r0 * cos(roll) + up * sin(roll)
+		up = up * cos(roll) - r0 * sin(roll)
+	else:
+		extent = Vector2.ONE * sin(deg_to_rad(float(radius)))
+	# Circumscribe the silhouette between samples.
+	extent /= cos(PI / 16.0)
 	for i in 16:
-		var a := TAU * float(i) / 16.0
-		var ray := dir * cos(half_angle) + (right * cos(a) + up * sin(a)) * sin(half_angle)
+		var p := Vector2.from_angle(TAU * float(i) / 16.0) * extent
+		var ray := dir * sqrt(maxf(1.0 - p.length_squared(), 0.0)) + right * p.x + up * p.y
 		if cam.is_position_behind(eye + ray * 1000.0):
 			return Rect2()
 		frame = frame.expand(cam.unproject_position(eye + ray * 1000.0))
@@ -963,7 +1005,7 @@ static func _battle_hud_clear(b, footprint: Rect2) -> bool:
 	return true
 
 
-static func _aim_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, radius: float,
+static func _aim_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, radius: Variant,
 		first_clear := false, board_outline := PackedVector3Array()) -> Rect2:
 	# Search only manual orbit, wheel and planar pan poses from Home.
 	_aim_default(b, cam_r)
@@ -981,7 +1023,7 @@ static func _aim_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, rad
 		var clamped := clampf(pitch, CAMERA_RIG.MIN_ORBIT_PITCH, CAMERA_RIG.MAX_ORBIT_PITCH)
 		if clamped not in pitches:
 			pitches.append(clamped)
-	var is_hero := radius < SKY.NEBULA_HERO_RADIUS_DEG
+	var is_hero := radius is Vector2 or float(radius) < SKY.NEBULA_HERO_RADIUS_DEG
 	var outline := board_outline
 	if is_hero and outline.is_empty():
 		outline = _board_outline(b.board)
@@ -1023,7 +1065,7 @@ static func _aim_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, rad
 				var eye := cam.global_position
 				var planet_delta: Vector3 = b.world._planet_pos - eye
 				var planet_angle := asin(clampf(b.world._planet_R / maxf(planet_delta.length(), 1.0), 0.0, 1.0))
-				if planet_angle > 0.0 and dir.angle_to(planet_delta) < planet_angle + deg_to_rad(radius + 2.0):
+				if planet_angle > 0.0 and dir.angle_to(planet_delta) < planet_angle + (asin(radius.x) if radius is Vector2 else deg_to_rad(float(radius))) + deg_to_rad(2.0):
 					continue
 				var score := absf(footprint.get_center().y / size.y - 0.24) + absf(turn) * 0.2
 				score += absf(b.cam.b - start_pitch) * 0.35 + target.distance_to(focus) * 0.006
@@ -1049,7 +1091,7 @@ static func _aim_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, rad
 	return best
 
 
-func _require_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, radius: float) -> Rect2:
+func _require_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, radius: Variant) -> Rect2:
 	var footprint := _aim_preview_hero(b, cam_r, focus, dir, radius)
 	if not footprint.has_area():
 		printerr("r512_lookdev: no HUD/board/planet clear hero framing at camera ", cam_r, " for ", dir)
@@ -1059,7 +1101,7 @@ func _require_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, radius
 
 func _part_battle_1080() -> void:
 	# Full in-battle cohesion at 1920x1080: legacy control, three Sun stages,
-	# size ladder, ship transit, hull reflections, and isolated radiance proof.
+	# ship transit, hull reflections, and isolated radiance proof.
 	var b = await _spawn_battle(2662, {"rock": "stone", "planet": 4}, "deathless",
 		["d_harvester", "d_jackal", "d_scythe"], "storm", quality, true)
 	if b == null:
@@ -1077,7 +1119,7 @@ func _part_battle_1080() -> void:
 	var sun_dir: Vector3 = dome["hs_world"]
 
 	# 1. Before baseline (preview off, ordinary RGBA8 sky bake) at Cam 170
-	if not _require_preview_hero(b, 170.0, ship_focus, sun_dir, SKY.SUN_HERO_RADIUS_DEG).has_area():
+	if not _require_preview_hero(b, 170.0, ship_focus, sun_dir, HS.RUN16_MAX_SUPPORT_DEG).has_area():
 		return
 	_save_shot(await _capture_img(24), "battle_before_c170.png", true)
 
@@ -1087,7 +1129,7 @@ func _part_battle_1080() -> void:
 	# 2. Keep the Sun's seeded direction across both radii. P1 and the bank remain elsewhere.
 	for shot in [[170.0, ship_focus], [26.0, flagship.position if flagship != null else ship_focus]]:
 		var radius: float = shot[0]
-		if not _require_preview_hero(b, radius, shot[1], sun_dir, SKY.SUN_HERO_RADIUS_DEG).has_area():
+		if not _require_preview_hero(b, radius, shot[1], sun_dir, HS.sky_disc_extent(3, dome["hs_size_scale"])).has_area():
 			return
 		for st in [1, 2, 3]:
 			var cfg := {"stage": st, "companion": "P1", "galaxy_res": 2048, "star_style": "STB",
@@ -1095,27 +1137,6 @@ func _part_battle_1080() -> void:
 				"animate_disc": false, "viewport_height": float(res.y)}
 			b.world.apply_sky_preview(cfg)
 			_save_shot(await _capture_img(20), "battle_hs%d_c%d.png" % [st, int(radius)], true)
-
-	# HS1 is the distant stage Ryan called too small. Frame for the largest
-	# option, then keep every camera pose, clock and grade fixed across all three columns.
-	_set_fx_clock_frozen(b, true)
-	for radius: float in [26.0, 60.0, 170.0]:
-		var size_focus: Vector3 = flagship.position if radius < 170.0 and flagship != null else ship_focus
-		if not _require_preview_hero(b, radius, size_focus, sun_dir, rad_to_deg(HS.sky_support_radius(1)) * 2.0).has_area():
-			return
-		var size_pose: Dictionary = b.cam.applied_pose()
-		for entry in [["100", 1.0], ["160", 1.6], ["200", 2.0]]:
-			b.world.apply_sky_preview({"stage": 1, "companion": "P1", "star_style": "STB",
-				"quality": quality, "gas_detail": true, "animate_disc": false, "hs_size_scale": entry[1],
-				"viewport_height": float(res.y)})
-			var size_img := await _capture_img(20)
-			if b.cam.applied_pose() != size_pose:
-				printerr("r512_lookdev: Sun size A/B camera drift")
-				_capture_failed = true
-				return
-			_save_shot(size_img, "hs1_size_%s_c%d.png" % [entry[0], int(radius)], true)
-			if _capture_failed:
-				return
 
 	# 3/4. Matched hull studies. Remove terrain fog and the planet/moon meshes, keep the sky
 	# and the battle's real lighting. Freeze the hull and keep one camera throughout each pair.
@@ -1238,10 +1259,10 @@ func _part_spread_1080(context := false) -> void:
 				"pose": _pose_receipt(pose)}, "size": [img.get_width(), img.get_height()]}
 		var outline := _board_outline(b.board)
 		var near_focus := close_focus if found_flagship else focus
-		var views := [["hs", 170.0, focus, SKY.SUN_HERO_RADIUS_DEG],
+		var views := [["hs", 170.0, focus, dome["hs_extent"]],
 			["gal", 26.0, near_focus, SKY.GALAXY_HERO_RADIUS_DEG], ["bank", 170.0, focus, SKY.NEBULA_HERO_RADIUS_DEG]]
 		if context:
-			views.append_array([["hs", 26.0, near_focus, SKY.SUN_HERO_RADIUS_DEG],
+			views.append_array([["hs", 26.0, near_focus, dome["hs_extent"]],
 				["gal", 170.0, focus, SKY.GALAXY_HERO_RADIUS_DEG]])
 		for view in views:
 			var hero: String = view[0]
@@ -1281,6 +1302,47 @@ func _part_spread_1080(context := false) -> void:
 	_write_json("spread_1080.json", {"layouts": layouts})
 	if context:
 		_write_json("context_1080.json", {"layouts": full_frames})
+		await _capture_seeded_sizes()
+
+
+func _capture_seeded_sizes() -> void:
+	var shots := []
+	for pick: Array in SEEDED_SIZE_SHOTS:
+		var seed: int = pick[0]
+		var radius: float = pick[1]
+		var b = await _spawn_battle(seed, {"rock": "stone", "planet": 4}, "deathless",
+			["d_harvester", "d_jackal", "d_scythe"], "storm", quality)
+		if b == null:
+			_capture_failed = true
+			return
+		var dome: Dictionary = b.world._sky_landmarks
+		var live: ShaderMaterial = b.env.sky.sky_material
+		var dir: Vector3 = dome["hs_world"]
+		var extent: Vector2 = dome["hs_extent"]
+		if not b.world.has_player_sky() or not is_equal_approx(
+				float(live.get_shader_parameter("hs_ang")), HS.sky_half_width(2, dome["hs_size_scale"])):
+			printerr("r512_lookdev: seeded size shot must use the ordinary HS2 sky")
+			_capture_failed = true
+			return
+		if not _require_preview_hero(b, radius, b.cam.home, dir, extent).has_area():
+			return
+		var pose: Dictionary = b.cam.applied_pose()
+		var img := await _capture_img(18)
+		var rect := _hero_footprint(b.cam, dir, extent)
+		if pose != b.cam.applied_pose() or not _player_pose(b.cam, pose) \
+				or not _battle_hud_clear(b, rect) or not _board_clear(b.cam, rect, _board_outline(b.board)):
+			printerr("r512_lookdev: seeded size shot lost its clear battle pose: ", seed)
+			_capture_failed = true
+			return
+		var name := "seeded_sun_%d_c%d.png" % [seed, int(radius)]
+		_save_shot(img, name, true)
+		if _capture_failed:
+			return
+		shots.append({"seed": seed, "size_scale": dome["hs_size_scale"], "stage": 2,
+			"camera": int(radius), "pose": _pose_receipt(pose), "searched": true, "hud_clear": true, "file": name})
+		b.queue_free()
+		await _frames(4)
+	_write_json("seeded_sun_1080.json", {"shots": shots})
 
 
 func _part_banding() -> void:
@@ -1486,8 +1548,9 @@ func _p95(vals: Array) -> float:
 
 
 func _measure_case(b, label: String, cam_r: float, focus: Vector3, hero_dir: Vector3, animate: bool,
-		hero_radius := SKY.SUN_HERO_RADIUS_DEG) -> Dictionary:
-	if not _require_preview_hero(b, cam_r, focus, hero_dir, hero_radius).has_area():
+		hero_radius: Variant = null) -> Dictionary:
+	var footprint: Variant = b.world._sky_landmarks["hs_extent"] if hero_radius == null else hero_radius
+	if not _require_preview_hero(b, cam_r, focus, hero_dir, footprint).has_area():
 		return {}
 	_set_fx_clock_frozen(b, true)
 	var vrid := root.get_viewport_rid()

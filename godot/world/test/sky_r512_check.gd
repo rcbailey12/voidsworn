@@ -445,6 +445,8 @@ func _check_shaders_and_assets() -> void:
 					pod_ring_hit = true
 	_check(pod_shader_hits >= 3 and pod_ring_hit,
 		"world.build_hollow_sun_backdrop() binds shared Hollow Sun library across podium disc, haze, and lens (%d mats)" % pod_shader_hits)
+	_check(is_equal_approx(w_pod.well_radius(), 30.0),
+		"dead_star builds a 2x shadow and passes its larger radius to the lens")
 	w_pod.queue_free()
 
 	# Verify seeded Campaign Map Sector 3 Hollow Sun fixture builds cleanly with shared Hollow Sun shaders.
@@ -476,6 +478,9 @@ func _check_shaders_and_assets() -> void:
 					map_shader_hits += 1
 				if _uses_shared(scode, ["float ring = hs_photon_ring_profile("]):
 					map_ring_hit = true
+	var map_core: SphereMesh = (map_hs_root.get_child(0) as MeshInstance3D).mesh if map_hs_root != null else null
+	_check(map_core != null and is_equal_approx(map_core.radius, 2.0 * 5.0 * float(msys.approach["sun_scale"])),
+		"campaign map's built shadow is twice its Run 16 radius")
 	_check(map_hs_root != null and map_shader_hits >= 3 and map_ring_hit,
 		"seeded Map Sector 3 hollow_sun() builds cleanly with shared Hollow Sun library (%d mats)" % map_shader_hits)
 	map_root.queue_free()
@@ -566,7 +571,7 @@ func _check_world_preview() -> void:
 		and is_zero_approx(_pf(mat, "star_floor", 0.15))
 		and is_zero_approx(env.volumetric_fog_sky_affect)
 		and not w._sky_hdr_enabled(),
-		"ordinary world draws the unchanged-size HS1 and P1 with ST-B, without capture or HDR bake flags")
+		"ordinary world draws the 2x HS1 and P1 with ST-B, without capture or HDR bake flags")
 	_check(not bool(mat.get_shader_parameter("hs_fine_march")) and _pf(mat, "hs_lensing") == 1.0,
 		"ordinary world enables background lensing and never selects the diagnostic march")
 	_check(WORLD.sky_stage(3.0) == 3 and WORLD.sky_stage("2") == 1 and WORLD.sky_stage(2.75) == 1,
@@ -719,12 +724,12 @@ func _check_seeded_dome() -> void:
 	var projected_clear := true
 	var embedded := true
 	var previous := Vector3.ZERO
-	var diagonal := 2.0 * atan(tan(deg_to_rad(45.0) * 0.5) * Vector2(16.0 / 9.0, 1.0).length())
-	var shadow_sizes := [SKY.SUN_HERO_RADIUS_DEG, SKY.GALAXY_HERO_RADIUS_DEG, SKY.NEBULA_HERO_RADIUS_DEG]
+	var diagonal := SKY.BATTLE_VIEW_DIAGONAL
+	var shadow_sizes := [SKY.GALAXY_HERO_RADIUS_DEG, SKY.NEBULA_HERO_RADIUS_DEG]
 	var camera := Camera3D.new()
 	camera.fov = 45.0
 	root.add_child(camera)
-	var hs_radius := HS.sky_support_radius(3)
+	var hs_radius := HS.sky_support_radius(3, HS.MAX_SIZE_SCALE)
 	for sd in range(2500, 2800):
 		var setting := SKY.setting({"rock": "stone", "planet": sd % 8}, "deathless", "storm", false, sd)
 		var turn := Basis(Vector3.UP, setting["yaw"])
@@ -739,7 +744,7 @@ func _check_seeded_dome() -> void:
 		for i in [1, 2]:
 			var sep := SKY.hero_separation(dirs[0], dirs[i])
 			smallest = minf(sep, smallest)
-			within_bands = within_bands and sep > diagonal + deg_to_rad(shadow_sizes[0] + shadow_sizes[i])
+			within_bands = within_bands and sep > diagonal + asin(HS.sky_disc_extent(3, p["hs_size_scale"]).x) + deg_to_rad(shadow_sizes[i - 1])
 		var bank_offset := dirs[1].angle_to(dirs[2])
 		embedded = embedded and bank_offset > deg_to_rad(5.0) and bank_offset < deg_to_rad(SKY.NEBULA_HERO_RADIUS_DEG)
 		embedded = embedded and float(p["gal_support"]) <= deg_to_rad(SKY.GALAXY_HERO_RADIUS_DEG)
@@ -774,7 +779,11 @@ func _layout_board(view: Dictionary) -> Node3D:
 func _check_capture_seed_poses(api, fixture: LayoutBattle) -> void:
 	# The capture scores all candidates, reapplies its winner, then waits before taking the receipt.
 	# The 300-seed sweep returns the first clear candidate and cannot exercise that reapply.
-	for seed: int in SHOTS.SPREAD_SEEDS:
+	var seeds: Array = SHOTS.SPREAD_SEEDS.duplicate()
+	for pick: Array in SHOTS.SEEDED_SIZE_SHOTS:
+		if pick[0] not in seeds:
+			seeds.append(pick[0])
+	for seed: int in seeds:
 		api.new_battle_scenario(SHOTS._preview_scenario(seed, "deathless",
 			["d_harvester", "d_jackal", "d_scythe"], "storm"), seed)
 		var view: Dictionary = api.view()
@@ -803,13 +812,13 @@ func _check_capture_seed_poses(api, fixture: LayoutBattle) -> void:
 		fixture.world = {"_planet_pos": planet_dir * WORLD.DIST, "_planet_R": WORLD.DIST * sin(planet_ang)}
 		var dome := SKY.place_landmarks(seed, setting, yaw, planet_dir, planet_ang)
 		var sun: Vector3 = dome["hs_world"]
-		for hero in [["Hollow Sun", "hs_world", SKY.SUN_HERO_RADIUS_DEG, 170.0],
-				["Hollow Sun", "hs_world", SKY.SUN_HERO_RADIUS_DEG, 26.0],
+		for hero in [["Hollow Sun", "hs_world", HS.sky_disc_extent(3, dome["hs_size_scale"]), 170.0],
+				["Hollow Sun", "hs_world", HS.sky_disc_extent(3, dome["hs_size_scale"]), 26.0],
 				["P1", "gal_world", SKY.GALAXY_HERO_RADIUS_DEG, 170.0],
 				["P1", "gal_world", SKY.GALAXY_HERO_RADIUS_DEG, 26.0],
 				["gas bank", "bank_world", SKY.NEBULA_HERO_RADIUS_DEG, 170.0]]:
 			var dir: Vector3 = dome[hero[1]]
-			var hero_radius: float = hero[2]
+			var hero_radius: Variant = hero[2]
 			var radius: float = hero[3]
 			var footprint := SHOTS._aim_preview_hero(fixture, radius, close_focus if radius == 26.0 and found_flagship else focus,
 				dir, hero_radius, false, outline)
@@ -823,18 +832,23 @@ func _check_capture_seed_poses(api, fixture: LayoutBattle) -> void:
 				and receipt["zoom"] == radius and SHOTS._battle_hud_clear(fixture, current)
 				and (hero[0] == "gas bank" or SHOTS._board_clear(fixture.cam, current, outline)),
 				"capture seed %d Cam %d has a legal, HUD-clear %s pose after settling: %s" % [seed, int(radius), hero[0], receipt])
+		for pick: Array in SHOTS.SEEDED_SIZE_SHOTS:
+			if seed != pick[0]:
+				continue
+			var radius: float = pick[1]
+			var size_extent := HS.sky_disc_extent(2, dome["hs_size_scale"])
+			var size_frame := SHOTS._aim_preview_hero(fixture, radius, fixture.cam.home,
+				sun, size_extent, false, outline)
+			_check(SHOTS._battle_hud_clear(fixture, size_frame)
+				and SHOTS._board_clear(fixture.cam, size_frame, outline)
+				and SHOTS._player_pose(fixture.cam, fixture.cam.applied_pose()),
+				"seed %d, %.2fx HS2, fits at Cam %d" % [seed, dome["hs_size_scale"], int(radius)])
 		if seed == SHOTS.SPREAD_SEEDS[0]:
-			var size_radius := rad_to_deg(HS.sky_support_radius(1)) * 2.0
-			for radius: float in [26.0, 60.0, 170.0]:
-				var size_frame := SHOTS._aim_preview_hero(fixture, radius, focus if radius == 170.0 else close_focus,
-					sun, size_radius, false, outline)
-				_check(size_frame.has_area() and SHOTS._player_pose(fixture.cam, fixture.cam.applied_pose()),
-					"HS1 size ladder fits the 2x lens and glow at Cam %d" % int(radius))
 			# With no moving ship plates the seed walk can pick a lower pitch than the live shot.
 			# Raise the same ray just enough that only the max-pitch candidate fits the viewport.
 			var bearing := rad_to_deg(atan2(sun.x, -sun.z))
 			var rim_sun := SKY._dir_from_az_el(bearing, -0.85)
-			var frame := SHOTS._aim_preview_hero(fixture, 26.0, close_focus, rim_sun, SKY.SUN_HERO_RADIUS_DEG, false, outline)
+			var frame := SHOTS._aim_preview_hero(fixture, 26.0, close_focus, rim_sun, HS.RUN16_MAX_SUPPORT_DEG, false, outline)
 			var boundary: Dictionary = fixture.cam.applied_pose()
 			_check(frame.has_area() and boundary["b"] == CAMERA_RIG.MAX_ORBIT_PITCH
 				and SHOTS._player_pose(fixture.cam, boundary),
@@ -889,7 +903,7 @@ func _check_seeded_hud() -> void:
 			var dome := SKY.place_landmarks(sd, setting, setting["yaw"], planet, 0.14)
 			for radius: float in [170.0, 26.0]:
 				var focus := Vector3(0.0, 3.0, 34.0) if radius == 26.0 else Vector3(0.0, 3.0, 0.0)
-				for hero in [["hs_world", SKY.SUN_HERO_RADIUS_DEG], ["gal_world", SKY.GALAXY_HERO_RADIUS_DEG]]:
+				for hero in [["hs_world", HS.sky_disc_extent(3, dome["hs_size_scale"])], ["gal_world", SKY.GALAXY_HERO_RADIUS_DEG]]:
 					var ray: Vector3 = dome[hero[0]]
 					var frame := SHOTS._aim_preview_hero(fixture, radius, focus, ray, hero[1], true, outline)
 					var pose: Dictionary = fixture.cam.applied_pose()
@@ -904,8 +918,8 @@ func _check_seeded_hud() -> void:
 			await process_frame
 			await _check_capture_seed_poses(api, fixture)
 		vp.free()
-	_check(tested == 2400 and deg_to_rad(SKY.SUN_HERO_RADIUS_DEG) >= HS.sky_support_radius(3),
-		"Sun including full glow and P1 clear the HUD and board at both radii (%d/2400 player-reachable poses)%s" % [tested, first_failure])
+	_check(tested == 2400,
+		"Visible Sun silhouette and P1 clear the HUD and board at both radii (%d/2400 player-reachable poses)%s" % [tested, first_failure])
 
 
 func _check_lens_profile() -> void:
@@ -1065,6 +1079,50 @@ func _check_veil_periodicity() -> void:
 		"run 9 veil trips the lattice gate (axis %.3f, rotated %.3f)" % [before.x, before.y])
 
 
+func _check_sun_sizes() -> void:
+	var doubled := true
+	for stage in [1, 2, 3]:
+		doubled = doubled and is_equal_approx(HS.sky_half_width(stage), 2.0 * HS.sky_half_width(stage, 1.0))
+		doubled = doubled and is_equal_approx(HS.sky_support_radius(stage), 2.0 * HS.sky_support_radius(stage, 1.0))
+	_check(doubled, "default Sun and lens are twice the Run 16 angular sizes in every stage")
+	var scales: Array[float] = []
+	var extra_large := 0
+	var at_default := 0
+	for sd in range(2500, 2800):
+		var scale := SKY.sun_size_scale(sd)
+		scales.append(scale)
+		if scale == 2.0:
+			at_default += 1
+		if scale > 2.8:
+			extra_large += 1
+	var size_picks: Array[float] = []
+	for pick: Array in SHOTS.SEEDED_SIZE_SHOTS:
+		size_picks.append(SKY.sun_size_scale(pick[0]))
+	_check(scales.min() == 2.0 and scales.max() == 3.0 and at_default > 150 and extra_large < 45
+		and size_picks[0] == 2.0 and size_picks[1] > 2.3 and size_picks[1] < 2.7 and size_picks[2] == 3.0,
+		"300 seeded Suns stay in 2x to 3x, rare at the top (%d above 2.8x), with real baseline/mid/max capture seeds" % extra_large)
+
+
+func _check_run16_sky_gate() -> void:
+	# Headless cannot read a viewport. Exercise the exact capture crop/pixel gate
+	# with both pass and fail images, then the PC capture measures real sky pixels.
+	var sparse := Image.create(520, 420, false, Image.FORMAT_RGB8)
+	sparse.fill(Color.BLACK)
+	for i in 7:
+		sparse.set_pixel(20 + 30 * i, 100, Color.WHITE)
+	var band := Image.create(520, 420, false, Image.FORMAT_RGB8)
+	band.fill(Color(0.10, 0.10, 0.10))
+	var before := SHOTS._sky_crop_metrics(sparse)
+	var bright := SHOTS._sky_crop_metrics(band)
+	sparse.set_pixel(20, 100, Color.BLACK)
+	band.fill(Color(0.08, 0.08, 0.08))
+	_check(before["pinpoints"] == 7 and SHOTS._meets_run16_sky(before, bright)
+		and not SHOTS._meets_run16_sky(SHOTS._sky_crop_metrics(sparse), bright)
+		and not SHOTS._meets_run16_sky(before, SHOTS._sky_crop_metrics(band))
+		and not SHOTS._meets_run16_sky(SHOTS._sky_crop_metrics(Image.create(520, 469, false, Image.FORMAT_RGB8)), bright),
+		"fixed empty-sky crop requires at least Run 16's 7 stars, rejects stamped frames and rejects low band brightness")
+
+
 func _check_capture_negatives() -> void:
 	var im := Image.create(32, 16, false, Image.FORMAT_RGB8)
 	im.fill(Color(0.09, 0.09, 0.09))
@@ -1191,6 +1249,8 @@ func _run() -> void:
 		quit(0 if accepted else 1)
 		return
 	_check_capture_negatives()
+	_check_sun_sizes()
+	_check_run16_sky_gate()
 	_check_capture_pitch()
 	_check_seeded_dome()
 	await _check_seeded_hud()

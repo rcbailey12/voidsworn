@@ -559,6 +559,23 @@ def _make_view_fixture(is_after: bool, baked_lum=0.00781, gas_lum=0.28948, halo_
 
 
 def run_self_test() -> None:
+    seeded = {"shots": [
+        {"seed": seed, "size_scale": size, "camera": camera, "stage": 2, "hud_clear": True,
+         "searched": True, "pose": {"yaw": 0.8, "pitch": 1.2, "zoom": camera, "target": [7, 0, 12]},
+         "file": f"seeded_sun_{seed}_c{camera}.png"}
+        for seed, size, camera in ((2662, 2.0, 26), (2664, 2.43, 60), (2660, 3.0, 170))
+    ]}
+    assert [label.rsplit("HS2 ", 1)[1] for label, _ in seeded_sun_tiles(seeded)[0]] == [
+        "2.00x Run 16", "2.43x Run 16", "3.00x Run 16"]
+    for field, bad_value in (("size_scale", 2.99), ("seed", 2662), ("hud_clear", False), ("pose", {})):
+        broken = json.loads(json.dumps(seeded))
+        broken["shots"][-1][field] = bad_value
+        try:
+            seeded_sun_tiles(broken)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Sheet A2 accepted a broken {field} receipt")
     fixture = {"layouts": [
         {"seed": seed, "views": {
             tag: {"file": f"spread_{seed}_{tag}_c{camera}.png", "camera": camera, "hud_clear": True,
@@ -804,7 +821,7 @@ def run_self_test() -> None:
         missed_late_event["late_dirty_negative"]["cubemap_refreshes"] = 0
         assert not check_radiance_probe(missed_late_event)["passes_radiance_proof"]
 
-    print("PASS: build_sky_2662_sheets self-test (spread, native context, HUD and board, GPU ceilings, banding, luma, shadow and late-dirty)")
+    print("PASS: build_sky_2662_sheets self-test (seeded Sun, spread, native context, HUD and board, GPU ceilings, banding, luma, shadow and late-dirty)")
 
 
 def capture_grid(pictures, verify, raw_dir, review_dir, candidate, filename, title, rows, tile_size):
@@ -852,6 +869,28 @@ def player_default_tiles(receipt: dict):
     return [tiles]
 
 
+def seeded_sun_tiles(receipt: dict):
+    shots = receipt.get("shots")
+    if not isinstance(shots, list) or len(shots) != 3:
+        raise ValueError("Sheet A2 needs three seeded battle frames")
+    tiles, seeds, sizes = [], set(), []
+    for frame, camera in zip(shots, (26, 60, 170)):
+        frame = _as_dict(frame)
+        seed, size = frame.get("seed"), frame.get("size_scale")
+        name = f"seeded_sun_{seed}_c{camera}.png"
+        if (type(seed) is not int or seed in seeds or type(size) not in (int, float)
+                or not 2.0 <= size <= 3.0 or frame.get("camera") != camera
+                or frame.get("stage") != 2 or frame.get("hud_clear") is not True or frame.get("file") != name):
+            raise ValueError(f"Sheet A2 has an invalid seeded Sun receipt for Cam {camera}")
+        context_pose(frame, camera, True, name)
+        seeds.add(seed)
+        sizes.append(size)
+        tiles.append((f"Cam {camera} | Seed {seed} | HS2 {size:.2f}x Run 16", name))
+    if not (sizes[0] == 2.0 and 2.0 < sizes[1] < 3.0 and sizes[2] == 3.0):
+        raise ValueError("Sheet A2 needs the default, a medium and the largest seeded Sun")
+    return [tiles]
+
+
 def main() -> None:
     if "--self-test" in sys.argv:
         run_self_test()
@@ -896,11 +935,16 @@ def main() -> None:
     outputs = []
 
     if a.run >= 16:
-        size_tiles = [[(f"Cam {camera} | {scale}", f"hs1_size_{tag}_c{camera}.png")
-                       for tag, scale in (("100", "1.0x (default)"), ("160", "1.6x"), ("200", "2.0x"))]
-                      for camera in (26, 60, 170)]
-        outputs.append(capture_grid(pictures, verify, a.raw_dir, a.review_dir, candidate, "sheet_A2_sun_size.jpg",
-                       f"{run_label} | Sheet A2: HS1 apparent size at matched poses", size_tiles, (330, 185)))
+        if a.run >= 19:
+            size_tiles = seeded_sun_tiles(read_receipt(a.raw_dir / "seeded_sun_1080.json"))
+            outputs.append(capture_grid(pictures, verify, a.raw_dir, a.review_dir, candidate, "sheet_A2_sun_size.jpg",
+                           f"{run_label} | Sheet A2: HS2 size across seeded battles", size_tiles, (640, 360)))
+        else:
+            size_tiles = [[(f"Cam {camera} | {scale}", f"hs1_size_{tag}_c{camera}.png")
+                           for tag, scale in (("100", "1.0x (default)"), ("160", "1.6x"), ("200", "2.0x"))]
+                          for camera in (26, 60, 170)]
+            outputs.append(capture_grid(pictures, verify, a.raw_dir, a.review_dir, candidate, "sheet_A2_sun_size.jpg",
+                           f"{run_label} | Sheet A2: HS1 apparent size at matched poses", size_tiles, (330, 185)))
         comparisons = [[("Background lens OFF", "hs3_lens_off_4k.png"), ("Background lens ON", "hs3_lens_on_4k.png")],
                        [("28 steps (player)", "hs3_crop_4k.png"), ("36 steps (diagnostic)", "hs3_steps36_crop_4k.png")]]
         outputs.append(capture_grid(pictures, verify, a.raw_dir, a.review_dir, candidate, "sheet_A3_ray_and_lens.jpg",
@@ -928,6 +972,11 @@ def main() -> None:
         im, recs = open_clean(pictures, a.raw_dir / fname)
         src_a.extend(recs)
         if fname == "hs3_crop_4k.png":
+            if a.run >= 19:
+                crop_scale = meta4k.get("hs_crop_scale")
+                if (type(crop_scale) not in (int, float) or not 2.0 <= crop_scale <= 3.0
+                        or im.size != (math.floor(420 * crop_scale + 0.5),) * 2):
+                    raise ValueError("HS3 brightness crop must match the original field in Sun radii")
             hs3_patch = shadow_patch_rgb(im)
             hs3_luma = hs3_mean_linear_luma(im)
         tile = (contain_tile(im, tw, th) if fname.startswith("p1_") else
@@ -1188,6 +1237,10 @@ def main() -> None:
         summary_lines.append(f"- Extra 4K preview timing in the separate P1 veil and nebula bank views (same 12.5 ms ceiling): `{spread_timings}`.")
         summary_lines.append(f"- HS3 matched 4K crop mean linear luminance `{hs3_luma:.6f}`, run 7 ceiling `{RUN7_HS3_MEAN_LINEAR_LUMA:.6f}`.")
         summary_lines.append("- Sheet G: all nine views HUD-clear, with hero bearings over 101 degrees apart in each of three neighbouring seeds.")
+    if a.run >= 19:
+        sparse, band = (meta4k["stb_sparse_crop"], meta4k["stb_band_crop"])
+        summary_lines.append(f"- Fixed 4K sky crops (Run 16 floor): `{sparse['pinpoints']}` sparse stars and "
+                             f"`{band['mean_luma'] * 255:.3f}` mean band luma in 8-bit display levels.")
     if full_frames:
         summary_lines.extend(["", "## Sheet H | Full battle frames", "",
                               f"All {len(full_frames)} battle frames use native 1920x1080 pixels with the HUD on. "

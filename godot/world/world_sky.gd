@@ -625,6 +625,7 @@ void sky() {
 	if (hs_enabled > 0.5 && dot(d, hs_dir) > hs_cos_cone) {
 		vec2 hq = vec2(dot(d, hs_right), dot(d, hs_up));
 		float h_radius = length(hq) / hs_cone_extent();
+		float disc_r = length(hq / max(hs_disc_extent, vec2(1e-5)));
 		float theta_shadow = hs_ang / max(hs_r_out, 1.0);
 		float disc_t = AT_CUBEMAP_PASS ? 0.0 : (hs_spin_offset + scene_t * hs_spin_speed);
 		hs_shadow_r = length(hq) / max(theta_shadow, 1e-5);
@@ -633,10 +634,15 @@ void sky() {
 			d_sample = hs_background_ray(d, h_radius, hs_shadow_r);
 			hs_warp = true;
 		}
-		if (AT_CUBEMAP_PASS || hs_quality <= 0) {
-			hs_eval_analytic(hq, theta_shadow, spx, disc_t, AT_CUBEMAP_PASS, hs_col, hs_bg_trans);
-		} else if (h_radius < HS_OUTER_FADE_END) {
-			hs_eval_geodesic(hq, theta_shadow, spx, disc_t, hs_col, hs_bg_trans);
+		if (disc_r < 1.0) {
+			if (AT_CUBEMAP_PASS || hs_quality <= 0) {
+				hs_eval_analytic(hq, theta_shadow, spx, disc_t, AT_CUBEMAP_PASS, hs_col, hs_bg_trans);
+			} else if (h_radius < HS_OUTER_FADE_END) {
+				hs_eval_geodesic(hq, theta_shadow, spx, disc_t, hs_col, hs_bg_trans);
+			}
+			float disc_edge = 1.0 - smoothstep(0.88, 1.0, disc_r);
+			hs_col *= disc_edge;
+			hs_bg_trans = mix(1.0, hs_bg_trans, disc_edge);
 		}
 		if (!AT_CUBEMAP_PASS) {
 			// Scatter around the disc. Its coverage preserves the shadow and dust lanes.
@@ -708,6 +714,9 @@ void sky() {
 		vec4 t = texture(neb_tex, uv);
 		vec3 g = pow(max(t.rgb, vec3(0.0)), vec3(2.2)) * neb_gain * mood_gain;
 #ifdef SKY_LOOKDEV
+		if (star_style >= 0.5 && !AT_CUBEMAP_PASS) {
+			g *= 1.16; // Raise the far sky alone, before dust and Sun compositing.
+		}
 		// Light falls on gas that is already there, not on a circular overlay in empty sky.
 		float gas_lum = dot(g, vec3(0.299, 0.587, 0.114));
 		g += hs_light * min(gas_lum, 0.09) * vec3(1.10, 0.43, 0.12);
@@ -773,6 +782,10 @@ void sky() {
 			st = star_layer(d_sample, 48.0, 0.965, 1.0, bd * 0.010)
 				+ star_layer(d_sample, 96.0, 0.988, 0.65, bd * 0.006);
 			st *= 1.0 + 0.38 * bd;
+			// The isolated ST-B field already meets its budget. Lift faint peaks in
+			// the composite so subpixel stars survive the gas and sheet downsampling.
+			// Transmittance still goes to zero in opaque dust.
+			st *= 1.0 + 0.48 * has_neb;
 		} else
 #endif
 		{
@@ -888,7 +901,7 @@ static func galaxies(s: Dictionary) -> Array:
 const SKY_SALT := 5122662
 const MIN_HERO_SEPARATION := PI * 0.5
 const SPREAD_SEPARATION_DEG := 101.0
-const SUN_HERO_RADIUS_DEG := HS.SKY_MAX_SUPPORT_DEG
+const BATTLE_VIEW_DIAGONAL := 2.0 * atan(tan(deg_to_rad(22.5)) * sqrt(1.0 + (16.0 / 9.0) ** 2))
 const GALAXY_WIDTH_MIN_DEG := 15.6
 const GALAXY_WIDTH_MAX_DEG := 17.6
 const GALAXY_HERO_RADIUS_DEG := 10.0
@@ -922,6 +935,16 @@ static func hero_separation(sun: Vector3, galaxy: Vector3) -> float:
 	if sun_bearing.length_squared() < 1e-8 or gal_bearing.length_squared() < 1e-8:
 		return arc # Polar diagnostic poses do not have a horizontal bearing.
 	return minf(arc, absf(sun_bearing.angle_to(gal_bearing)))
+
+
+static func sun_size_scale(battle_seed: int) -> float:
+	# Independent draw so adding a size never moves an existing Sun or galaxy.
+	var roll := float(hash("%d|r512-sun-size" % battle_seed) % 1000) / 1000.0
+	if roll < 0.55:
+		return HS.DEFAULT_SIZE_SCALE
+	if roll >= 0.98:
+		return HS.MAX_SIZE_SCALE
+	return lerpf(HS.DEFAULT_SIZE_SCALE, HS.MAX_SIZE_SCALE, pow(inverse_lerp(0.55, 0.98, roll), 2.0))
 
 
 static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
@@ -977,11 +1000,26 @@ static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
 		clampf(gal_elevation + bank_elevation * 0.36, -86.0, 86.0))
 	if not planet_dir.is_zero_approx() and bank_world.angle_to(planet_dir) < planet_ang + deg_to_rad(NEBULA_HERO_RADIUS_DEG):
 		bank_world = _dir_from_az_el(gal_bearing - side * 8.0, clampf(gal_elevation + 7.0, -86.0, 86.0))
+	var hs_size := sun_size_scale(battle_seed)
+	if forced_sun.is_zero_approx() and forced_gal.is_zero_approx():
+		# Keep the old bearing when it fits. An enlarged silhouette gets extra
+		# separation from both the spiral and the bank without moving either.
+		var width := asin(HS.sky_disc_extent(3, hs_size).x)
+		var sun_az := rad_to_deg(atan2(hs_world.x, -hs_world.z))
+		var sun_el := rad_to_deg(asin(hs_world.y))
+		var centre := (gal_world + bank_world).normalized()
+		var opposite := atan2(-centre.x, centre.z)
+		for _step in range(24):
+			if hero_separation(hs_world, gal_world) > BATTLE_VIEW_DIAGONAL + width + deg_to_rad(GALAXY_HERO_RADIUS_DEG) \
+					and hero_separation(hs_world, bank_world) > BATTLE_VIEW_DIAGONAL + width + deg_to_rad(NEBULA_HERO_RADIUS_DEG):
+				break
+			sun_az = rad_to_deg(rotate_toward(deg_to_rad(sun_az), opposite, deg_to_rad(2.0)))
+			hs_world = _dir_from_az_el(sun_az, sun_el)
 	hs_world = LOOK.sun_direction(hs_world)
 	var hs_sky := (turn_inv * hs_world).normalized()
 	var gal_sky := (turn_inv * gal_world).normalized()
 	# Slight 11-degree roll on Hollow Sun (matches campaign map and podium silhouette); seeded roll & width on P1
-	var hs_basis := _tangent_basis(hs_sky, deg_to_rad(float(preview.get("hs_roll_deg", -11.0))))
+	var hs_basis := _tangent_basis(hs_sky, deg_to_rad(float(preview.get("hs_roll_deg", HS.SKY_ROLL_DEG))))
 	var gal_roll := deg_to_rad(rng.randf_range(-55.0, 55.0))
 	if not forced_gal.is_zero_approx():
 		gal_roll = deg_to_rad(float(preview.get("gal_roll_deg", -8.0)))
@@ -995,6 +1033,7 @@ static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
 		"hs_dir": hs_sky,
 		"hs_right": hs_basis[0],
 		"hs_up": hs_basis[1],
+		"hs_size_scale": hs_size,
 		"gal_world": gal_world,
 		"gal_dir": gal_sky,
 		"gal_right": gal_basis[0],
