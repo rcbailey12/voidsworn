@@ -28,6 +28,9 @@ func _run() -> void:
 		"the shared finish no longer projects deck, frame or conduit tiles")
 	_check(SH.INTERIOR.contains("if (open_f > 0.0 && wound_v2 == 3) {")
 		and not SH.INTERIOR.contains("vec4 pat("), "only Chorus flesh gets the existing projected fibre")
+	_check(SH.INTERIOR.contains("texture(base_orm, UV, trim_mip)")
+		and SH.INTERIOR.contains("texture(base_normal, UV, trim_mip)"),
+		"the exposed room samples its original AO, roughness and normal maps")
 	var debris := ShaderMaterial.new()
 	debris.shader = HULL.shared_shader(SH.hit_fragment_code(1), "interior proof fragments")
 	FRAGMENTS.bind_interiors(debris)
@@ -37,8 +40,80 @@ func _run() -> void:
 				"Chorus bone stays dark ochre")
 			continue
 		_measure_break(faction, debris)
+	_authored_bay()
+	_legacy_glass_clearance()
 	print("DEATH_INTERIORS failures=", failures)
 	quit(1 if failures else 0)
+
+
+func _authored_bay() -> void:
+	# A bay cut open in front of an authored rack, behind the old depth limit. Don't
+	# let the generated wall or second rack hide it. Keep the closure behind it.
+	var skin := []
+	skin.resize(Mesh.ARRAY_MAX)
+	skin[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(0, -2, -3), Vector3(0, 2, -3), Vector3(0, 2, 3), Vector3(0, -2, 3),
+		Vector3(5, -2, -3), Vector3(5, 2, -3), Vector3(5, 2, 3), Vector3(5, -2, 3)])
+	skin[Mesh.ARRAY_INDEX] = PackedInt32Array([4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+		1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7])
+	var rack := BoxMesh.new()
+	rack.size = Vector3(0.24, 2.25, 3.8)
+	var rack_arrays := rack.get_mesh_arrays()
+	rack_arrays[Mesh.ARRAY_VERTEX] = Transform3D(Basis.IDENTITY, Vector3(2.02, 0.0, 0.0)) * rack_arrays[Mesh.ARRAY_VERTEX]
+	var mat := ORMMaterial3D.new()
+	mat.orm_texture = ImageTexture.create_from_image(Image.create_empty(4, 4, false, Image.FORMAT_RGB8))
+	mat.normal_texture = ImageTexture.create_from_image(Image.create_empty(4, 4, false, Image.FORMAT_RGB8))
+	mat.normal_enabled = true
+	mat.set_meta("interior_role", "machinery")
+	var pc := {"surfs": [{"arrays": skin, "skin": true},
+		{"arrays": rack_arrays, "interior": true, "kit_detail": true, "mat": mat}],
+		"authored": true, "faction": "hegemony", "L": 20.0, "cap_kind": DEATH.CAP_METAL}
+	DEATH._seal_piece(pc)
+	_check(pc.has("cap"), "the deeper authored bay still closes the tear")
+	if not pc.has("cap"): return
+	var cap := TriangleMesh.new()
+	_check(cap.create_from_faces(pc.cap[Mesh.ARRAY_VERTEX]), "the cap is still ray-testable")
+	var hit := cap.intersect_segment(Vector3(-1, 0, 0), Vector3(5, 0, 0))
+	_check(not hit.is_empty() and hit.position.x > 2.14,
+		"the tear stays open past the real rack, with no second rack or slab in front")
+	var verts: PackedVector3Array = pc.cap[Mesh.ARRAY_VERTEX]
+	var norms: PackedVector3Array = pc.cap[Mesh.ARRAY_NORMAL]
+	var tags: PackedColorArray = pc.cap[Mesh.ARRAY_COLOR]
+	var backing := 0
+	for i in range(0, verts.size(), 3):
+		if is_equal_approx(tags[i].b, 0.88):
+			backing += 1
+			_check(norms[i].dot(Vector3.LEFT) > 0.90, "the backing normal faces the opening for shadow bias")
+	_check(backing > 0, "the authored bay has a physical backing")
+	var slab := DEATH._slag_material(pc)
+	var room := HULL.interior_material_v2(mat, Transform3D.IDENTITY, {}, BREACH.wound_of("hegemony"), 20.0, 1.0)
+	_check(slab.get_shader_parameter("section_normal") == mat.normal_texture
+		and slab.get_shader_parameter("section_orm") == mat.orm_texture
+		and room.get_shader_parameter("base_normal") == mat.normal_texture
+		and room.get_shader_parameter("base_orm") == mat.orm_texture,
+		"the fitted section and wreck room both get the kit's real map resources")
+	print("DEATH_INTERIORS authored rack front=1.90 seal=", hit.get("position", Vector3.ZERO), " backing_faces=", backing)
+
+
+func _legacy_glass_clearance() -> void:
+	var cut := DEATH.GlassCutClearance.new()
+	cut.x = Vector3.FORWARD
+	cut.y = Vector3.UP
+	cut.inward = Vector3.RIGHT
+	cut.bounds = AABB(Vector3(0, -2, -2), Vector3(3, 4, 4))
+	var mouth := PackedVector3Array([Vector3(0, -2, -2), Vector3(0, 2, -2), Vector3(0, 0, 2)])
+	cut.mouths = cut.faces(mouth, 1.0, 0.01)
+	cut.walls = cut.faces(Transform3D(Basis.IDENTITY, Vector3.RIGHT * 2.0) * mouth, -1.0, 0.01)
+	var legacy := []
+	legacy.resize(Mesh.ARRAY_MAX)
+	legacy[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(1, -0.5, -0.5), Vector3(1, 0.5, -0.5), Vector3(1, 0, 0.5),
+		Vector3(0.5, 0, -0.5), Vector3(1.8, 0, -0.5), Vector3(1, 0, 0.5)])
+	legacy[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 3, 4, 5])
+	var pc := {"surfs": [{"arrays": legacy, "interior": true}]}
+	DEATH._trim_glass_cut_draws(pc, [cut], null)
+	_check(pc.surfs.size() == 1 and pc.surfs[0].arrays[Mesh.ARRAY_INDEX] == PackedInt32Array([3, 4, 5]),
+		"the legacy Glasswright clearance removes the blocking end plate, not the deck leading into the room")
 
 
 # A torn test hull with a bounded room and no authored trim. Run the production cap and finish paths, not a test mesh of

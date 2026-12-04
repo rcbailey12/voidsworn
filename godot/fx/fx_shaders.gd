@@ -3305,11 +3305,8 @@ void fragment() {
 """
 
 # R416 5.3 (issue 1741, Wounds V2 only): the one interior shader for authored inside surfaces (decks, bulkheads, rooms,
-# organs, bone hoops, light cores) once a ship is holed or dying; intact ships keep their own material. The surfaces have
-# no UVs, so the detail is triplanar in the hull frame: floors and decks one pattern, walls another, per faction
-# (wound_v2 0 Sunward iron grating and riveted panels, 1 Directorate pale panels and blue strips, 2 Hullbreakers bolted
-# scrap and red-amber seams, 3 Chorus wet muscle, bone and bile veins, 4 Glasswright facets and braided light, 5 Eclipse
-# milled obsidian ribs and violet seams), with a bump from the pattern and cavity shading in its grooves. Live
+# organs, bone hoops, light cores) once a ship is holed or dying; intact ships keep their own material. Kit surfaces
+# keep their UV-mapped normal and ORM finish. Only Chorus uses a projected organic pattern in the hull frame. Live
 # (fx_wreck 0), only what an open mouth looks into is lifted out of the dark (fx_mouths, the same list the hull's cut
 # uses); fx_mouth_count < 0 lifts it all (a wreck piece). fx_wreck 1 settles it into the faction's own wreck look.
 const INTERIOR := """
@@ -3491,9 +3488,10 @@ void fragment() {
 		vec3 layer = section_colour(p * 0.24, depth, hardware ? 2 : section_role, roles, interior_cut,
 			interior_light_depth, interior_wall_max, section_finish);
 		if (wound_v2 == 4) { layer *= section_prism(p * 0.24, depth, section_finish.y, interior_prism); }
-		// Keep the authored stock colour without a repeating atlas motif on a broad exposed face.
+		// Keep the authored stock. Let battle light and the relief establish contrast, not the trim's painted grid.
 		vec3 stock_tint = trusted ? base_albedo.rgb * textureLod(base_tex, UV, 14.0).rgb : layer;
-		lit = mix(layer, stock_tint * (0.3 + 0.42 * section_finish.x), hardware ? 0.23 : 0.08);
+		float relief = section_role == 0 ? 0.22 : 0.52;
+		lit = mix(layer, stock_tint, relief) * mix(0.68, 1.0, section_finish.x);
 		if (glass_reveal > 0.0 && role == 3) { lit = mix(lit, glass_pearl, 0.18 * glass_reveal); }
 		lit *= mix(1.0, 1.0 - v2_wreck_soot * (1.0 - depth * 0.6), wr);
 		ao *= section_finish.x;
@@ -3508,8 +3506,11 @@ void fragment() {
 	// (Antigravity audit on PR 1755, finding 1); a role-table surface keeps its own colour there
 	if (chitin) { ALBEDO = lit; }
 	else { ALBEDO = mix(trusted ? baked : lit * 0.15, lit, open_f); }
-	bool use_trim = wound_v2 == 3 || open_f <= 0.0;
-	vec3 orm = has_orm && use_trim ? texture(base_orm, UV).rgb : vec3(1.0, base_rough, base_metal);
+	bool exposed_stock = wound_v2 != 3 && open_f > 0.0;
+	float trim_weight = exposed_stock ? (section_role == 0 ? 0.32 : 0.65) : 1.0;
+	float trim_mip = exposed_stock ? 1.5 : 0.0;
+	vec3 orm = has_orm ? mix(vec3(1.0, base_rough, base_metal),
+		texture(base_orm, UV, trim_mip).rgb, trim_weight) : vec3(1.0, base_rough, base_metal);
 	// Chorus bone is dry and the muscle has only a faint wet sheen. No polish or metal from imported maps.
 	if (dressed) {
 		ROUGHNESS = mix(chitin ? 0.62 : mix(0.71, 0.23, wet_layer), orm.g, has_orm ? 0.20 : 0.0);
@@ -3542,8 +3543,11 @@ void fragment() {
 	}
 	AO = ao * (has_orm ? orm.r : 1.0);
 	AO_LIGHT_AFFECT = 0.6;
-	// bump from the pattern's grooves (screen-space derivatives: no tangents needed), over the trim's own normal map
-	if (has_normal && use_trim) { NORMAL_MAP = texture(base_normal, UV).rgb; }
+	// Authored tangent-space relief stays in the wound and wreck. Do not project fake seams on new faces.
+	if (has_normal) {
+		NORMAL_MAP = texture(base_normal, UV, trim_mip).rgb;
+		if (exposed_stock) { NORMAL_MAP_DEPTH = trim_weight; }
+	}
 	float bump = (wound_v2 == 1 || wound_v2 == 3) ? mix(0.32, 0.10, wr) : 0.6;
 	float hgt = -r.y * bump;
 	vec3 sx = dFdx(VERTEX);

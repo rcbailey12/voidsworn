@@ -625,6 +625,15 @@ static func interior_material(mat: Material) -> bool:
 	return mat != null and bool(mat.get_meta("fx_authored_interior", false))
 
 
+# Stage 7's glTF packs AO, roughness and metal in R, G and B, respectively.
+static func interior_orm(m: BaseMaterial3D) -> Texture2D:
+	if m is ORMMaterial3D:
+		return m.orm_texture
+	if m.roughness_texture != null: return m.roughness_texture
+	if m.metallic_texture != null: return m.metallic_texture
+	return m.ao_texture if m.ao_enabled else null
+
+
 # R416 5.3 (issue 1741, Wounds V2): the shared interior shader (fx_shaders INTERIOR) for one authored inside surface,
 # with the source's own colour and glow kept underneath. It keeps the source as fx_hull_source, so interior_material()
 # still knows it for an inside surface. wreck 1: a dead hull's piece (every surface open, settled into the wreck look).
@@ -659,7 +668,7 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 		if b.normal_enabled and b.normal_texture != null:
 			m.set_shader_parameter("base_normal", b.normal_texture)
 			m.set_shader_parameter("has_normal", true)
-		var orm: Texture2D = b.roughness_texture if b.roughness_texture != null else b.metallic_texture
+		var orm := interior_orm(b)
 		if orm != null:
 			m.set_shader_parameter("base_orm", orm)
 			m.set_shader_parameter("has_orm", true)
