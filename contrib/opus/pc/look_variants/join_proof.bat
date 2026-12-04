@@ -4,7 +4,7 @@ rem PC_GPU_QUEUE=staged 1 4
 rem Refs #2894. Capture only. Never bakes or installs a hull.
 rem Usage: join_proof.bat fixed_run pre_fix_controls [shots_folder] [separate_G0_run] [chorus_run3]
 rem Chorus pair: join_proof.bat fixed_run run4 [shots_folder] --pair-run4
-rem        join_proof.bat glasswright revised_G3s_run pinned_2894_G3s_run shots_folder
+rem        join_proof.bat glasswright revised_G3s_run pinned_2894_G3s_run shots_folder [game_pin]
 if /i "%~1"=="glasswright" goto glasswright
 if "%~2"=="" (
     echo Usage: join_proof.bat fixed_run pre_fix_controls [shots_folder] [separate_G0_run] [chorus_run3]
@@ -27,7 +27,7 @@ if "%~4"=="" (
 )
 set "PC_GPU_ISSUE=2914"
 set "LV_PY=%USERPROFILE%\Downloads\voidsworn_test\blender\blender-4.5.14-windows-x64\4.5\python\bin\python.exe"
-"%LV_PY%" -B "%~dp0pilot.py" glasswright-proof "%~2" --before "%~3" --shots "%~4"
+"%LV_PY%" -B "%~dp0pilot.py" glasswright-proof "%~2" --before "%~3" --shots "%~4" --game-pin "%~5"
 exit /b %ERRORLEVEL%
 :single_control
 "%LV_PY%" -B "%~dp0pilot.py" proof "%~1" --before "%~2" --shots "%LV_SHOTS%"
