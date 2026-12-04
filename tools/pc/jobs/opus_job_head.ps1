@@ -72,7 +72,7 @@
 #   survey                                     read only: every job attempt and ship clone under voidsworn_test with its
 #                                              size and what the rules above would do with it. Deletes nothing.
 # Nothing else is deleted. Test settings (helper_clone's): PC_TEST_HELPER=1, PC_TEST_HELPER_VT, PC_TEST_SOURCE, PC_TEST_REALU.
-param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slotcompare', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'worldcache', 'slotpayloads', 'slotstage7')][string]$Action,
+param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slotcompare', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'worldcache', 'slotpayloads', 'slotstage7', 'slotimport')][string]$Action,
       [string]$A = '', [string]$B = '', [string]$C = '', [string]$D = '', [string]$Folder = '', [scriptblock]$PrepareSlot)
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'runner_common.ps1') publication-library
 $ErrorActionPreference = 'Stop'
@@ -1435,6 +1435,7 @@ function Move-ReleasedSlotRepo($dir) {
   if (-not (Test-Path -LiteralPath $zip -PathType Leaf) -or (Test-Path -LiteralPath $keep)) { return $false }
   if (Test-SlotHold $dir) { return $false }
   [IO.Directory]::Move($repo, $keep)
+  # A fresh checkout has no import receipt. The watchdog will try an idle peer before its first import.
   Write-Host "GPU slot $(Split-Path -Leaf $dir) released, original checkout kept in $keep"
   return $true
 }
@@ -1625,12 +1626,7 @@ function Clear-SlotShipPaths($repo, [string[]]$paths) {
 function Reset-SlotImportFingerprint($repo, $rel) {
   # Godot names the stamp by resource path, not file content. If a publish changes bytes without changing mtime,
   # dropping just this generated stamp makes the editor reimport without losing the sidecar's options or UID.
-  $md5 = [Security.Cryptography.MD5]::Create()
-  try { $digest = $md5.ComputeHash([Text.Encoding]::UTF8.GetBytes('res://' + $rel.Substring(6))) }
-  finally { $md5.Dispose() }
-  $hex = [BitConverter]::ToString($digest).Replace('-', '').ToLowerInvariant()
-  $leaf = [IO.Path]::GetFileName($rel)
-  $stamp = Assert-PayloadPath $repo "godot/.godot/imported/$leaf-$hex.md5"
+  $stamp = Assert-PayloadPath $repo "godot/.godot/imported/$(Get-SlotImportBasename $rel).md5"
   if ([IO.File]::Exists($stamp)) { [IO.File]::Delete($stamp) }
   # The editor uses whole-second source and sidecar times to decide whether to look at the stamp.
   $sidecar = Assert-PayloadPath $repo "$rel.import"
@@ -2056,6 +2052,19 @@ switch ($Action) {
   }
   'slotstage7' {
     Update-SlotStage7 ([IO.Path]::GetFullPath($A).TrimEnd('\', '/')) $B $C $D
+  }
+  'slotimport' {
+    if ($B -notin 'begin', 'complete') { throw 'unknown slot import phase' }
+    $attempt = [IO.Path]::GetFullPath($A).TrimEnd('\', '/')
+    if ($problem = Get-AttemptProblem $attempt) { throw $problem }
+    $dir = Get-CheckedCacheSlot $attempt
+    $project = [IO.Path]::GetFullPath($C).TrimEnd('\', '/')
+    if ((Split-Path -Leaf $dir) -notin (Get-SlotNames gpu) -or $project -ine (Join-Path $dir 'repo/godot')) { return }
+    $lock = Open-SlotReviewLock (Join-Path $dir '.slot-reset') $false
+    try {
+      if ((Get-CheckedCacheSlot $attempt) -ine $dir -or (Test-SlotHold $dir)) { throw 'slot lease changed before import' }
+      Update-SlotImport $dir (Join-Path $dir 'repo') $D $B
+    } finally { $lock.Dispose() }
   }
   'slotdropcache' {
     $held = Get-HeldSlot ([IO.Path]::GetFullPath($A).TrimEnd('\', '/'))

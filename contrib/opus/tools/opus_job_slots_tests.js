@@ -193,6 +193,95 @@ try {
   git(['clone', '-q', '--bare', work, source]);
 
   if (!baseConflictOnly) {
+    const importRoot = path.join(tmp, 'imports-vt');
+    const importEnv = { PC_TEST_HELPER_VT: importRoot, PC_TEST_SLOT_OWNER_PID: String(process.pid), OJ_SLOT_KIND: 'gpu' };
+    const call = (...args) => {
+      const result = run(importEnv, ...args);
+      assert.equal(result.status, 0, result.out);
+      return result.out;
+    };
+    const checkout = (name, n, extra = {}, pin = one) => {
+      const a = attempt(name, n, importRoot);
+      const result = run({ ...importEnv, ...extra }, 'slot', a, 'new', pin);
+      assert.equal(result.status, 0, result.out);
+      return { a, game: path.join(read(path.join(a, 'slot_repo.txt')).trim(), 'godot') };
+    };
+    const exe = path.join(tmp, 'GodotFixture.cmd');
+    write(exe, '@echo off\r\nif defined FIXTURE_IMPORT_FAIL exit /b 9\r\nexit /b 0\r\n');
+    const phase = ({ a, game }, action) => call('slotimport', a, action, game, exe).trim();
+    const importStep = ({ a, game }, step, limit, failed = false) => {
+      const status = path.join(a, 'status.txt');
+      write(status, '');
+      const result = runScript(path.join(jobs, '..', 'run_timeout.ps1'), { ...importEnv, PC_RUNNER_TEST: '1',
+        PC_TEST_GPU_ROOT: importRoot, PC_TEST_TIMEOUT_LOG: path.join(tmp, 'import_watchdog.txt'), OJ_OUT: a,
+        FIXTURE_IMPORT_FAIL: failed ? '1' : '', TMO_GODOT_PROOF: '1', TMO_STEP: step, JW_ST: status,
+        TMO_ARGS: `${limit} "${exe}" --headless --path "${game}" --import` });
+      assert.equal(result.status, failed ? 9 : 0, result.out);
+      return read(status);
+    };
+    const warm = checkout('warm_import', 1);
+    assert.equal(phase(warm, 'begin'), 'cold import, full');
+    if (windows) assert.match(importStep(warm, 'new import', 1800), /new import: cold import, full \(ceiling 7200 s\)/);
+    // Use the same names and fingerprints as Godot. A script-class cache alone can be left by a failed import.
+    const asset = 'assets/ships/pilot/pilot.glb';
+    const digest = createHash('md5').update('res://' + asset).digest('hex');
+    const sourceMd5 = createHash('md5').update('unchanged pilot').digest('hex');
+    const stamp = `.godot/imported/pilot.glb-${digest}.md5`;
+    const artifact = `.godot/imported/pilot.glb-${digest}.scn`;
+    write(path.join(warm.game, asset), 'unchanged pilot');
+    write(path.join(warm.game, asset + '.import'), 'import options');
+    write(path.join(warm.game, '.godot/global_script_class_cache.cfg'), 'script scan');
+    assert.equal(phase(warm, 'begin'), 'cold import, full');
+    write(path.join(warm.game, stamp), `source_md5="${sourceMd5}"\n`);
+    write(path.join(warm.game, artifact), 'completed artifact');
+    phase(warm, 'complete');
+    assert.equal(phase(warm, 'begin'), 'warm import');
+    phase(warm, 'complete');
+    if (windows) assert.match(importStep(warm, 'ship import', 600), /ship import: warm import \(ceiling 600 s\)/);
+
+    // A donor is not read while held. After release, a fresh checkout gets a private copy.
+    const reset = checkout('reset_import', 2, { OJ_SLOT_AVOID: 'slot_gpu_1' });
+    write(path.join(reset.game, asset), 'unchanged pilot');
+    assert.equal(phase(reset, 'begin'), 'cold import, full');
+    call('slotrelease', warm.a);
+    write(path.join(reset.game, asset), 'changed pilot');
+    assert.equal(phase(reset, 'begin'), 'cold import, full');
+    assert(!fs.existsSync(path.join(reset.game, asset + '.import')));
+    write(path.join(reset.game, asset), 'unchanged pilot');
+    write(path.join(warm.game, asset + '.import'), '[remap]\nvalid=false\n');
+    assert.equal(phase(reset, 'begin'), 'cold import, full');
+    write(path.join(warm.game, asset + '.import'), 'import options');
+    assert.equal(phase(reset, 'begin'), 'cold import, seeded from slot_gpu_1');
+    assert.equal(read(path.join(reset.game, stamp)).trim(), `source_md5="${sourceMd5}"`);
+    assert.equal(read(path.join(reset.game, artifact)), 'completed artifact');
+    assert.equal(read(path.join(reset.game, asset + '.import')), 'import options');
+    assert(!fs.existsSync(path.join(reset.game, '.godot/global_script_class_cache.cfg')));
+    assert(!fs.existsSync(path.join(reset.game, '.godot/slot_import.json')), 'seeding alone cannot report warm');
+    write(path.join(reset.game, artifact), 'replacement');
+    assert.equal(read(path.join(warm.game, artifact)), 'completed artifact');
+    call('slotrelease', reset.a);
+
+    // A re-checkout after recovery leaves the old tree in an archive and starts with no local import cache.
+    const resetRepo = path.join(importRoot, 'slots', 'slot_gpu_2', 'repo');
+    assert.equal(path.dirname(reset.game), resetRepo);
+    fs.renameSync(resetRepo, path.join(importRoot, 'retained_repo'));
+    const nearby = checkout('nearby_import', 3, { OJ_SLOT_AVOID: 'slot_gpu_1' }, two);
+    assert(!fs.existsSync(path.join(nearby.game, '.godot')));
+    write(path.join(nearby.game, asset), 'unchanged pilot');
+    assert.equal(phase(nearby, 'begin'), 'cold import, full', 'different project settings are not seeded');
+    write(path.join(nearby.game, 'project.godot'), projectFile('one'));
+    if (windows) {
+      assert.match(importStep(nearby, 'ship import', 120, true), /cold import, seeded from slot_gpu_1 \(ceiling 7200 s\)/);
+      assert(!fs.existsSync(path.join(nearby.game, '.godot/slot_import.json')), 'a failed Godot step is not marked warm');
+    } else {
+      assert.equal(phase(nearby, 'begin'), 'cold import, seeded from slot_gpu_1', 'a nearby pin with matching inputs is seedable');
+    }
+    call('slotrelease', nearby.a);
+    console.log('PASS slot imports: cold reset, busy donor and changed inputs rejected, exact and nearby private seeds, completed warm import');
+  }
+  if (process.argv.includes('--import-only')) return;
+
+  if (!baseConflictOnly) {
     const shipRoot = path.join(tmp, 'stage7-vt');
     const sourceGame = path.join(shipRoot, 'build', 'godot');
     const previous = {
