@@ -1,45 +1,45 @@
 # Voidsworn: start page (the only required startup read)
 
-## 0. Start here (true at main 587e60b1, Dec 3 2026 18:15 UTC; Board thread "Run the board Dec 3", handing off)
+## 0. Start here (true at main 16b10f73, Dec 4 2026 21:40 UTC; Board thread "Run the board Dec 3", handing off)
 
 **Read next, only what your job needs.** docs/RULEBOOK.md wins on rules (.claude/rules/ holds 3.5 to 9). LOOP.md "The
 seats". Rulings: open the R-numbered file in contrib/opus/findings/. Nothing under docs/archive/ is followed. **Order of
 all open work and who owns what: contrib/opus/plans/backlog_path.md sections 0 and 0a (R498).**
 **Board:** one Opus thread merges (2.1), swaps at milestones or about 12 h (R480). One reviewer per PR, two rounds at most
-(R532). Muse may give an outside review of finished work, design especially (Ryan Dec 3 14:18 UTC); Neon is key visual
-re-checks only (last account). Ryan's sign-off lets pictures and sounds merge (R536). Ruleset 28588337 needs All checks
-and one approval, stale approvals dismissed; the Board merges with `gh api -X PUT .../pulls/N/merge -f merge_method=squash
--f sha=<head>` (admin bypass). Small fixes go on the branch, not a new run (R534).
+(R532). Ruleset 28588337 needs All checks and one approval; the Board merges with `gh api -X PUT .../pulls/N/merge -f
+merge_method=squash -f sha=<head>` (admin bypass). Small fixes go on the branch, not a new run (R534). A Board PR must not
+say "Refs #N" for an issue with a queued Codex job (it blocks the run, exit 14).
+
+**Ryan's standing test (Dec 4 20:12 UTC): everything is one model.** Damage, material, exterior, fine detail and weapons
+come from the ship's own geometry, kit and hull finish, never a separate shader or paint standing in for shape. Weapons
+use the hull finish and track without breaking skin or opening gaps (20:58 UTC). Review every visual PR against this.
+R547: Ryan sees final cam 26/170 views of every ship before its final rebake.
 
 **This page does not copy the queue.** Live state is the open PRs, each PR's newest Board comment, the issue bodies (the
-runner reads only the "THIS IS THE JOB NOW" heading) and the roadmap. Full playtest after phases 0 to 3 plus finite
-content (R515).
+runner reads only the "THIS IS THE JOB NOW" heading) and the roadmap.
 
-**PC (Remote Control session in the Board thread).** New root watcher since Dec 3 15:38 UTC; tools_live c469902b (main
-30719591): staged GPU mode is live (a job books the GPU only for renders) and two GPU jobs can run side by side. GPU use
-was 16.5 percent before staged; the RC is measuring the first staged jobs (sky 2662 r16 was the first). Smoke timeouts
-are warnings now (PR 2867); issue 2864 stays open until a busy run shows one. Capture waiters wait for checked_push, then
-All checks, then queue the capture staged and relay to pc-out-<issue>r<run>. Stopping a run needs Ryan's typed words;
-2870 builds the one stop command (it must clear the running label too). 8 GB free-RAM floor; Codex lane count follows board\queue_max_lanes.txt and free RAM.
+**PC (Remote Control session in the Board thread; a new Board starts its own).** Queue board\queue_1202.txt. GPU slots
+1 to 3 all free (slot 3 hold cleared on Ryan's typed @PC words, 21:18 UTC). The write ledger (2953, PR 2955) is live;
+2953 stays open for its proof: a day with 15+ GPU jobs and no hold a person had to clear. PC deletes need Ryan's own
+line starting "@PC". Waiter gw2961_1204 rebakes Glasswright G3s at the 2961 merge and fills the I15_11 row of the
+cohesion sheet (relay pc-out-cohesion1204); the Board reviews that sheet before Ryan sees it.
 
-**Phase 0:** done except the 2698 three-death timing row (queued GPU-solo before 2851 r1). 2569 contrast moved to
-lighting (R545): run 6 tunes render/look.gd and look_rim.gd, no paint; PR 2836 becomes the lighting PR.
-
-**Effects merge order (hot file fx_death.gd):** 2826 (2533 r18 running: Glasswright debris, cracking, stray patch;
-Sunward signed off by Ryan 17:27 UTC), then 2831 (2827 r9 running: heavy hit torn pocket, streak; r10 = Chorus debris in
-the ship's own colours; death signed off 17:47 UTC) rebased on it (five files conflict), then 2824 (2822 r3 clips; it
-now carries 2533 r16, never merge it first). Then 2863 (hits re-resolve contacts at play time) and 2866 (the one
-interior owner for every faction but the Chorus, R544; Ryan 17:27 and 17:29 UTC: "one thread together").
-
-**Ships:** 2851 r1 (per-faction surfaces, Base main, GPU-solo starter armed), then 2483 r9 (PR 2849 Bastion and Hearth;
-re-check it against 2851's surfaces). Sky 2662 r16 (PR 2746): Sun size A/B and gradual lensing; Ryan signs off.
+**Running or waiting on the Board, Dec 4 evening:**
+- 2851 hull surfaces r12 (PR 2881): real metal plates for Sunward, Eclipse, Meridian after Ryan said r10 looked like clay
+  carvings, odd Eclipse colour, blank Meridian plates. Review pilots (pc-out-2851r12), then a merge card for Ryan. 2924
+  r7 (shipyard, PR 2934) is queued only after 2851 merges.
+- 2866 interiors r8 (PR 2928): keep the authored interior faces (r7 cut 29 percent); check authored_interiors_check and
+  the close-ups (pc-out-2866r8close).
+- 2958 Chorus sacs track with a flexing root (Ryan's pick; PR 2962, d1e41157): review the clip (pc-out-2958r1).
+- 2959 Glasswright weapons (PR 2960): Ryan picked the Iris aperture as the fixed forward lance and rib emitters for every
+  tracking gun (21:20 UTC), and asked for variations (21:24 UTC). Ryan 21:37 UTC: the Iris must open in the ship's own
+  bow (not a bridge in front) and the ribs read as a purple blob. Run 3b (Iris in the bow, five rib variants shown on the
+  whole ship at camera 26) is running. Show Ryan its sheet, then file the build into the ithar kit.
+- 2937 warm import r3 (PR 2943): reapplied on top of the write ledger; queued.
+- Older open PRs 2931, 2923, 2922, 2920, 2913: read each newest Board comment for its state.
 
 **Anchor overlay (Ryan Dec 3 17:56 UTC liked it as the shared tracker):** contrib/opus/pc/2861/anchor_overlay.bat (scene godot/bench/anchor_overlay.gd) shows
 every fitted hit, gun, engine, RCS and light anchor on a ship at cameras 26, 60 and 170 with off-hull marks ringed. Effects, damage,
 interior and exterior jobs that move anchors show it for their ships; rebuilt ships show 0 off the hull. It checks fitted anchors, not every live effect spawn: live
 placement is 2863's play-time check.
-**Pictures the Board owes Ryan (runs still going; deliver labelled crops when each capture relays):** 2533 r18, 2827 r9,
-2822 r3 clips, sky r16, 2569 r6 before/after. **Waiting on Ryan now:** nothing.
-**Board to-dos:** merge PR 2868 (R545, interiors owner, ruleset line); review 2869 (workflow edits, PC seat) and 2870;
-close 2858 after tonight's janitor proof and 2777 after the staged numbers; a daily runner_timing_report.js run and GPU
-job timing are still open (2792 follow-up); refresh the roadmap page (it still shows Nov 30).
+**Waiting on Ryan now:** nothing beyond the pictures above. Report the nightly janitor result after 09:30 UTC Dec 5.
