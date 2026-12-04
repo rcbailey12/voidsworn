@@ -1,0 +1,91 @@
+{
+  "source_commit": "80c15921bc393d42e8bf6902a1d7676bebebcac7",
+  "source_commit_date": "2026-12-04T11:54:03Z",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "B21_11_r4_r9_starboard_shape.png",
+  "date": "2026-12-04T18:57:46Z",
+  "sources": [
+    {
+      "source_commit": "80c15921bc393d42e8bf6902a1d7676bebebcac7",
+      "source_commit_date": "2026-12-04T11:54:03Z",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "sheet built"
+    },
+    {
+      "source_commit": "a74874c4201a389857e12a0cdcfc1edec955066b",
+      "source_dirty": true,
+      "source_diff_sha256": "055c86dcf720b1791ee3b545b4b056e4298df245bbe49398fcee495983812bd5",
+      "source_dirty_files": {
+        "tools/blender/kits/chorus/armour_variants.py": "40681585b815d221c062eaf3451de43e2cc68636",
+        "tools/blender/kits/chorus/grown_body.py": "99e2cc2653f29fa81521142105ebc3664e8f4757",
+        "tools/blender/kits/chorus/stack.py": "b526d9a9dcce2e5f841b587c75aea3516f211c26"
+      },
+      "stage": "sheet built"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "shape_r4.png",
+      "source_commit": "80c15921bc393d42e8bf6902a1d7676bebebcac7",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "sheet built",
+      "date": "2026-12-04T18:57:46Z",
+      "image_sha256": "a602b11a1a13bdd1c53b4aa44fc4a54ddaf7689c353deb410b4e55a2d2ee6751",
+      "sources": [
+        {
+          "source_commit": "80c15921bc393d42e8bf6902a1d7676bebebcac7",
+          "source_commit_date": "2026-12-04T11:54:03Z",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "stage": "sheet built"
+        }
+      ],
+      "source_commit_date": "2026-12-04T11:54:03Z"
+    },
+    {
+      "picture_name": "shape_r9.png",
+      "source_commit": "a74874c4201a389857e12a0cdcfc1edec955066b",
+      "source_dirty": true,
+      "source_diff_sha256": "055c86dcf720b1791ee3b545b4b056e4298df245bbe49398fcee495983812bd5",
+      "stage": "sheet built",
+      "date": "2026-12-04T18:57:46Z",
+      "image_sha256": "19db7439053e48b32c7339ad281d65633ee9ae40870e6cbdde04148716f2c213",
+      "sources": [
+        {
+          "source_commit": "a74874c4201a389857e12a0cdcfc1edec955066b",
+          "source_dirty": true,
+          "source_diff_sha256": "055c86dcf720b1791ee3b545b4b056e4298df245bbe49398fcee495983812bd5",
+          "source_dirty_files": {
+            "tools/blender/kits/chorus/armour_variants.py": "40681585b815d221c062eaf3451de43e2cc68636",
+            "tools/blender/kits/chorus/grown_body.py": "99e2cc2653f29fa81521142105ebc3664e8f4757",
+            "tools/blender/kits/chorus/stack.py": "b526d9a9dcce2e5f841b587c75aea3516f211c26"
+          },
+          "stage": "sheet built"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    428,
+    564,
+    552
+  ],
+  "strip_size": [
+    564,
+    124
+  ],
+  "strip_sha256": [
+    "eef828d8fdf87e6fbccad2928241c16187cc4f3ea9ef11afa63dbb412cf1fa1b"
+  ],
+  "stamp_template_sha256": "eef828d8fdf87e6fbccad2928241c16187cc4f3ea9ef11afa63dbb412cf1fa1b",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAjQAAAB8CAIAAADxfb18AAAB80lEQVR4nO3VIQEAIQDAQPgSCBT9S76nABN3CeY21z4DAEq+1wEAcDMnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYBR8wNwFgFLiSfIEgAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "e24705f8329162f719fb4e1af9d271d848c643480ab801447ec190fd93a2d062"
+}

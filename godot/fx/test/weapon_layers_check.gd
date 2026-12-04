@@ -5,8 +5,11 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const FLOOK := preload("res://fx/faction_look.gd")
+const PILOT := preload("res://fx/layers/pilot.gd")
 const BOOK := preload("res://fx/layers/book.gd")
 const WW := preload("res://fx/weapon_weight.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")
+const CHANNELS := {"atlas": "color", "motion": "flow", "thickness": "thickness"}
 var failures := 0
 
 
@@ -185,7 +188,7 @@ func _muzzle_budget() -> void:
 
 func _ordnance() -> void:
 	var saved := WEAP._old_casing
-	for variant in [["startorp", "ithar", false], ["htorp", "corsair", false], ["torp", "voidsworn", true],
+	for variant in [["startorp", "ithar", false], ["htorp", "corsair", false], ["torp", "voidsworn", false], ["torp", "voidsworn", true],
 			["htorp", "corsair", true]]:
 		var fx := _fx()
 		WEAP._old_casing = variant[2]
@@ -202,6 +205,8 @@ func _ordnance() -> void:
 		elif variant[0] == "htorp":
 			_check(body.has_meta("kit"), "the kit rocket takes the same smoke route as the fallback")
 		_advance(fx, float(p["t0"]) + 0.22)
+		_check(not body.has_meta("baked_body") and not body.has_meta("baked_star_tail") and not p.has("baked_wake"),
+			"%s keeps Wave 2 off by default" % variant[0])
 		if variant[0] == "startorp":
 			_check(corona != null and corona.visible and corona.global_position.is_equal_approx(body.global_position),
 				"ignited star corona stays on the existing body")
@@ -262,7 +267,132 @@ func _ram_kill() -> void:
 	_check(BOOK.size(fx, killing) > BOOK.size(fx, hit), "a killing ram sizes bigger than the same ram that does not kill")
 
 
+func _live_wgas(fx: RecordFX, kind: String) -> MeshInstance3D:
+	for node in fx.get_children():
+		if node is MeshInstance3D and node.visible and node.get_meta("pic_key", "") == "wgas|" + kind:
+			return node
+	return null
+
+
+func _bound(node: MeshInstance3D, kind: String, unbind := false) -> ShaderMaterial:
+	var mat := node.material_override as ShaderMaterial if node != null else null
+	_check(mat != null and mat.shader != null and node.mesh != null and node.is_visible_in_tree(), kind + " has a visible shaded quad")
+	if mat == null or mat.shader == null:
+		return null
+	if unbind:
+		mat.set_shader_parameter("motion", null)
+	_check(mat.shader.get_shader_uniform_list().any(func(u): return str(u["name"]) == "thickness"), kind + " shader compiled")
+	for uniform in CHANNELS:
+		var expected := BOOK.DIR + "%s/%s_%s.png" % [kind, kind, CHANNELS[uniform]]
+		var bound := mat.get_shader_parameter(uniform) as Texture2D
+		_check(bound != null and bound.resource_path == expected, kind + " binds " + uniform)
+	return mat
+
+
+func _wave_two() -> void:
+	var fault := "--wave2-unbound" in OS.get_cmdline_user_args()
+	for row in [["torp", "voidsworn", "lw_trail_exhaust_torp"], ["htorp", "corsair", "lw_trail_exhaust_rockets"],
+			["startorp", "ithar", "lw_trail_wake_star"]]:
+		var fx := _fx(true)
+		_volley(fx, "torp", row[0], row[1])
+		var shot: Dictionary = fx.dstate["proj"][0]
+		var round_node: Node3D = shot["mesh"]
+		var tail := round_node.get_node_or_null("fx_weapon_lw_trail_wake_star") as MeshInstance3D
+		var ignition: float = shot["t0"]
+		WEAP.note_force(fx, WW.fire("autocannon"))  # the wake must not read this frame's newer weapon
+		_advance(fx, lerpf(float(shot["lt"]), ignition, 0.5))
+		_check(_live_wgas(fx, row[2]) == null and (tail == null or not tail.visible), row[0] + " has no wake before ignition")
+		_advance(fx, ignition + 0.12)
+		var wake := _live_wgas(fx, row[2])
+		var wake_mat := _bound(tail if row[0] == "startorp" else wake, row[2], fault)
+		var pulse: float = shot.get("layer_pulse", 0.0)
+		var extent: float = BOOK.size(fx, {}, WW.fire(row[0])) * pulse * fx.unit
+		_check(wake_mat != null and is_equal_approx(float(wake_mat.get_shader_parameter("extent")), extent),
+			row[0] + " wake uses the carried shot weight and pulse")
+		_check(not shot.has("trail") and _sprites(fx, SH.ROCKET_SMOKE).is_empty(), row[0] + " replaces its stock wake")
+		if row[0] == "startorp":
+			var core := _bound(round_node.get_node_or_null("fx_weapon_lw_body_core_star"), "lw_body_core_star")
+			var glints := _bound(round_node.get_node_or_null("fx_weapon_lw_body_glints_star"), "lw_body_glints_star")
+			_check(core != null and glints != null and core.shader == glints.shader
+				and is_equal_approx(float(core.get_shader_parameter("born")), float(glints.get_shader_parameter("born")))
+				and is_equal_approx(float(core.get_shader_parameter("extent")), extent)
+				and is_equal_approx(float(glints.get_shader_parameter("extent")), extent), "star body loops in phase at the carried weight")
+			var seam: Color = FLOOK.of("ithar")["star_seam_glass"]
+			_check(core != null and core.get_shader_parameter("seam_glass") == Vector3(seam.r, seam.g, seam.b)
+				and float(core.get_shader_parameter("min_pixels")) >= 34.0
+				and (core.get_shader_parameter("pic_shape") as Vector2).aspect() < 0.7, "star uses seam-glass and a pointed body with a pixel floor")
+			_check(tail != null and wake == null and wake_mat != null
+				and is_equal_approx(float(wake_mat.get_shader_parameter("born")), ignition), "star uses the attached wake from ignition")
+			var before := round_node.global_position
+			_advance(fx, fx.now + 0.05)
+			_check(tail != null and tail.is_visible_in_tree() and not round_node.global_position.is_equal_approx(before)
+				and tail.global_position.is_equal_approx(round_node.global_position), "star wake follows the round instead of leaving floating samples")
+			_bound(_live_wgas(fx, "lw_muzzle_release_star"), "lw_muzzle_release_star")
+		else:
+			_check(round_node.has_meta("kit"), row[0] + " retains its authored casing")
+		if wake != null:
+			var origin := wake.global_position
+			_advance(fx, fx.now + 0.05)
+			_check(wake.visible and wake.global_position.is_equal_approx(origin), row[0] + " wake stays detached")
+		_advance(fx, float(shot["t1"]) + 0.15)
+		if row[0] == "startorp":
+			_bound(_live_wgas(fx, "lw_impact_fracture_star"), "lw_impact_fracture_star")
+		_advance(fx, float(shot["t1"]) + 0.65)
+		_check(fx.dstate["proj"].is_empty() and _live_wgas(fx, row[2]) == null and (tail == null or not tail.is_visible_in_tree()),
+			row[0] + " retires its flight layers")
+		fx.free()
+	var fx := _fx(true)
+	WEAP.note_force(fx, WW.fire("startorp"))
+	WEAP._impact(fx, "star", 3, null, {"p": Vector3.ZERO, "n": Vector3.LEFT, "shield": true}, fx.now,
+		Color.WHITE, Vector3.RIGHT, {"hull": 0.0, "shield": 20.0}, 1.0, 0.0)
+	_bound(_live_wgas(fx, "lw_shield_arc_star"), "lw_shield_arc_star")
+	fx.free()
+
+
+func _star_impact(capped: bool) -> void:
+	var fx := _fx()
+	var t: float = fx.now
+	WEAP._big_hit(fx, null, {"p": Vector3.ZERO, "n": Vector3.LEFT}, t, 1.0, FLOOK.weapon("ithar"), true, "star", true)
+	_advance(fx, t + 1.0 / 30.0)
+	var flash := fx.get_node_or_null("fx_staged_flash") as MeshInstance3D
+	var mat := flash.material_override as ShaderMaterial if flash != null else null
+	_check(mat != null and mat.get_shader_parameter("impact_star") == capped, "star's staged flash uses the cap only on the layered path")
+	if capped:
+		var body := fx.get_node_or_null("fx_staged_body") as MeshInstance3D
+		var body_mat := body.material_override as ShaderMaterial if body != null else null
+		_check(body_mat != null and body_mat.get_shader_parameter("impact_star") == true
+			and float(body_mat.get_shader_parameter("lifetime")) < 0.16, "star's metal-hit body uses the capped, short bake")
+		_check(_sprites(fx, 24).is_empty(), "star doesn't stack a white pinpoint over its capped flash") # flash.gd's SPR_DEATH_CORE
+	fx.free()
+
+
+func _ordnance_impact_ladder() -> void:
+	var widths: Array[float] = []
+	for look in ["rockets", "torp", "star"]:
+		var fx := _fx()
+		var at: float = fx.now
+		var star: bool = look == "star"
+		var force := 18.0
+		var damage := {"hull": 30.0}
+		WEAP.note_force(fx, force)
+		WEAP._big_hit(fx, null, {"p": Vector3.ZERO, "n": Vector3.LEFT}, at, 1.0, FLOOK.weapon("ithar"),
+			star, look, true, damage)
+		_advance(fx, at + 1.0 / 30.0)
+		var flash_kind: String = PILOT.event(PILOT.HIT)["maps"]["flash"]["kind"]
+		var flash := fx.get_node_or_null("fx_staged_flash" if star else flash_kind) as MeshInstance3D
+		var mat := flash.material_override as ShaderMaterial if flash != null else null
+		var pixels := float(mat.get_shader_parameter("min_pixels")) if mat != null else 0.0
+		widths.append(pixels)
+		_check(pixels > 0.0 and pixels <= 38.0 * BOOK.size(fx, damage, force),
+			look + " uses a capped contact footprint on the shared force curve")
+		fx.free()
+	_check(widths[0] < widths[1] and widths[1] < widths[2], "rocket < torpedo < star hull flash widths: %s" % [widths])
+
+
 func _run() -> void:
+	var old := OS.get_environment("VS_LAYER_SPLIT")
+	OS.set_environment("VS_LAYER_SPLIT", "off")
+	LAYERS.reset()
 	_bolts()
 	_plasma_palette()
 	_muzzles()
@@ -270,5 +400,13 @@ func _run() -> void:
 	_ordnance()
 	_round_weight()
 	_ram_kill()
+	_star_impact(false)
+	OS.set_environment("VS_LAYER_SPLIT", "all")
+	LAYERS.reset()
+	_wave_two()
+	_star_impact(true)
+	_ordnance_impact_ladder()
+	OS.set_environment("VS_LAYER_SPLIT", old)
+	LAYERS.reset()
 	print("PASS shared weapon layers" if failures == 0 else "FAIL shared weapon layers: %d" % failures)
 	quit(0 if failures == 0 else 1)

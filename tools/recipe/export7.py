@@ -31,6 +31,7 @@
 #   craft, issue 1680); maps=N overrides it for a test or a hand run and the log says so.
 #   unbaked=1 is for testing the geometry and hard points on a build that has not been baked (no maps are written and the
 #   export json says so; check_export.py fails such a folder unless it is told the same).
+#   contact=1 retains source part IDs for contact_check.py. Private preview exports do this by default.
 import os, sys, json, math, struct, hashlib, shutil, time, random, re
 import bpy, bmesh
 import numpy as np
@@ -67,6 +68,7 @@ sys.path.insert(0, HERE)
 import paint_guard
 sc = bpy.context.scene
 PREVIEW = kw.get('preview') == '1'
+CONTACT = kw.get('contact', '1' if PREVIEW else '0') == '1'
 try:
     PAINT_VARIANT = paint_guard.export_variant(bpy.data.filepath, sc, OUT, preview=PREVIEW)
 except (OSError, ValueError) as e:
@@ -388,6 +390,9 @@ def prep(o):
         if interior_faces:
             c.data.materials.append(inside_material(None, liner=True))
             for i in interior_faces: c.data.polygons[i].material_index = 1
+    if CONTACT:
+        tag = c.data.attributes.new('_CONTACT_PART', 'FLOAT', 'POINT')
+        tag.data.foreach_set('value', np.full(len(c.data.vertices), contact_id[o.name], dtype=np.float32))
     return c
 
 def join(objs, name):
@@ -401,6 +406,14 @@ def join(objs, name):
     for k in list(j.keys()): del j[k]
     return j
 
+if CONTACT:
+    contact_id = {o.name: i + 1 for i, o in enumerate(src)}
+    contact_parts = [dict(name=o.name, role=o.get('role', ''), group=o.get('grp', ''),
+                          hosts=o.get('contact_hosts', '').split(),
+                          stations=int(o.get('contact_stations', 1))) for o in src]
+    for o, row in zip(src, contact_parts):
+        if o.get('contact_closed'):
+            row['closed'] = True
 keep = [prep(o) for o in src if o.name not in TURNING and o.name not in DOOR_LOBES]   # the ship mesh: not the turrets' turning parts, not the door lobes
 J = join(keep, CODE)
 TURN_OBJS = [join([prep(o) for o in ms], f'turret_{k}_turn') for k, (pv, ms) in enumerate(PIVOTS)]
@@ -594,7 +607,7 @@ for c in J.children_recursive: c.select_set(True)      # turret meshes and turre
 bpy.ops.export_scene.gltf(filepath=os.path.join(tmp, CODE + '.gltf'), export_format='GLTF_SEPARATE', use_selection=True, export_apply=True,
                           export_yup=True, export_extras=True, export_image_format='NONE' if UNBAKED else 'AUTO', export_jpeg_quality=92, export_image_quality=92,
                           export_image_add_webp=False, export_image_webp_fallback=False,
-                          export_tangents=False, export_cameras=False, export_lights=False, export_animations=False)
+                          export_attributes=CONTACT, export_tangents=False, export_cameras=False, export_lights=False, export_animations=False)
 # AUTO lets Blender gather the packed channels without JPEG compression. The
 # ship material roles below decide which of the gathered images become JPEG.
 g = json.load(open(os.path.join(tmp, CODE + '.gltf')))
@@ -701,6 +714,8 @@ g.setdefault('asset', {}).setdefault('extras', {}).update(recipe='tools/recipe/7
                                                          unbaked=UNBAKED, turrets_marked=TURRETS_MARKED)
 if PAINT_VARIANT:
     g['asset']['extras']['paint_variant'] = PAINT_VARIANT
+if CONTACT:
+    g['asset']['extras']['contact_parts'] = dict(version=1, parts=contact_parts)
 js = json.dumps(g, separators=(',', ':')).encode('utf-8'); js += b' ' * (-len(js) % 4); blob += b'\0' * (-len(blob) % 4)
 with open(os.path.join(OUT, CODE + '.glb'), 'wb') as f:      # glb: header, the JSON chunk, the binary chunk (images by URI)
     f.write(struct.pack('<4sII', b'glTF', 2, 12 + 8 + len(js) + 8 + len(blob)))

@@ -8,177 +8,251 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { execFile, spawn, spawnSync } = require('node:child_process');
+const { once } = require('node:events');
+const { Worker, workerData } = require('node:worker_threads');
 const { createHash } = require('node:crypto');
-const { removeTestDir } = require('./test_teardown');
-const baseConflictOnly = process.argv.includes('--base-conflict-only');
+const { killTestPid, removeTestDir, testPidExists } = require('./test_teardown');
 const root = path.resolve(__dirname, '../../..');
 const jobs = path.join(root, 'tools/pc/jobs');
 const read = p => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
+function readIfPresent(file) {
+  try { return read(file); } catch (err) { if (err.code === 'ENOENT') return ''; throw err; }
+}
 const head = read(path.join(jobs, 'opus_job_head.bat'));
 const tpl = read(path.join(jobs, 'opus_job_template.bat'));
 const sky = read(path.join(root, 'contrib/opus/pc/sky/capture_sky_2662.bat'));
 const timing = read(path.join(root, 'contrib/opus/pc/sky/timing_sky_2662.bat'));
 
-// ---------------------------------------------------------------- static contract
-const co = head.slice(head.indexOf('\n:oj_checkout\n'), head.indexOf('\n:oj_ships\n'));
-assert(/if "%OJ_SLOTS%"=="1" goto oj_checkout_slot\n/.test(co), 'checkout goes to the slot form with OJ_SLOTS=1');
-assert(/:oj_checkout_slot\npowershell [^\n]*"%OJ_PS%" slot "%OJ_OUT%" "%~2" "%~3"[^\n]*\nif errorlevel 1 \(call "%JW%" fail/.test(co), 'a failed slot checkout fails the job');
-assert(co.includes('set /p OJ_REPO=<"%OJ_OUT%\\slot_repo.txt"') && co.includes('set "OJ_SIDE=%OJ_OUT%\\%~2"'), 'slot jobs keep their side files in the attempt');
-assert(co.includes('set "OJ_SIDE=%OJ_REPO%"'), 'fresh checkouts keep their side files where they were');
-const ships = head.slice(head.indexOf('\n:oj_ships\n'), head.indexOf('\n:oj_tail\n'));
-assert(!ships.includes('%OJ_REPO%_ships') && (ships.match(/%OJ_SIDE%_ships_/g) || []).length >= 6, 'every ships side file goes through OJ_SIDE');
-const tail = head.slice(head.indexOf('\n:oj_tail\n'));
-assert(/if "%OJ_SLOTS%"=="1" set "OJ_DROP="\ncall "%JW%" end\n/.test(tail), 'a slot job drops no checkout of its own');
-assert(tail.indexOf('slotrelease "%OJ_OUT%"') > tail.indexOf('call "%JW%" end'), 'the slot is let go after the result is written');
-assert(/\nset "OJ_SLOTS=1"\n/.test(tpl) && /\nset "OJ_SLOT_KIND=gpu"\n/.test(tpl), 'the template turns the slot switch on since the Windows slot proofs passed (Board, Nov 23)');
-assert(tpl.includes('set "OJ_SHARED_WORLD=1"') && tpl.includes('set "OJ_LEAN_SLOT=1"'));
-assert(head.includes('if not defined OJ_COLD_SLOT_REASON') && head.includes('if not defined OJ_COLD_WORLD_REASON'));
-assert(sky.includes('set "OJ_SLOTS=1"') && !sky.includes('OJ_KEEP_CHECKOUTS'));
-assert(sky.indexOf(' slotcompare ') < sky.indexOf('call :shot'));
-assert.match(sky, /if \/i "%BEFORE%"=="%AFTER%" goto sky_old_ready[\s\S]+call :release_slot[\s\S]+checkout old/);
-assert.match(sky, /look_bench_import\.bat" "%OLD_REPO%\\godot"/);
-assert(sky.indexOf(' sky before cache lookup') < sky.indexOf('checkout old'), 'a cache hit skips the old checkout and renders');
-assert.match(sky, /if exist "%RAW%\\before_commit.txt" goto capture_ready/);
-assert.doesNotMatch(sky, /call :shot "timing"|scene_gate\.tscn|compose look-dev sheets/);
-assert.match(timing, /checkout timing "%AFTER%"[\s\S]+look_bench_import\.bat[\s\S]+call :timing_ab 1920x1080[\s\S]+call :timing_ab 3840x2160/);
-assert.match(timing, /PC_GPU_MODE=solo"[\s\S]+scene_gate\.tscn[\s\S]+call :release_slot[\s\S]+PC_GPU_MODE=none"[\s\S]+compose look-dev sheets/);
-assert.match(timing, /:timing_ab[\s\S]+PC_GPU_MODE=solo"[\s\S]+--part timing/);
-assert.match(timing, /if not defined JW_FAILED if exist "%REVIEW%\\PASS.txt" call :relay_sheets/);
-console.log('PASS slots static: checkout goes through a slot with OJ_SLOTS=1, side files in the attempt, release after the result');
-
-// Cache lookups and timing handoffs do not need a live PC queue or Godot.
-if (!baseConflictOnly) {
-const skyTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sky2662-files-'));
-try {
-  const capture = path.join(skyTmp, 'capture'), raw = path.join(capture, 'raw');
-  const cache = path.join(skyTmp, 'shots'), next = path.join(skyTmp, 'next');
-  const before = 'a'.repeat(40), after = 'b'.repeat(40);
-  const pictures = [
-    'before_map_hollow_sun.png', 'before_podium_hollow_sun.png',
-    ...['nebula_storm', 'deep_storm'].flatMap(field => ['gas', 'sun'].map(layer => `banding_${field}_${layer}_before.png`)),
-  ];
-  const fixture = (file, data) => {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, data);
-  };
-  const files = (...args) => {
-    const r = spawnSync(process.platform === 'win32' ? 'python' : 'python3',
-      [path.join(root, 'contrib/opus/pc/sky/sky_2662_files.py'), ...args], { encoding: 'utf8' });
-    if (r.error) throw r.error;
-    return r;
-  };
-  const ok = (...args) => {
-    const r = files(...args);
-    assert.equal(r.status, 0, r.stdout + r.stderr);
-    return r.stdout;
-  };
-  const recipe = [path.join(skyTmp, 'capture_map_podium.gd'), path.join(skyTmp, 'capture_banding_ab.gd')];
-  fixture(recipe[0], 'map podium v1');
-  fixture(recipe[1], 'banding v1');
-  fs.mkdirSync(next);
-  assert.match(ok('get', cache, before, next, ...recipe), /before cache miss/);
-  assert.equal(fs.readdirSync(next).length, 0);
-  for (const picture of pictures) {
-    fixture(path.join(raw, picture), picture);
-    fixture(path.join(raw, picture + '.provenance.json'), JSON.stringify({
-      source_commit: before, image_sha256: createHash('sha256').update(picture).digest('hex'),
-    }));
-  }
-  fixture(path.join(raw, 'banding_before_metrics.json'), '{"ok":true}');
-  assert.match(ok('put', cache, before, raw, ...recipe), /before cache saved/);
-  assert.match(ok('get', cache, before, next, ...recipe), /before cache reused/);
-  assert.equal(read(path.join(next, 'before_commit.txt')).trim(), before);
-  for (const file of fs.readdirSync(raw)) assert.deepEqual(fs.readFileSync(path.join(raw, file)), fs.readFileSync(path.join(next, file)));
-  const other = path.join(skyTmp, 'other');
-  fs.mkdirSync(other);
-  // A capture script change with the same before pin must miss (Artoo, PR 2876).
-  fixture(recipe[1], 'banding v2');
-  assert.match(ok('get', cache, before, other, ...recipe), /before cache miss/);
-  assert.equal(fs.readdirSync(other).length, 0);
-  fixture(recipe[1], 'banding v1');
-  assert.match(ok('get', cache, after, other, ...recipe), /before cache miss/);
-  // A wrongly named bundle still cannot provide before images for the new pin.
-  const bundle = fs.readdirSync(path.join(cache, 'before-cache')).find(name => name.startsWith(before + '-'));
-  fs.copyFileSync(path.join(cache, 'before-cache', bundle), path.join(cache, 'before-cache', bundle.replace(before, after)));
-  assert.match(ok('get', cache, after, other, ...recipe), /before commit mismatch/);
-  assert.equal(fs.readdirSync(other).length, 0);
-
-  fixture(path.join(capture, 'capture_ready.txt'), `${after} ${before} 16\n`);
-  fixture(path.join(capture, 'done.txt'), 'FAILED: context\n');
-  assert.notEqual(files('stage', capture, other).status, 0);
-  assert.equal(fs.readdirSync(other).length, 0);
-  fixture(path.join(capture, 'done.txt'), 'PASS\n');
-  fixture(path.join(raw, 'hs3_crop_4k.png.provenance.json'), JSON.stringify({ source_commit: before }));
-  assert.notEqual(files('stage', capture, other).status, 0);
-  fixture(path.join(raw, 'hs3_crop_4k.png.provenance.json'), JSON.stringify({ source_commit: after }));
-  for (const name of ['build_sky_2662_sheets.py', 'stamp_tools/picture_provenance.py', 'stamp_tools/picture_font.json', 'new_ships_identity.txt']) {
-    fixture(path.join(capture, name), name);
-  }
-  assert.match(ok('stage', capture, other), /staged capture/);
-  assert.equal(read(path.join(other, 'capture_ready.txt')).trim(), `${after} ${before} 16`);
-  assert.equal(read(path.join(other, 'raw', pictures[0])), pictures[0]);
-  fixture(path.join(other, 'raw', 'timing_1920x1080.json'), '{}');
-  assert(!fs.existsSync(path.join(raw, 'timing_1920x1080.json')), 'timing never writes into the original capture');
-  console.log('PASS sky 2662: same pin reuses complete before proof, a changed pin misses, and timing needs a successful matching capture');
-} finally {
-  removeTestDir(skyTmp);
+function staticContract() {
+  const co = head.slice(head.indexOf('\n:oj_checkout\n'), head.indexOf('\n:oj_ships\n'));
+  assert(/if "%OJ_SLOTS%"=="1" goto oj_checkout_slot\n/.test(co), 'checkout goes to the slot form with OJ_SLOTS=1');
+  assert(/:oj_checkout_slot\npowershell [^\n]*"%OJ_PS%" slot "%OJ_OUT%" "%~2" "%~3"[^\n]*\nif errorlevel 1 \(call "%JW%" fail/.test(co), 'a failed slot checkout fails the job');
+  assert(co.includes('set /p OJ_REPO=<"%OJ_OUT%\\slot_repo.txt"') && co.includes('set "OJ_SIDE=%OJ_OUT%\\%~2"'), 'slot jobs keep their side files in the attempt');
+  assert(co.includes('set "OJ_SIDE=%OJ_REPO%"'), 'fresh checkouts keep their side files where they were');
+  const ships = head.slice(head.indexOf('\n:oj_ships\n'), head.indexOf('\n:oj_tail\n'));
+  assert(!ships.includes('%OJ_REPO%_ships') && (ships.match(/%OJ_SIDE%_ships_/g) || []).length >= 6, 'every ships side file goes through OJ_SIDE');
+  const tail = head.slice(head.indexOf('\n:oj_tail\n'));
+  assert(/if "%OJ_SLOTS%"=="1" set "OJ_DROP="\ncall "%JW%" end\n/.test(tail), 'a slot job drops no checkout of its own');
+  assert(tail.indexOf('slotrelease "%OJ_OUT%"') > tail.indexOf('call "%JW%" end'), 'the slot is let go after the result is written');
+  assert(/\nset "OJ_SLOTS=1"\n/.test(tpl) && /\nset "OJ_SLOT_KIND=gpu"\n/.test(tpl), 'the template turns the slot switch on since the Windows slot proofs passed (Board, Nov 23)');
+  assert(tpl.includes('set "OJ_SHARED_WORLD=1"') && tpl.includes('set "OJ_LEAN_SLOT=1"'));
+  assert(head.includes('if not defined OJ_COLD_SLOT_REASON') && head.includes('if not defined OJ_COLD_WORLD_REASON'));
+  assert(sky.includes('set "OJ_SLOTS=1"') && !sky.includes('OJ_KEEP_CHECKOUTS'));
+  assert(sky.indexOf(' slotcompare ') < sky.indexOf('call :shot'));
+  assert.match(sky, /if \/i "%BEFORE%"=="%AFTER%" goto sky_old_ready[\s\S]+call :release_slot[\s\S]+checkout old/);
+  assert.match(sky, /look_bench_import\.bat" "%OLD_REPO%\\godot"/);
+  assert(sky.indexOf(' sky before cache lookup') < sky.indexOf('checkout old'), 'a cache hit skips the old checkout and renders');
+  assert.match(sky, /if exist "%RAW%\\before_commit.txt" goto capture_ready/);
+  assert.doesNotMatch(sky, /call :shot "timing"|scene_gate\.tscn|compose look-dev sheets/);
+  assert.match(timing, /checkout timing "%AFTER%"[\s\S]+look_bench_import\.bat[\s\S]+call :timing_ab 1920x1080[\s\S]+call :timing_ab 3840x2160/);
+  assert.match(timing, /PC_GPU_MODE=solo"[\s\S]+scene_gate\.tscn[\s\S]+call :release_slot[\s\S]+PC_GPU_MODE=none"[\s\S]+compose look-dev sheets/);
+  assert.match(timing, /:timing_ab[\s\S]+PC_GPU_MODE=solo"[\s\S]+--part timing/);
+  assert.match(timing, /if not defined JW_FAILED if exist "%REVIEW%\\PASS.txt" call :relay_sheets/);
+  console.log('PASS slots static: checkout goes through a slot with OJ_SLOTS=1, side files in the attempt, release after the result');
 }
-}
-if (process.argv.includes('--sky-only')) return;
 
-// ---------------------------------------------------------------- live fixtures (pwsh)
+function skyFiles(tmp) {
+  const skyTmp = tmp || fs.mkdtempSync(path.join(os.tmpdir(), 'sky2662-files-'));
+  try {
+    const capture = path.join(skyTmp, 'capture'), raw = path.join(capture, 'raw');
+    const cache = path.join(skyTmp, 'shots'), next = path.join(skyTmp, 'next');
+    const before = 'a'.repeat(40), after = 'b'.repeat(40);
+    const pictures = [
+      'before_map_hollow_sun.png', 'before_podium_hollow_sun.png',
+      ...['nebula_storm', 'deep_storm'].flatMap(field => ['gas', 'sun'].map(layer => `banding_${field}_${layer}_before.png`)),
+    ];
+    const fixture = (file, data) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, data);
+    };
+    const files = (...args) => {
+      const r = spawnSync(process.platform === 'win32' ? 'python' : 'python3',
+        [path.join(root, 'contrib/opus/pc/sky/sky_2662_files.py'), ...args], { encoding: 'utf8' });
+      if (r.error) throw r.error;
+      return r;
+    };
+    const ok = (...args) => {
+      const r = files(...args);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      return r.stdout;
+    };
+    const recipe = [path.join(skyTmp, 'capture_map_podium.gd'), path.join(skyTmp, 'capture_banding_ab.gd')];
+    fixture(recipe[0], 'map podium v1');
+    fixture(recipe[1], 'banding v1');
+    fs.mkdirSync(next);
+    assert.match(ok('get', cache, before, next, ...recipe), /before cache miss/);
+    assert.equal(fs.readdirSync(next).length, 0);
+    for (const picture of pictures) {
+      fixture(path.join(raw, picture), picture);
+      fixture(path.join(raw, picture + '.provenance.json'), JSON.stringify({
+        source_commit: before, image_sha256: createHash('sha256').update(picture).digest('hex'),
+      }));
+    }
+    fixture(path.join(raw, 'banding_before_metrics.json'), '{"ok":true}');
+    assert.match(ok('put', cache, before, raw, ...recipe), /before cache saved/);
+    assert.match(ok('get', cache, before, next, ...recipe), /before cache reused/);
+    assert.equal(read(path.join(next, 'before_commit.txt')).trim(), before);
+    for (const file of fs.readdirSync(raw)) assert.deepEqual(fs.readFileSync(path.join(raw, file)), fs.readFileSync(path.join(next, file)));
+    const other = path.join(skyTmp, 'other');
+    fs.mkdirSync(other);
+    // A capture script change with the same before pin must miss (Artoo, PR 2876).
+    fixture(recipe[1], 'banding v2');
+    assert.match(ok('get', cache, before, other, ...recipe), /before cache miss/);
+    assert.equal(fs.readdirSync(other).length, 0);
+    fixture(recipe[1], 'banding v1');
+    assert.match(ok('get', cache, after, other, ...recipe), /before cache miss/);
+    // A wrongly named bundle still cannot provide before images for the new pin.
+    const bundle = fs.readdirSync(path.join(cache, 'before-cache')).find(name => name.startsWith(before + '-'));
+    fs.copyFileSync(path.join(cache, 'before-cache', bundle), path.join(cache, 'before-cache', bundle.replace(before, after)));
+    assert.match(ok('get', cache, after, other, ...recipe), /before commit mismatch/);
+    assert.equal(fs.readdirSync(other).length, 0);
+
+    fixture(path.join(capture, 'capture_ready.txt'), `${after} ${before} 16\n`);
+    fixture(path.join(capture, 'done.txt'), 'FAILED: context\n');
+    assert.notEqual(files('stage', capture, other).status, 0);
+    assert.equal(fs.readdirSync(other).length, 0);
+    fixture(path.join(capture, 'done.txt'), 'PASS\n');
+    fixture(path.join(raw, 'hs3_crop_4k.png.provenance.json'), JSON.stringify({ source_commit: before }));
+    assert.notEqual(files('stage', capture, other).status, 0);
+    fixture(path.join(raw, 'hs3_crop_4k.png.provenance.json'), JSON.stringify({ source_commit: after }));
+    for (const name of ['build_sky_2662_sheets.py', 'stamp_tools/picture_provenance.py', 'stamp_tools/picture_font.json', 'new_ships_identity.txt']) {
+      fixture(path.join(capture, name), name);
+    }
+    assert.match(ok('stage', capture, other), /staged capture/);
+    assert.equal(read(path.join(other, 'capture_ready.txt')).trim(), `${after} ${before} 16`);
+    assert.equal(read(path.join(other, 'raw', pictures[0])), pictures[0]);
+    fixture(path.join(other, 'raw', 'timing_1920x1080.json'), '{}');
+    assert(!fs.existsSync(path.join(raw, 'timing_1920x1080.json')), 'timing never writes into the original capture');
+    console.log('PASS sky 2662: same pin reuses complete before proof, a changed pin misses, and timing needs a successful matching capture');
+  } finally {
+    if (!tmp) removeTestDir(skyTmp);
+  }
+}
+
 const windows = process.platform === 'win32';
 const shell = windows ? 'powershell.exe' : 'pwsh';
-if (spawnSync(shell, ['-NoProfile', '-Command', 'exit 0']).error) {
-  if (process.env.CI && !windows) throw new Error(`${shell} is required in CI`);
-  console.log('SKIP slot fixtures: they need pwsh (Linux CI runs them)');
-  process.exit(0);
-}
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slots-'));
-const vt = path.join(tmp, 'vt');
-const source = path.join(tmp, 'source.git');
-const env = { ...process.env, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt, PC_TEST_SOURCE: source, POWERSHELL_TELEMETRY_OPTOUT: '1',
-  OJ_SLOT_WAIT_MINUTES: '0', PC_TEST_SPACE_FREE_MB: String(72 * 1024) };
-if (windows) env.PC_TEST_SLOT_OWNER_PID = String(process.pid);
-const attempts = [];
 const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
-function git(args, cwd = tmp) {
+function git(args, cwd) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 }
-function runScript(script, extra, ...args) {
-  const r = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], { env: { ...env, ...extra }, encoding: 'utf8', timeout: 90000 });
-  if (r.error) throw r.error;
-  // CI's pwsh wraps error text into a boxed, coloured layout: join it back into one line for the message checks
-  const flat = `${r.stdout}\n${r.stderr}`.replace(/\x1b\[[0-9;]*m/g, '').replace(/\s*\n\s*\|\s*/g, ' ').replace(/\s+/g, ' ');
-  return { status: r.status, out: flat };
+
+const headScript = path.join(jobs, 'opus_job_head.ps1');
+const runnerScript = path.join(jobs, '..', 'runner_common.ps1');
+const psArgs = (script, args) => ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, ...args];
+const psOptions = env => ({ env, encoding: 'utf8', timeout: 90000 });
+function psResult(status, stdout, stderr) {
+  // CI's pwsh wraps error text into a boxed, coloured layout: join it back into one line for the message checks.
+  return { status, out: (stdout + '\n' + stderr).replace(/\x1b\[[0-9;]*m/g, '').replace(/\s*\n\s*\|\s*/g, ' ').replace(/\s+/g, ' ') };
 }
-const run = (extra, ...args) => runScript(path.join(jobs, 'opus_job_head.ps1'), extra, ...args);
-const waitFor = (test, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (test()) return true; spawnSync('sleep', ['0.2']); } return test(); };
-const gone = pid => { try { process.kill(pid, 0); } catch { return true; } return !windows && /^State:\s+Z/m.test((() => { try { return fs.readFileSync(`/proc/${pid}/status`, 'utf8'); } catch { return 'State: Z'; } })()); };
-const attempt = (job, n, testRoot = vt) => {
-  const a = path.join(testRoot, job, `out_20261122_18000${n}_1`);
-  fs.mkdirSync(a, { recursive: true }); attempts.push(a); return a;
-};
-const slot = n => path.join(vt, 'slots', n);
-// a stand-in job process: a background process of a shell that has ended (a killed one may stay unreaped; the head
-// counts that as ended)
-const sleeper = () => Number(spawnSync('sh', ['-c', 'sleep 120 >/dev/null 2>&1 & echo $!'], { encoding: 'utf8' }).stdout.trim());
-const holders = n => fs.existsSync(slot(n)) ? fs.readdirSync(slot(n)).filter(f => /^holder_[0-9a-f]{32}\.txt$/.test(f)) : [];
-try {
+const waitCell = new Int32Array(new SharedArrayBuffer(4));
+function waitFor(test, ms) {
+  const end = performance.now() + ms;
+  do {
+    if (test()) return true;
+    Atomics.wait(waitCell, 0, 0, Math.max(0, Math.min(50, end - performance.now())));
+  } while (performance.now() < end);
+  return test();
+}
+function gone(pid) {
+  if (windows) return !testPidExists(pid);
+  try { process.kill(pid, 0); } catch (err) { if (err.code === 'ESRCH') return true; throw err; }
+  // A killed Linux holder can be a zombie until its parent reaps it. It no longer holds the lock.
+  try { return /^State:\s+Z/m.test(fs.readFileSync('/proc/' + pid + '/status', 'utf8')); }
+  catch (err) { if (err.code === 'ENOENT' || err.code === 'ESRCH') return true; throw err; }
+}
+async function finishReset(result, ms, message) {
+  let timer;
+  try {
+    const ended = await Promise.race([result, new Promise(resolve => { timer = setTimeout(resolve, ms); })]);
+    assert(ended, message);
+    return ended;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function stopHolder(dir, token) {
+  const pid = Number(read(path.join(dir, 'holder_' + token + '.txt')).trim().split(' ')[1]);
+  assert(Number.isInteger(pid) && pid > 0, 'the lease names a holder PID');
+  process.kill(pid, 'SIGKILL');
+  return pid;
+}
+const projectFile = name => 'config_version=5\n\n[application]\nconfig/name="' + name + '"\n';
+const largeRelative = path.join('godot', 'large.bin');
+const clashPath = 'godot/project.godot', stagedPath = 'godot/base-only.txt';
+const pinnedHullFile = 'assets/ships/V16_37/pin.bin', pinnedHullBytes = Buffer.from([0, 10, 13, 255]);
+
+function makeFixture(tmp, source) {
+  const vt = path.join(tmp, 'vt');
+  const env = { ...process.env, PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: vt, PC_TEST_SOURCE: source, POWERSHELL_TELEMETRY_OPTOUT: '1',
+    OJ_SLOT_WAIT_MINUTES: '0', PC_TEST_SPACE_FREE_MB: String(72 * 1024) };
+  if (windows) env.PC_TEST_SLOT_OWNER_PID = String(process.pid);
+  const attempts = [], resets = [], sleepers = [];
+  function runScript(script, extra, ...args) {
+    const r = spawnSync(shell, psArgs(script, args), psOptions({ ...env, ...extra }));
+    if (r.error) throw r.error;
+    return psResult(r.status, r.stdout, r.stderr);
+  }
+  const run = (extra, ...args) => runScript(headScript, extra, ...args);
+  function startReset(extra, ...args) {
+    let child;
+    const result = new Promise((resolve, reject) => {
+      child = execFile(shell, psArgs(headScript, args), psOptions({ ...env, ...extra }), (error, stdout, stderr) => {
+        if (error && typeof error.code !== 'number') reject(error);
+        else resolve(psResult(error ? error.code : 0, stdout, stderr));
+      });
+    });
+    resets.push({ child, result });
+    result.catch(() => {}); // A ready/lock assertion can fail before the reset is awaited.
+    return result;
+  }
+  const attempt = (job, n, testRoot = vt) => {
+    const a = path.join(testRoot, job, 'out_20261122_18000' + n + '_1');
+    fs.mkdirSync(a, { recursive: true }); attempts.push([a, testRoot]); return a;
+  };
+  const slot = n => path.join(vt, 'slots', n);
+  const holders = n => fs.existsSync(slot(n)) ? fs.readdirSync(slot(n)).filter(f => /^holder_[0-9a-f]{32}\.txt$/.test(f)) : [];
+  function sleeper() {
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { stdio: 'ignore' });
+    child.on('error', () => {}); // A failed spawn is reported by the PID assertion below.
+    assert(child.pid, 'the stand-in job started');
+    sleepers.push(child.pid);
+    return child.pid;
+  }
+  async function cleanup() {
+    // Stop a failed race before releasing its lease or removing its tree.
+    for (const { child } of resets) if (child.exitCode === null && child.signalCode === null) child.kill();
+    await Promise.allSettled(resets.map(reset => reset.result));
+    for (const pid of sleepers) if (!gone(pid)) killTestPid(pid, 'SIGKILL');
+    for (const [a, testRoot] of attempts) {
+      const receipt = path.join(a, 'slot.txt');
+      if (!fs.existsSync(receipt)) continue;
+      const [dir, token] = read(receipt).trim().split('|');
+      const marker = path.join(dir, 'holder_' + token + '.txt');
+      const owner = path.join(dir, 'owner.txt');
+      // Only the current, live holder needs a tail. Releasing obsolete receipts starts pwsh for nothing.
+      if (readIfPresent(owner).includes('token ' + token + '\n') && /^held /.test(readIfPresent(marker))) {
+        run({ PC_TEST_HELPER_VT: testRoot }, 'slotrelease', a);
+      }
+    }
+  }
+  return { tmp, vt, source, env, attempts, attempt, slot, holders, run, runScript, startReset, sleeper, cleanup };
+}
+
+function seedSource(tmp) {
   const work = path.join(tmp, 'work');
-  git(['init', '-q', '-b', 'main', work]);
-  const projectFile = name => `config_version=5\n\n[application]\nconfig/name="${name}"\n`;
+  git(['init', '-q', '-b', 'main', work], tmp);
   write(path.join(work, 'godot', 'project.godot'), projectFile('one'));
-  write(path.join(work, 'godot', '.gitignore'), 'gen/\nassets/ships/*/\n*.import\n*.uid\n');
+  write(path.join(work, 'godot', '.gitignore'), '.godot/\ngen/\nassets/ships/*/\n*.import\n*.uid\n');
   write(path.join(work, 'godot', 'assets', 'ships', 'a4_props.gd'), 'extends Node\n');
   write(path.join(work, 'godot', 'assets', 'ships', 'manifest.json'), '{"ships":{}}\n');
+  write(path.join(work, 'godot', pinnedHullFile), pinnedHullBytes);
   write(path.join(work, 'tools', 'recipe', 'ships', 'pilot.json'), '{"game_code":"V16_37"}\n');
-  const largeRelative = path.join('godot', 'large.bin');
   if (windows) write(path.join(work, largeRelative), Buffer.alloc(2 ** 20, 5));
   git(['add', '-A'], work);
+  git(['add', '-f', 'godot/' + pinnedHullFile], work);
   git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-q', '-m', 'one'], work);
   const one = git(['rev-parse', 'HEAD'], work);
   write(path.join(work, 'godot', 'project.godot'), projectFile('two'));
@@ -190,185 +264,456 @@ try {
     git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qam', 'changed payload'], work);
     changed = git(['rev-parse', 'HEAD'], work);
   }
-  git(['clone', '-q', '--bare', work, source]);
-
-  if (!baseConflictOnly) {
-    const importRoot = path.join(tmp, 'imports-vt');
-    const importEnv = { PC_TEST_HELPER_VT: importRoot, PC_TEST_SLOT_OWNER_PID: String(process.pid), OJ_SLOT_KIND: 'gpu' };
-    const call = (...args) => {
-      const result = run(importEnv, ...args);
-      assert.equal(result.status, 0, result.out);
-      return result.out;
-    };
-    const checkout = (name, n, extra = {}, pin = one) => {
-      const a = attempt(name, n, importRoot);
-      const result = run({ ...importEnv, ...extra }, 'slot', a, 'new', pin);
-      assert.equal(result.status, 0, result.out);
-      return { a, game: path.join(read(path.join(a, 'slot_repo.txt')).trim(), 'godot') };
-    };
-    const exe = path.join(tmp, 'GodotFixture.cmd');
-    write(exe, '@echo off\r\nif defined FIXTURE_IMPORT_FAIL exit /b 9\r\nexit /b 0\r\n');
-    const phase = ({ a, game }, action) => call('slotimport', a, action, game, exe).trim();
-    const watchdog = path.join(jobs, '..', 'run_timeout.ps1');
-    let coldImportFloor;
-    if (windows) {
-      const probe = path.join(tmp, 'import_ceiling.ps1');
-      write(probe, ". $args[0] -LibraryOnly\nGet-SlotImportCeiling 0 'cold import, full'\n");
-      const result = runScript(probe, {}, watchdog);
-      assert.equal(result.status, 0, result.out);
-      assert.match(result.out.trim(), /^[1-9]\d*$/);
-      coldImportFloor = Number(result.out.trim());
-    }
-    const importStep = ({ a, game }, step, limit, failed = false) => {
-      const status = path.join(a, 'status.txt');
-      write(status, '');
-      const result = runScript(watchdog, { ...importEnv, PC_RUNNER_TEST: '1',
-        PC_TEST_GPU_ROOT: importRoot, PC_TEST_TIMEOUT_LOG: path.join(tmp, 'import_watchdog.txt'), OJ_OUT: a,
-        FIXTURE_IMPORT_FAIL: failed ? '1' : '', TMO_GODOT_PROOF: '1', TMO_STEP: step, JW_ST: status,
-        TMO_ARGS: `${limit} "${exe}" --headless --path "${game}" --import` });
-      assert.equal(result.status, failed ? 9 : 0, result.out);
-      return read(status);
-    };
-    const warm = checkout('warm_import', 1);
-    assert.equal(phase(warm, 'begin'), 'cold import, full');
-    if (windows) assert(importStep(warm, 'new import', 1800).includes(`new import: cold import, full (ceiling ${coldImportFloor} s)`));
-    // Use the same names and fingerprints as Godot. A script-class cache alone can be left by a failed import.
-    const asset = 'assets/ships/pilot/pilot.glb';
-    const digest = createHash('md5').update('res://' + asset).digest('hex');
-    const sourceMd5 = createHash('md5').update('unchanged pilot').digest('hex');
-    const stamp = `.godot/imported/pilot.glb-${digest}.md5`;
-    const artifact = `.godot/imported/pilot.glb-${digest}.scn`;
-    write(path.join(warm.game, asset), 'unchanged pilot');
-    write(path.join(warm.game, asset + '.import'), 'import options');
-    write(path.join(warm.game, '.godot/global_script_class_cache.cfg'), 'script scan');
-    assert.equal(phase(warm, 'begin'), 'cold import, full');
-    write(path.join(warm.game, stamp), `source_md5="${sourceMd5}"\n`);
-    write(path.join(warm.game, artifact), 'completed artifact');
-    phase(warm, 'complete');
-    assert.equal(phase(warm, 'begin'), 'warm import');
-    phase(warm, 'complete');
-    if (windows) assert.match(importStep(warm, 'ship import', 600), /ship import: warm import \(ceiling 600 s\)/);
-
-    // A donor is not read while held. After release, a fresh checkout gets a private copy.
-    const reset = checkout('reset_import', 2, { OJ_SLOT_AVOID: 'slot_gpu_1' });
-    write(path.join(reset.game, asset), 'unchanged pilot');
-    assert.equal(phase(reset, 'begin'), 'cold import, full');
-    call('slotrelease', warm.a);
-    write(path.join(reset.game, asset), 'changed pilot');
-    assert.equal(phase(reset, 'begin'), 'cold import, full');
-    assert(!fs.existsSync(path.join(reset.game, asset + '.import')));
-    write(path.join(reset.game, asset), 'unchanged pilot');
-    write(path.join(warm.game, asset + '.import'), '[remap]\nvalid=false\n');
-    assert.equal(phase(reset, 'begin'), 'cold import, full');
-    write(path.join(warm.game, asset + '.import'), 'import options');
-    assert.equal(phase(reset, 'begin'), 'cold import, seeded from slot_gpu_1');
-    assert.equal(read(path.join(reset.game, stamp)).trim(), `source_md5="${sourceMd5}"`);
-    assert.equal(read(path.join(reset.game, artifact)), 'completed artifact');
-    assert.equal(read(path.join(reset.game, asset + '.import')), 'import options');
-    assert(!fs.existsSync(path.join(reset.game, '.godot/global_script_class_cache.cfg')));
-    assert(!fs.existsSync(path.join(reset.game, '.godot/slot_import.json')), 'seeding alone cannot report warm');
-    write(path.join(reset.game, artifact), 'replacement');
-    assert.equal(read(path.join(warm.game, artifact)), 'completed artifact');
-    call('slotrelease', reset.a);
-
-    // A re-checkout after recovery leaves the old tree in an archive and starts with no local import cache.
-    const resetRepo = path.join(importRoot, 'slots', 'slot_gpu_2', 'repo');
-    assert.equal(path.dirname(reset.game), resetRepo);
-    fs.renameSync(resetRepo, path.join(importRoot, 'retained_repo'));
-    const nearby = checkout('nearby_import', 3, { OJ_SLOT_AVOID: 'slot_gpu_1' }, two);
-    assert(!fs.existsSync(path.join(nearby.game, '.godot')));
-    write(path.join(nearby.game, asset), 'unchanged pilot');
-    assert.equal(phase(nearby, 'begin'), 'cold import, full', 'different project settings are not seeded');
-    write(path.join(nearby.game, 'project.godot'), projectFile('one'));
-    if (windows) {
-      assert(importStep(nearby, 'ship import', 120, true).includes(`ship import: cold import, seeded from slot_gpu_1 (ceiling ${coldImportFloor} s)`));
-      assert(!fs.existsSync(path.join(nearby.game, '.godot/slot_import.json')), 'a failed Godot step is not marked warm');
-    } else {
-      assert.equal(phase(nearby, 'begin'), 'cold import, seeded from slot_gpu_1', 'a nearby pin with matching inputs is seedable');
-    }
-    call('slotrelease', nearby.a);
-    console.log('PASS slot imports: cold reset, busy donor and changed inputs rejected, exact and nearby private seeds, completed warm import');
-  }
-  if (process.argv.includes('--import-only')) return;
-
-  if (!baseConflictOnly) {
-    const shipRoot = path.join(tmp, 'stage7-vt');
-    const sourceGame = path.join(shipRoot, 'build', 'godot');
-    const previous = {
-      'assets/ships/V16_37/V16_37.glb': 'previous ship\n',
-      'assets/ships/V16_37/V16_37_damage.glb': 'previous damage\n',
-      'gen/manifest.json': '{"ships":{}}\n',
-      'gen/ships/V16_37.scn': 'previous scene\n',
-    };
-    for (const [rel, bytes] of Object.entries(previous)) write(path.join(sourceGame, rel), bytes);
-    const stage = (...args) => {
-      const result = run({ OJ_SLOT_KIND: 'gpu', PC_TEST_HELPER_VT: shipRoot,
-        PC_TEST_SLOT_OWNER_PID: String(process.pid), PC_TEST_LEFTOVER_CAP: '1024' }, ...args);
-      assert.equal(result.status, 0, result.out);
-      return result.out;
-    };
-    for (const [n, outcome] of ['pass', 'fail'].entries()) {
-      const a = attempt('pilot_' + outcome, n, shipRoot);
-      stage('slot', a, 'ship', one);
-      const repo = read(path.join(a, 'slot_repo.txt')).trim();
-      const game = path.join(repo, 'godot');
-      const at = rel => path.join(game, rel);
-      const oldWork = at('.stage7-replaced-old/previous/old.txt');
-      if (outcome === 'fail') {
-        write(oldWork, 'another attempt\n');
-        write(at('.stage7.lock'), 'pre-existing lock\n');
-      }
-      const beforeMtime = fs.statSync(at('assets/ships/V16_37/V16_37.glb')).mtimeMs;
-      assert.match(stage('slotstage7', a, 'save', 'V16_37', 'pilot'), /baseline saved/);
-      // Model a completed install or an interrupted install after the old ship has been moved.
-      const debris = at('.stage7-replaced-new');
-      fs.mkdirSync(path.join(debris, 'previous'), { recursive: true });
-      fs.renameSync(at('assets/ships/V16_37'), path.join(debris, 'previous', 'V16_37'));
-      write(path.join(debris, 'incoming', 'big.bin'), Buffer.alloc(4096, 3));
-      if (outcome === 'pass') {
-        write(at('.stage7.lock'), '');
-        write(at('assets/ships/V16_37/V16_37.glb'), Buffer.alloc(4096, 2));
-        write(at('assets/ships/V16_37/V16_37.glb.import'), 'new sidecar\n');
-      }
-      write(at('assets/ships/manifest.json'), '{"ships":{"V16_37":{}}}\n');
-      write(at('gen/manifest.json'), '{"ships":{"V16_37":{}}}\n');
-      write(at('gen/ships/V16_37.scn'), 'new scene\n');
-      write(at('godot-unrelated.txt'), 'save me\n');
-      assert.match(stage('slotstage7', a, 'restore', 'V16_37'), /slot restored/);
-      for (const [rel, bytes] of Object.entries(previous)) assert.equal(read(at(rel)), bytes, rel);
-      assert.equal(fs.statSync(at('assets/ships/V16_37/V16_37.glb')).mtimeMs, beforeMtime);
-      assert.equal(read(at('assets/ships/manifest.json')), '{"ships":{}}\n');
-      assert(!fs.existsSync(debris));
-      assert(!fs.existsSync(at('assets/ships/V16_37/V16_37.glb.import')));
-      if (outcome === 'fail') {
-        assert.equal(read(oldWork), 'another attempt\n');
-        assert.equal(read(at('.stage7.lock')), 'pre-existing lock\n');
-      } else {
-        assert(!fs.existsSync(at('.stage7.lock')));
-      }
-      stage('slotrelease', a);
-      const next = attempt('next_' + outcome, n, shipRoot);
-      assert.match(stage('slot', next, 'next', one), /slot repo reused/);
-      assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo);
-      assert(!fs.existsSync(path.join(path.dirname(repo), 'hold.txt')));
-      const leftovers = path.join(a, 'out_ship', 'slot_leftovers');
-      assert.equal(read(path.join(leftovers, 'files/godot/godot-unrelated.txt')), 'save me\n');
-      assert(!fs.existsSync(path.join(leftovers, 'files/godot/assets/ships')));
-      assert(!fs.existsSync(path.join(leftovers, 'files/godot/gen')));
-      assert(!fs.existsSync(path.join(leftovers, 'files/godot/.stage7-replaced-new')));
-      stage('slotrelease', next);
-    }
-    console.log('PASS stage 7 slot reuse: completed and interrupted installs restore the old fleet and save only other leftovers');
-    if (process.argv.includes('--stage7-only')) return;
-  }
 
   // 2777: a sky comparison plans both pins up front, and differently named jobs keep the same local import inputs.
+  git(['switch', '-qc', 'fixture-code'], work);
   const codeOnly = 'godot/probe.gd';
   write(path.join(work, codeOnly), 'extends Node\n');
   git(['add', codeOnly], work);
   git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'code only'], work);
   const scriptPin = git(['rev-parse', 'HEAD'], work);
-  git(['--git-dir', source, 'fetch', '-q', work, 'HEAD:refs/heads/fixture-code']);
+  git(['switch', '-q', 'main'], work);
+
+  // 2898: Base changes the same line as the slot pin and adds a file that Git stages before reporting the clash.
+  git(['switch', '-q', '-c', 'fixture-base', one], work);
+  write(path.join(work, clashPath), projectFile('incoming'));
+  write(path.join(work, stagedPath), 'added by the Base branch\n');
+  git(['add', '-A'], work);
+  git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'conflicting Base'], work);
+  const baseTip = git(['rev-parse', 'HEAD'], work);
+  git(['switch', '-qc', 'fixture-bench', one], work);
+  write(path.join(work, 'godot/bench/look_bench.gd'), 'bench tool fixture\n');
+  write(path.join(work, 'tools/picture_font.json'), '{}\n');
+  git(['add', '-A'], work);
+  git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'bench tools'], work);
+  const benchPin = git(['rev-parse', 'HEAD'], work);
+  git(['switch', '-q', 'main'], work);
+
+  const source = path.join(tmp, 'source.git');
+  git(['clone', '-q', '--bare', work, source], tmp);
+  return { source, pins: { one, two, changed, scriptPin, baseTip, benchPin } };
+}
+
+function stage7({ tmp, attempt, run }, { one }) {
+  const shipRoot = path.join(tmp, 'stage7-vt');
+  const sourceGame = path.join(shipRoot, 'build', 'godot');
+  const previous = {
+    'assets/ships/V16_37/V16_37.glb': 'previous ship\n',
+    'assets/ships/V16_37/V16_37_damage.glb': 'previous damage\n',
+    'gen/manifest.json': '{"ships":{}}\n',
+    'gen/ships/V16_37.scn': 'previous scene\n',
+  };
+  for (const [rel, bytes] of Object.entries(previous)) write(path.join(sourceGame, rel), bytes);
+  const opts = { OJ_SLOT_KIND: 'gpu', PC_TEST_HELPER_VT: shipRoot, PC_TEST_SLOT_OWNER_PID: String(process.pid) };
+  const stage = (...args) => {
+    const result = run(opts, ...args);
+    assert.equal(result.status, 0, result.out);
+    return result.out;
+  };
+  const a = attempt('pilot_pass', 1, shipRoot);
+  stage('slot', a, 'ship', one);
+  const repo = read(path.join(a, 'slot_repo.txt')).trim(), dir = path.dirname(repo);
+  const ledger = () => JSON.parse(read(path.join(dir, 'write_ledger.json')));
+  const at = rel => path.join(repo, 'godot', rel);
+  const ship = 'assets/ships/V16_37', manifest = 'assets/ships/manifest.json';
+  const glb = ship + '/V16_37.glb', damage = ship + '/V16_37_damage.glb';
+  const other = 'gen/ships/other_hull.scn';
+  const ownDamage = 'gen/damage/V16_37_damage.scn';
+  const changedRollback = '.stage7-replaced-new/previous/edited.txt';
+  const oldHull = '.stage7-replaced-new/previous/V16_37';
+  const failedPin = '.stage7-replaced-new/failed/V16_37/pin.bin';
+  const scopes = [ship, manifest, 'gen/manifest.json', 'gen/ships/V16_37.scn', ownDamage, other, '.stage7-replaced-*', '.stage7.lock']
+    .map(rel => 'godot/' + rel).join(';');
+  const mtime = fs.statSync(at(glb)).mtimeMs;
+  assert.equal(ledger().head, one);
+  assert.match(ledger().clean, /^[0-9a-f]{64}$/);
+  stage('slotwrite', a, 'begin', 'stage7', scopes);
+  const debris = at('.stage7-replaced-new/previous');
+  fs.mkdirSync(debris, { recursive: true });
+  fs.renameSync(at(ship), path.join(debris, 'V16_37'));
+  write(at(pinnedHullFile), fs.readFileSync(at(oldHull + '/pin.bin')));
+  write(at(oldHull + '/V16_37.glb.import'), 'old unique sidecar\n');
+  write(at(failedPin), Buffer.from([0, 13, 10, 255]));
+  const large = 201 * 1024 * 1024;
+  write(at(glb), '');
+  fs.truncateSync(at(glb), large);
+  write(at(glb + '.import'), 'new sidecar\n');
+  write(at('.stage7.lock'), '');
+  write(at(manifest), '{"ships":{"V16_37":{}}}\n');
+  write(at(other), read(at(manifest)));
+  write(at('gen/manifest.json'), '{"ships":{"V16_37":{}}}\n');
+  write(at('gen/ships/V16_37.scn'), 'new scene\n');
+  write(at(ownDamage), 'generated damage scene\n');
+  write(at(changedRollback), 'rollback bytes\n');
+  write(at('unrelated.txt'), 'save me\n');
+  stage('slotwrite', a, 'end', 'stage7');
+  assert.equal(ledger().entries.find(entry => entry.path === 'godot/' + glb).size, large);
+  assert.equal(ledger().entries.find(entry => entry.path === 'godot/' + damage).hash, 'deleted');
+  assert(!ledger().entries.some(entry => entry.path === 'godot/' + glb + '.import'), 'live ignored sidecars are covered by rule');
+  assert(ledger().entries.some(entry => entry.path === 'godot/' + oldHull + '/V16_37.glb.import'), 'rollback sidecars are not cache');
+  assert(!ledger().entries.some(entry => entry.path === 'godot/unrelated.txt'));
+  const out = path.join(a, 'out_ship');
+  const evidence = 'godot/' + ship + '=installed/V16_37;godot/' + manifest + '=installed_manifest.json';
+  write(path.join(out, 'installed_manifest.json'), 'wrong manifest\n');
+  const savedGlb = path.join(out, 'installed/V16_37/V16_37.glb');
+  write(savedGlb, '');
+  fs.copyFileSync(at(glb), savedGlb);
+  fs.copyFileSync(at(glb + '.import'), savedGlb + '.import');
+  fs.copyFileSync(at(pinnedHullFile), path.join(out, 'installed/V16_37/pin.bin'));
+  const seal = () => run(opts, 'slotwrite', a, 'saved', 'stage7', out, '-Evidence', evidence);
+  assert.notEqual(seal().status, 0, 'a copy with a different manifest cannot seal the ledger');
+  assert.equal(ledger().receipts.length, 0);
+  fs.copyFileSync(at(manifest), path.join(out, 'installed_manifest.json'));
+  const sealed = seal();
+  assert.equal(sealed.status, 0, sealed.out);
+  assert.equal(ledger().receipts[0].writer, 'stage7');
+  // Bytes modified after the writer was recorded remain unexplained, even if they are in a writer's scope.
+  const changed = 'gen/ships/V16_37.scn';
+  write(at(changed), 'later scene\n');
+  write(at(changedRollback), 'later rollback edit\n');
+  stage('slotrelease', a);
+  const next = attempt('next_pass', 2, shipRoot);
+  assert.match(stage('slot', next, 'next', one), /slot repo reused/);
+  assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo);
+  for (const [rel, bytes] of Object.entries(previous)) assert.equal(read(at(rel)), bytes, rel);
+  assert.equal(fs.statSync(at(glb)).mtimeMs, mtime);
+  assert.equal(read(at(manifest)), '{"ships":{}}\n');
+  assert(!fs.existsSync(at(glb + '.import')), 'the pilot sidecar is not carried back onto the original hull');
+  assert(!fs.existsSync(debris));
+  assert(!fs.existsSync(at('.stage7.lock')));
+  assert(!fs.existsSync(path.join(dir, 'hold.txt')));
+  const leftovers = path.join(out, 'slot_leftovers');
+  assert.equal(read(path.join(leftovers, 'files/godot/unrelated.txt')), 'save me\n');
+  assert.equal(read(path.join(leftovers, 'files/godot', changed)), 'later scene\n');
+  assert.equal(read(path.join(leftovers, 'files/godot', other)), '{"ships":{"V16_37":{}}}\n',
+    'same writer and same bytes as a saved file do not prove this exact path');
+  assert.equal(read(path.join(leftovers, 'files/godot', changedRollback)), 'later rollback edit\n');
+  assert.equal(read(path.join(leftovers, 'files/godot/gen/manifest.json')), '{"ships":{"V16_37":{}}}\n');
+  assert(!fs.existsSync(path.join(leftovers, 'files/godot/assets/ships')));
+  assert(!fs.existsSync(path.join(leftovers, 'files/godot', ownDamage)), 'the job hull generated damage scene is rebuildable');
+  const savedOldHull = path.join(leftovers, 'files/godot', oldHull);
+  assert.deepEqual(fs.readFileSync(at(pinnedHullFile)), pinnedHullBytes);
+  assert(!fs.existsSync(path.join(savedOldHull, 'pin.bin')), 'the rollback file matching its original Git blob resets');
+  assert.equal(read(path.join(savedOldHull, 'V16_37.glb')), previous[glb], 'the previous loose fleet file is saved');
+  assert.equal(read(path.join(savedOldHull, 'V16_37.glb.import')), 'old unique sidecar\n');
+  assert.deepEqual(fs.readFileSync(path.join(leftovers, 'files/godot', failedPin)), Buffer.from([0, 13, 10, 255]));
+  assert(!fs.existsSync(at('.stage7-replaced-new')), 'saved rollback files also leave the slot');
+  assert(!fs.existsSync(path.join(leftovers, 'changes.patch')), 'sealed manifest is not included in leftover patches');
+  stage('slotrelease', next);
+  console.log('PASS slot ledger: saved 201 MiB pilot and Git-identical rollback file reset, unsaved paths and later edits are preserved');
+}
+
+function stray({ vt, attempt, run }, { one, two }) {
+  const opts = { OJ_SLOT_KIND: 'gpu', PC_TEST_SLOT_OWNER_PID: String(process.pid), PC_TEST_LEFTOVER_CAP: '32' };
+  const call = (...args) => {
+    const result = run(opts, ...args);
+    assert.equal(result.status, 0, result.out);
+    return result.out;
+  };
+  const a = attempt('stray', 1);
+  call('slot', a, 'ship', one);
+  const repo = read(path.join(a, 'slot_repo.txt')).trim(), dir = path.dirname(repo);
+  const extra = 'godot/.stage7-replaced-looking/unique.bin';
+  const rollback = 'godot/.stage7-replaced-hold/previous/V16_37';
+  const pinned = rollback + '/pin.bin', unique = rollback + '/only-there.bin';
+  const wrongPath = rollback + '/wrong-path.bin', uniqueBytes = 'rollback only\n';
+  const unsealed = 'godot/unsealed.txt', missing = 'godot/missing.bin', corrupted = 'godot/corrupt.bin', verified = 'godot/verified.bin';
+  call('slotwrite', a, 'begin', 'stage7', [unsealed, missing, corrupted, verified, 'godot/.stage7-replaced-hold'].join(';'));
+  write(path.join(repo, unsealed), 'pending write\n');
+  for (const rel of [missing, corrupted, verified]) write(path.join(repo, rel), Buffer.alloc(47, 9));
+  write(path.join(repo, pinned), pinnedHullBytes);
+  write(path.join(repo, unique), uniqueBytes);
+  write(path.join(repo, wrongPath), pinnedHullBytes); // Same blob at a different original path is not proof.
+  call('slotwrite', a, 'end', 'stage7');
+  const ledgerFile = path.join(dir, 'write_ledger.json');
+  const legacy = JSON.parse(read(ledgerFile));
+  for (const rel of [pinned, unique, wrongPath]) legacy.entries.find(entry => entry.path === rel).rebuildable = true;
+  write(ledgerFile, JSON.stringify(legacy)); // An in-flight run from the previous head trusted the whole tree.
+  const out = path.join(a, 'out_ship');
+  for (const rel of [missing, corrupted, verified]) write(path.join(out, rel), Buffer.alloc(47, 9));
+  call('slotwrite', a, 'saved', 'stage7', out, '-Evidence', [missing, corrupted, verified].map(rel => rel + '=' + rel).join(';'));
+  fs.unlinkSync(path.join(out, missing));
+  write(path.join(out, corrupted), Buffer.alloc(47, 1)); // Same size, different hash.
+  write(path.join(repo, extra), Buffer.alloc(47, 7));
+  call('slotrelease', a);
+  const next = attempt('next_stray', 2);
+  call('slot', next, 'next', two);
+  assert.notEqual(read(path.join(next, 'slot_repo.txt')).trim(), repo);
+  const note = read(path.join(dir, 'hold.txt'));
+  assert(note.includes('last use: ' + a + ' ship'), note);
+  assert(note.includes('unexplained: ' + extra + ' [??] (47 bytes)'), note);
+  assert(note.includes('unexplained: ' + unique + ' [??] (14 bytes)'), note);
+  assert(note.includes('unexplained: ' + wrongPath + ' [??] (4 bytes)'), note);
+  assert(!note.includes('unexplained: ' + pinned), 'only rollback bytes at the right Git path are explained');
+  assert(note.includes('unexplained: ' + unsealed), 'unreceipted writes remain protected');
+  assert(note.includes('unexplained: ' + missing), 'a missing copy cannot authorize reset');
+  assert(note.includes('unexplained: ' + corrupted), 'a changed copy cannot authorize reset');
+  assert(!note.includes('unexplained: ' + verified), 'the exact intact copy still counts');
+  assert.deepEqual(fs.readFileSync(path.join(repo, missing)), Buffer.alloc(47, 9));
+  assert.deepEqual(fs.readFileSync(path.join(repo, corrupted)), Buffer.alloc(47, 9));
+  assert.equal(fs.statSync(path.join(repo, extra)).size, 47);
+  assert.equal(read(path.join(repo, unique)), uniqueBytes);
+  assert.equal(git(['rev-parse', 'HEAD'], repo), one);
+  const events = read(path.join(vt, 'board', 'ALERT_gpu_slots.jsonl')).trim().split('\n').map(JSON.parse);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].attempt, a);
+  assert(events[0].paths.some(item => item.includes(extra)));
+  assert(fs.existsSync(events[0].archive));
+  assert.match(call('slotrehabilitate', path.basename(dir)), /hold kept.*not proven by the write ledger/);
+  call('slotrelease', next);
+  console.log('PASS slot ledger: unrecorded, unsealed, missing-copy and changed-copy paths stay held with one Board event');
+}
+
+function overlay({ tmp, attempt, run, runScript }, { one }) {
+  const a = attempt('bench', 1);
+  const opts = { LB_LEASE: a };
+  const checkout = run(opts, 'slot', a, 'bench', one);
+  assert.equal(checkout.status, 0, checkout.out);
+  const repo = read(path.join(a, 'slot_repo.txt')).trim();
+  const ledger = () => JSON.parse(read(path.join(path.dirname(repo), 'write_ledger.json')));
+  const rel = 'godot/bench/look_bench.gd';
+  const target = path.join(repo, rel);
+  const tool = path.join(tmp, 'bench-tool'), backup = path.join(tmp, 'backup');
+  write(path.join(tool, rel), 'pinned overlay\n');
+  const script = path.join(jobs, '..', 'look_bench_overlay.ps1');
+  const apply = mode => runScript(script, opts, mode, tool, repo, backup);
+  let result = apply('stage');
+  assert.equal(result.status, 0, result.out);
+  assert.equal(read(target), 'pinned overlay\n');
+  assert.equal(ledger().entries.find(e => e.path === rel).writer, 'bench-overlay');
+  assert.equal(ledger().pending, null);
+  write(target, 'unexplained later edit\n');
+  result = apply('restore');
+  assert.notEqual(result.status, 0, result.out);
+  assert.match(result.out, /changed after staging/);
+  assert.equal(read(target), 'unexplained later edit\n');
+  assert(fs.existsSync(path.join(backup, rel.slice('godot/'.length) + '.absent')));
+  write(target, 'pinned overlay\n');
+  result = apply('restore');
+  assert.equal(result.status, 0, result.out);
+  assert(!fs.existsSync(target));
+  assert.equal(ledger().entries.find(e => e.path === rel).hash, 'deleted');
+  assert.equal(run(opts, 'slotrelease', a).status, 0);
+  console.log('PASS look bench overlay records writes and will not restore over an unexplained edit');
+}
+
+function benchHook({ tmp, vt, env, attempts, attempt, run }, { benchPin, two }) {
+  const extra = 'bench temporary.txt';
+  const output = 'bench output.txt';
+  const prior = 'already here.txt';
+  const profile = path.join(tmp, 'profile');
+  const testRoot = windows ? path.join(profile, 'Downloads', 'voidsworn_test') : vt;
+  const opts = { PC_TEST_HELPER_VT: testRoot, OJ_SLOT_KIND: 'gpu', LB_PRE_SCOPE: [clashPath, extra].join(';') };
+  const call = (...args) => {
+    const result = run(opts, ...args);
+    assert.equal(result.status, 0, result.out);
+    return result.out;
+  };
+  let a, repo;
+  if (windows) {
+    // Run the actual batch, pinning and slot release. Stub only preflight, the watchdog's tools and rendering.
+    const pc = path.join(tmp, 'tools'), testJobs = path.join(pc, 'jobs');
+    for (const rel of ['jobs/look_bench.bat', 'jobs/look_bench_import.bat', 'jobs/opus_job_head.ps1',
+      'jobs/slot_payloads.ps1', 'runner_common.ps1', 'look_bench_overlay.ps1', 'facts.json']) {
+      write(path.join(pc, rel), fs.readFileSync(path.join(jobs, '..', rel)));
+    }
+    write(path.join(pc, 'capture_preflight.ps1'), `[IO.File]::WriteAllText((Join-Path $env:R '${prior}'), 'existing edit')\n`);
+    write(path.join(pc, 'look_bench_compat.ps1'), 'exit 0\n');
+    const bat = (file, lines) => write(file, ['@echo off', ...lines, ''].join('\r\n'));
+    bat(path.join(pc, 'job_wrap.bat'), [
+      'if /i "%~1"=="init" set "JW_ST=%~2\\status.txt"',
+      'if /i "%~1"=="fail" set "JW_FAILED=1"',
+      'if /i "%~1"=="end" if defined JW_FAILED exit /b 1',
+      'if /i "%~1"=="run" if "%JW_STEP:~0,7%"=="render " (',
+      `  findstr /c:"hook input" "%R%\\${clashPath.replace('/', '\\')}" > nul || exit /b 1`,
+      `  if not exist "%R%\\${extra}" exit /b 1`,
+      `  if not exist "%R%\\${output}" exit /b 1`,
+      '  > "%JW_EXPECT%" echo {}',
+      '  echo LOOK_BENCH_DONE',
+      ')',
+      'exit /b 0',
+    ]);
+    const hook = path.join(tmp, 'hook.bat'), benchHome = path.join(tmp, 'bench home');
+    bat(hook, [`>> "%~1\\${clashPath.replace('/', '\\')}" echo hook input`, `> "%~1\\${extra}" echo temporary`,
+      `> "%~1\\${output}" echo keep output`, 'exit /b 0']);
+    const bench = path.join(testJobs, 'look_bench.bat');
+    const result = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `""${bench}" ${benchPin} none"`], {
+      env: { ...env, ...opts, USERPROFILE: profile, TEMP: tmp, PC_RUNNER_TEST: '1', PC_TEST_MIRROR: path.join(testRoot, 'repo-mirror.git'),
+        LB_HOME: benchHome, LB_PRE_RUN: hook, LB_TOOL_REF: benchPin, LB_FRESH: '', LB_QUIET: '1', LB_RUN_NAME: '',
+        LB_MOMENTS: '', LB_SHEETS: '', OJ_OUT: '', OJ_REPO: '', CODEX_SLOT_ATTEMPT: '', PC_GPU_QUEUE_TOKEN: '' },
+      cwd: tmp, windowsHide: true, windowsVerbatimArguments: true, encoding: 'utf8', timeout: 90000,
+    });
+    const leaseHome = path.join(testRoot, 'look_bench_slots');
+    for (const name of fs.existsSync(leaseHome) ? fs.readdirSync(leaseHome) : []) {
+      a = path.join(leaseHome, name);
+      attempts.push([a, testRoot]);
+    }
+    assert.equal(result.status, 0, result.error || readIfPresent(path.join(benchHome, 'status.txt')) || result.stderr || result.stdout);
+    assert.equal(read(path.join(benchHome, 'runs', benchPin.slice(0, 8), 'DONE.txt')).trim(), benchPin.slice(0, 8));
+    repo = read(path.join(a, 'slot_repo.txt')).trim();
+  } else {
+    // Linux Standing runs the same real ledger calls around the hook's writes without cmd or Godot.
+    a = attempt('hook_bench', 1, testRoot);
+    call('slot', a, 'bench', benchPin);
+    repo = read(path.join(a, 'slot_repo.txt')).trim();
+    write(path.join(repo, prior), 'existing edit');
+    call('slotwrite', a, 'begin', 'bench-hook', '.');
+    fs.appendFileSync(path.join(repo, clashPath), 'hook input\n');
+    write(path.join(repo, extra), 'temporary\n');
+    write(path.join(repo, output), 'keep output\n');
+    call('slotwrite', a, 'end', 'bench-hook');
+    call('slotrelease', a);
+  }
+  const dir = path.dirname(repo);
+  const ledger = JSON.parse(read(path.join(dir, 'write_ledger.json')));
+  assert.equal(ledger.pending, null);
+  const writes = ledger.entries.filter(entry => entry.writer === 'bench-hook');
+  assert.deepEqual(writes.map(entry => entry.path).sort(), [output, extra, clashPath]);
+  for (const { path: rel, hash } of writes) {
+    assert.equal(hash, createHash('sha256').update(fs.readFileSync(path.join(repo, rel))).digest('hex'));
+  }
+  assert.equal(read(path.join(repo, prior)), 'existing edit');
+  fs.unlinkSync(path.join(repo, prior)); // The fixture removes its own unrelated edit before proving hook-only reset.
+  const next = attempt('next_bench', 2, testRoot);
+  const reset = call('slot', next, 'next', two);
+  assert(!fs.existsSync(path.join(dir, 'hold.txt')), reset);
+  assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo, reset);
+  assert.equal(git(['status', '--porcelain', '--untracked-files=all'], repo), '');
+  assert.equal(read(path.join(repo, clashPath)), projectFile('two'));
+  assert(!fs.existsSync(path.join(repo, extra)));
+  assert(!fs.existsSync(path.join(repo, output)));
+  const leftovers = path.join(a, 'out_bench', 'slot_leftovers');
+  assert.equal(read(path.join(leftovers, 'files', output)).trim(), 'keep output');
+  assert(!fs.existsSync(path.join(leftovers, 'files', extra)), 'declared new input is rebuildable');
+  assert(!fs.existsSync(path.join(leftovers, 'changes.patch')), 'declared tracked input is rebuildable');
+  call('slotrelease', next);
+  console.log('PASS leased look bench hook: declared inputs reset cleanly and undeclared output is saved');
+}
+
+
+function originCase({ tmp, source, attempt, run }, { one, two }, state) {
+  const originRoot = tmp;
+  const origin = path.join(originRoot, 'origin.git');
+  const mirror = path.join(originRoot, 'repo-mirror.git');
+  git(['clone', '-q', '--bare', source, origin]);
+  const originEnv = { PC_TEST_HELPER_VT: originRoot, PC_TEST_SOURCE: origin, OJ_SLOT_KIND: 'gpu',
+    PC_TEST_SLOT_OWNER_PID: String(process.pid) };
+  const prior = attempt('prior', 1, originRoot);
+  let result = run(originEnv, 'slot', prior, 'codex', one);
+  assert.equal(result.status, 0, result.out);
+  const repo = read(path.join(prior, 'slot_repo.txt')).trim();
+  const dir = path.dirname(repo);
+  const branch = 'codex/issue-2927';
+  const ref = 'refs/heads/' + branch;
+  const commit = (checkout, message) =>
+    git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-q', '--allow-empty', '-m', message], checkout);
+  git(['switch', '-qc', branch], repo);
+  commit(repo, 'slot job');
+  const jobSha = git(['rev-parse', 'HEAD'], repo);
+  let remoteSha;
+  if (state === 'published') remoteSha = jobSha;
+  if (state === 'descendant') {
+    const publish = path.join(originRoot, 'publisher');
+    git(['clone', '-q', '--branch', branch, repo, publish]);
+    commit(publish, 'later job');
+    remoteSha = git(['rev-parse', 'HEAD'], publish);
+    git(['--git-dir', origin, 'fetch', '-q', publish, 'HEAD:' + ref]);
+  } else if (remoteSha) {
+    git(['--git-dir', origin, 'fetch', '-q', repo, 'HEAD:' + ref]);
+    git(['--git-dir', origin, 'update-ref', 'refs/heads/board/pc-out-old', jobSha]);
+  }
+  assert.equal(git(['--git-dir', mirror, 'for-each-ref', ref]), '', 'mirror has not seen the branch');
+  assert.equal(run(originEnv, 'slotrelease', prior).status, 0);
+  if (state === 'unavailable') fs.renameSync(origin, path.join(originRoot, 'offline.git'));
+
+  const next = attempt('next', 2, originRoot);
+  result = run(originEnv, 'slot', next, 'next', two);
+  const marker = path.join(dir, 'hold.txt');
+  if (state === 'unpushed') {
+    assert.equal(result.status, 0, result.out);
+    assert.notEqual(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'the claimant skips the held slot');
+    const note = read(marker);
+    assert(note.includes(ref + ' at ' + jobSha + ', not found after checking origin'), note);
+    assert.equal(git(['rev-parse', 'HEAD'], repo), jobSha, 'unpublished work stays checked out');
+  } else {
+    assert(!fs.existsSync(marker), result.out);
+    assert(!fs.existsSync(path.join(dir, 'hold_recovery.json')));
+    assert(!fs.existsSync(path.join(prior, 'out_codex', 'slot_leftovers')));
+    if (state === 'unavailable') {
+      assert.notEqual(result.status, 0, result.out);
+      assert.match(result.out, /could not check origin/);
+      assert.equal(git(['rev-parse', 'HEAD'], repo), jobSha, 'failed origin check keeps the checkout');
+    } else {
+      assert.equal(result.status, 0, result.out);
+      assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'the published commit does not block reuse');
+      assert.equal(git(['rev-parse', 'HEAD'], repo), two);
+      assert.equal(git(['--git-dir', mirror, 'rev-parse', ref]), remoteSha);
+      assert.equal(git(['--git-dir', mirror, 'for-each-ref', 'refs/heads/board/pc-out-old']), '', 'legacy relay refs stay out of the slot fetch');
+    }
+  }
+  if (result.status === 0) assert.equal(run(originEnv, 'slotrelease', next).status, 0);
+  assert.match(read(path.join(dir, 'owner.txt')), /^released /m, 'the slot lease was released');
+  console.log('PASS slot origin check: ' + state);
+}
+
+function codexPublished({ tmp, source, attempt, run, runScript }, { one }) {
+  const origin = path.join(tmp, 'origin.git');
+  const mirror = path.join(tmp, 'repo-mirror.git');
+  git(['clone', '-q', '--bare', source, origin]);
+  const out = attempt('published-base', 1, tmp);
+  const env = { PC_TEST_HELPER_VT: tmp, PC_TEST_SOURCE: origin, PC_TEST_MIRROR: mirror,
+    PC_RUNNER_TEST: '1', CODEX_SLOT_ATTEMPT: out, OJ_SLOT_KIND: 'gpu', PC_TEST_SLOT_OWNER_PID: String(process.pid) };
+  const slot = run(env, 'slot', out, 'codex', one);
+  assert.equal(slot.status, 0, slot.out);
+  const repo = read(path.join(out, 'slot_repo.txt')).trim();
+  const base = 'codex/issue-2924', branch = 'codex/issue-2948';
+  const baseRef = 'refs/heads/' + base, jobRef = 'refs/heads/' + branch;
+  const receipt = 'refs/slot-published/' + branch;
+  const commit = message => {
+    git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-q', '--allow-empty', '-m', message], repo);
+    return git(['rev-parse', 'HEAD'], repo);
+  };
+  const baseTip = commit('new Base head');
+  git(['switch', '-qc', branch], repo);
+  const committedPath = 'codex-result.txt';
+  write(path.join(repo, committedPath), 'Codex delivery\n');
+  git(['add', '--', committedPath], repo);
+  const pin = commit('confirmed job');
+  git(['--git-dir', origin, 'fetch', '-q', repo, `HEAD:${jobRef}`]);
+  const mirrorGit = (...args) => git(['--git-dir', mirror, ...args]);
+  const publish = () => runScript(runnerScript, env, 'slot-codex-published', repo, out, branch, branch);
+  const state = JSON.stringify({ status: 'running', run: 'fixture' });
+  write(path.join(out, 'status.json'), state);
+  write(path.join(out, 'validated_issue.json'), JSON.stringify({ body: `Base: ${base}\n` }));
+  write(path.join(out, 'confirmed_commit.txt'), pin);
+
+  const failed = publish();
+  assert.equal(failed.status, 14, failed.out);
+  assert.match(failed.out, /confirmed push to codex\/issue-2948, but mirror fetch failed/);
+  assert.equal(read(path.join(out, 'status.json')), state, 'a mirror fetch failure does not finalize the run as failed');
+  assert.equal(mirrorGit('for-each-ref', receipt), '', 'a failed fetch does not record publication');
+  assert.equal(git(['symbolic-ref', 'HEAD'], repo), jobRef, 'a failed fetch keeps the local branch');
+
+  git(['--git-dir', origin, 'update-ref', baseRef, baseTip]);
+  assert.equal(spawnSync('git', ['--git-dir', mirror, 'cat-file', '-e', baseTip]).status, 1,
+    'the Base commit is not yet in the lane mirror');
+  assert.equal(mirrorGit('for-each-ref', baseRef, jobRef), '', 'the mirror has neither branch ref');
+  const published = publish();
+  assert.equal(published.status, 0, published.out);
+  assert.equal(mirrorGit('rev-parse', baseRef), baseTip, 'the newest Base head is fetched by name');
+  assert.equal(mirrorGit('rev-parse', jobRef), pin, 'the published job branch is fetched by name');
+  assert.equal(mirrorGit('rev-parse', receipt), pin, 'the confirmed commit is recorded before the checkout is released');
+  const ledger = JSON.parse(read(path.join(path.dirname(repo), 'write_ledger.json')));
+  assert.equal(ledger.publication.head, pin);
+  const blob = git(['rev-parse', pin + ':' + committedPath], repo);
+  assert(ledger.publication.changes.some(row => row.includes(blob) && row.endsWith('\t' + committedPath)), 'Codex writes are recorded with their Git blob hash');
+  assert.equal(git(['rev-parse', 'HEAD'], repo), pin);
+  assert.equal(git(['for-each-ref', jobRef], repo), '', 'the recorded local job branch can be removed');
+  assert.equal(run(env, 'slotrelease', out).status, 0);
+  console.log('PASS Codex slot publication fetches the fresh Base and published job branches');
+}
+
+function comparePins({ tmp, run }, { one, two, changed, scriptPin }) {
   const fleetVt = path.join(tmp, 'fleet-vt');
   fs.mkdirSync(fleetVt);
   const fleet = (...args) => run({ PC_TEST_HELPER_VT: fleetVt }, ...args);
@@ -382,31 +727,23 @@ try {
   assert.equal(fleet('slotcompare', pinPlan, scriptPin).status, 0);
   assert.equal(fs.readFileSync(pinPlan, 'utf8').trim(), `${scriptPin} ${clipPin} same`, 'default BEFORE comes from the mirror main');
   assert.notEqual(fleet('slotcompare', pinPlan, one, 'f'.repeat(40)).status, 0, 'a missing BEFORE pin fails before render');
+}
 
-  // 2898: Base changes the same line as the slot pin and adds a file that Git stages before reporting the clash.
-  git(['switch', '-q', '-c', 'fixture-base', one], work);
-  const clashPath = 'godot/project.godot', stagedPath = 'godot/base-only.txt';
-  write(path.join(work, clashPath), projectFile('incoming'));
-  write(path.join(work, stagedPath), 'added by the Base branch\n');
-  git(['add', '-A'], work);
-  git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'conflicting Base'], work);
-  const baseTip = git(['rev-parse', 'HEAD'], work);
-  git(['switch', '-q', 'main'], work);
-
+function baseConflict({ tmp, source, attempt, run, runScript }, { two, baseTip }) {
   const baseRoot = path.join(tmp, 'base-vt');
   const baseEnv = { PC_TEST_HELPER_VT: baseRoot, PC_TEST_SLOT_OWNER_PID: String(process.pid), PC_RUNNER_TEST: '1' };
   const failedBase = attempt('failedBase', 1, baseRoot), nextBase = attempt('nextBase', 2, baseRoot);
   let baseRun = run(baseEnv, 'slot', failedBase, 'codex', two);
   assert.equal(baseRun.status, 0, baseRun.out);
   const baseRepo = read(path.join(failedBase, 'slot_repo.txt')).trim();
-  git(['fetch', '-q', work, 'fixture-base:refs/remotes/origin/fixture-base'], baseRepo);
+  git(['fetch', '-q', source, 'fixture-base:refs/remotes/origin/fixture-base'], baseRepo);
   git(['config', 'user.name', 'Fixture'], baseRepo);
   git(['config', 'user.email', 'fixture@example.invalid'], baseRepo);
   write(path.join(failedBase, 'issue_body.txt'), 'Base: fixture-base\n');
   write(path.join(failedBase, 'status.json'), JSON.stringify({ run: 'fixture' }));
   write(path.join(failedBase, 'prepare.json'), JSON.stringify({ run: 'fixture', repo: baseRepo, refs: { 'fixture-base': baseTip } }));
   // Use the fixture's lease, not CODEX_SLOT_ATTEMPT inherited from the job running the tests.
-  baseRun = runScript(path.join(jobs, '..', 'runner_common.ps1'), { ...baseEnv, CODEX_SLOT_ATTEMPT: failedBase }, 'base',
+  baseRun = runScript(runnerScript, { ...baseEnv, CODEX_SLOT_ATTEMPT: failedBase }, 'base',
     baseRepo, failedBase, path.join(failedBase, 'issue_body.txt'));
   assert.notEqual(baseRun.status, 0, baseRun.out);
   assert.match(baseRun.out, /aborted the merge; no agent started/);
@@ -425,7 +762,7 @@ try {
   assert(!fs.existsSync(path.join(path.dirname(baseRepo), 'hold.txt')));
   assert.equal(git(['status', '--porcelain'], baseRepo), '');
   assert(fs.existsSync(path.join(failedBase, 'base_conflict.patch')));
-  const archived = runScript(path.join(jobs, '..', 'runner_common.ps1'), baseEnv, 'init',
+  const archived = runScript(runnerScript, baseEnv, 'init',
     failedBase, 'codex/issue-2898', 'archive-codex');
   assert.equal(archived.status, 0, archived.out);
   const runs = path.join(failedBase, 'runs');
@@ -450,7 +787,7 @@ try {
   assert.equal(git(['status', '--porcelain'], baseRepo), '');
   const savedIndex = path.join(nextBase, 'out_codex', 'slot_leftovers');
   const replay = path.join(tmp, 'leftovers-replay');
-  git(['clone', '-q', '--no-checkout', work, replay]);
+  git(['clone', '-q', '--no-checkout', source, replay]);
   git(['checkout', '-q', '--detach', two], replay);
   git(['apply', '--index', path.join(savedIndex, 'index.patch')], replay);
   assert.equal(read(path.join(replay, clashPath)), projectFile('index only'));
@@ -460,8 +797,13 @@ try {
   assert.deepEqual(fs.readFileSync(path.join(replay, stagedPath)), Buffer.from([0, 2, 254]));
   assert.equal(run(baseEnv, 'slotrelease', resetBase).status, 0);
   console.log('PASS staged leftovers: binary patches replay both the index and worktree after a clean slot reset');
-  if (baseConflictOnly) return;
+}
 
+function warmFleet({ tmp, attempt, run }, { one, two, changed, scriptPin }) {
+  const fleetVt = path.join(tmp, 'fleet-vt');
+  fs.mkdirSync(fleetVt);
+  const fleet = (...args) => run({ PC_TEST_HELPER_VT: fleetVt }, ...args);
+  const clipPin = changed || two;
   const clip = attempt('fleetClip', 1, fleetVt), bench = attempt('fleetBench', 1, fleetVt), newer = attempt('fleetSky', 1, fleetVt);
   const installed = path.join(fleetVt, 'build', 'godot');
   const hullPath = 'assets/ships/fixture/hull[1].png';
@@ -539,8 +881,112 @@ try {
   assert(!fs.existsSync(path.join(split, 'checkouts.txt')), 'the split sky does not make a private clone');
   assert.equal(fleet('slotrelease', split).status, 0);
   console.log('PASS 2777 warm fleet: clip to bench retained exact mtimes, sidecars and cache across code-only pins; changed bytes updated and unique work saved; sky same/split pins and second lease verified');
-  if (process.argv.includes('--warm-fleet-only')) return;
+}
 
+function heldSlots({ tmp, env, attempts, run, runScript }, { one, two }) {
+  // Reproduce the GPU queue stall with a real conflicted index and an old hold on the other eligible slot.
+  const holdRoot = path.join(tmp, 'holds'), holdEnv = { PC_TEST_HELPER_VT: holdRoot, PC_TEST_SLOT_OWNER_PID: String(process.pid) };
+  const first = path.join(holdRoot, 'slots', 'slot_gpu_1'), second = path.join(holdRoot, 'slots', 'slot_gpu_2');
+  const prior = path.join(holdRoot, 'last_job', 'out_20261203_000001_1');
+  const entrant = path.join(holdRoot, 'next_job', 'out_20261203_000002_1');
+  for (const folder of [prior, entrant]) {
+    fs.mkdirSync(folder, { recursive: true }); attempts.push([folder, holdRoot]);
+  }
+  let r = run(holdEnv, 'slot', prior, 'new', one);
+  assert.equal(r.status, 0, r.out);
+  r = run(holdEnv, 'slotrelease', prior);
+  assert.equal(r.status, 0, r.out);
+  const conflictRepo = path.join(first, 'repo'), relative = 'godot/project.godot';
+  const privateBlob = git(['hash-object', '-w', 'godot/project.godot'], conflictRepo); // use a private stage below
+  write(path.join(conflictRepo, relative), 'staged-only work\n');
+  const stageBlob = git(['hash-object', '-w', relative], conflictRepo);
+  assert.notEqual(stageBlob, privateBlob);
+  const incomingBlob = git(['rev-parse', `${two}:${relative}`], conflictRepo);
+  const staged = spawnSync('git', ['update-index', '--index-info'], { cwd: conflictRepo, encoding: 'utf8',
+    input: `0 ${'0'.repeat(40)}\t${relative}\n100644 ${privateBlob} 1\t${relative}\n100644 ${stageBlob} 2\t${relative}\n100644 ${incomingBlob} 3\t${relative}\n` });
+  assert.equal(staged.status, 0, staged.stderr);
+  write(path.join(conflictRepo, relative), 'merge work on disk\n');
+  write(path.join(conflictRepo, '.git', 'MERGE_HEAD'), `${two}\n`);
+  write(path.join(conflictRepo, 'untracked-result.bin'), Buffer.from([0, 17, 255]));
+  write(path.join(conflictRepo, 'godot/.godot/cache'), 'rebuildable\n');
+  const oldHold = path.join(second, 'hold.txt');
+  write(oldHold, 'fixture: old base merge hold\n');
+  fs.utimesSync(oldHold, new Date(), new Date(Date.now() - 2 * 3600000));
+
+  r = run(holdEnv, 'slot', entrant, 'new', two);
+  assert.notEqual(r.status, 0, r.out);
+  assert.match(r.out, /no free gpu slot/);
+  const eventsFile = path.join(holdRoot, 'board', 'ALERT_gpu_slots.jsonl');
+  const events = () => read(eventsFile).trim().split('\n').map(line => JSON.parse(line));
+  const set = events().find(event => event.kind === 'hold-set' && event.slot === 'slot_gpu_1');
+  assert(set && set.age_seconds < 15 && /Git operation.*MERGE_HEAD/.test(set.reason), JSON.stringify(events()));
+  const recovery = set;
+  assert(recovery.archive && recovery.paths.some(item => item.includes(relative)), JSON.stringify(events()));
+  assert(events().some(event => event.kind === 'runner-wait' && event.slot === 'slot_gpu_2' && event.old &&
+    event.age_seconds >= 7100 && event.reason === 'fixture: old base merge hold' && event.job === entrant));
+  assert(fs.existsSync(path.join(first, 'hold.txt')));
+  assert.equal(read(path.join(conflictRepo, relative)), 'merge work on disk\n');
+  const readZip = spawnSync(shell, ['-NoProfile', '-Command',
+    'Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip=[IO.Compression.ZipFile]::OpenRead($env:FIX_ZIP); ' +
+    'try { $zip.Entries | ForEach-Object { $_.FullName }; $f=$zip.GetEntry("repo/godot/project.godot").Open(); ' +
+    '$reader=New-Object IO.StreamReader($f); try { $reader.ReadToEnd() } finally { $reader.Dispose() } } finally { $zip.Dispose() }'],
+    { env: { ...env, FIX_ZIP: recovery.archive }, encoding: 'utf8', timeout: 15000 });
+  assert.equal(readZip.status, 0, readZip.stderr);
+  for (const entry of ['repo/.git/index', 'repo/.git/MERGE_HEAD', `repo/.git/objects/${stageBlob.slice(0, 2)}/${stageBlob.slice(2)}`,
+    'repo/untracked-result.bin', 'merge work on disk']) assert(readZip.stdout.includes(entry), readZip.stdout);
+  assert(!readZip.stdout.includes('godot/.godot/cache'), readZip.stdout);
+
+  const queue = path.join(holdRoot, 'queue');
+  for (const folder of ['logs', 'running', 'done', 'failed']) fs.mkdirSync(path.join(queue, folder), { recursive: true });
+  const watcherJob = 'pending.bat', pending = path.join(queue, watcherJob);
+  write(pending, '@exit /b 0\r\n');
+  const claim = (mode = 'queue-start') => runScript(runnerScript, holdEnv, mode, queue, watcherJob, 'gpu-warm');
+  r = claim('queue-slot-check');
+  assert.equal(r.status, 3, r.out);
+  const queuedEvents = events().filter(event => event.kind === 'queue-wait');
+  assert.deepEqual(queuedEvents.map(event => event.slot), ['slot_gpu_2']);
+  assert.equal(queuedEvents[0].old, true);
+  assert.equal(queuedEvents[0].job, watcherJob);
+  assert.equal(claim().status, 3);
+  assert.equal(events().filter(event => event.kind === 'queue-wait').length, 1, 'watcher retries do not flood the Board');
+  assert(fs.existsSync(pending));
+  assert.deepEqual(fs.readdirSync(path.join(queue, 'running')), []);
+  assert(!fs.existsSync(path.join(queue, 'logs', watcherJob + '.status.json')), 'the blocked job used no attempt');
+
+  // A release must back up even a legacy hold with no recovery receipt. If that save fails, keep the conflict and hold.
+  fs.unlinkSync(path.join(first, 'hold_recovery.json'));
+  r = run({ ...holdEnv, PC_TEST_SPACE_FREE_MB: '0' }, 'slotrelease', 'slot_gpu_1', 'merge');
+  assert.notEqual(r.status, 0, r.out);
+  assert.match(r.out, /recovery ZIP would cross the PC disk floor/);
+  assert(fs.existsSync(path.join(first, 'hold.txt')));
+  assert(fs.existsSync(path.join(conflictRepo, '.git', 'MERGE_HEAD')));
+  assert.match(git(['ls-files', '--unmerged'], conflictRepo), new RegExp(stageBlob));
+  assert.equal(read(path.join(conflictRepo, relative)), 'merge work on disk\n');
+
+  r = run(holdEnv, 'slotrelease', 'slot_gpu_1', 'merge');
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /merge aborted, tracked files restored/);
+  const released = events().find(event => event.kind === 'hold-saved' && event.job === 'board-release');
+  assert(released && released.archive !== recovery.archive && fs.existsSync(released.archive), JSON.stringify(events()));
+  assert(!fs.existsSync(path.join(first, 'hold.txt')));
+  assert(!fs.existsSync(path.join(conflictRepo, '.git', 'MERGE_HEAD')));
+  assert.equal(git(['status', '--porcelain', '--untracked-files=no'], conflictRepo), '');
+  assert.equal(read(path.join(conflictRepo, relative)), projectFile('one'));
+  assert(fs.existsSync(path.join(conflictRepo, 'untracked-result.bin')), 'release leaves untracked files for the normal reset');
+  r = claim();
+  assert.equal(r.status, 0, r.out);
+  assert(fs.existsSync(path.join(queue, 'running', watcherJob)), 'releasing the hold lets the same queued job claim');
+  r = run(holdEnv, 'slot', entrant, 'new', two);
+  assert.equal(r.status, 0, r.out);
+  assert.equal(git(['rev-parse', 'HEAD'], conflictRepo), two);
+  assert(!fs.existsSync(path.join(first, 'hold.txt')), 'the next reset does not re-hold the slot');
+  assert(!fs.existsSync(path.join(path.dirname(released.archive), 'original_repo')), 'the same checkout is reusable');
+  assert(fs.existsSync(path.join(conflictRepo, 'godot/.godot/cache')), 'release and reset keep the import cache warm');
+  assert.equal(run(holdEnv, 'slotrelease', entrant).status, 0);
+  console.log('PASS held GPU slots: immediate, wait and aged events, no claim or retry spent, backup before merge release, warm slot reused');
+}
+
+async function lifecycle({ tmp, vt, attempt, slot, holders, run, startReset, sleeper }, { one, two, changed }) {
   // two gpu jobs take the two gpu slots; a third waits (here: no wait) and is refused
   const a1 = attempt('opus1659a', 1), a2 = attempt('opus1659b', 2), a3 = attempt('opus1659c', 3);
   let r = run({}, 'slot', a1, 'new', one);
@@ -652,106 +1098,7 @@ try {
   assert.equal(run({}, 'slotrelease', extra).status, 0);
   console.log('PASS slots cold: 3 and 4 wait at the disk threshold and seed on first use above it');
 
-  // Reproduce the GPU queue stall with a real conflicted index and an old hold on the other eligible slot.
-  const holdRoot = path.join(tmp, 'holds'), holdEnv = { PC_TEST_HELPER_VT: holdRoot, PC_TEST_SLOT_OWNER_PID: String(process.pid) };
-  const first = path.join(holdRoot, 'slots', 'slot_gpu_1'), second = path.join(holdRoot, 'slots', 'slot_gpu_2');
-  const prior = path.join(holdRoot, 'last_job', 'out_20261203_000001_1');
-  const entrant = path.join(holdRoot, 'next_job', 'out_20261203_000002_1');
-  for (const folder of [prior, entrant]) fs.mkdirSync(folder, { recursive: true });
-  r = run(holdEnv, 'slot', prior, 'new', one);
-  assert.equal(r.status, 0, r.out);
-  r = run(holdEnv, 'slotrelease', prior);
-  assert.equal(r.status, 0, r.out);
-  const conflictRepo = path.join(first, 'repo'), relative = 'godot/project.godot';
-  const privateBlob = git(['hash-object', '-w', 'godot/project.godot'], conflictRepo); // use a private stage below
-  write(path.join(conflictRepo, relative), 'staged-only work\n');
-  const stageBlob = git(['hash-object', '-w', relative], conflictRepo);
-  assert.notEqual(stageBlob, privateBlob);
-  const incomingBlob = git(['rev-parse', `${two}:${relative}`], conflictRepo);
-  const staged = spawnSync('git', ['update-index', '--index-info'], { cwd: conflictRepo, encoding: 'utf8',
-    input: `0 ${'0'.repeat(40)}\t${relative}\n100644 ${privateBlob} 1\t${relative}\n100644 ${stageBlob} 2\t${relative}\n100644 ${incomingBlob} 3\t${relative}\n` });
-  assert.equal(staged.status, 0, staged.stderr);
-  write(path.join(conflictRepo, relative), 'merge work on disk\n');
-  write(path.join(conflictRepo, '.git', 'MERGE_HEAD'), `${two}\n`);
-  write(path.join(conflictRepo, 'untracked-result.bin'), Buffer.from([0, 17, 255]));
-  write(path.join(conflictRepo, 'godot/.godot/cache'), 'rebuildable\n');
-  const oldHold = path.join(second, 'hold.txt');
-  write(oldHold, 'fixture: old base merge hold\n');
-  fs.utimesSync(oldHold, new Date(), new Date(Date.now() - 2 * 3600000));
-
-  r = run(holdEnv, 'slot', entrant, 'new', two);
-  assert.notEqual(r.status, 0, r.out);
-  assert.match(r.out, /no free gpu slot/);
-  const eventsFile = path.join(holdRoot, 'board', 'ALERT_gpu_slots.jsonl');
-  const events = () => read(eventsFile).trim().split('\n').map(line => JSON.parse(line));
-  const set = events().find(event => event.kind === 'hold-set' && event.slot === 'slot_gpu_1');
-  assert(set && set.age_seconds < 15 && /leftovers.*staged/.test(set.reason), JSON.stringify(events()));
-  const recovery = events().find(event => event.kind === 'hold-saved' && event.slot === 'slot_gpu_1');
-  assert(recovery, JSON.stringify(events()));
-  assert(events().some(event => event.kind === 'runner-wait' && event.slot === 'slot_gpu_2' && event.old &&
-    event.age_seconds >= 7100 && event.reason === 'fixture: old base merge hold' && event.job === entrant));
-  assert(fs.existsSync(path.join(first, 'hold.txt')));
-  assert.equal(read(path.join(conflictRepo, relative)), 'merge work on disk\n');
-  const readZip = spawnSync(shell, ['-NoProfile', '-Command',
-    'Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip=[IO.Compression.ZipFile]::OpenRead($env:FIX_ZIP); ' +
-    'try { $zip.Entries | ForEach-Object { $_.FullName }; $f=$zip.GetEntry("repo/godot/project.godot").Open(); ' +
-    '$reader=New-Object IO.StreamReader($f); try { $reader.ReadToEnd() } finally { $reader.Dispose() } } finally { $zip.Dispose() }'],
-    { env: { ...env, FIX_ZIP: recovery.archive }, encoding: 'utf8', timeout: 15000 });
-  assert.equal(readZip.status, 0, readZip.stderr);
-  for (const entry of ['repo/.git/index', 'repo/.git/MERGE_HEAD', `repo/.git/objects/${stageBlob.slice(0, 2)}/${stageBlob.slice(2)}`,
-    'repo/untracked-result.bin', 'merge work on disk']) assert(readZip.stdout.includes(entry), readZip.stdout);
-  assert(!readZip.stdout.includes('godot/.godot/cache'), readZip.stdout);
-
-  const queue = path.join(holdRoot, 'queue');
-  for (const folder of ['logs', 'running', 'done', 'failed']) fs.mkdirSync(path.join(queue, folder), { recursive: true });
-  const watcherJob = 'pending.bat', pending = path.join(queue, watcherJob);
-  write(pending, '@exit /b 0\r\n');
-  const claim = (mode = 'queue-start') => runScript(path.join(jobs, '..', 'runner_common.ps1'), holdEnv, mode, queue, watcherJob, 'gpu-warm');
-  r = claim('queue-slot-check');
-  assert.equal(r.status, 3, r.out);
-  const queuedEvents = events().filter(event => event.kind === 'queue-wait');
-  assert.deepEqual(queuedEvents.map(event => event.slot), ['slot_gpu_1', 'slot_gpu_2']);
-  assert.equal(queuedEvents[1].old, true);
-  assert.equal(queuedEvents[1].job, watcherJob);
-  assert.equal(claim().status, 3);
-  assert.equal(events().filter(event => event.kind === 'queue-wait').length, 2, 'watcher retries do not flood the Board');
-  assert(fs.existsSync(pending));
-  assert.deepEqual(fs.readdirSync(path.join(queue, 'running')), []);
-  assert(!fs.existsSync(path.join(queue, 'logs', watcherJob + '.status.json')), 'the blocked job used no attempt');
-
-  // A release must back up even a legacy hold with no recovery receipt. If that save fails, keep the conflict and hold.
-  fs.unlinkSync(path.join(first, 'hold_recovery.json'));
-  r = run({ ...holdEnv, PC_TEST_SPACE_FREE_MB: '0' }, 'slotrelease', 'slot_gpu_1', 'merge');
-  assert.notEqual(r.status, 0, r.out);
-  assert.match(r.out, /recovery ZIP would cross the PC disk floor/);
-  assert(fs.existsSync(path.join(first, 'hold.txt')));
-  assert(fs.existsSync(path.join(conflictRepo, '.git', 'MERGE_HEAD')));
-  assert.match(git(['ls-files', '--unmerged'], conflictRepo), new RegExp(stageBlob));
-  assert.equal(read(path.join(conflictRepo, relative)), 'merge work on disk\n');
-
-  r = run(holdEnv, 'slotrelease', 'slot_gpu_1', 'merge');
-  assert.equal(r.status, 0, r.out);
-  assert.match(r.out, /merge aborted, tracked files restored/);
-  const released = events().find(event => event.kind === 'hold-saved' && event.job === 'board-release');
-  assert(released && released.archive !== recovery.archive && fs.existsSync(released.archive), JSON.stringify(events()));
-  assert(!fs.existsSync(path.join(first, 'hold.txt')));
-  assert(!fs.existsSync(path.join(conflictRepo, '.git', 'MERGE_HEAD')));
-  assert.equal(git(['status', '--porcelain', '--untracked-files=no'], conflictRepo), '');
-  assert.equal(read(path.join(conflictRepo, relative)), projectFile('one'));
-  assert(fs.existsSync(path.join(conflictRepo, 'untracked-result.bin')), 'release leaves untracked files for the normal reset');
-  r = claim();
-  assert.equal(r.status, 0, r.out);
-  assert(fs.existsSync(path.join(queue, 'running', watcherJob)), 'releasing the hold lets the same queued job claim');
-  r = run(holdEnv, 'slot', entrant, 'new', two);
-  assert.equal(r.status, 0, r.out);
-  assert.equal(git(['rev-parse', 'HEAD'], conflictRepo), two);
-  assert(!fs.existsSync(path.join(first, 'hold.txt')), 'the next reset does not re-hold the slot');
-  assert(!fs.existsSync(path.join(path.dirname(released.archive), 'original_repo')), 'the same checkout is reusable');
-  assert(fs.existsSync(path.join(conflictRepo, 'godot/.godot/cache')), 'release and reset keep the import cache warm');
-  assert.equal(run(holdEnv, 'slotrelease', entrant).status, 0);
-  console.log('PASS held GPU slots: immediate, wait and aged events, no claim or retry spent, backup before merge release, warm slot reused');
-
-  if (windows) return; // The reset/lease race fixtures below use Linux process tools.
+  if (windows) return; // Linux process and lock races.
   // Keep the extra slots out of the original two-slot reset and lease race cases.
   for (const name of ['slot_gpu_3', 'slot_gpu_4']) write(path.join(slot(name), 'hold.txt'), 'extra slot fixture\n');
   r = run({ OJ_SLOT_KIND: 'bogus' }, 'slot', a3, 'new', two);
@@ -783,28 +1130,6 @@ try {
   assert(r.status === 0 && /slot slot_gpu_1 taken/.test(r.out), 'a freed slot is taken again: ' + r.out);
   assert(!fs.existsSync(path.join(a1, 'out_old', 'slot_leftovers')), 'a clean slot saves nothing');
 
-  // the lease ends with the job's process, with no release from the tail
-  // a background process of a shell that has ended, so init reaps it the moment it is killed (no zombie keeps its id)
-  const sleeperPid = Number(spawnSync('sh', ['-c', 'sleep 60 >/dev/null 2>&1 & echo $!'], { encoding: 'utf8' }).stdout.trim());
-  const a4 = attempt('opus1659d', 4);
-  r = run({ PC_TEST_SLOT_OWNER_PID: String(sleeperPid), OJ_SLOT_KIND: 'cpu' }, 'slot', a4, 'new', one);
-  assert(r.status === 0 && /slot slot_cpu taken/.test(r.out), r.out);
-  assert.equal(holders('slot_cpu').length, 1);
-  process.kill(sleeperPid, 'SIGKILL');
-  assert(waitFor(() => holders('slot_cpu').length === 0, 15000), 'the holder lets go once the job process is gone');
-
-  // leftovers that cannot be saved: the slot is set aside with hold.txt, the job fails, the next job skips the slot
-  const repoCpu = path.join(slot('slot_cpu'), 'repo');
-  write(path.join(repoCpu, 'godot', 'big_result.bin'), 'x'.repeat(4096));
-  const a5 = attempt('opus1659e', 5);
-  r = run({ OJ_SLOT_KIND: 'cpu', PC_TEST_LEFTOVER_CAP: '100' }, 'slot', a5, 'new', two);
-  assert(r.status !== 0 && /slot held/.test(r.out), 'unsaveable leftovers stop the reset: ' + r.out);
-  assert(fs.existsSync(path.join(slot('slot_cpu'), 'hold.txt')) && fs.existsSync(path.join(repoCpu, 'godot', 'big_result.bin')), 'the slot is kept as it is');
-  run({}, 'slotrelease', a5);
-  const a6 = attempt('opus1659f', 6);
-  r = run({ OJ_SLOT_KIND: 'cpu' }, 'slot', a6, 'new', two);
-  assert(r.status !== 0 && /no free cpu slot/.test(r.out), 'a held slot is skipped: ' + r.out);
-
   // a commit made in the slot (no mirror branch holds it) also sets the slot aside, before any reset
   fs.rmSync(path.join(slot('slot_gpu_2'), 'hold.txt'), { force: true });
   const repo2 = path.join(slot('slot_gpu_2'), 'repo');
@@ -821,7 +1146,7 @@ try {
   run({}, 'slotrelease', a3);
   fs.rmSync(path.join(slot('slot_gpu_2'), 'hold.txt'));
   git(['checkout', '-q', '--detach', one], repo2);
-  write(path.join(repo1, 'godot', 'big_result.bin'), 'x'.repeat(4096));
+  write(path.join(repo1, 'godot', 'big_result.bin'), 'x'.repeat(101));
   const aM = attempt('opus1659m', 8), jobM = sleeper();
   r = run({ PC_TEST_LEFTOVER_CAP: '100', PC_TEST_SLOT_OWNER_PID: String(jobM) }, 'slot', aM, 'new', two);
   assert(r.status === 0 && /slot held: the last job's leftovers/.test(r.out) && /slot slot_gpu_2 taken/.test(r.out), 'moves on to the next free slot: ' + r.out);
@@ -832,11 +1157,13 @@ try {
   // touch it (Artoo on PR 1728: prove the holder, the owner token and the lease, fail closed on a stale mark)
   const tokM = fs.readFileSync(path.join(aM, 'slot.txt'), 'utf8').trim().split('|')[1];
   const markM = path.join(slot('slot_gpu_2'), `holder_${tokM}.txt`);
-  const holderPid = Number(fs.readFileSync(markM, 'utf8').trim().split(' ')[1]);
-  process.kill(holderPid, 'SIGKILL'); process.kill(jobM, 'SIGKILL');
+  const holderM = stopHolder(slot('slot_gpu_2'), tokM);
+  process.kill(jobM, 'SIGKILL');
+  assert(waitFor(() => gone(holderM) && gone(jobM), 10000), 'the holder and job have ended');
   assert(fs.existsSync(markM), 'the stopped holder left its marker');
   const aN = attempt('opus1659n', 9);
-  assert(waitFor(() => run({}, 'slot', aN, 'new', one).status === 0, 15000), 'a new job takes the freed slot');
+  r = run({}, 'slot', aN, 'new', one);
+  assert.equal(r.status, 0, 'a new job takes the freed slot: ' + r.out);
   assert.equal(git(['rev-parse', 'HEAD'], repo2), one);
   r = run({}, 'slot', aM, 'old', two);
   assert(r.status !== 0 && /no longer held for this attempt/.test(r.out), 'the old attempt is refused: ' + r.out);
@@ -849,20 +1176,21 @@ try {
   const aP = attempt('opus1659p', 10), aQ = attempt('opus1659q', 11), jobP = sleeper();
   r = run({ PC_TEST_SLOT_OWNER_PID: String(jobP) }, 'slot', aP, 'new', one);
   assert(r.status === 0 && /slot slot_gpu_2 taken/.test(r.out), r.out);
-  const rcP = path.join(tmp, 'p_rc.txt'), outP = path.join(tmp, 'p_out.txt');
-  const quote = s => `'${s.replace(/'/g, `'\\''`)}'`;
-  spawnSync('sh', ['-c', `( PC_TEST_SLOT_RESET_DELAY=6 ${shell} -NoProfile -File ${quote(path.join(jobs, 'opus_job_head.ps1'))} slot ${quote(aP)} old ${two} > ${quote(outP)} 2>&1; echo $? > ${quote(rcP)} ) < /dev/null > /dev/null 2>&1 &`], { env, stdio: 'ignore' });
+  const gateP = path.join(tmp, 'p.resume'), contendedQ = path.join(tmp, 'q.contended');
+  const resetP = startReset({ PC_TEST_SLOT_RESET_GATE: gateP }, 'slot', aP, 'old', two);
   const tokP = fs.readFileSync(path.join(aP, 'slot.txt'), 'utf8').trim().split('|')[1];
-  assert(waitFor(() => fs.existsSync(path.join(slot('slot_gpu_2'), 'test_reset_in_flight')), 20000), 'the reset is in flight, holding its lock');
-  process.kill(Number(fs.readFileSync(path.join(slot('slot_gpu_2'), `holder_${tokP}.txt`), 'utf8').trim().split(' ')[1]), 'SIGKILL');
+  assert(waitFor(() => fs.existsSync(gateP + '.ready'), 20000), 'the reset is in flight, holding its lock');
+  const holderP = stopHolder(slot('slot_gpu_2'), tokP);
   process.kill(jobP, 'SIGKILL');   // the whole job went down mid-reset
-  assert(waitFor(() => gone(jobP), 10000), 'the dead job has ended');
-  const startQ = Date.now();
-  r = run({}, 'slot', aQ, 'new', one);
-  assert(waitFor(() => fs.existsSync(rcP), 20000), 'the first reset ends');
-  const outPText = fs.readFileSync(outP, 'utf8').replace(/\s+/g, ' ');
-  assert(fs.readFileSync(rcP, 'utf8').trim() !== '0' && /was lost during the reset/.test(outPText), 'the dying job fails at its last check: ' + outPText + ' | claimant: ' + r.out + ' | waited ms ' + (Date.now() - startQ));
-  assert(r.status === 0 && /slot slot_gpu_2 taken/.test(r.out) && Date.now() - startQ >= 3000, 'the claimant waited for the reset lock: ' + r.out);
+  assert(waitFor(() => gone(jobP) && gone(holderP), 10000), 'the dead job and holder have ended');
+  const resetQ = startReset({ PC_TEST_SLOT_RESET_CONTENDED: contendedQ }, 'slot', aQ, 'new', one);
+  // The second reset must actually try the lock before the first one proceeds.
+  assert(waitFor(() => fs.existsSync(contendedQ), 20000), 'the claimant waited for the reset lock');
+  write(gateP, '');
+  const resultP = await finishReset(resetP, 20000, 'the first reset ends');
+  r = await resetQ;
+  assert(resultP.status !== 0 && /was lost during the reset/.test(resultP.out), 'the dying job fails at its last check: ' + resultP.out + ' | claimant: ' + r.out);
+  assert(r.status === 0 && /slot slot_gpu_2 taken/.test(r.out), 'the claimant took the slot after waiting: ' + r.out);
   assert.equal(git(['rev-parse', 'HEAD'], repo2), one, "the claimant's pin, applied after the dying reset");
   run({}, 'slotrelease', aQ);
 
@@ -872,14 +1200,15 @@ try {
   r = run({ PC_TEST_SLOT_OWNER_PID: String(jobR) }, 'slot', aR, 'new', two);
   assert(r.status === 0 && /slot slot_gpu_2 taken/.test(r.out), r.out);
   const tokR = fs.readFileSync(path.join(aR, 'slot.txt'), 'utf8').trim().split('|')[1];
-  process.kill(Number(fs.readFileSync(path.join(slot('slot_gpu_2'), `holder_${tokR}.txt`), 'utf8').trim().split(' ')[1]), 'SIGKILL');
-  spawnSync('sleep', ['1']);
+  const holderR = stopHolder(slot('slot_gpu_2'), tokR);
+  assert(waitFor(() => gone(holderR), 10000), 'the holder has ended while the job is still live');
   r = run({}, 'slot', aS, 'new', one);
   assert(r.status !== 0 && /no free gpu slot/.test(r.out), 'the job still runs, so its slot is not free: ' + r.out);
   assert.equal(git(['rev-parse', 'HEAD'], repo2), two, "the running job's checkout is untouched");
   process.kill(jobR, 'SIGKILL');
   assert(waitFor(() => gone(jobR), 10000), 'the dead job has ended');
-  assert(waitFor(() => run({}, 'slot', aS, 'new', one).status === 0, 15000), 'once the job has ended the slot is taken');
+  r = run({}, 'slot', aS, 'new', one);
+  assert.equal(r.status, 0, 'once the job has ended the slot is taken: ' + r.out);
   assert.equal(git(['rev-parse', 'HEAD'], repo2), one);
   run({}, 'slotrelease', aS);
 
@@ -889,11 +1218,13 @@ try {
   r = run({ PC_TEST_SLOT_OWNER_PID: String(watcher) }, 'slot', aT, 'new', two);
   assert(r.status === 0 && /slot slot_gpu_2 taken/.test(r.out), r.out);
   const tokT = fs.readFileSync(path.join(aT, 'slot.txt'), 'utf8').trim().split('|')[1];
-  process.kill(Number(fs.readFileSync(path.join(slot('slot_gpu_2'), `holder_${tokT}.txt`), 'utf8').trim().split(' ')[1]), 'SIGKILL');
+  const holderT = stopHolder(slot('slot_gpu_2'), tokT);
+  assert(waitFor(() => gone(holderT), 10000), 'the holder has ended while the watcher is still live');
   r = run({}, 'slot', aU, 'new', one);
   assert(r.status !== 0 && /no free gpu slot/.test(r.out), 'before the tail the slot is still the job\'s: ' + r.out);
   r = run({}, 'slotrelease', aT);
   assert(r.status === 0, r.out);
+  assert.match(r.out, /let go \(lease already free\)/, 'a dead holder must not use the 30 s tail wait');
   assert(/^released /m.test(fs.readFileSync(path.join(slot('slot_gpu_2'), 'owner.txt'), 'utf8')), 'the tail marked its token released');
   r = run({}, 'slot', aU, 'new', one);
   assert(r.status === 0 && /slot slot_gpu_2 taken/.test(r.out) && !gone(watcher), 'the claimant takes the slot while the parent lives on: ' + r.out);
@@ -907,16 +1238,15 @@ try {
   // hold while the claimant was between its looks) is read again under the lease and the reset lock; the claimant lets
   // the slot go and nothing in it is touched. The PC daemon's marker while it is cleared holds the slot as well.
   const head2 = git(['rev-parse', 'HEAD'], repo2);
-  const aV = attempt('opus1835v', 16), rcV = path.join(tmp, 'v_rc.txt'), outV = path.join(tmp, 'v_out.txt');
-  fs.rmSync(path.join(slot('slot_gpu_2'), 'test_reset_in_flight'), { force: true });
-  spawnSync('sh', ['-c', `( PC_TEST_SLOT_RESET_DELAY=4 ${shell} -NoProfile -File ${quote(path.join(jobs, 'opus_job_head.ps1'))} slot ${quote(aV)} new ${two} > ${quote(outV)} 2>&1; echo $? > ${quote(rcV)} ) < /dev/null > /dev/null 2>&1 &`], { env, stdio: 'ignore' });
-  assert(waitFor(() => fs.existsSync(path.join(slot('slot_gpu_2'), 'test_reset_in_flight')), 20000), 'the claimant holds the lease and is about to reset');
+  const aV = attempt('opus1835v', 16), gateV = path.join(tmp, 'v.resume');
+  const resetV = startReset({ PC_TEST_SLOT_RESET_GATE: gateV }, 'slot', aV, 'new', two);
+  assert(waitFor(() => fs.existsSync(gateV + '.ready'), 20000), 'the claimant holds the lease and is about to reset');
   const boardHold = 'pc_daemon in flight: attempt X token Y\r\nBoard: keep this slot, checking a survivor\r\n';
   fs.writeFileSync(path.join(slot('slot_gpu_2'), 'hold.txt'), boardHold);
   write(path.join(repo2, 'godot', 'survivor_output.bin'), 'still being written\n');
-  assert(waitFor(() => fs.existsSync(rcV), 30000), 'the claimant ends');
-  const outVText = fs.readFileSync(outV, 'utf8').replace(/\s+/g, ' ');
-  assert(fs.readFileSync(rcV, 'utf8').trim() !== '0' && /slot held: .*set aside \(hold\.txt\) after this attempt took it/.test(outVText) && /no free gpu slot/.test(outVText), 'the claimant lets the held slot go: ' + outVText);
+  write(gateV, '');
+  const resultV = await finishReset(resetV, 30000, 'the claimant ends');
+  assert(resultV.status !== 0 && /slot held: .*set aside \(hold\.txt\) after this attempt took it/.test(resultV.out) && /no free gpu slot/.test(resultV.out), 'the claimant lets the held slot go: ' + resultV.out);
   assert.equal(fs.readFileSync(path.join(slot('slot_gpu_2'), 'hold.txt'), 'utf8'), boardHold, 'the Board hold is intact');
   assert.equal(fs.readFileSync(path.join(repo2, 'godot', 'survivor_output.bin'), 'utf8'), 'still being written\n', 'the checkout is untouched');
   assert.equal(git(['rev-parse', 'HEAD'], repo2), head2);
@@ -958,6 +1288,31 @@ try {
   assert(/^released /m.test(fs.readFileSync(path.join(dirX, 'owner.txt'), 'utf8')), 'the matching lease is let go');
   process.kill(ownerX, 'SIGKILL');
 
+  console.log('PASS slots live: two GPU slots then none, leftovers saved before reset, warm import cache, scoped releases, and late holds kept');
+}
+
+function cpuSlot({ tmp, attempt, slot, holders, run, sleeper }, { one, two }) {
+  // the lease ends with the job's process, with no release from the tail
+  const sleeperPid = sleeper();
+  const a4 = attempt('opus1659d', 4);
+  let r = run({ PC_TEST_SLOT_OWNER_PID: String(sleeperPid), OJ_SLOT_KIND: 'cpu' }, 'slot', a4, 'new', one);
+  assert(r.status === 0 && /slot slot_cpu taken/.test(r.out), r.out);
+  assert.equal(holders('slot_cpu').length, 1);
+  process.kill(sleeperPid, 'SIGKILL');
+  assert(waitFor(() => holders('slot_cpu').length === 0, 15000), 'the holder lets go once the job process is gone');
+
+  // leftovers that cannot be saved: the slot is set aside with hold.txt, the job fails, the next job skips the slot
+  const repoCpu = path.join(slot('slot_cpu'), 'repo');
+  write(path.join(repoCpu, 'godot', 'big_result.bin'), 'x'.repeat(101));
+  const a5 = attempt('opus1659e', 5);
+  r = run({ OJ_SLOT_KIND: 'cpu', PC_TEST_LEFTOVER_CAP: '100' }, 'slot', a5, 'new', two);
+  assert(r.status !== 0 && /slot held/.test(r.out), 'unsaveable leftovers stop the reset: ' + r.out);
+  assert(fs.existsSync(path.join(slot('slot_cpu'), 'hold.txt')) && fs.existsSync(path.join(repoCpu, 'godot', 'big_result.bin')), 'the slot is kept as it is');
+  run({}, 'slotrelease', a5);
+  const a6 = attempt('opus1659f', 6);
+  r = run({ OJ_SLOT_KIND: 'cpu' }, 'slot', a6, 'new', two);
+  assert(r.status !== 0 && /no free cpu slot/.test(r.out), 'a held slot is skipped: ' + r.out);
+
   // a slot whose folder is a link is refused before anything is reset
   if (!windows) {
     fs.rmSync(slot('slot_cpu'), { recursive: true, force: true });
@@ -966,10 +1321,83 @@ try {
     r = run({ OJ_SLOT_KIND: 'cpu' }, 'slot', a6, 'new', two);
     assert(r.status !== 0 && /not a plain folder/.test(r.out), 'a linked slot is refused: ' + r.out);
   }
-  console.log('PASS slots live: two gpu slots then none, leftovers saved before a reset, warm import cache, release by tail and by process end, held and linked slots refused, a hold set under the lease kept, a release only for its own lease');
-} finally {
-  if (windows) {
-    for (const a of attempts) if (fs.existsSync(path.join(a, 'slot.txt'))) run({ PC_TEST_HELPER_VT: path.dirname(path.dirname(a)) }, 'slotrelease', a);
-  } else spawnSync('sleep', ['1']);
-  removeTestDir(tmp);
+  console.log('PASS slots CPU: release by process end, oversize work and linked slots refused');
 }
+
+const origins = ['published', 'unpushed', 'descendant', 'unavailable'];
+const cases = {
+  sky: ({ tmp }) => skyFiles(tmp),
+  stage7,
+  stray,
+  overlay,
+  benchHook,
+  ...Object.fromEntries(origins.map(state => [state, (fixture, pins) => originCase(fixture, pins, state)])),
+  publication: codexPublished,
+  pins: comparePins,
+  base: baseConflict,
+  fleet: warmFleet,
+  holds: heldSlots,
+  life: lifecycle,
+  cpu: cpuSlot,
+};
+
+async function runCase(name, tmp, source, pins) {
+  const start = performance.now();
+  const fixture = makeFixture(tmp, source);
+  try {
+    await cases[name](fixture, pins);
+  } finally {
+    await fixture.cleanup();
+    console.log('TIME slot fixture ' + name + ' ' + ((performance.now() - start) / 1000).toFixed(2) + ' s');
+  }
+}
+
+async function main() {
+  staticContract();
+  const baseOnly = process.argv.includes('--base-conflict-only');
+  if (process.argv.includes('--sky-only')) {
+    if (!baseOnly) skyFiles();
+    return;
+  }
+  const stageOnly = !baseOnly && process.argv.includes('--stage7-only');
+  const warmOnly = process.argv.includes('--warm-fleet-only');
+  if (spawnSync(shell, ['-NoProfile', '-Command', 'exit 0']).error) {
+    if (!baseOnly) skyFiles();
+    if (process.env.CI && !windows) throw new Error(shell + ' is required in CI');
+    console.log('SKIP slot fixtures: they need pwsh (Linux CI runs them)');
+    return;
+  }
+  const order = process.argv.includes('--bench-hook-only') ? ['benchHook']
+    : process.argv.includes('--rehabilitate-only') ? ['stray'] : baseOnly ? ['pins', 'base'] : stageOnly ? ['stage7', 'stray', 'overlay', 'sky'] : warmOnly
+    ? ['stage7', ...origins, 'publication', 'pins', 'base', 'fleet', 'sky']
+    // Start the largest independent roots first. The dependent cold/reset cases keep the same warm slots.
+    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'benchHook', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'overlay', 'pins', 'sky'];
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slots-'));
+  try {
+    const { source, pins } = seedSource(tmp);
+    const failures = [];
+    async function lane() {
+      while (order.length) {
+        const name = order.shift(), dir = path.join(tmp, name);
+        fs.mkdirSync(dir);
+        try {
+          const worker = new Worker(__filename, { workerData: { name, tmp: dir, source, pins } });
+          const [status] = await once(worker, 'exit');
+          if (status !== 0) throw new Error('worker exited ' + status);
+        } catch (error) {
+          failures.push(new Error(name + ': ' + error.message, { cause: error }));
+        }
+      }
+    }
+    // Limit simultaneous PowerShell processes and their holder children, even on a large PC.
+    await Promise.all(Array.from({ length: Math.min(3, order.length) }, lane));
+    if (failures.length) throw new AggregateError(failures, 'Slot fixture failures');
+  } finally {
+    removeTestDir(tmp);
+  }
+}
+
+(workerData ? runCase(workerData.name, workerData.tmp, workerData.source, workerData.pins) : main()).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

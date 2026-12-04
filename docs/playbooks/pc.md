@@ -47,14 +47,31 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   gets the lease from a holder that died mid-reset waits for that reset, which then fails. A new holder also refuses a slot
   while owner.txt's job process still runs and its tail has not released it, so a dead holder never frees a busy slot.
   The tail writes that released line itself for its own token, so a dead holder under the long-lived watcher shell still
-  frees the slot when the job ends; a job that dies before its tail keeps its slot until the watcher exits. Before each reset, anything
-  the last job left there that is not proven rebuildable is saved into that job's `out_<name>\slot_leftovers`; when it
-  cannot be (over 200 MB, a staged change, a nested repo) the slot gets `hold.txt` and is skipped, and a job that just
-  took it moves on to the next free slot. GPU holds report to `board/ALERT_gpu_slots.jsonl` immediately and again when a
-  job starts waiting. Each event names the slot, reason and age in seconds. A hold counts as old at 15 minutes
-  (`gpu.holdAlertSeconds` in `facts.json`). The first queue check that sees an old hold reports it, even when another slot
-  is free. Retries do not repeat the same event unless the hold changes or crosses that age.
-  The runner saves a verified `leftovers.zip` under `board/gpu_slot_recovery/` and records its path in the event log.
+  frees the slot when the job ends. A job that dies before its tail keeps its slot until the watcher exits.
+  Each checkout records its pin, clean-state stamp and lease token in `write_ledger.json` beside the slot repo. The
+  reset records fleet copies by SHA-256. Writers such as stage 7 and the look-bench overlay call `slotwrite begin`
+  with their own paths and `slotwrite end` when the writer exits. These calls record changes and deletions within
+  those paths only. The bench pre-hook records changes across the checkout. Set `LB_PRE_SCOPE` before the run to a
+  semicolon-separated list of exact repo-relative input files, with forward slashes. Other hook writes are outputs
+  that must be saved or held. An empty list marks none of the hook's writes as rebuildable.
+  A writer saves its output outside the slot before release. `slotwrite saved` reads back the named copies and
+  records the source path, SHA-256 and saved location for each file. For example, the ship job verifies the checked
+  hull folder and installed manifest in `out`. A receipt for one file says nothing about any other file.
+  Codex writes that made it into a confirmed push are recorded separately with Git blob hashes, never as proof of
+  unstaged or staged bytes. A missing commit triggers a fetch of named branch refs from origin before the reachability
+  check. If origin cannot be checked, the reset stops and leaves the checkout alone without creating a hold.
+  On the next reset, an output can be reset at any size only if its bytes still match the ledger and an intact copy
+  at the recorded location. The three generated scenes for the installed hull and declared hook inputs can reset
+  on a ledger hash match alone. A stage 7 rollback file also has to match the Git blob at its original path in the
+  ledger's checkout commit. Rollback files with no match, including sidecars in the backup tree, are saved or held.
+  Outside that tree, Git-ignored Godot and Python caches are covered by rule, and exact fleet input copies recorded
+  at checkout remain part of the baseline.
+  Unrecorded, unsealed or changed files, missing or changed saved copies, and unexplained index entries go to the
+  last run's `out_<name>\slot_leftovers` before reset. If they cannot be saved, the slot is skipped. `hold.txt`
+  names the last job and lists the unexplained paths and sizes.
+  The runner tries to save a verified `leftovers.zip` under `board/gpu_slot_recovery/`. A new ledger hold emits one
+  event in `board/ALERT_gpu_slots.jsonl` with the ZIP path or the recovery error. Older and daemon holds still report
+  when a job waits, or when the hold reaches `gpu.holdAlertSeconds` in `facts.json`.
   It includes working changes and unproven files, plus the Git index, merge state and private objects. It reuses identical
   mirror objects and skips the warm import cache and proven copies. If the ZIP cannot be verified or would cross the disk
   floor, the event reports that failure and the original stays held.
@@ -69,9 +86,8 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   Every slot job uses this fleet. The pin owns tracked files. A byte-identical ship file and its local `.import`
   and `.uid` stay in place without changing their times. New copies retain install times and inherit missing import
   settings from the build. Changed assets keep their sidecars but invalidate their individual import stamps.
-  Non-ship `.import` sidecars stay warm too. A superseded scene or resource is only cleared after it is proved
-  rebuildable by the previous receipt or saved as a leftover. The receipt lives with the slot, so relaying an attempt
-  does not erase the proof. A publish after checkout changes nothing in that slot. A slot job has no
+  Non-ship `.import` sidecars stay warm too. The ledger lives with the slot, so relaying an attempt does not erase
+  its proof. A publish after checkout changes nothing in that slot. A slot job has no
   checkout of its own for the tail to remove. Codex A and B lease these GPU slots for their checkout, while C to L keep
   their code-only copies. Contrast pilots reuse the lane's live slot when run inside it, or lease a slot at the reviewed
   pin when run separately. A contrast import requires a warm cache and has a 120-second ceiling. Ship jobs lease a slot
@@ -268,7 +284,9 @@ timeout requeues the batch up to twice. A run that exits unverified goes to `fai
 unchanged project inputs, set `LB_TOOL_REF` to the game pin and use `look_bench_import.bat` for the clip runner's initial
 headless import, with `LB_IMPORT_KEY` set to the full pin and `LB_IMPORT_STATE` set to `%OJ_OUT%\look_bench_import.txt`.
 Off and all can keep separate result homes without more imports. A pre-run hook that changes the project needs its own
-checkout. For an intentionally fresh run, set `LB_FRESH=1` in a dedicated wrapper with `OJ_SLOTS=0`. The bench removes only
+checkout. In a leased slot the bench hashes changes immediately before and after the hook, even if it fails. Only matching
+hook inputs are reset without a leftovers save. The bench keeps its results in `LB_HOME`, outside the checkout.
+For an intentionally fresh run, set `LB_FRESH=1` in a dedicated wrapper with `OJ_SLOTS=0`. The bench removes only
 that run's private copy and its import cache after the relay confirms all runs and sheets. If proof fails, it reports the
 path and keeps the copy. The step boundaries and actual render claim and release appear in the bench's `status.txt`.
 
