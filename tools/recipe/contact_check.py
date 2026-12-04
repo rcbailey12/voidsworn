@@ -83,6 +83,12 @@ def components(name, meta, xyz, faces):
 
 
 def read_parts(path):
+    parts, length, _ = read_parts_fit(path)
+    return parts, length
+
+
+def read_parts_fit(path):
+    """Also return board units per GLB unit, for mapping proof points back to the mesh."""
     doc, blob = read_glb(path)
     meta = doc['asset'].get('extras', {}).get('contact_parts', {})
     rows = meta.get('parts', [])
@@ -135,7 +141,7 @@ def read_parts(path):
         if not islands:
             raise ValueError(f'{row["name"]}: only degenerate triangles')
         parts.extend(islands)
-    return parts, length
+    return parts, length, scale
 
 
 def bounds_gap(a, b):
