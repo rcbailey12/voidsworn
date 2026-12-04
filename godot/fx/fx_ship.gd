@@ -266,6 +266,7 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 	if flagship:
 		weight = maxi(weight, 3)
 	var prepared: Dictionary = info.get("hull_analysis", {})
+	var geometry := {}
 	if prepared.is_empty():
 		meshes = info.get("meshes", [])
 		if meshes.is_empty():
@@ -274,12 +275,24 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 			meshes = meshes.filter(_live_mesh)
 		hull = _new_hull(fx, root, sid, squadron)
 	else:
-		meshes = prepared["meshes"]
-		hull = prepared["analysis"]
+		var prepared_meshes: Array = prepared["meshes"]
+		meshes = prepared_meshes.filter(_live_mesh)
+		# Prepared surface ranges index the old list. Rebuild rather than applying them to shifted parts.
+		if meshes.size() == prepared_meshes.size():
+			hull = prepared["analysis"]
+			geometry = prepared.get("geometry", {})
+		else:
+			# Some callers hand over an analysis without a worker build; only a live build needs retiring.
+			var stale: Dictionary = prepared.get("geometry", {})
+			var tid := int(stale.get("tid", -1))
+			if tid >= 0:
+				stale["cancel"].stop()
+				SHIP_VIEW.retire_build([], [{"tid": tid}])
+			hull = _new_hull(fx, root, sid, squadron)
 	hull.fx_class = "Squadron" if squadron else cls
 	_seed = hash(sid)
 	var t_a := Time.get_ticks_usec()   # issue 1289: an arriving ship's parts, named in fx.prof (the arrival bench reads them)
-	hull.analyse(root, meshes, _seed, prepared.get("geometry", {}))
+	hull.analyse(root, meshes, _seed, geometry)
 	_group_interior_rooms()
 	t_a = fx.pend("add:analyse", t_a)
 	# issue 370: ShipView's movement jets (braking, side, turning) ask the same attach point service
@@ -473,7 +486,10 @@ static func _find_meshes(n: Node) -> Array:
 	return out
 
 
-static func _live_mesh(node: Node) -> bool:
+static func _live_mesh(node) -> bool:
+	# ShipView can keep meshless mounts, and a prepared list can outlive its nodes.
+	if not is_instance_valid(node) or not node is MeshInstance3D or node.is_queued_for_deletion() or node.mesh == null:
+		return false
 	var extras = node.get_meta("extras", {})
 	return not (extras is Dictionary and extras.get("kind") == "joint_face")
 
@@ -2008,7 +2024,7 @@ func ensure_damage_surfaces(fx) -> void:
 		return
 	var static_meshes: Array = []
 	for mi in meshes:
-		if is_instance_valid(mi) and not BREACH.is_moving_damage_mesh(self, mi):
+		if _live_mesh(mi) and not BREACH.is_moving_damage_mesh(self, mi):
 			static_meshes.append(mi)
 	BREACH._inside_overlay(fx, self, static_meshes, [], fac.get("damage_glow", Color(1.0, 0.45, 0.12)))
 	_wear_shown = -1.0
@@ -2903,8 +2919,14 @@ func damage_surface(fx, mi: MeshInstance3D, si: int, src: Material) -> ShaderMat
 
 
 # Scene readers get the drawn hull. A death cut can also use the final joined rebuild that never touched the scene.
-func current_arrays(mi: MeshInstance3D, si: int, for_cut := false) -> Array:
-	var src: Mesh = mi.mesh
+func current_arrays(part, si: int, for_cut := false) -> Array:
+	if not is_instance_valid(part) or not part is MeshInstance3D:
+		return []
+	var mi: MeshInstance3D = part
+	var drawn_mesh := mi.mesh
+	if drawn_mesh == null:
+		return []
+	var src := drawn_mesh
 	var death_snapshot := for_cut and not _dmg_death_out.is_empty()
 	var surfs: Array = _dmg_death_out["surfs"] if death_snapshot else _dmg_drawn_surfs
 	for k in _orig.size():
@@ -2913,10 +2935,12 @@ func current_arrays(mi: MeshInstance3D, si: int, for_cut := false) -> Array:
 			continue
 		src = sd["mesh"]
 		if int(sd["si"]) == si:
-			var has_rebuild: bool = _dmg_death_out["mesh_src"].has(sd["mid"]) if death_snapshot else mi.mesh != src
+			var has_rebuild: bool = _dmg_death_out["mesh_src"].has(sd["mid"]) if death_snapshot else drawn_mesh != src
 			if has_rebuild and k < surfs.size() and surfs[k] != null:
 				return surfs[k]
 			return sd["arrays"]
+	if si < 0 or si >= src.get_surface_count():
+		return []
 	return arrays_of(src, si) if src is ArrayMesh else src.surface_get_arrays(si)
 
 

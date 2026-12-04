@@ -1617,12 +1617,14 @@ static func gather(s) -> Array:
 		if not is_instance_valid(m):
 			continue
 		var mi := m as MeshInstance3D
-		if mi == null or not (mi.mesh is ArrayMesh) or not mi.is_inside_tree():
+		if mi == null or mi.is_queued_for_deletion() or not mi.is_inside_tree():
+			continue
+		var am := mi.mesh as ArrayMesh
+		if am == null:
 			continue
 		# Doors and turrets move independently of the hull frame in which these scars are baked.
 		if is_moving_damage_mesh(s, mi):
 			continue
-		var am: ArrayMesh = mi.mesh
 		if am.get_blend_shape_count() > 0:
 			continue
 		var xf: Transform3D = inv * mi.global_transform
@@ -1708,6 +1710,9 @@ static func apply(fx, s, job: Dictionary) -> bool:
 		if not is_instance_valid(mi0):
 			continue
 		var mi: MeshInstance3D = mi0
+		# Retirement can unbind a still-valid node while the worker finishes. Do not put its mesh back.
+		if mi.is_queued_for_deletion() or mi.mesh == null:
+			continue
 		if not by_mi.has(mi):
 			by_mi[mi] = []
 		(by_mi[mi] as Array).append(k)
@@ -1817,17 +1822,22 @@ static func _inside_overlay(fx, s, mis: Array, ents: Array, glow: Color) -> void
 		if not is_instance_valid(m):
 			continue
 		var mi: MeshInstance3D = m
+		var mesh := mi.mesh
+		# Eclipse reassembly can find a valid mesh instance with no mesh resource to paint.
+		if mesh == null or mi.is_queued_for_deletion():
+			continue
 		var frame: Transform3D = s._dmg_root.global_transform.affine_inverse() * mi.global_transform
 		var override: Material = mi.material_override
 		mi.material_override = null
 		var has_damage := false
-		for si in mi.mesh.get_surface_count():
+		for si in mesh.get_surface_count():
 			var src: Material = override if override != null else mi.get_active_material(si)
-			if HULL.interior_material(mi.mesh.surface_get_material(si)) and not mi.mesh.surface_get_material(si).resource_name.ends_with("_inside_skin"):
+			var base := mesh.surface_get_material(si)
+			if HULL.interior_material(base) and not base.resource_name.ends_with("_inside_skin"):
 				# R416 5.3: once the ship is open, its built interior takes the faction's interior shader, lit only where a
 				# mouth looks into it (no cost before the first opening)
 				if not wv.is_empty() and int(mouths.get("count", 0)) > 0:
-					mi.set_surface_override_material(si, _interior_v2(s, mi, si, frame, mouths, wv))
+					mi.set_surface_override_material(si, _interior_v2(s, mi, si, base, frame, mouths, wv))
 				elif si < mi.get_surface_override_material_count() and mi.get_surface_override_material(si) != null and (mi.get_meta("fx_interior_v2", {}) as Dictionary).values().has(mi.get_surface_override_material(si)):
 					mi.set_surface_override_material(si, null)   # every mouth closed (repair, revive): the built interior goes dark again
 				continue
@@ -1850,11 +1860,11 @@ static func _inside_overlay(fx, s, mis: Array, ents: Array, glow: Color) -> void
 
 
 # One V2 interior material per ship surface, kept on the mesh and re-posed on every rebuild.
-static func _interior_v2(s, mi: MeshInstance3D, si: int, frame: Transform3D, mouths: Dictionary, wv: Dictionary) -> ShaderMaterial:
+static func _interior_v2(s, mi: MeshInstance3D, si: int, base: Material, frame: Transform3D, mouths: Dictionary, wv: Dictionary) -> ShaderMaterial:
 	var cache: Dictionary = mi.get_meta("fx_interior_v2", {})
 	var m: ShaderMaterial = cache.get(si)
 	if m == null:
-		m = HULL.interior_material_v2(mi.mesh.surface_get_material(si), frame, mouths, wv, s.hull.L)
+		m = HULL.interior_material_v2(base, frame, mouths, wv, s.hull.L)
 		cache[si] = m
 		mi.set_meta("fx_interior_v2", cache)
 	else:

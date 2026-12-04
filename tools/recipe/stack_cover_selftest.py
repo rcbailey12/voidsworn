@@ -10,10 +10,12 @@ frame and the back wall) is a zone of the Hullbreaker stack, so it is painted an
 Run with the bpy venv's python:  python tools/recipe/stack_cover_selftest.py [faction]
 Stage 5 passes the ship's own kit folder (Artoo on PR 2431: another faction's stack must never stop a good ship's bake); with no
 faction it checks all six (the standing self-test).
+Issue 2878 also pins the ordinary Glasswright finish before any preview options are applied.
 """
 import importlib.util
 import os
 import sys
+from unittest.mock import patch
 
 import bpy
 from mathutils import Vector
@@ -50,6 +52,10 @@ def check(ok, what):
 
 for fac in FACTIONS:
     S = load(fac, 'stack')
+    if fac == 'ithar':
+        for ship in ('ithar_GP1.json', 'ithar_GS1.json'):
+            with patch.dict(os.environ, {'R209_SHIP': ship}, clear=True):
+                check(S._look_variant() == 'G3s', f'{ship}: the ordinary Glasswright finish is G3s')
     for z in S.GLOW:
         try:
             m = S.glow_material(z)
