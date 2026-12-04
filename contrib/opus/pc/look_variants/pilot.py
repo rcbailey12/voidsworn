@@ -75,6 +75,8 @@ ARMOUR_GROUPS = {'A', 'AF'}
 ARMOUR_VARIANTS = {variant for key in ARMOUR_GROUPS for variant in GROUPS[key][2]}
 REGIONS = ('bow', 'mid', 'stern', 'belly')
 CAMERAS = (26, 170)
+DAMAGE_ROWS = Path('bench/look_moments_wounds_v2.json')
+DAMAGE_MOMENTS = {'hit': 'w2a', 'death': 'w2d'}
 # Native source pixels from the Board's 1920 x 1080 framing. The 26 crop highlights
 # the hull finish. The 170 crop has room for the silhouette, including the Chorus veils.
 CLOSE = {'I15_11': (540, 335, 1270, 875), 'B21_11': (520, 438, 1250, 978)}
@@ -388,17 +390,50 @@ def private_project(out, install, rendered_pin):
     return game, rig
 
 
-def bench_rows(pilots, cameras):
-    return dict(cameras=list(cameras), cell=[1920, 1080], crop={str(c): [1920, 1080] for c in cameras},
-                rows=[dict(strict=True, id=f'intact_{code}', label=f'{code} intact', group='Intact cruisers',
-                           tgt=[fac, 'Cruiser'], expect_code=code, windows=[['event', .2, 1]],
-                           key=0, **{'do': 'hold'}) for fac, _, _, code, _ in pilots])
+def bench_rows(game, pilots, *, rotated=False):
+    cameras = (26,) if rotated else CAMERAS
+    rows = [dict(strict=True, id=f'intact_{code}', label=f'{code} intact', group='Intact cruisers',
+                 tgt=[fac, 'Cruiser'], expect_code=code, windows=[['event', .2, 1]],
+                 key=0, **{'do': 'hold'}) for fac, _, _, code, _ in pilots]
+    if not rotated:
+        # Same rows that LB_MOMENTS uses for the fleet's R416 damage proof. In a
+        # real capture read the rows from the private game's pin, not this checkout.
+        source = {row['id']: row for row in read(game / DAMAGE_ROWS)['rows']}
+        for intact in tuple(rows):
+            code = intact['expect_code']
+            for moment, prefix in DAMAGE_MOMENTS.items():
+                row = source[f'{prefix}_{code}']
+                if (row['expect_code'], row['tgt']) != (code, intact['tgt']):
+                    raise ValueError(f'{code}: wrong target in the shared {moment} row')
+                # Use the final existing sample, the settled wreck for w2d, not a strip.
+                anchor, offset, _ = row['windows'][-1]
+                rows.append(dict(row, id=f'{moment}_{code}', strict=True, key=0, windows=[[anchor, offset, 1]]))
+    return dict(cameras=list(cameras), cell=[1920, 1080], crop={str(c): [1920, 1080] for c in cameras}, rows=rows)
+
+
+def moment_path(row_id, camera):
+    return f'moments/{row_id}__c{camera}.png'
+
+
+def prepare_capture(game, leg, pilots, *, rotated=False):
+    config = bench_rows(game, pilots, rotated=rotated)
+    rows = leg / 'rows.json'
+    leg.mkdir(parents=True, exist_ok=True)
+    write(rows, config)
+    return rows, config
+
+
+def dry_run(leg):
+    _, config = prepare_capture(ROOT / 'godot', leg, PILOTS.values())
+    frames = [f'bench/{moment_path(row["id"], cam)}' for row in config['rows'] for cam in config['cameras']]
+    write(leg / 'frames.json', frames)
+    print(f'Dry run, no renders: {leg.resolve()}')
+    print('\n'.join(frames))
 
 
 def capture(game, leg, pin, rig, pilots, assets, *, rotated=False):
-    rows = leg / 'rows.json'
-    leg.mkdir(parents=True, exist_ok=True)
-    write(rows, bench_rows(pilots, (26,) if rotated else CAMERAS))
+    pilots = tuple(pilots)
+    rows, _ = prepare_capture(game, leg, pilots, rotated=rotated)
     out = leg / 'bench'
     flags = ['--battle-grade'] if rig['battle_grade'] else []
     if rotated:
@@ -406,7 +441,8 @@ def capture(game, leg, pin, rig, pilots, assets, *, rotated=False):
     env = pc_env()
     # The pinned archive predates preview-aware stamps. Update only the stamp helper in the private project.
     shutil.copyfile(ROOT / 'godot/tools/picture_provenance.gd', game / 'tools/picture_provenance.gd')
-    if any(asset.get('stage') == TITLE for asset in assets.values()):
+    preview = any(asset.get('stage') == TITLE for asset in assets.values())
+    if preview:
         env['PICTURE_PREVIEW_ASSET'] = '1'
     # The archive is not a Git checkout. Read its own build_info stamp, not
     # the checkout that ran this script.
@@ -418,10 +454,13 @@ def capture(game, leg, pin, rig, pilots, assets, *, rotated=False):
                '--part', 'moments', '--moments', rows, *flags, env=env)
     if 'LOOK_BENCH_DONE' not in log or any(s in log for s in ('SCRIPT ERROR', 'placeholder hull', 'CODE MISMATCH')):
         raise ValueError(f'{leg.name}: look bench did not finish cleanly')
+    moments = ('intact',) if rotated else ('intact', *DAMAGE_MOMENTS)
     for pilot in pilots:
         code = pilot[3]
-        for path in bench_pictures(leg, code, rig, rotated).values():
+        for path in checked_pictures(leg, code, rig, rotated, moments).values():
             record = verify(path)
+            if preview and record['stage'] != 'pre-merge capture':
+                raise ValueError(f'{path.name}: preview must be stamped pre-merge capture')
             record['look_variant_proof'] = frame_receipt(leg, pin, rig, rotated, assets[code])
             write(sidecar(path), record)
 
@@ -431,7 +470,7 @@ def frame_receipt(leg, pin, rig, rotated, asset):
                 key_yaw=90 if rotated else 0, asset=asset)
 
 
-def bench_pictures(leg, code, rig, rotated=False):
+def checked_pictures(leg, code, rig, rotated, moments):
     bench = leg / 'bench'
     report = read(bench / 'bench.json')
     rendered_pin = rig['rendered_game_commit']
@@ -447,22 +486,31 @@ def bench_pictures(leg, code, rig, rotated=False):
                 or not all(math.isclose(a, e / math.hypot(*expected), abs_tol=1e-5) for a, e in zip(actual, expected))):
             raise ValueError(f'{leg}: bench did not draw the expected direction of the key')
     cameras = (26,) if rotated else CAMERAS
+    expected = {(f'{moment}_{code}', cam) for moment in moments for cam in cameras}
+    ids = {row_id for row_id, _ in expected}
     stills = {}
     for row in report['stills']:
-        if row.get('id') != f'intact_{code}':
+        row_id = row.get('id')
+        if row_id not in ids:
             continue
         cam = row.get('cam')
-        if row.get('code') != code or row.get('sim_only') or cam not in cameras or cam in stills:
+        frame = (row_id, cam)
+        if row.get('code') != code or row.get('sim_only') or frame not in expected or frame in stills:
             raise ValueError(f'{leg.name}: bad bench row {row}')
-        path = bench / 'moments' / f'intact_{code}__c{cam}.png'
+        relative = moment_path(row_id, cam)
+        path = bench / relative
         provenance = verify(path)
-        if (row['file'] != f'moments/{path.name}' or provenance['source_commit'] != rendered_pin
+        if (row['file'] != relative or provenance['source_commit'] != rendered_pin
                 or provenance['source_dirty']):
-            raise ValueError(f'{leg.name}: wrong image or provenance for {code} at camera {cam}')
-        stills[cam] = path
-    if set(stills) != set(cameras):
-        raise ValueError(f'{leg.name}: missing camera for {code}')
+            raise ValueError(f'{leg.name}: wrong image or provenance for {row_id} at camera {cam}')
+        stills[frame] = path
+    if missing := expected - stills.keys():
+        raise ValueError(f'{leg.name}: missing bench frames {sorted(missing)}')
     return stills
+
+
+def bench_pictures(leg, code, rig, rotated=False):
+    return {cam: path for (_, cam), path in checked_pictures(leg, code, rig, rotated, ('intact',)).items()}
 
 
 def label(draw, point, text, size, fill):
@@ -601,8 +649,9 @@ def sheets(out):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('step', choices=('bake', 'sheets'))
-    parser.add_argument('run', nargs='?', type=Path)
+    parser.add_argument('step', choices=('bake', 'sheets', 'dry-run'))
+    parser.add_argument('run', nargs='?', type=Path,
+                        help='bake mode, private bake folder for sheets, or dry-run output folder')
     args = parser.parse_args()
     try:
         if args.step == 'bake':
@@ -610,9 +659,11 @@ def main():
             if mode not in BAKE_MODES:
                 raise ValueError('bake mode must be finalists, full, or armour')
             bake(BAKE_MODES[mode])
-        else:
+        elif args.step == 'sheets':
             raw = args.run or Path(input('Paste the run folder from bake_variants.bat: ').strip().strip('"'))
             sheets(raw.resolve(strict=True))
+        else:
+            dry_run(args.run or Path(mkdtemp(prefix='look-2956-')))
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as err:
         parser.exit(1, f'FAILED #2878: {err}\n')
 
