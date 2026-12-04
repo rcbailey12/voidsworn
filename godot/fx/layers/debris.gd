@@ -164,6 +164,7 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 	var surface_origin := surface_frame is Transform3D
 	var finish := FRAGMENTS.source(target, p, n) if not surface_origin or W._surface_hull_present(target) else {}
 	(fx.pools["plate"] as FRAGMENTS.Pool).bind_finish(finish, fx.now, T + 7.0)
+	FRAGMENTS.with_interior(finish, faction)
 	# a tangent frame on the plate, so the plates peel along it and the chips fan across it
 	var t1 := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
 	var t2 := n.cross(t1)
@@ -324,6 +325,7 @@ static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3
 	out = out.normalized() if out.length() > 1e-4 else Vector3.RIGHT
 	var finish := FRAGMENTS.source(s, p - out * L * 0.03, out)
 	(fx.pools["plate"] as FRAGMENTS.Pool).bind_finish(finish, fx.now, T + 9.0)
+	FRAGMENTS.with_interior(finish, s.faction)
 	var share := _share(fx) * (1.5 if big else 1.0)
 	var n_lead := 3 if big else 2
 	var n_mid := int(round((10 if not glass else 12) * share))

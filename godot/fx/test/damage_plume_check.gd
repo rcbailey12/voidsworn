@@ -1,4 +1,5 @@
 extends SceneTree
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
@@ -80,7 +81,7 @@ func _check_wounds(faction: String) -> void:
 	m = _material(dent)
 	_check(dent.form == PLUME.Form.DENT and m.get_shader_parameter("core_power") == 0.0, "stage 2 has a sheath, no flame")
 	var glow: Color = s.fac.damage_glow
-	var accent: Color = BREACH.wound_col(s.fac.wound, "interior_accent", glow)
+	var accent: Color = RUPTURE.light_colour(s.fac.interior)
 	var core_tint := accent if faction in ["hegemony", "deathless", "chorus"] else glow
 	for st in [3, 4]:
 		s.stage = [0, st, 0]

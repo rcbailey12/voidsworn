@@ -1,4 +1,5 @@
 extends SceneTree
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 const GUARD = preload("res://tools/ci/check_guard.gd")
 # R416 (issue 1741), Wounds V2 Milestones 1, 2 and 4, on box stand-ins:
 # 1. switch off (VS_WOUNDS_V2=0) keeps the old wounds: no V2 entries, no V2 shader looks, prism keeps its shell crater
@@ -377,7 +378,7 @@ func _run() -> void:
 				cut_interior = true
 		check(not surfs.is_empty() and not cut_interior, "%s: the built interior is never cut" % faction)
 		var ls := _lights(s)
-		var acc := BREACH.wound_col(FL.of(faction)["wound"], "interior_accent", Color.BLACK)
+		var acc := RUPTURE.light_colour(RUPTURE.interior_of(faction))
 		var l_ok := ls.size() >= 1 and ls.size() <= BREACH.INSIDE_LIGHTS
 		for src in ls:
 			l_ok = l_ok and (src["col"] as Color).is_equal_approx(acc) and float(src["reach"]) > 0.0 and not src["local_only"]
@@ -481,12 +482,12 @@ func _run() -> void:
 		check(float(FL.of(faction)["wound"]["wreck_soot"]) == 0.0, "%s: no soot on wreck interiors" % faction)
 	# R420 (global cohesion law 2): an open wound's inside sits under the interior ceiling, glow capped
 	for faction in ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]:
-		var lift: Array = FL.of(faction)["wound"]["interior_lift"]
+		var lift := RUPTURE.role_rgb(RUPTURE.interior_of(faction), "deck" if faction == "ithar" else "wall")
 		var mean := (float(lift[0]) + float(lift[1]) + float(lift[2])) / 3.0
 		# Ryan Nov 24 (Glasswright interiors pick): Glasswright insides are pale pearl glass, ceiling 0.45; the rest 0.11
 		var ceil_w: float = 0.45 if faction == "ithar" else 0.11
 		var floor_w: float = 0.2 if faction == "ithar" else 0.025
-		check(float(lift.max()) <= ceil_w and mean >= floor_w and mean <= ceil_w - 0.01, "%s: wound interior lift within its ceiling %.2f (mean %.3f)" % [faction, ceil_w, mean])
+		check(lift[lift.max_axis_index()] <= ceil_w and mean >= floor_w and mean <= ceil_w - 0.01, "%s: wound interior lift within its ceiling %.2f (mean %.3f)" % [faction, ceil_w, mean])
 		# Artoo on 8361e0c8: the ceiling is asserted through the real material parameter, 0.45 exactly for the
 		# Glasswrights and 0.11 for the rest; a built-interior table entry (1743) must agree with the wound profile
 		var wmat := HULL.interior_material_v2(StandardMaterial3D.new(), Transform3D.IDENTITY, {}, BREACH.wound_of(faction), 24.0)
@@ -499,14 +500,12 @@ func _run() -> void:
 	check(not SH.INTERIOR.contains("vec3(0.09, 0.1, 0.1) * r.x"), "Ryan Nov 24: a Glasswright wreck's inside goes to pale frosted pearl, never dark grey")
 	var ch: Dictionary = FL.of("chorus")["wound"]
 	var mag := false
-	for key in ["scorch_col", "rim_metal", "interior_lift", "interior_accent"]:
-		var c: Array = ch[key]
+	for c: Array in [ch.scorch_col, ch.rim_metal, FL.of("chorus").interior.roles.organ, FL.of("chorus").interior.cut.light]:
 		mag = mag or (float(c[0]) > 0.2 and float(c[2]) > 0.2 and float(c[1]) < 0.6 * minf(float(c[0]), float(c[2])))
 	check(not mag, "chorus: no magenta in its wound colours")
 	var dl: Dictionary = FL.of("deathless")["wound"]
 	var green := false
-	for key in ["scorch_col", "rim_metal", "interior_lift", "interior_accent"]:
-		var c: Array = dl[key]
+	for c: Array in [dl.scorch_col, dl.rim_metal, FL.of("deathless").interior.roles.wall, FL.of("deathless").interior.cut.light]:
 		green = green or (float(c[1]) > float(c[0]) and float(c[1]) > float(c[2]))
 	check(not green, "eclipse: no green in its wound colours")
 	# the Chorus V2 branches in MARK, HOLE and INTERIOR use no magenta colour literal (red and blue both over 0.2, green
@@ -682,16 +681,9 @@ func _review_fixes() -> void:
 	var rv = fx.ship(rid)
 	check(had > 0 and rv != null and rv._marks.is_empty() and BREACH.open_mouths(rv).is_empty(), "Wave 0: a revived ship (removed and added again) starts with no marks or open cutouts (had %d)" % had)
 	fx.remove_ship(rid)
-	# B2: the pattern's line() is 1 on a seam and 0 across the panel (the shader's own text, mirrored here)
 	var code: String = SH.INTERIOR
-	check(code.contains("float line(float x, float w) { return smoothstep(0.0, w, abs(fract(x) - 0.5) * 2.0 - (1.0 - w * 2.0)); }"), "B2: the interior seam line is not inverted")
-	var on_seam := smoothstep(0.0, 0.03, absf(fposmod(0.0, 1.0) - 0.5) * 2.0 - (1.0 - 0.03 * 2.0))
-	var mid_panel := smoothstep(0.0, 0.03, absf(fposmod(0.5, 1.0) - 0.5) * 2.0 - (1.0 - 0.03 * 2.0))
-	var lit := 0
-	for k in 1000:
-		var x := float(k) / 1000.0
-		lit += 1 if smoothstep(0.0, 0.025, absf(fposmod(x, 1.0) - 0.5) * 2.0 - (1.0 - 0.025 * 2.0)) > 0.5 else 0
-	check(on_seam > 0.99 and mid_panel < 0.01 and lit < 40, "B2: a 0.025 line lights %d of 1000 samples (seam %.2f, panel %.2f)" % [lit, on_seam, mid_panel])
+	check(code.contains("if (open_f > 0.0 && wound_v2 == 3) {")
+		and not code.contains("vec4 pat("), "the projected flesh finish is exclusive to Chorus")
 	# B3: surface roles. A role-table surface (glTF extras interior_role) is trusted; an older one is read by name and light
 	var bone := StandardMaterial3D.new()
 	bone.set_meta("extras", {"interior_role": "bone"})
@@ -802,5 +794,6 @@ func _retired_looks() -> void:
 	var dc: String = HULL._damage_code(HULL.EXTERIOR)
 	check(not dc.contains("fx_v2 >= 0 ? clamp(fx_v2_soot"), "retired: the 94% soot collar always follows the faction soot weight")
 	check(not dc.contains("vec3(0.018, 0.003, 0.009)"), "retired: no magenta flesh on the back of the plating")
-	check(dc.contains("(fx_v2 == 0 || fx_v2 == 2) ? 0.35 : 0.0"), "retired: orange backface embers on steel only")
+	check(dc.contains("else if (fx_v2 == 0 || fx_v2 == 2) {\n\t\tfloat ember")
+		and dc.contains("section_light(interior_light, ember,"), "retired: backface embers take the interior light on steel only")
 	check(not DEATH.SLAG.contains("vec3(0.025, 0.005, 0.013)"), "retired: SLAG has no magenta organic face")

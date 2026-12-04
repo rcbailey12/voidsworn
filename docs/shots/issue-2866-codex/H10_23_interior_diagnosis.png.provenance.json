@@ -1,0 +1,48 @@
+{
+  "source_commit": "7463ab8a235bb59ce4d50d2e2a7d7404df19ad11",
+  "source_dirty": true,
+  "source_diff_sha256": "e4fef19b47e8d5c42d7dd7acc256c0d1f37c8f093256ec7ebcfac2cf000283e0",
+  "source_dirty_files": {
+    "godot/fx/fx_death.gd": "a2faff6fcfeeb2beaffb0784bdf6af90d9cbf92b",
+    "godot/fx/fx_hull.gd": "c673fb98e126747285e62f3748f6fcfac6778e96",
+    "godot/fx/fx_shaders.gd": "4a454eda444464dad0bb137d4160484f98ba4445",
+    "godot/fx/test/death_interiors_check.gd": "a80698d0b1e398f769709cd9c25571c78ebdf5f3"
+  },
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "H10_23_interior_diagnosis.png",
+  "date": "2026-12-04T19:37:44Z",
+  "sources": [
+    {
+      "source_commit": "7463ab8a235bb59ce4d50d2e2a7d7404df19ad11",
+      "source_dirty": true,
+      "source_diff_sha256": "e4fef19b47e8d5c42d7dd7acc256c0d1f37c8f093256ec7ebcfac2cf000283e0",
+      "source_dirty_files": {
+        "godot/fx/fx_death.gd": "a2faff6fcfeeb2beaffb0784bdf6af90d9cbf92b",
+        "godot/fx/fx_hull.gd": "c673fb98e126747285e62f3748f6fcfac6778e96",
+        "godot/fx/fx_shaders.gd": "4a454eda444464dad0bb137d4160484f98ba4445",
+        "godot/fx/test/death_interiors_check.gd": "a80698d0b1e398f769709cd9c25571c78ebdf5f3"
+      },
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    631,
+    342,
+    680
+  ],
+  "strip_size": [
+    342,
+    49
+  ],
+  "strip_sha256": [
+    "e8d3916d98a2b30422d5cee9261c9e4e2a6ca3d4d5a0a4b90bc38e1bc21db225"
+  ],
+  "stamp_template_sha256": "e8d3916d98a2b30422d5cee9261c9e4e2a6ca3d4d5a0a4b90bc38e1bc21db225",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAVYAAAAxCAYAAACBKYHVAAAAyElEQVR4nO3WMREAIQADQXgFVNT4N/mYOLpdASlvMtc+/wAg83VTAAgrwAMeK0BMWAFiwgoQE1aAmLACxIQVICasADFhBYgJK0BMWAFiwgoQE1aAmLACxIQVICasADFhBYgJK0BMWAFiwgoQE1aAmLACxIQVICasADFhBYgJK0BMWAFiwgoQE1aAmLACxIQVICasADFhBYgJK0BMWAFiwgoQE1aAmLACxIQVICasADFhBYgJK0BMWAFiwgoQE1aAmLACxIQVYLQu6QgBp3i0e74AAAAASUVORK5CYII="
+  ],
+  "image_sha256": "262bc7ce595f7e4a80e04625f70c973a08a73bd8bd092c256338def30d1c7496"
+}
