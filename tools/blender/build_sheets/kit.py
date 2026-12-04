@@ -533,6 +533,8 @@ class Kit:
         for name, rings, spec in self._pending:
             self._plates(name, rings, spec)
         self._pending = []
+        if finish_exterior := getattr(HP, 'finish_exterior', None):
+            finish_exterior(self)
         # Interior Kit V2 (issue 1743, R416 Layer 3, RULEBOOK 5.4): the modeled interior around every inside the sheet built,
         # box-projected UVs for the faction's shared interior trim maps, and the V2 mark the export records
         if any(o.type == 'MESH' for o in self.cin.objects) and not getattr(self, 'interior_kit_off', False):

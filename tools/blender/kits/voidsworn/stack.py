@@ -194,8 +194,14 @@ _Z = dict(
     siron2=dict(rust=0, grime=.70, patchwork=.8, rough=.62, metal=.12, wear=.48),
     sworn=dict(rust=0, grime=.45, patchwork=1.0, rough=.22, metal=.90, wear=1.32, handling_wear=.50),
     dark=dict(rust=0, grime=.2, wear=.10, scuff=.05, rivets=0, metal=0.0, rough=.92),
+    sun_bronze=dict(rust=0, grime=.25, wear=.33, patchwork=.70, rough=.41, metal=.88, rivets=0),
+    sun_gold=dict(rust=0, grime=.17, wear=.40, patchwork=.85, rough=.28, metal=.92, rivets=0),
 )
 _BASE = dict(siron='iron', siron2='iron_shade', sworn='worked', dark='soot')
+_FORGED_ACCENTS = {
+    'sun_bronze': ((116, 73, 39), (168, 111, 57)),
+    'sun_gold': ((140, 95, 49), (196, 143, 75)),
+}
 # sunward.md 3 grime by place: gun decks .60, spire roots .20 (heat burns them cleaner), bells .30. A part kind's plates take
 # their own zone (ZONE_BY_KIND, read by the shared bake): the guns' ports and mantlets, the radiator spires' sockets and posts,
 # the engine bells' drums and housings.
@@ -207,7 +213,8 @@ for _kind, _g in _BY_KIND.items():
         _nz = f'{_zn}_{_kind}'; ZONES[_nz] = dict(_Z[_zn], grime=_g); _BASE[_nz] = _BASE[_zn]
         ZONE_BY_KIND[(_kind, _zn)] = _nz
 for _k, _z in ZONES.items():
-    _z['lo'], _z['hi'] = pair(_BASE[_k])
+    _z['lo'], _z['hi'] = (tuple(lin(c) for c in _FORGED_ACCENTS[_k])
+                           if _k in _FORGED_ACCENTS else pair(_BASE[_k]))
 # the legacy A4 coat keeps its READ-lifted tones (its maps are not authored, so the game still lifts them)
 ZONES['siron_legacy'] = dict(_Z['siron']); _BASE['siron_legacy'] = 'iron'
 ZONES['siron_legacy']['lo'], ZONES['siron_legacy']['hi'] = pair('iron', read=True)
@@ -215,7 +222,8 @@ FALLBACK = 'siron'
 MODULE_TONES = dict(body=1.0, dark_cast=.94, worked=1.02)
 HULL_FAMILIES = ('body', 'dark_cast')
 PART_FAMILIES = dict(gun='worked', engine='worked', radiator='worked')
-SURFACE_DUTIES = dict(siron='panel', siron2='recess', sworn='band', dark='recess')
+SURFACE_DUTIES = dict(siron='panel', siron2='recess', sworn='band', dark='recess',
+                      sun_bronze='band', sun_gold='edge')
 for (_kind, _zone), _part_zone in ZONE_BY_KIND.items():
     SURFACE_DUTIES[_part_zone] = dict(siron='machinery', siron2='recess', sworn='edge')[_zone]
 BARE = lin(wear_tone(CONCEPT['wear'][1]))   # the wear tone, dulled bright iron (the shared wear and scuff layers and the
@@ -340,8 +348,8 @@ BORE_PEAK = .66        # the gun bores, turret lenses and turret radiator fins (
 # bell throat and lining (kind 0, the shared throat drawing in the game's engine colour), the spire fins (kind 1: deep at the
 # root to hot at the tip, each spire its own) and the gun bores and lenses (kind 2). The map is baked at final brightness and
 # the surface carries strength 1.0, so the map's brightest pixel is the light's brightest channel.
-GLOW = ('glow', 'ember', 'embar', 'frost')
-GLOW_HULL = ()
+GLOW = ('glow', 'ember', 'embar', 'frost', 'sun_window', 'sun_tip')
+GLOW_HULL = ('sun_window',)
 
 
 def faction_look():
@@ -372,6 +380,8 @@ GLOW_FLAT = dict(       # the flat lights (no map): name, colour, peak
     ember=('p3_vent', lambda: _peak(ember_rgb(), VENT_PEAK)),
     embar=('p3_bore', lambda: _peak(lin_raw(SPIRE_MID), BORE_PEAK)),
     frost=('p3_frost', lambda: _peak(frost_rgb(), FROST_PEAK)),
+    sun_window=('p3_sun_window', lambda: _peak((1., .37, .065), .70)),
+    sun_tip=('p3_sun_tip', lambda: _peak((1., .48, .11), .78)),
 )
 
 
@@ -385,6 +395,8 @@ def glow_material(zone, hull=False):
     b.inputs['Base Color'].default_value = (*base, 1); b.inputs['Roughness'].default_value = .6
     b.inputs['Emission Color'].default_value = (*col, 1); b.inputs['Emission Strength'].default_value = 1.0
     m['ps_glow'] = 1; m['rim_soft'] = 1; m['ps_peak'] = max(col)
+    if hull:
+        m['hull_surface'] = 1
     if zone == 'frost': m['ps_close'] = 'frost'
     return m
 

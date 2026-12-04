@@ -85,3 +85,17 @@ Scale hooks with unchanged defaults (the flagship builds the same, its fit check
 `plate_slab(sink=, inmax=)`, `vent(fr=)`, `slit(fr=)`; the louvre's back plate and the slit's pane now stay behind the slats and
 frame on a small part. `launcher` is a machine (it rides whole with one piece).
 
+## Warm identity (R548, issue 2910)
+
+The charcoal iron and R540 strakes, welds, laps and rivets stay. Worked gold
+seats on selected strake edges, buttress crowns and fin caps. A separate
+rougher bronze finish belongs to the raised dorsal crest: eight forged rays
+and a domed disc in a metal bezel. The kit fits the crest and symmetric amber
+window clusters to the real hull after the sheet's mount keep-outs are known.
+Fixtures sit on the skin and do not add gameplay lights or move hard points.
+
+Hammer's five stepped amber crown markers sit above its stern. Hearth's two
+low rows of approach lamps follow its hangar headers, above the launch lanes.
+Other kit hulls take the common finish at their next rebuild. Existing
+installed assets do not pick up the change from code alone.
+

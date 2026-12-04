@@ -49,8 +49,12 @@ MATS = {
     'embar': ((1.0, 0.36, 0.07), 1.2),       # ember radiator fins and hot lenses (the spires shed the reactor's heat); 1.2 keeps it ember, not lemon
     'frost': ((0.9, 0.92, 0.92), 0.6),       # frost-white running points (paint direction 5), never blue over green
     'gallery': ((0.72, 0.36, 0.13), 0),      # inside: the gun crews' galleries, ember-lit (factions.md "Inside")
+    'sun_bronze': ((0.28, 0.13, 0.048), 0),
+    'sun_gold': ((0.42, 0.24, 0.086), 0),
+    'sun_window': ((0.67, 0.25, 0.049), 1),
+    'sun_tip': ((0.77, 0.36, 0.069), 1),
 }
-METALLIC = ('sworn',)
+METALLIC = ('sworn', 'sun_bronze', 'sun_gold')
 
 SUBPARTS = {
     'engine': ['housing', 'band', 'collar', 'bell', 'lining', 'throat', 'plug', 'bellring'],
@@ -192,6 +196,7 @@ def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False,
 
     names = tuple(mats)
     acc = {m: ([], []) for m in names}
+    acc['sun_gold'] = ([], [])
     rivets = []
     laid = 0
     rings = [[Vector(p) for p in ring] for ring in rings]
@@ -237,7 +242,7 @@ def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False,
             normal = normals[i].lerp(normals[i + 1], t).normalized()
             return a.lerp(b, v).lerp(c.lerp(d, v), t) + normal * height, normal
 
-        def strake(mat, left, right, v0, v1):
+        def strake(mat, left, right, v0, v1, accented):
             # The bevel only closes at the strake ends, not at the loft's
             # internal stations. The two long edges stay visibly raised.
             ts = [left] + [s for s in stations[1:-1] if left < s < right] + [right]
@@ -261,6 +266,22 @@ def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False,
             if (vertices[3] - vertices[2]).cross(vertices[7] - vertices[2]).dot(sample(left, v0)[1]) < 0:
                 polys = [p[::-1] for p in polys]
             save(mat, vertices, polys)
+            if accented and right - left > 4 * rise:
+                # Narrow metal fillet that seats into the strake's shoulder.
+                # Follow the loft stations and stop short of the two rivet rows.
+                a, b = left + rise, right - rise
+                edge = v0 + inset
+                w = min(.035 * unit / width, (v1 - v0) * .14)
+                ss = [a] + [s for s in stations[1:-1] if a < s < b] + [b]
+                v = [sample(s, f, rise + h)[0] for s in ss
+                     for f, h in ((edge - w * .50, -rise * .42), (edge + w, -.004 * unit),
+                                  (edge + w * .69, .009 * unit), (edge, .009 * unit))]
+                f = [(i + j, i + (j + 1) % 4, i + 4 + (j + 1) % 4, i + 4 + j)
+                     for i in range(0, len(v) - 4, 4) for j in range(4)]
+                f.extend(((3, 2, 1, 0), tuple(range(len(v) - 4, len(v)))))
+                if (v[3] - v[2]).cross(v[7] - v[2]).dot(sample(a, edge)[1]) < 0:
+                    f = [p[::-1] for p in f]
+                save('sun_gold', v, f)
 
         def clear(a, b, v0, v1):
             if keep is None:
@@ -325,7 +346,9 @@ def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False,
                     a, b = a + gu, b - gu
                     if b - a < .12 * unit:
                         continue
-                    strake(mat, a, b, v0, v1)
+                    outward = sample((a + b) / 2, (v0 + v1) / 2)[1]
+                    accented = outward.z > .1 and row % 3 == 0
+                    strake(mat, a, b, v0, v1, accented)
                     laid += 1
                     trim = names[(j + row + seed + 1) % len(names)]
                     edge = min((v1 - v0) * .2, rise * .55 / width)
@@ -395,7 +418,8 @@ def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False,
                             inner = [v.lerp(middle, neck) for v in (p, q)]
                             outer = [v.lerp(middle, neck * .45) for v in (p, q)]
                             if (q - p).length >= long_edge * .55:
-                                joint_bead(mat, *outer, *inner, normal, .006 * unit)
+                                joint_bead('sun_gold' if accented else mat,
+                                           *outer, *inner, normal, .006 * unit)
                             count_rivets = max(1, round((q - p).length / (.15 * unit)))
                             r0 = min(radius * .70, .018 * unit, (middle - (p + q) / 2).length * .23)
                             for i in range(count_rivets):
@@ -1343,14 +1367,15 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
             V = [(a0, -hy0, zz(a0, dz0)), (b0, -hy0, zz(b0, dz0)), (b0, hy0, zz(b0, dz0)), (a0, hy0, zz(a0, dz0)),
                  (a1, -hy1, zz(a1, dz1)), (b1, -hy1, zz(b1, dz1)), (b1, hy1, zz(b1, dz1)), (a1, hy1, zz(a1, dz1))]
             return V, [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
-        p.add('cap%d' % ci, 'body', 'sworn', _join([course(-0.14, -0.085), course(-0.04, -0.025)]))
+        p.add('cap%d' % ci, 'body', 'sworn', course(-0.14, -0.085))
+        p.add('capband%d' % ci, 'body', 'sun_gold', course(-0.04, -0.025))
         # the crown's heat vent: above a thin iron crown band, the whole top of the cap between two forged end blocks is an
         # ember grille whose sloped sides follow the old cap's own slope (the end blocks carry the old cap's top corners, so the
         # outline is unchanged). The lit crown is the "burning spires" read at the battle camera (R360 brighter ember), as
         # large as the old cap-top glow, which came from the core standing up through the cap by accident. The flat caps
         # (stepped, twin) keep a cross bar over the middle; the swept caps (blade, raked) leave their sloped top lit end to end.
         ey = env(0.04)[1] + 0.006
-        p.add('capcrown%d' % ci, 'body', 'embar', course(-0.025, 0.034, env(-0.025)[1] - 0.004, env(0.034)[1], x0=xa + 0.035, x1=xb - 0.035))
+        p.add('capcrown%d' % ci, 'body', 'sun_tip', course(-0.025, 0.034, env(-0.025)[1] - 0.004, env(0.034)[1], x0=xa + 0.035, x1=xb - 0.035))
         xm = (xa + xb) / 2
         cb = [course(-0.04, 0.04, ey, ey, x0=xa - 0.01, x1=xa + 0.035), course(-0.04, 0.04, ey, ey, x0=xb - 0.035, x1=xb + 0.01)]
         if profile in (1, 2):
@@ -1878,7 +1903,9 @@ def craft_spire(h, L, t, spread, fins=4):
     p.add('rootglow', 'body', 'embar', block(-L * 0.42, L * 0.42, t * 1.22, h * 0.012, 0.0, zo=h * 0.155))
     p.add('bar', 'body', 'siron2', _vslab(-L * 0.36, L * 0.36, t * 0.42, h * 0.14, h * 0.9, 0.85))
     p.add('column', 'body', 'siron', _join([_vslab(-L * 0.5, -L * 0.32, t * 0.55, h * 0.14, h * 0.9, 1.0), _vslab(L * 0.32, L * 0.5, t * 0.55, h * 0.14, h * 0.9, 1.0)]))
-    p.add('cap', 'body', 'sworn', block(-L * 0.55, L * 0.55, t * 0.85, h * 0.045, h * 0.02, zo=h * 0.93))
+    p.add('cap', 'body', 'sun_gold', block(-L * 0.55, L * 0.55, t * 0.85, h * 0.045, h * 0.02, zo=h * 0.93))
+    p.add('capmarker', 'body', 'sun_tip',
+          block(-L * .33, L * .33, t * .38, h * .017, h * .01, zo=h * .975))
     fv = []
     for i in range(fins):
         z = h * (0.28 + 0.56 * i / max(1, fins - 1))
@@ -1903,3 +1930,12 @@ def craft_spire(h, L, t, spread, fins=4):
 
 MACHINES = MACHINES + ('launcher',)   # issue 769: the bomb cassette is a machine (it rides whole with one piece)
 SUBPARTS['bomb_tube'] = ['face', 'housing', 'bore', 'rim', 'warhead', 'back']
+
+
+def finish_exterior(kit):
+    from importlib.util import module_from_spec, spec_from_file_location
+
+    spec = spec_from_file_location('sunward_warm_shell', os.path.join(os.path.dirname(__file__), 'warm_shell.py'))
+    shell = module_from_spec(spec)
+    spec.loader.exec_module(shell)
+    shell.dress(kit)
