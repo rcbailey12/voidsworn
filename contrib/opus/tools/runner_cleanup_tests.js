@@ -14,7 +14,8 @@ const root = isMainThread ? '' : fs.mkdtempSync(path.join(os.tmpdir(), 'runner-c
 // PR 1813 measured a 2.1x slowdown with overlapping PC lanes. Allow 65 s instead of 30 s per child.
 const childTimeout = 65000;
 // Issue 1739: with overlapping lanes the dry scan was still checking kept folders at 140 s.
-const janitorTimeout = windows ? 240000 : childTimeout;
+// One janitor dry run took over 65 s on a hosted Linux runner while the slot fixtures ran beside it (main 5f620737).
+const janitorTimeout = windows ? 240000 : 150000;
 const temp = path.join(root, 'temp'), board = path.join(root, 'board');
 const mirror = path.join(root, 'mirror.git'), repo = path.join(board, 'repo');
 const legacyOrigin = path.join(root, 'legacy-origin.git');
