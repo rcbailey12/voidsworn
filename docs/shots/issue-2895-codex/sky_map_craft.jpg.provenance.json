@@ -1,0 +1,118 @@
+{
+  "source_commit": "349db4aca347a77c7716158479baa41054c14800",
+  "source_diff_sha256": "",
+  "source_dirty": false,
+  "source_dirty_files": {},
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "sky_map_craft.jpg",
+  "date": "2026-12-04T04:57:38Z",
+  "sources": [
+    {
+      "source_commit": "349db4aca347a77c7716158479baa41054c14800",
+      "source_diff_sha256": "",
+      "source_dirty": false,
+      "source_dirty_files": {},
+      "stage": "pre-merge capture"
+    },
+    {
+      "source_commit": "856e12a1161b6152feb0357b34d97ef22beb7b42",
+      "source_diff_sha256": "",
+      "source_dirty": false,
+      "source_dirty_files": {},
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "player_default_hs_c170.png",
+      "source_commit": "349db4aca347a77c7716158479baa41054c14800",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T04:54:20Z",
+      "image_sha256": "adf2f59d15adfa076f876e6a5e727e427f2d48b78d7c967d10f8d38118d44486",
+      "sources": [
+        {
+          "source_commit": "349db4aca347a77c7716158479baa41054c14800",
+          "source_diff_sha256": "",
+          "source_dirty": false,
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "D9_23_cam26.jpg",
+      "source_commit": "856e12a1161b6152feb0357b34d97ef22beb7b42",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T04:45:58Z",
+      "image_sha256": "e0551716d2682b64cc0cfd136c0d912ec967658a5fb6753de7b5d6c6767f35ab",
+      "sources": [
+        {
+          "source_commit": "856e12a1161b6152feb0357b34d97ef22beb7b42",
+          "source_diff_sha256": "",
+          "source_dirty": false,
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "sq2889_chorus__c26.png",
+      "source_commit": "856e12a1161b6152feb0357b34d97ef22beb7b42",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T04:39:20Z",
+      "image_sha256": "29a3da093904b53c89a580b07ef59b2068f5ada9bf7f61093bffbe5d819b1317",
+      "sources": [
+        {
+          "source_commit": "856e12a1161b6152feb0357b34d97ef22beb7b42",
+          "source_diff_sha256": "",
+          "source_dirty": false,
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "map_key.png",
+      "source_commit": "856e12a1161b6152feb0357b34d97ef22beb7b42",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T04:43:36Z",
+      "image_sha256": "cff3c5ed097a7d5d9765e208045950280eeed801568567cf06e59c572274672e",
+      "sources": [
+        {
+          "source_commit": "856e12a1161b6152feb0357b34d97ef22beb7b42",
+          "source_diff_sha256": "",
+          "source_dirty": false,
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    536,
+    432,
+    660
+  ],
+  "strip_size": [
+    432,
+    124
+  ],
+  "strip_sha256": [
+    "a388dc941be9d0201326d323d5792856479fd8e2d9dfbe081c5863026a97addc"
+  ],
+  "stamp_template_sha256": "1a4e9a296a9cbb09a1fd5f37fe648025779362df5bb15d5b8ef075d7b5d9cb09",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAbAAAAB8CAIAAACHcXIGAAABiUlEQVR4nO3WIRXAMBQEwZ9KCAurf5UFWVIPMxIO7Lu1zzsAzDxGALgEESCCCBBBBIggAkQQASKIABFEgAgiQAQRIIIIEEEEiCACRBABIogAEUSACCJABBEggggQQQSIIAJEEAEiiAARRIAIIkAEESCCCBBBBIggAkQQASKIABFEgAgiQAQRIIIIEEEEiCACRBABIogAEUSACCJABBEggggQQQSIIAJEEAEiiAARRIAIIkAEESCCCBBBBIggAkQQASKIABFEgAgiQAQRIIIIEEEEiCACRBABIogAEUSACCJABBEggggQQQSIIAJEEAEiiAARRIAIIkAEESCCCBBBBIggAkQQASKIABFEgAgiQAQRIIIIEEEEiCACRBABIogAEUSACCJABBEggggQQQSIIAJEEAEiiAARRIAIIkAEESCCCBBBBBBEgD8PESCCCBBBBIggAkQQASKIABFEgAgiQAQRIIIIEEEEiCACRBABIogAEUSACCJABBEggggQQQSIIAJEEAEiiABzferyAUO7plVqAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "84cccf9420e6d6ac6903e156e8fcba0f0f1a9c48fcdc71fee598dd267844536b"
+}
