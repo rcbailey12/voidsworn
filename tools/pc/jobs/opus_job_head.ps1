@@ -1495,7 +1495,14 @@ function Exit-Slot($attempt, $expect = $null) {
   if (-not (Test-Path -LiteralPath $ready)) { Write-Output "slot $($parts[0]) already let go"; return }
   [IO.File]::WriteAllText((Join-Path $parts[0] "release_$($parts[1])"), "release`r`n")
   $until = [DateTime]::UtcNow.AddSeconds(30)
-  while ((Test-Path -LiteralPath $ready) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 250 }
+  while ((Test-Path -LiteralPath $ready) -and [DateTime]::UtcNow -lt $until) {
+    # A killed holder cannot remove its marker. Check the actual lease without changing the marker.
+    try {
+      ([IO.File]::Open((Join-Path $parts[0] '.slot-lease'), 'Open', 'ReadWrite', 'None')).Dispose()
+      Write-Output "slot $($parts[0]) let go (lease already free)"; return
+    } catch [IO.IOException] {}
+    Start-Sleep -Milliseconds 250
+  }
   if (Test-Path -LiteralPath $ready) { Write-Output "slot $($parts[0]): the holder did not end within 30 s; it ends with the job's process" }
   else { Write-Output "slot $($parts[0]) let go" }
 }
@@ -1507,13 +1514,27 @@ function Reset-Slot($dir, $attempt, $name, [ref]$pin, [scriptblock]$prepare) {
   # this reset then fails at its last check, and the claimant starts from the state this reset left.
   $token = ([IO.File]::ReadAllText((Join-Path $attempt 'slot.txt')).Trim().Split('|'))[1]
   $lock = $null; $deadline = [DateTime]::UtcNow.AddMinutes(30)
+  $contended = if ($test) { $env:PC_TEST_SLOT_RESET_CONTENDED }
   while (-not $lock) {
     try { $lock = [IO.File]::Open((Join-Path $dir '.slot-reset'), 'OpenOrCreate', 'ReadWrite', 'None') }
-    catch [IO.IOException] { if ([DateTime]::UtcNow -ge $deadline) { throw "the reset lock of $dir stayed held for 30 minutes" }; Start-Sleep -Milliseconds 500 }
+    catch [IO.IOException] {
+      if ($contended) { [IO.File]::WriteAllText($contended, ''); $contended = $null }
+      if ([DateTime]::UtcNow -ge $deadline) { throw "the reset lock of $dir stayed held for 30 minutes" }
+      Start-Sleep -Milliseconds 500
+    }
   }
   try {
     if (-not (Test-SlotHeld $dir $token)) { throw "the lease on $dir is no longer held for this attempt; nothing in it was touched" }
-    if ($test -and $env:PC_TEST_SLOT_RESET_DELAY) { [IO.File]::WriteAllText((Join-Path $dir 'test_reset_in_flight'), ''); Start-Sleep -Seconds ([int]$env:PC_TEST_SLOT_RESET_DELAY) }
+    if ($test -and $env:PC_TEST_SLOT_RESET_GATE) {
+      # The race fixture releases the gate after provoking the competing action under the real lock.
+      $gate = $env:PC_TEST_SLOT_RESET_GATE
+      [IO.File]::WriteAllText("$gate.ready", '')
+      $until = [DateTime]::UtcNow.AddSeconds(60)
+      while (-not [IO.File]::Exists($gate)) {
+        if ([DateTime]::UtcNow -ge $until) { throw "test reset gate did not open: $gate" }
+        Start-Sleep -Milliseconds 25
+      }
+    }
     # and once more under the lease and the reset lock, right before anything in the slot is touched
     if (Test-SlotHold $dir) { throw "slot held: $dir was set aside (hold.txt) after this attempt took it; nothing in it was touched" }
     $why = Get-ColdGpuSlotHold $dir (Get-PcGpuFacts)

@@ -648,8 +648,10 @@ assert(fs.existsSync(path.join(failedBefore, 'new')) && fs.existsSync(path.join(
   assert(fs.existsSync(path.join(guarded, 'new')) && /checkouts kept for now: \S+ \(the issue lock \S+voidsworn-runner-issue-1396\.lock is held or not a plain file\)/.test(heldOut), 'a held issue lock keeps the relayed checkout: ' + heldOut);
   const pauseFile = path.join(tmp, 'pause1644.txt');
   write(pauseFile, 'GPU not cleared: paused by the Board for a fixture\r\n');
-  const resumed = spawnSync('bash', ['-c', '(sleep 2; rm -f "$1") & exec "$2" -NoProfile -ExecutionPolicy Bypass -File "$3" dropwait "$4"',
-    'x', pauseFile, shell, path.join(jobs, 'opus_job_head.ps1'), guarded], { env: { ...env, ...quick, OJ_DROPWAIT_SECONDS: '60', PC_CLEANUP_PAUSE_FILE: pauseFile }, encoding: 'utf8', timeout: 90000 });
+  // Lift the pause only after the waiter has reported it, not after a fixed sleep: a busy runner can take longer than that to start PowerShell.
+  const resumedLog = path.join(tmp, 'pause1644.log');
+  const resumed = spawnSync('bash', ['-c', '"$2" -NoProfile -ExecutionPolicy Bypass -File "$3" dropwait "$4" >"$5" 2>&1 & p=$!; n=0; while ! grep -q "the Board PC pause is active" "$5" 2>/dev/null && [ $n -lt 600 ] && kill -0 $p 2>/dev/null; do sleep 0.1; n=$((n+1)); done; rm -f "$1"; wait $p; rc=$?; cat "$5"; exit $rc',
+    'x', pauseFile, shell, path.join(jobs, 'opus_job_head.ps1'), guarded, resumedLog], { env: { ...env, ...quick, OJ_DROPWAIT_SECONDS: '60', PC_CLEANUP_PAUSE_FILE: pauseFile }, encoding: 'utf8', timeout: 90000 });
   const resumedOut = `${resumed.stdout}\n${resumed.stderr}`;
   assert.equal(resumed.status, 0, resumedOut);
   assert(/checkouts kept for now: \S+ \(the Board PC pause is active\)/.test(resumedOut) && !fs.existsSync(path.join(guarded, 'new')) && /checkout new removed after the job/.test(resumedOut), 'a pause holds the drop, and the same relay clears it once the pause ends: ' + resumedOut);
