@@ -223,7 +223,10 @@ func _run() -> void:
 		var aim_gas := (Basis(Vector3.UP, b.world._yaw) * (b.world.setting["feature"] as Vector3)).normalized()
 		# Both pins use the legacy halo for this comparison. Aim at its actual bound ray.
 		var sky_mat: ShaderMaterial = b.env.sky.sky_material
-		var aim_sun := LOOK.sun_direction(sky_mat.get_shader_parameter("sun_dir"))
+		# Runs under both the before and after pins: read the bound shader ray directly, never a Look helper whose
+		# signature differs between the trees (Artoo on PR 2746 at d1a6292c).
+		var sun_raw = sky_mat.get_shader_parameter("sun_dir")
+		var aim_sun: Vector3 = (sun_raw as Vector3).normalized() if sun_raw is Vector3 and not (sun_raw as Vector3).is_zero_approx() else Vector3(0.45, 0.7, 0.55).normalized()
 
 		var gpose := _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + aim_gas * 100.0, 45.0)
 		var img_gas := await _capture_img(16)
