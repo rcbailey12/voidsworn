@@ -59,10 +59,10 @@
       "scenario_sha256": "d2c6b40837399e8f642a901ddba17e592a69c8891409ebbb301850e220467f93"
     },
     "s9": {
-      "sha256": "bcfe221ca84a7743eb45ab1ac2afada5497649db95ed5ba0b415e590af348921",
-      "bytes": 30770926,
+      "sha256": "272d86d3cf14ffa4926a8b25f61814d7813d4e4b639ca9cd9feaf51739b3e44d",
+      "bytes": 36558893,
       "archive": "s9.jsonl.br",
-      "records": 370,
+      "records": 399,
       "scenario_sha256": "35f020b7e075c38c5b332e468489eca8361d3c6477e2a444e0ffa59d15f8cb33"
     },
     "s10": {
@@ -269,10 +269,10 @@
       "scenario_sha256": "271bdce0d77af3f970bf881bf5bd39a1108102d2580f55fe87111485e89ca29d"
     },
     "s39": {
-      "sha256": "56d0613ea4f90c88472f5ca2d8fd70b1e84977eae27bb957c3e6f7160abfafa2",
-      "bytes": 40423381,
+      "sha256": "460a6c1dcc9c1c826912686604acb9462f0527efbb174185bafaf8dc6932812e",
+      "bytes": 45308785,
       "archive": "s39.jsonl.br",
-      "records": 427,
+      "records": 452,
       "scenario_sha256": "2623472e0ef6bda8ddd08af09ea1600b27a8e54173a258fd373f583c256b9a78"
     },
     "s40": {
@@ -1850,6 +1850,13 @@
       "records": 108,
       "scenario_sha256": "5c8c72128d63e45b74a3f4802932d112dbb13c48afb2a926de28e0283520d28c"
     },
+    "r1423_totality_escort": {
+      "sha256": "56b14bfdf2993257f7c9f10e2d7fa2809416624ce49f071f7c250d0030c50968",
+      "bytes": 21921226,
+      "archive": "r1423_totality_escort.jsonl.br",
+      "records": 285,
+      "scenario_sha256": "38d941b1ca4b12099efc225e4e349c88dfa774c4e742c5f12ddf57b1d567014e"
+    },
     "t7b_ecl_triage": {
       "sha256": "9ec57af0cd6deea775666d594b0984c3c51875daf3b974a0fe3cef0c73dd73cd",
       "bytes": 3867051,
@@ -2019,10 +2026,10 @@
       "scenario_sha256": "d8e8b0535c6088ab05d7567acd31c64949b6f231268bc37895c08b3b07a33379"
     },
     "s1480": {
-      "sha256": "252c8de29dc72b9dd5d4e46e177131e07119a42dcb0e7805cbf14c242cc3290b",
-      "bytes": 13547163,
+      "sha256": "f17f89e58f85c5baa3c054bf4eb1b7adc9059849831d5c76e942d93abdd83cbb",
+      "bytes": 13397147,
       "archive": "s1480.jsonl.br",
-      "records": 216,
+      "records": 214,
       "scenario_sha256": "aff22852d02388db83cd437bafd2c6ac1093cd2afa3dfaf6b5852884a685c23c"
     },
     "r1653_gunnery": {
