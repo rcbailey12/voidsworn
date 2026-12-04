@@ -964,6 +964,58 @@ func _moment_world(deadstar: bool) -> void:
 	await _world({"rock": "stone", "planet": 4}, terrain, [{"q": -3, "r": -2}, {"q": 3, "r": 2}], map)
 
 
+# Refs #2958. Read the imported bone pose, not the turret's requested angle.
+func _flank_sample(sacs: Array[Dictionary], elapsed: float) -> void:
+	for sac in sacs:
+		var mount: Dictionary = sac["mount"]
+		var rig: Skeleton3D = mount["rig"]
+		var bind: Quaternion = mount["bind"]
+		var q := bind.inverse() * rig.get_bone_pose_rotation(int(mount["bone"]))
+		var axis: Vector3 = mount["axis"]
+		var yaw := wrapf(rad_to_deg(2.0 * atan2(Vector3(q.x, q.y, q.z).dot(axis), q.w)), -180.0, 180.0)
+		sac["end"] = yaw
+		if yaw < float(sac["min"]):
+			sac["min"] = yaw
+			sac["min_s"] = elapsed
+		if yaw > float(sac["max"]):
+			sac["max"] = yaw
+			sac["max_s"] = elapsed
+
+
+func _flank_still(img: Image, sacs: Array[Dictionary], file: String, cell: Vector2i) -> bool:
+	# A tighter crop at the same camera radius. Draw the root marks on this copy only.
+	var size := Vector2i(W / 2, H / 2)
+	var centre := Vector2i(cam.unproject_position(A.global_position))
+	var top_left := (centre - size / 2).clamp(Vector2i.ZERO, Vector2i(W, H) - size)
+	var detail := img.get_region(Rect2i(top_left, size))
+	for sac in sacs:
+		if not bool(sac["near"]):
+			continue
+		var pivot: Node3D = sac["mount"]["node"]
+		var world_p := pivot.global_position
+		var p := Vector2i(cam.unproject_position(world_p)) - top_left
+		var radius := roundi(cam.unproject_position(world_p + cam.global_basis.x).distance_to(cam.unproject_position(world_p)))
+		for y in range(maxi(0, p.y - radius - 3), mini(size.y, p.y + radius + 4)):
+			for x in range(maxi(0, p.x - radius - 3), mini(size.x, p.x + radius + 4)):
+				var edge := absf(Vector2(x - p.x, y - p.y).length() - float(radius))
+				if edge < 2.5:
+					detail.set_pixel(x, y, Color(1.0, 0.83, 0.45) if edge < 1.1 else Color(0.05, 0.03, 0.02))
+	detail.resize(cell.x, cell.y, Image.INTERPOLATE_LANCZOS)
+	return PICTURE.save_png(detail, file, PICTURE.capture_stage()) == OK
+
+
+func _flank_frame_fits(ship_view, offset: Vector3, crop: Vector2i) -> bool:
+	var frame := Rect2((Vector2(W, H) - Vector2(crop)) / 2.0, Vector2(crop)).grow(-8.0)
+	for mi: MeshInstance3D in ship_view.meshes:
+		var box := mi.get_aabb()
+		for i in 8:
+			var p := mi.global_transform * box.get_endpoint(i) + offset
+			if cam.is_position_behind(p) or not frame.has_point(cam.unproject_position(p)):
+				_log("%s at %s falls outside the crop at %s" % [ship_view.code, ship_view.global_position + offset, cam.unproject_position(p)])
+				return false
+	return true
+
+
 func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: String, keep := true) -> bool:
 	var id := str(row["id"])
 	var strict := bool(row.get("strict", false)) or args.has("strict-moments")
@@ -1006,8 +1058,9 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 		return false
 	var settings := {"tgt_flagship": fx.ship("T").flagship, "reduce_flashing": fx.reduce_flashing, "reduce_motion": fx.reduce_motion}
 	var track_sacs := bool(row.get("flank_sac_track", false))
-	var sac_min := 0.0
-	var sac_max := 0.0
+	var sacs: Array[Dictionary] = []
+	var sac_limits_at: Array = row.get("flank_sac_limits_at", [])
+	var sac_stills: Array[Dictionary] = []
 	if track_sacs and fx.ship("A").hull.flank_sacs.size() != 6:
 		return _fail_moment(id, r, "expected six skinned flank sacs on the preview attacker")
 	if not preview.is_empty():
@@ -1047,6 +1100,20 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	var fo: Array = row.get("focus_off", [0, 0])
 	focus += Vector3(float(fo[0]), 0.0, float(fo[1]))
 	_cam(focus, r)
+	var slide: Array = row.get("target_slide", [0.0, 0.0, 1.0])
+	var slide_by := Vector3(float(slide[0]), 0.0, float(slide[1]))
+	var slide_at := float(row.get("target_slide_at", 0.0))
+	if track_sacs:
+		var h = fx.ship("A").hull
+		for k in h.flank_sacs:
+			var mount: Dictionary = h.turrets[k]
+			var pivot: Node3D = mount["node"]
+			var near_camera := (-pivot.global_basis.z).dot(cam.global_position - pivot.global_position) > 0.0
+			sacs.append({"mount": mount, "id": mount["id"], "near": near_camera,
+				"min": INF, "max": -INF, "min_s": 0.0, "max_s": 0.0})
+		if keep and (not _flank_frame_fits(A, Vector3.ZERO, crop) or not _flank_frame_fits(T, Vector3.ZERO, crop)
+				or not _flank_frame_fits(T, slide_by, crop)):
+			return _fail_moment(id, r, "the attacker or moving target leaves the clip crop")
 	for k in 72:   # 1.2 s: engines up, and any scheduled cut jobs done
 		await _step()
 	# Issue 1235 run 2: a row may land hits on the target first ("pre": [[kind, weapon, section], ...], one shot each,
@@ -1127,8 +1194,14 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	var death_hit: Array = []
 	var what := str(row.get("do", "volley"))
 	if what == "volley":
+		if track_sacs:
+			_flank_sample(sacs, 0.0)
+			for sac in sacs:
+				sac["start"] = sac["end"]
 		res = _moment_volley(row, str(att[0]))
 		impacts = res.get("impacts", [])
+		if track_sacs:
+			settings["flank_volley_fires"] = res.get("fires", [])
 		if impacts.is_empty():
 			if strict:
 				return _fail_moment(id, r, "the volley reported no impact time")
@@ -1300,7 +1373,6 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	var focus_mode := str(row.get("focus", "target"))
 	var track_hulk := bool(row.get("seek_hulk", false))
 	var start_pos: Vector3 = T.global_position
-	var slide: Array = row.get("target_slide", [0.0, 0.0, 1.0])
 	var travel: Vector3 = T.global_basis.x.normalized() * 12.0 if what == "drive" else Vector3.ZERO
 	var hit_probe = null
 	if headless and keep and row.get("check_hit_origins", false):
@@ -1314,12 +1386,10 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	while wi < wins.size() and guard < 900:
 		var w: Dictionary = wins[wi]
 		if track_sacs:
-			var u := smoothstep(0.0, float(slide[2]), float(fx.now) - t_ev)
-			T.global_position = start_pos + u * Vector3(float(slide[0]), 0.0, float(slide[1]))
-			for tk in fx.ship("A").hull.flank_sacs:
-				var yaw: float = fx.ship("A").hull.turrets[tk]["yaw"]
-				sac_min = minf(sac_min, yaw)
-				sac_max = maxf(sac_max, yaw)
+			var elapsed: float = fx.now - t_ev
+			var u := smoothstep(slide_at, slide_at + float(slide[2]), elapsed)
+			T.global_position = start_pos + u * slide_by
+			_flank_sample(sacs, elapsed)
 		if step_jets and is_instance_valid(A):
 			A._puffs_step(STEP)
 			jet_burst_t += STEP
@@ -1360,8 +1430,14 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			anchors["split"] = split_t
 		if also.size() >= 3 and not anchors.has("also_fired") and fx.now + 1e-4 >= t_ev + float(also[0]):
 			anchors["also_fired"] = fx.now
+			# Release at the new target position. A thorn's travel path is fixed when the volley is ordered.
 			var ares: Dictionary = fx.volley("A", str(also[1]), "T", {"weapon_id": str(also[2]), "shots": [true], "hits": _hits(1, false, false)})
 			var aimp: Array = ares.get("impacts", [])
+			if track_sacs:
+				if aimp.is_empty():
+					return _fail_moment(id, r, "the second flank volley did not fire")
+				for fire in ares["fires"]:
+					settings["flank_volley_fires"].append(fx.now - t_ev + float(fire))
 			anchors["also"] = fx.now + (float(aimp[0]) if aimp.size() > 0 else 0.6)
 			_log("%s: also volley %s at %.3f, impact at %.3f" % [id, str(also[1]), fx.now - t_ev, float(anchors["also"]) - t_ev])
 		var start: float = float(anchors.get(w["anchor"], t_ev)) + float(w["at"])
@@ -1396,6 +1472,15 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 				await _step()
 			var img := _grab() if keep and not headless else null
 			var sample := {"t": snappedf(fx.now - t_ev, 0.0001), "step": steps}
+			if track_sacs and sac_stills.size() < sac_limits_at.size() and float(sample["t"]) >= float(sac_limits_at[sac_stills.size()]):
+				var pose := {"t": sample["t"], "yaw": sacs.map(func(sac: Dictionary): return sac["end"])}
+				if int(r) == int(row.get("flank_sac_still_camera", -1)) and keep and not headless:
+					var side := "first_limit" if sac_stills.is_empty() else "second_limit"
+					var name := "%s__c%d__%s.png" % [id, int(r), side]
+					if img == null or not _flank_still(img, sacs, d.path_join(name), cell):
+						return _fail_moment(id, r, "could not save ringed sac roots " + name)
+					pose["file"] = "moments/" + name
+				sac_stills.append(pose)
 			if int(w["got"]) == 0:
 				for review in review_times:
 					if w["anchor"] == review[1] and is_equal_approx(float(w["at"]), float(review[2])):
@@ -1483,9 +1568,31 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			if strict:
 				return _fail_moment(id, r, "wing drew %s, expected %s" % [craft_code, str(row.expect_craft)])
 	if track_sacs:
-		settings["flank_yaw_span"] = [sac_min, sac_max]
-		if sac_min > -10.0 or sac_max < 10.0:
-			return _fail_moment(id, r, "the flank sacs did not follow the target across both sides of rest")
+		var summary: Array[Dictionary] = []
+		var limits := 0
+		var bad_sacs: PackedStringArray = []
+		for i in sacs.size():
+			var sac := sacs[i]
+			summary.append({"id": sac["id"], "near": sac["near"], "start": sac["start"], "min": sac["min"],
+				"min_s": sac["min_s"], "max": sac["max"], "max_s": sac["max_s"], "end": sac["end"]})
+			_log("%s c%d %s (%s): start %+.1f, min %+.1f at %.2fs, max %+.1f at %.2fs, end %+.1f deg" %
+				[id, int(r), sac["id"], "near" if sac["near"] else "far", sac["start"], sac["min"], sac["min_s"],
+				sac["max"], sac["max_s"], sac["end"]])
+			if bool(sac["near"]):
+				if float(sac["max"]) - float(sac["min"]) < 20.0 or absf(float(sac["end"])) > 0.5:
+					bad_sacs.append(str(sac["id"]))
+				if sac_stills.size() == 2:
+					var at_first := float(sac_stills[0]["yaw"][i])
+					var at_last := float(sac_stills[1]["yaw"][i])
+					var limit := float(sac["mount"]["skin_yaw"])
+					if absf(absf(at_first) - limit) < 0.5 and absf(at_first + at_last) < 0.5:
+						limits += 1
+		settings["flank_yaw"] = summary
+		settings["flank_limit_poses"] = sac_stills
+		if not bad_sacs.is_empty():
+			return _fail_moment(id, r, "near-side sacs need at least 20 degrees of swing and a return to rest: " + ", ".join(bad_sacs))
+		if limits < 2:
+			return _fail_moment(id, r, "fewer than two near-side sacs reached both limits at the still times")
 	if clip:
 		# Every numbered frame must be on disk, and a stale frame cannot cover a failed read or save this run.
 		if not headless:
