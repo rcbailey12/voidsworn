@@ -174,6 +174,8 @@ try {
   write(path.join(work, 'godot', 'project.godot'), projectFile('one'));
   write(path.join(work, 'godot', '.gitignore'), 'gen/\nassets/ships/*/\n*.import\n*.uid\n');
   write(path.join(work, 'godot', 'assets', 'ships', 'a4_props.gd'), 'extends Node\n');
+  write(path.join(work, 'godot', 'assets', 'ships', 'manifest.json'), '{"ships":{}}\n');
+  write(path.join(work, 'tools', 'recipe', 'ships', 'pilot.json'), '{"game_code":"V16_37"}\n');
   const largeRelative = path.join('godot', 'large.bin');
   if (windows) write(path.join(work, largeRelative), Buffer.alloc(2 ** 20, 5));
   git(['add', '-A'], work);
@@ -189,6 +191,77 @@ try {
     changed = git(['rev-parse', 'HEAD'], work);
   }
   git(['clone', '-q', '--bare', work, source]);
+
+  if (!baseConflictOnly) {
+    const shipRoot = path.join(tmp, 'stage7-vt');
+    const sourceGame = path.join(shipRoot, 'build', 'godot');
+    const previous = {
+      'assets/ships/V16_37/V16_37.glb': 'previous ship\n',
+      'assets/ships/V16_37/V16_37_damage.glb': 'previous damage\n',
+      'gen/manifest.json': '{"ships":{}}\n',
+      'gen/ships/V16_37.scn': 'previous scene\n',
+    };
+    for (const [rel, bytes] of Object.entries(previous)) write(path.join(sourceGame, rel), bytes);
+    const stage = (...args) => {
+      const result = run({ OJ_SLOT_KIND: 'gpu', PC_TEST_HELPER_VT: shipRoot,
+        PC_TEST_SLOT_OWNER_PID: String(process.pid), PC_TEST_LEFTOVER_CAP: '1024' }, ...args);
+      assert.equal(result.status, 0, result.out);
+      return result.out;
+    };
+    for (const [n, outcome] of ['pass', 'fail'].entries()) {
+      const a = attempt('pilot_' + outcome, n, shipRoot);
+      stage('slot', a, 'ship', one);
+      const repo = read(path.join(a, 'slot_repo.txt')).trim();
+      const game = path.join(repo, 'godot');
+      const at = rel => path.join(game, rel);
+      const oldWork = at('.stage7-replaced-old/previous/old.txt');
+      if (outcome === 'fail') {
+        write(oldWork, 'another attempt\n');
+        write(at('.stage7.lock'), 'pre-existing lock\n');
+      }
+      const beforeMtime = fs.statSync(at('assets/ships/V16_37/V16_37.glb')).mtimeMs;
+      assert.match(stage('slotstage7', a, 'save', 'V16_37', 'pilot'), /baseline saved/);
+      // Model a completed install or an interrupted install after the old ship has been moved.
+      const debris = at('.stage7-replaced-new');
+      fs.mkdirSync(path.join(debris, 'previous'), { recursive: true });
+      fs.renameSync(at('assets/ships/V16_37'), path.join(debris, 'previous', 'V16_37'));
+      write(path.join(debris, 'incoming', 'big.bin'), Buffer.alloc(4096, 3));
+      if (outcome === 'pass') {
+        write(at('.stage7.lock'), '');
+        write(at('assets/ships/V16_37/V16_37.glb'), Buffer.alloc(4096, 2));
+        write(at('assets/ships/V16_37/V16_37.glb.import'), 'new sidecar\n');
+      }
+      write(at('assets/ships/manifest.json'), '{"ships":{"V16_37":{}}}\n');
+      write(at('gen/manifest.json'), '{"ships":{"V16_37":{}}}\n');
+      write(at('gen/ships/V16_37.scn'), 'new scene\n');
+      write(at('godot-unrelated.txt'), 'save me\n');
+      assert.match(stage('slotstage7', a, 'restore', 'V16_37'), /slot restored/);
+      for (const [rel, bytes] of Object.entries(previous)) assert.equal(read(at(rel)), bytes, rel);
+      assert.equal(fs.statSync(at('assets/ships/V16_37/V16_37.glb')).mtimeMs, beforeMtime);
+      assert.equal(read(at('assets/ships/manifest.json')), '{"ships":{}}\n');
+      assert(!fs.existsSync(debris));
+      assert(!fs.existsSync(at('assets/ships/V16_37/V16_37.glb.import')));
+      if (outcome === 'fail') {
+        assert.equal(read(oldWork), 'another attempt\n');
+        assert.equal(read(at('.stage7.lock')), 'pre-existing lock\n');
+      } else {
+        assert(!fs.existsSync(at('.stage7.lock')));
+      }
+      stage('slotrelease', a);
+      const next = attempt('next_' + outcome, n, shipRoot);
+      assert.match(stage('slot', next, 'next', one), /slot repo reused/);
+      assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo);
+      assert(!fs.existsSync(path.join(path.dirname(repo), 'hold.txt')));
+      const leftovers = path.join(a, 'out_ship', 'slot_leftovers');
+      assert.equal(read(path.join(leftovers, 'files/godot/godot-unrelated.txt')), 'save me\n');
+      assert(!fs.existsSync(path.join(leftovers, 'files/godot/assets/ships')));
+      assert(!fs.existsSync(path.join(leftovers, 'files/godot/gen')));
+      assert(!fs.existsSync(path.join(leftovers, 'files/godot/.stage7-replaced-new')));
+      stage('slotrelease', next);
+    }
+    console.log('PASS stage 7 slot reuse: completed and interrupted installs restore the old fleet and save only other leftovers');
+    if (process.argv.includes('--stage7-only')) return;
+  }
 
   // 2777: a sky comparison plans both pins up front, and differently named jobs keep the same local import inputs.
   const codeOnly = 'godot/probe.gd';
