@@ -1,0 +1,93 @@
+{
+    "source_commit":  "afb30f22a0a852665fe9adcf807b5000c7c40d1f",
+    "source_dirty":  false,
+    "source_diff_sha256":  "",
+    "source_dirty_files":  {
+
+                           },
+    "stage":  "cloud direction check",
+    "schema":  1,
+    "picture_name":  "GW-weapons-contact.png",
+    "date":  "2026-12-04T21:05:18Z",
+    "sources":  [
+                    {
+                        "source_commit":  "afb30f22a0a852665fe9adcf807b5000c7c40d1f",
+                        "source_dirty":  false,
+                        "source_diff_sha256":  "",
+                        "source_dirty_files":  {
+
+                                               },
+                        "stage":  "cloud direction check"
+                    }
+                ],
+    "inputs":  [
+
+               ],
+    "stamp_box":  [
+                      0,
+                      622,
+                      552,
+                      720
+                  ],
+    "strip_size":  [
+                       552,
+                       98
+                   ],
+    "strip_sha256":  [
+                         "4c954ebc6039a6a676585462a411a02e633b2a058d01718b14aa2840e444ab4c"
+                     ],
+    "stamp_template_sha256":  "4c954ebc6039a6a676585462a411a02e633b2a058d01718b14aa2840e444ab4c",
+    "covered_pixels":  [
+                           "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAYAAAB6USimAAAB0ElEQVR4nO3WoRHAIADAQIrnrrb7DwqeBRrxP0FknvV+ewAAhMy/AwAAbgYFAMgxKABAjkEBAHIMCgCQY1AAgByDAgDkGBQAIMegAAA5BgUAyDEoAECOQQEAcgwKAJBjUACAHIMCAOQYFAAgx6AAADkGBQDIMSgAQI5BAQByDAoAkGNQAIAcgwIA5BgUACDHoAAAOQYFAMgxKABAjkEBAHIMCgCQY1AAgByDAgDkGBQAIMegAAA5BgUAyDEoAECOQQEAcgwKAJBjUACAHIMCAOQYFAAgx6AAADkGBQDIMSgAQI5BAQByDAoAkGNQAIAcgwIA5BgUACDHoAAAOQYFAMgxKABAjkEBAHIMCgCQY1AAgByDAgDkGBQAIMegAAA5BgUAyDEoAECOQQEAcgwKAJBjUACAHIMCAOQYFAAgx6AAADkGBQDIMSgAQI5BAQByDAoAkGNQAIAcgwIA5BgUACDHoAAAOQYFAMgxKABAjkEBAHIMCgCQY1AAgByDAgDkGBQAIMegAAA5BgUAyDEoAECOQQEAcgwKAJBjUACAHIMCAOQYFAAgx6AAADkGBQDIMSgAQI5BAQByDAoAkGNQAIAcgwIA5BgUACDHoAAAo+YABLgB+emI8q8AAAAASUVORK5CYII="
+                       ],
+    "image_sha256":  "321a4e616f93845f2a2d0c7647dec15518da42de5637c4a41ba08750a46035e9",
+    "concept":  {
+                    "label":  "concept, not in game",
+                    "issue":  2959,
+                    "generator":  "Codex built-in image generation",
+                    "reference":  {
+                                      "pull_request":  2921,
+                                      "relay":  "pc-out-2914r4",
+                                      "path":  "out_20261204_r4_58642893/frames/after_intact_I15_11__c26.png",
+                                      "sha256":  "b05c0d2b3650694f48efdea195b17a05107699165300fd86b9c3eb2a398293ea"
+                                  },
+                    "studies":  [
+                                    {
+                                        "code":  "GW-W1",
+                                        "study":  "Iris aperture",
+                                        "prompt":  "Stylized-concept / precise-object edit for a fictional glass starship. Source image role: exact edit target, not an inspiration. Produce a two-panel horizontal diptych on a plain dark background, equal image halves, left rest right firing. Three-quarter angle from the provided I15_11 cam 26 capture. Each half is a magnified matching close-up of the ship\u0027s near/foreground bow tip, the LOWER of the two purple protruding cones (at x 850 y 800), whose axis points down-left. Edit ONLY that bow weapon cone, replacing it with this design: Flush camera iris made of interleaved nacre blades. Rest: closed pearl spiral. Firing: aperture open, visible canted glass mirror inside sends a tight pale-violet beam down-left within its opening. On both halves retain a short recognizable run of the existing ivory nacre ribs, narrow mixed green, purple and amber stained glass panes directly behind the cone. Keep original perspective, bow axis, crown of ribs, glass coloring, and photographic diffuse space lighting. The rest of the ship is outside the close-up. No other ships, no other objects, no hands, no typographic characters, no frames or labels. Keep artwork in middle of each half with space around the localized nacre-to-weapon join. The nacre grows and flows into the firing feature as one model. Bow pointed down-left in both panels. Weapon smaller than the nearby panes, not a turret. Keep the design legible at thumbnail size.",
+                                        "refinement":  "Remove the legacy cone from the idle iris and keep the iris flush."
+                                    },
+                                    {
+                                        "code":  "GW-W2",
+                                        "study":  "Rib emitters",
+                                        "prompt":  "Stylized-concept / precise-object edit for a fictional glass starship. Source image role: exact edit target, not an inspiration. Produce a two-panel horizontal diptych on a plain dark background, equal image halves, left rest right firing. Three-quarter angle from the provided I15_11 cam 26 capture. Each half is a magnified matching close-up of the ship\u0027s near/foreground bow tip, the LOWER of the two purple protruding cones (at x 850 y 800), whose axis points down-left. Edit ONLY that bow weapon cone, replacing it with this design: The existing nacre rib thickens naturally into a short fluted optical channel, no separate conventional barrel. Rest: quiet fluting with dark glass bore. Firing: light follows the rib and exits down-left along its axis. On both halves retain a short recognizable run of the existing ivory nacre ribs, narrow mixed green, purple and amber stained glass panes directly behind the cone. Keep original perspective, bow axis, crown of ribs, glass coloring, and photographic diffuse space lighting. The rest of the ship is outside the close-up. No other ships, no other objects, no hands, no typographic characters, no frames or labels. Keep artwork in middle of each half with space around the localized nacre-to-weapon join. The nacre grows and flows into the firing feature as one model. Bow pointed down-left in both panels. Weapon smaller than the nearby panes, not a turret. Keep the design legible at thumbnail size.",
+                                        "refinement":  null
+                                    },
+                                    {
+                                        "code":  "GW-W3",
+                                        "study":  "Mirror dish",
+                                        "prompt":  "Stylized-concept / precise-object edit for a fictional glass starship. Source image role: exact edit target, not an inspiration. Produce a two-panel horizontal diptych on a plain dark background, equal image halves, left rest right firing. Three-quarter angle from the provided I15_11 cam 26 capture. Each half is a magnified matching close-up of the ship\u0027s near/foreground bow tip, the LOWER of the two purple protruding cones (at x 850 y 800), whose axis points down-left. Edit ONLY that bow weapon cone, replacing it with this design: Shallow polished, inset telescope mirror bowl, with a tiny secondary mirror suspended on exactly two curved nacre ribbons. Rest: reflective. Firing: mirror directs a tight pale-violet lance down-left. Add a subtle violet charging trace following the existing stained-glass seams into the cup, with a clear readable charge route, along the ribs only. On both halves retain a short recognizable run of the existing ivory nacre ribs, narrow mixed green, purple and amber stained glass panes directly behind the cone. Keep original perspective, bow axis, crown of ribs, glass coloring, and photographic diffuse space lighting. The rest of the ship is outside the close-up. No other ships, no other objects, no hands, no typographic characters, no frames or labels. Keep artwork in middle of each half with space around the localized nacre-to-weapon join. The nacre grows and flows into the firing feature as one model. Bow pointed down-left in both panels. Weapon smaller than the nearby panes, not a turret. Keep the design legible at thumbnail size.",
+                                        "refinement":  null
+                                    },
+                                    {
+                                        "code":  "GW-W4",
+                                        "study":  "Compound eye",
+                                        "prompt":  "Stylized-concept / precise-object edit for a fictional glass starship. Source image role: exact edit target, not an inspiration. Produce a two-panel horizontal diptych on a plain dark background, equal image halves, left rest right firing. Three-quarter angle from the provided I15_11 cam 26 capture. Each half is a magnified matching close-up of the ship\u0027s near/foreground bow tip, the LOWER of the two purple protruding cones (at x 850 y 800), whose axis points down-left. Edit ONLY that bow weapon cone, replacing it with this design: Compact asymmetrical compound eye of small flush blown-glass lens cells seated in one fold of the existing ribbon. Rest: dark cells. Firing: a three-beat ripple across cells, with a compact fan of violet shards spreading down-left. On both halves retain a short recognizable run of the existing ivory nacre ribs, narrow mixed green, purple and amber stained glass panes directly behind the cone. Keep original perspective, bow axis, crown of ribs, glass coloring, and photographic diffuse space lighting. The rest of the ship is outside the close-up. No other ships, no other objects, no hands, no typographic characters, no frames or labels. Keep artwork in middle of each half with space around the localized nacre-to-weapon join. The nacre grows and flows into the firing feature as one model. Bow pointed down-left in both panels. Weapon smaller than the nearby panes, not a turret. Keep the design legible at thumbnail size.",
+                                        "refinement":  null
+                                    },
+                                    {
+                                        "code":  "GW-W5",
+                                        "study":  "Prism ring",
+                                        "prompt":  "Stylized-concept / precise-object edit for a fictional glass starship. Source image role: exact edit target, not an inspiration. Produce a two-panel horizontal diptych on a plain dark background, equal image halves, left rest right firing. Three-quarter angle from the provided I15_11 cam 26 capture. Each half is a magnified matching close-up of the ship\u0027s near/foreground bow tip, the LOWER of the two purple protruding cones (at x 850 y 800), whose axis points down-left. Edit ONLY that bow weapon cone, replacing it with this design: A flush ring of tiny closely grouped glass facets inside the end of a pane, visibly continuous with the glass. Rest: facets with a dark center. Firing: a slanting luminous focus at the lower-left rim sends light down-left; ring does not move. On both halves retain a short recognizable run of the existing ivory nacre ribs, narrow mixed green, purple and amber stained glass panes directly behind the cone. Keep original perspective, bow axis, crown of ribs, glass coloring, and photographic diffuse space lighting. The rest of the ship is outside the close-up. No other ships, no other objects, no hands, no typographic characters, no frames or labels. Keep artwork in middle of each half with space around the localized nacre-to-weapon join. The nacre grows and flows into the firing feature as one model. Bow pointed down-left in both panels. Weapon smaller than the nearby panes, not a turret. Keep the design legible at thumbnail size.",
+                                        "refinement":  "Remove the legacy cone from both views. Keep the inset ring flat and show a slim trace from the lower-left facet."
+                                    },
+                                    {
+                                        "code":  "GW-W6",
+                                        "study":  "Grown spines",
+                                        "prompt":  "Stylized-concept / precise-object edit for a fictional glass starship. Source image role: exact edit target, not an inspiration. Produce a two-panel horizontal diptych on a plain dark background, equal image halves, left rest right firing. Three-quarter angle from the provided I15_11 cam 26 capture. Each half is a magnified matching close-up of the ship\u0027s near/foreground bow tip, the LOWER of the two purple protruding cones (at x 850 y 800), whose axis points down-left. Edit ONLY that bow weapon cone, replacing it with this design: Three very short nacre spines with violet glass cores literally growing from the pearl ribs, flowing from the existing lattice. Rest: spines splayed slightly, all attached. Firing: they flex a little toward one common point down-left and light along their cores. No loose crystals and no turret. On both halves retain a short recognizable run of the existing ivory nacre ribs, narrow mixed green, purple and amber stained glass panes directly behind the cone. Keep original perspective, bow axis, crown of ribs, glass coloring, and photographic diffuse space lighting. The rest of the ship is outside the close-up. No other ships, no other objects, no hands, no typographic characters, no frames or labels. Keep artwork in middle of each half with space around the localized nacre-to-weapon join. The nacre grows and flows into the firing feature as one model. Bow pointed down-left in both panels. Weapon smaller than the nearby panes, not a turret. Keep the design legible at thumbnail size.",
+                                        "refinement":  "Add a thin shot from the firing spines\u0027 convergence point without changing the rest panel."
+                                    }
+                                ]
+                }
+}

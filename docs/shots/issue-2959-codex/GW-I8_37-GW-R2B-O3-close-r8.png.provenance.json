@@ -1,0 +1,129 @@
+{
+  "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "pre-merge capture",
+  "schema": 1,
+  "picture_name": "GW-I8_37-GW-R2B-O3-close-r8.png",
+  "date": "2026-12-04T22:58:00Z",
+  "sources": [
+    {
+      "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "GW-I8_37-GW-R2-O3-close-r7.png",
+      "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:40:04Z",
+      "image_sha256": "eb8a14732dad415dd22fa434a229ac5c80210492a939fc0326f193aeafcf4c1d",
+      "sources": [
+        {
+          "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    622,
+    504,
+    720
+  ],
+  "strip_size": [
+    504,
+    98
+  ],
+  "strip_sha256": [
+    "c024d8caef06494e4de6e00f5be6a69449f98ece9c841d9def12f90615d4cae0"
+  ],
+  "stamp_template_sha256": "c024d8caef06494e4de6e00f5be6a69449f98ece9c841d9def12f90615d4cae0",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAfgAAABiCAIAAAAzwFa5AAABeklEQVR4nO3UMQ0AIQDAQHgJLKz4V/kqCElzp6BT59pnAND1vQ4A4C6jB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gNH2AzvDAQ029UbiAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "1f1c3e5279d84d8c503884988a8ba5d87133bc851056d11f7d0a445a64f19476",
+  "concept_source": {
+    "method": "Built-in Codex ImageGen edit assembled as a review sheet. Swatches are pixel crops, not rendered material tests.",
+    "socket": "O3",
+    "reference": "GW-I8_37-GW-R2-O3-close-r7.png",
+    "variant": "One ribbon folds into a hood. Its neighbor forms the lower lip.",
+    "generation_input_sha256": "71cf61745f3ae5a37f21b0023e2f4896d1a157e871000932ecd87a5a1d00456b",
+    "swatches": [
+      {
+        "bearing_degrees": 0,
+        "hull_center_px": [
+          155,
+          234
+        ],
+        "hull_crop_size_px": [
+          54,
+          18
+        ],
+        "concept_center_px": [
+          315,
+          376
+        ],
+        "concept_crop_size_px": [
+          68,
+          22
+        ],
+        "hull_sample_luma": 214.3,
+        "concept_sample_luma": 205.3
+      },
+      {
+        "bearing_degrees": 48,
+        "hull_center_px": [
+          632,
+          234
+        ],
+        "hull_crop_size_px": [
+          54,
+          18
+        ],
+        "concept_center_px": [
+          909,
+          352
+        ],
+        "concept_crop_size_px": [
+          68,
+          22
+        ],
+        "hull_sample_luma": 214.3,
+        "concept_sample_luma": 200.0
+      },
+      {
+        "bearing_degrees": -48,
+        "hull_center_px": [
+          1109,
+          234
+        ],
+        "hull_crop_size_px": [
+          54,
+          18
+        ],
+        "concept_center_px": [
+          1490,
+          378
+        ],
+        "concept_crop_size_px": [
+          68,
+          22
+        ],
+        "hull_sample_luma": 214.3,
+        "concept_sample_luma": 199.0
+      }
+    ]
+  }
+}

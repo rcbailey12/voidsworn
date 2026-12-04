@@ -1,0 +1,54 @@
+{
+  "source_commit": "99d7c909ad17cd9498b32e792bfea988038739d0",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "GW-R4-close-r3b.png",
+  "date": "2026-12-04T21:49:49Z",
+  "sources": [
+    {
+      "source_commit": "99d7c909ad17cd9498b32e792bfea988038739d0",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    552,
+    720
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "02435b32b9f23e492c9bd9d70edf12d2b2e93a3bb1255093006296e3a10fd5a9"
+  ],
+  "stamp_template_sha256": "02435b32b9f23e492c9bd9d70edf12d2b2e93a3bb1255093006296e3a10fd5a9",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABhElEQVR4nO3XMREAIBADwQcFNLT4l4mLq3YNpLzJOvcNAFR2tgQAwgNAzeMBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeACY0gdorQEHIqUUkAAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "8364dd66554b8c0b350bb293d3ddd0966ed7625ace94b03c64f96b83928aa327",
+  "concept_source": {
+    "method": "Built-in Codex image generation and annotated contact-sheet layout",
+    "reference": {
+      "relay": "pc-out-2914r4",
+      "camera": 26,
+      "path": "out_20261204_r4_58642893/frames/after_intact_I15_11__c26.png",
+      "image_sha256": "b05c0d2b3650694f48efdea195b17a05107699165300fd86b9c3eb2a398293ea"
+    },
+    "studies": [
+      {
+        "key": "GW-R4",
+        "sha256": "a6158bcd81e1f9e78dfefd9dc1aabee702677b978edc89a9f53a4a9070240e43"
+      }
+    ],
+    "details": "Mechanism study at rest and at both illustrative arc limits. Travel and hard-point clearance are not gameplay tests."
+  }
+}
