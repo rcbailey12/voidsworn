@@ -170,13 +170,15 @@ static func object_length(code: String) -> float:
 			return beacon_length()
 	return -1.0
 
-# hull base colour (sRGB hex), metal, roughness per faction (the A2 test's finish)
-const FINISH := {
-	"voidsworn": ["#4a4440", 0.3, 0.55], "hegemony": ["#c4ccd5", 0.4, 0.48], "corsair": ["#6a2c22", 0.35, 0.62],
-	"chorus": ["#574a38", 0.0, 0.58], "ithar": ["#e4ebe7", 0.25, 0.42], "deathless": ["#2c3431", 0.55, 0.5],
-}
+const FLOOK := preload("res://fx/faction_look.gd")
 
-# What a cached plain fallback hull was baked with, so a changed FINISH refreshes only the affected fallback hulls
+# Keep the fallback builder's finish tuple and cache key format.
+static func finish(fac: String) -> Array:
+	# World objects and generic craft use the same neutral finish as before.
+	var entry := FLOOK.hull_finish(fac if FLOOK.has(fac) else "hegemony")
+	return [entry["base"], entry["metallic"], entry["roughness"]]
+
+# What a cached plain fallback hull was baked with, so a changed finish refreshes only the affected fallback hulls
 # (Artoo, PR 2689: render/build_assets.gd used to key the hull cache on the generator version alone).
 static func finish_key(fin: Array) -> String:
 	return "%s|%s|%s" % [fin[0], fin[1], fin[2]]
