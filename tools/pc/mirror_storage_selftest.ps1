@@ -21,6 +21,12 @@ function Packs($dir) {
 }
 function PackBytes($dir) { [long]((Packs $dir | Measure-Object Length -Sum).Sum) }
 function PackNames($dir) { (Packs $dir | ForEach-Object Name) -join ' ' }
+function Check-SharedBasePack($stage) {
+  $laneFile = Get-FileIdentity $laneBasePack
+  $sharedFile = Get-FileIdentity $sharedBasePack
+  Check ($laneFile -and $sharedFile -and $laneFile.Id -eq $baseId -and $sharedFile.Id -eq $baseId -and $laneFile.Links -ge 2) `
+    "$stage did not preserve the original hardlinked base pack"
+}
 function Commit-Fixture($repo, $name) {
   [IO.File]::WriteAllText((Join-Path $repo "$name.txt"), "$name`n")
   Run-Git -C $repo add "$name.txt"
@@ -49,6 +55,7 @@ try {
   $env:PC_MIRROR_LOCK_WAIT_SECONDS = ''
   $root = Join-Path $fixture 'Downloads/voidsworn_test'
   $lane = Join-Path $root 'board_e'
+  $shared = Join-Path $root 'repo-mirror.git'
   $mirror = Join-Path $root 'repo-mirror-e.git'
   $checkout = Join-Path $lane 'repo'
   $origin = Join-Path $fixture 'origin'
@@ -61,9 +68,14 @@ try {
   Run-Git -C $origin add old-asset.bin
   Run-Git -C $origin commit -qm base
   $base = Run-Git -C $origin rev-parse HEAD
-  Run-Git clone -q --mirror --no-local $origin $mirror
+  Run-Git clone -q --mirror --no-local $origin $shared
+  Run-Git clone -q --mirror --local $shared $mirror
+  Run-Git --git-dir $mirror remote set-url origin $origin
   Run-Git --git-dir $mirror config fetch.unpackLimit 1
-  $basePack = (Packs $mirror).Name
+  $laneBasePack = (Packs $mirror).FullName
+  $sharedBasePack = (Packs $shared).FullName
+  $baseId = (Get-FileIdentity $sharedBasePack).Id
+  Check-SharedBasePack 'fixture setup'
   Run-Git clone -q $origin $checkout
   $pub = Commit-Fixture $checkout 'published'
   [IO.File]::WriteAllText($publishedTipFile, $pub)
@@ -103,7 +115,7 @@ try {
 
   # Build 17+ small packs through real incremental fetches. The oldest, largest pack is left in place.
   for ($i = 1; $i -le 17; $i++) {
-    $null = Commit-Fixture $origin "small-$i"
+    Run-Git -C $origin commit --allow-empty -qm "small-$i"
     Run-Git --git-dir $mirror fetch -q --no-auto-maintenance --no-tags --refmap= origin '+refs/heads/main:refs/heads/main'
   }
   $snapshot = PackNames $mirror
@@ -139,10 +151,18 @@ try {
   Check ($output.Contains("nightly git repack done: $mirror")) $output
   $after = @(Packs $mirror).Count
   Check ($after -le 16 -and $after -lt $before) "idle mirror packs did not compact: $before to $after"
-  Check ((Packs $mirror).Name -contains $basePack) 'geometric repack rewrote the base pack'
+  Check-SharedBasePack 'geometric repack'
   Check (((Run-Git --git-dir $mirror show-ref) -join "`n") -ceq $refs) 'geometric repack changed refs'
+
+  # The small lane store takes the GC path next night. Give the shared source a second pack too, so GC can rewrite it.
+  Run-Git --git-dir $shared -c fetch.unpackLimit=1 fetch -q --no-auto-maintenance --no-tags --refmap= origin '+refs/heads/main:refs/heads/main'
+  Check (@(Packs $shared).Count -gt 1) 'fixture did not give the shared source a second pack'
+  $output = Run-Nightly '06'
+  Check ($output.Contains("nightly git gc done: $mirror") -and $output.Contains("nightly git gc done: $shared")) $output
+  Check-SharedBasePack 'next night GC'
+  Check (((Run-Git --git-dir $mirror show-ref) -join "`n") -ceq $refs) 'nightly GC changed refs'
   $null = Run-Git --git-dir $mirror fsck --full --no-dangling
-  Write-Host "PASS janitor: dry, active lane, writer lock and tight disk left packs alone; idle mirror compacted $before to $after with the base intact"
+  Write-Host "PASS janitor: dry, active lane, writer lock and tight disk left packs alone; idle mirror compacted $before to $after and kept the same hardlinked base after next night GC"
   $passed = $true
 } finally {
   $env:TEMP = $tempRoot

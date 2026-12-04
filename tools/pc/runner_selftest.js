@@ -206,9 +206,9 @@ function recordTiming(step, start, code) {
   timings.push(timing);
   fs.appendFileSync(path.join(root, 'timings.jsonl'), JSON.stringify(timing) + '\n');
 }
-function run(exe, args, env = {}, cwd = root) {
+function run(exe, args, env = {}, cwd = root, timeout = 90000) {
   const start = Date.now();
-  const p = spawnSync(exe, args, { cwd, env: { ...process.env, ...env }, encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: /cmd\.exe$/i.test(exe), timeout: 90000 });
+  const p = spawnSync(exe, args, { cwd, env: { ...process.env, ...env }, encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: /cmd\.exe$/i.test(exe), timeout });
   const script = args.indexOf('-File');
   const step = script >= 0 ? path.basename(args[script + 1]) + ':' + args[script + 2] :
     /^git(?:\.exe)?$/i.test(path.basename(exe)) ? 'git:' + (args[0] === '-C' ? args[2] : args[0]) : path.basename(exe);
@@ -3079,7 +3079,8 @@ try {
   if (process.argv.includes('--issue-2721')) { await testProfileGuard(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2458')) { await testProfileGuard(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2731')) { await testProfileGuard(); await testSmokeDryRun(); await testChainRelease(); shell.assertHealthy(); return; }
-  const mirrorTest = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(here, 'mirror_storage_selftest.ps1')]);
+  // Real Git fetches and multiple janitor launches need the entry budget on a busy PC.
+  const mirrorTest = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(here, 'mirror_storage_selftest.ps1')], {}, root, entryTimeout);
   assert.equal(mirrorTest.code, 0, mirrorTest.text);
   console.log(mirrorTest.text.trim());
   // The held runner and its contenders must be able to reach the fixture shell without waiting on unrelated cases.

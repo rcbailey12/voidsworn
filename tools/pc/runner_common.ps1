@@ -1183,6 +1183,8 @@ function Get-PcStorageMirrors($root) {
 function Get-MirrorGcArgs($gitDir) {
   @('--git-dir',$gitDir,'-c','gc.autoDetach=false','-c','gc.reflogExpire=never','-c','gc.reflogExpireUnreachable=never',
     'gc','--prune=2.weeks.ago')
+  # Keep the shared base during both manual compaction and nightly GC after a lane's pack count drops.
+  if ((Split-Path -Leaf $gitDir) -cmatch '\Arepo-mirror(?:-[e-l])?\.git\z') { '--keep-largest-pack' }
 }
 function Test-PathInsideRepo($path, $repo) {
   $separator = [IO.Path]::DirectorySeparatorChar
