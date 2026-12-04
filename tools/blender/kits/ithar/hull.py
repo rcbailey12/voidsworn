@@ -504,7 +504,7 @@ def optic_clamp(optics, flat=0.02):
 
 # ------------------------------------------------------------------------------------------------------------ weapons
 def _prism_crossbar(bridge, forward):
-    """Cut glass pockets into one closed pearl bridge, keeping the original roots and underside."""
+    """Grow bevelled ribs out of the solid pearl bridge, with no glass pockets."""
     import bpy
 
     old = bridge.data
@@ -512,78 +512,38 @@ def _prism_crossbar(bridge, forward):
     n, m = 41, 28
     if len(old.vertices) != n * m:
         raise ValueError(f'{bridge.name}: unexpected Prism bridge stations')
-    sections = [tuple(old.vertices[i * m + j].co.copy() for j in (0, m // 4, 3 * m // 4))
-                for i in range(n)]
-    spans = ((10, 15), (25, 30)) if forward else ((9, 16), (17, 23), (24, 31))
-    colours = ('blue', 'amber', 'green', 'violet') if forward else (
-        'green', 'amber', 'violet', 'blue', 'amber', 'green')
-    # Two rows of panes share a pearl spine. Leave a solid land around the forward optic.
-    pockets = [(a, b, c, d) for a, b in spans for c, d in ((2, 6), (8, 12))]
-    covered = {(i, j) for a, b, c, d in pockets for i in range(a, b) for j in range(c, d)}
-    verts, faces, across, along, tint, glow = [], [], [], [], [], []
-    tones = gw_kit('stack').TONES
+    # Sample the crown more finely to round the rib shoulders. Keep the original lower stations.
+    angles = [j * TAU / (m * 4) for j in range(2 * m)] + [j * TAU / m for j in range(m // 2, m)]
+    row = len(angles)
+    verts, across, along = [], [], []
+    for i in range(n):
+        rim, top, bottom = (old.vertices[i * m + j].co for j in (0, m // 4, 3 * m // 4))
+        span = _smoothstep(min(i, n - 1 - i) / 9)
+        rib_span = span
+        if forward:
+            # Let the ribs flatten into the existing land under the optic collar.
+            rib_span *= _smoothstep((abs(rim.y) - .34) / .28)
+        for j, angle in enumerate(angles):
+            x, z = math.cos(angle), math.sin(angle)
+            lift = .086 * span * max(z, 0.) ** .55
+            if 0 < j < 2 * m:
+                shoulder = _smoothstep((.23 - abs(abs(x) - .49)) / .13)
+                lift += .15 * rib_span * shoulder
+            verts.append((top.x + (rim.x - top.x) * x, rim.y, rim.z + (top.z - bottom.z) * .5 * z + lift))
+            across.append(x)
+            along.append(i / (n - 1))
 
-    def vertex(i, j, depth=0., colour=None, light=0.):
-        k = min(int(i), n - 2)
-        rim, top, bottom = (p.lerp(q, i - k) for p, q in zip(sections[k], sections[k + 1]))
-        angle = j * TAU / m
-        x, z = math.cos(angle), math.sin(angle)
-        # The raised deck fades inside the pod. The underside and silver seats do not move.
-        lift = .086 * _smoothstep(min(i, n - 1 - i) / 9) * max(z, 0.) ** .55
-        index = len(verts)
-        verts.append((top.x + (rim.x - top.x) * x, rim.y, rim.z + (top.z - bottom.z) * .5 * z + lift - depth))
-        across.append(x)
-        along.append(i / (n - 1))
-        deep, hot = tones[colour] if colour else ((0.,) * 3, (0.,) * 3)
-        tint.extend((*[a + (b - a) * light ** 1.5 for a, b in zip(deep, hot)], 1.))
-        glow.append(light)
-        return index
-
-    rails = {}
-
-    def rail(i, j):
-        key = i, j % m
-        if key not in rails:
-            rails[key] = vertex(*key)
-        return rails[key]
-
-    def tile(at, i, j):
-        return (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1))
-
-    faces.extend(tile(rail, i, j) for i in range(n - 1) for j in range(m) if (i, j) not in covered)
-    faces.extend(tuple(rail(i, j) for j in order) for i, order in ((0, range(m)), (n - 1, reversed(range(m)))))
-    smooth_count = len(faces)
-    panes = []
-    for (a, b, c, d), colour in zip(pockets, colours):
-        # A wide, shallow chamfer turns into a steeper side wall. The glass is the actual floor.
-        border = ([(a, j) for j in range(c, d)] + [(i, d) for i in range(a, b)] +
-                  [(b, j) for j in range(d, c, -1)] + [(i, c) for i in range(b, a, -1)])
-
-        def inset(i, j, shrink, depth, colour=None, light=0.):
-            mid_i, mid_j = (a + b) / 2, (c + d) / 2
-            return vertex(mid_i + (i - mid_i) * shrink, mid_j + (j - mid_j) * shrink, depth, colour, light)
-
-        outer = [rail(*key) for key in border]
-        bevel = [inset(*key, .85, .036) for key in border]
-        floor = {(i, j): inset(i, j, .78, .112, colour,
-                               .30 + .54 * math.sin(math.pi * (i - a) / (b - a)) * math.sin(math.pi * (j - c) / (d - c)))
-                 for i in range(a, b + 1) for j in range(c, d + 1)}
-        for upper, lower in ((outer, bevel), (bevel, [floor[key] for key in border])):
-            for k in range(len(border)):
-                q = (k + 1) % len(border)
-                faces.append((upper[k], lower[k], lower[q], upper[q]))
-        panes.extend(tile(lambda i, j: floor[i, j], i, j) for i in range(a, b) for j in range(c, d))
+    faces = [(i * row + j, (i + 1) * row + j, (i + 1) * row + k, i * row + k)
+             for i in range(n - 1) for j in range(row) for k in ((j + 1) % row,)]
+    faces += [tuple(range(row)), tuple(reversed(range((n - 1) * row, n * row)))]
 
     mesh = bpy.data.meshes.new(old.name + '_lattice')
-    mesh.from_pydata(verts, [], faces + panes)
+    mesh.from_pydata(verts, [], faces)
     mesh.materials.append(old.materials[0])
-    mesh.materials.append(mat_of('gw_mosaic'))
     for p in mesh.polygons:
-        p.material_index = int(p.index >= len(faces))
-        p.use_smooth = p.index < smooth_count or p.material_index == 1
-    for name, values in (('gw_across', across), ('gw_along', along), ('gw_glow', glow)):
+        p.use_smooth = p.index < len(faces) - 2
+    for name, values in (('gw_across', across), ('gw_along', along)):
         mesh.attributes.new(name, 'FLOAT', 'POINT').data.foreach_set('value', values)
-    mesh.color_attributes.new('gw_tint', 'FLOAT_COLOR', 'POINT').data.foreach_set('color', tint)
     mesh.update()
     bridge.data = mesh
     bpy.data.meshes.remove(old)
