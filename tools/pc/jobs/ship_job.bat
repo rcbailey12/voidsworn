@@ -27,7 +27,8 @@ rem   7. reports, shots and export\CODE this run wrote copied into out\recipe, o
 rem      (1516: a failed mirror fetch once collected an earlier build's files and looked like a build of the new pin);
 rem      older reports go to out\recipe_from_earlier_runs, older pictures and exports stay behind, all listed
 rem   8. after a PASS, keeps the warm import cache unless disk space is below the floor. Publish reads the checked install
-rem      saved in out\installed, and can take its own slot at the reviewed pin later.
+rem      saved in out\installed, and can take its own slot at the reviewed pin later. Restore the stage 7 install paths
+rem      on PASS or FAILED before releasing the lease, so the next job does not save them as leftovers.
 rem The earlier out folder becomes out_before_<time>. Backups older than the newest two are listed for the janitor.
 if "%~1"=="ship" goto ship
 setlocal EnableExtensions
@@ -70,6 +71,7 @@ set "OJ_SLOTS=1"
 set "OJ_SLOT_KIND=gpu"
 set "TMO_COPY="
 set "PAINT_STAGED="
+set "STAGE7_SAVED="
 set "O=%J%\out"
 set "STAMP="
 for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "(Get-Date).ToString('yyyyMMdd_HHmmss_fffffff')"`) do set "STAMP=%%T"
@@ -207,6 +209,8 @@ set EL=%ERRORLEVEL%
 echo import exit %EL% at %TIME% >> "%RES%"
 if not "%EL%"=="0" set "FAILED=import"
 if defined FAILED goto collect
+for %%S in (%STAGES%) do if /i "%%S"=="7_export" call :save_stage7
+if defined FAILED goto collect
 set "STAGES_RAN=1"
 cmd /c ""%~f0" ship"
 set EL=%ERRORLEVEL%
@@ -333,6 +337,7 @@ echo all done >> "%RES%"
 exit /b 1
 
 :slot_cleanup
+if defined STAGE7_SAVED call :restore_stage7
 if defined TMO_COPY (
   set "TMO_COPY="
   fc /b "%C%\tools\pc\tmo.bat" "%TMO%" > nul
@@ -356,6 +361,25 @@ if defined PAINT_STAGED (
 )
 if defined C cd /d "%J%"
 if exist "%SHIP_SLOT%\slot.txt" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slotrelease "%SHIP_SLOT%" >> "%RES%" 2>&1
+exit /b 0
+
+:save_stage7
+if defined STAGE7_SAVED exit /b 0
+powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slotstage7 "%SHIP_SLOT%" save "%CODE%" "%SHIP%" >> "%RES%" 2>&1
+if errorlevel 1 (
+  set "FAILED=could not save the stage 7 slot baseline"
+  exit /b 1
+)
+set "STAGE7_SAVED=1"
+exit /b 0
+
+:restore_stage7
+set "STAGE7_SAVED="
+powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slotstage7 "%SHIP_SLOT%" restore "%CODE%" >> "%RES%" 2>&1
+if errorlevel 1 (
+  echo stage 7 slot restore FAILED; see the error above >> "%RES%"
+  if not defined FAILED set "FAILED=stage 7 slot restore"
+)
 exit /b 0
 
 :ship
