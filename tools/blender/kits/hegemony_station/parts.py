@@ -12,10 +12,11 @@ from mathutils import Vector, Matrix
 
 TAU = math.tau
 MACHINES = {'tower_cap', 'pump', 'rack', 'berth_collar'}
+PORT_ZONES = ('port_frame', 'port_dark', 'port_dim', 'port_lit')
 
 
 class Parts:
-    def __init__(self, materials, repair_loose=False):
+    def __init__(self, materials, repair_loose=False, neutral_ports=False, wreck=False):
         self.materials = materials
         self.meshes = {}
         self.rows = []
@@ -25,6 +26,10 @@ class Parts:
         self.details = []
         self.active_detail = None
         self.repair_loose = repair_loose
+        self.neutral_ports = neutral_ports
+        self.wreck = wreck
+        if neutral_ports:
+            self.materials.update(dict.fromkeys(PORT_ZONES, materials['recess']))
 
     def torn_plate(self, length, width, thickness=.13, zone='edge', fold=.35):
         """A thick bent sheet, hinged at x=0, with a torn perimeter and ribs.
@@ -98,6 +103,31 @@ class Parts:
               for d in (-1, 1) for b in (-1, 1) for a in (-1, 1)]
         self.mesh('box', vv, [(0,2,3,1),(4,5,7,6),(0,1,5,4),
                              (2,6,7,3),(0,4,6,2),(1,3,7,5)], zone, inside)
+
+    def port(self, radius, angle, z, width, height, index, reach=.12):
+        """A metal bezel seated on the pressure skin and a pane behind its lip."""
+        with self.detail('window_port', 'closed metal bezel with a recessed glass pane'):
+            old = self.matrix
+            self.matrix = old @ Matrix.Translation(Vector((radius*math.cos(angle),radius*math.sin(angle),z))) \
+                @ Matrix.Rotation(angle,4,'Z')
+            def corners(x, w, h):
+                return [(x,y*w/2,v*h/2) for y,v in ((-1,-1),(1,-1),(1,1),(-1,1))]
+            w, h = width*.66, height*.63
+            verts = (corners(-.025,width,height) + corners(reach,width,height)
+                     + corners(-.025,w,h) + corners(reach,w,h))
+            faces = []
+            for i in range(4):
+                j = (i+1)%4
+                faces += [(i,j,j+4,i+4), (i+4,j+4,j+12,i+12),
+                          (i+12,j+12,j+8,i+8), (i+8,j+8,j,i)]
+            self.mesh('bezel',verts,faces,'port_frame')
+            if self.wreck:
+                zone = 'port_dim' if index%13 == 3 else 'port_dark'
+            else:
+                zone = ('port_lit','port_dim','port_dark','port_lit','port_lit',
+                        'port_dark','port_dim','port_dark','port_lit','port_dark','port_lit')[index%11]
+            self.box((reach*.29,0,0),(reach*.52,w,h),zone)
+            self.matrix = old
 
     def rod(self, a, b, radius=0.08, zone='edge', n=8, inside=False):
         a, b = Vector(a), Vector(b)
@@ -215,7 +245,11 @@ class Parts:
             # inset guide lenses are dead on this abandoned station.
             with self.detail('docking_port', 'berth clamp jaw and unpowered blue guide lens at arm end'):
                 self.box((radius*math.cos(a),radius*math.sin(a),depth*.5),(.20,.24,.36),'plate2',rotation=a)
-                self.box(((radius+.02)*math.cos(a),(radius+.02)*math.sin(a),depth+.06),(.14,.18,.07),'glazing',rotation=a)
+                if self.neutral_ports:
+                    # Between the collar's middle and end lips, attached to its radial wall.
+                    self.port(radius,a,depth*.78,min(.23,radius*.31),.19,j+4,reach=.095)
+                else:
+                    self.box(((radius+.02)*math.cos(a),(radius+.02)*math.sin(a),depth+.06),(.14,.18,.07),'glazing',rotation=a)
         # Segmented closed pressure door, well inside the dark bore.
         self.band(.02,radius*.71,-1.64,-1.57,steps=48,zone='recess',inside=True)
         self.matrix=old
@@ -300,7 +334,7 @@ class Parts:
                 self.box((length*.55,y,0),(length*.85,.90,.075),'recess')
                 for j in range(10):
                     x=length*(.15+.08*j)
-                    self.box((x,y,.05),(length*.07,.83,.025),'glazing')
+                    self.box((x,y,.05),(length*.07,.83,.025),'recess' if self.neutral_ports else 'glazing')
                 for yy in (-.48,.48):
                     self.rod((length*.12,y+yy,.025),(length*.98,y+yy,.025),.025,'edge',n=6)
 
@@ -339,9 +373,14 @@ class Parts:
                                          math.cos(a-math.radians(viewport['angle']))))
                     if delta < math.radians(viewport['degrees']/2) and k in (2,3,4): continue
                 self.band(radius-.22,radius,lo,hi,a0,a1,1,'liner',True)
-                self.band(radius,radius+.075,lo+.025,hi-.025,a0+.003,a1-.003,1,
-                          'glazing' if k==4 else ('plate2' if j%7==0 else 'plate'))
-                if k==4:
+                if k==4 and self.neutral_ports:
+                    self.band(radius-.013,radius+.018,lo+.023,hi-.023,a0+.004,a1-.004,1,'recess')
+                    self.port(radius+.013,a,(lo+hi)/2,(a1-a0)*radius*.78,(hi-lo)*.78,
+                              j+int((bottom+6)*9),reach=.105)
+                else:
+                    self.band(radius,radius+.075,lo+.025,hi-.025,a0+.003,a1-.003,1,
+                              'glazing' if k==4 else ('plate2' if j%7==0 else 'plate'))
+                if k==4 and not self.neutral_ports:
                     self.rod((radius*math.cos(a0),radius*math.sin(a0),lo),
                              (radius*math.cos(a0),radius*math.sin(a0),hi),.035,'edge',n=6)
             for z in (bottom,bottom+height):
@@ -377,8 +416,46 @@ class Parts:
                              ((radius+.4+j*.16)*math.cos(a),(radius+.4+j*.16)*math.sin(a),bottom+height+.5+j*.2),.09,'frame')
 
     def observation_window(self, drum, viewport):
+        if self.neutral_ports:
+            with self.detail('service_gallery', 'recessed observation bays, pressure hatch and standing vent fins'):
+                self._service_gallery(drum,viewport)
+            return
         with self.detail('viewport', 'one continuous observation pane and its sealed pressure-frame reveal'):
             self._observation_window(drum, viewport)
+
+    def _service_gallery(self, drum, viewport):
+        r, z, h = (drum[k] for k in ('radius','bottom','height'))
+        a0 = math.radians(viewport['angle']-viewport['degrees']/2)
+        span = math.radians(viewport['degrees'])
+        lo, hi = z+h/3, z+h*5/6
+        self.band(r-.22,r,lo,hi,a0,a0+span,12,'liner',True)
+        for zz in (lo+.055, hi-.055):
+            self.band(r-.04,r+.165,zz-.066,zz+.066,a0,a0+span,14,'edge')
+        for j in range(7):
+            a = a0 + span*(j+.5)/7
+            half = span/14
+            self.band(r-.05,r+.025,lo+.08,hi-.08,a-half,a+half,3,'recess')
+            edge = a-half
+            self.rod(((r+.075)*math.cos(edge),(r+.075)*math.sin(edge),lo+.025),
+                     ((r+.075)*math.cos(edge),(r+.075)*math.sin(edge),hi-.025),.061,'edge',n=8)
+            if j not in (2,3,4):
+                self.port(r+.026,a,(lo+hi)*.5,r*span/7*.78,(hi-lo)*.61,j+1,reach=.13)
+                continue
+            old = self.matrix
+            self.matrix = old @ Matrix.Translation(Vector(((r+.025)*math.cos(a),(r+.025)*math.sin(a),(lo+hi)*.5))) \
+                @ Matrix.Rotation(a,4,'Z')
+            if j == 3:
+                self.matrix @= Matrix.Rotation(math.pi/2,4,'Y')
+                self.hatch(.28)
+            else:
+                for k in range(5):
+                    self.box((.053,0,(k-2)*.105),(.17,.45,.045),'edge')
+                for y in (-.237,.237):
+                    self.box((.045,y,0),(.14,.05,.59),'frame')
+            self.matrix = old
+        a = a0+span
+        self.rod(((r+.075)*math.cos(a),(r+.075)*math.sin(a),lo+.025),
+                 ((r+.075)*math.cos(a),(r+.075)*math.sin(a),hi-.025),.061,'edge',n=8)
 
     def _observation_window(self, drum, viewport):
         """Exactly one broad, continuous curved pane in a sealed stepped reveal."""

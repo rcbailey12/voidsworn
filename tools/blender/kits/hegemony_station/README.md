@@ -1,5 +1,10 @@
 # Hegemony station kit: station_T2 production paint
 
+## Issue 2486: neutral station pilot
+
+Use [the neutral build sheet](NEUTRAL_BUILD.md) and `neutral_pilot.bat` for the neutral T2, outpost and broken ring. This is a
+scratch-only route. The launchers below are historical install routes for the old station and must not be used for this pilot.
+
 ## Issue 863: detached damage-side debris
 
 After installing the approved issue 975 run 3 paint, double-click `debris_run.bat` from the checkout. It builds the

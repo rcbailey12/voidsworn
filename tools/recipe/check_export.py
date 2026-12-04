@@ -41,6 +41,7 @@
 #     outside its own arc.
 # Every position and axis is read through the node tree (a turret's muzzle is in its turret's frame), as the game reads it.
 # usage: python check_export.py SHIP_JSON EXPORT_DIR [tol=0.012] [unbaked=1] [src=JOB_DIR]   (src: the stage 5 job folder)
+# The neutral shipyard has its own scenery contract, not Godot ship slots, and explicitly names it in its recipe.
 import os, sys, json, struct, re
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
@@ -274,6 +275,11 @@ def main():
     a = sys.argv[1:]; shipj, out = a[0], a[1]; kw = dict(x.split('=', 1) for x in a[2:] if '=' in x)
     TOL_FRAC = float(kw.get('tol', .012)); UNBAKED = kw.get('unbaked') == '1'
     ship = json.load(open(shipj)); code = ship.get('game_code') or ship['ship']; probs = []; notes = []
+    if ship.get('asset_kind') == 'neutral_shipyard':
+        from pathlib import Path
+        sys.path.insert(0, str(Path(SHARED).parent / 'neutral_shipyard'))
+        from prop_check import run
+        return sys.exit(run(ship, Path(out)))
     weapons = gamedata.weapons(ship['game_ship'])
     cls = gamedata.ship_attr(ship['game_ship'], 'cls', default='Cruiser')
     fac = gamedata.ship_attr(ship['game_ship'], 'fac', default=ship.get('faction'))
@@ -587,4 +593,8 @@ def finish(out, code, probs, notes, info):
     sys.exit(0 if ok else 1)
 
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--station']:
+        sys.path.insert(0, os.path.join(HERE, '..', 'blender', 'kits', 'hegemony_station'))
+        from neutral_checks import export_cli
+        sys.exit(export_cli(sys.argv[2:]))
     main()

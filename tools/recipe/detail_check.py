@@ -169,16 +169,17 @@ def skin_texels(cell, res, info=None):
             continue
         uv = np.zeros(len(me.loops) * 2, dtype=np.float32)
         me.uv_layers.active.data.foreach_get('uv', uv)
-        tris.append((atlas, uv.reshape(-1, 2)[li].reshape(nt, 3, 2)[keep].astype(np.float64), ln[keep] / 2.0))
+        tris.append((atlas, uv.reshape(-1, 2)[li].reshape(nt, 3, 2)[keep].astype(np.float64),
+                     ln[keep] / 2.0, bool(o.get('detail_wrap_uv'))))
     if info is not None:
         info.update(triangles=seen, covered=hidden)
-    total = sum(float(a.sum()) for _, _, a in tris)
+    total = sum(float(a.sum()) for _, _, a, _ in tris)
     out = {}
     if total <= 0:
         return out
     rng = np.random.default_rng(1517)
     per = SAMPLES / total
-    for atlas, t, area in tris:
+    for atlas, t, area, wrap in tris:
         n = np.maximum(1, np.round(area * per)).astype(np.int64)
         which = np.repeat(np.arange(len(t)), n)
         r1, r2 = rng.random(len(which)), rng.random(len(which))
@@ -186,6 +187,8 @@ def skin_texels(cell, res, info=None):
         r1[flip], r2[flip] = 1 - r1[flip], 1 - r2[flip]
         tt = t[which]
         p = tt[:, 0] + (tt[:, 1] - tt[:, 0]) * r1[:, None] + (tt[:, 2] - tt[:, 0]) * r2[:, None]
+        if wrap:  # Sample the repeating trim as the material does, after interpolation.
+            p %= 1.0
         col = np.clip((p[:, 0] * res).astype(np.int64), 0, res - 1)
         row = np.clip(((1.0 - p[:, 1]) * res).astype(np.int64), 0, res - 1)
         w = np.bincount(row * res + col, weights=(area / n)[which], minlength=res * res).reshape(res, res)
@@ -350,4 +353,8 @@ def main(job, cell, ship_json, masks=None):
 
 if __name__ == '__main__':
     args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
+    if args[:1] == ['--station']:
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'blender', 'kits', 'hegemony_station'))
+        from neutral_checks import detail
+        sys.exit(detail(args[1]))
     sys.exit(main(*args[:3]))
