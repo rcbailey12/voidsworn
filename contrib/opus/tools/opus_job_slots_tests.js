@@ -209,10 +209,20 @@ try {
     const exe = path.join(tmp, 'GodotFixture.cmd');
     write(exe, '@echo off\r\nif defined FIXTURE_IMPORT_FAIL exit /b 9\r\nexit /b 0\r\n');
     const phase = ({ a, game }, action) => call('slotimport', a, action, game, exe).trim();
+    const watchdog = path.join(jobs, '..', 'run_timeout.ps1');
+    let coldImportFloor;
+    if (windows) {
+      const probe = path.join(tmp, 'import_ceiling.ps1');
+      write(probe, ". $args[0] -LibraryOnly\nGet-SlotImportCeiling 0 'cold import, full'\n");
+      const result = runScript(probe, {}, watchdog);
+      assert.equal(result.status, 0, result.out);
+      assert.match(result.out.trim(), /^[1-9]\d*$/);
+      coldImportFloor = Number(result.out.trim());
+    }
     const importStep = ({ a, game }, step, limit, failed = false) => {
       const status = path.join(a, 'status.txt');
       write(status, '');
-      const result = runScript(path.join(jobs, '..', 'run_timeout.ps1'), { ...importEnv, PC_RUNNER_TEST: '1',
+      const result = runScript(watchdog, { ...importEnv, PC_RUNNER_TEST: '1',
         PC_TEST_GPU_ROOT: importRoot, PC_TEST_TIMEOUT_LOG: path.join(tmp, 'import_watchdog.txt'), OJ_OUT: a,
         FIXTURE_IMPORT_FAIL: failed ? '1' : '', TMO_GODOT_PROOF: '1', TMO_STEP: step, JW_ST: status,
         TMO_ARGS: `${limit} "${exe}" --headless --path "${game}" --import` });
@@ -221,7 +231,7 @@ try {
     };
     const warm = checkout('warm_import', 1);
     assert.equal(phase(warm, 'begin'), 'cold import, full');
-    if (windows) assert.match(importStep(warm, 'new import', 1800), /new import: cold import, full \(ceiling 7200 s\)/);
+    if (windows) assert(importStep(warm, 'new import', 1800).includes(`new import: cold import, full (ceiling ${coldImportFloor} s)`));
     // Use the same names and fingerprints as Godot. A script-class cache alone can be left by a failed import.
     const asset = 'assets/ships/pilot/pilot.glb';
     const digest = createHash('md5').update('res://' + asset).digest('hex');
@@ -271,7 +281,7 @@ try {
     assert.equal(phase(nearby, 'begin'), 'cold import, full', 'different project settings are not seeded');
     write(path.join(nearby.game, 'project.godot'), projectFile('one'));
     if (windows) {
-      assert.match(importStep(nearby, 'ship import', 120, true), /cold import, seeded from slot_gpu_1 \(ceiling 7200 s\)/);
+      assert(importStep(nearby, 'ship import', 120, true).includes(`ship import: cold import, seeded from slot_gpu_1 (ceiling ${coldImportFloor} s)`));
       assert(!fs.existsSync(path.join(nearby.game, '.godot/slot_import.json')), 'a failed Godot step is not marked warm');
     } else {
       assert.equal(phase(nearby, 'begin'), 'cold import, seeded from slot_gpu_1', 'a nearby pin with matching inputs is seedable');
