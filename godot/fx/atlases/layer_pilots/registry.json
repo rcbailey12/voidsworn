@@ -4,6 +4,7 @@
   "events": {
     "sunward_death": {
       "faction": "voidsworn",
+      "death_style": "drumbeat",
       "hull": "V16_37",
       "origin_uv": [
         0.5024999999441206,
@@ -15,22 +16,6 @@
       "maps": {
         "flash": {
           "kind": "lw_flash_sunward_death",
-          "pixels": 1024
-        },
-        "core": {
-          "kind": "lw_core_sunward_death",
-          "pixels": 1024
-        },
-        "sparks": {
-          "kind": "lw_sparks_sunward_death",
-          "pixels": 1024
-        },
-        "smoke": {
-          "kind": "lw_smoke_sunward_death",
-          "pixels": 1024
-        },
-        "scorch": {
-          "kind": "lw_scorch_sunward_death",
           "pixels": 1024
         }
       },
@@ -269,6 +254,7 @@
     },
     "glasswright_death": {
       "faction": "ithar",
+      "death_style": "shatter",
       "hull": "I15_11",
       "origin_uv": [
         0.5225000008940697,
@@ -284,10 +270,6 @@
         },
         "core": {
           "kind": "lw_core_glasswright_death",
-          "pixels": 1024
-        },
-        "sparks": {
-          "kind": "lw_sparks_glasswright_death",
           "pixels": 1024
         }
       },

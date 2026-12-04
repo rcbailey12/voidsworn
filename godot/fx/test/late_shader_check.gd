@@ -5,6 +5,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const PILOT := preload("res://fx/layers/pilot.gd")
 
 var failures := 0
 
@@ -119,3 +120,39 @@ func _check_damage_warmup(fx, world: Node3D) -> void:
 		var power: ShaderMaterial = warm.hull_damage_template(source, 10.0, false, true)
 		check(power.shader.code.contains("fog_disabled"), "the power-down variant keeps the source fog mode")
 	check(HULL.late_shader_count() == 0, "opaque and alpha fogless damage and power shaders are still warm")
+	_check_pilot_warmup(warm)
+
+
+func _stage_material(stage: Node, name: String, surface := -1) -> Material:
+	var part := stage.get_node_or_null(name)
+	if part == null: return null
+	var draw := part as MeshInstance3D
+	if draw == null:
+		var meshes := part.find_children("*", "MeshInstance3D", true, false)
+		if not meshes.is_empty(): draw = meshes[0] as MeshInstance3D
+	if draw == null or not draw.is_visible_in_tree() or draw.mesh == null: return null
+	return draw.material_override if surface < 0 else draw.get_active_material(surface)
+
+
+func _check_pilot_warmup(fx: FX) -> void:
+	# With zero closing frames, the warm-up tree is queued for removal, but not freed yet.
+	var stage := fx.get_node_or_null("fx_warmup")
+	check(stage != null and fx.warmed, "the pilot draws use the battle's warm-up stage")
+	if stage == null: return
+	var kept: Array = fx.dstate.get("pilot_warm_resources", [])
+	var live: Dictionary = {
+		"layer pilot": ["PilotWarmCard", -1, PILOT.card_material(fx, {})],
+		"Sunward cut tell": ["PilotWarmTell", -1, PILOT.tell_material(fx)],
+	}
+	for label in live:
+		var row: Array = live[label]
+		var mat := _stage_material(stage, row[0], row[1]) as ShaderMaterial
+		var warmed: bool = mat != null and mat in kept and mat.shader == row[2].shader
+		check(warmed, label + " was drawn and shares its live shader")
+		if warmed: print("  warmed " + label)
+	var cap := _stage_material(stage, "DeathWarmCap") as ShaderMaterial
+	var backing := DEATH._slag_material({"cap_kind": DEATH.CAP_GLASS})
+	var cap_warmed := cap != null and cap.shader == backing.shader
+	check(cap_warmed, "the Glasswright backing still shares the existing warm death cap shader")
+	if cap_warmed: print("  warmed death piece slag (Glasswright backing)")
+	check(HULL.late_shader_count() == 0, "first use of the live pilot materials creates no late shaders")
