@@ -3761,11 +3761,12 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 	var permit := {"soft": false, "lift": false}
 	var spin: float = fx.rng.randf() * TAU
 	var shape := Vector2(fx.rng.randf_range(0.9, 1.25), fx.rng.randf_range(0.85, 1.1))
+	var fire_delay := 0.012
 	for body in [false, true]:
 		if body and (flash_only or (not response.fire_body and not tight)):
 			continue
 		var rel: String = ("weapons/impact/" if torpedo else "weapons/macro/") + ("impact_" if body else "flash_")
-		var at: float = T + (0.012 if body else 0.0)
+		var at: float = T + (fire_delay if body else 0.0)
 		fx.later(at, func l_staged_hit() -> void:
 			var origin := centre
 			var normal := n
@@ -3777,10 +3778,12 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 				normal = surface_hit["n"]
 				frame = surface_hit["surface_frame"]
 			if not body:
-				# The envelope includes the bloom beyond the quad. The body stays inside that footprint.
-				var booked_world: float = pilot_world / BURST_PX_K if pilot_cards else extent / fx.unit
-				var booked_px := pilot_px / BURST_PX_K if pilot_cards else flash_px
-				permit.soft = not fx.flash_at(origin, T, booked_world, booked_px, life, src != null and not torpedo, hero)
+				# Book bloom beyond the baked card, and keep the same permit through the tight ordnance fireball.
+				var bloom_scale := BURST_PX_K if tight or pilot_cards else 1.0
+				var booked_world: float = (pilot_world if pilot_cards else extent / fx.unit) / bloom_scale
+				var booked_px := (pilot_px if pilot_cards else flash_px) / bloom_scale
+				var booked_life := maxf(life, fire_delay + ORDNANCE_FIRE_LIFE) if tight else life
+				permit.soft = not fx.flash_at(origin, T, booked_world, booked_px, booked_life, src != null and not torpedo, hero)
 				permit.lift = permit.soft and fx.flash_lift
 				if flash_light.is_valid():
 					flash_light.call(not permit.soft)
