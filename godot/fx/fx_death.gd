@@ -5343,8 +5343,9 @@ static func _drum_pop_inner(fx, s, b: int, n: int, side: float) -> void:
 		sx.play("death_magazine", {"pos": pw, "death": true})
 	var origin: Vector3 = pw if _pilot_surface_death(s) else pw + nw * h.L * 0.015
 	if _pilot_surface_death(s): fx.record_surface_origin(s, "death flash", origin, pose)
+	# Magazine pops stay soft. The first bright beat on a big hull belongs to its chain blast.
 	if not _sunward_tear(s) or not PILOT.death_fireball(fx, s, origin, nw, h.L * 0.13, 24.0,
-			not s.death_big or fx.reduce_flashing or not fx.flash_at(origin, fx.now, h.L * 0.13, 24.0, 0.16), pose, null, inherited):
+			true, pose, null, inherited):
 		fx.spr(origin, fx.now, 0.3, dcol(s, "light", Color(1.0, 0.78, 0.5)), 3.6, h.L * 0.04, h.L * 0.13, 0, inherited, 0.0, 0.0, 0.0, 24.0)
 	else:
 		fx.rng.randf()   # The old magazine sprite used one seed.
