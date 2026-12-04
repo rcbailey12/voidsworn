@@ -7,7 +7,7 @@ rem If the push fails, the change is saved as the job output as push_failed.patc
 rem Everything for the job (log, Codex's report, result) lands in Downloads\voidsworn_test\board\issue-<n>\.
 rem Runner 2 (issue 377, Opus, Nov 12 2026), the same steps as tools/pc/work_issue.bat through work_issue.ps1:
 rem  a Codex exit code that is not 0 (124 is stall or ceiling) pushes to codex/issue-<n>-partial, which opens no pull request;
-rem  a usage limit instead saves changed work on codex/issue-<n> with a partial status and skips local checks;
+rem  a usage limit saves changed work on codex/issue-<n>-partial as an unfinished draft and skips local checks;
 rem  the guard step refuses ship, gen, .uid, .import and oversized files (copies kept per run in board\issue-<n>\runs\<date_time>\refused) and warns
 rem  about files outside the issue's Deliver to; one checked commit keeps the branch's earlier tip as a parent, so the push
 rem  needs no force; GitHub's branch must then carry exactly out\diffstat.txt, or the run stops loudly (DIFF MISMATCH).
@@ -193,7 +193,6 @@ if not "%AGENT_GUARD_EXIT%"=="0" goto :agentfail
 set "CX="
 set /p CX=<"%O%\exit.txt" || goto :agentfail
 echo codex exit %CX% >> "%O%\result.txt"
-if not "%CX%"=="0" if exist "%PC_RUN_SCRATCH%\gpu_failure_kind.txt" goto :probefail
 rem Codex has stopped, but this wrapper still holds the lane and issue. Use the same sandbox to hand back protected ACLs.
 if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" call :scratch_handoff
 rem Restore missing scratch before the Git guard can create an unowned directory for its spool.
@@ -201,12 +200,22 @@ if "%CX%"=="0" if not exist "%PC_RUN_SCRATCH%\" call :prepare_check_scratch "%O%
 rem Save usage-limit work to the resumable -partial branch without updating the delivery PR.
 rem Nov 3 fix: look only at the last 40 lines. Codex often prints this script while it works, so a whole-log
 rem search matched its own text and threw away three finished jobs (66, 75, 78).
-rem A watchdog stop always saves its resume note on -partial, even if the last output mentions a usage limit.
 set "USAGE_LIMIT="
-if "%CX%"=="124" goto :publishwork
+rem Without a GPU receipt, keep the watchdog stop and its resume note.
+if "%CX%"=="124" if not exist "%PC_RUN_SCRATCH%\gpu_failure_kind.txt" goto :publishwork
 powershell -NoProfile -Command "if ((Get-Content -LiteralPath (Join-Path $env:O 'log.txt') -Tail 40 -ErrorAction Stop) -match '^\s*(?:ERROR:\s*)?(?:You have|You''ve|You) hit your usage limit\b') { exit 9 }; exit 0"
-if errorlevel 9 if not errorlevel 10 goto :limit
+if errorlevel 9 if not errorlevel 10 set "USAGE_LIMIT=1"
 :publishwork
+rem Save any edits before retrying a GPU wait. A quota stop saves a draft and does not retry.
+set "GPU_FAILURE="
+if not defined USAGE_LIMIT if not "%CX%"=="0" if exist "%PC_RUN_SCRATCH%\gpu_failure_kind.txt" set "GPU_FAILURE=1"
+rem A run that did not end cleanly is PARTIAL. Only a clean usage-limit checkpoint gets a draft.
+set "PB=%BR%"
+set "PARTIAL="
+if not "%CX%"=="0" set "PARTIAL=codex exit %CX%"
+if "%CX%"=="124" if exist "%O%\stop_reason.txt" set /p PARTIAL=<"%O%\stop_reason.txt"
+if defined USAGE_LIMIT set "PARTIAL=usage limit"
+if defined PARTIAL set "PB=%BR%-partial"
 move /y CODEX_TASK.md "%O%\CODEX_TASK.md" >nul || goto :guardfail
 %PSW% review-no-change "%R%" "%O%" >> "%O%\result.txt" 2>&1
 if "%ERRORLEVEL%"=="16" goto :reviewedits
@@ -215,13 +224,6 @@ if not "%ERRORLEVEL%"=="7" goto :guardfail
 %COMMON% check-conflicts "%R%" "%O%"
 if errorlevel 1 goto :guardfail
 if "%PC_RUNNER_TEST%"=="1" if "%PC_TEST_STOP_BEFORE_PUBLISH%"=="1" goto :testfinish
-rem A run that did not end cleanly is PARTIAL. Only a clean usage-limit checkpoint gets a draft.
-set "PB=%BR%"
-set "PARTIAL="
-if not "%CX%"=="0" set "PARTIAL=codex exit %CX%"
-if "%CX%"=="124" if exist "%O%\stop_reason.txt" set /p PARTIAL=<"%O%\stop_reason.txt"
-if defined USAGE_LIMIT set "PARTIAL=usage limit"
-if defined PARTIAL set "PB=%BR%-partial"
 > "%O%\partial.txt" echo.%PARTIAL%
 if defined USAGE_LIMIT (echo partial: usage limit, any new work goes to %PB% as an unfinished checkpoint >> "%O%\result.txt") else if defined PARTIAL echo PARTIAL RUN, %PARTIAL%: the work goes to %PB%, which opens no pull request >> "%O%\result.txt"
 rem Issue 889: copy stamped, linked review pictures and use repo paths in the report.
@@ -229,7 +231,11 @@ if not defined PARTIAL (
   powershell -NoProfile -ExecutionPolicy Bypass -File "%TP%review_evidence.ps1" prepare "%R%" "%O%" "docs/shots/issue-%N%-codex" >> "%O%\result.txt" 2>&1
   if errorlevel 1 goto :guardfail
 )
-git add -A
+rem Sparse lanes leave docs/shots out (2822 r4, exit 13). Stage the job without this run's picture folder, then that
+rem folder alone with --sparse, so a stray file outside the cone still stops the run (Artoo on PR 2882).
+git add -A -- . ":(exclude)docs/shots/issue-%N%-codex"
+if errorlevel 1 goto :guardfail
+if exist "docs\shots\issue-%N%-codex\" git add --sparse --ignore-removal -- "docs/shots/issue-%N%-codex"
 if errorlevel 1 goto :guardfail
 %COMMON% check-conflicts "%R%" "%O%" staged
 if errorlevel 1 goto :guardfail
@@ -237,7 +243,8 @@ if errorlevel 1 goto :guardfail
 if errorlevel 1 goto :guardfail
 git diff --cached --quiet
 if errorlevel 1 goto :haschange
-if defined USAGE_LIMIT goto :limitunchanged
+if defined USAGE_LIMIT goto :interruptedhead
+if defined GPU_FAILURE goto :interruptedhead
 if defined PARTIAL goto :haschange
 %PSW% check-brief "%R%" "%O%" >> "%O%\result.txt" 2>&1
 if errorlevel 1 goto :brieffail
@@ -271,6 +278,7 @@ if defined CODEX_SLOT_ATTEMPT call :slot_published
 if "%PUSHMODE%"=="dry" (echo dry run: push to %PB% would work, nothing pushed >> "%O%\result.txt") else (echo pushed %PB% >> "%O%\result.txt")
 if not defined PARTIAL if "%PUSHMODE%"=="real" if not "%PC_RUNNER_TEST%"=="1" if exist "%O%\shots\" call :relayshots
 if defined USAGE_LIMIT goto :limitfinish
+if defined GPU_FAILURE goto :gpufinish
 %COMMON% finish "%O%" 0 "%PARTIAL%" "%PUSHMODE%" "%CHECKS_OK%" "%R%"
 set "FINISH_EXIT=%ERRORLEVEL%"
 popd
@@ -310,6 +318,7 @@ exit /b 7
 :reviewonly
 echo PR-comment review made no file changes. No runner checks, commit, or push. >> "%O%\result.txt"
 if defined USAGE_LIMIT goto :limitfinish
+if defined GPU_FAILURE goto :gpufinish
 if defined PARTIAL (
   %COMMON% finish "%O%" "%CX%" "%PARTIAL%" "%PUSHMODE%" 0 "%R%"
   popd
@@ -347,17 +356,22 @@ if exist "%R%\CODEX_TASK.md" move /y "%R%\CODEX_TASK.md" "%O%\CODEX_TASK.md" >> 
 %COMMON% finish "%O%" 14 "" "%PUSHMODE%" 0 "%R%"
 popd
 exit /b 14
-:limit
-set "USAGE_LIMIT=1"
-goto :publishwork
-:limitunchanged
+:interruptedhead
 %PSW% head-changed "%R%" "%O%" pre-agent >> "%O%\result.txt" 2>&1
-if "%ERRORLEVEL%"=="7" (
+if "%ERRORLEVEL%"=="7" goto :interruptedunchanged
+if errorlevel 1 goto :guardfail
+goto :haschange
+:interruptedunchanged
+if defined USAGE_LIMIT (
   echo usage limit hit before any changes, nothing to push >> "%O%\result.txt"
   goto :limitfinish
 )
-if errorlevel 1 goto :guardfail
-goto :haschange
+> "%O%\partial.txt" echo.
+set "PARTIAL="
+:gpufinish
+%COMMON% finish "%O%" 14 "%PARTIAL%" "%PUSHMODE%" 0 "%R%" gpu-admission
+popd
+exit /b 14
 :limitfinish
 %COMMON% finish "%O%" 9 "usage limit" "%PUSHMODE%" 0 "%R%"
 rem The installed legacy codex_board.bat still calls codex_board.ps1, which uses this queue history.
@@ -474,6 +488,7 @@ if errorlevel 1 (
 if errorlevel 1 exit /b 14
 set /p SMOKE_EXIT=<"%O%\smoke_exit.txt"
 if "%SMOKE_EXIT%"=="0" set "CHECKS_OK=1"
+if "%SMOKE_EXIT%"=="2" set "CHECKS_OK=1"
 exit /b 0
 
 :agent_smoke

@@ -73,7 +73,10 @@ def text_lines(record):
         if 'source_commit_date' in src:
             rev = 'built from ' + rev
         elif src['source_dirty']:
-            rev += ' + working ' + src['source_diff_sha256'][:8]
+            if record.get('commit_label_only'):
+                rev += ' + local edits'
+            else:
+                rev += ' + working ' + src['source_diff_sha256'][:8]
         line = rev + ' | ' + src['stage']
         if line not in lines:
             lines.append(line)
@@ -210,7 +213,7 @@ def open_picture(path, required=False):
     return image
 
 
-def save_picture(image, path, stage, sources=None, repo=None, **options):
+def save_picture(image, path, stage, sources=None, repo=None, *, commit_label_only=False, **options):
     if stage not in STAGES:
         raise ValueError('unknown picture stage: ' + stage)
     path = Path(path)
@@ -226,6 +229,8 @@ def save_picture(image, path, stage, sources=None, repo=None, **options):
     record = dict(source_list[0], schema=1, picture_name=path.name, stage=stage,
                   date=datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
                   sources=source_list, inputs=[summary(s) for s in sources or []])
+    if commit_label_only:
+        record['commit_label_only'] = True
     strip = strip_for(record, image.size)
     box = [0, image.height - strip.height, strip.width, image.height]
     frames = [image] + list(options.pop('append_images', []))

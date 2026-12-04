@@ -16,6 +16,7 @@ extends RefCounted
 
 const NOISE := preload("res://world/world_shaders.gd")
 const HS := preload("res://world/sky/hollow_sun_shader.gd")
+const LOOK := preload("res://render/look.gd")
 
 # Regions of the campaign (rules REGION_BIOME): rock kinds and planet indices each region rolls from. A biome is matched
 # to the region that explains it best; a quick battle's random biome lands somewhere sensible.
@@ -451,6 +452,7 @@ uniform float band = 0.6;
 uniform vec4 lamp[6];
 uniform vec3 lamp_col[6];
 uniform vec3 sun_dir = vec3(0.45, 0.7, 0.55);
+uniform vec3 reflection_sun_dir = vec3(0.45, 0.7, 0.55);
 uniform vec3 sun_col = vec3(1.0, 0.93, 0.82);
 uniform float px = """ + ANGULAR_PIXEL_1080 + """;   // 1080-line angular size; the sky shader has no VIEWPORT_SIZE
 uniform mat3 turn = mat3(1.0); // the battle's small turn of the whole sky
@@ -829,7 +831,7 @@ void sky() {
 	col = mix(col, col * vec3(1.18, 1.03, 0.84), dawn * 0.55);
 	col += vec3(0.10, 0.047, 0.016) * catch_light * dawn;
 	if (AT_CUBEMAP_PASS && fleet_reflections) {
-		col += fleet_reflection_gradient(EYEDIR, normalize(sun_dir));
+		col += fleet_reflection_gradient(EYEDIR, normalize(reflection_sun_dir));
 	}
 #ifdef SKY_LOOKDEV
 	if (!AT_CUBEMAP_PASS) {
@@ -975,6 +977,7 @@ static func place_landmarks(battle_seed: int, setting: Dictionary, yaw: float,
 		clampf(gal_elevation + bank_elevation * 0.36, -86.0, 86.0))
 	if not planet_dir.is_zero_approx() and bank_world.angle_to(planet_dir) < planet_ang + deg_to_rad(NEBULA_HERO_RADIUS_DEG):
 		bank_world = _dir_from_az_el(gal_bearing - side * 8.0, clampf(gal_elevation + 7.0, -86.0, 86.0))
+	hs_world = LOOK.sun_direction(hs_world)
 	var hs_sky := (turn_inv * hs_world).normalized()
 	var gal_sky := (turn_inv * gal_world).normalized()
 	# Slight 11-degree roll on Hollow Sun (matches campaign map and podium silhouette); seeded roll & width on P1

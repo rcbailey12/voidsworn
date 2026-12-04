@@ -12,6 +12,7 @@ const API := preload("res://rules/battle_api.gd")
 const BL := preload("res://world/board_look.gd")
 const WORLD := preload("res://world/world.gd")
 const SKY := preload("res://world/world_sky.gd")
+const LOOK := preload("res://render/look.gd")
 const HS := preload("res://world/sky/hollow_sun_shader.gd")
 const BAKER := preload("res://world/world_bake.gd")
 const MAIN := preload("res://main/main.gd")
@@ -412,6 +413,15 @@ func _part_player_1080() -> void:
 			printerr("r512_player: Sun stage, default size, tactical well or ST-B did not match ordinary launch")
 			quit(1)
 			return
+		var material_sun: Vector3 = live.get_shader_parameter("hs_dir")
+		var world_sun := Basis(Vector3.UP, b.world._yaw) * material_sun
+		var reflection_sun: Variant = live.get_shader_parameter("reflection_sun_dir")
+		var reflected := not LOOK.fleet_lighting_enabled() or \
+			(reflection_sun is Vector3 and (reflection_sun as Vector3).is_equal_approx(world_sun))
+		if not b.key_light.global_basis.z.is_equal_approx(world_sun) or not reflected:
+			printerr("r512_player: visible Sun, key light and sky reflection must share a world direction")
+			quit(1)
+			return
 		if not headless:
 			await create_timer(1.25).timeout
 			b.cam.input_enabled = false
@@ -754,6 +764,13 @@ func _measure_real_cubemap_shear(b, tag: String, inject_late_dirty := false) -> 
 	}
 
 
+func _hold_reflection_probe_key(b, ray: Vector3) -> void:
+	# Isolate the landmark in the cubemap, not changes in direct light or the fleet gradient.
+	LOOK.aim_key(b.key_light, ray)
+	if LOOK.fleet_lighting_enabled():
+		b.world._sky_mat.set_shader_parameter("reflection_sun_dir", LOOK.sun_direction(ray))
+
+
 func _capture_radiance_probe(b) -> Dictionary:
 	# Real GPU radiance cubemap probe using a chrome mirror sphere reflecting only the sky radiance cubemap:
 	#   (a) isolates Hollow Sun alone (stage=3, companion="") -> presence + 60-frame every-frame instrumented refresh count
@@ -788,6 +805,7 @@ func _capture_radiance_probe(b) -> Dictionary:
 	# 1. Baseline: both landmarks OFF
 	b.world.apply_sky_preview({"stage": 0, "companion": "", "star_style": "STB", "quality": quality,
 		"gas_detail": true, "gal_dir_world": reflect_dir, "viewport_height": float(res.y)})
+	_hold_reflection_probe_key(b, reflect_dir)
 	var img_off := _crop_center(await _capture_img(24), 420, 420)
 	_assert_free_pose(b, ppose, "radiance_off")
 	_save_shot(img_off, "radiance_probe_off.png", true)
@@ -796,6 +814,7 @@ func _capture_radiance_probe(b) -> Dictionary:
 	b.world.apply_sky_preview({"stage": 3, "companion": "", "star_style": "STB", "quality": quality,
 		"gas_detail": true, "hs_dir_world": reflect_dir,
 		"animate_disc": true, "viewport_height": float(res.y)})
+	_hold_reflection_probe_key(b, reflect_dir)
 	var img_sun_only := _crop_center(await _capture_img(24), 420, 420)
 	_assert_free_pose(b, ppose, "radiance_sun_only")
 	_save_shot(img_sun_only, "radiance_probe_sun_only.png", true)
@@ -806,6 +825,7 @@ func _capture_radiance_probe(b) -> Dictionary:
 	b.world.apply_sky_preview({"stage": 0, "companion": "P1", "galaxy_res": 2048, "star_style": "STB",
 		"quality": quality, "gas_detail": true, "gal_dir_world": reflect_dir, "gal_width_deg": 8.0,
 		"gal_roll_deg": -8.0, "viewport_height": float(res.y)})
+	_hold_reflection_probe_key(b, reflect_dir)
 	var img_gal_only := _crop_center(await _capture_img(24), 420, 420)
 	_assert_free_pose(b, ppose, "radiance_gal_only")
 	_save_shot(img_gal_only, "radiance_probe_gal_only.png", true)
@@ -818,6 +838,7 @@ func _capture_radiance_probe(b) -> Dictionary:
 	b.world.apply_sky_preview({"stage": 3, "companion": "P1", "galaxy_res": 2048, "star_style": "STB",
 		"quality": quality, "gas_detail": true, "hs_dir_world": reflect_dir,
 		"gal_dir_world": Vector3(-0.35, 0.18, -0.92).normalized(), "animate_disc": true, "viewport_height": float(res.y)})
+	_hold_reflection_probe_key(b, reflect_dir)
 	var img_on_t0 := _crop_center(await _capture_img(24), 420, 420)
 	_assert_free_pose(b, ppose, "radiance_on_t0")
 	_save_shot(img_on_t0, "radiance_probe_on.png", true)
@@ -1132,10 +1153,12 @@ func _part_battle_1080() -> void:
 
 	var reye: Vector3 = eclipse_ship.global_position + Vector3(0.58, 0.38, 0.72).normalized() * 26.0
 	var rpose := _aim_free(b, reye, eclipse_ship.global_position, 42.0)
+	var reflection_dir := Vector3(0.45, 0.55, 0.70).normalized()
 	for st in [0, 3]:
 		b.world.apply_sky_preview({"stage": st, "star_style": "STB", "quality": quality, "legacy_sun": false,
-			"gas_detail": false, "hs_dir_world": Vector3(0.45, 0.55, 0.70).normalized(),
+			"gas_detail": false, "hs_dir_world": reflection_dir,
 			"animate_disc": false, "viewport_height": float(res.y)})
+		_hold_reflection_probe_key(b, reflection_dir)
 		b.world._sky_mat.set_shader_parameter("has_neb", 0.0)
 		var rimg := await _capture_img(24)
 		_assert_free_pose(b, rpose, "hull_reflection_c26")
@@ -1271,7 +1294,7 @@ func _part_banding() -> void:
 	for vcfg in views:
 		var vname: String = vcfg[0]
 		var b = await _spawn_battle(int(vcfg[3]), vcfg[1], String(vcfg[2]),
-			["d_harvester", "d_jackal"], "storm", quality)
+			["d_harvester", "d_jackal"], "storm", quality, true)
 		if b == null:
 			quit(1)
 			return
@@ -1282,7 +1305,8 @@ func _part_banding() -> void:
 		RenderingServer.global_shader_parameter_set(&"scene_t", 0.0)
 
 		var aim_gas := (Basis(Vector3.UP, b.world._yaw) * (b.world.setting["feature"] as Vector3)).normalized()
-		var aim_sun := WORLD.SUN.normalized()
+		var sky_mat: ShaderMaterial = b.env.sky.sky_material
+		var aim_sun := LOOK.sun_direction(sky_mat.get_shader_parameter("sun_dir"))
 
 		# RGBA8 baseline (before)
 		var tag8 := "band8_%s_%d" % [vname, Time.get_ticks_msec()]

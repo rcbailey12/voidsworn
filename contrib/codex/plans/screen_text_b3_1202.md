@@ -1,5 +1,7 @@
 # B3 screen text audit and mockups, R2
 
+Ryan picked A (Plain) for run 3. The audit and mockups below are the record of the pick.
+
 Refs #2732. R2 answers the review of `5fbc44ba` on PR 2751. Mockup source checkout `484c61b02a0c1d3f043a8621165f2ca5263f356a`. These are paper designs, not game captures. No game code, data or live wording changed.
 
 **My pick is A (plain).** On the map, the route and danger are easier to spot when the board description sits behind Route details. In the yard, price and Command points stay where you compare offers, without repeating the weapons from Full specs. In Lineage, A now shows both effects before you choose. B (busy) leaves more of the full rules on the page. Pick B if it saves you enough opening and closing to be worth the extra reading. Neither option hides a cost, blocked reason, permanent consequence, or action needed to move forward. **Ryan’s pick is still open.**
@@ -177,6 +179,21 @@ FAIL Shipyard list / stock name: 37 characters > 36
 The check also accepts the live 26-character stock name. For R2, all 26 new PNGs passed the 1280 × 720 size, text bounds, text overlap and provenance checks. The R1 modal pair was not changed. These checks do not run the game or make the proposed links live.
 
 After Ryan’s pick, wire the caps in the shared orders kit and each nonbattle caller, then make the same injected string fail a real UI test with screen, role, measured width and line count. Check that the live data and fixture samples either fit or open the named full detail, that active warnings and prices are not shortened away, and that layouts fit at 1080, 1440 and a narrow window at Larger. Tab through every moved route. Verify modal focus enters on the safe action for destructive dialogs, stays in the top dialog, closes only the top layer on Esc, and returns to the opener. Confirm one prize payment and no debrief exit before priority training. Repeat with long names, long option text, and long scrolling history. B1/B2 gets the battle mockup, not changes from B3.
+
+## Run 3 in-game routes
+
+| Screen | Open it here |
+| --- | --- |
+| Campaign map | **Route details** opens objectives, board, payoff and follow-on stops without jumping. **Map key** keeps This sector, Your run and Controls. **Fleet and refits** still opens fleet work. |
+| Sector intro | **Sector details** keeps the briefing, teaching, voice and adaptation explanation. **Map key** keeps the sector information afterward. |
+| Yard and fleet | **Shipyard details** has repair and Mark rules. **Offer details** has the hull comparison and **Full specs**. The selected ship has **Full specs** for weapon arcs, damage, reload and fitted refits, plus **Captain details** for experience and perks. The roster tooltips are previews. |
+| Prizes | **Full specs** stays on each prize and **Ransom details** explains declining offers. Quotes, command headroom and totals stay in the choice. |
+| Run debrief | **The record** has the full faction ending. **Full receipt**, **View admiral line**, **View hull rewards**, **Run timeline**, **Full fleet**, **Core sync** and **Nemesis lesson** lead to their respective details. Confirm priority training before leaving. |
+| Progression and Lineage | **How renown works**, **Full specs** on variants, **Skill details** on both choices, and **Trunk: levels 1 to 4** keep the rest reachable. Unlock gates and the partner lockout stay in the short view. |
+| Career | **Full record** has flagship names and the admiral’s titles. The **Titles** tab has each earning rule and **Faction titles** lists all aliases. |
+| Help and modals | **How to play → Keys**, also under **Map key → Controls**, has the full set of moved shortcuts. The first-use map card teaches route number and Enter once. In destructive dialogs, focus starts on the safe action. |
+
+`godot/ui/test/plain_screen_check.gd` runs the live screens headless at 1920 × 1080, 2560 × 1440 and 1024 × 768 with Larger. Its picture mode is `-- --shots <folder>` through the PC watchdog from a GPU-enabled lane, without `--headless`. It checks the original 1920 × 1080 frame, then writes a labelled 1280 × 720 PNG and its provenance sidecar. Lane I does not run this picture mode.
 
 ## Source trail
 

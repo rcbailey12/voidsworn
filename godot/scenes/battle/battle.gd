@@ -59,10 +59,6 @@ const SKY_READ := preload("res://render/sky_read.gd")
 const BattleLens := preload("res://fx/battle_lens.gd")
 const LIVING := preload("res://world/world_living.gd")
 
-const KEY_DIR := Vector3(-0.45, -0.70, -0.55)
-const KEY_COL := Color(1.0, 0.96, 0.90)
-const FILL_DIR := Vector3(0.6, -0.2, 0.75)
-const FILL_COL := Color(0.55, 0.65, 0.85)
 const Teaching := preload("res://ui/campaign/campaign_tips.gd")
 const PlayLog := preload("res://scenes/battle/play_log.gd")
 # F1: move hexes are blue (board.gd REACH_*: a colour no terrain uses); targets red; a target that would bear from the
@@ -462,7 +458,7 @@ func _build_world() -> void:
 		if sky_tex == null and SKY_READ.pending(sky_res):
 			_sky_late = [pano, sky_res]   # still being read: _begin waits for it a frame at a time, under the cover
 		if LOOK.fleet_lighting_enabled():
-			pano.set_shader_parameter("sun_dir", -LOOK.KEY_DIR.normalized())
+			pano.set_shader_parameter("sun_dir", LOOK.sun_direction())
 			pano.set_shader_parameter("fleet_reflections", true)
 			pano.set_shader_parameter("fleet_reflections_v2", LOOK.ship_look_v2_enabled())   # issue 1777
 		var sky := Sky.new()
@@ -510,18 +506,9 @@ func _build_world() -> void:
 	tw = Time.get_ticks_usec()
 	var key := DirectionalLight3D.new()
 	key_light = key
-	key.transform = Transform3D(Basis.looking_at(KEY_DIR.normalized(), Vector3.UP), Vector3.ZERO)
-	key.light_color = KEY_COL
-	key.light_energy = 2.0
-	key.shadow_enabled = true
-	key.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	key.directional_shadow_max_distance = 600.0
 	add_child(key)
 	var fill := DirectionalLight3D.new()
 	fill_light = fill
-	fill.transform = Transform3D(Basis.looking_at(FILL_DIR.normalized(), Vector3.UP), Vector3.ZERO)
-	fill.light_color = FILL_COL
-	fill.light_energy = 0.5
 	add_child(fill)
 	_bw_us["lights"] = Time.get_ticks_usec() - tw
 	tw = Time.get_ticks_usec()
@@ -989,6 +976,7 @@ func _begin(a) -> void:
 			"nebula_wake": args.has("nebula-wake") or str(args.get("nebula_wake", "false")) == "true"}
 		world_opts["title_backdrop"] = title_backdrop
 		world_opts["legacy_sky_control"] = args.has("legacy-sky-control")
+		world_opts["key_light"] = key_light
 		world_opts["reduce_motion"] = reduce_motion
 		world_opts["reduce_flashing"] = reduce_flashing
 		# The campaign passes a stage separately from its shared, stable bake setting.

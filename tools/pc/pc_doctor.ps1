@@ -71,15 +71,8 @@ Say ''
 $go = Join-Path $Root 'gpu_go.txt'
 $goLine = if (Test-Path -LiteralPath $go) { ([IO.File]::ReadAllLines($go) | Select-Object -First 1) } else { '(no gpu_go.txt: no new GPU work starts)' }
 Say "GPU go: $goLine"
-$capacity = '2 (default)'
-$capFile = Join-Path $Root 'gpu_slots.json'
-if (Test-Path -LiteralPath $capFile) {
-  try {
-    $cap = [IO.File]::ReadAllText($capFile) | ConvertFrom-Json
-    if ([int]$cap.sharedSlots -ge 1) { $capacity = [string]$cap.sharedSlots } else { $capacity = 'DAMAGED (sharedSlots missing): admission is stopped' }
-  } catch { $capacity = 'DAMAGED (not JSON): admission is stopped' }
-}
-Say "Shared capacity: $capacity"
+$gpuFacts = ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'facts.json')) | ConvertFrom-Json).gpu
+Say "GPU admission: RAM, VRAM and C: free; ceiling $($gpuFacts.maxJobs) jobs"
 $slotFiles = @(Get-ChildItem -LiteralPath $Root -File -Force -ErrorAction SilentlyContinue |
   Where-Object { $_.Name -match '^gpu_slot_[1-9][0-9]*$' -or $_.Name -eq 'gpu_solo' } | Sort-Object Name)
 $held = 0
@@ -154,6 +147,15 @@ foreach ($q in @('queue', 'queue_b')) {
   $nRun = @(Get-ChildItem -LiteralPath $running -File -Filter '*.bat' -ErrorAction SilentlyContinue).Count
   $f = @(Get-ChildItem -LiteralPath $failed -File -Filter '*.bat' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
   Say "${q}: $nRun running, $($f.Count) failed"
+  if ($q -eq 'queue' -and $nRun) {
+    try {
+      $helper = Join-Path $PSScriptRoot 'runner_common.ps1'
+      $queue = Join-Path $Root $q
+      & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $helper queue-legacy-holds $queue |
+        ForEach-Object { Say "  $_" }
+      if ($LASTEXITCODE -ne 0) { Say '  Legacy GPU hold inspection failed. See queue/logs/queue_recovery.log.' }
+    } catch { Say '  Legacy GPU hold inspection failed. See queue/logs/queue_recovery.log.' }
+  }
   foreach ($j in ($f | Select-Object -First 5)) { Say "  failed: $($j.Name), $(Age $j.LastWriteTimeUtc) ago (log: $q\logs\$($j.Name).log)" }
 }
 

@@ -75,16 +75,23 @@ function batchProof(after, before) {
   fs.copyFileSync(path.join(pc, 'runner_common.ps1'), path.join(tools, 'runner_common.ps1'));
   fs.copyFileSync(path.join(pc, 'run_timeout.ps1'), path.join(tools, 'run_timeout.ps1'));
   fs.copyFileSync(path.join(pc, 'look_bench_compat.ps1'), path.join(tools, 'look_bench_compat.ps1'));
+  fs.copyFileSync(path.join(pc, 'look_bench_overlay.ps1'), path.join(tools, 'look_bench_overlay.ps1'));
   fs.copyFileSync(path.join(pc, 'jobs/look_bench.bat'), path.join(jobs, 'look_bench.bat'));
+  fs.copyFileSync(path.join(pc, 'jobs/look_bench_import.bat'), path.join(jobs, 'look_bench_import.bat'));
   // Run the real cmd launcher and all its Git steps, with no Godot, Python or GPU claims.
+  write(path.join(tools, 'capture_preflight.ps1'), 'exit 0\n');
+  write(path.join(tools, 'relay_push.ps1'), "'relayed: 2 file(s); 0 over 10 MB listed as skipped'\n");
   write(path.join(tools, 'job_wrap.bat'), [
     '@echo off',
-    'if /i "%~1"=="fail" exit /b 1',
-    'if /i "%~1"=="run" if "%JW_STEP:~0,6%"=="bench " echo LOOK_BENCH_DONE',
+    'if /i "%~1"=="init" set "JW_ST=%~2\\status.txt"',
+    'if /i "%~1"=="init" set "JW_TOOLS=%~dp0"',
+    'if /i "%~1"=="fail" set "JW_FAILED=1"',
+    'if /i "%~1"=="end" if defined JW_FAILED exit /b 1',
+    'if /i "%~1"=="run" if "%JW_STEP:~0,7%"=="render " echo LOOK_BENCH_DONE',
     'exit /b 0',
   ].join('\r\n') + '\r\n');
   const result = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `""${path.join(jobs, 'look_bench.bat')}" origin/main"`], {
-    env: { ...env, LB_HOME: batchHome, LB_QUIET: '1', LB_SHIPS: path.join(tmp, 'no-ships') },
+    env: { ...env, TEMP: path.dirname(tmp), LB_HOME: batchHome, LB_FRESH: '1', LB_QUIET: '1', LB_SHIPS: path.join(tmp, 'no-ships') },
     cwd: tmp, windowsHide: true, windowsVerbatimArguments: true, encoding: 'utf8', timeout: 60000,
   });
   assert.equal(result.status, 0, result.error || result.stderr || result.stdout);
@@ -98,7 +105,10 @@ function batchProof(after, before) {
 async function main() {
   const seed = path.join(tmp, 'seed');
   git('init', '-q', '-b', 'main', seed);
-  git('-C', seed, 'commit', '-q', '--allow-empty', '-m', 'before');
+  fs.mkdirSync(path.join(seed, 'godot'));
+  write(path.join(seed, 'godot/project.godot'), 'config_version=5\n');
+  git('-C', seed, 'add', 'godot');
+  git('-C', seed, 'commit', '-q', '-m', 'before');
   const before = git('-C', seed, 'rev-parse', 'HEAD');
   const baseline = path.join(seed, 'docs/shots/look_bench/BASELINE.txt');
   fs.mkdirSync(path.dirname(baseline), { recursive: true });

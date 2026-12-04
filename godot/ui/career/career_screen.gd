@@ -31,8 +31,9 @@ var semi: Font
 var goth: Font
 var figures: Font
 var body: VBoxContainer
-var tab_row: HBoxContainer
+var tab_row: Container
 var scroll: ScrollContainer
+var _layout_size := Vector2.ZERO
 
 
 func px(v: float) -> int:
@@ -73,44 +74,6 @@ func _btn(txt: String, cb: Callable, sel := false, action := false) -> Button:
 	return b
 
 
-func _key_button(text: String, key: String, cb: Callable, selected := false, action := false) -> Button:
-	var b := _btn("", cb, selected, action)
-	b.tooltip_text = text + " " + key
-	var row := HBoxContainer.new()
-	row.mouse_filter = MOUSE_FILTER_IGNORE
-	row.add_theme_constant_override("separation", px(12))
-	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	row.offset_top = px(8)
-	row.offset_bottom = -px(8)
-	row.offset_left = px(22) if action else 0
-	row.offset_right = -px(22) if action else 0
-	var words := lbl(text, 18, BONE if selected or action else BONE2, semi, false)
-	words.mouse_filter = MOUSE_FILTER_IGNORE
-	words.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	row.add_child(words)
-	if action:
-		var space := Control.new()
-		space.mouse_filter = MOUSE_FILTER_IGNORE
-		space.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(space)
-	var keys := lbl(key, 17, BONE2, figures, false)
-	keys.mouse_filter = MOUSE_FILTER_IGNORE
-	keys.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	row.add_child(keys)
-	b.add_child(row)
-	# A Button does not inherit its child's minimum width. Measure the two faces before layout.
-	var word_width := semi.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(18)).x
-	var key_width := figures.get_string_size(key, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x
-	b.custom_minimum_size = Vector2(px(288) if action else ceilf(word_width + key_width + px(14)), px(56 if action else 40))
-	if action:
-		GS.bind_sheet_label(b, words, BONE)
-		GS.bind_sheet_label(b, keys, BONE2)
-	else:
-		b.draw.connect(func():
-			words.add_theme_color_override("font_color", BONE if GS.button_highlighted(b) or b.has_focus() or selected else BONE2))
-	return b
-
-
 func _panel(bg := IRON, border := IRON3, pad := 12.0) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.add_theme_stylebox_override("panel", GS.flat(Color.TRANSPARENT, pad, 0, k))
@@ -148,7 +111,7 @@ func _process(dt: float) -> void:
 
 
 func relayout() -> void:
-	if absf(load("res://ui/ui_scale.gd").k_for(get_viewport_rect().size) - k) < 0.004:
+	if get_viewport_rect().size == _layout_size and absf(load("res://ui/ui_scale.gd").k_for(get_viewport_rect().size) - k) < 0.004:
 		return
 	var fo := get_viewport().gui_get_focus_owner()
 	var keep := str(fo.name) if fo != null and is_ancestor_of(fo) and not str(fo.name).begins_with("@") else ""   # the tabs and Close are named
@@ -169,6 +132,7 @@ func relayout() -> void:
 
 # the whole screen at the current scale; returns the Close button
 func _build() -> Button:
+	_layout_size = get_viewport_rect().size
 	k = load("res://ui/ui_scale.gd").k_for(get_viewport_rect().size)   # the one shared law (ui_spec.md section 4); its ceiling was 2.0 here
 	regular = GS.sheet_body()
 	semi = GS.sheet_medium()
@@ -193,20 +157,21 @@ func _build() -> Button:
 	margin.add_child(v)
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", px(16))
-	head.add_child(lbl("CAREER", 52, BONE, goth, false))
+	var title := Kit.role_label("CAREER", "Career", "title", k, BONE, goth)
+	title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	head.add_child(title)
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(sp)
-	var close := _key_button("Close", "Esc", _close, false, true)
+	var close := _btn("Close", _close, false, true)
 	close.name = "Close"
 	Kit.wire_sound(close, "back")
-	close.custom_minimum_size = Vector2(px(288), px(56))
+	Kit.set_text_role(close, "Career", "action", k)
 	close.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	head.add_child(close)
 	v.add_child(head)
-	v.add_child(lbl("Your service across every run: records per admiral, medals, the titles your way of fighting has earned, and the runs behind them.", 17, BONE2))
-	tab_row = HBoxContainer.new()
-	tab_row.add_theme_constant_override("separation", px(40))
+	tab_row = HFlowContainer.new() if _layout_size.x / k < 700 else HBoxContainer.new()
+	tab_row.add_theme_constant_override("h_separation" if tab_row is HFlowContainer else "separation", px(18))
 	v.add_child(tab_row)
 	v.add_child(_lifetime())
 	v.add_child(_rule())
@@ -214,6 +179,7 @@ func _build() -> Button:
 	scroll = sc
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.follow_focus = true
 	v.add_child(sc)
 	body = VBoxContainer.new()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -238,7 +204,10 @@ func render() -> void:
 		c.queue_free()
 	for i in TABS.size():
 		var t: Array = TABS[i]
-		var b := _key_button(t[1], str(i + 1), set_tab.bind(t[0]), tab == t[0])
+		var b := _btn(t[1], set_tab.bind(t[0]), tab == t[0])
+		b.custom_minimum_size.x = px(64)
+		Kit.wire_sound(b, "tab")
+		Kit.set_text_role(b, "Career", "heading", k, "action")
 		b.name = str(t[0])
 		tab_row.add_child(b)
 	for c in body.get_children():
@@ -261,9 +230,12 @@ func _P() -> Dictionary:
 func _tile(label: String, value: String, col := BONE) -> Control:
 	var v := VBoxContainer.new()
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.custom_minimum_size.x = px(124)
 	v.add_theme_constant_override("separation", px(4))
-	v.add_child(lbl(value, 40, BONE, figures, false))
-	v.add_child(lbl(label.to_upper(), 17, BONE3))
+	var number := Kit.role_label(value, "Career", "value", k, col, figures)
+	number.autowrap_mode = TextServer.AUTOWRAP_OFF
+	v.add_child(number)
+	v.add_child(Kit.role_label(label.to_upper(), "Career", "label", k, BONE3))
 	return v
 
 
@@ -273,14 +245,14 @@ func _n(x) -> String:
 
 func _lifetime() -> Control:
 	var T: Dictionary = _P().get("totals", {})
-	var f := HBoxContainer.new()
+	var f: Container = HFlowContainer.new() if _layout_size.x / k < 1220 else HBoxContainer.new()
 	f.name = "Lifetime"
-	f.add_theme_constant_override("separation", px(24))
+	f.add_theme_constant_override("h_separation" if f is HFlowContainer else "separation", px(24))
 	f.add_child(_tile("Runs", _n(T.get("runs"))))
 	f.add_child(_tile("Victories", _n(T.get("wins")), GILT))
 	f.add_child(_tile("Battles", _n(T.get("battles"))))
-	f.add_child(_tile("Enemy ships\ndestroyed", _n(T.get("kills"))))
-	f.add_child(_tile("Flagships\ndestroyed", _n(T.get("flag_kills")), GILT))
+	f.add_child(_tile("Enemy kills", _n(T.get("kills"))))
+	f.add_child(_tile("Flagship kills", _n(T.get("flag_kills")), GILT))
 	f.add_child(_tile("Prizes taken", _n(T.get("captures"))))
 	f.add_child(_tile("Ships lost", _n(T.get("lost")), BLOOD))
 	return f
@@ -300,7 +272,8 @@ func _served(a: Dictionary) -> bool:
 
 func _grid(columns: int, gap := 40.0) -> GridContainer:
 	var g := GridContainer.new()
-	g.columns = columns
+	var available := _layout_size.x / k - 144.0
+	g.columns = mini(columns, maxi(1, int(available / 315.0)))
 	g.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	g.add_theme_constant_override("h_separation", px(gap))
 	g.add_theme_constant_override("v_separation", px(24))
@@ -414,12 +387,6 @@ func _admiral_card(id: String, a: Dictionary) -> Control:
 	v.add_child(lbl(str(parts[0]).to_upper(), 34, BONE, goth))
 	var fac: String = story.admiral_fac(id)
 	v.add_child(lbl((str(parts[1]) + " · " if parts[1] != "" else "") + str(story.FAC.get(fac, {}).get("n", fac)), 17, BONE2))
-	var tl: Dictionary = a.get("titles", {})
-	for t in tl:
-		v.add_child(lbl("%s  (%d)" % [story.career.title_name(str(t), fac).to_upper(), int(tl[t])], 28, BONE, goth))
-	var arc: String = story.career.arc_title(fac, id)
-	if not arc.is_empty():
-		v.add_child(lbl(arc, 17, BONE2))
 	var best := int(a.get("best", 0))
 	var stats := _grid(3, 16)
 	stats.name = "Figures"
@@ -432,8 +399,15 @@ func _admiral_card(id: String, a: Dictionary) -> Control:
 		group.add_child(lbl(stat[0], 17, BONE3))
 		stats.add_child(group)
 	v.add_child(stats)
-	if not fl.is_empty() and (id == "vex" or fl.size() > 1):
-		v.add_child(lbl("Flagships: " + ", ".join(PackedStringArray(fl)), 17, BONE2))
+	var detail := Kit.disclosure(v, "Full record", "Career", k)
+	var tl: Dictionary = a.get("titles", {})
+	for t in tl:
+		detail.add_child(Kit.role_label("%s (%d)" % [story.career.title_name(str(t), fac), int(tl[t])], "Career", "alias", k))
+	var arc: String = story.career.arc_title(fac, id)
+	if not arc.is_empty(): Kit.append_text(detail, arc, "Career", "rule", k)
+	detail.add_child(Kit.role_label("Flagships", "Career", "heading", k, BONE, semi, "label"))
+	if fl.is_empty(): detail.add_child(Kit.role_label("Name not recorded", "Career", "empty", k, BONE2))
+	for ship in fl: detail.add_child(Kit.role_label(str(ship), "Career", "name", k, BONE2))
 	return v
 
 
@@ -444,8 +418,7 @@ func _medals() -> void:
 		if have.has(str(m["id"])):
 			n += 1
 	body.add_child(lbl("%d of %d medals earned." % [n, story.career.all_medals().size()], 17, BONE2))
-	var g := GridContainer.new()
-	g.columns = 3
+	var g := _grid(3, 10)
 	g.add_theme_constant_override("h_separation", px(10))
 	g.add_theme_constant_override("v_separation", px(10))
 	for m in story.career.all_medals():
@@ -473,7 +446,10 @@ func _medals() -> void:
 
 func _titles() -> void:
 	var TD: Dictionary = story.career.titles_data
-	body.add_child(lbl("At the end of a run your admiral earns one title from how the fleet fought (a run needs %d battles or more). The strongest style wins. Each faction says it in its own words." % int(TD.get("min_battles", 3)), 17, BONE2))
+	body.add_child(Kit.role_label("The strongest fighting style earns a title after %d or more battles." % int(TD.get("min_battles", 3)), "Career", "lead", k, BONE2))
+	var history: Array = _P().get("history", [])
+	var faction := str(history.back().get("fac", "voidsworn")) if not history.is_empty() else "voidsworn"
+	if story.C != null and story.C.RUN is Dictionary: faction = str(story.C.RUN.get("fac", faction))
 	var earned := {}
 	for id in _P().get("admirals", {}):
 		var tl: Dictionary = _P()["admirals"][id].get("titles", {})
@@ -488,11 +464,14 @@ func _titles() -> void:
 		var p := _panel(IRON if cnt > 0 else INK, GILT2 if cnt > 0 else IRON3, 10)
 		var v := VBoxContainer.new()
 		v.add_theme_constant_override("separation", px(2))
-		var names: Array = []
+		var aliases: Dictionary = t.get("n", {})
+		v.add_child(Kit.role_label(str(aliases.get(faction, aliases.get("voidsworn", ""))), "Career", "alias", k, GILT if cnt > 0 else BONE2, semi))
+		Kit.append_text(v, str(t.get("rule", "")), "Career", "rule", k)
+		if cnt > 0: v.add_child(Kit.role_label("Earned %d time%s" % [cnt, "" if cnt == 1 else "s"], "Career", "count", k, BONE2))
+		var names := Kit.disclosure(v, "Faction titles", "Career", k)
 		for fac in story.FACS:
-			names.append(str(t.get("n", {}).get(fac, "")))
-		v.add_child(lbl(" / ".join(PackedStringArray(names)), 18, GILT if cnt > 0 else BONE2, semi))
-		v.add_child(lbl(str(t.get("rule", "")) + ("  Earned %d time%s." % [cnt, "" if cnt == 1 else "s"] if cnt > 0 else ""), 17, BONE2 if cnt > 0 else BONE3))
+			names.add_child(Kit.role_label(str(story.FAC.get(fac, {}).get("n", fac)), "Career", "faction", k, BONE))
+			names.add_child(Kit.role_label(str(aliases.get(fac, "")), "Career", "alias", k, BONE2))
 		p.add_child(v)
 		body.add_child(p)
 
@@ -528,8 +507,7 @@ func _history() -> void:
 func _chronicle() -> void:
 	var ch: Array = _P().get("chronicle", [])
 	body.add_child(lbl("Each faction has its own story, told across the three sectors of a run and settled against your Nemesis. Finished stories are recorded here with the choices you made.", 17, BONE2))
-	var g := GridContainer.new()
-	g.columns = 3
+	var g := _grid(3, 10)
 	g.add_theme_constant_override("h_separation", px(10))
 	g.add_theme_constant_override("v_separation", px(10))
 	for fac in story.FACS:

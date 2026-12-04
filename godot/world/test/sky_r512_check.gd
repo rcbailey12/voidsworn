@@ -8,6 +8,7 @@ const HS := preload("res://world/sky/hollow_sun_shader.gd")
 const WS := preload("res://world/world_shaders.gd")
 const SHOTS := preload("res://world/stop_sky_shots.gd")
 const WORLD := preload("res://world/world.gd")
+const LOOK := preload("res://render/look.gd")
 const BAKE := preload("res://world/world_bake.gd")
 const MAP_SH := preload("res://ui/campaign/map3d_shaders.gd")
 const MAP_SYS := preload("res://ui/campaign/map3d_system.gd")
@@ -271,7 +272,7 @@ func _check_banding_1502() -> void:
 
 	# 1c. Real SKY sun halo composited over per-ray BAKE_BODY nebula_storm sky:
 	# base (RGBA8 panorama + float32 acos(dot)) vs candidate (RGBAH panorama + safe_ang()), strict 1% parity.
-	var sun := WORLD.SUN.normalized()
+	var sun := LOOK.sun_direction(LOOK.sky_sun_direction())
 	var stang := sun.cross(Vector3.UP).normalized()
 	var st_sun: Dictionary = SKY.setting({"rock": "ice", "planet": 2}, "voidsworn", "storm", false, 1502)
 	var bs_sun: Dictionary = SKY.bake_view(st_sun)

@@ -42,13 +42,13 @@ Weapon slots, shot counts and `hangar: 2` are from [tables.json](../../../../god
 | RAD | Slatted radiator fin stack | 1 | 78 | 0.00 | 1.04 at root | Upright | - | kit | One linked core and dark ribs, `glow='slats'`. Top at 1.91, roughly 70% of the unscaled family tower height above its root. Ember reads between ribs at 34 degrees and from above. |
 | COWL | Armoured cowl cheeks | 2 | 72 to 85 | ±0.54 at cheek seats | 1.06 to 1.78 | Along spine | - | hand-built | Pair on one keyed radiator cradle. Chamfer top edges away from the visible core. Leave an open slot, not two banks or a flush cap. Land braces between cheek lugs and the cradle. |
 | ENG | Deep armoured drive bells | 3 | 100 at exit | 0.00, ±1.16 | -0.13 | Aft | - | kit | Centre exit diameter 1.20, outer 1.02. Outer collars seat on the aft block. Keep rings, dark lips and deep ember throats. |
-| CMD | Flight control slit clusters | 2 | 22 | ±0.38 | 0.73 | Outboard | - | kit | Low command block tied into the spine. Lit panes sit behind dark reveals and worked-iron mullions, never on the cowl. |
+| CMD | Flight control slit clusters | 2 | 22 | ±0.383 | 0.993 | Outboard | - | kit | One larger ember pane per side of the low command block, behind a dark reveal and worked-iron frame. |
 | RCS | Braking thrusters | 2 | 18 | ±1.84 | -0.32 | Forward | - | kit | Recessed into lower forward shoulders. Seat on keyed collars, outside the bay launch lanes. |
 | BOARD | Armoured boarding hatches | 2 | 76 | ±2.68 | -0.05 | Outboard | - | kit | Recessed in the aft flank past the rear sill. Keep the opening separate from the flight bays. |
 | HAT | Service hatches | 6 | 23, 42, 88 | ±1.03, ±0.68, ±0.70 | On deck | Up | - | kit | Three per side on plate lands, clear of turret rings. Stud rims and stencil ticks match Vigil. |
-| VENT | Heat louvre banks | 4 | 74, 84 | ±1.41 | On deck facet | Outward and up | - | kit | Paired ventilation for bay recovery and drive cooling, with dark recess and windowsill-scale iron framing. |
-| LAMP | Hooded running lights | 14 | 13, 22, 30, 34, 66, 78, 89 | Mirrored deck edge | On facet | Outboard | - | kit | Seven frost-white points per side on solid hull edge, including the bay posts. Never across an open mouth. |
-| GUIDE | Ember bay guide points | 10 | 38, 44, 50, 56, 62 | ±2.70 on sill | -0.46 | Into the bay | - | kit | Five single-pane Sunward slits per frame set flush in recesses. Leave the floor, roof and back wall dark for depth. |
+| VENT | Unlit heat louvre banks | 4 | 74, 84 | ±1.41 | On deck facet | Outward and up | - | kit | Paired ventilation for bay recovery and drive cooling, with dark recess and windowsill-scale iron framing. |
+| LAMP | Hooded deck fittings, four with frost lenses | 14, 4 lit | Lit at 34 and 66 | Mirrored deck edge | On facet | Outboard | - | kit | Larger frost lenses mark the ends of the bay. The other fittings are unlit inspection detail. |
+| GUIDE | Recessed bay guide fittings, four lit endpoints | 10, 4 lit | Lit at 38 and 62 | ±2.70 on sill | -0.46 | Into the bay | - | kit | Only the two larger lane endpoints on each side glow ember. The other guides and the bay interior stay dark. |
 
 ## Major masses
 
@@ -57,7 +57,7 @@ Weapon slots, shot counts and `hangar: 2` are from [tables.json](../../../../god
 | Shield nose and pressure hull | 0 to 94 | hand-built | Short faceted shield wedge opens into broad shoulders. Closed pressure spine runs between the two bays, with a flat worked belly under the landing decks. |
 | Port and starboard bay structures | 35 to 65 | hand-built | Each portal has stepped plating, stud rows, replaceable sill and header courses, side frames and seat flanges. Load paths run into the same transverse support frames as the deck. |
 | Aft cowl foundation and drive block | 71 to 94 | hand-built | Low removable saddle for the radiator on the aft spine. Key the pair of cheeks into it. Leave three unobstructed aft bell seats. |
-| Plate courses and fasteners | 4 to 94 | kit | `forged_plates`, `plate_slab` and `panels`. Use Vigil's world-unit pitch, about 0.3 by 0.6 cells on general plates and 0.2 by 0.4 at the cowl, bay frames and step faces. Offset the courses, expose dark joins, break up broad fields with a second armour height, and continue onto the underside. |
+| Riveted strakes and tapered rib buttresses | 4 to 94 | kit | R540 `forged_plates` uses long riveted strakes and tapered rib buttresses. Follow the bay frames, cowl and underside around their folds, with no raised square-panel grid. |
 
 ## INSIDE
 
@@ -76,7 +76,7 @@ Six `hp_breach` at paired stations 21, 56 and 83%, on the bare flank belt. Put t
 
 ## Paint
 
-Keep all paint choices in stage 5. Use dark `siron` main plates, `siron2` recessed fields, worked `sworn` bands, collars and cowl fasteners, and dark liner in the bays. Ember belongs in the cowl gap, deep throats, command panes and sparse guide points. Frost stencil the hull code and mark hatches under the V2 6% frost cap. Bake geometry curvature, AO and wear masks, then apply the stack trim sheet and decals, never the concept image. No rust or blue light. Recheck the shared value layout against the R509 pilot before baking. Review against Vigil at cameras 170 and 26 and close up without a hull-specific lift.
+Keep all paint choices in stage 5. Use dark `siron` main plates, `siron2` recessed fields, worked `sworn` bands, collars and cowl fasteners, and dark liner in the bays. Ember belongs in the cowl gap, deep throats, command windows and sparse guide points. Frost stencil the hull code and mark hatches under the V2 6% frost cap. Bake geometry curvature, AO and wear masks, then apply the stack trim sheet and decals, never the concept image. No rust or blue light. Relief and battle lighting carry the contrast (R540, R545). Review against Vigil at cameras 170 and 26 and close up without a hull-specific lift.
 
 ## Fit and review
 
@@ -86,6 +86,14 @@ Seat each bay brace and strut between actual frame metal and its matching pressu
 
 - Add the rules' dorsal Sear turrets and separate Spark flak. No Bastion casemates and no bow lance.
 - Give the G cowl its own structural seats and keep a single visible central heat gap. Keep D's shoulders and paired open mouths.
-- Step and fasten the bay faces, line both mouths with seated frames and guide points, detail the hull with Vigil-scale plate courses, and add frost running points on the solid edges. Leave room to see dark bay depth.
+- Fit strakes and ribs to the bay faces, line both mouths with seated frames and light only their endpoints. Leave room to see dark bay depth.
 
-Written sheet only. The blockout, measured views, geometry fit, manifest, bake and install are not part of this run.
+## Blender build adjustments
+
+The [Blender design](../../../../tools/blender/build_sheets/ships/voidsworn_V18.py) keeps the D hull and G cowl. The flight floors, back walls and headers are faces of the pressure hull, with separate armoured lips and jambs. The larger guide endpoints sit just above the sloped sill. The command windows are one larger opening per side, and deck louvres are unlit. The radiator keeps its height but has wider, thin chamfered iron fins with visible gaps, a caged orange crown and a bolted root frame. The cheek braces are structural ties into the cradle.
+
+The forward turret rings rose by 0.037 units after the fit check found a barrel sweeping into the plating. The outer bell axes moved to offsets ±1.26 to separate the rolled lips and clear the exhausts. The braking nozzles point forward and out from the lower bevel. Both boarding hatches sit on keyed flanges. The bay launch origins sit just above the outer sills instead of in the middle of the opening. The breach pairs are staggered around each written station to keep their side profiles apart. The midship pair is below the bay sill.
+
+The [build manifest](manifest.json) records the fitting routes and break pieces. The [run 9 export manifest](export_manifest.json) lists the checked GLB and texture hashes. The [destruction record](V18_51_destruct_v2.json) lists five segments, four joints, eight joint faces and seven rooms. Stage 7 checked each of the three glow points against its actual bell opening. Installation in Ryan's game is not part of this job.
+
+Run 9 measured 78,584 intact triangles in the Stage 7 GLB including the labelled skin, fittings and rooms. The studio LODs 0 through 3 had 73,780 / 57,576 / 27,371 / 9,342 triangles before the export adds the damage labels. The headless breakup check counted 20 intact surfaces and 36 broken surfaces across three pieces, with zero split machines or protruding rooms. Those are surface draw submissions before culling and shadow passes. The detail check measured 1.94 degrees of normal relief against the 1.44-degree floor.

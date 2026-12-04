@@ -9,6 +9,10 @@ on:
     paths:
       - 'contrib/opus/LOOP.md'
       - 'contrib/opus/FINDINGS.md'
+      - 'contrib/opus/loop/**'
+      - 'contrib/opus/findings/**'
+      - 'contrib/opus/tools/seat_facts_tests.js'
+      - 'contrib/opus/tools/retired_names_lint.js'
 permissions:
   contents: read
 jobs:
@@ -26,3 +30,5 @@ jobs:
         run: |
           node contrib/opus/tools/memory_lint_tests.js
           node contrib/opus/tools/doc_check_tests.js
+          node contrib/opus/tools/seat_facts_tests.js
+          node contrib/opus/tools/retired_names_lint.js

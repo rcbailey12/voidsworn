@@ -26,7 +26,6 @@ const FLOOK := preload("res://fx/faction_look.gd")
 const BL := preload("res://world/board_look.gd")
 const LIV := preload("res://world/world_living.gd")
 const LOOK := preload("res://render/look.gd")
-const SUN := Vector3(0.45, 0.70, 0.55)   # toward the sun: the battle's key light shines along -SUN (look.gd KEY_DIR)
 const BACKDROP_ROCK_ANGLE := 0.05
 # R78 Q18 (the run 5 finale): the board brightens sector by sector as the new sun catches. Six sectors, one per stage of
 # the fight's opening rounds; the last stage is full dawn.
@@ -102,6 +101,7 @@ var _sky_seed := 0
 var _sky_refl_logged := false
 var _sky_vp: Viewport = null
 var _sky_env: Environment = null
+var _sky_key: DirectionalLight3D = null
 
 
 # A sector's map and battles use the same inputs, including rival encounters and
@@ -137,7 +137,7 @@ func prepare_sector(env: Environment, run: Dictionary, q: String) -> void:
 	_baker = BAKER.service(get_tree())
 	_make_sky(env)
 	# Prime the surface even if this map rolled no planet stops.
-	surface_material(SUN.normalized())
+	surface_material(LOOK.sky_sun_direction())
 
 
 func surface_material(sun: Vector3) -> ShaderMaterial:
@@ -218,6 +218,7 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	var hw: Callable = opts["hex_world"]
 	var bseed := int(opts.get("seed", hash(str(view.get("round", 0)) + fac)))
 	_sky_seed = bseed
+	_sky_key = opts.get("key_light") as DirectionalLight3D
 	_sky_preview_cfg = opts.get("sky_preview", {}).duplicate(true) if opts.get("sky_preview") is Dictionary else {}
 	_sky_landmarks = {}
 	_sky_refl_logged = false
@@ -564,8 +565,9 @@ func _make_sky(env: Environment, bake := true) -> void:
 	# Issue 232 E18/BD8 sheet: the live star occlusion floor, overridable for the density sweep (default 0.15).
 	var sf := OS.get_environment("VS_STAR_FLOOR")
 	m.set_shader_parameter("star_floor", float(sf) if sf != "" else 0.15)
-	m.set_shader_parameter("sun_dir", SUN.normalized())
+	m.set_shader_parameter("sun_dir", LOOK.sky_sun_direction())
 	if LOOK.fleet_lighting_enabled():
+		m.set_shader_parameter("reflection_sun_dir", LOOK.sun_direction())
 		m.set_shader_parameter("fleet_reflections", true)
 		m.set_shader_parameter("fleet_reflections_v2", LOOK.ship_look_v2_enabled())   # issue 1777: the extra lobes
 		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
@@ -770,6 +772,11 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 	var show_sun := stage >= 1 and (not deadstar or bool(cfg.get("force_on_deadstar", false)))
 	var seed_val := int(cfg.get("seed", _sky_seed))
 	var lm: Dictionary = SKY.place_landmarks(seed_val, setting, _yaw, _planet_dir, _planet_ang, cfg)
+	var sun_world: Vector3 = lm["hs_world"] if show_sun else Vector3.ZERO
+	if is_instance_valid(_sky_key):
+		LOOK.aim_key(_sky_key, sun_world)
+	if LOOK.fleet_lighting_enabled():
+		_sky_mat.set_shader_parameter("reflection_sun_dir", LOOK.sun_direction(sun_world))
 
 	if show_sun:
 		var sp := HS_SKY.stage_spec(stage)
@@ -949,10 +956,11 @@ const MOON_LOOKS := [
 func _body_sun(pos: Vector3) -> Vector3:
 	var to_view := (_center - pos).normalized()
 	var right := (-to_view).cross(Vector3.UP)
+	var sun := LOOK.sky_sun_direction()
 	if right.length() < 1e-3:
-		return SUN.normalized()
+		return sun
 	right = right.normalized()
-	var s := 1.0 if SUN.dot(right) >= 0.0 else -1.0
+	var s := 1.0 if sun.dot(right) >= 0.0 else -1.0
 	return (to_view * 0.34 + right * s * 0.88 + Vector3.UP * 0.33).normalized()
 
 
@@ -1535,7 +1543,8 @@ func comets(r: RandomNumberGenerator, ext: Vector3) -> void:
 	if quality == "low":
 		return
 	var mat := _mat("crystal")
-	var away := Vector3(-SUN.x, -SUN.y * 0.35, -SUN.z).normalized()
+	var sun := LOOK.sky_sun_direction()
+	var away := Vector3(-sun.x, -sun.y * 0.35, -sun.z).normalized()
 	var want := r.randi_range(2, 3)
 	var mm := _quad_mm(want)
 	var i := 0

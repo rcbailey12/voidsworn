@@ -13,7 +13,11 @@ const { spawn } = require('child_process');
 const { killTestChild, killTestPid, onTestChildError, testPidExists } = require('./test_teardown');
 const pc = path.resolve(__dirname, '../../../tools/pc');
 const helper = path.join(pc, 'gpu_slots.js');
-const { Slots, modeFor, weightFor, claimLabel, codeOnlyLane, laneForBuild, admit, transaction, MAX_WAIT_SECONDS } = require(helper);
+const { Slots: RealSlots, modeFor, weightFor, claimLabel, codeOnlyLane, laneForBuild, admit, transaction, MAX_WAIT_SECONDS } = require(helper);
+const { fixtureEnv, readings } = require('./gpu_test_fixture');
+class Slots extends RealSlots {
+  constructor(root, identify) { super(root, identify, { measure: () => readings(root) }); }
+}
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gpu847 '));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const children = [];
@@ -22,7 +26,7 @@ let passed = 0;
 function pass(s) { passed++; console.log('PASS ' + s); }
 function client(args, env = {}) {
   const p = spawn(process.execPath, [helper, ...args], { cwd: root, windowsHide: true,
-    env: { ...process.env, PC_GPU_LANE: '', PC_GPU_WAIT_SECONDS: '300', ...env } });
+    env: { ...process.env, ...fixtureEnv(args[1]), PC_GPU_LANE: '', PC_GPU_WAIT_SECONDS: '300', ...env } });
   children.push(p);
   p.output = ''; p.errors = ''; p.done = false;
   p.stdout.on('data', b => { p.output += b; });
@@ -50,7 +54,7 @@ const fails = async (promise, pattern) => {
 };
 const identity = pid => ({ pid, startTime: 'fake time ' + pid, exe: 'fake.exe' });
 const holder = (pid, mode = 'shared') => ({ ...identity(pid), mode, token: String(pid), issue: '847', started: 'fake start' });
-const capacity = (root, count) => put(path.join(root, 'gpu_slots.json'), JSON.stringify({ sharedSlots: count }));
+const capacity = (root, count) => put(path.join(root, 'gpu_test_resources.json'), JSON.stringify({ vram: count * 4 }));
 const used = slots => slots.names().filter(name => name !== 'gpu_solo' && slots.read(name));
 async function main() {
   const fakeRoot = path.join(root, 'fake');
@@ -67,7 +71,7 @@ async function main() {
   assert.equal(await slots.step(holder(3)), null);
   assert.equal(slots.read('gpu_slot_1').issue, '847');
   assert.equal(slots.read('gpu_slot_2').started, 'fake start');
-  pass('fake processes: exactly two slots, holder issue/start, missing and withdrawn go block');
+  pass('fake processes: VRAM limits the fixture to two claims; missing and withdrawn go block');
   assert.equal(await slots.step(holder(3, 'solo')), null);
   assert.equal(await slots.soloBusy(), true, 'a live pending solo reservation holds a new code lane');
   await slots.release('1');
@@ -100,8 +104,8 @@ async function main() {
   assert.equal(used(slots).length, 1, 'a waiting heavy job must not hold a partial claim');
   capacity(fakeRoot, 3);
   assert(await new Slots(fakeRoot, identify).step(heavy), 'other tools copies must read the same raised capacity');
-  assert.equal(used(slots).length, 3);
-  await slots.release('2'); assert.equal(used(slots).length, 1, 'release must clear the whole weight');
+  assert.equal(used(slots).length, 2);
+  await slots.release('2'); assert.equal(used(slots).length, 1, 'release must clear the heavy claim');
   assert(await slots.step(holder(2))); assert(await slots.step(holder(3)));
   live.add(4);
   assert.equal(await slots.step(holder(4)), null);
@@ -109,7 +113,7 @@ async function main() {
   assert(await slots.step(holder(4)), 'four light jobs must fit after raising the setting');
   capacity(fakeRoot, 2);
   await slots.release('1'); await slots.release('2');
-  assert.equal(await slots.step(holder(1)), null, 'lowering capacity must count claims in higher slot files');
+  assert.equal(await slots.step(holder(1)), null, 'less VRAM must count pending claims in higher slot files');
   assert.equal(await slots.step(holder(1, 'solo')), null);
   await slots.release('3');
   assert.equal(await slots.step(holder(1, 'solo')), null, 'solo must drain slot 4 even after lowering capacity');
@@ -121,25 +125,16 @@ async function main() {
   assert(await slots.step(holder(1))); assert.equal(used(slots).length, 1, 'dead weighted claims must be reclaimed in full');
   await slots.release('1'); live.add(2);
   capacity(fakeRoot, 1);
-  await assert.rejects(slots.step(heavy), /exceeds.*capacity/, 'a job larger than total capacity must fail immediately');
+  assert.equal(await slots.step(heavy), null, 'a job needing more VRAM must wait');
   assert.equal(slots.read('gpu_solo'), null, 'heavy shared waiters must not reserve solo');
   capacity(fakeRoot, 3);
   assert(await slots.step(heavy)); await slots.release('2');
-  pass('weighted load: no partial admission, live raised capacity, lowered capacity, solo across all slots, dead weighted claims');
-
-  for (const count of [0, -1, 1.5, '2 jobs', null, true, Number.MAX_SAFE_INTEGER + 1]) {
-    capacity(fakeRoot, count);
-    await assert.rejects(slots.step(holder(1)), /positive integer/);
-  }
-  for (const content of ['', 'null', '{"sharedSlots":', '{}']) {
-    put(path.join(fakeRoot, 'gpu_slots.json'), content);
-    await assert.rejects(slots.step(holder(1)));
-  }
+  pass('legacy weights are VRAM hints; one heavy claim is one job, and solo drains all jobs');
   capacity(fakeRoot, 4);
   for (const weight of [0, -1, 1.5, '2 jobs', true]) {
     await assert.rejects(slots.step({ ...holder(1), weight }), /positive integer/);
   }
-  pass('invalid capacity and weights fail closed');
+  pass('invalid legacy weights fail closed');
 
   const recoveryRoot = path.join(root, 'recovery');
   const recovering = new Slots(recoveryRoot, identify);
@@ -176,10 +171,12 @@ async function main() {
   }
   await recovering.release('1');
   assert(await recovering.step({ ...holder(1), weight: 2 }));
-  // Only one copy was updated when the writer died. The surviving child holds both units.
+  // An older helper may have written this claim to multiple files. One live copy protects all copies.
+  recovering.write('gpu_slot_2', recovering.read('gpu_slot_1'));
   recovering.write('gpu_slot_1', { ...recovering.read('gpu_slot_1'), child: identity(2) });
   live.delete(1);
-  assert.equal(await recovering.step(holder(3)), null, 'watchdog death must not free its GPU child');
+  assert.equal(await recovering.step(holder(3, 'solo')), null, 'watchdog death must not free its GPU child');
+  await recovering.release('3');
   await assert.rejects(recovering.release('1'), /live child/);
   await recovering.update('1', 'orphan', [identity(2), identity(3)]);
   assert.equal(recovering.read('gpu_slot_2').state, 'orphaned_child');
@@ -257,17 +254,13 @@ async function main() {
   put(path.join(raceRoot, 'gpu_go.txt'), 'GPU cleared');
   const closed = path.join(root, 'closed');
   capacity(closed, 1);
-  const tooHeavy = client(['acquire', closed, '1100', String(process.pid), 'shared', '2'], { PC_GPU_WAIT_SECONDS: '60' });
-  try { await until(() => tooHeavy.done, 20000); }
-  catch { throw new Error('impossible GPU weight waited for admission'); }
-  assert.match((await tooHeavy.result).error, /exceeds.*capacity/i);
   // The go gate closed: admission ends with "admission timed out" after exactly its own wait, on the fake clock.
   const closedSlots = new Slots(closed, pids => new Map(pids.map(pid => [pid, identity(pid)])));
   const gateClock = fakeClock();
   await fails(admit(closedSlots, { ...holder(process.pid), token: 'gate', weight: 1 }, { waitSeconds: 1, clock: gateClock }),
     /admission timed out after 1 seconds/);
   assert(gateClock.t >= 1000 && gateClock.t < 1300, 'timed out at ' + gateClock.t + ' fake ms, not after its 1 s wait');
-  pass('GPU admission fails promptly at impossible weight and times out with the go gate closed');
+  pass('GPU admission times out with the go gate closed');
   // The slot lock held for the whole wait: the lock's loop reports the admission timeout, never its own message, however
   // the two deadline readings fall (the Nov 19 CI failure said "GPU slot lock timed out" at the old line 159).
   const heldLock = net.createServer();
@@ -290,6 +283,7 @@ async function main() {
     await fails(transaction(() => 'never', edgeCheck, 1000, edgeClock), /admission timed out/);
   } finally { await new Promise(resolve => heldLock.close(resolve)); }
   pass('admission deadline also covers a busy slot lock');
+  await liveClaimWaits();
   const workers = [1, 2, 3, 4].map(() => {
     const p = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { windowsHide: true });
     children.push(p); return p;
@@ -317,15 +311,18 @@ async function main() {
   assert.equal(rs.read('gpu_solo'), null, 'cancellation must release the pending solo reservation');
   workers[3] = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { windowsHide: true });
   children.push(workers[3]);
-  // Two shared slots stay held, so a solo waiter reserves gpu_solo and drains; on the fake clock it times out and must
-  // release the reservation it made.
+  // A solo waiter reserves gpu_solo while draining. If the gate closes, the live jobs no longer explain its wait.
   let sawReservation = false;
-  const soloClock = fakeClock(() => { if (rs.read('gpu_solo')) sawReservation = true; });
+  const soloClock = fakeClock(() => {
+    if (rs.read('gpu_solo')) sawReservation = true;
+    put(path.join(raceRoot, 'gpu_go.txt'), 'GPU not cleared');
+  });
   const waiterIdentity = (await rs.identify([workers[3].pid])).get(workers[3].pid);
   await fails(admit(rs, { ...holder(workers[3].pid, 'solo'), ...waiterIdentity, token: 'timed-solo', weight: 1 },
-    { waitSeconds: 1, clock: soloClock }), /admission timed out/);
+    { waitSeconds: 2, clock: soloClock }), /admission timed out after 2 seconds/);
   assert(sawReservation, 'the solo waiter never reserved gpu_solo');
   assert.equal(rs.read('gpu_solo'), null, 'timeout must release the pending solo reservation');
+  put(path.join(raceRoot, 'gpu_go.txt'), 'GPU cleared');
   pass('pending solo releases on cancellation and on admission timeout');
   // Issue 1174: ship_job.bat waits up to 3600 s for the GPU; more than that is refused before any waiting.
   assert.equal(MAX_WAIT_SECONDS, 3600);
@@ -363,12 +360,12 @@ async function main() {
   assert.equal(lightLoad.code, 0, lightLoad.error);
   const heavyLoad = await claim(workers[1], 'shared', '2').result;
   assert.equal(heavyLoad.code, 0, heavyLoad.error);
-  assert.equal(used(rs).length, 3);
+  assert.equal(used(rs).length, 2);
   const waitingLight = claim(workers[3]);
   await sleep(400); assert(!waitingLight.done, 'weighted concurrent clients overbooked');
   capacity(raceRoot, 4);
   const raised = await waitingLight.result; assert.equal(raised.code, 0, raised.error);
-  assert.equal(used(rs).length, 4);
+  assert.equal(used(rs).length, 3);
   const weightedSolo = claim(workers[0], 'solo');
   await until(() => !!rs.read('gpu_solo'));
   await release(lightLoad.text); await release(heavyLoad.text);
@@ -403,7 +400,8 @@ async function main() {
     if (name === 'codex_issue') assert(codex.includes('codex-lane') && codex.includes('set "PC_GPU_LANE=%%K"'));
     else for (const lane of 'CDEFGHIJKL') assert(bat.includes('PC_GPU_LANE=' + lane));
     assert(fs.readFileSync(path.join(pc, name + '.ps1'), 'utf8').includes('tmo.bat'));
-    assert(fs.readFileSync(path.join(pc, name + '.ps1'), 'utf8').includes('PC_GPU_WEIGHT=2'));
+    const task = fs.readFileSync(path.join(pc, name + '.ps1'), 'utf8');
+    assert(task.includes('PC_GPU_RAM_GB') && task.includes('PC_GPU_VRAM_GB'));
   }
   const lb = fs.readFileSync(path.join(pc, 'jobs/look_bench.bat'), 'utf8');
   assert(!lb.includes('GEQ 60 goto gpufree'));
@@ -413,6 +411,80 @@ async function main() {
   if (process.platform === 'win32') await windowsWatchdog();
   else console.log('SKIP Windows watchdog integration (runs on Windows standing checks)');
   console.log(`PASS GPU slot checks (${passed} groups)`);
+}
+
+async function liveClaimWaits() {
+  const tx = (fn, check) => { check?.(); return fn(); };
+  const identify = pids => new Map(pids.filter(pid => pid !== 9).map(pid => [pid, identity(pid)]));
+  const solo = { ...holder(1, 'solo'), issue: 'timing run' };
+  function setup(name) {
+    const home = path.join(root, name);
+    put(path.join(home, 'gpu_go.txt'), 'GPU cleared');
+    return new Slots(home, identify);
+  }
+  for (const queued of [false, true]) {
+    const slots = setup(queued ? 'queued-solo-wait' : 'active-solo-wait');
+    if (queued) assert(await slots.step({ ...holder(3), issue: 'render' }, undefined, { tx }));
+    assert.equal(!!await slots.step(solo, undefined, { tx }), !queued);
+    assert.equal(slots.read('gpu_solo').token, solo.token);
+
+    const waits = [];
+    const clock = fakeClock(() => {
+      if (clock.t === 301000) assert(!slots.snapshot('2').size, 'shared claimed early');
+      if (queued && clock.t === 310000) slots.write('gpu_slot_1', solo);
+    });
+    slots.identify = pids => {
+      if (clock.t === 325000) {
+        // Release during the lookup. The changed snapshot needs one more poll, even past 300 s.
+        slots.write('gpu_slot_1', null);
+        slots.write('gpu_solo', null);
+      }
+      return identify(pids);
+    };
+    const result = await admit(slots, holder(2), { waitSeconds: 300, clock, tx, onWait: line => waits.push([clock.t, line]) });
+    assert.equal(result.token, '2');
+    assert.equal(clock.t, 326000);
+    assert.deepEqual(waits, [60, 120, 180, 240, 300].map(s =>
+      [s * 1000, `WAIT behind ${queued ? 'render (shared), ' : ''}timing run (solo)`]));
+  }
+  pass('shared waits past 300 s behind a live active or queued solo claim, logs its blockers, and admits on release');
+
+  const dead = setup('dead-solo-wait');
+  dead.write('gpu_slot_1', holder(9, 'solo'));
+  dead.write('gpu_solo', holder(9, 'solo'));
+  capacity(dead.root, 0); // The old claim is cleaned up. Without VRAM, there is still no reason to extend the wait.
+  const deadClock = fakeClock();
+  await fails(admit(dead, holder(2), { waitSeconds: 300, clock: deadClock, tx }), /admission timed out after 300 seconds/);
+  assert.equal(deadClock.t, 300000);
+  assert.equal(used(dead).length, 0);
+  assert.equal(dead.read('gpu_solo'), null);
+
+  const orphan = setup('dead-owner-live-child');
+  orphan.write('gpu_slot_1', { ...holder(9), child: identity(3) });
+  assert.equal(await orphan.step(solo, undefined, { tx }), null);
+  const orphanClock = fakeClock();
+  await fails(admit(orphan, holder(2), { waitSeconds: 300, clock: orphanClock, tx }), /admission timed out after 300 seconds/);
+  assert.equal(orphanClock.t, 300000);
+  assert.equal(orphan.read('gpu_slot_1').child.pid, 3, 'the surviving child must keep its claim');
+  pass('a stale solo claim is cleaned up, and a dead owner does not extend the 300 s wait even if its child is still live');
+
+  const capped = setup('live-solo-cap');
+  assert(await capped.step(solo, undefined, { tx }));
+  const capClock = fakeClock();
+  await fails(admit(capped, holder(2), { waitSeconds: 300, clock: capClock, tx }), /admission timed out after 3600 seconds/);
+  assert.equal(capClock.t, 3600000);
+  assert.equal(capped.read('gpu_solo').token, solo.token);
+  pass('a live blocker cannot extend admission past 3600 s');
+
+  // Artoo on PR 2892: a solo waiter behind a live shared job keeps the normal limit with the gate open.
+  const soloWait = setup('solo-behind-shared');
+  assert(await soloWait.step({ ...holder(3), issue: 'render' }, undefined, { tx }));
+  const soloWaitClock = fakeClock();
+  await fails(admit(soloWait, { ...holder(4, 'solo'), issue: 'timing run' }, { waitSeconds: 300, clock: soloWaitClock, tx }),
+    /admission timed out after 300 seconds/);
+  assert.equal(soloWaitClock.t, 300000);
+  assert.equal(soloWait.read('gpu_solo'), null, 'timeout must release the pending solo reservation');
+  pass('a solo waiter behind a live shared job still times out at 300 s');
 }
 
 async function lookupContention() {
@@ -481,7 +553,7 @@ fs.renameSync(marker + '.tmp', marker);
 setTimeout(()=>process.exit(Number(process.argv[3])), Number(process.argv[4]));`);
   function start(exe, args, extra = {}, seconds = 1) {
     const p = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(pc, 'run_timeout.ps1')], {
-      cwd: root, windowsHide: true, env: { ...process.env, PC_RUNNER_TEST: '1', PC_TEST_GPU_ROOT: home,
+      cwd: root, windowsHide: true, env: { ...process.env, ...fixtureEnv(home), PC_RUNNER_TEST: '1',
         PC_GPU_LANE: '', PC_GPU_MODE: 'shared', PC_GPU_WEIGHT: '', PC_GPU_ISSUE: '847', PC_GPU_WAIT_SECONDS: '300', PC_TEST_POLL_MS: '30',
         PC_TEST_TIMEOUT_LOG: path.join(home, 'timeouts.log'), TMO_REPO: '', TMO_OUT: '', TMO_LOG: '',
         JOB_DIR: '', TMO_ARGS: `${seconds} "${exe}" ${args}`, ...extra }
@@ -508,9 +580,9 @@ setTimeout(()=>process.exit(Number(process.argv[3])), Number(process.argv[4]));`
     const r = await run(process.execPath, `"${probe}" "${marker}" ${code} ${delay}`, { PC_GPU_WEIGHT: '2' });
     assert.equal(r.code, expect, r.output); assert(fs.existsSync(marker));
     const observed = JSON.parse(fs.readFileSync(marker, 'utf8'));
-    assert.equal(observed.claims.length, 2); assert(observed.claims.every(c => c.weight === 2));
+    assert.equal(observed.claims.length, 1); assert.equal(observed.claims[0].needs.vram, 8);
     assert(observed.claims.every(c => c.child?.pid === observed.pid && c.child.startTime && c.child.exe),
-      'the child must be registered in both slots before it runs');
+      'the child must be registered before it runs');
     assert(!observed.weightEnv && !observed.modeEnv, 'a forced load must not leak to nested commands');
     assert.equal(rs.read('gpu_slot_1'), null); assert.equal(rs.read('gpu_slot_2'), null);
   }
@@ -525,7 +597,7 @@ setTimeout(()=>process.exit(Number(process.argv[3])), Number(process.argv[4]));`
   const fakeBlender = fakeExecutable(process.execPath, 'blender.exe');
   const blended = await run(fakeBlender, `"${probe}" "${marker}" 0 0`, { PC_GPU_MODE: '' });
   assert.equal(blended.code, 0, blended.output);
-  assert.equal(JSON.parse(fs.readFileSync(marker, 'utf8')).claims.length, 2, 'Blender must default to weight 2');
+  assert.equal(JSON.parse(fs.readFileSync(marker, 'utf8')).claims[0].needs.vram, 8, 'Blender defaults to 8 GiB');
   put(path.join(home, 'gpu_go.txt'), 'GPU not cleared');
   const cpuOnly = await run(fakeBlender, `"${probe}" "${marker}" 0 0`, { PC_GPU_MODE: 'none', PC_GPU_WEIGHT: '2', PC_GPU_WAIT_SECONDS: '1' });
   assert.equal(cpuOnly.code, 0, cpuOnly.output);
@@ -536,7 +608,7 @@ setTimeout(()=>process.exit(Number(process.argv[3])), Number(process.argv[4]));`
   capacity(home, 3);
   const custom = await run(process.execPath, `"${probe}" "${marker}" 0 0`, { PC_GPU_WEIGHT: '3' });
   assert.equal(custom.code, 0, custom.output);
-  assert.equal(JSON.parse(fs.readFileSync(marker, 'utf8')).claims.length, 3);
+  assert.equal(JSON.parse(fs.readFileSync(marker, 'utf8')).claims[0].needs.vram, 12);
   assert.equal(used(rs).length, 0);
   pass('Windows watchdog uses weights and live capacity, clears nested overrides, releases on exit/timeout/start failure, refuses lane C and invalid weights');
 

@@ -75,6 +75,7 @@ func _run() -> void:
 		ship.set_meta("voidsworn_destruct", {"version": 1, "interior_materials": ["fixture_inside_0"],
 			"seams": [{"p": [-7, 0, 0], "n": [1, 0, 0]}, {"p": [5, 0, 0], "n": [1, 0, 0]},
 				{"p": [0, 0, 0], "n": [0, 1, 0], "span": [-7, 5]}]})
+	HULL.separate_imported_rooms(ship)
 	# Issues 1309 and 1355: rooted the way the game roots it (tools/ci/world_root.gd): an unscaled node at world size, the
 	# ship scaled under it (scaling the root left a written GLB, about one unit long, analysed at file size)
 	# A written GLB is held at the length the game draws it (its code and class); only the built fixture keeps a fixed scale.
@@ -97,37 +98,32 @@ func _run() -> void:
 		if not dc is Dictionary or int(dc.get("version", 0)) != 1: continue
 		own_seams += (dc.get("seams", []) as Array).size()
 	check(own_seams > 0 and s.hull.seams.size() == own_seams, "every authored seam survived (%d of %d)" % [s.hull.seams.size(), own_seams])
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 190
-	var plan: Dictionary = DEATH.fracture_plan(fx, s, rng)
-	# one main piece more than the transverse seams, plus one per longitudinal seam (fx_death.gd fracture_plan): seams + 1
-	check(plan.n_main == own_seams + 1, "piece count follows authored structure, not the legacy cruiser count (%d)" % plan.n_main)
-	check(plan.n_frag > 0 and not plan.bite.is_empty(), "authored seams retain missing bite and fragments")
-	# issue 632 (issue 618's PC run): a hull with no authored seam has no first seam or first break to move. That is a
-	# failure (counted above as "every authored seam survived"), never an index into an empty Array that stops this
-	# function before quit() and leaves the job waiting forever. The rest of the check still runs.
-	var breaks: Array = plan.get("breaks", [])
-	check(not breaks.is_empty() and not s.hull.seams.is_empty(), "the fracture plan has a seam break to move (%d breaks, %d seams)" % [breaks.size(), s.hull.seams.size()])
-	if not breaks.is_empty() and not s.hull.seams.is_empty():
-		_move_first_seam(fx, s, plan, rng)
-	var moving_mesh: MeshInstance3D = s.meshes[0]
-	var analysis_pose: Transform3D = holder.global_transform.affine_inverse() * moving_mesh.global_transform
-	moving_mesh.position.y += 0.4
-	DEATH.precompute(fx, s)
-	if s.has_meta("cut_task"):
-		while not WorkerThreadPool.is_task_completed(s.get_meta("cut_task")): await process_frame
-		DEATH._prebuild(fx, s)
-	var job: Dictionary = s.get_meta("cut_job")
-	check(job.surfs[0].xf.is_equal_approx(analysis_pose), "authored seams stay aligned when ShipView bobs the mesh")
+	var labelled: bool = not s.hull.destruct_v2.is_empty()
+	var job: Dictionary
+	if labelled:
+		fx.death("authored", "big")
+		var until := Time.get_ticks_msec() + 15000
+		while not s.has_meta("death_split_route") and Time.get_ticks_msec() < until:
+			fx.step(1.0 / 60.0)
+			await process_frame
+		check(s.get_meta("death_split_route", "") == "labels", "the written ship opens its authored Stage 7 joints")
+		job = s.get_meta("cut_job", {})
+	else:
+		job = await _legacy_cut(fx, s, holder, own_seams)
+	if not job.has("surfs") or not job.get("out") is Array:
+		check(false, "the cut returned room surfaces and wreck pieces")
+		quit(1)
+		return
 	var interior_triangles := 0
 	var original_area := 0.0
 	var piece_area := 0.0
 	for sd in job.surfs:
-		if sd.interior: original_area += _area(sd.arrays[Mesh.ARRAY_VERTEX], sd.arrays[Mesh.ARRAY_INDEX], sd.xf)
+		if sd.interior and not sd.has("joint_face"):
+			original_area += _area(sd.arrays[Mesh.ARRAY_VERTEX], sd.arrays[Mesh.ARRAY_INDEX], sd.xf)
 	for pc in job.out:
 		check(pc.authored, "cut retains authored interior ownership")
 		for sd in pc.surfs:
-			if sd.interior:
+			if sd.interior and not sd.has("joint_face"):
 				interior_triangles += sd.arrays[Mesh.ARRAY_INDEX].size() / 3
 				piece_area += _area(sd.arrays[Mesh.ARRAY_VERTEX], sd.arrays[Mesh.ARRAY_INDEX], Transform3D.IDENTITY)
 				check(HULL.interior_material(sd.mat), "cut retains authored material")
@@ -158,6 +154,31 @@ func _run() -> void:
 	world.queue_free()
 	print("AUTHORED_INTERIORS failures=%d interior_triangles=%d" % [failures, interior_triangles])
 	quit(1 if failures else 0)
+
+
+# The v1 cut starts ahead of the kill. The v2 route above must instead read
+# the label job created at death and must not require a procedural bite.
+func _legacy_cut(fx, s, holder: Node3D, own_seams: int) -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 190
+	var plan: Dictionary = DEATH.fracture_plan(fx, s, rng)
+	check(plan.n_main == own_seams + 1, "piece count follows authored structure, not the legacy cruiser count (%d)" % plan.n_main)
+	check(plan.n_frag > 0 and not plan.bite.is_empty(), "authored seams retain missing bite and fragments")
+	var breaks: Array = plan.get("breaks", [])
+	check(not breaks.is_empty() and not s.hull.seams.is_empty(), "the fracture plan has a seam break to move (%d breaks, %d seams)" % [breaks.size(), s.hull.seams.size()])
+	if not breaks.is_empty() and not s.hull.seams.is_empty():
+		_move_first_seam(fx, s, plan, rng)
+	var moving_mesh: MeshInstance3D = s.meshes[0]
+	var analysis_pose: Transform3D = holder.global_transform.affine_inverse() * moving_mesh.global_transform
+	moving_mesh.position.y += 0.4
+	DEATH.precompute(fx, s)
+	if s.has_meta("cut_task"):
+		while not WorkerThreadPool.is_task_completed(s.get_meta("cut_task")): await process_frame
+		DEATH._prebuild(fx, s)
+	var job: Dictionary = s.get_meta("cut_job", {})
+	if not job.get("surfs", []).is_empty():
+		check(job.surfs[0].xf.is_equal_approx(analysis_pose), "authored seams stay aligned when ShipView bobs the mesh")
+	return job
 
 
 # issue 592 / 600 body, moved here by issue 632 so it runs only when there is a first seam and a first break to move.

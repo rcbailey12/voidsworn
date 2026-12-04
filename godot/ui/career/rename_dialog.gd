@@ -5,6 +5,7 @@ extends Control
 signal closed
 
 const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1448: the shared ui cues
+const UiScale := preload("res://ui/ui_scale.gd")
 const INK := Color("#0f1626")
 const IRON := Color("#182133")
 const IRON3 := Color("#2d3a56")
@@ -16,6 +17,7 @@ const GILT2 := Color("#8c6d2c")
 var story = null
 var edit: LineEdit
 var k := 1.0
+var _layout_size := Vector2.ZERO
 
 
 static func _font(p: String) -> Font:
@@ -70,7 +72,7 @@ func _process(dt: float) -> void:
 
 
 func relayout() -> void:
-	if absf(load("res://ui/ui_scale.gd").k_for(get_viewport_rect().size) - k) < 0.004:
+	if get_viewport_rect().size == _layout_size and absf(UiScale.k_for(_layout_size) - k) < 0.004:
 		return
 	var typed := edit.text
 	var caret := edit.caret_column
@@ -85,7 +87,8 @@ func relayout() -> void:
 
 
 func _build(name_text: String) -> void:
-	k = load("res://ui/ui_scale.gd").k_for(get_viewport_rect().size)   # the one shared law (ui_spec.md section 4); its ceiling was 2.0 here
+	_layout_size = get_viewport_rect().size
+	k = UiScale.k_for(_layout_size)
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	var regular := _font("res://ui/theme/fonts/Barlow-Regular.ttf")
@@ -103,7 +106,7 @@ func _build(name_text: String) -> void:
 	cc.add_child(box)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", px(12))
-	v.custom_minimum_size.x = px(560)
+	v.custom_minimum_size.x = minf(px(560), maxf(px(240), _layout_size.x - px(80)))
 	box.add_child(v)
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", px(14))
@@ -111,14 +114,10 @@ func _build(name_text: String) -> void:
 	crest.fac = str(story.C.RUN.get("fac", "")) if story.C != null and story.C.RUN is Dictionary else ""
 	crest.custom_minimum_size = Vector2(px(60), px(60))
 	h.add_child(crest)
-	var t := Label.new()
-	t.text = "Name your flagship"
-	t.add_theme_font_override("font", goth)
-	t.add_theme_font_size_override("font_size", px(28))
-	t.add_theme_color_override("font_color", BONE)
+	var t := Kit.role_label("Name your flagship", "Modals", "title", k, BONE, goth, "display")
+	t.size_flags_horizontal = SIZE_EXPAND_FILL
 	h.add_child(t)
 	v.add_child(h)
-	var p := Label.new()
 	var _rename_sub := {
 		"voidsworn": "This hull leads the push toward the Hollow Sun. Your crews are chalking its name along the flank plating before jump.",
 		"hegemony": "Your command vessel anchors every synchronized volley this campaign. Confirm its official Directorate designation before departure.",
@@ -127,18 +126,13 @@ func _build(name_text: String) -> void:
 		"ithar": "Your flagship carries your family's optical standard toward Ardent. Confirm the name etched into its forward crystal spine.",
 		"deathless": "This chassis anchors the Homecoming and holds your command uplink. Register its vessel name in the Archive."
 	}
-	p.text = _rename_sub.get(crest.fac, "This hull carries your Command into every battle this run. Confirm its flagship name before jump.")
-	p.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	p.add_theme_font_override("font", regular)
-	p.add_theme_font_size_override("font_size", px(17))
-	p.add_theme_color_override("font_color", BONE2)
-	v.add_child(p)
+	v.add_child(Kit.role_label(_rename_sub.get(crest.fac, "This hull carries your Command into every battle this run. Confirm its flagship name before jump."), "Modals", "rename prompt", k, BONE2, regular, "hint"))
 	edit = LineEdit.new()
 	edit.text = name_text
-	edit.max_length = 28
+	edit.max_length = Kit.text_cap("Modals", "field")[0]
 	edit.select_all_on_focus = true
 	edit.add_theme_font_override("font", semi)
-	edit.add_theme_font_size_override("font_size", px(22))
+	Kit.set_text_role(edit, "Modals", "field", k)
 	edit.add_theme_color_override("font_color", BONE)
 	edit.add_theme_stylebox_override("normal", _sb(INK, IRON3, 1, 4, 10))
 	edit.add_theme_stylebox_override("focus", _sb(INK, GILT, 1, 4, 10))
@@ -160,7 +154,7 @@ func _btn(txt: String, cb: Callable, f: Font, primary: bool) -> Button:
 	var b := Button.new()
 	b.text = txt
 	b.add_theme_font_override("font", f)
-	b.add_theme_font_size_override("font_size", px(18))
+	Kit.set_text_role(b, "Modals", "action", k)
 	b.add_theme_color_override("font_color", INK if primary else BONE)
 	b.add_theme_color_override("font_hover_color", INK if primary else GILT)
 	b.add_theme_color_override("font_focus_color", INK if primary else BONE)

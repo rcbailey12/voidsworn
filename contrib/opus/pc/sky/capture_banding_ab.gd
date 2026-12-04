@@ -10,6 +10,7 @@ const BATTLE := preload("res://scenes/battle/battle.tscn")
 const API := preload("res://rules/battle_api.gd")
 const BL := preload("res://world/board_look.gd")
 const WORLD := preload("res://world/world.gd")
+const LOOK := preload("res://render/look.gd")
 const BAKER := preload("res://world/world_bake.gd")
 
 var out := ""
@@ -220,7 +221,9 @@ func _run() -> void:
 			quit(1)
 			return
 		var aim_gas := (Basis(Vector3.UP, b.world._yaw) * (b.world.setting["feature"] as Vector3)).normalized()
-		var aim_sun := WORLD.SUN.normalized()
+		# Both pins use the legacy halo for this comparison. Aim at its actual bound ray.
+		var sky_mat: ShaderMaterial = b.env.sky.sky_material
+		var aim_sun := LOOK.sun_direction(sky_mat.get_shader_parameter("sun_dir"))
 
 		var gpose := _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + aim_gas * 100.0, 45.0)
 		var img_gas := await _capture_img(16)

@@ -12,7 +12,7 @@ clone lacks.
 
 ### Run it
 
-Copy `tools/pc/jobs/look_bench.bat` to `Downloads\voidsworn_test\` and double-click it. With no words it benches the newest
+Double-click `tools/pc/jobs/look_bench.bat` in its tools folder. With no words it benches the newest
 `main` and compares it with the accepted baseline (`docs/shots/look_bench/BASELINE.txt`). Other forms:
 
 ```
@@ -22,12 +22,10 @@ look_bench.bat origin/main none               one commit, no comparison
 look_bench.bat origin/main <commit> go        the same, but first wait for Downloads\voidsworn_test\look_bench\go.txt
 ```
 
-It keeps its own two clones in `Downloads\voidsworn_test\look_bench\` (`tool\`, the bench script itself, and `repo\`, the commit
-under test), copies the PC-built hulls in (copy only, from `LB_SHIPS`), imports, waits until the graphics card is idle (up to 60
-minutes, one GPU job at a time), runs the bench, and makes the sheets with ComfyUI's portable Python (it has Pillow; the PC has no
-other Python). The bench script always comes from the tool clone, so commits made before the bench existed can be benched. Each
-commit is benched once into `runs\<commit>\` and reused. Sheets land in `sheets\<before>_vs_<after>\` and the folder opens.
-Nothing on the PC is deleted.
+It uses a leased GPU slot for the game and keeps that slot's Godot import cache. It stages only the files from the pinned
+bench tool, copies in the PC-built hulls from `LB_SHIPS` and imports without a GPU booking. The watchdog books only the
+render. Sheets use Python with Pillow. Compatible game pins older than the bench tool can still be benched. Results in
+`runs\<commit>\` are reused. Sheets land in `sheets\<before>_vs_<after>\` and the folder opens.
 
 The scene by hand (on the PC):
 

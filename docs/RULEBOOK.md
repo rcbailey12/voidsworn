@@ -84,8 +84,8 @@ every ship before Ryan ratified it (R244), and a summary line inverted Ryan's ca
 0.11 **Claude Code runs the no-exception checks as hooks.** The [hook setup](../.claude/hooks/README.md) covers seat
 assignment, credential protection, direct pushes, punctuation and the Godot parse check. Tool calls and turn endings give
 workers feedback before review (issue 1660).
-GitHub has no branch protection configured on main. Its ruleset blocks force-pushes and deletion, but not ordinary
-fast-forward pushes (R385). The hook and the Board's direct-push rule still apply (2.4).
+Main is guarded by the ruleset "main: All checks green" (id 28588337, read Dec 3 2026): a pull request with "All checks"
+green and one approval, stale approvals dismissed on push, an admin exemption for the Board's bookkeeping pushes (2.2, R533). The hook and the Board's direct-push rule still apply (2.4).
 
 ## 1. Working with Ryan
 
@@ -206,7 +206,7 @@ those old jobs were already merged? That's a big miss."). Set: Board (R288).
 | Pipeline and engine jobs that need Codex's depth (export, import, effects plumbing); captures and benches only when no cheaper seat can run them | Codex on the PC, up to twelve local lanes, one job per lane (lanes C to L code only; 2.7), while its weekly usage lasts | "Codex and deepseek should do other work to free you up on these crucial items" (R206); "We're starting to run low on codex usage ... We may just need to move other things to opus instead of codex being the workhorse with DeepSeek" (R219) |
 | Checks of a seat's own work: a different model checks it (Codex's pipeline work is traced or checked by Opus or Muse) | Opus worker or Muse | "It feels like that makes sense to be checked by a different model" (R219) |
 | Research, design ideas and recommendations, design text, outside checks (no concept pictures) | Muse (Rey chairs) | several models, an outside view (R128); Ryan, Nov 24 (R451): "muse should have ideas for designs and recommendations but it shouldn't actually concept it, leave that to codex and its better image gen. muse does the research and views" |
-| Visual, audio and effects support and review before Ryan sees or hears the work. Check progress at big milestones. Review whole-game sound cohesion and how the sky looks beside ships and effects (issues 2647, 2648, 2652 to 2654). | Neon (Gemini via T3; Claude Opus fallback when its quota runs out), review only since R527; when Neon is out, the Board (Opus) reviews (R528). Muse is not a reviewer of actual work (R528). | Ryan, Dec 1 2026 (R516): 22:22 UTC "keep using neon for visual/audio review and any VFX/effect review and support, as well as monitoring the ongoing work at big milestones. muse can be a good backstop too"; 22:23 UTC "muse can be used as an additioanl reviewer, not just when neon is down since it uses different llms" |
+| Visual, audio and effects support and review before Ryan sees or hears the work. Check progress at big milestones. Review whole-game sound cohesion and how the sky looks beside ships and effects (issues 2647, 2648, 2652 to 2654). | Neon (Gemini via T3; Claude Opus fallback when its quota runs out), review only since R527; when Neon is out, the Board (Opus) reviews (R528). On big finished work Muse may add an optional outside review, above all for design: never primary or final, never on PR reviews, nothing waits for it (R541, replaces R528's no-review line). | Ryan, Dec 1 2026 (R516): 22:22 UTC "keep using neon for visual/audio review and any VFX/effect review and support, as well as monitoring the ongoing work at big milestones. muse can be a good backstop too"; 22:23 UTC "muse can be used as an additioanl reviewer, not just when neon is down since it uses different llms" |
 | Concept and mock pictures (screens, ships, portraits) from a written design | Codex image generation. Keep admiral portraits in the approved Codex style across factions (issues 2484 and 2621). Neon reviews the sheet before Ryan sees it (2653). | better image gen (R451, R444) |
 | Ideation and legs | Grok and Google Flash, through Muse: a leg in every Muse action, beside DeepSeek and Qwen (R231) | free and broad; Qwen's daily cap emptied three seats on Nov 12 |
 
@@ -290,8 +290,8 @@ sound, effect and screen the same cause reaches (backlog ships and effects inclu
 Board (Opus) for Codex and DeepSeek code, Neon for visuals, audio and effects, Codex sol for Board-built code. Artoo's notes
 come on their own and are evidence. A second reviewer only for rules or save-format changes. After round 2 only blockers hold
 the merge; everything else goes to a follow-up issue. No extra review jobs (no sol or Astra verify of a reviewed PR, no second
-opinion of an audit): an outside audit becomes one fix job with its list, and each research topic has one owner. Muse does
-not review actual work (R528). Use the independent-audit checks for the work listed in 3.13. **Small fixes are made, not re-run (R534):** a review note the reviewer or the Board can fix in a few lines is fixed on the branch by them; only real rework goes back as a new agent run. **One picture sheet per job (R534):** a visual job gets one GPU capture and sheet when its fixes are done, not a fresh capture after every small fix. **Three job tiers (R535):** every issue's fixed block carries `Tier: light | normal | heavy`, and the runner and CI run that tier's path. Light (portraits, sounds, docs, research, mockups): agent, smoke check, push, quick file checks on GitHub, auto-merge on green; no code review job, and visuals and sound get only Neon's look or ear check before Ryan sees them (Ryan, Dec 2 01:51 UTC). Normal (game code, effects, UI): GitHub checks for the areas touched, one reviewer, two rounds at most, auto-merge. Heavy (combat rules, save format, the runner itself): full suite and a second reviewer. No tier line means normal. **Tier floor (R536):** the tier is set from the files changed, and the Tier line can only raise it: any .gd or .tscn change is at least normal; combat rules, saves and the runner are heavy. Until the runner and CI read the tier (issues 2731, 2755, 2756), every job runs the normal path. For pictures and sounds Ryan sees, his sign-off is what lets them merge; Neon looks or listens first when it is free, and once Ryan signs off no Neon pass is needed (Ryan, Dec 2 2026 18:23 UTC). A red main check is the Board's first duty: revert or fix it before other merges. **Game work first (R535):** lanes go to roadmap game work; runner and tooling jobs run only when something is actually broken (Ryan, Dec 2 2026 17:48 UTC).
+opinion of an audit): an outside audit becomes one fix job with its list, and each research topic has one owner. Muse
+gives big finished work only an optional outside review, above all for design, never on PR reviews (R541). Use the independent-audit checks for the work listed in 3.13. **Small fixes are made, not re-run (R534):** a review note the reviewer or the Board can fix in a few lines is fixed on the branch by them; only real rework goes back as a new agent run. **One picture sheet per job (R534):** a visual job gets one GPU capture and sheet when its fixes are done, not a fresh capture after every small fix. **Three job tiers (R535):** every issue's fixed block carries `Tier: light | normal | heavy`, and the runner and CI run that tier's path. Light (portraits, sounds, docs, research, mockups): agent, smoke check, push, quick file checks on GitHub, auto-merge on green; no code review job, and visuals and sound get only Neon's look or ear check before Ryan sees them (Ryan, Dec 2 01:51 UTC). Normal (game code, effects, UI): GitHub checks for the areas touched, one reviewer, two rounds at most, auto-merge. Heavy (combat rules, save format, the runner itself): full suite and a second reviewer. No tier line means normal. **Tier floor (R536):** the tier is set from the files changed, and the Tier line can only raise it: any .gd or .tscn change is at least normal; combat rules, saves and the runner are heavy. Until the runner and CI read the tier (issues 2731, 2755, 2756), every job runs the normal path. For pictures and sounds Ryan sees, his sign-off is what lets them merge; Neon looks or listens first when it is free, and once Ryan signs off no Neon pass is needed (Ryan, Dec 2 2026 18:23 UTC). A red main check is the Board's first duty: revert or fix it before other merges. **Game work first (R535):** lanes go to roadmap game work; runner and tooling jobs run only when something is actually broken (Ryan, Dec 2 2026 17:48 UTC).
 Why: "the
 biggest thing i want to reinforce is to NOT just do small local patches ... if one ship has this issue, i'm betting others do.
 same for sounds. same for effects. trace the issue and the solve, don't overly respond to one specific patch." (Ryan, Nov 30
@@ -434,8 +434,8 @@ each slot like a board lane's, and accepts a runner-managed sparse copy under th
 checkout per run and picture folders in code jobs drove up disk use (issue 1186).
 
 
-Helper PC jobs with `OJ_SLOTS=1` (issue 1659; the template's switch, off until the Board's Windows proof) reset one of three warm slots under `voidsworn_test\slots`
-(slot_gpu_1, slot_gpu_2, slot_cpu: reused `clone --local` copies of the mirror, the import cache kept) to their pin instead
+Helper PC jobs default to `OJ_SLOTS=1` (issues 1659 and 2812) and reset a warm slot under `voidsworn_test\slots`
+(GPU slots listed in `tools/pc/facts.json`, or `slot_cpu`: reused `clone --local` copies of the mirror, the import cache kept) to their pin instead
 of making a checkout per attempt; the last job's unproven leftovers are saved into its own attempt before each reset, a
 slot whose leftovers cannot be saved is set aside with `hold.txt` for the Board, and the reset deletes only inside `slots`
 (docs/playbooks/pc.md). Why: a fresh checkout cost about 10 GB real per attempt (ships copy plus import cache), measured
@@ -534,11 +534,12 @@ Ship a safe double-click Windows `.bat` script (dry-run default first) ... to pr
 3.4 **GPU work is sized to the job and to what the RTX 5080 can hold, not to a fixed job count; frame-time measurements run
 solo. Lanes C to L stay code only.** The Board decides per job how many share the card: light captures and probes can run side by
 side, heavy bakes and Blender renders take more of it, and nothing is started that would run the card out of its 16 GB of
-graphics memory. The launchers take and release claims themselves through tools/pc/gpu_slots.js (shared capacity from
-Downloads\voidsworn_test\gpu_slots.json (default 2 shared slots), raised by the Board; captures weigh 1, Blender and heavy
-bakes 2, with PC_GPU_WEIGHT for the job's chosen weight), or a solo claim that waits for every slot
-to empty and blocks new GPU work while it measures. Slot files are replaced atomically. A slot or solo claim with damaged JSON
-is moved to a retained `gpu_slot_corrupt_*` file so admission can resume. Damaged capacity settings stop admission.
+graphics memory. The queue and watchdog take and release claims through `tools/pc/gpu_slots.js`. Admission checks available
+RAM, VRAM and C: space, with a four-job ceiling in `tools/pc/facts.json` (issue 2812).
+The RAM floor is 8 GiB after the declared need, set by `ramFloorGb` for all PC launchers (R539).
+A solo claim waits until every other GPU job finishes and blocks new GPU work while it measures.
+Slot files are replaced atomically. A slot or solo claim with damaged JSON
+is moved to a retained `gpu_slot_corrupt_*` file so admission can resume. Missing resource readings stop admission.
 Claims name the issue, job directory or script. The watchdog and its GPU child each have a recorded PID, start time and
 executable name. The child is recorded before it can start work. A failed kill logs the survivors and leaves an
 `orphaned_child` claim until those exact processes are gone. Claims from older ship checkouts stay held while their PID

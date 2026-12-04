@@ -24,6 +24,25 @@ static func built_section(man: Dictionary, code: String, prefix := "res://") -> 
 	return ""
 
 
+# Build proof must use the exact checked export, not a base hull or an older cache row.
+static func build_export_sha(man: Dictionary, code: String, source: String) -> String:
+	if not RegEx.create_from_string("^[A-Za-z0-9_][A-Za-z0-9_-]*$").search(code):
+		return ""
+	if built_section(man, code) != "ships":
+		return ""
+	var row: Dictionary = man["ships"][code]
+	if row["res"] != "res://gen/ships/%s.scn" % code:
+		return ""
+	var stamps = JSON.parse_string(str(row.get("src", "{}")))
+	var file := code + ".glb"
+	var stamp = stamps.get(file, []) if stamps is Dictionary else []
+	if not stamp is Array or stamp.size() != 3:
+		return ""
+	var path := source.path_join(code).path_join(file)
+	var sha := FileAccess.get_sha256(path) if FileAccess.file_exists(path) else ""
+	return sha if sha == str(stamp[2]) else ""
+
+
 static func needed(table: Dictionary, cfg: Dictionary, part: String, only: PackedStringArray) -> Array:
 	if part in ["fleet", "props"]:
 		return table.values()

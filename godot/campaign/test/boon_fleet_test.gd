@@ -4,6 +4,7 @@ extends SceneTree
 
 const Campaign = preload("res://campaign/campaign.gd")
 const CampaignUI = preload("res://ui/campaign/campaign_ui.gd")
+const Kit = preload("res://ui/theme/orders_kit.gd")
 const JSM = Campaign.JSM
 var fails := 0
 var viewport: SubViewport
@@ -65,15 +66,28 @@ func _labels(n: Node) -> Array[Label]:
 	return result
 
 
+func _card_labels(ui, index: int) -> Array[Label]:
+	for card: Control in ui.modal_box.find_children("*", "Control", true, false):
+		if card.get_meta("press_act", "") == "takeBoon" and card.get_meta("press_arg", "") == str(index):
+			return _labels(card).filter(func(label: Label): return label.is_visible_in_tree())
+	return []
+
+
 func _details(ui, c) -> Array[String]:
-	var labels := _labels(ui.modal_box)
 	var result: Array[String] = []
-	for entry in c.modal_d["data"]["offer"]:
+	var offer: Array = c.modal_d["data"]["offer"]
+	for i in offer.size():
+		var entry: Dictionary = offer[i]
 		var description: String = c.BOON_D[entry.id][int(entry.r)]
-		for label in labels:
-			if label.text.begins_with(description):
-				result.append(label.text)
-				break
+		var effect := ""
+		var fits := PackedStringArray()
+		for label in _card_labels(ui, i):
+			if label.text == description or label.text.begins_with(description + "\n"):
+				effect = label.text # Older --base-ref cards held both lines in this label.
+			elif label.get_meta("text_role", "") == "fleet fit":
+				fits.append(label.text)
+		if not effect.is_empty():
+			result.append(effect if fits.is_empty() else effect + "\n" + "\n".join(fits))
 	return result
 
 
@@ -130,8 +144,9 @@ func _reopen(save: String) -> void:
 	var ui = _attach_ui(c)
 	await _settle()
 	_ok(saved_offers.size() == 3 and c.modal_d["kind"] == "boon" and c.modal_d["data"]["offer"] == saved_offers
-		and _details(ui, c).size() == 3 and c.rng.rng_u32() == 78 and c.save_text() == before,
+		and c.rng.rng_u32() == 78 and c.save_text() == before,
 		"Continue restores all three saved cards without drawing again or rewriting the save")
+	_ok(_details(ui, c).size() == 3, "Continue shows all three restored card descriptions")
 	ui.free()
 
 
@@ -182,11 +197,16 @@ func _show_cases(shots: String, base: String, before_ui: GDScript) -> void:
 			await _settle()
 			var detail: Array[String] = _details(ui, c)
 			var first: String = c.BOON_D[entry[2]][entry[3]]
-			var label_fit := true
-			for label in _labels(ui.modal_box):
-				if label.text == first + "\n" + entry[4]:
-					label_fit = label.get_visible_line_count() == label.get_line_count() and label.get_theme_font_size("font_size") >= 17 * s.y / 1080
-			_ok(detail == [first + "\n" + entry[4], c.BOON_D["a_aim"][0], c.BOON_D["s_ion"][1]] and label_fit
+			var fitted := 0
+			for label in _card_labels(ui, 0):
+				if label.text != first and label.text != entry[4]: continue
+				var role := "detail" if label.text == first else "fleet fit"
+				var font_size := label.get_theme_font_size("font_size")
+				if label.get_meta("text_role", "") == role and font_size >= 17 * s.y / 1080 \
+					and label.get_visible_line_count() == label.get_line_count() \
+					and Kit.text_issue(label.text, "Modals", role, label.get_theme_font("font"), font_size, label.size.x).is_empty():
+					fitted += 1
+			_ok(detail == [first + "\n" + entry[4], c.BOON_D["a_aim"][0], c.BOON_D["s_ion"][1]] and fitted == 2
 				and JSON.stringify(c._enc(c.RUN)) == before,
 				"%s at %dp: relevance fits the real card; fleet-wide cards have no new line" % [code, s.y])
 			if not shots.is_empty():
@@ -261,7 +281,10 @@ func _run() -> void:
 	for seed in [1075, 2075, 3075]:
 		var before := await _seeded_reward(seed, before_campaign, before_ui)
 		var after := await _seeded_reward(seed, Campaign, CampaignUI)
-		_ok(not before.is_empty() and before == after and after.first_pick_count == 3 and after.read_only and after.has_details
+		_ok(before.get("has_details", false) and after.get("has_details", false), "seed %d: all three offer descriptions are visible" % seed)
+		before.erase("has_details")
+		after.erase("has_details")
+		_ok(not before.is_empty() and before == after and after.first_pick_count == 3 and after.read_only
 			and after.offer != after.reroll, "seed %d: pool, draws, reroll, next RNG and save bytes match%s" % [seed, " base" if base != "" else " without the UI"])
 		if saved.is_empty(): saved = before.get("save", "")
 	if not saved.is_empty(): await _reopen(saved)

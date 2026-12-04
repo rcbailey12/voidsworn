@@ -561,7 +561,8 @@ func campaign_checks(snd: FakeSound) -> void:
 			var ws := {}
 			for cd in g.get_children(): ws[int(round((cd as Control).size.x))] = true
 			if ws.size() > 1: bad_pages.append(tag + " card widths " + str(ws.keys()))
-		if ui.page_box.find_children("*", "HFlowContainer", true, false).size() > 0: bad_pages.append(tag + " still has a loose card flow")
+		for row in ui.page_box.find_children("*", "HFlowContainer", true, false):
+			if row.get_children().any(func(child): return child is PanelContainer): bad_pages.append(tag + " still has a loose card flow")
 		if backs != 1: bad_pages.append(tag + " has %d Back buttons" % backs)
 	check(bad_pages.is_empty(), "Progression (each tab), Lineage and How to play: one Back in the fixed bar, card rows on the kit grid, one card width per grid (%s)" % str(bad_pages))
 	await progression_scroll_checks(C, ui, tree_id)
@@ -640,11 +641,14 @@ func progression_scroll_checks(C, ui, tree_id: String) -> void:
 	saved = set_scroll(sc)
 	var choice = C.page["acts"].filter(func(a): return a[0] == "offerLineage" and a[2] == 1)[-1]
 	button = action(ui.page_box, choice[0], choice[1])
-	button.grab_focus(); button.pressed.emit(); await frames()
+	button.grab_focus()
+	await frames(2)
+	saved = sc.scroll_vertical
+	button.pressed.emit(); await frames()
 	var confirm := action(ui.modal_box, "confirmLineage", choice[1]) as Button
 	confirm.pressed.emit(); await frames(5)
 	sc = ui.page_box.find_children("*", "ScrollContainer", true, false)[0] as ScrollContainer
-	check(C.lineageBuild(tree_id)["picks"].size() == 1 and scrolled(sc, saved), "confirming a Lineage pick keeps the underlying scroll")
+	check(C.lineageBuild(tree_id)["picks"].size() == 1 and scrolled(sc, saved), "confirming a Lineage pick keeps the underlying scroll (%d to %d)" % [saved, sc.scroll_vertical])
 
 
 func reward_checks(C, ui) -> void:
@@ -844,13 +848,16 @@ func shipyard_and_prize_checks(C, ui) -> void:
 	C.RUN["reward"] = {"stage": "prize", "kind": "battle", "prizes": prizes}
 	C.ACT_prizeStep(); await frames()
 	var prize_scroll: ScrollContainer = ui._modal_scroll
-	saved = set_scroll(prize_scroll)
+	set_scroll(prize_scroll)
 	var ransom := action(ui.modal_box, "prizeSet", "2:ransom")
 	ransom.grab_focus()
+	await frames(2) # Keyboard focus scrolls the selected row into view before the choice.
+	saved = prize_scroll.scroll_vertical
 	var key := InputEventKey.new(); key.keycode = KEY_SPACE; key.pressed = true
 	root.push_input(key); await frames(5)
+	var kept_focus := root.gui_get_focus_owner() == action(ui.modal_box, "prizeSet", "2:ransom")
 	check(C.RUN["reward"]["prizeSel"][2] == "ransom" and scrolled(ui._modal_scroll, saved)
-		and root.gui_get_focus_owner() == action(ui.modal_box, "prizeSet", "2:ransom"), "selecting Prize #3 keeps scroll and focus")
+		and kept_focus, "selecting Prize #3 keeps scroll and focus (%d to %d, focus %s)" % [saved, ui._modal_scroll.scroll_vertical, kept_focus])
 
 
 func showcase_checks() -> void:
