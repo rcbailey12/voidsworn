@@ -1,4 +1,4 @@
-# Refs #2926. Windows PowerShell 5.1, local Git only. Run via powershell -NoProfile -File.
+# Refs #2926 and #2944. Windows PowerShell 5.1, local Git only. Run via powershell -NoProfile -File.
 $ErrorActionPreference = 'Stop'
 $env:PC_RUNNER_TEST = '1'
 $env:PC_TEST_GIT = ''
@@ -53,6 +53,7 @@ try {
   $env:PC_RUN_TEMP = $fixture
   $env:PC_STEP_SCRATCH_PARENT = $fixture
   $env:PC_MIRROR_LOCK_WAIT_SECONDS = ''
+  $env:PC_TEST_MIRROR_NIGHT_BYTES = ''
   $root = Join-Path $fixture 'Downloads/voidsworn_test'
   $lane = Join-Path $root 'board_e'
   $shared = Join-Path $root 'repo-mirror.git'
@@ -136,7 +137,7 @@ try {
   $busy = Open-CleanupLock $laneGuard
   try {
     $output = Run-Nightly '02'
-    Check ($output.Contains("nightly git gc skipped $mirror") -and (PackNames $mirror) -ceq $snapshot) $output
+    Check ($output.Contains("nightly git repack skipped $mirror") -and (PackNames $mirror) -ceq $snapshot) $output
   } finally { $busy.Dispose() }
   $busy = Open-MirrorWriterLock $mirror 'fixture' 'hold busy mirror' 0
   try {
@@ -145,24 +146,82 @@ try {
   } finally { $busy.Dispose() }
   $env:PC_TEST_SPACE_FREE_MB = '2048'
   $output = Run-Nightly '04'
-  Check ($output -match 'nightly git repack skipped .* disk free' -and (PackNames $mirror) -ceq $snapshot) $output
+  Check ($output -match 'nightly git repack deferred: .* disk free' -and (PackNames $mirror) -ceq $snapshot) $output
   $env:PC_TEST_SPACE_FREE_MB = '4096'
   $output = Run-Nightly '05'
-  Check ($output.Contains("nightly git repack done: $mirror")) $output
+  Check ($output.Contains("nightly git repack resumed and done: $mirror")) $output
   $after = @(Packs $mirror).Count
   Check ($after -le 16 -and $after -lt $before) "idle mirror packs did not compact: $before to $after"
-  Check-SharedBasePack 'geometric repack'
-  Check (((Run-Git --git-dir $mirror show-ref) -join "`n") -ceq $refs) 'geometric repack changed refs'
+  Check-SharedBasePack 'incremental repack'
+  Check (((Run-Git --git-dir $mirror show-ref) -join "`n") -ceq $refs) 'incremental repack changed refs'
 
-  # The small lane store takes the GC path next night. Give the shared source a second pack too, so GC can rewrite it.
+  # A subsequent run must not rewrite settled lane packs, even as the primary processes more fetches.
+  $snapshot = PackNames $mirror
   Run-Git --git-dir $shared -c fetch.unpackLimit=1 fetch -q --no-auto-maintenance --no-tags --refmap= origin '+refs/heads/main:refs/heads/main'
   Check (@(Packs $shared).Count -gt 1) 'fixture did not give the shared source a second pack'
   $output = Run-Nightly '06'
-  Check ($output.Contains("nightly git gc done: $mirror") -and $output.Contains("nightly git gc done: $shared")) $output
-  Check-SharedBasePack 'next night GC'
-  Check (((Run-Git --git-dir $mirror show-ref) -join "`n") -ceq $refs) 'nightly GC changed refs'
+  Check ($output.Contains("nightly git repack done: $mirror") -and $output.Contains("nightly git gc done: $shared")) $output
+  Check ((PackNames $mirror) -ceq $snapshot -and -not $output.Contains("nightly git repack batch: $mirror")) $output
+  Check-SharedBasePack 'next night repack'
+  Check (((Run-Git --git-dir $mirror show-ref) -join "`n") -ceq $refs) 'nightly repack changed refs'
   $null = Run-Git --git-dir $mirror fsck --full --no-dangling
-  Write-Host "PASS janitor: dry, active lane, writer lock and tight disk left packs alone; idle mirror compacted $before to $after and kept the same hardlinked base after next night GC"
+  Write-Host "PASS janitor: dry, active lane, writer lock and tight disk left packs alone. Idle mirror compacted $before to $after and kept the hardlinked base on the next night"
+
+  # Two oversized legacy packs each contain the same base asset and a different unreachable blob.
+  # Use a small nightly byte budget so the real scheduler has to leave the second pack for the next night.
+  $large = Join-Path $root 'repo-mirror-g.git'
+  Run-Git init -q --bare $large
+  $env:PC_TEST_MIRROR_NIGHT_BYTES = [string](512KB)
+  $env:PC_TEST_SPACE_FREE_MB = '2050'
+  $legacy = @()
+  $unique = @()
+  $oldBlob = Run-Git -C $origin rev-parse "${base}:old-asset.bin"
+  $oldTree = Run-Git -C $origin rev-parse "${base}^{tree}"
+  $blobPath = Join-Path $fixture 'legacy.bin'
+  $random = [Random]::new(2944)
+  foreach ($length in @(128KB, 256KB)) {
+    $bytes = New-Object byte[] $length
+    $random.NextBytes($bytes)
+    [IO.File]::WriteAllBytes($blobPath, $bytes)
+    $unique += Run-Git -C $origin hash-object -w $blobPath
+    $objects = @($base, $oldTree, $oldBlob, $unique[-1])
+    $hash = $objects | & git.exe -C $origin pack-objects --window=0 (Join-Path $large 'objects/pack/pack')
+    Check ($LASTEXITCODE -eq 0 -and $hash -match '\A[0-9a-f]{40}\z') "could not build a duplicate fixture pack from $objects (exit $LASTEXITCODE, output $hash)"
+    $legacy += "pack-$hash.pack"
+  }
+  Run-Git --git-dir $large symbolic-ref HEAD refs/heads/main
+  Run-Git --git-dir $large update-ref refs/heads/main $base
+  $largeRefs = (Run-Git --git-dir $large show-ref) -join "`n"
+  $independent = Join-Path $root 'repo-mirror-f.git'
+  Run-Git clone -q --mirror --local --no-hardlinks $shared $independent
+  $independentBase = Join-Path $independent "objects/pack/$(Split-Path -Leaf $sharedBasePack)"
+  Check ((Get-FileIdentity $independentBase).Id -ne $baseId) 'fixture did not create an independent base copy'
+  [IO.File]::SetAttributes($independentBase, ([IO.File]::GetAttributes($independentBase) -bor [IO.FileAttributes]::ReadOnly))
+  $baseAttributes = [IO.File]::GetAttributes($sharedBasePack)
+  $largeBase = Join-Path $large "objects/pack/$(Split-Path -Leaf $sharedBasePack)"
+  $totalBefore = PackBytes $large
+  $output = Run-Nightly '07'
+  Check ($output.Contains("nightly git repack deferred: $large") -and $output -match 'nightly repack (byte )?budget' -and
+    $output -notmatch 'exit 124') $output
+  Check ($output.IndexOf("nightly git repack batch: $large") -lt $output.IndexOf("nightly git repack done: $mirror")) $output
+  Check ((Packs $large).Name -contains $legacy[0] -and (Packs $large).Name -notcontains $legacy[1]) 'night one did not finish the largest legacy pack first'
+  Check ((Get-FileIdentity $largeBase).Id -eq $baseId -and (Get-FileIdentity $independentBase).Id -eq $baseId) 'missing or independent base did not become a hardlink'
+  Check ([IO.File]::GetAttributes($sharedBasePack) -eq $baseAttributes) 'relinking changed attributes on the shared file'
+  $null = Run-Git --git-dir $independent fsck --full --no-dangling
+  $settled = @(Packs $large | Where-Object { $_.Name -notin ($legacy + @((Split-Path -Leaf $largeBase))) })
+  Check ($settled.Count -eq 1) 'night one did not leave a replacement with its unique objects'
+  $settledId = (Get-FileIdentity $settled[0].FullName).Id
+
+  $output = Run-Nightly '08'
+  Check ($output.Contains("nightly git repack resumed and done: $large") -and $output -notmatch 'exit 124') $output
+  Check (@(Packs $large | Where-Object Name -in $legacy).Count -eq 0) 'night two left a legacy pack'
+  Check ((Get-FileIdentity $settled[0].FullName).Id -eq $settledId -and (Get-FileIdentity $largeBase).Id -eq $baseId) 'night two rewrote settled work or the shared base'
+  Check (((Run-Git --git-dir $large show-ref) -join "`n") -ceq $largeRefs) 'two-night repack changed refs'
+  foreach ($blob in $unique) { $null = Run-Git --git-dir $large cat-file -e $blob }
+  $null = Run-Git --git-dir $large fsck --full --no-dangling
+  $totalAfter = (PackBytes $large) - (Get-Item -LiteralPath $largeBase).Length
+  Check ($totalAfter -lt ($totalBefore / 3)) "two nights retained too many duplicate bytes: $totalBefore to $totalAfter"
+  Write-Host "PASS large mirror: largest duplicate first, second night resumed and finished, $totalBefore to $totalAfter private pack bytes, base shared and both unique blobs intact"
   $passed = $true
 } finally {
   $env:TEMP = $tempRoot

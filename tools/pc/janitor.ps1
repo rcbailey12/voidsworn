@@ -1293,25 +1293,133 @@ function Clear-StaleGitPacks($root, $now, $dryRun) {
     finally { if ($lock) { $lock.Dispose() } }
   }
 }
-function Get-MirrorRepackBytes($mirror) {
-  # A full repack writes a new copy before old packs can go. Count loose and packed data, not abandoned packs.
+function Get-MirrorLooseBytes($mirror) {
   $lines = @(Read-CleanupGit @('--git-dir',$mirror,'count-objects','-v'))
   if ($gitExit -ne 0) { throw 'could not measure Git objects for repack' }
-  $sizes = @{}
   foreach ($line in $lines) {
-    if ($line -cmatch '\A(size|size-pack): ([0-9]+)\z') { $sizes[$Matches[1]] = [long]$Matches[2] * 1KB }
+    if ($line -cmatch '\Asize: ([0-9]+)\z') { return ([long]$Matches[1] * 1KB) }
   }
-  if ($sizes.Count -ne 2) { throw 'could not read loose and packed Git object sizes' }
-  return ($sizes['size'] + $sizes['size-pack'])
+  throw 'could not read loose Git object size'
 }
-function Get-LaneMirrorBasePack($mirror) {
-  $dir = Join-Path $mirror 'objects/pack'
-  if (-not (Test-Path -LiteralPath $dir)) { return }
-  Assert-PlainDirectory (Get-Item -LiteralPath $dir -Force)
-  $packs = @(Get-ChildItem -LiteralPath $dir -File -Force -Filter 'pack-*.pack' -ErrorAction Stop |
-    Where-Object { $_.Name -cmatch '\Apack-[0-9a-f]{40}(?:[0-9a-f]{24})?\.pack\z' })
-  # Leave small stores on nightly GC. Compact crowded stores without rewriting their largest pack.
-  if ($packs.Count -gt 16) { ($packs | Sort-Object Length -Descending | Select-Object -First 1).Name }
+function Get-MirrorPackBytes($packs) { [long](($packs | Measure-Object Length -Sum).Sum) }
+function Test-MirrorSpecialPack($pack, [switch]$RetainKeep) {
+  $suffixes = @('.mtimes','.promisor')
+  if ($RetainKeep) { $suffixes += '.keep' }
+  foreach ($ext in $suffixes) {
+    if ([IO.File]::Exists((Join-Path $pack.DirectoryName ($pack.BaseName + $ext)))) { return $true }
+  }
+  return $false
+}
+function Get-PrimaryMirrorPack($packs) {
+  $normal = @($packs | Where-Object { -not (Test-MirrorSpecialPack $_) } | Sort-Object Length -Descending)
+  foreach ($pack in $normal) {
+    $keep = Join-Path $pack.DirectoryName ($pack.BaseName + '.keep')
+    if ([IO.File]::Exists($keep) -and [IO.File]::ReadAllText($keep) -ceq "Voidsworn nightly shared base`n") { return $pack }
+  }
+  $normal | Select-Object -First 1
+}
+function Get-MirrorPackPlan($mirror, $packs, $baseName) {
+  # A repack installs whole packs. The receipt tracks completed filenames, not offsets inside temporary Git output.
+  $path = "$mirror.janitor-packs.txt"
+  if (-not (Test-PlainResumeFile $path) -or -not (Test-PlainResumeFile "$path.new")) {
+    throw 'mirror repack receipt is not a plain file'
+  }
+  $done = @{}
+  $resumed = $false
+  if ([IO.File]::Exists($path)) {
+    $lines = [IO.File]::ReadAllLines($path)
+    if ($lines.Count -and $lines[0] -ceq "base $baseName") {
+      $resumed = $lines -ccontains 'pending'
+      foreach ($line in $lines) {
+        if ($line -cmatch '\Adone (pack-[0-9a-f]{40}(?:[0-9a-f]{24})?\.pack)\z') { $done[$Matches[1]] = $true }
+      }
+    }
+  }
+  $eligible = @($packs | Where-Object { $_.Name -cne $baseName -and -not (Test-MirrorSpecialPack $_ -RetainKeep) })
+  $pending = @($eligible | Where-Object { -not $done.ContainsKey($_.Name) })
+  # Fold settled small packs into the next small batch when frequent fetches grow the pack count again.
+  $small = @($eligible | Where-Object Length -lt 128MB)
+  if ($small.Count -gt 16 -and @($pending | Where-Object Length -lt 128MB).Count) {
+    $pending = @($pending | Where-Object Length -ge 128MB) + $small
+  }
+  [pscustomobject]@{ Path = $path; Done = $done; Resumed = $resumed
+    Pending = @($pending | Sort-Object @{Expression='Length';Descending=$true}, Name) }
+}
+function Save-MirrorPackPlan($plan, $packs, $baseName, $pending) {
+  $lines = @("base $baseName")
+  if ($pending) { $lines += 'pending' }
+  $lines += @(foreach ($pack in $packs) { if ($plan.Done.ContainsKey($pack.Name)) { "done $($pack.Name)" } })
+  Write-JanitorResume $plan.Path $lines
+}
+function Test-SmallMirrorGc($packs, $plan, $nightBytes) {
+  # Keep the usual two-week GC for genuinely small stores. Never switch a partially compacted mirror to full GC.
+  return ($packs.Count -le 16 -and (Get-MirrorPackBytes $packs) -le 128MB -and
+    -not $plan.Resumed -and -not $plan.Done.Count -and (Get-MirrorPackBytes $plan.Pending) -le $nightBytes)
+}
+function Test-ProtectedMirror($mirror) {
+  foreach ($keep in $script:boardKeep) {
+    if (Test-PathInsideRepo $mirror $keep) { return $true }
+    if (Test-PathInsideRepo $keep $mirror) {
+      # Both Git and failed-attempt cleanup already leave an older, separately kept temporary pack alone.
+      if ((Split-Path -Parent $keep) -ne (Join-Path $mirror 'objects/pack') -or
+          (Split-Path -Leaf $keep) -cnotlike 'tmp_pack_*') { return $true }
+    }
+  }
+  return $false
+}
+function Invoke-MirrorPackBatches($mirror, $packs, $baseName, $passClock, $nightBytes, $ramBytes, $before) {
+  $plan = Get-MirrorPackPlan $mirror $packs $baseName
+  $loose = Get-MirrorLooseBytes $mirror
+  $remaining = @($plan.Pending)
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  $spent = 0L
+  $reason = ''
+  while ($remaining.Count -or $loose) {
+    $seconds = [int][Math]::Floor([Math]::Min(900 - $clock.Elapsed.TotalSeconds, 5400 - $passClock.Elapsed.TotalSeconds))
+    if ($seconds -lt 300 -or $spent -ge $nightBytes) { $reason = 'nightly repack budget'; break }
+    if (Cleanup-Paused) { $reason = 'PC pause'; break }
+    Assert-GpuQuiet -SoloOnly
+    $selected = @{}
+    $bytes = $loose
+    $batchLimit = [Math]::Min(6GB, $nightBytes - $spent)
+    foreach ($pack in $remaining) {
+      # A large legacy pack gets a batch to itself. Do not starve it by only ever admitting small input packs.
+      if (($selected.Count -or $spent) -and $bytes + $pack.Length -gt $batchLimit) { break }
+      $selected[$pack.Name] = $true
+      $bytes += $pack.Length
+    }
+    if (-not $selected.Count -and -not $loose) { $reason = 'nightly repack byte budget'; break }
+    $diskBytes = Read-PcFreeBytes $drive
+    if ($diskBytes -le ($disk.Floor * 1GB + $bytes)) {
+      $reason = ('{0:N2} GiB disk free, need more than {1:N2} GiB ({2} GiB floor + {3:N2} GiB batch)' -f
+        ($diskBytes / 1GB), ($disk.Floor + $bytes / 1GB), $disk.Floor, ($bytes / 1GB))
+      break
+    }
+    $kept = @(foreach ($pack in $packs) { if (-not $selected.ContainsKey($pack.Name)) { $pack.Name } })
+    $oldNames = @{}
+    foreach ($pack in $packs) { $oldNames[$pack.Name] = $true }
+    Save-MirrorPackPlan $plan $packs $baseName $true
+    Log "nightly git repack batch: $mirror ($($selected.Count) input packs, $bytes input bytes)"
+    $result = Invoke-NightlyMirrorRepack $mirror $seconds $ramBytes $kept
+    if ($result.Code -ne 0) {
+      $reason = "git exit $($result.Code): $($result.Lines -join ' ')"
+      break
+    }
+    $packs = @(Get-NightlyMirrorPacks $mirror)
+    foreach ($pack in $packs) {
+      if ($selected.ContainsKey($pack.Name) -or -not $oldNames.ContainsKey($pack.Name)) { $plan.Done[$pack.Name] = $true }
+    }
+    $remaining = @($remaining | Where-Object { -not $selected.ContainsKey($_.Name) })
+    $spent += $bytes
+    $loose = 0L
+    Save-MirrorPackPlan $plan $packs $baseName ($remaining.Count -gt 0)
+  }
+  if ($reason) { Save-MirrorPackPlan $plan $packs $baseName $true }
+  $action = if ($reason) { 'deferred' } else { 'done' }
+  if ($plan.Resumed) { $action = "resumed and $action" }
+  $after = Get-MirrorPackBytes @(Get-NightlyMirrorPacks $mirror)
+  $detail = if ($reason) { " ($reason)" } else { '' }
+  Log "nightly git repack ${action}: $mirror ($before bytes before, $after bytes after)$detail"
 }
 function Invoke-StorageUpkeep($root, $now, $dryRun) {
   foreach ($file in (Get-Item -LiteralPath $root -Force).EnumerateFiles('janitor_*.txt')) {
@@ -1327,19 +1435,45 @@ function Invoke-StorageUpkeep($root, $now, $dryRun) {
   $floor = [int]$facts.ramFloorGb
   $budget = [int]$facts.janitor.mirrorGcRamGb
   $script:janitorRamRead = 0
-  foreach ($mirror in @(Get-PcStorageMirrors $root)) {
-    $lane = if ((Split-Path -Leaf $mirror) -cmatch '\Arepo-mirror-([e-l])\.git\z') { "board_$($Matches[1])" }
-    $operation = 'gc'
+  $nightBytes = 24GB
+  if ($test -and $env:PC_TEST_MIRROR_NIGHT_BYTES -match '\A[1-9][0-9]{0,12}\z') { $nightBytes = [long]$env:PC_TEST_MIRROR_NIGHT_BYTES }
+  $passClock = [Diagnostics.Stopwatch]::StartNew()
+  $mirrors = @(Get-PcStorageMirrors $root)
+  $primary = Join-Path $root 'repo-mirror.git'
+  $primaryBase = if ($primary -in $mirrors) {
+    try { Get-PrimaryMirrorPack @(Get-NightlyMirrorPacks $primary) }
+    catch { Log "nightly git repack shared base unavailable: $($_.Exception.Message)" }
+  }
+  $rows = @(foreach ($mirror in $mirrors) {
+    try {
+      $lane = if ((Split-Path -Leaf $mirror) -cmatch '\Arepo-mirror-([b-l])\.git\z') { "board_$($Matches[1])" }
+      $packs = @(Get-NightlyMirrorPacks $mirror)
+      $base = if ($lane -and $primaryBase) { $primaryBase } else { Get-PrimaryMirrorPack $packs }
+      $plan = Get-MirrorPackPlan $mirror $packs $base.Name
+      # This is the pack data still worth examining for duplicates, not a claim of bytes that will be freed.
+      $operation = if (Test-SmallMirrorGc $packs $plan $nightBytes) { 'gc' } else { 'repack' }
+      [pscustomobject]@{ Path = $mirror; Lane = $lane; Operation = $operation
+        Priority = (Get-MirrorPackBytes $plan.Pending); Bytes = (Get-MirrorPackBytes $packs) }
+    } catch { Log "nightly git repack skipped $mirror : $($_.Exception.Message)" }
+  })
+  foreach ($row in ($rows | Sort-Object @{Expression='Priority';Descending=$true},
+      @{Expression={ $_.Path -eq $primary };Descending=$true}, Path)) {
+    $mirror = $row.Path
+    $lane = $row.Lane
+    $operation = $row.Operation
     if ($dryRun) {
-      try { if ($lane -and (Get-LaneMirrorBasePack $mirror)) { $operation = 'repack' } }
-      catch { Log "would keep $mirror : $($_.Exception.Message)"; continue }
-      Log "would run nightly git $operation under the mirror lock: $mirror"
+      Log "would run nightly git $operation under the mirror lock: $mirror ($($row.Priority) candidate pack bytes)"
+      continue
+    }
+    if ($passClock.Elapsed.TotalSeconds -ge 5100) {
+      Log "nightly git repack deferred: $mirror ($($row.Bytes) pack bytes unchanged by janitor, storage upkeep time budget)"
       continue
     }
     if (Cleanup-Paused) { break }
     Assert-GpuQuiet -SoloOnly
     $lock = $null; $laneLock = $null
     try {
+      if (Test-ProtectedMirror $mirror) { throw 'on the Board keep list' }
       if ($lane) {
         $board = Join-Path $root $lane
         if (Test-Path -LiteralPath $board) {
@@ -1348,34 +1482,57 @@ function Invoke-StorageUpkeep($root, $now, $dryRun) {
           $laneLock = Open-CleanupLock (Join-Path $board 'repo.checkout.lock')
         }
       }
-      $lock = Open-MirrorWriterLock $mirror 'janitor' 'nightly git gc' 0
+      $lock = Open-MirrorWriterLock $mirror 'janitor' "nightly git $operation" 0
       # Read after getting the lock and again for every mirror. The nightly allowance is already used.
       try {
         if ($floor -lt 1 -or $budget -lt 1) { throw 'invalid RAM floor or GC budget in facts.json' }
         $freeBytes = Read-JanitorFreeRamBytes $root
-      } catch { Log "nightly git gc deferred until next night: $($_.Exception.Message)"; break }
+      } catch { Log "nightly git $operation deferred until next night: $($_.Exception.Message)"; break }
       if ($freeBytes -le ($floor + $budget) * 1GB) {
-        Log ('nightly git gc deferred until next night: {0:N2} GiB free, need more than {1} GiB ({2} floor + {3} GC budget)' -f `
-          ($freeBytes / 1GB), ($floor + $budget), $floor, $budget)
+        Log ('nightly git {0} deferred until next night: {1:N2} GiB free, need more than {2} GiB ({3} floor + {4} {5} budget)' -f `
+          $operation, ($freeBytes / 1GB), ($floor + $budget), $floor, $budget, $operation.ToUpperInvariant())
         break
-      }
-      $keepPack = if ($lane) { Get-LaneMirrorBasePack $mirror }
-      if ($keepPack) { $operation = 'repack' }
-      $repackBytes = Get-MirrorRepackBytes $mirror
-      $diskBytes = Read-PcFreeBytes $drive
-      if ($diskBytes -le ($disk.Floor * 1GB + $repackBytes)) {
-        Log ('nightly git {0} skipped {1}: {2:N2} GiB disk free, need more than {3:N2} GiB ({4} GiB floor + {5:N2} GiB repack)' -f `
-          $operation, $mirror, ($diskBytes / 1GB), ($disk.Floor + $repackBytes / 1GB), $disk.Floor, ($repackBytes / 1GB))
-        continue
       }
       if (Cleanup-Paused) { break }
       Assert-GpuQuiet -SoloOnly
-      Log ('nightly git {0} admitted: {1} ({2:N2} GiB free, {3} GiB floor, {4} GiB budget)' -f $operation, $mirror, ($freeBytes / 1GB), $floor, $budget)
-      # Large mirrors took about five minutes even before the pack memory cap.
-      $result = Invoke-NightlyMirrorGc $mirror 900 ($budget * 1GB) $keepPack
-      if ($result.Code -ne 0) { throw "git $operation exit $($result.Code): $($result.Lines -join ' ')" }
-      Log "nightly git ${operation} done: $mirror"
-    } catch { Log "nightly git $operation skipped $mirror : $($_.Exception.Message)" }
+      $packs = @(Get-NightlyMirrorPacks $mirror)
+      $before = Get-MirrorPackBytes $packs
+      $base = Get-PrimaryMirrorPack $packs
+      if ($lane -and $primaryBase) {
+        $sourceLock = Open-MirrorWriterLock $primary 'janitor' 'link nightly base pack' 0
+        try {
+          $base = Get-PrimaryMirrorPack @(Get-NightlyMirrorPacks $primary)
+          if (-not $base) { throw 'shared base pack disappeared' }
+          if (Get-BoardKeepReason $base.FullName) { throw 'shared base is on the Board keep list' }
+          Set-NightlyMirrorBaseKeep $base.DirectoryName $base.Name
+          Set-NightlyMirrorBaseLink $mirror $base
+          Set-NightlyMirrorBaseKeep (Join-Path $mirror 'objects/pack') $base.Name
+        } finally { $sourceLock.Dispose() }
+        $packs = @(Get-NightlyMirrorPacks $mirror)
+      } elseif ($mirror -eq $primary -and $base) {
+        Set-NightlyMirrorBaseKeep $base.DirectoryName $base.Name
+      }
+      if ((Test-SmallMirrorGc $packs (Get-MirrorPackPlan $mirror $packs $base.Name) $nightBytes) -and
+          ($loose = Get-MirrorLooseBytes $mirror) -le 128MB) {
+        $operation = 'gc'
+        $repackBytes = (Get-MirrorPackBytes $packs) + $loose
+        $diskBytes = Read-PcFreeBytes $drive
+        if ($diskBytes -le ($disk.Floor * 1GB + $repackBytes)) {
+          Log ('nightly git gc skipped {0}: {1:N2} GiB disk free, need more than {2:N2} GiB ({3} GiB floor + {4:N2} GiB repack)' -f `
+            $mirror, ($diskBytes / 1GB), ($disk.Floor + $repackBytes / 1GB), $disk.Floor, ($repackBytes / 1GB))
+          continue
+        }
+        if (Cleanup-Paused) { break }
+        Assert-GpuQuiet -SoloOnly
+        $result = Invoke-NightlyMirrorGc $mirror 300 ($budget * 1GB)
+        if ($result.Code -ne 0) { throw "git gc exit $($result.Code): $($result.Lines -join ' ')" }
+        $after = Get-MirrorPackBytes @(Get-NightlyMirrorPacks $mirror)
+        Log "nightly git gc done: $mirror ($before bytes before, $after bytes after)"
+      } else {
+        $operation = 'repack'
+        Invoke-MirrorPackBatches $mirror $packs $base.Name $passClock $nightBytes ($budget * 1GB) $before
+      }
+    } catch { Log "nightly git $operation skipped $mirror ($($row.Bytes) pack bytes at planning): $($_.Exception.Message)" }
     finally {
       try { if ($lock) { $lock.Dispose() } }
       finally { if ($laneLock) { $laneLock.Dispose() } }
