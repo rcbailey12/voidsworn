@@ -13,6 +13,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parents[2]/'recipe'))
 sys.path.insert(0,str(HERE.parent/'shared'))
 from check_export import accessor, read_glb, world_matrices
+import neutral_finish_check as N
 from prop_check import inspect
 
 
@@ -71,26 +72,30 @@ def relight_work_lens(g):
 
 
 def check_microfinish(code, folder, g, blob):
-    """Guard against coarse trim noise in the exported albedo, before lights."""
+    """Guard against blotches and screen-scale grain in the exported trim."""
     manifest = json.loads((folder/'manifest.json').read_text(encoding='utf-8'))
     steel = next(m for m in g['materials'] if m['name']=='S2_neutral_steel')
-    slot = steel['pbrMetallicRoughness']['baseColorTexture']['index']
-    source = g['textures'][slot]['source']
-    view = g['bufferViews'][g['images'][source]['bufferView']]
-    start = view.get('byteOffset',0)
-    with Image.open(BytesIO(blob[start:start+view['byteLength']])) as baked:
-        # At 1080p and 45 degrees the focus planes sample about 50 and 8
-        # px per world unit. Test 2x those rates for surfaces nearer the camera.
-        for cam, rate, limit in ((26,100,8), (170,16,2)):
-            n = max(1,round(manifest['map_repeat']*rate))
-            pixels = np.asarray(baked.convert('RGB').resize((n,n),Image.Resampling.BOX))
-            spread = float(pixels.std(axis=(0,1)).max())
-            if spread > limit:
-                raise AssertionError(f'{code} coarse albedo noise at cam {cam}: {spread:.2f} > {limit}')
-            print(f'PASS {code} trim at cam {cam} sampling: {spread:.2f}/255 albedo spread')
+    pbr = steel['pbrMetallicRoughness']
+    slots = dict(albedo=pbr['baseColorTexture'], orm=pbr['metallicRoughnessTexture'], normal=steel['normalTexture'])
+    failures = []
+    for role,slot in slots.items():
+        source = g['textures'][slot['index']]['source']
+        view = g['bufferViews'][g['images'][source]['bufferView']]
+        start = view.get('byteOffset',0)
+        with Image.open(BytesIO(blob[start:start+view['byteLength']])) as baked:
+            if role == 'albedo':
+                rows = N.albedo_noise(baked, manifest['map_repeat'])
+                failures.extend(N.problems(rows))
+            failures.extend(N.grain_problems(baked, manifest['map_repeat'], role))
+    if failures:
+        raise AssertionError((code,failures))
+    for cam,rms,share,_,_ in rows:
+        print(f'PASS {code} albedo, roughness and normal grain at cam {cam}: '
+              f'{rms:.2f}/255 albedo RMS, {share:.2%} unmasked outliers')
 
 
 def test(scratch):
+    N.selftest()
     codes = {code:load(scratch,code) for code in ('S2','S2w')}
     for spec,folder,g,blob in codes.values():
         errors = inspect(spec,folder,g,blob)['problems']

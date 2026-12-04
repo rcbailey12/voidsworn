@@ -593,4 +593,8 @@ def finish(out, code, probs, notes, info):
     sys.exit(0 if ok else 1)
 
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--station']:
+        sys.path.insert(0, os.path.join(HERE, '..', 'blender', 'kits', 'hegemony_station'))
+        from neutral_checks import export_cli
+        sys.exit(export_cli(sys.argv[2:]))
     main()
