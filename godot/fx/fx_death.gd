@@ -2385,7 +2385,8 @@ static func _open_edges(indices: PackedInt32Array) -> Dictionary:
 # time it was built, so its wreck look was fully settled on the first frame. At the break its interior surfaces take the
 # wreck interior of the death moment (fx.wreck_interior keys by it), so the look settles in over WRECK_SETTLE from then.
 static func _restamp_interiors(fx, am: ArrayMesh, pc: Dictionary, wet := {}, finishes := {}) -> void:
-	if fx == null: return
+	# Leave the authored rooms unsooted with the story off, except for the Chorus's own rupture finish.
+	if fx == null or (not fx.death_story and wet.is_empty()): return
 	var si := 0
 	for sd in pc["surfs"]:
 		if bool(sd.get("interior", false)) and not sd.has("joint_face") and si < am.get_surface_count():
