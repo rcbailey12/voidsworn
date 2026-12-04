@@ -2884,10 +2884,10 @@ function Find-DeadClaim($issue, $state, $comments, $author) {
   return $receipt
 }
 function Archive-CodexRecord($folder) {
-  # Keep each prior record separately, including a failed push patch. Clear stale current output only after all copies land.
+  # Keep each prior record separately, including failure patches. Clear stale current output only after all copies land.
   Assert-PlainDirectory (Get-Item -LiteralPath $folder -Force)
   $names = @('last.md','result.txt','log.txt','git_log.txt','status.json','exit.txt','CODEX_TASK.md','push.txt','push_failed.patch','limit_wip.patch',
-    'preflight_log.txt','preflight_kill_log.txt','agent_tree_log.txt','agent_tree_start.txt',
+    'base_conflict.patch','base_conflicts.txt','preflight_log.txt','preflight_kill_log.txt','agent_tree_log.txt','agent_tree_start.txt',
     'resume.txt','stop_reason.txt','confirmed_commit.txt','run_commit.txt','checks_node.txt','checks_parity.txt','checks.txt','smoke_exit.txt','prepare.json')
   $files = @(foreach ($name in $names) {
     $file = Get-Item -LiteralPath (Join-Path $folder $name) -Force -ErrorAction SilentlyContinue
@@ -2904,7 +2904,7 @@ function Archive-CodexRecord($folder) {
   foreach ($file in $files) { $null = $file.CopyTo((Join-Path $previous.FullName $file.Name)) }
   foreach ($file in $files) {
     if ($file.Name -in @('last.md','log.txt','exit.txt','CODEX_TASK.md','push.txt','push_failed.patch','limit_wip.patch',
-        'preflight_log.txt','preflight_kill_log.txt','agent_tree_log.txt','agent_tree_start.txt')) { $file.Delete() }
+        'base_conflict.patch','base_conflicts.txt','preflight_log.txt','preflight_kill_log.txt','agent_tree_log.txt','agent_tree_start.txt')) { $file.Delete() }
   }
 }
 function Open-HeldLock($path) {
@@ -3873,7 +3873,25 @@ try {
     }
     # --no-ff makes the runner commit a real merge even when a fast-forward is possible. No editor or signing prompt.
     $null = Git @('-C',$repo,'-c','commit.gpgsign=false','merge','--no-ff','--no-edit','--no-gpg-sign','-m',"Runner Base: origin/$base", $tip)
-    if ($gitExit -ne 0) { throw "Base merge failed for origin/$base; checkout and conflict kept; no agent started (see git_log.txt)" }
+    if ($gitExit -ne 0) {
+      $mergeError = "Base merge failed for origin/$base"
+      $files = if (Merge-Pending $repo) { @(Merge-Conflicts $repo) }
+      if ($files) {
+        $patch = Join-Path $out 'base_conflict.patch'
+        try {
+          # Diff against HEAD to include both the clash on disk and the files the merge already staged.
+          Must-Git @('-C',$repo,'diff','--binary','--no-ext-diff','--no-textconv','--no-color',("--output=$patch"),'HEAD')
+          if (-not [IO.File]::Exists($patch)) { throw 'no base_conflict.patch was written' }
+          Put (Join-Path $out 'base_conflicts.txt') ($files -join "`n")
+        } catch {
+          throw "$mergeError; could not save conflict evidence ($($_.Exception.Message)); merge kept, no agent started"
+        }
+        try { Must-Git @('-C',$repo,'merge','--abort') }
+        catch { throw "$mergeError; saved $patch but could not abort ($($_.Exception.Message)); no agent started" }
+        throw "$mergeError; saved $patch and base_conflicts.txt, then aborted the merge; no agent started (see git_log.txt)"
+      }
+      throw "$mergeError; no agent started (see git_log.txt)"
+    }
     $note = "Base already merged by the runner: origin/$base ($tip). The merge is committed; do not merge it yourself."
     $resume = Read (Join-Path $out 'resume.txt')
     Put (Join-Path $out 'resume.txt') ("$resume`n$note".Trim())

@@ -11,6 +11,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { removeTestDir } = require('./test_teardown');
+const baseConflictOnly = process.argv.includes('--base-conflict-only');
 const root = path.resolve(__dirname, '../../..');
 const jobs = path.join(root, 'tools/pc/jobs');
 const read = p => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
@@ -47,6 +48,7 @@ assert.match(timing, /if not defined JW_FAILED if exist "%REVIEW%\\PASS.txt" cal
 console.log('PASS slots static: checkout goes through a slot with OJ_SLOTS=1, side files in the attempt, release after the result');
 
 // Cache lookups and timing handoffs do not need a live PC queue or Godot.
+if (!baseConflictOnly) {
 const skyTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sky2662-files-'));
 try {
   const capture = path.join(skyTmp, 'capture'), raw = path.join(capture, 'raw');
@@ -121,6 +123,7 @@ try {
   console.log('PASS sky 2662: same pin reuses complete before proof, a changed pin misses, and timing needs a successful matching capture');
 } finally {
   removeTestDir(skyTmp);
+}
 }
 if (process.argv.includes('--sky-only')) return;
 
@@ -207,6 +210,85 @@ try {
   assert.equal(fleet('slotcompare', pinPlan, scriptPin).status, 0);
   assert.equal(fs.readFileSync(pinPlan, 'utf8').trim(), `${scriptPin} ${clipPin} same`, 'default BEFORE comes from the mirror main');
   assert.notEqual(fleet('slotcompare', pinPlan, one, 'f'.repeat(40)).status, 0, 'a missing BEFORE pin fails before render');
+
+  // 2898: Base changes the same line as the slot pin and adds a file that Git stages before reporting the clash.
+  git(['switch', '-q', '-c', 'fixture-base', one], work);
+  const clashPath = 'godot/project.godot', stagedPath = 'godot/base-only.txt';
+  write(path.join(work, clashPath), projectFile('incoming'));
+  write(path.join(work, stagedPath), 'added by the Base branch\n');
+  git(['add', '-A'], work);
+  git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'conflicting Base'], work);
+  const baseTip = git(['rev-parse', 'HEAD'], work);
+  git(['switch', '-q', 'main'], work);
+
+  const baseRoot = path.join(tmp, 'base-vt');
+  const baseEnv = { PC_TEST_HELPER_VT: baseRoot, PC_TEST_SLOT_OWNER_PID: String(process.pid), PC_RUNNER_TEST: '1' };
+  const failedBase = attempt('failedBase', 1, baseRoot), nextBase = attempt('nextBase', 2, baseRoot);
+  let baseRun = run(baseEnv, 'slot', failedBase, 'codex', two);
+  assert.equal(baseRun.status, 0, baseRun.out);
+  const baseRepo = read(path.join(failedBase, 'slot_repo.txt')).trim();
+  git(['fetch', '-q', work, 'fixture-base:refs/remotes/origin/fixture-base'], baseRepo);
+  git(['config', 'user.name', 'Fixture'], baseRepo);
+  git(['config', 'user.email', 'fixture@example.invalid'], baseRepo);
+  write(path.join(failedBase, 'issue_body.txt'), 'Base: fixture-base\n');
+  write(path.join(failedBase, 'status.json'), JSON.stringify({ run: 'fixture' }));
+  write(path.join(failedBase, 'prepare.json'), JSON.stringify({ run: 'fixture', repo: baseRepo, refs: { 'fixture-base': baseTip } }));
+  baseRun = runScript(path.join(jobs, '..', 'runner_common.ps1'), baseEnv, 'base',
+    baseRepo, failedBase, path.join(failedBase, 'issue_body.txt'));
+  assert.notEqual(baseRun.status, 0, baseRun.out);
+  assert.match(baseRun.out, /aborted the merge; no agent started/);
+  assert.equal(read(path.join(failedBase, 'base_conflicts.txt')).trim(), clashPath);
+  const conflictPatch = read(path.join(failedBase, 'base_conflict.patch'));
+  assert.match(conflictPatch, /diff --git a\/godot\/project\.godot b\/godot\/project\.godot[\s\S]*<<<<<<<[\s\S]*incoming/);
+  assert.match(conflictPatch, /\+added by the Base branch/);
+  assert.equal(git(['rev-parse', 'HEAD'], baseRepo), two);
+  assert.equal(git(['status', '--porcelain'], baseRepo), '');
+  assert(!fs.existsSync(path.join(baseRepo, '.git', 'MERGE_HEAD')));
+  assert(!fs.existsSync(path.join(baseRepo, stagedPath)), 'abort removes the cleanly merged staged addition too');
+  assert.equal(run(baseEnv, 'slotrelease', failedBase).status, 0);
+  baseRun = run(baseEnv, 'slot', nextBase, 'codex', two);
+  assert.equal(baseRun.status, 0, baseRun.out);
+  assert.equal(read(path.join(nextBase, 'slot_repo.txt')).trim(), baseRepo);
+  assert(!fs.existsSync(path.join(path.dirname(baseRepo), 'hold.txt')));
+  assert.equal(git(['status', '--porcelain'], baseRepo), '');
+  assert(fs.existsSync(path.join(failedBase, 'base_conflict.patch')));
+  const archived = runScript(path.join(jobs, '..', 'runner_common.ps1'), baseEnv, 'init',
+    failedBase, 'codex/issue-2898', 'archive-codex');
+  assert.equal(archived.status, 0, archived.out);
+  const runs = path.join(failedBase, 'runs');
+  const [record] = fs.readdirSync(runs);
+  assert.equal(read(path.join(runs, record, 'base_conflict.patch')), conflictPatch);
+  assert.equal(read(path.join(runs, record, 'base_conflicts.txt')).trim(), clashPath);
+  assert(!fs.existsSync(path.join(failedBase, 'base_conflict.patch')), 'the next run has no stale patch');
+  console.log('PASS Base conflict: preflight saves the conflict and aborts, then the same GPU slot resets cleanly');
+
+  // Index-only bytes must survive even when the file on disk is back at HEAD.
+  write(path.join(baseRepo, clashPath), projectFile('index only'));
+  write(path.join(baseRepo, stagedPath), Buffer.from([0, 1, 255]));
+  git(['add', '--', clashPath, stagedPath], baseRepo);
+  write(path.join(baseRepo, clashPath), projectFile('two'));
+  write(path.join(baseRepo, stagedPath), Buffer.from([0, 2, 254]));
+  const resetBase = attempt('resetBase', 3, baseRoot);
+  assert.equal(run(baseEnv, 'slotrelease', nextBase).status, 0);
+  baseRun = run(baseEnv, 'slot', resetBase, 'codex', two);
+  assert.equal(baseRun.status, 0, baseRun.out);
+  assert.equal(read(path.join(resetBase, 'slot_repo.txt')).trim(), baseRepo);
+  assert(!fs.existsSync(path.join(path.dirname(baseRepo), 'hold.txt')));
+  assert.equal(git(['status', '--porcelain'], baseRepo), '');
+  const savedIndex = path.join(nextBase, 'out_codex', 'slot_leftovers');
+  const replay = path.join(tmp, 'leftovers-replay');
+  git(['clone', '-q', '--no-checkout', work, replay]);
+  git(['checkout', '-q', '--detach', two], replay);
+  git(['apply', '--index', path.join(savedIndex, 'index.patch')], replay);
+  assert.equal(read(path.join(replay, clashPath)), projectFile('index only'));
+  assert.deepEqual(fs.readFileSync(path.join(replay, stagedPath)), Buffer.from([0, 1, 255]));
+  git(['apply', path.join(savedIndex, 'changes.patch')], replay);
+  assert.equal(read(path.join(replay, clashPath)), projectFile('two'));
+  assert.deepEqual(fs.readFileSync(path.join(replay, stagedPath)), Buffer.from([0, 2, 254]));
+  assert.equal(run(baseEnv, 'slotrelease', resetBase).status, 0);
+  console.log('PASS staged leftovers: binary patches replay both the index and worktree after a clean slot reset');
+  if (baseConflictOnly) return;
+
   const clip = attempt('fleetClip', 1, fleetVt), bench = attempt('fleetBench', 1, fleetVt), newer = attempt('fleetSky', 1, fleetVt);
   const installed = path.join(fleetVt, 'build', 'godot');
   const hullPath = 'assets/ships/fixture/hull[1].png';
