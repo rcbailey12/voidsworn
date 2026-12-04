@@ -883,6 +883,84 @@ function warmFleet({ tmp, attempt, run }, { one, two, changed, scriptPin }) {
   console.log('PASS 2777 warm fleet: clip to bench retained exact mtimes, sidecars and cache across code-only pins; changed bytes updated and unique work saved; sky same/split pins and second lease verified');
 }
 
+function importCache({ tmp, vt, attempt, slot, run, runScript }, { one, two, scriptPin }) {
+  const call = (extra, ...args) => {
+    const result = run(extra, ...args);
+    assert.equal(result.status, 0, result.out);
+    return result.out.trim();
+  };
+  const otherSlot = { OJ_SLOT_AVOID: 'slot_gpu_1' };
+  const lease = (name, pin, extra = {}) => {
+    const a = attempt(name, 1);
+    call(extra, 'slot', a, 'new', pin);
+    return { a, repo: read(path.join(a, 'slot_repo.txt')).trim() };
+  };
+  const exe = path.join(tmp, 'GodotFixture.cmd');
+  write(exe, '@echo off\r\nif defined FIXTURE_IMPORT_FAIL exit /b 9\r\nexit /b 0\r\n');
+  const phase = ({ a, repo }, name) => call({}, 'slotimport', a, name, path.join(repo, 'godot'), exe);
+  const watchdog = path.join(jobs, '..', 'run_timeout.ps1');
+  const coldFloor = Number(read(watchdog).match(/return \[Math\]::Max\(\$seconds, (\d+)\)/)[1]);
+  const importStep = ({ a, repo }, step, limit, failed = false) => {
+    const status = path.join(a, 'status.txt');
+    write(status, '');
+    const result = runScript(watchdog, { PC_RUNNER_TEST: '1', PC_GPU_MODE: 'none', PC_TEST_GPU_ROOT: vt,
+      PC_TEST_TIMEOUT_LOG: path.join(tmp, 'watchdog.txt'), OJ_OUT: a, TMO_SLOT_ATTEMPT: '',
+      FIXTURE_IMPORT_FAIL: failed ? '1' : '', TMO_GODOT_PROOF: '1', TMO_STEP: step, JW_ST: status,
+      TMO_ARGS: `${limit} "${exe}" --headless --path "${path.join(repo, 'godot')}" --import` });
+    assert.equal(result.status, failed ? 9 : 0, result.out);
+    return read(status) + '\n' + result.out;
+  };
+
+  const asset = `godot/${pinnedHullFile}`;
+  const digest = createHash('md5').update(`res://${pinnedHullFile}`).digest('hex');
+  const sourceMd5 = createHash('md5').update(pinnedHullBytes).digest('hex');
+  const base = `godot/.godot/imported/${path.basename(asset)}-${digest}`;
+  const proof = 'godot/.godot/slot_import.json', scriptCache = 'godot/.godot/global_script_class_cache.cfg';
+  const stamp = `${base}.md5`, artifact = `${base}.scn`, sidecar = `${asset}.import`;
+  const seeded = { [stamp]: `source_md5="${sourceMd5}"\n`, [artifact]: 'completed artifact', [sidecar]: 'import options' };
+  const donor = lease('warm_import', two);
+  write(path.join(donor.repo, scriptCache), 'partial editor scan');
+  if (windows) assert(importStep(donor, 'new import', 1800).includes(`new import: cold import, full (ceiling ${coldFloor} s)`));
+  else assert.equal(phase(donor, 'begin'), 'cold import, full');
+  for (const [rel, contents] of Object.entries(seeded)) write(path.join(donor.repo, rel), contents);
+  phase(donor, 'complete');
+  if (windows) assert.match(importStep(donor, 'ship import', 600), /ship import: warm import \(ceiling 600 s\)/);
+  else { assert.equal(phase(donor, 'begin'), 'warm import'); phase(donor, 'complete'); }
+
+  // Simulate a hold recovery retaining the old checkout, then acquire the freshly checked-out slot.
+  const old = lease('before_reset', one, otherSlot);
+  call({}, 'slotrelease', old.a);
+  fs.renameSync(old.repo, path.join(tmp, 'retained_repo'));
+  const reset = lease('reset_import', scriptPin, otherSlot);
+  assert.equal(reset.repo, path.join(slot('slot_gpu_2'), 'repo'));
+  assert(!fs.existsSync(path.join(reset.repo, 'godot/.godot')));
+  assert.equal(phase(reset, 'begin'), 'cold import, full', 'an active donor is not read');
+  call({}, 'slotrelease', donor.a);
+  write(path.join(reset.repo, asset), 'changed source');
+  assert.equal(phase(reset, 'begin'), 'cold import, full', 'changed asset bytes cannot reuse the donor import');
+  write(path.join(reset.repo, asset), pinnedHullBytes);
+  if (windows) {
+    const log = importStep(reset, 'ship import', 120, true);
+    assert(log.includes(`ship import: cold import, seeded from slot_gpu_1 (ceiling ${coldFloor} s)`), log);
+  } else assert.equal(phase(reset, 'begin'), 'cold import, seeded from slot_gpu_1');
+  assert(!fs.existsSync(path.join(reset.repo, proof)), 'a seed or failed import alone is not warm');
+  assert(!fs.existsSync(path.join(reset.repo, scriptCache)), 'only asset imports come from the donor');
+  const ledger = JSON.parse(read(path.join(slot('slot_gpu_2'), 'write_ledger.json')));
+  for (const [rel, contents] of Object.entries(seeded)) {
+    assert.equal(read(path.join(reset.repo, rel)), contents);
+    const entry = ledger.entries.find(row => row.path === rel);
+    assert.equal(entry?.writer, 'import-seed');
+    assert.equal(entry.hash, createHash('sha256').update(contents).digest('hex'));
+    assert.equal(entry.rebuildable, true);
+  }
+  write(path.join(reset.repo, artifact), 'updated in receiver');
+  assert.equal(read(path.join(donor.repo, artifact)), seeded[artifact], 'the donor copy is private');
+  call({}, 'slotrelease', reset.a);
+  assert.equal(lease('reuse_seeded', scriptPin, otherSlot).repo, reset.repo);
+  assert(!fs.existsSync(path.join(slot('slot_gpu_2'), 'hold.txt')), 'the seeded checkout can be reused without a hold');
+  console.log('PASS slot imports: full cold import, completed warm import, nearby private seed in the write ledger, and no hold on reuse');
+}
+
 function heldSlots({ tmp, env, attempts, run, runScript }, { one, two }) {
   // Reproduce the GPU queue stall with a real conflicted index and an old hold on the other eligible slot.
   const holdRoot = path.join(tmp, 'holds'), holdEnv = { PC_TEST_HELPER_VT: holdRoot, PC_TEST_SLOT_OWNER_PID: String(process.pid) };
@@ -1336,6 +1414,7 @@ const cases = {
   pins: comparePins,
   base: baseConflict,
   fleet: warmFleet,
+  imports: importCache,
   holds: heldSlots,
   life: lifecycle,
   cpu: cpuSlot,
@@ -1367,11 +1446,11 @@ async function main() {
     console.log('SKIP slot fixtures: they need pwsh (Linux CI runs them)');
     return;
   }
-  const order = process.argv.includes('--bench-hook-only') ? ['benchHook']
+  const order = process.argv.includes('--imports-only') ? ['imports'] : process.argv.includes('--bench-hook-only') ? ['benchHook']
     : process.argv.includes('--rehabilitate-only') ? ['stray'] : baseOnly ? ['pins', 'base'] : stageOnly ? ['stage7', 'stray', 'overlay', 'sky'] : warmOnly
     ? ['stage7', ...origins, 'publication', 'pins', 'base', 'fleet', 'sky']
     // Start the largest independent roots first. The dependent cold/reset cases keep the same warm slots.
-    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'benchHook', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'overlay', 'pins', 'sky'];
+    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'imports', 'benchHook', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'overlay', 'pins', 'sky'];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slots-'));
   try {
     const { source, pins } = seedSource(tmp);

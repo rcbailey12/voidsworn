@@ -180,7 +180,8 @@ function Get-SlotImportProof($repo) {
   }
 }
 
-function Copy-PeerSlotImports($from, $repo) {
+function Copy-PeerSlotImports($from, $slot, $repo, $ledger) {
+  if ($ledger.pending) { return 0 }
   $cache = Assert-PayloadPath $from 'godot/.godot/imported'
   $target = Assert-PayloadPath $repo 'godot/.godot/imported'
   $files = @{}
@@ -197,8 +198,18 @@ function Copy-PeerSlotImports($from, $repo) {
   foreach ($relative in (Run-Git -C $repo -c core.quotepath=false diff --name-only --diff-filter=D HEAD -- 'godot/*.import')) { $null = $tracked.Add($relative) }
   $sidecars = Run-Git -C $from -c core.quotepath=false ls-files --cached --others --exclude-standard -- 'godot/*.import'
   $ignored = Run-Git -C $from -c core.quotepath=false ls-files --others --ignored --exclude-standard -- 'godot/*.import'
-  foreach ($relative in (@($sidecars) + @($ignored))) {
-    if ($relative -notmatch '\Agodot/[^"\x00-\x1f]+\.import\z' -or $relative.StartsWith('godot/.godot/')) { continue }
+  $sidecars = @((@($sidecars) + @($ignored)) | Where-Object { $_ -match '\Agodot/[^"\x00-\x1f]+\.import\z' -and
+      -not $_.StartsWith('godot/.godot/') -and -not (Test-Stage7RollbackPath $_) })
+  # Only create sidecars Git treats as cache. The normal slot reset preserves them across leases.
+  $missing = @($sidecars | Where-Object { -not $tracked.Contains($_) -and -not [IO.File]::Exists((Join-Path $repo $_)) })
+  $generated = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  for ($i = 0; $i -lt $missing.Count; $i += 64) {
+    $chunk = $missing[$i..([Math]::Min($i + 63, $missing.Count - 1))]
+    $result = Get-PCGitOutput $gitExe (@('-C', $repo, '-c', 'core.quotepath=false', 'check-ignore', '--') + $chunk)
+    if ($result.Code -notin 0, 1) { throw 'could not check missing import sidecars' }
+    foreach ($rel in $result.Stdout) { $null = $generated.Add($rel) }
+  }
+  foreach ($relative in $sidecars) {
     $res = $relative.Substring(0, $relative.Length - 7)
     $key = Get-SlotImportBasename $res
     if (-not $files.ContainsKey($key)) { continue }
@@ -214,18 +225,19 @@ function Copy-PeerSlotImports($from, $repo) {
     if ([IO.File]::ReadAllText($srcImport) -match '(?m)^valid\s*=\s*false\s*$') { continue }
     $hasSidecar = [IO.File]::Exists($dstImport)
     if ($hasSidecar -and (Hash $srcImport) -cne (Hash $dstImport)) { continue }
-    if (-not $hasSidecar -and $tracked.Contains($relative)) { continue }
+    if (-not $hasSidecar -and -not $generated.Contains($relative)) { continue }
     if ([IO.File]::ReadAllText($stamp) -cnotmatch '(?m)^source_md5="([a-f0-9]{32})"\r?$' -or
         $Matches[1] -ine (Get-FileHash -LiteralPath $src -Algorithm MD5).Hash) { continue }
     # Do not mix half of a prior import with new outputs. Never overwrite the receiving slot's files.
     if (@($files[$key].ToArray() | Where-Object { Test-Path -LiteralPath (Join-Path $target $_.Name) }).Count) { continue }
     foreach ($file in ($outputs + (Get-Item -LiteralPath $stamp))) {
-      $plan.Add(@{ Source = $file.FullName; Target = Join-Path $target $file.Name })
+      $plan.Add(@{ Source = $file.FullName; Target = Join-Path $target $file.Name; Size = $file.Length })
       $bytes += $file.Length
     }
     if (-not $hasSidecar) {
-      $plan.Add(@{ Source = $srcImport; Target = $dstImport })
-      $bytes += (Get-Item -LiteralPath $srcImport).Length
+      $size = (Get-Item -LiteralPath $srcImport).Length
+      $plan.Add(@{ Source = $srcImport; Target = $dstImport; Size = $size })
+      $bytes += $size
     }
     $assets++
   }
@@ -233,10 +245,19 @@ function Copy-PeerSlotImports($from, $repo) {
   $floor = (Get-PcDiskSettings (Join-Path $vt 'work217/runner_settings.txt')).Floor
   $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($vt))
   if ((Read-PcFreeBytes $drive) -lt ($floor * 1GB + $bytes)) { return 0 }
+  # Record exact donor bytes under the reset lock before copying. A stopped copy can leave only
+  # absent paths or these proven bytes, and the existing reset rules still protect any other writes.
+  $writes = @(foreach ($copy in $plan) {
+    @{ path = $copy.Target.Substring($repo.Length + 1).Replace('\', '/'); hash = Hash $copy.Source; size = $copy.Size; rebuildable = $true }
+  })
+  if (-not (Test-SlotHeld $slot $ledger.token) -or (Test-SlotHold $slot)) { throw 'slot import lease lost before recording' }
+  Add-SlotWrites $ledger 'import-seed' $writes
+  Write-SlotLedger $slot $ledger
   # Private copies, not hardlinks: Godot can replace these without changing the donor.
   $null = [IO.Directory]::CreateDirectory($target)
   foreach ($copy in $plan) {
-    $temp = "$($copy.Target).seed-$([guid]::NewGuid().ToString('N'))"
+    # Even for a sidecar, stage inside the ignored cache so a killed copy cannot leave a stray project file.
+    $temp = Join-Path $target ('.seed-' + [guid]::NewGuid().ToString('N'))
     try {
       [IO.File]::Copy($copy.Source, $temp)
       [IO.File]::Move($temp, $copy.Target)
@@ -245,7 +266,7 @@ function Copy-PeerSlotImports($from, $repo) {
   return $assets
 }
 
-function Seed-SlotImportsFromPeer($slot, $repo, $pin, $engine, $config) {
+function Seed-SlotImportsFromPeer($slot, $repo, $pin, $engine, $config, $ledger) {
   $choices = @(foreach ($name in Get-SlotNames gpu) {
     $dir = Join-Path $slotsRoot $name
     if ($dir -eq $slot -or -not [IO.Directory]::Exists($dir)) { continue }
@@ -274,7 +295,7 @@ function Seed-SlotImportsFromPeer($slot, $repo, $pin, $engine, $config) {
       $from = Join-Path $dir 'repo'
       $proof = Get-SlotImportProof $from
       if ($proof.stamp -cne $choice.Proof.stamp -or (Run-Git -C $from rev-parse HEAD) -cne $proof.pin) { continue }
-      if ((Copy-PeerSlotImports $from $repo) -gt 0) { return $choice.Name }
+      if ((Copy-PeerSlotImports $from $slot $repo $ledger) -gt 0) { return $choice.Name }
     } catch { Write-Verbose "slot import donor $($choice.Name) not usable: $($_.Exception.Message)" }
     finally {
       if ($reset) { $reset.Dispose() }
@@ -283,7 +304,7 @@ function Seed-SlotImportsFromPeer($slot, $repo, $pin, $engine, $config) {
   }
 }
 
-function Update-SlotImport($slot, $repo, $godot, $phase) {
+function Update-SlotImport($slot, $repo, $godot, $phase, $ledger) {
   $exe = Get-Item -LiteralPath $godot
   $engine = "$($exe.FullName) $($exe.Length) $($exe.LastWriteTimeUtc.Ticks)"
   $file = Assert-PayloadPath $repo 'godot/.godot/slot_import.json'
@@ -302,7 +323,7 @@ function Update-SlotImport($slot, $repo, $godot, $phase) {
       $before.config -ceq $config -and $before.fleet -ceq $fleet) {
     Write-Output 'warm import'
   } else {
-    $donor = Seed-SlotImportsFromPeer $slot $repo $pin $engine $config
+    $donor = Seed-SlotImportsFromPeer $slot $repo $pin $engine $config $ledger
     if ($donor) { Write-Output "cold import, seeded from $donor" } else { Write-Output 'cold import, full' }
   }
 }
