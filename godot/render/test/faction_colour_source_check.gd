@@ -5,7 +5,12 @@ extends SceneTree
 # engine, weapon, shield) are the json's own, including Eclipse violet and a hit colour for the factions without shields.
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FLOOK := preload("res://fx/faction_look.gd")
+const HT := preload("res://render/hull_table.gd")
+const MAP := preload("res://ui/campaign/map3d_system.gd")
+const ORDERS := preload("res://ui/theme/orders_kit.gd")
+const CRAFT := preload("res://render/squadron_craft.gd")
 const FACS := ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]
+const PALETTE_READERS := ["res://ui/campaign/map3d_system.gd", "res://render/squadron_craft.gd", "res://render/hull_table.gd"]
 var fails := 0
 var checks := 0
 
@@ -32,7 +37,54 @@ func _scan(dir: String, out: Array) -> void:
 			out.append(dir.path_join(f))
 
 
+func _check_local_palettes() -> void:
+	# Match faction-keyed values, including arrays or dictionaries split across lines. Geometry and animation tables
+	# may still use faction keys, but those entries must not contain colour literals.
+	var key := "(?:\"|')(?:%s)(?:\"|')\\s*:\\s*" % "|".join(FACS)
+	var literal := "(?:\\b(?:Color(?:8)?|Vector3)\\s*\\(|\\bColor\\.(?:[A-Z_]+|html\\s*\\(|from_\\w+\\s*\\()|[\"']#?[0-9a-fA-F]{6,8}[\"'])"
+	var entry := RegEx.create_from_string(key + "(\\[(?:[^\\[\\]]|\\[[^\\[\\]]*\\])*\\]|\\{(?:[^{}]|\\{[^{}]*\\})*\\}|" + literal + ")")
+	var colour := RegEx.create_from_string(literal + "|\\[\\s*(?:\\d*\\.\\d+|\\d+)\\s*,\\s*(?:\\d*\\.\\d+|\\d+)\\s*,\\s*(?:\\d*\\.\\d+|\\d+)")
+	for path in PALETTE_READERS:
+		var source := FileAccess.get_file_as_string(path)
+		check(not source.is_empty(), "could not read " + path)
+		for hit in entry.search_all(source):
+			check(colour.search(hit.get_string(1)) == null, "%s has a local faction colour entry: %s" % [path, hit.get_string()])
+
+
+func _check_finish(fac: String, src: Dictionary) -> void:
+	var finish: Dictionary = src.get("hull_finish", {})
+	var base := str(finish.get("base", ""))
+	var trim := str(finish.get("trim", ""))
+	check(Color.html_is_valid(base) and Color.html_is_valid(trim) and finish.has_all(["metallic", "roughness"]),
+		fac + " is missing its hull finish")
+	if not Color.html_is_valid(base) or not Color.html_is_valid(trim) or not finish.has_all(["metallic", "roughness"]):
+		return
+	check(HT.finish(fac) == [base, finish["metallic"], finish["roughness"]], fac + " fallback finish does not match the json")
+	var map := MAP.look(fac)
+	var accent := ORDERS.faction_accent(fac)
+	check(map["text"] == accent and map["light"] == accent, fac + " map accent does not match the front end")
+	check(map["base"] == Color.html(base) and map["main"] == Color.html(trim), fac + " map paint does not match the json")
+	var system := MAP.new()
+	var env := Environment.new()
+	system.sky(env, fac, 1)
+	var sky := env.sky.sky_material as ShaderMaterial
+	for i in 3:
+		var rgb: Array = src["nebula"][i]
+		check(sky.get_shader_parameter("c%d" % (i + 1)) == Vector3(rgb[0], rgb[1], rgb[2]),
+			fac + " map sky does not match the json")
+	var node := CRAFT.make(fac, CRAFT.kind_for({"fac": fac}))
+	var mesh := (node.get_child(0) as MeshInstance3D).mesh
+	check(mesh.get_surface_count() >= 2, fac + " squadron craft is missing base or trim")
+	if mesh.get_surface_count() >= 2:
+		var skin := mesh.surface_get_material(0) as ShaderMaterial
+		var detail := mesh.surface_get_material(1) as ShaderMaterial
+		check(skin != null and skin.get_shader_parameter("paint") == Color.html(base), fac + " squadron base does not match the json")
+		check(detail != null and detail.get_shader_parameter("paint") == Color.html(trim), fac + " squadron trim does not match the json")
+	node.free()
+
+
 func _run() -> void:
+	_check_local_palettes()
 	var files: Array = []
 	_scan("res://", files)
 	check(files.size() > 50, "found only %d scripts under res://" % files.size())
@@ -56,6 +108,7 @@ func _run() -> void:
 		for f in FACS:
 			check(FLOOK.has(f), "faction_looks.json has no " + f)
 			var src: Dictionary = raw.get(f, {})
+			_check_finish(f, src)
 			var eng = src.get("engine")
 			var wpn = src.get("weapon")
 			check(eng is Array and FLOOK.engine(f).is_equal_approx(Color(eng[0], eng[1], eng[2])), f + " engine is not the json's")
@@ -68,5 +121,9 @@ func _run() -> void:
 	check(e.b > e.g and e.r > e.g, "Eclipse engines are not violet: %s" % e)
 	check(w.b > w.g and w.r > w.g, "Eclipse weapons are not violet: %s" % w)
 	check(FLOOK.engine("hegemony").b > FLOOK.engine("hegemony").r, "Hegemony engines are not blue (Oct 26 ruling)")
+	check(HT.finish("obj") == HT.finish("hegemony") and HT.finish("craft") == HT.finish("hegemony"),
+		"generic craft and world objects use the neutral fallback finish")
+	var eclipse := Color.html(HT.finish("deathless")[0])
+	check(eclipse.b > eclipse.r and eclipse.r > eclipse.g, "Eclipse fallback paint must be violet-black, not green")
 	print("faction_colour_source_check: %d scripts, %d checks, %d fails" % [files.size(), checks, fails])
 	quit(1 if fails > 0 else 0)
