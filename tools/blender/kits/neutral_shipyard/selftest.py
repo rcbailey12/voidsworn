@@ -1,11 +1,13 @@
 """Check the written kit and prove its export checker rejects broken evidence."""
 import argparse
 from copy import deepcopy
+from io import BytesIO
 import json
 from pathlib import Path
 import sys
 
 import numpy as np
+from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parents[2]/'recipe'))
@@ -58,12 +60,33 @@ def outside_station(g):
             node.setdefault('translation',[0,0,0])[0] += 6
 
 
+def check_microfinish(code, folder, g, blob):
+    """Guard against coarse trim noise in the exported albedo, before lights."""
+    manifest = json.loads((folder/'manifest.json').read_text(encoding='utf-8'))
+    steel = next(m for m in g['materials'] if m['name']=='S2_neutral_steel')
+    slot = steel['pbrMetallicRoughness']['baseColorTexture']['index']
+    source = g['textures'][slot]['source']
+    view = g['bufferViews'][g['images'][source]['bufferView']]
+    start = view.get('byteOffset',0)
+    with Image.open(BytesIO(blob[start:start+view['byteLength']])) as baked:
+        # At 1080p and 45 degrees the focus planes sample about 50 and 8
+        # px per world unit. Test 2x those rates for surfaces nearer the camera.
+        for cam, rate, limit in ((26,100,8), (170,16,2)):
+            n = max(1,round(manifest['map_repeat']*rate))
+            pixels = np.asarray(baked.convert('RGB').resize((n,n),Image.Resampling.BOX))
+            spread = float(pixels.std(axis=(0,1)).max())
+            if spread > limit:
+                raise AssertionError(f'{code} coarse albedo noise at cam {cam}: {spread:.2f} > {limit}')
+            print(f'PASS {code} trim at cam {cam} sampling: {spread:.2f}/255 albedo spread')
+
+
 def test(scratch):
     codes = {code:load(scratch,code) for code in ('S2','S2w')}
     for spec,folder,g,blob in codes.values():
         errors = inspect(spec,folder,g,blob)['problems']
         if errors:
             raise AssertionError((spec['ship'],errors))
+        check_microfinish(spec['ship'],folder,g,blob)
     for mod in ('work_deck','partial_frame','tower_west','tower_east','service_module',
                 'clamp_-11.8_-1','clamp_-11.8_+1','clamp_+11.8_-1','clamp_+11.8_+1'):
         a,b=(geometry(g,blob,mod) for _,_,g,blob in codes.values())

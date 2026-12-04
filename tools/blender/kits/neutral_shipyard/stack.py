@@ -7,12 +7,13 @@ from mathutils.bvhtree import BVHTree
 from joint_check import check_mesh
 import paint_stack as shared
 
-TILE_WORLD = 11.0
+TILE_WORLD = .96
 AO_LIGHT = .45
+# Linear tints: zinc-grey beams, warm off-white covers and graphite service bays.
 COATS = {
-    'plate': (.71,.74,.75), 'plate2': (.87,.88,.86), 'trim': (.67,.68,.66),
-    'edge': (.62,.63,.65), 'frame': (.54,.58,.60), 'deck': (.40,.42,.43),
-    'recess': (.26,.28,.29), 'weld': (.80,.77,.72), 'oxide': (.65,.43,.27),
+    'plate': (.69,.68,.65), 'plate2': (.89,.87,.82), 'trim': (.66,.65,.62),
+    'edge': (.58,.58,.56), 'frame': (.54,.54,.52), 'deck': (.43,.42,.40),
+    'recess': (.26,.26,.25), 'weld': (.75,.73,.69), 'oxide': (.64,.45,.30),
 }
 GLASS = {
     'glass_dark': ((.045,.061,.069), 0),
@@ -23,30 +24,30 @@ GLASS = {
 
 
 def maps(out, res, cell):
-    """Bake only fine steel grain and pitting. No structural features in the trim."""
+    """Subpixel mill finish. No low-frequency dirt, streaks or seams in the tile."""
     rng = np.random.default_rng(2924)
 
-    def noise(size):
+    def sample(field):
         # Extend by one cell when filtering so the tile wraps without a seam.
-        field = rng.integers(0, 256, (size,size), dtype=np.uint8)
+        size = field.shape[0]
         wrap = np.pad(field, 1, mode='wrap')
         return np.asarray(Image.fromarray(wrap).resize(
             (res,res), Image.Resampling.BILINEAR, box=(1,1,size+1,size+1)), dtype=np.float32)/255
 
-    grime = noise(97)
-    grind = noise(512)
-    pores = noise(1152)
-    pitting = np.clip((pores-.59)*3.4,0,1)
-    value = .54 + .35*(grime-.5) + .58*(grind-.5) - .26*pitting
-    rough = .68 + .55*(grime-.5) + .50*(grind-.5) + .13*pitting
-    metal = .58 - .25*pitting - .16*grime
-    ao = .99 - .17*pitting
-    height = .37*grind - .57*pitting
-    dx = (np.roll(height, -1, 1)-np.roll(height, 1, 1))*1.62
-    dy = (np.roll(height, 1, 0)-np.roll(height, -1, 0))*1.62
+    # A pit is about .002 world units wide on a 72-unit yard. Tiny dark cores
+    # and their roughness are in the mipped maps, not broad speckle or white grit.
+    seeds = rng.integers(0, 256, (512,512), dtype=np.uint8)
+    pitting = sample(np.where(seeds > 181, 255, 0).astype(np.uint8))
+    value = .56 * (1 - .59*pitting)
+    rough = .43 + .55*pitting
+    metal = .59 - .32*pitting
+    ao = .99 - .06*pitting
+    height = -.13*pitting
+    dx = (np.roll(height, -1, 1)-np.roll(height, 1, 1))*1.60
+    dy = (np.roll(height, 1, 0)-np.roll(height, -1, 0))*1.60
     nz = 1/np.sqrt(1+dx*dx+dy*dy)
     layers = {
-        'albedo': (value*1.017, value, value*.994),
+        'albedo': (value, value, value),
         'orm': (ao, rough, metal),
         'normal': (.5+.5*dx*nz, .5+.5*dy*nz, .5+.5*nz),
     }
@@ -107,9 +108,31 @@ def materials(images):
     return result
 
 
+def plate_tones(mesh):
+    """One restrained shade per connected piece, anchored to its geometry."""
+    parent = list(range(len(mesh.vertices)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for edge in mesh.edges:
+        a,b = sorted(root(i) for i in edge.vertices)
+        parent[b] = a
+    islands = [root(i) for i in range(len(parent))]
+    shades = {}
+    for i in set(islands):
+        x,y,z = mesh.vertices[i].co
+        seed = np.sin(x*12.9898 + y*78.233 + z*37.719)*43758.5453
+        shades[i] = .94 + .12*(seed % 1)
+    return [shades[i] for i in islands]
+
+
 def finish(objects):
     # Let the actual bevel modifier mark the machined faces. This temporary
-    # slot travels through triangulation, then folds back into the one steel draw.
+    # slot is checked, then folds back into the one steel draw.
     marker = bpy.data.materials.new('Yard_joint_marker')
     bpy.ops.object.select_all(action='DESELECT')
     for ob in objects:
@@ -126,10 +149,8 @@ def finish(objects):
         if slot != -1:
             painted = [p.index for p in ob.data.polygons if p.material_index == slot]
             joint_faces += check_mesh(ob, painted)
-        ob.modifiers.new('triangulate_for_normal_maps','TRIANGULATE')
     if not joint_faces:
         raise ValueError('joint check found no machined faces')
-    bpy.ops.object.convert(target='MESH')
     verts, faces = [], []
     for ob in objects:
         offset = len(verts)
@@ -151,6 +172,11 @@ def finish(objects):
         uv = mesh.uv_layers['Yard_trim'].data
         ca = mesh.color_attributes['Yard_wear']
         mesh.color_attributes.active_color = ca
+        tones = plate_tones(mesh)
+        coat = np.asarray(COATS[zone], dtype=np.float32)
+        if zone in ('edge','frame','weld'):
+            # Hardware shade changes are quieter than changes on large sheets.
+            tones = [1 + (t-1)*.35 for t in tones]
         colours = np.ones((len(mesh.loops),4),np.float32)
         uvs = np.zeros((len(mesh.loops),2),np.float32)
         for poly in mesh.polygons:
@@ -160,21 +186,27 @@ def finish(objects):
             k = max(range(3),key=lambda i: abs(n[i]))
             u,v = (k+1)%3,(k+2)%3
             c = poly.center
-            cavity = tree.ray_cast(c+n*.031,n,.79)[3]
-            near_shear = ob['module'] in ('rail_1_+1','portal_2','crane_fold')
-            fade = .89 + .065*np.sin(c.x*1.3+c.z*.43) + .042*np.cos(c.y*2.7+c.z*2.3)
-            fade *= (.73+.23*min(cavity/.79,1)) if cavity is not None else 1
-            fade *= 1.16 if poly.material_index == joint_slot else 1
-            if near_shear and zone in ('recess','frame','edge'):
-                fade *= .87
+            offset = n*.012
+            edge_wear = poly.material_index == joint_slot
             for li in poly.loop_indices:
-                q = mesh.vertices[mesh.loops[li].vertex_index].co
+                vi = mesh.loops[li].vertex_index
+                q = mesh.vertices[vi].co
                 uvs[li] = (q[u]/TILE_WORLD + .36, q[v]/TILE_WORLD + .59)
-                colours[li,:3] = [min(1,p*fade) for p in COATS[zone]]
+                # Shade only where another surface shelters this point. Paint
+                # before triangulation so a large plate never gains a paint diagonal.
+                cavity = tree.ray_cast(q.lerp(c,.10)+offset,n,.62)[3]
+                shelter = 0 if cavity is None else 1-cavity/.62
+                fade = tones[vi]*(1-.25*shelter)
+                if edge_wear:
+                    fade *= 1+.14*(1-shelter)
+                colours[li,:3] = np.minimum(1, coat*fade)
         uv.foreach_set('uv', uvs.ravel())
         ca.data.foreach_set('color', colours.ravel())
         if joint_slot != -1:
             mesh.materials.pop(index=joint_slot)
     bpy.data.materials.remove(marker)
+    for ob in objects:
+        ob.modifiers.new('triangulate_for_normal_maps','TRIANGULATE')
+    bpy.ops.object.convert(target='MESH')
     print(f'PASS joint check: {joint_faces:,} painted chamfer faces backed by mesh creases')
     return joint_faces

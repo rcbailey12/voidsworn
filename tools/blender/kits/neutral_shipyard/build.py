@@ -4,6 +4,7 @@ from collections import defaultdict
 import json
 import math
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -90,7 +91,7 @@ def batch_modules(geometry):
     return result
 
 
-def build(code, scratch, revision):
+def build(code, scratch, revision, run):
     print('BUILD', code, flush=True)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -151,13 +152,30 @@ def build(code, scratch, revision):
                              export_vertex_color_name='Yard_wear', export_all_vertex_colors=False)
     for row in parts.details:
         row.pop('anchors')
-    write(out/'manifest.json',dict(code=code, stage='pilot bake, not installed', revision=revision,
+    write(out/'manifest.json',dict(code=code, stage='pilot bake, not installed', revision=revision, run=run,
                                   build_sheet='docs/ship_pipeline/build_sheets/neutral_shipyard/README.md',
                                   source_maps=res, ao_light_affect=stack.AO_LIGHT, map_repeat=stack.TILE_WORLD,
                                   painted_joint_faces=joint_faces,
                                   modules=parts.rows, fittings=parts.details, anchors=yard.anchors,
                                   movement=pivots))
     return out
+
+
+def job_run():
+    task = REPO/'CODEX_TASK.md'
+    if task.is_file():
+        match = re.search(r'^## THIS IS THE JOB NOW \(run ([1-9][0-9]*)\b',
+                          task.read_text(encoding='utf-8-sig'), re.M)
+    else:
+        # The Board captures from a detached checkout, without the runner's task file.
+        message = subprocess.check_output(
+            ['git','-C',str(REPO),'log','-1','--format=%B',
+             '--grep=^Run-Number: [1-9][0-9]*$', '--', str(HERE.relative_to(REPO))],
+            encoding='utf-8')
+        match = re.search(r'^Run-Number: ([1-9][0-9]*)$', message, re.M)
+    if not match:
+        raise ValueError('Cannot find the shipyard job run number in the task or kit commit')
+    return int(match[1])
 
 
 def main():
@@ -170,9 +188,11 @@ def main():
     if out == REPO or REPO in out.parents:
         parser.error('use a scratch folder outside the checkout')
     revision = subprocess.check_output(['git','-C',str(REPO),'rev-parse','HEAD'],text=True).strip()
+    run = job_run()
+    print('Shipyard job run', run, flush=True)
     joint_check.selftest(stack.maps, out)
     for code in ([args.variant] if args.variant else SPEC):
-        build(code,out,revision)
+        build(code,out,revision,run)
 
 
 if __name__ == '__main__':

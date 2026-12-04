@@ -37,6 +37,11 @@ func _run() -> void:
 		_fail("Pilot capture needs the PC Forward+ renderer")
 		return
 	var folder := args[0].path_join(code)
+	var manifest: Variant = JSON.parse_string(FileAccess.get_file_as_string(folder.path_join("manifest.json")))
+	if not manifest is Dictionary or int(manifest.get("run", 0)) < 1:
+		_fail("Missing job run in the shipyard manifest")
+		return
+	var run := int(manifest.run)
 	var glb := folder.path_join(code + ".glb")
 	var check = JSON.parse_string(FileAccess.get_file_as_string(folder.path_join(code + "_check.json")))
 	var glb_sha := FileAccess.get_sha256(glb)
@@ -74,7 +79,7 @@ func _run() -> void:
 	if not _fittings(check.anchors, not verify):
 		_fail("Missing fitted anchors on imported yard")
 		return
-	print("PASS %s Godot pilot import: %d generated LODs, %d fitted anchors, AO 0.45" % [code, lods, check.anchors.size()])
+	print("PASS %s run %d Godot pilot import: %d generated LODs, %d fitted anchors, AO 0.45" % [code, run, lods, check.anchors.size()])
 	if verify:
 		quit(0)
 		return
@@ -103,7 +108,7 @@ func _run() -> void:
 		ships[1 - i].hide()
 		_pose(Vector3.ZERO, 26.0)
 		_put(canvas, await _grab(), Vector2i(960 + i * 480, 395), Vector2i(474, 259))
-	await _stamp(canvas, code, check)
+	await _stamp(canvas, code, run, check)
 	var name := shots.path_join(code + "_pilot.png")
 	if preload("res://tools/picture_provenance.gd").save_png(canvas, name, "pre-merge capture") != OK:
 		_fail("Could not save labelled pilot and provenance")
@@ -112,7 +117,7 @@ func _run() -> void:
 	if report == null:
 		_fail("Could not save the pilot report")
 		return
-	report.store_string(JSON.stringify({"stage": STAGE, "generated_lods": lods,
+	report.store_string(JSON.stringify({"stage": STAGE, "run": run, "generated_lods": lods,
 		"texture_bytes": _texture_bytes(compressed), "scene_video_bytes": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED),
 		"anchor_overlay": check.off_hull, "glb_sha256": glb_sha}, "\t"))
 	print("PASS %s camera 26 and 170 capture, %s" % [code, STAGE])
@@ -276,7 +281,7 @@ func _overlay_fittings(frame: Image) -> void:
 		frame.fill_rect(Rect2i(pixel - Vector2i(2, 2), Vector2i(5, 5)), tint)
 
 
-func _stamp(canvas: Image, code: String, check: Dictionary) -> void:
+func _stamp(canvas: Image, code: String, run: int, check: Dictionary) -> void:
 	# Render text into the PNG rather than rely on the post surrounding it.
 	var overlay := SubViewport.new()
 	overlay.size = canvas.get_size()
@@ -284,7 +289,7 @@ func _stamp(canvas: Image, code: String, check: Dictionary) -> void:
 	overlay.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	root.add_child(overlay)
 	var lines := [
-		[Vector2(15, 9), "%s  |  run 1  |  %s  |  anchor_overlay %d off hull" % [code, STAGE, check.off_hull]],
+		[Vector2(15, 9), "%s  |  run %d  |  %s  |  anchor_overlay %d off hull" % [code, run, STAGE, check.off_hull]],
 		[Vector2(15, 367), "CAM 170     V17_37 Sunward Crusade  /  %s shipyard  /  H10_23 Meridian Directorate" % code],
 		[Vector2(15, 654), "CAM 26     %s work bay  /  dots show the fitted anchors in this crop" % code],
 		[Vector2(966, 654), "CAM 26     V17_37"],
