@@ -218,17 +218,27 @@ def legacy_panel_colour(c, colour):
 _LUMA = (.2126, .7152, .0722)
 _METAL_RGB = np.array((.90, .82, 1.25))
 METAL_HUE = tuple(_METAL_RGB / (_METAL_RGB @ _LUMA))
+METAL_VALUE_GAIN = 3.10
+METAL_VALUE_CEILING = .30  # linear luma, well below near-white even at the hue's brightest channel
 
 
 def authored_albedo(c, colour):
-    """Retain linear value, but put every exterior coat on one metal hue."""
-    from paint_stack import mulc, node
+    """Lift the authored metal without filling the cuts or tinting the bands."""
+    from paint_stack import math_, mulc, node, ramp
 
-    value = node(c.nt, 'ShaderNodeRGBToBW')
-    c.nt.links.new(colour, value.inputs[0])
-    coat = node(c.nt, 'ShaderNodeRGB').outputs[0]
+    nt = c.nt
+    value = node(nt, 'ShaderNodeRGBToBW')
+    nt.links.new(colour, value.inputs[0])
+    luma = value.outputs[0]
+    coat = node(nt, 'ShaderNodeRGB').outputs[0]
     coat.default_value = (*METAL_HUE, 1.)
-    return mulc(c.nt, coat, value.outputs[0])
+    # Deep cuts get less lift than open iron. A uniform gain moved both into
+    # the same range after the bake's sRGB conversion and lost local contrast.
+    open_metal = ramp(nt, luma, .003, .020)
+    boost = math_(nt, 'ADD', .55, math_(nt, 'MULTIPLY', .45, open_metal))
+    gain = math_(nt, 'ADD', 1., math_(nt, 'MULTIPLY', METAL_VALUE_GAIN - 1., boost))
+    lifted = math_(nt, 'MULTIPLY', luma, gain)
+    return mulc(nt, coat, math_(nt, 'MINIMUM', lifted, METAL_VALUE_CEILING))
 
 
 def panel_nodes(c, col, amount, families=None, cells=None):

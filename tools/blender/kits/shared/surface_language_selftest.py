@@ -61,17 +61,21 @@ def check():
     armour, (rivets, _), courses = sunward.forged_plates(
         fine_rings, [0], (.36, .4), (.03, .08), {'siron': 1}, step_every=4, audit=forged.top)
     assert courses and rivets
-    vertices, _ = armour['siron']
+    vertices, faces = armour['siron']
     heights = {round(v[2], 5) for v in vertices}
-    assert {-.009, .0252, .035, .05075} <= heights, 'missing plate thickness, laps or ribs'
-    assert max(max(p[0] for p in poly) - min(p[0] for p in poly)
-               for _, parts in forged.by_facet.values() for poly, _, _ in parts) <= .33 + 1e-6, 'oversize strake'
-    assert .05075 < max(p[2] for p in rivets) < .065, 'missing low raised rib rivets'
+    assert {-.009, .0495, .063, .075, .12375} <= heights, 'missing plate thickness, laps, shoulders or ribs'
+    walls = [[Vector(vertices[i]) for i in face] for face in faces if len(face) == 4]
+    assert any(min(v.z for v in wall) < 0 and max(v.z for v in wall) > .035
+               and abs((wall[1] - wall[0]).cross(wall[2] - wall[0]).normalized().z) < 1e-5
+               for wall in walls), 'plates have no exposed standing walls'
+    assert max(max(p[1] for p in poly) - min(p[1] for p in poly)
+               for _, parts in forged.by_facet.values() for poly, _, _ in parts) <= .33 + 1e-6, 'wide strake'
+    assert .12375 < max(p[2] for p in rivets) < .136, 'missing low raised rib rivets'
     assert any(v[1] > .85 for v in rivets) and any(v[1] < -.85 for v in rivets), 'missing edge rivets'
     # A long diagonal crosses several source triangles. Longitudinal and
     # cross-course edges alone would reproduce the run 7 rectangular strakes.
     angled = [(a, b) for _, parts in forged.by_facet.values() for poly, _, _ in parts for a, b in edges(poly)
-              if .06 < abs(a[0] - b[0]) and .65 < abs((a[1] - b[1]) / (a[0] - b[0])) < 2.4]
+              if .06 < abs(a[0] - b[0]) and .16 < abs((a[1] - b[1]) / (a[0] - b[0])) < 2.4]
     assert len(angled) >= 12, 'missing interlocking diagonal plate edges'
     forged.prove('Sunward fixture')
 
@@ -83,6 +87,13 @@ def check():
     assert cuts and beads[0][1], 'missing cut-in access pocket or seated pipe'
     assert finish(facets, boundary, top, .035, -.009, .0045, mesh, recesses=cuts, solid=True)
     assert any(abs(z - .0295) < 1e-7 for _, _, z in mesh[0]), 'access pocket has no recessed floor'
+    lap = ([], [])
+    sunward._repair_lap(facets, top, .035, 1, lap)
+    assert lap[1] and min(v[2] for v in lap[0]) < .035 < max(v[2] for v in lap[0]), 'repair lap is not seated over its plate'
+
+    long_plate = rect(0, 1.8, 0, .4)
+    long_cuts, long_beads = sunward._plate_service(planar_facets(long_plate, 0), long_plate, .035, 1, False)
+    assert len(long_cuts) == len(long_beads) == 3, 'long Hammer strake lost its distributed service detail'
 
     machined = LayoutAudit()
     meridian_rings = [rings[0], [(2., y, z) for _, y, z in rings[0]], rings[1]]

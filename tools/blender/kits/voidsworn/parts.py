@@ -209,26 +209,34 @@ def _plate_service(facets, top, height, unit, rib):
     """Small access pocket and a seated weld or pipe, never a second big slab."""
     from surface_layout import area2, edges, inset, intersect, rect
 
-    centre = sum((Vector(p) for p in top), Vector((0., 0.))) / len(top)
-    x, y = centre
     cuts, beads = [], []
     if not rib:
         # These pockets and pipes leave room for the edge rivets. Small tips
         # simply carry their edge run, without crossing into another plate.
         inner = inset(top, .034 * unit)
-        for run, across in ((.090, .032), (.060, .022), (.034, .016)):
-            dx, dy = run * unit, across * unit
-            pocket = rect(x - dx, x + dx, y - dy, y + dy)
-            pipe = rect(x - dx, x + dx, y + 1.6 * dy, y + 2.4 * dy)
-            if (area2(intersect(pocket, inner)) < area2(pocket) * .999
-                    or area2(intersect(pipe, inner)) < area2(pipe) * .999):
+        lo, hi = min(p[0] for p in top), max(p[0] for p in top)
+        bottom, upper = min(p[1] for p in top), max(p[1] for p in top)
+        count = max(1, round((hi - lo) / (.68 * unit)))
+        length = (hi - lo) / count
+        for i in range(count):
+            bay = intersect(top, rect(lo + i * length, lo + (i + 1) * length, bottom, upper))
+            if not bay:
                 continue
-            cuts.append((pocket, .0055 * unit, .0032 * unit))
-            a, b = pipe[0], pipe[2]
-            axis = Vector((1., 0.))
-            path = [((u, v), axis) for u, v in (a, (a[0] + .25 * dx, b[1]), (b[0] - .25 * dx, b[1]), (b[0], a[1]))]
-            beads.append(_seated_bead(facets, path, height, .006 * unit))
-            break
+            x, y = (sum(v) / len(bay) for v in zip(*bay))
+            for run, across in ((.090, .032), (.060, .022), (.034, .016)):
+                dx, dy = run * unit, across * unit
+                pocket = rect(x - dx, x + dx, y - dy, y + dy)
+                pipe = rect(x - dx, x + dx, y + 1.6 * dy, y + 2.4 * dy)
+                if (area2(intersect(pocket, inner)) < area2(pocket) * .999
+                        or area2(intersect(pipe, inner)) < area2(pipe) * .999):
+                    continue
+                cuts.append((pocket, .0055 * unit, .0032 * unit))
+                a, b = pipe[0], pipe[2]
+                axis = Vector((1., 0.))
+                path = [((u, v), axis) for u, v in (a, (a[0] + .25 * dx, b[1]),
+                                                     (b[0] - .25 * dx, b[1]), (b[0], a[1]))]
+                beads.append(_seated_bead(facets, path, height, .006 * unit))
+                break
     if rib:
         # The transverse strap is welded between the side courses.
         trimmed = inset(top, .014 * unit)
@@ -239,6 +247,21 @@ def _plate_service(facets, top, height, unit, rib):
                 path = [(Vector(a).lerp(Vector(b), t), tangent) for t in (.12, .24, .39, .61, .76, .88)]
                 beads.append(_seated_bead(facets, path, height, .005 * unit))
     return cuts, beads
+
+
+def _repair_lap(facets, top, height, unit, mesh, cuts=()):
+    """Seat a Hammer-sized repair lap in the clear land beside the service pocket."""
+    from surface_layout import area2, finish, inset, intersect, rect
+
+    x, y = (sum(v) / len(top) for v in zip(*top))
+    plate = rect(x - .114 * unit, x + .114 * unit, y - .097 * unit, y - .045 * unit)
+    land = inset(top, .040 * unit)  # clear the perimeter fasteners
+    if area2(intersect(plate, land)) < area2(plate) * .999 or any(
+            area2(intersect(plate, pocket)) > 1e-8 for pocket, _, _ in cuts):
+        return
+    bevel = .0045 * unit
+    finish(facets, plate, inset(plate, bevel), height + .012 * unit, height - .004 * unit,
+           bevel, mesh, solid=True, shoulder=height + .007 * unit)
 
 
 def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False, offset=True,
@@ -254,12 +277,15 @@ def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False,
     rings = [[Vector(p) for p in ring] for ring in rings]
     n = len(rings[0])
     lo, hi = sorted((rings[0][0].x, rings[-1][0].x))
-    rise = min(max(thick), .035 * unit)
-    rib_rise = rise * 1.45
+    # Hammer: standing iron laps and taller transverse heels. Keep the plates
+    # within their own cells and preserve the smaller hull's height limit.
+    rise = min(max(thick), .075 * unit)
+    rib_rise = min(rise * 1.65, .13 * unit)
     hull_height = max(p.z for ring in rings for p in ring) - min(p.z for ring in rings for p in ring)
-    # Bound both axes, while preserving the transverse frame locations.
-    # Shallow secondary lofts use a minimum tooling scale, not hairline strips.
-    span = min(size[1] * 1.45, max(hull_height * .25, .33 * unit))
+    # Keep the Hammer's long fore-to-aft pitch, but keep the courses narrow
+    # across the hull. Shallow fittings still need a minimum tooling width.
+    span = size[1] * 3.5
+    max_width = max(hull_height * .25, .33 * unit)
     # Every lane shares the same run of frames. Never shift a rib to suit an
     # individual plate. The bow and stern finish at the actual loft extent.
     pitch = 2.55 * unit * (step_every / 5 if step_every else 1)
@@ -282,7 +308,7 @@ def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False,
         facets = loft_facets(rings, face, width, skin_mesh)
         if not facets:
             continue
-        lanes = max(1, round(width / size[0]), math.ceil(width / span))
+        lanes = max(1, round(width / size[0]), math.ceil(width / max_width))
         lane_width = width / lanes
         mid_y = sum(r[k].y + r[face].y for r in rings)
         # Diagonals mirror from the ridge and point along +X toward the bow.
@@ -321,33 +347,40 @@ def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False,
                     for i, cell in enumerate(cells):
                         cell = intersect(cell, rect(left, right, v0, v1))
                         base = inset(cell, .006 * unit)
-                        bevel = min((.006 if rib else .0045) * unit, lane_width * .045)
+                        bevel = min((.014 if rib else .011) * unit, lane_width * .09)
                         top = inset(base, bevel)
                         if not top:
                             continue
                         # A shallow alternating lap exposes the edge of the
                         # taller course without intersecting the next plate.
-                        height = rib_rise if rib else rise * (1 if (station + row + i) % 2 else .72)
-                        mat = names[(seed + (0 if rib else station + row + i + 1)) % len(names)]
+                        height = rib_rise if rib else rise * (1 if (station + row + i) % 2 else .66)
+                        shoulder = height - min(.012 * unit, height * .28)
+                        tone = (seed + (0 if rib else station + row + i + 1)) % len(names)
+                        mat = names[tone]
                         cuts, beads = _plate_service(facets, top, height, unit, rib)
                         if not finish(facets, base, top, height, -.009 * unit, bevel, acc[mat],
-                                      solid=True, recesses=cuts, audit=audit):
+                                      solid=True, recesses=cuts, audit=audit, shoulder=shoulder):
                             continue
                         laid += 1
                         rivets.extend(beads)
+                        if not rib and (seed + station + row + i) % 3 == 0:
+                            _repair_lap(facets, top, height, unit, acc[names[(tone + 1) % len(names)]], cuts)
                         # Follow every edge of the same cell, including the long
                         # diagonal, and use the local triangle normal for each stud.
-                        radius = min(rr, .016 * unit, lane_width * .064)
+                        radius = min(rr, .013 * unit, lane_width * .08)
                         seats = inset(top, radius * 1.4)
                         for u, v in edges(seats):
                             length = math.dist(u, v)
                             if length < radius * 4:
                                 continue
-                            count = max(1, round(length / max(.063 * unit, size[1] * .12)))
+                            # The Hammer uses .75 of the course pitch with at
+                            # least two fasteners per long edge.
+                            count = max(2 if length >= .22 * unit else 1,
+                                        round(length / max(.10 * unit, size[1] * .75)))
                             for j in range(count):
                                 t = (j + .5) / count
                                 uv = tuple(x + (y - x) * t for x, y in zip(u, v))
-                                seat = probe(facets, uv, height - radius * .22)
+                                seat = probe(facets, uv, height - radius * .32)
                                 if seat:
                                     point, normal = seat
                                     rivets.append(_stud(point, normal, radius))

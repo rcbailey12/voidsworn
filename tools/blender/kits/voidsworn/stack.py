@@ -168,11 +168,11 @@ LAYERS = dict(
 
 
 def hull_bump_distance(length_world):
-    """Give battleship-sized Sunward hulls more relief."""
-    # The bake uses a unit-length hull, so the capital's long armour fields
-    # otherwise read too flat. Hearth passed with the base depth. Keep that
-    # depth below the battleship band and on older bakes with no sheet length.
-    return LAYERS['bump_distance'] * (1.28 if length_world >= 21.0 else 1.0)
+    """Keep the iron's existing microfinish legible on large unit-length bakes."""
+    # No seams, rivets or steps in this normal. They are in forged_plates.
+    # The tangent bake needs its own depth because it cannot count mesh walls.
+    large_hull = min(1., max(0., (length_world - 7.) / 7.5))
+    return LAYERS['bump_distance'] * (1. + .75 * large_hull)
 
 
 # Grime is carbon soot (GRIME below), with rust 0 everywhere. Recesses keep a rougher coat than exposed iron.

@@ -154,16 +154,28 @@ def probe(facets, p, height=0):
     return None
 
 
-def finish(facets, boundary, top_poly, rise, toe, bevel, mesh, *, solid=False, recesses=(), audit=None):
+def finish(facets, boundary, top_poly, rise, toe, bevel, mesh, *, solid=False, recesses=(), audit=None,
+           shoulder=None):
     """Extrude a parallel face and a continuous bevel over the exact skin.
 
     Clip each bevel strip separately. A mesh diagonal or a loft break never
     becomes an armour seam. Only the shared cell boundaries become seams.
+    A solid lifted plate can have an upright wall up to its bevel shoulder.
     """
     if abs(area2(top_poly)) <= EPS:
         return False
     vertices, faces = mesh
     index = {}
+    if shoulder is not None and not (solid and toe < shoulder < rise):
+        raise ValueError('the wall shoulder must be between the solid plate toe and cap')
+    bevel_root = toe if shoulder is None else shoulder
+
+    def vertex(facet, p, height):
+        key = tuple(round(v, 7) for v in (*p, height))
+        if key not in index:
+            index[key] = len(vertices)
+            vertices.append(tuple(facet.point(p, height)))
+        return index[key]
 
     def emit(facet, poly, height, top, bottom=False):
         if area2(poly) <= EPS:
@@ -171,14 +183,10 @@ def finish(facets, boundary, top_poly, rise, toe, bevel, mesh, *, solid=False, r
         ids = []
         world = []
         for p in poly:
-            h = height(p)
-            key = tuple(round(v, 7) for v in (*p, h))
-            if key not in index:
-                index[key] = len(vertices)
-                vertices.append(tuple(facet.point(p, h)))
-            if index[key] not in ids:
-                ids.append(index[key])
-                world.append(Vector(vertices[index[key]]))
+            i = vertex(facet, p, height(p))
+            if i not in ids:
+                ids.append(i)
+                world.append(Vector(vertices[i]))
         if len(ids) < 3:
             return
         centre = world[0]
@@ -226,6 +234,16 @@ def finish(facets, boundary, top_poly, rise, toe, bevel, mesh, *, solid=False, r
             emit(facet, panel, lambda _: rise, True)
         if solid:
             emit(facet, footprint, lambda _: toe, False, bottom=True)
+        if shoulder is not None:
+            a, b, c = facet.xyz
+            mirrored = (b - a).cross(c - a).dot(facet.up) < 0
+            for p, q in edges(footprint):
+                if p == q or not any(abs(cross(a, b, p)) <= EPS and abs(cross(a, b, q)) <= EPS
+                                     for a, b in edges(boundary)):
+                    continue
+                wall = [vertex(facet, uv, h) for uv, h in ((p, toe), (q, toe), (q, shoulder), (p, shoulder))]
+                if len(set(wall)) == 4:
+                    faces.append(tuple(reversed(wall)) if mirrored else tuple(wall))
         for i, (a, b) in enumerate(edges(boundary)):
             line = Vector((b[0] - a[0], b[1] - a[1])).length
             if line <= EPS:
@@ -240,5 +258,5 @@ def finish(facets, boundary, top_poly, rise, toe, bevel, mesh, *, solid=False, r
                 length = Vector((y[0] - x[0], y[1] - x[1])).length
                 if i != j and length > EPS:
                     strip = clip(strip, lambda p: cross(x, y, p) / length - distance(p))
-            emit(facet, strip, lambda p: toe + (rise - toe) * distance(p) / bevel, False)
+            emit(facet, strip, lambda p: bevel_root + (rise - bevel_root) * distance(p) / bevel, False)
     return bool(index)

@@ -4,6 +4,7 @@ Pass `-- path/to/E12.blend` to also measure the full stage 5 bake.
 """
 from pathlib import Path
 import sys
+from unittest.mock import patch
 
 import bpy
 import bmesh
@@ -83,33 +84,45 @@ def check_bright_swatch():
         uv.data[loop.index].uv = x / 3, y
     mesh.update()
     mask = np_image('full_edge_mask', np.ones((4, 4, 4)), colour=False)
-    material = zone_material(stack, 'violet', 'H', mask, {'scuffs': mask}, [], None, [])
-    assert not has_emission(material), 'armour must not emit light'
     assert not getattr(stack, 'EMISSIVE_ATLAS', False), 'armour must not get an emissive atlas'
-    mesh.materials.append(material)
     im = new_image('cut_finish_albedo', 96, float_buffer=True)
-    _target([material], im)
-    _emit_switch(material, 'ALBEDO')
     scene = bpy.context.scene
     scene.render.engine = 'CYCLES'
     scene.cycles.device = 'CPU'
     scene.cycles.samples = 1
-    bake(obj, 'EMIT', 0)
-    pixels = np.reshape(im.pixels[:], (96, 96, im.channels))[..., :3]
+
+    def swatch():
+        material = zone_material(stack, 'violet', 'H', mask, {'scuffs': mask}, [], None, [])
+        assert not has_emission(material), 'armour must not emit light'
+        mesh.materials.clear()
+        mesh.materials.append(material)
+        _target([material], im)
+        _emit_switch(material, 'ALBEDO')
+        bake(obj, 'EMIT', 0)
+        return np.reshape(im.pixels[:], (96, 96, im.channels))[..., :3]
+
+    with patch.object(stack, 'METAL_VALUE_GAIN', 1.):
+        before = swatch()
+    pixels = swatch()
     check_albedo('Eclipse cut finish', pixels)
-    plate, wall, floor = (pixels[48, x] for x in (16, 48, 80))
+    samples = pixels[48, (16, 48, 80)]
+    plate, wall, floor = samples
+    old_plate, old_wall, old_floor = before[48, (16, 48, 80)] @ stack._LUMA
+    new_plate, new_wall, new_floor = samples @ stack._LUMA
+    assert new_plate >= 2 * old_plate > 0, 'plate face stayed near the old base value'
+    assert new_wall / new_plate <= old_wall / old_plate + .01, 'chamfer lost its value step'
+    assert new_floor / new_plate <= old_floor / old_plate + .01, 'groove floor lost its value step'
     assert np.all(plate > wall) and np.all(wall > floor), (plate, wall, floor)
-    samples = np.stack((plate, wall, floor))
     expected = (samples @ stack._LUMA)[:, None] * np.asarray(stack.METAL_HUE)
     assert np.allclose(samples, expected, atol=1.5 / 255), f'painted wall or floor changed the metal hue: {samples}'
-    print('PASS Eclipse: edge mask cannot bleach the coat or light up the cut walls and floors')
+    print(f'PASS Eclipse: plate value {old_plate:.4f} to {new_plate:.4f}, cut value steps and no emission retained')
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
 def check_painted_ship(path):
     sys.path.insert(0, str(KITS.parents[1] / 'recipe'))
     from detail_check import REF, _blend_atlas, skin_texels
-    from surface_metrics import hue_spread
+    from surface_metrics import hue_spread, hull_value
 
     bpy.ops.wm.open_mainfile(filepath=str(path))
     cell = path.stem
@@ -123,6 +136,7 @@ def check_painted_ship(path):
             hue = hue_spread(rgb, weights[atlas])
             assert 240 <= hue['p05_deg'] <= hue['p95_deg'] <= 262, f'{cell}: metal hue wandered: {hue}'
             print(f'PASS Eclipse: {cell} armour hue {hue}', flush=True)
+            print(f'Eclipse: {cell} armour value {hull_value(rgb, weights[atlas])}', flush=True)
 
     # Count the full area of any emitting exterior face, even a dim one.
     # This caps near-white emission without charging unused atlas space.

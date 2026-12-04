@@ -18,6 +18,15 @@ from check_export import accessor, read_glb, world_matrices
 from detail_check import REF, _blend_atlas, measure, skin_texels
 
 
+def hull_value(rgb, weight):
+    """Visible armour value and spread in sRGB luma, excluding separate light surfaces."""
+    use = weight > 0
+    luma = rgb[use] @ (.2126, .7152, .0722)
+    w = weight[use]
+    mean = np.average(luma, weights=w)
+    return {'mean': float(mean), 'stdev': float(np.sqrt(np.average((luma - mean) ** 2, weights=w)))}
+
+
 def hue_spread(rgb, weight):
     """Area-weighted central 90% HSV hue interval, centred on Eclipse violet."""
     peak = rgb.max(axis=-1)
@@ -90,8 +99,10 @@ def exported_metrics(glb):
     result = {'file': str(glb), 'triangles': tri_counts, 'finish': measure(glb.parent, cell)}
     # Compare the armour separately from machinery and emissive geometry.
     if cell == 'D21_23':
-        weights = skin_texels(cell, REF)
-        result['hull_hue'] = hue_spread(_blend_atlas(f'{cell}_hull_albedo'), weights['hull'])
+        weights = skin_texels(cell, REF)['hull']
+        rgb = _blend_atlas(f'{cell}_hull_albedo')
+        result['hull_hue'] = hue_spread(rgb, weights)
+        result['hull_value'] = hull_value(rgb, weights)
     return result
 
 
