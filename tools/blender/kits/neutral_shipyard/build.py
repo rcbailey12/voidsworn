@@ -4,6 +4,7 @@ from collections import defaultdict
 import json
 import math
 from pathlib import Path
+import os
 import re
 import subprocess
 import sys
@@ -164,19 +165,21 @@ def build(code, scratch, revision, run):
 
 
 def job_run():
+    # The Board's run number for this job. The runner's own Run-Number in commit messages counts
+    # runner attempts, not Board runs, so it is never used (Artoo on PR 2934 at 20bde768).
+    board = os.environ.get('SHIPYARD_BOARD_RUN', '').strip()
+    if board:
+        if not re.fullmatch(r'[1-9][0-9]*', board):
+            raise ValueError(f'SHIPYARD_BOARD_RUN must be a whole run number, got {board!r}')
+        return int(board)
     task = REPO/'CODEX_TASK.md'
+    match = None
     if task.is_file():
         match = re.search(r'^## THIS IS THE JOB NOW \(run ([1-9][0-9]*)\b',
                           task.read_text(encoding='utf-8-sig'), re.M)
-    else:
-        # The Board captures from a detached checkout, without the runner's task file.
-        message = subprocess.check_output(
-            ['git','-C',str(REPO),'log','-1','--format=%B',
-             '--grep=^Run-Number: [1-9][0-9]*$', '--', str(HERE.relative_to(REPO))],
-            encoding='utf-8')
-        match = re.search(r'^Run-Number: ([1-9][0-9]*)$', message, re.M)
     if not match:
-        raise ValueError('Cannot find the shipyard job run number in the task or kit commit')
+        raise ValueError('Cannot find the shipyard job run: set SHIPYARD_BOARD_RUN to the Board run '
+                         '(the pilot from a detached checkout has no task file)')
     return int(match[1])
 
 
