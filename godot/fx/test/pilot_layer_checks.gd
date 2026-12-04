@@ -11,6 +11,8 @@ const WW := preload("res://fx/weapon_weight.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const SV := preload("res://render/ship_view.gd")
+const RUPTURE := preload("res://fx/layers/rupture.gd")
+const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const HULL_INTERIOR := preload("res://fx/fx_hull.gd")
 const RENDER_LOOK := preload("res://render/look.gd")
 const MAPS := {"sunward_death": ["flash", "core", "smoke"],
@@ -377,11 +379,13 @@ func _metal_core_palettes(root: Node) -> void:
 
 func _scrap_paint(node: Node3D, path: String) -> void:
 	var actual := _mesh(node)
-	var src := node.get_meta("pilot_paint_source", null) as Material
+	var src := node.get_meta("pilot_paint_source") as Material if node.has_meta("pilot_paint_source") else null
 	if path in PILOT.GLASS_RIBS and not node.has_meta("pilot_piece_fallback"):
-		var inside := node.get_meta("pilot_interior", null) as Material
-		_check(actual != null and inside != null and src != null and actual.mesh.get_surface_count() > 0,
-			path + " has source-backed interior structure")
+		var inside := node.get_meta("pilot_interior", null) as ShaderMaterial
+		_check(actual != null and inside != null and actual.mesh.get_surface_count() > 0
+			and inside.get_shader_parameter("interior_roles") == RUPTURE.section_roles(RUPTURE.interior_of("ithar"))
+			and (src == null or HULL_INTERIOR.interior_material(src)),
+			path + " uses the shared glass interior, never the exterior paint patch")
 		if actual != null:
 			for i in actual.mesh.get_surface_count():
 				_check(actual.get_active_material(i) == inside, path + " never takes a pane's colour")
@@ -438,8 +442,7 @@ func _fallback_finishes(root: Node) -> void:
 	world.add_child(fx)
 	fx.setup({"quality": "high", "unit": 1.0})
 	var pool = fx.pools["plate"]
-	for spec in [["voidsworn", -3.0], ["ithar", 0.0], ["corsair", 0.0]]:
-		var faction: String = spec[0]
+	for faction: String in ["voidsworn", "ithar", "corsair"]:
 		var s = _ship(world, fx, "fallback_" + faction, faction, StandardMaterial3D.new())
 		var before: int = pool.particles.size()
 		var plates: int = fx.dstate["debris"].size()
@@ -458,7 +461,7 @@ func _fallback_finishes(root: Node) -> void:
 			continue
 		_check(pool.particles.size() > before, faction + " non-pilot death emits shared fragments")
 		for row in pool.particles.slice(before):
-			_check(is_equal_approx(row[-1], spec[1]), faction + " fragment carries only its own death finish")
+			_check(int(row[FRAGMENTS.INTERIOR_ROW]) == RUPTURE.INTERIOR_FACTIONS.find(faction), faction + " fragment carries its victim interior")
 	# Like the simultaneous-death fixture, this hull uses Godot's default surface material.
 	var plain = _ship(world, fx, "fallback_unpainted", "voidsworn")
 	var plates: int = fx.dstate["debris"].size()
@@ -547,7 +550,7 @@ func _hit(root: Node, mode: String, hd: Dictionary, faction: String, expected: b
 	_check(_drawn(world, "pilot_kind").is_empty(), "hit waits for its own contact time")
 	fx.step(0.075)
 	for row in fx.pools["plate"].particles:
-		_check(is_zero_approx(row[-1]), "hits never use a death finish")
+		_check(int(row[FRAGMENTS.INTERIOR_ROW]) == RUPTURE.INTERIOR_FACTIONS.find(faction), "hit debris uses the same victim interior as death debris")
 	if expected:
 		_bound_maps(world, PILOT.HIT)
 		var live := _drawn(world, "pilot_kind")

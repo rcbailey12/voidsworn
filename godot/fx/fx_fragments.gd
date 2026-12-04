@@ -1,4 +1,6 @@
 extends RefCounted
+
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 ## Closed pieces with a shared index layout, drawn by one MultiMesh.
 ## Each control point is (x, bend height, z, half thickness), ordered around the cap centre.
 
@@ -15,6 +17,7 @@ const WALL_LEVELS := Vector4(0.66, 0.38, -0.44, -0.66)
 const WALL_RINGS := 4
 const VERTICES := 2 * CAP + 2 * RIM * WALL_RINGS
 const DATA_COLUMNS := 9
+const INTERIOR_ROW := DATA_COLUMNS * 4 - 1
 const FINISH_SLOTS := 8
 const COMPAT_FINISH_SLOTS := 3
 const PROFILES := [
@@ -327,6 +330,32 @@ static func finish_maps(material: BaseMaterial3D) -> Array:
 	return [material.albedo_texture, orm, material.normal_texture if material.normal_enabled else null]
 
 
+# Keep the victim's profile even when there is no exterior atlas patch or an atlas slot is full.
+static func with_interior(finish: Dictionary, faction: String) -> Dictionary:
+	finish["interior"] = maxi(0, RUPTURE.INTERIOR_FACTIONS.find(faction))
+	return finish
+
+
+static func bind_interiors(mat: ShaderMaterial) -> void:
+	var roles := PackedVector3Array()
+	var cut := PackedVector3Array()
+	var shape := PackedVector4Array()
+	var light := PackedVector4Array()
+	for faction: String in RUPTURE.INTERIOR_FACTIONS:
+		var look := RUPTURE.interior_of(faction)
+		var rooms := RUPTURE.section_roles(look)
+		var edge := RUPTURE.section_cut(look)
+		roles.append_array(PackedVector3Array([rooms.x, rooms.y, rooms.z]))
+		cut.append_array(PackedVector3Array([edge.x, edge.y, edge.z]))
+		shape.append(RUPTURE.section_shape(look))
+		var glow := RUPTURE.light_rgb(look)
+		light.append(Vector4(glow.x, glow.y, glow.z, float(look.get("wall_max", 0.11))))
+	mat.set_shader_parameter("fragment_roles", roles)
+	mat.set_shader_parameter("fragment_cut", cut)
+	mat.set_shader_parameter("fragment_structure", shape)
+	mat.set_shader_parameter("fragment_light", light)
+
+
 class Pool:
 	var cap: int
 	var emitted := 0
@@ -401,7 +430,7 @@ class Pool:
 		var tint: Color = finish.get("tint", Color.WHITE)
 		var factors: Vector4 = finish.get("finish", Vector4.ONE)
 		particle.append_array(PackedFloat32Array([uv.x, uv.y, u.x, u.y, v.x, v.y, slot, finish.get("normal_scale", 0.0),
-			tint.r, tint.g, tint.b, factors.x, factors.y, factors.z, factors.w, 0.0]))
+			tint.r, tint.g, tint.b, factors.x, factors.y, factors.z, factors.w, float(finish.get("interior", 0))]))
 		if particles.size() == cap:
 			_drop_expired(_now)
 		if particles.size() == cap:

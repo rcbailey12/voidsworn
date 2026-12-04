@@ -231,6 +231,7 @@ headless|fx/test/broadside_mount_check.gd|-|-|issue 1117: every muzzle tier chec
 headless|fx/test/fx_smoke.gd|-|-|every weapon look, the damage ladder, shield breaks and every death cause on box ships
 headless|fx/test/fx_correctness_1933_check.gd|-|-|issue 1933: early brownout and wear on battle-prepared hulls, one shield-blocked ram, shader patch text, equal-time callbacks and boarding on the manual clock
 headless|fx/test/fx_kind_registry_check.gd|-|-|issue 2176: shared IDs, named emitters and competing shader arms, with collision fixtures
+headless|fx/test/death_interiors_check.gd|-|-|issue 2866: fitted cut geometry and shared colour variance with flat controls
 headless|fx/test/chorus_rupture_check.gd|-|-|issue 2827: victim-coloured rupture hit and death layers, bindings and missing-binding rejection, switch-off parity
 headless|fx/test/pixel_scale_check.gd|-|-|issues 1968 and 2047: layered beam details, trail floors, star and dust sizes and well chroma retain their 1080-line scales at 2160p
 headless|fx/test/fx_attachments_1965_check.gd|-|-|issue 1965: hinged doors and rotating turrets keep their materials, the shield follows the hull in the same frame, and delayed wreck debris keeps its faction rim after teardown

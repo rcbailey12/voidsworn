@@ -273,9 +273,9 @@ func _kill(cls: String, cause: String, tell: float, mode := "all") -> void:
 	if organic:
 		# The victim differs from the shared faction even when the cut worker used the same hull mesh.
 		target.fac = target.fac.duplicate(true)
-		target.fac.death.chitin = [0.061, 0.031, 0.018]
-		target.fac.death.tissue = [0.050, 0.018, 0.016]
-		target.fac.death.tissue_edge = [0.072, 0.039, 0.024]
+		target.fac.interior.roles.chitin = [0.061, 0.031, 0.018]
+		target.fac.interior.roles.tissue = [0.050, 0.018, 0.016]
+		target.fac.interior.roles.tissue_edge = [0.072, 0.039, 0.024]
 	var look := DEATH.rupture_palette(target)
 	if cause == "melt":
 		target.set_stages(fx, [0, 3, 0])
@@ -405,7 +405,7 @@ func _check_jet_art(frame: Image, normals: Image) -> void:
 
 func _run() -> void:
 	var base := LOOK.of("chorus")
-	var style: Dictionary = base.death
+	var style: Dictionary = base.interior.roles
 	_check(style.tissue[0] < 0.07 and style.tissue[0] > style.tissue[1] * 2.0
 		and absf(style.tissue[1] - style.tissue[2]) < 0.007, "rupture depths are dark maroon, not stark red")
 	_check(style.tissue_edge[0] < 0.10 and style.tissue_edge[1] > style.tissue[1] * 1.6

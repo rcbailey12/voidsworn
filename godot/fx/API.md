@@ -284,8 +284,7 @@ slow rim arcs, coolant, dark smoke and violet plasma. Repair seals every break.
 the setting `rendering/effects/wounds_v2` false turns it off and gives a plain neutral wound, since the old faction wound
 looks (Eclipse square grid, Glasswright sine web, Chorus magenta flesh, orange backfaces on non-steel factions) are
 retired; read by `fx/fx_wounds_flag.gd` `v2()`).** Each faction's `wound` profile in faction_looks.json (kind 0 Sunward to 5 Eclipse,
-rim_style, scorch_col, rim_metal, interior_lift, interior_accent, interior_pattern, interior_rough, soot_weight,
-wreck_soot) drives every wound shader. On an authored-interior hull a section opens a real cutout from stage 2 (0.026 L,
+rim_style, scorch_col, rim_metal, soot_weight, wreck_soot) sets the wound edge and soot. On an authored-interior hull a section opens a real cutout from stage 2 (0.026 L,
 0.038 L at stage 3, 0.052 L at stage 4; a second one at stage 3 and up on medium hulls), and a heavy hit (torpedo, lance,
 null lance, star, gauss exit, weight 3+) on a section under 80% HP opens one where it struck; at most 6 per ship and 2 per
 section, clear of turrets and bay doors (`fx_ship._clear_spot`). Every cutout goes through
@@ -295,14 +294,15 @@ surface mark) and `place_hole` (faction rim, plate thickness `clamp(Dt * 0.14, 0
 real cavity, so layered armour opens). Overlays skip faces turned more than about 70 degrees from the hit and
 sit in a tighter slab; the hull shader's cut skips walls at right angles to it. `fx_breach.dress` puts the faction's own
 3D dressing inside each mouth (beams and cables, bone ribs and tendons, crystal shards, obsidian truss and violet bus),
-`inside_lights` adds at most 2 soft lights per ship (8 in the battle, `BATTLE_HOLE_LIGHTS`) in `interior_accent`, and
+`inside_lights` adds at most 2 soft lights per ship (8 in the battle, `BATTLE_HOLE_LIGHTS`) in `interior.cut.light`, and
 the built interior takes the shared `fx_shaders.INTERIOR` shader (`fx_hull.interior_material_v2`) once a mouth is open.
 That shader multiplies the faction pattern over the surface: a surface whose glTF material extras name an
 `interior_role` (Interior Kit V2) keeps its own colour and trim maps; an older one keeps only its texture's light and dark
-in the faction's `interior_lift`, and its own glow keeps only its brightness, in `interior_accent`
-(`fx_hull.interior_role`: wall, bone, core, glass, organ). Walls are held to the faction ceiling (`wound_of(...).wall_max`: 0.11, the Glasswrights 0.45, pale pearl glass; a 1743 `interior.wall_max` wins and must agree) and non-core glow to 0.25 by scaling
+in the faction's `interior.roles` colours, and its own glow keeps only its brightness, in `interior.cut.light`
+(`fx_hull.interior_role`: wall, bone, core, glass, organ). Walls are held to the faction ceiling (`interior.wall_max` defaults to 0.11, or 0.45 for Glasswright pearl glass) and non-core glow to 0.25 by scaling
 the colour, never per channel; cores, rim heat, bus tips and fresh burns pass. `fx.wreck_interior(source, faction)`
-hands the same shader to the wreck pieces, settling into the wreck look over 4 s from the death. Over the caps the
+hands the same shader to the wreck pieces, settling into the wreck look over 4 s from the death.
+R544 and R546 use the same role table, layered finish and depth falloff for wound faces, wreck rooms, cut caps and fragment insides. Chorus tissue and ichor pigments also live in `interior.roles`. Over the caps the
 oldest cutouts stay open (`cap_holes`). `fx_breach.open_mouths(s)` lists a ship's open mouths ({c, n, R}, hull
 frame, after the caps) for vents and embers. With V2 on, prism, star and null lance hits leave `S_PRISM`, `S_STAR` and `S_NLANCE` marks.
 Proof: `fx/test/wounds_v2_check.gd`, look-bench rows `bench/look_moments_wounds_v2.json` (cameras 170 and 26).

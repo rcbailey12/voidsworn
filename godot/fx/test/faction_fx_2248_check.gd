@@ -1,4 +1,5 @@
 extends SceneTree
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
@@ -105,7 +106,7 @@ func _matches_plume(node: MeshInstance3D, ship, cold: bool) -> bool:
 	if node == null or not node.material_override is ShaderMaterial:
 		return false
 	var mat := node.material_override as ShaderMaterial
-	var glow := _rgb(BREACH.wound_col(ship.fac.wound, "interior_accent", ship.fac.damage_glow))
+	var glow := _rgb(RUPTURE.light_colour(ship.fac.interior))
 	var sheath: Vector3
 	var power := 0.0 if cold else 0.65
 	match ship.faction:
@@ -219,7 +220,7 @@ func _check_cap(faction: String) -> void:
 						cold_count += 1
 					if mat.get_shader_parameter("cold_soot") == true:
 						soot_count += 1
-					var paint := _rgb(mat.get_shader_parameter("scorch_tint"))
+					var paint := (mat.get_shader_parameter("interior_cut") as Basis).z
 					var ratio := paint.dot(LUMA) / (MAIN_CAP[faction] as Vector3).dot(LUMA)
 					darkest_ratio = minf(darkest_ratio, ratio)
 					brightest_ratio = maxf(brightest_ratio, ratio)

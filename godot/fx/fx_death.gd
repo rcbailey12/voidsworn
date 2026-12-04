@@ -161,9 +161,9 @@ global uniform float fx_gain;
 uniform float heat = 0.0;
 uniform int cap_kind = 0; // 0: metal, 1: glass, 2: flesh
 uniform float section_scale = 1.0;
-uniform vec3 scorch_tint = vec3(0.20, 0.21, 0.22);
 uniform bool cold_soot = false;
 uniform vec3 cap_albedo = vec3(0.32);
+uniform vec3 cap_bone;
 uniform bool chorus_rupture = false;
 uniform vec3 rupture_tissue;
 uniform vec3 rupture_tissue_edge;
@@ -176,9 +176,9 @@ uniform vec3 heat_white = vec3(0.94, 0.84, 0.64);
 uniform float heat_peak = 0.55;
 uniform float cool_pow = 3.0;
 varying vec3 slag_p;
-varying vec2 slag_band;
-void vertex() { slag_p = VERTEX; slag_band = COLOR.rg; }
-""" + RUPTURE.TISSUE + RUPTURE.INTERIOR_TISSUE + """
+varying vec3 slag_band;
+void vertex() { slag_p = VERTEX; slag_band = COLOR.rgb; }
+""" + RUPTURE.TISSUE + RUPTURE.INTERIOR_TISSUE + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + """
 // Continuous waves break the seam into runs. No per-cell noise on the light.
 float bends(vec3 p) {
 	return 0.5 + 0.3 * sin(dot(p, vec3(19.0, 11.0, 23.0)))
@@ -195,7 +195,7 @@ void fragment() {
 	if (cap_kind == 2) {
 		float fibre = pow(abs(sin(dot(p, vec3(41.0, 67.0, 29.0)) + coarse * 8.0)), 6.0);
 		vec3 flesh = cap_albedo * mix(0.40, 1.20, coarse * 0.7 + fibre * 0.3);
-		ALBEDO = rib ? vec3(0.095, 0.070, 0.040) * (0.65 + coarse * 0.35) : flesh;
+		ALBEDO = rib ? cap_bone * (0.65 + coarse * 0.35) : flesh;
 		ROUGHNESS = 0.74;
 		if (chorus_rupture) {
 			vec3 strata = tissue_structure(p * 4.0);
@@ -213,36 +213,53 @@ void fragment() {
 			ROUGHNESS = rib ? mix(0.64, 0.43, coarse) : mix(0.73, 0.23, wet);
 			SPECULAR = (rib ? 0.21 : mix(0.14, 0.45, wet)) * AO;
 		}
-	} else if (cap_kind == 1) {
-		// Frosted pearl glass keeps its colour even after the stored light fades.
-		ALBEDO = cap_albedo * (lip ? 1.0 : 0.86) * (0.88 + coarse * 0.12);
-		ROUGHNESS = lip ? 0.30 : 0.48;
-		CLEARCOAT = lip ? 0.68 : 0.32;
-		CLEARCOAT_ROUGHNESS = 0.28;
-		EMISSION = heat_hot * edge * (0.24 + 0.38 * coarse) * temperature * temperature * fx_gain;
 	} else {
-		// Repeated deck levels and the broken ends of bulkheads interrupt the hot metal, not the glass or flesh.
-		float deck_gap = smoothstep(0.16, 0.48, abs(sin(p.y * 34.0 + coarse * 0.35)));
-		float frame_gap = smoothstep(0.16, 0.48, abs(sin(p.z * 30.0 + coarse * 0.45)));
-		float structure = mix(0.20, 1.0, deck_gap * frame_gap);
-		// Cold metal takes the hull pigment, never the hot rim colour. Recessed walls stay darker than the bent lip.
-		vec3 base = scorch_tint * (lip ? 0.17 : (rib ? 0.14 : (deck ? 0.11 : 0.065)));
-		ALBEDO = base * (0.58 + 0.42 * coarse) * mix(0.28, 1.0, structure);
-		ROUGHNESS = mix(0.95, 0.67, coarse);
-		METALLIC = lip ? 0.46 : 0.23;
-		if (cold_soot) {
-			// Bare metal still reflects the board lights when its pigment darkens. Cooled soot is matte.
-			float soot = 1.0 - temperature * temperature;
-			ALBEDO *= mix(1.0, 0.18, soot);
-			ROUGHNESS = mix(ROUGHNESS, 1.0, soot);
-			METALLIC *= 1.0 - soot;
-			SPECULAR = 0.5 * (1.0 - soot);
+		bool backing = slag_band.x >= 0.68;
+		int layer_role = lip ? 3 : (rib ? 2 : (deck ? 1 : 0));
+		float nominal_depth = lip ? 0.06 : (rib ? 0.50 : (deck ? 0.30 : 0.90));
+		float plane_depth = section_depth(rupture_depth_plane, slag_p, nominal_depth);
+		// Each opening has its own fit. Do not let a plane for the opposite side of a middle piece
+		// make this lip or backing swap depths.
+		float fitted_depth = slag_band.z > 0.0 ? slag_band.z : nominal_depth;
+		float depth = mix(fitted_depth, plane_depth, 0.26);
+		vec4 finish;
+		vec3 grain_p = p * 7.0;
+		ALBEDO = section_colour(grain_p, depth, layer_role, interior_roles, interior_cut,
+			interior_structure, interior_wall_max, finish);
+		AO = finish.x;
+		AO_LIGHT_AFFECT = 0.6;
+		ROUGHNESS = mix(min(1.0, interior_roughness + 0.20), interior_roughness * 0.70, finish.y);
+		SPECULAR = mix(0.23, 0.43, finish.y) * AO;
+		METALLIC = lip ? 0.56 : 0.32;
+		if (cap_kind == 1) {
+			ALBEDO = mix(ALBEDO, cap_albedo * (0.54 + 0.38 * AO), backing ? 0.0 : 0.24);
+			ALBEDO *= section_prism(grain_p, depth, finish.y, interior_prism);
+			// Preserve pearl on the torn edge, show ribs and panes through the opening,
+			// and leave the wall in their shadow instead of presenting it as a face.
+			ALBEDO *= backing ? 0.36 : 1.0;
+			float frost = lip ? (0.42 + 0.58 * edge) * (0.62 + 0.38 * coarse) : 0.0;
+			ALBEDO = mix(ALBEDO, interior_cut[1], frost * 0.48);
+			ROUGHNESS = lip ? mix(0.52, 0.32, frost) : mix(0.25, 0.54, depth);
+			CLEARCOAT = lip ? 0.64 : (backing ? 0.0 : 0.28);
+			CLEARCOAT_ROUGHNESS = 0.28;
+			METALLIC = 0.0;
+			EMISSION = heat_hot * edge * (0.24 + 0.38 * coarse) * temperature * temperature * fx_gain;
+			EMISSION += section_light(interior_light, finish.z, backing ? 0.012 : 0.12);
+		} else {
+			if (cold_soot) {
+				float soot = (1.0 - temperature * temperature) * (1.0 - depth) * (0.32 + 0.44 * finish.y);
+				ALBEDO = mix(ALBEDO, interior_cut[2] * 0.48, soot);
+				ROUGHNESS = mix(ROUGHNESS, 1.0, soot);
+				METALLIC *= 1.0 - soot;
+			}
+			float structure = 1.0 - finish.w * 0.6;
+			vec3 hot = mix(heat_cool, heat_hot, smoothstep(0.10, 0.72, temperature));
+			hot = mix(hot, heat_white, 0.18 * smoothstep(0.82, 1.0, temperature));
+			float seam = edge * mix(0.06, 1.0, smoothstep(0.27, 0.68, coarse));
+			float glow = heat_peak * pow(temperature, cool_pow) * seam * structure;
+			EMISSION = min(hot * glow, vec3(heat_peak)) * fx_gain;
+			EMISSION += section_light(interior_light, finish.z, backing ? 0.045 : 0.15);
 		}
-		vec3 hot = mix(heat_cool, heat_hot, smoothstep(0.10, 0.72, temperature));
-		hot = mix(hot, heat_white, 0.18 * smoothstep(0.82, 1.0, temperature));
-		float seam = edge * mix(0.06, 1.0, smoothstep(0.27, 0.68, coarse));
-		float glow = heat_peak * pow(temperature, cool_pow) * seam * structure;
-		EMISSION = min(hot * glow, vec3(heat_peak)) * fx_gain;
 	}
 	// A dim read on structure in deep shadow. It does not turn a cold wall into a light source.
 	EMISSION += ALBEDO * 0.08;
@@ -435,9 +452,9 @@ static func rupture_palette(src, faction := "") -> Dictionary:
 	if not RUPTURE.enabled():
 		return {}
 	if is_instance_valid(src):
-		return RUPTURE.palette(dstyle(src))
+		return RUPTURE.palette(src.fac.get("interior", {})) if dstyle(src).get("style") == "rupture" else {}
 	if FLOOK_W.has(faction):
-		return RUPTURE.palette(_read_style(FLOOK_W.of(faction).get("death")))
+		return RUPTURE.palette(RUPTURE.interior_of(faction))
 	return {}
 
 
@@ -2273,11 +2290,6 @@ static func build_pieces(fx, s, job: Dictionary, deadline: int) -> bool:
 			job.erase("upload_mesh")
 			job.erase("upload_surface")
 		pc["dstyle"] = dstyle(s)
-		var paint: Color = s.fac.get("fragment_paint", Color(0.20, 0.21, 0.22))
-		# Heat only changes the seam. These cold faces take the darker finish of their own scorched hull.
-		if s.faction in ["deathless", "corsair"]:
-			paint = BREACH.wound_col(s.fac.get("wound", {}), "scorch_col", paint)
-		pc["scorch_tint"] = paint
 		var material_start := Time.get_ticks_usec()
 		meshes.append(_piece_materials(mesh, pc, false, fx))
 		fx.pend("piece_materials", material_start)
@@ -2373,7 +2385,7 @@ static func _open_edges(indices: PackedInt32Array) -> Dictionary:
 # time it was built, so its wreck look was fully settled on the first frame. At the break its interior surfaces take the
 # wreck interior of the death moment (fx.wreck_interior keys by it), so the look settles in over WRECK_SETTLE from then.
 static func _restamp_interiors(fx, am: ArrayMesh, pc: Dictionary, wet := {}, finishes := {}) -> void:
-	if fx == null or (not fx.death_story and wet.is_empty()): return
+	if fx == null: return
 	var si := 0
 	for sd in pc["surfs"]:
 		if bool(sd.get("interior", false)) and not sd.has("joint_face") and si < am.get_surface_count():
@@ -2382,17 +2394,11 @@ static func _restamp_interiors(fx, am: ArrayMesh, pc: Dictionary, wet := {}, fin
 				# One copy per source for this death. The WreckHull carries its own split plane.
 				if not finishes.has(mat):
 					var finish := mat.duplicate() as ShaderMaterial
-					_bind_rupture_colours(finish, wet, "v2_")
+					RUPTURE.bind_tissue(finish, wet, "v2_")
 					finishes[mat] = finish
 				mat = finishes[mat]
 			am.surface_set_material(si, mat)
 		si += 1
-
-
-static func _bind_rupture_colours(mat: ShaderMaterial, look: Dictionary, prefix := "") -> void:
-	for key in ["tissue", "tissue_edge", "chitin", "ichor"]:
-		var colour: Color = look[key]
-		mat.set_shader_parameter(prefix + "rupture_" + key, Vector3(colour.r, colour.g, colour.b))
 
 
 static func _rupture_depth_plane(pc: Dictionary, cen: Vector3, seeds: PackedVector3Array,
@@ -2443,7 +2449,7 @@ static func _piece_materials(am: ArrayMesh, pc: Dictionary, weathered := false, 
 		# with Wounds V2 on, a wreck piece's plating carries its faction's wound profile, so the scorch keeps the
 		# faction's soot weight and only steel (Sunward, Hullbreakers) keeps a few cooling embers (fx_hull.gd EXTERIOR)
 		if WOUNDS.v2():
-			var wv = FLOOK_W.of(String(pc.get("faction", ""))).get("wound", {})
+			var wv := BREACH.wound_of(String(pc.get("faction", "voidsworn")))
 			HULL.set_v2(hull_mat, wv if wv is Dictionary else {})
 		# issue 484: blackened, heat-stained plating round the wound (fx_hull.gd DAMAGE_UNIFORMS, fx_scorch)
 		var scorch: Array = pc.get("scorch", [])
@@ -2559,20 +2565,23 @@ static func _slag_material(pc: Dictionary) -> ShaderMaterial:
 	mat.shader = HULL.shared_shader(SLAG if LYS == null else LYS.slag(SLAG), "death piece slag")
 	var kind := int(pc.get("cap_kind", CAP_METAL))
 	mat.set_shader_parameter("cap_kind", kind)
-	mat.set_shader_parameter("scorch_tint", pc.get("scorch_tint", Color(0.20, 0.21, 0.22)))
+	var faction := String(pc.get("faction", "ithar" if kind == CAP_GLASS else ("chorus" if kind == CAP_FLESH else "voidsworn")))
+	var profile := RUPTURE.interior_of(faction)
+	RUPTURE.bind_interior(mat, profile)
 	if pc.get("faction", "") == "corsair":
 		mat.set_shader_parameter("cold_soot", true)
 	if kind == CAP_GLASS:
 		mat.set_shader_parameter("cap_albedo", _cap_albedo("ithar", "glass", Vector3(0.32, 0.32, 0.32)))
 	elif kind == CAP_FLESH:
-		mat.set_shader_parameter("cap_albedo", _cap_albedo("chorus", "organ", Vector3(0.07, 0.035, 0.028)))
+		mat.set_shader_parameter("cap_albedo", RUPTURE.role_rgb(profile, "organ"))
+		mat.set_shader_parameter("cap_bone", RUPTURE.role_rgb(profile, "bone"))
 	mat.set_shader_parameter("section_scale", pc.get("section_scale", 1.0))
 	_style_heat(mat, pc.get("dstyle", {}), "heat_")
 	return mat
 
 
 static func _cap_albedo(faction: String, role: String, fallback: Vector3) -> Vector3:
-	var rgb = FLOOK_W.of(faction).get("interior", {}).get("roles", {}).get(role)
+	var rgb = RUPTURE.interior_of(faction).get("roles", {}).get(role)
 	return Vector3(float(rgb[0]), float(rgb[1]), float(rgb[2])) if rgb is Array and rgb.size() >= 3 else fallback
 
 
@@ -3754,11 +3763,12 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 	var covered := false
 	var clearance: GlassCutClearance
 	var gap := maxf(maxf(fit.depth * 0.035, quantum * 12.0), float(pc.get("L", 1.0)) * 0.002)
+	var shape := RUPTURE.section_shape(RUPTURE.interior_of(str(pc.get("faction", "voidsworn"))))
 	for footprint in inset:
 		if abort != null and abort.cancelled(): return covered
 		var first: int = cap["v"].size()
 		if not authored and kind == CAP_GLASS: continue
-		if authored and not _section_loft(cap, fit, footprint, 0.83, 0.97, CAP_WALL): continue
+		if authored and not _section_loft(cap, fit, footprint, 0.87 if kind == CAP_GLASS else 0.83, 0.97, CAP_WALL): continue
 		covered = true
 		if kind == CAP_GLASS:
 			var walls: PackedVector3Array = cap["v"].slice(first)
@@ -3773,21 +3783,27 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 				for p in outline: clearance.bounds = clearance.bounds.expand(p)
 			clearance.walls.append_array(clearance.faces(walls, -1.0, gap))
 			for p in walls: clearance.bounds = clearance.bounds.expand(p)
-			continue
 		if kind == CAP_FLESH:
 			# The old hulls have no authored bone; put two curved struts in the membrane opening.
 			if not authored: _section_bone(cap, fit, footprint, rect, narrow)
 			continue
-		# Glasswright decks and frames already come from the authored hull. Add only the backing behind them.
-		var t := narrow * 0.035
-		for level in [0.29, 0.67]:
-			var h := rect.position.y + rect.size.y * float(level)
+		# The fitted kit stays behind the lip and in front of the wall. Glass leaves open space
+		# between the backed panes and their narrow lattice so the depth survives at a slant.
+		var glass := kind == CAP_GLASS
+		var t := narrow * (0.076 if glass else 0.035)
+		var levels := [0.20, 0.49, 0.76] if glass else [0.29, 0.67]
+		for k in levels.size():
+			var level: float = levels[k]
+			var h := rect.position.y + rect.size.y * level
 			var deck := Rect2(Vector2(rect.position.x, h - t), Vector2(rect.size.x, 2.0 * t))
-			_section_members(cap, fit, footprint, deck, 0.29, 0.88, CAP_DECK)
-		for level in [0.23, 0.54, 0.78]:
-			var w := rect.position.x + rect.size.x * float(level)
+			var front := 0.23 + 0.18 * k if glass else (0.27 if k == 0 else 0.45)
+			_section_members(cap, fit, footprint, deck, front, front + (0.10 if glass else 0.18), CAP_DECK, shape.z)
+		for k in 3:
+			var level: float = [0.23, 0.54, 0.78][k]
+			var w := rect.position.x + rect.size.x * level
 			var rib := Rect2(Vector2(w - t * 0.62, rect.position.y), Vector2(t * 1.24, rect.size.y))
-			_section_members(cap, fit, footprint, rib, 0.54, 0.88, CAP_RIB)
+			var front := 0.39 + 0.085 * k
+			_section_members(cap, fit, footprint, rib, front, front + 0.15, CAP_RIB, shape.z * -0.45)
 	if clearance != null and not clearance.walls.is_empty():
 		clearance.bounds = clearance.bounds.grow(gap * 2.0)
 		cap.get_or_add("glass_clear", []).append(clearance)
@@ -3795,9 +3811,12 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 
 
 static func _section_members(cap: Dictionary, fit: SectionFit, footprint: PackedVector2Array, strip: Rect2,
-		front: float, back: float, role: Color) -> void:
+		front: float, back: float, role: Color, skew := 0.0) -> void:
 	var corners := PackedVector2Array([strip.position, Vector2(strip.end.x, strip.position.y),
 		strip.end, Vector2(strip.position.x, strip.end.y)])
+	var rise := minf(strip.size.x, strip.size.y) * skew
+	corners[1].y += rise
+	corners[2].y += rise
 	for clipped in Geometry2D.intersect_polygons(footprint, corners):
 		_section_loft(cap, fit, clipped, front, back, role)
 
@@ -3812,19 +3831,20 @@ static func _section_loft(cap: Dictionary, fit: SectionFit, ring: PackedVector2A
 		b.append(fit.point(p, back))
 	var first: int = cap["v"].size()
 	for i in range(0, tris.size(), 3):
-		_section_tri(cap, fit, a[tris[i]], a[tris[i + 1]], a[tris[i + 2]], role)
-		_section_tri(cap, fit, b[tris[i]], b[tris[i + 2]], b[tris[i + 1]], role)
+		_section_tri(cap, fit, a[tris[i]], a[tris[i + 1]], a[tris[i + 2]], role, front, front, front)
+		_section_tri(cap, fit, b[tris[i]], b[tris[i + 2]], b[tris[i + 1]], role, back, back, back)
 	if cap["v"].size() == first: return false
 	for i in ring.size():
 		var j := (i + 1) % ring.size()
-		_section_tri(cap, fit, a[i], b[i], b[j], role)
-		_section_tri(cap, fit, a[i], b[j], a[j], role)
+		_section_tri(cap, fit, a[i], b[i], b[j], role, front, back, back)
+		_section_tri(cap, fit, a[i], b[j], a[j], role, front, back, front)
 	return true
 
 
-static func _section_tri(cap: Dictionary, fit: SectionFit, a: Vector3, b: Vector3, c: Vector3, role: Color) -> void:
+static func _section_tri(cap: Dictionary, fit: SectionFit, a: Vector3, b: Vector3, c: Vector3,
+		role: Color, da: float, db: float, dc: float) -> void:
 	if fit.inside(a) and fit.inside(b) and fit.inside(c) and fit.inside((a + b + c) / 3.0):
-		_cap_tri(cap, a, b, c, role)
+		_cap_tri(cap, a, b, c, Color(role.r, role.g, da), Color(role.r, role.g, db), Color(role.r, role.g, dc))
 
 
 static func _section_bone(cap: Dictionary, fit: SectionFit, polygon: PackedVector2Array, rect: Rect2, narrow: float) -> void:
@@ -5952,7 +5972,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			pc["split_axis"] = (seeds[seam + 1] - seeds[seam]).normalized()
 			pc["split_width"] = h.L * 0.04
 		var stamp_start := Time.get_ticks_usec()
-		var depth := _rupture_depth_plane(pc, cen, seeds, i, h.c, h.L) if not wet.is_empty() else Vector4.ZERO
+		var depth := _rupture_depth_plane(pc, cen, seeds, i, h.c, h.L)
 		_restamp_interiors(fx, am, pc, wet, rupture_finishes)
 		fx.pend("split:restamp_interiors", stamp_start)
 		var mesh_start := Time.get_ticks_usec()
@@ -5961,7 +5981,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		mi.mesh = am
 		mi.position = -cen
 		node.add_child(mi)
-		if not wet.is_empty() and BREACH.v2_on():
+		if not organic or not wet.is_empty():
 			mi.set_instance_shader_parameter(&"rupture_depth_plane", depth)
 		fx.pend("split:mesh_install", mesh_start)
 		_cache_leash_geometry(node)
@@ -5973,7 +5993,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			mat.set_shader_parameter("heat", 0.0)
 			if not wet.is_empty():
 				mat.set_shader_parameter("chorus_rupture", true)
-				_bind_rupture_colours(mat, wet)
+				RUPTURE.bind_tissue(mat, wet)
 			if fx.quality != "low" and not organic and (s.death_big or is_main): piece_mats.append(mat)
 		wreck["mats"].append_array(piece_mats)
 		wreck["nodes"].append(node)
@@ -6213,6 +6233,8 @@ static func _make_frags(fx, s, wreck: Dictionary, job: Dictionary, pieces: Array
 		mi.position = -cen
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(mi)
+		var seeds: PackedVector3Array = job.get("seeds", PackedVector3Array())
+		mi.set_instance_shader_parameter(&"rupture_depth_plane", _rupture_depth_plane(pc, cen, seeds, i, s.hull.c, s.hull.L))
 		fx.pend("split:mesh_install", mesh_start)
 		_cache_leash_geometry(node)
 		if pc.has("cap_mat"):

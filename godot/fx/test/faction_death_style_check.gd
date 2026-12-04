@@ -371,7 +371,7 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 						var hh = (sm as ShaderMaterial).get_shader_parameter("heat_hot")
 						res["heat"] = "styled" if hh is Vector3 or (hh is Color and not (hh as Color).is_equal_approx(Color(0.95, 0.40, 0.09))) else "today"
 						res["cap_kind"] = sm.get_shader_parameter("cap_kind")
-						res["scorch_tint"] = _rgb(sm.get_shader_parameter("scorch_tint"))
+						res["scorch_tint"] = (sm.get_shader_parameter("interior_cut") as Basis).z
 						res["cap_albedo"] = _rgb(sm.get_shader_parameter("cap_albedo"))
 						res["rim_hot"] = _rgb(hh)
 						res["rim_cool"] = _rgb(sm.get_shader_parameter("heat_cool"))
@@ -399,8 +399,8 @@ func _read_seam_clock(res: Dictionary, wreck: Dictionary, now: float) -> void:
 func _wreck_caps(metal: Array, glass: Dictionary, flesh: Dictionary) -> void:
 	# Issue 1991's dark-cap intent: the cold paint is independent of the heat palette and only the lip emits heat.
 	var slag: String = DEATH.SLAG
-	check(slag.contains("base = scorch_tint") and slag.contains("heat_peak * pow(temperature, cool_pow) * seam * structure")
-		and slag.contains("deck_gap * frame_gap") and not slag.contains("grain(") and not slag.contains("face_glow"),
+	check(slag.contains("ALBEDO = section_colour") and slag.contains("heat_peak * pow(temperature, cool_pow) * seam * structure")
+		and slag.contains("1.0 - finish.w * 0.6") and not slag.contains("grain(") and not slag.contains("face_glow"),
 		"R466: the metal seam dims fast and deck and bulkhead bands break up the glow without filling the face")
 	# Headless can check the emission bound, not the rendered deck contrast. Read the shader's actual tuning defaults.
 	var settings := {}
@@ -423,10 +423,8 @@ func _wreck_caps(metal: Array, glass: Dictionary, flesh: Dictionary) -> void:
 		var cool: Vector3 = r.get("rim_cool", Vector3.ZERO)
 		paints[paint] = true
 		var palette := LOOK.of(fac)
-		var pigment: Color = palette.fragment_paint
-		if fac in ["deathless", "corsair"]:
-			pigment = BREACH.wound_col(palette.wound, "scorch_col", pigment)
-		check(r.get("cap_kind") == DEATH.CAP_METAL and paint.is_equal_approx(_rgb(pigment)), fac + ": cap uses its own hull pigment")
+		var pigment: Array = palette.interior.roles.scorched
+		check(r.get("cap_kind") == DEATH.CAP_METAL and paint.is_equal_approx(_rgb(pigment)), fac + ": cap uses its own interior pigment")
 		check(hot.is_equal_approx(_rgb(LOOK.of(fac).death.rim)) and cool.length() < hot.length() * 0.2
 			and cool.normalized().is_equal_approx(hot.normalized()), fac + ": the seam keeps its faction heat hue and dims as it cools")
 		check(r["seam_hot"] and r["seam_cold"] and not r["seam_overrun"] and r["scorch_after_seam"],
@@ -437,7 +435,7 @@ func _wreck_caps(metal: Array, glass: Dictionary, flesh: Dictionary) -> void:
 	var pearl: Vector3 = glass.get("cap_albedo", Vector3.ZERO)
 	var glass_inside: Dictionary = LOOK.of("ithar")["interior"]
 	check(pearl.is_equal_approx(_rgb(glass_inside["roles"]["glass"])) and pearl[pearl.min_axis_index()] >= 0.26
-		and pearl[pearl.max_axis_index()] <= float(glass_inside["wall_max"]) and slag.contains("ALBEDO = cap_albedo * (lip"),
+		and pearl[pearl.max_axis_index()] <= float(glass_inside["wall_max"]) and slag.contains("ALBEDO *= backing ? 0.36 : 1.0"),
 		"ithar: the unlit lip and bulkhead use pale pearl glass, not the scorched hull tint")
 	check(flesh.get("cap_kind") == DEATH.CAP_FLESH and not flesh["seam_hot"] and not flesh["seam_overrun"],
 		"chorus: ruptured caps keep flesh and no hot seam")

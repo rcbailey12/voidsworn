@@ -1,5 +1,6 @@
 extends RefCounted
 # Refs #2827. Common material and placement for the Chorus wound, tear and wet ejecta.
+const LOOK := preload("res://fx/faction_look.gd")
 const SWITCH := preload("res://fx/fx_layers.gd")
 const DIR := "res://fx/atlases/death/chorus/"
 const MAPS := {
@@ -19,6 +20,64 @@ const TISSUE := """
 vec3 tissue_albedo(vec3 deep, vec3 rim, float edge, float grain) {
 	float blend = clamp(edge * 0.76 + grain * 0.30, 0.0, 1.0);
 	return mix(deep, rim, blend) * mix(0.67, 1.04, grain);
+}
+"""
+
+# R544/R546: one section finish for kit rooms, caps, liners and debris. The caller supplies
+# the visible mesh role and the actual distance behind its opening, not a second palette.
+const SECTION_UNIFORMS := """
+uniform mat3 interior_roles;
+uniform mat3 interior_cut;
+uniform vec4 interior_structure;
+uniform vec3 interior_light;
+uniform mat3 interior_prism;
+uniform float interior_roughness = 0.6;
+uniform float interior_wall_max = 0.11;
+"""
+const SECTION_DEPTH := """
+instance uniform vec4 rupture_depth_plane : instance_index(15) = vec4(0.0);
+"""
+const SECTION := """
+float section_line(float at, float width) {
+	float aa = clamp(fwidth(at), 0.005, 0.35);
+	return (1.0 - smoothstep(width, width + aa, abs(fract(at + 0.5) - 0.5)))
+		* (1.0 - smoothstep(0.30, 0.66, aa));
+}
+float section_depth(vec4 plane, vec3 p, float fallback) {
+	return dot(plane.xyz, plane.xyz) > 0.0 ? clamp(dot(plane, vec4(p, 1.0)), 0.0, 1.0) : fallback;
+}
+// Roles 0 wall, 1 deck, 2 frame, 3 cut edge. Light is returned as a mask, not baked into the pigment.
+vec3 section_colour(vec3 p, float depth, int role, mat3 roles, mat3 cut, vec4 shape,
+		float wall_max, out vec4 finish) {
+	float warp = sin(p.z * 2.8 + p.x * 1.7) * shape.z;
+	float deck = section_line(p.y * shape.x + warp, 0.12);
+	float frame = section_line(p.z * shape.y + p.x * 0.48 + warp * 0.40, 0.10);
+	float conduit = section_line(p.y * shape.x + warp + 0.29, 0.038) * (0.23 + 0.77 * frame);
+	float band = sin(dot(p, vec3(1.7, 2.9, 3.4)) + depth * 5.3);
+	float mottling = 0.5 + 0.5 * band * sin(dot(p, vec3(3.1, -2.1, 0.7)));
+	float level = smoothstep(0.20, 0.82, depth);
+	float edge = role == 3 ? 1.0 : 0.0;
+	float recess = (1.0 - max(deck, frame)) * (1.0 - edge);
+	float occlusion = mix(0.98, 0.40, depth) * mix(1.0, 0.52, recess);
+	vec3 pigment = roles[min(role, 2)];
+	pigment = mix(pigment, cut[0], max(deck * 0.38, frame * 0.55) * (0.36 + 0.64 * mottling));
+	pigment = mix(pigment, cut[2], (1.0 - level) * (0.12 + 0.53 * mottling) * (1.0 - edge));
+	pigment = mix(pigment, cut[1] * (0.61 + 0.39 * mottling), edge);
+	pigment *= (0.72 + 0.40 * mottling) * mix(0.46, 1.0, occlusion);
+	float mean_rgb = dot(pigment, vec3(0.333333));
+	pigment *= mean_rgb > wall_max ? wall_max / mean_rgb : 1.0;
+	float light_depth = mix(1.0, shape.w < 0.0 ? 1.0 - depth : depth, abs(shape.w));
+	finish = vec4(occlusion, mottling, conduit * light_depth * (1.0 - edge), recess);
+	return pigment;
+}
+vec3 section_prism(vec3 p, float depth, float sheen, mat3 tints) {
+	float wave = 0.5 + 0.5 * sin(p.x * 2.4 + p.y * 1.6 + depth * 8.2);
+	vec3 a = mix(tints[0], tints[1], wave);
+	vec3 b = mix(tints[1], tints[2], wave);
+	return mix(vec3(1.0), mix(a, b, depth), 0.28 + sheen * 0.35);
+}
+vec3 section_light(vec3 light, float mask, float strength) {
+	return min(light * mask * strength, vec3(0.25));
 }
 """
 
@@ -265,20 +324,74 @@ static func enabled() -> bool:
 	return SWITCH.on("core") and SWITCH.on("debris") and SWITCH.on("scorch")
 
 
-static func palette(style: Dictionary) -> Dictionary:
-	if style.get("style") != "rupture":
+const INTERIOR_FACTIONS := ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]
+const RUPTURE_ROLES := ["tissue", "tissue_edge", "chitin", "ichor"]
+
+
+static func interior_of(faction: String) -> Dictionary:
+	return LOOK.of(faction).get("interior", {})
+
+
+static func rgb(value: Array) -> Vector3:
+	return Vector3(float(value[0]), float(value[1]), float(value[2]))
+
+
+static func role_rgb(profile: Dictionary, key: String) -> Vector3:
+	var roles: Dictionary = profile.get("roles", {})
+	return rgb(roles.get(key, roles.get(profile.get("skin", {}).get("role", "wall"), [0.055, 0.05, 0.045])))
+
+
+static func light_rgb(profile: Dictionary) -> Vector3:
+	return rgb(profile.get("cut", {}).get("light", [1.0, 0.5, 0.15]))
+
+
+static func light_colour(profile: Dictionary) -> Color:
+	var c := light_rgb(profile)
+	return Color(c.x, c.y, c.z)
+
+
+static func palette(profile: Dictionary) -> Dictionary:
+	var roles: Dictionary = profile.get("roles", {})
+	if not roles.has("tissue"):
 		return {}
-	for key in ["tissue", "tissue_edge", "chitin", "ichor"]:
-		if not style.get(key) is Color:
-			return {}
-	return style
+	var look := {}
+	for key in RUPTURE_ROLES:
+		var c := role_rgb(profile, key)
+		look[key] = Color(c.x, c.y, c.z)
+	return look
 
 
-static func bind_interior(mat: ShaderMaterial, wound: Dictionary) -> void:
-	for key: String in ["chitin", "tissue", "tissue_edge"]:
-		var param := "rupture_" + key
-		var rgb: Array = wound.get(param, [0.0, 0.0, 0.0])
-		mat.set_shader_parameter("v2_" + param, Vector3(rgb[0], rgb[1], rgb[2]))
+static func section_roles(profile: Dictionary) -> Basis:
+	return Basis(role_rgb(profile, "wall"), role_rgb(profile, "deck"), role_rgb(profile, "frame"))
+
+
+static func section_cut(profile: Dictionary) -> Basis:
+	return Basis(role_rgb(profile, "trim"), role_rgb(profile, "cut_edge"), role_rgb(profile, "scorched"))
+
+
+static func section_shape(profile: Dictionary) -> Vector4:
+	var v: Array = profile.get("cut", {}).get("structure", [3.2, 3.7, 0.12, -0.70])
+	return Vector4(v[0], v[1], v[2], v[3])
+
+
+static func bind_interior(mat: ShaderMaterial, profile: Dictionary) -> void:
+	mat.set_shader_parameter("interior_roles", section_roles(profile))
+	mat.set_shader_parameter("interior_cut", section_cut(profile))
+	mat.set_shader_parameter("interior_structure", section_shape(profile))
+	mat.set_shader_parameter("interior_light", light_rgb(profile))
+	var zones: Dictionary = profile.get("zone_tint", {})
+	mat.set_shader_parameter("interior_prism", Basis(
+		rgb(zones.get("gw_in_amber", [1.0, 1.0, 1.0])),
+		rgb(zones.get("gw_in_green", [1.0, 1.0, 1.0])),
+		rgb(zones.get("gw_in_violet", [1.0, 1.0, 1.0]))))
+	mat.set_shader_parameter("interior_roughness", float(profile.get("cut", {}).get("roughness", 0.6)))
+	mat.set_shader_parameter("interior_wall_max", float(profile.get("wall_max", 0.11)))
+
+
+static func bind_tissue(mat: ShaderMaterial, look: Dictionary, prefix := "") -> void:
+	for key in RUPTURE_ROLES:
+		var c: Color = look.get(key, Color.BLACK)
+		mat.set_shader_parameter(prefix + "rupture_" + key, Vector3(c.r, c.g, c.b))
 
 
 static func _material(fx, asset: String, gash := false) -> ShaderMaterial:

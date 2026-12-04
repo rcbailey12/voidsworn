@@ -93,16 +93,8 @@ static func clear_static() -> void:
 
 
 # Shared by live hulls, wreck backs and slag. Stable embers, never lit compartments.
-const BURNT := """
+const SCORCH_GRAIN := """
 float burnt_hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
-vec3 hull_inside(vec3 Pe, vec3 D, float depth, vec3 cell, float heat, vec3 glow, float tm) {
-	vec3 q = Pe / max(abs(cell), vec3(0.001));
-	float grain = burnt_hash(floor(q * 23.0));
-	float ember = smoothstep(0.982, 1.0, grain);
-	float occlusion = exp(-clamp(depth / max(abs(cell.x), 0.001), 0.0, 20.0));
-	return clamp(vec3(0.004, 0.003, 0.0025) * (0.65 + grain * 0.35)
-		+ vec3(0.16, 0.032, 0.006) * ember * clamp(heat, 0.0, 1.0) * (0.25 + occlusion * 0.75), 0.0, 0.2);
-}
 """
 
 const MOUTHS := 64
@@ -212,8 +204,6 @@ uniform float fx_scorch_heat = 0.0;
 uniform vec3 fx_scorch_col = vec3(1.0, 0.30, 0.05);   // R367: the scorch heat in the faction's death colour
 uniform int fx_v2 = -1;   // R416 Wounds V2: the faction's wound kind (0 Sunward .. 5 Eclipse); -1 off
 uniform float fx_v2_soot = 1.0;
-uniform vec3 fx_v2_lift = vec3(0.3);
-uniform vec3 fx_v2_accent = vec3(1.0, 0.5, 0.15);
 varying vec3 fx_hull_p;
 varying vec3 fx_hull_n;
 float fx_scorch_at(vec3 p) {
@@ -365,6 +355,7 @@ static func damage_material(src: Material, frame: Transform3D, mouths: Dictionar
 			mat.set_shader_parameter(param, value)
 	mat.set_meta("fx_hull_source", src)
 	mat.set_shader_parameter("fx_organic", organic)
+	RUPTURE.bind_interior(mat, RUPTURE.interior_of("chorus" if organic else "voidsworn"))
 	mat.set_shader_parameter("fx_burnt_cell", Vector3.ONE * maxf(L * 0.05, 0.001))
 	if not fixed_wreck:
 		set_damage_pose(mat, frame, mouths)
@@ -409,10 +400,7 @@ static func set_v2(mat: ShaderMaterial, wv: Dictionary) -> void:
 		return
 	mat.set_shader_parameter("fx_v2", int(wv.get("kind", 0)))
 	mat.set_shader_parameter("fx_v2_soot", float(wv.get("soot_weight", 1.0)))
-	for k in [["interior_lift", "fx_v2_lift"], ["interior_accent", "fx_v2_accent"]]:
-		var v = wv.get(k[0])
-		if v is Array and (v as Array).size() >= 3:
-			mat.set_shader_parameter(k[1], Vector3(float(v[0]), float(v[1]), float(v[2])))
+	RUPTURE.bind_interior(mat, wv.get("interior", {}))
 
 
 static func set_damage_pose(mat: ShaderMaterial, frame: Transform3D, mouths: Dictionary) -> void:
@@ -453,14 +441,15 @@ static func _damage_code(source: String, disable_fog := false, fixed_wreck := fa
 		code = code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode cull_disabled;")
 	# Issue 2199: the live flicker rides on the mesh, so it does not dirty the damage material's mouth arrays.
 	var flick := "instance uniform float fx_flick = 1.0;\n" if not fixed_wreck else ""
-	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + BURNT + DAMAGE_UNIFORMS + flick)
+	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + SCORCH_GRAIN + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + DAMAGE_UNIFORMS + flick)
 	# Board chunks are already cut and never get mouths. Keeping the discard in their shader
 	# makes Forward+ compile material-specific depth and shadow shaders for a path that cannot run.
 	var hull_pos := "VERTEX" if fixed_wreck else "(fx_hull_frame * vec4(VERTEX, 1.0)).xyz"
 	code = _inject(code, "vertex", "", "\nfx_hull_p = %s;\nfx_hull_n = mat3(fx_hull_frame) * NORMAL;\n" % hull_pos)
 	var soot := """
 float fx_soot = 0.0;
-float fx_near = 0.0;   // R416: how close this pixel is to an open mouth (the V2 back-face look stays at the wounds)
+float fx_near = 0.0;
+float fx_inner_depth = 0.78;   // R416: how close this pixel is to an open mouth (the V2 back-face look stays at the wounds)
 // cull_disabled flips back-facing normals in the renderer, including mirrored exteriors.
 bool fx_mirrored = determinant(mat3(MODEL_MATRIX)) < 0.0;
 bool fx_back_face = FRONT_FACING == fx_mirrored;
@@ -473,7 +462,9 @@ if (fx_mirrored) { NORMAL = -NORMAL; }
 	float R = max(fx_mouths[i].w, 0.0001);
 	float d2 = dot(d, d);
 	if (fx_v2 >= 0 && fx_back_face && d2 < (3.0 * R) * (3.0 * R)) {
-		fx_near = max(fx_near, 1.0 - smoothstep(R * 1.2, R * 3.0, sqrt(d2)));
+		float near_mouth = 1.0 - smoothstep(R * 1.2, R * 3.0, sqrt(d2));
+		if (near_mouth > fx_near) { fx_inner_depth = clamp(-dot(d, fx_axes[i].xyz) / R, 0.0, 1.0); }
+		fx_near = max(fx_near, near_mouth);
 	}
 	float h = dot(d, fx_axes[i].xyz);
 	if (h < -fx_axes[i].w || h > R * 0.8) { continue; }
@@ -501,7 +492,7 @@ ALBEDO *= fx_surface_tone;
 EMISSION *= (1.0 - fx_soot) * clamp(fx_power, 0.0, 1.0) * fx_flick;
 if (fx_v2 == 4 || fx_v2 == 5) {
 	// Colour stays on the cut lip. A broad sheen makes a pearl opening read flat and obsidian read lilac.
-	EMISSION += fx_v2_accent * smoothstep(0.83, 1.0, fx_soot) * (fx_v2 == 5 ? 0.12 : 0.05);
+	EMISSION += interior_light * smoothstep(0.83, 1.0, fx_soot) * (fx_v2 == 5 ? 0.12 : 0.05);
 }
 if (fx_scorch_count > 0) {
 	// issue 484: soot black at the wound, heat-stained bronze further out, embers that cool with the torn faces
@@ -521,28 +512,32 @@ if (fx_scorch_count > 0) {
 if (fx_back_face) {
 	ALBEDO = vec3(0.0); METALLIC = 0.0; SPECULAR = 0.0; ROUGHNESS = 1.0;
 	RIM = 0.0; CLEARCOAT = 0.0; SSS_STRENGTH = 0.0; BACKLIGHT = vec3(0.0);
-	// R416 (Nov 24, Ryan's yes): the orange ember speckle on the back of the plating stays on steel only (Sunward,
-	// Hullbreakers); every other faction's backface is its own matter, never orange
-	EMISSION = hull_inside(fx_hull_p, vec3(0.0), 0.0, fx_burnt_cell, (fx_v2 == 0 || fx_v2 == 2) ? 0.35 : 0.0, vec3(1.0), 0.0);
 	vec3 section = fx_hull_p / max(fx_burnt_cell, vec3(0.001));
-	float rib = 1.0 - smoothstep(0.02, 0.065, abs(fract(section.y * 0.65) - 0.5));
-	float beam = 1.0 - smoothstep(0.015, 0.045, abs(fract(section.z * 0.5) - 0.5));
-	vec3 structure = mix(vec3(0.008, 0.006, 0.007), vec3(0.032, 0.025, 0.021), max(rib, beam));
+	float depth = section_depth(rupture_depth_plane, fx_hull_p, fx_inner_depth);
+	vec4 finish;
+	vec3 pigment = section_colour(section, depth, 0, interior_roles, interior_cut, interior_structure, interior_wall_max, finish);
+	float opening = max(fx_near, step(0.00001, dot(rupture_depth_plane.xyz, rupture_depth_plane.xyz)));
+	ALBEDO = pigment * mix(0.26, 1.0, opening);
+	ROUGHNESS = mix(0.95, interior_roughness, finish.y * opening);
+	METALLIC = (fx_organic || fx_v2 == 4) ? 0.0 : 0.38 * opening;
+	SPECULAR = 0.36 * finish.x * opening;
+	AO = finish.x;
+	EMISSION = pigment * 0.08 + section_light(interior_light, finish.z, 0.045 * opening);
 	if (fx_organic) {
-		// R416: umber, never magenta (the old magenta flesh is retired, Nov 24)
+		// Keep the Chorus liner's dry rib and umber fibre finish, sourced from the same kit palette.
+		float rib = 1.0 - smoothstep(0.02, 0.065, abs(fract(section.y * 0.65) - 0.5));
+		float beam = 1.0 - smoothstep(0.015, 0.045, abs(fract(section.z * 0.5) - 0.5));
 		float fibre = pow(abs(sin(section.x * 6.0 + sin(section.y * 3.0))), 8.0);
-		structure = mix(vec3(0.016, 0.008, 0.004), vec3(0.036, 0.016, 0.008), fibre);
-		structure = mix(structure, vec3(0.085, 0.062, 0.033), rib * 0.7);
-	}
-	EMISSION = max(EMISSION, structure);
-	if (fx_v2 >= 0 && fx_near > 0.0) {
-		// R416: the back of the plating seen through a cut is the faction's own lit matter, never a flat black (only
-		// round the wounds: a single-sided fin or sail seen from behind keeps its old look)
-		ALBEDO = mix(ALBEDO, fx_v2_lift * (0.45 + 0.55 * max(rib, beam)), fx_near);
-		ROUGHNESS = mix(ROUGHNESS, fx_v2 == 4 ? 0.1 : (fx_v2 == 3 ? 0.25 : 0.6), fx_near);
-		METALLIC = mix(METALLIC, (fx_v2 <= 2 || fx_v2 == 5) ? 0.4 : 0.0, fx_near);   // mixed, so no ring at 3 R (M3)
-		SPECULAR = 0.4 * fx_near;
-		EMISSION = mix(EMISSION, fx_v2_lift * 0.03 + fx_v2_accent * (fx_v2 == 4 ? 0.05 : 0.01), fx_near);
+		vec3 liner = mix(mix(interior_cut[2], interior_cut[0], fibre), interior_cut[1], rib * 0.7);
+		float live = fx_v2 >= 0 ? fx_near : 0.0;
+		ALBEDO = interior_roles[0] * (0.45 + 0.55 * max(rib, beam)) * live;
+		ROUGHNESS = mix(1.0, 0.25, live);
+		SPECULAR = 0.4 * live;
+		AO = 1.0;
+		EMISSION = mix(liner, interior_roles[0] * 0.03 + interior_light * 0.01, live);
+	} else if (fx_v2 == 0 || fx_v2 == 2) {
+		float ember = smoothstep(0.982, 1.0, burnt_hash(floor(section * 23.0)));
+		EMISSION += section_light(interior_light, ember, 0.055);
 	}
 }
 """
@@ -640,6 +635,7 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 	var rl := interior_role(src)
 	m.set_shader_parameter("role", int(rl[0]))
 	m.set_shader_parameter("trusted", bool(rl[1]))
+	m.set_shader_parameter("section_role", _section_role(src))
 	if src != null and wreck > 0.0 and int(wv.get("kind", 0)) == 3:
 		# The role table groups several organic parts under "organ". Keep the authored zone for their finish.
 		var zone := String(src.get_meta("interior_zone", src.resource_name)).to_lower()
@@ -673,15 +669,21 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 				m.set_shader_parameter("base_em_tex", b.emission_texture)
 	m.set_shader_parameter("tri_scale", 1.0 / maxf(L * 0.012, 1e-3))
 	m.set_shader_parameter("wound_v2", int(wv.get("kind", 0)))
-	for key in ["scorch_col", "rim_metal", "interior_lift", "interior_accent"]:
+	for key in ["scorch_col", "rim_metal"]:
 		var v = wv.get(key)
 		if v is Array and (v as Array).size() >= 3:
 			m.set_shader_parameter("v2_" + key, Vector3(float(v[0]), float(v[1]), float(v[2])))
-	RUPTURE.bind_interior(m, wv)
-	m.set_shader_parameter("v2_rough", float(wv.get("interior_rough", 0.6)))
+	var profile: Dictionary = wv.get("interior", {})
+	RUPTURE.bind_interior(m, profile)
+	RUPTURE.bind_tissue(m, RUPTURE.palette(profile) if RUPTURE.enabled() else {}, "v2_")
+	m.set_shader_parameter("v2_bone", RUPTURE.role_rgb(profile, "bone"))
+	m.set_shader_parameter("v2_organ", RUPTURE.role_rgb(profile, "tendon"))
+	m.set_shader_parameter("v2_interior_lift", RUPTURE.role_rgb(profile, "deck" if int(wv.get("kind", 0)) == 4 else "wall"))
+	m.set_shader_parameter("v2_interior_accent", RUPTURE.light_rgb(profile))
+	m.set_shader_parameter("v2_rough", float(profile.get("cut", {}).get("roughness", 0.6)))
 	m.set_shader_parameter("v2_soot", float(wv.get("soot_weight", 1.0)))
 	m.set_shader_parameter("v2_wreck_soot", float(wv.get("wreck_soot", 0.3)))
-	m.set_shader_parameter("v2_wall_max", float(wv.get("wall_max", 0.11)))
+	m.set_shader_parameter("v2_wall_max", float(profile.get("wall_max", 0.11)))
 	m.set_shader_parameter("fx_wreck", wreck)
 	if wreck > 0.0:
 		mouths = {"count": -1}
@@ -721,6 +723,14 @@ static func interior_role(src: Material) -> Array:
 	if nm.contains("glass") or nm.contains("gw_in"):
 		return [3, false]
 	return [0, false]
+
+
+static func _section_role(src: Material) -> int:
+	if src == null: return 0
+	var name := str(src.get_meta("interior_role", src.resource_name)).to_lower()
+	if "frame" in name or "rib" in name or "strut" in name: return 2
+	if "deck" in name or "glass" in name: return 1
+	return 0
 
 
 static func set_interior_pose(m: ShaderMaterial, frame: Transform3D, mouths: Dictionary) -> void:

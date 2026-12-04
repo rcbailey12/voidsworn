@@ -224,36 +224,36 @@ static func hull_inside(inside: String) -> String:
 
 # ------------------------------------------------------------------ fx_death.gd: the wreck cut faces (SLAG)
 
-const SLAG_GLASS_OLD := "\t\tEMISSION = heat_hot * edge * (0.24 + 0.38 * coarse) * temperature * temperature * fx_gain;"
-const SLAG_GLASS_NEW := """		// issue 2419 scorch layer: the stored light drains slowly from the pane's lip (pearl, from the rim colour); its
-		// outer edge splits into a thin pastel rainbow fringe that shifts with the view. Never orange: the hue stays
-		// in the cyan to violet to pink band and is mixed toward white.
-		float ls_lipw = smoothstep(0.30, 1.0, slag_band.y);
-		float ls_fr = smoothstep(0.80, 0.96, slag_band.y);
-		float ls_hue = 0.42 + 0.46 * fract(dot(p, vec3(0.9, 1.7, 1.3)) * 0.35 + (1.0 - abs(dot(NORMAL, VIEW))) * 0.9);
-		vec3 ls_spec = mix(0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + ls_hue)), vec3(1.0), 0.35);
-		float ls_store = pow(temperature, 1.4) * 0.9 + 0.1 * smoothstep(0.0, 0.04, temperature);
-		vec3 ls_pearl = mix(heat_hot, heat_white, 0.5);
-		EMISSION = (ls_pearl * ls_lipw * (0.20 + 0.34 * coarse) + ls_spec * ls_fr * (0.65 + 0.35 * coarse)) * ls_store * fx_gain;"""
+const SLAG_GLASS_OLD := "\t\t\tEMISSION = heat_hot * edge * (0.24 + 0.38 * coarse) * temperature * temperature * fx_gain;"
+const SLAG_GLASS_NEW := """			// issue 2419 scorch layer: the stored light drains slowly from the pane's lip (pearl, from the rim colour); its
+			// outer edge splits into a thin pastel rainbow fringe that shifts with the view. Never orange: the hue stays
+			// in the cyan to violet to pink band and is mixed toward white.
+			float ls_lipw = smoothstep(0.30, 1.0, slag_band.y);
+			float ls_fr = smoothstep(0.80, 0.96, slag_band.y);
+			float ls_hue = 0.42 + 0.46 * fract(dot(p, vec3(0.9, 1.7, 1.3)) * 0.35 + (1.0 - abs(dot(NORMAL, VIEW))) * 0.9);
+			vec3 ls_spec = mix(0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + ls_hue)), vec3(1.0), 0.35);
+			float ls_store = pow(temperature, 1.4) * 0.9 + 0.1 * smoothstep(0.0, 0.04, temperature);
+			vec3 ls_pearl = mix(heat_hot, heat_white, 0.5);
+			EMISSION = (ls_pearl * ls_lipw * (0.20 + 0.34 * coarse) + ls_spec * ls_fr * (0.65 + 0.35 * coarse)) * ls_store * fx_gain;"""
 
-const SLAG_METAL_OLD := """		vec3 hot = mix(heat_cool, heat_hot, smoothstep(0.10, 0.72, temperature));
-		hot = mix(hot, heat_white, 0.18 * smoothstep(0.82, 1.0, temperature));
-		float seam = edge * mix(0.06, 1.0, smoothstep(0.27, 0.68, coarse));
-		float glow = heat_peak * pow(temperature, cool_pow) * seam * structure;
-		EMISSION = min(hot * glow, vec3(heat_peak)) * fx_gain;"""
-const SLAG_METAL_NEW := """		// issue 2419 scorch layer: the whole bent lip glows, white-hot at the outer edge and the rim colour behind it. It
-		// cools from its thin runs first, so the glow breaks up and retreats along the edge instead of dimming evenly,
-		// and the cooled lip keeps a faint heat stain in the faction's own cool colour. Peak stays heat_peak.
-		float ls_lipw = lip ? smoothstep(0.30, 1.0, slag_band.y) : 0.0;
-		float ls_runs = clamp(coarse + 0.22 * sin(dot(p, vec3(5.0, 3.0, 7.0)) * 1.3), 0.0, 1.0);
-		float ls_t = clamp((temperature - (1.0 - ls_runs) * 0.5 * (1.0 - temperature * 0.5)) / 0.8, 0.0, 1.0);
-		ls_t *= mix(0.5, 1.0, ls_lipw);
-		vec3 hot = mix(heat_cool, heat_hot, smoothstep(0.06, 0.55, ls_t));
-		hot = mix(hot, heat_white, 0.6 * smoothstep(0.62, 1.0, ls_t) * smoothstep(0.75, 1.0, slag_band.y));
-		float glow = heat_peak * pow(ls_t, max(cool_pow * 0.5, 1.0)) * pow(ls_lipw, 0.6) * structure;
-		float ls_ox = ls_lipw * (1.0 - smoothstep(0.15, 0.8, temperature));
-		ALBEDO = mix(ALBEDO, heat_cool * 1.6 + ALBEDO * 0.5, ls_ox * 0.6);
-		EMISSION = min(hot * glow, vec3(heat_peak)) * fx_gain;"""
+const SLAG_METAL_OLD := """			vec3 hot = mix(heat_cool, heat_hot, smoothstep(0.10, 0.72, temperature));
+			hot = mix(hot, heat_white, 0.18 * smoothstep(0.82, 1.0, temperature));
+			float seam = edge * mix(0.06, 1.0, smoothstep(0.27, 0.68, coarse));
+			float glow = heat_peak * pow(temperature, cool_pow) * seam * structure;
+			EMISSION = min(hot * glow, vec3(heat_peak)) * fx_gain;"""
+const SLAG_METAL_NEW := """			// issue 2419 scorch layer: the whole bent lip glows, white-hot at the outer edge and the rim colour behind it. It
+			// cools from its thin runs first, so the glow breaks up and retreats along the edge instead of dimming evenly,
+			// and the cooled lip keeps a faint heat stain in the faction's own cool colour. Peak stays heat_peak.
+			float ls_lipw = lip ? smoothstep(0.30, 1.0, slag_band.y) : 0.0;
+			float ls_runs = clamp(coarse + 0.22 * sin(dot(p, vec3(5.0, 3.0, 7.0)) * 1.3), 0.0, 1.0);
+			float ls_t = clamp((temperature - (1.0 - ls_runs) * 0.5 * (1.0 - temperature * 0.5)) / 0.8, 0.0, 1.0);
+			ls_t *= mix(0.5, 1.0, ls_lipw);
+			vec3 hot = mix(heat_cool, heat_hot, smoothstep(0.06, 0.55, ls_t));
+			hot = mix(hot, heat_white, 0.6 * smoothstep(0.62, 1.0, ls_t) * smoothstep(0.75, 1.0, slag_band.y));
+			float glow = heat_peak * pow(ls_t, max(cool_pow * 0.5, 1.0)) * pow(ls_lipw, 0.6) * structure;
+			float ls_ox = ls_lipw * (1.0 - smoothstep(0.15, 0.8, temperature));
+			ALBEDO = mix(ALBEDO, interior_cut[2] * 1.6 + ALBEDO * 0.5, ls_ox * 0.6);
+			EMISSION = min(hot * glow, vec3(heat_peak)) * fx_gain;"""
 
 
 static func slag(code: String) -> String:

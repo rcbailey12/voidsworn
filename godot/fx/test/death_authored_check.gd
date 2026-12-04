@@ -168,9 +168,9 @@ func _tapered_section_kit() -> void:
 		var roles := _cap_roles(pc)
 		var tag := ["metal", "glass", "flesh"][kind] as String
 		check(roles.has(DEATH.CAP_WALL.r), tag + ": a tapered tear has a backing")
-		var metal: bool = kind == DEATH.CAP_METAL
-		check(roles.has(DEATH.CAP_DECK.r) == metal and roles.has(DEATH.CAP_RIB.r) == metal,
-			tag + ": only metal gets the deck and frame profiles")
+		var layered: bool = kind != DEATH.CAP_FLESH
+		check(roles.has(DEATH.CAP_DECK.r) == layered and roles.has(DEATH.CAP_RIB.r) == layered,
+			tag + ": metal and glass get deck and frame profiles")
 		if not pc.has("cap"): continue
 		var verts: PackedVector3Array = pc["cap"][Mesh.ARRAY_VERTEX]
 		var cols: PackedColorArray = pc["cap"][Mesh.ARRAY_COLOR]
