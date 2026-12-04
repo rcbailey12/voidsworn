@@ -483,11 +483,13 @@ function Lock-Mirror {
   }
   return $lock
 }
-function Update-Mirror {
+function Update-Mirror([switch]$SkipLegacyRelay) {
+  $refs = @('+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*')
+  if ($SkipLegacyRelay) { $refs += '^refs/heads/board/pc-out-*' }
   # Under a removal's held lock (Lock-Mirror), fetch in it rather than wait on our own handle.
   if ($script:mirrorLock) {
     if ((Run-Git --git-dir $mirror config --get remote.origin.url) -ne $source) { throw 'shared repo copy has an unexpected origin' }
-    Run-Git --git-dir $mirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --prune --no-auto-maintenance --no-tags --refmap= origin '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' | Out-Null
+    Run-Git --git-dir $mirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --prune --no-auto-maintenance --no-tags --refmap= origin @refs | Out-Null
     return
   }
   $lock = $null; $deadline = [DateTime]::UtcNow.AddMinutes(30)
@@ -497,7 +499,7 @@ function Update-Mirror {
   }
   try {
     if ((Run-Git --git-dir $mirror config --get remote.origin.url) -ne $source) { throw 'shared repo copy has an unexpected origin' }
-    Run-Git --git-dir $mirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --prune --no-auto-maintenance --no-tags --refmap= origin '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' | Out-Null
+    Run-Git --git-dir $mirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --prune --no-auto-maintenance --no-tags --refmap= origin @refs | Out-Null
   } finally { $lock.Dispose() }
 }
 function Read-RelayReceipt($folder, $name = 'relay_receipt.txt') {
@@ -1529,7 +1531,7 @@ function Get-SlotLastUse($dir) {
   }
   return $u
 }
-function Get-SlotWork($repo, $u, $warm = $null) {
+function Get-SlotWork($repo, $u, $warm = $null, [switch]$CheckOrigin) {
   $ri = Get-Item -LiteralPath $repo -Force
   if (-not ($ri -is [IO.DirectoryInfo]) -or ($ri.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "the slot repo is not a plain folder: $repo" }
   if (-not (Test-PlainDir (Get-Item -LiteralPath (Join-Path $repo '.git') -Force))) { throw 'slot .git is not a plain directory' }
@@ -1549,14 +1551,27 @@ function Get-SlotWork($repo, $u, $warm = $null) {
     $sf = Join-Path $u.attempt 'ships_source.txt'
     if (Test-Path -LiteralPath $sf -PathType Leaf) { $src = ([IO.File]::ReadAllText($sf)).Trim() }
   }
-  # a commit, branch or stash the last job made in the slot is never reset away: the slot is set aside instead
+  # A stash or unpublished commit is never reset away. Refresh only on a mirror miss, and only on the reset path.
   $own = @()
+  $originChecked = $false
   $heads = @(Run-Git -C $repo for-each-ref '--format=%(objectname) %(refname)' refs/heads refs/stash)
   $headSha = (Run-Git -C $repo rev-parse HEAD) | Select-Object -Last 1
   foreach ($h in (@("$headSha HEAD") + $heads)) {
     $parts = "$h".Split(' ')
     if ($parts[1] -eq 'refs/stash') { $own += 'a stash'; continue }
-    if (-not (Test-InMirror $parts[0])) { $own += "$($parts[1]) at $($parts[0]), which no mirror branch holds" }
+    if (Test-InMirror $parts[0]) { continue }
+    if ($CheckOrigin -and -not $originChecked) {
+      try { Update-Mirror -SkipLegacyRelay }
+      catch {
+        $failure = [InvalidOperationException]::new("could not check origin for $($parts[1]) at $($parts[0]); the checkout was left alone", $_.Exception)
+        $failure.Data['slot_origin_check_failed'] = $true
+        throw $failure
+      }
+      $originChecked = $true
+      if (Test-InMirror $parts[0]) { continue }
+    }
+    $proof = if ($originChecked) { 'not found after checking origin' } else { 'which no mirror branch holds' }
+    $own += "$($parts[1]) at $($parts[0]), $proof"
   }
   if ($own.Count) { throw "the last job left $($own -join '; ') in $repo; the slot is kept as it is" }
   $work = @(Get-KeptWork $repo $src $rec $null $null -Slot -Warm $warm)
@@ -1723,8 +1738,10 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
   $exists = Test-Path -LiteralPath $repo
   if ($exists) {
     $u = @{}; $work = @()
-    try { $u = Get-SlotLastUse $dir; $work = @(Get-SlotWork $repo $u $warm) }
+    try { $u = Get-SlotLastUse $dir; $work = @(Get-SlotWork $repo $u $warm -CheckOrigin) }
     catch {
+      # A failed fetch is not proof the commit is missing. Stop this checkout without creating a hold.
+      if ($_.Exception.Data['slot_origin_check_failed']) { throw }
       if (-not (Move-ReleasedSlotRepo $dir)) { Set-SlotHold $dir $_.Exception.Message $u $attempt }
       $exists = $false
     }
@@ -1952,6 +1969,7 @@ switch ($Action) {
           $dir = (Get-HeldSlot $attempt).Dir
           try { Reset-Slot $dir $attempt $B ([ref]$C) $PrepareSlot; break }
           catch {
+            if ($_.Exception.Data['slot_origin_check_failed']) { Exit-Slot $attempt; throw }
             if ($_.Exception.Message -notlike 'slot held:*') { throw }
             Write-Output $_.Exception.Message
             Exit-Slot $attempt

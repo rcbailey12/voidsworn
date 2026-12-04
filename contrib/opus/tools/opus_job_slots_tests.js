@@ -261,6 +261,73 @@ try {
     }
     console.log('PASS stage 7 slot reuse: completed and interrupted installs restore the old fleet and save only other leftovers');
     if (process.argv.includes('--stage7-only')) return;
+
+    // 2927: emulate a Codex branch in a released slot with the shared mirror still at its old tip.
+    for (const [n, state] of ['published', 'unpushed', 'descendant', 'unavailable'].entries()) {
+      const originRoot = path.join(tmp, 'slot-origin-' + state);
+      const origin = path.join(originRoot, 'origin.git');
+      const mirror = path.join(originRoot, 'repo-mirror.git');
+      fs.mkdirSync(originRoot);
+      git(['clone', '-q', '--bare', source, origin]);
+      const originEnv = { PC_TEST_HELPER_VT: originRoot, PC_TEST_SOURCE: origin, OJ_SLOT_KIND: 'gpu',
+        PC_TEST_SLOT_OWNER_PID: String(process.pid) };
+      const prior = attempt('prior', n, originRoot);
+      let result = run(originEnv, 'slot', prior, 'codex', one);
+      assert.equal(result.status, 0, result.out);
+      const repo = read(path.join(prior, 'slot_repo.txt')).trim();
+      const dir = path.dirname(repo);
+      const branch = 'codex/issue-2927';
+      const ref = 'refs/heads/' + branch;
+      const commit = (checkout, message) =>
+        git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-q', '--allow-empty', '-m', message], checkout);
+      git(['switch', '-qc', branch], repo);
+      commit(repo, 'slot job');
+      const jobSha = git(['rev-parse', 'HEAD'], repo);
+      let remoteSha;
+      if (state === 'published') remoteSha = jobSha;
+      if (state === 'descendant') {
+        const publish = path.join(originRoot, 'publisher');
+        git(['clone', '-q', '--branch', branch, repo, publish]);
+        commit(publish, 'later job');
+        remoteSha = git(['rev-parse', 'HEAD'], publish);
+        git(['--git-dir', origin, 'fetch', '-q', publish, 'HEAD:' + ref]);
+      } else if (remoteSha) {
+        git(['--git-dir', origin, 'fetch', '-q', repo, 'HEAD:' + ref]);
+        git(['--git-dir', origin, 'update-ref', 'refs/heads/board/pc-out-old', jobSha]);
+      }
+      assert.equal(git(['--git-dir', mirror, 'for-each-ref', ref]), '', 'mirror has not seen the branch');
+      assert.equal(run(originEnv, 'slotrelease', prior).status, 0);
+      if (state === 'unavailable') fs.renameSync(origin, path.join(originRoot, 'offline.git'));
+
+      const next = attempt('next', n, originRoot);
+      result = run(originEnv, 'slot', next, 'next', two);
+      const marker = path.join(dir, 'hold.txt');
+      if (state === 'unpushed') {
+        assert.equal(result.status, 0, result.out);
+        assert.notEqual(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'the claimant skips the held slot');
+        const note = read(marker);
+        assert(note.includes(ref + ' at ' + jobSha + ', not found after checking origin'), note);
+        assert.equal(git(['rev-parse', 'HEAD'], repo), jobSha, 'unpublished work stays checked out');
+      } else {
+        assert(!fs.existsSync(marker), result.out);
+        assert(!fs.existsSync(path.join(dir, 'hold_recovery.json')));
+        assert(!fs.existsSync(path.join(prior, 'out_codex', 'slot_leftovers')));
+        if (state === 'unavailable') {
+          assert.notEqual(result.status, 0, result.out);
+          assert.match(result.out, /could not check origin/);
+          assert.equal(git(['rev-parse', 'HEAD'], repo), jobSha, 'failed origin check keeps the checkout');
+        } else {
+          assert.equal(result.status, 0, result.out);
+          assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'the published commit does not block reuse');
+          assert.equal(git(['rev-parse', 'HEAD'], repo), two);
+          assert.equal(git(['--git-dir', mirror, 'rev-parse', ref]), remoteSha);
+          assert.equal(git(['--git-dir', mirror, 'for-each-ref', 'refs/heads/board/pc-out-old']), '', 'legacy relay refs stay out of the slot fetch');
+        }
+      }
+      if (result.status === 0) assert.equal(run(originEnv, 'slotrelease', next).status, 0);
+      assert.match(read(path.join(dir, 'owner.txt')), /^released /m, 'the slot lease was released');
+    }
+    console.log('PASS slot origin check: published tip and ancestor reused, unpublished commit held, failed fetch leaves no hold');
   }
 
   // 2777: a sky comparison plans both pins up front, and differently named jobs keep the same local import inputs.
