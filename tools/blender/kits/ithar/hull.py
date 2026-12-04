@@ -279,6 +279,41 @@ def i8_field(length=25.0, n=12, sign=1, start=0.2, gather=None):
                        start=start, gather=gather)
 
 
+def _smoothstep(t):
+    t = min(1., max(0., t))
+    return t * t * (3 - 2 * t)
+
+
+def _recess_prism_panes(core, skin, x0, x1, ribbons, scale):
+    """Sink just the exposed face of the Prism's continuous thick glass skin.
+
+    Keep its smoke back and the land under each buried rib root unchanged. The
+    same angular edges drive the rib mesh and the roll into the glass pocket.
+    """
+    mesh = core.data
+    front = len(mesh.vertices) // 2
+    across = next(i for i in range(1, front) if mesh.vertices[i].co.x != mesh.vertices[0].co.x)
+    steps = front // across - 1
+    for i in range(steps + 1):
+        x = mesh.vertices[i * across].co.x
+        fade = _smoothstep(min(x - x0, x1 - x) / .65)
+        if not fade:
+            continue
+        edges = []
+        for r in ribbons:
+            if r.x0 <= x <= r.x1:
+                t = (x - r.x0) / (r.x1 - r.x0)
+                edges.append((r.centre(x), r.seat_width(t, -1), r.seat_width(t, 1)))
+        for j in range(across):
+            a = TAU * j / across
+            d = [math.atan2(math.sin(a - c), math.cos(a - c)) for c, _, _ in edges]
+            clear = min((abs(v) - (p if v >= 0 else s) for v, (_, s, p) in zip(d, edges)), default=0.)
+            depth = .038 * scale * fade * _smoothstep(clear / .11)
+            if depth:
+                mesh.vertices[i * across + j].co = skin(x, a, inset=depth)
+    mesh.update()
+
+
 def i8_shell(K, skin, field, x0, x1, tag, scale=1.0, leaves=8, seed=0, clamp=None, grp=None, nu=160, width=1.0, raise_=0.012):
     """R431: the I8_37 pearl shell on any Glasswright body, from the CD5 Ark's own numbers. The field's long ribbons are fine
     and pillowed (a rounded fold, not a strap); `leaves` swells ride on top of chosen long ribbons,
@@ -350,23 +385,31 @@ def i8_shell(K, skin, field, x0, x1, tag, scale=1.0, leaves=8, seed=0, clamp=Non
             want = grown_half(j, x)
             k = (j + side) % len(rib)
             other = rib[k]
-            if not other.x0 <= x <= other.x1:
-                return max(1e-5, want)
+            # Extend the width partition past staggered tips. Turning it off at a
+            # neighbouring end would notch the otherwise continuous cleft edge.
             d = other.centre(x) - r.centre(x)
-            clear = abs(math.atan2(math.sin(d), math.cos(d))) - .012
-            return max(1e-5, min(want, clear * want / max(1e-6, want + grown_half(k, x))))
+            clear = abs(math.atan2(math.sin(d), math.cos(d))) - .042
+            limit = clear * want / max(1e-6, want + grown_half(k, x))
+            # Ease the transition into the partitioned section instead of leaving a kink at every pinch.
+            blend = .018
+            return max(1e-5, min(want, limit) - .25 * max(0., blend - abs(want - limit)) ** 2 / blend)
 
         def seated_lift(j, t, v):
             r = rib[j]
             x = r.x0 + (r.x1 - r.x0) * t
-            return r.lift(t, v) + scale * .10 * swell(j, x) * (1 - v * v) ** 2
+            # A low side wall, then a rounded shoulder and a broad pearl crown.
+            face = _smoothstep((1 - abs(v)) / .40)
+            ends = _smoothstep(min(t, 1 - t) / .055)
+            return scale * (.045 + ends * (.095 + (.19 + .12 * swell(j, x)) * face))
 
         fitted = [gw.Ribbon(r.x0, r.x1, r.centre, r.half,
                             lambda t, v, j=j: seated_lift(j, t, v), r.name, clamp,
                             seat_width=lambda t, side, j=j: seated_half(j, t, side))
                   for j, r in enumerate(rib)]
-        return lay_ribbons(K, fitted, skin, .035 * scale, .028 * scale, nu=nu, nv=12,
-                           grp=grp, raise_=0., host=f'{K.code}_{tag}_pane_hull')
+        host = f'{K.code}_{tag}_pane_hull'
+        _recess_prism_panes(K.coll.objects[host], skin, x0, x1, fitted, scale)
+        return lay_ribbons(K, fitted, skin, .035 * scale, .019 * scale, nu=nu, nv=12,
+                           grp=grp, raise_=-.004 * scale, host=host)
     return lay_ribbons(K, rib, skin, 0.035 * scale, 0.028 * scale, nu=nu, nv=12, grp=grp, raise_=raise_)
 
 
@@ -412,6 +455,33 @@ def optic_clamp(optics, flat=0.02):
 
 
 # ------------------------------------------------------------------------------------------------------------ weapons
+def _prism_crossbar(bridge):
+    """Bevel the forward optic's pearl crossbar without moving its roots or underlight."""
+    import bmesh
+    rings = {}
+    for vert in bridge.data.vertices:
+        rings.setdefault(vert.co.y, []).append(vert)
+    span = max(abs(y) for y in rings)
+    for y, ring in rings.items():
+        bottom, top = min(v.co.z for v in ring), max(v.co.z for v in ring)
+        mid, radius = (top + bottom) * .5, (top - bottom) * .5
+        # The existing oval lower half still seats the light strip and silver rims.
+        # Broaden the upper half into a soft chamfer, fading back to the original roots.
+        bevel = .38 * _smoothstep((.82 - abs(y / span)) / .43)
+        for vert in ring:
+            z = (vert.co.z - mid) / radius
+            if z > 0:
+                vert.co.z = mid + radius * (z + bevel * z * (1 - z))
+    # Close the ends inside the pods and orient the exterior as one solid.
+    bm = bmesh.new()
+    bm.from_mesh(bridge.data)
+    bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary])
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    bm.to_mesh(bridge.data)
+    bm.free()
+    bridge.data.update()
+
+
 def turret_optic(K, fid, pos, weapon, colour, s=1.0, slot='T', note=''):
     """a grown turning optic (CD5 r5): a small flat pearl seat sunk in the ribbons and a cut stone on it, 360 degrees"""
     p = own_part()
@@ -420,14 +490,21 @@ def turret_optic(K, fid, pos, weapon, colour, s=1.0, slot='T', note=''):
     p.add('integral_root', 'mount', 'gw_pearl', ellipsoid((0, 0, -0.28 * s), (0.42 * s, 0.42 * s, 0.20 * s), 48, 16))
     # R431 (Ryan Nov 23 on the Prism: "i also don't know what the random purple thing" is): the I8_37 optic again, a small
     # cut stone on the flush pearl seat, a glint among the ribbons; the Nov 21 tall dome, halo and silver ring are gone.
-    gv, gf = gw_kit('parts').cut_lens((0, 0, -0.02 * s), (0, 0, 1), 0.26 * s, 0.12 * s, 10)
+    prism = K.code == 'ithar_GP1'
+    if prism:
+        _prism_crossbar(K.coll.objects[f'{K.code}_bridge_fwd'])
+    # Seat the Prism's turning stone down in the pearl, with a faceted crown instead of a glowing disc.
+    lens = ((0, 0, -.14 * s), (0, 0, 1), .26 * s, .24 * s, 10, .21 * s, .26 * s) if prism else (
+        (0, 0, -.02 * s), (0, 0, 1), .26 * s, .12 * s, 10)
+    gv, gf = gw_kit('parts').cut_lens(*lens)
     p.add('lens', 'turn', 'gw_gem_' + colour, (gv, gf))
-    p.add('stored_light', 'turn', 'gw_gem_' + colour, ellipsoid((0, 0, -0.03 * s), (0.20 * s, 0.20 * s, 0.05 * s), 32, 12))
+    if not prism:
+        p.add('stored_light', 'turn', 'gw_gem_' + colour, ellipsoid((0, 0, -0.03 * s), (0.20 * s, 0.20 * s, 0.05 * s), 32, 12))
     p.fit = dict(pivot=('p', (0, 0, 0)), reach=0.26 * s, radius=0.28 * s, muzzles=[('p', (0.26 * s, 0, 0))], aim=('d', (1, 0, 0)))
     K.gun(fid, pos, 0, cal=0.09 * s, blen=0.26 * s, slot=slot, weapon=weapon, part=p, inv=['optics'],
           band=(0, 5, 10, 15, 20, 30), note=note or 'Grown %s optic; the cut stone turns on a seat sunk in the ribbons, 360 degrees.' % colour)
     K.features[-1]['what'] = '%s grown optic / %s' % (colour, weapon)
-    K.built[-1].update(detailed=True, subs=['grown root', 'cut stone', 'stored light'])
+    K.built[-1].update(detailed=True, subs=['grown root', 'cut stone'] + ([] if prism else ['stored light']))
     smooth_group(K, fid)
 
 

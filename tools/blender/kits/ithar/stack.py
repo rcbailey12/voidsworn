@@ -692,6 +692,11 @@ def surface_layers(c, zone, tiles):
             # No per-cell emission noise or sparkle. Bounded smooth light through the leaf.
             transmit = {'G1': .85, 'G2': .31, 'G3': .90, 'G4': .045, 'G5': .43}[variant]
             energy = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', glow, lead.outputs[0]), transmit / EMISSIVE_STRENGTH)
+            if satin and variant == 'G3' and _os.path.basename(_os.environ.get('R209_SHIP', '')) == 'ithar_GP1.json':
+                # ORM already carries geometry AO. Keep stored light from filling the same contact shadow.
+                # Only the low-AO joins dim; the tint, saturation and open glass stay on G3s.
+                contact = ramp(nt, c.ao, .93, .42)
+                energy = math_(nt, 'MULTIPLY', energy, math_(nt, 'SUBTRACT', 1., math_(nt, 'MULTIPLY', .28, contact)))
         else:
             sp = node(nt, 'ShaderNodeTexVoronoi', voronoi_dimensions='3D'); sp.inputs['Scale'].default_value = cells_per_length() * 3.1
             nt.links.new(c.pos, sp.inputs['Vector'])
