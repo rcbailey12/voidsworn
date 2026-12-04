@@ -404,6 +404,10 @@ def capture(game, leg, pin, rig, pilots, assets, *, rotated=False):
     if rotated:
         flags.append('--key-quarter-turn')
     env = pc_env()
+    # The pinned archive predates preview-aware stamps. Update only the stamp helper in the private project.
+    shutil.copyfile(ROOT / 'godot/tools/picture_provenance.gd', game / 'tools/picture_provenance.gd')
+    if any(asset.get('stage') == TITLE for asset in assets.values()):
+        env['PICTURE_PREVIEW_ASSET'] = '1'
     # The archive is not a Git checkout. Read its own build_info stamp, not
     # the checkout that ran this script.
     env['PICTURE_SOURCE_REPO'] = str(game)
