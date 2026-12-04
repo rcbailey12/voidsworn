@@ -528,6 +528,8 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
     # 2. the trim sheet: scuffs everywhere, rivet rows set back from plate edges, the zone's own rows (grille, tread, stripes)
     sc_c, sc_a = c.tile(tiles['scuffs'], L['scuff_size'])
     scuff = math_(nt, 'MULTIPLY', sc_a, z.get('scuff', L['scuff']))
+    if base_image is None and L.get('scuffs_on_edges'):
+        scuff = math_(nt, 'MULTIPLY', scuff, ramp(nt, c.edge, .32, .75))
     col = mixc(nt, col, S.BARE, math_(nt, 'MULTIPLY', scuff, .55))
     height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', scuff, -.25))
     if L.get('scuff_roughness'):

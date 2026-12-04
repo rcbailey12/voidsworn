@@ -379,7 +379,8 @@ def build(K):
         rails[side] = ob
         K.mass('Rail, %s' % nm, ob, 'pale grey module plate', note='one of the twin rails: a chamfered block in two module tiers (a recessed band at mid height), the drives at its end')
         gr = [RX0 - 0.05 - 0.6 * i for i in range(16) if RX0 - 0.05 - 0.6 * i > RX1 + 0.05] + [RX1 + 0.05]
-        plate_jobs.append(('rail_%s' % nm[0], [rail_ring(x, side) for x in gr], dict(faces=[0, 2, 6, 8, 10, 14], inv='rail_panels')))
+        plate_jobs.append(('rail_%s' % nm[0], [rail_ring(x, side) for x in gr],
+                           dict(faces=[0, 2, 6, 8, 10, 14], inv='rail_panels', skin_mesh=ob.data)))
     K.mark('rails', 'rail', ['facet', 'step', 'strip'])
     bx = [BAY['x0'], BAY['x0'] - 0.3, BAY['x1'] + 0.3, BAY['x1']]
     hb = BAY['hw']
@@ -466,8 +467,9 @@ def build(K):
     for x, k in ((8.6, 0.0), (8.2, 1.0), (6.7, 1.0), (5.0, 1.0), (4.15, 1.0), (3.55, 1.0), (0.85, 1.0), (0.25, 1.0), (-0.2, 0.0)):
         zb = belly_z(x); bw = st_at(x)[7] - 0.55
         belly.append([(x, bw, zb + 0.02), (x, bw - 0.1 * k, zb - 0.1 * k), (x, -bw + 0.1 * k, zb - 0.1 * k), (x, -bw, zb + 0.02)])
-    K.mass('Belly armour step', K.loft_rings('H10_belly', belly, 'hgrey2'), 'recessed grey', note='a second armour layer under the wedge (a worked belly, R185 (5))')
-    plate_jobs.append(('belly_step', belly, dict(faces=[1], inv='belly_panels', closed=False)))
+    belly_skin = K.loft_rings('H10_belly', belly, 'hgrey2')
+    K.mass('Belly armour step', belly_skin, 'recessed grey', note='a second armour layer under the wedge (a worked belly, R185 (5))')
+    plate_jobs.append(('belly_step', belly, dict(faces=[1], inv='belly_panels', closed=False, skin_mesh=belly_skin.data)))
 
     # ---------------- fittings ----------------
     for side in (1, -1):

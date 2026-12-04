@@ -202,13 +202,14 @@ LEGACY_COAT = dict(metal=.48)   # issue 2408: an A4 recoat keeps its old metal (
 _Z = dict(
     hgrey=dict(rust=0, grime=.32, patchwork=1.0, rough=.32, metal=.16, wear=1.05, grid='big', grid_seam=1.0),   # issue 1413 round 3: .35 to .70, the plating seams read (Ryan, Nov 21: no clay)
     hpanel=dict(rust=0, grime=.32, patchwork=1.0, rough=.46, metal=.14, wear=1.05, grid='small', grid_seam=1.0),
+    hroof=dict(rust=0, grime=.32, patchwork=0, rough=.38, metal=.16, wear=.55),
     hgrey2=dict(rust=0, grime=.52, patchwork=1.0, rough=.54, metal=.10, wear=.30, grid='small', grid_seam=.60),
     htrim=dict(rust=0, grime=.22, patchwork=1.0, rough=.24, metal=.88, wear=1.32, grid=None, handling_wear=.45),
     hmetal=dict(rust=0, grime=.20, patchwork=0, rough=.20, metal=.92, wear=1.23, handling_wear=.65),
     dark=dict(rust=0, grime=.20, patchwork=0, rough=.80, metal=.08, wear=.10, scuff=.03),
 )
-_BASE = dict(hgrey='hull', hpanel='hull', hgrey2='hull_shade', htrim='trim', hmetal='trim', dark='hull_shade')
-_AT = dict(hgrey=TONE_AT, hpanel=TONE_AT, hgrey2=TONE_AT, htrim=TONE_AT, hmetal=.80, dark=.15)
+_BASE = dict(hgrey='hull', hpanel='hull', hroof='hull', hgrey2='hull_shade', htrim='trim', hmetal='trim', dark='hull_shade')
+_AT = dict(hgrey=TONE_AT, hpanel=TONE_AT, hroof=TONE_AT, hgrey2=TONE_AT, htrim=TONE_AT, hmetal=.80, dark=.15)
 ZONES = dict(_Z)
 # the nozzle housings (hegemony.md 2 nozzle pair, 3 metal .48 and grime .30): every plate of an engine or a thruster takes the
 # nozzle zone (ZONE_BY_KIND, read by the shared bake), so the stern's housings read as one machined family
@@ -228,7 +229,7 @@ FALLBACK = 'hgrey'
 MODULE_TONES = dict(body=1.0, steel=.95, machinery=.97)
 HULL_FAMILIES = ('body', 'steel')
 PART_FAMILIES = dict(engine='machinery', thruster='machinery', gun='machinery', spinal='machinery')
-SURFACE_DUTIES = dict(hgrey='panel', hpanel='panel', hgrey2='recess', htrim='band', hmetal='edge', dark='recess')
+SURFACE_DUTIES = dict(hgrey='panel', hpanel='panel', hroof='panel', hgrey2='recess', htrim='band', hmetal='edge', dark='recess')
 for _nozzle_zone in ZONE_BY_KIND.values():
     SURFACE_DUTIES[_nozzle_zone] = 'recess' if _nozzle_zone.endswith('_hgrey2') else 'machinery'
 # Exposed housings, mounts and bands are all casts of the same steel blue.
@@ -406,10 +407,9 @@ def panel_nodes(c, col, amount, families=None, cells=None):
         size = L['patch_big'] if kind == 'big' else L['patch_small']
         gcid, gseam = grid(size, 11.0 if kind == 'big' else 37.0)
         gwn = node(nt, 'ShaderNodeTexWhiteNoise', noise_dimensions='3D'); nt.links.new(gcid, gwn.inputs['Vector'])
-        # issue 1413 round 4 (Ryan, Nov 21: "so they don't look like clay"): the authored panel slabs carry the same straight
-        # grid's seams (panel_seam of the plating's strength), so a slab bigger than one module reads as plates (R243's order)
-        cover = math_(nt, 'ADD', unplated, math_(nt, 'MULTIPLY', panels, L.get('panel_seam', 0.0)))
-        seam = math_(nt, 'MULTIPLY', gseam, math_(nt, 'MULTIPLY', cover, z.get('grid_seam', 1.0)))
+        # The main seams on authored modules are the actual bevels, not a
+        # second grid projected through those bevels onto the bow and chines.
+        seam = math_(nt, 'MULTIPLY', gseam, math_(nt, 'MULTIPLY', unplated, z.get('grid_seam', 1.0)))
         island = c.geo.outputs['Random Per Island']
         shade = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, island), L['plate_tone_range'])
         col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', shade, panels)))
@@ -447,7 +447,10 @@ def panel_nodes(c, col, amount, families=None, cells=None):
         in_field = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, B), on_face(0))
         # Secondary cuts live on the outer module fields and matching
         # exposed shell, but do not continue over trim or the module joints.
-        in_field = math_(nt, 'MULTIPLY', in_field, amount)
+        # Secondary tooling can still show inside a physical panel, but
+        # yields at the real edge so a line cannot mask the actual plate join.
+        field_cover = math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', panels, ramp(nt, c.edge, .05, .45)))
+        in_field = math_(nt, 'MULTIPLY', in_field, math_(nt, 'MULTIPLY', field_cover, amount))
         _module_tooling(c, in_field, size, is_deck)
     seam = bseam if seam is None else math_(nt, 'MAXIMUM', seam, bseam)
     k = 1 - (1 - L['band_dark']) / (1 - L['seam_dark'])

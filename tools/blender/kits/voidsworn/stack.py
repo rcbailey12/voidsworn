@@ -165,7 +165,7 @@ LAYERS = dict(
     # shared _grid never sees these zeros.
     patch_warp=0, patch_band=0, patch_split=0,
     cavity_pow=1.6, wear_lo=.22, wear_hi=.46,
-    scuff=.35, scuff_size=.050,
+    scuff=.12, scuff_size=.050, scuffs_on_edges=True,
     rivets=1, rivet_pitch=.011, rivet_band=(.0012, .0040),               # sunward.md 4: rivet lines are the trim, pitch .011
     rivet_set=.0016, rivet_head=.0026,                                    # the painted rivet rows along the plates' long edges
     trim_size=dict(), trim_aspect=dict(),
@@ -218,8 +218,8 @@ PART_FAMILIES = dict(gun='worked', engine='worked', radiator='worked')
 SURFACE_DUTIES = dict(siron='panel', siron2='recess', sworn='band', dark='recess')
 for (_kind, _zone), _part_zone in ZONE_BY_KIND.items():
     SURFACE_DUTIES[_part_zone] = dict(siron='machinery', siron2='recess', sworn='edge')[_zone]
-BARE = lin(wear_tone(CONCEPT['wear'][1]))   # the wear tone, dulled bright iron (the shared wear and scuff layers and the
-#                                              rivet heads mix toward it), after the R258 wear step
+BARE = lin((65, 63, 60))                   # dark exposed iron, not a pale outline or silver flecks
+BRIGHT_SCUFF = lin(wear_tone(CONCEPT['wear'][0]))
 GRIME = lin(CONCEPT['soot'][0])       # carbon soot
 RUST = RUST_DARK = GRIME              # read by the shared rust layer only where a zone has rust, and no Sunward zone has
 
@@ -305,10 +305,12 @@ def panel_nodes(c, col, amount, families=None, cells=None):
         col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', plates, shade)))
         c.plate_rand = island
         tools = c.tool_profiles = ToolProfiles(c)
-        # The actual raised edges set the wear. The fine, staggered scarf
-        # cuts change the plate face between ribs and stop short of the edges.
-        lip = tools.op('MULTIPLY', plates, tools.fade(c.edge, .11, .58))
-        col = mixc(nt, col, BARE, tools.op('MULTIPLY', lip, .86))
+        # The actual raised edges set the wear. Only sparse long rubs on
+        # those edges reach the brighter bare iron tone.
+        lip = tools.op('MULTIPLY', plates, tools.fade(c.edge, .28, .72))
+        col = mixc(nt, col, BARE, tools.op('MULTIPLY', lip, .55))
+        rubbed_edge = tools.op('MULTIPLY', lip, tools.fade(c.noise(23, 2, stretch=(.3, 3., 3.)), .68, .85))
+        col = mixc(nt, col, BRIGHT_SCUFF, tools.op('MULTIPLY', rubbed_edge, .35))
         tools.add(lip, height=-.14, rough=-.31)
         scarf_d, scarf = surface_line(c, c.x, .040, .00165, phase=.37)
         shoulder = tools.fade(d, .002, .005)
@@ -318,7 +320,7 @@ def panel_nodes(c, col, amount, families=None, cells=None):
         tools.add(scarf, height=-1.33, ao=.46, rough=.44, tone=-.76)
         rubbed = tools.op('MULTIPLY', tools.fade(scarf_d, .0009, .00175), tools.fade(scarf_d, .0044, .00190))
         rubbed = tools.op('MULTIPLY', rubbed, runs)
-        col = mixc(nt, col, BARE, rubbed)
+        col = mixc(nt, col, BARE, tools.op('MULTIPLY', rubbed, .20))
         tools.add(rubbed, height=-.13, rough=-.18)
     col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', head, .30))
     return col, math_(nt, 'MULTIPLY', seam, amount, clamp=True)

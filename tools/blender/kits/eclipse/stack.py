@@ -165,8 +165,8 @@ ZONES = dict(
     violet=dict(rust=0, patchwork=.9, rough=.29, metal=.32),
     mauve=dict(rust=0, patchwork=.7, rough=.31, metal=.28),
     lilac=dict(rust=0, patchwork=.6, rough=.34, metal=.24),
-    gunv=dict(rust=0, metal=.88, rough=.27),
-    steel=dict(rust=0, metal=.92, rough=.23, wear=1.40, scuff=.08, handling_wear=.55),
+    gunv=dict(rust=0, patchwork=.58, metal=.88, rough=.27),
+    steel=dict(rust=0, patchwork=.44, metal=.92, rough=.23, wear=1.40, scuff=.08, handling_wear=.55),
     iron=dict(rust=0, metal=.86, rough=.30, rivets=0, scuff=.05, handling_wear=.40),
     dark=dict(rust=0, grime=.2, wear=.10, scuff=.05, rivets=0, metal=.05, rough=.92),
     bell=dict(base='gunv', rust=0, metal=.18, rough=.59, wear=.6, grime=.7),     # engine bells and housings stay matte (a coat)
@@ -216,6 +216,54 @@ def legacy_panel_colour(c, colour):
     return mixc(nt, colour, lin_raw((27, 20, 34)), math_(nt, 'MULTIPLY', weight, .66))
 
 
+SERVICE_AXES = ((1, 2), (0, 2), (0, 1))
+SERVICE_PITCH = (.032, .024)
+
+
+def _service_etches(c, tools, directions, coverage, on_band, band_coord, band_along, amount):
+    """A second register for the faces the wide band pass cannot reach."""
+    from paint_stack import surface_line
+
+    m = tools.op
+    # Drop the dominant normal axis. End caps get Y/Z instead of a
+    # collapsed X projection. Outer arcs keep their measured tool frame.
+    nx, ny, nz = directions
+    face_x = m('SUBTRACT', 1, m('GREATER_THAN', m('MAXIMUM', ny, nz), nx))
+    face_y = m('MULTIPLY', m('SUBTRACT', 1, face_x), m('SUBTRACT', 1, m('GREATER_THAN', nz, ny)))
+    weights = (face_x, face_y, m('SUBTRACT', 1, m('ADD', face_x, face_y)))
+    axes = (c.x, c.y, c.z)
+
+    def coord(i, band):
+        x, y, z = (m('MULTIPLY', w, axes[a[i]]) for a, w in zip(SERVICE_AXES, weights))
+        return m('ADD', m('MULTIPLY', m('ADD', m('ADD', x, y), z), m('SUBTRACT', 1, on_band)),
+                 m('MULTIPLY', band, on_band))
+
+    u, v = coord(0, band_along), coord(1, band_coord)
+    pu, pv = SERVICE_PITCH
+    du, cut_u = surface_line(c, u, pu, .0010, phase=.5)
+    dv, cut_v = surface_line(c, v, pv, .00086, phase=.5)
+    cover = m('MULTIPLY', amount, m('SUBTRACT', 1, m('MULTIPLY', coverage, .54)))
+    cut = m('MULTIPLY', cover, m('MAXIMUM', cut_u, cut_v))
+    tools.add(cut, height=-1.16, ao=.46, rough=.46, tone=-.62)
+
+    row, _ = surface_line(c, v, pv, .001, phase=.77)
+    round_ = tools.round_distance(tools.offset(du, .0034), row)
+    well = m('MULTIPLY', cover, tools.profile(round_, .0019))
+    plug = m('MULTIPLY', cover, tools.profile(round_, .00095))
+    tools.add(well, height=-1.37, ao=.58, rough=.40, tone=-.65)
+    tools.add(plug, height=.34, rough=-.15, tone=.92)
+
+    # Inset covers occupy a fixed shoulder of each service cell. They are
+    # not random patches, and none extend across a service seam.
+    cu, _ = surface_line(c, u, pu, .001, phase=0.)
+    cv, _ = surface_line(c, v, pv, .001, phase=0.)
+    box = tools.box_distance(cu, cv, .0051, .0034, bevel=.00115)
+    rim = m('MULTIPLY', cover, tools.profile(m('ABSOLUTE', box), .0011))
+    floor = m('MULTIPLY', cover, tools.fade(box, .0005, -.00085))
+    tools.add(rim, height=-1.22, ao=.52, rough=.37, tone=-.65)
+    tools.add(floor, height=-.28, ao=.12, rough=-.10, tone=.27)
+
+
 def panel_nodes(c, col, amount, families=None, cells=None):
     """R540: thin groups of tool cuts divide broad, smooth machined bands.
     The normal bake only subtracts at the cuts. It never adds a raised lip.
@@ -233,7 +281,8 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     coord = math_(nt, 'ADD', straight, math_(nt, 'MULTIPLY', arc, arc_coord))
     normal = node(nt, 'ShaderNodeSeparateXYZ')
     nt.links.new(c.geo.outputs['Normal'], normal.inputs[0])
-    facing = math_(nt, 'SUBTRACT', 1, math_(nt, 'ABSOLUTE', normal.outputs[0]))
+    directions = [math_(nt, 'ABSOLUTE', normal.outputs[i]) for i in range(3)]
+    facing = math_(nt, 'SUBTRACT', 1, directions[0])
     on_band = math_(nt, 'MULTIPLY', arc, math_(nt, 'LESS_THAN', track, 1.5))
     coverage = math_(nt, 'ADD', on_band, math_(nt, 'MULTIPLY', ramp(nt, facing, .35, .65),
                                               math_(nt, 'SUBTRACT', 1, arc)))
@@ -303,6 +352,7 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     index = m('FLOOR', m('ADD', m('DIVIDE', coord, pitch), .5))
     polished = m('FLOORED_MODULO', index, 2.)
     tools.add(m('MULTIPLY', polished, cover), rough=-.085)
+    _service_etches(c, tools, directions, coverage, on_band, arc_coord, along, amount)
     return col, math_(nt, 'MULTIPLY', seam, math_(nt, 'MULTIPLY', coverage, amount), clamp=True)
 
 
