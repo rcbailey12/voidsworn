@@ -245,26 +245,28 @@ def authored_panel_mesh(obj):
 
 
 def panel_nodes(c, col, amount, families=None, cells=None):
-    """Dark forged iron and sparse rubs on the edges of the modelled strakes."""
+    """Value steps across forged plates, with soot and wear on the real relief."""
     from paint_stack import node, math_, mixc, mulc, ramp
 
     nt = c.nt
     plates = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY',
                   attribute_name='ps_authored_panels').outputs['Fac']
     island = c.geo.outputs['Random Per Island']
-    shade = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, island), LAYERS['plate_tone_range'])
-    col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', plates, shade)))
+    # Each connected strake or buttress keeps one value across its whole face.
+    step = math_(nt, 'MULTIPLY_ADD', island, .84)
+    step.node.inputs[2].default_value = -.50
+    col = mulc(nt, col, math_(nt, 'ADD', 1, math_(nt, 'MULTIPLY', plates, step)))
     c.plate_rand = island
-    # The edges darken as forged oxide and soot, not as a pale outline.
-    # Both masks come from the bevels and cavities of the built part.
-    cavity = ramp(nt, c.ao, .992, .72)
-    oxide = ramp(nt, c.edge, .035, .42)
-    rim = math_(nt, 'MAXIMUM', cavity, math_(nt, 'MULTIPLY', oxide, .95))
-    col = mixc(nt, col, GRIME, math_(nt, 'MULTIPLY', rim, .98))
-    lip = math_(nt, 'MULTIPLY', plates, ramp(nt, c.edge, .28, .72))
-    col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', lip, .68))
-    rubs = ramp(nt, c.noise(23, 2, stretch=(.3, 3., 3.)), .68, .85)
-    col = mixc(nt, col, BRIGHT_SCUFF, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', lip, rubs), .35))
+    # Short AO picks out the cut seams and stud seats, not broad lighting bands.
+    # The bevel mask is already cleared of occluded corners, so wear sits on
+    # the raised lips and rivet heads, never inside a recess.
+    cavity = ramp(nt, c.ao, .998, .912)
+    oxide = math_(nt, 'MULTIPLY', ramp(nt, c.edge, .04, .42), .80)
+    col = mixc(nt, col, GRIME, math_(nt, 'MAXIMUM', cavity, oxide))
+    lip = math_(nt, 'MULTIPLY', ramp(nt, c.edge, .13, .60), math_(nt, 'SUBTRACT', 1, cavity))
+    col = mixc(nt, col, BARE, lip)
+    crest = math_(nt, 'MULTIPLY', lip, ramp(nt, c.edge, .76, .99))
+    col = mixc(nt, col, BRIGHT_SCUFF, math_(nt, 'MULTIPLY', crest, .24))
     return col, None
 
 
