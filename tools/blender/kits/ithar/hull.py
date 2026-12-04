@@ -323,7 +323,7 @@ def _recess_prism_panes(core, skin, x0, x1, ribbons, scale, seat):
             a = TAU * j / across
             d = [math.atan2(math.sin(a - c), math.cos(a - c)) for c, _, _ in edges]
             clear = min((abs(v) - (p if v >= 0 else s) for v, (_, s, p) in zip(d, edges)), default=0.)
-            depth = .038 * scale * fade * _smoothstep(clear / .11) * (1 - seat(x, a))
+            depth = .065 * scale * fade * _smoothstep(clear / .085) * (1 - seat(x, a))
             if depth:
                 mesh.vertices[i * across + j].co = skin(x, a, inset=depth)
     mesh.update()
@@ -431,10 +431,10 @@ def i8_shell(K, skin, field, x0, x1, tag, scale=1.0, leaves=8, seed=0, clamp=Non
         def seated_lift(j, t, v):
             r = rib[j]
             x = r.x0 + (r.x1 - r.x0) * t
-            # A low side wall, then a rounded shoulder and a broad pearl crown.
-            face = _smoothstep((1 - abs(v)) / .40)
+            # Hold the outside lip high above the pane, then roll into the pearl crown.
+            face = _smoothstep((1 - abs(v)) / .46)
             ends = _smoothstep(min(t, 1 - t) / .055)
-            raised = scale * (.045 + ends * (.095 + (.19 + .12 * swell(j, x)) * face))
+            raised = scale * (.045 + ends * (.185 + (.22 + .12 * swell(j, x)) * face))
             weight = ribbon_seat(j, x)
             land = r.lift(t, v) + scale * .10 * swell(j, x) * (1 - v * v) ** 2
             return raised * (1 - weight) + land * weight
@@ -503,49 +503,130 @@ def optic_clamp(optics, flat=0.02):
 
 
 # ------------------------------------------------------------------------------------------------------------ weapons
-def _prism_crossbar(bridge):
-    """Bevel the forward optic's pearl crossbar without moving its roots or underlight."""
-    import bmesh
-    rings = {}
-    for vert in bridge.data.vertices:
-        rings.setdefault(vert.co.y, []).append(vert)
-    span = max(abs(y) for y in rings)
-    for y, ring in rings.items():
-        bottom, top = min(v.co.z for v in ring), max(v.co.z for v in ring)
-        mid, radius = (top + bottom) * .5, (top - bottom) * .5
-        # The existing oval lower half still seats the light strip and silver rims.
-        # Broaden the upper half into a soft chamfer, fading back to the original roots.
-        bevel = .38 * _smoothstep((.82 - abs(y / span)) / .43)
-        for vert in ring:
-            z = (vert.co.z - mid) / radius
-            if z > 0:
-                vert.co.z = mid + radius * (z + bevel * z * (1 - z))
-    # Close the ends inside the pods and orient the exterior as one solid.
-    bm = bmesh.new()
-    bm.from_mesh(bridge.data)
-    bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary])
-    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
-    bm.to_mesh(bridge.data)
-    bm.free()
-    bridge.data.update()
+def _prism_crossbar(bridge, forward):
+    """Cut glass pockets into one closed pearl bridge, keeping the original roots and underside."""
+    import bpy
+
+    old = bridge.data
+    # GP1's sheet lays out 41 oval stations, starting each on the forward silver edge.
+    n, m = 41, 28
+    if len(old.vertices) != n * m:
+        raise ValueError(f'{bridge.name}: unexpected Prism bridge stations')
+    sections = [tuple(old.vertices[i * m + j].co.copy() for j in (0, m // 4, 3 * m // 4))
+                for i in range(n)]
+    spans = ((10, 15), (25, 30)) if forward else ((9, 16), (17, 23), (24, 31))
+    colours = ('blue', 'amber', 'green', 'violet') if forward else (
+        'green', 'amber', 'violet', 'blue', 'amber', 'green')
+    # Two rows of panes share a pearl spine. Leave a solid land around the forward optic.
+    pockets = [(a, b, c, d) for a, b in spans for c, d in ((2, 6), (8, 12))]
+    covered = {(i, j) for a, b, c, d in pockets for i in range(a, b) for j in range(c, d)}
+    verts, faces, across, along, tint, glow = [], [], [], [], [], []
+    tones = gw_kit('stack').TONES
+
+    def vertex(i, j, depth=0., colour=None, light=0.):
+        k = min(int(i), n - 2)
+        rim, top, bottom = (p.lerp(q, i - k) for p, q in zip(sections[k], sections[k + 1]))
+        angle = j * TAU / m
+        x, z = math.cos(angle), math.sin(angle)
+        # The raised deck fades inside the pod. The underside and silver seats do not move.
+        lift = .086 * _smoothstep(min(i, n - 1 - i) / 9) * max(z, 0.) ** .55
+        index = len(verts)
+        verts.append((top.x + (rim.x - top.x) * x, rim.y, rim.z + (top.z - bottom.z) * .5 * z + lift - depth))
+        across.append(x)
+        along.append(i / (n - 1))
+        deep, hot = tones[colour] if colour else ((0.,) * 3, (0.,) * 3)
+        tint.extend((*[a + (b - a) * light ** 1.5 for a, b in zip(deep, hot)], 1.))
+        glow.append(light)
+        return index
+
+    rails = {}
+
+    def rail(i, j):
+        key = i, j % m
+        if key not in rails:
+            rails[key] = vertex(*key)
+        return rails[key]
+
+    def tile(at, i, j):
+        return (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1))
+
+    faces.extend(tile(rail, i, j) for i in range(n - 1) for j in range(m) if (i, j) not in covered)
+    faces.extend(tuple(rail(i, j) for j in order) for i, order in ((0, range(m)), (n - 1, reversed(range(m)))))
+    smooth_count = len(faces)
+    panes = []
+    for (a, b, c, d), colour in zip(pockets, colours):
+        # A wide, shallow chamfer turns into a steeper side wall. The glass is the actual floor.
+        border = ([(a, j) for j in range(c, d)] + [(i, d) for i in range(a, b)] +
+                  [(b, j) for j in range(d, c, -1)] + [(i, c) for i in range(b, a, -1)])
+
+        def inset(i, j, shrink, depth, colour=None, light=0.):
+            mid_i, mid_j = (a + b) / 2, (c + d) / 2
+            return vertex(mid_i + (i - mid_i) * shrink, mid_j + (j - mid_j) * shrink, depth, colour, light)
+
+        outer = [rail(*key) for key in border]
+        bevel = [inset(*key, .85, .036) for key in border]
+        floor = {(i, j): inset(i, j, .78, .112, colour,
+                               .30 + .54 * math.sin(math.pi * (i - a) / (b - a)) * math.sin(math.pi * (j - c) / (d - c)))
+                 for i in range(a, b + 1) for j in range(c, d + 1)}
+        for upper, lower in ((outer, bevel), (bevel, [floor[key] for key in border])):
+            for k in range(len(border)):
+                q = (k + 1) % len(border)
+                faces.append((upper[k], lower[k], lower[q], upper[q]))
+        panes.extend(tile(lambda i, j: floor[i, j], i, j) for i in range(a, b) for j in range(c, d))
+
+    mesh = bpy.data.meshes.new(old.name + '_lattice')
+    mesh.from_pydata(verts, [], faces + panes)
+    mesh.materials.append(old.materials[0])
+    mesh.materials.append(mat_of('gw_mosaic'))
+    for p in mesh.polygons:
+        p.material_index = int(p.index >= len(faces))
+        p.use_smooth = p.index < smooth_count or p.material_index == 1
+    for name, values in (('gw_across', across), ('gw_along', along), ('gw_glow', glow)):
+        mesh.attributes.new(name, 'FLOAT', 'POINT').data.foreach_set('value', values)
+    mesh.color_attributes.new('gw_tint', 'FLOAT_COLOR', 'POINT').data.foreach_set('color', tint)
+    mesh.update()
+    bridge.data = mesh
+    bpy.data.meshes.remove(old)
+
+
+def _prism_optic_collar(s):
+    """The seat and inner bevel of the turning stone, with a real opening around its faceted crown."""
+    profile = ((.15, -.36), (.36, -.36), (.42, -.24), (.37, -.14), (.30, -.050),
+               (.25, -.035), (.229, -.081), (.204, -.185), (.15, -.23))
+    n = 36
+    verts = [(s * r * math.cos(a * TAU / n), s * r * math.sin(a * TAU / n), s * z)
+             for r, z in profile for a in range(n)]
+    faces = [(i * n + a, i * n + (a + 1) % n, j * n + (a + 1) % n, j * n + a)
+             for i in range(len(profile)) for j in ((i + 1) % len(profile),) for a in range(n)]
+    return verts, faces
 
 
 def turret_optic(K, fid, pos, weapon, colour, s=1.0, slot='T', note=''):
     """a grown turning optic (CD5 r5): a small flat pearl seat sunk in the ribbons and a cut stone on it, 360 degrees"""
     p = own_part()
-    # The seat's top sits 0.08 under the pivot, clear of the barrel (as CD5, issue 1282): at -0.20 it met the barrel and the
-    # game's clearance test locked GA1's O1 at rest (PC run, pin-1415b, Nov 20).
-    p.add('integral_root', 'mount', 'gw_pearl', ellipsoid((0, 0, -0.28 * s), (0.42 * s, 0.42 * s, 0.20 * s), 48, 16))
     # R431 (Ryan Nov 23 on the Prism: "i also don't know what the random purple thing" is): the I8_37 optic again, a small
     # cut stone on the flush pearl seat, a glint among the ribbons; the Nov 21 tall dome, halo and silver ring are gone.
     prism = K.code == 'ithar_GP1'
     if prism:
-        _prism_crossbar(K.coll.objects[f'{K.code}_bridge_fwd'])
-    # Seat the Prism's turning stone down in the pearl, with a faceted crown instead of a glowing disc.
-    lens = ((0, 0, -.14 * s), (0, 0, 1), .26 * s, .24 * s, 10, .21 * s, .26 * s) if prism else (
+        from room_skin_check import BridgeSkin
+        for end in ('aft', 'fwd'):
+            name = f'{K.code}_bridge_{end}'
+            bridge = K.coll.objects[name]
+            _prism_crossbar(bridge, end == 'fwd')
+            K.gw_bridges[name] = BridgeSkin(bridge, K.gw_bridges[name].centre)
+        mount = _prism_optic_collar(s)
+    else:
+        mount = ellipsoid((0, 0, -0.28 * s), (0.42 * s, 0.42 * s, 0.20 * s), 48, 16)
+    p.add('integral_root', 'mount', 'gw_pearl', mount)
+    # The deep stone turns at the old pivot. A lower glow leaves the cut faces visible in the key.
+    lens = ((0, 0, -.185 * s), (0, 0, 1), .26 * s, .31 * s, 8, .219 * s, .237 * s) if prism else (
         (0, 0, -.02 * s), (0, 0, 1), .26 * s, .12 * s, 10)
     gv, gf = gw_kit('parts').cut_lens(*lens)
-    p.add('lens', 'turn', 'gw_gem_' + colour, (gv, gf))
+    if prism:
+        # Draw the bow-facing crown facet out to the original muzzle, above the collar lip.
+        corner = max(range(len(gv) // 2, len(gv) - 1), key=lambda i: gv[i].x)
+        gv[corner].x, gv[corner].y, gv[corner].z = .26 * s, 0., 0.
+    p.add('lens', 'turn', 'gw_prism_lens' if prism else 'gw_gem_' + colour, (gv, gf))
     if not prism:
         p.add('stored_light', 'turn', 'gw_gem_' + colour, ellipsoid((0, 0, -0.03 * s), (0.20 * s, 0.20 * s, 0.05 * s), 32, 12))
     p.fit = dict(pivot=('p', (0, 0, 0)), reach=0.26 * s, radius=0.28 * s, muzzles=[('p', (0.26 * s, 0, 0))], aim=('d', (1, 0, 0)))
@@ -553,7 +634,8 @@ def turret_optic(K, fid, pos, weapon, colour, s=1.0, slot='T', note=''):
           band=(0, 5, 10, 15, 20, 30), note=note or 'Grown %s optic; the cut stone turns on a seat sunk in the ribbons, 360 degrees.' % colour)
     K.features[-1]['what'] = '%s grown optic / %s' % (colour, weapon)
     K.built[-1].update(detailed=True, subs=['grown root', 'cut stone'] + ([] if prism else ['stored light']))
-    smooth_group(K, fid)
+    if not prism:
+        smooth_group(K, fid)
 
 
 def bow_optic(p, R, x0=0.0, name='bow_optic', seated=False):
