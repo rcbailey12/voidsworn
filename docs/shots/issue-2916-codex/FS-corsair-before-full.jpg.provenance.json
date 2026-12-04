@@ -1,0 +1,121 @@
+{
+  "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+  "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+  "source_dirty": true,
+  "source_dirty_files": {
+    "godot/assets/ships/manifest.json": "b5f0d337c51133ee6b99cada927d030b201cd153"
+  },
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "FS-corsair-before-full.jpg",
+  "date": "2026-12-04T12:59:56Z",
+  "sources": [
+    {
+      "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+      "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+      "source_dirty": true,
+      "source_dirty_files": {
+        "godot/assets/ships/manifest.json": "b5f0d337c51133ee6b99cada927d030b201cd153"
+      },
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "12_C14s_23__c26.png",
+      "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+      "source_dirty": true,
+      "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+      "stage": "pre-merge capture",
+      "date": "2026-12-03T14:27:07Z",
+      "image_sha256": "912941f04247ba705205310f794e1400a23080bc925323d2e904a0b80dda156a",
+      "sources": [
+        {
+          "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+          "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+          "source_dirty": true,
+          "source_dirty_files": {
+            "godot/assets/ships/manifest.json": "b5f0d337c51133ee6b99cada927d030b201cd153"
+          },
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "12_C14s_23.png",
+      "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+      "source_dirty": true,
+      "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+      "stage": "pre-merge capture",
+      "date": "2026-12-03T14:27:07Z",
+      "image_sha256": "8e6cb64849a2a76cfcb27dbf963915a0d55a3921bc7c51d240239a55a4e19e7b",
+      "sources": [
+        {
+          "source_commit": "9e9fcb38bad89cae849ec4439584b959af2a8a7b",
+          "source_diff_sha256": "5aeac952e778e96183b69d5f571cfe6dc981b03e0f52005e0707ae807f1e5683",
+          "source_dirty": true,
+          "source_dirty_files": {
+            "godot/assets/ships/manifest.json": "b5f0d337c51133ee6b99cada927d030b201cd153"
+          },
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    738,
+    636,
+    836
+  ],
+  "strip_size": [
+    636,
+    98
+  ],
+  "strip_sha256": [
+    "6149405f7101c99dcbdece490104fc4ee77ebcc229186c900485684a84d919ac"
+  ],
+  "stamp_template_sha256": "7d41647b8cb6f4f0c7968ff0b0ef5d75c291953dcef1fa75d44946f2d78495a5",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAnwAAABiCAIAAABFzJnDAAABnUlEQVR4nO3XMREAIAADMcABIzP+PaKCnxIDHf8697kDAPhvBRsAgOgCQMfTBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcARuMBh54BEZDy7NkAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "6c598cb6b270dcaa1d560b0e6e8fc57f01d3fa013f9128818872ef53c20f3abb",
+  "issue": 2916,
+  "run": 2,
+  "display_stage": "concept paint-over, not in game",
+  "faction": "corsair",
+  "ship": "C14s_23",
+  "code": "FS-corsair",
+  "baseline": "2569 r4 installed hull",
+  "generator": "OpenAI built-in imagegen input-image paint-over",
+  "input_cameras": [
+    26,
+    170
+  ],
+  "native_base_sizes": [
+    [
+      990,
+      360
+    ],
+    [
+      400,
+      240
+    ]
+  ],
+  "generated_image_sha256": "18c406cd708dfaa4fd7fcdd3d31c0c9807f94811806e43d92dd4173881040db8",
+  "review_view": "before",
+  "camera_boxes": [
+    [
+      24,
+      86,
+      990,
+      360
+    ],
+    [
+      24,
+      491,
+      400,
+      240
+    ]
+  ]
+}
