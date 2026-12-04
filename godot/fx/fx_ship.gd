@@ -280,10 +280,11 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 		# Prepared surface ranges index the old list. Rebuild rather than applying them to shifted parts.
 		if meshes.size() == prepared_meshes.size():
 			hull = prepared["analysis"]
-			geometry = prepared["geometry"]
+			geometry = prepared.get("geometry", {})
 		else:
-			var stale: Dictionary = prepared["geometry"]
-			var tid := int(stale["tid"])
+			# Some callers hand over an analysis without a worker build; only a live build needs retiring.
+			var stale: Dictionary = prepared.get("geometry", {})
+			var tid := int(stale.get("tid", -1))
 			if tid >= 0:
 				stale["cancel"].stop()
 				SHIP_VIEW.retire_build([], [{"tid": tid}])
