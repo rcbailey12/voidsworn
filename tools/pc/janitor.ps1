@@ -1304,6 +1304,15 @@ function Get-MirrorRepackBytes($mirror) {
   if ($sizes.Count -ne 2) { throw 'could not read loose and packed Git object sizes' }
   return ($sizes['size'] + $sizes['size-pack'])
 }
+function Get-LaneMirrorBasePack($mirror) {
+  $dir = Join-Path $mirror 'objects/pack'
+  if (-not (Test-Path -LiteralPath $dir)) { return }
+  Assert-PlainDirectory (Get-Item -LiteralPath $dir -Force)
+  $packs = @(Get-ChildItem -LiteralPath $dir -File -Force -Filter 'pack-*.pack' -ErrorAction Stop |
+    Where-Object { $_.Name -cmatch '\Apack-[0-9a-f]{40}(?:[0-9a-f]{24})?\.pack\z' })
+  # Leave small stores on nightly GC. Compact crowded stores without rewriting their largest pack.
+  if ($packs.Count -gt 16) { ($packs | Sort-Object Length -Descending | Select-Object -First 1).Name }
+}
 function Invoke-StorageUpkeep($root, $now, $dryRun) {
   foreach ($file in (Get-Item -LiteralPath $root -Force).EnumerateFiles('janitor_*.txt')) {
     if ($file.Name -cnotmatch '\Ajanitor_[0-9]{8}-[0-9]{4}(?:-[0-9a-f]{32})?\.txt\z' -or
@@ -1319,11 +1328,26 @@ function Invoke-StorageUpkeep($root, $now, $dryRun) {
   $budget = [int]$facts.janitor.mirrorGcRamGb
   $script:janitorRamRead = 0
   foreach ($mirror in @(Get-PcStorageMirrors $root)) {
-    if ($dryRun) { Log "would run nightly git gc under the mirror lock: $mirror"; continue }
+    $lane = if ((Split-Path -Leaf $mirror) -cmatch '\Arepo-mirror-([e-l])\.git\z') { "board_$($Matches[1])" }
+    $operation = 'gc'
+    if ($dryRun) {
+      try { if ($lane -and (Get-LaneMirrorBasePack $mirror)) { $operation = 'repack' } }
+      catch { Log "would keep $mirror : $($_.Exception.Message)"; continue }
+      Log "would run nightly git $operation under the mirror lock: $mirror"
+      continue
+    }
     if (Cleanup-Paused) { break }
     Assert-GpuQuiet -SoloOnly
-    $lock = $null
+    $lock = $null; $laneLock = $null
     try {
+      if ($lane) {
+        $board = Join-Path $root $lane
+        if (Test-Path -LiteralPath $board) {
+          # Take the lane guard first, in the same order the runner uses. Keep both locks through repack cleanup.
+          Assert-PlainDirectory (Get-Item -LiteralPath $board -Force)
+          $laneLock = Open-CleanupLock (Join-Path $board 'repo.checkout.lock')
+        }
+      }
       $lock = Open-MirrorWriterLock $mirror 'janitor' 'nightly git gc' 0
       # Read after getting the lock and again for every mirror. The nightly allowance is already used.
       try {
@@ -1335,22 +1359,27 @@ function Invoke-StorageUpkeep($root, $now, $dryRun) {
           ($freeBytes / 1GB), ($floor + $budget), $floor, $budget)
         break
       }
+      $keepPack = if ($lane) { Get-LaneMirrorBasePack $mirror }
+      if ($keepPack) { $operation = 'repack' }
       $repackBytes = Get-MirrorRepackBytes $mirror
       $diskBytes = Read-PcFreeBytes $drive
       if ($diskBytes -le ($disk.Floor * 1GB + $repackBytes)) {
-        Log ('nightly git gc skipped {0}: {1:N2} GiB disk free, need more than {2:N2} GiB ({3} GiB floor + {4:N2} GiB repack)' -f `
-          $mirror, ($diskBytes / 1GB), ($disk.Floor + $repackBytes / 1GB), $disk.Floor, ($repackBytes / 1GB))
+        Log ('nightly git {0} skipped {1}: {2:N2} GiB disk free, need more than {3:N2} GiB ({4} GiB floor + {5:N2} GiB repack)' -f `
+          $operation, $mirror, ($diskBytes / 1GB), ($disk.Floor + $repackBytes / 1GB), $disk.Floor, ($repackBytes / 1GB))
         continue
       }
       if (Cleanup-Paused) { break }
       Assert-GpuQuiet -SoloOnly
-      Log ('nightly git gc admitted: {0} ({1:N2} GiB free, {2} GiB floor, {3} GiB budget)' -f $mirror, ($freeBytes / 1GB), $floor, $budget)
+      Log ('nightly git {0} admitted: {1} ({2:N2} GiB free, {3} GiB floor, {4} GiB budget)' -f $operation, $mirror, ($freeBytes / 1GB), $floor, $budget)
       # Large mirrors took about five minutes even before the pack memory cap.
-      $result = Invoke-NightlyMirrorGc $mirror 900 ($budget * 1GB)
-      if ($result.Code -ne 0) { throw "git gc exit $($result.Code): $($result.Lines -join ' ')" }
-      Log "nightly git gc done: $mirror"
-    } catch { Log "nightly git gc skipped $mirror : $($_.Exception.Message)" }
-    finally { if ($lock) { $lock.Dispose() } }
+      $result = Invoke-NightlyMirrorGc $mirror 900 ($budget * 1GB) $keepPack
+      if ($result.Code -ne 0) { throw "git $operation exit $($result.Code): $($result.Lines -join ' ')" }
+      Log "nightly git ${operation} done: $mirror"
+    } catch { Log "nightly git $operation skipped $mirror : $($_.Exception.Message)" }
+    finally {
+      try { if ($lock) { $lock.Dispose() } }
+      finally { if ($laneLock) { $laneLock.Dispose() } }
+    }
   }
 }
 

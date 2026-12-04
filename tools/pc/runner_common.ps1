@@ -2203,24 +2203,32 @@ function Remove-FailedGitTempPacks($mirror, [string[]]$before, $operation) {
   }
   return $left
 }
-function Invoke-NightlyMirrorGc($mirror, [int]$seconds, [UInt64]$memoryLimitBytes) {
+function Invoke-NightlyMirrorGc($mirror, [int]$seconds, [UInt64]$memoryLimitBytes, [string]$keepPack) {
   # The janitor holds the mirror writer lock from this snapshot through cleanup.
   $before = @(Get-MirrorTempPacks $mirror | ForEach-Object { $_.Name })
   # The delta window is per thread. The Windows job caps the whole process tree.
-  $words = @('-c','pack.windowMemory=512m','-c','pack.threads=1') + (Get-MirrorGcArgs $mirror)
+  $words = @('-c','pack.windowMemory=512m','-c','pack.threads=1')
+  $operation = 'gc'
+  if ($keepPack) {
+    # Keep the base pack (often hardlinked across lanes). Geometric repack does not expire reflogs or unreachable objects.
+    $words += @('--git-dir',$mirror,'repack','--geometric=2','-d','--no-write-bitmap-index',"--keep-pack=$keepPack")
+    $operation = 'repack'
+  } else { $words += Get-MirrorGcArgs $mirror }
   $result = $null
-  try { $result = Invoke-BoundedMirrorGit $words $seconds 'nightly git gc' -MemoryLimitBytes $memoryLimitBytes }
+  try { $result = Invoke-BoundedMirrorGit $words $seconds "nightly git $operation" -MemoryLimitBytes $memoryLimitBytes }
   finally {
-    if (-not $result -or $result.Code -ne 0) { $null = Remove-FailedGitTempPacks $mirror $before 'gc' }
+    if (-not $result -or $result.Code -ne 0) { $null = Remove-FailedGitTempPacks $mirror $before $operation }
   }
   return $result
 }
-function Invoke-MirrorFetch($mirror, $from, [string[]]$refspecs, $seconds, [switch]$Prune, [switch]$NativeGit, [string[]]$Tips) {
+function Invoke-MirrorFetch($mirror, $from, [string[]]$refspecs, $seconds, [switch]$Prune, [switch]$NativeGit,
+    [string[]]$Tips, [switch]$NoWriteFetchHead) {
   # Called under the mirror writer lock. Once the Git tree has stopped, only this attempt's new pack files can go.
   $before = @(Get-MirrorTempPacks $mirror | ForEach-Object { $_.Name })
   $words = @('--git-dir',$mirror,'-c','http.lowSpeedLimit=1000','-c','http.lowSpeedTime=60',
     '-c','fetch.writeCommitGraph=false','fetch','--no-auto-maintenance','--no-tags','--no-prune-tags','--refmap=')
   $words += if ($Prune) { '--prune' } else { '--no-prune' }
+  if ($NoWriteFetchHead) { $words += '--no-write-fetch-head' }
   foreach ($tip in $Tips) { $words += "--negotiation-tip=$tip" }
   $result = $null
   try { $result = Invoke-BoundedMirrorGit ($words + @($from) + $refspecs) $seconds -NativeGit:$NativeGit }
@@ -2363,7 +2371,7 @@ function Copy-PreparedGitObjects($fromGitDir, $toGitDir, [string[]]$tips, [strin
   foreach ($tip in $missing) { Must-Git @('--git-dir',$toGitDir,'cat-file','-e',"${tip}^{commit}") }
   Log "prepared local objects: $pack"
 }
-function Preserve-LastPublication($repo, $mirror, $main) {
+function Preserve-LastPublication($repo, $mirror) {
   $receipt = Get-Item -LiteralPath (Join-Path (Split-Path -Parent $repo) 'repo.published-tip.txt') -Force -ErrorAction SilentlyContinue
   if ($receipt -isnot [IO.FileInfo] -or ($receipt.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
       -not (Test-Path -LiteralPath (Join-Path $repo '.git') -PathType Container)) { return }
@@ -2377,10 +2385,11 @@ function Preserve-LastPublication($repo, $mirror, $main) {
     Assert-NoGitLocalState $repo
     $null = Git @('--git-dir',$gitDir,'cat-file','-e',"${tip}^{commit}")
     if ($gitExit -ne 0) { return }
-    $null = Git @('--git-dir',$gitDir,'cat-file','-e',"${main}^{commit}")
-    $known = if ($gitExit -eq 0) { @($main) } else { @() }
-    Copy-PreparedGitObjects $gitDir $mirror @($tip) $known
-    Must-Git @('--git-dir',$mirror,'update-ref',"refs/voidsworn/published/$tip",$tip)
+    # The just-fetched main is often absent from the old checkout. Packing with no common base copied its entire
+    # history back into the mirror. Let local Git negotiate against all the mirror's refs, including older main history.
+    $fetch = Invoke-MirrorFetch $mirror $gitDir @("+${tip}:refs/voidsworn/published/$tip") 180 -NativeGit -NoWriteFetchHead
+    Write-GitLog $fetch.Lines
+    if ($fetch.Code -ne 0) { throw "local publication fetch exited $($fetch.Code); see git_log.txt" }
   } catch { Log "could not preserve previously confirmed publication $tip; ordinary checkout preservation still applies: $($_.Exception.Message)" }
 }
 function Initialize-LookBenchCheckout($checkout, $mirror, $source, [string[]]$extra = @()) {
@@ -3618,7 +3627,7 @@ try {
       $delay = 120; if ($test -and $env:PC_TEST_RETRY_SECONDS) { $delay = [int]$env:PC_TEST_RETRY_SECONDS }
       try {
         $received = Receive-JobMirror $mirror $source $jobBranches $required
-        Preserve-LastPublication $repo $mirror $received.tips['main']
+        Preserve-LastPublication $repo $mirror
         $reuse = Can-ReuseRepo $repo $mirror $patterns
         for ($attempt = 1; -not $reuse -and $attempt -le 3; $attempt++) {
           Log "local clone attempt $attempt/3"
