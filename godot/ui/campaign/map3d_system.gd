@@ -262,7 +262,8 @@ func backdrop(parent: Node3D, fac: String, px_scale: float) -> void:
 # Returns {"root", "debris"} (the debris turns in map3d's _process).
 const DISC_TILT := -40.0     # degrees about x: the disc's near side rises toward the camera, close to edge-on, so the lens arcs read
 func sun_core_radius(core_r: float) -> float:
-	return core_r * float(approach["sun_scale"]) * HS.DEFAULT_SIZE_SCALE
+	# Ryan's 2x pick (Dec 4 2026) is the battle sky only; the campaign map keeps its own scale so the route icons stay clear.
+	return core_r * float(approach["sun_scale"])
 
 
 func hollow_sun(parent: Node3D, core_r: float = 5.0) -> Dictionary:

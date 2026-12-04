@@ -479,8 +479,8 @@ func _check_shaders_and_assets() -> void:
 				if _uses_shared(scode, ["float ring = hs_photon_ring_profile("]):
 					map_ring_hit = true
 	var map_core: SphereMesh = (map_hs_root.get_child(0) as MeshInstance3D).mesh if map_hs_root != null else null
-	_check(map_core != null and is_equal_approx(map_core.radius, 2.0 * 5.0 * float(msys.approach["sun_scale"])),
-		"campaign map's built shadow is twice its Run 16 radius")
+	_check(map_core != null and is_equal_approx(map_core.radius, 5.0 * float(msys.approach["sun_scale"])),
+		"campaign map's built shadow keeps its Run 16 radius (the 2x pick is battle only, map icons stay clear)")
 	_check(map_hs_root != null and map_shader_hits >= 3 and map_ring_hit,
 		"seeded Map Sector 3 hollow_sun() builds cleanly with shared Hollow Sun library (%d mats)" % map_shader_hits)
 	map_root.queue_free()
