@@ -17,6 +17,17 @@ static func save_png(image: Image, path: String, stage: String, footer := false)
 static func save_jpg(image: Image, path: String, quality: float, stage: String) -> Error:
 	return _save(image, path, stage, true, quality)
 
+
+static func save_build_jpg(image: Image, path: String, build_capture: Dictionary) -> Error:
+	# This caption is part of the frame, separate from the shared provenance strip and its schema.
+	var context := _context()
+	if context.is_empty() or _glyphs.is_empty():
+		return _failed(path)
+	var caption := _strip_lines(["build, not installed, not signed off"], image.get_width())
+	caption.convert(image.get_format())
+	image.blit_rect(caption, Rect2i(Vector2i.ZERO, caption.get_size()), Vector2i(24, 24))
+	return _save(image, path, "pre-merge capture", true, 0.95, false, build_capture)
+
 ## Direction checks keep their stage. A game-quality checkout capture needs to be on main to count as installed.
 static func capture_stage() -> String:
 	if capture_is_direction_check():
@@ -131,9 +142,6 @@ static func _checkout_context(repo: String) -> Dictionary:
 	return record
 
 static func _strip(record: Dictionary, image_width: int) -> Image:
-	var scale := 2 if image_width >= 1000 else 1
-	var width: int = image_width / scale
-	var lines: Array[String] = []
 	var text_lines: Array[String] = [record.picture_name]
 	for source: Dictionary in record.sources:
 		var rev: String = source.source_commit.left(12)
@@ -145,6 +153,13 @@ static func _strip(record: Dictionary, image_width: int) -> Image:
 		if line not in text_lines:
 			text_lines.append(line)
 	text_lines.append(str(record.stage) + " | " + str(record.date))
+	return _strip_lines(text_lines, image_width)
+
+
+static func _strip_lines(text_lines: Array[String], image_width: int) -> Image:
+	var scale := 2 if image_width >= 1000 else 1
+	var width: int = image_width / scale
+	var lines: Array[String] = []
 	var strip_width := 0
 	for line in text_lines:
 		while not line.is_empty():
@@ -167,7 +182,8 @@ static func _strip(record: Dictionary, image_width: int) -> Image:
 	strip.resize(strip.get_width() * scale, height * scale, Image.INTERPOLATE_NEAREST)
 	return strip
 
-static func _save(image: Image, path: String, stage: String, jpeg: bool, quality: float, footer := false) -> Error:
+static func _save(image: Image, path: String, stage: String, jpeg: bool, quality: float, footer := false,
+		build_capture := {}) -> Error:
 	var context := _context()
 	if context.is_empty() or _glyphs.is_empty() or stage not in STAGES:
 		return _failed(path)
@@ -178,6 +194,8 @@ static func _save(image: Image, path: String, stage: String, jpeg: bool, quality
 	source.stage = stage
 	record.merge({"schema": 1, "picture_name": absolute.get_file(), "stage": stage,
 		"date": Time.get_datetime_string_from_system(true) + "Z", "sources": [source], "inputs": []})
+	if not build_capture.is_empty():
+		record["build_capture"] = build_capture
 	var original := image.duplicate() as Image
 	original.convert(Image.FORMAT_RGB8 if jpeg else Image.FORMAT_RGBA8)
 	var strip := _strip(record, original.get_width())

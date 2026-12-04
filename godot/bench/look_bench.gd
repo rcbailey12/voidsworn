@@ -5,6 +5,7 @@ extends Node
 #
 #   godot --path godot --fixed-fps 60 --disable-vsync --resolution 1920x1080 res://bench/look_bench.tscn -- --out DIR
 #         [--part all|moments|fleet] [--only id1,id2] [--commit SHA] [--allow-blocks] [--no-warm] [--fleet-cams 170,110]
+#         [--battle-grade] (use the live battle's regional colour grade in the comparison)
 # --allow-blocks is for a cloud smoke run of the script only (no hulls there): it draws the blocks instead of stopping.
 # --sound (issue 1238): the game's own death sounds play (audio/sfx.gd and audio/death_audio.gd, as the battle wires them)
 # and the bench picture is shown in the window, so Godot's --write-movie FILE.avi records a clip with picture and sound.
@@ -23,6 +24,9 @@ extends Node
 #   fleet    all 36 hulls of render/hull_table.gd AI_HULLS at the battle camera (170) at true pixel size over every
 #            region's sky and a storm map (the sheet maker names the darkest and brightest by measurement):
 #            DIR/fleet/<sky>/<nn>_<code>.png (400x240, 1 to 1).
+#   build    the shared ship job's front/rear hero frames, using the same world and lights as moments.
+#            --build-codes CODE[,CODE] --build-ships DIR checks gen against DIR/CODE/CODE.glb before drawing.
+#            DIR from --out holds hero/<code>_hero_<front|rear>.jpg and their provenance sidecars.
 # DIR/bench.json lists every still with its effect time, the run's settings and warnings. The last line is
 # LOOK_BENCH_DONE. Stops with "LOOK_BENCH placeholder hull" (exit 3) if any ship would be drawn as a block (no built
 # hull: a checkout without godot/gen), so a bench never quietly draws blocks (issue 281 run 6).
@@ -66,6 +70,10 @@ var H := 1080
 const STEP := 1.0 / 60.0
 var GRID := 900            # every part starts on a multiple of this many drawn frames (issue 2419: --grid N for a cloud run)
 const FLEET_CELL := Vector2i(400, 240)
+const HERO_SIZE := Vector2i(1920, 1080)
+const HERO_RADIUS := 26.0
+const HERO_VIEWS := {"front": -PI / 3.0, "rear": -2.0 * PI / 3.0}
+const PICTURE := preload("res://tools/picture_provenance.gd")
 # the skies of the fleet sheet: every region of world/world_sky.gd (each biome is picked so region_for lands on it), then a
 # storm map. Which is darkest and brightest on screen is measured by the sheet maker (the region's own numbers do not say:
 # PC run 1 showed the "deep" region, faintest by its numbers, brighter behind the ships than the "nebula" region).
@@ -171,6 +179,7 @@ func _run() -> void:
 	report["adapter"] = RenderingServer.get_video_adapter_name()
 	report["fixed_fps"] = Engine.get_physics_ticks_per_second()
 	report["fleet_lighting"] = LOOK.fleet_lighting_enabled()   # issue 1679: which lighting this run drew (VS_FLEET_LIGHTING)
+	report["battle_grade"] = args.has("battle-grade")
 	# issue 2398: which ship look and wound look this run drew, so the pilot sheet (tools/recipe/pilot_sheet.py) can refuse a
 	# capture set taken with the V2 look off. The shared bench also runs on revisions without these switches: null there.
 	var look: Variant = LOOK
@@ -186,7 +195,16 @@ func _run() -> void:
 	var bad: Array = []
 	var part := str(args.get("part", "all"))
 	var only := str(args.get("only", "")).split(",", false)
-	var needed: Array = CAPTURE_HULLS.needed(HT.AI_HULLS, cfg, part, only)
+	var build_inputs: Array[Dictionary] = []
+	if part == "build":
+		build_inputs = _build_inputs()
+		if build_inputs.is_empty() or headless or PICTURE.capture_is_direction_check():
+			_log("LOOK_BENCH_FAILED " + (failed if not failed.is_empty() else "build heroes need a real Forward+ render"))
+			get_tree().quit(4)
+			return
+		W = HERO_SIZE.x
+		H = HERO_SIZE.y
+	var needed: Array = [] if part == "build" else CAPTURE_HULLS.needed(HT.AI_HULLS, cfg, part, only)
 	if part == "anchors":
 		needed = cfg.get("rows", []).map(func(row: Dictionary): return str(row.get("code", "")))
 	for code in needed:
@@ -207,6 +225,8 @@ func _run() -> void:
 		await _moments_part()
 	if part == "props":   # issue 1767 only (not in "all", so the standing sets do not change)
 		await _props_part()
+	if part == "build":
+		await _build_part(build_inputs)
 	if part == "anchors":
 		# Keep the diagnostic out of standing capture and off the game's export path.
 		var overlay = load("res://bench/anchor_overlay.gd").new()
@@ -394,6 +414,8 @@ func _world(biome: Dictionary, terrain: Dictionary, units: Array, map := {}) -> 
 		world.add_child(wld)
 		wld.build({"map": map, "terrain": terrain, "units": units, "round": 1},
 			{"biome": biome, "fac": "voidsworn", "hex_world": _hex, "camera": cam, "environment": env, "quality": str(args.get("env-quality", "max")), "seed": 7})
+		if args.has("battle-grade"):
+			LOOK.battle_grade(env, "deadstar" if bool(wld.setting["deadstar"]) else str(wld.setting["region"]))
 		if pass_i == 0:
 			var t0 := Time.get_ticks_msec()
 			await get_tree().process_frame
@@ -495,15 +517,20 @@ func _ship(id: String, fac: String, cls: String, pos: Vector3, facing: int, code
 	if sv.squad_kind.is_empty() and _is_block(sv) and not args.has("allow-blocks"):
 		_placeholder("%s %s drew a block (code %s)" % [fac, cls, str(sv.code)])
 		return null
+	_attach_bench_fx(id, sv, fac, cls, flagship, cut_on_arrival)
+	return sv
+
+
+func _attach_bench_fx(id: String, sv, fac: String, cls: String, flagship: bool, cut_on_arrival: bool) -> void:
 	var info := {"faction": fac, "cls": cls, "size": 1.0, "squadron": cls == "Squadron", "flagship": flagship, "code": sv.code,
 		"cut_on_arrival": cut_on_arrival}
 	if not sv.a4:
 		info["meshes"] = sv.meshes
-	fx.add_ship(id, sv, info)
 	sv.fx_engines = true
+	sv.set_fallback_drive(0.0)
+	fx.add_ship(id, sv, info)
 	fx.set_engine(id, 0.3)
 	fx.sync_ship(id, _unit(1.0, 5))
-	return sv
 
 
 func _unit(hp: float, sh: int) -> Dictionary:
@@ -537,6 +564,78 @@ func _crop(img: Image, size: Vector2i, cell: Vector2i) -> Image:
 
 
 # ---------------------------------------------------------------- fleet: all 36 hulls at the battle camera
+
+func _build_inputs() -> Array[Dictionary]:
+	var codes := str(args.get("build-codes", "")).split(",", false)
+	var source := str(args.get("build-ships", ""))
+	if codes.is_empty() or source.is_empty():
+		failed = "build needs --build-codes CODE[,CODE] and --build-ships DIR"
+		return []
+	var manifest := SV.manifest()
+	var asset_rows: Dictionary = CAPTURE_HULLS.read_manifest("res://assets/ships/manifest.json").get("ships", {})
+	var inputs: Array[Dictionary] = []
+	var seen := {}
+	for code in codes:
+		var sha := CAPTURE_HULLS.build_export_sha(manifest, code, source)
+		var row: Dictionary = asset_rows.get(code, {})
+		if sha.is_empty() or str(row.get("cls", "")).is_empty() or str(row.get("faction", "")).is_empty() or seen.has(code):
+			failed = "build needs a unique ship code with a matching export, gen cache and local asset manifest row: " + code
+			return []
+		seen[code] = true
+		inputs.append({"code": code, "faction": row["faction"], "cls": row["cls"], "glb_sha256": sha,
+			"resource": manifest["ships"][code]["res"]})
+	return inputs
+
+
+func _build_part(inputs: Array[Dictionary]) -> void:
+	await _moment_world(false)
+	if not is_instance_valid(wld) or int(wld.pending_bakes) > 0:
+		failed = "build hero world did not finish baking"
+		return
+	var manifest_sha := FileAccess.get_sha256(CAPTURE_HULLS.MANIFEST)
+	var d := out.path_join("hero")
+	for item in inputs:
+		_clear()
+		var code: String = item["code"]
+		var cls: String = item["cls"]
+		var sv := SV.new()
+		sv.name = "ship_" + code
+		world.add_child(sv)
+		# A strike craft is shown alone, not as the rules unit's whole squadron of interchangeable models.
+		var length := HT.craft_length() if cls == "Squadron" else HT.drawn_length(code, cls)
+		sv.setup({"id": code, "code": code, "fac": item["faction"], "cls": "Frigate" if cls == "Squadron" else cls,
+			"facing": 0, "L": length}, Vector3.ZERO, true)
+		sv.set_process(false)
+		if sv.hull_res != item["resource"] or not sv.a4:
+			failed = "build did not draw the checked export for " + code
+			return
+		# Use the same parked drive as the fleet views. A bare ShipView shows
+		# guessed glow sprites behind the stern instead of the authored bells.
+		if cls != "Squadron":
+			_attach_bench_fx(code, sv, str(item["faction"]), cls, cls == "Flagship", false)
+		else:
+			sv.fx_engines = true
+			sv.set_fallback_drive(0.0)
+		for view in HERO_VIEWS:
+			cam.a = HERO_VIEWS[view]
+			cam.b = 0.98
+			cam.r = HERO_RADIUS
+			cam.t = Vector3.ZERO
+			cam.snap()
+			for k in 12:
+				await _step()
+			var img := _grab()
+			var name := "%s_hero_%s.jpg" % [code, view]
+			var proof := {"code": code, "view": view, "camera_radius": HERO_RADIUS, "glb_sha256": item["glb_sha256"],
+				"resource": item["resource"], "gen_manifest_sha256": manifest_sha, "region": str(wld.setting.get("region", ""))}
+			if img == null or img.get_size() != HERO_SIZE or PICTURE.save_build_jpg(img, d.path_join(name), proof) != OK:
+				failed = "could not save 1920x1080 build hero " + name
+				return
+			var still := proof.duplicate()
+			still.merge({"part": "build", "file": "hero/" + name})
+			report["stills"].append(still)
+	_clear()
+
 
 func _fleet_part() -> void:
 	var fleet_cams: Array = [170]

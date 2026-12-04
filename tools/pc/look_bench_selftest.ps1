@@ -72,6 +72,7 @@ Put (Join-Path $seed 'godot\bench\look_moments.json') '{}'
 Put (Join-Path $seed 'godot\tools\picture_provenance.gd') 'extends RefCounted'
 Put (Join-Path $seed 'tools\pc\jobs\look_bench_sheets.py') '# fixture'
 Put (Join-Path $seed 'tools\picture_provenance.py') '# fixture'
+Put (Join-Path $seed 'tools\picture_font.json') '{}'
 Put (Join-Path $seed 'godot\bench\look_bench.tscn') @'
 [gd_scene format=3]
 [ext_resource type="Script" path="res://bench/look_bench.gd" id="1"]

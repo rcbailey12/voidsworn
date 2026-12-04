@@ -231,7 +231,11 @@ if not defined PARTIAL (
   powershell -NoProfile -ExecutionPolicy Bypass -File "%TP%review_evidence.ps1" prepare "%R%" "%O%" "docs/shots/issue-%N%-codex" >> "%O%\result.txt" 2>&1
   if errorlevel 1 goto :guardfail
 )
-git add -A
+rem Sparse lanes leave docs/shots out (2822 r4, exit 13). Stage the job without this run's picture folder, then that
+rem folder alone with --sparse, so a stray file outside the cone still stops the run (Artoo on PR 2882).
+git add -A -- . ":(exclude)docs/shots/issue-%N%-codex"
+if errorlevel 1 goto :guardfail
+if exist "docs\shots\issue-%N%-codex\" git add --sparse --ignore-removal -- "docs/shots/issue-%N%-codex"
 if errorlevel 1 goto :guardfail
 %COMMON% check-conflicts "%R%" "%O%" staged
 if errorlevel 1 goto :guardfail

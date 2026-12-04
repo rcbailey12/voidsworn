@@ -65,6 +65,18 @@ The rest of this page is the Nov 11 morning design; where it disagrees with the 
    bonus.
 6. **Each faction breaks its own way** (docs/playbooks/factions.md, "How it breaks"). The beats and sizes are shared; the
    matter is the faction's.
+7. **One thread: reuse, scale, never re-invent** (R546, Ryan Dec 3 2026). Death and damage effects are built from what
+   already exists. Debris and scrap take the ship's own exterior material on the outside and the shared interior path
+   (issue 2866) on torn faces and insides, never a separate debris pigment or material. Death fire, flash and smoke reuse
+   the weapon-hit and damage-foundation layers, scaled by force, never a new fire look. A new effect, model or material
+   is made only when nothing in weapon effects, the damage foundation, the interiors or the exteriors covers it, and the
+   job says why in its brief.
+   The ship is one model (Ryan Dec 3 2026 23:05 UTC): its exterior, its interior and its anchor points. Weapon effects,
+   damage, debris and deaths all read from that model, never patchwork meshes or separate code points laid on top. Each
+   faction looks its own way because its model does; within a faction every stage matches (23:00 UTC). Two checks prove
+   it: the anchor overlay sheets (contrib/opus/pc/2861/anchor_overlay.bat) for the model's anchors, with 0 markers off
+   the hull, and the live-effect placement sweep (godot/fx/test/placement_sweep_check.gd, issue 2863) for where each
+   effect actually plays after the ship has moved.
 
 Recipe ships carry authored interiors and weak joints in the GLB (`RECIPE.md`, stage 7, issue 557). The fracture prefers
 those joints with the current ragged tear, bite and chips; wounds and pieces expose the authored rooms. Issue 600 (RULEBOOK
@@ -297,8 +309,9 @@ surfaces and the hit contacts (Ryan, Dec 3 17:27 and 17:29 UTC). Hit and death j
   chains between them hold for about half a second, then snap with a second jolt. Secondaries are uneven and too many. Red
   and orange; loot and frames spill out.
 - **The Glasswrights.** It shatters. White fracture lines race across the optics, then the stored light spills: a white core
-  with a rainbow fringe, the only coloured flash in the game. Whole panes and rings shear off and tumble, glinting. No fire
-  and no smoke: glittering dust. The light inside the shards fades slowly.
+  with a rainbow fringe, the only coloured flash in the game. Whole panes and rings shear off and tumble, their edges catching
+  the light. No fire and no smoke. No free-floating glitter points or star sprites (Ryan Dec 3 2026: "random white dots
+  floating", R546); light comes only from real shards. The light inside the shards fades slowly.
 - **Eclipse.** It peels. Shade plates lift away band by band, a beat apart, during the tell. The trapped core gutters
   violet-white inside a white-gold rim (the approved Eclipse palette, faction_looks.json; an older line here said green-white;
   the Doom gun's core was the last green and is deep violet since Nov 21, issue 1503), the scene around it dims for an instant, then one small hard flash and it is
@@ -319,8 +332,8 @@ rim), the same file its ships, engines, shields and damage read, and applies to 
 player and enemy, on top of the shared timing and the one-crack strained death above. A faction without a "death" entry
 keeps the shared orange fire (since round 2 every metal faction has one; the Chorus keeps its own organic death). Built (issue 1399, round 1):
 - Glasswrights (shatter): the death's fire pictures keep their baked shape and take white light with a rainbow edge; no
-  smoke is drawn; the fracture plan gives more, smaller fragments (bite 7 or 9, four chips per break); glittering dust
-  drifts from the core; torn faces, plate rims and scorch glow its stored light.
+  smoke is drawn; the fracture plan gives more, smaller fragments (bite 7 or 9, four chips per break); the shards catch
+  the light (the old glittering dust is retired by R546); torn faces, plate rims and scorch glow its stored light.
 - Eclipse (peel): the fire takes its violet-white (the white-gold stays on its engines). Shade plates lift off the hull band by band from
   the stern during the tell (two, four or six bands by class); the scene dims for an instant at its core flash; torn faces
   glow violet; smoke is kept at a sixth.

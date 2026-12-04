@@ -126,7 +126,7 @@ assert(tmoCode.includes('if not exist "%TMO_LIVE%\\" goto run\nif not defined TM
 assert(tmoCode.includes('if not exist "%TMO_LIVE%\\%TMO_VER%\\pc\\run_timeout.ps1" goto broken\nset "TMO_PS='), 'a missing target fails closed');
 assert(/:broken\n[^\n]*\nexit \/b 125/.test(tmoCode), 'a broken install exits 125 without running anything');
 const ship = read(path.join(PC, 'jobs/ship_job.bat'));
-assert(!ship.includes('call "%C%\\tools\\pc\\tmo.bat"') && (ship.match(/call "%TMO%"/g) || []).length === 5, 'ship_job runs every step through the tools_live watchdog');
+assert(!ship.includes('call "%C%\\tools\\pc\\tmo.bat"') && (ship.match(/call "%TMO%"/g) || []).length === 6, 'ship_job runs every step (including the build heroes) through the tools_live watchdog');
 assert(ship.includes('if exist "%V%\\tools_live\\" if not defined TMO_OK set "FAILED='), 'ship_job fails closed on a broken install');
 assert(read(path.join(ROOT, 'contrib/opus/tools/run_all_checks.js')).includes("TMO_OWN_COPY: '1'"), 'the standing checks test this checkout');
 pass('every tmo.bat outside tools_live hands its step to the canonical watchdog');
