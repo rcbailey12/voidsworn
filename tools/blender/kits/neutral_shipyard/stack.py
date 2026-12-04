@@ -14,12 +14,16 @@ COATS = {
     'plate': (.69,.68,.65), 'plate2': (.89,.87,.82), 'trim': (.66,.65,.62),
     'edge': (.58,.58,.56), 'frame': (.54,.54,.52), 'deck': (.43,.42,.40),
     'recess': (.26,.26,.25), 'weld': (.75,.73,.69), 'oxide': (.64,.45,.30),
+    'pipe': (.44,.42,.38), 'bare_metal': (.78,.75,.70),
+    # Heat tint belongs to torn skin and loaded steel, never the repeating trim.
+    'scorch': (.155,.128,.111), 'heated_steel': (.305,.252,.215),
 }
 GLASS = {
     'glass_dark': ((.045,.061,.069), 0),
     'glass_warm': ((.66,.51,.33), .87), 'glass_cold': ((.34,.48,.58), .50),
     'lamp_cold': ((.41,.65,.82), 1.12), 'lamp_work': ((.90,.77,.55), 1.46),
     'lamp_red': ((.85,.10,.055), 1.52), 'lamp_amber': ((.90,.39,.064), 1.37),
+    'lamp_task': ((.72,.67,.50), .68),
 }
 
 

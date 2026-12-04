@@ -11,7 +11,7 @@ from check_export import accessor, read_glb, seg_dist, tri_dist, world_matrices
 from hardpoints import map_size
 from lossless_maps import glb_problems, image_head
 
-ANCHORS = dict(lamp=9, clamp=4, service=1, hoist=None, damage=None)
+ANCHORS = dict(lamp=17, clamp=4, service=1, hoist=None, damage=None)
 SEAT_TOL = .38
 HEX_R = 10.
 RT = math.sqrt(3.)
@@ -25,9 +25,41 @@ def blueprint(wreck):
     groups |= {f'{level}_{i}_{s:+d}' for level in ('rail','sole') for i in range(4) for s in (-1,1)}
     groups |= {f'roof_cover_{i}' for i in range(3)}
     groups |= {f'clamp_{x:+g}_{s:+d}' for x in (-11.8,11.8) for s in (-1,1)}
-    groups |= {'tower_west','tower_east','service_module','work_deck','partial_frame','crane_bridge'}
-    groups |= {'crane_fold',*(f'debris_{i}' for i in range(6))} if wreck else {'rigged_plate'}
+    groups |= {f'catwalk_{i}_{s:+d}' for i in range(2) for s in (-1,1)} | {'jib_-1','jib_+1'}
+    groups |= {'tower_west','tower_east','service_module','work_deck','deck_skin','partial_frame','crane_bridge'}
+    groups |= {'crane_fold','deck_fracture','fallen_truss',*(f'debris_{i}' for i in range(6))} if wreck else {'rigged_plate'}
     return groups
+
+
+def deck_at(tri, x, z):
+    """Vertical sample through the deck and backing, taken from the export."""
+    a,b,c = tri.transpose(1,0,2)
+    u,v = b-a,c-a
+    det = u[:,0]*v[:,2]-u[:,2]*v[:,0]
+    valid = abs(det)>1e-8
+    p,q = x-a[:,0],z-a[:,2]
+    s = np.divide(p*v[:,2]-q*v[:,0],det,out=np.zeros_like(det),where=valid)
+    t = np.divide(u[:,0]*q-u[:,2]*p,det,out=np.zeros_like(det),where=valid)
+    y = a[:,1]+s*u[:,1]+t*v[:,1]
+    return bool(np.any(valid & (s>=0) & (t>=0) & (s+t<=1.00001) & (y>-2.61) & (y<-1.76)))
+
+
+def work_bay_problems(groups, wreck):
+    problems = []
+    deck = np.concatenate(groups['deck_skin']+groups.get('deck_fracture',[]))
+    for x,z in ((-5.6,4.5),(-3.2,4.5),(-5.6,5.5),(-3.2,5.5)):
+        if deck_at(deck,x,z) == wreck:
+            problems.append(f'work deck skin or backing is wrong at {x:g}, {z:g}')
+    if wreck:
+        top = np.concatenate(groups['post_2_-1'])[...,1].max()
+        # Upper chord tips only. The deck shoes sit in the same assembly but
+        # do not restore the snapped crown.
+        left, right = (np.concatenate(groups[m]).reshape(-1,3) for m in ('rail_1_-1','rail_2_-1'))
+        left, right = left[left[:,1]>7,0], right[right[:,1]>7,0]
+        fallen = np.concatenate(groups['fallen_truss'])
+        if top >= 7.2 or not len(left) or not len(right) or right.min()-left.max() < 15 or np.ptp(fallen[...,1]) < 6.5:
+            problems.append('camera-side collapse did not remove the crown and hang a span across the deck')
+    return problems
 
 
 def footprint(points):
@@ -111,12 +143,16 @@ def inspect(spec, out, g, blob):
     missing = blueprint(wreck)-groups.keys()
     if missing:
         problems.append('missing geometry: '+', '.join(sorted(missing)))
+    else:
+        problems.extend(work_bay_problems(groups,wreck))
     if wreck and ('rigged_plate' in groups or any(role not in installed_roles for role in ('buckled','fracture','fragment','exposed_frame','exposed_interior'))):
         problems.append('wreck lacks damage labels or carries the intact lifted panel')
     if not wreck and any(role in installed_roles for role in ('buckled','fracture','fragment')):
         problems.append('intact kit carries wreck geometry')
     if any('fire' in m.get('name','').lower() for m in materials):
         problems.append('yard carries permanent fire')
+    if wreck and any(any(m.get('emissiveFactor',[])) and m['name']!='lamp_red' for m in materials):
+        problems.append('wreck carries live work lights or windows')
 
     steel = next((m for m in materials if m.get('name')=='S2_neutral_steel'),{})
     finish = steel.get('extras',{})
@@ -134,6 +170,7 @@ def inspect(spec, out, g, blob):
 
     anchor_rows = []
     counts = Counter()
+    dead_lamps = 0
     for i,node in enumerate(nodes):
         if not node.get('name','').startswith('anchor_'):
             continue
@@ -154,9 +191,12 @@ def inspect(spec, out, g, blob):
             problems.append(f'{name} is {d:.3f} units off its housing or frame')
         if kind=='lamp' and e.get('state') not in ('dark','steady','flicker','blink'):
             problems.append(f'{name} missing lamp state')
+        dead_lamps += kind=='lamp' and e.get('state')=='dark'
     expected = dict(ANCHORS,hoist=1 if wreck else 2,damage=3 if wreck else 0)
     if counts != Counter(expected) or len({r['name'] for r in anchor_rows})!=sum(counts.values()):
         problems.append(f'anchor inventory differs: {dict(counts)} vs {expected}')
+    if dead_lamps != (ANCHORS['lamp']-1 if wreck else 0):
+        problems.append(f'{dead_lamps} dead lamps on {code}, wrong damage state')
 
     animated = defaultdict(dict)
     animations = g.get('animations',[])

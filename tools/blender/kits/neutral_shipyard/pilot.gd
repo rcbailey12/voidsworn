@@ -8,9 +8,8 @@ const ROSTER := [["V17_37", "voidsworn", "Sunward Crusade"], ["H10_23", "hegemon
 const SKY := Color("#0b1018")
 const STAGE := "pilot bake, not installed"
 const CAPTURE_SIZE := Vector2i(1920, 1080)
-const CLOSE_YARD := Vector2i(954, 259)
-const ANCHOR_INK := {"clamp": Color("#7bdfca"), "lamp": Color("#f5cc8b"),
-	"damage": Color("#e3a9f4"), "hoist": Color("#91c6ef"), "service": Color("#91c6ef")}
+const CLOSE_YARD := Vector2i(694, 259)
+const BATTLE_YARD := Vector2i(1216, 538)
 
 var viewport: SubViewport
 var world: Node3D
@@ -93,21 +92,21 @@ func _run() -> void:
 		return
 	var canvas := Image.create_empty(1920, 720, false, Image.FORMAT_RGB8)
 	canvas.fill(SKY)
-	# At c170 all three subjects share the same scene. At c26 use actual 1080p
-	# pixels cropped into three panels, so the giant yard is not shrunk to fit.
+	# At c170 all three subjects share the same scene. Put the c26 crops to the
+	# right to keep the entire battle silhouette without shrinking either view.
 	_pose(Vector3(0, 5, 0), 170.0)
-	_put(canvas, await _grab(), Vector2i(0, 39), Vector2i(1920, 322))
-	_place_at(Vector3(-4.2, 10.5, -2.5), 26.0)
-	var close := await _grab()
-	_overlay_fittings(close)
-	_put(canvas, close, Vector2i(0, 395), CLOSE_YARD)
+	_put(canvas, await _grab(), Vector2i(0, 48), BATTLE_YARD, Vector2i(0, 29))
+	# The old close eye was above the portal_1 roof chord. Its unlit side
+	# filled the crop. Move the eye below the roof and keep the actual c26 scale.
+	_place_at(Vector3(-6.2, 0.2, 1.8), 26.0)
+	_put(canvas, await _grab(), Vector2i(1220, 81), CLOSE_YARD)
 	yard.hide()
 	for i in ships.size():
 		ships[i].position = Vector3.ZERO
 		ships[i].show()
 		ships[1 - i].hide()
 		_pose(Vector3.ZERO, 26.0)
-		_put(canvas, await _grab(), Vector2i(960 + i * 480, 395), Vector2i(474, 259))
+		_put(canvas, await _grab(), Vector2i(1220 + i * 349, 397), Vector2i(345, 249))
 	await _stamp(canvas, code, run, check)
 	var name := shots.path_join(code + "_pilot.png")
 	if preload("res://tools/picture_provenance.gd").save_png(canvas, name, "pre-merge capture") != OK:
@@ -211,14 +210,13 @@ func _fittings(rows: Array, render: bool) -> bool:
 		if not render:
 			continue
 		var extras: Dictionary = point.get_meta("extras", {})
-		if extras.get("state") == "steady" and extras.get("ink") in ["work", "cold"]:
+		if extras.get("state") == "steady" and extras.get("ink") == "work":
 			var lamp := SpotLight3D.new()
 			var aim: Array = extras.aim
 			point.add_child(lamp)
 			lamp.look_at(point.global_position + Vector3(aim[0], aim[2], -aim[1]))
-			var cold: bool = extras.ink == "cold"
-			lamp.light_color = Color("#a9ccee") if cold else Color("#ffe5ba")
-			lamp.light_energy = 3.1 if cold else 7.0
+			lamp.light_color = Color("#ffe5ba")
+			lamp.light_energy = 7.0
 			lamp.spot_range = 31.0
 			lamp.spot_angle = 28.0
 	return parts.size() == rows.size()
@@ -263,22 +261,8 @@ func _grab() -> Image:
 	return image
 
 
-func _put(canvas: Image, frame: Image, dest: Vector2i, size: Vector2i) -> void:
-	canvas.blit_rect(frame, Rect2i((frame.get_size() - size) / 2, size), dest)
-
-
-func _overlay_fittings(frame: Image) -> void:
-	var crop := Rect2i((frame.get_size() - CLOSE_YARD) / 2, CLOSE_YARD).grow(-5)
-	for node: Node3D in yard.find_children("anchor_*", "Node3D", true, false):
-		if camera.is_position_behind(node.global_position):
-			continue
-		var pixel := Vector2i(camera.unproject_position(node.global_position))
-		if not crop.has_point(pixel):
-			continue
-		var extras: Dictionary = node.get_meta("extras", {})
-		var tint: Color = ANCHOR_INK.get(extras.get("kind"), Color.WHITE)
-		frame.fill_rect(Rect2i(pixel - Vector2i(3, 3), Vector2i(7, 7)), SKY)
-		frame.fill_rect(Rect2i(pixel - Vector2i(2, 2), Vector2i(5, 5)), tint)
+func _put(canvas: Image, frame: Image, dest: Vector2i, size: Vector2i, offset := Vector2i.ZERO) -> void:
+	canvas.blit_rect(frame, Rect2i((frame.get_size() - size) / 2 + offset, size), dest)
 
 
 func _stamp(canvas: Image, code: String, run: int, check: Dictionary) -> void:
@@ -290,10 +274,10 @@ func _stamp(canvas: Image, code: String, run: int, check: Dictionary) -> void:
 	root.add_child(overlay)
 	var lines := [
 		[Vector2(15, 9), "%s  |  run %d  |  %s  |  anchor_overlay %d off hull" % [code, run, STAGE, check.off_hull]],
-		[Vector2(15, 367), "CAM 170     V17_37 Sunward Crusade  /  %s shipyard  /  H10_23 Meridian Directorate" % code],
-		[Vector2(15, 654), "CAM 26     %s work bay  /  dots show the fitted anchors in this crop" % code],
-		[Vector2(966, 654), "CAM 26     V17_37"],
-		[Vector2(1450, 654), "CAM 26     H10_23"],
+		[Vector2(15, 588), "CAM 170     V17_37 Sunward Crusade  /  %s shipyard  /  H10_23 Meridian Directorate" % code],
+		[Vector2(1220, 52), "CAM 26     %s work bay (clean view)" % code],
+		[Vector2(1220, 368), "CAM 26     V17_37"],
+		[Vector2(1569, 368), "CAM 26     H10_23"],
 	]
 	for row in lines:
 		var label := Label.new()

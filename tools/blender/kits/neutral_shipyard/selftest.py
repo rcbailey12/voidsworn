@@ -60,6 +60,16 @@ def outside_station(g):
             node.setdefault('translation',[0,0,0])[0] += 6
 
 
+def restore_crown_height(g):
+    for node in g['nodes']:
+        if 'mesh' in node and node.get('extras',{}).get('module') == 'post_2_-1':
+            node.setdefault('translation',[0,0,0])[1] += 16
+
+
+def relight_work_lens(g):
+    next(m for m in g['materials'] if m['name']=='glass_dark')['emissiveFactor'] = [1,1,1]
+
+
 def check_microfinish(code, folder, g, blob):
     """Guard against coarse trim noise in the exported albedo, before lights."""
     manifest = json.loads((folder/'manifest.json').read_text(encoding='utf-8'))
@@ -87,7 +97,7 @@ def test(scratch):
         if errors:
             raise AssertionError((spec['ship'],errors))
         check_microfinish(spec['ship'],folder,g,blob)
-    for mod in ('work_deck','partial_frame','tower_west','tower_east','service_module',
+    for mod in ('partial_frame','tower_west','tower_east','service_module',
                 'clamp_-11.8_-1','clamp_-11.8_+1','clamp_+11.8_-1','clamp_+11.8_+1'):
         a,b=(geometry(g,blob,mod) for _,_,g,blob in codes.values())
         if a is None or b is None or not np.array_equal(a,b):
@@ -97,7 +107,9 @@ def test(scratch):
             ('S2',no_normal,'normal/ORM stack missing'),
             ('S2',outside_station,'19-hex fit at 30 degrees'),
             ('S2w',no_motion,'expected drift and beacon motion'),
-            ('S2w',no_lods,'common fit/import contract is missing')):
+            ('S2w',no_lods,'common fit/import contract is missing'),
+            ('S2w',restore_crown_height,'camera-side collapse'),
+            ('S2w',relight_work_lens,'live work lights or windows')):
         spec,folder,g,blob = codes[code]
         fake = deepcopy(g)
         mutate(fake)
@@ -105,7 +117,7 @@ def test(scratch):
         if not any(reason in line for line in problems):
             raise AssertionError(f'{mutate.__name__} was not detected: {problems}')
         print('PASS rejects', mutate.__name__, flush=True)
-    print('PASS S2 kit selftest: intact and wreck, same fitted core, five broken exports rejected')
+    print('PASS S2 kit selftest: intact and wreck, same fitted core, seven broken exports rejected')
 
 
 if __name__=='__main__':

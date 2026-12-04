@@ -116,14 +116,16 @@ def build(code, scratch, revision, run):
     yard = Yard(parts, spec['variant']=='wreck')
     yard.build()
     geometry = parts.finish(root, root)
+    kinds = {row['id']:row['kind'] for row in parts.rows}
     for ob in geometry:
         ob['kit'] = 'neutral_shipyard'
         ob['damage_role'] = {
-            'sheared_bay':'fracture', 'folded_crane':'buckled',
+            'sheared_bay':'fracture', 'folded_crane':'buckled', 'buckled_span':'buckled',
+            'torn_deck':'exposed_interior' if ob['inside'] else 'fracture',
             'drifting_debris':'fragment', 'unfinished_hull':'exposed_frame',
-        }.get(next(r['kind'] for r in parts.rows if r['id']==ob['module']),
+        }.get(kinds[ob['module']],
               'exposed_interior' if ob['inside'] else 'structure')
-        if spec['variant']=='wreck' and ob['module']=='portal_2':
+        if spec['variant']=='wreck' and ob['module'] in ('portal_2','post_2_-1'):
             ob['damage_role'] = 'fracture'
     joint_faces = stack.finish(geometry)
     if detail_check.main(str(out),code,str(recipe)):
