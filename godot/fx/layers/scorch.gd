@@ -16,8 +16,47 @@ extends RefCounted
 #     cools in its faction's heat (ember ramp on steel, blue-white on Directorate), and the plating round the mouth
 #     carries ragged heat tongues that shrink back to the edge over about two seconds.
 
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 
 static var _patched := {}   # not GPU: patched shader text by source hash
+
+
+static func warm_mats(fx) -> Array:
+	return RUPTURE.warm_mats(fx, ["wound_lip"])
+
+
+static func rupture_lip(fx, look: Dictionary, p: Vector3, n: Vector3, dir: Vector3, size: float, at: float,
+		wreck: Node3D = null) -> MeshInstance3D:
+	var axis := dir.slide(n).normalized()
+	if axis.is_zero_approx():
+		axis = n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
+	var part := "wreck_lip" if wreck != null else "wound_lip"
+	return RUPTURE.draw(fx, part, "wound_lip", look,
+		p + n * size * 0.045, axis, n.cross(axis), Vector2(size, size * 0.60),
+		at, 1.5 if wreck != null else 1.1, Vector3.ZERO, wreck, Vector2(7, 15) if wreck != null else Vector2(0, 9), true)
+
+
+static func rupture_pocket(fx, target, look: Dictionary, local: Vector3, n: Vector3, dir: Vector3,
+		size: float, pose_of: Callable) -> void:
+	RUPTURE.queue_pocket(fx, target, local, size, _fit_pocket.bind(fx, look, local, n, dir, size, pose_of))
+
+
+static func _fit_pocket(target, fx, look: Dictionary, local: Vector3, n: Vector3, dir: Vector3,
+		size: float, pose_of: Callable) -> MeshInstance3D:
+	var pose := pose_of.bind(target)
+	var frame: Transform3D = pose.call()
+	if not frame.is_finite():
+		return null
+	var x := dir.slide(n).normalized()
+	if x.is_zero_approx():
+		x = n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
+	var y := n.cross(x)
+	var seat := {"hull": target.hull, "frame": Transform3D(Basis(x, y, n), local)}
+	var wound := RUPTURE.draw(fx, "heavy_wound", "wound_lip", look, frame * (local + n * size * 0.022),
+		frame.basis * x, frame.basis * y, Vector2(size, size * 0.94), fx.now, 1.1, Vector3.ZERO, null,
+		Vector2(0, 9), true, seat)
+	RUPTURE.follow_hull(fx, wound, pose)
+	return wound
 
 
 static func _swap(code: String, old: String, new: String, what: String) -> String:

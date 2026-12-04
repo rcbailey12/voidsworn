@@ -213,10 +213,11 @@ func _null_contact(absorbed: bool, faction := "hegemony", v2 := false) -> void:
 	var result := fx.volley("A", "lance", "T", {"weapon_id": "nlance", "shots": [true],
 		"hits": [{"shield": 5 if absorbed else 0, "hull": 0 if absorbed else 9, "section": "mid"}]})
 	_check((result.get("impacts", []) as Array).size() == 1, "real null lance volley reaches the target")
+	var wet := not FX.DEATH.rupture_palette(target).is_empty()
 	if faction == "chorus" and not absorbed:
-		var flares := _rows("spr", 18, 13)
-		_check(not flares.is_empty() and fx.pools["smk"].n_pending == 0,
-			"null lance hits tissue without adding green mist")
+		var flares := _rows("spr", 18, 13).filter(func(row): return _position(row).distance_to(TARGET) < target.hull.L)
+		_check(flares.is_empty() == wet and fx.pools["smk"].n_pending == 0,
+			"null lance hits tissue without mist, and rupture replaces the older flare")
 		for flare in flares:
 			_check(flare[14] > flare[12] and flare[14] > flare[13], "null lance contact flares stay violet on tissue")
 	await _advance(1.3)
@@ -232,8 +233,10 @@ func _null_contact(absorbed: bool, faction := "hegemony", v2 := false) -> void:
 		label + " leaves %d distinct cuts (got %d)" % [count, target._marks.size()])
 	var hit_notes: Array = fx.dstate.get("hit_log", [])
 	_check(not hit_notes.any(func(note): return note.what == "heat"), "null lance does not apply the orange heat overlay")
-	_check(hit_notes.filter(func(note): return note.what == "vent").size() == (0 if absorbed else 1),
-		"only a penetrating null lance leaves one pressure vent in the shared impact pool")
+	_check(hit_notes.filter(func(note): return note.what == "vent").size() == (0 if absorbed or wet else 1),
+		"only a penetrating null lance on the legacy path leaves a pressure vent")
+	if wet and not absorbed and FX.FX_LAYERS.on("debris"):
+		_check(hit_notes.any(func(note): return note.what == "drop"), "null lance reaches organic debris")
 	await _release()
 	if old_v2.is_empty():
 		OS.unset_environment("VS_WOUNDS_V2")
