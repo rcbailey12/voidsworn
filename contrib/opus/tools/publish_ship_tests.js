@@ -46,6 +46,14 @@ assert(receipt > 0 && receipt < backup && backup < writeUndo && writeUndo < inst
 assert(main.some(l => /^if "%GLB_SHA%"=="" \($/.test(l.s)), 'COMMIT and GLB_SHA are required arguments');
 const firstGameWrite = main.findIndex(l => /%GAME%\\_replaced/.test(l.s) && /^(mkdir|if not exist|type nul)/i.test(l.s));
 assert(firstGameWrite > receipt, 'nothing in build\\godot changes before the receipt check');
+const codexReceipt = at(/"%PUB%" receipt --codex-export "%J%".*"%V%\\repo-mirror\.git"/);
+const fetchShip = at(/^if defined CODEX_EXPORT call :publish_slot$/);
+const stageCopy = at(/^robocopy "%EXPORT_SRC%" "%P%\\export\\%CODE%"/);
+const checkCopy = at(/"%PUB%" verify-codex-copy "%P%\\export\\%CODE%"/);
+assert(codexReceipt > receipt && codexReceipt < fetchShip && fetchShip < stageCopy && stageCopy < checkCopy && checkCopy < firstGameWrite,
+  'Codex receipt and pinned slot feed the same stage, with copy verification before any game change');
+assert(code.some(l => l.s === 'set "EXPORT_SRC=%J%\\%CODE%"'), 'Codex export comes from RUNDIR\\CODE');
+assert(code.some(l => l.s === 'if not defined CODEX_EXPORT goto backup_live'), 'legacy receipts skip only the Codex copy check');
 assert(raw.includes('.gdignore'), 'the _replaced folder carries a .gdignore');
 const seals = main.filter(l => /"%PUB%" seal "%GAME%" %CODE% "%B%"/.test(l.s)).map(l => main.indexOf(l));
 assert(seals.length === 2 && seals[0] > install && seals[0] < at(/build_assets\.gd -- --ships-only/), 'sealed right after the install and again later');

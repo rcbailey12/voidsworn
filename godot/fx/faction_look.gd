@@ -99,6 +99,10 @@ static func weapon(faction: String) -> Color:
 	return _pick(faction, "weapon", "engine")
 
 
+static func hull_finish(faction: String) -> Dictionary:
+	return of(faction)["hull_finish"]
+
+
 # A faction with no shield bubble (shield null) still gets a hit flash: its weapon colour.
 static func shield(faction: String) -> Color:
 	return _pick(faction, "shield", "weapon")

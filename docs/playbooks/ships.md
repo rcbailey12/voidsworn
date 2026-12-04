@@ -302,6 +302,12 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    the level of detail is on both so they don't look like clay". The same happened with an earlier build of strike craft KF1 ("it
    looks unfinished"). Torpedo and rocket bodies (the munitions builder, PR 1416) have no stage 5 bake, so no atlas to
    measure: they are not covered until they get one.
+17. **Ryan sees final views before any final rebake or build (R547, Ryan, Dec 4 2026).** Before a ship's final rebake,
+   rebuild or install (the Wave 4 one-rebake-per-faction pass, a replacement build, or any publish into build\godot), the Board
+   shows Ryan that ship's final views: full-size close-camera crops at cams 26 and 170 of the exact build that will be baked,
+   labelled with revision and stage. The rebake runs only after his OK in chat, and the Board records that OK in the job's
+   issue body. Review and pilot bakes that make those views are not gated. Why: "For the final rebake and everything, I
+   definitely want final views on any ship before the rebake/build so any other feedback I have can get addressed then".
 
 ### Named variant parts (issue 812)
 

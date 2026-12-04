@@ -5,6 +5,7 @@ const SKEEP := preload("res://render/shader_keep.gd")
 const LOOK := preload("res://fx/faction_look.gd")
 const SHADER_CACHE := preload("res://render/shader_cache.gd")
 const DEFAULT_KIND := {"voidsworn": "fighter", "hegemony": "fighter", "corsair": "bomber", "chorus": "spore", "ithar": "fighter", "deathless": ""}
+const COCKPIT_GLASS := Color("101c29")
 static var _meshes := {} # not GPU: weak references share geometry without holding GPU resources at exit.
 const SKIN := """
 shader_type spatial;
@@ -89,17 +90,12 @@ func _blade(at: Vector3, size: Vector3, mat: int) -> void:
 	groups[mat].append_from(st.commit(), 0, Transform3D.IDENTITY)
 
 func build(faction: String, kind: String) -> Node3D:
-	var palette := {
-		"voidsworn": [Color("343238"), Color("d4dce4"), Color("15171c")],
-		"hegemony": [Color("acb9c9"), Color("356398"), Color("222c3b")],
-		"corsair": [Color("6f382d"), Color("ab744e"), Color("242329")],
-		"chorus": [Color("42472b"), Color("a08d45"), Color("282d1c")],
-		"ithar": [Color("bbc9df"), Color("dbcda5"), Color("354256")],
-		"deathless": [Color("30283d"), Color("e9c88d"), Color("15131d")]}
-	var colors: Array = palette.get(faction, palette.hegemony).duplicate()
-	var glow: Color = LOOK.of(faction).engine
-	colors.append(glow)
-	colors.append(Color("b9d8ed") if faction == "ithar" else Color("101c29"))
+	var finish := LOOK.hull_finish(faction if LOOK.has(faction) else "hegemony")
+	var base := Color.html(finish["base"])
+	var trim := Color.html(finish["trim"])
+	var glow := LOOK.engine(faction)
+	var canopy := base if faction == "ithar" else COCKPIT_GLASS
+	var colors := [base, trim, base.darkened(0.6), glow, canopy]
 	for i in colors.size():
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)

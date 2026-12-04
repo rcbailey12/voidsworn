@@ -2,7 +2,10 @@ extends SceneTree
 # Issue 2198: test the battle's death and rise paths with its real HUD and FX clock.
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
+const BREACH := preload("res://fx/fx_breach.gd")
 const SV := preload("res://render/ship_view.gd")
+const FX_SHIP := preload("res://fx/fx_ship.gd")
+const RETIRE := preload("res://render/mesh_retire.gd")
 const WING := preload("res://render/squadron_wing.gd")
 var failures := 0
 
@@ -131,6 +134,14 @@ func _run() -> void:
 	_check(fx.ship("scout") == null and not scout.is_processing(), "F2: non-wreck ship retires from FX and ShipView after its tell")
 	_check(fx.ship("anchor") != null and not anchor.is_processing() and fx.ship("eclipse") == eclipse_fx and not eclipse.is_processing(),
 		"F2: blocking wreck and Eclipse rise candidate stay registered, with their dead views parked")
+	# Refs #2906. The risen hull's FX can see a valid instance with no mesh resource.
+	# Put it first so the wear pass must skip it and still paint the real hull below it.
+	var empty_mount := MeshInstance3D.new()
+	eclipse.hull.add_child(empty_mount)
+	eclipse.meshes.push_front(empty_mount)
+	var retired_part := MeshInstance3D.new()
+	eclipse.meshes.push_front(retired_part)
+	retired_part.free()
 	battle._reassemble({"unit": "eclipse", "q": 0, "r": 0}, {"units": [prior]})
 	battle._process(0.016)
 	var fresh_fx = fx.ship("eclipse")
@@ -138,15 +149,53 @@ func _run() -> void:
 		"F2: Risen Eclipse ship regains its update and nameplate")
 	_check(fresh_fx != null and fresh_fx != eclipse_fx and not fresh_fx.dead and is_equal_approx(fresh_fx.section_fraction[1], 0.35),
 		"F2: Risen Eclipse ship has fresh live FX at restored health")
+	var live_mesh: MeshInstance3D = eclipse.meshes.back()
+	_check(empty_mount.mesh == null and live_mesh.get_surface_override_material(0) is ShaderMaterial,
+		"2906: a meshless mount does not stop the risen hull from receiving damage materials")
 	if fresh_fx != null:
+		_check(fresh_fx.meshes == [live_mesh] and fresh_fx.current_arrays(retired_part, 0).is_empty() and fresh_fx.current_arrays(empty_mount, 0).is_empty(),
+			"2906: the new FX list and surface reads skip retired and meshless parts")
+		live_mesh.set_surface_override_material(0, null)
+		BREACH._inside_overlay(fx, fresh_fx, eclipse.meshes, [], Color.WHITE)
+		_check(live_mesh.get_surface_override_material(0) is ShaderMaterial,
+			"2906: the overlay still paints a live surface after a stale list entry")
 		var pos: Vector3 = fresh_fx._last_pos
 		eclipse.position.x += 2.0
 		fx.step(0.06)
 		_check(fresh_fx._last_pos != pos, "F2: the Risen ship runs its live FX update")
+	await _retired_mesh_checks(fx)
 	battle.queue_free()
 	await process_frame
 	print("%s F2 retired views, plates and Eclipse rise" % ("PASS" if failures == 0 else "FAIL"))
 	quit(1 if failures > 0 else 0)
+
+
+func _retired_mesh_checks(fx: FX) -> void:
+	var holder := Node3D.new()
+	fx.add_child(holder)
+	var parts: Array[MeshInstance3D] = []
+	for i in 2:
+		var part := MeshInstance3D.new()
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, BoxMesh.new().get_mesh_arrays())
+		part.mesh = mesh
+		part.position.x = 2.0 * i
+		holder.add_child(part)
+		part.set_surface_override_material(0, StandardMaterial3D.new())
+		parts.append(part)
+	var prepared: Dictionary = await FX_SHIP.begin_hull_analysis(fx, holder, "prepared", false, parts)
+	RETIRE.detach(parts[0])
+	fx.add_ship("prepared", holder, {"faction": "deathless", "cls": "Frigate", "hull_analysis": prepared})
+	var ship = fx.ship("prepared")
+	_check(ship.meshes == [parts[1]] and not ship.hull.bvh_ranges.is_empty()
+		and ship.hull.bvh_ranges.all(func(row): return row["mi"] == parts[1]),
+		"2906: prepared geometry is rebuilt when a retired part shifts its indices")
+	SV.drain_build()
+	var old_surfaces := BREACH.gather(ship)
+	RETIRE.detach(parts[1])
+	var swapped := BREACH.apply(fx, ship, {"surfs": old_surfaces, "ents": [], "out": {"meshes": {}}})
+	_check(not old_surfaces.is_empty() and not swapped and parts[1].mesh == null,
+		"2906: a late damage result does not rebind a retired hull mesh")
 
 
 func _board_mark_death(battle: BattleFixture, scout: SV, anchor: SV) -> void:
