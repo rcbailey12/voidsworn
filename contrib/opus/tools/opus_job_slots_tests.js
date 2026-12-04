@@ -541,6 +541,56 @@ async function rehabilitate({ vt, source, attempt, run, runScript }, { one, two 
   console.log('PASS slot rehabilitation: clean mirror miss and relayed stage 7, with proof before release');
 }
 
+function codexPublished({ tmp, source, attempt, run, runScript }, { one }) {
+  const origin = path.join(tmp, 'origin.git');
+  const mirror = path.join(tmp, 'repo-mirror.git');
+  git(['clone', '-q', '--bare', source, origin]);
+  const out = attempt('published-base', 1, tmp);
+  const env = { PC_TEST_HELPER_VT: tmp, PC_TEST_SOURCE: origin, PC_TEST_MIRROR: mirror,
+    PC_RUNNER_TEST: '1', CODEX_SLOT_ATTEMPT: out, OJ_SLOT_KIND: 'gpu', PC_TEST_SLOT_OWNER_PID: String(process.pid) };
+  const slot = run(env, 'slot', out, 'codex', one);
+  assert.equal(slot.status, 0, slot.out);
+  const repo = read(path.join(out, 'slot_repo.txt')).trim();
+  const base = 'codex/issue-2924', branch = 'codex/issue-2948';
+  const baseRef = 'refs/heads/' + base, jobRef = 'refs/heads/' + branch;
+  const receipt = 'refs/slot-published/' + branch;
+  const commit = message => {
+    git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-q', '--allow-empty', '-m', message], repo);
+    return git(['rev-parse', 'HEAD'], repo);
+  };
+  const baseTip = commit('new Base head');
+  git(['switch', '-qc', branch], repo);
+  const pin = commit('confirmed job');
+  git(['--git-dir', origin, 'fetch', '-q', repo, `HEAD:${jobRef}`]);
+  const mirrorGit = (...args) => git(['--git-dir', mirror, ...args]);
+  const publish = () => runScript(runnerScript, env, 'slot-codex-published', repo, out, branch, branch);
+  const state = JSON.stringify({ status: 'running', run: 'fixture' });
+  write(path.join(out, 'status.json'), state);
+  write(path.join(out, 'validated_issue.json'), JSON.stringify({ body: `Base: ${base}\n` }));
+  write(path.join(out, 'confirmed_commit.txt'), pin);
+
+  const failed = publish();
+  assert.equal(failed.status, 14, failed.out);
+  assert.match(failed.out, /confirmed push to codex\/issue-2948, but mirror fetch failed/);
+  assert.equal(read(path.join(out, 'status.json')), state, 'a mirror fetch failure does not finalize the run as failed');
+  assert.equal(mirrorGit('for-each-ref', receipt), '', 'a failed fetch does not record publication');
+  assert.equal(git(['symbolic-ref', 'HEAD'], repo), jobRef, 'a failed fetch keeps the local branch');
+
+  git(['--git-dir', origin, 'update-ref', baseRef, baseTip]);
+  assert.equal(spawnSync('git', ['--git-dir', mirror, 'cat-file', '-e', baseTip]).status, 1,
+    'the Base commit is not yet in the lane mirror');
+  assert.equal(mirrorGit('for-each-ref', baseRef, jobRef), '', 'the mirror has neither branch ref');
+  const published = publish();
+  assert.equal(published.status, 0, published.out);
+  assert.equal(mirrorGit('rev-parse', baseRef), baseTip, 'the newest Base head is fetched by name');
+  assert.equal(mirrorGit('rev-parse', jobRef), pin, 'the published job branch is fetched by name');
+  assert.equal(mirrorGit('rev-parse', receipt), pin, 'the confirmed commit is recorded before the checkout is released');
+  assert.equal(git(['rev-parse', 'HEAD'], repo), pin);
+  assert.equal(git(['for-each-ref', jobRef], repo), '', 'the recorded local job branch can be removed');
+  assert.equal(run(env, 'slotrelease', out).status, 0);
+  console.log('PASS Codex slot publication fetches the fresh Base and published job branches');
+}
+
 function comparePins({ tmp, run }, { one, two, changed, scriptPin }) {
   const fleetVt = path.join(tmp, 'fleet-vt');
   fs.mkdirSync(fleetVt);
@@ -1158,6 +1208,7 @@ const cases = {
   stage7,
   rehabilitate,
   ...Object.fromEntries(origins.map(state => [state, (fixture, pins) => originCase(fixture, pins, state)])),
+  publication: codexPublished,
   pins: comparePins,
   base: baseConflict,
   fleet: warmFleet,
@@ -1193,9 +1244,9 @@ async function main() {
     return;
   }
   const order = process.argv.includes('--rehabilitate-only') ? ['rehabilitate'] : baseOnly ? ['pins', 'base'] : stageOnly ? ['stage7', 'sky'] : warmOnly
-    ? ['stage7', ...origins, 'pins', 'base', 'fleet', 'sky']
+    ? ['stage7', ...origins, 'publication', 'pins', 'base', 'fleet', 'sky']
     // Start the largest independent roots first. The dependent cold/reset cases keep the same warm slots.
-    : ['life', 'stage7', 'holds', 'base', 'fleet', 'rehabilitate', ...(windows ? [] : ['cpu']), ...origins, 'pins', 'sky'];
+    : ['life', 'stage7', 'holds', 'base', 'fleet', 'rehabilitate', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'pins', 'sky'];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slots-'));
   try {
     const { source, pins } = seedSource(tmp);
