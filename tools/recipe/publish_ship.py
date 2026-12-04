@@ -9,6 +9,11 @@
       checked (JOB/out/installed/CODE, or the older clone's installed files, .import and .uid files aside) must be byte for
       byte the export's. JOB/out/recipe/log_detail.txt must hold one surface-detail verdict, a PASS or a dated opt-out
       from Ryan (issue 1517). Writes RECORD.json and prints SHIP=<ship id>.
+  publish_ship.py receipt --codex-export RUN CODE COMMIT GLB_SHA RECORD.json MIRROR.git
+      Uses RUN/CODE's export report instead of a ship_job receipt. Checks the Board's install pin against main in the PC
+      mirror, verifies the export's files and manifest entry, then writes RECORD.json and prints SHIP=<ship id>.
+  publish_ship.py verify-codex-copy EXPORT RECORD.json
+      Checks the staged install inputs against the Codex receipt before touching the live game.
   publish_ship.py backup GAME CODE BACKUP
       Before the install: copies the ship folder and its three cache scenes to BACKUP and records CODE's own rows of both
       manifests in BACKUP/before.json. Marks this attempt as the latest publish of CODE in GAME/_replaced/CODE.owner.
@@ -42,6 +47,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
+import subprocess
 import sys
 
 from manifest_merge import project_lock
@@ -245,6 +252,71 @@ def receipt(job, code, commit, glb_sha, record):
     print(f'SHIP={ship}')
 
 
+def _codex_files(export, listed, sizes):
+    for name, digest in listed.items():
+        if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', name) or name.endswith('.'):
+            raise ValueError(f'invalid export filename {name!r}')
+        path = export / name
+        if not path.is_file() or sha256(path) != digest:
+            raise ValueError(f'{name} in {export} does not match its listed sha256')
+        if name in sizes and path.stat().st_size != sizes[name]:
+            raise ValueError(f'{name} in {export} does not match its listed size')
+
+
+def codex_receipt(run, code, commit, glb_sha, record, mirror):
+    # Saved undo folders carry only publish_ship.py and manifest_merge.py.
+    from glb_io import read_glb
+    from manifest_merge import ENTRY, is_export_map
+
+    if not re.fullmatch(r'[A-Za-z0-9_]+', code):
+        raise ValueError(f'invalid hull code {code!r}')
+    if not re.fullmatch(r'[0-9a-f]{40}', commit) or not re.fullmatch(r'[0-9a-f]{64}', glb_sha):
+        raise ValueError('COMMIT and GLB_SHA must be full lowercase hashes')
+    # Codex export7 reports have no commit field. The Board supplies the merged install pin, including after a squash.
+    base = subprocess.run(['git', '--git-dir', mirror, 'merge-base', commit, 'refs/heads/main'],
+                          capture_output=True, text=True)
+    if base.returncode or base.stdout.strip() != commit:
+        raise ValueError(f'{commit} is not merged to main in {mirror}: {base.stderr.strip()}'.rstrip(': '))
+
+    export = Path(run) / code
+    report = read_json(export / f'{code}_export.json')
+    ship = report.get('ship')
+    if report.get('code') != code or not isinstance(ship, str) or not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]*', ship):
+        raise ValueError(f'{code}_export.json has the wrong code or an invalid ship id')
+    listed, sizes = _listed(report.get('files'), code)
+    glb = f'{code}.glb'
+    if listed.get(glb) != glb_sha:
+        raise ValueError(f'{code}_export.json does not list {glb} at the expected sha256 {glb_sha}')
+    _codex_files(export, listed, sizes)
+    try:
+        doc, _ = read_glb(export / glb)
+    except struct.error as exc:
+        raise ValueError(f'{glb} is not a complete GLB') from exc
+    if not isinstance(doc, dict):
+        raise ValueError(f'{glb} has no GLB JSON document')
+    for image in doc.get('images', []):
+        name = image.get('uri')
+        if not isinstance(name, str) or not is_export_map(code, name) or name not in listed:
+            raise ValueError(f'{glb} uses a texture not listed for install: {name!r}')
+    entry = (export / ENTRY).read_bytes()
+    manifest = json.loads(entry)
+    if manifest != report.get('manifest') or not isinstance(manifest, dict) or manifest.get('files') != report['files']:
+        raise ValueError(f'{ENTRY} does not match the manifest in {code}_export.json')
+    listed[ENTRY] = hashlib.sha256(entry).hexdigest()
+    write_json(record, dict(mode='codex-export', run=str(run), ship=ship, code=code, commit=commit, glb=glb_sha,
+                            files=listed))
+    print(f'[publish] Codex receipt ok: {ship} {code} merged pin {commit}, glb {glb_sha}, {len(listed)} checked files')
+    print(f'SHIP={ship}')
+
+
+def verify_codex_copy(export, record):
+    data = read_json(record)
+    if data.get('mode') != 'codex-export':
+        raise ValueError('the staged Codex export needs a Codex receipt')
+    _codex_files(Path(export), data['files'], {})
+    print('[publish] staged Codex export matches its receipt')
+
+
 def state(game, code):
     game = Path(game)
     live = game / 'assets' / 'ships' / code
@@ -412,14 +484,16 @@ def restore(game, code, dest):
 
 def locked(game, *command):
     """runs COMMAND (the Godot cache build) holding the install lock, so no install or undo runs under it"""
-    import subprocess
     with project_lock(Path(game)):
         return subprocess.run(list(command)).returncode
 
 
 def main(cmd, *args):
+    if cmd == 'receipt' and args[:1] == ('--codex-export',):
+        return codex_receipt(*args[1:]) or 0
     fn = dict(receipt=receipt, backup=backup, seal=seal, undo=undo, restore=restore, locked=locked,
-              **{'manifest-patch': manifest_patch, 'apply-patch': apply_patch}).get(cmd)
+              **{'manifest-patch': manifest_patch, 'apply-patch': apply_patch,
+                 'verify-codex-copy': verify_codex_copy}).get(cmd)
     if fn is None:
         raise ValueError(f'unknown command {cmd!r}')
     return fn(*args) or 0

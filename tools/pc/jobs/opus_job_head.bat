@@ -2,9 +2,9 @@
 rem Issue 1303: one shared head for helper (Opus) PC proof bats. Start from opus_job_template.bat; do not hand-roll these
 rem steps. It sits on job_wrap.bat (issue 1194: the canonical tools_live watchdog, a GPU label, preflight, honest done
 rem lines) and adds what seven sent-back bats missed on Nov 19 and 20:
-rem   init <job> <GPU label> <tools>  refuses unless this head is tools_live\<current.txt>\pc\jobs, the current installed
-rem                                   copy (OPUS_JOB_HEAD_PREMERGE=1 only for a smoke before merge, logged; job_wrap then
-rem                                   still comes from the current tools_live); clears job_wrap's test settings; after
+rem   init <job> <GPU label> <tools>  uses the job's prepared tools_live version, or snapshots current.txt for a direct run.
+rem                                   A pre-merge smoke may override the head with OPUS_JOB_HEAD_PREMERGE=1. It still
+rem                                   gets job_wrap from the installed tools version. Clears job_wrap's test settings; after
 rem                                   job_wrap init, verifies head and watchdog against that version's hashes.txt; makes a
 rem                                   new attempt folder
 rem                                   Downloads\voidsworn_test\<job>\out_<stamp>_<n> (never reused); job_wrap init; logs the
@@ -17,7 +17,8 @@ rem                                   must equal the pin. Sets OJ_REPO.
 rem   (OJ_SLOTS=1, issue 1659: checkout resets a warm slot under voidsworn_test\slots to the pin instead of a fresh
 rem                                   checkout; OJ_SLOT_KIND gpu (default) or cpu; the slot is held from the first
 rem                                   checkout to the tail; side files go to OJ_OUT\<name>_ships_*.txt. Sets OJ_REPO.)
-rem   ships                           copies built hulls from LB_SHIPS (default build\godot) into OJ_REPO: gen whole with
+rem   ships                           on a slot, verifies the fleet synced by checkout from build\godot. Off-slot only,
+rem                                   copies built hulls from LB_SHIPS (default build\godot) into OJ_REPO: gen whole with
 rem                                   /E (gen\manifest.json must arrive), assets\ships with /E /XC /XN /XO /XF
 rem                                   manifest.json README.md a4_props.gd *.uid /XD test previews; robocopy 8 or more fails,
 rem                                   then fails if any tracked file in OJ_REPO differs from the pin, or if any copied
@@ -34,6 +35,15 @@ rem                                   1497); the Board runs the same step right 
 rem                                   free go to status.txt (out_* and logs stay; OJ_KEEP_CHECKOUTS=1 skips it).
 rem Every Godot start in the job goes through: set "JW_STEP=<name>" & call "%JW%" run <seconds> "%JW_GODOT%" ...
 rem The tail removes only the job's own pinned checkouts (RULEBOOK 3.3, R326); nothing else is deleted. The after-job janitor runs only when OPUS_JOB_JANITOR=1 (off by default; Ryan approves turning it on).
+rem Older wrappers may still choose the head via current.txt. Forward every action to the dispatch pin.
+if not defined PC_PREPARED_TOOLS_VERSION goto oj_command
+if "%OPUS_JOB_HEAD_PREMERGE%"=="1" goto oj_command
+set "OJ_PIN_HEAD=%USERPROFILE%\Downloads\voidsworn_test\tools_live\%PC_PREPARED_TOOLS_VERSION%\pc\jobs\opus_job_head.bat"
+if /i "%~f0"=="%OJ_PIN_HEAD%" goto oj_command
+if not exist "%OJ_PIN_HEAD%" (echo opus_job_head: refused, pinned head missing: "%OJ_PIN_HEAD%" & exit /b 2)
+call "%OJ_PIN_HEAD%" %*
+exit /b %ERRORLEVEL%
+:oj_command
 if /i "%~1"=="init" goto oj_init
 if /i "%~1"=="checkout" goto oj_checkout
 if /i "%~1"=="ships" goto oj_ships
@@ -49,13 +59,17 @@ set "OJ_JOB=%~2"
 set "OJ_OUT="
 set "OJ_REPO="
 set "OJ_SIDE="
+if "%OJ_TEMPLATE_DEFAULTS%"=="1" if "%OJ_SLOTS%"=="0" if not defined OJ_COLD_SLOT_REASON (echo opus_job_head: set OJ_COLD_SLOT_REASON for a fresh checkout & exit /b 2)
+if "%OJ_TEMPLATE_DEFAULTS%"=="1" if "%OJ_SHARED_WORLD%"=="0" if not defined OJ_COLD_WORLD_REASON (echo opus_job_head: set OJ_COLD_WORLD_REASON for a private world cache & exit /b 2)
+if "%OJ_TEMPLATE_DEFAULTS%"=="1" if "%OJ_LEAN_SLOT%"=="0" if not defined OJ_PRIVATE_SLOT_REASON (echo opus_job_head: set OJ_PRIVATE_SLOT_REASON for writable slot files & exit /b 2)
 echo %OJ_JOB%| findstr /r /x "[A-Za-z0-9_-][A-Za-z0-9_-]*" > nul
 if errorlevel 1 (echo opus_job_head: job name not accepted: "%OJ_JOB%" & exit /b 2)
 rem The head itself must be the installed main copy, so every job runs the same reviewed steps.
 set "OJ_HERE=%~dp0"
-set "OJ_TLV="
-if exist "%OJ_VT%\tools_live\current.txt" set /p OJ_TLV=<"%OJ_VT%\tools_live\current.txt"
+set "OJ_TLV=%PC_PREPARED_TOOLS_VERSION%"
+if not defined OJ_TLV if exist "%OJ_VT%\tools_live\current.txt" set /p OJ_TLV=<"%OJ_VT%\tools_live\current.txt"
 if not defined OJ_TLV (echo opus_job_head: refused, no tools_live\current.txt & exit /b 2)
+set "PC_PREPARED_TOOLS_VERSION=%OJ_TLV%"
 set "OJ_LIVE="
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" live "%OJ_HERE%." > nul 2>&1
 if not errorlevel 1 set "OJ_LIVE=1"
@@ -65,8 +79,7 @@ set "OJ_OUT=%OJ_VT%\%OJ_JOB%\out_%OJ_STAMP%_%RANDOM%"
 if exist "%OJ_OUT%" (echo opus_job_head: attempt folder already exists: %OJ_OUT% & exit /b 2)
 set "PC_REAL_PROFILE="
 set "PC_KEEP_GODOT_PROFILE="
-rem job_wrap's test settings never pass through (Artoo on PR 1305): it resolves tools_live\current.txt itself and checks
-rem that version's hashes strictly. No refresh mid-job, so the watchdog stays the version this head was checked against.
+rem job_wrap's test settings never pass through (Artoo on PR 1305). It uses the same pin as this head.
 set "JW_TOOLS="
 set "JW_HASHES="
 set "JW_NO_REFRESH=1"
@@ -89,7 +102,7 @@ rem Issue 1657: results go to the private relay repo (voidsworn-relay, branch pc
 >> "%OJ_ST%" echo head %~f0
 if "%OJ_PRE%"=="1" >> "%OJ_ST%" echo head: OPUS_JOB_HEAD_PREMERGE=1, running a pre-merge copy (smoke only); job_wrap from tools_live
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" bundle "%OJ_HERE%." "%JW_TOOLS%" "%JW_HASHES%" %OJ_PRE% >> "%OJ_ST%" 2>&1
-if errorlevel 1 (call "%JW%" fail "the head and watchdog are not one verified current tools_live version" & call "%JW%" end & exit /b 1)
+if errorlevel 1 (call "%JW%" fail "the head and watchdog are not one verified tools_live version" & call "%JW%" end & exit /b 1)
 rem Stay on the bundle verified above for the whole job (Artoo on PR 1305): job_wrap always calls %JW_TOOLS%\tmo.bat, and
 rem with TMO_OWN_COPY=1 that tmo.bat runs its own run_timeout.ps1 instead of rereading current.txt, so a tools refresh by
 rem another process mid-job cannot switch the watchdog under it. Each step logs the watchdog it used.
@@ -101,6 +114,8 @@ if errorlevel 1 (call "%JW%" fail "watchdog files missing in %JW_TOOLS%" & call 
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" hashes "%OJ_OUT%\real_options_before.txt" >> "%OJ_ST%" 2>&1
 if errorlevel 1 (call "%JW%" fail "could not hash Ryan's real options" & call "%JW%" end & exit /b 1)
 >> "%OJ_ST%" echo profile: every Godot start gets a throwaway profile from the watchdog
+if "%OJ_TEMPLATE_DEFAULTS%"=="1" if "%OJ_SHARED_WORLD%"=="0" set "VS_WORLD_CACHE="
+if "%OJ_TEMPLATE_DEFAULTS%"=="1" if "%OJ_SLOTS%"=="0" set "VS_WORLD_CACHE="
 exit /b 0
 
 rem ------------------------------------------------------------------ checkout <name> <sha>
@@ -123,12 +138,18 @@ if errorlevel 1 (call "%JW%" fail "slot checkout %~2 %~3" & exit /b 1)
 if not exist "%OJ_OUT%\slot_repo.txt" (call "%JW%" fail "slot checkout %~2 wrote no slot_repo.txt" & exit /b 1)
 set /p OJ_REPO=<"%OJ_OUT%\slot_repo.txt"
 set "OJ_SIDE=%OJ_OUT%\%~2"
+if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" tracked >> "%OJ_ST%" 2>&1
+if not "%OJ_SHARED_WORLD%"=="1" exit /b 0
+powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" worldcache "%OJ_OUT%" open >> "%OJ_ST%" 2>&1
+if errorlevel 1 (call "%JW%" fail "could not open the shared world cache" & exit /b 1)
+set /p VS_WORLD_CACHE=<"%OJ_OUT%\world_cache.txt"
 exit /b 0
 
 rem ------------------------------------------------------------------ ships
 :oj_ships
 if not defined OJ_REPO (echo opus_job_head: ships before checkout & exit /b 2)
 if defined JW_STOP (>> "%OJ_ST%" echo skipped ships: an earlier step failed & exit /b 1)
+if "%OJ_SLOTS%"=="1" goto oj_verify_ships
 if not defined LB_SHIPS set "LB_SHIPS=%OJ_VT%\build\godot"
 if not exist "%LB_SHIPS%\gen" (call "%JW%" fail "no built ships at %LB_SHIPS%\gen" & exit /b 1)
 >> "%OJ_ST%" echo ships from %LB_SHIPS% into %OJ_REPO%
@@ -144,15 +165,20 @@ if exist "%LB_SHIPS%\assets\ships" robocopy "%LB_SHIPS%\assets\ships" "%OJ_REPO%
 if errorlevel 8 (call "%JW%" fail "ships copy assets, see %OJ_SIDE%_ships_assets.txt" & exit /b 1)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" tracked "%OJ_REPO%" >> "%OJ_ST%" 2>&1
 if errorlevel 1 (call "%JW%" fail "tracked files changed by the ships copy in %OJ_REPO%" & exit /b 1)
+:oj_verify_ships
 rem The two copies are separate passes, so a ship published in between would pair a new glb with an old cache
 rem (Artoo, PR 1324). Every copied ship must match its cache stamp; the measured hulls go to <repo>_ships_identity.txt.
 rem OJ_NEED_HULLS (optional, codes split by spaces) names the hulls the job's fixtures draw; each must be a matching ship.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" shipcheck "%OJ_REPO%" "%OJ_SIDE%_ships_identity.txt" "%OJ_NEED_HULLS%" >> "%OJ_ST%" 2>&1
 if errorlevel 1 (call "%JW%" fail "ships do not match their cache in %OJ_REPO%, see %OJ_ST%" & exit /b 1)
+if "%OJ_SLOTS%"=="1" goto oj_share_ships
 rem Issue 1497: the hashes of what was copied, so the tail can prove these files unchanged even after a publish moves
 rem build\godot on during the job. A record that cannot be written only means the tail proves less; it never fails the job.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" shiprecord "%OJ_REPO%" "%OJ_SIDE%_ships_copied.txt" "%LB_SHIPS%" >> "%OJ_ST%" 2>&1
 if errorlevel 1 >> "%OJ_ST%" echo note: the ships copy record could not be written; the tail proves copies against build\godot only
+:oj_share_ships
+if "%OJ_SLOTS%"=="1" if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" ships >> "%OJ_ST%" 2>&1
+if "%OJ_SLOTS%"=="1" if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" seedimports "%OJ_SIDE%_ships_identity.txt" "%JW_GODOT%" >> "%OJ_ST%" 2>&1
 rem Every checkout in one job must measure the same fleet: a publish between two checkouts (OLD and NEW arms) would
 rem give each a self-consistent but different set of hulls (Artoo, PR 1324). The first checkout's identity is the
 rem reference; any later one that differs fails the job.
@@ -191,14 +217,18 @@ rem Issue 1659: a slot job has no checkout of its own to remove; its slot is let
 if "%OJ_SLOTS%"=="1" set "OJ_DROP="
 call "%JW%" end
 set "OJ_RC=%ERRORLEVEL%"
+if "%OJ_RC%"=="0" if "%OJ_SLOTS%"=="1" if "%OJ_SHARED_WORLD%"=="1" if defined VS_WORLD_CACHE powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" worldcache "%OJ_OUT%" save >> "%OJ_ST%" 2>&1
 if "%OJ_SLOTS%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotrelease "%OJ_OUT%" >> "%OJ_ST%" 2>&1
 if not "%OJ_RC%"=="0" exit /b %OJ_RC%
 set "OJ_RELAY_LOG=%OJ_VT%\%OJ_JOB%\relay_%OJ_LEAF%.txt"
 set "OJ_SENT="
 if "%OJ_PRE%"=="1" goto oj_relay_done
 if defined PC_TEST_HELPER goto oj_relay_done
+if "%OJ_SLOTS%"=="1" >> "%OJ_ST%" echo [%date% %time%] relay start gpu=none
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HERE%..\relay_push.ps1" "%OJ_JOB%" "%OJ_OUT%" results > "%OJ_RELAY_LOG%" 2>&1
+set "OJ_RELAY_RC=%ERRORLEVEL%"
 if not errorlevel 1 set "OJ_SENT=1"
+if "%OJ_SLOTS%"=="1" >> "%OJ_ST%" echo [%date% %time%] relay end gpu=none exit=%OJ_RELAY_RC%
 :oj_relay_done
 if defined OJ_DROP powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" dropcheckouts "%OJ_OUT%" >> "%OJ_RELAY_LOG%" 2>&1
 rem Issue 1396: if the automatic relay fails, a hidden waiter (dropwait) asks

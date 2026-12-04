@@ -523,12 +523,76 @@ def _spread(nt, fac):
     return r.outputs[0]
 
 
+_REPORTED_LOOK_VARIANTS = set()
+
+
+def _look_variant():
+    """G3s is the kit finish. Named comparisons stay in GP1's private paint root."""
+    from pathlib import Path
+    variant = _os.environ.get('R209_LOOK_VARIANT', '')
+    if not variant:
+        return 'G3s'
+    if variant not in ('G0', 'G1', 'G2', 'G3', 'G4', 'G5', 'G2s', 'G3s'):
+        raise ValueError(f'unknown Glasswright look variant {variant!r}')
+    if Path(_os.environ.get('R209_SHIP', '')).name != 'ithar_GP1.json':
+        raise ValueError(f'{variant} is only for I15_11 (ithar_GP1)')
+    from contrast_pilot import require_preview
+    root = _os.environ.get('R209_PAINT_ROOT')
+    if not root or _os.environ.get('R209_PAINT_VARIANT'):
+        raise ValueError(f'{variant} needs its own preview paint root and no contrast pilot')
+    require_preview(root)
+    if variant not in _REPORTED_LOOK_VARIANTS:
+        print(f'[2878] I15_11 {variant} preview stack', flush=True)
+        _REPORTED_LOOK_VARIANTS.add(variant)
+    return '' if variant == 'G0' else variant
+
+
+def _panel_variant(c, variant, tint, glow):
+    """Keep the seam positions and coloured leaf field. Change only the glass finish."""
+    from paint3 import math_, mixc, node, ramp
+    nt = c.nt
+    if variant == 'G1':
+        # Large, stretched colour currents within the old leaf layout, never random tiles.
+        flow = c.noise(8.0, 2, .48, stretch=(.32, 1.15, 1.15), w=3.0)
+        hs = node(nt, 'ShaderNodeHueSaturation')
+        nt.links.new(math_(nt, 'ADD', .41, math_(nt, 'MULTIPLY', flow, .18)), hs.inputs['Hue'])
+        hs.inputs['Saturation'].default_value = SATURATION * .60
+        nt.links.new(tint, hs.inputs['Color'])
+        return hs.outputs['Color']
+    if variant == 'G2':
+        # GP1 already has the R441 leaf field. Snap its soft boundary blends to one
+        # of the four deep glass hues, using the authored glow only for depth.
+        hsv = node(nt, 'ShaderNodeSeparateColor', mode='HSV')
+        nt.links.new(tint, hsv.inputs[0])
+        hue = hsv.outputs[0]
+        palette = (
+            (.11, (.34, .105, .013), (.90, .37, .050)),  # amber
+            (.43, (.018, .18, .056), (.066, .48, .160)),  # green
+            (.70, (.018, .063, .23), (.080, .24, .640)),  # blue
+            (.93, (.11, .021, .24), (.38, .083, .670)),   # violet
+        )
+        depth = ramp(nt, glow, .06, .96)
+        color = mixc(nt, *palette[0][1:], depth)
+        for (edge, _, _), (_, deep, hot) in zip(palette, palette[1:]):
+            # Each next colour replaces everything beyond the preceding hue boundary.
+            color = mixc(nt, color, mixc(nt, deep, hot, depth), math_(nt, 'GREATER_THAN', hue, edge))
+        return mixc(nt, color, mixc(nt, *palette[0][1:], depth), math_(nt, 'GREATER_THAN', hue, palette[-1][0]))
+    hs = node(nt, 'ShaderNodeHueSaturation')
+    hs.inputs['Saturation'].default_value = {'G3': SATURATION, 'G4': .75, 'G5': .79}[variant]
+    nt.links.new(tint, hs.inputs['Color'])
+    return hs.outputs['Color']
+
+
 def surface_layers(c, zone, tiles):
     """(colour, height, roughness, metal[, emission]) node sockets for one zone, read by paint_stack.zone_material"""
     from paint3 import math_, mixc, mulc, node, ramp
     from contrast_pilot import active as contrast_active
     nt = c.nt
     contrast = contrast_active()
+    variant = _look_variant()
+    satin = variant in ('G2s', 'G3s')
+    if satin:
+        variant = variant[:-1]  # Panes, lances and glow use the parent graph unchanged.
     zero = math_(nt, 'ADD', 0.0, 0.0)
     if zone in ('gw_pearl', 'gw_lance'):
         L = LOOK['pearl']
@@ -543,28 +607,48 @@ def surface_layers(c, zone, tiles):
         # Warming round (issue 1282): the game map is rougher than the review. Godot has no clear coat, so at 0.08 the key
         # light made tiny glints hot enough to bloom into a white halo at camera 170 (PC run W1C, shot q).
         base_rough = 0.13 if (contrast and zone == 'gw_pearl') else L['game_roughness']
+        if zone == 'gw_pearl' and variant in ('G4', 'G5'):
+            base_rough = .34 if variant == 'G4' else .27
+        satin_shell = satin and zone == 'gw_pearl'
+        if satin_shell:
+            base_rough = .30
         rough = _m(nt, 'SUBTRACT', base_rough, _m(nt, 'MULTIPLY', line, 0.05 if contrast else 0.04))
         # Surface relief (issue 1517 floors, Nov 21): a gentle poured ripple, so the pearl is never a flat clay sheen (issue
         # 2440: the strands and silver lines no longer stand proud of it)
-        rip = node(nt, 'ShaderNodeTexNoise'); rip.inputs['Scale'].default_value = cells_per_length() * RELIEF['pearl_scale']
-        rip.inputs['Detail'].default_value = RELIEF['pearl_detail']; rip.inputs['Roughness'].default_value = 0.6
+        rip = node(nt, 'ShaderNodeTexNoise'); rip.inputs['Scale'].default_value = cells_per_length() * (.32 if satin_shell else RELIEF['pearl_scale'])
+        rip.inputs['Detail'].default_value = 0.0 if satin_shell else RELIEF['pearl_detail']; rip.inputs['Roughness'].default_value = 0.6
         nt.links.new(c.pos, rip.inputs['Vector'])
         h = _m(nt, 'SUBTRACT', height, _m(nt, 'MULTIPLY', line, 0.4))
-        h = _m(nt, 'ADD', _m(nt, 'MULTIPLY', h, RELIEF['pearl_strand']), _m(nt, 'MULTIPLY', rip.outputs['Fac'], RELIEF['pearl_ripple']))
+        h = _m(nt, 'ADD', _m(nt, 'MULTIPLY', h, RELIEF['pearl_strand']), _m(nt, 'MULTIPLY', rip.outputs['Fac'], .065 if satin_shell else RELIEF['pearl_ripple']))
         h = _m(nt, 'ADD', h, _m(nt, 'MULTIPLY', line, RELIEF['silver_line']))
-        rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', _spread(nt, rip.outputs['Fac']), RELIEF['pearl_rough']))   # mean unchanged
+        rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', _spread(nt, rip.outputs['Fac']), .075 if satin_shell else RELIEF['pearl_rough']))
         if contrast:
             # Clean optical depth where ribbons overlap (cool pearl crevice shadow, no wear or grime) plus strand sheen contrast.
             overlap = math_(nt, 'SUBTRACT', 1.0, ramp(nt, c.ao, 0.40, 0.96))
             col = mixc(nt, col, (0.50, 0.48, 0.56), math_(nt, 'MULTIPLY', overlap, 0.34))
             rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', _m(nt, 'SUBTRACT', 0.5, height), 0.06))
         if zone == 'gw_pearl':     # the scale cue (issue 2409): prism etching on the shell; the lance stays smooth
-            eh, emask = etching(nt, c.x, across)
+            eh, emask = etching(nt, c.x, across, etched=variant == 'G3')
+            if satin_shell and variant == 'G3':
+                eh = _m(nt, 'MULTIPLY', eh, .45)  # Keep cut prisms without the sharp specular grain.
             h = _m(nt, 'ADD', h, eh)
-            etch_tint = 0.08 if contrast else ETCH['tint']
-            etch_rough = 0.14 if contrast else ETCH['rough']
+            etch_tint = 0.08 if contrast or variant == 'G3' else ETCH['tint']
+            etch_rough = 0.14 if contrast or variant == 'G3' else ETCH['rough']
             col = _mix(nt, col, L['iris'][3], _m(nt, 'MULTIPLY', emask, etch_tint))
             rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', emask, etch_rough))
+            if variant == 'G3':
+                h = math_(nt, 'ADD', h, math_(nt, 'MULTIPLY', line, .055 if satin_shell else .16))
+            if variant == 'G5':
+                contact = ramp(nt, c.ao, .93, .47)
+                wear = ramp(nt, c.noise(12, 2, .58, w=4.2), .42, .70)
+                grime = math_(nt, 'MULTIPLY', contact, wear)
+                scratch = ramp(nt, c.noise(155, 2, .52, stretch=(.14, 1.1, 1.3)), .64, .78)
+                scratch = math_(nt, 'MULTIPLY', scratch, wear)
+                col = mixc(nt, col, (.30, .23, .20), math_(nt, 'MULTIPLY', grime, .28))
+                col = mixc(nt, col, L['base'], math_(nt, 'MULTIPLY', scratch, .25))
+                h = math_(nt, 'SUBTRACT', h, math_(nt, 'MULTIPLY', scratch, .12))
+                rough = math_(nt, 'ADD', rough, math_(nt, 'ADD', math_(nt, 'MULTIPLY', grime, .13),
+                                                      math_(nt, 'MULTIPLY', scratch, .10)))
         rough = math_(nt, 'MAXIMUM', math_(nt, 'MINIMUM', rough, 0.95), 0.06)
         return col, h, rough, metal
     if zone in ('gw_silver', 'cd5_silver'):
@@ -590,9 +674,11 @@ def surface_layers(c, zone, tiles):
         edges = node(nt, 'ShaderNodeTexVoronoi', voronoi_dimensions='3D', feature='DISTANCE_TO_EDGE')
         edges.inputs['Scale'].default_value = cells_per_length()
         nt.links.new(c.pos, cells.inputs['Vector']); nt.links.new(c.pos, edges.inputs['Vector'])
-        if not contrast:
+        if variant:
+            tint = _panel_variant(c, variant, tint, glow)
+        elif not contrast:
             tint = tile_swap(nt, tint, cells.outputs['Color'], glow)
-        if SATURATION != 1.0:
+        if not variant and SATURATION != 1.0:
             hs = node(nt, 'ShaderNodeHueSaturation'); hs.inputs['Saturation'].default_value = SATURATION
             nt.links.new(tint, hs.inputs['Color']); tint = hs.outputs['Color']
         sep = node(nt, 'ShaderNodeSeparateColor'); nt.links.new(cells.outputs['Color'], sep.inputs[0])
@@ -602,14 +688,24 @@ def surface_layers(c, zone, tiles):
         lead_w = L['lead'] * (1.15 if contrast else 1.0)
         lead.inputs[1].default_value = lead_w * 0.5; lead.inputs[2].default_value = lead_w
         inner = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', bright.outputs[0], lead.outputs[0]), glow)
-        sp = node(nt, 'ShaderNodeTexVoronoi', voronoi_dimensions='3D'); sp.inputs['Scale'].default_value = cells_per_length() * 3.1
-        nt.links.new(c.pos, sp.inputs['Vector'])
-        sps = node(nt, 'ShaderNodeSeparateColor'); nt.links.new(sp.outputs['Color'], sps.inputs[0])
-        spark = node(nt, 'ShaderNodeMapRange', clamp=True); nt.links.new(sps.outputs[1], spark.inputs[0])
-        spark.inputs[1].default_value = 1 - L['sparkle']; spark.inputs[4].default_value = .45 if contrast else 2.5
-        energy = math_(nt, 'MULTIPLY', math_(nt, 'ADD', inner, spark.outputs[0]), L['emission'] / EMISSIVE_STRENGTH)
+        if variant:
+            # No per-cell emission noise or sparkle. Bounded smooth light through the leaf.
+            transmit = {'G1': .85, 'G2': .31, 'G3': .90, 'G4': .045, 'G5': .43}[variant]
+            energy = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', glow, lead.outputs[0]), transmit / EMISSIVE_STRENGTH)
+        else:
+            sp = node(nt, 'ShaderNodeTexVoronoi', voronoi_dimensions='3D'); sp.inputs['Scale'].default_value = cells_per_length() * 3.1
+            nt.links.new(c.pos, sp.inputs['Vector'])
+            sps = node(nt, 'ShaderNodeSeparateColor'); nt.links.new(sp.outputs['Color'], sps.inputs[0])
+            spark = node(nt, 'ShaderNodeMapRange', clamp=True); nt.links.new(sps.outputs[1], spark.inputs[0])
+            spark.inputs[1].default_value = 1 - L['sparkle']; spark.inputs[4].default_value = .45 if contrast else 2.5
+            energy = math_(nt, 'MULTIPLY', math_(nt, 'ADD', inner, spark.outputs[0]), L['emission'] / EMISSIVE_STRENGTH)
         emission = mulc(nt, tint, energy)
-        body = mulc(nt, tint, L['body'])
+        body_gain = {'G1': .14, 'G2': .20, 'G3': .12, 'G4': .095, 'G5': .26}.get(variant, L['body'])
+        body = mulc(nt, tint, body_gain)
+        if variant == 'G4':
+            # Dark reflective glass, with most colour in the reflected rim, not its emission.
+            # A view-vector mask would bake the UV camera into the texture.
+            body = mixc(nt, (.012, .013, .016), body, .68)
         col = mixc(nt, L['lead_rgb'], body, lead.outputs[0])      # dark leading between the cells
         metal = math_(nt, 'SUBTRACT', 1.0, lead.outputs[0])
         # Surface relief (issue 1517 floors, Nov 21): raised leading between the stones, each stone tilted its own way, and
@@ -619,25 +715,32 @@ def surface_layers(c, zone, tiles):
         nt.links.new(c.pos, ham.inputs['Vector'])
         came = math_(nt, 'SUBTRACT', 1.0, lead.outputs[0])
         relief_k = 1.28 if contrast else 1.0
-        h = math_(nt, 'ADD', math_(nt, 'MULTIPLY', sep.outputs[1], RELIEF['tilt'] * relief_k),
+        tilt = RELIEF['tilt'] * (.50 if variant in ('G1', 'G2', 'G4') else 1.0)
+        h = math_(nt, 'ADD', math_(nt, 'MULTIPLY', sep.outputs[1], tilt * relief_k),
                   math_(nt, 'MULTIPLY', came, RELIEF['came'] * (1.35 if contrast else 1.0)))
-        h = math_(nt, 'ADD', h, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', ham.outputs['Fac'], lead.outputs[0]), RELIEF['hammer'] * relief_k))
+        hammer = RELIEF['hammer'] * (.48 if variant in ('G1', 'G2', 'G4') else 1.0)
+        h = math_(nt, 'ADD', h, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', ham.outputs['Fac'], lead.outputs[0]), hammer * relief_k))
         # the leading is matte; each stone keeps its own sheen, some glossier, some frosted (roughness spread, issue 1517)
         glass_base = 0.075 if contrast else L['roughness']
+        if variant:
+            glass_base = {'G1': .19, 'G2': .14, 'G3': .16, 'G4': .18, 'G5': .24}[variant]
         lead_r = RELIEF['lead_rough'] + (0.12 if contrast else 0.0)
+        glass_spread = RELIEF['glass_rough'] if not variant else .12
         rough = math_(nt, 'ADD', glass_base, math_(nt, 'ADD', math_(nt, 'MULTIPLY', came, lead_r),
-                                                   math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', sep.outputs[2], 0.5), RELIEF['glass_rough'])))
+                                                   math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', sep.outputs[2], 0.5), glass_spread)))
+        if variant == 'G4':
+            metal = math_(nt, 'ADD', metal, math_(nt, 'MULTIPLY', lead.outputs[0], .52))
         return col, h, rough, metal, emission
     # inside zones (break-up only) and anything unlisted: a dim pearl-grey glass (issue 2409: glass is not metal, was 0.2)
     return mixc(nt, (0.35, 0.36, 0.40), (0.35, 0.36, 0.40), 0.0), zero, math_(nt, 'ADD', 0.3, 0.0), 0.0
 
 
-def etching(nt, x, across):
+def etching(nt, x, across, etched=False):
     """the prism etching (issue 2409): (height, facet mask 0..1). x is the ship station (length one), across the ribbon's own
     across coordinate (-1..1), so every band runs round the ribbon it is cut in and its facets follow that ribbon's width.
     Each band is ETCH['rows'] rows of small triangular prisms, alternate rows staggered by half a facet; a bevelled groove (the
     band's frame) runs along both edges of the band."""
-    E = ETCH
+    E = dict(ETCH, depth=.15, groove=.06) if etched else ETCH
     ph = _m(nt, 'FRACT', _m(nt, 'DIVIDE', x, E['pitch']))                  # 0..1 through one pitch
     inb = _m(nt, 'LESS_THAN', ph, E['band'])                               # inside the etched band
     bt = _m(nt, 'DIVIDE', ph, E['band'])                                   # 0..1 across the band (inside it)
@@ -677,6 +780,8 @@ def write_textures(folder, rows, decals):
 def glow_material(zone, hull=False):
     import bpy
     rgb, power = GLOW[zone]
+    if _look_variant() and zone == 'gw_light':
+        rgb, power = (.40, .23, .54), .45  # dim amethyst under the bridge, no seafoam
     m = bpy.data.materials.new(f'ithar_glow_{zone}'); m.use_nodes = True
     b = m.node_tree.nodes.get('Principled BSDF')
     b.inputs['Base Color'].default_value = (*(v * 0.3 for v in rgb), 1)

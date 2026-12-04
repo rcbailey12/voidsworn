@@ -14,7 +14,7 @@
 # attempt-relative paths in relay_manifest/skipped_cache_folders.txt. dry lists what would go and changes nothing. It deletes nothing,
 # on the PC or on GitHub. Prints the branch link and the picture and video links for the PR comment.
 param([Parameter(Mandatory)][string]$Job, [Parameter(Mandatory)][string]$Attempt, [string]$Mode = '',
-      [string]$TreePath = '', [string]$ProvenTip = '')
+      [string]$TreePath = '', [string]$ProvenTip = '', [switch]$RequireAllFiles)
 $ErrorActionPreference = 'Stop'
 $test = [bool]$env:PC_TEST_HELPER
 $unix = $PSVersionTable.Platform -eq 'Unix'
@@ -186,7 +186,10 @@ foreach ($d in $roots) {
   } else { $pending.Push($d) }
   while ($pending.Count) {
     $dir = $pending.Pop()
-    if (-not $leftovers -and ((-not $allResults -and $dir.Name -in $leftoverNames) -or (Test-CheckoutRoot $dir))) { continue }
+    if (-not $leftovers -and ((-not $allResults -and $dir.Name -in $leftoverNames) -or (Test-CheckoutRoot $dir))) {
+      if ($RequireAllFiles) { throw "cannot prove a complete relay with a checkout in results: $dir" }
+      continue
+    }
     $relDir = $dir.FullName.Substring($full.Length + 1).Replace('\', '/')
     $savedFiles = $relDir -match '\Aout_[^/]+/checkout_leftovers(?:/|\z)'
     if ($leftovers -and -not $savedFiles -and (Test-Path -LiteralPath (Join-Path $dir.FullName '.git') -PathType Container)) { continue }
@@ -212,6 +215,9 @@ foreach ($f in $files) {
   $send += @{ Path = $f.FullName; Key = "$leaf/" + $rel.Replace('\', '/') }
 }
 # batches go in path order, so a relay that stops partway always stops at the same file
+if ($RequireAllFiles -and (-not $allResults -or -not $send.Count -or $skipped.Count -or $skippedCaches.Count)) {
+  throw 'complete relay proof required, but files or cache folders would be skipped'
+}
 $send = @($send | Sort-Object -CaseSensitive { $_.Key })
 $mb = (($files | Measure-Object -Property Length -Sum).Sum / 1MB)
 Write-Output ("relay: {0} file(s) to {1} branch {2} under {3}/ ({4:N1} MB in all), {5} over 10 MB kept on the PC" -f $send.Count, $web, $branch, $leaf, $mb, $skipped.Count)

@@ -54,7 +54,6 @@ func _beat_streaks() -> void:
 	var sun = _ship(world, fx, "drum", "voidsworn", "Cruiser", 23.0)
 	var ash = _ship(world, fx, "patch", "corsair", "Cruiser", 23.0)
 	var eclipse = _ship(world, fx, "peel", "deathless", "Cruiser", 23.0)
-	var glass = _ship(world, fx, "dust", "ithar", "Cruiser", 23.0)
 	var hull_top: Vector3 = sun.hull.c + Vector3.UP * float(sun.hull.H) * 0.5
 	sun.set_meta("death_strain", {"lines": [[sun.hull.c, Vector3.RIGHT]]})
 	var pool = fx.pools["stk"]
@@ -64,7 +63,6 @@ func _beat_streaks() -> void:
 		"Sunward magazine pop": DEATH._drum_pop.bind(fx, sun, 0, 5, 1.0),
 		"Hullbreaker patch plate": DEATH._patch_plate.bind(fx, ash),
 		"Eclipse peel band": DEATH._peel_band.bind(fx, eclipse, 0, 4),
-		"Glasswright shatter dust": DEATH._glitter.bind(fx, glass, glass.to_world(hull_top), 23.0),
 	}
 	for name: String in beats:
 		var before: int = pool.emitted
@@ -309,7 +307,8 @@ func _run() -> void:
 				if child is MeshInstance3D and str(child.get_meta("fx_picture_kind", "")) == "vent":
 					baked_vents += 1
 			_check(baked_vents == 0, "%s (calm=%s): no legacy round white fx_baked_vent spawned" % [fac, str(calm)])
-			_check(str(s.get_meta("death_vent_style", "")) == "directional_jet", "%s (calm=%s): directional_jet vent played" % [fac, str(calm)])
+			var vent_style := "glass_edge_light" if fac == "ithar" else "directional_jet"
+			_check(str(s.get_meta("death_vent_style", "")) == vent_style, "%s (calm=%s): %s played" % [fac, str(calm), vent_style])
 			_check(fx.stray_spawns().is_empty(), "%s (calm=%s): vent rooted on plating with zero stray spawns" % [fac, str(calm)])
 			if calm:
 				_check(fx.flash_log.size() == flashes_before, "%s (calm): zero counted flashes on vent" % fac)

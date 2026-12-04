@@ -14,11 +14,13 @@ rem                the hull table functions it calls. Completed runs can still b
 rem   LB_ARGS      extra bench words, e.g. --part moments --moments res://bench/look_moments_acid_thorn.json (issue 1877)
 rem   LB_MOMENTS   full path to a rows file, runs only those moments on both revisions (overrides LB_ARGS)
 rem   LB_VIDEO     1: require ffmpeg before the bench starts for a job that will turn frames into video
-rem   LB_SHIPS     a godot folder that has the PC-built hulls (gen, assets\ships, .godot) to copy from (copy only)
+rem   LB_SHIPS     a built Godot folder for LB_FRESH only. Slots always start with build\godot.
 rem   LB_PRE_RUN   a .bat called with the game checkout's folder after checkout (bench proofs: change one number)
 rem   LB_RUN_NAME  the run folder name for AFTER (use with LB_PRE_RUN). A different cached pin adds a revision suffix.
 rem   LB_QUIET     1: do not open the sheets folder at the end
 rem   LB_SHEETS    optional parent folder for the revision-labelled sheets
+rem   LB_FRESH     1: use a private off-slot copy. Relay must verify before that copy is removed.
+rem   LB_RESULT_ID optional caller token written to status.txt only when this invocation passes
 rem Issue 1194: every step runs through job_wrap.bat (the installed main watchdog in tools_live, a GPU label on each claim,
 rem PC_GPU_ISSUE, default look_bench). Godot and a Python with Pillow are checked before any clone; a failed step stops it.
 rem LB_HOME\done.txt says PASS or FAILED: <steps> and the exit code is 0 only on PASS.
@@ -35,6 +37,7 @@ if not exist "%LB_MOMENTS%" (
 set LB_ARGS=--part moments --moments "%LB_MOMENTS%"
 :rows_ok
 rem Built ships: the shared PC build (build\godot), else the old audit2 checkout. LB_SHIPS overrides both (issue 1223).
+if not "%LB_FRESH%"=="1" set "LB_SHIPS=%VT%\build\godot"
 if "%LB_SHIPS%"=="" if exist "%VT%\build\godot\gen" set "LB_SHIPS=%VT%\build\godot"
 if "%LB_SHIPS%"=="" set "LB_SHIPS=%VT%\audit2\repo\godot"
 set "AFTER=%~1"
@@ -42,8 +45,26 @@ set "BEFORE=%~2"
 set "GOWAIT=%~3"
 if "%AFTER%"=="" set "AFTER=origin/main"
 if not exist "%LB_HOME%" mkdir "%LB_HOME%"
+rem Take the home lock before touching status, tools.cmd or scratch_path.txt.
+set "LB_ENTERED="
+call :home_locked 8>"%LB_HOME%\.voidsworn-run-active"
+set "LB_EXIT=%ERRORLEVEL%"
+if not defined LB_ENTERED (
+  echo FAILED: could not lock LB_HOME "%LB_HOME%". Another capture may be using it.
+  exit /b 2
+)
+exit /b %LB_EXIT%
+
+:home_locked
+set "LB_ENTERED=1"
 set "ST=%LB_HOME%\status.txt"
 echo look bench start %date% %time% after=%AFTER% before=%BEFORE% > "%ST%"
+if defined PC_GPU_QUEUE_TOKEN (
+  echo FAILED: queue this capture with rem PC_GPU_QUEUE=staged, not a whole-job GPU booking. >> "%ST%"
+  exit /b 2
+)
+set "PC_GPU_MODE=none"
+set "TMO_OWN_COPY=1"
 if not defined PC_GPU_ISSUE set "PC_GPU_ISSUE=look_bench"
 set "JW=%~dp0..\job_wrap.bat"
 set "JW_CAPTURE_FIRST=1"
@@ -79,15 +100,18 @@ set "TEMP=%BASE_TEMP%"
 set "TMP=%BASE_TEMP%"
 set "TMPDIR=%BASE_TEMP%"
 set "PYTHONPATH=%BASE_PYTHONPATH%"
+if defined LB_KEEP_SCRATCH (
+  echo bench tool backup kept at "%RUN_SCRATCH%" >> "%ST%"
+  exit /b %RUN_EL%
+)
+if "%LB_FRESH%"=="1" if not defined LB_RELAY_PROVEN (
+  echo off-slot checkout kept pending verified relay: "%RUN_SCRATCH%" >> "%ST%"
+  exit /b %RUN_EL%
+)
 if exist "%~dp0..\scratch_done.ps1" powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\scratch_done.ps1" -Scratch "%RUN_SCRATCH%" -Code %RUN_EL% -BaseTemp "%BASE_TEMP%" -JobKey "look_bench %LB_HOME%" >> "%ST%" 2>&1
 exit /b %RUN_EL%
 
 :run_tools
-rem Keep the result folders out of the janitor while the bench is using or relaying them.
-call :run_locked 8>"%LB_HOME%\.voidsworn-run-active"
-exit /b %ERRORLEVEL%
-
-:run_locked
 if /i not "%GOWAIT%"=="go" goto gook
 echo waiting for %VT%\look_bench\go.txt >> "%ST%"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\runner_common.ps1" wait-file "%VT%\look_bench\go.txt" 28800 >> "%ST%" 2>&1
@@ -96,29 +120,81 @@ call "%JW%" fail "bench go approval not received within 8 hours"
 goto finish
 :gook
 
-rem ---- seed local checkouts once under the mirror lock, then fetch just the requested pins without it
-set "TOOL=%LB_HOME%\tool"
-set "R=%LB_HOME%\repo"
+set "HEAD=%~dp0opus_job_head.ps1"
+set "LB_TOOLS=%~dp0..\look_bench_overlay.ps1"
+set "TOOL=%TEMP%\tool"
+set "R="
+set "LB_BORROW="
+set "LB_EXACT_AFTER="
+set "LB_LEASE="
+set "LB_OWN_SLOT="
+set "LB_RELAY_PROVEN="
+set "LB_KEEP_SCRATCH="
+set "LB_ACTIVE_PIN="
+echo [%date% %time%] checkout start gpu=none >> "%ST%"
+call :setup_checkout > "%LB_HOME%\git_repo.txt" 2>&1
+set "LB_RC=%ERRORLEVEL%"
+type "%LB_HOME%\git_repo.txt" >> "%ST%"
+echo [%date% %time%] checkout end gpu=none exit=%LB_RC% >> "%ST%"
+if "%LB_RC%"=="128" set "JW_FAILURE_EXIT=128"
+if not "%LB_RC%"=="0" (
+  call "%JW%" fail "bench checkout and pins"
+  goto finish
+)
+goto pins_ready
+
+:setup_checkout
+if "%LB_FRESH%"=="1" goto setup_fresh
+if defined OJ_OUT if "%OJ_SLOTS%"=="1" set "LB_LEASE=%OJ_OUT%"
+if not defined LB_LEASE if defined CODEX_SLOT_ATTEMPT set "LB_LEASE=%CODEX_SLOT_ATTEMPT%"
+if not defined LB_LEASE goto setup_own
+set "LB_BORROW=1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%HEAD%" slotcheck "%LB_LEASE%" || exit /b 1
+set /p R=<"%LB_LEASE%\slot_repo.txt"
+if not defined R exit /b 1
+if /i not "%R%"=="%OJ_REPO%" if defined OJ_REPO exit /b 1
+echo slot repo reused from the active job: "%R%"
+goto setup_pin
+:setup_fresh
+set "R=%TEMP%\repo"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\runner_common.ps1" look-bench-fresh "%TEMP%\look_bench_after.txt"
+if errorlevel 1 exit /b %ERRORLEVEL%
+set /p LB_EXACT_AFTER=<"%TEMP%\look_bench_after.txt"
+if not defined LB_EXACT_AFTER exit /b 1
+goto setup_active
+:setup_own
+rem A unique attempt keeps the lease receipt out of persistent results and rival look bench homes.
+set "LB_LEASE=%VT%\look_bench_slots\out_%TEMP:~-32%"
+mkdir "%LB_LEASE%" || exit /b 1
+set "LB_OWN_SLOT=1"
+set "OJ_SLOT_KIND=gpu"
+:setup_pin
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\runner_common.ps1" look-bench-pin "%TEMP%\look_bench_after.txt" || exit /b 1
+set /p LB_EXACT_AFTER=<"%TEMP%\look_bench_after.txt"
+if not defined LB_EXACT_AFTER exit /b 1
+if not defined LB_OWN_SLOT goto setup_active
+powershell -NoProfile -ExecutionPolicy Bypass -File "%HEAD%" slot "%LB_LEASE%" bench "%LB_EXACT_AFTER%" || exit /b 1
+set /p R=<"%LB_LEASE%\slot_repo.txt"
+if not defined R exit /b 1
+:setup_active
+set "LB_ACTIVE_PIN=%LB_EXACT_AFTER%"
+if exist "%R%\godot\.godot" echo import cache present: "%R%\godot\.godot"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\runner_common.ps1" look-bench-checkout "%TEMP%\look_bench_pins.txt" > "%LB_HOME%\git_tool.txt" 2>&1
-if "%ERRORLEVEL%"=="128" (
-  call "%JW%" fail "shared repo copy lock timed out"
-  set "JW_FAILURE_EXIT=128"
-  goto finish
-)
-if errorlevel 1 (
-  echo FAILED: bench pin setup, see git_tool.txt >> "%ST%"
-  call "%JW%" fail "bench pin setup"
-  goto finish
-)
+set "LB_PIN_RC=%ERRORLEVEL%"
+type "%LB_HOME%\git_tool.txt"
+exit /b %LB_PIN_RC%
+
+:pins_ready
 if not exist "%TOOL%\godot\bench\look_bench.gd" (
   echo FAILED: no bench script at %LB_TOOL_REF% >> "%ST%"
   echo FAILED: no bench script at %LB_TOOL_REF%
   call "%JW%" fail "no bench script"
   goto finish
 )
-for /f "usebackq tokens=1,2" %%A in ("%TEMP%\look_bench_pins.txt") do (
+for /f "usebackq tokens=1-3" %%A in ("%TEMP%\look_bench_pins.txt") do (
   set "AFTER_PIN=%%A"
   set "BEFORE_PIN=%%B"
+  set "LB_TOOL_PIN=%%C"
 )
 rem Check all uncached pins before either one can start the Godot hull probe, import or capture.
 call :uncached_pin "%AFTER_PIN%" "%LB_RUN_NAME%" COMPAT_AFTER
@@ -157,6 +233,8 @@ set "NAME_B=%RUNNAME%"
 set "LABEL_B=%SHA%"
 
 :sheets
+call :release_checkout
+if errorlevel 1 goto finish
 rem ---- the sheet maker needs Python with Pillow: the preflight found one (JW_PIL) before anything ran
 set "PY=%JW_PIL%"
 if "%RUN_B%"=="" (
@@ -167,27 +245,56 @@ if "%RUN_B%"=="" (
   set "SARGS=--after "%RUN_A%" --before "%RUN_B%" --out "!S!" --label-after %LABEL_A% --label-before %LABEL_B%"
 )
 if not exist "%S%" mkdir "%S%"
+set "PC_GPU_MODE=none"
+echo [%date% %time%] sheets start gpu=none >> "%ST%"
 set "JW_STEP=sheets" & call "%JW%" run 1800 "%PY%" "%TOOL%\tools\pc\jobs\look_bench_sheets.py" %SARGS% > "%S%\sheets_log.txt" 2>&1
-if errorlevel 1 goto finish
-echo sheets exit %ERRORLEVEL% %date% %time% %S% >> "%ST%"
+set "LB_RC=%ERRORLEVEL%"
+echo [%date% %time%] sheets end gpu=none exit=%LB_RC% >> "%ST%"
+if not "%LB_RC%"=="0" goto finish
 > "%S%\DONE.txt" echo PASS
-if /i "%LB_HOME%"=="%VT%\look_bench" (
-  call :relay look-bench-runs "%RUN_A%"
-  if defined RUN_B if /i not "%RUN_B%"=="%RUN_A%" call :relay look-bench-runs "%RUN_B%"
-  call :relay look-bench-sheets "%S%"
-)
+if /i "%LB_HOME%"=="%VT%\look_bench" call :relay_all
+if /i not "%LB_HOME%"=="%VT%\look_bench" if "%LB_FRESH%"=="1" call :relay_all
+if "%LB_FRESH%"=="1" if not defined LB_RELAY_PROVEN call "%JW%" fail "off-slot relay not verified"
 if exist "%S%\summary.txt" type "%S%\summary.txt"
 if not "%LB_QUIET%"=="1" start "" explorer "%S%"
 
 :finish
+call :release_checkout
 echo look bench done %date% %time% >> "%ST%"
 rem done PASS or done FAILED: <steps>, then all done, in status.txt and done.txt; the exit code follows.
 call "%JW%" end
-exit /b %ERRORLEVEL%
+set "LB_FINISH_RC=%ERRORLEVEL%"
+if "%LB_FINISH_RC%"=="0" if defined LB_RESULT_ID >> "%ST%" echo look bench PASS %LB_RESULT_ID%
+exit /b %LB_FINISH_RC%
+
+:release_checkout
+if not defined LB_OWN_SLOT exit /b 0
+set "LB_OWN_SLOT="
+if not exist "%LB_LEASE%\slot.txt" exit /b 0
+powershell -NoProfile -ExecutionPolicy Bypass -File "%HEAD%" slotrelease "%LB_LEASE%" >> "%ST%" 2>&1
+if errorlevel 1 (call "%JW%" fail "release bench checkout" & exit /b 1)
+exit /b 0
+
+:relay_all
+set "LB_RELAY_MISSING="
+call :relay look-bench-runs "%RUN_A%"
+if defined RUN_B if /i not "%RUN_B%"=="%RUN_A%" call :relay look-bench-runs "%RUN_B%"
+call :relay look-bench-sheets "%S%"
+if not defined LB_RELAY_MISSING set "LB_RELAY_PROVEN=1"
+exit /b 0
 
 :relay
-powershell -NoProfile -ExecutionPolicy Bypass -File "%JW_TOOLS%\relay_push.ps1" "%~1" "%~2" results >> "%ST%" 2>&1
-if errorlevel 1 echo relay failed, kept locally: %~2 >> "%ST%"
+echo [%date% %time%] relay start gpu=none "%~2" >> "%ST%"
+set "LB_STRICT_RELAY="
+if "%LB_FRESH%"=="1" set "LB_STRICT_RELAY=-RequireAllFiles"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%JW_TOOLS%\relay_push.ps1" "%~1" "%~2" results %LB_STRICT_RELAY% > "%TEMP%\look_bench_relay.txt" 2>&1
+set "LB_RC=%ERRORLEVEL%"
+type "%TEMP%\look_bench_relay.txt" >> "%ST%"
+if not "%LB_RC%"=="0" set "LB_RELAY_MISSING=1"
+rem The relay helper confirms the origin tip after sending. A skip is not a copy.
+findstr /b /r /c:"relayed: [0-9][0-9]* file(s).*; 0 over 10 MB listed as skipped" "%TEMP%\look_bench_relay.txt" > nul
+if errorlevel 1 set "LB_RELAY_MISSING=1"
+echo [%date% %time%] relay end gpu=none exit=%LB_RC% "%~2" >> "%ST%"
 exit /b 0
 
 rem Use the same run name and completion marker for compatibility checks and captures.
@@ -212,7 +319,7 @@ if defined LB_MOMENTS (
   set "LB_ROWS_KEY="
   for /f %%H in ('git hash-object "%LB_MOMENTS%"') do set "LB_ROWS_KEY=%%H"
   set "LB_TOOL_SHA="
-  for /f %%H in ('git -C "%TOOL%" rev-parse --short^=8 HEAD') do set "LB_TOOL_SHA=%%H"
+  if defined LB_TOOL_PIN set "LB_TOOL_SHA=!LB_TOOL_PIN:~0,8!"
   if not defined LB_ROWS_KEY (
     call "%JW%" fail "cannot hash custom rows"
     exit /b 1
@@ -256,7 +363,7 @@ if defined RUN_CACHED (
   echo reuse %RUNDIR% >> "%ST%"
   exit /b 0
 )
-call :checkout "%R%" "%REF%" >> "%LB_HOME%\git_repo.txt" 2>&1
+call :checkout_pin "%REF%"
 if errorlevel 1 (
   echo FAILED: cannot check out %REF% >> "%ST%"
   echo FAILED: cannot check out %REF%
@@ -264,14 +371,41 @@ if errorlevel 1 (
   exit /b 1
 )
 if not exist "%RUNDIR%" mkdir "%RUNDIR%"
-if /i "%~4"=="check" (
+rem Use the same tool overlay for the hull check and the real run. Always restore a borrowed worktree.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%LB_TOOLS%" stage "%TOOL%" "%R%" "%TEMP%\tool_restore" >> "%ST%" 2>&1
+if errorlevel 1 (
+  call :restore_tool
+  call "%JW%" fail "stage bench tool %SHA%"
+  exit /b 1
+)
+call :bench_ready "%~4"
+set "LB_BENCH_RC=%ERRORLEVEL%"
+call :restore_tool
+if errorlevel 1 exit /b 1
+if defined PRE if /i not "%~4"=="check" (
+  git -C "%R%" checkout -f --detach "%REF%" >> "%ST%" 2>&1
+  if errorlevel 1 (call "%JW%" fail "restore pinned worktree after bench hook" & exit /b 1)
+)
+exit /b %LB_BENCH_RC%
+
+:restore_tool
+powershell -NoProfile -ExecutionPolicy Bypass -File "%LB_TOOLS%" restore "%TOOL%" "%R%" "%TEMP%\tool_restore" >> "%ST%" 2>&1
+if errorlevel 1 (
+  set "LB_KEEP_SCRATCH=1"
+  call "%JW%" fail "restore bench tool %SHA%"
+  exit /b 1
+)
+exit /b 0
+
+:bench_ready
+if /i "%~1"=="check" (
   set "LB_PROBE=%TOOL%\godot\bench\capture_hulls.gd"
   if not exist "!LB_PROBE!" set "LB_PROBE=%~dp0..\..\..\godot\bench\capture_hulls.gd"
   if not exist "!LB_PROBE!" set "LB_PROBE=%VT%\build\godot\bench\capture_hulls.gd"
-  rem Use the same moments files the real run will copy over from the tool pin.
-  if not exist "%R%\godot\bench" mkdir "%R%\godot\bench"
-  copy /y "%TOOL%\godot\bench\look_moments*.json" "%R%\godot\bench\" > nul
-  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\capture_preflight.ps1" -Gpu -Godot "%G%" -Project "%R%\godot" -Shared "%LB_SHIPS%" -Probe "!LB_PROBE!"
+  rem A slot has already synced its fleet. The probe checks it without patching from a later publish.
+  set "LB_PROBE_SOURCE=%LB_SHIPS%"
+  if not "%LB_FRESH%"=="1" set "LB_PROBE_SOURCE=%R%\godot"
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\capture_preflight.ps1" -Gpu -Godot "%G%" -Project "%R%\godot" -Shared "!LB_PROBE_SOURCE!" -Probe "!LB_PROBE!"
   if errorlevel 1 (
     call "%JW%" fail "hull preflight %SHA%"
     exit /b 2
@@ -279,33 +413,29 @@ if /i "%~4"=="check" (
   exit /b 0
 )
 git -C "%R%" log -1 --format=%%H > "%RUNDIR%\commit.txt"
-rem the PC-built hulls and the import cache a fresh clone lacks (copy only, never over newer files)
+rem The slot already has the shared fleet. Only a private copy needs its own hull copy.
+if not "%LB_FRESH%"=="1" goto hulls_ready
 if exist "%LB_SHIPS%\gen" robocopy "%LB_SHIPS%\gen" "%R%\godot\gen" /E /XC /XN /XO /NFL /NDL /NJH /NJS /R:1 /W:1 > "%RUNDIR%\copy_gen.txt" 2>&1
 if exist "%LB_SHIPS%\assets\ships" robocopy "%LB_SHIPS%\assets\ships" "%R%\godot\assets\ships" /E /XC /XN /XO /NFL /NDL /NJH /NJS /R:1 /W:1 > "%RUNDIR%\copy_ships.txt" 2>&1
-if not exist "%R%\godot\.godot" if exist "%LB_SHIPS%\.godot" robocopy "%LB_SHIPS%\.godot" "%R%\godot\.godot" /E /NFL /NDL /NJH /NJS /R:1 /W:1 > "%RUNDIR%\copy_cache.txt" 2>&1
-rem the bench itself comes from the tool checkout, so compatible game commits use the same tool
-if not exist "%R%\godot\bench" mkdir "%R%\godot\bench"
-copy /y "%TOOL%\godot\bench\look_bench.gd" "%R%\godot\bench\look_bench.gd" > nul
-copy /y "%TOOL%\godot\bench\look_bench.tscn" "%R%\godot\bench\look_bench.tscn" > nul
-if exist "%TOOL%\godot\bench\capture_hulls.gd" copy /y "%TOOL%\godot\bench\capture_hulls.gd" "%R%\godot\bench\capture_hulls.gd" > nul
-copy /y "%TOOL%\godot\bench\look_moments*.json" "%R%\godot\bench\" > nul
-rem The current capture tool stamps the game checkout's revision, including older baselines.
-if not exist "%R%\godot\tools" mkdir "%R%\godot\tools"
-copy /y "%TOOL%\godot\tools\picture_provenance.gd" "%R%\godot\tools\picture_provenance.gd" > nul
+:hulls_ready
 set "PICTURE_STAMP_TOOL=%TOOL%\tools\picture_provenance.py"
 set "PICTURE_SOURCE_REPO=%R%"
-if not "%PRE%"=="" call "%PRE%" "%R%" > "%RUNDIR%\pre_run.txt" 2>&1
+if not "%PRE%"=="" (
+  if defined LB_BORROW (call "%JW%" fail "pre-run hooks need a job-owned checkout" & exit /b 1)
+  if defined LB_LEASE if exist "%LB_LEASE%\look_bench_import.txt" del /q "%LB_LEASE%\look_bench_import.txt"
+  if exist "%TEMP%\look_bench_import.txt" del /q "%TEMP%\look_bench_import.txt"
+  call "%PRE%" "%R%" > "%RUNDIR%\pre_run.txt" 2>&1
+  if errorlevel 1 (call "%JW%" fail "bench pre-run %SHA%" & exit /b 1)
+)
 rem Godot can log a parse error and stay open. Let the installed watchdog stop the tree and keep the error in the log.
 set "LB_SAVED_FATAL_PATTERN=!TMO_FATAL_PATTERN!"
-set "TMO_FATAL_PATTERN=Parse Error|SCRIPT ERROR"
+set "TMO_FATAL_PATTERN=(?-i:^\s*(?:\x1b\[[0-9;]*m)*(?:SCRIPT ERROR|(?:ERROR:\s*)?Parse Error):)"
 if defined LB_SAVED_FATAL_PATTERN set "TMO_FATAL_PATTERN=!TMO_FATAL_PATTERN!|!LB_SAVED_FATAL_PATTERN!"
 call :run_bench_godot
 set "BX=%ERRORLEVEL%"
 set "TMO_FATAL_PATTERN=!LB_SAVED_FATAL_PATTERN!"
 if not "%BX%"=="0" exit /b 1
 echo bench exit %BX% %REF% %date% %time% >> "%ST%"
-rem put the checkout back as the commit has it (the bench files copied in are not part of it)
-git -C "%R%" checkout -f --detach %SHA% > nul 2>&1
 findstr /c:"LOOK_BENCH placeholder hull" "%RUNDIR%\bench_log.txt" > nul
 if not errorlevel 1 (
   echo placeholder hull: STOPPED, %REF% draws a block instead of a ship. Copy the built hulls in, see %RUNDIR%\PLACEHOLDER.txt >> "%ST%"
@@ -332,13 +462,34 @@ echo %SHA% > "%RUNDIR%\DONE.txt"
 exit /b 0
 
 :run_bench_godot
-set "JW_STEP=import %SHA%" & call "%JW%" run 1800 "%G%" --headless --path "%R%\godot" --import > "%RUNDIR%\import.txt" 2>&1
+set "LB_IMPORT_STATE=%TEMP%\look_bench_import.txt"
+if defined LB_LEASE set "LB_IMPORT_STATE=%LB_LEASE%\look_bench_import.txt"
+if defined PRE set "LB_IMPORT_STATE="
+set "LB_IMPORT_KEY=%REF% %LB_TOOL_PIN%"
+if /i "%REF%"=="%LB_TOOL_PIN%" set "LB_IMPORT_KEY=%REF%"
+call "%~dp0look_bench_import.bat" "%R%\godot" "%RUNDIR%\import.txt"
 if errorlevel 1 exit /b %ERRORLEVEL%
-echo imported %REF% %SHA% %date% %time% >> "%ST%"
 rem R276: tmo claims a shared slot for these stills; timing scripts claim solo automatically.
-set "JW_STEP=bench %SHA%" & set "JW_EXPECT=%RUNDIR%\bench.json" & call "%JW%" run 3600 "%G%" --path "%R%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 res://bench/look_bench.tscn -- --out "%RUNDIR%" --commit %SHA% %LB_ARGS% > "%RUNDIR%\bench_log.txt" 2>&1
-exit /b %ERRORLEVEL%
+set "PC_GPU_MODE="
+echo [%date% %time%] render %SHA% start gpu=watchdog >> "%ST%"
+set "JW_STEP=render %SHA%" & set "JW_EXPECT=%RUNDIR%\bench.json" & call "%JW%" run 3600 "%G%" --path "%R%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 res://bench/look_bench.tscn -- --out "%RUNDIR%" --commit %SHA% %LB_ARGS% > "%RUNDIR%\bench_log.txt" 2>&1
+set "LB_RC=%ERRORLEVEL%"
+findstr /b /c:"GPU: acquired " /c:"GPU: released " /c:"GPU: release failed" "%RUNDIR%\bench_log.txt" >> "%ST%"
+set "PC_GPU_MODE=none"
+echo [%date% %time%] render %SHA% end gpu=watchdog exit=%LB_RC% >> "%ST%"
+exit /b %LB_RC%
 
-:checkout
-git -C "%~1" checkout -f --detach "%~2"
-exit /b %ERRORLEVEL%
+:checkout_pin
+if /i "%LB_ACTIVE_PIN%"=="%~1" exit /b 0
+if defined LB_BORROW exit /b 1
+echo [%date% %time%] checkout %~1 start gpu=none >> "%ST%"
+if defined LB_OWN_SLOT (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%HEAD%" slot "%LB_LEASE%" bench "%~1" >> "%ST%" 2>&1
+) else (
+  git -C "%R%" checkout -f --detach "%~1" >> "%ST%" 2>&1
+)
+set "LB_RC=%ERRORLEVEL%"
+echo [%date% %time%] checkout %~1 end gpu=none exit=%LB_RC% >> "%ST%"
+if "%LB_RC%"=="0" set "LB_ACTIVE_PIN=%~1"
+if "%LB_RC%"=="0" if defined LB_LEASE if exist "%LB_LEASE%\look_bench_import.txt" del /q "%LB_LEASE%\look_bench_import.txt"
+exit /b %LB_RC%

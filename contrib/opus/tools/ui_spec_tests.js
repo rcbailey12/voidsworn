@@ -98,13 +98,39 @@ check(/Kit\.button\(/.test(t) && /add_theme_stylebox_override\("focus", GS\.focu
 
 // 4. TY6: no port text under the floor (a one-glyph ornament, like the side panel's gilt diamond, is not text)
 const gs = diff.godotSizes(files);
-const low = gs.filter(r => r.v < MIN_TEXT && !(r.text && /^"[^\w\s]"$/.test(r.text)));
+const roleSizes = diff.textRoleSizes();
+const low = gs.filter(r => r.v < MIN_TEXT && !(r.how !== 'orders kit role' && r.text && /^"[^\w\s]"$/.test(r.text)));
 for (const r of low) check(false, `text size ${r.v} under the ${MIN_TEXT} floor at ${r.at} (ui_spec.md 4.3)`);
 // #282 (N1): a real assertion that the scan read rows, so a regex that stops matching fails instead of passing silently
-// (issue 652: the retired Lime builders left hud.gd, about 100 literals; the scan reads 284 now, so the guard is 250)
-check(gs.length >= 250, `text floor scan read ${gs.length} font size literals (expected at least 250; check godotSizes in ui_constants_diff.js)`);
+// (issue 652: the retired Lime builders left hud.gd; issue 2732 now counts each shared role call as well)
+check(gs.length >= 250, `text floor scan read ${gs.length} font size uses (expected at least 250; check godotSizes in ui_constants_diff.js)`);
+for (const [role, size] of roleSizes) check(size >= MIN_TEXT, `orders kit role "${role}" size ${size} is under the ${MIN_TEXT} floor`);
 check(gs.some(r => r.at.startsWith('godot/ui/')) && gs.some(r => r.at.startsWith('godot/main/')), 'text floor scan covers font sizes in both godot/ui and godot/main');
 check(gs.some(r => r.how === 'theme default'), 'text floor scan reads the theme default font size form (default_font_size = s(15), N1)');
+{
+  const source = [
+    'const UI = preload("res://ui/theme/orders_kit.gd")',
+    'func _plain(value, screen, role, col, face, style):',
+    '  return UI.role_label(value, screen, role, k, col, face, style)',
+    'func draw():',
+    '  _plain(str(value.get("n", "None")), "Help", "title")',
+    '  _plain("Other", "Help", "title")',
+    '  UI.role_label("Styled", "Help", "title", k, color, null, "hint")',
+    '  UI.set_text_role(button, "Help", "disclosure", k)',
+    '  UI.role_preview("Preview", "Help", "hint", k)',
+    '  UI.append_text(box, "Full", "Help", "detail", k)',
+    '  UI.disclosure(box, "Details", "Help", k)',
+    '  UI.role_px("number", k)',
+    '  # UI.role_label("Not a use", "Help", "title", k)',
+    "  var copy = '_plain(\"Not a use\", \"Help\", \"title\")'",
+  ].join('\n');
+  const sizes = new Map(roleSizes).set('title', MIN_TEXT - 1);
+  const rows = diff.godotRoleSizes('godot/ui/campaign/campaign_ui.gd', source, sizes);
+  const expected = [MIN_TEXT - 1, MIN_TEXT - 1, sizes.get('hint'), sizes.get('body'),
+    sizes.get('body'), sizes.get('body'), sizes.get('action'), sizes.get('number')];
+  check(rows.length === expected.length && rows.every((r, i) => r.v === expected[i] && r.at.endsWith(':' + (i + 5))),
+    'role scan reports each real use at its own line, resolves styling and fallback, and catches a below-floor shared cap');
+}
 
 // 4b. issue 729: the Career screen's dim labels (BONE3) hold RULEBOOK 9.4's 4.5:1 on their card (IRON). The real labels
 // are measured by godot/ui/career/test/career_readability_test.gd; this is the standing source guard, with the same
@@ -180,10 +206,20 @@ check(lows.length >= 3 && lows.every(v => v === 0.35), `every hull-low line is 0
   }
   check(/sheet_body\(\)/.test(fn('_sheet_words')) && /maxf\(17, size\)/.test(fn('_sheet_words')) && /sheet_medium\(\)/.test(fn('_sheet_words')), 'sentences use Barlow at a minimum of 17 px');
   check(/sheet_name\(\)/.test(fn('_sheet_name')) && /fs > 28/.test(fn('_sheet_name')) && /to_upper/.test(fn('_sheet_name')) && !/OVERRUN_TRIM|clip_text/.test(fn('_sheet_name')), 'names use Big Shoulders in capitals, wrap without trimming, and stay at least 28 px');
-  check(/_sheet_name\(H\["region"\].*, 70/.test(orders) && /54 if on else 32/.test(orders) && /132 if on else 36/.test(orders), 'the region, selected route and other routes use the approved size hierarchy');
+  const mapFile = 'godot/ui/campaign/campaign_ui.gd';
+  const roleSize = (fnName, value) => diff.godotRoleSizes(mapFile, fn(fnName), roleSizes)
+    .find(row => row.sizeRole !== undefined && row.text && value.test(row.text))?.v;
+  const regionSize = roleSize('_briefing_column', /^H\["region"\]/);
+  const routeSize = roleSize('_route_row', /^r\["name"\]$/);
+  const jumpSize = roleSize('_jump_button', /^text$/);
+  // Plain A R2 keeps both route names at one size. The region leads, then the fixed jump action, then the rows.
+  check(regionSize > jumpSize && jumpSize > routeSize && /var title = _plain\(r\["name"\]/.test(fn('_route_row').split(/\n\tif on:/)[0]) &&
+    (fn('_route_row').match(/_plain\(r\["name"\]/g) || []).length === 1, 'the region, jump, selected route and other routes use the approved size hierarchy');
   check(/font_num, 19/.test(fn('_fleet_line')) && /_sheet_name\(s\["name"\], 28/.test(fn('_fleet_line')) && !/thin_bar|flagship.*tl\(/.test(fn('_fleet_line')), 'fleet names and hull figures have separate space, Azeret figures and a diamond flagship mark');
   check(/mini\(7, fleet.size\(\)\)/.test(orders) && /FleetScroll/.test(orders) && /OrdersScroll/.test(orders), 'large fleets and extreme route cases scroll without shrinking text');
-  check(/for r in _routes:/.test(fn('_briefing_column')) && /if on:/.test(fn('_route_row')) && /_jump_button\(\)/.test(fn('_route_row')) && !/\["then"\]/.test(fn('_route_row')), 'routes stay in number order, expand in place and keep the action directly below the selection');
+  check(/for r in _routes:\n\t\tupper\.add_child\(_route_row\(r\)\)[^\n]*\n\tv\.add_child\(gap\(8\)\); v\.add_child\(_jump_button\(\)\)/.test(fn('_briefing_column')) &&
+    /if on:[\s\S]*tbtn\("Route details", [^\n]*_open_overlay\.bind\("route"\)/.test(fn('_route_row')) &&
+    !/_jump_button|\["then"\]/.test(fn('_route_row')), 'routes stay in number order, the selected row opens Route details, and Jump stays below the list');
   check(/FleetManifest\.new/.test(cui) && /View\.faction_action\(C\)/.test(fleet) && /C\.act\("factionVerb"/.test(fleet) && !/_action_line|faction_action/.test(fn('_briefing_column')), 'the unchanged faction purchase action lives in FL5 Fleet and refits');
   check(/GS\.sheet_pips/.test(fn('_route_row')) && /GS\.sheet_pips/.test(fn('_nemesis_block')) && !/persona_d/.test(fn('_nemesis_block')), 'danger and hunt use square pips; the trait sentence stays in the Dossier');
   check(/View\.routes\(C\)/.test(sec) && /View\.nemesis\(C\)/.test(sec) && /View\.nem_dossier\(C\)/.test(sec) && /View\.sector_notes\(C\)/.test(sec) && /View\.fleet_rows\(C\)/.test(sec) && /View\.purse\(C\)/.test(sec), 'the map screen reads routes, the Nemesis, the sector, the fleet and the purse through the view');
@@ -201,7 +237,9 @@ check(lows.length >= 3 && lows.every(v => v === 0.35), `every hull-low line is 0
   check(/Battles take place among/.test(fn('_map_key')) && /C\.REGIONS\[region\]\["route"\]/.test(fn('_map_key')), 'the region battle-setting line comes from the live region routes');
   check(/Flown routes are hidden/.test(fn('_map_key')) && !/Flown routes are fainter/.test(fn('_map_key')), 'the Map key states that flown routes are hidden');
   check(/System\.fight_group\(/.test(m3) && /_map_ship_rim\(ship\)/.test(m3), 'fight models use the seeded group plan and every member gets a faint rim; live sizes and counts are checked by map_readonly and map_travel');
-  check(/minimum_lines = mini\(3/.test(orders) && /54 if _routes.size\(\) >= 4/.test(orders) && /gap\(8 if _routes.size\(\) >= 4/.test(orders), 'four-route forks tighten unchosen rows and reserve three fleet lines');
+  const routeHeights = /row_height\s*=\s*(\d+) if on else (\d+)/.exec(fn('_route_row'));
+  check(/minimum_lines = mini\(3/.test(orders) && /gap\(8 if _routes\.size\(\) >= 4 else 16\)/.test(orders) &&
+    routeHeights && +routeHeights[1] > +routeHeights[2], 'four-route forks tighten row gaps, keep unchosen rows compact, and reserve three fleet lines');
   check(!/_add_orbits|sys\.orbit\(|sys\.orbit_arc\(/.test(m3) && !/STAR_ARCS/.test(system + msh), 'R174: no orbit guides or background star arcs are built around the sun');
   check(/const STOP_ICON_PX := 24\.0/.test(gsh2) && /GS\.stop_icon\(/.test(m3) && /GS\.stop_key\(/.test(sec), 'R174: map and Map key share the 24 px icon and its scaled halo');
   check(/func _enemy_fleet\(/.test(m3) && /if fight:\s+top = _enemy_fleet/.test(m3) && !/_place_scene/.test(m3), 'R174: every fight uses an enemy fleet, without battlefield scenery');

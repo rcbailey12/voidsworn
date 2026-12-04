@@ -134,22 +134,22 @@ LAYERS = dict(
     rough=.36, metal=.22, wear=1.25, grime=.50, ao_dark=.78, parts_ao_dark=.70, red_tone=0.0,
     rough_floor=.30, bare_roughness=.22, rough_grain=.10, coat_roughness=.15,
     cavity_roughness=.20, scuff_roughness=.24, recess_streaks=1.25,
-    # R243: mechanically aligned panels with recessed seams and shallow relief, all in one ship coordinate frame.
+    # R540: etched lines on smooth machined bands, in the ship coordinate frame.
     patch_big=(.090, .060, .050), patch_small=(.040, .026, .022), patch_over=(.110, .070, .060), patch_over_share=.06,
     patch_region=3.0, patch_seam=.0020, seam_dark=.95,
     cavity_pow=1.6, wear_lo=.16, wear_hi=.38,
     scuff=.08, scuff_size=.050,                                           # a few machining scratches, never chips
-    rivets=0, rivet_pitch=.016, rivet_band=(.0015, .0045),               # flush fasteners only on the body plates (zone violet)
+    rivets=0, rivet_pitch=.016, rivet_band=(.0015, .0045),               # no raised fasteners in the surface bake
     trim_size=dict(), trim_aspect=dict(),
     streak_scale=4.0, streak_stretch=60.0, rust_blot=26.0,                # no rust on the Eclipse (every zone's rust is 0)
     grime_z=(-.12, -.04), soot_x=(-.50, -.30), soot_aft=.10,              # a little grime low and toward the engines; no soot (no flame)
-    wear_scale=40.0, wear_patch=3.0, bump_distance=.0008, bump_strength=.50, panel_relief=.95,
+    wear_scale=40.0, wear_patch=3.0, bump_distance=.0008, bump_strength=.50, panel_relief=1.20,
     # issue 783 (Ryan, Nov 15 2026 07:02 CST, R256: "let's make sure that the paint actually is even on each side, it's not
     # consistent now"): the paint mirrors across the centre line. Every pattern reads the ship's position folded to the port side
     # (x, |y|, z), the starboard marks
     # are the port marks mirrored and the top mark sits on the centre line; the corona line's arcs and breaks mirror too. The
     # engine rings keep their own pattern each (item 4 below): an engine is not a port and starboard pair of plates.
-    mirror=True,
+    mirror=True, parts_patchwork=1.0,
 )
 # pass 2: the shade plates, the body behind them and the machinery differ in finish, not only colour: the shades a matte heat
 # shield, the body a satin metal, the machines (guns, engines, saddles, rails) a brighter worked metal.
@@ -161,7 +161,7 @@ LAYERS = dict(
 ZONES = dict(
     shade=dict(rust=0, grime=.50, patchwork=1.0, rough=.49, metal=.15),
     shade2=dict(rust=0, grime=.55, patchwork=1.0, rough=.43, metal=.20),
-    violet=dict(rust=0, grime=.50, patchwork=.9, rough=.35, metal=.32, rivets=1),
+    violet=dict(rust=0, grime=.50, patchwork=.9, rough=.35, metal=.32),
     mauve=dict(rust=0, grime=.50, patchwork=.7, rough=.37, metal=.28),
     lilac=dict(rust=0, grime=.60, patchwork=.6, rough=.40, metal=.24),
     gunv=dict(rust=0, metal=.88, rough=.27, wear=1.42, handling_wear=.45),
@@ -216,55 +216,29 @@ def legacy_panel_colour(c, colour):
 
 
 def panel_nodes(c, col, amount, families=None, cells=None):
-    """R243: one aligned panel lattice across the hull and crescent, with shallow recessed joints.
-    Small panels occupy every fourth column. The sheet places the lilac and metal bands.
-    The shared stack bakes the joints' relief into the normal map as well as its albedo and roughness."""
-    from paint_stack import node, math_, ramp, _seams
-    from types import SimpleNamespace
-    nt = c.nt; cell = cells[0] if cells else LAYERS['patch_big']
-    q = node(nt, 'ShaderNodeVectorMath', operation='DIVIDE'); nt.links.new(c.pos, q.inputs[0]); q.inputs[1].default_value = cell
-    xyz = node(nt, 'ShaderNodeSeparateXYZ'); nt.links.new(q.outputs[0], xyz.inputs[0])
-    column = math_(nt, 'FLOOR', xyz.outputs[0])
-    small = math_(nt, 'LESS_THAN', math_(nt, 'PINGPONG', column, 2.0), .5)
-    div = math_(nt, 'ADD', 1.0, small)
-    nrm = node(nt, 'ShaderNodeSeparateXYZ'); nt.links.new(c.geo.outputs['Normal'], nrm.inputs[0])
-    cid = node(nt, 'ShaderNodeCombineXYZ')
-    lines = []
-    lip = None
-    sw = LAYERS['patch_seam']
-    for k, (axis, size) in enumerate(zip(xyz.outputs, cell)):
-        # A fixed half pitch inside periodic columns. Every joint remains on the same half-cell lattice.
-        v = math_(nt, 'MULTIPLY', axis, div)
-        nt.links.new(math_(nt, 'FLOOR', v), cid.inputs[k])
-        f = math_(nt, 'FRACT', v)
-        d = math_(nt, 'DIVIDE', math_(nt, 'MULTIPLY', math_(nt, 'MINIMUM', f, math_(nt, 'SUBTRACT', 1, f)), size), div)
-        lines.append((d, k))
-        of = ramp(nt, math_(nt, 'SUBTRACT', 1, math_(nt, 'ABSOLUTE', nrm.outputs[k])), .35, .65)
-        lp = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', ramp(nt, d, sw * .85, sw * 1.65),
-                                         math_(nt, 'SUBTRACT', 1, ramp(nt, d, sw * 1.65, sw * 3.1))), of)
-        lip = lp if lip is None else math_(nt, 'MAXIMUM', lip, lp)
-    wn = node(nt, 'ShaderNodeTexWhiteNoise', noise_dimensions='3D'); nt.links.new(cid.outputs[0], wn.inputs['Vector'])
-    c.plate_rand = wn.outputs['Value']
-    c.seam_lip = math_(nt, 'MULTIPLY', lip, amount, clamp=True)
-    seam = _seams(c, SimpleNamespace(LAYERS=LAYERS), lines)
-    # Wave 1 step 2, the Eclipse scale cue (issue 2408; plan section 8 item 1, the alien versions: "Eclipse hairline seams";
-    # cue 5, a smaller panel tier between the big plates): each monolith plate is cut by hairline joints, much finer than the
-    # panel seams and shallower (HAIRLINE), on the same mirrored ship-frame lattice, so the eye reads machined slabs metres
-    # across, not one smooth panel. No windows, lights or greebles: the Eclipse Never list (factions.md) keeps the hull dark.
-    H = HAIRLINE; hair = []
-    for k, (axis, size, n) in enumerate(zip(xyz.outputs, cell, H['divisions'])):
-        if n <= 1: continue
-        f = math_(nt, 'FRACT', math_(nt, 'MULTIPLY', axis, float(n)))
-        hair.append((math_(nt, 'DIVIDE', math_(nt, 'MULTIPLY', math_(nt, 'MINIMUM', f, math_(nt, 'SUBTRACT', 1, f)), size), float(n)), k))
-    if hair:
-        fine = _seams(c, SimpleNamespace(LAYERS=dict(LAYERS, patch_seam=H['width'])), hair)
-        seam = math_(nt, 'MAXIMUM', seam, math_(nt, 'MULTIPLY', fine, H['depth']))
+    """R540: thin groups of tool cuts divide broad, smooth machined bands.
+    The normal bake only subtracts at the cuts. It never adds a raised lip.
+    """
+    from paint_stack import math_, mulc, surface_line
+    nt = c.nt
+    pitch = cells[0][0] * 2.5 if cells else .082
+    _, cut = surface_line(c, c.x, pitch, HAIRLINE['width'], axis=0, phase=.5)
+    _, front = surface_line(c, c.x, pitch, HAIRLINE['width'] * .8, axis=0, phase=.6)
+    _, rear = surface_line(c, c.x, pitch, HAIRLINE['width'] * .8, axis=0, phase=.4)
+    fine = math_(nt, 'MAXIMUM', front, rear)
+    seam = math_(nt, 'MAXIMUM', cut, math_(nt, 'MULTIPLY', fine, HAIRLINE['depth']))
+    # Fine honing marks repeat in the direction of the etches. Each polished
+    # trace has a darker return beside it, so the finish gains local detail
+    # without broad paint bands, a new hue, or a raised edge in the height map.
+    _, burnish = surface_line(c, c.x, .014, .0028, axis=0, phase=.55)
+    _, dull = surface_line(c, c.x, .014, .0028, axis=0, phase=.26)
+    sheen = math_(nt, 'SUBTRACT', burnish, math_(nt, 'MULTIPLY', dull, .68))
+    col = mulc(nt, col, math_(nt, 'ADD', 1, math_(nt, 'MULTIPLY', sheen, amount * 1.25)))
+    c.plate_rand = math_(nt, 'MULTIPLY', math_(nt, 'PINGPONG', math_(nt, 'DIVIDE', c.x, pitch), 1.0), .6)
     return col, math_(nt, 'MULTIPLY', seam, amount, clamp=True)
 
 
-# the hairline joints inside each monolith plate (issue 2408): divisions per panel cell along (x, beam, z), width in ship lengths
-# (under half the panel seam), depth their share of the panel seam's darkening and relief
-HAIRLINE = dict(divisions=(3, 1, 2), width=.0008, depth=.55)
+HAIRLINE = dict(width=.00165, depth=.74)
 
 
 # ------------------------------------------------------------------------------------------------------------ the light

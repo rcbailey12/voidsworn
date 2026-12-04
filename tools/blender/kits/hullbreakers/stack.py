@@ -391,7 +391,7 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     Returns the colour and seam mask through the shared stack's panel hook.
     """
     from types import SimpleNamespace
-    from paint_stack import node, math_, mixc, mulc, ramp, patchwork, repair_cluster, _grid, _seams
+    from paint_stack import node, math_, mixc, mulc, ramp, salvaged_patchwork, repair_cluster, _grid, _seams
     if CRAFT_ACTIVE:
         # The craft already has real plate islands. Use the panel-layer entry
         # point for physical wear only, never the shader's tile/trophy grids.
@@ -409,7 +409,7 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     T = TROPHY; nt = c.nt
     own = ZONES.get(_zone_of(nt), {}).get('trophy_share') if cells is None else None
     if own is None:
-        col, seam = patchwork(c, SimpleNamespace(LAYERS=LAYERS, PATCH_FAMILIES=PATCH_FAMILIES), col, amount, families, cells)
+        col, seam = salvaged_patchwork(c, SimpleNamespace(LAYERS=LAYERS, PATCH_FAMILIES=PATCH_FAMILIES), col, amount, families, cells)
     else:
         seam = None; amount = own / T['share'] if T['share'] else 0.0
     if cells is not None or not T['share']:      # parts keep the plain patchwork

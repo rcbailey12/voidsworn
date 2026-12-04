@@ -230,8 +230,8 @@ func run() -> void:
 		check(change_edge > 0 and change_edge <= manifest_edge + 1,
 			"Change stays inside the manifest at scale %s (ends at %.1f against %.1f)" % [scale, change_edge, manifest_edge])
 		var primary_words: Array = page().primary.find_children("*", "Label", true, false)
-		check(primary_words.size() == 2 and not primary_words[0].get_global_rect().intersects(primary_words[1].get_global_rect()),
-			"Done and Enter stay clear of each other at scale " + str(scale))
+		check(primary_words.size() == 1 and primary_words[0].text == "DONE" and page().primary.get_global_rect().encloses(primary_words[0].get_global_rect()),
+			"Done fits without a repeat key hint at scale " + str(scale))
 	UI.UiScale.player = 1.0; ui._rescale()
 	fixture("voidsworn", 0); await frames(); check(text(page()).contains("No ships"), "empty fleet stays usable")
 	print("FL5: " + ("PASS" if failures == 0 else "FAIL " + str(failures)))

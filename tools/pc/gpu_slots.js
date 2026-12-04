@@ -1,8 +1,8 @@
 'use strict';
-// R293: shared capacity by load, or one solo measurement. Node 22, no packages.
-// The PC can override the shared capacity in ROOT/gpu_slots.json.
+// R293: shared admission by available memory and disk, or one solo measurement.
 // A claim follows the watchdog and its GPU child until both are gone.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const net = require('net');
 const crypto = require('crypto');
@@ -11,6 +11,11 @@ const { promisify } = require('util');
 const factsPath = path.join(__dirname, 'facts.json');
 const facts = readFacts();
 const queryProcess = promisify(execFile);
+const policy = facts.gpu;
+const ramFloorGiB = positiveInteger(facts.ramFloorGb, 'facts.json RAM floor');
+const GiB = 2 ** 30;
+const MiB = 2 ** 20;
+const START_RESERVE_MS = 15000;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // These codes apply to acquire only. A refusal or invalid config is not retryable.
 class AdmissionTimeout extends Error {}
@@ -117,6 +122,71 @@ function parseClaim(raw) {
 function sameClaims(before, after) {
   return before.size === after.size && [...before].every(([name, entry]) => entry.raw === after.get(name)?.raw);
 }
+
+function diskFloor(root) {
+  let floor = positiveInteger(facts.disk.floorGb, 'facts.json disk floor');
+  try {
+    const settings = fs.readFileSync(path.join(root, 'work217', 'runner_settings.txt'), 'utf8');
+    for (const line of settings.split(/\r?\n/)) {
+      const match = /^\s*min_free_gb\s*=\s*(\d+)\s*$/.exec(line);
+      if (match) floor = Number(match[1]);
+    }
+  } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  return floor;
+}
+
+async function measureResources(root) {
+  // Sample the RTX 5080 explicitly, not an iGPU or a second NVIDIA card.
+  const result = { ram: os.freemem() / GiB, diskFloor: diskFloor(root), disk: null, vram: null };
+  try {
+    const disk = fs.statfsSync(process.platform === 'win32' ? 'C:\\' : root);
+    result.disk = disk.bavail * disk.bsize / GiB;
+  } catch { /* unavailable readings hold admission */ }
+  try {
+    const { stdout } = await queryProcess('nvidia-smi', ['--query-gpu=name,memory.free', '--format=csv,noheader,nounits'],
+      { windowsHide: true, timeout: 4000 });
+    const rows = stdout.trim().split(/\r?\n/).map(line => /^\s*NVIDIA GeForce RTX 5080\s*,\s*(\d+)\s*$/i.exec(line)).filter(Boolean);
+    if (rows.length === 1) result.vram = Number(rows[0][1]) * MiB / GiB;
+  } catch { /* unavailable readings hold admission */ }
+  return result;
+}
+
+function needsFor(label, weight = 1, ram = '', vram = '') {
+  return {
+    ram: ram === '' ? (/trellis/i.test(label) ? policy.trellisRamGiB : policy.defaultRamGiB) : amount(ram, 'GPU RAM need'),
+    vram: vram === '' ? policy.defaultVramGiB * weight : amount(vram, 'GPU VRAM need')
+  };
+}
+
+function amount(value, label) {
+  if (!/^\d+(?:\.\d+)?$/.test(String(value)) || !Number.isFinite(Number(value))) {
+    throw new Error(label + ' must be a non-negative number in GiB');
+  }
+  return Number(value);
+}
+
+function decision(holder, resources, active, pending, reserved, limits = policy) {
+  const { ram, vram, disk, diskFloor } = resources;
+  const needs = holder.needs;
+  const ramNeed = ramFloorGiB + needs.ram + reserved.ram;
+  const vramNeed = needs.vram + reserved.vram;
+  const diskNeed = diskFloor + limits.warmSlotGiB;
+  const reasons = [];
+  if (pending) reasons.push(pending);
+  if (active >= limits.maxJobs) reasons.push('job ceiling');
+  if (!Number.isFinite(ram) || ram < ramNeed) reasons.push('RAM');
+  if (!Number.isFinite(vram) || vram < vramNeed) reasons.push('VRAM');
+  if (!Number.isFinite(disk) || !Number.isFinite(diskNeed) || disk <= diskNeed) reasons.push('disk');
+  const capacityBlocked = reasons.includes('job ceiling') ||
+    (Number.isFinite(ram) && reasons.includes('RAM')) || (Number.isFinite(vram) && reasons.includes('VRAM'));
+  // A disk floor or a failed probe is its own reason to hold, never explained by a live job ahead.
+  const independent = reasons.includes('disk') || !Number.isFinite(ram) || !Number.isFinite(vram);
+  const show = n => Number.isFinite(n) ? n.toFixed(2) : 'unavailable';
+  return { ok: !reasons.length, capacityBlocked, independent, line: `GPU ${reasons.length ? 'hold' : 'admit'} ${holder.issue} (${holder.mode}): ` +
+    `jobs ${active} / ${limits.maxJobs}; RAM ${show(ram)} GiB free, need >= ${show(ramNeed)}; ` +
+    `VRAM ${show(vram)} GiB free, need >= ${show(vramNeed)}; C: ${show(disk)} GiB free, need > ${show(diskNeed)}` +
+    (reasons.length ? `; ${reasons.join(', ')}` : '') };
+}
 function claimLabel(issue, jobDir, exe, args) {
   const explicit = [issue, jobDir].map(value => String(value ?? '').trim()).find(Boolean);
   if (explicit) return explicit;
@@ -148,14 +218,9 @@ async function transaction(fn, check = () => {}, deadline, clock = realClock) {
 }
 
 class Slots {
-  constructor(root, identify = processIdentities) { this.root = root; this.identify = identify; }
-  capacity() {
-    const config = this.read('gpu_slots.json');
-    // Only a missing file uses the default. A damaged setting fails closed.
-    if (config === null && !fs.existsSync(path.join(this.root, 'gpu_slots.json'))) {
-      return positiveInteger(facts.gpu.sharedSlots, 'facts.json shared GPU slots');
-    }
-    return positiveInteger(config?.sharedSlots, 'gpu_slots.json sharedSlots');
+  constructor(root, identify = processIdentities, { measure = measureResources, limits = policy } = {}) {
+    this.root = root; this.identify = identify; this.measure = measure; this.limits = limits;
+    this.ramFloorGiB = ramFloorGiB;
   }
   names() {
     try { return fs.readdirSync(this.root).filter(name => /^gpu_slot_[1-9][0-9]*$/.test(name)).concat('gpu_solo'); }
@@ -217,20 +282,17 @@ class Slots {
     try { return /^GPU cleared(?:\s*:.*)?$/i.test(fs.readFileSync(path.join(this.root, 'gpu_go.txt'), 'utf8').split(/\r?\n/)[0].trim()); }
     catch (e) { if (e.code === 'ENOENT') return false; throw e; }
   }
-  checkWeight(holder) {
-    const capacity = this.capacity();
-    const weight = positiveInteger(holder.weight ?? 1, 'GPU weight');
-    if (holder.mode === 'shared' && weight > capacity) throw new Error(`GPU weight ${weight} exceeds shared capacity ${capacity}`);
-    return { capacity, weight };
-  }
-  async step(holder, waiter = holder, { check, deadline, clock, tx = transaction } = {}) {
-    this.checkWeight(holder);
+  async step(holder, waiter = holder, { check, deadline, clock, tx = transaction, report = () => {} } = {}) {
     if (!holder.issue?.trim()) throw new Error('GPU claim requires a label (PC_GPU_ISSUE, JOB_DIR or script name)');
+    holder.needs ??= needsFor(holder.issue, positiveInteger(holder.weight ?? 1, 'GPU weight'));
+    amount(holder.needs.ram, 'GPU RAM need');
+    amount(holder.needs.vram, 'GPU VRAM need');
     const snapshot = this.snapshot();
     const processesInClaims = [...snapshot.values()].flatMap(({ item }) => item ? processes(item) : []);
     const pids = [holder.pid, waiter.pid], legacyPids = [];
     for (const process of processesInClaims) (legacyIdentity(process) ? legacyPids : pids).push(process.pid);
-    const identities = await this.lookup(pids, legacyPids);
+    const [identities, resources] = await Promise.all([this.lookup(pids, legacyPids),
+      this.measure(this.root)]);
     if (!identities) return null;
     for (const item of [holder, waiter]) {
       const current = identities.get(item.pid);
@@ -242,11 +304,10 @@ class Slots {
     return tx(() => {
       // Track, release or an older helper may have changed a claim during the lookup.
       if (!sameClaims(snapshot, this.snapshot())) return null;
-      return this.claim(holder, waiter, snapshot, identities);
+      return this.claim(holder, waiter, snapshot, identities, resources, report);
     }, check, deadline, clock);
   }
-  claim(holder, waiter, snapshot, identities) {
-    const { capacity, weight } = this.checkWeight(holder);
+  claim(holder, waiter, snapshot, identities, resources, report) {
     // A child registered in any copy holds the whole weighted claim, even if a writer died between renames.
     const liveTokens = new Set();
     for (const { item } of snapshot.values()) {
@@ -258,32 +319,76 @@ class Slots {
       else if (item && !liveTokens.has(item.token)) this.write(name, null);
       else if (item) held.set(name, item);
     }
-    if (!this.cleared()) return null;
-    // Include claims above a lowered capacity until they exit or are reclaimed.
     const pending = held.get('gpu_solo');
     held.delete('gpu_solo');
-    if (holder.mode === 'solo') {
-      if (pending && pending.token !== holder.token) return null;
-      // Reserve priority before draining existing shared workers. New workers wait.
-      // While draining, the waiting helper owns the reservation. If it is killed
-      // outright, the next caller can reclaim it even if the watchdog is alive.
-      if (!pending) this.write('gpu_solo', { ...holder, ...waiter });
-      if (held.size) return null;
-      this.write('gpu_slot_1', holder);
-      this.write('gpu_solo', holder);
-      return holder;
+    const claims = [...new Map([...held.values()].map(item => [item.token, item])).values()];
+    const parent = claims.find(item => item.queue && item.token === holder.queueToken);
+    const own = parent && !holder.queue;
+    if (own && holder.mode === 'solo' && parent.mode !== 'solo') {
+      throw new Error('Timing step in a shared queue job: declare PC_GPU_QUEUE=solo');
     }
-    if (pending || [...held.values()].some(item => item.mode === 'solo')) return null;
-    if (held.size + weight > capacity) return null;
-    // One holder occupies every unit of its weight, with admission serialized.
-    // Keep the existing file names so claims survive tools updates.
-    const free = [];
-    for (let index = 1; free.length < weight; index++) {
-      const name = slotName(index);
-      if (!held.has(name)) free.push(name);
+    // A stage and its queue reservation count as one job, including after a queue worker dies.
+    const groups = new Map();
+    for (const item of claims) {
+      const key = item.queueToken || item.token;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(item);
     }
-    for (const name of free) this.write(name, holder);
+    const ownStages = own ? groups.get(parent.token).filter(item => !item.queue) : [];
+    const others = [...groups.entries()].filter(([key]) => !own || key !== parent.token).map(([, items]) => items);
+    const lockedSolo = others.some(items => items.some(item => item.mode === 'solo'));
+    const pendingAhead = pending && pending.token !== holder.token && pending.token !== parent?.token && !own;
+    const reserved = { ram: 0, vram: 0 };
+    for (const items of others) {
+      // The live reading accounts for running children. Reserve declared demand during preparation
+      // and for a short time after the watchdog registers a child, before it has allocated memory.
+      const stages = items.filter(item => !item.queue);
+      const waiting = stages.length ? stages : items;
+      for (const kind of ['ram', 'vram']) {
+        reserved[kind] += Math.max(0, ...waiting.filter(item => item.queue || item.state === 'orphaned_child' || !matches(item, identities) ||
+          !item.child || (item.trackedAt && Date.now() - item.trackedAt < START_RESERVE_MS))
+          .map(item => item.needs?.[kind] ?? needsFor(item.issue || '', item.weight || 1)[kind]));
+      }
+    }
+    let blocked = '';
+    let ahead = [];
+    const previousAttempts = holder.queue ? claims.filter(item => item.queue && item.issue?.toLowerCase() === holder.issue.toLowerCase()) : [];
+    if (!this.cleared()) blocked = 'gpu_go.txt';
+    else if (holder.queueToken && !own) blocked = 'queue reservation lost';
+    else if (previousAttempts.length) {
+      blocked = 'previous attempt filing';
+      ahead = previousAttempts;
+    } else if (lockedSolo || pendingAhead || (holder.mode === 'solo' && others.length)) {
+      blocked = lockedSolo || pendingAhead ? 'solo' : 'waiting to run solo';
+      ahead = others.flat();
+      if (pendingAhead && !ahead.some(item => item.token === pending.token)) ahead.push(pending);
+    } else if (ownStages.length) {
+      blocked = 'queue job already has a GPU step';
+      ahead = ownStages;
+    }
+    // A direct solo waiter gets priority over new jobs, but already admitted queue jobs
+    // may finish their stages while it drains. Queued solo jobs stay at the head of the queue.
+    if (blocked === 'waiting to run solo' && !pending && !holder.queue && !own) {
+      this.write('gpu_solo', { ...holder, ...waiter });
+    }
+    const verdict = decision(holder, resources, others.length, blocked, reserved, this.limits);
+    if (!blocked && verdict.capacityBlocked) ahead = others.flat();
+    // Only a shared job held behind a live solo claim may wait past PC_GPU_WAIT_SECONDS (issue 2891, Artoo on PR 2892).
+    // A solo waiter, a capacity hold, a disk floor or a failed probe keeps the normal limit.
+    // A surviving child keeps its claim, but cannot explain an extended wait on a dead owner.
+    const extend = holder.mode === 'shared' && blocked === 'solo' && !verdict.independent;
+    report(verdict.line, ahead, extend && ahead.length > 0 && ahead.every(item => matches(item, identities)));
+    if (!verdict.ok) return null;
+    let index = 1;
+    while (held.has(slotName(index))) index++;
+    this.write(slotName(index), holder);
+    if (holder.mode === 'solo' && !own) this.write('gpu_solo', holder);
     return holder;
+  }
+  async trackProcess(token, pid) {
+    const current = (await this.lookup([pid]))?.get(pid);
+    if (!current) throw new Error('cannot prove the GPU queue command is live');
+    await this.update(token, 'track', [current]);
   }
   async update(token, action, identities, tx = transaction) {
     if (!Array.isArray(identities) || !identities.length || !identities.every(validIdentity) ||
@@ -292,7 +397,7 @@ class Slots {
     await tx(() => {
       const entries = this.snapshot(token);
       if (!entries.size) throw new Error('GPU claim to update was not found');
-      const changes = action === 'track' ? { child: identities[0] } : { state: 'orphaned_child', survivors: identities };
+      const changes = action === 'track' ? { child: identities[0], trackedAt: Date.now() } : { state: 'orphaned_child', survivors: identities };
       for (const [name, { item }] of entries) this.write(name, { ...item, ...changes });
     }, undefined, Infinity);
   }
@@ -338,7 +443,7 @@ function modeFor(exe, args, cwd = process.cwd(), requested = '') {
   // Godot still detects GPU work and takes solo for timing scripts.
   if (blender) return requested === 'none' ? '' : 'shared';
   // Known benches remain solo even if their checkout has not been prepared yet.
-  if (/--(?:bench|benchmark|measure)\b|bench209|scene_gate|bench\d|frame[_-]?time|performance|perf_probe/i.test(args) && !/--still\b/.test(args)) return 'solo';
+  if (/--(?:bench|benchmark|measure)\b|bench209|scene_gate|bench\d|frame[_-]?time|speed[_-]?test|performance|perf_probe/i.test(args) && !/--still\b/.test(args)) return 'solo';
   const project = /--path\s+(?:"([^"]+)"|(\S+))/.exec(args);
   const base = project ? path.resolve(cwd, project[1] || project[2]) : cwd;
   const visited = new Set();
@@ -421,8 +526,10 @@ async function main() {
   if (lane) throw new Error(`Lane ${lane} is code only; GPU work refused`);
   const label = claimLabel(issue, process.env.JOB_DIR, '', '');
   if (!label) throw new Error('GPU claim requires a label (PC_GPU_ISSUE, JOB_DIR or script name)');
+  const gpuWeight = positiveInteger(weight, 'GPU weight');
   const holder = { token: crypto.randomUUID(), issue: label, pid: Number(pid), mode,
-    weight: positiveInteger(weight, 'GPU weight'), started: new Date().toISOString() };
+    weight: gpuWeight, started: new Date().toISOString(), queueToken: process.env.PC_GPU_QUEUE_TOKEN,
+    needs: needsFor(label, gpuWeight, process.env.PC_GPU_RAM_GB || '', process.env.PC_GPU_VRAM_GB || '') };
   const waitSeconds = positiveInteger(process.env.PC_GPU_WAIT_SECONDS ?? facts.gpu.directWaitSeconds, 'PC_GPU_WAIT_SECONDS');
   if (waitSeconds > MAX_WAIT_SECONDS) throw new Error(`PC_GPU_WAIT_SECONDS must be at most ${MAX_WAIT_SECONDS}`);
   let cancelled = false;
@@ -431,7 +538,7 @@ async function main() {
   process.on('SIGTERM', cancel);
   try {
     await admit(slots, holder, { waitSeconds, waiter: { pid: process.pid },
-      cancelled: () => cancelled, onWait: () => console.log('WAIT') });
+      cancelled: () => cancelled, onWait: line => console.log(line), report: line => console.error(line) });
     console.log(holder.token);
   } finally {
     process.off('SIGINT', cancel);
@@ -439,28 +546,45 @@ async function main() {
   }
 }
 
-// Wait for a claim until waitSeconds pass. Resolves with the holder once it is written; throws "admission timed out" or
-// "admission cancelled" (owner exited, or cancelled() turned true) and then releases anything it reserved. tx and clock are
-// for tests: tx defaults to the localhost lock, clock to the real one.
-async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWait = () => {}, waiter = holder,
+// A wait with verified live blockers can run up to the cap, measured from the original start.
+// On timeout or cancellation, release any reservation this waiter made.
+async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWait = () => {}, report = () => {}, waiter = holder,
   clock = realClock, tx = transaction } = {}) {
-  const deadline = clock.now() + waitSeconds * 1000;
+  const start = clock.now();
+  let limit = waitSeconds;
+  let ahead = [];
+  const deadline = () => start + limit * 1000;
   let handedOff = false;
   const check = () => {
     if (cancelled()) throw new Error('GPU admission cancelled');
-    if (clock.now() >= deadline) throw new AdmissionTimeout(`GPU admission timed out after ${waitSeconds} seconds`);
+    if (clock.now() >= deadline()) throw new AdmissionTimeout(`GPU admission timed out after ${limit} seconds`);
   };
   // Capacity can take the full admission wait. A slot-lock transaction should take at most five seconds.
-  const acquireLock = (fn, guard) => tx(fn, guard, Math.min(deadline, clock.now() + 5000), clock);
-  let heartbeat = clock.now();
+  const acquireLock = (fn, guard) => tx(fn, guard, Math.min(deadline(), clock.now() + 5000), clock);
+  let heartbeat = start;
+  let lastReport = -Infinity;
   try {
     for (;;) {
       check();
-      const claim = await slots.step(holder, waiter, { check, deadline, clock, tx: acquireLock });
+      const claim = await slots.step(holder, waiter, { check, clock, tx: acquireLock, report: (line, blockers, allLive) => {
+        const admitted = line.startsWith('GPU admit ');
+        // A changed snapshot or failed lookup has no verdict. Retry with the last verified limit.
+        if (!admitted) {
+          ahead = blockers;
+          limit = allLive ? MAX_WAIT_SECONDS : waitSeconds;
+        }
+        if (admitted || clock.now() - lastReport >= 60000) {
+          report(line); lastReport = clock.now();
+        }
+      } });
       check();
       if (claim) { handedOff = true; return claim; }
-      if (clock.now() - heartbeat >= 60000) { onWait(); heartbeat = clock.now(); }
-      await clock.sleep(Math.min(POLL_MS, Math.max(0, deadline - clock.now())));
+      if (clock.now() - heartbeat >= 60000) {
+        const names = [...new Set(ahead.map(item => `${item.issue || '(unlabelled)'} (${item.mode})`))];
+        onWait(names.length ? `WAIT behind ${names.join(', ')}` : 'WAIT');
+        heartbeat = clock.now();
+      }
+      await clock.sleep(Math.min(POLL_MS, Math.max(0, deadline() - clock.now())));
     }
   } finally {
     try {
@@ -472,4 +596,4 @@ if (require.main === module) main().catch(e => {
   console.error('GPU claim: ' + e.message);
   process.exitCode = process.argv[2] !== 'acquire' ? 1 : e instanceof LockTimeout ? 127 : e instanceof AdmissionTimeout ? 126 : 1;
 });
-module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, laneForBuild, admit, MAX_WAIT_SECONDS };
+module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, laneForBuild, admit, needsFor, diskFloor, MAX_WAIT_SECONDS };

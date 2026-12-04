@@ -174,15 +174,6 @@ func _tapered_section_kit() -> void:
 		if not pc.has("cap"): continue
 		var verts: PackedVector3Array = pc["cap"][Mesh.ARRAY_VERTEX]
 		var cols: PackedColorArray = pc["cap"][Mesh.ARRAY_COLOR]
-		if kind == DEATH.CAP_GLASS:
-			var normals: PackedVector3Array = pc["cap"][Mesh.ARRAY_NORMAL]
-			var sheet_sign := 0.0
-			var folded := false
-			for i in range(0, cols.size(), 3):
-				if cols[i] != DEATH.CAP_WALL: continue
-				if sheet_sign == 0.0: sheet_sign = signf(normals[i].x)
-				folded = folded or normals[i].x * sheet_sign < 0.05
-			check(sheet_sign != 0.0 and not folded, "glass: the recessed backing has no rear face or skirt")
 		var leaks := 0
 		var gradients := 0
 		var glowing_structures := 0
@@ -203,17 +194,6 @@ func _tapered_section_kit() -> void:
 	var old_lip: PackedColorArray = old_opening["cap"][Mesh.ARRAY_COLOR]
 	check(not old_lip.is_empty() and old_lip.count(DEATH.CAP_LIP_INSET) == old_lip.size(),
 		"an existing kit opening is neither filled nor heated")
-	var fit := DEATH.SectionFit.new()
-	fit.depth = 1.0
-	fit.shell = TriangleMesh.new()
-	var panel := PackedVector3Array([Vector3.ZERO, Vector3.UP, Vector3.BACK])
-	fit.shell.create_from_faces(panel)
-	var backing := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
-	DEATH._glass_backing_tri(backing, fit, panel[0], panel[1], panel[2], 2)
-	check(backing.v.is_empty(), "glass: a backing triangle on top of the skin panel is trimmed away")
-	var inside := Vector3.RIGHT * 0.2
-	DEATH._glass_backing_tri(backing, fit, panel[0] + inside, panel[1] + inside, panel[2] + inside, 2)
-	check(backing.v.size() == 3, "glass: the same triangle gives a backing when set clear of the skin")
 
 
 func _glass_clearance() -> void:
@@ -243,12 +223,12 @@ func _glass_clearance() -> void:
 	cards[Mesh.ARRAY_VERTEX] = v
 	cards[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7,
 		8, 9, 10, 8, 10, 11, 12, 13, 14, 12, 14, 15, 16, 17, 18, 16, 18, 19])
-	for frag in [false, true]:
+	for frag in [false]:
 		var pc := {"surfs": [{"arrays": skin, "skin": true},
 			{"arrays": cards.duplicate(), "interior": true}], "authored": true,
 			"frag": frag, "cap_kind": DEATH.CAP_GLASS}
 		DEATH._seal_piece(pc)
-		check(_cap_roles(pc).has(DEATH.CAP_WALL.r), "glass: main piece or pane shard has CAP_WALL")
+		check(_cap_roles(pc).has(DEATH.CAP_WALL.r), "glass: a main piece has the shared CAP_WALL")
 		var remaining: PackedInt32Array = pc.surfs[1].arrays[Mesh.ARRAY_INDEX] if pc.surfs.size() == 2 else PackedInt32Array()
 		check(not remaining.has(0) and remaining.slice(0, 6) == PackedInt32Array([4, 5, 6, 4, 6, 7]),
 			"glass: flat draw at the cut is rejected while its same-material geometry behind the backing survives")

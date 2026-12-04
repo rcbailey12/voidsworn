@@ -2,14 +2,17 @@
 param([string]$Godot = (Join-Path $env:USERPROFILE 'Downloads\voidsworn_test\godot\Godot_v4.7.2-stable_win64_console.exe'))
 $ErrorActionPreference = 'Stop'
 if (-not [IO.File]::Exists($Godot)) { throw "Missing Godot: $Godot" }
-$fixture = Join-Path $env:TEMP ('look bench selftest ' + [guid]::NewGuid().ToString('N'))
+$fixture = Join-Path $env:TEMP ('lb ' + [guid]::NewGuid().ToString('N').Substring(0,12))
 $seed = Join-Path $fixture 'seed'
 $env:USERPROFILE = Join-Path $fixture 'profile'
 $env:PC_RUNNER_TEST = '1'
 $env:PC_TEST_SPACE_FREE_MB = '200000'
 $env:PC_TEST_TIMEOUT_LOG = Join-Path $fixture 'timeouts.log'
 $env:PC_TEST_SOURCE = $seed
-$env:PC_TEST_MIRROR = Join-Path $fixture 'mirror.git'
+$env:PC_TEST_HELPER = '1'
+$env:PC_TEST_HELPER_VT = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
+$env:PC_TEST_SLOT_OWNER_PID = "$PID"
+$env:PC_TEST_MIRROR = Join-Path $env:PC_TEST_HELPER_VT 'repo-mirror.git'
 $env:GODOT_EXE = $Godot
 $env:JW_TOOLS = Join-Path $fixture 'tools'
 $env:JW_HASHES = ''
@@ -20,6 +23,7 @@ $env:LB_ARGS = $env:LB_MOMENTS = $env:LB_PRE_RUN = $env:LB_RUN_NAME = $env:LB_SH
 $env:PC_RUN_SCRATCH = $env:PC_REAL_PROFILE = $env:PC_GPU_MODE = $env:TMO_FATAL_PATTERN = ''
 $env:TMO_REPO = $env:TMO_OUT = $env:TMO_LOG = ''
 $env:LB_QUIET = '1'
+$env:LB_FRESH = $env:OJ_OUT = $env:OJ_REPO = $env:CODEX_SLOT_ATTEMPT = $env:PC_GPU_QUEUE_TOKEN = ''
 
 function Put($Path, $Value) {
   $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path))
@@ -41,15 +45,19 @@ if ($args[0] -ne 'preflight-tools' -or -not $env:GODOT_EXE) { exit 1 }
 $envLine = 'set "JW_GODOT=' + $env:GODOT_EXE + '"'
 [IO.File]::WriteAllText((Join-Path $args[1] 'tools.cmd'), "@echo off`r`n$envLine`r`nset JW_PIL=fixture-sheet-maker`r`n")
 '@
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'run_timeout.ps1') -Destination $env:JW_TOOLS
 # Keep the real watchdog and job wrapper. Substitute headless for windowed capture and bound a failed regression.
 # Stub sheets and skip import in capture-only cases, so they need neither Pillow nor an editor scan.
 Put (Join-Path $env:JW_TOOLS 'tmo.bat') (@'
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 if "%TMO_STEP%"=="sheets" (
+  if not "%PC_GPU_MODE%"=="none" exit /b 99
   echo %*
   exit /b 0
 )
+if "%TMO_STEP:~0,7%"=="import " if not "%PC_GPU_MODE%"=="none" exit /b 99
+if "%TMO_STEP:~0,7%"=="render " if defined PC_GPU_MODE exit /b 99
 if "%TMO_STEP:~0,7%"=="import " if "%LB_TEST_SKIP_IMPORT%"=="1" exit /b 0
 set "LB_TEST_ARGS=%*"
 set "LB_TEST_ARGS=%LB_TEST_ARGS:* =%"
@@ -62,6 +70,9 @@ Put (Join-Path $seed 'godot\project.godot') 'config_version=5'
 Put (Join-Path $seed 'godot\bench\capture_hulls.gd') "extends SceneTree`nfunc _init() -> void:`n`tprint(`"CAPTURE_PREFLIGHT OK`")`n`tquit()`n"
 Put (Join-Path $seed 'godot\bench\look_moments.json') '{}'
 Put (Join-Path $seed 'godot\tools\picture_provenance.gd') 'extends RefCounted'
+Put (Join-Path $seed 'tools\pc\jobs\look_bench_sheets.py') '# fixture'
+Put (Join-Path $seed 'tools\picture_provenance.py') '# fixture'
+Put (Join-Path $seed 'tools\picture_font.json') '{}'
 Put (Join-Path $seed 'godot\bench\look_bench.tscn') @'
 [gd_scene format=3]
 [ext_resource type="Script" path="res://bench/look_bench.gd" id="1"]
@@ -183,4 +194,61 @@ $env:LB_TEST_SKIP_IMPORT = '0'
 Check-ParseFailure 'game parse error stops import' $badGame $good 'import.txt' 'broken_game.gd'
 $env:LB_TEST_SKIP_IMPORT = '1'
 Check-ParseFailure 'tool parse error stops capture' $good $badTool 'bench_log.txt' 'look_bench.gd'
+
+# Two clip arms have different output homes but use their parent's current pin and its one import.
+$head = Join-Path $PSScriptRoot 'jobs\opus_job_head.ps1'
+$env:OJ_OUT = Join-Path $env:PC_TEST_HELPER_VT 'clips\out_test'
+$null = [IO.Directory]::CreateDirectory($env:OJ_OUT)
+$env:OJ_SLOTS = '1'
+$env:OJ_SLOT_KIND = 'gpu'
+& $head slot $env:OJ_OUT clips $good
+if ($LASTEXITCODE) { throw 'clip slot setup failed' }
+$env:OJ_REPO = [IO.File]::ReadAllText((Join-Path $env:OJ_OUT 'slot_repo.txt')).Trim()
+$env:LB_TOOL_REF = $good
+$env:LB_TEST_SKIP_IMPORT = '0'
+try {
+  foreach ($leg in 'off','all') {
+    $env:LB_HOME = Join-Path $fixture "clip-$leg"
+    $output = & (Join-Path $PSScriptRoot 'jobs\look_bench.bat') $good 'none'
+    if ($LASTEXITCODE) { throw "clip $leg failed: $output. See $fixture" }
+    $status = [IO.File]::ReadAllText((Join-Path $env:LB_HOME 'status.txt'))
+    if ($status -notmatch 'slot repo reused from the active job' -or
+        $status -notmatch 'checkout start gpu=none' -or $status -notmatch 'render [0-9a-f]+ start gpu=watchdog' -or
+        $status -notmatch 'sheets end gpu=none exit=0' -or
+        (Test-Path -LiteralPath (Join-Path $env:LB_HOME 'repo')) -or (Test-Path -LiteralPath (Join-Path $env:LB_HOME 'tool'))) {
+      throw "clip $leg did not use the shared job checkout and scoped steps. See $fixture"
+    }
+    $expectedImport = if ($leg -eq 'off') { 'exit=0' } else { 'reused' }
+    if ($status -notmatch "import end gpu=none $expectedImport") { throw "clip $leg did not log $expectedImport. See $fixture" }
+    & $head slotcheck $env:OJ_OUT
+    if ($LASTEXITCODE) { throw 'clip released a borrowed lease' }
+  }
+  $env:LB_HOME = Join-Path $fixture 'wrong borrowed pin'
+  $output = & (Join-Path $PSScriptRoot 'jobs\look_bench.bat') $older 'none'
+  if ($LASTEXITCODE -eq 0 -or (git -C $env:OJ_REPO rev-parse HEAD) -ne $good) { throw 'borrowed checkout moved to a different pin' }
+} finally { & $head slotrelease $env:OJ_OUT }
+Write-Output 'PASS two clip arms borrow one checkout and import, without switching or releasing the caller slot'
+
+# An isolated local relay stub verifies that cleanup waits for the strict receipt, and that outputs are not deleted.
+Put (Join-Path $env:JW_TOOLS 'relay_push.ps1') @'
+param($Job,$Attempt,$Mode,[switch]$RequireAllFiles)
+if (-not $RequireAllFiles -or $env:PC_GPU_MODE -ne 'none' -or -not (Test-Path (Join-Path $Attempt 'DONE.txt'))) { exit 99 }
+if ($env:LB_TEST_RELAY -eq 'missing' -and $Job -eq 'look-bench-runs') { exit 1 }
+'relayed: 2 file(s); 0 over 10 MB listed as skipped'
+'@
+$env:LB_FRESH = '1'
+foreach ($verdict in 'missing','confirmed') {
+  $env:LB_HOME = Join-Path $fixture "fresh-$verdict"
+  $env:LB_TEST_RELAY = $verdict
+  $output = & (Join-Path $PSScriptRoot 'jobs\look_bench.bat') $good 'none'
+  $code = $LASTEXITCODE
+  $scratch = [IO.File]::ReadAllText((Join-Path $env:LB_HOME 'scratch_path.txt')).Trim()
+  $run = Join-Path $env:LB_HOME "runs\$afterShort\bench.json"
+  $sheets = Join-Path $env:LB_HOME "sheets\$afterShort\DONE.txt"
+  if (-not (Test-Path $run) -or -not (Test-Path $sheets)) { throw "fresh job lost results. See $fixture" }
+  if ($verdict -eq 'missing') {
+    if ($code -eq 0 -or -not (Test-Path (Join-Path $scratch 'repo\godot\.godot'))) { throw 'unproven relay did not keep the private checkout and cache' }
+  } elseif ($code -ne 0 -or (Test-Path $scratch)) { throw "verified relay did not remove only the private copy. See $fixture" }
+}
+Write-Output 'PASS off-slot checkout and cache are removed only after a verified relay; results stay'
 Write-Output "PASS look bench selftest. Logs: $fixture"

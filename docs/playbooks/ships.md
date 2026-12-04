@@ -302,6 +302,12 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    the level of detail is on both so they don't look like clay". The same happened with an earlier build of strike craft KF1 ("it
    looks unfinished"). Torpedo and rocket bodies (the munitions builder, PR 1416) have no stage 5 bake, so no atlas to
    measure: they are not covered until they get one.
+17. **Ryan sees final views before any final rebake or build (R547, Ryan, Dec 4 2026).** Before a ship's final rebake,
+   rebuild or install (the Wave 4 one-rebake-per-faction pass, a replacement build, or any publish into build\godot), the Board
+   shows Ryan that ship's final views: full-size close-camera crops at cams 26 and 170 of the exact build that will be baked,
+   labelled with revision and stage. The rebake runs only after his OK in chat, and the Board records that OK in the job's
+   issue body. Review and pilot bakes that make those views are not gated. Why: "For the final rebake and everything, I
+   definitely want final views on any ship before the rebake/build so any other feedback I have can get addressed then".
 
 ### Named variant parts (issue 812)
 
@@ -657,6 +663,13 @@ still lands. Why: Neon's Dec 1 audit
 170 and the per-detail kit is too small to see there; Ryan picked "Battle-camera contrast first" (decision card, Dec 1
 14:38 UTC), and added: "I specifically do zoom in to look at ships so it's not just battle camera I care about" (14:40 UTC).
 
+**The battle-camera read comes from light and relief, not paint (R545, Ryan, Dec 3 2026).** After five contrast pilot
+runs on paint (issue 2569) moved the camera 170 picture by under 1 percent, the read is made by the battle lighting
+(render/look.gd key, fill and ambient, render/look_rim.gd rim light): lit faces and the silhouette catch the sun's side
+and recesses fall into real shadow, so the read moves with the light. The hull surfaces Ryan picked on Dec 3 (issue 2851) then give each faction its own
+surface detail for that light to catch (Sunward raised strakes; Eclipse and Meridian stay smooth or flush with cut seams). Paint stays a gentle support and never paints bands (R523). The lighting pass is judged on real
+battle shots, before and after, at cameras 170 and 26, on ships and effects together, since it changes both.
+
 **One rebake per faction carries every exterior fix (R511, Ryan, Dec 1 2026).** Fixes that change installed ships (fit check
 fixes such as issue 2460's struts, the damage foundation, the contrast pick and the per-detail kit) are not rebaked one by
 one. Each faction is rebaked once, when its per-detail kit lands, with every pending fix for its ships folded in; a
@@ -792,6 +805,8 @@ rockets 0.7 of the old round, with trail and flashes to match; the slide distanc
 
 Ryan approved the Ship Graphical Detail and Consistency Upgrade Plan as the standing standard for every ship from now on.
 A build brief, sheet or PR for any ship follows all four; a ship that cannot says why on its sheet.
+
+R540: Each metal faction keeps its own surface language and none uses another faction's raised panel grid. Sunward forges riveted strakes with rib buttresses, Eclipse etches smooth machined bands, and Meridian engraves straight seams into flush panels.
 
 1. **Maps by size band.** Stage 7 exports at 4096 for flagships and battleships (length 21 and up), 2048 for cruisers,
    carriers, destroyers and frigates (6.5 to 16.5), 1024 for strike craft (1.6). The export reads the band from

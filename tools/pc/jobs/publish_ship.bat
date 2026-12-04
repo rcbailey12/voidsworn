@@ -8,11 +8,15 @@ rem     JOB_DIR  the ship job's folder under Downloads\voidsworn_test (opus1156)
 rem     CODE     the hull code it built (V14_23)
 rem     COMMIT   the full commit the job built, from its receipt's commit= line; it must match exactly
 rem     GLB_SHA  the full sha256 of CODE.glb, from the job's export\CODE\CODE_export.json; it must match exactly
+rem   publish_ship.bat RUNDIR CODE COMMIT GLB_SHA --codex-export
+rem     RUNDIR   relative to voidsworn_test (for example board_b\issue-2483\exports\run10)
+rem     COMMIT   the full merged commit on main, not the Codex branch tip
 rem
 rem What it does, in order. Any failure stops it; result.txt ends "all done PASS" or "all done FAILED: <step>".
 rem   1. publish_ship.py receipt: refuses unless JOB_DIR\out\result.txt is a passed ship_job receipt for CODE at exactly
 rem      COMMIT (its tail "all done", or "all done" then "pin ok COMMIT"), the collected export holds every listed file with
 rem      its listed sha256, the glb is exactly GLB_SHA, and every file the job checked is byte for byte in that export
+rem      In Codex mode it checks main in the PC mirror and RUNDIR\CODE's own export manifest instead.
 rem   2. copies that export into its own publish folder, so the job's evidence is never touched
 rem   3. publish_ship.py backup: never deletes; copies the old ship folder and its cache scenes to
 rem      build\godot\_replaced\CODE_<stamp>\ (a .gdignore keeps Godot out), records CODE's own manifest rows, and writes
@@ -35,8 +39,12 @@ set "JOB_DIR=%~1"
 set "CODE=%~2"
 set "COMMIT=%~3"
 set "GLB_SHA=%~4"
+set "CODEX_EXPORT="
+if "%~5"=="--codex-export" set "CODEX_EXPORT=1"
+if not "%~5"=="" if not defined CODEX_EXPORT exit /b 2
 if "%GLB_SHA%"=="" (
   echo usage: publish_ship.bat JOB_DIR CODE COMMIT GLB_SHA
+  echo    or: publish_ship.bat RUNDIR CODE COMMIT GLB_SHA --codex-export
   exit /b 2
 )
 echo %CODE%| findstr /r /x "[A-Za-z0-9_][A-Za-z0-9_]*" > nul
@@ -91,8 +99,16 @@ set "TMO_STEP_OUT=%P%"
 
 rem 1. the receipt, the exact commit, the exact glb, what the job checked
 set "TMO_STEP=publish receipt %CODE%"
+set "EXPORT_SRC=%J%\out\recipe\export\%CODE%"
+if defined CODEX_EXPORT goto receipt_codex
 call "%TMO%" 600 "%BPY%" -B "%PUB%" receipt "%J%" %CODE% %COMMIT% %GLB_SHA% "%P%\receipt.json" > "%P%\log_receipt.txt" 2>&1
 set EL=%ERRORLEVEL%
+goto receipt_done
+:receipt_codex
+set "EXPORT_SRC=%J%\%CODE%"
+call "%TMO%" 600 "%BPY%" -B "%PUB%" receipt --codex-export "%J%" %CODE% %COMMIT% %GLB_SHA% "%P%\receipt.json" "%V%\repo-mirror.git" > "%P%\log_receipt.txt" 2>&1
+set EL=%ERRORLEVEL%
+:receipt_done
 type "%P%\log_receipt.txt" >> "%RES%"
 if not "%EL%"=="0" set "FAILED=refused: the receipt or export does not match (log_receipt.txt)"
 if defined FAILED goto finish
@@ -101,18 +117,27 @@ for /f "usebackq tokens=1,* delims==" %%a in ("%P%\log_receipt.txt") do if "%%a"
 if not defined SHIP set "FAILED=the receipt check named no ship"
 if defined FAILED goto finish
 set "SHIP_REPO=%J%\repo"
-if exist "%J%\out\slot_checkout.txt" call :publish_slot
+if defined CODEX_EXPORT call :publish_slot
+if not defined CODEX_EXPORT if exist "%J%\out\slot_checkout.txt" call :publish_slot
 if not exist "%SHIP_REPO%\tools\recipe\manifest_merge.py" if not defined FAILED set "FAILED=refused: no manifest_merge.py at the build pin"
 if not exist "%SHIP_REPO%\tools\recipe\ships\%SHIP%.json" if not defined FAILED set "FAILED=refused: no ships\%SHIP%.json at the build pin"
 if defined FAILED goto finish
 
 rem 2. our own copy of the export
-robocopy "%J%\out\recipe\export\%CODE%" "%P%\export\%CODE%" /E /XJ /R:1 /W:1 > "%P%\log_copy.txt" 2>&1
+robocopy "%EXPORT_SRC%" "%P%\export\%CODE%" /E /XJ /R:1 /W:1 > "%P%\log_copy.txt" 2>&1
 if errorlevel 8 set "FAILED=could not copy the export"
 if defined FAILED goto finish
-fc /b "%J%\out\recipe\export\%CODE%\%CODE%.glb" "%P%\export\%CODE%\%CODE%.glb" > nul || set "FAILED=the export copy differs"
+fc /b "%EXPORT_SRC%\%CODE%.glb" "%P%\export\%CODE%\%CODE%.glb" > nul || set "FAILED=the export copy differs"
+if defined FAILED goto finish
+if not defined CODEX_EXPORT goto backup_live
+set "TMO_STEP=publish verify copy %CODE%"
+call "%TMO%" 600 "%BPY%" -B "%PUB%" verify-codex-copy "%P%\export\%CODE%" "%P%\receipt.json" > "%P%\log_copy_check.txt" 2>&1
+set EL=%ERRORLEVEL%
+type "%P%\log_copy_check.txt" >> "%RES%"
+if not "%EL%"=="0" set "FAILED=the staged Codex export does not match its receipt (log_copy_check.txt)"
 if defined FAILED goto finish
 
+:backup_live
 rem 3. the old files aside, and the undo
 if not exist "%GAME%\_replaced" mkdir "%GAME%\_replaced"
 if not exist "%GAME%\_replaced\.gdignore" type nul > "%GAME%\_replaced\.gdignore"

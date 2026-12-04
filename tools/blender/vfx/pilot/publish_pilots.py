@@ -43,6 +43,8 @@ def publish(source, promote_review_bake=False):
             event = dict(faction=record['faction'], hull=record['hull'], origin_uv=record['origin_uv'],
                          seconds=record['seconds'], card_width=pack['source']['camera']['width'],
                          card_length=pack['source']['camera']['normalized_ship_to_card'], maps={}, pieces=[])
+            if name.endswith('_death'):
+                event['death_style'] = {'voidsworn': 'drumbeat', 'ithar': 'shatter'}[record['faction']]
             for layer, maps in spec['layers'].items():
                 kind = f'lw_{layer}_{name}'
                 folder = staged / kind

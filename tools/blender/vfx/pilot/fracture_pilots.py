@@ -111,28 +111,12 @@ def cut_cell(xyz, roof, site, sites, glass, index):
     return data, center
 
 
-def material(name, color, rough, metal=0, emission=0, alpha=1):
-    mat = bpy.data.materials.new(name)
-    mat.use_nodes = True
-    mat.diffuse_color = (*color, alpha)
-    if alpha < 1:
-        mat.surface_render_method = 'BLENDED'
-    shader = mat.node_tree.nodes.get('Principled BSDF')
-    shader.inputs['Base Color'].default_value = (*color, 1)
-    shader.inputs['Roughness'].default_value = rough
-    shader.inputs['Metallic'].default_value = metal
-    shader.inputs['Alpha'].default_value = alpha
-    shader.inputs['Emission Color'].default_value = (*color, 1)
-    shader.inputs['Emission Strength'].default_value = emission
-    return mat
-
-
 def apply(obj, mod):
     bpy.context.view_layer.objects.active = obj
     bpy.ops.object.modifier_apply(modifier=mod.name)
 
 
-def pieces(shell, source, anchor, look, rng, out, glass):
+def pieces(shell, source, anchor, rng, out, glass):
     xyz, roof = hull_skin(shell, source['source_material'])
     # Staggered slice around the actual dorsal shape. Never split at exact
     # mirror coordinates. For the glass, more small panes peel from the optics.
@@ -142,10 +126,10 @@ def pieces(shell, source, anchor, look, rng, out, glass):
                               (.18, -.21), (.63, .16), (1.12, -.05)]
              for side in ([-1.15, -.27, .52, 1.27] if glass else [-1, 1])
              for width, jitter in [(.42, .094) if glass else (.245, .081)]]
-    if glass:
-        rim_colors = [tuple(c * g for c, g in zip(look['death']['rim'], tint))
-                      for tint in ((.53, .96, 1.40), (1.2, .45, 1.25), (.48, 1.23, 1.04),
-                                   (1.35, 1.01, .53), (1.25, .64, .52), (.74, .77, 1.40))]
+    # GLB slots describe geometry only. Godot binds the live exterior and shared interior.
+    skin = bpy.data.materials.new('Live hull exterior slot')
+    interior = bpy.data.materials.new('Shared hull interior slot')
+    preview_skin = shell.data.materials[source['source_material']]
     if out is not None:
         out.mkdir()
     movers, records = [], []
@@ -158,21 +142,16 @@ def pieces(shell, source, anchor, look, rng, out, glass):
         name = f'{"pane" if glass else "plate"}_{i+1:02d}'
         obj = bpy.data.objects.new(name, data)
         bpy.context.scene.collection.objects.link(obj)
-        tone = rng.uniform(.46, .85) if glass else rng.uniform(.18, .40)
-        skin = tuple(c * tone for c in (look['death']['rim'] if glass else look['fragment_paint']))
-        edge = (rim_colors[i % len(rim_colors)] if glass else
-                tuple(c * .63 for c in look['death']['rim']))
-        obj.data.materials.append(material(name + '_skin', skin, .21 if glass else .52,
-                                           metal=.26 if not glass else 0,
-                                           emission=.08, alpha=.70 if glass else 1))
-        rim = material(name + '_cut_edge', edge, .34, emission=.72 if glass else .47)
-        obj.data.materials.append(rim)
+        rng.random()  # Keep the earlier fracture's thickness and motion sequence.
+        obj.data.materials.append(skin)
+        obj.data.materials.append(interior)
         if len(data.polygons) > 1100:
             dec = obj.modifiers.new('Panel mesh budget', 'DECIMATE')
             dec.ratio = 1100 / len(data.polygons)
             apply(obj, dec)
         solid = obj.modifiers.new('Real skin thickness and fracture lip', 'SOLIDIFY')
         solid.thickness = (.027 if glass else .035) * rng.uniform(.78, 1.29)
+        solid.material_offset = 1
         solid.material_offset_rim = 1
         apply(obj, solid)
         if not any(p.material_index == 1 for p in obj.data.polygons):
@@ -182,6 +161,7 @@ def pieces(shell, source, anchor, look, rng, out, glass):
         if out is not None:
             bpy.ops.export_scene.gltf(filepath=str(out / filename), use_selection=True, export_yup=True)
         obj.select_set(False)
+        obj.data.materials[0] = preview_skin
         obj.location = center
         ray = center - Vector(anchor)
         if glass:
@@ -193,18 +173,16 @@ def pieces(shell, source, anchor, look, rng, out, glass):
         velocity = ray.normalized() * rng.uniform(.38, .90)
         spin = Vector([rng.uniform(-2.25, 2.25) for _ in range(3)])
         release = rng.uniform(.024, .11) if glass else rng.uniform(.10, .18)
-        movers.append((obj, center, velocity, spin, release, rim))
+        movers.append((obj, center, velocity, spin, release))
         records.append(dict(file=filename, pivot_card=list(center), velocity_card=list(velocity),
                             spin_rad=list(spin), release_seconds=release))
     if len(movers) < (10 if glass else 6):
         raise ValueError(f'Fracture emitted too few pieces: {len(movers)}')
 
     def pose(seconds):
-        for obj, center, velocity, spin, release, rim in movers:
+        for obj, center, velocity, spin, release in movers:
             t = max(0, seconds - release)
             distance = -math.expm1(-1.8*t) / 1.8
             obj.location = center + velocity * (distance if glass else distance*1.46)
             obj.rotation_euler = spin * t
-            edge = rim.node_tree.nodes.get('Principled BSDF').inputs['Emission Strength']
-            edge.default_value = (.17 if glass else .04) + (.86 if glass else 1.18) * math.exp(-4.8*t)
     return movers, records, pose

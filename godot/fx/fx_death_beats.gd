@@ -164,15 +164,13 @@ static func _jet(fx, s, lp: Vector3, dw: Vector3, glow: Color, entry: bool) -> v
 			fx.rcone(away, 0.5) * L * fx.rng.randf_range(0.5, 1.0), 1.2, 0.0, 0.0, fx.SparkRole.DEATH)
 
 
-# A vapour wisp (the smoke pool's kind 7), or on a Glasswright hull, which never smokes (clean collapse, Codex review of
-# PR 1666), a soft light glow and a few glass glints along the same line.
+# Glasswright light belongs to the hull and the moving shards, not a drifting wisp.
 static func _wisp(fx, s, p: Vector3, t: float, life: float, col: Color, i: float, s0: float, s1: float, vel: Vector3, drag: float) -> void:
 	if s.faction != "ithar":
 		fx.spr(p, t, life, col, i, s0, s1, 7, vel, drag)
 		return
-	fx.spr(p, t, life * 0.6, Color(0.92, 0.96, 1.0), i * 0.8, s0, s1 * 0.5, 18, vel * 0.5, drag)
-	for k in 2:
-		fx.spark(p, t + k * 0.03, life * 0.5, s.faction, 2.0, 0.03, maxf(s1 * 0.05, 0.02), vel + fx.rdir() * s1, drag, 0.0, 0.0, fx.SparkRole.DEATH)
+	fx.rng.randf()
+	for k in 2: fx.rdir()
 
 
 # R367 and R402 (Fable audit of PRs 1631 and 1666): loose hull debris is the faction's own matter, read from its wound_kind
@@ -398,7 +396,8 @@ static func roll_end(fx, s, p: Vector3, inherited: Vector3) -> void:
 	if fx.flash_at(p, fx.now, L * 0.45, 40.0, 0.10):
 		fx.light(p, fx.now, 0.10, 2.5, col, 1)
 		var kind: int = fx.HOT_FLECK_SPRITE if s.faction in ["voidsworn", "corsair"] else SH.TICK_EMBER
-		fx.spr(p, fx.now, 0.12, col.lerp(Color.WHITE, 0.5), 2.0, L * 0.05, L * 0.12, kind)
+		if s.faction != "ithar": fx.spr(p, fx.now, 0.12, col.lerp(Color.WHITE, 0.5), 2.0, L * 0.05, L * 0.12, kind)
+		else: fx.rng.randf()
 	note(s, "roll_end")
 
 

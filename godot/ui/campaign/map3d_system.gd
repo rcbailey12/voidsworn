@@ -7,6 +7,8 @@ extends RefCounted
 # Faction looks follow the approved lore (lore_bible_r8.md, R59): colours and visuals only; ids never change.
 
 const SH := preload("res://ui/campaign/map3d_shaders.gd")
+const FLOOK := preload("res://fx/faction_look.gd")
+const OrdersKit := preload("res://ui/theme/orders_kit.gd")
 
 # One presentation table, indexed by RUN.sector. Distances, light and atmosphere never enter the run or its PRNG.
 const APPROACH := [
@@ -78,25 +80,8 @@ func approach_sky(env: Environment) -> void:
 func sky_direction(cam: Camera3D, env: Environment) -> void:
 	(env.sky.sky_material as ShaderMaterial).set_shader_parameter("map_sun_dir", (sun_pos - cam.global_position).normalized())
 
-# Faction looks (lore rounds 3 and 4). base: hull and dark tone; main: the faction colour; light: its lights and glows;
-# text: a readable colour for its name on the dark UI; look: 0 plain, 1 lights pulse in step, 2 rainbow edges, 3 corona.
-const LOOKS := {
-	"voidsworn": {"base": Color("#18191c"), "main": Color("#e8ecf2"), "light": Color("#ff8a36"), "text": Color("#ff9a4a"), "look": 0},   # r8: black iron, frost white, bright ember
-	"hegemony": {"base": Color("#80868f"), "main": Color("#4a7fbf"), "light": Color("#6eb2ff"), "text": Color("#7ab4f0"), "look": 1},
-	"corsair": {"base": Color("#1e1b19"), "main": Color("#9a4a26"), "light": Color("#e0302a"), "text": Color("#d8664a"), "look": 0},   # r8: soot, rust, dried blood, red running lights
-	"chorus": {"base": Color("#2b2716"), "main": Color("#8a6a2c"), "light": Color("#c4d83e"), "text": Color("#cde05a"), "look": 0},   # round 4: dark olive, ochre, bile yellow-green
-	"ithar": {"base": Color("#d6f2ff"), "main": Color("#a8e6ff"), "light": Color("#e8fcff"), "text": Color("#c4f0ff"), "look": 2},
-	"deathless": {"base": Color("#1b0f26"), "main": Color("#55287a"), "light": Color("#ffe2a0"), "glow": Color("#e6d8ff"), "text": Color("#f0d690"), "look": 3},   # r8 Eclipse: violet-black plates, white-gold corona, violet-white inner glow
-}
-# sky tints per sector faction: [nebula 1, nebula 2, highlight]
-const SKIES := {
-	"voidsworn": [Vector3(0.42, 0.14, 0.05), Vector3(0.2, 0.08, 0.1), Vector3(1.0, 0.6, 0.3)],
-	"hegemony": [Vector3(0.1, 0.2, 0.42), Vector3(0.3, 0.38, 0.55), Vector3(0.7, 0.85, 1.0)],
-	"corsair": [Vector3(0.36, 0.12, 0.06), Vector3(0.42, 0.06, 0.06), Vector3(1.0, 0.55, 0.3)],
-	"chorus": [Vector3(0.2, 0.18, 0.06), Vector3(0.36, 0.42, 0.08), Vector3(0.8, 0.9, 0.35)],
-	"ithar": [Vector3(0.08, 0.28, 0.4), Vector3(0.32, 0.2, 0.52), Vector3(0.8, 1.0, 1.0)],
-	"deathless": [Vector3(0.18, 0.06, 0.3), Vector3(0.32, 0.14, 0.44), Vector3(1.0, 0.86, 0.58)],
-}
+# Map halo animation only: 0 plain, 1 synchronized pulse, 2 rainbow edges, 3 corona.
+const HALO_STYLE := {"hegemony": 1, "ithar": 2, "deathless": 3}
 # planet palettes: [kind, a, b, atmosphere]
 const PLANETS := [
 	[0, Color(0.55, 0.42, 0.3), Color(0.24, 0.16, 0.11), Color(1.0, 0.62, 0.38)],
@@ -116,8 +101,15 @@ var _shaders := {}
 var _rock_meshes: Array = []
 var sector_world: Node3D
 
-static func look(fac) -> Dictionary: return LOOKS.get(str(fac), LOOKS["voidsworn"])
-static func text_col(fac) -> Color: return look(fac)["text"]
+static func look(fac) -> Dictionary:
+	var id := str(fac).to_lower()
+	var finish := FLOOK.hull_finish(id if FLOOK.has(id) else FLOOK.FALLBACK)
+	var accent := text_col(id)
+	return {"base": Color.html(finish["base"]), "main": Color.html(finish["trim"]),
+		"light": accent, "text": accent, "look": HALO_STYLE.get(id, 0)}
+
+static func text_col(fac) -> Color:
+	return OrdersKit.faction_accent(str(fac))
 
 func _sh(name: String) -> Shader:
 	if not _shaders.has(name):
@@ -241,7 +233,7 @@ func glow(parent: Node3D, col: Color, size: float, at: Vector3 = Vector3.ZERO, p
 
 # ---------------------------------------------------------------- sky and parallax layers
 func sky(env: Environment, fac: String, seed_v: int) -> void:
-	var t = SKIES.get(fac, SKIES["hegemony"])
+	var t: Array = FLOOK.of(fac if FLOOK.has(fac) else "hegemony")["nebula"]
 	var m = mat("SKY", {"c1": t[0], "c2": t[1], "c3": t[2], "seed": float(seed_v % 97) * 1.37, "q": q})
 	var s = Sky.new(); s.sky_material = m; s.radiance_size = Sky.RADIANCE_SIZE_128 if q > 0.5 else Sky.RADIANCE_SIZE_64; s.process_mode = Sky.PROCESS_MODE_QUALITY
 	env.sky = s; env.background_mode = Environment.BG_SKY

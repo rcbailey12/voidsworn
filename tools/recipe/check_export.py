@@ -4,7 +4,8 @@
 #     names a slot, weapon or arc the rules do not have;
 #   - a hard point lies farther from the ship's mesh than TOL (tol, default 0.012, times the ship's length: the x extent of its
 #     mesh box); hp_core must lie inside the hull's box. An engine point farther than TOL passes only as the centre of an
-#     open bell (open_bell: the rim on its exit plane at extras.radius all round, a throat upstream, a clear exhaust path);
+#     open bell (open_bell: the rim on its exit plane at extras.radius all round, a throat upstream, a clear exhaust path).
+#     check_engine_openings requires that proof even when the glow point happens to be near metal.
 #   - a weapon rests aimed backward, a port mount sits on the starboard side or the other way round, a forward weapon does not
 #     point forward, an engine exit does not point aft;
 #   - a weapon hard point lacks one of the extras RECIPE.md lists (kind, size, arc, arc_deg, slot, weapon, radius, socket), or its
@@ -103,9 +104,9 @@ def tri_dist(p, A, B, C):
     P = np.broadcast_to(p, A.shape); edge = np.minimum(np.minimum(seg_dist(P, A, B), seg_dist(P, B, C)), seg_dist(P, C, A))
     return np.where(inside, plane, edge)
 
-def open_bell(p, fwd, R, V, tol, *, require_clear_mouth=False):
+def open_bell(p, fwd, R, V, tol, *, require_clear_mouth=False, plane_fraction=.25):
     """Check the centre of a round engine or bomb-tube exit of radius R along fwd (RECIPE.md stage 7).
-    rim:    mesh vertices on the exit plane (within min(tol, 0.25 R) along the axis) at the recorded radius (0.7 R to 1.15 R off the axis)
+    rim:    mesh vertices on the exit plane (within min(tol, plane_fraction * R) along the axis) at the recorded radius (0.7 R to 1.15 R off the axis)
             in at least 10 of 12 sectors round the axis: the bell is there, at that size, facing that way;
     throat: mesh inside 0.9 R of the axis upstream of the plane (within 2 R): the bell has a throat behind its mouth;
     clear:  no mesh inside 0.6 R of the axis downstream of the plane (tol to 2 R): nothing plugs the exhaust."""
@@ -114,7 +115,7 @@ def open_bell(p, fwd, R, V, tol, *, require_clear_mouth=False):
     u = np.cross(f, [0, 1, 0] if abs(f[1]) < .9 else [1, 0, 0]); u /= np.linalg.norm(u); w = np.cross(f, u)
     # Issue 967: the whole-ship mesh tolerance can exceed half a small bell's radius (IM5).
     # Keep the mouth's plane local to the bell, so moving the point down the exhaust cannot reuse its old rim.
-    plane_tol = min(tol, .25 * R)
+    plane_tol = min(tol, plane_fraction * R)
     rim = (np.abs(ax) <= plane_tol) & (rad >= .7 * R) & (rad <= 1.15 * R)
     sectors = len(set((np.floor((np.arctan2(q[rim] @ w, q[rim] @ u) + np.pi) / (2 * np.pi) * 12).astype(int) % 12).tolist()))
     throat = int(((ax < -tol * .25) & (ax > -2 * R) & (rad < .9 * R)).sum())
@@ -413,13 +414,16 @@ def main():
             row['exhaust'] = exhaust
             if not exhaust['ok']:
                 probs.append(f'{nm} is not the centre of an open rectangular exhaust: {exhaust["why"]}')
-        elif d > TOL and nm.startswith('hp_eng_'):
+        elif nm.startswith('hp_eng_') and (d > TOL or ship.get('check_engine_openings')):
             # issue 592: an engine point is the centre of its bell's exit, and an open bell has no mesh at its centre. It passes
             # when the authored bell is there: its rim on the exit plane at the recorded radius, all round, its throat upstream
             # and its exhaust path clear (open_bell); the 0.012 limit is not loosened for any point
-            bell = open_bell(p, fwd, float(extras.get('radius') or 0), VERTS, TOL)
+            strict = bool(ship.get('check_engine_openings'))
+            bell = open_bell(p, fwd, float(extras.get('radius') or 0), VERTS, TOL,
+                             require_clear_mouth=strict, plane_fraction=.12 if strict else .25)
             row['bell'] = bell
-            if not bell.get('ok'): probs.append(f'{nm} is {d:.4f} off the mesh (limit {TOL:.4f}) and is not the centre of an open engine bell: {bell["why"]}')
+            if not bell['ok']:
+                probs.append(f'{nm} is not the centre of an open engine bell (distance to mesh {d:.4f}): {bell["why"]}')
         elif d > TOL and wing and m and m.group(2) == 'bombs':
             # A bomb launches from the open centre of its authored tube. Prove the rim, bore and clear exit.
             tube = open_bell(p, fwd, float(extras.get('radius') or 0), VERTS, TOL, require_clear_mouth=True)

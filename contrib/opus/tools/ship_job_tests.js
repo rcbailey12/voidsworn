@@ -37,6 +37,11 @@ const shots = main.filter(l => /a4_shots\.tscn/.test(l.s));
 assert.equal(shots.length, 1, 'exactly one shots command in the main job');
 const before = main[main.indexOf(shots[0]) - 1];
 assert(guard.test(before.s), `line ${before.n} before the shots must be the FAILED guard, is: ${before.s}`);
+const hero = main.findIndex(l => /look_bench\.tscn.*--part build/.test(l.s));
+assert(hero > main.indexOf(shots[0]) && guard.test(main[hero - 1].s), 'build heroes run only after the guarded shots');
+assert(main[hero].s.includes('--build-codes %CODE% --build-ships "%C%\\godot\\assets\\ships"'), 'build heroes read this checkout and ship');
+assert(main.slice(hero + 1).some(l => /^if not "%EL%"=="0" set "FAILED=hero shots"$/.test(l.s)), 'hero failure fails the job');
+assert(main.slice(hero + 1).some(l => /\(front rear\).*\(\.jpg \.jpg\.provenance\.json\).*FAILED=missing hero shots/.test(l.s)), 'both hero pictures and sidecars are required');
 // Issue 1180: the private TEMP setup runs before :run_tools and may fail on its own; the build steps start inside :run_tools.
 const runTools = main.findIndex(l => l.s === ':run_tools');
 const firstFail = main.findIndex((l, i) => i > runTools && mayFail(l.s));

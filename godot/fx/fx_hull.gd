@@ -873,6 +873,15 @@ static func _store_room_partition(src: ArrayMesh, skin: ArrayMesh, rooms: ArrayM
 	_render_partitions[src] = [skin, rooms]
 
 
+# Rebuilding a surface needs the source custom channel encodings, including
+# the float pair in CUSTOM0 that carries Stage 7 destruction labels.
+const ROOM_SURFACE_FLAGS := Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES \
+	| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) \
+	| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT) \
+	| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT) \
+	| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM3_SHIFT)
+
+
 static func _partition_rooms(mi: MeshInstance3D) -> void:
 	var src := mi.mesh as ArrayMesh
 	if src == null or mi.skin != null or src.get_blend_shape_count() > 0:
@@ -898,7 +907,7 @@ static func _partition_rooms(mi: MeshInstance3D) -> void:
 			var lod_info := _surface_lods(src, si)
 			if not bool(lod_info["ok"]):
 				break
-			var flags := src.surface_get_format(si) & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+			var flags := src.surface_get_format(si) & ROOM_SURFACE_FLAGS
 			rooms.add_surface_from_arrays(src.surface_get_primitive_type(si), arrays, [], lod_info["lods"], flags)
 			var dst := rooms.get_surface_count() - 1
 			rooms.surface_set_material(dst, src.surface_get_material(si))
@@ -981,7 +990,7 @@ static func _partition_rooms_sliced(mi: MeshInstance3D, checkpoint: Callable, on
 			var lod_info: Dictionary = decoded_lods[k]
 			if not bool(lod_info["ok"]):
 				break
-			var flags := src.surface_get_format(si) & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+			var flags := src.surface_get_format(si) & ROOM_SURFACE_FLAGS
 			rooms.add_surface_from_arrays(src.surface_get_primitive_type(si), arrays, [], lod_info["lods"], flags)
 			var dst := rooms.get_surface_count() - 1
 			rooms.surface_set_material(dst, src.surface_get_material(si))

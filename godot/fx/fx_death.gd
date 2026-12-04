@@ -22,6 +22,7 @@ const SKEEP := preload("res://render/shader_keep.gd")   # issue 1434: one Shader
 const BEATS := preload("res://fx/fx_death_beats.gd")   # issue 1586: cause, faction, archetype and afterlife beats
 const LABELS := preload("res://fx/fx_destruct_labels.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
+const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 
 const HULL_LAYER := 1
 const DEBRIS_LAYER := 2
@@ -76,7 +77,7 @@ class DeathTimeline:
 	var sec_from := 0.0       # the secondaries' window, after the break
 	var sec_to := 0.0
 	var cool := 14.0          # how long the scorch on the outer plating takes to go dark
-	func _init(big: bool, cut_count: int, tier_name := "", cause := "blast", organic := false) -> void:
+	func _init(big: bool, cut_count: int, tier_name := "", cause := "blast", organic := false, split_on_core := false) -> void:
 		tier = tier_name
 		cuts = cut_count if big else 1
 		if not big:
@@ -107,6 +108,10 @@ class DeathTimeline:
 			cool = 8.6
 		if big:
 			end = cut + 0.67
+			if split_on_core:
+				# Ryan, Dec 4 2026: the Sunward explodes as it breaks. The split keeps its class time and the core
+				# fires on the split itself, instead of the split waiting for the old core cue 0.28 s later.
+				core_delay = 0.0
 			# A lance cut: the tear is the beam's straight line, drawn fast; its outer scorch lasts longest.
 			tear_full = 0.62 if cause == "cut" else cut - 0.05
 			if cause == "cut": cool *= 1.4
@@ -158,8 +163,6 @@ uniform float section_scale = 1.0;
 uniform vec3 scorch_tint = vec3(0.20, 0.21, 0.22);
 uniform bool cold_soot = false;
 uniform vec3 cap_albedo = vec3(0.32);
-uniform vec3 glass_seam;
-uniform float glass_glint_fraction;
 // R367: the seam's heat in the faction's death colours (defaults for an unstyled hull).
 uniform vec3 heat_cool = vec3(0.12, 0.025, 0.013);
 uniform vec3 heat_hot = vec3(0.95, 0.40, 0.09);
@@ -188,33 +191,12 @@ void fragment() {
 		ALBEDO = rib ? vec3(0.095, 0.070, 0.040) * (0.65 + coarse * 0.35) : flesh;
 		ROUGHNESS = 0.74;
 	} else if (cap_kind == 1) {
-		// The welded rim is a bevel with physical depth. Trace into that depth for the
-		// second, shifted layer of pigment. Recessed structure is dim and opaque, not teal.
-		vec3 face_n = (FRONT_FACING ? NORMAL : -NORMAL);
-		vec3 incident = -VIEW;
-		vec3 bent = refract(incident, face_n, 1.0 / 1.48);
-		vec3 inside_p = p + transpose(mat3(VIEW_MATRIX * MODEL_MATRIX)) * bent * 0.032;
-		float strata = sin(dot(inside_p, vec3(12.0, 38.0, 27.0)) + coarse * 2.1);
-		float rim = float(lip) * edge;
-		float grazing = 1.0 - abs(dot(face_n, VIEW));
-		vec3 dye = mix(vec3(0.26, 0.82, 0.88), vec3(0.70, 0.38, 0.94), 0.5 + 0.5 * strata);
-		vec3 dark_structure = vec3(0.038, 0.048, 0.057) * (deck ? 1.15 : (rib ? 0.92 : 0.30));
-		ALBEDO = glass_seam * dye * mix(0.58, 1.0, coarse) * (0.64 + 0.36 * rim);
-		if (!lip) { ALBEDO = dark_structure; }
-		ROUGHNESS = mix(0.25, 0.14, rim);
-		SPECULAR = mix(0.27, 0.42, rim);
-		CLEARCOAT = mix(0.28, 0.60, rim);
-		CLEARCOAT_ROUGHNESS = 0.16;
-		float glint = smoothstep(1.0 - glass_glint_fraction, 1.0, temperature);
-		vec3 fringe = mix(vec3(0.47, 0.84, 1.0), vec3(0.87, 0.62, 1.0), 0.5 + 0.5 * strata);
-		EMISSION = fringe * rim * glint * (0.12 + 0.22 * smoothstep(0.3, 0.9, grazing)) * fx_gain;
-		// The backing is opaque and matte. Do not project a screen image or a
-		// rectangular reflection of the surroundings onto the cut.
-		if (slag_band.x >= 0.68) {
-			ROUGHNESS = 1.0;
-			SPECULAR = 0.0;
-			CLEARCOAT = 0.0;
-		}
+		// Frosted pearl glass keeps its colour even after the stored light fades.
+		ALBEDO = cap_albedo * (lip ? 1.0 : 0.86) * (0.88 + coarse * 0.12);
+		ROUGHNESS = lip ? 0.30 : 0.48;
+		CLEARCOAT = lip ? 0.68 : 0.32;
+		CLEARCOAT_ROUGHNESS = 0.28;
+		EMISSION = heat_hot * edge * (0.24 + 0.38 * coarse) * temperature * temperature * fx_gain;
 	} else {
 		// Repeated deck levels and the broken ends of bulkheads interrupt the hot metal, not the glass or flesh.
 		float deck_gap = smoothstep(0.16, 0.48, abs(sin(p.y * 34.0 + coarse * 0.35)));
@@ -240,7 +222,7 @@ void fragment() {
 		EMISSION = min(hot * glow, vec3(heat_peak)) * fx_gain;
 	}
 	// A dim read on structure in deep shadow. It does not turn a cold wall into a light source.
-	if (cap_kind != 1) { EMISSION += ALBEDO * 0.08; }
+	EMISSION += ALBEDO * 0.08;
 }
 """
 
@@ -471,7 +453,7 @@ static func _style_pic(m: ShaderMaterial, src) -> void:
 
 
 # `pool_tag` keeps a caller that changes the material's shader (the weapon bursts) in a pool of its own (issue 1237).
-static func flipbook(fx, p: Vector3, n: Vector3, size: float, kind: String, life: float, velocity := Vector3.ZERO, strength := 1.0, band := "capital", src = null, root_on_surface := false, staged := false, frame = null, pool_tag := "") -> Node3D:
+static func flipbook(fx, p: Vector3, n: Vector3, size: float, kind: String, life: float, velocity := Vector3.ZERO, strength := 1.0, band := "capital", src = null, root_on_surface := false, staged := false, frame = null, pool_tag := "", impact_maps := {}) -> Node3D:
 	var b: String = "small" if band == "destroyer" else band
 	var key: String = ("fbs|" + b) if staged else ("fb|" + b + "|" + kind + "|" + pool_tag)
 	# Issue 461 (carried from issue 484, Board comment on 507): the core flash always uses the lopsided baked seed
@@ -479,7 +461,12 @@ static func flipbook(fx, p: Vector3, n: Vector3, size: float, kind: String, life
 	# identical puffs at about 2.3 s on a capital death ("a little too even and weird", Ryan, Nov 11).
 	var make := (func() -> ShaderMaterial: return route_material(fx, SH.DEATH_FLIPBOOK, "death/" + b + "/flash_", true, 0)) if staged \
 		else (func() -> ShaderMaterial: return flipbook_material(fx, kind, b))
-	var mi: MeshInstance3D = fx.picture(key, make, "fx_baked_" + kind)
+	var mi: MeshInstance3D
+	if staged and not impact_maps.is_empty():
+		# The authored and stock materials have separate banks under the same staged picture key.
+		mi = fx.pictures().take(fx, key, PILOT.card_material.bind(fx, impact_maps), "fx_baked_" + kind, "sunward_impact")
+	else:
+		mi = fx.picture(key, make, "fx_baked_" + kind)
 	mi.set_meta("fx_picture_kind", kind)
 	mi.extra_cull_margin = size * 3.0 + velocity.length() * life
 	var m := mi.material_override as ShaderMaterial
@@ -655,16 +642,36 @@ static func spawn_debris(fx, pos: Vector3, vel: Vector3, count: int, size: float
 
 
 static func _spawn_ship_debris(fx, s, pos: Vector3, vel: Vector3, count: int, size: float, damp: float, no_cut := false, frame = null) -> void:
-	# These generic plates have no pane UVs. A layered glass death throws its actual cut hull instead, unless the cut
-	# never arrived (no_cut): then the one-shard fallback below still throws a physical piece.
-	if not no_cut and _glass_shard_death(s): return
+	# The pilots throw their own cut skin and painted scrap. Keep a single real
+	# shard when the cut never arrived, not an extra cloud of flat pigment.
+	var key := PILOT.death_key(s)
+	if not no_cut and (_glass_shard_death(s) or _sunward_tear(s)): return
 	var spec := _debris_spec(s)
 	if _pilot_surface_death(s):
 		if not pos.is_finite(): return
 		var pose: Transform3D = frame if frame is Transform3D else _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 		fx.record_surface_origin(s, "death debris", pos, pose)
+		if no_cut and not key.is_empty():
+			if not PILOT.no_cut_scrap(fx, s, key, pose, pos, vel, size):
+				_spawn_pilot_fallback(fx, s, pos, vel, size, damp, pose)
+			return
 		spec = spec.merged({"surface_origin": true})
 	spawn_debris(fx, pos, vel, count, size, damp, spec)
+
+
+static func _spawn_pilot_fallback(fx, s, p: Vector3, v: Vector3, size: float, damp: float, frame = null) -> void:
+	if frame is Transform3D: fx.record_surface_origin(s, "death debris", p, frame)
+	var piece := _debris_spec(s)
+	if fx.dstate.get("physics_on", false):
+		spawn_debris(fx, p, v, 1, size, damp, piece.merged({"surface_origin": true}))
+	else:
+		# Low quality keeps one kinematic chip with the same finish as the rigid shard.
+		var chip := MeshInstance3D.new()
+		chip.name = "pilot_cold_cut_chip"
+		chip.mesh = fx.dstate["debris_meshes"][0][0]
+		chip.material_override = piece.get("pilot_plate_finish") as Material
+		var pose: Transform3D = frame if frame is Transform3D else s.xf()
+		PILOT.throw_scrap(fx, chip, pose, p, v, size)
 
 
 static func _pilot_surface_death(s) -> bool:
@@ -672,7 +679,7 @@ static func _pilot_surface_death(s) -> bool:
 
 
 static func _glass_shard_death(s) -> bool:
-	return s.faction == "ithar" and s.death_big and not melting(s)
+	return PILOT.death_key(s) == PILOT.GLASS and s.death_big and not melting(s)
 
 
 static func _death_contact(fx, s, hint: Vector3, outward: Vector3) -> Dictionary:
@@ -698,7 +705,12 @@ static func _glass_tell_origin(fx, s) -> Vector3:
 
 static func _debris_spec(s) -> Dictionary:
 	if not s.has_meta("death_debris"):
-		s.set_meta("death_debris", {"leash": s.id, "dstyle": dstyle(s), "faction": s.faction})
+		var piece := {"leash": s.id, "dstyle": dstyle(s), "faction": s.faction}
+		if not PILOT.death_key(s).is_empty():
+			# No override is the finish of a hull with no assigned material.
+			# Keep the key even then so the pool does not dress it in generic pigment.
+			piece["pilot_plate_finish"] = s.get_meta("pilot_fallback_finish") if s.has_meta("pilot_fallback_finish") else null
+		s.set_meta("death_debris", piece)
 	return s.get_meta("death_debris")
 
 
@@ -790,6 +802,13 @@ static func _spawn_debris_inner(fx, pos: Vector3, vel: Vector3, count: int, size
 		b.visible = true
 		awake[b] = fx.now
 		var mesh := b.get_node("mesh") as MeshInstance3D
+		if piece.has("pilot_plate_finish"):
+			mesh.material_override = piece["pilot_plate_finish"]
+			mesh.set_meta("pilot_plate_finish", true)
+			continue
+		if mesh.has_meta("pilot_plate_finish"):
+			mesh.material_override = st["debris_mat"]
+			mesh.remove_meta("pilot_plate_finish")
 		var LYD = LAYERS.mod("debris")
 		if LYD != null:
 			LYD.dress_plate(fx, mesh, piece, _debris_rim(piece))
@@ -2460,22 +2479,18 @@ static func _finish_wreck_paint(job: Dictionary) -> void:
 static func _slag_material(pc: Dictionary) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	var LYS = FX_LAYERS.mod("scorch")   # issue 2419 scorch layer (off: unchanged)
+	mat.shader = HULL.shared_shader(SLAG if LYS == null else LYS.slag(SLAG), "death piece slag")
 	var kind := int(pc.get("cap_kind", CAP_METAL))
-	var code: String = SLAG if LYS == null else LYS.slag(SLAG)
-	mat.shader = HULL.shared_shader(code, "death piece slag")
 	mat.set_shader_parameter("cap_kind", kind)
 	mat.set_shader_parameter("scorch_tint", pc.get("scorch_tint", Color(0.20, 0.21, 0.22)))
 	if pc.get("faction", "") == "corsair":
 		mat.set_shader_parameter("cold_soot", true)
 	if kind == CAP_GLASS:
-		mat.set_shader_parameter("glass_seam", PILOT.SEAM_GLASS)
-		mat.set_shader_parameter("glass_glint_fraction", PILOT.GLINT_SECONDS / SEAM_COOL)
+		mat.set_shader_parameter("cap_albedo", _cap_albedo("ithar", "glass", Vector3(0.32, 0.32, 0.32)))
 	elif kind == CAP_FLESH:
 		mat.set_shader_parameter("cap_albedo", _cap_albedo("chorus", "organ", Vector3(0.07, 0.035, 0.028)))
 	mat.set_shader_parameter("section_scale", pc.get("section_scale", 1.0))
 	_style_heat(mat, pc.get("dstyle", {}), "heat_")
-	if LYS != null:
-		LYS.dress_cut_face(mat, str(pc.get("faction", "")))
 	return mat
 
 
@@ -3321,8 +3336,6 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 	var kind := int(pc.get("cap_kind", CAP_METAL))
 	var torn := hull_opening and _loop_torn(pc.get("plan", {}), outline)
 	var authored := bool(pc.get("authored", false))
-	# Accessory edges aren't holes in a Glasswright shell. Don't draw a second lip on them.
-	if kind == CAP_GLASS and authored and not hull_opening: return
 	for p in outline:
 		polygon.append(Vector2((p - centre).dot(x), (p - centre).dot(y)))
 		# Keep the outside welded to the skin. Bend the inside of the broken edge, not the whole section.
@@ -3343,20 +3356,16 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 			if hi - lo > 1:
 				indices.append_array(PackedInt32Array([lo, hi - 1, hi]))
 				hi -= 1
-	# Broad Glasswright shards are cut from the same hull and also need an opaque backing.
-	var glass_shard := kind == CAP_GLASS and authored and hull_opening and bool(pc.get("frag", false))
-	var structure := (glass_shard or (torn and not bool(pc.get("frag", false)))) and pc.has("surfs")
-	# Keep the recessed backing. The mouth remains clear of source meshes until the interior pass.
 	var kit := false
-	if structure and (authored or kind == CAP_GLASS):
+	if authored and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
 		kit = _section_kit(cap, pc, outline, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
-	if not kit and not (kind == CAP_GLASS and authored) and (torn or not authored):
+	if not kit and (torn or not authored):
 		# Legacy shells are sealed at the lip. It also closes slivers that cannot fit any interior relief.
 		for i in range(0, indices.size(), 3):
 			_cap_tri(cap, inset[indices[i]], inset[indices[i + 1]], inset[indices[i + 2]], Color(0.9, 0, 0, 1))
-	if not authored and structure and kind != CAP_GLASS:
+	if not authored and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
 		_section_kit(cap, pc, outline, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
-	var edge_col := CAP_LIP if kind == CAP_GLASS or (torn and kind != CAP_FLESH) else CAP_LIP_INSET
+	var edge_col := CAP_LIP if torn and kind != CAP_FLESH else CAP_LIP_INSET
 	for i in outline.size():
 		var j := (i + 1) % outline.size()
 		_cap_tri(cap, outline[i], outline[j], inset[j], edge_col, edge_col, CAP_LIP_INSET)
@@ -3660,21 +3669,21 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 	fit.quantum = quantum
 	var authored := bool(pc.get("authored", false))
 	# On older shells the detail sits in front of the already sealed backing, not behind it.
-	var kind := int(pc.get("cap_kind", CAP_METAL))
-	fit.depth = minf(lip_depth * (4.0 if authored or kind == CAP_GLASS else 0.56), narrow * 0.52)
+	fit.depth = minf(lip_depth * (4.0 if authored else 0.56), narrow * 0.52)
 	fit.envelope = cap.get("envelope")
 	if not cap.has("shell"): cap["shell"] = _section_shell(pc, abort)
 	fit.shell = cap["shell"]
+	var kind := int(pc.get("cap_kind", CAP_METAL))
 	var covered := false
 	var clearance: GlassCutClearance
 	var gap := maxf(maxf(fit.depth * 0.035, quantum * 12.0), float(pc.get("L", 1.0)) * 0.002)
 	for footprint in inset:
 		if abort != null and abort.cancelled(): return covered
 		var first: int = cap["v"].size()
-		if (authored or kind == CAP_GLASS) and not _section_loft(cap, fit, footprint,
-				0.88 if kind == CAP_GLASS else 0.83, 0.97, CAP_WALL, authored and kind == CAP_GLASS): continue
+		if not authored and kind == CAP_GLASS: continue
+		if authored and not _section_loft(cap, fit, footprint, 0.83, 0.97, CAP_WALL): continue
 		covered = true
-		if authored and kind == CAP_GLASS:
+		if kind == CAP_GLASS:
 			var walls: PackedVector3Array = cap["v"].slice(first)
 			if clearance == null:
 				clearance = GlassCutClearance.new()
@@ -3687,12 +3696,12 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 				for p in outline: clearance.bounds = clearance.bounds.expand(p)
 			clearance.walls.append_array(clearance.faces(walls, -1.0, gap))
 			for p in walls: clearance.bounds = clearance.bounds.expand(p)
+			continue
 		if kind == CAP_FLESH:
 			# The old hulls have no authored bone; put two curved struts in the membrane opening.
 			if not authored: _section_bone(cap, fit, footprint, rect, narrow)
 			continue
 		# Glasswright decks and frames already come from the authored hull. Add only the backing behind them.
-		if kind == CAP_GLASS and authored: continue
 		var t := narrow * 0.035
 		for level in [0.29, 0.67]:
 			var h := rect.position.y + rect.size.y * float(level)
@@ -3716,55 +3725,24 @@ static func _section_members(cap: Dictionary, fit: SectionFit, footprint: Packed
 		_section_loft(cap, fit, clipped, front, back, role)
 
 
-static func _section_loft(cap: Dictionary, fit: SectionFit, ring: PackedVector2Array,
-		front: float, back: float, role: Color, facing_only := false) -> bool:
+static func _section_loft(cap: Dictionary, fit: SectionFit, ring: PackedVector2Array, front: float, back: float, role: Color) -> bool:
 	var tris := Geometry2D.triangulate_polygon(ring)
 	if tris.is_empty(): return false
 	var a := PackedVector3Array()
 	var b := PackedVector3Array()
 	for p in ring:
 		a.append(fit.point(p, front))
-		if not facing_only: b.append(fit.point(p, back))
+		b.append(fit.point(p, back))
 	var first: int = cap["v"].size()
 	for i in range(0, tris.size(), 3):
-		var p := a[tris[i]]
-		var q := a[tris[i + 1]]
-		var r := a[tris[i + 2]]
-		if facing_only:
-			_glass_backing_tri(cap, fit, p, q, r, 2)
-		else:
-			_section_tri(cap, fit, p, q, r, role)
-		if not facing_only: _section_tri(cap, fit, b[tris[i]], b[tris[i + 2]], b[tris[i + 1]], role)
+		_section_tri(cap, fit, a[tris[i]], a[tris[i + 1]], a[tris[i + 2]], role)
+		_section_tri(cap, fit, b[tris[i]], b[tris[i + 2]], b[tris[i + 1]], role)
 	if cap["v"].size() == first: return false
-	# The double-sided glass backing occludes the gap on its own. Where the fitted depth
-	# squeezes against the skin, its side skirt can overlap the pearl shell and flash grey.
-	if facing_only: return true
 	for i in ring.size():
 		var j := (i + 1) % ring.size()
 		_section_tri(cap, fit, a[i], b[i], b[j], role)
 		_section_tri(cap, fit, a[i], b[j], a[j], role)
 	return true
-
-
-# The fitted backing can graze the skin as it crosses a pane fold. Trim just the grazing part,
-# so both the opaque backing and the original hull paint can remain without drawing on each other.
-static func _glass_backing_tri(cap: Dictionary, fit: SectionFit, a: Vector3, b: Vector3, c: Vector3, splits: int) -> void:
-	var normal := (b - a).cross(c - a).normalized()
-	var gap := maxf(fit.depth * 0.035, fit.quantum * 12.0)
-	var ab := (a + b) * 0.5
-	var bc := (b + c) * 0.5
-	var ca := (c + a) * 0.5
-	if fit.shell != null:
-		for p in [a, b, c, ab, bc, ca, (a + b + c) / 3.0]:
-			var ray := normal * gap
-			if fit.shell.intersect_segment(p - ray, p + ray).is_empty(): continue
-			if splits > 0:
-				_glass_backing_tri(cap, fit, a, ab, ca, splits - 1)
-				_glass_backing_tri(cap, fit, ab, b, bc, splits - 1)
-				_glass_backing_tri(cap, fit, ca, bc, c, splits - 1)
-				_glass_backing_tri(cap, fit, ab, bc, ca, splits - 1)
-			return
-	_section_tri(cap, fit, a, b, c, CAP_WALL)
 
 
 static func _section_tri(cap: Dictionary, fit: SectionFit, a: Vector3, b: Vector3, c: Vector3, role: Color) -> void:
@@ -3894,7 +3872,7 @@ static func _death_inner(fx, s, cause: String) -> float:
 		s.set_meta("death_split", T + 0.72)
 		fx.later(T + 0.72, func l_hulk() -> void: _hulk(fx, s))
 		return 1.32
-	var timeline := DeathTimeline.new(s.death_big, int(s.get_meta("death_cut_count", 2)), s.death_tier, cause)
+	var timeline := DeathTimeline.new(s.death_big, int(s.get_meta("death_cut_count", 2)), s.death_tier, cause, false, _sunward_tear(s))
 	s.set_meta("death_timeline", timeline)
 	s.set_meta("death_split", T + timeline.cut)
 	var inherited := Vector3.ZERO
@@ -4195,9 +4173,21 @@ static func _power_down_step(fx, s, budget: int) -> void:
 	fx.pend("power_down", t0)
 	if queue.is_empty():
 		s.remove_meta("death_power_queue")
+		var key := PILOT.death_key(s)
+		if not key.is_empty() and s.death_big and not melting(s):
+			fx.later(fx.now + 0.000001, _prep_pilot_scrap.bind(fx, s, key))
 	else:
 		# the next fx step, however slow the effect clock runs (a hit pause): a step always moves it on a little
 		fx.later(fx.now + 0.000001, func l_power_down_step() -> void: _power_down_step(fx, s, POWER_BUDGET))
+
+
+static func _prep_pilot_scrap(fx, s, key: String) -> void:
+	if not is_instance_valid(s.root) or s.has_meta("death_hidden") or fx.ships.get(s.id) != s: return
+	var t0 := Time.get_ticks_usec()
+	var done := PILOT.prepare_scrap(fx, s, key, t0 + _power_left(fx))
+	fx.dstate["power_spent"] = int(fx.dstate["power_spent"]) + Time.get_ticks_usec() - t0
+	fx.pend("pilot_scrap_paint", t0)
+	if not done: fx.later(fx.now + 0.000001, _prep_pilot_scrap.bind(fx, s, key))
 
 
 # One surface's power-down material (an inside surface of an authored hull: a dark copy of its own material).
@@ -4267,8 +4257,12 @@ static func _split_vent(fx, s, lp: Vector3, ln: Vector3) -> void:
 	var saved_rng_state: int = fx.rng.state
 	fx.record_spawn(s, p, false, pose)
 	if _pilot_surface_death(s): fx.record_surface_origin(s, "death vent", p, pose)
-	s.set_meta("death_vent_style", "directional_jet")
+	s.set_meta("death_vent_style", "glass_edge_light" if s.faction == "ithar" else "directional_jet")
 	var ignited: bool = fx.flash_at(p, fx.now, s.hull.L * 0.55, 44.0, 0.10)
+	if s.faction == "ithar":
+		# Keep the short, booked light at the glass, but throw no star or glowing wisp.
+		if ignited: fx.light(p, fx.now, 0.10, 4.5, dcol(s, "light", s.fac.damage_glow), 0)
+		return
 	var fire_col: Color = dcol(s, "fire_mid", s.fac.damage_glow)
 	var core_col: Color = dcol(s, "fire", fire_col.lerp(Color.WHITE, 0.45))
 	var light_col: Color = dcol(s, "light", fire_col.lerp(Color.WHITE, 0.35))
@@ -4504,7 +4498,8 @@ static func _show_exact_tell(fx, s, job: Dictionary) -> float:
 	m.set_shader_parameter("half_span", grow[1])
 	m.set_shader_parameter("centre", s.hull.c)
 	m.set_shader_parameter("lift", minf(s.hull.L * 0.0006, 0.025))
-	m.set_shader_parameter("pigment", PILOT.EMBER)
+	var rim := dcol(s, "rim", Color.WHITE)
+	m.set_shader_parameter("pigment", Vector3(rim.r, rim.g, rim.b))
 	var node := MeshInstance3D.new()
 	node.name = "SunwardCutTell"
 	node.mesh = mesh
@@ -4845,17 +4840,12 @@ static func _chain_blast(fx, s, i: int, tl: DeathTimeline, cause: String, T: flo
 	var pose := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 	var p: Vector3 = pose * (hit["p"] as Vector3)
 	var n: Vector3 = (pose.basis * (hit["n"] as Vector3)).normalized()
-	# issue 484: the cruiser's chain blasts measured 24 to 57 px on the strip against a 75 px floor; drawn at 100 now
-	# (an acid kill draws no chain; if one ever does, it is a cook-off in the faction's colours, Neon on PR 1646)
+	# Keep the legacy flash target for other factions. The Sunward pilot scales this down at the seam.
 	_blast(fx, s, p, n, 100.0 if s.death_tier == "cruiser" else 84.0, boom_col(s, "spark", Color(1.0, 0.62, 0.28)), pose)
 	# The pilot's short soot release grows from the crack. Do not send a detached wisp out ahead of it.
 	if fx.quality != "low":
 		var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
-		if _sunward_tear(s):
-			fx.record_surface_origin(s, "death puff", p, pose)
-			fx.spr(p, fx.now, 0.28, Color(0.19, 0.17, 0.15), 0.55,
-				s.hull.L * 0.018, s.hull.L * 0.042, 27, inherited + n * s.hull.L * 0.045, 2.4)
-		else:
+		if not _sunward_tear(s) and s.faction != "ithar":
 			fx.spr(p + n * s.hull.L * 0.02, fx.now, 0.55, boom_col(s, "spark", Color(0.95, 0.5, 0.18)), 2.5, s.hull.L * 0.012, s.hull.L * 0.06, 20, inherited + n * s.hull.L * 0.25, 1.2)
 	if s.death_tier == "capital":
 		s.set_meta("death_jolt", fx.now)
@@ -4899,16 +4889,26 @@ static func _pic(fx, src, p: Vector3, rel: String, px: float, life: float, divis
 # gas behind it and a light on the hull it sits on. A refused or reduce-flashing flash
 # draws its softened twin at the same size (0.50 s rise and fall, no full-heat hold). `pale`: the melt look, no hard
 # white (always the softened picture).
-static func _blast(fx, src, p: Vector3, n: Vector3, px: float, tint: Color, frame = null, pale := false) -> void:
+static func _blast(fx, src, p: Vector3, n: Vector3, px: float, tint: Color, frame = null, pale := false, staged_chain := true) -> void:
 	_boom += 1
-	_blast_inner(fx, src, p, n, px, tint, frame, pale)
+	_blast_inner(fx, src, p, n, px, tint, frame, pale, staged_chain)
 	_boom -= 1
 
 
-static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color, frame = null, pale := false) -> void:
+static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color, frame = null, pale := false, staged_chain := true) -> void:
 	if not p.is_finite(): return
 	var compact := _sunward_tear(src)
-	if compact: px *= 0.48
+	# The tell is a seam flash, not a preview of the reactor blast. Keep the existing wreck secondaries.
+	var tell := compact and staged_chain and not pale
+	var share := remap(clampf(px, 84.0, 128.0), 84.0, 128.0, 0.22, 0.30) if tell \
+		else remap(clampf(px, 76.0, 140.0), 76.0, 140.0, 0.25, 0.42)
+	if compact and (tell or not staged_chain) and load("res://fx/layers/core.gd").sunward_chain_blast(fx, src, p, n, frame,
+			src.death_tier, share, tint, tell):
+		if fx.quality != "low": _burn_split_sparks(fx, 5, 4)
+		return
+	if tell:
+		# Missing atlas: the stock card still stays local and never gets the old hull-wide light.
+		px = minf(px * 0.30, src.hull.L * 0.18 / STAGING_UNITS_PER_PIXEL)
 	var soft: bool = pale or fx.reduce_flashing or not fx.flash_at(p, fx.now, px * STAGING_UNITS_PER_PIXEL, px, 0.16)
 	var flash_pic := _pic(fx, src, p, "weapons/impact/flash_", px, 0.50 if soft else 0.16, 0.97 if soft else 3.0, 1.25 if soft else 5.2, soft, "flash", frame)
 	var LY = LAYERS.mod("flash")
@@ -4918,7 +4918,10 @@ static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color
 	if not compact:
 		if fx.death_story: _smoke_clump(fx, src, p, n, px * 0.6, 0.55, frame, 0.06, 1, 1)
 		else: _smoke_clump(fx, src, p, n, px * 0.9, 0.70, frame, 0.06, 2, 3)
-	fx.light(p + n * 0.6, fx.now, 0.40 if soft else 0.25, 5.0, tint, 0)
+	if tell:
+		fx.light(p, fx.now, 0.13, 1.8, tint, 3, CORE_LIGHT_REACH[src.death_tier] * share)
+	else:
+		fx.light(p + n * 0.6, fx.now, 0.40 if soft else 0.25, 5.0, tint, 0)
 	if fx.quality != "low":
 		_burn_split_sparks(fx, 5, 4)  # life, cone, speed
 
@@ -5103,8 +5106,7 @@ static func _vent_split_face(fx, s, node_ref: WeakRef, p: Vector3, axis: Vector3
 	var mat := plume.material_override as ShaderMaterial
 	# The prewarmed vent shader composites the baked Mantaflow heat and density on one card per face.
 	# Glass vents stored light without soot. Chorus vents umber tissue haze with an ichor wisp inside it.
-	var compact := _sunward_tear(s)
-	var life := (0.62 if thick else 0.44) if compact else (SPLIT_GAS_MAX_LIFE if thick else 1.30)
+	var life := SPLIT_GAS_MAX_LIFE if thick else 1.30
 	var glow := dcol(s, "fire_mid", s.fac.damage_glow)
 	var sheath := Color(0.22, 0.23, 0.25).lerp(glow, 0.62)
 	if s.faction == "deathless": sheath = glow * 0.68
@@ -5127,14 +5129,13 @@ static func _vent_split_face(fx, s, node_ref: WeakRef, p: Vector3, axis: Vector3
 	mat.set_shader_parameter("split_wisp_tint", Vector3(wisp.r, wisp.g, wisp.b))
 	mat.set_shader_parameter("core_power", core_power)
 	mat.set_shader_parameter("core_clip", SPLIT_GAS_FLASH_S)
-	if compact: length *= 0.68
-	mat.set_shader_parameter("dimensions", Vector2(length * (0.21 if compact else (0.33 if thick else 0.29)), length))
+	mat.set_shader_parameter("dimensions", Vector2(length * (0.33 if thick else 0.29), length))
 	mat.set_shader_parameter("axis_local", axis)
 	mat.set_shader_parameter("split_skin_normal", clear_normal)
 	mat.set_shader_parameter("phase", phase)
 	mat.set_shader_parameter("born", fx.now)
 	mat.set_shader_parameter("life_s", life)
-	mat.set_shader_parameter("split_fade_start_s", 0.14 if compact else SPLIT_GAS_FADE_S)
+	mat.set_shader_parameter("split_fade_start_s", SPLIT_GAS_FADE_S)
 	mat.set_shader_parameter("density", density * (1.0 if thick else 0.76))
 	var frame := node.global_transform * Transform3D(Basis.IDENTITY, -cen)
 	fx.record_spawn(s, plume.global_position, false, frame)
@@ -5213,18 +5214,16 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	var frame: Transform3D = node.global_transform * Transform3D(Basis.IDENTITY, -(node.get_meta("piece_cen", Vector3.ZERO) as Vector3))
 	if _pilot_surface_death(s): fx.record_surface_origin(s, "death fireball", p, frame)
 	var capital := tl.tier == "capital"
-	_core_flash(fx, p, R, 70.0, tint, null, Vector3.ZERO, s, tl.tier, frame)
-	fx.resolve_death_core(s, true)
-	# light first, then matter: the body is born as the core's full heat ends, so its smoke never covers the flash
 	var away_l: Vector3 = (s.get_meta("death_grow", [Vector3.UP])[0] as Vector3)
 	var away_w: Vector3 = (s.xf().basis * away_l).normalized() if away_l.length() > 0.01 else Vector3.UP
 	var LYC = preload("res://fx/fx_layers.gd").mod("core")   # issue 2419: the core layer's hot body (off: nothing)
 	var pilot_core = LYC
 	if pilot_core == null and not PILOT.death_key(s).is_empty():
 		pilot_core = load("res://fx/layers/core.gd")
-	if pilot_core != null:
+	var authored := _core_flash(fx, p, R, 70.0, tint, null, Vector3.ZERO, s, tl.tier, frame, node, away_w)
+	fx.resolve_death_core(s, true)
+	if not authored and pilot_core != null:
 		pilot_core.big_core(fx, s, p, frame, tl.tier, away_w, node, LYC == null)
-	_pilot_death_lip(fx, s, node, p, away_w, frame)
 	# Labelled hulls only vent through their open joints. Keep the short body fallback for v1 hulls.
 	var needs_body: bool = gas_vents == 0 and s.hull.destruct_v2.is_empty() and not _sunward_tear(s)
 	if needs_body:
@@ -5247,17 +5246,10 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 			var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
 			var drift := away_w * L * (0.12 if cause in ["big", "ram"] else 0.06)
 			_spawn_ship_debris(fx, s, p, inherited + drift, 2, L * 0.012, STORY_DEBRIS_DAMP, false, frame)
-	# R367 (issue 1399): a Glasswright's stored light spills as glittering dust; Eclipse's core gutters out and the scene
-	# dims for an instant on every big Eclipse death (Eclipse only, R389: no other faction dims the scene)
+	# The old Glasswright dust used five draws per sprite. Keep downstream timings and scatter seeded.
 	var style := boom_style(s)
-	if style == "shatter": _glitter(fx, s, p, s.hull.L)
+	if style == "shatter" and fx.quality != "low": _burn_split_sparks(fx, 36)
 	if style == "peel": fx.dim_scene(fx.now + 0.20)
-
-
-static func _pilot_death_lip(fx, s, node: Node3D, p: Vector3, normal: Vector3, frame) -> void:
-	if _sunward_tear(s):
-		PILOT.draw(fx, PILOT.SUNWARD, "scorch", p, normal, fx.now, s.hull.L * 0.45, 1.2, 1.0,
-			0.0, false, s, node, Vector3.ZERO, frame, true)
 
 
 static func _queue_body_puff(fx, s, p: Vector3, frame: Transform3D, px: float, node: Node3D = null) -> void:
@@ -5279,34 +5271,6 @@ static func _queue_body_puff(fx, s, p: Vector3, frame: Transform3D, px: float, n
 static func _burn_split_sparks(fx, count: int, draws_each := 5) -> void:
 	for i in count * draws_each:
 		fx.rng.randf()
-
-
-# R367 (issue 1399): the Glasswrights' stored light spills from the core as glittering dust that drifts and fades slowly
-# (deaths_and_hits.md, "How each faction dies": no fire and no smoke, glittering dust).
-static func _glitter(fx, s, p: Vector3, L: float) -> void:
-	_boom += 1
-	_glitter_inner(fx, s, p, L)
-	_boom -= 1
-
-
-static func _glitter_inner(fx, s, p: Vector3, L: float) -> void:
-	if fx.quality == "low": return
-	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
-	var LY = LAYERS.mod("sparks")
-	if LY != null:   # issue 2419: twinkling glass glints (fx/layers/sparks.gd); today's draws are burned
-		LY.glitter(fx, s, p, L)
-		LY.burn(fx, 36 * 5)
-		return
-	var tint := dcol(s, "spark", Color(0.86, 0.93, 1.0))
-	var size := maxf(L * 0.007, 0.045)
-	for j in 36:
-		var d: Vector3 = fx.rdir()
-		d.y *= 0.4
-		var born: float = fx.now + fx.rng.randf() * 0.35
-		var drift: float = fx.rng.randf()
-		# A point of stored light, not a motion-aligned streak. The sprite consumes the fifth draw.
-		fx._emit_spr(p if _pilot_surface_death(s) else p + d * L * 0.04, born, lerpf(1.4, 3.0, drift), tint, 1.6, size, size * 0.3,
-			SH.TICK_EMBER, inherited + d.normalized() * L * lerpf(0.04, 0.22, 1.0 - drift), 0.7)
 
 
 # R367 (issue 1399, Ryan's look pass): a styled faction's small hull has no smoke body, so its pop needs its own light: a
@@ -5356,6 +5320,11 @@ static func _fac_pop(fx, s, p: Vector3, L: float, gas_vents: int) -> void:
 
 
 static func _fac_pop_inner(fx, s, p: Vector3, L: float, gas_vents: int) -> void:
+	# The glass already has a booked core flash. Never layer a loose star over it.
+	if s.faction == "ithar":
+		fx.rng.randf()
+		if fx.quality != "low": _burn_split_sparks(fx, 18)
+		return
 	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
 	var life := 0.32
 	var kind := 0
@@ -5406,7 +5375,12 @@ static func _drum_pop_inner(fx, s, b: int, n: int, side: float) -> void:
 		sx.play("death_magazine", {"pos": pw, "death": true})
 	var origin: Vector3 = pw if _pilot_surface_death(s) else pw + nw * h.L * 0.015
 	if _pilot_surface_death(s): fx.record_surface_origin(s, "death flash", origin, pose)
-	fx.spr(origin, fx.now, 0.3, dcol(s, "light", Color(1.0, 0.78, 0.5)), 3.6, h.L * 0.04, h.L * 0.13, 0, inherited, 0.0, 0.0, 0.0, 24.0)
+	# Magazine pops stay soft. The first bright beat on a big hull belongs to its chain blast.
+	if not _sunward_tear(s) or not PILOT.death_fireball(fx, s, origin, nw, h.L * 0.13, 24.0 * PILOT.IMPACT_CROP,
+			true, pose, null, inherited):
+		fx.spr(origin, fx.now, 0.3, dcol(s, "light", Color(1.0, 0.78, 0.5)), 3.6, h.L * 0.04, h.L * 0.13, 0, inherited, 0.0, 0.0, 0.0, 24.0)
+	else:
+		fx.rng.randf()   # The old magazine sprite used one seed.
 	_burn_split_sparks(fx, 8, 2)  # direction
 
 
@@ -5595,7 +5569,8 @@ static func _secondary_on(fx, s, node_ref: WeakRef, ship_p: Vector3) -> void:
 	var frame: Transform3D = node.global_transform * Transform3D(Basis.IDENTITY, -(node.get_meta("piece_cen", Vector3.ZERO) as Vector3))
 	var p: Vector3 = frame * ship_p
 	# issue 484: secondaries vary plainly in size (the playbook floor is 75 px)
-	_blast(fx, s, p, frame.basis.y.normalized(), _death_rng(s).randf_range(76.0, 140.0), boom_col(s, "spark", Color(1.0, 0.6, 0.26)), frame)
+	_blast(fx, s, p, frame.basis.y.normalized(), _death_rng(s).randf_range(76.0, 140.0),
+		boom_col(s, "spark", Color(1.0, 0.6, 0.26)), frame, false, false)
 
 
 static func _hide_ship(s) -> void:
@@ -5725,6 +5700,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		inherited += (s.root.global_basis * (rot_t * Vector3(1, 0, 0) * h.L * 1.8 * ta)).limit_length(h.L * 1.2)
 	# issue 1077 (prototype): the strained hull's wreck stays grouped where it broke
 	var story: bool = fx.death_story and s.death_big and not organic
+	var opening_kick: bool = story and _sunward_tear(s) and not s.has_meta("death_spin") and cause != "tidal"
 	# Ryan, Nov 21 2026 (in game): frigates and destroyers still broke apart wildly and their pieces spun off very far.
 	# With the strained death on, a small metal hull's pieces part the same calm way as a big one's: slow, damped to rest
 	# about a fifth of a length apart, turning mostly about the vertical, no shoving from each other
@@ -5915,6 +5891,13 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 				bu["child_node"] = node
 				bu["child_mats"] = piece_mats
 				continue
+		elif opening_kick:
+			# Two-piece fallback: keep the distance of the old damped drift, including its anchor brake.
+			var anchored: bool = fx.dstate.get("anchors", {}).has(s.id)
+			_set_rest(node, vel / (BREAKUP_K_LIN if anchored else STORY_DAMP), ang.y / STORY_DAMP)
+		if opening_kick:
+			node.set_meta("opening_kick_at", T)
+			vel = _steer(node, T)[0]
 		if not pane_order.is_empty():
 			# Install at the original pose, then let the section nearest the hit move first.
 			release_delay = pane_order.find(i) * 0.22
@@ -5965,7 +5948,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 				fx.resolve_death_core(s, fx.ships.get(s.id) == s))
 		return
 	if s.death_big and s.has_meta("death_timeline") and not wreck["nodes"].is_empty():
-		# Beat 2: the core flash comes 0.28 s after the halves part, at the lip of the torn face; then beat 3.
+		# Beat 2: the core flashes at the lip of the torn face, on release for the Sunward.
 		var tl: DeathTimeline = s.get_meta("death_timeline")
 		var lip: Node3D = wreck["nodes"][0]
 		var local: Vector3 = lip.get_meta("tear_site", Vector3.ZERO)
@@ -6006,9 +5989,10 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		_queue_body_puff(fx, s, flash_site, flash_frame, 218.0 if s.death_tier == "destroyer" else 180.0,
 			wreck["nodes"][0] if not wreck["nodes"].is_empty() else null)
 	var flash_start := Time.get_ticks_usec()
-	_core_flash(fx, flash_site, R, 70.0, tint, null, Vector3.ZERO, s, s.death_tier, flash_frame)
-	if boom_style(s) == "shatter": _glitter(fx, s, flash_site, h.L * 0.6)
-	if not dstyle(s).is_empty(): _fac_pop(fx, s, flash_site, h.L, gas_vents)
+	var pilot_blast := _core_flash(fx, flash_site, R, 70.0, tint, null, Vector3.ZERO, s, s.death_tier, flash_frame,
+		wreck["nodes"][0] if not wreck["nodes"].is_empty() else null, flash_frame.basis.y.normalized())
+	if boom_style(s) == "shatter" and fx.quality != "low": _burn_split_sparks(fx, 36)
+	if not dstyle(s).is_empty() and not pilot_blast: _fac_pop(fx, s, flash_site, h.L, gas_vents)
 	fx.pend("split:pop", flash_start)
 	fx.resolve_death_core(s, true)
 	if pieces.is_empty():
@@ -6017,7 +6001,8 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		# and smoke alone.
 		_spawn_ship_debris(fx, s, break_origin, xf.basis.x * 2.0, 1, maxf(h.L * 0.15, 0.3), 0.0, true, xf)
 		var kind: int = fx.HOT_FLECK_SPRITE if s.faction in ["voidsworn", "corsair"] else SH.TICK_EMBER
-		fx.spr(break_origin, T, 5.0, tint, 1.2, R * 0.3, R * 0.05, kind, xf.basis.x * 2.0, 0.25, 0.0, 0.0, 12.0)
+		if s.faction != "ithar":
+			fx.spr(break_origin, T, 5.0, tint, 1.2, R * 0.3, R * 0.05, kind, xf.basis.x * 2.0, 0.25, 0.0, 0.0, 12.0)
 
 
 static func _glass_break_scrap(fx, s, nodes: Array, pane_order: Array[int], inherited: Vector3) -> void:
@@ -6034,8 +6019,10 @@ static func _glass_break_scrap(fx, s, nodes: Array, pane_order: Array[int], inhe
 	if hit.is_empty(): return
 	var p: Vector3 = frame * hit["p"]
 	var n: Vector3 = frame.basis * hit["n"]
-	if PILOT.glass_scrap(fx, frame, p, n, s.hull.L, inherited):
+	if PILOT.glass_scrap(fx, s, frame, p, n, inherited):
 		fx.record_surface_origin(s, "death debris", p, frame)
+	else:
+		_spawn_pilot_fallback(fx, s, p, inherited + n, s.hull.L * 0.03, STORY_DEBRIS_DAMP, frame)
 
 
 # Issue 484: the bite's fragments and the chips along the break, as real pieces of the hull (capped, glowing faces,
@@ -6175,8 +6162,11 @@ static func _throw_frags(fx, s, wreck: Dictionary, plan: Dictionary, lip_ref: We
 	if LYD != null:
 		LYD.death_cloud(fx, load("res://fx/fx_death.gd"), s, p, frame.basis * out_l, inherited, big, frame)
 		return
-	if _sunward_tear(s) and PILOT.fracture(fx, PILOT.SUNWARD, frame, L, inherited, p, true):
-		fx.record_surface_origin(s, "death debris", p, frame)
+	if _sunward_tear(s):
+		if PILOT.fracture(fx, s, PILOT.SUNWARD, frame, inherited, p):
+			fx.record_surface_origin(s, "death debris", p, frame)
+		else:
+			_spawn_pilot_fallback(fx, s, p, inherited + frame.basis * out_l, L * 0.03, STORY_DEBRIS_DAMP, frame)
 		return
 	if fx.death_story:
 		_spawn_ship_debris(fx, s, p, inherited, 6 if big else 4, L * 0.012, STORY_DEBRIS_DAMP, false, frame)
@@ -6206,16 +6196,17 @@ const CORE_LIGHT_REACH := {"small": 26.0, "destroyer": 30.0, "cruiser": 35.0, "c
 
 
 static func _core_flash(fx, p: Vector3, R: float, px: float, tint: Color, node: Node3D = null, local_p := Vector3.ZERO,
-		src = null, band_override := "", frame = null) -> void:
+		src = null, band_override := "", frame = null, wreck: Node3D = null, away := Vector3.UP) -> bool:
 	_boom += 1
-	_core_flash_inner(fx, p, R, px, tint, node, local_p, src, band_override, frame)
+	var authored := _core_flash_inner(fx, p, R, px, tint, node, local_p, src, band_override, frame, wreck, away)
 	_boom -= 1
+	return authored
 
 
 static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, node: Node3D = null, local_p := Vector3.ZERO,
-		src = null, band_override := "", frame = null) -> void:
+		src = null, band_override := "", frame = null, wreck: Node3D = null, away := Vector3.UP) -> bool:
 	if is_instance_valid(node): p = node.to_global(local_p)
-	if not p.is_finite() or R <= 0.0: return
+	if not p.is_finite() or R <= 0.0: return false
 	if _pilot_surface_death(src) and frame is Transform3D: fx.record_surface_origin(src, "death flash", p, frame)
 	# Main core flashes use the approved row. Issue 462: a cruiser or capital death uses its class's row
 	# (band_override), whatever its drawn length.
@@ -6233,7 +6224,17 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 	# The shader applies the readability floor to the pre-bloom card after dividing by bright_divisor.
 	# Book the floor with that bloom margin, without changing the card's size or the soft variant.
 	var booked_px := maxf(px, read_px * scale * bright_divisor) if staged else px
-	var allowed: bool = fx.flash_ok(fx.now, p, px * STAGING_UNITS_PER_PIXEL if staged else R * 3.0, booked_px, float(row[1]), hero)
+	var impact_maps := PILOT.bindings(PILOT.HIT, "flash") if staged and _sunward_tear(src) else {}
+	var authored := not impact_maps.is_empty() and not PILOT.bindings(PILOT.HIT, "core").is_empty()
+	var impact := Vector3.ZERO
+	var allowed: bool
+	if authored:
+		var core = load("res://fx/layers/core.gd")
+		impact = core.sunward_scale(band, src.flagship, 1.0)
+		# The split, unlike the chain and magazine pops, can use the reserved hero slot.
+		allowed = core.sunward_flash_ok(fx, p, impact.x, float(row[1]), hero or src.death_big)
+	else:
+		allowed = fx.flash_ok(fx.now, p, px * STAGING_UNITS_PER_PIXEL if staged else R * 3.0, booked_px, float(row[1]), hero)
 	if src != null and (LAYERS.on("core") or not PILOT.death_key(src).is_empty()):
 		src.set_meta("ls_core_refused", not allowed)
 	if staged:
@@ -6242,7 +6243,8 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		var divisor: float = float(row[4]) if soft and not shrink else bright_divisor
 		var soft_power := 0.9 if shrink else 1.25
 		var power := soft_power if soft else (1.8 if shrink else 6.0)
-		var flash := flipbook(fx, p, Vector3.UP, 0.0, "flash", life, Vector3.ZERO, power, band, src, false, true, frame)
+		var flash := flipbook(fx, p, Vector3.UP, 0.0, "flash", life, Vector3.ZERO, power, band, src, false, true, frame,
+			"", impact_maps if authored else {})
 		var mat := flash.material_override as ShaderMaterial
 		mat.set_shader_parameter("min_pixels", px)
 		mat.set_shader_parameter("read_pixels", read_px * scale)
@@ -6251,17 +6253,29 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		mat.set_shader_parameter("soft_flash", 1.0 if soft else 0.0)
 		mat.set_shader_parameter("calm_intensity", soft_power)
 		mat.set_shader_parameter("fade_soft_opacity", true)
-		var LY = LAYERS.mod("flash")
-		if LY != null:
-			LY.death_core(fx, flash, p, px, divisor, soft, dcol(src, "light", Color(0.65, 0.75, 0.91)), src)
-		else:
-			var key := PILOT.death_key(src)
-			if not key.is_empty(): PILOT.flash(fx, key, flash, p, Vector3.UP, src)
 		# Keep the heat tight on the torn lip. The moving vents, not the flash card, supply the cruiser gas.
-		mat.set_shader_parameter("pic_shape", Vector2(0.30, 0.42) if band == "cruiser" else Vector2.ONE)
+		var shape := Vector2(0.30, 0.42) if band == "cruiser" else Vector2.ONE
+		mat.set_shader_parameter("pic_shape", shape)
 		if shrink or band == "cruiser":
 			# No baked soot around the hot core (issues 2375 and 2698).
 			mat.set_shader_parameter("fac_smoke", 0.0)
+		if authored:
+			flash.set_meta("pilot_kind", PILOT.event(PILOT.HIT)["maps"]["flash"]["kind"])
+			PILOT.set_impact_cells(mat, false)
+			mat.set_shader_parameter("pic_spin", 0.0)
+			# Calibrate the crop in world space as well as at the pixel floor, before the staged read minimum.
+			var card_px := px * shape.x / divisor
+			mat.set_shader_parameter("staged_impact_scale", impact.x / card_px)
+			var fire_px := impact.x * PILOT.IMPACT_FIRE_SHARE
+			PILOT.death_fireball(fx, src, p, away, fire_px * STAGING_UNITS_PER_PIXEL, fire_px, soft,
+				frame, wreck, Vector3.ZERO, impact.y, true)
+		else:
+			var LY = LAYERS.mod("flash")
+			if LY != null:
+				LY.death_core(fx, flash, p, px, divisor, soft, dcol(src, "light", Color(0.65, 0.75, 0.91)), src)
+			else:
+				var key := PILOT.death_key(src)
+				if not key.is_empty(): PILOT.flash(fx, key, flash, p, Vector3.UP, src)
 		# R518 (issue 2669): no death of any size or faction draws the grey death front ring.
 		# Keep the faction light and its reach. A soft core gives a gentle rise instead of a sharp peak or no light.
 		var light_col := dcol(src, "light", Color(0.65, 0.75, 0.91))
@@ -6269,7 +6283,7 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 			fx.light(p, fx.now, life, 2.0, light_col, 3, CORE_LIGHT_REACH[band])
 		else:
 			fx.light(p, fx.now, life, 5.4 if shrink else 9.0, light_col, 0, CORE_LIGHT_REACH[band], true)
-		return
+		return authored
 	# Only this booking can produce a bright baked flash or its event light.
 	var atlas: String = atlas_band(R / 0.16) if src == null else src.hull.fx_band(R / 0.16)
 	if allowed:
@@ -6278,6 +6292,7 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		fx.light(p, fx.now, 0.12, 9.0, dcol(src, "light", Color(0.65, 0.75, 0.91)), 0, CORE_LIGHT_REACH[band])
 	elif not melting(src):
 		flipbook(fx, p, Vector3.UP, R * 2.8, "cool", 0.65, Vector3.ZERO, 0.5, atlas, src)
+	return false
 
 
 # A released section has its own cooling clock. Neighbouring sections remain
@@ -6940,7 +6955,7 @@ static func _leash(fx, dt: float) -> void:
 		for f in w["fires"]:
 			if not f.has("vel"): continue
 			if (f["node"] as Node).has_meta("rest_at"):
-				var st := _steer(f["node"])
+				var st := _steer(f["node"], fx.now)
 				f["vel"] = st[0]
 				var fa: Vector3 = f.get("ang", Vector3.ZERO)
 				f["ang"] = Vector3(fa.x * abrake, st[1], fa.z * abrake)
@@ -6957,7 +6972,7 @@ static func _leash(fx, dt: float) -> void:
 				bodies_at_rest = false
 				var rb := nd as RigidBody3D
 				if rb.has_meta("rest_at"):
-					var st := _steer(rb)
+					var st := _steer(rb, fx.now)
 					var spd: float = fx.anim_speed()
 					rb.linear_velocity = (st[0] as Vector3) * spd
 					rb.angular_velocity = Vector3(rb.angular_velocity.x * abrake, float(st[1]) * spd, rb.angular_velocity.z * abrake)
@@ -6986,10 +7001,13 @@ static func _leash(fx, dt: float) -> void:
 
 
 # issue 1236 round 4: a planned piece's drift and turn rate toward its rest spot and heading (_set_rest)
-static func _steer(nd: Node3D) -> Array:
+static func _steer(nd: Node3D, now: float) -> Array:
 	var to: Vector2 = (nd.get_meta("rest_at") as Vector2) - Vector2(nd.global_position.x, nd.global_position.z)
 	var dyaw := wrapf(float(nd.get_meta("rest_yaw")) - heading(nd), -PI, PI)
-	return [Vector3(to.x, 0.0, to.y) * BREAKUP_K_LIN, dyaw * BREAKUP_K_ANG]
+	# Spend more of the same travel at ignition, without changing the rest spot or turn rate.
+	var kick_age := now - float(nd.get_meta("opening_kick_at", -INF))
+	var kick := lerpf(3.2, 1.0, smoothstep(0.0, 0.24, kick_age))
+	return [Vector3(to.x, 0.0, to.y) * (BREAKUP_K_LIN * kick), dyaw * BREAKUP_K_ANG]
 
 
 # where a piece is, for the leash: the middle of its mesh's box (a piece's origin is the mean of its points, which on a

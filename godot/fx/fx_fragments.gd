@@ -189,6 +189,41 @@ static func _source_at(target, p: Vector3, out: Vector3) -> Dictionary:
 	var hit: Dictionary = target.hull.tm.intersect_segment(p + out * 0.13, p - out * 0.22)
 	if hit.is_empty():
 		return {}
+	return _finish_hit(target, hit)
+
+
+# A pilot mesh was cut from the dorsal shell. Locate its source patch on the installed
+# hull, even if a damage rebuild has replaced the visible triangles since arrival.
+static func paint_patch(target, p: Vector3, out: Vector3) -> Dictionary:
+	if target.hull.tm == null: return {}
+	var length: float = target.hull.L
+	var hit: Dictionary = target.hull.tm.intersect_segment(p + out * length, p - out * length)
+	if hit.is_empty(): return {}
+	var patch := _face_patch(target, hit)
+	if patch.is_empty(): return {}
+	var a: Vector3i = patch["corners"]
+	var row: Dictionary = patch["row"]
+	var mi := row["mi"] as MeshInstance3D
+	var si := int(row["surface"])
+	if mi.mesh == null or si >= mi.mesh.get_surface_count(): return {}
+	var material := mi.get_active_material(si)
+	if material == null: return {}
+	var arrays: Array = target.arrays_of(row["mesh"], si)
+	var ids: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	if not ids.is_empty(): a = Vector3i(ids[a.x], ids[a.y], ids[a.z])
+	var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV] if arrays[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var weights := Geometry3D.get_triangle_barycentric_coords(patch["point"], vertices[a.x], vertices[a.y], vertices[a.z])
+	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] != null else PackedColorArray()
+	var chart := PackedVector2Array([uv[a.x], uv[a.y], uv[a.z]]) if not uv.is_empty() else PackedVector2Array()
+	var from_part: Transform3D = (row["to_part"] as Transform3D).affine_inverse()
+	return {"material": material, "source": row["paint"], "uv": chart, "weights": weights,
+		"triangle": PackedVector3Array([from_part * vertices[a.x], from_part * vertices[a.y], from_part * vertices[a.z]]),
+		"contact": hit["position"],
+		"colors": PackedColorArray([colors[a.x], colors[a.y], colors[a.z]]) if not colors.is_empty() else PackedColorArray()}
+
+
+static func _face_patch(target, hit: Dictionary) -> Dictionary:
 	var face := int(hit["face_index"])
 	# Face numbers belong to the BVH. A damage rebuild can replace or split the live mesh's triangles.
 	for row in target.hull.bvh_ranges:
@@ -199,12 +234,18 @@ static func _source_at(target, p: Vector3, out: Vector3) -> Dictionary:
 				return {}
 			var at: Vector3 = (row["to_part"] as Transform3D) * (hit["position"] as Vector3)
 			var corners := HULL.face_corners(face - start, row["strip"])
-			var paint: BaseMaterial3D = row["paint"]
-			if paint == null or paint.albedo_texture == null:
-				return {}
-			var arrays: Array = target.arrays_of(row["mesh"], int(row["surface"]))
-			return _finish(mi.global_transform.basis, arrays, paint, corners, at)
+			return {"row": row, "point": at, "corners": corners}
 	return {}
+
+
+static func _finish_hit(target, hit: Dictionary) -> Dictionary:
+	var patch := _face_patch(target, hit)
+	if patch.is_empty(): return {}
+	var row: Dictionary = patch["row"]
+	var paint := row["paint"] as BaseMaterial3D
+	if paint == null or paint.albedo_texture == null: return {}
+	var arrays: Array = target.arrays_of(row["mesh"], int(row["surface"]))
+	return _finish(row["mi"].global_transform.basis, arrays, paint, patch["corners"], patch["point"])
 
 
 # Use the original BVH ranges. Damage can replace the visible surface, but the
@@ -334,7 +375,7 @@ class Pool:
 		var tint: Color = finish.get("tint", Color.WHITE)
 		var factors: Vector4 = finish.get("finish", Vector4.ONE)
 		particle.append_array(PackedFloat32Array([uv.x, uv.y, u.x, u.y, v.x, v.y, slot, finish.get("normal_scale", 0.0),
-			tint.r, tint.g, tint.b, factors.x, factors.y, factors.z, factors.w, finish.get("death_finish", 0.0)]))
+			tint.r, tint.g, tint.b, factors.x, factors.y, factors.z, factors.w, 0.0]))
 		if particles.size() == cap:
 			_drop_expired(_now)
 		if particles.size() == cap:

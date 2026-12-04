@@ -143,7 +143,6 @@ func _check_pilot_warmup(fx: FX) -> void:
 	var live: Dictionary = {
 		"layer pilot": ["PilotWarmCard", -1, PILOT.card_material(fx, {})],
 		"Sunward cut tell": ["PilotWarmTell", -1, PILOT.tell_material(fx)],
-		"pilot death finish": ["PilotWarmPlate", 1, PILOT._piece_finish(fx, false, true)],
 	}
 	for label in live:
 		var row: Array = live[label]
@@ -151,11 +150,6 @@ func _check_pilot_warmup(fx: FX) -> void:
 		var warmed: bool = mat != null and mat in kept and mat.shader == row[2].shader
 		check(warmed, label + " was drawn and shares its live shader")
 		if warmed: print("  warmed " + label)
-	for row in [["PilotWarmPane", "Glasswright pane finish"], ["PilotWarmRib", "Glasswright pearl finish"]]:
-		var mat := _stage_material(stage, row[0], 0) as StandardMaterial3D
-		var warmed := mat != null and mat in kept and mat.disable_fog and not mat.emission_enabled
-		check(warmed, row[1] + " was drawn on authored debris and kept")
-		if warmed: print("  warmed " + row[1])
 	var cap := _stage_material(stage, "DeathWarmCap") as ShaderMaterial
 	var backing := DEATH._slag_material({"cap_kind": DEATH.CAP_GLASS})
 	var cap_warmed := cap != null and cap.shader == backing.shader

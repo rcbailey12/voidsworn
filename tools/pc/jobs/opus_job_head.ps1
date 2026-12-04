@@ -1,8 +1,8 @@
 # Issue 1303: the PowerShell half of opus_job_head.bat (one shared head for helper PC proof bats). Actions:
-#   live <folder>                              exit 0 only when the folder is tools_live\<current.txt>\pc\jobs: the
-#                                              head must be the installed current main copy, never an older version
+#   live <folder>                              exit 0 only when the folder is the selected tools_live version's pc\jobs:
+#                                              the head must come from the same installed copy as job_wrap
 #   bundle <head folder> <JW_TOOLS> <JW_HASHES> <premerge 0|1>
-#                                              after job_wrap init: JW_TOOLS and JW_HASHES must be the current
+#                                              after job_wrap init: JW_TOOLS and JW_HASHES must be the selected
 #                                              version's pc folder and hashes.txt, and hashes.txt must match tmo.bat,
 #                                              run_timeout.ps1 and (unless premerge) this head's .bat and .ps1
 #   watchdog <tools pc folder>                 tmo.bat and run_timeout.ps1 must both exist; prints each path and sha256
@@ -72,7 +72,7 @@
 #   survey                                     read only: every job attempt and ship clone under voidsworn_test with its
 #                                              size and what the rules above would do with it. Deletes nothing.
 # Nothing else is deleted. Test settings (helper_clone's): PC_TEST_HELPER=1, PC_TEST_HELPER_VT, PC_TEST_SOURCE, PC_TEST_REALU.
-param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate')][string]$Action,
+param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slotcompare', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'worldcache', 'slotpayloads')][string]$Action,
       [string]$A = '', [string]$B = '', [string]$C = '', [string]$D = '', [string]$Folder = '', [scriptblock]$PrepareSlot)
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'runner_common.ps1') publication-library
 $ErrorActionPreference = 'Stop'
@@ -81,6 +81,8 @@ try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch {
 # Issue 1739: sizes say what removal really frees (a hard link shared outside a checkout frees nothing). Optional.
 $diskSpaceHelpers = Join-Path (Split-Path -Parent $PSScriptRoot) 'disk_space.ps1'
 if (Test-Path -LiteralPath $diskSpaceHelpers) { . $diskSpaceHelpers }
+$payloadHelpers = Join-Path $PSScriptRoot 'slot_payloads.ps1'
+if (Test-Path -LiteralPath $payloadHelpers) { . $payloadHelpers }
 $test = [bool]$env:PC_TEST_HELPER
 $unix = $PSVersionTable.Platform -eq 'Unix'
 $sep = [IO.Path]::DirectorySeparatorChar
@@ -133,12 +135,15 @@ function Run-Git {
   Invoke-CheckedPCGit $gitExe $args
 }
 function Hash($path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLowerInvariant() }
-function Current-Pc {
+function Get-JobToolsPc {
   $live = Join-Path $vt 'tools_live'
-  $file = Join-Path $live 'current.txt'
-  if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "no $file" }
-  $version = ([IO.File]::ReadAllText($file)).Trim()
-  if ($version -notmatch '\A[A-Za-z0-9._-]+\z') { throw "tools_live\current.txt is not a version name: $version" }
+  $version = $env:PC_PREPARED_TOOLS_VERSION
+  if (-not $version) {
+    $file = Join-Path $live 'current.txt'
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "no $file" }
+    $version = ([IO.File]::ReadAllText($file)).Trim()
+  }
+  if ($version -notmatch '\A[A-Za-z0-9][A-Za-z0-9._-]*\z' -or $version.EndsWith('.')) { throw "invalid tools_live version: $version" }
   return [IO.Path]::GetFullPath((Join-Path (Join-Path $live $version) 'pc')).TrimEnd('\', '/')
 }
 
@@ -148,7 +153,7 @@ function Test-Paused {
   if (-not (Test-Path -LiteralPath $flag -PathType Leaf)) { return $false }
   return [string](Get-Content -LiteralPath $flag -TotalCount 1) -match '^GPU not cleared: paused by the Board\b'
 }
-function Get-KeptWork($repo, $src, $rec, $codeDir, $export, [switch]$Slot) {
+function Get-KeptWork($repo, $src, $rec, $codeDir, $export, [switch]$Slot, $Warm) {
   # Every tracked change (staged or not) and every untracked or ignored path that is not proven rebuildable:
   #  - godot/.godot/ (Godot's import cache and editor state);
   #  - a file under godot/gen/ or godot/assets/ships/ whose sha256 matches the ships step's copy-time record ($rec,
@@ -157,20 +162,19 @@ function Get-KeptWork($repo, $src, $rec, $codeDir, $export, [switch]$Slot) {
   #  - a file under $codeDir (godot/assets/ships/<code>/, ship clones only) byte for byte the same as the file of that
   #    name in the job's collected export ($export), tracked or not;
   #  - a byte copy of a file the pin tracks (the probe copies in godot/bench);
-  #  - outside slot resets, a .import or .uid sidecar whose own file is tracked or proven above.
-  # Slot resets require proof for each ship scene, resource and sidecar they can remove, not proof for a sibling GLB.
+  #  - a generated .import or .uid sidecar whose own file is tracked or proven above.
+  # A warm reset also retains a ship sidecar when its owner survives or is updated from the installed fleet.
   # Anything else, such as a new or changed ship file a job wrote, is listed (Artoo, PR 1326); the caller saves it
   # before any removal (Save-Leftovers) or keeps the checkout.
   $ErrorActionPreference = 'Continue'
   if ($null -eq $rec) { $rec = @{} }
-  $raw = (& $gitExe --no-optional-locks -C $repo -c core.quotepath=false status --porcelain=v1 -z --untracked-files=all --ignored=traditional 2>$null) -join "`n"
+  $raw = (& $gitExe --no-optional-locks -C $repo -c core.quotepath=false status --porcelain=v1 -z --no-renames --untracked-files=all --ignored=traditional 2>$null) -join "`n"
   if ($LASTEXITCODE -ne 0) { return @('git status failed') }
   $keep = @(); $copies = @(); $sidecars = @(); $proven = @{}
   foreach ($e in ($raw -split "`0")) {
     if ($e.Length -lt 4) { continue }
     $code = $e.Substring(0, 2); $rel = $e.Substring(3)
-    # A staged change is never saved and removed: the index can hold bytes no patch of the working files shows (Artoo on
-    # PR 1498: MM after restoring only the file). Save-Leftovers refuses it, so the checkout stays.
+    # The index can hold bytes no patch of the working files shows (Artoo on PR 1498). Classify it separately.
     if ($code[0] -ne ' ' -and $code -ne '??' -and $code -ne '!!') { $keep += "staged: $rel"; continue }
     $mineFile = { $m = Get-Item -LiteralPath (Join-Path $repo $rel.Replace('/', $sep)) -Force -ErrorAction SilentlyContinue
       if ($m -is [IO.FileInfo] -and -not ($m.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $m } else { $null } }
@@ -195,6 +199,10 @@ function Get-KeptWork($repo, $src, $rec, $codeDir, $export, [switch]$Slot) {
         if ($src) { $from = Join-Path $src ($rel.Substring(6).Replace('/', $sep)) }
       }
     }
+    if ($Warm -and $shipCopy) {
+      $Warm.Old.Add($rel)
+      if ($rel -cmatch '\.(?:import|uid)\z' -and (& $mineFile)) { $sidecars += $rel; continue }
+    }
     if ($shipCopy) {
       $mine = & $mineFile
       if ($mine) {
@@ -202,6 +210,12 @@ function Get-KeptWork($repo, $src, $rec, $codeDir, $export, [switch]$Slot) {
         # cannot be read proves nothing.
         $h = $null
         try { $h = Hash $mine.FullName } catch { $h = $null }
+        if ($h -and $Warm -and $Warm.Source.ContainsKey($rel)) {
+          $installed = $Warm.Source[$rel]
+          if ($mine.Length -eq $installed.Length -and $h -eq (Hash $installed.FullName)) {
+            $Warm.Keep[$rel] = $h; $proven[$rel] = $true; continue
+          }
+        }
         if ($h -and $rec.ContainsKey($rel) -and $rec[$rel] -eq $h) { $proven[$rel] = $true; continue }
         if ($h -and $from) {
           $theirs = Get-Item -LiteralPath $from -Force -ErrorAction SilentlyContinue
@@ -230,6 +244,10 @@ function Get-KeptWork($repo, $src, $rec, $codeDir, $export, [switch]$Slot) {
   }
   foreach ($rel in $sidecars) {
     $own = $rel -replace '\.(import|uid)\z', ''
+    if ($Warm -and $Warm.Old.Contains($rel) -and $Warm.Source.ContainsKey($own) -and
+        ($paths.ContainsKey($own) -or $proven.ContainsKey($own))) {
+      $Warm.Sidecars[$rel] = $own
+    }
     if (-not ($paths.ContainsKey($own) -or $proven.ContainsKey($own))) { $keep += "new: $rel" }
   }
   return $keep
@@ -250,13 +268,14 @@ function Get-LeftoverCap {
   if ($test -and $env:PC_TEST_LEFTOVER_CAP) { return [long]$env:PC_TEST_LEFTOVER_CAP }
   return [long]200MB
 }
-function Save-Leftovers($repo, [string[]]$work, $dest) {
+function Save-Leftovers($repo, [string[]]$work, $dest, [ref]$slotPatches) {
   # Issue 1497: a passing job nearly always leaves a few small files of its own in the checkout (build_info.json, Godot
   # .import sidecars of ship files, probe copies), and keeping 20 GB for them filled C: on Nov 21. Save them with the
   # results, read every copy back, then the checkout can go. Throws (and the checkout stays) on anything it cannot save.
-  $changed = @(); $new = @()
+  $changed = @(); $staged = @(); $new = @()
   foreach ($w in $work) {
     if ($w.StartsWith('changed: ')) { $changed += $w.Substring(9) }
+    elseif ($slotPatches -and $w.StartsWith('staged: ')) { $staged += $w.Substring(8) }
     elseif ($w.StartsWith('new: ')) {
       $rel = $w.Substring(5)
       if ($rel.EndsWith('/') -or $rel.Contains('..')) { throw "a folder of its own (a nested repo?) or odd path: $rel" }
@@ -276,11 +295,31 @@ function Save-Leftovers($repo, [string[]]$work, $dest) {
   $null = [IO.Directory]::CreateDirectory($dest)
   Assert-NoLinks $dest
   $list = @("checkout $repo", "HEAD $((Run-Git -C $repo rev-parse HEAD) | Select-Object -Last 1)")
-  if ($changed.Count) {
+  $diff = @('-C',$repo,'-c','core.quotepath=false','diff','--binary','--no-ext-diff','--no-textconv','--no-color')
+  if ($staged.Count) {
+    # A normal patch can save stage zero, not the three entries of an unresolved path. Leave those to slot recovery.
+    $unmerged = @(Run-Git -C $repo ls-files --unmerged | Where-Object { $_ })
+    if ($unmerged.Count) { throw 'staged: unresolved index entries cannot be saved as a patch' }
+    $patch = Join-Path $dest 'index.patch'
+    Run-Git @diff --cached ('--output=' + $patch) HEAD | Out-Null
+    $indexBytes = (Get-Item -LiteralPath $patch -ErrorAction Stop).Length
+    if (-not $indexBytes) { throw 'no staged changes were written to index.patch' }
+    $slotPatches.Value += $patch
+    $bytes += $indexBytes
+    if ($bytes -gt $cap) { throw ("index.patch brings the saved files to {0:N0} MB, more than {1:N0} MB" -f ($bytes / 1MB), ($cap / 1MB)) }
+    foreach ($rel in $staged) { $list += "staged (in index.patch): $rel" }
+    $list += 'Apply index.patch to HEAD first, then changes.patch if nonempty.'
+  }
+  if ($changed.Count -or $staged.Count) {
     $patch = Join-Path $dest 'changes.patch'
-    Run-Git -C $repo -c core.quotepath=false diff --binary ('--output=' + $patch) HEAD | Out-Null
+    # With index.patch present, save worktree changes relative to the index, not to HEAD.
+    $worktreeDiff = $diff + ('--output=' + $patch)
+    if (-not $staged.Count) { $worktreeDiff += 'HEAD' }
+    Run-Git @worktreeDiff | Out-Null
     if (-not (Test-Path -LiteralPath $patch -PathType Leaf)) { throw 'no changes.patch was written' }
-    $bytes += (Get-Item -LiteralPath $patch).Length
+    $patchBytes = (Get-Item -LiteralPath $patch).Length
+    if ($slotPatches -and $patchBytes) { $slotPatches.Value += $patch }
+    $bytes += $patchBytes
     if ($bytes -gt $cap) { throw ("changes.patch brings the saved files to {0:N0} MB, more than {1:N0} MB" -f ($bytes / 1MB), ($cap / 1MB)) }
     foreach ($rel in $changed) { $list += "changed (in changes.patch): $rel" }
   }
@@ -293,7 +332,7 @@ function Save-Leftovers($repo, [string[]]$work, $dest) {
     $list += "copied $h $($files[$i].Length) $($new[$i])"
   }
   [IO.File]::WriteAllLines((Join-Path $dest 'leftovers.txt'), [string[]]$list)
-  return ("saved {0} changed and {1} new file(s), {2:N1} MB, to {3}" -f $changed.Count, $new.Count, ($bytes / 1MB), $dest)
+  return ("saved {0} changed and {1} new file(s), {2:N1} MB, to {3}" -f ($changed.Count + $staged.Count), $new.Count, ($bytes / 1MB), $dest)
 }
 function Remove-LinkSafeTree($root) {
   # scratch_done.ps1's walk: a link is removed as a link and never followed; read-only files (git packs) are cleared first.
@@ -897,19 +936,80 @@ function Invoke-WithPinnedMirror($pin, [scriptblock]$then) {
 
 # ---------------------------------------------------------------------------------------------- warm slots (issue 1659)
 # Ryan, Nov 22 2026 (Wave 2.1): a job resets a warm slot to its pin instead of making a fresh checkout per attempt (about
-# 10 GB real each: the ships copy and the import cache). Three slots under voidsworn_test\slots: slot_gpu_1, slot_gpu_2
-# (OJ_SLOT_KIND=gpu, the default) and slot_cpu (cpu). Each holds one reused `clone --local` of repo-mirror.git in repo\,
+# one slot's worth of real space: the ships copy and import cache are not linked). The names and buffer come
+# from facts.json; slot_cpu is for CPU jobs.
+# Each holds one reused `clone --local` of repo-mirror.git in repo\,
 # so git objects stay hardlinked and the mirror's locking is unchanged. A slot's lease (.slot-lease) is held open by a
 # hidden holder process for the whole job; it lets go when the job's cmd exits or the tail asks (slotrelease). Before a
 # reset, anything the last job left in the slot that is not proven rebuildable is saved into that job's attempt
 # (Get-KeptWork and Save-Leftovers, as dropcheckouts does); when that cannot be done the slot is set aside with hold.txt
-# for the Board and another slot is used. The reset is a forced checkout of the pin and `git clean -ffdx` that keeps only
-# godot\.godot (the warm import cache) and non-ship *.import sidecars; it deletes only inside voidsworn_test\slots.
+# for the Board and another slot is used. The reset keeps the import cache, non-ship *.import sidecars and the
+# unchanged fleet with its local sidecars. It deletes only inside voidsworn_test\slots.
 $slotsRoot = Join-Path $vt 'slots'
 function Get-SlotNames($kind) {
-  if ($kind -eq 'gpu') { return @('slot_gpu_1', 'slot_gpu_2') }
+  if ($kind -eq 'gpu') { return (Get-PcGpuFacts).warmSlots }
   if ($kind -eq 'cpu') { return @('slot_cpu') }
   throw "OJ_SLOT_KIND must be gpu or cpu, got: $kind"
+}
+function Get-CheckedCacheSlot($attempt) {
+  $held = Get-HeldSlot $attempt
+  if (-not $held -or (Split-Path -Parent $held.Dir) -ine $slotsRoot -or
+      (Split-Path -Leaf $held.Dir) -notin ((Get-SlotNames gpu) + (Get-SlotNames cpu))) { throw 'no matching warm slot' }
+  Assert-SlotDir $held.Dir
+  return $held.Dir
+}
+function Update-WorldCache($attempt, $mode) {
+  if ($mode -notin 'open', 'save') { throw 'worldcache expects open or save' }
+  $slot = Get-CheckedCacheSlot $attempt
+  # Old Godot pins write key.tmp and used.json.tmp by fixed names. Share only completed
+  # maps, via hard links, with a private writer directory per checkout lease.
+  $root = Join-Path $slotsRoot 'world_bakes_v3'
+  $local = Join-Path $slot 'world_bakes_v3'
+  foreach ($dir in $root, $local) {
+    $null = [IO.Directory]::CreateDirectory($dir)
+    if (-not (Test-PlainDir (Get-Item -LiteralPath $dir -Force))) { throw "not a plain world cache: $dir" }
+  }
+  try { $lock = [IO.File]::Open((Join-Path $root '.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
+  catch [IO.IOException] { return $local } # Use the warm local view if another slot is publishing.
+  try {
+    $from, $to = if ($mode -eq 'open') { $root, $local } else { $local, $root }
+    $maps = { param($folder)
+      Get-ChildItem -LiteralPath $folder -File | Where-Object {
+        $_.Name -cmatch '\A[0-9a-f]{64}\.(?:bake|bc7|png)\z' -and
+        -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+      }
+    }
+    $known = @(& $maps $to)
+    $bytes = [long](($known | Measure-Object Length -Sum).Sum)
+    $cap = 500MB # world_bake.gd CACHE_CAP_BYTES
+    foreach ($file in @(& $maps $from) | Sort-Object LastWriteTimeUtc -Descending) {
+      $dst = Join-Path $to $file.Name
+      if ((Test-Path -LiteralPath $dst) -or $file.Length -gt $cap) { continue }
+      if ($mode -eq 'save') {
+        while ($bytes + $file.Length -gt $cap -and $known.Count) {
+          $old = $known | Sort-Object LastWriteTimeUtc | Select-Object -First 1
+          [IO.File]::Delete($old.FullName)
+          $bytes -= $old.Length
+          $known = @($known | Where-Object Name -cne $old.Name)
+        }
+      }
+      if ($bytes + $file.Length -gt $cap) { continue }
+      $null = New-Item -ItemType HardLink -Path $dst -Target $file.FullName
+      $bytes += $file.Length
+      if ($mode -eq 'save') { $known += Get-Item -LiteralPath $dst }
+    }
+  } finally { $lock.Dispose() }
+  return $local
+}
+function Get-ColdGpuSlotHold($dir, $facts) {
+  $name = Split-Path -Leaf $dir
+  if ([array]::IndexOf($facts.warmSlots, $name) -lt $facts.alwaysAvailableWarmSlots -or
+      (Test-Path -LiteralPath (Join-Path $dir 'repo'))) { return }
+  $disk = Get-PcDiskSettings (Join-Path $vt 'work217/runner_settings.txt')
+  $need = $disk.Floor + $facts.warmSlotGiB
+  $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($vt))
+  $free = Read-PcFreeBytes $drive
+  if ($free -le $need * 1GB) { return ('{0}: disk has {1:F2} GiB free, need > {2} GiB to seed' -f $name, ($free / 1GB), $need) }
 }
 function Get-OwnerProcess {
   # The cmd.exe running the job bat is this script's parent; its exit ends the lease.
@@ -944,21 +1044,132 @@ function Start-SlotHolder($dir, $owner, $ownerStart, $token, $attempt) {
   else { $null = Start-Process -WindowStyle Hidden -FilePath $exe -ArgumentList ($argList | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) }
 }
 function Get-SlotWaitMinutes { if ($env:OJ_SLOT_WAIT_MINUTES -match '\A[0-9]{1,4}\z') { return [int]$env:OJ_SLOT_WAIT_MINUTES }; return 360 }
+function Get-SlotHoldMarker($dir) {
+  # A daemon marker being cleared still holds the slot, just like hold.txt.
+  $file = Get-Item -LiteralPath (Join-Path $dir 'hold.txt') -Force -ErrorAction SilentlyContinue
+  if ($file) { return $file }
+  return Get-ChildItem -LiteralPath $dir -Force -File -Filter 'hold.txt.*.clearing' -ErrorAction SilentlyContinue | Select-Object -First 1
+}
+function Get-SlotHoldInfo($dir, $file) {
+  $age = [long][Math]::Max(0, [Math]::Floor(([DateTime]::UtcNow - $file.LastWriteTimeUtc).TotalSeconds))
+  $reason = 'hold marker unreadable'
+  if ($file -is [IO.FileInfo] -and -not ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    try {
+      $reader = [IO.File]::OpenText($file.FullName)
+      try { $line = $reader.ReadLine() } finally { $reader.Dispose() }
+      if ($line) { $reason = $line }
+    } catch { }
+  }
+  $old = $age -ge (Get-PcGpuFacts).holdAlertSeconds
+  return @{ slot = (Split-Path -Leaf $dir); reason = $reason; age_seconds = $age; old = $old;
+    held_at = $file.LastWriteTimeUtc.ToString('o'); marker = $file.Name }
+}
+function Write-SlotBoardEvent($kind, $hold, $job, $archive = '') {
+  $board = Join-Path $vt 'board'
+  $log = Join-Path $board 'ALERT_gpu_slots.jsonl'
+  try {
+    Assert-NoLinks $log
+    $null = [IO.Directory]::CreateDirectory($board)
+    Assert-NoLinks $log
+    $event = @{} + $hold
+    $event.kind = $kind; $event.job = $job; $event.at = [DateTime]::UtcNow.ToString('o')
+    if ($archive) { $event.archive = $archive }
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($event | ConvertTo-Json -Compress) + "`r`n")
+    for ($i = 0; $i -lt 10; $i++) {
+      try { $stream = [IO.File]::Open($log, 'Append', 'Write', 'Read'); break }
+      catch [IO.IOException] { if ($i -eq 9) { throw }; Start-Sleep -Milliseconds 50 }
+    }
+    try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+    Write-Host "GPU slot $kind for ${job}: $($hold.slot), $($hold.age_seconds)s old, $($hold.reason)"
+    return $true
+  } catch {
+    [Console]::Error.WriteLine("GPU slot $kind for ${job}: $($hold.slot), $($hold.age_seconds)s old, $($hold.reason) (board event write failed: $($_.Exception.Message))")
+    return $false
+  }
+}
+function Save-SlotReceipt($path, $data) {
+  # The queue or slot reset lock serializes access. A receipt interrupted by a crash is not proof.
+  Assert-NoLinks $path
+  [IO.File]::WriteAllText($path, ($data | ConvertTo-Json -Compress))
+}
+function Get-LiveSlotOwner($dir) {
+  $prev = Join-Path $dir 'owner.txt'
+  if (Test-Path -LiteralPath $prev -PathType Leaf) {
+    Assert-NoLinks $prev
+    $txt = [IO.File]::ReadAllText($prev)
+    if ($txt -notmatch '(?m)^released' -and $txt -match '(?m)^job process ([0-9]+) ([0-9]+)\r?$' -and
+        (Test-SameProcess ([int]$Matches[1]) ([long]$Matches[2]))) { return [int]$Matches[1] }
+  }
+}
+function Test-GpuWarmQueueSlot($queue, $job) {
+  if ((Split-Path -Parent $queue) -ine $vt -or (Split-Path -Leaf $queue) -ne 'queue') { throw 'not the GPU watcher queue' }
+  $batch = [IO.File]::ReadAllText((Join-Path $queue $job))
+  # The GPU queue defaults to warm. Leave explicit fresh and CPU jobs to their own checkout paths.
+  if ($batch -match '(?im)^[ \t]*set[ \t]+(?:"OJ_SLOTS=0"|"OJ_SLOT_KIND=cpu"|OJ_SLOTS=0|OJ_SLOT_KIND=cpu)[ \t]*\r?$') { return $true }
+  $facts = Get-PcGpuFacts
+  $holds = @(); $free = $false
+  foreach ($name in (Get-SlotNames gpu)) {
+    $dir = Join-Path $slotsRoot $name
+    Assert-NoLinks $dir
+    if (Get-ColdGpuSlotHold $dir $facts) { continue }
+    if ($file = Get-SlotHoldMarker $dir) { $holds += Get-SlotHoldInfo $dir $file; continue }
+    $lease = $null
+    try {
+      # This is a look, not a lease. The job still proves ownership before touching the checkout.
+      $lease = Open-SlotReviewLock (Join-Path $dir '.slot-lease') $true
+      if ($file = Get-SlotHoldMarker $dir) { $holds += Get-SlotHoldInfo $dir $file }
+      elseif (-not (Get-LiveSlotOwner $dir)) { $free = $true }
+    } catch [IO.IOException] { } finally { if ($lease) { $lease.Dispose() } }
+  }
+  # Keep one poll receipt so a 5-second retry does not flood the Board. A new job, new hold, or old-age crossing reports again.
+  $receipt = Join-Path $queue 'logs/gpu_warm_wait.json'
+  Assert-NoLinks $receipt
+  $seen = @()
+  if (Test-Path -LiteralPath $receipt) {
+    try { $seen = @((ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($receipt))).keys) }
+    catch { Write-Warning 'GPU queue wait receipt unreadable, reporting current holds again' }
+  }
+  $next = @()
+  foreach ($hold in $holds) {
+    if ($free -and -not $hold.old) { continue }
+    $kind = if ($free) { 'hold-aged' } else { 'queue-wait' }
+    $key = "$kind|$job|$($hold.slot)|$($hold.marker)|$($hold.held_at)|$($hold.old)|$($hold.reason)"
+    if ($key -cin $seen -or (Write-SlotBoardEvent $kind $hold $job)) { $next += $key }
+  }
+  if (-not $free -and -not $holds.Count) {
+    $key = "busy|$job"
+    if ($key -cnotin $seen) { Write-Host "GPU queue waiting for ${job}: no free warm slot (leases or cold-slot disk floor)" }
+    $next += $key
+  }
+  if (($next -join "`n") -cne ($seen -join "`n")) { Save-SlotReceipt $receipt @{ keys = $next } }
+  return $free
+}
 function Enter-Slot($attempt) {
   # Takes a free slot of OJ_SLOT_KIND for this attempt (waits up to OJ_SLOT_WAIT_MINUTES, 360) and records it in the
   # attempt's slot.txt: "<slot folder>|<token>". Returns the slot folder.
   $kind = if ($env:OJ_SLOT_KIND) { $env:OJ_SLOT_KIND } else { 'gpu' }
   $names = Get-SlotNames $kind
+  if ($env:OJ_SLOT_AVOID) {
+    if ($env:OJ_SLOT_AVOID -notin $names) { throw 'slot to avoid is not in this slot group' }
+    $names = @($names | Where-Object { $_ -ne $env:OJ_SLOT_AVOID })
+    if (-not $names.Count) { throw 'comparison needs another slot in this group' }
+  }
+  $facts = if ($kind -eq 'gpu') { Get-PcGpuFacts }
   if (-not (Test-Path -LiteralPath $slotsRoot)) { $null = New-Item -ItemType Directory -Path $slotsRoot }
   $owner = Get-OwnerProcess; $ownerStart = Get-ProcStart $owner
   if (-not $ownerStart) { throw "cannot read the job's own process ($owner)" }
-  $deadline = [DateTime]::UtcNow.AddMinutes((Get-SlotWaitMinutes)); $said = $false
+  $deadline = [DateTime]::UtcNow.AddMinutes((Get-SlotWaitMinutes)); $said = $false; $seen = @{}
   while ($true) {
+    $diskHold = ''; $holds = @()
     foreach ($n in $names) {
       $dir = Join-Path $slotsRoot $n
+      if ($facts) {
+        $why = Get-ColdGpuSlotHold $dir $facts
+        if ($why) { $diskHold = $why; continue }
+      }
       if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Path $dir }
       Assert-SlotDir $dir
-      if (Test-SlotHold $dir) { continue }
+      if ($file = Get-SlotHoldMarker $dir) { $holds += Get-SlotHoldInfo $dir $file; continue }
       try { ([IO.File]::Open((Join-Path $dir '.slot-lease'), 'OpenOrCreate', 'ReadWrite', 'None')).Dispose() } catch [IO.IOException] { continue }
       $token = [guid]::NewGuid().ToString('N')
       Start-SlotHolder $dir $owner $ownerStart $token $attempt
@@ -970,6 +1181,7 @@ function Enter-Slot($attempt) {
       # Holds are read again under the new lease (Astra run 5 on PR 1835): a hold the PC daemon restored while this
       # claimant was between its two looks is seen here, and the slot is let go untouched.
       if ($got -like 'held *' -and (Test-SlotHeld $dir $token) -and (Test-SlotHold $dir)) {
+        if ($file = Get-SlotHoldMarker $dir) { $holds += Get-SlotHoldInfo $dir $file }
         [IO.File]::WriteAllText((Join-Path $dir "release_$token"), 'held by hold.txt'); continue
       }
       if ($got -like 'held *' -and (Test-SlotHeld $dir $token)) {
@@ -979,16 +1191,19 @@ function Enter-Slot($attempt) {
       }
       if (-not $got) { [IO.File]::WriteAllText((Join-Path $dir "release_$token"), 'no answer') }
     }
+    if ($kind -eq 'gpu') {
+      foreach ($hold in $holds) {
+        $key = "$($hold.slot)|$($hold.held_at)|$($hold.old)|$($hold.reason)"
+        if (-not $seen[$key] -and (Write-SlotBoardEvent 'runner-wait' $hold $attempt)) { $seen[$key] = $true }
+      }
+    }
     if ([DateTime]::UtcNow -ge $deadline) { throw "no free $kind slot after $(Get-SlotWaitMinutes) minutes ($($names -join ', '))" }
-    if (-not $said) { Write-Output "waiting for a free $kind slot ($($names -join ', '))"; $said = $true }
+    if (-not $said) { Write-Output "waiting for a free $kind slot ($($names -join ', ')) $diskHold"; $said = $true }
     Start-Sleep -Seconds $(if ($test) { 1 } else { 15 })
   }
 }
 function Test-SlotHold($dir) {
-  # The slot is set aside for the Board: hold.txt, or the PC daemon's in-flight marker while it is being cleared
-  # (pc_daemon.js clearInFlight renames it to hold.txt.<token>.clearing for a moment).
-  if (Test-Path -LiteralPath (Join-Path $dir 'hold.txt')) { return $true }
-  return [bool]@(Get-ChildItem -LiteralPath $dir -Force -File -Filter 'hold.txt.*.clearing' -ErrorAction SilentlyContinue).Count
+  return [bool](Get-SlotHoldMarker $dir)
 }
 function Test-SlotHeld($dir, $token) {
   # Artoo on PR 1728: a holder stopped abruptly leaves its marker behind, so the marker alone proves nothing. All three
@@ -1011,9 +1226,141 @@ function Get-HeldSlot($attempt) {
   if (-not (Test-SlotHeld $parts[0] $parts[1])) { throw "the lease on $($parts[0]) is no longer held for this attempt; nothing in it was touched" }
   return @{ Dir = $parts[0]; Token = $parts[1] }
 }
-function Set-SlotHold($dir, $why, $u) {
-  # The slot is set aside for the Board (Enter-Slot skips it) and the caller moves on or fails; nothing in it is changed.
-  [IO.File]::WriteAllText((Join-Path $dir 'hold.txt'), "$why`r`nlast use: $($u.attempt) $($u.name)`r`nThe Board removes this file once it has looked.`r`n")
+function Get-HeldRecoveryFiles($repo, $relative) {
+  if ([IO.Path]::IsPathRooted($relative) -or $relative -match '[:\\]|(?:^|/)\.\.?(/|$)') { throw "unsafe recovery path: $relative" }
+  $path = Join-Path $repo $relative
+  Assert-NoLinks $path
+  $file = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  if ($file -is [IO.DirectoryInfo]) {
+    foreach ($child in (Get-ChildItem -LiteralPath $path -Force)) { Get-HeldRecoveryFiles $repo "$relative/$($child.Name)" }
+  } elseif ($file -is [IO.FileInfo]) {
+    if ($relative.StartsWith('.git/objects/', [StringComparison]::Ordinal)) {
+      # Exact mirror objects can be reused by recovery. Include every object the mirror does not have.
+      $shared = Join-Path $mirror $relative.Substring(5)
+      Assert-NoLinks $shared
+      $copy = Get-Item -LiteralPath $shared -Force -ErrorAction SilentlyContinue
+      if ($copy -is [IO.FileInfo] -and $copy.Length -eq $file.Length) {
+        if (Get-Command Get-FileIdentity -ErrorAction SilentlyContinue) {
+          $identity = Get-FileIdentity $path
+          if ($identity -and $identity.Id -eq (Get-FileIdentity $copy.FullName).Id) { return }
+        }
+        if ((Hash $copy.FullName) -eq (Hash $path)) { return }
+      }
+    }
+    @{ Path = $relative; File = $file }
+  }
+}
+function Get-SlotUseStamp($dir) {
+  $last = Join-Path $dir 'last_use.txt'
+  Assert-NoLinks $last
+  if (Test-Path -LiteralPath $last -PathType Leaf) { return Hash $last }
+  return 'missing'
+}
+function Save-HeldSlotRecovery($dir, $why, $u) {
+  $repo = Join-Path $dir 'repo'
+  Assert-NoLinks (Join-Path $repo '.git')
+  if (-not (Test-PlainDir (Get-Item -LiteralPath (Join-Path $repo '.git') -Force))) { throw 'slot Git directory is not plain' }
+  if (Test-Path -LiteralPath (Join-Path $repo '.git/objects/info/alternates')) { throw 'slot objects depend on an alternate directory' }
+  # Keep the index, merge state, refs and private objects, including staged-only and conflict-stage bytes.
+  # Use the normal leftover classifier for working files so verified ship copies and the warm cache stay out.
+  $src = Join-Path $vt 'build/godot'
+  $stamp = Get-SlotUseStamp $dir
+  $rec = Read-ShipRecord (Join-Path $dir 'ships_copied.txt') $stamp
+  $work = @(Get-KeptWork $repo $src $rec $null $null -Slot)
+  $files = [Collections.Generic.List[object]]::new()
+  $files.AddRange([object[]]@(Get-HeldRecoveryFiles $repo '.git'))
+  foreach ($line in $work) {
+    if ($line -notmatch '^(?:new|changed|staged): (.+)$') { throw "could not list recovery files: $line" }
+    $files.AddRange([object[]]@(Get-HeldRecoveryFiles $repo $Matches[1].TrimEnd('/')))
+  }
+  $floor = (Get-PcDiskSettings (Join-Path $vt 'work217/runner_settings.txt')).Floor
+  $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($vt))
+  $bytes = [long](($files | ForEach-Object { $_.File.Length } | Measure-Object -Sum).Sum)
+  if ((Read-PcFreeBytes $drive) - $bytes -le $floor * 1GB) { throw 'recovery ZIP would cross the PC disk floor' }
+  $key = (Split-Path -Leaf $dir) + '_' + [guid]::NewGuid().ToString('N')
+  $dest = Join-Path $vt "board/gpu_slot_recovery/$key"
+  Assert-NoLinks $dest
+  $null = [IO.Directory]::CreateDirectory($dest)
+  Assert-NoLinks $dest
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $partial = Join-Path $dest 'leftovers.zip.partial'
+  $zip = Join-Path $dest 'leftovers.zip'
+  $archive = [IO.Compression.ZipFile]::Open($partial, 'Create')
+  try {
+    $recovery = $archive.CreateEntry('recovery.txt').Open()
+    try {
+      $note = @($why, "last use: $($u.attempt) $($u.name)", "mirror: $mirror", 'Overlay repo/ on the slot HEAD checkout using the mirror objects.', 'Missing tracked work files are recorded by worktree.status.')
+      $bytes = [Text.Encoding]::UTF8.GetBytes(($note -join "`n") + "`n")
+      $recovery.Write($bytes, 0, $bytes.Length)
+    } finally { $recovery.Dispose() }
+    $status = $archive.CreateEntry('worktree.status').Open()
+    try {
+      $lines = @(Run-Git --no-optional-locks -C $repo status --porcelain=v1 --no-renames --untracked-files=all)
+      $bytes = [Text.Encoding]::UTF8.GetBytes(($lines -join "`n") + "`n")
+      $status.Write($bytes, 0, $bytes.Length)
+    } finally { $status.Dispose() }
+    foreach ($entry in $files) {
+      $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $entry.File.FullName, "repo/$($entry.Path)", 'Fastest')
+    }
+  } finally { $archive.Dispose() }
+  $archive = [IO.Compression.ZipFile]::OpenRead($partial)
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try {
+    if ($archive.Entries.Count -ne $files.Count + 2) { throw 'recovery ZIP file count differs' }
+    foreach ($entry in $files) {
+      $stream = $archive.GetEntry("repo/$($entry.Path)").Open()
+      try { $digest = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') } finally { $stream.Dispose() }
+      if ($digest -ne (Hash $entry.File.FullName)) { throw "recovery ZIP read-back differs for $($entry.Path)" }
+    }
+  } finally { $sha.Dispose(); $archive.Dispose() }
+  [IO.File]::Move($partial, $zip)
+  Save-SlotReceipt (Join-Path $dir 'hold_recovery.json') @{ key = $key; last_use = $stamp }
+  return $zip
+}
+function Move-ReleasedSlotRepo($dir) {
+  # Only after the Board removed the hold and normal reuse still refuses the old work. Retain the original repo
+  # beside the verified ZIP, without deleting anything or treating the archive as approval to clean the old tree.
+  $receipt = Join-Path $dir 'hold_recovery.json'
+  Assert-NoLinks $receipt
+  if (-not (Test-Path -LiteralPath $receipt -PathType Leaf) -or (Test-SlotHold $dir)) { return $false }
+  try { $state = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($receipt)) } catch { return $false }
+  $key = $state.key
+  $pattern = '\A' + [regex]::Escape((Split-Path -Leaf $dir)) + '_[0-9a-f]{32}\z'
+  if ($key -cnotmatch $pattern -or $state.last_use -cne (Get-SlotUseStamp $dir)) { return $false }
+  $dest = Join-Path $vt "board/gpu_slot_recovery/$key"
+  $keep = Join-Path $dest 'original_repo'
+  $zip = Join-Path $dest 'leftovers.zip'
+  $repo = Join-Path $dir 'repo'
+  Assert-NoLinks $zip; Assert-NoLinks $keep; Assert-NoLinks $repo
+  if (-not (Test-Path -LiteralPath $zip -PathType Leaf) -or (Test-Path -LiteralPath $keep)) { return $false }
+  if (Test-SlotHold $dir) { return $false }
+  [IO.Directory]::Move($repo, $keep)
+  Write-Host "GPU slot $(Split-Path -Leaf $dir) released, original checkout kept in $keep"
+  return $true
+}
+function Set-SlotHold($dir, $why, $u, $attempt) {
+  $why = $why -replace '[\r\n]+', ' '
+  $marker = Join-Path $dir 'hold.txt'
+  try { $stream = [IO.File]::Open($marker, 'CreateNew', 'Write', 'Read') }
+  catch [IO.IOException] { if (Test-SlotHold $dir) { throw 'slot held: a hold already exists' }; throw }
+  try {
+    $bytes = [Text.Encoding]::UTF8.GetBytes("$why`r`nlast use: $($u.attempt) $($u.name)`r`nThe Board removes this file once it has looked.`r`n")
+    $stream.Write($bytes, 0, $bytes.Length)
+  } finally { $stream.Dispose() }
+  if ((Split-Path -Leaf $dir) -in (Get-SlotNames gpu)) {
+    $hold = Get-SlotHoldInfo $dir (Get-Item -LiteralPath $marker -Force)
+    $null = Write-SlotBoardEvent 'hold-set' $hold $attempt
+    try {
+      $receipt = Join-Path $dir 'hold_recovery.json'
+      Save-SlotReceipt $receipt @{ key = '' }
+      $saved = Save-HeldSlotRecovery $dir $why $u
+      $null = Write-SlotBoardEvent 'hold-saved' $hold $attempt $saved
+    } catch {
+      $hold = $hold.Clone(); $hold.recovery_error = $_.Exception.Message
+      $null = Write-SlotBoardEvent 'hold-save-failed' $hold $attempt
+      [Console]::Error.WriteLine("GPU slot recovery ZIP failed: $($hold.recovery_error). The original checkout is kept.")
+    }
+  }
   throw "slot held: $why"
 }
 function Exit-Slot($attempt, $expect = $null) {
@@ -1067,6 +1414,8 @@ function Reset-Slot($dir, $attempt, $name, [ref]$pin, [scriptblock]$prepare) {
     if ($test -and $env:PC_TEST_SLOT_RESET_DELAY) { [IO.File]::WriteAllText((Join-Path $dir 'test_reset_in_flight'), ''); Start-Sleep -Seconds ([int]$env:PC_TEST_SLOT_RESET_DELAY) }
     # and once more under the lease and the reset lock, right before anything in the slot is touched
     if (Test-SlotHold $dir) { throw "slot held: $dir was set aside (hold.txt) after this attempt took it; nothing in it was touched" }
+    $why = Get-ColdGpuSlotHold $dir (Get-PcGpuFacts)
+    if ($why) { throw "slot held: $why" }
     Reset-SlotInner $dir $attempt $name $pin $prepare
     if (-not (Test-SlotHeld $dir $token)) { throw "the lease on $dir was lost during the reset; this checkout is not used" }
   } finally { $lock.Dispose() }
@@ -1080,7 +1429,7 @@ function Get-SlotLastUse($dir) {
   }
   return $u
 }
-function Get-SlotWork($repo, $u) {
+function Get-SlotWork($repo, $u, $warm = $null) {
   $ri = Get-Item -LiteralPath $repo -Force
   if (-not ($ri -is [IO.DirectoryInfo]) -or ($ri.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "the slot repo is not a plain folder: $repo" }
   if (-not (Test-PlainDir (Get-Item -LiteralPath (Join-Path $repo '.git') -Force))) { throw 'slot .git is not a plain directory' }
@@ -1110,8 +1459,141 @@ function Get-SlotWork($repo, $u) {
     if (-not (Test-InMirror $parts[0])) { $own += "$($parts[1]) at $($parts[0]), which no mirror branch holds" }
   }
   if ($own.Count) { throw "the last job left $($own -join '; ') in $repo; the slot is kept as it is" }
-  $work = @(Get-KeptWork $repo $src $rec $null $null -Slot)
+  $work = @(Get-KeptWork $repo $src $rec $null $null -Slot -Warm $warm)
   return $work
+}
+function Get-WarmFleet($source) {
+  $fleet = @{ Source = @{}; Imports = @{}; Keep = @{}; Sidecars = @{}; Old = New-Object 'Collections.Generic.List[string]' }
+  $manifest = Join-Path $source 'gen/manifest.json'
+  Assert-NoLinks $manifest
+  if (-not [IO.File]::Exists($manifest)) {
+    # Loose files in build/godot are not an installed fleet without its manifest.
+    return $fleet
+  }
+  $fleet.ManifestHash = Hash $manifest
+  # Use one installed fleet. The pin always owns tracked files and the slot owns Godot's generated sidecars.
+  foreach ($sub in 'gen', 'assets/ships') {
+    $dir = Join-Path $source $sub
+    Assert-NoLinks $dir
+    if (-not [IO.Directory]::Exists($dir)) { continue }
+    $pending = New-Object 'Collections.Generic.Stack[IO.DirectoryInfo]'
+    $pending.Push([IO.DirectoryInfo]::new($dir))
+    while ($pending.Count) {
+      foreach ($item in $pending.Pop().EnumerateFileSystemInfos()) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "installed fleet has a link: $($item.FullName)" }
+        if ($item.Name -eq '.git') { throw "installed fleet contains a nested repo: $($item.FullName)" }
+        $rel = $item.FullName.Substring($source.Length + 1).Replace('\', '/')
+        if ($rel -match '^assets/ships/(?:(?:test|previews|manifest\.bak_[^/]*)(?:/|$)|(?:manifest\.json|README\.md|a4_props\.gd)$)') { continue }
+        if ($item -is [IO.DirectoryInfo]) { $pending.Push($item); continue }
+        if ($rel -match '\.import$') { $fleet.Imports["godot/$rel"] = $item; continue }
+        if ($rel -match '\.uid$' -or $rel -match '^assets/ships/manifest\.json\.bak_') { continue }
+        $fleet.Source["godot/$rel"] = $item
+      }
+    }
+  }
+  return $fleet
+}
+function Clear-SlotShipPaths($repo, [string[]]$paths) {
+  # Exact Git pathspecs in small batches keep the Windows command line short and never clean a kept sibling.
+  $batch = New-Object 'Collections.Generic.List[string]'
+  $chars = 0
+  foreach ($rel in $paths) {
+    if ($rel.EndsWith('/')) { throw "expected a file in the slot ships tree: $rel" }
+    if ($chars + $rel.Length -gt 6000 -and $batch.Count) {
+      Run-Git --literal-pathspecs -C $repo clean -q -ffx -- @batch | Out-Null
+      $batch.Clear(); $chars = 0
+    }
+    $batch.Add($rel); $chars += $rel.Length + 3
+  }
+  if ($batch.Count) { Run-Git --literal-pathspecs -C $repo clean -q -ffx -- @batch | Out-Null }
+  # Exact file pathspecs leave their parents behind, and the broad clean excludes the fleet trees.
+  # Remove only empty parents of the cleared files, stopping at the roots or a surviving sibling.
+  $seen = @{}
+  foreach ($rel in $paths) {
+    $parent = $rel -replace '/[^/]+$', ''
+    while ($parent -match '^godot/(?:gen|assets/ships)/' -and -not $seen.ContainsKey($parent)) {
+      $dir = Assert-PayloadPath $repo $parent
+      if ([IO.Directory]::Exists($dir)) {
+        if ([IO.Directory]::GetFileSystemEntries($dir).Length) { break }
+        [IO.Directory]::Delete($dir)
+      }
+      $seen[$parent] = $true
+      $parent = $parent -replace '/[^/]+$', ''
+    }
+  }
+}
+function Reset-SlotImportFingerprint($repo, $rel) {
+  # Godot names the stamp by resource path, not file content. If a publish changes bytes without changing mtime,
+  # dropping just this generated stamp makes the editor reimport without losing the sidecar's options or UID.
+  $md5 = [Security.Cryptography.MD5]::Create()
+  try { $digest = $md5.ComputeHash([Text.Encoding]::UTF8.GetBytes('res://' + $rel.Substring(6))) }
+  finally { $md5.Dispose() }
+  $hex = [BitConverter]::ToString($digest).Replace('-', '').ToLowerInvariant()
+  $leaf = [IO.Path]::GetFileName($rel)
+  $stamp = Assert-PayloadPath $repo "godot/.godot/imported/$leaf-$hex.md5"
+  if ([IO.File]::Exists($stamp)) { [IO.File]::Delete($stamp) }
+  # The editor uses whole-second source and sidecar times to decide whether to look at the stamp.
+  $sidecar = Assert-PayloadPath $repo "$rel.import"
+  $now = [DateTime]::UtcNow
+  $next = [IO.File]::GetLastWriteTimeUtc($sidecar).AddSeconds(1)
+  [IO.File]::SetLastWriteTimeUtc($sidecar, $(if ($next -gt $now) { $next } else { $now }))
+}
+function Sync-SlotFleet($repo, $dir, $last, $warm, $installed) {
+  Write-Output "[$([DateTime]::UtcNow.ToString('o'))] ships copy start gpu=none source=$installed"
+  $copied = 0; $kept = 0; $rc = 1
+  try {
+    $tracked = @{}
+    foreach ($rel in (Run-Git -C $repo -c core.quotepath=false ls-files -- godot/gen godot/assets/ships)) { $tracked[$rel] = $true }
+    $orphaned = @(foreach ($rel in $warm.Sidecars.Keys) {
+      $owner = $warm.Sidecars[$rel]
+      if (-not $warm.Source.ContainsKey($owner) -and -not [IO.File]::Exists((Join-Path $repo $owner))) { $rel }
+    })
+    Clear-SlotShipPaths $repo $orphaned
+    if (-not $unix -and $env:OJ_LEAN_SLOT -eq '1' -and $warm.Source.Count) {
+      Seed-SlotShipPayloads $dir $repo $installed $warm.Source
+    }
+    $lines = New-Object 'Collections.Generic.List[string]'
+    foreach ($rel in $warm.Source.Keys) {
+      if ($tracked.ContainsKey($rel)) { continue }
+      $src = $warm.Source[$rel]
+      $dst = Assert-PayloadPath $repo $rel
+      $sha = $warm.Keep[$rel]
+      $unchanged = $sha -and [IO.File]::Exists($dst)
+      if ($unchanged) { $kept++ }
+      else {
+        if (-not [IO.File]::Exists($dst)) {
+          [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dst))
+          # Never overwrite. Only the reset may remove a saved/proven old file, and the pin may own this path.
+          [IO.File]::Copy($src.FullName, $dst)
+          [IO.File]::SetLastWriteTimeUtc($dst, $src.LastWriteTimeUtc)
+          $copied++
+        }
+        $sha = Hash $dst
+        if ($sha -ne (Hash $src.FullName)) { throw "installed fleet changed while copying $rel" }
+      }
+      $seededImport = $false
+      if (-not $tracked.ContainsKey("$rel.import") -and $warm.Imports.ContainsKey("$rel.import") -and
+          -not [IO.File]::Exists("$dst.import")) {
+        $importSrc = $warm.Imports["$rel.import"]
+        $importDst = Assert-PayloadPath $repo "$rel.import"
+        [IO.File]::Copy($importSrc.FullName, $importDst)
+        [IO.File]::SetLastWriteTimeUtc($importDst, $importSrc.LastWriteTimeUtc)
+        $seededImport = $true
+      }
+      if ((-not $unchanged -or $seededImport) -and [IO.File]::Exists("$dst.import")) {
+        Reset-SlotImportFingerprint $repo $rel
+      }
+      $lines.Add(('{0} {1} {2}' -f $sha, $src.Length, $rel))
+    }
+    if ($warm.ManifestHash -and $warm.ManifestHash -ne (Hash (Join-Path $installed 'gen/manifest.json'))) {
+      throw 'installed fleet manifest changed during checkout; retry with one published fleet'
+    }
+    $receipt = Assert-PayloadPath $dir 'ships_copied.txt'
+    [IO.File]::WriteAllLines($receipt, [string[]](@("last use $(Hash $last)") + $lines.ToArray()))
+    $rc = 0
+  } finally {
+    Write-Output "[$([DateTime]::UtcNow.ToString('o'))] ships copy end gpu=none exit=$rc copied=$copied unchanged=$kept retained_sidecars=$($warm.Sidecars.Count - $orphaned.Count)"
+  }
 }
 function Save-SlotShipRecord($repo, $out, [string[]]$lines) {
   $dir = Split-Path -Parent $repo
@@ -1136,18 +1618,28 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
   Assert-SlotDir $dir
   $repo = Join-Path $dir 'repo'
   $last = Join-Path $dir 'last_use.txt'
+  $installed = Join-Path $vt 'build/godot'
+  $warm = Get-WarmFleet $installed
   $exists = Test-Path -LiteralPath $repo
   if ($exists) {
-    $u = @{}
-    try { $u = Get-SlotLastUse $dir; $work = @(Get-SlotWork $repo $u) }
-    catch { Set-SlotHold $dir $_.Exception.Message $u }
-    if ($work.Count) {
+    $u = @{}; $work = @()
+    try { $u = Get-SlotLastUse $dir; $work = @(Get-SlotWork $repo $u $warm) }
+    catch {
+      if (-not (Move-ReleasedSlotRepo $dir)) { Set-SlotHold $dir $_.Exception.Message $u $attempt }
+      $exists = $false
+    }
+    if ($exists -and $work.Count) {
       $dest = $null
       if ($u.attempt -and $u.name -match '\A[A-Za-z0-9_-]+\z' -and -not (Get-AttemptProblem $u.attempt)) { $dest = Join-Path (Join-Path $u.attempt "out_$($u.name)") 'slot_leftovers' }
       else { $dest = Join-Path $dir ('leftovers_' + [DateTime]::UtcNow.ToString('yyyyMMdd_HHmmss')) }
       if (Test-Path -LiteralPath $dest) { $dest = $dest + '_' + [DateTime]::UtcNow.ToString('HHmmssfff') }
-      try { Write-Output (Save-Leftovers $repo $work $dest) }
-      catch { Set-SlotHold $dir "the last job's leftovers in $repo could not be saved ($($_.Exception.Message)); the slot is kept as it is" $u }
+      $patches = @()
+      try { Write-Output (Save-Leftovers $repo $work $dest ([ref]$patches)) }
+      catch {
+        $saved = if ($patches.Count) { "; saved patches: $($patches -join ', ')" }
+        if (-not (Move-ReleasedSlotRepo $dir)) { Set-SlotHold $dir "the last job's leftovers in $repo could not be saved ($($_.Exception.Message)$saved); the slot is kept as it is" $u $attempt }
+        $exists = $false
+      }
     }
   }
   if ($prepare) {
@@ -1170,11 +1662,29 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
     }
     Run-Git -C $repo config gc.auto 0 | Out-Null
     Write-Output "slot repo seeded: $repo"
+    if ($env:OJ_LEAN_SLOT -eq '1') {
+      try { Initialize-SlotTrackedTree $dir $repo $pin }
+      catch { Write-Output "slot tracked seed not reused: $($_.Exception.Message)" }
+    }
   }
   Run-Git -C $repo cat-file -e "$pin^{commit}" | Out-Null
+  if ($exists -and $warm.ManifestHash) {
+    $remove = @(foreach ($rel in $warm.Old) {
+      if (-not $warm.Keep.ContainsKey($rel) -and -not $warm.Sidecars.ContainsKey($rel)) { $rel }
+    })
+    Clear-SlotShipPaths $repo $remove
+  } else { $warm.Keep.Clear(); $warm.Sidecars.Clear() }
   [IO.File]::WriteAllLines($last, [string[]]@("attempt $attempt", "name $name", "pin $pin", "at $([DateTime]::UtcNow.ToString('o'))"))
   Run-Git -C $repo -c core.autocrlf=false -c advice.detachedHead=false checkout -q -f --detach $pin | Out-Null
-  Run-Git -C $repo clean -q -ffdx -e /godot/.godot/ -e '*.import' -e '!/godot/gen/**/*.import' -e '!/godot/assets/ships/**/*.import' | Out-Null
+  if ($warm.ManifestHash) {
+    Run-Git -C $repo clean -q -ffdx -e /godot/.godot/ -e '*.import' -e /godot/gen/ -e /godot/assets/ships/ | Out-Null
+  } else {
+    Run-Git -C $repo clean -q -ffdx -e /godot/.godot/ -e '*.import' -e '!/godot/gen/**/*.import' -e '!/godot/assets/ships/**/*.import' | Out-Null
+  }
+  Sync-SlotFleet $repo $dir $last $warm $installed
+  if ($env:OJ_LEAN_SLOT -ne '1' -and (Test-Path -LiteralPath (Join-Path $dir 'shared_payloads.txt'))) {
+    Materialize-SlotPayloads $dir $repo
+  }
   $head = (Run-Git -C $repo rev-parse HEAD) | Select-Object -Last 1
   if ($head -ne $pin) { throw "slot repo $repo is at $head, not the pin $pin" }
   $changed = @(Run-Git -C $repo status --porcelain --untracked-files=no | Where-Object { $_ })
@@ -1190,7 +1700,7 @@ function Open-SlotReviewLock($path, $dryRun) {
     if ($file) { return [IO.File]::Open($path, 'Open', 'Read', 'None') }
   } else { return [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'None') }
 }
-function Clear-RebuildableSlotHold($name, $dryRun) {
+function Clear-SlotHold($name, $dryRun, $mergeRelease = $false) {
   if ($name -cnotin (Get-SlotNames gpu)) { throw 'not a warm GPU slot' }
   $dir = Join-Path $slotsRoot $name
   Assert-SlotDir $dir
@@ -1211,23 +1721,45 @@ function Clear-RebuildableSlotHold($name, $dryRun) {
     $u = Get-SlotLastUse $dir
     $repo = Join-Path $dir 'repo'
     $text = [IO.File]::ReadAllText($hold.FullName)
-    $reason = [regex]::Escape("the last job's leftovers in $repo could not be saved (")
+    $reason = if ($mergeRelease) { '[^\r\n]+' }
+      else { [regex]::Escape("the last job's leftovers in $repo could not be saved (") + '[^\r\n]+\); the slot is kept as it is' }
     $lastUse = [regex]::Escape("last use: $($u.attempt) $($u.name)")
-    if ($text -cnotmatch ('\A' + $reason + '[^\r\n]+\); the slot is kept as it is\r?\n' + $lastUse +
+    if ($text -cnotmatch ('\A(?<reason>' + $reason + ')\r?\n' + $lastUse +
         '\r?\nThe Board removes this file once it has looked\.\r?\n\z')) { throw 'not an automatic leftovers hold' }
+    $holdReason = $Matches['reason']
     $mirrorLock = Open-SlotReviewLock ($mirror + '.lock') $dryRun
-    $work = @(Get-SlotWork $repo $u)
-    if ($work.Count) { throw "$($work.Count) leftover(s) not proven rebuildable" }
+    if (-not $mergeRelease) {
+      $work = @(Get-SlotWork $repo $u)
+      if ($work.Count) { throw "$($work.Count) leftover(s) not proven rebuildable" }
+    }
     $keep = Get-JobKeepReason $dir $dir
     if ($keep) { throw $keep }
     if (Test-Paused) { throw 'PC pause is active' }
     if ($dryRun) { Write-Output "GPU slot hold would release: $name (only rebuildable leftovers)"; return }
+
+    if ($mergeRelease) {
+      $mergeHead = Join-Path $repo '.git/MERGE_HEAD'
+      Assert-NoLinks $mergeHead
+      if (-not (Test-Path -LiteralPath $mergeHead -PathType Leaf)) { throw 'no in-progress merge; the slot was left alone' }
+      # A pre-existing hold can predate recovery ZIPs. Save and read back the current state before any Git write.
+      $saved = Save-HeldSlotRecovery $dir $holdReason $u
+      $info = Get-SlotHoldInfo $dir $hold
+      $null = Write-SlotBoardEvent 'hold-saved' $info 'board-release' $saved
+      Write-Output "GPU slot recovery ZIP: $saved"
+      Run-Git -C $repo merge --abort | Out-Null
+      Run-Git -C $repo restore --source=HEAD --staged --worktree -- . | Out-Null
+      if ((Test-Path -LiteralPath $mergeHead) -or
+          @(Run-Git --no-optional-locks -C $repo status --porcelain --untracked-files=no | Where-Object { $_ }).Count) {
+        throw 'merge or tracked changes remain; the slot is still held'
+      }
+    }
     $current = Get-Item -LiteralPath $hold.FullName -Force
     if ($current -isnot [IO.FileInfo] -or ($current.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
         [IO.File]::ReadAllText($current.FullName) -cne $text) { throw 'slot hold changed during proof' }
-    # Leave the checkout alone. The next claimant still proves it again under its own lease before reset.
+    # The next claimant still proves the checkout under its own lease before resetting it.
     [IO.File]::Delete($hold.FullName)
-    Write-Output "GPU slot hold released: $name (only rebuildable leftovers)"
+    $result = if ($mergeRelease) { 'merge aborted, tracked files restored' } else { 'only rebuildable leftovers' }
+    Write-Output "GPU slot hold released: $name ($result)"
   } finally {
     if ($mirrorLock) { $mirrorLock.Dispose() }
     if ($reset) { $reset.Dispose() }
@@ -1242,23 +1774,32 @@ function Write-Free($freed) {
 }
 
 switch ($Action) {
+  'slotqueuecheck' {
+    if (Test-GpuWarmQueueSlot $A $B) { exit 0 }
+    exit 3
+  }
   'live' {
     $here = [IO.Path]::GetFullPath($A).TrimEnd('\', '/')
-    $want = Current-Pc
-    if (-not $here.Equals((Join-Path $want 'jobs'), [StringComparison]::OrdinalIgnoreCase)) { throw "not the current tools_live head: $here (current is $want)" }
-    Write-Output "head runs from the current tools_live copy: $here"
+    $want = Get-JobToolsPc
+    if (-not $here.Equals((Join-Path $want 'jobs'), [StringComparison]::OrdinalIgnoreCase)) { throw "not the selected tools_live head: $here (selected tools are $want)" }
+    Write-Output "head runs from the selected tools_live copy: $here"
   }
   'bundle' {
-    $pc = Current-Pc
+    $pc = Get-JobToolsPc
     $version = Split-Path -Parent $pc
+    $here = [IO.Path]::GetFullPath($A).TrimEnd('\', '/')
+    if ($D -ne '1' -and -not $here.Equals((Join-Path $pc 'jobs'), [StringComparison]::OrdinalIgnoreCase)) {
+      throw "head is $here, not the selected version's jobs folder"
+    }
     $tools = [IO.Path]::GetFullPath($B).TrimEnd('\', '/')
     $hashFile = [IO.Path]::GetFullPath($C)
-    if (-not $tools.Equals($pc, [StringComparison]::OrdinalIgnoreCase)) { throw "job_wrap tools are $tools, not the current $pc" }
-    if (-not $hashFile.Equals((Join-Path $version 'hashes.txt'), [StringComparison]::OrdinalIgnoreCase)) { throw "job_wrap hashes are $hashFile, not the current version's hashes.txt" }
+    if (-not $tools.Equals($pc, [StringComparison]::OrdinalIgnoreCase)) { throw "job_wrap tools are $tools, not the selected $pc" }
+    if (-not $hashFile.Equals((Join-Path $version 'hashes.txt'), [StringComparison]::OrdinalIgnoreCase)) { throw "job_wrap hashes are $hashFile, not the selected version's hashes.txt" }
     $listed = @{}
     foreach ($line in [IO.File]::ReadAllLines($hashFile)) { if ($line -match '\A([0-9a-f]{64})  (\S+)\z') { $listed[$Matches[2].Replace('/', '\')] = $Matches[1] } }
     $names = @('tmo.bat', 'run_timeout.ps1')
     if ($D -ne '1') { $names += @('jobs\opus_job_head.bat', 'jobs\opus_job_head.ps1') }
+    if ($D -ne '1' -and $env:OJ_LEAN_SLOT -eq '1') { $names += 'jobs\slot_payloads.ps1' }
     foreach ($name in $names) {
       $file = Join-Path $pc $name.Replace('\', $sep)
       if (-not $listed.ContainsKey($name)) { throw "hashes.txt does not list $name" }
@@ -1299,27 +1840,49 @@ switch ($Action) {
     $attempt = [IO.Path]::GetFullPath($A).TrimEnd('\', '/')
     if (-not $attempt.StartsWith($vt + $sep, [StringComparison]::OrdinalIgnoreCase)) { throw "attempt folder must be under $vt" }
     if (-not (Test-Path -LiteralPath $attempt -PathType Container)) { throw "no attempt folder $attempt" }
-    $held = Get-HeldSlot $attempt
-    if ($held) { Reset-Slot $held.Dir $attempt $B ([ref]$C) $PrepareSlot; $dir = $held.Dir }
-    else {
-      # A slot that turns out to need the Board's look (Reset-Slot sets hold.txt) is let go, and the next free one is
-      # taken (Artoo on PR 1728). The job's own second checkout never moves: its slot holds its first arm's state.
-      while ($true) {
-        Enter-Slot $attempt
-        $dir = (Get-HeldSlot $attempt).Dir
-        try { Reset-Slot $dir $attempt $B ([ref]$C) $PrepareSlot; break }
-        catch {
-          if ($_.Exception.Message -notlike 'slot held:*') { throw }
-          Write-Output $_.Exception.Message
-          Exit-Slot $attempt
-          [IO.File]::Delete((Join-Path $attempt 'slot.txt'))
+    $checkoutRc = 1
+    Write-Output "[$([DateTime]::UtcNow.ToString('o'))] checkout $B start gpu=none"
+    try {
+      $held = Get-HeldSlot $attempt
+      if ($held) { Reset-Slot $held.Dir $attempt $B ([ref]$C) $PrepareSlot; $dir = $held.Dir }
+      else {
+        # Skip slots held for the Board. An already-held slot cannot move to another path during checkout.
+        while ($true) {
+          Enter-Slot $attempt
+          $dir = (Get-HeldSlot $attempt).Dir
+          try { Reset-Slot $dir $attempt $B ([ref]$C) $PrepareSlot; break }
+          catch {
+            if ($_.Exception.Message -notlike 'slot held:*') { throw }
+            Write-Output $_.Exception.Message
+            Exit-Slot $attempt
+            [IO.File]::Delete((Join-Path $attempt 'slot.txt'))
+          }
         }
       }
+      $repo = Join-Path $dir 'repo'
+      [IO.File]::WriteAllText((Join-Path $attempt 'slot_repo.txt'), "$repo`r`n")
+      [IO.File]::AppendAllText((Join-Path $attempt 'slots.txt'), "$B $C $repo`r`n")
+      Write-Output "slot checkout $B $C $repo"
+      $checkoutRc = 0
+    } finally { Write-Output "[$([DateTime]::UtcNow.ToString('o'))] checkout $B end gpu=none exit=$checkoutRc" }
+  }
+  'slotcompare' {
+    # Preflight both sky legs before the first render. Reuse a slot for code-only changes, but do not flip
+    # the imported assets in place for unrelated asset trees. The second lease never overlaps the first.
+    if ($B -notmatch '\A[0-9a-f]{40}\z' -or ($C -and $C -notmatch '\A[0-9a-f]{40}\z')) { throw 'comparison needs full commit pins' }
+    $B = $B.ToLowerInvariant(); $C = $C.ToLowerInvariant()
+    Invoke-WithPinnedMirror $B {}
+    if (-not $C) { $C = Run-Git --git-dir $mirror merge-base $B refs/heads/main }
+    Invoke-WithPinnedMirror $C {}
+    foreach ($pin in $B, $C) {
+      if ((Run-Git --git-dir $mirror rev-parse "$pin^{commit}") -cne $pin) { throw "not an exact commit pin: $pin" }
     }
-    $repo = Join-Path $dir 'repo'
-    [IO.File]::WriteAllText((Join-Path $attempt 'slot_repo.txt'), "$repo`r`n")
-    [IO.File]::AppendAllText((Join-Path $attempt 'slots.txt'), "$B $C $repo`r`n")
-    Write-Output "slot checkout $B $C $repo"
+    $delta = Get-PCGitOutput $gitExe @('--git-dir', $mirror, 'diff', '--quiet', $B, $C, '--', 'godot',
+      ':(exclude,glob)godot/**/*.gd', ':(exclude,glob)godot/**/*.md')
+    if ($delta.Code -notin 0,1) { throw "cannot compare Godot input trees for $B and $C" }
+    $layout = if ($delta.Code -eq 0) { 'same' } else { 'split' }
+    [IO.File]::WriteAllLines($A, [string[]]@("$B $C $layout"))
+    Write-Output "comparison pins: after=$B before=$C slots=$layout"
   }
   'slothold' {
     # Internal (Start-SlotHolder): hold one slot's lease while the job's process lives, until slotrelease or 48 hours.
@@ -1331,12 +1894,8 @@ switch ($Action) {
     catch { [IO.File]::WriteAllText($ready, "busy`r`n"); exit 1 }
     # Artoo on PR 1728: the lease alone is not the job. A holder can die while its job still copies ships or runs Godot in
     # the slot, so the slot stays the last job's until that job's own process has ended or its tail let the slot go.
-    $prev = Join-Path $dir 'owner.txt'
-    if (Test-Path -LiteralPath $prev -PathType Leaf) {
-      $txt = [IO.File]::ReadAllText($prev)
-      if ($txt -notmatch '(?m)^released' -and $txt -match '(?m)^job process ([0-9]+) ([0-9]+)\r?$' -and (Test-SameProcess ([int]$Matches[1]) ([long]$Matches[2]))) {
-        $lease.Dispose(); [IO.File]::WriteAllText($ready, "busy: the last job's process $($Matches[1]) still runs`r`n"); exit 1
-      }
+    if ($previousOwner = Get-LiveSlotOwner $dir) {
+      $lease.Dispose(); [IO.File]::WriteAllText($ready, "busy: the last job's process $previousOwner still runs`r`n"); exit 1
     }
     $released = $false
     try {
@@ -1355,10 +1914,45 @@ switch ($Action) {
     }
   }
   'slotrelease' {
+    if ($B -eq 'merge') { Clear-SlotHold $A $false $true; break }
     # The tail: lets this attempt's slot go (the holder ends) and waits up to 30 s for the lease to be free. The PC daemon
     # passes the lease it was given as OJ_SLOT_EXPECT (<slot>|<token>); a receipt that no longer matches keeps the slot.
     $expect = $env:OJ_SLOT_EXPECT; $env:OJ_SLOT_EXPECT = $null
     Exit-Slot ([IO.Path]::GetFullPath($A).TrimEnd('\', '/')) $expect
+  }
+  'worldcache' {
+    $attempt = [IO.Path]::GetFullPath($A).TrimEnd('\', '/')
+    if ($problem = Get-AttemptProblem $attempt) { throw $problem }
+    $local = Update-WorldCache $attempt $B
+    if ($B -eq 'open') { [IO.File]::WriteAllText((Join-Path $attempt 'world_cache.txt'), "$local`r`n") }
+    Write-Output "world cache ${B}: $local"
+  }
+  'slotpayloads' {
+    if ($B -notin 'tracked', 'ships', 'imports', 'seedships', 'seedimports') { throw 'unknown slot payload group' }
+    $attempt = [IO.Path]::GetFullPath($A).TrimEnd('\', '/')
+    if ($problem = Get-AttemptProblem $attempt) { throw $problem }
+    $dir = Get-CheckedCacheSlot $attempt
+    $repo = Join-Path $dir 'repo'
+    if (-not (Test-PlainDir (Get-Item -LiteralPath $repo -Force))) { throw "not a plain slot repo: $repo" }
+    if ($unix) { return }
+    if ($B -eq 'seedships') {
+      $source = [IO.Path]::GetFullPath($C)
+      if (-not (Test-PlainDir (Get-Item -LiteralPath $source -Force))) { throw "not a plain ships source: $source" }
+      Seed-SlotShipPayloads $dir $repo $source
+    } elseif ($B -in 'imports', 'seedimports') {
+      $fleet = [IO.Path]::GetFullPath($C)
+      if ((Split-Path -Parent $fleet) -ine $attempt -or (Split-Path -Leaf $fleet) -notmatch '\A[A-Za-z0-9_-]+_ships_identity\.txt\z') {
+        throw 'expected the checked fleet identity in this attempt'
+      }
+      $key = Get-SlotImportKey $repo $fleet $D
+      if ($B -eq 'imports') {
+        if (@(Run-Git -C $repo status --porcelain --untracked-files=no | Where-Object { $_ }).Count) {
+          Write-Output 'slot payloads: import receipt not published because tracked inputs differ from the pin'
+          $key = ''
+        }
+        Share-SlotPayloads $dir $repo $B $key
+      } else { Seed-SlotImports $dir $repo $key }
+    } else { Share-SlotPayloads $dir $repo $B }
   }
   'slotdropcache' {
     $held = Get-HeldSlot ([IO.Path]::GetFullPath($A).TrimEnd('\', '/'))
@@ -1383,7 +1977,7 @@ switch ($Action) {
     Write-Output "held $($h.Dir)|$($h.Token)"
   }
   'slotrehabilitate' {
-    try { Clear-RebuildableSlotHold $A ($B -eq 'dry') }
+    try { Clear-SlotHold $A ($B -eq 'dry') }
     catch { Write-Output "GPU slot hold kept: $A ($($_.Exception.Message))" }
   }
 
@@ -1540,8 +2134,14 @@ switch ($Action) {
       $left = ($script:waitUntil - [DateTime]::UtcNow).TotalSeconds
       if ($left -le 0) { Write-Output "checkouts kept: $attempt still lists checkouts after $limit s; the janitor's relay sweep handles it later"; break }
       $tip = ''
-      try { $tip = Invoke-LsRemote $place.Ref ([Math]::Min(120, [Math]::Ceiling($left))) }
-      catch { Write-Output "relay check failed, tried again later: $($_.Exception.Message)" }
+      # A relay query can outlast the pause. Wait here first, and still recheck under the locks before dropping.
+      if (-not $script:dropDry -and (Test-Paused)) {
+        Write-Output "checkouts kept for now: $attempt (the Board PC pause is active); tried again at the next look"
+        $nextTry = [DateTime]::MinValue
+      } else {
+        try { $tip = Invoke-LsRemote $place.Ref ([Math]::Min(120, [Math]::Ceiling($left))) }
+        catch { Write-Output "relay check failed, tried again later: $($_.Exception.Message)" }
+      }
       if ($tip -and ($tip -ne $seen -or [DateTime]::UtcNow -ge $nextTry)) {
         if ($tip -ne $seen) { Write-Output "relay branch $($place.Ref) is on origin at $tip"; $backoff = $poll }
         $seen = $tip
