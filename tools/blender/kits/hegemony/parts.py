@@ -149,25 +149,78 @@ def panel_slab(bot, nrm, t, bevel=0.5, gap=0.0, sink=0.02):
     return V, F
 
 
-def module_panels(rings, faces, pv=0.62, t_big=0.034, t_small=0.022, mats=('hgrey', 'hpanel'), keep=None, small=None, closed=True, gap=0.03, unit=1.0):
+def _skin_triangles(mesh, n):
+    """Chart each loft triangle by X and fraction across its ring edge."""
+    mesh.calc_loop_triangles()
+    strips = [[] for _ in range(n)]
+    for tri in mesh.loop_triangles:
+        ids = tuple(tri.vertices)
+        if min(ids) // n == max(ids) // n:
+            continue  # end cap
+        j, k = sorted({i % n for i in ids})
+        if k == n - 1 and j == 0:
+            j, k = k, j
+        points = [mesh.vertices[i].co.copy() for i in ids]
+        strips[j].append([(p.x, float(i % n == k), p) for i, p in zip(ids, points)])
+    return strips
+
+
+def _clip_panel_edge(points, axis, edge, sign):
+    clipped = []
+    for a, b in zip(points[-1:] + points[:-1], points):
+        da, db = sign * (a[axis] - edge), sign * (b[axis] - edge)
+        if da * db < 0:
+            t = da / (da - db)
+            clipped.append((a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2].lerp(b[2], t)))
+        if db >= 0:
+            clipped.append(b)
+    return clipped
+
+
+def _skin_panel(triangles, x0, x1, v0, v1, normal, unit):
+    # Use the same cross-section offset for all fragments of the module.
+    # Keeping X fixed makes fragments meet even at a station where the hull bends.
+    lift = Vector((0, normal.y, normal.z)).normalized() * (.0004 * unit)
+    vertices, faces, indices = [], [], {}
+    for tri in triangles:
+        if max(p[0] for p in tri) <= x0 or min(p[0] for p in tri) >= x1:
+            continue
+        points = tri
+        for axis, edge, sign in ((0, x0, 1), (0, x1, -1), (1, v0, 1), (1, v1, -1)):
+            points = _clip_panel_edge(points, axis, edge, sign)
+        area2 = sum(a[0] * b[1] - a[1] * b[0] for a, b in zip(points[-1:] + points[:-1], points))
+        if abs(area2) <= 1e-10:
+            continue
+        face = []
+        for x, v, point in points:
+            # Weld within the module, not across its engraved boundaries.
+            key = (round(x, 9), round(v, 9))
+            if key not in indices:
+                indices[key] = len(vertices)
+                vertices.append(tuple(point + lift))
+            face.append(indices[key])
+        faces.append(tuple(face))
+    return vertices, faces
+
+
+def module_panels(rings, faces, pv=0.62, t_big=0.034, t_small=0.022, mats=('hgrey', 'hpanel'), keep=None, small=None, closed=True, gap=0.03, unit=1.0, skin_mesh=None):
     """R540: flush module fields following the existing aligned sheet layout.
     The two tones are retained, but the divisions have no thickness step or bevel.
     Straight engravings are baked into the surface. The thickness inputs from
-    older sheets no longer affect the result.
+    older sheets no longer affect the result. When the grid uses different
+    stations than its substrate, pass the matching X-loft mesh so each module
+    is clipped to the actual hull triangles without changing the grid pitch.
     """
     n = len(rings[0])
     acc = {m: ([], []) for m in mats}
     laid = 0
     cen = [sum((Vector(q) for q in r), Vector()) / n for r in rings]
+    skin = _skin_triangles(skin_mesh, n) if skin_mesh is not None else None
     if small is None:
         def small(i, b, nb):
             return i % 3 == 1 and min(b, nb - 1 - b) % 2 == 0
 
     from geom import flush_skin
-
-    def put(mk, bot, nrm):
-        V, F = flush_skin(bot, nrm, unit=unit)
-        bv, bf = acc[mk]; o = len(bv); bv.extend(V); bf.extend(tuple(x + o for x in f) for f in F)
 
     for i in range(len(rings) - 1):
         for j in faces:
@@ -189,6 +242,19 @@ def module_panels(rings, faces, pv=0.62, t_big=0.034, t_small=0.022, mats=('hgre
 
             def Pq(u, v):
                 return A.lerp(Dq, u).lerp(B.lerp(C, u), v)
+
+            def put(mk, ua, ub, va, vb):
+                bv, bf = acc[mk]
+                if skin is None:
+                    verts, polys = flush_skin([Pq(ua, va), Pq(ub, va), Pq(ub, vb), Pq(ua, vb)], nrm, unit=unit)
+                else:
+                    x0, x1 = sorted((A.x + (Dq.x - A.x) * ua, A.x + (Dq.x - A.x) * ub))
+                    verts, polys = _skin_panel(skin[j], x0, x1, va, vb, nrm, unit)
+                offset = len(bv)
+                bv.extend(verts)
+                bf.extend(tuple(idx + offset for idx in poly) for poly in polys)
+                return bool(polys)
+
             nb = max(1, int(round(fw / pv)))
             gu, gv = min(gap, .0015 * unit) / flen, min(gap, .0015 * unit) / fw
             for b in range(nb):
@@ -200,9 +266,9 @@ def module_panels(rings, faces, pv=0.62, t_big=0.034, t_small=0.022, mats=('hgre
                     um = 0.5; vm = (v0 + v1) / 2
                     for (ua, ub) in ((gu, um - gu * 0.5), (um + gu * 0.5, 1 - gu)):
                         for (va, vb) in ((v0, vm - gv * 0.5), (vm + gv * 0.5, v1)):
-                            put(mats[1], [Pq(ua, va), Pq(ub, va), Pq(ub, vb), Pq(ua, vb)], nrm); laid += 1
+                            laid += put(mats[1], ua, ub, va, vb)
                 else:
-                    put(mats[0], [Pq(gu, v0), Pq(1 - gu, v0), Pq(1 - gu, v1), Pq(gu, v1)], nrm); laid += 1
+                    laid += put(mats[0], gu, 1 - gu, v0, v1)
     return acc, laid
 
 
