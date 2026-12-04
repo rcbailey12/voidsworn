@@ -23,9 +23,10 @@ These are written layout dimensions, not measurements from a render. The next bu
 | 0 | 0.38 | 0.20 | -0.20 | Paired blade tips, dark lance throat between |
 | 10 | 0.87 | 0.48 | -0.42 | Prow cheeks, deck edge starts 0.84 units aft of tips |
 | 26 | 1.68 | 0.86 | -0.80 | Flared forward armour |
-| 38 | 2.75 | 1.05 | -1.05 | Leading gun shoulder |
-| 55 | 2.60 | 1.10 | -1.15 | Shallow belt notch |
-| 66 | 3.15 | 1.12 | -1.20 | Widest outer armour, 6.30 hull beam |
+| 32.5 | 2.625 | 0.964 | -0.941 | Bow chamfer meets the straight gallery face |
+| 38 | 2.68 | 1.05 | -1.05 | Forward gallery shoulder |
+| 56 | 2.86 | 1.10 | -1.15 | Same gallery face, sweeping aft |
+| 66.5 | 3.15 | 1.12 | -1.20 | Widest outer armour, 6.30 hull beam |
 | 83 | 2.52 | 0.97 | -1.08 | Drive cowl shoulder |
 | 94 | 2.05 | 0.82 | -0.88 | Bell collar face. Bells carry the outline to station 100 |
 
@@ -35,8 +36,8 @@ Weapon slots and shot counts are from [tables.json](../../../../godot/rules/data
 
 | ID | Fitting | Count | Station % | Offset | Height | Points | Slot (shots) | Route | Seat and detail |
 |---|---|---:|---|---|---|---|---|---|---|
-| BP | Heavy sear flank battery, port | 5 | 35, 42, 49, 56, 63 | +2.40, +2.58, +2.55, +2.60, +2.93 | 0.10 | Port | 0 `hbattery P` (5) | kit | One fixed barrel per round casemate. Collar stands proud of a recessed ball mantlet. Key the square surround into the gallery belt. |
-| BS | Heavy sear flank battery, starboard | 5 | 35, 42, 49, 56, 63 | -2.40, -2.58, -2.55, -2.60, -2.93 | 0.10 | Starboard | 1 `hbattery S` (5) | kit | Mirror BP, including cooling rings, fasteners and a dark bore behind the lit throat. |
+| BP | Heavy sear flank battery, port | 5 | 35, 42, 49, 56, 63 | +2.605, +2.675, +2.745, +2.815, +2.885 | 0.10 | Port | 0 `hbattery P` (5) | kit | One fixed barrel per round casemate. Each square surround keys 0.045 units into the same flat gallery face. |
+| BS | Heavy sear flank battery, starboard | 5 | 35, 42, 49, 56, 63 | -2.605, -2.675, -2.745, -2.815, -2.885 | 0.10 | Starboard | 1 `hbattery S` (5) | kit | Mirror BP, including its collar depth, cooling rings, fasteners and dark bore behind the lit throat. |
 | LA | Oath lance | 1 | 8 | 0.00 | -0.02 | Forward | 2 `lance F` (1) | kit | One fixed spinal emitter recessed between the two cheeks. No long nose barrel. |
 | FL | Spark flak twin mounts | 2 | 47 | ±1.35 | 1.12 | Forward at rest, all round by rules | 3 `flak T` (3) | kit | Low ring seats on the high shoulder crowns ahead of the fin row. Two muzzles per pivot. Keep both clear of the ridge and each other when traversing. |
 | RAD | Slatted radiator spires | 5 | 69.5, 73, 77, 81, 85 | 0.00 | 1.15 at roots | Upright | - | kit | One forged cradle seated entirely aft of B2. Blade, raked, twin, stepped and blade profiles. Heights above root 0.80, 1.00, 1.20, 1.00, 0.80. Dark fins with ember visible between ribs, `glow='slats'`. |
@@ -53,7 +54,7 @@ Weapon slots and shot counts are from [tables.json](../../../../godot/rules/data
 | Mass | Station % | Route | Shape and dressing |
 |---|---|---|---|
 | Split blade and pressure hull | 0 to 94 | hand-built | Faceted closed liner, sloped cheeks around the lance slot, no naval stem or keel. Carry the deck line through the shoulder notch. |
-| Port and starboard gallery belts | 30 to 67 | hand-built | Recessed wall and deep upper and lower lips. Relieve the roof with a bevel over each port so the armament reads from above. |
+| Port and starboard gallery belts | 29.5 to 66 | hand-built | Recessed wall and deep upper and lower lips. A forged bow chamfer leads into the flat face at 32.5%, ahead of the first square surround. |
 | Low spine and radiator cradle | 13 to 66 (spine), 68 to 87 (cradle) | hand-built | Armour the centreline trunk, taper at command, then key the aft cradle into the cross-frames. No bridge tower. |
 | Drive block and belly armour | 70 to 94 (drive), 22 to 90 (belly) | hand-built | Three stepped engine seats. Layer the underside into two plate heights with recessed service panels and visible frame toes. |
 | Riveted strakes and tapered rib buttresses | 4 to 94 | kit | R540 `forged_plates` uses long riveted strakes and tapered rib buttresses. Break the strakes at loft stations and around mounts. No raised square-panel grid. |
@@ -86,6 +87,7 @@ Seat every brace at both ends on actual metal. Land the gallery web ends on the 
 - Lose the two large dorsal gun turrets. The heavy weapons are fixed in ten side ports on the notched shoulders. Keep only the smaller dorsal flak mounts called for by the rules.
 - Turn the split bow opening into the one recessed Oath lance. Keep the tips visually separate and clear of the emitter.
 - Give the spires thin chamfered fins, worked iron frames and recessed orange crowns, not tall bare glowing towers. Carry the Sunward strakes and fasteners down both flanks and across the underside.
+- Extend both gallery faces and their armour lips into the bow with a ribbed, riveted chamfer. The forward pair sits on the same face as the rest of each row, with all ten stations, heights, headings and slots unchanged.
 
 ## Blender build adjustments
 
@@ -93,6 +95,6 @@ The [Blender design](../../../../tools/blender/build_sheets/ships/voidsworn_V17.
 
 The outer bell axes moved to offsets ±1.53 so the thick rolled lips do not touch or block adjacent exhaust cones. Both braking nozzles point forward and out from the lower bevel. The boarding hatches sit on keyed flank flanges. B3 is at Z 0.67 to keep every fixed gun whole, and the cradle braces are structural ties that can shear along B4. The breach points are staggered on bare armour around the three written stations. The midship pair moved to the lower bevel to clear the gun collars.
 
-The [build manifest](manifest.json) records the fitting routes and break pieces. The [run 9 export manifest](export_manifest.json) lists the checked GLB and texture hashes. The [destruction record](V17_37_destruct_v2.json) lists five segments, four joints, eight joint faces and seven rooms. Stage 7 checked each of the three glow points against its actual bell opening. Installation in Ryan's game is not part of this job.
+The [build manifest](manifest.json) records the fitting routes and break pieces. The [run 10 export manifest](export_manifest.json) lists the checked GLB and texture hashes. The [destruction record](V17_37_destruct_v2.json) lists five segments, four joints, eight joint faces and seven rooms. Stage 7 checked each of the three glow points against its actual bell opening. Installation in Ryan's game is not part of this job.
 
-Run 9 measured 104,144 intact triangles in the Stage 7 GLB including the labelled skin, fittings and rooms. The studio LODs 0 through 3 had 99,086 / 81,830 / 40,056 / 12,752 triangles before the export adds the damage labels. The headless breakup check counted 15 intact surfaces and 28 broken surfaces across three pieces, with zero split machines or protruding rooms. Those are surface draw submissions before culling and shadow passes. The detail check measured 2.23 degrees of normal relief against the 1.44-degree floor.
+Run 10 measured 108,096 intact triangles in the Stage 7 GLB including the labelled skin, fittings and rooms. The studio LODs 0 through 3 had 102,810 / 85,530 / 41,775 / 13,302 triangles before the export adds the damage labels. The headless breakup check counted 15 intact surfaces and 28 broken surfaces across three pieces, with zero split machines or protruding rooms. Those are surface draw submissions before culling and shadow passes. The detail check measured 2.19 degrees of normal relief against the 1.44-degree floor.

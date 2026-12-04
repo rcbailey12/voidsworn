@@ -17,16 +17,16 @@
  "turrets": 2,
  "files": {
   "V17_37.glb": {
-   "bytes": 13276988,
-   "sha256": "c771c2d54d54457259c66fa8ee92ad1a9e44065c3acbf20e5a7182f82426f1ee"
+   "bytes": 13790840,
+   "sha256": "b3ae780a804d610257779de640b6ff345d2a9c16612ed8b34cf0f8b3b13ae238"
   },
   "V17_37_base.jpg": {
-   "bytes": 3280431,
-   "sha256": "91ad822a306afce959dbcc0c779c6771cbf4e43dc97a7c03a3bc43ecb3531ab0"
+   "bytes": 3381482,
+   "sha256": "3da9a3f2f346ee0639447586618dd0da2cd240f7cd5331bfa6c25e91c7989761"
   },
   "V17_37_glow_emission.jpg": {
-   "bytes": 682445,
-   "sha256": "5f8e8a48ced8558606430970c55e539032ac9de24ab5bed8a24df82e7a7973f1"
+   "bytes": 682553,
+   "sha256": "31c52bf0ab153973a0eada4c9bd2ecadb719977ba534ba8034e4bacf356f5df1"
   },
   "V17_37_inside_panels_8365db2c_base.jpg": {
    "bytes": 92358,
@@ -45,24 +45,24 @@
    "sha256": "190230810ff00001a4d2c7f99a6c4f1f9d2b23e9c0650da81a352b4fa95dcf64"
   },
   "V17_37_normal.png": {
-   "bytes": 14598559,
-   "sha256": "a1fdb584aeca7e4bb84a56d43f59dcc4e65578246057ce082ade9f0bacfe98fd"
+   "bytes": 14349500,
+   "sha256": "d542815052a41bdfad30fa0ff6fec58a0b7b773c2a13c29549527b187b5f4f86"
   },
   "V17_37_orm.png": {
-   "bytes": 16235857,
-   "sha256": "6d412757269254f763eb594dc5895565cbaf51d07ee05f0de1a9d36e37c1469a"
+   "bytes": 16328955,
+   "sha256": "2c912ffad005cd58fef0bdad7293edc960a2788cac87474d0af3aded055b4a12"
   },
   "V17_37_parts_base.jpg": {
-   "bytes": 3390798,
-   "sha256": "4f8e7f046e8c24d9ec01cc82ab6eeb3317cc90ef7f27e7dce592c0b65643aece"
+   "bytes": 3400996,
+   "sha256": "5ac32a597339a3d2f0933746eadbabb179194517ad0e1c6393f6329b09ea4115"
   },
   "V17_37_parts_normal.png": {
-   "bytes": 8550317,
-   "sha256": "09a331c4643a076b0dc7af8255983bc6c77e209c7993431d830f23dabb52d188"
+   "bytes": 8580575,
+   "sha256": "16f009c47b532932228e52b57809fbf82d7f2f93a3427af63b7537d96f3ec25d"
   },
   "V17_37_parts_orm.png": {
-   "bytes": 15643848,
-   "sha256": "d1dcc4b46a89c76672ccc5dd77413a6b43061afae31ff168562882b55f5cb5ad"
+   "bytes": 15555922,
+   "sha256": "6e1c2e4399c34a40c6eb70e81017246a56a6ccd4d597fc6a5da33e020165bfb3"
   }
  },
  "pc_path": "godot/assets/ships/V17_37/"

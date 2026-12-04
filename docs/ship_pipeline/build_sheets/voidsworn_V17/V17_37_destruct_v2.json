@@ -8,7 +8,7 @@
  },
  "min_piece": 0.15,
  "max_pieces": 3,
- "cut_triangles": 5058,
+ "cut_triangles": 5286,
  "segments": [
   {
    "id": 0,
@@ -22,8 +22,8 @@
     "prow"
    ],
    "side": "PS",
-   "mass": 0.08927,
-   "triangles": 9016,
+   "mass": 0.08747,
+   "triangles": 9174,
    "x": [
     0.21331,
     0.49937
@@ -42,8 +42,8 @@
     "mid"
    ],
    "side": "PS",
-   "mass": 0.08864,
-   "triangles": 7810,
+   "mass": 0.09532,
+   "triangles": 8419,
    "x": [
     -0.14981,
     0.18976
@@ -63,8 +63,8 @@
     "eng"
    ],
    "side": "PS",
-   "mass": 0.45944,
-   "triangles": 43058,
+   "mass": 0.46157,
+   "triangles": 45950,
    "x": [
     -0.17665,
     0.23919
@@ -82,11 +82,11 @@
     "eng"
    ],
    "side": "PS",
-   "mass": 0.02387,
-   "triangles": 5623,
+   "mass": 0.02339,
+   "triangles": 5631,
    "x": [
     -0.36953,
-    -0.17532
+    -0.17528
    ]
   },
   {
@@ -102,8 +102,8 @@
     "eng"
    ],
    "side": "PS",
-   "mass": 0.33878,
-   "triangles": 34901,
+   "mass": 0.33225,
+   "triangles": 35186,
    "x": [
     -0.50063,
     -0.14981
@@ -201,56 +201,56 @@
    "joint": 1,
    "segment": 0,
    "other": 2,
-   "triangles": 660
+   "triangles": 728
   },
   {
    "node": "joint_1_s2_s0",
    "joint": 1,
    "segment": 2,
    "other": 0,
-   "triangles": 660
+   "triangles": 728
   },
   {
    "node": "joint_3_s1_s2",
    "joint": 3,
    "segment": 1,
    "other": 2,
-   "triangles": 886
+   "triangles": 984
   },
   {
    "node": "joint_3_s2_s1",
    "joint": 3,
    "segment": 2,
    "other": 1,
-   "triangles": 886
+   "triangles": 984
   },
   {
    "node": "joint_0_s2_s4",
    "joint": 0,
    "segment": 2,
    "other": 4,
-   "triangles": 632
+   "triangles": 502
   },
   {
    "node": "joint_0_s4_s2",
    "joint": 0,
    "segment": 4,
    "other": 2,
-   "triangles": 632
+   "triangles": 502
   },
   {
    "node": "joint_2_s3_s4",
    "joint": 2,
    "segment": 3,
    "other": 4,
-   "triangles": 270
+   "triangles": 254
   },
   {
    "node": "joint_2_s4_s3",
    "joint": 2,
    "segment": 4,
    "other": 3,
-   "triangles": 270
+   "triangles": 254
   }
  ],
  "rooms": [

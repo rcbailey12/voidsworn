@@ -11,15 +11,22 @@ LENGTH = 21.0
 BEAUTY = 'docs/ship_pipeline/build_sheets/voidsworn_V17/concept_beauty.png'
 GAME = 'data.js cathedral (Godot tables.json, Battleship)'
 
+
+def gallery_face(station):
+    # One planar, slightly swept flank from ahead of BP1/BS1 to behind BP5/BS5.
+    return 2.65 + 0.01 * (station - 35)
+
+
 # Station from the bow, then half-beam, deck and belly. The split blades
 # continue forward of the pressure hull to station zero.
 STATIONS = (
     (9.12, 0.78, 0.44, -0.40), (10, 0.87, 0.48, -0.42),
-    (26, 1.68, 0.86, -0.80), (31, 1.99, 0.93, -0.90),
-    (35, 2.40, 1.02, -1.01), (38, 2.75, 1.05, -1.05),
-    (42, 2.58, 1.07, -1.08), (49, 2.55, 1.09, -1.13),
-    (55, 2.60, 1.10, -1.15), (56, 2.60, 1.10, -1.15),
-    (63, 2.93, 1.11, -1.18), (66, 3.15, 1.12, -1.20),
+    (26, 1.68, 0.86, -0.80), (28.7, 1.847, 0.898, -0.854), (31, 2.32, 0.93, -0.90),
+    (32.5, gallery_face(32.5), 0.964, -0.941),
+    (35, gallery_face(35), 1.02, -1.01), (38, gallery_face(38), 1.05, -1.05),
+    (42, gallery_face(42), 1.07, -1.08), (49, gallery_face(49), 1.09, -1.13),
+    (56, gallery_face(56), 1.10, -1.15), (63, gallery_face(63), 1.11, -1.18),
+    (65.25, gallery_face(65.25), 1.118, -1.195), (66.5, 3.15, 1.12, -1.20),
     (70, 2.94, 1.09, -1.17), (83, 2.52, 0.97, -1.08),
     (94, 2.05, 0.82, -0.88),
 )
@@ -40,8 +47,8 @@ def build(K):
         for lip, z0, z1 in (('crown', 0.54, 0.79), ('sill', -0.55, -0.36)):
             armour.append((lip + suffix, ship.body(lip + suffix, [
                 (s, side * (ship.dims(s)[0] - 0.13), w, z0, z1)
-                for s, w in ((31, 0.19), (35, 0.45), (38, 0.47), (42, 0.46),
-                             (49, 0.46), (56, 0.46), (63, 0.45), (66, 0.26))
+                for s, w in ((29.5, 0.14), (31, 0.22), (32.5, 0.46), (38, 0.46),
+                             (49, 0.46), (56, 0.46), (63, 0.46), (65.25, 0.46), (66, 0.26))
             ]), (0, 1, 2, 3, 4, 5, 6, 7)))
 
     ship.body('command_trunk', [(21, 0, 0.34, 0.65, 0.83), (27, 0, 0.88, 0.78, 1.03),
@@ -53,8 +60,7 @@ def build(K):
              inv='lance', note='Recessed Oath lance between two forged bow blades.')
     for side, suffix in ((1, 'P'), (-1, 'S')):
         for i, s in enumerate((35, 42, 49, 56, 63), 1):
-            w = ship.dims(s)[0]
-            K.gun(f'B{suffix}{i}', (ship.x(s), side * (w - 0.045), 0.10),
+            K.gun(f'B{suffix}{i}', (ship.x(s), side * (gallery_face(s) - 0.045), 0.10),
                   side * 90, barrels=1, cal=0.11, blen=0.76, normal=(0, side, 0),
                   slot=suffix, weapon='hbattery', size=0.91, inv='heavy_battery',
                   note='Long heavy sear barrel in a keyed, recessed flank collar.')
@@ -83,7 +89,7 @@ def build(K):
     ship.fittings(20, 82, (14, 20, 25, 33, 40, 54, 67, 81, 90), (33, 81),
                   ((20, 0.26), (41, 0.78), (86, 0.83)), ((73, 1.55), (80, 1.55), (87, 1.55)))
 
-    K.armour('Gallery belt', 0.32, 'Separate keyed armour lips and inner gun galleries.')
+    K.armour('Gallery belt', 0.32, 'Continuous gun wall and keyed lips, chamfered into the bow cheeks.')
     ship.inside_rooms(
         [
             ('lance_charge_racks', 'magazine', 13, 25, -0.39, 0.39, -0.25, 0.21),
@@ -117,6 +123,8 @@ def build(K):
              'The weapon slots in the Godot tables govern the fittings.')
     K.change('Open split bow houses one recessed Oath lance.', 'The approved outline and forward slot both stay.')
     K.change('Longer flank barrels and level, axis-aligned flak at rest.', 'Make each gun read without changing its slot or arc.')
+    K.change('Continuous gallery faces with a forged chamfer ahead of the first casemate.',
+             'Seat all five square surrounds per flank at the same depth without moving their stations or turning the guns.')
     K.change('Long riveted strakes, sparse deck lights and open fin edges.', 'Match the Sunward surface and keep heat behind the iron fins.')
 
 
