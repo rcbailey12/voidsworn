@@ -166,8 +166,9 @@ def build(K):
     # a three-tube cluster are two different mounts on one slot)
     face_launcher(K, 'R2', (4.06, -0.3, -0.01), 3, 0.074, 0.13, 0.24, 1, 'bow_launchers',
                   'starboard casemate: three short fat tubes banded together (the short and fat one)')
-    K.tube('I1', (3.98, 0.0, -0.58), 0.11, 0.4, grille=True, bands=2, inv='scoop', what='wake-sniffer scoop with a grille',
-           note='chin scoop under the face (designs.md)')
+    # Seat the back of the scoop in the sloped chin, with the grille still below the bow face.
+    K.tube('I1', (3.98, 0.0, -0.50), 0.11, 0.4, grille=True, bands=2, inv='scoop', what='wake-sniffer scoop with a grille',
+           note='chin scoop under the face (designs.md), seated on the sloped chin')
     # ---------------- grabbers: a pair under the chin, a pair under the forefoot ----------------
     for side, fa, fb in ((1, 'J1', 'J3'), (-1, 'J2', 'J4')):
         s_ = 'port' if side > 0 else 'starboard'
@@ -265,6 +266,7 @@ def build(K):
     K.change('Three engine bells, the centre the largest, staggered in the stern block', 'designs.md; the picture\'s four become three, lopsided (port small and high, starboard lower)')
     K.change('Two dishes: the large one standing on the foredeck plate to port, a small one on the stern block to starboard', 'designs.md; the picture shows one on the foredeck')
     K.fix('SENSOR: S5 aiming through the small dish D2 at its aft bearings', 'R240 (Ryan, Nov 13: guns right behind or facing dishes and antennae): D2 moved inboard on the stern block (y -0.55 to -0.3), out of the arc of S5')
+    K.fix('I1 scoop floating below the chin', 'Issue 2411: raised the scoop 0.08 so the rear seats in the base hull without closing the grille')
     K.change('Four attitude thrusters', 'a ship in space needs them to turn')
     K.change('Insides: two decks, the gun crews\' gallery along the starboard casemates, a kennel deck under the bow, the loot hold aft', 'designs.md; R209, R215')
     K.open_item('Belly detail between the grabber pairs and the stern block is designed here; the picture shows little of the underside')

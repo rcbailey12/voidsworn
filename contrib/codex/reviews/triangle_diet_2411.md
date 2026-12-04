@@ -50,6 +50,14 @@ The [older camera 170 pair](../../opus/reviews/triangle_diet_2411/C14s_23_c170_p
 - A19 weapon match and fit comparison passed with STRUT, DRESS and CROSS all zero before and after. The standalone patchwork check still rejects six existing SENSOR findings on the S4 and S5 arcs. Each finding and bearing matched the baseline. No weapon or sensor fit was changed to clear them.
 - Passed R540 shared material and geometry checks, the fit fixtures, the detail-check test fixtures, the A16 seam fixture hash and both unbaked C14s_23 exports.
 
+## Run 3: C14s_23 chin scoop seat
+
+The stage 4 audit found a real gap of 0.11 game units on both main and the diet branch. The [A19 build sheet](../../../tools/blender/build_sheets/ships/corsair_A19.py) raises I1 from z -0.58 to -0.50 in sheet units. Its rear now intersects the structural chin, and the sheet fit check reports no blocked exit. Its six existing sensor findings match main. The kit and the audit are unchanged.
+
+- C14s_23 passed the full stage 4 run, including the sheet contract and audit self-test. The audit found no floating parts among the 137 checked. Fresh audits also passed for C13s_23, C15s_23 (sheet A17), C16s_23 and C19_51. Their intakes already touched structural hull meshes.
+- The stage 4 blend is still 8,003,451 bytes, down from 11,320,686 bytes at main. The new unbaked export passed `check_export`, keeping 151,948 triangles including turrets, two seams and 11,308 interior triangles. The GLB is 10,401,536 bytes.
+- The Hullbreaker diet, relief and stack tests passed. `detail_check` passed on the existing A19 bake at 1.27 degrees normal relief against a 1.26 floor. That result does not measure a new bake of this sheet. The pilot bake and fresh camera 26 and 170 pictures are still pending. No rebake, publish or install was run.
+
 ## Per-kind camera 170 counts
 
 ### C13s_23
