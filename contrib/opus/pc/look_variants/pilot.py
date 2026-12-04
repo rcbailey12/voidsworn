@@ -295,6 +295,10 @@ def bake_one(out, variant, pin):
                   ship, preview, f'src={paint}', env=env)
     if f'PASS {code} game export:' not in checked:
         raise ValueError(f'{variant}: check_export did not pass')
+    if variant == 'C1+A3b':
+        selftest = ROOT / 'tools/blender/kits/chorus/hardpoint_selftest.py'
+        step(leg / 'hardpoint_selftest.txt', 120, BLENDER, '-b', '-t', '4', '--python-exit-code', '1',
+             '-P', selftest, '--', out / 'C0' / 'preview' / code, preview, cpu=True, env=env)
     export = read(preview / f'{code}_export.json')
     receipt = dict(recipe_commit=pin, variant=variant, code=code, files=exported_files(preview),
                    geometry_sha256=geometry_hash(preview / f'{code}.glb'),

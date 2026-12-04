@@ -126,10 +126,19 @@ def finish_body(K, skin, old_face):
         f.smooth = True
 
     features = {row['id']: row for row in K.features}
-    mouths = [(Vector(features[k]['pos']), .82) for k in ('M1', 'M2')]
+    throats = ('M1', 'M2')
+    # Stage 7 uses the recipe's normalized frame. The stock throat lips set
+    # the forward extreme before they are replaced by connected skin. Keep
+    # that reach in the crown so the recipe does not rescale the fitted ship.
+    stock_bow = max((obj.matrix_world @ v.co).x
+                    for obj in K.coll.objects if obj.get('grp') in throats
+                    for v in obj.data.vertices)
+    fits = {row['id']: row for row in K.fitdata}
+    mouths = [(Vector(features[k]['pos']), fits[k]['cal'], Vector(fits[k]['muzzles'][0]), fits[k]['bore'])
+              for k in throats]
     # Spinal features record the buried root, not the lip. The stock pose
     # puts the lip 1.6 - .12 * radius forward of that root.
-    for centre, radius in mouths:
+    for centre, radius, _, _ in mouths:
         centre.x += 1.6 - .12 * radius
     vents = [(Vector(row['exit']), row['radius'] / 1.05) for row in features.values() if row['kind'] == 'engine']
 
@@ -139,21 +148,28 @@ def finish_body(K, skin, old_face):
         if bow:
             # The old dome's overall projection, but it lands on the actual
             # loft edge. Compose the throat cuts into that piece of skin.
-            x = rim.x + 1.48 * max(0., 1 - r * r) ** .58
+            x = rim.x + (stock_bow - rim.x) * max(0., 1 - r * r) ** .58
             theta = math.atan2(z - centre.z, y - centre.y)
             relief, _, wet = grown_scutes(rim.x + 1.45 * (1 - r), theta)
             x -= relief * ease((1 - r) / .16) * ease(r / .20)
             damp = wet * .58 * ease((1 - r) / .17)
-            for p, width in mouths:
+            for p, width, muzzle, bore in mouths:
+                reach = math.hypot(y - muzzle.y, z - muzzle.z) / bore
                 d = math.hypot(y - p.y, (z - p.z) * 1.08)
                 angle = math.atan2(z - p.z, y - p.y)
                 d /= width * (1 + .06 * math.sin(3 * angle) + .045 * math.cos(2 * angle))
-                blend = ease((1.42 - d) / .54) * ease((1 - r) / .13)
+                blend = ease((1.42 - d) / .54) * ease((1 - r) / .13) * ease(r / .04)
                 bowl = ease((1.01 - d) / .87)
                 lip = math.exp(-((d - .92) / .23) ** 2) * (.060 + .036 * math.sin(3 * angle + .2))
                 x += blend * (p.x + lip - .94 * bowl - x)
+                # Leave the fitted bore clear from the face of the gland.
+                # A rounded floor falls behind the muzzle and rolls into
+                # the lip outside its calibre, without an added collar.
+                floor = muzzle.x - .05 - .15 * max(0., 1 - reach * reach)
+                x += min(0., floor - x) * ease((1.42 - reach) / .42)
                 damp = max(damp, blend * bowl)
                 thickness = min(thickness, 1 - .80 * blend)
+            x = min(x, stock_bow)
         else:
             # Roll the flank into the tail membrane before the vent mouths.
             # Each exit is a depression in that membrane, not a nozzle on a cap.
@@ -202,7 +218,7 @@ def finish_body(K, skin, old_face):
     sacs = {prefix[0].rstrip('_') for prefix, *_ in K.armour_sac_roots}
     for obj in list(K.coll.objects):
         group = obj.get('grp', '')
-        if group in ('M1', 'M2'):
+        if group in throats:
             # The amber gland stays deep in the grown throat at the authored
             # muzzle anchor. Its base is sunk into the wall, not a lit disc.
             if obj.data.materials[0].name == 'maw_amber':
