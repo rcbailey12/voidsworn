@@ -109,8 +109,8 @@ class DeathTimeline:
 		if big:
 			end = cut + 0.67
 			if split_on_core:
-				# Keep the camera and slow beat's core cue. Release the Sunward cuts on that cue.
-				cut += core_delay
+				# Ryan, Dec 4 2026: the Sunward explodes as it breaks. The split keeps its class time and the core
+				# fires on the split itself, instead of the split waiting for the old core cue 0.28 s later.
 				core_delay = 0.0
 			# A lance cut: the tear is the beam's straight line, drawn fast; its outer scorch lasts longest.
 			tear_full = 0.62 if cause == "cut" else cut - 0.05
