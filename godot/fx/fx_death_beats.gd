@@ -204,6 +204,8 @@ static func _ram(fx, s, T: float) -> void:
 	var dw: Vector3 = s.dir_world(sh[1])
 	var L: float = s.hull.L
 	s.set_meta("death_spin", 1.0 if posmod(hash(str(s.id)), 2) == 0 else -1.0)
+	if s.has_meta("death_rupture"):
+		return   # the torn hull keeps the spin. Its recipe owns all thrown matter.
 	if _death()._pilot_surface_death(s):
 		var hit: Dictionary = s.hull.contact_surface(sh[0], -Vector3(sh[1]), true)
 		if hit.is_empty(): return
@@ -230,6 +232,8 @@ static func _tidal(fx, s, T: float, cut_at: float) -> void:
 	if fx.well == Vector3.INF:
 		return
 	note(s, "tidal")
+	if s.has_meta("death_rupture"):
+		return   # keep the pull on the pieces without the gold flare and spall
 	var h = s.hull
 	var dl: Vector3 = (s.root.global_transform.affine_inverse().basis * (fx.well - s.to_world(h.c))).normalized()
 	var edge: Dictionary = h.ray(h.c + dl * (h.L + 2.0), -dl)
@@ -359,6 +363,10 @@ static func on_break(fx, s, wreck: Dictionary, cause: String, center: Vector3, x
 	var nodes: Array = wreck.get("nodes", [])
 	var L: float = s.hull.L
 	var T: float = fx.now
+	if s.has_meta("death_rupture"):
+		if s.death_big:
+			_twitch(fx, s, nodes, T)
+		return
 	if cause == "flay":
 		var sh := _shot(fx, s)
 		spawn_shreds(fx, s, center, (xf.basis * (sh[1] as Vector3)).normalized() * L * 0.35, 5 if s.death_big else 2)
@@ -537,7 +545,14 @@ static func _twitch(fx, s, nodes: Array, T: float) -> void:
 					if is_instance_valid(nd2):
 						nd2.rotate(axis, 0.07 * w)
 						note(s, "twitch_step"))
-			fx.spr(nd.global_position, fx.now, 1.6, s.fac.damage_glow * Color(0.4, 0.5, 0.3), 0.3, s.hull.L * 0.02, s.hull.L * 0.1, 20, Vector3.UP * s.hull.L * 0.04, 0.6))
+			if s.has_meta("death_rupture"):
+				var face: Array = nd.get_meta("rupture_face", [])
+				var debris = _death().LAYERS.mod("debris")
+				if debris != null and face.size() == 2:
+					debris.organic_jet(fx, s.get_meta("death_rupture"), nd.to_global(face[0]),
+						(nd.global_basis * (face[1] as Vector3)).normalized(), fx.now, s.hull.L * 0.065, 0.24, "twitch", nd)
+			else:
+				fx.spr(nd.global_position, fx.now, 1.6, s.fac.damage_glow * Color(0.4, 0.5, 0.3), 0.3, s.hull.L * 0.02, s.hull.L * 0.1, 20, Vector3.UP * s.hull.L * 0.04, 0.6))
 
 
 # The cooling battlefield (issue 1587 section 4): 2 or 3 quiet pops on the wreck between AFTER_FROM and AFTER_TO seconds

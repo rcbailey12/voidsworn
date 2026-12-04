@@ -72,7 +72,7 @@
 #   survey                                     read only: every job attempt and ship clone under voidsworn_test with its
 #                                              size and what the rules above would do with it. Deletes nothing.
 # Nothing else is deleted. Test settings (helper_clone's): PC_TEST_HELPER=1, PC_TEST_HELPER_VT, PC_TEST_SOURCE, PC_TEST_REALU.
-param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slotcompare', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'worldcache', 'slotpayloads')][string]$Action,
+param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slotcompare', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'worldcache', 'slotpayloads', 'slotstage7')][string]$Action,
       [string]$A = '', [string]$B = '', [string]$C = '', [string]$D = '', [string]$Folder = '', [scriptblock]$PrepareSlot)
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'runner_common.ps1') publication-library
 $ErrorActionPreference = 'Stop'
@@ -483,11 +483,13 @@ function Lock-Mirror {
   }
   return $lock
 }
-function Update-Mirror {
+function Update-Mirror([switch]$SkipLegacyRelay) {
+  $refs = @('+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*')
+  if ($SkipLegacyRelay) { $refs += '^refs/heads/board/pc-out-*' }
   # Under a removal's held lock (Lock-Mirror), fetch in it rather than wait on our own handle.
   if ($script:mirrorLock) {
     if ((Run-Git --git-dir $mirror config --get remote.origin.url) -ne $source) { throw 'shared repo copy has an unexpected origin' }
-    Run-Git --git-dir $mirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --prune --no-auto-maintenance --no-tags --refmap= origin '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' | Out-Null
+    Run-Git --git-dir $mirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --prune --no-auto-maintenance --no-tags --refmap= origin @refs | Out-Null
     return
   }
   $lock = $null; $deadline = [DateTime]::UtcNow.AddMinutes(30)
@@ -497,7 +499,7 @@ function Update-Mirror {
   }
   try {
     if ((Run-Git --git-dir $mirror config --get remote.origin.url) -ne $source) { throw 'shared repo copy has an unexpected origin' }
-    Run-Git --git-dir $mirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --prune --no-auto-maintenance --no-tags --refmap= origin '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' | Out-Null
+    Run-Git --git-dir $mirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --prune --no-auto-maintenance --no-tags --refmap= origin @refs | Out-Null
   } finally { $lock.Dispose() }
 }
 function Read-RelayReceipt($folder, $name = 'relay_receipt.txt') {
@@ -957,6 +959,106 @@ function Get-CheckedCacheSlot($attempt) {
       (Split-Path -Leaf $held.Dir) -notin ((Get-SlotNames gpu) + (Get-SlotNames cpu))) { throw 'no matching warm slot' }
   Assert-SlotDir $held.Dir
   return $held.Dir
+}
+function Copy-Stage7Baseline($item, $dest) {
+  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint -or $item.Name -eq '.git') {
+    throw "unexpected link or repository in the stage 7 baseline: $($item.FullName)"
+  }
+  if ($item -is [IO.DirectoryInfo]) {
+    $null = [IO.Directory]::CreateDirectory($dest)
+    foreach ($child in $item.EnumerateFileSystemInfos()) { Copy-Stage7Baseline $child (Join-Path $dest $child.Name) }
+  } else {
+    $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $dest))
+    [IO.File]::Copy($item.FullName, $dest)
+  }
+}
+function Update-SlotStage7($attempt, $mode, $code, $ship) {
+  if ($mode -notin 'save', 'restore' -or $code -cnotmatch '\A[A-Za-z0-9_][A-Za-z0-9_-]*\z') {
+    throw 'slotstage7 expects save or restore and a ship code'
+  }
+  if ($problem = Get-AttemptProblem $attempt) { throw $problem }
+  Assert-NoLinks (Join-Path $attempt 'slot.txt')
+  $held = Get-HeldSlot $attempt
+  $dir = Get-CheckedCacheSlot $attempt
+  if ((Split-Path -Leaf $dir) -notin (Get-SlotNames gpu)) { throw 'stage 7 needs a GPU slot' }
+  $owner = [IO.File]::ReadAllText((Join-Path $dir 'owner.txt'))
+  if ($owner -notmatch ('(?m)^attempt ' + [regex]::Escape($attempt) + '\r?$')) { throw 'stage 7 lease owner differs from the attempt' }
+  $last = Get-SlotLastUse $dir
+  if ($last.attempt -ne $attempt -or $last.name -ne 'ship') { throw 'stage 7 needs the ship checkout for this attempt' }
+  $repo = Join-Path $dir 'repo'
+  $project = Join-Path $repo 'godot'
+  $state = Join-Path $attempt 'stage7_restore'
+  $receipt = Join-Path $state 'baseline.json'
+  $before = Join-Path $state 'before'
+  $after = Join-Path $state 'after'
+  $paths = @("assets/ships/$code", 'assets/ships/manifest.json', 'gen/manifest.json',
+    "gen/ships/$code.scn", "gen/damage/${code}_damage.scn", "gen/wreck/${code}_wreck.scn")
+  $stageDirs = { Get-ChildItem -LiteralPath $project -Force -Filter '.stage7-replaced-*' |
+    Where-Object { $_.Name -cmatch '\A\.stage7-replaced-[A-Za-z0-9_-]+\z' } }
+  Assert-NoLinks $receipt
+  $reset = [IO.File]::Open((Join-Path $dir '.slot-reset'), 'OpenOrCreate', 'ReadWrite', 'None')
+  try {
+    if (-not (Test-SlotHeld $dir $held.Token) -or (Test-SlotHold $dir)) { throw 'ship slot lease lost or held' }
+    if (Test-Paused) { throw 'the Board PC pause is active' }
+    Assert-NoLinks $project
+    $lock = Join-Path $project '.stage7.lock'
+    Assert-NoLinks $lock
+    if ($mode -eq 'save') {
+      if ($ship -cnotmatch '\A[A-Za-z0-9_][A-Za-z0-9_-]*\z') { throw 'stage 7 needs a recipe ship id' }
+      $recipe = Join-Path $repo "tools/recipe/ships/$ship.json"
+      Assert-NoLinks $recipe
+      $gameCode = ([IO.File]::ReadAllText($recipe) | ConvertFrom-Json).game_code
+      if (-not $gameCode) { $gameCode = $ship }
+      if ($gameCode -cne $code) { throw "recipe $ship installs $gameCode, not $code" }
+      if (Test-Path -LiteralPath $state) { throw "stage 7 baseline already exists: $state" }
+      $null = [IO.Directory]::CreateDirectory($before)
+      $present = @(foreach ($rel in $paths) {
+        $live = Join-Path $project $rel
+        Assert-NoLinks $live
+        $item = Get-Item -LiteralPath $live -Force -ErrorAction SilentlyContinue
+        if ($item) { Copy-Stage7Baseline $item (Join-Path $before $rel); $rel }
+      })
+      Save-SlotReceipt $receipt @{ lease = "$dir|$($held.Token)"; code = $code; present = $present
+        lock = (Test-Path -LiteralPath $lock); old = @(& $stageDirs | Select-Object -ExpandProperty Name) }
+      Write-Output "stage 7 slot baseline saved for $code"
+      return
+    }
+    $saved = [IO.File]::ReadAllText($receipt) | ConvertFrom-Json
+    if ($saved.lease -cne "$dir|$($held.Token)" -or $saved.code -cne $code) { throw 'stage 7 baseline does not match this lease and ship' }
+    $discard = @(& $stageDirs | Where-Object { $_.Name -notin $saved.old } | Select-Object -ExpandProperty Name)
+    if (-not $saved.lock) { $discard += '.stage7.lock' }
+    # Move the install and its debris out of the repo before restoring the baseline. Never overwrite a pooled file in place.
+    foreach ($rel in ($paths + $discard)) {
+      $live = Join-Path $project $rel
+      $copy = Join-Path $before $rel
+      Assert-NoLinks $live
+      Assert-NoLinks $copy
+      if ($rel -in $saved.present -and -not (Test-Path -LiteralPath $copy)) { throw "stage 7 baseline is missing $rel" }
+    }
+    if (Test-Path -LiteralPath $after) { throw "an earlier stage 7 restore left files at $after" }
+    foreach ($rel in ($paths + $discard)) {
+      $live = Join-Path $project $rel
+      $gone = Join-Path $after $rel
+      $copy = Join-Path $before $rel
+      if (Test-Path -LiteralPath $live) {
+        $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $gone))
+        Invoke-Retry { Move-Item -LiteralPath $live -Destination $gone -ErrorAction Stop } $live
+      }
+      if ($rel -in $saved.present) {
+        $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $live))
+        Invoke-Retry { Move-Item -LiteralPath $copy -Destination $live -ErrorAction Stop } $copy
+      }
+    }
+    if (-not (Test-SlotHeld $dir $held.Token)) { throw 'ship slot lease was lost during stage 7 restore' }
+    try { $null = Remove-Owned $state -InPlace }
+    catch { Write-Warning "stage 7 slot restored; could not clear scratch at ${state}: $($_.Exception.Message)" }
+    Write-Output "stage 7 slot restored for $code; install debris removed from the checkout"
+  } catch {
+    if ($mode -eq 'restore' -and (Test-SlotHeld $dir $held.Token) -and -not (Test-SlotHold $dir)) {
+      Set-SlotHold $dir "stage 7 restore failed: $($_.Exception.Message); recovery files at $state" $last $attempt
+    }
+    throw
+  } finally { $reset.Dispose() }
 }
 function Update-WorldCache($attempt, $mode) {
   if ($mode -notin 'open', 'save') { throw 'worldcache expects open or save' }
@@ -1429,7 +1531,7 @@ function Get-SlotLastUse($dir) {
   }
   return $u
 }
-function Get-SlotWork($repo, $u, $warm = $null) {
+function Get-SlotWork($repo, $u, $warm = $null, [switch]$CheckOrigin) {
   $ri = Get-Item -LiteralPath $repo -Force
   if (-not ($ri -is [IO.DirectoryInfo]) -or ($ri.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "the slot repo is not a plain folder: $repo" }
   if (-not (Test-PlainDir (Get-Item -LiteralPath (Join-Path $repo '.git') -Force))) { throw 'slot .git is not a plain directory' }
@@ -1449,14 +1551,27 @@ function Get-SlotWork($repo, $u, $warm = $null) {
     $sf = Join-Path $u.attempt 'ships_source.txt'
     if (Test-Path -LiteralPath $sf -PathType Leaf) { $src = ([IO.File]::ReadAllText($sf)).Trim() }
   }
-  # a commit, branch or stash the last job made in the slot is never reset away: the slot is set aside instead
+  # A stash or unpublished commit is never reset away. Refresh only on a mirror miss, and only on the reset path.
   $own = @()
+  $originChecked = $false
   $heads = @(Run-Git -C $repo for-each-ref '--format=%(objectname) %(refname)' refs/heads refs/stash)
   $headSha = (Run-Git -C $repo rev-parse HEAD) | Select-Object -Last 1
   foreach ($h in (@("$headSha HEAD") + $heads)) {
     $parts = "$h".Split(' ')
     if ($parts[1] -eq 'refs/stash') { $own += 'a stash'; continue }
-    if (-not (Test-InMirror $parts[0])) { $own += "$($parts[1]) at $($parts[0]), which no mirror branch holds" }
+    if (Test-InMirror $parts[0]) { continue }
+    if ($CheckOrigin -and -not $originChecked) {
+      try { Update-Mirror -SkipLegacyRelay }
+      catch {
+        $failure = [InvalidOperationException]::new("could not check origin for $($parts[1]) at $($parts[0]); the checkout was left alone", $_.Exception)
+        $failure.Data['slot_origin_check_failed'] = $true
+        throw $failure
+      }
+      $originChecked = $true
+      if (Test-InMirror $parts[0]) { continue }
+    }
+    $proof = if ($originChecked) { 'not found after checking origin' } else { 'which no mirror branch holds' }
+    $own += "$($parts[1]) at $($parts[0]), $proof"
   }
   if ($own.Count) { throw "the last job left $($own -join '; ') in $repo; the slot is kept as it is" }
   $work = @(Get-KeptWork $repo $src $rec $null $null -Slot -Warm $warm)
@@ -1623,8 +1738,10 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
   $exists = Test-Path -LiteralPath $repo
   if ($exists) {
     $u = @{}; $work = @()
-    try { $u = Get-SlotLastUse $dir; $work = @(Get-SlotWork $repo $u $warm) }
+    try { $u = Get-SlotLastUse $dir; $work = @(Get-SlotWork $repo $u $warm -CheckOrigin) }
     catch {
+      # A failed fetch is not proof the commit is missing. Stop this checkout without creating a hold.
+      if ($_.Exception.Data['slot_origin_check_failed']) { throw }
       if (-not (Move-ReleasedSlotRepo $dir)) { Set-SlotHold $dir $_.Exception.Message $u $attempt }
       $exists = $false
     }
@@ -1852,6 +1969,7 @@ switch ($Action) {
           $dir = (Get-HeldSlot $attempt).Dir
           try { Reset-Slot $dir $attempt $B ([ref]$C) $PrepareSlot; break }
           catch {
+            if ($_.Exception.Data['slot_origin_check_failed']) { Exit-Slot $attempt; throw }
             if ($_.Exception.Message -notlike 'slot held:*') { throw }
             Write-Output $_.Exception.Message
             Exit-Slot $attempt
@@ -1953,6 +2071,9 @@ switch ($Action) {
         Share-SlotPayloads $dir $repo $B $key
       } else { Seed-SlotImports $dir $repo $key }
     } else { Share-SlotPayloads $dir $repo $B }
+  }
+  'slotstage7' {
+    Update-SlotStage7 ([IO.Path]::GetFullPath($A).TrimEnd('\', '/')) $B $C $D
   }
   'slotdropcache' {
     $held = Get-HeldSlot ([IO.Path]::GetFullPath($A).TrimEnd('\', '/'))

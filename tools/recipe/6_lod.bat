@@ -23,6 +23,9 @@ copy /y "%R%\godot\bench209r3.gd" "%JOB%\godot\proj\" > nul
 rem The isolated LOD project is a paint preview, not an installed-game capture.
 if not exist "%JOB%\godot\proj\tools" mkdir "%JOB%\godot\proj\tools"
 copy /y "%REPO%\godot\tools\picture_provenance.gd" "%JOB%\godot\proj\tools\" > nul
+rem picture_provenance.gd preloads render/placeholder_guard.gd (since 4394057a); the isolated project needs it too.
+if not exist "%JOB%\godot\proj\render" mkdir "%JOB%\godot\proj\render"
+copy /y "%REPO%\godot\render\placeholder_guard.gd" "%JOB%\godot\proj\render\" > nul
 set "PICTURE_SOURCE_REPO=%REPO%"
 set "PICTURE_STAMP_TOOL=%REPO%\tools\picture_provenance.py"
 set "PICTURE_PYTHON=%BPY%"

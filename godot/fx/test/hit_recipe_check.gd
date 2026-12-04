@@ -26,6 +26,7 @@ const POOLS := preload("res://fx/fx_pool.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419: layer-split experiment switch (off by default)
 const FLOOK := preload("res://fx/faction_look.gd")
+const PILOT := preload("res://fx/layers/pilot.gd")
 const HT := preload("res://render/hull_table.gd")
 var failures := 0
 
@@ -333,11 +334,14 @@ func _status_afterbeats() -> void:
 		await _advance(fx, 0.24)
 		var log: Array = fx.dstate["hit_log"]
 		var vents := log.filter(func(e): return e.what == "vent")
-		_check(vents.size() == 1 and vents[0].tint.is_equal_approx(row[2]), "%s afterbeat keeps its damage colour on %s" % [row[0], row[1]])
+		if not DEATH.rupture_palette(target).is_empty():
+			_check(vents.is_empty() and target.has_meta("acid_spots"), "%s marks Chorus hide without the legacy vent" % row[0])
+		else:
+			_check(vents.size() == 1 and vents[0].tint.is_equal_approx(row[2]), "%s afterbeat keeps its damage colour on %s" % [row[0], row[1]])
 		if row[1] in ["ithar", "chorus"]:
 			_check(not fx.dstate.get("heat_pools", {}).has("T") and not log.any(func(e): return e.what == "gas")
 				and not fx.spr_kinds.has(20) and not fx.spr_kinds.has(27),
-				"%s afterbeat uses light only, without a gas cone or soot" % row[1])
+				"%s afterbeat has no gas cone or soot" % row[1])
 		fx.release()
 		world.queue_free()
 		await process_frame
@@ -345,7 +349,7 @@ func _status_afterbeats() -> void:
 
 # Run each contact recipe on the same box with four different hull materials.
 func _substance_hits() -> void:
-	for look in ["macro", "torp", "gauss", "lance", "plasma", "crit"]:
+	for look in ["macro", "torp", "rockets", "gauss", "lance", "plasma", "crit"]:
 		for faction in ["voidsworn", "ithar", "chorus", "deathless"]:
 			var wf := _world(false)
 			var world: Node3D = wf[0]
@@ -357,7 +361,12 @@ func _substance_hits() -> void:
 			var tg := WEAP._target(fx, target, target.to_world(target.hull.c), from, true, hit, 1, 1.0)
 			var weapon_tint := Color(1.0, 0.35, 0.08)
 			fx.spr_kinds = {}
-			if look == "crit":
+			var wet := not DEATH.rupture_palette(target).is_empty()
+			var layered_ordnance: bool = LAYERS.on("impact") and look in ["torp", "rockets"]
+			if look == "crit" and wet:
+				hit["crit"] = true
+				WEAP._impact(fx, "macro", 3, target, tg, fx.now, weapon_tint, Vector3.FORWARD, hit, 1.0, 0.4)
+			elif look == "crit":
 				WEAP._crit(fx, target, tg, fx.now, 1.0, weapon_tint, 3)
 			else:
 				WEAP._impact(fx, look, 3, target, tg, fx.now, weapon_tint, Vector3.FORWARD, hit, 1.0, 0.4)
@@ -372,6 +381,9 @@ func _substance_hits() -> void:
 				_check(lamp.is_equal_approx(target.fac.damage_glow) and lamp.b >= lamp.g and lamp.g > lamp.r
 					and not kinds.has(27) and not kinds.has(19) and shards,
 					label + ": stored white light and unheated crystal shards")
+			elif wet:
+				_check(plate.emitted == 0 and not kinds.has(15) and not kinds.has(20) and not kinds.has(29)
+					and fx._lev.is_empty(), label + ": no plates, wet globs, haze or lamp")
 			elif faction == "chorus":
 				_check(plate.emitted == 0 and kinds.has(15) and kinds.has(20) and not kinds.has(27) and not kinds.has(19)
 					and lamp.g > lamp.r and lamp.r > lamp.b,
@@ -387,7 +399,8 @@ func _substance_hits() -> void:
 				if LAYERS.on("impact"):   # issue 2436 run 2: baked embers and a baked chunk spray (fx.dstate["impact_layer_log"])
 					embers = embers or _lw_has(fx, "lw_impact_embers")
 					plates = plates or (_lw_debris() and _lw_has(fx, "lw_impact_debris"))
-				var vapour: bool = fx.get_children().any(func(n): return n.get_meta("metal_hit_ejecta", "") == "vapour")
+				var vapour_nodes: Array = target._dmg_root.get_children() if layered_ordnance else fx.get_children()
+				var vapour: bool = vapour_nodes.any(func(n): return n.get_meta("metal_hit_ejecta", "") == "vapour")
 				var droplets: bool = fx.get_children().any(func(n): return n.get_meta("metal_hit_ejecta", "") == "droplets")
 				_check(plates and vapour and droplets and (look == "crit" or embers) and not kinds.has(27),
 					label + ": metal keeps its plates and embers and uses baked droplets and vapour")
@@ -396,7 +409,21 @@ func _substance_hits() -> void:
 			fx._run_later()
 			var flash := fx.get_node_or_null("fx_staged_flash") as MeshInstance3D
 			var body := fx.get_node_or_null("fx_staged_body") as MeshInstance3D
-			if faction == "ithar" or faction == "chorus" or faction == "deathless":
+			if wet:
+				_check(flash == null, label + ": rupture replaces the staged flash")
+			elif layered_ordnance:
+				var maps: Dictionary = PILOT.event(PILOT.HIT)["maps"]
+				var flash_pic := target._dmg_root.get_node_or_null(NodePath(maps["flash"]["kind"])) as MeshInstance3D
+				var fire_pic := target._dmg_root.get_node_or_null(NodePath(maps["core"]["kind"])) as MeshInstance3D
+				var flash_mat := flash_pic.material_override as ShaderMaterial if flash_pic != null else null
+				var fire_mat := fire_pic.material_override as ShaderMaterial if fire_pic != null else null
+				_check(flash_mat != null and flash_mat.get_shader_parameter("ordnance_contact") == true
+					and (flash_mat.get_shader_parameter("metal_mote_tint") as Color).is_equal_approx(lamp),
+					label + ": capped shared flash takes the hull contact tint")
+				_check(fire_mat != null and fire_mat.get_shader_parameter("impact_fire") == true
+					and float(fire_mat.get_shader_parameter("lifetime")) <= 0.23,
+					label + ": layered ordnance ignites the shared fire briefly")
+			elif faction == "ithar" or faction == "chorus" or faction == "deathless":
 				var mat := flash.material_override as ShaderMaterial if flash != null else null
 				var tint := Vector3(lamp.r, lamp.g, lamp.b)
 				var prism := 1.0 if faction == "ithar" else 0.0
@@ -404,8 +431,9 @@ func _substance_hits() -> void:
 					and mat.get_shader_parameter("impact_prism") == prism
 					and (mat.get_shader_parameter("impact_tint") as Vector3).is_equal_approx(tint),
 					label + ": flash renders with the same material tint as its light")
-			var expect_body: bool = faction in ["voidsworn", "deathless"] and look in ["macro", "torp", "plasma"]
-			_check((body != null) == expect_body, label + ": correct staged fire body")
+			if not layered_ordnance:
+				var expect_body: bool = faction in ["voidsworn", "deathless"] and look in ["macro", "torp", "rockets", "plasma"]
+				_check((body != null) == expect_body, label + ": correct staged fire body")
 			fx.release()
 			world.queue_free()
 			await process_frame
@@ -597,10 +625,14 @@ func _recipes(seen: Dictionary) -> void:
 	_check(int(sh.get("debris", 0)) > 0 and int(sh.get("spark", 0)) >= 8, "shell: a spark cone and torn chips")
 	_check(int(en.get("debris", 0)) == 0 and int(en.get("spark", 0)) > 0, "energy (las): a splash of drops, no torn plate")
 	_check(int(la.get("heat", 0)) >= 4, "lance: the burn crawls (%d glowing points along its line)" % int(la.get("heat", 0)))
-	_check(int(to.get("gas", 0)) >= 2 and int(to.get("debris", 0)) >= 6, "torpedo: gas and thrown debris")
+	var gas_count: int = to.get("gas", 0)
+	var compact: bool = LAYERS.on("impact")
+	_check((gas_count == 1 if compact else gas_count >= 2) and int(to.get("debris", 0)) >= 6, "torpedo: gas and thrown debris")
 	_check(int(io.get("spark", 0)) == 0, "ion: a lance burn with arcs and no molten spray")
 	var to_life: Dictionary = kinds.get("torp", [{}, {}])[1]
-	_check(float(to_life.get("debris", 0.0)) > 1.0 and float(to_life.get("gas", 0.0)) >= 2.0 and float(to_life.get("heat", 0.0)) >= 3.0,
+	var gas_life: float = to_life.get("gas", 0.0)
+	var gas_ok: bool = (gas_life > WEAP.FLAME_CAP and gas_life <= 2.0) if compact else gas_life >= 2.0
+	_check(float(to_life.get("debris", 0.0)) > 1.0 and gas_ok and float(to_life.get("heat", 0.0)) >= 3.0,
 		"torpedo: debris, gas and the wound's glow outlive the flame (%s)" % str(to_life))
 	# the shell's sparks skip up off the plate in a cone; the energy splash skates along it
 	var up_shell := _mean_up(seen.get("hbattery", []))

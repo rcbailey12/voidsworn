@@ -83,7 +83,7 @@ static func shot(fx, from: Vector3, mn: Vector3, to: Vector3, T0: float, beat: f
 
 
 # Reuse the shared shard pool, with the thorn's bone/horn finish and no metal plate ejecta.
-static func impact(fx, tg: Dictionary, T: float, col: Color, k: float, target = null) -> void:
+static func impact(fx, tg: Dictionary, T: float, col: Color, k: float, target = null, rupture := false) -> void:
 	var p: Vector3 = tg["p"]
 	var n: Vector3 = tg["n"]
 	var shield := bool(tg.get("shield", false))
@@ -92,6 +92,8 @@ static func impact(fx, tg: Dictionary, T: float, col: Color, k: float, target = 
 		var sx = fx.sound()
 		if sx != null:
 			sx.play("hit_thorn_crumble", {"pos": p}))
+	if rupture:
+		return   # the flight thorn and its acid mark stay; the hull contact belongs to the victim
 	var FXW = _fxw()
 	# Keep the hull's strike palette from PR 1904. The smaller shield pop takes the shield's own tint.
 	var tint: Color = FXW._shield_contact_color(target) if shield else FXW._impact_color(

@@ -16,6 +16,7 @@ const PILOT := preload("res://fx/layers/pilot.gd")
 
 const POOLS := preload("res://fx/fx_pool.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 
 const PLATE_SHADER := """
 shader_type spatial;
@@ -84,8 +85,8 @@ static func clear_static() -> void:
 
 
 # issue 2419 r4: fx.warmup draws the plate material under the loading cover (the fragments use the shared pools).
-static func warm_mats(_fx) -> Array:
-	return [_plate_mat()]
+static func warm_mats(fx) -> Array:
+	return [_plate_mat(), RUPTURE.chitin_material(fx)] + RUPTURE.warm_mats(fx, ["tissue_tear", "ichor_jet"])
 
 
 static func _plate_mat() -> ShaderMaterial:
@@ -139,10 +140,15 @@ static func _profile(r: RandomNumberGenerator, glass: bool, rib: bool) -> int:
 
 # ---------------------------------------------------------------- hits
 
-# Replaces the body of fx_weapons.gd _throw_debris for plate and glass targets (the Chorus "drop" branch stays today's).
-# Same contract: everything leaves the struck face, outward of the plate; heat only on hot-plate metal; logged as "debris".
+# Everything leaves the struck face. Organic matter is dispatched before any plate pool is touched.
 static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k: float, count: int, speed: float, size: float,
-		heat: float, fam: String, faction: String, macro: bool, target, response: Dictionary, surface_frame = null) -> void:
+		heat: float, fam: String, faction: String, macro: bool, target, response: Dictionary, surface_frame = null,
+		organic := {}, severity := 1) -> void:
+	if not organic.is_empty():
+		var made := organic_throw(fx, organic, p, n, axis, T, size * k, speed * k, severity)
+		for bit in made:
+			W._note(fx, "drop", fam, bit[0], n, bit[1], 0.0, bit[2])
+		return
 	var r := _rng(p, T)
 	var glass: bool = response.debris == "glass"
 	var hot: bool = response.get("hot_plate", false)
@@ -156,7 +162,7 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 		n_mid = 1
 		n_chip = 2
 	var surface_origin := surface_frame is Transform3D
-	var finish := FRAGMENTS.source(target, p, n) if not surface_origin or W._pilot_hull_present(target) else {}
+	var finish := FRAGMENTS.source(target, p, n) if not surface_origin or W._surface_hull_present(target) else {}
 	(fx.pools["plate"] as FRAGMENTS.Pool).bind_finish(finish, fx.now, T + 7.0)
 	# a tangent frame on the plate, so the plates peel along it and the chips fan across it
 	var t1 := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
@@ -197,6 +203,81 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 		W._note(fx, "debris", fam, v, n, 1.4)
 
 
+# The leak stays attached to the pressured surface. Detached chips inherit the velocity of their own face.
+static func organic_jet(fx, look: Dictionary, p: Vector3, n: Vector3, T: float, reach: float, life: float,
+		part: String, parent: Node3D = null, width := 0.34) -> MeshInstance3D:
+	return RUPTURE.draw(fx, part, "ichor_jet", look, p, n, Vector3.UP,
+		Vector2(reach, reach * width / 0.40), T, life, Vector3.ZERO, parent)
+
+
+static func organic_strut(fx, look: Dictionary, p: Vector3, axis: Vector3, reach: float, wreck: Node3D) -> void:
+	RUPTURE.chitin(fx, look.chitin, p, axis, reach, fx.now, 1.0, Vector3.ZERO, wreck)
+
+
+static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Vector3, T: float,
+		size: float, speed: float, severity: int) -> Array:
+	var r := _rng(p, T)
+	var velocities := []
+	var heavy_hit := severity >= 2
+	var parts := [] if heavy_hit else ["tissue"]
+	if severity > 0:
+		var along := axis.slide(n).normalized()
+		if along.is_zero_approx():
+			along = n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.BACK).normalized()
+		var aim := (n + along * 0.78 + Vector3.UP * 0.25).normalized()
+		var life := 0.68 if severity >= 2 else 0.42
+		var width := 0.42 if severity >= 2 else 0.34
+		var reach := size * (2.2 if heavy_hit else 5.4)
+		if organic_jet(fx, look, p + n * size * 0.16, aim, T, reach, life, "ichor", null, width) != null:
+			velocities.append([aim * speed * 0.4, life, look.ichor])
+	if severity >= 2:
+		parts.append("chitin")
+		if fx.quality != "low":
+			if not heavy_hit:
+				parts.append("tissue")
+			if severity == 3:
+				parts.append("chitin")
+	for i in parts.size():
+		var part: String = parts[i]
+		var d := _out(n, axis.normalized() * 0.28 + n * 0.72 + _rdir(r) * 0.46, 0.34)
+		var vel := d * speed * r.randf_range(0.25, 0.57)
+		var born := T + i * 0.015
+		var life := 0.62 + r.randf_range(0.0, 0.15)
+		if part == "chitin":
+			if RUPTURE.chitin(fx, look.chitin, p, d, size * 1.6, born, life, vel) != null:
+				velocities.append([vel, life, look.chitin])
+			continue
+		var bit := RUPTURE.draw(fx, part, "tissue_tear", look, p + n * size * 0.10, d, Vector3.UP,
+			Vector2(2.9, 1.0) * size, born, life, vel, null, Vector2(0, 9) if severity < 2 else Vector2(0, 15))
+		if bit != null:
+			velocities.append([vel, life, look[part]])
+	return velocities
+
+
+static func organic_death_throw(fx, look: Dictionary, paint: Dictionary, p: Vector3, n: Vector3, axis: Vector3,
+		size: float, speed: float, inherited: Vector3, gristle: bool) -> void:
+	var T: float = fx.now
+	var r := _rng(p, T)
+	var parts := ["scute", "tissue", "scute_chip"]
+	if fx.quality != "low":
+		parts.append("tissue")
+	if gristle:
+		parts.append("gristle")
+	for i in parts.size():
+		var part: String = parts[i]
+		var d := _out(n, axis * 0.28 + n * 0.72 + _rdir(r) * 0.46, 0.34)
+		var vel := inherited + d * speed * r.randf_range(0.25, 0.57)
+		var born := T + i * 0.015
+		var life := 0.72 + r.randf_range(0.0, 0.20)
+		if part == "scute" or part == "scute_chip":
+			var scale := size * (1.6 if part == "scute" else 0.92)
+			RUPTURE.chitin(fx, look.chitin, p, d, scale, born, life, vel, null, part, paint)
+		else:
+			var span := Vector2(2.8, 0.31) if part == "gristle" else Vector2(1.9, 1.15)
+			RUPTURE.draw(fx, part, "tissue_tear", look, p + n * size * 0.10, d, Vector3.UP,
+				span * size * r.randf_range(0.84, 1.14), born, life, vel, null, Vector2(7, 15))
+
+
 # ---------------------------------------------------------------- deaths
 
 # The core throw out of the bite (fx_death.gd _throw_frags): today's physics plates (same calls, same counts) plus a
@@ -205,6 +286,10 @@ static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3
 	# The real cut supplies all solid glass. A full-size second hull of pilot plates hides it.
 	if D._glass_shard_death(s): return
 	var L: float = s.hull.L
+	var wet: Dictionary = D.rupture_palette(s)
+	if not wet.is_empty():
+		organic_death_throw(fx, wet, D._debris_spec(s).get("surface_finish", {}), p, out_w, out_w, L * 0.038, L * 0.32, inherited, true)
+		return
 	var key := PILOT.death_key(s)
 	var pose: Transform3D = frame if frame is Transform3D else s.xf()
 	var on_surface: bool = frame is Transform3D and D._pilot_surface_death(s)

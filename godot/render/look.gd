@@ -31,6 +31,13 @@ const FILL_COL := Color(0.55, 0.65, 0.85)
 const KEY_ENERGY := 2.0
 const FILL_SHARE := 0.25
 
+# A battle with a Hollow Sun supplies its seeded world ray. Other scenes keep the calibrated key.
+static func sun_direction(landmark := Vector3.ZERO) -> Vector3:
+	if not landmark.is_zero_approx():
+		return landmark.normalized()
+	return -(V2_KEY_DIR if ship_look_v2_enabled() else KEY_DIR).normalized()
+
+
 # "aces" (the A3 proof's curve), "agx" (Godot 4.7's AgX). See the README for why the default is what it is.
 const TONEMAP := "agx"
 
@@ -162,11 +169,14 @@ static func shadow_reach(cam_r: float, board_far: float) -> float:
 	return maxf(cam_r + board_far + float(k[1]), float(k[0]))
 
 
-# The hot reflection lobe follows the hull key. The drawn sun and fog retain the world direction.
-static func sun_direction() -> Vector3:
-	return -(V2_KEY_DIR if ship_look_v2_enabled() else KEY_DIR).normalized()
+# A capture can pin the Sun at zenith or nadir, where the usual up vector is parallel to the ray.
+static func aim_key(key: DirectionalLight3D, landmark := Vector3.ZERO) -> void:
+	var ray := sun_direction(landmark)
+	var up := Vector3.RIGHT if absf(ray.y) > 0.999 else Vector3.UP
+	key.basis = Basis.looking_at(-ray, up)
 
 
+# The legacy halo and the independent fog-only light retain R545's original scattering.
 static func sky_sun_direction() -> Vector3:
 	return -KEY_DIR.normalized()
 
@@ -447,7 +457,8 @@ static func apply(env: Environment, key: DirectionalLight3D, fill: DirectionalLi
 		env.ssr_enabled = false
 		env.sdfgi_enabled = false
 	if key != null:
-		key.transform = Transform3D(Basis.looking_at(-sun_direction(), Vector3.UP), Vector3.ZERO)
+		key.position = Vector3.ZERO
+		aim_key(key)
 		key.light_color = KEY_COL
 		key.light_energy = key_e
 		key.light_volumetric_fog_energy = 0.0 if v2 else 1.0
