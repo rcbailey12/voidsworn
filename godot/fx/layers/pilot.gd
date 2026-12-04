@@ -199,6 +199,7 @@ uniform vec4 metal_mote_tint : source_color = vec4(0.0);
 uniform float impact_cell_end = 0.0;
 uniform bool impact_fire = false;
 uniform float fire_roll_end = 0.82;
+uniform float split_fire_peak_s = 0.0;
 uniform float staged_impact_scale = 0.0;
 varying float elapsed;
 """ + METAL_FIRE_GRADE).replace("size /= size_divisor;",
@@ -248,6 +249,17 @@ varying float elapsed;
 		float heat = min(sqrt(keep) * 1.13, 1.0) * cool;
 		ALBEDO = metal_fire_color(heat, mix(1.0, 0.46, softened));
 		gas.a = smoothstep(0.015, 0.38, gas.a);
+		if (split_fire_peak_s > 0.0) {
+			// Let the amber body swell as the gap opens. Only the dense, irregular
+			// centre goes yellow-white. Leave the rim and later rolls amber.
+			float swell = mix(0.54, 1.0, smoothstep(0.0, split_fire_peak_s, elapsed))
+				* mix(1.0, 0.65, smoothstep(split_fire_peak_s, 0.40, elapsed));
+			float hot = smoothstep(0.35, 0.62, keep) * gas.a
+				* (1.0 - smoothstep(0.065, 0.19, length(UV - 0.5)))
+				* (1.0 - smoothstep(0.07, 0.17, elapsed)) * (1.0 - softened);
+			ALBEDO = mix(ALBEDO, vec3(3.1, 2.95, 2.58) * fx_gain, hot);
+			gas.a *= swell;
+		}
 	} else if (impact_cell_end > 0.0) {
 		// Only the flash is white. Tighten the hottest area and get it off
 		// the fire before its first visible roll, even on longer soft cards.
@@ -354,6 +366,7 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	m.set_shader_parameter("metal_mote_tint", Color.TRANSPARENT)
 	m.set_shader_parameter("impact_cell_end", 0.0)
 	m.set_shader_parameter("impact_fire", false)
+	m.set_shader_parameter("split_fire_peak_s", 0.0)
 	m.set_shader_parameter("born", at)
 	m.set_shader_parameter("lifetime", life)
 	m.set_shader_parameter("extent", width)
@@ -386,9 +399,11 @@ static func impact_blast(fx, s, p: Vector3, n: Vector3, at: float, width: float,
 
 ## The weapon fireball, then only its dark vapour. Use the caller's blast size and flash permit.
 static func death_fireball(fx, s, p: Vector3, n: Vector3, width: float, pixels: float, soft: bool,
-		frame, anchor: Node3D = null, push := Vector3.ZERO, life := 0.30) -> bool:
+		frame, anchor: Node3D = null, push := Vector3.ZERO, life := 0.30, split := false) -> bool:
 	var body := impact_blast(fx, s, p, n, fx.now, width, pixels, life, soft, true, frame, anchor, true)
 	if body == null: return false
+	if split:
+		(body.material_override as ShaderMaterial).set_shader_parameter("split_fire_peak_s", life * 0.28)
 	if fx.quality == "low": return true
 	var attached := is_instance_valid(anchor) and anchor.is_inside_tree()
 	var local := anchor.to_local(p) if attached else p

@@ -229,7 +229,9 @@ func _five_section_kill(fx, world: Node3D, at: float) -> Dictionary:
 	var last_born := INF
 	var last_open := INF
 	var premature := 0
-	for frame in 396:
+	# Give the staggered sections the same observation window after the actual scheduled break.
+	var cut: float = s.get_meta("death_timeline").cut
+	for frame in ceili((cut + 1.30) * 120.0):
 		fx.step(1.0 / 120.0)
 		for wreck: Dictionary in fx.dstate["wrecks"]:
 			if wreck["id"] != REPLAY_ID: continue

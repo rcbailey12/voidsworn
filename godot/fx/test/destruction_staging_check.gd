@@ -156,7 +156,7 @@ func _run() -> void:
 				_check(s.meshes[0].visible, "the hull holds through the tell")
 				var chain_n: int = fx.flash_log.size() - before
 				_check(chain_n == 0 if calm else fx.flash_area_log.size() - before_req >= 2, "chain blasts flash during the tell (none counted in calm mode)")
-				# beat 2: the break, then the core flash 0.28 s later at the torn face
+				# Beat 2: the core flashes at the class cue, on the break for a Sunward hull.
 				await _advance(fx, float(tl.cut) + float(tl.core_delay) + 0.1 - 1.2)
 				_check(not s.meshes[0].visible, "the hull parts at the break")
 				var t_split: float = float(fx.dstate["wrecks"][0]["t0"]) if not fx.dstate["wrecks"].is_empty() else -10.0
@@ -164,7 +164,7 @@ func _run() -> void:
 				for r in fx.flash_area_log.slice(before_req):
 					var f: float = float(r[0])
 					if f >= t_split + float(tl.core_delay) - 0.02 and f <= t_split + float(tl.core_delay) + 0.13: core_seen = true
-				_check(calm or core_seen, "the core flash follows the break by 0.28 s")
+				_check(calm or core_seen, "the core flash fires on the staged cue at the torn face")
 				_check(fx.flash_log.size() - before == 0 if calm else fx.flash_area_log.size() - before_req >= 3, "bounded vent, chain and core flash sequence")
 			else:
 				await _advance(fx, 0.55)
@@ -172,6 +172,11 @@ func _run() -> void:
 				_check(s.get_meta("death_timeline").tier == ("destroyer" if spec[0] == "Destroyer" else "small"), "small hulls use their class row even at an oversized draw scale")
 			var warm := {}
 			for wreck in fx.dstate.wrecks:
+				# A capital can still have a section waiting to part when the core is already lit.
+				if s.death_big and not wreck["nodes"].is_empty():
+					var tl: DEATH.DeathTimeline = s.get_meta("death_timeline")
+					var last_release: float = float(wreck["t0"]) + maxi(wreck["nodes"].size() - 2, 0) * tl.spacing
+					if last_release >= fx.now: await _advance(fx, last_release - fx.now + 1.0 / 15.0)
 				for mat in wreck.mats: warm[mat] = float(mat.get_shader_parameter("heat"))
 			await _advance(fx, 3.6)
 			_check(not s.meshes[0].visible, "live hull replaced after split")

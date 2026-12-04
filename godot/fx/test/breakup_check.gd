@@ -33,6 +33,7 @@ func check(ok: bool, why: String) -> void:
 func _run() -> void:
 	await _crack_near_hit()
 	for q in ["low", "high"]:
+		await _opening_blast(q)
 		for kind in ["two", "three", "late"]:
 			await _breakup(q, kind)
 	# Fable on 33561155: a late snap whose glued piece is the middle one (snaps toward the lone piece) keeps clear too
@@ -55,7 +56,7 @@ func _run() -> void:
 	quit(1 if failures else 0)
 
 
-func _ship(fx, world: Node3D, id: String, joints: Array, machines := []) -> Variant:
+func _ship(fx, world: Node3D, id: String, joints: Array, machines := [], faction := "corsair") -> Variant:
 	var holder := Node3D.new()
 	world.add_child(holder)
 	var mi := MeshInstance3D.new()
@@ -70,7 +71,7 @@ func _ship(fx, world: Node3D, id: String, joints: Array, machines := []) -> Vari
 	var seams: Array = []
 	for x in joints: seams.append(x if x is Dictionary else {"p": [x, 0.0, 0.0], "n": [1.0, 0.0, 0.0]})
 	holder.set_meta("voidsworn_destruct", {"version": 1, "seams": seams, "interior_materials": [], "machines": machines})
-	fx.add_ship(id, holder, {"faction": "corsair", "cls": "Cruiser", "size": 1.0})
+	fx.add_ship(id, holder, {"faction": faction, "cls": "Cruiser", "size": 1.0})
 	return fx.ship(id)
 
 
@@ -93,6 +94,69 @@ func _wait_cut(fx, s) -> Dictionary:
 		await process_frame
 		if (s.get_meta("cut_job", {}) as Dictionary).get("built", false): break
 	return s.get_meta("cut_job", {})
+
+
+# Exercise the actual split card and moving nodes, with the kill slow in effect.
+func _opening_blast(quality: String) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx = _fx(world, quality)
+	fx.kill_slowmo = true
+	var s = _ship(fx, world, "blast", [-4.0, 4.0], [], "voidsworn")
+	s.set_meta("breakup_force", "three")
+	fx.anchor_wreck("blast", Vector3.ZERO, 12.0)
+	await _wait_cut(fx, s)
+	fx.death("blast", "blast")
+	var ignition := -1.0
+	var first_part := INF
+	var peak := -1.0
+	var initial := 0.0
+	var peak_speed := 0.0
+	var during_slow := false
+	var born_frame := -1
+	var a: Node3D
+	var b: Node3D
+	var axis := Vector3.ZERO
+	for frame in 240:
+		await physics_frame
+		fx.step(1.0 / 60.0)
+		if fx.dstate.wrecks.is_empty(): continue
+		if ignition < 0.0:
+			var w: Dictionary = fx.dstate.wrecks[0]
+			ignition = fx.death_core_at("blast")
+			born_frame = frame
+			check(fx._death_slow_left > 0.0 and is_equal_approx(ignition, float(w.t0)),
+				"%s Sunward ignition and released wreck start together in the slow beat" % quality)
+			if w.nodes.size() != 3 or ignition < 0.0: break
+			var joint := DEATH._first_crack(s, s.get_meta("cut_job")["plan"])
+			a = w.nodes[joint]
+			b = w.nodes[joint + 1]
+			var birth_gap: Vector3 = b.global_position - a.global_position
+			birth_gap.y = 0.0
+			axis = birth_gap.normalized()
+			initial = birth_gap.length()
+			for node: Node3D in w.nodes:
+				var card := node.get_node_or_null("lw_core_sunward_heavy_hit") as MeshInstance3D
+				if card == null: continue
+				var mat := card.material_override as ShaderMaterial
+				peak = float(mat.get_shader_parameter("born")) - ignition + float(mat.get_shader_parameter("split_fire_peak_s"))
+				break
+			continue
+		var frames := frame - born_frame
+		var gap := ((b.global_position - a.global_position).dot(axis) - initial) / float(s.hull.L)
+		if gap >= 0.01 and first_part == INF:
+			first_part = fx.now - ignition
+			during_slow = fx._death_slow_left > 0.0
+		if frames >= 4 and frames <= 18:
+			peak_speed = maxf(peak_speed, gap / (float(frames) / 60.0))
+		if frames >= 18: break
+	check(peak_speed >= 0.14 and during_slow,
+		"%s Sunward first joint opens above 0.14 hull lengths/s within 0.30 wall seconds, still in slow (%.3f L/s)" % [quality, peak_speed])
+	check(first_part < peak and peak < 0.25,
+		"%s Sunward body peaks after the gap opens (part +%.3f s, peak +%.3f s FX time)" % [quality, first_part, peak])
+	fx.release()
+	world.queue_free()
+	await process_frame
 
 
 func _crack_near_hit() -> void:
