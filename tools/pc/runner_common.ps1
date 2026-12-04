@@ -2166,15 +2166,20 @@ function Invoke-BoundedMirrorGit([string[]]$words, $seconds, $step = 'mirror fet
   } finally { $proc.Dispose() }
   } finally { Stop-RunnerTiming $gitSpan }
 }
-function Get-MirrorTempPacks($mirror) {
+function Get-MirrorTempPacks($mirror, [switch]$Repack) {
   $pack = $mirror
   foreach ($part in @('', 'objects', 'pack')) {
     if ($part) { $pack = Join-Path $pack $part }
     if (-not (Test-Path -LiteralPath $pack)) { return }
     Assert-PlainDirectory (Get-Item -LiteralPath $pack -Force)
   }
-  Get-ChildItem -LiteralPath $pack -File -Force -Filter 'tmp_pack_*' -ErrorAction Stop |
-    Where-Object { $_.Name -clike 'tmp_pack_*' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }
+  $files = @(Get-ChildItem -LiteralPath $pack -File -Force -Filter 'tmp_pack_*' -ErrorAction Stop |
+    Where-Object Name -clike 'tmp_pack_*')
+  if ($Repack) {
+    $files += @(Get-ChildItem -LiteralPath $pack -File -Force -Filter '.tmp-*-pack-*' -ErrorAction Stop |
+      Where-Object Name -cmatch '\A\.tmp-[0-9]+-pack-[0-9a-f]{40}(?:[0-9a-f]{24})?\.(?:pack|idx|rev|bitmap|mtimes|promisor)\z')
+  }
+  $files | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }
 }
 function Open-UnusedGitTempPack($file) {
   Assert-PlainDirectory $file.Directory
@@ -2188,7 +2193,7 @@ function Open-UnusedGitTempPack($file) {
 }
 function Remove-FailedGitTempPacks($mirror, [string[]]$before, $operation) {
   $left = @()
-  foreach ($file in @(Get-MirrorTempPacks $mirror)) {
+  foreach ($file in @(Get-MirrorTempPacks $mirror -Repack:($operation -ceq 'repack'))) {
     if ($file.Name -in $before) { continue }
     try {
       $keep = Get-BoardKeepReason $file.FullName
@@ -2205,21 +2210,141 @@ function Remove-FailedGitTempPacks($mirror, [string[]]$before, $operation) {
   }
   return $left
 }
-function Invoke-NightlyMirrorGc($mirror, [int]$seconds, [UInt64]$memoryLimitBytes, [string]$keepPack) {
+function Get-NightlyMirrorPacks($mirror) {
+  $dir = $mirror
+  foreach ($part in @('objects', 'pack')) {
+    $dir = Join-Path $dir $part
+    if (-not (Test-Path -LiteralPath $dir)) { return }
+    Assert-PlainDirectory (Get-Item -LiteralPath $dir -Force)
+  }
+  foreach ($pack in Get-ChildItem -LiteralPath $dir -File -Force -Filter 'pack-*.pack' -ErrorAction Stop) {
+    if ($pack.Name -cnotmatch '\Apack-[0-9a-f]{40}(?:[0-9a-f]{24})?\.pack\z') { continue }
+    foreach ($ext in @('.pack','.idx','.keep','.mtimes','.promisor','.rev','.bitmap')) {
+      $path = Join-Path $dir ($pack.BaseName + $ext)
+      $file = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+      if (($file -and ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint))) -or
+          (-not $file -and $ext -in @('.pack','.idx'))) { throw "pack or companion is missing or linked: $path" }
+    }
+    $pack
+  }
+}
+function Get-MirrorFileTrailer($file, [int]$bytes) {
+  $stream = [IO.File]::Open($file, 'Open', 'Read', 'Read')
+  try {
+    $null = $stream.Seek(-$bytes, 'End')
+    $tail = New-Object byte[] $bytes
+    if ($stream.Read($tail, 0, $bytes) -ne $bytes) { throw "could not read pack checksum: $file" }
+    return [BitConverter]::ToString($tail).Replace('-','').ToLowerInvariant()
+  } finally { $stream.Dispose() }
+}
+function Initialize-MirrorLinkSwap {
+  if ('VoidswornMirrorLinkSwap' -as [type]) { return }
+  # NTFS read-only attributes belong to the file, not the link. A normal File.Replace or Delete cannot
+  # handle these pack links without clearing the flag on the shared source.
+  Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+public static class VoidswornMirrorLinkSwap {
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint mode, uint flags, IntPtr template);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool SetFileInformationByHandle(SafeFileHandle handle, int info, byte[] buffer, int length);
+  static void Set(string path, int info, byte[] buffer) {
+    using (var handle = CreateFileW(@"\\?\" + path, 0x10000, 7, IntPtr.Zero, 3, 0, IntPtr.Zero)) {
+      if (handle.IsInvalid || !SetFileInformationByHandle(handle, info, buffer, buffer.Length))
+        throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+  }
+  public static void Replace(string link, string target) {
+    byte[] name = Encoding.Unicode.GetBytes(target);
+    int lengthOffset = 2 * IntPtr.Size;
+    byte[] data = new byte[lengthOffset + 4 + name.Length + 2];
+    BitConverter.GetBytes(0x41).CopyTo(data, 0); // Replace existing, even read-only.
+    BitConverter.GetBytes(name.Length).CopyTo(data, lengthOffset);
+    name.CopyTo(data, lengthOffset + 4);
+    Set(link, 22, data); // FileRenameInfoEx
+  }
+  public static void Unlink(string link) {
+    Set(link, 21, BitConverter.GetBytes(0x13)); // FileDispositionInfoEx: delete this name, ignore read-only.
+  }
+}
+'@ -ErrorAction Stop
+}
+function Set-NightlyMirrorBaseLink($mirror, $base) {
+  # Both writers are locked. Install the index first so an interrupted install cannot expose an unindexed pack.
+  $dir = Join-Path $mirror 'objects/pack'
+  $null = [IO.Directory]::CreateDirectory($dir)
+  Assert-PlainDirectory (Get-Item -LiteralPath $dir -Force)
+  foreach ($ext in @('.idx','.pack')) {
+    $name = $base.BaseName + $ext
+    $source = Join-Path $base.DirectoryName $name
+    $target = Join-Path $dir $name
+    $existing = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+    if (-not $existing) {
+      $null = New-Item -ItemType HardLink -Path $target -Target $source -ErrorAction Stop
+      continue
+    }
+    if ($existing -isnot [IO.FileInfo] -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "base pack path is not a plain file: $target"
+    }
+    $sourceId = Get-FileIdentity $source
+    $targetId = Get-FileIdentity $target
+    if (-not $sourceId -or -not $targetId) { throw "cannot read base pack file identity: $target" }
+    if ($sourceId.Id -eq $targetId.Id -or $ext -eq '.idx') { continue }
+    # Git names a pack by its checksum. Replace an independent copy only when both trailers and lengths agree.
+    $hash = $base.BaseName.Substring(5)
+    if ($existing.Length -ne $base.Length -or (Get-MirrorFileTrailer $source ($hash.Length / 2)) -cne $hash -or
+        (Get-MirrorFileTrailer $target ($hash.Length / 2)) -cne $hash) { throw "base pack checksum differs: $target" }
+    $link = Join-Path $dir ('janitor-base-' + [guid]::NewGuid().ToString('N'))
+    $windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+    if ($windows) { Initialize-MirrorLinkSwap }
+    try {
+      $null = New-Item -ItemType HardLink -Path $link -Target $source -ErrorAction Stop
+      if ($windows) { [VoidswornMirrorLinkSwap]::Replace($link, $target) }
+      else { [IO.File]::Replace($link, $target, [NullString]::Value) }
+    } finally {
+      if ([IO.File]::Exists($link)) {
+        if ($windows) { [VoidswornMirrorLinkSwap]::Unlink($link) }
+        else { [IO.File]::Delete($link) }
+      }
+    }
+  }
+}
+function Set-NightlyMirrorBaseKeep($dir, $name) {
+  $path = Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($name) + '.keep')
+  # A later manual Git GC must also leave this pack alone, even when another pack is larger.
+  if ([IO.File]::Exists($path)) { return }
+  $stream = [IO.File]::Open($path, 'CreateNew', 'Write', 'None')
+  try {
+    $bytes = [Text.Encoding]::ASCII.GetBytes("Voidsworn nightly shared base`n")
+    $stream.Write($bytes, 0, $bytes.Length)
+  } finally { $stream.Dispose() }
+}
+function Invoke-NightlyMirrorRepack($mirror, [int]$seconds, [UInt64]$memoryLimitBytes, [string[]]$keepPacks) {
   # The janitor holds the mirror writer lock from this snapshot through cleanup.
-  $before = @(Get-MirrorTempPacks $mirror | ForEach-Object { $_.Name })
-  # The delta window is per thread. The Windows job caps the whole process tree.
-  $words = @('-c','pack.windowMemory=512m','-c','pack.threads=1')
-  $operation = 'gc'
-  if ($keepPack) {
-    # Keep the base pack (often hardlinked across lanes). Geometric repack does not expire reflogs or unreachable objects.
-    $words += @('--git-dir',$mirror,'repack','--geometric=2','-d','--no-write-bitmap-index',"--keep-pack=$keepPack")
-    $operation = 'repack'
-  } else { $words += Get-MirrorGcArgs $mirror }
+  $before = @(Get-MirrorTempPacks $mirror -Repack | ForEach-Object { $_.Name })
+  # Git rolls up only the selected packs. It excludes objects in the retained packs, keeps unreachable objects,
+  # reuses existing deltas and skips new delta searches. Git installs the output before unlinking any input.
+  $words = @('--git-dir',$mirror,'-c','pack.threads=1','-c','pack.compression=1',
+    'repack','-a','-d','-k','-n','--local','--window=0','--no-pack-kept-objects','--no-write-bitmap-index')
+  $words += @($keepPacks | ForEach-Object { "--keep-pack=$_" })
   $result = $null
-  try { $result = Invoke-BoundedMirrorGit $words $seconds "nightly git $operation" -MemoryLimitBytes $memoryLimitBytes }
+  try { $result = Invoke-BoundedMirrorGit $words $seconds 'nightly git repack' -MemoryLimitBytes $memoryLimitBytes }
   finally {
-    if (-not $result -or $result.Code -ne 0) { $null = Remove-FailedGitTempPacks $mirror $before $operation }
+    if (-not $result -or $result.Code -ne 0) { $null = Remove-FailedGitTempPacks $mirror $before 'repack' }
+  }
+  return $result
+}
+function Invoke-NightlyMirrorGc($mirror, [int]$seconds, [UInt64]$memoryLimitBytes) {
+  $before = @(Get-MirrorTempPacks $mirror | ForEach-Object Name)
+  $words = @('-c','pack.windowMemory=512m','-c','pack.threads=1') + @(Get-MirrorGcArgs $mirror)
+  $result = $null
+  try { $result = Invoke-BoundedMirrorGit $words $seconds 'nightly git gc' -MemoryLimitBytes $memoryLimitBytes }
+  finally {
+    if (-not $result -or $result.Code -ne 0) { $null = Remove-FailedGitTempPacks $mirror $before 'gc' }
   }
   return $result
 }
