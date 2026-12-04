@@ -33,7 +33,7 @@ def empty(name, parent=None, pos=(0,0,0)):
     return ob
 
 
-def build(repair_loose=False):
+def build(repair_loose=False, missing_slots=(), neutral_ports=False):
     bpy.ops.object.select_all(action='SELECT'); bpy.ops.object.delete(use_global=False)
     root=empty(D.CODE)
     root['status']='BUILD SHEET - AWAITING BOARD REVIEW'
@@ -42,7 +42,9 @@ def build(repair_loose=False):
     move=empty('T2_hanging_radiator',root,D.MOTION['pivot'])
     move['period_seconds']=D.MOTION['period']; move['swing_period_seconds']=D.MOTION['swing_period']
     move['swing_degrees']=D.MOTION['swing_degrees']
-    p=Parts(stack.materials(),repair_loose=repair_loose)
+    mats = stack.materials()
+    mats.update(dict.fromkeys(('scorch','heated_steel'),mats['recess']))
+    p=Parts(mats,repair_loose=repair_loose,neutral_ports=neutral_ports,wreck=bool(missing_slots))
     c=D.CORE
     for i,drum in enumerate(D.DRUMS):
         z=drum['bottom']; radius=drum['radius']; height=drum['height']
@@ -79,16 +81,33 @@ def build(repair_loose=False):
                           (rr*math.cos(aa),rr*math.sin(aa),z+height-.22),.045,'trim')
                     p.rod(((radius-.05)*math.cos(aa),(radius-.05)*math.sin(aa),z+.15),
                           (rr*math.cos(aa),rr*math.sin(aa),z+.15),.045,'edge')
-    p.record('observation_window','viewport','one large lit curved observation pane in its pressure-frame reveal')
+    purpose = ('recessed observation bays and a service hatch with vent banks' if neutral_ports
+               else 'one large lit curved observation pane in its pressure-frame reveal')
+    p.record('observation_window','viewport',purpose)
     p.observation_window(D.DRUMS[D.VIEWPORT['deck']],D.VIEWPORT)
     r=D.RING
+    start=r['service_angle']+r['seized_offset']+r['gap_degrees']/2
+    def lost(angle):
+        index = int(((angle-start) % 360) / (320/11))
+        return index in missing_slots
     for i in range(r['slots']):
+        if i in missing_slots:
+            continue
         p.record('bearing_%02d'%i,'bearing_track','seized bearing slot; supports habitat module %d'%(i//2+1))
-        start=r['service_angle']+r['seized_offset']+r['gap_degrees']/2
         a0=math.radians(start+i*320/11)+.012; a1=math.radians(start+(i+1)*320/11)-.012
         z=r['bottom']; top=z+r['height']
-        p.band(r['inner'],r['outer'],z-.20,z, a0,a1,10,'edge',torn=i in (0,10))
-        p.band(r['inner'],r['outer'],top,top+.16,a0,a1,10,'edge',torn=i in (0,10))
+        torn = i in (0,10) or i-1 in missing_slots or i+1 in missing_slots
+        near_start, near_end = i-1 in missing_slots,i+1 in missing_slots
+        for bottom,upper in ((z-.20,z),(top,top+.16)):
+            if near_start or near_end:
+                # Bands and pressure plates take the same graduated heat mark.
+                splits = (0,.36,.65,1) if near_start else (0,.35,.64,1)
+                zones = ('scorch','heated_steel','edge') if near_start else ('edge','heated_steel','scorch')
+                for lo,hi,zone in zip(splits,splits[1:],zones):
+                    p.band(r['inner'],r['outer'],bottom,upper,a0+(a1-a0)*lo,a0+(a1-a0)*hi,
+                           4,zone,torn=zone=='scorch')
+            else:
+                p.band(r['inner'],r['outer'],bottom,upper,a0,a1,10,'edge',torn=torn)
         p.record('habitat_%d_slot_%02d'%(i//2+1,i),'habitat_arc',
                  'habitat module %d; corridor, cross frames, equipment racks'%(i//2+1))
         # Both walls, with separately modelled window recesses and flush plates.
@@ -96,12 +115,17 @@ def build(repair_loose=False):
             p.band(radius-.11,radius,z,top,a0,a1,10,'liner',True,True)
             for j in range(10):
                 aa=a0+(a1-a0)*j/10+.004; bb=a0+(a1-a0)*(j+1)/10-.004
-                p.band(radius,radius+.055,z+.14,top-.14,aa,bb,1,
-                       'plate2' if (i+j)%7==0 else 'plate')
+                from_cut = j if near_start else 9-j if near_end else 10
+                zone = ('scorch' if from_cut<4 else 'heated_steel' if from_cut<7 else
+                        'plate2' if (i+j)%7==0 else 'plate')
+                p.band(radius,radius+.055,z+.14,top-.14,aa,bb,1,zone)
                 a=(aa+bb)*.5
                 if j!=4 or radius!=r['outer']:
-                    p.box((radius*math.cos(a),radius*math.sin(a),z+1.2),(.09,.32,.40),
-                          'glazing',rotation=a)
+                    if neutral_ports:
+                        p.port(radius+.040,a,z+1.2,min(.48,radius*(bb-aa)*.69),.44,j+3*i,reach=.105)
+                    else:
+                        p.box((radius*math.cos(a),radius*math.sin(a),z+1.2),(.09,.32,.40),
+                              'glazing',rotation=a)
                 if j==4 and radius==r['outer']:
                     old=p.matrix.copy()
                     p.matrix=Matrix.Translation(Vector(((radius+.12)*math.cos(a),(radius+.12)*math.sin(a),z+.78))) @ Matrix.Rotation(a+math.pi/2,4,'Z') @ Matrix.Rotation(math.pi/2,4,'X')
@@ -168,6 +192,8 @@ def build(repair_loose=False):
                     for side in (-1,1):
                         p.rod((x,-1.4*f+side*.36,zz),
                               (x,-1.4*f+side*.42,zz+.17),.055,'frame',n=6)
+        elif lost(a):
+            p.arm(6.7,1.1,3,broken=True,cap=False)
         else:
             p.arm(8.1,1.1,4,cap=False)
         p.matrix=old
@@ -193,6 +219,8 @@ def build(repair_loose=False):
         p.matrix=Matrix.Identity(4)
     # Every short finger is a panel truss; no featureless block on its end.
     for i,finger in enumerate(D.SERVICE_ARMS):
+        if lost(finger['angle']):
+            continue
         p.record('service_finger_%d'%(i+1),'service_finger','trussed cold radiator comb' if finger['cooling'] else 'trussed solar cell wing')
         a=math.radians(finger['angle']); old=p.matrix.copy()
         p.matrix=Matrix.Rotation(a,4,'Z') @ Matrix.Translation(Vector((r['outer']-.25,0,.45)))
@@ -214,6 +242,8 @@ def build(repair_loose=False):
         p.matrix=old
     p.record('ring_attitude_control','thruster_quad','four ring-mounted attitude quads, dark deep nozzles; no main engine axis')
     for angle in (18,125,195,330):
+        if lost(angle):
+            continue
         a=math.radians(angle); old=p.matrix.copy()
         p.matrix=Matrix.Translation(Vector(((r['outer']+.16)*math.cos(a),(r['outer']+.16)*math.sin(a),.35))) @ Matrix.Rotation(a,4,'Z') @ Matrix.Rotation(math.pi/2,4,'Y')
         p.thruster_quad()
@@ -340,6 +370,8 @@ def build(repair_loose=False):
         p.matrix=Matrix.Identity(4); p.moving=False
     # Held debris makes the arm cradle and ring edge visibly wider in plan.
     for i,(x,y,z,angle) in enumerate(((18,2.7,3.2,12),(20.3,3.2,3.4,-18),(-17.6,-3,1.0,65))):
+        if i==2 and lost(math.degrees(math.atan2(y,x))):
+            continue
         p.record('cargo_%d'%(i+1),'cargo_pod','held dead cargo: arm cradle' if i<2 else 'held against ring outer face')
         old=p.matrix.copy(); p.matrix=Matrix.Translation(Vector((x,y,z))) @ Matrix.Rotation(math.radians(angle),4,'Z')
         with p.detail('cargo_pod','held cargo container with structural transport ribs'):
@@ -374,10 +406,15 @@ def build(repair_loose=False):
             elif cl['kind']=='ring':
                 a=math.radians(cl['angle']+rng.uniform(-7,7))
                 rr=r['outer']+.10; z=r['bottom']+rng.uniform(.35,2.4)
+                if lost(math.degrees(a)):
+                    continue
                 p.box((rr*math.cos(a),rr*math.sin(a),z),(.11,.17,.17),'blue',rotation=a)
             else:
                 a=math.radians(155+rng.uniform(-4,4)); rr=r['inner']-.10
-                p.box((rr*math.cos(a),rr*math.sin(a),r['bottom']+rng.uniform(.3,1.5)),(.12,.18,.14),'blue',rotation=a)
+                z=r['bottom']+rng.uniform(.3,1.5)
+                if lost(math.degrees(a)):
+                    continue
+                p.box((rr*math.cos(a),rr*math.sin(a),z),(.12,.18,.14),'blue',rotation=a)
     for pos in D.BATTERIES: p.box(pos,(.65,.12,.10),'battery')
     objs=p.finish(root,move)
     # Passive animation only, with a separate transform preserved in the export.

@@ -28,10 +28,13 @@ which are lower.
 | Chorus (`chorus`) | 3.5 | 0.04 | 0.08 | issue 1291 floors, kept (C10, C12 least 7.20 / 0.064 / 0.160) |
 | Sunward (`voidsworn`) | 1.44 | 0.23 | 0.12 | S8, S9, S10, S11: least 1.81 / 0.290 / 0.152 |
 | Navy (`hegemony`) | 1.34 | 0.13 | 0.14 | H10, IM5: least 1.68 / 0.174 / 0.175 |
+| Neutral props (`neutral`) | 1.34 | 0.13 | 0.14 | Same floor as Meridian. Stations and yards use the same visible-UV stage 5 check as the ships. |
 | Hullbreakers (`hullbreakers`) | 1.26 | 0.16 | 0.07 | A18, A19, KF1 L: least 1.58 / 0.201 / 0.088 |
 | Eclipse (`eclipse`) | 0.88 | 0.40 | 0.11 | E11: 1.11 / 0.502 / 0.139 |
 | Glasswrights (`ithar`) | 0.47 | 0.02 | 0.01 | CD5, GV2, GW4: least 0.59 / 0.030 / 0.013 (smooth pearl glass by design) |
 | any other | 1.34 | 0.13 | 0.14 | the Navy floor |
+
+The neutral station retains its raised pilot floor of 2.754 degrees of normal relief, 0.144 albedo contrast and 0.149 roughness spread. Both kits measure their actual used trim profiles, not unused swatches or the old repeating mill tile.
 
 **What tells clay from finished.** On the Navy, colour contrast is the number that separates. O2 and O3, the ships Ryan
 caught looking like clay, measure 0.095 and 0.070. The accepted Dominion and Iron Mandate measure 0.174 and 0.222. O2 and O3

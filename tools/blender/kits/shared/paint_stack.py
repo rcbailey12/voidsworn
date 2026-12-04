@@ -480,6 +480,7 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
     if base_image is None and hasattr(S, 'surface_layers'):
         # a stack that builds its own surface (PR 1083's hook; no module finish, no wear). Issue 1183: a fifth value, when the
         # stack gives one, is the zone's emission colour, baked to the hull's emission atlas (EMISSIVE_ATLAS)
+        c.decal_atlas = decal_atlas
         layers = S.surface_layers(c, zone, tiles)
         col, height, rough, metal = layers[:4]
         _emit_output(nt, layers[4] if len(layers) > 4 else None)
@@ -838,6 +839,80 @@ def textured(name, albedo, orm, normal=None):
     """the final atlas material (paint3.textured's layout, which the recipe's export reads): albedo, ORM, an optional normal"""
     from paint3 import textured as _t
     return _t(name, albedo, orm, normal)
+
+
+def bake_kit_trim(stack, folder, cell, resolution, grid, swatches, decal_atlas=None):
+    """Bake reusable face profiles through the ship stack, on CPU.
+
+    Each swatch is (zone, column, row). The caller seats the finished profiles
+    on modeled faces. No swatch is a repeating hull pattern.
+    """
+    from pathlib import Path
+    import hashlib
+
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    # Bake once per band and reuse the same checked pixels across kit variants.
+    # The key changes with either the shared layer implementation or the stack.
+    stamp = hashlib.sha256()
+    for source in (__file__, stack.__file__, sys.modules['paint3'].__file__):
+        stamp.update(Path(source).read_bytes())
+    prefix = folder / f'{stamp.hexdigest()[:12]}_{resolution}'
+    roles = ('albedo', 'orm', 'normal')
+    paths = {role: prefix.with_name(prefix.name+'_'+role+'.png') for role in roles}
+    if not all(path.is_file() for path in paths.values()):
+        scene = bpy.context.scene
+        scene.render.engine = 'CYCLES'
+        scene.cycles.device = 'CPU'
+        scene.cycles.samples = 1
+        cols, rows, pad = grid
+        vertices, faces = [], []
+        for _, i, j in swatches:
+            k = len(vertices)
+            vertices.extend(((i,j,0),(i+1,j,0),(i+1,j+1,0),(i,j+1,0)))
+            faces.append((k,k+1,k+2,k+3))
+        mesh = bpy.data.meshes.new('kit_trim_coupons')
+        mesh.from_pydata(vertices, [], faces)
+        coupon = bpy.data.objects.new(mesh.name, mesh)
+        scene.collection.objects.link(coupon)
+        mesh.uv_layers.new(name='atlas')
+        mesh.uv_layers.new(name='kit_profile')
+        mesh.uv_layers.active_index = 0
+        mask = new_image('kit_clear_mask', 8, False, (1,0,1,1))
+        for face, (zone, i, j) in zip(mesh.polygons, swatches):
+            material = zone_material(stack, zone, 'H', mask, {}, (), decal_atlas, ())
+            mesh.materials.append(material)
+            face.material_index = face.index
+            for loop, (u,v) in zip(face.loop_indices, ((0,0),(1,0),(1,1),(0,1))):
+                mesh.uv_layers['atlas'].data[loop].uv = ((i+u)/cols, (j+v)/rows)
+                mesh.uv_layers['kit_profile'].data[loop].uv = ((u-pad)/(1-2*pad), (v-pad)/(1-2*pad))
+        mats = list(mesh.materials)
+        # Isolate the coupon from the model: contact masks belong to the fitted
+        # faces, not to whatever happens to be above the coupon during a bake.
+        hidden = [o for o in scene.objects if o != coupon and not o.hide_render]
+        for o in hidden: o.hide_render = True
+        try:
+            for role, output in zip(roles, ('ALBEDO', 'ORM', None)):
+                image = new_image(f'{cell}_coupon_{role}', resolution, role == 'albedo')
+                _target(mats, image)
+                for material in mats: _emit_switch(material, output)
+                bake(coupon, 'NORMAL' if output is None else 'EMIT', 0)
+                image.filepath_raw = str(paths[role])
+                image.file_format = 'PNG'
+                image.save()
+        finally:
+            for o in hidden: o.hide_render = False
+            bpy.data.objects.remove(coupon, do_unlink=True)
+            bpy.data.meshes.remove(mesh)
+            for material in mats: bpy.data.materials.remove(material)
+    maps = {}
+    for role, path in paths.items():
+        image = bpy.data.images.load(str(path), check_existing=False)
+        image.name = f'{cell}_hull_{role}'
+        image.colorspace_settings.name = 'sRGB' if role == 'albedo' else 'Non-Color'
+        image.pack()
+        maps[role] = image
+    return maps
 
 
 def add_emission(m, image, strength=1.0):

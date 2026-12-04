@@ -44,13 +44,13 @@ LIGHTS = [dict(deck=2, angle=-40, count=9), dict(deck=0, angle=150, count=6)]
 BATTERIES = [(.9, -3.0, -1.2), (-2.2, 2.4, 1.4)]
 
 
-def build():
+def build(neutral_ports=False):
     bpy.ops.object.select_all(action='SELECT'); bpy.ops.object.delete(use_global=False)
     root = review.empty(CODE)
     root['status'] = 'SHAPE REVIEW - issue 1791'
     root['station_kind'] = 'outpost'; root['state'] = 'abandoned outpost'
     move = review.empty('outpost_static', root)   # the kit's finish() needs a moving parent; nothing moves here
-    p = Parts(stack.materials(), repair_loose=True)
+    p = Parts(stack.materials(), repair_loose=True, neutral_ports=neutral_ports)
     for i, d in enumerate(DRUMS):
         z, radius, height = d['bottom'], d['radius'], d['height']
         p.record('core_%02d' % (i + 1), 'deck_drum', ['command', 'habitat', 'stores', 'machinery'][i])
