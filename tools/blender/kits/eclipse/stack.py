@@ -129,16 +129,17 @@ def pair(k):
 SCALE = 1.0          # every size below is in ship lengths (the recipe's frame: the ship is 1.0 long)
 LAYERS = dict(
     ao_short=.004, ao_long=.025, edge_radius=.0014, edge_gain=24.0,
-    # The authored bands carry colour. Fine grain mainly changes the sheen of the coat.
-    side_dark=.18, grain_scale=260.0, mottle_scale=40.0, grain=.015, mottle_range=.05,
-    rough=.36, metal=.22, wear=1.25, grime=.50, ao_dark=.78, parts_ao_dark=.70, red_tone=0.0,
-    rough_floor=.30, bare_roughness=.22, rough_grain=.10, coat_roughness=.15,
-    cavity_roughness=.20, scuff_roughness=.24, recess_streaks=1.25,
+    # Clean plate faces get their value from the zone, panel breaks and real
+    # light. The bake still exports occlusion separately in ORM.
+    side_dark=0.0, grain_scale=260.0, mottle_scale=40.0, grain=0.0, mottle_range=0.0,
+    rough=.36, metal=.22, wear=0.0, grime=0.0, ao_dark=0.0, parts_ao_dark=0.0, red_tone=0.0,
+    rough_floor=.25, bare_roughness=.22, rough_grain=0.0,
+    scuff_roughness=.24,
     # R540: etched lines on smooth machined bands, in the ship coordinate frame.
     patch_big=(.090, .060, .050), patch_small=(.040, .026, .022), patch_over=(.110, .070, .060), patch_over_share=.06,
-    patch_region=3.0, patch_seam=.0020, seam_dark=.95,
+    patch_region=3.0, patch_seam=.0020, seam_dark=.97, seam_roughness=.63,
     cavity_pow=1.6, wear_lo=.16, wear_hi=.38,
-    scuff=.08, scuff_size=.050,                                           # a few machining scratches, never chips
+    scuff=0.0, scuff_size=.050,
     rivets=0, rivet_pitch=.016, rivet_band=(.0015, .0045),               # no raised fasteners in the surface bake
     trim_size=dict(), trim_aspect=dict(),
     streak_scale=4.0, streak_stretch=60.0, rust_blot=26.0,                # no rust on the Eclipse (every zone's rust is 0)
@@ -159,13 +160,13 @@ LAYERS = dict(
 # are hung on, are genuinely metal (0.86 to 0.92). Bare worn edges reach about 0.9 and over through the shared wear layer
 # (metal + wear x (1 - metal)). These are final values: an authored surface skips the READ metal factor.
 ZONES = dict(
-    shade=dict(rust=0, grime=.50, patchwork=1.0, rough=.49, metal=.15),
-    shade2=dict(rust=0, grime=.55, patchwork=1.0, rough=.43, metal=.20),
-    violet=dict(rust=0, grime=.50, patchwork=.9, rough=.35, metal=.32),
-    mauve=dict(rust=0, grime=.50, patchwork=.7, rough=.37, metal=.28),
-    lilac=dict(rust=0, grime=.60, patchwork=.6, rough=.40, metal=.24),
-    gunv=dict(rust=0, metal=.88, rough=.27, wear=1.42, handling_wear=.45),
-    steel=dict(rust=0, metal=.92, rough=.23, wear=1.40, handling_wear=.55),
+    shade=dict(rust=0, patchwork=1.0, rough=.37, metal=.15),
+    shade2=dict(rust=0, patchwork=1.0, rough=.32, metal=.20),
+    violet=dict(rust=0, patchwork=.9, rough=.29, metal=.32),
+    mauve=dict(rust=0, patchwork=.7, rough=.31, metal=.28),
+    lilac=dict(rust=0, patchwork=.6, rough=.34, metal=.24),
+    gunv=dict(rust=0, metal=.88, rough=.27),
+    steel=dict(rust=0, metal=.92, rough=.23, wear=1.40, scuff=.08, handling_wear=.55),
     iron=dict(rust=0, metal=.86, rough=.30, rivets=0, scuff=.05, handling_wear=.40),
     dark=dict(rust=0, grime=.2, wear=.10, scuff=.05, rivets=0, metal=.05, rough=.92),
     bell=dict(base='gunv', rust=0, metal=.18, rough=.59, wear=.6, grime=.7),     # engine bells and housings stay matte (a coat)
@@ -219,21 +220,40 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     """R540: thin groups of tool cuts divide broad, smooth machined bands.
     The normal bake only subtracts at the cuts. It never adds a raised lip.
     """
-    from paint_stack import math_, mulc, ramp, surface_line
+    from paint_stack import math_, mixc, mulc, node, ramp, surface_line
     nt = c.nt
     pitch = cells[0][0] * 2.5 if cells else .082
-    _, cut = surface_line(c, c.x, pitch, HAIRLINE['width'], axis=0, phase=.5)
-    _, front = surface_line(c, c.x, pitch, HAIRLINE['width'] * .8, axis=0, phase=.6)
-    _, rear = surface_line(c, c.x, pitch, HAIRLINE['width'] * .8, axis=0, phase=.4)
+    # Ring faces carry signed distance across their own band, in ship lengths.
+    # Zero means ordinary hull, and 2 means an unetched ring face (bay or cap).
+    track = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name='ps_arc_etch').outputs['Fac']
+    arc = math_(nt, 'GREATER_THAN', track, .5)
+    arc_coord = math_(nt, 'ADD', math_(nt, 'SUBTRACT', track, 1.0), pitch * .5)
+    straight = math_(nt, 'MULTIPLY', c.x, math_(nt, 'SUBTRACT', 1, arc))
+    coord = math_(nt, 'ADD', straight, math_(nt, 'MULTIPLY', arc, arc_coord))
+    normal = node(nt, 'ShaderNodeSeparateXYZ')
+    nt.links.new(c.geo.outputs['Normal'], normal.inputs[0])
+    facing = math_(nt, 'SUBTRACT', 1, math_(nt, 'ABSOLUTE', normal.outputs[0]))
+    on_band = math_(nt, 'MULTIPLY', arc, math_(nt, 'LESS_THAN', track, 1.5))
+    coverage = math_(nt, 'ADD', on_band, math_(nt, 'MULTIPLY', ramp(nt, facing, .35, .65),
+                                              math_(nt, 'SUBTRACT', 1, arc)))
+    width = HAIRLINE['width']
+    main_d, cut = surface_line(c, coord, pitch, width, phase=.5)
+    front_d, front = surface_line(c, coord, pitch, width * .8, phase=.6)
+    rear_d, rear = surface_line(c, coord, pitch, width * .8, phase=.4)
     fine = math_(nt, 'MAXIMUM', front, rear)
     seam = math_(nt, 'MAXIMUM', cut, math_(nt, 'MULTIPLY', fine, HAIRLINE['depth']))
-    # Keep the coat's fine contrast, but sample it in all three directions so
-    # it cannot stretch into a bright and dark stripe across the whole band.
-    grain = ramp(nt, c.noise(200.0, 2), .37, .63)
-    tone = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', grain, .5), amount * 1.70)
-    col = mulc(nt, col, math_(nt, 'ADD', 1, tone))
+    # The exposed violet alloy is only on the etched shoulders. That colour
+    # adds no relief: the height output only cuts into the face.
+    def shoulder(distance, w):
+        return math_(nt, 'MULTIPLY', ramp(nt, distance, w * .48, w * .91), ramp(nt, distance, w * 1.80, w * 1.02))
+
+    edge = shoulder(main_d, width)
+    for distance in (front_d, rear_d):
+        edge = math_(nt, 'MAXIMUM', edge, math_(nt, 'MULTIPLY', shoulder(distance, width * .8), .75))
+    col = mixc(nt, mulc(nt, col, .66), tuple(2.45 * channel for channel in BARE),
+               math_(nt, 'MULTIPLY', edge, coverage))
     c.plate_rand = math_(nt, 'MULTIPLY', math_(nt, 'PINGPONG', math_(nt, 'DIVIDE', c.x, pitch), 1.0), .6)
-    return col, math_(nt, 'MULTIPLY', seam, amount, clamp=True)
+    return col, math_(nt, 'MULTIPLY', seam, math_(nt, 'MULTIPLY', coverage, amount), clamp=True)
 
 
 HAIRLINE = dict(width=.00165, depth=.74)
