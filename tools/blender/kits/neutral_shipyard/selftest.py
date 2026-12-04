@@ -67,6 +67,18 @@ def restore_crown_height(g):
             node.setdefault('translation',[0,0,0])[1] += 16
 
 
+def restore_outer_corner(g):
+    for node in g['nodes']:
+        if 'mesh' in node and node.get('extras',{}).get('module') == 'post_0_-1':
+            node.setdefault('translation',[0,0,0])[1] += 7
+
+
+def remove_frame_race(g):
+    for node in g['nodes']:
+        if node.get('extras',{}).get('module') == 'race_0_-1':
+            node.pop('mesh',None)
+
+
 def relight_work_lens(g):
     next(m for m in g['materials'] if m['name']=='glass_dark')['emissiveFactor'] = [1,1,1]
 
@@ -102,7 +114,7 @@ def test(scratch):
         if errors:
             raise AssertionError((spec['ship'],errors))
         check_microfinish(spec['ship'],folder,g,blob)
-    for mod in ('partial_frame','tower_west','tower_east','service_module',
+    for mod in ('partial_frame','tower_west','tower_east','service_module','rail_3_-1','post_0_+1',
                 'clamp_-11.8_-1','clamp_-11.8_+1','clamp_+11.8_-1','clamp_+11.8_+1'):
         a,b=(geometry(g,blob,mod) for _,_,g,blob in codes.values())
         if a is None or b is None or not np.array_equal(a,b):
@@ -111,9 +123,11 @@ def test(scratch):
             ('S2',lift_anchor,'off its housing or frame'),
             ('S2',no_normal,'normal/ORM stack missing'),
             ('S2',outside_station,'19-hex fit at 30 degrees'),
+            ('S2',remove_frame_race,'missing geometry: race_0_-1'),
             ('S2w',no_motion,'expected drift and beacon motion'),
             ('S2w',no_lods,'common fit/import contract is missing'),
             ('S2w',restore_crown_height,'camera-side collapse'),
+            ('S2w',restore_outer_corner,'west outer corner did not snap'),
             ('S2w',relight_work_lens,'live work lights or windows')):
         spec,folder,g,blob = codes[code]
         fake = deepcopy(g)
@@ -122,7 +136,7 @@ def test(scratch):
         if not any(reason in line for line in problems):
             raise AssertionError(f'{mutate.__name__} was not detected: {problems}')
         print('PASS rejects', mutate.__name__, flush=True)
-    print('PASS S2 kit selftest: intact and wreck, same fitted core, seven broken exports rejected')
+    print('PASS S2 kit selftest: intact and wreck, same fitted core, nine broken exports rejected')
 
 
 if __name__=='__main__':

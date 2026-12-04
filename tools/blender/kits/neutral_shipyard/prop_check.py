@@ -11,22 +11,26 @@ from check_export import accessor, read_glb, seg_dist, tri_dist, world_matrices
 from hardpoints import map_size
 from lossless_maps import glb_problems, image_head
 
-ANCHORS = dict(lamp=17, clamp=4, service=1, hoist=None, damage=None)
+ANCHORS = dict(lamp=21, clamp=4, service=1, hoist=None, damage=None)
 SEAT_TOL = .38
 HEX_R = 10.
 RT = math.sqrt(3.)
 BEARING = 30.
 MIN_LENGTH, MAX_LENGTH = 69.28, 207.85
+SOOT_SITES = ('post_0_-1','portal_0','rail_0_-1','tower_ties_west','post_2_-1','portal_2',
+              'rail_1_-1','rail_2_-1','deck_fracture','crane_fold','fallen_truss')
 
 
 def blueprint(wreck):
     groups = {f'post_{i}_{s:+d}' for i in range(5) for s in (-1,1)}
     groups |= {f'portal_{i}' for i in range(5)}
     groups |= {f'{level}_{i}_{s:+d}' for level in ('rail','sole') for i in range(4) for s in (-1,1)}
+    groups |= {f'race_{i}_{s:+d}' for i in range(4) for s in (-1,1) if not (wreck and s==-1 and i<3)}
     groups |= {f'roof_cover_{i}' for i in range(3)}
     groups |= {f'clamp_{x:+g}_{s:+d}' for x in (-11.8,11.8) for s in (-1,1)}
     groups |= {f'catwalk_{i}_{s:+d}' for i in range(2) for s in (-1,1)} | {'jib_-1','jib_+1'}
     groups |= {'tower_west','tower_east','service_module','work_deck','deck_skin','partial_frame','crane_bridge'}
+    groups |= {'tower_ties_west','tower_ties_east'} | {f'work_mount_{i}_{s:+d}' for i in range(2) for s in (-1,1)}
     groups |= {'crane_fold','deck_fracture','fallen_truss',*(f'debris_{i}' for i in range(6))} if wreck else {'rigged_plate'}
     return groups
 
@@ -44,13 +48,16 @@ def deck_at(tri, x, z):
     return bool(np.any(valid & (s>=0) & (t>=0) & (s+t<=1.00001) & (y>-2.61) & (y<-1.76)))
 
 
-def work_bay_problems(groups, wreck):
+def work_bay_problems(groups, wreck, soot_area):
     problems = []
     deck = np.concatenate(groups['deck_skin']+groups.get('deck_fracture',[]))
     for x,z in ((-5.6,4.5),(-3.2,4.5),(-5.6,5.5),(-3.2,5.5)):
         if deck_at(deck,x,z) == wreck:
             problems.append(f'work deck skin or backing is wrong at {x:g}, {z:g}')
     if wreck:
+        for x,z,covered in ((-9.56,5.20,True),(-9.56,4.57,False),(-9.56,3.48,True)):
+            if deck_at(deck,x,z) != covered:
+                problems.append(f'deck tear lost the jagged cut-in at {x:g}, {z:g}')
         top = np.concatenate(groups['post_2_-1'])[...,1].max()
         # Upper chord tips only. The deck shoes sit in the same assembly but
         # do not restore the snapped crown.
@@ -59,6 +66,17 @@ def work_bay_problems(groups, wreck):
         fallen = np.concatenate(groups['fallen_truss'])
         if top >= 7.2 or not len(left) or not len(right) or right.min()-left.max() < 15 or np.ptp(fallen[...,1]) < 6.5:
             problems.append('camera-side collapse did not remove the crown and hang a span across the deck')
+        outer = np.concatenate(groups['post_0_-1'])
+        bow = np.concatenate(groups['rail_0_-1'])
+        roof = np.concatenate(groups['portal_0'])
+        if not 10 < outer[...,1].max() < 15 or roof[...,2].max() > 10 or bow[...,2].max() < 17.75:
+            problems.append('west outer corner did not snap and bow away from the yard')
+        for module in SOOT_SITES:
+            if soot_area[module] < (.45 if module=='tower_ties_west' else .80):
+                problems.append(f'{module} lost its modeled scorched break surfaces')
+        for i in range(6):
+            if sum(len(t) for t in groups[f'debris_{i}']) < 90:
+                problems.append(f'debris_{i} lost its thick edges, torn ribs or hollow mouth')
     return problems
 
 
@@ -111,6 +129,7 @@ def inspect(spec, out, g, blob):
     materials = g.get('materials',[])
     installed_roles = Counter()
     rows = defaultdict(set)
+    soot_area = defaultdict(float)
     static_points = []
     for i,node in enumerate(nodes):
         if 'mesh' not in node:
@@ -136,7 +155,17 @@ def inspect(spec, out, g, blob):
                 problems.append(f'{node["name"]} has no finite vertices')
                 continue
             indices=accessor(g,blob,prim['indices']).ravel() if 'indices'in prim else np.arange(len(pos))
-            groups[mod].append(pos[indices.reshape(-1,3)])
+            indices = indices.reshape(-1,3)
+            triangles = pos[indices]
+            groups[mod].append(triangles)
+            if wreck and mod in SOOT_SITES and 'COLOR_0' in attrs:
+                rgb = accessor(g,blob,attrs['COLOR_0'])[:,:3]
+                if np.issubdtype(rgb.dtype,np.integer):
+                    rgb = rgb / np.iinfo(rgb.dtype).max
+                # Scorch is the warm graphite coat, not shadow on grey steel.
+                char = (rgb[:,0] < .20) & (rgb[:,0]>1.12*rgb[:,1])
+                a,b,c = triangles[char[indices].all(axis=1)].transpose(1,0,2)
+                soot_area[mod] += .5*np.linalg.norm(np.cross(b-a,c-a),axis=1).sum()
         if mod.startswith('debris_'):
             if parent.get(i) is None or nodes[parent[i]].get('extras',{}).get('kind')!='drift':
                 problems.append(f'{mod} is not attached to a drift pivot')
@@ -144,7 +173,7 @@ def inspect(spec, out, g, blob):
     if missing:
         problems.append('missing geometry: '+', '.join(sorted(missing)))
     else:
-        problems.extend(work_bay_problems(groups,wreck))
+        problems.extend(work_bay_problems(groups,wreck,soot_area))
     if wreck and ('rigged_plate' in groups or any(role not in installed_roles for role in ('buckled','fracture','fragment','exposed_frame','exposed_interior'))):
         problems.append('wreck lacks damage labels or carries the intact lifted panel')
     if not wreck and any(role in installed_roles for role in ('buckled','fracture','fragment')):
@@ -192,7 +221,7 @@ def inspect(spec, out, g, blob):
         if kind=='lamp' and e.get('state') not in ('dark','steady','flicker','blink'):
             problems.append(f'{name} missing lamp state')
         dead_lamps += kind=='lamp' and e.get('state')=='dark'
-    expected = dict(ANCHORS,hoist=1 if wreck else 2,damage=3 if wreck else 0)
+    expected = dict(ANCHORS,hoist=1 if wreck else 2,damage=4 if wreck else 0)
     if counts != Counter(expected) or len({r['name'] for r in anchor_rows})!=sum(counts.values()):
         problems.append(f'anchor inventory differs: {dict(counts)} vs {expected}')
     if dead_lamps != (ANCHORS['lamp']-1 if wreck else 0):
