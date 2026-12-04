@@ -527,12 +527,12 @@ _REPORTED_LOOK_VARIANTS = set()
 
 
 def _look_variant():
-    """Issue 2878: opt in for GP1 only, in a private stage 5 paint root."""
+    """G3s is the kit finish. Named comparisons stay in GP1's private paint root."""
     from pathlib import Path
     variant = _os.environ.get('R209_LOOK_VARIANT', '')
     if not variant:
-        return ''
-    if variant not in ('G1', 'G2', 'G3', 'G4', 'G5', 'G2s', 'G3s'):
+        return 'G3s'
+    if variant not in ('G0', 'G1', 'G2', 'G3', 'G4', 'G5', 'G2s', 'G3s'):
         raise ValueError(f'unknown Glasswright look variant {variant!r}')
     if Path(_os.environ.get('R209_SHIP', '')).name != 'ithar_GP1.json':
         raise ValueError(f'{variant} is only for I15_11 (ithar_GP1)')
@@ -544,7 +544,7 @@ def _look_variant():
     if variant not in _REPORTED_LOOK_VARIANTS:
         print(f'[2878] I15_11 {variant} preview stack', flush=True)
         _REPORTED_LOOK_VARIANTS.add(variant)
-    return variant
+    return '' if variant == 'G0' else variant
 
 
 def _panel_variant(c, variant, tint, glow):

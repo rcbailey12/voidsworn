@@ -73,7 +73,6 @@ GROUPS = {
 BAKE_MODES = {'finalists': ['GF', 'AF'], 'full': ['G', 'C', 'A'], 'armour': ['A']}
 ARMOUR_GROUPS = {'A', 'AF'}
 ARMOUR_VARIANTS = {variant for key in ARMOUR_GROUPS for variant in GROUPS[key][2]}
-CONTROLS = {'G0', 'C0'}
 REGIONS = ('bow', 'mid', 'stern', 'belly')
 CAMERAS = (26, 170)
 # Native source pixels from the Board's 1920 x 1080 framing. The 26 crop highlights
@@ -253,7 +252,7 @@ def bake_one(out, variant, pin):
     env = pc_env()
     env.update(SHIP=recipe, RECIPE_NOPAUSE='1',
                R209_PAINT_ROOT=str(paint.parent), R209_CONTRAST_PREVIEW_ROOT=str(out))
-    if variant not in CONTROLS:
+    if variant != 'C0':
         env['R209_LOOK_VARIANT'] = variant
     run(leg / 'stage5.txt', RECIPE / '5_paint_bake.bat', env=env)
     log = (paint / 'log_bake.txt').read_text(encoding='utf-8', errors='replace')
@@ -263,7 +262,7 @@ def bake_one(out, variant, pin):
         if variant == 'C1+A3b' and not all((f'[2878] {code} {variant} preview stack' in log,
                                             re.search(r'\[2878\] B21_11 C1\+A3b: [78] crest-welded blades', log))):
             raise ValueError(f'{variant}: stage 5 did not select both wet chitin and the fused spine')
-    elif variant in CONTROLS:
+    elif variant == 'C0':
         if '[2878]' in log:
             raise ValueError(f'{variant}: fresh control unexpectedly selected a variant')
     elif f'[2878] {code} {variant} preview stack' not in log:
@@ -479,7 +478,9 @@ def make_sheet(out, dest, pin, rig, group, installed, exports, *, rotated=False)
     basis = {'A': 'armour changes only, same paint and fitted points',
              'AF': 'A3 uses stock paint. C1+A3b changes armour and paint. Same fitted points.'}.get(
                  group, 'paint changes only, matching exported geometry and fitted points')
-    label(draw, (14, 5), f'{code}  |  {faction}  |  {TITLE}  |  {control} = fresh kit, switch off  |  {basis}', 20, '#e8ecf3')
+    control_label = 'Prior finish, fresh bake' if control == 'G0' else 'Fresh control, switch off'
+    control_key = 'prior finish, fresh bake' if control == 'G0' else 'fresh kit, switch off'
+    label(draw, (14, 5), f'{code}  |  {faction}  |  {TITLE}  |  {control} = {control_key}  |  {basis}', 20, '#e8ecf3')
     light = 'R545 battle key' if rig['battle_grade'] else 'Dec 3 lineup key'
     if rotated:
         light += ' +90 degrees'
@@ -491,7 +492,7 @@ def make_sheet(out, dest, pin, rig, group, installed, exports, *, rotated=False)
         x = 14 + idx * cell_w
         y = 62
         name = ('Installed reference, not the fresh control' if variant == 'Today'
-                else 'Fresh control, switch off' if variant == control else VARIANTS[variant])
+                else control_label if variant == control else VARIANTS[variant])
         label(draw, (x, 45), f'{variant}  |  {name}', 17, '#f5d18c')
         leg = out / variant / 'key90' if rotated else out / variant
         frames = bench_pictures(leg, code, rig, rotated)
