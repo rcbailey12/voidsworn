@@ -1,9 +1,13 @@
-"""Run with Blender in background mode and --python-exit-code 1."""
+"""Run with Blender in background mode and --python-exit-code 1.
+
+Pass `-- path/to/E12.blend` to also measure the full stage 5 bake.
+"""
 from pathlib import Path
 import sys
 
 import bpy
 import bmesh
+import numpy as np
 from mathutils.bvhtree import BVHTree
 
 KITS = Path(__file__).resolve().parents[1]
@@ -11,9 +15,38 @@ sys.path[:0] = [str(KITS), str(KITS / 'shared'), str(KITS.parent / 'build_sheets
 
 from eclipse import stack
 from eclipse.machining import BAND_FINISH, CUT_MASK, machine
-from paint_stack import Ctx, bake_copy, node
+from paint_stack import Ctx, _emit_switch, _target, bake, bake_copy, new_image, node, np_image, zone_material
 from ships import deathless_E12
 import variants
+
+
+# sRGB luma. The washout was lilac, not neutral RGB white, so do not
+# require every channel to clip. The run 9 wall colour reached .78 luma.
+BRIGHT_LUMA = .68
+BRIGHT_SHARE = .02
+GLOW_AREA_LIMIT = .03
+
+
+def check_albedo(label, rgb, weights=None):
+    luma = rgb @ (.2126, .7152, .0722)
+    bright = float(np.average(luma >= BRIGHT_LUMA, weights=weights))
+    assert bright <= BRIGHT_SHARE, f'{label}: {bright:.2%} near-white albedo, limit {BRIGHT_SHARE:.0%}'
+    return bright
+
+
+def has_emission(material):
+    if not material or not material.use_nodes:
+        return False
+    for n in material.node_tree.nodes:
+        if n.type == 'BSDF_PRINCIPLED':
+            strength, colour = n.inputs['Emission Strength'], n.inputs['Emission Color']
+        elif n.type == 'EMISSION':
+            strength, colour = n.inputs['Strength'], n.inputs['Color']
+        else:
+            continue
+        if (strength.is_linked or strength.default_value > 0) and (colour.is_linked or any(colour.default_value[:3])):
+            return True
+    return False
 
 
 def check_finish():
@@ -23,7 +56,7 @@ def check_finish():
     ctx = Ctx(material.node_tree, mask, stack.SCALE)
     base = node(ctx.nt, 'ShaderNodeRGB').outputs[0]
     col, cuts = stack.panel_nodes(ctx, base, 1.0)
-    assert col != base and cuts is None, 'only the real bevel gets the exposed alloy finish'
+    assert col != base and cuts is None, 'the finish must follow the real cuts'
     assert {n.attribute_name for n in ctx.nt.nodes if n.type == 'ATTRIBUTE'} == {CUT_MASK, BAND_FINISH}
     assert sum(n.type == 'TEX_NOISE' for n in ctx.nt.nodes) == 1  # normal-only polish
     keys = ('grain', 'mottle_range', 'side_dark', 'rough_grain', 'coat_roughness', 'scuff', 'wear', 'grime', 'ao_dark')
@@ -31,7 +64,83 @@ def check_finish():
         coat = stack.ZONES[zone]
         assert not any(coat.get(k, stack.LAYERS.get(k, 0)) for k in keys), zone
         assert coat['patchwork'] > 0 and coat['rough'] < .40
-    print('PASS Eclipse: constant polished coat, with exposed alloy only on cut bevels')
+    print('PASS Eclipse: constant polished coat with no projected seam')
+
+
+def check_bright_swatch():
+    # Bake the actual zone graph with three equal UV strips: plate, wall,
+    # floor. Give all three a full edge mask to catch leaks into recesses.
+    mesh = bpy.data.meshes.new('cut_finish_swatch')
+    mesh.from_pydata([(x, y, 0) for x in range(4) for y in (0, 1)], [],
+                     [(2*i, 2*i+2, 2*i+3, 2*i+1) for i in range(3)])
+    obj = bpy.data.objects.new(mesh.name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    cut = mesh.attributes.new(CUT_MASK, 'FLOAT', 'CORNER')
+    cut.data.foreach_set('value', np.repeat((0., .38, 1.), 4).astype(np.float32))
+    uv = mesh.uv_layers.new()
+    for loop in mesh.loops:
+        x, y, _ = mesh.vertices[loop.vertex_index].co
+        uv.data[loop.index].uv = x / 3, y
+    mesh.update()
+    mask = np_image('full_edge_mask', np.ones((4, 4, 4)), colour=False)
+    material = zone_material(stack, 'violet', 'H', mask, {'scuffs': mask}, [], None, [])
+    assert not has_emission(material), 'armour must not emit light'
+    assert not getattr(stack, 'EMISSIVE_ATLAS', False), 'armour must not get an emissive atlas'
+    mesh.materials.append(material)
+    im = new_image('cut_finish_albedo', 96)
+    _target([material], im)
+    _emit_switch(material, 'ALBEDO')
+    scene = bpy.context.scene
+    scene.render.engine = 'CYCLES'
+    scene.cycles.device = 'CPU'
+    scene.cycles.samples = 1
+    bake(obj, 'EMIT', 0)
+    pixels = np.reshape(im.pixels[:], (96, 96, im.channels))[..., :3]
+    check_albedo('Eclipse cut finish', pixels)
+    plate, wall, floor = (pixels[48, x] for x in (16, 48, 80))
+    assert np.all(plate > wall) and np.all(wall > floor), (plate, wall, floor)
+    print('PASS Eclipse: edge mask cannot bleach the coat or light up the cut walls and floors')
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+
+def check_painted_ship(path):
+    sys.path.insert(0, str(KITS.parents[1] / 'recipe'))
+    from detail_check import REF, _blend_atlas, skin_texels
+
+    bpy.ops.wm.open_mainfile(filepath=str(path))
+    cell = path.stem
+    weights = skin_texels(cell, REF)
+    for atlas in ('hull', 'parts'):
+        rgb = _blend_atlas(f'{cell}_{atlas}_albedo')
+        assert rgb is not None and atlas in weights, f'{cell}: missing painted {atlas}'
+        bright = check_albedo(f'{cell} {atlas}', rgb, weights[atlas])
+        print(f'PASS Eclipse: {cell} {atlas} near-white albedo {bright:.2%} (limit {BRIGHT_SHARE:.0%})')
+
+    # Count the full area of any emitting exterior face, even a dim one.
+    # This caps near-white emission without charging unused atlas space.
+    total = glow = 0.
+    for obj in bpy.context.scene.objects:
+        if obj.type != 'MESH' or obj.get('role') == 'interior':
+            continue
+        slots = [slot.material for slot in obj.material_slots]
+        emitting = set()
+        for i, material in enumerate(slots):
+            if has_emission(material):
+                assert material.get('ps_glow'), f'{obj.name}: emission outside the light geometry'
+                emitting.add(i)
+        mesh = obj.data
+        assert not (emitting and mesh.attributes.get(CUT_MASK)), f'{obj.name}: cut skin must not emit'
+        mesh.calc_loop_triangles()
+        world = [obj.matrix_world @ v.co for v in mesh.vertices]
+        for tri in mesh.loop_triangles:
+            a, b, c = (world[i] for i in tri.vertices)
+            area = (b - a).cross(c - a).length / 2
+            total += area
+            if tri.material_index in emitting:
+                glow += area
+    assert total > 0 and glow > 0, f'{cell}: missing exterior or authored lights'
+    assert glow <= GLOW_AREA_LIMIT * total, f'{cell}: {glow/total:.2%} emitting area, limit {GLOW_AREA_LIMIT:.0%}'
+    print(f'PASS Eclipse: {cell} emitting exterior area at most {glow/total:.2%} (limit {GLOW_AREA_LIMIT:.0%})')
 
 
 def values(mesh, key):
@@ -83,4 +192,7 @@ def check_ring():
 if __name__ == '__main__':
     check_solid()
     check_finish()
+    check_bright_swatch()
     check_ring()
+    if '--' in sys.argv:
+        check_painted_ship(Path(sys.argv[sys.argv.index('--') + 1]).resolve())

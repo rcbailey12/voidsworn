@@ -129,7 +129,7 @@ def pair(k):
 # ------------------------------------------------------------------------------------------------------------ the layers
 SCALE = 1.0          # every size below is in ship lengths (the recipe's frame: the ship is 1.0 long)
 LAYERS = dict(
-    ao_short=.004, ao_long=.025, edge_radius=.0023, edge_gain=24.0,
+    ao_short=.004, ao_long=.025, edge_radius=.0014, edge_gain=24.0,
     # Clean plate faces get their value from the zone, panel breaks and real
     # light. The bake still exports occlusion separately in ORM.
     side_dark=0.0, grain_scale=260.0, mottle_scale=40.0, grain=0.0, mottle_range=0.0,
@@ -215,27 +215,29 @@ def legacy_panel_colour(c, colour):
 
 
 def panel_nodes(c, col, amount, families=None, cells=None):
-    """Only faces cut by the kit receive the dark, rough tool finish."""
+    """Keep the run 8 value layout and finish the real cuts as recesses."""
     from eclipse.machining import BAND_FINISH, CUT_MASK
-    from paint_stack import math_, mixc, node, ramp
+    from paint_stack import math_, mixc, mulc, node, ramp
     from tool_profiles import ToolProfiles
 
     cut = node(c.nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name=CUT_MASK).outputs['Fac']
     band = node(c.nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name=BAND_FINISH).outputs['Fac']
     tools = c.tool_profiles = ToolProfiles(c)
     floor = math_(c.nt, 'GREATER_THAN', cut, .7)
-    chamfer = math_(c.nt, 'MULTIPLY', math_(c.nt, 'GREATER_THAN', cut, .1), math_(c.nt, 'SUBTRACT', 1, floor))
-    # A narrow polished shoulder follows the curvature baked from the
-    # physical skin. It never paints a line across a flat, uncut face.
-    lip = math_(c.nt, 'MULTIPLY', ramp(c.nt, c.edge, .025, .30), math_(c.nt, 'SUBTRACT', 1, floor))
-    highlight = math_(c.nt, 'MAXIMUM', chamfer, math_(c.nt, 'MULTIPLY', lip, .81))
-    col = mixc(c.nt, col, tuple(5.1 * channel for channel in BARE), highlight)
+    recess = math_(c.nt, 'GREATER_THAN', cut, .1)
+    chamfer = math_(c.nt, 'SUBTRACT', recess, floor)
+    face = math_(c.nt, 'SUBTRACT', 1, recess)
+    # Only the exposed shoulder can catch a trace of bare alloy. The edge
+    # mask also sees the cut walls, so never let it colour either recess face.
+    edge = math_(c.nt, 'MULTIPLY', ramp(c.nt, c.edge, .10, .46), ramp(c.nt, c.ao, .48, .90))
+    lip = math_(c.nt, 'MULTIPLY', edge, face)
+    col = mixc(c.nt, mulc(c.nt, col, .66), BARE, math_(c.nt, 'MULTIPLY', lip, .30))
     tools.add(floor, ao=.62, rough=.39, tone=-.92)
-    tools.add(chamfer, ao=.16, rough=-.11)
+    tools.add(chamfer, ao=.34, rough=.23, tone=-.63)
     # This fine honing affects the tangent normal only. The unbroken
     # violet coat keeps its constant colour and has no machined-in noise.
     tools.add(c.noise(605., 1), height=.88)
-    tools.add(band, rough=-.075)
+    tools.add(math_(c.nt, 'MULTIPLY', band, face), rough=-.075)
     return col, None
 
 
