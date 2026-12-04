@@ -319,7 +319,7 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 			elif m["src"] == "bow":
 				mp += Vector3(0.3 * ka_geo, 0, 0)           # the bow tube's mouth, just ahead of the plating
 			mounts.append({"p": A.to_world(mp), "n": A.dir_world(m["n"]), "tur": int(m.get("tur", -1)),
-				"lead": maxf(0.0, float(m.get("arrive", T0)) - T0)})
+				"lead": maxf(0.0, float(m.get("arrive", T0)) - T0), "iris": m.get("iris")})
 		if mounts.is_empty():
 			# no muzzle on this hull for this weapon and no plating that bears: nothing to draw (logged and counted by
 			# the hull); the battle keeps its own timing for the hits (battle.gd: 0.3 s with no impact times)
@@ -386,6 +386,8 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 			last_guided_hit = float(r[3])
 		var gun := int(m.get("tur", -1))
 		var fire_at := float(r[2])
+		if A != null and m.get("iris") != null:
+			A.hull.iris_fire(m["iris"], fire_at)
 		if lk == "macro" and A != null and gun < 0:
 			# A low, soft ignition at the fixed muzzle. The shot and its recoil keep their existing clocks.
 			fx.spr(from, fire_at - MACRO_GLINT_LEAD, MACRO_GLINT_LEAD, col.lerp(Color.WHITE, 0.65),
@@ -2333,7 +2335,7 @@ static func _strafe(fx, lk: String, from: Vector3, to: Vector3, t0: float, col: 
 		var delay: float = float(formation[c]["phase"]) * 0.04
 		var off = side * (c - 1) * 1.2 * spread + Vector3(0, (c % 2) * 0.6, 0)
 		var kind := "spore" if faction == "chorus" or lk == "sporeb" else ("bomber" if lk == "bombs" else "fighter")
-		_craft_run(fx, faction, kind, start + off, end + off, t0 + delay, life, HT.craft_length(), dive)
+		_craft_run(fx, faction, kind, start + off, end + off, t0 + delay, life, HT.craft_length(), dive, aim)
 		# craft fire: miniature tracers, bombs or spore sacs
 		var burst := _volley_pattern(rhythm, 3)
 		for s in 3:
@@ -2397,7 +2399,7 @@ static func _dive_len(a: Vector3, b: Vector3, dive: Dictionary) -> float:
 	return d
 
 
-static func _craft_run(fx, faction: String, kind: String, from: Vector3, to: Vector3, t0: float, life: float, size: float, dive := {}) -> void:
+static func _craft_run(fx, faction: String, kind: String, from: Vector3, to: Vector3, t0: float, life: float, size: float, dive := {}, focus: Variant = null) -> void:
 	var node := WING.new()
 	node.name = "fx_strike_craft"
 	fx.add_child(node)
@@ -2405,7 +2407,15 @@ static func _craft_run(fx, faction: String, kind: String, from: Vector3, to: Vec
 	node.set_process(false)
 	node.visible = false
 	var runs: Array = fx.dstate.get("craft_runs", [])
-	runs.append({"node": node, "a": from, "b": to, "t0": t0, "life": maxf(life, 0.05), "dive": dive})
+	var run := {"node": node, "a": from, "b": to, "t0": t0, "life": maxf(life, 0.05), "dive": dive}
+	if focus is Vector3 and faction == "ithar" and kind == "fighter" and not node.craft.is_empty():
+		var body := node.craft[0] as Node3D
+		var mount := HULL.new()
+		mount._read_turrets(body)
+		if not mount.flex_mounts.is_empty():
+			mount._read_points(body)
+			run.merge({"gun": mount, "body": body, "focus": focus, "aim_next": -INF})
+	runs.append(run)
 	fx.dstate["craft_runs"] = runs
 
 static func _craft_update(fx, dt: float) -> void:
@@ -2445,6 +2455,19 @@ static func _craft_update(fx, dt: float) -> void:
 			bank = 0.35 * sin(PI * clampf((progress - pi_u) / maxf(pc - pi_u, 1e-3), 0.0, 1.0))
 		node.basis = yaw_b * Basis(Vector3(0, 0, 1), pitch) * Basis(Vector3(1, 0, 0), bank)
 		node.step(dt)
+		if r.has("gun"):
+			var gun = r["gun"]
+			if fx.now >= float(r["aim_next"]):
+				if progress <= float(dive.get("pi", 1.0)):
+					var at: Vector3 = (r["body"] as Node3D).to_local(r["focus"])
+					for k in gun.flex_mounts:
+						gun.turret_aim(k, at, fx.now)
+					r["aim_next"] = fx.now + 0.12
+				else:
+					for k in gun.flex_mounts:
+						gun.turret_release(k, fx.now)
+					r["aim_next"] = INF
+			gun.turret_step(fx.now)
 		_wing_trail_update(fx, node)
 
 

@@ -439,6 +439,28 @@ def main():
             row['bomb_tube'] = tube
             if not tube['ok']:
                 probs.append(f'{nm} is {d:.4f} off the mesh (limit {TOL:.4f}) and is not the centre of an open bomb tube: {tube["why"]}')
+        elif 'iris' in extras or 'iris_exit' in extras:
+            # The fixed socket frame stays fitted to the legacy lance. The
+            # visual muzzle must meet its own inset, animated blade mesh.
+            blades = [c for c in kids if nodes[c].get('name') == extras.get('iris')]
+            e = np.asarray(extras.get('iris_exit', []), dtype=float)
+            if (fac != 'ithar' or not m or m.group(2, 3) != ('pulsar', 'F') or under is not None or
+                    len(blades) != 1 or e.shape != (3,) or not np.isfinite(e).all()):
+                probs.append(f'{nm}: incomplete fixed bow Iris')
+            else:
+                bn = nodes[blades[0]]
+                bm = g.get('meshes', [])[bn['mesh']] if 'mesh' in bn else {}
+                if bm.get('extras', {}).get('targetNames') != ['IrisOpen'] or bn.get('extras', {}).get('gw_iris') != extras.get('socket'):
+                    probs.append(f'{nm}: no matching IrisOpen blade mesh')
+                else:
+                    mat = WM[blades[0]]
+                    pos = mat[:3, :3] @ e + mat[:3, 3]
+                    ix = [pr['attributes']['POSITION'] for pr in bm['primitives']]
+                    dist = min(float(np.linalg.norm(accessor(g, blob, i) @ mat[:3, :3].T + mat[:3, 3] - pos,
+                                                    axis=1).min()) for i in ix)
+                    row['iris_off_mesh'] = round(dist, 5)
+                    if dist > TOL:
+                        probs.append(f'{nm}: Iris exit is {dist:.4f} off the mesh of its blades (limit {TOL:.4f})')
         elif d > TOL: probs.append(f'{nm} is {d:.4f} off the mesh (limit {TOL:.4f})')
         if m:
             slot, wk, arc = int(m.group(1)), m.group(2), m.group(3); count['gun'] = count.get('gun', 0) + 1
@@ -509,11 +531,17 @@ def main():
                     moving.append(c)
             skin = g.get('skins', [])[nodes[moving[0]]['skin']] if len(moving) == 1 and 'skin' in nodes[moving[0]] else {}
             names = {nodes[j].get('name') for j in skin.get('joints', [])}
-            if code != 'B21_11' or mz or names != {ex['skin_bone'], ex.get('skin_anchor')} or not 30 <= ex.get('skin_yaw', 0) <= 40:
-                probs.append(f'{nm}: expected one flank skin with a fixed joint, an aim joint, and no fitted muzzle')
-            tinfo.append(dict(name=nm, id=ex.get('id'), skin_yaw=ex.get('skin_yaw'), muzzles=[]))
-            continue
-        has_mesh = any('mesh' in nodes[c] and nodes[c].get('name') == nm + '_turn' for c in ch)
+            joints_ok = names == {ex['skin_bone'], ex.get('skin_anchor')} and len(skin.get('joints', [])) == 2
+            if ex.get('skin_role') != 'weapon':
+                if code != 'B21_11' or mz or not joints_ok or not 30 <= ex.get('skin_yaw', 0) <= 40:
+                    probs.append(f'{nm}: expected one flank skin with a fixed joint, an aim joint, and no fitted muzzle')
+                tinfo.append(dict(name=nm, id=ex.get('id'), skin_yaw=ex.get('skin_yaw'), muzzles=[]))
+                continue
+            has_mesh = joints_ok and nodes[moving[0]].get('name') == nm + '_turn'
+            if fac != 'ithar' or ex.get('weapon_skin') not in ('R1B', 'R2B') or ex.get('skin_yaw') != 180.:
+                probs.append(f'{nm}: invalid tracking ribbon rig')
+        else:
+            has_mesh = any('mesh' in nodes[c] and nodes[c].get('name') == nm + '_turn' for c in ch)
         trows.append(dict(name=nm, extras=ex, has_mesh=has_mesh, muzzles=len(mz)))
         d = float(tri_dist(p, A, B, C).min())
         if d > TOL: probs.append(f'{nm}: its pivot is {d:.4f} off the mesh (limit {TOL:.4f}): the turret must turn about its own ring')

@@ -166,6 +166,15 @@ if SAC_SEATS:
     if CODE != 'B21_11' or [o['flank_sac'] for o in SAC_SEATS] != list(range(1, 7)):
         die('B21_11 flank skin needs all six authored seats')
 SAC_SKINS = []
+GW_FLEX = any(pv.get('gw_flex_mount') for pv, _ in PIVOTS)
+ARK_BREACH_FRAMES = {}
+if GW_FLEX and CODE == 'I8_37':
+    # Removing the projecting optics changes the nearest-clear-point search.
+    # Keep the Ark's fitted breach marks, but still prove their real clearance.
+    path = os.path.join(os.path.dirname(SHARED), 'ithar', 'weapon_hardpoints_2964.json')
+    with open(path, encoding='utf-8') as f:
+        ARK_BREACH_FRAMES = {name: xf for name, xf in json.load(f)['node_frames'][CODE].items()
+                             if name.startswith('hp_breach_')}
 
 # ---------------------------------------------------------------------------------------------------------------- the ship mesh
 src = [o for o in sc.objects if o.type == 'MESH' and not o.hide_render and not o.get('proxy')
@@ -343,6 +352,16 @@ else:
     REQUIRED = HP_CONTRACT.required_points(WEAPONS, CLS, FAC, HANGAR)
     RCS = origin_points('rcs', .16, .36, .000) if REQUIRED['rcs'] else []
     BOARD = origin_points('board', -.12, .14, -.030) if REQUIRED['board'] else []
+for i, anchor in enumerate(BREACH):
+    if f'hp_breach_{i}' not in ARK_BREACH_FRAMES:
+        continue
+    x, y, z = ARK_BREACH_FRAMES[f'hp_breach_{i}']['translation']
+    p = Vector((x, -z, y))
+    _, normal, _, off = HT.find_nearest(p)
+    clear = PT.find_nearest(p)[3] if PT else 9.0
+    if off is None or off > 1e-5 or clear < BREACH_CLEAR - 1e-5:
+        die(f'locked Ark breach {i} no longer fits the side skin')
+    anchor.update(p=p, n=normal, clear=round(clear, 4))
 hbm.free()
 if pbm: pbm.free()
 
@@ -426,13 +445,25 @@ if CONTACT:
     for o, row in zip(src, contact_parts):
         if o.get('contact_closed'):
             row['closed'] = True
-keep = [prep(o) for o in src if o.name not in TURNING and o.name not in DOOR_LOBES]   # the ship mesh: not the turrets' turning parts, not the door lobes
+IRIS_SRC = {str(o['gw_iris']): o for o in src if o.get('gw_iris')}
+keep = [prep(o) for o in src if o.name not in TURNING and o.name not in DOOR_LOBES and not o.get('gw_iris')]
 if SAC_SEATS and not SAC_SKINS:
     die('missing flank rig source mesh')
 J = join(keep, CODE)
 TURN_OBJS = [join([prep(o) for o in ms], f'turret_{k}_turn') for k, (pv, ms) in enumerate(PIVOTS)]
 DOOR_OBJS = [[join([prep(o)], f'door_{n}_lobe_{k}_mesh') for k, o in enumerate(obs)] for n, (fid, obs) in enumerate(DOORS)]
-used_materials = {slot.material.name for o in [J] + TURN_OBJS + [d for ds in DOOR_OBJS for d in ds] for slot in o.material_slots if slot.material}
+IRIS_OBJS = {}
+for fid, source in IRIS_SRC.items():
+    obj = prep(source)
+    obj.name = 'iris_' + fid
+    delta = [v.vector.copy() for v in obj.data.attributes['gw_iris_open'].data]
+    obj.shape_key_add(name='Basis')
+    key = obj.shape_key_add(name='IrisOpen')
+    for v, d in zip(key.data, delta):
+        v.co += d
+    obj.parent = J
+    IRIS_OBJS[fid] = obj
+used_materials = {slot.material.name for o in [J] + TURN_OBJS + list(IRIS_OBJS.values()) + [d for ds in DOOR_OBJS for d in ds] for slot in o.material_slots if slot.material}
 destruction['interior_materials'] = [m for m in destruction['interior_materials'] if m in used_materials]
 # Interior Kit V2 (issue 1743, R416 Layer 3): insides built by the kit carry its mark; check_export.py then holds a painted export
 # to the shared interior trim maps (albedo, ORM, normal) and its interior UVs
@@ -442,6 +473,9 @@ if _roles:
     destruction['interior_roles'] = _roles
 destruction['interior_kit'] = 2 if any(o.get('role') == 'interior' and o.get('interior_kit', 0) >= 2 for o in src) else 0
 J.data.calc_loop_triangles(); TRIS = len(J.data.loop_triangles)
+for iris in IRIS_OBJS.values():
+    iris.data.calc_loop_triangles()
+    TRIS += len(iris.data.loop_triangles)
 TURRET_TRIS = 0
 for t in TURN_OBJS:
     t.data.calc_loop_triangles(); TURRET_TRIS += len(t.data.loop_triangles)
@@ -546,6 +580,12 @@ for m in HP['muzzles']:
               radius=float(m.get('radius') or 0), socket=m['socket'])
     tk = turret_of(m)
     if tk is not None: ex['turret'] = tk
+    if m['socket'] in IRIS_SRC:
+        if tk is not None or (wk, arc) != ('pulsar', 'F'):
+            die(f'{m["socket"]}: an Iris needs a fixed forward pulsar socket')
+        ex['iris'] = IRIS_OBJS[m['socket']].name
+        x, y, z = IRIS_SRC[m['socket']]['gw_iris_exit']
+        ex['iris_exit'] = [x, z, -y]
     HPS.append(dict(name=f'{key}_{k}', p=m['tip'], fwd=m['aim'], up=m['normal'], extras=ex, turret=tk)); by_slot.setdefault(slot, []).append(f'{key}_{k}')
 for k, e in enumerate(sorted(HP['engines'], key=lambda e: (-e['radius'], -e['pos'][1]))):
     ex = dict(kind='engine', radius=float(e['radius']), engine=e['name'])
@@ -573,9 +613,26 @@ for k, (pv, ms) in enumerate(PIVOTS):
     ex = dict(kind='turret', id=TURRETS_MARKED[k], socket=str(pv.get('socket') or TURRETS_MARKED[k]), slot=slot, weapon=str(pv.get('weapon') or wk),
               arc_lo=float(lo), arc_hi=float(hi), rest_yaw=float(pv.get('rest_yaw', math.degrees(math.atan2(fw.y, fw.x)))),
               rest_pitch=float(pv.get('rest_pitch', 0.0)), turns_about='local +Y (the mount normal)', arc_frame='bearing from the bow, + to port')
+    if pv.get('gw_flex_mount'):
+        ex.update(skin_bone='RibbonAim', skin_anchor='RibbonSkinAnchor', skin_yaw=180., skin_role='weapon',
+                  weapon_skin=str(pv['gw_flex_mount']))
     E = empty(f'turret_{k}', list(W.translation), list(fw), list(ax), ex)
     t = TURN_OBJS[k]                                  # the turning mesh, written in the turret's own frame
-    t.data.transform(E.matrix_world.inverted() @ t.matrix_world); t.parent = E; t.matrix_parent_inverse = Matrix.Identity(4); t.matrix_basis = Matrix.Identity(4)
+    if pv.get('gw_flex_mount'):
+        from flex_root import bind
+        bpy.context.view_layer.update()
+        inv = E.matrix_world.inverted()
+        q, n = inv @ Vector(pv['gw_skin_contact']), inv.to_3x3() @ ax
+        E['skin_contact'], E['skin_normal'] = [q.x, q.z, -q.y], [n.x, n.z, -n.y]
+        data = t.data
+        weights = [v.value for v in data.attributes['gw_flex'].data]
+        if min(weights) != 0. or max(weights) != 1.:
+            die(f'{pv.name}: flexing root needs a fixed rim and a rigid crown')
+        data.transform(t.matrix_world)
+        bpy.data.objects.remove(t, do_unlink=True)
+        t = bind(sc, E, data, weights, ex['skin_anchor'], ex['skin_bone'])
+    else:
+        t.data.transform(E.matrix_world.inverted() @ t.matrix_world); t.parent = E; t.matrix_parent_inverse = Matrix.Identity(4); t.matrix_basis = Matrix.Identity(4)
     TURRET_NODES.append(dict(name=f'turret_{k}', p=[round(v, 5) for v in W.translation], up=[round(v, 4) for v in ax], fwd=[round(v, 4) for v in fw],
                              triangles=len(t.data.loop_triangles), muzzles=[h['name'] for h in HPS if h.get('turret') == k], **ex))
     if not TURRET_NODES[-1]['muzzles']: die(f'turret {pv.name} has no registered muzzle on its barrels: its flash could not follow the turn')
@@ -640,6 +697,8 @@ if req_probs: die('; '.join(req_probs))
 missing = [f'slot {i} ({wk} {arc})' for i, (wk, arc) in enumerate(WEAPONS) if i not in by_slot]
 J['length_world'] = LENGTH_WORLD; J['recipe_cell'] = ship.get('cell', ''); J['faction'] = ship.get('faction', '')
 J['cls'] = CLS; J['band'] = HP_CONTRACT.band(CLS)
+if IRIS_OBJS:
+    J['weapon_fit_bounds'] = sc['gw_fit_bounds']
 if not WING:
     J['voidsworn_destruct'] = destruction
 
@@ -647,13 +706,19 @@ if not WING:
 tmp = os.path.join(OUT, '_gltf_source'); os.makedirs(tmp, exist_ok=True)      # the exporter's own files; kept (nothing is deleted)
 bpy.ops.object.select_all(action='DESELECT'); J.select_set(True)
 for c in J.children_recursive: c.select_set(True)      # turret meshes and turret muzzles sit one level down
-bpy.ops.export_scene.gltf(filepath=os.path.join(tmp, CODE + '.gltf'), export_format='GLTF_SEPARATE', use_selection=True, export_apply=not SAC_SKINS,
+bpy.ops.export_scene.gltf(filepath=os.path.join(tmp, CODE + '.gltf'), export_format='GLTF_SEPARATE', use_selection=True,
+                          export_apply=not (SAC_SKINS or GW_FLEX or IRIS_OBJS),
                           export_yup=True, export_extras=True, export_image_format='NONE' if UNBAKED else 'AUTO', export_jpeg_quality=92, export_image_quality=92,
                           export_image_add_webp=False, export_image_webp_fallback=False,
                           export_attributes=CONTACT, export_tangents=False, export_cameras=False, export_lights=False, export_animations=False)
 # AUTO lets Blender gather the packed channels without JPEG compression. The
 # ship material roles below decide which of the gathered images become JPEG.
 g = json.load(open(os.path.join(tmp, CODE + '.gltf')))
+for node in g['nodes']:
+    if node.get('name') in ARK_BREACH_FRAMES:
+        frame = ARK_BREACH_FRAMES[node['name']]
+        for key in ('translation', 'rotation'):
+            node[key] = frame[key]
 # AUTO can emit EXT_texture_webp for source WebP images. The final maps here
 # use core glTF formats, so promote those image references to core sources.
 for tex in g.get('textures', []):

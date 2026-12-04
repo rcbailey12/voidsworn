@@ -94,7 +94,10 @@ def top(g):             # the y top of the ship mesh, from the same accessors
     return max(g['accessors'][pr['attributes']['POSITION']]['max'][1] for pr in g['meshes'][root['mesh']]['primitives'])
 def off_mesh(g):
     n = first(g, 'hp_w'); d = .05 * length(g)
-    if in_turret(g, n):     # issue 661: a turret's muzzle is in its turret's frame, so displace it in the ship (world) frame
+    if 'iris_exit' in n.get('extras', {}):
+        x, y, z = n['extras']['iris_exit']
+        n['extras']['iris_exit'] = [x, max(y, top(g)) + d, z]
+    elif in_turret(g, n):     # issue 661: a turret's muzzle is in its turret's frame, so displace it in the ship (world) frame
         # first, then re-express the target in the node's parent frame; the numbers the comment names then hold for any turn
         import numpy as np
         W, par = CE.world_matrices(g); i = g['nodes'].index(n); p = W[i][:3, 3]
@@ -145,7 +148,9 @@ def breach_count(g):
     n = [n for n in g['nodes'] if str(n.get('name', '')).startswith('hp_breach_')][-1]; n['name'] = 'x' + n['name']
 def breach_near(g):
     m = first(g, 'hp_w'); b = first(g, 'hp_breach_'); b['translation'] = list(m['translation'])
-    if in_turret(g, m):     # a turret's muzzle: its place in the ship node's frame
+    if 'iris_exit' in m.get('extras', {}):
+        b['translation'] = list(m['extras']['iris_exit'])
+    elif in_turret(g, m):     # a turret's muzzle: its place in the ship node's frame
         import numpy as np
         W, par = CE.world_matrices(g); root = next(i for i, n in enumerate(g['nodes']) if n.get('name') == code)
         b['translation'] = [float(v) for v in (np.linalg.inv(W[root]) @ W[g['nodes'].index(m)])[:3, 3]]
@@ -243,6 +248,14 @@ def turret_merged(g):   # issue 560: the turrets folded back into the ship mesh 
 def turret_no_mesh(g):
     for n in g['nodes']:
         if re.fullmatch(r'turret_\d+_turn', str(n.get('name', ''))): n['name'] += 'x'
+
+
+def iris_no_morph(g):
+    name = first(g, 'hp_w')['extras']['iris']
+    mesh = next(n['mesh'] for n in g['nodes'] if n.get('name') == name)
+    g['meshes'][mesh]['extras'].pop('targetNames')
+
+
 _g0, _blob0 = CE.read_glb(os.path.join(src, code + '.glb'))
 def has(pre): return any(str(n.get('name', '')).startswith(pre) for n in _g0['nodes'])
 SKIPPED = []
@@ -255,6 +268,8 @@ GUNS, BREACH = has('hp_w'), has('hp_breach_')
 want(['no_slot', 'off_mesh', 'backward', 'no_socket'], GUNS,
      (('no_slot', no_slot, 1, f'weapon slot {last} '), ('off_mesh', off_mesh, 1, 'off the mesh'),
       ('backward', backward, 1, 'aimed backward'), ('no_socket', no_socket, 1, 'no extras.socket')))
+if GUNS and first(_g0, 'hp_w').get('extras', {}).get('iris'):
+    CASES += (('iris_no_morph', iris_no_morph, 1, 'no matching IrisOpen blade mesh'),)
 want(['no_core'], has('hp_core'), (('no_core', no_core, 1, 'hp_core'),))
 want(['no_engine'], has('hp_eng_'), (('no_engine', no_engine, 1, 'hp_eng'),))
 if not wing:

@@ -2070,6 +2070,12 @@ func _read_points(root: Node3D) -> void:
 				row["weapon"] = str(ex.get("weapon", m.get_string(2)))
 				row["arc"] = str(ex.get("arc", m.get_string(3)))
 				row["i"] = int(m.get_string(4))
+				if ex.has("iris") and ex.has("iris_exit"):
+					var blades := root.find_child(str(ex["iris"]), true, false) as MeshInstance3D
+					var exit_: Array = ex["iris_exit"]
+					if blades != null and blades.find_blend_shape_by_name(&"IrisOpen") >= 0 and exit_.size() == 3:
+						row["iris"] = blades
+						row["iris_p"] = inv * blades.global_transform * Vector3(exit_[0], exit_[1], exit_[2])
 				# issue 560: a muzzle under a turret node turns with it; keep it in the turret's own frame (at rest)
 				var tk := _turret_above(n3, root)
 				if tk >= 0:
@@ -2208,7 +2214,11 @@ func guns(slot: int, weapon: String, target_local: Vector3, n: int, bow_first :=
 					aims[tk] = turret_aim(tk, target_local, turret_clock)
 				out.append(_turned(pt, aims[tk]))
 			else:
-				out.append(_hp(pt))
+				var muzzle := _hp(pt)
+				if pt.has("iris"):
+					muzzle["p"] = pt["iris_p"]
+					muzzle["iris"] = pt["iris"]
+				out.append(muzzle)
 			_took("gun", "hp")
 		_gun_turn[key] = off + 1
 		return out
@@ -2430,6 +2440,8 @@ var turrets: Array = []      # {node, name, id, rest (its local transform), xf (
 var turret_clock := 0.0      # the effect clock now (fx.now): fx_ship.update and every volley set it before guns()
 var _turret_of := {}         # turret node instance id -> index
 var flank_sacs: Array[int] = []
+var flex_mounts: Array[int] = []
+var _iris_fire := {}
 var _flank_target := Callable()
 var _flank_until := -INF
 var _flank_next := -INF
@@ -2439,6 +2451,8 @@ func _read_turrets(root: Node3D) -> void:
 	turrets = []
 	_turret_of = {}
 	flank_sacs.clear()
+	flex_mounts.clear()
+	_iris_fire.clear()
 	_flank_target = Callable()
 	var inv := root.global_transform.affine_inverse()
 	var re := RegEx.new()
@@ -2463,19 +2477,23 @@ func _read_turrets(root: Node3D) -> void:
 			var rig := rigs[0] as Skeleton3D if rigs.size() == 1 else null
 			var bone := rig.find_bone(str(ex["skin_bone"])) if rig != null else -1
 			var limit := float(ex.get("skin_yaw", 0.0))
-			if bone < 0 or limit < 30.0 or limit > 40.0:
-				push_error("Invalid flank sac rig %s on %s" % [n3.name, code])
+			var fitted := str(ex.get("skin_role", "")) == "weapon"
+			var valid_limit := is_equal_approx(limit, 180.0) if fitted else (limit >= 30.0 and limit <= 40.0)
+			if bone < 0 or not valid_limit:
+				push_error("Invalid flexing mount rig %s on %s" % [n3.name, code])
 			else:
 				var bind := rig.get_bone_rest(bone).basis
 				var axis := (bind.inverse() * rig.global_basis.inverse() * n3.global_basis.y).normalized()
 				skin = {"rig": rig, "bone": bone, "bind": bind.get_rotation_quaternion(), "axis": axis, "skin_yaw": limit,
-					"full": false, "ymin": -limit, "ymax": limit}
+					"full": fitted, "ymin": -limit, "ymax": limit}
 				if ex.has("skin_contact") and ex.has("skin_normal"):
 					var p: Array = ex["skin_contact"]
 					var n: Array = ex["skin_normal"]
 					skin["contact"] = Vector3(p[0], p[1], p[2])
 					skin["normal"] = Vector3(n[0], n[1], n[2])
-				flank_sacs.append(turrets.size())
+				flex_mounts.append(turrets.size())
+				if not fitted:
+					flank_sacs.append(turrets.size())
 		_turret_of[n3.get_instance_id()] = turrets.size()
 		turrets.append({"node": n3, "name": String(n3.name), "id": str(ex.get("id", n3.name)), "rest": n3.transform,
 			"xf": inv * n3.global_transform, "lo": float(ex.get("arc_lo", -180.0)), "hi": float(ex.get("arc_hi", 180.0)),
@@ -2515,7 +2533,7 @@ func turret_xf(k: int, yaw: float) -> Transform3D:
 func flank_contact_near(point: Vector3) -> int:
 	var nearest := -1
 	var best := pow(L * 0.038, 2)
-	for k in flank_sacs:
+	for k in flex_mounts:
 		var t: Dictionary = turrets[k]
 		if not t.has("contact"):
 			continue
@@ -2538,7 +2556,34 @@ func flank_delta(k: int) -> Transform3D:
 
 
 func drops_from_wreck(mi: MeshInstance3D, root: Node3D) -> bool:
-	return _turret_above(mi, root) in flank_sacs
+	return _turret_above(mi, root) in flex_mounts or mi.has_meta("extras") and (mi.get_meta("extras") as Dictionary).has("gw_iris")
+
+
+# Same effect clock as the lance. The original hard point and the shot's
+# scheduled fire time are unchanged, but the flash comes out of the skin.
+func iris_fire(blades: MeshInstance3D, t: float) -> void:
+	if not is_instance_valid(blades):
+		return
+	if not _iris_fire.has(blades):
+		_iris_fire[blades] = []
+	(_iris_fire[blades] as Array).append(t)
+
+
+func _iris_step(t: float) -> void:
+	for blades in _iris_fire.keys():
+		if not is_instance_valid(blades):
+			_iris_fire.erase(blades)
+			continue
+		var times: Array = _iris_fire[blades]
+		var aperture := 0.0
+		for at in times:
+			aperture = maxf(aperture, smoothstep(at - 0.10, at, t) * (1.0 - smoothstep(at + 0.10, at + 0.28, t)))
+		blades.set_blend_shape_value(blades.find_blend_shape_by_name(&"IrisOpen"), aperture)
+		times = times.filter(func(at: float) -> bool: return t < at + 0.28)
+		if times.is_empty():
+			_iris_fire.erase(blades)
+		else:
+			_iris_fire[blades] = times
 
 
 # Where a turret muzzle is, and where it points, with its turret at a yaw: {"p", "n", "f"} in the root frame.
@@ -2582,7 +2627,7 @@ func _turret_clearance(tmf: TriangleMesh, cancel: GeometryCancel) -> void:
 		var flex := float(t.get("skin_yaw", 0.0))
 		if flex > 0.0:
 			# No rigid barrel to probe. The skin travel is checked on the exported mesh.
-			t["full"] = false
+			t["full"] = is_equal_approx(flex, 180.0)
 			t["ymin"] = -flex
 			t["ymax"] = flex
 			continue
@@ -2762,7 +2807,7 @@ func turret_aim(k: int, target_local: Vector3, now: float) -> Dictionary:
 	var arrive := now
 	if absf(goal - y0) > 0.25 or absf(v0) > 1.0:
 		var dur := _traverse_time(goal - y0, v0)
-		if t.has("rig"):
+		if t.has("rig") and not bool(t["full"]):
 			dur = maxf(dur, absf(goal - y0) / 64.0)
 		segs.append({"t0": now, "t1": now + dur, "y0": y0, "y1": goal, "v0": v0})
 		arrive = now + dur
@@ -2871,6 +2916,8 @@ func _seg_at(k: int, t: float) -> Dictionary:
 # leaves from the turned muzzle; the heavy kick moves them with the barrels.
 func turret_fire(k: int, t: float, travel: float, sockets := true) -> void:
 	var tt: Dictionary = turrets[k]
+	if tt.has("rig"):
+		return # No separate rigid recoil that could slide out of the flexing root.
 	if not tt.has("kick_parts"):
 		var muzzle := _first_muzzle(k)
 		var axis: Vector3 = muzzle.get("lf", Vector3.FORWARD)
@@ -2930,6 +2977,7 @@ func _turret_kick(tt: Dictionary, t: float) -> void:
 # Every frame (fx_ship.update): put each turret's node at its pose for the effect clock and drop finished segments.
 func turret_step(t: float) -> void:
 	turret_clock = t
+	_iris_step(t)
 	for k in turrets.size():
 		var tt: Dictionary = turrets[k]
 		var n = tt["node"]
@@ -2952,7 +3000,7 @@ func turret_step(t: float) -> void:
 			bs = bs * Basis(Vector3.RIGHT, deg_to_rad(-droop))
 		if tt.has("rig"):
 			var rig: Skeleton3D = tt["rig"]
-			var pose := clampf(y, float(tt["ymin"]), float(tt["ymax"]))
+			var pose := wrapf(y, -180.0, 180.0) if bool(tt["full"]) else clampf(y, float(tt["ymin"]), float(tt["ymax"]))
 			tt["yaw"] = pose
 			if pose != float(tt.get("applied_yaw", INF)):
 				rig.set_bone_pose_rotation(int(tt["bone"]), (tt["bind"] as Quaternion) * Quaternion(tt["axis"], deg_to_rad(pose)))
