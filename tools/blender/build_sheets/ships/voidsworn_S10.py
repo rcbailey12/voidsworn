@@ -456,9 +456,9 @@ def build(K):
     # four breach anchors (Cruiser base 4, Sunward +0), in the contract's layout for 4 (hardpoints.breach_layout: prow port,
     # mid starboard, mid port, eng starboard), each on open plating. Stage 7 (export7.py authored) needs each one 0.03 ship
     # lengths (0.43) clear of every part within 0.04 lengths of where it is placed, and 0.05 lengths (0.72) from the anchors
-    # before it measured in x and height only; the spots are the clearest of a scan of both sides (Nov 20, after the PC runs
-    # found 4.6 closed on the starboard side and then no mid anchor)
-    for i, (x, z, sec, side) in enumerate(((5.0, BALL_Z, 'prow', 1), (0.2, BALL_Z - 0.45, 'mid', -1), (1.0, BALL_Z + 0.15, 'mid', 1),
+    # before it measured in x and height only. R540: move the port prow anchor down
+    # to the lower cheek where the new strakes leave clearance from the battery.
+    for i, (x, z, sec, side) in enumerate(((4.57, BALL_Z - 0.67, 'prow', 1), (0.2, BALL_Z - 0.45, 'mid', -1), (1.0, BALL_Z + 0.15, 'mid', 1),
                                            (-3.5, BALL_Z - 0.3, 'eng', -1))):
         K.point('breach', 'hp_breach_%d' % i, (x, side * hw_at(x, z), z), side='port' if side > 0 else 'stbd', section=sec, note='on open side plating')
     for i, side in enumerate((1, -1)):

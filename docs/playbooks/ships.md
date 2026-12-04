@@ -800,6 +800,8 @@ rockets 0.7 of the old round, with trail and flashes to match; the slide distanc
 Ryan approved the Ship Graphical Detail and Consistency Upgrade Plan as the standing standard for every ship from now on.
 A build brief, sheet or PR for any ship follows all four; a ship that cannot says why on its sheet.
 
+R540: Each metal faction keeps its own surface language and none uses another faction's raised panel grid. Sunward forges riveted strakes with rib buttresses, Eclipse etches smooth machined bands, and Meridian engraves straight seams into flush panels.
+
 1. **Maps by size band.** Stage 7 exports at 4096 for flagships and battleships (length 21 and up), 2048 for cruisers,
    carriers, destroyers and frigates (6.5 to 16.5), 1024 for strike craft (1.6). The export reads the band from
    `length_world`; no per-ship flag (issue 1680, RECIPE.md stage 7). Normal and ORM maps are stored lossless (PNG): the

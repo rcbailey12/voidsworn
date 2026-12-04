@@ -155,8 +155,7 @@ LAYERS = dict(
     rough=.33, metal=.55, wear=1.0, grime=.55, ao_dark=.90, red_tone=0.0,
     rough_floor=.22, bare_roughness=.16, rough_grain=.12, coat_roughness=.18,
     cavity_roughness=.22, scuff_roughness=.30, recess_streaks=1.0, plate_tone_range=.08,
-    # sunward.md 1: triangles on the flat fields (patch_big), rectangles on the curves and the triangular infill (patch_small),
-    # over-plates at deck edges and spire roots only (patch_over, a share of .08 of their cells)
+    # R540: panel_nodes owns the fore-to-aft forged courses.
     patch_big=(.070, .038, .028), patch_small=(.030, .018, .014), patch_over=(.060, .036, .026), patch_over_share=.08,
     patch_region=3.0, patch_seam=.0014, seam_dark=.90,
     # R243 (Ryan, Nov 13 2026: "Sunward could have more triangle sleek panels"; a hull's order follows its faction's lore): the
@@ -172,8 +171,18 @@ LAYERS = dict(
     trim_size=dict(), trim_aspect=dict(),
     streak_scale=4.0, streak_stretch=60.0, rust_blot=26.0,                # never rust (every zone's rust is 0)
     grime_z=(-.12, -.04), soot_x=(-.50, -.30), soot_aft=.30,              # soot gathers low and toward the ember bells
-    wear_scale=50.0, wear_patch=3.0, bump_distance=.0008, bump_strength=.50, panel_relief=.90,
+    wear_scale=50.0, wear_patch=3.0, bump_distance=.0008, bump_strength=.50, panel_relief=1.30,
 )
+
+
+def hull_bump_distance(length_world):
+    """Give battleship-sized Sunward hulls more relief."""
+    # The bake uses a unit-length hull, so the capital's long armour fields
+    # otherwise read too flat. Hearth passed with the base depth. Keep that
+    # depth below the battleship band and on older bakes with no sheet length.
+    return LAYERS['bump_distance'] * (1.28 if length_world >= 21.0 else 1.0)
+
+
 # Grime is carbon soot (GRIME below), with rust 0 everywhere. Recesses keep a rougher coat than exposed iron.
 # Ship exteriors Wave 1 step 1 (issue 2410): a two-sided PBR split, nothing left in the old 0.4 to 0.48 "painted clay" middle.
 # Ryan's pick B (Nov 29 2026, plan section 8 item 3 and the section 10 cloud proof): today's brightness, the body iron a little
@@ -252,105 +261,50 @@ def _zone_of(nt):
 
 
 def panel_nodes(c, col, amount, families=None, cells=None):
-    """sunward.md 1 and R243: two regions, one forged order. On the hull (cells None), the flat fields carry sleek triangular
-    plates: long edge on the hull axis, point forward, nested point to base, the rows running straight along the decks (on a
-    deck the rows run along y, on a flank along z); two rows meet as an arrowhead. Curved shell faces carry small rectangles.
-    Painted over-plates sit at deck edges, and painted rivet rows follow the triangles' long edges. Modeled plates use
-    their actual rims and rivets and take one quiet tone per connected plate. Returns the colour and the seam mask."""
-    from paint_stack import node, math_, mixc, mulc, ramp, _grid_even, _seams
-    from types import SimpleNamespace
-    nt = c.nt; L = LAYERS; S_ = SimpleNamespace(LAYERS=LAYERS)
-    hull = cells is None
-    zone = _zone_of(nt)
-    base_col = col
+    """R540: fore-to-aft iron courses and rivet rows, no checkerboard or over-plates."""
+    from paint_stack import node, math_, mixc, mulc, ramp, surface_line
+    nt = c.nt
+    n = node(nt, 'ShaderNodeSeparateXYZ')
+    nt.links.new(c.geo.outputs['Normal'], n.inputs[0])
+    deck = ramp(nt, math_(nt, 'SUBTRACT', math_(nt, 'ABSOLUTE', n.outputs[2]),
+                          math_(nt, 'ABSOLUTE', n.outputs[1])), -.12, .12)
+    width = cells[0][1] if cells else .026
+    d_y, seam_y = surface_line(c, c.y, width, .0016, axis=1, phase=.5)
+    d_z, seam_z = surface_line(c, c.z, width * .8, .0016, axis=2, phase=.5)
 
-    # the rectangles: the even grid (shared _grid_even, the pre-R240 grid), at the small size
-    small = (cells[0] if cells else L['patch_small'])
-    rcid, rlines = _grid_even(c, small, 37.0, (.013, .007, .005))
-    rseam = _seams(c, S_, rlines)
-    rwn = node(nt, 'ShaderNodeTexWhiteNoise', noise_dimensions='3D'); nt.links.new(rcid, rwn.inputs['Vector'])
-    plate_rand = rwn.outputs['Value']
-    seam_lip = None
-    if hull:
-        nx = node(nt, 'ShaderNodeSeparateXYZ'); nt.links.new(c.geo.outputs['Normal'], nx.inputs[0])
-        ax, ay, az = (math_(nt, 'ABSOLUTE', nx.outputs[k]) for k in range(3))
-        tri = math_(nt, 'SUBTRACT', 1, ramp(nt, ax, .50, .62))                    # 1 on the flat fields, 0 on faces turned fore or aft
-        deck = math_(nt, 'GREATER_THAN', az, ay)                                  # 1 on a deck (rows along y), 0 on a flank (rows along z)
-        Lx, Ly, Lz = L['patch_big']
-        u = math_(nt, 'DIVIDE', c.x, Lx)
-        vd = math_(nt, 'DIVIDE', c.y, Ly); vf = math_(nt, 'DIVIDE', c.z, Lz)
-        v = math_(nt, 'ADD', vf, math_(nt, 'MULTIPLY', deck, math_(nt, 'SUBTRACT', vd, vf)))
-        H = math_(nt, 'ADD', Lz, math_(nt, 'MULTIPLY', deck, Ly - Lz))           # the row height in ship lengths on this face
-        row = math_(nt, 'FLOOR', v); fv = math_(nt, 'FRACT', v)
-        pair_ = math_(nt, 'FLOOR', math_(nt, 'MULTIPLY', row, .5))
-        odd = math_(nt, 'SUBTRACT', row, math_(nt, 'MULTIPLY', pair_, 2.0))     # 0 the lower row of a pair, 1 the upper
-        uu = math_(nt, 'ADD', u, math_(nt, 'MULTIPLY', math_(nt, 'FRACT', math_(nt, 'MULTIPLY', pair_, .5)), 1.0))   # every second pair half a plate along
-        fu = math_(nt, 'FRACT', uu)
-        # the lower row's forward plate has its long edge on the row's TOP line, the upper row's on its BOTTOM line, so the pair's
-        # forward plates share one long edge (the arrowhead); g is the distance up from that shared line, 0..1 across the row
-        g = math_(nt, 'ADD', math_(nt, 'MULTIPLY', odd, fv), math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, odd), math_(nt, 'SUBTRACT', 1, fv)))
-        # Per-triangle cell hash so adjacent forged plates vary cleanly in sheen and value.
-        tcid = node(nt, 'ShaderNodeCombineXYZ')
-        nt.links.new(math_(nt, 'FLOOR', uu), tcid.inputs[0])
-        nt.links.new(row, tcid.inputs[1])
-        nt.links.new(math_(nt, 'ADD', math_(nt, 'GREATER_THAN', math_(nt, 'ADD', fu, g), 1.0), math_(nt, 'MULTIPLY', deck, 2.0)), tcid.inputs[2])
-        twn = node(nt, 'ShaderNodeTexWhiteNoise', noise_dimensions='3D'); nt.links.new(tcid.outputs[0], twn.inputs['Vector'])
-        plate_rand = math_(nt, 'ADD', math_(nt, 'MULTIPLY', twn.outputs['Value'], tri),
-                           math_(nt, 'MULTIPLY', plate_rand, math_(nt, 'SUBTRACT', 1, tri)))
-        # seams: the row lines, the plate bases (across the row) and the diagonal; distances in ship lengths
-        d_row = math_(nt, 'MULTIPLY', math_(nt, 'MINIMUM', fv, math_(nt, 'SUBTRACT', 1, fv)), H)
-        d_col = math_(nt, 'MULTIPLY', math_(nt, 'MINIMUM', fu, math_(nt, 'SUBTRACT', 1, fu)), Lx)
-        k = math_(nt, 'DIVIDE', 1.0, math_(nt, 'SQRT', math_(nt, 'ADD', 1.0 / (Lx * Lx), math_(nt, 'DIVIDE', 1.0, math_(nt, 'MULTIPLY', H, H)))))
-        d_dia = math_(nt, 'MULTIPLY', math_(nt, 'ABSOLUTE', math_(nt, 'SUBTRACT', math_(nt, 'ADD', fu, g), 1.0)), k)
-        d = math_(nt, 'MINIMUM', d_row, math_(nt, 'MINIMUM', d_col, d_dia))
-        tseam = math_(nt, 'SUBTRACT', 1, ramp(nt, d, L['patch_seam'] * .4, L['patch_seam']))
-        seam = math_(nt, 'ADD', math_(nt, 'MULTIPLY', tseam, tri), math_(nt, 'MULTIPLY', rseam, math_(nt, 'SUBTRACT', 1, tri)))
-        # Narrow chamfered lip just outside each triangular plate seam so seams catch light.
-        sw = L['patch_seam']
-        tlip = math_(nt, 'MULTIPLY', ramp(nt, d, sw * .85, sw * 1.65),
-                     math_(nt, 'SUBTRACT', 1, ramp(nt, d, sw * 1.65, sw * 3.2)))
-        seam_lip = math_(nt, 'MULTIPLY', tlip, tri)
-        # rivet rows along the long edges (the row lines), set in from each line, at the rivet pitch along the hull axis
-        p = L['rivet_pitch']
-        dx = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', math_(nt, 'FRACT', math_(nt, 'DIVIDE', c.x, p)), .5), p)
-        dv = math_(nt, 'SUBTRACT', d_row, L['rivet_set'])
-        rr = math_(nt, 'SQRT', math_(nt, 'ADD', math_(nt, 'MULTIPLY', dx, dx), math_(nt, 'MULTIPLY', dv, dv)))
-        hr = L['rivet_head'] / 2
-        head = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, ramp(nt, rr, hr * .55, hr)), tri)
-        ring = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', ramp(nt, rr, hr * .55, hr), math_(nt, 'SUBTRACT', 1, ramp(nt, rr, hr, hr * 1.35))), tri)
-        col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', head, .30))
-        seam = math_(nt, 'MAXIMUM', seam, math_(nt, 'MULTIPLY', ring, .5))
-        # over-plates at the deck edges: up-facing faces near a convex edge
-        near = ramp(nt, c.bevel_edge(.025, 30.0), .05, .25)
-        over_w = math_(nt, 'MULTIPLY', math_(nt, 'GREATER_THAN', az, .7), near)
-    else:
-        seam = rseam
-        over_w = 1.0 if zone.endswith('_radiator') else 0.0                        # the spire roots' sockets and posts
-    if not isinstance(over_w, float) or over_w > 0:
-        oid, olines = _grid_even(c, L['patch_over'], 71.0, (.021, .011, .009))
-        ow = node(nt, 'ShaderNodeTexWhiteNoise', noise_dimensions='3D'); nt.links.new(oid, ow.inputs['Vector'])
-        on = math_(nt, 'MULTIPLY', math_(nt, 'LESS_THAN', ow.outputs['Value'], L['patch_over_share']), over_w)
-        seam = math_(nt, 'MAXIMUM', math_(nt, 'MULTIPLY', seam, math_(nt, 'SUBTRACT', 1, on)), math_(nt, 'MULTIPLY', _seams(c, S_, olines), on))
-        if seam_lip is not None:
-            seam_lip = math_(nt, 'MULTIPLY', seam_lip, math_(nt, 'SUBTRACT', 1, on))
-        plate_rand = math_(nt, 'ADD', math_(nt, 'MULTIPLY', plate_rand, math_(nt, 'SUBTRACT', 1, on)),
-                           math_(nt, 'MULTIPLY', ow.outputs['Value'], on))
-    if hull:
-        plates = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name='ps_authored_panels').outputs['Fac']
+    def on_facet(top, flank):
+        return math_(nt, 'ADD', math_(nt, 'MULTIPLY', top, deck),
+                     math_(nt, 'MULTIPLY', flank, math_(nt, 'SUBTRACT', 1, deck)))
+
+    seam = laid_line = on_facet(seam_y, seam_z)
+    d = on_facet(d_y, d_z)
+    # Recessed welds between long lengths, not equal rows of transverse panel edges.
+    _, splice = surface_line(c, c.x, .22, .0012, axis=0, phase=.5)
+    seam = math_(nt, 'MAXIMUM', seam, math_(nt, 'MULTIPLY', splice, .55))
+    dx, _ = surface_line(c, c.x, LAYERS['rivet_pitch'], LAYERS['rivet_set'], phase=.5)
+    dv = math_(nt, 'SUBTRACT', d, .0035)
+    rr = math_(nt, 'SQRT', math_(nt, 'ADD', math_(nt, 'MULTIPLY', dx, dx), math_(nt, 'MULTIPLY', dv, dv)))
+    hr = LAYERS['rivet_head'] / 2
+    head = math_(nt, 'SUBTRACT', 1, ramp(nt, rr, hr * .55, hr))
+    ring = math_(nt, 'MULTIPLY', ramp(nt, rr, hr * .55, hr),
+                 math_(nt, 'SUBTRACT', 1, ramp(nt, rr, hr, hr * 1.6)))
+    seam = math_(nt, 'MAXIMUM', seam, math_(nt, 'MULTIPLY', ring, .55))
+    if cells is None:
+        plates = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY',
+                      attribute_name='ps_authored_panels').outputs['Fac']
+        exposed = math_(nt, 'SUBTRACT', 1, plates)
+        seam = math_(nt, 'MULTIPLY', seam, exposed)
+        # Shallow lengthwise tooling remains on modeled strakes, without
+        # drawing a second coat of dark seams or repeating the rivets.
+        rolled = math_(nt, 'MULTIPLY', laid_line, math_(nt, 'MULTIPLY', plates, .55))
+        c.seam_normal = math_(nt, 'MULTIPLY', math_(nt, 'MAXIMUM', seam, rolled), amount, clamp=True)
+        head = math_(nt, 'MULTIPLY', head, exposed)
         island = c.geo.outputs['Random Per Island']
-        shade = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, island), L['plate_tone_range'])
-        plate_col = mulc(nt, base_col, math_(nt, 'SUBTRACT', 1, shade))
-        col = mixc(nt, col, plate_col, plates)
-        seam = math_(nt, 'MULTIPLY', seam, math_(nt, 'SUBTRACT', 1, plates))
-        plate_rand = math_(nt, 'ADD', math_(nt, 'MULTIPLY', plate_rand, math_(nt, 'SUBTRACT', 1, plates)),
-                           math_(nt, 'MULTIPLY', island, plates))
-        if seam_lip is not None:
-            seam_lip = math_(nt, 'MULTIPLY', seam_lip, math_(nt, 'SUBTRACT', 1, plates))
-    c.plate_rand = plate_rand
-    final_seam = math_(nt, 'MULTIPLY', seam, amount, clamp=True)
-    if seam_lip is not None:
-        c.seam_lip = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', seam_lip, math_(nt, 'SUBTRACT', 1, final_seam)), amount, clamp=True)
-    return col, final_seam
+        shade = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, island), LAYERS['plate_tone_range'])
+        col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', plates, shade)))
+        c.plate_rand = island
+    col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', head, .30))
+    return col, math_(nt, 'MULTIPLY', seam, amount, clamp=True)
 
 
 # ------------------------------------------------------------------------------------------------------------ the light

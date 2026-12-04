@@ -150,14 +150,11 @@ def panel_slab(bot, nrm, t, bevel=0.5, gap=0.0, sink=0.02):
 
 
 def module_panels(rings, faces, pv=0.62, t_big=0.034, t_small=0.022, mats=('hgrey', 'hpanel'), keep=None, small=None, closed=True, gap=0.03, unit=1.0):
-    """Hegemony plating over the quad strips of a loft whose rings sit at an even pitch along X (the caller lays the rings at
-    the module grid's pitch in world units, so seams line up across the whole hull: R243, "rigid and clean"). Every face strip
-    between two rings is divided across into round(width / pv) panels, each a flush slab with a machined chamfer and a seam gap
-    round it. small(i, b, nb) says which cells carry the second module size (four small panels, a step thinner); the default
-    is an even rhythm, symmetric across each face so port and starboard match. keep(p, r) True where a mount claims the surface.
-    unit (issue 793, a squadron craft): scales the smallest face that takes panels and the panels' sink into the hull, so a craft
-    a twentieth of a capital ship's length gets the same grid; 1.0 keeps every capital sheet as it was.
-    Returns ({mat: (V, F)}, panels laid)."""
+    """R540: flush module fields following the existing aligned sheet layout.
+    The two tones are retained, but the divisions have no thickness step or bevel.
+    Straight engravings are baked into the surface. The thickness inputs from
+    older sheets no longer affect the result.
+    """
     n = len(rings[0])
     acc = {m: ([], []) for m in mats}
     laid = 0
@@ -166,8 +163,10 @@ def module_panels(rings, faces, pv=0.62, t_big=0.034, t_small=0.022, mats=('hgre
         def small(i, b, nb):
             return i % 3 == 1 and min(b, nb - 1 - b) % 2 == 0
 
-    def put(mk, bot, nrm, t):
-        V, F = panel_slab(bot, nrm, t, sink=0.02 * unit)
+    from geom import flush_skin
+
+    def put(mk, bot, nrm):
+        V, F = flush_skin(bot, nrm, unit=unit)
         bv, bf = acc[mk]; o = len(bv); bv.extend(V); bf.extend(tuple(x + o for x in f) for f in F)
 
     for i in range(len(rings) - 1):
@@ -191,7 +190,7 @@ def module_panels(rings, faces, pv=0.62, t_big=0.034, t_small=0.022, mats=('hgre
             def Pq(u, v):
                 return A.lerp(Dq, u).lerp(B.lerp(C, u), v)
             nb = max(1, int(round(fw / pv)))
-            gu, gv = gap / flen, gap / fw
+            gu, gv = min(gap, .0015 * unit) / flen, min(gap, .0015 * unit) / fw
             for b in range(nb):
                 v0, v1 = b / nb + gv, (b + 1) / nb - gv
                 pc = Pq(0.5, (v0 + v1) / 2); hd = 0.5 * (flen + (v1 - v0) * fw)
@@ -201,9 +200,9 @@ def module_panels(rings, faces, pv=0.62, t_big=0.034, t_small=0.022, mats=('hgre
                     um = 0.5; vm = (v0 + v1) / 2
                     for (ua, ub) in ((gu, um - gu * 0.5), (um + gu * 0.5, 1 - gu)):
                         for (va, vb) in ((v0, vm - gv * 0.5), (vm + gv * 0.5, v1)):
-                            put(mats[1], [Pq(ua, va), Pq(ub, va), Pq(ub, vb), Pq(ua, vb)], nrm, t_small); laid += 1
+                            put(mats[1], [Pq(ua, va), Pq(ub, va), Pq(ub, vb), Pq(ua, vb)], nrm); laid += 1
                 else:
-                    put(mats[0], [Pq(gu, v0), Pq(1 - gu, v0), Pq(1 - gu, v1), Pq(gu, v1)], nrm, t_big); laid += 1
+                    put(mats[0], [Pq(gu, v0), Pq(1 - gu, v0), Pq(1 - gu, v1), Pq(gu, v1)], nrm); laid += 1
     return acc, laid
 
 
@@ -253,8 +252,8 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.55, rings
     t = max(0.06, min(hw, hh) * 0.16)
     # the lip: a thick machined frame round the mouth, from the exit plane forward
     outer = rrect(hw + t, hh + t, rc + t); inner = rrect(hw, hh, rc)
-    V1, F1 = loop_prism([(-0.02, outer), (t * 1.6, outer)])
-    V2, F2 = loop_prism([(-0.02, inner), (t * 1.6, inner)])
+    V1, F1 = loop_prism([(0.0, outer), (t * 1.6, outer)])
+    V2, F2 = loop_prism([(0.0, inner), (t * 1.6, inner)])
     m = len(outer)
     V = V1 + V2; F = F1 + [tuple(x + len(V1) for x in f[::-1]) for f in F2]
     for i in range(m):   # the front face of the lip, outer loop to inner loop
@@ -288,16 +287,10 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.55, rings
         p.add('band%d' % k, 'mount', 'htrim', _zblock(xb, xb + 0.12, -ow, ow, -oz, -iz))
         p.add('band%d' % k, 'mount', 'htrim', _zblock(xb, xb + 0.12, iw, ow, -iz, iz))
         p.add('band%d' % k, 'mount', 'htrim', _zblock(xb, xb + 0.12, -ow, -iw, -iz, iz))
-    for s in (1, -1):   # machined side panels: the module grid carried onto the part (R224)
-        for k in range(3):
-            zc = (k - 1) * bz * 0.62
-            xa_ = x0s + 0.26
-            p.add('housingpanel%d%d' % (k, s > 0), 'mount', 'hpanel', _zblock(xa_, xa_ + min(0.5, body_len * 0.4), bh - 0.01 if s > 0 else -bh - 0.02,
-                                                                              bh + 0.02 if s > 0 else -bh + 0.01, zc - bz * 0.26, zc + bz * 0.26, ch=0.01))
-        p.add('housingtop%d' % (s > 0), 'mount', 'hpanel', _zblock(x0s + 0.26, x0s + 0.26 + min(0.5, body_len * 0.4), -bh * 0.8, bh * 0.8,
-                                                                    s * bz - 0.01 if s > 0 else -bz - 0.02, bz + 0.02 if s > 0 else -bz + 0.01, ch=0.01))
+    # R540: the straight seams are cut into the housing's hgrey2 finish.
+    # The sleeve and its structural bands stay, but not the surface appliques.
     p.fit = dict(exit=P((0, 0, 0)), axis=D((-1, 0, 0)), radius=0.55 * (hw + hh), front=P((t * 1.2 + body_len, 0, 0)),
-                 body_r=max(bh, bz), w=w, h=h)
+                 body_r=max(bh, bz), w=w, h=h, rectangular_exit=True)
     return p
 
 
