@@ -313,8 +313,9 @@ function Save-Leftovers($repo, [string[]]$work, $dest, [ref]$slotPatches) {
   if ($changed.Count -or $staged.Count) {
     $patch = Join-Path $dest 'changes.patch'
     # With index.patch present, save worktree changes relative to the index, not to HEAD.
-    $from = if ($staged.Count) { @() } else { 'HEAD' }
-    Run-Git @diff ('--output=' + $patch) @from | Out-Null
+    $worktreeDiff = $diff + ('--output=' + $patch)
+    if (-not $staged.Count) { $worktreeDiff += 'HEAD' }
+    Run-Git @worktreeDiff | Out-Null
     if (-not (Test-Path -LiteralPath $patch -PathType Leaf)) { throw 'no changes.patch was written' }
     $patchBytes = (Get-Item -LiteralPath $patch).Length
     if ($slotPatches -and $patchBytes) { $slotPatches.Value += $patch }

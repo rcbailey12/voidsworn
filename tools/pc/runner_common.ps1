@@ -3877,6 +3877,11 @@ try {
       $mergeError = "Base merge failed for origin/$base"
       $files = if (Merge-Pending $repo) { @(Merge-Conflicts $repo) }
       if ($files) {
+        # Lane checkouts keep the live conflict for inspection. Only a leased slot must go back clean.
+        $slotAttempt = if ($env:CODEX_SLOT_ATTEMPT) { $env:CODEX_SLOT_ATTEMPT } else { $out }
+        if ((Read (Join-Path $slotAttempt 'slot_repo.txt')) -ne $repo) {
+          throw "$mergeError; checkout and conflict kept; no agent started (see git_log.txt)"
+        }
         $patch = Join-Path $out 'base_conflict.patch'
         try {
           # Diff against HEAD to include both the clash on disk and the files the merge already staged.
@@ -3886,7 +3891,13 @@ try {
         } catch {
           throw "$mergeError; could not save conflict evidence ($($_.Exception.Message)); merge kept, no agent started"
         }
-        try { Must-Git @('-C',$repo,'merge','--abort') }
+        try {
+          $held = & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotcheck $slotAttempt
+          if ($held -notmatch '\Aheld (.+)\|[0-9a-f]{32}\z' -or (Join-Path $Matches[1] 'repo') -ne $repo) {
+            throw 'GPU slot lease does not match the Base merge checkout'
+          }
+          Must-Git @('-C',$repo,'merge','--abort')
+        }
         catch { throw "$mergeError; saved $patch but could not abort ($($_.Exception.Message)); no agent started" }
         throw "$mergeError; saved $patch and base_conflicts.txt, then aborted the merge; no agent started (see git_log.txt)"
       }
