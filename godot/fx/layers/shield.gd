@@ -9,7 +9,7 @@
 #     through fx/layers/book.gd at the contact, a little outside the skin, its +Y on the shield normal, so the arms run
 #     out along the skin from the contact and curl back as the bubble falls away. Torpedo and rockets: the big, slow tree
 #     (lw_shield_arc_torp); macro and every other round: lw_shield_arc_shell; gauss: a tight, fast one
-#     (lw_shield_arc_gauss) leaning along the slug's travel. The tree's hot root is the contact flare: it rides today's
+#     (lw_shield_arc_gauss) leaning along the slug's travel. The star fans out its own glass arc. The hot root is the flare: it rides today's
 #     booking (flash_at with the arc's own centre, size and life and today's pixel floor), soft when refused
 #     or under Reduce Flashing. Tinted with the contact colour from faction_looks.json (crisp white on the Directorate).
 #     Sized by the weight stand-in (R493) and kept inside the ripple's own cap on the bubble.
@@ -26,6 +26,7 @@ const FLAK := ["flak", "pflak", "gflak", "gsentry", "mflak", "spores", "guns"]
 # per look: ripple strength, spread (world, times k), life; the arc piece, its reach (share of the spread), its life,
 # how far it leans along the shot (gauss)
 const TORP := {"s": 2.2, "spread": 26.0, "life": 1.15, "kind": "lw_shield_arc_torp", "reach": 0.70, "alife": 0.78, "lean": 0.0, "lit": 0.606}
+const STAR := {"kind": "lw_shield_arc_star", "lit": 0.553}
 const SHELL := {"s": 1.4, "spread": 16.0, "life": 0.66, "kind": "lw_shield_arc_shell", "reach": 0.58, "alife": 0.60, "lean": 0.0, "lit": 0.462}
 const GAUSS := {"s": 1.8, "spread": 9.0, "life": 0.45, "kind": "lw_shield_arc_gauss", "reach": 0.95, "alife": 0.62, "lean": 0.55, "lit": 0.251}
 # "lit": the bake's widest lit extent as a share of its cell, measured on the committed atlas at full resolution: every
@@ -51,11 +52,14 @@ static func impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Ve
 	var n: Vector3 = tg["n"]
 	var core: Color = FXW._shield_contact_color(Tg)
 	var spec: Dictionary = TORP if torp else (GAUSS if lk == "gauss" else SHELL)
+	if lk == "star" and BOOK.has(STAR["kind"]):
+		spec = spec.merged(STAR, true)
 	var strength: float = float(spec["s"])
 	if not torp and lk != "gauss" and w <= 2:
 		strength = 1.0
 	strength *= 1.3
-	var spread: float = float(spec["spread"]) * k * (0.8 if lk == "rockets" else 1.0)
+	var rung: float = FXW.ORDNANCE_RUNGS.get(lk, 1.0)
+	var spread: float = float(spec["spread"]) * k * (0.76 if torp else 1.0) * rung
 	var life: float = float(spec["life"])
 	var breaking := bool(tg.get("breaking", false))
 	if Tg != null:
@@ -65,8 +69,8 @@ static func impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Ve
 	var spx: float = 46.0 if w <= 2 else 56.0
 	var rpx: float = spx * 1.3
 	if torp:
-		spx = float(FXW.LADDER_PX["torp_shield"]) * gt * (0.65 if lk == "rockets" else 1.0)
-		rpx = float(FXW.LADDER_PX["torp_ripple"]) * gt * (0.65 if lk == "rockets" else 1.0)
+		spx = float(FXW.LADDER_PX["torp_shield"]) * gt * rung * 0.62
+		rpx = float(FXW.LADDER_PX["torp_ripple"]) * gt * rung * 0.76
 	var booked := _crackle(fx, lk, w, Tg, p, n, T, dir, k, spec, spread, core, spx, torp, hero_torp, breaking, _hit_of(tg))
 	FXW._note(fx, "flash", "shield", Vector3.ZERO, n, 0.30, spx)
 	FXW._note(fx, "ripple", "shield", Vector3.ZERO, n, 0.9, rpx)
@@ -76,7 +80,8 @@ static func impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Ve
 		if torp:
 			fx.dst(p, T, 0.4, 2.0*k, 14.0*k, 0, 0.5)
 			fx.shake(T, 0.12, p)
-	fx.light(p + n*2.0*k, T, 0.3, FXW.HULL_LIGHT, core, 0, FXW.TORP_LIGHT_REACH if torp else 0.0, hero_torp and booked)
+	fx.light(p if torp else p + n * 2.0 * k, T, 0.12 if torp else 0.3,
+		1.35 * rung if torp else FXW.HULL_LIGHT, core, 0, FXW.TORP_LIGHT_REACH if torp else 0.0, hero_torp and booked)
 
 
 # Today's contact booking (the same centre, size, pixel floor and refusals as fx_weapons._shield_crackle), drawn as the
@@ -111,7 +116,7 @@ static func _crackle(fx, lk: String, w: int, Tg, p: Vector3, n: Vector3, T: floa
 	# Codex on PR 2461: one footprint. At the pixel floor the lit tree (its measured share of the quad, with the quad's 1.45
 	# growth) is exactly the booked row, so nothing lit reaches past the booking; refused or under Reduce Flashing it draws
 	# as the soft lift (BOOK.draw_flash)
-	return BOOK.draw_flash(fx, String(spec["kind"]), at, axis, T, size, float(spec["alife"]), col, 1.6, 13,
+	return BOOK.draw_flash(fx, String(spec["kind"]), at, axis, T, size, float(spec["alife"]), col, 0.85 if torp else 1.6, 13,
 		floor_px(spec, row_px), Tg, not torp, hero, row_px)
 
 
