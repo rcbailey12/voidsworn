@@ -284,7 +284,22 @@ def _smoothstep(t):
     return t * t * (3 - 2 * t)
 
 
-def _recess_prism_panes(core, skin, x0, x1, ribbons, scale):
+# The seven authored side points, in Prism design units (station, pod angle).
+_PRISM_SEATS = {
+    'port': ((4.9, .35), (-5.1, .35), (-3.2, 0.), (-4.2, 0.)),
+    'stbd': ((.3, math.pi - .35), (3., math.pi), (2., math.pi)),
+}
+
+
+def _prism_seat(seats, x, angle):
+    """Blend back to the #2894 side lands in the fit's local sample window."""
+    # Preserve complete fit triangles on the plateau, and ease back to the raised profile outside it.
+    return max((_smoothstep((.46 - abs(x - sx)) / .24) *
+                _smoothstep((.62 - abs(math.remainder(angle - sa, TAU))) / .20)
+                for sx, sa in seats if abs(x - sx) < .46), default=0.)
+
+
+def _recess_prism_panes(core, skin, x0, x1, ribbons, scale, seat):
     """Sink just the exposed face of the Prism's continuous thick glass skin.
 
     Keep its smoke back and the land under each buried rib root unchanged. The
@@ -308,7 +323,7 @@ def _recess_prism_panes(core, skin, x0, x1, ribbons, scale):
             a = TAU * j / across
             d = [math.atan2(math.sin(a - c), math.cos(a - c)) for c, _, _ in edges]
             clear = min((abs(v) - (p if v >= 0 else s) for v, (_, s, p) in zip(d, edges)), default=0.)
-            depth = .038 * scale * fade * _smoothstep(clear / .11)
+            depth = .038 * scale * fade * _smoothstep(clear / .11) * (1 - seat(x, a))
             if depth:
                 mesh.vertices[i * across + j].co = skin(x, a, inset=depth)
     mesh.update()
@@ -379,6 +394,17 @@ def i8_shell(K, skin, field, x0, x1, tag, scale=1.0, leaves=8, seed=0, clamp=Non
         def grown_half(j, x):
             return .94 * long_half(j, x) * (1 + swell(j, x))
 
+        def seat(x, a):
+            return _prism_seat(_PRISM_SEATS[tag], x, a)
+
+        def edge_seat(j, x, side):
+            c = rib[j].centre(x)
+            d = math.remainder(rib[(j + side) % len(rib)].centre(x) - c, TAU)
+            return seat(x, c + .5 * d)
+
+        def ribbon_seat(j, x):
+            return max(seat(x, rib[j].centre(x)), edge_seat(j, x, -1), edge_seat(j, x, 1))
+
         def seated_half(j, t, side):
             r = rib[j]
             x = r.x0 + (r.x1 - r.x0) * t
@@ -388,11 +414,19 @@ def i8_shell(K, skin, field, x0, x1, tag, scale=1.0, leaves=8, seed=0, clamp=Non
             # Extend the width partition past staggered tips. Turning it off at a
             # neighbouring end would notch the otherwise continuous cleft edge.
             d = other.centre(x) - r.centre(x)
-            clear = abs(math.atan2(math.sin(d), math.cos(d))) - .042
-            limit = clear * want / max(1e-6, want + grown_half(k, x))
+            spacing = abs(math.atan2(math.sin(d), math.cos(d)))
+            total = max(1e-6, want + grown_half(k, x))
+            limit = (spacing - .042) * want / total
             # Ease the transition into the partitioned section instead of leaving a kink at every pinch.
             blend = .018
-            return max(1e-5, min(want, limit) - .25 * max(0., blend - abs(want - limit)) ** 2 / blend)
+            raised = max(1e-5, min(want, limit) - .25 * max(0., blend - abs(want - limit)) ** 2 / blend)
+            weight = edge_seat(j, x, side)
+            if not weight:
+                return raised
+            # Both ribbons on a seam use the same weight, so their shoulders stay apart.
+            land = want if not other.x0 <= x <= other.x1 else min(
+                want, (spacing - .012) * want / total)
+            return raised * (1 - weight) + max(1e-5, land) * weight
 
         def seated_lift(j, t, v):
             r = rib[j]
@@ -400,20 +434,27 @@ def i8_shell(K, skin, field, x0, x1, tag, scale=1.0, leaves=8, seed=0, clamp=Non
             # A low side wall, then a rounded shoulder and a broad pearl crown.
             face = _smoothstep((1 - abs(v)) / .40)
             ends = _smoothstep(min(t, 1 - t) / .055)
-            return scale * (.045 + ends * (.095 + (.19 + .12 * swell(j, x)) * face))
+            raised = scale * (.045 + ends * (.095 + (.19 + .12 * swell(j, x)) * face))
+            weight = ribbon_seat(j, x)
+            land = r.lift(t, v) + scale * .10 * swell(j, x) * (1 - v * v) ** 2
+            return raised * (1 - weight) + land * weight
 
         fitted = [gw.Ribbon(r.x0, r.x1, r.centre, r.half,
                             lambda t, v, j=j: seated_lift(j, t, v), r.name, clamp,
                             seat_width=lambda t, side, j=j: seated_half(j, t, side))
                   for j, r in enumerate(rib)]
         host = f'{K.code}_{tag}_pane_hull'
-        _recess_prism_panes(K.coll.objects[host], skin, x0, x1, fitted, scale)
+
+        ribbon_index = {r.name: j for j, r in enumerate(rib)}
+        _recess_prism_panes(K.coll.objects[host], skin, x0, x1, fitted, scale, seat)
         return lay_ribbons(K, fitted, skin, .035 * scale, .019 * scale, nu=nu, nv=12,
-                           grp=grp, raise_=-.004 * scale, host=host)
+                           grp=grp, raise_=-.004 * scale, host=host,
+                           trim_seat=lambda r, x: ribbon_seat(ribbon_index[r.name], x), land_silver=.028 * scale)
     return lay_ribbons(K, rib, skin, 0.035 * scale, 0.028 * scale, nu=nu, nv=12, grp=grp, raise_=raise_)
 
 
-def lay_ribbons(K, ribbons, skin, thick, silver_r, nu=160, nv=8, grp=None, raise_=0.012, host=None):
+def lay_ribbons(K, ribbons, skin, thick, silver_r, nu=160, nv=8, grp=None, raise_=0.012, host=None,
+                trim_seat=None, land_silver=0.):
     """pearl ribbons with real thickness and a silver line along each edge (raise_: the line's height over the edge; a strike
     craft passes its own, the 0.012 default would float the line off a body a few tenths across)"""
     obs = []
@@ -434,7 +475,14 @@ def lay_ribbons(K, ribbons, skin, thick, silver_r, nu=160, nv=8, grp=None, raise
         obs.append(ob)
         for side in (-1, 1):
             pts = r.edge(skin, side, nu, raise_)
-            radii = [silver_r * (0.35 + 0.65 * math.sin(math.pi * i / nu) ** 0.4) for i in range(nu + 1)]
+            widths = [silver_r] * (nu + 1)
+            if trim_seat:
+                land_pts = r.edge(skin, side, nu, 0.)
+                for i in range(nu + 1):
+                    w = trim_seat(r, r.x0 + (r.x1 - r.x0) * i / nu)
+                    pts[i] = tuple(a * (1 - w) + b * w for a, b in zip(pts[i], land_pts[i]))
+                    widths[i] = silver_r * (1 - w) + land_silver * w
+            radii = [width * (0.35 + 0.65 * math.sin(math.pi * i / nu) ** 0.4) for i, width in enumerate(widths)]
             trim = K._obj(r.name + ('_silver_p' if side > 0 else '_silver_s'), *tube_mesh(pts, radii, 6),
                           'gw_silver', smooth=True, grp=grp)
             if host:
