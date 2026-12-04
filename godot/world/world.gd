@@ -710,7 +710,7 @@ const SKY_BASE_PARAMS := [
 	"neb_tex", "has_neb", "neb_gain", "map_sun_dir", "map_saturation", "map_heat", "map_star_void",
 	"mood_tint", "mood_mix", "mood_gain", "mood_dim", "seed", "star_k", "star_floor", "band_n", "band",
 	"lamp", "lamp_col", "sun_dir", "sun_col", "px", "turn", "pano", "has_pano", "sun_k", "dawn", "dawn_dir",
-	"fleet_reflections", "fleet_reflections_v2",
+	"fleet_reflections", "fleet_reflections_v2", "reflection_sun_dir",
 ]
 
 
