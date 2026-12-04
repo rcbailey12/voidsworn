@@ -1,4 +1,4 @@
-"""Issue 2878: private stage 5 builds and paired Godot look-bench evidence."""
+"""Private variant bakes, Godot look sheets, and #2894 join and anchor proof."""
 
 import argparse
 from datetime import datetime, timezone
@@ -23,6 +23,12 @@ from picture_provenance import Review, sidecar, verify
 
 LINEUP = 'a306e1e731b28c3c3de830f654125c85ca8ef39b'
 R545 = '9563f51030e6aacb3842b73e0f47bdeb07417503'
+JOIN_FIX = '1de37dca4f6d12c18dc5621a085393f777488e41'
+CHORUS_BEFORE = '2d0c41e2bdeb78fddc8877b67567023758cd4396'
+CHORUS_RUN3 = '07364693db4e4fc7e6e0770f331a4987225f9e30'
+PREVIEW_BENCH = Path(__file__).with_name('preview_capture.gd')
+PREVIEW_HOOK = 'var overlay = load("res://bench/anchor_overlay.gd").new()'
+JOIN_PAIRS = {'B21_11': ('C0', 'C1+A3b'), 'I15_11': ('G0', 'G3s')}
 KEY_R545 = (.70, .13, .70)
 KEY_SEAT = '\tkey.directional_shadow_max_distance = 600.0\n'
 KEY_PROBE = '''\tvar quarter_turn := args.has("key-quarter-turn")
@@ -61,7 +67,7 @@ VARIANTS = {
     'A1': 'Segmented carapace',
     'A2': 'Grown-in plates',
     'A3': 'Shell and spine',
-    'C1+A3b': 'Wet chitin, spine grown into shell',
+    'C1+A3b': 'Satin grown plates, fused spine',
 }
 GROUPS = {
     'G': ('G', 'G0', ('G1', 'G2', 'G3', 'G4', 'G5')),
@@ -69,9 +75,10 @@ GROUPS = {
     'A': ('C', 'C0', ('A1', 'A2', 'A3')),
     'GF': ('G', 'G0', ('G2', 'G2s', 'G3', 'G3s')),
     'AF': ('C', 'C0', ('A3', 'C1+A3b')),
+    'CF': ('C', 'C0', ('C1+A3b',)),
 }
-BAKE_MODES = {'finalists': ['GF', 'AF'], 'full': ['G', 'C', 'A'], 'armour': ['A']}
-ARMOUR_GROUPS = {'A', 'AF'}
+BAKE_MODES = {'finalists': ['GF', 'AF'], 'full': ['G', 'C', 'A'], 'armour': ['A'], 'chorus': ['CF']}
+ARMOUR_GROUPS = {'A', 'AF', 'CF'}
 ARMOUR_VARIANTS = {variant for key in ARMOUR_GROUPS for variant in GROUPS[key][2]}
 REGIONS = ('bow', 'mid', 'stern', 'belly')
 CAMERAS = (26, 170)
@@ -124,7 +131,7 @@ def run(log, program, *args, env=None):
 
 def step(log, seconds, program, *args, cpu=False, env=None):
     step_env = dict(env or pc_env())
-    step_env['TMO_STEP'] = f'2878 {log.parent.name} {log.stem}'
+    step_env['TMO_STEP'] = f'{step_env["PC_GPU_ISSUE"]} {log.parent.name} {log.stem}'
     step_env['PC_GPU_MODE'] = 'none' if cpu else ''
     return run(log, TMO, str(seconds), program, *args, env=step_env)
 
@@ -132,7 +139,7 @@ def step(log, seconds, program, *args, cpu=False, env=None):
 def pc_env():
     env = {k: v for k, v in os.environ.items()
            if not k.upper().startswith(('TMO_', 'R209_', 'GW_', 'PICTURE_'))}
-    env.update(PC_GPU_ISSUE='2878', PC_GPU_MODE='', VS_FLEET_LIGHTING='1', VS_SHIP_LOOK_V2='1',
+    env.update(PC_GPU_ISSUE=env.get('PC_GPU_ISSUE') or '2878', PC_GPU_MODE='', VS_FLEET_LIGHTING='1', VS_SHIP_LOOK_V2='1',
                VS_WOUNDS_V2='1', PICTURE_PYTHON=sys.executable, PICTURE_SOURCE_REPO=str(ROOT),
                PICTURE_STAMP_TOOL=str(ROOT / 'tools' / 'picture_provenance.py'))
     return env
@@ -261,7 +268,7 @@ def bake_one(out, variant, pin):
         coverage = armour_coverage(log, code, variant)
         if variant == 'C1+A3b' and not all((f'[2878] {code} {variant} preview stack' in log,
                                             re.search(r'\[2878\] B21_11 C1\+A3b: [78] crest-welded blades', log))):
-            raise ValueError(f'{variant}: stage 5 did not select both wet chitin and the fused spine')
+            raise ValueError(f'{variant}: stage 5 did not select both the preview paint and the fused spine')
     elif variant == 'C0':
         if '[2878]' in log:
             raise ValueError(f'{variant}: fresh control unexpectedly selected a variant')
@@ -315,13 +322,16 @@ def compare_exports(exports, groups):
             raise ValueError('C1+A3b retained the old A3 spine geometry')
 
 
-def bake(groups):
+def bake(groups, shots=None):
     pin = preflight()
     out = Path(mkdtemp(prefix='look-2878-')).resolve()
     print(f'Run folder: {out}', flush=True)
     exports = {variant: bake_one(out, variant, pin) for variant in legs_for(groups)}
     compare_exports(exports, groups)
-    write(out / 'baked.json', dict(recipe_commit=pin, groups=groups, stage=TITLE))
+    proof = dict(recipe_commit=pin, groups=groups, stage=TITLE)
+    if shots is not None:
+        proof['shots'] = str(shots)
+    write(out / 'baked.json', proof)
     print(f'PASS: {len(exports)} bakes and export checks. Run variant_sheets.bat with "{out}".', flush=True)
 
 
@@ -344,19 +354,29 @@ def installed_receipts():
                          **cache_receipt(INSTALLED, row[3])) for row in PILOTS.values()}
 
 
-def capture_bench(game, rendered_pin):
+def capture_bench(game, rendered_pin, *, preview=False):
     """Add a key-only probe to the private R545 bench, never to the game tree."""
     bench = game / 'bench' / 'look_bench.gd'
     if rendered_pin == R545:
         source = bench.read_text(encoding='utf-8')
         if source.count(KEY_SEAT) != 1:
             raise ValueError('R545 look bench key seat changed')
-        bench.write_text(source.replace(KEY_SEAT, KEY_SEAT + KEY_PROBE), encoding='utf-8', newline='\n')
-    return dict(rendered_game_commit=rendered_pin, bench_sha256=file_hash(bench),
-                battle_grade=rendered_pin == R545)
+        source = source.replace(KEY_SEAT, KEY_SEAT + KEY_PROBE)
+        if preview:
+            if source.count(PREVIEW_HOOK) != 1:
+                raise ValueError('R545 look bench anchor hook changed')
+            source = source.replace(PREVIEW_HOOK, PREVIEW_HOOK.replace('anchor_overlay.gd', PREVIEW_BENCH.name))
+        bench.write_text(source, encoding='utf-8', newline='\n')
+    rig = dict(rendered_game_commit=rendered_pin, bench_sha256=file_hash(bench), battle_grade=rendered_pin == R545)
+    if preview:
+        overlay = ROOT / 'godot' / 'bench' / 'anchor_overlay.gd'
+        for script in (PREVIEW_BENCH, overlay):
+            shutil.copyfile(script, bench.parent / script.name)
+        rig.update(preview_sha256=file_hash(PREVIEW_BENCH), anchor_overlay_sha256=file_hash(overlay))
+    return rig
 
 
-def private_project(out, install, rendered_pin):
+def private_project(out, install, rendered_pin, *, preview=False):
     game = out / 'godot'
     if game.exists():
         raise ValueError(f'private capture project already exists: {game}')
@@ -366,7 +386,7 @@ def private_project(out, install, rendered_pin):
             stream.extractall(out, filter='data')
         if archive.wait():
             raise ValueError(f'could not unpack lighting rig {rendered_pin}')
-    rig = capture_bench(game, rendered_pin)
+    rig = capture_bench(game, rendered_pin, preview=preview)
     # Picture provenance reads res://tools/picture_font.json, which lives at the repo root, not under godot/
     # (2878 armour sheets died with "save error 20" without it). Take it from the game pin.
     (game / 'tools').mkdir(parents=True, exist_ok=True)
@@ -379,7 +399,7 @@ def private_project(out, install, rendered_pin):
     write(game / 'build_info.json',
           dict(commit=rendered_pin, commit_date=datetime.fromtimestamp(int(date), timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')))
     shutil.copytree(INSTALLED / 'gen', game / 'gen')
-    for _, _, _, code, _ in PILOTS.values():
+    for code in install:
         if cache_receipt(game, code) != {k: install[code][k] for k in ('manifest_row', 'scene_sha256', 'files')}:
             raise ValueError(f'{code}: installed control cache changed during copy')
     step(out / 'import.txt', 2400, GODOT, '--headless', '--path', game, '--import', cpu=True)
@@ -395,10 +415,10 @@ def bench_rows(pilots, cameras):
                            key=0, **{'do': 'hold'}) for fac, _, _, code, _ in pilots])
 
 
-def capture(game, leg, pin, rig, pilots, assets, *, rotated=False):
+def capture(game, leg, pin, rig, pilots, assets, *, rotated=False, cameras=CAMERAS):
     rows = leg / 'rows.json'
     leg.mkdir(parents=True, exist_ok=True)
-    write(rows, bench_rows(pilots, (26,) if rotated else CAMERAS))
+    write(rows, bench_rows(pilots, (26,) if rotated else cameras))
     out = leg / 'bench'
     flags = ['--battle-grade'] if rig['battle_grade'] else []
     if rotated:
@@ -416,7 +436,7 @@ def capture(game, leg, pin, rig, pilots, assets, *, rotated=False):
         raise ValueError(f'{leg.name}: look bench did not finish cleanly')
     for pilot in pilots:
         code = pilot[3]
-        for path in bench_pictures(leg, code, rig, rotated).values():
+        for path in bench_pictures(leg, code, rig, rotated, cameras=cameras).values():
             record = verify(path)
             record['look_variant_proof'] = frame_receipt(leg, pin, rig, rotated, assets[code])
             write(sidecar(path), record)
@@ -427,9 +447,8 @@ def frame_receipt(leg, pin, rig, rotated, asset):
                 key_yaw=90 if rotated else 0, asset=asset)
 
 
-def bench_pictures(leg, code, rig, rotated=False):
-    bench = leg / 'bench'
-    report = read(bench / 'bench.json')
+def bench_report(leg, rig, rotated=False):
+    report = read(leg / 'bench' / 'bench.json')
     rendered_pin = rig['rendered_game_commit']
     if (report.get('commit') != rendered_pin or report.get('warnings') or 'RTX 5080' not in report.get('adapter', '')
             or report.get('bench_sha256') != rig['bench_sha256'] or report.get('battle_grade', False) != rig['battle_grade']
@@ -442,7 +461,14 @@ def bench_pictures(leg, code, rig, rotated=False):
         if (report.get('key_yaw') != (90 if rotated else 0) or len(actual) != 3
                 or not all(math.isclose(a, e / math.hypot(*expected), abs_tol=1e-5) for a, e in zip(actual, expected))):
             raise ValueError(f'{leg}: bench did not draw the expected direction of the key')
-    cameras = (26,) if rotated else CAMERAS
+    return report
+
+
+def bench_pictures(leg, code, rig, rotated=False, *, cameras=CAMERAS):
+    bench = leg / 'bench'
+    report = bench_report(leg, rig, rotated)
+    rendered_pin = rig['rendered_game_commit']
+    cameras = (26,) if rotated else cameras
     stills = {}
     for row in report['stills']:
         if row.get('id') != f'intact_{code}':
@@ -476,6 +502,7 @@ def make_sheet(out, dest, pin, rig, group, installed, exports, *, rotated=False)
     board = Image.new('RGB', (cell_w * len(cells) + 16, 720), '#141b25')
     draw = ImageDraw.Draw(board)
     basis = {'A': 'armour changes only, same paint and fitted points',
+             'CF': 'Satin grown plates, same fitted points.',
              'AF': 'A3 uses stock paint. C1+A3b changes armour and paint. Same fitted points.'}.get(
                  group, 'paint changes only, matching exported geometry and fitted points')
     control_label = 'Prior finish, fresh bake' if control == 'G0' else 'Fresh control, switch off'
@@ -535,9 +562,11 @@ def make_sheet(out, dest, pin, rig, group, installed, exports, *, rotated=False)
     verify(dest)
 
 
-def sheets(out):
+def sheets(out, shots=None):
     pin = preflight()
     proof = read(out / 'baked.json')
+    baked_shots = proof.pop('shots', None)
+    shots = shots or (Path(baked_shots) if baked_shots else SHOTS)
     groups = proof['groups']
     if (out.is_relative_to(ROOT) or groups not in BAKE_MODES.values()
             or proof != dict(recipe_commit=pin, groups=groups, stage=TITLE)):
@@ -557,10 +586,10 @@ def sheets(out):
     install = installed_receipts()
     attempt = Path(mkdtemp(prefix='capture-', dir=out))
     finalists = 'GF' in groups
-    game, rig = private_project(attempt, install, R545 if finalists else LINEUP)
+    game, rig = private_project(attempt, install, R545 if finalists or 'CF' in groups else LINEUP)
     today = attempt / 'Today'
     today.mkdir()
-    capture(game, today, pin, rig, PILOTS.values(), install)
+    capture(game, today, pin, rig, (PILOTS['C'],) if groups == ['CF'] else PILOTS.values(), install)
     if finalists:
         capture(game, today / 'key90', pin, rig, (PILOTS['G'],), install, rotated=True)
     for variant, checked in exports.items():
@@ -581,36 +610,244 @@ def sheets(out):
             raise ValueError(f'{variant}: the private preview cache changed during capture')
     if installed_receipts() != install:
         raise ValueError('the installed controls changed during the capture')
-    SHOTS.mkdir(parents=True, exist_ok=True)
+    shots.mkdir(parents=True, exist_ok=True)
     for group in groups:
         code = PILOTS[GROUPS[group][0]][3]
         kind = {'G': 'look_variants', 'C': 'look_variants', 'A': 'armour_variants',
-                'GF': 'finalists', 'AF': 'finalists'}[group]
-        dest = SHOTS / f'{code}_{kind}.png'
+                'GF': 'finalists', 'AF': 'finalists', 'CF': 'satin_plates'}[group]
+        dest = shots / f'{code}_{kind}.png'
         make_sheet(attempt, dest, pin, rig, group, install[code], exports)
         print(f'PASS: {dest}')
         if group == 'GF':
-            alt = SHOTS / f'{code}_{kind}_key90.png'
+            alt = shots / f'{code}_{kind}_key90.png'
             make_sheet(attempt, alt, pin, rig, group, install[code], exports, rotated=True)
             print(f'PASS: {alt}')
 
 
+def checked_leg(out, variant, *, fixed):
+    code = pilot_for(variant)[3]
+    proof = read(out / 'baked.json')
+    checked = read(out / variant / 'checked.json')
+    pin = checked['recipe_commit']
+    preview = out / variant / 'preview'
+    folder = preview / code
+    if (out.is_relative_to(ROOT) or not re.fullmatch('[a-f0-9]{40}', pin)
+            or (proof['recipe_commit'], proof['stage']) != (pin, TITLE)
+            or (checked['variant'], checked['code'], checked['stage']) != (variant, code, TITLE)
+            or exported_files(folder) != checked['files']
+            or geometry_hash(folder / f'{code}.glb') != checked['geometry_sha256']):
+        raise ValueError(f'{variant}: wrong checked preview receipt')
+    lhs, rhs = (JOIN_FIX, pin) if fixed else (pin, JOIN_FIX)
+    if (not fixed and pin == JOIN_FIX) or subprocess.run(
+            ['git', '-C', ROOT, 'merge-base', '--is-ancestor', lhs, rhs]).returncode != 0:
+        raise ValueError(f'{variant}: need a checked preview {"with" if fixed else "from before"} the #2894 geometry fixes')
+    return preview, checked
+
+
+def load_preview(game, leg, preview, checked):
+    leg.mkdir(parents=True)
+    step(leg / 'cache.txt', 1800, GODOT, '--headless', '--path', game, '--script',
+         'res://render/build_assets.gd', '--', '--ships-only', '--ships', preview, cpu=True)
+    cache = cache_receipt(game, checked['code'])
+    if cache['files'] != checked['files']:
+        raise ValueError(f'{leg.name}: cache did not use the checked preview bytes')
+    return cache
+
+
+def preview_frames(game, leg, rig, checked, targets=None):
+    code = checked['code']
+    rows = leg / ('joins.json' if targets is not None else 'anchors.json')
+    cfg = dict(cameras=[26, 60, 170], rows=[dict(code=code)])
+    if targets is not None:
+        cfg.update(cameras=[26], join_targets=[{k: t[k] for k in ('id', 'at', 'eye')} for t in targets])
+    write(rows, cfg)
+    env = pc_env()
+    env['PICTURE_SOURCE_REPO'] = str(game)
+    env.pop('PICTURE_STAMP_TOOL')
+    out = leg / 'bench'
+    log = step(leg / f'{rows.stem}.txt', 1800, GODOT, '--path', game, '--rendering-method', 'forward_plus',
+               '--fixed-fps', '60', '--disable-vsync', '--windowed', '--resolution', '1920x1080',
+               'res://bench/look_bench.tscn', '--', '--out', out, '--commit', R545, '--part', 'anchors',
+               '--moments', rows, '--battle-grade', *(['--join-closeups'] if targets is not None else []), env=env)
+    if 'LOOK_BENCH_DONE' not in log or any(s in log for s in ('SCRIPT ERROR', 'placeholder hull', 'LOOK_BENCH_FAILED')):
+        raise ValueError(f'{leg}: preview bench did not finish cleanly')
+    report = bench_report(leg, rig)
+    if report['moments_sha256'] != file_hash(rows) or not report.get('preview_region'):
+        raise ValueError(f'{leg}: wrong preview bench inputs or missing battle world')
+    expected = ([t['id'] for t in targets] if targets is not None else [code])
+    if [r['id'] for r in report['stills']] != expected:
+        raise ValueError(f'{leg}: wrong preview still roster')
+    frames = {}
+    for row in report['stills']:
+        id_ = row['id']
+        join = targets is not None
+        name = f'{code}_{id_}.png' if join else f'{code}_anchors.png'
+        if (row['file'] != name or row['code'] != code or row['part'] != ('join' if join else 'anchors')
+                or (join and (row['cam'] != 26 or row['crop'] != [410, 340]))):
+            raise ValueError(f'{leg}: wrong preview still {row}')
+        path = (out if join else out / 'anchors') / name
+        record = verify(path)
+        if record['source_commit'] != R545 or record['source_dirty'] or record['stage'] != 'pre-merge capture':
+            raise ValueError(f'{path}: wrong source for preview picture')
+        frames[id_] = (path, row)
+    return frames
+
+
+def proof_picture(code, title, paths, receipts, dest, rig, pin, detail, *, battle=False):
+    stages = {1: ('AFTER',), 2: ('BEFORE', 'AFTER'), 3: ('BEFORE', 'RUN 3', 'AFTER')}[len(paths)]
+    review = Review('pre-merge capture')
+    images = []
+    comparing = len(paths) > 1
+    native_height = 1080 if battle else 340 if comparing else 600
+    for path in paths:
+        image = review.open(path).convert('RGB')
+        if verify(path)['stamp_box'][1] != native_height or (battle and image.width != 1920):
+            raise ValueError(f'{path}: capture lost its native pixels or footer')
+        if battle:
+            # Match the existing battle sheet's crop and pixel magnification.
+            crop = image.crop(BATTLE)
+            images.append(crop.resize((3 * crop.width, 3 * crop.height), Image.Resampling.NEAREST))
+        else:
+            images.append(image.crop((0, 0, image.width, native_height)))
+    width, height = images[0].size
+    if any(im.size != (width, height) for im in images):
+        raise ValueError(f'{dest}: before and after differ in scale')
+    # Leave the provenance strip its own space. Keep the join crops at 1:1.
+    # Three panels cross the threshold where the provenance font doubles.
+    gap, top, footer = (12, 62, 150 if len(images) == 3 else 50) if comparing else (12, 22, 98)
+    board = Image.new('RGB', (width * len(images) + gap * (len(images) + 1), height + top + footer), '#141b25')
+    draw = ImageDraw.Draw(board)
+    light = f'PR 2836 battle lighting {R545[:8]}  |  Preview, not installed'
+    if comparing:
+        label(draw, (gap, 6), f'{code}  |  {title}', 19, '#e8ecf3')
+        label(draw, (gap, 30), light, 14, '#e8ecf3')
+    for i, (image, stage, receipt) in enumerate(zip(images, stages, receipts)):
+        x = gap + i * (width + gap)
+        caption = f'{stage}  |  {receipt["variant"]}  |  export {receipt["recipe_commit"][:8]}'
+        label(draw, (x, 45 if comparing else 3), caption if comparing else f'{code}  |  {title}  |  {caption}  |  {light}',
+              14, '#f5d18c')
+        board.paste(image, (x, top))
+    record = review.save(board, dest)
+    if board.height > 720 or record['stamp_box'][1] < top + height:
+        raise ValueError(f'{dest}: provenance covered preview pixels or sheet exceeds 720 px')
+    record['preview_proof'] = dict(rig, capture_commit=pin, exports=receipts, **detail)
+    write(sidecar(dest), record)
+    verify(dest)
+
+
+def preview_proof(after, before, glass_before, shots, *, joins, anchors, middle=None):
+    pin = preflight()
+    pairs = {'B21_11': JOIN_PAIRS['B21_11']} if middle else JOIN_PAIRS
+    fixed = {code: checked_leg(after, pair[1], fixed=True) for code, pair in pairs.items()}
+    if joins:
+        if before is None:
+            raise ValueError('pass --before with the run folder holding the pre-fix controls')
+        controls = {code: checked_leg((glass_before or before) if code == 'I15_11' else before, pair[0], fixed=False)
+                    for code, pair in pairs.items()}
+    if middle:
+        run3 = checked_leg(middle, pairs['B21_11'][1], fixed=True)
+        receipt = fixed['B21_11'][1]
+        if (controls['B21_11'][1]['recipe_commit'] != CHORUS_BEFORE or run3[1]['recipe_commit'] != CHORUS_RUN3
+                or receipt['recipe_commit'] != pin or pin == CHORUS_RUN3
+                or receipt['geometry_sha256'] == run3[1]['geometry_sha256']
+                or subprocess.run(['git', '-C', ROOT, 'merge-base', '--is-ancestor', CHORUS_RUN3, pin]).returncode):
+            raise ValueError('Chorus proof needs the original C0, run 3, and the current revised Chorus export')
+    attempt = Path(mkdtemp(prefix='look-2894-')).resolve()
+    print(f'Capture logs: {attempt}', flush=True)
+    game, rig = private_project(attempt, {}, R545, preview=True)
+    outside_total = 0
+    for code, (preview, after_receipt) in fixed.items():
+        after_leg = attempt / code / 'after'
+        targets = None
+        if joins:
+            report_path = attempt / f'{code}_contact.json'
+            glb = preview / code / f'{code}.glb'
+            step(attempt / f'{code}_contact.txt', 1800, BLENDER, '-b', '--python-exit-code', '1', '-P',
+                 PREVIEW_BENCH.with_name('join_targets.py'), '--', glb, report_path, cpu=True)
+            report = read(report_path)
+            if report['failed'] or report['sha256'] != after_receipt['files'][glb.name]:
+                raise ValueError(f'{code}: contact report is not a pass on the checked preview')
+            targets = report['targets']
+            print(f'PASS {code} contact check, {len(report["joins"])} joins, {len(targets)} close-up targets', flush=True)
+        legs = [('before', controls[code])] if joins else []
+        if middle:
+            legs.append(('run3', run3))
+        legs.append(('after', (preview, after_receipt)))
+        frames, receipts, far = [], [], []
+        for stage, (asset, receipt) in legs:
+            leg = attempt / code / stage
+            cache = load_preview(game, leg, asset, receipt)
+            receipts.append(receipt)
+            if joins:
+                frames.append(preview_frames(game, leg, rig, receipt, targets))
+            if middle:
+                battle_leg = leg / 'battle'
+                capture(game, battle_leg, pin, rig, [PILOTS['C']], {code: receipt}, cameras=(170,))
+                far.append(bench_pictures(battle_leg, code, rig, cameras=(170,))[170])
+            if cache_receipt(game, code) != cache:
+                raise ValueError(f'{code}: {stage} cache changed during capture')
+        if joins:
+            for target in targets:
+                id_ = target['id']
+                paths, stills = zip(*(stage[id_] for stage in frames))
+                dest = shots / f'{code}_join_{id_}.png'
+                proof_picture(code, f'Cam 26, 1:1  |  {target["label"]}', paths, receipts,
+                              dest, rig, pin, dict(target=target, stills=stills))
+            print(f'PASS {code}: {len(targets)} labelled {len(legs)}-way join crops in {shots}', flush=True)
+        if middle:
+            proof_picture(code, 'Cam 170, 3x nearest  |  Whole hull', far, receipts,
+                          shots / f'{code}_cam170.png', rig, pin, dict(camera=170, crop=BATTLE, zoom=3), battle=True)
+        if anchors:
+            path, row = preview_frames(game, after_leg, rig, after_receipt)[code]
+            if row['marks'] <= 0 or row['off_hull'] != len(row['outside']):
+                raise ValueError(f'{code}: invalid anchor count')
+            dest = shots / f'{code}_preview_anchors.png'
+            proof_picture(code, 'Fitted preview anchors', [path], [after_receipt], dest, rig, pin, dict(anchors=row))
+            print(f'{code}: {row["off_hull"]} of {row["marks"]} markers off the hull', flush=True)
+            for marker in row['outside']:
+                print(f'  {marker["kind"]}: {marker["distance"]:.3f} u at {marker["world"]}', flush=True)
+            outside_total += row['off_hull']
+        if cache_receipt(game, code) != cache:
+            raise ValueError(f'{code}: fixed preview cache changed during capture')
+    if outside_total:
+        raise ValueError(f'{outside_total} preview markers off the hull. See the labelled overlays.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('step', choices=('bake', 'sheets'))
+    parser.add_argument('step', choices=('bake', 'sheets', 'joins', 'anchors', 'proof'))
     parser.add_argument('run', nargs='?', type=Path)
+    parser.add_argument('--shots', help='output folder, default board/issue-2878/shots')
+    parser.add_argument('--before', type=Path, help='checked pre-fix run with C0 and G0')
+    parser.add_argument('--glass-before', type=Path, help='separate checked pre-fix G0 run, if needed')
+    parser.add_argument('--middle', type=Path, help='checked run 3 bake for a Chorus-only three-way join proof')
     args = parser.parse_args()
     try:
+        shots = Path(args.shots).resolve() if args.shots else None
+        if args.middle and (args.step not in ('joins', 'proof') or args.glass_before):
+            raise ValueError('--middle is for Chorus-only joins or proof, without --glass-before')
         if args.step == 'bake':
             mode = str(args.run) if args.run else 'finalists'
             if mode not in BAKE_MODES:
-                raise ValueError('bake mode must be finalists, full, or armour')
-            bake(BAKE_MODES[mode])
-        else:
+                raise ValueError('bake mode must be finalists, full, armour, or chorus')
+            bake(BAKE_MODES[mode], shots)
+        elif args.step == 'sheets':
             raw = args.run or Path(input('Paste the run folder from bake_variants.bat: ').strip().strip('"'))
-            sheets(raw.resolve(strict=True))
+            sheets(raw.resolve(strict=True), shots)
+        else:
+            if args.run is None:
+                raise ValueError('pass the checked fixed run folder from bake_variants.bat')
+            after = args.run.resolve(strict=True)
+            before = args.before.resolve(strict=True) if args.before else None
+            glass_before = args.glass_before.resolve(strict=True) if args.glass_before else None
+            middle = args.middle.resolve(strict=True) if args.middle else None
+            baked_shots = read(after / 'baked.json').get('shots')
+            if 'PC_GPU_ISSUE' not in os.environ:
+                os.environ['PC_GPU_ISSUE'] = '2894'
+            preview_proof(after, before, glass_before, shots or (Path(baked_shots) if baked_shots else SHOTS),
+                          joins=args.step != 'anchors', anchors=args.step != 'joins', middle=middle)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as err:
-        parser.exit(1, f'FAILED #2878: {err}\n')
+        parser.exit(1, f'FAILED {args.step}: {err}\n')
 
 
 if __name__ == '__main__':
