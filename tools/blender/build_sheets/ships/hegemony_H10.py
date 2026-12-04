@@ -671,7 +671,7 @@ def build(K):
                                     skin_mesh=spec.get('skin_mesh'))
         for m_, (V_, F_) in acc.items():
             if V_:
-                K._obj('H10_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull')
+                K._obj('H10_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull', recalc_normals=False)
         K.built.append(dict(id='H10_%s_panels' % nm_, kind='plate', type='plate', inv=[spec['inv']], shaped=True, detailed=laid > 0,
                             subs=['panel', 'seam', 'module']))
 

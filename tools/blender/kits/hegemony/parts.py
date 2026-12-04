@@ -191,6 +191,11 @@ def _skin_panel(triangles, x0, x1, v0, v1, normal, unit):
         area2 = sum(a[0] * b[1] - a[1] * b[0] for a, b in zip(points[-1:] + points[:-1], points))
         if abs(area2) <= 1e-10:
             continue
+        # The chart follows the triangle's loop order, which on an open loft
+        # is not guaranteed to agree with the module's outward direction.
+        a, b, c = (p[2] for p in tri)
+        if (b - a).cross(c - a).dot(normal) < 0:
+            points = points[::-1]
         face = []
         for x, v, point in points:
             # Weld within the module, not across its engraved boundaries.
@@ -210,6 +215,8 @@ def module_panels(rings, faces, pv=0.62, t_big=0.034, t_small=0.022, mats=('hgre
     older sheets no longer affect the result. When the grid uses different
     stations than its substrate, pass the matching X-loft mesh so each module
     is clipped to the actual hull triangles without changing the grid pitch.
+    Keep the returned winding when creating the mesh. Reorienting these open
+    islands as solids turns some AO samples into the hull below the inlay.
     """
     n = len(rings[0])
     acc = {m: ([], []) for m in mats}
