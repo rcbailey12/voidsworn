@@ -430,6 +430,7 @@ uniform float band = 0.6;
 uniform vec4 lamp[6];
 uniform vec3 lamp_col[6];
 uniform vec3 sun_dir = vec3(0.45, 0.7, 0.55);
+uniform vec3 reflection_sun_dir = vec3(0.45, 0.7, 0.55);
 uniform vec3 sun_col = vec3(1.0, 0.93, 0.82);
 uniform float px = """ + ANGULAR_PIXEL_1080 + """;   // 1080-line angular size; the sky shader has no VIEWPORT_SIZE
 uniform mat3 turn = mat3(1.0); // the battle's small turn of the whole sky
@@ -511,7 +512,7 @@ void sky() {
 	col = mix(col, col * vec3(1.18, 1.03, 0.84), dawn * 0.55);
 	col += vec3(0.10, 0.047, 0.016) * catch_light * dawn;
 	if (AT_CUBEMAP_PASS && fleet_reflections) {
-		col += fleet_reflection_gradient(EYEDIR, normalize(sun_dir));
+		col += fleet_reflection_gradient(EYEDIR, normalize(reflection_sun_dir));
 	}
 	COLOR = col;
 }

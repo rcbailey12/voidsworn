@@ -1,43 +1,17 @@
-# R523/R526 finish detail pilots (Option A, opt-in)
+# R545 battle lighting direction check
 
-Option B (faction colour bands) is removed. Under R526, the new finish ships only once a whole faction has it, so Option A (finish detail that makes existing paneling, materials, seams, edge wear, and recesses pop while preserving each faction's colour scheme) is **opt-in for the six pilot recipes only** (`V16_37`/`S10`, `H10_23`/`H10`, `D21_23`/`E12`, `C14s_23`/`A19`, `I15_11`/`GP1`, `B20_11`/`C13`). Leaving `R209_PAINT_VARIANT` unset keeps the old finish on every recipe, pilots included.
+Run 6 uses the same installed hulls on both sides. The paint-only edits from runs 4 and 5 are out of the branch. The older R523 shot already on main is historical, not R545 evidence.
 
-Use the capture scripts below to preview Option A. They set `R209_PAINT_VARIANT=contrast_a` and an isolated `R209_CONTRAST_PREVIEW_ROOT`. A requires a readable pilot recipe in `R209_SHIP` with the exact pilot `cell` and `sheet`. An inherited variant flag alone fails. `R209_PAINT_VARIANT=control` still selects the old finish for comparison, and `contrast_b` is rejected.
+The V2 hull sun is lower, the opposite fill is weaker, and the sky reflection lobe follows the hull sun. Run 7 restores the visible sky sun and the original light entering the fog. The surface key no longer scatters in fog. Glasswright pearl is off both rim lights and gets lower surface gain and broader, dimmer highlights. Its painted textures and seam emission are unchanged. The separate glow fittings stay capped. No change to the battle grade, exposure, bloom or weapon and death effects.
 
-Stage 7 and the installer refuse artifacts marked `contrast_a`, even after the flag is unset. The PC capture uses private GLB conversion and refreshes only its review clone. For game export, rebake with the flag unset.
+## Reproduce the CPU comparison
 
-| Hull | Faction | Option A finish detail (preserves existing colour scheme) |
-| --- | --- | --- |
-| V16_37 | Sunward Crusade (`voidsworn`) | Neutral forged-iron plate value and roughness/metal steps across triangular plates and islands, chamfered seam lips catching light, bright forged-iron architectural bevels, deeper carbon-soot recesses, and gentle prow-to-stern value support (zero hue) |
-| H10_23 | Meridian Directorate (`hegemony`) | Symmetric machined panel value and satin-vs-brushed roughness variation on the straight grid and authored slabs, crisper seam relief and chamfers, clean titanium bevel catchlights under the `#626d7d` cap, and deeper recessed module channels |
-| D21_23 | Eclipse (`deathless`) | Mirrored obsidian-to-dusk-violet monolith slab value and sheen steps, sharpened hairline seam relief, tight cool violet-metal bevel catchlights, deeper recesses, and gentle prow-to-stern value support above the `0.400` `detail_check` floor |
-| C14s_23 | Ashfall Hullbreakers (`corsair`) | Keeps brick-red, dried-blood, soot, and salvaged grey/violet trophy plates intact while boosting per-plate matte-vs-oily roughness and value steps, heavier riveted seam relief, chipped bare-steel bevel catchlights, and deeper oil-soot recesses |
-| I15_11 | Glasswrights (`ithar`) | Keeps warm-white I8_37 pearl and single-colour jewel leaves (R431, `hull.py` skew removed); adds glossier unetched pearl vs crisper frosted prism-etching bands (`depth=0, groove=0`), clean cool-pearl optical overlap depth between ribbons, and crisper raised dark leading and hammered glass facets (no wear, no grime) |
-| B20_11 | The Chorus (`chorus`) | Keeps olive-umber hide and weathered bone-to-horn carapace with `metal=0.0` everywhere (no metallic wear); strengthens wet crevice gloss vs dry chalky horn, per-scute tone separation, dry sun-bleached bone lips and keratin ridge relief, and deeper wet hide folds |
+1. Run Godot headless through tmo with the project at godot and the absolute path to contrib/opus/pc/2569/export_pilots.gd as the script. After the argument separator, pass the absolute path to the installed gen/ships and a new private output folder. The exporter reads the six packed hull scenes and writes only private GLBs.
+2. Run Blender background through tmo with PC_GPU_MODE=none and contrib/opus/pc/2569/cloud_direction.py as the Python script. After the separator, pass --assets with the GLB directory and --out with a new frame directory. lighting_profiles.json records the main pin and the R545 settings. Both keys run at cameras 170 and 26 with the same geometry, texture maps and framing.
+3. Run review.py cloud FRAMES SHOTS to print the luminance table and make the review sheets. Add --draft for local evidence. Drafts are marked as local edits. Pushed-commit evidence requires a fresh render from the clean pushed checkout, and the output belongs in the job's shots folder.
 
-## Measured 1024 Cycles CPU proof (all 12 bakes passed `detail_check.py`)
+The proof is a Cycles CPU direction check, not a Forward+ capture. It approximates the battle lighting and sky reflections. It does not simulate the battle grade, bloom, effect timing or Godot's shadow filtering. Camera 170 is sampled at native 1080p framing and enlarged only on the sheets. The measurement uses display luminance on shared opaque hull pixels. Directly lit and shadow pixels come from normals and key visibility, not from brightness. Recess and armour pixels come from short hemisphere occlusion rays. The second key rotates 90 degrees horizontally without moving the camera or the hull.
 
-Non-background ship silhouette mean absolute RGB difference (0 to 255, with p90 in parentheses) for opt-in Option A (`R209_PAINT_VARIANT=contrast_a`) vs Control (`R209_PAINT_VARIANT=control`):
+## Board follow-up after green checks
 
-| Hull | Cam 170 A vs Control | Cam 26 A vs Control | Close hero A vs Control | `detail_check` (Control + A) |
-| --- | ---: | ---: | ---: | --- |
-| V16_37 | 7.92 (15.0) | 9.06 (19.0) | 7.87 (16.0) | PASS |
-| H10_23 | 5.41 (12.0) | 6.18 (14.0) | 6.77 (16.0) | PASS |
-| D21_23 | 3.89 (8.0) | 4.98 (11.0) | 5.28 (12.0) | PASS |
-| C14s_23 | 8.68 (16.0) | 9.73 (21.0) | 9.74 (21.0) | PASS |
-| I15_11 | 6.29 (14.0) | 7.66 (19.0) | 7.07 (18.0) | PASS |
-| B20_11 | 7.50 (18.0) | 9.37 (22.0) | 10.65 (26.0) | PASS |
-
-## Make the direction sheets
-
-On a cloud or CPU Blender 4.5 worker with Pillow and SciPy, run from a clean checkout:
-
-```sh
-python contrib/opus/pc/2569/cloud_direction.py /path/to/blender docs/shots/issue-2569-codex --pilot V16_37 --check-detail
-```
-
-Omit `--pilot` to render all six hulls. Each sheet stamps the camera 170 true-pixel crop, camera 26 fitted view, and close hero view for Control beside opt-in Option A above a reserved provenance footer (`1040 x 707`, `<= 720 px`).
-
-## Board pick on the PC
-
-After review and GPU clearance, double-click `contrib/opus/pc/2569/contrast_pilots.bat` from the reviewed checkout. It runs only `ship_job`'s paint stage for `control` (`R209_PAINT_VARIANT=control`) and opt-in Option A (`R209_PAINT_VARIANT=contrast_a`), converts the result to review-only GLBs, and builds six stamped `look_bench` comparisons (`Today | installed`, `Control | old finish, same rebuild`, and `A | Finish detail` at cameras 170 and 26, `1560 x 713`). Nothing is installed or published.
+Run [contrast_pilots.bat](../../../contrib/opus/pc/2569/contrast_pilots.bat) from the reviewed checkout. It uses the same installed hull cache for two Forward+ look bench runs with the live battle grade, then makes 170 and 26 pairs for the six pilots against the darkest captured sky. `pilots/empty_sky.md` records the error in flat pixels from the two upper sky corners of each pair. The gate is at most 2 RGB levels at every sampled pixel. The bench records the Sunward cruiser death and the macro-shell crit. Check effects for bloom and readability and check close shots for pearl and seams, Chorus colour, bow glare and contact shadows.

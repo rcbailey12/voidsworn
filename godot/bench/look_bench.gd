@@ -5,6 +5,7 @@ extends Node
 #
 #   godot --path godot --fixed-fps 60 --disable-vsync --resolution 1920x1080 res://bench/look_bench.tscn -- --out DIR
 #         [--part all|moments|fleet] [--only id1,id2] [--commit SHA] [--allow-blocks] [--no-warm] [--fleet-cams 170,110]
+#         [--battle-grade] (use the live battle's regional colour grade in the comparison)
 # --allow-blocks is for a cloud smoke run of the script only (no hulls there): it draws the blocks instead of stopping.
 # --sound (issue 1238): the game's own death sounds play (audio/sfx.gd and audio/death_audio.gd, as the battle wires them)
 # and the bench picture is shown in the window, so Godot's --write-movie FILE.avi records a clip with picture and sound.
@@ -171,6 +172,7 @@ func _run() -> void:
 	report["adapter"] = RenderingServer.get_video_adapter_name()
 	report["fixed_fps"] = Engine.get_physics_ticks_per_second()
 	report["fleet_lighting"] = LOOK.fleet_lighting_enabled()   # issue 1679: which lighting this run drew (VS_FLEET_LIGHTING)
+	report["battle_grade"] = args.has("battle-grade")
 	# issue 2398: which ship look and wound look this run drew, so the pilot sheet (tools/recipe/pilot_sheet.py) can refuse a
 	# capture set taken with the V2 look off. The shared bench also runs on revisions without these switches: null there.
 	var look: Variant = LOOK
@@ -394,6 +396,8 @@ func _world(biome: Dictionary, terrain: Dictionary, units: Array, map := {}) -> 
 		world.add_child(wld)
 		wld.build({"map": map, "terrain": terrain, "units": units, "round": 1},
 			{"biome": biome, "fac": "voidsworn", "hex_world": _hex, "camera": cam, "environment": env, "quality": str(args.get("env-quality", "max")), "seed": 7})
+		if args.has("battle-grade"):
+			LOOK.battle_grade(env, "deadstar" if bool(wld.setting["deadstar"]) else str(wld.setting["region"]))
 		if pass_i == 0:
 			var t0 := Time.get_ticks_msec()
 			await get_tree().process_frame

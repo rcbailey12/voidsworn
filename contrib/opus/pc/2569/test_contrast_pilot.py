@@ -269,12 +269,18 @@ class TestContrastPilotGating(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parts.contrast_leaves()
 
-    def test_review_labels_do_not_call_option_a_default(self):
+    def test_lighting_sheet_keeps_native_pixels_and_provenance_space(self):
         spec = importlib.util.spec_from_file_location('_test_review', ROOT / 'contrib/opus/pc/2569/review.py')
         review = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(review)
-        for label in (review.SIDES['contrast_a'], review.PC_SIDES['contrast_a']):
-            self.assertNotIn('default', label.lower(), f'R526: label must not claim A is default: {label!r}')
+        from PIL import Image
+        before = Image.new('RGB', (23, 17), (65, 30, 12))
+        after = Image.new('RGB', before.size, (33, 98, 17))
+        sheet, grid = review.draw_sheet('V16_37', review.PC, ('Before', 'After'), [('Camera 26', (before, after))])
+        self.assertEqual(sheet.getpixel((sheet.width // 4, 82)), (65, 30, 12))
+        self.assertEqual(sheet.getpixel((sheet.width * 3 // 4, 82)), (33, 98, 17))
+        self.assertGreaterEqual(sheet.height - grid, 100)
+        self.assertLessEqual(sheet.height, 720)
 
 
 class TestPreviewExport(unittest.TestCase):
