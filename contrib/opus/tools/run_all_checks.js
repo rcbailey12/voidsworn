@@ -168,7 +168,7 @@ function buildChecks() {
   // The glob below runs each one once; a second add() line would run it twice.
   // #1739: overlapping Windows lanes exhausted the row limits during relay and job proofs. The cleanup fixture
   // needs about 307 s for setup under load plus up to six 240 s scans. The job fixture allows 750 s for its probes
-  // plus a separate claim race. Keep the hosted limits unchanged.
+  // plus a separate claim race.
   const windowsRunnerTimeouts = {
     'pc_jobs_1194_tests.js': 600,
     'relay_push_tests.js': 600,
@@ -176,8 +176,16 @@ function buildChecks() {
     'runner_cleanup_tests.js': 1800,
     'runner_job_tests.js': 900,
   };
+  // Hosted Linux rows that run within 100 s of the 300 s limit on a quiet day and time out under load (Dec 4 2026:
+  // opus_job_slots_tests 219 s, runner_cleanup_tests 153 s with janitor calls, r1_tests 253 s then a 300 s timeout on
+  // codex/issue-2914). Give only these headroom so a busy runner stops failing green work.
+  const hostedRunnerTimeouts = {
+    'opus_job_slots_tests.js': 600,
+    'r1_tests.js': 600,
+    'runner_cleanup_tests.js': 600,
+  };
   fs.readdirSync(__dirname).filter(f => f.endsWith('_tests.js') || f === 'campaign_start_test.js').sort().forEach(f => {
-    const timeout = process.platform === 'win32' ? windowsRunnerTimeouts[f] ?? 300 : 300;
+    const timeout = process.platform === 'win32' ? windowsRunnerTimeouts[f] ?? 300 : hostedRunnerTimeouts[f] ?? 300;
     add(OPUS + f, [], 'normal', timeout, false, FAST_AUTO.has(path.basename(f, '.js')));
   });
   add(OPUS + 'progression_telemetry_test.js', [], 'normal', 300, false, true); // #27 step 11: per run XP by line and the F1 play log report
