@@ -199,6 +199,7 @@ def grow(K, kit, variant):
         sample = []
         for x, y, z in points:
             damp = 0.
+            sac_skin = 0.
             if obj == face:
                 # Follow the head dome up to the existing throat holes. Do not
                 # move the mouth collar, the dome-to-body boundary, or its rim.
@@ -265,7 +266,7 @@ def grow(K, kit, variant):
                     shift = shoulder
                     if variant == 'C1+A3b':
                         point = Vector((x, y, z))
-                        lift, fold, carry = flank_relief(point, seats)
+                        lift, fold, carry, sac_skin = flank_relief(point, seats)
                         root_lift, root_fold = root_relief(point, roots)
                         # Retain the run 4 plates, but let their lips get
                         # shallower where they run down into soft tissue.
@@ -276,7 +277,7 @@ def grow(K, kit, variant):
                 # a bare halo the size of a projected fitting.
                 opening = False
                 seam = seam and not fitting
-            sample.append((shift, growth, ridge, seam, opening, damp))
+            sample.append((shift, growth, ridge, seam, opening, damp, sac_skin))
 
         for poly in mesh.polygons:
             ids = poly.vertices
@@ -297,7 +298,8 @@ def grow(K, kit, variant):
         _attributes(obj, dict(scute_tone=[.48 + .17 * math.sin(.94 * v.x + .61 * v.z) for v in points],
                               scute_progress=[row[1] for row in sample], scute_ridge=[row[2] for row in sample]))
         if variant == 'C1+A3b':
-            _attributes(obj, dict(scute_damp=[row[5] for row in sample]))
+            _attributes(obj, dict(scute_damp=[row[5] for row in sample],
+                                  scute_sac_skin=[row[6] for row in sample]))
 
     coverage = {region: round(100 * armoured / total, 1) for region, (armoured, total) in area.items()}
     if min(coverage.values()) < 80:

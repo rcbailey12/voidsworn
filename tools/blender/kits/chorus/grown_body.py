@@ -18,28 +18,42 @@ def flank_seats(K):
 
 
 def flank_relief(point, seats):
-    """A long, low reservoir with diagonal folds tapering into the plates."""
-    lift, damp, carry = Vector((0, 0, 0)), 0., 0.
+    """Full sac crowns on broad tissue roots, all in the loft's own skin."""
+    lift, damp, carry, skin = Vector((0, 0, 0)), 0., 0., 0.
     for centre, n, u, v, radius in seats:
         d = (point - centre) / radius
-        if d.length_squared > 4 or abs(d.dot(n)) > .72:
+        facing = ease((d.dot(n) + .98) / .55)
+        if not facing:
             continue
         a, b = d.dot(u), d.dot(v)
-        # No equator or return wall. The shoulder has zero slope where it
-        # meets the flank, and pulls back and down toward the keel.
-        s = (a + .25 * b + .13) / 1.45
-        t = (b + .16 + .12 * a) / 1.02
-        taper = max(0., 1 - s * s - t * t)
-        mass = taper ** 2.25
-        bend = s + .44 * t + .23 * t * t
-        fold = max(math.exp(-((bend - root) / width) ** 2) * ease((mass - fade) / .45)
-                   for root, width, fade in ((-.43, .11, .05), (.10, .13, .02), (.44, .09, .15)))
-        # A narrow crease in the reservoir wall, not a round crown pore.
-        slit = math.exp(-((t + .34 + .20 * s * s) / .10) ** 2) * ease((.52 - abs(s + .12)) / .34)
-        lift += n * (radius * (.67 * mass - .077 * fold - .16 * slit * mass))
-        damp = max(damp, .73 * fold, slit * mass)
-        carry = max(carry, ease(mass / .70))
-    return lift, damp, carry
+        # Match the old dome's reach. Set its crown lower on the flank, with
+        # an asymmetric shoulder that dies away with zero slope at the skin.
+        s = (a + .12 + .14 * b) / 1.19
+        t = (b + .23 + .10 * a - .06 * a * a) / 1.24
+        lobe = max(0., 1 - s * s - t * t) ** 1.55
+        # A raised bed sweeps back and up into the body. It fills the pocket
+        # behind the sac without following the crown as a concentric ring.
+        tail = (a + .37 + .26 * b) / 1.40
+        root = max(0., 1 - tail * tail - ((b - .18) / 1.06) ** 2) ** 2
+        if not (lobe or root):
+            continue
+        # Wrinkles start in the body, cross the thick root, and peter out on
+        # the curved sac wall. They run down it, not around its equator.
+        bend = s + .42 * t + .21 * t * t
+        folds = sum(math.exp(-((bend - line) / width) ** 2) * ease((t - end) / .50)
+                    for line, width, end in ((-.50, .13, -.52), (-.06, .12, -.26), (.44, .15, -.41)))
+        folds *= ease((root + lobe) / .40)
+        # A small blind crease follows the lower wall, with no pore insert.
+        crease = (math.exp(-((t + .46 + .22 * s * s) / .12) ** 2)
+                  * ease((.64 - abs(s + .14)) / .49) * lobe)
+        rise = 1.20 * lobe + .32 * root * (1 - lobe) - .075 * folds - .14 * crease
+        lift += n * (radius * facing * rise)
+        damp = max(damp, facing * max(.78 * folds, crease))
+        carry = max(carry, facing * ease((lobe + .62 * root) / .86))
+        # Thin skin at the lower crown. Ease all the way back to the same
+        # body colour at the root, with no painted edge or separate zone.
+        skin = max(skin, facing * ease(lobe) * ease((.43 - t) / .88))
+    return lift, damp, carry, skin
 
 
 def small_roots(K):

@@ -443,6 +443,14 @@ def _satin_scutes(c, zone, layers):
         col = mixc(nt, col, (.133, .078, .040), math_(nt, 'MULTIPLY', flecks, .70))
         col = mixc(nt, col, (.061, .030, .017), math_(nt, 'MULTIPLY', pores, .38))
         col = mixc(nt, col, (.070, .036, .019), math_(nt, 'MULTIPLY', wet, .28))
+        # The organ thins toward its crown, but keeps the shell's grain and
+        # hue. A tint on the same skin cannot leave a material ring at the join.
+        crown = node(nt, 'ShaderNodeAttribute', attribute_name='scute_sac_skin').outputs['Fac']
+        tint = node(nt, 'ShaderNodeMixRGB', blend_type='MULTIPLY')
+        nt.links.new(crown, tint.inputs[0])
+        nt.links.new(col, tint.inputs[1])
+        tint.inputs[2].default_value = (.76, .72, .70, 1.)
+        col = tint.outputs[0]
         # Keep the fine keratin and pore relief but none of the parallel
         # growth lines in the stock progress-driven height map.
         height = math_(nt, 'MULTIPLY', grain, -.18)
