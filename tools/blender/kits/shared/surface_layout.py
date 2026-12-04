@@ -197,8 +197,7 @@ def finish(facets, boundary, top_poly, rise, toe, bevel, mesh, *, solid=False, r
         if not footprint:
             continue
         panels = [intersect(top_poly, facet.uv)]
-        for x, y, radius, depth in recesses:
-            ring = rect(x - radius, x + radius, y - radius, y + radius)
+        for ring, depth, wall in recesses:
             remaining = []
             for panel in panels:
                 if area2(intersect(panel, ring)) <= EPS:
@@ -209,7 +208,6 @@ def finish(facets, boundary, top_poly, rise, toe, bevel, mesh, *, solid=False, r
                     if area2(outside) > EPS:
                         remaining.append(outside)
                     panel = clip(panel, lambda p: cross(a, b, p))
-                wall = radius * .38
                 floor = inset(ring, wall)
                 emit(facet, intersect(panel, floor), lambda _: rise - depth, True)
                 for a, b in edges(ring):

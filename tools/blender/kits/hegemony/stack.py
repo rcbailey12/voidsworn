@@ -285,9 +285,12 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     panels = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY',
                   attribute_name='ps_authored_panels').outputs['Fac']
     island = c.geo.outputs['Random Per Island']
-    shade = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, island), LAYERS['plate_tone_range'])
+    shade = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, island), .18)
     c.plate_rand = island
     col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', shade, panels)))
+    # Short-range occlusion follows the real seam gaps, seats and pockets.
+    gap = math_(nt, 'MULTIPLY', ramp(nt, c.ao, .985, .82), .48)
+    col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, gap))
     # Keep the little registration marks as ink. No false hatch rim, fastener,
     # or relief in the normal/AO. Actual module and turret joints get baked AO.
     _, bars = surface_line(c, c.x, .00315, .00075)

@@ -1,0 +1,100 @@
+"""Compare stage 7 surface maps on visible skin, with finished ships as inputs.
+
+blender -b --python-exit-code 1 -P surface_metrics.py -- installed.glb pilot.glb
+
+The exported maps include export resizing and compression. Keep this comparison
+separate from the stage 5 gate, which uses the maps packed in the painted blend.
+"""
+import json
+from pathlib import Path
+import sys
+
+import bpy
+import numpy as np
+
+RECIPE = Path(__file__).resolve().parents[3] / 'recipe'
+sys.path.insert(0, str(RECIPE))
+from check_export import accessor, read_glb, world_matrices
+from detail_check import REF, _blend_atlas, measure, skin_texels
+
+
+def hue_spread(rgb, weight):
+    """Area-weighted central 90% HSV hue interval, centred on Eclipse violet."""
+    peak = rgb.max(axis=-1)
+    span = peak - rgb.min(axis=-1)
+    # Nearly black and neutral pixels have no useful hue. Report their share.
+    use = (weight > 0) & (peak >= .04) & (span >= np.maximum(.008, .08 * peak))
+    w = weight[use]
+    assert w.size, 'no chromatic visible skin texels'
+    r, g, b = rgb[use].T
+    m, d = peak[use], span[use]
+    h = 60 * np.where(m == r, (g - b) / d, np.where(m == g, 2 + (b - r) / d, 4 + (r - g) / d))
+    h = (h - 250 + 180) % 360 - 180 + 250
+    order = np.argsort(h)
+    q05, q95 = np.interp([.05, .95], np.cumsum(w[order]) / w.sum(), h[order])
+    return {'p05_deg': float(q05 % 360), 'p95_deg': float(q95 % 360), 'spread_deg': float(q95 - q05),
+            'chromatic_area_share': float(w.sum() / weight.sum())}
+
+
+def _bind_maps(glb, doc, src, tag):
+    outer = src['pbrMetallicRoughness']
+    sources = {'albedo': outer['baseColorTexture'], 'orm': outer['metallicRoughnessTexture'],
+               'normal': src['normalTexture']}
+    material = bpy.data.materials.new(tag)
+    material.use_nodes = True
+    for key, tex in sources.items():
+        image = doc['images'][doc['textures'][tex['index']]['source']]
+        loaded = bpy.data.images.load(str(glb.parent / image['uri']), check_existing=False)
+        loaded.name = f'{tag}_{key}'
+        if key != 'albedo':
+            loaded.colorspace_settings.name = 'Non-Color'
+        material.node_tree.nodes.new('ShaderNodeTexImage').image = loaded
+    return material
+
+
+def exported_metrics(glb):
+    """Rebuild only exterior triangles and UVs to use the stage 5 area sampler."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    doc, blob = read_glb(glb)
+    cell = glb.stem
+    transforms, _ = world_matrices(doc)
+    materials = {}
+    tri_counts = dict(hull=0, parts=0)
+    for i, node in enumerate(doc['nodes']):
+        if 'mesh' not in node:
+            continue
+        matrix = transforms[i]
+        for p in doc['meshes'][node['mesh']]['primitives']:
+            idx = p['material']
+            m = doc['materials'][idx]
+            atlas = m['name'].removeprefix(cell + '_')
+            if atlas not in ('hull', 'parts', 'glow'):
+                continue
+            coords = accessor(doc, blob, p['attributes']['POSITION']) @ matrix[:3, :3].T + matrix[:3, 3]
+            indices = accessor(doc, blob, p['indices']).reshape(-1, 3) if 'indices' in p else np.arange(len(coords)).reshape(-1, 3)
+            mesh = bpy.data.meshes.new(atlas)
+            mesh.from_pydata(coords.tolist(), [], indices.tolist())
+            obj = bpy.data.objects.new(atlas, mesh)
+            bpy.context.scene.collection.objects.link(obj)
+            if atlas == 'glow':
+                obj['emissive_zone'] = 'glow'
+                continue
+            tri_counts[atlas] += len(indices)
+            if idx not in materials:
+                materials[idx] = _bind_maps(glb, doc, m, f'{cell}_{atlas}')
+            mesh.materials.append(materials[idx])
+            uv = accessor(doc, blob, p['attributes']['TEXCOORD_0']).copy()
+            uv[:, 1] = 1 - uv[:, 1]
+            mesh.uv_layers.new().data.foreach_set('uv', uv[indices].ravel())
+    assert all(tri_counts.values()), f'{glb}: both exterior atlases are required'
+    result = {'file': str(glb), 'triangles': tri_counts, 'finish': measure(glb.parent, cell)}
+    # Compare the armour separately from machinery and emissive geometry.
+    if cell == 'D21_23':
+        weights = skin_texels(cell, REF)
+        result['hull_hue'] = hue_spread(_blend_atlas(f'{cell}_hull_albedo'), weights['hull'])
+    return result
+
+
+if __name__ == '__main__':
+    for path in sys.argv[sys.argv.index('--') + 1:]:
+        print('SURFACE_METRICS ' + json.dumps(exported_metrics(Path(path).resolve())), flush=True)

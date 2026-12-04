@@ -17,7 +17,7 @@ sys.path[:0] = [str(KITS / 'shared'), str(KITS), str(KITS.parent / 'build_sheets
 from eclipse import parts as eclipse
 from hegemony import parts as meridian
 from voidsworn import parts as sunward
-from surface_layout import area2, edges, intersect, rect
+from surface_layout import area2, edges, finish, inset, intersect, planar_facets, rect
 
 rings = [[(x, 1., 0.), (x, -1., 0.), (x, -1., -1.), (x, 1., -1.)] for x in (0., 4.)]
 
@@ -62,22 +62,35 @@ def check():
         fine_rings, [0], (.36, .4), (.03, .08), {'siron': 1}, step_every=4, audit=forged.top)
     assert courses and rivets
     vertices, _ = armour['siron']
-    assert min(v[2] for v in vertices) < 0 < max(v[2] for v in vertices) <= .131
-    assert max(p[2] for p in rivets) > .13, 'missing raised rib rivets'
+    heights = {round(v[2], 5) for v in vertices}
+    assert {-.009, .0252, .035, .05075} <= heights, 'missing plate thickness, laps or ribs'
+    assert max(max(p[0] for p in poly) - min(p[0] for p in poly)
+               for _, parts in forged.by_facet.values() for poly, _, _ in parts) <= .33 + 1e-6, 'oversize strake'
+    assert .05075 < max(p[2] for p in rivets) < .065, 'missing low raised rib rivets'
     assert any(v[1] > .85 for v in rivets) and any(v[1] < -.85 for v in rivets), 'missing edge rivets'
     # A long diagonal crosses several source triangles. Longitudinal and
     # cross-course edges alone would reproduce the run 7 rectangular strakes.
     angled = [(a, b) for _, parts in forged.by_facet.values() for poly, _, _ in parts for a, b in edges(poly)
-              if .06 < abs(a[0] - b[0]) and .12 < abs((a[1] - b[1]) / (a[0] - b[0])) < .4]
+              if .06 < abs(a[0] - b[0]) and .65 < abs((a[1] - b[1]) / (a[0] - b[0])) < 2.4]
     assert len(angled) >= 12, 'missing interlocking diagonal plate edges'
     forged.prove('Sunward fixture')
+
+    boundary = rect(0, .6, 0, .4)
+    facets = planar_facets(boundary, 0)
+    top = inset(boundary, .0045)
+    cuts, beads = sunward._plate_service(facets, top, .035, 1, False)
+    mesh = ([], [])
+    assert cuts and beads[0][1], 'missing cut-in access pocket or seated pipe'
+    assert finish(facets, boundary, top, .035, -.009, .0045, mesh, recesses=cuts, solid=True)
+    assert any(abs(z - .0295) < 1e-7 for _, _, z in mesh[0]), 'access pocket has no recessed floor'
 
     machined = LayoutAudit()
     meridian_rings = [rings[0], [(2., y, z) for _, y, z in rings[0]], rings[1]]
     modules, count = meridian.module_panels(meridian_rings, [0], t_big=.1, t_small=.05, audit=machined.top)
     heights = [v[2] for mesh in modules.values() for v in mesh[0]]
-    assert count > 2 and .0003 < min(heights) < .001 < max(heights) < .008
-    assert any(.0023 < z < .0025 for z in heights), 'missing physically recessed fasteners'
+    assert count >= 16 and .0005 < min(heights) < .001 < max(heights) < .012
+    assert any(.0043 < z < .0045 for z in heights), 'missing physically recessed fasteners'
+    assert any(.0032 < z < .0034 for z in heights), 'missing milled access pockets'
     machined.prove('Meridian fixture')
 
     # A fittings exclusion is a footprint constraint, not merely a test

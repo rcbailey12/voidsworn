@@ -154,7 +154,7 @@ def _machined_cell(facets, polygon, mesh, unit, gap, audit=None, *, solid=False)
     from surface_layout import EPS, area2, edges, finish, inset, intersect, probe, rect
 
     boundary = inset(polygon, gap)
-    bevel = (.008 if solid else .012) * unit
+    bevel = (.010 if solid else .021) * unit
     top = inset(boundary, bevel)
     active = [f for f in facets if area2(intersect(boundary, f.uv)) > EPS]
     if not active:
@@ -163,9 +163,9 @@ def _machined_cell(facets, polygon, mesh, unit, gap, audit=None, *, solid=False)
     # Spend less of that lift on a steep return, where a full bevel would
     # fold back against the true face.
     alignment = min(f.normal.dot(f.up) for f in active)
-    relief = min(1, alignment * alignment / .80)
-    rise = (.0004 + .0066 * relief) * unit
-    toe = (-.002 if solid else .0004) * unit
+    relief = min(1, (alignment / .97) ** 4)
+    rise = (.0006 + .0108 * relief) * unit
+    toe = (-.002 if solid else .0006) * unit
     radius = .012 * unit
     seats = inset(top, radius * 1.65)
     bolts = []
@@ -181,7 +181,22 @@ def _machined_cell(facets, polygon, mesh, unit, gap, audit=None, *, solid=False)
         # A fastener register stops before a tightly raked transition.
         # Counterbores belong on the panel face, not in the frame return.
         if all(p and p[1].dot(facets[0].up) > .8 for p in points):
-            bolts.append((x, y, radius, .0046 * unit * relief))
+            bolts.append((rect(x - radius, x + radius, y - radius, y + radius),
+                          .0070 * unit * relief, .008 * unit))
+    # A central milled access slot on full cells, clear of both seam fasteners.
+    # Even a clipped cell that cannot carry one ends at the next grid seam.
+    if seats:
+        x = sum(p[0] for p in seats) / len(seats)
+        y = sum(p[1] for p in seats) / len(seats)
+        inner = inset(top, .043 * unit)
+        for run, across in ((.097, .030), (.053, .023), (.031, .015)):
+            a, b = run * unit, across * unit
+            pocket = rect(x - a, x + a, y - b, y + b)
+            if area2(intersect(pocket, inner)) < area2(pocket) * .999:
+                continue
+            if all((p := probe(active, q)) and p[1].dot(facets[0].up) > .8 for q in pocket):
+                bolts.append((pocket, .0081 * unit * relief, .013 * unit))
+                break
     return finish(active, boundary, top, rise, toe, bevel, mesh, solid=solid, recesses=bolts, audit=audit)
 
 
@@ -194,7 +209,11 @@ def module_panels(rings, faces, pv=0.62, t_big=0.034, t_small=0.022, mats=('hgre
     n = len(rings[0])
     out = {m: ([], []) for m in mats}
     count = 0
-    stops = [r[0][0] for r in rings]
+    frame_stops = [r[0][0] for r in rings]
+    stops = [frame_stops[0]]
+    for a, b in pairwise(frame_stops):
+        count_x = max(1, math.ceil(abs(b - a) / (pv * 1.45)))
+        stops.extend(a + (b - a) * i / count_x for i in range(1, count_x + 1))
     # Keep authored frame stations. Adjacent facets use the same longitudinal
     # cuts, and the cross-face register does not reset when a chine widens.
     for j in faces:
@@ -212,8 +231,7 @@ def module_panels(rings, faces, pv=0.62, t_big=0.034, t_small=0.022, mats=('hgre
                 continue
             for row in range(lanes):
                 c, d = width * row / lanes, width * (row + 1) / lanes
-                # Only sheets that explicitly author a subdivision get it.
-                # Smaller cells may also salvage clear skin beside a fitting.
+                # Smaller cells also salvage clear skin beside a fitting.
                 def lay(a, b, c, d, mat, level=0):
                     polygon = rect(a, b, c, d)
                     if keep:
@@ -222,13 +240,13 @@ def module_panels(rings, faces, pv=0.62, t_big=0.034, t_small=0.022, mats=('hgre
                             return 0
                         points = [probe(facets, q) for q in polygon]
                         reach = max(((p[0] - center[0]).length for p in points if p), default=0)
-                        if keep(center[0], (reach + .008 * unit) / .6):
+                        if keep(center[0], (reach + .012 * unit) / .6):
                             if level >= 2 or min(b - a, d - c) < .11 * unit:
                                 return 0
                             u, v = (a + b) / 2, (c + d) / 2
                             return sum(lay(x, y, w, z, mat, level + 1)
                                        for x, y in ((a, u), (u, b)) for w, z in ((c, v), (v, d)))
-                    return _machined_cell(facets, polygon, out[mat], unit, min(gap, .0045 * unit), audit)
+                    return _machined_cell(facets, polygon, out[mat], unit, min(gap, .010 * unit), audit)
 
                 minor = mats[-1]
                 if small is not None and small(i, row, lanes):
@@ -258,7 +276,7 @@ def _roof_cells(outline, z, size, fitting=None, *, audit=None):
             if fitting and x0 <= a and b <= x1 and y0 <= c and d <= y1:
                 continue
             cell = intersect(rect(a, b, c, d), outline)
-            _machined_cell(facets, cell, mesh, size, .0035 * size, audit, solid=True)
+            _machined_cell(facets, cell, mesh, size, .007 * size, audit, solid=True)
     return mesh
 
 

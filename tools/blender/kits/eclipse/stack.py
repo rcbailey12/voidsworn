@@ -83,7 +83,8 @@ LIFT = 1.0 if AUTHORED_LOOK else GAME_LIFT
 # rim_tint and ao_light from them on an authored surface). The dark Eclipse keeps its outline on the darkest sky through this
 # rim (R227); without it the authored default (0.08, 0.15) would drop the outline.
 # shared/paint_stack.py copies them onto the hull and parts materials where it sets authored_look.
-AUTHORED_EXTRAS = dict(rim=.40, rim_tint=.50, ao_light=.40)
+# Keep the outline lift, but do not tint exposed band edges with the light colour.
+AUTHORED_EXTRAS = dict(rim=.40, rim_tint=0.0, ao_light=.40)
 
 # ------------------------------------------------------------------------------------------------------------ concept colours
 # Sampled from the accepted concepts contrib/muse/design/concept_round8c_2026_11/deathless_E11_beauty.jpg (box x 40 to 1900,
@@ -214,10 +215,26 @@ def legacy_panel_colour(c, colour):
     return mixc(nt, colour, lin_raw((27, 20, 34)), math_(nt, 'MULTIPLY', weight, .66))
 
 
+_LUMA = (.2126, .7152, .0722)
+_METAL_RGB = np.array((.90, .82, 1.25))
+METAL_HUE = tuple(_METAL_RGB / (_METAL_RGB @ _LUMA))
+
+
+def authored_albedo(c, colour):
+    """Retain linear value, but put every exterior coat on one metal hue."""
+    from paint_stack import mulc, node
+
+    value = node(c.nt, 'ShaderNodeRGBToBW')
+    c.nt.links.new(colour, value.inputs[0])
+    coat = node(c.nt, 'ShaderNodeRGB').outputs[0]
+    coat.default_value = (*METAL_HUE, 1.)
+    return mulc(c.nt, coat, value.outputs[0])
+
+
 def panel_nodes(c, col, amount, families=None, cells=None):
     """Keep the run 8 value layout and finish the real cuts as recesses."""
     from eclipse.machining import BAND_FINISH, CUT_MASK
-    from paint_stack import math_, mixc, mulc, node, ramp
+    from paint_stack import math_, mulc, node, ramp
     from tool_profiles import ToolProfiles
 
     cut = node(c.nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name=CUT_MASK).outputs['Fac']
@@ -227,17 +244,21 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     recess = math_(c.nt, 'GREATER_THAN', cut, .1)
     chamfer = math_(c.nt, 'SUBTRACT', recess, floor)
     face = math_(c.nt, 'SUBTRACT', 1, recess)
-    # Only the exposed shoulder can catch a trace of bare alloy. The edge
-    # mask also sees the cut walls, so never let it colour either recess face.
-    edge = math_(c.nt, 'MULTIPLY', ramp(c.nt, c.edge, .10, .46), ramp(c.nt, c.ao, .48, .90))
+    # Use dark machining shoulders and contact wear for local contrast. A
+    # pale metal accent made even shallow curves read as violet splotches.
+    edge = ramp(c.nt, c.edge, .040, .33)
+    contact = ramp(c.nt, c.ao, .97, .63)
     lip = math_(c.nt, 'MULTIPLY', edge, face)
-    col = mixc(c.nt, mulc(c.nt, col, .66), BARE, math_(c.nt, 'MULTIPLY', lip, .30))
-    tools.add(floor, ao=.62, rough=.39, tone=-.92)
-    tools.add(chamfer, ao=.34, rough=.23, tone=-.63)
+    finish = math_(c.nt, 'MULTIPLY', math_(c.nt, 'MAXIMUM', edge, contact), face)
+    col = mulc(c.nt, col, 1.05)
+    tools.add(finish, tone=-.93)
+    tools.add(floor, ao=.62, rough=.39, tone=-.985)
+    tools.add(chamfer, ao=.34, rough=.23, tone=-.95)
     # This fine honing affects the tangent normal only. The unbroken
     # violet coat keeps its constant colour and has no machined-in noise.
     tools.add(c.noise(605., 1), height=.88)
     tools.add(math_(c.nt, 'MULTIPLY', band, face), rough=-.075)
+    tools.add(lip, rough=-.035)
     return col, None
 
 

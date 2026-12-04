@@ -87,7 +87,7 @@ def check_bright_swatch():
     assert not has_emission(material), 'armour must not emit light'
     assert not getattr(stack, 'EMISSIVE_ATLAS', False), 'armour must not get an emissive atlas'
     mesh.materials.append(material)
-    im = new_image('cut_finish_albedo', 96)
+    im = new_image('cut_finish_albedo', 96, float_buffer=True)
     _target([material], im)
     _emit_switch(material, 'ALBEDO')
     scene = bpy.context.scene
@@ -99,6 +99,9 @@ def check_bright_swatch():
     check_albedo('Eclipse cut finish', pixels)
     plate, wall, floor = (pixels[48, x] for x in (16, 48, 80))
     assert np.all(plate > wall) and np.all(wall > floor), (plate, wall, floor)
+    samples = np.stack((plate, wall, floor))
+    expected = (samples @ stack._LUMA)[:, None] * np.asarray(stack.METAL_HUE)
+    assert np.allclose(samples, expected, atol=1.5 / 255), f'painted wall or floor changed the metal hue: {samples}'
     print('PASS Eclipse: edge mask cannot bleach the coat or light up the cut walls and floors')
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
@@ -106,6 +109,7 @@ def check_bright_swatch():
 def check_painted_ship(path):
     sys.path.insert(0, str(KITS.parents[1] / 'recipe'))
     from detail_check import REF, _blend_atlas, skin_texels
+    from surface_metrics import hue_spread
 
     bpy.ops.wm.open_mainfile(filepath=str(path))
     cell = path.stem
@@ -115,6 +119,10 @@ def check_painted_ship(path):
         assert rgb is not None and atlas in weights, f'{cell}: missing painted {atlas}'
         bright = check_albedo(f'{cell} {atlas}', rgb, weights[atlas])
         print(f'PASS Eclipse: {cell} {atlas} near-white albedo {bright:.2%} (limit {BRIGHT_SHARE:.0%})')
+        if atlas == 'hull':
+            hue = hue_spread(rgb, weights[atlas])
+            assert 240 <= hue['p05_deg'] <= hue['p95_deg'] <= 262, f'{cell}: metal hue wandered: {hue}'
+            print(f'PASS Eclipse: {cell} armour hue {hue}', flush=True)
 
     # Count the full area of any emitting exterior face, even a dim one.
     # This caps near-white emission without charging unused atlas space.

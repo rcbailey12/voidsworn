@@ -619,6 +619,8 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
         rough = math_(nt, 'SUBTRACT', rough, math_(nt, 'MULTIPLY', wear, .30))
     if getattr(c, 'tool_profiles', None) is not None:
         col, height, rough, c.tool_ao = c.tool_profiles.apply(col, height, rough)
+    if base_image is None and hasattr(S, 'authored_albedo'):
+        col = S.authored_albedo(c, col)
     rough = math_(nt, 'MAXIMUM', math_(nt, 'MINIMUM', rough, 1.0), L.get('rough_floor', .05))
     if bare_roughness is not None:
         # Coat and exposed metal have separate finishes. The paint's
