@@ -244,7 +244,7 @@ function seedSource(tmp) {
   const work = path.join(tmp, 'work');
   git(['init', '-q', '-b', 'main', work], tmp);
   write(path.join(work, 'godot', 'project.godot'), projectFile('one'));
-  write(path.join(work, 'godot', '.gitignore'), 'gen/\nassets/ships/*/\n*.import\n*.uid\n');
+  write(path.join(work, 'godot', '.gitignore'), '.godot/\ngen/\nassets/ships/*/\n*.import\n*.uid\n');
   write(path.join(work, 'godot', 'assets', 'ships', 'a4_props.gd'), 'extends Node\n');
   write(path.join(work, 'godot', 'assets', 'ships', 'manifest.json'), '{"ships":{}}\n');
   write(path.join(work, 'tools', 'recipe', 'ships', 'pilot.json'), '{"game_code":"V16_37"}\n');
@@ -295,65 +295,148 @@ function stage7({ tmp, attempt, run }, { one }) {
     'gen/ships/V16_37.scn': 'previous scene\n',
   };
   for (const [rel, bytes] of Object.entries(previous)) write(path.join(sourceGame, rel), bytes);
+  const opts = { OJ_SLOT_KIND: 'gpu', PC_TEST_HELPER_VT: shipRoot, PC_TEST_SLOT_OWNER_PID: String(process.pid) };
   const stage = (...args) => {
-    const result = run({ OJ_SLOT_KIND: 'gpu', PC_TEST_HELPER_VT: shipRoot,
-      PC_TEST_SLOT_OWNER_PID: String(process.pid), PC_TEST_LEFTOVER_CAP: '1024' }, ...args);
+    const result = run(opts, ...args);
     assert.equal(result.status, 0, result.out);
     return result.out;
   };
-  for (const [n, outcome] of ['pass', 'fail'].entries()) {
-    const a = attempt('pilot_' + outcome, n, shipRoot);
-    stage('slot', a, 'ship', one);
-    const repo = read(path.join(a, 'slot_repo.txt')).trim();
-    const game = path.join(repo, 'godot');
-    const at = rel => path.join(game, rel);
-    const oldWork = at('.stage7-replaced-old/previous/old.txt');
-    if (outcome === 'fail') {
-      write(oldWork, 'another attempt\n');
-      write(at('.stage7.lock'), 'pre-existing lock\n');
-    }
-    const beforeMtime = fs.statSync(at('assets/ships/V16_37/V16_37.glb')).mtimeMs;
-    assert.match(stage('slotstage7', a, 'save', 'V16_37', 'pilot'), /baseline saved/);
-    // Model a completed install or an interrupted install after the old ship has been moved.
-    const debris = at('.stage7-replaced-new');
-    fs.mkdirSync(path.join(debris, 'previous'), { recursive: true });
-    fs.renameSync(at('assets/ships/V16_37'), path.join(debris, 'previous', 'V16_37'));
-    write(path.join(debris, 'incoming', 'big.bin'), Buffer.alloc(1025, 3));
-    if (outcome === 'pass') {
-      write(at('.stage7.lock'), '');
-      write(at('assets/ships/V16_37/V16_37.glb'), Buffer.alloc(1025, 2));
-      write(at('assets/ships/V16_37/V16_37.glb.import'), 'new sidecar\n');
-    }
-    write(at('assets/ships/manifest.json'), '{"ships":{"V16_37":{}}}\n');
-    write(at('gen/manifest.json'), '{"ships":{"V16_37":{}}}\n');
-    write(at('gen/ships/V16_37.scn'), 'new scene\n');
-    write(at('godot-unrelated.txt'), 'save me\n');
-    assert.match(stage('slotstage7', a, 'restore', 'V16_37'), /slot restored/);
-    for (const [rel, bytes] of Object.entries(previous)) assert.equal(read(at(rel)), bytes, rel);
-    assert.equal(fs.statSync(at('assets/ships/V16_37/V16_37.glb')).mtimeMs, beforeMtime);
-    assert.equal(read(at('assets/ships/manifest.json')), '{"ships":{}}\n');
-    assert(!fs.existsSync(debris));
-    assert(!fs.existsSync(at('assets/ships/V16_37/V16_37.glb.import')));
-    if (outcome === 'fail') {
-      assert.equal(read(oldWork), 'another attempt\n');
-      assert.equal(read(at('.stage7.lock')), 'pre-existing lock\n');
-    } else {
-      assert(!fs.existsSync(at('.stage7.lock')));
-    }
-    stage('slotrelease', a);
-    const next = attempt('next_' + outcome, n, shipRoot);
-    assert.match(stage('slot', next, 'next', one), /slot repo reused/);
-    assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo);
-    assert(!fs.existsSync(path.join(path.dirname(repo), 'hold.txt')));
-    const leftovers = path.join(a, 'out_ship', 'slot_leftovers');
-    assert.equal(read(path.join(leftovers, 'files/godot/godot-unrelated.txt')), 'save me\n');
-    assert(!fs.existsSync(path.join(leftovers, 'files/godot/assets/ships')));
-    assert(!fs.existsSync(path.join(leftovers, 'files/godot/gen')));
-    assert(!fs.existsSync(path.join(leftovers, 'files/godot/.stage7-replaced-new')));
-    stage('slotrelease', next);
-  }
-  console.log('PASS stage 7 slot reuse: completed and interrupted installs restore the old fleet and save only other leftovers');
+  const a = attempt('pilot_pass', 1, shipRoot);
+  stage('slot', a, 'ship', one);
+  const repo = read(path.join(a, 'slot_repo.txt')).trim(), dir = path.dirname(repo);
+  const ledger = () => JSON.parse(read(path.join(dir, 'write_ledger.json')));
+  const at = rel => path.join(repo, 'godot', rel);
+  const ship = 'assets/ships/V16_37', manifest = 'assets/ships/manifest.json';
+  const glb = ship + '/V16_37.glb', damage = ship + '/V16_37_damage.glb';
+  const scopes = [ship, manifest, 'gen/manifest.json', 'gen/ships/V16_37.scn', '.stage7-replaced-*', '.stage7.lock']
+    .map(rel => 'godot/' + rel).join(';');
+  const mtime = fs.statSync(at(glb)).mtimeMs;
+  assert.equal(ledger().head, one);
+  assert.match(ledger().clean, /^[0-9a-f]{64}$/);
+  stage('slotwrite', a, 'begin', 'stage7', scopes);
+  const debris = at('.stage7-replaced-new/previous');
+  fs.mkdirSync(debris, { recursive: true });
+  fs.renameSync(at(ship), path.join(debris, 'V16_37'));
+  const large = 201 * 1024 * 1024;
+  write(at(glb), '');
+  fs.truncateSync(at(glb), large);
+  write(at(glb + '.import'), 'new sidecar\n');
+  write(at('.stage7.lock'), '');
+  write(at(manifest), '{"ships":{"V16_37":{}}}\n');
+  write(at('gen/manifest.json'), '{"ships":{"V16_37":{}}}\n');
+  write(at('gen/ships/V16_37.scn'), 'new scene\n');
+  write(at('unrelated.txt'), 'save me\n');
+  stage('slotwrite', a, 'end', 'stage7');
+  assert.equal(ledger().entries.find(entry => entry.path === 'godot/' + glb).size, large);
+  assert.equal(ledger().entries.find(entry => entry.path === 'godot/' + damage).hash, 'deleted');
+  assert(!ledger().entries.some(entry => entry.path.endsWith('.import')), 'ignored sidecars are covered by rule');
+  assert(!ledger().entries.some(entry => entry.path === 'godot/unrelated.txt'));
+  const out = path.join(a, 'out_ship');
+  const evidence = 'godot/' + ship + '=installed/V16_37;godot/' + manifest + '=installed_manifest.json';
+  write(path.join(out, 'installed_manifest.json'), 'wrong manifest\n');
+  const savedGlb = path.join(out, 'installed/V16_37/V16_37.glb');
+  write(savedGlb, '');
+  fs.copyFileSync(at(glb), savedGlb);
+  fs.copyFileSync(at(glb + '.import'), savedGlb + '.import');
+  const seal = () => run(opts, 'slotwrite', a, 'saved', 'stage7', out, '-Evidence', evidence);
+  assert.notEqual(seal().status, 0, 'a copy with a different manifest cannot seal the ledger');
+  assert.equal(ledger().receipts.length, 0);
+  fs.copyFileSync(at(manifest), path.join(out, 'installed_manifest.json'));
+  const sealed = seal();
+  assert.equal(sealed.status, 0, sealed.out);
+  assert.equal(ledger().receipts[0].writer, 'stage7');
+  // Bytes modified after the writer was recorded remain unexplained, even if they are in a writer's scope.
+  const changed = 'gen/ships/V16_37.scn';
+  write(at(changed), 'later scene\n');
+  stage('slotrelease', a);
+  const next = attempt('next_pass', 2, shipRoot);
+  assert.match(stage('slot', next, 'next', one), /slot repo reused/);
+  assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo);
+  for (const [rel, bytes] of Object.entries(previous)) assert.equal(read(at(rel)), bytes, rel);
+  assert.equal(fs.statSync(at(glb)).mtimeMs, mtime);
+  assert.equal(read(at(manifest)), '{"ships":{}}\n');
+  assert(!fs.existsSync(at(glb + '.import')), 'the pilot sidecar is not carried back onto the original hull');
+  assert(!fs.existsSync(debris));
+  assert(!fs.existsSync(at('.stage7.lock')));
+  assert(!fs.existsSync(path.join(dir, 'hold.txt')));
+  const leftovers = path.join(out, 'slot_leftovers');
+  assert.equal(read(path.join(leftovers, 'files/godot/unrelated.txt')), 'save me\n');
+  assert.equal(read(path.join(leftovers, 'files/godot', changed)), 'later scene\n');
+  assert(!fs.existsSync(path.join(leftovers, 'files/godot/assets/ships')));
+  assert(!fs.existsSync(path.join(leftovers, 'files/godot/.stage7-replaced-new')));
+  assert(!fs.existsSync(path.join(leftovers, 'changes.patch')), 'sealed manifest is not included in leftover patches');
+  stage('slotrelease', next);
+  console.log('PASS slot ledger: saved 201 MiB pilot install resets, unrelated and hash-mismatched files are saved');
 }
+
+function stray({ vt, attempt, run }, { one, two }) {
+  const opts = { OJ_SLOT_KIND: 'gpu', PC_TEST_SLOT_OWNER_PID: String(process.pid), PC_TEST_LEFTOVER_CAP: '32' };
+  const call = (...args) => {
+    const result = run(opts, ...args);
+    assert.equal(result.status, 0, result.out);
+    return result.out;
+  };
+  const a = attempt('stray', 1);
+  call('slot', a, 'ship', one);
+  const repo = read(path.join(a, 'slot_repo.txt')).trim(), dir = path.dirname(repo);
+  const extra = 'godot/.stage7-replaced-looking/unique.bin';
+  call('slotwrite', a, 'begin', 'stage7', 'godot/.stage7-replaced-*');
+  write(path.join(repo, 'godot/.stage7-replaced-own/manifest.json'), 'pending write\n');
+  call('slotwrite', a, 'end', 'stage7');
+  write(path.join(repo, extra), Buffer.alloc(47, 7));
+  call('slotrelease', a);
+  const next = attempt('next_stray', 2);
+  call('slot', next, 'next', two);
+  assert.notEqual(read(path.join(next, 'slot_repo.txt')).trim(), repo);
+  const note = read(path.join(dir, 'hold.txt'));
+  assert(note.includes('last use: ' + a + ' ship'), note);
+  assert(note.includes('unexplained: ' + extra + ' [??] (47 bytes)'), note);
+  assert(note.includes('unexplained: godot/.stage7-replaced-own/manifest.json'), 'unreceipted writes remain protected');
+  assert.equal(fs.statSync(path.join(repo, extra)).size, 47);
+  assert.equal(git(['rev-parse', 'HEAD'], repo), one);
+  const events = read(path.join(vt, 'board', 'ALERT_gpu_slots.jsonl')).trim().split('\n').map(JSON.parse);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].attempt, a);
+  assert(events[0].paths.some(item => item.includes(extra)));
+  assert(fs.existsSync(events[0].archive));
+  assert.match(call('slotrehabilitate', path.basename(dir)), /hold kept.*not proven by the write ledger/);
+  call('slotrelease', next);
+  console.log('PASS slot ledger: unrecorded stray and unreceipted writes stay held with one Board event');
+}
+
+function overlay({ tmp, attempt, run, runScript }, { one }) {
+  const a = attempt('bench', 1);
+  const opts = { LB_LEASE: a };
+  const checkout = run(opts, 'slot', a, 'bench', one);
+  assert.equal(checkout.status, 0, checkout.out);
+  const repo = read(path.join(a, 'slot_repo.txt')).trim();
+  const ledger = () => JSON.parse(read(path.join(path.dirname(repo), 'write_ledger.json')));
+  const rel = 'godot/bench/look_bench.gd';
+  const target = path.join(repo, rel);
+  const tool = path.join(tmp, 'bench-tool'), backup = path.join(tmp, 'backup');
+  write(path.join(tool, rel), 'pinned overlay\n');
+  const script = path.join(jobs, '..', 'look_bench_overlay.ps1');
+  const apply = mode => runScript(script, opts, mode, tool, repo, backup);
+  let result = apply('stage');
+  assert.equal(result.status, 0, result.out);
+  assert.equal(read(target), 'pinned overlay\n');
+  assert.equal(ledger().entries.find(e => e.path === rel).writer, 'bench-overlay');
+  assert.equal(ledger().pending, null);
+  write(target, 'unexplained later edit\n');
+  result = apply('restore');
+  assert.notEqual(result.status, 0, result.out);
+  assert.match(result.out, /changed after staging/);
+  assert.equal(read(target), 'unexplained later edit\n');
+  assert(fs.existsSync(path.join(backup, rel.slice('godot/'.length) + '.absent')));
+  write(target, 'pinned overlay\n');
+  result = apply('restore');
+  assert.equal(result.status, 0, result.out);
+  assert(!fs.existsSync(target));
+  assert.equal(ledger().entries.find(e => e.path === rel).hash, 'deleted');
+  assert.equal(run(opts, 'slotrelease', a).status, 0);
+  console.log('PASS look bench overlay records writes and will not restore over an unexplained edit');
+}
+
 
 function originCase({ tmp, source, attempt, run }, { one, two }, state) {
   const originRoot = tmp;
@@ -420,127 +503,6 @@ function originCase({ tmp, source, attempt, run }, { one, two }, state) {
   console.log('PASS slot origin check: ' + state);
 }
 
-async function rehabilitate({ vt, source, attempt, run, runScript }, { one, two }) {
-  const prior = attempt('prior', 1);
-  const opts = { OJ_SLOT_KIND: 'gpu', PC_TEST_SLOT_OWNER_PID: String(process.pid) };
-  const call = (...args) => run(opts, ...args).out;
-  assert.match(call('slot', prior, 'codex', one), /slot checkout codex/);
-  const repo = read(path.join(prior, 'slot_repo.txt')).trim();
-  const dir = path.dirname(repo), name = path.basename(dir), marker = path.join(dir, 'hold.txt');
-  const ref = 'refs/heads/codex/issue-2486';
-  const commit = (folder, msg) =>
-    git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-q', '--allow-empty', '-m', msg], folder);
-  git(['switch', '-qc', ref.slice(11)], repo);
-  commit(repo, 'job');
-  const head = git(['rev-parse', 'HEAD'], repo);
-  function hold(reason, used, job) {
-    const text = `${reason}; the slot is kept as it is\nlast use: ${used} ${job}\nThe Board removes this file once it has looked.\n`;
-    write(marker, text);
-    return text;
-  }
-  call('slotrelease', prior);
-  const historyHold = hold(`the last job left HEAD at ${head}, which no mirror branch holds; ${ref} at ${head}, which no mirror branch holds in ${repo}`, prior, 'codex');
-  const recRoot = path.join(vt, 'board/gpu_slot_recovery');
-  const mirror = path.join(vt, 'repo-mirror.git');
-  assert.match(call('slotrehabilitate', name), /hold kept/);
-  assert.equal(read(marker), historyHold);
-  const later = path.join(vt, 'publisher');
-  git(['clone', '-q', '--branch', ref.slice(11), repo, later]);
-  commit(later, 'later job');
-  git(['--git-dir', source, 'fetch', '-q', later, 'HEAD:' + ref]);
-  assert.match(call('slotrehabilitate', name, 'dry'), /hold kept/);
-  assert.equal(git(['--git-dir', mirror, 'for-each-ref', ref]), '', 'dry does not fetch the missing ref');
-  const dirty = path.join(repo, 'unique.txt');
-  write(dirty, 'keep');
-  assert.match(call('slotrehabilitate', name), /not clean/);
-  assert(!fs.existsSync(recRoot));
-  fs.unlinkSync(dirty);
-  const ignoredWork = path.join(repo, 'godot/assets/ships/Other/private.glb');
-  write(ignoredWork, 'not a cache');
-  assert.match(call('slotrehabilitate', name), /unproven ignored files/);
-  assert(!fs.existsSync(recRoot));
-  fs.unlinkSync(ignoredWork);
-  assert.match(call('slotrehabilitate', name), /hold released.*HEAD reachable/);
-  assert.equal(git(['--git-dir', mirror, 'rev-parse', ref]), git(['rev-parse', 'HEAD'], later));
-  assert.equal(git(['rev-parse', 'HEAD'], repo), head, 'release does not reset the checkout');
-  assert(!fs.existsSync(marker));
-  const records = () => fs.readdirSync(recRoot).map(key => {
-    const folder = path.join(recRoot, key);
-    return { folder, ...JSON.parse(read(path.join(folder, 'rehabilitated.json'))) };
-  });
-  assert.deepEqual(records().map(({ head: sha, status, hold, files }) => [sha, status, hold, files]),
-    [[head, [], historyHold, []]]);
-
-  const code = 'V16_37', pilot = path.join(vt, 'pilots'), ship = path.join(pilot, 'ship_' + code);
-  const used = path.join(ship, 'out_slot_20261204_105645_7517908'), out = path.join(ship, 'out');
-  fs.mkdirSync(used, { recursive: true });
-  const result = run(opts, 'slot', used, 'ship', two);
-  assert.equal(result.status, 0, result.out);
-  assert.equal(read(path.join(used, 'slot_repo.txt')).trim(), repo);
-  const checkout = read(path.join(used, 'slots.txt'));
-  const pass = `start pilot ${code} main today\ninputs STAGES=6_lod 7_export SETS=battle\nslot ${name} taken for ${used} (holder 1)\ndone PASS today\n`;
-  const manifest = '{"ships":{"V16_37":{}}}\n';
-  const asset = 'godot/assets/ships/manifest.json', installed = `godot/assets/ships/${code}/${code}.glb`;
-  const backup = 'godot/.stage7-replaced-example/previous/asset_manifest.json';
-  const stageLock = path.join(repo, 'godot/.stage7.lock');
-  write(path.join(repo, asset), manifest);
-  write(path.join(repo, backup), 'old manifest\n');
-  write(stageLock, '');
-  write(path.join(repo, installed), 'exported hull');
-  write(path.join(out, 'installed', code, code + '.glb'), 'exported hull');
-  write(path.join(out, 'slot_checkout.txt'), checkout);
-  write(path.join(out, 'installed_manifest.json'), manifest);
-  write(path.join(out, 'result.txt'), pass.replace('done PASS', 'done FAILED'));
-  call('slotrelease', used);
-  const shipHold = hold(`the last job's leftovers in ${repo} could not be saved (over cap)`, used, 'ship');
-  assert.match(call('slotrehabilitate', name), /did not record PASS/);
-  write(path.join(out, 'result.txt'), pass);
-  assert.match(call('slotrehabilitate', name), /not proven on its relay branch/);
-
-  const relayWork = path.join(vt, 'relay-work'), relayOrigin = path.join(vt, 'relay-origin.git');
-  const branch = 'pc-out-pilot-r9', runName = 'r2_20261204_164233';
-  git(['init', '-q', '-b', branch, relayWork], vt);
-  const relayed = path.join(relayWork, runName, 'out', 'ships', code);
-  for (const f of ['result.txt', 'slot_checkout.txt', 'installed_manifest.json']) write(path.join(relayed, f), read(path.join(out, f)));
-  git(['add', '-A'], relayWork);
-  commit(relayWork, 'relay');
-  git(['clone', '-q', '--bare', relayWork, relayOrigin], vt);
-  git(['clone', '-q', '--mirror', relayOrigin, path.join(vt, 'relay-mirror.git')], vt);
-  write(path.join(pilot, runName, 'relay.txt'), `receipt place: relay/${branch} ${runName}\n`);
-  opts.PC_TEST_RELAY_SOURCE = relayOrigin;
-  const relayTip = git(['rev-parse', 'HEAD'], relayWork);
-  git(['--git-dir', relayOrigin, 'update-ref', '-d', 'refs/heads/' + branch]);
-  assert.match(call('slotrehabilitate', name), /not proven on its relay branch/);
-  git(['--git-dir', relayOrigin, 'update-ref', 'refs/heads/' + branch, relayTip]);
-  write(dirty, 'keep');
-  assert.match(call('slotrehabilitate', name), /not proven rebuildable: unique.txt/);
-  assert.equal(read(marker), shipHold);
-  fs.unlinkSync(dirty);
-  const lockScript = path.join(vt, 'test-stage7-lock.ps1');
-  write(lockScript, [
-    'param($Head, $Name, $Lock)',
-    '$f = [IO.File]::Open($Lock, "Open", "ReadWrite", "None")',
-    'try { & $Head slotrehabilitate $Name } finally { $f.Dispose() }',
-  ].join('\n'));
-  assert.match(runScript(lockScript, opts, headScript, name, stageLock).out, /hold kept.*\.stage7\.lock/);
-  assert.equal(records().length, 1);
-  assert.match(call('slotrehabilitate', name, 'dry'), /hold would release.*relayed stage 7/);
-  assert.equal(records().length, 1, 'dry writes no record');
-  assert.match(call('slotrehabilitate', name), /hold released.*relayed stage 7/);
-  const saved = records().find(row => row.hold === shipHold);
-  assert.equal(saved.head, two);
-  assert(saved.status.includes(' M ' + asset));
-  for (const f of [asset, installed, backup, 'godot/.stage7.lock']) assert(saved.files.includes(f), f);
-  assert.match(saved.relay, /relay\/pc-out-pilot-r9/);
-  assert.equal(read(path.join(saved.folder, 'original_repo', installed)), 'exported hull');
-  assert(!fs.existsSync(marker));
-  const next = attempt('next', 2);
-  assert.match(call('slot', next, 'next', one), /slot repo seeded/);
-  assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'next job can use the released slot');
-  call('slotrelease', next);
-  console.log('PASS slot rehabilitation: clean mirror miss and relayed stage 7, with proof before release');
-}
-
 function codexPublished({ tmp, source, attempt, run, runScript }, { one }) {
   const origin = path.join(tmp, 'origin.git');
   const mirror = path.join(tmp, 'repo-mirror.git');
@@ -560,6 +522,9 @@ function codexPublished({ tmp, source, attempt, run, runScript }, { one }) {
   };
   const baseTip = commit('new Base head');
   git(['switch', '-qc', branch], repo);
+  const committedPath = 'codex-result.txt';
+  write(path.join(repo, committedPath), 'Codex delivery\n');
+  git(['add', '--', committedPath], repo);
   const pin = commit('confirmed job');
   git(['--git-dir', origin, 'fetch', '-q', repo, `HEAD:${jobRef}`]);
   const mirrorGit = (...args) => git(['--git-dir', mirror, ...args]);
@@ -585,6 +550,10 @@ function codexPublished({ tmp, source, attempt, run, runScript }, { one }) {
   assert.equal(mirrorGit('rev-parse', baseRef), baseTip, 'the newest Base head is fetched by name');
   assert.equal(mirrorGit('rev-parse', jobRef), pin, 'the published job branch is fetched by name');
   assert.equal(mirrorGit('rev-parse', receipt), pin, 'the confirmed commit is recorded before the checkout is released');
+  const ledger = JSON.parse(read(path.join(path.dirname(repo), 'write_ledger.json')));
+  assert.equal(ledger.publication.head, pin);
+  const blob = git(['rev-parse', pin + ':' + committedPath], repo);
+  assert(ledger.publication.changes.some(row => row.includes(blob) && row.endsWith('\t' + committedPath)), 'Codex writes are recorded with their Git blob hash');
   assert.equal(git(['rev-parse', 'HEAD'], repo), pin);
   assert.equal(git(['for-each-ref', jobRef], repo), '', 'the recorded local job branch can be removed');
   assert.equal(run(env, 'slotrelease', out).status, 0);
@@ -797,9 +766,9 @@ function heldSlots({ tmp, env, attempts, run, runScript }, { one, two }) {
   const eventsFile = path.join(holdRoot, 'board', 'ALERT_gpu_slots.jsonl');
   const events = () => read(eventsFile).trim().split('\n').map(line => JSON.parse(line));
   const set = events().find(event => event.kind === 'hold-set' && event.slot === 'slot_gpu_1');
-  assert(set && set.age_seconds < 15 && /leftovers.*staged/.test(set.reason), JSON.stringify(events()));
-  const recovery = events().find(event => event.kind === 'hold-saved' && event.slot === 'slot_gpu_1');
-  assert(recovery, JSON.stringify(events()));
+  assert(set && set.age_seconds < 15 && /Git operation.*MERGE_HEAD/.test(set.reason), JSON.stringify(events()));
+  const recovery = set;
+  assert(recovery.archive && recovery.paths.some(item => item.includes(relative)), JSON.stringify(events()));
   assert(events().some(event => event.kind === 'runner-wait' && event.slot === 'slot_gpu_2' && event.old &&
     event.age_seconds >= 7100 && event.reason === 'fixture: old base merge hold' && event.job === entrant));
   assert(fs.existsSync(path.join(first, 'hold.txt')));
@@ -822,11 +791,11 @@ function heldSlots({ tmp, env, attempts, run, runScript }, { one, two }) {
   r = claim('queue-slot-check');
   assert.equal(r.status, 3, r.out);
   const queuedEvents = events().filter(event => event.kind === 'queue-wait');
-  assert.deepEqual(queuedEvents.map(event => event.slot), ['slot_gpu_1', 'slot_gpu_2']);
-  assert.equal(queuedEvents[1].old, true);
-  assert.equal(queuedEvents[1].job, watcherJob);
+  assert.deepEqual(queuedEvents.map(event => event.slot), ['slot_gpu_2']);
+  assert.equal(queuedEvents[0].old, true);
+  assert.equal(queuedEvents[0].job, watcherJob);
   assert.equal(claim().status, 3);
-  assert.equal(events().filter(event => event.kind === 'queue-wait').length, 2, 'watcher retries do not flood the Board');
+  assert.equal(events().filter(event => event.kind === 'queue-wait').length, 1, 'watcher retries do not flood the Board');
   assert(fs.existsSync(pending));
   assert.deepEqual(fs.readdirSync(path.join(queue, 'running')), []);
   assert(!fs.existsSync(path.join(queue, 'logs', watcherJob + '.status.json')), 'the blocked job used no attempt');
@@ -1206,7 +1175,8 @@ const origins = ['published', 'unpushed', 'descendant', 'unavailable'];
 const cases = {
   sky: ({ tmp }) => skyFiles(tmp),
   stage7,
-  rehabilitate,
+  stray,
+  overlay,
   ...Object.fromEntries(origins.map(state => [state, (fixture, pins) => originCase(fixture, pins, state)])),
   publication: codexPublished,
   pins: comparePins,
@@ -1243,10 +1213,10 @@ async function main() {
     console.log('SKIP slot fixtures: they need pwsh (Linux CI runs them)');
     return;
   }
-  const order = process.argv.includes('--rehabilitate-only') ? ['rehabilitate'] : baseOnly ? ['pins', 'base'] : stageOnly ? ['stage7', 'sky'] : warmOnly
+  const order = process.argv.includes('--rehabilitate-only') ? ['stray'] : baseOnly ? ['pins', 'base'] : stageOnly ? ['stage7', 'stray', 'overlay', 'sky'] : warmOnly
     ? ['stage7', ...origins, 'publication', 'pins', 'base', 'fleet', 'sky']
     // Start the largest independent roots first. The dependent cold/reset cases keep the same warm slots.
-    : ['life', 'stage7', 'holds', 'base', 'fleet', 'rehabilitate', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'pins', 'sky'];
+    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'overlay', 'pins', 'sky'];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slots-'));
   try {
     const { source, pins } = seedSource(tmp);

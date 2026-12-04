@@ -382,7 +382,8 @@ call :bench_ready "%~4"
 set "LB_BENCH_RC=%ERRORLEVEL%"
 call :restore_tool
 if errorlevel 1 exit /b 1
-if defined PRE if /i not "%~4"=="check" (
+rem A warm checkout has its own reset. Leave hook changes there until the ledger can account for them.
+if not defined LB_LEASE if defined PRE if /i not "%~4"=="check" (
   git -C "%R%" checkout -f --detach "%REF%" >> "%ST%" 2>&1
   if errorlevel 1 (call "%JW%" fail "restore pinned worktree after bench hook" & exit /b 1)
 )

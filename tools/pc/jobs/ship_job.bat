@@ -27,8 +27,8 @@ rem   7. reports, shots and export\CODE this run wrote copied into out\recipe, o
 rem      (1516: a failed mirror fetch once collected an earlier build's files and looked like a build of the new pin);
 rem      older reports go to out\recipe_from_earlier_runs, older pictures and exports stay behind, all listed
 rem   8. after a PASS, keeps the warm import cache unless disk space is below the floor. Publish reads the checked install
-rem      saved in out\installed, and can take its own slot at the reviewed pin later. Restore the stage 7 install paths
-rem      on PASS or FAILED before releasing the lease, so the next job does not save them as leftovers.
+rem      saved in out\installed, and can take its own slot at the reviewed pin later. Verify the saved install before
+rem      releasing the lease so reset can discard only writes whose hashes still match the ledger.
 rem The earlier out folder becomes out_before_<time>. Backups older than the newest two are listed for the janitor.
 if "%~1"=="ship" goto ship
 setlocal EnableExtensions
@@ -71,7 +71,7 @@ set "OJ_SLOTS=1"
 set "OJ_SLOT_KIND=gpu"
 set "TMO_COPY="
 set "PAINT_STAGED="
-set "STAGE7_SAVED="
+set "STAGE7_WRITES="
 set "O=%J%\out"
 set "STAMP="
 for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "(Get-Date).ToString('yyyyMMdd_HHmmss_fffffff')"`) do set "STAMP=%%T"
@@ -209,8 +209,6 @@ set EL=%ERRORLEVEL%
 echo import exit %EL% at %TIME% >> "%RES%"
 if not "%EL%"=="0" set "FAILED=import"
 if defined FAILED goto collect
-for %%S in (%STAGES%) do if /i "%%S"=="7_export" call :save_stage7
-if defined FAILED goto collect
 set "STAGES_RAN=1"
 cmd /c ""%~f0" ship"
 set EL=%ERRORLEVEL%
@@ -323,6 +321,12 @@ if exist "%O%\recipe\export\%CODE%\%CODE%.glb" (
   if errorlevel 8 set "FAILED=could not keep the checked install for publish"
 )
 if defined FAILED goto finish_failed
+rem The checked install and manifest are now outside the checkout. Verify their bytes before sealing the writes.
+if exist "%O%\recipe\export\%CODE%\%CODE%.glb" (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slotwrite "%SHIP_SLOT%" saved stage7 "%O%" -Evidence "godot/assets/ships/%CODE%=installed/%CODE%;godot/assets/ships/manifest.json=installed_manifest.json" >> "%RES%" 2>&1
+  if errorlevel 1 set "FAILED=could not verify the saved install for slot cleanup"
+)
+if defined FAILED goto finish_failed
 powershell -NoProfile -ExecutionPolicy Bypass -File "%SLOT_COMMON%" ship-slot-cache "%SHIP_SLOT%" "%C%" >> "%RES%" 2>&1
 if errorlevel 1 echo import cache kept: see the check above >> "%RES%"
 call :slot_cleanup
@@ -337,7 +341,6 @@ echo all done >> "%RES%"
 exit /b 1
 
 :slot_cleanup
-if defined STAGE7_SAVED call :restore_stage7
 if defined TMO_COPY (
   set "TMO_COPY="
   fc /b "%C%\tools\pc\tmo.bat" "%TMO%" > nul
@@ -363,25 +366,6 @@ if defined C cd /d "%J%"
 if exist "%SHIP_SLOT%\slot.txt" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slotrelease "%SHIP_SLOT%" >> "%RES%" 2>&1
 exit /b 0
 
-:save_stage7
-if defined STAGE7_SAVED exit /b 0
-powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slotstage7 "%SHIP_SLOT%" save "%CODE%" "%SHIP%" >> "%RES%" 2>&1
-if errorlevel 1 (
-  set "FAILED=could not save the stage 7 slot baseline"
-  exit /b 1
-)
-set "STAGE7_SAVED=1"
-exit /b 0
-
-:restore_stage7
-set "STAGE7_SAVED="
-powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slotstage7 "%SHIP_SLOT%" restore "%CODE%" >> "%RES%" 2>&1
-if errorlevel 1 (
-  echo stage 7 slot restore FAILED; see the error above >> "%RES%"
-  if not defined FAILED set "FAILED=stage 7 slot restore"
-)
-exit /b 0
-
 :ship
 rem the stages, in their own cmd (called above as: this file ship); SHIP, C, O, RES and STAGES come from the caller
 set RECIPE_NOPAUSE=1
@@ -400,9 +384,23 @@ if defined FAILED (
   echo %1 SKIPPED: stage %FAILED% failed >> "%RES%"
   exit /b 0
 )
+if /i "%1"=="7_export" (
+  rem Bound the transaction to the installer's output and rollback paths, before calling the pinned writer.
+  set "STAGE7_WRITES=godot/assets/ships/%CODE%;godot/assets/ships/manifest.json;godot/gen/manifest.json;godot/gen/ships/%CODE%.scn;godot/gen/damage/%CODE%_damage.scn;godot/gen/wreck/%CODE%_wreck.scn;godot/.stage7.lock;godot/.stage7-replaced-*"
+  call :begin_slot_install
+  if errorlevel 1 (set "FAILED=stage 7 write ledger start" & exit /b 0)
+)
 echo %1 start %TIME% >> "%RES%"
 call "%C%\tools\recipe\%1.bat" > "%O%\log_%1.txt" 2>&1
 set EL=%ERRORLEVEL%
 echo %1 exit %EL% at %TIME% >> "%RES%"
 if not "%EL%"=="0" set FAILED=%1
+if /i "%1"=="7_export" (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slotwrite "%SHIP_SLOT%" end stage7 >> "%RES%" 2>&1
+  if errorlevel 1 if not defined FAILED set "FAILED=stage 7 write ledger record"
+)
 exit /b 0
+
+:begin_slot_install
+powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slotwrite "%SHIP_SLOT%" begin stage7 "%STAGE7_WRITES%" >> "%RES%" 2>&1
+exit /b %ERRORLEVEL%
