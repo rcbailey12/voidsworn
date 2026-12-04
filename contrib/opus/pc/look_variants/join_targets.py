@@ -97,7 +97,33 @@ def targets(code, parts, primary, joins, scale):
     return result
 
 
-def main(glb, dest):
+def chorus_pair(reference, parts, primary, joins, scale):
+    """Use the same run 4 cameras now that the sacs belong to the skin."""
+    before, _, before_scale = read_parts_fit(reference)
+    before_primary, before_joins = audit(before)
+    if any(row['failed'] for row in before_joins):
+        raise ValueError('run 4 contact reference failed')
+    sites = targets('B21_11', before, before_primary, before_joins, before_scale)
+    sealed, = [row for row in joins if row['part'] == primary and row.get('kind') == 'closed_skin']
+    for site in sites:
+        site['before_join'] = site['measured_join']
+        site['measured_join'] = sealed
+    skin = next(part for part in parts if part.name == primary)
+    for key, title, x, eye in (
+            ('bow', 'bow and recessed weapon glands', skin.hi[0], [1., .26, -.27]),
+            ('stern', 'closed stern and vent roots', skin.lo[0], [-1., .34, .35]),
+            ('mane', 'mane and dorsal blade roots', skin.lo[0] + .29 * (skin.hi[0] - skin.lo[0]), [-.19, 1., .72])):
+        point = (skin.lo + skin.hi) * .5
+        point[0] = x
+        if key == 'mane':
+            point[1] = skin.hi[1] * .7
+        direction = np.asarray(eye)
+        sites.append(dict(id=key, label=title, at=(point / scale).tolist(),
+                          eye=(direction / np.linalg.norm(direction)).tolist(), measured_join=sealed))
+    return sites
+
+
+def main(glb, dest, reference=None):
     parts, length, scale = read_parts_fit(str(glb))
     primary, joins = audit(parts)
     failed = sum(row['failed'] for row in joins)
@@ -106,7 +132,8 @@ def main(glb, dest):
     report = dict(file=str(glb), sha256=source_hash, length=length, primary=primary, parts=len(parts),
                   gap_tolerance=GAP, plane_tolerance=PLANE, failed=failed, joins=joins)
     if not failed:
-        report['targets'] = targets(glb.stem, parts, primary, joins, scale)
+        report['targets'] = (targets(glb.stem, parts, primary, joins, scale) if reference is None
+                             else chorus_pair(reference, parts, primary, joins, scale))
     dest.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
     print(f'{"FAIL" if failed else "PASS"} contact check: {glb.stem}, {len(joins)} joins, {failed} failed', flush=True)
     return failed

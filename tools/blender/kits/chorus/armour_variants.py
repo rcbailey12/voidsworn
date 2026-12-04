@@ -135,6 +135,9 @@ def replace_after_finish(K, kit, shell, skirt):
         if variant in FUSED_SPINE:
             seat_collar(shell, body)
             fuse_spines(K, body, variant)
+        if variant == 'C1+A3b':
+            from chorus.grown_body import finish_body
+            finish_body(K, body, K.coll.objects['face'])
 
     K.finish = finish_then_armour
 
@@ -182,6 +185,11 @@ def grow(K, kit, variant):
     aft, bow = min(sections), max(sections)
     sacs = [(Vector(centre), Vector(axis), radius) for _, centre, axis, radius, *_ in
             getattr(K, 'armour_sac_roots', ())]
+    if variant == 'C1+A3b':
+        from chorus.grown_body import flank_relief, flank_seats, root_relief, small_roots
+        seats = flank_seats(K)
+        roots = small_roots(K)
+        sacs = ()  # The skin itself owns the sac and its shoulder.
 
     for obj in (body, face):
         mesh = obj.data
@@ -191,6 +199,8 @@ def grow(K, kit, variant):
         sample = []
         for x, y, z in points:
             damp = 0.
+            sac_skin = 0.
+            sac_mouth = 0.
             if obj == face:
                 # Follow the head dome up to the existing throat holes. Do not
                 # move the mouth collar, the dome-to-body boundary, or its rim.
@@ -255,12 +265,20 @@ def grow(K, kit, variant):
                         shoulder += axis * (.20 * radius * bulge)
                         damp = max(damp, bulge * ease((1.10 - r) / .24))
                     shift = shoulder
+                    if variant == 'C1+A3b':
+                        point = Vector((x, y, z))
+                        lift, fold, carry, sac_skin, sac_mouth = flank_relief(point, seats)
+                        root_lift, root_fold = root_relief(point, roots)
+                        # Retain the run 4 plates, but let their lips get
+                        # shallower where they run down into soft tissue.
+                        shift = Vector(shift) * (1 - .69 * carry) + lift + root_lift
+                        damp = max(damp * (1 - carry), fold, root_fold)
                 # Stock fittings still own their holes. The skin beneath their
                 # footprints stays put and stays plated instead of opening
                 # a bare halo the size of a projected fitting.
                 opening = False
                 seam = seam and not fitting
-            sample.append((shift, growth, ridge, seam, opening, damp))
+            sample.append((shift, growth, ridge, seam, opening, damp, sac_skin, sac_mouth))
 
         for poly in mesh.polygons:
             ids = poly.vertices
@@ -281,7 +299,9 @@ def grow(K, kit, variant):
         _attributes(obj, dict(scute_tone=[.48 + .17 * math.sin(.94 * v.x + .61 * v.z) for v in points],
                               scute_progress=[row[1] for row in sample], scute_ridge=[row[2] for row in sample]))
         if variant == 'C1+A3b':
-            _attributes(obj, dict(scute_damp=[row[5] for row in sample]))
+            _attributes(obj, dict(scute_damp=[row[5] for row in sample],
+                                  scute_sac_skin=[row[6] for row in sample],
+                                  scute_sac_mouth=[row[7] for row in sample]))
 
     coverage = {region: round(100 * armoured / total, 1) for region, (armoured, total) in area.items()}
     if min(coverage.values()) < 80:

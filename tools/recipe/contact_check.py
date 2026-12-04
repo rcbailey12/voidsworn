@@ -6,6 +6,9 @@ Export with contact=1 (automatic for private previews). A joined mesh without th
 part map is not auditable. Untagged structural parts must connect to the primary
 hull, possibly through other parts. Builders can additionally name exact hosts
 and require contact in successive longitudinal stations for long seams.
+Continuous skins marked closed also require two oppositely wound triangles
+at each welded edge and an outward-facing exterior, including every rolled
+end and folded pocket.
 """
 
 import argparse
@@ -220,6 +223,19 @@ def nearest(a, b):
     return d
 
 
+def skin_edges(part):
+    directed = part.faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    edges, inverse, count = np.unique(np.sort(directed, axis=1), axis=0, return_inverse=True, return_counts=True)
+    winding = np.bincount(inverse, weights=np.where(directed[:, 0] < directed[:, 1], 1, -1))
+    bad = edges[(count != 2) | (winding != 0)]
+    length = np.linalg.norm(part.xyz[bad[:, 0]] - part.xyz[bad[:, 1]], axis=1).sum()
+    # A completely inside-out hull has no flipped edge relative to its
+    # neighbours. Signed volume catches that case on the outer island.
+    a, b, c = (part.xyz[part.faces] - (part.lo + part.hi) / 2).transpose(1, 0, 2)
+    volume = np.einsum('ij,ij->', a, np.cross(b, c)) / 6
+    return len(bad), float(length), float(volume)
+
+
 def audit(parts):
     if not parts or not any(p.meta['role'] == 'hull' for p in parts):
         raise ValueError('no exterior hull')
@@ -277,6 +293,10 @@ def audit(parts):
     for i, a in enumerate(parts):
         for name in a.meta['hosts']:
             hosts = source.get(name, [])
+            # A closed shell can export a separate internal liner island.
+            # Named fittings still have to touch the actual outer skin.
+            if primary in hosts and parts[primary].meta.get('closed'):
+                hosts = [primary]
             if len(hosts) != 1 or hosts[0] == i:
                 raise ValueError(f'{a.name}: contact host {name!r} must name one other solid')
             j = hosts[0]
@@ -285,6 +305,13 @@ def audit(parts):
                 raise ValueError(f'{a.name}: invalid contact station count')
             gap, misses = contact(a, b, stations=a.meta['stations'])
             checks.append(row(i, j, nearest(a, b) if gap is None else gap, misses, fringe(a, b)))
+    for i, a in enumerate(parts):
+        if a.meta.get('closed'):
+            count, length, volume = skin_edges(a)
+            inside_out = i == primary and volume <= 0.
+            check = row(i, i, 0., [], 0.)
+            checks.append(dict(check, kind='closed_skin', bad_edges=count, edge_length=length, inside_out=inside_out,
+                               failed=bool(count or inside_out)))
     return parts[primary].name, checks
 
 
@@ -305,8 +332,12 @@ def main():
             print(f'{"FAIL" if bad else "PASS"} contact check: {path.stem}: {len(parts)} exterior pieces, '
                   f'{len(rows)} joins, {len(bad)} failed at {length:g} board units', flush=True)
             for r in bad[:10]:
-                print(f'  {r["part"]} -> {r["host"]}: gap {r["gap"]:.5f}, '
-                      f'missed stations {r["missing_stations"]}, fringe area {r["fringe_area"]:.6f}', flush=True)
+                if r.get('kind') == 'closed_skin':
+                    print(f'  {r["part"]}: {r["bad_edges"]} open or badly wound edges, '
+                          f'{r["edge_length"]:.5f} board units, inside out: {r["inside_out"]}', flush=True)
+                else:
+                    print(f'  {r["part"]} -> {r["host"]}: gap {r["gap"]:.5f}, '
+                          f'missed stations {r["missing_stations"]}, fringe area {r["fringe_area"]:.6f}', flush=True)
         except (OSError, TypeError, KeyError, ValueError) as exc:
             print(f'FAIL contact check: {path}: {exc}', flush=True)
             results.append(dict(file=str(path), failed=1, error=str(exc)))

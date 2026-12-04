@@ -402,9 +402,13 @@ def dome_caps(K, kit_module, domes, seed, name='armour_caps', note='', inv='hide
     register(kit_module)
     if K.code == 'chorus_C11':
         from chorus.armour_variants import FUSED_SPINE, grow_sac_chitin
-        if os.environ.get('R209_LOOK_VARIANT') in FUSED_SPINE:
+        variant = os.environ.get('R209_LOOK_VARIANT')
+        if variant in FUSED_SPINE:
             K.armour_sac_roots = domes
-            grow_sac_chitin(K, kit_module, domes)
+            if variant == 'C1+A3b':
+                K.mark('armour_caps', 'chitin', ('plate', 'rim', 'growth'), fid='sac_skin')
+            else:
+                grow_sac_chitin(K, kit_module, domes)
             return None
     rng = random.Random(seed)
     mesh, attrs = ([], []), dict(scute_tone=[], scute_progress=[], scute_ridge=[])
