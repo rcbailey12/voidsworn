@@ -1,0 +1,31 @@
+{
+ "about": "Refs #2958. Private B21_11 preview. One volley while the target crosses the beam, then the mouths settle back to rest.",
+ "cameras": [26],
+ "cell": [1280, 720],
+ "crop": {"26": [1280, 720]},
+ "rows": [
+  {
+   "id": "B21_11_flank_track",
+   "group": "B21_11",
+   "label": "B21_11 flank sacs track a moving target at cam 26",
+   "att": ["chorus", "Cruiser"],
+   "att_code": "B21_11",
+   "expect_att_code": "B21_11",
+   "tgt": ["hegemony", "Cruiser"],
+   "tgt_at": [-56, 24],
+   "target_slide": [47, 0, 0.67],
+   "flank_sac_track": true,
+   "focus": "attacker",
+   "focus_off": [-0.5, 1.8],
+   "engine": 0.0,
+   "do": "volley",
+   "kind": "bio",
+   "weapon": "tendril",
+   "slot": 0,
+   "shots": 2,
+   "strict": true,
+   "clip": true,
+   "windows": [["fire", 0, 150]]
+  }
+ ]
+}

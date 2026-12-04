@@ -1,4 +1,4 @@
-"""Check B21_11's finished C0 and C1+A3b stage 7 folders, after preview anchor fitting.
+"""Check B21_11's finished stage 7 folders, after preview anchor fitting.
 
   blender -b --python-exit-code 1 -P hardpoint_selftest.py -- C0_DIR C1+A3b_DIR
 """
@@ -13,7 +13,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'recipe'))
 from check_export import world_matrices
-from contact_check import read_parts_fit
+from contact_check import read_parts_fit, skin_edges
 from glb_io import read_glb
 
 
@@ -58,7 +58,8 @@ def compare(control, variant):
 def check_firing_lanes(variant):
     report, nodes, path = variant
     parts, length, scale = read_parts_fit(str(path))
-    skin = max((p for p in parts if p.meta.get('closed')), key=lambda p: p.area.sum())
+    skin = max((p for p in parts if p.meta.get('closed') and skin_edges(p)[2] > 0),
+               key=lambda p: p.area.sum())
     muzzles = [row for row in report['hard_points'] if row['kind'] == 'gun']
     if sum(row['weapon'] == 'bioplasma' for row in muzzles) != 2:
         raise ValueError(f'{CODE}: expected two fitted bow muzzles')

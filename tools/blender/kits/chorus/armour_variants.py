@@ -193,6 +193,9 @@ def grow(K, kit, variant):
 
     for obj in (body, face):
         mesh = obj.data
+        if variant == 'C1+A3b' and obj == body:
+            from chorus.flank_rig import mark
+            mark(obj, seats)
         mesh.materials.append(kit.mat('carapace'))
         mesh.materials.append(kit.mat('flesh2'))
         points = [v.co.copy() for v in mesh.vertices]

@@ -124,6 +124,8 @@ func _ready() -> void:
 			else:
 				args[k] = true
 		i += 1
+	if args.has("preview-attacker"):
+		OS.set_environment("PICTURE_PREVIEW_ASSET", "1")
 	out = str(args.get("out", "user://look_bench"))
 	if args.has("grid"):
 		GRID = maxi(1, int(args["grid"]))
@@ -496,7 +498,7 @@ func _clear() -> void:
 
 # One ship as the battle draws it (G2's ShipView, added to G4's effects as the battle does), or null when it is a block.
 func _ship(id: String, fac: String, cls: String, pos: Vector3, facing: int, code := "", cut_on_arrival := false,
-		squad_tpl := "", flagship := false):
+		squad_tpl := "", flagship := false, preview := ""):
 	var sv = SV.new()
 	sv.name = "ship_" + id
 	sv.calm = fx.reduce_motion
@@ -508,6 +510,13 @@ func _ship(id: String, fac: String, cls: String, pos: Vector3, facing: int, code
 		u["code"] = code
 		var obj_len := HT.object_length(code)
 		u["L"] = obj_len if obj_len > 0.0 else HT.drawn_length(code, cls)
+	if not preview.is_empty():
+		var doc := GLTFDocument.new()
+		var state := GLTFState.new()
+		if doc.append_from_file(preview, state) != OK:
+			push_error("Could not load preview attacker: " + preview)
+			return null
+		sv.pre_inst = doc.generate_scene(state)
 	sv.setup(u, pos, true)
 	if MM_TRIAL.has_missing:
 		return null
@@ -981,7 +990,10 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	var att: Array = row.get("att", ["voidsworn", "Cruiser"])
 	var tgt: Array = row.get("tgt", ["deathless", "Cruiser"])
 	var aat: Array = row.get("att_at", [-34, 0])
-	A = _ship("A", str(att[0]), str(att[1]), Vector3(float(aat[0]), 0, float(aat[1])), 0)
+	var att_code := str(row.get("att_code", ""))
+	var preview := str(args.get("preview-attacker", "")) if bool(row.get("flank_sac_track", false)) else ""
+	A = _ship("A", str(att[0]), str(att[1]), Vector3(float(aat[0]), 0, float(aat[1])), 0, att_code,
+		false, "", false, preview)
 	if A == null:
 		return false
 	# issue 370: a row may place the target ("tgt_at": [x, z]), for a broadside or a shot from behind
@@ -993,6 +1005,13 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	if T == null:
 		return false
 	var settings := {"tgt_flagship": fx.ship("T").flagship, "reduce_flashing": fx.reduce_flashing, "reduce_motion": fx.reduce_motion}
+	var track_sacs := bool(row.get("flank_sac_track", false))
+	var sac_min := 0.0
+	var sac_max := 0.0
+	if track_sacs and fx.ship("A").hull.flank_sacs.size() != 6:
+		return _fail_moment(id, r, "expected six skinned flank sacs on the preview attacker")
+	if not preview.is_empty():
+		settings["preview_attacker_sha256"] = FileAccess.get_sha256(preview)
 	if row.has("shield_left"):
 		var sh := int(row["shield_left"])
 		var unit := _unit(1.0, sh)
@@ -1281,6 +1300,7 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	var focus_mode := str(row.get("focus", "target"))
 	var track_hulk := bool(row.get("seek_hulk", false))
 	var start_pos: Vector3 = T.global_position
+	var slide: Array = row.get("target_slide", [0.0, 0.0, 1.0])
 	var travel: Vector3 = T.global_basis.x.normalized() * 12.0 if what == "drive" else Vector3.ZERO
 	var hit_probe = null
 	if headless and keep and row.get("check_hit_origins", false):
@@ -1293,6 +1313,13 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 		hit_probe.hit_contact = hit_ship.xf().affine_inverse() * (contacts[0] as Vector3)
 	while wi < wins.size() and guard < 900:
 		var w: Dictionary = wins[wi]
+		if track_sacs:
+			var u := smoothstep(0.0, float(slide[2]), float(fx.now) - t_ev)
+			T.global_position = start_pos + u * Vector3(float(slide[0]), 0.0, float(slide[1]))
+			for tk in fx.ship("A").hull.flank_sacs:
+				var yaw: float = fx.ship("A").hull.turrets[tk]["yaw"]
+				sac_min = minf(sac_min, yaw)
+				sac_max = maxf(sac_max, yaw)
 		if step_jets and is_instance_valid(A):
 			A._puffs_step(STEP)
 			jet_burst_t += STEP
@@ -1455,6 +1482,10 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			_warn("%s: wing drew %s, the row expects %s" % [id, craft_code, row.expect_craft])
 			if strict:
 				return _fail_moment(id, r, "wing drew %s, expected %s" % [craft_code, str(row.expect_craft)])
+	if track_sacs:
+		settings["flank_yaw_span"] = [sac_min, sac_max]
+		if sac_min > -10.0 or sac_max < 10.0:
+			return _fail_moment(id, r, "the flank sacs did not follow the target across both sides of rest")
 	if clip:
 		# Every numbered frame must be on disk, and a stale frame cannot cover a failed read or save this run.
 		if not headless:
