@@ -1,0 +1,232 @@
+"""Read back the neutral shipyard's external GLB. No game ship data or installation."""
+from collections import Counter, defaultdict
+import hashlib
+import json
+import math
+import struct
+
+import numpy as np
+
+from check_export import accessor, read_glb, seg_dist, tri_dist, world_matrices
+from hardpoints import map_size
+from lossless_maps import glb_problems, image_head
+
+ANCHORS = dict(lamp=9, clamp=4, service=1, hoist=None, damage=None)
+SEAT_TOL = .38
+HEX_R = 10.
+RT = math.sqrt(3.)
+BEARING = 30.
+MIN_LENGTH, MAX_LENGTH = 69.28, 207.85
+
+
+def blueprint(wreck):
+    groups = {f'post_{i}_{s:+d}' for i in range(5) for s in (-1,1)}
+    groups |= {f'portal_{i}' for i in range(5)}
+    groups |= {f'{level}_{i}_{s:+d}' for level in ('rail','sole') for i in range(4) for s in (-1,1)}
+    groups |= {f'roof_cover_{i}' for i in range(3)}
+    groups |= {f'clamp_{x:+g}_{s:+d}' for x in (-11.8,11.8) for s in (-1,1)}
+    groups |= {'tower_west','tower_east','service_module','work_deck','partial_frame','crane_bridge'}
+    groups |= {'crane_fold',*(f'debris_{i}' for i in range(6))} if wreck else {'rigged_plate'}
+    return groups
+
+
+def footprint(points):
+    """Contain rotated points in the 19-hex cluster. Report margin to its true outside edges."""
+    a = math.radians(BEARING)
+    points = np.unique(points,axis=0) @ np.array([[math.cos(a),-math.sin(a)],[math.sin(a),math.cos(a)]])
+    centres = np.array([(RT*HEX_R*(q+r/2),1.5*HEX_R*r) for q in range(-2,3) for r in range(-2,3)
+                        if abs(q+r)<=2])
+    delta = abs(points[:,None,:]-centres)
+    bound = ((delta[:,:,0]<RT*HEX_R/2+1e-5) &
+             (delta[:,:,1]+delta[:,:,0]/RT<HEX_R+1e-5))
+    edge_counts = Counter()
+    for c in centres:
+        vertices = [tuple(np.round(c+HEX_R*np.array([math.sin(k*math.tau/6), math.cos(k*math.tau/6)]),5))
+                    for k in range(6)]
+        for p,q in zip(vertices, vertices[1:]+vertices[:1]):
+            edge_counts[tuple(sorted((p,q)))] += 1
+    clearance = np.full(len(points),np.inf)
+    for (p,q), count in edge_counts.items():
+        if count==1:
+            clearance = np.minimum(clearance,seg_dist(points,np.broadcast_to(p,points.shape),
+                                                     np.broadcast_to(q,points.shape)))
+    return int((~bound.any(axis=1)).sum()), float(clearance.min())
+
+
+def png_size(head):
+    return struct.unpack_from('>II',head,16) if head and head.startswith(b'\x89PNG\r\n\x1a\n') else None
+
+
+def inspect(spec, out, g, blob):
+    code = spec['ship']
+    wreck = spec['variant']=='wreck'
+    nodes = g['nodes']
+    problems, notes, formats = glb_problems(g,blob,out,code)
+    width = map_size('Battleship',spec['length_world'])
+    world, parent = world_matrices(g)
+    root_ids = g['scenes'][g.get('scene',0)]['nodes']
+    root = nodes[root_ids[0]]
+    ex = root.get('extras',{})
+    if (len(root_ids)!=1 or root['name']!=code or not np.array_equal(world[root_ids[0]],np.eye(4))
+            or ex.get('asset_kind')!='neutral_shipyard' or ex.get('variant')!=spec['variant']
+            or ex.get('footprint')!='station_large' or ex.get('bearing_deg')!=BEARING
+            or not ex.get('generate_lods')):
+        problems.append('yard root or common fit/import contract is missing')
+    if any(n.get('name','').startswith('hp_') for n in nodes):
+        problems.append('unarmed prop exports ship weapon or motion hardpoints')
+    groups = defaultdict(list)
+    mesh_nodes = 0
+    materials = g.get('materials',[])
+    installed_roles = Counter()
+    rows = defaultdict(set)
+    static_points = []
+    for i,node in enumerate(nodes):
+        if 'mesh' not in node:
+            continue
+        extras = node.get('extras',{})
+        mod = extras.get('module','')
+        installed_roles[extras.get('damage_role')] += 1
+        if not mod or extras.get('kit')!='neutral_shipyard':
+            problems.append(f'{node["name"]} has no kit module')
+        rows[mod].add(extras.get('damage_role'))
+        mesh_nodes += 1
+        for prim in g['meshes'][node['mesh']]['primitives']:
+            attrs=prim['attributes']
+            mat=materials[prim['material']]
+            if mat['name']=='S2_neutral_steel' and not {'NORMAL','TANGENT','COLOR_0','TEXCOORD_0'}<=attrs.keys():
+                problems.append(f'{node["name"]} lost normals, tangents, wear or trim UVs')
+            if prim.get('mode',4)!=4:
+                problems.append(f'{node["name"]} is not a triangle mesh')
+                continue
+            pos=accessor(g,blob,attrs['POSITION'])
+            pos=pos @ world[i][:3,:3].T + world[i][:3,3]
+            if not len(pos) or not np.isfinite(pos).all():
+                problems.append(f'{node["name"]} has no finite vertices')
+                continue
+            indices=accessor(g,blob,prim['indices']).ravel() if 'indices'in prim else np.arange(len(pos))
+            groups[mod].append(pos[indices.reshape(-1,3)])
+        if mod.startswith('debris_'):
+            if parent.get(i) is None or nodes[parent[i]].get('extras',{}).get('kind')!='drift':
+                problems.append(f'{mod} is not attached to a drift pivot')
+    missing = blueprint(wreck)-groups.keys()
+    if missing:
+        problems.append('missing geometry: '+', '.join(sorted(missing)))
+    if wreck and ('rigged_plate' in groups or any(role not in installed_roles for role in ('buckled','fracture','fragment','exposed_frame','exposed_interior'))):
+        problems.append('wreck lacks damage labels or carries the intact lifted panel')
+    if not wreck and any(role in installed_roles for role in ('buckled','fracture','fragment')):
+        problems.append('intact kit carries wreck geometry')
+    if any('fire' in m.get('name','').lower() for m in materials):
+        problems.append('yard carries permanent fire')
+
+    steel = next((m for m in materials if m.get('name')=='S2_neutral_steel'),{})
+    finish = steel.get('extras',{})
+    pbr = steel.get('pbrMetallicRoughness',{})
+    refs = (pbr.get('baseColorTexture'),pbr.get('metallicRoughnessTexture'),steel.get('occlusionTexture'),steel.get('normalTexture'))
+    if finish.get('authored_look')!=1 or finish.get('ao_light')!=.45 or None in refs:
+        problems.append('authored steel or complete base/normal/ORM stack missing')
+    images = {g['textures'][ref['index']]['source'] for ref in refs if ref is not None}
+    if len(images)!=3 or refs[1]!=refs[2]:
+        problems.append('expected three unique maps with shared occlusion and metallic-roughness')
+    for i in images:
+        label, head, _ = image_head(g,blob,out,i)
+        if png_size(head)!=(width,width) or 'bufferView' not in g['images'][i]:
+            problems.append(f'{label} is not an embedded {width}x{width} PNG')
+
+    anchor_rows = []
+    counts = Counter()
+    for i,node in enumerate(nodes):
+        if not node.get('name','').startswith('anchor_'):
+            continue
+        name = node['name']
+        e = node.get('extras',{})
+        m = e.get('module')
+        kind = e.get('kind')
+        counts[kind] += 1
+        if m not in groups or parent.get(i)!=root_ids[0] or 'mesh' in node:
+            problems.append(f'{name} lacks a valid fitted module or root')
+            continue
+        tri = np.concatenate(groups[m])
+        p=world[i][:3,3]
+        d=float(min(tri_dist(p,tri[:,0],tri[:,1],tri[:,2])))
+        off = not math.isfinite(d) or d>SEAT_TOL
+        anchor_rows.append(dict(name=name, module=m, kind=kind, position=p.tolist(), distance=round(d,5), off=off))
+        if off:
+            problems.append(f'{name} is {d:.3f} units off its housing or frame')
+        if kind=='lamp' and e.get('state') not in ('dark','steady','flicker','blink'):
+            problems.append(f'{name} missing lamp state')
+    expected = dict(ANCHORS,hoist=1 if wreck else 2,damage=3 if wreck else 0)
+    if counts != Counter(expected) or len({r['name'] for r in anchor_rows})!=sum(counts.values()):
+        problems.append(f'anchor inventory differs: {dict(counts)} vs {expected}')
+
+    animated = defaultdict(dict)
+    animations = g.get('animations',[])
+    if len(animations)!=1:
+        problems.append('expected one simultaneous beacon and drift loop')
+    for anim in animations:
+        for channel in anim['channels']:
+            target=channel['target']
+            sampler=anim['samplers'][channel['sampler']]
+            output=accessor(g,blob,sampler['output'])
+            if not np.isfinite(output).all() or not np.allclose(output[0],output[-1],atol=.001):
+                problems.append('motion does not close its loop')
+            if np.ptp(output,axis=0).max()>.01:
+                animated[target['node']][target['path']]=output
+    drift = [i for i,a in animated.items() if {'translation','rotation'}<=a.keys()]
+    blinking = [i for i,a in animated.items() if 'scale' in a]
+    if len(drift)!=(6 if wreck else 0) or len(blinking)!=(1 if wreck else 5):
+        problems.append(f'expected drift and beacon motion, read {len(drift)} drifters and {len(blinking)} beacons')
+    if any(nodes[i].get('extras',{}).get('kind')!='lens' for i in blinking):
+        problems.append('warning animation moves something other than its lens')
+
+    # Use vertices and edge midpoints for the static silhouette. Loose pieces must also fit
+    # their conservative swept spheres around every exported location sample.
+    all_tri = np.concatenate([t for group in groups.values() for t in group])
+    if not len(all_tri):
+        raise ValueError('no triangles in shipyard')
+    lo, hi = all_tri.min(axis=(0,1)),all_tri.max(axis=(0,1))
+    if not MIN_LENGTH<=hi[0]-lo[0]<=MAX_LENGTH:
+        problems.append('yard is outside the station length band')
+    directions = np.array([(math.cos(a),math.sin(a)) for a in np.arange(32)*math.tau/32])
+    for i in drift:
+        m=nodes[i]['name'].removesuffix('_pivot')
+        points=np.concatenate(groups[m]).reshape(-1,3)
+        reach=1.01*float(np.linalg.norm(points-world[i][:3,3],axis=1).max())
+        if reach>3 or np.ptp(animated[i]['translation'],axis=0).max()>2:
+            problems.append(f'{m} drifts too far from its break')
+        for c in animated[i]['translation'][::3]:
+            static_points.extend(np.column_stack((directions[:,0]*reach+c[0],
+                                                  np.full(32,c[1]), directions[:,1]*reach+c[2])))
+    fixed=np.concatenate([t for m,group in groups.items() if not m.startswith('debris_') for t in group])
+    static_points.append(fixed.reshape(-1,3))
+    static_points.append(((fixed+np.roll(fixed,1,axis=1))/2).reshape(-1,3))
+    pts=np.vstack(static_points)
+    outside,margin=footprint(pts[:,[0,2]])
+    if outside or margin<.15:
+        problems.append(f'19-hex fit at {BEARING:g} degrees: {outside} samples outside, {margin:.3f} u margin')
+    # Mipped BC textures use one byte per pixel per 4x4 block at BC7/BC5 density.
+    gpu_geom=sum(bv['byteLength'] for bv in g['bufferViews'] if bv.get('target') in (34962,34963))
+    report=dict(problems=problems,notes=notes,triangles=len(all_tri),mesh_nodes=mesh_nodes,
+                bounds=[lo.tolist(),hi.tolist()],length=float(hi[0]-lo[0]), clearance=round(margin,3),
+                bearing_deg=BEARING,draw_materials=len(materials),maps=formats,anchors=anchor_rows,
+                off_hull=sum(r['off'] for r in anchor_rows),drifters=len(drift),animated_beacons=len(blinking),
+                estimated_vram_bc_mib=round((3*width*width*4/3+gpu_geom)/2**20,2),
+                estimated_vram_decoded_mib=round((3*width*width*16/3+gpu_geom)/2**20,2))
+    return report
+
+
+def run(spec, out):
+    code=spec['ship']
+    path=out/(code+'.glb')
+    g, blob=read_glb(path)
+    result=inspect(spec,out,g,blob)
+    result['glb_bytes']=path.stat().st_size
+    with path.open('rb') as source:
+        result['glb_sha256']=hashlib.file_digest(source,'sha256').hexdigest()
+    result['ok']=not result['problems']
+    (out/(code+'_check.json')).write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
+    for error in result['problems']:
+        print('[check] PROBLEM:',error)
+    print(f"{'PASS' if result['ok'] else 'FAIL'} {code} prop export: {result['triangles']} tris, "
+          f"{result['glb_bytes']/2**20:.2f} MiB GLB, {result['estimated_vram_bc_mib']:.2f} MiB estimated BC VRAM, "
+          f"anchor_overlay {result['off_hull']} off hull, {result['clearance']:.2f} u sampled edge clearance")
+    return int(not result['ok'])
