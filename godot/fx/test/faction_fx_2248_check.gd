@@ -86,8 +86,8 @@ func _check_split_vent() -> void:
 	fx.spr_kinds = {}
 	DEATH._split_vent(fx, ship, ship.hull.c, Vector3.UP)
 	_check(ship.has_meta("death_vent_style") and not fx.spr_kinds.has(SH.VENT_JET)
-		and not fx.spr_kinds.has(27) and _sprite_count("spr", 16, ship.fac.damage_glow) >= 4,
-		"Glasswright split vents stored-light glints without the soot jet, even with ignition refused")
+		and not fx.spr_kinds.has(27) and _sprite_count("spr", 16, ship.fac.damage_glow) == 0,
+		"Glasswright split vent throws no soot jet and no loose glints, even with ignition refused (R546)")
 	_end()
 
 

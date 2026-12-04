@@ -1,12 +1,12 @@
-# Issue 2419: the layer-split effects experiment switch. OFF by default, so the game and the playtest exe are unchanged.
+# Issue 2419: switch for optional layer experiments. The approved pilot effects run with it off (Refs #2533).
 #
 # Each death and hit layer (flash, core, debris, smoke, sparks, scorch; issue 2436 adds the weapon layers below) was
 # reworked by its own agent, judged in its own close-up clip; the layer code lives in fx/layers/<layer>.gd and the
-# existing effects call into it only when its layer is on.
+# existing effects call into the optional routes only when their layer is on.
 #
 # Turn layers on for a run with the environment variable VS_LAYER_SPLIT: "all", or a comma list such as "flash,core".
 # The project setting rendering/effects/layer_split (a string, default "") does the same; it is not written to
-# project.godot, so with nothing set every `on()` is false and no effect code path, random draw or node count changes.
+# project.godot, so with nothing set every `on()` is false. It does not disable the default pilot paths.
 # Issue 2436 adds the weapon layers: muzzle (muzzle flash and beam charge), body (the round, bolt or beam itself), trail
 # (what a round leaves behind in flight), impact (a weapon hit on a hull, built on the core, debris, sparks and scorch
 # layers) and shield (a weapon hit on a shield). "all" turns on every layer of both sets.
@@ -22,8 +22,7 @@ static func on(layer: String) -> bool:
 	return _set.has(layer)
 
 
-# The layer's script (fx/layers/<layer>.gd), or null when the layer is off. Loaded only when on, so a layer file is never
-# parsed in a normal game run. Call sites: `var L = LAYERS.mod("flash"); if L != null: L.something(...)`.
+# The optional layer's script (fx/layers/<layer>.gd), or null when off. The default pilot has its own call sites.
 static var _mods: Dictionary = {}
 
 

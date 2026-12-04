@@ -5,6 +5,7 @@ const FX := preload("res://fx/fx.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2436: the impact layer throws hull sparks into its own pool
+const PILOT := preload("res://fx/layers/pilot.gd")
 
 var failures := 0
 var checks := 0
@@ -66,6 +67,9 @@ func _run() -> void:
 			if faction == "chorus":
 				_check(streaks.emitted == before, "Chorus throws no spark in any role")
 				continue
+			if faction == "ithar" and role == FX.SparkRole.DEATH:
+				_check(streaks.emitted == before, "Glasswright death light does not emit a free spark")
+				continue
 			var raw: Array = look["damage_glow"]
 			if faction == "ithar" or (role == FX.SparkRole.DEATH and faction != "deathless"):
 				raw = look["death"]["spark"]
@@ -89,18 +93,48 @@ func _run() -> void:
 			_check(is_equal_approx(a[7], 1.5) and is_equal_approx(a[11], 0.7) and is_equal_approx(a[17], 0.12),
 				label + " uses effect seconds and world units")
 	_check(glow.emitted == 0, "shared sparks do not add a second sprite")
+	_check_glass_shard_light(fx, streaks)
 	_check_compatibility(fx, streaks, p, v)
 	_check_hull_hits(fx, streaks, p)
 	_check_chorus_wound(fx, streaks)
 	var small := _shell_burst(fx, streaks, p, 0.5)
 	var heavy := _shell_burst(fx, streaks, p, 1.75)
 	_check(heavy.x > small.x and heavy.y > small.y and heavy.z > small.z,
-		"heavier hits throw more sparks with more width and a longer life")
+		"heavier hits throw stronger, wider and longer-lived molten droplets")
 	_check_shield_sparks(fx, streaks, p)
 	fx.free()
 	FX.clear_static()
 	print("SHARED_SPARK %s: %d checks, %d failures" % ["PASS" if failures == 0 else "FAIL", checks, failures])
 	quit(0 if failures == 0 else 1)
+
+
+func _check_glass_shard_light(fx: FX, pool: POOLS.Pool) -> void:
+	var root_node := Node3D.new()
+	root.add_child(root_node)
+	var source := StandardMaterial3D.new()
+	source.clearcoat_enabled = true
+	source.clearcoat = 0.42
+	var box := BoxMesh.new()
+	box.size = Vector3(12.0, 3.0, 4.0)
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
+	mesh.surface_set_material(0, source)
+	var live := MeshInstance3D.new()
+	live.mesh = mesh
+	root_node.add_child(live)
+	fx.add_ship("shard_light", root_node, {"faction": "ithar", "cls": "Cruiser", "meshes": [live], "cut_on_arrival": false})
+	var ship := fx.ship("shard_light")
+	var before: int = pool.emitted
+	PILOT.prepare_scrap(fx, ship, PILOT.GLASS, Time.get_ticks_usec() + 5000000)
+	var drawn := PILOT.glass_scrap(fx, ship, ship.xf(), Vector3.UP * 1.5, Vector3.UP, Vector3.ZERO)
+	var cast := fx.find_child("pilot_glasswright_scrap", true, false) as PILOT.Fracture
+	_check(drawn and cast != null and pool.emitted == before, "Glasswright replaces free sparks with real moving shards")
+	if cast != null:
+		var piece := cast.rows[0]["node"] as MeshInstance3D
+		var paint := piece.get_active_material(0) as BaseMaterial3D
+		_check(paint != null and paint.clearcoat_enabled and is_equal_approx(paint.clearcoat, source.clearcoat)
+			and not paint.emission_enabled, "the shard catches light using the hull's coat, not a light sprite or emissive tint")
+	root_node.free()
 
 
 func _check_shield_sparks(fx, streaks: POOLS.Pool, p: Vector3) -> void:
@@ -159,12 +193,10 @@ func _check_hull_hits(fx, pool: POOLS.Pool, p: Vector3) -> void:
 	for crit in [false, true]:
 		WEAP._impact(fx, "spine", 2, ship, contact, 1.0, Color.GREEN, Vector3.RIGHT, {"hull": 8, "crit": crit}, 1.0, 0.15)
 		_check(pool.emitted == before, "bio hull hit (crit=%s) has no metal spark spray" % crit)
-	var start: int = pool.pending.size()
 	WEAP._energy_hit(fx, "plasma", 2, ship, contact, 2.0, Color.WHITE, Vector3.RIGHT, 1.0)
-	var slag := WEAP.PLASMA_HOT
-	_check(pool.emitted > before and pool.pending[start + 19] == FX.SPARK_KIND
-		and Vector3(pool.pending[start + 12], pool.pending[start + 13], pool.pending[start + 14]).is_equal_approx(Vector3(slag.r, slag.g, slag.b)),
-		"plasma on metal uses the shared mask with blue slag tint")
+	var m := _last_droplets(fx)
+	_check(pool.emitted == before and m != null and m.get_shader_parameter("metal_mote_tint") == WEAP.PLASMA_HOT,
+		"plasma on metal uses compact blue slag without a streak")
 	ship.root.free()
 
 
@@ -188,15 +220,17 @@ func _check_chorus_wound(fx, pool: POOLS.Pool) -> void:
 func _shell_burst(fx, pool: POOLS.Pool, p: Vector3, scale: float) -> Vector3:
 	fx.rng.seed = 2018
 	var before: int = pool.emitted
-	var start: int = pool.pending.size()
-	if LAYERS.on("impact"):
-		# issue 2436 run 2: hull sparks are baked thread sprays drawn through fx/layers/book.gd and logged in
-		# fx.dstate["impact_layer_log"] as [kind, size, life, colour]: count the sprays, read the first one's size and life
-		fx.dstate["impact_layer_log"] = []
-		WEAP._throw_sparks(fx, p, Vector3.UP, Vector3.RIGHT, 2.0, scale, "corsair", 8, 32.0, 0.45, "shell")
-		var log: Array = fx.dstate.get("impact_layer_log", [])
-		if log.is_empty():
-			return Vector3.ZERO
-		return Vector3(log.size(), float(log[0][1]), float(log[0][2]))
 	WEAP._throw_sparks(fx, p, Vector3.UP, Vector3.RIGHT, 2.0, scale, "corsair", 8, 32.0, 0.45, "shell")
-	return Vector3(pool.emitted - before, pool.pending[start + 17], pool.pending[start + 11])
+	var m := _last_droplets(fx)
+	_check(pool.emitted == before and m != null, "metal shell burst draws droplets, not pooled streaks")
+	if m == null: return Vector3.ZERO
+	return Vector3(m.get_shader_parameter("intensity"), m.get_shader_parameter("extent"), m.get_shader_parameter("lifetime"))
+
+
+func _last_droplets(fx) -> ShaderMaterial:
+	var children: Array = fx.get_children()
+	children.reverse()
+	for node in children:
+		if node.get_meta("metal_hit_ejecta", "") == "droplets":
+			return (node as MeshInstance3D).material_override as ShaderMaterial
+	return null

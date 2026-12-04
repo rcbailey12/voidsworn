@@ -176,10 +176,13 @@ func _kill(faction: String, cls: String, cause: String, acid_age := 0.0) -> Dict
 				res["violet_gas"] = res["violet_gas"] and col.z > maxf(col.x, col.y)
 			if kind == "flash":
 				res["flash"] += 1
-				if float(mi.material_override.get_shader_parameter("fac_smoke")) > 0.02: res["sooty_flash"] += 1
+				# The heavy-hit core (R546) has no fac_smoke uniform: no faction soot of its own.
+				var fs = mi.material_override.get_shader_parameter("fac_smoke")
+				if fs != null and float(fs) > 0.02: res["sooty_flash"] += 1
 				var ff = mi.material_override.get_shader_parameter("fac_fire")
 				if ff is Color and (ff as Color).a > 0.5 and Vector3(ff.r, ff.g, ff.b).distance_to(Vector3(0.80, 0.95, 0.55)) < 0.05: res["green_flash"] += 1
-			if kind == "flash" and float(mi.material_override.get_shader_parameter("soft_flash")) < 0.5: res["hard"] += 1
+			var sf = mi.material_override.get_shader_parameter("soft_flash") if kind == "flash" else null
+			if sf != null and float(sf) < 0.5: res["hard"] += 1
 	res["arcs"] = (s.get_meta("death_arcs", []) as Array).size()  # bolts actually drawn, not just the empty list _arcs sets up
 	for c in spy.cols:
 		if (c as Vector3).distance_to(ACID_SPARK) < 0.03: res["green_spark"] += 1

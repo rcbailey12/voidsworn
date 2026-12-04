@@ -286,6 +286,18 @@ func _kill(cls: String, cause: String, tell: float, mode := "all") -> void:
 			break
 		fx.step(1.0 / 60.0)
 		await process_frame
+	if organic:
+		# The BVH still knows the original paint. Scutes must use the current damage material instead.
+		var live := HULL.damage_material(hull_paint, target.xf(), {}, target.hull.L, true)
+		hull_paint = hull_paint.duplicate() as StandardMaterial3D
+		hull_paint.albedo_color = Color(0.34, 0.16, 0.09)
+		var repainted := Image.create_empty(2, 2, false, Image.FORMAT_RGB8)
+		repainted.fill(Color(0.27, 0.14, 0.08))
+		hull_paint.albedo_texture = ImageTexture.create_from_image(repainted)
+		live.set_shader_parameter("hull_albedo", hull_paint.albedo_color)
+		live.set_shader_parameter("hull_color", hull_paint.albedo_texture)
+		for mesh: MeshInstance3D in target.meshes:
+			mesh.set_surface_override_material(0, live)
 	var start: float = fx.now
 	fx.spr_kinds.clear()
 	fx.death("T", cause, {"contact": null if cls == "Frigate" else Vector3(0, 0, 3)})

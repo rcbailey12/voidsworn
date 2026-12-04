@@ -3,80 +3,146 @@ extends RefCounted
 
 const SWITCH := preload("res://fx/fx_layers.gd")
 const SH := preload("res://fx/fx_shaders.gd")
+const FRAGMENTS := preload("res://fx/fx_fragments.gd")
+const HULL := preload("res://fx/fx_hull.gd")
 const WEIGHT := preload("res://fx/weapon_weight.gd")
+const LOOK := preload("res://fx/faction_look.gd")
 const DIR := "res://fx/atlases/layer_pilots/"
 const SUNWARD := "sunward_death"
 const GLASS := "glasswright_death"
 const HIT := "sunward_heavy_hit"
 const CHANNELS := {"atlas": "color", "motion": "flow", "thickness": "thickness"}
-# Refs #2533. Linear paint, separate from the much brighter flash palette. The Glasswright shell colour is
-# calibrated against the area-weighted I15_11 hull albedo, with its darker stained glass kept on the cut edge.
-const PEARL_SHELL := Vector3(0.54, 0.46, 0.43)
-const SEAM_GLASS := Vector3(0.08, 0.12, 0.15)
-const CHARRED_EDGE := Vector3(0.030, 0.024, 0.020)
-const EMBER := Vector3(0.85, 0.18, 0.035)
-const EMBER_SECONDS := 3.0
-const GLINT_SECONDS := 0.40
+const SCRAP_LENGTH := 0.24   # same hull-relative throw scale for both pilot deaths
+# The hit bake has a 256 px cell. Its useful flash and fire occupy only the
+# middle third, and their last live cells are 1 and 5. Frame the authored
+# blast around its impact origin and spend the effect clock on those cells.
+const IMPACT_CROP := 0.35
+const IMPACT_FIRE_SHARE := 0.96
+const HIT_FLAME_LIFE := 0.43
+const FIRE_ROLL_END := 0.82  # share of the life spent on the first three, highest-coverage cells
+const METAL_FIRE_GRADE := """
+uniform sampler2D metal_fire_ramp : filter_linear, repeat_disable;
+vec3 metal_fire_color(float heat, float gain) {
+	return texture(metal_fire_ramp, vec2(clamp(heat, 0.0, 1.0), 0.5)).rgb * gain * fx_gain;
+}
+"""
+const GLASS_RIBS := [
+	"lw_debris_glasswright_death/glass_lattice_rib_01.glb",
+	"lw_debris_glasswright_death/glass_lattice_rib_02.glb",
+	"lw_debris_glasswright_death/glass_lattice_rib_03.glb",
+]
 
-const PIECE_FINISH := """
+const SEAM_TELL := """
 shader_type spatial;
-render_mode cull_disabled, fog_disabled;
-global uniform float scene_t;
-global uniform float fx_gain;
-uniform float born;
+render_mode unshaded, cull_disabled, blend_add, depth_draw_never, shadows_disabled, fog_disabled;
+""" + SH.COMMON + """
+uniform vec2 opening;
+uniform vec3 grow;
+uniform vec3 centre;
+uniform float half_span;
+uniform float lift;
 uniform vec3 pigment;
-uniform vec3 ember_color;
-uniform float cool_seconds;
-uniform float metalness;
-uniform float rough;
-uniform bool glass;
-uniform bool cut_edge;
-varying vec3 local_point;
+varying float across;
+varying float along;
 
-void vertex() { local_point = VERTEX; }
+void vertex() {
+	vec3 pv = (VIEW_MATRIX * MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec2 tangent = (VIEW_MATRIX * MODEL_MATRIX * vec4(NORMAL, 0.0)).xy;
+	vec2 dir = tangent / max(length(tangent), 0.00001);
+	float pixel = px_world(1.0, max(-pv.z, 0.01), PROJECTION_MATRIX);
+	pv.xy += pixel * (vec2(-dir.y, dir.x) * UV.y * 1.65 + dir * UV.x * 0.55);
+	pv.z += min(pixel * 0.35, lift);
+	POSITION = PROJECTION_MATRIX * vec4(pv, 1.0);
+	across = UV.y;
+	along = clamp(0.5 + dot(VERTEX - centre, grow) / (2.0 * half_span), 0.0, 1.0);
+}
 
 void fragment() {
-	float age = max(scene_t - born, 0.0);
-	float p = dot(local_point, vec3(21.0, 13.0, 17.0));
-	float grain = 0.5 + 0.3 * sin(p) + 0.2 * sin(p * 2.3 + local_point.z * 31.0);
-	ALBEDO = pigment * mix(0.83, 1.07, grain);
-	METALLIC = metalness;
-	ROUGHNESS = rough;
-	SPECULAR = 0.35;
-	if (cut_edge) {
-		float life = clamp(1.0 - age / max(cool_seconds, 0.001), 0.0, 1.0);
-		float grazing = 1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
-		if (glass) {
-			vec3 prism = mix(vec3(0.28, 0.68, 0.80), vec3(0.71, 0.44, 0.75), grain);
-			ALBEDO *= mix(vec3(0.80, 1.10, 1.10), vec3(1.30, 0.85, 1.20), grain);
-			EMISSION = prism * smoothstep(0.73, 0.98, grazing) * life * life * 0.36 * fx_gain;
-		} else {
-			// Fine, broken heat runs on the authored wall. Most of the cut face stays dark, even at birth.
-			float fold = abs(sin(p * 1.7 + 0.55 * sin(local_point.y * 42.0)));
-			float line = (1.0 - smoothstep(0.06, 0.23, fold)) * smoothstep(0.24, 0.61, grain);
-			EMISSION = ember_color * line * life * life * 0.36 * fx_gain;
-		}
-	}
+	float opened = smoothstep(opening.x, opening.y, scene_t) * 1.18;
+	float passed = opened - along;
+	float mask = smoothstep(0.0, 0.09, passed) * (1.0 - smoothstep(0.22, 1.0, abs(across)));
+	float tip = 1.0 - smoothstep(0.03, 0.24, passed);
+	ALBEDO = mix(pigment, vec3(1.0, 0.46, 0.16), tip * 0.6) * fx_gain;
+	ALPHA = mask * mix(0.65 + tip * 0.26, 0.55, fx_calm);
 }
 """
 
+
+# Trace the exact shared boundaries emitted by the cutter. The ribbon's width is set in the shader,
+# so the same points stay readable at battle distance and do not become broad rings in a close-up.
+static func seam_mesh(edges: PackedVector3Array) -> ArrayMesh:
+	if edges.is_empty():
+		return null
+	var verts := PackedVector3Array()
+	var tangents := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var indices := PackedInt32Array()
+	for i in range(0, edges.size(), 2):
+		var a := edges[i]
+		var b := edges[i + 1]
+		if a.is_equal_approx(b):
+			continue
+		var tangent := (b - a).normalized()
+		var at := verts.size()
+		verts.append_array(PackedVector3Array([a, a, b, b]))
+		tangents.append_array(PackedVector3Array([tangent, tangent, tangent, tangent]))
+		uv.append_array(PackedVector2Array([Vector2(-1, -1), Vector2(-1, 1), Vector2(1, -1), Vector2(1, 1)]))
+		indices.append_array(PackedInt32Array([at, at + 1, at + 2, at + 2, at + 1, at + 3]))
+	if verts.is_empty():
+		return null
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = tangents
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
 static var _events: Dictionary = {}  # not GPU: parsed registry.json (strings and numbers only)
+static var _registry_read := false
+static var _fire_ramps: Dictionary = {}
+
+
+# Linear light. The core keeps headroom for the separate white flash; even at
+# full heat its light comes from the palette, not white added on top of it.
+static func fire_ramp(hot: Color, mid: Color, rim: Color) -> GradientTexture1D:
+	var key := [hot, mid, rim]
+	if not _fire_ramps.has(key):
+		var gradient := Gradient.new()
+		gradient.offsets = PackedFloat32Array([0.0, 0.24, 0.54, 1.0])
+		gradient.colors = PackedColorArray([rim * 0.08, rim * 0.48, mid * 0.92, hot * 1.12])
+		var ramp := GradientTexture1D.new()
+		ramp.gradient = gradient
+		ramp.use_hdr = true
+		_fire_ramps[key] = ramp
+	return _fire_ramps[key]
+
+
+static func _fire_color(row: Dictionary, name: String, fallback: Color) -> Color:
+	var rgb = row.get(name)
+	return Color(rgb[0], rgb[1], rgb[2]) if rgb is Array and rgb.size() >= 3 else fallback
 
 
 static func event(key: String) -> Dictionary:
-	if _events.is_empty():
-		var doc: Variant = JSON.parse_string(FileAccess.get_file_as_string(DIR + "registry.json"))
-		if doc is Dictionary:
-			_events = doc.get("events", {})
-	return _events.get(key, {})
+	if not _registry_read:
+		_registry_read = true
+		var file := FileAccess.open(DIR + "registry.json", FileAccess.READ)
+		var doc: Variant = JSON.parse_string(file.get_as_text()) if file != null else null
+		if doc is Dictionary and doc.get("events") is Dictionary:
+			_events = doc["events"]
+	var row: Variant = _events.get(key)
+	return row if row is Dictionary else {}
 
 
 static func death_key(src) -> String:
 	if src == null or src.squadron:
 		return ""
+	var style: String = src.fac.get("death", {}).get("style", "")
 	for key in [SUNWARD, GLASS]:
 		var e := event(key)
-		if src.faction == e.get("faction") and src.hull.code == e.get("hull"):
+		if src.faction == e.get("faction") and style == e.get("death_style"):
 			return key
 	return ""
 
@@ -91,8 +157,13 @@ static func _path(kind: String, channel: String) -> String:
 
 
 static func bindings(key: String, layer: String) -> Dictionary:
-	var row: Dictionary = event(key).get("maps", {}).get(layer, {})
-	if row.is_empty():
+	var e := event(key)
+	var maps: Variant = e.get("maps")
+	var uv: Variant = e.get("origin_uv")
+	if not maps is Dictionary or not uv is Array or uv.size() != 2 or not _number(uv[0]) or not _number(uv[1]):
+		return {}
+	var row: Variant = maps.get(layer)
+	if not row is Dictionary or not row.get("kind") is String or not _number(row.get("pixels")):
 		return {}
 	var out := {}
 	for uniform in CHANNELS:
@@ -106,16 +177,33 @@ static func bindings(key: String, layer: String) -> Dictionary:
 	return out
 
 
+static func _number(value: Variant) -> bool:
+	return (value is float or value is int) and is_finite(float(value))
+
+
 # The pilot camera baked +U along the jet. Rotate the card in projected space and put the measured bake origin on
 # the true contact, without mirroring the flow vectors. Scorch instead rides a plane tangent to the contacted metal.
 static func _shader() -> String:
 	return SH.DEATH_FLIPBOOK.replace("varying float elapsed;", """
 uniform vec2 pilot_origin = vec2(0.5);
 uniform bool pilot_surface = false;
-uniform bool pilot_death_scorch = false;
+uniform bool pilot_attached = false;
+uniform bool metal_hit_vapour = false;
+uniform bool metal_death_vapour = false;
+uniform vec4 metal_mote_tint : source_color = vec4(0.0);
+uniform float impact_cell_end = 0.0;
+uniform bool impact_fire = false;
+uniform float fire_roll_end = 0.82;
+uniform float staged_impact_scale = 0.0;
 varying float elapsed;
-""").replace("vec2 offset = (right * local.x * mix(1.0, 0.6, directional) + up * local.y) * size;",
-		"""local += vec2(0.5 - pilot_origin.x, pilot_origin.y - 0.5);
+""" + METAL_FIRE_GRADE).replace("size /= size_divisor;",
+		"size /= size_divisor;\n\tif (staged_impact_scale > 0.0) { size *= staged_impact_scale; }") \
+		.replace("vec2 axis = (VIEW_MATRIX * vec4(tear_normal, 0.0)).xy;",
+		"vec2 axis = (VIEW_MATRIX * vec4(pilot_attached ? mat3(MODEL_MATRIX) * tear_normal : tear_normal, 0.0)).xy;") \
+		.replace("vec2 offset = (right * local.x * mix(1.0, 0.6, directional) + up * local.y) * size;",
+		"""if (impact_cell_end <= 0.0) {
+		local += vec2(0.5 - pilot_origin.x, pilot_origin.y - 0.5);
+	}
 	vec2 along = mix(vec2(1.0, 0.0), axis, directional);
 	vec2 offset = (along * local.x + vec2(-along.y, along.x) * local.y) * size;""") \
 		.replace("POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);",
@@ -123,33 +211,103 @@ varying float elapsed;
 		POSITION = PROJECTION_MATRIX * VIEW_MATRIX * (MODEL_MATRIX * vec4(local * size, 0.0, 1.0));
 	} else {
 		POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);
-	}""").replace("atlas_rect.xy + vec2(UV.x, mix(UV.y, 1.0 - UV.y, directional)) * atlas_rect.zw", "UV") \
+	}""").replace("particle_depth = -view_c.z;", """// Keep a little depth softness at contact without swallowing the blast in the plate.
+	if (impact_cell_end > 0.0) {
+		view_c.z += min(extent * 0.05, 0.35);
+	}
+	particle_depth = -view_c.z;""") \
+		.replace("max(extent * 0.1, 0.05)", "max(extent * (impact_cell_end > 0.0 ? 0.012 : 0.1), 0.05)") \
+		.replace("float a = floor(frame);", """if (impact_cell_end > 0.0) {
+		// Keep the rolling hot cells readable before the thin last cells take over.
+		frame = impact_fire ? mix(1.0, 3.0, smoothstep(0.0, fire_roll_end, age)) + (impact_cell_end - 3.0) * smoothstep(fire_roll_end, 1.0, age)
+			: mix(age, max(0.0, age * 2.0 - 1.0), softened) * impact_cell_end;
+	}
+	float a = floor(frame);""") \
+		.replace("atlas_rect.xy + vec2(UV.x, mix(UV.y, 1.0 - UV.y, directional)) * atlas_rect.zw",
+			"impact_cell_end > 0.0 ? pilot_origin + (UV - 0.5) * atlas_rect.zw : UV") \
+		.replace("vec2 fa =", """if (impact_fire) {
+		// Roll the authored texture outward into uneven tongues. Keep the
+		// centre still and let the flow map carry motion between frames.
+		vec2 q = UV - 0.5;
+		vec2 drift = q * (10.0 - age * 1.2 / max(length(q), 0.001));
+		vec2 curl = vec2(vnoise(drift), vnoise(drift + vec2(4.2, 1.9))) - 0.5;
+		uv += curl * (0.26 * smoothstep(0.025, 0.30, length(q))) * atlas_rect.zw;
+	}
+	vec2 fa =""") \
 		.replace("gas.a * fade * soft *", "gas.a * fade * (pilot_surface ? 1.0 : soft) *") \
 		.replace("keep = clamp(thick.b, 0.0, 1.0);", """keep = clamp(thick.b, 0.0, 1.0);
-	if (pilot_death_scorch) { ALBEDO *= mix(vec3(0.22), vec3(0.56, 0.32, 0.18), keep); }""")
+	if (impact_fire) {
+		// The pilot PNG has pale RGB (and clips red). Use the baked heat and
+		// coverage as data, so the body keeps its faction colour under bloom.
+		float cool = mix(1.0, 0.56, smoothstep(0.14, 0.52, elapsed));
+		float heat = min(sqrt(keep) * 1.13, 1.0) * cool;
+		ALBEDO = metal_fire_color(heat, mix(1.0, 0.46, softened));
+		gas.a = smoothstep(0.015, 0.38, gas.a);
+	} else if (impact_cell_end > 0.0) {
+		// Only the flash is white. Tighten the hottest area and get it off
+		// the fire before its first visible roll, even on longer soft cards.
+		float hot = smoothstep(0.10, 0.68, keep);
+		ALBEDO = mix(vec3(1.0, 0.62, 0.27), vec3(1.0, 0.97, 0.92), hot)
+			* mix(0.65 + 2.0 * hot, 0.78, softened) * fx_gain;
+		gas.a *= 1.0 - smoothstep(mix(0.045, 0.09, softened), mix(0.10, 0.22, softened), elapsed);
+	} else if (metal_death_vapour) {
+		ALBEDO = vec3(dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722))) * 0.45;
+		gas.a *= smoothstep(0.05, 0.18, elapsed);
+	} else if (metal_hit_vapour) {
+		float lum = dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722));
+		float heat = 1.0 - smoothstep(0.04, 0.22, elapsed);
+		ALBEDO = lum * mix(vec3(0.53), mix(vec3(1.8, 0.81, 0.35), vec3(1.15), fx_calm), heat * keep);
+	} else if (metal_mote_tint.a > 0.0) {
+		float lum = dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722));
+		ALBEDO = lum * metal_mote_tint.rgb / max(dot(metal_mote_tint.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.08);
+	}""")
+
+
+static func card_material(fx, maps: Dictionary) -> ShaderMaterial:
+	var m: ShaderMaterial = fx.mat(_shader(), 1, "#define ROUTE_BAKED\n", "layer pilot")
+	for uniform in maps:
+		m.set_shader_parameter(uniform, maps[uniform])
+	return m
+
+
+static func tell_material(fx) -> ShaderMaterial:
+	return fx.mat(SEAM_TELL, 1, "", "Sunward cut tell")
+
+
+static func set_impact_cells(m: ShaderMaterial, fire: bool, src = null) -> void:
+	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, IMPACT_CROP, IMPACT_CROP))
+	m.set_shader_parameter("impact_cell_end", 6.0 if fire else 2.0)
+	m.set_shader_parameter("impact_fire", fire)
+	m.render_priority = 1 if fire else 2
+	if fire:
+		m.set_shader_parameter("fire_roll_end", FIRE_ROLL_END)
+		var row: Dictionary = src.fac.get("death", {}) if src != null else LOOK.of("voidsworn").get("death", {})
+		var mid := _fire_color(row, "fire_mid", Color(1.0, 0.48, 0.12))
+		var hot := _fire_color(row, "fire", Color(1.0, 0.9, 0.7))
+		m.set_shader_parameter("metal_fire_ramp", fire_ramp(hot, mid, _fire_color(row, "rim", mid)))
+	var uv: Array = event(HIT)["origin_uv"]
+	m.set_shader_parameter("pilot_origin", Vector2(uv[0], uv[1]))
 
 
 static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at: float, width: float, life: float,
 		power: float, pixels := 0.0, calm := false, src = null, parent: Node3D = null,
-		velocity := Vector3.ZERO, frame = null) -> MeshInstance3D:
-	if not SWITCH.on(layer) or not p.is_finite() or life <= 0.0:
+		velocity := Vector3.ZERO, frame = null, default_pilot_layer := false, death_blast := false) -> MeshInstance3D:
+	if (not default_pilot_layer and not SWITCH.on(layer)) or not p.is_finite() or life <= 0.0:
 		return null
+	if key != HIT and layer == "sparks": return null
 	var surface := layer == "scorch"
 	if surface and (not is_instance_valid(parent) or not parent.is_inside_tree()):
 		return null
+	var attached := is_instance_valid(parent) and parent.is_inside_tree()
 	var maps := bindings(key, layer)
 	if maps.is_empty():
 		return null
 	var e := event(key)
 	var kind: String = e["maps"][layer]["kind"]
-	var make := func() -> ShaderMaterial:
-		var m: ShaderMaterial = fx.mat(_shader(), 1, "#define ROUTE_BAKED\n", "layer pilot")
-		for uniform in maps:
-			m.set_shader_parameter(uniform, maps[uniform])
-		return m
+	var make := card_material.bind(fx, maps)
 	var pic: MeshInstance3D
 	var axis := normal.normalized() if normal.length_squared() > 0.0001 else Vector3.UP
-	if surface:
+	if attached:
 		pic = MeshInstance3D.new()
 		pic.name = kind
 		pic.mesh = fx.pictures().quad
@@ -160,7 +318,15 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	else:
 		pic = fx.picture(kind, make, kind)
 		fx.later(at + life, fx.free_picture.bind(weakref(pic), int(pic.get_meta("pic_gen"))))
-	pic.set_meta("pilot_kind", kind)
+	# The hit pack's Blender motes are individual compact meshes on curved paths, with no tail or motion streak.
+	# Hits of all metal factions reuse those motes and the Mantaflow vapour, even on the fallback hit path.
+	var metal_hit_ejecta := key == HIT and not death_blast and layer in ["sparks", "smoke"]
+	if metal_hit_ejecta:
+		pic.remove_meta("pilot_kind")
+		pic.set_meta("metal_hit_ejecta", "droplets" if layer == "sparks" else "vapour")
+	else:
+		pic.remove_meta("metal_hit_ejecta")
+		pic.set_meta("pilot_kind", kind)
 	pic.set_meta("fx_picture_kind", layer)
 	pic.set_meta("gas_root", p)
 	if frame is Transform3D:
@@ -171,15 +337,23 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 		var x := axis.cross(Vector3.UP if absf(axis.y) < 0.9 else Vector3.RIGHT).normalized()
 		pic.global_transform = Transform3D(Basis(x, axis.cross(x), axis), p + axis * 0.02)
 	var m := pic.material_override as ShaderMaterial
+	# Co-located cards must sort soot behind fire, not across its face.
+	m.render_priority = 0 if death_blast and layer == "smoke" else 1
 	var uv: Array = e["origin_uv"]
 	m.set_shader_parameter("pilot_origin", Vector2(uv[0], uv[1]))
+	m.set_shader_parameter("pic_shape", Vector2.ONE)
 	m.set_shader_parameter("pilot_surface", surface)
-	m.set_shader_parameter("pilot_death_scorch", surface and key == SUNWARD)
+	m.set_shader_parameter("pilot_attached", attached and not surface)
+	m.set_shader_parameter("metal_hit_vapour", metal_hit_ejecta and layer == "smoke")
+	m.set_shader_parameter("metal_death_vapour", death_blast and layer == "smoke")
+	m.set_shader_parameter("metal_mote_tint", Color.TRANSPARENT)
+	m.set_shader_parameter("impact_cell_end", 0.0)
+	m.set_shader_parameter("impact_fire", false)
 	m.set_shader_parameter("born", at)
 	m.set_shader_parameter("lifetime", life)
 	m.set_shader_parameter("extent", width)
 	m.set_shader_parameter("min_pixels", pixels)
-	m.set_shader_parameter("tear_normal", axis)
+	m.set_shader_parameter("tear_normal", pic.global_basis.inverse() * axis if attached and not surface else axis)
 	m.set_shader_parameter("directional", 1.0 if layer in ["smoke", "sparks"] else 0.0)
 	m.set_shader_parameter("velocity", velocity)
 	m.set_shader_parameter("intensity", minf(power, 1.0) if calm else power)
@@ -188,7 +362,41 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 		m.set_shader_parameter("calm_intensity", 1.0)
 		m.set_shader_parameter("fade_soft_opacity", true)
 	fx.record_spawn(src, p, surface, frame)
+	if src != null and frame is Transform3D and (key != HIT or death_blast) and not surface:
+		var kind_name := {"flash": "death flash", "core": "death fireball", "smoke": "death puff"}
+		if kind_name.has(layer): fx.record_surface_origin(src, kind_name[layer], pic.global_position, frame)
 	return pic
+
+
+## The shared baked flash and hot fireball. Width is the cropped card, which
+## is also the footprint the caller books before either layer can go bright.
+static func impact_blast(fx, s, p: Vector3, n: Vector3, at: float, width: float, pixels: float,
+		life: float, soft: bool, fire: bool, frame, anchor: Node3D = null, death := false) -> MeshInstance3D:
+	var pic := draw(fx, HIT, "core" if fire else "flash", p, n, at, width, life,
+		3.8 if fire else 4.2, pixels, soft, s, anchor, Vector3.ZERO, frame, true, death)
+	if pic != null:
+		set_impact_cells(pic.material_override as ShaderMaterial, fire, s)
+	return pic
+
+
+## The weapon fireball, then only its dark vapour. Use the caller's blast size and flash permit.
+static func death_fireball(fx, s, p: Vector3, n: Vector3, width: float, pixels: float, soft: bool,
+		frame, anchor: Node3D = null, push := Vector3.ZERO, life := 0.30) -> bool:
+	var body := impact_blast(fx, s, p, n, fx.now, width, pixels, life, soft, true, frame, anchor, true)
+	if body == null: return false
+	if fx.quality == "low": return true
+	var attached := is_instance_valid(anchor) and anchor.is_inside_tree()
+	var local := anchor.to_local(p) if attached else p
+	var local_dir := anchor.global_basis.inverse() * n if attached else n
+	fx.later(fx.now + life * 0.40, func l_death_vapour() -> void:
+		if attached and (not is_instance_valid(anchor) or not anchor.is_inside_tree() or anchor.is_queued_for_deletion()): return
+		var site := anchor.to_global(local) if attached else local
+		var axis := (anchor.global_basis * local_dir).normalized() if attached else n
+		var pose = anchor.global_transform * Transform3D(Basis.IDENTITY,
+			-Vector3(anchor.get_meta("piece_cen", Vector3.ZERO))) if attached else frame
+		draw(fx, HIT, "smoke", site, axis, fx.now, width * 1.2, 0.43, 0.72,
+			0.0, false, s, anchor if attached else null, push, pose, true, true))
+	return true
 
 
 static func flash(fx, key: String, stock: MeshInstance3D, p: Vector3, normal: Vector3, src = null) -> bool:
@@ -201,7 +409,7 @@ static func flash(fx, key: String, stock: MeshInstance3D, p: Vector3, normal: Ve
 	var frame = stock.get_meta("spawn_frame") if stock.has_meta("spawn_frame") else null
 	var pic := draw(fx, key, "flash", p, normal, float(m.get_shader_parameter("born")), width,
 		float(m.get_shader_parameter("lifetime")), float(m.get_shader_parameter("intensity")), floor_px,
-		float(m.get_shader_parameter("soft_flash")) > 0.0, src, null, Vector3.ZERO, frame)
+		float(m.get_shader_parameter("soft_flash")) > 0.0, src, null, Vector3.ZERO, frame, true)
 	if pic == null:
 		return false
 	stock.hide()
@@ -213,26 +421,148 @@ static func _card(values: Array) -> Vector3:
 	return Vector3(values[0], values[2], -values[1])
 
 
-static func _piece_finish(fx, glass: bool, edge: bool) -> ShaderMaterial:
-	var m: ShaderMaterial = fx.mat(PIECE_FINISH, 0, "", "pilot death finish")
-	m.set_shader_parameter("born", fx.now)
-	m.set_shader_parameter("pigment", (SEAM_GLASS if edge else PEARL_SHELL) if glass else CHARRED_EDGE)
-	m.set_shader_parameter("ember_color", EMBER)
-	m.set_shader_parameter("cool_seconds", GLINT_SECONDS if glass else EMBER_SECONDS)
-	m.set_shader_parameter("metalness", (0.12 if edge else 0.58) if glass else 0.25)
-	m.set_shader_parameter("rough", (0.28 if edge else 0.24) if glass else 0.84)
-	m.set_shader_parameter("glass", glass)
-	m.set_shader_parameter("cut_edge", edge)
-	return m
+static func _piece_mesh(node: Node) -> MeshInstance3D:
+	if node is MeshInstance3D: return node
+	var meshes := node.find_children("*", "MeshInstance3D", true, false)
+	return meshes[0] as MeshInstance3D if not meshes.is_empty() else null
 
 
-static func _dress_piece(node: Node, edge: ShaderMaterial, shell: ShaderMaterial) -> void:
-	if node is MeshInstance3D and node.mesh != null and node.mesh.get_surface_count() == 2:
-		if shell != null:
-			node.set_surface_override_material(0, shell)
-		node.set_surface_override_material(1, edge)
-	for child in node.get_children():
-		_dress_piece(child, edge, shell)
+static func _cold_shell(source: Material) -> Material:
+	var mat := source.duplicate() as Material
+	if mat is ShaderMaterial:
+		# Keep the live shader, textures and paint settings. Detached skin has no running lights,
+		# active holes or crawling fracture web. The hull's original finish still catches light.
+		for key in ["fx_power", "fx_mouth_count", "fx_scorch_count", "fx_weather"]:
+			mat.set_shader_parameter(key, 0)
+		# The powered-down glass reads its dye from the emission map before the
+		# death shader shuts off the light. Preserve that map and its paint mask.
+		mat.set_shader_parameter("death_hold", 1.0)
+		mat.set_shader_parameter("fx_strain_k", Vector3.ZERO)
+		mat.set_shader_parameter("glass_web_span", Vector2.ZERO)
+	elif mat is BaseMaterial3D:
+		mat.emission_enabled = false
+	return mat
+
+
+static func _chart_weights(p: Vector3, tri: PackedVector3Array) -> Vector3:
+	var w := Geometry3D.get_triangle_barycentric_coords(p, tri[0], tri[1], tri[2])
+	if w.x >= 0.0 and w.y >= 0.0 and w.z >= 0.0:
+		return w
+	# Stop at the selected chart's edge, rather than pulling an unrelated
+	# pane, label or light out of the next UV island.
+	var closest := tri[0]
+	var best := INF
+	for i in 3:
+		var q := Geometry3D.get_closest_point_to_segment(p, tri[i], tri[(i + 1) % 3])
+		var d := p.distance_squared_to(q)
+		if d < best:
+			best = d
+			closest = q
+	return Geometry3D.get_triangle_barycentric_coords(closest, tri[0], tri[1], tri[2])
+
+
+static func _chart_tangents(tri: PackedVector3Array, uv: PackedVector2Array, normals: PackedVector3Array,
+		to_card: Basis) -> PackedFloat32Array:
+	var u1 := uv[1] - uv[0]
+	var u2 := uv[2] - uv[0]
+	var det := u1.cross(u2)
+	if absf(det) < 1e-12: return PackedFloat32Array()
+	var e1 := to_card * (tri[1] - tri[0])
+	var e2 := to_card * (tri[2] - tri[0])
+	var u := ((e1 * u2.y - e2 * u1.y) / det).normalized()
+	var v := ((e2 * u1.x - e1 * u2.x) / det).normalized()
+	var tangents := PackedFloat32Array()
+	tangents.resize(normals.size() * 4)
+	for i in normals.size():
+		var n := normals[i]
+		var t := u.slide(n).normalized()
+		if t.is_zero_approx(): t = v.cross(n).normalized()
+		tangents[i * 4] = t.x
+		tangents[i * 4 + 1] = t.y
+		tangents[i * 4 + 2] = t.z
+		tangents[i * 4 + 3] = -1.0 if n.cross(t).dot(v) < 0.0 else 1.0
+	return tangents
+
+
+static func _painted_mesh(baked: Mesh, patch: Dictionary, metres_per_card_unit := 0.0) -> ArrayMesh:
+	if baked == null or baked.get_surface_count() != 2: return null
+	var arrays := baked.surface_get_arrays(0)
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	# The geometry-only GLB separates its two surfaces but has no hull UVs.
+	# Glass uses the live triangle's UVs per hull unit, not a rescale of its
+	# atlas island to fit the shard's bounds. The edge and underside are separate.
+	var chart: PackedVector2Array = patch["uv"]
+	var w: Vector3 = (patch["weights"] as Vector3).clamp(Vector3.ZERO, Vector3.ONE)
+	w /= maxf(w.x + w.y + w.z, 0.001)
+	var bounds := baked.get_aabb()
+	var colors: PackedColorArray = patch["colors"]
+	var painted_colors := PackedColorArray()
+	if not colors.is_empty(): painted_colors.resize(points.size())
+	var uv := PackedVector2Array()
+	if not chart.is_empty(): uv.resize(points.size())
+	var tri: PackedVector3Array = patch["triangle"]
+	var contact: Vector3 = patch["contact"]
+	var to_hull := Basis(Vector3.UP, -PI * 0.5).scaled(Vector3.ONE * metres_per_card_unit)
+	for i in points.size():
+		var u := clampf((points[i].x - bounds.position.x) / maxf(bounds.size.x, 0.001), 0, 1)
+		var v := clampf((points[i].z - bounds.position.z) / maxf(bounds.size.z, 0.001), 0, 1) * (1.0 - u)
+		var bary := w.lerp(Vector3(1.0 - u - v, u, v), 0.55)
+		if metres_per_card_unit > 0.0:
+			bary = _chart_weights(contact + to_hull * points[i], tri)
+		if not chart.is_empty(): uv[i] = chart[0] * bary.x + chart[1] * bary.y + chart[2] * bary.z
+		if not colors.is_empty(): painted_colors[i] = colors[0] * bary.x + colors[1] * bary.y + colors[2] * bary.z
+	var mesh := ArrayMesh.new()
+	if not uv.is_empty():
+		arrays[Mesh.ARRAY_TEX_UV] = uv
+		if metres_per_card_unit > 0.0 and arrays[Mesh.ARRAY_NORMAL] != null:
+			# Geometry-only GLBs have no tangents. Keep the hull's normal/finish
+			# maps in the new UV frame, even where the UV edge is clamped.
+			var tangents := _chart_tangents(tri, chart, arrays[Mesh.ARRAY_NORMAL], to_hull.inverse())
+			if not tangents.is_empty(): arrays[Mesh.ARRAY_TANGENT] = tangents
+	if not painted_colors.is_empty(): arrays[Mesh.ARRAY_COLOR] = painted_colors
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, baked.surface_get_arrays(1))
+	return mesh
+
+
+static func _scrap_data(fx, part: Node3D, source, spec: Dictionary, card_length: float, interior_source: Material) -> Dictionary:
+	var mi := _piece_mesh(part)
+	if mi == null: return {}
+	var l: float = source.hull.L
+	var hint: Vector3 = source.hull.c + Basis(Vector3.UP, -PI * 0.5) * Vector3(spec["site"]) * (l / card_length)
+	var patch := FRAGMENTS.paint_patch(source, hint, Vector3.UP)
+	if patch.is_empty():
+		# A real ring has empty space between its panes. Use the nearest plating to
+		# the same cell, rather than copying another piece's colour or a flat fallback tint.
+		var contact: Dictionary = source.hull.contact_surface(hint, Vector3.UP, true)
+		if not contact.is_empty(): patch = FRAGMENTS.paint_patch(source, contact.p, contact.n)
+	if patch.is_empty():
+		patch = FRAGMENTS.paint_patch(source, source.hull.c, Vector3.UP)
+	if patch.is_empty(): return {}
+	var inside_src: Material = interior_source if interior_source != null else patch.get("source")
+	if inside_src == null: inside_src = patch["material"]
+	var inside: Material = fx.wreck_interior(inside_src, source.faction, l)
+	# The forked lattice rib is structure, not a pane. Projecting a window's
+	# emission dye onto that narrow crown made it a solid amber L.
+	if spec["rib"]:
+		return {"mesh": mi.mesh, "surface": inside_src, "skin": inside, "uv": PackedVector2Array(), "interior": inside}
+	var texel_scale := l * SCRAP_LENGTH * float(spec["scale"]) / card_length if source.faction == "ithar" else 0.0
+	var mesh := _painted_mesh(mi.mesh, patch, texel_scale)
+	if mesh == null: return {}
+	return {"mesh": mesh, "surface": patch["material"], "skin": _cold_shell(patch["material"]), "uv": patch["uv"], "interior": inside}
+
+
+static func _mount_scrap(data: Dictionary) -> MeshInstance3D:
+	var part := MeshInstance3D.new()
+	var mesh: ArrayMesh = data["mesh"]
+	part.mesh = mesh
+	part.set_surface_override_material(0, data["skin"])
+	for i in range(1, mesh.get_surface_count()):
+		part.set_surface_override_material(i, data["interior"])
+	part.set_meta("pilot_paint_uv", data["uv"])
+	part.set_meta("pilot_paint_source", data["surface"])
+	part.set_meta("pilot_interior", data["interior"])
+	return part
 
 
 class Fracture extends Node3D:
@@ -253,28 +583,226 @@ class Fracture extends Node3D:
 			var spin: Vector3 = row["spin"] * t
 			# Blender applies X, then Y, then Z. Keep their order after converting the axes to Y-up.
 			part.basis = Basis(Vector3.UP, spin.y) * Basis(Vector3.BACK, spin.z) * Basis(Vector3.RIGHT, spin.x)
+			if row.has("scale"):
+				part.scale = Vector3.ONE * float(row["scale"])
+				part.visible = age >= float(row["release_seconds"])
 
 
-static func fracture(fx, key: String, ship_frame: Transform3D, length_world: float, inherited: Vector3) -> bool:
+static func _packed_piece(path: String) -> PackedScene:
+	if ResourceLoader.exists(DIR + path, "PackedScene"):
+		return load(DIR + path) as PackedScene
+	return null
+
+
+# Draw the shared card and seam ribbon
+# under the battle load cover. Keep their resources after the stand-ins leave.
+static func warm_draws(fx, parent: Node3D) -> Array[Resource]:
+	var card := MeshInstance3D.new()
+	card.name = "PilotWarmCard"
+	card.mesh = fx.pictures().quad
+	var baked := card_material(fx, bindings(SUNWARD, "flash"))
+	baked.set_shader_parameter("born", fx.now)
+	baked.set_shader_parameter("intensity", 0.01)
+	baked.set_shader_parameter("extent", 0.5 * fx.unit)
+	card.material_override = baked
+	card.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(card)
+	var tell := MeshInstance3D.new()
+	tell.name = "PilotWarmTell"
+	tell.mesh = seam_mesh(PackedVector3Array([Vector3.LEFT, Vector3.RIGHT]))
+	var seam := tell_material(fx)
+	seam.set_shader_parameter("opening", Vector2(fx.now - 0.5, fx.now))
+	seam.set_shader_parameter("half_span", 1.0)
+	tell.material_override = seam
+	tell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(tell)
+	return [baked, seam]
+
+
+static func _scrap_specs(key: String) -> Array:
+	var baked: Array = event(key).get("pieces", [])
+	var specs: Array = []
+	for i in baked.size():
+		if key == GLASS and i % 4 == 3: continue
+		var spec: Dictionary = baked[i]
+		specs.append(spec.merged({"spin": _card(spec["spin_rad"]), "site": _card(spec["pivot_card"]), "rib": false,
+			"scale": [1.35, 0.95, 0.62][specs.size() % 3] if key == GLASS else 1.0}))
+	if key == GLASS and not baked.is_empty():
+		for i in GLASS_RIBS.size():
+			specs.append({"path": GLASS_RIBS[i], "spin": Vector3(1.9 - i, 0.9 + i, -1.6),
+				"site": Vector3(0.1, 0.0, (i - 1) * 0.38), "rib": true, "scale": 1.15})
+	return specs
+
+
+static func _interior_source(source) -> Material:
+	for mi: MeshInstance3D in source.meshes:
+		if not is_instance_valid(mi) or mi.mesh == null: continue
+		for i in mi.mesh.get_surface_count():
+			var inside := mi.mesh.surface_get_material(i)
+			if HULL.interior_material(inside) and HULL.interior_role(inside)[0] in [0, 3]:
+				return inside
+	return null
+
+
+static func cache_fallback_finish(fx, source) -> void:
+	if death_key(source).is_empty(): return
+	var inside := _interior_source(source)
+	if inside == null:
+		inside = _shell_source(source)
+	if inside != null:
+		source.set_meta("pilot_fallback_finish", fx.wreck_interior(inside, source.faction, source.hull.L))
+
+
+# An unprepared chip only needs a representative finish, not a UV patch.
+static func _shell_source(source) -> Material:
+	for mi: MeshInstance3D in source.meshes:
+		if not is_instance_valid(mi) or mi.mesh == null: continue
+		for i in mi.mesh.get_surface_count():
+			if HULL.interior_material(mi.mesh.surface_get_material(i)): continue
+			var active := mi.get_active_material(i)
+			if active != null:
+				return active.get_meta("fx_hull_source") if active.has_meta("fx_hull_source") else active
+	return null
+
+
+# Rechart one mesh at a time during the tell, after power-down has installed the
+# live paint. A finished attempt with no paint is distinct from a pending row.
+static func prepare_scrap(fx, source, key: String, deadline: int) -> bool:
+	var prep: Dictionary = source.get_meta("pilot_scrap_paint", {})
+	var specs := _scrap_specs(key)
+	if prep.is_empty():
+		if Time.get_ticks_usec() >= deadline: return false
+		prep = {"rows": {}, "first": {}, "interior_source": _interior_source(source)}
+		source.set_meta("pilot_scrap_paint", prep)
+	var paints: Dictionary = prep["rows"]
+	var length := float(event(key).get("card_length", 1.0))
+	for i in range(paints.size(), specs.size()):
+		if Time.get_ticks_usec() >= deadline: break
+		var spec: Dictionary = specs[i]
+		var pack := _packed_piece(spec["path"])
+		var part := pack.instantiate() as Node3D if pack != null else null
+		var data := _scrap_data(fx, part, source, spec, length, prep["interior_source"]) if part != null else {}
+		if not data.is_empty() and prep["first"].is_empty(): prep["first"] = data
+		paints[spec["path"]] = data
+		if part != null: part.free()
+	return paints.size() == specs.size()
+
+
+static func _release_part(prep: Dictionary, spec: Dictionary) -> MeshInstance3D:
+	var path: String = spec["path"]
+	var rows: Dictionary = prep["rows"]
+	var data: Dictionary = rows.get(path, {})
+	var fallback := data.is_empty()
+	var part := _mount_scrap(prep["first"] if fallback else data)
+	part.set_meta("pilot_piece", path)
+	if fallback: part.set_meta("pilot_piece_fallback", "paint lookup failed" if rows.has(path) else "prep pending")
+	return part
+
+
+static func _consume_scrap(fx, source, specs: Array) -> Dictionary:
+	var prep: Dictionary = source.get_meta("pilot_scrap_paint", {"rows": {}, "first": {}})
+	if source.has_meta("pilot_scrap_paint"): source.remove_meta("pilot_scrap_paint")
+	var rows: Dictionary = prep["rows"]
+	var failed := 0
+	for row: Dictionary in rows.values():
+		if row.is_empty(): failed += 1
+	var pending := specs.size() - rows.size()
+	if pending > 0 or failed > 0:
+		var fallback := "shared physical debris" if prep["first"].is_empty() else "prepared scrap from this hull"
+		var detail := "Pilot scrap %s: %d pending, %d without paint, using %s" % [source.id, pending, failed, fallback]
+		fx.notes.append(detail)
+		push_warning(detail)
+	return prep
+
+
+# An empty cut can release one prepared, painted physical shard immediately.
+# With no prepared mesh, the caller owns the existing physical fallback.
+static func no_cut_scrap(fx, source, key: String, frame: Transform3D, p: Vector3, vel: Vector3, size: float) -> bool:
+	var prep := _consume_scrap(fx, source, _scrap_specs(key))
+	if prep["first"].is_empty(): return false
+	var part := _mount_scrap(prep["first"])
+	part.set_meta("pilot_fallback_scrap", key)
+	throw_scrap(fx, part, frame, p, vel, size)
+	return true
+
+
+static func throw_scrap(fx, part: MeshInstance3D, frame: Transform3D, p: Vector3, vel: Vector3, size: float) -> void:
+	var holder := Node3D.new()
+	fx.add_child(holder)
+	var scale := size / maxf(part.mesh.get_aabb().get_longest_axis_size(), 0.001)
+	holder.global_transform = Transform3D(frame.basis.orthonormalized().scaled(Vector3.ONE * scale), p)
+	var cast := Fracture.new()
+	cast.fx = fx
+	cast.born = fx.now
+	cast.drag = 1.25
+	cast.travel = 1.0
+	cast.inherited = holder.global_basis.inverse() * vel
+	cast.add_child(part)
+	cast.rows.append({"node": part, "pivot": Vector3.ZERO, "velocity": Vector3.UP * 0.5,
+		"spin": Vector3(1.3, 0.5, -0.8), "release_seconds": 0.0})
+	holder.add_child(cast)
+	fx.later(fx.now + 4.0, fx.free_effect.bind(weakref(holder)))
+
+
+# These are the small flying pieces only. The real cut still owns the large panes and the wreck.
+static func glass_scrap(fx, source, frame: Transform3D, contact: Vector3, normal: Vector3, inherited: Vector3) -> bool:
+	var L: float = source.hull.L
+	var event_row := event(GLASS)
+	var specs := _scrap_specs(GLASS)
+	if specs.is_empty() or L <= 0.0: return false
+	var prep := _consume_scrap(fx, source, specs)
+	if prep["first"].is_empty(): return false
+	var cast := Fracture.new()
+	cast.name = &"pilot_glasswright_scrap"
+	cast.fx = fx
+	cast.born = fx.now
+	cast.drag = 1.25
+	cast.travel = 0.55 if fx.reduce_motion else 1.0
+	var k := L * SCRAP_LENGTH / float(event_row["card_length"])
+	var pose := frame.basis.orthonormalized()
+	var out := normal.normalized()
+	var side := out.cross(Vector3.UP if absf(out.y) < 0.90 else Vector3.RIGHT).normalized()
+	var up := side.cross(out)
+	for i in specs.size():
+		var spec: Dictionary = specs[i]
+		var part := _release_part(prep, spec)
+		cast.add_child(part)
+		var size := float(spec["scale"])
+		var fan := (fposmod(float(i) * 0.618, 1.0) * 2.0 - 1.0) * 1.22
+		var tilt := (fposmod(float(i) * 0.382, 1.0) * 2.0 - 1.0) * 0.46
+		var v := pose.inverse() * (out * cos(fan) + side * sin(fan) + up * tilt).normalized()
+		var speed := (0.32 + (1.35 - size) * 0.19 + float(i % 4) * 0.016) * L / k
+		cast.rows.append({"node": part, "pivot": Vector3.ZERO, "velocity": v * speed,
+			"spin": spec["spin"] * (0.65 if fx.reduce_motion else 1.0), "scale": size,
+			"release_seconds": float(i % 7) * 0.019})
+	var holder := Node3D.new()
+	fx.add_child(holder)
+	holder.global_transform = Transform3D(pose.scaled(Vector3.ONE * k), contact)
+	cast.inherited = holder.global_transform.basis.inverse() * inherited
+	holder.add_child(cast)
+	cast._process(0.0)
+	fx.later(fx.now + 4.0, fx.free_effect.bind(weakref(holder)))
+	return true
+
+
+static func fracture(fx, source, key: String, ship_frame: Transform3D, inherited: Vector3, contact: Vector3) -> bool:
+	if key != SUNWARD: return false   # The glass spray has its own staged release.
+	var length_world: float = source.hull.L
 	var e := event(key)
-	var pieces: Array = e.get("pieces", [])
-	if not SWITCH.on("debris") or pieces.is_empty() or length_world <= 0.0:
+	var pieces := _scrap_specs(key)
+	if pieces.is_empty() or length_world <= 0.0:
 		return false
-	var packed: Array[PackedScene] = []
-	for spec in pieces:
-		var path := DIR + str(spec["path"])
-		if not ResourceLoader.exists(path, "PackedScene"):
-			return false
-		var scene := load(path) as PackedScene
-		if scene == null:
-			return false
-		packed.append(scene)
+	var prep := _consume_scrap(fx, source, pieces)
+	if prep["first"].is_empty(): return false
 	var holder := Node3D.new()
 	holder.name = "pilot_" + key
 	fx.add_child(holder)
 	# Invert the quarter turn from the hull into the Blender card, then undo its length normalization.
-	var card_to_ship := Basis(Vector3.UP, -PI * 0.5).scaled(Vector3.ONE * length_world / float(e["card_length"]))
-	holder.global_transform = Transform3D(ship_frame.basis.orthonormalized() * card_to_ship, ship_frame.origin)
+	# Sunward's main wreck is the actual hull cut, not a second hull made from the old pilot card.
+	# Keep all twelve authored plates as small flying scrap, rooted at the real bite.
+	var size := length_world * SCRAP_LENGTH
+	var card_to_ship := Basis(Vector3.UP, -PI * 0.5).scaled(Vector3.ONE * size / float(e["card_length"]))
+	holder.global_transform = Transform3D(ship_frame.basis.orthonormalized() * card_to_ship, contact)
 	var cast := Fracture.new()
 	cast.fx = fx
 	cast.born = fx.now
@@ -282,17 +810,11 @@ static func fracture(fx, key: String, ship_frame: Transform3D, length_world: flo
 	cast.travel = (0.5 if fx.reduce_motion else 1.0) * float(e["travel"])
 	cast.inherited = holder.global_transform.basis.inverse() * inherited
 	holder.add_child(cast)
-	# The GLBs supply the fracture geometry. Their early bake's glowing materials are not the live death finish.
-	var glass: bool = e.get("faction") == "ithar"
-	var edge := _piece_finish(fx, glass, true)
-	var shell := _piece_finish(fx, true, false) if glass else null
 	for i in pieces.size():
 		var spec: Dictionary = pieces[i]
-		var part := packed[i].instantiate() as Node3D
+		var part := _release_part(prep, spec)
 		cast.add_child(part)
-		_dress_piece(part, edge, shell)
-		part.set_meta("pilot_piece", spec["path"])
-		cast.rows.append({"node": part, "pivot": _card(spec["pivot_card"]), "velocity": _card(spec["velocity_card"]),
+		cast.rows.append({"node": part, "pivot": _card(spec["pivot_card"]) * 0.35, "velocity": _card(spec["velocity_card"]),
 			"spin": _card(spec["spin_rad"]), "release_seconds": spec["release_seconds"]})
 	cast._process(0.0)
 	fx.later(fx.now + 4.0, fx.free_effect.bind(weakref(holder)))

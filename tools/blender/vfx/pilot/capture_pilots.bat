@@ -28,13 +28,14 @@ if not defined LB_SHEETS set "LB_SHEETS=%LB_HOME%\sheets"
 set "LB_TOOL_REF=%AFTER%"
 set "LB_QUIET=1"
 set "LB_PRE_RUN="
-set "LB_RUN_NAME="
+set "LB_RUN_NAME=pilot2533r9_%AFTER:~0,8%"
 call "%BENCH%" "%AFTER%" none go
-set "RC=%ERRORLEVEL%"
-if "%RC%"=="0" (
-  echo Find the per-effect pictures and provenance under "%LB_SHEETS%" in the revision folder's moments folder.
-)
-exit /b %RC%
+if errorlevel 1 exit /b %ERRORLEVEL%
+if not exist "%LB_HOME%\tools.cmd" exit /b 2
+call "%LB_HOME%\tools.cmd"
+if not defined JW_PIL exit /b 2
+call "%VT%\tools_live\%TLV%\pc\tmo.bat" 180 "%JW_PIL%" "%~dp0capture_pilots_sheet.py" "%LB_HOME%\runs" "%LB_SHEETS%" "%LB_RUN_NAME%" "%AFTER%" "%LB_MOMENTS%"
+exit /b %ERRORLEVEL%
 
 :usage
 echo Usage: capture_pilots.bat FULL_COMMIT_SHA ^(after green checks and review^)

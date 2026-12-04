@@ -261,7 +261,9 @@ uniform bool split_stream = false;
 uniform vec3 split_wisp_tint = vec3(0.12);
 uniform float split_fade_start_s = 0.46;
 uniform float sheath_prism = 0.0;
+uniform vec3 split_skin_normal = vec3(0.0);
 varying float plume_depth_v;
+varying float plume_skin_distance;
 
 vec4 vent_cell(sampler2D sheet, vec2 uv, float frame) {
 	float f = floor(frame);
@@ -283,6 +285,7 @@ void vertex() {
 	vec2 xy = across * VERTEX.x * dimensions.x + axis * s * dimensions.y * max(0.52, visible_length);
 	vec3 view_p = root + vec3(xy, outwards.z * s * dimensions.y) * scale_k;
 	plume_depth_v = -view_p.z;
+	plume_skin_distance = dot(view_p - root, mat3(MODELVIEW_MATRIX) * split_skin_normal);
 	POSITION = PROJECTION_MATRIX * vec4(view_p, 1.0);
 }
 
@@ -359,6 +362,10 @@ void fragment() {
 	ALBEDO = (colour_core * core_cover * (split_stream ? 1.0 : core_power) * 2.2 * fx_gain
 		+ sheath_light * sheath * (1.0 - core_cover)) / max(cover, 0.0001);
 	ALPHA = cover * live * gate * soft * (1.0 - smoothstep(0.36, 0.50, abs(edge_x)));
+	// A Glasswright vent leaves the outer skin. The card's root and corners cannot shade the cut.
+	if (dot(split_skin_normal, split_skin_normal) > 0.0) {
+		ALPHA *= smoothstep(0.0, max(dimensions.y * 0.04, 0.001), plume_skin_distance);
+	}
 }
 """
 
@@ -1982,7 +1989,6 @@ varying flat vec3 paint;
 varying flat vec4 finish_tint; // ship albedo multiplier and roughness
 varying flat vec4 finish_orm; // metallic, specular, packed ORM present, source slot
 varying flat float normal_scale;
-varying flat vec2 death_finish; // signed cooling seconds (glass positive, Sunward negative), remaining heat
 varying vec2 paint_uv;
 varying vec2 tear_uv;
 vec3 turn_fragment(vec3 v, vec3 k, float c, float s) {
@@ -2030,10 +2036,7 @@ void vertex() {
 		vec2 offset = (points.xz + vec2(a3.y - 0.5, fract(a3.y * 7.0) - 0.5) * 0.55) * a3.x;
 		paint_uv = patch_u.xy + patch_u.zw * offset.x + patch_v.xy * offset.y;
 		finish_tint = particle_data(7, slot_index);
-		vec4 finish_factors = particle_data(8, slot_index);
-		finish_orm = vec4(finish_factors.xyz, patch_v.z);
-		float cool = clamp(1.0 - age / max(abs(finish_factors.w), 0.001), 0.0, 1.0);
-		death_finish = vec2(finish_factors.w, cool * cool);
+		finish_orm = vec4(particle_data(8, slot_index).xyz, patch_v.z);
 		normal_scale = patch_v.w;
 		float heat = a4.w * (1.0 - smoothstep(0.08, 1.05, age));
 		surface_data = vec4(normals.w, float(profile >= glass_profile), heat, distance_fade * (1.0 - smoothstep(0.55, 1.0, t)));
@@ -2113,22 +2116,7 @@ void fragment() {
 	}
 	vec3 hot_edge = mix(vec3(0.78, 0.055, 0.009), vec3(1.0, 0.24, 0.045), clamp(heat * 1.7, 0.0, 1.0));
 	EMISSION = hot_edge * heat * mix(2.1 * lip, 3.7, wall) * mix(0.52, 1.0, wear) * fx_gain;
-	if (death_finish.x < 0.0) {
-		float seam = wall * smoothstep(0.24, 0.44, tear_uv.y) * (1.0 - smoothstep(0.53, 0.67, tear_uv.y));
-		seam *= smoothstep(0.32, 0.71, wear);
-		ALBEDO = mix(ALBEDO, charred * 0.66, wall);
-		ROUGHNESS = mix(ROUGHNESS, 0.84, wall);
-		EMISSION = hot_edge * seam * death_finish.y * 0.36 * fx_gain;
-	} else if (death_finish.x > 0.0) {
-		// Keep the sampled hull finish when present, but do not turn its pale chips into light sources.
-		float grazing = 1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
-		vec3 finish = min(baked, paint * 1.17);
-		ALBEDO = mix(finish, finish * vec3(0.24, 0.29, 0.33), wall);
-		METALLIC = mix(0.58, 0.12, wall);
-		SPECULAR = 0.35;
-		ROUGHNESS = clamp(ROUGHNESS, 0.24, 0.45);
-		EMISSION = vec3(0.42, 0.62, 0.75) * wall * smoothstep(0.73, 0.98, grazing) * death_finish.y * 0.30 * fx_gain;
-	} else if (surface_data.y > 0.5) {
+	if (surface_data.y > 0.5) {
 		float rim = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 		float prism = clamp(rim + part_pos.x * 0.55 + part_pos.z * 0.35, 0.0, 1.0);
 		vec3 spectral = mix(vec3(0.32, 0.78, 0.90), vec3(0.78, 0.57, 0.92), prism);
@@ -3680,6 +3668,7 @@ uniform vec3 cut_at_b = vec3(0.0);
 uniform vec3 cut_axis_b = vec3(1.0, 0.0, 0.0);
 uniform vec3 grow = vec3(0.0, 0.0, -1.0);
 uniform float half_span = 1.0;
+uniform float tear_gain = 1.0;
 uniform float width = 0.1;
 uniform float straight = 0.0;
 uniform vec3 tip = vec3(1.0, 0.94, 0.82);
@@ -3712,6 +3701,7 @@ void fragment() {
 	float pxw = px_world(1.0, view_d, PROJECTION_MATRIX);
 	vec3 col = tear_line(cut_at, cut_axis, open_a, pxw);
 	if (open_b.x >= 0.0) { col += tear_line(cut_at_b, cut_axis_b, open_b, pxw); }
+	col *= tear_gain;
 	if (dot(col, col) < 1e-6) { discard; }
 	ALBEDO = clamp(col * fx_gain, 0.0, 8.0);
 }

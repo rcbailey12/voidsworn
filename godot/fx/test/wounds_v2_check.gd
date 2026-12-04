@@ -566,8 +566,7 @@ func _run() -> void:
 			if found > 0:
 				break
 		check(found > 0, "%s: the wreck pieces from a real death carry the faction interior shader (%d surfaces)" % [faction, found])
-		if faction in ["chorus", "hegemony"]:
-			check(found > 0 and timed, "%s: actual wreck pieces settle their interior on the death clock" % faction)
+		check(found > 0 and timed, "%s: actual wreck pieces settle their interior on the death clock" % faction)
 		# JOINT_B (Nov 23): the wreck plating carries the faction's wound kind, so its scorch keeps the faction soot
 		# weight and only steel keeps embers (no glitter of rim-coloured dots)
 		var kind: int = int(BREACH.wound_of(faction).get("kind", -9))
