@@ -178,7 +178,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" shiprecord "%OJ_RE
 if errorlevel 1 >> "%OJ_ST%" echo note: the ships copy record could not be written; the tail proves copies against build\godot only
 :oj_share_ships
 if "%OJ_SLOTS%"=="1" if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" ships >> "%OJ_ST%" 2>&1
-if "%OJ_SLOTS%"=="1" if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" seedimports "%OJ_SIDE%_ships_identity.txt" "%JW_GODOT%" >> "%OJ_ST%" 2>&1
+rem The watchdog seeds GPU-slot imports at launch, after all of the job's inputs are in place.
+if "%OJ_SLOTS%"=="1" if "%OJ_LEAN_SLOT%"=="1" if /i "%OJ_SLOT_KIND%"=="cpu" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" seedimports "%OJ_SIDE%_ships_identity.txt" "%JW_GODOT%" >> "%OJ_ST%" 2>&1
 rem Every checkout in one job must measure the same fleet: a publish between two checkouts (OLD and NEW arms) would
 rem give each a self-consistent but different set of hulls (Artoo, PR 1324). The first checkout's identity is the
 rem reference; any later one that differs fails the job.

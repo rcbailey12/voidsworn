@@ -72,7 +72,7 @@
 #   survey                                     read only: every job attempt and ship clone under voidsworn_test with its
 #                                              size and what the rules above would do with it. Deletes nothing.
 # Nothing else is deleted. Test settings (helper_clone's): PC_TEST_HELPER=1, PC_TEST_HELPER_VT, PC_TEST_SOURCE, PC_TEST_REALU.
-param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slotcompare', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'worldcache', 'slotpayloads', 'slotwrite')][string]$Action,
+param([Parameter(Mandatory)][ValidateSet('live', 'bundle', 'watchdog', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slotcompare', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'worldcache', 'slotpayloads', 'slotwrite', 'slotimport')][string]$Action,
       [string]$A = '', [string]$B = '', [string]$C = '', [string]$D = '', [string]$Folder = '', [scriptblock]$PrepareSlot,
       [string[]]$Paths, [string[]]$Evidence)
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'runner_common.ps1') publication-library
@@ -2295,6 +2295,25 @@ switch ($Action) {
   }
   'slotwrite' {
     Update-SlotWrites ([IO.Path]::GetFullPath($A).TrimEnd('\', '/')) $B $C $D
+  }
+  'slotimport' {
+    if ($B -notin 'begin', 'complete') { throw 'unknown slot import phase' }
+    $attempt = [IO.Path]::GetFullPath($A).TrimEnd('\', '/')
+    if ($problem = Get-AttemptProblem $attempt) { throw $problem }
+    Assert-NoLinks (Join-Path $attempt 'slot.txt')
+    $held = Get-HeldSlot $attempt
+    $dir = Get-CheckedCacheSlot $attempt
+    $repo = Join-Path $dir 'repo'
+    $project = [IO.Path]::GetFullPath($C).TrimEnd('\', '/')
+    if ((Split-Path -Leaf $dir) -notin (Get-SlotNames gpu) -or $project -ine (Join-Path $repo 'godot')) { return }
+    $lock = Open-SlotReviewLock (Join-Path $dir '.slot-reset') $false
+    try {
+      if (-not (Test-SlotHeld $dir $held.Token) -or (Test-SlotHold $dir)) { throw 'slot import lease lost or held' }
+      $last = Get-SlotLastUse $dir
+      $ledger = Read-SlotLedger $dir
+      if ($last.attempt -cne $attempt -or -not $ledger -or $ledger.token -cne $held.Token) { throw 'slot import ledger does not match this lease' }
+      Update-SlotImport $dir $repo $D $B $ledger
+    } finally { $lock.Dispose() }
   }
   'slotdropcache' {
     $held = Get-HeldSlot ([IO.Path]::GetFullPath($A).TrimEnd('\', '/'))

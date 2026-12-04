@@ -62,8 +62,8 @@ if not defined SETS set "SETS=battle,close"
 if not defined FACS for /f "delims=_" %%F in ("%SHIP%") do set "FACS=%%F"
 if not defined PC_GPU_WAIT_SECONDS set PC_GPU_WAIT_SECONDS=3600
 if not defined PC_GPU_ISSUE set "PC_GPU_ISSUE=%JOB_DIR%"
-rem The Nov 19 cold Godot imports on this PC took up to about 1150 s (opus1077\out\log_import.txt).
-set "SHIP_IMPORT_CAP=2400"
+rem The shared watchdog uses the cold budget unless this slot has a completed import for these inputs.
+set "SHIP_IMPORT_CAP=600"
 set "SHIP_CHECK_CAP=600"
 set "SHIP_SHOTS_CAP=600"
 set "C="
@@ -199,13 +199,14 @@ if defined FAILED goto collect
 rem 3. import, then the stages, each in a fresh cmd so the variables the stages set end with them
 cd /d "%C%" || set "FAILED=could not enter the slot repo"
 if defined FAILED goto collect
-if exist "%C%\godot\.godot\global_script_class_cache.cfg" set "SHIP_IMPORT_CAP=120"
-echo import start %TIME% ceiling=%SHIP_IMPORT_CAP%s >> "%RES%"
+echo import start %TIME% >> "%RES%"
 set "TMO_STEP_OUT=%C%\godot\.godot"
 set "TMO_STEP=ship import"
 set "JW_ST=%RES%"
+set "TMO_SLOT_ATTEMPT=%SHIP_SLOT%"
 call "%TMO%" %SHIP_IMPORT_CAP% "%GD%" --headless --path "%C%\godot" --import > "%O%\log_import.txt" 2>&1
 set EL=%ERRORLEVEL%
+set "TMO_SLOT_ATTEMPT="
 echo import exit %EL% at %TIME% >> "%RES%"
 if not "%EL%"=="0" set "FAILED=import"
 if defined FAILED goto collect
