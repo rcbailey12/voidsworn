@@ -23,6 +23,8 @@ from picture_provenance import Review, sidecar, verify
 
 R545 = '9563f51030e6aacb3842b73e0f47bdeb07417503'
 JOIN_FIX = '1de37dca4f6d12c18dc5621a085393f777488e41'
+# PR 2901 squash-merged the #2894 fixes onto main here; main bakes carry the fixes without having JOIN_FIX as an ancestor.
+JOIN_FIX_MAIN = 'afb30f22'
 CHORUS_BEFORE = '2d0c41e2bdeb78fddc8877b67567023758cd4396'
 CHORUS_RUN3 = '07364693db4e4fc7e6e0770f331a4987225f9e30'
 CHORUS_RUN4 = '80c15921bc393d42e8bf6902a1d7676bebebcac7'
@@ -713,6 +715,15 @@ def sheets(out, shots=None, *, game_pin=None):
     print(f'Moments and receipts: {attempt}')
 
 
+def ancestor(a, b):
+    return subprocess.run(['git', '-C', ROOT, 'merge-base', '--is-ancestor', a, b]).returncode == 0
+
+
+def has_2894(branch_commit, pin):
+    # 2894 branch commits are not on main after PR 2901's squash merge; main carries their work from JOIN_FIX_MAIN on.
+    return ancestor(branch_commit, pin) or ancestor(JOIN_FIX_MAIN, pin)
+
+
 def checked_leg(out, variant, *, fixed):
     code = pilot_for(variant)[3]
     proof = read(out / 'baked.json')
@@ -726,9 +737,9 @@ def checked_leg(out, variant, *, fixed):
             or exported_files(folder) != checked['files']
             or geometry_hash(folder / f'{code}.glb') != checked['geometry_sha256']):
         raise ValueError(f'{variant}: wrong checked preview receipt')
-    lhs, rhs = (JOIN_FIX, pin) if fixed else (pin, JOIN_FIX)
-    if (not fixed and pin == JOIN_FIX) or subprocess.run(
-            ['git', '-C', ROOT, 'merge-base', '--is-ancestor', lhs, rhs]).returncode != 0:
+    ok = has_2894(JOIN_FIX, pin) if fixed else (
+        pin != JOIN_FIX and ancestor(pin, JOIN_FIX))
+    if not ok:
         raise ValueError(f'{variant}: need a checked preview {"with" if fixed else "from before"} the #2894 geometry fixes')
     return preview, checked
 
@@ -845,7 +856,7 @@ def preview_proof(after, before, glass_before, shots, *, joins, anchors, middle=
         revised = fixed['B21_11'][1]
         if (run4['recipe_commit'] != CHORUS_RUN4 or revised['recipe_commit'] != pin or pin == CHORUS_RUN4
                 or revised['geometry_sha256'] == run4['geometry_sha256']
-                or subprocess.run(['git', '-C', ROOT, 'merge-base', '--is-ancestor', CHORUS_RUN4, pin]).returncode):
+                or not has_2894(CHORUS_RUN4, pin)):
             raise ValueError('Chorus pair needs the checked run 4 and the current revised Chorus export')
     if middle:
         run3 = checked_leg(middle, pairs['B21_11'][1], fixed=True)
@@ -853,7 +864,7 @@ def preview_proof(after, before, glass_before, shots, *, joins, anchors, middle=
         if (controls['B21_11'][1]['recipe_commit'] != CHORUS_BEFORE or run3[1]['recipe_commit'] != CHORUS_RUN3
                 or receipt['recipe_commit'] != pin or pin == CHORUS_RUN3
                 or receipt['geometry_sha256'] == run3[1]['geometry_sha256']
-                or subprocess.run(['git', '-C', ROOT, 'merge-base', '--is-ancestor', CHORUS_RUN3, pin]).returncode):
+                or not has_2894(CHORUS_RUN3, pin)):
             raise ValueError('Chorus proof needs the original C0, run 3, and the current revised Chorus export')
     attempt = Path(mkdtemp(prefix='look-2894-')).resolve()
     print(f'Capture logs: {attempt}', flush=True)
@@ -965,7 +976,7 @@ def prism_proof(after, before, shots, *, game_pin=None):
     legs = [checked_leg(run_folder, 'G3s', fixed=True) for run_folder in (before, after)]
     control, revised = (receipt for _, receipt in legs)
     if (control['recipe_commit'] != PRISM_BEFORE or revised['recipe_commit'] != pin or pin == PRISM_BEFORE
-            or subprocess.run(['git', '-C', ROOT, 'merge-base', '--is-ancestor', PRISM_BEFORE, pin]).returncode
+            or not has_2894(PRISM_BEFORE, pin)
             or control['geometry_sha256'] == revised['geometry_sha256']
             or control['weapons'] != revised['weapons']
             or not same_fitted_points(control['hard_points'], revised['hard_points'])):
