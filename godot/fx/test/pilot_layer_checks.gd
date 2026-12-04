@@ -355,13 +355,23 @@ func _fallback_finishes(root: Node) -> void:
 				"Sunward with no prepared paint throws one shared physical fallback, not a cloud")
 			if fx.dstate["debris"].size() > plates:
 				var shard = fx.dstate["debris"].back()
-				var inside: Material = shard.get_meta("debris_piece").get("hull_interior")
-				_check(inside != null and shard.get_node("mesh").get_active_material(0) == inside,
-					"the rigid fallback draws the hull's own interior, not fragment_paint")
+				var finish: Material = s.get_meta("pilot_fallback_finish") if s.has_meta("pilot_fallback_finish") else null
+				_check(finish != null and shard.get_node("mesh").get_active_material(0) == finish,
+					"the rigid fallback draws the cached hull finish, not fragment_paint")
 			continue
 		_check(pool.particles.size() > before, faction + " non-pilot death emits shared fragments")
 		for row in pool.particles.slice(before):
 			_check(is_equal_approx(row[-1], spec[1]), faction + " fragment carries only its own death finish")
+	# Like the simultaneous-death fixture, this hull uses Godot's default surface material.
+	var plain = _ship(world, fx, "fallback_unpainted", "voidsworn")
+	var plates: int = fx.dstate["debris"].size()
+	LAYERS.mod("debris").death_cloud(fx, DEATH, plain, Vector3(0, 1.5, 0), Vector3.RIGHT, Vector3.ZERO, false)
+	_check(fx.dstate["debris"].size() == plates + 1, "a hull without an assigned material still throws a rigid plate")
+	if fx.dstate["debris"].size() > plates:
+		var shard: RigidBody3D = fx.dstate["debris"].back()
+		var mesh := shard.get_node("mesh") as MeshInstance3D
+		_check(not plain.has_meta("pilot_fallback_finish") and mesh.get_active_material(0) == null,
+			"the unpainted plate keeps the hull's default finish instead of drawing generic pigment")
 	world.free()
 
 

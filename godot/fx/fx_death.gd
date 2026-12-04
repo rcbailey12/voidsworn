@@ -657,19 +657,16 @@ static func _spawn_ship_debris(fx, s, pos: Vector3, vel: Vector3, count: int, si
 
 static func _spawn_pilot_fallback(fx, s, p: Vector3, v: Vector3, size: float, damp: float, frame = null) -> void:
 	if frame is Transform3D: fx.record_surface_origin(s, "death debris", p, frame)
-	var pose: Transform3D = frame if frame is Transform3D else s.xf()
-	var inside := s.get_meta("pilot_fallback_finish") as Material if s.has_meta("pilot_fallback_finish") else null
-	if inside == null:
-		push_warning("Pilot fallback has no hull or interior material for " + s.id)
-		return
+	var piece := _debris_spec(s)
 	if fx.dstate.get("physics_on", false):
-		spawn_debris(fx, p, v, 1, size, damp, _debris_spec(s).merged({"surface_origin": true, "hull_interior": inside}))
+		spawn_debris(fx, p, v, 1, size, damp, piece.merged({"surface_origin": true}))
 	else:
 		# Low quality keeps one kinematic chip with the same finish as the rigid shard.
 		var chip := MeshInstance3D.new()
 		chip.name = "pilot_cold_cut_chip"
 		chip.mesh = fx.dstate["debris_meshes"][0][0]
-		chip.material_override = inside
+		chip.material_override = piece.get("pilot_plate_finish") as Material
+		var pose: Transform3D = frame if frame is Transform3D else s.xf()
 		PILOT.throw_scrap(fx, chip, pose, p, v, size)
 
 
@@ -704,7 +701,12 @@ static func _glass_tell_origin(fx, s) -> Vector3:
 
 static func _debris_spec(s) -> Dictionary:
 	if not s.has_meta("death_debris"):
-		s.set_meta("death_debris", {"leash": s.id, "dstyle": dstyle(s), "faction": s.faction})
+		var piece := {"leash": s.id, "dstyle": dstyle(s), "faction": s.faction}
+		if not PILOT.death_key(s).is_empty():
+			# No override is the finish of a hull with no assigned material.
+			# Keep the key even then so the pool does not dress it in generic pigment.
+			piece["pilot_plate_finish"] = s.get_meta("pilot_fallback_finish") if s.has_meta("pilot_fallback_finish") else null
+		s.set_meta("death_debris", piece)
 	return s.get_meta("death_debris")
 
 
@@ -796,8 +798,8 @@ static func _spawn_debris_inner(fx, pos: Vector3, vel: Vector3, count: int, size
 		b.visible = true
 		awake[b] = fx.now
 		var mesh := b.get_node("mesh") as MeshInstance3D
-		if piece.has("hull_interior"):
-			mesh.material_override = piece["hull_interior"]
+		if piece.has("pilot_plate_finish"):
+			mesh.material_override = piece["pilot_plate_finish"]
 			mesh.set_meta("pilot_plate_finish", true)
 			continue
 		if mesh.has_meta("pilot_plate_finish"):
