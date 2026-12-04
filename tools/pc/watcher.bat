@@ -28,7 +28,9 @@ set "WATCH_ENTERED=1"
 rem On a mixed-version restart, refresh the common helper before either watcher tries startup recovery.
 if exist "queue\running\*.bat" (call :recovery_tools) else if exist "queue_b\running\*.bat" call :recovery_tools
 rem Lane B still serves queue_b from build_b. Startup opens only this watcher, so it must start its CPU sibling.
-if exist watcher_b.bat start "" /min "%~dp0watcher_b.bat"
+rem ShellExecute starts it without inheriting this cmd's queue lock: a plain start let watcher_b hold
+rem queue\watcher.lock after the root watcher closed, so no new root watcher could start (Dec 3, 21:08).
+if exist watcher_b.bat powershell -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop'; Start-Process -FilePath $env:ComSpec -ArgumentList ('/c '+[char]34+[char]34+$env:WATCH_ROOT+'\watcher_b.bat'+[char]34+[char]34) -WorkingDirectory $env:WATCH_ROOT -WindowStyle Minimized"
 schtasks /query /tn "Voidsworn Janitor" >nul 2>&1 || echo WARNING: Voidsworn Janitor task missing or unreadable. Run janitor_task.bat from the current tools_live pc folder.
 set "OX_MINUTE="
 set "LP_MINUTE="
@@ -44,8 +46,14 @@ cd /d "%~dp0"
 if not "%LP_MINUTE%"=="%time:~0,4%" call :lane_processes
 if defined QUEUE_RECOVER (
   call :recover
-  if errorlevel 1 goto recover_wait
-  set "QUEUE_RECOVER="
+  if errorlevel 4 goto recover_wait
+  if errorlevel 3 (
+    rem Leave recovery on to reap any survivor that loses its worker.
+    set "GPU_BATCH=1"
+  ) else (
+    if errorlevel 1 goto recover_wait
+    set "QUEUE_RECOVER="
+  )
 )
 findstr /b /c:"GPU not cleared: paused by the Board" gpu_go.txt >nul 2>&1 && goto idle_wait
 set "J="
@@ -240,7 +248,9 @@ exit /b 0
 if not exist "queue\running\*.bat" exit /b 0
 call :read_live_version
 call :queue_helper
-powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-recover "%~dp0queue"
+call :require_gpu_slot_gate
+if errorlevel 1 exit /b 14
+powershell -NoProfile -ExecutionPolicy Bypass -File "%RC_HELPER%" queue-recover "%~dp0queue" allow-overlap
 exit /b %ERRORLEVEL%
 :queue_helper
 set "RC_HELPER=%~dp0build\tools\pc\runner_common.ps1"
@@ -251,9 +261,14 @@ if defined TLV (
 )
 exit /b 0
 :gpu_queue_helper
-rem Recovery can use an older queue helper. Dispatch needs a helper and its matching slot checker.
+rem Dispatch needs a helper and its matching slot checker.
 set "TLV=%PC_PREPARED_TOOLS_VERSION%"
 call :queue_helper
+call :require_gpu_slot_gate
+if not errorlevel 1 exit /b 0
+if /i not "%J%"=="%TOOLS_BLOCKED_JOB%" >> "queue\logs\tools_refresh.txt" echo [%date% %time%] No installed queue helper and slot checker support the GPU warm-slot gate.
+exit /b 1
+:require_gpu_slot_gate
 for %%H in ("%RC_HELPER%" "%~dp0build\tools\pc\runner_common.ps1" "%~dp0runner_common.ps1") do (
   call :has_gpu_slot_gate "%%~fH"
   if not errorlevel 1 (
@@ -261,10 +276,9 @@ for %%H in ("%RC_HELPER%" "%~dp0build\tools\pc\runner_common.ps1" "%~dp0runner_c
     exit /b 0
   )
 )
-if /i not "%J%"=="%TOOLS_BLOCKED_JOB%" >> "queue\logs\tools_refresh.txt" echo [%date% %time%] No installed queue helper and slot checker support the GPU warm-slot gate.
 exit /b 1
 :has_gpu_slot_gate
-findstr /l /c:"'queue-slot-check'" "%~1" >nul 2>&1
+findstr /l /c:"function Get-QueueDispatchHold(" "%~1" >nul 2>&1
 if errorlevel 1 exit /b 1
 findstr /l /c:"'slotqueuecheck'" "%~dp1jobs\opus_job_head.ps1" >nul 2>&1
 exit /b %ERRORLEVEL%

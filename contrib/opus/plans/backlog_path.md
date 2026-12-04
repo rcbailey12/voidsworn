@@ -166,6 +166,7 @@ death integration and wreck work. Weapon waves can use the installed hulls indep
   bow and faction colour at 170 and close detail equally. The Sunward 2446 pilot stands. These contrast picks
   precede detail rollout past Sunward. B20_11 is a temporary Chorus comparison while 1291 builds its replacements.
   R545 (Dec 3): the paint route stopped after run 5; 2569 now tunes the battle lighting, then 2851's surfaces add relief.
+- Wave 1b, surface language (2851, R540): Sunward, Eclipse and Meridian kits each get their own surface; 2483, 1412, 1423 and the Wave 4 rebakes build on it.
 - **Wave 2, finish the kit and rebuilds.** Work in each picked layout. Prepare 1681's H4_11, the 1684 Hullbreaker
   and 2411 Glasswright diets and the required articulated mounts on V16_37 and D20_23. Issue 2483 is at run 4
   build-sheet review for Bastion Hammer V17_37 and Hearth V18_51. After sheet acceptance build both on the 2446

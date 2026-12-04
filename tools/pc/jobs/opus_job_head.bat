@@ -17,7 +17,8 @@ rem                                   must equal the pin. Sets OJ_REPO.
 rem   (OJ_SLOTS=1, issue 1659: checkout resets a warm slot under voidsworn_test\slots to the pin instead of a fresh
 rem                                   checkout; OJ_SLOT_KIND gpu (default) or cpu; the slot is held from the first
 rem                                   checkout to the tail; side files go to OJ_OUT\<name>_ships_*.txt. Sets OJ_REPO.)
-rem   ships                           copies built hulls from LB_SHIPS (default build\godot) into OJ_REPO: gen whole with
+rem   ships                           on a slot, verifies the fleet synced by checkout from build\godot. Off-slot only,
+rem                                   copies built hulls from LB_SHIPS (default build\godot) into OJ_REPO: gen whole with
 rem                                   /E (gen\manifest.json must arrive), assets\ships with /E /XC /XN /XO /XF
 rem                                   manifest.json README.md a4_props.gd *.uid /XD test previews; robocopy 8 or more fails,
 rem                                   then fails if any tracked file in OJ_REPO differs from the pin, or if any copied
@@ -148,12 +149,12 @@ rem ------------------------------------------------------------------ ships
 :oj_ships
 if not defined OJ_REPO (echo opus_job_head: ships before checkout & exit /b 2)
 if defined JW_STOP (>> "%OJ_ST%" echo skipped ships: an earlier step failed & exit /b 1)
+if "%OJ_SLOTS%"=="1" goto oj_verify_ships
 if not defined LB_SHIPS set "LB_SHIPS=%OJ_VT%\build\godot"
 if not exist "%LB_SHIPS%\gen" (call "%JW%" fail "no built ships at %LB_SHIPS%\gen" & exit /b 1)
 >> "%OJ_ST%" echo ships from %LB_SHIPS% into %OJ_REPO%
 rem The tail's checkout removal proves each copied ship file unchanged against this source.
 > "%OJ_OUT%\ships_source.txt" echo %LB_SHIPS%
-if "%OJ_SLOTS%"=="1" if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" seedships "%LB_SHIPS%" >> "%OJ_ST%" 2>&1
 rem gen is untracked and copied whole with no skip flags, so the source always wins (as get_ship_files.bat does): its
 rem manifest.json is what the game reads to find the built hulls. The /XF list is for assets\ships only, where
 rem manifest.json is the tracked checksum list (RUN1262C dropped gen\manifest.json and every hull drew as a placeholder).
@@ -164,15 +165,18 @@ if exist "%LB_SHIPS%\assets\ships" robocopy "%LB_SHIPS%\assets\ships" "%OJ_REPO%
 if errorlevel 8 (call "%JW%" fail "ships copy assets, see %OJ_SIDE%_ships_assets.txt" & exit /b 1)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" tracked "%OJ_REPO%" >> "%OJ_ST%" 2>&1
 if errorlevel 1 (call "%JW%" fail "tracked files changed by the ships copy in %OJ_REPO%" & exit /b 1)
+:oj_verify_ships
 rem The two copies are separate passes, so a ship published in between would pair a new glb with an old cache
 rem (Artoo, PR 1324). Every copied ship must match its cache stamp; the measured hulls go to <repo>_ships_identity.txt.
 rem OJ_NEED_HULLS (optional, codes split by spaces) names the hulls the job's fixtures draw; each must be a matching ship.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" shipcheck "%OJ_REPO%" "%OJ_SIDE%_ships_identity.txt" "%OJ_NEED_HULLS%" >> "%OJ_ST%" 2>&1
 if errorlevel 1 (call "%JW%" fail "ships do not match their cache in %OJ_REPO%, see %OJ_ST%" & exit /b 1)
+if "%OJ_SLOTS%"=="1" goto oj_share_ships
 rem Issue 1497: the hashes of what was copied, so the tail can prove these files unchanged even after a publish moves
 rem build\godot on during the job. A record that cannot be written only means the tail proves less; it never fails the job.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" shiprecord "%OJ_REPO%" "%OJ_SIDE%_ships_copied.txt" "%LB_SHIPS%" >> "%OJ_ST%" 2>&1
 if errorlevel 1 >> "%OJ_ST%" echo note: the ships copy record could not be written; the tail proves copies against build\godot only
+:oj_share_ships
 if "%OJ_SLOTS%"=="1" if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" ships >> "%OJ_ST%" 2>&1
 if "%OJ_SLOTS%"=="1" if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" seedimports "%OJ_SIDE%_ships_identity.txt" "%JW_GODOT%" >> "%OJ_ST%" 2>&1
 rem Every checkout in one job must measure the same fleet: a publish between two checkouts (OLD and NEW arms) would
@@ -220,8 +224,11 @@ set "OJ_RELAY_LOG=%OJ_VT%\%OJ_JOB%\relay_%OJ_LEAF%.txt"
 set "OJ_SENT="
 if "%OJ_PRE%"=="1" goto oj_relay_done
 if defined PC_TEST_HELPER goto oj_relay_done
+if "%OJ_SLOTS%"=="1" >> "%OJ_ST%" echo [%date% %time%] relay start gpu=none
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HERE%..\relay_push.ps1" "%OJ_JOB%" "%OJ_OUT%" results > "%OJ_RELAY_LOG%" 2>&1
+set "OJ_RELAY_RC=%ERRORLEVEL%"
 if not errorlevel 1 set "OJ_SENT=1"
+if "%OJ_SLOTS%"=="1" >> "%OJ_ST%" echo [%date% %time%] relay end gpu=none exit=%OJ_RELAY_RC%
 :oj_relay_done
 if defined OJ_DROP powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" dropcheckouts "%OJ_OUT%" >> "%OJ_RELAY_LOG%" 2>&1
 rem Issue 1396: if the automatic relay fails, a hidden waiter (dropwait) asks

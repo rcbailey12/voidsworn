@@ -203,14 +203,17 @@ function Seed-SlotImports($slot, $repo, $key) {
   } finally { $lock.Dispose() }
 }
 
-function Seed-SlotShipPayloads($slot, $repo, $source) {
+function Seed-SlotShipPayloads($slot, $repo, $source, $fleet = $null) {
   $pool = Assert-PayloadPath $slotsRoot 'shared_payloads'
   if (-not [IO.Directory]::Exists($pool)) { return }
   $lock = [IO.File]::Open((Assert-PayloadPath $pool '.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
   try {
     $receipt = Get-PayloadReceipt $slot
     $bytes = 0L
-    foreach ($relative in @(Get-LargeSlotPayloads $source 'ships' -ShipSource)) {
+    $paths = if ($null -ne $fleet) {
+      foreach ($rel in $fleet.Keys) { if ($fleet[$rel].Length -ge 1MB) { $rel.Substring(6) } }
+    } else { Get-LargeSlotPayloads $source 'ships' -ShipSource }
+    foreach ($relative in $paths) {
       if ($relative -match '^assets/ships/(?:test/|previews/|(?:manifest\.json|README\.md|a4_props\.gd)$)' -or
           ($relative -match '^assets/ships/' -and $relative.EndsWith('.uid'))) { continue }
       $target = 'godot/' + $relative

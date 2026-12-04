@@ -283,6 +283,7 @@ async function main() {
     await fails(transaction(() => 'never', edgeCheck, 1000, edgeClock), /admission timed out/);
   } finally { await new Promise(resolve => heldLock.close(resolve)); }
   pass('admission deadline also covers a busy slot lock');
+  await liveClaimWaits();
   const workers = [1, 2, 3, 4].map(() => {
     const p = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { windowsHide: true });
     children.push(p); return p;
@@ -310,15 +311,18 @@ async function main() {
   assert.equal(rs.read('gpu_solo'), null, 'cancellation must release the pending solo reservation');
   workers[3] = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { windowsHide: true });
   children.push(workers[3]);
-  // Two shared slots stay held, so a solo waiter reserves gpu_solo and drains; on the fake clock it times out and must
-  // release the reservation it made.
+  // A solo waiter reserves gpu_solo while draining. If the gate closes, the live jobs no longer explain its wait.
   let sawReservation = false;
-  const soloClock = fakeClock(() => { if (rs.read('gpu_solo')) sawReservation = true; });
+  const soloClock = fakeClock(() => {
+    if (rs.read('gpu_solo')) sawReservation = true;
+    put(path.join(raceRoot, 'gpu_go.txt'), 'GPU not cleared');
+  });
   const waiterIdentity = (await rs.identify([workers[3].pid])).get(workers[3].pid);
   await fails(admit(rs, { ...holder(workers[3].pid, 'solo'), ...waiterIdentity, token: 'timed-solo', weight: 1 },
-    { waitSeconds: 1, clock: soloClock }), /admission timed out/);
+    { waitSeconds: 2, clock: soloClock }), /admission timed out after 2 seconds/);
   assert(sawReservation, 'the solo waiter never reserved gpu_solo');
   assert.equal(rs.read('gpu_solo'), null, 'timeout must release the pending solo reservation');
+  put(path.join(raceRoot, 'gpu_go.txt'), 'GPU cleared');
   pass('pending solo releases on cancellation and on admission timeout');
   // Issue 1174: ship_job.bat waits up to 3600 s for the GPU; more than that is refused before any waiting.
   assert.equal(MAX_WAIT_SECONDS, 3600);
@@ -407,6 +411,80 @@ async function main() {
   if (process.platform === 'win32') await windowsWatchdog();
   else console.log('SKIP Windows watchdog integration (runs on Windows standing checks)');
   console.log(`PASS GPU slot checks (${passed} groups)`);
+}
+
+async function liveClaimWaits() {
+  const tx = (fn, check) => { check?.(); return fn(); };
+  const identify = pids => new Map(pids.filter(pid => pid !== 9).map(pid => [pid, identity(pid)]));
+  const solo = { ...holder(1, 'solo'), issue: 'timing run' };
+  function setup(name) {
+    const home = path.join(root, name);
+    put(path.join(home, 'gpu_go.txt'), 'GPU cleared');
+    return new Slots(home, identify);
+  }
+  for (const queued of [false, true]) {
+    const slots = setup(queued ? 'queued-solo-wait' : 'active-solo-wait');
+    if (queued) assert(await slots.step({ ...holder(3), issue: 'render' }, undefined, { tx }));
+    assert.equal(!!await slots.step(solo, undefined, { tx }), !queued);
+    assert.equal(slots.read('gpu_solo').token, solo.token);
+
+    const waits = [];
+    const clock = fakeClock(() => {
+      if (clock.t === 301000) assert(!slots.snapshot('2').size, 'shared claimed early');
+      if (queued && clock.t === 310000) slots.write('gpu_slot_1', solo);
+    });
+    slots.identify = pids => {
+      if (clock.t === 325000) {
+        // Release during the lookup. The changed snapshot needs one more poll, even past 300 s.
+        slots.write('gpu_slot_1', null);
+        slots.write('gpu_solo', null);
+      }
+      return identify(pids);
+    };
+    const result = await admit(slots, holder(2), { waitSeconds: 300, clock, tx, onWait: line => waits.push([clock.t, line]) });
+    assert.equal(result.token, '2');
+    assert.equal(clock.t, 326000);
+    assert.deepEqual(waits, [60, 120, 180, 240, 300].map(s =>
+      [s * 1000, `WAIT behind ${queued ? 'render (shared), ' : ''}timing run (solo)`]));
+  }
+  pass('shared waits past 300 s behind a live active or queued solo claim, logs its blockers, and admits on release');
+
+  const dead = setup('dead-solo-wait');
+  dead.write('gpu_slot_1', holder(9, 'solo'));
+  dead.write('gpu_solo', holder(9, 'solo'));
+  capacity(dead.root, 0); // The old claim is cleaned up. Without VRAM, there is still no reason to extend the wait.
+  const deadClock = fakeClock();
+  await fails(admit(dead, holder(2), { waitSeconds: 300, clock: deadClock, tx }), /admission timed out after 300 seconds/);
+  assert.equal(deadClock.t, 300000);
+  assert.equal(used(dead).length, 0);
+  assert.equal(dead.read('gpu_solo'), null);
+
+  const orphan = setup('dead-owner-live-child');
+  orphan.write('gpu_slot_1', { ...holder(9), child: identity(3) });
+  assert.equal(await orphan.step(solo, undefined, { tx }), null);
+  const orphanClock = fakeClock();
+  await fails(admit(orphan, holder(2), { waitSeconds: 300, clock: orphanClock, tx }), /admission timed out after 300 seconds/);
+  assert.equal(orphanClock.t, 300000);
+  assert.equal(orphan.read('gpu_slot_1').child.pid, 3, 'the surviving child must keep its claim');
+  pass('a stale solo claim is cleaned up, and a dead owner does not extend the 300 s wait even if its child is still live');
+
+  const capped = setup('live-solo-cap');
+  assert(await capped.step(solo, undefined, { tx }));
+  const capClock = fakeClock();
+  await fails(admit(capped, holder(2), { waitSeconds: 300, clock: capClock, tx }), /admission timed out after 3600 seconds/);
+  assert.equal(capClock.t, 3600000);
+  assert.equal(capped.read('gpu_solo').token, solo.token);
+  pass('a live blocker cannot extend admission past 3600 s');
+
+  // Artoo on PR 2892: a solo waiter behind a live shared job keeps the normal limit with the gate open.
+  const soloWait = setup('solo-behind-shared');
+  assert(await soloWait.step({ ...holder(3), issue: 'render' }, undefined, { tx }));
+  const soloWaitClock = fakeClock();
+  await fails(admit(soloWait, { ...holder(4, 'solo'), issue: 'timing run' }, { waitSeconds: 300, clock: soloWaitClock, tx }),
+    /admission timed out after 300 seconds/);
+  assert.equal(soloWaitClock.t, 300000);
+  assert.equal(soloWait.read('gpu_solo'), null, 'timeout must release the pending solo reservation');
+  pass('a solo waiter behind a live shared job still times out at 300 s');
 }
 
 async function lookupContention() {

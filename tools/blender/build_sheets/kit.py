@@ -256,6 +256,38 @@ class Kit:
         second smaller slab stacked on some (a thickness step), a few in trophy colours; none under a mount (keep-outs).
         spec: dict(seed, size=(lo, hi), thick=(lo, hi), skip, stack, mats={mat: weight}, faces=[0..7], inv='inventory id')
         courses=True lays the plates in courses instead (_plates_courses, opt-in)"""
+        if KIT_NAME == 'eclipse':
+            return HP.lay_panels(self, name, rings, spec.get('faces', range(len(rings[0]))),
+                                 spec.get('inv'), size=spec.get('size', (.3, .4)),
+                                 mats=tuple(spec.get('mats', ('shade2', 'violet'))))
+        if KIT_NAME == 'voidsworn':
+            out, (rv, rf), count = HP.forged_plates(
+                rings, spec.get('faces', range(len(rings[0]))), spec.get('size', (.3, .5)),
+                spec.get('thick', (.02, .03)), spec.get('mats', {'siron': 1, 'siron2': 1}),
+                seed=spec.get('seed', 1), keep=lambda p, reach: any(
+                    (p - q).length < r + reach * .6 for q, r in self.keepouts))
+            for mat, (v, f) in out.items():
+                if f:
+                    self._obj(f'{name}_plates_{mat}', v, f, mat, grp='hull')
+            if rv:
+                self._obj(f'{name}_rivets', rv, rf, 'sworn', grp='hull')
+            inv = spec.get('inv', ())
+            for iid in ([inv] if isinstance(inv, str) else inv):
+                self.built.append(dict(id=name + '_plates', kind='plate', inv=[iid], shaped=True,
+                                       detailed=count > 0, subs=['strake', 'rib', 'rivet']))
+            return
+        if KIT_NAME == 'hegemony':
+            out, count = HP.module_panels(rings, spec.get('faces', range(len(rings[0]))),
+                                          keep=lambda p, reach: any(
+                                              (p - q).length < r + reach for q, r in self.keepouts))
+            for mat, (v, f) in out.items():
+                if f:
+                    self._obj(f'{name}_panels_{mat}', v, f, mat, grp='hull')
+            inv = spec.get('inv', ())
+            for iid in ([inv] if isinstance(inv, str) else inv):
+                self.built.append(dict(id=name + '_panels', kind='plate', inv=[iid], shaped=True,
+                                       detailed=count > 0, subs=['panel', 'seam', 'module']))
+            return
         if spec.get('courses'):
             return self._plates_courses(name, rings, spec)
         import random
@@ -841,7 +873,7 @@ class Kit:
                                                                     length=max(2.5 * 2 * rad, 0.22 * self.length))]))
         feature = dict(id=fid, kind='engine', what=(getattr(HP, 'ENGINE_WHAT', 'engine, bell %.1f across') % (2 * rad)), count=1,
                        pos=tuple(p), aim=(180.0, 0.0), src=src, note=note, exit=tuple(p), radius=rad, inv=[inv] if isinstance(inv, str) else list(inv))
-        if (kw or {}).get('craft') and 'w' in part.fit and 'h' in part.fit:
+        if ((kw or {}).get('craft') or part.fit.get('rectangular_exit')) and 'w' in part.fit and 'h' in part.fit:
             feature['aperture'] = [part.fit['w'], part.fit['h']]
         self.features.append(feature)
 

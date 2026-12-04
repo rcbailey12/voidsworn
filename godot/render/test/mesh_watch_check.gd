@@ -103,13 +103,23 @@ func _run() -> void:
 	check(_rim(late), "a hull whose material was set two frames late did not get its rim")
 	check(_fogless(late), "a hull whose material was set two frames late did not get the nebula fog guard")
 
-	# 5 (issue 1315): a faction with READ rim_light 0 (the Glasswrights) stays off both rim lights but keeps the fog guard
+	# 5 (issue 1315): a faction with READ rim_light 0 (the Glasswrights) stays off both rim lights but keeps the fog guard.
+	# Issue 2569 (R545): even the soft rim pushes the V2 pearl over the bloom threshold.
+	LOOK.v2_force = 0
 	var pale := _mesh(null)
 	scene.add_child(pale)
 	pale.set_surface_override_material(0, LOOK.hull(StandardMaterial3D.new(), "ithar", true))
 	await _frames(2)
-	check(not _rim(pale), "a Glasswright hull joined a rim light layer (READ ithar rim_light is 0)")
+	check(not _rim(pale), "a legacy Glasswright hull joined a rim light layer (READ ithar rim_light is 0)")
 	check(_fogless(pale), "a Glasswright hull lost the nebula fog guard")
+	LOOK.v2_force = 1
+	var pearl := _mesh(null)
+	scene.add_child(pearl)
+	pearl.set_surface_override_material(0, LOOK.hull(StandardMaterial3D.new(), "ithar", true))
+	await _frames(2)
+	LOOK.v2_force = -1
+	check(not _rim(pearl), "a V2 Glasswright hull joined a rim light layer")
+	check(_fogless(pearl), "a V2 Glasswright hull lost the nebula fog guard")
 
 	scene.queue_free()
 	await _frames(2)
