@@ -4,6 +4,7 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -21,10 +22,20 @@ sys.path.insert(0, str(ROOT / 'tools'))
 from picture_provenance import Review, sidecar, verify
 
 LINEUP = 'a306e1e731b28c3c3de830f654125c85ca8ef39b'
+R545 = '9563f51030e6aacb3842b73e0f47bdeb07417503'
+KEY_R545 = (.70, .13, .70)
+KEY_SEAT = '\tkey.directional_shadow_max_distance = 600.0\n'
+KEY_PROBE = '''\tvar quarter_turn := args.has("key-quarter-turn")
+\tif quarter_turn:
+\t\tkey.transform = key.transform.rotated(Vector3.UP, PI / 2.0)
+\tvar key_dir := key.transform.basis.z
+\treport["key_yaw"] = 90 if quarter_turn else 0
+\treport["key_direction"] = [key_dir.x, key_dir.y, key_dir.z]
+'''
 TITLE = 'variant bake, not installed'
 VT = Path.home() / 'Downloads' / 'voidsworn_test'
 INSTALLED = VT / 'build' / 'godot'
-SHOTS = VT / 'board_d' / 'issue-2878' / 'shots'
+SHOTS = VT / 'board' / 'issue-2878' / 'shots'
 BLENDER = VT / 'blender' / 'blender-4.5.14-windows-x64' / 'blender.exe'
 GODOT = VT / 'godot' / 'Godot_v4.7.2-stable_win64_console.exe'
 RECIPE = ROOT / 'tools' / 'recipe'
@@ -37,7 +48,9 @@ PILOTS = {
 VARIANTS = {
     'G1': 'Calm marble',
     'G2': 'Deep leaves',
+    'G2s': 'Deep leaves, satin pearl',
     'G3': 'Etched pearl',
+    'G3s': 'Etched pearl, satin pearl',
     'G4': 'Smoked glass',
     'G5': 'Weathered elite',
     'C1': 'Wet chitin',
@@ -48,12 +61,18 @@ VARIANTS = {
     'A1': 'Segmented carapace',
     'A2': 'Grown-in plates',
     'A3': 'Shell and spine',
+    'C1+A3b': 'Wet chitin, spine grown into shell',
 }
 GROUPS = {
     'G': ('G', 'G0', ('G1', 'G2', 'G3', 'G4', 'G5')),
     'C': ('C', 'C0', ('C1', 'C2', 'C3', 'C4', 'C5')),
     'A': ('C', 'C0', ('A1', 'A2', 'A3')),
+    'GF': ('G', 'G0', ('G2', 'G2s', 'G3', 'G3s')),
+    'AF': ('C', 'C0', ('A3', 'C1+A3b')),
 }
+BAKE_MODES = {'finalists': ['GF', 'AF'], 'full': ['G', 'C', 'A'], 'armour': ['A']}
+ARMOUR_GROUPS = {'A', 'AF'}
+ARMOUR_VARIANTS = {variant for key in ARMOUR_GROUPS for variant in GROUPS[key][2]}
 CONTROLS = {'G0', 'C0'}
 REGIONS = ('bow', 'mid', 'stern', 'belly')
 CAMERAS = (26, 170)
@@ -85,8 +104,9 @@ def cmd_args(*args):
     args = tuple(map(str, args))
     if any(any(c in arg for c in '"%\r\n') for arg in args):
         raise ValueError('unsupported character in PC job command')
-    # A bare count stays unquoted: run_timeout.ps1 needs the seconds as a plain number (2878 r1 bake, exit 125).
-    return '"' + ' '.join(arg if arg.isdigit() else f'"{arg}"' for arg in args) + '"'
+    # The watchdog reads the raw line for seconds and flags like --headless.
+    # Quote paths and values, but leave safe switches and counts bare.
+    return '"' + ' '.join(arg if re.fullmatch(r'\d+|-[-\w]+', arg, re.ASCII) else f'"{arg}"' for arg in args) + '"'
 
 
 def run(log, program, *args, env=None):
@@ -135,7 +155,7 @@ def preflight():
 
 
 def pilot_for(variant):
-    return PILOTS['C' if variant.startswith('A') else variant[0]]
+    return PILOTS['C' if variant in ARMOUR_VARIANTS else variant[0]]
 
 
 def geometry_hash(path):
@@ -238,8 +258,11 @@ def bake_one(out, variant, pin):
     run(leg / 'stage5.txt', RECIPE / '5_paint_bake.bat', env=env)
     log = (paint / 'log_bake.txt').read_text(encoding='utf-8', errors='replace')
     coverage = None
-    if variant.startswith('A'):
+    if variant in ARMOUR_VARIANTS:
         coverage = armour_coverage(log, code, variant)
+        if variant == 'C1+A3b' and not all((f'[2878] {code} {variant} preview stack' in log,
+                                            re.search(r'\[2878\] B21_11 C1\+A3b: [78] crest-welded blades', log))):
+            raise ValueError(f'{variant}: stage 5 did not select both wet chitin and the fused spine')
     elif variant in CONTROLS:
         if '[2878]' in log:
             raise ValueError(f'{variant}: fresh control unexpectedly selected a variant')
@@ -287,8 +310,10 @@ def compare_exports(exports, groups):
             same_geometry = test['geometry_sha256'] == base['geometry_sha256']
             if (test['hard_points'], test['weapons']) != (base['hard_points'], base['weapons']):
                 raise ValueError(f'{variant}: fitted hard points or weapon arcs differ from {control}')
-            if same_geometry == (group == 'A') or test['files'] == base['files']:
+            if same_geometry == (group in ARMOUR_GROUPS) or test['files'] == base['files']:
                 raise ValueError(f'{variant}: wrong geometry or unchanged export versus {control}')
+        if group == 'AF' and exports['A3']['geometry_sha256'] == exports['C1+A3b']['geometry_sha256']:
+            raise ValueError('C1+A3b retained the old A3 spine geometry')
 
 
 def bake(groups):
@@ -320,28 +345,40 @@ def installed_receipts():
                          **cache_receipt(INSTALLED, row[3])) for row in PILOTS.values()}
 
 
-def private_project(out, install):
+def capture_bench(game, rendered_pin):
+    """Add a key-only probe to the private R545 bench, never to the game tree."""
+    bench = game / 'bench' / 'look_bench.gd'
+    if rendered_pin == R545:
+        source = bench.read_text(encoding='utf-8')
+        if source.count(KEY_SEAT) != 1:
+            raise ValueError('R545 look bench key seat changed')
+        bench.write_text(source.replace(KEY_SEAT, KEY_SEAT + KEY_PROBE), encoding='utf-8', newline='\n')
+    return dict(rendered_game_commit=rendered_pin, bench_sha256=file_hash(bench),
+                battle_grade=rendered_pin == R545)
+
+
+def private_project(out, install, rendered_pin):
     game = out / 'godot'
     if game.exists():
         raise ValueError(f'private capture project already exists: {game}')
-    # Use the actual Dec 3 game tree so a later change to the Board light rig
-    # cannot contaminate an exterior-only comparison. Never patch an installed tree.
-    with subprocess.Popen(['git', '-C', ROOT, 'archive', LINEUP, 'godot'], stdout=subprocess.PIPE) as archive:
+    # Use the pinned game tree, independent of the branch's merge history and installed scripts.
+    with subprocess.Popen(['git', '-C', ROOT, 'archive', rendered_pin, 'godot'], stdout=subprocess.PIPE) as archive:
         with tarfile.open(fileobj=archive.stdout, mode='r|') as stream:
             stream.extractall(out, filter='data')
         if archive.wait():
-            raise ValueError(f'could not unpack lineup rig {LINEUP}')
+            raise ValueError(f'could not unpack lighting rig {rendered_pin}')
+    rig = capture_bench(game, rendered_pin)
     # Picture provenance reads res://tools/picture_font.json, which lives at the repo root, not under godot/
-    # (2878 armour sheets died with "save error 20" without it). Take it from the same lineup commit.
+    # (2878 armour sheets died with "save error 20" without it). Take it from the game pin.
     (game / 'tools').mkdir(parents=True, exist_ok=True)
     (game / 'tools' / 'picture_font.json').write_bytes(
-        subprocess.run(['git', '-C', ROOT, 'show', f'{LINEUP}:tools/picture_font.json'],
+        subprocess.run(['git', '-C', ROOT, 'show', f'{rendered_pin}:tools/picture_font.json'],
                        check=True, capture_output=True).stdout)
     # This describes the archive's scripts and renderer, not the hull assets
     # layered over it. The latter get their own receipts.
-    date = git('show', '-s', '--format=%ct', LINEUP)
+    date = git('show', '-s', '--format=%ct', rendered_pin)
     write(game / 'build_info.json',
-          dict(commit=LINEUP, commit_date=datetime.fromtimestamp(int(date), timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')))
+          dict(commit=rendered_pin, commit_date=datetime.fromtimestamp(int(date), timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')))
     shutil.copytree(INSTALLED / 'gen', game / 'gen')
     for _, _, _, code, _ in PILOTS.values():
         if cache_receipt(game, code) != {k: install[code][k] for k in ('manifest_row', 'scene_sha256', 'files')}:
@@ -349,20 +386,24 @@ def private_project(out, install):
     step(out / 'import.txt', 2400, GODOT, '--headless', '--path', game, '--import', cpu=True)
     if not (game / '.godot' / 'global_script_class_cache.cfg').is_file():
         raise ValueError('private Godot import did not produce its class cache')
-    return game
+    return game, rig
 
 
-def bench_rows(pilots):
-    return dict(cameras=list(CAMERAS), cell=[1920, 1080], crop={str(c): [1920, 1080] for c in CAMERAS},
+def bench_rows(pilots, cameras):
+    return dict(cameras=list(cameras), cell=[1920, 1080], crop={str(c): [1920, 1080] for c in cameras},
                 rows=[dict(strict=True, id=f'intact_{code}', label=f'{code} intact', group='Intact cruisers',
                            tgt=[fac, 'Cruiser'], expect_code=code, windows=[['event', .2, 1]],
                            key=0, **{'do': 'hold'}) for fac, _, _, code, _ in pilots])
 
 
-def capture(game, leg, pin, pilots, assets):
+def capture(game, leg, pin, rig, pilots, assets, *, rotated=False):
     rows = leg / 'rows.json'
-    write(rows, bench_rows(pilots))
+    leg.mkdir(parents=True, exist_ok=True)
+    write(rows, bench_rows(pilots, (26,) if rotated else CAMERAS))
     out = leg / 'bench'
+    flags = ['--battle-grade'] if rig['battle_grade'] else []
+    if rotated:
+        flags.append('--key-quarter-turn')
     env = pc_env()
     # The archive is not a Git checkout. Read its own build_info stamp, not
     # the checkout that ran this script.
@@ -370,39 +411,53 @@ def capture(game, leg, pin, pilots, assets):
     env.pop('PICTURE_STAMP_TOOL')
     log = step(leg / 'bench.txt', 1800, GODOT, '--path', game, '--rendering-method', 'forward_plus',
                '--fixed-fps', '60', '--disable-vsync', '--windowed', '--resolution', '1920x1080',
-               'res://bench/look_bench.tscn', '--', '--out', out, '--commit', LINEUP,
-               '--part', 'moments', '--moments', rows, env=env)
+               'res://bench/look_bench.tscn', '--', '--out', out, '--commit', rig['rendered_game_commit'],
+               '--part', 'moments', '--moments', rows, *flags, env=env)
     if 'LOOK_BENCH_DONE' not in log or any(s in log for s in ('SCRIPT ERROR', 'placeholder hull', 'CODE MISMATCH')):
         raise ValueError(f'{leg.name}: look bench did not finish cleanly')
     for pilot in pilots:
         code = pilot[3]
-        for path in bench_pictures(leg, code).values():
+        for path in bench_pictures(leg, code, rig, rotated).values():
             record = verify(path)
-            record.update(look_variant_proof=dict(rendered_game_commit=LINEUP, recipe_commit=pin,
-                                                  leg=leg.name, asset=assets[code]))
+            record['look_variant_proof'] = frame_receipt(leg, pin, rig, rotated, assets[code])
             write(sidecar(path), record)
 
 
-def bench_pictures(leg, code):
+def frame_receipt(leg, pin, rig, rotated, asset):
+    return dict(rig, recipe_commit=pin, leg=leg.parent.name if rotated else leg.name,
+                key_yaw=90 if rotated else 0, asset=asset)
+
+
+def bench_pictures(leg, code, rig, rotated=False):
     bench = leg / 'bench'
     report = read(bench / 'bench.json')
-    if (report.get('commit') != LINEUP or report.get('warnings') or 'RTX 5080' not in report.get('adapter', '')
+    rendered_pin = rig['rendered_game_commit']
+    if (report.get('commit') != rendered_pin or report.get('warnings') or 'RTX 5080' not in report.get('adapter', '')
+            or report.get('bench_sha256') != rig['bench_sha256'] or report.get('battle_grade', False) != rig['battle_grade']
             or not all(report.get(k) is True for k in ('fleet_lighting', 'ship_look_v2', 'wounds_v2'))):
-        raise ValueError(f'{leg.name}: wrong capture source, diagnostics, adapter or lineup settings')
+        raise ValueError(f'{leg}: wrong capture source, diagnostics, adapter or lighting settings')
+    if rendered_pin == R545:
+        x, y, z = KEY_R545
+        expected = (z, y, -x) if rotated else (x, y, z)
+        actual = report.get('key_direction', [])
+        if (report.get('key_yaw') != (90 if rotated else 0) or len(actual) != 3
+                or not all(math.isclose(a, e / math.hypot(*expected), abs_tol=1e-5) for a, e in zip(actual, expected))):
+            raise ValueError(f'{leg}: bench did not draw the expected direction of the key')
+    cameras = (26,) if rotated else CAMERAS
     stills = {}
     for row in report['stills']:
         if row.get('id') != f'intact_{code}':
             continue
         cam = row.get('cam')
-        if row.get('code') != code or row.get('sim_only') or cam not in CAMERAS or cam in stills:
+        if row.get('code') != code or row.get('sim_only') or cam not in cameras or cam in stills:
             raise ValueError(f'{leg.name}: bad bench row {row}')
         path = bench / 'moments' / f'intact_{code}__c{cam}.png'
         provenance = verify(path)
-        if (row['file'] != f'moments/{path.name}' or provenance['source_commit'] != LINEUP
+        if (row['file'] != f'moments/{path.name}' or provenance['source_commit'] != rendered_pin
                 or provenance['source_dirty']):
             raise ValueError(f'{leg.name}: wrong image or provenance for {code} at camera {cam}')
         stills[cam] = path
-    if set(stills) != set(CAMERAS):
+    if set(stills) != set(cameras):
         raise ValueError(f'{leg.name}: missing camera for {code}')
     return stills
 
@@ -411,20 +466,24 @@ def label(draw, point, text, size, fill):
     draw.text(point, text, font=ImageFont.load_default(size=size), fill=fill)
 
 
-def make_sheet(out, dest, pin, group, installed, exports):
+def make_sheet(out, dest, pin, rig, group, installed, exports, *, rotated=False):
     prefix, control, variants = GROUPS[group]
     _, _, _, code, faction = PILOTS[prefix]
     cells = ['Today', control, *variants]
     battle_w, battle_h = (BATTLE[i + 2] - BATTLE[i] for i in range(2))
     crop = CLOSE[code]
     close_w, close_h = (crop[i + 2] - crop[i] for i in range(2))
-    cell_w = 3 * battle_w + close_w + 36
+    cell_w = close_w + 24 if rotated else 3 * battle_w + close_w + 36
     board = Image.new('RGB', (cell_w * len(cells) + 16, 720), '#141b25')
     draw = ImageDraw.Draw(board)
-    basis = ('armour changes only, same paint and fitted points' if group == 'A'
-             else 'paint changes only, matching exported geometry and fitted points')
+    basis = {'A': 'armour changes only, same paint and fitted points',
+             'AF': 'A3 uses stock paint. C1+A3b changes armour and paint. Same fitted points.'}.get(
+                 group, 'paint changes only, matching exported geometry and fitted points')
     label(draw, (14, 5), f'{code}  |  {faction}  |  {TITLE}  |  {control} = fresh kit, switch off  |  {basis}', 20, '#e8ecf3')
-    label(draw, (14, 30), f'Rendered game (Dec 3 lineup) {LINEUP}   |   Reviewed recipe and export {pin}',
+    light = 'R545 battle key' if rig['battle_grade'] else 'Dec 3 lineup key'
+    if rotated:
+        light += ' +90 degrees'
+    label(draw, (14, 30), f'{light}   |   Rendered game {rig["rendered_game_commit"]}   |   Recipe and checked export {pin}',
           14, '#e8ecf3')
     review = Review('pre-merge capture')
     bottom = 0
@@ -434,15 +493,23 @@ def make_sheet(out, dest, pin, group, installed, exports):
         name = ('Installed reference, not the fresh control' if variant == 'Today'
                 else 'Fresh control, switch off' if variant == control else VARIANTS[variant])
         label(draw, (x, 45), f'{variant}  |  {name}', 17, '#f5d18c')
-        frames = bench_pictures(out / variant, code)
+        leg = out / variant / 'key90' if rotated else out / variant
+        frames = bench_pictures(leg, code, rig, rotated)
         expected = installed if variant == 'Today' else exports[variant]
         for path in frames.values():
-            if verify(path).get('look_variant_proof') != dict(rendered_game_commit=LINEUP, recipe_commit=pin,
-                                                             leg=variant, asset=expected):
+            if verify(path).get('look_variant_proof') != frame_receipt(leg, pin, rig, rotated, expected):
                 raise ValueError(f'{variant}: missing rendered asset receipt')
-        far = review.open(frames[170])
         close = review.open(frames[26])
-        if far.width != 1920 or far.height < 1080 or close.width != 1920 or close.height < 1080:
+        if close.width != 1920 or close.height < 1080:
+            raise ValueError(f'{variant}: no native 1920 x 1080 frame')
+        cx = x if rotated else x + 3 * battle_w + 12
+        label(draw, (cx, y), 'Camera 26  |  full-size crop', 14, '#e8ecf3')
+        board.paste(close.crop(crop).convert('RGB'), (cx, y + 20))
+        bottom = max(bottom, y + 20 + close_h)
+        if rotated:
+            continue
+        far = review.open(frames[170])
+        if far.width != 1920 or far.height < 1080:
             raise ValueError(f'{variant}: no native 1920 x 1080 frame')
         far = far.crop(BATTLE).convert('RGB')
         board.paste(far, (x, y + 20))
@@ -456,14 +523,11 @@ def make_sheet(out, dest, pin, group, installed, exports):
         y3 = y + battle_h + 30
         label(draw, (x, y3), 'Camera 170  |  3x nearest', 14, '#e8ecf3')
         board.paste(far.resize((3 * battle_w, 3 * battle_h), Image.Resampling.NEAREST), (x, y3 + 20))
-        cx = x + 3 * battle_w + 12
-        label(draw, (cx, y), 'Camera 26  |  full-size crop', 14, '#e8ecf3')
-        board.paste(close.crop(crop).convert('RGB'), (cx, y + 20))
-        bottom = max(bottom, y3 + 20 + 3 * battle_h, y + 20 + close_h)
+        bottom = max(bottom, y3 + 20 + 3 * battle_h)
     record = review.save(board, dest)
     if record['stamp_box'][1] < bottom:
         raise ValueError(f'{dest}: provenance covered source pixels')
-    record['look_variant_proof'] = dict(rendered_game_commit=LINEUP, recipe_commit=pin, stage=TITLE,
+    record['look_variant_proof'] = dict(rig, recipe_commit=pin, stage=TITLE, key_yaw=90 if rotated else 0,
                                         installed_control=installed,
                                         checked_exports={leg: exports[leg] for leg in cells[1:]})
     write(sidecar(dest), record)
@@ -474,7 +538,7 @@ def sheets(out):
     pin = preflight()
     proof = read(out / 'baked.json')
     groups = proof['groups']
-    if (out.is_relative_to(ROOT) or groups not in [list(GROUPS), ['A']]
+    if (out.is_relative_to(ROOT) or groups not in BAKE_MODES.values()
             or proof != dict(recipe_commit=pin, groups=groups, stage=TITLE)):
         raise ValueError('use the private run folder from bake_variants.bat at this commit')
     exports = {}
@@ -491,10 +555,13 @@ def sheets(out):
     compare_exports(exports, groups)
     install = installed_receipts()
     attempt = Path(mkdtemp(prefix='capture-', dir=out))
-    game = private_project(attempt, install)
+    finalists = 'GF' in groups
+    game, rig = private_project(attempt, install, R545 if finalists else LINEUP)
     today = attempt / 'Today'
     today.mkdir()
-    capture(game, today, pin, PILOTS.values(), install)
+    capture(game, today, pin, rig, PILOTS.values(), install)
+    if finalists:
+        capture(game, today / 'key90', pin, rig, (PILOTS['G'],), install, rotated=True)
     for variant, checked in exports.items():
         pilot = pilot_for(variant)
         code = pilot[3]
@@ -506,7 +573,9 @@ def sheets(out):
         cache = cache_receipt(game, code)
         if cache['files'] != checked['files']:
             raise ValueError(f'{variant}: the bench cache did not use the checked preview bytes')
-        capture(game, leg, pin, (pilot,), {code: checked})
+        capture(game, leg, pin, rig, (pilot,), {code: checked})
+        if finalists and pilot == PILOTS['G']:
+            capture(game, leg / 'key90', pin, rig, (pilot,), {code: checked}, rotated=True)
         if cache_receipt(game, code) != cache:
             raise ValueError(f'{variant}: the private preview cache changed during capture')
     if installed_receipts() != install:
@@ -514,10 +583,15 @@ def sheets(out):
     SHOTS.mkdir(parents=True, exist_ok=True)
     for group in groups:
         code = PILOTS[GROUPS[group][0]][3]
-        kind = 'armour' if group == 'A' else 'look'
-        dest = SHOTS / f'{code}_{kind}_variants.png'
-        make_sheet(attempt, dest, pin, group, install[code], exports)
+        kind = {'G': 'look_variants', 'C': 'look_variants', 'A': 'armour_variants',
+                'GF': 'finalists', 'AF': 'finalists'}[group]
+        dest = SHOTS / f'{code}_{kind}.png'
+        make_sheet(attempt, dest, pin, rig, group, install[code], exports)
         print(f'PASS: {dest}')
+        if group == 'GF':
+            alt = SHOTS / f'{code}_{kind}_key90.png'
+            make_sheet(attempt, alt, pin, rig, group, install[code], exports, rotated=True)
+            print(f'PASS: {alt}')
 
 
 def main():
@@ -527,9 +601,10 @@ def main():
     args = parser.parse_args()
     try:
         if args.step == 'bake':
-            if args.run not in (None, Path('armour')):
-                raise ValueError('bake takes no argument, or armour for the A1 to A3 sheet only')
-            bake(['A'] if args.run else list(GROUPS))
+            mode = str(args.run) if args.run else 'finalists'
+            if mode not in BAKE_MODES:
+                raise ValueError('bake mode must be finalists, full, or armour')
+            bake(BAKE_MODES[mode])
         else:
             raw = args.run or Path(input('Paste the run folder from bake_variants.bat: ').strip().strip('"'))
             sheets(raw.resolve(strict=True))

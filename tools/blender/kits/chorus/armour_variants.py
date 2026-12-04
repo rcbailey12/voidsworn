@@ -6,16 +6,18 @@ import os
 from pathlib import Path
 from struct import pack, unpack
 
-from chorus.plates import _attributes, body_keepouts
+from chorus.plates import _attributes, body_keepouts, dorsal_spine_layout
 
-ARMOUR = ('A1', 'A2', 'A3')
+FUSED_SPINE = ('A3b', 'C1+A3b')
+ARMOUR = ('A1', 'A2', 'A3', *FUSED_SPINE)
+OLD_SPINE = ('wound_channel', 'wound_lip_0', 'wound_lip_1', 'blade_row_bone', 'blade_row_sockets')
 REGIONS = ('bow', 'mid', 'stern', 'belly')
 
 
 def preview_variant():
     variant = os.environ.get('R209_LOOK_VARIANT')
     if variant not in ARMOUR or Path(os.environ.get('R209_SHIP', '')).name != 'chorus_C11.json':
-        raise ValueError('A1 to A3 are private Chorus B21_11 armour variants')
+        raise ValueError('armour variants are private to Chorus B21_11')
     from contrast_pilot import require_preview
     root = os.environ.get('R209_PAINT_ROOT')
     if not root or os.environ.get('R209_PAINT_VARIANT'):
@@ -70,12 +72,18 @@ def replace_after_finish(K, kit, shell, skirt):
     def finish_then_armour():
         import bpy
         finish()
-        if variant == 'A3':
+        keep_collar = variant == 'A3' or variant in FUSED_SPINE
+        if keep_collar:
             keep_port_tear_collar(K, shell)
-        for obj in ((skirt,) if variant == 'A3' else (shell, skirt)):
+        for obj in ((skirt,) if keep_collar else (shell, skirt)):
             if obj is not None:
                 bpy.data.objects.remove(obj, do_unlink=True)
-        grow(K, kit, variant)
+        if variant in FUSED_SPINE:
+            for name in OLD_SPINE:
+                bpy.data.objects.remove(K.coll.objects[name], do_unlink=True)
+        body, _ = grow(K, kit, variant)
+        if variant in FUSED_SPINE:
+            fuse_spines(K, body, variant)
 
     K.finish = finish_then_armour
 
@@ -136,6 +144,12 @@ def grow(K, kit, variant):
                 f = math.sin(th)
                 clear = 0. if fitting else ease(min(bow - x, x - aft) / .24)
                 shift = (tuck * clear * f ** 4, 0., -depth * clear * f)
+                if variant in FUSED_SPINE:
+                    # A continuous, rounded crest under the blade roots. Fade
+                    # before the head and the mane, without crossing the beam.
+                    band = ease((x + .88) / .62) * ease((5.03 - x) / .65)
+                    crest = .11 * band * ease((f - .94) / .06) * clear
+                    shift = (shift[0], 0., shift[2] + crest)
                 # Stock fittings still own their holes. The skin beneath their
                 # footprints stays put and stays plated instead of opening
                 # a bare halo the size of a projected fitting.
@@ -167,3 +181,90 @@ def grow(K, kit, variant):
         raise ValueError(f'{variant}: unexpected exposed body area: {coverage}')
     print(f'[2878] B21_11 {variant} armour {json.dumps(coverage)}', flush=True)
     return body, face
+
+
+def fuse_spines(K, body, variant):
+    """Replace crest patches with flared blades that share the shell's edges."""
+    import bmesh
+    from mathutils import Vector
+
+    # Same row inputs as the B21_11 sheet. Copy the exact stock tips, not the
+    # buried bone roots. The new bases are the plated hull itself.
+    layout = list(dorsal_spine_layout((4.6, -.05, (.75, 1.23)), (7, 8), seed=611))
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+    tone, progress, ridge = (bm.verts.layers.float[k] for k in ('scute_tone', 'scute_progress', 'scute_ridge'))
+    shell = body.modifiers['shell']
+    lining = body.vertex_groups.new(name='spine_liner_thickness')
+    shell.vertex_group = lining.name
+    shell.thickness_vertex_group = .005
+    weights = bm.verts.layers.deform.verify()
+    for v in bm.verts:
+        v[weights][lining.index] = 1.
+    crown = [(face, face.calc_center_median()) for face in bm.faces
+             if face.material_index == 1 and len(face.verts) == 4]
+    aft = Vector((-1., 0., 0.))
+    for i, (x, angle, height, sweep, width, lean) in enumerate(layout):
+        root, normal = K.hpt(x, angle)
+        across = normal.cross(aft).normalized()
+        tip = root + normal * (height - .06) + aft * sweep + across * lean
+        fore = x + 1.92 * width
+        rear = x - 1.92 * width
+        if i:
+            fore = min(fore, (x + layout[i - 1][0]) / 2)
+        if i + 1 < len(layout):
+            rear = max(rear, (x + layout[i + 1][0]) / 2)
+        patch = {face for face, p in crown if face.is_valid and rear <= p.x < fore
+                 and abs(p.y - root.y) < 1.38 * width and p.z > root.z - .34}
+        if not patch:
+            raise ValueError(f'{variant}: blade {i + 1} misses its shell crest')
+        links = {loop.vert: loop.link_loop_next.vert for face in patch for loop in face.loops
+                 if any(other not in patch for other in loop.edge.link_faces)}
+        boundary = [min(links, key=lambda v: v.index)]
+        while links[boundary[-1]] != boundary[0] and len(boundary) < len(links):
+            boundary.append(links[boundary[-1]])
+        if len(set(boundary)) != len(links) or links[boundary[-1]] != boundary[0]:
+            raise ValueError(f'{variant}: blade {i + 1} has no single shell rim')
+        interior = {v for face in patch for v in face.verts} - set(boundary)
+        bmesh.ops.delete(bm, geom=list(patch), context='FACES_ONLY')
+        bmesh.ops.delete(bm, geom=list(interior), context='VERTS')
+
+        def plate(verts):
+            face = bm.faces.new(verts)
+            face.material_index = 1  # Same atlas zone as the continuous shell.
+            face.smooth = True
+            return face
+
+        ring = boundary
+        # Ease out wide and low at the plate, then narrow into the swept tip.
+        for t, radius in ((.06, .72), (.18, .52), (.36, .36), (.58, .24), (.78, .145), (.93, .052)):
+            centre = root.lerp(tip, t) + aft * (sweep * (t ** 1.55 - t))
+            inner = []
+            for v in boundary:
+                delta = v.co - root
+                a = math.atan2(delta.dot(across) / 1.38, delta.dot(aft) / 1.92)
+                flare = width * (aft * (1.92 * math.cos(a)) + across * (1.38 * math.sin(a)))
+                offset = delta.lerp(flare, ease(t / .36)) * radius
+                u = bm.verts.new(centre + offset)
+                u[tone], u[progress], u[ridge] = v[tone], v[progress], 1.
+                # Keep the inner offset inside the narrow blade instead of
+                # pushing a full hull-width liner through its opposite face.
+                u[weights][lining.index] = min(1., .65 * width * radius / shell.thickness)
+                inner.append(u)
+            for j, a in enumerate(ring):
+                k = (j + 1) % len(ring)
+                plate((a, ring[k], inner[k], inner[j]))
+            ring = inner
+        point = bm.verts.new(tip)
+        point[tone] = sum(v[tone] for v in boundary) / len(boundary)
+        point[progress] = sum(v[progress] for v in boundary) / len(boundary)
+        point[ridge] = 1.
+        point[weights][lining.index] = 0.
+        for j, a in enumerate(ring):
+            plate((a, ring[(j + 1) % len(ring)], point))
+        if any(not e.is_manifold for v in (*boundary, point) for e in v.link_edges):
+            raise ValueError(f'{variant}: blade {i + 1} is not welded into its plate')
+    bm.to_mesh(body.data)
+    bm.free()
+    body.data.update()
+    print(f'[2878] B21_11 {variant}: {len(layout)} crest-welded blades', flush=True)

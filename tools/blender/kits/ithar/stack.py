@@ -532,7 +532,7 @@ def _look_variant():
     variant = _os.environ.get('R209_LOOK_VARIANT', '')
     if not variant:
         return ''
-    if variant not in ('G1', 'G2', 'G3', 'G4', 'G5'):
+    if variant not in ('G1', 'G2', 'G3', 'G4', 'G5', 'G2s', 'G3s'):
         raise ValueError(f'unknown Glasswright look variant {variant!r}')
     if Path(_os.environ.get('R209_SHIP', '')).name != 'ithar_GP1.json':
         raise ValueError(f'{variant} is only for I15_11 (ithar_GP1)')
@@ -590,6 +590,9 @@ def surface_layers(c, zone, tiles):
     nt = c.nt
     contrast = contrast_active()
     variant = _look_variant()
+    satin = variant in ('G2s', 'G3s')
+    if satin:
+        variant = variant[:-1]  # Panes, lances and glow use the parent graph unchanged.
     zero = math_(nt, 'ADD', 0.0, 0.0)
     if zone in ('gw_pearl', 'gw_lance'):
         L = LOOK['pearl']
@@ -606,16 +609,19 @@ def surface_layers(c, zone, tiles):
         base_rough = 0.13 if (contrast and zone == 'gw_pearl') else L['game_roughness']
         if zone == 'gw_pearl' and variant in ('G4', 'G5'):
             base_rough = .34 if variant == 'G4' else .27
+        satin_shell = satin and zone == 'gw_pearl'
+        if satin_shell:
+            base_rough = .30
         rough = _m(nt, 'SUBTRACT', base_rough, _m(nt, 'MULTIPLY', line, 0.05 if contrast else 0.04))
         # Surface relief (issue 1517 floors, Nov 21): a gentle poured ripple, so the pearl is never a flat clay sheen (issue
         # 2440: the strands and silver lines no longer stand proud of it)
-        rip = node(nt, 'ShaderNodeTexNoise'); rip.inputs['Scale'].default_value = cells_per_length() * RELIEF['pearl_scale']
-        rip.inputs['Detail'].default_value = RELIEF['pearl_detail']; rip.inputs['Roughness'].default_value = 0.6
+        rip = node(nt, 'ShaderNodeTexNoise'); rip.inputs['Scale'].default_value = cells_per_length() * (.32 if satin_shell else RELIEF['pearl_scale'])
+        rip.inputs['Detail'].default_value = 0.0 if satin_shell else RELIEF['pearl_detail']; rip.inputs['Roughness'].default_value = 0.6
         nt.links.new(c.pos, rip.inputs['Vector'])
         h = _m(nt, 'SUBTRACT', height, _m(nt, 'MULTIPLY', line, 0.4))
-        h = _m(nt, 'ADD', _m(nt, 'MULTIPLY', h, RELIEF['pearl_strand']), _m(nt, 'MULTIPLY', rip.outputs['Fac'], RELIEF['pearl_ripple']))
+        h = _m(nt, 'ADD', _m(nt, 'MULTIPLY', h, RELIEF['pearl_strand']), _m(nt, 'MULTIPLY', rip.outputs['Fac'], .065 if satin_shell else RELIEF['pearl_ripple']))
         h = _m(nt, 'ADD', h, _m(nt, 'MULTIPLY', line, RELIEF['silver_line']))
-        rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', _spread(nt, rip.outputs['Fac']), RELIEF['pearl_rough']))   # mean unchanged
+        rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', _spread(nt, rip.outputs['Fac']), .075 if satin_shell else RELIEF['pearl_rough']))
         if contrast:
             # Clean optical depth where ribbons overlap (cool pearl crevice shadow, no wear or grime) plus strand sheen contrast.
             overlap = math_(nt, 'SUBTRACT', 1.0, ramp(nt, c.ao, 0.40, 0.96))
@@ -623,13 +629,15 @@ def surface_layers(c, zone, tiles):
             rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', _m(nt, 'SUBTRACT', 0.5, height), 0.06))
         if zone == 'gw_pearl':     # the scale cue (issue 2409): prism etching on the shell; the lance stays smooth
             eh, emask = etching(nt, c.x, across, etched=variant == 'G3')
+            if satin_shell and variant == 'G3':
+                eh = _m(nt, 'MULTIPLY', eh, .45)  # Keep cut prisms without the sharp specular grain.
             h = _m(nt, 'ADD', h, eh)
             etch_tint = 0.08 if contrast or variant == 'G3' else ETCH['tint']
             etch_rough = 0.14 if contrast or variant == 'G3' else ETCH['rough']
             col = _mix(nt, col, L['iris'][3], _m(nt, 'MULTIPLY', emask, etch_tint))
             rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', emask, etch_rough))
             if variant == 'G3':
-                h = math_(nt, 'ADD', h, math_(nt, 'MULTIPLY', line, .16))
+                h = math_(nt, 'ADD', h, math_(nt, 'MULTIPLY', line, .055 if satin_shell else .16))
             if variant == 'G5':
                 contact = ramp(nt, c.ao, .93, .47)
                 wear = ramp(nt, c.noise(12, 2, .58, w=4.2), .42, .70)
