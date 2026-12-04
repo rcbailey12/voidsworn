@@ -219,11 +219,14 @@ func _fire_pixels(mat: ShaderMaterial) -> void:
 	var life := float(mat.get_shader_parameter("lifetime"))
 	var end := float(mat.get_shader_parameter("impact_cell_end"))
 	var roll := float(mat.get_shader_parameter("fire_roll_end"))
+	var peak := float(mat.get_shader_parameter("split_fire_peak_s"))
 	_check(life > 0.5 and roll > 0.0 and roll < 1.0, "Sunward cruiser keeps a fire roll through half a second")
 	if life <= 0.5 or roll <= 0.0 or roll >= 1.0: return
+	_check(peak > 0.10 and peak < 0.25, "the opening gap's fire swells after ignition")
 	var gain: float = RENDER_LOOK.FX_GAIN[RENDER_LOOK.TONEMAP]
 	var soft := float(mat.get_shader_parameter("soft_flash"))
-	for age_s: float in [0.10, 0.20, 0.30, 0.40, 0.50]:
+	var white_max := 0.0
+	for age_s: float in [0.05, 0.10, 0.16, 0.20, 0.25, 0.30, 0.40, 0.50]:
 		var age := age_s / life
 		var frame := lerpf(1.0, 3.0, smoothstep(0.0, roll, age)) + (end - 3.0) * smoothstep(roll, 1.0, age)
 		var a := floori(frame)
@@ -236,21 +239,35 @@ func _fire_pixels(mat: ShaderMaterial) -> void:
 		var lit := 0
 		var warm := 0
 		var pale := 0
+		var white := 0
+		var swell := lerpf(0.54, 1.0, smoothstep(0.0, peak, age_s)) * lerpf(1.0, 0.65, smoothstep(peak, 0.40, age_s)) if peak > 0.0 else 1.0
 		for y in range(0, w, 2):
 			for x in range(0, w, 2):
 				var p := Vector2i(x, y)
 				var density := lerpf(images[0].get_pixelv(uv_a + p).a, images[0].get_pixelv(uv_b + p).a, blend)
 				var keep := lerpf(images[1].get_pixelv(uv_a + p).b, images[1].get_pixelv(uv_b + p).b, blend)
-				var alpha := smoothstep(0.015, 0.38, density) * fade
+				var coverage := smoothstep(0.015, 0.38, density)
+				var alpha := coverage * fade * swell
 				var pigment := ramp.gradient.sample(minf(sqrt(keep) * 1.13, 1.0) * cooling)
 				var rgb := pigment * gain * lerpf(1.0, 0.46, soft)
+				if peak > 0.0:
+					var radius := (Vector2(p) / float(w) - Vector2(0.5, 0.5)).length()
+					var hot := smoothstep(0.35, 0.62, keep) * coverage * (1.0 - smoothstep(0.065, 0.19, radius)) \
+						* (1.0 - smoothstep(0.07, 0.17, age_s)) * (1.0 - soft)
+					rgb = rgb.lerp(Color(3.1, 2.95, 2.58) * gain, hot)
 				if alpha * rgb.r < 0.025: continue
 				lit += 1
 				if rgb.r > rgb.b * 1.4 and rgb.r - rgb.b > 0.045: warm += 1
 				if rgb.b > 0.50 and rgb.b > rgb.r * 0.75: pale += 1
-		_check(lit >= 20 and warm >= lit * 0.75 and pale <= lit * 0.10,
-			"Sunward core at +%.2f s has visible, warm lit pixels (%d lit, %d warm, %d near-white)" % [age_s, lit, warm, pale])
-		print("PILOT_FIRE_PIXELS +%.2f s %d lit, %d warm, %d near-white" % [age_s, lit, warm, pale])
+				if alpha * rgb.b > 0.20 and rgb.g > rgb.r * 0.86 and rgb.b > rgb.r * 0.66: white += 1
+		var share := float(white) / maxi(lit, 1)
+		if age_s < 0.25: white_max = maxf(white_max, share)
+		else: _check(white == 0, "no white-hot pixels after the full-heat window")
+		if age_s in [0.10, 0.20, 0.30, 0.40, 0.50]:
+			_check(lit >= 20 and warm >= lit * 0.75 and pale <= lit * 0.10,
+				"Sunward core at +%.2f s has visible, warm lit pixels (%d lit, %d warm, %d near-white)" % [age_s, lit, warm, pale])
+		print("PILOT_FIRE_PIXELS +%.2f s %d lit, %d warm, %d near-white (%.1f%% yellow-white)" % [age_s, lit, warm, pale, share * 100.0])
+	_check(white_max >= 0.02 and white_max <= 0.14, "early split fire has a small yellow-white core (%.1f%% of lit pixels)" % (white_max * 100.0))
 
 
 func _death(root: Node, key: String, code: String, faction: String) -> void:

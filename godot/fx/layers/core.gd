@@ -280,25 +280,33 @@ static func sunward_scale(tier: String, flagship: bool, chain: float) -> Vector3
 	return Vector3(cruiser_card * row.x * chain, row.y * lerpf(0.84, 1.0, chain), row.z)
 
 
-static func sunward_chain_blast(fx, s, p: Vector3, n: Vector3, frame, tier: String, chain: float, tint: Color) -> bool:
+static func sunward_chain_blast(fx, s, p: Vector3, n: Vector3, frame, tier: String, chain: float, tint: Color, tell: bool) -> bool:
 	if PILOT.bindings(PILOT.HIT, "flash").is_empty() or PILOT.bindings(PILOT.HIT, "core").is_empty(): return false
 	var size := sunward_scale(tier, s.flagship, chain)
 	var width := size.x * DEATH.STAGING_UNITS_PER_PIXEL
+	if tell:
+		width = minf(width, float(s.hull.L) * 0.18)
 	# Same booking envelope as the gun. One decision for the flash, baked hot
 	# core and fireball together. Only the split can use the hero slot.
-	var bright := sunward_flash_ok(fx, p, size.x, size.z, false)
-	var flash_life := size.z if bright else 0.48
+	var bright := sunward_flash_ok(fx, p, size.x, size.z, false, width)
+	var flash_life := size.z if bright else (0.24 if tell else 0.48)
 	PILOT.impact_blast(fx, s, p, n, fx.now, width, size.x, flash_life, not bright, false, frame, null, true)
-	PILOT.death_fireball(fx, s, p, n, width * PILOT.IMPACT_FIRE_SHARE, size.x * PILOT.IMPACT_FIRE_SHARE,
-		not bright, frame, null, Vector3.ZERO, size.y)
-	fx.light(p, fx.now, flash_life, 7.0 if bright else 2.0, tint, 0 if bright else 3,
+	var fire_share := 0.70 if tell else PILOT.IMPACT_FIRE_SHARE
+	PILOT.death_fireball(fx, s, p, n, width * fire_share, size.x * fire_share,
+		not bright, frame, null, Vector3.ZERO, 0.16 if tell else size.y)
+	if tell and fx.quality != "low":
+		PILOT.draw(fx, PILOT.HIT, "sparks", p, n, fx.now, width, 0.20, 0.85, 0.0, not bright, s,
+			null, Vector3.ZERO, frame, true, true)
+	var power := (1.8 if bright else 0.85) if tell else (7.0 if bright else 2.0)
+	fx.light(p, fx.now, flash_life, power, tint, 0 if bright else 3,
 		DEATH.CORE_LIGHT_REACH[tier] * chain, bright)
 	return true
 
 
-static func sunward_flash_ok(fx, p: Vector3, px: float, life: float, hero: bool) -> bool:
+static func sunward_flash_ok(fx, p: Vector3, px: float, life: float, hero: bool, width := 0.0) -> bool:
 	var booked_px := px / WEAP.BURST_PX_K
-	return fx.flash_at(p, fx.now, booked_px * DEATH.STAGING_UNITS_PER_PIXEL, booked_px, life, false, hero)
+	var world := width if width > 0.0 else px * DEATH.STAGING_UNITS_PER_PIXEL
+	return fx.flash_at(p, fx.now, world / WEAP.BURST_PX_K, booked_px, life, false, hero)
 
 
 # The death's hot body, born under the core flash at the torn lip. A main ball pushed away from the impact and, above

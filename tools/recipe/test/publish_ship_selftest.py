@@ -4,7 +4,8 @@
 Receipts: the three real ones in test/publish_receipts (S9 shipjob5 R3 and CD5 r5d end "all done"; S10 shipjob5 ends "all
 done" then "pin ok <sha>") pass with their own commit and glb, and fail on another commit, a short commit, a glb other than the
 listed one, a "pin ok" of another commit, a done FAILED line, a collected file whose sha256 is not the listed one, and a checked
-file the export does not hold. Undo: publish A, publish B, undo A puts back only A (its files, scenes and manifest rows) and
+file the export does not hold. Codex receipts use a run export and a real Git main history instead of a ship_job log.
+Undo: publish A, publish B, undo A puts back only A (its files, scenes and manifest rows) and
 leaves B as published; an undo after A's live files changed refuses and touches nothing; a corrupt or missing kept copy
 is refused before anything live moves (UNDO FAILED, exit 1, never UNDO PASS); a failure forced in the middle of the live
 steps puts the published files, scenes and both manifest rows back, and a clean undo still passes afterwards. Restore after
@@ -19,6 +20,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -177,6 +179,82 @@ def check_receipts(root):
     ok('the real export json shape ({"bytes", "sha256"}, 8 files) passes, the bare form too; a wrong size or no sha256 is refused')
 
 
+def check_codex_receipt(root):
+    mirror = root / 'repo-mirror.git'
+    subprocess.run(['git', 'init', '--bare', '-q', str(mirror)], check=True)
+
+    def git(*args, data=None):
+        return subprocess.run(['git', '--git-dir', str(mirror), '-c', 'user.name=Test',
+                               '-c', 'user.email=test@example.test', *args], input=data, text=True,
+                              capture_output=True, check=True).stdout.strip()
+
+    tree = git('mktree', data='')
+    commit = git('commit-tree', tree, '-m', 'merged export ship')
+    tip = git('commit-tree', tree, '-p', commit, '-m', 'main moved on')
+    unmerged = git('commit-tree', tree, '-p', commit, '-m', 'unmerged sibling')
+    git('update-ref', 'refs/heads/main', tip)
+    git('update-ref', 'refs/heads/codex/issue-2483', unmerged)
+
+    code = 'V17_37'
+    rundir = root / 'board_b' / 'issue-2483' / 'exports' / 'run10'
+    export = rundir / code
+    export.mkdir(parents=True)
+    texture = f'{code}_base.jpg'
+    doc = json.dumps(dict(images=[dict(uri=texture)])).encode()
+    doc += b' ' * (-len(doc) % 4)
+    glb = struct.pack('<4sIII4s', b'glTF', 2, 20 + len(doc), len(doc), b'JSON') + doc
+    files = {f'{code}.glb': glb, texture: b'texture'}
+    for name, data in files.items():
+        (export / name).write_bytes(data)
+    listed = {name: dict(bytes=len(data), sha256=sha(data)) for name, data in files.items()}
+    entry = dict(name='Hammer', files=listed)
+    (export / 'manifest_entry.json').write_text(json.dumps(entry), encoding='utf-8')
+    report_path = export / f'{code}_export.json'
+    report = dict(ship='voidsworn_V17', code=code, files=listed, manifest=entry)
+    report_path.write_text(json.dumps(report), encoding='utf-8')
+
+    def receipt(pin, record):
+        return run('receipt', '--codex-export', rundir, code, pin, sha(glb), record, mirror)
+
+    record = root / 'receipt.json'
+    rc, out = receipt(commit, record)
+    assert rc == 0 and 'SHIP=voidsworn_V17' in out, out
+    data = json.loads(record.read_text(encoding='utf-8'))
+    assert data['commit'] == commit and set(data['files']) == {*files, 'manifest_entry.json'}, data
+    ok('Codex receipt accepts a verified export with a merged pin older than main')
+
+    refused = root / 'refused.json'
+    rc, out = receipt(unmerged, refused)
+    assert rc == 1 and 'not merged to main' in out and not refused.exists() and 'SHIP=' not in out, out
+    ok('Codex receipt refuses an existing commit not merged to main')
+
+    glb_path = export / f'{code}.glb'
+    glb_path.write_bytes(glb[:-1] + bytes([glb[-1] ^ 1]))
+    rc, out = receipt(commit, refused)
+    assert rc == 1 and 'listed sha256' in out and not refused.exists() and 'SHIP=' not in out, out
+    glb_path.write_bytes(glb)
+    ok('Codex receipt refuses a GLB with one changed byte')
+
+    copy = root / 'publish' / 'export' / code
+    shutil.copytree(export, copy)
+    rc, out = run('verify-codex-copy', copy, record)
+    assert rc == 0, out
+    (copy / texture).write_bytes(b'Texture')
+    rc, out = run('verify-codex-copy', copy, record)
+    assert rc == 1 and texture in out, out
+    (copy / texture).write_bytes(files[texture])
+    (copy / 'manifest_entry.json').write_text('{}', encoding='utf-8')
+    rc, out = run('verify-codex-copy', copy, record)
+    assert rc == 1 and 'manifest_entry.json' in out, out
+    ok('the staged Codex export matches its receipt and refuses changed maps or manifest entry')
+
+    del listed[texture]
+    report_path.write_text(json.dumps(report), encoding='utf-8')
+    rc, out = receipt(commit, refused)
+    assert rc == 1 and 'texture not listed' in out and not refused.exists(), out
+    ok('Codex receipt refuses a GLB that uses an unlisted texture')
+
+
 def fake_game(root):
     game = root / 'game'
     (game / 'assets' / 'ships').mkdir(parents=True)
@@ -230,8 +308,13 @@ def check_undo(root):
         rc, out = run('seal', game, code, dest)
         assert rc == 0, out
     published = snapshot(game)
-    rc, out = run('undo', game, 'A1_11', a)
-    assert rc == 0 and 'UNDO PASS A1_11' in out, out
+    saved = a / 'tool'
+    saved.mkdir()
+    for name in (TOOL.name, 'manifest_merge.py'):
+        shutil.copy2(TOOL.parent / name, saved / name)
+    undo = subprocess.run([sys.executable, '-B', str(saved / TOOL.name), 'undo', str(game), 'A1_11', str(a)],
+                          capture_output=True, text=True, cwd=saved)
+    assert undo.returncode == 0 and 'UNDO PASS A1_11' in undo.stdout, undo.stdout + undo.stderr
     now = snapshot(game)
     for k in now:
         if 'A1_11' in k:
@@ -245,7 +328,7 @@ def check_undo(root):
         assert r['B2_22'] == json.loads(published[rel.replace('/', os.sep)])['ships']['B2_22'], rel + ' B row rolled back'
         assert r['C3_33'] == json.loads(start[rel.replace('/', os.sep)])['ships']['C3_33'], rel + ' C row changed'
     assert (a / 'undone_1' / 'published' / 'assets' / 'ships' / 'A1_11' / 'A1_11.glb').read_bytes() == b'new A1_11', 'the published A is not kept aside'
-    ok('publish A, publish B, undo A: only A goes back (files, scenes, both manifest rows); B and C stay as they were')
+    ok('publish A, publish B, undo A with the saved tools: only A goes back; B and C stay as they were')
 
     rc, out = run('undo', game, 'A1_11', a)
     assert rc == 1 and 'UNDO FAILED' in out and 'UNDO PASS' not in out, out
@@ -426,6 +509,8 @@ def check_patch(root):
 def main():
     with tempfile.TemporaryDirectory() as t:
         check_receipts(Path(t))
+    with tempfile.TemporaryDirectory() as t:
+        check_codex_receipt(Path(t))
     with tempfile.TemporaryDirectory() as t:
         check_undo(Path(t))
     with tempfile.TemporaryDirectory() as t:

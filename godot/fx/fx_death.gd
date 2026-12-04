@@ -78,7 +78,7 @@ class DeathTimeline:
 	var sec_from := 0.0       # the secondaries' window, after the break
 	var sec_to := 0.0
 	var cool := 14.0          # how long the scorch on the outer plating takes to go dark
-	func _init(big: bool, cut_count: int, tier_name := "", cause := "blast", organic := false) -> void:
+	func _init(big: bool, cut_count: int, tier_name := "", cause := "blast", organic := false, split_on_core := false) -> void:
 		tier = tier_name
 		cuts = cut_count if big else 1
 		if not big:
@@ -109,6 +109,10 @@ class DeathTimeline:
 			cool = 8.6
 		if big:
 			end = cut + 0.67
+			if split_on_core:
+				# Ryan, Dec 4 2026: the Sunward explodes as it breaks. The split keeps its class time and the core
+				# fires on the split itself, instead of the split waiting for the old core cue 0.28 s later.
+				core_delay = 0.0
 			# A lance cut: the tear is the beam's straight line, drawn fast; its outer scorch lasts longest.
 			tear_full = 0.62 if cause == "cut" else cut - 0.05
 			if cause == "cut": cool *= 1.4
@@ -3955,7 +3959,7 @@ static func _death_inner(fx, s, cause: String) -> float:
 		s.set_meta("death_split", T + 0.72)
 		fx.later(T + 0.72, func l_hulk() -> void: _hulk(fx, s))
 		return 1.32
-	var timeline := DeathTimeline.new(s.death_big, int(s.get_meta("death_cut_count", 2)), s.death_tier, cause)
+	var timeline := DeathTimeline.new(s.death_big, int(s.get_meta("death_cut_count", 2)), s.death_tier, cause, false, _sunward_tear(s))
 	s.set_meta("death_timeline", timeline)
 	s.set_meta("death_split", T + timeline.cut)
 	var inherited := Vector3.ZERO
@@ -4972,8 +4976,7 @@ static func _chain_blast(fx, s, i: int, tl: DeathTimeline, cause: String, T: flo
 	var pose := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 	var p: Vector3 = pose * (hit["p"] as Vector3)
 	var n: Vector3 = (pose.basis * (hit["n"] as Vector3)).normalized()
-	# issue 484: the cruiser's chain blasts measured 24 to 57 px on the strip against a 75 px floor; drawn at 100 now
-	# (an acid kill draws no chain; if one ever does, it is a cook-off in the faction's colours, Neon on PR 1646)
+	# Keep the legacy flash target for other factions. The Sunward pilot scales this down at the seam.
 	_blast(fx, s, p, n, 100.0 if s.death_tier == "cruiser" else 84.0, boom_col(s, "spark", Color(1.0, 0.62, 0.28)), pose)
 	# The pilot's short soot release grows from the crack. Do not send a detached wisp out ahead of it.
 	if fx.quality != "low":
@@ -5031,18 +5034,17 @@ static func _blast(fx, src, p: Vector3, n: Vector3, px: float, tint: Color, fram
 static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color, frame = null, pale := false, staged_chain := true) -> void:
 	if not p.is_finite(): return
 	var compact := _sunward_tear(src)
-	# The tear and cook-off already choose the sites and beats. Each now
-	# plays the weapon blast below the main split's size, not a weak puff.
-	if compact and staged_chain and not pale and load("res://fx/layers/core.gd").sunward_chain_blast(fx, src, p, n, frame,
-			src.death_tier, remap(clampf(px, 84.0, 128.0), 84.0, 128.0, 0.80, 0.94), tint):
+	# The tell is a seam flash, not a preview of the reactor blast. Keep the existing wreck secondaries.
+	var tell := compact and staged_chain and not pale
+	var share := remap(clampf(px, 84.0, 128.0), 84.0, 128.0, 0.22, 0.30) if tell \
+		else remap(clampf(px, 76.0, 140.0), 76.0, 140.0, 0.25, 0.42)
+	if compact and (tell or not staged_chain) and load("res://fx/layers/core.gd").sunward_chain_blast(fx, src, p, n, frame,
+			src.death_tier, share, tint, tell):
 		if fx.quality != "low": _burn_split_sparks(fx, 5, 4)
 		return
-	# Keep the existing secondary flash beats after the split, at their
-	# smaller scale. They never repeat a full chain blast on the wreck.
-	if compact and not staged_chain and load("res://fx/layers/core.gd").sunward_chain_blast(fx, src, p, n, frame,
-			src.death_tier, remap(clampf(px, 76.0, 140.0), 76.0, 140.0, 0.25, 0.42), tint):
-		if fx.quality != "low": _burn_split_sparks(fx, 5, 4)
-		return
+	if tell:
+		# Missing atlas: the stock card still stays local and never gets the old hull-wide light.
+		px = minf(px * 0.30, src.hull.L * 0.18 / STAGING_UNITS_PER_PIXEL)
 	var soft: bool = pale or fx.reduce_flashing or not fx.flash_at(p, fx.now, px * STAGING_UNITS_PER_PIXEL, px, 0.16)
 	var flash_pic := _pic(fx, src, p, "weapons/impact/flash_", px, 0.50 if soft else 0.16, 0.97 if soft else 3.0, 1.25 if soft else 5.2, soft, "flash", frame)
 	var LY = LAYERS.mod("flash")
@@ -5052,7 +5054,10 @@ static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color
 	if not compact:
 		if fx.death_story: _smoke_clump(fx, src, p, n, px * 0.6, 0.55, frame, 0.06, 1, 1)
 		else: _smoke_clump(fx, src, p, n, px * 0.9, 0.70, frame, 0.06, 2, 3)
-	fx.light(p + n * 0.6, fx.now, 0.40 if soft else 0.25, 5.0, tint, 0)
+	if tell:
+		fx.light(p, fx.now, 0.13, 1.8, tint, 3, CORE_LIGHT_REACH[src.death_tier] * share)
+	else:
+		fx.light(p + n * 0.6, fx.now, 0.40 if soft else 0.25, 5.0, tint, 0)
 	if fx.quality != "low":
 		_burn_split_sparks(fx, 5, 4)  # life, cone, speed
 
@@ -5832,6 +5837,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		inherited += (s.root.global_basis * (rot_t * Vector3(1, 0, 0) * h.L * 1.8 * ta)).limit_length(h.L * 1.2)
 	# issue 1077 (prototype): the strained hull's wreck stays grouped where it broke
 	var story: bool = fx.death_story and s.death_big and not organic
+	var opening_kick: bool = story and _sunward_tear(s) and not s.has_meta("death_spin") and cause != "tidal"
 	# Ryan, Nov 21 2026 (in game): frigates and destroyers still broke apart wildly and their pieces spun off very far.
 	# With the strained death on, a small metal hull's pieces part the same calm way as a big one's: slow, damped to rest
 	# about a fifth of a length apart, turning mostly about the vertical, no shoving from each other
@@ -6030,6 +6036,13 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 				bu["child_node"] = node
 				bu["child_mats"] = piece_mats
 				continue
+		elif opening_kick:
+			# Two-piece fallback: keep the distance of the old damped drift, including its anchor brake.
+			var anchored: bool = fx.dstate.get("anchors", {}).has(s.id)
+			_set_rest(node, vel / (BREAKUP_K_LIN if anchored else STORY_DAMP), ang.y / STORY_DAMP)
+		if opening_kick:
+			node.set_meta("opening_kick_at", T)
+			vel = _steer(node, T)[0]
 		if not pane_order.is_empty():
 			# Install at the original pose, then let the section nearest the hit move first.
 			release_delay = pane_order.find(i) * 0.22
@@ -6091,7 +6104,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 				fx.resolve_death_core(s, fx.ships.get(s.id) == s))
 		return
 	if s.death_big and s.has_meta("death_timeline") and not wreck["nodes"].is_empty():
-		# Beat 2: the core flash comes 0.28 s after the halves part, at the lip of the torn face; then beat 3.
+		# Beat 2: the core flashes at the lip of the torn face, on release for the Sunward.
 		var tl: DeathTimeline = s.get_meta("death_timeline")
 		var lip: Node3D = wreck["nodes"][0]
 		var local: Vector3 = lip.get_meta("tear_site", Vector3.ZERO)
@@ -6443,7 +6456,8 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 	if authored:
 		var core = load("res://fx/layers/core.gd")
 		impact = core.sunward_scale(band, src.flagship, 1.0)
-		allowed = core.sunward_flash_ok(fx, p, impact.x, float(row[1]), hero)
+		# The split, unlike the chain and magazine pops, can use the reserved hero slot.
+		allowed = core.sunward_flash_ok(fx, p, impact.x, float(row[1]), hero or src.death_big)
 	else:
 		allowed = fx.flash_ok(fx.now, p, px * STAGING_UNITS_PER_PIXEL if staged else R * 3.0, booked_px, float(row[1]), hero)
 	if src != null and (LAYERS.on("core") or not PILOT.death_key(src).is_empty()):
@@ -6479,7 +6493,7 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 			mat.set_shader_parameter("staged_impact_scale", impact.x / card_px)
 			var fire_px := impact.x * PILOT.IMPACT_FIRE_SHARE
 			PILOT.death_fireball(fx, src, p, away, fire_px * STAGING_UNITS_PER_PIXEL, fire_px, soft,
-				frame, wreck, Vector3.ZERO, impact.y)
+				frame, wreck, Vector3.ZERO, impact.y, true)
 		else:
 			var LY = LAYERS.mod("flash")
 			if LY != null:
@@ -7168,7 +7182,7 @@ static func _leash(fx, dt: float) -> void:
 		for f in w["fires"]:
 			if not f.has("vel"): continue
 			if (f["node"] as Node).has_meta("rest_at"):
-				var st := _steer(f["node"])
+				var st := _steer(f["node"], fx.now)
 				f["vel"] = st[0]
 				var fa: Vector3 = f.get("ang", Vector3.ZERO)
 				f["ang"] = Vector3(fa.x * abrake, st[1], fa.z * abrake)
@@ -7185,7 +7199,7 @@ static func _leash(fx, dt: float) -> void:
 				bodies_at_rest = false
 				var rb := nd as RigidBody3D
 				if rb.has_meta("rest_at"):
-					var st := _steer(rb)
+					var st := _steer(rb, fx.now)
 					var spd: float = fx.anim_speed()
 					rb.linear_velocity = (st[0] as Vector3) * spd
 					rb.angular_velocity = Vector3(rb.angular_velocity.x * abrake, float(st[1]) * spd, rb.angular_velocity.z * abrake)
@@ -7214,10 +7228,13 @@ static func _leash(fx, dt: float) -> void:
 
 
 # issue 1236 round 4: a planned piece's drift and turn rate toward its rest spot and heading (_set_rest)
-static func _steer(nd: Node3D) -> Array:
+static func _steer(nd: Node3D, now: float) -> Array:
 	var to: Vector2 = (nd.get_meta("rest_at") as Vector2) - Vector2(nd.global_position.x, nd.global_position.z)
 	var dyaw := wrapf(float(nd.get_meta("rest_yaw")) - heading(nd), -PI, PI)
-	return [Vector3(to.x, 0.0, to.y) * BREAKUP_K_LIN, dyaw * BREAKUP_K_ANG]
+	# Spend more of the same travel at ignition, without changing the rest spot or turn rate.
+	var kick_age := now - float(nd.get_meta("opening_kick_at", -INF))
+	var kick := lerpf(3.2, 1.0, smoothstep(0.0, 0.24, kick_age))
+	return [Vector3(to.x, 0.0, to.y) * (BREAKUP_K_LIN * kick), dyaw * BREAKUP_K_ANG]
 
 
 # where a piece is, for the leash: the middle of its mesh's box (a piece's origin is the mean of its points, which on a
