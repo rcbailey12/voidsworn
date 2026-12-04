@@ -151,6 +151,9 @@ func _start_bot() -> void:
 		if not number.is_valid_int() or int(number) < 1 or not path is String or path.is_empty():
 			_stop_launch("Expected --bot-capture-battle N --battle-checkpoint FILE", "bot battle checkpoint")
 			return
+		if FileAccess.file_exists(path):
+			_stop_launch("Bot battle capture needs a new output file", path)
+			return
 		_bot_capture = int(number)
 		_bot_checkpoint = path
 	if replay:
@@ -270,9 +273,12 @@ func _setup_battle(run: Dictionary, cfg: Dictionary) -> Dictionary:
 
 func _replay_bot_battle(path: String) -> void:
 	var f := FileAccess.open(path, FileAccess.READ)
-	var saved: Variant = f.get_var(false) if f != null else null
-	if not saved is Dictionary or not saved.get("run") is Dictionary or not saved.get("cfg") is Dictionary \
-			or int(saved.get("campaign_seed", -1)) != int(opts.get("seed", 1)) or str(saved.get("ai", "")) != ai_level():
+	# A capture is one length-prefixed Variant. Reject truncated files before asking Godot to decode them.
+	var saved: Variant = null
+	if f != null and f.get_length() >= 8 and f.get_32() == f.get_length() - 4:
+		f.seek(0)
+		saved = f.get_var(false)
+	if not _valid_bot_checkpoint(saved):
 		_stop_launch("Invalid bot battle checkpoint (including campaign seed or AI)", path)
 		return
 	C.RUN = saved["run"]
@@ -294,9 +300,23 @@ func _replay_bot_battle(path: String) -> void:
 	run_over.emit({"result": result, "battles": 1, "errors": errors, "log": [_battle_line(api_now, result, r)]})
 
 
+func _valid_bot_checkpoint(saved: Variant) -> bool:
+	if not saved is Dictionary or not saved.get("run") is Dictionary or not saved.get("cfg") is Dictionary:
+		return false
+	if not saved.get("campaign_seed") is int or saved["campaign_seed"] != int(opts.get("seed", 1)) \
+			or not saved.get("ai") is String or saved["ai"] != ai_level() \
+			or not saved.get("battle") is int or saved["battle"] < 1 \
+			or not saved.get("finale_runs") is int or saved["finale_runs"] < 0:
+		return false
+	var fleet: Variant = saved["run"].get("fleet")
+	var cfg: Dictionary = saved["cfg"]
+	return fleet is Array and not fleet.is_empty() and fleet.all(func(ship): return ship is Dictionary) \
+			and (cfg.get("seed") is int or cfg.get("seed") is float) and cfg.get("fac") is String
+
+
 # Issue 1451: round saves are on for the player's runs; bot runs keep them off (no disk) unless --round-saves asks for them.
 func round_saves_on() -> bool:
-	return not bot or (main != null and main.args.has("round-saves"))
+	return not bot or (main != null and main.args.has("round-saves") and not main.args.has("bot-replay-battle") and _bot_capture == 0)
 
 
 # Issue 1451: the battle saved at a round start, rebuilt on a fresh rules API (the campaign's Continue)
