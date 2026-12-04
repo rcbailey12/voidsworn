@@ -1,0 +1,91 @@
+{
+  "source_commit": "033818af66ea6670f529228a09bffa7a0d569536",
+  "source_dirty": true,
+  "source_diff_sha256": "08b3641dd05dc4c5e5d30e671bc3f1c5c70dbb6ccb6ba2ace23c886f9906f8fa",
+  "source_dirty_files": {
+    "tools/blender/kits/chorus/armour_variants.py": "0a652730b5e386056c5be1f517b1074107571542",
+    "tools/blender/kits/chorus/grown_body.py": "41136e6014eee6afc664c77d07425b15d2a45ae5",
+    "tools/blender/kits/chorus/stack.py": "348c13e1dd133602e019e880595f3f59c6efbff3"
+  },
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "B21_11_r10_cpu_paint_proof.png",
+  "date": "2026-12-04T19:57:13Z",
+  "sources": [
+    {
+      "source_commit": "033818af66ea6670f529228a09bffa7a0d569536",
+      "source_dirty": true,
+      "source_diff_sha256": "08b3641dd05dc4c5e5d30e671bc3f1c5c70dbb6ccb6ba2ace23c886f9906f8fa",
+      "source_dirty_files": {
+        "tools/blender/kits/chorus/armour_variants.py": "0a652730b5e386056c5be1f517b1074107571542",
+        "tools/blender/kits/chorus/grown_body.py": "41136e6014eee6afc664c77d07425b15d2a45ae5",
+        "tools/blender/kits/chorus/stack.py": "348c13e1dd133602e019e880595f3f59c6efbff3"
+      },
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "B21_11_cpu_starboard.png",
+      "source_commit": "033818af66ea6670f529228a09bffa7a0d569536",
+      "source_dirty": true,
+      "source_diff_sha256": "08b3641dd05dc4c5e5d30e671bc3f1c5c70dbb6ccb6ba2ace23c886f9906f8fa",
+      "stage": "paint proof",
+      "date": "2026-12-04T19:57:13Z",
+      "image_sha256": "237cb8d81702c8e34be53c413a84025cd20496019567bc40c969e6b158e245f0",
+      "sources": [
+        {
+          "source_commit": "033818af66ea6670f529228a09bffa7a0d569536",
+          "source_dirty": true,
+          "source_diff_sha256": "08b3641dd05dc4c5e5d30e671bc3f1c5c70dbb6ccb6ba2ace23c886f9906f8fa",
+          "source_dirty_files": {
+            "tools/blender/kits/chorus/armour_variants.py": "0a652730b5e386056c5be1f517b1074107571542",
+            "tools/blender/kits/chorus/grown_body.py": "41136e6014eee6afc664c77d07425b15d2a45ae5",
+            "tools/blender/kits/chorus/stack.py": "348c13e1dd133602e019e880595f3f59c6efbff3"
+          },
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "B21_11_cpu_port.png",
+      "source_commit": "033818af66ea6670f529228a09bffa7a0d569536",
+      "source_dirty": true,
+      "source_diff_sha256": "08b3641dd05dc4c5e5d30e671bc3f1c5c70dbb6ccb6ba2ace23c886f9906f8fa",
+      "stage": "paint proof",
+      "date": "2026-12-04T19:57:13Z",
+      "image_sha256": "ba2507a91dc5646d2df785efccbf00a6daec790c0e1285fca6e09a63d2b9051b",
+      "sources": [
+        {
+          "source_commit": "033818af66ea6670f529228a09bffa7a0d569536",
+          "source_dirty": true,
+          "source_diff_sha256": "08b3641dd05dc4c5e5d30e671bc3f1c5c70dbb6ccb6ba2ace23c886f9906f8fa",
+          "source_dirty_files": {
+            "tools/blender/kits/chorus/armour_variants.py": "0a652730b5e386056c5be1f517b1074107571542",
+            "tools/blender/kits/chorus/grown_body.py": "41136e6014eee6afc664c77d07425b15d2a45ae5",
+            "tools/blender/kits/chorus/stack.py": "348c13e1dd133602e019e880595f3f59c6efbff3"
+          },
+          "stage": "paint proof"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    392,
+    564,
+    490
+  ],
+  "strip_size": [
+    564,
+    98
+  ],
+  "strip_sha256": [
+    "075f93dcaf9823848da11cfea5395c7508b833ef6133beb6843a2cc46c3b8591"
+  ],
+  "stamp_template_sha256": "075f93dcaf9823848da11cfea5395c7508b833ef6133beb6843a2cc46c3b8591",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAjQAAABiCAIAAADIod6XAAABkUlEQVR4nO3VIQEAIQDAQPgSCAz9U76nABN3CeY21z4DAEq+1wEAcDMnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAGDU/VIsBFs3jScwAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "c83f1066b7d3f971c574761ad498c41715ca96f92a72b2f393974dba27217397"
+}
