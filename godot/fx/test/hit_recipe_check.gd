@@ -387,8 +387,10 @@ func _substance_hits() -> void:
 				if LAYERS.on("impact"):   # issue 2436 run 2: baked embers and a baked chunk spray (fx.dstate["impact_layer_log"])
 					embers = embers or _lw_has(fx, "lw_impact_embers")
 					plates = plates or (_lw_debris() and _lw_has(fx, "lw_impact_debris"))
-				_check(plates and (look == "crit" or (kinds.has(27) and embers)),
-					label + ": metal keeps its plates, soot and embers")
+				var vapour: bool = fx.get_children().any(func(n): return n.get_meta("metal_hit_ejecta", "") == "vapour")
+				var droplets: bool = fx.get_children().any(func(n): return n.get_meta("metal_hit_ejecta", "") == "droplets")
+				_check(plates and vapour and droplets and (look == "crit" or embers) and not kinds.has(27),
+					label + ": metal keeps its plates and embers and uses baked droplets and vapour")
 			# The fire body starts on the second beat. Inspect the live pooled pictures after it would arrive.
 			fx.now += 0.03
 			fx._run_later()
