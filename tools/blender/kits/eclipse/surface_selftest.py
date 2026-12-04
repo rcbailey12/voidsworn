@@ -42,6 +42,7 @@ def check_ring():
     for arc in arcs:
         mesh = arc.data
         track = values(mesh)
+        along = mesh.attributes['ps_arc_along'].data
         etched = []
         for face in mesh.polygons:
             coords = [track[i] for i in face.loop_indices]
@@ -49,10 +50,14 @@ def check_ring():
                 continue
             assert min(coords) < 1 < max(coords), 'a cut must cross the face, not wander along it'
             assert abs(sum(coords) / 4 - 1) < 1e-6
+            stations = [along[i].value for i in face.loop_indices]
+            assert len(set(stations)) == 2 and min(stations) < max(stations), 'missing ring-local along-track length'
             etched.append(face)
         assert len(etched) == 3 * (len(mesh.vertices) // 8 - 1), arc.name
         inlays = [o for o in objs if o.name.startswith(arc.name + '_panels_')]
         assert inlays and all(.9 < v < 1.1 for o in inlays for v in values(o.data))
+        for obj in inlays:
+            assert all(0 <= v.value <= max(k.value for k in along) for v in obj.data.attributes['ps_arc_along'].data)
         skin = BVHTree.FromPolygons([v.co for v in mesh.vertices], [f.vertices[:] for f in etched])
         foot = objs[arc.name + '_clamps_gunv'].data
         cap = objs[arc.name + '_clamps_shade2'].data
@@ -66,6 +71,8 @@ def check_ring():
     joined = bake_copy([objs['E12_arc_fore_p'], objs['E12_spine_fore']], 'eclipse_etch_bake')
     track = values(joined.data)
     assert 0.0 in track and 2.0 in track and any(.9 < v < 1 for v in track)
+    along = joined.data.attributes['ps_arc_along'].data
+    assert any(v.value > 0 for v in along) and all(a.value == 0 for a, t in zip(along, track) if t == 0)
     print('PASS Eclipse: eight ring segments retain frames and seated clamps, and etch tracks survive the bake join')
 
 

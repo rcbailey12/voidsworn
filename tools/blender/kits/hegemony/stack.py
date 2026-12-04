@@ -303,6 +303,64 @@ def paint_joints():
     return [(band[6] + band[7]) / 2 for band in module_bands()]
 
 
+def _module_tooling(c, cover, size, top):
+    """Flush secondary machining. Station pitch follows the primary module grid."""
+    from paint_stack import surface_line
+    from tool_profiles import ToolProfiles
+
+    tools = c.tool_profiles = ToolProfiles(c)
+    m = tools.op
+    # Use the predominant plane of each flat facet, never the packed UVs.
+    u = c.x
+    v = m('ADD', m('MULTIPLY', m('ABSOLUTE', c.y), top),
+          m('MULTIPLY', c.z, m('SUBTRACT', 1, top)))
+    pv = m('ADD', m('MULTIPLY', size[1], top), m('MULTIPLY', size[2], m('SUBTRACT', 1, top)))
+    v = m('DIVIDE', v, pv)
+    pu = size[0]
+    du, across = surface_line(c, u, pu / 2, .00105, phase=.5)
+    dv, along = surface_line(c, v, .5, .026, phase=.5)
+    tools.add(m('MULTIPLY', m('MAXIMUM', across, along), cover), height=-.92, ao=.32, rough=.34, tone=-.63)
+
+    def shoulder(d, w):
+        return m('MULTIPLY', tools.fade(d, w * .6, w * 1.12), tools.fade(d, w * 2.27, w * 1.20))
+
+    lip = m('MAXIMUM', shoulder(du, .00105), shoulder(dv, .026))
+    tools.add(m('MULTIPLY', lip, cover), height=-.08, rough=-.09, tone=.67)
+
+    # Two regularly indexed fastener rows. The dark counterbore is recessed
+    # and the centre is smoother, with no head rising above the plate.
+    along_joint, _ = surface_line(c, u, pu / 6, .0015, phase=.5)
+    row = tools.offset(m('MULTIPLY', dv, pv), .0027)
+    radius = tools.round_distance(along_joint, row)
+    seat = m('MULTIPLY', tools.profile(radius, .0018), cover)
+    head = m('MULTIPLY', tools.profile(radius, .00091), cover)
+    tools.add(seat, height=-1.08, ao=.49, rough=.25, tone=-.56)
+    tools.add(head, height=.38, rough=-.34, tone=.67)
+
+    # One register per three modules. A small hatch, a group of recessed
+    # grille slots, and incised registration bars sit inside the grid cells.
+    ax, _ = surface_line(c, u, pu * 3, .001, phase=5 / 6)
+    ay, _ = surface_line(c, v, 1.0, .025, phase=.5)
+    vy = m('MULTIPLY', ay, pv)
+    outline = tools.box_distance(ax, vy, .0072, .0045, bevel=.0016)
+    rim = m('MULTIPLY', tools.profile(m('ABSOLUTE', outline), .00125), cover)
+    panel = m('MULTIPLY', tools.fade(outline, .00025, -.001), cover)
+    tools.add(rim, height=-1.15, ao=.51, rough=.39, tone=-.63)
+    tools.add(panel, height=-.22, rough=-.09, tone=.16)
+
+    vx, _ = surface_line(c, u, pu * 3, .001, phase=.5)
+    window = tools.fade(tools.box_distance(vx, vy, .0063, .0048, bevel=.0014), .001, -.0008)
+    _, slots = surface_line(c, m('MULTIPLY', v, pv), .0030, .00087)
+    grille = m('MULTIPLY', m('MULTIPLY', slots, window), cover)
+    tools.add(grille, height=-1.15, ao=.60, rough=.39, tone=-.70)
+
+    tx, _ = surface_line(c, u, pu * 3, .001, phase=1 / 6)
+    cartouche = tools.fade(tools.box_distance(tx, vy, .0055, .0030), .0008, -.0008)
+    _, marks = surface_line(c, u, .00315, .00075)
+    stencil = m('MULTIPLY', m('MULTIPLY', marks, cartouche), cover)
+    tools.add(stencil, height=-.47, ao=.21, rough=-.13, tone=.43)
+
+
 def panel_nodes(c, col, amount, families=None, cells=None):
     """R540: straight engraved seams score flush module fields in the ship frame.
     The existing structural rings and their joints remain. No painted over-plates
@@ -338,7 +396,8 @@ def panel_nodes(c, col, amount, families=None, cells=None):
         return cid.outputs[0], seam
 
     kind = z.get('grid', 'small')
-    if kind is not None and any(m.node_tree == nt and m.name.endswith('_P') for m in bpy.data.materials):
+    parts = any(m.node_tree == nt and m.name.endswith('_P') for m in bpy.data.materials)
+    if kind is not None and parts:
         kind = L.get('parts_grid', kind)   # issue 1413 round 4: fittings are small, so their plates are the small module
     seam = None
     panels = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name='ps_authored_panels').outputs['Fac']
@@ -383,6 +442,13 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     # by seam_dark; the extra third here takes .94 to .96 where the band seam is full)
     if seam is not None:
         seam = math_(nt, 'MULTIPLY', seam, math_(nt, 'SUBTRACT', 1, B))
+    if kind is not None and not parts:
+        is_deck = math_(nt, 'GREATER_THAN', nrm[2], nrm[1])
+        in_field = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, B), on_face(0))
+        # Secondary cuts live on the outer module fields and matching
+        # exposed shell, but do not continue over trim or the module joints.
+        in_field = math_(nt, 'MULTIPLY', in_field, amount)
+        _module_tooling(c, in_field, size, is_deck)
     seam = bseam if seam is None else math_(nt, 'MAXIMUM', seam, bseam)
     k = 1 - (1 - L['band_dark']) / (1 - L['seam_dark'])
     col = mixc(nt, col, (0, 0, 0), math_(nt, 'MULTIPLY', bseam, k))

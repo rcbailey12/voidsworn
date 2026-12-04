@@ -922,10 +922,14 @@ def even_panels(rings, faces, size=(0.3, 0.3), thick=0.035, gap=0.03, mats=('sha
     return out, ([], []), kept
 
 
-def _arc_etches(obj, values):
-    """Pass the cross-band tool coordinate to the bake without using atlas UVs."""
-    attr = obj.data.attributes.new('ps_arc_etch', 'FLOAT', 'CORNER')
-    attr.data.foreach_set('value', values)
+def _arc_etches(obj, cross, along=None):
+    """Pass ring-face tool coordinates to the bake without using atlas UVs."""
+    coords = [('ps_arc_etch', cross)]
+    if along is not None:
+        coords.append(('ps_arc_along', along))
+    for name, values in coords:
+        attr = obj.data.attributes.new(name, 'FLOAT', 'CORNER')
+        attr.data.foreach_set('value', values)
 
 
 def _arc_track(rings, i, j, u, side, length):
@@ -975,7 +979,12 @@ def lay_panels(K, name, rings, faces, inv, **kw):
     if is_arc:
         hull = K.coll.objects[name].data
         n = len(rings[0])
+        centres = [sum(map(Vector, ring), Vector()) / n for ring in rings]
+        stations = [0.0]
+        for a, b in zip(centres, centres[1:]):
+            stations.append(stations[-1] + (b - a).length / K.length)
         tracks = [2.0] * len(hull.loops)
+        along = [0.0] * len(hull.loops)
         for poly in hull.polygons:
             i, j = divmod(poly.index, n)
             if i >= len(rings) - 1 or j not in faces:
@@ -983,14 +992,17 @@ def lay_panels(K, name, rings, faces, inv, **kw):
             for loop_idx in poly.loop_indices:
                 section, corner = divmod(hull.loops[loop_idx].vertex_index, n)
                 tracks[loop_idx] = _arc_track(rings, i, j, section - i, corner != j, K.length)
-        _arc_etches(K.coll.objects[name], tracks)
+                along[loop_idx] = stations[section]
+        _arc_etches(K.coll.objects[name], tracks, along)
         _arc_fittings(K, name, rings, faces, keepouts)
     for m, (V, F) in out.items():
         if F:
             ob = K._obj('%s_panels_%s' % (name, m), V, F, m, grp='hull', recalc_normals=False)
             if track is not None:
                 tracks = [_arc_track(rings, *sample, K.length) for sample in track[m]]
-                _arc_etches(ob, [tracks[loop.vertex_index] for loop in ob.data.loops])
+                along = [stations[i] + (stations[i + 1] - stations[i]) * u for i, _, u, _ in track[m]]
+                _arc_etches(ob, [tracks[loop.vertex_index] for loop in ob.data.loops],
+                            [along[loop.vertex_index] for loop in ob.data.loops])
     if inv:
         for iid in ([inv] if isinstance(inv, str) else inv):
             K.built.append(dict(id=name + '_panels', kind='plate', inv=[iid], shaped=True, detailed=kept > 0,

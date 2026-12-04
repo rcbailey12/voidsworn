@@ -38,15 +38,20 @@ def check():
         fine_rings, [0], (.36, .4), (.03, .08), {'siron': 1}, step_every=4)
     assert courses and rivets
     vertices, faces = armour['siron']
-    assert min(v[2] for v in vertices) < 0 < max(v[2] for v in vertices) <= .131
-    top = [f for f in faces if all(vertices[i][2] > 0 for i in f)]
+    assert min(v[2] for v in vertices) < 0 < max(v[2] for v in vertices) <= .137
+    top = [f for f in faces if all(abs(vertices[i][2] - .075) < 1e-6 for i in f)]
     # Consecutive top faces share the cross edge at each internal loft station.
     edges = Counter(tuple(sorted((a, b))) for f in top for a, b in zip(f, f[1:] + f[:1])
                     if abs(vertices[a][0] - vertices[b][0]) < 1e-6)
     assert sum(n == 2 for n in edges.values()) >= 12, 'strakes close at hull stations'
     decks = [[vertices[i] for i in face] for face in top]
-    assert any(max(p[2] for p in v) > .09 and extent(v, 1) > extent(v, 0) for v in decks)
+    assert any(extent([vertices[i] for i in face], 1) > extent([vertices[i] for i in face], 0)
+               for face in faces if all(vertices[i][2] > .12 for i in face))
     assert max(p[2] for p in rivets) > .08, 'rivets must clear the strake face'
+    studs = [v for v in rivets if v[2] > .08]
+    assert any(v[1] > .85 for v in studs) and any(v[1] < -.85 for v in studs), 'missing edge rivets'
+    assert any(v[2] > .13 for v in rivets), 'missing raised rib rivets'
+    assert any(.075 < v[2] < .095 for v in vertices), 'missing shallow strake laps or welds'
     for v in decks:
         a, b, c = map(Vector, v[:3])
         assert (b - a).cross(c - a).z > 0, 'strake top face is backwards'
@@ -152,7 +157,8 @@ def check_materials():
     with patch('paint_stack.surface_line', wraps=surface_line) as lines:
         _, cuts = patchwork(ctx, eclipse_finish, base, 1)
     pitches = [call.args[2] for call in lines.call_args_list]
-    assert len(pitches) == 3 and len(set(pitches)) == 1, 'Eclipse must only repeat the three cuts, not paint stripes'
+    assert len(pitches) == 8 and len(set(pitches[:5])) == 1, 'Eclipse must keep fine cuts parallel to the original three'
+    assert max(call.args[3] for call in lines.call_args_list[3:5]) < lines.call_args_list[0].args[3]
     assert cuts is not None, 'Eclipse still needs recessed etches'
     # Meridian bands come from the sheet. Supply one for the synthetic hull.
     meridian_finish.module_bands = lambda: [(-.1, .1, -.2, .2, -.3, .3, -.01, .01)]
@@ -161,7 +167,15 @@ def check_materials():
         heights = [node for node in material.node_tree.nodes if node.label == 'NORMAL_PATCHWORK_HEIGHT']
         assert len(heights) == 1 and heights[0].outputs[0].is_linked
         assert all(link.to_node.operation == 'SUBTRACT' for link in heights[0].outputs[0].links)
-    print('PASS R540: all three default material graphs bake their seams as cuts')
+        # Tool profiles must reach the exported map channels, not only the
+        # Base Color socket used by the procedural preview.
+        orm = next(node for node in material.node_tree.nodes if node.label == 'ORM')
+        ao = orm.inputs[0].links[0].from_node
+        assert ao.label == 'TOOL_PROFILE_AO' and all(socket.is_linked for socket in ao.inputs[:2]), (
+            'tool AO is not combined with geometry AO')
+        bump = next(node for node in material.node_tree.nodes if node.type == 'BUMP')
+        assert bump.inputs['Height'].is_linked and orm.inputs[1].is_linked
+    print('PASS R540: all three default material graphs bake shaped tooling into the normal, AO and roughness maps')
 
 
 if __name__ == '__main__':

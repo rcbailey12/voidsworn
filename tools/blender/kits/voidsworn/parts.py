@@ -269,6 +269,33 @@ def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False,
             reach = max((sample(s, v)[0] - mid).length for s in (a, b) for v in (v0, v1))
             return not keep(mid, reach)
 
+        def cap(mat, corners, normal, depth):
+            if (corners[1] - corners[0]).cross(corners[2] - corners[0]).dot(normal) < 0:
+                corners = corners[::-1]
+            (vertices, polys), _ = plate_slab(corners, normal, depth, rivets=False, sink=depth)
+            save(mat, vertices, polys)
+
+        def joint_bead(mat, a, b, c, d, normal, depth):
+            # Centre of the bead rises between two seated toes. Stagger the
+            # crowns slightly along the weld without adding loose weld studs.
+            steps = max(2, min(4, round(((b - a).length + (d - c).length) / (.15 * unit))))
+            vertices = []
+            for i in range(steps + 1):
+                t = i / steps
+                one, two = a.lerp(b, t), c.lerp(d, t)
+                crown = one.lerp(two, .46 if i % 2 else .55)
+                lift = depth * (1.0 if i % 2 else .72) if 0 < i < steps else 0.
+                vertices.extend((one - normal * depth * .15, crown + normal * lift,
+                                 two - normal * depth * .15))
+            polys = [(i + j, i + j + 1, i + j + 4, i + j + 3)
+                     for i in range(0, 3 * steps, 3) for j in range(2)]
+            # Close the underside like the rest of the solid armour.
+            polys.extend((i + 2, i, i + 3, i + 5) for i in range(0, 3 * steps, 3))
+            polys.extend(((2, 1, 0), (3 * steps, 3 * steps + 1, 3 * steps + 2)))
+            if (c - a).cross(b - a).dot(normal) < 0:
+                polys = [p[::-1] for p in polys]
+            save(mat, vertices, polys)
+
         lanes = max(1, round(width / size[0]))
         count = max(1, round(span / (size[1] * 3.5)))
         pitch = span / count
@@ -300,12 +327,45 @@ def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False,
                         continue
                     strake(mat, a, b, v0, v1)
                     laid += 1
-                    radius = min(rr, .045 * unit, (v1 - v0) * width * .115)
-                    studs = max(2, round((b - a) / max(.14 * unit, size[1] * .55)))
+                    trim = names[(j + row + seed + 1) % len(names)]
+                    edge = min((v1 - v0) * .2, rise * .55 / width)
+                    radius = min(rr, .040 * unit, (v1 - v0 - 2 * edge) * width * .115)
+                    margin = edge + radius * 1.35 / width
+                    # Avoid the bevel and the tapered tips. Both exposed
+                    # long edges carry independent rows of seated rivets.
+                    end_gap = min(rise + radius, (b - a) * .40)
+                    studs = max(2, round((b - a - 2 * end_gap) / max(.15 * unit, size[1] * .42)))
                     for r in range(studs):
-                        s = a + (b - a) * ((r + .5) / studs)
-                        p, normal = sample(s, v0 + (v1 - v0) * .28, rise - radius * .08)
-                        rivets.append(_stud(p, normal, radius))
+                        s = a + end_gap + (b - a - 2 * end_gap) * ((r + .5) / studs)
+                        for v in (v0 + margin, v1 - margin):
+                            p, normal = sample(s, v, rise - radius * .32)
+                            rivets.append(_stud(p, normal, radius))
+
+                    if b - a > 4 * rise:
+                        # Transverse joins on the strake, inside its end bevel.
+                        for s in (a + rise * 1.35, b - rise * 1.35):
+                            _, normal = sample(s, (v0 + v1) / 2)
+                            half = min(.013 * unit, rise * .25)
+                            corners = [sample(x, v, rise)[0] for x in (s - half, s + half)
+                                       for v in (v0 + edge, v1 - edge)]
+                            joint_bead(trim, *corners, normal, half * .58)
+
+                    # Small overlapping repair laps sit on top of the strake
+                    # between ribs. Do not bridge a loft kink or a mount.
+                    for s0, s1 in zip(stations, stations[1:]):
+                        lo, hi = max(a + 2 * rise, s0), min(b - 2 * rise, s1)
+                        if hi - lo < .17 * unit or (j + row + seed + round(s0 / unit)) % 3:
+                            continue
+                        s = (lo + hi) / 2
+                        half_patch = min(.114 * unit, (hi - lo) * .31)
+                        half_rib = min(.10 * unit, (b - a) * .15)
+                        if rib_pitch and abs(s % rib_pitch - rib_pitch * .5) < half_patch + half_rib:
+                            continue
+                        _, normal = sample(s, (v0 + v1) / 2)
+                        corners = [sample(x, v0 + (v1 - v0) * v, rise)[0] for x, v in
+                                   ((s - half_patch, .67), (s - half_patch, .34),
+                                    (s + half_patch, .38), (s + half_patch, .69))]
+                        cap(trim, corners, normal, .012 * unit)
                     if not rib_pitch:
                         continue
                     # The heels line up across the courses and taper towards
@@ -321,7 +381,26 @@ def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False,
                         if (heel[1] - heel[0]).cross(heel[2] - heel[0]).dot(normal) < 0:
                             heel.reverse()
                         (vertices, polys), _ = plate_slab(heel, normal, rib_rise, rivets=False, sink=sink)
-                        save(names[(j + row + seed + 1) % len(names)], vertices, polys)
+                        save(trim, vertices, polys)
+                        crown = [Vector(v) for v in vertices[4:]]
+                        middle = sum(crown, Vector()) / 4
+                        rib_edges = list(zip(crown, crown[1:] + crown[:1]))
+                        long_edge = max((q - p).length for p, q in rib_edges)
+                        for p, q in rib_edges:
+                            if (q - p).length < .075 * unit:
+                                continue
+                            # Toe welds and a row of rivets run across the
+                            # rib head, not across the strake projected below.
+                            neck = min(.22, .037 * unit / (middle - (p + q) / 2).length)
+                            inner = [v.lerp(middle, neck) for v in (p, q)]
+                            outer = [v.lerp(middle, neck * .45) for v in (p, q)]
+                            if (q - p).length >= long_edge * .55:
+                                joint_bead(mat, *outer, *inner, normal, .006 * unit)
+                            count_rivets = max(1, round((q - p).length / (.15 * unit)))
+                            r0 = min(radius * .70, .018 * unit, (middle - (p + q) / 2).length * .23)
+                            for i in range(count_rivets):
+                                seat = p.lerp(q, (i + .5) / count_rivets).lerp(middle, .47)
+                                rivets.append(_stud(seat - normal * r0 * .32, normal, r0))
     return acc, _join(rivets) if rivets else ([], []), laid
 
 

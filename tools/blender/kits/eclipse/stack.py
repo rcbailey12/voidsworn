@@ -221,6 +221,7 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     The normal bake only subtracts at the cuts. It never adds a raised lip.
     """
     from paint_stack import math_, mixc, mulc, node, ramp, surface_line
+    from tool_profiles import ToolProfiles
     nt = c.nt
     pitch = cells[0][0] * 2.5 if cells else .082
     # Ring faces carry signed distance across their own band, in ship lengths.
@@ -245,14 +246,63 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     # The exposed violet alloy is only on the etched shoulders. That colour
     # adds no relief: the height output only cuts into the face.
     def shoulder(distance, w):
-        return math_(nt, 'MULTIPLY', ramp(nt, distance, w * .48, w * .91), ramp(nt, distance, w * 1.80, w * 1.02))
+        return math_(nt, 'MULTIPLY', ramp(nt, distance, w * .48, w * .91), ramp(nt, distance, w * 1.95, w * 1.02))
 
     edge = shoulder(main_d, width)
     for distance in (front_d, rear_d):
         edge = math_(nt, 'MAXIMUM', edge, math_(nt, 'MULTIPLY', shoulder(distance, width * .8), .75))
-    col = mixc(nt, mulc(nt, col, .66), tuple(2.45 * channel for channel in BARE),
+    col = mixc(nt, mulc(nt, col, .66), tuple(3.30 * channel for channel in BARE),
                math_(nt, 'MULTIPLY', edge, coverage))
-    c.plate_rand = math_(nt, 'MULTIPLY', math_(nt, 'PINGPONG', math_(nt, 'DIVIDE', c.x, pitch), 1.0), .6)
+    tools = c.tool_profiles = ToolProfiles(c)
+    m = tools.op
+    cover = m('MULTIPLY', coverage, amount)
+    # Narrow deburring cuts shoulder the original group. Cut channels and
+    # their exposed lips share one profile, rather than drawing bright stripes.
+    fine_width = width * .76
+    fine_d1, fine1 = surface_line(c, coord, pitch, fine_width, phase=.69)
+    fine_d2, fine2 = surface_line(c, coord, pitch, fine_width, phase=.31)
+    cut2 = m('MULTIPLY', m('MAXIMUM', fine1, fine2), cover)
+    lip2 = m('MAXIMUM', shoulder(fine_d1, fine_width), shoulder(fine_d2, fine_width))
+    tools.add(cut2, height=-1.50, ao=.48, rough=.54, tone=-.82)
+    tools.add(m('MULTIPLY', lip2, cover), height=-.12, rough=-.11, tone=2.25)
+    tools.add(m('MULTIPLY', seam, cover), ao=.24)
+
+    along = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name='ps_arc_along').outputs['Fac']
+    # The ring uses measured distance around the curve. On the ordinary
+    # spine, the matching tool index follows the rounded cross section.
+    body = m('MULTIPLY', m('ARCTAN2', c.z, c.y), .063)
+    tangent = m('ADD', m('MULTIPLY', along, arc), m('MULTIPLY', body, m('SUBTRACT', 1, arc)))
+    bolt_u, _ = surface_line(c, tangent, .019, .0014, phase=.5)
+    bolt_v = tools.offset(m('MINIMUM', front_d, rear_d), .0022)
+    radius = tools.round_distance(bolt_u, bolt_v)
+    seat = m('MULTIPLY', tools.profile(radius, .00185), cover)
+    head = m('MULTIPLY', tools.profile(radius, .00093), cover)
+    tools.add(seat, height=-1.1, ao=.57, rough=.32, tone=-.66)
+    tools.add(head, height=.37, rough=-.32, tone=1.42)
+
+    # Access covers are narrow and recessed. The sensor counterbore is
+    # circular, on the same service register, with a dark polished bottom.
+    service, _ = surface_line(c, tangent, .043, .001, phase=.5)
+    centre = m('MINIMUM', tools.offset(front_d, .0059), tools.offset(rear_d, .0059))
+    # Service hatches only on the mid-band side of the main tool cuts.
+    middle = tools.fade(main_d, .0070, .0082)
+    hatch = tools.box_distance(service, centre, .0059, .0025, bevel=.0011)
+    inset = m('MULTIPLY', cover, middle)
+    tools.add(m('MULTIPLY', tools.profile(m('ABSOLUTE', hatch), .00125), inset),
+              height=-1.22, ao=.60, rough=.32, tone=-.73)
+    tools.add(m('MULTIPLY', tools.fade(hatch, .0004, -.0009), inset),
+              height=-.27, ao=.12, rough=-.06, tone=.36)
+    sensor, _ = surface_line(c, tangent, .043, .001, phase=0)
+    bore = tools.round_distance(sensor, centre)
+    tools.add(m('MULTIPLY', tools.profile(bore, .0026), inset),
+              height=-1.35, ao=.65, rough=.19, tone=-.80)
+    tools.add(m('MULTIPLY', tools.profile(bore, .00127), inset), rough=-.24)
+
+    # Alternate two constant roughness finishes between band joints. No
+    # albedo stripes, mottling or noise on the uninterrupted coat.
+    index = m('FLOOR', m('ADD', m('DIVIDE', coord, pitch), .5))
+    polished = m('FLOORED_MODULO', index, 2.)
+    tools.add(m('MULTIPLY', polished, cover), rough=-.085)
     return col, math_(nt, 'MULTIPLY', seam, math_(nt, 'MULTIPLY', coverage, amount), clamp=True)
 
 

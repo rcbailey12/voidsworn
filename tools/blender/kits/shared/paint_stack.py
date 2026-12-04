@@ -615,6 +615,8 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
     col = mixc(nt, col, S.BARE, wear)
     if bare_roughness is None:
         rough = math_(nt, 'SUBTRACT', rough, math_(nt, 'MULTIPLY', wear, .30))
+    if getattr(c, 'tool_profiles', None) is not None:
+        col, height, rough, c.tool_ao = c.tool_profiles.apply(col, height, rough)
     rough = math_(nt, 'MAXIMUM', math_(nt, 'MINIMUM', rough, 1.0), L.get('rough_floor', .05))
     if bare_roughness is not None:
         # Coat and exposed metal have separate finishes. The paint's
@@ -662,6 +664,9 @@ def _zone_outputs(m, bs, c, S, zone, group, col, height, rough, metal, normal_im
     # the bake's labelled outputs (paint3's names, so the same emit switch bakes them)
     orm = node(nt, 'ShaderNodeCombineColor'); orm.label = 'ORM'
     occ = math_(nt, 'MULTIPLY', c.ao, math_(nt, 'ADD', .5, math_(nt, 'MULTIPLY', c.aol, .5)))
+    if getattr(c, 'tool_ao', None) is not None:
+        occ = math_(nt, 'MULTIPLY', occ, c.tool_ao)
+        occ.node.label = 'TOOL_PROFILE_AO'
     nt.links.new(occ, orm.inputs[0])
     if isinstance(rough, float): orm.inputs[1].default_value = rough
     else: nt.links.new(rough, orm.inputs[1])
