@@ -138,7 +138,7 @@ func capture(bench, pilots: Dictionary = PROBE.PILOTS) -> String:
 			sheet.blit_rect(bench._crop(frame, crop, CELL), Rect2i(Vector2i.ZERO, CELL), panel_origin)
 		var name := code + "_anchors.png"
 		var stage := PICTURE.capture_stage() if pilots == PROBE.PILOTS else "pre-merge capture"
-		var saved := PICTURE.save_png(sheet, out.path_join(name), stage, true)
+		var saved := preload("res://tools/picture_provenance.gd").save_png(sheet, out.path_join(name), stage, true)
 		if saved != OK:
 			canvas.queue_free()
 			return "could not save " + name
