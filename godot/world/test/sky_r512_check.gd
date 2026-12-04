@@ -377,7 +377,8 @@ func _check_shaders_and_assets() -> void:
 	_check(_compiles(SKY.SKY_PREVIEW), "SKY_LOOKDEV variant compiles with 0 shader errors")
 	_check(SKY.SKY_PREVIEW.contains("d_sample = hs_background_ray(d,")
 		and SKY.SKY_PREVIEW.contains("normalize(axis + (d - axis) * hs_lens_scale(cone_r, shadow_r))")
-		and SKY.SKY_PREVIEW.contains("st = star_layer(d_sample,")
+		and SKY.SKY_PREVIEW.contains("legacy_star_field(d_sample, bd)")
+		and SKY.SKY_PREVIEW.contains("vec3 accents = star_layer(d_sample,")
 		and SKY.SKY_PREVIEW.contains("dot(d, gal_dir) > gal_cos_cone")
 		and not SKY.SKY_PREVIEW.contains("dot(d_sample, gal_dir) > gal_cos_cone"),
 		"background warp stays local and cannot sample the distant P1 plate")
@@ -391,7 +392,7 @@ func _check_shaders_and_assets() -> void:
 		"ST-B keeps round pinpoints with a faint majority and very small bright-star shoulders")
 	var prod_uniforms := _shader_uniforms(SKY.SKY)
 	var preview_uniforms := _shader_uniforms(SKY.SKY_PREVIEW)
-	for pname in ["hs_enabled", "gal_tex", "gas_detail_k", "nebula_bank_dir", "star_style", "cubemap_probe_encode", "cubemap_probe_rev"]:
+	for pname in ["hs_enabled", "gal_tex", "gas_detail_k", "nebula_bank_dir", "star_style", "star_backdrop", "cubemap_probe_encode", "cubemap_probe_rev"]:
 		_check(not prod_uniforms.has(pname) and preview_uniforms.has(pname), pname + " is preview-only")
 	_check(SKY.SKY_PREVIEW.contains("uniform float cubemap_probe_encode = 0.0;")
 		and SKY.SKY_PREVIEW.contains("uniform float cubemap_probe_rev = 0.0;")
@@ -1103,24 +1104,27 @@ func _check_sun_sizes() -> void:
 		"300 seeded Suns stay in 2x to 3x, rare at the top (%d above 2.8x), with real baseline/mid/max capture seeds" % extra_large)
 
 
-func _check_run16_sky_gate() -> void:
-	# Headless cannot read a viewport. Exercise the exact capture crop/pixel gate
-	# with both pass and fail images, then the PC capture measures real sky pixels.
-	var sparse := Image.create(520, 420, false, Image.FORMAT_RGB8)
-	sparse.fill(Color.BLACK)
-	for i in 7:
-		sparse.set_pixel(20 + 30 * i, 100, Color.WHITE)
-	var band := Image.create(520, 420, false, Image.FORMAT_RGB8)
-	band.fill(Color(0.10, 0.10, 0.10))
-	var before := SHOTS._sky_crop_metrics(sparse)
-	var bright := SHOTS._sky_crop_metrics(band)
-	sparse.set_pixel(20, 100, Color.BLACK)
-	band.fill(Color(0.08, 0.08, 0.08))
-	_check(before["pinpoints"] == 7 and SHOTS._meets_run16_sky(before, bright)
-		and not SHOTS._meets_run16_sky(SHOTS._sky_crop_metrics(sparse), bright)
-		and not SHOTS._meets_run16_sky(before, SHOTS._sky_crop_metrics(band))
-		and not SHOTS._meets_run16_sky(SHOTS._sky_crop_metrics(Image.create(520, 469, false, Image.FORMAT_RGB8)), bright),
-		"fixed empty-sky crop requires at least Run 16's 7 stars, rejects stamped frames and rejects low band brightness")
+func _check_main_star_crop() -> void:
+	# Run 19 relay e43231f2, stars_{before,after}_sparse_4k.png, before the stamp.
+	# The PC capture measures a fresh pair at this bearing with the legacy and ST-B styles.
+	var main := {"pinpoints": 332, "peak_contrast": 62.74021}
+	var thin := {"pinpoints": 11, "peak_contrast": 3.02513}
+	var fewer := {"pinpoints": 331, "peak_contrast": 63.0}
+	var dimmer := {"pinpoints": 333, "peak_contrast": 62.0}
+	var stamp := SHOTS._sky_crop_metrics(Image.create(520, 469, false, Image.FORMAT_RGB8))
+	var blank := SHOTS._sky_crop_metrics(Image.create(520, 420, false, Image.FORMAT_RGB8))
+	_check(SHOTS._meets_main_star_crop(main, main)
+		and not SHOTS._meets_main_star_crop(main, thin)
+		and not SHOTS._meets_main_star_crop(main, fewer)
+		and not SHOTS._meets_main_star_crop(main, dimmer)
+		and not SHOTS._meets_main_star_crop(stamp, main)
+		and not SHOTS._meets_main_star_crop(blank, main)
+		and not SHOTS._meets_main_star_crop(main, stamp),
+		"fixed empty-sky crop compares density and peak contrast with main's 332 peaks, not Run 19's 11")
+	_check(SKY.SKY_PREVIEW.contains("uniform bool star_backdrop = true;")
+		and SKY.SKY_PREVIEW.contains("st += legacy_star_field(d_sample, bd) * mix(0.15, 1.0, star_trans);")
+		and SKY.SKY_PREVIEW.contains("st = legacy_star_field(d_sample, bd) * star_trans;"),
+		"player ST-B and main's legacy control share the dense background star field")
 
 
 func _check_capture_negatives() -> void:
@@ -1184,10 +1188,10 @@ func _count_star_layer(scale: int, threshold: float, density: float, seed: float
 
 
 func _check_stb_star_budget() -> void:
-	var block := SKY.SKY_PREVIEW.get_slice("// Budget the actual star centres", 1).get_slice("} else", 0)
-	var pattern := RegEx.create_from_string("star_layer\\(d_sample, ([0-9.]+), ([0-9.]+), [0-9.]+, bd \\* ([0-9.]+)\\)")
+	var block := SKY.SKY_PREVIEW.get_slice("vec3 accents =", 1).get_slice(";", 0)
+	var pattern := RegEx.create_from_string("star_layer\\(d_sample, ([0-9.]+), ([0-9.]+), [0-9.]+, bd \\* ([0-9.]+), true\\)")
 	var layers := pattern.search_all(block)
-	_check(layers.size() == 2 and block.count("star_layer(") == 2, "ST-B keeps two sparse star layers")
+	_check(layers.size() == 2 and block.count("star_layer(") == 2, "ST-B keeps two sparse accent layers")
 	if layers.size() != 2:
 		return
 	var counts: Array[int] = []
@@ -1198,7 +1202,7 @@ func _check_stb_star_budget() -> void:
 				float(layer.get_string(3)), fixed_seed)
 		counts.append(centres)
 	_check(counts.min() >= 320 and counts.max() <= 480,
-		"ST-B shader puts about 400 star centres in a 45-degree band view (%s)" % str(counts))
+		"ST-B shader puts about 400 accent centres in a 45-degree band view (%s)" % str(counts))
 
 
 func _check_capture_pitch() -> void:
@@ -1250,7 +1254,7 @@ func _run() -> void:
 		return
 	_check_capture_negatives()
 	_check_sun_sizes()
-	_check_run16_sky_gate()
+	_check_main_star_crop()
 	_check_capture_pitch()
 	_check_seeded_dome()
 	await _check_seeded_hud()

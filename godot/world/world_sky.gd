@@ -443,6 +443,7 @@ uniform float star_k = 1.0;
 uniform float star_floor = 0.15;   // E18/BD8: brightness of a star seen through the nebula body (0.0 in ST-B / RULEBOOK 10.11)
 #ifdef SKY_LOOKDEV
 uniform float star_style = 0.0;    // 0: legacy stars, 1: ST-B pinpoints with a wide magnitude range
+uniform bool star_backdrop = true; // Off only for the isolated ST-B accent count.
 uniform float star_px_scale = 1.0; // live 1080 / viewport_h scale (1.0 at 1080p, 0.5 at 4K)
 uniform float gas_detail_k = 0.0;  // Fidelity upgrade 4: visible-pass high-frequency gas detail (0 on Low/cubemap)
 uniform int gas_detail_octs = 1;
@@ -570,7 +571,7 @@ vec3 temp_col_stb(float h) {
 #endif
 
 // one layer of stars: one candidate per cell of a 3D grid laid over the sphere; a star is kept if its hash clears thr
-vec3 star_layer(vec3 d, float scale, float thr, float gain, float dens) {
+vec3 star_layer(vec3 d, float scale, float thr, float gain, float dens, bool pinpoint) {
 	vec3 p = d * scale;
 	vec3 base = floor(p - 0.5);
 	vec3 acc = vec3(0.0);
@@ -585,7 +586,7 @@ vec3 star_layer(vec3 d, float scale, float thr, float gain, float dens) {
 		float ang = safe_ang(sp, d);
 		float u_mag = clamp((h.x - (thr - dens)) / max(1.0 - thr + dens, 1e-4), 0.0, 1.0);
 #ifdef SKY_LOOKDEV
-		if (star_style < 0.5)
+		if (!pinpoint)
 #endif
 		{
 			float m = pow(u_mag, 3.0);
@@ -608,6 +609,13 @@ vec3 star_layer(vec3 d, float scale, float thr, float gain, float dens) {
 #endif
 	}
 	return acc;
+}
+
+// The three shells from main supply the background field in both star styles.
+vec3 legacy_star_field(vec3 d, float bd) {
+	return star_layer(d, 120.0, 0.955, 1.0, bd * 0.03, false)
+		+ star_layer(d, 300.0, 0.985, 0.55, bd * 0.012, false)
+		+ star_layer(d, 650.0, 0.994, 0.35, bd * 0.004, false);
 }
 
 void sky() {
@@ -772,29 +780,30 @@ void sky() {
 		float y = dot(d_sample, band_n);
 		float yb = y / 0.25;   // signed: square by hand, never pow() (undefined for a negative base)
 		float bd = exp(-yb * yb) * band;
-		vec3 st;
+		float star_trans = mix(star_floor, 1.0, T);
+		vec3 st = vec3(0.0);
 		float gal_star_trans = 1.0;
 #ifdef SKY_LOOKDEV
 		gal_star_trans = 1.0 - 0.35 * gal_dust;
 		if (star_style >= 0.5) {
-			// Budget the actual star centres, not just their brightness. Two sparse
-			// shells give about 400 in a 45-degree 16:9 view along the galactic band.
-			st = star_layer(d_sample, 48.0, 0.965, 1.0, bd * 0.010)
-				+ star_layer(d_sample, 96.0, 0.988, 0.65, bd * 0.006);
-			st *= 1.0 + 0.38 * bd;
-			// The isolated ST-B field already meets its budget. Lift faint peaks in
-			// the composite so subpixel stars survive the gas and sheet downsampling.
-			// Transmittance still goes to zero in opaque dust.
-			st *= 1.0 + 0.48 * has_neb;
+			// Two sparse accent shells give about 400 pinpoints in a 45-degree
+			// view along the band. They do not replace the background shells.
+			vec3 accents = star_layer(d_sample, 48.0, 0.965, 1.0, bd * 0.010, true)
+				+ star_layer(d_sample, 96.0, 0.988, 0.65, bd * 0.006, true);
+			st = accents * (1.0 + 0.38 * bd) * (1.0 + 0.48 * has_neb) * star_trans;
+			if (star_backdrop) {
+				// Match main's transmission: a small foreground share is in front
+				// of the baked gas, the rest is behind it. The near veil and the
+				// lensed Sun still cover both shares.
+				st += legacy_star_field(d_sample, bd) * mix(0.15, 1.0, star_trans);
+			}
 		} else
 #endif
 		{
-			st = star_layer(d_sample, 120.0, 0.955, 1.0, bd * 0.03)
-				+ star_layer(d_sample, 300.0, 0.985, 0.55, bd * 0.012)
-				+ star_layer(d_sample, 650.0, 0.994, 0.35, bd * 0.004);
+			st = legacy_star_field(d_sample, bd) * star_trans;
 		}
 		// P1 is behind the foreground star field. Only optical dust, not emission, dims the stars.
-		col += st * (1.0 - map_star_void * near_sun) * gal_star_trans * star_k * mix(star_floor, 1.0, T) * (1.0 - 0.6 * has_pano);
+		col += st * (1.0 - map_star_void * near_sun) * gal_star_trans * star_k * (1.0 - 0.6 * has_pano);
 		// the stars inside the gas, with halos (precision-fixed safe_ang; tightened PSF under ST-B)
 		for (int k = 0; k < 6; k++) {
 			if (lamp[k].w <= 0.0) continue;

@@ -32,9 +32,6 @@ const RADIANCE_HOLD_FRAMES := 24
 const SPREAD_SEEDS := [2662, 2663, 2664]
 const SEEDED_SIZE_SHOTS := [[2662, 26.0], [2664, 60.0], [2660, 170.0]]
 const STB_PINPOINT_MIN := 275
-# Run 16 (1a195185, relay e66e40b6), native sparse 4K crop at the band pole.
-const RUN16_SPARSE_PINPOINTS := 7
-const RUN16_BAND_LUMA := 23.818 / 255.0
 const STAR_MEASURE_SIZE := Vector2i(520, 420) # Native pixels before the appended provenance footer.
 const STB_PINPOINT_MAX := 525
 
@@ -345,8 +342,13 @@ static func _luma(c: Color) -> float:
 
 
 static func _count_star_pinpoints(img: Image) -> int:
+	return _star_peaks(img)["pinpoints"]
+
+
+static func _star_peaks(img: Image) -> Dictionary:
 	# Strict peak and local prominence reject plateaus and the pale wings around a bright star.
 	var count := 0
+	var contrast := 0.0
 	for y in range(2, img.get_height() - 2):
 		for x in range(2, img.get_width() - 2):
 			var l := _luma(img.get_pixel(x, y))
@@ -363,9 +365,11 @@ static func _count_star_pinpoints(img: Image) -> int:
 						break
 					if ring == 2: bg += neighbour
 				if not peak: break
-			if peak and l > bg / 16.0 + 0.04:
+			var prominence := l - bg / 16.0
+			if peak and prominence > 0.04:
 				count += 1
-	return count
+				contrast += prominence
+	return {"pinpoints": count, "peak_contrast": contrast}
 
 
 static func _sky_crop_metrics(img: Image) -> Dictionary:
@@ -375,12 +379,17 @@ static func _sky_crop_metrics(img: Image) -> Dictionary:
 	for y in img.get_height():
 		for x in img.get_width():
 			sum += _luma(img.get_pixel(x, y))
-	return {"pinpoints": _count_star_pinpoints(img), "mean_luma": sum / float(STAR_MEASURE_SIZE.x * STAR_MEASURE_SIZE.y)}
+	var metrics := _star_peaks(img)
+	metrics["mean_luma"] = sum / float(STAR_MEASURE_SIZE.x * STAR_MEASURE_SIZE.y)
+	return metrics
 
 
-static func _meets_run16_sky(sparse: Dictionary, band: Dictionary) -> bool:
-	return int(sparse.get("pinpoints", -1)) >= RUN16_SPARSE_PINPOINTS \
-		and float(band.get("mean_luma", -1.0)) >= RUN16_BAND_LUMA
+static func _meets_main_star_crop(main: Dictionary, candidate: Dictionary) -> bool:
+	var count := int(main.get("pinpoints", 0))
+	var contrast := float(main.get("peak_contrast", 0.0))
+	return count > 0 and contrast > 0.0 \
+		and int(candidate.get("pinpoints", 0)) >= count \
+		and float(candidate.get("peak_contrast", 0.0)) >= contrast
 
 
 func _run_r512_lookdev() -> void:
@@ -540,7 +549,7 @@ func _part_heroes_4k() -> void:
 		_assert_free_pose(b, p1_pose, "p1_%d" % gres)
 		_save_shot(_crop_center(full, 1800, 900), "p1_%d_crop_4k.png" % gres, true)
 
-	# 3. ST-B Stars before vs after on galactic band + sparse dark sky, plus isolated 45-deg pinpoint count
+	# 3. Compare main's star layer and ST-B on the same 4K band and band-pole crops.
 	var bn: Vector3 = b.world.setting["band_n"]
 	var band_dir := (Basis(Vector3.UP, b.world._yaw) * bn.cross(Vector3(0.31, 0.0, 0.95)).normalized()).normalized()
 	var sparse_dir := (Basis(Vector3.UP, b.world._yaw) * bn).normalized()
@@ -549,23 +558,31 @@ func _part_heroes_4k() -> void:
 		var rdir: Vector3 = region_tag[1]
 		var rpose := _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + rdir * 100.0, 45.0)
 		b.world.apply_sky_preview({"stage": 0, "companion": "", "star_style": "legacy", "quality": quality,
-			"gas_detail": false, "viewport_height": float(res.y)})
+			"gas_detail": false, "legacy_sun": false, "viewport_height": float(res.y)})
 		var img_before := await _capture_img(12)
 		_assert_free_pose(b, rpose, "stars_before_" + rname)
-		_save_shot(_crop_center(img_before, 520, 420), "stars_before_%s_4k.png" % rname, true)
+		var before := _crop_center(img_before, STAR_MEASURE_SIZE.x, STAR_MEASURE_SIZE.y)
+		meta["main_" + rname + "_crop"] = _sky_crop_metrics(before)
+		_save_shot(before, "stars_before_%s_4k.png" % rname, true)
 		b.world.apply_sky_preview({"stage": 0, "companion": "", "star_style": "STB", "quality": quality,
-			"gas_detail": true, "viewport_height": float(res.y)})
+			"gas_detail": true, "legacy_sun": false, "viewport_height": float(res.y)})
 		var img_after := await _capture_img(12)
 		_assert_free_pose(b, rpose, "stars_after_" + rname)
-		var crop := _crop_center(img_after, 520, 420)
+		var crop := _crop_center(img_after, STAR_MEASURE_SIZE.x, STAR_MEASURE_SIZE.y)
 		meta["stb_" + rname + "_crop"] = _sky_crop_metrics(crop)
 		_save_shot(crop, "stars_after_%s_4k.png" % rname, true)
-	if not _meets_run16_sky(meta["stb_sparse_crop"], meta["stb_band_crop"]):
-		printerr("r512_lookdev: 4K sky fell below Run 16: sparse ", meta["stb_sparse_crop"], ", band ", meta["stb_band_crop"])
+	var main_sparse: Dictionary = meta["main_sparse_crop"]
+	var stb_sparse: Dictionary = meta["stb_sparse_crop"]
+	var main_band: Dictionary = meta["main_band_crop"]
+	var stb_band: Dictionary = meta["stb_band_crop"]
+	if not _meets_main_star_crop(main_sparse, stb_sparse) or main_band.is_empty() or stb_band.is_empty() \
+		or float(main_band["mean_luma"]) <= 0.0 or float(stb_band["mean_luma"]) < float(main_band["mean_luma"]):
+		printerr("r512_lookdev: 4K sky fell below main. Main vs ST-B sparse: ", main_sparse, " vs ", stb_sparse,
+			"; band: ", main_band, " vs ", stb_band)
 		_capture_failed = true
 		return
 
-	# Count the actual 4K frame without downsampling away subpixel points.
+	# Count the ST-B accents alone without downsampling away subpixel points.
 	var ipose := _aim_free(b, Vector3(0, 600, 0), Vector3(0, 600, 0) + band_dir * 100.0, 45.0)
 	b.world.apply_sky_preview({"stage": 0, "companion": "", "star_style": "STB", "quality": quality,
 		"gas_detail": false, "legacy_sun": false, "viewport_height": float(res.y)})
@@ -577,6 +594,7 @@ func _part_heroes_4k() -> void:
 	var cull_mask := camera.cull_mask
 	mat.set_shader_parameter("has_pano", 0.0)
 	mat.set_shader_parameter("has_neb", 0.0)
+	mat.set_shader_parameter("star_backdrop", false)
 	var dark_lamps := PackedVector4Array()
 	dark_lamps.resize(6)
 	mat.set_shader_parameter("lamp", dark_lamps)
@@ -589,6 +607,7 @@ func _part_heroes_4k() -> void:
 	mat.set_shader_parameter("lamp", lamps)
 	mat.set_shader_parameter("has_pano", has_pano)
 	mat.set_shader_parameter("has_neb", has_neb)
+	mat.set_shader_parameter("star_backdrop", true)
 	if pinpoints < STB_PINPOINT_MIN or pinpoints > STB_PINPOINT_MAX:
 		printerr("r512_lookdev: isolated ST-B 45-degree count %d is outside %d..%d" % [
 			pinpoints, STB_PINPOINT_MIN, STB_PINPOINT_MAX])
