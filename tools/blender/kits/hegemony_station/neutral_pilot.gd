@@ -162,7 +162,7 @@ func snap(path: String, radius: float, target: Vector3, bearing := -2.08) -> boo
 	for i in 16:
 		await process_frame
 	await RenderingServer.frame_post_draw
-	return PIC.save_png(viewport.get_texture().get_image(), path, STAGE) == OK
+	return preload("res://tools/picture_provenance.gd").save_png(viewport.get_texture().get_image(), path, STAGE) == OK
 
 
 func hit(station: Node3D, info: Dictionary) -> Vector3:
