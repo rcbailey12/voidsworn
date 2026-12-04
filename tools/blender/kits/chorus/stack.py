@@ -415,16 +415,22 @@ SHELL_VARIANTS = {
 HARD_ZONES = ('carapace', 'chitin', 'bone', 'scar')
 
 
+def _satin_roughness(nt, dry, damp, wet):
+    return math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', damp, math_(nt, 'SUBTRACT', wet, dry)))
+
+
 def _satin_scutes(c, zone, layers):
     """B21_11 only. Let relief, not alternating paint, describe the plates."""
+    if zone == 'pit':
+        return layers[:4]  # Keep open holes matte, not little wet mirrors.
     nt = c.nt
     col, height, rough, metal = layers[:4]
+    mottle = ramp(nt, c.noise(13, 3, .58, w=3.7), .33, .69)
     if zone == 'carapace':
         # The mesh authors a narrow root mask. Broad baked occlusion is not
         # a reliable wetness cue here: it follows the whole shadowed flank.
         recess = node(nt, 'ShaderNodeAttribute', attribute_name='scute_damp').outputs['Fac']
         wet = ramp(nt, recess, .46, .88)
-        mottle = ramp(nt, c.noise(13, 3, .58, w=3.7), .33, .69)
         grain = ramp(nt, c.noise(60, 3, .45, stretch=(.15, 1., 1.)), .40, .65)
         flecks = ramp(nt, c.noise(165, 2, .53, stretch=(.72, 1., 1.), w=5.1), .42, .63)
         ridges, pores = _keratin_and_pores(c)
@@ -442,16 +448,22 @@ def _satin_scutes(c, zone, layers):
         height = math_(nt, 'MULTIPLY', grain, -.18)
         height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', ridges, KERATIN['lift']))
         height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', pores, PORE['depth']))
-        dry = math_(nt, 'ADD', .68, math_(nt, 'MULTIPLY', mottle, .22))
-        rough = math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', wet, math_(nt, 'SUBTRACT', .36, dry)))
+        # Keep the albedo mask above as it was. For roughness, pick up the
+        # shallower shoulders of the authored folds and let the crests dry.
+        crest = node(nt, 'ShaderNodeAttribute', attribute_name='scute_ridge').outputs['Fac']
+        dry = math_(nt, 'ADD', .69, math_(nt, 'MULTIPLY', mottle, .17))
+        dry = math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', crest, .07))
+        rough = _satin_roughness(nt, dry, ramp(nt, recess, .12, .66), .24)
     elif zone in HARD_ZONES:
-        rough = math_(nt, 'MAXIMUM', rough, .66)
-    elif zone in ('tissue', 'maw', 'carapace_joint'):
-        # Only the tight, occluded organ seats keep appreciable sheen.
-        wet = ramp(nt, c.ao, .63, .33)
-        rough = math_(nt, 'SUBTRACT', .64, math_(nt, 'MULTIPLY', wet, .31))
+        # Horn and scars have no scute depth mask. Use tight contact AO for
+        # their creases, with a small coat change across exposed faces.
+        dry = math_(nt, 'ADD', .68, math_(nt, 'MULTIPLY', mottle, .16))
+        rough = _satin_roughness(nt, dry, ramp(nt, c.ao, .74, .34), .32)
     else:
-        rough = math_(nt, 'MAXIMUM', rough, .58)
+        # Hide, veins and organ walls stay satin on open faces. Only their
+        # occluded seats and fold bottoms pick up a wet sheen.
+        dry = math_(nt, 'ADD', .61, math_(nt, 'MULTIPLY', mottle, .15))
+        rough = _satin_roughness(nt, dry, ramp(nt, c.ao, .72, .33), .28)
     return col, height, rough, metal
 
 
