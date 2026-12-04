@@ -104,7 +104,9 @@ def bridge(K, hl, x, name):
         u = -1 + 2 * i / 40
         y = u * YP
         _, z = bridge_centre(x, y)
-        pts.append((x, y, z))
+        # Turn the ends into both pods instead of grazing their upper skins.
+        taper = max(0., (abs(u) - .36) / .64)
+        pts.append((x, y, z - .26 * taper ** 2))
     sec = lambda xx, a, i: None
     vv, ff = [], []
     n, m = len(pts), 28
@@ -120,6 +122,7 @@ def bridge(K, hl, x, name):
             a_, b_ = i * m + j, i * m + (j + 1) % m
             ff.append((a_, b_, b_ + m, a_ + m))
     ob = K._obj(name, vv, ff, 'gw_pearl', smooth=True)
+    ob['contact_hosts'] = f'{CODE}_port_pane_hull {CODE}_stbd_pane_hull'
     ob.data.attributes.new('gw_across', 'FLOAT', 'POINT'); ob.data.attributes.new('gw_along', 'FLOAT', 'POINT')
     ob.data.attributes['gw_across'].data.foreach_set('value', [math.cos(j * hl.TAU / m) for i in range(n) for j in range(m)])
     ob.data.attributes['gw_along'].data.foreach_set('value', [i / (n - 1) for i in range(n) for j in range(m)])

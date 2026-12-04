@@ -59,6 +59,13 @@ def profile(variant, x, th, swell):
     # channels between the ribs are also chitin, joined to the spine and keel.
     flank = 1 - ease((s - .68) / .23)
     p = (x / 1.18 + .52 * (1 - s) + .075 * math.cos(4 * th)) % 1
+    if variant in FUSED_SPINE:
+        # The old non-periodic groove jumped at p=0, cutting a row of
+        # triangular shadow teeth into what should be one smooth shoulder.
+        turn = math.tau * (p - .18)
+        groove = (.5 + .5 * math.cos(turn)) ** 2
+        ridge = (.5 - .5 * math.cos(turn)) ** 2
+        return flank * (.018 + .105 * groove), 0., groove, max(1 - flank, ridge), False
     groove = math.exp(-((p - .18) / .12) ** 2)
     ridge = math.exp(-((p - .53) / .23) ** 2)
     return flank * (.018 + .158 * groove), 0., 1 - p, max(1 - flank, ridge), False
@@ -83,6 +90,7 @@ def replace_after_finish(K, kit, shell, skirt):
                 bpy.data.objects.remove(K.coll.objects[name], do_unlink=True)
         body, _ = grow(K, kit, variant)
         if variant in FUSED_SPINE:
+            seat_collar(shell, body)
             fuse_spines(K, body, variant)
 
     K.finish = finish_then_armour
@@ -106,7 +114,22 @@ def keep_port_tear_collar(K, shell):
     shell.name = 'armour_breach_collar'
 
 
+def seat_collar(collar, body):
+    """Tuck the torn lip's roots into the sculpted skin, leaving its crest in place."""
+    from mathutils.bvhtree import BVHTree
+
+    skin = BVHTree.FromPolygons([v.co for v in body.data.vertices],
+                               [f.vertices[:] for f in body.data.polygons])
+    for v in collar.data.vertices:
+        p, _, _, gap = skin.find_nearest(v.co)
+        if .001 < gap < .075:
+            v.co = p + (p - v.co).normalized() * .026
+    collar.data.update()
+
+
 def grow(K, kit, variant):
+    from mathutils import Vector
+
     body = K.coll.objects[f'{K.code}_hull']
     face = K.coll.objects['face']
     sections = {unpack('f', pack('f', row[0]))[0]: row for row in K.hull_sections}
@@ -114,6 +137,8 @@ def grow(K, kit, variant):
                             reach=.16, bury=.06, cell=(.08, .05))
     area = {region: [0., 0.] for region in REGIONS}
     aft, bow = min(sections), max(sections)
+    sacs = [(Vector(centre), Vector(axis), radius) for _, centre, axis, radius, *_ in
+            getattr(K, 'armour_sac_roots', ())]
 
     for obj in (body, face):
         mesh = obj.data
@@ -137,7 +162,8 @@ def grow(K, kit, variant):
                 middle = (sec[3] + sec[4]) * .5
                 vy, vz = y / (sec[1] if y >= 0 else sec[2]), (z - middle) / ((sec[4] - sec[3]) * .5)
                 th = math.atan2(vz, vy)
-                fitting = blocked(x, math.atan2(z - middle, abs(y)), 1 if y >= 0 else -1)
+                angle, side = math.atan2(z - middle, abs(y)), 1 if y >= 0 else -1
+                fitting = blocked(x, angle, side)
                 depth, tuck, growth, ridge, seam = profile(variant, x, th, math.hypot(vy, vz) - 1.)
                 # Keep the beam (the plan silhouette), end sections, and
                 # fittings fixed. Recess toward the core, not away from it.
@@ -145,11 +171,27 @@ def grow(K, kit, variant):
                 clear = 0. if fitting else ease(min(bow - x, x - aft) / .24)
                 shift = (tuck * clear * f ** 4, 0., -depth * clear * f)
                 if variant in FUSED_SPINE:
+                    # Average the footprint over a few skin cells. A hard
+                    # on/off recess at a socket makes its edge sawtoothed.
+                    clearance = sum(not blocked(x + dx, angle + da, side)
+                                    for dx in (-.12, 0., .12) for da in (-.09, 0., .09)) / 9
+                    clear = ease(clearance) * ease(min(bow - x, x - aft) / .24)
+                    shift = (tuck * clear * f ** 4, 0., -depth * clear * f)
                     # A continuous, rounded crest under the blade roots. Fade
                     # before the head and the mane, without crossing the beam.
                     band = ease((x + .88) / .62) * ease((5.03 - x) / .65)
                     crest = .11 * band * ease((f - .94) / .06) * clear
                     shift = (shift[0], 0., shift[2] + crest)
+                    shoulder = Vector(shift)
+                    for centre, axis, radius in sacs:
+                        d = Vector((x, y, z)) - centre
+                        depth_at_seat = d.dot(axis)
+                        if d.length > 1.5 * radius or depth_at_seat < -.55 * radius:
+                            continue
+                        r = (d - axis * depth_at_seat).length / radius
+                        bulge = ease((1.24 - r) / .50) * ease((r - .28) / .46)
+                        shoulder += axis * (.20 * radius * bulge)
+                    shift = shoulder
                 # Stock fittings still own their holes. The skin beneath their
                 # footprints stays put and stays plated instead of opening
                 # a bare halo the size of a projected fitting.
@@ -181,6 +223,43 @@ def grow(K, kit, variant):
         raise ValueError(f'{variant}: unexpected exposed body area: {coverage}')
     print(f'[2878] B21_11 {variant} armour {json.dumps(coverage)}', flush=True)
     return body, face
+
+
+def grow_sac_chitin(K, kit, domes):
+    """Sculpt the old loose cap pattern as relief in the sac's own skin."""
+    from mathutils import Vector
+
+    for prefixes, centre, axis, radius, stop, start in domes:
+        (prefix,) = prefixes
+        obj = K.coll.objects[prefix + 'mount_flesh']
+        mesh = obj.data
+        centre, axis = Vector(centre), Vector(axis)
+        idx = len(mesh.materials)
+        mesh.materials.append(kit.mat('carapace'))
+        samples = []
+        for v in mesh.vertices:
+            d = v.co - centre
+            axial = d.dot(axis)
+            radial = (d - axis * axial).length
+            polar = math.atan2(radial, axial)
+            # Work only on the exposed dome, not on the attached root rolls
+            # (the crown pore and its lip are other objects).
+            weight = ease((polar - start) / .14) * ease((stop - polar) / .21)
+            if axial < radius * .28:
+                weight = 0.
+            phase = (polar - start) * math.tau / .38
+            ridge = (.5 + .5 * math.cos(phase)) ** 2
+            if weight > 0:
+                v.co += d.normalized() * (radius * weight * (.018 + .039 * ridge))
+            samples.append((weight, ridge))
+        for f in mesh.polygons:
+            if sum(samples[i][0] for i in f.vertices) > .25 * len(f.vertices):
+                f.material_index = idx
+        mesh.update()
+        _attributes(obj, dict(scute_tone=[.47 + .12 * ridge for _, ridge in samples],
+                              scute_progress=[1. - ridge for _, ridge in samples],
+                              scute_ridge=[ridge * weight for weight, ridge in samples]))
+    K.mark('armour_caps', 'chitin', ('plate', 'rim', 'growth'), fid='sac_skin')
 
 
 def fuse_spines(K, body, variant):

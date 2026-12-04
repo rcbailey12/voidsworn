@@ -75,12 +75,15 @@ def ellipsoid(c, r, n=40, rings=20):
                                      c[2] + r[2] * math.sin(u) * math.sin(v)), rings, n, 0.001, math.pi - 0.001)
 
 
-def tube_mesh(points, radii, n=10):
+def tube_mesh(points, radii, n=10, closed=False):
     from mathutils import Vector
     vv, ff = [], []
     points = [Vector(p) for p in points]
     for i, p in enumerate(points):
-        d = (points[min(i + 1, len(points) - 1)] - points[max(0, i - 1)]).normalized()
+        if closed:
+            d = (points[(i + 1) % len(points)] - points[i - 1]).normalized()
+        else:
+            d = (points[min(i + 1, len(points) - 1)] - points[max(0, i - 1)]).normalized()
         q = d.cross(Vector((0, 0, 1))).normalized()
         if q.length < 0.1:
             q = d.cross(Vector((0, 1, 0))).normalized()
@@ -88,15 +91,16 @@ def tube_mesh(points, radii, n=10):
         for j in range(n):
             a = j * TAU / n
             vv.append(tuple(p + radii[i] * (q * math.cos(a) + w * math.sin(a))))
-    for i in range(len(points) - 1):
+    for i in range(len(points) if closed else len(points) - 1):
         for j in range(n):
             a, b = i * n + j, i * n + (j + 1) % n
-            ff.append((a, b, b + n, a + n))
-    ff += [tuple(range(n))[::-1], tuple(range((len(points) - 1) * n, len(points) * n))]
+            ff.append((a, b, (b + n) % len(vv), (a + n) % len(vv)))
+    if not closed:
+        ff += [tuple(range(n))[::-1], tuple(range((len(points) - 1) * n, len(points) * n))]
     return vv, ff
 
 
-def thick_shell(ob, t, centre, back=None):
+def thick_shell(ob, t, centre, back=None, roots=None):
     """give an open surface real thickness t without a solidify modifier (CD5 r5c: a solidify is the contract's 'skin' and the
     export lines its back with a dark inside material that tears from its piece at every break). Back layer along the vertex
     normals (inward, or split either side when `centre`), walls on the open edges; point attributes copied to the back."""
@@ -106,7 +110,7 @@ def thick_shell(ob, t, centre, back=None):
     co = [v.co.copy() for v in me.vertices]
     nr = [me.vertex_normals[i].vector.copy() for i in range(n)]
     a, b = (0.5 * t, -0.5 * t) if centre else (0.0, -t)
-    verts = [c + q * a for c, q in zip(co, nr)] + [c + q * b for c, q in zip(co, nr)]
+    verts = co + roots if roots is not None else [c + q * a for c, q in zip(co, nr)] + [c + q * b for c, q in zip(co, nr)]
     faces = [tuple(p.vertices) for p in me.polygons]
     faces += [tuple(v + n for v in reversed(f)) for f in faces]
     count = {}
@@ -306,6 +310,8 @@ def i8_shell(K, skin, field, x0, x1, tag, scale=1.0, leaves=8, seed=0, clamp=Non
         t = min(1.0, max(0.0, (x - r.x0) / (r.x1 - r.x0)))
         return r.lift(t, 0.0)
 
+    seated = K.code == 'ithar_GP1'
+    swells = {}
     for k in range(leaves):
         h = math.sin(k * 12.9898 + seed * 78.233) * 43758.5453
         h -= math.floor(h)
@@ -314,6 +320,9 @@ def i8_shell(K, skin, field, x0, x1, tag, scale=1.0, leaves=8, seed=0, clamp=Non
         a0 = x0 + L * (0.10 + 0.25 * h)
         a1 = min(x1 - 0.08 * L, a0 + L * (0.40 + 0.20 * ((h * 7.3) % 1.0)))
         grow = 1.6 + 0.3 * ((h * 3.7) % 1.0)          # how much chunkier than the ribbon at its widest
+        if seated:
+            swells[j] = (a0, a1, grow)
+            continue
         def half(t, j=j, a0=a0, a1=a1, grow=grow):
             x = a0 + (a1 - a0) * t
             return long_half(j, x) * (1.0 + (grow - 1.0) * math.sin(math.pi * t) ** 1.2)
@@ -323,10 +332,45 @@ def i8_shell(K, skin, field, x0, x1, tag, scale=1.0, leaves=8, seed=0, clamp=Non
             return long_lift(j, x) * (1 - 0.3 * v * v) + scale * 0.07 * math.sin(math.pi * t) ** 0.8 * (1 - v * v) ** 0.5
 
         rib.append(gw.Ribbon(a0, a1, field.centre(j), half, lift, name='%s_leaf_%d' % (tag, k), clamp=clamp))
+    if seated:
+        # A leaf is relief on the same ribbon, not a second skin grazing it.
+        # Partition overlapping shoulders so neighbouring crowns cannot fight.
+        def swell(j, x):
+            start, end, grow = swells.get(j, (0., 1., 1.))
+            phase = (x - start) / (end - start)
+            return ((grow - 1) * math.sin(math.pi * phase) ** 2
+                    if grow > 1 and 0 < phase < 1 else 0.)
+
+        def grown_half(j, x):
+            return .94 * long_half(j, x) * (1 + swell(j, x))
+
+        def seated_half(j, t, side):
+            r = rib[j]
+            x = r.x0 + (r.x1 - r.x0) * t
+            want = grown_half(j, x)
+            k = (j + side) % len(rib)
+            other = rib[k]
+            if not other.x0 <= x <= other.x1:
+                return max(1e-5, want)
+            d = other.centre(x) - r.centre(x)
+            clear = abs(math.atan2(math.sin(d), math.cos(d))) - .012
+            return max(1e-5, min(want, clear * want / max(1e-6, want + grown_half(k, x))))
+
+        def seated_lift(j, t, v):
+            r = rib[j]
+            x = r.x0 + (r.x1 - r.x0) * t
+            return r.lift(t, v) + scale * .10 * swell(j, x) * (1 - v * v) ** 2
+
+        fitted = [gw.Ribbon(r.x0, r.x1, r.centre, r.half,
+                            lambda t, v, j=j: seated_lift(j, t, v), r.name, clamp,
+                            seat_width=lambda t, side, j=j: seated_half(j, t, side))
+                  for j, r in enumerate(rib)]
+        return lay_ribbons(K, fitted, skin, .035 * scale, .028 * scale, nu=nu, nv=12,
+                           grp=grp, raise_=0., host=f'{K.code}_{tag}_pane_hull')
     return lay_ribbons(K, rib, skin, 0.035 * scale, 0.028 * scale, nu=nu, nv=12, grp=grp, raise_=raise_)
 
 
-def lay_ribbons(K, ribbons, skin, thick, silver_r, nu=160, nv=8, grp=None, raise_=0.012):
+def lay_ribbons(K, ribbons, skin, thick, silver_r, nu=160, nv=8, grp=None, raise_=0.012, host=None):
     """pearl ribbons with real thickness and a silver line along each edge (raise_: the line's height over the edge; a strike
     craft passes its own, the 0.012 default would float the line off a body a few tenths across)"""
     obs = []
@@ -337,14 +381,22 @@ def lay_ribbons(K, ribbons, skin, thick, silver_r, nu=160, nv=8, grp=None, raise
             ob.data.attributes.new(an, 'FLOAT', 'POINT')
         for an, vals in attrs.items():
             ob.data.attributes[an].data.foreach_set('value', vals)
-        thick_shell(ob, thick, centre=True)
+        roots = ([r.root(skin, i / nu, -1 + 2 * j / nv, .055)
+                  for i in range(nu + 1) for j in range(nv + 1)] if host else None)
+        thick_shell(ob, thick, centre=True, roots=roots)
         ob['zone'] = 'pearl ribbon'
+        if host:
+            ob['contact_hosts'] = host
+            ob['contact_stations'] = 16
         obs.append(ob)
         for side in (-1, 1):
             pts = r.edge(skin, side, nu, raise_)
             radii = [silver_r * (0.35 + 0.65 * math.sin(math.pi * i / nu) ** 0.4) for i in range(nu + 1)]
-            K._obj(r.name + ('_silver_p' if side > 0 else '_silver_s'), *tube_mesh(pts, radii, 6), 'gw_silver', smooth=True,
-                   grp=grp)
+            trim = K._obj(r.name + ('_silver_p' if side > 0 else '_silver_s'), *tube_mesh(pts, radii, 6),
+                          'gw_silver', smooth=True, grp=grp)
+            if host:
+                trim['contact_hosts'] = r.name
+                trim['contact_stations'] = 16
     return obs
 
 
@@ -379,15 +431,19 @@ def turret_optic(K, fid, pos, weapon, colour, s=1.0, slot='T', note=''):
     smooth_group(K, fid)
 
 
-def bow_optic(p, R, x0=0.0, name='bow_optic'):
+def bow_optic(p, R, x0=0.0, name='bow_optic', seated=False):
     """a grown ringed optic the lance or the shards come out of (the picks' bow rings): three stepped pearl rings, a silver
     line on each, and a disc of stored light inside them, facing forward from x0"""
     p.add(name + '_light', 'mount', 'gw_light', ellipsoid((x0, 0, 0), (0.14 * R, 0.92 * R, 0.92 * R), 40, 14))
     for k, (dx, rr, tr) in enumerate(((0.00, 1.00, 0.15), (0.12, 0.78, 0.12), (0.22, 0.58, 0.10))):
-        ring = [(x0 + dx * R, rr * R * math.cos(a), rr * R * math.sin(a)) for a in [TAU * i / 48 for i in range(49)]]
-        p.add('%s_ring%d' % (name, k), 'mount', 'gw_pearl', tube_mesh(ring, [tr * R] * 49, 12))
+        # A closed ring has no coincident end caps at the lap with its trim.
+        count = 48 if seated else 49
+        ring = [(x0 + dx * R, rr * R * math.cos(a), rr * R * math.sin(a))
+                for a in [TAU * i / 48 for i in range(count)]]
+        p.add('%s_ring%d' % (name, k), 'mount', 'gw_pearl', tube_mesh(ring, [tr * R] * count, 12, closed=seated))
         p.add('%s_ring%d_silver' % (name, k), 'mount', 'gw_silver',
-              tube_mesh([(q[0] + tr * R * 0.9, q[1], q[2]) for q in ring], [0.025 * R] * 49, 6))
+              tube_mesh([(q[0] + tr * R * (0.76 if seated else 0.9), q[1], q[2]) for q in ring],
+                        [0.025 * R] * count, 6, closed=seated))
 
 
 def lance(K, fid, root, length, r0, weapon='pulsar', drop=0.0, spread=0.0, note='', what='drawn-glass forward Prism lance',
@@ -399,7 +455,8 @@ def lance(K, fid, root, length, r0, weapon='pulsar', drop=0.0, spread=0.0, note=
     p = own_part()
     gw = gw_kit('parts')
     R = collar or 1.15 * r0
-    bow_optic(p, R)
+    seated = K.code == 'ithar_GP1'
+    bow_optic(p, R, seated=seated)
     pts, radii = [], []
     for i in range(101):
         t = i / 100
@@ -410,7 +467,9 @@ def lance(K, fid, root, length, r0, weapon='pulsar', drop=0.0, spread=0.0, note=
     lip = [(pts[k_sheath][0], pts[k_sheath][1] + radii[k_sheath] * 1.2 * math.cos(a), pts[k_sheath][2] + radii[k_sheath] * 1.2 * math.sin(a))
            for a in [TAU * i / 32 for i in range(33)]]
     p.add('sheath_lip', 'mount', 'gw_silver', tube_mesh(lip, [0.05 * r0] * 33, 6))
-    p.add('beam_core', 'mount', 'gw_beam', tube_mesh(pts, radii, 20))
+    # Begin inside the sleeve, never on its coplanar rear end face.
+    first = k_sheath - 8 if seated else 0
+    p.add('beam_core', 'mount', 'gw_beam', tube_mesh(pts[first:], radii[first:], 20))
     for k, gem in enumerate(('gw_gem_amber', 'gw_gem_green', 'gw_gem_violet')):
         a0 = k * TAU / 3
         line = [(q[0], q[1] + r * 1.05 * math.cos(a0 + 5.5 * i / 100), q[2] + r * 1.05 * math.sin(a0 + 5.5 * i / 100))

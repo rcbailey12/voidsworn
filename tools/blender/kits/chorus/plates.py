@@ -1,6 +1,7 @@
 """Grown shell and bone for rounded Chorus sheets, in the build sheet's frame."""
 
 import math
+import os
 import random
 
 from mathutils import Vector
@@ -399,6 +400,12 @@ def dome_caps(K, kit_module, domes, seed, name='armour_caps', note='', inv='hide
     from mathutils import Vector
     from mathutils.bvhtree import BVHTree
     register(kit_module)
+    if K.code == 'chorus_C11':
+        from chorus.armour_variants import FUSED_SPINE, grow_sac_chitin
+        if os.environ.get('R209_LOOK_VARIANT') in FUSED_SPINE:
+            K.armour_sac_roots = domes
+            grow_sac_chitin(K, kit_module, domes)
+            return None
     rng = random.Random(seed)
     mesh, attrs = ([], []), dict(scute_tone=[], scute_progress=[], scute_ridge=[])
     for dome in domes:
@@ -621,7 +628,6 @@ def armadillo(K, kit_module, x_bow, x_aft, seed, lo=None, band=0.42, lap=1.4, th
         _attributes(shell, attrs)
     sk = K.hull_detail('armour_skirt', skirt, 'flesh2') if skirt[1] else None
     if K.code == 'chorus_C11':
-        import os
         variant = os.environ.get('R209_LOOK_VARIANT', '')
         if variant.startswith('A') or variant == 'C1+A3b':
             from chorus.armour_variants import replace_after_finish

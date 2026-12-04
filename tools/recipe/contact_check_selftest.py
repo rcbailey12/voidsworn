@@ -1,0 +1,102 @@
+"""CPU controls for contact_check.py. Run with Blender -b -P and --python-exit-code 1."""
+
+import json
+from pathlib import Path
+import struct
+import sys
+from tempfile import gettempdir
+from uuid import uuid4
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import contact_check as check
+
+
+def box(lo, hi):
+    verts = [(x, y, z) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
+    quads = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    return verts, [t for a, b, c, d in quads for t in ((a, b, c), (a, c, d))]
+
+
+def fixture(path, objects):
+    """One merged mesh, material/UV-style vertex splits, and a transformed movable child."""
+    blob = bytearray()
+    views, accessors, rows = [], [], []
+
+    def put(a, dtype, kind, component):
+        a = np.asarray(a, dtype=dtype)
+        views.append(dict(buffer=0, byteOffset=len(blob), byteLength=a.nbytes))
+        blob.extend(a.tobytes())
+        accessors.append(dict(bufferView=len(views) - 1, count=len(a), type=kind, componentType=component))
+        return len(accessors) - 1
+
+    def primitive(items):
+        verts, ids = [], []
+        for tag, (v, f) in items:
+            verts.extend(np.asarray(v)[np.asarray(f).reshape(-1)])
+            ids.extend([tag] * (3 * len(f)))
+        return dict(attributes=dict(POSITION=put(verts, '<f4', 'VEC3', 5126),
+                                    _CONTACT_PART=put(ids, '<f4', 'SCALAR', 5126)),
+                    indices=put(range(len(ids)), '<u4', 'SCALAR', 5125))
+
+    for i, (name, hosts, stations, _) in enumerate(objects):
+        rows.append(dict(name=name, role='hull' if i == 0 else 'mount', group=name,
+                         hosts=hosts, stations=stations))
+    geo = [(i + 1, row[3]) for i, row in enumerate(objects)]
+    meshes = [dict(primitives=[primitive(geo[:-1])]), dict(primitives=[primitive(geo[-1:])])]
+    nodes = [dict(name='hull', mesh=0, extras=dict(length_world=14.5), children=[1]),
+             dict(name='moving', mesh=1, translation=[0, 0, .25])]
+    doc = dict(asset=dict(version='2.0', extras=dict(contact_parts=dict(version=1, parts=rows))),
+               buffers=[dict(byteLength=len(blob))], bufferViews=views, accessors=accessors,
+               meshes=meshes, nodes=nodes, scenes=[dict(nodes=[0])], scene=0)
+    data = json.dumps(doc).encode()
+    data += b' ' * (-len(data) % 4)
+    path.write_bytes(struct.pack('<4sII', b'glTF', 2, 28 + len(data) + len(blob))
+                     + struct.pack('<I4s', len(data), b'JSON') + data
+                     + struct.pack('<I4s', len(blob), b'BIN\0') + blob)
+
+
+def test():
+    hull = ('hull', [], 1, box((0, 0, 0), (1, .6, .30)))
+    work = Path(gettempdir()) / f'contact-controls-{uuid4().hex}'
+    work.mkdir()
+    for case, z, want_gap, want_fringe in (
+            ('sunk', .03, False, False),
+            ('lifted', .07, True, False),
+            ('coplanar', -.05, False, True)):
+        path = work / (case + '.glb')
+        # Local height plus the child transform. Coplanar covers the hull's
+        # top, while its root still intersects the hull through its sides.
+        fixture(path, [hull, ('rib', ['hull'], 4, box((.1, .1, z), (.9, .5, z + .10)))])
+        parts, length = check.read_parts(path)
+        assert len(parts) == 2 and length == 17.3
+        _, rows = check.audit(parts)
+        assert any(r['missing_stations'] for r in rows) == want_gap, (case, rows)
+        assert any(r['fringe_area'] > check.GAP ** 2 for r in rows) == want_fringe, (case, rows)
+        if want_gap:
+            assert rows[-1]['gap'] > .3
+        assert bool(any(r['failed'] for r in rows)) == (want_gap or want_fringe)
+        print(f'PASS {case} GLB control')
+
+    def part(name, hosts, lo, hi, role='mount'):
+        v, f = box(lo, hi)
+        return check.Part(name, dict(name=name, role=role, group=name, hosts=hosts, stations=1),
+                          np.array(v, float), np.array(f))
+
+    fuselage = part('hull', [], (0, 0, 0), (3, 2, 1), 'hull')
+    left = part('left', [], (0, 0, .8), (1, 1, 2))
+    right = part('right', [], (2, 0, .8), (3, 1, 2))
+    bridge = part('bridge', ['left', 'right'], (.5, .25, 1.5), (1.9, .75, 1.8))
+    _, rows = check.audit([fuselage, left, right, bridge])
+    assert any(r['part'] == 'bridge' and r['host'] == 'right' and r['failed'] for r in rows), rows
+    assert not any(r['part'] == 'bridge' and r['host'] == 'left' and r['failed'] for r in rows), rows
+    float1 = part('float1', [], (0, 0, 3), (1, 1, 4))
+    float2 = part('float2', [], (.5, .5, 3.5), (1.5, 1.5, 4.5))
+    _, rows = check.audit([fuselage, float1, float2])
+    assert all(r['failed'] for r in rows), rows
+    print('PASS one-ended bridge and floating cluster controls')
+
+
+if __name__ == '__main__':
+    test()
