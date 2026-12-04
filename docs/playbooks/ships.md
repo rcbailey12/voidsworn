@@ -308,6 +308,39 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    labelled with revision and stage. The rebake runs only after his OK in chat, and the Board records that OK in the job's
    issue body. Review and pilot bakes that make those views are not gated. Why: "For the final rebake and everything, I
    definitely want final views on any ship before the rebake/build so any other feedback I have can get addressed then".
+18. **Surfaces are built, laid out with intent and detailed everywhere (R549, Ryan, Dec 4 2026).** For every hard-plate hull,
+   part and solid prop (station, shipyard, wreck):
+   - Seams, panel lines and plate edges are cut-in geometry with depth and AO, never painted or texture-only lines.
+   - Plates and panels follow the hull's own lines (frames, decks, chines, bands), tile edge to edge, never overlap, never
+     sit sloped or rotated against their face, and never cross a turret ring or fitting. Every seam meets another seam or
+     ends at a hull edge or fitting.
+   - Rivets, fasteners, trim and other exterior material follow the seams and plate edges, never floating across a plate.
+   - Paint never fakes a detail that should be geometry. Paint and contrast highlight and feature the real details (edge wear on
+     real edges, darker seams in real recesses, value shifts between real plates).
+   - Every face and every part carries fine detail (rivets, fasteners, hatches, vents, plate breaks) in its faction's
+     language; no plain flat areas, including faces beside cores and inner frames.
+   - Faction order still follows R243 and R540 (Hullbreakers stay irregular patchwork; Chorus and Glasswrights have their own
+     surfaces). Sunward's reference is the installed Hammer V17_37 deck: long riveted plates that taper into triangles toward
+     the bow. Meridian is a clean grid aligned to the hull; Eclipse dead-even aligned panel lines.
+   The kit's surface selftest reports undetailed faces, overlapping plates and plates rotated off their face (issue 2851 run
+   8). Why: "Let's also use all of my feedback to ensure we're doing global consistent rules, like not painting on seams but
+   actually cut in, or ensuring the tiles and panels follow the hull, every part of the ship gets fine detail etc". 14:35 UTC: "Make sure it faction specific obviously but those are
+   consistent rules we went to follow so ships look truly finished". 14:36 UTC: "Ensure rivets and other paneling and exterior
+   material follows the seams too we shouldn't use paint to fake it but paint and contrast should be used to highlight and
+   feature different details".
+19. **Chorus ships are one grown body, never parts bolted together (R550, Ryan, Dec 4 2026).** On every Chorus hull, part and
+   wreck:
+   - Sacs, glands, weapon roots, spines, engines and armour plates grow out of the body. The surface flows from the shell
+     into each part in one continuous form (tissue that thins, folds and wraps into it), with no collar ring, stacked disc,
+     hard rim or seam where a part meets the body.
+   - Body sections wrap or taper into each other. No open cut edges, no visible hollows or backfaces, and no offset slit
+     between sections. This bans accidental gaps at joins, including joins that survive on a wreck. It does not ban
+     authored wounds, rupture edges, torn tissue or deliberate anatomy openings (R506, the Chorus rupture death).
+   - Colour follows the anatomy: one palette per part that matches the shell, with deeper tones only in folds and around
+     openings. No spots, rings or target circles that ignore the shape.
+   Why: Ryan, 15:16 UTC on the issue 2894 run 4 close-up: "there's something odd hjappening with the weapons and sacs. they
+   don't look integrated in, there's a weird gap on the right, there's just random circles of color"; 15:17 UTC: "chorus
+   should all look organic and grown together, not individual parts bolted on to eachother".
 
 ### Named variant parts (issue 812)
 

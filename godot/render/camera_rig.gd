@@ -6,6 +6,10 @@ extends Camera3D
 
 signal pose_applied
 
+const MIN_ORBIT_PITCH := 0.05
+const MAX_ORBIT_PITCH := 1.36
+const MAX_ZOOM_RADIUS := 900.0
+
 var a := -PI / 2.0
 var b := 0.98
 var r := 170.0
@@ -144,6 +148,10 @@ func snap() -> void:
 
 func cut_pose() -> Dictionary:
 	return {"a": a, "b": b, "r": r, "t": t}
+
+
+func applied_pose() -> Dictionary:
+	return {"a": _ca, "b": _cb, "r": _cr, "t": _ct}
 
 
 static func shot_cut_uses_impact(kind: String, source: Vector3, target: Vector3) -> bool:
@@ -397,7 +405,7 @@ func toggle_top() -> void:
 		topdown = false
 	else:
 		prev_b = b
-		b = 0.05
+		b = MIN_ORBIT_PITCH
 		topdown = true
 
 
@@ -416,16 +424,22 @@ func pan_by(dx: float, dz: float) -> void:
 	# screen-up on the board, given the camera's azimuth (mirrored z)
 	var fwd := Vector3(-cos(a), 0, sin(a))
 	var right := Vector3(-sin(a), 0, -cos(a))
-	t += right * (dx * s) + fwd * (dz * s)
-	t.x = clampf(t.x, -bounds.x, bounds.x)
-	t.z = clampf(t.z, -bounds.y, bounds.y)
+	t = clamp_pan_target(t + right * (dx * s) + fwd * (dz * s))
+
+
+func clamp_pan_target(target: Vector3) -> Vector3:
+	return Vector3(clampf(target.x, -bounds.x, bounds.x), target.y, clampf(target.z, -bounds.y, bounds.y))
+
+
+func clamp_zoom_radius(radius: float) -> float:
+	return clampf(radius, min_r, MAX_ZOOM_RADIUS)
 
 
 func orbit(dx: float, dy: float) -> void:
 	_manual_camera()
 	_cancel_cut_return()
 	a -= dx * 0.0055
-	b = clampf(b - dy * 0.0045, 0.05, 1.36)
+	b = clampf(b - dy * 0.0045, MIN_ORBIT_PITCH, MAX_ORBIT_PITCH)
 	topdown = false
 
 
@@ -436,7 +450,7 @@ func orbit(dx: float, dy: float) -> void:
 func zoom_at(screen_pos: Vector2, factor: float) -> void:
 	_manual_camera()
 	_cancel_cut_return()
-	var new_r := clampf(r * factor, min_r, 900.0)
+	var new_r := clamp_zoom_radius(r * factor)
 	if is_equal_approx(new_r, r):
 		r = new_r
 		return
@@ -450,8 +464,8 @@ func zoom_at(screen_pos: Vector2, factor: float) -> void:
 	var after = _plane_hit(screen_pos, a, b, new_r, t, t.y)   # where the same pixel will land once the zoom settles
 	if after != null:
 		var nt: Vector3 = t + ((anchor as Vector3) - (after as Vector3))
-		t.x = clampf(nt.x, -bounds.x, bounds.x)
-		t.z = clampf(nt.z, -bounds.y, bounds.y)
+		nt.y = t.y
+		t = clamp_pan_target(nt)
 	_apply()   # put the live pose back after the trial poses
 
 

@@ -1,0 +1,83 @@
+{
+  "source_commit": "ccd48c4a1aafd0a556e2c5d5ad6b39b7f655e338",
+  "source_diff_sha256": "577667ab112a45991e3e9b2ffa5a2a6ef4f0d2f3dbbe96eff49ea95f4f28a70d",
+  "source_dirty": true,
+  "source_dirty_files": {
+    "godot/assets/ships/manifest.json": "e5b983fde68833bb402bb2a733fcc74ef760df54"
+  },
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "V17_37_V18_51_gallery.jpg",
+  "date": "2026-12-04T04:57:29Z",
+  "sources": [
+    {
+      "source_commit": "ccd48c4a1aafd0a556e2c5d5ad6b39b7f655e338",
+      "source_diff_sha256": "577667ab112a45991e3e9b2ffa5a2a6ef4f0d2f3dbbe96eff49ea95f4f28a70d",
+      "source_dirty": true,
+      "source_dirty_files": {
+        "godot/assets/ships/manifest.json": "e5b983fde68833bb402bb2a733fcc74ef760df54"
+      },
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "V17_37_hero_front.jpg",
+      "source_commit": "ccd48c4a1aafd0a556e2c5d5ad6b39b7f655e338",
+      "source_dirty": true,
+      "source_diff_sha256": "577667ab112a45991e3e9b2ffa5a2a6ef4f0d2f3dbbe96eff49ea95f4f28a70d",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T03:13:54Z",
+      "image_sha256": "d9a76b6972a557e3637568c7084cbd312a0bce57ba3aa8f6ed442d7ee261407b",
+      "sources": [
+        {
+          "source_commit": "ccd48c4a1aafd0a556e2c5d5ad6b39b7f655e338",
+          "source_diff_sha256": "577667ab112a45991e3e9b2ffa5a2a6ef4f0d2f3dbbe96eff49ea95f4f28a70d",
+          "source_dirty": true,
+          "source_dirty_files": {
+            "godot/assets/ships/manifest.json": "e5b983fde68833bb402bb2a733fcc74ef760df54"
+          },
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "V18_51_hero_front.jpg",
+      "source_commit": "ccd48c4a1aafd0a556e2c5d5ad6b39b7f655e338",
+      "source_dirty": true,
+      "source_diff_sha256": "577667ab112a45991e3e9b2ffa5a2a6ef4f0d2f3dbbe96eff49ea95f4f28a70d",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T03:13:55Z",
+      "image_sha256": "00ff4a9bd552601402547a2402aef23f3dde26eb75425f1fb50ed6a578b08cf4",
+      "sources": [
+        {
+          "source_commit": "ccd48c4a1aafd0a556e2c5d5ad6b39b7f655e338",
+          "source_diff_sha256": "577667ab112a45991e3e9b2ffa5a2a6ef4f0d2f3dbbe96eff49ea95f4f28a70d",
+          "source_dirty": true,
+          "source_dirty_files": {
+            "godot/assets/ships/manifest.json": "e5b983fde68833bb402bb2a733fcc74ef760df54"
+          },
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    512,
+    636,
+    610
+  ],
+  "strip_size": [
+    636,
+    98
+  ],
+  "strip_sha256": [
+    "67b97c982a5cafab1d4dcd0e6cc9ecb0645a09d7bc892655f31453b5b8c43eed"
+  ],
+  "stamp_template_sha256": "ecc786cf66384017d2c0c68b57713e677b73c54d9d48807baa259c6e987b48bd",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAnwAAABiCAIAAABFzJnDAAABnUlEQVR4nO3XMREAIAADMUACGxv+VaKCnxIDHf8697kDAPhvBRsAgOgCQMfTBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcAIqILABHRBYCI6AJARHQBICK6ABARXQCIiC4AREQXACKiCwAR0QWAiOgCQER0ASAiugAQEV0AiIguAEREFwAiogsAEdEFgIjoAkBEdAEgIroAEBFdAIiILgBERBcARuMB0bgBD3K61tkAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "915e83482bb24d5193db86323eff2f34def097c6929d56485c02debc9d5bc6a6"
+}

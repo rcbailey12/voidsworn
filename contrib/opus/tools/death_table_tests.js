@@ -37,6 +37,11 @@ check('resolve_rules_cause_is_outer_key', () => T.resolve(base, ctx, { weapon: '
 check('resolve_ion_is_cold', () => { const r = T.resolve(base, ctx, { weapon: 'ion', cls: 'Cruiser', faction: 'voidsworn' }); return r.face === 'cold_scar_lights_first' && !r.tags.includes('melted_flaps'); });
 check('resolve_directorate_cut_cold_edge', () => { const r = T.resolve(base, ctx, { weapon: 'lance', cls: 'Cruiser', faction: 'hegemony' }); return r.face === 'cold_blue_white_edge' && !r.tags.includes('hot_glow'); });
 check('resolve_chorus_melt_keeps_rupture', () => T.resolve(base, ctx, { weapon: 'tendril', cls: 'Cruiser', faction: 'chorus' }).where === 'chorus_own_rupture');
+check('chorus_causes_take_the_three_organic_colours', () => {
+  const slots = { rim: 'tissue', fire_mid: 'tissue', spark: 'chitin', light: 'chitin', fire: 'ichor' };
+  return Object.keys(base.causes).every(cause => T.resolve(base, ctx, { cause, cls: 'Cruiser', faction: 'chorus' })
+    .colours.every(({ key, rgb }) => slots[key] && rgb === ctx.looks.chorus.death[slots[key]]));
+});
 check('resolve_small_hull_archetype', () => T.resolve(base, ctx, { weapon: 'torp', cls: 'Frigate', faction: 'voidsworn' }).small === 'snap');
 check('resolve_no_weapon_uses_cause_row', () => T.resolve(base, ctx, { weapon: '', cls: 'Cruiser', faction: 'ithar', cause: 'tidal' }).where === 'nearest_well_line');
 check('resolve_is_stable', () => JSON.stringify(T.resolve(base, ctx, { weapon: 'gauss', cls: 'Carrier', faction: 'deathless' })) === JSON.stringify(T.resolve(base, ctx, { weapon: 'gauss', cls: 'Carrier', faction: 'deathless' })));

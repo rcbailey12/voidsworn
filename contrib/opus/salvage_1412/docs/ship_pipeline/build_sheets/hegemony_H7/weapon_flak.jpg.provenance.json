@@ -1,0 +1,63 @@
+{
+  "source_commit": "beb89846ee9d62874126643761c60853f509e463",
+  "source_dirty": true,
+  "source_diff_sha256": "3c0135203ad70cddd9c74d9e4611451d34a16461e04b028cc4794185a26867ac",
+  "source_dirty_files": {
+    "tools/blender/build_sheets/ships/hegemony_H7.py": "2f76a109845b26f983d8d00242ea06ca12c83db8"
+  },
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "weapon_flak.jpg",
+  "date": "2026-11-23T22:27:50Z",
+  "sources": [
+    {
+      "source_commit": "beb89846ee9d62874126643761c60853f509e463",
+      "source_dirty": true,
+      "source_diff_sha256": "3c0135203ad70cddd9c74d9e4611451d34a16461e04b028cc4794185a26867ac",
+      "source_dirty_files": {
+        "tools/blender/build_sheets/ships/hegemony_H7.py": "2f76a109845b26f983d8d00242ea06ca12c83db8"
+      },
+      "stage": "sheet built"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "weapon_flak.png",
+      "source_commit": "beb89846ee9d62874126643761c60853f509e463",
+      "source_dirty": true,
+      "source_diff_sha256": "3c0135203ad70cddd9c74d9e4611451d34a16461e04b028cc4794185a26867ac",
+      "stage": "sheet built",
+      "date": "2026-11-23T22:27:36Z",
+      "image_sha256": "c4e2330e989ff0a3eed740642f4c85b0e31f92b2d050f8d9e03950ba93cdb8ad",
+      "sources": [
+        {
+          "source_commit": "beb89846ee9d62874126643761c60853f509e463",
+          "source_dirty": true,
+          "source_diff_sha256": "3c0135203ad70cddd9c74d9e4611451d34a16461e04b028cc4794185a26867ac",
+          "source_dirty_files": {
+            "tools/blender/build_sheets/ships/hegemony_H7.py": "2f76a109845b26f983d8d00242ea06ca12c83db8"
+          },
+          "stage": "sheet built"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    511,
+    282,
+    560
+  ],
+  "strip_size": [
+    282,
+    49
+  ],
+  "strip_sha256": [
+    "258b4e1f6fa37dd76d38912210a65eac6347f1f69a8b2445e3cefda5bd7d7385"
+  ],
+  "stamp_template_sha256": "a9d49f1f4c5f6f72083cfb7a061511fc04b411d0b525874068030c277fbe5694",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARoAAAAxCAIAAACKzfGsAAAAp0lEQVR4nO3TQQkAIADAQDWW2D+XJQaC3CXYZ3PvM4DCeh0A/7ATZOwEGTtBxk6QsRNk7AQZO0HGTpCxE2TsBBk7QcZOkLETZOwEGTtBxk6QsRNk7AQZO0HGTpCxE2TsBBk7QcZOkLETZOwEGTtBxk6QsRNk7AQZO0HGTpCxE2TsBBk7QcZOkLETZOwEGTtBxk6QsRNk7AQZO0HGTpCxE2TsBBk7QeYCJl0BEnO1+r0AAAAASUVORK5CYII="
+  ],
+  "image_sha256": "9415f25c633c16d0e2c415e79793d055804534948624637ecabc968961265e67"
+}

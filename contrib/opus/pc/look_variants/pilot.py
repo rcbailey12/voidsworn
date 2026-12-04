@@ -1,4 +1,4 @@
-"""Private variant bakes, Godot look sheets, and #2894 join and anchor proof."""
+"""Private variant bakes, Godot look sheets, and join, anchor and lattice proof."""
 
 import argparse
 from datetime import datetime, timezone
@@ -27,6 +27,7 @@ JOIN_FIX = '1de37dca4f6d12c18dc5621a085393f777488e41'
 CHORUS_BEFORE = '2d0c41e2bdeb78fddc8877b67567023758cd4396'
 CHORUS_RUN3 = '07364693db4e4fc7e6e0770f331a4987225f9e30'
 CHORUS_RUN4 = '80c15921bc393d42e8bf6902a1d7676bebebcac7'
+PRISM_BEFORE = '80c15921bc393d42e8bf6902a1d7676bebebcac7'
 PREVIEW_BENCH = Path(__file__).with_name('preview_capture.gd')
 PREVIEW_HOOK = 'var overlay = load("res://bench/anchor_overlay.gd").new()'
 JOIN_PAIRS = {'B21_11': ('C0', 'C1+A3b'), 'I15_11': ('G0', 'G3s')}
@@ -77,8 +78,10 @@ GROUPS = {
     'GF': ('G', 'G0', ('G2', 'G2s', 'G3', 'G3s')),
     'AF': ('C', 'C0', ('A3', 'C1+A3b')),
     'CF': ('C', 'C0', ('C1+A3b',)),
+    'GL': ('G', 'G3s', ()),
 }
-BAKE_MODES = {'finalists': ['GF', 'AF'], 'full': ['G', 'C', 'A'], 'armour': ['A'], 'chorus': ['CF']}
+BAKE_MODES = {'finalists': ['GF', 'AF'], 'full': ['G', 'C', 'A'], 'armour': ['A'], 'chorus': ['CF'],
+              'glasswright': ['GL']}
 ARMOUR_GROUPS = {'A', 'AF', 'CF'}
 ARMOUR_VARIANTS = {variant for key in ARMOUR_GROUPS for variant in GROUPS[key][2]}
 REGIONS = ('bow', 'mid', 'stern', 'belly')
@@ -337,7 +340,8 @@ def bake(groups, shots=None):
     if shots is not None:
         proof['shots'] = str(shots)
     write(out / 'baked.json', proof)
-    print(f'PASS: {len(exports)} bakes and export checks. Run variant_sheets.bat with "{out}".', flush=True)
+    next_step = 'join_proof.bat glasswright' if groups == ['GL'] else 'variant_sheets.bat'
+    print(f'PASS: {len(exports)} bakes and export checks. Use {next_step} with "{out}".', flush=True)
 
 
 def cache_receipt(game, code):
@@ -429,6 +433,10 @@ def capture(game, leg, pin, rig, pilots, assets, *, rotated=False, cameras=CAMER
     if rotated:
         flags.append('--key-quarter-turn')
     env = pc_env()
+    # The pinned archive predates preview-aware stamps. Update only the stamp helper in the private project.
+    shutil.copyfile(ROOT / 'godot/tools/picture_provenance.gd', game / 'tools/picture_provenance.gd')
+    if any(asset.get('stage') == TITLE for asset in assets.values()):
+        env['PICTURE_PREVIEW_ASSET'] = '1'
     # The archive is not a Git checkout. Read its own build_info stamp, not
     # the checkout that ran this script.
     env['PICTURE_SOURCE_REPO'] = str(game)
@@ -573,6 +581,8 @@ def sheets(out, shots=None):
     baked_shots = proof.pop('shots', None)
     shots = shots or (Path(baked_shots) if baked_shots else SHOTS)
     groups = proof['groups']
+    if groups == ['GL']:
+        raise ValueError('single G3s bake: use join_proof.bat glasswright with the pinned #2894 before run')
     if (out.is_relative_to(ROOT) or groups not in BAKE_MODES.values()
             or proof != dict(recipe_commit=pin, groups=groups, stage=TITLE)):
         raise ValueError('use the private run folder from bake_variants.bat at this commit')
@@ -701,32 +711,34 @@ def preview_frames(game, leg, rig, checked, targets=None, *, rotated=False):
     return frames
 
 
-def proof_picture(code, title, paths, receipts, dest, rig, pin, detail, *, battle=False, stages=None):
+def proof_picture(code, title, paths, receipts, dest, rig, pin, detail, *, battle=False, stages=None, full_crop=None):
     if stages is None:
         stages = {1: ('AFTER',), 2: ('BEFORE', 'AFTER'), 3: ('BEFORE', 'RUN 3', 'AFTER')}[len(paths)]
     review = Review('pre-merge capture')
     images = []
     comparing = len(paths) > 1
-    native_height = 1080 if battle else 340 if comparing else 600
+    native_height = 1080 if battle or full_crop else 340 if comparing else 600
     for path in paths:
         image = review.open(path).convert('RGB')
-        if verify(path)['stamp_box'][1] != native_height or (battle and image.width != 1920):
+        if verify(path)['stamp_box'][1] != native_height or (native_height == 1080 and image.width != 1920):
             raise ValueError(f'{path}: capture lost its native pixels or footer')
         if battle:
             # Match the existing battle sheet's crop and pixel magnification.
             crop = image.crop(BATTLE)
             images.append(crop.resize((3 * crop.width, 3 * crop.height), Image.Resampling.NEAREST))
+        elif full_crop:
+            images.append(image.crop(full_crop))
         else:
             images.append(image.crop((0, 0, image.width, native_height)))
     width, height = images[0].size
     if any(im.size != (width, height) for im in images):
         raise ValueError(f'{dest}: before and after differ in scale')
     # Leave the provenance strip its own space. Keep the join crops at 1:1.
-    # Three panels cross the threshold where the provenance font doubles.
-    gap, top, footer = (12, 62, 150 if len(images) == 3 else 50) if comparing else (12, 22, 98)
+    # The wide native crop and three-way sheets have a doubled provenance font.
+    gap, top, footer = (12, 62, 150 if len(images) == 3 else 105 if full_crop else 50) if comparing else (12, 22, 98)
     board = Image.new('RGB', (width * len(images) + gap * (len(images) + 1), height + top + footer), '#141b25')
     draw = ImageDraw.Draw(board)
-    light = f'PR 2836 battle lighting {R545[:8]}  |  Preview, not installed'
+    light = f'PR 2836 battle lighting {R545[:8]}  |  {TITLE}'
     if comparing:
         label(draw, (gap, 6), f'{code}  |  {title}', 19, '#e8ecf3')
         label(draw, (gap, 30), light, 14, '#e8ecf3')
@@ -844,12 +856,83 @@ def preview_proof(after, before, glass_before, shots, *, joins, anchors, middle=
         raise ValueError(f'{outside_total} preview markers off the hull. See the labelled overlays.')
 
 
+# "clear" is the clearance measured from the new geometry, so a reshaped lattice moves it slightly.
+# Every fitted field must match exactly; the derived clearance may drift by at most CLEAR_DRIFT.
+CLEAR_DRIFT = 0.01
+
+
+def same_fitted_points(before, after):
+    def split(point):
+        if not isinstance(point, dict):
+            return point, None
+        return {k: v for k, v in point.items() if k != 'clear'}, point.get('clear')
+    if isinstance(before, dict) and isinstance(after, dict):
+        if before.keys() != after.keys():
+            return False
+        pairs = [(before[k], after[k]) for k in before]
+    elif isinstance(before, list) and isinstance(after, list) and len(before) == len(after):
+        pairs = list(zip(before, after))
+    else:
+        return before == after
+    for a, b in pairs:
+        (fa, ca), (fb, cb) = split(a), split(b)
+        if fa != fb or (ca is None) != (cb is None):
+            return False
+        if ca is not None and abs(float(ca) - float(cb)) > CLEAR_DRIFT:
+            return False
+    return True
+
+
+def prism_proof(after, before, shots):
+    pin = preflight()
+    pilot = PILOTS['G']
+    code = pilot[3]
+    legs = [checked_leg(run_folder, 'G3s', fixed=True) for run_folder in (before, after)]
+    control, revised = (receipt for _, receipt in legs)
+    if (control['recipe_commit'] != PRISM_BEFORE or revised['recipe_commit'] != pin or pin == PRISM_BEFORE
+            or subprocess.run(['git', '-C', ROOT, 'merge-base', '--is-ancestor', PRISM_BEFORE, pin]).returncode
+            or control['geometry_sha256'] == revised['geometry_sha256']
+            or control['weapons'] != revised['weapons']
+            or not same_fitted_points(control['hard_points'], revised['hard_points'])):
+        raise ValueError('need G3s at the pinned #2894 tip and current descendant, with new geometry and unchanged fitted points')
+    attempt = Path(mkdtemp(prefix='look-2914-')).resolve()
+    print(f'Capture logs: {attempt}', flush=True)
+    glb = legs[1][0] / code / f'{code}.glb'
+    receipt_path = attempt / 'contact.json'
+    step(attempt / 'contact.txt', 600, BLENDER, '-b', '--python-exit-code', '1', '-P',
+         RECIPE / 'contact_check.py', '--', glb, '--json', receipt_path, cpu=True)
+    reports = read(receipt_path)['ships']
+    if len(reports) != 1 or reports[0]['failed'] or file_hash(glb) != revised['files'][glb.name]:
+        raise ValueError(f'{code}: contact check did not pass on the checked after export')
+    contact = dict(sha256=file_hash(glb), pieces=reports[0]['parts'], joins=len(reports[0]['joins']), failed=0)
+    game, rig = private_project(attempt, {}, R545)
+    story = []
+    for phase, (preview, receipt) in zip(('before', 'after'), legs):
+        leg = attempt / phase
+        cache = load_preview(game, leg, preview, receipt)
+        capture(game, leg, pin, rig, [pilot], {code: receipt})
+        frames = bench_pictures(leg, code, rig)
+        if cache_receipt(game, code) != cache or any(
+                verify(path).get('look_variant_proof') != frame_receipt(leg, pin, rig, False, receipt)
+                for path in frames.values()):
+            raise ValueError(f'{code}: {phase} captures do not match the checked G3s export')
+        story.append(frames)
+    shots.mkdir(parents=True, exist_ok=True)
+    for cam, crop, zoom in ((26, CLOSE[code], 1), (170, BATTLE, 3)):
+        dest = shots / f'{code}_lattice_c{cam}.png'
+        proof_picture(code, f'Cam {cam}, {"1:1" if zoom == 1 else "3x nearest"}  |  G3s lattice',
+                      [frames[cam] for frames in story], [control, revised], dest, rig, pin,
+                      dict(camera=cam, crop=crop, zoom=zoom, contact=contact),
+                      battle=cam == 170, full_crop=crop if cam == 26 else None)
+        print(f'PASS: {dest}', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('step', choices=('bake', 'sheets', 'joins', 'anchors', 'proof'))
+    parser.add_argument('step', choices=('bake', 'sheets', 'joins', 'anchors', 'proof', 'glasswright-proof'))
     parser.add_argument('run', nargs='?', type=Path)
     parser.add_argument('--shots', help='output folder, default board/issue-2878/shots')
-    parser.add_argument('--before', type=Path, help='checked pre-fix run with C0 and G0')
+    parser.add_argument('--before', type=Path, help='checked pre-fix run (G3s at #2894 for glasswright-proof)')
     parser.add_argument('--glass-before', type=Path, help='separate checked pre-fix G0 run, if needed')
     parser.add_argument('--middle', type=Path, help='checked run 3 bake for a Chorus-only three-way join proof')
     parser.add_argument('--pair-run4', action='store_true', help='compare the new Chorus to checked run 4 at the same moments')
@@ -863,11 +946,16 @@ def main():
         if args.step == 'bake':
             mode = str(args.run) if args.run else 'finalists'
             if mode not in BAKE_MODES:
-                raise ValueError('bake mode must be finalists, full, armour, or chorus')
+                raise ValueError(f'bake mode must be one of {", ".join(BAKE_MODES)}')
             bake(BAKE_MODES[mode], shots)
         elif args.step == 'sheets':
             raw = args.run or Path(input('Paste the run folder from bake_variants.bat: ').strip().strip('"'))
             sheets(raw.resolve(strict=True), shots)
+        elif args.step == 'glasswright-proof':
+            if not args.run or not args.before or not shots or args.glass_before:
+                raise ValueError('pass the revised G3s run, --before with the pinned G3s run, and --shots')
+            os.environ.setdefault('PC_GPU_ISSUE', '2914')
+            prism_proof(args.run.resolve(strict=True), args.before.resolve(strict=True), shots)
         else:
             if args.run is None:
                 raise ValueError('pass the checked fixed run folder from bake_variants.bat')

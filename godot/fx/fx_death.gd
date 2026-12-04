@@ -21,6 +21,7 @@ const FX_LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419
 const SKEEP := preload("res://render/shader_keep.gd")   # issue 1434: one Shader per code for the session
 const BEATS := preload("res://fx/fx_death_beats.gd")   # issue 1586: cause, faction, archetype and afterlife beats
 const LABELS := preload("res://fx/fx_destruct_labels.gd")
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 
@@ -163,6 +164,11 @@ uniform float section_scale = 1.0;
 uniform vec3 scorch_tint = vec3(0.20, 0.21, 0.22);
 uniform bool cold_soot = false;
 uniform vec3 cap_albedo = vec3(0.32);
+uniform bool chorus_rupture = false;
+uniform vec3 rupture_tissue;
+uniform vec3 rupture_tissue_edge;
+uniform vec3 rupture_chitin;
+uniform vec3 rupture_ichor;
 // R367: the seam's heat in the faction's death colours (defaults for an unstyled hull).
 uniform vec3 heat_cool = vec3(0.12, 0.025, 0.013);
 uniform vec3 heat_hot = vec3(0.95, 0.40, 0.09);
@@ -172,6 +178,7 @@ uniform float cool_pow = 3.0;
 varying vec3 slag_p;
 varying vec2 slag_band;
 void vertex() { slag_p = VERTEX; slag_band = COLOR.rg; }
+""" + RUPTURE.TISSUE + RUPTURE.INTERIOR_TISSUE + """
 // Continuous waves break the seam into runs. No per-cell noise on the light.
 float bends(vec3 p) {
 	return 0.5 + 0.3 * sin(dot(p, vec3(19.0, 11.0, 23.0)))
@@ -190,6 +197,22 @@ void fragment() {
 		vec3 flesh = cap_albedo * mix(0.40, 1.20, coarse * 0.7 + fibre * 0.3);
 		ALBEDO = rib ? vec3(0.095, 0.070, 0.040) * (0.65 + coarse * 0.35) : flesh;
 		ROUGHNESS = 0.74;
+		if (chorus_rupture) {
+			vec3 strata = tissue_structure(p * 4.0);
+			float depth = lip ? 0.24 : (rib ? 0.40 : 0.88);
+			float membrane = lip ? 0.78 : strata.z * strata.x * 0.40;
+			float grain = strata.x * 0.58 + coarse * 0.26 + fibre * 0.16;
+			float seep = lip || rib ? 0.0 : strata.z * (1.0 - strata.x) * 0.36;
+			vec3 flesh_layers = tissue_albedo(rupture_tissue, rupture_tissue_edge, membrane, grain);
+			flesh_layers = mix(flesh_layers * (1.0 - 0.34 * strata.y), rupture_ichor * 0.57, seep);
+			ALBEDO = rib ? rupture_chitin * mix(0.40, 1.16, coarse) : flesh_layers;
+			AO = tissue_occlusion(depth, grain);
+			ALBEDO *= mix(0.62, 1.0, AO);
+			AO_LIGHT_AFFECT = 0.5;
+			float wet = max(seep, smoothstep(0.33, 0.82, grain + membrane * 0.16));
+			ROUGHNESS = rib ? mix(0.64, 0.43, coarse) : mix(0.73, 0.23, wet);
+			SPECULAR = (rib ? 0.21 : mix(0.14, 0.45, wet)) * AO;
+		}
 	} else if (cap_kind == 1) {
 		// Frosted pearl glass keeps its colour even after the stored light fades.
 		ALBEDO = cap_albedo * (lip ? 1.0 : 0.86) * (0.88 + coarse * 0.12);
@@ -223,6 +246,7 @@ void fragment() {
 	}
 	// A dim read on structure in deep shadow. It does not turn a cold wall into a light source.
 	EMISSION += ALBEDO * 0.08;
+	if (chorus_rupture) { EMISSION = vec3(0.0); }
 }
 """
 
@@ -399,19 +423,41 @@ static func dstyle(src) -> Dictionary:
 		if src.faction == "deathless":
 			return _faction_style(src).merged({"style": "melt", "smoke": 0.0}, true)
 		return MELT_STYLE
-	return _faction_style(src)
+	var style := _faction_style(src)
+	# The player default, small wing pop and cold boarding hulk retain the old picture.
+	if style.get("style") == "rupture" and (not RUPTURE.enabled() or ("squadron" in src and src.squadron)
+			or src.get_meta("death_cause", "") == "board"):
+		return {}
+	return style
 
 
-static func _faction_style(src) -> Dictionary:
-	if not ("fac" in src) or not ("faction" in src) or not (src.fac is Dictionary): return {}
-	var key := str(src.faction)
-	if _styles.has(key): return _styles[key]
-	var raw = (src.fac as Dictionary).get("death")
+static func rupture_palette(src, faction := "") -> Dictionary:
+	if not RUPTURE.enabled():
+		return {}
+	if is_instance_valid(src):
+		return RUPTURE.palette(dstyle(src))
+	if FLOOK_W.has(faction):
+		return RUPTURE.palette(_read_style(FLOOK_W.of(faction).get("death")))
+	return {}
+
+
+static func _read_style(raw: Variant) -> Dictionary:
 	var st := {}
 	if raw is Dictionary:
 		for k in raw:
 			var v = raw[k]
 			st[k] = Color(float(v[0]), float(v[1]), float(v[2])) if v is Array and (v as Array).size() >= 3 else v
+	return st
+
+
+static func _faction_style(src) -> Dictionary:
+	if not ("fac" in src) or not ("faction" in src) or not (src.fac is Dictionary): return {}
+	var raw = (src.fac as Dictionary).get("death")
+	if raw is Dictionary and raw.get("style") == "rupture":
+		return _read_style(raw)
+	var key := str(src.faction)
+	if _styles.has(key): return _styles[key]
+	var st := _read_style(raw)
 	_styles[key] = st
 	return st
 
@@ -2326,13 +2372,44 @@ static func _open_edges(indices: PackedInt32Array) -> Dictionary:
 # Neon's work audit (PR 1902, Fable M2): a piece mesh built ahead of the death carries a wreck interior stamped with the
 # time it was built, so its wreck look was fully settled on the first frame. At the break its interior surfaces take the
 # wreck interior of the death moment (fx.wreck_interior keys by it), so the look settles in over WRECK_SETTLE from then.
-static func _restamp_interiors(fx, am: ArrayMesh, pc: Dictionary) -> void:
-	if fx == null or not fx.death_story: return
+static func _restamp_interiors(fx, am: ArrayMesh, pc: Dictionary, wet := {}, finishes := {}) -> void:
+	if fx == null or (not fx.death_story and wet.is_empty()): return
 	var si := 0
 	for sd in pc["surfs"]:
 		if bool(sd.get("interior", false)) and not sd.has("joint_face") and si < am.get_surface_count():
-			am.surface_set_material(si, fx.wreck_interior(sd["mat"], String(pc.get("faction", "")), float(pc.get("L", 1.0))))
+			var mat: Material = fx.wreck_interior(sd["mat"], String(pc.get("faction", "")), float(pc.get("L", 1.0)))
+			if not wet.is_empty() and BREACH.v2_on() and mat is ShaderMaterial:
+				# One copy per source for this death. The WreckHull carries its own split plane.
+				if not finishes.has(mat):
+					var finish := mat.duplicate() as ShaderMaterial
+					_bind_rupture_colours(finish, wet, "v2_")
+					finishes[mat] = finish
+				mat = finishes[mat]
+			am.surface_set_material(si, mat)
 		si += 1
+
+
+static func _bind_rupture_colours(mat: ShaderMaterial, look: Dictionary, prefix := "") -> void:
+	for key in ["tissue", "tissue_edge", "chitin", "ichor"]:
+		var colour: Color = look[key]
+		mat.set_shader_parameter(prefix + "rupture_" + key, Vector3(colour.r, colour.g, colour.b))
+
+
+static func _rupture_depth_plane(pc: Dictionary, cen: Vector3, seeds: PackedVector3Array,
+		i: int, mid: Vector3, length: float) -> Vector4:
+	var at: Vector3 = pc.get("split_at", mid)
+	var axis: Vector3 = pc.get("split_axis", Vector3.RIGHT)
+	if not pc.has("split_at") and i < seeds.size() and seeds.size() > 1:
+		var neighbour := 0 if i != 0 else 1
+		for j in seeds.size():
+			if j != i and seeds[i].distance_squared_to(seeds[j]) < seeds[i].distance_squared_to(seeds[neighbour]):
+				neighbour = j
+		at = (seeds[i] + seeds[neighbour]) * 0.5
+		axis = (seeds[i] - seeds[neighbour]).normalized()
+	if axis.dot(cen - at) < 0.0:
+		axis = -axis
+	axis /= maxf(length * 0.18, 0.001)
+	return Vector4(axis.x, axis.y, axis.z, -axis.dot(at))
 
 
 # The piece's materials, in surface order (main thread).
@@ -3816,9 +3893,10 @@ static func _death_inner(fx, s, cause: String) -> float:
 	var T: float = fx.now
 	s.set_meta("death_wall_usec", Time.get_ticks_usec())   # issue 1232: the break's wait for a late cut is in real time
 	s.remove_collider()
-	if cause == "melt" and s.faction != "chorus": s.set_meta("death_melt", true)
-	_debris_spec(s)
 	s.set_meta("death_cause", cause)   # issue 1586 (fx_death_beats.gd)
+	var wet := rupture_palette(s)
+	if cause == "melt" and s.faction != "chorus" and wet.is_empty(): s.set_meta("death_melt", true)
+	var debris_spec := _debris_spec(s)
 	if s.squadron:
 		return _wing_death(fx, s)
 	# a metal acid kill's break and cook-off spark in its faction's colours (Neon on PR 1646); a Chorus acid kill stays green
@@ -3839,16 +3917,25 @@ static func _death_inner(fx, s, cause: String) -> float:
 		s.set_meta("death_lean", _capital_lean(s))
 	s.engine_level = 0.0
 	if not s.death_big: s._eng_cur = 0.0
-	if s.death_big:
+	if s.death_big and wet.is_empty():
 		# The tell starts inside the ship: the drive flares about a third brighter for two frames, then goes black.
 		s._eng_cur = maxf(s._eng_cur, 1.0) * 1.33
 		s.set_meta("death_flare_until", T + 2.0 / 60.0)
-	if s.faction == "chorus" and cause != "board":
+	if (s.faction == "chorus" or not wet.is_empty()) and cause != "board":
 		# The skin ruptures under pressure and spills real hull fragments and spores. (issue 1586: a boarding scuttle
 		# leaves a dead hulk instead, as for every faction: Codex review of PR 1666)
 		s.set_meta("death_organic", true)
 		s.set_meta("death_hulk", false)
 		s.set_meta("death_spore_next", T)
+		if not wet.is_empty():
+			s.set_meta("death_rupture", wet)
+			var anchor := _rupture_anchor(s)
+			s.set_meta("death_rupture_anchor", anchor)
+			if anchor.is_empty():
+				_rupture_miss(fx)
+			else:
+				# Read the live shell once during the tell, not for each scute on the breakup frame.
+				debris_spec["surface_finish"] = FRAGMENTS.source(s, s.to_world(anchor.p), s.dir_world(anchor.n), true)
 		if "_vel" in s.root: s.set_meta("death_velocity", s.root.get("_vel"))
 		_prepare_death_cut(fx, s, "rupture")
 		if not s.death_big:
@@ -3976,6 +4063,37 @@ static func _wing_flash(fx, s, p: Vector3, frame: Transform3D) -> void:
 static func _death_pose(s, motion: Transform3D) -> Transform3D:
 	# The meshes already carry the death motion. Apply it once to the saved analysis frame, not through s.xf().
 	return s.root.global_transform * motion * s.get_meta("death_hull_motion", Transform3D.IDENTITY)
+
+
+static func rupture_pose(s) -> Transform3D:
+	if not is_instance_valid(s.root) or s.has_meta("death_hidden"):
+		return Transform3D(Basis.IDENTITY, Vector3.INF)
+	return _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY)) if s.has_meta("death_hull_motion") else s.xf()
+
+
+static func _rupture_anchor(s) -> Dictionary:
+	var kill: Dictionary = s.get_meta("death_kill", {})
+	var contact: Variant = kill.get("contact")
+	var point := Vector3.INF
+	if contact is Vector3:
+		point = contact
+	var last: Array = s.get_meta("last_hit", [])
+	if not point.is_finite():
+		var hit: Dictionary = s.get_meta("rupture_contact", {})
+		if not hit.is_empty():
+			return hit
+		point = last[0] if not last.is_empty() else s.hull.c
+	var away: Vector3 = point - s.hull.c
+	if away.is_zero_approx():
+		var breach: Dictionary = s._anchor(-1, "a")
+		if not breach.is_empty():
+			return breach
+		away = Vector3(0, 0, float(s.hull.stb_z))
+	return s.hull.surface(point, away)
+
+
+static func _rupture_miss(fx) -> void:
+	fx.stats["rupture_anchor_miss"] = int(fx.stats.get("rupture_anchor_miss", 0)) + 1
 
 
 static func _small_trail(fx, s, age: float, motion: Transform3D) -> void:
@@ -4337,9 +4455,21 @@ static func _update_dying(fx, s) -> void:
 				var otl: DeathTimeline = s.get_meta("death_timeline")
 				gap = lerpf(0.06, 0.03, clampf(age / maxf(otl.cut, 0.01), 0.0, 1.0))
 			s.set_meta("death_spore_next", fx.now + gap)
-			var point: Dictionary = s.hull.random_sample(-1, 2.0)
-			fx.spr(s.to_world(point.p), fx.now, 2.5, s.fac.damage_glow * Color(0.4, 0.5, 0.3), 0.35,
-				s.hull.L * 0.015, s.hull.L * 0.13, 20, s.dir_world(point.n) * s.hull.L * 0.1, 0.65)
+			var wet: Dictionary = s.get_meta("death_rupture", {})
+			if not wet.is_empty():
+				var span: float = maxf(float(s.get_meta("death_split", fx.now)) - float(s.get_meta("death_start", fx.now)), 0.01)
+				var pressure := clampf(age / span, 0.0, 1.0)
+				s.set_meta("death_spore_next", fx.now + lerpf(0.32, 0.13, pressure))
+				var point: Dictionary = s.get_meta("death_rupture_anchor", {})
+				var debris = LAYERS.mod("debris")
+				if debris != null and not point.is_empty() and age <= span:
+					var frame := rupture_pose(s)
+					var leak: MeshInstance3D = debris.organic_jet(fx, wet, frame * (point["p"] as Vector3),
+						(frame.basis * (point["n"] as Vector3)).normalized(), fx.now,
+						s.hull.L * lerpf(0.042, 0.10, pressure), 0.17, "tell")
+					RUPTURE.follow_hull(fx, leak, rupture_pose.bind(s))
+			else:
+				_legacy_organic_tell(fx, s)
 		if not s.death_big:
 			return
 	if bool(s.get_meta("death_hulk", false)): return
@@ -4385,6 +4515,12 @@ static func _update_dying(fx, s) -> void:
 		if s.cut_matches_damage(job): _show_exact_tell(fx, s, job)
 		var tell := s.get_meta("death_tell_mesh", null) as MeshInstance3D if s.has_meta("death_tell_mesh") else null
 		if is_instance_valid(tell): tell.global_transform = _death_pose(s, motion)
+
+
+static func _legacy_organic_tell(fx, s) -> void:
+	var point: Dictionary = s.hull.random_sample(-1, 2.0)
+	fx.spr(s.to_world(point.p), fx.now, 2.5, s.fac.damage_glow * Color(0.4, 0.5, 0.3), 0.35,
+		s.hull.L * 0.015, s.hull.L * 0.13, 20, s.dir_world(point.n) * s.hull.L * 0.1, 0.65)
 
 
 # Never join an unfinished worker on the split frame. If the base cut is ready, finish its attachment when the split is
@@ -5672,7 +5808,8 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	var h = s.hull
 	var w: int = s.weight
 	var k: float = s.scale_k()
-	var organic: bool = s.faction == "chorus"
+	var wet: Dictionary = s.get_meta("death_rupture", {})
+	var organic: bool = s.faction == "chorus" or not wet.is_empty()
 	var center: Vector3 = s.to_world(h.c)
 	var pieces: Array = job.get("out", []) if job.get("out") != null else []
 	var meshes: Array = job.get("meshes", [])
@@ -5706,7 +5843,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	# about a fifth of a length apart, turning mostly about the vertical, no shoving from each other
 	var calm: bool = fx.death_story and not organic
 	if organic:
-		_organic_spill(fx, center, h.L, tint)
+		if wet.is_empty(): _organic_spill(fx, center, h.L, tint)
 	elif calm:
 		_spawn_ship_debris(fx, s, break_origin, inherited, 2 + w * 2, h.L * 0.025, STORY_DEBRIS_DAMP, false, xf)
 	else:
@@ -5734,6 +5871,8 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			var db := hit.distance_squared_to(pieces[b].get("cen", h.c))
 			return a < b if is_equal_approx(da, db) else da < db)
 	var release_at := {}
+	var rupture_faces: Array = []
+	var rupture_finishes := {}
 	wreck["frags"] = []
 	wreck["scorch_mats"] = []
 	if melting(s):
@@ -5751,9 +5890,6 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		if (pc["surfs"] as Array).is_empty():
 			continue
 		var am: ArrayMesh = meshes[i]
-		var stamp_start := Time.get_ticks_usec()
-		_restamp_interiors(fx, am, pc)   # built ahead: the wreck look starts at the death (PR 1902)
-		fx.pend("split:restamp_interiors", stamp_start)
 		var cen: Vector3 = pc["cen"] if pc.has("cen") else Vector3.ZERO
 		if not pc.has("cen"):
 			for p in (pc["pts"] as PackedVector3Array):
@@ -5815,12 +5951,18 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			pc["split_at"] = (seeds[seam] + seeds[seam + 1]) * 0.5
 			pc["split_axis"] = (seeds[seam + 1] - seeds[seam]).normalized()
 			pc["split_width"] = h.L * 0.04
+		var stamp_start := Time.get_ticks_usec()
+		var depth := _rupture_depth_plane(pc, cen, seeds, i, h.c, h.L) if not wet.is_empty() else Vector4.ZERO
+		_restamp_interiors(fx, am, pc, wet, rupture_finishes)
+		fx.pend("split:restamp_interiors", stamp_start)
 		var mesh_start := Time.get_ticks_usec()
 		var mi = MeshInstance3D.new()
 		mi.name = &"WreckHull"
 		mi.mesh = am
 		mi.position = -cen
 		node.add_child(mi)
+		if not wet.is_empty() and BREACH.v2_on():
+			mi.set_instance_shader_parameter(&"rupture_depth_plane", depth)
 		fx.pend("split:mesh_install", mesh_start)
 		_cache_leash_geometry(node)
 		var piece_mats: Array = []
@@ -5829,6 +5971,9 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			tear_mats.append(pc["cap_mat"])
 		for mat: ShaderMaterial in tear_mats:
 			mat.set_shader_parameter("heat", 0.0)
+			if not wet.is_empty():
+				mat.set_shader_parameter("chorus_rupture", true)
+				_bind_rupture_colours(mat, wet)
 			if fx.quality != "low" and not organic and (s.death_big or is_main): piece_mats.append(mat)
 		wreck["mats"].append_array(piece_mats)
 		wreck["nodes"].append(node)
@@ -5856,7 +6001,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			spd = h.L * STORY_TRAVEL * STORY_DAMP * (0.8 if is_main else 1.0)
 			node.set_meta("story_damp", STORY_DAMP)
 		var vel: Vector3 = inherited + xf.basis * (out * spd) + fx.rdir() * (0.3 * k if not calm else h.L * 0.004)
-		if cause == "tidal" and fx.well != Vector3.INF:
+		if (cause == "tidal" or (not wet.is_empty() and s.get_meta("death_cause", "") == "tidal")) and fx.well != Vector3.INF:
 			vel += (fx.well - center).normalized() * 3.0 * k
 		vel.y = 0.0
 		# issue 484: the biggest piece of a big hull turns slowly, so it stays readable as the ship's main wreck
@@ -5915,17 +6060,26 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		if organic:
 			if pc.has("cap_mat"):
 				(pc["cap_mat"] as ShaderMaterial).set_shader_parameter("heat", 0.0)
-			# Spores spill from the torn faces without metal sparks or burning plates.
-			var sites := _edge_sites(pc, cen, Vector3(0, 1, 1).normalized(), 2)
-			for site in sites:
-				_organic_spill(fx, node.to_global(site), h.L * 0.35, tint)
+			if wet.is_empty():
+				var sites := _edge_sites(pc, cen, Vector3(0, 1, 1).normalized(), 2)
+				for site in sites:
+					_organic_spill(fx, node.to_global(site), h.L * 0.35, tint)
+			elif _has_rupture_face(pc):
+				var sites := _edge_sites(pc, cen, face_view, 2)
+				var site := sites[0]
+				var axis: Vector3 = pc.get("split_axis", Vector3.RIGHT)
+				var towards: Vector3 = pc.get("split_at", h.c) - cen
+				if axis.dot(towards) < 0.0:
+					axis = -axis
+				node.set_meta("rupture_face", [site, axis])
+				rupture_faces.append([node, site, axis, vel, sites[1]])
 
 	if not organic and s.has_meta("death_timeline"):
 		wreck["cool"] = (s.get_meta("death_timeline") as DeathTimeline).cool
 	# R518 and issue 2698: open faces vent clean crystal light, organic mist or coloured smoke.
 	# R398 melt stays dry. Chorus passes "rupture" here even when acid caused the kill.
 	var gas_vents := 0
-	if s.get_meta("death_cause", cause) != "melt" and not melting(s):
+	if wet.is_empty() and s.get_meta("death_cause", cause) != "melt" and not melting(s):
 		gas_vents = _queue_split_gas(fx, s, wreck["nodes"], pieces, plan, seeds, bu, release_at)
 	wreck["gas_vents"] = gas_vents
 	if not bu.is_empty() and bu.has("child_node"):
@@ -5941,6 +6095,8 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	# (Artoo on 1399: a timer from the nominal cut gave up after a second); a no-pieces pop has no gap and gets none
 	if boom_style(s) == "arc" and not organic: _arcs(fx, s)
 	if organic:
+		if not wet.is_empty():
+			_rupture_break(fx, s, wet, xf, inherited, rupture_faces)
 		# Issue 1238: a big Chorus rupture is its kill beat. No fireball: the beat (and the death sound's low end) lands
 		# just after the skin bursts.
 		if s.death_big and s.has_meta("death_timeline"):
@@ -6189,6 +6345,75 @@ static func _organic_spill(fx, p: Vector3, L: float, tint: Color) -> void:
 			fx.spr(p, fx.now, 1.4, tint * Color(0.24, 0.3, 0.18), 0.65,
 				L * 0.025, L * 0.06, 20, dir * speed * 0.65, 0.7)
 	fx.spr(p, fx.now, 0.45, tint, 1.8, L * 0.025, L * 0.16, 20, Vector3.ZERO, 0.0, 0.0, 0.0, 28.0)
+
+
+static func _has_rupture_face(piece: Dictionary) -> bool:
+	for key in ["lip", "edge"]:
+		if not piece.get(key, PackedVector3Array()).is_empty():
+			return true
+	return piece.has("cap") and not piece["cap"][Mesh.ARRAY_VERTEX].is_empty()
+
+
+static func _rupture_break(fx, s, wet: Dictionary, xf: Transform3D, inherited: Vector3, faces: Array) -> void:
+	var core = LAYERS.mod("core")
+	var debris = LAYERS.mod("debris")
+	var scorch = LAYERS.mod("scorch")
+	var L: float = s.hull.L
+	var paint: Dictionary = _debris_spec(s).get("surface_finish", {})
+	for i in faces.size():
+		var face: Array = faces[i]
+		var node: Node3D = face[0]
+		var p := node.to_global(face[1])
+		var q := node.to_global(face[4])
+		var n := (node.global_basis * (face[2] as Vector3)).normalized()
+		var tangent := (p - q).slide(n).normalized()
+		if tangent.is_zero_approx():
+			tangent = node.global_basis.z.slide(n).normalized()
+		var aim := (n + tangent * 0.78 + Vector3.UP * (0.36 if i == 0 else 0.68)).normalized()
+		var root := p + aim * L * 0.012
+		if scorch != null:
+			scorch.rupture_lip(fx, wet, p.lerp(q, 0.28), n, tangent, L * 0.26, fx.now, node)
+		if debris != null:
+			var rib := (q - p).slide(n).normalized()
+			if not rib.is_zero_approx():
+				debris.organic_strut(fx, wet, p.lerp(q, 0.30) + n * L * 0.016, rib,
+					minf(L * 0.14, p.distance_to(q) * 0.52), node)
+			debris.organic_death_throw(fx, wet, paint, root, n, aim, L * 0.038, L * 0.32, face[3],
+				i == 0 or (i == 1 and fx.quality != "low"))
+			if i < 2:
+				var jet_aim := aim if i == 0 else (n - tangent * 0.44 + Vector3.UP * 0.57).normalized()
+				debris.organic_jet(fx, wet, root, jet_aim, fx.now + 0.055 * i, L * (0.34 if i == 0 else 0.27),
+					1.18 if i == 0 else 0.95, "ichor", node, 0.36 if i == 0 else 0.32)
+			if i == 0 and (faces.size() == 1 or fx.quality != "low"):
+				var fork := (n * 0.6 - tangent * 0.50 + Vector3.UP * 0.78).normalized()
+				debris.organic_jet(fx, wet, p.lerp(q, 0.17) + fork * L * 0.012, fork, fx.now + 0.115,
+					L * 0.22, 0.82, "ichor", node, 0.38)
+	if faces.size() >= 2:
+		if core != null:
+			var a: Node3D = faces[0][0]
+			var b: Node3D = faces[1][0]
+			var p := a.to_global(faces[0][1])
+			var q := b.to_global(faces[1][1])
+			var axis := (q - p).normalized() if p.distance_squared_to(q) > 0.0001 else a.global_basis.x.normalized()
+			core.rupture_tear(fx, wet, (p + q) * 0.5, axis, L * 0.32, fx.now, a, faces[0][1], b, faces[1][1])
+		return
+	if not faces.is_empty():
+		var a: Node3D = faces[0][0]
+		if core != null:
+			core.rupture_tear(fx, wet, a.to_global(faces[0][1]), a.global_basis * faces[0][2], L * 0.20, fx.now)
+		return
+	var anchor: Dictionary = s.get_meta("death_rupture_anchor", {})
+	if anchor.is_empty():
+		return
+	var p := xf * (anchor["p"] as Vector3)
+	var n := (xf.basis * (anchor["n"] as Vector3)).normalized()
+	if core != null:
+		core.rupture_tear(fx, wet, p, n, L * 0.20, fx.now)
+	if debris != null:
+		debris.organic_death_throw(fx, wet, paint, p, n, n, L * 0.032, L * 0.26, inherited, true)
+		var side := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.BACK).normalized()
+		var aim := (n + side * 0.78 + Vector3.UP * 0.25).normalized()
+		debris.organic_jet(fx, wet, p + n * L * 0.032 * 0.16, aim, fx.now, L * 0.032 * 5.4, 0.68, "ichor", null, 0.42)
 
 
 # Issue 461: how far a death's core flash lights the hulls round it (world units; hexes are 17.3 across).
@@ -6776,6 +7001,8 @@ static func update(fx, dt: float) -> void:
 	for id in fx.ships:
 		var ship = fx.ships[id]
 		if ship.dead and not ship.death_fx_done: _update_dying(fx, ship)
+	if fx.dstate.has("rupture_links") or fx.dstate.has("rupture_hull_links") or fx.dstate.has("rupture_pocket_queue"):
+		RUPTURE.update(fx)
 	_settle_debris(fx)
 	_debris_speed(fx)
 	var speed: float = maxf(fx.anim_speed(), 0.01)
