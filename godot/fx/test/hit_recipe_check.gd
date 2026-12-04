@@ -333,11 +333,14 @@ func _status_afterbeats() -> void:
 		await _advance(fx, 0.24)
 		var log: Array = fx.dstate["hit_log"]
 		var vents := log.filter(func(e): return e.what == "vent")
-		_check(vents.size() == 1 and vents[0].tint.is_equal_approx(row[2]), "%s afterbeat keeps its damage colour on %s" % [row[0], row[1]])
+		if not DEATH.rupture_palette(target).is_empty():
+			_check(vents.is_empty() and target.has_meta("acid_spots"), "%s marks Chorus hide without the legacy vent" % row[0])
+		else:
+			_check(vents.size() == 1 and vents[0].tint.is_equal_approx(row[2]), "%s afterbeat keeps its damage colour on %s" % [row[0], row[1]])
 		if row[1] in ["ithar", "chorus"]:
 			_check(not fx.dstate.get("heat_pools", {}).has("T") and not log.any(func(e): return e.what == "gas")
 				and not fx.spr_kinds.has(20) and not fx.spr_kinds.has(27),
-				"%s afterbeat uses light only, without a gas cone or soot" % row[1])
+				"%s afterbeat has no gas cone or soot" % row[1])
 		fx.release()
 		world.queue_free()
 		await process_frame
@@ -357,7 +360,11 @@ func _substance_hits() -> void:
 			var tg := WEAP._target(fx, target, target.to_world(target.hull.c), from, true, hit, 1, 1.0)
 			var weapon_tint := Color(1.0, 0.35, 0.08)
 			fx.spr_kinds = {}
-			if look == "crit":
+			var wet := not DEATH.rupture_palette(target).is_empty()
+			if look == "crit" and wet:
+				hit["crit"] = true
+				WEAP._impact(fx, "macro", 3, target, tg, fx.now, weapon_tint, Vector3.FORWARD, hit, 1.0, 0.4)
+			elif look == "crit":
 				WEAP._crit(fx, target, tg, fx.now, 1.0, weapon_tint, 3)
 			else:
 				WEAP._impact(fx, look, 3, target, tg, fx.now, weapon_tint, Vector3.FORWARD, hit, 1.0, 0.4)
@@ -372,6 +379,9 @@ func _substance_hits() -> void:
 				_check(lamp.is_equal_approx(target.fac.damage_glow) and lamp.b >= lamp.g and lamp.g > lamp.r
 					and not kinds.has(27) and not kinds.has(19) and shards,
 					label + ": stored white light and unheated crystal shards")
+			elif wet:
+				_check(plate.emitted == 0 and not kinds.has(15) and not kinds.has(20) and not kinds.has(29)
+					and fx._lev.is_empty(), label + ": no plates, wet globs, haze or lamp")
 			elif faction == "chorus":
 				_check(plate.emitted == 0 and kinds.has(15) and kinds.has(20) and not kinds.has(27) and not kinds.has(19)
 					and lamp.g > lamp.r and lamp.r > lamp.b,
@@ -397,7 +407,9 @@ func _substance_hits() -> void:
 			fx._run_later()
 			var flash := fx.get_node_or_null("fx_staged_flash") as MeshInstance3D
 			var body := fx.get_node_or_null("fx_staged_body") as MeshInstance3D
-			if faction == "ithar" or faction == "chorus" or faction == "deathless":
+			if wet:
+				_check(flash == null, label + ": rupture replaces the staged flash")
+			elif faction == "ithar" or faction == "chorus" or faction == "deathless":
 				var mat := flash.material_override as ShaderMaterial if flash != null else null
 				var tint := Vector3(lamp.r, lamp.g, lamp.b)
 				var prism := 1.0 if faction == "ithar" else 0.0

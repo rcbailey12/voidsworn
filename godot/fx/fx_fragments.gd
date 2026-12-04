@@ -165,31 +165,31 @@ static func _add_face(vertices: PackedVector3Array, normals: PackedVector3Array,
 
 
 # The hull BVH keeps the shipping mesh's triangle order. Resolve its hit back to the
-# original part (the live hull may already have a damage material over that part).
-static func source(target, at: Vector3, normal: Vector3) -> Dictionary:
+# original part. Chorus scutes use the live paint on that part with their own chitin shading.
+static func source(target, at: Vector3, normal: Vector3, live := false) -> Dictionary:
 	if target == null or target.hull.tm == null:
 		return {}
 	var inv: Transform3D = target.xf().affine_inverse()
 	var p := inv * at
 	var out := (inv.basis * normal).normalized()
-	var finish := _source_at(target, p, out)
+	var finish := _source_at(target, p, out, live)
 	if not finish.is_empty():
 		return finish
 	# Running lights and other unpainted fittings can sit over the plate.
 	var u := out.cross(Vector3.UP if absf(out.y) < 0.8 else Vector3.RIGHT).normalized() * 0.22
 	var v := out.cross(u)
 	for shift: Vector3 in [u, -u, v, -v]:
-		finish = _source_at(target, p + shift, out)
+		finish = _source_at(target, p + shift, out, live)
 		if not finish.is_empty():
 			return finish
 	return {}
 
 
-static func _source_at(target, p: Vector3, out: Vector3) -> Dictionary:
+static func _source_at(target, p: Vector3, out: Vector3, live: bool) -> Dictionary:
 	var hit: Dictionary = target.hull.tm.intersect_segment(p + out * 0.13, p - out * 0.22)
 	if hit.is_empty():
 		return {}
-	return _finish_hit(target, hit)
+	return _finish_hit(target, hit, live)
 
 
 # A pilot mesh was cut from the dorsal shell. Locate its source patch on the installed
@@ -203,10 +203,8 @@ static func paint_patch(target, p: Vector3, out: Vector3) -> Dictionary:
 	if patch.is_empty(): return {}
 	var a: Vector3i = patch["corners"]
 	var row: Dictionary = patch["row"]
-	var mi := row["mi"] as MeshInstance3D
 	var si := int(row["surface"])
-	if mi.mesh == null or si >= mi.mesh.get_surface_count(): return {}
-	var material := mi.get_active_material(si)
+	var material := _live_material(row)
 	if material == null: return {}
 	var arrays: Array = target.arrays_of(row["mesh"], si)
 	var ids: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
@@ -238,14 +236,29 @@ static func _face_patch(target, hit: Dictionary) -> Dictionary:
 	return {}
 
 
-static func _finish_hit(target, hit: Dictionary) -> Dictionary:
+static func _live_material(row: Dictionary) -> Material:
+	var mi := row["mi"] as MeshInstance3D
+	var surface := int(row["surface"])
+	if mi.mesh == null or surface >= mi.mesh.get_surface_count(): return null
+	return mi.get_active_material(surface)
+
+
+static func _finish_hit(target, hit: Dictionary, live: bool) -> Dictionary:
 	var patch := _face_patch(target, hit)
 	if patch.is_empty(): return {}
 	var row: Dictionary = patch["row"]
 	var paint := row["paint"] as BaseMaterial3D
-	if paint == null or paint.albedo_texture == null: return {}
+	var shader: ShaderMaterial
+	if live:
+		var material := _live_material(row)
+		if material is BaseMaterial3D:
+			paint = material
+		elif material is ShaderMaterial and material.has_meta("fx_hull_source"):
+			paint = material.get_meta("fx_hull_source") as BaseMaterial3D
+			shader = material
+	if paint == null or (shader == null and paint.albedo_texture == null): return {}
 	var arrays: Array = target.arrays_of(row["mesh"], int(row["surface"]))
-	return _finish(row["mi"].global_transform.basis, arrays, paint, patch["corners"], patch["point"])
+	return _finish(row["mi"].global_transform.basis, arrays, paint, patch["corners"], patch["point"], shader)
 
 
 # Use the original BVH ranges. Damage can replace the visible surface, but the
@@ -257,7 +270,8 @@ static func warm_source(target) -> void:
 			target.arrays_of(row["mesh"], int(row["surface"]))
 
 
-static func _finish(world: Basis, arrays: Array, material: BaseMaterial3D, corners: Vector3i, at: Vector3) -> Dictionary:
+static func _finish(world: Basis, arrays: Array, material: BaseMaterial3D, corners: Vector3i, at: Vector3,
+		live: ShaderMaterial = null) -> Dictionary:
 	var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV] if arrays[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
 	if uv.is_empty():
 		return {}
@@ -274,6 +288,19 @@ static func _finish(world: Basis, arrays: Array, material: BaseMaterial3D, corne
 	var centre := uv[a] * weights.x + uv[b] * weights.y + uv[c] * weights.z
 	var scale := Vector2(material.uv1_scale.x, material.uv1_scale.y)
 	var offset := Vector2(material.uv1_offset.x, material.uv1_offset.y)
+	var tint := material.albedo_color
+	var maps := finish_maps(material)
+	if live != null:
+		var colour: Variant = live.get_shader_parameter("hull_albedo")
+		var texture := live.get_shader_parameter("hull_color") as Texture2D
+		if colour is Color and texture != null:
+			tint = colour
+			maps[0] = texture
+			var live_scale: Vector3 = live.get_shader_parameter("hull_uv_scale")
+			var live_offset: Vector3 = live.get_shader_parameter("hull_uv_offset")
+			scale = Vector2(live_scale.x, live_scale.y)
+			offset = Vector2(live_offset.x, live_offset.y)
+	if maps[0] == null: return {}
 	var edge := world * (vertices[b] - vertices[a])
 	var across := world * (vertices[c] - vertices[a])
 	var tangent := edge.normalized()
@@ -282,9 +309,8 @@ static func _finish(world: Basis, arrays: Array, material: BaseMaterial3D, corne
 		return {}
 	var along_uv := (uv[b] - uv[a]) / edge.length()
 	var across_uv := (uv[c] - uv[a] - along_uv * across.dot(tangent)) / rise
-	var maps := finish_maps(material)
 	return {"maps": maps, "uv": centre * scale + offset, "u": (along_uv * scale).limit_length(0.4),
-		"v": (across_uv * scale).limit_length(0.4), "tint": material.albedo_color.srgb_to_linear(),
+		"v": (across_uv * scale).limit_length(0.4), "tint": tint.srgb_to_linear(),
 		"finish": Vector4(material.roughness, material.metallic, material.metallic_specular, 1.0 if maps[1] != null else 0.0),
 		"normal_scale": material.normal_scale if material.normal_enabled else 0.0, "slot": -1}
 
