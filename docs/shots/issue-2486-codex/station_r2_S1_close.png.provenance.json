@@ -1,0 +1,126 @@
+{
+  "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "station_r2_S1_close.png",
+  "date": "2026-12-04T12:31:09Z",
+  "sources": [
+    {
+      "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "S1 generated artwork",
+      "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-04T12:31:06Z",
+      "image_sha256": "41d5502f4cfc6fb1eec5bc5c88c963a163adbb1537e8ee174149de97f589d5d8",
+      "sources": [
+        {
+          "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ],
+  "commit_label_only": true,
+  "stamp_box": [
+    0,
+    1182,
+    552,
+    1280
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "2ed51f7d6e48adaea7f6585975a8fe0ab2cc29bb5693aea93955e9b4da9314ed"
+  ],
+  "stamp_template_sha256": "2ed51f7d6e48adaea7f6585975a8fe0ab2cc29bb5693aea93955e9b4da9314ed",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABhElEQVR4nO3XMREAIBADwQcFlJT4V4mLq3YNpLzJOvcNAFR2tgQAwgNAzeMBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeACY0gfM7wEMi/2QzgAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "6e282aa3eb17bde0649c68abaade578b252ff4a60deda7db0ab5def632a01c17",
+  "review_stage": "concept, not built",
+  "variants": [
+    "S1"
+  ],
+  "size_px": [
+    1600,
+    1280
+  ],
+  "generation": [
+    {
+      "variant": "S1",
+      "tool": "Codex built-in image generation",
+      "prompt": "Use case: stylized-concept. Generate one isolated spacecraft structure as a true transparent-background production cutout, including true alpha visible through all open spaces. Use a landscape canvas, completely visible with space on all sides, no cropping. High three-quarter tactical perspective, grounded realistic 3D engineering, cinematic but legible lighting, soft cool upper-left studio key and enough fill to read dark metal. Dark matte graphite, weathered zinc and warm off-white ceramic, neutral tiny dock lamps, restrained material contrasts. Visible stepped plate edges, real overlapping repair plates, small groups of round rivets and bolts, structural welds, exposed brackets and service routes where sensible. Local detail, not random greeble. No faction color, blue window bands, heraldry, crest, brand or weapons. No title, text, borders, planet, floor, backdrop, diagram or other craft outside the station. This is a PAINT AND SURFACE RETUNE of the existing installed T2 station in the input. The installed station on the LEFT of input 1 is the exact geometry, camera and silhouette authority. Ignore the orange cruiser alongside it and ignore the right-hand concept artwork entirely. Input 2 left is a reference for architecture only, ignore its cruiser and right half. Keep the installed silhouette and exact part layout. A broad tall cylindrical habitat drum, open top with spoke deck, stacked ring collars, secondary short front tower, two tall slim closely spaced antenna/service towers behind at left, short tower to right, one wide straight docking spine from low left behind the drum to high right and a segmented circular rail encircling the base with the same existing openings and spokes. Same silhouette; NO added wings, no solar panels, no new silhouettes, no new damage or huge holes. Change only the outer treatment from Directorate flush engraved panels to neutral pre-war utilitarian plate assemblies with build-up, welds, bolt groups and subtle warm-grey replacement panels. Change the old blue windows to small recessed soft ivory lamps. Show the entire structure from the existing installed camera on the left.",
+      "original_size_px": [
+        1536,
+        1024
+      ],
+      "original_sha256": "41d5502f4cfc6fb1eec5bc5c88c963a163adbb1537e8ee174149de97f589d5d8",
+      "references": [
+        "docs/shots/look_bench/station/station_T2_compare170.png",
+        "docs/shots/look_bench/station/station_T2_compare60.png"
+      ],
+      "visible_art_bounds": [
+        72,
+        11,
+        1428,
+        1019
+      ]
+    }
+  ],
+  "design_reference_captures": [
+    {
+      "repo_path": "docs/shots/look_bench/station/station_T2_compare170.png",
+      "picture_name": "station_T2_compare170.png",
+      "source_commit": "93edaff2d0e200276a35f116ba3a82b3b822dfab",
+      "source_dirty": true,
+      "source_diff_sha256": "ba3bbdbff1375fa7cce9fc0dcec30808d0a8ecf431e3ed3434a14491034d99dd",
+      "stage": "installed in game",
+      "date": "2026-11-17T18:34:00Z",
+      "image_sha256": "6e1bfa2aace934cd3ed501df4dab311b0cf19aee4823ab264ac7ff95e76b3889",
+      "sources": [
+        {
+          "source_commit": "93edaff2d0e200276a35f116ba3a82b3b822dfab",
+          "source_diff_sha256": "ba3bbdbff1375fa7cce9fc0dcec30808d0a8ecf431e3ed3434a14491034d99dd",
+          "source_dirty": true,
+          "stage": "installed in game"
+        }
+      ]
+    },
+    {
+      "repo_path": "docs/shots/look_bench/station/station_T2_compare60.png",
+      "picture_name": "station_T2_compare60.png",
+      "source_commit": "93edaff2d0e200276a35f116ba3a82b3b822dfab",
+      "source_dirty": true,
+      "source_diff_sha256": "ba3bbdbff1375fa7cce9fc0dcec30808d0a8ecf431e3ed3434a14491034d99dd",
+      "stage": "installed in game",
+      "date": "2026-11-17T18:34:00Z",
+      "image_sha256": "341a108d7765155ce4150e9b6ade214710c53c5a0ff252e5c201897177f4d246",
+      "sources": [
+        {
+          "source_commit": "93edaff2d0e200276a35f116ba3a82b3b822dfab",
+          "source_diff_sha256": "ba3bbdbff1375fa7cce9fc0dcec30808d0a8ecf431e3ed3434a14491034d99dd",
+          "source_dirty": true,
+          "stage": "installed in game"
+        }
+      ]
+    }
+  ]
+}
