@@ -151,7 +151,6 @@ signal torpedo_shot_down(pos: Vector3)
 # palette can change without touching code. Styles are Claude's calls (vetoable).
 const FLOOK := preload("res://fx/faction_look.gd")
 const SPECIAL := preload("res://fx/fx_special.gd")
-const KEY_DIR := Vector3(-0.45, -0.70, -0.55)
 const LIGHT_K := 0.9
 const LIGHT_REACH := 30.0   # an event light's standing reach in world units (hexes are 17.3 across)
 # Issue 461: a light given its own reach also falls off more slowly (Godot's omni light dims as distance to the power of
