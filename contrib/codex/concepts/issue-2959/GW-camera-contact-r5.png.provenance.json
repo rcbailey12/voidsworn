@@ -1,0 +1,153 @@
+{
+  "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "pre-merge capture",
+  "schema": 1,
+  "picture_name": "GW-camera-contact-r5.png",
+  "date": "2026-12-04T22:17:56Z",
+  "sources": [
+    {
+      "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "GW-I8_37-camera26-r5.png",
+      "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:17:53Z",
+      "image_sha256": "07db32ccf75d1dc34fedf99154c07c436625ebe41e486e55b4e1abcf5a92b31d",
+      "sources": [
+        {
+          "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "GW-I8_37-camera60-r5.png",
+      "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:17:53Z",
+      "image_sha256": "515214e36ecbb2828ac951004166a057e9cba0eccb4326fad429359f23316b5e",
+      "sources": [
+        {
+          "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "GW-I16_11-camera26-r5.png",
+      "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:17:54Z",
+      "image_sha256": "3d3597a79364f227f3d5c439a65e135d35a5fc58a16d26d112beb1fdf070124f",
+      "sources": [
+        {
+          "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "GW-I16_11-camera60-r5.png",
+      "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:17:54Z",
+      "image_sha256": "baf912bce63c4b558f1399388518ed5add08d270db1a54e3e70d2c8cca51336e",
+      "sources": [
+        {
+          "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "GW-I15_11-camera26-r5.png",
+      "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:17:54Z",
+      "image_sha256": "d43a8708da9720cd74777e46b898d73f87f939518c745bacdc964f6ba5308825",
+      "sources": [
+        {
+          "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "GW-I15_11-camera60-r5.png",
+      "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:17:55Z",
+      "image_sha256": "db2ae9507d3442e38e943edc23cd2fcf99514ef3a190f4de97c90fc04988959b",
+      "sources": [
+        {
+          "source_commit": "497a8d48ed5ae8d65436241b5aa7fbcc74da767e",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    622,
+    504,
+    720
+  ],
+  "strip_size": [
+    504,
+    98
+  ],
+  "strip_sha256": [
+    "c5b36647ee41ff67d39146fe7fdb1cb290ccbbc98eff0b9596c006b222a56ed3"
+  ],
+  "stamp_template_sha256": "c5b36647ee41ff67d39146fe7fdb1cb290ccbbc98eff0b9596c006b222a56ed3",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAfgAAABiCAIAAAAzwFa5AAABeklEQVR4nO3UMQ0AIQDAQHgFLMz4d/kqCElzp6BT59pnAND1vQ4A4C6jB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gNH2A+seAQi5u2qrAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "19984be7e921041fde8523c7430e250171d0897233d4001638c014c5dde9e15a",
+  "concept_source": {
+    "method": "Codex image generation for pearl weapon shapes, laid out against the projected Godot mounts. Callout rings are review ink.",
+    "art_plate_sha256": "8491ceb1b3a5a888f3be497f2c2097c0e2d79c322af88cce548853b6d14e2a8b",
+    "art_prompt": "Existing GW-R1 and GW-R2 sheet references. Isolated unlit pearl fluted rib tip, compact rib bud, closed spiral Iris and a silver edge sample on transparent background.",
+    "coverage": "Three hulls at cameras 26 and 60. Individual sheets name each hard point."
+  }
+}
