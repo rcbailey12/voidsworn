@@ -31,11 +31,27 @@ def ease(value):
     return t * t * (3 - 2 * t)
 
 
+def raised_band(p):
+    """One rounded lip, broad plate and narrow root in a continuous skin."""
+    q = (p - .18) % 1
+    if q < .25:
+        depth = .28 * (1 - ease(q / .25))
+    elif q < .72:
+        depth = .085 * ease((q - .25) / .47)
+    else:
+        depth = .085 + .195 * ease((q - .72) / .28)
+    # The C1 stack reads progress as exposed chitin. Keep its dark root
+    # on the deep seam, not a broad stripe across the face of each plate.
+    lip = 1 - ease(abs(q - .25) / .19)
+    progress = .76 + .18 * lip - .60 * ease((depth - .10) / .18)
+    return depth - .052 * lip, progress, lip
+
+
 def profile(variant, x, th, swell):
     """Return recess, longitudinal tuck, growth, ridge and exposed seam.
 
-    The radial datum is the old skin. Make the shell stand proud by recessing
-    its roots, never by stacking loose plates above that datum.
+    The radial datum is the old skin. Shape the roots and lips in that skin
+    instead of stacking loose plates on it.
     """
     s = math.sin(th)
     if variant == 'A1':
@@ -62,6 +78,9 @@ def profile(variant, x, th, swell):
     if variant in FUSED_SPINE:
         # The old non-periodic groove jumped at p=0, cutting a row of
         # triangular shadow teeth into what should be one smooth shoulder.
+        if variant == 'C1+A3b':
+            depth, progress, lip = raised_band(p)
+            return flank * depth, 0., .76 + flank * (progress - .76), max(1 - flank, lip), False
         turn = math.tau * (p - .18)
         groove = (.5 + .5 * math.cos(turn)) ** 2
         ridge = (.5 - .5 * math.cos(turn)) ** 2
@@ -177,6 +196,17 @@ def grow(K, kit, variant):
                                     for dx in (-.12, 0., .12) for da in (-.09, 0., .09)) / 9
                     clear = ease(clearance) * ease(min(bow - x, x - aft) / .24)
                     shift = (tuck * clear * f ** 4, 0., -depth * clear * f)
+                    if variant == 'C1+A3b':
+                        # Blend back to the run 2 seat around fittings. In open
+                        # skin the trough wraps across the flank, including the
+                        # beam where a vertical-only recess gives no relief.
+                        stock_depth = profile('A3b', x, th, 0.)[0]
+                        blend = 0. if fitting else ease((clearance - .55) / .45)
+                        shift = (0., -.72 * max(0., depth) * clear * blend * math.cos(th),
+                                 -(stock_depth + blend * (depth - stock_depth)) * clear * f)
+                        # Fade the root mask before it reaches a fitting on
+                        # which there is no plate relief.
+                        growth = .76 + blend * (growth - .76)
                     # A continuous, rounded crest under the blade roots. Fade
                     # before the head and the mane, without crossing the beam.
                     band = ease((x + .88) / .62) * ease((5.03 - x) / .65)
