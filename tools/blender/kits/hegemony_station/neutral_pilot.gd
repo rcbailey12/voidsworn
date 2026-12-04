@@ -13,6 +13,7 @@ const ANCHOR_TOL := 0.075
 const STAGE := "pre-merge capture"
 const INDEX_SIZE := Vector2i(1280, 720)
 const CLOSE_SIZE := Vector2i(1920, 1080)
+const SKIN_MAPS := [&"albedo_texture", &"roughness_texture", &"metallic_texture", &"ao_texture", &"normal_texture"]
 
 class DeathSubject extends RefCounted:
 	var hull
@@ -38,6 +39,30 @@ func fail(message: String) -> void:
 	quit(1)
 
 
+func mip_finish(mat: BaseMaterial3D, maps: Dictionary) -> bool:
+	# Raw embedded GLB images have only level 0. The ship cache and S2 pilot
+	# both build mip chains before sampling their mill finish at battle scale.
+	for prop: StringName in SKIN_MAPS:
+		var source := mat.get(prop) as Texture2D
+		if source == null:
+			return false
+		var normal := prop == &"normal_texture"
+		var key := [source.get_instance_id(), normal]
+		if not maps.has(key):
+			var img := source.get_image()
+			if img == null or img.is_empty() or img.generate_mipmaps() != OK:
+				return false
+			if normal:
+				img.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_NORMAL)
+			elif img.compress(Image.COMPRESS_BPTC) != OK:
+				img.compress(Image.COMPRESS_S3TC)
+			if not img.has_mipmaps():
+				return false
+			maps[key] = ImageTexture.create_from_image(img)
+		mat.set(prop, maps[key])
+	return mat.texture_filter == BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+
+
 func load_station(path: String, is_pilot: bool) -> Node3D:
 	lod_count = 0
 	var doc := GLTFDocument.new()
@@ -56,6 +81,8 @@ func load_station(path: String, is_pilot: bool) -> Node3D:
 		return null
 	world.add_child(station)
 	var materials := {}
+	var maps := {}
+	var skin_mipped := false
 	var finish: Dictionary = extract(station, "station_pilot").get("finish", {})
 	for mi in station.find_children("*", "MeshInstance3D", true, false):
 		for i in mi.mesh.get_surface_count():
@@ -67,8 +94,20 @@ func load_station(path: String, is_pilot: bool) -> Node3D:
 				# Godot drops glTF material extras. Station finish rides in the root's extras.
 				if is_pilot:
 					adjusted.set_meta("extras", finish)
-				materials[src] = LOOK.hull(adjusted, "station_neutral" if is_pilot else "hegemony")
+				var painted := LOOK.hull(adjusted, "station_neutral" if is_pilot else "hegemony")
+				if is_pilot and (src.resource_name == "station_neutral_skin" or src.resource_name.begins_with("station_in_")):
+					if not mip_finish(painted as BaseMaterial3D, maps):
+						printerr("Could not prepare mipmapped finish for " + src.resource_name)
+						station.free()
+						return null
+					skin_mipped = skin_mipped or src.resource_name == "station_neutral_skin"
+				materials[src] = painted
 			mi.set_surface_override_material(i, materials[src])
+	if is_pilot and not skin_mipped:
+		station.free()
+		return null
+	if skin_mipped:
+		print("STATION FINISH PASS: ", maps.size(), " mipmapped skin and interior textures, anisotropic filter")
 	return station
 
 
@@ -317,15 +356,13 @@ func _run() -> void:
 			continue
 		for radius in [26.0, 170.0]:
 			var target := Vector3(-4, 12, 9) if radius == 26.0 else Vector3(0, 4, 0)
-			var bearing := -2.08
 			if code == "station_outpost" and radius == 26.0:
 				target = Vector3(0, 2, 0)
-			elif code == "station_T2_broken":
-				bearing = 2.68
-				if radius == 26.0:
-					target = Vector3(-8, 1, -29)
+			elif code == "station_T2_broken" and radius == 26.0:
+				# Keep the snap in frame from T2's lit bearing, not its shadow side.
+				target = Vector3(-8, 1, -29)
 			var shot := "%s_cam26.png" % code if radius == 26.0 else "%s_170.png" % code
-			if not await snap(args[2].path_join(shot), radius, target, bearing):
+			if not await snap(args[2].path_join(shot), radius, target):
 				fail("save candidate view " + code)
 				return
 		var group := dots(candidate, info.markers)

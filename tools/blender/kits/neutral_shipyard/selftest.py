@@ -72,19 +72,26 @@ def relight_work_lens(g):
 
 
 def check_microfinish(code, folder, g, blob):
-    """Guard against coarse trim noise in the exported albedo, before lights."""
+    """Guard against blotches and screen-scale grain in the exported trim."""
     manifest = json.loads((folder/'manifest.json').read_text(encoding='utf-8'))
     steel = next(m for m in g['materials'] if m['name']=='S2_neutral_steel')
-    slot = steel['pbrMetallicRoughness']['baseColorTexture']['index']
-    source = g['textures'][slot]['source']
-    view = g['bufferViews'][g['images'][source]['bufferView']]
-    start = view.get('byteOffset',0)
-    with Image.open(BytesIO(blob[start:start+view['byteLength']])) as baked:
-        rows = N.albedo_noise(baked, manifest['map_repeat'])
-    if failures := N.problems(rows):
+    pbr = steel['pbrMetallicRoughness']
+    slots = dict(albedo=pbr['baseColorTexture'], orm=pbr['metallicRoughnessTexture'], normal=steel['normalTexture'])
+    failures = []
+    for role,slot in slots.items():
+        source = g['textures'][slot['index']]['source']
+        view = g['bufferViews'][g['images'][source]['bufferView']]
+        start = view.get('byteOffset',0)
+        with Image.open(BytesIO(blob[start:start+view['byteLength']])) as baked:
+            if role == 'albedo':
+                rows = N.albedo_noise(baked, manifest['map_repeat'])
+                failures.extend(N.problems(rows))
+            failures.extend(N.grain_problems(baked, manifest['map_repeat'], role))
+    if failures:
         raise AssertionError((code,failures))
     for cam,rms,share,_,_ in rows:
-        print(f'PASS {code} trim at cam {cam}: {rms:.2f}/255 albedo RMS, {share:.2%} unmasked outliers')
+        print(f'PASS {code} albedo, roughness and normal grain at cam {cam}: '
+              f'{rms:.2f}/255 albedo RMS, {share:.2%} unmasked outliers')
 
 
 def test(scratch):

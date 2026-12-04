@@ -68,9 +68,11 @@ def weather_problems(g, blob):
             checked.add((role, slot['index']))
             with Image.open(io.BytesIO(image(g,blob,slot))) as im:
                 width, height = im.size
+                repeat_world = PERIOD_WORLD*(width//PATCH)
                 if role=='albedo':
-                    rows = N.albedo_noise(im, PERIOD_WORLD*(width//PATCH))
+                    rows = N.albedo_noise(im, repeat_world)
                     problems.extend(f'{name} {p}' for p in N.problems(rows))
+                problems.extend(f'{name} {p}' for p in N.grain_problems(im, repeat_world, role))
                 period = im.crop((0,0,PATCH,PATCH)).convert('RGB')
                 strip = np.tile(np.asarray(period),(1,width//PATCH,1))
                 if (hashlib.sha256(period.tobytes()).hexdigest()!=WEATHER_RGB[role]
