@@ -13,6 +13,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parents[2]/'recipe'))
 sys.path.insert(0,str(HERE.parent/'shared'))
 from check_export import accessor, read_glb, world_matrices
+import neutral_finish_check as N
 from prop_check import inspect
 
 
@@ -79,18 +80,15 @@ def check_microfinish(code, folder, g, blob):
     view = g['bufferViews'][g['images'][source]['bufferView']]
     start = view.get('byteOffset',0)
     with Image.open(BytesIO(blob[start:start+view['byteLength']])) as baked:
-        # At 1080p and 45 degrees the focus planes sample about 50 and 8
-        # px per world unit. Test 2x those rates for surfaces nearer the camera.
-        for cam, rate, limit in ((26,100,8), (170,16,2)):
-            n = max(1,round(manifest['map_repeat']*rate))
-            pixels = np.asarray(baked.convert('RGB').resize((n,n),Image.Resampling.BOX))
-            spread = float(pixels.std(axis=(0,1)).max())
-            if spread > limit:
-                raise AssertionError(f'{code} coarse albedo noise at cam {cam}: {spread:.2f} > {limit}')
-            print(f'PASS {code} trim at cam {cam} sampling: {spread:.2f}/255 albedo spread')
+        rows = N.albedo_noise(baked, manifest['map_repeat'])
+    if failures := N.problems(rows):
+        raise AssertionError((code,failures))
+    for cam,rms,share,_,_ in rows:
+        print(f'PASS {code} trim at cam {cam}: {rms:.2f}/255 albedo RMS, {share:.2%} unmasked outliers')
 
 
 def test(scratch):
+    N.selftest()
     codes = {code:load(scratch,code) for code in ('S2','S2w')}
     for spec,folder,g,blob in codes.values():
         errors = inspect(spec,folder,g,blob)['problems']

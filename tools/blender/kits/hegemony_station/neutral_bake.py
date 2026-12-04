@@ -264,12 +264,13 @@ def build(code, folder):
     bpy.context.view_layer.update()
     bounds = review.bounds(obs)
     band = 4096 if max(bounds['size']) >= 21 else 2048 if max(bounds['size']) >= 6.5 else 1024
-    skin = S.material(folder.parent/'textures',band)
+    skin = S.material(S.tile_images(folder.parent/'textures',band))
     interior = S.inside_materials(folder.parent/'textures')
     lamps = S.lamps(wreck)
     anchors(root,obs,small,scale)
+    shelter = surface_tree([ob for ob in obs+obs_add if not ob['inside']])
     for ob in obs+obs_add+free:
-        S.paint(ob,skin,interior,lamps,wreck,band,scale)
+        S.paint(ob,skin,interior,lamps,band,scale,shelter)
         # One UV/tangent surface carries the fine highlight. Tiny old trim bevels
         # are replaced by the fitted weld and rivet geo, not doubled with it.
         if ob['zone']=='trim':
@@ -306,6 +307,7 @@ def build(code, folder):
         export_animation_mode='ACTIONS',export_force_sampling=False,export_tangents=False,
         export_vertex_color='NAME',export_vertex_color_name='station_wear',export_all_vertex_colors=False)
     source = [HERE/name for name in ('neutral_bake.py','neutral_surface.py','design.py','review.py','outpost.py','parts.py','scale.py')]
+    source += [HERE.parent/'shared'/'neutral_finish.py']
     source += [REPO/'tools/blender/build_sheets/interior_kit.py']
     manifest = dict(asset=code,stage='pilot bake, not installed',bounds=bounds,scale=scale,band=band,
         lap_joints=lap_count,

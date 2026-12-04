@@ -14,20 +14,24 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[3]
 sys.path.insert(0,str(REPO/'tools/recipe'))
+sys.path.insert(0,str(HERE.parent/'shared'))
 import check_export as X
 import detail_check as D
+import neutral_finish_check as N
+from neutral_surface import PERIOD_WORLD, PATCH
 
 ASSETS = ('station_T2','station_outpost','station_T2_broken')
 ROLES = ('albedo','normal','orm')
 TOLERANCE = .075  # world units, tighter than the usual 1.2 percent ship gate
-WEATHER_PERIOD = 512
 # RGB reference of the weather-only period, independent of the painter. Comparing
 # with the live generator would pass if it started drawing false joints again.
 WEATHER_RGB = {
-    'albedo': '881b8da123367cc03e27ba93d639df29c2ae246548164ae8c2375a94802f7979',
-    'normal': 'f32044dce555996b91299a90d0d586b0c59943a2c424eca7c9f5a0e8dde499cb',
-    'orm': '6fca5c77af0c9b711ccaeb6c240c611d96e4e36d3623f5e4978a8651b4a6886d',
+    'albedo': 'b4f34ca83e263dd9aa309ad8b59c1ebb37f021746bdc32c4cb74faf3633b80a0',
+    'normal': 'cc378afe9acf3ae3e0c22e5f479fa570a15fa3579b27bb1da111ecd0ed0b89a3',
+    'orm': '10613634bc1e0433afa71bc18a90b03a7ee4e6cebebefd0b310d80ca60bfe20a',
 }
+# Measured from the baked run 5 GLBs at 30afa5ff. Round up, never down.
+RUN5_DETAIL = dict(normal=2.754, albedo=.144, rough=.149)
 
 
 def glb(folder):
@@ -64,11 +68,14 @@ def weather_problems(g, blob):
             checked.add((role, slot['index']))
             with Image.open(io.BytesIO(image(g,blob,slot))) as im:
                 width, height = im.size
-                period = im.crop((0,0,WEATHER_PERIOD,WEATHER_PERIOD)).convert('RGB')
-                strip = np.tile(np.asarray(period),(1,width//WEATHER_PERIOD,1))
+                if role=='albedo':
+                    rows = N.albedo_noise(im, PERIOD_WORLD*(width//PATCH))
+                    problems.extend(f'{name} {p}' for p in N.problems(rows))
+                period = im.crop((0,0,PATCH,PATCH)).convert('RGB')
+                strip = np.tile(np.asarray(period),(1,width//PATCH,1))
                 if (hashlib.sha256(period.tobytes()).hexdigest()!=WEATHER_RGB[role]
-                    or any(not np.array_equal(np.asarray(im.crop((0,y,width,y+WEATHER_PERIOD)).convert('RGB')),strip)
-                           for y in range(0,height,WEATHER_PERIOD))):
+                    or any(not np.array_equal(np.asarray(im.crop((0,y,width,y+PATCH)).convert('RGB')),strip)
+                           for y in range(0,height,PATCH))):
                     problems.append(f'{name} {role} contains paint outside the weather-only tile')
     return problems
 
@@ -177,7 +184,7 @@ def detail(folder):
             raise ValueError('missing exported skin '+role)
         (folder/f'{folder.name}_hull_{role}.png').write_bytes(image(g,blob,slot))
     cfg = folder/'station_detail_config.json'
-    cfg.write_text('{"faction":"neutral station"}\n',encoding='utf-8')
+    cfg.write_text(json.dumps(dict(faction='neutral station',surface_detail=RUN5_DETAIL))+'\n',encoding='utf-8')
     return D.main(folder,folder.name,cfg,masks={'hull': np.ones((D.REF,D.REF))})
 
 
@@ -329,6 +336,7 @@ def export(folder, baseline=None, selftest=False):
         if hashlib.sha256((REPO/source).read_bytes()).hexdigest() != expected:
             probs.append('source hash changed after export: '+source)
     if selftest and not probs:
+        N.selftest()
         rejected = []
         for name in ('anchor off hull','missing normal map','missing wear','missing interior labels','wrong scale'):
             bad = copy.deepcopy(g)
