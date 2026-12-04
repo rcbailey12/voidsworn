@@ -401,7 +401,7 @@ def _look_variant():
     if variant not in _REPORTED_LOOK_VARIANTS:
         print(f'[2878] B21_11 {variant} preview stack', flush=True)
         _REPORTED_LOOK_VARIANTS.add(variant)
-    return 'C1' if variant in FUSED_SPINE else variant
+    return 'C1' if variant == 'A3b' else variant
 
 
 # Crown and root in linear RGB. Even the worn horn stays dark brown, never ivory.
@@ -415,7 +415,47 @@ SHELL_VARIANTS = {
 HARD_ZONES = ('carapace', 'chitin', 'bone', 'scar')
 
 
+def _satin_scutes(c, zone, layers):
+    """B21_11 only. Let relief, not alternating paint, describe the plates."""
+    nt = c.nt
+    col, height, rough, metal = layers[:4]
+    if zone == 'carapace':
+        # The mesh authors a narrow root mask. Broad baked occlusion is not
+        # a reliable wetness cue here: it follows the whole shadowed flank.
+        recess = node(nt, 'ShaderNodeAttribute', attribute_name='scute_damp').outputs['Fac']
+        wet = ramp(nt, recess, .46, .88)
+        mottle = ramp(nt, c.noise(13, 3, .58, w=3.7), .33, .69)
+        grain = ramp(nt, c.noise(60, 3, .45, stretch=(.15, 1., 1.)), .40, .65)
+        flecks = ramp(nt, c.noise(165, 2, .53, stretch=(.72, 1., 1.), w=5.1), .42, .63)
+        ridges, pores = _keratin_and_pores(c)
+        col = mixc(nt, (.078, .040, .022), (.106, .061, .032), mottle)
+        # Put the colour detail within each plate as fibres and fine flecks,
+        # not back into a bright crest or dark line at the roots.
+        col = mixc(nt, col, (.047, .024, .013), math_(nt, 'MULTIPLY', grain, .54))
+        col = mixc(nt, col, (.133, .078, .040), math_(nt, 'MULTIPLY', flecks, .51))
+        col = mixc(nt, col, (.061, .030, .017), math_(nt, 'MULTIPLY', pores, .38))
+        col = mixc(nt, col, (.070, .036, .019), math_(nt, 'MULTIPLY', wet, .28))
+        # Keep the fine keratin and pore relief but none of the parallel
+        # growth lines in the stock progress-driven height map.
+        height = math_(nt, 'MULTIPLY', grain, -.18)
+        height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', ridges, KERATIN['lift']))
+        height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', pores, PORE['depth']))
+        dry = math_(nt, 'ADD', .68, math_(nt, 'MULTIPLY', mottle, .22))
+        rough = math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', wet, math_(nt, 'SUBTRACT', .36, dry)))
+    elif zone in HARD_ZONES:
+        rough = math_(nt, 'MAXIMUM', rough, .66)
+    elif zone in ('tissue', 'maw', 'carapace_joint'):
+        # Only the tight, occluded organ seats keep appreciable sheen.
+        wet = ramp(nt, c.ao, .63, .33)
+        rough = math_(nt, 'SUBTRACT', .64, math_(nt, 'MULTIPLY', wet, .31))
+    else:
+        rough = math_(nt, 'MAXIMUM', rough, .58)
+    return col, height, rough, metal
+
+
 def _variant_layers(c, zone, variant, base_layers):
+    if variant == 'C1+A3b':
+        return _satin_scutes(c, zone, base_layers)
     nt = c.nt
     col, height, rough, metal = base_layers[:4]
     hard = zone in HARD_ZONES

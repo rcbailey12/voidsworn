@@ -173,6 +173,7 @@ if (smokeRange !== null) {
   const launcher = has('codex_issue.bat', 'codex_issue.ps1', 'work_issue.bat', 'work_issue.ps1');
   smokeCases = [
     [sharedFixture || launcher, testSmokeDryRun],
+    [sharedFixture || launcher, testSparseDelivery],
     [sharedFixture || launcher || has('run_timeout.ps1', 'tmo.bat'), testSmokePreflight],
     [sharedFixture || launcher || has('run_timeout.ps1', 'tmo.bat'), testSandboxHandoff],
     [sharedFixture || launcher || has('chain_issue.bat'), testChainRelease],
@@ -452,6 +453,12 @@ if (probe) {
   if (process.env.STUB_IGNORED_WORK === '1') {
     fs.appendFileSync('.git/info/exclude', '\\n/ignored-work.txt\\n');
     fs.writeFileSync('ignored-work.txt', 'only in the checkout');
+  }
+  if (process.env.STUB_SPARSE_DELIVERY === '1') {
+    const dir = 'docs/ship_pipeline/build_sheets/neutral_shipyard';
+    if (fs.existsSync(dir + '/old.md')) process.exit(37);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(dir + '/README.md', 'new build sheet\\n');
   }
   if (process.env.STUB_REFUSED_WORK === '1') {
     fs.mkdirSync('godot/gen', { recursive: true });
@@ -1835,6 +1842,41 @@ async function testPublishedLaneReuse() {
   assert.equal(read(path.join(second.out, 'confirmed_commit.txt')).trim(), readTip(remote, 'refs/heads/' + branches[1]));
   pass(`two fixture pushes reuse one lane after squash and branch deletion (${first.state.started}, ${second.state.started})`);
 }
+async function testSparseDelivery() {
+  const remote = fixtureSource('sparse-delivery');
+  const branch = 'codex/issue-687';
+  const dir = 'docs/ship_pipeline/build_sheets/neutral_shipyard';
+  const file = dir + '/README.md';
+  const old = dir + '/old.md';
+  const tip = fixtureCommit({ 'progress.txt': 'from partial\n', [old]: 'existing build sheet\n' }, base, '', remote);
+  write(path.join(remote, 'refs/heads/main'), tip + '\n');
+  const removePartial = run('git', ['--git-dir', remote, 'update-ref', '-d', 'refs/heads/' + branch + '-partial']);
+  assert.equal(removePartial.code, 0, removePartial.text);
+  const r = await job('codex', 'sparse-delivery', {
+    CODEX_TEST_ROOT: path.join(root, 'sparse-delivery', 'board_e'), PC_TEST_SOURCE: remote,
+    PC_TEST_STOP_BEFORE_PUBLISH: '0', STUB_RUNNER_TOOLS: deliveryTools, WORK_SKIP_CHECKS: '0',
+    STUB_EXPECT_FRESH: '1', STUB_SPARSE_DELIVERY: '1'
+  });
+  assert.equal(r.code, 0, r.text + r.result);
+  assert.equal(r.state.status, 'checked_push', r.result);
+  assert.match(r.result, /code checkout excludes: .*docs\/ship_pipeline\/build_sheets/);
+  assert(r.result.includes('widened checkout for ' + file), r.result);
+  assert.match(r.result, /restored normal sparse checkout profile/);
+  const git = (...args) => {
+    const result = run('git', args);
+    assert.equal(result.code, 0, result.text);
+    return result.text.trim();
+  };
+  assert.equal(git('--git-dir', remote, 'show', branch + ':' + file), 'new build sheet');
+  assert.equal(git('--git-dir', remote, 'show', branch + ':agent_started.txt'), 'fresh start verified');
+  assert.equal(git('--git-dir', remote, 'show', branch + ':' + old), 'existing build sheet');
+  assert.equal(git('-C', r.repo, 'status', '--porcelain', '--untracked-files=all'), '');
+  assert.deepEqual(git('-C', r.repo, 'ls-files', '-t', '--', dir).split(/\r?\n/), ['S ' + file, 'S ' + old]);
+  assert(!fs.existsSync(path.join(r.repo, file)) && !fs.existsSync(path.join(r.repo, old)));
+  assert.deepEqual(read(path.join(r.repo, '.git/info/sparse-checkout')).trim().split(/\r?\n/),
+    ['/*', '!/docs/shots/', '!/docs/ship_pipeline/build_sheets/', '!/contrib/muse/design/', '!/hulls_hi/', '!/rocks_hi/']);
+  pass('code lane delivers an excluded README with ordinary work to a local remote, then restores its sparse profile and stays clean');
+}
 async function testNoEditRerun() {
   await parallel(['codex', 'deepseek'], async arm => {
     const branch = arm === 'codex' ? 'codex/issue-687' : 'work/issue-687-deepseek';
@@ -3051,12 +3093,13 @@ try {
   const smokeOnly = process.argv.includes('--issue-2731');
   if (!smokeOnly) {
     testR466KeyScope();
-    if (!process.argv.includes('--r466') && !process.argv.includes('--issue-2731-status')) testLaneRouting();
+    if (!['--r466', '--issue-2731-status', '--issue-2941'].some(flag => process.argv.includes(flag))) testLaneRouting();
   }
   if (process.argv.includes('--lane-routing')) return;
   shell = await require('./runner_selftest_shell')(root, concurrency, [here, tools, faultTools, deliveryTools, canaryTools, smokeTools]);
   if (process.argv.includes('--r466')) { await testR466UsageLimit(); await testR466StatusAuthor(); shell.assertHealthy(); return; }
   if (process.argv.includes('--push-exits')) { await testCodexPushExits(); shell.assertHealthy(); return; }
+  if (process.argv.includes('--issue-2941')) { await testSparseDelivery(); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2731-status')) { await testDeliveryCleanup('failed-checks'); shell.assertHealthy(); return; }
   if (process.argv.includes('--issue-2385')) { await testFailureReports(); await testHeldCheckout(); shell.assertHealthy(); return; }
   if (process.argv.includes('--merge-clashes')) { await testNoEditRerun(); await testResumeConflict(); await testTableConflict(); shell.assertHealthy(); return; }
@@ -3092,7 +3135,7 @@ try {
     testAccounting, testAccountingFaults, testProfileGuard, testSmokeDryRun,
     testCleanAndCacheReuse, testSharedShipCopySafety, testKeptLookalikes, testCampaignParityCleanup, testLateCheckoutEdits,
     testIncomingCheckoutCollisions, testKeptCheckoutHistory,
-    testClaimRules, testClaimFailures, testFailureReports, testSandboxHandoff, testFinishReleasesClaimBeforeCleanup, testAssignedBranch, testDeliveryCleanup, testPublishedLaneReuse, testNoEditRerun, testCodexPushExits, testR466UsageLimit, testR466StatusAuthor, testResumeAndFailures, testGitRetries,
+    testClaimRules, testClaimFailures, testFailureReports, testSandboxHandoff, testFinishReleasesClaimBeforeCleanup, testAssignedBranch, testDeliveryCleanup, testPublishedLaneReuse, testSparseDelivery, testNoEditRerun, testCodexPushExits, testR466UsageLimit, testR466StatusAuthor, testResumeAndFailures, testGitRetries,
     testHeldCheckout, testMergedPartial, testResumeConflict, testTableConflict, testChainRelease, testProbeTimeout, testGpuWaitRetry,
     testMirrorAndConfirmation, testRunnerStartChecks, testNarrowMirrorAndFetchCleanup, testPRCommentDelivery
   ], check => check());
