@@ -136,14 +136,24 @@ def check_h10_inlays():
 
 def check_materials():
     import bpy
+    from unittest.mock import patch
     from eclipse import stack as eclipse_finish
     from hegemony import stack as meridian_finish
     from voidsworn import stack as sunward_finish
-    from paint_stack import patchwork, zone_material
+    from paint_stack import Ctx, node, patchwork, surface_line, zone_material
 
     mask = bpy.data.images.new('dummy_masks', 4, 4)
     unstyled = object()
     assert patchwork(None, object(), unstyled, 1) == (unstyled, None)
+    swatch = bpy.data.materials.new('eclipse_band_swatch')
+    swatch.use_nodes = True
+    ctx = Ctx(swatch.node_tree, mask, eclipse_finish.SCALE)
+    base = node(ctx.nt, 'ShaderNodeRGB').outputs[0]
+    with patch('paint_stack.surface_line', wraps=surface_line) as lines:
+        _, cuts = patchwork(ctx, eclipse_finish, base, 1)
+    pitches = [call.args[2] for call in lines.call_args_list]
+    assert len(pitches) == 3 and len(set(pitches)) == 1, 'Eclipse must only repeat the three cuts, not paint stripes'
+    assert cuts is not None, 'Eclipse still needs recessed etches'
     # Meridian bands come from the sheet. Supply one for the synthetic hull.
     meridian_finish.module_bands = lambda: [(-.1, .1, -.2, .2, -.3, .3, -.01, .01)]
     for stack, zone in ((sunward_finish, 'siron'), (eclipse_finish, 'violet'), (meridian_finish, 'hgrey')):

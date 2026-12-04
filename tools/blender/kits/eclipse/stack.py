@@ -219,7 +219,7 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     """R540: thin groups of tool cuts divide broad, smooth machined bands.
     The normal bake only subtracts at the cuts. It never adds a raised lip.
     """
-    from paint_stack import math_, mulc, surface_line
+    from paint_stack import math_, mulc, ramp, surface_line
     nt = c.nt
     pitch = cells[0][0] * 2.5 if cells else .082
     _, cut = surface_line(c, c.x, pitch, HAIRLINE['width'], axis=0, phase=.5)
@@ -227,13 +227,11 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     _, rear = surface_line(c, c.x, pitch, HAIRLINE['width'] * .8, axis=0, phase=.4)
     fine = math_(nt, 'MAXIMUM', front, rear)
     seam = math_(nt, 'MAXIMUM', cut, math_(nt, 'MULTIPLY', fine, HAIRLINE['depth']))
-    # Fine honing marks repeat in the direction of the etches. Each polished
-    # trace has a darker return beside it, so the finish gains local detail
-    # without broad paint bands, a new hue, or a raised edge in the height map.
-    _, burnish = surface_line(c, c.x, .014, .0028, axis=0, phase=.55)
-    _, dull = surface_line(c, c.x, .014, .0028, axis=0, phase=.26)
-    sheen = math_(nt, 'SUBTRACT', burnish, math_(nt, 'MULTIPLY', dull, .68))
-    col = mulc(nt, col, math_(nt, 'ADD', 1, math_(nt, 'MULTIPLY', sheen, amount * 1.25)))
+    # Keep the coat's fine contrast, but sample it in all three directions so
+    # it cannot stretch into a bright and dark stripe across the whole band.
+    grain = ramp(nt, c.noise(200.0, 2), .37, .63)
+    tone = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', grain, .5), amount * 1.70)
+    col = mulc(nt, col, math_(nt, 'ADD', 1, tone))
     c.plate_rand = math_(nt, 'MULTIPLY', math_(nt, 'PINGPONG', math_(nt, 'DIVIDE', c.x, pitch), 1.0), .6)
     return col, math_(nt, 'MULTIPLY', seam, amount, clamp=True)
 
