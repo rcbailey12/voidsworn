@@ -92,7 +92,7 @@ func _check_wounds(faction: String) -> void:
 		var sheath: Vector3 = m.get_shader_parameter("colour_sheath")
 		var power: float = m.get_shader_parameter("core_power")
 		_check(core.is_equal_approx(Vector3(core_tint.r, core_tint.g, core_tint.b)), faction + " uses its existing wound colour")
-		_check(power == 0.0 if faction == "ithar" else power > 0.0, faction + " only has its permitted core")
+		_check(power == 0.0 if faction in ["ithar", "deathless"] else power > 0.0, faction + " only has its permitted core")
 		_check(faction != "ithar" or sheath.x > 0.20 and sheath.z >= sheath.x, "glass sheath is pale, not soot")
 		_check(faction != "deathless" or (core.z > core.x and sheath.z > sheath.x), "Eclipse core and sheath stay violet")
 		_check(faction != "hegemony" or (core.z > core.y and core.y > core.x and sheath.z > sheath.x),
@@ -182,12 +182,21 @@ func _check_hulk(faction: String) -> void:
 		return
 	var wreck: Dictionary = fx.dstate.wrecks[0]
 	var hulk: Node3D = wreck.nodes[0]
-	var vent := hulk.get_node("fx_hulk_vent") as MeshInstance3D
+	var vent := hulk.get_node_or_null("fx_hulk_vent") as MeshInstance3D
+	var smoke_share := PLUME.LOOK.smoke(faction)
+	if smoke_share == 0.0:
+		_check(vent == null and wreck.lights.is_empty() and fx.flash_log.is_empty(), faction + " hulk stays dry and cold")
+		await _end()
+		return
+	_check(vent != null, faction + " hulk emits its shared gas")
+	if vent == null:
+		await _end()
+		return
 	var m := vent.material_override as ShaderMaterial
 	_check(vent.mesh is QuadMesh and m.get_shader_parameter("colour_atlas") is Texture2D, "hulk owns one baked vent")
 	_check(m.get_shader_parameter("core_power") == 0.0 and wreck.lights.is_empty() and fx.flash_log.is_empty(), "hulk is cold and unlit")
 	var start: float = m.get_shader_parameter("density")
-	_check(is_equal_approx(start, PLUME.HULK_DENSITY), "hulk starts at full density")
+	_check(is_equal_approx(start, PLUME.HULK_DENSITY * smoke_share), "hulk starts at full density")
 	var stem: Vector3 = vent.position
 	fx.remove_ship("T")
 	s.root.queue_free()
@@ -196,7 +205,7 @@ func _check_hulk(faction: String) -> void:
 	fx.step(28.0)
 	await process_frame
 	var middle: float = m.get_shader_parameter("density")
-	_check(is_instance_valid(vent) and middle < start and middle > PLUME.HULK_WISP_DENSITY,
+	_check(is_instance_valid(vent) and middle < start and middle > PLUME.HULK_WISP_DENSITY * smoke_share,
 		"cold vent is still attached and thinning at 30 seconds")
 	fx.step(31.0)
 	var settled: float = m.get_shader_parameter("density")
@@ -204,7 +213,7 @@ func _check_hulk(faction: String) -> void:
 	await process_frame
 	_check(is_instance_valid(vent) and vent.is_visible_in_tree() and vent.get_parent() == hulk
 		and fx.now - float(wreck.t0) >= 120.0, "hulk still emits after 120 seconds")
-	_check(settled == PLUME.HULK_WISP_DENSITY and m.get_shader_parameter("density") == settled
+	_check(settled == PLUME.HULK_WISP_DENSITY * smoke_share and m.get_shader_parameter("density") == settled
 		and m.get_shader_parameter("life_s") == 0.0,
 		"the thin lasting wisp settles after a minute without an expiry or further density updates")
 	fx.clear_wreck("T")

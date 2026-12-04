@@ -112,3 +112,24 @@ static func death_spark(faction: String) -> Color:
 	var look := of(faction)
 	var tint = _col(look.get("death", {}).get("spark"))
 	return tint if tint is Color else look["damage_glow"]
+
+# The same hue lights the wound and the shared hit/death core. Hotter exposure
+# moves toward white, rather than looking up a second death palette.
+static func core(faction: String) -> Color:
+	return _pick(faction, "damage_glow", "damage_glow")
+
+
+static func scorch(faction: String) -> Color:
+	return scorch_for(of(faction))
+
+
+static func scorch_for(look: Dictionary) -> Color:
+	return _col(look["wound"]["scorch_col"])
+
+
+static func smoke(faction: String) -> float:
+	return float(of(faction).get("death", {}).get("smoke", table()[FALLBACK]["death"]["smoke"]))
+
+
+static func ichor(faction: String) -> Color:
+	return _col(of(faction)["interior"]["roles"]["ichor"])

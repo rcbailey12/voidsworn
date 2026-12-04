@@ -1771,7 +1771,6 @@ shader_type spatial;
 render_mode cull_disabled;
 """ + "%NOISE%" + """
 uniform float hot = 0.0;
-uniform vec3 hot_col = vec3(1.0, 0.42, 0.12);
 uniform float tumble_k = 0.10;   // TUMBLE_K, the #230 figure of record; the periods capture variant lifts it
 uniform vec3 sun_v = vec3(0.45, 0.70, 0.55);
 uniform float detail_k = 1.0;
@@ -1824,8 +1823,10 @@ void fragment() {
 	float points = 1.0 - smoothstep(hot_radius * 0.4, max(hot_radius, 0.0001), near_hot);
 	vec3 sun = normalize((VIEW_MATRIX * vec4(sun_v, 0.0)).xyz);
 	float glint = pow(max(dot(NORMAL, normalize(sun + VIEW)), 0.0), 96.0) * max(dot(NORMAL, sun), 0.0);
-	EMISSION = hot_col * COLOR.a * hot * points * (0.5 + 0.9 * g) * 2.2;
-	EMISSION += vec3(0.65, 0.52, 0.35) * glint * worn;
+	// There is no victim ship on a map. Use the kit's authored vertex colour.
+	vec3 authored_heat = mix(COLOR.rgb, normalize(COLOR.rgb + vec3(0.001)), 0.62);
+	EMISSION = authored_heat * COLOR.a * hot * points * (0.5 + 0.9 * g) * 2.2;
+	EMISSION += COLOR.rgb * glint * worn;
 }
 """
 

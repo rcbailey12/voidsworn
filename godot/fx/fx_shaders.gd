@@ -248,17 +248,18 @@ uniform sampler2D plume_depth : hint_depth_texture, filter_nearest;
 uniform vec3 axis_local = vec3(0.0, 1.0, 0.0);
 uniform vec2 dimensions = vec2(1.0);
 uniform vec3 colour_core = vec3(1.0);
-uniform vec3 colour_sheath = vec3(0.12);
+uniform vec3 colour_sheath = vec3(0.0);
 uniform float born = 0.0;
 uniform float phase = 0.0;
 uniform float period = 1.8;
 uniform float life_s = 0.0;
-uniform float core_clip = 0.62;
+uniform float core_clip = 0.20;
+uniform vec3 world_velocity = vec3(0.0);
 uniform float core_power = 0.0;
 uniform float density = 0.0;
 uniform float gate = 1.0;
 uniform bool split_stream = false;
-uniform vec3 split_wisp_tint = vec3(0.12);
+uniform vec3 split_wisp_tint = vec3(0.0);
 uniform float split_fade_start_s = 0.46;
 uniform float sheath_prism = 0.0;
 uniform vec3 split_skin_normal = vec3(0.0);
@@ -273,7 +274,7 @@ vec4 vent_cell(sampler2D sheet, vec2 uv, float frame) {
 }
 
 void vertex() {
-	vec3 root = MODELVIEW_MATRIX[3].xyz;
+	vec3 root = MODELVIEW_MATRIX[3].xyz + mat3(VIEW_MATRIX) * world_velocity * max(scene_t - born, 0.0);
 	vec3 outwards = mat3(MODELVIEW_MATRIX) * axis_local;
 	float scale_k = max(length(outwards), 0.0001);
 	outwards /= scale_k;
@@ -290,7 +291,8 @@ void vertex() {
 }
 
 void fragment() {
-	float age = max(scene_t - born, 0.0);
+	if (scene_t < born) { discard; }
+	float age = scene_t - born;
 	float s = 1.0 - UV.y;
 	float x = UV.x - 0.5;
 	float curl = sin(s * 4.6 - age * 1.7 + phase * 6.2832) * s * s * 0.14;
@@ -328,12 +330,11 @@ void fragment() {
 	float sheath = sheet.a * density * foot * tip;
 	float core = 0.0;
 	if (core_power > 0.0) {
-		float t = split_stream ? age : mod(age + phase * period, period);
+		float t = age;
 		if (t < core_clip) {
 			vec2 hot_uv = vec2(0.5 + x * 0.31, mix(split_stream ? 0.74 : 0.83, 0.54, clamp(s * 2.5, 0.0, 1.0)));
 			float heat = vent_cell(heat_atlas, hot_uv, t / core_clip * 9.0).b;
-			float pulse = smoothstep(0.0, split_stream ? 0.035 : 0.10, t)
-				* (1.0 - smoothstep(split_stream ? 0.055 : 0.19, core_clip, t));
+			float pulse = smoothstep(0.0, 0.035, t) * (1.0 - smoothstep(0.055, core_clip, t));
 			core = smoothstep(0.08, 0.76, heat) * pulse * (1.0 - smoothstep(0.24, 0.47, s));
 		}
 	}

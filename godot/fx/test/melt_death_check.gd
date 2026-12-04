@@ -1,4 +1,6 @@
 extends SceneTree
+
+const LOOK := preload("res://fx/faction_look.gd")
 const GUARD = preload("res://tools/ci/check_guard.gd")
 # R398 (issue 1394). Ryan picked option B for the acid (melt) death on Nov 21 2026: "B but why is there smoke and haze?",
 # then "No vapour. The whole hull shouldn't glow green either. Just specific affected areas". A box cruiser and a box
@@ -61,7 +63,7 @@ func _run() -> void:
 		check(int(m["green_spark"]) == 0, "%s: no acid-green cook-off sparks (%d)" % [tag, m["green_spark"]])
 		check(int(m["green_light"]) == 0, "%s: the cook-off lights the hulls in the faction's colours, never acid green (%d green light frames)" % [tag, m["green_light"]])
 		check(int(m["green_flash"]) == 0, "%s: the cook-off is in the faction's colours, never the acid green (%d green)" % [tag, m["green_flash"]])
-		check(int(b["haze"]) > 0, "%s control: a blast death's smoke is seen by this probe (%d)" % [tag, b["haze"]])
+		check((int(b["haze"]) > 0) == (LOOK.smoke(c[0]) > 0.0), "%s control: a blast death obeys faction smoke (%d)" % [tag, b["haze"]])
 		check(b["style"] != "melt" and b["overlay"] != "melt", "%s control: a blast death keeps its own look" % tag)
 	var navy := await _kill("hegemony", "Cruiser", "melt")
 	check(int(navy["arcs"]) >= 2, "a Navy cruiser killed by acid still throws its blue-white arcs across the break as it parts (%d bolts drawn)" % navy["arcs"])
@@ -71,11 +73,11 @@ func _run() -> void:
 	check(capital_acid["haze"] == 0 and capital_acid["flash"] > 0 and capital_acid["sooty_flash"] == 0,
 		"an acid-killed Eclipse capital keeps its flash but has no split gas or soot")
 	var capital_blast := await _kill("deathless", "Dreadnought", "blast")
-	check(capital_blast["split_gas"] > 0 and capital_blast["violet_gas"],
-		"a blast-killed Eclipse capital vents violet gas from its split")
+	check(capital_blast["split_gas"] == 0 and capital_blast["flash"] > 0,
+		"a blast-killed Eclipse capital gives its brief core flash without gas")
 	var glass := await _kill("ithar", "Dreadnought", "blast")
-	check(glass["haze"] == 0 and glass["split_gas"] >= 2 and glass["flash"] > 0,
-		"a Glasswright capital vents clean stored light without smoke")
+	check(glass["haze"] == 0 and glass["split_gas"] == 0 and glass["flash"] > 0,
+		"a Glasswright capital flashes its stored light without smoke")
 	var flesh := await _kill("chorus", "Dreadnought", "melt")
 	check(flesh["haze"] == 0 and flesh["flash"] == 0, "a Chorus acid death keeps its rupture, with no split gas or metal core")
 	var spots := await _acid_volley()
@@ -167,21 +169,20 @@ func _kill(faction: String, cls: String, cause: String, acid_age := 0.0) -> Dict
 			if seen.has(key) or (before.has(mi.get_instance_id()) and is_equal_approx(float(before[mi.get_instance_id()]), born)): continue
 			seen[key] = true
 			var kind := str(mi.get_meta("fx_picture_kind", ""))
-			# A normal Glasswright split vents stored light only. Acid kills must never get even that card.
-			if kind in HAZE and not (kind == "split_gas" and faction == "ithar" and cause != "melt"):
+			if kind in HAZE or kind == "gas":
 				res["haze"] += 1
 			if kind == "split_gas":
 				res["split_gas"] += 1
 				var col: Vector3 = mi.material_override.get_shader_parameter("colour_sheath")
 				res["violet_gas"] = res["violet_gas"] and col.z > maxf(col.x, col.y)
-			if kind == "flash":
+			if kind == "flash" or mi.has_meta("death_core_tier"):
 				res["flash"] += 1
 				# The heavy-hit core (R546) has no fac_smoke uniform: no faction soot of its own.
-				var fs = mi.material_override.get_shader_parameter("fac_smoke")
+				var fs = mi.material_override.get_shader_parameter("soot" if kind == "core" else "fac_smoke")
 				if fs != null and float(fs) > 0.02: res["sooty_flash"] += 1
 				var ff = mi.material_override.get_shader_parameter("fac_fire")
 				if ff is Color and (ff as Color).a > 0.5 and Vector3(ff.r, ff.g, ff.b).distance_to(Vector3(0.80, 0.95, 0.55)) < 0.05: res["green_flash"] += 1
-			var sf = mi.material_override.get_shader_parameter("soft_flash") if kind == "flash" else null
+			var sf = mi.material_override.get_shader_parameter("soft_flash") if kind == "flash" or mi.has_meta("death_core_tier") else null
 			if sf != null and float(sf) < 0.5: res["hard"] += 1
 	res["arcs"] = (s.get_meta("death_arcs", []) as Array).size()  # bolts actually drawn, not just the empty list _arcs sets up
 	for c in spy.cols:

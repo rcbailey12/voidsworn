@@ -1,6 +1,9 @@
 # Issue 2436, the impact layer of the layered weapon effects. Loaded only when VS_LAYER_SPLIT names "impact" or "all"
 # (fx/fx_layers.gd); with the switch off nothing here is parsed and the game is today's.
 extends RefCounted
+
+const PLUME := preload("res://fx/fx_damage_plume.gd")
+const LOOK := preload("res://fx/faction_look.gd")
 #
 # A weapon hit on a hull, judged up close (camera 26) on the heavy families: the macro shell, torpedo and rocket hits,
 # the lance burn and the gauss punch-through. Run 2 (R492, RULEBOOK 6.9a): every visible piece is an authored Blender
@@ -25,10 +28,8 @@ const BOOK := preload("res://fx/layers/book.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
 const SP := preload("res://fx/layers/sparks.gd")   # is_glass only
 
-const NO_SMOKE := {"ithar": true, "deathless": true, "chorus": true}
 const LIFT := 0.45          # world units (times k) a glow sits off the plate, clear of the soft depth fade
 const CORE_LIFE := 0.22     # seconds the contact core holds (full heat cap 0.25)
-const WASH_GAS := {"hegemony": Color(0.30, 0.35, 0.42), "corsair": Color(0.26, 0.23, 0.21), "voidsworn": Color(0.34, 0.31, 0.28)}
 const LOG_CAP := 256
 const WOUND_K := 0.5        # wound glow size against today's heat ring (run 2 look)
 const WOUND_HEAT := 0.5     # and its heat
@@ -289,36 +290,26 @@ static func ordnance_smoke(fx, W, target, tg: Dictionary, at: float, k: float, r
 	var p: Vector3 = tg["p"]
 	var n: Vector3 = tg["n"]
 	var frame = tg.get("surface_frame")
-	var anchor: Node3D = target._dmg_root if target != null and frame is Transform3D else null
 	var wk := _weight(fx, "torp")
 	var width: float = 1.45 * k * wk * fx.unit
 	if target != null: width = minf(width, target.hull.L * 0.18)
 	var life := 1.65
 	var drift := n * width * 0.17
-	var puff := PILOT.draw(fx, PILOT.HIT, "smoke", p, n, at, width, life, 0.78,
-		0.0, false, null, anchor, drift, null, true) if kind == 7 else null
-	if puff != null:
-		var mat := puff.material_override as ShaderMaterial
-		var ember: Color = W._impact_color(response, target, Color(1.0, 0.48, 0.12))
-		mat.set_shader_parameter("ordnance_contact", true)
-		mat.set_shader_parameter("metal_mote_tint", ember * 0.74)
-	else:
-		var tint: Color = response.get("mist", Color(0.09, 0.08, 0.08))
-		var size: float = width / fx.unit
-		fx.spr(p, at, life, tint, 0.42, size * 0.6, size, 27 if kind == 7 else kind, drift, 0.7)
+	var faction := str(response.get("faction", LOOK.FALLBACK))
+	var puff := PLUME.puff(fx, faction, p, n, at, width, life, LOOK.smoke(faction), drift)
+	if puff == null: return
 	if frame is Transform3D:
-		fx.record_surface_origin(target, "hit puff", puff.global_position if puff != null else p, frame)
+		fx.record_surface_origin(target, "hit puff", p, frame)
 	W._note(fx, "gas", "torp", drift, n, life)
 
 
 # The star's blast washes over the plate and thins away.
 static func _wash(fx, W, Tg, p: Vector3, n: Vector3, T: float, k: float) -> void:
-	if fx.quality == "low" or NO_SMOKE.has(Tg.faction):
+	var amount := LOOK.smoke(Tg.faction)
+	if fx.quality == "low" or amount <= 0.0:
 		return
 	var r := _rng(p, T, 0x3a5)
 	var tg2 := _tangents(n)
-	var gas: Color = WASH_GAS.get(Tg.faction, Color(0.32, 0.30, 0.29))
-	var thin := 0.55 if Tg.faction == "voidsworn" else 1.0
 	var sheets := 5 if fx.quality == "max" else 3
 	var a0 := r.randf() * TAU
 	for j in sheets:
@@ -327,8 +318,8 @@ static func _wash(fx, W, Tg, p: Vector3, n: Vector3, T: float, k: float) -> void
 		var d: Vector3 = (tang + n * 0.32).normalized()
 		var v: Vector3 = d * r.randf_range(2.5, 4.0) * k * fx.unit
 		var life: float = r.randf_range(1.3, 2.0)
-		_draw(fx, "impact", p + n * 0.25 * k + tang * 0.4 * k, d, T + 0.05 + r.randf() * 0.05, 1.0 * k, life, gas,
-			0.35, v, 0.15 * thin, 1.0, 0.0, Tg)
+		PLUME.puff(fx, Tg.faction, p + n * 0.25 * k + tang * 0.4 * k, d,
+			T + 0.05 + r.randf() * 0.05, 2.5 * k * fx.unit, life, amount, v, 0.55)
 		W._note(fx, "gas", "torp", v, n, life)
 
 

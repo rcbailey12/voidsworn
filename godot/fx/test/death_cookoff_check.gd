@@ -159,10 +159,10 @@ func _kill(cls: String, sid: String, hit: Vector3, shot: Vector3, plain: bool, c
 	else:
 		_check_exclusions(fx, s, job)
 	fx.death(sid, "blast")
-	_check(not fx.get_children().any(func(pic): return pic.get_meta("fx_picture_kind", "") == "flash"),
+	_check(not fx.get_children().any(func(pic): return pic.has_meta("death_core_tier")),
 		"%s: no flash spawned on the kill frame" % cls)
 	var result := {"pick": s.get_meta("death_breakup"), "flashes": {}, "split": -1.0, "pieces": [], "core": -1.0,
-		"fire": DEATH.dcol(s, "fire", Color.WHITE), "pose_matches": true, "listed": false, "alpha_fade": true,
+		"fire": preload("res://fx/faction_look.gd").core(s.faction), "pose_matches": true, "listed": false, "alpha_fade": true,
 		"secondary_fades": 0, "secondary_opaque": false}
 	var initial_basis: Basis = s.xf().basis
 	for _i in int((float(s.get_meta("death_timeline").cut) + (2.0 if calm else 0.6)) / STEP):
@@ -170,23 +170,24 @@ func _kill(cls: String, sid: String, hit: Vector3, shot: Vector3, plain: bool, c
 		var drawn: Transform3D = s.xf()
 		fx.step(STEP)
 		for pic in fx.get_children():
-			if not pic is MeshInstance3D or not pic.visible or pic.get_meta("fx_picture_kind", "") != "flash": continue
-			var key := str(pic.get_meta("pic_key", ""))
+			if not pic is MeshInstance3D or not pic.visible or not pic.has_meta("death_core_tier"): continue
+			var beat := float(pic.get_meta("death_core_beat"))
 			var mat: ShaderMaterial = pic.material_override
 			var t := float(mat.get_shader_parameter("born")) - start
 			if s.has_meta("death_hidden"):
-				if key.begins_with("fbs|"): result["core"] = t
-				elif calm and t > result["split"] and result["split"] >= 0.0 and key.begins_with("pic|weapons/impact/flash_"):
-					if bool(mat.get_shader_parameter("fade_soft_opacity")) and float(mat.get_shader_parameter("soft_flash")) == 1.0:
+				if beat == 1.0: result["core"] = t
+				elif calm and t > result["split"] and result["split"] >= 0.0 and beat < 1.0:
+					if float(mat.get_shader_parameter("soft_flash")) == 1.0:
 						result["secondary_fades"] += 1
 					else:
 						result["secondary_opaque"] = true
-			elif key.begins_with("pic|weapons/impact/flash_") and not result["flashes"].has(t):
+			elif beat < 1.0 and not result["flashes"].has(t):
 				var frame: Transform3D = pic.get_meta("spawn_frame")
 				result["pose_matches"] = result["pose_matches"] and frame.is_equal_approx(drawn)
 				result["listed"] = result["listed"] or not drawn.basis.is_equal_approx(initial_basis)
-				result["alpha_fade"] = result["alpha_fade"] and bool(mat.get_shader_parameter("fade_soft_opacity")) and float(mat.get_shader_parameter("soft_flash")) == 1.0
-				result["flashes"][t] = [frame.affine_inverse() * pic.global_position, mat.get_shader_parameter("fac_fire")]
+				result["alpha_fade"] = result["alpha_fade"] and float(mat.get_shader_parameter("soft_flash")) == 1.0
+				var rgb: Vector3 = mat.get_shader_parameter("mid_col")
+				result["flashes"][t] = [frame.affine_inverse() * pic.global_position, Color(rgb.x, rgb.y, rgb.z)]
 		if result["split"] < 0.0 and not fx.dstate["wrecks"].is_empty():
 			var wreck: Dictionary = fx.dstate["wrecks"][0]
 			result["split"] = float(wreck["t0"]) - start

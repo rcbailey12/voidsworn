@@ -10,6 +10,7 @@ extends SceneTree
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const A4P := preload("res://assets/ships/a4_props.gd")
+const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const BOARD := preload("res://render/board.gd")
 const STUB := "res://render/test/fixtures/beacon/beacon_stub.tscn"
 const SOOT := Color(0.32, 0.29, 0.27)
@@ -70,6 +71,7 @@ func _run() -> void:
 	A4P._man = {"ships": ships}
 	_hulk_table()
 	_board_wiring()
+	_fallback_map(ships)
 	_finishes()
 	_keep.clear()
 	quit(0 if failures == 0 else 1)
@@ -144,6 +146,39 @@ func _board_wiring() -> void:
 	var got := _count(b3, "hulk_faction")
 	_report(got.size() == 6, "the live _hulk() draws all six factions over %d hulk hexes: %s" % [field.size(), str(got)])
 	b3.free()
+
+
+func _fallback_map(ships: Dictionary) -> void:
+	# Same terrain route but without an installed prebuilt hulk. Resource takeover
+	# keeps the fixture in memory and exercises the real old-mesh fallback.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 157
+	var code := A4P.pick_hulk(rng.randi(), [], "corsair")
+	var legacy_mesh := BoxMesh.new()
+	legacy_mesh.take_over_path("res://gen/hulls/%s.res" % code)
+	var installed = ships[code]
+	ships.erase(code)
+	var board := _board({}, [], {}, 2)
+	rng.seed = 157
+	board._hulk(board.hex_world(0, 0), rng, "corsair")
+	var nodes: Array = board.props.get_children().filter(func(n): return n.has_meta("wreck_fallback_faction"))
+	_report(nodes.size() == 1, "the board uses a legacy fallback when the prebuilt wreck is absent")
+	if nodes.size() == 1:
+		var material := (nodes[0] as MeshInstance3D).get_active_material(0) as BaseMaterial3D
+		_report(material != null and material.albedo_color.is_equal_approx(FRAGMENTS.fallback_paint("corsair")),
+			"an unpainted map hulk uses the selected faction palette")
+	var painted := BoxMesh.new()
+	var source := StandardMaterial3D.new()
+	source.albedo_color = Color(0.21, 0.31, 0.41)
+	source.emission_enabled = true
+	painted.material = source
+	var preserved := BOARD._fallback_hulk(painted, "corsair")
+	var cold := preserved.get_active_material(0) as BaseMaterial3D
+	_report(cold.albedo_color == source.albedo_color and not cold.emission_enabled and source.emission_enabled,
+		"the fallback retains authored paint and goes cold without changing the source")
+	preserved.free()
+	board.free()
+	ships[code] = installed
 
 
 func _finishes() -> void:
