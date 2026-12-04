@@ -334,7 +334,8 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
      into each part in one continuous form (tissue that thins, folds and wraps into it), with no collar ring, stacked disc,
      hard rim or seam where a part meets the body.
    - Body sections wrap or taper into each other. No open cut edges, no visible hollows or backfaces, and no offset slit
-     between sections.
+     between sections. This bans accidental gaps at joins, including joins that survive on a wreck. It does not ban
+     authored wounds, rupture edges, torn tissue or deliberate anatomy openings (R506, the Chorus rupture death).
    - Colour follows the anatomy: one palette per part that matches the shell, with deeper tones only in folds and around
      openings. No spots, rings or target circles that ignore the shape.
    Why: Ryan, 15:16 UTC on the issue 2894 run 4 close-up: "there's something odd hjappening with the weapons and sacs. they
