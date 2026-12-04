@@ -1,0 +1,108 @@
+{
+  "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "station_r2_S2_close.png",
+  "date": "2026-12-04T12:31:09Z",
+  "sources": [
+    {
+      "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "S2 generated artwork",
+      "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-04T12:31:06Z",
+      "image_sha256": "2437672fe8b7a8d40746571b92cebc840dcfb19c9c7590fd4e9aeab32f8d1cf9",
+      "sources": [
+        {
+          "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ],
+  "commit_label_only": true,
+  "stamp_box": [
+    0,
+    1182,
+    552,
+    1280
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "29f31cdd67fd2a6e5d488f46a7e6b1ff885c73afd4dbc3f9ae4bd611f0c5d521"
+  ],
+  "stamp_template_sha256": "29f31cdd67fd2a6e5d488f46a7e6b1ff885c73afd4dbc3f9ae4bd611f0c5d521",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABhElEQVR4nO3XMREAIBADwQcFlJT4V4mLq3YNpLzJOvcNAFR2tgQAwgNAzeMBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeACY0gfM7wEMi/2QzgAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "ea45961be5cbaa2ffee691ce08fb4716a4bbeb1f97c787223341c0609ae3bb55",
+  "review_stage": "concept, not built",
+  "variants": [
+    "S2"
+  ],
+  "size_px": [
+    1600,
+    1280
+  ],
+  "generation": [
+    {
+      "variant": "S2",
+      "tool": "Codex built-in image generation",
+      "prompt": "Use case: stylized-concept. Generate one isolated spacecraft structure as a true transparent-background production cutout, including true alpha visible through all open spaces. Use a landscape canvas, completely visible with space on all sides, no cropping. High three-quarter tactical perspective, grounded realistic 3D engineering, cinematic but legible lighting, soft cool upper-left studio key and enough fill to read dark metal. Dark matte graphite, weathered zinc and warm off-white ceramic, neutral tiny dock lamps, restrained material contrasts. Visible stepped plate edges, real overlapping repair plates, small groups of round rivets and bolts, structural welds, exposed brackets and service routes where sensible. Local detail, not random greeble. No faction color, blue window bands, heraldry, crest, brand or weapons. No title, text, borders, planet, floor, backdrop, diagram or other craft outside the station. Refine only the station inside the input image, keeping the existing ST-B drydock structure, orientation, and silhouette recognizable. Ignore input titles, background, footer. This is an orbital ship REPAIR yard: a broad open rectangular gantry in the orbital plane with two long solid utility spines running sideways, three diagonal braced cross trusses defining two rectangular working bays, robust corners, paired short rail cranes and mechanically plausible repair clamps. Keep the left-bay skeletal unfinished civilian hull clamped in place, with a few replacement plates fitted and a crane lined up to lower another panel. Keep the second bay open and clear, with simple docking arms parked against its walls. Add distinct rails, believable crane mechanisms, removable plates and tiny warm-white task lamps. Sparse faded safety ochre only on moving equipment. No extra hulls, no surrounding ships, no replacement silhouette.",
+      "original_size_px": [
+        1536,
+        1024
+      ],
+      "original_sha256": "2437672fe8b7a8d40746571b92cebc840dcfb19c9c7590fd4e9aeab32f8d1cf9",
+      "references": [
+        "docs/shots/issue-2486-codex/ST-B_close.png"
+      ],
+      "visible_art_bounds": [
+        8,
+        11,
+        1528,
+        1014
+      ]
+    }
+  ],
+  "design_reference_captures": [
+    {
+      "repo_path": "docs/shots/issue-2486-codex/ST-B_close.png",
+      "picture_name": "ST-B_close.png",
+      "source_commit": "9f6125108a4e503986cdc04a0da2b04225138a8e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-04T12:10:53Z",
+      "image_sha256": "b09c6e4254f84563636b72eb2a677cbbb31fae19dfe742696708f87651efacea",
+      "sources": [
+        {
+          "source_commit": "9f6125108a4e503986cdc04a0da2b04225138a8e",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ]
+}

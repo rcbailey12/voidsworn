@@ -1,0 +1,180 @@
+{
+  "source_commit": "9f6125108a4e503986cdc04a0da2b04225138a8e",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "ST-A_battle.png",
+  "date": "2026-12-04T12:10:53Z",
+  "sources": [
+    {
+      "source_commit": "9f6125108a4e503986cdc04a0da2b04225138a8e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    },
+    {
+      "source_commit": "697a4a69a72320048e03837df0d94de0e66ace0f",
+      "source_diff_sha256": "ca3c002245c221e29b8fd9bf5dcc92b89b46d6814fb2d65a7c3c1bc44e0a4400",
+      "source_dirty": true,
+      "stage": "installed in game"
+    },
+    {
+      "source_commit": "d04603239d3d96addeea96c83855cfcda52d9f18",
+      "source_diff_sha256": "12b147625d2ee32aa764c5983816bab9278abc408199f7b59b584e8043440d02",
+      "source_dirty": true,
+      "stage": "installed in game"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "ST-A generated art",
+      "source_commit": "9f6125108a4e503986cdc04a0da2b04225138a8e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-04T12:10:53Z",
+      "image_sha256": "d76eadca1b164f509b4d7c17448b7bec2be971cc4a6ad81eeb9f96853eee49c3",
+      "sources": [
+        {
+          "source_commit": "9f6125108a4e503986cdc04a0da2b04225138a8e",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "V17_37_satin.jpg",
+      "source_commit": "7b5db2797655f03cbe5bdc530dcccc22a9852b9c",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "installed in game",
+      "date": "2026-11-18T07:21:37Z",
+      "image_sha256": "9ae1b0df3c0a2c2ec92c9a127121f8f3c1374225939d0482c5f96449131d8b2b",
+      "sources": [
+        {
+          "source_commit": "697a4a69a72320048e03837df0d94de0e66ace0f",
+          "source_diff_sha256": "ca3c002245c221e29b8fd9bf5dcc92b89b46d6814fb2d65a7c3c1bc44e0a4400",
+          "source_dirty": true,
+          "stage": "installed in game"
+        }
+      ]
+    },
+    {
+      "picture_name": "H10_23_satin.jpg",
+      "source_commit": "4a6c172caf4cfc319ecfecb34777b1b7d2c970c0",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "installed in game",
+      "date": "2026-11-18T03:35:57Z",
+      "image_sha256": "df96ab23a9dccc64963c85ce07958d782c683bbaee6ca6786eae2e344656d831",
+      "sources": [
+        {
+          "source_commit": "d04603239d3d96addeea96c83855cfcda52d9f18",
+          "source_diff_sha256": "12b147625d2ee32aa764c5983816bab9278abc408199f7b59b584e8043440d02",
+          "source_dirty": true,
+          "stage": "installed in game"
+        }
+      ]
+    }
+  ],
+  "commit_label_only": true,
+  "stamp_box": [
+    0,
+    1083,
+    576,
+    1233
+  ],
+  "strip_size": [
+    576,
+    150
+  ],
+  "strip_sha256": [
+    "d79c5bfea54fdc4e8aef3dfc5e08a7a63f834e99da3a60fb32bdcf1ba102154a"
+  ],
+  "stamp_template_sha256": "d79c5bfea54fdc4e8aef3dfc5e08a7a63f834e99da3a60fb32bdcf1ba102154a",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAkAAAACWCAIAAAC5AKB6AAACVUlEQVR4nO3VoQ0AIQDAQHiNwLH/pr8DhjS5m6Cuc+0zAKDmex0AADcMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAJIMDIAkAwMgycAASDIwAEbRD5G8AV/6lVssAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "69ac459edd8bf85943cbef147a5613fa26dce2f7d90a674697f0f60442226ac3",
+  "review_stage": "concept, not built",
+  "generation": [
+    {
+      "option": "ST-A",
+      "tool": "Codex built-in image generation",
+      "prompt": "Use case: stylized-concept. Create one ultra-realistic cinematic 3D concept render of a pre-war neutral orbital waystation for a fleet tactics game, as an isolated transparent-background production cutout (true alpha, also in its negative space). This ONE fully visible object will be used both large for close inspection and reduced at tactical scale. Landscape framing with 7% padding all around and no clipping. Orthographic tactical three-quarter projection, camera high above the station (about 55 degrees down to the horizontal orbital plane), azimuth 30 degrees, framing the complete outer footprint. Orient main planar span predominantly left to right. Make the outer mass clearly readable as a thumbnail by large blocks of silver grey lit faces and deep self-shadow, with restrained cool-neutral cinematic key from upper left and enough fill for legibility. Close inspection must reveal plausible welded joints, grouped round fasteners on flanges, thick overlapping repair plates and cut structural seams, narrow access routes, thermal or docking hardware. Use differentiated worn matte zinc-grey, off-white ceramic and graphite with neutral dim white practical lights. Local grouped detail, no random noisy greeble blanket and no excessive rust. Old and maintained, safe harbor used by all sides, no faction colors, branding, weapons, heraldry, no ships outside station, no planet, no stars, no text, no HUD, no floor, no fog, no detached objects. Physically grounded and precise, a striking silhouette on alpha. Station design: one thick segmented 360-degree annular habitation ring, clearly open black/alpha spaces inside ring in all quadrants, anchored by four short radial spokes to one compact cylindrical central spindle. Two bulky paired docking arms incorporated into the ring edges, end-on docking sockets, small antenna mast up from spindle. Ring widest across left to right and clearly dominates, not a thin decorative hoop. Visible glazed inhabited strips and replaceable hatches on annular segments.",
+      "original_sha256": "d76eadca1b164f509b4d7c17448b7bec2be971cc4a6ad81eeb9f96853eee49c3",
+      "original_size_px": [
+        1536,
+        1024
+      ]
+    }
+  ],
+  "scale_basis": {
+    "kind": "same-depth 2D scale mockup",
+    "cam_radius": 170,
+    "vertical_fov_deg": 45,
+    "full_viewport_height_px": 1080,
+    "station_nominal_span_world": 46,
+    "ship_span_world": 20,
+    "sheet_scale_factor": 1
+  },
+  "reference_captures": [
+    {
+      "repo_path": "docs/shots/ship_finish_sunward/V17_37_satin.jpg",
+      "crop_xywh": [
+        811,
+        156,
+        285,
+        66
+      ],
+      "capture": {
+        "picture_name": "V17_37_battle.png",
+        "source_commit": "697a4a69a72320048e03837df0d94de0e66ace0f",
+        "source_dirty": true,
+        "source_diff_sha256": "ca3c002245c221e29b8fd9bf5dcc92b89b46d6814fb2d65a7c3c1bc44e0a4400",
+        "stage": "installed in game",
+        "date": "2026-11-18T07:14:48Z",
+        "image_sha256": "006352a7a8a2af8212b79f6969fa0deb4bd50d9f94b461b0d79ec650f68c2ee5",
+        "sources": [
+          {
+            "source_commit": "697a4a69a72320048e03837df0d94de0e66ace0f",
+            "source_diff_sha256": "ca3c002245c221e29b8fd9bf5dcc92b89b46d6814fb2d65a7c3c1bc44e0a4400",
+            "source_dirty": true,
+            "stage": "installed in game"
+          }
+        ]
+      }
+    },
+    {
+      "repo_path": "docs/shots/ship_finish_1118/H10_23_satin.jpg",
+      "crop_xywh": [
+        811,
+        87,
+        289,
+        92
+      ],
+      "capture": {
+        "picture_name": "H10_23_battle.png",
+        "source_commit": "d04603239d3d96addeea96c83855cfcda52d9f18",
+        "source_dirty": true,
+        "source_diff_sha256": "12b147625d2ee32aa764c5983816bab9278abc408199f7b59b584e8043440d02",
+        "stage": "installed in game",
+        "date": "2026-11-18T03:34:53Z",
+        "image_sha256": "ad8546a242a137ec247dcd3ded76ca62ac861f40a61c3da54028213314de03a2",
+        "sources": [
+          {
+            "source_commit": "d04603239d3d96addeea96c83855cfcda52d9f18",
+            "source_diff_sha256": "12b147625d2ee32aa764c5983816bab9278abc408199f7b59b584e8043440d02",
+            "source_dirty": true,
+            "stage": "installed in game"
+          }
+        ]
+      }
+    }
+  ]
+}
