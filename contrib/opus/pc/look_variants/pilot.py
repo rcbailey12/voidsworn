@@ -821,6 +821,33 @@ def preview_proof(after, before, glass_before, shots, *, joins, anchors, middle=
         raise ValueError(f'{outside_total} preview markers off the hull. See the labelled overlays.')
 
 
+# "clear" is the clearance measured from the new geometry, so a reshaped lattice moves it slightly.
+# Every fitted field must match exactly; the derived clearance may drift by at most CLEAR_DRIFT.
+CLEAR_DRIFT = 0.01
+
+
+def same_fitted_points(before, after):
+    def split(point):
+        if not isinstance(point, dict):
+            return point, None
+        return {k: v for k, v in point.items() if k != 'clear'}, point.get('clear')
+    if isinstance(before, dict) and isinstance(after, dict):
+        if before.keys() != after.keys():
+            return False
+        pairs = [(before[k], after[k]) for k in before]
+    elif isinstance(before, list) and isinstance(after, list) and len(before) == len(after):
+        pairs = list(zip(before, after))
+    else:
+        return before == after
+    for a, b in pairs:
+        (fa, ca), (fb, cb) = split(a), split(b)
+        if fa != fb or (ca is None) != (cb is None):
+            return False
+        if ca is not None and abs(float(ca) - float(cb)) > CLEAR_DRIFT:
+            return False
+    return True
+
+
 def prism_proof(after, before, shots):
     pin = preflight()
     pilot = PILOTS['G']
@@ -830,7 +857,8 @@ def prism_proof(after, before, shots):
     if (control['recipe_commit'] != PRISM_BEFORE or revised['recipe_commit'] != pin or pin == PRISM_BEFORE
             or subprocess.run(['git', '-C', ROOT, 'merge-base', '--is-ancestor', PRISM_BEFORE, pin]).returncode
             or control['geometry_sha256'] == revised['geometry_sha256']
-            or any(control[k] != revised[k] for k in ('hard_points', 'weapons'))):
+            or control['weapons'] != revised['weapons']
+            or not same_fitted_points(control['hard_points'], revised['hard_points'])):
         raise ValueError('need G3s at the pinned #2894 tip and current descendant, with new geometry and unchanged fitted points')
     attempt = Path(mkdtemp(prefix='look-2914-')).resolve()
     print(f'Capture logs: {attempt}', flush=True)
