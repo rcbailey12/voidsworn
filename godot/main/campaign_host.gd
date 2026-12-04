@@ -40,6 +40,8 @@ var story = null            # story hook: res://story/story.gd (null when the st
 var t0 := 0.0
 var _launch_failed := false
 var _first_api: API
+var _bot_capture := 0
+var _bot_checkpoint: String
 
 
 func start(m: Node, o: Dictionary) -> void:
@@ -99,7 +101,7 @@ func start(m: Node, o: Dictionary) -> void:
 		C.act("newRunScreen")
 	C.set_teaching_tips(not bot and not Teaching.is_off() and not main.args.has("no-tips"))
 	if bot:
-		_bot_loop.call_deferred()
+		_start_bot()
 		return
 	if ResourceLoader.exists(UI_G3):
 		ui = load(UI_G3).new()
@@ -135,6 +137,30 @@ func _stop_launch(message: String, detail: String) -> void:
 
 func _seed_campaign(s: int) -> void:
 	C.seed_rng(s & 0xFFFFFFFF)
+
+
+func _start_bot() -> void:
+	var capture: bool = main.args.has("bot-capture-battle")
+	var replay: bool = main.args.has("bot-replay-battle")
+	if (capture or replay) and (int(main.args["bot-runs"]) != 1 or (capture and replay)):
+		_stop_launch("Choose either capture or replay with --bot-runs 1", "bot battle checkpoint")
+		return
+	if capture:
+		var number := str(main.args["bot-capture-battle"])
+		var path = main.args.get("battle-checkpoint")
+		if not number.is_valid_int() or int(number) < 1 or not path is String or path.is_empty():
+			_stop_launch("Expected --bot-capture-battle N --battle-checkpoint FILE", "bot battle checkpoint")
+			return
+		_bot_capture = int(number)
+		_bot_checkpoint = path
+	if replay:
+		var path = main.args["bot-replay-battle"]
+		if not path is String or path.is_empty():
+			_stop_launch("Expected --bot-replay-battle FILE", "bot battle checkpoint")
+			return
+		_replay_bot_battle.call_deferred(path)
+	else:
+		_bot_loop.call_deferred()
 
 
 static func has_save(path: String = Campaign.SAVE_PATH) -> bool:
@@ -197,6 +223,23 @@ func ai_level() -> String:
 # external battle mode: build the real battle (G1 rules through the API) and give the campaign its B
 func _setup_battle(run: Dictionary, cfg: Dictionary) -> Dictionary:
 	if _launch_failed: return {}
+	if bot and _bot_capture == battles + 1:
+		var f := FileAccess.open(_bot_checkpoint, FileAccess.WRITE)
+		if f == null:
+			_stop_launch("Could not write the bot battle checkpoint", _bot_checkpoint)
+			return {}
+		f.store_var({"campaign_seed": int(opts.get("seed", 1)), "battle": _bot_capture,
+			"run": run, "cfg": cfg, "ai": ai_level(), "finale_runs": int(C.META.get("stats", {}).get("runs", 0))})
+		var write_error := f.get_error()
+		f.close()
+		if write_error != OK:
+			_stop_launch("Could not write the bot battle checkpoint", error_string(write_error))
+			return {}
+		_launch_failed = true   # stop the campaign before it calls the real battle scene
+		print("[bot-checkpoint] captured campaign seed %d battle %d, battle seed %d, faction %s" % [
+			int(opts.get("seed", 1)), _bot_capture, int(cfg.get("seed", 0)), str(cfg.get("fac"))])
+		run_over.emit.call_deferred({"result": "checkpoint", "battles": battles, "errors": errors, "log": log_b})
+		return {}
 	var loaded := _first_api != null
 	api_now = _first_api if loaded else API.new()
 	_first_api = null
@@ -223,6 +266,32 @@ func _setup_battle(run: Dictionary, cfg: Dictionary) -> Dictionary:
 		cfg_now = cfg.duplicate()
 		cfg_now["_fleet"] = "%d ships %s, hull %d%%, credits %s" % [fl.size(), str(fl.map(func(x): return str(x.get("tpl", x.get("t", "?"))) if x is Dictionary else "?")), int(100.0 * hp / max(1.0, mh)), str(run.get("credits", "?"))]
 	return _bstate(api_now)
+
+
+func _replay_bot_battle(path: String) -> void:
+	var f := FileAccess.open(path, FileAccess.READ)
+	var saved: Variant = f.get_var(false) if f != null else null
+	if not saved is Dictionary or not saved.get("run") is Dictionary or not saved.get("cfg") is Dictionary \
+			or int(saved.get("campaign_seed", -1)) != int(opts.get("seed", 1)) or str(saved.get("ai", "")) != ai_level():
+		_stop_launch("Invalid bot battle checkpoint (including campaign seed or AI)", path)
+		return
+	C.RUN = saved["run"]
+	C.META["stats"]["runs"] = int(saved.get("finale_runs", 0))
+	C.B = _setup_battle(C.RUN, saved["cfg"])
+	if _launch_failed:
+		return
+	print("[bot-checkpoint] replaying campaign seed %d battle %d, battle seed %d, faction %s" % [
+		int(saved["campaign_seed"]), int(saved.get("battle", 0)), int(cfg_now.get("seed", 0)), str(cfg_now.get("fac"))])
+	in_battle = true
+	var r: Dictionary = await main.play_api(api_now, {"bot": true, "can_retreat": C.can_retreat()})
+	in_battle = false
+	var result := str(r.get("result", "load_error"))
+	errors.append_array(r.get("errors", []))
+	if not result in ["win", "loss", "retreat", "softlock"]:
+		errors.append("the replay did not complete: " + result)
+	if result == "softlock":
+		errors.append("the replay softlocked")
+	run_over.emit({"result": result, "battles": 1, "errors": errors, "log": [_battle_line(api_now, result, r)]})
 
 
 # Issue 1451: round saves are on for the player's runs; bot runs keep them off (no disk) unless --round-saves asks for them.
@@ -259,7 +328,7 @@ func _save_round() -> bool:
 
 
 func _on_battle() -> void:
-	if in_battle:
+	if in_battle or _launch_failed:
 		return
 	in_battle = true
 	if not bot and is_boss_fight(C.pending_battle):
@@ -486,7 +555,7 @@ func _weighted(on: Array):
 func _bot_loop() -> void:
 	var steps := 0
 	var sector := 1
-	while not C.ended and steps < 6000:
+	while not _launch_failed and not C.ended and steps < 6000:
 		if C.RUN != null:
 			sector = int(C.RUN.get("sector", sector))
 		if in_battle or C.pending_battle != null:
@@ -510,6 +579,10 @@ func _bot_loop() -> void:
 		C.act(a[0], a[1])
 		if steps % 40 == 0:
 			await get_tree().process_frame
+	if _launch_failed:
+		return   # the setup or capture already scheduled run_over
+	if _bot_capture > 0:
+		errors.append("run ended before battle %d could be captured" % _bot_capture)
 	if not C.ended and steps >= 6000:
 		errors.append("no end after 6000 clicks (page %s)" % str(C.page.get("kind")))
 	var won := false

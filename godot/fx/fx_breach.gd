@@ -1817,13 +1817,18 @@ static func _inside_overlay(fx, s, mis: Array, ents: Array, glow: Color) -> void
 		if not is_instance_valid(m):
 			continue
 		var mi: MeshInstance3D = m
+		var mesh := mi.mesh
+		# Eclipse reassembly can find a valid mesh instance with no mesh resource to paint.
+		if mesh == null:
+			continue
 		var frame: Transform3D = s._dmg_root.global_transform.affine_inverse() * mi.global_transform
 		var override: Material = mi.material_override
 		mi.material_override = null
 		var has_damage := false
-		for si in mi.mesh.get_surface_count():
+		for si in mesh.get_surface_count():
 			var src: Material = override if override != null else mi.get_active_material(si)
-			if HULL.interior_material(mi.mesh.surface_get_material(si)) and not mi.mesh.surface_get_material(si).resource_name.ends_with("_inside_skin"):
+			var base := mesh.surface_get_material(si)
+			if HULL.interior_material(base) and not base.resource_name.ends_with("_inside_skin"):
 				# R416 5.3: once the ship is open, its built interior takes the faction's interior shader, lit only where a
 				# mouth looks into it (no cost before the first opening)
 				if not wv.is_empty() and int(mouths.get("count", 0)) > 0:

@@ -131,6 +131,11 @@ func _run() -> void:
 	_check(fx.ship("scout") == null and not scout.is_processing(), "F2: non-wreck ship retires from FX and ShipView after its tell")
 	_check(fx.ship("anchor") != null and not anchor.is_processing() and fx.ship("eclipse") == eclipse_fx and not eclipse.is_processing(),
 		"F2: blocking wreck and Eclipse rise candidate stay registered, with their dead views parked")
+	# Refs #2906. The risen hull's FX can see a valid instance with no mesh resource.
+	# Put it first so the wear pass must skip it and still paint the real hull below it.
+	var empty_mount := MeshInstance3D.new()
+	eclipse.hull.add_child(empty_mount)
+	eclipse.meshes.push_front(empty_mount)
 	battle._reassemble({"unit": "eclipse", "q": 0, "r": 0}, {"units": [prior]})
 	battle._process(0.016)
 	var fresh_fx = fx.ship("eclipse")
@@ -138,6 +143,8 @@ func _run() -> void:
 		"F2: Risen Eclipse ship regains its update and nameplate")
 	_check(fresh_fx != null and fresh_fx != eclipse_fx and not fresh_fx.dead and is_equal_approx(fresh_fx.section_fraction[1], 0.35),
 		"F2: Risen Eclipse ship has fresh live FX at restored health")
+	_check(empty_mount.mesh == null and eclipse.meshes[1].get_surface_override_material(0) is ShaderMaterial,
+		"2906: a meshless mount does not stop the risen hull from receiving damage materials")
 	if fresh_fx != null:
 		var pos: Vector3 = fresh_fx._last_pos
 		eclipse.position.x += 2.0
