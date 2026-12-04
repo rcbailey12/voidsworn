@@ -597,6 +597,9 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
         rough = math_(nt, 'ADD', rough, math_(nt, 'MULTIPLY', seam, seam_rough))   # issue 1413: a faction may set it
         if base_image is None:
             col, height, rough = contrast_seam_lip(c, S, zone, group, col, height, rough, cav)
+    joint_finish = getattr(S, 'geometry_joint_finish', None)
+    if base_image is None and joint_finish is not None:
+        height, rough = joint_finish(c, zone, group, height, rough)
     # 5. decals (hull atlas): before the wear, so the wear eats into them
     wear = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', c.edge, ramp(nt, c.noise(L['wear_scale'], 6, .6), L.get('wear_lo', .38), L.get('wear_hi', .62))), wear_amt)
     wear = math_(nt, 'MULTIPLY', wear, ramp(nt, c.noise(L['wear_patch'], 2), .30, .66), clamp=True)

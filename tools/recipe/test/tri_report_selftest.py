@@ -82,6 +82,14 @@ check('outer box top and sides seen', int((outer > 0).sum()) >= 8, str(outer.tol
 check('outer box bottom never seen (the camera stays above the board)', int(outer[[4, 10]].sum()) == 0,
       str(outer.tolist()))
 
+hits170 = TR.cast_camera170(V, T, 9.5, cast)
+check('camera 170 sees the outer shell, not the interior', int(hits170[:12].sum()) > 0 and int(hits170[12:].sum()) == 0)
+check('camera 170 uses physical length', TR.cast_camera170(V, T, 19.0, cast).sum() > 3 * hits170.sum())
+cam = TR.camera170_report(['hull:shell'] * 12 + ['inside:deck'] * 12, [False] * 12 + [True] * 12, hits170)
+check('camera 170 accounts for protected interiors', cam['kinds']['inside:deck'] == dict(tris=12, visible=0, unseen=12, inside=12))
+check('camera 170 counts visible and unseen once', cam['total']['visible'] + cam['total']['unseen'] == cam['total']['tris'] == 24)
+check('camera 170 markdown distinguishes hidden from protected', 'protected interior triangles' in TR.camera170_markdown('FX', cam))
+
 # the summary adds up
 labels = TR.classify(np.zeros(len(T), bool), hits, best)
 kinds = ['hull:shell'] * 12 + ['hull:core'] * 12

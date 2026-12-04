@@ -14,14 +14,13 @@
 #   tiny        outside skin no ray hit that is smaller than one ray cell: too small to judge by ray, read as over-divided
 # plus two waste signs among the outside skin: duplicate faces (two objects with a face in the same place, facing the same way)
 # and slivers (visible faces smaller than a quarter of a camera 26 pixel: bevels and revolves cut finer than the close-up shows).
-# The battle views are the game camera's own range (godot/render/camera_rig.gd: b 0.05 to 1.36 rad from straight up, home 0.98,
-# r 170 home and 26 closest): orthographic rays from 12, 34, 60 and 87 degrees above the board, all the way round the ship.
-# At r 170 a Destroyer is about 180 px long at 1080p (tools/blender/r209/outline_battle.py); at r 26 about 500 px; the rays are
-# cast at the camera 26 pixel size (CELL_PER_LEN cells along the ship), so a face no ray hits is hidden even at the closest zoom.
+# A separate perspective sample at camera 170 uses a 45 degree vertical lens at 1080p and the built hull's game length.
+# Both surveys sample 12, 34, 60 and 87 degrees above the board all the way round the ship. The finer orthographic survey
+# stays at CELL_PER_LEN cells along the ship for the waste hints and the shared diet guard. Neither survey proves invisibility.
 # Read the numbers as "where the weight goes and how much of it the player can ever see", never as a cut list on their own:
 # a buried face next to a break line can still show at a tear, so cuts are judged by a person against the camera 170 and 26
 # pictures.
-# usage: blender -b JOB/CELL.blend -P tools/recipe/tri_report.py -- OUT_DIR [quick=1]
+# usage: blender -b JOB/CELL.blend -P tools/recipe/tri_report.py -- OUT_DIR [quick=1] [cam170_only=1] [length=GAME_LENGTH]
 #   writes OUT_DIR/tri_report.json and OUT_DIR/tri_report.md and prints one line "TRI_REPORT <cell> total=.. visible=..".
 #   quick=1 casts a quarter of the rays (for a fast look; the unseen counts then over-read).
 # The pure parts (kind_of, classify, duplicates, slivers, summarise) run without Blender: tools/recipe/test/tri_report_selftest.py.
@@ -149,9 +148,9 @@ VIEWS = sum(AZIMUTHS.values())
 def markdown(rep):
     t = rep['total']
     lines = [f"## {rep['cell']}: {t['tris']:,} triangles", '',
-             f"visible {t['visible']:,}; never seen: buried {t['buried']:,} (waste), wall {t['wall']:,} and belly {t['belly']:,} (kept), "
+             f"fine survey visible {t['visible']:,}; never hit: buried {t['buried']:,} (cut candidate), wall {t['wall']:,} and belly {t['belly']:,} (kept), "
              f"tiny {t['tiny']:,}; insides {t['inside']:,} (RULEBOOK 5.4, kept); duplicate faces {t['duplicate']:,}, slivers {t['sliver']:,}.", '',
-             '| part kind | tris | visible | buried | wall | belly | tiny | insides | duplicate | sliver | camera 170 px | tris per px |',
+             '| part kind | tris | visible | buried | wall | belly | tiny | insides | duplicate | sliver | est. camera 170 px | est. tris per px |',
              '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
     for k, r in rep['kinds'].items():
         lines.append(f"| {k} | {r['tris']:,} | {r['visible']:,} | {r['buried']:,} | {r['wall']:,} | {r['belly']:,} | {r['tiny']:,} | {r['inside']:,} | {r['duplicate']:,} | "
@@ -174,6 +173,56 @@ def views():
         n = AZIMUTHS[el]
         for k in range(n):
             yield el, 360.0 * k / n
+
+
+def cast_camera170(V, T, length_world, cast):
+    """Count first hits at pixel centres in a 1080p camera 170 orbit centred on the hull."""
+    lo, hi = V.min(0), V.max(0)
+    centre = (lo + hi) / 2
+    distance = 170.0 * (hi - lo)[0] / length_world
+    pixel = 2 * math.tan(math.radians(45 / 2)) / 1080
+    P = V - centre
+    hits = np.zeros(len(T), np.int64)
+    for el, az in views():
+        f, r, u = _view_basis(el, az)
+        eye = centre - f * distance
+        z = distance + P @ f
+        if z.min() <= 0:
+            raise ValueError('camera 170 is inside the model bounds')
+        x, y = (P @ r) / (z * pixel), (P @ u) / (z * pixel)
+        ids = []
+        for j in range(math.floor(y.min()), math.ceil(y.max())):
+            for k in range(math.floor(x.min()), math.ceil(x.max())):
+                direction = f + pixel * ((k + .5) * r + (j + .5) * u)
+                i = cast(eye, direction)
+                if i is not None:
+                    ids.append(i)
+        if ids:
+            hits += np.bincount(ids, minlength=len(T))
+    return hits
+
+
+def camera170_report(kinds, inside, hits):
+    kinds, inside, seen = np.asarray(kinds), np.asarray(inside, bool), np.asarray(hits) > 0
+
+    def count(mask):
+        visible = int((mask & seen).sum())
+        total = int(mask.sum())
+        return dict(tris=total, visible=visible, unseen=total - visible, inside=int((mask & inside).sum()))
+
+    rows = {kind: count(kinds == kind) for kind in sorted(set(kinds))}
+    return dict(total=count(np.ones(len(kinds), bool)),
+                kinds=dict(sorted(rows.items(), key=lambda kv: -kv[1]['tris'])))
+
+
+def camera170_markdown(cell, rep):
+    lines = [f'## {cell} at camera 170', '',
+             '1080p, 45 degree lens, 33 sampled orbit poses. Unseen means no pixel centre hit, not safe to remove.', '',
+             '| part kind | triangles | visible | unseen | protected interior triangles |',
+             '|---|---:|---:|---:|---:|']
+    for k, r in [('Total', rep['total']), *rep['kinds'].items()]:
+        lines.append(f"| {k} | {r['tris']:,} | {r['visible']:,} | {r['unseen']:,} | {r['inside']:,} |")
+    return '\n'.join(lines) + '\n'
 
 
 def cast_all(V, T, length, cast, quick=False):
@@ -202,17 +251,19 @@ def cast_all(V, T, length, cast, quick=False):
     return hits, best
 
 
-def _blender_main(argv):
+def _blender_main(argv, *, cell=None):
     import bpy
     from mathutils import Vector
     from mathutils.bvhtree import BVHTree
     out = argv[0]; quick = 'quick=1' in argv[1:]
+    cam_only = 'cam170_only=1' in argv[1:]
+    length_arg = next((a.split('=', 1)[1] for a in argv[1:] if a.startswith('length=')), None)
     os.makedirs(out, exist_ok=True)
-    cell = os.path.splitext(os.path.basename(bpy.data.filepath))[0]
+    cell = cell or os.path.splitext(os.path.basename(bpy.data.filepath))[0]
     dg = bpy.context.evaluated_depsgraph_get()
     Vs, Ts, owner, kinds, inside, objects = [], [], [], [], [], []
     base = 0
-    for o in bpy.data.objects:
+    for o in bpy.context.scene.objects:
         if o.type != 'MESH' or o.hide_render:
             continue
         e = o.evaluated_get(dg); m = e.to_mesh(); m.calc_loop_triangles()
@@ -224,12 +275,14 @@ def _blender_main(argv):
         e.to_mesh_clear()
         props = {k: o[k] for k in o.keys() if isinstance(o[k], (str, int, float, bool))}
         if any(c.name.endswith('_inside') for c in o.users_collection):
-            props.setdefault('inside', True)
+            props['inside'] = True
         k = kind_of(o.name, props, cell)
         ins = str(props.get('inside', '')).lower() in ('1', 'true') or props.get('role') == 'interior'
         Vs.append(v); Ts.append(t + base); base += len(v)
         owner += [len(objects)] * len(t); kinds += [k] * len(t); inside += [ins] * len(t)
         objects.append(dict(name=o.name, kind=k, tris=len(t)))
+    if not Ts:
+        raise ValueError('no triangles in the scene')
     V = np.concatenate(Vs); T = np.concatenate(Ts); owner = np.asarray(owner); inside = np.asarray(inside)
     length = float((V.max(0) - V.min(0))[0])
     tree = BVHTree.FromPolygons([Vector(p) for p in V], T.tolist(), all_triangles=True)
@@ -237,6 +290,18 @@ def _blender_main(argv):
     def cast(o, d):
         loc, nor, i, dist = tree.ray_cast(Vector(o), Vector(d))
         return i
+
+    length_world = float(length_arg if length_arg is not None else bpy.context.scene.get('r209_length_world', 0))
+    if not math.isfinite(length_world) or length_world <= 0:
+        raise ValueError('camera 170 needs a positive game length (sheet metadata or length=GAME_LENGTH)')
+    rep170 = camera170_report(kinds, inside, cast_camera170(V, T, length_world, cast))
+    print(f"TRI_REPORT {cell} camera170 {rep170['total']}", flush=True)
+    md170 = camera170_markdown(cell, rep170)
+    meta = dict(cell=cell, length_world=length_world, views=VIEWS, camera170=rep170,
+                blend=os.path.basename(bpy.data.filepath))
+    if cam_only:
+        _write_report(out, meta, md170)
+        return
 
     hits, best = cast_all(V, T, length, cast, quick)
     A = V[T[:, 0]]; B = V[T[:, 1]]; C = V[T[:, 2]]; N = np.cross(B - A, C - A); area = np.linalg.norm(N, axis=1) / 2
@@ -254,13 +319,18 @@ def _blender_main(argv):
         m = owner == j
         ob['buried'] = int((m & (labels == 'buried')).sum()); ob['sliver'] = int((m & sliv).sum())
     rep = summarise(cell, kinds, labels, dup, sliv, objects, hits)
-    rep.update(length_model=round(length, 3), views=VIEWS, cell_per_len=CELL_PER_LEN / (2 if quick else 1), quick=quick,
-               blend=os.path.basename(bpy.data.filepath))
-    json.dump(rep, open(os.path.join(out, 'tri_report.json'), 'w'), indent=1)
-    open(os.path.join(out, 'tri_report.md'), 'w').write(markdown(rep))
+    rep.update(meta, length_model=round(length, 3), cell_per_len=CELL_PER_LEN / (2 if quick else 1), quick=quick)
+    _write_report(out, rep, md170 + '\n' + markdown(rep))
     t = rep['total']
     print(f"TRI_REPORT {cell} total={t['tris']} visible={t['visible']} buried={t['buried']} wall={t['wall']} belly={t['belly']} tiny={t['tiny']} inside={t['inside']} "
           f"duplicate={t['duplicate']} sliver={t['sliver']}", flush=True)
+
+
+def _write_report(out, rep, md):
+    with open(os.path.join(out, 'tri_report.json'), 'w', encoding='utf-8') as f:
+        json.dump(rep, f, indent=1)
+    with open(os.path.join(out, 'tri_report.md'), 'w', encoding='utf-8') as f:
+        f.write(md)
 
 
 if __name__ == '__main__':

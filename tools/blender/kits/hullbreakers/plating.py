@@ -4,8 +4,14 @@
 import math
 import os
 import importlib.util
+import sys
 from types import MethodType
 from mathutils import Vector
+
+SHARED = os.path.normpath(os.path.join(os.path.dirname(__file__), '..', 'shared'))
+if SHARED not in sys.path:
+    sys.path.insert(0, SHARED)
+from geom import swept_rod  # noqa: E402
 
 _SLITS = None
 
@@ -140,6 +146,7 @@ def patchwork(K, HP, name, rings, spec):
     buckets = {k: ([], []) for k in names}
     srnd = random.Random(spec.get('seed', 1) * 7919 + 2409)
     RV, RF = [], []
+    WV, WF = [], []
     kept = 0
     stats = dict(name=name, areas=[], angles=[], welded_edges=0, stacked=0, kept=0)
     for j in spec.get('faces', range(n)):
@@ -239,10 +246,15 @@ def patchwork(K, HP, name, rings, spec):
             t = tlo + rank[c_i] * dt
             riv = r_riv < spec.get('rivets_share', 0.15)
             rr = min(spec.get('rivet_r', .035), t * .3, min(hs, hw) * .1)
-            (V, F), (rv, rf) = HP.plate_slab(bot, nrm, t, rivets=riv, rr=rr)
+            (V, F), _ = HP.plate_slab(bot, nrm, t, rivets=False)
             bv, bf = buckets[k]; o = len(bv); bv.extend(V); bf.extend([tuple(x + o for x in f) for f in F])
             if riv:
-                o = len(RV); RV.extend(rv); RF.extend([tuple(x + o for x in f) for f in rf])
+                mid = sum(bot, Vector()) / 4 + nrm * t
+                for q in V[4:]:
+                    c = Vector(q).lerp(mid, .16)
+                    # Keep the six-sided head, with a sloped crown and two flat caps instead of two fans.
+                    rv, rf = swept_rod((c - nrm * .01, c + nrm * rr), (rr, rr * .82), 6, nrm.orthogonal())
+                    o = len(RV); RV.extend(rv); RF.extend(tuple(x + o for x in f) for f in rf)
             kept += 1; tally['kept'] += 1; tally[k] = tally.get(k, 0) + 1
             stats['areas'].append(.5 * ((bot[1] - bot[0]).cross(bot[2] - bot[0]).length
                                        + (bot[2] - bot[0]).cross(bot[3] - bot[0]).length))
@@ -260,10 +272,9 @@ def patchwork(K, HP, name, rings, spec):
                 steps = max(3, min(12, int(edge_len / max(t * 2, 1e-6))))
                 bead = [va.lerp(vb, .05 + .9 * j_ / steps)
                         + nrm * (t * .9 + rr * .35 * math.sin(j_ * 2.4)) for j_ in range(steps + 1)]
-                for qa, qb in zip(bead, bead[1:]):
-                    vv_, ff_ = HP.rod(qa, qb, rr, 5)
-                    bv_, bf_ = buckets.get('iron', buckets[k]); off_ = len(bv_)
-                    bv_.extend(vv_); bf_.extend(tuple(v + off_ for v in f) for f in ff_)
+                # Keep the stepped ripple, not a stock of intersecting capped cylinders.
+                vv_, ff_ = swept_rod(bead, (rr,) * len(bead), 5, nrm)
+                off_ = len(WV); WV.extend(vv_); WF.extend(tuple(v + off_ for v in f) for f in ff_)
                 stats['welded_edges'] += 1
             # Wave 1 scale cue (issue 2409, R472): now and then a flank plate carries a salvaged slit. Its own random stream, so
             # the plates themselves come out exactly as before.
@@ -298,6 +309,8 @@ def patchwork(K, HP, name, rings, spec):
             K._obj('%s_plates_%s' % (name, k), V, Fc, k, grp='hull')
     if RV:
         K._obj('%s_rivets' % name, RV, RF, 'iron', grp='hull')
+    if WV:
+        K._obj('%s_welds' % name, WV, WF, 'iron', grp='hull')
     for iid in ([spec['inv']] if isinstance(spec.get('inv'), str) else spec.get('inv', [])):
         K.built.append(dict(id=name + '_plates', kind='plate', inv=[iid], shaped=True, detailed=kept > 0, subs=['slab', 'step', 'bevel', 'rivet']))
     stats['kept'] = kept

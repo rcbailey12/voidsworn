@@ -385,6 +385,23 @@ def configure_size(length=None):
     return craft
 
 
+def geometry_joint_finish(c, zone, group, height, rough):
+    """Press the real plate lips and recessed joins into the bake, not the tiled grain."""
+    if CRAFT_ACTIVE or group != 'H' or zone not in ('soot', 'soot2', 'iron', 'rust', 'blood', 'pale', 'violet', 'lilac'):
+        return height, rough
+    from paint_stack import math_, ramp
+    nt = c.nt
+    lip = ramp(nt, c.edge, .04, .55)
+    recess = ramp(nt, c.ao, .96, .62)
+    relief = math_(nt, 'SUBTRACT', math_(nt, 'MULTIPLY', lip, .52), math_(nt, 'MULTIPLY', recess, .42))
+    relief.node.label = 'HULLBREAKER_MODELLED_JOINT_HEIGHT'
+    height = math_(nt, 'ADD', height, relief)
+    # Exposed high spots are polished, while the sheltered edge of the joint keeps its grit.
+    sheen = math_(nt, 'SUBTRACT', math_(nt, 'MULTIPLY', recess, .16), math_(nt, 'MULTIPLY', lip, .075))
+    sheen.node.label = 'HULLBREAKER_MODELLED_JOINT_ROUGHNESS'
+    return height, math_(nt, 'ADD', rough, sheen)
+
+
 def panel_nodes(c, col, amount, families=None, cells=None):
     """Physical craft wear, or the capital patchwork and trophy clusters.
 

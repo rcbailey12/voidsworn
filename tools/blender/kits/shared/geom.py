@@ -128,6 +128,30 @@ def rod(a, b, r, n=8, r1=None):
     return moved(revolve([(0, r), (L, r if r1 is None else r1)], n, cap0=True, cap1=True), M)
 
 
+def swept_rod(points, radii, sides, up):
+    """Closed round stock with a shared ring at each bend and only two caps.
+
+    Points must be distinct neighbours and the stock must not turn back on itself.
+    The up hint fixes the phase along the run instead of twisting each span.
+    """
+    points = list(map(Vector, points))
+    spans = [(b - a).normalized() for a, b in zip(points, points[1:])]
+    axes = [spans[0], *(a + b for a, b in zip(spans, spans[1:])), spans[-1]]
+    verts = []
+    wheel = [(math.cos(2 * math.pi * i / sides), math.sin(2 * math.pi * i / sides)) for i in range(sides)]
+    for p, d, radius in zip(points, axes, radii, strict=True):
+        basis = frame(p, d, up)
+        verts.extend(tuple(basis @ Vector((0, radius * y, radius * z))) for y, z in wheel)
+    faces = [tuple(reversed(range(sides)))]
+    for j in range(len(points) - 1):
+        for i in range(sides):
+            a = j * sides + i
+            b = j * sides + (i + 1) % sides
+            faces.append((a, b, b + sides, a + sides))
+    faces.append(tuple(range(len(verts) - sides, len(verts))))
+    return verts, faces
+
+
 
 
 def detail_ok(subparts, kind, names):
