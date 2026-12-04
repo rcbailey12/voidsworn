@@ -411,6 +411,9 @@ if CONTACT:
     contact_parts = [dict(name=o.name, role=o.get('role', ''), group=o.get('grp', ''),
                           hosts=o.get('contact_hosts', '').split(),
                           stations=int(o.get('contact_stations', 1))) for o in src]
+    for o, row in zip(src, contact_parts):
+        if o.get('contact_closed'):
+            row['closed'] = True
 keep = [prep(o) for o in src if o.name not in TURNING and o.name not in DOOR_LOBES]   # the ship mesh: not the turrets' turning parts, not the door lobes
 J = join(keep, CODE)
 TURN_OBJS = [join([prep(o) for o in ms], f'turret_{k}_turn') for k, (pv, ms) in enumerate(PIVOTS)]

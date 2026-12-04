@@ -431,8 +431,10 @@ def _satin_scutes(c, zone, layers):
         col = mixc(nt, (.078, .040, .022), (.106, .061, .032), mottle)
         # Put the colour detail within each plate as fibres and fine flecks,
         # not back into a bright crest or dark line at the roots.
-        col = mixc(nt, col, (.047, .024, .013), math_(nt, 'MULTIPLY', grain, .54))
-        col = mixc(nt, col, (.133, .078, .040), math_(nt, 'MULTIPLY', flecks, .51))
+        # The now-continuous skin loses the colour changes at the old part
+        # borders. Keep the albedo detail in small fibres, not in new bands.
+        col = mixc(nt, col, (.047, .024, .013), math_(nt, 'MULTIPLY', grain, .82))
+        col = mixc(nt, col, (.133, .078, .040), math_(nt, 'MULTIPLY', flecks, .70))
         col = mixc(nt, col, (.061, .030, .017), math_(nt, 'MULTIPLY', pores, .38))
         col = mixc(nt, col, (.070, .036, .019), math_(nt, 'MULTIPLY', wet, .28))
         # Keep the fine keratin and pore relief but none of the parallel

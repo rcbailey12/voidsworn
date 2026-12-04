@@ -19,7 +19,7 @@ def box(lo, hi):
     return verts, [t for a, b, c, d in quads for t in ((a, b, c), (a, c, d))]
 
 
-def fixture(path, objects):
+def fixture(path, objects, *, closed=False):
     """One merged mesh, material/UV-style vertex splits, and a transformed movable child."""
     blob = bytearray()
     views, accessors, rows = [], [], []
@@ -43,6 +43,8 @@ def fixture(path, objects):
     for i, (name, hosts, stations, _) in enumerate(objects):
         rows.append(dict(name=name, role='hull' if i == 0 else 'mount', group=name,
                          hosts=hosts, stations=stations))
+    if closed:
+        rows[0]['closed'] = True
     geo = [(i + 1, row[3]) for i, row in enumerate(objects)]
     meshes = [dict(primitives=[primitive(geo[:-1])]), dict(primitives=[primitive(geo[-1:])])]
     nodes = [dict(name='hull', mesh=0, extras=dict(length_world=14.5), children=[1]),
@@ -78,6 +80,20 @@ def test():
             assert rows[-1]['gap'] > .3
         assert bool(any(r['failed'] for r in rows)) == (want_gap or want_fringe)
         print(f'PASS {case} GLB control')
+
+    vertices, tris = hull[3]
+    for case, faces, edges in (('sealed', tris, 0), ('open', tris[2:], 4),
+                               ('flipped', [tris[0][::-1], *tris[1:]], 3),
+                               ('inside-out', [f[::-1] for f in tris], 0)):
+        path = work / (case + '.glb')
+        fixture(path, [('hull', [], 1, (vertices, faces)),
+                       ('seat', [], 1, box((.1, .1, .03), (.4, .3, .14)))], closed=True)
+        parts, _ = check.read_parts(path)
+        _, rows = check.audit(parts)
+        skin, = [r for r in rows if r.get('kind') == 'closed_skin']
+        assert skin['bad_edges'] == edges and skin['inside_out'] == (case == 'inside-out'), rows
+        assert skin['failed'] == bool(edges or case == 'inside-out'), rows
+        print(f'PASS {case} GLB edge control')
 
     def part(name, hosts, lo, hi, role='mount'):
         v, f = box(lo, hi)
