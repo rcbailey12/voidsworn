@@ -3484,7 +3484,7 @@ static func _seal_loops(pc: Dictionary, abort: CutAbort = null, envelope: Triang
 				walk.resize(seen + 1)
 			else: walk.append(next)
 	if not (cap["v"] as PackedVector3Array).is_empty():
-		_trim_glass_cut_draws(pc, cap.get("room_clear", []), abort)
+		# The cut already split the authored rooms. Fitting a seal must not cut them again.
 		var arr := []
 		arr.resize(Mesh.ARRAY_MAX)
 		arr[Mesh.ARRAY_VERTEX] = cap["v"]
@@ -3695,130 +3695,6 @@ class SectionFit:
 		return visible >= 2 and visible * 3 >= tried
 
 
-# Source geometry between the actual tear and its backing can read as a decal:
-# included parts, the liner and room trim otherwise retain their painted surfaces.
-class GlassCutFace:
-	var rect: Rect2
-	var min_depth: float
-	var max_depth: float
-	var planes: Array[Plane] = []
-
-	func clip(poly: PackedVector3Array) -> PackedVector3Array:
-		for plane in planes:
-			var kept := PackedVector3Array()
-			var a := poly[-1]
-			var da := plane.distance_to(a)
-			for b in poly:
-				var db := plane.distance_to(b)
-				if (da < 0.0) != (db < 0.0): kept.append(a.lerp(b, da / (da - db)))
-				if db >= 0.0: kept.append(b)
-				a = b
-				da = db
-			poly = kept
-			if poly.is_empty(): break
-		return poly
-
-
-# The Glasswright clearance also opens opaque room ends on metal hulls.
-class GlassCutClearance:
-	var centre: Vector3
-	var x: Vector3
-	var y: Vector3
-	var inward: Vector3
-	var bounds: AABB
-	var mouths: Array[GlassCutFace]
-	var walls: Array[GlassCutFace]
-	var rooms_only := false
-
-	func _project(p: Vector3) -> Vector3:
-		var d := p - centre
-		return Vector3(d.dot(x), d.dot(y), d.dot(inward))
-
-	func faces(verts: PackedVector3Array, depth_sign: float, slack: float) -> Array[GlassCutFace]:
-		var result: Array[GlassCutFace] = []
-		for i in range(0, verts.size(), 3):
-			var a := _project(verts[i])
-			var b := _project(verts[i + 1])
-			var c := _project(verts[i + 2])
-			var n := (b - a).cross(c - a)
-			if absf(n.z) < 1e-12: continue
-			var winding := signf(n.z)
-			var face := GlassCutFace.new()
-			face.rect = _rect(a, b, c)
-			face.min_depth = minf(a.z, minf(b.z, c.z)) - slack
-			face.max_depth = maxf(a.z, maxf(b.z, c.z)) + slack
-			var corners := [a, b, c]
-			for j in 3:
-				var edge: Vector3 = corners[(j + 1) % 3] - corners[j]
-				var side := Vector3(-edge.y, edge.x, 0.0).normalized() * winding
-				face.planes.append(Plane(side, corners[j]))
-			face.planes.append(Plane(n.normalized() * winding * depth_sign, a - Vector3.BACK * depth_sign * slack))
-			result.append(face)
-		return result
-
-	func _rect(a: Vector3, b: Vector3, c: Vector3) -> Rect2:
-		return Rect2(Vector2(a.x, a.y), Vector2.ZERO).expand(Vector2(b.x, b.y)).expand(Vector2(c.x, c.y))
-
-	func overlaps_triangle(a: Vector3, b: Vector3, c: Vector3, tri: AABB) -> bool:
-		if not bounds.intersects(tri): return false
-		var u := _project(a)
-		var v := _project(b)
-		var w := _project(c)
-		var rect := _rect(u, v, w)
-		var near := minf(u.z, minf(v.z, w.z))
-		var far := maxf(u.z, maxf(v.z, w.z))
-		# Clip in section space. The three side planes check projected overlap;
-		# the sloping fourth plane checks depth at that overlap, even on a ragged cut.
-		var card := PackedVector3Array([u, v, w])
-		for wall in walls:
-			if near > wall.max_depth or not wall.rect.intersects(rect, true): continue
-			var overlap := wall.clip(card)
-			if overlap.is_empty(): continue
-			for mouth in mouths:
-				if far >= mouth.min_depth and mouth.rect.intersects(rect, true) and mouth.rect.intersects(wall.rect, true) \
-						and not mouth.clip(overlap).is_empty():
-					return true
-		return false
-
-
-static func _trim_glass_cut_draws(pc: Dictionary, cuts: Array, abort: CutAbort) -> void:
-	if cuts.is_empty(): return
-	var kept := []
-	for sd: Dictionary in pc["surfs"]:
-		if abort != null and abort.cancelled(): return
-		var inside := bool(sd.get("interior", false))
-		if sd.get("skin", false) or sd.get("kit_detail", false) or (not inside and cuts[0].rooms_only):
-			kept.append(sd)
-			continue
-		var arrays: Array = sd["arrays"]
-		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-		var clean := PackedInt32Array()
-		for i in range(0, idx.size(), 3):
-			if (i & 1023) == 0 and abort != null and abort.cancelled(): return
-			var a := verts[idx[i]]
-			var b := verts[idx[i + 1]]
-			var c := verts[idx[i + 2]]
-			var tri := AABB(a, Vector3.ZERO).expand(b).expand(c).grow(0.00001)
-			var blocked := false
-			var room_face := (b - a).cross(c - a).normalized() if inside else Vector3.ZERO
-			for cut: GlassCutClearance in cuts:
-				# Open blocking room end plates, not the longitudinal decks and
-				# ribs that lead the eye into the cavity.
-				if inside and absf(room_face.dot(cut.inward)) < 0.72: continue
-				if cut.overlaps_triangle(a, b, c, tri):
-					blocked = true
-					break
-			if not blocked:
-				clean.append(idx[i])
-				clean.append(idx[i + 1])
-				clean.append(idx[i + 2])
-		if not clean.is_empty():
-			arrays[Mesh.ARRAY_INDEX] = clean
-			kept.append(sd)
-	pc["surfs"] = kept
-
-
 static func _section_envelope(pieces: Array, abort: CutAbort) -> TriangleMesh:
 	var faces := PackedVector3Array()
 	for pc in pieces:
@@ -3889,7 +3765,7 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 	fit.quantum = quantum
 	var authored := bool(pc.get("authored", false))
 	var kind := int(pc.get("cap_kind", CAP_METAL))
-	# Keep the approved Chorus fit and Glasswright clearance. Metal gets a deeper bay, not a slab at the lip.
+	# Keep the approved Chorus fit and the recessed Glasswright bay. Metal gets a deeper bay, not a slab at the lip.
 	var reach := 6.2 if kind == CAP_METAL else (4.0 if authored else 0.56)
 	fit.depth = minf(lip_depth * reach, narrow * (0.66 if kind == CAP_METAL else 0.52))
 	if authored and kind != CAP_FLESH:
@@ -3909,25 +3785,7 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 	var bend := float(RUPTURE.interior_of(faction).get("cut", {}).get("bend", 0.0))
 	if abort != null and abort.cancelled(): return false
 	if kind != CAP_FLESH:
-		var first: int = cap["v"].size()
 		if not _section_recess(cap, fit, outline, rim, polygon, indices, inset, abort): return false
-		if authored:
-			var walls: PackedVector3Array = cap["v"].slice(first, first + indices.size())
-			var gap := maxf(maxf(fit.depth * 0.035, quantum * 12.0), float(pc.get("L", 1.0)) * 0.002)
-			var clearance := GlassCutClearance.new()
-			clearance.centre = centre
-			clearance.x = x
-			clearance.y = y
-			clearance.inward = inward
-			clearance.rooms_only = kind != CAP_GLASS
-			clearance.mouths = clearance.faces(faces, 1.0, gap * 2.0)
-			clearance.bounds = AABB(outline[0], Vector3.ZERO)
-			for p in outline: clearance.bounds = clearance.bounds.expand(p)
-			clearance.walls = clearance.faces(walls, -1.0, gap)
-			for p in walls: clearance.bounds = clearance.bounds.expand(p)
-			if not clearance.walls.is_empty():
-				clearance.bounds = clearance.bounds.grow(gap * 2.0)
-				cap.get_or_add("room_clear", []).append(clearance)
 		# The seal shrinks toward its backing. Keep freestanding modules away
 		# from its sloping side faces so they cannot share the liner's plane.
 		var inner := Geometry2D.offset_polygon(polygon, -narrow * 0.08, Geometry2D.JOIN_MITER)

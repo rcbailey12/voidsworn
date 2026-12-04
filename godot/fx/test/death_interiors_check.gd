@@ -48,14 +48,14 @@ func _run() -> void:
 		_measure_break(faction, debris, fx, trim, flat_trim)
 	fx.free()
 	_authored_bay()
-	_legacy_glass_clearance()
+	_generated_backing_clearance()
 	print("DEATH_INTERIORS failures=", failures)
 	quit(1 if failures else 0)
 
 
 func _authored_bay() -> void:
-	# A bay cut open in front of an authored rack, behind the old depth limit. Don't
-	# let the generated wall or second rack hide it. Keep the closure behind it.
+	# Keep the authored end plate and rack. The seal must stay behind the rack,
+	# even where the end plate is in front of it.
 	var skin := []
 	skin.resize(Mesh.ARRAY_MAX)
 	skin[Mesh.ARRAY_VERTEX] = PackedVector3Array([
@@ -82,8 +82,9 @@ func _authored_bay() -> void:
 		{"arrays": room_end, "interior": true, "mat": mat}],
 		"authored": true, "faction": "hegemony", "L": 20.0, "cap_kind": DEATH.CAP_METAL}
 	DEATH._seal_piece(pc)
-	_check(pc.surfs.size() == 2 and pc.surfs[1].kit_detail,
-		"the blocker in the mouth is removed without cutting away the modeled rack")
+	_check(pc.surfs.size() == 3 and pc.surfs[1].kit_detail
+		and pc.surfs[2].arrays[Mesh.ARRAY_INDEX] == PackedInt32Array([0, 1, 2]),
+		"fitting the generated cap preserves the modeled rack and untagged end plate")
 	_check(pc.has("cap"), "the deeper authored bay still closes the tear")
 	if not pc.has("cap"): return
 	var cap := TriangleMesh.new()
@@ -110,25 +111,21 @@ func _authored_bay() -> void:
 	print("DEATH_INTERIORS authored rack front=1.90 seal=", hit.get("position", Vector3.ZERO), " backing_faces=", backing)
 
 
-func _legacy_glass_clearance() -> void:
-	var cut := DEATH.GlassCutClearance.new()
-	cut.x = Vector3.FORWARD
-	cut.y = Vector3.UP
-	cut.inward = Vector3.RIGHT
-	cut.bounds = AABB(Vector3(0, -2, -2), Vector3(3, 4, 4))
+func _generated_backing_clearance() -> void:
+	# H10_23's backing can nearly share a plane with the outer skin. Move the
+	# backing and its joined liner away without moving the mouth or the skin.
 	var mouth := PackedVector3Array([Vector3(0, -2, -2), Vector3(0, 2, -2), Vector3(0, 0, 2)])
-	cut.mouths = cut.faces(mouth, 1.0, 0.01)
-	cut.walls = cut.faces(Transform3D(Basis.IDENTITY, Vector3.RIGHT * 2.0) * mouth, -1.0, 0.01)
-	var legacy := []
-	legacy.resize(Mesh.ARRAY_MAX)
-	legacy[Mesh.ARRAY_VERTEX] = PackedVector3Array([
-		Vector3(1, -0.5, -0.5), Vector3(1, 0.5, -0.5), Vector3(1, 0, 0.5),
-		Vector3(0.5, 0, -0.5), Vector3(1.8, 0, -0.5), Vector3(1, 0, 0.5)])
-	legacy[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 3, 4, 5])
-	var pc := {"surfs": [{"arrays": legacy, "interior": true}]}
-	DEATH._trim_glass_cut_draws(pc, [cut], null)
-	_check(pc.surfs.size() == 1 and pc.surfs[0].arrays[Mesh.ARRAY_INDEX] == PackedInt32Array([3, 4, 5]),
-		"the legacy Glasswright clearance removes the blocking end plate, not the deck leading into the room")
+	var skin := Transform3D(Basis.IDENTITY, Vector3.RIGHT * 2.0) * mouth
+	var back := skin.duplicate()
+	var fit := DEATH.SectionFit.new()
+	fit.inward = Vector3.RIGHT
+	fit.bounds = AABB(Vector3(0, -2, -2), Vector3(3, 4, 4))
+	fit.shell = TriangleMesh.new()
+	_check(fit.shell.create_from_faces(skin), "backing clearance fixture has a shell plane")
+	DEATH._section_clear_backing(fit, back, mouth, PackedInt32Array([0, 1, 2]), null)
+	for i in back.size():
+		_check(is_equal_approx(mouth[i].x, 0.0) and back[i].x < skin[i].x - 0.004 and back[i].x > 1.9,
+			"only the generated backing moves off the skin, retaining room depth")
 
 
 func _normal_fixture(flat: bool) -> ImageTexture:

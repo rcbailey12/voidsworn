@@ -32,7 +32,7 @@ func _run() -> void:
 	await _no_lost_triangles("Cruiser", "chorus", false)
 	await _no_lost_triangles("Cruiser", "corsair", true)
 	_tapered_section_kit()
-	_glass_clearance()
+	_glass_authored_faces()
 	await _lance_joint()
 	await _leave_physics_damp()
 	print("DEATH_AUTHORED failures=%d" % failures)
@@ -196,7 +196,7 @@ func _tapered_section_kit() -> void:
 		"an existing kit opening is neither filled nor heated")
 
 
-func _glass_clearance() -> void:
+func _glass_authored_faces() -> void:
 	var skin := []
 	skin.resize(Mesh.ARRAY_MAX)
 	skin[Mesh.ARRAY_VERTEX] = PackedVector3Array([
@@ -207,17 +207,15 @@ func _glass_clearance() -> void:
 	var cards := []
 	cards.resize(Mesh.ARRAY_MAX)
 	var v := PackedVector3Array()
-	# Two loose quads on the same source surface. One sits in the cut, one well behind it.
+	# Authored room plates on the same surface, both in the mouth and behind the backing.
 	for x in [0.2, 2.0]:
 		v.append_array(PackedVector3Array([Vector3(x, -1, -1), Vector3(x, 1, -1),
 			Vector3(x, 1, 1), Vector3(x, -1, 1)]))
-	# These off-centre cards span the entire mouth. No corner, edge midpoint or
-	# triangle centroid lands in it, and the parallel cards never cross the wall.
+	# Wider off-centre plates span the entire mouth without crossing the wall.
 	for x in [0.2, 2.0]:
 		v.append_array(PackedVector3Array([Vector3(x, -10, -11), Vector3(x, 46, -11),
 			Vector3(x, 46, 37), Vector3(x, -10, 37)]))
-	# A tilted keeper has a shallow edge outside the mouth. Its depth must be
-	# tested at the projected overlap, where the whole card is behind the wall.
+	# A tilted plate has a shallow edge outside the mouth.
 	v.append_array(PackedVector3Array([Vector3(-1.5, -10, -35), Vector3(-1.5, 46, -35),
 		Vector3(2.4, 46, 4), Vector3(2.4, -10, 4)]))
 	cards[Mesh.ARRAY_VERTEX] = v
@@ -230,12 +228,8 @@ func _glass_clearance() -> void:
 		DEATH._seal_piece(pc)
 		check(_cap_roles(pc).has(DEATH.CAP_WALL.r), "glass: a main piece has the shared CAP_WALL")
 		var remaining: PackedInt32Array = pc.surfs[1].arrays[Mesh.ARRAY_INDEX] if pc.surfs.size() == 2 else PackedInt32Array()
-		check(not remaining.has(0) and remaining.slice(0, 6) == PackedInt32Array([4, 5, 6, 4, 6, 7]),
-			"glass: flat draw at the cut is rejected while its same-material geometry behind the backing survives")
-		check(not remaining.has(8) and remaining.slice(6, 12) == PackedInt32Array([12, 13, 14, 12, 14, 15]),
-			"glass: the off-centre spanning card is rejected, but its copy behind the backing survives")
-		check(remaining.slice(-6) == PackedInt32Array([16, 17, 18, 16, 18, 19]),
-			"glass: a tilted card stays when it passes behind the backing at the overlap")
+		check(remaining == cards[Mesh.ARRAY_INDEX],
+			"glass: sealing keeps all room plates, even ones spanning the mouth")
 
 
 func _lance_joint() -> void:
