@@ -19,16 +19,16 @@ INSIDE is part of the model. The deck has cross members, the service module has 
 
 ## Paint stack and budget
 
-Hand-built structure and geometric welds, plate steps and fasteners do the large and close reads. The neutral authored stack uses world-space trim, geometric edge and cavity wear, lap marks, pitting, roughness and bare steel. Graphite recesses, satin zinc-grey structure and pale replacement covers stay matte. Oxide alignment ticks and small lamps are the only warm accents. Nothing is projected from the reference. Normal and ORM are lossless 4096 maps with an AO-light affect of 0.45 and generated import LODs in the pilot importer.
+Hand-built structure and geometric welds, plate steps and fasteners do the large and close reads. Run 2 removes the repeating painted lap marks from colour, ORM and normal. The world-space trim carries steel grain and pitting only. The neutral stack brightens actual machined chamfers and darkens real cavities. A build check rejects any chamfer highlight without a mesh crease. Graphite recesses, satin zinc-grey structure and pale replacement covers stay matte. Oxide alignment ticks and small lamps are the only warm accents. Nothing is projected from the reference. Normal and ORM are lossless 4096 maps with an AO-light affect of 0.45 and generated import LODs in the pilot importer.
 
 The 63-unit rail span gives a roughly 72-unit overall yard, in the station band. Both variants keep the same origin and use a 19-hex large-station candidate footprint with a 30-degree bearing, not a one-hex outpost. The export checker reports measured bounds, triangle count, GLB bytes, and a texture and vertex VRAM estimate. The candidate check does not authorize use in a smaller hole or at an arbitrary bearing.
 
-| Run 1 scratch export | Triangles | GLB | Estimated BC VRAM | Godot import LODs | Fitted anchors |
-| --- | ---: | ---: | ---: | ---: | --- |
-| S2 | 161,004 | 102.59 MiB | 90.79 MiB | 100 | 16 seated, 0 off hull |
-| S2w | 152,324 | 101.21 MiB | 89.35 MiB | 103 | 18 seated, 0 off hull |
+| Run 2 scratch export | Triangles | GLB | Estimated BC VRAM | Checked chamfer faces | Godot import LODs | Fitted anchors |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| S2 | 161,004 | 102.02 MiB | 90.79 MiB | 21,832 | 100 | 16 seated, 0 off hull |
+| S2w | 152,324 | 100.64 MiB | 89.35 MiB | 20,892 | 103 | 18 seated, 0 off hull |
 
-Both exports measure 71.67 by 35.73 units on the board plane and 31.33 units tall. Both have 0.91 units of sampled edge clearance at the candidate bearing. Both pass the surface-detail floor with 8.29 degrees of relief, 0.167 albedo contrast and 0.150 roughness spread. The VRAM figures use mipped BC textures plus exported vertex and index bytes. The Board pilot records texture allocation separately from total scene video memory.
+Both exports measure 71.67 by 35.73 units on the board plane and 31.33 units tall. Both have 0.91 units of sampled edge clearance at the candidate bearing. Both pass the surface-detail floor with 8.17 degrees of relief, 0.167 albedo contrast and 0.141 roughness spread. The VRAM figures use mipped BC textures plus exported vertex and index bytes. The Board pilot records texture allocation separately from total scene video memory.
 
 ## Changes from the picture
 

@@ -17,6 +17,7 @@ for path in (HERE, HERE.parent, HERE.parent/'shared', REPO/'tools/blender/r209',
 
 import detail_check
 import hardpoints
+import joint_check
 from hegemony_station.parts import Parts
 from layout import Yard
 import stack
@@ -123,7 +124,7 @@ def build(code, scratch, revision):
               'exposed_interior' if ob['inside'] else 'structure')
         if spec['variant']=='wreck' and ob['module']=='portal_2':
             ob['damage_role'] = 'fracture'
-    stack.finish(geometry)
+    joint_faces = stack.finish(geometry)
     if detail_check.main(str(out),code,str(recipe)):
         raise ValueError(code+' detail check failed')
     geometry = batch_modules(geometry)
@@ -153,6 +154,7 @@ def build(code, scratch, revision):
     write(out/'manifest.json',dict(code=code, stage='pilot bake, not installed', revision=revision,
                                   build_sheet='docs/ship_pipeline/build_sheets/neutral_shipyard/README.md',
                                   source_maps=res, ao_light_affect=stack.AO_LIGHT, map_repeat=stack.TILE_WORLD,
+                                  painted_joint_faces=joint_faces,
                                   modules=parts.rows, fittings=parts.details, anchors=yard.anchors,
                                   movement=pivots))
     return out
@@ -168,6 +170,7 @@ def main():
     if out == REPO or REPO in out.parents:
         parser.error('use a scratch folder outside the checkout')
     revision = subprocess.check_output(['git','-C',str(REPO),'rev-parse','HEAD'],text=True).strip()
+    joint_check.selftest(stack.maps, out)
     for code in ([args.variant] if args.variant else SPEC):
         build(code,out,revision)
 

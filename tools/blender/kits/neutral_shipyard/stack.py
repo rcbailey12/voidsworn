@@ -2,9 +2,9 @@
 import bpy
 import numpy as np
 from PIL import Image
-from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
+from joint_check import check_mesh
 import paint_stack as shared
 
 TILE_WORLD = 11.0
@@ -23,7 +23,7 @@ GLASS = {
 
 
 def maps(out, res, cell):
-    """Bake one periodic trim at the actual band size. Shared between metal zones."""
+    """Bake only fine steel grain and pitting. No structural features in the trim."""
     rng = np.random.default_rng(2924)
 
     def noise(size):
@@ -36,17 +36,12 @@ def maps(out, res, cell):
     grime = noise(97)
     grind = noise(512)
     pores = noise(1152)
-    x = np.arange(res, dtype=np.float32)[None,:]/res
-    y = np.arange(res, dtype=np.float32)[:,None]/res
-    lap = np.abs(np.mod((x+.010*np.sin(y*4*np.pi))*9,1)-.5)
-    seam = np.clip((.025-lap)*28,0,1)
     pitting = np.clip((pores-.59)*3.4,0,1)
-    clean_edge = np.clip((.03-np.abs(lap-.042))*25,0,1)
-    value = .54 + .35*(grime-.5) + .58*(grind-.5) - .26*pitting - .20*seam + .16*clean_edge
-    rough = .68 + .55*(grime-.5) + .50*(grind-.5) + .13*pitting - .37*clean_edge
-    metal = .58 + .58*clean_edge - .25*pitting - .16*grime
-    ao = .99 - .36*seam - .17*pitting
-    height = .37*grind - .57*pitting - .67*seam + .25*clean_edge
+    value = .54 + .35*(grime-.5) + .58*(grind-.5) - .26*pitting
+    rough = .68 + .55*(grime-.5) + .50*(grind-.5) + .13*pitting
+    metal = .58 - .25*pitting - .16*grime
+    ao = .99 - .17*pitting
+    height = .37*grind - .57*pitting
     dx = (np.roll(height, -1, 1)-np.roll(height, 1, 1))*1.62
     dy = (np.roll(height, 1, 0)-np.roll(height, -1, 0))*1.62
     nz = 1/np.sqrt(1+dx*dx+dy*dy)
@@ -113,11 +108,27 @@ def materials(images):
 
 
 def finish(objects):
+    # Let the actual bevel modifier mark the machined faces. This temporary
+    # slot travels through triangulation, then folds back into the one steel draw.
+    marker = bpy.data.materials.new('Yard_joint_marker')
     bpy.ops.object.select_all(action='DESELECT')
     for ob in objects:
-        ob.modifiers.new('triangulate_for_normal_maps','TRIANGULATE')
+        bevel = ob.modifiers.get('machined_edges')
+        if bevel is not None:
+            bevel.material = len(ob.data.materials)
+            ob.data.materials.append(marker)
         ob.select_set(True)
     bpy.context.view_layer.objects.active = objects[0]
+    bpy.ops.object.convert(target='MESH')
+    joint_faces = 0
+    for ob in objects:
+        slot = ob.data.materials.find(marker.name)
+        if slot != -1:
+            painted = [p.index for p in ob.data.polygons if p.material_index == slot]
+            joint_faces += check_mesh(ob, painted)
+        ob.modifiers.new('triangulate_for_normal_maps','TRIANGULATE')
+    if not joint_faces:
+        raise ValueError('joint check found no machined faces')
     bpy.ops.object.convert(target='MESH')
     verts, faces = [], []
     for ob in objects:
@@ -134,6 +145,7 @@ def finish(objects):
         if ob['inside']:
             ob['role'] = 'interior'
         mesh = ob.data
+        joint_slot = mesh.materials.find(marker.name)
         mesh.uv_layers.new(name='Yard_trim')
         mesh.color_attributes.new(name='Yard_wear', type='FLOAT_COLOR', domain='CORNER')
         uv = mesh.uv_layers['Yard_trim'].data
@@ -149,11 +161,10 @@ def finish(objects):
             u,v = (k+1)%3,(k+2)%3
             c = poly.center
             cavity = tree.ray_cast(c+n*.031,n,.79)[3]
-            edge = poly.area < .055 and max(abs(q) for q in n)<.973
             near_shear = ob['module'] in ('rail_1_+1','portal_2','crane_fold')
             fade = .89 + .065*np.sin(c.x*1.3+c.z*.43) + .042*np.cos(c.y*2.7+c.z*2.3)
             fade *= (.73+.23*min(cavity/.79,1)) if cavity is not None else 1
-            fade *= 1.16 if edge else 1
+            fade *= 1.16 if poly.material_index == joint_slot else 1
             if near_shear and zone in ('recess','frame','edge'):
                 fade *= .87
             for li in poly.loop_indices:
@@ -162,3 +173,8 @@ def finish(objects):
                 colours[li,:3] = [min(1,p*fade) for p in COATS[zone]]
         uv.foreach_set('uv', uvs.ravel())
         ca.data.foreach_set('color', colours.ravel())
+        if joint_slot != -1:
+            mesh.materials.pop(index=joint_slot)
+    bpy.data.materials.remove(marker)
+    print(f'PASS joint check: {joint_faces:,} painted chamfer faces backed by mesh creases')
+    return joint_faces
