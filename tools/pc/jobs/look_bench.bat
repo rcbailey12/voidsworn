@@ -15,7 +15,7 @@ rem   LB_ARGS      extra bench words, e.g. --part moments --moments res://bench/
 rem   LB_MOMENTS   full path to a rows file, runs only those moments on both revisions (overrides LB_ARGS)
 rem   LB_VIDEO     1: require ffmpeg before the bench starts for a job that will turn frames into video
 rem   LB_SHIPS     a built Godot folder for LB_FRESH only. Slots always start with build\godot.
-rem   LB_PRE_RUN   a .bat called with the game checkout's folder after checkout (bench proofs: change one number)
+rem   LB_PRE_RUN   a .bat called with the job-owned checkout to prepare temporary inputs (bench proofs: change one number)
 rem   LB_RUN_NAME  the run folder name for AFTER (use with LB_PRE_RUN). A different cached pin adds a revision suffix.
 rem   LB_QUIET     1: do not open the sheets folder at the end
 rem   LB_SHEETS    optional parent folder for the revision-labelled sheets
@@ -382,7 +382,7 @@ call :bench_ready "%~4"
 set "LB_BENCH_RC=%ERRORLEVEL%"
 call :restore_tool
 if errorlevel 1 exit /b 1
-rem A warm checkout has its own reset. Leave hook changes there until the ledger can account for them.
+rem A warm checkout resets recorded hook inputs through the slot ledger.
 if not defined LB_LEASE if defined PRE if /i not "%~4"=="check" (
   git -C "%R%" checkout -f --detach "%REF%" >> "%ST%" 2>&1
   if errorlevel 1 (call "%JW%" fail "restore pinned worktree after bench hook" & exit /b 1)
@@ -425,8 +425,17 @@ if not "%PRE%"=="" (
   if defined LB_BORROW (call "%JW%" fail "pre-run hooks need a job-owned checkout" & exit /b 1)
   if defined LB_LEASE if exist "%LB_LEASE%\look_bench_import.txt" del /q "%LB_LEASE%\look_bench_import.txt"
   if exist "%TEMP%\look_bench_import.txt" del /q "%TEMP%\look_bench_import.txt"
+  if defined LB_LEASE (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%HEAD%" slotwrite "%LB_LEASE%" begin bench-hook "." >> "%ST%" 2>&1
+    if errorlevel 1 (call "%JW%" fail "record bench pre-run start %SHA%" & exit /b 1)
+  )
   call "%PRE%" "%R%" > "%RUNDIR%\pre_run.txt" 2>&1
-  if errorlevel 1 (call "%JW%" fail "bench pre-run %SHA%" & exit /b 1)
+  set "LB_HOOK_RC=!ERRORLEVEL!"
+  if defined LB_LEASE (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%HEAD%" slotwrite "%LB_LEASE%" end bench-hook >> "%ST%" 2>&1
+    if errorlevel 1 (call "%JW%" fail "record bench pre-run writes %SHA%" & exit /b 1)
+  )
+  if not "!LB_HOOK_RC!"=="0" (call "%JW%" fail "bench pre-run %SHA%" & exit /b 1)
 )
 rem Godot can log a parse error and stay open. Let the installed watchdog stop the tree and keep the error in the log.
 set "LB_SAVED_FATAL_PATTERN=!TMO_FATAL_PATTERN!"

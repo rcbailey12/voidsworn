@@ -275,7 +275,9 @@ timeout requeues the batch up to twice. A run that exits unverified goes to `fai
 unchanged project inputs, set `LB_TOOL_REF` to the game pin and use `look_bench_import.bat` for the clip runner's initial
 headless import, with `LB_IMPORT_KEY` set to the full pin and `LB_IMPORT_STATE` set to `%OJ_OUT%\look_bench_import.txt`.
 Off and all can keep separate result homes without more imports. A pre-run hook that changes the project needs its own
-checkout. For an intentionally fresh run, set `LB_FRESH=1` in a dedicated wrapper with `OJ_SLOTS=0`. The bench removes only
+checkout. In a leased slot the bench hashes changes immediately before and after the hook, even if it fails. Only matching
+hook inputs are reset without a leftovers save. The bench keeps its results in `LB_HOME`, outside the checkout.
+For an intentionally fresh run, set `LB_FRESH=1` in a dedicated wrapper with `OJ_SLOTS=0`. The bench removes only
 that run's private copy and its import cache after the relay confirms all runs and sheets. If proof fails, it reports the
 path and keeps the copy. The step boundaries and actual render claim and release appear in the bench's `status.txt`.
 

@@ -278,11 +278,17 @@ function seedSource(tmp) {
   git(['add', '-A'], work);
   git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'conflicting Base'], work);
   const baseTip = git(['rev-parse', 'HEAD'], work);
+  git(['switch', '-qc', 'fixture-bench', one], work);
+  write(path.join(work, 'godot/bench/look_bench.gd'), 'bench tool fixture\n');
+  write(path.join(work, 'tools/picture_font.json'), '{}\n');
+  git(['add', '-A'], work);
+  git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'bench tools'], work);
+  const benchPin = git(['rev-parse', 'HEAD'], work);
   git(['switch', '-q', 'main'], work);
 
   const source = path.join(tmp, 'source.git');
   git(['clone', '-q', '--bare', work, source], tmp);
-  return { source, pins: { one, two, changed, scriptPin, baseTip } };
+  return { source, pins: { one, two, changed, scriptPin, baseTip, benchPin } };
 }
 
 function stage7({ tmp, attempt, run }, { one }) {
@@ -435,6 +441,92 @@ function overlay({ tmp, attempt, run, runScript }, { one }) {
   assert.equal(ledger().entries.find(e => e.path === rel).hash, 'deleted');
   assert.equal(run(opts, 'slotrelease', a).status, 0);
   console.log('PASS look bench overlay records writes and will not restore over an unexplained edit');
+}
+
+function benchHook({ tmp, vt, env, attempts, attempt, run }, { benchPin, two }) {
+  const extra = 'bench temporary.txt';
+  const prior = 'already here.txt';
+  const profile = path.join(tmp, 'profile');
+  const testRoot = windows ? path.join(profile, 'Downloads', 'voidsworn_test') : vt;
+  const opts = { PC_TEST_HELPER_VT: testRoot, OJ_SLOT_KIND: 'gpu' };
+  const call = (...args) => {
+    const result = run(opts, ...args);
+    assert.equal(result.status, 0, result.out);
+    return result.out;
+  };
+  let a, repo;
+  if (windows) {
+    // Run the actual batch, pinning and slot release. Stub only preflight, the watchdog's tools and rendering.
+    const pc = path.join(tmp, 'tools'), testJobs = path.join(pc, 'jobs');
+    for (const rel of ['jobs/look_bench.bat', 'jobs/look_bench_import.bat', 'jobs/opus_job_head.ps1',
+      'jobs/slot_payloads.ps1', 'runner_common.ps1', 'look_bench_overlay.ps1', 'facts.json']) {
+      write(path.join(pc, rel), fs.readFileSync(path.join(jobs, '..', rel)));
+    }
+    write(path.join(pc, 'capture_preflight.ps1'), `[IO.File]::WriteAllText((Join-Path $env:R '${prior}'), 'existing edit')\n`);
+    write(path.join(pc, 'look_bench_compat.ps1'), 'exit 0\n');
+    const bat = (file, lines) => write(file, ['@echo off', ...lines, ''].join('\r\n'));
+    bat(path.join(pc, 'job_wrap.bat'), [
+      'if /i "%~1"=="init" set "JW_ST=%~2\\status.txt"',
+      'if /i "%~1"=="fail" set "JW_FAILED=1"',
+      'if /i "%~1"=="end" if defined JW_FAILED exit /b 1',
+      'if /i "%~1"=="run" if "%JW_STEP:~0,7%"=="render " (',
+      `  findstr /c:"hook input" "%R%\\${clashPath.replace('/', '\\')}" > nul || exit /b 1`,
+      `  if not exist "%R%\\${extra}" exit /b 1`,
+      '  > "%JW_EXPECT%" echo {}',
+      '  echo LOOK_BENCH_DONE',
+      ')',
+      'exit /b 0',
+    ]);
+    const hook = path.join(tmp, 'hook.bat'), benchHome = path.join(tmp, 'bench home');
+    bat(hook, [`>> "%~1\\${clashPath.replace('/', '\\')}" echo hook input`, `> "%~1\\${extra}" echo temporary`, 'exit /b 0']);
+    const bench = path.join(testJobs, 'look_bench.bat');
+    const result = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `""${bench}" ${benchPin} none"`], {
+      env: { ...env, ...opts, USERPROFILE: profile, TEMP: tmp, PC_RUNNER_TEST: '1', PC_TEST_MIRROR: path.join(testRoot, 'repo-mirror.git'),
+        LB_HOME: benchHome, LB_PRE_RUN: hook, LB_TOOL_REF: benchPin, LB_FRESH: '', LB_QUIET: '1', LB_RUN_NAME: '',
+        LB_MOMENTS: '', LB_SHEETS: '', OJ_OUT: '', OJ_REPO: '', CODEX_SLOT_ATTEMPT: '', PC_GPU_QUEUE_TOKEN: '' },
+      cwd: tmp, windowsHide: true, windowsVerbatimArguments: true, encoding: 'utf8', timeout: 90000,
+    });
+    const leaseHome = path.join(testRoot, 'look_bench_slots');
+    for (const name of fs.existsSync(leaseHome) ? fs.readdirSync(leaseHome) : []) {
+      a = path.join(leaseHome, name);
+      attempts.push([a, testRoot]);
+    }
+    assert.equal(result.status, 0, result.error || readIfPresent(path.join(benchHome, 'status.txt')) || result.stderr || result.stdout);
+    assert.equal(read(path.join(benchHome, 'runs', benchPin.slice(0, 8), 'DONE.txt')).trim(), benchPin.slice(0, 8));
+    repo = read(path.join(a, 'slot_repo.txt')).trim();
+  } else {
+    // Linux Standing runs the same real ledger calls around the hook's writes without cmd or Godot.
+    a = attempt('hook_bench', 1, testRoot);
+    call('slot', a, 'bench', benchPin);
+    repo = read(path.join(a, 'slot_repo.txt')).trim();
+    write(path.join(repo, prior), 'existing edit');
+    call('slotwrite', a, 'begin', 'bench-hook', '.');
+    fs.appendFileSync(path.join(repo, clashPath), 'hook input\n');
+    write(path.join(repo, extra), 'temporary\n');
+    call('slotwrite', a, 'end', 'bench-hook');
+    call('slotrelease', a);
+  }
+  const dir = path.dirname(repo);
+  const ledger = JSON.parse(read(path.join(dir, 'write_ledger.json')));
+  assert.equal(ledger.pending, null);
+  const writes = ledger.entries.filter(entry => entry.writer === 'bench-hook');
+  assert.deepEqual(writes.map(entry => entry.path).sort(), [extra, clashPath]);
+  for (const { path: rel, hash } of writes) {
+    assert.equal(hash, createHash('sha256').update(fs.readFileSync(path.join(repo, rel))).digest('hex'));
+  }
+  assert.equal(read(path.join(repo, prior)), 'existing edit');
+  fs.unlinkSync(path.join(repo, prior)); // The fixture removes its own unrelated edit before proving hook-only reset.
+  // The bench has its own results home. A reset that misclassifies its inputs cannot save them into the lease.
+  write(path.join(a, 'out_bench'), 'leftovers destination blocked\n');
+  const next = attempt('next_bench', 2, testRoot);
+  const reset = call('slot', next, 'next', two);
+  assert(!fs.existsSync(path.join(dir, 'hold.txt')), reset);
+  assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo, reset);
+  assert.equal(git(['status', '--porcelain', '--untracked-files=all'], repo), '');
+  assert.equal(read(path.join(repo, clashPath)), projectFile('two'));
+  assert(!fs.existsSync(path.join(repo, extra)));
+  call('slotrelease', next);
+  console.log('PASS leased look bench hook: tracked and new inputs reset cleanly without a hold or leftovers save');
 }
 
 
@@ -1177,6 +1269,7 @@ const cases = {
   stage7,
   stray,
   overlay,
+  benchHook,
   ...Object.fromEntries(origins.map(state => [state, (fixture, pins) => originCase(fixture, pins, state)])),
   publication: codexPublished,
   pins: comparePins,
@@ -1213,10 +1306,11 @@ async function main() {
     console.log('SKIP slot fixtures: they need pwsh (Linux CI runs them)');
     return;
   }
-  const order = process.argv.includes('--rehabilitate-only') ? ['stray'] : baseOnly ? ['pins', 'base'] : stageOnly ? ['stage7', 'stray', 'overlay', 'sky'] : warmOnly
+  const order = process.argv.includes('--bench-hook-only') ? ['benchHook']
+    : process.argv.includes('--rehabilitate-only') ? ['stray'] : baseOnly ? ['pins', 'base'] : stageOnly ? ['stage7', 'stray', 'overlay', 'sky'] : warmOnly
     ? ['stage7', ...origins, 'publication', 'pins', 'base', 'fleet', 'sky']
     // Start the largest independent roots first. The dependent cold/reset cases keep the same warm slots.
-    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'overlay', 'pins', 'sky'];
+    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'benchHook', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'overlay', 'pins', 'sky'];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slots-'));
   try {
     const { source, pins } = seedSource(tmp);

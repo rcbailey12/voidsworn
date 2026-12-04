@@ -984,6 +984,14 @@ function Assert-SlotWritePath($root, $rel) {
 function Test-SlotCachePath($rel) {
   return $rel -cmatch '\Agodot/\.godot/|(?:\A|/)__pycache__/|\.(?:import|uid|pyc)\z'
 }
+function Get-SlotStatusRows($repo) {
+  $status = @(Run-Git --no-optional-locks -C $repo -c core.quotepath=false status --porcelain=v1 -z --no-renames --untracked-files=all --ignored=traditional)
+  foreach ($row in (($status -join "`n") -split "`0")) {
+    if (-not $row) { continue }
+    if ($row.Length -lt 4) { throw 'invalid slot status row' }
+    @{ code = $row.Substring(0, 2); path = $row.Substring(3) }
+  }
+}
 function Get-SlotWriteFiles($repo, [string[]]$scopes, [switch]$SkipGenerated) {
   # Writers name exact files/trees, or a final-component glob for the writer's own temporary directories.
   $files = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
@@ -1019,6 +1027,21 @@ function Get-SlotWriteFiles($repo, [string[]]$scopes, [switch]$SkipGenerated) {
   }
   return $files
 }
+function Get-SlotWriteSnapshot($repo, [string[]]$scopes) {
+  if ($scopes.Count -ne 1 -or $scopes[0] -cne '.') { return (Get-SlotWriteFiles $repo $scopes -SkipGenerated) }
+  # A hook can write anywhere in its own checkout. Snapshot non-cache changes on both sides of the hook,
+  # without hashing the clean tree. A dirty path that already had the same bytes is not a hook write.
+  $files = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+  foreach ($row in (Get-SlotStatusRows $repo)) {
+    $rel = $row.path
+    if ($row.code -ceq '!!' -and (Test-SlotCachePath $rel)) { continue }
+    $file = Assert-SlotWritePath $repo $rel
+    $item = Get-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+    if ($item -is [IO.FileInfo]) { $files[$rel] = @{ path = $rel; hash = Hash $file; size = $item.Length } }
+    elseif (-not $item -and $row.code[1] -ceq 'D') { $files[$rel] = @{ path = $rel; hash = 'deleted'; size = 0 } }
+  }
+  return $files
+}
 function Update-SlotWrites($attempt, $mode, $writer, $arg) {
   if ($writer -cnotmatch '\A[a-z][a-z0-9_-]*\z' -or $writer -eq 'fleet') { throw 'invalid slot writer name' }
   Assert-NoLinks (Join-Path $attempt 'slot.txt')
@@ -1037,15 +1060,21 @@ function Update-SlotWrites($attempt, $mode, $writer, $arg) {
         if ($ledger.pending) { throw "unfinished slot write: $($ledger.pending.writer)" }
         $scopes = @($Paths + @($arg -split ';') | Where-Object { $_ } | Select-Object -Unique)
         if (-not $scopes.Count) { throw 'slot write needs at least one path' }
-        $before = Get-SlotWriteFiles $repo $scopes -SkipGenerated
+        $before = Get-SlotWriteSnapshot $repo $scopes
         $ledger.pending = @{ writer = $writer; scopes = $scopes; before = @($before.Values) }
       }
       'end' {
         if (-not $ledger.pending -or $ledger.pending.writer -cne $writer) { throw 'slot write did not begin for this writer' }
-        $after = Get-SlotWriteFiles $repo $ledger.pending.scopes -SkipGenerated
+        $scopes = $ledger.pending.scopes
+        $dirtyOnly = $scopes.Count -eq 1 -and $scopes[0] -ceq '.'
+        $after = Get-SlotWriteSnapshot $repo $scopes
         $writes = [Collections.Generic.List[object]]::new()
         foreach ($entry in $ledger.pending.before) {
-          if (-not $after.ContainsKey($entry.path)) { $writes.Add(@{ path = $entry.path; hash = 'deleted'; size = 0 }); continue }
+          if (-not $after.ContainsKey($entry.path)) {
+            # In a dirty-only snapshot a path can disappear because the hook restored the pin's bytes.
+            if (-not $dirtyOnly) { $writes.Add(@{ path = $entry.path; hash = 'deleted'; size = 0 }) }
+            continue
+          }
           if ($entry.hash -cne $after[$entry.path].hash) { $writes.Add($after[$entry.path]) }
           $null = $after.Remove($entry.path)
         }
@@ -1611,11 +1640,8 @@ function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null) {
     }
     foreach ($rel in $rec.Keys) { $known[$rel] = @{ hash = $rec[$rel]; writer = 'fleet' } }
   }
-  $status = @(Run-Git --no-optional-locks -C $repo -c core.quotepath=false status --porcelain=v1 -z --no-renames --untracked-files=all --ignored=traditional)
-  foreach ($row in (($status -join "`n") -split "`0")) {
-    if (-not $row) { continue }
-    if ($row.Length -lt 4) { throw 'invalid slot status row' }
-    $code = $row.Substring(0, 2); $rel = $row.Substring(3)
+  foreach ($row in (Get-SlotStatusRows $repo)) {
+    $code = $row.code; $rel = $row.path
     $loose = $code -in '??', '!!'
     $ship = $rel -cmatch '\Agodot/(?:gen|assets/ships)/'
     if ($warm -and $loose -and $ship) { $warm.Old.Add($rel) }
@@ -1634,7 +1660,8 @@ function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null) {
       $item = Get-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
       if ($known.ContainsKey($rel) -and ($loose -or $code[0] -eq ' ')) {
         $entry = $known[$rel]
-        if ($entry.writer -ceq 'fleet' -or $saved[$entry.writer]) {
+        # Fleet copies and a private bench hook's inputs are temporary. The bench saves its results in LB_HOME.
+        if ($entry.writer -cin 'fleet', 'bench-hook' -or $saved[$entry.writer]) {
           if (-not $item) { $explained = $entry.hash -ceq 'deleted' }
           elseif ($item -is [IO.FileInfo]) {
             $hash = Hash $file
