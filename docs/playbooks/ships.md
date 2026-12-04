@@ -328,6 +328,18 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    consistent rules we went to follow so ships look truly finished". 14:36 UTC: "Ensure rivets and other paneling and exterior
    material follows the seams too we shouldn't use paint to fake it but paint and contrast should be used to highlight and
    feature different details".
+19. **Chorus ships are one grown body, never parts bolted together (R550, Ryan, Dec 4 2026).** On every Chorus hull, part and
+   wreck:
+   - Sacs, glands, weapon roots, spines, engines and armour plates grow out of the body. The surface flows from the shell
+     into each part in one continuous form (tissue that thins, folds and wraps into it), with no collar ring, stacked disc,
+     hard rim or seam where a part meets the body.
+   - Body sections wrap or taper into each other. No open cut edges, no visible hollows or backfaces, and no offset slit
+     between sections.
+   - Colour follows the anatomy: one palette per part that matches the shell, with deeper tones only in folds and around
+     openings. No spots, rings or target circles that ignore the shape.
+   Why: Ryan, 15:16 UTC on the issue 2894 run 4 close-up: "there's something odd hjappening with the weapons and sacs. they
+   don't look integrated in, there's a weird gap on the right, there's just random circles of color"; 15:17 UTC: "chorus
+   should all look organic and grown together, not individual parts bolted on to eachother".
 
 ### Named variant parts (issue 812)
 
