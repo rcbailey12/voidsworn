@@ -1001,7 +1001,7 @@ func _flank_still(img: Image, sacs: Array[Dictionary], file: String, cell: Vecto
 				if edge < 2.5:
 					detail.set_pixel(x, y, Color(1.0, 0.83, 0.45) if edge < 1.1 else Color(0.05, 0.03, 0.02))
 	detail.resize(cell.x, cell.y, Image.INTERPOLATE_LANCZOS)
-	return PICTURE.save_png(detail, file, PICTURE.capture_stage()) == OK
+	return preload("res://tools/picture_provenance.gd").save_png(detail, file, PICTURE.capture_stage()) == OK
 
 
 func _flank_frame_fits(ship_view, offset: Vector3, crop: Vector2i) -> bool:
