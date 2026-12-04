@@ -2,6 +2,7 @@ extends RefCounted
 const SHD := preload("res://fx/fx_shaders.gd")
 const SKEEP := preload("res://render/shader_keep.gd")
 const FX_LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 const HT := preload("res://render/hull_table.gd")
 # Where effects sit on a hull, found from the hull's own triangles (in the ship root's frame: bow +X, up +Y, port +Z).
 #
@@ -639,6 +640,17 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 	var rl := interior_role(src)
 	m.set_shader_parameter("role", int(rl[0]))
 	m.set_shader_parameter("trusted", bool(rl[1]))
+	if src != null and wreck > 0.0 and int(wv.get("kind", 0)) == 3:
+		# The role table groups several organic parts under "organ". Keep the authored zone for their finish.
+		var zone := String(src.get_meta("interior_zone", src.resource_name)).to_lower()
+		var structure := 0
+		if "septum" in zone or "membrane" in zone:
+			structure = 1
+		elif "gland" in zone or "vat" in zone or "brood" in zone:
+			structure = 2
+		elif "vein" in zone or "vessel" in zone:
+			structure = 3
+		m.set_shader_parameter("rupture_structure", structure)
 	if src is BaseMaterial3D:
 		var b := src as BaseMaterial3D
 		m.set_shader_parameter("base_albedo", b.albedo_color)
@@ -665,6 +677,7 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 		var v = wv.get(key)
 		if v is Array and (v as Array).size() >= 3:
 			m.set_shader_parameter("v2_" + key, Vector3(float(v[0]), float(v[1]), float(v[2])))
+	RUPTURE.bind_interior(m, wv)
 	m.set_shader_parameter("v2_rough", float(wv.get("interior_rough", 0.6)))
 	m.set_shader_parameter("v2_soot", float(wv.get("soot_weight", 1.0)))
 	m.set_shader_parameter("v2_wreck_soot", float(wv.get("wreck_soot", 0.3)))

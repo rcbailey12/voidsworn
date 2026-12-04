@@ -1,0 +1,72 @@
+{
+  "source_commit": "9f6125108a4e503986cdc04a0da2b04225138a8e",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "ST-B_close.png",
+  "date": "2026-12-04T12:10:53Z",
+  "sources": [
+    {
+      "source_commit": "9f6125108a4e503986cdc04a0da2b04225138a8e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "ST-B generated art",
+      "source_commit": "9f6125108a4e503986cdc04a0da2b04225138a8e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-04T12:10:53Z",
+      "image_sha256": "0da9dbb2a27b2bc16de5c60398b8dc9e9dba4ce4b3fe89fc2ed277a138816b29",
+      "sources": [
+        {
+          "source_commit": "9f6125108a4e503986cdc04a0da2b04225138a8e",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ],
+  "commit_label_only": true,
+  "stamp_box": [
+    0,
+    1182,
+    552,
+    1280
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "8ba37ae7b4d18a195f7b47e4368425ba5d490cd35d7dd1b587037ff00ec68964"
+  ],
+  "stamp_template_sha256": "8ba37ae7b4d18a195f7b47e4368425ba5d490cd35d7dd1b587037ff00ec68964",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABg0lEQVR4nO3XoREAIBADwQeNwNF/p3RxareByJusc98AQGVnSwAgPADUPB4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4ApfcFYAPeVjiCpAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "b09c6e4254f84563636b72eb2a677cbbb31fae19dfe742696708f87651efacea",
+  "review_stage": "concept, not built",
+  "generation": [
+    {
+      "option": "ST-B",
+      "tool": "Codex built-in image generation",
+      "prompt": "Use case: stylized-concept. Create one ultra-realistic cinematic 3D concept render of a pre-war neutral orbital waystation for a fleet tactics game, as an isolated transparent-background production cutout (true alpha, also in its negative space). This ONE fully visible object will be used both large for close inspection and reduced at tactical scale. Landscape framing with 7% padding all around and no clipping. Orthographic tactical three-quarter projection, camera high above the station (about 55 degrees down to the horizontal orbital plane), azimuth 30 degrees, framing the complete outer footprint. Orient main planar span predominantly left to right. Make the outer mass clearly readable as a thumbnail by large blocks of silver grey lit faces and deep self-shadow, with restrained cool-neutral cinematic key from upper left and enough fill for legibility. Close inspection must reveal plausible welded joints, grouped round fasteners on flanges, thick overlapping repair plates and cut structural seams, narrow access routes, thermal or docking hardware. Use differentiated worn matte zinc-grey, off-white ceramic and graphite with neutral dim white practical lights. Local grouped detail, no random noisy greeble blanket and no excessive rust. Old and maintained, safe harbor used by all sides, no faction colors, branding, weapons, heraldry, no ships outside station, no planet, no stars, no text, no HUD, no floor, no fog, no detached objects. Physically grounded and precise, a striking silhouette on alpha. Station design: broad industrial orbital drydock. Giant open rectangular gantry in the orbital plane, two dense parallel utility spines, three cross-frames with diagonal open truss webs. Clear see-through bays even small, broad robust load-bearing corners and chunky dock arms, two short freight cranes on guide rails. One skeletal half-built unpainted civilian hull inside one bay only, unlit and physically clamped in, other bay empty. Read as square enclosed industrial frame rather than ring or ship. Cluster equipment on solid spines, leave negative space between cross-frames.",
+      "original_sha256": "0da9dbb2a27b2bc16de5c60398b8dc9e9dba4ce4b3fe89fc2ed277a138816b29",
+      "original_size_px": [
+        1536,
+        1024
+      ]
+    }
+  ],
+  "close_view": "Unscaled generated art, not a camera 26 capture"
+}

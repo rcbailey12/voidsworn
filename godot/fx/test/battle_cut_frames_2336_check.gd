@@ -1,14 +1,14 @@
 extends SceneTree
-# Time the real FX step around wound refreshes and cold kills, with exhaust already running.
+# Check live cut mesh builds around wound refreshes and cold kills, with exhaust already running.
 # For a paired run, pass --write-profile <file> on main, then --main-profile <file> on the branch.
 # Combine both options to save the branch's per-frame trace as well as checking it against main.
+# Pass --force-sync-mesh-build to make the hosted check exercise the main-thread fallback and fail.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const BATTLE := preload("res://scenes/battle/battle.tscn")
 const FX := preload("res://fx/fx.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
 const UPLOAD_USEC := 1500
-const HOSTED_SHIPS_USEC := 8000 # CI has no paired main checkout and runs another check alongside this one.
 const CUT_WINDOW := 2
 const WOUNDED := 4
 const FATAL := 2
@@ -21,6 +21,25 @@ class MeasuredFx extends FX:
 	func submit_death_cut(work: Callable) -> int:
 		submitted += 1
 		return super.submit_death_cut(work)
+
+
+class HostedFx extends MeasuredFx:
+	var sync_uploads := 0
+	var force_sync_mesh_build := false
+
+	func pend(name: String, t0: int) -> int:
+		# The live path should use worker-prepared geometry. Count fallback surface uploads,
+		# even if the clock reports zero elapsed time. Painting and collision shapes are allowed.
+		if name == "piece_mesh_upload":
+			sync_uploads += 1
+		return super.pend(name, t0)
+
+	func queue_death_pieces(ship: SHIP, job: Dictionary) -> void:
+		if force_sync_mesh_build and not (job.get("prepared_meshes", []) as Array).is_empty():
+			# Drop one worker result so the real fallback builds the same pieces on the main thread.
+			job.erase("prepared_meshes")
+			force_sync_mesh_build = false
+		super.queue_death_pieces(ship, job)
 
 
 var failures := 0
@@ -68,11 +87,14 @@ func _ship(battle: Node3D, fx: MeasuredFx, i: int, mesh: ArrayMesh, cls: String)
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
+	var force_sync_mesh_build := args == PackedStringArray(["--force-sync-mesh-build"])
+	if force_sync_mesh_build:
+		args.clear()
 	var output := ""
 	var baseline := ""
 	for i in range(0, args.size(), 2):
 		if i + 1 >= args.size() or args[i] not in ["--write-profile", "--main-profile"]:
-			_check(false, "expected --write-profile <file> or --main-profile <file>")
+			_check(false, "expected --write-profile <file>, --main-profile <file>, or --force-sync-mesh-build by itself")
 			quit(1)
 			return
 		if args[i] == "--write-profile":
@@ -84,7 +106,8 @@ func _run() -> void:
 	battle.external = true
 	battle.args.merge({"nofx": true, "quality": "low"}, true)
 	root.add_child(battle)
-	var fx := MeasuredFx.new()
+	var hosted: HostedFx = HostedFx.new() if output.is_empty() and baseline.is_empty() else null
+	var fx: MeasuredFx = hosted if hosted != null else MeasuredFx.new()
 	fx.manual = true
 	battle.add_child(fx)
 	fx.setup({"quality": "low"})
@@ -102,6 +125,9 @@ func _run() -> void:
 	var trails: Array = ships[-1]._trails
 	_check(not trails.is_empty() and (trails[0]["mi"] as MeshInstance3D).visible, "exhaust has a visible live trail before the cuts")
 	fx.prof_take()
+	if hosted != null:
+		hosted.sync_uploads = 0
+		hosted.force_sync_mesh_build = force_sync_mesh_build
 	for i in WOUNDED:
 		var ship := ships[i]
 		ship.set_meta("cut_after_damage", "blast")
@@ -153,7 +179,7 @@ func _run() -> void:
 	_check(saw_cuts == WOUNDED + FATAL and finished == saw_cuts and wrecks == FATAL and post_cut_frames > CUT_WINDOW,
 		"ran all %d cuts and %d deaths (cuts=%d built=%d deaths=%d)" % [WOUNDED + FATAL, FATAL, saw_cuts, finished, wrecks])
 	var result := {"worst_ships_usec": worst_ships, "worst_upload_usec": worst_upload, "frames": frames}
-	var ships_limit := HOSTED_SHIPS_USEC
+	var ships_limit := 0
 	if not baseline.is_empty():
 		var main: Variant = JSON.parse_string(FileAccess.get_file_as_string(baseline))
 		_check(main is Dictionary and int(main.get("worst_ships_usec", 0)) > 0, "could not read main profile")
@@ -164,11 +190,16 @@ func _run() -> void:
 		_check(file != null, "could not write the frame profile")
 		if file != null:
 			file.store_string(JSON.stringify(result))
-	if output.is_empty() or not baseline.is_empty():
+	if not baseline.is_empty():
 		_check(worst_upload <= UPLOAD_USEC, "piece upload %d us exceeds %d us" % [worst_upload, UPLOAD_USEC])
 		_check(worst_ships <= ships_limit, "ships after a cut %d us exceeds %d us" % [worst_ships, ships_limit])
-	print("CUT_FRAMES_2336 cuts=%d deaths=%d frames=%d post_cut=%d upload_max_us=%d piece_work_max_us=%d ships_after_cut_max_us=%d ships_limit_us=%d" % [
-		saw_cuts, wrecks, frames.size(), post_cut_frames, worst_upload, worst_meshes, worst_ships, ships_limit])
+	var gate := "ships_limit_us=%d" % ships_limit
+	if hosted != null:
+		_check(not hosted.force_sync_mesh_build, "negative control did not drop a prepared mesh result")
+		_check(hosted.sync_uploads == 0, "live cuts uploaded %d wreck surfaces on the main thread" % hosted.sync_uploads)
+		gate = "sync_uploads=%d" % hosted.sync_uploads
+	print("CUT_FRAMES_2336 cuts=%d deaths=%d frames=%d post_cut=%d upload_max_us=%d piece_work_max_us=%d ships_after_cut_max_us=%d %s" % [
+		saw_cuts, wrecks, frames.size(), post_cut_frames, worst_upload, worst_meshes, worst_ships, gate])
 	battle.queue_free()
 	await process_frame
 	print("battle_cut_frames_2336_check: %s" % ("PASS" if failures == 0 else "FAIL"))

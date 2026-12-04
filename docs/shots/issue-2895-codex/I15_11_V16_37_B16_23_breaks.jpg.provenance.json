@@ -1,0 +1,138 @@
+{
+  "source_commit": "6fcdf808ac741547a27f99d9be4fb00763a93ec7",
+  "source_diff_sha256": "",
+  "source_dirty": false,
+  "source_dirty_files": {},
+  "stage": "sheet built",
+  "schema": 1,
+  "picture_name": "I15_11_V16_37_B16_23_breaks.jpg",
+  "date": "2026-12-04T04:57:36Z",
+  "sources": [
+    {
+      "source_commit": "6fcdf808ac741547a27f99d9be4fb00763a93ec7",
+      "source_diff_sha256": "",
+      "source_dirty": false,
+      "source_dirty_files": {},
+      "stage": "pre-merge capture"
+    },
+    {
+      "source_commit": "9530c63b193c4c19d159d5c1471d731432a0d5a1",
+      "source_commit_date": "2026-12-03T18:14:44Z",
+      "source_diff_sha256": "",
+      "source_dirty": false,
+      "stage": "installed in game"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "I15_11_cut_faces_c26_t2.5.jpg",
+      "source_commit": "6fcdf808ac741547a27f99d9be4fb00763a93ec7",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T04:02:41Z",
+      "image_sha256": "0f047637de3360245aa80cbbeac1e7df37a8394f8406511201863d839f7ad9ae",
+      "sources": [
+        {
+          "source_commit": "6fcdf808ac741547a27f99d9be4fb00763a93ec7",
+          "source_diff_sha256": "",
+          "source_dirty": false,
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "pilot_sunward_death.jpg",
+      "source_commit": "6fcdf808ac741547a27f99d9be4fb00763a93ec7",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T04:02:38Z",
+      "image_sha256": "9e287f2e57d3f46adb8b90f9a740bf53d760ec89f21b39c73b8ebe349ae82bf7",
+      "sources": [
+        {
+          "source_commit": "6fcdf808ac741547a27f99d9be4fb00763a93ec7",
+          "source_diff_sha256": "",
+          "source_dirty": false,
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "chorus_capital_death.jpg",
+      "source_commit": "9530c63b193c4c19d159d5c1471d731432a0d5a1",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "installed in game",
+      "date": "2026-12-03T19:32:54Z",
+      "image_sha256": "50590d4821ff5629430be87f7ff4db4db2c54859c6cf0f9dafc54dd22cb3f06e",
+      "sources": [
+        {
+          "source_commit": "9530c63b193c4c19d159d5c1471d731432a0d5a1",
+          "source_commit_date": "2026-12-03T18:14:44Z",
+          "source_diff_sha256": "",
+          "source_dirty": false,
+          "stage": "installed in game"
+        }
+      ],
+      "source_commit_date": "2026-12-03T18:14:44Z"
+    },
+    {
+      "picture_name": "pilot_sunward_heavy_hit.jpg",
+      "source_commit": "6fcdf808ac741547a27f99d9be4fb00763a93ec7",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T04:02:44Z",
+      "image_sha256": "960d50300ddd416403c8b2af987ef76366f1fc4bfe48781ed950869aa13bbafd",
+      "sources": [
+        {
+          "source_commit": "6fcdf808ac741547a27f99d9be4fb00763a93ec7",
+          "source_diff_sha256": "",
+          "source_dirty": false,
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "chorus_capital_heavy_hit.jpg",
+      "source_commit": "9530c63b193c4c19d159d5c1471d731432a0d5a1",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "installed in game",
+      "date": "2026-12-03T19:32:54Z",
+      "image_sha256": "2c83ff8f5363c775d36a8c2af6787c8ee009049cd4a71f490c33b41df233b9ca",
+      "sources": [
+        {
+          "source_commit": "9530c63b193c4c19d159d5c1471d731432a0d5a1",
+          "source_commit_date": "2026-12-03T18:14:44Z",
+          "source_diff_sha256": "",
+          "source_dirty": false,
+          "stage": "installed in game"
+        }
+      ],
+      "source_commit_date": "2026-12-03T18:14:44Z"
+    }
+  ],
+  "stamp_box": [
+    0,
+    596,
+    540,
+    720
+  ],
+  "strip_size": [
+    540,
+    124
+  ],
+  "strip_sha256": [
+    "aad2bec6b1657fd808902a508ba54acc4f24ff63ae47d267a47c358cf6f4a7c6"
+  ],
+  "stamp_template_sha256": "8206197d25c9a44158b401205d1011bafcb57eff010200051813f101bd772093",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAhwAAAB8CAIAAACt9/5YAAAB40lEQVR4nO3XIREAIAAEQSACDkf/lJQ4gdgN8Pbm5z53AEBhJSsAICoAlDwVADKiAkBGVADIiAoAGVEBICMqAGREBYCMqACQERUAMqICQEZUAMiICgAZUQEgIyoAZEQFgIyoAJARFQAyogJARlQAyIgKABlRASAjKgBkRAWAjKgAkBEVADKiAkBGVADIiAoAGVEBICMqAGREBYCMqACQERUAMqICQEZUAMiICgAZUQEgIyoAZEQFgIyoAJARFQAyogJARlQAyIgKABlRASAjKgBkRAWAjKgAkBEVADKiAkBGVADIiAoAGVEBICMqAGREBYCMqACQERUAMqICQEZUAMiICgAZUQEgIyoAZEQFgIyoAJARFQAyogJARlQAyIgKABlRASAjKgBkRAWAjKgAkBEVADKiAkBGVADIiAoAGVEBICMqAGREBYCMqACQERUAMqICQEZUAMiICgAZUQEgIyoAZEQFgIyoAJARFQAyogJARlQAyIgKABlRASAjKgBkRAWAjKgAkBEVADKiAoCoAPAfTwWAjKgAkBEVADKiAkBGVADIiAoAGVEBICMqAGREBYCMqACQERUAMqICQEZUAMiICgAZUQEgIyoAZEQFgIyoAJARFQAyogJARlQAyIgKAKPyAI2nAUOVOl7lAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "48c19a33a21f53e6fdf21249049bfc4975682a938fc996b8e0b9a4836fd909ef"
+}

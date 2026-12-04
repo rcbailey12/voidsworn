@@ -101,8 +101,14 @@ func _run() -> void:
 	check(bool(ecl["split_gas_violet"]) and not bool(sun["split_gas_violet"]),
 		"deathless cruiser: torn-face wisps stay violet (Sunward stays warm)")
 	check(int(glass["split_gas"]) >= 2 and bool(glass["split_gas_layered"]), "ithar cruiser: clean stored light vents from both faces")
-	check(int(flesh["split_gas"]) >= 2 and bool(flesh["split_gas_layered"]), "chorus cruiser: luminous mist vents from the rupture")
-	for r in [today, sun, ash, heg, ecl, glass, flesh]:
+	var venting := [today, sun, ash, heg, ecl, glass]
+	if DEATH.RUPTURE.enabled():
+		check(int(flesh["split_gas"]) == 0 and int(flesh["core_flash"]) == 0 and int(flesh["smoke"]) == 0,
+			"chorus cruiser: rupture has no gas cards, flash or smoke")
+	else:
+		check(int(flesh["split_gas"]) >= 2 and bool(flesh["split_gas_layered"]), "chorus cruiser, off: legacy mist vents from the rupture")
+		venting.append(flesh)
+	for r in venting:
 		check(r["split_gas_tail"] and float(r["split_gas_late_core"]) <= 0.001,
 			"%s cruiser: the vent keeps its gas after the initial heat is gone" % r["fac"])
 	for fac in ["voidsworn", "corsair", "hegemony", "deathless", "ithar"]:

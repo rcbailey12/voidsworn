@@ -2785,62 +2785,74 @@ func _hit_marks(look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3, s
 	return marks
 
 
-func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3, hatch_k := 1.0, dealt := -1.0) -> void:
+func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3, hatch_k := 1.0, dealt := -1.0,
+		heavy_rupture := false) -> void:
 	if squadron or weight <= 0 or dead or gone:
 		return
 	_mark_n += 1
 	var t_m := Time.get_ticks_usec()
-	var es := _hit_marks(look, w, lp, ln, ldir, float(posmod(_seed, 997)) * 0.013 + _mark_n * 1.37,
-		hit_mark_growth(dealt), 1.0 - section_fraction[hull.section_of(lp.x)], hatch_k)
-	if es.is_empty():
+	var mark_seed := float(posmod(_seed, 997)) * 0.013 + float(_mark_n) * 1.37
+	var growth := hit_mark_growth(dealt)
+	var es := [] if heavy_rupture else _hit_marks(look, w, lp, ln, ldir, mark_seed,
+		growth, 1.0 - section_fraction[hull.section_of(lp.x)], hatch_k)
+	if not heavy_rupture and es.is_empty():
 		return
 	if absf(lp.z) > 1e-3:
 		_hull_side = signf(lp.z)
-	for e in es:
-		e.t0 = fx.now
-		e.sec = hull.section_of(e.c.x)
-		_place_mark(fx, e)
-	_v2_heavy_hole(fx, look, w, es)
+	if heavy_rupture:
+		# The layered lip shows the hit immediately. Leave no weapon halo or far-side mark under it.
+		if not _try_v2_hole(fx, lp, ln, growth, mark_seed, w):
+			return
+	else:
+		for e in es:
+			e.t0 = fx.now
+			e.sec = hull.section_of(e.c.x)
+			_place_mark(fx, e)
+		_v2_heavy_hole(fx, look, w, es)
 	t_m = fx.pend("mark", t_m)
 	_dmg_request(fx)
 	fx.pend("dmg_request", t_m)
 
 
 # R416 5.1 (issue 1741, Wounds V2 on): a heavy hit (torpedo, lance, null lance, star, a gauss exit, or any weight 3+
-# weapon) on a section under 80% HP opens a real cutout where it struck, on an authored-interior hull only, at most
+# weapon) or a heavy layered Chorus rupture on a section under 80% HP opens a real cutout, on an authored hull only, at most
 # V2_HOLES_SHIP per ship and V2_HOLES_SEC per section counting the stage cutouts, clear of turrets and bay doors.
 func _v2_heavy_hole(fx, look: String, w: int, es: Array) -> void:
-	if not BREACH.v2_on() or fx.compat or not hull.authored or es.is_empty():
-		return
 	if not (look in ["torp", "lance", "nlance", "star", "gauss"] or w >= 3):
 		return
 	var at = es[0]
 	for e in es:
 		if e.style == BREACH.S_GAUSS_OUT:
 			at = e
-	if look == "gauss" and at.style != BREACH.S_GAUSS_OUT:
-		return
-	var sec: int = hull.section_of(at.c.x)
+	if look != "gauss" or at.style == BREACH.S_GAUSS_OUT:
+		_try_v2_hole(fx, at.c, at.n, at.grow, at.seed_v, w)
+
+
+func _try_v2_hole(fx, contact: Vector3, normal: Vector3, growth: float, mark_seed: float, w: int) -> bool:
+	if not BREACH.v2_on() or fx.compat or not hull.authored:
+		return false
+	var sec: int = hull.section_of(contact.x)
 	if section_fraction[sec] >= 0.8:
-		return
+		return false
 	var all: Array = []
 	for i in 3:
 		all.append_array(_ents[i])
 	all.append_array(_marks)
 	if BREACH.count_holes(all) >= BREACH.V2_HOLES_SHIP or BREACH.count_holes(all, sec) >= BREACH.V2_HOLES_SEC:
-		return
-	var R: float = hull.L * float(BREACH.V2_HOLE_L[0]) * minf(at.grow, 1.0)
-	if not _clear_spot(at.c, R):
-		return
-	var eh = BREACH.place_hole(hull, at.c, at.n, R, at.seed_v + 0.77, faction)
+		return false
+	var R: float = hull.L * float(BREACH.V2_HOLE_L[0]) * minf(growth, 1.0)
+	if not _clear_spot(contact, R):
+		return false
+	var eh = BREACH.place_hole(hull, contact, normal, R, mark_seed + 0.77, faction)
 	if not eh.has_cut() or not _clear_spot(eh.c, eh.R):
-		return
+		return false
 	eh.t0 = fx.now
 	eh.sec = sec
 	eh.look = "v2hole"
 	eh.wt = maxi(w, 3)
 	eh.section_damage = 1.0 - section_fraction[sec]
 	_marks.append(eh)
+	return true
 
 
 # One new mark into the ship's list (R43 budget). A repeat of the same style close by (anywhere in the section for a
@@ -2975,6 +2987,7 @@ func _build_section(fx, i: int, up: bool) -> void:
 	_ents[i] = _plan(fx, i, st)
 	for e in _ents[i]: e.wound_kind = int(fac.get("wound_kind", 0))
 	if not up or st < 1 or fx.compat: return
+	if not DEATH.rupture_palette(self).is_empty(): return   # the contact already threw its own wet material
 	var a := _anchor(i, "a")
 	if a.is_empty(): return
 	var wp := to_world(a.p)
@@ -3089,6 +3102,8 @@ func _build_damage_emitter(fx, e: Dictionary) -> bool:
 	if e.has("tur") or e.has("mp"):
 		_build_wisp(fx, e)
 		return true
+	if not DEATH.rupture_palette(self).is_empty():
+		return false   # the lip and short leak replace the generic heat and haze over this wound
 	var a := _anchor(e.sec, "a")
 	if a.is_empty(): return false
 	var p: Vector3 = a.p
@@ -3149,7 +3164,7 @@ func _attach_damage_plume(fx, e: Dictionary, p: Vector3, axis: Vector3, length: 
 
 
 func _update_damage_emitters(fx) -> void:
-	if gone or (dead and has_meta("death_hidden")):
+	if gone or (dead and (has_meta("death_hidden") or has_meta("death_rupture"))):
 		for emitters in [_damage_emitters, _fading_emitters]:
 			for e in emitters:
 				if is_instance_valid(e.get("node")):
@@ -3620,6 +3635,9 @@ func power_flicker(t: float, reduce := false) -> float:
 func _blowout(fx, i: int) -> void:
 	if squadron or hull == null:
 		return
+	if not DEATH.rupture_palette(self).is_empty():
+		_wlog(["blowout", i, fx.now])
+		return   # keep the wound and its stage, with no second puff over the contact
 	var a := _anchor(i, "a")
 	if a.is_empty():
 		return
