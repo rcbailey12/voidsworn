@@ -24,9 +24,9 @@ WEATHER_PERIOD = 512
 # RGB reference of the weather-only period, independent of the painter. Comparing
 # with the live generator would pass if it started drawing false joints again.
 WEATHER_RGB = {
-    'albedo': '99a7aadf987622ee4044b1e55c1eb18fa2712b655756af22ef9eddc84b825e40',
-    'normal': '0dcc15e6cd919c0b1199b91450df3d96f9e5e3346c6b47b6cfb76c32bbbce002',
-    'orm': '062dab3f8acacc42f436d8b8fab4b91bf469243910220ca71201fffe22e2747d',
+    'albedo': '881b8da123367cc03e27ba93d639df29c2ae246548164ae8c2375a94802f7979',
+    'normal': 'f32044dce555996b91299a90d0d586b0c59943a2c424eca7c9f5a0e8dde499cb',
+    'orm': '6fca5c77af0c9b711ccaeb6c240c611d96e4e36d3623f5e4978a8651b4a6886d',
 }
 
 
@@ -127,6 +127,43 @@ def joint_geometry(code, g, blob, lap_count):
     if not lap_count or counts != {'lap':lap_count, 'fastener':4*lap_count, 'weld':6*lap_count}:
         problems.append(f'joint geometry does not match {lap_count} fitted laps: {dict(counts)}')
     return problems, dict(counts)
+
+
+def emission_peak(mat):
+    strength = mat.get('extensions',{}).get('KHR_materials_emissive_strength',{}).get('emissiveStrength',1)
+    return max(mat.get('emissiveFactor',[0,0,0]))*strength
+
+
+def port_geometry(code, g):
+    """Audit the actual frame and glass triangles and the exported linear lamp budget."""
+    ports = [n for n in g['nodes'] if n['name']==code+'_ports' and 'mesh' in n]
+    if len(ports)!=1:
+        return ['missing the modeled window port mesh'],{}
+    problems = []
+    peaks = {m['name']:emission_peak(m) for m in g['materials'] if m['name'].startswith('station_lamp_')}
+    if not peaks or max(peaks.values())>.45 or any('emissiveTexture' in m for m in g['materials']):
+        problems.append('station lamps exceed the flat window emission budget (0.45 linear)')
+    counts = Counter()
+    frame_tri = 0
+    for prim in g['meshes'][ports[0]['mesh']]['primitives']:
+        name = g['materials'][prim['material']]['name']
+        tri = g['accessors'][prim['indices']]['count']//3
+        if name=='station_neutral_skin':
+            frame_tri += tri
+        else:
+            if name not in peaks or tri%12:
+                problems.append('window panes are not separate modeled bays')
+            counts[name] += tri//12
+    total = sum(counts.values())
+    if total<200 or frame_tri!=32*total:
+        problems.append('window panes lost their one-to-one modeled metal bezels')
+    dark = counts['station_lamp_dark']
+    if code==ASSETS[2]:
+        if not .80*total <= dark < total or not 0 < peaks.get('station_lamp_cold',0) <= .15:
+            problems.append('wreck should have mostly dark bays and a few dim cold ports')
+    elif not .25*total <= dark < .60*total or not counts['station_lamp_warm'] or not counts['station_lamp_warm_dim']:
+        problems.append('intact ports need a mix of dark, dim, and warm bays')
+    return problems,dict(bezels=frame_tri//32,panes=dict(counts),emission_peaks=peaks)
 
 
 def detail(folder):
@@ -281,6 +318,8 @@ def export(folder, baseline=None, selftest=False):
     joint_problems, joint_counts = joint_geometry(code,g,blob,manifest.get('lap_joints',0))
     probs.extend(joint_problems)
     probs.extend(weather_problems(g,blob))
+    port_problems, report['window_ports'] = port_geometry(code,g)
+    probs.extend(port_problems)
     report['joint_components'] = joint_counts
     path = folder/(code+'.glb')
     sha = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -333,6 +372,21 @@ def export(folder, baseline=None, selftest=False):
             probs.append('selftest accepted a texture-only seam')
         else:
             rejected.append('texture-only seam')
+        bad = copy.deepcopy(g)
+        lamp = next(m for m in bad['materials'] if emission_peak(m)>0)
+        lamp['emissiveFactor'] = [1,1,1]
+        if not any('emission budget' in p for p in port_geometry(code,bad)[0]):
+            probs.append('selftest accepted an overbright port')
+        else:
+            rejected.append('overbright port')
+        bad = copy.deepcopy(g)
+        port = next(n for n in bad['nodes'] if n['name']==code+'_ports')
+        prims = bad['meshes'][port['mesh']]['primitives']
+        prims[:] = [p for p in prims if bad['materials'][p['material']]['name']!='station_neutral_skin']
+        if not any('modeled metal bezels' in p for p in port_geometry(code,bad)[0]):
+            probs.append('selftest accepted ports without metal frames')
+        else:
+            rejected.append('missing port bezels')
         report['planted_faults'] = rejected
     report.update(cost(g,blob),glb_bytes=path.stat().st_size,glb_sha256=sha,ok=not probs,problems=probs)
     if baseline:

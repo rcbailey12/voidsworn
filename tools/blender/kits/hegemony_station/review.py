@@ -33,7 +33,7 @@ def empty(name, parent=None, pos=(0,0,0)):
     return ob
 
 
-def build(repair_loose=False, missing_slots=()):
+def build(repair_loose=False, missing_slots=(), neutral_ports=False):
     bpy.ops.object.select_all(action='SELECT'); bpy.ops.object.delete(use_global=False)
     root=empty(D.CODE)
     root['status']='BUILD SHEET - AWAITING BOARD REVIEW'
@@ -42,7 +42,7 @@ def build(repair_loose=False, missing_slots=()):
     move=empty('T2_hanging_radiator',root,D.MOTION['pivot'])
     move['period_seconds']=D.MOTION['period']; move['swing_period_seconds']=D.MOTION['swing_period']
     move['swing_degrees']=D.MOTION['swing_degrees']
-    p=Parts(stack.materials(),repair_loose=repair_loose)
+    p=Parts(stack.materials(),repair_loose=repair_loose,neutral_ports=neutral_ports,wreck=bool(missing_slots))
     c=D.CORE
     for i,drum in enumerate(D.DRUMS):
         z=drum['bottom']; radius=drum['radius']; height=drum['height']
@@ -79,7 +79,9 @@ def build(repair_loose=False, missing_slots=()):
                           (rr*math.cos(aa),rr*math.sin(aa),z+height-.22),.045,'trim')
                     p.rod(((radius-.05)*math.cos(aa),(radius-.05)*math.sin(aa),z+.15),
                           (rr*math.cos(aa),rr*math.sin(aa),z+.15),.045,'edge')
-    p.record('observation_window','viewport','one large lit curved observation pane in its pressure-frame reveal')
+    purpose = ('recessed observation bays and a service hatch with vent banks' if neutral_ports
+               else 'one large lit curved observation pane in its pressure-frame reveal')
+    p.record('observation_window','viewport',purpose)
     p.observation_window(D.DRUMS[D.VIEWPORT['deck']],D.VIEWPORT)
     r=D.RING
     start=r['service_angle']+r['seized_offset']+r['gap_degrees']/2
@@ -106,8 +108,11 @@ def build(repair_loose=False, missing_slots=()):
                        'plate2' if (i+j)%7==0 else 'plate')
                 a=(aa+bb)*.5
                 if j!=4 or radius!=r['outer']:
-                    p.box((radius*math.cos(a),radius*math.sin(a),z+1.2),(.09,.32,.40),
-                          'glazing',rotation=a)
+                    if neutral_ports:
+                        p.port(radius+.040,a,z+1.2,min(.48,radius*(bb-aa)*.69),.44,j+3*i,reach=.105)
+                    else:
+                        p.box((radius*math.cos(a),radius*math.sin(a),z+1.2),(.09,.32,.40),
+                              'glazing',rotation=a)
                 if j==4 and radius==r['outer']:
                     old=p.matrix.copy()
                     p.matrix=Matrix.Translation(Vector(((radius+.12)*math.cos(a),(radius+.12)*math.sin(a),z+.78))) @ Matrix.Rotation(a+math.pi/2,4,'Z') @ Matrix.Rotation(math.pi/2,4,'X')

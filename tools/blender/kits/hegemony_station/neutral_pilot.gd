@@ -11,6 +11,8 @@ const PIC = preload("res://tools/picture_provenance.gd")
 const CODES := ["station_T2", "station_outpost", "station_T2_broken"]
 const ANCHOR_TOL := 0.075
 const STAGE := "pre-merge capture"
+const INDEX_SIZE := Vector2i(1280, 720)
+const CLOSE_SIZE := Vector2i(1920, 1080)
 
 class DeathSubject extends RefCounted:
 	var hull
@@ -128,7 +130,7 @@ func make_world(check_only: bool) -> void:
 		root.add_child(world)
 		return
 	viewport = SubViewport.new()
-	viewport.size = Vector2i(1280, 720)
+	viewport.size = INDEX_SIZE
 	viewport.own_world_3d = true
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	root.add_child(viewport)
@@ -154,6 +156,8 @@ func make_world(check_only: bool) -> void:
 
 
 func snap(path: String, radius: float, target: Vector3, bearing := -2.08) -> bool:
+	var size := CLOSE_SIZE if radius == 26.0 else INDEX_SIZE
+	viewport.size = size
 	camera.r = radius
 	camera.a = bearing
 	camera.b = 0.98
@@ -162,7 +166,8 @@ func snap(path: String, radius: float, target: Vector3, bearing := -2.08) -> boo
 	for i in 16:
 		await process_frame
 	await RenderingServer.frame_post_draw
-	return preload("res://tools/picture_provenance.gd").save_png(viewport.get_texture().get_image(), path, STAGE) == OK
+	var frame := viewport.get_texture().get_image()
+	return frame.get_size() == size and preload("res://tools/picture_provenance.gd").save_png(frame, path, STAGE) == OK
 
 
 func hit(station: Node3D, info: Dictionary) -> Vector3:
@@ -319,7 +324,8 @@ func _run() -> void:
 				bearing = 2.68
 				if radius == 26.0:
 					target = Vector3(-8, 1, -29)
-			if not await snap(args[2].path_join("%s_%d.png" % [code, int(radius)]), radius, target, bearing):
+			var shot := "%s_cam26.png" % code if radius == 26.0 else "%s_170.png" % code
+			if not await snap(args[2].path_join(shot), radius, target, bearing):
 				fail("save candidate view " + code)
 				return
 		var group := dots(candidate, info.markers)

@@ -12,19 +12,23 @@ Differences from the S1 picture are intentional. The real T2's asymmetric arms, 
 
 Anchor roles follow the actual station hardware. There are hull contacts, seams, board/dock sockets, light fixtures and attitude thruster exits, not invented ship weapons or a main engine. Source geometry, fitted anchors, map roles, interior roles, bounds and export costs are recorded with each GLB. VRAM estimates distinguish block-compressed textures with mipmaps from geometry buffers and do not stand in for the measured scene gate.
 
-Run 4 removes the second set of joints from the paint (R549). Exterior and exposed-room maps repeat only oxidation, pitting and coat variation. The lap edges, fastener heads and weld stitches get their finish on the actual fitted faces. Each export keeps those faces in its `_joints` mesh with the same exterior material. `check_export --station --selftest` checks the embedded maps and reads the actual triangles to verify closed, raised laps, fasteners and stitches for every fitted joint. It rejects both a planted texture-only seam and flattened joint geometry.
+Run 5 keeps run 4's real joints (R549). The lap edges, fastener heads and weld stitches take their finish on the actual faces, and each export keeps them in its `_joints` mesh. One neutral metal replaces speckled pitting with broad oxidation and roughness variation. The real plate and edge zones carry the value changes, and grime stays in the modeled recesses. Interior geometry, damage seams and anchor locations retain their existing contracts.
 
-The kit's `neutral_pilot.bat check` rebuilds and verifies all three exports into a fresh TEMP folder. Its `capture` mode is for the Board's PC queue after green checks and review. It draws the installed baseline GLB and renders the candidates using the same battle camera and lights. The anchor view uses the same rendered-triangle probe as `anchor_overlay` with a tighter station tolerance. It also shows a fitted metal wound and the shared death cut. The launcher does not invoke the legacy install route or touch GLB and SCN files in the game.
+The drum bands, T2 habitat ring and dock collars use real bezels with inset panes and unpowered bays. The brightest intact pane is 0.42 linear, below the ships' 0.8 glow threshold. The broken station has mostly dark windows and a few dim cold lights. In T2's broad observation opening, smaller bays flank a service hatch and two vent banks. The legacy station builders keep their old defaults.
+
+The kit's `neutral_pilot.bat check` rebuilds and verifies all three exports in TEMP. `check_export --station --selftest` checks the weather maps, reads the actual joint triangles, and checks pane and frame counts and the lamp budget. It rejects planted seams, flattened joints, overbright ports and ports without their bezels.
+
+`capture` is for the Board's PC queue after green checks and review. It draws the installed baseline and candidates under the same 2836 key at cams 26 and 170, checks station anchors with the shared triangle probe, and shows a fitted wound and the shared death cut. It saves each candidate's cam 26 at native 1920x1080 as `<code>_cam26_native.png`, with `station_cam26_index.png` at 1280x720 and provenance sidecars for all pictures. The launcher does not install assets or touch game GLB and SCN files.
 
 ## Measured pilot export budget
 
 | Asset | Triangles | GLB MiB | Estimated texture VRAM MiB | GLB geometry buffers MiB |
 | --- | ---: | ---: | ---: | ---: |
 | Installed `station_T2` | 702,516 | 76.00 | 144.00 | 65.76 |
-| Neutral `station_T2` | 655,336 | 70.22 | 68.00 | 58.51 |
-| Neutral `station_outpost` | 187,564 | 27.98 | 68.00 | 16.27 |
-| `station_T2_broken` | 627,756 | 67.84 | 68.00 | 56.13 |
+| Neutral `station_T2` | 680,620 | 67.78 | 68.00 | 60.16 |
+| Neutral `station_outpost` | 195,868 | 24.40 | 68.00 | 16.79 |
+| `station_T2_broken` | 650,608 | 65.23 | 68.00 | 57.61 |
 
-Texture memory assumes BC5 or BC7 with full mip chains and counts each embedded image once per asset. Geometry is reported separately from the GLB and does not include Godot LOD indices or runtime packing. Run 4 keeps the triangle counts and estimated texture memory from run 3. The irregular weather maps take more disk space than the former panel tile, and T2 still comes in under the installed GLB. All three use the same neutral paint. The full-size outpost GLB is in the 4K band and is scaled down by the existing board fit where needed. Its texture set is reused across the exterior surfaces rather than split by part or zone.
+Texture memory assumes BC5 or BC7 with full mip chains and counts each embedded image once per asset. Geometry is reported separately from the GLB and does not include Godot LOD indices or runtime packing. All three use the same neutral paint. The full-size outpost GLB is in the 4K band and is scaled down by the existing board fit where needed. Its texture set is reused across the exterior surfaces rather than split by part or zone.
 
 The per-asset `manifest.json`, `detail_check.json` and `export_check.json` are generated next to the scratch GLBs. No game asset or board rule was replaced. A later install will need to consume the neutral finish in the asset root rather than reuse the legacy Directorate paint override.

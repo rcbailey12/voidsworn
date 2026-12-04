@@ -9,6 +9,24 @@ REPO = Path(__file__).resolve().parents[4]
 sys.path.insert(0,str(REPO/'tools'))
 from picture_provenance import Review
 
+ASSETS = ('station_T2','station_outpost','station_T2_broken')
+
+
+def candidate_frame(code,cam):
+    return f'{code}_cam26' if cam == 26 else f'{code}_{cam}'
+
+
+def native_close(raw,out,code):
+    review = Review('pre-merge capture')
+    frame = review.open(raw/(candidate_frame(code,26)+'.png')).convert('RGB')
+    if frame.size != (1920,1080):
+        raise ValueError(f'{code}: expected a native 1920x1080 cam 26 frame, got {frame.size}')
+    draw = ImageDraw.Draw(frame)
+    font = ImageFont.truetype('C:/Windows/Fonts/consola.ttf',24)
+    draw.text((18,14),f'{code} | Cam 26 | pilot bake, not installed',font=font,
+              fill='#f6ead8',stroke_width=2,stroke_fill='#10161d')
+    review.save(frame,out/f'{code}_cam26_native.png')
+
 
 def sheet(raw,out,name,items,notes):
     review = Review('pre-merge capture')
@@ -32,17 +50,21 @@ def sheet(raw,out,name,items,notes):
 def main(raw,out,baseline):
     out.mkdir(parents=True,exist_ok=True)
     sha = hashlib.sha256(baseline.read_bytes()).hexdigest()[:12]
+    for code in ASSETS:
+        native_close(raw,out,code)
+    sheet(raw,out,'station_cam26_index',[(candidate_frame(code,26),code) for code in ASSETS],
+          ['Matched close views | See each native 1920x1080 file for hull detail'])
     for cam in (26,170):
         sheet(raw,out,f'station_T2_compare_{cam}',[(f'installed_{cam}',f'Cam {cam} | installed station_T2'),
-              (f'station_T2_{cam}',f'Cam {cam} | neutral station_T2')],
+              (candidate_frame('station_T2',cam),f'Cam {cam} | neutral station_T2')],
               [f'Fixed camera and lighting | Installed source GLB {sha}'])
-        sheet(raw,out,f'station_variants_{cam}',[(f'station_outpost_{cam}',f'Cam {cam} | station_outpost'),
-              (f'station_T2_broken_{cam}',f'Cam {cam} | station_T2_broken')],
+        sheet(raw,out,f'station_variants_{cam}',[(candidate_frame('station_outpost',cam),f'Cam {cam} | station_outpost'),
+              (candidate_frame('station_T2_broken',cam),f'Cam {cam} | station_T2_broken')],
               ['Source scale | The outpost is later fitted to its own blocked hexes'])
     sheet(raw,out,'station_T2_damage',[('station_hit','Hit | Cam 26 | fitted metal breach'),
           ('station_death','Death | Cam 170 | shared death cut, cooled')],
           ['Damage test on the pilot mesh | No change to battle behaviour'])
-    for code in ('station_T2','station_outpost','station_T2_broken'):
+    for code in ASSETS:
         sheet(raw,out,code+'_anchors',[(code+'_anchors',code+' | 0 off hull')],
               ['Coral breach / aquamarine dock / white lamps / blue RCS'])
 

@@ -241,9 +241,9 @@ def build(code, folder):
     print('NEUTRAL STATION START',code,flush=True)
     wreck, small = code==CODES[2], code==CODES[1]
     if small:
-        root,move,obs,rows,_ = outpost.build()
+        root,move,obs,rows,_ = outpost.build(neutral_ports=True)
     else:
-        root,move,obs,rows,_ = review.build(repair_loose=True,missing_slots=LOST if wreck else ())
+        root,move,obs,rows,_ = review.build(repair_loose=True,missing_slots=LOST if wreck else (),neutral_ports=True)
     root.name = code
     root['status'] = 'pilot bake, not installed'
     bpy.context.view_layer.update()
@@ -266,9 +266,7 @@ def build(code, folder):
     band = 4096 if max(bounds['size']) >= 21 else 2048 if max(bounds['size']) >= 6.5 else 1024
     skin = S.material(folder.parent/'textures',band)
     interior = S.inside_materials(folder.parent/'textures')
-    lamp = S.lamp_material('cold' if wreck else 'warm',(.46,.57,.73) if wreck else (1,.80,.59),.29 if wreck else 2.15)
-    dark = S.lamp_material('unpowered',(.30,.42,.62) if wreck else (1,.74,.51),.015 if wreck else .38)
-    lamps = dict(blue=lamp,battery=dark,glazing=dark if wreck else lamp,viewport=dark)
+    lamps = S.lamps(wreck)
     anchors(root,obs,small,scale)
     for ob in obs+obs_add+free:
         S.paint(ob,skin,interior,lamps,wreck,band,scale)
@@ -291,8 +289,11 @@ def build(code, folder):
     body = [o for o in obs+obs_add if o not in joints]
     fixed = [o for o in body if o.parent != move]
     moving = [o for o in body if o.parent == move]
+    ports = [o for o in fixed if o['zone'] in ('port_frame','port_dark','port_dim','port_lit')]
+    fixed = [o for o in fixed if o not in ports]
     nodes = [joined(fixed,code+'_structure'),joined(moving,code+'_radiator'),
-             joined(joints,code+'_joints'),joined(free,code+'_drifting_fragments')]
+             joined(joints,code+'_joints'),joined(free,code+'_drifting_fragments'),
+             joined(ports,code+'_ports')]
     bpy.ops.object.select_all(action='DESELECT')
     for o in [root,move,cloud]+nodes+list(root.children):
         if o:
