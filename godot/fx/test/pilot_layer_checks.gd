@@ -12,6 +12,7 @@ const POOLS := preload("res://fx/fx_pool.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const SV := preload("res://render/ship_view.gd")
 const HULL_INTERIOR := preload("res://fx/fx_hull.gd")
+const RENDER_LOOK := preload("res://render/look.gd")
 const MAPS := {"sunward_death": ["flash", "core", "smoke"],
 	"glasswright_death": ["flash", "core"], "sunward_heavy_hit": ["flash", "core", "scorch"]}
 const SUNWARD_PLATES := 12
@@ -196,6 +197,62 @@ func _bound_maps(world: Node3D, key: String) -> void:
 			_check(tex != null and tex.resource_path == path, kind + " unbound or wrong " + uniform)
 
 
+# Headless samples the bound flipbook and the actual shader's colour ramp in
+# linear light. This measures source pixels before depth, tonemapping and bloom.
+# The UV roll and optical flow move these texels, but do not colour them.
+func _fire_pixels(mat: ShaderMaterial) -> void:
+	var ramp := mat.get_shader_parameter("metal_fire_ramp") as GradientTexture1D
+	_check(ramp != null, "Sunward split binds the shared metal palette")
+	if ramp == null: return
+	var images: Array[Image] = []
+	for uniform in ["atlas", "thickness"]:
+		var tex := mat.get_shader_parameter(uniform) as Texture2D
+		var im := Image.new()
+		if tex == null or im.load_png_from_buffer(FileAccess.get_file_as_bytes(tex.resource_path)) != OK:
+			_check(false, "Sunward fire pixel sample cannot read " + uniform)
+			return
+		images.append(im)
+	var cell := images[0].get_width() >> 2
+	var w := int(PILOT.IMPACT_CROP * cell)
+	var root_uv: Vector2 = mat.get_shader_parameter("pilot_origin")
+	var lo := Vector2i(root_uv * cell) - Vector2i(w / 2, w / 2)
+	var life := float(mat.get_shader_parameter("lifetime"))
+	var end := float(mat.get_shader_parameter("impact_cell_end"))
+	var roll := float(mat.get_shader_parameter("fire_roll_end"))
+	_check(life > 0.5 and roll > 0.0 and roll < 1.0, "Sunward cruiser keeps a fire roll through half a second")
+	if life <= 0.5 or roll <= 0.0 or roll >= 1.0: return
+	var gain: float = RENDER_LOOK.FX_GAIN[RENDER_LOOK.TONEMAP]
+	var soft := float(mat.get_shader_parameter("soft_flash"))
+	for age_s: float in [0.10, 0.20, 0.30, 0.40, 0.50]:
+		var age := age_s / life
+		var frame := lerpf(1.0, 3.0, smoothstep(0.0, roll, age)) + (end - 3.0) * smoothstep(roll, 1.0, age)
+		var a := floori(frame)
+		var b := a + 1
+		var blend := frame - a
+		var uv_a := Vector2i(a % 4, a >> 2) * cell + lo
+		var uv_b := Vector2i(b % 4, b >> 2) * cell + lo
+		var cooling := lerpf(1.0, 0.56, smoothstep(0.14, 0.52, age_s))
+		var fade := (1.0 - smoothstep(0.70, 1.0, age)) * lerpf(1.0, 0.45 * sin(age * PI), soft)
+		var lit := 0
+		var warm := 0
+		var pale := 0
+		for y in range(0, w, 2):
+			for x in range(0, w, 2):
+				var p := Vector2i(x, y)
+				var density := lerpf(images[0].get_pixelv(uv_a + p).a, images[0].get_pixelv(uv_b + p).a, blend)
+				var keep := lerpf(images[1].get_pixelv(uv_a + p).b, images[1].get_pixelv(uv_b + p).b, blend)
+				var alpha := smoothstep(0.015, 0.38, density) * fade
+				var pigment := ramp.gradient.sample(minf(sqrt(keep) * 1.13, 1.0) * cooling)
+				var rgb := pigment * gain * lerpf(1.0, 0.46, soft)
+				if alpha * rgb.r < 0.025: continue
+				lit += 1
+				if rgb.r > rgb.b * 1.4 and rgb.r - rgb.b > 0.045: warm += 1
+				if rgb.b > 0.50 and rgb.b > rgb.r * 0.75: pale += 1
+		_check(lit >= 20 and warm >= lit * 0.75 and pale <= lit * 0.10,
+			"Sunward core at +%.2f s has visible, warm lit pixels (%d lit, %d warm, %d near-white)" % [age_s, lit, warm, pale])
+		print("PILOT_FIRE_PIXELS +%.2f s %d lit, %d warm, %d near-white" % [age_s, lit, warm, pale])
+
+
 func _death(root: Node, key: String, code: String, faction: String) -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -253,7 +310,9 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 			_check(life > PILOT.HIT_FLAME_LIFE and life <= 0.70 and hot.get_shader_parameter("impact_fire") == true
 				and gas.get_shader_parameter("metal_death_vapour") and not gas.get_shader_parameter("metal_hit_vapour")
 				and float(gas.get_shader_parameter("born")) > float(hot.get_shader_parameter("born")),
-				"Sunward draws a short round fireball before dark vapour, not an orange jet")
+				"Sunward draws a short fireball before dark vapour, not an orange jet")
+			_check(gas.render_priority < hot.render_priority, "the cooled vapour sorts behind the fire")
+			_fire_pixels(hot)
 		DEATH._blast(fx, s, p, Vector3.UP, 100.0, Color.WHITE, frame)
 		var chain := fx.get_node_or_null("lw_core_sunward_heavy_hit") as MeshInstance3D
 		var chain_flash := fx.get_node_or_null("lw_flash_sunward_heavy_hit") as MeshInstance3D
@@ -275,6 +334,27 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 		return
 	_check(pieces.size() == SUNWARD_PLATES, key + " drew every authored piece")
 	for path in pieces: _scrap_paint(pieces[path], path)
+	world.free()
+
+
+func _metal_core_palettes(root: Node) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	fx.setup({"quality": "high"})
+	for faction in ["corsair", "hegemony"]:
+		var s = _ship(world, fx, "hit_fixture", faction)
+		CORE.hit_body(fx, s, Vector3.ZERO, Vector3.UP, fx.now, 0.46, 50.0, false, 3.8, s.fac.damage_glow, false)
+		var m := (fx.get_node("fx_staged_body") as MeshInstance3D).material_override as ShaderMaterial
+		var ramp := m.get_shader_parameter("metal_fire_ramp") as GradientTexture1D
+		_check(ramp != null and m.get_shader_parameter("metal_fire"), faction + " fallback hit uses the shared fire grade")
+		if ramp != null:
+			var mid := ramp.gradient.sample(0.54)
+			_check(mid.r > mid.b * 2.0 if faction == "corsair" else mid.b > mid.r * 1.4,
+				faction + " fallback hit retains its own fire colour")
+		fx.step(0.60)
 	world.free()
 
 
@@ -453,7 +533,13 @@ func _hit(root: Node, mode: String, hd: Dictionary, faction: String, expected: b
 		_check(is_zero_approx(row[-1]), "hits never use a death finish")
 	if expected:
 		_bound_maps(world, PILOT.HIT)
-		var flash := _drawn(world, "pilot_kind").get("lw_flash_sunward_heavy_hit") as MeshInstance3D
+		var live := _drawn(world, "pilot_kind")
+		var body := live.get("lw_core_sunward_heavy_hit") as MeshInstance3D
+		if body != null:
+			var ramp := (body.material_override as ShaderMaterial).get_shader_parameter("metal_fire_ramp") as GradientTexture1D
+			_check(ramp != null and ramp.gradient.sample(0.54).r > ramp.gradient.sample(0.54).b * 1.4,
+				"the softened heavy hit keeps the warm palette of the shared core")
+		var flash := live.get("lw_flash_sunward_heavy_hit") as MeshInstance3D
 		if flash != null:
 			var mat := flash.material_override as ShaderMaterial
 			_check(is_equal_approx(float(mat.get_shader_parameter("min_pixels")), 29.0 * weight)
@@ -1222,6 +1308,7 @@ func run(root: Node, unbound: bool) -> int:
 	_blast_scale()
 	_death(root, PILOT.SUNWARD, "V16_37", "voidsworn")
 	_death(root, PILOT.GLASS, "I15_11", "ithar")
+	_metal_core_palettes(root)
 	_cut_finishes()
 	_fallback_finishes(root)
 	_scrap_prep_fallback(root)

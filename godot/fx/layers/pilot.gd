@@ -6,6 +6,7 @@ const SH := preload("res://fx/fx_shaders.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const WEIGHT := preload("res://fx/weapon_weight.gd")
+const LOOK := preload("res://fx/faction_look.gd")
 const DIR := "res://fx/atlases/layer_pilots/"
 const SUNWARD := "sunward_death"
 const GLASS := "glasswright_death"
@@ -18,6 +19,13 @@ const SCRAP_LENGTH := 0.24   # same hull-relative throw scale for both pilot dea
 const IMPACT_CROP := 0.35
 const IMPACT_FIRE_SHARE := 0.96
 const HIT_FLAME_LIFE := 0.43
+const FIRE_ROLL_END := 0.82  # share of the life spent on the first three, highest-coverage cells
+const METAL_FIRE_GRADE := """
+uniform sampler2D metal_fire_ramp : filter_linear, repeat_disable;
+vec3 metal_fire_color(float heat, float gain) {
+	return texture(metal_fire_ramp, vec2(clamp(heat, 0.0, 1.0), 0.5)).rgb * gain * fx_gain;
+}
+"""
 const GLASS_RIBS := [
 	"lw_debris_glasswright_death/glass_lattice_rib_01.glb",
 	"lw_debris_glasswright_death/glass_lattice_rib_02.glb",
@@ -94,6 +102,27 @@ static func seam_mesh(edges: PackedVector3Array) -> ArrayMesh:
 
 static var _events: Dictionary = {}  # not GPU: parsed registry.json (strings and numbers only)
 static var _registry_read := false
+static var _fire_ramps: Dictionary = {}
+
+
+# Linear light. The core keeps headroom for the separate white flash; even at
+# full heat its light comes from the palette, not white added on top of it.
+static func fire_ramp(hot: Color, mid: Color, rim: Color) -> GradientTexture1D:
+	var key := [hot, mid, rim]
+	if not _fire_ramps.has(key):
+		var gradient := Gradient.new()
+		gradient.offsets = PackedFloat32Array([0.0, 0.24, 0.54, 1.0])
+		gradient.colors = PackedColorArray([rim * 0.08, rim * 0.48, mid * 0.92, hot * 1.12])
+		var ramp := GradientTexture1D.new()
+		ramp.gradient = gradient
+		ramp.use_hdr = true
+		_fire_ramps[key] = ramp
+	return _fire_ramps[key]
+
+
+static func _fire_color(row: Dictionary, name: String, fallback: Color) -> Color:
+	var rgb = row.get(name)
+	return Color(rgb[0], rgb[1], rgb[2]) if rgb is Array and rgb.size() >= 3 else fallback
 
 
 static func event(key: String) -> Dictionary:
@@ -164,9 +193,10 @@ uniform bool metal_death_vapour = false;
 uniform vec4 metal_mote_tint : source_color = vec4(0.0);
 uniform float impact_cell_end = 0.0;
 uniform bool impact_fire = false;
+uniform float fire_roll_end = 0.82;
 uniform float staged_impact_scale = 0.0;
 varying float elapsed;
-""").replace("size /= size_divisor;",
+""" + METAL_FIRE_GRADE).replace("size /= size_divisor;",
 		"size /= size_divisor;\n\tif (staged_impact_scale > 0.0) { size *= staged_impact_scale; }") \
 		.replace("vec2 axis = (VIEW_MATRIX * vec4(tear_normal, 0.0)).xy;",
 		"vec2 axis = (VIEW_MATRIX * vec4(pilot_attached ? mat3(MODEL_MATRIX) * tear_normal : tear_normal, 0.0)).xy;") \
@@ -188,24 +218,41 @@ varying float elapsed;
 	particle_depth = -view_c.z;""") \
 		.replace("max(extent * 0.1, 0.05)", "max(extent * (impact_cell_end > 0.0 ? 0.012 : 0.1), 0.05)") \
 		.replace("float a = floor(frame);", """if (impact_cell_end > 0.0) {
-		// The core begins on the first hot sample instead of waiting through an empty cell.
-		frame = impact_fire ? mix(1.0, impact_cell_end, age) : mix(age, max(0.0, age * 2.0 - 1.0), softened) * impact_cell_end;
+		// Keep the rolling hot cells readable before the thin last cells take over.
+		frame = impact_fire ? mix(1.0, 3.0, smoothstep(0.0, fire_roll_end, age)) + (impact_cell_end - 3.0) * smoothstep(fire_roll_end, 1.0, age)
+			: mix(age, max(0.0, age * 2.0 - 1.0), softened) * impact_cell_end;
 	}
 	float a = floor(frame);""") \
 		.replace("atlas_rect.xy + vec2(UV.x, mix(UV.y, 1.0 - UV.y, directional)) * atlas_rect.zw",
 			"impact_cell_end > 0.0 ? pilot_origin + (UV - 0.5) * atlas_rect.zw : UV") \
+		.replace("vec2 fa =", """if (impact_fire) {
+		// Roll the authored texture outward into uneven tongues. Keep the
+		// centre still and let the flow map carry motion between frames.
+		vec2 q = UV - 0.5;
+		vec2 drift = q * (10.0 - age * 1.2 / max(length(q), 0.001));
+		vec2 curl = vec2(vnoise(drift), vnoise(drift + vec2(4.2, 1.9))) - 0.5;
+		uv += curl * (0.26 * smoothstep(0.025, 0.30, length(q))) * atlas_rect.zw;
+	}
+	vec2 fa =""") \
 		.replace("gas.a * fade * soft *", "gas.a * fade * (pilot_surface ? 1.0 : soft) *") \
 		.replace("keep = clamp(thick.b, 0.0, 1.0);", """keep = clamp(thick.b, 0.0, 1.0);
-	if (impact_cell_end > 0.0) {
-		float hot = smoothstep(0.08, 0.54, keep);
-		float heat = 1.0 - smoothstep(0.10, 0.21, elapsed);
-		vec3 near_white = vec3(1.0, 0.93, 0.83);
-		// The thick, bright body is hot at the centre of the authored fireball,
-		// not a separate round glow. The flash permit gates the peak of both.
-		float peak = staged_impact_scale > 0.0 ? power : (impact_fire ? 3.2 : 4.2);
-		ALBEDO += near_white * hot * heat * mix(0.22, peak, 1.0 - softened) * fx_gain;
+	if (impact_fire) {
+		// The pilot PNG has pale RGB (and clips red). Use the baked heat and
+		// coverage as data, so the body keeps its faction colour under bloom.
+		float cool = mix(1.0, 0.56, smoothstep(0.14, 0.52, elapsed));
+		float heat = min(sqrt(keep) * 1.13, 1.0) * cool;
+		ALBEDO = metal_fire_color(heat, mix(1.0, 0.46, softened));
+		gas.a = smoothstep(0.015, 0.38, gas.a);
+	} else if (impact_cell_end > 0.0) {
+		// Only the flash is white. Tighten the hottest area and get it off
+		// the fire before its first visible roll, even on longer soft cards.
+		float hot = smoothstep(0.10, 0.68, keep);
+		ALBEDO = mix(vec3(1.0, 0.62, 0.27), vec3(1.0, 0.97, 0.92), hot)
+			* mix(0.65 + 2.0 * hot, 0.78, softened) * fx_gain;
+		gas.a *= 1.0 - smoothstep(mix(0.045, 0.09, softened), mix(0.10, 0.22, softened), elapsed);
 	} else if (metal_death_vapour) {
 		ALBEDO = vec3(dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722))) * 0.45;
+		gas.a *= smoothstep(0.05, 0.18, elapsed);
 	} else if (metal_hit_vapour) {
 		float lum = dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722));
 		float heat = 1.0 - smoothstep(0.04, 0.22, elapsed);
@@ -227,10 +274,17 @@ static func tell_material(fx) -> ShaderMaterial:
 	return fx.mat(SEAM_TELL, 1, "", "Sunward cut tell")
 
 
-static func set_impact_cells(m: ShaderMaterial, fire: bool) -> void:
+static func set_impact_cells(m: ShaderMaterial, fire: bool, src = null) -> void:
 	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, IMPACT_CROP, IMPACT_CROP))
 	m.set_shader_parameter("impact_cell_end", 6.0 if fire else 2.0)
 	m.set_shader_parameter("impact_fire", fire)
+	m.render_priority = 1 if fire else 2
+	if fire:
+		m.set_shader_parameter("fire_roll_end", FIRE_ROLL_END)
+		var row: Dictionary = src.fac.get("death", {}) if src != null else LOOK.of("voidsworn").get("death", {})
+		var mid := _fire_color(row, "fire_mid", Color(1.0, 0.48, 0.12))
+		var hot := _fire_color(row, "fire", Color(1.0, 0.9, 0.7))
+		m.set_shader_parameter("metal_fire_ramp", fire_ramp(hot, mid, _fire_color(row, "rim", mid)))
 	var uv: Array = event(HIT)["origin_uv"]
 	m.set_shader_parameter("pilot_origin", Vector2(uv[0], uv[1]))
 
@@ -283,6 +337,8 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 		var x := axis.cross(Vector3.UP if absf(axis.y) < 0.9 else Vector3.RIGHT).normalized()
 		pic.global_transform = Transform3D(Basis(x, axis.cross(x), axis), p + axis * 0.02)
 	var m := pic.material_override as ShaderMaterial
+	# Co-located cards must sort soot behind fire, not across its face.
+	m.render_priority = 0 if death_blast and layer == "smoke" else 1
 	var uv: Array = e["origin_uv"]
 	m.set_shader_parameter("pilot_origin", Vector2(uv[0], uv[1]))
 	m.set_shader_parameter("pic_shape", Vector2.ONE)
@@ -319,7 +375,7 @@ static func impact_blast(fx, s, p: Vector3, n: Vector3, at: float, width: float,
 	var pic := draw(fx, HIT, "core" if fire else "flash", p, n, at, width, life,
 		3.8 if fire else 4.2, pixels, soft, s, anchor, Vector3.ZERO, frame, true, death)
 	if pic != null:
-		set_impact_cells(pic.material_override as ShaderMaterial, fire)
+		set_impact_cells(pic.material_override as ShaderMaterial, fire, s)
 	return pic
 
 

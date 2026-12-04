@@ -3,7 +3,8 @@ extends RefCounted
 const PILOT := preload("res://fx/layers/pilot.gd")
 # Issue 2419, layer-split effects experiment: the CORE layer (the fireball or hot core glow after the flash).
 #
-# The default pilots use the authored body below. VS_LAYER_SPLIT gates the other core experiments:
+# The default pilots use flipbooks in pilot.gd. Metal fallback bodies below share their colour grade.
+# VS_LAYER_SPLIT gates the other core experiments:
 #   fx_death.gd _big_core: big_core() adds the hot body under the core flash (today a strained death draws none).
 #   fx_weapons.gd _staged_hit: hit_body() draws the torpedo or shell fire body in place of the baked impact picture.
 #
@@ -30,7 +31,7 @@ const DEATH_PX := {"cruiser": 250.0, "capital": 300.0}
 const CORE_BODY := """
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled, blend_mix;
-""" + SH.COMMON + """
+""" + SH.COMMON + PILOT.METAL_FIRE_GRADE + """
 uniform float born = 0.0;
 uniform float lifetime = 0.66;
 uniform float heat_hold = 0.20;
@@ -41,6 +42,7 @@ uniform float punch = 1.0;   // follow-up r3: extra peak and size while at full 
 uniform float calm_intensity = 1.0;
 uniform float soft_flash = 0.0;
 uniform float mode = 0.0;
+uniform bool metal_fire = false;
 uniform float seed = 0.0;
 uniform float soot = 0.2;
 uniform vec3 velocity = vec3(0.0);
@@ -124,7 +126,7 @@ void fragment() {
 		dens *= smoothstep(erode * 0.95, erode * 0.95 + 0.18, body);
 		col = ramp(heat, calm);
 		float glow = mix(0.35, 1.7, heat * heat) * power * (t < heat_hold ? pk : mix(pk, 1.0, smoothstep(heat_hold, heat_hold + 0.12, t)));
-		col *= glow * fx_gain;
+		col = metal_fire ? metal_fire_color(heat, min(glow, mix(1.0, 0.46, calm))) : col * glow * fx_gain;
 		alpha = dens * clamp(heat * 2.4 + soot * 0.55 * (1.0 - erode), 0.0, 1.0);
 		// a cooled shell darkens toward soot only as far as the faction keeps smoke
 		col = mix(col, vec3(0.05, 0.045, 0.045), soot * (1.0 - smoothstep(0.05, 0.35, heat)) * 0.8);
@@ -225,6 +227,12 @@ static func _body(fx, src, p: Vector3, at: float, life: float, world: float, flo
 	m.set_shader_parameter("push_dir", push.normalized() if push.length() > 0.01 else Vector3.UP)
 	m.set_shader_parameter("hot_col", Vector3(hot.r, hot.g, hot.b))
 	m.set_shader_parameter("mid_col", Vector3(mid.r, mid.g, mid.b))
+	var metal: bool = mode == FLAME and src != null and WEAP._metal_hit(src.faction)
+	m.set_shader_parameter("metal_fire", metal)
+	if metal:
+		var faction_mid := DEATH.dcol(src, "fire_mid", mid)
+		m.set_shader_parameter("metal_fire_ramp", PILOT.fire_ramp(DEATH.dcol(src, "fire", hot), faction_mid,
+			DEATH.dcol(src, "rim", faction_mid)))
 	var warm := mid.r > mid.b
 	var ember := Color(mid.r * 0.45, mid.g * 0.22, mid.b * 0.30) if (mode == FLAME and warm) else mid * 0.35
 	m.set_shader_parameter("ember_col", Vector3(ember.r, ember.g, ember.b))
