@@ -56,6 +56,13 @@ def dress(root, move, variant):
     zones = ('lap','fastener','weld','scar','edge','frame','rack','deck','plate','plant')
     placeholder = bpy.data.materials.new('pilot_dressing')
     p = Parts(dict.fromkeys(zones,placeholder))
+    lap_count = 0
+
+    def fitted_lap(center, angle, width, height):
+        nonlocal lap_count
+        lap(p,center,angle,width,height)
+        lap_count += 1
+
     for i,d in enumerate(drums):
         p.record(f'core_cladding_{i+1:02d}','lap_plate','pressure drum laps and bolted collars')
         radius,z,h = d['radius'],d['bottom'],d['height']
@@ -66,7 +73,7 @@ def dress(root, move, variant):
             if not small and i == review.D.VIEWPORT['deck'] and abs((deg+108+180)%360-180)<38:
                 continue
             a = math.radians(deg)
-            lap(p,((radius-.02)*math.cos(a),(radius-.02)*math.sin(a),z+h*.51),a, .95,h*.45)
+            fitted_lap(((radius-.02)*math.cos(a),(radius-.02)*math.sin(a),z+h*.51),a,.95,h*.45)
         # V2 modeled equipment, not the old plain blocks. The axial shaft remains clear.
         p.record(f'core_plant_{i+1:02d}','interior_plant','paired turbine housings with ribbed collars and brackets')
         for j in range(4):
@@ -90,7 +97,7 @@ def dress(root, move, variant):
             # The planar pressure sides are at y=+/- half width. Fit from the inside of the seam.
             for side in (-1,1):
                 center = xf @ Vector((length*frac,side*(arm['width']*.52+.048),arm['width']*.155))
-                lap(p,center,a+side*math.pi/2,min(1.2,length*.20),arm['width']*.22)
+                fitted_lap(center,a+side*math.pi/2,min(1.2,length*.20),arm['width']*.22)
             p.matrix = xf
             x = length*frac
             for dy in (-.22,.22):
@@ -106,7 +113,7 @@ def dress(root, move, variant):
             for f in (.16,.36,.61,.83):
                 a = ring_angle(i+f)
                 radius = r['outer']+.022
-                lap(p,(radius*math.cos(a),radius*math.sin(a),r['bottom']+.39),a,.83,.41)
+                fitted_lap((radius*math.cos(a),radius*math.sin(a),r['bottom']+.39),a,.83,.41)
                 p.matrix = frame(((r['inner']+.48)*math.cos(a),(r['inner']+.48)*math.sin(a),r['bottom']+.55),a)
                 for height in (0,.26,.52):
                     p.box((0,0,height),(.32,.55,.11),'rack',True)
@@ -122,10 +129,10 @@ def dress(root, move, variant):
         for j in range(4):
             radius = (.75 if small else 1.05 if i==0 else .85)*(1-.085*j)
             for a in (.54,2.14,3.92,5.40):
-                lap(p,(t['x']+(radius-.025)*math.cos(a),t['y']+(radius-.025)*math.sin(a),
-                       t['base']+t['height']*(j+.48)/4),a,.37,min(.88,t['height']*.11))
+                fitted_lap((t['x']+(radius-.025)*math.cos(a),t['y']+(radius-.025)*math.sin(a),
+                            t['base']+t['height']*(j+.48)/4),a,.37,min(.88,t['height']*.11))
     obs = p.finish(root,move)
-    return obs,p.rows
+    return obs,p.rows,lap_count
 
 
 def wreckage(root):
@@ -247,7 +254,7 @@ def build(code, folder):
     assert contract()['range'][0] <= span <= contract()['range'][1], 'installed baseline is outside the live station range'
     scale = span / (51.69 if small or wreck else max(review.bounds(obs)['size']))
     root.scale = (scale,)*3
-    obs_add,new_rows = dress(root,move,code)
+    obs_add,new_rows,lap_count = dress(root,move,code)
     cloud,free = None,[]
     if wreck:
         cloud,attached,free = wreckage(root); obs_add += attached
@@ -258,7 +265,7 @@ def build(code, folder):
     bounds = review.bounds(obs)
     band = 4096 if max(bounds['size']) >= 21 else 2048 if max(bounds['size']) >= 6.5 else 1024
     skin = S.material(folder.parent/'textures',band)
-    interior = S.inside_materials()
+    interior = S.inside_materials(folder.parent/'textures')
     lamp = S.lamp_material('cold' if wreck else 'warm',(.46,.57,.73) if wreck else (1,.80,.59),.29 if wreck else 2.15)
     dark = S.lamp_material('unpowered',(.30,.42,.62) if wreck else (1,.74,.51),.015 if wreck else .38)
     lamps = dict(blue=lamp,battery=dark,glazing=dark if wreck else lamp,viewport=dark)
@@ -280,9 +287,12 @@ def build(code, folder):
     root['station_pilot'] = dict(issue=2486,status='pilot bake, not installed',map_band=band,
         finish=S.FINISH,removed_ring_slots=list(LOST) if wreck else [],world_fit=scale,
         generate_lods=True,origin='original kit axes and origin')
-    fixed = [o for o in obs+obs_add if o.parent != move]
-    moving = [o for o in obs+obs_add if o.parent == move]
-    nodes = [joined(fixed,code+'_structure'),joined(moving,code+'_radiator'),joined(free,code+'_drifting_fragments')]
+    joints = [o for o in obs_add if not o['inside'] and o['zone'] in S.JOINT_ZONES]
+    body = [o for o in obs+obs_add if o not in joints]
+    fixed = [o for o in body if o.parent != move]
+    moving = [o for o in body if o.parent == move]
+    nodes = [joined(fixed,code+'_structure'),joined(moving,code+'_radiator'),
+             joined(joints,code+'_joints'),joined(free,code+'_drifting_fragments')]
     bpy.ops.object.select_all(action='DESELECT')
     for o in [root,move,cloud]+nodes+list(root.children):
         if o:
@@ -295,8 +305,9 @@ def build(code, folder):
         export_animation_mode='ACTIONS',export_force_sampling=False,export_tangents=False,
         export_vertex_color='NAME',export_vertex_color_name='station_wear',export_all_vertex_colors=False)
     source = [HERE/name for name in ('neutral_bake.py','neutral_surface.py','design.py','review.py','outpost.py','parts.py','scale.py')]
-    source += [HERE.parent/'shared/interior_trim.py',REPO/'tools/blender/build_sheets/interior_kit.py']
+    source += [REPO/'tools/blender/build_sheets/interior_kit.py']
     manifest = dict(asset=code,stage='pilot bake, not installed',bounds=bounds,scale=scale,band=band,
+        lap_joints=lap_count,
         modules=rows+new_rows,glb_sha256=hashlib.sha256(destination.read_bytes()).hexdigest(),
         source={str(p.relative_to(REPO)).replace('\\','/'):hashlib.sha256(p.read_bytes()).hexdigest() for p in source})
     (folder/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')

@@ -20,6 +20,14 @@ import detail_check as D
 ASSETS = ('station_T2','station_outpost','station_T2_broken')
 ROLES = ('albedo','normal','orm')
 TOLERANCE = .075  # world units, tighter than the usual 1.2 percent ship gate
+WEATHER_PERIOD = 512
+# RGB reference of the weather-only period, independent of the painter. Comparing
+# with the live generator would pass if it started drawing false joints again.
+WEATHER_RGB = {
+    'albedo': '99a7aadf987622ee4044b1e55c1eb18fa2712b655756af22ef9eddc84b825e40',
+    'normal': '0dcc15e6cd919c0b1199b91450df3d96f9e5e3346c6b47b6cfb76c32bbbce002',
+    'orm': '062dab3f8acacc42f436d8b8fab4b91bf469243910220ca71201fffe22e2747d',
+}
 
 
 def glb(folder):
@@ -41,6 +49,84 @@ def pbr(mat):
 
 def skin_material(g):
     return next(m for m in g['materials'] if m['name']=='station_neutral_skin')
+
+
+def weather_problems(g, blob):
+    """Only the weathering maps may be projected across unbroken metal."""
+    problems, checked = [], set()
+    for mat in g['materials']:
+        name = mat['name']
+        if name != 'station_neutral_skin' and not name.startswith('station_in_'):
+            continue
+        for role, slot in pbr(mat).items():
+            if slot is None or (role, slot['index']) in checked:
+                continue  # verify() requires every map
+            checked.add((role, slot['index']))
+            with Image.open(io.BytesIO(image(g,blob,slot))) as im:
+                width, height = im.size
+                period = im.crop((0,0,WEATHER_PERIOD,WEATHER_PERIOD)).convert('RGB')
+                strip = np.tile(np.asarray(period),(1,width//WEATHER_PERIOD,1))
+                if (hashlib.sha256(period.tobytes()).hexdigest()!=WEATHER_RGB[role]
+                    or any(not np.array_equal(np.asarray(im.crop((0,y,width,y+WEATHER_PERIOD)).convert('RGB')),strip)
+                           for y in range(0,height,WEATHER_PERIOD))):
+                    problems.append(f'{name} {role} contains paint outside the weather-only tile')
+    return problems
+
+
+def joint_shells(points, faces):
+    """Recover connected pieces from indexed faces, welding normal/UV splits."""
+    points, remap = np.unique(points,axis=0,return_inverse=True)
+    faces = remap[faces]
+    parent = list(range(len(points)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for a,b,c in faces:
+        rb, rc = root(b), root(c)
+        parent[rb] = parent[rc] = root(a)
+    shells = {}
+    for face in faces:
+        shells.setdefault(root(face[0]),[]).append(face)
+    return points, shells.values()
+
+
+def joint_geometry(code, g, blob, lap_count):
+    """Every painted lap, stitch and fastener must survive as a solid in the GLB."""
+    shape = {(8,12):'lap', (12,20):'fastener', (10,16):'weld'}
+    W, parents = X.world_matrices(g)
+    nodes = [(i,n) for i,n in enumerate(g['nodes']) if n['name']==code+'_joints' and 'mesh' in n]
+    if len(nodes)!=1 or nodes[0][0] not in parents or g['nodes'][parents[nodes[0][0]]]['name']!=code:
+        return ['joint paint has no unique exported joint mesh under the station root'],{}
+    i,node = nodes[0]
+    counts = Counter()
+    problems = []
+    for prim in g['meshes'][node['mesh']]['primitives']:
+        attrs = prim['attributes']
+        if 'COLOR_0' not in attrs or g['materials'][prim['material']]['name']!='station_neutral_skin':
+            problems.append('joint mesh lost its fitted metal paint')
+        points = X.accessor(g,blob,attrs['POSITION']) @ W[i][:3,:3].T + W[i][:3,3]
+        faces = X.accessor(g,blob,prim['indices']).reshape(-1,3)
+        points, shells = joint_shells(points,faces)
+        for shell in shells:
+            ids = np.unique(shell)
+            role = shape.get((len(ids),len(shell)))
+            if not role:
+                counts['unrecognized'] += 1
+                continue
+            vertices = points[ids]
+            edges = Counter(tuple(sorted((a,b))) for u,v,w in shell for a,b in ((u,v),(v,w),(w,u)))
+            thickness = np.linalg.svd(vertices-vertices.mean(0),compute_uv=False)[-1]/np.sqrt(len(ids))
+            if set(edges.values())!={2} or thickness<.008:
+                if not any('closed mesh relief' in p for p in problems):
+                    problems.append(f'painted {role} has no closed mesh relief near {vertices.mean(0).round(3).tolist()}')
+            counts[role] += 1
+    if not lap_count or counts != {'lap':lap_count, 'fastener':4*lap_count, 'weld':6*lap_count}:
+        problems.append(f'joint geometry does not match {lap_count} fitted laps: {dict(counts)}')
+    return problems, dict(counts)
 
 
 def detail(folder):
@@ -192,6 +278,10 @@ def export(folder, baseline=None, selftest=False):
     g,blob = glb(folder)
     probs,report = verify(code,g,blob)
     manifest = json.loads((folder/'manifest.json').read_text(encoding='utf-8'))
+    joint_problems, joint_counts = joint_geometry(code,g,blob,manifest.get('lap_joints',0))
+    probs.extend(joint_problems)
+    probs.extend(weather_problems(g,blob))
+    report['joint_components'] = joint_counts
     path = folder/(code+'.glb')
     sha = hashlib.sha256(path.read_bytes()).hexdigest()
     if manifest.get('glb_sha256') != sha:
@@ -223,6 +313,26 @@ def export(folder, baseline=None, selftest=False):
                 probs.append('selftest failed to reject '+name)
             else:
                 rejected.append(name)
+        bad = copy.deepcopy(g)
+        next(n for n in bad['nodes'] if n['name']==code+'_joints')['scale'] = [1,0,1]
+        findings,_ = joint_geometry(code,bad,blob,manifest['lap_joints'])
+        if not any('closed mesh relief' in p or 'joint geometry does not match' in p for p in findings):
+            probs.append('selftest accepted joint paint on flattened geometry')
+        else:
+            rejected.append('flattened painted joints')
+        bad = copy.deepcopy(g)
+        slot = pbr(skin_material(bad))['albedo']
+        with Image.open(io.BytesIO(image(bad,blob,slot))) as im:
+            im.paste((12,12,12),(24,40,im.width-24,47))
+            fake = io.BytesIO()
+            im.save(fake,format='PNG')
+        source = bad['textures'][slot['index']]['source']
+        bad['images'][source]['bufferView'] = len(bad['bufferViews'])
+        bad['bufferViews'].append(dict(byteOffset=len(blob),byteLength=fake.getbuffer().nbytes))
+        if not weather_problems(bad,blob+fake.getvalue()):
+            probs.append('selftest accepted a texture-only seam')
+        else:
+            rejected.append('texture-only seam')
         report['planted_faults'] = rejected
     report.update(cost(g,blob),glb_bytes=path.stat().st_size,glb_sha256=sha,ok=not probs,problems=probs)
     if baseline:

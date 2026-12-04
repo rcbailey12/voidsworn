@@ -1,14 +1,13 @@
-"""Neutral lap-plate paint stack. Geometry gives the large seams their depth."""
+"""Neutral metal weathering. Only modeled fittings carry structural paint."""
 from functools import lru_cache
 import math
 
-import bpy
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
-
-import interior_trim
+from PIL import Image
 
 TILE = 5.0  # physical world units per PBR repeat, not a ship-wide projection
+PATCH = 512
+JOINT_ZONES = frozenset(('lap', 'fastener', 'weld'))
 FINISH = dict(authored_look=1, rim_soft=True, ao_light=.46, rim=.17, rim_tint=.16)
 TONES = dict(plate=(.57,.55,.51), plate2=(.85,.80,.70), trim=(.37,.35,.32),
              edge=(.47,.45,.42), frame=(.34,.33,.31), deck=(.29,.28,.27),
@@ -20,61 +19,38 @@ INNER = dict(wall=(.048,.046,.043), deck=(.072,.068,.061),
              frame=(.085,.080,.071), machinery=(.091,.085,.073))
 
 
+def weather_field(rng, cells):
+    """A wrapped, smoothly interpolated field with no drawing or joint coordinates."""
+    lattice = rng.standard_normal((cells, cells))
+    i, f = divmod(np.arange(PATCH)*cells, PATCH)
+    t = f/PATCH
+    t = t*t*(3-2*t)
+    next_i = (i+1) % cells
+    along = lattice[:, i]*(1-t) + lattice[:, next_i]*t
+    return along[i]*(1-t[:,None]) + along[next_i]*t[:,None]
+
+
+@lru_cache(maxsize=1)
 def tile_patch():
-    """Draw one 512px lap plate with signed relief and actual coating duty masks."""
-    h, duty = Image.new('L', (512,512), 60), Image.new('L', (512,512), 0)
-    d, m = ImageDraw.Draw(h), ImageDraw.Draw(duty)
-    d.rounded_rectangle((15,17,503,503), 19, fill=112)
-    m.rounded_rectangle((15,17,503,503), 19, fill=100)
-    d.rounded_rectangle((32,29,494,488), 14, fill=136)
-    m.rounded_rectangle((32,29,494,488), 14, fill=171)
-    for y in (45, 468):
-        for x in (55,145,255,365,454):
-            d.ellipse((x-19,y-17,x+19,y+17), fill=76)
-            m.ellipse((x-19,y-17,x+19,y+17), fill=21)
-            d.regular_polygon((x,y,11), 6, rotation=30, fill=207)
-            m.regular_polygon((x,y,11), 6, rotation=30, fill=255)
-    for j in range(5):
-        x = 76+j*27
-        d.rounded_rectangle((x,96,x+17,206), 6, fill=84)
-        m.rounded_rectangle((x,96,x+17,206), 6, fill=22)
-    for j in range(16):
-        x = 215+j*14
-        d.arc((x,414,x+21,438), 50, 280, fill=197, width=6)
-        m.arc((x,414,x+21,438), 50, 280, fill=244, width=6)
-    # Short heat-stained stitches and the abraded lips beside them.
-    for y in (93,233,354):
-        for x in range(218,465,31):
-            d.rounded_rectangle((x,y,x+19,y+14),4,fill=85)
-            m.rounded_rectangle((x-1,y-2,x+23,y+15),4,fill=20)
-            d.line((x,y+9,x+19,y+9),fill=181,width=4)
-            m.line((x,y+9,x+19,y+9),fill=255,width=4)
-    for j in range(13):
-        y = 238+j*12
-        d.line((46,y,157,y+2),fill=96,width=5)
-        m.line((46,y,157,y+2),fill=30,width=5)
-        m.line((46,y+5,157,y+7),fill=226,width=3)
-    # Stamped handling wear, following the maintenance cover and weld rather than a uniform grit carpet.
-    for j in range(9):
-        x, y = 290+(j*37)%162, 117+(j*29)%236
-        d.line((x,y,x+34,y+15), fill=120, width=3)
-        m.line((x,y,x+34,y+15), fill=219, width=3)
-    h = np.asarray(h.filter(ImageFilter.GaussianBlur(1.7)), np.float32)
-    duty = np.asarray(duty)
-    ao = np.select((duty<45, duty<145), (136, 198), default=247)
-    rough = np.select((duty<45, duty<145, duty<208), (239, 178, 119), default=55)
-    metal = np.select((duty<45, duty<208), (23, 89), default=222)
-    # Exposed lips and recessed grime are separate value layers under the same key light.
-    lum = np.select((duty<45, duty<145, duty<208), (21, 72, 161), default=225).astype(np.float32)
-    y, x = np.ogrid[:512,:512]
-    lum *= 1-.18*np.exp(-((x-51)/36)**2) * np.exp(-np.maximum(0,y-45)/140)
-    lum *= 1+.03*np.cos(y*.78)*np.cos(x*.046)
-    dy, dx = np.gradient(h*.065)
+    """Micropitting, oxidized coating and exposed metal. No structural motifs."""
+    rng = np.random.default_rng(2486)
+    dirt = np.tanh(weather_field(rng, 8))
+    oxidation = weather_field(rng, 32)
+    grain = weather_field(rng, 64)
+    pits = weather_field(rng, 128)
+    coat = np.tanh(.88*oxidation + .73*grain + .38*pits - .23*dirt)
+    lum = 149 + 85*coat - 12*dirt
+    ao = 241 + 13*coat - 6*dirt
+    rough = 156 - 76*coat + 18*dirt
+    metal = 126 + 83*coat - 15*dirt
+    h = .34*oxidation + .23*grain + .14*pits
+    dy = (np.roll(h,-1,0)-np.roll(h,1,0))*.5
+    dx = (np.roll(h,-1,1)-np.roll(h,1,1))*.5
     n = np.stack((-dx,dy,np.ones_like(dx)),axis=-1)
     n /= np.linalg.norm(n,axis=-1,keepdims=True)
-    return dict(albedo=np.stack((lum,lum*.985,lum*.952),axis=-1).astype(np.uint8),
+    return dict(albedo=np.round(np.stack((lum,lum*.985,lum*.952),axis=-1)).astype(np.uint8),
                 normal=np.round(n*127.5+127.5).astype(np.uint8),
-                orm=np.stack((ao,rough,metal),axis=-1).astype(np.uint8))
+                orm=np.clip(np.round(np.stack((ao,rough,metal),axis=-1)),0,255).astype(np.uint8))
 
 
 @lru_cache(maxsize=2)
@@ -83,21 +59,23 @@ def tile_files(folder, band):
     result = {}
     for role, patch in tile_patch().items():
         result[role] = folder / f'neutral_{band}_{role}.png'
-        tile = Image.new('RGB', (band,band))
-        for row in range(band//512):
-            shift = (row % 2) * 256
-            line = np.roll(np.tile(patch,(1,band//512,1)),shift,axis=1)
-            tile.paste(Image.fromarray(line),(0,row*512))
+        tile = Image.fromarray(np.tile(patch,(band//PATCH,band//PATCH,1)))
         tile.save(result[role], compress_level=4)
     return result
 
 
-def material(folder, band):
+def material(folder, band, name='station_neutral_skin', base_tone=None):
+    import bpy
+
     paths = tile_files(folder,band)
-    m = bpy.data.materials.new('station_neutral_skin')
+    m = bpy.data.materials.new(name)
     m.use_nodes = True
-    for k,v in FINISH.items():
-        m[k] = v
+    if base_tone is None:
+        for k,v in FINISH.items():
+            m[k] = v
+    else:
+        m['ps_inside'] = 1
+        m['interior_trim'] = 'station_neutral'
     n, links = m.node_tree.nodes, m.node_tree.links
     bs = n['Principled BSDF']
     tex = {}
@@ -106,10 +84,17 @@ def material(folder, band):
         tex[role].image = bpy.data.images.load(str(path),check_existing=True)
         if role != 'albedo':
             tex[role].image.colorspace_settings.name = 'Non-Color'
-    colour = n.new('ShaderNodeVertexColor'); colour.layer_name = 'station_wear'
-    mix = n.new('ShaderNodeMixRGB'); mix.blend_type = 'MULTIPLY'; mix.inputs[0].default_value = 1
-    links.new(tex['albedo'].outputs[0],mix.inputs[1]); links.new(colour.outputs[0],mix.inputs[2])
-    links.new(mix.outputs[0],bs.inputs['Base Color'])
+    if base_tone is None:
+        colour = n.new('ShaderNodeVertexColor'); colour.layer_name = 'station_wear'
+        mix = n.new('ShaderNodeMixRGB'); mix.blend_type = 'MULTIPLY'; mix.inputs[0].default_value = 1
+        links.new(tex['albedo'].outputs[0],mix.inputs[1]); links.new(colour.outputs[0],mix.inputs[2])
+        links.new(mix.outputs[0],bs.inputs['Base Color'])
+    else:
+        mix = n.new('ShaderNodeMix'); mix.data_type = 'RGBA'; mix.blend_type = 'MULTIPLY'
+        mix.inputs['Factor'].default_value = 1
+        mix.inputs['B'].default_value = (*[2*c for c in base_tone],1)
+        links.new(tex['albedo'].outputs[0],mix.inputs['A'])
+        links.new(mix.outputs['Result'],bs.inputs['Base Color'])
     sep = n.new('ShaderNodeSeparateColor'); links.new(tex['orm'].outputs[0],sep.inputs[0])
     links.new(sep.outputs['Green'],bs.inputs['Roughness']); links.new(sep.outputs['Blue'],bs.inputs['Metallic'])
     group = bpy.data.node_groups.get('glTF Material Output') or bpy.data.node_groups.new('glTF Material Output','ShaderNodeTree')
@@ -121,14 +106,15 @@ def material(folder, band):
     return m
 
 
-def inside_materials():
-    # Shared Interior Kit V2 trim implementation, with the station's own role values.
-    spec = dict(style='panels', seed=2486, metal=.56, rough=(.44,.85), relief=7.2, grime=.28, var=.20)
-    return {role: interior_trim.trim_material('station_in_'+role,'station_neutral',spec,rgb,light=False)
-            for role,rgb in INNER.items()}
+def inside_materials(folder):
+    # Keep Interior Kit V2 geometry and role values. Exposed rooms also use
+    # weathering without the shared trim's painted panel grid and bolt rows.
+    return {role: material(folder,1024,'station_in_'+role,rgb) for role,rgb in INNER.items()}
 
 
 def lamp_material(name, rgb, strength):
+    import bpy
+
     m = bpy.data.materials.new('station_lamp_'+name); m.use_nodes = True
     bs = m.node_tree.nodes['Principled BSDF']
     bs.inputs['Base Color'].default_value = (.042,.038,.032,1)
@@ -151,15 +137,16 @@ def paint(ob, skin, insides, lamps, wreck, band, scale):
         mat = skin
         tile = TILE
     me.materials.clear(); me.materials.append(mat)
-    uv = me.uv_layers.new(name='UVMap')
+    me.uv_layers.new(name='UVMap')
     if mat != skin:
         layer = None
     else:
         layer = me.color_attributes.new(name='station_wear',type='BYTE_COLOR',domain='CORNER')
+    # Adding the color layer can invalidate Blender's earlier UV handle.
     uv = me.uv_layers['UVMap']
     coords = np.empty((len(me.loops),2),np.float32)
     color = np.ones((len(me.loops),4),np.float32)
-    # A bigger map stores more plates, not smaller plates, so units stay fixed across bands.
+    # A bigger map stores more weather repeats at the same physical scale.
     uv_scale = scale/tile * (4096/band if mat == skin else 1)
     for face in me.polygons:
         n = face.normal
@@ -179,6 +166,8 @@ def paint(ob, skin, insides, lamps, wreck, band, scale):
                 elif wreck:
                     phase = math.atan2(world.y,world.x)
                     burn -= .53*math.exp(-((phase-1.80)/.16)**2)*min(1,math.hypot(world.x,world.y)/25)
+                # Plate, fastener and stitch colours stay on those actual faces.
+                # No UV mask can add their outlines to the surrounding pressure skin.
                 tone = TONES.get(zone,TONES['plate'])
                 color[li,:3] = np.asarray(tone)*use*(1-.20*down)*burn
     uv.data.foreach_set('uv',coords.ravel())
