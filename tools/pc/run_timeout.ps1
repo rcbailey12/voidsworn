@@ -859,7 +859,7 @@ if ($gpuMode) {
     $ErrorActionPreference = 'Continue'
     & $gpuNode $gpuHelper acquire $gpuRoot $gpuClass.label $PID $gpuMode $gpuClass.weight 2>&1 | ForEach-Object {
       $line = [string]$_
-      if ($line -eq 'WAIT') { Write-Host "GPU: still waiting for $gpuMode claim" }
+      if ($line -ceq 'WAIT' -or $line.StartsWith('WAIT behind ')) { Write-Host "GPU: still waiting for $gpuMode claim $($line.Substring(4).Trim())" }
       elseif ($line -cmatch '\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z') {
         $gpuToken = $line
         $claimTimer = [Diagnostics.Stopwatch]::StartNew()
