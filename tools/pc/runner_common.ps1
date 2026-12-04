@@ -4007,6 +4007,7 @@ try {
       $null = Git @('--git-dir',$mirror,'update-ref',$ref,$pin)
       if ($gitExit -ne 0) { throw "confirmed push to $published, but could not record $pin in the mirror; see git_log.txt" }
     } finally { $lock.Dispose() }
+    & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotwrite $warm published codex $pin -Paths $published
     Must-Git @('-C',$repo,'checkout','--detach','-q',$pin)
     $tip = @(Git @('-C',$repo,'rev-parse','--verify','--quiet',"refs/heads/$br"))
     if ($gitExit -eq 0 -and $tip[0] -eq $pin) { Must-Git @('-C',$repo,'update-ref','-d',"refs/heads/$br",$pin) }
