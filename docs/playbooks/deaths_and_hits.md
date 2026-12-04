@@ -619,9 +619,11 @@ jobs 1690 (Wave 1A), 1691 (1B), 1692 (2A), 1693 (2B); the combat sound targets r
    the baked fracture. Its release and shield arc are unchanged. The baked flight layers use the round's carried weapon
    force on the shared curve. Torpedoes still fly flat
    and cap the drawn accent at `min(pulse, 1.12)` for the small casemate (R503, R504). With the impact layer on, torpedo
-   and rocket hull bursts and debris start at the live hull contact. A shield block still starts on the shield. One
-   small puff stays by the wound and clears within about two seconds, without sheets of drifting haze. The switch
-   stays off by default.
+   and rocket hull bursts and debris start at the live hull contact. The rocket is the smallest burst, the torpedo
+   is next, and the star has the largest footprint with visible fracture. The short flash keeps the hull visible
+   by the second frame. Conventional ordnance reuses the shared fireball. Its heat fades within a quarter second,
+   leaving a scorch, sparks and one ember-lit puff that cools to soot and clears within about two seconds.
+   A shield block ripples on the bubble and leaves no hull fire or scorch. The switch stays off by default.
 
 Order: 1A now; 1B after the held PRs 1646, 1631 and 1666 merge; 2A and 2B after 1A and 1B. Sizes and timings above are starting
 points judged by eye (R187).

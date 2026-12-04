@@ -5,8 +5,8 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const FLOOK := preload("res://fx/faction_look.gd")
-const BOOK := preload("res://fx/layers/book.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
+const BOOK := preload("res://fx/layers/book.gd")
 const WW := preload("res://fx/weapon_weight.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
 const CHANNELS := {"atlas": "color", "motion": "flow", "thickness": "thickness"}
@@ -317,7 +317,8 @@ func _wave_two() -> void:
 				and is_equal_approx(float(core.get_shader_parameter("born")), float(glints.get_shader_parameter("born")))
 				and is_equal_approx(float(core.get_shader_parameter("extent")), extent)
 				and is_equal_approx(float(glints.get_shader_parameter("extent")), extent), "star body loops in phase at the carried weight")
-			_check(core != null and core.get_shader_parameter("seam_glass") == PILOT.SEAM_GLASS
+			var seam: Color = FLOOK.of("ithar")["star_seam_glass"]
+			_check(core != null and core.get_shader_parameter("seam_glass") == Vector3(seam.r, seam.g, seam.b)
 				and float(core.get_shader_parameter("min_pixels")) >= 34.0
 				and (core.get_shader_parameter("pic_shape") as Vector2).aspect() < 0.7, "star uses seam-glass and a pointed body with a pixel floor")
 			_check(tail != null and wake == null and wake_mat != null
@@ -365,6 +366,29 @@ func _star_impact(capped: bool) -> void:
 	fx.free()
 
 
+func _ordnance_impact_ladder() -> void:
+	var widths: Array[float] = []
+	for look in ["rockets", "torp", "star"]:
+		var fx := _fx()
+		var at: float = fx.now
+		var star: bool = look == "star"
+		var force := 18.0
+		var damage := {"hull": 30.0}
+		WEAP.note_force(fx, force)
+		WEAP._big_hit(fx, null, {"p": Vector3.ZERO, "n": Vector3.LEFT}, at, 1.0, FLOOK.weapon("ithar"),
+			star, look, true, damage)
+		_advance(fx, at + 1.0 / 30.0)
+		var flash_kind: String = PILOT.event(PILOT.HIT)["maps"]["flash"]["kind"]
+		var flash := fx.get_node_or_null("fx_staged_flash" if star else flash_kind) as MeshInstance3D
+		var mat := flash.material_override as ShaderMaterial if flash != null else null
+		var pixels := float(mat.get_shader_parameter("min_pixels")) if mat != null else 0.0
+		widths.append(pixels)
+		_check(pixels > 0.0 and pixels <= 38.0 * BOOK.size(fx, damage, force),
+			look + " uses a capped contact footprint on the shared force curve")
+		fx.free()
+	_check(widths[0] < widths[1] and widths[1] < widths[2], "rocket < torpedo < star hull flash widths: %s" % [widths])
+
+
 func _run() -> void:
 	var old := OS.get_environment("VS_LAYER_SPLIT")
 	OS.set_environment("VS_LAYER_SPLIT", "off")
@@ -381,6 +405,7 @@ func _run() -> void:
 	LAYERS.reset()
 	_wave_two()
 	_star_impact(true)
+	_ordnance_impact_ladder()
 	OS.set_environment("VS_LAYER_SPLIT", old)
 	LAYERS.reset()
 	print("PASS shared weapon layers" if failures == 0 else "FAIL shared weapon layers: %d" % failures)

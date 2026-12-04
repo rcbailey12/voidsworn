@@ -108,7 +108,6 @@ static func hit(fx, mi: MeshInstance3D, p: Vector3, n: Vector3, centre: Vector3,
 	var extent: float = float(mat.get_shader_parameter("extent"))
 	mi.global_position = p + (centre - p) * 0.35
 	if star_cap:
-		# Keep the tight card but don't stack a white pinpoint and a second light over the translucent glass hit.
-		mat.set_shader_parameter("extent", extent * CLOSE_SHARE)
+		# The caller already sized the glass card. Do not stack a white pinpoint or a second light.
 		return
 	_dress(fx, mat, p, n, extent, divisor, px, t, col, not soft, Vector3.ZERO, surface)

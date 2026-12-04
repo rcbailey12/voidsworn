@@ -26,6 +26,7 @@ const POOLS := preload("res://fx/fx_pool.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419: layer-split experiment switch (off by default)
 const FLOOK := preload("res://fx/faction_look.gd")
+const PILOT := preload("res://fx/layers/pilot.gd")
 const HT := preload("res://render/hull_table.gd")
 var failures := 0
 
@@ -348,7 +349,7 @@ func _status_afterbeats() -> void:
 
 # Run each contact recipe on the same box with four different hull materials.
 func _substance_hits() -> void:
-	for look in ["macro", "torp", "gauss", "lance", "plasma", "crit"]:
+	for look in ["macro", "torp", "rockets", "gauss", "lance", "plasma", "crit"]:
 		for faction in ["voidsworn", "ithar", "chorus", "deathless"]:
 			var wf := _world(false)
 			var world: Node3D = wf[0]
@@ -361,6 +362,7 @@ func _substance_hits() -> void:
 			var weapon_tint := Color(1.0, 0.35, 0.08)
 			fx.spr_kinds = {}
 			var wet := not DEATH.rupture_palette(target).is_empty()
+			var layered_ordnance: bool = LAYERS.on("impact") and look in ["torp", "rockets"]
 			if look == "crit" and wet:
 				hit["crit"] = true
 				WEAP._impact(fx, "macro", 3, target, tg, fx.now, weapon_tint, Vector3.FORWARD, hit, 1.0, 0.4)
@@ -397,7 +399,7 @@ func _substance_hits() -> void:
 				if LAYERS.on("impact"):   # issue 2436 run 2: baked embers and a baked chunk spray (fx.dstate["impact_layer_log"])
 					embers = embers or _lw_has(fx, "lw_impact_embers")
 					plates = plates or (_lw_debris() and _lw_has(fx, "lw_impact_debris"))
-				var vapour_nodes: Array = target._dmg_root.get_children() if LAYERS.on("impact") and look == "torp" else fx.get_children()
+				var vapour_nodes: Array = target._dmg_root.get_children() if layered_ordnance else fx.get_children()
 				var vapour: bool = vapour_nodes.any(func(n): return n.get_meta("metal_hit_ejecta", "") == "vapour")
 				var droplets: bool = fx.get_children().any(func(n): return n.get_meta("metal_hit_ejecta", "") == "droplets")
 				_check(plates and vapour and droplets and (look == "crit" or embers) and not kinds.has(27),
@@ -409,6 +411,18 @@ func _substance_hits() -> void:
 			var body := fx.get_node_or_null("fx_staged_body") as MeshInstance3D
 			if wet:
 				_check(flash == null, label + ": rupture replaces the staged flash")
+			elif layered_ordnance:
+				var maps: Dictionary = PILOT.event(PILOT.HIT)["maps"]
+				var flash_pic := target._dmg_root.get_node_or_null(NodePath(maps["flash"]["kind"])) as MeshInstance3D
+				var fire_pic := target._dmg_root.get_node_or_null(NodePath(maps["core"]["kind"])) as MeshInstance3D
+				var flash_mat := flash_pic.material_override as ShaderMaterial if flash_pic != null else null
+				var fire_mat := fire_pic.material_override as ShaderMaterial if fire_pic != null else null
+				_check(flash_mat != null and flash_mat.get_shader_parameter("ordnance_contact") == true
+					and (flash_mat.get_shader_parameter("metal_mote_tint") as Color).is_equal_approx(lamp),
+					label + ": capped shared flash takes the hull contact tint")
+				_check(fire_mat != null and fire_mat.get_shader_parameter("impact_fire") == true
+					and float(fire_mat.get_shader_parameter("lifetime")) <= 0.23,
+					label + ": layered ordnance ignites the shared fire briefly")
 			elif faction == "ithar" or faction == "chorus" or faction == "deathless":
 				var mat := flash.material_override as ShaderMaterial if flash != null else null
 				var tint := Vector3(lamp.r, lamp.g, lamp.b)
@@ -417,8 +431,9 @@ func _substance_hits() -> void:
 					and mat.get_shader_parameter("impact_prism") == prism
 					and (mat.get_shader_parameter("impact_tint") as Vector3).is_equal_approx(tint),
 					label + ": flash renders with the same material tint as its light")
-			var expect_body: bool = faction in ["voidsworn", "deathless"] and look in ["macro", "torp", "plasma"]
-			_check((body != null) == expect_body, label + ": correct staged fire body")
+			if not layered_ordnance:
+				var expect_body: bool = faction in ["voidsworn", "deathless"] and look in ["macro", "torp", "rockets", "plasma"]
+				_check((body != null) == expect_body, label + ": correct staged fire body")
 			fx.release()
 			world.queue_free()
 			await process_frame

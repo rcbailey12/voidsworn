@@ -957,9 +957,18 @@ func _ordnance_surface(root: Node, look: String, detach: bool, glance := false) 
 	fx.now = at + 0.04
 	fx._run_later()
 	var inv: Transform3D = s.xf().affine_inverse()
-	for name in ["fx_staged_flash", "fx_staged_body", "fx_weapon_impact"]:
-		var pic := fx.get_node_or_null(name) as MeshInstance3D
-		_check(pic != null and (inv * pic.global_position).distance_to(contact) <= limit, look + " draws " + name + " at the live wound")
+	var cards := _drawn(s._dmg_root, "pilot_kind")
+	for layer in ["flash", "core"]:
+		var kind: String = PILOT.event(PILOT.HIT)["maps"][layer]["kind"]
+		var pic := cards.get(kind) as MeshInstance3D
+		_check(pic != null and (inv * pic.global_position).distance_to(contact) <= limit, look + " draws shared " + layer + " at the live wound")
+		if pic == null: continue
+		var mat := pic.material_override as ShaderMaterial
+		var hot_until := float(mat.get_shader_parameter("born")) + float(mat.get_shader_parameter("lifetime")) - at
+		_check(mat.get_shader_parameter("atlas") == PILOT.bindings(PILOT.HIT, layer)["atlas"]
+			and mat.get_shader_parameter("ordnance_contact") == true and hot_until <= 0.25,
+			look + " uses the capped shared " + layer + " with no full heat after 0.25 s")
+	_check(not s._marks.is_empty(), look + " leaves a hull mark")
 	var burst_pieces := _ordnance_debris(fx, s.xf(), contact, limit, 0, look + " burst")
 	fx.now = at + 0.11
 	fx._run_later()
@@ -976,6 +985,8 @@ func _ordnance_surface(root: Node, look: String, detach: bool, glance := false) 
 		_check((inv * puff.global_position).distance_to(contact) <= limit, look + " smoke starts at the wound")
 		_check(extent <= s.hull.L * 0.18 + limit and life <= 1.9 and drift.length() * life <= extent * 0.35,
 			look + " smoke remains compact and drifts less than one third of its width")
+		_check(mat.get_shader_parameter("ordnance_contact") == true
+			and (mat.get_shader_parameter("metal_mote_tint") as Color).r > 0.0, look + " smoke carries the ember and soot grade")
 	# Check the late debris against a different hull pose than the original burst.
 	s.root.position += Vector3(-2.0, 3.0, 4.0)
 	s.root.rotation.y -= 0.28
@@ -995,8 +1006,10 @@ func _ordnance_surface(root: Node, look: String, detach: bool, glance := false) 
 		far = maxf(far, d)
 		counts[entry[1]] = counts.get(entry[1], 0) + 1
 		_check(d <= limit, "%s %s misses hull by %.4f (limit %.4f)" % [look, entry[1], d, limit])
-	for kind in ["hit pop", "hit flash", "hit fireball", "hit contact core", "hit puff", "hit debris", "hit vent", "hit heat"]:
+	for kind in ["hit pop", "hit flash", "hit fireball", "hit puff", "hit debris", "hit heat"]:
 		_check(counts.has(kind), "%s logs the %s origin" % [look, kind])
+	_check(counts.get("hit flash", 0) == 1 and counts.get("hit fireball", 0) == 1 and not counts.has("hit vent"),
+		look + " has one flash and one fireball with no delayed relight")
 	fx.now = at + 2.0
 	fx._run_later()
 	if puff != null: _check(puff.is_queued_for_deletion(), look + " smoke retires within two seconds of impact")
@@ -1017,12 +1030,19 @@ func _ordnance_shield(root: Node, look: String) -> void:
 	var hd := {"shield": 10.0, "hull": 0.0, "section": "mid"}
 	var tg := WEAP._target(fx, s, s.to_world(s.hull.c), from, true, hd, -1, 1.0, {}, null, {}, true, true)
 	WEAP._impact(fx, look, 3, s, tg, fx.now, Color.WHITE, Vector3.DOWN, hd, 1.0, 0.0)
-	var rows: PackedFloat32Array = fx.pools["spr"].pending
-	var p := Vector3(rows[4], rows[5], rows[6]) if rows.size() >= 7 else Vector3.INF
+	fx._run_later()
+	var hits: Vector4 = s._hits[s._hit_i]
+	var ripple: Vector4 = s._hitw[s._hit_i]
+	var arc_kind := "lw_shield_arc_star" if look == "star" else "lw_shield_arc_torp"
+	var arc := fx.get_node_or_null("fx_weapon_" + arc_kind) as MeshInstance3D
 	var faces: PackedVector3Array = s.hull.tm.get_faces()
-	_check(p.is_equal_approx(tg["p"]) and _distance_to_hull(faces, s.xf().affine_inverse() * p) > s.hull.L * 0.001,
-		look + " pops on the raised shield, not the hull")
-	_check(fx.surface_origins.is_empty() and fx.pools["plate"].particles.is_empty(), look + " shield block makes no hull wound")
+	_check(arc != null and arc.global_position.distance_to(tg["p"]) <= 0.16
+		and _distance_to_hull(faces, s.xf().affine_inverse() * tg["p"]) > s.hull.L * 0.001,
+		look + " arcs on the raised shield, not the hull")
+	_check(ripple.z > 0.0 and Vector3(hits.x, hits.y, hits.z).is_equal_approx(tg["local"]),
+		look + " sends a ripple along the bubble from the impact")
+	_check(fx.surface_origins.is_empty() and fx.pools["plate"].particles.is_empty()
+		and s._marks.is_empty() and _drawn(s._dmg_root, "pilot_kind").is_empty(), look + " shield block makes no hull wound or fire")
 	world.free()
 
 
@@ -1493,6 +1513,7 @@ func run(root: Node, unbound: bool) -> int:
 	for look in ["torp", "rockets"]:
 		_ordnance_surface(root, look, "--ordnance-detached" in OS.get_cmdline_user_args())
 		_ordnance_surface(root, look, false, true)
+	for look in ["rockets", "torp", "star"]:
 		_ordnance_shield(root, look)
 	OS.set_environment("VS_LAYER_SPLIT", old)
 	LAYERS.reset()

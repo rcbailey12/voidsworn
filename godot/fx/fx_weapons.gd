@@ -118,6 +118,8 @@ const FLAME_CAP := 0.70                    # owner ruling: no flame lives longer
 # How far a torpedo hit's light carries (world units; hexes are 17.3 across): about two hexes, so the hulls near it are
 # lit for the length of the flash (audit item 11).
 const TORP_LIGHT_REACH := 36.0
+const ORDNANCE_RUNGS := {"rockets": 0.67, "torp": 1.0, "star": 1.28}
+const ORDNANCE_FIRE_LIFE := 0.22
 # R303: only a brief distortion travels beyond the fireball. No visible disc stands off the hull.
 const HIT_DISTORT_REACH := 7.0
 # The standing scale probe reads this public name. It now measures the brief distortion, not a visible ring.
@@ -3127,7 +3129,9 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		var wound_look: String = tg.get("mark_look", {"plasma_cannon": "plasma", "gsentry": "gflak", "junk": "auto"}.get(lk, lk))
 		var dealt := float(hd["hull"])
 		fx.later(T, func l_mark() -> void: Tg.add_mark(fx, wound_look, w, lp0, ln0, ld, 1.0, dealt, heavy_rupture))
-		if organic.is_empty() and not Tg.squadron and Tg.weight > 0:
+		# Layered explosives already ignite here. Do not relight the wound on the delayed vent.
+		var explosive := LI0 != null and lk in ["torp", "rockets"]
+		if organic.is_empty() and not Tg.squadron and Tg.weight > 0 and not explosive:
 			var vent_col: Color = Tg.acid_colour() if bio else _penetration_tint(Tg, wound_look, col)
 			_penetration_vent(fx, Tg, lp0, ln0, T + HIT_VENT_DELAY, k * Tg.hit_mark_growth(dealt), vent_col,
 				bio or Tg.faction == "ithar", surface)
@@ -3680,6 +3684,7 @@ uniform float impact_tinted = 0.0;
 uniform float impact_clean = 0.0;
 uniform float impact_prism = 0.0;
 uniform bool impact_star = false;
+uniform bool impact_tight = false;
 uniform vec3 impact_tint = vec3(1.0);""")
 	code = SH.patch(code, "float a = floor(frame);", """// The first hot cells unfold before the cool cells. Full white heat ends well before 0.25 s.
 	float body_frame = age < 0.68 ? age * (3.5 / 0.68) : 3.5 + (age - 0.68) * (11.5 / 0.32);
@@ -3711,6 +3716,9 @@ uniform vec3 impact_tint = vec3(1.0);""")
 		float cap = mix(0.72, 0.24, smoothstep(0.0, 1.0 / 60.0, elapsed));
 		ALPHA *= min(cap, mix(1.0, 0.28, impact_body));
 		ALBEDO = vec3(0.62, 0.51, 0.85) * min(dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722)), 1.0);
+	} else if (impact_tight) {
+		ALPHA *= mix(0.66, 0.22, smoothstep(0.0, 1.0 / 60.0, elapsed));
+		ALBEDO = min(ALBEDO, vec3(1.0));
 	}""")
 	fx.dstate["hull_impact_code"] = code
 	return DEATH.route_material(fx, code, rel, true, 0)
@@ -3721,7 +3729,8 @@ uniform vec3 impact_tint = vec3(1.0);""")
 # the "flower" of equal puffs Ryan called "too even and weird" on the deaths (issue 484), and they did the same here.
 static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0, n := Vector3.UP, rung := 0.0,
 		tint := Color(1, 0.55, 0.15), energy := false, flash_life := 0.0, flash_lift := 0.0,
-		use_contact_tint := false, hero := false, flash_light := Callable(), surface_hit := {}, star_cap := false) -> void:
+		use_contact_tint := false, hero := false, flash_light := Callable(), surface_hit := {}, star_cap := false,
+		ordnance_px := 0.0) -> void:
 	var response := _impact_response(src)
 	var contact := tint if use_contact_tint else _impact_color(response, src, tint)
 	var clean: bool = not response.get("hot_plate", false)
@@ -3729,16 +3738,19 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 	var flash_only := flash_life > 0.0
 	var band: String = src.hull.fx_band() if src != null else "cruiser"
 	var target_scale: float = {"small": 0.8, "cruiser": 1.0, "capital": 1.2}[band]
+	var tight := ordnance_px > 0.0 and not star_cap
 	var flash_px: float = (float(LADDER_PX["torp"]) if torpedo else float(LADDER_PX["shell"][2])) * target_scale * ks
-	flash_px = rung if rung > 0.0 else flash_px
+	flash_px = ordnance_px if ordnance_px > 0.0 else (rung if rung > 0.0 else flash_px)
 	var body_px: float = flash_px * (0.72 if energy else (0.86 if torpedo else 0.94))
 	var life := flash_life if flash_only else (0.16 if torpedo else (0.08 if energy else 0.12))
+	if ordnance_px > 0.0:
+		life = 0.10
 	if response.debris == "glass":
 		life = minf(life, 0.12)
 	var lift_from_plate := flash_lift
 	if not flash_only:
 		lift_from_plate = minf(float(src.hull.L) * 0.045, 1.1 * target_scale * ks) if src != null else 0.85
-	var centre := p + n * (lift_from_plate if surface_hit.is_empty() else 0.0)
+	var centre := p + n * (lift_from_plate if surface_hit.is_empty() and ordnance_px <= 0.0 else 0.0)
 	var extent: float = flash_px * DEATH.STAGING_UNITS_PER_PIXEL
 	var pilot_cards: bool = not surface_hit.is_empty() and surface_hit.get("pilot_cards", true)
 	# A reference width per R493 unit of weight, not the old shell row's fixed floor.
@@ -3749,7 +3761,7 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 	var spin: float = fx.rng.randf() * TAU
 	var shape := Vector2(fx.rng.randf_range(0.9, 1.25), fx.rng.randf_range(0.85, 1.1))
 	for body in [false, true]:
-		if body and (flash_only or not response.fire_body):
+		if body and (flash_only or (not response.fire_body and not tight)):
 			continue
 		var rel: String = ("weapons/impact/" if torpedo else "weapons/macro/") + ("impact_" if body else "flash_")
 		var at: float = T + (0.012 if body else 0.0)
@@ -3776,6 +3788,15 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			var duration: float = (0.30 if energy else (0.65 if torpedo else 0.46)) if body else (1.2 if lift else ((0.50 if torpedo else 0.42) if soft else life))
 			if not surface_hit.is_empty():
 				fx.record_surface_origin(src, "hit fireball" if body else "hit flash", origin, frame)
+			if tight:
+				duration = ORDNANCE_FIRE_LIFE if body else life
+				var px := body_px if body else flash_px
+				var pic := PILOT.impact_blast(fx, src, origin, normal, at, px * DEATH.STAGING_UNITS_PER_PIXEL,
+					px, duration, soft, body, frame, anchor, false, true)
+				if pic != null:
+					if not body:
+						(pic.material_override as ShaderMaterial).set_shader_parameter("metal_mote_tint", contact)
+					return
 			if pilot_cards:
 				var share := PILOT.IMPACT_FIRE_SHARE if body else 1.0
 				var pic := PILOT.impact_blast(fx, src, origin, normal, at, pilot_world * share, pilot_px * share,
@@ -3783,7 +3804,7 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 				if pic != null: return
 			if body and star_cap:
 				duration = 0.14
-			if body and not star_cap:
+			if body and not star_cap and not tight:
 				var LYC = preload("res://fx/fx_layers.gd").mod("core")   # issue 2419: the core layer's fire body (off: nothing)
 				if LYC != null:
 					LYC.hit_body(fx, src, origin, normal, at, duration, body_px, soft, (1.0 if soft else 3.8), contact, energy, flash_px, frame)
@@ -3806,6 +3827,7 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			mat.set_shader_parameter("impact_prism", response.get("prism", 0.0))
 			mat.set_shader_parameter("impact_tint", Vector3(contact.r, contact.g, contact.b))
 			mat.set_shader_parameter("impact_star", star_cap)
+			mat.set_shader_parameter("impact_tight", tight)
 			# Include the bloom in the flash booking; the body stays inside that footprint.
 			mat.set_shader_parameter("size_divisor", 1.0 if body else (0.98 if soft else 1.35))
 			# Crop to the baked fireball, rather than stretching its three outer smoke lobes over the ship.
@@ -3816,8 +3838,8 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			mat.set_shader_parameter("intensity", (FLASH_LIFT_POWER if lift and not body else calm_power) if soft else (3.8 if body else 5.2))
 			mat.set_shader_parameter("soft_flash", 1.0 if soft else 0.0)
 			# The fire expands out of the actual impact face. Keep its recorded root on that face.
-			mi.global_position = origin + (normal * 0.16 * target_scale if body and surface_hit.is_empty() else Vector3.ZERO)
-			if not body:
+			mi.global_position = origin + (normal * 0.16 * target_scale if body and surface_hit.is_empty() and ordnance_px <= 0.0 else Vector3.ZERO)
+			if not body and not tight:
 				var LY = LAYERS.mod("flash")
 				if LY != null:
 					LY.hit(fx, mi, p if surface_hit.is_empty() else origin, normal, origin, at, flash_px, 0.98 if soft else 1.35,
@@ -3840,13 +3862,22 @@ static func _big_hit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, sta
 	var gk: float = float(tg.get("gk", 1.0))
 	var rk: float = 0.65 if lk == "rockets" else 1.0
 	var m: float = gk * rk
-	var star_cap := star and LAYERS.on("impact")
+	var impact_layer = LAYERS.mod("impact")
+	var layered := impact_layer != null and ORDNANCE_RUNGS.has(lk)
+	var star_cap := star and layered
+	var blast_px := 0.0
+	if layered:
+		var weight: float = load("res://fx/layers/book.gd").size(fx, hd)
+		var width := 29.0 * weight * sqrt(gk)
+		if Tg != null: width = minf(width, float(Tg.hull.L) * 0.24 / DEATH.STAGING_UNITS_PER_PIXEL)
+		blast_px = width * float(ORDNANCE_RUNGS[lk])
 	var light := func(booked: bool) -> void:
-		fx.light(p if surface else p + n * 0.9 * k, T, 0.12 if star_cap else 0.42, 2.0 if star_cap else HULL_LIGHT,
+		var peak := 1.8 * float(ORDNANCE_RUNGS[lk]) if layered else HULL_LIGHT
+		fx.light(p if surface or layered else p + n * 0.9 * k, T, 0.12 if layered else 0.42, peak,
 			tint, 0, TORP_LIGHT_REACH * m * (0.45 if star_cap else 1.0), booked)
 	_staged_hit(fx, Tg, p, T, true, m, n, 0.0, tint, star, 0.0, 0.0, false, hero_torp, light if hero_torp else Callable(),
-		tg if surface else {}, star_cap)
-	_note(fx, "flash", "torp", Vector3.ZERO, n, 0.16, ladder_px(lk, 3, tg))
+		tg if surface else {}, star_cap, blast_px)
+	_note(fx, "flash", "torp", Vector3.ZERO, n, 0.10 if layered else 0.16, blast_px if layered else ladder_px(lk, 3, tg))
 	if response.debris != "drop":
 		_throw_sparks(fx, p if surface else p + n * 0.2 * k, n, n, T, k, _spark_faction(Tg), int(round(28.0 * m)), 38.0, 0.75, "torp")
 	_throw_debris(fx, p, n, n, T, k, int(round(9.0 * m)), 18.0, 0.28, 0.9, "torp",
@@ -3855,7 +3886,6 @@ static func _big_hit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, sta
 		_impact_embers(fx, p if surface else p + n * 0.2 * k, n, T + 0.1, k, int(round(10.0 * m)), "torp", response, Tg)
 	if star and response.debris != "drop":
 		# The little sun breaks into glinting glass and light after the core flash.
-		var impact_layer = LAYERS.mod("impact")
 		if impact_layer == null or not impact_layer.star_fracture(fx, Tg, p, n, T, tint, hd):
 			for j in _amount(fx, 8):
 				var ray := _outward(n, fx.rcone(n, 1.0), 0.2)
@@ -3863,13 +3893,12 @@ static func _big_hit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, sta
 					16, ray * fx.rng.randf_range(16.0, 30.0) * k, 0.75, 0.0, 0.0, 15.0)
 			fx.spr(p + n * 0.4 * k, T + 0.12, 0.50, tint, 1.6, 1.8 * k, 0.5 * k, 13, Vector3.ZERO, 0.0, 0.0, 0.0, 23.0)
 	else:
-		var impact_layer = LAYERS.mod("impact")
 		if impact_layer != null and lk in ["torp", "rockets"]:
 			impact_layer.ordnance_smoke(fx, load("res://fx/fx_weapons.gd"), Tg, tg, T + 0.08, k * m, response)
 		else:
 			_impact_gas(fx, p + n * 0.3 * k, n, T + 0.08, k, Color(0.36, 0.34, 0.33), 3, 4.5 * m, "torp", 0.30, response)
 		_heat_spot(fx, p if surface else p + n * 0.3 * k, T + 0.1, k, 1.6 * m, "torp", 12.0 * m, 1.8, Tg, frame)
-	fx.dst(p, T, 0.18, k, HIT_DISTORT_REACH * k, 0, 0.28)
+	fx.dst(p, T, 0.18, k, HIT_DISTORT_REACH * k, 0, 0.10 if layered else 0.28)
 	if not hero_torp:
 		light.call(false)
 	fx.shake(T,0.4,p); fx.hit_pause(T,4); fx.punch(T,0.012,p)
@@ -3885,8 +3914,8 @@ static func _crit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, w := 2
 	var frame = tg.get("surface_frame")
 	var surface := frame is Transform3D
 	if surface:
-		_staged_hit(fx, Tg, p, T, false, k, n, 40.0, glow, false, 0.25, 0.0, true, false, Callable(), tg)
 		if not ordnance:
+			_staged_hit(fx, Tg, p, T, false, k, n, 40.0, glow, false, 0.25, 0.0, true, false, Callable(), tg)
 			_impact_gas(fx, p, n, T + 0.05, k, glow, 1, 2.1, "shell", 0.28, response, Vector3.ZERO, Tg, frame)
 	elif response.get("hot_plate", false):
 		_impact_flash(fx, Tg, p, n, T, k, 6.0 * k, 0.25, glow, 40.0, response, 0.5 * k)
@@ -3900,7 +3929,7 @@ static func _crit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, w := 2
 	if with_sparks and response.debris != "drop":
 		_throw_sparks(fx, p, n, n, T, k * 1.2, _spark_faction(Tg), 10, 18.0, 0.8, "shell")
 	_throw_debris(fx, p, n, n, T, k, 3, 8.0, 0.2, 0.8, "shell", Tg.faction if Tg != null else "metal", false, Tg, frame)
-	fx.light(p if ordnance else p + n * 2.0 * k, T, 0.3, 7.5, glow, 0)
+	fx.light(p if ordnance else p + n * 2.0 * k, T, 0.12 if ordnance else 0.3, 1.3 if ordnance else 7.5, glow, 0)
 	fx.shake(T,0.15,p); fx.hit_pause(T,2); fx.punch(T,0.006,p)
 
 

@@ -3,7 +3,7 @@ extends RefCounted
 
 const BOOK := preload("res://fx/layers/book.gd")
 const FXW := preload("res://fx/fx_weapons.gd")
-const PILOT := preload("res://fx/layers/pilot.gd")
+const LOOK := preload("res://fx/faction_look.gd")
 
 const STAR := ["lw_body_core_star", "lw_body_glints_star"]
 const CARD_PX := 34.0 # the occupied part of the cell is about 11 px wide at the battle camera
@@ -35,7 +35,8 @@ static func card(fx, node: Node3D, kind: String, layer: int, shape: Vector2, opa
 	var mat: ShaderMaterial = FXW._weapon_gas_material(fx, kind)
 	mat.shader = FXW._weapon_body_shader(fx)
 	mat.set_shader_parameter("star_piece", float(layer))
-	mat.set_shader_parameter("seam_glass", PILOT.SEAM_GLASS)
+	var seam: Color = LOOK.of("ithar")["star_seam_glass"]
+	mat.set_shader_parameter("seam_glass", Vector3(seam.r, seam.g, seam.b))
 	mat.set_shader_parameter("min_pixels", CARD_PX)
 	mat.set_shader_parameter("pic_shape", shape)
 	mat.set_shader_parameter("opacity", opacity)

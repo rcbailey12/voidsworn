@@ -90,6 +90,7 @@
     "rift_shape": "facet",
     "fragment_paint": [0.53, 0.61, 0.66],
     "wound_kind": 2,
+    "star_seam_glass": [0.08, 0.12, 0.15],
     "interior": {"skin": {"role": "glass", "roughness": 0.32}, "roles": {"glass": [0.32, 0.32, 0.32], "glass_strut": [0.36, 0.37, 0.36], "wall": [0.40, 0.38, 0.35], "deck": [0.34, 0.33, 0.31], "frame": [0.30, 0.31, 0.30], "machinery": [0.30, 0.29, 0.28], "core": [0.06, 0.075, 0.07]}, "wall_max": 0.45, "unlit": ["frame"], "core_rgb": [0.35, 1.0, 0.64], "core_strength": 3.0, "zone_tint": {"gw_in_amber": [1.5, 1.0, 0.45], "gw_in_green": [0.6, 1.35, 0.85], "gw_in_violet": [1.15, 0.65, 1.5], "cd5_amber": [1.5, 1.0, 0.45], "cd5_green": [0.6, 1.35, 0.85], "cd5_violet": [1.15, 0.65, 1.5]}, "crystal_glow": {"gw_in_amber": [1.0, 0.55, 0.12], "gw_in_green": [0.25, 1.0, 0.55], "gw_in_violet": [0.6, 0.25, 1.0], "cd5_amber": [1.0, 0.55, 0.12], "cd5_green": [0.25, 1.0, 0.55], "cd5_violet": [0.6, 0.25, 1.0]}, "glow": {"rgb": [0.35, 1.0, 0.64], "strength": 0.6, "share": 0.35}, "light_area_max": 0.25},
     "wound": {"kind": 4, "rim_style": "facet", "scorch_col": [0.8, 0.86, 0.95], "rim_metal": [0.82, 0.88, 0.96], "interior_lift": [0.34, 0.335, 0.32], "interior_accent": [0.7, 0.95, 0.88], "interior_pattern": 4, "interior_rough": 0.12, "soot_weight": 0.0, "wreck_soot": 0.0, "wall_max": 0.45},
     "weapon": [0.92, 0.96, 1.0],
