@@ -5,7 +5,7 @@ Not for merge: this branch exists so Muse can read the pictures. Each file name 
 
 - 2878r3_*: Glasswright I15_11 (today, G2, G2s, G3, G3s) and Chorus B21_11 (today, A3, C1+A3b) at cam 26, variant bake at 2d0c41e2. Ryan picked G3s; Chorus waits.
 - ryan_*: Ryan's own crops with his join questions (issue 2894).
-- 2533r26_*: one-model deaths at 6fcdf808 (Sunward, Glasswright, Glasswright cut faces). Ryan accepted the Glasswright; the Sunward reads as white haze, not fire (run 27 fixes it).
+- 2533r26_*: one-model deaths at 6fcdf808 (Sunward, Glasswright, Glasswright cut faces). Ryan accepted the Glasswright; the Sunward reads as white haze, not fire (run 27 fixes it). 2533r27_*: run 27 at 863c8d7b, the Sunward death as fire.
 - 2483_*: Sunward Hammer (V17_37) and Hearth (V18_51), installed in game, cams 26 and 170.
 - 2822r3_*: weapon wave 2 impacts on hull and shield, star torpedo close.
 - 2861r3_*: anchor overlay sheets for the six faction pilots (effect anchors, not part joins).
