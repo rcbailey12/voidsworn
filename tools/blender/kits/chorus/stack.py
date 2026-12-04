@@ -450,7 +450,11 @@ def _satin_scutes(c, zone, layers):
         nt.links.new(crown, tint.inputs[0])
         nt.links.new(col, tint.inputs[1])
         tint.inputs[2].default_value = (.76, .72, .70, 1.)
-        col = tint.outputs[0]
+        mouth = node(nt, 'ShaderNodeAttribute', attribute_name='scute_sac_mouth').outputs['Fac']
+        # Only the inside wall darkens. The puckered lip shares the crown's
+        # colour and coat, so the opening has no bright outline or iris.
+        inner = ramp(nt, mouth, .16, .90)
+        col = mixc(nt, tint.outputs[0], (.013, .005, .003), inner)
         # Keep the fine keratin and pore relief but none of the parallel
         # growth lines in the stock progress-driven height map.
         height = math_(nt, 'MULTIPLY', grain, -.18)
@@ -462,6 +466,7 @@ def _satin_scutes(c, zone, layers):
         dry = math_(nt, 'ADD', .69, math_(nt, 'MULTIPLY', mottle, .17))
         dry = math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', crest, .07))
         rough = _satin_roughness(nt, dry, ramp(nt, recess, .12, .66), .24)
+        rough = _satin_roughness(nt, rough, inner, .76)
     elif zone in HARD_ZONES:
         # Horn and scars have no scute depth mask. Use tight contact AO for
         # their creases, with a small coat change across exposed faces.

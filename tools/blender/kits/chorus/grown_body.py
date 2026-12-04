@@ -17,17 +17,30 @@ def flank_seats(K):
     return seats
 
 
+def sac_mouth(a, b):
+    """A puckered opening in the crown, looking down the stock sac axis."""
+    u, v = a / .27, (b - .24 * a) / .31
+    angle = math.atan2(v, u)
+    r = math.hypot(u, v) / (1 + .14 * math.sin(3 * angle + .4) + .09 * math.sin(angle))
+    hollow = ease((1.04 - r) / .77)
+    # One lip curls over farther than the other. There is no added rim and
+    # the muzzle is an off-centre fold rising out of the dark inner wall.
+    lip = .045 * ease((1.42 - r) / .31) * ease((r - .76) / .32) * (.5 + .5 * math.sin(angle + .6))
+    muzzle = .15 * hollow * math.exp(-((u + .30 - .22 * v) / .47) ** 2 - ((v - .28) / .21) ** 2)
+    return lip + muzzle - .50 * hollow, hollow
+
+
 def flank_relief(point, seats):
-    """Full sac crowns on broad tissue roots, all in the loft's own skin."""
-    lift, damp, carry, skin = Vector((0, 0, 0)), 0., 0., 0.
+    """Rounded sac crowns on the run 9 roots, all in the loft's own skin."""
+    lift, damp, carry, skin, mouth = Vector((0, 0, 0)), 0., 0., 0., 0.
     for centre, n, u, v, radius in seats:
         d = (point - centre) / radius
-        facing = ease((d.dot(n) + .98) / .55)
+        depth = d.dot(n)
+        facing = ease((depth + .98) / .55)
         if not facing:
             continue
         a, b = d.dot(u), d.dot(v)
-        # Match the old dome's reach. Set its crown lower on the flank, with
-        # an asymmetric shoulder that dies away with zero slope at the skin.
+        # Keep the asymmetric run 9 shoulders and their fill behind the sac.
         s = (a + .12 + .14 * b) / 1.19
         t = (b + .23 + .10 * a - .06 * a * a) / 1.24
         lobe = max(0., 1 - s * s - t * t) ** 1.55
@@ -47,13 +60,20 @@ def flank_relief(point, seats):
         crease = (math.exp(-((t + .46 + .22 * s * s) / .12) ** 2)
                   * ease((.64 - abs(s + .14)) / .49) * lobe)
         rise = 1.20 * lobe + .32 * root * (1 - lobe) - .075 * folds - .14 * crease
+        # Round out the sides of the crown at the original dome's seat and
+        # scale. Fade before the shoulder so the grown join is left intact.
+        crown = 1.29 * math.sqrt(max(0., 1 - a * a - (b / .96) ** 2))
+        rise += max(0., crown - depth - 1.20 * lobe) * ease((lobe - .23) / .43)
+        inset, hollow = sac_mouth(a, b)
+        rise += inset
         lift += n * (radius * facing * rise)
         damp = max(damp, facing * max(.78 * folds, crease))
         carry = max(carry, facing * ease((lobe + .62 * root) / .86))
-        # Thin skin at the lower crown. Ease all the way back to the same
+        # Thin skin across the crown. Ease all the way back to the same
         # body colour at the root, with no painted edge or separate zone.
         skin = max(skin, facing * ease(lobe) * ease((.43 - t) / .88))
-    return lift, damp, carry, skin
+        mouth = max(mouth, facing * hollow)
+    return lift, damp, carry, skin, mouth
 
 
 def small_roots(K):
