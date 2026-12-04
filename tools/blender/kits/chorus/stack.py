@@ -382,6 +382,10 @@ def _look_variant():
     variant = os.environ.get('R209_LOOK_VARIANT', '')
     if not variant:
         return ''
+    import sys
+    # The stack-cover self-test loads this file without tools/blender/kits on sys.path (2878 r3 armour bake, A1).
+    kits = str(Path(__file__).resolve().parent.parent)
+    if kits not in sys.path: sys.path.insert(0, kits)
     from chorus.armour_variants import ARMOUR, FUSED_SPINE
     if variant not in ('C1', 'C2', 'C3', 'C4', 'C5', *ARMOUR):
         raise ValueError(f'unknown Chorus look variant {variant!r}')
