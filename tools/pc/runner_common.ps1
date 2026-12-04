@@ -672,6 +672,51 @@ function Set-RunnerSparseProfile($repo, $patterns) {
   $now = @(Get-ManagedSparseExclusions $repo)
   if (((Code-CheckoutPatterns $now) -join "`n") -cne (@($patterns) -join "`n")) { throw 'sparse checkout profile change did not apply; checkout kept as is' }
 }
+function Get-DeliverySparseChanges($repo, $excluded) {
+  # Read actual paths, not quoted status output or collapsed untracked directories.
+  $encoding = [Console]::OutputEncoding
+  try {
+    [Console]::OutputEncoding = $utf8
+    $status = @(Read-CleanupGit (@('-C',$repo,'status','--porcelain=v1','-z','--no-renames','--untracked-files=all','--') +
+      @($excluded | ForEach-Object { ":(literal)$_/" })))
+    if ($gitExit -ne 0) { throw 'could not check for work in sparse checkout exclusions' }
+  } finally { [Console]::OutputEncoding = $encoding }
+  foreach ($line in (($status -join '') -split "`0")) {
+    if ($line) { $line.Substring(3) }
+  }
+}
+function Expand-DeliverySparseProfile($repo) {
+  $prep = Read (Join-Path $out 'prepare.json') | ConvertFrom-Json
+  if (-not $prep.sparsePatterns -or $prep.repo -ne $repo) { return }
+  $excluded = @(Get-ManagedSparseExclusions $repo)
+  $normal = @(Code-CheckoutPatterns $excluded) -join "`n"
+  if (-not $normal -or $normal -cne ($prep.sparsePatterns -join "`n")) { return }
+  $paths = @(Get-DeliverySparseChanges $repo $excluded)
+  if (-not $paths.Count) { return }
+  # Non-cone patterns are ordered. Include only the changed paths, even in very large excluded folders.
+  $extra = @($paths | ForEach-Object { '/' + ($_ -creplace '([\\*?\[\] ])', '\$1') })
+  $wide = (@($normal) + $extra) -join "`n"
+  Put (Join-Path $out "sparse-delivery-$($prep.run).json") (@{ normal = $normal; wide = $wide } | ConvertTo-Json)
+  Put (Join-Path $repo '.git/info/sparse-checkout') "$wide`n"
+  Must-Git @('-C',$repo,'sparse-checkout','reapply')
+  foreach ($path in $paths) { Log "widened checkout for $path" }
+}
+function Restore-DeliverySparseProfile($repo, $run) {
+  if ($run -cnotmatch '\A[0-9a-f]{32}\z') { return }
+  $receipt = Read (Join-Path $out "sparse-delivery-$run.json")
+  if (-not $receipt) { return }
+  $profile = $receipt | ConvertFrom-Json
+  $file = Join-Path $repo '.git/info/sparse-checkout'
+  if ((Read $file) -cne $profile.wide) { return }
+  $excluded = @($codeCheckoutDirs | Where-Object { ($profile.normal -split "`n") -ccontains "!/$_/" })
+  if (@(Get-DeliverySparseChanges $repo $excluded).Count) {
+    # Leave pending work visible for failed-run recovery. Restore after recovery saves that work.
+    Log 'sparse checkout still widened for undelivered work; files kept'
+    return
+  }
+  Set-RunnerSparseProfile $repo ($profile.normal -split "`n")
+  Log 'restored normal sparse checkout profile'
+}
 function Get-RepoCleanupState($repo, $mirror, $patterns = @(), $allowWork = $false, $forRemoval = $false) {
   if ((Get-Item -LiteralPath $repo -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'checkout is a linked path' }
   $gitDir = Join-Path $repo '.git'
@@ -3050,6 +3095,7 @@ function Complete-CodexFailedRun($repo, $folder, $state, [switch]$Real) {
   $receipt = Join-Path $folder "recovered-$($state.run).txt"
   if (Test-Path -LiteralPath $receipt) { return }
   Save-CodexFailedCheckout $repo $folder $state.branch $state.run
+  Restore-DeliverySparseProfile $repo $state.run
   # Only a non-partial commit that made it through the normal delivery guard is eligible.
   # This retry does not turn a failed or crashed run into a passed delivery or release a chain.
   $rescue = Read (Join-Path $folder 'rescue_commit.txt')
@@ -3707,7 +3753,7 @@ try {
     Put (Join-Path $out 'base_commit.txt') $base
     Put (Join-Path $out 'branch_tip.txt') $(if ($continuing) { $earlier })
     $run = (Read (Join-Path $out 'status.json') | ConvertFrom-Json).run
-    $record = @{ run = $run; branch = $br; repo = $repo; refs = $tips; checkout = $base; reuse = $reuse;
+    $record = @{ run = $run; branch = $br; repo = $repo; refs = $tips; checkout = $base; reuse = $reuse; sparsePatterns = $patterns;
       mirror = $mirror; mirrorLocks = 1; exactFetchAttempts = $received.fetchAttempts; watchdogVersion = $env:PC_PREPARED_TOOLS_VERSION }
     # This receipt authorizes lane checkout recovery only. A warm slot keeps unproven work via its own reset.
     if (-not $warm -and $env:PC_RUNNER_LOCKED_ISSUE -and (Test-Path -LiteralPath (Join-Path $out 'status.json') -PathType Leaf)) {
@@ -3946,6 +3992,8 @@ try {
       State 'failed' $mergeFailure
       exit 13
     }
+    # Both launchers run this check before their first git add, and again after staging.
+    if ($args[3] -ne 'staged') { Expand-DeliverySparseProfile ([IO.Path]::GetFullPath($repo)) }
     exit 0
   }
   elseif ($mode -eq 'board-dryrun') {
@@ -4578,6 +4626,10 @@ try {
   elseif ($mode -eq 'finish') {
     $script:out = $args[1]; $code = $args[2]; $partial = $args[3]; $push = $args[4]; $checks = $args[5]
     $old = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
+    if ($args[6]) {
+      try { Restore-DeliverySparseProfile $args[6] $old.run }
+      catch { Log "sparse checkout restore failed: $($_.Exception.Message)" }
+    }
     $status = 'failed'; $reason = "runner exit $code"
     $confirmedPush = ''
     $reviewComment = ''; $finishExit = 0
