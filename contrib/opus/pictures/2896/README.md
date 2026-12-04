@@ -9,4 +9,4 @@ Not for merge: this branch exists so Muse can read the pictures. Each file name 
 - 2483_*: Sunward Hammer (V17_37) and Hearth (V18_51), installed in game, cams 26 and 170.
 - 2822r3_*: weapon wave 2 impacts on hull and shield, star torpedo close.
 - 2861r3_*: anchor overlay sheets for the six faction pilots (effect anchors, not part joins).
-- sky_r15_*, sky_r17b_*: battle sky look-dev (Hollow Sun, galaxy) at cams 26 and 170; r17b includes the Sun size 2x row.
+- sky_r15_*: battle sky look-dev (Hollow Sun, galaxy) at cams 26 and 170, run 15. Run 18 pictures are rendering; the Board adds them when they land.
