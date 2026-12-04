@@ -10,3 +10,5 @@ Not for merge: this branch exists so Muse can read the pictures. Each file name 
 - 2822r3_*: weapon wave 2 impacts on hull and shield, star torpedo close.
 - 2861r3_*: anchor overlay sheets for the six faction pilots (effect anchors, not part joins).
 - sky_r15_*: battle sky look-dev (Hollow Sun, galaxy) at cams 26 and 170, run 15. Run 18 pictures are rendering; the Board adds them when they land.
+
+- 2822r4b/: weapon effects wave 2 in-game clips at 42b68c0e, cam 26. Top row each sheet = old path (layer switch off), bottom = new layers. Torpedo and rocket hits, star torpedo on a Glasswright hull. Stage: pre-merge capture.
