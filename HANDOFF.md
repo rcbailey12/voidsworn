@@ -32,8 +32,9 @@ cohesion sheet (relay pc-out-cohesion1204); the Board reviews that sheet before 
   the close-ups (pc-out-2866r8close).
 - 2958 Chorus sacs track with a flexing root (Ryan's pick; PR 2962, d1e41157): review the clip (pc-out-2958r1).
 - 2959 Glasswright weapons (PR 2960): Ryan picked the Iris aperture as the fixed forward lance and rib emitters for every
-  tracking gun (21:20 UTC), and asked for variations (21:24 UTC). Run 2's ribs read as fingers; run 3 (five rib
-  variants R1 to R5) is queued. Show Ryan the run 3 sheet, then file the build into the ithar kit.
+  tracking gun (21:20 UTC), and asked for variations (21:24 UTC). Ryan 21:37 UTC: the Iris must open in the ship's own
+  bow (not a bridge in front) and the ribs read as a purple blob. Run 3b (Iris in the bow, five rib variants shown on the
+  whole ship at camera 26) is running. Show Ryan its sheet, then file the build into the ithar kit.
 - 2937 warm import r3 (PR 2943): reapplied on top of the write ledger; queued.
 - Older open PRs 2931, 2923, 2922, 2920, 2913: read each newest Board comment for its state.
 
