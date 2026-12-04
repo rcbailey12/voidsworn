@@ -350,4 +350,8 @@ def main(job, cell, ship_json, masks=None):
 
 if __name__ == '__main__':
     args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
+    if args[:1] == ['--station']:
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'blender', 'kits', 'hegemony_station'))
+        from neutral_checks import detail
+        sys.exit(detail(args[1]))
     sys.exit(main(*args[:3]))
