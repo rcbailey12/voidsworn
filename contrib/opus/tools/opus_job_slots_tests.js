@@ -420,6 +420,127 @@ function originCase({ tmp, source, attempt, run }, { one, two }, state) {
   console.log('PASS slot origin check: ' + state);
 }
 
+async function rehabilitate({ vt, source, attempt, run, runScript }, { one, two }) {
+  const prior = attempt('prior', 1);
+  const opts = { OJ_SLOT_KIND: 'gpu', PC_TEST_SLOT_OWNER_PID: String(process.pid) };
+  const call = (...args) => run(opts, ...args).out;
+  assert.match(call('slot', prior, 'codex', one), /slot checkout codex/);
+  const repo = read(path.join(prior, 'slot_repo.txt')).trim();
+  const dir = path.dirname(repo), name = path.basename(dir), marker = path.join(dir, 'hold.txt');
+  const ref = 'refs/heads/codex/issue-2486';
+  const commit = (folder, msg) =>
+    git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-q', '--allow-empty', '-m', msg], folder);
+  git(['switch', '-qc', ref.slice(11)], repo);
+  commit(repo, 'job');
+  const head = git(['rev-parse', 'HEAD'], repo);
+  function hold(reason, used, job) {
+    const text = `${reason}; the slot is kept as it is\nlast use: ${used} ${job}\nThe Board removes this file once it has looked.\n`;
+    write(marker, text);
+    return text;
+  }
+  call('slotrelease', prior);
+  const historyHold = hold(`the last job left HEAD at ${head}, which no mirror branch holds; ${ref} at ${head}, which no mirror branch holds in ${repo}`, prior, 'codex');
+  const recRoot = path.join(vt, 'board/gpu_slot_recovery');
+  const mirror = path.join(vt, 'repo-mirror.git');
+  assert.match(call('slotrehabilitate', name), /hold kept/);
+  assert.equal(read(marker), historyHold);
+  const later = path.join(vt, 'publisher');
+  git(['clone', '-q', '--branch', ref.slice(11), repo, later]);
+  commit(later, 'later job');
+  git(['--git-dir', source, 'fetch', '-q', later, 'HEAD:' + ref]);
+  assert.match(call('slotrehabilitate', name, 'dry'), /hold kept/);
+  assert.equal(git(['--git-dir', mirror, 'for-each-ref', ref]), '', 'dry does not fetch the missing ref');
+  const dirty = path.join(repo, 'unique.txt');
+  write(dirty, 'keep');
+  assert.match(call('slotrehabilitate', name), /not clean/);
+  assert(!fs.existsSync(recRoot));
+  fs.unlinkSync(dirty);
+  const ignoredWork = path.join(repo, 'godot/assets/ships/Other/private.glb');
+  write(ignoredWork, 'not a cache');
+  assert.match(call('slotrehabilitate', name), /unproven ignored files/);
+  assert(!fs.existsSync(recRoot));
+  fs.unlinkSync(ignoredWork);
+  assert.match(call('slotrehabilitate', name), /hold released.*HEAD reachable/);
+  assert.equal(git(['--git-dir', mirror, 'rev-parse', ref]), git(['rev-parse', 'HEAD'], later));
+  assert.equal(git(['rev-parse', 'HEAD'], repo), head, 'release does not reset the checkout');
+  assert(!fs.existsSync(marker));
+  const records = () => fs.readdirSync(recRoot).map(key => {
+    const folder = path.join(recRoot, key);
+    return { folder, ...JSON.parse(read(path.join(folder, 'rehabilitated.json'))) };
+  });
+  assert.deepEqual(records().map(({ head: sha, status, hold, files }) => [sha, status, hold, files]),
+    [[head, [], historyHold, []]]);
+
+  const code = 'V16_37', pilot = path.join(vt, 'pilots'), ship = path.join(pilot, 'ship_' + code);
+  const used = path.join(ship, 'out_slot_20261204_105645_7517908'), out = path.join(ship, 'out');
+  fs.mkdirSync(used, { recursive: true });
+  const result = run(opts, 'slot', used, 'ship', two);
+  assert.equal(result.status, 0, result.out);
+  assert.equal(read(path.join(used, 'slot_repo.txt')).trim(), repo);
+  const checkout = read(path.join(used, 'slots.txt'));
+  const pass = `start pilot ${code} main today\ninputs STAGES=6_lod 7_export SETS=battle\nslot ${name} taken for ${used} (holder 1)\ndone PASS today\n`;
+  const manifest = '{"ships":{"V16_37":{}}}\n';
+  const asset = 'godot/assets/ships/manifest.json', installed = `godot/assets/ships/${code}/${code}.glb`;
+  const backup = 'godot/.stage7-replaced-example/previous/asset_manifest.json';
+  const stageLock = path.join(repo, 'godot/.stage7.lock');
+  write(path.join(repo, asset), manifest);
+  write(path.join(repo, backup), 'old manifest\n');
+  write(stageLock, '');
+  write(path.join(repo, installed), 'exported hull');
+  write(path.join(out, 'installed', code, code + '.glb'), 'exported hull');
+  write(path.join(out, 'slot_checkout.txt'), checkout);
+  write(path.join(out, 'installed_manifest.json'), manifest);
+  write(path.join(out, 'result.txt'), pass.replace('done PASS', 'done FAILED'));
+  call('slotrelease', used);
+  const shipHold = hold(`the last job's leftovers in ${repo} could not be saved (over cap)`, used, 'ship');
+  assert.match(call('slotrehabilitate', name), /did not record PASS/);
+  write(path.join(out, 'result.txt'), pass);
+  assert.match(call('slotrehabilitate', name), /not proven on its relay branch/);
+
+  const relayWork = path.join(vt, 'relay-work'), relayOrigin = path.join(vt, 'relay-origin.git');
+  const branch = 'pc-out-pilot-r9', runName = 'r2_20261204_164233';
+  git(['init', '-q', '-b', branch, relayWork], vt);
+  const relayed = path.join(relayWork, runName, 'out', 'ships', code);
+  for (const f of ['result.txt', 'slot_checkout.txt', 'installed_manifest.json']) write(path.join(relayed, f), read(path.join(out, f)));
+  git(['add', '-A'], relayWork);
+  commit(relayWork, 'relay');
+  git(['clone', '-q', '--bare', relayWork, relayOrigin], vt);
+  git(['clone', '-q', '--mirror', relayOrigin, path.join(vt, 'relay-mirror.git')], vt);
+  write(path.join(pilot, runName, 'relay.txt'), `receipt place: relay/${branch} ${runName}\n`);
+  opts.PC_TEST_RELAY_SOURCE = relayOrigin;
+  const relayTip = git(['rev-parse', 'HEAD'], relayWork);
+  git(['--git-dir', relayOrigin, 'update-ref', '-d', 'refs/heads/' + branch]);
+  assert.match(call('slotrehabilitate', name), /not proven on its relay branch/);
+  git(['--git-dir', relayOrigin, 'update-ref', 'refs/heads/' + branch, relayTip]);
+  write(dirty, 'keep');
+  assert.match(call('slotrehabilitate', name), /not proven rebuildable: unique.txt/);
+  assert.equal(read(marker), shipHold);
+  fs.unlinkSync(dirty);
+  const lockScript = path.join(vt, 'test-stage7-lock.ps1');
+  write(lockScript, [
+    'param($Head, $Name, $Lock)',
+    '$f = [IO.File]::Open($Lock, "Open", "ReadWrite", "None")',
+    'try { & $Head slotrehabilitate $Name } finally { $f.Dispose() }',
+  ].join('\n'));
+  assert.match(runScript(lockScript, opts, headScript, name, stageLock).out, /hold kept.*\.stage7\.lock/);
+  assert.equal(records().length, 1);
+  assert.match(call('slotrehabilitate', name, 'dry'), /hold would release.*relayed stage 7/);
+  assert.equal(records().length, 1, 'dry writes no record');
+  assert.match(call('slotrehabilitate', name), /hold released.*relayed stage 7/);
+  const saved = records().find(row => row.hold === shipHold);
+  assert.equal(saved.head, two);
+  assert(saved.status.includes(' M ' + asset));
+  for (const f of [asset, installed, backup, 'godot/.stage7.lock']) assert(saved.files.includes(f), f);
+  assert.match(saved.relay, /relay\/pc-out-pilot-r9/);
+  assert.equal(read(path.join(saved.folder, 'original_repo', installed)), 'exported hull');
+  assert(!fs.existsSync(marker));
+  const next = attempt('next', 2);
+  assert.match(call('slot', next, 'next', one), /slot repo seeded/);
+  assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo, 'next job can use the released slot');
+  call('slotrelease', next);
+  console.log('PASS slot rehabilitation: clean mirror miss and relayed stage 7, with proof before release');
+}
+
 function codexPublished({ tmp, source, attempt, run, runScript }, { one }) {
   const origin = path.join(tmp, 'origin.git');
   const mirror = path.join(tmp, 'repo-mirror.git');
@@ -1085,6 +1206,7 @@ const origins = ['published', 'unpushed', 'descendant', 'unavailable'];
 const cases = {
   sky: ({ tmp }) => skyFiles(tmp),
   stage7,
+  rehabilitate,
   ...Object.fromEntries(origins.map(state => [state, (fixture, pins) => originCase(fixture, pins, state)])),
   publication: codexPublished,
   pins: comparePins,
@@ -1121,10 +1243,10 @@ async function main() {
     console.log('SKIP slot fixtures: they need pwsh (Linux CI runs them)');
     return;
   }
-  const order = baseOnly ? ['pins', 'base'] : stageOnly ? ['stage7', 'sky'] : warmOnly
+  const order = process.argv.includes('--rehabilitate-only') ? ['rehabilitate'] : baseOnly ? ['pins', 'base'] : stageOnly ? ['stage7', 'sky'] : warmOnly
     ? ['stage7', ...origins, 'publication', 'pins', 'base', 'fleet', 'sky']
     // Start the largest independent roots first. The dependent cold/reset cases keep the same warm slots.
-    : ['life', 'stage7', 'holds', 'base', 'fleet', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'pins', 'sky'];
+    : ['life', 'stage7', 'holds', 'base', 'fleet', 'rehabilitate', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'pins', 'sky'];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slots-'));
   try {
     const { source, pins } = seedSource(tmp);
