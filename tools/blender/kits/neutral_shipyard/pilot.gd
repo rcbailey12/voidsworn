@@ -105,7 +105,7 @@ func _run() -> void:
 		_put(canvas, await _grab(), Vector2i(960 + i * 480, 395), Vector2i(474, 259))
 	await _stamp(canvas, code, check)
 	var name := shots.path_join(code + "_pilot.png")
-	if PICTURE.save_png(canvas, name, "pre-merge capture") != OK:
+	if preload("res://tools/picture_provenance.gd").save_png(canvas, name, "pre-merge capture") != OK:
 		_fail("Could not save labelled pilot and provenance")
 		return
 	var report := FileAccess.open(shots.path_join(code + "_pilot_metrics.json"), FileAccess.WRITE)
