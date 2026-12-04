@@ -153,33 +153,17 @@ SCALE = 1.0          # every size below is in ship lengths (the recipe's frame: 
 TONE_AT = 1.0
 LAYERS = dict(
     ao_short=.004, ao_long=.025, edge_radius=.0020, edge_gain=26.0,
-    side_dark=.08, grain_scale=260.0, mottle_scale=40.0, grain=.38,
+    side_dark=.08, grain_scale=335.0, mottle_scale=40.0, grain=.75,
     rough=.34, metal=.16, wear=.45, grime=.30, ao_dark=.88, red_tone=0.0,
     parts_ao_dark=.76, recess_streaks=1.5,
     rough_floor=.25, bare_roughness=.19, rough_grain=.12, coat_roughness=.20,
     cavity_roughness=.22, scuff_roughness=.30, mottle_range=.07, plate_tone_range=.08,
-    # hegemony.md 1: the two module sizes (patch_big on the body, patch_small on the small hull plates),
-    # identical on every ship in ship lengths; over-plates (patch_over, a share of .05 of their cells) at the module joints only
-    patch_big=(.070, .048, .038), patch_small=(.032, .021, .018), patch_over=(.085, .055, .045), patch_over_share=.05,
-    patch_region=3.0, patch_seam=.0016, seam_dark=.94,
-    # R243 (Ryan, Nov 13 2026: "Hegemony also pretty rigid and clean"; a hull's order follows its faction's lore): the EVEN GRID
-    # IS THE DIRECTION. The Hegemony is the Registry's fleet, identical by doctrine, so its panels are flush rectangles on a
-    # straight grid with no variation a sister ship would not share. patch_warp, patch_band and patch_split are 0 and stay 0: the
-    # uneven warped grid is the Hullbreakers' opt-in only (R240, PR 682). Never "fix" this order into warp. The Hegemony panels
-    # are drawn by panel_nodes below (the shared patchwork hands them over before it reads any of these three), so the shared
-    # _grid never sees these zeros.
-    patch_warp=0, patch_band=0, patch_split=0,
-    # hegemony.md 1, the module band: where hull sections butt and the rails meet the hull, a double-width seam (about three times
-    # patch_seam), a deeper seam_dark .96 and an AO-driven recess. As built (panel_nodes): the joint between the band's two trim
-    # rings (the sheet's *_bandseam_*, 0.08 world wide: .0038 ship lengths on H10, .0026 on IM5) is seam all across, and a
-    # one-sided seam band_seam / 2 = 1.5 patch_seam wide runs where each ring meets the plating (a full-width seam there covered
-    # the whole 0.10 world ring on the second sandbox bake)
-    band_seam=3.0, band_dark=.96, band_ao=.35, band_grime=.40,
+    # R243: the clean panel grid and the wider module joints are geometry.
     cavity_pow=1.6, wear_lo=.26, wear_hi=.52,
     scuff=.24, scuff_size=.050,                                           # hegemony.md 1: machining and handling marks
     colour_grain=.15, colour_grain_scale=180.0,                           # issue 1413: fine paint tone, kept modest (Board)
-    parts_patchwork=1.0, parts_grid='small', panel_seam=1.0, seam_roughness=.35,         # issue 1413 round 4: big flat fittings carry the small plate grid
-    rivets=0, rivet_pitch=.016, rivet_band=(.0012, .0040),               # hegemony.md 1: flush fasteners, no rivet lines
+    parts_patchwork=1.0,
+    rivets=0,              # flush fasteners come from the model
     trim_size=dict(), trim_aspect=dict(),
     streak_scale=4.0, streak_stretch=60.0, rust_blot=26.0,                # never rust (every zone's rust is 0)
     grime_z=(-.12, -.04), soot_x=(-.50, -.38), soot_aft=.24,              # soot toward the nozzle faces only
@@ -188,9 +172,6 @@ LAYERS = dict(
 # hegemony.md 3 and 4: the paint stays cool and free of rust. Machinery
 # housings and recesses are rougher than the plate and worked trim. Exposed
 # edge metal takes a smoother finish through the shared convex wear mask.
-# grid: the panel grid the zone carries on the hull ('big', 'small' or None: band treatment only, no grid seams of its own).
-# grid_seam: the strength of the painted grid on unplated shell faces. The
-# module_panels slabs carry their own gaps and the bands keep their own joints.
 LEGACY_FINISH_ZONE = 'hgrey'  # Existing A4 atlas supplies its own paint colours and seams.
 LEGACY_ALBEDO_BLEND = .45     # A4 already has painted shadows. Keep the second pass light enough for adjacent fittings.
 LEGACY_COAT = dict(metal=.48)   # issue 2408: an A4 recoat keeps its old metal (it is not part of the authored split)
@@ -200,11 +181,11 @@ LEGACY_COAT = dict(metal=.48)   # issue 2408: an A4 recoat keeps its old metal (
 # worn edges reach about 0.9 and over through the shared wear layer (metal + wear x (1 - metal)), at the cap tone. An authored
 # surface skips the READ metal factor, so these are the game's values.
 _Z = dict(
-    hgrey=dict(rust=0, grime=.32, patchwork=1.0, rough=.32, metal=.16, wear=1.05, grid='big', grid_seam=1.0),   # issue 1413 round 3: .35 to .70, the plating seams read (Ryan, Nov 21: no clay)
-    hpanel=dict(rust=0, grime=.32, patchwork=1.0, rough=.46, metal=.14, wear=1.05, grid='small', grid_seam=1.0),
+    hgrey=dict(rust=0, grime=.32, patchwork=1.0, rough=.32, metal=.16, wear=1.05),   # issue 1413 round 3: .35 to .70, the plating seams read (Ryan, Nov 21: no clay)
+    hpanel=dict(rust=0, grime=.32, patchwork=1.0, rough=.46, metal=.14, wear=1.05),
     hroof=dict(rust=0, grime=.32, patchwork=0, rough=.38, metal=.16, wear=.55),
-    hgrey2=dict(rust=0, grime=.52, patchwork=1.0, rough=.54, metal=.10, wear=.30, grid='small', grid_seam=.60),
-    htrim=dict(rust=0, grime=.22, patchwork=1.0, rough=.24, metal=.88, wear=1.32, grid=None, handling_wear=.45),
+    hgrey2=dict(rust=0, grime=.52, patchwork=1.0, rough=.54, metal=.10, wear=.30),
+    htrim=dict(rust=0, grime=.22, patchwork=1.0, rough=.24, metal=.88, wear=1.32, handling_wear=.45),
     hmetal=dict(rust=0, grime=.20, patchwork=0, rough=.20, metal=.92, wear=1.23, handling_wear=.65),
     dark=dict(rust=0, grime=.20, patchwork=0, rough=.80, metal=.08, wear=.10, scuff=.03),
 )
@@ -253,14 +234,6 @@ def legacy_panel_colour(c, colour):
     return colour
 
 
-def _zone_of(nt):
-    """the zone of the material this node tree belongs to (the shared stack names it ps_<zone>_<group>)"""
-    for m in bpy.data.materials:
-        if m.node_tree is not None and m.node_tree == nt:
-            return m.name[3:].rsplit('_', 1)[0] if m.name.startswith('ps_') else m.name
-    return ''
-
-
 def authored_panel_mesh(obj):
     """The sheet builder's module_panels slabs are disconnected mesh islands."""
     return '_panels_' in obj.name
@@ -304,162 +277,27 @@ def paint_joints():
     return [(band[6] + band[7]) / 2 for band in module_bands()]
 
 
-def _module_tooling(c, cover, size, top):
-    """Flush secondary machining. Station pitch follows the primary module grid."""
-    from paint_stack import surface_line
-    from tool_profiles import ToolProfiles
-
-    tools = c.tool_profiles = ToolProfiles(c)
-    m = tools.op
-    # Use the predominant plane of each flat facet, never the packed UVs.
-    u = c.x
-    v = m('ADD', m('MULTIPLY', m('ABSOLUTE', c.y), top),
-          m('MULTIPLY', c.z, m('SUBTRACT', 1, top)))
-    pv = m('ADD', m('MULTIPLY', size[1], top), m('MULTIPLY', size[2], m('SUBTRACT', 1, top)))
-    v = m('DIVIDE', v, pv)
-    pu = size[0]
-    du, across = surface_line(c, u, pu / 2, .00105, phase=.5)
-    dv, along = surface_line(c, v, .5, .026, phase=.5)
-    tools.add(m('MULTIPLY', m('MAXIMUM', across, along), cover), height=-.92, ao=.32, rough=.34, tone=-.63)
-
-    def shoulder(d, w):
-        return m('MULTIPLY', tools.fade(d, w * .6, w * 1.12), tools.fade(d, w * 2.27, w * 1.20))
-
-    lip = m('MAXIMUM', shoulder(du, .00105), shoulder(dv, .026))
-    tools.add(m('MULTIPLY', lip, cover), height=-.08, rough=-.09, tone=.67)
-
-    # Two regularly indexed fastener rows. The dark counterbore is recessed
-    # and the centre is smoother, with no head rising above the plate.
-    along_joint, _ = surface_line(c, u, pu / 6, .0015, phase=.5)
-    row = tools.offset(m('MULTIPLY', dv, pv), .0027)
-    radius = tools.round_distance(along_joint, row)
-    seat = m('MULTIPLY', tools.profile(radius, .0018), cover)
-    head = m('MULTIPLY', tools.profile(radius, .00091), cover)
-    tools.add(seat, height=-1.08, ao=.49, rough=.25, tone=-.56)
-    tools.add(head, height=.38, rough=-.34, tone=.67)
-
-    # One register per three modules. A small hatch, a group of recessed
-    # grille slots, and incised registration bars sit inside the grid cells.
-    ax, _ = surface_line(c, u, pu * 3, .001, phase=5 / 6)
-    ay, _ = surface_line(c, v, 1.0, .025, phase=.5)
-    vy = m('MULTIPLY', ay, pv)
-    outline = tools.box_distance(ax, vy, .0072, .0045, bevel=.0016)
-    rim = m('MULTIPLY', tools.profile(m('ABSOLUTE', outline), .00125), cover)
-    panel = m('MULTIPLY', tools.fade(outline, .00025, -.001), cover)
-    tools.add(rim, height=-1.15, ao=.51, rough=.39, tone=-.63)
-    tools.add(panel, height=-.22, rough=-.09, tone=.16)
-
-    vx, _ = surface_line(c, u, pu * 3, .001, phase=.5)
-    window = tools.fade(tools.box_distance(vx, vy, .0063, .0048, bevel=.0014), .001, -.0008)
-    _, slots = surface_line(c, m('MULTIPLY', v, pv), .0030, .00087)
-    grille = m('MULTIPLY', m('MULTIPLY', slots, window), cover)
-    tools.add(grille, height=-1.15, ao=.60, rough=.39, tone=-.70)
-
-    tx, _ = surface_line(c, u, pu * 3, .001, phase=1 / 6)
-    cartouche = tools.fade(tools.box_distance(tx, vy, .0055, .0030), .0008, -.0008)
-    _, marks = surface_line(c, u, .00315, .00075)
-    stencil = m('MULTIPLY', m('MULTIPLY', marks, cartouche), cover)
-    tools.add(stencil, height=-.47, ao=.21, rough=-.13, tone=.43)
-
-
 def panel_nodes(c, col, amount, families=None, cells=None):
-    """R540: straight engraved seams score flush module fields in the ship frame.
-    The existing structural rings and their joints remain. No painted over-plates
-    or positive lip is added around either the ordinary engravings or the joints.
-    """
-    from paint_stack import node, math_, mixc, mulc, ramp
-    nt = c.nt; L = LAYERS
-    zone = _zone_of(nt); z = ZONES.get(zone, ZONES[FALLBACK])
-    nx = node(nt, 'ShaderNodeSeparateXYZ'); nt.links.new(c.geo.outputs['Normal'], nx.inputs[0])
-    nrm = [math_(nt, 'ABSOLUTE', nx.outputs[k]) for k in range(3)]
-    ay = math_(nt, 'ABSOLUTE', c.y)          # the beam from the centreline: the grid mirrors port to starboard
+    """The module bevels and fastener wells come from the mesh, not a projected grid."""
+    from paint_stack import node, math_, mixc, mulc, ramp, surface_line
 
-    def line(d, width):
-        """a seam of the given width at distance d (ship lengths) from its line"""
-        return math_(nt, 'SUBTRACT', 1, ramp(nt, d, width * .4, width))
-
-    def on_face(k):
-        """a line measured along axis k shows only on faces whose normal is not along k (never a seam across a face's depth)"""
-        return ramp(nt, math_(nt, 'SUBTRACT', 1, nrm[k]), .35, .65)
-
-    def grid(size, seed):
-        """The cell id and its shallow straight engraving."""
-        q = [math_(nt, 'DIVIDE', v, s) for v, s in zip((c.x, ay, c.z), size)]
-        cid = node(nt, 'ShaderNodeCombineXYZ')
-        for k in range(3): nt.links.new(math_(nt, 'ADD', math_(nt, 'FLOOR', q[k]), seed * (k + 1)), cid.inputs[k])
-        seam = None
-        sw = L['patch_seam']
-        for k in range(3):
-            f = math_(nt, 'FRACT', q[k]); d = math_(nt, 'MULTIPLY', math_(nt, 'MINIMUM', f, math_(nt, 'SUBTRACT', 1, f)), size[k])
-            of = on_face(k)
-            e = math_(nt, 'MULTIPLY', line(d, sw), of)
-            seam = e if seam is None else math_(nt, 'MAXIMUM', seam, e)
-        return cid.outputs[0], seam
-
-    kind = z.get('grid', 'small')
-    parts = any(m.node_tree == nt and m.name.endswith('_P') for m in bpy.data.materials)
-    if kind is not None and parts:
-        kind = L.get('parts_grid', kind)   # issue 1413 round 4: fittings are small, so their plates are the small module
-    seam = None
-    panels = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name='ps_authored_panels').outputs['Fac']
-    unplated = math_(nt, 'SUBTRACT', 1, panels)
-    if kind is not None:
-        size = L['patch_big'] if kind == 'big' else L['patch_small']
-        gcid, gseam = grid(size, 11.0 if kind == 'big' else 37.0)
-        gwn = node(nt, 'ShaderNodeTexWhiteNoise', noise_dimensions='3D'); nt.links.new(gcid, gwn.inputs['Vector'])
-        # The main seams on authored modules are the actual bevels, not a
-        # second grid projected through those bevels onto the bow and chines.
-        seam = math_(nt, 'MULTIPLY', gseam, math_(nt, 'MULTIPLY', unplated, z.get('grid_seam', 1.0)))
-        island = c.geo.outputs['Random Per Island']
-        shade = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, island), L['plate_tone_range'])
-        col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', shade, panels)))
-        c.plate_rand = math_(nt, 'ADD', math_(nt, 'MULTIPLY', gwn.outputs['Value'], unplated),
-                             math_(nt, 'MULTIPLY', island, panels))
-    # the module bands: mask each structural ring and its own recessed seam
-    pad = .003
-    B = bseam = None
-    for (x0, x1, y0, y1, z0, z1, xs0, xs1) in module_bands():
-        def inside(e, ey=None):
-            ey = e if ey is None else ey; m = None
-            for v, a, b_, ee in ((c.x, x0, x1, e), (c.y, y0, y1, ey), (c.z, z0, z1, ey)):
-                t = math_(nt, 'MULTIPLY', math_(nt, 'GREATER_THAN', v, a - ee), math_(nt, 'LESS_THAN', v, b_ + ee))
-                m = t if m is None else math_(nt, 'MULTIPLY', m, t)
-            return m
-        bi = inside(pad, .004)
-        B = bi if B is None else math_(nt, 'MAXIMUM', B, bi)
-        # the joint itself (the band's own seam, between its two trim rings) is seam all across, and where the rings meet the
-        # plating a seam band_seam / 2 patch_seam wide runs on the plating side only, so the rings stay clean machined trim
-        hw = L['patch_seam'] * L['band_seam'] / 2
-        e = math_(nt, 'MULTIPLY', math_(nt, 'GREATER_THAN', c.x, xs0), math_(nt, 'LESS_THAN', c.x, xs1))
-        for xe, sgn in ((x0, -1.0), (x1, 1.0)):
-            d = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', c.x, xe), sgn)          # the distance out onto the plating
-            out_ = math_(nt, 'MULTIPLY', line(d, hw), math_(nt, 'GREATER_THAN', d, -1e-5))
-            e = math_(nt, 'MAXIMUM', e, math_(nt, 'MULTIPLY', out_, on_face(0)))
-        e = math_(nt, 'MULTIPLY', e, inside(hw * 2, .004))
-        bseam = e if bseam is None else math_(nt, 'MAXIMUM', bseam, e)
-    # inside a band: the grid's own seams give way to the band's (the band is one machined ring), the recess darkens with the
-    # short occlusion, a little more grime gathers in it, and the band seam reaches band_dark (the shared stack darkens every seam
-    # by seam_dark; the extra third here takes .94 to .96 where the band seam is full)
-    if seam is not None:
-        seam = math_(nt, 'MULTIPLY', seam, math_(nt, 'SUBTRACT', 1, B))
-    if kind is not None and not parts:
-        is_deck = math_(nt, 'GREATER_THAN', nrm[2], nrm[1])
-        in_field = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, B), on_face(0))
-        # Secondary cuts live on the outer module fields and matching
-        # exposed shell, but do not continue over trim or the module joints.
-        # Secondary tooling can still show inside a physical panel, but
-        # yields at the real edge so a line cannot mask the actual plate join.
-        field_cover = math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', panels, ramp(nt, c.edge, .05, .45)))
-        in_field = math_(nt, 'MULTIPLY', in_field, math_(nt, 'MULTIPLY', field_cover, amount))
-        _module_tooling(c, in_field, size, is_deck)
-    seam = bseam if seam is None else math_(nt, 'MAXIMUM', seam, bseam)
-    k = 1 - (1 - L['band_dark']) / (1 - L['seam_dark'])
-    col = mixc(nt, col, (0, 0, 0), math_(nt, 'MULTIPLY', bseam, k))
-    col = mixc(nt, col, (0, 0, 0), math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', B, math_(nt, 'SUBTRACT', 1, c.ao)), L['band_ao']))
-    g = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', B, math_(nt, 'SUBTRACT', 1, c.aol)), 1.4, clamp=True)
-    col = mixc(nt, col, GRIME, math_(nt, 'MULTIPLY', g, max(0.0, L['band_grime'] - z.get('grime', L['grime'])) * .8))
-    final_seam = math_(nt, 'MULTIPLY', seam, amount, clamp=True)
-    return col, final_seam
+    nt = c.nt
+    panels = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY',
+                  attribute_name='ps_authored_panels').outputs['Fac']
+    island = c.geo.outputs['Random Per Island']
+    shade = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, island), LAYERS['plate_tone_range'])
+    c.plate_rand = island
+    col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', shade, panels)))
+    # Keep the little registration marks as ink. No false hatch rim, fastener,
+    # or relief in the normal/AO. Actual module and turret joints get baked AO.
+    _, bars = surface_line(c, c.x, .00315, .00075)
+    d, _ = surface_line(c, c.x, .18, .006, phase=1 / 6)
+    register = ramp(nt, d, .006, .003)
+    distance, _ = surface_line(c, c.y, .052, .0028, phase=.5)
+    ink = math_(nt, 'MULTIPLY', register, ramp(nt, distance, .0028, .0019))
+    ink = math_(nt, 'MULTIPLY', panels, math_(nt, 'MULTIPLY', bars, ink))
+    ink = math_(nt, 'MULTIPLY', ink, ramp(nt, c.edge, .35, .04))
+    return mixc(nt, col, BARE, math_(nt, 'MULTIPLY', ink, .11 * amount)), None
 
 
 # ------------------------------------------------------------------------------------------------------------ the light

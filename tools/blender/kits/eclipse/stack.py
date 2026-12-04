@@ -34,6 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, '..', '..', '..', '..'))
 SHARED = os.path.normpath(os.path.join(HERE, '..', 'shared'))
 if SHARED not in sys.path: sys.path.insert(0, SHARED)
+if os.path.dirname(SHARED) not in sys.path: sys.path.insert(0, os.path.dirname(SHARED))
 from paint_colors import LIGHT_GAIN, battle_lift, lin, lin_raw
 FACTION = 'deathless'
 
@@ -128,19 +129,16 @@ def pair(k):
 # ------------------------------------------------------------------------------------------------------------ the layers
 SCALE = 1.0          # every size below is in ship lengths (the recipe's frame: the ship is 1.0 long)
 LAYERS = dict(
-    ao_short=.004, ao_long=.025, edge_radius=.0014, edge_gain=24.0,
+    ao_short=.004, ao_long=.025, edge_radius=.0023, edge_gain=24.0,
     # Clean plate faces get their value from the zone, panel breaks and real
     # light. The bake still exports occlusion separately in ORM.
     side_dark=0.0, grain_scale=260.0, mottle_scale=40.0, grain=0.0, mottle_range=0.0,
     rough=.36, metal=.22, wear=0.0, grime=0.0, ao_dark=0.0, parts_ao_dark=0.0, red_tone=0.0,
     rough_floor=.25, bare_roughness=.22, rough_grain=0.0,
     scuff_roughness=.24,
-    # R540: etched lines on smooth machined bands, in the ship coordinate frame.
-    patch_big=(.090, .060, .050), patch_small=(.040, .026, .022), patch_over=(.110, .070, .060), patch_over_share=.06,
-    patch_region=3.0, patch_seam=.0020, seam_dark=.97, seam_roughness=.63,
     cavity_pow=1.6, wear_lo=.16, wear_hi=.38,
     scuff=0.0, scuff_size=.050,
-    rivets=0, rivet_pitch=.016, rivet_band=(.0015, .0045),               # no raised fasteners in the surface bake
+    rivets=0,                                                        # counterbores are part of the mesh
     trim_size=dict(), trim_aspect=dict(),
     streak_scale=4.0, streak_stretch=60.0, rust_blot=26.0,                # no rust on the Eclipse (every zone's rust is 0)
     grime_z=(-.12, -.04), soot_x=(-.50, -.30), soot_aft=.10,              # a little grime low and toward the engines; no soot (no flame)
@@ -216,147 +214,29 @@ def legacy_panel_colour(c, colour):
     return mixc(nt, colour, lin_raw((27, 20, 34)), math_(nt, 'MULTIPLY', weight, .66))
 
 
-SERVICE_AXES = ((1, 2), (0, 2), (0, 1))
-SERVICE_PITCH = (.032, .024)
-
-
-def _service_etches(c, tools, directions, coverage, on_band, band_coord, band_along, amount):
-    """A second register for the faces the wide band pass cannot reach."""
-    from paint_stack import surface_line
-
-    m = tools.op
-    # Drop the dominant normal axis. End caps get Y/Z instead of a
-    # collapsed X projection. Outer arcs keep their measured tool frame.
-    nx, ny, nz = directions
-    face_x = m('SUBTRACT', 1, m('GREATER_THAN', m('MAXIMUM', ny, nz), nx))
-    face_y = m('MULTIPLY', m('SUBTRACT', 1, face_x), m('SUBTRACT', 1, m('GREATER_THAN', nz, ny)))
-    weights = (face_x, face_y, m('SUBTRACT', 1, m('ADD', face_x, face_y)))
-    axes = (c.x, c.y, c.z)
-
-    def coord(i, band):
-        x, y, z = (m('MULTIPLY', w, axes[a[i]]) for a, w in zip(SERVICE_AXES, weights))
-        return m('ADD', m('MULTIPLY', m('ADD', m('ADD', x, y), z), m('SUBTRACT', 1, on_band)),
-                 m('MULTIPLY', band, on_band))
-
-    u, v = coord(0, band_along), coord(1, band_coord)
-    pu, pv = SERVICE_PITCH
-    du, cut_u = surface_line(c, u, pu, .0010, phase=.5)
-    dv, cut_v = surface_line(c, v, pv, .00086, phase=.5)
-    cover = m('MULTIPLY', amount, m('SUBTRACT', 1, m('MULTIPLY', coverage, .54)))
-    cut = m('MULTIPLY', cover, m('MAXIMUM', cut_u, cut_v))
-    tools.add(cut, height=-1.16, ao=.46, rough=.46, tone=-.62)
-
-    row, _ = surface_line(c, v, pv, .001, phase=.77)
-    round_ = tools.round_distance(tools.offset(du, .0034), row)
-    well = m('MULTIPLY', cover, tools.profile(round_, .0019))
-    plug = m('MULTIPLY', cover, tools.profile(round_, .00095))
-    tools.add(well, height=-1.37, ao=.58, rough=.40, tone=-.65)
-    tools.add(plug, height=.34, rough=-.15, tone=.92)
-
-    # Inset covers occupy a fixed shoulder of each service cell. They are
-    # not random patches, and none extend across a service seam.
-    cu, _ = surface_line(c, u, pu, .001, phase=0.)
-    cv, _ = surface_line(c, v, pv, .001, phase=0.)
-    box = tools.box_distance(cu, cv, .0051, .0034, bevel=.00115)
-    rim = m('MULTIPLY', cover, tools.profile(m('ABSOLUTE', box), .0011))
-    floor = m('MULTIPLY', cover, tools.fade(box, .0005, -.00085))
-    tools.add(rim, height=-1.22, ao=.52, rough=.37, tone=-.65)
-    tools.add(floor, height=-.28, ao=.12, rough=-.10, tone=.27)
-
-
 def panel_nodes(c, col, amount, families=None, cells=None):
-    """R540: thin groups of tool cuts divide broad, smooth machined bands.
-    The normal bake only subtracts at the cuts. It never adds a raised lip.
-    """
-    from paint_stack import math_, mixc, mulc, node, ramp, surface_line
+    """Only faces cut by the kit receive the dark, rough tool finish."""
+    from eclipse.machining import BAND_FINISH, CUT_MASK
+    from paint_stack import math_, mixc, node, ramp
     from tool_profiles import ToolProfiles
-    nt = c.nt
-    pitch = cells[0][0] * 2.5 if cells else .082
-    # Ring faces carry signed distance across their own band, in ship lengths.
-    # Zero means ordinary hull, and 2 means an unetched ring face (bay or cap).
-    track = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name='ps_arc_etch').outputs['Fac']
-    arc = math_(nt, 'GREATER_THAN', track, .5)
-    arc_coord = math_(nt, 'ADD', math_(nt, 'SUBTRACT', track, 1.0), pitch * .5)
-    straight = math_(nt, 'MULTIPLY', c.x, math_(nt, 'SUBTRACT', 1, arc))
-    coord = math_(nt, 'ADD', straight, math_(nt, 'MULTIPLY', arc, arc_coord))
-    normal = node(nt, 'ShaderNodeSeparateXYZ')
-    nt.links.new(c.geo.outputs['Normal'], normal.inputs[0])
-    directions = [math_(nt, 'ABSOLUTE', normal.outputs[i]) for i in range(3)]
-    facing = math_(nt, 'SUBTRACT', 1, directions[0])
-    on_band = math_(nt, 'MULTIPLY', arc, math_(nt, 'LESS_THAN', track, 1.5))
-    coverage = math_(nt, 'ADD', on_band, math_(nt, 'MULTIPLY', ramp(nt, facing, .35, .65),
-                                              math_(nt, 'SUBTRACT', 1, arc)))
-    width = HAIRLINE['width']
-    main_d, cut = surface_line(c, coord, pitch, width, phase=.5)
-    front_d, front = surface_line(c, coord, pitch, width * .8, phase=.6)
-    rear_d, rear = surface_line(c, coord, pitch, width * .8, phase=.4)
-    fine = math_(nt, 'MAXIMUM', front, rear)
-    seam = math_(nt, 'MAXIMUM', cut, math_(nt, 'MULTIPLY', fine, HAIRLINE['depth']))
-    # The exposed violet alloy is only on the etched shoulders. That colour
-    # adds no relief: the height output only cuts into the face.
-    def shoulder(distance, w):
-        return math_(nt, 'MULTIPLY', ramp(nt, distance, w * .48, w * .91), ramp(nt, distance, w * 1.95, w * 1.02))
 
-    edge = shoulder(main_d, width)
-    for distance in (front_d, rear_d):
-        edge = math_(nt, 'MAXIMUM', edge, math_(nt, 'MULTIPLY', shoulder(distance, width * .8), .75))
-    col = mixc(nt, mulc(nt, col, .66), tuple(3.30 * channel for channel in BARE),
-               math_(nt, 'MULTIPLY', edge, coverage))
+    cut = node(c.nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name=CUT_MASK).outputs['Fac']
+    band = node(c.nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name=BAND_FINISH).outputs['Fac']
     tools = c.tool_profiles = ToolProfiles(c)
-    m = tools.op
-    cover = m('MULTIPLY', coverage, amount)
-    # Narrow deburring cuts shoulder the original group. Cut channels and
-    # their exposed lips share one profile, rather than drawing bright stripes.
-    fine_width = width * .76
-    fine_d1, fine1 = surface_line(c, coord, pitch, fine_width, phase=.69)
-    fine_d2, fine2 = surface_line(c, coord, pitch, fine_width, phase=.31)
-    cut2 = m('MULTIPLY', m('MAXIMUM', fine1, fine2), cover)
-    lip2 = m('MAXIMUM', shoulder(fine_d1, fine_width), shoulder(fine_d2, fine_width))
-    tools.add(cut2, height=-1.50, ao=.48, rough=.54, tone=-.82)
-    tools.add(m('MULTIPLY', lip2, cover), height=-.12, rough=-.11, tone=2.25)
-    tools.add(m('MULTIPLY', seam, cover), ao=.24)
-
-    along = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name='ps_arc_along').outputs['Fac']
-    # The ring uses measured distance around the curve. On the ordinary
-    # spine, the matching tool index follows the rounded cross section.
-    body = m('MULTIPLY', m('ARCTAN2', c.z, c.y), .063)
-    tangent = m('ADD', m('MULTIPLY', along, arc), m('MULTIPLY', body, m('SUBTRACT', 1, arc)))
-    bolt_u, _ = surface_line(c, tangent, .019, .0014, phase=.5)
-    bolt_v = tools.offset(m('MINIMUM', front_d, rear_d), .0022)
-    radius = tools.round_distance(bolt_u, bolt_v)
-    seat = m('MULTIPLY', tools.profile(radius, .00185), cover)
-    head = m('MULTIPLY', tools.profile(radius, .00093), cover)
-    tools.add(seat, height=-1.1, ao=.57, rough=.32, tone=-.66)
-    tools.add(head, height=.37, rough=-.32, tone=1.42)
-
-    # Access covers are narrow and recessed. The sensor counterbore is
-    # circular, on the same service register, with a dark polished bottom.
-    service, _ = surface_line(c, tangent, .043, .001, phase=.5)
-    centre = m('MINIMUM', tools.offset(front_d, .0059), tools.offset(rear_d, .0059))
-    # Service hatches only on the mid-band side of the main tool cuts.
-    middle = tools.fade(main_d, .0070, .0082)
-    hatch = tools.box_distance(service, centre, .0059, .0025, bevel=.0011)
-    inset = m('MULTIPLY', cover, middle)
-    tools.add(m('MULTIPLY', tools.profile(m('ABSOLUTE', hatch), .00125), inset),
-              height=-1.22, ao=.60, rough=.32, tone=-.73)
-    tools.add(m('MULTIPLY', tools.fade(hatch, .0004, -.0009), inset),
-              height=-.27, ao=.12, rough=-.06, tone=.36)
-    sensor, _ = surface_line(c, tangent, .043, .001, phase=0)
-    bore = tools.round_distance(sensor, centre)
-    tools.add(m('MULTIPLY', tools.profile(bore, .0026), inset),
-              height=-1.35, ao=.65, rough=.19, tone=-.80)
-    tools.add(m('MULTIPLY', tools.profile(bore, .00127), inset), rough=-.24)
-
-    # Alternate two constant roughness finishes between band joints. No
-    # albedo stripes, mottling or noise on the uninterrupted coat.
-    index = m('FLOOR', m('ADD', m('DIVIDE', coord, pitch), .5))
-    polished = m('FLOORED_MODULO', index, 2.)
-    tools.add(m('MULTIPLY', polished, cover), rough=-.085)
-    _service_etches(c, tools, directions, coverage, on_band, arc_coord, along, amount)
-    return col, math_(nt, 'MULTIPLY', seam, math_(nt, 'MULTIPLY', coverage, amount), clamp=True)
-
-
-HAIRLINE = dict(width=.00165, depth=.74)
+    floor = math_(c.nt, 'GREATER_THAN', cut, .7)
+    chamfer = math_(c.nt, 'MULTIPLY', math_(c.nt, 'GREATER_THAN', cut, .1), math_(c.nt, 'SUBTRACT', 1, floor))
+    # A narrow polished shoulder follows the curvature baked from the
+    # physical skin. It never paints a line across a flat, uncut face.
+    lip = math_(c.nt, 'MULTIPLY', ramp(c.nt, c.edge, .025, .30), math_(c.nt, 'SUBTRACT', 1, floor))
+    highlight = math_(c.nt, 'MAXIMUM', chamfer, math_(c.nt, 'MULTIPLY', lip, .81))
+    col = mixc(c.nt, col, tuple(5.1 * channel for channel in BARE), highlight)
+    tools.add(floor, ao=.62, rough=.39, tone=-.92)
+    tools.add(chamfer, ao=.16, rough=-.11)
+    # This fine honing affects the tangent normal only. The unbroken
+    # violet coat keeps its constant colour and has no machined-in noise.
+    tools.add(c.noise(605., 1), height=.88)
+    tools.add(band, rough=-.075)
+    return col, None
 
 
 # ------------------------------------------------------------------------------------------------------------ the light
@@ -649,14 +529,9 @@ def _tile_noise(n, k, rng):
 
 
 def trim_sheet():
-    """the faction's trim tiles, each RGBA in 0..1 (alpha is the tile's mask and height): drawn here (own work). The Eclipse plate
-    is machine-cut: flush round fasteners (a thin dark ring, never a domed rivet) and fine straight machining scratches."""
+    """Fine machining scratches for the handling-wear finish."""
     rng = np.random.default_rng(642)
     T = {}
-    n = 128; y, x = np.mgrid[0:n, 0:n]; r = np.hypot(x - n / 2, y - n / 2) / (n * .14)
-    ring = np.clip(1 - np.abs(r - 1.0) * 4, 0, 1); cap = np.clip(1 - r, 0, 1) > 0
-    a = np.clip(ring * .9 + cap * .25, 0, 1); col = np.stack([.30 + .2 * cap] * 3, -1) * (1 - ring[..., None] * .7)
-    T['rivets'] = np.dstack([col, a])
     n = 512; m = np.zeros((n, n), np.float32)
     for _ in range(160):
         L = rng.uniform(20, 180); th = rng.normal(0, .08) + (math.pi / 2 if rng.random() < .3 else 0)
@@ -688,7 +563,7 @@ def write_textures(folder, rows, decals):
     png(os.path.join(folder, 'eclipse_trim.png'), _sheet_image(rows))
     png(os.path.join(folder, 'eclipse_decals.png'), decals)
     src = 'own work, drawn by tools/blender/kits/eclipse/stack.py and dedicated CC0 (no downloaded asset)'
-    lines = [dict(file='eclipse_trim.png', source=src, licence='CC0', used='trim sheet: flush fasteners, machining scratches (rows: ' + ', '.join(rows) + ')'),
+    lines = [dict(file='eclipse_trim.png', source=src, licence='CC0', used='trim sheet: machining scratches (rows: ' + ', '.join(rows) + ')'),
              dict(file='eclipse_decals.png', source=src, licence='CC0', used='decal atlas: eclipse sigil, archive glyphs, band ticks')]
     lp = os.path.join(os.path.dirname(folder.rstrip('/\\')), 'licences.json')
     old = json.load(open(lp, encoding='utf-8')).get('textures', []) if os.path.exists(lp) else []

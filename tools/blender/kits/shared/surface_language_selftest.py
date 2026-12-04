@@ -1,8 +1,12 @@
 
-"""R540 shape checks. Run with Blender in background mode and --python-exit-code 1."""
+"""Run with Blender in background mode and --python-exit-code 1.
+
+Optionally pass -- /path/to/D21_23.glb to check an existing pilot export
+instead of generating a fresh unbaked stage 7 export in scratch.
+"""
 import sys
 from collections import defaultdict
-from math import ceil, floor
+from math import floor
 from pathlib import Path
 
 from mathutils import Vector
@@ -68,13 +72,6 @@ def check():
     assert len(angled) >= 12, 'missing interlocking diagonal plate edges'
     forged.prove('Sunward fixture')
 
-    bands, fasteners, count = eclipse.even_panels(rings, [0], thick=.08, fasteners=True)
-    assert count and not any(fasteners)
-    for vertices, faces in bands.values():
-        assert all(0.0 < p[2] < .001 for p in vertices)
-        assert all(len(face) == 4 and max(vertices[i][1] for i in face) - min(vertices[i][1] for i in face) > 1.9
-                   for face in faces), 'Eclipse band was split into square tiles'
-
     machined = LayoutAudit()
     meridian_rings = [rings[0], [(2., y, z) for _, y, z in rings[0]], rings[1]]
     modules, count = meridian.module_panels(meridian_rings, [0], t_big=.1, t_small=.05, audit=machined.top)
@@ -119,6 +116,7 @@ def check_pilot_layouts():
     import bpy
     import kit as sheet_kit
     import variants
+    from eclipse import stack
     from ships import hegemony_H10, voidsworn_S10
 
     for design, kit, name in ((voidsworn_S10, sunward, 'forged_plates'), (hegemony_H10, meridian, 'module_panels')):
@@ -139,62 +137,79 @@ def check_pilot_layouts():
             return ship
 
 
-def check_eclipse_coverage():
+def check_eclipse_coverage(pilot_glb=None):
+    from collections import Counter
+    import os
+    import tempfile
+    from unittest.mock import patch
+    from uuid import uuid4
+
     import bpy
+    import kit as sheet_kit
     import variants
-    from ships import deathless_E12
     from eclipse import stack
+    from eclipse.machining import MIN_FACE_AREA
+    from ships import deathless_E12
+    from surface_glb_check import RECIPE, export_skin, verify
+
+    planned = []
+    checked = {}
+    covered = defaultdict(Counter)
+
+    def log(obj, index, normal, project, cuts):
+        region = ('core' if obj.get('part_kind') == 'core' else 'frame' if '_frame_' in obj.name
+                  else 'ring' if '_arc_' in obj.name else 'hull')
+        face = obj.data.polygons[index]
+        mat = obj.data.materials[face.material_index].name
+        if mat in stack.GLOW or mat == 'ecore':
+            return
+        large = face.area >= MIN_FACE_AREA
+        # A warped face may have several render facets. Require at least
+        # one real cut on the parent face, not across a triangulation edge.
+        if large:
+            checked[obj.name, index] = checked.get((obj.name, index), False) or bool(cuts)
+        for cut in cuts:
+            covered[region][cut.kind] += 1
+            centre = sum(cut.floor, Vector((0, 0))) / len(cut.floor)
+            # Test the middle and two ends of a slot, not merely a
+            # single depressed vertex which could be a stray triangle.
+            axis = max(range(2), key=lambda i: max(p[i] for p in cut.floor) - min(p[i] for p in cut.floor))
+            ends = min(cut.floor, key=lambda p: p[axis]), max(cut.floor, key=lambda p: p[axis])
+            floor_points = [project(p, cut.depth) for p in (centre, *(centre.lerp(end, .70) for end in ends))]
+            lip_points = [project((a + b) / 2) for a, b in edges(cut.mouth)]
+            planned.append((obj, index, cut.kind, lip_points, floor_points, normal.copy(), cut.depth))
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    ship = variants.build(deathless_E12)
-    # Measure ship units, not UV units. Exclude emissive/transparent surfaces
-    # and engine throats. The inner bay, clamps, frames and the cage still count.
-    minimum_area = .32
-    count = 0
-    misses = []
-    by_region = defaultdict(int)
-    small_regions = defaultdict(lambda: [0, 0])
-    for obj in ship.coll.objects:
-        if obj.get('inside') or obj.type != 'MESH' or obj.get('part_kind') == 'engine':
-            continue
-        mesh = obj.data
-        track = mesh.attributes.get('ps_arc_etch')
-        along = mesh.attributes.get('ps_arc_along')
-        small_region = 'core' if obj.get('part_kind') == 'core' else 'frame' if '_frame_' in obj.name else ''
-        for poly in mesh.polygons:
-            large = poly.area >= minimum_area
-            if not large and (not small_region or poly.area < .002):
-                continue
-            mat = mesh.materials[poly.material_index].name
-            if mat in stack.GLOW or mat == 'ecore':
-                continue
-            cut = False
-            if stack.ZONES.get(mat, {}).get('patchwork', 0) > 0:
-                points = [tuple(c / ship.length for c in mesh.vertices[i].co) for i in poly.vertices]
-                if track and all(.5 < track.data[i].value < 1.5 for i in poly.loop_indices):
-                    uv = [(along.data[i].value, track.data[i].value - 1 + .041) for i in poly.loop_indices]
-                else:
-                    axes = stack.SERVICE_AXES[max(range(3), key=lambda i: abs(poly.normal[i]))]
-                    uv = [tuple(abs(p[i]) if i == 1 else p[i] for i in axes) for p in points]
-                cut = any(ceil(min(vals) / pitch - .5) <= floor(max(vals) / pitch - .5)
-                          for vals, pitch in zip(zip(*uv), stack.SERVICE_PITCH))
-            if cut:
-                if large:
-                    count += 1
-                    region = small_region or ('ring' if '_arc_' in obj.name else 'hull')
-                    by_region[region] += 1
-            elif large:
-                misses.append(f'{obj.name} face {poly.index} ({poly.area:.3f} square units, {mat})')
-            if small_region:
-                small_regions[small_region][0] += int(cut)
-                small_regions[small_region][1] += 1
-    assert not misses, f'Eclipse faces above {minimum_area} without tooling:\n' + '\n'.join(misses[:20])
-    assert count > 0
-    for region in ('core', 'frame'):
-        coated, tested = small_regions[region]
-        assert coated > 0, f'D21_23 {region} misses the service register across all {tested} sampled faces'
-    print(f'PASS R540: D21_23, {count} non-emissive faces above {minimum_area} square units with finish relief {dict(by_region)}')
-    print(f'PASS R540: D21_23 service cuts also reach small cage and frame faces {dict(small_regions)}')
+    finish = eclipse.finish_surfaces
+    with (patch.object(sheet_kit, '_load_kit', return_value=eclipse),
+          patch.object(eclipse, 'finish_surfaces', side_effect=lambda K: finish(K, audit=log))):
+        ship = variants.build(deathless_E12)
+    missed = [f'{obj} face {index}' for (obj, index), cut in checked.items() if not cut]
+    assert len(checked) > 0 and not missed, 'large Eclipse faces without cut geometry: ' + ', '.join(missed[:20])
+    for region in ('core', 'frame', 'ring'):
+        assert covered[region]['access cover'], f'{region}: no recessed covers'
+        assert covered[region]['service seam'] or covered[region]['band seam'], f'{region}: no structural seams'
+    for arc, _, _ in deathless_E12.ARCS_T:
+        for side in ('p', 's'):
+            name = f'E12_arc_{arc}_{side}'
+            assert any(obj.name == name and kind == 'band seam' for obj, _, kind, *_ in planned), name
+    print(f'PASS R549: {len(checked)} large D21_23 faces cut; cage, frames and all eight arcs covered')
+
+    bpy.context.view_layer.update()
+    probes = [(f'{obj.name} face {index}', kind,
+               [obj.matrix_world @ p for p in mouth], [obj.matrix_world @ p for p in floor],
+               obj.matrix_world.to_3x3().inverted().transposed() @ normal, depth)
+              for obj, index, kind, mouth, floor, normal, depth in planned]
+    from contract import to_recipe
+    import json
+
+    ship_json = RECIPE / 'ships' / 'deathless_E12.json'
+    scale = to_recipe(ship, json.loads(ship_json.read_text(encoding='utf-8')))['scale']
+    if pilot_glb is None:
+        out = Path(os.environ.get('TEMP') or tempfile.gettempdir()) / f'eclipse_surface_{uuid4().hex[:8]}'
+        export_skin(ship_json, out)
+        pilot_glb = out / 'D21_23.glb'
+    verify(pilot_glb, 'D21_23', probes, scale)
 
 
 def check_h10_inlays(ship):
@@ -270,44 +285,42 @@ def check_materials():
     from eclipse import stack as eclipse_finish
     from hegemony import stack as meridian_finish
     from voidsworn import stack as sunward_finish
+    from eclipse.machining import BAND_FINISH, CUT_MASK
     from paint_stack import Ctx, node, patchwork, surface_line, zone_material
 
     mask = bpy.data.images.new('dummy_masks', 4, 4)
     unstyled = object()
     assert patchwork(None, object(), unstyled, 1) == (unstyled, None)
-    swatch = bpy.data.materials.new('eclipse_band_swatch')
-    swatch.use_nodes = True
-    ctx = Ctx(swatch.node_tree, mask, eclipse_finish.SCALE)
-    base = node(ctx.nt, 'ShaderNodeRGB').outputs[0]
-    with patch('paint_stack.surface_line', wraps=surface_line) as lines:
-        _, cuts = patchwork(ctx, eclipse_finish, base, 1)
-    pitches = [call.args[2] for call in lines.call_args_list]
-    assert len(set(pitches[:5])) == 1, 'Eclipse must keep fine cuts parallel to the original three'
-    pu, pv = eclipse_finish.SERVICE_PITCH
-    assert pitches[8:] == [pu, pv, pv, pu, pv], 'Eclipse service details left their two-axis register'
-    assert max(call.args[3] for call in lines.call_args_list[3:5]) < lines.call_args_list[0].args[3]
-    assert cuts is not None, 'Eclipse still needs recessed etches'
-    # Meridian bands come from the sheet. Supply one for the synthetic hull.
-    meridian_finish.module_bands = lambda: [(-.1, .1, -.2, .2, -.3, .3, -.01, .01)]
     for stack, zone in ((sunward_finish, 'siron'), (eclipse_finish, 'violet'), (meridian_finish, 'hgrey')):
+        swatch = bpy.data.materials.new('ps_' + zone + '_H')
+        swatch.use_nodes = True
+        ctx = Ctx(swatch.node_tree, mask, stack.SCALE)
+        base = node(ctx.nt, 'ShaderNodeRGB').outputs[0]
+        with patch('paint_stack.surface_line', wraps=surface_line) as lines:
+            col, seam = patchwork(ctx, stack, base, 1)
+        assert seam is None, f'{zone}: the bake drew a structural seam'
+        if stack is meridian_finish:
+            assert col != base and lines.call_count == 3  # ink registration bars only
+        else:
+            assert not lines.called, f'{zone}: the bake still has a projected surface register'
+        if stack is eclipse_finish:
+            attrs = {n.attribute_name for n in ctx.nt.nodes if n.type == 'ATTRIBUTE'}
+            assert attrs == {CUT_MASK, BAND_FINISH}, 'machining finish does not come directly from the cut skin'
+        else:
+            assert not getattr(ctx, 'tool_profiles', None)
+        assert not stack.ZONES[zone].get('rivets', stack.LAYERS['rivets']), zone
         material = zone_material(stack, zone, 'H', mask, {'scuffs': mask, 'rivets': mask}, [], None, [])
-        heights = [node for node in material.node_tree.nodes if node.label == 'NORMAL_PATCHWORK_HEIGHT']
-        assert len(heights) == 1 and heights[0].outputs[0].is_linked
-        assert all(link.to_node.operation == 'SUBTRACT' for link in heights[0].outputs[0].links)
-        # Tool profiles must reach the exported map channels, not only the
-        # Base Color socket used by the procedural preview.
-        orm = next(node for node in material.node_tree.nodes if node.label == 'ORM')
+        assert not any(n.label == 'NORMAL_PATCHWORK_HEIGHT' for n in material.node_tree.nodes)
+        orm = next(n for n in material.node_tree.nodes if n.label == 'ORM')
         ao = orm.inputs[0].links[0].from_node
-        assert ao.label == 'TOOL_PROFILE_AO' and all(socket.is_linked for socket in ao.inputs[:2]), (
-            'tool AO is not combined with geometry AO')
-        bump = next(node for node in material.node_tree.nodes if node.type == 'BUMP')
-        assert bump.inputs['Height'].is_linked and orm.inputs[1].is_linked
-    print('PASS R540: all three default material graphs bake shaped tooling into the normal, AO and roughness maps')
+        assert (ao.label == 'TOOL_PROFILE_AO') == (stack is eclipse_finish)
+        assert orm.inputs[1].is_linked
+    print('PASS R549: paint uses modelled relief, with no projected seams, covers or rivet rows')
 
 
 if __name__ == '__main__':
     check()
     check_h10_inlays(check_pilot_layouts())
-    check_eclipse_coverage()
     check_materials()
-
+    pilot_glb = sys.argv[sys.argv.index('--') + 1] if '--' in sys.argv else None
+    check_eclipse_coverage(pilot_glb)
