@@ -175,7 +175,8 @@ death integration and wreck work. Weapon waves can use the installed hulls indep
   and 2094's H9, Chorus uses 1291, Eclipse waits for 1423 on its battleship. Hold the affected roster for its
   replacements. No production repaint goes on the outgoing hulls.
 - **Wave 3 stays held.** 1943's three torpedo bodies wait for 1988. Other work proceeds.
-- **Wave 4, one rebake per faction (R511).** At kit landing, compare 2602's recipe with the installed ledger.
+- **Wave 4, one rebake per faction (R511).** Before any ship's final rebake or build, Ryan sees its final views and OKs them
+  (R547, ships.md section 0 item 17). At kit landing, compare 2602's recipe with the installed ledger.
   Include the 2569 pick, per-detail kit, 2460 fit fixes, mounts and diet, ready rebuilds, and 2503's proven damage labels.
   Export 1908's lossless normal and ORM maps from their source at the hull's length band. Publish once with readback,
   verify both views and measure peak memory and timing. R499 pilot publishes may re-export later joint metadata
