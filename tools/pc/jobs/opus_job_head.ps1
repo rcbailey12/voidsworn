@@ -977,6 +977,7 @@ function Add-SlotWrites($ledger, $writer, $writes) {
     $entries[$entry.path] = @{
       path = $entry.path; hash = $entry.hash; size = $entry.size; writer = $writer; rebuildable = [bool]$entry.rebuildable
     }
+    if ($entry.rollback_hull) { $entries[$entry.path].rollback_hull = $entry.rollback_hull }
     $null = $changed.Add($entry.path)
   }
   $ledger.entries = @($entries.Values)
@@ -986,8 +987,12 @@ function Assert-SlotWritePath($root, $rel) {
   if ($rel -match '[\\:\x00-\x1f]|(?:^|/)\.git(?:/|$)') { throw "invalid slot write path: $rel" }
   return Assert-PayloadPath $root $rel
 }
+function Test-Stage7RollbackPath($rel) {
+  return $rel -cmatch '\Agodot/\.stage7-replaced-[^/]+/'
+}
 function Test-SlotCachePath($rel) {
-  return $rel -cmatch '\Agodot/\.godot/|(?:\A|/)__pycache__/|\.(?:import|uid|pyc)\z'
+  return ($rel -cmatch '\Agodot/\.godot/|(?:\A|/)__pycache__/|\.(?:import|uid|pyc)\z' -and
+    -not (Test-Stage7RollbackPath $rel))
 }
 function Get-SlotStatusRows($repo) {
   $status = @(Run-Git --no-optional-locks -C $repo -c core.quotepath=false status --porcelain=v1 -z --no-renames --untracked-files=all --ignored=traditional)
@@ -1062,15 +1067,32 @@ function Test-SlotSavedCopy($receipt, $entry, $size) {
   $item = Get-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue
   return ($item -is [IO.FileInfo] -and $item.Length -eq $size -and (Hash $copy) -ceq $entry.hash)
 }
-function Test-SlotRebuildableWrite($rel, $pending) {
+function Get-Stage7WriteHull($scopes) {
+  $hulls = @($scopes -cmatch '\Agodot/assets/ships/[A-Za-z0-9_-]+\z')
+  if ($hulls.Count -eq 1) { return $hulls[0].Substring('godot/assets/ships/'.Length) }
+}
+function Test-SlotRebuildableWrite($rel, $pending, $hull) {
+  if (Test-Stage7RollbackPath $rel) { return $false }
   if ($pending.writer -ceq 'bench-hook') { return $rel -cin $pending.hook_inputs }
-  if ($pending.writer -cne 'stage7') { return $false }
-  if ($rel -cmatch '\Agodot/\.stage7-replaced-[A-Za-z0-9_-]+/') { return $true }
   # Only the three generated scenes for the hull named by this install, not the whole gen tree.
-  $hulls = @($pending.scopes -cmatch '\Agodot/assets/ships/[A-Za-z0-9_-]+\z')
-  if ($hulls.Count -ne 1) { return $false }
-  $code = $hulls[0].Substring('godot/assets/ships/'.Length)
-  return $rel -cin @("godot/gen/ships/$code.scn", "godot/gen/damage/${code}_damage.scn", "godot/gen/wreck/${code}_wreck.scn")
+  return ($hull -and $rel -cin @("godot/gen/ships/$hull.scn", "godot/gen/damage/${hull}_damage.scn", "godot/gen/wreck/${hull}_wreck.scn"))
+}
+function Test-Stage7RollbackBlob($repo, $head, $rel, $hull) {
+  if ($rel -cnotmatch '\Agodot/\.stage7-replaced-[^/]+/(?:previous|failed)/(.+)\z') { return $false }
+  $tail = $Matches[1]
+  # These are the backup names used by tools/recipe/manifest_merge.py.
+  $original = switch -CaseSensitive -Regex ($tail) {
+    '\Aasset_manifest\.json\z' { 'godot/assets/ships/manifest.json'; break }
+    '\Acache_manifest\.json\z' { 'godot/gen/manifest.json'; break }
+    '\Aship\.scn\z' { if ($hull -cmatch '\A[A-Za-z0-9_-]+\z') { "godot/gen/ships/$hull.scn" }; break }
+    '\A[A-Za-z0-9_-]+/.+\z' { "godot/assets/ships/$tail"; break }
+  }
+  if (-not $original) { return $false }
+  $tree = Get-PCGitOutput $gitExe @('--no-replace-objects', '-C', $repo, 'ls-tree', '--full-tree', $head, '--', ":(top,literal)$original")
+  if ($tree.Code -ne 0 -or $tree.Stdout.Count -ne 1 -or $tree.Stdout[0] -cnotmatch '\A100[0-7]{3} blob ([0-9a-f]{40})\t') { return $false }
+  $blob = $Matches[1]
+  $raw = Get-PCGitOutput $gitExe @('-C', $repo, 'hash-object', '--no-filters', '--', $rel)
+  return ($raw.Code -eq 0 -and $raw.Stdout.Count -eq 1 -and $raw.Stdout[0] -ceq $blob)
 }
 function Update-SlotWrites($attempt, $mode, $writer, $arg) {
   if ($writer -cnotmatch '\A[a-z][a-z0-9_-]*\z' -or $writer -eq 'fleet') { throw 'invalid slot writer name' }
@@ -1118,7 +1140,11 @@ function Update-SlotWrites($attempt, $mode, $writer, $arg) {
           $null = $after.Remove($entry.path)
         }
         foreach ($entry in $after.Values) { $writes.Add($entry) }
-        foreach ($entry in $writes) { $entry.rebuildable = Test-SlotRebuildableWrite $entry.path $ledger.pending }
+        $hull = if ($writer -ceq 'stage7') { Get-Stage7WriteHull $scopes }
+        foreach ($entry in $writes) {
+          $entry.rebuildable = Test-SlotRebuildableWrite $entry.path $ledger.pending $hull
+          if ($hull -and $entry.path -cmatch '\Agodot/\.stage7-replaced-[^/]+/(?:previous|failed)/ship\.scn\z') { $entry.rollback_hull = $hull }
+        }
         Add-SlotWrites $ledger $writer $writes
         $ledger.pending = $null
       }
@@ -1677,6 +1703,7 @@ function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null) {
     $code = $row.code; $rel = $row.path
     $loose = $code -in '??', '!!'
     $ship = $rel -cmatch '\Agodot/(?:gen|assets/ships)/'
+    $rollback = Test-Stage7RollbackPath $rel
     if ($warm -and $loose -and $ship) { $warm.Old.Add($rel) }
     if ($code -ceq '!!' -and (Test-SlotCachePath $rel)) {
       if ($warm -and $ship -and $rel -cmatch '\.(?:import|uid)\z') {
@@ -1694,11 +1721,15 @@ function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null) {
       if ($known.ContainsKey($rel) -and ($loose -or $code[0] -eq ' ')) {
         $entry = $known[$rel]
         # Fleet inputs are the exact loose copies recorded at checkout, not outputs from job writers.
-        $rebuildable = $entry.rebuildable -eq $true -or ($entry.writer -ceq 'fleet' -and $loose -and $ship)
+        # Old ledgers can mark the whole rollback tree rebuildable. Check the original Git blob at reset instead.
+        $rebuildable = -not $rollback -and ($entry.rebuildable -eq $true -or ($entry.writer -ceq 'fleet' -and $loose -and $ship))
+        $rollbackWrite = $rollback -and $entry.writer -ceq 'stage7'
         if (-not $item) { $explained = $rebuildable -and $entry.hash -ceq 'deleted' }
-        elseif ($item -is [IO.FileInfo] -and ($rebuildable -or $saved.ContainsKey($rel))) {
+        elseif ($item -is [IO.FileInfo] -and ($rebuildable -or $rollbackWrite -or $saved.ContainsKey($rel))) {
           $hash = Hash $file
-          $explained = $hash -ceq $entry.hash -and ($rebuildable -or (Test-SlotSavedCopy $saved[$rel] $entry $item.Length))
+          $explained = $hash -ceq $entry.hash -and ($rebuildable -or
+            ($rollbackWrite -and (Test-Stage7RollbackBlob $repo $ledger.head $rel $entry.rollback_hull)) -or
+            (Test-SlotSavedCopy $saved[$rel] $entry $item.Length))
           if ($explained -and $warm -and $loose -and $ship -and $warm.Source.ContainsKey($rel)) {
             $installed = $warm.Source[$rel]
             if ($item.Length -eq $installed.Length -and $hash -ceq (Hash $installed.FullName)) { $warm.Keep[$rel] = $hash }
@@ -1978,9 +2009,9 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
   } else { $warm.Keep.Clear(); $warm.Sidecars.Clear() }
   Run-Git -C $repo -c core.autocrlf=false -c advice.detachedHead=false checkout -q -f --detach $pin | Out-Null
   if ($warm.ManifestHash) {
-    Run-Git -C $repo clean -q -ffdx -e /godot/.godot/ -e '*.import' -e /godot/gen/ -e /godot/assets/ships/ | Out-Null
+    Run-Git -C $repo clean -q -ffdx -e /godot/.godot/ -e '*.import' -e '!/godot/.stage7-replaced-*/**/*.import' -e /godot/gen/ -e /godot/assets/ships/ | Out-Null
   } else {
-    Run-Git -C $repo clean -q -ffdx -e /godot/.godot/ -e '*.import' -e '!/godot/gen/**/*.import' -e '!/godot/assets/ships/**/*.import' | Out-Null
+    Run-Git -C $repo clean -q -ffdx -e /godot/.godot/ -e '*.import' -e '!/godot/.stage7-replaced-*/**/*.import' -e '!/godot/gen/**/*.import' -e '!/godot/assets/ships/**/*.import' | Out-Null
   }
   $writes = [Collections.Generic.List[object]]::new()
   Sync-SlotFleet $repo $dir $warm $installed $writes

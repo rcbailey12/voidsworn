@@ -283,10 +283,12 @@ try {
     put(path.join(shipSource, newGlb), Buffer.alloc(4096, 54));
     const rel = newGlb.split(path.sep).join('/');
     const slotWrite = (...args) => run(shell, [...slotHead, 'slotwrite', resetAttempt, ...args], undefined, slotEnv);
+    const out = path.join(resetAttempt, 'out_new');
     slotWrite('begin', 'fixture-copy', 'godot/' + rel);
     const installed = put(path.join(slotGodot, newGlb), fs.readFileSync(path.join(shipSource, newGlb)));
     slotWrite('end', 'fixture-copy');
-    slotWrite('saved', 'fixture-copy', shipSource, '-Evidence', 'godot/' + rel + '=' + rel);
+    put(path.join(out, newGlb), fs.readFileSync(installed));
+    slotWrite('saved', 'fixture-copy', out, '-Evidence', 'godot/' + rel + '=' + rel);
     const ledger = JSON.parse(fs.readFileSync(path.join(path.dirname(slotRepo), 'write_ledger.json'), 'utf8'));
     assert.match(ledger.clean, /^[0-9a-f]{64}$/);
     assert.equal(ledger.receipts[0].writer, 'fixture-copy');
@@ -295,10 +297,12 @@ try {
     const unproved = { 'job-edit.scn': 'unique scene', 'job-edit.res': 'tracked' };
     for (const [name, bytes] of Object.entries(unproved)) put(path.join(slotGodot, 'gen', name), bytes);
     const reset = run(shell, [...slotHead, 'slot', resetAttempt, 'next', pin], undefined, slotEnv);
+    const leftovers = path.join(out, 'slot_leftovers', 'files', 'godot');
     assert(!fs.existsSync(installed), 'the saved ledger proves the old copy after the source changes');
+    assert(!fs.existsSync(path.join(leftovers, newGlb)), 'the verified output is not saved again');
     for (const [name, bytes] of Object.entries(unproved)) {
       assert(!fs.existsSync(path.join(slotGodot, 'gen', name)), 'the slot is reusable once its unproved file is saved');
-      assert.equal(fs.readFileSync(path.join(resetAttempt, 'out_new', 'slot_leftovers', 'files', 'godot', 'gen', name), 'utf8'), bytes, reset);
+      assert.equal(fs.readFileSync(path.join(leftovers, 'gen', name), 'utf8'), bytes, reset);
     }
   } finally {
     if (fs.existsSync(path.join(resetAttempt, 'slot.txt'))) run(shell, [...slotHead, 'slotrelease', resetAttempt]);

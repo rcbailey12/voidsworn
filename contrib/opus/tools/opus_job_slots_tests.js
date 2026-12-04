@@ -182,6 +182,7 @@ function stopHolder(dir, token) {
 const projectFile = name => 'config_version=5\n\n[application]\nconfig/name="' + name + '"\n';
 const largeRelative = path.join('godot', 'large.bin');
 const clashPath = 'godot/project.godot', stagedPath = 'godot/base-only.txt';
+const pinnedHullFile = 'assets/ships/V16_37/pin.bin', pinnedHullBytes = Buffer.from([0, 10, 13, 255]);
 
 function makeFixture(tmp, source) {
   const vt = path.join(tmp, 'vt');
@@ -247,9 +248,11 @@ function seedSource(tmp) {
   write(path.join(work, 'godot', '.gitignore'), '.godot/\ngen/\nassets/ships/*/\n*.import\n*.uid\n');
   write(path.join(work, 'godot', 'assets', 'ships', 'a4_props.gd'), 'extends Node\n');
   write(path.join(work, 'godot', 'assets', 'ships', 'manifest.json'), '{"ships":{}}\n');
+  write(path.join(work, 'godot', pinnedHullFile), pinnedHullBytes);
   write(path.join(work, 'tools', 'recipe', 'ships', 'pilot.json'), '{"game_code":"V16_37"}\n');
   if (windows) write(path.join(work, largeRelative), Buffer.alloc(2 ** 20, 5));
   git(['add', '-A'], work);
+  git(['add', '-f', 'godot/' + pinnedHullFile], work);
   git(['-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-q', '-m', 'one'], work);
   const one = git(['rev-parse', 'HEAD'], work);
   write(path.join(work, 'godot', 'project.godot'), projectFile('two'));
@@ -317,6 +320,8 @@ function stage7({ tmp, attempt, run }, { one }) {
   const other = 'gen/ships/other_hull.scn';
   const ownDamage = 'gen/damage/V16_37_damage.scn';
   const changedRollback = '.stage7-replaced-new/previous/edited.txt';
+  const oldHull = '.stage7-replaced-new/previous/V16_37';
+  const failedPin = '.stage7-replaced-new/failed/V16_37/pin.bin';
   const scopes = [ship, manifest, 'gen/manifest.json', 'gen/ships/V16_37.scn', ownDamage, other, '.stage7-replaced-*', '.stage7.lock']
     .map(rel => 'godot/' + rel).join(';');
   const mtime = fs.statSync(at(glb)).mtimeMs;
@@ -326,6 +331,9 @@ function stage7({ tmp, attempt, run }, { one }) {
   const debris = at('.stage7-replaced-new/previous');
   fs.mkdirSync(debris, { recursive: true });
   fs.renameSync(at(ship), path.join(debris, 'V16_37'));
+  write(at(pinnedHullFile), fs.readFileSync(at(oldHull + '/pin.bin')));
+  write(at(oldHull + '/V16_37.glb.import'), 'old unique sidecar\n');
+  write(at(failedPin), Buffer.from([0, 13, 10, 255]));
   const large = 201 * 1024 * 1024;
   write(at(glb), '');
   fs.truncateSync(at(glb), large);
@@ -341,7 +349,8 @@ function stage7({ tmp, attempt, run }, { one }) {
   stage('slotwrite', a, 'end', 'stage7');
   assert.equal(ledger().entries.find(entry => entry.path === 'godot/' + glb).size, large);
   assert.equal(ledger().entries.find(entry => entry.path === 'godot/' + damage).hash, 'deleted');
-  assert(!ledger().entries.some(entry => entry.path.endsWith('.import')), 'ignored sidecars are covered by rule');
+  assert(!ledger().entries.some(entry => entry.path === 'godot/' + glb + '.import'), 'live ignored sidecars are covered by rule');
+  assert(ledger().entries.some(entry => entry.path === 'godot/' + oldHull + '/V16_37.glb.import'), 'rollback sidecars are not cache');
   assert(!ledger().entries.some(entry => entry.path === 'godot/unrelated.txt'));
   const out = path.join(a, 'out_ship');
   const evidence = 'godot/' + ship + '=installed/V16_37;godot/' + manifest + '=installed_manifest.json';
@@ -350,6 +359,7 @@ function stage7({ tmp, attempt, run }, { one }) {
   write(savedGlb, '');
   fs.copyFileSync(at(glb), savedGlb);
   fs.copyFileSync(at(glb + '.import'), savedGlb + '.import');
+  fs.copyFileSync(at(pinnedHullFile), path.join(out, 'installed/V16_37/pin.bin'));
   const seal = () => run(opts, 'slotwrite', a, 'saved', 'stage7', out, '-Evidence', evidence);
   assert.notEqual(seal().status, 0, 'a copy with a different manifest cannot seal the ledger');
   assert.equal(ledger().receipts.length, 0);
@@ -381,10 +391,16 @@ function stage7({ tmp, attempt, run }, { one }) {
   assert.equal(read(path.join(leftovers, 'files/godot/gen/manifest.json')), '{"ships":{"V16_37":{}}}\n');
   assert(!fs.existsSync(path.join(leftovers, 'files/godot/assets/ships')));
   assert(!fs.existsSync(path.join(leftovers, 'files/godot', ownDamage)), 'the job hull generated damage scene is rebuildable');
-  assert(!fs.existsSync(path.join(leftovers, 'files/godot/.stage7-replaced-new/previous/V16_37')), 'unchanged rollback bytes reset');
+  const savedOldHull = path.join(leftovers, 'files/godot', oldHull);
+  assert.deepEqual(fs.readFileSync(at(pinnedHullFile)), pinnedHullBytes);
+  assert(!fs.existsSync(path.join(savedOldHull, 'pin.bin')), 'the rollback file matching its original Git blob resets');
+  assert.equal(read(path.join(savedOldHull, 'V16_37.glb')), previous[glb], 'the previous loose fleet file is saved');
+  assert.equal(read(path.join(savedOldHull, 'V16_37.glb.import')), 'old unique sidecar\n');
+  assert.deepEqual(fs.readFileSync(path.join(leftovers, 'files/godot', failedPin)), Buffer.from([0, 13, 10, 255]));
+  assert(!fs.existsSync(at('.stage7-replaced-new')), 'saved rollback files also leave the slot');
   assert(!fs.existsSync(path.join(leftovers, 'changes.patch')), 'sealed manifest is not included in leftover patches');
   stage('slotrelease', next);
-  console.log('PASS slot ledger: saved 201 MiB pilot resets, same-writer unsaved paths and later edits are preserved');
+  console.log('PASS slot ledger: saved 201 MiB pilot and Git-identical rollback file reset, unsaved paths and later edits are preserved');
 }
 
 function stray({ vt, attempt, run }, { one, two }) {
@@ -398,11 +414,21 @@ function stray({ vt, attempt, run }, { one, two }) {
   call('slot', a, 'ship', one);
   const repo = read(path.join(a, 'slot_repo.txt')).trim(), dir = path.dirname(repo);
   const extra = 'godot/.stage7-replaced-looking/unique.bin';
+  const rollback = 'godot/.stage7-replaced-hold/previous/V16_37';
+  const pinned = rollback + '/pin.bin', unique = rollback + '/only-there.bin';
+  const wrongPath = rollback + '/wrong-path.bin', uniqueBytes = 'rollback only\n';
   const unsealed = 'godot/unsealed.txt', missing = 'godot/missing.bin', corrupted = 'godot/corrupt.bin', verified = 'godot/verified.bin';
-  call('slotwrite', a, 'begin', 'stage7', [unsealed, missing, corrupted, verified].join(';'));
+  call('slotwrite', a, 'begin', 'stage7', [unsealed, missing, corrupted, verified, 'godot/.stage7-replaced-hold'].join(';'));
   write(path.join(repo, unsealed), 'pending write\n');
   for (const rel of [missing, corrupted, verified]) write(path.join(repo, rel), Buffer.alloc(47, 9));
+  write(path.join(repo, pinned), pinnedHullBytes);
+  write(path.join(repo, unique), uniqueBytes);
+  write(path.join(repo, wrongPath), pinnedHullBytes); // Same blob at a different original path is not proof.
   call('slotwrite', a, 'end', 'stage7');
+  const ledgerFile = path.join(dir, 'write_ledger.json');
+  const legacy = JSON.parse(read(ledgerFile));
+  for (const rel of [pinned, unique, wrongPath]) legacy.entries.find(entry => entry.path === rel).rebuildable = true;
+  write(ledgerFile, JSON.stringify(legacy)); // An in-flight run from the previous head trusted the whole tree.
   const out = path.join(a, 'out_ship');
   for (const rel of [missing, corrupted, verified]) write(path.join(out, rel), Buffer.alloc(47, 9));
   call('slotwrite', a, 'saved', 'stage7', out, '-Evidence', [missing, corrupted, verified].map(rel => rel + '=' + rel).join(';'));
@@ -416,6 +442,9 @@ function stray({ vt, attempt, run }, { one, two }) {
   const note = read(path.join(dir, 'hold.txt'));
   assert(note.includes('last use: ' + a + ' ship'), note);
   assert(note.includes('unexplained: ' + extra + ' [??] (47 bytes)'), note);
+  assert(note.includes('unexplained: ' + unique + ' [??] (14 bytes)'), note);
+  assert(note.includes('unexplained: ' + wrongPath + ' [??] (4 bytes)'), note);
+  assert(!note.includes('unexplained: ' + pinned), 'only rollback bytes at the right Git path are explained');
   assert(note.includes('unexplained: ' + unsealed), 'unreceipted writes remain protected');
   assert(note.includes('unexplained: ' + missing), 'a missing copy cannot authorize reset');
   assert(note.includes('unexplained: ' + corrupted), 'a changed copy cannot authorize reset');
@@ -423,6 +452,7 @@ function stray({ vt, attempt, run }, { one, two }) {
   assert.deepEqual(fs.readFileSync(path.join(repo, missing)), Buffer.alloc(47, 9));
   assert.deepEqual(fs.readFileSync(path.join(repo, corrupted)), Buffer.alloc(47, 9));
   assert.equal(fs.statSync(path.join(repo, extra)).size, 47);
+  assert.equal(read(path.join(repo, unique)), uniqueBytes);
   assert.equal(git(['rev-parse', 'HEAD'], repo), one);
   const events = read(path.join(vt, 'board', 'ALERT_gpu_slots.jsonl')).trim().split('\n').map(JSON.parse);
   assert.equal(events.length, 1);

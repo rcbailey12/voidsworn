@@ -61,9 +61,11 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   unstaged or staged bytes. A missing commit triggers a fetch of named branch refs from origin before the reachability
   check. If origin cannot be checked, the reset stops and leaves the checkout alone without creating a hold.
   On the next reset, an output can be reset at any size only if its bytes still match the ledger and an intact copy
-  at the recorded location. Only stage 7 rollback files, the three generated scenes for the installed hull and
-  declared hook inputs can reset on a ledger hash match alone. Git-ignored Godot and Python caches are covered by
-  rule, and exact fleet input copies recorded at checkout remain part of the baseline.
+  at the recorded location. The three generated scenes for the installed hull and declared hook inputs can reset
+  on a ledger hash match alone. A stage 7 rollback file also has to match the Git blob at its original path in the
+  ledger's checkout commit. Rollback files with no match, including sidecars in the backup tree, are saved or held.
+  Outside that tree, Git-ignored Godot and Python caches are covered by rule, and exact fleet input copies recorded
+  at checkout remain part of the baseline.
   Unrecorded, unsealed or changed files, missing or changed saved copies, and unexplained index entries go to the
   last run's `out_<name>\slot_leftovers` before reset. If they cannot be saved, the slot is skipped. `hold.txt`
   names the last job and lists the unexplained paths and sizes.
