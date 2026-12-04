@@ -314,7 +314,10 @@ function stage7({ tmp, attempt, run }, { one }) {
   const at = rel => path.join(repo, 'godot', rel);
   const ship = 'assets/ships/V16_37', manifest = 'assets/ships/manifest.json';
   const glb = ship + '/V16_37.glb', damage = ship + '/V16_37_damage.glb';
-  const scopes = [ship, manifest, 'gen/manifest.json', 'gen/ships/V16_37.scn', '.stage7-replaced-*', '.stage7.lock']
+  const other = 'gen/ships/other_hull.scn';
+  const ownDamage = 'gen/damage/V16_37_damage.scn';
+  const changedRollback = '.stage7-replaced-new/previous/edited.txt';
+  const scopes = [ship, manifest, 'gen/manifest.json', 'gen/ships/V16_37.scn', ownDamage, other, '.stage7-replaced-*', '.stage7.lock']
     .map(rel => 'godot/' + rel).join(';');
   const mtime = fs.statSync(at(glb)).mtimeMs;
   assert.equal(ledger().head, one);
@@ -329,8 +332,11 @@ function stage7({ tmp, attempt, run }, { one }) {
   write(at(glb + '.import'), 'new sidecar\n');
   write(at('.stage7.lock'), '');
   write(at(manifest), '{"ships":{"V16_37":{}}}\n');
+  write(at(other), read(at(manifest)));
   write(at('gen/manifest.json'), '{"ships":{"V16_37":{}}}\n');
   write(at('gen/ships/V16_37.scn'), 'new scene\n');
+  write(at(ownDamage), 'generated damage scene\n');
+  write(at(changedRollback), 'rollback bytes\n');
   write(at('unrelated.txt'), 'save me\n');
   stage('slotwrite', a, 'end', 'stage7');
   assert.equal(ledger().entries.find(entry => entry.path === 'godot/' + glb).size, large);
@@ -354,6 +360,7 @@ function stage7({ tmp, attempt, run }, { one }) {
   // Bytes modified after the writer was recorded remain unexplained, even if they are in a writer's scope.
   const changed = 'gen/ships/V16_37.scn';
   write(at(changed), 'later scene\n');
+  write(at(changedRollback), 'later rollback edit\n');
   stage('slotrelease', a);
   const next = attempt('next_pass', 2, shipRoot);
   assert.match(stage('slot', next, 'next', one), /slot repo reused/);
@@ -368,11 +375,16 @@ function stage7({ tmp, attempt, run }, { one }) {
   const leftovers = path.join(out, 'slot_leftovers');
   assert.equal(read(path.join(leftovers, 'files/godot/unrelated.txt')), 'save me\n');
   assert.equal(read(path.join(leftovers, 'files/godot', changed)), 'later scene\n');
+  assert.equal(read(path.join(leftovers, 'files/godot', other)), '{"ships":{"V16_37":{}}}\n',
+    'same writer and same bytes as a saved file do not prove this exact path');
+  assert.equal(read(path.join(leftovers, 'files/godot', changedRollback)), 'later rollback edit\n');
+  assert.equal(read(path.join(leftovers, 'files/godot/gen/manifest.json')), '{"ships":{"V16_37":{}}}\n');
   assert(!fs.existsSync(path.join(leftovers, 'files/godot/assets/ships')));
-  assert(!fs.existsSync(path.join(leftovers, 'files/godot/.stage7-replaced-new')));
+  assert(!fs.existsSync(path.join(leftovers, 'files/godot', ownDamage)), 'the job hull generated damage scene is rebuildable');
+  assert(!fs.existsSync(path.join(leftovers, 'files/godot/.stage7-replaced-new/previous/V16_37')), 'unchanged rollback bytes reset');
   assert(!fs.existsSync(path.join(leftovers, 'changes.patch')), 'sealed manifest is not included in leftover patches');
   stage('slotrelease', next);
-  console.log('PASS slot ledger: saved 201 MiB pilot install resets, unrelated and hash-mismatched files are saved');
+  console.log('PASS slot ledger: saved 201 MiB pilot resets, same-writer unsaved paths and later edits are preserved');
 }
 
 function stray({ vt, attempt, run }, { one, two }) {
@@ -386,9 +398,16 @@ function stray({ vt, attempt, run }, { one, two }) {
   call('slot', a, 'ship', one);
   const repo = read(path.join(a, 'slot_repo.txt')).trim(), dir = path.dirname(repo);
   const extra = 'godot/.stage7-replaced-looking/unique.bin';
-  call('slotwrite', a, 'begin', 'stage7', 'godot/.stage7-replaced-*');
-  write(path.join(repo, 'godot/.stage7-replaced-own/manifest.json'), 'pending write\n');
+  const unsealed = 'godot/unsealed.txt', missing = 'godot/missing.bin', corrupted = 'godot/corrupt.bin', verified = 'godot/verified.bin';
+  call('slotwrite', a, 'begin', 'stage7', [unsealed, missing, corrupted, verified].join(';'));
+  write(path.join(repo, unsealed), 'pending write\n');
+  for (const rel of [missing, corrupted, verified]) write(path.join(repo, rel), Buffer.alloc(47, 9));
   call('slotwrite', a, 'end', 'stage7');
+  const out = path.join(a, 'out_ship');
+  for (const rel of [missing, corrupted, verified]) write(path.join(out, rel), Buffer.alloc(47, 9));
+  call('slotwrite', a, 'saved', 'stage7', out, '-Evidence', [missing, corrupted, verified].map(rel => rel + '=' + rel).join(';'));
+  fs.unlinkSync(path.join(out, missing));
+  write(path.join(out, corrupted), Buffer.alloc(47, 1)); // Same size, different hash.
   write(path.join(repo, extra), Buffer.alloc(47, 7));
   call('slotrelease', a);
   const next = attempt('next_stray', 2);
@@ -397,7 +416,12 @@ function stray({ vt, attempt, run }, { one, two }) {
   const note = read(path.join(dir, 'hold.txt'));
   assert(note.includes('last use: ' + a + ' ship'), note);
   assert(note.includes('unexplained: ' + extra + ' [??] (47 bytes)'), note);
-  assert(note.includes('unexplained: godot/.stage7-replaced-own/manifest.json'), 'unreceipted writes remain protected');
+  assert(note.includes('unexplained: ' + unsealed), 'unreceipted writes remain protected');
+  assert(note.includes('unexplained: ' + missing), 'a missing copy cannot authorize reset');
+  assert(note.includes('unexplained: ' + corrupted), 'a changed copy cannot authorize reset');
+  assert(!note.includes('unexplained: ' + verified), 'the exact intact copy still counts');
+  assert.deepEqual(fs.readFileSync(path.join(repo, missing)), Buffer.alloc(47, 9));
+  assert.deepEqual(fs.readFileSync(path.join(repo, corrupted)), Buffer.alloc(47, 9));
   assert.equal(fs.statSync(path.join(repo, extra)).size, 47);
   assert.equal(git(['rev-parse', 'HEAD'], repo), one);
   const events = read(path.join(vt, 'board', 'ALERT_gpu_slots.jsonl')).trim().split('\n').map(JSON.parse);
@@ -407,7 +431,7 @@ function stray({ vt, attempt, run }, { one, two }) {
   assert(fs.existsSync(events[0].archive));
   assert.match(call('slotrehabilitate', path.basename(dir)), /hold kept.*not proven by the write ledger/);
   call('slotrelease', next);
-  console.log('PASS slot ledger: unrecorded stray and unreceipted writes stay held with one Board event');
+  console.log('PASS slot ledger: unrecorded, unsealed, missing-copy and changed-copy paths stay held with one Board event');
 }
 
 function overlay({ tmp, attempt, run, runScript }, { one }) {
@@ -445,10 +469,11 @@ function overlay({ tmp, attempt, run, runScript }, { one }) {
 
 function benchHook({ tmp, vt, env, attempts, attempt, run }, { benchPin, two }) {
   const extra = 'bench temporary.txt';
+  const output = 'bench output.txt';
   const prior = 'already here.txt';
   const profile = path.join(tmp, 'profile');
   const testRoot = windows ? path.join(profile, 'Downloads', 'voidsworn_test') : vt;
-  const opts = { PC_TEST_HELPER_VT: testRoot, OJ_SLOT_KIND: 'gpu' };
+  const opts = { PC_TEST_HELPER_VT: testRoot, OJ_SLOT_KIND: 'gpu', LB_PRE_SCOPE: [clashPath, extra].join(';') };
   const call = (...args) => {
     const result = run(opts, ...args);
     assert.equal(result.status, 0, result.out);
@@ -472,13 +497,15 @@ function benchHook({ tmp, vt, env, attempts, attempt, run }, { benchPin, two }) 
       'if /i "%~1"=="run" if "%JW_STEP:~0,7%"=="render " (',
       `  findstr /c:"hook input" "%R%\\${clashPath.replace('/', '\\')}" > nul || exit /b 1`,
       `  if not exist "%R%\\${extra}" exit /b 1`,
+      `  if not exist "%R%\\${output}" exit /b 1`,
       '  > "%JW_EXPECT%" echo {}',
       '  echo LOOK_BENCH_DONE',
       ')',
       'exit /b 0',
     ]);
     const hook = path.join(tmp, 'hook.bat'), benchHome = path.join(tmp, 'bench home');
-    bat(hook, [`>> "%~1\\${clashPath.replace('/', '\\')}" echo hook input`, `> "%~1\\${extra}" echo temporary`, 'exit /b 0']);
+    bat(hook, [`>> "%~1\\${clashPath.replace('/', '\\')}" echo hook input`, `> "%~1\\${extra}" echo temporary`,
+      `> "%~1\\${output}" echo keep output`, 'exit /b 0']);
     const bench = path.join(testJobs, 'look_bench.bat');
     const result = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `""${bench}" ${benchPin} none"`], {
       env: { ...env, ...opts, USERPROFILE: profile, TEMP: tmp, PC_RUNNER_TEST: '1', PC_TEST_MIRROR: path.join(testRoot, 'repo-mirror.git'),
@@ -503,6 +530,7 @@ function benchHook({ tmp, vt, env, attempts, attempt, run }, { benchPin, two }) 
     call('slotwrite', a, 'begin', 'bench-hook', '.');
     fs.appendFileSync(path.join(repo, clashPath), 'hook input\n');
     write(path.join(repo, extra), 'temporary\n');
+    write(path.join(repo, output), 'keep output\n');
     call('slotwrite', a, 'end', 'bench-hook');
     call('slotrelease', a);
   }
@@ -510,14 +538,12 @@ function benchHook({ tmp, vt, env, attempts, attempt, run }, { benchPin, two }) 
   const ledger = JSON.parse(read(path.join(dir, 'write_ledger.json')));
   assert.equal(ledger.pending, null);
   const writes = ledger.entries.filter(entry => entry.writer === 'bench-hook');
-  assert.deepEqual(writes.map(entry => entry.path).sort(), [extra, clashPath]);
+  assert.deepEqual(writes.map(entry => entry.path).sort(), [output, extra, clashPath]);
   for (const { path: rel, hash } of writes) {
     assert.equal(hash, createHash('sha256').update(fs.readFileSync(path.join(repo, rel))).digest('hex'));
   }
   assert.equal(read(path.join(repo, prior)), 'existing edit');
   fs.unlinkSync(path.join(repo, prior)); // The fixture removes its own unrelated edit before proving hook-only reset.
-  // The bench has its own results home. A reset that misclassifies its inputs cannot save them into the lease.
-  write(path.join(a, 'out_bench'), 'leftovers destination blocked\n');
   const next = attempt('next_bench', 2, testRoot);
   const reset = call('slot', next, 'next', two);
   assert(!fs.existsSync(path.join(dir, 'hold.txt')), reset);
@@ -525,8 +551,13 @@ function benchHook({ tmp, vt, env, attempts, attempt, run }, { benchPin, two }) 
   assert.equal(git(['status', '--porcelain', '--untracked-files=all'], repo), '');
   assert.equal(read(path.join(repo, clashPath)), projectFile('two'));
   assert(!fs.existsSync(path.join(repo, extra)));
+  assert(!fs.existsSync(path.join(repo, output)));
+  const leftovers = path.join(a, 'out_bench', 'slot_leftovers');
+  assert.equal(read(path.join(leftovers, 'files', output)).trim(), 'keep output');
+  assert(!fs.existsSync(path.join(leftovers, 'files', extra)), 'declared new input is rebuildable');
+  assert(!fs.existsSync(path.join(leftovers, 'changes.patch')), 'declared tracked input is rebuildable');
   call('slotrelease', next);
-  console.log('PASS leased look bench hook: tracked and new inputs reset cleanly without a hold or leftovers save');
+  console.log('PASS leased look bench hook: declared inputs reset cleanly and undeclared output is saved');
 }
 
 

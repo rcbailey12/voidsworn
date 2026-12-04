@@ -971,11 +971,16 @@ function Read-SlotLedger($dir) {
 function Add-SlotWrites($ledger, $writer, $writes) {
   # One latest write per path. Replacing its bytes also replaces its earlier proof.
   $entries = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+  $changed = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   foreach ($entry in $ledger.entries) { if ($entry) { $entries[$entry.path] = $entry } }
   foreach ($entry in $writes) {
-    $entries[$entry.path] = @{ path = $entry.path; hash = $entry.hash; size = $entry.size; writer = $writer }
+    $entries[$entry.path] = @{
+      path = $entry.path; hash = $entry.hash; size = $entry.size; writer = $writer; rebuildable = [bool]$entry.rebuildable
+    }
+    $null = $changed.Add($entry.path)
   }
   $ledger.entries = @($entries.Values)
+  $ledger.receipts = @($ledger.receipts | Where-Object { $_.path -and -not $changed.Contains($_.path) })
 }
 function Assert-SlotWritePath($root, $rel) {
   if ($rel -match '[\\:\x00-\x1f]|(?:^|/)\.git(?:/|$)') { throw "invalid slot write path: $rel" }
@@ -1042,6 +1047,31 @@ function Get-SlotWriteSnapshot($repo, [string[]]$scopes) {
   }
   return $files
 }
+function Get-SlotOutputRoot($path) {
+  if (-not $path -or -not [IO.Path]::IsPathRooted($path)) { throw 'slot output path must be absolute' }
+  $out = [IO.Path]::GetFullPath($path).TrimEnd('\', '/')
+  Assert-NoLinks $out
+  if ($out -ieq $slotsRoot -or $out.StartsWith($slotsRoot + $sep, [StringComparison]::OrdinalIgnoreCase) -or
+      -not (Test-PlainDir (Get-Item -LiteralPath $out -Force))) { throw 'slot outputs must be saved outside slots on the PC' }
+  return $out
+}
+function Test-SlotSavedCopy($receipt, $entry, $size) {
+  if (-not $receipt -or $receipt.writer -cne $entry.writer -or $receipt.hash -cne $entry.hash) { return $false }
+  $out = Get-SlotOutputRoot $receipt.output
+  $copy = Assert-SlotWritePath $out $receipt.saved_path
+  $item = Get-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue
+  return ($item -is [IO.FileInfo] -and $item.Length -eq $size -and (Hash $copy) -ceq $entry.hash)
+}
+function Test-SlotRebuildableWrite($rel, $pending) {
+  if ($pending.writer -ceq 'bench-hook') { return $rel -cin $pending.hook_inputs }
+  if ($pending.writer -cne 'stage7') { return $false }
+  if ($rel -cmatch '\Agodot/\.stage7-replaced-[A-Za-z0-9_-]+/') { return $true }
+  # Only the three generated scenes for the hull named by this install, not the whole gen tree.
+  $hulls = @($pending.scopes -cmatch '\Agodot/assets/ships/[A-Za-z0-9_-]+\z')
+  if ($hulls.Count -ne 1) { return $false }
+  $code = $hulls[0].Substring('godot/assets/ships/'.Length)
+  return $rel -cin @("godot/gen/ships/$code.scn", "godot/gen/damage/${code}_damage.scn", "godot/gen/wreck/${code}_wreck.scn")
+}
 function Update-SlotWrites($attempt, $mode, $writer, $arg) {
   if ($writer -cnotmatch '\A[a-z][a-z0-9_-]*\z' -or $writer -eq 'fleet') { throw 'invalid slot writer name' }
   Assert-NoLinks (Join-Path $attempt 'slot.txt')
@@ -1060,8 +1090,17 @@ function Update-SlotWrites($attempt, $mode, $writer, $arg) {
         if ($ledger.pending) { throw "unfinished slot write: $($ledger.pending.writer)" }
         $scopes = @($Paths + @($arg -split ';') | Where-Object { $_ } | Select-Object -Unique)
         if (-not $scopes.Count) { throw 'slot write needs at least one path' }
+        $inputs = @()
+        if ($writer -ceq 'bench-hook') {
+          # Snapshot all hook writes, but only exact inputs declared before it runs can be rebuilt.
+          $inputs = @($env:LB_PRE_SCOPE -split ';' | Where-Object { $_ })
+          foreach ($inputPath in $inputs) {
+            if ($inputPath -match '[*?]') { throw "bench input must be an exact path: $inputPath" }
+            $null = Assert-SlotWritePath $repo $inputPath
+          }
+        }
         $before = Get-SlotWriteSnapshot $repo $scopes
-        $ledger.pending = @{ writer = $writer; scopes = $scopes; before = @($before.Values) }
+        $ledger.pending = @{ writer = $writer; scopes = $scopes; before = @($before.Values); hook_inputs = $inputs }
       }
       'end' {
         if (-not $ledger.pending -or $ledger.pending.writer -cne $writer) { throw 'slot write did not begin for this writer' }
@@ -1079,19 +1118,14 @@ function Update-SlotWrites($attempt, $mode, $writer, $arg) {
           $null = $after.Remove($entry.path)
         }
         foreach ($entry in $after.Values) { $writes.Add($entry) }
+        foreach ($entry in $writes) { $entry.rebuildable = Test-SlotRebuildableWrite $entry.path $ledger.pending }
         Add-SlotWrites $ledger $writer $writes
-        # A new write from this writer must earn its own receipt.
-        $ledger.receipts = @($ledger.receipts | Where-Object { $_.writer -cne $writer })
         $ledger.pending = $null
       }
       'saved' {
         if ($ledger.pending -or -not $arg) { throw 'cannot seal unfinished slot writes or missing outputs' }
-        $out = [IO.Path]::GetFullPath($arg).TrimEnd('\', '/')
-        Assert-NoLinks $out
-        if (-not (Test-PlainDir (Get-Item -LiteralPath $out -Force)) -or
-            -not $out.StartsWith($vt + $sep, [StringComparison]::OrdinalIgnoreCase) -or
-            $out.StartsWith($slotsRoot + $sep, [StringComparison]::OrdinalIgnoreCase)) { throw 'slot outputs must be saved outside slots on the PC' }
-        $proof = [Collections.Generic.List[object]]::new()
+        $out = Get-SlotOutputRoot $arg
+        $proof = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
         foreach ($pair in @($Evidence | ForEach-Object { $_ -split ';' })) {
           $from, $to = $pair -split '=', 2
           if (-not $from -or -not $to) { throw 'slot save evidence needs a checkout path and an output path' }
@@ -1103,12 +1137,11 @@ function Update-SlotWrites($attempt, $mode, $writer, $arg) {
           foreach ($entry in $live.Values) {
             $key = $to + $entry.path.Substring($from.Length)
             if (-not $saved.ContainsKey($key) -or $saved[$key].hash -cne $entry.hash) { throw "slot output copy differs for $($entry.path)" }
-            $proof.Add($saved[$key])
+            $proof[$entry.path] = @{ writer = $writer; path = $entry.path; hash = $entry.hash; output = $out; saved_path = $key }
           }
         }
         if (-not $proof.Count) { throw 'slot save receipt has no verified files' }
-        $ledger.receipts = @($ledger.receipts | Where-Object { $_.writer -cne $writer }) +
-          @(@{ writer = $writer; output = $out; evidence = $proof.ToArray() })
+        $ledger.receipts = @($ledger.receipts | Where-Object { $_.path -and -not $proof.ContainsKey($_.path) }) + @($proof.Values)
       }
       'published' {
         $pin = $arg
@@ -1625,9 +1658,9 @@ function Get-SlotLastUse($dir) {
 function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null) {
   $ledger = Read-SlotLedger $dir
   $known = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
-  $saved = @{}
+  $saved = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
   if ($ledger) {
-    foreach ($receipt in $ledger.receipts) { if ($receipt.writer) { $saved[$receipt.writer] = $true } }
+    foreach ($receipt in $ledger.receipts) { if ($receipt.path) { $saved[$receipt.path] = $receipt } }
     foreach ($entry in $ledger.entries) { if ($entry) { $known[$entry.path] = $entry } }
   } else {
     # A slot already in service at rollout may still have its copy-time fleet receipt.
@@ -1660,16 +1693,15 @@ function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null) {
       $item = Get-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
       if ($known.ContainsKey($rel) -and ($loose -or $code[0] -eq ' ')) {
         $entry = $known[$rel]
-        # Fleet copies and a private bench hook's inputs are temporary. The bench saves its results in LB_HOME.
-        if ($entry.writer -cin 'fleet', 'bench-hook' -or $saved[$entry.writer]) {
-          if (-not $item) { $explained = $entry.hash -ceq 'deleted' }
-          elseif ($item -is [IO.FileInfo]) {
-            $hash = Hash $file
-            $explained = $hash -ceq $entry.hash
-            if ($explained -and $warm -and $loose -and $ship -and $warm.Source.ContainsKey($rel)) {
-              $installed = $warm.Source[$rel]
-              if ($item.Length -eq $installed.Length -and $hash -ceq (Hash $installed.FullName)) { $warm.Keep[$rel] = $hash }
-            }
+        # Fleet inputs are the exact loose copies recorded at checkout, not outputs from job writers.
+        $rebuildable = $entry.rebuildable -eq $true -or ($entry.writer -ceq 'fleet' -and $loose -and $ship)
+        if (-not $item) { $explained = $rebuildable -and $entry.hash -ceq 'deleted' }
+        elseif ($item -is [IO.FileInfo] -and ($rebuildable -or $saved.ContainsKey($rel))) {
+          $hash = Hash $file
+          $explained = $hash -ceq $entry.hash -and ($rebuildable -or (Test-SlotSavedCopy $saved[$rel] $entry $item.Length))
+          if ($explained -and $warm -and $loose -and $ship -and $warm.Source.ContainsKey($rel)) {
+            $installed = $warm.Source[$rel]
+            if ($item.Length -eq $installed.Length -and $hash -ceq (Hash $installed.FullName)) { $warm.Keep[$rel] = $hash }
           }
         }
       }
