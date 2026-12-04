@@ -177,8 +177,10 @@ function decision(holder, resources, active, pending, reserved, limits = policy)
   if (!Number.isFinite(ram) || ram < ramNeed) reasons.push('RAM');
   if (!Number.isFinite(vram) || vram < vramNeed) reasons.push('VRAM');
   if (!Number.isFinite(disk) || !Number.isFinite(diskNeed) || disk <= diskNeed) reasons.push('disk');
+  const capacityBlocked = reasons.includes('job ceiling') ||
+    (Number.isFinite(ram) && reasons.includes('RAM')) || (Number.isFinite(vram) && reasons.includes('VRAM'));
   const show = n => Number.isFinite(n) ? n.toFixed(2) : 'unavailable';
-  return { ok: !reasons.length, line: `GPU ${reasons.length ? 'hold' : 'admit'} ${holder.issue} (${holder.mode}): ` +
+  return { ok: !reasons.length, capacityBlocked, line: `GPU ${reasons.length ? 'hold' : 'admit'} ${holder.issue} (${holder.mode}): ` +
     `jobs ${active} / ${limits.maxJobs}; RAM ${show(ram)} GiB free, need >= ${show(ramNeed)}; ` +
     `VRAM ${show(vram)} GiB free, need >= ${show(vramNeed)}; C: ${show(disk)} GiB free, need > ${show(diskNeed)}` +
     (reasons.length ? `; ${reasons.join(', ')}` : '') };
@@ -333,6 +335,7 @@ class Slots {
     const ownStages = own ? groups.get(parent.token).filter(item => !item.queue) : [];
     const others = [...groups.entries()].filter(([key]) => !own || key !== parent.token).map(([, items]) => items);
     const lockedSolo = others.some(items => items.some(item => item.mode === 'solo'));
+    const pendingAhead = pending && pending.token !== holder.token && pending.token !== parent?.token && !own;
     const reserved = { ram: 0, vram: 0 };
     for (const items of others) {
       // The live reading accounts for running children. Reserve declared demand during preparation
@@ -346,19 +349,30 @@ class Slots {
       }
     }
     let blocked = '';
+    let ahead = [];
+    const previousAttempts = holder.queue ? claims.filter(item => item.queue && item.issue?.toLowerCase() === holder.issue.toLowerCase()) : [];
     if (!this.cleared()) blocked = 'gpu_go.txt';
     else if (holder.queueToken && !own) blocked = 'queue reservation lost';
-    else if (holder.queue && claims.some(item => item.queue && item.issue?.toLowerCase() === holder.issue.toLowerCase())) blocked = 'previous attempt filing';
-    else if (lockedSolo || (pending && pending.token !== holder.token && pending.token !== parent?.token && !own)) blocked = 'solo';
-    else if (holder.mode === 'solo' && others.length) blocked = 'waiting to run solo';
-    else if (ownStages.length) blocked = 'queue job already has a GPU step';
+    else if (previousAttempts.length) {
+      blocked = 'previous attempt filing';
+      ahead = previousAttempts;
+    } else if (lockedSolo || pendingAhead || (holder.mode === 'solo' && others.length)) {
+      blocked = lockedSolo || pendingAhead ? 'solo' : 'waiting to run solo';
+      ahead = others.flat();
+      if (pendingAhead && !ahead.some(item => item.token === pending.token)) ahead.push(pending);
+    } else if (ownStages.length) {
+      blocked = 'queue job already has a GPU step';
+      ahead = ownStages;
+    }
     // A direct solo waiter gets priority over new jobs, but already admitted queue jobs
     // may finish their stages while it drains. Queued solo jobs stay at the head of the queue.
     if (blocked === 'waiting to run solo' && !pending && !holder.queue && !own) {
       this.write('gpu_solo', { ...holder, ...waiter });
     }
     const verdict = decision(holder, resources, others.length, blocked, reserved, this.limits);
-    report(verdict.line);
+    if (!blocked && verdict.capacityBlocked) ahead = others.flat();
+    // A surviving child keeps its claim, but cannot explain an extended wait on a dead owner.
+    report(verdict.line, ahead, ahead.length > 0 && ahead.every(item => matches(item, identities)));
     if (!verdict.ok) return null;
     let index = 1;
     while (held.has(slotName(index))) index++;
@@ -519,7 +533,7 @@ async function main() {
   process.on('SIGTERM', cancel);
   try {
     await admit(slots, holder, { waitSeconds, waiter: { pid: process.pid },
-      cancelled: () => cancelled, onWait: () => console.log('WAIT'), report: line => console.error(line) });
+      cancelled: () => cancelled, onWait: line => console.log(line), report: line => console.error(line) });
     console.log(holder.token);
   } finally {
     process.off('SIGINT', cancel);
@@ -527,33 +541,45 @@ async function main() {
   }
 }
 
-// Wait for a claim until waitSeconds pass. Resolves with the holder once it is written; throws "admission timed out" or
-// "admission cancelled" (owner exited, or cancelled() turned true) and then releases anything it reserved. tx and clock are
-// for tests: tx defaults to the localhost lock, clock to the real one.
+// A wait with verified live blockers can run up to the cap, measured from the original start.
+// On timeout or cancellation, release any reservation this waiter made.
 async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWait = () => {}, report = () => {}, waiter = holder,
   clock = realClock, tx = transaction } = {}) {
-  const deadline = clock.now() + waitSeconds * 1000;
+  const start = clock.now();
+  let limit = waitSeconds;
+  let ahead = [];
+  const deadline = () => start + limit * 1000;
   let handedOff = false;
   const check = () => {
     if (cancelled()) throw new Error('GPU admission cancelled');
-    if (clock.now() >= deadline) throw new AdmissionTimeout(`GPU admission timed out after ${waitSeconds} seconds`);
+    if (clock.now() >= deadline()) throw new AdmissionTimeout(`GPU admission timed out after ${limit} seconds`);
   };
   // Capacity can take the full admission wait. A slot-lock transaction should take at most five seconds.
-  const acquireLock = (fn, guard) => tx(fn, guard, Math.min(deadline, clock.now() + 5000), clock);
-  let heartbeat = clock.now();
+  const acquireLock = (fn, guard) => tx(fn, guard, Math.min(deadline(), clock.now() + 5000), clock);
+  let heartbeat = start;
   let lastReport = -Infinity;
   try {
     for (;;) {
       check();
-      const claim = await slots.step(holder, waiter, { check, deadline, clock, tx: acquireLock, report: line => {
-        if (line.startsWith('GPU admit ') || clock.now() - lastReport >= 60000) {
+      const claim = await slots.step(holder, waiter, { check, clock, tx: acquireLock, report: (line, blockers, allLive) => {
+        const admitted = line.startsWith('GPU admit ');
+        // A changed snapshot or failed lookup has no verdict. Retry with the last verified limit.
+        if (!admitted) {
+          ahead = blockers;
+          limit = allLive ? MAX_WAIT_SECONDS : waitSeconds;
+        }
+        if (admitted || clock.now() - lastReport >= 60000) {
           report(line); lastReport = clock.now();
         }
       } });
       check();
       if (claim) { handedOff = true; return claim; }
-      if (clock.now() - heartbeat >= 60000) { onWait(); heartbeat = clock.now(); }
-      await clock.sleep(Math.min(POLL_MS, Math.max(0, deadline - clock.now())));
+      if (clock.now() - heartbeat >= 60000) {
+        const names = [...new Set(ahead.map(item => `${item.issue || '(unlabelled)'} (${item.mode})`))];
+        onWait(names.length ? `WAIT behind ${names.join(', ')}` : 'WAIT');
+        heartbeat = clock.now();
+      }
+      await clock.sleep(Math.min(POLL_MS, Math.max(0, deadline() - clock.now())));
     }
   } finally {
     try {
