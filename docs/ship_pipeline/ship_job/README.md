@@ -45,7 +45,9 @@ What it does, in order (each step's exit code goes to `JOB_DIR\out\result.txt`, 
    S10_RUN_1157.bat let a failed death seam through to the shots). A strike craft (cls Squadron in the glb, issue 1373) passes
    the interiors and death seam checks with a "skipped" line (godot/tools/ci/craft_glb.gd): a craft has no rooms and the game
    hides its death as a spark (fx_death.gd _wing_death).
-6. The in-game shots at camera 170 and 60, only when everything above passed.
+6. The regular battle and close shots, then `out\shots\hero\CODE_hero_front.jpg` and `CODE_hero_rear.jpg`.
+   The hero views are 1920x1080 at radius 26 and use the look bench's sky and lights. The bench checks the GLB against
+   the checkout's generated ship cache and stamps each frame as a build, not installed or signed off.
 7. Collects deliverables into `out\recipe` on a pass or a fail, but only when a recipe stage ran in this run. A job that
    stopped earlier (a failed mirror fetch, checkout or import) copies nothing and writes `collect SKIPPED: no recipe stage
    ran` (issue 1516: 1415E collected the 1415D GP1 build after its fetch failed, and the relay looked like a build of the
@@ -94,7 +96,7 @@ once per launch, then fetches from it into both checkouts, including when reusin
 | stages 1 to 7 in a fresh cmd, a failed stage skips the rest | the same |
 | (no check that the install is this run's) | the installed glb must be newer than the run's start |
 | readback and interiors gate the shots; death seam logged only | all three gate the shots |
-| shots at 170 and 60, `--facs voidsworn --sets battle,close` | the same (FACS from SHIP, SETS default) |
+| shots at 170 and 60, `--facs voidsworn --sets battle,close` | the same (FACS from SHIP, SETS default), plus both build heroes |
 | recipe copied to `out\recipe`, export glb present | deliverables copied to `out\recipe`, export glb present |
 | last lines `done` or `done FAILED`, `all done` | `done PASS` or `done FAILED: <step>`, `all done` |
 | GPU wait: whatever the launcher set (300 s unless set) | 3600 s by default |

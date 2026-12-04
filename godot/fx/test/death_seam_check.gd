@@ -47,12 +47,12 @@ func check(ok: bool, why: String) -> void:
 
 
 # The hull plating (the <code>_hull surface) of one main piece and of the fragments; of all the pieces for pi = -1.
-func _skin_faces(pieces: Array, pi: int, n_main: int) -> PackedVector3Array:
+func _skin_faces(pieces: Array, pi: int, n_main: int, include_joints := false) -> PackedVector3Array:
 	var faces := PackedVector3Array()
 	for pj in pieces.size():
 		if pi >= 0 and pj != pi and pj < n_main: continue
 		for sd in pieces[pj]["surfs"]:
-			if not bool(sd.get("skin", false)): continue
+			if not bool(sd.get("skin", false)) and not (include_joints and sd.has("joint_face")): continue
 			var v: PackedVector3Array = sd["arrays"][Mesh.ARRAY_VERTEX]
 			for i in sd["arrays"][Mesh.ARRAY_INDEX]: faces.append(v[i])
 	return faces
@@ -192,6 +192,7 @@ func _run() -> void:
 	if ship == null:
 		quit(1)
 		return
+	HULL.separate_imported_rooms(ship)
 	# Issue 1309: rooted the way the game roots it (tools/ci/world_root.gd), at world size
 	var holder := ROOT.hold(world, ship)
 	var fx = FX.new()
@@ -214,15 +215,19 @@ func _run() -> void:
 	check(ROOT.at_game_size(s, ROOT.held_length(s.root)), ROOT.size_note(s, ROOT.held_length(s.root)))
 	check(s.hull.authored, "A16's seams reach the hull reader")
 	check(not s.hull.machines.is_empty(), "A16's export names its machines (voidsworn_destruct.machines)")
-	# the staggered cut finishes before the death, as in a battle; then the kill and the break
-	var t_wait := Time.get_ticks_msec()
-	while Time.get_ticks_msec() - t_wait < 120000:
-		fx.step(1.0 / 60.0)
-		await process_frame
-		var j: Dictionary = s.get_meta("cut_job", {})
-		if j.get("built", false): break
-	var job: Dictionary = s.get_meta("cut_job", {})
-	check(job.get("built", false), "the cut finished and its pieces were built")
+	# Only the legacy path precomputes at arrival. Labelled hulls start their
+	# split at the kill so the job reads the surviving faces after any wound.
+	var labelled: bool = not s.hull.destruct_v2.is_empty()
+	var job: Dictionary = {}
+	if not labelled:
+		var t_wait := Time.get_ticks_msec()
+		while Time.get_ticks_msec() - t_wait < 120000:
+			fx.step(1.0 / 60.0)
+			await process_frame
+			var j: Dictionary = s.get_meta("cut_job", {})
+			if j.get("built", false): break
+		job = s.get_meta("cut_job", {})
+		check(job.get("built", false), "the cut finished and its pieces were built")
 	var prof: Dictionary = fx.prof_take()
 	# Issue 616 (R118): the kill frame's main-thread time in fx.death (wall clock round the call, so a profile key booked
 	# twice cannot skew it), then each following frame's share of the death's spread work (prof "power_down").
@@ -252,6 +257,9 @@ func _run() -> void:
 	check(done_at >= 0 and done_at <= 30, "the power-down finished within 30 frames of the kill (took %d)" % done_at)
 	check(n_set == n_surf, "every hull surface has its power-down material: %d of %d" % [n_set, n_surf])
 	check(s.has_meta("death_hidden"), "A16 broke up")
+	if labelled:
+		job = s.get_meta("cut_job", {})
+		check(s.get_meta("death_split_route", "") == "labels", "the Stage 7 v2 export broke up by its authored labels")
 	var pieces: Array = job.get("out", []) if job.get("out") != null else []
 	var plan: Dictionary = job.get("plan", {})
 	var n_main: int = int(plan.get("n_main", pieces.size()))
@@ -321,7 +329,7 @@ func _run() -> void:
 			for sd in pc["surfs"]:
 				if bool(sd.get("interior", false)): frag_inside += (sd["arrays"][Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3
 			continue
-		var faces := _skin_faces(pieces, pi, n_main)
+		var faces := _skin_faces(pieces, pi, n_main, labelled)
 		var tm := TriangleMesh.new()
 		if faces.size() >= 3: tm.create_from_faces(faces)
 		if pc.has("cap"):
@@ -339,6 +347,9 @@ func _run() -> void:
 				kit_pieces += 1
 		for sd in pc["surfs"]:
 			if not bool(sd.get("interior", false)): continue
+			# Authored joint faces bound the opened piece, like a legacy cap.
+			# Test the room triangles against them, not the boundary against itself.
+			if sd.has("joint_face"): continue
 			var v: PackedVector3Array = sd["arrays"][Mesh.ARRAY_VERTEX]
 			var idx: PackedInt32Array = sd["arrays"][Mesh.ARRAY_INDEX]
 			for t in range(0, idx.size() - 2, 3):
@@ -356,6 +367,10 @@ func _run() -> void:
 	var cut_ms := float(job.get("cut_usec", -1)) / 1000.0
 	print("DEATH_SEAM machines=%d machines_split=%d %s" % [sets.size(), split, str(names)])
 	print("DEATH_SEAM inside_triangles=%d inside_outside_hull=%d fragment_inside_triangles=%d pieces=%d main=%d (outside the whole ship before the break, a sheet matter: %d)" % [inside_total, outside, frag_inside, pieces.size(), n_main, outside_whole])
+	var broken_surfaces := 0
+	for pc in pieces:
+		broken_surfaces += pc["surfs"].size()
+	print("DEATH_SEAM draw surfaces intact=%d broken=%d" % [n_surf, broken_surfaces])
 	print("DEATH_SEAM fitted_vertices=%d fitted_outside=%d pieces_with_bulkhead_decks_ribs=%d" % [fitted, fit_outside, kit_pieces])
 	print("DEATH_SEAM cut_worker_ms=%.1f main_thread_ms piece_build=%.1f (most in one frame %.1f; headless also builds the geometry here, a game window builds it on the worker) death=%.1f break_up=%.1f" % [cut_ms,
 		float(prof.get("piece_meshes", 0)) / 1000.0, float(job.get("build_max_usec", 0)) / 1000.0, float(prof2.get("death", 0)) / 1000.0, float(prof2.get("break_up", 0)) / 1000.0])

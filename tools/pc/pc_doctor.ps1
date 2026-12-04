@@ -147,6 +147,15 @@ foreach ($q in @('queue', 'queue_b')) {
   $nRun = @(Get-ChildItem -LiteralPath $running -File -Filter '*.bat' -ErrorAction SilentlyContinue).Count
   $f = @(Get-ChildItem -LiteralPath $failed -File -Filter '*.bat' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
   Say "${q}: $nRun running, $($f.Count) failed"
+  if ($q -eq 'queue' -and $nRun) {
+    try {
+      $helper = Join-Path $PSScriptRoot 'runner_common.ps1'
+      $queue = Join-Path $Root $q
+      & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $helper queue-legacy-holds $queue |
+        ForEach-Object { Say "  $_" }
+      if ($LASTEXITCODE -ne 0) { Say '  Legacy GPU hold inspection failed. See queue/logs/queue_recovery.log.' }
+    } catch { Say '  Legacy GPU hold inspection failed. See queue/logs/queue_recovery.log.' }
+  }
   foreach ($j in ($f | Select-Object -First 5)) { Say "  failed: $($j.Name), $(Age $j.LastWriteTimeUtc) ago (log: $q\logs\$($j.Name).log)" }
 }
 

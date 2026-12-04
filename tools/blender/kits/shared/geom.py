@@ -134,3 +134,33 @@ def detail_ok(subparts, kind, names):
     """True when every sub-part of a kit type is among the component names (prefix match; 'a|b' means either)"""
     need = subparts.get(kind, [])
     return all(any(any(n.split('_')[-1].startswith(alt) or n.startswith(alt) for n in names) for alt in req.split('|')) for req in need)
+
+
+def loft_surface(rings, faces):
+    """Outward-facing patches of an ordered loft, before the faction adds its finish."""
+    faces = tuple(faces)
+    n = len(rings[0])
+    centres = [sum(map(Vector, r), Vector()) / n for r in rings]
+    for i, (low, high) in enumerate(zip(rings, rings[1:])):
+        for j in faces:
+            k = (j + 1) % n
+            a, b, c, d = map(Vector, (low[j], low[k], high[k], high[j]))
+            normal = (b - a).cross(d - a)
+            if normal.length < 1e-7:
+                normal = (c - b).cross(d - b)
+            if normal.length < 1e-7:
+                continue
+            normal.normalize()
+            if normal.dot((a + c - centres[i] - centres[i + 1]) / 2) < 0:
+                normal.negate()
+            span = ((d - a).length + (c - b).length) / 2
+            width = ((b - a).length + (c - d).length) / 2
+            yield i, j, (a, b, c, d), normal, span, width
+
+
+def flush_skin(corners, normal, unit=1.0):
+    """A colour inlay with no sides or volume. Tiny bias only separates it from its substrate."""
+    points = [Vector(p) for p in corners]
+    if (points[1] - points[0]).cross(points[2] - points[0]).dot(normal) < 0:
+        points.reverse()
+    return [tuple(p + normal * (.0004 * unit)) for p in points], [(0, 1, 2, 3)]

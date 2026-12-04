@@ -50,7 +50,7 @@ func _lights() -> Array:
 	root.add_child(fill)
 	var env := Environment.new()
 	LOOK.apply(env, key, fill, {"quality": "max"})
-	return [root, env, key]
+	return [root, env, key, fill]
 
 
 func _hull(faction: String) -> StandardMaterial3D:
@@ -126,7 +126,27 @@ func _run() -> void:
 	var key := on[2] as DirectionalLight3D
 	check(key.shadow_normal_bias <= 0.5, "on: key.shadow_normal_bias <= 0.5 (is %.2f)" % key.shadow_normal_bias)
 	var amb := (on[1] as Environment).ambient_light_energy
-	check(amb >= 0.16 - 0.001 and amb <= 0.22 + 0.001, "on: ambient in 0.16 to 0.22 (is %.3f)" % amb)
+	var fill := on[3] as DirectionalLight3D
+	check(amb > 0.0 and amb < 0.15 and fill.light_energy < 0.25,
+		"on: preserve a low shadow floor without an opposing key (ambient %.3f, fill %.3f)" % [amb, fill.light_energy])
+	check(key.basis.z.is_equal_approx(LOOK.sun_direction()) and key.basis.z.y < 0.5,
+		"on: key and sky reflection lobe share the grazing sun")
+	check(LOOK.sky_sun_direction().is_equal_approx(-LOOK.KEY_DIR.normalized())
+		and not LOOK.sky_sun_direction().is_equal_approx(key.basis.z), "R545: visible sun keeps its original angle")
+	check(key.light_volumetric_fog_energy == 0.0
+		and is_equal_approx(fill.light_energy * fill.light_volumetric_fog_energy, LOOK.KEY_ENERGY * LOOK.FILL_SHARE),
+		"R545: the hull key stays out of the fog and the fill does not change its fog budget")
+	var stage := on[0] as Node
+	LOOK.apply_fog_key(stage, true)
+	if RenderingServer.get_current_rendering_method() == "forward_plus":
+		var fog_key := stage.get_node_or_null("LookFogKey") as DirectionalLight3D
+		check(fog_key != null and fog_key.visible and not fog_key.shadow_enabled and fog_key.light_cull_mask == 0
+			and fog_key.basis.z.is_equal_approx(LOOK.sky_sun_direction())
+			and is_equal_approx(fog_key.light_energy, LOOK.KEY_ENERGY), "R545: only the original sun lights fog")
+		LOOK.apply_fog_key(stage, false)
+		check(fog_key != null and not fog_key.visible, "R545: no live fog key when the fog pass is off")
+	check(key.light_energy > LOOK.KEY_ENERGY and key.light_energy * key.light_specular <= LOOK.KEY_ENERGY,
+		"on: stronger key without increasing its specular budget")
 	check(float(LOOK.rim_of()["spec"]) < 8.0, "on: rim spec tamed")
 	var rim := (on[0] as Node).get_node_or_null("LookRim") as DirectionalLight3D
 	check(rim != null and rim.light_specular < 8.0, "on: the live LookRim takes the tamed spec")
@@ -150,7 +170,7 @@ func _run() -> void:
 		check(m.detail_enabled and m.uv2_triplanar and not m.uv2_world_triplanar, fac + ": object-space triplanar detail layer")
 		check(m.detail_albedo == maps[0] and m.detail_normal == maps[1], fac + ": its own maps")
 		check(m.normal_enabled and m.normal_scale > 1.0, fac + ": baked relief kept at full depth under the mix")
-		check(is_equal_approx(m.ao_light_affect, float(LOOK.READ[fac]["ao_light"])), fac + ": per-faction ao_light_affect")
+		check(m.ao_light_affect > float(LOOK.READ[fac]["ao_light"]), fac + ": deeper direct-light AO")
 		var glow := 4.0 * float(LOOK.READ[fac]["emit"]) * float(LOOK.V2["emit"][fac])
 		check(is_equal_approx(m.emission_energy_multiplier, glow), fac + ": V2 glow")
 		# 4. a damaged hull keeps it; the fitted scale follows the hull
@@ -167,7 +187,7 @@ func _run() -> void:
 	var ba := FileAccess.get_file_as_string("res://render/build_assets.gd")
 	check(ba.contains("Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_NORMAL"), "build_assets.gd compresses normals from the normal source")
 	# 6. zoom-tracked shadow reach: camera 26 and 170 inside the clamp, never the old fixed 600
-	check(is_equal_approx(LOOK.shadow_reach(26.0, 40.0), 120.0) and is_equal_approx(LOOK.shadow_reach(170.0, 150.0), 332.0)
+	check(is_equal_approx(LOOK.shadow_reach(26.0, 40.0), 96.0) and is_equal_approx(LOOK.shadow_reach(170.0, 150.0), 332.0)
 		and LOOK.shadow_reach(900.0, 150.0) >= 1050.0, "shadow reach covers camera distance plus the far board at every zoom")
 	# 7. faction material channels, and a damaged hull keeps them
 	var ch := _hull("chorus")
@@ -182,6 +202,23 @@ func _run() -> void:
 	LOOK.tune = {}
 	check(not _hull("ithar").refraction_enabled, "ithar: never refraction (transparent pass; Fable H12)")
 	check(_hull("ithar").clearcoat_enabled and _hull("deathless").clearcoat_enabled, "ithar and deathless: clearcoat")
+	var authored := StandardMaterial3D.new()
+	authored.emission_enabled = true
+	authored.emission_energy_multiplier = 4.0
+	authored.set_meta("extras", {"authored_look": 1, "ps_glow": 1})
+	var pearl := LOOK.hull(authored, "ithar", true) as BaseMaterial3D
+	check(pearl.has_meta("look_rim_none") and pearl.rim == 0.0
+		and pearl.emission_energy_multiplier < 1.0, "R545: pearl takes no rim and glow fittings stay capped")
+	authored.set_meta("extras", {"authored_look": 1, "ps_emission": 1})
+	var seam := LOOK.hull(authored, "ithar", true) as BaseMaterial3D
+	check(is_equal_approx(seam.emission_energy_multiplier, authored.emission_energy_multiplier)
+		and seam.emission == authored.emission, "R545: seam-glass atlas keeps its authored emission")
+	authored.resource_name = "chorus_light_membrane"
+	var membrane := LOOK.hull(authored, "chorus", true) as BaseMaterial3D
+	authored.resource_name = "chorus_light_bile"
+	var bile := LOOK.hull(authored, "chorus", true) as BaseMaterial3D
+	check(membrane.emission_energy_multiplier < bile.emission_energy_multiplier
+		and is_equal_approx(bile.emission_energy_multiplier, 5.0), "R545: membrane dims without dimming bile")
 	# 7b. every faction's hull just before and just after its first hit (damage_material copies what _exterior sets): the
 	# detail layer, coat, backlight and glow all carry over (Astra via the Board, PR 1786)
 	for fac in LOOK.DETAIL_FACTIONS:

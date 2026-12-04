@@ -682,6 +682,21 @@ function Set-StepRec($Key, $Value) {
   # The step record exists only in a normal (not -LibraryOnly) run; library callers keep their own variables untouched.
   if ($null -ne $script:pcStepRec) { $script:pcStepRec[$Key] = $Value }
 }
+function Get-GodotReimportCount($path) {
+  # Count the editor's per-file rows. The task header repeats, its step count is not the number of files, and
+  # scene/texture subtasks and the progress bookends are not additional files.
+  $count = 0
+  foreach ($line in [IO.File]::ReadLines($path)) {
+    if ($line -notmatch 'reimport') { continue }
+    if (($line -replace '\x1b\[[0-9;]*m', '') -match '\breimport\s+\|\s+.+\.[a-z0-9_]+\s*$') { $count++ }
+  }
+  return $count
+}
+function Write-JobStepEvidence($line) {
+  if (-not $jobStatus) { return }
+  try { [IO.File]::AppendAllText($jobStatus, "[$([DateTime]::UtcNow.ToString('o'))] $line`r`n") }
+  catch { Write-Output "run_timeout: status line not written: $($_.Exception.Message)" }
+}
 function Write-StepRecord {
   # PC_STEP_RECORD (the PC daemon, issue 1662): the watchdog's own account of the step, separate from the child's
   # output, so a log line that quotes an old failure can never set a quarantine (Astra finding F). treeEmpty is true
@@ -790,6 +805,8 @@ $gpuRoot = $root
 if ($env:PC_RUNNER_TEST -eq '1' -and $env:PC_TEST_GPU_ROOT) { $gpuRoot = $env:PC_TEST_GPU_ROOT }
 $gpuToken = ''
 $retainGpuClaim = $false
+$jobStatus = if (-not $watch -and $env:JW_ST -and [IO.File]::Exists($env:JW_ST)) { $env:JW_ST }
+$jobGpu = 'unknown'; $jobBooking = 'no'; $reimported = ''
 $OutputEncoding = New-Object Text.UTF8Encoding($false)
 $timingLibrary = Join-Path $PSScriptRoot 'runner_common.ps1'
 if ($env:PC_RUN_TIMING_FILE -and (Test-Path -LiteralPath $timingLibrary -PathType Leaf)) {
@@ -819,6 +836,8 @@ $gpuClass = ($classify | & $gpuNode $gpuHelper classify) -join ''
 if ($LASTEXITCODE -ne 0) { throw 'GPU command classification failed' }
 $gpuClass = $gpuClass | ConvertFrom-Json
 $gpuMode = $gpuClass.mode
+$jobGpu = if ($gpuMode) { $gpuMode } else { 'none' }
+Write-JobStepEvidence "step $stepName start gpu=$jobGpu (watchdog)"
 $soloMax = 0
 if ($gpuMode -and $watch) { throw 'a GPU claim must wrap one step; clear TMO_REPO, TMO_OUT and TMO_LOG' }
 # Without an override, the step ceiling also bounds its solo claim.
@@ -840,7 +859,7 @@ if ($gpuMode) {
     $ErrorActionPreference = 'Continue'
     & $gpuNode $gpuHelper acquire $gpuRoot $gpuClass.label $PID $gpuMode $gpuClass.weight 2>&1 | ForEach-Object {
       $line = [string]$_
-      if ($line -eq 'WAIT') { Write-Host "GPU: still waiting for $gpuMode claim" }
+      if ($line -ceq 'WAIT' -or $line.StartsWith('WAIT behind ')) { Write-Host "GPU: still waiting for $gpuMode claim $($line.Substring(4).Trim())" }
       elseif ($line -cmatch '\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z') {
         $gpuToken = $line
         $claimTimer = [Diagnostics.Stopwatch]::StartNew()
@@ -869,6 +888,7 @@ if ($gpuMode) {
     exit 125
   }
   Write-Output "GPU: acquired $gpuMode claim $gpuToken"
+  $jobBooking = 'held'
 }
 # PC_STEP_GATE_JS (the PC daemon, issue 1662, Astra findings 1 and 6): after the game-open wait and GPU admission, right
 # before the start, the caller reads its approval, pause, hold and the game again. Anything but exit 0 means no start;
@@ -987,6 +1007,10 @@ if (-not $watch) {
           }
         }
         Set-StepRec exit ($code); Set-StepRec reason ($reason)
+        if ($jobStatus -and $code -eq 0 -and $godotProof -and $argLine -match '(?:^|\s)--import(?:\s|$)') {
+          try { $reimported = " reimported=$(Get-GodotReimportCount $outPath)" }
+          catch { $reimported = ' reimported=unknown' }
+        }
         exit $code
       }
       if ($elapsed -ge $Seconds) { $reason = 'CEILING'; break }
@@ -1144,9 +1168,11 @@ exit 124
 } finally {
   if ($gpuToken -and -not $retainGpuClaim) {
     & $gpuNode $gpuHelper release $gpuRoot $gpuToken
-    if ($LASTEXITCODE -ne 0) { Write-Output "GPU: release failed. Claim $gpuToken will be checked at next admission" }
-    else { Write-Output "GPU: released $gpuMode claim $gpuToken" }
+    if ($LASTEXITCODE -ne 0) { Write-Output "GPU: release failed. Claim $gpuToken will be checked at next admission"; $jobBooking = 'release-failed' }
+    else { Write-Output "GPU: released $gpuMode claim $gpuToken"; $jobBooking = 'released' }
   }
+  $jobExit = if ($null -eq $script:pcStepRec.exit) { 'unknown' } else { $script:pcStepRec.exit }
+  Write-JobStepEvidence "step $stepName end gpu=$jobGpu booking=$jobBooking exit=$jobExit$reimported"
   if ($script:stepRecord -and -not $watch) {
     try { Write-StepRecord } catch { Write-Output "run_timeout: step record not written: $($_.Exception.Message)" }
   }

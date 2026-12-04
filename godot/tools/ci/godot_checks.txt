@@ -341,6 +341,7 @@ gpu|fx/test/damage_alpha_probe.gd|env:SAIL_ALPHA_OUT|-|issue 569: one damaged Gl
 gpu|fx/test/damage_surface_probe.gd|env:DAMAGE_OUT|-|damage stills and 20 real hull frame cost: needs the GPU and the ship files
 gpu|fx/test/death_leap_probe.gd|env:DEATH_OUT|-|real-ship death recordings and a 4K profile: needs the GPU and the ship files
 gpu|fx/test/death_spawn_check.gd|-|-|death pictures sit on the plating and every one is recorded (issue 354): runs without a window but needs the ship files
+gpu|fx/test/placement_sweep_check.gd|-|-|issue 2861: CPU-only sweep of mounted and spawned battle FX against the six installed pilot hulls and their shield meshes at game size
 gpu|fx/test/death_vent_strip_probe.gd|env:DV_OUT|-|strip of the death vent beat at the battle camera and the closest camera (issue 354): needs the GPU and the ship files
 gpu|fx/test/destruction_fleet_probe.gd|env:PROBE_OUT|-|Forward+ frame cost of 20 staged kills: needs the GPU
 gpu|fx/test/wreck_crossing_shot.gd|-|{out} gpu|issue 1466: a box frigate drives through a dead frigate's settled plates at the c60 camera; frames, a six-frame sheet and how many plates moved: needs a window

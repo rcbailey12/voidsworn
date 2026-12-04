@@ -608,7 +608,7 @@ try {
   const main = watcher(bats[0]);
   assert.match(main, /:tools_blocked\n[\s\S]*?^powershell -NoProfile -Command "Start-Sleep -Seconds 300"\ngoto loop$/m);
   // The shared claim now moves the job and records its attempt for retries. The receipt must still follow a successful claim.
-  assert.match(main, /^:claim_job\n[\s\S]*?queue-start "%~dp0queue" "%J%" gpu-warm\nif "%ERRORLEVEL%"=="3" goto idle_wait\nif errorlevel 1 goto claim_failed\n[\s\S]*?set \/p TOOLS_COMMIT=<"build\\tools_version\.txt"[\s\S]*?set \/p TLV=<"tools_live\\current\.txt"[\s\S]*?started, build tools=!TOOLS_COMMIT! tools_live=!TLV!\n[\s\S]*?^pushd build\b/m,
+  assert.match(main, /^:claim_job\n[\s\S]*?queue-start "%~dp0queue" "%J%" gpu-warm\nif "%ERRORLEVEL%"=="3" goto idle_wait\nif errorlevel 1 goto claim_failed\n[\s\S]*?set "TLV=%PC_PREPARED_TOOLS_VERSION%"\n[\s\S]*?set \/p TOOLS_COMMIT=<"build\\tools_version\.txt"[\s\S]*?started, build tools=!TOOLS_COMMIT! tools_live=!TLV!\n[\s\S]*?^pushd build\b/m,
     'the watcher claims the job and logs both tool versions before entering build');
   if (process.platform === 'win32') {
     const cmd = process.env.ComSpec || 'cmd.exe';

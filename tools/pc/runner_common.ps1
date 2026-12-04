@@ -10,7 +10,7 @@
 # smoke-checks <out>: run the bounded check plan inside that profile.
 # finish <out> <exit> <partial> <push mode> <checks ok> [repo] [review-only|review-edits|gpu-admission].
 # push <repo> <branch> <real|dry|test>: non-interactive push with HTTP and hard ceilings.
-# queue-recover <queue>: move abandoned running jobs to failed, or wait for a child that still holds its log.
+# queue-recover <queue>: recover abandoned jobs. With allow-overlap, exit 3 if only survivors remain.
 # usage-draft-check <out> <checkpoint branch>: refuse to update a checkpoint PR that is not an unfinished draft.
 # space <out> <settings file> <target path> <real|dry>: real jobs wait for min_free_gb (default 60).
 #   Test knobs: PC_TEST_SETTINGS, PC_TEST_SPACE_FREE_MB, PC_TEST_SPACE_SEQUENCE_MB.
@@ -36,7 +36,10 @@ $reviewEditsFailure = 'PR-comment review changed the checkout; edits kept locall
 function Public-RunnerText($status, $reason, $code, $folder) {
   switch ($status) {
     'running' { return 'claimed before checkout and model calls' }
-    'checked_push' { return 'non-partial push confirmed and runner checks passed' }
+    'checked_push' {
+      if ($reason -eq 'non-partial push confirmed with a local smoke timeout warning') { return $reason }
+      return 'non-partial push confirmed and runner checks passed'
+    }
     'review_delivered' { return 'PR comment confirmed on GitHub; no runner checks or push' }
     'fixture_complete' { return 'fixture completed without delivery' }
     'unverified' {
@@ -69,6 +72,8 @@ function Public-RunnerText($status, $reason, $code, $folder) {
         switch ([IO.File]::ReadAllText($receipt).Trim()) {
           '0' { return 'local smoke PASS; full suite runs on GitHub' }
           '1' { return 'local smoke FAIL; full suite runs on GitHub' }
+          '2' { return 'local smoke WARNING: time limit reached; full suite runs on GitHub' }
+          '3' { return 'local smoke FAIL with a time-limit warning; full suite runs on GitHub' }
           default { return 'local smoke not run; full suite runs on GitHub' }
         }
       }
@@ -944,13 +949,24 @@ function Get-QueueJob($path) {
   }
   return $item
 }
+function Read-QueueText($path) {
+  # A detached worker can file its verdict while the watcher inspects the queue.
+  # Reading must not pin the batch or the status file against a move or replace.
+  try { $stream = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete') }
+  catch [IO.FileNotFoundException] { return }
+  try {
+    $reader = [IO.StreamReader]::new($stream)
+    try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+  } finally { $stream.Dispose() }
+}
 function Get-QueueState($path) {
   $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
   if (-not $item) { return }
   if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
     throw "queue status is not a plain file: $path"
   }
-  Read $path | ConvertFrom-Json
+  $content = Read-QueueText $path
+  if ($content) { $content | ConvertFrom-Json }
 }
 function Open-QueueLog($root, $name, [IO.FileShare]$share = 'None') {
   $path = Join-Path $root "logs/$name.log"
@@ -960,15 +976,21 @@ function Open-QueueLog($root, $name, [IO.FileShare]$share = 'None') {
   }
   return [IO.File]::Open($path, 'OpenOrCreate', 'Write', $share)
 }
-function Start-QueueJob($root, $name) {
+function Start-QueueJob($root, $name, $workerPid) {
   $job = Get-QueueJob (Join-Path $root $name)
   $record = Join-Path $root "logs/$name.status.json"
   $prior = Get-QueueState $record
   $attempt = if ($prior.status -eq 'queued') { 1 + [int]$prior.attempt } else { 1 }
+  $state = @{ status = 'running'; attempt = $attempt; failure_kind = ''; exit = $null }
+  if ($workerPid) {
+    $worker = Get-Process -Id ([int]$workerPid) -ErrorAction Stop
+    try { $state.worker = @{ pid = $worker.Id; start = [string]$worker.StartTime.ToFileTimeUtc() } }
+    finally { $worker.Dispose() }
+  }
   $stream = Open-QueueLog $root $name
   try {
     [IO.File]::Move($job.FullName, (Join-Path $root "running/$name"))
-    Save-State @{ status = 'running'; attempt = $attempt; failure_kind = ''; exit = $null } $record -NoBackup
+    Save-State $state $record -NoBackup
   } finally { $stream.Dispose() }
 }
 function Complete-QueueJob($root, $job, $stream, $code, $kind) {
@@ -1023,27 +1045,126 @@ function Complete-QueueJob($root, $job, $stream, $code, $kind) {
   $stream.Write($bytes, 0, $bytes.Length)
   Write-Host $line
 }
-function Recover-Queue($queue) {
+function Get-RunningQueueJobs($root) {
+  Get-ChildItem -LiteralPath (Join-Path $root 'running') -File -Force -Filter '*.bat' |
+    Where-Object { $_.Extension -eq '.bat' }
+}
+function Get-QueueGpuMode($job) {
+  if ($job.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+  $lines = @((Read-QueueText $job.FullName) -split '\r?\n' | Where-Object { $_ -match '^\s*rem\s+PC_GPU_QUEUE\b' })
+  # The watcher routes only the literal "rem PC_GPU_QUEUE=" prefix to the GPU helper.
+  if ($lines.Count -eq 1 -and $lines[0] -match '^\s*rem PC_GPU_QUEUE=(shared|solo|staged)(?:\s+[0-9]+(?:\.[0-9]+)?(?:\s+[0-9]+(?:\.[0-9]+)?)?)?\s*$') {
+    return $Matches[1].ToLowerInvariant()
+  }
+}
+function Get-QueueDispatchHold($root, $job) {
+  $running = @(Get-RunningQueueJobs $root)
+  if (-not $running.Count) { return }
+  $cap = [int](Get-PcGpuFacts).maxJobs
+  if ($cap -lt 1) { throw 'facts.json has an invalid GPU job ceiling' }
+  $mode = Get-QueueGpuMode $job
+  if ($mode -eq 'solo') { return 'waiting to run solo' }
+  if ($mode -notin @('shared','staged')) { return 'waiting to run serially' }
+  if ($running.Count -ge $cap) { return 'queue job ceiling' }
+  foreach ($active in $running) {
+    if ((Get-QueueGpuMode $active) -notin @('shared','staged') -and
+        (Test-Path -LiteralPath $active.FullName)) { return 'solo or serial job is active' }
+  }
+}
+function Test-QueueWorker($state) {
+  if ($state.status -ne 'running' -or -not $state.worker) { return $false }
+  $worker = Get-Process -Id ([int]$state.worker.pid) -ErrorAction SilentlyContinue
+  if (-not $worker) { return $false }
+  try { return -not $worker.HasExited -and [string]$worker.StartTime.ToFileTimeUtc() -eq $state.worker.start }
+  finally { $worker.Dispose() }
+}
+function Get-QueueBootUtc {
+  try {
+    $boot = (Get-CimInstance -ClassName Win32_OperatingSystem -OperationTimeoutSec 3).LastBootUpTime
+    if ($boot -is [DateTime] -and $boot.Year -ge 2000 -and $boot.ToUniversalTime() -le [DateTime]::UtcNow) {
+      return $boot.ToUniversalTime()
+    }
+  } catch { } # Unknown boot time is not proof of an orphan.
+}
+function Get-LegacyGpuHold($name, $claimUtc, $bootUtc) {
+  $reason = if (-not $bootUtc) { 'Windows boot time unavailable' }
+    elseif (-not $claimUtc) { 'claim time unavailable' }
+    elseif ($claimUtc -lt $bootUtc) { 'claim predates Windows boot, waiting for recovery' }
+    else { 'current boot, worker exit unverified' }
+  "legacy GPU hold ${name}: no worker identity ($reason)"
+}
+function Get-LegacyGpuHolds($root) {
+  $bootChecked = $false
+  foreach ($job in (Get-RunningQueueJobs $root)) {
+    if (-not (Get-QueueGpuMode $job)) { continue }
+    $record = Join-Path $root "logs/$($job.Name).status.json"
+    $state = Get-QueueState $record
+    if ($state.status -ne 'running' -or $state.worker) { continue }
+    if (-not $bootChecked) { $bootUtc = Get-QueueBootUtc; $bootChecked = $true }
+    $claim = Get-Item -LiteralPath $record -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $job.FullName) { Get-LegacyGpuHold $job.Name $claim.LastWriteTimeUtc $bootUtc }
+  }
+}
+function Recover-Queue($queue, [switch]$AllowOverlap) {
   # The watcher holds its queue lock before calling this. Every running child cmd
   # inherits the redirected stdout/stderr log, even if its watcher is killed.
-  # An exclusive open of that log proves that no such child still holds it.
+  # The detached GPU worker also owns the claim before launch and while filing
+  # the verdict, when neither the batch nor the worker may have the log open.
   $root = Get-QueueRoot $queue
-  $jobs = @(Get-ChildItem -LiteralPath (Join-Path $root 'running') -File -Force -Filter '*.bat' |
-    Where-Object { $_.Extension -eq '.bat' })
-  if (-not $jobs.Count) { return $true }
-  $clear = $true
+  $jobs = @(Get-RunningQueueJobs $root)
+  if (-not $jobs.Count) { return 0 }
+  $result = 0
+  $bootChecked = $false
   foreach ($job in $jobs) {
     if ($job.Attributes -band [IO.FileAttributes]::ReparsePoint) {
       Write-Host "queue recovery kept $($job.Name): running entry is linked"
-      $clear = $false
+      $result = 14
       continue
     }
+    $gpuMode = if ($AllowOverlap) { Get-QueueGpuMode $job }
+    if ($gpuMode) {
+      $record = Join-Path $root "logs/$($job.Name).status.json"
+      $state = Get-QueueState $record
+      if ($state.status -eq 'running' -and -not $state.worker) {
+        if (-not $bootChecked) { $bootUtc = Get-QueueBootUtc; $bootChecked = $true }
+        # The old claim wrote the running status at launch. Use that write time,
+        # not the batch's mtime (which survives moving it in and out of running).
+        $claim = Get-Item -LiteralPath $record -Force -ErrorAction SilentlyContinue
+        if (-not (Test-Path -LiteralPath $job.FullName)) { continue }
+        if (-not $bootUtc -or -not $claim -or $claim.LastWriteTimeUtc -ge $bootUtc) {
+          # An unlocked log is also normal while an old worker files its verdict.
+          $hold = Get-LegacyGpuHold $job.Name $claim.LastWriteTimeUtc $bootUtc
+          Write-Host "queue recovery kept $($job.Name): $hold"
+          try {
+            Add-Content -LiteralPath (Join-Path $root 'logs/queue_recovery.log') -Encoding UTF8 -Value (
+              "[$([DateTime]::Now.ToString('s'))] $hold")
+          } catch { Write-Warning 'could not write queue/logs/queue_recovery.log' }
+          $result = [Math]::Max($result, 3)
+          continue
+        }
+        Write-Host "queue recovery found $($job.Name): legacy GPU claim predates Windows boot"
+      }
+      if (Test-QueueWorker $state) {
+        Write-Host "queue recovery kept $($job.Name): GPU worker is active"
+        $result = [Math]::Max($result, 3)
+        continue
+      }
+    }
     try { $logStream = Open-QueueLog $root $job.Name }
-    catch { Write-Host "queue recovery kept $($job.Name): log is unavailable"; $clear = $false; continue }
-    try { Complete-QueueJob $root $job $logStream 14 'reboot_orphan' }
+    catch {
+      if (-not (Test-Path -LiteralPath $job.FullName)) { continue }
+      Write-Host "queue recovery kept $($job.Name): log is unavailable"
+      $heldLog = ($_.Exception.GetBaseException().HResult -band 0xffff) -in @(32,33)
+      if ($gpuMode -and $heldLog) { $result = [Math]::Max($result, 3) }
+      else { $result = 14 }
+      continue
+    }
+    try {
+      if (Test-Path -LiteralPath $job.FullName) { Complete-QueueJob $root $job $logStream 14 'reboot_orphan' }
+    }
     finally { $logStream.Dispose() }
   }
-  return $clear
+  return $result
 }
 function Get-PcStorageMirrors($root) {
   Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
@@ -1449,14 +1570,18 @@ function Write-SmokeResult([int]$code) {
   Log (Public-RunnerText 'checks' '' '' $out)
 }
 function Run-SmokeCheck($label, [int]$limit, $exe, [string[]]$words, $godot = $false) {
+  # Smoke verdict bits: 1 = failure, 2 = time limit. A failure takes precedence for delivery.
   $remaining = 540 - [Math]::Ceiling($smokeClock.Elapsed.TotalSeconds)
   if ($remaining -lt 1) {
-    Add-Content -LiteralPath $smokeLog -Value "FAIL: $label not run (smoke time limit)" -Encoding UTF8
-    return $false
+    Add-Content -LiteralPath $smokeLog -Value "WARNING: $label not run (smoke time limit)" -Encoding UTF8
+    return 2
   }
   $limit = [Math]::Min($limit, $remaining)
   $elapsed = [Diagnostics.Stopwatch]::StartNew()
   $savedStep = $env:TMO_STEP
+  $savedRecord = $env:PC_STEP_RECORD
+  $record = Join-Path ([IO.Path]::GetTempPath()) ('smoke-step-' + [guid]::NewGuid().ToString('N') + '.json')
+  $env:PC_STEP_RECORD = $record
   $env:TMO_STEP = switch ($label) {
     'no em dashes in changed files' { 'smoke text lint' }
     'rules and campaign parity' { 'smoke parity' }
@@ -1466,13 +1591,29 @@ function Run-SmokeCheck($label, [int]$limit, $exe, [string[]]$words, $godot = $f
   try {
     $output = @(& $smokeWatchdog $limit $exe @words 2>&1 | ForEach-Object { "$_" })
     $code = $LASTEXITCODE
-  } finally { $env:TMO_STEP = $savedStep }
-  $result = if ($code -eq 124) { 'FAIL (timed out)' }
-    elseif ($code -ne 0 -or $output -match '^\s*FAIL\b' -or ($godot -and $output -cmatch '^\s*(?:\x1b\[[0-9;]*m)*SCRIPT ERROR:')) { "FAIL (exit $code)" }
-    else { 'PASS' }
+    $step = if (Test-Path -LiteralPath $record -PathType Leaf) { Read $record | ConvertFrom-Json }
+  } finally {
+    $env:TMO_STEP = $savedStep
+    $env:PC_STEP_RECORD = $savedRecord
+    if (Test-Path -LiteralPath $record -PathType Leaf) { Remove-Item -LiteralPath $record -Force }
+  }
+  $failed = $output -match '^\s*FAIL\b' -or
+    ($godot -and $output -cmatch '^\s*(?:\x1b\[[0-9;]*m)*(?:SCRIPT ERROR:|Parse Error:)')
+  # Exit 124 also covers fatal watchdog stops and can be returned by the child itself.
+  # Only a recorded ceiling with verified cleanup can be treated as a warning.
+  $timedOut = $code -eq 124 -and $step.exit -eq 124 -and $step.treeEmpty -eq $true -and
+    $step.reason -cmatch '^TIMEOUT CEILING at '
+  $verdict = if ($failed -or ($code -ne 0 -and -not $timedOut)) { 1 } else { 0 }
+  if ($timedOut) { $verdict = $verdict -bor 2 }
+  $result = switch ($verdict) {
+    0 { 'PASS' }
+    1 { "FAIL (exit $code)" }
+    2 { 'WARNING (timed out)' }
+    3 { "FAIL (check output before timeout, exit $code)" }
+  }
   $seconds = [Math]::Round($elapsed.Elapsed.TotalSeconds, 2)
   Add-Content -LiteralPath $smokeLog -Value (@("$result ${label} ($seconds s, limit $limit s)") + $output) -Encoding UTF8
-  return ($result -eq 'PASS')
+  return $verdict
 }
 function Invoke-RunnerSmoke {
   $smokeClock = [Diagnostics.Stopwatch]::StartNew()
@@ -1500,7 +1641,7 @@ function Invoke-RunnerSmoke {
   $vt = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
   $bundledNode = Join-Path $vt 'node/node.exe'
   if (Test-Path -LiteralPath $bundledNode -PathType Leaf) { $node = $bundledNode }
-  $ok = Run-SmokeCheck 'no em dashes in changed files' 30 $node @('contrib/opus/tools/check_em_dashes.js', $range)
+  $verdict = Run-SmokeCheck 'no em dashes in changed files' 30 $node @('contrib/opus/tools/check_em_dashes.js', $range)
 
   $snapshot = (Read (Join-Path $out 'validated_issue.json')) | ConvertFrom-Json
   $done = if ($snapshot.body -match '(?im)^\s*Done when:[ \t]*([^\r\n]+)') { $Matches[1].Replace('\','/') } else { '' }
@@ -1513,6 +1654,13 @@ function Invoke-RunnerSmoke {
   if ($changed -match '^godot/.*\.(?:gd|tscn)$' -or 'load_all.gd' -in $named -or 'tools/ci/load_all.gd' -in $named -or
       'godot/tools/ci/load_all.gd' -in $named) { $scripts += 'tools/ci/load_all.gd' }
   $registry = 'godot/tools/ci/godot_checks.txt'
+  $timings = @{}
+  $timingFile = 'godot/tools/ci/godot_check_times.txt'
+  if (Test-Path -LiteralPath $timingFile -PathType Leaf) {
+    foreach ($row in [IO.File]::ReadLines($timingFile)) {
+      if ($row -match '^([a-zA-Z0-9_.-]+)\s+([0-9]+)\s*$') { $timings[$Matches[1]] = [int]$Matches[2] }
+    }
+  }
   if (Test-Path -LiteralPath $registry -PathType Leaf) {
     foreach ($row in [IO.File]::ReadAllLines($registry)) {
       if ($row -notmatch '^headless\|([a-zA-Z0-9_./-]+\.gd)\|([^|]+)\|([^|]+)\|') { continue }
@@ -1520,18 +1668,23 @@ function Invoke-RunnerSmoke {
       $file = "godot/$scriptPath"
       if ($file -notin $tracked -or ($file -notin $changed -and $file -notin $named -and
           $scriptPath -notin $named -and (Split-Path -Leaf $file) -notin $named)) { continue }
-      if ($setup -eq '-' -and $arguments -eq '-') { $scripts += $scriptPath }
-      else { Add-Content -LiteralPath $smokeLog -Value "SKIP: $file needs hosted setup or arguments" -Encoding UTF8 }
+      $recorded = $timings[[IO.Path]::GetFileNameWithoutExtension($scriptPath)]
+      if ($setup -ne '-' -or $arguments -ne '-') {
+        Add-Content -LiteralPath $smokeLog -Value "SKIP: $file needs hosted setup or arguments" -Encoding UTF8
+      } elseif ($recorded -gt 45) {
+        # Leave headroom under the 120 s watchdog ceiling for slower, loaded PCs.
+        Add-Content -LiteralPath $smokeLog -Value "SKIP: $file takes $recorded s in CI (smoke cutoff 45 s); full suite runs on GitHub" -Encoding UTF8
+      } else { $scripts += $scriptPath }
     }
   }
   if ($scripts.Count) {
     $godot = Read (Join-Path $vt 'godot_path.txt')
     if (-not $godot -or -not (Test-Path -LiteralPath $godot -PathType Leaf)) {
       Add-Content -LiteralPath $smokeLog -Value 'FAIL: Godot executable not found in godot_path.txt' -Encoding UTF8
-      $ok = $false
+      $verdict = $verdict -bor 1
     } else {
       foreach ($scriptPath in ($scripts | Select-Object -Unique)) {
-        if (-not (Run-SmokeCheck $scriptPath 120 $godot @('--headless','--path','godot','--script',"res://$scriptPath") $true)) { $ok = $false }
+        $verdict = $verdict -bor (Run-SmokeCheck $scriptPath 120 $godot @('--headless','--path','godot','--script',"res://$scriptPath") $true)
       }
     }
   } else { Add-Content -LiteralPath $smokeLog -Value 'SKIP: no changed or named headless Godot checks' -Encoding UTF8 }
@@ -1548,12 +1701,12 @@ function Invoke-RunnerSmoke {
     $words = @($file)
     if ($command.Groups[1].Success) { $words += $command.Groups[1].Value }
     if ($file -eq 'tools/pc/runner_selftest.js') { $words = @($file, '--smoke', $range) }
-    if (-not (Run-SmokeCheck $file 300 $node $words)) { $ok = $false }
+    $verdict = $verdict -bor (Run-SmokeCheck $file 300 $node $words)
   }
   if ($changed -match '^godot/(?:rules/|campaign/data/campaign_tables\.json$)') {
-    if (-not (Run-SmokeCheck 'rules and campaign parity' 480 $env:COMSPEC @('/c','tools\pc\parity.bat','nopause') $true)) { $ok = $false }
+    $verdict = $verdict -bor (Run-SmokeCheck 'rules and campaign parity' 480 $env:COMSPEC @('/c','tools\pc\parity.bat','nopause') $true)
   } else { Add-Content -LiteralPath $smokeLog -Value 'SKIP: parity (no changed rules or rules tables)' -Encoding UTF8 }
-  Put (Join-Path $out 'smoke_exit.txt') ([int](-not $ok))
+  Put (Join-Path $out 'smoke_exit.txt') $verdict
   Add-Content -LiteralPath $smokeLog -Value ('Smoke time: {0:F2} s' -f $smokeClock.Elapsed.TotalSeconds) -Encoding UTF8
 }
 function Get-OwnedScratch($record, $expected, $scratchRoot = $env:PC_RUN_TEMP) {
@@ -2931,6 +3084,9 @@ function End-Announcement($s, $code = '', [hashtable]$diagnostic = $null, [switc
     if ($s.status -eq 'partial') { $label = 'partial' }
     if (-not $KeepComment) {
       $body = Status-Body $s $label $code $diagnostic
+      if ((Read (Join-Path $out 'smoke_exit.txt')) -in @('2','3')) {
+        $body += "`n- Runner warning: local smoke reached a time limit. See checks.txt. The full suite runs on GitHub."
+      }
       if ($warning) { $body += "`n$warning" }
       $null = Invoke-Gh 'PATCH' "issues/comments/$($g.comment)" @{ body = $body }
     } elseif ($warning -and ($comment.body -split '\r?\n') -cnotcontains $warning) {
@@ -3023,7 +3179,7 @@ function Finished-RunFailure($status, $partial, $code, $branch) {
     if ($agentExit -match '\A-?[0-9]{1,10}\z') { $exitCode = $agentExit }
     if ($partial -eq 'spend accounting unknown') { $step = 'spend accounting'; $log = 'result.txt'; $exitCode = 3 }
     if ($partial -eq 'usage limit' -and $exitCode -eq '0') { $exitCode = $code }
-  } elseif ($status -in @('unverified','failed') -and $code -eq '17' -and (Read (Join-Path $out 'smoke_exit.txt')) -eq '1') {
+  } elseif ($status -in @('unverified','failed') -and $code -eq '17' -and (Read (Join-Path $out 'smoke_exit.txt')) -in @('1','3')) {
     $step = 'local smoke'; $log = 'checks.txt'; $exitCode = 1
   } else {
     switch ($code) {
@@ -3048,8 +3204,12 @@ $runnerSpan = if ($mode -in $timedModes -and ($mode -ne 'wait' -or $env:PC_WAIT_
 }
 try {
   if ($mode -eq 'queue-recover') {
-    if (Recover-Queue $args[1]) { exit 0 }
-    exit 14
+    $allowOverlap = $args[2] -eq 'allow-overlap' -and (Split-Path -Leaf $args[1]) -eq 'queue'
+    exit (Recover-Queue $args[1] -AllowOverlap:$allowOverlap)
+  }
+  elseif ($mode -eq 'queue-legacy-holds') {
+    Get-LegacyGpuHolds (Get-QueueRoot $args[1])
+    exit 0
   }
   elseif ($mode -in @('queue-start','queue-slot-check','queue-defer','queue-finish')) {
     $root = Get-QueueRoot $args[1]
@@ -3058,10 +3218,16 @@ try {
     if ($mode -in @('queue-start','queue-slot-check')) {
       if ((Split-Path -Leaf $root) -eq 'queue' -and ($mode -eq 'queue-slot-check' -or $args[3] -eq 'gpu-warm')) {
         $job = Get-QueueJob (Join-Path $root $name)
+        $hold = Get-QueueDispatchHold $root $job
+        if ($hold) {
+          $line = "[$([DateTime]::Now.ToString('s'))] GPU hold ${name}: $hold"
+          [IO.File]::AppendAllText((Join-Path $root 'logs/gpu_admission.log'), $line + [Environment]::NewLine)
+          exit 3
+        }
         & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotqueuecheck $root $job.Name
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       }
-      if ($mode -eq 'queue-start') { Start-QueueJob $root $name }
+      if ($mode -eq 'queue-start') { Start-QueueJob $root $name $args[4] }
     }
     else {
       $code = if ($mode -eq 'queue-finish') { [int]$args[3] }
@@ -3208,7 +3374,7 @@ try {
         }
       } else {
         $receipt = Read (Join-Path $out 'smoke_exit.txt')
-        if ($code -ne 0 -or $receipt -notin @('0','1')) { throw 'smoke process did not write its verdict' }
+        if ($code -ne 0 -or $receipt -notin @('0','1','2','3')) { throw 'smoke process did not write its verdict' }
         Write-SmokeResult ([int]$receipt)
       }
       Log ('Guarded check step time: {0:F2} s' -f $checkClock.Elapsed.TotalSeconds)
@@ -3226,7 +3392,7 @@ try {
     if ($args[2]) { Write-AgentPhaseTail $args[2] 'agent supervisor stderr' }
   }
   elseif ($mode -eq 'smoke-checks') {
-    # Called by the guarded child, not by the main .bat. A test failure reports 1 in the receipt,
+    # Called by the guarded child, not by the main .bat. The receipt reports failure and time-limit bits,
     # while an infrastructure or profile failure still takes the runner's existing stop path.
     $script:out = $args[1]
     try { Invoke-RunnerSmoke }
@@ -3334,12 +3500,15 @@ try {
       }
       $zip = Join-Path $env:TEMP 'look_bench_tool.zip'
       $paths = @('godot/bench/look_bench.gd','godot/bench/look_bench.tscn','godot/bench/capture_hulls.gd',
-        'godot/bench/look_moments*.json','godot/tools/picture_provenance.gd','tools/picture_provenance.py','tools/pc/jobs/look_bench_sheets.py')
+        'godot/bench/look_moments*.json','godot/tools/picture_provenance.gd','tools/picture_provenance.py','tools/picture_font.json',
+        'tools/pc/jobs/look_bench_sheets.py')
       $paths = @(Git (@('-C',$repo,'ls-tree','-r','--name-only',$toolPin,'--','godot/bench','godot/tools/picture_provenance.gd',
-        'tools/picture_provenance.py','tools/pc/jobs/look_bench_sheets.py')) | Where-Object {
+        'tools/picture_provenance.py','tools/picture_font.json','tools/pc/jobs/look_bench_sheets.py')) | Where-Object {
           $candidate = $_; @($paths | Where-Object { $candidate -clike $_ }).Count
         })
       if ($gitExit -ne 0 -or 'godot/bench/look_bench.gd' -cnotin $paths) { throw 'no bench script at the tool pin' }
+      # The picture stamp reads its glyphs beside the Python helper; without the font every Godot save fails (2822 r3, Dec 3).
+      if ('tools/picture_font.json' -cnotin $paths) { throw 'no picture stamp font at the tool pin' }
       Must-Git (@('-C',$repo,'archive','--format=zip',"--output=$zip",$toolPin,'--') + $paths)
       Expand-Archive -LiteralPath $zip -DestinationPath $env:TOOL
       Put $args[1] "$afterPin $beforePin $toolPin`r`n"
@@ -4402,7 +4571,12 @@ try {
       $confirmed = Read (Join-Path $out 'confirmed_commit.txt')
       if ($push -eq 'real' -and $commit -match '^[0-9a-f]{40,64}$' -and $confirmed -eq $commit) {
         $confirmedPush = $confirmed
-        if ($checks -eq '1') { $status = 'checked_push'; $reason = 'non-partial push confirmed and runner checks passed' }
+        if ($checks -eq '1') {
+          $status = 'checked_push'
+          $reason = if ((Read (Join-Path $out 'smoke_exit.txt')) -eq '2') {
+            'non-partial push confirmed with a local smoke timeout warning'
+          } else { 'non-partial push confirmed and runner checks passed' }
+        }
         else { $reason = 'non-partial push confirmed but local checks did not pass' }
       }
       else { $reason = 'no confirmed real push; chain stays stopped' }

@@ -118,8 +118,16 @@ def main():
     ap.add_argument("--label-before", default="")
     ap.add_argument("--quality", type=int, default=88)
     a = ap.parse_args()
-    os.makedirs(os.path.join(a.out, "moments"), exist_ok=True)
     after = load_run(a.after)
+    stills = after[0].get("stills", [])
+    if stills and all(s.get("part") == "anchors" for s in stills):
+        # The anchor bench already composes and stamps one sheet per hull.
+        os.makedirs(a.out, exist_ok=True)
+        summary = "Anchor sheets already composed by the bench (%d hulls).\n" % len(stills)
+        (_PicturePath(a.out) / "summary.txt").write_text(summary, encoding="utf-8")
+        print("SHEETS_DONE %s" % a.out)
+        return
+    os.makedirs(os.path.join(a.out, "moments"), exist_ok=True)
     run_dir[id(after)] = a.after
     before = None
     if a.before:
