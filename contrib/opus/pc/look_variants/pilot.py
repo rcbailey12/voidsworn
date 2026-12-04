@@ -24,6 +24,8 @@ from picture_provenance import Review, sidecar, verify
 LINEUP = 'a306e1e731b28c3c3de830f654125c85ca8ef39b'
 R545 = '9563f51030e6aacb3842b73e0f47bdeb07417503'
 JOIN_FIX = '1de37dca4f6d12c18dc5621a085393f777488e41'
+CHORUS_BEFORE = '2d0c41e2bdeb78fddc8877b67567023758cd4396'
+CHORUS_RUN3 = '07364693db4e4fc7e6e0770f331a4987225f9e30'
 PREVIEW_BENCH = Path(__file__).with_name('preview_capture.gd')
 PREVIEW_HOOK = 'var overlay = load("res://bench/anchor_overlay.gd").new()'
 JOIN_PAIRS = {'B21_11': ('C0', 'C1+A3b'), 'I15_11': ('G0', 'G3s')}
@@ -65,7 +67,7 @@ VARIANTS = {
     'A1': 'Segmented carapace',
     'A2': 'Grown-in plates',
     'A3': 'Shell and spine',
-    'C1+A3b': 'Wet chitin, spine grown into shell',
+    'C1+A3b': 'Satin grown plates, fused spine',
 }
 GROUPS = {
     'G': ('G', 'G0', ('G1', 'G2', 'G3', 'G4', 'G5')),
@@ -73,9 +75,10 @@ GROUPS = {
     'A': ('C', 'C0', ('A1', 'A2', 'A3')),
     'GF': ('G', 'G0', ('G2', 'G2s', 'G3', 'G3s')),
     'AF': ('C', 'C0', ('A3', 'C1+A3b')),
+    'CF': ('C', 'C0', ('C1+A3b',)),
 }
-BAKE_MODES = {'finalists': ['GF', 'AF'], 'full': ['G', 'C', 'A'], 'armour': ['A']}
-ARMOUR_GROUPS = {'A', 'AF'}
+BAKE_MODES = {'finalists': ['GF', 'AF'], 'full': ['G', 'C', 'A'], 'armour': ['A'], 'chorus': ['CF']}
+ARMOUR_GROUPS = {'A', 'AF', 'CF'}
 ARMOUR_VARIANTS = {variant for key in ARMOUR_GROUPS for variant in GROUPS[key][2]}
 REGIONS = ('bow', 'mid', 'stern', 'belly')
 CAMERAS = (26, 170)
@@ -265,7 +268,7 @@ def bake_one(out, variant, pin):
         coverage = armour_coverage(log, code, variant)
         if variant == 'C1+A3b' and not all((f'[2878] {code} {variant} preview stack' in log,
                                             re.search(r'\[2878\] B21_11 C1\+A3b: [78] crest-welded blades', log))):
-            raise ValueError(f'{variant}: stage 5 did not select both wet chitin and the fused spine')
+            raise ValueError(f'{variant}: stage 5 did not select both the preview paint and the fused spine')
     elif variant == 'C0':
         if '[2878]' in log:
             raise ValueError(f'{variant}: fresh control unexpectedly selected a variant')
@@ -412,10 +415,10 @@ def bench_rows(pilots, cameras):
                            key=0, **{'do': 'hold'}) for fac, _, _, code, _ in pilots])
 
 
-def capture(game, leg, pin, rig, pilots, assets, *, rotated=False):
+def capture(game, leg, pin, rig, pilots, assets, *, rotated=False, cameras=CAMERAS):
     rows = leg / 'rows.json'
     leg.mkdir(parents=True, exist_ok=True)
-    write(rows, bench_rows(pilots, (26,) if rotated else CAMERAS))
+    write(rows, bench_rows(pilots, (26,) if rotated else cameras))
     out = leg / 'bench'
     flags = ['--battle-grade'] if rig['battle_grade'] else []
     if rotated:
@@ -433,7 +436,7 @@ def capture(game, leg, pin, rig, pilots, assets, *, rotated=False):
         raise ValueError(f'{leg.name}: look bench did not finish cleanly')
     for pilot in pilots:
         code = pilot[3]
-        for path in bench_pictures(leg, code, rig, rotated).values():
+        for path in bench_pictures(leg, code, rig, rotated, cameras=cameras).values():
             record = verify(path)
             record['look_variant_proof'] = frame_receipt(leg, pin, rig, rotated, assets[code])
             write(sidecar(path), record)
@@ -461,11 +464,11 @@ def bench_report(leg, rig, rotated=False):
     return report
 
 
-def bench_pictures(leg, code, rig, rotated=False):
+def bench_pictures(leg, code, rig, rotated=False, *, cameras=CAMERAS):
     bench = leg / 'bench'
     report = bench_report(leg, rig, rotated)
     rendered_pin = rig['rendered_game_commit']
-    cameras = (26,) if rotated else CAMERAS
+    cameras = (26,) if rotated else cameras
     stills = {}
     for row in report['stills']:
         if row.get('id') != f'intact_{code}':
@@ -499,6 +502,7 @@ def make_sheet(out, dest, pin, rig, group, installed, exports, *, rotated=False)
     board = Image.new('RGB', (cell_w * len(cells) + 16, 720), '#141b25')
     draw = ImageDraw.Draw(board)
     basis = {'A': 'armour changes only, same paint and fitted points',
+             'CF': 'Satin grown plates, same fitted points.',
              'AF': 'A3 uses stock paint. C1+A3b changes armour and paint. Same fitted points.'}.get(
                  group, 'paint changes only, matching exported geometry and fitted points')
     control_label = 'Prior finish, fresh bake' if control == 'G0' else 'Fresh control, switch off'
@@ -582,10 +586,10 @@ def sheets(out, shots=None):
     install = installed_receipts()
     attempt = Path(mkdtemp(prefix='capture-', dir=out))
     finalists = 'GF' in groups
-    game, rig = private_project(attempt, install, R545 if finalists else LINEUP)
+    game, rig = private_project(attempt, install, R545 if finalists or 'CF' in groups else LINEUP)
     today = attempt / 'Today'
     today.mkdir()
-    capture(game, today, pin, rig, PILOTS.values(), install)
+    capture(game, today, pin, rig, (PILOTS['C'],) if groups == ['CF'] else PILOTS.values(), install)
     if finalists:
         capture(game, today / 'key90', pin, rig, (PILOTS['G'],), install, rotated=True)
     for variant, checked in exports.items():
@@ -610,7 +614,7 @@ def sheets(out, shots=None):
     for group in groups:
         code = PILOTS[GROUPS[group][0]][3]
         kind = {'G': 'look_variants', 'C': 'look_variants', 'A': 'armour_variants',
-                'GF': 'finalists', 'AF': 'finalists'}[group]
+                'GF': 'finalists', 'AF': 'finalists', 'CF': 'satin_plates'}[group]
         dest = shots / f'{code}_{kind}.png'
         make_sheet(attempt, dest, pin, rig, group, install[code], exports)
         print(f'PASS: {dest}')
@@ -689,32 +693,38 @@ def preview_frames(game, leg, rig, checked, targets=None):
     return frames
 
 
-def proof_picture(code, title, paths, receipts, dest, rig, pin, detail):
-    stages = ('BEFORE', 'AFTER') if len(paths) == 2 else ('AFTER',)
+def proof_picture(code, title, paths, receipts, dest, rig, pin, detail, *, battle=False):
+    stages = {1: ('AFTER',), 2: ('BEFORE', 'AFTER'), 3: ('BEFORE', 'RUN 3', 'AFTER')}[len(paths)]
     review = Review('pre-merge capture')
     images = []
-    native_height = 340 if len(paths) == 2 else 600
+    comparing = len(paths) > 1
+    native_height = 1080 if battle else 340 if comparing else 600
     for path in paths:
         image = review.open(path).convert('RGB')
-        if verify(path)['stamp_box'][1] != native_height:
+        if verify(path)['stamp_box'][1] != native_height or (battle and image.width != 1920):
             raise ValueError(f'{path}: capture lost its native pixels or footer')
-        images.append(image.crop((0, 0, image.width, native_height)))
+        if battle:
+            # Match the existing battle sheet's crop and pixel magnification.
+            crop = image.crop(BATTLE)
+            images.append(crop.resize((3 * crop.width, 3 * crop.height), Image.Resampling.NEAREST))
+        else:
+            images.append(image.crop((0, 0, image.width, native_height)))
     width, height = images[0].size
     if any(im.size != (width, height) for im in images):
         raise ValueError(f'{dest}: before and after differ in scale')
-    # Leave the provenance strip its own space. No resize of source pixels.
-    paired = len(images) == 2
-    gap, top, footer = (12, 62, 50) if paired else (12, 22, 98)
+    # Leave the provenance strip its own space. Keep the join crops at 1:1.
+    # Three panels cross the threshold where the provenance font doubles.
+    gap, top, footer = (12, 62, 150 if len(images) == 3 else 50) if comparing else (12, 22, 98)
     board = Image.new('RGB', (width * len(images) + gap * (len(images) + 1), height + top + footer), '#141b25')
     draw = ImageDraw.Draw(board)
     light = f'PR 2836 battle lighting {R545[:8]}  |  Preview, not installed'
-    if paired:
+    if comparing:
         label(draw, (gap, 6), f'{code}  |  {title}', 19, '#e8ecf3')
         label(draw, (gap, 30), light, 14, '#e8ecf3')
     for i, (image, stage, receipt) in enumerate(zip(images, stages, receipts)):
         x = gap + i * (width + gap)
         caption = f'{stage}  |  {receipt["variant"]}  |  export {receipt["recipe_commit"][:8]}'
-        label(draw, (x, 45 if paired else 3), caption if paired else f'{code}  |  {title}  |  {caption}  |  {light}',
+        label(draw, (x, 45 if comparing else 3), caption if comparing else f'{code}  |  {title}  |  {caption}  |  {light}',
               14, '#f5d18c')
         board.paste(image, (x, top))
     record = review.save(board, dest)
@@ -725,14 +735,23 @@ def proof_picture(code, title, paths, receipts, dest, rig, pin, detail):
     verify(dest)
 
 
-def preview_proof(after, before, glass_before, shots, *, joins, anchors):
+def preview_proof(after, before, glass_before, shots, *, joins, anchors, middle=None):
     pin = preflight()
-    fixed = {code: checked_leg(after, pair[1], fixed=True) for code, pair in JOIN_PAIRS.items()}
+    pairs = {'B21_11': JOIN_PAIRS['B21_11']} if middle else JOIN_PAIRS
+    fixed = {code: checked_leg(after, pair[1], fixed=True) for code, pair in pairs.items()}
     if joins:
         if before is None:
-            raise ValueError('pass --before with the run folder holding the pre-fix C0 and G0 controls')
+            raise ValueError('pass --before with the run folder holding the pre-fix controls')
         controls = {code: checked_leg((glass_before or before) if code == 'I15_11' else before, pair[0], fixed=False)
-                    for code, pair in JOIN_PAIRS.items()}
+                    for code, pair in pairs.items()}
+    if middle:
+        run3 = checked_leg(middle, pairs['B21_11'][1], fixed=True)
+        receipt = fixed['B21_11'][1]
+        if (controls['B21_11'][1]['recipe_commit'] != CHORUS_BEFORE or run3[1]['recipe_commit'] != CHORUS_RUN3
+                or receipt['recipe_commit'] != pin or pin == CHORUS_RUN3
+                or receipt['geometry_sha256'] == run3[1]['geometry_sha256']
+                or subprocess.run(['git', '-C', ROOT, 'merge-base', '--is-ancestor', CHORUS_RUN3, pin]).returncode):
+            raise ValueError('Chorus proof needs the original C0, run 3, and the current revised Chorus export')
     attempt = Path(mkdtemp(prefix='look-2894-')).resolve()
     print(f'Capture logs: {attempt}', flush=True)
     game, rig = private_project(attempt, {}, R545, preview=True)
@@ -750,22 +769,34 @@ def preview_proof(after, before, glass_before, shots, *, joins, anchors):
                 raise ValueError(f'{code}: contact report is not a pass on the checked preview')
             targets = report['targets']
             print(f'PASS {code} contact check, {len(report["joins"])} joins, {len(targets)} close-up targets', flush=True)
-            before_leg = attempt / code / 'before'
-            before_preview, before_receipt = controls[code]
-            before_cache = load_preview(game, before_leg, before_preview, before_receipt)
-            before_frames = preview_frames(game, before_leg, rig, before_receipt, targets)
-            if cache_receipt(game, code) != before_cache:
-                raise ValueError(f'{code}: pre-fix cache changed during capture')
-        after_cache = load_preview(game, after_leg, preview, after_receipt)
+        legs = [('before', controls[code])] if joins else []
+        if middle:
+            legs.append(('run3', run3))
+        legs.append(('after', (preview, after_receipt)))
+        frames, receipts, far = [], [], []
+        for stage, (asset, receipt) in legs:
+            leg = attempt / code / stage
+            cache = load_preview(game, leg, asset, receipt)
+            receipts.append(receipt)
+            if joins:
+                frames.append(preview_frames(game, leg, rig, receipt, targets))
+            if middle:
+                battle_leg = leg / 'battle'
+                capture(game, battle_leg, pin, rig, [PILOTS['C']], {code: receipt}, cameras=(170,))
+                far.append(bench_pictures(battle_leg, code, rig, cameras=(170,))[170])
+            if cache_receipt(game, code) != cache:
+                raise ValueError(f'{code}: {stage} cache changed during capture')
         if joins:
-            after_frames = preview_frames(game, after_leg, rig, after_receipt, targets)
             for target in targets:
                 id_ = target['id']
-                paths, stills = zip(before_frames[id_], after_frames[id_])
+                paths, stills = zip(*(stage[id_] for stage in frames))
                 dest = shots / f'{code}_join_{id_}.png'
-                proof_picture(code, f'Cam 26, 1:1  |  {target["label"]}', paths, [before_receipt, after_receipt],
+                proof_picture(code, f'Cam 26, 1:1  |  {target["label"]}', paths, receipts,
                               dest, rig, pin, dict(target=target, stills=stills))
-            print(f'PASS {code}: {len(targets)} labelled before and after crops in {shots}', flush=True)
+            print(f'PASS {code}: {len(targets)} labelled {len(legs)}-way join crops in {shots}', flush=True)
+        if middle:
+            proof_picture(code, 'Cam 170, 3x nearest  |  Whole hull', far, receipts,
+                          shots / f'{code}_cam170.png', rig, pin, dict(camera=170, crop=BATTLE, zoom=3), battle=True)
         if anchors:
             path, row = preview_frames(game, after_leg, rig, after_receipt)[code]
             if row['marks'] <= 0 or row['off_hull'] != len(row['outside']):
@@ -776,7 +807,7 @@ def preview_proof(after, before, glass_before, shots, *, joins, anchors):
             for marker in row['outside']:
                 print(f'  {marker["kind"]}: {marker["distance"]:.3f} u at {marker["world"]}', flush=True)
             outside_total += row['off_hull']
-        if cache_receipt(game, code) != after_cache:
+        if cache_receipt(game, code) != cache:
             raise ValueError(f'{code}: fixed preview cache changed during capture')
     if outside_total:
         raise ValueError(f'{outside_total} preview markers off the hull. See the labelled overlays.')
@@ -789,13 +820,16 @@ def main():
     parser.add_argument('--shots', help='output folder, default board/issue-2878/shots')
     parser.add_argument('--before', type=Path, help='checked pre-fix run with C0 and G0')
     parser.add_argument('--glass-before', type=Path, help='separate checked pre-fix G0 run, if needed')
+    parser.add_argument('--middle', type=Path, help='checked run 3 bake for a Chorus-only three-way join proof')
     args = parser.parse_args()
     try:
         shots = Path(args.shots).resolve() if args.shots else None
+        if args.middle and (args.step not in ('joins', 'proof') or args.glass_before):
+            raise ValueError('--middle is for Chorus-only joins or proof, without --glass-before')
         if args.step == 'bake':
             mode = str(args.run) if args.run else 'finalists'
             if mode not in BAKE_MODES:
-                raise ValueError('bake mode must be finalists, full, or armour')
+                raise ValueError('bake mode must be finalists, full, armour, or chorus')
             bake(BAKE_MODES[mode], shots)
         elif args.step == 'sheets':
             raw = args.run or Path(input('Paste the run folder from bake_variants.bat: ').strip().strip('"'))
@@ -806,11 +840,12 @@ def main():
             after = args.run.resolve(strict=True)
             before = args.before.resolve(strict=True) if args.before else None
             glass_before = args.glass_before.resolve(strict=True) if args.glass_before else None
+            middle = args.middle.resolve(strict=True) if args.middle else None
             baked_shots = read(after / 'baked.json').get('shots')
             if 'PC_GPU_ISSUE' not in os.environ:
                 os.environ['PC_GPU_ISSUE'] = '2894'
             preview_proof(after, before, glass_before, shots or (Path(baked_shots) if baked_shots else SHOTS),
-                          joins=args.step != 'anchors', anchors=args.step != 'joins')
+                          joins=args.step != 'anchors', anchors=args.step != 'joins', middle=middle)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as err:
         parser.exit(1, f'FAILED {args.step}: {err}\n')
 

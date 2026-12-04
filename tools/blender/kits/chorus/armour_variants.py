@@ -31,20 +31,47 @@ def ease(value):
     return t * t * (3 - 2 * t)
 
 
-def raised_band(p):
-    """One rounded lip, broad plate and narrow root in a continuous skin."""
-    q = (p - .18) % 1
-    if q < .25:
-        depth = .28 * (1 - ease(q / .25))
-    elif q < .72:
-        depth = .085 * ease((q - .25) / .47)
-    else:
-        depth = .085 + .195 * ease((q - .72) / .28)
-    # The C1 stack reads progress as exposed chitin. Keep its dark root
-    # on the deep seam, not a broad stripe across the face of each plate.
-    lip = 1 - ease(abs(q - .25) / .19)
-    progress = .76 + .18 * lip - .60 * ease((depth - .10) / .18)
-    return depth - .052 * lip, progress, lip
+# Root station, spread, and depth along the curved flank. Wider spaces leave
+# a few big scutes intact among the smaller plates.
+SCUTES = ((-4.70, .33, .12), (-3.68, .49, .17), (-2.50, .40, .15),
+          (-.80, .51, .18), (.88, .42, .15), (1.90, .34, .13),
+          (3.60, .53, .17), (4.81, .43, .16), (6.58, .50, .14), (7.83, .36, .12))
+FORKS = ((2, .28, .20), (3, -.88, .06), (6, .52, .40))
+
+
+def grown_scutes(x, th):
+    """Overlapping lips in one continuous skin, with local secondary seams."""
+    s = math.sin(th)
+    flank = 1 - ease((s - .68) / .23)
+    along = x + .57 * (1 - s) + .14 * math.sin(2 * th + .45)
+    hollow = 0.
+    lip = 0.
+    damp = 0.
+
+    def fold(root, width, depth, weight):
+        nonlocal hollow, lip, damp
+        d = (along - root) / width
+        # One plate tucks into a shallow ramp. Its neighbour rolls over it
+        # with a short lip, with no doubled or coplanar surfaces at the join.
+        hollow = max(hollow, weight * depth * (1 - ease(abs(d) / (1. if d < 0 else .59))))
+        lip = max(lip, weight * (1 - ease(abs(d - .87) / .52)))
+        damp = max(damp, weight * (1 - ease(abs(d) / .30)))
+
+    roots = []
+    for i, (station, width, depth) in enumerate(SCUTES):
+        root = station + .18 * math.sin(2 * th + .79 * i) + .10 * math.cos(3 * th - .46 * i)
+        width *= 1 + .20 * math.cos(2 * th + .91 * i)
+        weight = .66 + .34 * ease((math.cos(th - .83 * i) + .4) / 1.2)
+        roots.append(root)
+        fold(root, width, depth, weight)
+    for i, centre, lean in FORKS:
+        # These seams peel away toward mid-flank, tapering back to the
+        # parent plate. As they fade two little plates become one big one.
+        angle = math.atan2(math.sin(th - centre), abs(math.cos(th - centre)))
+        split = ease(1 - abs(angle) / 1.08)
+        fold(roots[i] + .34 + .52 * split + lean * math.sin(angle) * split,
+             .34, .13, split)
+    return flank * (.025 + hollow - .047 * lip), max(1 - flank, lip), flank * damp
 
 
 def profile(variant, x, th, swell):
@@ -78,9 +105,6 @@ def profile(variant, x, th, swell):
     if variant in FUSED_SPINE:
         # The old non-periodic groove jumped at p=0, cutting a row of
         # triangular shadow teeth into what should be one smooth shoulder.
-        if variant == 'C1+A3b':
-            depth, progress, lip = raised_band(p)
-            return flank * depth, 0., .76 + flank * (progress - .76), max(1 - flank, lip), False
         turn = math.tau * (p - .18)
         groove = (.5 + .5 * math.cos(turn)) ** 2
         ridge = (.5 - .5 * math.cos(turn)) ** 2
@@ -166,14 +190,21 @@ def grow(K, kit, variant):
         points = [v.co.copy() for v in mesh.vertices]
         sample = []
         for x, y, z in points:
+            damp = 0.
             if obj == face:
                 # Follow the head dome up to the existing throat holes. Do not
                 # move the mouth collar, the dome-to-body boundary, or its rim.
                 collar = min(math.hypot(abs(y) - 1.22, z + .28) - .82, 2.6 - abs(y))
                 rho = math.hypot(y / 2.6, (z + .09) / 2.09)
                 th = math.atan2(z + .09, y)
-                depth, _, growth, ridge, seam = profile(variant, bow + 1.45 * (1 - rho), th, 0.)
                 fade = ease(collar / .24) * ease((1 - rho) / .14) * ease(rho / .22)
+                station = bow + 1.45 * (1 - rho)
+                if variant == 'C1+A3b':
+                    depth, ridge, damp = grown_scutes(station, th)
+                    damp = max(damp * fade, ease(1 - abs(collar) / .19) * ease((.94 - rho) / .12))
+                    growth, seam = .76, False
+                else:
+                    depth, _, growth, ridge, seam = profile(variant, station, th, 0.)
                 shift = (-depth * fade, 0., 0.)
                 opening = collar < .095 and rho < .94
             else:
@@ -183,7 +214,11 @@ def grow(K, kit, variant):
                 th = math.atan2(vz, vy)
                 angle, side = math.atan2(z - middle, abs(y)), 1 if y >= 0 else -1
                 fitting = blocked(x, angle, side)
-                depth, tuck, growth, ridge, seam = profile(variant, x, th, math.hypot(vy, vz) - 1.)
+                if variant == 'C1+A3b':
+                    depth, ridge, damp = grown_scutes(x, th)
+                    tuck, growth, seam = 0., .76, False
+                else:
+                    depth, tuck, growth, ridge, seam = profile(variant, x, th, math.hypot(vy, vz) - 1.)
                 # Keep the beam (the plan silhouette), end sections, and
                 # fittings fixed. Recess toward the core, not away from it.
                 f = math.sin(th)
@@ -202,11 +237,8 @@ def grow(K, kit, variant):
                         # beam where a vertical-only recess gives no relief.
                         stock_depth = profile('A3b', x, th, 0.)[0]
                         blend = 0. if fitting else ease((clearance - .55) / .45)
-                        shift = (0., -.72 * max(0., depth) * clear * blend * math.cos(th),
-                                 -(stock_depth + blend * (depth - stock_depth)) * clear * f)
-                        # Fade the root mask before it reaches a fitting on
-                        # which there is no plate relief.
-                        growth = .76 + blend * (growth - .76)
+                        shift = (0., 0., -(stock_depth + blend * (depth - stock_depth)) * clear * f)
+                        damp *= blend * clear * abs(f)
                     # A continuous, rounded crest under the blade roots. Fade
                     # before the head and the mane, without crossing the beam.
                     band = ease((x + .88) / .62) * ease((5.03 - x) / .65)
@@ -221,13 +253,14 @@ def grow(K, kit, variant):
                         r = (d - axis * depth_at_seat).length / radius
                         bulge = ease((1.24 - r) / .50) * ease((r - .28) / .46)
                         shoulder += axis * (.20 * radius * bulge)
+                        damp = max(damp, bulge * ease((1.10 - r) / .24))
                     shift = shoulder
                 # Stock fittings still own their holes. The skin beneath their
                 # footprints stays put and stays plated instead of opening
                 # a bare halo the size of a projected fitting.
                 opening = False
                 seam = seam and not fitting
-            sample.append((shift, growth, ridge, seam, opening))
+            sample.append((shift, growth, ridge, seam, opening, damp))
 
         for poly in mesh.polygons:
             ids = poly.vertices
@@ -241,12 +274,14 @@ def grow(K, kit, variant):
             for bucket in buckets:
                 area[bucket][0] += poly.area if poly.material_index == 1 else 0.
                 area[bucket][1] += poly.area
-        for v, (shift, _, _, _, _) in zip(mesh.vertices, sample):
+        for v, (shift, *_) in zip(mesh.vertices, sample):
             for axis, delta in enumerate(shift):
                 v.co[axis] += delta
         mesh.update()
         _attributes(obj, dict(scute_tone=[.48 + .17 * math.sin(.94 * v.x + .61 * v.z) for v in points],
                               scute_progress=[row[1] for row in sample], scute_ridge=[row[2] for row in sample]))
+        if variant == 'C1+A3b':
+            _attributes(obj, dict(scute_damp=[row[5] for row in sample]))
 
     coverage = {region: round(100 * armoured / total, 1) for region, (armoured, total) in area.items()}
     if min(coverage.values()) < 80:
