@@ -1,6 +1,6 @@
 # S2 and S2w | battle shipyard build sheet
 
-Refs #2924, run 1. Pilot only. The shape reference is the live campaign shipyard, not the earlier S2 concept art. The yard is neutral and the hull in it is unfinished civilian structure, not a member of the fleet.
+Refs #2924, run 3. Pilot only. The shape reference is the live campaign shipyard, not the earlier S2 concept art. The yard is neutral and the hull in it is unfinished civilian structure, not a member of the fleet.
 
 ## Layout and route per part
 
@@ -19,16 +19,16 @@ INSIDE is part of the model. The deck has cross members, the service module has 
 
 ## Paint stack and budget
 
-Hand-built structure and geometric welds, plate steps and fasteners do the large and close reads. Run 2 removes the repeating painted lap marks from colour, ORM and normal. The world-space trim carries steel grain and pitting only. The neutral stack brightens actual machined chamfers and darkens real cavities. A build check rejects any chamfer highlight without a mesh crease. Graphite recesses, satin zinc-grey structure and pale replacement covers stay matte. Oxide alignment ticks and small lamps are the only warm accents. Nothing is projected from the reference. Normal and ORM are lossless 4096 maps with an AO-light affect of 0.45 and generated import LODs in the pilot importer.
+Real welds, plate steps and fasteners still do the large and close reads. The neutral station finish uses satin zinc-grey structure, warm off-white covers and graphite recesses. Connected plates vary gently in value. Wear highlights only checked machined chamfers, and grime follows shelter from nearby geometry. The lossless world-space trim carries very fine pits on a 0.96-unit repeat, without mottling, painted seams or low-frequency noise. Oxide alignment ticks and fitted lamps keep their existing accents. Nothing is projected from the reference. Normal and ORM use lossless 4096 maps, with AO-light affect 0.45 and generated import LODs in the pilot importer.
 
 The 63-unit rail span gives a roughly 72-unit overall yard, in the station band. Both variants keep the same origin and use a 19-hex large-station candidate footprint with a 30-degree bearing, not a one-hex outpost. The export checker reports measured bounds, triangle count, GLB bytes, and a texture and vertex VRAM estimate. The candidate check does not authorize use in a smaller hole or at an arbitrary bearing.
 
-| Run 2 scratch export | Triangles | GLB | Estimated BC VRAM | Checked chamfer faces | Godot import LODs | Fitted anchors |
+| Run 3 scratch export | Triangles | GLB | Estimated BC VRAM | Checked chamfer faces | Godot import LODs | Fitted anchors |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| S2 | 161,004 | 102.02 MiB | 90.79 MiB | 21,832 | 100 | 16 seated, 0 off hull |
-| S2w | 152,324 | 100.64 MiB | 89.35 MiB | 20,892 | 103 | 18 seated, 0 off hull |
+| S2 | 161,004 | 31.65 MiB | 84.43 MiB | 21,832 | 96 | 16 seated, 0 off hull |
+| S2w | 152,324 | 30.59 MiB | 83.31 MiB | 20,892 | 99 | 18 seated, 0 off hull |
 
-Both exports measure 71.67 by 35.73 units on the board plane and 31.33 units tall. Both have 0.91 units of sampled edge clearance at the candidate bearing. Both pass the surface-detail floor with 8.17 degrees of relief, 0.167 albedo contrast and 0.141 roughness spread. The VRAM figures use mipped BC textures plus exported vertex and index bytes. The Board pilot records texture allocation separately from total scene video memory.
+Both exports measure 71.67 by 35.73 units on the board plane and 31.33 units tall. Both have 0.91 units of sampled edge clearance at the candidate bearing. Both pass the unchanged surface-detail floor with 1.67 degrees of relief, 0.145 to 0.146 albedo contrast and 0.156 roughness spread. The exported albedo trim measures 6.48/255 brightness spread at twice the close camera sampling rate and 1.19/255 at twice the battle camera sampling rate, before lighting. The Board pilot is still the visual verdict. The VRAM figures use mipped BC textures plus exported vertex and index bytes. The Board pilot records texture allocation separately from total scene video memory.
 
 ## Changes from the picture
 
