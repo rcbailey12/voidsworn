@@ -23,6 +23,8 @@ from picture_provenance import Review, sidecar, verify
 
 R545 = '9563f51030e6aacb3842b73e0f47bdeb07417503'
 JOIN_FIX = '1de37dca4f6d12c18dc5621a085393f777488e41'
+# PR 2901 squash-merged the #2894 fixes onto main here; main bakes carry the fixes without having JOIN_FIX as an ancestor.
+JOIN_FIX_MAIN = 'afb30f22'
 CHORUS_BEFORE = '2d0c41e2bdeb78fddc8877b67567023758cd4396'
 CHORUS_RUN3 = '07364693db4e4fc7e6e0770f331a4987225f9e30'
 CHORUS_RUN4 = '80c15921bc393d42e8bf6902a1d7676bebebcac7'
@@ -726,9 +728,11 @@ def checked_leg(out, variant, *, fixed):
             or exported_files(folder) != checked['files']
             or geometry_hash(folder / f'{code}.glb') != checked['geometry_sha256']):
         raise ValueError(f'{variant}: wrong checked preview receipt')
-    lhs, rhs = (JOIN_FIX, pin) if fixed else (pin, JOIN_FIX)
-    if (not fixed and pin == JOIN_FIX) or subprocess.run(
-            ['git', '-C', ROOT, 'merge-base', '--is-ancestor', lhs, rhs]).returncode != 0:
+    def ancestor(a, b):
+        return subprocess.run(['git', '-C', ROOT, 'merge-base', '--is-ancestor', a, b]).returncode == 0
+    ok = (ancestor(JOIN_FIX, pin) or ancestor(JOIN_FIX_MAIN, pin)) if fixed else (
+        pin != JOIN_FIX and ancestor(pin, JOIN_FIX))
+    if not ok:
         raise ValueError(f'{variant}: need a checked preview {"with" if fixed else "from before"} the #2894 geometry fixes')
     return preview, checked
 
