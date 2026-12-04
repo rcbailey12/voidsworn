@@ -12,3 +12,4 @@ Not for merge: this branch exists so Muse can read the pictures. Each file name 
 - sky_r15_*: battle sky look-dev (Hollow Sun, galaxy) at cams 26 and 170, run 15. Run 18 pictures are rendering; the Board adds them when they land.
 
 - 2822r4b/: weapon effects wave 2 in-game clips at 42b68c0e, cam 26. Top row each sheet = old path (layer switch off), bottom = new layers. Torpedo and rocket hits, star torpedo on a Glasswright hull. Stage: pre-merge capture.
+- 2878r3_armour/: Chorus B21_11 armour variant sheet at 2d0c41e2 (sheet built, before the 2894 join fixes).
