@@ -1779,14 +1779,22 @@ func dark_interior(source: Material) -> Material:
 # R416 5.3 (issue 1741, Wounds V2 on): instead, the faction's own interior shader settled into its wreck look (sooted iron
 # for the metal factions, pale bone and wet tissue for the Chorus, frosted glass for the Glasswrights, cold obsidian for
 # Eclipse), the same shader the live breach used, so the inside reads the same from the live hole into the wreck.
-func wreck_interior(source: Material, faction := "", L := 1.0) -> Material:
+func wreck_interior(source: Material, faction := "", L := 1.0, finish := []) -> Material:
 	if faction != "" and BREACH.v2_on():
 		# Fable review M2: the wreck look settles in over WRECK_SETTLE seconds from the death, not in one step, so the
 		# material is kept per death moment (a tenth of a second) as well as per surface, faction and length
 		var t0 := snappedf(now, 0.1)
-		var key := [source, faction, snappedf(L, 0.01), t0]
+		var key := [source, faction, snappedf(L, 0.01), t0, finish]
 		if not _wreck_interiors.has(key):
 			var m := HULL.interior_material_v2(source, Transform3D.IDENTITY, {}, BREACH.wound_of(faction), L, 1.0)
+			# Legacy room geometry has a fresh chart but no trim of its own.
+			if not finish.is_empty():
+				if finish[0] != null:
+					m.set_shader_parameter("base_normal", finish[0])
+					m.set_shader_parameter("has_normal", true)
+				if finish[1] != null:
+					m.set_shader_parameter("base_orm", finish[1])
+					m.set_shader_parameter("has_orm", true)
 			m.set_shader_parameter("fx_wreck_t0", t0)
 			_wreck_interiors[key] = m
 		return _wreck_interiors[key]

@@ -2,6 +2,7 @@ extends SceneTree
 # Refs #2866. Measure the input to the lit draw. Godot's headless dummy renderer has no pixels.
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const FX := preload("res://fx/fx.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const RUPTURE := preload("res://fx/layers/rupture.gd")
@@ -28,18 +29,24 @@ func _run() -> void:
 		"the shared finish no longer projects deck, frame or conduit tiles")
 	_check(SH.INTERIOR.contains("if (open_f > 0.0 && wound_v2 == 3) {")
 		and not SH.INTERIOR.contains("vec4 pat("), "only Chorus flesh gets the existing projected fibre")
-	_check(SH.INTERIOR.contains("texture(base_orm, UV, trim_mip)")
-		and SH.INTERIOR.contains("texture(base_normal, UV, trim_mip)"),
+	_check(SH.INTERIOR.contains("texture(base_orm, UV)")
+		and SH.INTERIOR.contains("texture(base_normal, UV)")
+		and SH.INTERIOR.contains("mix(1.0, stock_value, relief)"),
 		"the exposed room samples its original AO, roughness and normal maps")
 	var debris := ShaderMaterial.new()
 	debris.shader = HULL.shared_shader(SH.hit_fragment_code(1), "interior proof fragments")
 	FRAGMENTS.bind_interiors(debris)
+	var fx := FX.new()
+	fx.death_story = true
+	var trim := _normal_fixture(false)
+	var flat_trim := _normal_fixture(true)
 	for faction: String in RUPTURE.INTERIOR_FACTIONS:
 		if faction == "chorus":
 			_check(RUPTURE.role_rgb(RUPTURE.interior_of(faction), "bone").is_equal_approx(Vector3(0.17, 0.15, 0.11)),
 				"Chorus bone stays dark ochre")
 			continue
-		_measure_break(faction, debris)
+		_measure_break(faction, debris, fx, trim, flat_trim)
+	fx.free()
 	_authored_bay()
 	_legacy_glass_clearance()
 	print("DEATH_INTERIORS failures=", failures)
@@ -65,10 +72,18 @@ func _authored_bay() -> void:
 	mat.normal_texture = ImageTexture.create_from_image(Image.create_empty(4, 4, false, Image.FORMAT_RGB8))
 	mat.normal_enabled = true
 	mat.set_meta("interior_role", "machinery")
+	var room_end := []
+	room_end.resize(Mesh.ARRAY_MAX)
+	room_end[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(0.6, -1.5, -1.5), Vector3(0.6, 1.5, -1.5), Vector3(0.6, 0, 1.5)])
+	room_end[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2])
 	var pc := {"surfs": [{"arrays": skin, "skin": true},
-		{"arrays": rack_arrays, "interior": true, "kit_detail": true, "mat": mat}],
+		{"arrays": rack_arrays, "interior": true, "kit_detail": true, "mat": mat},
+		{"arrays": room_end, "interior": true, "mat": mat}],
 		"authored": true, "faction": "hegemony", "L": 20.0, "cap_kind": DEATH.CAP_METAL}
 	DEATH._seal_piece(pc)
+	_check(pc.surfs.size() == 2 and pc.surfs[1].kit_detail,
+		"the blocker in the mouth is removed without cutting away the modeled rack")
 	_check(pc.has("cap"), "the deeper authored bay still closes the tear")
 	if not pc.has("cap"): return
 	var cap := TriangleMesh.new()
@@ -116,9 +131,99 @@ func _legacy_glass_clearance() -> void:
 		"the legacy Glasswright clearance removes the blocking end plate, not the deck leading into the room")
 
 
+func _normal_fixture(flat: bool) -> ImageTexture:
+	var image := Image.create_empty(32, 32, false, Image.FORMAT_RGB8)
+	for y in image.get_height():
+		for x in image.get_width():
+			var d := 0.0 if flat else 0.25 * sin(float(x + 2 * y) * TAU / 32.0)
+			image.set_pixel(x, y, Color(0.5 + d, 0.5 - d * 0.5, 1.0))
+	return ImageTexture.create_from_image(image)
+
+
+func _cut_room_trim(faction: String, fx, stock: ORMMaterial3D, flat_trim: ImageTexture) -> void:
+	var rack := BoxMesh.new()
+	rack.size = Vector3(0.30, 0.68, 0.91)
+	var seeds := PackedVector3Array([Vector3.ZERO])
+	for legacy in [false, true]:
+		var arrays := rack.get_mesh_arrays()
+		var mat := ORMMaterial3D.new() if legacy else stock
+		if legacy:
+			# Several older exports have a tangent stream despite every UV being zero.
+			var collapsed: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+			collapsed.fill(Vector2.ZERO)
+			arrays[Mesh.ARRAY_TEX_UV] = collapsed
+			arrays[Mesh.ARRAY_TANGENT] = null
+		var piece := {"surfs": [], "n": 0, "pts": PackedVector3Array(), "edge": PackedVector3Array(),
+			"faction": faction, "L": 8.0}
+		var sd := {"arrays": arrays, "xf": Transform3D.IDENTITY, "mat": mat,
+			"interior": true, "room_finish": legacy, "kit_detail": true}
+		DEATH._cut_surface({"faction": faction, "L": 8.0}, sd, [piece], 1, {}, [], seeds, null)
+		piece.surfs.append({"arrays": rack.get_mesh_arrays(), "mat": stock, "skin": true})
+		var mesh := DEATH._piece_mesh(piece, false, fx)
+		var room := mesh.surface_get_material(0) as ShaderMaterial
+		_check_trim(faction + (" legacy rack" if legacy else " authored rack"), mesh.surface_get_arrays(0),
+			room.get_shader_parameter("base_normal"), flat_trim)
+
+
+func _check_trim(label: String, arrays: Array, normal: Texture2D, flat: Texture2D) -> void:
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var uv = arrays[Mesh.ARRAY_TEX_UV]
+	var tangents = arrays[Mesh.ARRAY_TANGENT]
+	_check(uv is PackedVector2Array and uv.size() == verts.size(), label + ": UV stream is present")
+	_check(tangents is PackedFloat32Array and tangents.size() == verts.size() * 4, label + ": tangent stream is present")
+	_check(normal != null, label + ": the draw has the normal map to sample")
+	if uv == null or tangents == null: return
+	var ns: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(verts.size()))
+	var mapped := 0
+	var count := 0
+	var varied := 0
+	var flat_varied := 0
+	var image := normal.get_image() if normal != null else null
+	var flat_image := flat.get_image()
+	for i in range(0, idx.size(), 3):
+		var a := idx[i]
+		var b := idx[i + 1]
+		var c := idx[i + 2]
+		if (verts[b] - verts[a]).cross(verts[c] - verts[a]).length_squared() < 1e-16: continue
+		count += 1
+		if absf((uv[b] - uv[a]).cross(uv[c] - uv[a])) <= 1e-10: continue
+		var valid := true
+		for j: int in [a, b, c]:
+			var at := j * 4
+			var t := Vector3(tangents[at], tangents[at + 1], tangents[at + 2])
+			valid = (valid and t.is_finite() and absf(t.length_squared() - 1.0) < 0.02
+				and absf(t.dot(ns[j])) < 0.02 and is_equal_approx(absf(tangents[at + 3]), 1.0))
+		if not valid: continue
+		mapped += 1
+		var p: Vector2 = uv[a] * 0.64 + uv[b] * 0.21 + uv[c] * 0.15
+		var q: Vector2 = uv[a] * 0.17 + uv[b] * 0.30 + uv[c] * 0.53
+		var r: Vector2 = uv[a] * 0.27 + uv[b] * 0.62 + uv[c] * 0.11
+		if image != null and _sample_varies(image, p, q, r): varied += 1
+		if _sample_varies(flat_image, p, q, r): flat_varied += 1
+	_check(count > 0 and mapped == count, label + ": every nondegenerate face has UV area and a valid tangent frame")
+	_check(varied > 0 and varied * 10 >= mapped and flat_varied == 0,
+		label + ": bound normal varies across faces and the flat trim is rejected")
+	print("DEATH_INTERIORS %s mapped=%d/%d varying=%d flat=%d" % [label, mapped, count, varied, flat_varied])
+
+
+func _sample_varies(image: Image, p: Vector2, q: Vector2, r: Vector2) -> bool:
+	var a := _sample_normal(image, p)
+	return (a.distance_squared_to(_sample_normal(image, q)) > 0.000016
+		or a.distance_squared_to(_sample_normal(image, r)) > 0.000016)
+
+
+func _sample_normal(image: Image, uv: Vector2) -> Vector2:
+	# Match repeat sampling. Only X/Y are stored by Godot's compressed normal maps.
+	var x := floori(fposmod(uv.x, 1.0) * image.get_width())
+	var y := floori(fposmod(uv.y, 1.0) * image.get_height())
+	var c := image.get_pixel(x, y)
+	return Vector2(c.r, c.g)
+
+
 # A torn test hull with a bounded room and no authored trim. Run the production cap and finish paths, not a test mesh of
 # pre-coloured layers. The real asset checks cover crossings with authored trim and actual release nodes.
-func _measure_break(faction: String, debris: ShaderMaterial) -> void:
+func _measure_break(faction: String, debris: ShaderMaterial, fx, trim: ImageTexture, flat_trim: ImageTexture) -> void:
 	var skin := []
 	skin.resize(Mesh.ARRAY_MAX)
 	skin[Mesh.ARRAY_VERTEX] = PackedVector3Array([
@@ -126,7 +231,10 @@ func _measure_break(faction: String, debris: ShaderMaterial) -> void:
 		Vector3(3, -2, -3), Vector3(3, 2, -3), Vector3(3, 2, 3), Vector3(3, -2, 3)])
 	skin[Mesh.ARRAY_INDEX] = PackedInt32Array([4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
 		1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7])
-	var pc := {"surfs": [{"arrays": skin, "skin": true}], "authored": true, "faction": faction,
+	var stock := ORMMaterial3D.new()
+	stock.normal_texture = trim
+	stock.normal_enabled = true
+	var pc := {"surfs": [{"arrays": skin, "skin": true, "mat": stock}], "authored": true, "faction": faction,
 		"ragged": true, "L": 8.0, "section_scale": 3.0, "split_at": Vector3.ZERO, "split_axis": Vector3.RIGHT,
 		"cap_kind": DEATH.CAP_GLASS if faction == "ithar" else DEATH.CAP_METAL}
 	DEATH._seal_piece(pc)
@@ -146,6 +254,8 @@ func _measure_break(faction: String, debris: ShaderMaterial) -> void:
 		and cols[row] == roles.x and cols[row + 1] == roles.y and cols[row + 2] == roles.z,
 		faction + ": break, live wound, wreck room and fragment share the bound role palette")
 	var geom: Array = pc["cap"]
+	_check_trim(faction + " cap", geom, cap.get_shader_parameter("section_normal"), flat_trim)
+	_cut_room_trim(faction, fx, stock, flat_trim)
 	var finish := {
 		"roles": roles, "cut": cap.get_shader_parameter("interior_cut"),
 		"hardware": cap.get_shader_parameter("interior_hardware"),

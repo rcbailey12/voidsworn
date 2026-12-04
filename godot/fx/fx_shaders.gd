@@ -3488,10 +3488,16 @@ void fragment() {
 		vec3 layer = section_colour(p * 0.24, depth, hardware ? 2 : section_role, roles, interior_cut,
 			interior_light_depth, interior_wall_max, section_finish);
 		if (wound_v2 == 4) { layer *= section_prism(p * 0.24, depth, section_finish.y, interior_prism); }
-		// Keep the authored stock. Let battle light and the relief establish contrast, not the trim's painted grid.
-		vec3 stock_tint = trusted ? base_albedo.rgb * textureLod(base_tex, UV, 14.0).rgb : layer;
+		// Keep the role's hue and actual trim variation. The mean is a reference,
+		// not the colour drawn at every point. Limit contrast so fine stock
+		// variation supports the modeled ribs instead of drawing a second deck.
+		vec3 mean_stock = textureLod(base_tex, UV, 14.0).rgb;
+		vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+		float stock_value = clamp(dot(tex, luma) / max(dot(mean_stock, luma), 0.02), 0.72, 1.30);
 		float relief = section_role == 0 ? 0.22 : 0.52;
-		lit = mix(layer, stock_tint, relief) * mix(0.68, 1.0, section_finish.x);
+		vec3 stock_tint = trusted ? base_albedo.rgb * mean_stock : layer;
+		lit = mix(layer, stock_tint, relief) * mix(0.68, 1.0, section_finish.x)
+			* mix(1.0, stock_value, relief);
 		if (glass_reveal > 0.0 && role == 3) { lit = mix(lit, glass_pearl, 0.18 * glass_reveal); }
 		lit *= mix(1.0, 1.0 - v2_wreck_soot * (1.0 - depth * 0.6), wr);
 		ao *= section_finish.x;
@@ -3507,10 +3513,9 @@ void fragment() {
 	if (chitin) { ALBEDO = lit; }
 	else { ALBEDO = mix(trusted ? baked : lit * 0.15, lit, open_f); }
 	bool exposed_stock = wound_v2 != 3 && open_f > 0.0;
-	float trim_weight = exposed_stock ? (section_role == 0 ? 0.32 : 0.65) : 1.0;
-	float trim_mip = exposed_stock ? 1.5 : 0.0;
+	float trim_weight = exposed_stock && section_role == 0 ? 0.55 : 1.0;
 	vec3 orm = has_orm ? mix(vec3(1.0, base_rough, base_metal),
-		texture(base_orm, UV, trim_mip).rgb, trim_weight) : vec3(1.0, base_rough, base_metal);
+		texture(base_orm, UV).rgb, trim_weight) : vec3(1.0, base_rough, base_metal);
 	// Chorus bone is dry and the muscle has only a faint wet sheen. No polish or metal from imported maps.
 	if (dressed) {
 		ROUGHNESS = mix(chitin ? 0.62 : mix(0.71, 0.23, wet_layer), orm.g, has_orm ? 0.20 : 0.0);
@@ -3545,7 +3550,7 @@ void fragment() {
 	AO_LIGHT_AFFECT = 0.6;
 	// Authored tangent-space relief stays in the wound and wreck. Do not project fake seams on new faces.
 	if (has_normal) {
-		NORMAL_MAP = texture(base_normal, UV, trim_mip).rgb;
+		NORMAL_MAP = texture(base_normal, UV).rgb;
 		if (exposed_stock) { NORMAL_MAP_DEPTH = trim_weight; }
 	}
 	float bump = (wound_v2 == 1 || wound_v2 == 3) ? mix(0.32, 0.10, wr) : 0.6;
