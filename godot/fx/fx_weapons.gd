@@ -412,6 +412,12 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 			Tg.busy_until = maxf(Tg.busy_until, float(r[0]))
 	for k in tur_last:
 		A.hull.turret_release(int(k), float(tur_last[k]))
+	if A != null and not A.hull.flank_sacs.is_empty() and not fires.is_empty():
+		var focus_ref: WeakRef = weakref(Tg) if Tg != null else null
+		A.hull.follow_flank_target(func() -> Vector3:
+			var target = focus_ref.get_ref() if focus_ref != null else null
+			return target.to_world(target.hull.core) if target != null and not target.gone else to_c,
+			T0 + maxf(0.70, float(fires.max())))
 	return {"impacts": impacts, "fires": fires, "done": done, "muzzles": froms, "hit_pts": hit_pts, "points": shot_pts}
 
 
@@ -3201,6 +3207,15 @@ static func _rupture_hit(fx, target, tg: Dictionary, at: float, dir: Vector3, k:
 		# Keep the mouth a few scutes across. The shared hit force still separates lighter and heavier weapons.
 		size = L * lerpf(0.125, 0.205, force / (force + 16.0)) * 0.25
 	var pose := _rupture_hit_pose.bind(target)
+	var sac: int = target.hull.flank_contact_near(local)
+	if sac >= 0:
+		# Keep the surface lip on a flexible crown, moved with the aim bone.
+		# A rigid pocket cannot be projected onto this patch.
+		size = minf(size, L * 0.014)
+		pose = func() -> Transform3D: return _rupture_hit_pose(target) * target.hull.flank_delta(sac)
+		var rest: Dictionary = target.hull.flank_contact(sac, true)
+		local = rest["p"]
+		normal = rest["n"]
 	fx.later(at, func l_rupture_hit() -> void:
 		var frame: Transform3D = pose.call()
 		if not frame.is_finite():
@@ -3212,7 +3227,7 @@ static func _rupture_hit(fx, target, tg: Dictionary, at: float, dir: Vector3, k:
 			target.set_meta("rupture_contact", {"p": local, "n": normal})
 		var scorch = LAYERS.mod("scorch")
 		if scorch != null and severity > WW.Severity.GRAZE:
-			if heavy:
+			if heavy and sac < 0:
 				scorch.rupture_pocket(fx, target, look, local, normal.normalized(), local_dir, size * 4.0, _rupture_hit_pose)
 			else:
 				var lip: MeshInstance3D = scorch.rupture_lip(fx, look, p, n, d, size * 2.8, fx.now)

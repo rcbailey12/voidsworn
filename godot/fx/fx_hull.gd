@@ -1332,7 +1332,8 @@ func _geometry_input(root: Node3D, meshes: Array, inv: Transform3D, resources: A
 		resources.append(mesh)
 	var mounts_at_rest: Array = []
 	for t in turrets:
-		mounts_at_rest.append({"xf": t["xf"], "lo": t["lo"], "hi": t["hi"], "name": t["name"], "id": t["id"], "blocked": []})
+		mounts_at_rest.append({"xf": t["xf"], "lo": t["lo"], "hi": t["hi"], "name": t["name"], "id": t["id"],
+			"blocked": [], "skin_yaw": t.get("skin_yaw", 0.0)})
 	var muzzles: Array = []
 	for p in points["gun"]:
 		if p.has("tur"):
@@ -2428,11 +2429,17 @@ const CLEAR_STEP := 2.0      # degrees between the barrel clearance samples at a
 var turrets: Array = []      # {node, name, id, rest (its local transform), xf (root frame at rest), lo, hi, ymin, ymax, full, segs, ...}
 var turret_clock := 0.0      # the effect clock now (fx.now): fx_ship.update and every volley set it before guns()
 var _turret_of := {}         # turret node instance id -> index
+var flank_sacs: Array[int] = []
+var _flank_target := Callable()
+var _flank_until := -INF
+var _flank_next := -INF
 
 
 func _read_turrets(root: Node3D) -> void:
 	turrets = []
 	_turret_of = {}
+	flank_sacs.clear()
+	_flank_target = Callable()
 	var inv := root.global_transform.affine_inverse()
 	var re := RegEx.new()
 	re.compile(TURRET_RE)
@@ -2450,10 +2457,30 @@ func _read_turrets(root: Node3D) -> void:
 	for row in found:
 		var n3: Node3D = row[1]
 		var ex: Dictionary = row[2]
+		var skin := {}
+		if ex.has("skin_bone"):
+			var rigs := n3.find_children("*", "Skeleton3D", true, false)
+			var rig := rigs[0] as Skeleton3D if rigs.size() == 1 else null
+			var bone := rig.find_bone(str(ex["skin_bone"])) if rig != null else -1
+			var limit := float(ex.get("skin_yaw", 0.0))
+			if bone < 0 or limit < 30.0 or limit > 40.0:
+				push_error("Invalid flank sac rig %s on %s" % [n3.name, code])
+			else:
+				var bind := rig.get_bone_rest(bone).basis
+				var axis := (bind.inverse() * rig.global_basis.inverse() * n3.global_basis.y).normalized()
+				skin = {"rig": rig, "bone": bone, "bind": bind.get_rotation_quaternion(), "axis": axis, "skin_yaw": limit,
+					"full": false, "ymin": -limit, "ymax": limit}
+				if ex.has("skin_contact") and ex.has("skin_normal"):
+					var p: Array = ex["skin_contact"]
+					var n: Array = ex["skin_normal"]
+					skin["contact"] = Vector3(p[0], p[1], p[2])
+					skin["normal"] = Vector3(n[0], n[1], n[2])
+				flank_sacs.append(turrets.size())
 		_turret_of[n3.get_instance_id()] = turrets.size()
 		turrets.append({"node": n3, "name": String(n3.name), "id": str(ex.get("id", n3.name)), "rest": n3.transform,
 			"xf": inv * n3.global_transform, "lo": float(ex.get("arc_lo", -180.0)), "hi": float(ex.get("arc_hi", 180.0)),
 			"muzzles": [], "ymin": -180.0, "ymax": 180.0, "full": true, "blocked": [], "segs": [], "yaw": 0.0, "aims": 0})
+		(turrets[-1] as Dictionary).merge(skin, true)
 
 
 # The turret a node hangs under (its nearest turret ancestor below the root), or -1.
@@ -2481,6 +2508,37 @@ static func _in_arc(b: float, lo: float, hi: float) -> bool:
 # A turret's root-frame transform at a yaw (degrees) about its own +Y.
 func turret_xf(k: int, yaw: float) -> Transform3D:
 	return (turrets[k]["xf"] as Transform3D) * Transform3D(Basis(Vector3.UP, deg_to_rad(yaw)), Vector3.ZERO)
+
+
+# A strike near the crown uses the existing Chorus wound decal and leak. Pick
+# in the same bind frame as the hull hit solver, then follow the drawn bone.
+func flank_contact_near(point: Vector3) -> int:
+	var nearest := -1
+	var best := pow(L * 0.038, 2)
+	for k in flank_sacs:
+		var t: Dictionary = turrets[k]
+		if not t.has("contact"):
+			continue
+		var d := point.distance_squared_to((t["xf"] as Transform3D) * (t["contact"] as Vector3))
+		if d < best:
+			best = d
+			nearest = k
+	return nearest
+
+
+func flank_contact(k: int, at_rest := false) -> Dictionary:
+	var t: Dictionary = turrets[k]
+	var pose := turret_xf(k, 0.0 if at_rest else float(t["yaw"]))
+	return {"p": pose * (t["contact"] as Vector3), "n": (pose.basis * (t["normal"] as Vector3)).normalized()}
+
+
+func flank_delta(k: int) -> Transform3D:
+	var t: Dictionary = turrets[k]
+	return turret_xf(k, float(t["yaw"])) * (t["xf"] as Transform3D).affine_inverse()
+
+
+func drops_from_wreck(mi: MeshInstance3D, root: Node3D) -> bool:
+	return _turret_above(mi, root) in flank_sacs
 
 
 # Where a turret muzzle is, and where it points, with its turret at a yaw: {"p", "n", "f"} in the root frame.
@@ -2521,6 +2579,13 @@ func _turret_clearance(tmf: TriangleMesh, cancel: GeometryCancel) -> void:
 		if cancel != null and cancel.stopped():
 			return
 		var t: Dictionary = turrets[k]
+		var flex := float(t.get("skin_yaw", 0.0))
+		if flex > 0.0:
+			# No rigid barrel to probe. The skin travel is checked on the exported mesh.
+			t["full"] = false
+			t["ymin"] = -flex
+			t["ymax"] = flex
+			continue
 		var ok_at := func(yaw: float) -> bool: return _turret_ok(k, yaw, tmf)
 		if not ok_at.call(0.0):
 			print("[turret] %s on %s: its barrels touch the ship at rest; it stays at rest" % [t["name"], _who()])
@@ -2697,12 +2762,54 @@ func turret_aim(k: int, target_local: Vector3, now: float) -> Dictionary:
 	var arrive := now
 	if absf(goal - y0) > 0.25 or absf(v0) > 1.0:
 		var dur := _traverse_time(goal - y0, v0)
+		if t.has("rig"):
+			dur = maxf(dur, absf(goal - y0) / 64.0)
 		segs.append({"t0": now, "t1": now + dur, "y0": y0, "y1": goal, "v0": v0})
 		arrive = now + dur
 	elif not segs.is_empty():
 		arrive = maxf(now, float(segs[-1]["t1"]))
 	t["aims"] = int(t["aims"]) + 1
 	return {"yaw": goal, "arrive": arrive, "clamped": clamped}
+
+
+# The flank mouths have no firing sockets of their own. Use the volley target
+# for their visual aim without adding, moving or waiting for a muzzle.
+func follow_flank_target(target: Callable, until: float) -> void:
+	_flank_target = target
+	_flank_until = until
+	_flank_next = -INF
+
+
+func step_flank_target(t: float, world_to_hull: Transform3D) -> void:
+	if not _flank_target.is_valid():
+		return
+	if t > _flank_until:
+		_flank_target = Callable()
+		return
+	if t < _flank_next:
+		return
+	_flank_next = t + 0.10
+	var target: Vector3 = world_to_hull * (_flank_target.call() as Vector3)
+	for k in flank_sacs:
+		if absf(_want_yaw(k, target)) > 92.0:
+			continue
+		var goal := clampf(_want_yaw(k, target), float(turrets[k]["ymin"]), float(turrets[k]["ymax"]))
+		var state: Dictionary = turrets[k]
+		var segs: Array = state["segs"]
+		if not segs.is_empty() and absf(goal - float(state.get("flank_goal", INF))) < 1.0:
+			# Keep the current traverse. Only extend its hold before home begins.
+			if float(segs[-1]["t0"]) > t:
+				var home: Dictionary = segs[-1]
+				var wait := maxf(t + TURN_HOLD - float(home["t0"]), 0.0)
+				home["t0"] = float(home["t0"]) + wait
+				home["t1"] = float(home["t1"]) + wait
+				continue
+		state["flank_goal"] = goal
+		var aim := turret_aim(k, target, t)
+		# Schedule home even if the target disappears between samples. Unlike a
+		# firing mount, visual tracking has no shot lock during this hold.
+		turret_release(k, maxf(t, float(aim["arrive"]) - TURN_HOLD))
+		turrets[k].erase("busy")
 
 
 # After its shots: turret k holds its aim through its last shot (fired at `last`) and TURN_HOLD more, then trains back to rest
@@ -2843,7 +2950,15 @@ func turret_step(t: float) -> void:
 		var bs := Basis(Vector3.UP, deg_to_rad(y))
 		if droop != 0.0:
 			bs = bs * Basis(Vector3.RIGHT, deg_to_rad(-droop))
-		(n as Node3D).transform = (tt["rest"] as Transform3D) * Transform3D(bs, Vector3.ZERO)
+		if tt.has("rig"):
+			var rig: Skeleton3D = tt["rig"]
+			var pose := clampf(y, float(tt["ymin"]), float(tt["ymax"]))
+			tt["yaw"] = pose
+			if pose != float(tt.get("applied_yaw", INF)):
+				rig.set_bone_pose_rotation(int(tt["bone"]), (tt["bind"] as Quaternion) * Quaternion(tt["axis"], deg_to_rad(pose)))
+				tt["applied_yaw"] = pose
+		else:
+			(n as Node3D).transform = (tt["rest"] as Transform3D) * Transform3D(bs, Vector3.ZERO)
 		if tt.has("kicks"):
 			_turret_kick(tt, t)   # issue 1690 (Wave 1A): the barrel kick, on top of 1587's jam sag
 

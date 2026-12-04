@@ -333,6 +333,9 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    - Sacs, glands, weapon roots, spines, engines and armour plates grow out of the body. The surface flows from the shell
      into each part in one continuous form (tissue that thins, folds and wraps into it), with no collar ring, stacked disc,
      hard rim or seam where a part meets the body.
+   - B21_11 flank mouths train visually with the turret aim clock, up to 32 degrees either way. Paint the continuous skin
+     before export splits off the weighted sacs. Keep each band's rim fixed on the rigid hull. Keep the fitted throat and
+     tendril points and arcs unchanged. Use the Chorus wound lip and leak on a sac, never a hole, and shed it whole on rupture.
    - Body sections wrap or taper into each other. No open cut edges, no visible hollows or backfaces, and no offset slit
      between sections. This bans accidental gaps at joins, including joins that survive on a wreck. It does not ban
      authored wounds, rupture edges, torn tissue or deliberate anatomy openings (R506, the Chorus rupture death).

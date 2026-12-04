@@ -159,6 +159,13 @@ def door_frame(o):
     dv = lambda d: Vector((np.array(list(d) + [0.0]) @ X).tolist()).normalized()
     return dict(hinge=pt(o['door_hinge']), centre=pt(o['door_centre']), axis=dv(o['door_axis']), out=dv(o['door_out']))
 DOOR_LOBES = {o.name for _, obs in DOORS for o in obs}
+SAC_SEATS = sorted((o for o in sc.objects if o.get('flank_sac')), key=lambda o: o['flank_sac'])
+if SAC_SEATS:
+    sys.path.insert(0, os.path.dirname(SHARED))
+    from chorus import flank_rig
+    if CODE != 'B21_11' or [o['flank_sac'] for o in SAC_SEATS] != list(range(1, 7)):
+        die('B21_11 flank skin needs all six authored seats')
+SAC_SKINS = []
 
 # ---------------------------------------------------------------------------------------------------------------- the ship mesh
 src = [o for o in sc.objects if o.type == 'MESH' and not o.hide_render and not o.get('proxy')
@@ -364,6 +371,11 @@ def inside_material(srcmat, liner=False):
 def prep(o):
     """a copy of a source mesh with its modifiers applied and its export materials set"""
     c = o.copy(); c.data = o.data.copy(); sc.collection.objects.link(c); bpy.context.view_layer.objects.active = c
+    if SAC_SEATS and c.data.attributes.get(flank_rig.REGION):
+        if SAC_SKINS:
+            die('more than one flank rig source mesh')
+        try: SAC_SKINS.extend(flank_rig.separate(c, SAC_SEATS))
+        except ValueError as e: die(str(e))
     if o.get('role') == 'interior':
         for i, m in enumerate(c.data.materials): c.data.materials[i] = inside_material(m)
         if not c.data.materials: c.data.materials.append(inside_material(None))
@@ -415,6 +427,8 @@ if CONTACT:
         if o.get('contact_closed'):
             row['closed'] = True
 keep = [prep(o) for o in src if o.name not in TURNING and o.name not in DOOR_LOBES]   # the ship mesh: not the turrets' turning parts, not the door lobes
+if SAC_SEATS and not SAC_SKINS:
+    die('missing flank rig source mesh')
 J = join(keep, CODE)
 TURN_OBJS = [join([prep(o) for o in ms], f'turret_{k}_turn') for k, (pv, ms) in enumerate(PIVOTS)]
 DOOR_OBJS = [[join([prep(o)], f'door_{n}_lobe_{k}_mesh') for k, o in enumerate(obs)] for n, (fid, obs) in enumerate(DOORS)]
@@ -565,6 +579,35 @@ for k, (pv, ms) in enumerate(PIVOTS):
     TURRET_NODES.append(dict(name=f'turret_{k}', p=[round(v, 5) for v in W.translation], up=[round(v, 4) for v in ax], fwd=[round(v, 4) for v in fw],
                              triangles=len(t.data.loop_triangles), muzzles=[h['name'] for h in HPS if h.get('turret') == k], **ex))
     if not TURRET_NODES[-1]['muzzles']: die(f'turret {pv.name} has no registered muzzle on its barrels: its flash could not follow the turn')
+for seat, data, weights in SAC_SKINS:
+    k = len(TURRET_NODES)
+    outward = Vector(seat['flank_normal'])
+    fw = Vector((max(0., outward.x), outward.y, 0.)).normalized()
+    up = Vector((0, 0, 1))
+    p = seat.matrix_world.translation
+    # These mouths track visually. The build has no fitted gun socket on a
+    # flank sac. In particular do not claim or move either bow throat's muzzle.
+    ex = dict(kind='turret', id=seat.name, skin_bone=flank_rig.BONE, skin_anchor=flank_rig.ANCHOR, skin_yaw=flank_rig.YAW)
+    E = empty(f'turret_{k}', p, fw, up, ex)
+    bpy.context.view_layer.update()
+    # An FX attachment, not a hard point. Put it on solid crown skin beside
+    # the mouth, where its transform follows the bone at full weight.
+    crown = max((v for v, w in zip(data.vertices, weights) if w == 1.), key=lambda v: (v.co - p).dot(outward))
+    inv = E.matrix_world.inverted()
+    q, n = inv @ crown.co, inv.to_3x3() @ crown.normal
+    E['skin_contact'] = [q.x, q.z, -q.y]
+    E['skin_normal'] = [n.x, n.z, -n.y]
+    t = flank_rig.bind(sc, E, data, weights)
+    if CONTACT:
+        source_hull = next(o.name for o in hull_src if o.data.attributes.get(flank_rig.REGION))
+        contact_parts.append(dict(name=data.name, role='part', group=seat.name, hosts=[source_hull], stations=1, fixed_rim=True))
+        tag = data.attributes.new('_CONTACT_PART', 'FLOAT', 'POINT')
+        tag.data.foreach_set('value', np.full(len(data.vertices), len(contact_parts), dtype=np.float32))
+    data.calc_loop_triangles()
+    TURRET_TRIS += len(data.loop_triangles)
+    TURRETS_MARKED.append(seat.name)
+    TURRET_NODES.append(dict(name=E.name, p=list(p), up=list(up), fwd=list(fw),
+                             triangles=len(data.loop_triangles), muzzles=[], **ex))
 DOOR_NODES = []
 DOOR_OPEN_DEG = -100.0      # parts.py door_lobes: each lobe folds down into the bore against its wall, about 100 degrees
 for n, (fid, obs) in enumerate(DOORS):
@@ -604,7 +647,7 @@ if not WING:
 tmp = os.path.join(OUT, '_gltf_source'); os.makedirs(tmp, exist_ok=True)      # the exporter's own files; kept (nothing is deleted)
 bpy.ops.object.select_all(action='DESELECT'); J.select_set(True)
 for c in J.children_recursive: c.select_set(True)      # turret meshes and turret muzzles sit one level down
-bpy.ops.export_scene.gltf(filepath=os.path.join(tmp, CODE + '.gltf'), export_format='GLTF_SEPARATE', use_selection=True, export_apply=True,
+bpy.ops.export_scene.gltf(filepath=os.path.join(tmp, CODE + '.gltf'), export_format='GLTF_SEPARATE', use_selection=True, export_apply=not SAC_SKINS,
                           export_yup=True, export_extras=True, export_image_format='NONE' if UNBAKED else 'AUTO', export_jpeg_quality=92, export_image_quality=92,
                           export_image_add_webp=False, export_image_webp_fallback=False,
                           export_attributes=CONTACT, export_tangents=False, export_cameras=False, export_lights=False, export_animations=False)

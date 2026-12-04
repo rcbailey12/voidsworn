@@ -714,6 +714,8 @@ func update(fx, dt: float) -> void:
 	_step_rift_pose(fx.now)
 	if not dead:
 		if not hull.turrets.is_empty():
+			if not hull.flank_sacs.is_empty():
+				hull.step_flank_target(fx.now, xf().affine_inverse())
 			hull.turret_step(fx.now)    # issue 560: each turret's node at its pose for the effect clock
 		if not hull.doors.is_empty():
 			hull.door_step(fx.now)      # issue 1543: each launch mouth's door lobes at their pose for the effect clock

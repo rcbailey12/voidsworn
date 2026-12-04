@@ -101,6 +101,17 @@ def test():
                           np.array(v, float), np.array(f))
 
     fuselage = part('hull', [], (0, 0, 0), (3, 2, 1), 'hull')
+    rim = np.array([(0., 0., 1.), (3., 0., 1.), (3., 2., 1.), (0., 2., 1.)])
+    fan = np.array([(i, (i + 1) % 4, 4) for i in range(4)])
+    for x in (1.1, 1.5, 1.9):
+        xyz = np.vstack([rim, (x, 1., 1.7)])
+        posed = check.Part('sac', {}, xyz, fan)
+        assert check.fixed_rim(posed, fuselage) == (0., 0, 0)
+    xyz[0, 2] += .08
+    moved_rim = check.Part('sac', {}, xyz, fan)
+    assert check.fixed_rim(moved_rim, fuselage)[0] > check.WELD
+    print('PASS fixed-rim pose and torn-rim controls')
+
     left = part('left', [], (0, 0, .8), (1, 1, 2))
     right = part('right', [], (2, 0, .8), (3, 1, 2))
     bridge = part('bridge', ['left', 'right'], (.5, .25, 1.5), (1.9, .75, 1.8))
