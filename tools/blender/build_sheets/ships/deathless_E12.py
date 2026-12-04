@@ -220,7 +220,8 @@ def build(K):
         K.inside.append(dict(kind='bulkhead', name='F%d' % i, x=x))
     K.room('conduit_aft', 'machinery', -3.2, 0.0, -0.1, 0.1, ZS - 0.09, ZS + 0.09, note='the spine\'s power conduits from the core to the drives')
     K.room('conduit_fore', 'machinery', 2.0, 5.2, -0.1, 0.1, ZS - 0.09, ZS + 0.09, note='conduits to the emitter and the fore battery')
-    K.room('archive_vault', 'archive', -4.0, -3.4, -0.34, 0.34, -0.3, 0.4, note='the archive vault in the block\'s forward taper')
+    # Leave the low corner of the B-2 tear clear without moving the cut or its machines.
+    K.room('archive_vault', 'archive', -4.0, -3.4, -0.34, 0.34, -0.26, 0.4, note='the archive vault in the block\'s forward taper')
     K.room('dark_decks', 'darkdeck', -4.8, -4.05, -0.4, 0.4, 0.4, 0.6, note='dark decks: machine crew stations')
     K.room('sentry_magazine', 'magazine', -5.8, -4.85, -0.34, 0.34, 0.4, 0.6, note='under the null spire')
     K.room('engine_room', 'engroom', -6.0, -4.4, -0.44, 0.44, -0.45, 0.3, note='engine room and the three drives\' feeds')

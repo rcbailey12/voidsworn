@@ -887,12 +887,12 @@ def plate_slab(bot, nrm, t, bevel=0.35, rivets=True, lift=0.0, rr=0.03):
 
 # ---------------------------------------------------------------------------------------------------- machined bands
 def even_panels(rings, faces, size=(0.3, 0.3), thick=0.035, gap=0.03, mats=('shade2', 'violet'),
-                band=3, keepouts=(), fasteners=True):
+                band=3, keepouts=(), fasteners=True, *, track=None):
     """R540: thin surface inlays, with one tone around a band's section and no raised fasteners."""
     from geom import flush_skin, loft_surface
     out = {m: ([], []) for m in mats}
     kept = 0
-    for i, _, corners, normal, span, width in loft_surface(rings, faces):
+    for i, j, corners, normal, span, width in loft_surface(rings, faces):
         a, b, c, d = corners
         if min(span, width) < .05:
             continue
@@ -905,8 +905,16 @@ def even_panels(rings, faces, size=(0.3, 0.3), thick=0.035, gap=0.03, mats=('sha
             mid = sum(quad, Vector()) / 4
             if any((mid - Vector(p)).length < r + span / count * .2 for p, r in keepouts):
                 continue
-            vv, ff = out[mats[(i + k) % len(mats)]]
+            mat = mats[(i + k) % len(mats)]
+            vv, ff = out[mat]
             v, f = flush_skin(quad, normal)
+            if track is not None:
+                # Match flush_skin's winding so each inlay continues the
+                # cut on the loft face below it, even where the face widens.
+                samples = [(u0, 0), (u1, 0), (u1, 1), (u0, 1)]
+                if (quad[1] - quad[0]).cross(quad[2] - quad[0]).dot(normal) < 0:
+                    samples.reverse()
+                track[mat].extend((i, j, u, side) for u, side in samples)
             base = len(vv)
             vv.extend(v)
             ff.extend(tuple(base + j for j in face) for face in f)
@@ -914,12 +922,87 @@ def even_panels(rings, faces, size=(0.3, 0.3), thick=0.035, gap=0.03, mats=('sha
     return out, ([], []), kept
 
 
+def _arc_etches(obj, cross, along=None):
+    """Pass ring-face tool coordinates to the bake without using atlas UVs."""
+    coords = [('ps_arc_etch', cross)]
+    if along is not None:
+        coords.append(('ps_arc_along', along))
+    for name, values in coords:
+        attr = obj.data.attributes.new(name, 'FLOAT', 'CORNER')
+        attr.data.foreach_set('value', values)
+
+
+def _arc_track(rings, i, j, u, side, length):
+    k = (j + 1) % len(rings[0])
+    a = Vector(rings[i][j]).lerp(Vector(rings[i + 1][j]), u)
+    b = Vector(rings[i][k]).lerp(Vector(rings[i + 1][k]), u)
+    return 1.0 + (side - .5) * (b - a).length / length
+
+
+def _arc_fittings(K, name, rings, faces, keepouts):
+    """Restore the old raised block and frame rhythm as hardware, not a skin grid."""
+    from geom import loft_surface
+    buckets = {'gunv': ([], []), 'shade2': ([], [])}
+    for _, _, (a, b, c, d), normal, span, width in loft_surface(rings, faces):
+        if normal.z < -.1 or span < .26 or width < .26:
+            continue
+        centre = (a + b + c + d) / 4
+        half_length = min(.15 / span, .32)
+        half_width = min(.15 / width, .32)
+        if any((centre - Vector(p)).length < r + .23 for p, r in keepouts):
+            continue
+
+        for mat, scale, seat, height in (('gunv', 1.0, 0.0, .065), ('shade2', .73, .065, .055)):
+            quad = []
+            for u_sign, v_sign in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                u, v = .5 + u_sign * half_length * scale, .5 + v_sign * half_width * scale
+                quad.append(a.lerp(d, u).lerp(b.lerp(c, u), v) + normal * seat)
+            (verts, polys), _ = plate_slab(quad, normal, height, bevel=.10, rivets=False)
+            vv, ff = buckets[mat]
+            base = len(vv)
+            vv.extend(verts)
+            ff.extend(tuple(base + v for v in f) for f in polys)
+
+    for mat, (verts, polys) in buckets.items():
+        if polys:
+            ob = K._obj(f'{name}_clamps_{mat}', verts, polys, mat, grp='hull')
+            _arc_etches(ob, [2.0] * len(ob.data.loops))
+
+
 def lay_panels(K, name, rings, faces, inv, **kw):
-    """Fit the machined skin to the sheet's hull, keeping the mounts clear."""
-    out, _, kept = even_panels(rings, faces, keepouts=[(tuple(c), r) for c, r in K.keepouts], **kw)
+    """Fit the machined skin and any ring hardware, keeping the mounts clear."""
+    faces = tuple(faces)
+    is_arc = inv == 'arc_plates'
+    track = {m: [] for m in kw.get('mats', ('shade2', 'violet'))} if is_arc else None
+    keepouts = [(tuple(c), r) for c, r in K.keepouts]
+    out, _, kept = even_panels(rings, faces, keepouts=keepouts, track=track, **kw)
+    if is_arc:
+        hull = K.coll.objects[name].data
+        n = len(rings[0])
+        centres = [sum(map(Vector, ring), Vector()) / n for ring in rings]
+        stations = [0.0]
+        for a, b in zip(centres, centres[1:]):
+            stations.append(stations[-1] + (b - a).length / K.length)
+        tracks = [2.0] * len(hull.loops)
+        along = [0.0] * len(hull.loops)
+        for poly in hull.polygons:
+            i, j = divmod(poly.index, n)
+            if i >= len(rings) - 1 or j not in faces:
+                continue
+            for loop_idx in poly.loop_indices:
+                section, corner = divmod(hull.loops[loop_idx].vertex_index, n)
+                tracks[loop_idx] = _arc_track(rings, i, j, section - i, corner != j, K.length)
+                along[loop_idx] = stations[section]
+        _arc_etches(K.coll.objects[name], tracks, along)
+        _arc_fittings(K, name, rings, faces, keepouts)
     for m, (V, F) in out.items():
         if F:
-            K._obj('%s_panels_%s' % (name, m), V, F, m, grp='hull')
+            ob = K._obj('%s_panels_%s' % (name, m), V, F, m, grp='hull', recalc_normals=False)
+            if track is not None:
+                tracks = [_arc_track(rings, *sample, K.length) for sample in track[m]]
+                along = [stations[i] + (stations[i + 1] - stations[i]) * u for i, _, u, _ in track[m]]
+                _arc_etches(ob, [tracks[loop.vertex_index] for loop in ob.data.loops],
+                            [along[loop.vertex_index] for loop in ob.data.loops])
     if inv:
         for iid in ([inv] if isinstance(inv, str) else inv):
             K.built.append(dict(id=name + '_panels', kind='plate', inv=[iid], shaped=True, detailed=kept > 0,

@@ -263,6 +263,7 @@ def _zone_of(nt):
 def panel_nodes(c, col, amount, families=None, cells=None):
     """R540: fore-to-aft iron courses and rivet rows, no checkerboard or over-plates."""
     from paint_stack import node, math_, mixc, mulc, ramp, surface_line
+    from tool_profiles import ToolProfiles
     nt = c.nt
     n = node(nt, 'ShaderNodeSeparateXYZ')
     nt.links.new(c.geo.outputs['Normal'], n.inputs[0])
@@ -303,6 +304,22 @@ def panel_nodes(c, col, amount, families=None, cells=None):
         shade = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, island), LAYERS['plate_tone_range'])
         col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', plates, shade)))
         c.plate_rand = island
+        tools = c.tool_profiles = ToolProfiles(c)
+        # The actual raised edges set the wear. The fine, staggered scarf
+        # cuts change the plate face between ribs and stop short of the edges.
+        lip = tools.op('MULTIPLY', plates, tools.fade(c.edge, .11, .58))
+        col = mixc(nt, col, BARE, tools.op('MULTIPLY', lip, .86))
+        tools.add(lip, height=-.14, rough=-.31)
+        scarf_d, scarf = surface_line(c, c.x, .040, .00165, phase=.37)
+        shoulder = tools.fade(d, .002, .005)
+        cap_facing = tools.fade(tools.op('ABSOLUTE', n.outputs[0]), .65, .35)
+        runs = tools.op('MULTIPLY', cap_facing, tools.op('MULTIPLY', shoulder, plates))
+        scarf = tools.op('MULTIPLY', scarf, runs)
+        tools.add(scarf, height=-1.33, ao=.46, rough=.44, tone=-.76)
+        rubbed = tools.op('MULTIPLY', tools.fade(scarf_d, .0009, .00175), tools.fade(scarf_d, .0044, .00190))
+        rubbed = tools.op('MULTIPLY', rubbed, runs)
+        col = mixc(nt, col, BARE, rubbed)
+        tools.add(rubbed, height=-.13, rough=-.18)
     col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', head, .30))
     return col, math_(nt, 'MULTIPLY', seam, amount, clamp=True)
 
