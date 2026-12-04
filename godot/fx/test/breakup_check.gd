@@ -36,6 +36,7 @@ func _run() -> void:
 		await _opening_blast(q)
 		for kind in ["two", "three", "late"]:
 			await _breakup(q, kind)
+	await _opening_blast("high", true)
 	# Fable on 33561155: a late snap whose glued piece is the middle one (snaps toward the lone piece) keeps clear too
 	await _breakup("high", "late", [-2.0, 3.0], -3.0, " (middle glued)")
 	# WRECK5d: in a tight hex (a long hull) the end pieces' parting is shortened; they still never run together
@@ -97,18 +98,24 @@ func _wait_cut(fx, s) -> Dictionary:
 
 
 # Exercise the actual split card and moving nodes, with the kill slow in effect.
-func _opening_blast(quality: String) -> void:
+func _opening_blast(quality: String, cold := false) -> void:
 	var world := Node3D.new()
 	root.add_child(world)
 	var fx = _fx(world, quality)
 	fx.kill_slowmo = true
+	fx.defer_initial_cuts = cold
 	var s = _ship(fx, world, "blast", [-4.0, 4.0], [], "voidsworn")
 	s.set_meta("breakup_force", "three")
 	fx.anchor_wreck("blast", Vector3.ZERO, 12.0)
-	await _wait_cut(fx, s)
+	var tag := quality + (" cold cut" if cold else " ready cut")
+	if cold:
+		check(not s.has_meta("cut_job") and not s.has_meta("cut_task"), tag + " kills with no prepared cut")
+	else:
+		await _wait_cut(fx, s)
 	fx.death("blast", "blast")
 	var ignition := -1.0
 	var first_part := INF
+	var part_frame := -1
 	var peak := -1.0
 	var initial := 0.0
 	var peak_speed := 0.0
@@ -117,16 +124,20 @@ func _opening_blast(quality: String) -> void:
 	var a: Node3D
 	var b: Node3D
 	var axis := Vector3.ZERO
+	var tell := {}
 	for frame in 240:
 		await physics_frame
 		fx.step(1.0 / 60.0)
-		if fx.dstate.wrecks.is_empty(): continue
+		if fx.dstate.wrecks.is_empty():
+			if not cold: _sample_tell_cards(fx, tell)
+			continue
 		if ignition < 0.0:
 			var w: Dictionary = fx.dstate.wrecks[0]
 			ignition = fx.death_core_at("blast")
 			born_frame = frame
-			check(fx._death_slow_left > 0.0 and is_equal_approx(ignition, float(w.t0)),
-				"%s Sunward ignition and released wreck start together in the slow beat" % quality)
+			check(not s.death_core_pending and fx._death_slow_left > 0.0 and is_equal_approx(ignition, float(w.t0)),
+				"%s Sunward ignition and released wreck start together in the slow beat" % tag)
+			check(w.nodes.size() == 3, tag + " releases all three wreck pieces")
 			if w.nodes.size() != 3 or ignition < 0.0: break
 			var joint := DEATH._first_crack(s, s.get_meta("cut_job")["plan"])
 			a = w.nodes[joint]
@@ -139,24 +150,59 @@ func _opening_blast(quality: String) -> void:
 				var card := node.get_node_or_null("lw_core_sunward_heavy_hit") as MeshInstance3D
 				if card == null: continue
 				var mat := card.material_override as ShaderMaterial
-				peak = float(mat.get_shader_parameter("born")) - ignition + float(mat.get_shader_parameter("split_fire_peak_s"))
+				var fire_born := float(mat.get_shader_parameter("born"))
+				check(is_equal_approx(fire_born, ignition) and float(mat.get_shader_parameter("lifetime")) <= 0.70,
+					tag + " split fire starts on ignition and ends within 0.70 FX seconds")
+				peak = fire_born - ignition + float(mat.get_shader_parameter("split_fire_peak_s"))
 				break
 			continue
 		var frames := frame - born_frame
 		var gap := ((b.global_position - a.global_position).dot(axis) - initial) / float(s.hull.L)
 		if gap >= 0.01 and first_part == INF:
 			first_part = fx.now - ignition
+			part_frame = frames
 			during_slow = fx._death_slow_left > 0.0
 		if frames >= 4 and frames <= 18:
 			peak_speed = maxf(peak_speed, gap / (float(frames) / 60.0))
 		if frames >= 18: break
 	check(peak_speed >= 0.14 and during_slow,
-		"%s Sunward first joint opens above 0.14 hull lengths/s within 0.30 wall seconds, still in slow (%.3f L/s)" % [quality, peak_speed])
+		"%s Sunward first joint opens above 0.14 hull lengths/s within 0.30 wall seconds, still in slow (%.3f L/s)" % [tag, peak_speed])
 	check(first_part < peak and peak < 0.25,
-		"%s Sunward body peaks after the gap opens (part +%.3f s, peak +%.3f s FX time)" % [quality, first_part, peak])
+		"%s Sunward body peaks after the gap opens (part +%.3f s, peak +%.3f s FX time)" % [tag, first_part, peak])
+	if cold:
+		print("SUNWARD_COLD_CUT ignition=%.3f s from kill, first_gap=+%.3f s FX (%d ticks at 60 Hz), fire_peak=+%.3f s FX" %
+			[ignition - float(s.get_meta("death_start")), first_part, part_frame, peak])
+	else:
+		var flashes: Array = tell.get("flash", {}).values()
+		var cores: Array = tell.get("core", {}).values()
+		# The soft magazine pops also use the shared fire. Unlike the chain flashes they have no flash card.
+		var short_cores := cores.filter(func(card: Vector3) -> bool: return card.z <= 0.20)
+		check(flashes.size() == 3 and short_cores.size() == 3,
+			"%s draws three seam flashes and short hot cores (%d flashes, %d short cores)" % [tag, flashes.size(), short_cores.size()])
+		var main_px := float(DEATH.CORE_FLASH_PX["cruiser"]) * (60.0 / 170.0) / 0.32
+		check(flashes.all(func(card: Vector3) -> bool: return card.x <= main_px * 0.33 and card.y <= float(s.hull.L) * 0.19),
+			tag + " keeps each seam flash within a third of the split card and local to the hull")
+		check(cores.all(func(card: Vector3) -> bool: return card.x <= main_px * 0.25 and card.y <= float(s.hull.L) * 0.14),
+			tag + " keeps all pre-break fire below a quarter of the split card and local to the hull")
+		if quality == "high":
+			check(tell.get("smoke", {}).size() >= 3 and tell.get("sparks", {}).size() == 3,
+				tag + " keeps short vapour and authored sparks at each seam flash")
 	fx.release()
 	world.queue_free()
 	await process_frame
+
+
+func _sample_tell_cards(fx, tell: Dictionary) -> void:
+	for child in fx.get_children():
+		if not child is MeshInstance3D or not child.visible: continue
+		var kind: String = child.get_meta("pilot_kind", "")
+		if not kind.ends_with("_sunward_heavy_hit"): continue
+		var layer: String = child.get_meta("fx_picture_kind", "")
+		var m := child.material_override as ShaderMaterial
+		var cards: Dictionary = tell.get_or_add(layer, {})
+		var birth := Vector2i(child.get_instance_id(), child.get_meta("pic_gen", 0))
+		cards[birth] = Vector3(float(m.get_shader_parameter("min_pixels")),
+			float(m.get_shader_parameter("extent")), float(m.get_shader_parameter("lifetime")))
 
 
 func _crack_near_hit() -> void:

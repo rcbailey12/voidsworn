@@ -211,6 +211,11 @@ varying float elapsed;
 		local += vec2(0.5 - pilot_origin.x, pilot_origin.y - 0.5);
 	}
 	vec2 along = mix(vec2(1.0, 0.0), axis, directional);
+	// Grow out from the ignition point as the wreck parts, then let coverage,
+	// not the outline folding back in on itself, dissolve the fire.
+	if (split_fire_peak_s > 0.0) {
+		size *= mix(0.48, 1.0, smoothstep(0.0, split_fire_peak_s, elapsed));
+	}
 	vec2 offset = (along * local.x + vec2(-along.y, along.x) * local.y) * size;""") \
 		.replace("POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);",
 			"""if (pilot_surface) {

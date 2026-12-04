@@ -4840,8 +4840,7 @@ static func _chain_blast(fx, s, i: int, tl: DeathTimeline, cause: String, T: flo
 	var pose := _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 	var p: Vector3 = pose * (hit["p"] as Vector3)
 	var n: Vector3 = (pose.basis * (hit["n"] as Vector3)).normalized()
-	# issue 484: the cruiser's chain blasts measured 24 to 57 px on the strip against a 75 px floor; drawn at 100 now
-	# (an acid kill draws no chain; if one ever does, it is a cook-off in the faction's colours, Neon on PR 1646)
+	# Keep the legacy flash target for other factions. The Sunward pilot scales this down at the seam.
 	_blast(fx, s, p, n, 100.0 if s.death_tier == "cruiser" else 84.0, boom_col(s, "spark", Color(1.0, 0.62, 0.28)), pose)
 	# The pilot's short soot release grows from the crack. Do not send a detached wisp out ahead of it.
 	if fx.quality != "low":
@@ -4899,18 +4898,17 @@ static func _blast(fx, src, p: Vector3, n: Vector3, px: float, tint: Color, fram
 static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color, frame = null, pale := false, staged_chain := true) -> void:
 	if not p.is_finite(): return
 	var compact := _sunward_tear(src)
-	# The tear and cook-off already choose the sites and beats. Each now
-	# plays the weapon blast below the main split's size, not a weak puff.
-	if compact and staged_chain and not pale and load("res://fx/layers/core.gd").sunward_chain_blast(fx, src, p, n, frame,
-			src.death_tier, remap(clampf(px, 84.0, 128.0), 84.0, 128.0, 0.80, 0.94), tint):
+	# The tell is a seam flash, not a preview of the reactor blast. Keep the existing wreck secondaries.
+	var tell := compact and staged_chain and not pale
+	var share := remap(clampf(px, 84.0, 128.0), 84.0, 128.0, 0.22, 0.30) if tell \
+		else remap(clampf(px, 76.0, 140.0), 76.0, 140.0, 0.25, 0.42)
+	if compact and (tell or not staged_chain) and load("res://fx/layers/core.gd").sunward_chain_blast(fx, src, p, n, frame,
+			src.death_tier, share, tint, tell):
 		if fx.quality != "low": _burn_split_sparks(fx, 5, 4)
 		return
-	# Keep the existing secondary flash beats after the split, at their
-	# smaller scale. They never repeat a full chain blast on the wreck.
-	if compact and not staged_chain and load("res://fx/layers/core.gd").sunward_chain_blast(fx, src, p, n, frame,
-			src.death_tier, remap(clampf(px, 76.0, 140.0), 76.0, 140.0, 0.25, 0.42), tint):
-		if fx.quality != "low": _burn_split_sparks(fx, 5, 4)
-		return
+	if tell:
+		# Missing atlas: the stock card still stays local and never gets the old hull-wide light.
+		px = minf(px * 0.30, src.hull.L * 0.18 / STAGING_UNITS_PER_PIXEL)
 	var soft: bool = pale or fx.reduce_flashing or not fx.flash_at(p, fx.now, px * STAGING_UNITS_PER_PIXEL, px, 0.16)
 	var flash_pic := _pic(fx, src, p, "weapons/impact/flash_", px, 0.50 if soft else 0.16, 0.97 if soft else 3.0, 1.25 if soft else 5.2, soft, "flash", frame)
 	var LY = LAYERS.mod("flash")
@@ -4920,7 +4918,10 @@ static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color
 	if not compact:
 		if fx.death_story: _smoke_clump(fx, src, p, n, px * 0.6, 0.55, frame, 0.06, 1, 1)
 		else: _smoke_clump(fx, src, p, n, px * 0.9, 0.70, frame, 0.06, 2, 3)
-	fx.light(p + n * 0.6, fx.now, 0.40 if soft else 0.25, 5.0, tint, 0)
+	if tell:
+		fx.light(p, fx.now, 0.13, 1.8, tint, 3, CORE_LIGHT_REACH[src.death_tier] * share)
+	else:
+		fx.light(p + n * 0.6, fx.now, 0.40 if soft else 0.25, 5.0, tint, 0)
 	if fx.quality != "low":
 		_burn_split_sparks(fx, 5, 4)  # life, cone, speed
 
