@@ -37,6 +37,7 @@ FLOORS = {
                                                               # 0.59/0.030/0.013
 }
 DEFAULT = dict(FLOORS['hegemony'])                            # a faction with no accepted new-format ship: the Navy floor
+FLOORS['neutral'] = dict(FLOORS['hegemony'])                  # stations and yards hold the Meridian bar
 KEYS = ('normal', 'albedo', 'rough')
 # Every atlas is measured at this size, whatever the bake's own (a box downsample), so the numbers and the floors mean the
 # same detail at any bake resolution. Nov 20: the same round 10 paint measured 0.063 albedo contrast at the cloud's 1024
@@ -200,7 +201,7 @@ class MissingMap(Exception):
     """a map of an atlas with visible skin on it is missing: the check fails rather than measure the rest alone"""
 
 
-def measure(job, cell, r=3, masks=None):
+def measure(job, cell, r=3, masks=None, weights_out=None):
     """the three numbers over the skin, each texel weighted by the visible area it carries. masks: {atlas: weight array
     REF x REF} instead of the open blend's UVs (the
     self-test's fixtures); without either, outside Blender, every texel of the atlas counts. An atlas with visible skin
@@ -215,6 +216,8 @@ def measure(job, cell, r=3, masks=None):
             inside = False
         cover = {}
         texel_idx = skin_texels(cell, REF, cover) if inside else None
+        if weights_out is not None and texel_idx:
+            np.savez_compressed(weights_out, **texel_idx)
     else:
         inside, texel_idx, cover = 'mask', None, {}
     sums = dict(normal=[], albedo=[], lum=[], rough=[], w=[])
@@ -312,7 +315,7 @@ def detail_line(text):
     return None
 
 
-def main(job, cell, ship_json, masks=None):
+def main(job, cell, ship_json, masks=None, weights_out=None):
     try:
         with open(ship_json, encoding='utf-8') as f:
             ship = json.load(f)
@@ -321,7 +324,7 @@ def main(job, cell, ship_json, masks=None):
         return 1
     floors, opt, problem = floors_for(ship)
     try:
-        m = measure(job, cell, masks=masks)
+        m = measure(job, cell, masks=masks, weights_out=weights_out)
     except MissingMap as e:     # never excused by an opt-out: the check could not see the whole skin
         m, problem = None, 'a map is missing (%s)' % e
     rec = dict(faction=ship.get('faction'), floors=floors, opt_out=opt, problem=problem, measured=m)

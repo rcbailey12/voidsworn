@@ -1,19 +1,17 @@
 """Check the written kit and prove its export checker rejects broken evidence."""
 import argparse
 from copy import deepcopy
-from io import BytesIO
 import json
 from pathlib import Path
 import sys
 
 import numpy as np
-from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parents[2]/'recipe'))
 sys.path.insert(0,str(HERE.parent/'shared'))
 from check_export import accessor, read_glb, world_matrices
-import neutral_finish_check as N
+import neutral_stack_check as N
 from prop_check import inspect
 
 
@@ -83,37 +81,24 @@ def relight_work_lens(g):
     next(m for m in g['materials'] if m['name']=='glass_dark')['emissiveFactor'] = [1,1,1]
 
 
-def check_microfinish(code, folder, g, blob):
-    """Guard against blotches and screen-scale grain in the exported trim."""
-    manifest = json.loads((folder/'manifest.json').read_text(encoding='utf-8'))
+def check_finish(code, g, blob):
+    """Guard against paint-only seams, blotches and grain on the exported metal."""
     steel = next(m for m in g['materials'] if m['name']=='S2_neutral_steel')
     pbr = steel['pbrMetallicRoughness']
     slots = dict(albedo=pbr['baseColorTexture'], orm=pbr['metallicRoughnessTexture'], normal=steel['normalTexture'])
-    failures = []
-    for role,slot in slots.items():
-        source = g['textures'][slot['index']]['source']
-        view = g['bufferViews'][g['images'][source]['bufferView']]
-        start = view.get('byteOffset',0)
-        with Image.open(BytesIO(blob[start:start+view['byteLength']])) as baked:
-            if role == 'albedo':
-                rows = N.albedo_noise(baked, manifest['map_repeat'])
-                failures.extend(N.problems(rows))
-            failures.extend(N.grain_problems(baked, manifest['map_repeat'], role))
+    failures = N.paint_problems(g,blob,steel['name'],slots)
     if failures:
         raise AssertionError((code,failures))
-    for cam,rms,share,_,_ in rows:
-        print(f'PASS {code} albedo, roughness and normal grain at cam {cam}: '
-              f'{rms:.2f}/255 albedo RMS, {share:.2%} unmasked outliers')
+    print(f'PASS {code} quiet albedo, roughness and normal fields')
 
 
 def test(scratch):
-    N.selftest()
     codes = {code:load(scratch,code) for code in ('S2','S2w')}
     for spec,folder,g,blob in codes.values():
         errors = inspect(spec,folder,g,blob)['problems']
         if errors:
             raise AssertionError((spec['ship'],errors))
-        check_microfinish(spec['ship'],folder,g,blob)
+        check_finish(spec['ship'],g,blob)
     for mod in ('partial_frame','tower_west','tower_east','service_module','rail_3_-1','post_0_+1',
                 'clamp_-11.8_-1','clamp_-11.8_+1','clamp_+11.8_-1','clamp_+11.8_+1'):
         a,b=(geometry(g,blob,mod) for _,_,g,blob in codes.values())

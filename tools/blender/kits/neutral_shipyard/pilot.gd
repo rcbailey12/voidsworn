@@ -28,8 +28,9 @@ func _run() -> void:
 		_fail("Usage: pilot.gd -- SCRATCH CODE --verify or pilot.gd -- SCRATCH CODE SHOTS")
 		return
 	var code := args[1]
-	if code not in ["S2", "S2w"]:
-		_fail("Unknown yard code")
+	var station := code in ["station_T2", "station_T2_broken"]
+	if not station and code not in ["S2", "S2w"]:
+		_fail("Unknown neutral prop code")
 		return
 	var verify := args[2] == "--verify"
 	if not verify and (DisplayServer.get_name() == "headless" or PICTURE.capture_is_direction_check()):
@@ -42,7 +43,8 @@ func _run() -> void:
 		return
 	var run := int(manifest.run)
 	var glb := folder.path_join(code + ".glb")
-	var check = JSON.parse_string(FileAccess.get_file_as_string(folder.path_join(code + "_check.json")))
+	var check_file := "export_check.json" if station else code + "_check.json"
+	var check = JSON.parse_string(FileAccess.get_file_as_string(folder.path_join(check_file)))
 	var glb_sha := FileAccess.get_sha256(glb)
 	if not check is Dictionary or not check.get("ok", false) or check.get("glb_sha256") != glb_sha:
 		_fail("Run check_export on %s first" % code)
@@ -64,25 +66,25 @@ func _run() -> void:
 		return
 	yard = doc.generate_scene(state) as Node3D
 	var compressed := {}
-	if yard == null or not _paint(verify, compressed):
+	if yard == null or not _paint(verify, compressed, station):
 		if yard:
 			yard.free()
-		_fail("Yard is missing its authored metal or packed paint")
+		_fail("Prop is missing its authored metal or packed paint")
 		return
 	_setup_world(verify)
 	world.add_child(yard)
-	var animation := _motion()
+	var animation := _motion(station)
 	if animation == null:
 		_fail("Missing simultaneous motion on imported yard")
 		return
-	if not _fittings(check.anchors, not verify):
+	if not _fittings(check.anchors, not verify, station):
 		_fail("Missing fitted anchors on imported yard")
 		return
 	print("PASS %s run %d Godot pilot import: %d generated LODs, %d fitted anchors, AO 0.45" % [code, run, lods, check.anchors.size()])
 	if verify:
 		quit(0)
 		return
-	yard.rotate_y(deg_to_rad(float(check.bearing_deg)))
+	yard.rotate_y(deg_to_rad(float(check.get("bearing_deg", 0.0))))
 	if not _spawn_references():
 		_fail("Both faction references must use installed faction hulls")
 		return
@@ -96,9 +98,9 @@ func _run() -> void:
 	# right to keep the entire battle silhouette without shrinking either view.
 	_pose(Vector3(0, 5, 0), 170.0)
 	_put(canvas, await _grab(), Vector2i(0, 48), BATTLE_YARD, Vector2i(0, 29))
-	# The old close eye was above the portal_1 roof chord. Its unlit side
-	# filled the crop. Move the eye below the roof and keep the actual c26 scale.
-	_place_at(Vector3(-6.2, 0.2, 1.8), 26.0)
+	# Keep both station views on the lit bearing where the ring snaps.
+	# The yard eye stays below the roof so an unlit chord cannot fill the crop.
+	_place_at(Vector3(-8.0, 1.0, -29.0) if station else Vector3(-6.2, 0.2, 1.8), 26.0)
 	_put(canvas, await _grab(), Vector2i(1220, 81), CLOSE_YARD)
 	yard.hide()
 	for i in ships.size():
@@ -107,7 +109,7 @@ func _run() -> void:
 		ships[1 - i].hide()
 		_pose(Vector3.ZERO, 26.0)
 		_put(canvas, await _grab(), Vector2i(1220 + i * 349, 397), Vector2i(345, 249))
-	await _stamp(canvas, code, run, check)
+	await _stamp(canvas, code, run, check, station)
 	var name := shots.path_join(code + "_pilot.png")
 	if preload("res://tools/picture_provenance.gd").save_png(canvas, name, "pre-merge capture") != OK:
 		_fail("Could not save labelled pilot and provenance")
@@ -123,12 +125,18 @@ func _run() -> void:
 	quit(0)
 
 
-func _paint(verify: bool, compressed: Dictionary) -> bool:
+func _paint(verify: bool, compressed: Dictionary, station: bool) -> bool:
 	var materials := {}
+	var skin_name := "station_neutral_skin" if station else "S2_neutral_steel"
 	for piece: MeshInstance3D in yard.find_children("*", "MeshInstance3D", true, false):
 		for surface in piece.mesh.get_surface_count():
 			var mat := piece.get_active_material(surface) as BaseMaterial3D
-			if mat == null or not mat.resource_name.begins_with("S2_neutral_steel"):
+			if mat != null and station and mat.resource_name.begins_with("station_in_"):
+				if not verify and not materials.has(mat):
+					_compress_maps(mat, compressed)
+				materials[mat] = false
+				continue
+			if mat == null or not mat.resource_name.begins_with(skin_name):
 				continue
 			var colors: Variant = piece.mesh.surface_get_arrays(surface)[Mesh.ARRAY_COLOR]
 			if not colors is PackedColorArray or colors.is_empty():
@@ -147,7 +155,7 @@ func _paint(verify: bool, compressed: Dictionary) -> bool:
 			if not verify:
 				_compress_maps(painted, compressed)
 			materials[mat] = true
-	return not materials.is_empty()
+	return true in materials.values()
 
 
 func _setup_world(verify: bool) -> void:
@@ -178,14 +186,14 @@ func _setup_world(verify: bool) -> void:
 	camera.set("input_enabled", false)
 
 
-func _motion() -> AnimationPlayer:
+func _motion(station: bool) -> AnimationPlayer:
 	for player: AnimationPlayer in yard.find_children("*", "AnimationPlayer", true, false):
 		for key in player.get_animation_list():
 			if key == "RESET":
 				continue
 			var anim := player.get_animation(key)
-			if anim.length < 19.0 or anim.get_track_count() < 5:
-				return null
+			if anim.length < 19.0 or anim.get_track_count() < (1 if station else 5):
+				continue
 			anim.loop_mode = Animation.LOOP_LINEAR
 			player.play(key)
 			player.seek(1.1, true)
@@ -194,9 +202,9 @@ func _motion() -> AnimationPlayer:
 	return null
 
 
-func _fittings(rows: Array, render: bool) -> bool:
+func _fittings(rows: Array, render: bool, station: bool) -> bool:
 	var parts := {}
-	for node: Node3D in yard.find_children("anchor_*", "Node3D", true, false):
+	for node: Node3D in yard.find_children("hp_*" if station else "anchor_*", "Node3D", true, false):
 		parts[str(node.name)] = node
 	for row: Dictionary in rows:
 		var point: Node3D = parts.get(str(row.name).validate_node_name())
@@ -207,7 +215,7 @@ func _fittings(rows: Array, render: bool) -> bool:
 		if point.global_position.distance_to(target) > 0.001:
 			printerr("Anchor moved on import: ", row.name, " from ", target, " to ", point.global_position)
 			return false
-		if not render:
+		if not render or station:
 			continue
 		var extras: Dictionary = point.get_meta("extras", {})
 		if extras.get("state") == "steady" and extras.get("ink") == "work":
@@ -265,7 +273,7 @@ func _put(canvas: Image, frame: Image, dest: Vector2i, size: Vector2i, offset :=
 	canvas.blit_rect(frame, Rect2i((frame.get_size() - size) / 2 + offset, size), dest)
 
 
-func _stamp(canvas: Image, code: String, run: int, check: Dictionary) -> void:
+func _stamp(canvas: Image, code: String, run: int, check: Dictionary, station: bool) -> void:
 	# Render text into the PNG rather than rely on the post surrounding it.
 	var overlay := SubViewport.new()
 	overlay.size = canvas.get_size()
@@ -274,8 +282,8 @@ func _stamp(canvas: Image, code: String, run: int, check: Dictionary) -> void:
 	root.add_child(overlay)
 	var lines := [
 		[Vector2(15, 9), "%s  |  run %d  |  %s  |  anchor_overlay %d off hull" % [code, run, STAGE, check.off_hull]],
-		[Vector2(15, 588), "CAM 170     V17_37 Sunward Crusade  /  %s shipyard  /  H10_23 Meridian Directorate" % code],
-		[Vector2(1220, 52), "CAM 26     %s work bay (clean view)" % code],
+		[Vector2(15, 588), "CAM 170     V17_37 Sunward Crusade  /  %s  /  H10_23 Meridian Directorate" % code],
+		[Vector2(1220, 52), "CAM 26     %s %s" % [code, "bearing ring" if station else "work bay"]],
 		[Vector2(1220, 368), "CAM 26     V17_37"],
 		[Vector2(1569, 368), "CAM 26     H10_23"],
 	]

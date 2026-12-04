@@ -41,7 +41,7 @@ func fail(message: String) -> void:
 
 func mip_finish(mat: BaseMaterial3D, maps: Dictionary) -> bool:
 	# Raw embedded GLB images have only level 0. The ship cache and S2 pilot
-	# both build mip chains before sampling their mill finish at battle scale.
+	# both build mip chains before sampling their painted steel at battle scale.
 	for prop: StringName in SKIN_MAPS:
 		var source := mat.get(prop) as Texture2D
 		if source == null:
@@ -125,7 +125,10 @@ func scan(station: Node3D, code: String) -> Dictionary:
 	var analysis = HULL.new()
 	analysis._authored(station) # read real seam and interior role metadata
 	var meshes := station.find_children("*", "MeshInstance3D", true, false)
-	meshes = meshes.filter(func(n): return not str(n.name).ends_with("drifting_fragments"))
+	meshes = meshes.filter(func(n):
+		var mesh_name := String(n.name)
+		return not mesh_name.ends_with("drifting_fragments") and not mesh_name.ends_with("displaced_ring")
+	)
 	var faces := HULL.faces_of(station, meshes)
 	var surface := PROBE.Surface.new(faces)
 	var markers: Array[Node3D] = []
@@ -155,7 +158,10 @@ func scan(station: Node3D, code: String) -> Dictionary:
 	analysis.W = size.size.z
 	analysis.c = size.get_center()
 	print(code, ": ", lod_count, " import LODs | ", rooms, " interior surfaces | ", off, " off hull of ", markers.size(), " anchors")
-	if not analysis.authored or rooms < 4 or lod_count <= 0 or not is_equal_approx(skin_ao, 0.46) \
+	var finish: Dictionary = extract(station, "station_pilot").get("finish", {})
+	var authored_ao := float(finish.get("ao_light", 0.0))
+	if not analysis.authored or rooms < 4 or lod_count <= 0 or not is_equal_approx(skin_ao, authored_ao) \
+			or authored_ao < 0.35 or authored_ao > 0.55 \
 			or off != 0 or markers.size() < 16 or surface.distance_to(Vector3.ONE * 1000.0) <= ANCHOR_TOL:
 		return {}
 	analysis.tm = TriangleMesh.new()

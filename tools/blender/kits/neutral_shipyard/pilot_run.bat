@@ -21,22 +21,30 @@ exit /b 2
 set "PYTHONDONTWRITEBYTECODE=1"
 set "PC_GPU_MODE=none"
 echo S2 scratch: "%WORK%"
-call "%TMO%" 900 "%BL%\blender.exe" -b -t 5 --python-exit-code 1 -P "%KIT%build.py" -- --out "%WORK%"
+call "%TMO%" 1200 "%BL%\blender.exe" -b -t 5 --python-exit-code 1 -P "%KIT%build.py" -- --out "%WORK%"
 if errorlevel 1 goto :bad
+call "%TMO%" 1200 "%BL%\blender.exe" -b -t 5 --python-exit-code 1 -P "%KIT%..\hegemony_station\neutral_bake.py" -- --out "%WORK%"
+if errorlevel 1 goto :bad
+for %%C in (station_T2 station_outpost station_T2_broken) do (
+  "%PY%" "%REPO%\tools\recipe\detail_check.py" --station "%WORK%\%%C"
+  if errorlevel 1 goto :bad
+  "%PY%" "%REPO%\tools\recipe\check_export.py" --station "%WORK%\%%C" --selftest
+  if errorlevel 1 goto :bad
+)
 for %%C in (S2 S2w) do (
   "%PY%" "%REPO%\tools\recipe\check_export.py" "%WORK%\%%C\recipe.json" "%WORK%\%%C"
   if errorlevel 1 goto :bad
 )
 "%PY%" "%KIT%selftest.py" "%WORK%"
 if errorlevel 1 goto :bad
-for %%C in (S2 S2w) do (
+for %%C in (S2 S2w station_T2 station_T2_broken) do (
   call "%TMO%" 300 "%GD%" --headless --path "%REPO%\godot" --script "%KIT%pilot.gd" -- "%WORK%" %%C --verify
   if errorlevel 1 goto :bad
 )
 if /i "%~1"=="verify" exit /b 0
 set "PC_GPU_MODE=shared"
 set "TMO_GODOT_PROOF=1"
-for %%C in (S2 S2w) do (
+for %%C in (S2 S2w station_T2 station_T2_broken) do (
   call "%TMO%" 900 "%GD%" --path "%REPO%\godot" --rendering-method forward_plus --windowed --resolution 1280x720 --script "%KIT%pilot.gd" -- "%WORK%" %%C "%SHOTS%"
   if errorlevel 1 goto :bad
 )

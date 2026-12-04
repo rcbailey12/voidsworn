@@ -10,6 +10,7 @@ import numpy as np
 from check_export import accessor, read_glb, seg_dist, tri_dist, world_matrices
 from hardpoints import map_size
 from lossless_maps import glb_problems, image_head
+from neutral_stack_check import uv_problems
 
 ANCHORS = dict(lamp=21, clamp=4, service=1, hoist=None, damage=None)
 SEAT_TOL = .38
@@ -77,6 +78,9 @@ def work_bay_problems(groups, wreck, soot_area):
         for i in range(6):
             if sum(len(t) for t in groups[f'debris_{i}']) < 90:
                 problems.append(f'debris_{i} lost its thick edges, torn ribs or hollow mouth')
+        corner = np.concatenate(groups['debris_0']).reshape(-1,3)
+        if np.ptp(corner,axis=0).max()<6.0:
+            problems.append('the removed outer corner did not survive as a displaced frame section')
     return problems
 
 
@@ -156,6 +160,8 @@ def inspect(spec, out, g, blob):
                 continue
             indices=accessor(g,blob,prim['indices']).ravel() if 'indices'in prim else np.arange(len(pos))
             indices = indices.reshape(-1,3)
+            if mat['name']=='S2_neutral_steel' and 'TEXCOORD_0' in attrs:
+                problems.extend(uv_problems(accessor(g,blob,attrs['TEXCOORD_0']),indices))
             triangles = pos[indices]
             groups[mod].append(triangles)
             if wreck and mod in SOOT_SITES and 'COLOR_0' in attrs:
@@ -260,7 +266,9 @@ def inspect(spec, out, g, blob):
         m=nodes[i]['name'].removesuffix('_pivot')
         points=np.concatenate(groups[m]).reshape(-1,3)
         reach=1.01*float(np.linalg.norm(points-world[i][:3,3],axis=1).max())
-        if reach>3 or np.ptp(animated[i]['translation'],axis=0).max()>2:
+        # The displaced three-way knee is larger than the loose sheet pieces.
+        # Both still use their true swept radii for the board-fit check below.
+        if reach>(5.5 if m=='debris_0' else 3) or np.ptp(animated[i]['translation'],axis=0).max()>2:
             problems.append(f'{m} drifts too far from its break')
         for c in animated[i]['translation'][::3]:
             static_points.extend(np.column_stack((directions[:,0]*reach+c[0],

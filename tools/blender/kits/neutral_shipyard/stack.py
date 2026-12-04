@@ -1,9 +1,8 @@
-"""Neutral maintenance steel. A world-scale trim and masks from the actual build."""
+"""Shipyard lenses and the geometry fit for the shared neutral ship stack."""
 import bpy
-from mathutils.bvhtree import BVHTree
 
 from joint_check import check_mesh
-from neutral_finish import AO_LIGHT, STEEL as COATS, TILE_WORLD, maps, material, paint_mesh
+import neutral_stack as steel
 
 GLASS = {
     'glass_dark': ((.045,.061,.069), 0),
@@ -15,13 +14,8 @@ GLASS = {
 
 
 def materials(images):
-    metal = material('S2_neutral_steel', images, wear_layer='Yard_wear')
-    metal['authored_look'] = 1
-    metal['ao_light_affect'] = AO_LIGHT
-    metal['ao_light'] = AO_LIGHT
-    metal['rim_soft'] = True
-    metal['paint_stack'] = 'neutral_shipyard'
-    result = dict.fromkeys(COATS, metal)
+    metal = steel.material('S2_neutral_steel', images, wear='Yard_wear')
+    result = dict.fromkeys(steel.COATS, metal)
     for zone, (colour, strength) in GLASS.items():
         m = bpy.data.materials.new(zone)
         m.use_nodes = True
@@ -35,7 +29,7 @@ def materials(images):
     return result
 
 
-def finish(objects):
+def finish(objects, metal):
     # Let the actual bevel modifier mark the machined faces. This temporary
     # slot is checked, then folds back into the one steel draw.
     marker = bpy.data.materials.new('Yard_joint_marker')
@@ -56,29 +50,20 @@ def finish(objects):
             joint_faces += check_mesh(ob, painted)
     if not joint_faces:
         raise ValueError('joint check found no machined faces')
-    verts, faces = [], []
-    for ob in objects:
-        offset = len(verts)
-        verts.extend(v.co.copy() for v in ob.data.vertices)
-        faces.extend(tuple(offset+i for i in p.vertices) for p in ob.data.polygons)
-    tree = BVHTree.FromPolygons(verts, faces)
+    profiles = dict.fromkeys((*steel.PROFILES,'markings'),0)
     for ob in objects:
         zone = ob['zone']
-        if zone not in COATS:
+        if zone not in steel.COATS:
             ob['emissive_zone'] = True
             continue
-        ob['detail_wrap_uv'] = True
         if ob['inside']:
             ob['role'] = 'interior'
-        mesh = ob.data
-        joint_slot = mesh.materials.find(marker.name)
-        paint_mesh(mesh, 'Yard_trim', 'Yard_wear', COATS[zone], joint_slot=joint_slot,
-                   tree=tree, quiet=zone in ('edge','frame','weld'))
-        if joint_slot != -1:
-            mesh.materials.pop(index=joint_slot)
+        report = steel.paint(ob,zone,metal,'Yard_wear',joint_slot=ob.data.materials.find(marker.name))
+        for key,count in report.items():
+            profiles[key] += count
     bpy.data.materials.remove(marker)
     for ob in objects:
         ob.modifiers.new('triangulate_for_normal_maps','TRIANGULATE')
     bpy.ops.object.convert(target='MESH')
     print(f'PASS joint check: {joint_faces:,} painted chamfer faces backed by mesh creases')
-    return joint_faces
+    return joint_faces,profiles

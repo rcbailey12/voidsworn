@@ -17,21 +17,12 @@ sys.path.insert(0,str(REPO/'tools/recipe'))
 sys.path.insert(0,str(HERE.parent/'shared'))
 import check_export as X
 import detail_check as D
-import neutral_finish_check as N
-from neutral_surface import PERIOD_WORLD, PATCH
+import neutral_stack_check as N
+from neutral_surface import DETAIL_FLOOR
 
 ASSETS = ('station_T2','station_outpost','station_T2_broken')
 ROLES = ('albedo','normal','orm')
 TOLERANCE = .075  # world units, tighter than the usual 1.2 percent ship gate
-# RGB reference of the weather-only period, independent of the painter. Comparing
-# with the live generator would pass if it started drawing false joints again.
-WEATHER_RGB = {
-    'albedo': 'b4f34ca83e263dd9aa309ad8b59c1ebb37f021746bdc32c4cb74faf3633b80a0',
-    'normal': 'cc378afe9acf3ae3e0c22e5f479fa570a15fa3579b27bb1da111ecd0ed0b89a3',
-    'orm': '10613634bc1e0433afa71bc18a90b03a7ee4e6cebebefd0b310d80ca60bfe20a',
-}
-# Measured from the baked run 5 GLBs at 30afa5ff. Round up, never down.
-RUN5_DETAIL = dict(normal=2.754, albedo=.144, rough=.149)
 
 
 def glb(folder):
@@ -56,30 +47,9 @@ def skin_material(g):
 
 
 def weather_problems(g, blob):
-    """Only the weathering maps may be projected across unbroken metal."""
-    problems, checked = [], set()
-    for mat in g['materials']:
-        name = mat['name']
-        if name != 'station_neutral_skin' and not name.startswith('station_in_'):
-            continue
-        for role, slot in pbr(mat).items():
-            if slot is None or (role, slot['index']) in checked:
-                continue  # verify() requires every map
-            checked.add((role, slot['index']))
-            with Image.open(io.BytesIO(image(g,blob,slot))) as im:
-                width, height = im.size
-                repeat_world = PERIOD_WORLD*(width//PATCH)
-                if role=='albedo':
-                    rows = N.albedo_noise(im, repeat_world)
-                    problems.extend(f'{name} {p}' for p in N.problems(rows))
-                problems.extend(f'{name} {p}' for p in N.grain_problems(im, repeat_world, role))
-                period = im.crop((0,0,PATCH,PATCH)).convert('RGB')
-                strip = np.tile(np.asarray(period),(1,width//PATCH,1))
-                if (hashlib.sha256(period.tobytes()).hexdigest()!=WEATHER_RGB[role]
-                    or any(not np.array_equal(np.asarray(im.crop((0,y,width,y+PATCH)).convert('RGB')),strip)
-                           for y in range(0,height,PATCH))):
-                    problems.append(f'{name} {role} contains paint outside the weather-only tile')
-    return problems
+    skin = skin_material(g)
+    inner = next(m for m in g['materials'] if m['name'].startswith('station_in_'))
+    return N.paint_problems(g,blob,skin['name'],pbr(skin))+N.paint_problems(g,blob,inner['name'],pbr(inner))
 
 
 def joint_shells(points, faces):
@@ -178,16 +148,17 @@ def port_geometry(code, g):
 def detail(folder):
     folder = Path(folder)
     g,blob = glb(folder)
-    # All exterior metal uses this one repeating set, including the bolted
-    # fittings. A full period is the correct domain, not a clamped 0..1 atlas UV.
+    # Use the visible-UV weights from the stage 5 scene, with the exact
+    # embedded export pixels. An unused atlas swatch cannot pass the check.
     maps = pbr(skin_material(g))
     for role,slot in maps.items():
         if slot is None:
             raise ValueError('missing exported skin '+role)
         (folder/f'{folder.name}_hull_{role}.png').write_bytes(image(g,blob,slot))
     cfg = folder/'station_detail_config.json'
-    cfg.write_text(json.dumps(dict(faction='neutral station',surface_detail=RUN5_DETAIL))+'\n',encoding='utf-8')
-    return D.main(folder,folder.name,cfg,masks={'hull': np.ones((D.REF,D.REF))})
+    cfg.write_text(json.dumps(dict(faction='neutral',surface_detail=DETAIL_FLOOR))+'\n',encoding='utf-8')
+    with np.load(folder/'detail_skin.npz') as weights:
+        return D.main(folder,folder.name,cfg,masks={k:weights[k] for k in weights.files})
 
 
 def cost(g,blob):
@@ -239,6 +210,7 @@ def verify(code,g,blob):
         require(len(seam.get('p',[])) == len(seam.get('n',[])) == 3 and abs(np.linalg.norm(seam['n'])-1)<1e-5,
                 'invalid damage seam plane')
     seen = Counter(); meshes = []; skin = []; structural = []; drift = []
+    scorch_areas = np.zeros(2)
     for i,n in enumerate(g['nodes']):
         if 'mesh' not in n:
             continue
@@ -248,7 +220,7 @@ def verify(code,g,blob):
             indices = X.accessor(g,blob,p['indices']).ravel().reshape(-1,3)
             seen[name] += len(indices)
             meshes.append(points)
-            if 'drifting_fragments' in n['name']:
+            if n['name'].endswith(('_drifting_fragments','_displaced_ring')):
                 drift.append(points)
             else:
                 structural.append(points)
@@ -256,7 +228,21 @@ def verify(code,g,blob):
                 require('TEXCOORD_0' in a and 'NORMAL' in a,'missing UVs or normals on '+name)
             if name == 'station_neutral_skin':
                 require('COLOR_0' in a,'the station skin lost its authored wear and material value layout')
-            if name not in inside and 'drifting_fragments' not in n['name']:
+                if 'TEXCOORD_0' in a:
+                    probs.extend(N.uv_problems(X.accessor(g,blob,a['TEXCOORD_0']),indices))
+                if code==ASSETS[2] and 'COLOR_0' in a and n['name'].endswith('_structure'):
+                    rgb = X.accessor(g,blob,a['COLOR_0'])[:,:3]
+                    if np.issubdtype(rgb.dtype,np.integer):
+                        rgb = rgb/np.iinfo(rgb.dtype).max
+                    char = (rgb[:,0]<.20)&(rgb[:,0]>1.12*rgb[:,1])
+                    tris = points[indices[char[indices].all(axis=1)]]
+                    aa,bb,cc = tris.transpose(1,0,2)
+                    # The two attached ring mouths are on opposite sides of
+                    # the GLB Z axis. Prove both carry a wide charred shoulder.
+                    sides = tris[:,:,2].mean(1)>0
+                    areas = .5*np.linalg.norm(np.cross(bb-aa,cc-aa),axis=1)
+                    scorch_areas += np.bincount(sides,weights=areas,minlength=2)
+            if name not in inside and not n['name'].endswith(('_drifting_fragments','_displaced_ring')):
                 skin.append(points[indices])
     require(bool(meshes) and all(seen[k]>100 for k in inside),'missing modeled inside faces')
     require(seen['station_neutral_skin']>1000,'no neutral exterior')
@@ -300,7 +286,8 @@ def verify(code,g,blob):
         kind = n.get('extras',{}).get('kind')
         require(parents.get(i)==root_id and kind==name.split('_')[1],name+' missing its root or role')
         require(dist<=TOLERANCE,name+' is off the exterior')
-        points.append(dict(name=name,kind=kind,distance=dist if np.isfinite(dist) else None))
+        points.append(dict(name=name,kind=kind,position=p.tolist(),off=dist>TOLERANCE,
+                           distance=dist if np.isfinite(dist) else None))
     counts = Counter(p['kind'] for p in points)
     require(all(counts[k]>=n for k,n in {'breach':9,'board':2,'light':3,'rcs':4}.items()),'missing station anchor roles')
     if code == ASSETS[2]:
@@ -309,6 +296,10 @@ def verify(code,g,blob):
         drift_clip = any(t['path']=='rotation' and g['nodes'][t['node']]['name']=='station_debris_drift' for t in drift_channels)
         require(pilot.get('removed_ring_slots')==[6,7,8,9] and drift and drift_clip,
                 'missing contiguous snapped arc or animated debris')
+        detached = [(i,n) for i,n in enumerate(g['nodes']) if n['name']==code+'_displaced_ring' and 'mesh' in n]
+        require(len(detached)==1 and g['nodes'][parents.get(detached[0][0],0)]['name']=='station_debris_drift',
+                'missing the displaced ring section')
+        require(np.all(scorch_areas>17),'an attached ring break lacks broad surface scorch')
         if drift:
             radius = np.linalg.norm(np.concatenate(drift)[:,[0,2]],axis=1).max()
             # Rotation about the station axis cannot change the fragment reach.
@@ -316,7 +307,9 @@ def verify(code,g,blob):
     else:
         require(not drift and pilot.get('removed_ring_slots')==[],'wreck geometry leaked into an intact build')
     return probs,dict(span=span.tolist(),map_band=expected_band,inside_triangles=sum(seen[k] for k in inside),
-                      anchors=points,off_hull=sum(q['distance'] is None or q['distance']>TOLERANCE for q in points))
+                      anchors=points,scorch_area=round(float(scorch_areas.sum()),2),
+                      scorch_area_by_end=scorch_areas.round(2).tolist(),
+                      off_hull=sum(q['distance'] is None or q['distance']>TOLERANCE for q in points))
 
 
 def export(folder, baseline=None, selftest=False):
@@ -338,7 +331,6 @@ def export(folder, baseline=None, selftest=False):
         if hashlib.sha256((REPO/source).read_bytes()).hexdigest() != expected:
             probs.append('source hash changed after export: '+source)
     if selftest and not probs:
-        N.selftest()
         rejected = []
         for name in ('anchor off hull','missing normal map','missing wear','missing interior labels','wrong scale'):
             bad = copy.deepcopy(g)
@@ -372,7 +364,8 @@ def export(folder, baseline=None, selftest=False):
         bad = copy.deepcopy(g)
         slot = pbr(skin_material(bad))['albedo']
         with Image.open(io.BytesIO(image(bad,blob,slot))) as im:
-            im.paste((12,12,12),(24,40,im.width-24,47))
+            y = int(im.height*.875)
+            im.paste((12,12,12),(24,y,im.width-24,y+7))
             fake = io.BytesIO()
             im.save(fake,format='PNG')
         source = bad['textures'][slot['index']]['source']

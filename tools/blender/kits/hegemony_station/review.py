@@ -42,7 +42,9 @@ def build(repair_loose=False, missing_slots=(), neutral_ports=False):
     move=empty('T2_hanging_radiator',root,D.MOTION['pivot'])
     move['period_seconds']=D.MOTION['period']; move['swing_period_seconds']=D.MOTION['swing_period']
     move['swing_degrees']=D.MOTION['swing_degrees']
-    p=Parts(stack.materials(),repair_loose=repair_loose,neutral_ports=neutral_ports,wreck=bool(missing_slots))
+    mats = stack.materials()
+    mats.update(dict.fromkeys(('scorch','heated_steel'),mats['recess']))
+    p=Parts(mats,repair_loose=repair_loose,neutral_ports=neutral_ports,wreck=bool(missing_slots))
     c=D.CORE
     for i,drum in enumerate(D.DRUMS):
         z=drum['bottom']; radius=drum['radius']; height=drum['height']
@@ -95,8 +97,17 @@ def build(repair_loose=False, missing_slots=(), neutral_ports=False):
         a0=math.radians(start+i*320/11)+.012; a1=math.radians(start+(i+1)*320/11)-.012
         z=r['bottom']; top=z+r['height']
         torn = i in (0,10) or i-1 in missing_slots or i+1 in missing_slots
-        p.band(r['inner'],r['outer'],z-.20,z, a0,a1,10,'edge',torn=torn)
-        p.band(r['inner'],r['outer'],top,top+.16,a0,a1,10,'edge',torn=torn)
+        near_start, near_end = i-1 in missing_slots,i+1 in missing_slots
+        for bottom,upper in ((z-.20,z),(top,top+.16)):
+            if near_start or near_end:
+                # Bands and pressure plates take the same graduated heat mark.
+                splits = (0,.36,.65,1) if near_start else (0,.35,.64,1)
+                zones = ('scorch','heated_steel','edge') if near_start else ('edge','heated_steel','scorch')
+                for lo,hi,zone in zip(splits,splits[1:],zones):
+                    p.band(r['inner'],r['outer'],bottom,upper,a0+(a1-a0)*lo,a0+(a1-a0)*hi,
+                           4,zone,torn=zone=='scorch')
+            else:
+                p.band(r['inner'],r['outer'],bottom,upper,a0,a1,10,'edge',torn=torn)
         p.record('habitat_%d_slot_%02d'%(i//2+1,i),'habitat_arc',
                  'habitat module %d; corridor, cross frames, equipment racks'%(i//2+1))
         # Both walls, with separately modelled window recesses and flush plates.
@@ -104,8 +115,10 @@ def build(repair_loose=False, missing_slots=(), neutral_ports=False):
             p.band(radius-.11,radius,z,top,a0,a1,10,'liner',True,True)
             for j in range(10):
                 aa=a0+(a1-a0)*j/10+.004; bb=a0+(a1-a0)*(j+1)/10-.004
-                p.band(radius,radius+.055,z+.14,top-.14,aa,bb,1,
-                       'plate2' if (i+j)%7==0 else 'plate')
+                from_cut = j if near_start else 9-j if near_end else 10
+                zone = ('scorch' if from_cut<4 else 'heated_steel' if from_cut<7 else
+                        'plate2' if (i+j)%7==0 else 'plate')
+                p.band(radius,radius+.055,z+.14,top-.14,aa,bb,1,zone)
                 a=(aa+bb)*.5
                 if j!=4 or radius!=r['outer']:
                     if neutral_ports:

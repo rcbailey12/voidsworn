@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import random
 import sys
@@ -14,7 +15,11 @@ from mathutils.bvhtree import BVHTree
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[3]
 sys.path[:0] = [str(HERE), str(HERE.parent/'shared'), str(HERE.parent/'../build_sheets')]
+sys.path.insert(0,str(REPO/'tools/recipe'))
+import detail_check
 import interior_kit as IK
+import neutral_stack as steel
+from wreck_kit import torn_skin
 import outpost
 from parts import Parts
 import review
@@ -34,10 +39,12 @@ def frame(pos, angle):
     return Matrix.Translation(Vector(pos)) @ Matrix.Rotation(angle,4,'Z')
 
 
-def lap(p, center, angle, width, height):
+def lap(p, center, angle, width, height, marking=None):
     """Shallow real plate, seated fasteners and short stitch welds; x is outward."""
     p.matrix = frame(center,angle)
     p.box((.018,0,0),(.078,width,height),'lap')
+    if marking:
+        p.box((.058,0,0),(.012,width*.53,height*.50),marking)
     for y in (-.40*width,.40*width):
         for z in (-.36*height,.36*height):
             p.rod((.052,y,z),(.085,y,z),.043,'fastener',n=6)
@@ -53,14 +60,14 @@ def dress(root, move, variant):
     drums = outpost.DRUMS if small else review.D.DRUMS
     arms = outpost.ARMS if small else review.D.ARMS
     holes = outpost.BREACH if small else review.D.BREACHES
-    zones = ('lap','fastener','weld','scar','edge','frame','rack','deck','plate','plant')
+    zones = ('lap','fastener','weld','scar','edge','frame','rack','deck','plate','plant','hazard','stencil')
     placeholder = bpy.data.materials.new('pilot_dressing')
     p = Parts(dict.fromkeys(zones,placeholder))
     lap_count = 0
 
-    def fitted_lap(center, angle, width, height):
+    def fitted_lap(center, angle, width, height, marking=None):
         nonlocal lap_count
-        lap(p,center,angle,width,height)
+        lap(p,center,angle,width,height,marking)
         lap_count += 1
 
     for i,d in enumerate(drums):
@@ -73,7 +80,8 @@ def dress(root, move, variant):
             if not small and i == review.D.VIEWPORT['deck'] and abs((deg+108+180)%360-180)<38:
                 continue
             a = math.radians(deg)
-            fitted_lap(((radius-.02)*math.cos(a),(radius-.02)*math.sin(a),z+h*.51),a,.95,h*.45)
+            fitted_lap(((radius-.02)*math.cos(a),(radius-.02)*math.sin(a),z+h*.51),a,.95,h*.45,
+                       'stencil' if i in (2,6) and 110<deg<220 else None)
         # V2 modeled equipment, not the old plain blocks. The axial shaft remains clear.
         p.record(f'core_plant_{i+1:02d}','interior_plant','paired turbine housings with ribbed collars and brackets')
         for j in range(4):
@@ -97,7 +105,8 @@ def dress(root, move, variant):
             # The planar pressure sides are at y=+/- half width. Fit from the inside of the seam.
             for side in (-1,1):
                 center = xf @ Vector((length*frac,side*(arm['width']*.52+.048),arm['width']*.155))
-                fitted_lap(center,a+side*math.pi/2,min(1.2,length*.20),arm['width']*.22)
+                fitted_lap(center,a+side*math.pi/2,min(1.2,length*.20),arm['width']*.22,
+                           'hazard' if frac==.72 else None)
             p.matrix = xf
             x = length*frac
             for dy in (-.22,.22):
@@ -137,15 +146,17 @@ def dress(root, move, variant):
 
 def wreckage(root):
     r = review.D.RING
-    zones = ('scar','edge','frame','rack','deck','plate')
+    zones = ('scar','edge','frame','rack','deck','plate','scorch','heated_steel','bare_metal','recess')
     p = Parts(dict.fromkeys(zones,bpy.data.materials.new('wreck_dressing')))
     for side,slot in ((1,LOST[0]),(-1,LOST[-1]+1)):
         a = ring_angle(slot)-side*.025
         rad = (r['inner']+r['outer'])/2
         p.record(f'snap_{slot:02d}','broken_pressure_end','torn laminated ends, exposed deck ribs and bent service pipes')
         p.matrix = frame((rad*math.cos(a),rad*math.sin(a),r['bottom']+.30),a+side*math.pi/2)
-        p.torn_plate(1.25,2.3,.15,'scar',.66*side)
-        p.torn_plate(.78,1.75,.11,'edge',.35*side)
+        torn_skin(p,2.2,2.5,.19,.60*side,'heated_steel')
+        p.matrix @= Matrix.Translation((.28,0,2.36))
+        torn_skin(p,2.6,2.6,.18,.81*side,'heated_steel')
+        p.matrix @= Matrix.Translation((-.28,0,-2.36))
         for y in (-.94,-.41,.50,.95):
             p.rod((-.26,y,-.03),(.97,y*1.03,.15*side),.066,'frame',inside=True)
             p.rod((-.28,y,1.65),(.60,y*.83,1.78),.058,'rack',inside=True)
@@ -153,6 +164,28 @@ def wreckage(root):
     cloud = review.empty('station_debris_drift',root)
     # Small pieces only, around the missing arc. The parent circle has room for the entire drift.
     p = Parts(dict.fromkeys(zones,bpy.data.materials['wreck_dressing']))
+    # A recognizable section of ring, rotated inward and out of plane. It
+    # retains its twin pressure walls, open deck and rib frame.
+    p.record('displaced_ring','displaced_ring','kicked-in pressure corridor with two open torn ends')
+    p.moving = True
+    a = ring_angle(7.6)
+    centre = Vector((12.1*math.cos(a),12.1*math.sin(a),r['bottom']-.65))
+    arc = frame(centre,a+math.pi/2+.30) @ Matrix.Rotation(.31,4,'X') @ Matrix.Rotation(-.34,4,'Y')
+    p.matrix = arc
+    for side in (-1,1):
+        p.box((0,side*1.08,1.15),(4.5,.16,2.20),'scorch')
+        p.box((0,side*.94,1.15),(4.4,.11,2.06),'recess',True)
+    p.box((0,0,.16),(4.45,2.10,.23),'deck',True)
+    p.box((0,0,2.33),(4.40,2.34,.22),'heated_steel')
+    for x in (-1.8,-.94,.08,1.13,1.93):
+        for y in (-.91,.91):
+            p.rod((x,y,.03),(x,y,2.35),.092,'frame',n=8,inside=True)
+        p.rod((x,-.98,2.06),(x,.98,2.06),.093,'frame',n=8,inside=True)
+    for side in (-1,1):
+        p.matrix = arc @ Matrix.Translation((side*2.08,0,2.42)) @ Matrix.Rotation(0 if side>0 else math.pi,4,'Z')
+        torn_skin(p,2.5,2.22,.18,.77*side,'heated_steel')
+        for y in (-.64,.65):
+            p.rod((-.54,y,-.48),(1.10,y*1.19,-.64),.075,'bare_metal',n=8,inside=True)
     rng = random.Random(2486)
     for i in range(22):
         a = ring_angle(LOST[0]+.28+rng.random()*3.40)
@@ -161,13 +194,13 @@ def wreckage(root):
         p.moving = True
         p.matrix = frame((radius*math.cos(a),radius*math.sin(a),rng.uniform(-2.1,1.5)),a+rng.random())
         p.matrix @= Matrix.Rotation(rng.uniform(-1,1),4,'X')
-        p.torn_plate(rng.uniform(.22,1.08),rng.uniform(.20,.83),.062,'scar',rng.uniform(-.7,.7))
+        torn_skin(p,rng.uniform(.22,1.35),rng.uniform(.20,.98),.068,rng.uniform(-.7,.7),'heated_steel')
     loose = p.finish(root,cloud)
     for frame_no,angle in ((1,0),(1441,.022),(2881,0),(4321,-.022),(5761,0)):
         cloud.rotation_euler.z = angle
         cloud.keyframe_insert(data_path='rotation_euler',index=2,frame=frame_no)
     cloud.animation_data.action.name = 'station_wreck_slow_drift'
-    return cloud,fixed,loose
+    return cloud,fixed,loose,p.rows
 
 
 def surface_tree(objects):
@@ -257,25 +290,36 @@ def build(code, folder):
     obs_add,new_rows,lap_count = dress(root,move,code)
     cloud,free = None,[]
     if wreck:
-        cloud,attached,free = wreckage(root); obs_add += attached
+        cloud,attached,free,wreck_rows = wreckage(root)
+        obs_add += attached
+        new_rows += wreck_rows
     bpy.context.scene.frame_set(1)
     if wreck:
         move.animation_data_clear()  # dead radiator holds at rest, the export's one clip is the debris drift
     bpy.context.view_layer.update()
     bounds = review.bounds(obs)
     band = 4096 if max(bounds['size']) >= 21 else 2048 if max(bounds['size']) >= 6.5 else 1024
-    skin = S.material(S.tile_images(folder.parent/'textures',band))
-    interior = S.inside_materials(folder.parent/'textures')
+    maps = steel.maps(folder.parent/'neutral_trim',band,code)
+    skin = steel.material('station_neutral_skin',maps,'station_wear')
+    interior = S.inside_materials(folder.parent/'neutral_trim')
     lamps = S.lamps(wreck)
     anchors(root,obs,small,scale)
-    shelter = surface_tree([ob for ob in obs+obs_add if not ob['inside']])
+    profiles = dict.fromkeys((*steel.PROFILES,'markings'),0)
     for ob in obs+obs_add+free:
-        S.paint(ob,skin,interior,lamps,band,scale,shelter)
+        report = S.paint(ob,skin,interior,lamps)
+        if not ob['inside']:
+            for key,count in report.items():
+                profiles[key] += count
         # One UV/tangent surface carries the fine highlight. Tiny old trim bevels
         # are replaced by the fitted weld and rivet geo, not doubled with it.
         if ob['zone']=='trim':
             for mod in list(ob.modifiers):
                 ob.modifiers.remove(mod)
+    folder.mkdir(parents=True,exist_ok=True)
+    recipe = folder/'recipe.json'
+    recipe.write_text(json.dumps(dict(faction='neutral', surface_detail=S.DETAIL_FLOOR))+'\n',encoding='utf-8')
+    if detail_check.main(str(folder),code,str(recipe),weights_out=folder/'detail_skin.npz'):
+        raise ValueError(code+' stage 5 detail check failed')
     # The ship damage reader uses a root-space contract in GLB coordinates.
     drums = outpost.DRUMS if small else review.D.DRUMS
     seams = [dict(p=[0,d['bottom'],0],n=[0,1,0],span=[-d['radius'],d['radius']]) for d in drums[2::2]]
@@ -292,8 +336,11 @@ def build(code, folder):
     moving = [o for o in body if o.parent == move]
     ports = [o for o in fixed if o['zone'] in ('port_frame','port_dark','port_dim','port_lit')]
     fixed = [o for o in fixed if o not in ports]
+    ring = [ob for ob in free if ob['module']=='displaced_ring']
+    fragments = [ob for ob in free if ob['module']!='displaced_ring']
     nodes = [joined(fixed,code+'_structure'),joined(moving,code+'_radiator'),
-             joined(joints,code+'_joints'),joined(free,code+'_drifting_fragments'),
+             joined(joints,code+'_joints'),joined(fragments,code+'_drifting_fragments'),
+             joined(ring,code+'_displaced_ring'),
              joined(ports,code+'_ports')]
     bpy.ops.object.select_all(action='DESELECT')
     for o in [root,move,cloud]+nodes+list(root.children):
@@ -307,10 +354,15 @@ def build(code, folder):
         export_animation_mode='ACTIONS',export_force_sampling=False,export_tangents=False,
         export_vertex_color='NAME',export_vertex_color_name='station_wear',export_all_vertex_colors=False)
     source = [HERE/name for name in ('neutral_bake.py','neutral_surface.py','design.py','review.py','outpost.py','parts.py','scale.py')]
-    source += [HERE.parent/'shared'/'neutral_finish.py']
+    source += [HERE.parent/'shared'/name for name in ('neutral_stack.py','paint_stack.py','wreck_kit.py')]
     source += [REPO/'tools/blender/build_sheets/interior_kit.py']
-    manifest = dict(asset=code,stage='pilot bake, not installed',bounds=bounds,scale=scale,band=band,
-        lap_joints=lap_count,
+    yard_manifest = folder.parent/'S2'/'manifest.json'
+    board_run = os.environ.get('SHIPYARD_BOARD_RUN')
+    if not board_run and yard_manifest.is_file():
+        board_run = json.loads(yard_manifest.read_text(encoding='utf-8'))['run']
+    manifest = dict(asset=code,stage='pilot bake, not installed',run=int(board_run or 0),
+        bounds=bounds,scale=scale,band=band,
+        lap_joints=lap_count,paint_profiles=profiles,
         modules=rows+new_rows,glb_sha256=hashlib.sha256(destination.read_bytes()).hexdigest(),
         source={str(p.relative_to(REPO)).replace('\\','/'):hashlib.sha256(p.read_bytes()).hexdigest() for p in source})
     (folder/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')

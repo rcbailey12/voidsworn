@@ -28,31 +28,12 @@ def check_mesh(obj, painted):
     return len(painted)
 
 
-def check_trim(bake, scratch):
-    """With no grain or pits, the shared trim must be flat in all channels."""
-    from unittest.mock import patch
-
-    import numpy as np
-    from PIL import Image
-
-    class FlatNoise:
-        def integers(self, low, high, size, dtype):
-            return np.full(size, 128, dtype=dtype)
-
-    scratch.mkdir(parents=True, exist_ok=True)
-    with patch.object(np.random, 'default_rng', return_value=FlatNoise()):
-        images = bake(scratch, 256, 'flat')
-    for role, image in images.items():
-        with Image.open(image.filepath) as png:
-            pixels = np.asarray(png)
-            if not np.all(pixels == pixels[0, 0]):
-                raise ValueError(f'{role} trim paints features without any mesh')
-    print('PASS trim selftest: no structural lines in colour, ORM or normal')
-
-
-def selftest(bake_trim, scratch):
+def selftest():
     """Prove the check distinguishes a crease from a paint stripe on a flat plate."""
     import bpy
+    import neutral_stack
+
+    mat = bpy.data.materials.new('neutral_joint_test')
 
     for rise in (.1, 0):
         mesh = bpy.data.meshes.new('joint_test')
@@ -68,8 +49,10 @@ def selftest(bake_trim, scratch):
         else:
             if not rise:
                 raise AssertionError('coplanar painted stripe passed the joint check')
-        finally:
-            bpy.data.objects.remove(obj)
-            bpy.data.meshes.remove(mesh)
+        report = neutral_stack.paint(obj,'plate',mat)
+        if bool(report['lip'])!=bool(rise):
+            raise AssertionError('neutral trim missed a modeled fold or painted a flat split')
+        bpy.data.objects.remove(obj)
+        bpy.data.meshes.remove(mesh)
+    bpy.data.materials.remove(mat)
     print('PASS joint selftest: accepts a real fold and rejects a stripe on flat steel')
-    check_trim(bake_trim, scratch / 'trim_selftest')

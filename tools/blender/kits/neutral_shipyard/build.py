@@ -20,6 +20,7 @@ for path in (HERE, HERE.parent, HERE.parent/'shared', REPO/'tools/blender/r209',
 import detail_check
 import hardpoints
 import joint_check
+import neutral_stack
 from hegemony_station.parts import Parts
 from layout import Yard
 import stack
@@ -111,7 +112,7 @@ def build(code, scratch, revision, run):
     root['source_revision'] = revision
     root['generate_lods'] = True
     res = hardpoints.map_size('Battleship', spec['length_world'])
-    materials = stack.materials(stack.maps(out,res,code))
+    materials = stack.materials(neutral_stack.maps(scratch/'neutral_trim',res,code))
     parts = Parts(materials)
     parts.matrix = Matrix.Scale(FIT_SCALE,4)
     yard = Yard(parts, spec['variant']=='wreck')
@@ -128,8 +129,8 @@ def build(code, scratch, revision, run):
               'exposed_interior' if ob['inside'] else 'structure')
         if spec['variant']=='wreck' and ob['module'] in ('portal_2','post_2_-1'):
             ob['damage_role'] = 'fracture'
-    joint_faces = stack.finish(geometry)
-    if detail_check.main(str(out),code,str(recipe)):
+    joint_faces,profiles = stack.finish(geometry,materials['plate'])
+    if detail_check.main(str(out),code,str(recipe),weights_out=out/'detail_skin.npz'):
         raise ValueError(code+' detail check failed')
     geometry = batch_modules(geometry)
     pivots = {}
@@ -157,8 +158,8 @@ def build(code, scratch, revision, run):
         row.pop('anchors')
     write(out/'manifest.json',dict(code=code, stage='pilot bake, not installed', revision=revision, run=run,
                                   build_sheet='docs/ship_pipeline/build_sheets/neutral_shipyard/README.md',
-                                  source_maps=res, ao_light_affect=stack.AO_LIGHT, map_repeat=stack.TILE_WORLD,
-                                  painted_joint_faces=joint_faces,
+                                  source_maps=res, ao_light_affect=neutral_stack.AO_LIGHT,
+                                  painted_joint_faces=joint_faces, paint_profiles=profiles,
                                   modules=parts.rows, fittings=parts.details, anchors=yard.anchors,
                                   movement=pivots))
     return out
@@ -195,7 +196,7 @@ def main():
     revision = subprocess.check_output(['git','-C',str(REPO),'rev-parse','HEAD'],text=True).strip()
     run = job_run()
     print('Shipyard job run', run, flush=True)
-    joint_check.selftest(stack.maps, out)
+    joint_check.selftest()
     for code in ([args.variant] if args.variant else SPEC):
         build(code,out,revision,run)
 

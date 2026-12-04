@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from mathutils import Matrix, Vector
 
 import fittings
+from wreck_kit import torn_skin
 
 PORTALS = (-34, -17, 0, 17, 34)
 SIDE = 16
@@ -137,7 +138,7 @@ class Yard:
                 end = b+c
                 if shear:
                     cut = end-axis*(.22*i)
-                    burn = cut.lerp(start,.30)
+                    burn = cut.lerp(start,.47)
                     self.brace(start,burn,.57,'heated_steel' if burnt else 'frame')
                     lip = self.tube_end(burn, cut, (.11,-.24,.32,-.04), .57)
                     if i==0 and anchor:
@@ -162,7 +163,7 @@ class Yard:
                     old = self.p.matrix
                     for c in (corners[1],corners[3]):
                         self.p.matrix = old @ Matrix.Translation((last+t)*.5+c) @ basis.to_4x4()
-                        self.p.box((0,0,.30),((t-last).length-.99,.41,.13), 'heated_steel' if burnt else 'plate')
+                    self.p.box((0,0,.30),((t-last).length-.99,.41,.13), 'scorch' if burnt else 'plate')
                     self.p.matrix = old
 
     def gantry(self):
@@ -243,6 +244,8 @@ class Yard:
                     self.brace((a,y,ROOF+1.02),(b,y,ROOF+1.02),.49,'edge')
                     for x in (a+1.4,a+5.9,b-5.9,b-1.4):
                         self.plate((x,y,ROOF+.78),1.20,1.03,.22,'plate2',pairs=2)
+                        if x==a+1.4:
+                            self.p.box((x,y,ROOF+.895),(.64,.58,.018),'hazard')
                     self.group(f'race_{i}_{side:+d}', 'frame_race', 'paired upper supply conduits under trolley rail')
                     fittings.race(self,a,b,side,ROOF)
                 self.p.group = f'sole_{i}_{side:+d}'
@@ -261,31 +264,7 @@ class Yard:
                 self.access_skin((x,y,ROOF+1.38-drop), 5.7, 4.7)
 
     def torn_sheet(self, length, width, thick, fold):
-        # Four quad strips share the same jagged, monotone edge. A single warped
-        # concave n-gon (or a fan from one corner) can fill the missing bites.
-        profile = ((.94,-.50,0),(.85,-.39,.26),(.98,-.26,.57),(.64,-.15,.43),
-                   (.22,-.04,.15),(.60,.08,-.19),(.38,.20,-.39),(.77,.34,-.1),(.95,.50,0))
-        for i, (a,b) in enumerate(zip(profile,profile[1:])):
-            def point(p, t):
-                u,v,z = p
-                return ((t*u-.5)*length,v*width,z*t + fold*t*t*(.8+v*.4))
-
-            for lo,hi,zone in ((0,.55,'deck'),(.55,.78,'heated_steel'),(.78,1,'scorch')):
-                top = [point(a,lo),point(a,hi),point(b,hi),point(b,lo)]
-                verts = [*top,*((u,v,z-thick) for u,v,z in top)]
-                self.p.mesh('peeled_skin',verts,[(0,1,2,3)],zone)
-                self.p.mesh('backing',verts,[(7,6,5,4)],'recess',True)
-                if hi == 1:
-                    self.p.mesh('torn_lip',verts,[(1,5,6,2)],'bare_metal')
-                if lo == 0:
-                    self.p.mesh('root_hem',verts,[(3,7,4,0)],'frame')
-                if i == 0:
-                    self.p.mesh('side_hem',verts,[(0,4,5,1)],zone)
-                if i == len(profile)-2:
-                    self.p.mesh('side_hem',verts,[(2,6,7,3)],zone)
-        for a in (profile[2],profile[6]):
-            points = [(x,y,z-thick) for x,y,z in (point(a,t) for t in (.02,.48,.91))]
-            self.conduit(points,.092,'frame')
+        torn_skin(self.p,length,width,thick,fold)
 
     def torn_deck_tile(self, x, y, length, width, angle):
         # Tear through the plated skin and its backing. The broken edge faces
@@ -452,6 +431,7 @@ class Yard:
             with self.local((x+1.0,y+1.6,8.0),'X',-math.pi/2):
                 self.p.airlock(.89)
             self.p.box((x-1.4,y+1.62,8.23),(2.3,.12,1.3),'recess')
+            self.p.box((x-1.4,y+1.611,9.48),(1.18,.026,.31),'stencil')
             for i in range(9):
                 self.p.box((x-2.32+i*.23,y+1.77,8.23),(.105,.3,1.17),'frame')
             self.plate((x,y+2,6.4),7.48,1.59,.22,'deck')
@@ -567,13 +547,20 @@ class Yard:
             self.torn_sheet(3.3,1.88,.24,.37)
 
     def scraps(self):
-        for i,(x,y,z) in enumerate([(-30.2,-17.4,17.4),(-26.4,-18.7,11.5),(-20.2,-15.8,15.5),
+        for i,(x,y,z) in enumerate([(-27,-14.9,14.7),(-26.4,-18.7,11.5),(-20.2,-15.8,15.5),
                                      (-9.3,-12.9,11.7),(-6.8,-10.3,2.65),(1.6,-14.5,7.4)]):
             name = f'debris_{i}'
-            self.group(name,'drifting_debris','cold snapped frame chord' if i in (0,3) else 'cold torn skin with backing ribs')
+            self.group(name,'drifting_debris','displaced west corner knee' if i==0 else
+                       'cold snapped frame chord' if i==3 else 'cold torn skin with backing ribs')
             with self.local((x,y,z),'Z',.36+i*.42):
                 with self.local((0,0,0),'Y',.32-i*.24):
-                    if i in (0,3):
+                    if i==0:
+                        self.lattice((0,0,0),(-4.3,.9,2.0),2,shear=True,burnt=True)
+                        self.lattice((0,0,0),(4.1,2.4,-.4),2,shear=True,burnt=True)
+                        self.lattice((0,0,0),(.68,-.6,-3.5),1,shear=True,burnt=True)
+                        with self.local((0,0,1.0),'Z',.88):
+                            self.torn_sheet(3.1,2.0,.25,.44)
+                    elif i==3:
                         self.tube_end((0,0,0),(1.50,-.22,.19),(.21,-.15,.18,-.08),.66)
                         self.tube_end((0,0,0),(-1.36,.17,-.37),(.12,-.26,.23,-.09),.66)
                         self.p.box((.08,0,.36),(.78,.71,.19),'plate2')

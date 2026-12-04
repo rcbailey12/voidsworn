@@ -1,44 +1,25 @@
-"""Station coats on the same neutral mill finish as the shipyard."""
-import neutral_finish as steel
+"""Station-specific interior roles and lamps on the shared neutral stack."""
+import neutral_stack as steel
 
-PATCH = 512
-PERIOD_WORLD = steel.TILE_WORLD / 4  # Same ~.002 world-unit pits as S2.
 JOINT_ZONES = frozenset(('lap', 'fastener', 'weld'))
-RECESS_ZONES = frozenset(('recess', 'port_frame'))
 SHIP_LIGHT_LIMIT = .8  # brightest linear channel, per recipe emissive audit
-FINISH = dict(authored_look=1, rim_soft=True, ao_light=.46, rim=.17, rim_tint=.16)
-COATS = dict(steel.STEEL, lap=(.76,.74,.70), fastener=steel.STEEL['bare_metal'],
-             weld=(.61,.60,.57), port_frame=(.38,.37,.35), liner=steel.STEEL['recess'],
-             frost=(.60,.58,.54), rack=(.44,.43,.41), scar=steel.STEEL['scorch'])
+FINISH = steel.FINISH
+DETAIL_FLOOR = dict(normal=2.754, albedo=.144, rough=.149)  # run 5, rounded up
 ROLES = dict(deck='deck', frame='frame', rack='machinery', plant='machinery')
 INNER = dict(wall=(.048,.046,.043), deck=(.072,.068,.061),
              frame=(.085,.080,.071), machinery=(.091,.085,.073))
 
 
-def tile_images(folder, band):
-    # The maps keep the station's size bands. Only micro relief and roughness
-    # need more amplitude than S2 to retain the station's run 5 detail.
-    return steel.maps(folder,band,f'neutral_{band}',repeats=band//PATCH,
-                      seeds_per_side=128,relief=1.8,rough_span=.59)
-
-
-def material(images, name='station_neutral_skin', base_tone=None):
-    if base_tone is None:
-        m = steel.material(name,images,wear_layer='station_wear')
-        for k,v in FINISH.items():
-            m[k] = v
-    else:
-        m = steel.material(name,images,base_factor=tuple(2*c for c in base_tone))
-        m['ps_inside'] = 1
-        m['interior_trim'] = 'station_neutral'
+def inside_material(images, name, base_tone):
+    m = steel.material(name,images,tint=tuple(2*c for c in base_tone))
+    m['ps_inside'] = 1
+    m['interior_trim'] = 'station_neutral'
     return m
 
 
 def inside_materials(folder):
-    # Keep Interior Kit V2 geometry and role values. Exposed rooms also use
-    # weathering without the shared trim's painted panel grid and bolt rows.
-    images = tile_images(folder,1024)
-    return {role: material(images,'station_in_'+role,rgb) for role,rgb in INNER.items()}
+    images = steel.maps(folder,1024,'station_in')
+    return {role: inside_material(images,'station_in_'+role,rgb) for role,rgb in INNER.items()}
 
 
 def lamp_material(name, rgb=(0,0,0), strength=0):
@@ -66,24 +47,17 @@ def lamps(wreck):
                 blue=lamp_material('marker',warm,.28),battery=dark)
 
 
-def paint(ob, skin, insides, lamps, band, scale, tree):
-    zone, module = ob['zone'], ob['module']
+def paint(ob, skin, insides, lamps):
+    zone = ob['zone']
     me = ob.data
-    coat = None
     if ob['inside']:
-        mat = insides[ROLES.get(zone,'wall')]
-        band = 1024
-    elif zone in lamps:
-        mat = lamps[zone]
-    else:
-        mat = skin
-        if zone == 'scar' and not module.startswith(('snap_','debris_')):
-            raise ValueError('scorch must be on modeled fracture or debris: '+module)
-        coat = COATS.get(zone,COATS['plate'])
-    me.materials.clear()
-    me.materials.append(mat)
-    sheltered = coat is not None and zone in RECESS_ZONES
-    steel.paint_mesh(me,'UVMap','station_wear',coat,scale=scale,
-                     repeat_world=PERIOD_WORLD*(band//PATCH),tree=tree if sheltered else None,
-                     transform=ob.matrix_world if sheltered else None,
-                     quiet=zone in JOINT_ZONES|{'edge','frame','scar'},color_type='BYTE_COLOR')
+        ob['role'] = 'interior'
+        return steel.paint(ob,zone if zone in steel.COATS else 'liner',insides[ROLES.get(zone,'wall')])
+    if zone in lamps:
+        me.materials.clear()
+        me.materials.append(lamps[zone])
+        ob['emissive_zone'] = True
+        return {}
+    if zone not in steel.COATS:
+        raise ValueError('unpainted station zone: '+zone)
+    return steel.paint(ob,zone,skin,'station_wear')
