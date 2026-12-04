@@ -18,6 +18,8 @@ const probeTimeout = process.platform === 'win32' ? 750000 : 240000;
 const claimTimeout = 65000;
 const fixtureEnv = {
   ...process.env,
+  // These probes manage their own checkouts, even when smoke runs inside a leased Codex slot.
+  CODEX_SLOT_ATTEMPT: '',
   // Git maintenance and fsmonitor can leave processes in a tiny checkout after Git itself exits. Keep all fixture
   // Git work synchronous so the rename exercises preservation of local files without a background Git holder.
   GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'maintenance.auto', GIT_CONFIG_VALUE_0: 'false',

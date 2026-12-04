@@ -233,7 +233,8 @@ try {
   write(path.join(failedBase, 'issue_body.txt'), 'Base: fixture-base\n');
   write(path.join(failedBase, 'status.json'), JSON.stringify({ run: 'fixture' }));
   write(path.join(failedBase, 'prepare.json'), JSON.stringify({ run: 'fixture', repo: baseRepo, refs: { 'fixture-base': baseTip } }));
-  baseRun = runScript(path.join(jobs, '..', 'runner_common.ps1'), baseEnv, 'base',
+  // Use the fixture's lease, not CODEX_SLOT_ATTEMPT inherited from the job running the tests.
+  baseRun = runScript(path.join(jobs, '..', 'runner_common.ps1'), { ...baseEnv, CODEX_SLOT_ATTEMPT: failedBase }, 'base',
     baseRepo, failedBase, path.join(failedBase, 'issue_body.txt'));
   assert.notEqual(baseRun.status, 0, baseRun.out);
   assert.match(baseRun.out, /aborted the merge; no agent started/);
