@@ -105,6 +105,11 @@ static var _registry_read := false
 static var _fire_ramps: Dictionary = {}
 
 
+# Issue 1204: drop the cached fire ramp textures before quit (render/static_caches.gd lists this script).
+static func clear_static() -> void:
+	_fire_ramps = {}
+
+
 # Linear light. The core keeps headroom for the separate white flash; even at
 # full heat its light comes from the palette, not white added on top of it.
 static func fire_ramp(hot: Color, mid: Color, rim: Color) -> GradientTexture1D:
