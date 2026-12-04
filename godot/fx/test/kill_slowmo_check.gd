@@ -256,12 +256,14 @@ func _late_cut(stall_through_deadline: bool, release_past_deadline := false, fla
 
 func _run() -> void:
 	var cr: Array = await _play("Cruiser", 0.76, true)
-	_check(absf(float(cr[0]) - 1.66) < 0.02, "a cruiser's core flash is at 1.66 s (got %.2f)" % cr[0])
+	# Ryan, Dec 4 2026 (issue 2533 run 28): the Sunward explodes as it breaks, so its core flash and beat sit on the
+	# class split (cruiser 1.38 s, capital 2.00 s) instead of 0.28 s after it.
+	_check(absf(float(cr[0]) - 1.38) < 0.02, "a cruiser's core flash is at its 1.38 s split (got %.2f)" % cr[0])
 	_check(float(cr[1]) >= float(cr[0]) - 0.02 and float(cr[1]) <= float(cr[0]) + 0.05, "a cruiser kill's beat starts at the core flash (%.2f, flash %.2f)" % [cr[1], cr[0]])
 	var cap: Array = await _play("Dreadnought", 1.18, true)
 	await _play("Dreadnought", 1.18, false)
 	await _play("Cruiser", 0.76, true, -1.0, true)
-	_check(absf(float(cap[0]) - 2.28) < 0.02, "a capital's core flash is at 2.28 s (got %.2f)" % cap[0])
+	_check(absf(float(cap[0]) - 2.00) < 0.02, "a capital's core flash is at its 2.00 s split (got %.2f)" % cap[0])
 	_check(float(cap[1]) >= float(cap[0]) - 0.02 and float(cap[1]) <= float(cap[0]) + 0.05, "a capital kill's beat starts at the core flash (%.2f, flash %.2f)" % [cap[1], cap[0]])
 	var small: Array = await _play("Frigate", 0.46, true)
 	_check(float(small[0]) < 0.0 and float(small[1]) < 0.0, "a frigate kill has no core flash and no beat")
@@ -269,7 +271,7 @@ func _run() -> void:
 	_check(float(off[1]) < 0.0, "with the beat off (reduce motion) a cruiser kill plays at full speed")
 	var skipped: Array = await _play("Cruiser", 0.76, true, 1.0)
 	_check(float(skipped[1]) < 0.0, "a key or a click before the core flash stops the queued beat")
-	var mid: Array = await _play("Cruiser", 0.76, true, 1.8)
+	var mid: Array = await _play("Cruiser", 0.76, true, 1.52)
 	_check(float(mid[1]) >= 0.0 and float(mid[2]) < float(mid[1]) + 0.1, "a key or a click during the beat ends it (%.2f to %.2f)" % [mid[1], mid[2]])
 	await _late_cut(false)
 	await _late_cut(false, true)
