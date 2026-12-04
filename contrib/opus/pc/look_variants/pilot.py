@@ -322,7 +322,14 @@ def compare_exports(exports, groups):
         for variant in variants:
             test = exports[variant]
             same_geometry = test['geometry_sha256'] == base['geometry_sha256']
-            if (test['hard_points'], test['weapons']) != (base['hard_points'], base['weapons']):
+            if variant == 'C1+A3b' and test['code'] == 'B21_11':
+                # The physical thorn sockets changed. Compare all other points
+                # and the authored slot, weapon and arc of every weapon.
+                contract = lambda r: ([p for p in r['hard_points'] if p.get('weapon') != 'tendril'],
+                                      [(w['slot'], w['weapon'], w['arc']) for w in r['weapons']])
+            else:
+                contract = lambda r: (r['hard_points'], r['weapons'])
+            if contract(test) != contract(base):
                 raise ValueError(f'{variant}: fitted hard points or weapon arcs differ from {control}')
             if same_geometry == (group in ARMOUR_GROUPS) or test['files'] == base['files']:
                 raise ValueError(f'{variant}: wrong geometry or unchanged export versus {control}')

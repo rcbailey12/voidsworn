@@ -36,13 +36,18 @@ def load(folder):
     return report, nodes, path
 
 
+def is_thorn(row):
+    return row.get('kind') == 'gun' and row.get('weapon') == 'tendril'
+
+
 def compare(control, variant):
     base, base_nodes, _ = control
     grown, grown_nodes, _ = variant
-    if grown['weapons'] != base['weapons']:
+    if [(r['slot'], r['weapon'], r['arc']) for r in grown['weapons']] != [
+            (r['slot'], r['weapon'], r['arc']) for r in base['weapons']]:
         raise ValueError(f'{CODE}: weapon slots or arcs differ from C0')
-    want = {row['name']: row for row in base['hard_points']}
-    have = {row['name']: row for row in grown['hard_points']}
+    want = {row['name']: row for row in base['hard_points'] if not is_thorn(row)}
+    have = {row['name']: row for row in grown['hard_points'] if not is_thorn(row)}
     if want.keys() != have.keys():
         raise ValueError(f'{CODE}: fitted hard point roster differs from C0')
     for name in want:
@@ -63,6 +68,9 @@ def check_firing_lanes(variant):
     muzzles = [row for row in report['hard_points'] if row['kind'] == 'gun']
     if sum(row['weapon'] == 'bioplasma' for row in muzzles) != 2:
         raise ValueError(f'{CODE}: expected two fitted bow muzzles')
+    mouths = [row for row in muzzles if is_thorn(row)]
+    if {row.get('socket') for row in mouths} != {f'flank_sac_seat_{i}' for i in range(1, 7)} or len(mouths) != 6:
+        raise ValueError(f'{CODE}: expected exactly six flank mouths and no old deck muzzles')
     # Test each firing axis and two rings across each bow bore, from the actual
     # GLB muzzle plane to open space. The recessed glands are not part of the skin.
     angles = [i * math.tau / 24 for i in range(24)]
@@ -86,4 +94,4 @@ if __name__ == '__main__':
     c0, grown = map(load, map(Path, sys.argv[sys.argv.index('--') + 1:]))
     compare(c0, grown)
     check_firing_lanes(grown)
-    print(f'PASS {CODE}: {len(grown[1])} exact GLB hard points, unchanged weapon arcs, clear firing lanes', flush=True)
+    print(f'PASS {CODE}: six flank mouths, other GLB hard points exact, unchanged weapon arcs, clear firing lanes', flush=True)

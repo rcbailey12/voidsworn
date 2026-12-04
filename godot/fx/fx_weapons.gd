@@ -319,7 +319,8 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 			elif m["src"] == "bow":
 				mp += Vector3(0.3 * ka_geo, 0, 0)           # the bow tube's mouth, just ahead of the plating
 			mounts.append({"p": A.to_world(mp), "n": A.dir_world(m["n"]), "tur": int(m.get("tur", -1)),
-				"lead": maxf(0.0, float(m.get("arrive", T0)) - T0)})
+				"lead": maxf(0.0, float(m.get("arrive", T0)) - T0), "seat": int(m.get("seat", 0)),
+				"mouth_forward": A.dir_world(m["f"]) if m.has("seat") else Vector3.ZERO})
 		if mounts.is_empty():
 			# no muzzle on this hull for this weapon and no plating that bears: nothing to draw (logged and counted by
 			# the hull); the battle keeps its own timing for the hits (battle.gd: 0.3 s with no impact times)
@@ -381,7 +382,8 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 			print("[fx] shot %d %s from %s hit %s (rel %s) n %s shield %s miss %s sec %s" % [i, lk, str(from), str(tgt["p"]),
 				str((tgt["p"] as Vector3) - tp), str(tgt["n"]), str(tgt.get("shield", false)), str(tgt.get("miss", false)),
 				str(hd.get("section", ""))])
-		var r = _shot(fx, lk, kind, w, i, total, from, m["n"], tgt, T0 + float(m.get("lead", 0.0)), col, fac, A, Tg, hd, ka, kt, faction, pattern[i], rhythm, hero_torp, last_guided_hit)
+		var mouth_forward: Vector3 = m.get("mouth_forward", Vector3.ZERO)
+		var r = _shot(fx, lk, kind, w, i, total, from, m["n"], tgt, T0 + float(m.get("lead", 0.0)), col, fac, A, Tg, hd, ka, kt, faction, pattern[i], rhythm, hero_torp, last_guided_hit, mouth_forward)
 		if hit and guided:
 			last_guided_hit = float(r[3])
 		var gun := int(m.get("tur", -1))
@@ -404,7 +406,10 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 			A.hull.turret_fire(gun, fire_at, TURRET_LIGHT_KICK * ka_geo, false)
 		if gun >= 0:
 			tur_last[gun] = maxf(float(tur_last.get(gun, -INF)), fire_at)
-		froms.append({"p": from, "tur": int(m.get("tur", -1))})
+		var origin := {"p": from, "tur": gun}
+		if not mouth_forward.is_zero_approx():
+			origin["seat"] = m["seat"]
+		froms.append(origin)
 		impacts.append(float(r[0]) - T0)
 		fires.append(float(r[2]) - T0)
 		done = maxf(done, float(r[1]) - T0)
@@ -530,7 +535,8 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 # One shot: fire, travel, impact. Returns [first impact, end, fire, body arrival] on the effect clock.
 static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Vector3, mn: Vector3, tg: Dictionary, T0: float,
 		col: Color, fac: Dictionary, A, Tg, hd: Dictionary, ka: float, kt: float, faction := "voidsworn",
-		variation: Dictionary = {}, rhythm: RandomNumberGenerator = null, hero_torp := false, last_guided_hit := -INF) -> Array:
+		variation: Dictionary = {}, rhythm: RandomNumberGenerator = null, hero_torp := false, last_guided_hit := -INF,
+		mouth_forward := Vector3.ZERO) -> Array:
 	if rhythm == null:
 		rhythm = _volley_rng(fx)
 	var beat: float = float(variation.get("phase", i))
@@ -752,7 +758,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 		"tendril":
 			# Acid Thorns (issue 1877, R437): one built bone thorn a shot (fx_acid_thorn.gd); the old tendril lash is gone
 			tg["mark_look"] = "thorn"  # the etched burn, no drawn spines: the built thorn is the spine (issue 1877)
-			var cr: Array = THORN.shot(fx, from, mn, to, T0, beat, col, ka, A, tg, hull_delay)
+			var cr: Array = THORN.shot(fx, from, mn, to, T0, beat, col, ka, A, tg, hull_delay, mouth_forward)
 			tf = cr[0]
 			ti = cr[1]
 			tend = cr[2]
