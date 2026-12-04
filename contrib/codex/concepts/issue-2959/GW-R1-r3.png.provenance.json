@@ -1,0 +1,114 @@
+{
+  "source_commit": "61f346e28a350e77ee114b87200ebef861f60c64",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "GW-R1-r3.png",
+  "date": "2026-12-04T21:41:06Z",
+  "sources": [
+    {
+      "source_commit": "61f346e28a350e77ee114b87200ebef861f60c64",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "GW-W1-iris-r2.png",
+      "source_commit": "61f346e28a350e77ee114b87200ebef861f60c64",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-04T21:29:12Z",
+      "image_sha256": "656293c0db907662f3550d53de895d3a46d417d29ecbba32fe761331150e206b",
+      "sources": [
+        {
+          "source_commit": "61f346e28a350e77ee114b87200ebef861f60c64",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "GW-combo-r2.png",
+      "source_commit": "61f346e28a350e77ee114b87200ebef861f60c64",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-04T21:29:12Z",
+      "image_sha256": "9dfa8e69001c5b24f87c846aa08a0a7a86df3d3dfbd2c8c3090d924dab102490",
+      "sources": [
+        {
+          "source_commit": "61f346e28a350e77ee114b87200ebef861f60c64",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ],
+  "commit_label_only": true,
+  "stamp_box": [
+    0,
+    622,
+    552,
+    720
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "f8a7e5c625aeabe6b3f81c4f95be93ba3e86cc43e10dfbe7df6791ef1c2cfe77"
+  ],
+  "stamp_template_sha256": "f8a7e5c625aeabe6b3f81c4f95be93ba3e86cc43e10dfbe7df6791ef1c2cfe77",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABhElEQVR4nO3XMREAIBADwQcFNLT4l4mLq3YNpLzJOvcNAFR2tgQAwgNAzeMBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeACY0gdorQEHIqUUkAAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "922423a9eaf8463c0b981955a5da03bb431d6157f4c7e766b422bbc792a044cf",
+  "concept": {
+    "label": "concept, not in game",
+    "issue": 2959,
+    "run": 3,
+    "checkout_base": "c62d0c9aed204fffb61f51b2a11790fdd4b055d9",
+    "generator": "Codex built-in image generation",
+    "reference": {
+      "pull_request": 2921,
+      "relay": "pc-out-2914r4",
+      "path": "out_20261204_r4_58642893/frames/after_intact_I15_11__c26.png",
+      "sha256": "b05c0d2b3650694f48efdea195b17a05107699165300fd86b9c3eb2a398293ea"
+    },
+    "iris_reference": {
+      "picture": "docs/shots/issue-2959/GW-W1-iris-r2.png",
+      "run_2_rest_render_sha256": "934212ef75ed4806eabc23e2dd2a21d41c434aabc2968694ee3eb9c6035f3492"
+    },
+    "composition": "Generated muzzle crops only, composited onto approved cam 26. Original dome locked. Run 2 Iris remains fixed. Arrows mark intended limits, not measured in-game articulation.",
+    "studies": [
+      {
+        "code": "GW-R1",
+        "pose": "01  AT REST",
+        "prompt": "Make ONE landscape high fidelity close-up reference edit of this fictional glass spacecraft, not a triptych. Keep composition. At x=285,y=326 and x=584,y=356 on this 918x603 source add one tiny flat wide sculpted ivory pearl muzzle at each outboard shoulder. Two shallow engraved flutes mark each blunt low optical wedge, machined in polished pearl blending with the skin. No long barrels, tongues, fingers, claws or cuts. Just a tiny part of the rib skin crests up and bends. Each wedge ends in a discreet purple bright end-face like a slim embedded line, not glass gemstone and not amber. Action and exact stance: a diagonal outward lean, left points down-left and right points down-right. Do not add anything to the center purple dome or modify it. Exact color and layout after local edits. No text.",
+        "sha256": "6d1c06d99eb6a0a8b73c94f751d55a26b8e7e02d2b28a45582a62857f135fd86"
+      },
+      {
+        "code": "GW-R1",
+        "pose": "02  FORWARD LIMIT  /  0°",
+        "prompt": "Make ONE landscape high fidelity close-up reference edit of this fictional glass spacecraft, not a triptych. Keep composition. At x=285,y=326 and x=584,y=356 on this 918x603 source add one tiny flat wide sculpted ivory pearl muzzle at each outboard shoulder. Two shallow engraved flutes mark each blunt low optical wedge, machined in polished pearl blending with the skin. No long barrels, tongues, fingers, claws or cuts. Just a tiny part of the rib skin crests up and bends. Each wedge ends in a discreet purple bright end-face like a slim embedded line, not glass gemstone and not amber. Action and exact stance: both flattened darts point lower-left, and the purple end faces to the lower left of each wedge. Do not add anything to the center purple dome or modify it. Exact color and layout after local edits. No text.",
+        "sha256": "4c44352dc70edc4b01f5d65e324d769f021c8d15804148f6b84337dfff1af0c6"
+      },
+      {
+        "code": "GW-R1",
+        "pose": "03  AFT LIMIT  /  180°",
+        "prompt": "Make ONE landscape high fidelity close-up reference edit of this fictional glass spacecraft, not a triptych. Keep composition. At x=285,y=326 and x=584,y=356 on this 918x603 source add one tiny flat wide sculpted ivory pearl muzzle at each outboard shoulder. Two shallow engraved flutes mark each blunt low optical wedge, machined in polished pearl blending with the skin. No long barrels, tongues, fingers, claws or cuts. Just a tiny part of the rib skin crests up and bends. Each wedge ends in a discreet purple bright end-face like a slim embedded line, not glass gemstone and not amber. Action and exact stance: both flattened darts point towards the top-right corner of the image. This is critical: both violet end faces sit at the UPPER RIGHT end of each little pearl feature. Do not add anything to the center purple dome or modify it. Exact color and layout after local edits. No text.",
+        "sha256": "84ccefed46998a21a3e4ad5202d6a695b9abba6d9773e3a4a59309cb1acb2bd2"
+      }
+    ]
+  }
+}
