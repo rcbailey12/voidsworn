@@ -3459,13 +3459,13 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 				hi -= 1
 	var kit := false
 	if (authored or kind != CAP_FLESH) and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
-		kit = _section_kit(cap, pc, outline, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
+		kit = _section_kit(cap, pc, outline, inset, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
 	if not kit and (torn or not authored):
 		# Legacy shells are sealed at the lip. It also closes slivers that cannot fit any interior relief.
 		for i in range(0, indices.size(), 3):
 			_cap_tri(cap, inset[indices[i]], inset[indices[i + 1]], inset[indices[i + 2]], Color(0.9, 0, 0, 1))
 	if not authored and kind == CAP_FLESH and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
-		_section_kit(cap, pc, outline, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
+		_section_kit(cap, pc, outline, inset, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
 	var edge_col := CAP_LIP if torn and kind != CAP_FLESH else CAP_LIP_INSET
 	for i in outline.size():
 		var j := (i + 1) % outline.size()
@@ -3746,7 +3746,7 @@ static func _section_shell(pc: Dictionary, abort: CutAbort) -> TriangleMesh:
 
 # The torn hull keeps the actual kit rooms. Where a break needs a new wall, fit the Interior Kit V2 section
 # profiles (girders, bulkhead pass-through and collared machinery) to the real opening and skin.
-static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3Array, indices: PackedInt32Array,
+static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3Array, rim: PackedVector3Array, indices: PackedInt32Array,
 		polygon: PackedVector2Array, centre: Vector3, x: Vector3, y: Vector3, inward: Vector3, lip_depth: float,
 		bounds: AABB, quantum: float, abort: CutAbort) -> bool:
 	var rect := Rect2(polygon[0], Vector2.ZERO)
@@ -3776,52 +3776,108 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 	fit.envelope = cap.get("envelope")
 	if not cap.has("shell"): cap["shell"] = _section_shell(pc, abort)
 	fit.shell = cap["shell"]
-	var covered := false
-	var clearance: GlassCutClearance
-	var gap := maxf(maxf(fit.depth * 0.035, quantum * 12.0), float(pc.get("L", 1.0)) * 0.002)
 	var faction := str(pc.get("faction", "voidsworn"))
+	if faction.is_empty(): faction = "voidsworn"
 	var bend := float(RUPTURE.interior_of(faction).get("cut", {}).get("bend", 0.0))
-	for footprint in inset:
-		if abort != null and abort.cancelled(): return covered
+	if abort != null and abort.cancelled(): return false
+	if kind != CAP_FLESH:
 		var first: int = cap["v"].size()
-		if (authored or kind != CAP_FLESH) and not _section_loft(cap, fit, footprint, 0.83 if kind == CAP_FLESH else 0.88, 0.97, CAP_WALL): continue
-		covered = true
+		if not _section_recess(cap, fit, outline, rim, polygon, indices, inset, abort): return false
 		if kind == CAP_GLASS and authored:
-			var walls: PackedVector3Array = cap["v"].slice(first)
-			if clearance == null:
-				clearance = GlassCutClearance.new()
-				clearance.centre = centre
-				clearance.x = x
-				clearance.y = y
-				clearance.inward = inward
-				clearance.mouths = clearance.faces(faces, 1.0, gap * 2.0)
-				clearance.bounds = AABB(outline[0], Vector3.ZERO)
-				for p in outline: clearance.bounds = clearance.bounds.expand(p)
-			clearance.walls.append_array(clearance.faces(walls, -1.0, gap))
+			var walls: PackedVector3Array = cap["v"].slice(first, first + indices.size())
+			var gap := maxf(maxf(fit.depth * 0.035, quantum * 12.0), float(pc.get("L", 1.0)) * 0.002)
+			var clearance := GlassCutClearance.new()
+			clearance.centre = centre
+			clearance.x = x
+			clearance.y = y
+			clearance.inward = inward
+			clearance.mouths = clearance.faces(faces, 1.0, gap * 2.0)
+			clearance.bounds = AABB(outline[0], Vector3.ZERO)
+			for p in outline: clearance.bounds = clearance.bounds.expand(p)
+			clearance.walls = clearance.faces(walls, -1.0, gap)
 			for p in walls: clearance.bounds = clearance.bounds.expand(p)
-		if kind == CAP_FLESH:
-			# The old hulls have no authored bone; put two curved struts in the membrane opening.
-			if not authored: _section_bone(cap, fit, footprint, rect, narrow)
-			continue
-		_section_liner(cap, fit, footprint, rect.get_center())
-		_section_modules(cap, fit, footprint, rect, narrow, kind == CAP_GLASS, faction, bend)
-	if clearance != null and not clearance.walls.is_empty():
-		clearance.bounds = clearance.bounds.grow(gap * 2.0)
-		cap.get_or_add("glass_clear", []).append(clearance)
+			if not clearance.walls.is_empty():
+				clearance.bounds = clearance.bounds.grow(gap * 2.0)
+				cap.get_or_add("glass_clear", []).append(clearance)
+		for footprint in inset:
+			if abort != null and abort.cancelled(): break
+			_section_modules(cap, fit, footprint, rect, narrow, kind == CAP_GLASS, faction, bend)
+		return true
+	var covered := false
+	for footprint in inset:
+		if abort != null and abort.cancelled(): break
+		if authored and not _section_loft(cap, fit, footprint, 0.83, 0.97, CAP_WALL): continue
+		covered = true
+		# The old hulls have no authored bone; put two curved struts in the membrane opening.
+		if not authored: _section_bone(cap, fit, footprint, rect, narrow)
 	return covered
 
 
-static func _section_liner(cap: Dictionary, fit: SectionFit, footprint: PackedVector2Array, centre: Vector2) -> void:
-	for i in footprint.size():
-		var a := footprint[i]
-		var b := footprint[(i + 1) % footprint.size()]
-		var near_a := fit.point(a, 0.13)
-		var near_b := fit.point(b, 0.13)
-		# The liner turns inward after the narrow rim, so it reads even straight into a break.
-		var far_a := fit.point(a.lerp(centre, 0.055), 0.86)
-		var far_b := fit.point(b.lerp(centre, 0.055), 0.86)
-		_section_tri(cap, fit, near_a, far_b, near_b, CAP_WALL, 0.13, 0.86, 0.13)
-		_section_tri(cap, fit, near_a, far_a, far_b, CAP_WALL, 0.13, 0.86, 0.86)
+# The rim, liner and backing share the same ordered vertices. The recessed bay closes the cut itself,
+# not just the inset footprint that holds the freestanding modules.
+static func _section_recess(cap: Dictionary, fit: SectionFit, outline: PackedVector3Array, rim: PackedVector3Array,
+		polygon: PackedVector2Array, indices: PackedInt32Array, inset: Array[PackedVector2Array], abort: CutAbort) -> bool:
+	var winding := 0.0
+	var scale := 0.90
+	for i in polygon.size():
+		var side := polygon[i].cross(polygon[(i + 1) % polygon.size()])
+		if is_zero_approx(side): continue
+		if winding != 0.0 and side * winding < 0.0:
+			# The centre cannot see every edge. Use the local inset instead of crossing a notch.
+			scale = 1.0
+			break
+		winding = signf(side)
+	var mouth := PackedVector3Array()
+	var back := PackedVector3Array()
+	var has_depth := false
+	for i in polygon.size():
+		if (i & 63) == 0 and abort != null and abort.cancelled(): return false
+		var edge := polygon[i]
+		var q := edge * scale if scale < 1.0 else _section_inset_point(edge, inset)
+		var p := fit.point(q, 0.88)
+		# Pull both sides of the liner inside tapered skin before welding it to the lip.
+		var lip := fit.point(edge.lerp(q, 0.38), 0.13)
+		if not fit.inside(lip): lip = outline[i].move_toward(lip, fit.quantum * 4.0)
+		if not fit.inside(p):
+			# Step back toward the skin at a tight corner without punching a hole in the backing.
+			for depth in [0.66, 0.44, 0.22]:
+				p = fit.point(q, depth)
+				if fit.inside(p): break
+			# Where no depth fits, taper the liner back to the existing skin edge.
+			if not fit.inside(p): p = outline[i].move_toward(p, fit.quantum * 8.0)
+		has_depth = has_depth or (p - fit.point(q, 0.0)).dot(fit.inward) > fit.quantum * 2.0
+		mouth.append(lip)
+		back.append(p)
+	if not has_depth: return false
+	var patch := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	var wall := Color(CAP_WALL.r, CAP_WALL.g, 0.88)
+	for i in range(0, indices.size(), 3):
+		_cap_tri(patch, back[indices[i]], back[indices[i + 1]], back[indices[i + 2]], wall)
+	var near := Color(CAP_WALL.r, CAP_WALL.g, 0.13)
+	var far := Color(CAP_WALL.r, CAP_WALL.g, 0.86)
+	for i in mouth.size():
+		var j := (i + 1) % mouth.size()
+		_cap_tri(patch, mouth[i], mouth[j], back[j], near, near, far)
+		_cap_tri(patch, mouth[i], back[j], back[i], near, far, far)
+	# If the fit rejected a face, let the caller use the complete shallow seal, never a partial bay.
+	if patch["v"].size() != indices.size() + rim.size() * 6: return false
+	for i in rim.size(): rim[i] = mouth[i]
+	for key in patch: cap[key].append_array(patch[key])
+	return true
+
+
+static func _section_inset_point(edge: Vector2, inset: Array[PackedVector2Array]) -> Vector2:
+	var nearest := edge
+	var best := INF
+	for footprint in inset:
+		for i in footprint.size():
+			var p := Geometry2D.get_closest_point_to_segment(edge, footprint[i], footprint[(i + 1) % footprint.size()])
+			var d := edge.distance_squared_to(p)
+			if d >= best: continue
+			best = d
+			nearest = p
+	# Retain a little of the original edge so two rim vertices cannot collapse onto one inset corner.
+	return edge.lerp(nearest, 0.90)
 
 
 static func _section_modules(cap: Dictionary, fit: SectionFit, footprint: PackedVector2Array, rect: Rect2,
@@ -3891,10 +3947,11 @@ static func _section_members(cap: Dictionary, fit: SectionFit, footprint: Packed
 static func _section_profile(cap: Dictionary, fit: SectionFit, footprint: PackedVector2Array, profile: PackedVector2Array,
 		front: float, back: float, role: Color) -> void:
 	for clipped in Geometry2D.intersect_polygons(footprint, profile):
-		_section_loft(cap, fit, clipped, front, back, role)
+		_section_loft(cap, fit, clipped, front, back, role, true)
 
 
-static func _section_loft(cap: Dictionary, fit: SectionFit, ring: PackedVector2Array, front: float, back: float, role: Color) -> bool:
+static func _section_loft(cap: Dictionary, fit: SectionFit, ring: PackedVector2Array, front: float, back: float, role: Color,
+		whole := false) -> bool:
 	var tris := Geometry2D.triangulate_polygon(ring)
 	if tris.is_empty(): return false
 	var a := PackedVector3Array()
@@ -3911,6 +3968,10 @@ static func _section_loft(cap: Dictionary, fit: SectionFit, ring: PackedVector2A
 		var j := (i + 1) % ring.size()
 		_section_tri(cap, fit, a[i], b[i], b[j], role, front, back, back)
 		_section_tri(cap, fit, a[i], b[j], a[j], role, front, back, front)
+	# Keep a fitted module only when all of its faces fit. A clipped face cannot be left open.
+	if whole and cap["v"].size() - first != (tris.size() + ring.size() * 3) * 2:
+		for key in ["v", "n", "c"]: cap[key].resize(first)
+		return false
 	return true
 
 
