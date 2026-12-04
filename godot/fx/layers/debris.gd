@@ -11,7 +11,7 @@ const PILOT := preload("res://fx/layers/pilot.gd")
 #   death_cloud  the core throw of a big death (fx_death.gd _throw_frags): the same graded throw out of the bite, painted
 #                from the hull, on top of today's physics plates; Glasswrights throw panes and splinters of glass.
 #   dress_plate  the pooled physics plates: the ship's own metal (not near-black), a hot torn rim that cools white-gold,
-#                faction rim, dark; Glasswright plates are pale glass that holds its stored light and glints.
+#                faction rim, dark; Glasswright plates match the hull and catch light briefly on the cut edge.
 # It draws from its own random sequence, so the other layers' random draws stay the same with this layer on.
 
 const POOLS := preload("res://fx/fx_pool.gd")
@@ -142,7 +142,7 @@ static func _profile(r: RandomNumberGenerator, glass: bool, rib: bool) -> int:
 # Replaces the body of fx_weapons.gd _throw_debris for plate and glass targets (the Chorus "drop" branch stays today's).
 # Same contract: everything leaves the struck face, outward of the plate; heat only on hot-plate metal; logged as "debris".
 static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k: float, count: int, speed: float, size: float,
-		heat: float, fam: String, faction: String, macro: bool, target, response: Dictionary) -> void:
+		heat: float, fam: String, faction: String, macro: bool, target, response: Dictionary, surface_frame = null) -> void:
 	var r := _rng(p, T)
 	var glass: bool = response.debris == "glass"
 	var hot: bool = response.get("hot_plate", false)
@@ -155,7 +155,8 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 		n_lead = 1
 		n_mid = 1
 		n_chip = 2
-	var finish := FRAGMENTS.source(target, p, n)
+	var surface_origin := surface_frame is Transform3D
+	var finish := FRAGMENTS.source(target, p, n) if not surface_origin or W._pilot_hull_present(target) else {}
 	(fx.pools["plate"] as FRAGMENTS.Pool).bind_finish(finish, fx.now, T + 7.0)
 	# a tangent frame on the plate, so the plates peel along it and the chips fan across it
 	var t1 := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
@@ -166,7 +167,8 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 		var a := r.randf() * TAU
 		var tang := t1 * cos(a) + t2 * sin(a)
 		var v := _out(n, axis_n * 0.35 + tang * 0.75 + n * 0.45, 0.35) * speed * k * r.randf_range(0.12, 0.22)
-		var o := p + (n * 0.12 + tang * 0.22) * k
+		var o := p if surface_origin else p + (n * 0.12 + tang * 0.22) * k
+		if surface_origin: fx.record_surface_origin(target, "hit debris", o, surface_frame)
 		var sz := size * k * (r.randf_range(4.3, 5.0) if j == 0 else r.randf_range(3.4, 4.0))
 		var spin := r.randf_range(0.7, 1.8) * (1.0 if r.randf() < 0.5 else -1.0)
 		_emit(fx, r, o, T + 0.03 + r.randf() * 0.05, r.randf_range(5.0, 6.5), v, sz, heat * 0.45 if hot else 0.0,
@@ -175,7 +177,9 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 	# 2) mid plates and ribs: thrown out of the hole in a wide cone, tumbling
 	for j in n_mid:
 		var v := _out(n, axis_n + _rdir(r) * 0.75, 0.3) * speed * k * r.randf_range(0.3, 0.6)
-		var o := p + (n * 0.14 + _rdir(r).slide(n) * 0.12) * k
+		var spread := _rdir(r).slide(n)
+		var o := p if surface_origin else p + (n * 0.14 + spread * 0.12) * k
+		if surface_origin: fx.record_surface_origin(target, "hit debris", o, surface_frame)
 		var sz := size * k * r.randf_range(2.2, 3.2)
 		var spin := r.randf_range(2.5, 5.5) * (1.0 if r.randf() < 0.5 else -1.0)
 		_emit(fx, r, o, T + 0.01 + r.randf() * 0.04, r.randf_range(3.2, 5.0), v, sz, heat * 0.75 if hot else 0.0,
@@ -184,7 +188,8 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 	# 3) chips: small, fast, hot first and cooling, spinning hard, in a tighter cone along the blow
 	for j in n_chip:
 		var v := _out(n, axis_n + _rdir(r) * 0.5, 0.25) * speed * k * r.randf_range(0.6, 1.15)
-		var o := p + n * 0.16 * k
+		var o := p if surface_origin else p + n * 0.16 * k
+		if surface_origin: fx.record_surface_origin(target, "hit debris", o, surface_frame)
 		var sz := size * k * r.randf_range(0.9, 1.7) * (0.8 if glass else 1.0)
 		var spin := r.randf_range(7.0, 14.0) * (1.0 if r.randf() < 0.5 else -1.0)
 		_emit(fx, r, o, T + r.randf() * 0.03, r.randf_range(1.4, 2.8), v, sz, heat if hot else 0.0,
@@ -196,17 +201,25 @@ static func hit_debris(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 
 # The core throw out of the bite (fx_death.gd _throw_frags): today's physics plates (same calls, same counts) plus a
 # graded cloud of pooled fragments painted from the hull at the bite. p is just outside the bite, out_w its outward.
-static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3, big: bool) -> void:
+static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3, big: bool, frame = null) -> void:
+	# The real cut supplies all solid glass. A full-size second hull of pilot plates hides it.
+	if D._glass_shard_death(s): return
 	var L: float = s.hull.L
 	var key := PILOT.death_key(s)
-	if not key.is_empty() and PILOT.fracture(fx, key, s.xf(), L, inherited):
+	var pose: Transform3D = frame if frame is Transform3D else s.xf()
+	var on_surface: bool = frame is Transform3D and D._pilot_surface_death(s)
+	if D._sunward_tear(s):
+		if PILOT.fracture(fx, s, key, pose, inherited, p):
+			if on_surface: fx.record_surface_origin(s, "death debris", p, pose)
+		else:
+			D._spawn_pilot_fallback(fx, s, p, inherited + out_w, L * 0.03, D.STORY_DEBRIS_DAMP, frame)
 		return
 	if fx.death_story:
-		D._spawn_ship_debris(fx, s, p, inherited, 6 if big else 4, L * 0.012, D.STORY_DEBRIS_DAMP)
-		D._spawn_ship_debris(fx, s, p, inherited, 2, L * 0.03, D.STORY_DEBRIS_DAMP)
+		D._spawn_ship_debris(fx, s, p, inherited, 6 if big else 4, L * 0.012, D.STORY_DEBRIS_DAMP, false, frame)
+		D._spawn_ship_debris(fx, s, p, inherited, 2, L * 0.03, D.STORY_DEBRIS_DAMP, false, frame)
 	else:
-		D._spawn_ship_debris(fx, s, p, inherited, 10 if big else 7, L * 0.012, 0.0)
-		D._spawn_ship_debris(fx, s, p, inherited, 4 if big else 3, L * 0.03, 0.0)
+		D._spawn_ship_debris(fx, s, p, inherited, 10 if big else 7, L * 0.012, 0.0, false, frame)
+		D._spawn_ship_debris(fx, s, p, inherited, 4 if big else 3, L * 0.03, 0.0, false, frame)
 	if not fx.pools.has("plate"):
 		return
 	var T: float = fx.now
@@ -219,8 +232,6 @@ static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3
 	var hot: bool = s.faction in ["voidsworn", "corsair"]
 	var paint: Color = s.fac.get("fragment_paint", Color(0.20, 0.21, 0.22))
 	if glass:
-		# cool pearl glass, a touch blue, so the panes read as glass against the pale hull and not as paper
-		paint = paint.lerp(Color(0.74, 0.84, 0.96), 0.4)
 		# whole panes shear off too: three more of the big pooled plates (dressed as glass by dress_plate)
 		D._spawn_ship_debris(fx, s, p, inherited, 3, L * 0.03, D.STORY_DEBRIS_DAMP if fx.death_story else 0.0)
 	var out := out_w
@@ -232,7 +243,8 @@ static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3
 	var n_lead := 3 if big else 2
 	var n_mid := int(round((10 if not glass else 12) * share))
 	var n_chip := int(round((22 if not glass else 44) * share))
-	var origin := p - out * L * 0.02
+	var origin := p if on_surface else p - out * L * 0.02
+	if on_surface: fx.record_surface_origin(s, "death debris", origin, pose)
 	# lateral, in the board plane: the cloud spreads round the break, mostly forward out of the bite
 	var side := out.cross(Vector3.UP).normalized()
 	var dirf := func(bias: float) -> Vector3:
@@ -244,14 +256,14 @@ static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3
 		var d: Vector3 = dirf.call(0.8)
 		var v: Vector3 = inherited + d * L * r.randf_range(0.05, 0.10)
 		var sz := L * r.randf_range(0.038, 0.05) * (0.8 if glass else 1.0)
-		_emit(fx, r, origin + d * L * 0.02, T + r.randf() * 0.06, r.randf_range(7.0, 9.0), v, sz,
+		_emit(fx, r, origin if on_surface else origin + d * L * 0.02, T + r.randf() * 0.06, r.randf_range(7.0, 9.0), v, sz,
 			0.5 if hot else 0.0, r.randf_range(0.5, 1.4) * (1.0 if r.randf() < 0.5 else -1.0), 0.45, paint,
 			_profile(r, glass, false), true, finish)
 	for j in n_mid:
 		var d: Vector3 = dirf.call(0.5)
 		var v: Vector3 = inherited + d * L * r.randf_range(0.12, 0.26)
 		var sz := L * r.randf_range(0.018, 0.032) * (0.85 if glass else 1.0)
-		_emit(fx, r, origin + d * L * 0.015, T + r.randf() * 0.05, r.randf_range(4.5, 6.5), v, sz,
+		_emit(fx, r, origin if on_surface else origin + d * L * 0.015, T + r.randf() * 0.05, r.randf_range(4.5, 6.5), v, sz,
 			0.8 if hot else 0.0, r.randf_range(2.0, 5.0) * (1.0 if r.randf() < 0.5 else -1.0), 0.6, paint,
 			_profile(r, glass, j % 2 == 0), false, finish)
 	for j in n_chip:

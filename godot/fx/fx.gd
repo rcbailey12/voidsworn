@@ -15,6 +15,7 @@ const HULL := preload("res://fx/fx_hull.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const PILOT := preload("res://fx/layers/pilot.gd")
 const BOARDING := preload("res://fx/fx_boarding.gd")
 const EVENT_PATHS := preload("res://fx/fx_event_paths.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
@@ -234,6 +235,8 @@ var fx_atlas := ""
 # landed more than a small share of that ship's hull length from its real plating (see record_spawn).
 var check_radius := false
 var effect_spawns: Array = []
+# Optional headless probe. Each row keeps the real hull and the emission point in its analysis frame.
+var surface_origins: Variant = null
 var well = Vector3.INF     # the dead star, when the board has one (world.gd sets it): tidal deaths fall toward it
 var event_paths := EVENT_PATHS.new()
 var dstate = {}
@@ -1036,6 +1039,7 @@ func spark(p: Vector3, t: float, life: float, faction: String, intensity: float,
 		vel: Vector3, drag := 0.0, wpx := 0.0, lpx := 0.0, role := SparkRole.HULL, tint := Color.TRANSPARENT) -> void:
 	if closed or not p.is_finite() or not vel.is_finite() or life <= 0.0 or intensity <= 0.0:
 		return
+	if role == SparkRole.DEATH and faction == "ithar": return
 	var data := spark_particle(p, t, life, faction, intensity, shutter, width * unit, vel, drag, wpx, lpx, role, 0.0, tint)
 	if not data.is_empty():
 		(pools["stk"] as POOLS.Pool).emit(data)
@@ -1812,7 +1816,8 @@ func prioritize_death_pieces(ship: SHIP, job: Dictionary) -> void:
 				_piece_builds.push_front(_piece_builds.pop_at(i))
 			return
 	# A death with base geometry needs an actual queue entry, not just a priority flag.
-	if job.get("out") != null and job.has("meshes") and not job.get("built", false):
+	var painting: bool = job.has("paint_next") and not job.get("paint_ready", false)
+	if job.get("out") != null and job.has("meshes") and (not job.get("built", false) or painting):
 		queue_death_pieces(ship, job)
 
 
@@ -2104,6 +2109,7 @@ func add_ship(id: String, root: Node3D, info := {}) -> void:
 	# Issue 462 (deaths_and_hits.md): a cruiser parts into two halves, a capital into three pieces.
 	s.set_meta("death_cut_count", 2 if s.death_tier == "capital" else 1)
 	ships[id] = s
+	PILOT.cache_fallback_finish(self, s)
 	var t_col := Time.get_ticks_usec()
 	DEATH.add_collider(self, s)
 	if s.hull_pivot != null and s.has_meta("collider"):
@@ -2288,6 +2294,11 @@ func stray_spawns() -> Array:
 		if float(e[1]) > float(e[2]):
 			out.append(e[0])
 	return out
+
+
+func record_surface_origin(src: SHIP, kind: String, p: Vector3, frame: Transform3D) -> void:
+	if surface_origins is Array and src != null:
+		surface_origins.append([src.hull, kind, frame.affine_inverse() * p])
 
 
 # ---------------------------------------------------------------- weapons, shields, deaths (API.md 3 to 6)
@@ -2717,9 +2728,12 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	var cap_mesh := ArrayMesh.new()
 	cap_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, cap_arr)
 	var cap_mi := MeshInstance3D.new()
+	cap_mi.name = "DeathWarmCap"
 	cap_mi.mesh = cap_mesh
 	cap_mi.material_override = mat(DEATH.SLAG, 0)
 	tmp.add_child(cap_mi)
+	# The approved pilots also run with the experimental layer switch off.
+	dstate["pilot_warm_resources"] = PILOT.warm_draws(self, tmp)
 	var c4 = PackedFloat32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1])
 	for ci in [Mesh.ARRAY_CUSTOM0, Mesh.ARRAY_CUSTOM1, Mesh.ARRAY_CUSTOM2, Mesh.ARRAY_CUSTOM3]:
 		harr[ci] = c4

@@ -174,8 +174,7 @@ function Get-KeptWork($repo, $src, $rec, $codeDir, $export, [switch]$Slot, $Warm
   foreach ($e in ($raw -split "`0")) {
     if ($e.Length -lt 4) { continue }
     $code = $e.Substring(0, 2); $rel = $e.Substring(3)
-    # A staged change is never saved and removed: the index can hold bytes no patch of the working files shows (Artoo on
-    # PR 1498: MM after restoring only the file). Save-Leftovers refuses it, so the checkout stays.
+    # The index can hold bytes no patch of the working files shows (Artoo on PR 1498). Classify it separately.
     if ($code[0] -ne ' ' -and $code -ne '??' -and $code -ne '!!') { $keep += "staged: $rel"; continue }
     $mineFile = { $m = Get-Item -LiteralPath (Join-Path $repo $rel.Replace('/', $sep)) -Force -ErrorAction SilentlyContinue
       if ($m -is [IO.FileInfo] -and -not ($m.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $m } else { $null } }
@@ -269,13 +268,14 @@ function Get-LeftoverCap {
   if ($test -and $env:PC_TEST_LEFTOVER_CAP) { return [long]$env:PC_TEST_LEFTOVER_CAP }
   return [long]200MB
 }
-function Save-Leftovers($repo, [string[]]$work, $dest) {
+function Save-Leftovers($repo, [string[]]$work, $dest, [ref]$slotPatches) {
   # Issue 1497: a passing job nearly always leaves a few small files of its own in the checkout (build_info.json, Godot
   # .import sidecars of ship files, probe copies), and keeping 20 GB for them filled C: on Nov 21. Save them with the
   # results, read every copy back, then the checkout can go. Throws (and the checkout stays) on anything it cannot save.
-  $changed = @(); $new = @()
+  $changed = @(); $staged = @(); $new = @()
   foreach ($w in $work) {
     if ($w.StartsWith('changed: ')) { $changed += $w.Substring(9) }
+    elseif ($slotPatches -and $w.StartsWith('staged: ')) { $staged += $w.Substring(8) }
     elseif ($w.StartsWith('new: ')) {
       $rel = $w.Substring(5)
       if ($rel.EndsWith('/') -or $rel.Contains('..')) { throw "a folder of its own (a nested repo?) or odd path: $rel" }
@@ -295,11 +295,31 @@ function Save-Leftovers($repo, [string[]]$work, $dest) {
   $null = [IO.Directory]::CreateDirectory($dest)
   Assert-NoLinks $dest
   $list = @("checkout $repo", "HEAD $((Run-Git -C $repo rev-parse HEAD) | Select-Object -Last 1)")
-  if ($changed.Count) {
+  $diff = @('-C',$repo,'-c','core.quotepath=false','diff','--binary','--no-ext-diff','--no-textconv','--no-color')
+  if ($staged.Count) {
+    # A normal patch can save stage zero, not the three entries of an unresolved path. Leave those to slot recovery.
+    $unmerged = @(Run-Git -C $repo ls-files --unmerged | Where-Object { $_ })
+    if ($unmerged.Count) { throw 'staged: unresolved index entries cannot be saved as a patch' }
+    $patch = Join-Path $dest 'index.patch'
+    Run-Git @diff --cached ('--output=' + $patch) HEAD | Out-Null
+    $indexBytes = (Get-Item -LiteralPath $patch -ErrorAction Stop).Length
+    if (-not $indexBytes) { throw 'no staged changes were written to index.patch' }
+    $slotPatches.Value += $patch
+    $bytes += $indexBytes
+    if ($bytes -gt $cap) { throw ("index.patch brings the saved files to {0:N0} MB, more than {1:N0} MB" -f ($bytes / 1MB), ($cap / 1MB)) }
+    foreach ($rel in $staged) { $list += "staged (in index.patch): $rel" }
+    $list += 'Apply index.patch to HEAD first, then changes.patch if nonempty.'
+  }
+  if ($changed.Count -or $staged.Count) {
     $patch = Join-Path $dest 'changes.patch'
-    Run-Git -C $repo -c core.quotepath=false diff --binary ('--output=' + $patch) HEAD | Out-Null
+    # With index.patch present, save worktree changes relative to the index, not to HEAD.
+    $worktreeDiff = $diff + ('--output=' + $patch)
+    if (-not $staged.Count) { $worktreeDiff += 'HEAD' }
+    Run-Git @worktreeDiff | Out-Null
     if (-not (Test-Path -LiteralPath $patch -PathType Leaf)) { throw 'no changes.patch was written' }
-    $bytes += (Get-Item -LiteralPath $patch).Length
+    $patchBytes = (Get-Item -LiteralPath $patch).Length
+    if ($slotPatches -and $patchBytes) { $slotPatches.Value += $patch }
+    $bytes += $patchBytes
     if ($bytes -gt $cap) { throw ("changes.patch brings the saved files to {0:N0} MB, more than {1:N0} MB" -f ($bytes / 1MB), ($cap / 1MB)) }
     foreach ($rel in $changed) { $list += "changed (in changes.patch): $rel" }
   }
@@ -312,7 +332,7 @@ function Save-Leftovers($repo, [string[]]$work, $dest) {
     $list += "copied $h $($files[$i].Length) $($new[$i])"
   }
   [IO.File]::WriteAllLines((Join-Path $dest 'leftovers.txt'), [string[]]$list)
-  return ("saved {0} changed and {1} new file(s), {2:N1} MB, to {3}" -f $changed.Count, $new.Count, ($bytes / 1MB), $dest)
+  return ("saved {0} changed and {1} new file(s), {2:N1} MB, to {3}" -f ($changed.Count + $staged.Count), $new.Count, ($bytes / 1MB), $dest)
 }
 function Remove-LinkSafeTree($root) {
   # scratch_done.ps1's walk: a link is removed as a link and never followed; read-only files (git packs) are cleared first.
@@ -1613,9 +1633,11 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
       if ($u.attempt -and $u.name -match '\A[A-Za-z0-9_-]+\z' -and -not (Get-AttemptProblem $u.attempt)) { $dest = Join-Path (Join-Path $u.attempt "out_$($u.name)") 'slot_leftovers' }
       else { $dest = Join-Path $dir ('leftovers_' + [DateTime]::UtcNow.ToString('yyyyMMdd_HHmmss')) }
       if (Test-Path -LiteralPath $dest) { $dest = $dest + '_' + [DateTime]::UtcNow.ToString('HHmmssfff') }
-      try { Write-Output (Save-Leftovers $repo $work $dest) }
+      $patches = @()
+      try { Write-Output (Save-Leftovers $repo $work $dest ([ref]$patches)) }
       catch {
-        if (-not (Move-ReleasedSlotRepo $dir)) { Set-SlotHold $dir "the last job's leftovers in $repo could not be saved ($($_.Exception.Message)); the slot is kept as it is" $u $attempt }
+        $saved = if ($patches.Count) { "; saved patches: $($patches -join ', ')" }
+        if (-not (Move-ReleasedSlotRepo $dir)) { Set-SlotHold $dir "the last job's leftovers in $repo could not be saved ($($_.Exception.Message)$saved); the slot is kept as it is" $u $attempt }
         $exists = $false
       }
     }
