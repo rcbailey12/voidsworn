@@ -1,0 +1,221 @@
+# Glasswright weapons
+
+## Run 7, Iris proof in Godot and lower ribbon shoulders
+
+The run 6 GLBs already have `iris_L1` and `iris_L2` on I8_37 and I15_11, and `iris_L1` on
+I16_11. Their `IrisOpen` shapes survive the production game-cache build. The cache test sees visible
+opaque MeshInstance3Ds at normal scale. In the Ark's run 6 cam 60 stills the closed seams are faint
+and the dark opening is visible at release, but the much larger hex draws the eye. This is not an
+export dropping the leaves. On all five run 6 lances two of eight centre rays still hit petals in
+the open Godot mesh. All five revised exports clear all eight, with eight hits when shut.
+
+The frame is the `RING_HARMONIC` FX pool. The Iris charge ring draws it before release and the
+Pulsar's travelling harmonics draw it at release. The fixed Iris skips both. Its own small glint,
+beam, impact, and no-puff behavior stay. Tracking Pulsars keep their original effects. The bevel
+faces farther up, the closed leaves have deeper spiral seams, and the open tips lift and separate.
+
+The Ark keeps the run 6 integrated crests. The upper shoulders now roll down into the mosaic
+earlier, the adjacent widths stop before each other, and the separate side leaves sink into the
+field before their exposed shoulders can cross the long rails. The long rails have inset trim,
+with the grazing edge of rail 5 inlaid directly in the pearl. On the Prism, the aft bridge crown
+widens to a shallow lens and its return stays below the pearl edge. The hull paint and lights do
+not change.
+
+For the Board capture, pass [the cam 60 rows](moments-r7.json) to the look bench with `--moments`
+and the private pilot cache. The rows repeat the run 6 `I8_37_O1_rest` and `I15_11_O1_rest` framing
+and add the missing I15_11 L2 pair.
+The aperture rows capture all five lances before the shot and at release. Compare the two rest
+rows to run 6 at the same frame, and keep the original cam 26 and 170 review before installation.
+
+Use the existing four build sheets linked below. The capital pilots use the same 4096 px pearl
+stack with four CPU samples. The Starling's checked run 6 export is unchanged. The manifest and
+check receipts are beside each private GLB.
+
+| Pilot | Triangles including mounts | GLB and maps | Normal relief | Colour contrast | Roughness spread |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| I8_37 | 414,132 | 86.25 MiB | 3.20 degrees | 0.075 | 0.068 |
+| I15_11 | 583,144 | 48.27 MiB | 2.54 degrees | 0.085 | 0.067 |
+| I16_11 | 495,548 | 44.82 MiB | 2.86 degrees | 0.069 | 0.068 |
+| ithar_GV2 | 147,700 | 13.15 MiB | 3.41 degrees | 0.022 | 0.088 |
+
+## Run 6, dorsal ribbon diagnosis, solid Iris and pearl knot lands
+
+The Ark's high separate leaf ribbons and crossing rail faces cast the dorsal bands in the grazing key.
+The matched cam 60 CPU geometry probe retained the bands with the tracking mounts hidden and with AO
+off. Turning off directional shadows removed the bands. The RGB normals show the raised edges and
+returns. The stage 7 contact triangles found a nearly coplanar lap between long ribbons 4 and 5 as well
+as runs of intersecting ribbon faces. These are geometry probes, not Godot look-bench captures.
+
+The Ark sheet still supplies its existing ribbon paths. The kit now grows the upper leaves as broad
+crests in the rails, divides the converging widths, and seats the silver inside the tapered pearl.
+The low tail supporting the fixed starboard breach stays in the same place. On the Prism, the dark
+edges were on the old silver rails and bridge shoulders, not a missing material. Both bridges now
+have a single convex pearl land and no separate silver rails. The fitted knot and its skinned root
+remain. None of these changes lifts albedo, alters the battle light or changes the pearl stack.
+
+The five fixed lance ends keep the long flutes and carry seven closed-shell pearl petals. The cut
+faces the overhead camera without turning the fitted lance. The opening is cut in the petal geometry,
+separate from the hex flash. The game still opens it on the original clock and uses the same muzzle
+fire without the smoke puff.
+
+Use the same four build sheets linked below. The private pilot manifest beside each GLB records the
+budget and required points. The receipt files beside it record the paint and contact checks. To test
+the diagnosed lap, run `ark_ridge_selftest.py` under Blender on the contact-tagged Ark GLB. It fails
+on run 5 and checks for both crossings in the dorsal crown and near-coplanar laps in the wider band.
+Use `weapon_hardpoints_selftest.py --iris-geometry` on the pilot folders to check the solid leaf shells,
+material sharing and open and shut clearances.
+
+| Pilot | Triangles including mounts | GLB and maps | Normal relief | Colour contrast | Roughness spread |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| I8_37 | 416,288 | 87.00 MiB | 3.12 degrees | 0.078 | 0.067 |
+| I15_11 | 583,144 | 47.77 MiB | 2.53 degrees | 0.085 | 0.066 |
+| I16_11 | 495,548 | 45.14 MiB | 2.86 degrees | 0.069 | 0.068 |
+| ithar_GV2 | 147,700 | 13.15 MiB | 3.41 degrees | 0.022 | 0.088 |
+
+The three capital pilots use the existing 4096 px stack with four CPU samples. The unchanged
+Starling retains its run 5 bake. The painted exports passed the surface and detail checks, stage 7
+validation and the contact sweep with no new failed joins. All five closed apertures are 0.8 percent of
+the shank width and open to 36.7 percent. The fitted frames and the A16 fixture record still match.
+Use `board/issue-2964/pilots-r6/pilots_sha256.txt` for the Board's cam 26 and 170 review. Do not install
+the private pilots before Ryan sees those views.
+
+## Run 5, longer flutes and a visible Iris
+
+Use the existing Prism, Ark, Aperture and Starling sheets linked below. The pearl paint stack and installed assets
+are unchanged. The lance heel rolls into a longer grooved shank that clears the bow. The mouth is cut upward to show
+the seven moving leaves from above. The fixed socket and shot direction do not tilt. The Prism's forward bridge is one
+convex pearl crown instead of two raised shoulders. Capital knots have fuller loops and the Starling keeps its compact
+knot. All six mounts keep their skinned roots and their own firing origins. The fixed lance still charges, fires and
+hits on the same clock. The Iris replaces the large gathering flare with a charge ring and a glint sized to the leaf
+mesh, without bringing back the muzzle puff or changing the beam and impact.
+
+The matched run 4 cam 60 probe separated the old black patches from the finish. Turning off screen-space AO left the
+patches. Turning off the directional key's shadows removed them. The hull casts the broad dorsal bands and the knot
+adds its local shadow. Raising the key shortened both without changing the paint. This probe is a diagnosis, not
+signoff on a different battle light.
+
+Use `weapon_hardpoints_selftest.py --iris-geometry` to check the shipped triangle winding, upward-facing mouth and
+open and closed aperture sizes. The run 4 Ark fails the upward-facing mouth check. Use `--run4-before` with the run 4
+pilot directory to check that each visual exit moved only along its old firing line.
+
+The private `board/issue-2964/pilots-r5` folder holds the exports, their check receipts and
+`pilots_sha256.txt`. Use these files for the Board's cam 26 and 170 review before any install (R547).
+
+| Pilot | Triangles including mounts | GLB and maps | Normal relief | Colour contrast | Roughness spread |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| I15_11 | 586,468 | 46.25 MiB | 2.34 degrees | 0.084 | 0.066 |
+| I8_37 | 489,048 | 84.33 MiB | 2.89 degrees | 0.095 | 0.066 |
+| I16_11 | 502,040 | 43.92 MiB | 2.75 degrees | 0.069 | 0.067 |
+| ithar_GV2 | 158,336 | 13.15 MiB | 3.41 degrees | 0.022 | 0.088 |
+
+The detail floors stay at 0.47 degrees, 0.020 colour contrast and 0.010 roughness spread. The Starling is
+close to its colour floor. The sheets, fitted frames and pearl stack are unchanged.
+
+## Run 4, tied knots and fluted bow lances
+
+Review the private `board/issue-2964/pilots-r4` exports. Do not install them. The Board takes cam 26 and 170 views from
+these exact GLBs and sibling maps before any final rebake or install (R547).
+
+| Pilot | Tracking ribbon knots | Fixed rolled flutes with an Iris | Export triangles | GLB and maps |
+| --- | --- | --- | ---: | ---: |
+| I15_11 Prism | O1 | L1, L2 | 574,424 | 46.34 MiB |
+| I8_37 Ark | O1, O2, O3 | L1, L2 | 455,732 | 84.57 MiB |
+| I16_11 Aperture | O1 | L1 | 490,700 | 43.70 MiB |
+| ithar_GV2 Starling | G1 | None | 147,700 | 13.15 MiB |
+
+Use the existing build sheets and pearl stack linked below. No sheet, fitted frame, or installed asset changed. The kit
+grafts both ends of each tied ribbon into the moving gun skin and seats its zero-weight rim on the hull ribbon. On the
+Prism the forward bridge retains its pearl structure but loses the old bracket-like trim and collar shoulders. The lance
+barrel grows from the bow and carries the seven-leaf Iris at its lip. Its visual exit moves straight forward on the old
+firing line. The fixed markers and no-puff fire behavior stay as before.
+
+Each pilot includes its `manifest_entry.json`, export report, stage 5 detail and surface logs, and contact report. Check
+the fitted frames and firing lines with `weapon_hardpoints_selftest.py --run4-before` against the run 2 pilot folder. Use
+`check_export.py`, `contact_check.py --weapon-sweep`, and `res://fx/test/glasswright_weapon_check.gd` for export, seating
+and fire checks. The review sheets show the new painted pilots in Blender, beside run 2 game stills for the three capital
+O1 mounts. They are not the Board's game-camera signoff.
+
+All four pilots passed stage 4 audit, stage 5 surface and detail checks, stage 7 export checks, and the contact sweep at
+rest and both ways through the turret arc. The detail floors stayed at 0.47 degrees, 0.020 colour contrast and 0.010
+roughness spread. The sweep found no new failed joins and reports nine inherited joins separately. All 53 stock fitted
+frames match exactly. The A16 fixture hash still matches without a refresh.
+
+## Run 2, grown tracking mounts
+
+The private run 2 exports are in `board/issue-2964/pilots-r2`. Use these GLBs and their sibling maps for the Board's
+cam 26, 60 and 170 review. Do not use the run 1 pilots or install the new ones before Ryan's OK (R547).
+
+Use the [Prism](../../ship_pipeline/build_sheets/ithar_GP1/README.md), [Ark](../../ship_pipeline/build_sheets/ithar_CD5/README.md),
+[Aperture](../../ship_pipeline/build_sheets/ithar_GA1/README.md) and [Starling](../../../tools/blender/build_sheets/ships/ithar_GV2.py)
+build sheets with the existing stage 5 pearl stack and stage 7 export. The sheets and hard-point table are unchanged.
+The kit tapers each mount into the local ribbon instead of lifting it on a bracket. The Ark's main gun has five shallow
+lengthwise flutes with a rounded lip, and the buds use one folded hood with a lower return. No parts were added to the
+non-weapon lenses. The five bow Irises are unchanged in the bake and now fire without the muzzle puff.
+
+| Private pilot | Triangles including mounts | GLB and maps | Normal relief | Colour contrast | Roughness spread |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| I15_11 | 573,988 | 45.54 MiB | 2.34 degrees | 0.089 | 0.067 |
+| I8_37 | 465,320 | 81.55 MiB | 2.90 degrees | 0.098 | 0.066 |
+| I16_11 | 492,744 | 42.89 MiB | 2.71 degrees | 0.069 | 0.067 |
+| ithar_GV2 | 153,200 | 11.94 MiB | 4.86 degrees | 0.034 | 0.108 |
+
+All 53 fitted frames match stock. All four pilots passed the stage 4 audit, stage 5 surface and detail checks, and stage 7
+export checks. The detail floors remain 0.47 degrees, 0.020 and 0.010. Gun paint density remains below the hull average and is
+reported in `density.json`. See each pilot's `manifest_entry.json`, export report and check logs for the full receipts.
+
+The contact sweeps found no new failed joins at rest, halfway through the turn or at either end of travel. They report
+one Ark and eight Aperture joins separately after comparing against weapons-off stock geometry. The Godot check passed
+all six tracking mounts and the five bow Irises. It tests the fitted firing origins, jammed mounts, the Starling while
+flying, and 60 consecutive steps across the rear bearing on the assembled Ark O1. The private fixed-camera clip in the
+Board's `shots` folder shows that turn from the painted export.
+
+## Run 1, first pilot set
+
+Refs #2964. Private pilots only. No installed hulls change in this run.
+
+| Hull | Bow Iris | Rolled flutes | Folded buds |
+| --- | --- | --- | --- |
+| I8_37 Ark | L1, L2 | O1 | O2, O3 |
+| I15_11 Prism | L1, L2 | | O1 |
+| I16_11 Aperture | L1 | | O1 |
+| GV2 Starling | | | G1 |
+
+The three Needle domes are removed. Lancet shards and Star torpedo, Sliver shards and the bomber tube stay as fitted.
+The Ark's drive lenses and the Aperture's hangar lenses are not weapon parts.
+
+## Method
+
+Use the [Prism sheet](../../ship_pipeline/build_sheets/ithar_GP1/README.md),
+[Ark sheet](../../ship_pipeline/build_sheets/ithar_CD5/README.md) and
+[Aperture sheet](../../ship_pipeline/build_sheets/ithar_GA1/README.md) as the starting hulls. The issue 2959 hard-point
+table replaces only their weapon geometry. The existing sheets and their historical renders are unchanged.
+
+The new rims seat on the original pearl surface, the blades retract into the bow, and the flash uses the in-skin exit.
+The old socket frames and ship fit envelope stay fixed. The tracking mounts use the stock pearl and silver paint,
+one aim joint and a fixed root. Their FX muzzle follows the joint without moving the authoring marker.
+The pilot's stage 7 `manifest_entry.json` and export report beside each GLB record the costs and point counts.
+The stage 5 detail floors stay at 0.47 degrees normal relief, 0.020 colour contrast and 0.010 roughness spread.
+
+| Private pilot | Triangles including mounts | GLB and maps | Normal relief | Colour contrast | Roughness spread |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| I15_11 | 572,324 | 45.27 MiB | 2.33 degrees | 0.089 | 0.067 |
+| I8_37 | 460,328 | 81.39 MiB | 2.88 degrees | 0.098 | 0.065 |
+| I16_11 | 491,080 | 42.89 MiB | 2.70 degrees | 0.069 | 0.067 |
+
+The gun paint-density advisory still reads below the hull average. It does not waive a detail floor. The cam review
+should check that the folds and flutes carry the same striation and sheen as their neighbours.
+
+## Review gate
+
+The checked exports and receipts are in the PC Board folder `board/issue-2964/pilots`. The four weapon exports retained
+all 53 fitted frames. The mount sweeps found no gaps at rest, at mid-travel, or at either arc limit. The stock comparison
+accounts for one inherited Ark ribbon join and eight inherited Aperture joins around its hangar trim and parked craft.
+
+Check the private GLBs with `check_export.py`, `weapon_hardpoints_selftest.py`,
+`contact_check.py --weapon-sweep`, and `res://fx/test/glasswright_weapon_check.gd`. For the Ark or Aperture, pass
+the corresponding untouched stage 7 GLB to `contact_check.py --baseline` to distinguish existing joins from new ones.
+The comparison retains any failure where the contact geometry changed or new faces became fringed.
+
+After the checks and review, the Board loads these exact GLBs and their sibling maps into a private game cache
+and captures cam 26 and 170. The pictures must identify I15_11, I8_37 and I16_11 and retain capture provenance.
+Ryan's OK goes in the issue before any final rebake or install (R547).

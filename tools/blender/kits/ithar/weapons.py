@@ -1,0 +1,420 @@
+"""The #2959 fitted weapon pass, after the sheet has registered its stock sockets.
+
+The finish comes from the existing pearl and silver zones. All mesh coordinates
+below are in the normalized sheet frame, including the original turret pivots.
+"""
+import json
+import math
+
+import bpy
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+
+
+# Sheet names, not variant game ids. Other installed Glasswright weapons stay put.
+FITS = {
+    'ithar_CD5': ({'O1': 1.12, 'O2': 1., 'O3': .92},
+                 {'L1': (None, .78, .33, .25), 'L2': (None, -.78, .33, .25)}),
+    'ithar_GP1': ({'O1': 1.42}, {'L1': (6.15, 1.72, 0, .25), 'L2': (6.15, -1.72, 0, .25)}),
+    'ithar_GA1': ({'O1': 1.45}, {'L1': (6.95, 0, 0, .26)}),
+    'ithar_GV2': ({'G1': .96}, {}),
+}
+TAU = 2 * math.pi
+UP = Vector((0, 0, 1))
+FORE = Vector((1, 0, 0))
+# Tilt the cut of the mouth, not the fixed gun or its firing line. The
+# upward-facing bevel exposes the petals to the overhead battle camera.
+IRIS_RAKE = 2.20
+IRIS_LEAVES = 7
+
+
+def ease(t):
+    t = max(0., min(1., t))
+    return t * t * (3. - 2. * t)
+
+
+def grid(rows, cols, wrap=False):
+    return [(i * cols + j, i * cols + (j + 1) % cols,
+             (i + 1) * cols + (j + 1) % cols, (i + 1) * cols + j)
+            for i in range(rows - 1) for j in range(cols if wrap else cols - 1)]
+
+
+def mesh(K, fid, name, verts, faces, zone='gw_pearl', pivot=None, weights=None):
+    ob = K._obj(f'{fid}_{name}', verts, faces, zone, smooth=True, grp=fid, role='mount')
+    ob['machine'], ob['part_kind'] = 1, 'gun'
+    if pivot is not None:
+        world = ob.matrix_world.copy()
+        ob.parent = pivot
+        ob.matrix_world = world
+    if weights is not None:
+        ob.data.attributes.new('gw_flex', 'FLOAT', 'POINT').data.foreach_set('value', weights)
+    return ob
+
+
+class Skin:
+    def __init__(self, objects):
+        deps = bpy.context.evaluated_depsgraph_get()
+        self.trees = [(ob, BVHTree.FromObject(ob, deps)) for ob in objects]
+
+    def sample(self, p, axis, reach):
+        origin = p + axis * reach
+        hits = []
+        for ob, tree in self.trees:
+            inv = ob.matrix_world.inverted()
+            q, n, _, _ = tree.ray_cast(inv @ origin, (inv.to_3x3() @ -axis).normalized())
+            if q is not None:
+                q = ob.matrix_world @ q
+                if (q - p).dot(axis) >= -reach:
+                    hits.append((q.dot(axis), q, ob))
+        return max(hits, key=lambda h: h[0])[1:] if hits else (None, None)
+
+
+def strands(ob, rows, cols):
+    layers = len(ob.data.vertices) // (rows * cols)
+    for name, values in (
+        ('gw_across', [2 * j / (cols - 1) - 1 for _ in range(rows) for j in range(cols)]),
+        ('gw_along', [i / (rows - 1) for i in range(rows) for _ in range(cols)]),
+    ):
+        ob.data.attributes.new(name, 'FLOAT', 'POINT').data.foreach_set('value', layers * values)
+
+
+def ribbon_fields(ob, across, along):
+    for name, values in (('gw_across', across), ('gw_along', along)):
+        ob.data.attributes.new(name, 'FLOAT', 'POINT').data.foreach_set('value', values)
+
+
+def soft_flutes(a, count):
+    return .065 * math.cos(count * a) + .016 * math.cos(2 * count * a)
+
+
+def spline(points, steps):
+    for i, (p, q) in enumerate(zip(points, points[1:])):
+        m = (q - points[max(i - 1, 0)]) * .5
+        n = (points[min(i + 2, len(points) - 1)] - p) * .5
+        for j in range(steps):
+            t = j / steps
+            yield p.lerp(q, ease(t)) + t * (1 - t) * ((1 - t) * m - t * n)
+    yield points[-1]
+
+
+def tied_ribbon(centre, reach, throat, r, start, end, compact=False):
+    """One band, two loops and a lifted crossover, sewn between two openings in the shoulder."""
+    # Measured aft from the old firing point. The wide silver-edged band
+    # curves around the head, but never crosses the plane of its mouth.
+    path = ((-.80, -.56, .39), (-.82, -1.18, .92),
+            (-.20, -1.33, 1.14), (.23, -.73, 1.03), (-.22, 0, .72),
+            (-.82, .76, .76), (-.41, 1.34, 1.10), (.22, 1.14, 1.41),
+            (.23, .64, 1.70), (-.22, 0, 1.58), (-.68, -.34, .80))
+    if compact:
+        # The larger capital knot pulls away from the Starling's close
+        # muzzle. Keep the fitted compact loop on that short-wing mount.
+        path = ((-.80, -.56, .33), (-.70, -1.21, .81),
+                (-.11, -1.28, 1.02), (.23, -.69, .95), (-.22, 0, .65),
+                (-.75, .79, .65), (-.32, 1.28, .96), (.22, 1.05, 1.28),
+                (.23, .58, 1.54), (-.22, 0, 1.42), (-.67, -.30, .71))
+    origin = Vector((centre.x + .18 * reach, centre.y, throat))
+    points = list(spline([start] + [origin + r * Vector(v) for v in path] + [end], 7))
+    cols = 32
+    verts, across = [], []
+    for i, p in enumerate(points):
+        t = i / (len(points) - 1)
+        tangent = (points[min(i + 1, len(points) - 1)] - points[max(i - 1, 0)]).normalized()
+        side = UP.cross(tangent).normalized()
+        normal = tangent.cross(side)
+        roll = .84 * math.sin(TAU * t - .30)
+        side, normal = (side * math.cos(roll) + normal * math.sin(roll),
+                        normal * math.cos(roll) - side * math.sin(roll))
+        width = (.31 if compact else .33) + .14 * math.sin(math.pi * t)
+        for j in range(cols):
+            a = TAU * j / cols
+            c, s = math.cos(a), math.sin(a)
+            relief = .112 + soft_flutes(a, 8) * .17
+            verts.append(p + r * (side * (width * c) + normal * (relief * s)))
+            across.append(c)
+    return verts, across, [i / (len(points) - 1) for i in range(len(points)) for _ in range(cols)]
+
+
+def graft_edge(row, col, cols, size=(6, 10)):
+    """Face indices for a tube patch, and its directed boundary in winding order."""
+    hi, right = row + size[0], col + size[1]
+
+    def ix(i, j):
+        return i * cols + j % cols
+
+    holes = {ix(i, j) for i in range(row, hi) for j in range(col, right)}
+    rim = ([ix(row, j) for j in range(col, right)] + [ix(i, right) for i in range(row, hi)]
+           + [ix(hi, j) for j in range(right, col, -1)] + [ix(i, col) for i in range(hi, row, -1)])
+    return holes, rim
+
+
+def align_edge(verts, rim, band):
+    """Match a swept end ring to the shoulder opening without twisting the join."""
+    return min((rim[i:] + rim[:i] for i in range(len(rim))),
+               key=lambda ring: sum((verts[j] - p).length_squared for j, p in zip(ring, band)))
+
+
+def tracking(K, hull, fid, size, pivot, muzzle, scale):
+    """Grow the tied band and its inset emitter out of a fixed pearl land."""
+    centre = pivot.matrix_world.translation
+    exit_ = Vector(muzzle['tip'])
+    reach = (exit_.x - centre.x)
+    if reach <= 0:
+        raise ValueError(f'{fid}: expected a forward rest muzzle')
+    r = max(.75 * reach, .25 * scale) * size
+    pivot['gw_flex_mount'] = 'ribbon_knot'
+    cols = 64
+    # The Prism's crown is a transverse ribbon. The other crowns run
+    # fore and aft. The root tapers into the ribbon in its own direction.
+    along, across = (1.88, 2.90) if K.code == 'ithar_GP1' else (2.46, 1.48)
+    azimuth = [TAU * j / cols for j in range(cols)]
+    land = []
+    for a in azimuth:
+        p = centre + reach * Vector((-along * math.sin(a), across * math.cos(a), 0))
+        q, _ = hull.sample(p, UP, max(1.2 * scale, 4.5 * reach))
+        if q is None:
+            # At the shoulder of the Prism bridge the glass drops into
+            # the cleft. Pull the rim in along the bridge, never span air.
+            for mul in (.85, .7, .55):
+                q, _ = hull.sample(centre.lerp(p, mul), UP, max(1.2 * scale, 4.5 * reach))
+                if q is not None:
+                    break
+        if q is None:
+            raise ValueError(f'{K.code} {fid}: ribbon land has no crown at {tuple(p)}')
+        land.append(q)
+    # Remove one-vertex steps from sampling across ribbon edges. Keep the
+    # rim itself inside the measured skin, without copying those steps up
+    # through the visible shoulder. The broad shoulder takes the hull finish.
+    smooth_z = [sum(land[(j + k) % cols].z * (7 - abs(k)) for k in range(-6, 7)) / 49
+                for j in range(cols)]
+    # The wing of the Prism bridge is flatter than the other hulls. Seat
+    # the rim deeper there so the two surfaces cross instead of skimming.
+    inset = .64 if K.code == 'ithar_GP1' else .23
+    rim_z = [min(q.z, z) - r * inset for q, z in zip(land, smooth_z)]
+    verts, weights = [], []
+    # The turn is blended near the axis, where the rim moves least. Carry
+    # the whole broad land at rest and keep the rolled crown at full weight.
+    throat_z = min(exit_.z - .38 * r, sum(smooth_z) / cols + .37 * r)
+    shoulder_rows, crown_rows = 21, 17
+    for i in range(shoulder_rows):
+        t = i / (shoulder_rows - 1)
+        for j, a in enumerate(azimuth):
+            c, sn = math.cos(a), math.sin(a)
+            root = land[j].copy()
+            root.z = rim_z[j]
+            neck = Vector((centre.x - .69 * r * sn, centre.y + .80 * r * c, throat_z))
+            v = root.lerp(neck, t)
+            rise = t ** 1.55 if K.code == 'ithar_GP1' else ease(t)
+            v.z = rim_z[j] * (1 - rise) + throat_z * rise
+            verts.append(v)
+            weights.append(ease((t - .46) / .54))
+    for i in range(1, crown_rows + 1):
+        t = i / crown_rows
+        for a in azimuth:
+            c, sn = math.cos(a), math.sin(a)
+            neck = Vector((centre.x - .69 * r * sn, centre.y + .80 * r * c, throat_z))
+            # A short almond-shaped head, cradled by the loops, with no long barrel.
+            nose = exit_ + r * Vector((-.11 * c * c, .56 * c, .47 * sn))
+            v = neck.lerp(nose, ease(t))
+            v.z += .25 * r * math.sin(math.pi * t) * (.4 + .6 * sn)
+            verts.append(v)
+            weights.append(1.)
+    lip = verts[-cols:]
+    # The open-looking throat has real depth. Its returned pearl edge and
+    # small silver eye are part of these same rings, with no second mesh.
+    for depth, width in ((-.035, .94), (-.14, .80), (-.42, .62), (-.56, .32), (-.57, .045)):
+        for v in lip:
+            lateral = v - exit_
+            verts.append(exit_ + Vector((lateral.x + r * depth, lateral.y * width, lateral.z * width)))
+            weights.append(1.)
+    rows = shoulder_rows + crown_rows
+    n = rows + 5
+    faces = grid(n, cols, True)
+    faces += [tuple(reversed(range(cols))), tuple(range((n - 1) * cols, n * cols))]
+    silver_start = (rows + 1) * cols
+    silver_end = (n - 1) * cols
+    # The two ends share their actual boundary vertices with the gun skin.
+    # They cannot become separate shells in the contact map or peel when yawed.
+    holes_a, a = graft_edge(shoulder_rows, cols // 2 - 5, cols)
+    holes_b, b = graft_edge(shoulder_rows, -5, cols)
+    sides = len(a)
+    end_a, end_b = (sum((verts[i] for i in ring), Vector()) / sides for ring in (a, b))
+    band, across, along = tied_ribbon(centre, reach, throat_z, r, end_a, end_b, compact=K.code == 'ithar_GV2')
+    pivot['gw_skin_contact'] = list(max(band, key=lambda v: v.z))
+    seams = (align_edge(verts, a, band[:sides]), align_edge(verts, b[::-1], band[-sides:]))
+    band_rows = len(band) // sides
+    for edge, first, step in ((seams[0], 0, 1), (seams[1], band_rows - 1, -1)):
+        for k in range(1, 5):
+            for j, v in enumerate(edge):
+                delta = verts[v] - band[first * sides + j]
+                band[(first + k * step) * sides + j] += delta * (1. - ease(k / 5.))
+    middle = band[sides:-sides]
+    remap = seams[0] + list(range(len(verts), len(verts) + len(middle))) + seams[1]
+    holes = holes_a | holes_b
+    silver = {i - len(holes) for i in range(silver_start, silver_end)}
+    faces = [f for i, f in enumerate(faces) if i not in holes]
+    faces.extend(tuple(remap[i] for i in f) for f in grid(band_rows, sides, True))
+    ribbon = mesh(K, fid, 'tied_ribbon_knot', verts + middle, faces, pivot=pivot,
+                  weights=weights + [1.] * len(middle))
+    ribbon_fields(ribbon, [math.cos(a) for _ in range(n) for a in azimuth] + across[sides:-sides],
+                  [i / (n - 1) for i in range(n) for _ in azimuth] + along[sides:-sides])
+    ribbon.data.materials.append(bpy.data.materials['gw_silver'])
+    for face in ribbon.data.polygons:
+        if face.index in silver:
+            face.material_index = 1
+
+
+def iris_leaves(pos):
+    """Seven solid pearl vanes. The flush face and its return morph together."""
+    rows, cols = 18, 13
+    cells = grid(rows, cols)
+    count = rows * cols
+    edge = ([*range(cols)] + [i * cols + cols - 1 for i in range(1, rows)] +
+            [i for i in range(count - 2, count - cols - 1, -1)] +
+            [i * cols for i in range(rows - 2, 0, -1)])
+    verts, opened, faces = [], [], []
+    for k in range(IRIS_LEAVES):
+        offset = len(verts)
+        for layer in (0., -.065):
+            for i in range(rows):
+                t = i / (rows - 1)
+                for j in range(cols):
+                    u = j / (cols - 1)
+                    bevel = math.sin(math.pi * u) * math.sin(math.pi * t)
+                    # Set narrow spiral seams flush into the lip. As the
+                    # inner tips retract they separate into distinct leaves.
+                    a = (k + .022 + .956 * u) * TAU / IRIS_LEAVES + .95 * (1. - t) ** 1.35
+                    depth = -.043 + .086 * bevel + layer
+                    verts.append(pos(.01 + .995 * t, a, depth))
+                    # Retract and lift the tips out of the cut plane. Their outer
+                    # ends stay seated while the seven tapered tips stand apart.
+                    inner = 1. - t
+                    open_rad = .62 + .385 * t + .065 * inner ** 2 * (1. - math.sin(math.pi * u))
+                    open_angle = a + (.20 + .24 * (1. - 2. * u)) * inner
+                    opened.append(pos(open_rad, open_angle, depth + .39 * inner ** 1.4))
+        # The visible face points outward. The return and side walls close
+        # the same leaf, rather than relying on double-sided material.
+        faces.extend(tuple(offset + k for k in reversed(f)) for f in cells)
+        faces.extend(tuple(offset + count + k for k in f) for f in cells)
+        faces.extend((offset + a, offset + b, offset + count + b, offset + count + a)
+                     for a, b in zip(edge, edge[1:] + edge[:1]))
+    return verts, opened, faces, rows, cols
+
+
+def lance(K, hull, fid, fit, scale):
+    x, y, z, radius = fit
+    r = scale * radius
+    p = Vector((0 if x is None else x * scale, y * scale, z * scale))
+    if x is None:
+        p, _ = hull.sample(p, FORE, 1.)
+        if p is None:
+            raise ValueError(f'{K.code} {fid}: no bow skin along the original lance side')
+        p = p.copy()
+    # Roll the bow ribbon into a shank with free air around its muzzle.
+    # Find the bow in the *whole* mouth footprint: on the Ark the mosaic
+    # nose beyond the side socket hid part of the old muzzle in profile.
+    bow = p
+    cols = 72
+    angles = [TAU * j / cols for j in range(cols)]
+    front = bow.x
+    for d in (0., .60, 1.22):
+        for a in angles[::3]:
+            q, _ = hull.sample(bow + r * d * Vector((0., math.cos(a), math.sin(a))), FORE, 12. * r)
+            if q is not None:
+                front = max(front, q.x)
+    p = Vector((max(bow.x + 7.2 * r, front + 4.4 * r), bow.y, bow.z))
+
+    def pos(rad, angle, depth):
+        z = rad * math.sin(angle)
+        return p + r * Vector((depth - IRIS_RAKE * z, rad * math.cos(angle), z))
+
+    roots = []
+    for a in angles:
+        # A broad flat pearl land narrows as it rolls. Pull the root into
+        # the same bow skin even where the tip falls away at its corners.
+        side = Vector((0., 1.84 * math.cos(a), 1.34 * math.sin(a)))
+        # On the Ark keep the land in the last bow ribbon, clear of the
+        # locked side breach behind it. Narrow the sweep, not the barrel.
+        aft_limit = bow.x - (1.9 if K.code == 'ithar_CD5' else 8.) * r
+        for mul in (1., .88, .76, .64, .52, .40, .28, .16, .04):
+            q, _ = hull.sample(bow + r * side * mul, FORE, 8. * r)
+            if q is not None and q.x - .65 * r >= aft_limit:
+                break
+        else:
+            raise ValueError(f'{K.code} {fid}: fluted lance has no bow land at {a:.2f}')
+        roots.append(q - FORE * (.65 * r))
+    verts = []
+    rows = 29
+    for i in range(rows):
+        t = i / (rows - 1)
+        for a, root in zip(angles, roots):
+            # The wide heel and lower flank merge into one tube early.
+            # Carry the grooves along the exposed shank, not just the lip.
+            c, s = math.cos(a), math.sin(a)
+            flute = 1.64 * soft_flutes(a, 9)
+            radius = 1.13 + flute - .10 * math.sin(math.pi * t) ** 2
+            v = pos(radius, a, -.27)
+            merge = ease(t / .49)
+            lateral = root.lerp(v, merge)
+            lateral.x = root.x * (1. - t) + v.x * t
+            lateral.y += r * .20 * c * math.sin(math.pi * merge)
+            lateral.z -= r * .30 * max(-s, 0.) * math.sin(math.pi * merge)
+            verts.append(lateral)
+    # Round the flutes into the pearl lip. The returned rim leaves a real
+    # pocket around the seven overlapping leaves, with no paint disc.
+    lip_profile = ((1.10, -.095, 1.0), (1.065, -.015, .47), (1.01, 0., 0.),
+                   (.97, -.065, 0.), (.91, -.45, 0.))
+    verts.extend(pos(rad + weight * soft_flutes(a, 9), a, d) for rad, d, weight in lip_profile for a in angles)
+    rows += len(lip_profile)
+    flare = mesh(K, fid, 'rolled_flute_barrel', verts, grid(rows, cols, True))
+    ribbon_fields(flare, [math.cos(a) for _ in range(rows) for a in angles],
+                  [i / (rows - 1) for i in range(rows) for _ in angles])
+    # Keep the same barrel and shot line. Only the solid leaf assembly moves.
+    verts, opened, faces, rows, cols = iris_leaves(pos)
+    blades = mesh(K, fid, 'iris_blades', verts, faces)
+    strands(blades, rows, cols)
+    blades['gw_iris'] = fid
+    delta = [b - a for a, b in zip(verts, opened)]
+    blades.data.attributes.new('gw_iris_open', 'FLOAT_VECTOR', 'POINT').data.foreach_set(
+        'vector', [c for v in delta for c in v])
+    blades['gw_iris_exit'] = list(p)
+    blades['contact_hosts'] = flare.name
+    # A moulded pocket behind the iris, not a transparent paint insert.
+    verts = [pos(rad, a, d) for rad, d in ((.93, -.40), (.83, -.83), (.42, -1.14), (.01, -1.21))
+             for a in angles]
+    well = mesh(K, fid, 'iris_well', verts, grid(4, len(angles), True), 'gw_silver')
+    well['contact_hosts'] = flare.name
+
+
+def fit(K, scene):
+    if K.code not in FITS:
+        return
+    tracking_fits, iris_fits = FITS[K.code]
+    sockets = tracking_fits.keys() | iris_fits.keys()
+    scale = float(scene['r209_scale'])
+    muzzles = {m['socket']: m for m in json.loads(scene['r209_hp'])['muzzles']}
+    if not sockets <= muzzles.keys():
+        raise ValueError(f'{K.code}: missing picked weapon sockets {sockets - muzzles.keys()}')
+    if iris_fits:
+        # Removing decorative lance tips must not make the game refit the
+        # entire hull to a new scale or move the other sockets in board units.
+        corners = [o.matrix_world @ Vector(c) for o in K.coll.objects if o.type == 'MESH'
+                   for c in o.bound_box]
+        scene['gw_fit_bounds'] = [min(v.x for v in corners), min(v.z for v in corners), -max(v.y for v in corners),
+                                  max(v.x for v in corners), max(v.z for v in corners), -min(v.y for v in corners)]
+    # The Prism's old crown trims frame the collar like brackets in the
+    # battle view. Leave the structural bridge, bare pearl at the knot.
+    brackets = {f'{K.code}_bridge_{end}_silver_{side}' for end in ('aft', 'fwd') for side in ('a', 'f')
+               } if K.code == 'ithar_GP1' else set()
+    for ob in list(K.coll.objects):
+        if ob.type == 'MESH' and (ob.get('grp') in sockets or ob.name in brackets):
+            bpy.data.objects.remove(ob, do_unlink=True)
+    bpy.context.view_layer.update()
+    surfaces = [o for o in K.coll.objects if o.type == 'MESH' and
+                (o.get('role') == 'hull' or o.get('zone') == 'pearl ribbon' or
+                 'ribbon_' in o.name or '_leaf_' in o.name or o.name.endswith(('_bridge_fwd', '_bridge_aft')))
+                and '_silver_' not in o.name]
+    hull = Skin(surfaces)
+    for fid, size in tracking_fits.items():
+        tracking(K, hull, fid, size, K.coll.objects[f'{fid}_turret'], muzzles[fid], scale)
+    for fid, design in iris_fits.items():
+        lance(K, hull, fid, design, scale)

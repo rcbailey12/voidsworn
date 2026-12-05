@@ -626,6 +626,20 @@ func _fit() -> void:
 		var bb := xf * mi.get_aabb()
 		box = bb if first else box.merge(bb)
 		first = false
+	# The fixed Iris replaces a projecting lance. Keep the original fitted
+	# envelope so the refit does not rescale the hull and every other socket.
+	if a4 and fac == "ithar":
+		for child in hull.find_children("*", "Node3D", true, false):
+			var asset := child as Node3D
+			var extra: Dictionary = asset.get_meta("extras", {})
+			var fit: Array = extra.get("weapon_fit_bounds", [])
+			if fit.size() == 6:
+				var low := Vector3(fit[0], fit[1], fit[2])
+				var high := Vector3(fit[3], fit[4], fit[5])
+				if low.is_finite() and high.is_finite() and (high - low).x > 0.0:
+					var xf := hull.global_transform.affine_inverse() * asset.global_transform if asset.is_inside_tree() else _rel(asset)
+					box = xf * AABB(low, high - low)
+					break
 	var k := L / maxf(box.size.x, 1e-3)
 	var yaw_fix := 0.0
 	if HT.AI_HULL_YAW.has(code) and not a4:

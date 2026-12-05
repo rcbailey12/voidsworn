@@ -122,6 +122,18 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    concept first. Never see-through: every intact-hull surface has transmission 0 and the interior shows only in the break-up.
    No wear. The bake marks it authored_look so the game keeps its values (R329). The game's rim back light skips Glasswright
    hulls (`godot/render/look.gd` READ ithar rim_light 0, issue 1315): its specular flared white on the pearl lips.
+   **Glasswright weapons** (Ryan Dec 5, issues 2959 and 2964): fixed fore lances roll the bow pearl ribbon into a long fluted
+   barrel (R1B) with an Iris at its tip. Keep an exposed length of flute beyond the bow ribbon. Rake the mouth up so the
+   seven solid pearl leaves read from above without tilting the gun or its shot. The leaves close flush and open by at least
+   a third of the barrel width on fire. Keep the firing glint inside the aperture. Fixed Irises do not draw the charge hex,
+   the travelling harmonic hexes, or a smoke puff. On every tracking gun and point defence
+   mount, including the former Needle domes, a pearl ribbon loops over and under itself around the gun head. Grow the knot
+   straight out of the hull ribbon without dark collars or brackets. Its flexing root stays seated while the head aims about
+   the fitted normal and fires from its own muzzle. No plating fallback for a jam or missing mount. Do not move a fitted
+   point or add hardware around a non-weapon lens. Grow the Ark's raised dorsal leaves into their host ribbons, not over
+   a second layer of faces. Roll the pearl shoulders down into the panes and seat the silver inside the tapered ribbon ends.
+   The Prism's aft bridge uses a shallow pearl crown over its existing underside, with no raised wall beside the knot.
+
    **Glasswright V2 stack** (ship exteriors Wave 1, issue 2409; R431 and R441 stay as above, never 1778's seafoam glass line): a
    two-sided split, the pearl shell, silver lines and lead genuinely metallic (pearl `stack.PEARL_METAL` 0.65, R431's approved
    value, with `PEARL_LIFT` 1.0; the two are the dials the pilot tunes in the game light, never per ship; rev 1's 0.86 greyed
