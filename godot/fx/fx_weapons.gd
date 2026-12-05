@@ -306,6 +306,8 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 	# issue 560 (RULEBOOK 6.17): a muzzle on a turret comes back where the turned barrel will put it, with the time the turret
 	# arrives; that shot waits for it ("lead"), so the flash and the tracer start at the turned barrel. Fixed guns have no lead.
 	var mounts: Array = []
+	var launch_seats: Array[Vector3] = []
+	var guided: bool = lk in ["torp", "rockets", "star"]
 	if A != null:
 		var tl: Vector3 = A.xf().affine_inverse() * to_c
 		var heavy: bool = lk in ["lance", "ion", "pulsar", "doom", "nlance", "torp", "star", "gauss"]
@@ -314,6 +316,8 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 			if m.is_empty():
 				continue
 			var mp: Vector3 = m["p"]
+			if guided:
+				launch_seats.append(mp)
 			if m["src"] == "ray":
 				mp += (m["n"] as Vector3) * 0.15 * ka_geo   # a station ray's hit: the flash sits just off the plate
 			elif m["src"] == "bow":
@@ -348,7 +352,6 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 	var shot_pts: Array = []   # each shot's aim point (world), so the checks can follow every projectile to its own shot
 	var break_k := int(opts.get("break_k", -1))
 	var last_guided_hit := -INF
-	var guided: bool = lk in ["torp", "rockets", "star"]
 	for i in total:
 		var hit: bool = bool(shots[i])
 		var hd: Dictionary = {}
@@ -383,7 +386,8 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 				str((tgt["p"] as Vector3) - tp), str(tgt["n"]), str(tgt.get("shield", false)), str(tgt.get("miss", false)),
 				str(hd.get("section", ""))])
 		var mouth_forward: Vector3 = m.get("mouth_forward", Vector3.ZERO)
-		var r = _shot(fx, lk, kind, w, i, total, from, m["n"], tgt, T0 + float(m.get("lead", 0.0)), col, fac, A, Tg, hd, ka, kt, faction, pattern[i], rhythm, hero_torp, last_guided_hit, mouth_forward)
+		var launch_seat := launch_seats[i % launch_seats.size()] if not launch_seats.is_empty() else Vector3.INF
+		var r = _shot(fx, lk, kind, w, i, total, from, m["n"], tgt, T0 + float(m.get("lead", 0.0)), col, fac, A, Tg, hd, ka, kt, faction, pattern[i], rhythm, hero_torp, last_guided_hit, mouth_forward, launch_seat)
 		if hit and guided:
 			last_guided_hit = float(r[3])
 		var gun := int(m.get("tur", -1))
@@ -537,7 +541,7 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Vector3, mn: Vector3, tg: Dictionary, T0: float,
 		col: Color, fac: Dictionary, A, Tg, hd: Dictionary, ka: float, kt: float, faction := "voidsworn",
 		variation: Dictionary = {}, rhythm: RandomNumberGenerator = null, hero_torp := false, last_guided_hit := -INF,
-		mouth_forward := Vector3.ZERO) -> Array:
+		mouth_forward := Vector3.ZERO, launch_seat := Vector3.INF) -> Array:
 	if rhythm == null:
 		rhythm = _volley_rng(fx)
 	var beat: float = float(variation.get("phase", i))
@@ -722,7 +726,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 				# A hit on nearer plating must not overtake an earlier hit in
 				# this salvo. Keep the launch beat and lengthen only that flight.
 				ti = maxf(tf + tt, last_guided_hit + 0.02) if contact else tf + tt
-				ti = _launch(fx, lk, from, mn, to, tf, ti + hull_delay, col, fac, ka, i, bool(hd.get("pd", false)), A, rhythm, spread, faction, str(hd.get("pd_ship", "")), bool(hd.get("pd_cue", false)), contact, size, Tg, tg)
+				ti = _launch(fx, lk, from, mn, to, tf, ti + hull_delay, col, fac, ka, i, bool(hd.get("pd", false)), A, rhythm, spread, faction, str(hd.get("pd_ship", "")), bool(hd.get("pd_cue", false)), contact, size, Tg, tg, launch_seat)
 				tend = ti
 		"flak", "pflak", "spores", "mflak", "gflak", "gsentry":
 			var cadence := 0.19 if lk == "gsentry" else 0.12 if lk == "flak" else 0.07
@@ -888,31 +892,47 @@ static func _doom_shed(fx, from: Vector3, to: Vector3, t: float, life: float, fa
 # impact recipe still owns the flash, wound and thrown matter at the target.
 static func _beam_body(fx, from: Vector3, target, contact: Dictionary, t: float, life: float, col: Color,
 		power: float, w0: float, w1: float, kind: int) -> void:
-	fx.later(t, func l_beam_body() -> void:
+	var draw := func l_beam_body() -> void:
 		_refresh_surface_contact(target, contact)
 		var path: Vector3 = (contact["p"] as Vector3) - from
-		fx.rib(from, path.normalized(), path.length(), t, life, col, power, w0, w1, kind))
+		fx.rib(from, path.normalized(), path.length(), t, life, col, power, w0, w1, kind)
+	if contact.has("surface_frame"):
+		fx.later(t, draw)
+	else:
+		draw.call()
 
 
 static func _beam_ends(fx, from: Vector3, target, contact: Dictionary, t: float, life: float, muzzle_col: Color,
 		end_col: Color, k: float, eclipse := false, tip := true) -> void:
-	var lead := 0.03 if eclipse else 0.0
 	var muzzle_px := 24.0 if eclipse else 16.0
-	var tip_px := 42.0 if eclipse else 16.0
 	fx.spr(from, t, life, muzzle_col, 2.0 if eclipse else 2.8, 1.2 * k, 1.8 * k if eclipse else 1.5 * k, 13,
 		Vector3.ZERO, 0.0, 0.0, 0.0, muzzle_px)
 	var tail := t + life - 0.05
 	fx.spr(from, tail, 0.45 if eclipse else 0.30, muzzle_col, 1.5 if eclipse else 1.4, 2.0 * k if eclipse else 1.8 * k,
 		0.4 * k, 18, Vector3.ZERO, 0.0, 0.0, 0.0, muzzle_px)
-	if not tip: return
-	fx.later(t + lead, func l_beam_tip() -> void:
+	if tip:
+		_beam_target_end(fx, target, contact, t, life, end_col, k, eclipse)
+
+
+# A beam variant with its own emitter can still use the same live target glow.
+static func _beam_target_end(fx, target, contact: Dictionary, t: float, life: float, col: Color, k: float, eclipse := false) -> void:
+	var lead := 0.03 if eclipse else 0.0
+	var px := 42.0 if eclipse else 16.0
+	var tail := t + life - 0.05
+	var flare := func l_beam_tip() -> void:
 		_refresh_surface_contact(target, contact)
-		fx.spr(contact["p"], t + lead, life - lead, end_col, 3.0 if eclipse else 2.8, 1.2 * k, 1.8 * k if eclipse else 1.5 * k, 13,
-			Vector3.ZERO, 0.0, 0.0, 0.0, tip_px))
-	fx.later(tail, func l_beam_tip_tail() -> void:
+		fx.spr(contact["p"], t + lead, life - lead, col, 3.0 if eclipse else 2.8, 1.2 * k, 1.8 * k if eclipse else 1.5 * k, 13,
+			Vector3.ZERO, 0.0, 0.0, 0.0, px)
+	var afterglow := func l_beam_tip_tail() -> void:
 		_refresh_surface_contact(target, contact)
-		fx.spr(contact["p"], tail, 0.45 if eclipse else 0.30, end_col, 1.5 if eclipse else 1.4, 2.0 * k if eclipse else 1.8 * k,
-			0.4 * k, 18, Vector3.ZERO, 0.0, 0.0, 0.0, tip_px))
+		fx.spr(contact["p"], tail, 0.45 if eclipse else 0.30, col, 1.5 if eclipse else 1.4, 2.0 * k if eclipse else 1.8 * k,
+			0.4 * k, 18, Vector3.ZERO, 0.0, 0.0, 0.0, px)
+	if contact.has("surface_frame"):
+		fx.later(t + lead, flare)
+		fx.later(tail, afterglow)
+	else:
+		flare.call()
+		afterglow.call()
 
 # Weapon bursts use leap 1's atlas, flow interpolation, thickness lighting and
 # soft intersections. Only the palette and aspect differ from the death recipe.
@@ -1255,34 +1275,26 @@ static func _launch_dir(mn: Vector3, from: Vector3, to: Vector3) -> Vector3:
 	return d
 
 
-static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf: float, ti: float, col: Color, fac: Dictionary, k: float, i: int, intercept: bool, src = null, rhythm: RandomNumberGenerator = null, spread := 1.0, faction := "", pd_ship := "", pd_cue := false, contact := false, vsize := 1.0, target = null, aim := {}) -> float:
+static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf: float, ti: float, col: Color, fac: Dictionary, k: float, i: int, intercept: bool, src = null, rhythm: RandomNumberGenerator = null, spread := 1.0, faction := "", pd_ship := "", pd_cue := false, contact := false, vsize := 1.0, target = null, aim := {}, launch_seat := Vector3.INF) -> float:
 	var eng: Color = fac["engine"]
 	var old := _old_launch   # the launch before this change, for before shots only
 	var ed := _launch_dir(mn, from, to)
 	var ej: float = 0.0 if old else float(LAUNCH_EJECT.get(lk, 0.2))
 	var tl := tf - ej   # the hatch opens (the vent delay before tf, 0.75 s for torpedoes and 0.45 s for the rest, is longer than the slide, so this stays after the order)
-	# Authored launch seats already sit in the bore. A fallback gun carries a flash lift,
-	# not a physical mouth. Remove that lift with the same hull probe used by the impacts.
+	# Keep the actual seat before the muzzle flash's lift, including cached fallback seats.
 	var mouth := {}
 	var rack_radius := 0.0
 	var rack_axis := mn.normalized()
 	if src != null:
 		var frame := _contact_frame(src)
-		var lp := frame.affine_inverse() * from
+		var lp := launch_seat if launch_seat.is_finite() else frame.affine_inverse() * from
 		var ln := (frame.basis.transposed() * mn).normalized()
-		var matched := false
 		for gun: Dictionary in src.hull.points.get("gun", []):
 			if (gun.p as Vector3).distance_squared_to(lp) < 0.0001:
-				matched = true
 				if lk == "rockets" and str(gun.get("weapon", "")) == "htorp":
 					rack_radius = float(gun.get("r", 0.0))
 					rack_axis = (frame.basis * (gun["f"] as Vector3)).normalized()
 				break
-		if not matched:
-			var skin: Dictionary = src.hull.contact_surface(lp, ln, true)
-			if not skin.is_empty():
-				lp = skin.p
-				ln = skin.n
 		mouth = {"lp": lp, "ln": ln}
 		_set_surface_contact_frame(mouth, frame)
 	# The hatch and each round sample the same local mouth on their own frame.
@@ -1898,8 +1910,9 @@ static func update(fx, dt: float) -> void:
 			p.erase("launch_ship")
 		if p.has("aim_contact"):
 			var aim: Dictionary = p["aim_contact"]
-			_refresh_surface_contact(p["aim_ship"], aim)
-			p["c"] = aim["p"]
+			if not aim.has("arrival_p"):
+				_refresh_surface_contact(p["aim_ship"], aim)
+			p["c"] = aim.get("arrival_p", aim["p"])
 			p["b"] = (p["booked_mid"] as Vector3) + ((p["c"] as Vector3) - (p["booked_end"] as Vector3)) * 0.5
 			var axis := ((p["c"] as Vector3) - (p["b"] as Vector3)).normalized()
 			if not axis.is_zero_approx(): p["axis"] = axis
@@ -2972,7 +2985,7 @@ static func _embers(fx, p: Vector3, n: Vector3, T: float, k: float, count: int, 
 # cut into the hull (fx_breach, R43) stays after it as the scar.
 static func _heat_spot(fx, p: Vector3, T: float, k: float, size: float, fam: String, px := 6.0, i := 2.0, src = null,
 		surface_frame = null) -> void:
-	if src != null and not _surface_hull_present(src) and not surface_frame is Transform3D: return
+	if src != null and not _surface_hull_present(src): return
 	var LI = LAYERS.mod("impact")   # issue 2436 impact layer: a white-hot core in a glow of the hull's own colour
 	if LI != null and LI.heat_spot(fx, load("res://fx/fx_weapons.gd"), p, T, k, size, fam, px, i, src, surface_frame):
 		return
@@ -3064,30 +3077,28 @@ static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking:
 
 
 static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, hd: Dictionary, k: float, sustain: float, hero_torp := false) -> void:
-	if _surface_hull_present(Tg) and not tg.has("surface_frame"):
-		# Direct callers can hand in an unbooked contact. Convert it once, while the hull is still here.
-		var frame := _contact_frame(Tg)
-		var lp: Vector3 = tg.get("lp", frame.affine_inverse() * (tg["p"] as Vector3))
-		if tg.get("shield", false) and tg.has("local"):
-			lp = Tg.hull.shield_centre() + (tg["local"] as Vector3)
-		tg["lp"] = lp
-		tg["ln"] = tg.get("ln", (frame.basis.transposed() * (tg["n"] as Vector3)).normalized())
-		_set_surface_contact_frame(tg, frame)
+	var booked := tg.has("surface_frame")
+	_capture_world_contact(Tg, tg)
 	var impact_layer = LAYERS.mod("impact")
 	var ordnance := impact_layer != null and lk in ["torp", "rockets"]
 	var pilot := Tg != null and PILOT.heavy_hit(lk, Tg.faction, hd)
 	if tg.has("surface_frame") and not _old_look(fx) and not tg.get("shield", false) and (pilot or ordnance):
-		var site: Dictionary = Tg.hull.contact_surface(tg["lp"], tg["ln"], true)
-		if not site.is_empty():
-			tg["lp"] = site.p
-			tg["ln"] = site.n
+		# A volley already booked a surface sample or an exact aim ray. Only a raw
+		# caller's hint may need the original one-time probe before we book it.
+		var seated := booked
+		if not booked and _surface_hull_present(Tg):
+			var site: Dictionary = Tg.hull.contact_surface(tg["lp"], tg["ln"], true)
+			if not site.is_empty():
+				tg["lp"] = site.p
+				tg["ln"] = site.n
+				_set_surface_contact_frame(tg, tg["surface_frame"])
+				seated = true
+		if seated:
 			tg["pilot_surface_hit"] = pilot
 			tg["ordnance_surface_hit"] = ordnance
 			tg["pilot_cards"] = pilot and not PILOT.bindings(PILOT.HIT, "core").is_empty() \
 				and not PILOT.bindings(PILOT.HIT, "flash").is_empty()
 			if pilot: tg["pilot_weight"] = load("res://fx/layers/book.gd").size(fx, hd)
-			# The frame is already booked. If the ship splits before arrival, use this surface in that frame.
-			_set_surface_contact_frame(tg, tg["surface_frame"])
 	var arrival := T + (BREAK_HULL_BEAT if tg.has("through") and tg.get("breaking", false) else 0.0)
 	var force := noted_force(fx)
 	if tg.has("through") and not tg.get("breaking", false):
@@ -3100,6 +3111,10 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 				_shield_impact(fx, lk, w, Tg, entry, at, dir, k, sustain, false, true, false, false, col, fraction)
 			elif _surface_hull_present(Tg):
 				Tg.shield_hit(fx, entry["local"], at, 0.5, 8.0 * k, 0.4, fraction))
+	if arrival <= fx.now or not tg.has("surface_frame"):
+		_refresh_surface_contact(Tg, tg)
+		_impact_at(fx, lk, w, Tg, tg, arrival, col, dir, hd, k, sustain, hero_torp, impact_layer)
+		return
 	fx.later(arrival, func l_surface_impact() -> void:
 		_refresh_surface_contact(Tg, tg)
 		# Restore the caller's context when several volleys arrive in the same frame.
@@ -3112,24 +3127,35 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 
 
 # Keep a hull-local point and normal. Shield points also keep "local", relative to the shield centre,
-# for the ripple shader. On split/teardown, resolve in the last intact frame and leave the effect detached.
+# for the ripple shader. On split/teardown leave the last resolved world point and normal untouched.
 static func _refresh_surface_contact(target, tg: Dictionary) -> Node3D:
 	if not tg.has("surface_frame"): return null
-	var present := _surface_hull_present(target)
-	var pose: Transform3D = tg["surface_frame"]
-	if present:
-		pose = _contact_frame(target)
-		if tg.has("sac"): pose *= target.hull.flank_delta(tg["sac"])
-	elif target != null and target.has_meta("last_contact_frame"):
-		pose = target.get_meta("last_contact_frame")
-		if tg.has("sac"): pose *= target.hull.flank_delta(tg["sac"])
+	if not _surface_hull_present(target):
+		# Derived sites can have local coordinates only until their first beat.
+		if not tg.has("p"): _set_surface_contact_frame(tg, tg["surface_frame"])
+		return null
+	var pose := _contact_frame(target)
+	if tg.has("sac"): pose *= target.hull.flank_delta(tg["sac"])
 	if not pose.is_finite() or is_zero_approx(pose.basis.determinant()):
-		pose = tg["surface_frame"]
-		present = false
+		if not tg.has("p"): _set_surface_contact_frame(tg, tg["surface_frame"])
+		return null
 	_set_surface_contact_frame(tg, pose)
-	if present and is_instance_valid(target._dmg_root) and not target._dmg_root.is_queued_for_deletion():
+	if is_instance_valid(target._dmg_root) and not target._dmg_root.is_queued_for_deletion():
 		return target._dmg_root
 	return null
+
+
+static func _capture_world_contact(target, tg: Dictionary) -> void:
+	if not tg.has("surface_frame") and not _surface_hull_present(target): return
+	var frame: Transform3D = tg["surface_frame"] if tg.has("surface_frame") else _contact_frame(target)
+	if not tg.has("lp"):
+		if target != null and tg.get("shield", false) and tg.has("local"):
+			tg["lp"] = target.hull.shield_centre() + (tg["local"] as Vector3)
+		else:
+			tg["lp"] = frame.affine_inverse() * (tg["p"] as Vector3)
+	if not tg.has("ln"):
+		tg["ln"] = (frame.basis.transposed() * (tg["n"] as Vector3)).normalized()
+	tg["surface_frame"] = frame
 
 
 static func _surface_hull_present(target) -> bool:
@@ -3155,6 +3181,10 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		LI0.begin(fx, lk, w, hd)
 	var p: Vector3 = tg["p"]
 	var n: Vector3 = tg["n"]
+	# The final body pose and clipped trail use the same landing as the pop, even if the
+	# ship updates its recoil after this callback and before the projectile step.
+	if lk in ["torp", "rockets", "star", "tendril"]:
+		tg["arrival_p"] = p
 	var crit = bool(hd.get("crit", false))
 	var torp = lk in ["torp", "rockets", "star", "ram"]
 	var beam = family_of(lk) == "lance"
@@ -3205,7 +3235,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		# The projectile's own pop is right at contact. The bubble or hull response develops around it.
 		var size := (1.4 if torp else 0.65) * k
 		var pop_col := _shield_contact_color(Tg) if shield_only else col
-		if surface: fx.record_surface_origin(Tg, "hit pop", p, frame)
+		if surface and not shield_only: fx.record_surface_origin(Tg, "hit pop", p, frame)
 		fx.spr(p, T, 0.12 if torp else 0.08, pop_col, 2.8 if torp else 1.9,
 			size, size * 1.8, 0, Vector3.ZERO, 0.0, 0.0, 0.0, 20.0 if torp else 12.0)
 	if shield_only:
@@ -3291,10 +3321,11 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 
 static func _rupture_hit(fx, target, tg: Dictionary, at: float, dir: Vector3, k: float, lk: String,
 		look: Dictionary, severity: int, force: float) -> void:
-	var frame: Transform3D = tg["surface_frame"]
-	var local: Vector3 = tg["lp"]
+	_capture_world_contact(target, tg)
+	var frame: Transform3D = tg.get("surface_frame", Transform3D.IDENTITY)
+	var local: Vector3 = tg.get("lp", tg["p"])
 	var axes := frame.basis.inverse()
-	var normal: Vector3 = tg["ln"]
+	var normal: Vector3 = tg.get("ln", tg["n"])
 	var local_dir := (axes * dir).normalized()
 	var L: float = target.hull.L
 	var size: float = minf(L * 0.034, (0.22 + 0.055 * sqrt(force)) * k)
@@ -3303,7 +3334,7 @@ static func _rupture_hit(fx, target, tg: Dictionary, at: float, dir: Vector3, k:
 		# Keep the mouth a few scutes across. The shared hit force still separates lighter and heavier weapons.
 		size = L * lerpf(0.125, 0.205, force / (force + 16.0)) * 0.25
 	var pose := _rupture_hit_pose.bind(target)
-	var sac: int = target.hull.flank_contact_near(local)
+	var sac: int = target.hull.flank_contact_near(local) if _surface_hull_present(target) else -1
 	if sac >= 0:
 		# Keep the surface lip on a flexible crown, moved with the aim bone.
 		# A rigid pocket cannot be projected onto this patch.
@@ -3312,15 +3343,16 @@ static func _rupture_hit(fx, target, tg: Dictionary, at: float, dir: Vector3, k:
 		var rest: Dictionary = target.hull.flank_contact(sac, true)
 		local = rest["p"]
 		normal = rest["n"]
-	var site := {"lp": local, "ln": normal, "surface_frame": frame}
-	if sac >= 0: site["sac"] = sac
+	var site := tg
+	if sac >= 0:
+		site = {"lp": local, "ln": normal, "surface_frame": frame, "sac": sac, "p": tg["p"], "n": tg["n"]}
 	fx.later(at, func l_rupture_hit() -> void:
 		_refresh_surface_contact(target, site)
 		var live := _surface_hull_present(target)
 		var p: Vector3 = site["p"]
 		var n: Vector3 = site["n"]
-		var hit_frame: Transform3D = site["surface_frame"]
-		var d := (hit_frame.basis * local_dir).normalized()
+		var hit_frame = site.get("surface_frame")
+		var d := ((hit_frame as Transform3D).basis * local_dir).normalized() if hit_frame is Transform3D else dir
 		if live and severity > WW.Severity.GRAZE:
 			var contact := {"p": local, "n": normal}
 			if sac >= 0:
@@ -3633,6 +3665,7 @@ static func _shield_crackle(fx, p: Vector3, n: Vector3, t: float, k: float, col:
 # crawled glows for about three seconds, and the slot it cut (fx_breach) stays. The ion beam burns blue-white with
 # crawling arcs and throws no molten metal; the needle is a light beam with a short crawl.
 static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: float, col: Color, k: float, w := 3, dir := Vector3.ZERO) -> void:
+	_capture_world_contact(Tg, tg)
 	var p: Vector3 = tg["p"]; var n: Vector3 = tg["n"]
 	var dur := maxf(sustain,0.25)
 	var steps := maxi(2,int(ceil(dur/0.09)))
@@ -3651,15 +3684,19 @@ static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: fl
 	run = run.normalized()
 	var reach: float = (clampf(Tg.hull.L * 0.10, 1.0, 4.0) if Tg != null else 2.0) * (0.5 if lk == "needle" else 1.0)
 	var frame: Transform3D = tg.get("surface_frame", Transform3D.IDENTITY)
+	var lp: Vector3 = tg.get("lp", frame.affine_inverse() * p)
+	var ln: Vector3 = tg.get("ln", (frame.basis.transposed() * n).normalized())
 	var local_run := (frame.basis.inverse() * run).normalized()
 	var last := tg
 	for j in steps:
 		var u := float(j) / float(steps - 1)
 		var at := T + u * dur
 		var site := tg
-		if Tg != null:
-			var hint: Vector3 = (tg["lp"] as Vector3) + local_run * reach * (u - 0.35)
-			var hit: Dictionary = Tg.hull.contact_surface(hint, tg["ln"], true)
+		if _surface_hull_present(Tg):
+			var hint := lp + local_run * reach * (u - 0.35)
+			var outside: Vector3 = hint + ln * Tg.hull.W
+			# Needle crawl reuses cached plating. Heavy beams keep their original single ray per step.
+			var hit: Dictionary = Tg.hull.sampled_hit(outside, Tg.hull.section_of(hint.x), -1, ln, hint) if lk == "needle" else Tg.hull.ray(outside, -ln)
 			if not hit.is_empty() and (hit.p as Vector3).distance_to(hint) < reach:
 				site = {"lp": hit.p, "ln": hit.n, "surface_frame": frame}
 		elif not tg.has("surface_frame"):
@@ -3742,6 +3779,7 @@ static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: fl
 # Issue 1587: an ion hull hit crawls. 2 or 3 short (0.4 s) lightning threads jump from the contact across nearby plating
 # (each lands on the hull where a ray finds it), and the struck ship's lights brown out for half a second (power_dip).
 static func _ion_crawl(fx, Tg, tg: Dictionary, T: float, col: Color, k: float) -> void:
+	_capture_world_contact(Tg, tg)
 	var hot: Color = col.lerp(Color.WHITE, 0.35)
 	var reach: float = clampf(Tg.hull.L * 0.12, 1.2, 5.0) if Tg != null else 2.0
 	var frame: Transform3D = tg.get("surface_frame", Transform3D.IDENTITY)
@@ -3753,11 +3791,25 @@ static func _ion_crawl(fx, Tg, tg: Dictionary, T: float, col: Color, k: float) -
 			tang = ln.cross(Vector3.UP if absf(ln.y) < 0.9 else Vector3.RIGHT).normalized()
 		var q: Vector3 = lp + tang * reach * fx.rng.randf_range(0.5, 1.0)
 		var tip := {"p": q, "n": ln}
-		if Tg != null:
-			var hit: Dictionary = Tg.hull.contact_surface(q, ln, true)
-			if hit.is_empty() or (hit.p as Vector3).distance_to(q) >= reach:
-				continue
-			tip = {"lp": hit.p, "ln": hit.n, "surface_frame": frame}
+		if _surface_hull_present(Tg):
+			var hit: Dictionary = Tg.hull.ray(q + ln * Tg.hull.W, -ln)
+			if (not hit.is_empty() and (hit.p as Vector3).distance_to(q) < reach
+					and (hit.p as Vector3).distance_to(lp) >= 0.05):
+				tip = {"lp": hit.p, "ln": hit.n, "surface_frame": frame}
+			else:
+				# Keep the thread count on thin or hollow plating. Use a cached surface point
+				# when the short projection misses the hull.
+				var best := INF
+				for i in Tg.hull.sp.size():
+					var sample: Vector3 = Tg.hull.sp[i]
+					var distance := sample.distance_squared_to(q)
+					if distance < best and sample.distance_squared_to(lp) >= 0.0025:
+						best = distance
+						tip = {"lp": sample, "ln": Tg.hull.sn[i], "surface_frame": frame}
+				if not tip.has("lp"):
+					tip = {"lp": q, "ln": ln, "surface_frame": frame}
+		elif tg.has("surface_frame"):
+			tip = {"lp": q, "ln": ln, "surface_frame": frame}
 		var at := T + 0.05 + j * 0.11
 		fx.later(at, func l_ion_crawl() -> void:
 			_refresh_surface_contact(Tg, tg)
@@ -3807,6 +3859,7 @@ static func _bio_splat(fx, Tg, tg: Dictionary, T: float, k: float, lash: bool, w
 
 
 static func _gauss_punch(fx, Tg, tg: Dictionary, T: float, dir: Vector3, col: Color, k: float, w: int) -> void:
+	_capture_world_contact(Tg, tg)
 	var p: Vector3 = tg["p"]; var n: Vector3 = tg["n"]
 	var response := _impact_response(Tg)
 	var tint := _impact_color(response, Tg, col.lerp(Color.WHITE, 0.25))
@@ -3815,12 +3868,12 @@ static func _gauss_punch(fx, Tg, tg: Dictionary, T: float, dir: Vector3, col: Co
 	_note(fx, "flash", "shell", Vector3.ZERO, n, 0.14, px)
 	if response.debris != "drop":
 		_throw_sparks(fx, p, n, n, T, k, _spark_faction(Tg), 12, 20.0, 0.6, "shell")
-	if Tg != null:
+	if _surface_hull_present(Tg):
 		if not response.fire_body:
 			_throw_debris(fx, p, n, n, T, k, 3, 8.0, 0.16, 0.0, "shell", Tg.faction, false, Tg)
 			_impact_gas(fx, p, n, T, k, Color.BLACK, 1, 1.5, "shell", 0.26, response)
-		var frame: Transform3D = tg["surface_frame"]
-		var lp: Vector3 = tg["lp"]
+		var frame: Transform3D = tg.get("surface_frame", Transform3D.IDENTITY)
+		var lp: Vector3 = tg.get("lp", frame.affine_inverse() * p)
 		var ld := (frame.basis.inverse() * dir).normalized()
 		var far: Dictionary = Tg.hull.ray(lp + ld * (Tg.hull.L + Tg.hull.W) * 2.0, -ld)
 		if not far.is_empty():

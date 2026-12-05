@@ -263,11 +263,11 @@ static func bay(fx, ship, mouth: Vector3, normal: Vector3, toward: Vector3, t: f
 	var frame: Transform3D = seat.get("surface_frame", Transform3D.IDENTITY)
 	var local_axis := frame.basis.inverse() * axis
 	fx.ring(mouth, normal, t, 0.65, c, 1.55, k * 1.0, k * 4.8, _shape(ship), 1.2, 1.0, 26.0)
-	fx.later(t + 0.11, func l_bay_rib() -> void:
+	var draw_rib := func l_bay_rib() -> void:
 		weapons._refresh_surface_contact(ship, seat)
 		var pose: Transform3D = seat.get("surface_frame", frame)
-		fx.rib(seat.get("p", mouth), (pose.basis * local_axis).normalized(), k * 6.2, t + 0.11, 0.52, c, 0.8, k * 2.0, k * 0.24, 1))
-	fx.later(t + 0.18, func l_bay_vent() -> void:
+		fx.rib(seat.get("p", mouth), (pose.basis * local_axis).normalized(), k * 6.2, t + 0.11, 0.52, c, 0.8, k * 2.0, k * 0.24, 1)
+	var draw_vent := func l_bay_vent() -> void:
 		weapons._refresh_surface_contact(ship, seat)
 		var pose: Transform3D = seat.get("surface_frame", frame)
 		var out := (pose.basis * local_axis).normalized()
@@ -280,7 +280,13 @@ static func bay(fx, ship, mouth: Vector3, normal: Vector3, toward: Vector3, t: f
 			if ship.faction == "ithar":
 				fx.spr(lip, t + 0.18, 0.65, ship.fac.damage_glow, 0.43, k * 0.45, k * 0.25, 16, vel, 1.8)
 			else:
-				fx.spr(lip, t + 0.18, 0.65, c, 0.43, k * 0.6, k * 3.2, 20 if ship.faction == "chorus" else 27, vel, 1.8))
+				fx.spr(lip, t + 0.18, 0.65, c, 0.43, k * 0.6, k * 3.2, 20 if ship.faction == "chorus" else 27, vel, 1.8)
+	if seat.has("surface_frame"):
+		fx.later(t + 0.11, draw_rib)
+		fx.later(t + 0.18, draw_vent)
+	else:
+		draw_rib.call()
+		draw_vent.call()
 	fx.light(mouth, t, 0.75, 2.8, c, 1, 9.0 * k)
 
 static func bay_ignite(fx, faction: String, p: Vector3, axis: Vector3, t: float, k: float) -> void:

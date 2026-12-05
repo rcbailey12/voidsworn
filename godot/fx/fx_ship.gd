@@ -443,8 +443,6 @@ func _hide_meshes() -> void:
 
 
 func hide_live_hull() -> void:
-	if is_instance_valid(root) and root.is_inside_tree():
-		set_meta("last_contact_frame", WEAP._contact_frame(self))
 	# The shield collapse can outlast the hull's last visible frame (issue 1239).
 	if is_instance_valid(_shield_mi):
 		var parent := hull_pivot if is_instance_valid(hull_pivot) else root
@@ -458,8 +456,6 @@ func hide_live_hull() -> void:
 
 
 func teardown(fx) -> void:
-	if WEAP._surface_hull_present(self):
-		set_meta("last_contact_frame", WEAP._contact_frame(self))
 	clear_rift_pose()
 	gone = true
 	end_brownout()

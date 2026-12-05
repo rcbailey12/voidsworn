@@ -305,8 +305,8 @@ func _run() -> void:
 		var pd0 := _log(s, "power_dip")
 		WEAP._ion_crawl(fx, s, {"p": s.to_world(Vector3(0, 2.5, 0)), "n": Vector3.UP}, fx.now, Color(0.5, 0.7, 1.0), 1.0)
 		# issue 1690 (Artoo on PR 1699): the hit's own brownout (hit_power) is the ion dip; the crawl adds none of its own
+		settle(0.35)
 		var r1: int = fx.pools["rib"].emitted
-		settle(0.1)
 		check(_log(s, "power_dip") == pd0, "%s: the crawl adds no second power dip" % faction)
 		check(r1 - r0 >= 2 and r1 - r0 <= 3, "%s: 2 or 3 crawl threads (%d)" % [faction, r1 - r0])
 		settle(1.0)

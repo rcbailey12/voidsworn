@@ -205,7 +205,7 @@ static func embers(fx, W, p: Vector3, n: Vector3, T: float, k: float, count: int
 # The hit's heat on the plate. Returns false for today's path (no hull, energy, tissue).
 static func heat_spot(fx, W, p: Vector3, T: float, k: float, size: float, fam: String, px: float, i: float, src,
 		surface_frame = null) -> bool:
-	if src == null or fam == "energy":
+	if not W._surface_hull_present(src) or fam == "energy":
 		return false
 	var response: Dictionary = W._impact_response(src)
 	if response.debris == "drop":

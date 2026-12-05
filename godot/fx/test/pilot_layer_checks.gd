@@ -1082,7 +1082,8 @@ func _ordnance_shield(root: Node, look: String) -> void:
 		look + " arcs on the raised shield, not the hull")
 	_check(ripple.z > 0.0 and Vector3(hits.x, hits.y, hits.z).is_equal_approx(tg["local"]),
 		look + " sends a ripple along the bubble from the impact")
-	_check(fx.surface_origins.is_empty() and fx.pools["plate"].particles.is_empty()
+	_check(fx.surface_origins.size() == 1 and fx.surface_origins[0][1] == "shield arrival"
+		and fx.pools["plate"].particles.is_empty()
 		and s._marks.is_empty() and _drawn(s._dmg_root, "pilot_kind").is_empty(), look + " shield block makes no hull wound or fire")
 	world.free()
 

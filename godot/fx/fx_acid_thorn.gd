@@ -172,8 +172,9 @@ static func update(fx, _dt: float) -> void:
 		var d: Vector3 = p["dir"]
 		if p.has("contact"):
 			var contact: Dictionary = p["contact"]
-			_fxw()._refresh_surface_contact(p["target"], contact)
-			p["b"] = contact["p"]
+			if not contact.has("arrival_p"):
+				_fxw()._refresh_surface_contact(p["target"], contact)
+			p["b"] = contact.get("arrival_p", contact["p"])
 			d = ((p["b"] as Vector3) - (p["a"] as Vector3)).normalized()
 		var s: float = float(p["k"]) * SCALE * fx.unit
 		var finish: Vector3 = (p["b"] as Vector3) - d * TIP * s
