@@ -201,6 +201,7 @@ uniform float impact_cell_end = 0.0;
 uniform bool impact_fire = false;
 uniform float fire_roll_end = 0.82;
 uniform float split_fire_peak_s = 0.0;
+uniform float split_fire_growth = 1.0;
 uniform float staged_impact_scale = 0.0;
 varying float elapsed;
 """ + METAL_FIRE_GRADE).replace("size /= size_divisor;",
@@ -212,10 +213,12 @@ varying float elapsed;
 		local += vec2(0.5 - pilot_origin.x, pilot_origin.y - 0.5);
 	}
 	vec2 along = mix(vec2(1.0, 0.0), axis, directional);
-	// Grow out from the ignition point as the wreck parts, then let coverage,
-	// not the outline folding back in on itself, dissolve the fire.
+	// Keep the ignition local. The extra reach crests as the wreck opens and
+	// drops back to the old footprint before the last rolls fade into vapour.
 	if (split_fire_peak_s > 0.0) {
-		size *= mix(0.48, 1.0, smoothstep(0.0, split_fire_peak_s, elapsed));
+		float rise = smoothstep(0.0, split_fire_peak_s, elapsed);
+		float surge = rise * (1.0 - smoothstep(split_fire_peak_s, 0.38, elapsed));
+		size *= mix(0.48, 1.0, rise) * mix(1.0 / split_fire_growth, 1.0, surge);
 	}
 	vec2 offset = (along * local.x + vec2(-along.y, along.x) * local.y) * size;""") \
 		.replace("POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);",
@@ -267,7 +270,8 @@ varying float elapsed;
 			float hot = smoothstep(0.35, 0.62, keep) * gas.a
 				* (1.0 - smoothstep(0.065, 0.19, length(UV - 0.5)))
 				* (1.0 - smoothstep(0.07, 0.17, elapsed)) * (1.0 - softened);
-			ALBEDO = mix(ALBEDO, vec3(3.1, 2.95, 2.58) * fx_gain, hot);
+			vec3 peak_light = metal_fire_color(1.0, 2.8);
+			ALBEDO = mix(ALBEDO, mix(peak_light, vec3(max(peak_light.r, max(peak_light.g, peak_light.b))), 0.65), hot);
 			gas.a *= swell;
 		}
 	} else if (impact_cell_end > 0.0) {
@@ -394,6 +398,7 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	m.set_shader_parameter("impact_cell_end", 0.0)
 	m.set_shader_parameter("impact_fire", false)
 	m.set_shader_parameter("split_fire_peak_s", 0.0)
+	m.set_shader_parameter("split_fire_growth", 1.0)
 	m.set_shader_parameter("born", at)
 	m.set_shader_parameter("lifetime", life)
 	m.set_shader_parameter("extent", width)
@@ -428,11 +433,14 @@ static func impact_blast(fx, s, p: Vector3, n: Vector3, at: float, width: float,
 
 ## The weapon fireball, then only its dark vapour. Use the caller's blast size and flash permit.
 static func death_fireball(fx, s, p: Vector3, n: Vector3, width: float, pixels: float, soft: bool,
-		frame, anchor: Node3D = null, push := Vector3.ZERO, life := 0.30, split := false) -> bool:
-	var body := impact_blast(fx, s, p, n, fx.now, width, pixels, life, soft, true, frame, anchor, true)
+		frame, anchor: Node3D = null, push := Vector3.ZERO, life := 0.30, split_growth := 0.0) -> bool:
+	var growth := maxf(split_growth, 1.0)
+	var body := impact_blast(fx, s, p, n, fx.now, width * growth, pixels * growth, life, soft, true, frame, anchor, true)
 	if body == null: return false
-	if split:
-		(body.material_override as ShaderMaterial).set_shader_parameter("split_fire_peak_s", life * 0.28)
+	if split_growth > 0.0:
+		var mat := body.material_override as ShaderMaterial
+		mat.set_shader_parameter("split_fire_peak_s", life * 0.28)
+		mat.set_shader_parameter("split_fire_growth", growth)
 	if fx.quality == "low": return true
 	var attached := is_instance_valid(anchor) and anchor.is_inside_tree()
 	var local := anchor.to_local(p) if attached else p
@@ -860,7 +868,8 @@ static func fracture(fx, source, key: String, ship_frame: Transform3D, inherited
 	cast.fx = fx
 	cast.born = fx.now
 	cast.drag = float(e["drag"])
-	cast.travel = (0.5 if fx.reduce_motion else 1.0) * float(e["travel"])
+	var big: bool = source.death_big
+	cast.travel = (0.5 if fx.reduce_motion else 1.0) * float(e["travel"]) * (1.45 if big else 1.18)
 	cast.inherited = holder.global_transform.basis.inverse() * inherited
 	holder.add_child(cast)
 	for i in pieces.size():
@@ -868,7 +877,7 @@ static func fracture(fx, source, key: String, ship_frame: Transform3D, inherited
 		var part := _release_part(prep, spec)
 		cast.add_child(part)
 		cast.rows.append({"node": part, "pivot": _card(spec["pivot_card"]) * 0.35, "velocity": _card(spec["velocity_card"]),
-			"spin": _card(spec["spin_rad"]), "release_seconds": spec["release_seconds"]})
+			"spin": _card(spec["spin_rad"]), "release_seconds": float(spec["release_seconds"]) * (0.65 if big else 0.85)})
 	cast._process(0.0)
 	fx.later(fx.now + 4.0, fx.free_effect.bind(weakref(holder)))
 	return true
