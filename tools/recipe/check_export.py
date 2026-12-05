@@ -547,7 +547,8 @@ def main():
                 tinfo.append(dict(name=nm, id=ex.get('id'), skin_yaw=ex.get('skin_yaw'), muzzles=[nodes[c]['name'] for c in mz]))
                 continue
             has_mesh = joints_ok and nodes[moving[0]].get('name') == nm + '_turn'
-            if fac != 'ithar' or ex.get('weapon_skin') not in ('R1B', 'R2B') or ex.get('skin_yaw') != 180.:
+            # R1B and R2B still identify the run 2 comparison exports.
+            if fac != 'ithar' or ex.get('weapon_skin') not in ('R1B', 'R2B', 'ribbon_knot') or ex.get('skin_yaw') != 180.:
                 probs.append(f'{nm}: invalid tracking ribbon rig')
         else:
             has_mesh = any('mesh' in nodes[c] and nodes[c].get('name') == nm + '_turn' for c in ch)

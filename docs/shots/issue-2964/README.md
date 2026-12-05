@@ -1,5 +1,34 @@
 # Glasswright weapons
 
+## Run 4, tied knots and fluted bow lances
+
+Review the private `board/issue-2964/pilots-r4` exports. Do not install them. The Board takes cam 26 and 170 views from
+these exact GLBs and sibling maps before any final rebake or install (R547).
+
+| Pilot | Tracking ribbon knots | Fixed rolled flutes with an Iris | Export triangles | GLB and maps |
+| --- | --- | --- | ---: | ---: |
+| I15_11 Prism | O1 | L1, L2 | 574,424 | 46.34 MiB |
+| I8_37 Ark | O1, O2, O3 | L1, L2 | 455,732 | 84.57 MiB |
+| I16_11 Aperture | O1 | L1 | 490,700 | 43.70 MiB |
+| ithar_GV2 Starling | G1 | None | 147,700 | 13.15 MiB |
+
+Use the existing build sheets and pearl stack linked below. No sheet, fitted frame, or installed asset changed. The kit
+grafts both ends of each tied ribbon into the moving gun skin and seats its zero-weight rim on the hull ribbon. On the
+Prism the forward bridge retains its pearl structure but loses the old bracket-like trim and collar shoulders. The lance
+barrel grows from the bow and carries the seven-leaf Iris at its lip. Its visual exit moves straight forward on the old
+firing line. The fixed markers and no-puff fire behavior stay as before.
+
+Each pilot includes its `manifest_entry.json`, export report, stage 5 detail and surface logs, and contact report. Check
+the fitted frames and firing lines with `weapon_hardpoints_selftest.py --run4-before` against the run 2 pilot folder. Use
+`check_export.py`, `contact_check.py --weapon-sweep`, and `res://fx/test/glasswright_weapon_check.gd` for export, seating
+and fire checks. The review sheets show the new painted pilots in Blender, beside run 2 game stills for the three capital
+O1 mounts. They are not the Board's game-camera signoff.
+
+All four pilots passed stage 4 audit, stage 5 surface and detail checks, stage 7 export checks, and the contact sweep at
+rest and both ways through the turret arc. The detail floors stayed at 0.47 degrees, 0.020 colour contrast and 0.010
+roughness spread. The sweep found no new failed joins and reports nine inherited joins separately. All 53 stock fitted
+frames match exactly. The A16 fixture hash still matches without a refresh.
+
 ## Run 2, grown tracking mounts
 
 The private run 2 exports are in `board/issue-2964/pilots-r2`. Use these GLBs and their sibling maps for the Board's

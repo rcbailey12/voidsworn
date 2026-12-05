@@ -89,9 +89,18 @@ def qmul(a, b):         # glTF quaternions (x, y, z, w): a then b in the node's 
 def no_slot(g):
     for n in g['nodes']:
         if str(n.get('name', '')).startswith(f'hp_w{last}_'): n['name'] = 'x' + n['name']
-def top(g):             # the y top of the ship mesh, from the same accessors
-    root = next(n for n in g['nodes'] if n.get('name') == code)
-    return max(g['accessors'][pr['attributes']['POSITION']]['max'][1] for pr in g['meshes'][root['mesh']]['primitives'])
+def top(g):
+    """Upper bound in ship space, including turning crowns above the static hull."""
+    world, _ = CE.world_matrices(g)
+    ymax = -float('inf')
+    for i, node in enumerate(g['nodes']):
+        if 'mesh' not in node:
+            continue
+        y = world[i][1]
+        for pr in g['meshes'][node['mesh']]['primitives']:
+            bounds = g['accessors'][pr['attributes']['POSITION']]
+            ymax = max(ymax, y[3] + sum(y[k] * bounds['max' if y[k] >= 0 else 'min'][k] for k in range(3)))
+    return ymax
 def off_mesh(g):
     n = first(g, 'hp_w'); d = .05 * length(g)
     if 'iris_exit' in n.get('extras', {}):
@@ -273,6 +282,11 @@ def flex_no_muzzle(g, fitted):
     g['nodes'][muzzle]['name'] = 'x_missing_muzzle'
 
 
+def ribbon_bad_style(g):
+    pivot = next(n for n in g['nodes'] if skin_pivot(n, True))
+    pivot['extras']['weapon_skin'] = 'unsupported'
+
+
 def iris_no_morph(g):
     name = first(g, 'hp_w')['extras']['iris']
     mesh = next(n['mesh'] for n in g['nodes'] if n.get('name') == name)
@@ -351,7 +365,8 @@ if any(skin_pivot(n, False) for n in _turrets):
               ('flank_no_mouth', lambda g: flex_no_muzzle(g, False), 1, 'one fitted mouth'))
 if any(skin_pivot(n, True) for n in _turrets):
     CASES += (('ribbon_no_skin', lambda g: flex_no_skin(g, True), 1, 'no turning mesh'),
-              ('ribbon_no_muzzle', lambda g: flex_no_muzzle(g, True), 1, 'carries no hp_w muzzle'))
+              ('ribbon_no_muzzle', lambda g: flex_no_muzzle(g, True), 1, 'carries no hp_w muzzle'),
+              ('ribbon_bad_style', ribbon_bad_style, 1, 'invalid tracking ribbon rig'))
 # issue 2404: a destruct v2 export (voidsworn_destruct.v2, the ship json's destruct_v2 switch on) must fail when one surface
 # loses its segment labels and when a joint face loses its partner; a v1-only export is the pass case above, unchanged
 def v2_no_label(g): g['meshes'][next(n for n in g['nodes'] if n.get('name') == code)['mesh']]['primitives'][0]['attributes'].pop('TEXCOORD_2', None)

@@ -519,16 +519,14 @@ def _prism_crossbar(bridge, forward):
     for i in range(n):
         rim, top, bottom = (old.vertices[i * m + j].co for j in (0, m // 4, 3 * m // 4))
         span = _smoothstep(min(i, n - 1 - i) / 9)
-        rib_span = span
-        if forward:
-            # Let the ribs flatten into the existing land under the optic collar.
-            rib_span *= _smoothstep((abs(rim.y) - .34) / .28)
         for j, angle in enumerate(angles):
             x, z = math.cos(angle), math.sin(angle)
             lift = .086 * span * max(z, 0.) ** .55
             if 0 < j < 2 * m:
                 shoulder = _smoothstep((.23 - abs(abs(x) - .49)) / .13)
-                lift += .15 * rib_span * shoulder
+                # Keep the forward crown's shallow flutes through the knot
+                # seat, without the two raised ends of the old collar land.
+                lift += (.045 if forward else .15) * span * shoulder
             verts.append((top.x + (rim.x - top.x) * x, rim.y, rim.z + (top.z - bottom.z) * .5 * z + lift))
             across.append(x)
             along.append(i / (n - 1))
