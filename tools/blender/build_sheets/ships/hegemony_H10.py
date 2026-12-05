@@ -305,12 +305,14 @@ def build(K):
     K.mass('Hull: the wedge', hull, 'pale grey module plate',
            note='the heavy thick wedge: a flat deck, chamfered deck edges, upper facets out to the knuckle, the flank band with the blue line, lower facets, a flat worked belly; the shoulder terraces where the lance turrets sit low')
     K.mark('wedge', 'hull', ['facet', 'step', 'chamfer'])
-    # panels on an even grid: rings laid at the module pitch (0.6) from the bow, so seams run straight and line up across faces
+    # Keep the 0.6 pitch from the bow. Clip each module to the wedge skin so it
+    # follows shoulder and deck breaks between the grid stations.
     grid = [XB - 0.1 - 0.6 * i for i in range(17)]
     grid = [x for x in grid if x >= XA + 0.05] + [XA + 0.05]
-    plate_jobs.append(('wedge_deck', [ring(x) for x in grid], dict(faces=[0, 17, 2, 15], inv='deck_panels')))
-    plate_jobs.append(('wedge_flank', [ring(x) for x in grid], dict(faces=[4, 13, 6, 11], inv='flank_panels')))
-    plate_jobs.append(('wedge_belly', [ring(x) for x in grid], dict(faces=[8, 9], inv='belly_panels')))
+    module_rings = [ring(x) for x in grid]
+    plate_jobs.append(('wedge_deck', module_rings, dict(faces=[0, 17, 2, 15], inv='deck_panels', skin_mesh=hull.data)))
+    plate_jobs.append(('wedge_flank', module_rings, dict(faces=[4, 13, 6, 11], inv='flank_panels', skin_mesh=hull.data)))
+    plate_jobs.append(('wedge_belly', module_rings, dict(faces=[8, 9], inv='belly_panels', skin_mesh=hull.data)))
 
     # ---------------- the bow: a blunt armoured face round the ion trench (R183 (1)) ----------------
     tw, th, tz = TRENCH['w'] / 2, TRENCH['h'] / 2, TRENCH['zc']
@@ -377,7 +379,8 @@ def build(K):
         rails[side] = ob
         K.mass('Rail, %s' % nm, ob, 'pale grey module plate', note='one of the twin rails: a chamfered block in two module tiers (a recessed band at mid height), the drives at its end')
         gr = [RX0 - 0.05 - 0.6 * i for i in range(16) if RX0 - 0.05 - 0.6 * i > RX1 + 0.05] + [RX1 + 0.05]
-        plate_jobs.append(('rail_%s' % nm[0], [rail_ring(x, side) for x in gr], dict(faces=[0, 2, 6, 8, 10, 14], inv='rail_panels')))
+        plate_jobs.append(('rail_%s' % nm[0], [rail_ring(x, side) for x in gr],
+                           dict(faces=[0, 2, 6, 8, 10, 14], inv='rail_panels', skin_mesh=ob.data)))
     K.mark('rails', 'rail', ['facet', 'step', 'strip'])
     bx = [BAY['x0'], BAY['x0'] - 0.3, BAY['x1'] + 0.3, BAY['x1']]
     hb = BAY['hw']
@@ -464,8 +467,9 @@ def build(K):
     for x, k in ((8.6, 0.0), (8.2, 1.0), (6.7, 1.0), (5.0, 1.0), (4.15, 1.0), (3.55, 1.0), (0.85, 1.0), (0.25, 1.0), (-0.2, 0.0)):
         zb = belly_z(x); bw = st_at(x)[7] - 0.55
         belly.append([(x, bw, zb + 0.02), (x, bw - 0.1 * k, zb - 0.1 * k), (x, -bw + 0.1 * k, zb - 0.1 * k), (x, -bw, zb + 0.02)])
-    K.mass('Belly armour step', K.loft_rings('H10_belly', belly, 'hgrey2'), 'recessed grey', note='a second armour layer under the wedge (a worked belly, R185 (5))')
-    plate_jobs.append(('belly_step', belly, dict(faces=[1], inv='belly_panels', closed=False)))
+    belly_skin = K.loft_rings('H10_belly', belly, 'hgrey2')
+    K.mass('Belly armour step', belly_skin, 'recessed grey', note='a second armour layer under the wedge (a worked belly, R185 (5))')
+    plate_jobs.append(('belly_step', belly, dict(faces=[1], inv='belly_panels', closed=False, skin_mesh=belly_skin.data)))
 
     # ---------------- fittings ----------------
     for side in (1, -1):
@@ -665,10 +669,11 @@ def build(K):
             pass
         return any((pc - c).length < r + hd * 0.6 for c, r in K.keepouts)
     for nm_, rs_, spec in plate_jobs:
-        acc, laid = HP.module_panels(rs_, spec['faces'], pv=0.45, keep=keep, closed=spec.get('closed', True))
+        acc, laid = HP.module_panels(rs_, spec['faces'], pv=0.45, keep=keep, closed=spec.get('closed', True),
+                                    skin_mesh=spec.get('skin_mesh'))
         for m_, (V_, F_) in acc.items():
             if V_:
-                K._obj('H10_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull')
+                K._obj('H10_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull', recalc_normals=False)
         K.built.append(dict(id='H10_%s_panels' % nm_, kind='plate', type='plate', inv=[spec['inv']], shaped=True, detailed=laid > 0,
                             subs=['panel', 'seam', 'module']))
 

@@ -52,6 +52,7 @@ MATS = {
     'hgrey': ((0.085, 0.095, 0.118), 0),     # hull body modules (the big module plates)
     'hgrey2': ((0.036, 0.044, 0.060), 0),    # recessed fields, module bands' seams, pits and frames
     'hpanel': ((0.105, 0.118, 0.142), 0),    # the small module plates (the second module size)
+    'hroof': ((0.085, 0.095, 0.118), 0),     # local machined turret register
     'htrim': ((0.125, 0.150, 0.195), 0),     # steel-blue trim: module bands, rails' edges, housings' rims
     'hmetal': ((0.17, 0.18, 0.20), 0),       # machined metal: barrels, coils, latch heads, vanes
     'hblue': ((0.30, 0.68, 1.0), 2.2),       # implant-blue light strips (the blue line; never warm light)
@@ -149,61 +150,134 @@ def panel_slab(bot, nrm, t, bevel=0.5, gap=0.0, sink=0.02):
     return V, F
 
 
-def module_panels(rings, faces, pv=0.62, t_big=0.034, t_small=0.022, mats=('hgrey', 'hpanel'), keep=None, small=None, closed=True, gap=0.03, unit=1.0):
-    """R540: flush module fields following the existing aligned sheet layout.
-    The two tones are retained, but the divisions have no thickness step or bevel.
-    Straight engravings are baked into the surface. The thickness inputs from
-    older sheets no longer affect the result.
-    """
+def _machined_cell(facets, polygon, mesh, unit, gap, audit=None, *, solid=False):
+    from surface_layout import EPS, area2, edges, finish, inset, intersect, probe, rect
+
+    boundary = inset(polygon, gap)
+    bevel = (.010 if solid else .021) * unit
+    top = inset(boundary, bevel)
+    active = [f for f in facets if area2(intersect(boundary, f.uv)) > EPS]
+    if not active:
+        return False
+    # The chart's lift keeps a continuous lip through ordinary loft breaks.
+    # Spend less of that lift on a steep return, where a full bevel would
+    # fold back against the true face.
+    alignment = min(f.normal.dot(f.up) for f in active)
+    relief = min(1, (alignment / .97) ** 4)
+    rise = (.0006 + .0108 * relief) * unit
+    toe = (-.002 if solid else .0006) * unit
+    radius = .012 * unit
+    seats = inset(top, radius * 1.65)
+    bolts = []
+    # One seat on the front and one on the aft edge, on the same seam
+    # register. Skip chipped-off slivers around a fitting or a roof corner.
+    along = [(a, b) for a, b in edges(seats) if abs(a[0] - b[0]) < .001 * unit]
+    for a, b in along:
+        length = math.dist(a, b)
+        if length < .16 * unit:
+            continue
+        x, y = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+        points = [probe(active, p) for p in rect(x - radius, x + radius, y - radius, y + radius)]
+        # A fastener register stops before a tightly raked transition.
+        # Counterbores belong on the panel face, not in the frame return.
+        if all(p and p[1].dot(facets[0].up) > .8 for p in points):
+            bolts.append((rect(x - radius, x + radius, y - radius, y + radius),
+                          .0070 * unit * relief, .008 * unit))
+    # A central milled access slot on full cells, clear of both seam fasteners.
+    # Even a clipped cell that cannot carry one ends at the next grid seam.
+    if seats:
+        x = sum(p[0] for p in seats) / len(seats)
+        y = sum(p[1] for p in seats) / len(seats)
+        inner = inset(top, .043 * unit)
+        for run, across in ((.097, .030), (.053, .023), (.031, .015)):
+            a, b = run * unit, across * unit
+            pocket = rect(x - a, x + a, y - b, y + b)
+            if area2(intersect(pocket, inner)) < area2(pocket) * .999:
+                continue
+            if all((p := probe(active, q)) and p[1].dot(facets[0].up) > .8 for q in pocket):
+                bolts.append((pocket, .0081 * unit * relief, .013 * unit))
+                break
+    return finish(active, boundary, top, rise, toe, bevel, mesh, solid=solid, recesses=bolts, audit=audit)
+
+
+def module_panels(rings, faces, pv=0.62, t_big=0.034, t_small=0.022, mats=('hgrey', 'hpanel'), keep=None,
+                  small=None, closed=True, gap=0.03, unit=1.0, skin_mesh=None, *, audit=None):
+    """A single machined register per hull facet, bounded by the authored frames."""
+    from itertools import pairwise
+    from surface_layout import loft_facets, probe, rect
+
     n = len(rings[0])
-    acc = {m: ([], []) for m in mats}
-    laid = 0
-    cen = [sum((Vector(q) for q in r), Vector()) / n for r in rings]
-    if small is None:
-        def small(i, b, nb):
-            return i % 3 == 1 and min(b, nb - 1 - b) % 2 == 0
-
-    from geom import flush_skin
-
-    def put(mk, bot, nrm):
-        V, F = flush_skin(bot, nrm, unit=unit)
-        bv, bf = acc[mk]; o = len(bv); bv.extend(V); bf.extend(tuple(x + o for x in f) for f in F)
-
-    for i in range(len(rings) - 1):
-        for j in faces:
-            if not closed and j >= n - 1:
+    out = {m: ([], []) for m in mats}
+    count = 0
+    frame_stops = [r[0][0] for r in rings]
+    stops = [frame_stops[0]]
+    for a, b in pairwise(frame_stops):
+        count_x = max(1, math.ceil(abs(b - a) / (pv * 1.45)))
+        stops.extend(a + (b - a) * i / count_x for i in range(1, count_x + 1))
+    # Keep authored frame stations. Adjacent facets use the same longitudinal
+    # cuts, and the cross-face register does not reset when a chine widens.
+    for j in faces:
+        if not closed and j == n - 1:
+            continue
+        k = (j + 1) % n
+        width = sum((Vector(r[k]) - Vector(r[j])).length for r in rings) / len(rings)
+        if width < .06 * unit:
+            continue
+        facets = loft_facets(rings, j, width, skin_mesh)
+        lanes = max(1, round(width / pv))
+        for i, (a, b) in enumerate(pairwise(stops)):
+            a, b = sorted((a, b))
+            if b - a < .035 * unit:
                 continue
-            A, B = Vector(rings[i][j]), Vector(rings[i][(j + 1) % n])
-            Dq, C = Vector(rings[i + 1][j]), Vector(rings[i + 1][(j + 1) % n])
-            flen = ((Dq - A).length + (C - B).length) / 2; fw = ((B - A).length + (C - Dq).length) / 2
-            if flen < 0.2 * unit or fw < 0.16 * unit:
-                continue
-            nrm = (B - A).cross(Dq - A)
-            if nrm.length < 1e-7:
-                nrm = (C - B).cross(Dq - B)
-            if nrm.length < 1e-7:
-                continue
-            nrm.normalize()
-            if nrm.dot((A + C) / 2 - (cen[i] + cen[i + 1]) / 2) < 0:
-                nrm = -nrm
+            for row in range(lanes):
+                c, d = width * row / lanes, width * (row + 1) / lanes
+                # Smaller cells also salvage clear skin beside a fitting.
+                def lay(a, b, c, d, mat, level=0):
+                    polygon = rect(a, b, c, d)
+                    if keep:
+                        center = probe(facets, ((a + b) / 2, (c + d) / 2))
+                        if center is None:
+                            return 0
+                        points = [probe(facets, q) for q in polygon]
+                        reach = max(((p[0] - center[0]).length for p in points if p), default=0)
+                        if keep(center[0], (reach + .012 * unit) / .6):
+                            if level >= 2 or min(b - a, d - c) < .11 * unit:
+                                return 0
+                            u, v = (a + b) / 2, (c + d) / 2
+                            return sum(lay(x, y, w, z, mat, level + 1)
+                                       for x, y in ((a, u), (u, b)) for w, z in ((c, v), (v, d)))
+                    return _machined_cell(facets, polygon, out[mat], unit, min(gap, .010 * unit), audit)
 
-            def Pq(u, v):
-                return A.lerp(Dq, u).lerp(B.lerp(C, u), v)
-            nb = max(1, int(round(fw / pv)))
-            gu, gv = min(gap, .0015 * unit) / flen, min(gap, .0015 * unit) / fw
-            for b in range(nb):
-                v0, v1 = b / nb + gv, (b + 1) / nb - gv
-                pc = Pq(0.5, (v0 + v1) / 2); hd = 0.5 * (flen + (v1 - v0) * fw)
-                if keep and keep(pc, hd * 0.6):
-                    continue
-                if small(i, b, nb):
-                    um = 0.5; vm = (v0 + v1) / 2
-                    for (ua, ub) in ((gu, um - gu * 0.5), (um + gu * 0.5, 1 - gu)):
-                        for (va, vb) in ((v0, vm - gv * 0.5), (vm + gv * 0.5, v1)):
-                            put(mats[1], [Pq(ua, va), Pq(ub, va), Pq(ub, vb), Pq(ua, vb)], nrm); laid += 1
+                minor = mats[-1]
+                if small is not None and small(i, row, lanes):
+                    u, v = (a + b) / 2, (c + d) / 2
+                    count += sum(lay(x, y, w, z, minor)
+                                 for x, y in ((a, u), (u, b)) for w, z in ((c, v), (v, d)))
                 else:
-                    put(mats[0], [Pq(gu, v0), Pq(1 - gu, v0), Pq(1 - gu, v1), Pq(gu, v1)], nrm); laid += 1
-    return acc, laid
+                    count += lay(a, b, c, d, minor if (i + min(row, lanes - 1 - row)) % 4 == 3 else mats[0])
+    return out, count
+
+
+def _roof_cells(outline, z, size, fitting=None, *, audit=None):
+    """Register rectangular tooling in the turret frame, never the ship frame."""
+    from itertools import pairwise
+    from surface_layout import grid, intersect, planar_facets, rect
+
+    mesh = ([], [])
+    facets = planar_facets(outline, z)
+    xs = grid(min(p[0] for p in outline), max(p[0] for p in outline), .23 * size)
+    ys = grid(min(p[1] for p in outline), max(p[1] for p in outline), .22 * size)
+    if fitting:
+        x0, x1, y0, y1 = fitting
+        xs = sorted(set(xs + [x0, x1]))
+        ys = sorted(set(ys + [y0, y1]))
+    for a, b in pairwise(xs):
+        for c, d in pairwise(ys):
+            if fitting and x0 <= a and b <= x1 and y0 <= c and d <= y1:
+                continue
+            cell = intersect(rect(a, b, c, d), outline)
+            _machined_cell(facets, cell, mesh, size, .007 * size, audit, solid=True)
+    return mesh
 
 
 # ---------------------------------------------------------------------------------------------------- engine
@@ -375,16 +449,18 @@ def _lance_turret(p, barrels, cal, blen, s, pitch, variant):
     L, W, H = 0.72 * s, 0.62 * s, 0.34 * s
     plan = [(L, W * 0.55), (L * 0.55, W), (-L * 0.6, W), (-L, W * 0.7), (-L, -W * 0.7), (-L * 0.6, -W), (L * 0.55, -W), (L, -W * 0.55)]
     V, F = _poly_prism(plan, z0, z0 + H, inset=0.0)
-    # slope the glacis: the front top vertices pulled back and down
-    V = [((x - 0.3 * s if (x > L * 0.5 and z > z0 + H * 0.5) else x), y, z) for (x, y, z) in V]
-    p.add('housing', 'body', 'hgrey', (V, F))
-    p.add('housingseam', 'body', 'hgrey2', _poly_prism([(x * 1.012, y * 1.012) for (x, y) in plan], z0 + H * 0.36, z0 + H * 0.42))
+    # Draw back the whole forward half so the roof and glacis meet at one
+    # convex boundary. No oversized band intersects the sloping front.
+    roof_plan = [(x * .59 if x > 0 else x, y) for x, y in plan]
+    V[len(plan):] = [(x, y, z0 + H) for x, y in roof_plan]
+    p.add('housing', 'body', 'hroof', (V, F))
     # the armoured cheeks: a thicker plate on each side, chamfered, its top edge a step below the roof
     for sg in (1, -1):
         p.add('cheek%d' % (sg > 0), 'body', 'hpanel', _zblock(-L * 0.62, L * 0.5, sg * W * 0.86 if sg > 0 else -W * 1.08, W * 1.08 if sg > 0 else -W * 0.86,
                                                              z0 + 0.03 * s, z0 + H * 0.8, ch=0.02 * s))
-    # the roof: a raised machined plate with a seam round it and a sight block
-    p.add('roof', 'body', 'hpanel', _poly_prism([(x * 0.62 - 0.08 * s, y * 0.7) for (x, y) in plan], z0 + H - 0.005, z0 + H + 0.035 * s, inset=0.02 * s))
+    # Stop the local roof register at the sight and at the glacis edge.
+    p.add('roofregister', 'body', 'hroof', _roof_cells(
+        roof_plan, z0 + H, s, (-L * .56, -L * .23, W * .34, W * .64)))
     p.add('sight', 'body', 'hgrey2', _zblock(-L * 0.55, -L * 0.25, W * 0.35, W * 0.62, z0 + H, z0 + H + 0.1 * s, ch=0.02 * s))
     p.add('sightlens', 'body', 'hlens', _zblock(-L * 0.25, -L * 0.24, W * 0.4, W * 0.57, z0 + H + 0.03 * s, z0 + H + 0.08 * s))
     # the capacitor bustle: stacked plates behind the housing with a blue charge strip between them
@@ -421,7 +497,10 @@ def _picket(p, barrels, cal, blen, s, pitch, variant):
     p.add('housing', 'body', 'hgrey', _zrev([(z0, R), (z0 + 0.16 * s, R), (z0 + 0.24 * s, R * 0.78), (z0 + 0.24 * s, 0.001)], 8, phase=math.pi / 8))
     p.add('housingseam', 'body', 'hgrey2', _zrev([(z0 + 0.07 * s, R * 0.995), (z0 + 0.07 * s, R * 1.03), (z0 + 0.1 * s, R * 1.03), (z0 + 0.1 * s, R * 0.995)],
                                                  8, closed=True, phase=math.pi / 8))
-    p.add('roofplate', 'body', 'hpanel', _zrev([(z0 + 0.235 * s, R * 0.55), (z0 + 0.27 * s, R * 0.5), (z0 + 0.27 * s, 0.001)], 8, phase=math.pi / 8))
+    p.add('roofplate', 'body', 'hroof', _zrev([(z0 + 0.235 * s, R * 0.55), (z0 + 0.27 * s, R * 0.5), (z0 + 0.27 * s, 0.001)], 8, phase=math.pi / 8))
+    outline = [(R * .5 * math.cos((i + .5) * math.pi / 4), R * .5 * math.sin((i + .5) * math.pi / 4))
+               for i in range(8)]
+    p.add('roofregister', 'body', 'hroof', _roof_cells(outline, z0 + .27 * s, .62 * s))
     zc = z0 + 0.13 * s
     trunnion = Vector((R * 0.55, 0, zc))
     E = Matrix.Translation(trunnion) @ Matrix.Rotation(-math.radians(pitch), 4, 'Y')
