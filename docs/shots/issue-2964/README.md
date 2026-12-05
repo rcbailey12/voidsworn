@@ -1,5 +1,43 @@
 # Glasswright weapons
 
+## Run 7, Iris proof in Godot and lower ribbon shoulders
+
+The run 6 GLBs already have `iris_L1` and `iris_L2` on I8_37 and I15_11, and `iris_L1` on
+I16_11. Their `IrisOpen` shapes survive the production game-cache build. The cache test sees visible
+opaque MeshInstance3Ds at normal scale. In the Ark's run 6 cam 60 stills the closed seams are faint
+and the dark opening is visible at release, but the much larger hex draws the eye. This is not an
+export dropping the leaves. On all five run 6 lances two of eight centre rays still hit petals in
+the open Godot mesh. All five revised exports clear all eight, with eight hits when shut.
+
+The frame is the `RING_HARMONIC` FX pool. The Iris charge ring draws it before release and the
+Pulsar's travelling harmonics draw it at release. The fixed Iris skips both. Its own small glint,
+beam, impact, and no-puff behavior stay. Tracking Pulsars keep their original effects. The bevel
+faces farther up, the closed leaves have deeper spiral seams, and the open tips lift and separate.
+
+The Ark keeps the run 6 integrated crests. The upper shoulders now roll down into the mosaic
+earlier, the adjacent widths stop before each other, and the separate side leaves sink into the
+field before their exposed shoulders can cross the long rails. The long rails have inset trim,
+with the grazing edge of rail 5 inlaid directly in the pearl. On the Prism, the aft bridge crown
+widens to a shallow lens and its return stays below the pearl edge. The hull paint and lights do
+not change.
+
+For the Board capture, pass [the cam 60 rows](moments-r7.json) to the look bench with `--moments`
+and the private pilot cache. The rows repeat the run 6 `I8_37_O1_rest` and `I15_11_O1_rest` framing
+and add the missing I15_11 L2 pair.
+The aperture rows capture all five lances before the shot and at release. Compare the two rest
+rows to run 6 at the same frame, and keep the original cam 26 and 170 review before installation.
+
+Use the existing four build sheets linked below. The capital pilots use the same 4096 px pearl
+stack with four CPU samples. The Starling's checked run 6 export is unchanged. The manifest and
+check receipts are beside each private GLB.
+
+| Pilot | Triangles including mounts | GLB and maps | Normal relief | Colour contrast | Roughness spread |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| I8_37 | 414,132 | 86.25 MiB | 3.20 degrees | 0.075 | 0.068 |
+| I15_11 | 583,144 | 48.27 MiB | 2.54 degrees | 0.085 | 0.067 |
+| I16_11 | 495,548 | 44.82 MiB | 2.86 degrees | 0.069 | 0.068 |
+| ithar_GV2 | 147,700 | 13.15 MiB | 3.41 degrees | 0.022 | 0.088 |
+
 ## Run 6, dorsal ribbon diagnosis, solid Iris and pearl knot lands
 
 The Ark's high separate leaf ribbons and crossing rail faces cast the dorsal bands in the grazing key.

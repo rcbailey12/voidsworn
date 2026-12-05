@@ -693,12 +693,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 				fx.light(from + dir + mn * ka, tf - charge, charge, 6.0, col, 2)
 				fx.ring(from, dir, tf - charge, charge, col, 1.8, 0.5 * ka, 1.8 * ka, 3, 0.0, 0.0, 32.0)
 				fx.spr(from, tf - charge * 0.55, charge * 0.55, col, 2.5, 0.6 * ka, 1.6 * ka, 12, Vector3.ZERO, 0.0, 0.0, 0.0, 26.0)
-			elif iris:
-				# Keep the charge cue without the gathering sprite that
-				# used to hide the leaves as they opened.
-				fx.ring(from, dir, tf - charge, charge, col, 0.84, 3.6 * ka, mouth_size * 0.4,
-					SH.RING_HARMONIC, -1.0 * ka)
-			else:
+			elif not iris:
 				_beam_charge(fx, from, dir, tf, charge, col, ka, lk)
 				fx.light(from + dir + mn * ka, tf - charge, charge, 6.0, col, 2)
 			var rk: int = {"lance": SH.RIB_LANCE, "ion": SH.RIB_ION, "pulsar": SH.RIB_PULSAR, "doom": 10}[lk]
@@ -719,7 +714,10 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			if lk == "doom":
 				_doom_shed(fx, from, to, tf, dur, faction, ka)
 			elif lk == "pulsar":
-				_harmonics(fx, from, dir, dist, tf, dur, col, ka)
+				# Fixed Irises have their own physical muzzle cue. The large
+				# harmonic hexes read as a panel across the aperture.
+				if not iris:
+					_harmonics(fx, from, dir, dist, tf, dur, col, ka)
 			else:
 				_beam_lenses(fx, from, dir, dist, tf, dur, ka, false)
 			fx.shake(tf, 0.08, from)

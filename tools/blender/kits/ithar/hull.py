@@ -454,7 +454,7 @@ def i8_shell(K, skin, field, x0, x1, tag, scale=1.0, leaves=8, seed=0, clamp=Non
 
 
 def lay_ribbons(K, ribbons, skin, thick, silver_r, nu=160, nv=8, grp=None, raise_=0.012, host=None,
-                trim_seat=None, land_silver=0., root_seat=None, trim_tip=False):
+                trim_seat=None, land_silver=0., root_seat=None, trim_tip=False, trim_inset=0., inlaid_edges=None):
     """pearl ribbons with real thickness and a silver line along each edge (raise_: the line's height over the edge; a strike
     craft passes its own, the 0.012 default would float the line off a body a few tenths across)"""
     obs = []
@@ -483,11 +483,22 @@ def lay_ribbons(K, ribbons, skin, thick, silver_r, nu=160, nv=8, grp=None, raise
             ob['contact_hosts'] = host
             ob['contact_stations'] = 16
         obs.append(ob)
+        inlay = inlaid_edges.get(r.name, ()) if inlaid_edges else ()
+        if inlay:
+            import bpy
+            ob.data.materials.append(bpy.data.materials['gw_silver'])
         for side in (-1, 1):
+            if side in inlay:
+                # The silver is a strip on the pearl surface, with no tube
+                # lying on it. Keep the original skin and breach triangles.
+                j = 0 if side < 0 else nv - 1
+                for i in range(nu):
+                    ob.data.polygons[i * nv + j].material_index = len(ob.data.materials) - 1
+                continue
             pts = r.edge(skin, side, nu, raise_)
             widths = [silver_r] * (nu + 1)
             if trim_seat:
-                land_pts = r.edge(skin, side, nu, 0.)
+                land_pts = r.edge(skin, side * (1. - trim_inset), nu, 0.)
                 for i in range(nu + 1):
                     w = trim_seat(r, r.x0 + (r.x1 - r.x0) * i / nu)
                     pts[i] = tuple(a * (1 - w) + b * w for a, b in zip(pts[i], land_pts[i]))
@@ -521,7 +532,7 @@ def ark_ribbon_shell(K, skin, rails, leaves, host):
         return max(0., min(1., (x - r.x0) / (r.x1 - r.x0)))
 
     def dorsal(r, x):
-        return _smoothstep((math.sin(r.centre(x)) - .64) / .23)
+        return _smoothstep((math.sin(r.centre(x)) - .42) / .36)
 
     def crest(j, x):
         for leaf in accents[j]:
@@ -542,7 +553,7 @@ def ark_ribbon_shell(K, skin, rails, leaves, host):
         gap = abs(math.remainder(rails[k].centre(x) - r.centre(x), TAU))
         # Each rail owns its share of the gap. The seam stays a slot rather
         # than two pearl skins crossing when the long lines converge.
-        stop = max(1e-5, gap - .012) * w / max(1e-5, w + wanted(k, x))
+        stop = max(1e-5, gap - .018) * w / max(1e-5, w + wanted(k, x))
         limit = max(1e-5, min(w, stop) - .15 * max(0., .012 - abs(w - stop)) ** 2 / .012)
         blend = max(dorsal(r, x), dorsal(rails[k], x))
         return r.half(t) * (1. - blend) + limit * blend
@@ -551,10 +562,11 @@ def ark_ribbon_shell(K, skin, rails, leaves, host):
         r = rails[j]
         x = r.x0 + (r.x1 - r.x0) * t
         dome = (1. - v * v) ** 2
-        # The low rounded crown still has thickness. It no longer hangs
-        # above its neighbour like a shelf in the grazing battle key.
+        # Bring the shoulders back to the pane instead of leaving an exposed
+        # return wall. Keep the leaf in the crown, at less than half its old
+        # rise, so it can't cast a stripe down the adjacent track.
         mix = dorsal(r, x)
-        return r.lift(t, v) * (1. - mix) + (.009 + dome * (.063 + .076 * crest(j, x))) * mix
+        return r.lift(t, v) * (1. - mix) + (-.008 + dome * (.043 + .035 * crest(j, x))) * mix
 
     fitted = [gw.Ribbon(r.x0, r.x1, r.centre, r.half, lambda t, v, j=j: lift(j, t, v), r.name, r.clamp,
                         seat_width=lambda t, side, j=j: edge(j, t, side))
@@ -562,9 +574,23 @@ def ark_ribbon_shell(K, skin, rails, leaves, host):
     # Tuck the silver into the narrower dorsal joins. Keep the side frames
     # and the independent leaves below the ridge as the sheet built them.
     down = [leaf for leaf in leaves if not any(leaf in group for group in accents)]
+    # Roll independent shoulder leaves under the rail field as they climb
+    # onto it. Their exposed low tails are still the original ribbons.
+    def shoulder_leaf(r):
+        def cap(t, v):
+            x = r.x0 + (r.x1 - r.x0) * t
+            a = r.angle(x, t, v)
+            amount = _smoothstep((math.sin(a) - .29) / .27)
+            return r.lift(t, v) * (1 - amount) - .040 * amount
+        return gw.Ribbon(r.x0, r.x1, r.centre, r.half, cap, r.name, r.clamp)
+
+    # The turn of rail 5's negative edge made a nearly coplanar silver lap
+    # on the outer shoulder even with the trim inset. Inlay that edge.
     obs = lay_ribbons(K, fitted, skin, .035, .024, nu=180, nv=8, host=host, land_silver=.004,
-                      trim_seat=dorsal, root_seat=lambda r, t: dorsal(r, r.x0 + (r.x1 - r.x0) * t), trim_tip=True)
-    obs += lay_ribbons(K, down, skin, .035, .024, nu=180, nv=8)
+                      trim_seat=dorsal, root_seat=lambda r, t: dorsal(r, r.x0 + (r.x1 - r.x0) * t),
+                      trim_tip=True, trim_inset=.17, inlaid_edges={'long_ribbon_5': (-1,)})
+    obs += lay_ribbons(K, [shoulder_leaf(r) for r in down], skin, .035, .024, nu=180, nv=8,
+                       trim_seat=dorsal, land_silver=.004)
     # The forward starboard breach is fitted to the low tail of leaf 1,
     # not to the core. Keep its original side stations (and their exact
     # triangulation), but bury the new starting lip before the ridge.
@@ -605,6 +631,7 @@ def _prism_crossbar(bridge):
     angles = [j * TAU / (m * 4) for j in range(2 * m)] + [j * TAU / m for j in range(m // 2, m)]
     row = len(angles)
     verts, across, along = [], [], []
+    aft = bridge.name.endswith('_bridge_aft')
     for i in range(n):
         rim, top, bottom = (old.vertices[i * m + j].co for j in (0, m // 4, 3 * m // 4))
         span = _smoothstep(min(i, n - 1 - i) / 9)
@@ -614,8 +641,19 @@ def _prism_crossbar(bridge):
             # Widen the upper land into a ribbon and tuck the return below
             # it. This keeps the bridge and the lantern on its underside.
             width = 1. + .19 * span * max(z, 0.) ** .5
-            verts.append((top.x + (rim.x - top.x) * x * width, rim.y,
-                          rim.z + (top.z - bottom.z) * .5 * z + lift))
+            height = rim.z + (top.z - bottom.z) * .5 * z + lift
+            if aft:
+                # Turn the crown into a shallow lens. The edge approaches
+                # the buried underside rather than rolling down a raised wall.
+                # Retain the stock ends and the stored-light underside.
+                width = 1. + span * .36 * max(z, 0.)
+                rise = .095 + .040 * (1. - x * x)
+                if z >= 0.:
+                    lens = rim.z - .09 * x * x + rise * z ** 2
+                else:
+                    lens = height - .09 * x ** 4
+                height = height * (1. - span) + lens * span
+            verts.append((top.x + (rim.x - top.x) * x * width, rim.y, height))
             across.append(x)
             along.append(i / (n - 1))
 

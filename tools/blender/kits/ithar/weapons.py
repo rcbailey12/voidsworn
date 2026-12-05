@@ -24,7 +24,7 @@ UP = Vector((0, 0, 1))
 FORE = Vector((1, 0, 0))
 # Tilt the cut of the mouth, not the fixed gun or its firing line. The
 # upward-facing bevel exposes the petals to the overhead battle camera.
-IRIS_RAKE = 1.52
+IRIS_RAKE = 2.20
 IRIS_LEAVES = 7
 
 
@@ -282,12 +282,15 @@ def iris_leaves(pos):
                     bevel = math.sin(math.pi * u) * math.sin(math.pi * t)
                     # Set narrow spiral seams flush into the lip. As the
                     # inner tips retract they separate into distinct leaves.
-                    a = (k + .004 + .992 * u) * TAU / IRIS_LEAVES + .84 * (1. - t) ** 1.35
-                    depth = -.035 + .036 * bevel + layer
+                    a = (k + .022 + .956 * u) * TAU / IRIS_LEAVES + .95 * (1. - t) ** 1.35
+                    depth = -.043 + .086 * bevel + layer
                     verts.append(pos(.01 + .995 * t, a, depth))
-                    open_rad = .45 + .555 * t + .07 * (1. - t) ** 2 * (1. - math.sin(math.pi * u))
-                    open_angle = a + (.14 + .13 * (1. - 2. * u)) * (1. - t)
-                    opened.append(pos(open_rad, open_angle, depth - .09 * (1. - t)))
+                    # Retract and lift the tips out of the cut plane. Their outer
+                    # ends stay seated while the seven tapered tips stand apart.
+                    inner = 1. - t
+                    open_rad = .62 + .385 * t + .065 * inner ** 2 * (1. - math.sin(math.pi * u))
+                    open_angle = a + (.20 + .24 * (1. - 2. * u)) * inner
+                    opened.append(pos(open_rad, open_angle, depth + .39 * inner ** 1.4))
         # The visible face points outward. The return and side walls close
         # the same leaf, rather than relying on double-sided material.
         faces.extend(tuple(offset + k for k in reversed(f)) for f in cells)

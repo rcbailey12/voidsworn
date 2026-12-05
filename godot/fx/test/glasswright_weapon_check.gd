@@ -1,11 +1,13 @@
 extends SceneTree
 
-# Pass private stage 7 GLBs after --. No installed asset is needed or changed.
+# Pass private stage 7 GLBs or the generated ship cache scenes after --.
+# No installed asset is needed or changed.
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const VIEW := preload("res://render/ship_view.gd")
 const WEAPONS := preload("res://fx/fx_weapons.gd")
 const WING := preload("res://render/squadron_wing.gd")
+const SH := preload("res://fx/fx_shaders.gd")
 const PICKS := {"I15_11": [1, 2], "I8_37": [3, 2], "I16_11": [1, 1], "ithar_GV2": [1, 0]}
 var failures := 0
 
@@ -13,6 +15,7 @@ var failures := 0
 class RecordFX extends "res://fx/fx.gd":
 	var fired: Array[Vector3] = []
 	var glints: Array[Vector4] = []
+	var harmonics := 0
 
 	func flight_streak(p: Vector3, t: float, life: float, col: Color, i: float, length: float, w: float, kind: int, vel: Vector3,
 			drag := 0.0, acc := 0.0, wpx := 0.0, lpx := 0.0, contact_at := 0.0) -> void:
@@ -24,6 +27,12 @@ class RecordFX extends "res://fx/fx.gd":
 		if kind in [12, 13, 18]:
 			glints.append(Vector4(p.x, p.y, p.z, maxf(s0, s1) * unit))
 		super.spr(p, t, life, col, i, s0, s1, kind, vel, drag, spin, acc, px, contact_at)
+
+	func ring(p: Vector3, n: Vector3, t: float, life: float, col: Color, i: float, s0: float, s1: float, kind: int,
+			speed := 0.0, drag := 0.0, px := 0.0, seed_override := -1.0) -> void:
+		if kind == SH.RING_HARMONIC:
+			harmonics += 1
+		super.ring(p, n, t, life, col, i, s0, s1, kind, speed, drag, px, seed_override)
 
 
 func _init() -> void:
@@ -39,7 +48,7 @@ func _require(ok: bool, message: String) -> void:
 
 func _run() -> void:
 	var paths := OS.get_cmdline_user_args()
-	_require(not paths.is_empty(), "pass private stage 7 GLBs after --")
+	_require(not paths.is_empty(), "pass private stage 7 GLBs or cache scenes after --")
 	for path in paths:
 		await _ship(path)
 	print("%s Glasswright weapons (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
@@ -48,16 +57,25 @@ func _run() -> void:
 
 func _ship(path: String) -> void:
 	var code := path.get_file().get_basename()
-	var doc := GLTFDocument.new()
-	var state := GLTFState.new()
-	if not PICKS.has(code) or doc.append_from_file(path, state) != OK:
+	var asset: Node3D
+	if path.get_extension() == "scn":
+		var packed := ResourceLoader.load(path, "PackedScene") as PackedScene
+		if packed != null:
+			asset = packed.instantiate() as Node3D
+	else:
+		var doc := GLTFDocument.new()
+		var state := GLTFState.new()
+		if doc.append_from_file(path, state) == OK:
+			asset = doc.generate_scene(state) as Node3D
+	if asset == null or not PICKS.has(code):
 		_require(false, "could not import " + path)
+		if asset != null:
+			asset.free()
 		return
 	var world := Node3D.new()
 	root.add_child(world)
 	var body := Node3D.new()
 	world.add_child(body)
-	var asset := doc.generate_scene(state) as Node3D
 	if PICKS[code][1] > 0:
 		var view := VIEW.new()
 		view.hull = Node3D.new()
@@ -88,8 +106,6 @@ func _ship(path: String) -> void:
 	var old_frames: Dictionary = {}
 	for hp in asset.find_children("hp_*", "Node3D", true, false):
 		old_frames[hp] = (hp as Node3D).global_transform
-	if not fixed.is_empty():
-		_iris_volley(fx, ship, fixed[0])
 	for k in h.flex_mounts:
 		var t: Dictionary = h.turrets[k]
 		var rig: Skeleton3D = t["rig"]
@@ -132,14 +148,16 @@ func _ship(path: String) -> void:
 			continue
 		var blades: MeshInstance3D = out[0]["iris"]
 		var key := blades.find_blend_shape_by_name(&"IrisOpen")
+		var material := blades.get_active_material(0) as BaseMaterial3D
+		_require(blades.is_visible_in_tree() and blades.global_basis.determinant() > 0.0 and blades.get_aabb().has_volume(),
+			code + " " + str(blades.name) + " is visible and has a nonzero fitted mesh")
+		_require(material != null and material.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED,
+			code + " " + str(blades.name) + " is opaque")
+		_check_aperture(blades, key, ship.to_world(pt["iris_p"]))
+		print("%s %s %s: visible=%s, width=%.3f, IrisOpen=%d" % [code, path.get_extension(), blades.name,
+			blades.is_visible_in_tree(), blades.get_aabb().size.z * blades.global_basis.z.length(), key])
 		_require(h.drops_from_wreck(blades, body), code + " iris blades leave the wreck whole")
-		h.iris_fire(blades, 100.0)
-		h.turret_step(99.8)
-		_require(is_zero_approx(blades.get_blend_shape_value(key)), code + " iris shut before the shot")
-		h.turret_step(100.0)
-		_require(is_equal_approx(blades.get_blend_shape_value(key), 1.0), code + " iris open at the shot")
-		h.turret_step(100.4)
-		_require(is_zero_approx(blades.get_blend_shape_value(key)), code + " iris closes after the shot")
+		_iris_volley(fx, ship, pt)
 	for mi in ship.meshes:
 		if (mi as MeshInstance3D).skin != null:
 			_require(h.drops_from_wreck(mi, body) and BREACH.is_moving_damage_mesh(ship, mi),
@@ -203,6 +221,7 @@ func _iris_volley(fx, ship, pt: Dictionary) -> void:
 	var h = ship.hull
 	fx.now = 0.0
 	fx.glints.clear()
+	fx.harmonics = 0
 	var where: Vector3 = ship.to_world((pt["p"] as Vector3) + Vector3.RIGHT * 30.0)
 	var volley := WEAPONS._volley(fx, ship, ship.to_world(h.core), "lance", null, where,
 		{"slot": pt["slot"], "weapon_id": "pulsar", "shots": [false]})
@@ -210,6 +229,12 @@ func _iris_volley(fx, ship, pt: Dictionary) -> void:
 	_require(fires.size() == 1, "Iris fires its fixed volley")
 	if fires.size() == 1:
 		var blades: MeshInstance3D = pt["iris"]
+		var key := blades.find_blend_shape_by_name(&"IrisOpen")
+		var at := float(fires[0])
+		for phase: Vector2 in [Vector2(-0.2, 0.0), Vector2(0.0, 1.0), Vector2(0.4, 0.0)]:
+			h.turret_step(at + phase.x)
+			_require(is_equal_approx(blades.get_blend_shape_value(key), phase.y),
+				str(blades.name) + " follows the actual volley clock at " + str(phase.x))
 		var width := blades.get_aabb().size.z * blades.global_basis.z.length()
 		var muzzle: Vector3 = ship.to_world(pt["iris_p"])
 		var cues := 0
@@ -218,10 +243,50 @@ func _iris_volley(fx, ship, pt: Dictionary) -> void:
 				cues += 1
 				_require(glint.w <= width * 0.36, "Iris cue fits within the moving leaves")
 		_require(cues == 1, "Iris has one aperture-sized cue, without the legacy muzzle flare")
+		_require(fx.harmonics == 0, "no charge hex or travelling hex at an Iris")
 		fx.now += float(fires[0]) + 0.01
 		fx._run_later()
 		_require(fx.find_children("fx_weapon_flash*", "MeshInstance3D", true, false).is_empty(),
 			"Iris does not spawn a muzzle flipbook puff")
+
+
+func _check_aperture(blades: MeshInstance3D, key: int, muzzle: Vector3) -> void:
+	# Inspect the runtime triangles, not just their slider value. The c60 bench
+	# looks from above and broadside. Sample either side of the exact centre,
+	# which is a tiny pinhole in the closed iris.
+	var mesh := blades.mesh as ArrayMesh
+	var centre := blades.to_local(muzzle)
+	var width := blades.get_aabb().size.z
+	var hits := [0, 0]
+	for side: float in [-1.0, 1.0]:
+		var view := Vector3(0.0, cos(0.98), sin(0.98) * side)
+		var across := view.cross(Vector3.RIGHT)
+		for offset: float in [-0.08, -0.04, 0.04, 0.08]:
+			var eye := across * offset + view * 8.0
+			for pose in 2:
+				if _hits_iris(mesh, key, eye, -view, centre, width, pose == 1):
+					hits[pose] += 1
+	_require(hits[0] == 8 and hits[1] == 0, "%s closes and clears the projected c60 aperture: %s" % [blades.name, hits])
+	print("%s c60 centre rays hit the visible petal mesh: closed=%d/8 open=%d/8" % [blades.name, hits[0], hits[1]])
+
+
+func _hits_iris(mesh: ArrayMesh, key: int, eye: Vector3, ray: Vector3, centre: Vector3, width: float, opened: bool) -> bool:
+	for si in mesh.get_surface_count():
+		var surface := mesh.surface_get_arrays(si)
+		var verts: PackedVector3Array = surface[Mesh.ARRAY_VERTEX]
+		if opened:
+			verts = mesh.surface_get_blend_shape_arrays(si)[key][Mesh.ARRAY_VERTEX]
+		var indices: PackedInt32Array = surface[Mesh.ARRAY_INDEX]
+		for i in range(0, indices.size(), 3):
+			# The export is length one. Use mouth widths so the tiny leaf
+			# triangles are above Geometry3D's intersection epsilon.
+			var a := (verts[indices[i]] - centre) / width
+			var b := (verts[indices[i + 1]] - centre) / width
+			var c := (verts[indices[i + 2]] - centre) / width
+			var hit = Geometry3D.ray_intersects_triangle(eye, ray, a, b, c)
+			if hit != null:
+				return true
+	return false
 
 
 func _strike_run(asset: Node3D, fx) -> void:

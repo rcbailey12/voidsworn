@@ -19,9 +19,8 @@ def check(path):
                and '_silver_' not in p.name]
     if len(ribbons) < 5:
         raise ValueError(f'only {len(ribbons)} tagged dorsal ribbons')
-    # The kit rolls down into unchanged side welds at sin(angle) = .64.
-    # Count those crossings separately, but still reject a coplanar lap
-    # anywhere in the wider band inspected by the camera.
+    # Check both the crown and its visible shoulders. The lower side tails
+    # and their fitted breach frames remain outside this band.
     def dorsal(p):
         return p[1] > ridge and p[1] > .66 * hypot(p[1], p[2])
 
@@ -42,6 +41,8 @@ def check(path):
         print(f'  {a} / {b}: {crossings} crossing pairs, {shared_area:.6f} near-coplanar area')
     if bad:
         raise ValueError(f'{len(bad)} pairs of ribbons with dorsal crossings or near-coplanar laps')
+    if side_crossings:
+        raise ValueError(f'{side_crossings} crossing triangle pairs on the visible side shoulders')
     print(f'PASS {path.stem}: {len(ribbons)} ribbons, zero dorsal crossings or near-coplanar laps, '
           f'{side_crossings} non-coplanar triangle crossings on the side shoulders')
 
