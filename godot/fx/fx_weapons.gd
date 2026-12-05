@@ -3230,7 +3230,10 @@ static func _rupture_hit(fx, target, tg: Dictionary, at: float, dir: Vector3, k:
 		var n := (frame.basis * normal).normalized()
 		var d := (frame.basis * local_dir).normalized()
 		if severity > WW.Severity.GRAZE:
-			target.set_meta("rupture_contact", {"p": local, "n": normal})
+			var contact := {"p": local, "n": normal}
+			if sac >= 0:
+				contact["sac"] = sac
+			target.set_meta("rupture_contact", contact)
 		var scorch = LAYERS.mod("scorch")
 		if scorch != null and severity > WW.Severity.GRAZE:
 			if heavy and sac < 0:

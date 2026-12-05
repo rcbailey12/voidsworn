@@ -5,6 +5,9 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")
+const WEAP := preload("res://fx/fx_weapons.gd")
+const WW := preload("res://fx/weapon_weight.gd")
 var failures := 0
 
 
@@ -163,9 +166,53 @@ func _run() -> void:
 		for shot in shots:
 			_check(shot.get("src") == "hp" and int(shot.get("tur", -1)) in picked and (shot["p"] as Vector3).z * side > 0.0,
 				"aim selection and firing agree on a muzzle on the target's side")
+	# Acid Thorns have the rules' all-around T arc, including the bow and stern.
+	for end in ["fore", "aft"]:
+		var target: Vector3 = h.core + Vector3.RIGHT * (40.0 if end == "fore" else -40.0)
+		var picked: Array = h.gun_turrets(0, "tendril", target, 4)
+		var shots: Array = h.guns(0, "tendril", target, 4)
+		_check(not picked.is_empty() and shots.size() == 4, "%s centreline has a full volley from sac mouths" % end)
+		for shot in shots:
+			var k := int(shot.get("tur", -1))
+			if shot.get("src") != "hp" or k not in picked or k not in h.flank_sacs:
+				_check(false, "%s centreline shot uses a fitted sac mouth" % end)
+				continue
+			var limit: float = h.turrets[k]["skin_yaw"]
+			var want: float = h._want_yaw(k, target)
+			_check(shot.clamped and is_equal_approx(float(shot.yaw), clampf(want, -limit, limit)),
+				"%s centreline shot holds the nearest flex limit" % end)
 	var no_mount: Array = h.guns(-1, "unfitted", Vector3(40, 0, 40), 1)
 	_check(no_mount == [{}] and int(h.attach_counts["gun"]["ray"]) == 0, "no plating fallback for a flank-skin gun")
+	_check_rupture_fallback(fx, s, t)
 	print("%s flank sac check (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
+	fx.release()
 	world.queue_free()
 	await process_frame
 	quit(0 if failures == 0 else 1)
+
+
+func _check_rupture_fallback(fx, s, t: float) -> void:
+	OS.set_environment("VS_LAYER_SPLIT", "all")
+	LAYERS.reset()
+	var h = s.hull
+	if h.flank_sacs.is_empty():
+		return
+	var k: int = h.flank_sacs[0]
+	var axes: Transform3D = h.turrets[k]["xf"]
+	var target := axes * (Basis(Vector3.UP, deg_to_rad(65.0)) * Vector3.FORWARD * 50.0)
+	var aim: Dictionary = h.turret_aim(k, target, t)
+	fx.now = float(aim.arrive)
+	h.turret_step(fx.now)
+	var rest: Dictionary = h.flank_contact(k, true)
+	var posed: Vector3 = h.flank_contact(k)["p"]
+	_check(not posed.is_equal_approx(rest.p), "the fatal hit tests a shifted crown")
+	var p: Vector3 = s.to_world(rest.p)
+	var n: Vector3 = s.dir_world(rest.n)
+	WEAP._rupture_hit(fx, s, {"p": p, "n": n, "lp": rest.p, "ln": rest.n}, fx.now, -n, 1.0,
+		"auto", DEATH.rupture_palette(s), WW.Severity.KILL, 11.0)
+	fx.death("A")
+	fx.step(0.0)
+	var leak := fx.find_child("Rupture_tell", false, false) as MeshInstance3D
+	var origin := DEATH.rupture_pose(s) * posed
+	_check(leak != null and leak.global_position.is_equal_approx(origin),
+		"a fatal hit without explicit contact leaks from the posed sac mouth")

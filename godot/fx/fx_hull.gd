@@ -2215,7 +2215,7 @@ func guns(slot: int, weapon: String, target_local: Vector3, n: int, bow_first :=
 		_gun_turn[key] = off + 1
 		return out
 	if not flank_sacs.is_empty():
-		# A missing, jammed or out-of-arc mouth must not turn into a gun on the skin.
+		# A missing or jammed mouth must not turn into a gun on the skin.
 		_attach_note("gun", "skip", "hp_w on %s: no authored muzzle bears; no surface ray for flank-skin guns" % _who())
 		for i in n:
 			out.append({})
@@ -2284,7 +2284,9 @@ func _bears(pt: Dictionary, target_local: Vector3, d: Vector3) -> bool:
 		var k: int = pt["tur"]
 		if k in flank_sacs:
 			var side: float = (pt["p"] as Vector3).z - core.z
-			return side * d.z >= -0.001 and absf(_want_yaw(k, target_local)) <= FLANK_TRACK_ARC
+			# A rules-approved shot can use either flank on the centreline. The sac
+			# clamps its visual aim, even outside the idle tracking cone.
+			return side * d.z >= -0.001
 		return turret_reaches(k, target_local)
 	return maxf((pt["f"] as Vector3).dot(d), (pt["n"] as Vector3).dot(d)) > 0.2
 
@@ -2762,7 +2764,10 @@ func turret_aim(k: int, target_local: Vector3, now: float) -> Dictionary:
 	var v0 := _turret_speed(k, now)
 	var goal := want
 	var clamped := false
-	if bool(t["full"]):
+	if k in flank_sacs:
+		goal = clampf(want, float(t["ymin"]), float(t["ymax"]))
+		clamped = goal != want
+	elif bool(t["full"]):
 		goal = want + 360.0 * roundf((y0 - want) / 360.0)      # the nearest turn to where it already points
 	else:
 		var lo: float = t["ymin"]
