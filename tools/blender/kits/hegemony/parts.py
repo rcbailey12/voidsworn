@@ -150,7 +150,8 @@ def panel_slab(bot, nrm, t, bevel=0.5, gap=0.0, sink=0.02):
     return V, F
 
 
-def _machined_cell(facets, polygon, mesh, unit, gap, audit=None, *, solid=False):
+def _machined_cell(facets, polygon, mesh, unit, gap, audit=None, *, solid=False, floors=None,
+                   service_half_width=.030, line_returns=False):
     from surface_layout import EPS, area2, edges, finish, inset, intersect, probe, rect
 
     boundary = inset(polygon, gap)
@@ -189,7 +190,7 @@ def _machined_cell(facets, polygon, mesh, unit, gap, audit=None, *, solid=False)
         x = sum(p[0] for p in seats) / len(seats)
         y = sum(p[1] for p in seats) / len(seats)
         inner = inset(top, .043 * unit)
-        for run, across in ((.097, .030), (.053, .023), (.031, .015)):
+        for run, across in ((.097, service_half_width), (.053, .023), (.031, .015)):
             a, b = run * unit, across * unit
             pocket = rect(x - a, x + a, y - b, y + b)
             if area2(intersect(pocket, inner)) < area2(pocket) * .999:
@@ -197,11 +198,37 @@ def _machined_cell(facets, polygon, mesh, unit, gap, audit=None, *, solid=False)
             if all((p := probe(active, q)) and p[1].dot(facets[0].up) > .8 for q in pocket):
                 bolts.append((pocket, .0081 * unit * relief, .013 * unit))
                 break
-    return finish(active, boundary, top, rise, toe, bevel, mesh, solid=solid, recesses=bolts, audit=audit)
+    if floors is None or not bolts:
+        return finish(active, boundary, top, rise, toe, bevel, mesh, solid=solid, recesses=bolts, audit=audit)
+
+    # The dark liner is the actual floor of a well, not a decal or a second
+    # face laid over the skin. Record the existing faces below the cap.
+    _, faces = mesh
+    first_face = len(faces)
+    first_floor = len(floors)
+
+    def keep_floor(facet, poly, normal, points):
+        if audit is not None:
+            audit(facet, poly, normal, points)
+        n = facet.normal
+        floor_cutoff = (rise - .001 * unit) * facet.up.dot(n)
+        if (Vector(points[0]) - facet.xyz[0]).dot(n) < floor_cutoff:
+            floors.append(len(faces) - 1)
+
+    laid = finish(active, boundary, top, rise, toe, bevel, mesh, solid=solid, recesses=bolts, audit=keep_floor)
+    if line_returns:
+        well_faces = set(floors[first_floor:])
+        low = {v for i in well_faces for v in faces[i]}
+        # The return shares its bottom edge with a cut floor. The uncut
+        # plate cap and its outside bevel share no edge with that floor.
+        floors.extend(i for i in range(first_face, len(faces))
+                      if i not in well_faces and sum(v in low for v in faces[i]) >= 2)
+    return laid
 
 
 def module_panels(rings, faces, pv=0.62, t_big=0.034, t_small=0.022, mats=('hgrey', 'hpanel'), keep=None,
-                  small=None, closed=True, gap=0.03, unit=1.0, skin_mesh=None, *, audit=None):
+                  small=None, closed=True, gap=0.03, unit=1.0, skin_mesh=None, *, audit=None, floor_faces=None,
+                  service_half_width=.030, line_returns=False):
     """A single machined register per hull facet, bounded by the authored frames."""
     from itertools import pairwise
     from surface_layout import loft_facets, probe, rect
@@ -246,7 +273,9 @@ def module_panels(rings, faces, pv=0.62, t_big=0.034, t_small=0.022, mats=('hgre
                             u, v = (a + b) / 2, (c + d) / 2
                             return sum(lay(x, y, w, z, mat, level + 1)
                                        for x, y in ((a, u), (u, b)) for w, z in ((c, v), (v, d)))
-                    return _machined_cell(facets, polygon, out[mat], unit, min(gap, .010 * unit), audit)
+                    return _machined_cell(facets, polygon, out[mat], unit, min(gap, .010 * unit), audit,
+                                          floors=floor_faces.setdefault(mat, []) if floor_faces is not None else None,
+                                          service_half_width=service_half_width, line_returns=line_returns)
 
                 minor = mats[-1]
                 if small is not None and small(i, row, lanes):
@@ -256,6 +285,15 @@ def module_panels(rings, faces, pv=0.62, t_big=0.034, t_small=0.022, mats=('hgre
                 else:
                     count += lay(a, b, c, d, minor if (i + min(row, lanes - 1 - row)) % 4 == 3 else mats[0])
     return out, count
+
+
+def finish_wells(obj, floors, liner):
+    """Assign the well finish to the recorded faces without splitting the mesh."""
+    if floors:
+        slot = len(obj.data.materials)
+        obj.data.materials.append(liner)
+        for index in floors:
+            obj.data.polygons[index].material_index = slot
 
 
 def _roof_cells(outline, z, size, fitting=None, *, audit=None):
@@ -284,12 +322,14 @@ def _roof_cells(outline, z, size, fitting=None, *, audit=None):
 ENGINE_WHAT = 'engine, rectangular nozzle %.1f across'
 
 
-def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.55, rings=3, nose='flat', w=None, h=None, seg=None, craft=False, cells=3):
+def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.55, rings=3, nose='flat', w=None, h=None,
+                seg=None, craft=False, cells=3, vane_start=0.62):
     """the Hegemony engine (factions.md: a flat row of rectangular blue-white nozzles); exhaust leaves along -X; origin at the
     centre of the nozzle's exit plane. w, h: the mouth's width and height (local Y and Z). The mouth is a rounded rectangle
     (its corners eased so the exit rim reads all round, the export's open-bell test, check_export.py) with a thick machined
     lip; inner walls taper in to a recessed throat plate glowing blue-white, three guide vanes deep in the throat; behind it a
     panelled housing sunk in the engine block (the mount) with two trim bands. fit radius: the rim's mean radius.
+    vane_start: the fraction of the throat depth where the flow-straightening vanes start, always behind the open rim.
     craft=True (issue 793): a squadron craft's drive instead, craft_drive below (the sheet kit's K.engine passes it through kw)."""
     if craft:
         return craft_drive(w or 2 * r_exit, h or r_exit, body_len, depth=bell_len, cells=cells)
@@ -344,7 +384,7 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.55, rings
     p.add('throat', 'body', 'hnozzle', (V, F))
     for k in range(3):
         z = (k - 1) * hh * throat * 0.55
-        p.add('vane%d' % k, 'body', 'hmetal', _zblock(xt * 0.62, xt * 0.97, -hw * throat * 0.98, hw * throat * 0.98, z - 0.018, z + 0.018))
+        p.add('vane%d' % k, 'body', 'hmetal', _zblock(xt * vane_start, xt * 0.97, -hw * throat * 0.98, hw * throat * 0.98, z - 0.018, z + 0.018))
     # the housing: the nozzle pod. A sleeve of four armoured walls round the lining from the lip back to the throat, a solid
     # block behind the throat that seats on the rail's end (the mount), two trim rings round it, machined side panels (R224)
     bh, bz = hw + t * 1.25, hh + t * 1.25

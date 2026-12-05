@@ -291,6 +291,14 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     # Short-range occlusion follows the real seam gaps, seats and pockets.
     gap = math_(nt, 'MULTIPLY', ramp(nt, c.ao, .985, .82), .48)
     col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, gap))
+    if ship_code() in ('H7', 'H8'):
+        # The small escorts need a stronger value step on the existing
+        # machined relief. Only AO in recesses and actual convex plate lips
+        # drive this finish. No map draws a new seam or changes the normals.
+        pocket = math_(nt, 'MULTIPLY', panels, ramp(nt, c.ao, .95, .55))
+        col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', pocket, .54)))
+        edge = math_(nt, 'MULTIPLY', panels, ramp(nt, c.edge, .035, .34))
+        col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', edge, .76))
     # Keep the little registration marks as ink. No false hatch rim, fastener,
     # or relief in the normal/AO. Actual module and turret joints get baked AO.
     _, bars = surface_line(c, c.x, .00315, .00075)
