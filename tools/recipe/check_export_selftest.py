@@ -248,13 +248,29 @@ def turret_merged(g):   # issue 560: the turrets folded back into the ship mesh 
 def turret_no_mesh(g):
     for n in g['nodes']:
         if re.fullmatch(r'turret_\d+_turn', str(n.get('name', ''))): n['name'] += 'x'
-def flank_no_skin(g):
-    next(n for n in g['nodes'] if 'skin' in n).pop('skin')
-def flank_no_mouth(g):
-    pivot = next(n for n in g['nodes'] if n.get('extras', {}).get('skin_bone'))
-    mouth = next(i for i in pivot['children'] if g['nodes'][i]['name'].startswith('hp_w'))
-    pivot['children'].remove(mouth)
-    g['nodes'][mouth]['name'] = 'x_missing_mouth'
+
+def skin_pivot(n, fitted):
+    ex = n.get('extras') or {}
+    return ex.get('skin_bone') and (ex.get('skin_role') == 'weapon') == fitted
+
+
+def flex_no_skin(g, fitted):
+    pivot = next(n for n in g['nodes'] if skin_pivot(n, fitted))
+    children = list(pivot['children'])
+    while children:
+        node = g['nodes'][children.pop()]
+        if 'skin' in node:
+            node.pop('skin')
+            return
+        children.extend(node.get('children', []))
+    raise ValueError(f'{pivot["name"]}: cannot remove a skin that was not written')
+
+
+def flex_no_muzzle(g, fitted):
+    pivot = next(n for n in g['nodes'] if skin_pivot(n, fitted))
+    muzzle = next(i for i in pivot['children'] if g['nodes'][i]['name'].startswith('hp_w'))
+    pivot['children'].remove(muzzle)
+    g['nodes'][muzzle]['name'] = 'x_missing_muzzle'
 
 
 def iris_no_morph(g):
@@ -330,9 +346,12 @@ if _turrets:     # issue 560: only an export that has turrets
     CASES += (('turret_merged', turret_merged, 1, 'merged it into the ship mesh'),)
 if any(not n.get('extras', {}).get('skin_bone') for n in _turrets):
     CASES += (('turret_no_mesh', turret_no_mesh, 1, 'no turning mesh'),)
-if any(n.get('extras', {}).get('skin_bone') for n in _turrets):
-    CASES += (('flank_no_skin', flank_no_skin, 1, 'expected one flank skin'),
-              ('flank_no_mouth', flank_no_mouth, 1, 'one fitted mouth'))
+if any(skin_pivot(n, False) for n in _turrets):
+    CASES += (('flank_no_skin', lambda g: flex_no_skin(g, False), 1, 'expected one flank skin'),
+              ('flank_no_mouth', lambda g: flex_no_muzzle(g, False), 1, 'one fitted mouth'))
+if any(skin_pivot(n, True) for n in _turrets):
+    CASES += (('ribbon_no_skin', lambda g: flex_no_skin(g, True), 1, 'no turning mesh'),
+              ('ribbon_no_muzzle', lambda g: flex_no_muzzle(g, True), 1, 'carries no hp_w muzzle'))
 # issue 2404: a destruct v2 export (voidsworn_destruct.v2, the ship json's destruct_v2 switch on) must fail when one surface
 # loses its segment labels and when a joint face loses its partner; a v1-only export is the pass case above, unchanged
 def v2_no_label(g): g['meshes'][next(n for n in g['nodes'] if n.get('name') == code)['mesh']]['primitives'][0]['attributes'].pop('TEXCOORD_2', None)

@@ -1,4 +1,35 @@
-# Glasswright weapons, run 1
+# Glasswright weapons
+
+## Run 2, grown tracking mounts
+
+The private run 2 exports are in `board/issue-2964/pilots-r2`. Use these GLBs and their sibling maps for the Board's
+cam 26, 60 and 170 review. Do not use the run 1 pilots or install the new ones before Ryan's OK (R547).
+
+Use the [Prism](../../ship_pipeline/build_sheets/ithar_GP1/README.md), [Ark](../../ship_pipeline/build_sheets/ithar_CD5/README.md),
+[Aperture](../../ship_pipeline/build_sheets/ithar_GA1/README.md) and [Starling](../../../tools/blender/build_sheets/ships/ithar_GV2.py)
+build sheets with the existing stage 5 pearl stack and stage 7 export. The sheets and hard-point table are unchanged.
+The kit tapers each mount into the local ribbon instead of lifting it on a bracket. The Ark's main gun has five shallow
+lengthwise flutes with a rounded lip, and the buds use one folded hood with a lower return. No parts were added to the
+non-weapon lenses. The five bow Irises are unchanged in the bake and now fire without the muzzle puff.
+
+| Private pilot | Triangles including mounts | GLB and maps | Normal relief | Colour contrast | Roughness spread |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| I15_11 | 573,988 | 45.54 MiB | 2.34 degrees | 0.089 | 0.067 |
+| I8_37 | 465,320 | 81.55 MiB | 2.90 degrees | 0.098 | 0.066 |
+| I16_11 | 492,744 | 42.89 MiB | 2.71 degrees | 0.069 | 0.067 |
+| ithar_GV2 | 153,200 | 11.94 MiB | 4.86 degrees | 0.034 | 0.108 |
+
+All 53 fitted frames match stock. All four pilots passed the stage 4 audit, stage 5 surface and detail checks, and stage 7
+export checks. The detail floors remain 0.47 degrees, 0.020 and 0.010. Gun paint density remains below the hull average and is
+reported in `density.json`. See each pilot's `manifest_entry.json`, export report and check logs for the full receipts.
+
+The contact sweeps found no new failed joins at rest, halfway through the turn or at either end of travel. They report
+one Ark and eight Aperture joins separately after comparing against weapons-off stock geometry. The Godot check passed
+all six tracking mounts and the five bow Irises. It tests the fitted firing origins, jammed mounts, the Starling while
+flying, and 60 consecutive steps across the rear bearing on the assembled Ark O1. The private fixed-camera clip in the
+Board's `shots` folder shows that turn from the painted export.
+
+## Run 1, first pilot set
 
 Refs #2964. Private pilots only. No installed hulls change in this run.
 

@@ -2106,7 +2106,9 @@ func _read_points(root: Node3D) -> void:
 					row["lp"] = ti * xf.origin
 					row["lf"] = (ti.basis * f).normalized()
 					row["ln"] = (ti.basis * u).normalized()
-					if turrets[tk].has("rig"):
+					if tk in flank_sacs:
+						# Chorus mouths are posed attachment nodes. Glasswright
+						# authoring points stay fixed and muzzle_at poses their FX.
 						(turrets[tk]["mouth_nodes"] as Array).append([n3, n3.transform])
 					(turrets[tk]["muzzles"] as Array).append(nm)
 			elif k != "core":
@@ -2246,9 +2248,9 @@ func guns(slot: int, weapon: String, target_local: Vector3, n: int, bow_first :=
 			_took("gun", "hp")
 		_gun_turn[key] = off + 1
 		return out
-	if not flank_sacs.is_empty():
-		# A missing or jammed mouth must not turn into a gun on the skin.
-		_attach_note("gun", "skip", "hp_w on %s: no authored muzzle bears; no surface ray for flank-skin guns" % _who())
+	if not flank_sacs.is_empty() or uses_fitted_weapon(slot, weapon):
+		# A missing or jammed flexing muzzle must not turn into a gun on the skin.
+		_attach_note("gun", "skip", "hp_w on %s: no authored flex-skin muzzle bears; no surface ray" % _who())
 		for i in n:
 			out.append({})
 			_took("gun", "skip")
@@ -2285,15 +2287,29 @@ func _unjammed_points(pts: Array) -> Array:
 	return pts.filter(func(pt: Dictionary) -> bool: return not (pt.has("tur") and turret_jammed(int(pt["tur"]))))
 
 
+func uses_fitted_weapon(slot: int, weapon: String) -> bool:
+	for t in turrets:
+		if t.get("fitted_weapon", false) and (t["slot"] == slot if slot >= 0 else t["weapon"] == weapon):
+			return true
+	return false
+
+
 # Every tier checks bearing and reach. The exact slot and weapon win among usable muzzles, followed by the weapon on
 # another slot, then another weapon on the requested slot. An empty list sends guns() to the plating fallback.
 func _gun_points(slot: int, weapon: String, target_local: Vector3, d: Vector3) -> Array:
 	var same: Array = []
 	var by_weapon: Array = []
 	var by_slot: Array = []
+	var fitted := uses_fitted_weapon(slot, weapon)
 	for pt in points.get("gun", []):
 		var ws: bool = weapon != "" and str(pt["weapon"]) == weapon
 		var matches_slot: bool = slot >= 0 and int(pt["slot"]) == slot
+		var k := int(pt.get("tur", -1))
+		var weapon_skin: bool = k >= 0 and turrets[k].get("fitted_weapon", false)
+		if fitted and (not weapon_skin or k not in flex_mounts):
+			continue
+		if (fitted or weapon_skin) and slot >= 0 and not matches_slot:
+			continue  # do not borrow a different socket, including a fixed lance with the same weapon id
 		if not flank_sacs.is_empty() and str(pt["weapon"]) == "tendril" and int(pt.get("tur", -1)) not in flank_sacs:
 			continue  # refuse obsolete deck points on earlier versions of this rig
 		if not (ws or matches_slot) or not _bears(pt, target_local, d):
@@ -2536,6 +2552,7 @@ func _read_turrets(root: Node3D) -> void:
 					flank_sacs.append(turrets.size())
 		_turret_of[n3.get_instance_id()] = turrets.size()
 		turrets.append({"node": n3, "name": String(n3.name), "id": str(ex.get("id", n3.name)), "rest": n3.transform,
+			"fitted_weapon": str(ex.get("skin_role", "")) == "weapon", "slot": int(ex.get("slot", -1)), "weapon": str(ex.get("weapon", "")),
 			"xf": inv * n3.global_transform, "lo": float(ex.get("arc_lo", -180.0)), "hi": float(ex.get("arc_hi", 180.0)),
 			"muzzles": [], "ymin": -180.0, "ymax": 180.0, "full": true, "blocked": [], "segs": [], "yaw": 0.0, "aims": 0})
 		(turrets[-1] as Dictionary).merge(skin, true)

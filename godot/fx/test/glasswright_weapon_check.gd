@@ -2,13 +2,21 @@ extends SceneTree
 
 # Pass private stage 7 GLBs after --. No installed asset is needed or changed.
 const GUARD := preload("res://tools/ci/check_guard.gd")
-const FX := preload("res://fx/fx.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const VIEW := preload("res://render/ship_view.gd")
 const WEAPONS := preload("res://fx/fx_weapons.gd")
 const WING := preload("res://render/squadron_wing.gd")
 const PICKS := {"I15_11": [1, 2], "I8_37": [3, 2], "I16_11": [1, 1], "ithar_GV2": [1, 0]}
 var failures := 0
+
+
+class RecordFX extends "res://fx/fx.gd":
+	var fired: Array[Vector3] = []
+
+	func flight_streak(p: Vector3, t: float, life: float, col: Color, i: float, length: float, w: float, kind: int, vel: Vector3,
+			drag := 0.0, acc := 0.0, wpx := 0.0, lpx := 0.0, contact_at := 0.0) -> void:
+		fired.append(p)
+		super.flight_streak(p, t, life, col, i, length, w, kind, vel, drag, acc, wpx, lpx, contact_at)
 
 
 func _init() -> void:
@@ -60,7 +68,7 @@ func _ship(path: String) -> void:
 	else:
 		body.add_child(asset)
 		asset.scale = Vector3.ONE * 1.6
-	var fx := FX.new()
+	var fx := RecordFX.new()
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "low", "shake": 0.0})
@@ -73,6 +81,8 @@ func _ship(path: String) -> void:
 	var old_frames: Dictionary = {}
 	for hp in asset.find_children("hp_*", "Node3D", true, false):
 		old_frames[hp] = (hp as Node3D).global_transform
+	if not fixed.is_empty():
+		_iris_volley(fx, ship, fixed[0])
 	for k in h.flex_mounts:
 		var t: Dictionary = h.turrets[k]
 		var rig: Skeleton3D = t["rig"]
@@ -103,6 +113,10 @@ func _ship(path: String) -> void:
 			at = float(aim["arrive"]) + 10.0
 			h.turret_step(at)
 			_require(rig.get_bone_global_pose(aim_bone).is_equal_approx(rest), code + " returns to bind pose")
+		if code != "ithar_GV2":
+			_tracking_fire(fx, ship, k, pt, 50.0)
+		if code == "I8_37" and pt["weapon"] == "pulsar":
+			_rear_turn(h, k, pt, 60.0)
 	for pt in fixed:
 		var target := (pt["p"] as Vector3) + Vector3(30.0, 0.0, 0.0)
 		var out: Array = h.guns(int(pt["slot"]), "pulsar", target, 1)
@@ -124,12 +138,73 @@ func _ship(path: String) -> void:
 			_require(h.drops_from_wreck(mi, body) and BREACH.is_moving_damage_mesh(ship, mi),
 				code + " skinned weapon excluded from runtime cuts and dropped whole")
 	for hp in old_frames:
-		_require((hp as Node3D).global_transform == old_frames[hp], code + " hard point never moved")
+		_require((hp as Node3D).global_transform == old_frames[hp], code + " hard point never moved: " + str(hp.name))
 	if code == "ithar_GV2":
 		_strike_run(asset, fx)
 	print(code, " checked ", h.flex_mounts.size(), " tracking mounts and ", fixed.size(), " bow apertures")
 	world.queue_free()
 	await process_frame
+
+
+func _tracking_fire(fx, ship, k: int, pt: Dictionary, at: float) -> void:
+	var h = ship.hull
+	var target: Vector3 = h.turret_xf(k, 68.0) * (Vector3.FORWARD * 45.0)
+	var slot := int(pt["slot"])
+	var weapon := str(pt["weapon"])
+	var kind := "lance" if weapon == "pulsar" else ("flak" if weapon == "flak" else "battery")
+	fx.now = at
+	var world_target: Vector3 = ship.to_world(target)
+	var opts := {"slot": slot, "weapon_id": weapon, "shots": [false]}
+	var volley := WEAPONS._volley(fx, ship, ship.to_world(h.core), kind, null, world_target, opts)
+	var shots: Array = volley.get("muzzles", [])
+	_require(shots.size() == 1, "fitted slot %d fires" % slot)
+	if shots.size() == 1:
+		h.turret_step(at + float(volley["fires"][0]))
+		var drawn: Dictionary = h.muzzle_at(pt, float(h.turrets[k]["yaw"]))
+		_require(int(shots[0]["tur"]) == k and (shots[0]["p"] as Vector3).is_equal_approx(ship.to_world(drawn["p"])),
+			"volley starts at its own turned muzzle")
+	if weapon == "flak":
+		var mount := WEAPONS._pd_mount(ship, world_target, at + 2.0)
+		_require(mount.get("tur") == k and mount.get("src") == "hp", "intercept uses the fitted bud")
+	h.jam_turret(k, 0.0, 0.0, at + 4.0)
+	_require(h.guns(slot, weapon, target, 1, true, true) == [{}], "jammed mount does not borrow another socket or fire off plating")
+	if weapon == "flak":
+		_require(WEAPONS._pd_mount(ship, world_target, at + 4.0).is_empty(), "jammed point defence does not fire off plating")
+	h.unjam_turret(k, at + 5.0)
+
+
+func _rear_turn(h, k: int, pt: Dictionary, at: float) -> void:
+	var rig: Skeleton3D = h.turrets[k]["rig"]
+	var fixed: int = rig.find_bone("RibbonSkinAnchor")
+	var root_pose := rig.get_bone_pose(fixed)
+	var before: Dictionary = h.turret_aim(k, h.turret_xf(k, 165.0) * (Vector3.FORWARD * 50.0), at)
+	var depart := float(before["arrive"])
+	var after: Dictionary = h.turret_aim(k, h.turret_xf(k, -165.0) * (Vector3.FORWARD * 50.0), depart)
+	_require(is_equal_approx(absf(float(after["yaw"]) - float(before["yaw"])), 30.0), "rear seam uses the short continuous turn")
+	var previous: Vector3 = h.muzzle_at(pt, float(before["yaw"]))["p"]
+	var radius := previous.distance_to((h.turrets[k]["xf"] as Transform3D).origin)
+	for i in range(1, 61):
+		h.turret_step(lerpf(depart, float(after["arrive"]), i / 60.0))
+		var muzzle: Vector3 = h.muzzle_at(pt, float(h.turrets[k]["yaw"]))["p"]
+		_require(previous.distance_to(muzzle) < radius * 0.025 and rig.get_bone_pose(fixed) == root_pose,
+			"rear-seam muzzle stays continuous and its root stays fixed")
+		previous = muzzle
+	print("I8_37 O1 checked 60 consecutive rear-seam steps")
+
+
+func _iris_volley(fx, ship, pt: Dictionary) -> void:
+	var h = ship.hull
+	fx.now = 0.0
+	var where: Vector3 = ship.to_world((pt["p"] as Vector3) + Vector3.RIGHT * 30.0)
+	var volley := WEAPONS._volley(fx, ship, ship.to_world(h.core), "lance", null, where,
+		{"slot": pt["slot"], "weapon_id": "pulsar", "shots": [false]})
+	var fires: Array = volley.get("fires", [])
+	_require(fires.size() == 1, "Iris fires its fixed volley")
+	if fires.size() == 1:
+		fx.now += float(fires[0]) + 0.01
+		fx._run_later()
+		_require(fx.find_children("fx_weapon_flash*", "MeshInstance3D", true, false).is_empty(),
+			"Iris does not spawn a muzzle flipbook puff")
 
 
 func _strike_run(asset: Node3D, fx) -> void:
@@ -163,3 +238,9 @@ func _strike_run(asset: Node3D, fx) -> void:
 		WEAPONS._craft_update(fx, 0.04)
 	var gun = run["gun"]
 	_require(absf(float(gun.turrets[gun.flex_mounts[0]]["yaw"])) > 10.0, "the Starling tracks during a strike pass")
+	var shot_at: Vector3 = WEAPONS._craft_muzzle(run)
+	run["shots"].append({"at": fx.now, "stop": 0.0, "col": Color.WHITE, "power": 1.0, "length": 1.0, "width": 0.2})
+	var previous: int = fx.fired.size()
+	WEAPONS._craft_shots(fx, run)
+	_require(fx.fired.size() == previous + 1 and (fx.fired[-1] as Vector3).is_equal_approx(shot_at),
+		"the Starling fires from the posed G1 muzzle in flight")

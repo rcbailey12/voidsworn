@@ -75,62 +75,101 @@ def strands(ob, rows, cols):
 
 
 def tracking(K, hull, fid, style, pivot, muzzle, scale):
-    """Roll a broad strip and its neighbour up from the real crown.
-
-    The first two rows are buried at the sampled skin and have no moving
-    weight. The broad rows ease into the rigid terminal flutes or folded lip.
-    """
+    """Sweep a pearl ribbon land into one closed skin and return the muzzle lip."""
     centre = pivot.matrix_world.translation
     exit_ = Vector(muzzle['tip'])
     reach = (exit_.x - centre.x)
     if reach <= 0:
         raise ValueError(f'{fid}: expected a forward rest muzzle')
-    r = reach * (.49 if style == 'R1B' else .56)
+    flute = style == 'R1B'
+    r = reach * (.66 if flute else .69)
     pivot['gw_flex_mount'] = style
-    rows, cols = 25, 64
+    cols = 64
+    # The Prism's crown is a transverse ribbon. The other crowns run
+    # fore and aft. The root tapers into the ribbon in its own direction.
+    along, across = (1.12, 2.32) if K.code == 'ithar_GP1' else (2.22, 1.22)
+    azimuth = [TAU * j / cols for j in range(cols)]
+    land = []
+    for a in azimuth:
+        p = centre + reach * Vector((-along * math.sin(a), across * math.cos(a), 0))
+        q, _ = hull.sample(p, UP, max(1.2 * scale, 4.5 * reach))
+        if q is None:
+            # At the shoulder of the Prism bridge the glass drops into
+            # the cleft. Pull the rim in along the bridge, never span air.
+            for mul in (.85, .7, .55):
+                q, _ = hull.sample(centre.lerp(p, mul), UP, max(1.2 * scale, 4.5 * reach))
+                if q is not None:
+                    break
+        if q is None:
+            raise ValueError(f'{K.code} {fid}: ribbon land has no crown at {tuple(p)}')
+        land.append(q)
+    # Remove one-vertex steps from sampling across ribbon edges. Keep the
+    # rim itself inside the measured skin, without copying those steps up
+    # through the visible shoulder. The broad shoulder takes the hull finish.
+    smooth_z = [sum(land[(j + k) % cols].z * (7 - abs(k)) for k in range(-6, 7)) / 49
+                for j in range(cols)]
+    # The wing of the Prism bridge is flatter than the other hulls. Seat
+    # the rim deeper there so the two surfaces cross instead of skimming.
+    inset = .64 if K.code == 'ithar_GP1' else .23
+    rim_z = [min(q.z, z) - r * inset for q, z in zip(land, smooth_z)]
     verts, weights = [], []
-    rear = 1.20 if K.code == 'ithar_GP1' else 2.8
-    for i in range(rows):
-        t = i / (rows - 1)
-        w = ease((t - .16) / .54)
-        rise = ease((t - .08) / .87)
-        for j in range(cols):
-            a = TAU * j / cols
+    # The turn is blended near the axis, where the rim moves least. Carry
+    # the whole broad land at rest and keep the rolled crown at full weight.
+    throat_z = min(exit_.z - .53 * r, sum(smooth_z) / cols + .32 * r)
+    shoulder_rows, crown_rows = 21, 17
+    for i in range(shoulder_rows):
+        t = i / (shoulder_rows - 1)
+        for j, a in enumerate(azimuth):
             c, sn = math.cos(a), math.sin(a)
-            # The aft half is the broad ribbon. The forward half follows
-            # the neighbouring land and becomes the lower return lip.
-            root = centre + Vector((reach * (-.35 - (.52 + .48 * (1 - t)) * (rear if sn >= 0 else .84) * sn),
-                                    reach * (1.44 - .37 * t) * c, 0))
-            sample, _ = hull.sample(root, UP, max(1.2 * scale, 4.5 * reach))
-            if sample is None:
-                raise ValueError(f'{K.code} {fid}: ribbon root has no crown at {tuple(root)}')
-            root.z = sample.z - r * (.32 - .10 * c * c)
-            if style == 'R1B':
-                flute = 1. + .10 * math.cos(16 * a)
-                nose = exit_ + Vector((-reach * (1 - t) * 2.05, r * flute * c, r * flute * sn))
+            root = land[j].copy()
+            root.z = rim_z[j]
+            neck = Vector((centre.x - .69 * r * sn, centre.y + .80 * r * c, throat_z))
+            v = root.lerp(neck, t)
+            rise = t ** 1.25 if K.code == 'ithar_GP1' else ease(t)
+            v.z = rim_z[j] * (1 - rise) + throat_z * rise
+            verts.append(v)
+            weights.append(ease((t - .46) / .54))
+    for i in range(1, crown_rows + 1):
+        t = i / crown_rows
+        for a in azimuth:
+            c, sn = math.cos(a), math.sin(a)
+            neck = Vector((centre.x - .69 * r * sn, centre.y + .80 * r * c, throat_z))
+            if flute:
+                # A few continuous, shallow lengthwise channels. The
+                # muzzle bevel rounds their ends instead of making teeth.
+                section = 1. + .084 * math.cos(5 * a + .42)
+                nose = exit_ + Vector((-.07 * r * sn * sn, r * section * c, .83 * r * section * sn))
             else:
-                # The shared corners give the bud an almond mouth. Its
-                # overhanging hood is wider than the flatter lower petal.
-                nose = exit_ + Vector((reach * (-2.05 * (1 - t) - .25 * c * c - .075 * sn),
-                                       r * (1.27 + .16 * sn) * c,
-                                       r * sn * (.96 if sn >= 0 else .56)))
-            verts.append(root.lerp(nose, rise))
-            weights.append(w)
+                # One folded hood and its lower return meet at the corners
+                # of an almond mouth. Keep the lip well clear of the muzzle.
+                nose = exit_ + r * Vector((-.28 * c * c + .12 * sn,
+                                           (1.19 + .16 * sn) * c,
+                                           sn * (.98 if sn >= 0 else .58)))
+            v = neck.lerp(nose, ease(t))
+            v.z += .72 * r * math.sin(math.pi * t) * (.4 + .6 * sn)
+            verts.append(v)
+            weights.append(1.)
     lip = verts[-cols:]
     crown = max((v for v, w in zip(verts, weights) if w == 1.), key=lambda v: v.z)
     pivot['gw_skin_contact'] = list(crown)
     # The open-looking throat has real depth. Its returned pearl edge and
     # small silver eye are part of these same rings, with no second mesh.
-    for depth, width in ((-.045, .91), (-.17, .78), (-.48, .64), (-.64, .37), (-.66, .045)):
+    for depth, width in ((-.035, .94), (-.14, .80), (-.42, .62), (-.56, .32), (-.57, .045)):
         for v in lip:
             lateral = v - exit_
             verts.append(exit_ + Vector((lateral.x + r * depth, lateral.y * width, lateral.z * width)))
             weights.append(1.)
+    rows = shoulder_rows + crown_rows
     n = rows + 5
     faces = grid(n, cols, True)
     faces += [tuple(reversed(range(cols))), tuple(range((n - 1) * cols, n * cols))]
     ribbon = mesh(K, fid, 'grown_ribbon', verts, faces, pivot=pivot, weights=weights)
-    strands(ribbon, n, cols)
+    # Continuous across the wrap. This is the same pearl channel used by
+    # the adjacent ribbon, without the old sawtooth UV at the outer edge.
+    across = [math.cos(a) for _ in range(n) for a in azimuth]
+    ribbon.data.attributes.new('gw_across', 'FLOAT', 'POINT').data.foreach_set('value', across)
+    ribbon.data.attributes.new('gw_along', 'FLOAT', 'POINT').data.foreach_set(
+        'value', [i / (n - 1) for i in range(n) for _ in azimuth])
     ribbon.data.materials.append(bpy.data.materials['gw_silver'])
     for face in ribbon.data.polygons:
         if (rows + 1) * cols <= face.index < (n - 1) * cols:
