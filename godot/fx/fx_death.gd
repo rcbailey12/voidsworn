@@ -4612,8 +4612,6 @@ static func _split_vent(fx, s, lp: Vector3, ln: Vector3) -> void:
 	var p: Vector3 = pose * (hit["p"] as Vector3)
 	var n: Vector3 = (pose.basis * (hit["n"] as Vector3)).normalized()
 	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
-	fx.record_spawn(s, p, false, pose)
-	if _pilot_surface_death(s): fx.record_surface_origin(s, "death vent", p, pose)
 	s.set_meta("death_vent_style", "glass_edge_light" if s.faction == "ithar" else "directional_jet")
 	var ignited: bool = fx.flash_at(p, fx.now, s.hull.L * 0.55, 44.0, 0.10)
 	if ignited:
@@ -5411,6 +5409,7 @@ static func _vent_split_face(fx, s, node_ref: WeakRef, p: Vector3, axis: Vector3
 	mat.set_shader_parameter("life_s", life)
 	mat.set_shader_parameter("split_fade_start_s", SPLIT_GAS_FADE_S)
 	var frame := node.global_transform * Transform3D(Basis.IDENTITY, -cen)
+	plume.set_meta("spawn_frame", frame)
 	if ignition > 0.0:
 		var core = load("res://fx/layers/core.gd")
 		var beat := 0.22 * sqrt(ignition)
@@ -5484,7 +5483,9 @@ static func gas_puff(fx, src, p: Vector3, n: Vector3, at: float, length: float, 
 	var plume := DAMAGE_PLUME.puff(fx, faction, p, n, at, length, life, dsmoke(src), vel, density)
 	if plume == null: return
 	if frame is Transform3D: plume.set_meta("spawn_frame", frame)
-	if _pilot_surface_death(src) and frame is Transform3D: fx.record_surface_origin(src, "death puff", p, frame)
+	if is_instance_valid(src):
+		fx.record_spawn(src, p, false, frame)
+		if _pilot_surface_death(src) and frame is Transform3D: fx.record_surface_origin(src, "death puff", p, frame)
 
 
 # Beat 2's flash lands on the lip of the torn face. If it cannot vent, it keeps a small local puff and real debris.
@@ -5903,6 +5904,7 @@ static func _hulk(fx, s) -> void:
 		var n: Vector3 = hit.n
 		var vent := DAMAGE_PLUME.build(fx, node, p, (n + Vector3.UP * 0.3).normalized(), maxf(s.hull.L * 0.20, 0.12),
 			DAMAGE_PLUME.Form.HULK, s.fac, 0.12, "fx_hulk_vent", s._plume_glow(), s._plume_profile(), s.faction)
+		fx.record_spawn(s, vent.global_position, false, node.global_transform)
 		if _pilot_surface_death(s): fx.record_surface_origin(s, "death vent", node.to_global(p), node.global_transform)
 		fx.later(fx.now + HULK_VENT_TICK, _thin_hulk_vent.bind(fx, weakref(vent), fx.now))
 	fx.dstate["wrecks"].append(wreck)
@@ -6982,7 +6984,8 @@ static func _section_cooldown(fx, wreck: Dictionary, ref: WeakRef, vel: Vector3,
 	var node := ref.get_ref() as Node3D
 	if not is_instance_valid(node) or node.is_queued_for_deletion(): return
 	wreck["cooldown_puff"] = true
-	gas_puff(fx, src, node.to_global(node.get_meta("tear_site", Vector3.ZERO)), vel.normalized(), fx.now, L * 0.35, 1.1, vel * 0.65)
+	var frame := node.global_transform * Transform3D(Basis.IDENTITY, -(node.get_meta("piece_cen", Vector3.ZERO) as Vector3))
+	gas_puff(fx, src, node.to_global(node.get_meta("tear_site", Vector3.ZERO)), vel.normalized(), fx.now, L * 0.35, 1.1, vel * 0.65, frame)
 
 
 # Issue 1237 (Neon F7.1): WRECK_PHYS_S after its release a wreck section leaves Jolt (it never slept: no damping) and

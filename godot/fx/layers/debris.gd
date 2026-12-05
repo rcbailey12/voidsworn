@@ -2,7 +2,7 @@ extends RefCounted
 
 const PILOT := preload("res://fx/layers/pilot.gd")
 # Issue 2419, layer-split effects experiment: the DEBRIS layer (thrown matter: hull fragments, plates, chips and shards).
-# Loaded only when VS_LAYER_SPLIT includes "debris" (fx/fx_layers.gd); with the switch off nothing here runs.
+# Hit debris is optional. Death fragments and their pooled plate finish stay shared with the layer switch off.
 #
 # What it changes, all inside today's pools (no new nodes, no lights, no flashes):
 #   hit_debris   heavy and ordinary hull hits (fx_weapons.gd _throw_debris): a graded throw instead of one even handful,
@@ -15,6 +15,7 @@ const PILOT := preload("res://fx/layers/pilot.gd")
 # It draws from its own random sequence, so the other layers' random draws stay the same with this layer on.
 
 const LOOK := preload("res://fx/faction_look.gd")
+const HULL := preload("res://fx/fx_hull.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const RUPTURE := preload("res://fx/layers/rupture.gd")
@@ -102,10 +103,8 @@ static func warm_mats(fx) -> Array:
 
 static func plate_material() -> ShaderMaterial:
 	if _mat == null:
-		var sh := Shader.new()
-		sh.code = PLATE_SHADER
 		_mat = ShaderMaterial.new()
-		_mat.shader = sh
+		_mat.shader = HULL.shared_shader(PLATE_SHADER, "death debris plate")
 	return _mat
 
 

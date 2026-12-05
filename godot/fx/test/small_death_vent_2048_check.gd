@@ -212,10 +212,18 @@ func _run() -> void:
 			fx.death("fr_" + fac, "blast")
 			await _advance(fx, 0.25)
 			var baked_vents := 0
+			var gas_cards := 0
 			for child in fx.get_children():
-				if child is MeshInstance3D and str(child.get_meta("fx_picture_kind", "")) == "vent":
-					baked_vents += 1
+				if not child is MeshInstance3D or not child.get_meta("pic_live", false): continue
+				var kind: String = child.get_meta("fx_picture_kind", "")
+				if kind == "vent": baked_vents += 1
+				if kind not in ["gas", "core"]: continue
+				if kind == "gas": gas_cards += 1
+				var origin := (child as MeshInstance3D).global_position
+				_check(fx.effect_spawns.any(func(rec: Array) -> bool: return (rec[0] as Vector3).is_equal_approx(origin)),
+					"%s records its %s at the actual picture origin" % [fac, kind])
 			_check(baked_vents == 0, "%s (calm=%s): no legacy round white fx_baked_vent spawned" % [fac, str(calm)])
+			_check((gas_cards > 0) == (DEATH.dsmoke(s) > 0.0), "%s uses the shared gas only when its smoke amount permits it" % fac)
 			var vent_style := "glass_edge_light" if fac == "ithar" else "directional_jet"
 			_check(str(s.get_meta("death_vent_style", "")) == vent_style, "%s (calm=%s): %s played" % [fac, str(calm), vent_style])
 			_check(fx.stray_spawns().is_empty(), "%s (calm=%s): vent rooted on plating with zero stray spawns" % [fac, str(calm)])

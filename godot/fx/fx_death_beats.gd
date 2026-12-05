@@ -165,8 +165,8 @@ static func _jet(fx, s, lp: Vector3, dw: Vector3, _glow: Color, entry: bool) -> 
 			fx.rcone(away, 0.5) * L * fx.rng.randf_range(0.5, 1.0), 1.2, 0.0, 0.0, fx.SparkRole.DEATH)
 
 
-static func _wisp(fx, s, p: Vector3, t: float, life: float, reach: float, vel: Vector3, density: float) -> void:
-	_death().gas_puff(fx, s, p, (Vector3.UP + vel.normalized()).normalized(), t, reach, life, vel, null, density)
+static func _wisp(fx, s, p: Vector3, t: float, life: float, reach: float, vel: Vector3, density: float, frame = null) -> void:
+	_death().gas_puff(fx, s, p, (Vector3.UP + vel.normalized()).normalized(), t, reach, life, vel, frame, density)
 	# Preserve the old sprite's draws so the next gameplay-facing scatter stays seeded.
 	fx.rng.randf()
 	for k in 2: fx.rdir()
@@ -326,11 +326,14 @@ static func corkscrew(fx, s, p: Vector3, frame: Transform3D) -> void:
 	var fwd: Vector3 = frame.basis.x.normalized()
 	var side: Vector3 = frame.basis.z.normalized()
 	var up: Vector3 = frame.basis.y.normalized()
+	var life := 0.6
 	for j in 6:
 		var u := float(j) / 5.0
 		var a := u * TAU * 1.5
-		var q: Vector3 = p + fwd * L * 0.6 * u - up * L * 0.5 * u * u + (side * cos(a) + up * sin(a)) * L * 0.12
-		_wisp(fx, s, q, fx.now + u * 0.35, 0.6, L * 0.14, fwd * L * 0.1, 0.4)
+		var trail: Vector3 = fwd * L * 0.6 * u - up * L * 0.5 * u * u + (side * cos(a) + up * sin(a)) * L * 0.12
+		# Build the trail through drift. Every wisp is born at the craft, not already out on the corkscrew.
+		var vel := fwd * L * 0.1 + trail / life
+		_wisp(fx, s, p, fx.now + u * 0.35, life, L * 0.14, vel, 0.4, frame)
 	for j in 2:
 		debris(fx, s, p, fx.now, 1.2, (fwd + fx.rdir() * 0.6).normalized() * L * 0.8, L * 0.04, 0.4, 6.0, 0.3, 0.6)
 		fx.spark(p, fx.now, 0.35, s.faction, 2.0, 0.04, L * 0.02, fx.rdir() * L * 0.7, 1.0, 0.0, 0.0, fx.SparkRole.DEATH)

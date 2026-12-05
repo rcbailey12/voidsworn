@@ -80,7 +80,7 @@ func _run() -> void:
 			_check(mat.get_shader_parameter("core_power") == 0.0, faction + " drifting gas carries no flame")
 		if faction == "chorus": continue
 		CORE.hit_body(fx, null, Vector3.ZERO, Vector3.UP, fx.now, 0.4, 140.0, true, 1.0,
-			tint, false, 0.0, null, 0.0, Vector3.ZERO, faction)
+			tint, false, 0.0, null, "", 0.0, Vector3.ZERO, faction)
 		var hit := fx.get_children().back() as MeshInstance3D
 		CORE.death_body(fx, null, Vector3.ZERO, Vector3.UP, fx.now, "cruiser", true, null, 1.0, 0.40, faction)
 		var cruiser := fx.get_children().back() as MeshInstance3D

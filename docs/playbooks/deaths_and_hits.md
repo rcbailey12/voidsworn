@@ -234,8 +234,8 @@ check. Board picks where section 11 left a choice open:
 - Hull classes map to sizes: carrier and battleship are capital; battle-barge, bio-titan, ark, tomb-ark, dreadnought and
   super-dreadnought are flagship; squadrons are a wing pop only.
 - Small-hull archetype by cause: blast and flay pop, dark roll, cut torch, big snap, melt and tidal none (their own looks).
-- The Chorus takes its rupture palette from `interior.roles` in `faction_looks.json`. The picker maps rim and fire mid to tissue,
-  spark and light to chitin, and fire to ichor. Those keys pick colours only. The rupture recipe does not run those emitters.
+- The big-death core uses the faction's shared `damage_glow`. The Chorus does not draw that core. Its table maps the slot to
+  `interior.roles.ichor`, rim to tissue, and spark and light to chitin. Those keys pick colours, not emitters.
   The table swaps shrapnel, glints, hot glow and melted flaps for chitin shards, flesh strands, seared tissue and torn veins.
   Glasswrights swap hot glow for a cold edge and shrapnel
   for pane shards; the Directorate swaps hot glow and melted flaps for its cold edge.

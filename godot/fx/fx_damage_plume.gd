@@ -100,14 +100,17 @@ static func build(fx, parent: Node3D, p: Vector3, axis: Vector3, length: float, 
 	match substance:
 		1: # Living tissue vents organic mist and a low bioluminescent pulse, never metal fire.
 			power *= 0.42
+			if form == Form.WING: sheath = glow * 0.17
 		2: # Clean pale vapour, with no soot or thermal core.
 			power = 0.0
 		3: # Ionisation takes the wound colour, never flame.
-			power = 0.0
+			if form == Form.WING: sheath = glow * 0.095
+			else: power = 0.0
 	match profile:
 		Profile.ELECTRIC:
 			# Wounds V2's cold electric vent (old sprite kind 26), with no thermal ramp or soot.
 			power *= 0.38
+			if form == Form.WING: sheath = glow * 0.18
 		Profile.VIOLET:
 			# The Eclipse wound lights its own buses, without a bright plume over the opening.
 			power *= 0.35

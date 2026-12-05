@@ -2620,9 +2620,8 @@ static func _metal_motes(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k:
 
 static func _response_for(faction: String) -> Dictionary:
 	var response: Dictionary = IMPACT_RESPONSE[faction if faction == "hegemony" else HULL.target_substance(faction)]
-	var look = preload("res://fx/faction_look.gd")
 	if faction == "chorus":
-		return response.merged({"faction": faction, "tint": look.ichor(faction), "mist": look.scorch(faction)})
+		return response.merged({"faction": faction, "tint": FLOOK.ichor(faction), "mist": FLOOK.scorch(faction)})
 	return response.merged({"faction": faction})
 
 
@@ -3805,8 +3804,9 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 				duration = 0.14
 			if body:
 				if tight: duration = ORDNANCE_FIRE_LIFE
+				var profile := "star" if star_cap else ("tight" if tight else ("" if LAYERS.on("core") else "staged"))
 				load("res://fx/layers/core.gd").hit_body(fx, src, origin, normal, at, duration, body_px, soft,
-					1.0 if soft else 3.8, contact, energy, flash_px, frame)
+					1.0 if soft else 3.8, contact, energy, flash_px, frame, profile)
 				return
 			var mi: MeshInstance3D = fx.picture("impact|" + rel, func() -> ShaderMaterial: return hull_impact_material(fx, rel),
 				"fx_staged_body" if body else "fx_staged_flash")
@@ -3908,7 +3908,7 @@ static func _crit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, w := 2
 	var response := _impact_response(Tg)
 	# This extra beat belongs to the opened target, not the incoming round. Non-metal crits only use the clean,
 	# tinted contact pass, never the raw orange bake, the warm glass ricochet tint, or the heated metal vent.
-	var glow: Color = Tg.fac.damage_glow if Tg != null else col
+	var glow: Color = response.get("tint", Tg.fac.damage_glow if Tg != null else col)
 	var ordnance: bool = tg.get("ordnance_surface_hit", false)
 	var frame = tg.get("surface_frame")
 	var surface := frame is Transform3D
