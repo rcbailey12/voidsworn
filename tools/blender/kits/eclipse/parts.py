@@ -110,7 +110,8 @@ def panels(p, tag, role, mats, x0, x1, r, n, phase, skip=(), th=0.022, size=PANE
 
 
 # ---------------------------------------------------------------------------------------------------- engine
-def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=3, struts=6, nose='flat', seg=24, halo=0.0):
+def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=3, struts=6, nose='flat', seg=24,
+                halo=0.0, machined=False):
     """the eclipse engine; exhaust leaves along -X; origin at the centre of the bell's exit plane.
     housing: a faceted (octagonal) drum forward of the bell with raised ribs; a heavier mount collar at its front;
     bell: short and wide, a thick rolled lip; inside the lip a thin corona ring of pale light around a black shade disc set a
@@ -127,6 +128,14 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=
     outer = [(xt - xt * i / k, rt + (r_exit - rt) * (i / k) ** 1.3) for i in range(k + 1)]
     lip = [(-t * 0.5, r_exit + t * 1.1), (-t * 0.5, r_exit - t * 0.6)]
     inner = [(x, max(rt * 0.8, r - t * 1.4)) for (x, r) in reversed(outer)]
+    if machined:
+        # Cut ring seats into the flare itself. Keep the original lip, throat and inner wall.
+        profile = []
+        for (x0, r0), (x1, r1) in zip(outer, outer[1:]):
+            profile.append((x0, r0))
+            for u, depth in ((.23, 0), (.29, .019), (.36, .019), (.42, 0)):
+                profile.append((x0 + (x1 - x0) * u, r0 + (r1 - r0) * u - depth))
+        outer = profile + outer[-1:]
     p.add('bell', 'body', 'gunv', revolve(outer + lip + inner[1:], seg, closed=True, phase=math.pi / seg))
     # the corona: a thin bright ring just inside the lip, and the black shade disc set back inside it
     # issue 618 (R224): stiffener rings round the bell's back, as many as its size carries (the bell itself is a smooth surface)
@@ -745,16 +754,28 @@ def core_cage(r, hub_r=None, seg=24):
 
 
 # ---------------------------------------------------------------------------------------------------- struts
-def strut(a, b, w=0.22, r=0.035, up=(0, 0, 1)):
+def strut(a, b, w=0.22, r=0.035, up=(0, 0, 1), machined=False):
     """a built truss between two points (world or local): two rails a width w apart, a zigzag web, end lugs. All mount
     (it is structure joining two hull masses)."""
     p = Part('strut')
     a, b = Vector(a), Vector(b)
     d = (b - a); L = d.length; d.normalize()
     u = Vector(up); u = (u - d * u.dot(d)); u = u.normalized() if u.length > 1e-6 else d.orthogonal().normalized()
+
+    def rail(q0, q1):
+        if not machined:
+            return rod(q0, q1, r, 6)
+        axis = q1 - q0
+        length = axis.length
+        # The swaged ends stay within the old rail radius and seat under its lugs.
+        neck = min(.10, length * .22)
+        profile = [(0, r), (neck * .55, r), (neck, r * .78),
+                   (length - neck, r * .78), (length - neck * .55, r), (length, r)]
+        return moved(revolve(profile, 8, cap0=True, cap1=True), frame(q0, axis, axis.orthogonal()))
+
     rails = [(a + u * w / 2, b + u * w / 2), (a - u * w / 2, b - u * w / 2)]
     for i, (q0, q1) in enumerate(rails):
-        p.add('rail%d' % i, 'mount', 'gunv', rod(q0 + d * 0.05, q1 - d * 0.05, r, 6))
+        p.add('rail%d' % i, 'mount', 'gunv', rail(q0 + d * 0.05, q1 - d * 0.05))
     n = max(2, int(L / (w * 1.2)))
     for i in range(n):
         t0 = 0.06 + 0.88 * i / n; t1 = 0.06 + 0.88 * (i + 1) / n

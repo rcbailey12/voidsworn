@@ -14,7 +14,7 @@ BEAUTY = 'docs/shots/issue-1423-codex/E15-E_full.png'
 CONCEPT_SHEET = BEAUTY
 CONCEPT_VIEWS = dict(top=dict(box=(235, 87, 1300, 445), flip=True),
                      side=dict(box=(235, 455, 1300, 654), flip=True))
-SHEET = dict(version=4, round='Gatehouse pilot r7', date='2026-12-05', blend='recipe stage 4')
+SHEET = dict(version=5, round='Gatehouse pilot r9', date='2026-12-05', blend='recipe stage 4')
 
 TAU = 2 * math.pi
 CANT = math.radians(24)
@@ -47,11 +47,20 @@ def closed_loft(K, name, rings, material, inside=False):
     return K._obj(name, vertices, faces, material, inside=inside, smooth=True)
 
 
-def cut_mask(ob, cuts, polish):
-    """Expose the actual lowered vertices to the Eclipse stack's cut and finish masks."""
-    for name, values in (('ps_eclipse_cut', cuts), ('ps_eclipse_band', polish)):
-        layer = ob.data.attributes.new(name, 'FLOAT', 'POINT')
-        layer.data.foreach_set('value', values)
+def recess_finish(ob, cuts):
+    """Finish the groove floor dark and its cut shoulders as honed metal."""
+    from kit import mat
+
+    floor = len(ob.data.materials)
+    ob.data.materials.append(mat('dark'))
+    shoulder = len(ob.data.materials)
+    ob.data.materials.append(mat('lilac'))
+    for face in ob.data.polygons:
+        if len(face.vertices) != 4:
+            continue  # The end caps are not part of a machined course.
+        lowered = sum(cuts[i] for i in face.vertices)
+        if lowered:
+            face.material_index = floor if lowered == 4 else shoulder
 
 
 def guard(theta, across, inset=0):
@@ -77,17 +86,16 @@ def band(K, name, point, courses, strips, depth):
     rails = stepped(strips) + [(1, 1)]
     wrap = stepped(courses)
     # Finish the closed course on both sides of its groove before welding back to t=0.
-    segments, cut_masks, polish = [], [], []
+    segments, cut_masks = [], []
     for t, cut in wrap:
         theta = TAU * t
         face = [point(theta, 2*u-1, .033 * max(cut, g)) for u, g in rails]
         root = [point(theta, 2*u-1, depth - .018 * max(cut, g)) for u, g in reversed(rails)]
         segments.append(face + root)
         cut_masks.extend(max(cut, g) for _, g in rails + rails[::-1])
-        polish.extend(.25 + .75 * u for u, _ in rails + rails[::-1])
     ob = closed_loft(K, name, segments, 'violet')
-    cut_mask(ob, cut_masks, polish)
-    K.mass(name, ob, 'machined shade metal')
+    recess_finish(ob, cut_masks)
+    K.mass(name, ob, 'violet machined plate over dark cut floors')
     K.mark(name, 'ring', ['closed liner', 'recessed seams', 'band edges'])
     return ob
 
@@ -111,21 +119,20 @@ BOW = [(0, .12, .065, 1.00, .275), (.45, .60, .13, 1.04, .268), (1.3, .87, .20, 
        (5.9, .75, .32, 1.30, .03), (7, .36, .20, 1.19, .025)]
 
 
-def skin(K, name, stations, layout, tiles, shell, material='shade', cheek=False):
+def skin(K, name, stations, layout, tiles, shell, material='shade2', cheek=False):
     """Wrap the exterior in face-following cuts instead of laying a second grid on the skin."""
     a, b = stations[0][0], stations[-1][0]
     crossings = stepped(tiles[0], .033) + [(1, 1)]
     around = stepped(tiles[1], .058)
-    rings, cut_masks, polish = [], [], []
+    rings, cut_masks = [], []
     for u, cut in crossings:
         s = a + (b - a)*u
         data = blend(stations, s)
         depth = .033 * min(1, (s + .20)/.90) if cheek else .033
         rings.append([layout(s, data, TAU * t, depth*max(cut, g)) for t, g in around])
         cut_masks.extend(max(cut, g) for _, g in around)
-        polish.extend(.25 + .75 * t for t, _ in around)
     ob = K.loft_rings(name, rings, material)
-    cut_mask(ob, cut_masks, polish)
+    recess_finish(ob, cut_masks)
     for face in ob.data.polygons:
         face.use_smooth = len(face.vertices) == 4
     if cheek:
@@ -141,7 +148,7 @@ def skin(K, name, stations, layout, tiles, shell, material='shade', cheek=False)
     else:
         mod = ob.modifiers.new('skin', 'SOLIDIFY')
         mod.thickness, mod.offset = shell, -1
-    K.mass(name, ob, 'machined armour')
+    K.mass(name, ob, material + ' machined plate over dark cut floors')
     return ob
 
 
@@ -162,6 +169,16 @@ def bow_skin(side, upper):
     return place
 
 
+def mount_strut(K, fid, a, b, *, w, r, inv):
+    from kit import HP
+    from mathutils import Matrix, Vector
+
+    K.emit(fid, HP.strut(a, b, w, r, machined=True), Matrix.Identity(4), inv, keep=False)
+    K.features.append(dict(id=fid, kind='strut', what='truss strut, %.1f long' % (Vector(b) - Vector(a)).length,
+                           count=1, pos=tuple(a), end=tuple(b), aim=None, src='designed',
+                           note='Machined rail and web seats', inv=[inv]))
+
+
 def build(K):
     import kit
     from mathutils import Vector
@@ -170,7 +187,7 @@ def build(K):
     skin(K, 'Hull pressure spine', SPINE, spine_skin, (13, 8), .18)
     for side, letter in ((1, 'P'), (-1, 'S')):
         for upper, label in ((1, 'shade'), (-1, 'sole')):
-            skin(K, letter + ' bow ' + label, BOW, bow_skin(side, upper), (8, 8), .22, cheek=True)
+            skin(K, letter + ' bow ' + label, BOW, bow_skin(side, upper), (8, 8), .22, 'violet', cheek=True)
     band(K, 'Guard hoop', guard, 22, 3, .28)
     band(K, 'Drive collar', drive, 24, 3, .16)
 
@@ -179,11 +196,11 @@ def build(K):
         for end, s, theta in (('fore', 7.9, -1.10 if side > 0 else -2.13),
                               ('aft', 14.7, 1.06 if side > 0 else 2.08)):
             target = guard(theta, -.33 if end == 'fore' else .32, .15)
-            K.strut(end + letter, (x(s), side*.94, -.18 if end == 'fore' else .25),
-                    target, w=.34, r=.055, inv='guard_roots')
-        K.strut('Yoke' + letter, (x(17.9), side*.46, -.62),
-                drive(-1.20 if side > 0 else -math.pi+1.20, 0, .13), w=.28,
-                r=.05, inv='drive_yoke')
+            mount_strut(K, end + letter, (x(s), side*.94, -.18 if end == 'fore' else .25),
+                        target, w=.34, r=.055, inv='guard_roots')
+        mount_strut(K, 'Yoke' + letter, (x(17.9), side*.46, -.62),
+                    drive(-1.20 if side > 0 else -math.pi+1.20, 0, .13), w=.28,
+                    r=.05, inv='drive_yoke')
 
     # Fit the bearings onto the sloped belt while keeping the pivot upright for full traverse.
     for letter, theta in (('P', .78), ('S', 2.57)):
@@ -208,7 +225,8 @@ def build(K):
 
     for i, side in enumerate((1, -1)):
         K.engine('E%d' % i, (x(21), side*1.30, 0), .71, 2.85, bell=1,
-                 body_r=.66, rings=3, nose='flat', inv='twin_bells')
+                 body_r=.66, rings=3, nose='flat', inv='twin_bells',
+                 kw=dict(seg=36, machined=True), note='Cut bell courses and rolled lip')
     K.core('Archive', (x(12.75), 0, -.02), .55, inv='archive',
            part=kit.HP.reactor_core(.55))
     # A contained machine, not an exterior fitting. Its light is proxied only by the baffled slits.

@@ -1,8 +1,8 @@
 # E15 Totality | Gatehouse build sheet
 
-Eclipse (`deathless`) battleship, rules hull `d_totality`. Sheet v4, Dec 5 2026. Refs #1423.
+Eclipse (`deathless`) battleship, rules hull `d_totality`. Sheet v5, Dec 5 2026. Refs #1423.
 Ryan picked [E15-E Gatehouse](../../../shots/issue-1423-codex/E15-E_full.png) on the Dec 5 02:29 UTC card.
-**Stage: painted pilot for review only.** Asset code `E15`. The albedo detail floor is not met. No install.
+**Stage: painted pilot for review only.** Asset code `E15`. No install.
 Keep `unreleased: true`.
 [Blender model](../../../../tools/blender/build_sheets/ships/deathless_E15.py) |
 [Recipe settings](../../../../tools/recipe/ships/deathless_E15.json) |
@@ -24,7 +24,9 @@ the aft roots. The smaller tilted collar spans 4.32 units across. Both open engi
 
 All fittings in the feature table use the [Eclipse parts kit](../../../../tools/blender/kits/eclipse/parts.py).
 The hull, mandible lips, bearing fairings and both bands are hand-built. The guard's four struts and the drive yoke
-use the kit strut form. No generated geometry ships. The artwork is only an outline and grime reference.
+use the kit strut form with machined rail ends. The twin bells use the kit flare with cut ring seats. Both details
+are opt-in for E15 and leave the mounting points and apertures where they were. No generated geometry ships.
+The artwork is only an outline and grime reference.
 
 ## Feature table (every gun, launcher, engine, dish, claw, chain and major fitting)
 
@@ -103,28 +105,28 @@ interior wall, floor and frame detail across all three main pieces.
 
 ## Paint stack
 
-The pilot used `tools/blender/kits/eclipse/stack.py` from the approved #2851 run 13 finish (`86dfc36f`), with its
-matching Eclipse palette in scratch. The checked-out game palette was not changed.
-The ship carries no projected concept paint. The band edges and etches are actual groove walls and floors laid along
-the curve, with masks derived from the same vertices. The Eclipse stack provides the dark violet metal, trim, diagnostics
-and restrained emission. The class calls for 4096 maps, calibrated Eclipse AO and Godot import LODs on the final asset.
+The run 9 pilot uses the Eclipse stack and follows the approved #2851 run 13 surface language. The hoop, collar and
+mandible plates are a step lighter than the pressure spine. The dark metal belongs to the cut floors and the lighter
+honed metal to the sloping cut walls. Neither extends onto the faces as painted lines. The cuts keep their run 7 depth
+and follow the curve, tapering with the thin mandible tips. The fine etch settings and game palette are unchanged.
+The ship carries no projected concept paint. The class calls for 4096 maps, calibrated Eclipse AO and Godot import LODs
+on the final asset.
 
 ## Budget and review
 
-The painted GLB readback counts 101,678 triangles including the three tracking meshes, 23,712 of them authored
-interior. Godot read 18 intact surfaces. The four analysis LODs carry 101,678, 77,366, 38,708 and 16,464 triangles.
-These are geometry counts, not measured frame time or draw calls.
+The run 9 pilot exports 107,822 triangles including the three tracking meshes, up from 101,678 in run 7. The authored
+interior is unchanged at 23,712 triangles. These are geometry counts, not measured frame time or draw calls.
 
-| Detail measure | Pilot | Eclipse floor |
-|---|---:|---:|
-| Normal relief | 2.23 degrees | 0.88 |
-| Albedo contrast | 0.288 | 0.400 |
-| Roughness spread | 0.185 | 0.110 |
+| Detail measure | Run 8 PC bake | Run 9 4096 CPU bake | Eclipse floor |
+|---|---:|---:|---:|
+| Normal relief | 1.25 degrees | 1.00 degrees | 0.88 |
+| Albedo contrast | 0.359 | 0.409 | 0.400 |
+| Roughness spread | 0.125 | 0.189 | 0.110 |
 
-Deepening the real grooves raised albedo contrast from 0.256 without changing the paint or floor. The paint-density
-check flagged no parts. Engine mesh density and strut triangle density are below the hull's target. The Board captures
-the R547 views at cameras 26 and 170 before any install or final rebake. TRELLIS timed out waiting for admission, so
-the independent shape-reference scores and the full recipe completion are not claimed.
+Run 9 uses the same silhouette and the run 8 shape reference. Stage 5 found no exposed room colours or bare surfaces.
+In the 4096 bake the engine triangle and edge densities are 0.82 and 0.99 times the hull's. Strut triangle density is
+1.07 times the hull's, up from 0.52. The check reports no paint or mesh under-density flags. The Board captures the R547
+views at cameras 26 and 170 before any install or final rebake.
 
 ## Changed from the picture
 
