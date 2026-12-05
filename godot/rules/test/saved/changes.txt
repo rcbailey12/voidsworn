@@ -1,20 +1,22 @@
-Saved manifest before: 7be66f8747957ef058125b99de1f24ba338ed580b8a9a4572eca75ce27e9d3f2
-Saved manifest after: 070c1f5831ab160cb1a5f1a6fcf1c251cd1069623e57713a026264a1e4ccecbe
+Saved manifest before: 070c1f5831ab160cb1a5f1a6fcf1c251cd1069623e57713a026264a1e4ccecbe
+Saved manifest after: f6b7ae456bbeca2f7565e1e67f542379ddbacd9f65935460dc9c08b76695f286
 
-Saved Godot results: changed battles
-Later differences count changed records after the first, aligned by turn index.
-FAIL battle s9
+Issue 1423: unreleased Totality no longer changes generated fleets.
+
+Restored battle s9
   turn 0, round 1, after tick player; unit x07 (player harrow)
-  state.units[2].facing: 0 -> 1
-  later changed records: 398; total records: 370 -> 399
-FAIL battle s39
+  state.units[2].facing: 1 -> 0
+  later changed records: 398; total records: 399 -> 370
+
+Restored battle s39
   turn 0, round 1, after tick player; unit x08 (player penitent)
-  state.units[1].q: 10 -> 6
-  later changed records: 451; total records: 427 -> 452
-FAIL battle r1423_totality_escort
-  new battle; no saved result
-FAIL battle s1480
-  turn 0, round 1, after tick player; unit x020 (enemy d_totality)
-  state.units[14].armor: 0.4 [d:3fd999999999999a] -> 0.44999999999999996 [d:3fdccccccccccccc]
-  later changed records: 215; total records: 216 -> 214
-FAIL: saved Godot results; 380 battles checked, 4 changed, 0 other files changed, 4 failures; 34.080 s
+  state.units[1].q: 6 -> 10
+  later changed records: 451; total records: 452 -> 427
+
+Restored battle s1480
+  turn 0, round 1, after tick player; unit x020 (enemy d_harvester)
+  state.units[14].armor: 0.44999999999999996 [d:3fdccccccccccccc] -> 0.4 [d:3fd999999999999a]
+  later changed records: 215; total records: 214 -> 216
+
+The explicit Totality escort scenario keeps its saved result.
+The map-trial fixtures and fleet pin are unchanged.
