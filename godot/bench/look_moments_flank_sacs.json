@@ -1,5 +1,5 @@
 {
- "about": "Refs #2958. Private B21_11 preview. Both ships stay in frame as the target crosses the near flank during the volley. Camera 60 also saves both held limits with the visible sac roots ringed.",
+ "about": "Refs #2958. Private B21_11 preview. Both ships stay in frame as the target crosses the near flank during the volley. Camera 60 saves both held limits and the first shot with its firing mouth ringed.",
  "cameras": [26, 60],
  "cell": [1280, 720],
  "crop": {"26": [1920, 1080], "60": [1920, 1080]},
@@ -19,6 +19,7 @@
    "flank_sac_track": true,
    "flank_sac_limits_at": [0.70, 2.65],
    "flank_sac_still_camera": 60,
+   "flank_first_shot_still": true,
    "focus": "pair",
    "focus_off": [-9, 2],
    "fov_by_camera": {"26": 76, "60": 34},

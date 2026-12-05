@@ -2084,6 +2084,8 @@ func _read_points(root: Node3D) -> void:
 					row["lp"] = ti * xf.origin
 					row["lf"] = (ti.basis * f).normalized()
 					row["ln"] = (ti.basis * u).normalized()
+					if turrets[tk].has("rig"):
+						(turrets[tk]["mouth_nodes"] as Array).append([n3, n3.transform])
 					(turrets[tk]["muzzles"] as Array).append(nm)
 			elif k != "core":
 				row["i"] = int(m.get_string(1))
@@ -2222,6 +2224,13 @@ func guns(slot: int, weapon: String, target_local: Vector3, n: int, bow_first :=
 			_took("gun", "hp")
 		_gun_turn[key] = off + 1
 		return out
+	if not flank_sacs.is_empty():
+		# A missing or jammed mouth must not turn into a gun on the skin.
+		_attach_note("gun", "skip", "hp_w on %s: no authored muzzle bears; no surface ray for flank-skin guns" % _who())
+		for i in n:
+			out.append({})
+			_took("gun", "skip")
+		return out
 	# no usable authored point: the plating found by the station rays (cast once at analyse, the same each shot)
 	# (the bow is a ray hit too: _find_bow's ray from ahead, or the foremost surface sample when that ray finds a hole)
 	var from_bow := bow_first and d.x > 0.5
@@ -2263,6 +2272,8 @@ func _gun_points(slot: int, weapon: String, target_local: Vector3, d: Vector3) -
 	for pt in points.get("gun", []):
 		var ws: bool = weapon != "" and str(pt["weapon"]) == weapon
 		var matches_slot: bool = slot >= 0 and int(pt["slot"]) == slot
+		if not flank_sacs.is_empty() and str(pt["weapon"]) == "tendril" and int(pt.get("tur", -1)) not in flank_sacs:
+			continue  # refuse obsolete deck points on earlier versions of this rig
 		if not (ws or matches_slot) or not _bears(pt, target_local, d):
 			continue
 		if matches_slot:
@@ -2280,7 +2291,13 @@ func _gun_points(slot: int, weapon: String, target_local: Vector3, d: Vector3) -
 
 func _bears(pt: Dictionary, target_local: Vector3, d: Vector3) -> bool:
 	if pt.has("tur"):
-		return turret_reaches(int(pt["tur"]), target_local)
+		var k: int = pt["tur"]
+		if k in flank_sacs:
+			var side: float = (pt["p"] as Vector3).z - core.z
+			# A rules-approved shot can use either flank on the centreline. The sac
+			# clamps its visual aim, even outside the idle tracking cone.
+			return side * d.z >= -0.001
+		return turret_reaches(k, target_local)
 	return maxf((pt["f"] as Vector3).dot(d), (pt["n"] as Vector3).dot(d)) > 0.2
 
 
@@ -2436,6 +2453,7 @@ const TURN_ACC := 900.0      # degrees a second squared: the most a traverse spe
 const BARREL_KICK_T := 0.19  # seconds from shot to the barrel returning to battery
 const TURN_HOLD := 0.9       # seconds a turret holds its aim after its last shot before it trains back to rest
 const CLEAR_STEP := 2.0      # degrees between the barrel clearance samples at analyse
+const FLANK_TRACK_ARC := 92.0  # keep far-side sacs at rest
 var turrets: Array = []      # {node, name, id, rest (its local transform), xf (root frame at rest), lo, hi, ymin, ymax, full, segs, ...}
 var turret_clock := 0.0      # the effect clock now (fx.now): fx_ship.update and every volley set it before guns()
 var _turret_of := {}         # turret node instance id -> index
@@ -2485,7 +2503,7 @@ func _read_turrets(root: Node3D) -> void:
 				var bind := rig.get_bone_rest(bone).basis
 				var axis := (bind.inverse() * rig.global_basis.inverse() * n3.global_basis.y).normalized()
 				skin = {"rig": rig, "bone": bone, "bind": bind.get_rotation_quaternion(), "axis": axis, "skin_yaw": limit,
-					"full": fitted, "ymin": -limit, "ymax": limit}
+					"full": fitted, "ymin": -limit, "ymax": limit, "mouth_nodes": [], "seat": int(ex.get("flank_seat", 0))}
 				if ex.has("skin_contact") and ex.has("skin_normal"):
 					var p: Array = ex["skin_contact"]
 					var n: Array = ex["skin_normal"]
@@ -2599,6 +2617,8 @@ func _turned(pt: Dictionary, aim: Dictionary) -> Dictionary:
 	m["yaw"] = float(aim["yaw"])
 	m["arrive"] = float(aim["arrive"])
 	m["clamped"] = bool(aim["clamped"])
+	if m["tur"] in flank_sacs:
+		m["seat"] = turrets[m["tur"]]["seat"]
 	return m
 
 
@@ -2764,11 +2784,18 @@ func gun_turrets(slot: int, weapon: String, target_local: Vector3, n: int) -> Ar
 func turret_need(k: int, target_local: Vector3, now: float) -> float:
 	var t: Dictionary = turrets[k]
 	var want := _want_yaw(k, target_local)
+	if t.has("rig") and not bool(t["full"]):
+		want = clampf(want, float(t["ymin"]), float(t["ymax"]))
 	var y0 := turret_yaw(k, now)
 	var goal := want + 360.0 * roundf((y0 - want) / 360.0) if bool(t["full"]) else want
 	if absf(goal - y0) <= 0.25:
 		return 0.0
-	return _traverse_time(goal - y0, _turret_speed(k, now))
+	return _turret_traverse(t, goal - y0, _turret_speed(k, now))
+
+
+func _turret_traverse(t: Dictionary, dy: float, v0: float) -> float:
+	var dur := _traverse_time(dy, v0)
+	return maxf(dur, absf(dy) / 64.0) if t.has("rig") and not bool(t["full"]) else dur
 
 
 func turret_aim(k: int, target_local: Vector3, now: float) -> Dictionary:
@@ -2782,7 +2809,10 @@ func turret_aim(k: int, target_local: Vector3, now: float) -> Dictionary:
 	var v0 := _turret_speed(k, now)
 	var goal := want
 	var clamped := false
-	if bool(t["full"]):
+	if k in flank_sacs:
+		goal = clampf(want, float(t["ymin"]), float(t["ymax"]))
+		clamped = goal != want
+	elif bool(t["full"]):
 		goal = want + 360.0 * roundf((y0 - want) / 360.0)      # the nearest turn to where it already points
 	else:
 		var lo: float = t["ymin"]
@@ -2806,9 +2836,7 @@ func turret_aim(k: int, target_local: Vector3, now: float) -> Dictionary:
 		segs.pop_back()
 	var arrive := now
 	if absf(goal - y0) > 0.25 or absf(v0) > 1.0:
-		var dur := _traverse_time(goal - y0, v0)
-		if t.has("rig") and not bool(t["full"]):
-			dur = maxf(dur, absf(goal - y0) / 64.0)
+		var dur := _turret_traverse(t, goal - y0, v0)
 		segs.append({"t0": now, "t1": now + dur, "y0": y0, "y1": goal, "v0": v0})
 		arrive = now + dur
 	elif not segs.is_empty():
@@ -2817,8 +2845,8 @@ func turret_aim(k: int, target_local: Vector3, now: float) -> Dictionary:
 	return {"yaw": goal, "arrive": arrive, "clamped": clamped}
 
 
-# The flank mouths have no firing sockets of their own. Use the volley target
-# for their visual aim without adding, moving or waiting for a muzzle.
+# Free sacs follow the volley target. A firing sac first finishes its normal
+# turret shot lock so its drawn mouth is still on the planned release pose.
 func follow_flank_target(target: Callable, until: float) -> void:
 	_flank_target = target
 	_flank_until = until
@@ -2836,9 +2864,10 @@ func step_flank_target(t: float, world_to_hull: Transform3D) -> void:
 	_flank_next = t + 0.10
 	var target: Vector3 = world_to_hull * (_flank_target.call() as Vector3)
 	for k in flank_sacs:
-		if absf(_want_yaw(k, target)) > 92.0:
+		var want := _want_yaw(k, target)
+		if absf(want) > FLANK_TRACK_ARC or t < float(turrets[k].get("busy", -INF)):
 			continue
-		var goal := clampf(_want_yaw(k, target), float(turrets[k]["ymin"]), float(turrets[k]["ymax"]))
+		var goal := clampf(want, float(turrets[k]["ymin"]), float(turrets[k]["ymax"]))
 		var state: Dictionary = turrets[k]
 		var segs: Array = state["segs"]
 		if not segs.is_empty() and absf(goal - float(state.get("flank_goal", INF))) < 1.0:
@@ -2917,7 +2946,7 @@ func _seg_at(k: int, t: float) -> Dictionary:
 func turret_fire(k: int, t: float, travel: float, sockets := true) -> void:
 	var tt: Dictionary = turrets[k]
 	if tt.has("rig"):
-		return # No separate rigid recoil that could slide out of the flexing root.
+		return  # the thorn already squeezes the gland, with no mechanical kick
 	if not tt.has("kick_parts"):
 		var muzzle := _first_muzzle(k)
 		var axis: Vector3 = muzzle.get("lf", Vector3.FORWARD)
@@ -3004,6 +3033,10 @@ func turret_step(t: float) -> void:
 			tt["yaw"] = pose
 			if pose != float(tt.get("applied_yaw", INF)):
 				rig.set_bone_pose_rotation(int(tt["bone"]), (tt["bind"] as Quaternion) * Quaternion(tt["axis"], deg_to_rad(pose)))
+				# The skin joint and its socket share the same yaw about the fixed root.
+				var turn := Transform3D(Basis(Vector3.UP, deg_to_rad(pose)), Vector3.ZERO)
+				for socket in tt["mouth_nodes"]:
+					(socket[0] as Node3D).transform = turn * (socket[1] as Transform3D)
 				tt["applied_yaw"] = pose
 		else:
 			(n as Node3D).transform = (tt["rest"] as Transform3D) * Transform3D(bs, Vector3.ZERO)

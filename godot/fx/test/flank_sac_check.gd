@@ -5,6 +5,9 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")
+const WEAP := preload("res://fx/fx_weapons.gd")
+const WW := preload("res://fx/weapon_weight.gd")
 var failures := 0
 
 
@@ -31,9 +34,10 @@ func _fixture() -> Node3D:
 	var core := Node3D.new()
 	core.name = "hp_core"
 	scene.add_child(core)
-	for i in 5:
+	for i in 2:
 		var hp := Node3D.new()
-		hp.name = "hp_w0_tendril_T_%d" % i
+		hp.name = "hp_w1_bioplasma_F_%d" % i
+		hp.rotation.y = -PI / 2.0
 		scene.add_child(hp)
 	for i in 6:
 		var mount := Node3D.new()
@@ -41,8 +45,13 @@ func _fixture() -> Node3D:
 		mount.position = Vector3((floorf(i * 0.5) - 1.0) * 0.3, 0.0, -0.25 if i % 2 == 0 else 0.25)
 		mount.rotation.y = 0.0 if i % 2 == 0 else PI
 		mount.set_meta("extras", {"skin_bone": "SacAim", "skin_yaw": 32.0,
-			"skin_contact": [0.0, 0.0, -0.045], "skin_normal": [0.0, 0.0, -1.0]})
+			"skin_contact": [0.0, 0.0, -0.045], "skin_normal": [0.0, 0.0, -1.0], "flank_seat": i + 1})
 		scene.add_child(mount)
+		var mouth := Node3D.new()
+		mouth.name = "hp_w0_tendril_T_%d" % i
+		mouth.position.z = -0.06
+		mouth.set_meta("extras", {"radius": 0.02})
+		mount.add_child(mouth)
 		var rig := Skeleton3D.new()
 		rig.name = "Rig"
 		rig.add_bone("SacSkinAnchor")
@@ -90,9 +99,9 @@ func _run() -> void:
 	fx.add_ship("A", body, {"faction": "chorus", "cls": "Cruiser", "code": "B21_11"})
 	var s = fx.ship("A")
 	var h = s.hull
-	_check(h.flank_sacs.size() == 6 and h.points["gun"].size() == 5, "six visual sacs and five unchanged gun points import")
+	_check(h.flank_sacs.size() == 6 and h.points["gun"].size() == 8, "six fitted sac mouths and two bow throats import")
 	var muzzles := {}
-	for muzzle in scene.find_children("hp_w*", "Node3D", true, false):
+	for muzzle in scene.find_children("hp_w1_*", "Node3D", true, false):
 		muzzles[muzzle] = (muzzle as Node3D).global_transform
 	var kept := 0
 	for mesh in s.meshes:
@@ -108,6 +117,12 @@ func _run() -> void:
 	var t := 1.0
 	for k in h.flank_sacs:
 		var mount: Dictionary = h.turrets[k]
+		var sockets: Array = mount["mouth_nodes"]
+		_check(sockets.size() == 1 and int(mount["seat"]) == k + 1, "each sac owns one numbered socket")
+		if sockets.is_empty():
+			continue
+		var socket: Node3D = sockets[0][0]
+		var mouth_rest := socket.global_transform
 		var pivot: Node3D = mount["node"]
 		var rig: Skeleton3D = mount["rig"]
 		var bone: int = mount["bone"]
@@ -119,14 +134,17 @@ func _run() -> void:
 		var bind_joint := rig.get_bone_global_pose(bone)
 		for side in [-1.0, 1.0]:
 			var target := axes * (Basis(Vector3.UP, deg_to_rad(side * 65.0)) * Vector3.FORWARD * 50.0)
+			var lead: float = h.turret_need(k, target, t)
 			var aim: Dictionary = h.turret_aim(k, target, t)
 			_check(is_equal_approx(float(aim.yaw), side * float(mount["skin_yaw"])) and aim.clamped, "sac stops at the authored limit")
+			_check(is_equal_approx(float(aim.arrive) - t, lead), "battle pre-aim uses the time to the flex limit")
 			h.turret_step(float(aim.arrive))
 			_check(pivot.transform == base and rig.get_bone_pose(fixed) == bind_anchor, "pivot and outer rim joint stay fixed")
 			var joint := rig.get_bone_global_pose(bone)
 			var core_delta := rig.global_transform * joint * bind_joint.affine_inverse() * rig.global_transform.affine_inverse()
 			var expected: Transform3D = body.global_transform * h.flank_delta(k) * body.global_transform.affine_inverse()
 			_check(core_delta.is_equal_approx(expected), "imported aim bone matches the drawn crown transform")
+			_check(socket.global_transform.is_equal_approx(core_delta * mouth_rest), "muzzle position and aim follow the real bone")
 			if mount.has("contact"):
 				var at: Vector3 = axes * (mount["contact"] as Vector3)
 				_check(not s._clear_of_turrets(at, h.L * 0.05), "a crown cannot host a runtime hole")
@@ -137,9 +155,64 @@ func _run() -> void:
 			t = float(aim.arrive) + 2.0
 			h.turret_step(t)
 			_check(rest.is_equal_approx(rig.get_bone_pose_rotation(bone)), "sac returns to rest")
+			_check(socket.global_transform.is_equal_approx(mouth_rest), "mouth returns to rest with the skin")
 	for muzzle in muzzles:
-		_check((muzzle as Node3D).global_transform == muzzles[muzzle], "the rig never moves a gun hard point")
+		_check((muzzle as Node3D).global_transform == muzzles[muzzle], "the rig never moves a separate bow throat")
+	for side in [-1.0, 1.0]:
+		var target := Vector3(40.0, 0.0, side * 40.0)
+		var picked: Array = h.gun_turrets(0, "tendril", target, 4)
+		var shots: Array = h.guns(0, "tendril", target, 4)
+		_check(picked.size() == 3 and shots.size() == 4, "the near flank supplies all four shots by cycling its three mouths")
+		for shot in shots:
+			_check(shot.get("src") == "hp" and int(shot.get("tur", -1)) in picked and (shot["p"] as Vector3).z * side > 0.0,
+				"aim selection and firing agree on a muzzle on the target's side")
+	# Acid Thorns have the rules' all-around T arc, including the bow and stern.
+	for end in ["fore", "aft"]:
+		var target: Vector3 = h.core + Vector3.RIGHT * (40.0 if end == "fore" else -40.0)
+		var picked: Array = h.gun_turrets(0, "tendril", target, 4)
+		var shots: Array = h.guns(0, "tendril", target, 4)
+		_check(not picked.is_empty() and shots.size() == 4, "%s centreline has a full volley from sac mouths" % end)
+		for shot in shots:
+			var k := int(shot.get("tur", -1))
+			if shot.get("src") != "hp" or k not in picked or k not in h.flank_sacs:
+				_check(false, "%s centreline shot uses a fitted sac mouth" % end)
+				continue
+			var limit: float = h.turrets[k]["skin_yaw"]
+			var want: float = h._want_yaw(k, target)
+			_check(shot.clamped and is_equal_approx(float(shot.yaw), clampf(want, -limit, limit)),
+				"%s centreline shot holds the nearest flex limit" % end)
+	var no_mount: Array = h.guns(-1, "unfitted", Vector3(40, 0, 40), 1)
+	_check(no_mount == [{}] and int(h.attach_counts["gun"]["ray"]) == 0, "no plating fallback for a flank-skin gun")
+	_check_rupture_fallback(fx, s, t)
 	print("%s flank sac check (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
+	fx.release()
 	world.queue_free()
 	await process_frame
 	quit(0 if failures == 0 else 1)
+
+
+func _check_rupture_fallback(fx, s, t: float) -> void:
+	OS.set_environment("VS_LAYER_SPLIT", "all")
+	LAYERS.reset()
+	var h = s.hull
+	if h.flank_sacs.is_empty():
+		return
+	var k: int = h.flank_sacs[0]
+	var axes: Transform3D = h.turrets[k]["xf"]
+	var target := axes * (Basis(Vector3.UP, deg_to_rad(65.0)) * Vector3.FORWARD * 50.0)
+	var aim: Dictionary = h.turret_aim(k, target, t)
+	fx.now = float(aim.arrive)
+	h.turret_step(fx.now)
+	var rest: Dictionary = h.flank_contact(k, true)
+	var posed: Vector3 = h.flank_contact(k)["p"]
+	_check(not posed.is_equal_approx(rest.p), "the fatal hit tests a shifted crown")
+	var p: Vector3 = s.to_world(rest.p)
+	var n: Vector3 = s.dir_world(rest.n)
+	WEAP._rupture_hit(fx, s, {"p": p, "n": n, "lp": rest.p, "ln": rest.n}, fx.now, -n, 1.0,
+		"auto", DEATH.rupture_palette(s), WW.Severity.KILL, 11.0)
+	fx.death("A")
+	fx.step(0.0)
+	var leak := fx.find_child("Rupture_tell", false, false) as MeshInstance3D
+	var origin := DEATH.rupture_pose(s) * posed
+	_check(leak != null and leak.global_position.is_equal_approx(origin),
+		"a fatal hit without explicit contact leaks from the posed sac mouth")

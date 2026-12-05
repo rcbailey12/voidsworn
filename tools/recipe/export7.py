@@ -175,6 +175,7 @@ if GW_FLEX and CODE == 'I8_37':
     with open(path, encoding='utf-8') as f:
         ARK_BREACH_FRAMES = {name: xf for name, xf in json.load(f)['node_frames'][CODE].items()
                              if name.startswith('hp_breach_')}
+SAC_SLOT = WEAPONS.index(('tendril', 'T')) if SAC_SEATS else -1
 
 # ---------------------------------------------------------------------------------------------------------------- the ship mesh
 src = [o for o in sc.objects if o.type == 'MESH' and not o.hide_render and not o.get('proxy')
@@ -573,6 +574,7 @@ def turret_of(m):
 for m in HP['muzzles']:
     if m.get('slot') is None: continue
     slot = int(m['slot'])
+    if slot == SAC_SLOT: continue  # the grown mouths replace these old deck muzzles
     if slot >= len(WEAPONS): die(f'socket {m["socket"]} names weapon slot {slot}, but {GAME} has {len(WEAPONS)} weapons in data.js')
     wk, arc = WEAPONS[slot]; key = f'hp_w{slot}_{wk}_{arc}'; k = cnt.get(key, 0); cnt[key] = k + 1
     e = part_of.get(m['socket']) or part_of.get(m['socket'][:-2], {})
@@ -636,15 +638,14 @@ for k, (pv, ms) in enumerate(PIVOTS):
     TURRET_NODES.append(dict(name=f'turret_{k}', p=[round(v, 5) for v in W.translation], up=[round(v, 4) for v in ax], fwd=[round(v, 4) for v in fw],
                              triangles=len(t.data.loop_triangles), muzzles=[h['name'] for h in HPS if h.get('turret') == k], **ex))
     if not TURRET_NODES[-1]['muzzles']: die(f'turret {pv.name} has no registered muzzle on its barrels: its flash could not follow the turn')
-for seat, data, weights in SAC_SKINS:
+for seat, data, weights, mouth, mouth_forward, radius in SAC_SKINS:
     k = len(TURRET_NODES)
     outward = Vector(seat['flank_normal'])
     fw = Vector((max(0., outward.x), outward.y, 0.)).normalized()
     up = Vector((0, 0, 1))
     p = seat.matrix_world.translation
-    # These mouths track visually. The build has no fitted gun socket on a
-    # flank sac. In particular do not claim or move either bow throat's muzzle.
-    ex = dict(kind='turret', id=seat.name, skin_bone=flank_rig.BONE, skin_anchor=flank_rig.ANCHOR, skin_yaw=flank_rig.YAW)
+    ex = dict(kind='turret', id=seat.name, skin_bone=flank_rig.BONE, skin_anchor=flank_rig.ANCHOR, skin_yaw=flank_rig.YAW,
+              flank_seat=int(seat['flank_sac']))
     E = empty(f'turret_{k}', p, fw, up, ex)
     bpy.context.view_layer.update()
     # An FX attachment, not a hard point. Put it on solid crown skin beside
@@ -663,8 +664,14 @@ for seat, data, weights in SAC_SKINS:
     data.calc_loop_triangles()
     TURRET_TRIS += len(data.loop_triangles)
     TURRETS_MARKED.append(seat.name)
+    wk, arc = WEAPONS[SAC_SLOT]
+    name = f'hp_w{SAC_SLOT}_{wk}_{arc}_{ex["flank_seat"] - 1}'
+    HPS.append(dict(name=name, p=mouth, fwd=mouth_forward, up=up, turret=k,
+                    extras=dict(kind='gun', size='M', arc=arc, arc_deg=ARC_DEG[arc], slot=SAC_SLOT, weapon=wk,
+                                radius=radius, socket=seat.name, turret=k)))
+    by_slot.setdefault(SAC_SLOT, []).append(name)
     TURRET_NODES.append(dict(name=E.name, p=list(p), up=list(up), fwd=list(fw),
-                             triangles=len(data.loop_triangles), muzzles=[], **ex))
+                             triangles=len(data.loop_triangles), muzzles=[name], **ex))
 DOOR_NODES = []
 DOOR_OPEN_DEG = -100.0      # parts.py door_lobes: each lobe folds down into the bore against its wall, about 100 degrees
 for n, (fid, obs) in enumerate(DOORS):

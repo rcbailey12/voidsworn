@@ -38,7 +38,7 @@ static func _body(fx, k: float) -> Node3D:
 
 # One shot. Returns [fire time, impact time, end time] like fx_weapons._shot's arms.
 static func shot(fx, from: Vector3, mn: Vector3, to: Vector3, T0: float, beat: float, col: Color, ka: float, A,
-		tg: Dictionary, hull_delay := 0.0) -> Array:
+		tg: Dictionary, hull_delay := 0.0, mouth_forward := Vector3.ZERO) -> Array:
 	var dv := to - from
 	var dist := maxf(dv.length(), 0.01)
 	var dir := dv / dist
@@ -47,13 +47,25 @@ static func shot(fx, from: Vector3, mn: Vector3, to: Vector3, T0: float, beat: f
 	var ft: float = dist / (SPEED * fx.unit) + hull_delay
 	var ti: float = tf + ft
 	var out: Vector3 = (mn if mn.length_squared() > 0.01 else dir).normalized()
+	var fitted := not mouth_forward.is_zero_approx()
+	var launch_dir := mouth_forward if fitted else dir
 	# the gland swells and glows from inside, then a ring of wet tissue snaps open as the thorn leaves (nothing burns)
 	fx.spr(from, tf - WIND, WIND, col, 0.9, 0.4 * bk, 1.0 * bk, 15)
-	fx.ring(from + dir * 0.4 * bk, dir, tf, 0.35, BONE.lerp(col, 0.3), 1.2, 0.4 * bk, 2.6 * bk, 3, 0.0, 0.0, 22.0)
+	if fitted:
+		var W = _fxw()
+		W._muzzle(fx, from, launch_dir, tf, col, bk, 18.0, W.MUZZLE_BIO, A)
+		var layer = W.LAYERS.mod("muzzle")
+		if layer != null:
+			layer.thorn(fx, from, launch_dir, tf, BONE.lerp(col, 0.3), bk)
+		else:
+			fx.ring(from, launch_dir, tf, 0.35, BONE.lerp(col, 0.3), 1.2, 0.4 * bk, 2.6 * bk, 3, 0.0, 0.0, 22.0)
+		out = launch_dir
+	else:
+		fx.ring(from + dir * 0.4 * bk, dir, tf, 0.35, BONE.lerp(col, 0.3), 1.2, 0.4 * bk, 2.6 * bk, 3, 0.0, 0.0, 22.0)
 	# no spark lines anywhere on this weapon (Ryan, Nov 24: "random low quality sparks"): a few heavy wet drops leave
 	# the gland with it and fall away
 	for s in 3:
-		fx.spr(from, tf + s * 0.02, 0.9, ACID, 0.9, 0.16 * bk, 0.08 * bk, 15, (dir + fx.rdir() * 0.5).normalized() * 3.0 * bk, 0.6)
+		fx.spr(from, tf + s * 0.02, 0.9, ACID, 0.9, 0.16 * bk, 0.08 * bk, 15, (launch_dir + fx.rdir() * 0.5).normalized() * 3.0 * bk, 0.6)
 	fx.light(from + out * 1.2 * bk, tf - WIND * 0.5, WIND * 0.5 + 0.25, 3.5, col, 1)
 	if A != null and A.hull_pivot != null:
 		# the ship shudders once with the effort (a muscle squeeze, not a gun's recoil)
@@ -64,8 +76,10 @@ static func shot(fx, from: Vector3, mn: Vector3, to: Vector3, T0: float, beat: f
 	var miss := bool(tg.get("miss", false))
 	var node := _body(fx, bk)
 	var list: Array = fx.dstate.get("thorn_proj", [])
-	var thorn := {"node": node, "t0": tf, "t1": ti, "a": from + out * 0.3 * bk, "b": to, "dir": dir, "seed": fx.rng.randf() * TAU,
+	var thorn := {"node": node, "t0": tf, "t1": ti, "a": from if fitted else from + out * 0.3 * bk, "b": to, "dir": dir, "seed": fx.rng.randf() * TAU,
 		"k": bk, "miss": miss, "spd": dist / maxf(ft, 0.001)}
+	if fitted:
+		thorn["mouth_lead"] = launch_dir * minf(1.5 * fx.unit, dist * 0.25)
 	list.append(thorn)
 	fx.dstate["thorn_proj"] = list
 	# The contact hides the travelling light with the body. A miss keeps its old fly-by lighting.
@@ -145,12 +159,23 @@ static func update(fx, _dt: float) -> void:
 			_recycle(fx, p)
 			continue
 		var d: Vector3 = p["dir"]
-		var z := d.cross(Vector3.UP if absf(d.y) < 0.95 else Vector3.FORWARD).normalized()
-		var along := Basis(d, z.cross(d).normalized(), z)
 		var s: float = float(p["k"]) * SCALE * fx.unit
 		var finish: Vector3 = (p["b"] as Vector3) - d * TIP * s
 		var u := clampf((now - float(p["t0"])) / maxf(t1 - float(p["t0"]), 0.001), 0.0, 1.0)
-		var pos: Vector3 = (p["a"] as Vector3).lerp(finish, u)
+		var start: Vector3 = p["a"]
+		var pos := start.lerp(finish, u)
+		var tangent := d
+		if p.has("mouth_lead"):
+			# Leave along the turned mouth, then bend onto the original rules contact.
+			var c1: Vector3 = start + (p["mouth_lead"] as Vector3)
+			var c2 := finish - d * start.distance_to(finish) / 3.0
+			var mid := c1.lerp(c2, u)
+			var left := start.lerp(c1, u).lerp(mid, u)
+			var right := mid.lerp(c2.lerp(finish, u), u)
+			pos = left.lerp(right, u)
+			tangent = (right - left).normalized()
+		var z := tangent.cross(Vector3.UP if absf(tangent.y) < 0.95 else Vector3.FORWARD).normalized()
+		var along := Basis(tangent, z.cross(tangent).normalized(), z)
 		var roll: float = ((now if miss else minf(now, t1)) - float(p["t0"])) * 6.0 + float(p["seed"])
 		if miss and age > 0.0:
 			pos += d * float(p["spd"]) * age

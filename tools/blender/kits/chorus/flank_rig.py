@@ -3,7 +3,8 @@
 import math
 
 import bpy
-from mathutils import Vector, kdtree
+from mathutils import Matrix, Vector, kdtree
+from mathutils.bvhtree import BVHTree
 
 
 from flex_root import bind as bind_root
@@ -56,6 +57,25 @@ def patch(mesh, faces, name):
     return data, ids
 
 
+def fit_mouth(data, weights, opening, pivot, outward, radius):
+    """Fit the socket inside the sculpted opening, clear of its posed lip."""
+    forward = Vector((max(0., outward.x), outward.y, 0.)).normalized()
+    forward *= math.hypot(outward.x, outward.y)
+    forward.z = outward.z
+    verts = [v.co - pivot for v in data.vertices]
+    faces = [tuple(f.vertices) for f in data.polygons]
+    tests = []
+    for yaw in (-YAW, -.5 * YAW, 0., .5 * YAW, YAW):
+        turn = Matrix.Rotation(math.radians(yaw), 3, 'Z')
+        tree = BVHTree.FromPolygons([v.lerp(turn @ v, w) for v, w in zip(verts, weights)], faces)
+        tests.append((tree, turn, turn @ forward))
+    for v in opening:
+        tip = v - pivot + outward * (.12 * radius)
+        if all(tree.ray_cast(turn @ tip, axis, 4 * radius)[0] is None for tree, turn, axis in tests):
+            return tip + pivot, forward
+    raise ValueError(f'{data.name}: no clear muzzle in the sculpted mouth through its yaw sweep')
+
+
 def separate(hull, markers):
     """Keep a recessed, closed rigid hull under six flexible exterior patches.
 
@@ -67,6 +87,9 @@ def separate(hull, markers):
     if region is None:
         raise ValueError('flank rig has seats but no skin regions')
     regions = [v.value for v in region.data]
+    mouth = mesh.attributes.get('scute_sac_mouth')
+    if mouth is None:
+        raise ValueError('flank rig has skin regions but no sculpted mouths')
     faces = [[] for _ in markers]
     for f in mesh.polygons:
         i = regions[f.vertices[0]]
@@ -102,12 +125,25 @@ def separate(hull, markers):
         weights = [smooth((d / reach - .06) / .84) for d in distances]
         if not weights or max(weights) != 1. or min(weights) != 0.:
             raise ValueError(f'{name}: weights lack a rigid crown or fixed outer rim')
+        # The sculpt's hollow mask locates the real opening, not the highest
+        # point of the crown. Fit the point on the inner wall and measure the
+        # radius across the opening, in the same frame as the exported mesh.
+        opening = [i for i in ids if mouth.data[i].value >= .25]
+        if not opening:
+            raise ValueError(f'{name}: no mouth on the skinned patch')
+        opening.sort(key=lambda i: mouth.data[i].value, reverse=True)
+        tip = original[opening[0]]
+        radius = max((project(original[i]) - project(tip)).length for i in opening)
+        if radius <= 0.:
+            raise ValueError(f'{name}: mouth has no measurable radius')
+        mouth_tip, mouth_forward = fit_mouth(data, weights, [original[i] for i in opening],
+                                            marker.matrix_world.translation, outward, radius)
         for i, d in zip(ids, distances):
             if i not in rim:
                 u = d / reach
                 n = normals[i].lerp(outward, smooth(u / .75)).normalized()
                 mesh.vertices[i].co = original[i] - n * (reach * 1.25 * smooth(u ** .65 / .85))
-        pieces.append((marker, data, weights))
+        pieces.append((marker, data, weights, mouth_tip, mouth_forward, radius))
     mesh.update()
     mesh.normals_split_custom_set(original_normals)
     return pieces

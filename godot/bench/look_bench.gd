@@ -982,17 +982,13 @@ func _flank_sample(sacs: Array[Dictionary], elapsed: float) -> void:
 			sac["max_s"] = elapsed
 
 
-func _flank_still(img: Image, sacs: Array[Dictionary], file: String, cell: Vector2i) -> bool:
-	# A tighter crop at the same camera radius. Draw the root marks on this copy only.
+func _flank_still(img: Image, marks: Array[Vector3], file: String, cell: Vector2i) -> bool:
+	# A tighter crop at the same camera radius. Draw the marks on this copy only.
 	var size := Vector2i(W / 2, H / 2)
 	var centre := Vector2i(cam.unproject_position(A.global_position))
 	var top_left := (centre - size / 2).clamp(Vector2i.ZERO, Vector2i(W, H) - size)
 	var detail := img.get_region(Rect2i(top_left, size))
-	for sac in sacs:
-		if not bool(sac["near"]):
-			continue
-		var pivot: Node3D = sac["mount"]["node"]
-		var world_p := pivot.global_position
+	for world_p in marks:
 		var p := Vector2i(cam.unproject_position(world_p)) - top_left
 		var radius := roundi(cam.unproject_position(world_p + cam.global_basis.x).distance_to(cam.unproject_position(world_p)))
 		for y in range(maxi(0, p.y - radius - 3), mini(size.y, p.y + radius + 4)):
@@ -1002,6 +998,34 @@ func _flank_still(img: Image, sacs: Array[Dictionary], file: String, cell: Vecto
 					detail.set_pixel(x, y, Color(1.0, 0.83, 0.45) if edge < 1.1 else Color(0.05, 0.03, 0.02))
 	detail.resize(cell.x, cell.y, Image.INTERPOLATE_LANCZOS)
 	return preload("res://tools/picture_provenance.gd").save_png(detail, file, PICTURE.capture_stage()) == OK
+
+
+# Read the actual Acid Thorn flight records, not just the attach result.
+func _flank_queue_shots(res: Dictionary, first: int, expected: int, pending: Array[Dictionary]) -> bool:
+	var rounds: Array = fx.dstate.get("thorn_proj", [])
+	var muzzles: Array = res.get("muzzles", [])
+	if muzzles.size() != expected or rounds.size() != first + expected:
+		return false
+	for i in expected:
+		var shot: Dictionary = rounds[first + i]
+		pending.append({"seat": muzzles[i].get("seat", 0), "tur": muzzles[i]["tur"],
+			"spawn": shot["a"], "forward": (shot.get("mouth_lead", Vector3.ZERO) as Vector3).normalized(), "fire": shot["t0"]})
+	return true
+
+
+func _flank_check_shot(sacs: Array[Dictionary], shot: Dictionary) -> bool:
+	var i := int(shot["tur"])
+	if i < 0 or i >= sacs.size() or not bool(sacs[i]["near"]):
+		return false
+	var mount: Dictionary = sacs[i]["mount"]
+	if int(shot["seat"]) != int(mount["seat"]) or (mount["mouth_nodes"] as Array).size() != 1:
+		return false
+	var socket: Node3D = mount["mouth_nodes"][0][0]
+	var extras: Dictionary = socket.get_meta("extras", {})
+	var radius: float = float(extras.get("radius", 0.0)) * socket.global_basis.get_scale().x
+	shot["mouth"] = socket.global_position
+	shot["error"] = socket.global_position.distance_to(shot["spawn"])
+	return radius > 0.0 and float(shot["error"]) <= radius and (-socket.global_basis.z).normalized().dot(shot["forward"]) >= 0.99
 
 
 func _flank_frame_fits(ship_view, offset: Vector3, crop: Vector2i) -> bool:
@@ -1061,6 +1085,9 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	var sacs: Array[Dictionary] = []
 	var sac_limits_at: Array = row.get("flank_sac_limits_at", [])
 	var sac_stills: Array[Dictionary] = []
+	var flank_shots: Array[Dictionary] = []
+	var flank_verified := 0
+	var first_shot_still := ""
 	if track_sacs and fx.ship("A").hull.flank_sacs.size() != 6:
 		return _fail_moment(id, r, "expected six skinned flank sacs on the preview attacker")
 	if not preview.is_empty():
@@ -1198,10 +1225,13 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			_flank_sample(sacs, 0.0)
 			for sac in sacs:
 				sac["start"] = sac["end"]
+		var first_round: int = (fx.dstate.get("thorn_proj", []) as Array).size() if track_sacs else 0
 		res = _moment_volley(row, str(att[0]))
 		impacts = res.get("impacts", [])
 		if track_sacs:
 			settings["flank_volley_fires"] = res.get("fires", [])
+			if not _flank_queue_shots(res, first_round, int(row.get("shots", 1)), flank_shots):
+				return _fail_moment(id, r, "first flank volley did not spawn every thorn")
 		if impacts.is_empty():
 			if strict:
 				return _fail_moment(id, r, "the volley reported no impact time")
@@ -1390,6 +1420,14 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			var u := smoothstep(slide_at, slide_at + float(slide[2]), elapsed)
 			T.global_position = start_pos + u * slide_by
 			_flank_sample(sacs, elapsed)
+			while flank_verified < flank_shots.size() and fx.now + 1e-4 >= float(flank_shots[flank_verified]["fire"]):
+				var shot := flank_shots[flank_verified]
+				var at_mouth := _flank_check_shot(sacs, shot)
+				_log("%s c%d shot %d seat %d spawn %s at %.3fs" % [id, int(r), flank_verified + 1,
+					shot["seat"], str(shot["spawn"]), float(shot["fire"]) - t_ev])
+				if not at_mouth:
+					return _fail_moment(id, r, "thorn did not leave within the radius and along the facing of a near-side mouth")
+				flank_verified += 1
 		if step_jets and is_instance_valid(A):
 			A._puffs_step(STEP)
 			jet_burst_t += STEP
@@ -1431,10 +1469,11 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 		if also.size() >= 3 and not anchors.has("also_fired") and fx.now + 1e-4 >= t_ev + float(also[0]):
 			anchors["also_fired"] = fx.now
 			# Release at the new target position. A thorn's travel path is fixed when the volley is ordered.
+			var first_round: int = (fx.dstate.get("thorn_proj", []) as Array).size() if track_sacs else 0
 			var ares: Dictionary = fx.volley("A", str(also[1]), "T", {"weapon_id": str(also[2]), "shots": [true], "hits": _hits(1, false, false)})
 			var aimp: Array = ares.get("impacts", [])
 			if track_sacs:
-				if aimp.is_empty():
+				if aimp.is_empty() or not _flank_queue_shots(ares, first_round, 1, flank_shots):
 					return _fail_moment(id, r, "the second flank volley did not fire")
 				for fire in ares["fires"]:
 					settings["flank_volley_fires"].append(fx.now - t_ev + float(fire))
@@ -1472,12 +1511,23 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 				await _step()
 			var img := _grab() if keep and not headless else null
 			var sample := {"t": snappedf(fx.now - t_ev, 0.0001), "step": steps}
+			if track_sacs and flank_verified > 0 and first_shot_still.is_empty() and bool(row.get("flank_first_shot_still", false)) \
+					and int(r) == int(row.get("flank_sac_still_camera", -1)) and keep and not headless:
+				var name := "%s__c%d__first_shot.png" % [id, int(r)]
+				var mouth: Array[Vector3] = [flank_shots[0]["mouth"]]
+				if img == null or not _flank_still(img, mouth, d.path_join(name), cell):
+					return _fail_moment(id, r, "could not save ringed firing mouth " + name)
+				first_shot_still = "moments/" + name
 			if track_sacs and sac_stills.size() < sac_limits_at.size() and float(sample["t"]) >= float(sac_limits_at[sac_stills.size()]):
 				var pose := {"t": sample["t"], "yaw": sacs.map(func(sac: Dictionary): return sac["end"])}
 				if int(r) == int(row.get("flank_sac_still_camera", -1)) and keep and not headless:
 					var side := "first_limit" if sac_stills.is_empty() else "second_limit"
 					var name := "%s__c%d__%s.png" % [id, int(r), side]
-					if img == null or not _flank_still(img, sacs, d.path_join(name), cell):
+					var sac_roots: Array[Vector3] = []
+					for sac in sacs:
+						if bool(sac["near"]):
+							sac_roots.append(sac["mount"]["node"].global_position)
+					if img == null or not _flank_still(img, sac_roots, d.path_join(name), cell):
 						return _fail_moment(id, r, "could not save ringed sac roots " + name)
 					pose["file"] = "moments/" + name
 				sac_stills.append(pose)
@@ -1568,6 +1618,15 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			if strict:
 				return _fail_moment(id, r, "wing drew %s, expected %s" % [craft_code, str(row.expect_craft)])
 	if track_sacs:
+		var guns: Dictionary = fx.ship("A").hull.attach_counts.get("gun", {})
+		var hp := int(guns.get("hp", 0))
+		var ray := int(guns.get("ray", 0))
+		_log("%s c%d gun hp %d ray %d" % [id, int(r), hp, ray])
+		if flank_verified != flank_shots.size() or hp != flank_shots.size() or ray != 0 or int(guns.get("skip", 0)) != 0:
+			return _fail_moment(id, r, "expected every thorn to use a verified authored mouth, with zero rays or skips")
+		settings["flank_shots"] = flank_shots
+		if not first_shot_still.is_empty():
+			settings["flank_first_shot_still"] = first_shot_still
 		var summary: Array[Dictionary] = []
 		var limits := 0
 		var bad_sacs: PackedStringArray = []
@@ -1587,10 +1646,12 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 					var limit := float(sac["mount"]["skin_yaw"])
 					if absf(absf(at_first) - limit) < 0.5 and absf(at_first + at_last) < 0.5:
 						limits += 1
+			elif maxf(absf(float(sac["min"])), absf(float(sac["max"]))) > 0.5:
+				bad_sacs.append(str(sac["id"]))
 		settings["flank_yaw"] = summary
 		settings["flank_limit_poses"] = sac_stills
 		if not bad_sacs.is_empty():
-			return _fail_moment(id, r, "near-side sacs need at least 20 degrees of swing and a return to rest: " + ", ".join(bad_sacs))
+			return _fail_moment(id, r, "near-side sacs must swing 20 degrees and return, and far-side sacs must stay at rest: " + ", ".join(bad_sacs))
 		if limits < 2:
 			return _fail_moment(id, r, "fewer than two near-side sacs reached both limits at the still times")
 	if clip:

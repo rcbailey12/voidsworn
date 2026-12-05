@@ -514,13 +514,14 @@ def main():
         else: probs.append(f'{nm}: not a hard point name the contract defines')
         rows.append(row)
     # turrets (issue 560): every turret the kit marks reaches the glb as its own node with its turning mesh and its muzzles
-    trows = []; tinfo = []
+    trows = []; tinfo = []; flank_seats = []; flank_muzzles = []
     for t in turret_ids:
         n = nodes[t]; nm = str(n.get('name', '')); ex = n.get('extras') or {}; M = WM[t]; p = M[:3, 3]
         R3 = M[:3, :3] / np.linalg.norm(M[:3, :3], axis=0)[None, :]; fwd = R3 @ np.array((0, 0, -1.0)); ax = R3 @ np.array((0, 1.0, 0))
         if parent.get(t) != root: probs.append(f'{nm} is not a child of the ship node')
         ch = n.get('children', [])
         mz = [c for c in ch if str(nodes[c].get('name', '')).startswith('hp_w')]
+        k = re.fullmatch(HP_CONTRACT.TURRET_PATTERN, nm)
         if ex.get('skin_bone'):
             pending = list(ch)
             moving = []
@@ -533,9 +534,17 @@ def main():
             names = {nodes[j].get('name') for j in skin.get('joints', [])}
             joints_ok = names == {ex['skin_bone'], ex.get('skin_anchor')} and len(skin.get('joints', [])) == 2
             if ex.get('skin_role') != 'weapon':
-                if code != 'B21_11' or mz or not joints_ok or not 30 <= ex.get('skin_yaw', 0) <= 40:
-                    probs.append(f'{nm}: expected one flank skin with a fixed joint, an aim joint, and no fitted muzzle')
-                tinfo.append(dict(name=nm, id=ex.get('id'), skin_yaw=ex.get('skin_yaw'), muzzles=[]))
+                if code != 'B21_11' or len(mz) != 1 or not joints_ok or not 30 <= ex.get('skin_yaw', 0) <= 40:
+                    probs.append(f'{nm}: expected one flank skin with a fixed joint, an aim joint, and one fitted mouth')
+                flank_seats.append(ex.get('flank_seat', 0))
+                for c in mz:
+                    point = nodes[c]; hx = point.get('extras') or {}
+                    f = -WM[c][[0, 2], 2]; f /= max(np.linalg.norm(f), 1e-9)
+                    if hx.get('weapon') != 'tendril' or hx.get('socket') != ex.get('id') or not k or hx.get('turret') != int(k.group(1)) \
+                            or not 0 < hx.get('radius', 0) < LEN * .05 or np.dot(f, fwd[[0, 2]]) < .999:
+                        probs.append(f'{point["name"]}: expected a fitted tendril mouth facing along {nm}')
+                    flank_muzzles.append(c)
+                tinfo.append(dict(name=nm, id=ex.get('id'), skin_yaw=ex.get('skin_yaw'), muzzles=[nodes[c]['name'] for c in mz]))
                 continue
             has_mesh = joints_ok and nodes[moving[0]].get('name') == nm + '_turn'
             if fac != 'ithar' or ex.get('weapon_skin') not in ('R1B', 'R2B') or ex.get('skin_yaw') != 180.:
@@ -546,12 +555,14 @@ def main():
         d = float(tri_dist(p, A, B, C).min())
         if d > TOL: probs.append(f'{nm}: its pivot is {d:.4f} off the mesh (limit {TOL:.4f}): the turret must turn about its own ring')
         if fwd[0] < -.05: probs.append(f'{nm} rests aimed backward (x {fwd[0]:+.2f}): no gun faces backward (RULEBOOK 4.2)')
-        k = re.fullmatch(HP_CONTRACT.TURRET_PATTERN, nm)
         for c in mz:
             if k and (nodes[c].get('extras') or {}).get('turret') != int(k.group(1)):
                 probs.append(f'{nodes[c]["name"]}: extras.turret is {(nodes[c].get("extras") or {}).get("turret")!r}, its turret is {nm}')
         tinfo.append(dict(name=nm, id=ex.get('id'), socket=ex.get('socket'), p=[round(v, 4) for v in p], fwd=[round(v, 3) for v in fwd],
                           axis=[round(v, 3) for v in ax], arc=[ex.get('arc_lo'), ex.get('arc_hi')], muzzles=[nodes[c]['name'] for c in mz], off_mesh=round(d, 4)))
+    if flank_seats and (sorted(flank_seats) != list(range(1, 7)) or set(flank_muzzles) != {
+            i for i, n in hps if (n.get('extras') or {}).get('weapon') == 'tendril'}):
+        probs.append('B21_11 needs six unique flank seats and no tendril points away from their mouths')
     probs += HP_CONTRACT.turret_problems(trows)
     marked = set(g.get('asset', {}).get('extras', {}).get('turrets_marked') or [])
     for e in ship.get('parts', []):
