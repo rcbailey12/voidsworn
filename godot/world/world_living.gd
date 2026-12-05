@@ -1771,6 +1771,8 @@ shader_type spatial;
 render_mode cull_disabled;
 """ + "%NOISE%" + """
 uniform float hot = 0.0;
+uniform bool use_faction_paint = false;
+uniform vec4 faction_paint : source_color = vec4(1.0);
 uniform float tumble_k = 0.10;   // TUMBLE_K, the #230 figure of record; the periods capture variant lifts it
 uniform vec3 sun_v = vec3(0.45, 0.70, 0.55);
 uniform float detail_k = 1.0;
@@ -1803,7 +1805,8 @@ void fragment() {
 	// panel seams on the plates, and grime and wear
 	vec3 q = abs(fract(lp * vec3(1.6, 1.25, 1.6)) - 0.5);
 	float seam = 1.0 - 0.38 * (1.0 - smoothstep(0.0, 0.035, 0.5 - max(max(q.x, q.y), q.z)));
-	ALBEDO = COLOR.rgb * mix(0.38, 1.05, g) * mix(0.65, 1.15, dirt) * seam;
+	vec3 paint = use_faction_paint ? faction_paint.rgb : COLOR.rgb;
+	ALBEDO = paint * mix(0.38, 1.05, g) * mix(0.65, 1.15, dirt) * seam;
 	// Local pitting stays attached to the metal during tumble. Fade the finest
 	// layer below a pixel rather than letting it shimmer at battle distance.
 	float fine_k = 1.0 - smoothstep(0.3, 1.2, length(fwidth(lp * 83.0)));
@@ -1826,7 +1829,7 @@ void fragment() {
 	// There is no victim ship on a map. Use the kit's authored vertex colour.
 	vec3 authored_heat = mix(COLOR.rgb, normalize(COLOR.rgb + vec3(0.001)), 0.62);
 	EMISSION = authored_heat * COLOR.a * hot * points * (0.5 + 0.9 * g) * 2.2;
-	EMISSION += COLOR.rgb * glint * worn;
+	EMISSION += paint * glint * worn;
 }
 """
 

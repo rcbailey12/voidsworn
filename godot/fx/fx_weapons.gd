@@ -3166,7 +3166,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 			if (not tg.get("pilot_cards", true) or PILOT.draw(fx, PILOT.HIT, "scorch", p, n, T, width, 1.28, 1.0,
 					0.0, false, Tg, Tg._dmg_root, Vector3.ZERO, null, true) == null) and not Tg.dead:
 				_heat_spot(fx, p, T, matter_k, width, "shell", 6.0, 2.0, Tg)
-	elif LI0 != null:   # issue 2436: the optional contact core, star wash and gauss exit wound
+	elif LI0 != null:   # issue 2436: the optional contact core and gauss exit wound
 		LI0.contact(fx, load("res://fx/fx_weapons.gd"), lk, w, Tg, tg, T, col, dir, matter_k)
 	if crit:
 		if bio:
@@ -3786,14 +3786,11 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			var duration: float = (0.30 if energy else (0.65 if torpedo else 0.46)) if body else (1.2 if lift else ((0.50 if torpedo else 0.42) if soft else life))
 			if not surface_hit.is_empty():
 				fx.record_surface_origin(src, "hit fireball" if body else "hit flash", origin, frame)
-			if tight and (not body or not clean and (src == null or PILOT.death_key(src) == PILOT.SUNWARD)):
-				duration = ORDNANCE_FIRE_LIFE if body else life
-				var px := body_px if body else flash_px
-				var pic := PILOT.impact_blast(fx, src, origin, normal, at, px * DEATH.STAGING_UNITS_PER_PIXEL,
-					px, duration, soft, body, frame, anchor, false, true)
+			if tight and not body:
+				var pic := PILOT.impact_blast(fx, src, origin, normal, at, extent,
+					flash_px, life, soft, false, frame, anchor, false, true)
 				if pic != null:
-					if not body:
-						(pic.material_override as ShaderMaterial).set_shader_parameter("metal_mote_tint", contact)
+					(pic.material_override as ShaderMaterial).set_shader_parameter("metal_mote_tint", contact)
 					return
 			if pilot_cards and (not body or not clean and PILOT.death_key(src) == PILOT.SUNWARD):
 				var share := PILOT.IMPACT_FIRE_SHARE if body else 1.0
@@ -3891,11 +3888,12 @@ static func _big_hit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, sta
 				fx.spr(p + n * 0.3 * k, T + 0.04 + j * 0.014, 0.55, tint, 2.6, 0.78 * k, 0.24 * k,
 					16, ray * fx.rng.randf_range(16.0, 30.0) * k, 0.75, 0.0, 0.0, 15.0)
 			fx.spr(p + n * 0.4 * k, T + 0.12, 0.50, tint, 1.6, 1.8 * k, 0.5 * k, 13, Vector3.ZERO, 0.0, 0.0, 0.0, 23.0)
-	else:
-		if impact_layer != null and lk in ["torp", "rockets"]:
-			impact_layer.ordnance_smoke(fx, load("res://fx/fx_weapons.gd"), Tg, tg, T + 0.08, k * m, response)
-		else:
-			_impact_gas(fx, p + n * 0.3 * k, n, T + 0.08, k, Color(0.36, 0.34, 0.33), 3, 4.5 * m, "torp", 0.30, response)
+	if layered:
+		impact_layer.ordnance_smoke(fx, load("res://fx/fx_weapons.gd"), Tg, tg, T + 0.08, k * m, response, star)
+	elif not star:
+		var gas_tint := FLOOK.scorch(str(response.get("faction", FLOOK.FALLBACK)))
+		_impact_gas(fx, p + n * 0.3 * k, n, T + 0.08, k, gas_tint, 3, 4.5 * m, "torp", 0.30, response)
+	if not star:
 		_heat_spot(fx, p if surface else p + n * 0.3 * k, T + 0.1, k, 1.6 * m, "torp", 12.0 * m, 1.8, Tg, frame)
 	fx.dst(p, T, 0.18, k, HIT_DISTORT_REACH * k, 0, 0.10 if layered else 0.28)
 	if not hero_torp:
@@ -3908,6 +3906,7 @@ static func _crit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, w := 2
 	var response := _impact_response(Tg)
 	# This extra beat belongs to the opened target, not the incoming round. Non-metal crits only use the clean,
 	# tinted contact pass, never the raw orange bake, the warm glass ricochet tint, or the heated metal vent.
+	# Chorus uses the wet contact's muted ichor, not its legacy wound glow.
 	var glow: Color = response.get("tint", Tg.fac.damage_glow if Tg != null else col)
 	var ordnance: bool = tg.get("ordnance_surface_hit", false)
 	var frame = tg.get("surface_frame")

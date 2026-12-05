@@ -414,13 +414,14 @@ func _substance_hits() -> void:
 			elif layered_ordnance:
 				var maps: Dictionary = PILOT.event(PILOT.HIT)["maps"]
 				var flash_pic := target._dmg_root.get_node_or_null(NodePath(maps["flash"]["kind"])) as MeshInstance3D
-				var fire_pic := target._dmg_root.get_node_or_null(NodePath(maps["core"]["kind"])) as MeshInstance3D
 				var flash_mat := flash_pic.material_override as ShaderMaterial if flash_pic != null else null
-				var fire_mat := fire_pic.material_override as ShaderMaterial if fire_pic != null else null
+				var fire_mat := body.material_override as ShaderMaterial if body != null else null
+				var glow: Color = target.fac.damage_glow
 				_check(flash_mat != null and flash_mat.get_shader_parameter("ordnance_contact") == true
 					and (flash_mat.get_shader_parameter("metal_mote_tint") as Color).is_equal_approx(lamp),
 					label + ": capped shared flash takes the hull contact tint")
-				_check(fire_mat != null and fire_mat.get_shader_parameter("impact_fire") == true
+				_check(fire_mat != null and fire_mat.get_shader_parameter("impact_tight") == true
+					and fire_mat.get_shader_parameter("mid_col") == Vector3(glow.r, glow.g, glow.b)
 					and float(fire_mat.get_shader_parameter("lifetime")) <= 0.23,
 					label + ": layered ordnance ignites the shared fire briefly")
 			elif faction == "ithar" or faction == "chorus" or faction == "deathless":

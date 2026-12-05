@@ -1756,12 +1756,22 @@ static func _label_layout(fx, s, cause: String) -> Dictionary:
 	for seam in h.seams:
 		distances.append(absf((near - (seam["at"] as Vector3)).dot(seam["n"])) if seam.has("span") else _joint_gap(seam, near))
 	var limit := 1
+	var legal := v
 	if s.death_big and cause != "cut" and s.faction != "chorus":
 		var kind := _pick_breakup_for(str(s.id), str(s.death_tier), last, cause)
 		if not fx.death_story or cause in ["ram", "tidal", "big"] or kind == "three":
 			limit = 2
+		# The matched plain and cook-off bench rows both need an authored
+		# three-piece cut. A nearer longitudinal panel is not that cut.
+		if s.get_meta("breakup_force", "") in ["three", "cookoff"]:
+			var pairs: Array = v["legal"].filter(func(ids: Array) -> bool:
+				return ids.size() == 2 and not h.seams[ids[0]].has("span") and not h.seams[ids[1]].has("span") \
+					and LABELS.group(v, ids).size() == 3)
+			if not pairs.is_empty():
+				legal = v.merged({"legal": pairs}, true)
+				limit = 2
 	# A held joint remains part of its parent piece for this foundation.
-	var opened := LABELS.choose(v, limit, distances)
+	var opened := LABELS.choose(legal, limit, distances)
 	var groups := LABELS.group(v, opened)
 	var piece := LABELS.piece_ids(groups, v["segments"].size())
 	var xf: Transform3D = frames[src]

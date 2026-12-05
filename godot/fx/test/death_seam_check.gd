@@ -386,7 +386,7 @@ func _run() -> void:
 	quit(1 if failures else 0)
 
 
-func _label_ship(fx, world: Node3D, id: String, at: Vector3, none_open := false, cls := "Cruiser"):
+func _label_ship(fx, world: Node3D, id: String, at: Vector3, none_open := false, cls := "Cruiser", faction := "deathless"):
 	var scene := _load_ship(V2_FIXTURE)
 	if scene == null:
 		return null
@@ -398,7 +398,7 @@ func _label_ship(fx, world: Node3D, id: String, at: Vector3, none_open := false,
 				ex["voidsworn_destruct"]["v2"]["legal"] = [[]]
 	var holder := ROOT.hold(world, scene, 20.0)
 	holder.position = at
-	fx.add_ship(id, holder, {"faction": "deathless", "cls": cls, "size": 1.0, "cut_on_arrival": false})
+	fx.add_ship(id, holder, {"faction": faction, "cls": cls, "size": 1.0, "cut_on_arrival": false})
 	return fx.ship(id)
 
 
@@ -424,7 +424,9 @@ func _label_battle(soft: bool) -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "low" if soft else "high", "camera": null, "shake": 0.0, "reduce_flashing": soft})
-	var wounded = _label_ship(fx, world, "wounded", Vector3.ZERO, false, "Destroyer" if soft else "Cruiser")
+	# Exercise both moving vents on a faction that actually vents. The other label
+	# ship stays Eclipse, whose shared smoke amount is zero.
+	var wounded = _label_ship(fx, world, "wounded", Vector3.ZERO, false, "Destroyer" if soft else "Cruiser", "corsair")
 	var other = _label_ship(fx, world, "other", Vector3(0, 0, -40), soft)
 	_v1_ship(fx, world)
 	check(wounded != null and other != null, "v2 stage 7 fixture imports")
@@ -451,7 +453,7 @@ func _label_battle(soft: bool) -> void:
 	if hit.is_empty():
 		world.queue_free()
 		return
-	var hole := BREACH.place_hole(wounded.hull, hit["p"], hit["n"], wounded.hull.L * 0.09, 1.0, "deathless")
+	var hole := BREACH.place_hole(wounded.hull, hit["p"], hit["n"], wounded.hull.L * 0.09, 1.0, wounded.faction)
 	check(hole.has_cut() and not hole.thin_shear, "the probe opens a real Wounds V2 cut")
 	var clean := _skin_snapshot(wounded, false)
 	wounded._ents[1] = [hole]
@@ -596,6 +598,10 @@ func _check_label_gas_heat(fx, pieces: Array, id: String, heat: bool) -> void:
 		if sources.size() == 2: break
 		await process_frame
 	check(sources.size() == 2 and not sources.values().has(false), "both moving torn faces vent active, rim-rooted gas")
+	if heat:
+		var dry := fx.dstate["wrecks"].filter(func(w: Dictionary) -> bool: return w["id"] == "other") as Array
+		check(dry.size() == 1 and dry[0]["nodes"].all(func(node: Node3D) -> bool: return DEATH._split_gas_cards(node).is_empty()),
+			"the other moving labelled wreck stays dry (Eclipse)")
 	if not heat: return
 	var embers: Array = wreck["mats"]
 	check(embers.size() == 2 and embers.all(func(m: ShaderMaterial) -> bool: return float(m.get_shader_parameter("heat")) > 0.0),

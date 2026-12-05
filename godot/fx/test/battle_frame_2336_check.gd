@@ -241,6 +241,11 @@ func _hero_flash(weapon: String) -> void:
 	var flash := effects.find_child("fx_staged_flash", true, false) as MeshInstance3D
 	var body := effects.find_child("fx_staged_body", true, false) as MeshInstance3D
 	_check(flash != null and body != null, "%s schedules both flash and smoke body" % weapon)
+	var cards := effects.find_children("*", "MeshInstance3D", true, false)
+	for key in ["impact|weapons/impact/flash_", "core_body"]:
+		var count := cards.filter(func(n: Node) -> bool:
+			return n.get_meta("pic_key", "") == key and n.get_meta("pic_live", false)).size()
+		_check(count == 1, "%s schedules one %s, not %d" % [weapon, key, count])
 	if flash != null and body != null:
 		var fm := flash.material_override as ShaderMaterial
 		var bm := body.material_override as ShaderMaterial

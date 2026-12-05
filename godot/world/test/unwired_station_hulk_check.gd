@@ -23,6 +23,12 @@ class StubRules extends RefCounted:
 	func world_info() -> Dictionary:
 		return w
 
+class NoMeshBoard extends BOARD:
+	# Stand in for neither an A4 scene nor a legacy mesh being installed,
+	# even on a PC checkout that has both in its built cache.
+	func _make_hulk(_code: String, _faction := "") -> Node3D:
+		return null
+
 var failures := 0
 var _keep: Array = []
 
@@ -72,6 +78,7 @@ func _run() -> void:
 	_hulk_table()
 	_board_wiring()
 	_fallback_map(ships)
+	_no_mesh_fallback()
 	_finishes()
 	_keep.clear()
 	quit(0 if failures == 0 else 1)
@@ -179,6 +186,33 @@ func _fallback_map(ships: Dictionary) -> void:
 	preserved.free()
 	board.free()
 	ships[code] = installed
+
+
+func _no_mesh_fallback() -> void:
+	var board := NoMeshBoard.new()
+	root.add_child(board)
+	board.props = Node3D.new()
+	board.add_child(board.props)
+	var rng := RandomNumberGenerator.new()
+	for own in ["chorus", ""]:
+		rng.seed = 157
+		var picked := A4P.pick_hulk(rng.randi())
+		var expected: String = A4P.hulk_faction(picked) if own.is_empty() else own
+		_report(not expected.is_empty(), "no-mesh test has a known wreck faction")
+		rng.seed = 157
+		board._hulk(Vector3.ZERO, rng, own)
+		var cluster := board.props.get_node_or_null("SolidDerelict") as Node3D
+		_report(cluster != null, "the board builds a wreck without a prebuilt scene or legacy mesh")
+		if cluster == null: continue
+		var parts := cluster.get_children()
+		_report(cluster.has_meta("solid_derelict") and cluster.get_meta("wreck_fallback_faction", "") == expected
+			and parts.size() == 9 and parts.all(func(part: MeshInstance3D) -> bool:
+				var mat := part.material_override as ShaderMaterial
+				return mat != null and mat.get_shader_parameter("use_faction_paint") == true \
+					and mat.get_shader_parameter("faction_paint") == FRAGMENTS.fallback_paint(expected)),
+			"no-mesh wreck paints every piece from the %s faction (%s)" % ["picked map" if own.is_empty() else "live ship", expected])
+		cluster.free()
+	board.free()
 
 
 func _finishes() -> void:

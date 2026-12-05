@@ -14,10 +14,11 @@ const WATCH := {
 		"_big_core", "_core_gas_veil", "_smoke_clump", "_drum_pop_inner", "_hulk", "_throw_frags"],
 	"fx/fx_death_beats.gd": ["_wisp", "debris", "_ram", "_tether", "corkscrew", "_mini_pop", "_afterlife", "roll_end", "_airlock"],
 	"fx/layers/core.gd": ["hit_body", "death_body"],
-	"fx/layers/impact.gd": ["_wash", "ordnance_smoke"],
+	"fx/layers/impact.gd": ["ordnance_smoke"],
 	"fx/layers/debris.gd": ["death_cloud", "dress_plate", "death_fragment", "shed"],
 	"fx/fx_damage_plume.gd": ["set_gas", "puff", "build"],
 	"render/board.gd": ["_fallback_hulk"],
+	"world/blocker_visuals.gd": ["hulk_fallback"],
 }
 var failures := 0
 

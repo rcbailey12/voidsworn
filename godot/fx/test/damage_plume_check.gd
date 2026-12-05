@@ -6,6 +6,8 @@ const FX := preload("res://fx/fx.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const PLUME := preload("res://fx/fx_damage_plume.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
+const LOOK := preload("res://fx/faction_look.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")
 const VIEW := preload("res://render/ship_view.gd")
 const FACTIONS := ["voidsworn", "corsair", "hegemony", "deathless", "chorus", "ithar"]
 
@@ -235,15 +237,45 @@ func _check_crits(faction: String, calm: bool) -> void:
 		faction + " crit draws a clean flash only, with no thermal body or warm vent")
 	if flash != null:
 		var m := flash.material_override as ShaderMaterial
-		var glow: Color = s.fac.damage_glow
+		var glow: Color = LOOK.ichor(faction) if faction == "chorus" else s.fac.damage_glow
 		var tint: Vector3 = m.get_shader_parameter("impact_tint")
 		_check(m.get_shader_parameter("impact_tinted") == 1.0 and m.get_shader_parameter("impact_clean") == 1.0
 			and tint.is_equal_approx(Vector3(glow.r, glow.g, glow.b)), faction + " crit takes the target palette, not orange or cream")
+		if faction == "chorus":
+			_check(maxf(tint.x, tint.y) < 0.55 and minf(tint.x, tint.y) > tint.z, "Chorus crit uses muted olive instead of lime")
 		_check((not calm or m.get_shader_parameter("soft_flash") == 1.0) and m.get_shader_parameter("lifetime") <= 0.70,
 			"the crit respects the flash controls")
 	if faction == "chorus":
 		_check(fx.pools.stk.emitted == before, "Chorus crit adds no metal sparks")
 	_check(not calm or fx.flash_log.is_empty() and fx.flash_area_log.is_empty(), "Reduce Flashing books no crit flashes")
+	await _end()
+
+
+func _check_ordnance(weapon: String) -> void:
+	_setup()
+	var target = _ship("voidsworn")
+	var point := Vector3(0, 2.5, 0)
+	var at: float = fx.now + 0.05
+	WEAP._impact(fx, WEAP.look_of("torp", weapon, "ithar"), 3, target,
+		{"p": point, "n": Vector3.UP}, at, Color.WHITE, Vector3.DOWN, {"hull": 18.0}, 1.0, 0.0, weapon != "torp")
+	fx.step(0.14)
+	var cards := world.find_children("*", "MeshInstance3D", true, false)
+	var flashes := cards.filter(func(n: MeshInstance3D) -> bool: return n.get_meta("fx_picture_kind", "") == "flash")
+	var bodies := cards.filter(func(n: MeshInstance3D) -> bool: return n.get_meta("fx_picture_kind", "") == "core")
+	var gas := cards.filter(func(n: MeshInstance3D) -> bool: return n.get_meta("fx_picture_kind", "") == "gas")
+	_check(flashes.size() == 1 and bodies.size() == 1 and gas.size() == 1
+		and fx.dstate.get("impact_layer_log", []).all(func(beat: Array) -> bool: return beat[0] != "impact"),
+		"%s draws one flash, one shared core and one smoke card (found %d/%d/%d)" % [weapon, flashes.size(), bodies.size(), gas.size()])
+	if bodies.size() == 1:
+		var mat: ShaderMaterial = bodies[0].material_override
+		var glow := LOOK.core(target.faction)
+		_check(mat.get_shader_parameter("mid_col") == Vector3(glow.r, glow.g, glow.b), weapon + " uses the target hit core")
+	if gas.size() == 1:
+		var mat: ShaderMaterial = gas[0].material_override
+		var scorch := LOOK.scorch(target.faction)
+		_check(gas[0].get_meta("gas_root").is_equal_approx(point)
+			and mat.get_shader_parameter("colour_sheath") == Vector3(scorch.r, scorch.g, scorch.b)
+			and mat.get_shader_parameter("core_power") == 0.0, weapon + " uses rooted, unlit shared gas")
 	await _end()
 
 
@@ -263,6 +295,13 @@ func _run() -> void:
 	for faction in ["deathless", "chorus", "ithar"]:
 		for calm in [false, true]:
 			await _check_crits(faction, calm)
+	var saved_layers := OS.get_environment("VS_LAYER_SPLIT")
+	OS.set_environment("VS_LAYER_SPLIT", "impact")
+	LAYERS.reset()
+	for weapon in ["startorp", "torp", "htorp"]:
+		await _check_ordnance(weapon)
+	OS.set_environment("VS_LAYER_SPLIT", saved_layers)
+	LAYERS.reset()
 	FX.clear_static()
 	print("DAMAGE_PLUME failures=%d" % failures)
 	quit(1 if failures else 0)

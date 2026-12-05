@@ -247,9 +247,9 @@ static func star_fracture(fx, target, p: Vector3, n: Vector3, at: float, tint: C
 
 
 # A penetrating or damaging hull hit, after its family recipe ran. k is the recipe's matter scale.
-static func contact(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, k: float) -> void:
-	# Rockets and torpedoes already draw the shared fireball at the contact. No second white core.
-	if lk in ["torp", "rockets"]: return
+static func contact(fx, W, lk: String, _w: int, Tg, tg: Dictionary, T: float, _col: Color, dir: Vector3, k: float) -> void:
+	# These hits already stage the flash, core and gas in _big_hit.
+	if lk in ["torp", "rockets", "star"]: return
 	var c: Dictionary = fx.dstate.get("impact_layer_ctx", {})
 	var hd: Dictionary = c.get("hd", {}) if float(c.get("now", -1.0)) == float(fx.now) else {}
 	# the context stays for this hit's later beats (a critical's afterbeats read the same hit, Codex on PR 2461); the
@@ -271,56 +271,30 @@ static func contact(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		var s: float = (1.8 if torp else (1.1 if lk == "gauss" else 1.0)) * k * wk * 0.55
 		var cpx: float = (22.0 if torp else 12.0) * float(tg.get("tk", 1.0))
 		var origin := p + n * LIFT * k
-		if lk == "star":
-			_draw(fx, "impact", origin, n, T + 0.01, s * 0.7, 0.10, col.lerp(glow, 0.35),
-				0.64 * calm, Vector3.ZERO, 0.23, 0.0, cpx * 0.65, Tg)
-		else:
-			_core(fx, origin, n, T + 0.01, glow, calm, s, cpx, Tg)
-	if lk == "star":
-		_wash(fx, W, Tg, p, n, T, k * wk)
-	elif lk == "gauss":
+		_core(fx, origin, n, T + 0.01, glow, calm, s, cpx, Tg)
+	if lk == "gauss":
 		_gauss_exit(fx, W, Tg, tg, T, k, wk, dir, glow, calm)
 	fx.rng.state = st
 
 
-# One tight puff replaces both the wide metal vapour and the detached wash sheets for torpedoes and rockets.
-static func ordnance_smoke(fx, W, target, tg: Dictionary, at: float, k: float, response: Dictionary) -> void:
+# One rooted gas card for torpedoes, rockets and star torpedoes.
+static func ordnance_smoke(fx, W, target, tg: Dictionary, at: float, k: float, response: Dictionary, star := false) -> void:
 	var kind: int = response.gas_kind
 	if kind == 0 or fx.quality == "low": return
 	var p: Vector3 = tg["p"]
 	var n: Vector3 = tg["n"]
 	var frame = tg.get("surface_frame")
 	var wk := _weight(fx, "torp")
-	var width: float = 1.45 * k * wk * fx.unit
-	if target != null: width = minf(width, target.hull.L * 0.18)
+	var width: float = (2.5 if star else 1.45) * k * wk * fx.unit
+	if target != null and not star: width = minf(width, target.hull.L * 0.18)
 	var life := 1.65
 	var drift := n * width * 0.17
 	var faction := str(response.get("faction", LOOK.FALLBACK))
-	var puff := PLUME.puff(fx, faction, p, n, at, width, life, LOOK.smoke(faction), drift)
+	var puff := PLUME.puff(fx, faction, p, n, at, width, life, LOOK.smoke(faction), drift, 0.55 if star else 0.85)
 	if puff == null: return
 	if frame is Transform3D:
 		fx.record_surface_origin(target, "hit puff", p, frame)
 	W._note(fx, "gas", "torp", drift, n, life)
-
-
-# The star's blast washes over the plate and thins away.
-static func _wash(fx, W, Tg, p: Vector3, n: Vector3, T: float, k: float) -> void:
-	var amount := LOOK.smoke(Tg.faction)
-	if fx.quality == "low" or amount <= 0.0:
-		return
-	var r := _rng(p, T, 0x3a5)
-	var tg2 := _tangents(n)
-	var sheets := 5 if fx.quality == "max" else 3
-	var a0 := r.randf() * TAU
-	for j in sheets:
-		var a := a0 + TAU * float(j) / float(sheets) + r.randf_range(-0.4, 0.4)
-		var tang: Vector3 = tg2[0] * cos(a) + tg2[1] * sin(a)
-		var d: Vector3 = (tang + n * 0.32).normalized()
-		var v: Vector3 = d * r.randf_range(2.5, 4.0) * k * fx.unit
-		var life: float = r.randf_range(1.3, 2.0)
-		PLUME.puff(fx, Tg.faction, p + n * 0.25 * k + tang * 0.4 * k, d,
-			T + 0.05 + r.randf() * 0.05, 2.5 * k * fx.unit, life, amount, v, 0.55)
-		W._note(fx, "gas", "torp", v, n, life)
 
 
 # The gauss exit wound: the slug's far-side hole glows in the hull's colour and cools, with a baked jet of hot metal

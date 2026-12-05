@@ -1214,7 +1214,8 @@ func _hulk(c: Vector3, rng: RandomNumberGenerator, own := "") -> void:
 	if not warmed:
 		node = _make_hulk(code, own)
 	if node == null:
-		BV.hulk_fallback(props, c, rng)
+		var faction := own if not own.is_empty() else A4P.hulk_faction(code)
+		BV.hulk_fallback(props, c, rng, faction)
 		return
 	# Same rotation draws and scale as the cold path. Move the parked hulk before making it visible.
 	var turn := Basis.from_euler(Vector3(rng.randf_range(-0.5, 0.5), rng.randf() * TAU, rng.randf_range(-0.6, 0.6)))
