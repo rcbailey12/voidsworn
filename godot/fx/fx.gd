@@ -674,6 +674,8 @@ func late_shader_names() -> Array:
 func _process(delta: float) -> void:
 	if not manual:
 		step(delta)
+		# ShipView can still bob, bank or move after the FX clock runs this frame.
+		_remember_displayed_contacts.call_deferred()
 
 
 var step_count := 0   # fx steps taken (issue 1237: the shared power-down budget is per step, manual tests included)
@@ -734,7 +736,18 @@ func step(delta: float) -> void:
 		else:
 			(pools[k] as POOLS.Pool).flush()
 	pend("lights_pools", t0)
+	if manual:
+		_remember_displayed_contacts()
 	pend("frame_cpu", frame_start)
+
+
+func _remember_displayed_contacts() -> void:
+	for ship: SHIP in ships.values():
+		if not WEAP._surface_hull_present(ship) or not ship.root.is_visible_in_tree():
+			continue
+		var pose := WEAP._contact_frame(ship)
+		if pose.is_finite() and not is_zero_approx(pose.basis.determinant()):
+			ship.last_displayed_contact_frame = pose
 
 
 # Issue 1279: Jolt runs its step jobs on the shared worker lanes and keeps each job in a fixed table (2048) until a
