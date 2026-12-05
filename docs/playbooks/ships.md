@@ -844,6 +844,7 @@ Ryan approved the Ship Graphical Detail and Consistency Upgrade Plan as the stan
 A build brief, sheet or PR for any ship follows all four; a ship that cannot says why on its sheet.
 
 R540: Each metal faction keeps its own surface language and none uses another faction's raised panel grid. Sunward forges riveted strakes with rib buttresses, Eclipse etches smooth machined bands, and Meridian engraves straight seams into flush panels.
+Fine detail follows those surfaces. Sunward uses seated weld beads, edge and rib rivets, and repair laps. Meridian cuts secondary seams, flush fastener seats, vents and stamped access markings into its module fields. Eclipse keeps its fittings and smooth coat, with finer tool cuts, recessed service covers and sensor seats in the bands. Baked tooling shares a shaped profile across normal, AO and roughness.
 
 1. **Maps by size band.** Stage 7 exports at 4096 for flagships and battleships (length 21 and up), 2048 for cruisers,
    carriers, destroyers and frigates (6.5 to 16.5), 1024 for strike craft (1.6). The export reads the band from

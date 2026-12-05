@@ -192,7 +192,7 @@ class Kit:
         bpy.context.scene.collection.children.link(self.cin)
 
     # ---------- raw mesh ----------
-    def _obj(self, name, verts, faces, m, inside=False, smooth=False, grp=None, role=None):
+    def _obj(self, name, verts, faces, m, inside=False, smooth=False, grp=None, role=None, *, recalc_normals=True):
         me = bpy.data.meshes.new(name)
         me.from_pydata([tuple(v) for v in verts], [], faces)
         me.validate()
@@ -206,7 +206,9 @@ class Kit:
         ob['inside'] = inside
         ob['grp'] = grp or self.grp
         ob['role'] = role or ('hull' if (grp or self.grp) == 'hull' else 'mount')
-        bm = bmesh.new(); bm.from_mesh(ob.data); bmesh.ops.recalc_face_normals(bm, faces=bm.faces); bm.to_mesh(ob.data); bm.free()
+        # Open inlay islands have no volume to tell Blender which side is out.
+        if recalc_normals:
+            bm = bmesh.new(); bm.from_mesh(ob.data); bmesh.ops.recalc_face_normals(bm, faces=bm.faces); bm.to_mesh(ob.data); bm.free()
         return ob
 
     def wob(self, x, t):
@@ -282,7 +284,7 @@ class Kit:
                                               (p - q).length < r + reach for q, r in self.keepouts))
             for mat, (v, f) in out.items():
                 if f:
-                    self._obj(f'{name}_panels_{mat}', v, f, mat, grp='hull')
+                    self._obj(f'{name}_panels_{mat}', v, f, mat, grp='hull', recalc_normals=False)
             inv = spec.get('inv', ())
             for iid in ([inv] if isinstance(inv, str) else inv):
                 self.built.append(dict(id=name + '_panels', kind='plate', inv=[iid], shaped=True,
@@ -531,6 +533,8 @@ class Kit:
         for name, rings, spec in self._pending:
             self._plates(name, rings, spec)
         self._pending = []
+        if finish_exterior := getattr(HP, 'finish_exterior', None):
+            finish_exterior(self)
         # Interior Kit V2 (issue 1743, R416 Layer 3, RULEBOOK 5.4): the modeled interior around every inside the sheet built,
         # box-projected UVs for the faction's shared interior trim maps, and the V2 mark the export records
         if any(o.type == 'MESH' for o in self.cin.objects) and not getattr(self, 'interior_kit_off', False):
