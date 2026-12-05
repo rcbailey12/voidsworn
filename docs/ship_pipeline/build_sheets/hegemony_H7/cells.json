@@ -38,6 +38,15 @@
   },
   {
    "cell": "bow/top",
+   "id": "bow_intake",
+   "built": 1,
+   "listed": 1,
+   "present": true,
+   "shaped": true,
+   "detailed": true
+  },
+  {
+   "cell": "bow/top",
    "id": "casemate",
    "built": 1,
    "listed": 1,
@@ -411,17 +420,17 @@
   {
    "cell": "bow/top",
    "concept": 2,
-   "build": 3
+   "build": 1
   },
   {
    "cell": "bow/side",
    "concept": 2,
-   "build": 3
+   "build": 1
   },
   {
    "cell": "bow/below",
    "concept": null,
-   "build": 3
+   "build": 1
   },
   {
    "cell": "mid/top",
@@ -441,17 +450,17 @@
   {
    "cell": "stern/top",
    "concept": 2,
-   "build": 3
+   "build": 2
   },
   {
    "cell": "stern/side",
    "concept": 2,
-   "build": 3
+   "build": 2
   },
   {
    "cell": "stern/below",
    "concept": null,
-   "build": 3
+   "build": 2
   }
  ],
  "ratios": {
@@ -464,7 +473,7 @@
   "build": {
    "env_LB": 2.75,
    "env_LH": 5.53,
-   "hull_LB": 2.81,
+   "hull_LB": 2.84,
    "hull_LH": 8.12
   }
  }

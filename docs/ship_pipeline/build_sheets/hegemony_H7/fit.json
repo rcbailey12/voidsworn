@@ -15,9 +15,9 @@
   "LANE": 0
  },
  "tested": {
-  "objects": 200,
+  "objects": 175,
   "parts": 36,
-  "close_pairs": 262,
+  "close_pairs": 89,
   "rays": 219,
   "guns": 2,
   "sensor_pairs": 12,
@@ -28,11 +28,17 @@
   "struts": 0,
   "dress_floats": 0,
   "cross_kinds": {
-   "plate": {
-    "objects": 3,
-    "pieces": 3,
+   "panels": {
+    "objects": 1,
+    "pieces": 1,
     "crossings": 0,
-    "reported": 0
+    "reported": 3
+   },
+   "plate": {
+    "objects": 4,
+    "pieces": 4,
+    "crossings": 0,
+    "reported": 3
    },
    "fin": {
     "objects": 1,
@@ -43,12 +49,6 @@
    "vane": {
     "objects": 2,
     "pieces": 6,
-    "crossings": 0,
-    "reported": 0
-   },
-   "panels": {
-    "objects": 18,
-    "pieces": 854,
     "crossings": 0,
     "reported": 0
    }
@@ -486,7 +486,59 @@
  ],
  "struts": [],
  "dress": [],
- "crosses": [],
+ "crosses": [
+  {
+   "kind": "panels",
+   "other": "plate",
+   "a": "H7_dart_panels_skin",
+   "b": "H7_bowplate_0",
+   "units": [
+    "H7_dart_panels_skin",
+    "H7_bowplate_0"
+   ],
+   "faces": 8,
+   "at": [
+    3.22,
+    -0.038,
+    -0.13
+   ],
+   "fails": false
+  },
+  {
+   "kind": "panels",
+   "other": "plate",
+   "a": "H7_dart_panels_skin",
+   "b": "H7_bowplate_1",
+   "units": [
+    "H7_dart_panels_skin",
+    "H7_bowplate_1"
+   ],
+   "faces": 8,
+   "at": [
+    3.22,
+    -0.038,
+    -0.13
+   ],
+   "fails": false
+  },
+  {
+   "kind": "panels",
+   "other": "plate",
+   "a": "H7_dart_panels_skin",
+   "b": "H7_casemate_backplate",
+   "units": [
+    "H7_dart_panels_skin",
+    "H7_casemate_backplate"
+   ],
+   "faces": 12,
+   "at": [
+    2.875,
+    0.249,
+    0.101
+   ],
+   "fails": false
+  }
+ ],
  "sweeps": [
   {
    "id": "dorsal",
@@ -914,8 +966,8 @@
  "lanes": [],
  "fixes": [
   [
-   "The small nozzle openings put their exit markers too far from the deep guide vanes",
-   "Run the kit vanes closer to the mouth, still recessed behind the open lip and clear of the exhaust."
+   "Run 4 panels lay almost on top of the midship deck, including the patch aft of the flak plinth",
+   "Remove the second deck layer. The continuous hull mesh now owns the plate caps, seams and counterbores."
   ]
  ],
  "allowed": [],

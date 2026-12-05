@@ -299,6 +299,14 @@ def panel_nodes(c, col, amount, families=None, cells=None):
         col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', pocket, .54)))
         edge = math_(nt, 'MULTIPLY', panels, ramp(nt, c.edge, .035, .34))
         col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', edge, .76))
+    if ship_code() == 'H7':
+        # The frigate's continuous plate has a fine rolled-steel grain, not
+        # the stock island-to-island tint. This changes only colour within the
+        # machined skin. The physical cuts still own every seam and bevel.
+        grain = c.noise(105, detail=2, stretch=(.45, 2.1, 2.1), w=1.7)
+        grain = ramp(nt, grain, .33, .67)
+        finish = math_(nt, 'ADD', .44, math_(nt, 'MULTIPLY', 1.04, grain))
+        col = mixc(nt, col, mulc(nt, col, finish), panels)
     # Keep the little registration marks as ink. No false hatch rim, fastener,
     # or relief in the normal/AO. Actual module and turret joints get baked AO.
     _, bars = surface_line(c, c.x, .00315, .00075)

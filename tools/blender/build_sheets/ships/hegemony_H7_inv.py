@@ -17,15 +17,18 @@ INVENTORY = [
     dict(id='belly_floor', job='Ryan\'s flat worked belly in place of the concept\'s V keel: the service trunk', type='hull', what='five removable centreline covers with paired runners along the flat sole',
          count=1, cells=['mid/side'], reads='a flat sole, bolted covers and runners on it', src='designed'),
     dict(id='module_bands', job='the joints between hull modules: the hull gives way here (factions.md "How it breaks"); the breach anchors sit on them', type='band',
-         what='two collars, each a pair of trim rings round a dark seam, at 27 and 74 percent from the stern', count=1, cells=ALL_TOP + ALL_SIDE, reads='two trim rings and a dark seam ring between them', src='picture'),
+         what='two dark collars milled into the skin at the original break joints, each with a recessed seam runner',
+         count=1, cells=ALL_TOP + ALL_SIDE, reads='two steel lips around each dark seam runner', src='picture'),
     dict(id='blue_line', job='the implant-blue running lights (factions.md: a line of blue light)', type='band',
          what='a trim race with a blue light along each flank band, broken at the joints and the boarding doors', count=1, cells=ALL_SIDE, reads='a raised strip that glows', src='picture'),
-    dict(id='deck_panels', job='deck armour: module plates with deep plate-line cuts (R443)', type='plate', what='deck plates in two module sizes', count=1,
-         cells=ALL_TOP, reads='machined slabs with deep seams round them', src='picture'),
+    dict(id='deck_panels', job='deck armour cut into the skin (R540, R551)', type='plate', what='three long tapered deck courses with flush counterbores',
+         count=1, cells=ALL_TOP, reads='straight engraved seams and recessed fastener seats', src='picture'),
     dict(id='flank_panels', job='side armour on the bevels and the chines', type='plate', what='plates on the upper and lower bevels and the chines', count=1, cells=ALL_SIDE,
-         reads='machined slabs with deep seams, two module sizes', src='picture'),
+         reads='engraved seams aligned to the transverse station register', src='picture'),
     dict(id='belly_panels', job='belly armour', type='plate', what='plates on the flat sole either side of the service trunk', count=1, cells=['mid/side'],
-         reads='machined slabs with deep seams', src='designed'),
+         reads='engraved seams in the flat sole', src='designed'),
+    dict(id='bow_intake', job='feeds the bow plasma system', type='hull', what='recessed intake above the casemate with four blue contacts',
+         count=1, cells=['bow/top'], reads='a sloped mouth and blue contacts below the deck', src='designed'),
     # ---------------- weapons (godot/rules/data/tables.json h_picket: laser F, flak T) ----------------
     dict(id='casemate', job='the Plasma cannon (laser F, 2 shots): the Picket\'s forward gun', type='gun',
          what='a fixed casemate inside the bow face, two short bores side by side, recessed so they barely protrude (never the ion trench)', count=1, cells=['bow/top', 'bow/side'],
@@ -51,7 +54,7 @@ INVENTORY = [
 LEFT_PLAIN = [
     'The flank band carries only the light race, the boarding doors and the breach anchors.',
     'No drone doors, window slits or capacitor louvres (Ryan, Nov 23 2026: the added fittings read as patched on); the light races and the boarding doors do those jobs.',
-    'The concept\'s scattered surface greebles are not built one for one: the deep-cut module plates and the fittings with a job stand in for them (R221).',
+    'The concept\'s scattered surface greebles are not built one for one: the engraved module register and the fittings with a job stand in for them (R221).',
     'Stencil marks are paint, not modelled (the Hegemony stack).',
 ]
 STRUCTURE = {'bow/top': 2, 'bow/side': 2, 'mid/top': 3, 'mid/side': 2, 'stern/top': 2, 'stern/side': 2}
