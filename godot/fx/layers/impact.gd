@@ -288,9 +288,12 @@ static func ordnance_smoke(fx, W, target, tg: Dictionary, at: float, k: float, r
 	var width: float = (2.5 if star else 1.45) * k * wk * fx.unit
 	if target != null and not star: width = minf(width, target.hull.L * 0.18)
 	var life := 1.65
-	var drift := n * width * 0.17
 	var faction := str(response.get("faction", LOOK.FALLBACK))
-	var puff := PLUME.puff(fx, faction, p, n, at, width, life, LOOK.smoke(faction), drift, 0.55 if star else 0.85)
+	var amount := LOOK.smoke(faction)
+	var drift := n * PLUME.gas_size(width, amount) * 0.17
+	var anchor: Node3D = target._dmg_root if target != null and frame is Transform3D and not star else null
+	var puff := PLUME.puff(fx, faction, p, n, at, width, life, amount, drift, 0.55 if star else 0.85,
+		0.9, not star, anchor)
 	if puff == null: return
 	if frame is Transform3D:
 		fx.record_surface_origin(target, "hit puff", p, frame)

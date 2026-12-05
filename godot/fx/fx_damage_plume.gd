@@ -44,9 +44,22 @@ static func set_gas(m: ShaderMaterial, faction: String, length: float, width: fl
 
 
 static func puff(fx, faction: String, p: Vector3, axis: Vector3, at: float, length: float,
-		life: float, amount: float, velocity := Vector3.ZERO, density := 0.85, width := 0.9) -> MeshInstance3D:
+		life: float, amount: float, velocity := Vector3.ZERO, density := 0.85, width := 0.9,
+		heated := false, anchor: Node3D = null) -> MeshInstance3D:
 	if amount <= 0.0 or length <= 0.0 or life <= 0.0 or not p.is_finite(): return null
-	var plume: MeshInstance3D = fx.picture("shared_gas", material.bind(fx), "fx_shared_gas")
+	var plume: MeshInstance3D
+	var attached := is_instance_valid(anchor) and anchor.is_inside_tree()
+	if attached:
+		plume = MeshInstance3D.new()
+		plume.name = "fx_shared_gas"
+		plume.mesh = fx.pictures().quad
+		plume.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		plume.material_override = material(fx)
+		anchor.add_child(plume)
+		fx.later(at + life, fx.free_effect.bind(weakref(plume)))
+	else:
+		plume = fx.picture("shared_gas", material.bind(fx), "fx_shared_gas")
+		fx.later(at + life, fx.free_picture.bind(weakref(plume), int(plume.get_meta("pic_gen"))))
 	plume.set_meta("fx_picture_kind", "gas")
 	plume.set_meta("gas_root", p)
 	plume.global_position = p
@@ -54,12 +67,16 @@ static func puff(fx, faction: String, p: Vector3, axis: Vector3, at: float, leng
 	var m := plume.material_override as ShaderMaterial
 	set_gas(m, faction, length, width, amount, density)
 	m.set_shader_parameter("world_velocity", velocity)
-	m.set_shader_parameter("axis_local", axis.normalized() if not axis.is_zero_approx() else Vector3.UP)
+	var direction := axis.normalized() if not axis.is_zero_approx() else Vector3.UP
+	m.set_shader_parameter("axis_local", plume.global_basis.inverse() * direction if attached else direction)
 	m.set_shader_parameter("phase", fposmod(p.dot(Vector3(0.13, 0.71, 0.29)), 1.0))
 	m.set_shader_parameter("born", at)
 	m.set_shader_parameter("life_s", life)
 	m.set_shader_parameter("core_power", 0.0)
-	fx.later(at + life, fx.free_picture.bind(weakref(plume), int(plume.get_meta("pic_gen"))))
+	m.set_shader_parameter("heated_sheath", heated)
+	if heated:
+		var glow := LOOK.core(faction)
+		m.set_shader_parameter("colour_core", Vector3(glow.r, glow.g, glow.b))
 	return plume
 
 

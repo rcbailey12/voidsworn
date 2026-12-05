@@ -192,10 +192,11 @@ void fragment() {
 """
 
 
-static func _mode(faction: String) -> float:
+static func _mode(faction: String, death: bool) -> float:
 	match LOOK.of(faction).get("death", {}).get("style", ""):
 		"shatter": return GLASS
-		"peel", "arc": return GUTTER
+		"peel": return GUTTER
+		"arc": return GUTTER if death else FLAME
 	return FLAME
 
 
@@ -227,8 +228,20 @@ static func _material(fx) -> ShaderMaterial:
 
 # One body picture. Record its origin in the hit or moving wreck's frame.
 static func _body(fx, src, p: Vector3, at: float, life: float, world: float, floor_px: float, node_name: String, mode: float, push: Vector3,
-		hot: Color, mid: Color, soot: float, soft: bool, power: float, frame = null, velocity := Vector3.ZERO, seed_off := 0.0) -> MeshInstance3D:
-	var mi: MeshInstance3D = fx.picture("core_body", func() -> ShaderMaterial: return _material(fx), node_name)
+		hot: Color, mid: Color, soot: float, soft: bool, power: float, frame = null, velocity := Vector3.ZERO,
+		anchor: Node3D = null) -> MeshInstance3D:
+	var mi: MeshInstance3D
+	if is_instance_valid(anchor) and anchor.is_inside_tree():
+		mi = MeshInstance3D.new()
+		mi.name = node_name
+		mi.mesh = fx.pictures().quad
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.material_override = _material(fx)
+		anchor.add_child(mi)
+		fx.later(at + life + 0.1, fx.free_effect.bind(weakref(mi)))
+	else:
+		mi = fx.picture("core_body", func() -> ShaderMaterial: return _material(fx), node_name)
+		fx.later(at + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
 	mi.set_meta("fx_picture_kind", "core")
 	mi.set_meta("gas_root", p)
 	if frame is Transform3D: mi.set_meta("spawn_frame", frame)
@@ -243,7 +256,7 @@ static func _body(fx, src, p: Vector3, at: float, life: float, world: float, flo
 	m.set_shader_parameter("calm_intensity", 1.0)
 	m.set_shader_parameter("soft_flash", 1.0 if soft else 0.0)
 	m.set_shader_parameter("mode", mode)
-	m.set_shader_parameter("seed", fposmod(_seed(p) + seed_off, 1.0))
+	m.set_shader_parameter("seed", fposmod(_seed(p), 1.0))
 	m.set_shader_parameter("soot", soot)
 	m.set_shader_parameter("punch", 1.0)
 	m.set_shader_parameter("velocity", velocity)
@@ -259,7 +272,6 @@ static func _body(fx, src, p: Vector3, at: float, life: float, world: float, flo
 	m.set_shader_parameter("ember_col", Vector3(ember.r, ember.g, ember.b))
 	mi.global_position = p
 	if is_instance_valid(src): fx.record_spawn(src, p, false, frame)
-	fx.later(at + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
 	return mi
 
 
@@ -323,6 +335,10 @@ static func death_body(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
 	var scale := float(DEATH_SCALE[tier]) * beat
 	var px := death_pixels(tier) * beat
 	var vel: Vector3 = src.get_meta("death_velocity", Vector3.ZERO) * 0.5 if src != null else Vector3.ZERO
+	# The authored Glasswright split is stored light, not a competing fire or gas source.
+	if beat == 1.0 and duration == DEATH_LIFE and PILOT.death_key(src) == PILOT.GLASS:
+		if PILOT.draw(fx, PILOT.GLASS, "core", p, n, at, src.hull.L * 0.72, 0.65,
+				2.1, 38.0, soft, src, null, vel, frame, true) != null: return
 	hit_body(fx, src, p, n, at, duration, px, soft, 1.0 if soft else 3.8,
 		Color.WHITE, false, 0.0, frame, "", scale, vel, faction, tier, beat)
 
@@ -331,9 +347,10 @@ static func death_body(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
 # (fx_staged_body), clock, size and intensity values, so the hit recipe checks read it the same way.
 static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: float, body_px: float, soft: bool, power: float,
 		_contact: Color, energy: bool, flash_px := 0.0, frame = null, hit_profile := "",
-		death_scale := 0.0, velocity := Vector3.ZERO, fallback_faction := LOOK.FALLBACK, death_tier := "", death_beat := 0.0) -> void:
+		death_scale := 0.0, velocity := Vector3.ZERO, fallback_faction := LOOK.FALLBACK, death_tier := "", death_beat := 0.0,
+		anchor: Node3D = null) -> void:
 	var faction: String = src.faction if src != null else fallback_faction
-	var mode := _mode(faction)
+	var mode := _mode(faction, death_scale > 0.0)
 	# r4 (Neon on issue 2443): an Eclipse hull hit keeps its body (hit_recipe_check expects one for deathless) but in its own
 	# guttering violet-white core, never flame (Eclipse never-list, deaths_and_hits.md)
 	var mid := LOOK.core(faction)
@@ -348,7 +365,7 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 	# r4 (Neon on issue 2443): the body stays inside the footprint its parent flash booked with fx.flash_at
 	var booked: float = flash_px * DEATH.STAGING_UNITS_PER_PIXEL if flash_px > 0.0 else INF
 	world = minf(world, booked)
-	var mi := _body(fx, src, centre, at, life, world, body_px * (0.8 if layered else 1.0), "fx_death_core" if death_scale > 0.0 else "fx_staged_body", mode, n, hot, mid, soot, soft, power, frame, velocity)
+	var mi := _body(fx, src, centre, at, life, world, body_px * (0.8 if layered else 1.0), "fx_death_core" if death_scale > 0.0 else "fx_staged_body", mode, n, hot, mid, soot, soft, power, frame, velocity, anchor)
 	if death_scale > 0.0:
 		mi.set_meta("death_core_tier", death_tier)
 		mi.set_meta("death_core_beat", death_beat)

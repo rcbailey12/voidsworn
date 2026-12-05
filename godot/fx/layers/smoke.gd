@@ -19,8 +19,12 @@ static func impact_gas(fx, p: Vector3, n: Vector3, T: float, k: float, _col: Col
 	var life := 2.30 if fam == "torp" else 1.18
 	var length: float = size * k * fx.unit
 	var drift: Vector3 = aim * length * 0.25
+	var heated: bool = fx.quality != "low"
+	if heated:
+		PLUME.puff(fx, faction, p, aim, T, length, life, amount, drift, alpha * 3.0, 0.9, true)
 	var W = load("res://fx/fx_weapons.gd")
 	for j in count:
-		PLUME.puff(fx, faction, p, aim, T + j * 0.025, length, life, amount, drift, alpha * 3.0)
+		if not heated:
+			PLUME.puff(fx, faction, p, aim, T + j * 0.025, length, life, amount, drift, alpha * 3.0)
 		W._note(fx, "gas", fam, drift, n, life)
 	return true

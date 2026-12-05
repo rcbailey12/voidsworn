@@ -3803,7 +3803,8 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 				if tight: duration = ORDNANCE_FIRE_LIFE
 				var profile := "star" if star_cap else ("tight" if tight else ("" if LAYERS.on("core") else "staged"))
 				load("res://fx/layers/core.gd").hit_body(fx, src, origin, normal, at, duration, body_px, soft,
-					1.0 if soft else 3.8, contact, energy, flash_px, frame, profile)
+					1.0 if soft else 3.8, contact, energy, flash_px, frame, profile,
+					0.0, Vector3.ZERO, FLOOK.FALLBACK, "", 0.0, anchor if tight else null)
 				return
 			var mi: MeshInstance3D = fx.picture("impact|" + rel, func() -> ShaderMaterial: return hull_impact_material(fx, rel),
 				"fx_staged_body" if body else "fx_staged_flash")

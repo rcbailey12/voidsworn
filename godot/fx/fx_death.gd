@@ -4302,9 +4302,16 @@ static func _wing_death(fx, s) -> float:
 	s.set_meta("death_split", fx.now)
 	if not hit.is_empty():
 		var p: Vector3 = s.to_world(hit["p"])
-		# Birth on the next FX step so the first rendered frame can see the core.
-		fx.later(fx.now + 0.000001, _wing_flash.bind(fx, s, p, s.xf()))
-		BEATS.corkscrew(fx, s, p, s.xf())
+		if s.faction == "chorus":
+			# Living spores and scutes are matter, not smoke or a late fireball.
+			var L: float = s.hull.L
+			fx.spr(p, fx.now, 0.55, FLOOK_W.ichor(s.faction), 1.4, L * 0.08, L * 0.32, 20, Vector3.ZERO, 0.0, 0.0, 0.0, 28.0)
+			for j in 2:
+				BEATS.debris(fx, s, p, fx.now, 1.2, fx.rdir() * L * 0.8, L * 0.04, 0.0)
+		elif not melting(s):
+			# Birth on the next FX step so the first rendered frame can see the core.
+			fx.later(fx.now + 0.000001, _wing_flash.bind(fx, s, p, s.xf()))
+			BEATS.corkscrew(fx, s, p, s.xf())
 	_hide_ship(fx, s)
 	return 1.0 / 60.0
 
@@ -5265,7 +5272,8 @@ static func _core_gas_veil(fx, s, node_ref: WeakRef, local: Vector3, vel: Vector
 # The same wake pulls both across the gap. Each root and axis stay in its own moving piece's frame.
 static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionary, seeds: PackedVector3Array,
 		bu: Dictionary, release_at: Dictionary) -> int:
-	if nodes.size() < 2 or dsmoke(s) <= 0.0: return 0
+	var glass_light: bool = s.faction == "ithar" and not melting(s)
+	if nodes.size() < 2 or (dsmoke(s) <= 0.0 and not glass_light): return 0
 	var queued := 0
 	var metal_cruiser: bool = s.death_tier == "cruiser"
 	var joints: Array = plan.get("breaks", [])
@@ -5342,7 +5350,7 @@ static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionar
 			else:
 				fx.later(maxf(core_at, opens_at) + offset, vent)
 			queued += 1
-	return queued
+	return 0 if glass_light else queued
 
 
 static func _split_flash_power(s) -> float:
@@ -5391,6 +5399,14 @@ static func _vent_split_face(fx, s, node_ref: WeakRef, p: Vector3, axis: Vector3
 	var node := node_ref.get_ref() as Node3D
 	if not is_instance_valid(node) or node.is_queued_for_deletion() or not node.is_inside_tree(): return
 	var cen: Vector3 = node.get_meta("piece_cen")
+	if s.faction == "ithar":
+		# The opening leaks stored light from the moving pane, without any gas card.
+		var frame := node.global_transform * Transform3D(Basis.IDENTITY, -cen)
+		var site := frame * p
+		fx.record_surface_origin(s, "death vent", site, frame)
+		var bright: bool = fx.flash_at(site, fx.now, length * 0.20, 38.0, 0.10)
+		fx.light(site, fx.now, 0.10, 2.2 if bright else 0.8, dcol(s, "light", FLOOK_W.core(s.faction)), 0 if bright else 3)
+		return
 	var ignition: float = 0.0 if fx.reduce_flashing else flash[0]
 	flash[0] = 0.0
 	if fx.quality == "low": length *= 0.75
@@ -6585,6 +6601,25 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 	if not authored:
 		var core = load("res://fx/layers/core.gd")
 		var soft: bool = fx.reduce_flashing or not allowed
+		# Keep a separate flash on the authored pilots, even when the Sunward
+		# impact maps are unavailable. This card carries light only.
+		if staged and (PILOT.death_key(src) in [PILOT.SUNWARD, PILOT.GLASS]):
+			var life: float = float(row[2] if soft else row[1])
+			var divisor: float = float(row[4]) if soft and not shrink else bright_divisor
+			var power := 0.9 if soft else 1.8
+			var flash := flipbook(fx, p, away, 0.0, "flash", life, Vector3.ZERO, power, band, src, false, true, frame)
+			var mat := flash.material_override as ShaderMaterial
+			mat.set_shader_parameter("min_pixels", px)
+			mat.set_shader_parameter("read_pixels", read_px * scale)
+			mat.set_shader_parameter("extent", px * STAGING_UNITS_PER_PIXEL)
+			mat.set_shader_parameter("size_divisor", divisor)
+			mat.set_shader_parameter("soft_flash", 1.0 if soft else 0.0)
+			mat.set_shader_parameter("calm_intensity", 0.9)
+			mat.set_shader_parameter("fade_soft_opacity", true)
+			mat.set_shader_parameter("pic_shape", Vector2(0.30, 0.42) if band == "cruiser" else Vector2.ONE)
+			mat.set_shader_parameter("fac_smoke", 0.0)
+			if PILOT.death_key(src) == PILOT.GLASS:
+				PILOT.flash(fx, PILOT.GLASS, flash, p, away, src)
 		core.death_body(fx, src, p, away, fx.now, band, soft, frame, 1.0 if staged else px / core.death_pixels(band))
 		var fallback := FLOOK_W.core(src.faction if src != null else FLOOK_W.FALLBACK)
 		fx.light(p, fx.now, 0.20, 2.0 if soft else 5.4, dcol(src, "light", fallback), 3 if soft else 0,

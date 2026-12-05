@@ -256,6 +256,7 @@ uniform float life_s = 0.0;
 uniform float core_clip = 0.20;
 uniform vec3 world_velocity = vec3(0.0);
 uniform float core_power = 0.0;
+uniform bool heated_sheath = false;
 uniform float density = 0.0;
 uniform float gate = 1.0;
 uniform bool split_stream = false;
@@ -345,7 +346,7 @@ void fragment() {
 	float depth = -hit.z / max(hit.w, 0.000001);
 	soft = smoothstep(0.0, max(dimensions.y * 0.08, 0.035), depth - plume_depth_v);
 #endif
-	float live = smoothstep(0.0, split_stream ? 0.07 : 0.16, age);
+	float live = smoothstep(0.0, heated_sheath ? 0.04 : (split_stream ? 0.07 : 0.16), age);
 	if (life_s > 0.0) {
 		float fade_start = split_stream ? split_fade_start_s : life_s * 0.42;
 		live *= 1.0 - smoothstep(fade_start, life_s, age);
@@ -358,6 +359,11 @@ void fragment() {
 		sheath_light *= mix(vec3(1.0), spectrum, sheath_prism * smoothstep(0.08, 0.38, abs(edge_x)) * 0.65);
 	}
 	sheath_light *= 0.68 + sheet.g * 0.6;
+	// A hot impact tints the same gas briefly. It cools to wound scorch, without a second flame.
+	if (heated_sheath) {
+		float warm = (1.0 - smoothstep(0.035, core_clip, age)) * clamp(sheet.g, 0.0, 1.0);
+		sheath_light = mix(sheath_light, colour_core, warm);
+	}
 	// After the one-shot flash this is coloured, translucent gas, never a bloom-white source.
 	if (split_stream) { sheath_light = min(sheath_light, vec3(0.92)); }
 	ALBEDO = (colour_core * core_cover * (split_stream ? 1.0 : core_power) * 2.2 * fx_gain

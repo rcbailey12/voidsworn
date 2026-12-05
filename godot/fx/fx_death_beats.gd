@@ -128,11 +128,9 @@ static func _flay(fx, s, T: float, cut_at: float) -> void:
 	var L: float = h.L
 	var exit_hit: Dictionary = h.ray(lp + ld * (L + h.W + 2.0), -ld)
 	var lx: Vector3 = exit_hit.get("p", lp + ld * h.W)
-	var pts: Array = [lp, lx]
-	if _death()._pilot_surface_death(s):
-		var entry: Dictionary = h.contact_surface(lp, -ld, true)
-		pts = [entry.p] if not entry.is_empty() else []
-		if not exit_hit.is_empty(): pts.append(exit_hit.p)
+	var entry: Dictionary = h.contact_surface(lp, -ld, true)
+	var pts: Array = [entry.p] if not entry.is_empty() else []
+	if not exit_hit.is_empty(): pts.append(exit_hit.p)
 	for u in [0.33, 0.66]:
 		var q: Vector3 = lp.lerp(lx, u) + Vector3(L * 0.08 * (u - 0.5), 0.0, 0.0)
 		var up: Dictionary = h.ray(q + Vector3.UP * (h.H + L * 0.2), Vector3.DOWN)
@@ -150,15 +148,12 @@ static func _flay(fx, s, T: float, cut_at: float) -> void:
 static func _jet(fx, s, lp: Vector3, dw: Vector3, _glow: Color, entry: bool) -> void:
 	if not is_instance_valid(s.root):
 		return
-	var p: Vector3 = s.to_world(lp)
-	if _death()._pilot_surface_death(s):
-		if s.has_meta("death_hidden"): return
-		var frame: Transform3D = _death()._death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
-		p = frame * lp
-		fx.record_surface_origin(s, "death vent", p, frame)
+	if s.has_meta("death_hidden"): return
+	var frame: Transform3D = _death().rupture_pose(s)
+	var p: Vector3 = frame * lp
 	var L: float = s.hull.L
 	for j in 5:
-		_wisp(fx, s, p, fx.now + j * 0.03, 0.55, L * 0.045, fx.rcone(dw, 0.12) * L * (0.9 - j * 0.1), 0.5)
+		_wisp(fx, s, p, fx.now + j * 0.03, 0.55, L * 0.045, fx.rcone(dw, 0.12) * L * (0.9 - j * 0.1), 0.5, frame)
 	var away: Vector3 = -dw if entry else dw
 	for j in 8:
 		fx.spark(p, fx.now + fx.rng.randf() * 0.04, 0.3 + fx.rng.randf() * 0.2, s.faction, 4.0, 0.05, maxf(L * 0.003, 0.03),
@@ -509,7 +504,11 @@ static func _implode(fx, s, center: Vector3, T: float) -> void:
 		d = d.normalized()
 		var p0: Vector3 = center + d * L * 0.25
 		fx.spr(p0, at, 0.28, vi, 1.1, L * 0.02, L * 0.004, 18, -d * L * 0.9, 0.0)
-	load("res://fx/layers/core.gd").death_body(fx, s, center, Vector3.UP, at + 0.25, s.death_tier, true, null, 0.14, 0.30)
+	var frame: Transform3D = s.xf()
+	var contact: Dictionary = s.hull.contact_surface(frame.affine_inverse() * center, Vector3.UP, true)
+	if not contact.is_empty():
+		load("res://fx/layers/core.gd").death_body(fx, s, frame * contact.p, frame.basis * contact.n,
+			at + 0.25, s.death_tier, true, frame, 0.14, 0.30)
 
 
 # Chorus: two or three slow chitin twitches after the break (a piece jerks a little about a random axis), with a wet puff.
@@ -561,10 +560,8 @@ static func _afterlife(fx, s, nodes: Array, T: float) -> void:
 				for k in 3:
 					fx.spark(p, fx.now + k * 0.04, 0.35, s.faction, 2.0, 0.02, maxf(L * 0.002, 0.02), fx.rdir() * L * 0.06, 1.5, 0.0, 0.0, fx.SparkRole.DEATH)
 			else:
-				if _death()._pilot_surface_death(s):
-					var frame := nd.global_transform * Transform3D(Basis.IDENTITY, -Vector3(nd.get_meta("piece_cen")))
-					fx.record_surface_origin(s, "death puff", p, frame)
-				_wisp(fx, s, p, fx.now, 0.9, L * 0.025, Vector3.UP * L * 0.04, 0.22)
+				var frame := nd.global_transform * Transform3D(Basis.IDENTITY, -Vector3(nd.get_meta("piece_cen", Vector3.ZERO)))
+				_wisp(fx, s, p, fx.now, 0.9, L * 0.025, Vector3.UP * L * 0.04, 0.22, frame)
 			note(s, "after"))
 	note(s, "after_%d" % n)
 
