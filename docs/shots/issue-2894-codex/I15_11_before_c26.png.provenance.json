@@ -1,0 +1,430 @@
+{
+  "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+  "source_commit_date": "2026-12-04T01:36:31Z",
+  "source_diff_sha256": "",
+  "source_dirty": false,
+  "stage": "pre-merge capture",
+  "schema": 1,
+  "picture_name": "I15_11_before_c26.png",
+  "date": "2026-12-04T05:04:32Z",
+  "sources": [
+    {
+      "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+      "source_commit_date": "2026-12-04T01:36:31Z",
+      "source_diff_sha256": "",
+      "source_dirty": false,
+      "stage": "installed in game"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "I15_11_finalists.png",
+      "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T04:15:33Z",
+      "image_sha256": "b94790b92b9be7a47547a0c491d5a6807a89fd128c431429b1c08bee70b2b4f1",
+      "sources": [
+        {
+          "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+          "source_commit_date": "2026-12-04T01:36:31Z",
+          "source_diff_sha256": "",
+          "source_dirty": false,
+          "stage": "installed in game"
+        }
+      ],
+      "source_commit_date": "2026-12-04T01:36:31Z"
+    }
+  ],
+  "stamp_box": [
+    0,
+    637,
+    270,
+    686
+  ],
+  "strip_size": [
+    270,
+    49
+  ],
+  "strip_sha256": [
+    "a0c63cc938de9d4c6e1178a6057df20131a8ec71a65125ba09ee27d51830ae3e"
+  ],
+  "stamp_template_sha256": "a0c63cc938de9d4c6e1178a6057df20131a8ec71a65125ba09ee27d51830ae3e",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAQ4AAAAxCAIAAACkiNA+AAAAoklEQVR4nO3VMREAIAADMUADGzP+LSKBF5DMXf8697kD+FnfBSAVqLwKJFKBRCqQSAUSqUAiFUikAolUIJEKJFKBRCqQSAUSqUAiFUikAolUIJEKJFKBRCqQSAUSqUAiFUikAolUIJEKJFKBRCqQSAUSqUAiFUikAolUIJEKJFKBRCqQSAUSqUAiFUikAolUIJEKJFKBRCqQSAUSqUAiFRjFA0ToALbbK1FmAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "c5fa4fee9d3abd6b04ec6e95acc83f92d3a00ba7c5774ac84bf42b7b8b05b572",
+  "contact_review": {
+    "variant": "G3s",
+    "camera": 26,
+    "parent_crop": [
+      6376,
+      82,
+      7106,
+      622
+    ],
+    "recipe_commit": "2d0c41e2bdeb78fddc8877b67567023758cd4396",
+    "rendered_game_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+    "checked_export": {
+      "recipe_commit": "2d0c41e2bdeb78fddc8877b67567023758cd4396",
+      "variant": "G3s",
+      "code": "I15_11",
+      "files": {
+        "I15_11.glb": "bde26450c9543c5534760d6738f66e8deb11cd08c515f7fffd2104f072d88013",
+        "I15_11_base.jpg": "17986c4f17394f85f04d7e7c674f079cdbcdf94003b4d504ad99ee56cedc9ca4",
+        "I15_11_emission.jpg": "7fe87f449e5a2f9248b553541360f88a59c1b18eaeb6e6cd9519df4572aa8b89",
+        "I15_11_inside_glass_21a45ec1_emission.jpg": "c75bb169beaf4cae350a31d61fde6700df840fc3db34f1919871698bd4f31e72",
+        "I15_11_inside_glass_32d80a95_emission.jpg": "d21ac8dbfa99ed5eb827a8b5cb4b7e21a17542065fec367279fc6eb41b816ffe",
+        "I15_11_inside_glass_44017149_emission.jpg": "ae330aedd884a9b4c2e3faadf0eac42a58d2138fa3fc767191fbd1d93a427c6d",
+        "I15_11_inside_glass_83978ada_base.jpg": "f13940c188e7f7f8220b006a41ca26771c9e7ffb774698f98a7abc83035324ad",
+        "I15_11_inside_glass_83978ada_normal.png": "26cc944ea0ebab82595786c4fcaa800c557ba0769491c6abbf2c992c2d8bd684",
+        "I15_11_inside_glass_83978ada_orm.png": "69ce58d7bb12ab54010bb1fffc11167e8a8d1156efd9712f48c40d33bd33627a",
+        "I15_11_inside_glass_f0eaffa9_emission.jpg": "d3d9cfad5441d7fb2975bb475cd4e61ca58e64deea772f7eca617520b5980eb8",
+        "I15_11_normal.png": "4bfe96257440b958b3a2ac69e72f334dcc1819bea8348bc4f8fe06ba45753c30",
+        "I15_11_orm.png": "c89d5cfc014230a4609a59257ba0939212e2af39b35e8002956cccd96b8b87bd",
+        "I15_11_parts_base.jpg": "3915a134b8b8f6d1a5ede499b2c879d115a68cae9b48b7f5fdf5f406c14a9e2e",
+        "I15_11_parts_normal.png": "3719b041496deab8b33d4f7d515a0cda4ee527faeed74f424e6b1764630207df",
+        "I15_11_parts_orm.png": "d321a228149a3b770b5df0066b3c7b595bce0bb80865771cbd16ed4963c1f1dc"
+      },
+      "geometry_sha256": "5edd6b1793ed4c7a5e5dfeaff0be6f669e894b36d9f9b324971645303313e95a",
+      "hard_points": [
+        {
+          "name": "hp_w0_pulsar_F_0",
+          "p": [
+            0.52916,
+            0.11893,
+            0.0
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "gun",
+          "size": "S",
+          "arc": "F",
+          "arc_deg": 30,
+          "slot": 0,
+          "weapon": "pulsar",
+          "radius": 0.002074294313808982,
+          "socket": "L1"
+        },
+        {
+          "name": "hp_w1_pulsar_F_0",
+          "p": [
+            0.52916,
+            -0.11893,
+            0.0
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "gun",
+          "size": "S",
+          "arc": "F",
+          "arc_deg": 30,
+          "slot": 1,
+          "weapon": "pulsar",
+          "radius": 0.002074294313808982,
+          "socket": "L2"
+        },
+        {
+          "name": "hp_w2_turret_T_0",
+          "p": [
+            0.17279,
+            0.0,
+            0.09403
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "gun",
+          "size": "S",
+          "arc": "T",
+          "arc_deg": 135,
+          "slot": 2,
+          "weapon": "turret",
+          "radius": 0.0035781576913204937,
+          "socket": "O1",
+          "turret": 0
+        },
+        {
+          "name": "hp_eng_0",
+          "p": [
+            -0.47034,
+            0.11893,
+            0.0
+          ],
+          "fwd": [
+            -1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "engine",
+          "radius": 0.036867124270764974,
+          "engine": "E1"
+        },
+        {
+          "name": "hp_eng_1",
+          "p": [
+            -0.47034,
+            -0.11893,
+            0.0
+          ],
+          "fwd": [
+            -1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "engine",
+          "radius": 0.036867124270764974,
+          "engine": "E2"
+        },
+        {
+          "name": "hp_breach_0",
+          "p": [
+            0.34213,
+            0.17066,
+            0.01482
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.3659,
+            0.8755,
+            -0.3157
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "breach",
+          "radius": 0.0,
+          "section": "prow",
+          "side": "P",
+          "clear": 0.0682
+        },
+        {
+          "name": "hp_breach_1",
+          "p": [
+            0.02074,
+            -0.21187,
+            0.02645
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.1049,
+            -0.9633,
+            0.2471
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "breach",
+          "radius": 0.0,
+          "section": "mid",
+          "side": "S",
+          "clear": 0.2205
+        },
+        {
+          "name": "hp_breach_2",
+          "p": [
+            -0.35263,
+            0.18526,
+            0.02083
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            -0.1197,
+            0.918,
+            0.378
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "breach",
+          "radius": 0.0,
+          "section": "eng",
+          "side": "P",
+          "clear": 0.0634
+        },
+        {
+          "name": "hp_core",
+          "p": [
+            0.0,
+            0.11893,
+            0.0
+          ],
+          "fwd": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "core"
+        },
+        {
+          "name": "hp_rcs_0",
+          "p": [
+            -0.22126,
+            0.20765,
+            0.0
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "rcs",
+          "side": "P",
+          "radius": 0.0
+        },
+        {
+          "name": "hp_rcs_1",
+          "p": [
+            0.20743,
+            -0.20092,
+            0.0
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "rcs",
+          "side": "S",
+          "radius": 0.0
+        },
+        {
+          "name": "hp_board_0",
+          "p": [
+            -0.2904,
+            0.20188,
+            0.0
+          ],
+          "fwd": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "board",
+          "side": "P",
+          "radius": 0.0
+        },
+        {
+          "name": "hp_board_1",
+          "p": [
+            0.13829,
+            -0.20513,
+            0.0
+          ],
+          "fwd": [
+            0.0,
+            -1.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "board",
+          "side": "S",
+          "radius": 0.0
+        }
+      ],
+      "weapons": [
+        {
+          "slot": 0,
+          "weapon": "pulsar",
+          "arc": "F",
+          "hard_points": [
+            "hp_w0_pulsar_F_0"
+          ]
+        },
+        {
+          "slot": 1,
+          "weapon": "pulsar",
+          "arc": "F",
+          "hard_points": [
+            "hp_w1_pulsar_F_0"
+          ]
+        },
+        {
+          "slot": 2,
+          "weapon": "turret",
+          "arc": "T",
+          "hard_points": [
+            "hp_w2_turret_T_0"
+          ]
+        }
+      ],
+      "triangles": 882380,
+      "coverage": null,
+      "stage": "variant bake, not installed"
+    }
+  }
+}

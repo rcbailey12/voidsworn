@@ -1,0 +1,35 @@
+{
+  "status": "placeholder",
+  "grid": 4,
+  "frames": 16,
+  "tile": 64,
+  "frame_order": "left to right, top to bottom",
+  "flow_range_uv": 0.12549019607843137,
+  "assets": {
+    "tissue_tear": {
+      "channels": [
+        "color",
+        "flow",
+        "thickness"
+      ],
+      "nonempty_frames": 16
+    },
+    "ichor_jet": {
+      "channels": [
+        "color",
+        "flow",
+        "thickness",
+        "normal"
+      ],
+      "nonempty_frames": 16
+    },
+    "wound_lip": {
+      "channels": [
+        "color",
+        "normal",
+        "roughness"
+      ],
+      "nonempty_frames": 16
+    }
+  }
+}

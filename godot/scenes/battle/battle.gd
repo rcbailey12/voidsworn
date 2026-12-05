@@ -974,6 +974,13 @@ func _begin(a) -> void:
 		var world_opts := {"biome": wi.get("biome", {}) if wi.get("biome") is Dictionary else {}, "fac": _enemy_fac_of(vb), "hex_world": board.hex_world, "camera": cam, "environment": env,
 			"quality": str(args.get("quality", "max")), "pano": pano, "seed": int(wi.get("seed", 1)) if wi.get("seed") != null else 1, "finale": finale_fight,
 			"nebula_wake": args.has("nebula-wake") or str(args.get("nebula_wake", "false")) == "true"}
+		world_opts["title_backdrop"] = title_backdrop
+		world_opts["legacy_sky_control"] = args.has("legacy-sky-control")
+		world_opts["key_light"] = key_light
+		world_opts["reduce_motion"] = reduce_motion
+		world_opts["reduce_flashing"] = reduce_flashing
+		# The campaign passes a stage separately from its shared, stable bake setting.
+		world_opts["sky_stage"] = args.get("sky_stage", battle_cfg.get("sector", 1))
 		if args.has("sector_setting"): world_opts["sector_setting"] = args["sector_setting"]
 		if args.get("stop") is Dictionary: world_opts["stop"] = args["stop"]   # issue 1272: the stop's sky mood
 		if sliced:
@@ -2379,6 +2386,8 @@ var shake_scale := 1.0
 func set_fx_opts(rf: bool, sh: float) -> void:
 	reduce_flashing = rf
 	shake_scale = sh
+	if world != null:
+		world.set_sky_accessibility(reduce_motion, reduce_flashing, float(gfx.now) if gfx != null else 0.0)
 	if gfx != null:
 		if "reduce_flashing" in gfx:
 			gfx.reduce_flashing = rf
@@ -8543,6 +8552,8 @@ func _toggle_opt(k: String) -> void:
 					vv.calm = reduce_motion
 			if gfx != null and "reduce_motion" in gfx:
 				gfx.reduce_motion = reduce_motion
+			if world != null:
+				world.set_sky_accessibility(reduce_motion, reduce_flashing, float(gfx.now) if gfx != null else 0.0)
 			option_changed.emit("reduce_motion", reduce_motion)
 		"uiscale":
 			var i := 0

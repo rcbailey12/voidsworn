@@ -1,0 +1,63 @@
+{
+    "source_commit":  "afb30f22a0a852665fe9adcf807b5000c7c40d1f",
+    "source_dirty":  false,
+    "source_diff_sha256":  "",
+    "source_dirty_files":  {
+
+                           },
+    "stage":  "cloud direction check",
+    "schema":  1,
+    "picture_name":  "GW-W4.png",
+    "date":  "2026-12-04T21:05:16Z",
+    "sources":  [
+                    {
+                        "source_commit":  "afb30f22a0a852665fe9adcf807b5000c7c40d1f",
+                        "source_dirty":  false,
+                        "source_diff_sha256":  "",
+                        "source_dirty_files":  {
+
+                                               },
+                        "stage":  "cloud direction check"
+                    }
+                ],
+    "inputs":  [
+
+               ],
+    "stamp_box":  [
+                      0,
+                      622,
+                      552,
+                      720
+                  ],
+    "strip_size":  [
+                       552,
+                       98
+                   ],
+    "strip_sha256":  [
+                         "4d9caf3189ce044bdb71160b0bd2906f35fcee83b93af1646fb0fc0e7cb86525"
+                     ],
+    "stamp_template_sha256":  "4d9caf3189ce044bdb71160b0bd2906f35fcee83b93af1646fb0fc0e7cb86525",
+    "covered_pixels":  [
+                           "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAYAAAB6USimAAACDklEQVR4nO3WoU4CUBSA4YsZptVAYBY3BQk8r8XKoxgYGHgb3Iwmghs/8n3tbDecc9M/mT08ngZne1rMx/rtZdzPpj/z5+5r7A9HP8jFrZbPY7N+He8f2z99e23+821wSyYCBQCoubv0AgAAvwkUACBHoAAAOQIFAMgRKABAjkABAHIECgCQI1AAgByBAgDkCBQAIEegAAA5AgUAyBEoAECOQAEAcgQKAJAjUACAHIECAOQIFAAgR6AAADkCBQDIESgAQI5AAQByBAoAkCNQAIAcgQIA5AgUACBHoAAAOQIFAMgRKABAjkABAHIECgCQI1AAgByBAgDkCBQAIEegAAA5AgUAyBEoAECOQAEAcgQKAJAjUACAHIECAOQIFAAgR6AAADkCBQDIESgAQI5AAQByBAoAkCNQAIAcgQIA5AgUACBHoAAAOQIFAMgRKABAjkABAHIECgCQI1AAgByBAgDkCBQAIEegAAA5AgUAyBEoAECOQAEAcgQKAJAjUACAHIECAOQIFAAgR6AAADkCBQDIESgAQI5AAQByBAoAkCNQAIAcgQIA5AgUACBHoAAAOQIFAMgRKABAjkABAHIECgCQI1AAgByBAgDkCBQAIEegAAA5AgUAyBEoAECOQAEAcgQKAJAjUACAHIECAOQIFAAgR6AAADkCBQDIESgAQI5AAQByBAoAkCNQAIBR8w0MExItiwNzXAAAAABJRU5ErkJggg=="
+                       ],
+    "image_sha256":  "b1669872682549075217b074a23e0a3468d657b6d4a92e6d82405580dce28764",
+    "concept":  {
+                    "label":  "concept, not in game",
+                    "issue":  2959,
+                    "generator":  "Codex built-in image generation",
+                    "reference":  {
+                                      "pull_request":  2921,
+                                      "relay":  "pc-out-2914r4",
+                                      "path":  "out_20261204_r4_58642893/frames/after_intact_I15_11__c26.png",
+                                      "sha256":  "b05c0d2b3650694f48efdea195b17a05107699165300fd86b9c3eb2a398293ea"
+                                  },
+                    "studies":  [
+                                    {
+                                        "code":  "GW-W4",
+                                        "study":  "Compound eye",
+                                        "prompt":  "Stylized-concept / precise-object edit for a fictional glass starship. Source image role: exact edit target, not an inspiration. Produce a two-panel horizontal diptych on a plain dark background, equal image halves, left rest right firing. Three-quarter angle from the provided I15_11 cam 26 capture. Each half is a magnified matching close-up of the ship\u0027s near/foreground bow tip, the LOWER of the two purple protruding cones (at x 850 y 800), whose axis points down-left. Edit ONLY that bow weapon cone, replacing it with this design: Compact asymmetrical compound eye of small flush blown-glass lens cells seated in one fold of the existing ribbon. Rest: dark cells. Firing: a three-beat ripple across cells, with a compact fan of violet shards spreading down-left. On both halves retain a short recognizable run of the existing ivory nacre ribs, narrow mixed green, purple and amber stained glass panes directly behind the cone. Keep original perspective, bow axis, crown of ribs, glass coloring, and photographic diffuse space lighting. The rest of the ship is outside the close-up. No other ships, no other objects, no hands, no typographic characters, no frames or labels. Keep artwork in middle of each half with space around the localized nacre-to-weapon join. The nacre grows and flows into the firing feature as one model. Bow pointed down-left in both panels. Weapon smaller than the nearby panes, not a turret. Keep the design legible at thumbnail size.",
+                                        "refinement":  null
+                                    }
+                                ]
+                }
+}

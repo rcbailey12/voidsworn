@@ -1,0 +1,129 @@
+{
+  "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "pre-merge capture",
+  "schema": 1,
+  "picture_name": "GW-I8_37-GW-R1A-O1-close-r8.png",
+  "date": "2026-12-04T22:57:59Z",
+  "sources": [
+    {
+      "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "GW-I8_37-GW-R1-O1-close-r7.png",
+      "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:40:04Z",
+      "image_sha256": "d9abc649cc71375f27308a39e960ed6e6d93778294aaaafc2f871e475cbd0e25",
+      "sources": [
+        {
+          "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    622,
+    504,
+    720
+  ],
+  "strip_size": [
+    504,
+    98
+  ],
+  "strip_sha256": [
+    "5589411b916fc5df573affc6586f9b1e7a59af1190b313fe06e39617f754f6c9"
+  ],
+  "stamp_template_sha256": "5589411b916fc5df573affc6586f9b1e7a59af1190b313fe06e39617f754f6c9",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAfgAAABiCAIAAAAzwFa5AAABeklEQVR4nO3UMQ0AIQDAQHgJLKz4V/kqCElzp6BT59pnAND1vQ4A4C6jB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gNH2AzvDAQ029UbiAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "a0ebfb85948308e61a0774a8fffbcfdd96a9ba54accc3dcb0f694a437576c316",
+  "concept_source": {
+    "method": "Built-in Codex ImageGen edit assembled as a review sheet. Swatches are pixel crops, not rendered material tests.",
+    "socket": "O1",
+    "reference": "GW-I8_37-GW-R1-O1-close-r7.png",
+    "variant": "Three ribs lift and twist into a single scalloped muzzle.",
+    "generation_input_sha256": "367b7b1d385d51b771bae524f5f13113baa1325caee74842957084ee4b0034e1",
+    "swatches": [
+      {
+        "bearing_degrees": 0,
+        "hull_center_px": [
+          135,
+          354
+        ],
+        "hull_crop_size_px": [
+          54,
+          18
+        ],
+        "concept_center_px": [
+          411,
+          357
+        ],
+        "concept_crop_size_px": [
+          68,
+          22
+        ],
+        "hull_sample_luma": 200.0,
+        "concept_sample_luma": 189.2
+      },
+      {
+        "bearing_degrees": 48,
+        "hull_center_px": [
+          612,
+          354
+        ],
+        "hull_crop_size_px": [
+          54,
+          18
+        ],
+        "concept_center_px": [
+          985,
+          285
+        ],
+        "concept_crop_size_px": [
+          68,
+          22
+        ],
+        "hull_sample_luma": 200.0,
+        "concept_sample_luma": 185.4
+      },
+      {
+        "bearing_degrees": -48,
+        "hull_center_px": [
+          1089,
+          354
+        ],
+        "hull_crop_size_px": [
+          54,
+          18
+        ],
+        "concept_center_px": [
+          1497,
+          382
+        ],
+        "concept_crop_size_px": [
+          68,
+          22
+        ],
+        "hull_sample_luma": 199.7,
+        "concept_sample_luma": 176.8
+      }
+    ]
+  }
+}

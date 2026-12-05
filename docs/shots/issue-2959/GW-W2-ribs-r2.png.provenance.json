@@ -1,0 +1,57 @@
+{
+  "source_commit": "61f346e28a350e77ee114b87200ebef861f60c64",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "GW-W2-ribs-r2.png",
+  "date": "2026-12-04T21:29:12Z",
+  "sources": [
+    {
+      "source_commit": "61f346e28a350e77ee114b87200ebef861f60c64",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    552,
+    720
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "2065db7c1feffff329254f1a5d3c5af420fe4c5407fd57ed2ec233c76b7d09e6"
+  ],
+  "stamp_template_sha256": "2065db7c1feffff329254f1a5d3c5af420fe4c5407fd57ed2ec233c76b7d09e6",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAYAAAB6USimAAAB0ElEQVR4nO3WoQHAIADAMMYBqNn9fyZ4HlhFckFln/V+ewAAhMy/AwAAbgYFAMgxKABAjkEBAHIMCgCQY1AAgByDAgDkGBQAIMegAAA5BgUAyDEoAECOQQEAcgwKAJBjUACAHIMCAOQYFAAgx6AAADkGBQDIMSgAQI5BAQByDAoAkGNQAIAcgwIA5BgUACDHoAAAOQYFAMgxKABAjkEBAHIMCgCQY1AAgByDAgDkGBQAIMegAAA5BgUAyDEoAECOQQEAcgwKAJBjUACAHIMCAOQYFAAgx6AAADkGBQDIMSgAQI5BAQByDAoAkGNQAIAcgwIA5BgUACDHoAAAOQYFAMgxKABAjkEBAHIMCgCQY1AAgByDAgDkGBQAIMegAAA5BgUAyDEoAECOQQEAcgwKAJBjUACAHIMCAOQYFAAgx6AAADkGBQDIMSgAQI5BAQByDAoAkGNQAIAcgwIA5BgUACDHoAAAOQYFAMgxKABAjkEBAHIMCgCQY1AAgByDAgDkGBQAIMegAAA5BgUAyDEoAECOQQEAcgwKAJBjUACAHIMCAOQYFAAgx6AAADkGBQDIMSgAQI5BAQByDAoAkGNQAIAcgwIA5BgUACDHoAAAo+YAwQgCAnUkaZsAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "5e7651824fec8e7d219687e46a859d1eea4acf3f7a9fcdee8e781c7a38031cca",
+  "concept": {
+    "label": "concept, not in game",
+    "issue": 2959,
+    "run": 2,
+    "generator": "Codex built-in image generation",
+    "reference": {
+      "pull_request": 2921,
+      "relay": "pc-out-2914r4",
+      "path": "out_20261204_r4_58642893/frames/after_intact_I15_11__c26.png",
+      "sha256": "b05c0d2b3650694f48efdea195b17a05107699165300fd86b9c3eb2a398293ea"
+    },
+    "studies": [
+      {
+        "study": "rib",
+        "prompt": "Stylized-concept precise close-up from the attached approved I15_11 cam 26 starship. Focus on the EXISTING front pearl CROSSBAR with the single original purple lens near middle of the source, at 900,530 on 1920x1178. Keep the lens unchanged, and the original lattice and colored pane portions bordering it. Draw a close-up horizontal storyboard of exactly three equally spaced columns, same view and geometry all three. Concept: the tracking position beside this lens is a pair of SHORT fluted muzzles, one on each shoulder of that same solid front pearl crossbar, growing out of the pearl skin with a soft smooth flex root and no gap seam ring pod or exposed joint. Pearl nacre silver edges with tiny opaque amber glass insert set into each muzzle throat, no crystal. Small physical changes: each short pearl termination flexes from the same fixed root, not the full crossbar or purple lens. Left panel neutral: both point generally toward bow down-left, each slightly outward. Middle panel: two tips in the bow-side bounds on their respective sides, more forward and still separated from the purple lens. Right panel: both tips sweep out and back on opposite sides above the local pane shoulders, the ends point toward the aft half, smoothly curving under the same pearl skin. Use distinct easily readable shapes for the three positions, no emitted beams needed. These are two muzzles total per panel, no other hardware. Three equally sized side-by-side columns on a plain dark starfield, exact matched camera. No letters, numbers, boxes or labels. Realistic materials and local detail, like a close-up photograph of a built model.",
+        "sha256": "b754880a761095abc7e56800de7a3e432c8046adbbdbda000e0e6dcf8ea7cdd8"
+      }
+    ]
+  }
+}

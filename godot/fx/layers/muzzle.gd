@@ -92,6 +92,13 @@ static func blast(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float, 
 		3.0)
 
 
+# Wet pressure ring for a fitted Chorus mouth. No smoke, flame or sparks.
+static func thorn(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float) -> void:
+	var size: float = k * BOOK.size(fx)
+	BOOK.draw(fx, "lw_muzzle_ring", _centred(p, dir, size), dir, t, size, 0.23, col,
+		1.2 * _calm(fx), Vector3.ZERO, 0.65, 1.0, 12.0)
+
+
 # --------------------------------------------------------------------------------------------------- gauss
 
 # Replaces the capacitor coils, muzzle flash, gas ring and lens of the gauss branch in fx_weapons._shot.
@@ -218,6 +225,10 @@ static func ignite(fx, p: Dictionary, fac_engine: Color) -> void:
 	var t0 := float(p["t0"])
 	var nozzle: Vector3 = (p["a"] as Vector3) - d * 1.2 * k * u * (0.55 if lk == "rockets" else 1.0)
 	var hot := fac_engine.lerp(Color.WHITE, 0.4)
+	if lk == "star" and BOOK.has("lw_muzzle_release_star"):
+		var extent: float = BOOK.size(fx, {}, float(p["force"]))
+		BOOK.draw_flash(fx, "lw_muzzle_release_star", nozzle - d * extent * 0.42, d, t0, extent, 0.16, hot, 2.4, 13)
+		return
 	# today's short flash at the nozzle
 	W._burst(fx, nozzle, -d, t0, 1.1 * k, "flash", 0.10, fac_engine, 2.4, 8.0)
 	# backblast gas: low for Sunward, sooty for Ashfall, none on the dry factions

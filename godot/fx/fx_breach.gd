@@ -23,6 +23,7 @@ const HULL := preload("res://fx/fx_hull.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const WOUNDS := preload("res://fx/fx_wounds_flag.gd")
 const FL := preload("res://fx/faction_look.gd")
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 
 const PART_CUP := 0.0
 const PART_SKIN := 0.25
@@ -1752,7 +1753,7 @@ static func apply(fx, s, job: Dictionary) -> bool:
 	var wv: Dictionary = wound_of("" if s.get("faction") == null else str(s.get("faction"))) if WOUNDS.v2() else {}
 	var v2k: int = int(wv.get("kind", 0)) if not wv.is_empty() else -1
 	if v2k >= 0:
-		glow = wound_col(wv, "interior_accent", glow)
+		glow = RUPTURE.light_colour(wv.interior)
 	t_b = fx.pend("ba_swap", t_b)
 	_inside_overlay(fx, s, by_mi.keys(), ents, glow)
 	t_b = fx.pend("ba_overlay", t_b)
@@ -1767,8 +1768,12 @@ static func apply(fx, s, job: Dictionary) -> bool:
 		m.set_shader_parameter("wound_kind", int(s.fac.get("wound_kind", 0)))
 		if v2k >= 0:
 			set_v2_look(m, wv)
+			RUPTURE.bind_interior(m, wv.interior)
+			RUPTURE.bind_tissue(m, RUPTURE.palette(wv.interior) if RUPTURE.enabled() else {}, "v2_")
+			m.set_shader_parameter("v2_bone", RUPTURE.role_rgb(wv.interior, "bone"))
+			m.set_shader_parameter("v2_organ", RUPTURE.role_rgb(wv.interior, "tendon"))
 			if v2k == 4:
-				m.set_shader_parameter("v2_wall_max", float(wv.get("wall_max", 0.11)))
+				m.set_shader_parameter("v2_wall_max", float(wv.interior.get("wall_max", 0.11)))
 		mi.material_override = m
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		s._dmg_root.add_child(mi)
@@ -2057,23 +2062,11 @@ static func v2_on() -> bool:
 	return WOUNDS.v2()
 
 
-# The faction's V2 wound profile (faction_looks.json "wound"); {} for an unknown faction.
+# The wound keeps its geometry and soot tuning. Every exposed finish comes from the kit profile.
 static func wound_of(faction: String) -> Dictionary:
-	var w = FL.of(faction).get("wound", {})
-	if not w is Dictionary:
-		return {}
-	# Ryan's Glasswright interiors pick (Nov 24: "it's just....dark grey? it will look extremely odd as wreckage"): a
-	# faction's interior wall ceiling is its wound wall_max (Glasswrights 0.45, pale pearl glass); every other faction
-	# keeps the R420 0.11. A built-interior table entry (issue 1743, interior.wall_max) wins where it is set; the
-	# check holds the two equal
-	var iv = FL.of(faction).get("interior", {})
-	var wm: float = float((w as Dictionary).get("wall_max", 0.11))
-	if iv is Dictionary and (iv as Dictionary).has("wall_max"):
-		wm = float(iv["wall_max"])
-	if not (w as Dictionary).has("wall_max") or float(w["wall_max"]) != wm:
-		w = (w as Dictionary).duplicate()
-		w["wall_max"] = wm
-	return w
+	var look := FL.of(faction)
+	var w: Dictionary = look.get("wound", {})
+	return w.merged({"interior": RUPTURE.interior_of(faction)})
 
 
 static func wound_col(w: Dictionary, key: String, fb: Color) -> Color:
@@ -2482,6 +2475,9 @@ static func inside_lights(fx, s, mi: Node3D, ents: Array, accent: Color) -> int:
 	var cuts: Array = []
 	for x in ents:
 		var e: Ent = x
+		# Layered Chorus wounds get their wet catches from scene light, not a green cavity lamp.
+		if e.v2 == 3 and RUPTURE.enabled():
+			continue
 		if e.has_cut() and e.v2 >= 0 and not e.thin_shear:
 			cuts.append(e)
 	cuts.sort_custom(func(a: Ent, b: Ent) -> bool: return a.R > b.R)
@@ -2512,11 +2508,14 @@ static func inside_lights(fx, s, mi: Node3D, ents: Array, accent: Color) -> int:
 # repair patch), the faction's own colours on.
 static func set_v2_look(m: ShaderMaterial, wv: Dictionary) -> void:
 	m.set_shader_parameter("wound_v2", int(wv.get("kind", 0)))
-	for key in ["scorch_col", "rim_metal", "interior_lift", "interior_accent"]:
+	for key in ["scorch_col", "rim_metal"]:
 		var c := wound_col(wv, key, Color(0.5, 0.5, 0.5))
 		m.set_shader_parameter("v2_" + key, Vector3(c.r, c.g, c.b))
-	m.set_shader_parameter("v2_rough", float(wv.get("interior_rough", 0.6)))
+	var profile: Dictionary = wv.get("interior", {})
+	m.set_shader_parameter("v2_interior_lift", RUPTURE.role_rgb(profile, "deck" if int(wv.get("kind", 0)) == 4 else "wall"))
+	m.set_shader_parameter("v2_interior_accent", RUPTURE.light_rgb(profile))
+	m.set_shader_parameter("v2_rough", float(profile.get("cut", {}).get("roughness", 0.6)))
 	m.set_shader_parameter("v2_soot", float(wv.get("soot_weight", 1.0)))
 	m.set_shader_parameter("v2_wreck_soot", float(wv.get("wreck_soot", 0.3)))
-	var acc := wound_col(wv, "interior_accent", Color(1.0, 0.45, 0.12))
+	var acc := RUPTURE.light_colour(profile)
 	m.set_shader_parameter("glow", Vector3(acc.r, acc.g, acc.b))

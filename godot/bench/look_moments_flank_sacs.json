@@ -1,0 +1,38 @@
+{
+ "about": "Refs #2958. Private B21_11 preview. Both ships stay in frame as the target crosses the near flank during the volley. Camera 60 saves both held limits and the first shot with its firing mouth ringed.",
+ "cameras": [26, 60],
+ "cell": [1280, 720],
+ "crop": {"26": [1920, 1080], "60": [1920, 1080]},
+ "rows": [
+  {
+   "id": "B21_11_flank_track",
+   "group": "B21_11",
+   "label": "B21_11 flank sacs track a moving target and return to rest",
+   "att": ["chorus", "Cruiser"],
+   "att_code": "B21_11",
+   "expect_att_code": "B21_11",
+   "att_at": [0, 0],
+   "tgt": ["hegemony", "Frigate"],
+   "tgt_at": [18, 12],
+   "target_slide": [-36, 0, 0.70],
+   "target_slide_at": 0.82,
+   "flank_sac_track": true,
+   "flank_sac_limits_at": [0.70, 2.65],
+   "flank_sac_still_camera": 60,
+   "flank_first_shot_still": true,
+   "focus": "pair",
+   "focus_off": [-9, 2],
+   "fov_by_camera": {"26": 76, "60": 34},
+   "engine": 0.0,
+   "do": "volley",
+   "kind": "bio",
+   "weapon": "tendril",
+   "slot": 0,
+   "shots": 2,
+   "also": [1.53, "bio", "tendril"],
+   "strict": true,
+   "clip": true,
+   "windows": [["fire", 0, 153]]
+  }
+ ]
+}

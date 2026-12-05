@@ -108,11 +108,13 @@ func _check_torpedo(weapon: String, full: bool) -> void:
 	fx.now = at + 0.001
 	fx.step(0.0)
 	var expected := weapon != "torp" and not full
-	var flash: MeshInstance3D = null
+	var mat: ShaderMaterial = null
 	for pic in fx.get_children():
-		if pic.name.begins_with("fx_staged_flash"):
-			flash = pic
-	var mat := flash.material_override as ShaderMaterial if flash != null else null
+		if pic is MeshInstance3D and pic.get_meta("fx_picture_kind", "") == "flash":
+			var candidate := pic.material_override as ShaderMaterial
+			if candidate != null and is_equal_approx(float(candidate.get_shader_parameter("born")), at):
+				mat = candidate
+				break
 	var lights := fx._lev.filter(func(row): return is_equal_approx(float(row[1]), at))
 	_result(prepared and mat != null and float(mat.get_shader_parameter("soft_flash")) == (0.0 if expected else 1.0)
 		and fx.flash_log.size() == (3 if expected or full else 2)

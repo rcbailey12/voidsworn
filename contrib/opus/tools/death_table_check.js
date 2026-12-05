@@ -52,9 +52,10 @@ function hueBreach(c, rule) {
 }
 function paletteColour(fac, key, ctx, table) {
   if (Array.isArray(key)) return key;
-  const p = ctx.looks[fac] && ctx.looks[fac][table.factions[fac].palette];
+  const { palette, colour_map: colourMap } = table.factions[fac];
+  const p = String(palette).split('.').reduce((entry, part) => entry?.[part], ctx.looks[fac]);
   if (Array.isArray(p)) return p;
-  return p ? p[key] : undefined;
+  return p?.[colourMap?.[key] || key];
 }
 
 // The room adapter: the exporter's room records (tools/recipe/destruct_v2.py, payload rooms: {name, kind, role, lo, hi,

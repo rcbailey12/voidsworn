@@ -128,7 +128,7 @@ func _check_bursts(fx) -> void:
 
 # Under the 2419 debris layer: every plate or glass hit paints its pieces from the target, picks the mesh family by
 # target, throws everything outward of the struck face, leads with the larger, slower, gentler plates and keeps its
-# hands off fx.rng; the Chorus hit stays today's wet drop.
+# hands off fx.rng. The Chorus uses tissue and ichor only when the full rupture recipe is on.
 func _check_layer_debris(fx, pool: FRAGMENTS.Pool, rng_before: int) -> void:
 	_check(fx.rng.state == rng_before, "debris layer: the hit draws its own generator, not fx.rng")
 	var first_slot := 0
@@ -140,8 +140,14 @@ func _check_layer_debris(fx, pool: FRAGMENTS.Pool, rng_before: int) -> void:
 	var smoke_before: int = fx.pools["smk"].emitted
 	var plates_before: int = pool.emitted
 	WEAP._throw_debris(fx, Vector3.ZERO, Vector3.UP, Vector3.RIGHT, 2.0, 1.0, 4, 11.0, 0.16, 0.7, "shell", "chorus")
-	_check(pool.emitted == plates_before and fx.pools["smk"].emitted - smoke_before == 4,
-		"debris layer: a Chorus hit keeps today's four wet sprites and throws no plates")
+	var wet_count: int = fx.pools["smk"].emitted - smoke_before
+	if WEAP.DEATH.rupture_palette(null, "chorus").is_empty():
+		_check(pool.emitted == plates_before and wet_count == 4,
+			"debris layer: a Chorus hit without rupture keeps four wet sprites and throws no plates")
+	else:
+		var parts: Array = fx.get_children().map(func(node): return node.get_meta("rupture_part", ""))
+		_check(pool.emitted == plates_before and wet_count == 0 and "ichor" in parts and "tissue" in parts,
+			"debris layer: Chorus rupture throws tissue and ichor instead of wet sprites or plates")
 	for hit in hits:
 		var faction: String = hit[0]
 		var count: int = hit[1]

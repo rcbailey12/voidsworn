@@ -20,6 +20,7 @@ const Podium := preload("res://ui/campaign/flagship_podium.gd")
 const FrontEndShots := preload("res://ui/test/front_end_shots.gd")
 const ShipView := preload("res://render/ship_view.gd")
 const WorldShaders := preload("res://world/world_shaders.gd")
+const HollowSunShader := preload("res://world/sky/hollow_sun_shader.gd")
 var fails := 0
 
 
@@ -176,8 +177,8 @@ func flagship_checks() -> void:
 		for node in star.find_children("*", "MeshInstance3D", true, false):
 			var material := (node as MeshInstance3D).material_override as ShaderMaterial
 			if material != null:
-				disc = disc or material.shader.code == WorldShaders.DISC
-				lens = lens or material.shader.code == WorldShaders.LENS
+				disc = disc or material.shader.code == HollowSunShader.shared_disc_shader(WorldShaders.DISC)
+				lens = lens or material.shader.code == HollowSunShader.shared_lens_shader(WorldShaders.LENS)
 	var needs_lens := RenderingServer.get_current_rendering_method() != "gl_compatibility"
 	var core := star.get_child(0) as MeshInstance3D if star != null else null
 	check(core != null and core.mesh is SphereMesh and disc and (lens or not needs_lens),
