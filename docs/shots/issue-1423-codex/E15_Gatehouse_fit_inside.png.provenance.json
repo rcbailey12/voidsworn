@@ -1,0 +1,66 @@
+{
+  "source_commit": "86fe048db064979c9861f420d6b89d9cd4b22f16",
+  "source_dirty": true,
+  "source_diff_sha256": "55652e0ac0b5486064469f591faca93df7b5e369d0094a8dd2a1e0b4aa29f4e3",
+  "source_dirty_files": {
+    "docs/ship_pipeline/FLEET.md": "203bae67fe243921bb0f83c43e9fe296fa0bfc74",
+    "docs/ship_pipeline/fleet.json": "b660df11e0a3cba0c37950ccb480ce935ea2347e"
+  },
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "E15_Gatehouse_fit_inside.png",
+  "date": "2026-12-05T03:38:14Z",
+  "sources": [
+    {
+      "source_commit": "86fe048db064979c9861f420d6b89d9cd4b22f16",
+      "source_dirty": true,
+      "source_diff_sha256": "55652e0ac0b5486064469f591faca93df7b5e369d0094a8dd2a1e0b4aa29f4e3",
+      "source_dirty_files": {
+        "docs/ship_pipeline/FLEET.md": "203bae67fe243921bb0f83c43e9fe296fa0bfc74",
+        "docs/ship_pipeline/fleet.json": "b660df11e0a3cba0c37950ccb480ce935ea2347e"
+      },
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "E15 schematic projection",
+      "source_commit": "86fe048db064979c9861f420d6b89d9cd4b22f16",
+      "source_dirty": true,
+      "source_diff_sha256": "55652e0ac0b5486064469f591faca93df7b5e369d0094a8dd2a1e0b4aa29f4e3",
+      "stage": "cloud direction check",
+      "date": "2026-12-05T03:37:53Z",
+      "image_sha256": "6c6193ca487cbe54810dc0adbe24b18478125a6ef9baa1f7eff5aa963dcbf594",
+      "sources": [
+        {
+          "source_commit": "86fe048db064979c9861f420d6b89d9cd4b22f16",
+          "source_dirty": true,
+          "source_diff_sha256": "55652e0ac0b5486064469f591faca93df7b5e369d0094a8dd2a1e0b4aa29f4e3",
+          "source_dirty_files": {
+            "docs/ship_pipeline/FLEET.md": "203bae67fe243921bb0f83c43e9fe296fa0bfc74",
+            "docs/ship_pipeline/fleet.json": "b660df11e0a3cba0c37950ccb480ce935ea2347e"
+          },
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    622,
+    684,
+    720
+  ],
+  "strip_size": [
+    684,
+    98
+  ],
+  "strip_sha256": [
+    "72c64451876a83fecd63fcf5cb01aebe711ece3da6e274e25bd381f5524d8cc8"
+  ],
+  "stamp_template_sha256": "72c64451876a83fecd63fcf5cb01aebe711ece3da6e274e25bd381f5524d8cc8",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAqwAAABiCAIAAAAa3RaKAAABtElEQVR4nO3WIQEAIADAMCABGPpHJQbiW4LLz7PvAAB61u8AAOAPEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIDR9ADh+QD73Wm5agAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "a32ccf748c167f0aef6357aa312e67968ef1cdc27c9d975e445cf9c177ed1eec"
+}

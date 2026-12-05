@@ -1,0 +1,91 @@
+{
+  "source_commit": "86fe048db064979c9861f420d6b89d9cd4b22f16",
+  "source_dirty": true,
+  "source_diff_sha256": "55652e0ac0b5486064469f591faca93df7b5e369d0094a8dd2a1e0b4aa29f4e3",
+  "source_dirty_files": {
+    "docs/ship_pipeline/FLEET.md": "203bae67fe243921bb0f83c43e9fe296fa0bfc74",
+    "docs/ship_pipeline/fleet.json": "b660df11e0a3cba0c37950ccb480ce935ea2347e"
+  },
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "E15_Gatehouse_blockout.png",
+  "date": "2026-12-05T03:38:03Z",
+  "sources": [
+    {
+      "source_commit": "86fe048db064979c9861f420d6b89d9cd4b22f16",
+      "source_dirty": true,
+      "source_diff_sha256": "55652e0ac0b5486064469f591faca93df7b5e369d0094a8dd2a1e0b4aa29f4e3",
+      "source_dirty_files": {
+        "docs/ship_pipeline/FLEET.md": "203bae67fe243921bb0f83c43e9fe296fa0bfc74",
+        "docs/ship_pipeline/fleet.json": "b660df11e0a3cba0c37950ccb480ce935ea2347e"
+      },
+      "stage": "cloud direction check"
+    },
+    {
+      "source_commit": "83a08d0344cdbf8bcd4fb3246cac39a69618fa51",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "E15 schematic projection",
+      "source_commit": "86fe048db064979c9861f420d6b89d9cd4b22f16",
+      "source_dirty": true,
+      "source_diff_sha256": "55652e0ac0b5486064469f591faca93df7b5e369d0094a8dd2a1e0b4aa29f4e3",
+      "stage": "cloud direction check",
+      "date": "2026-12-05T03:37:53Z",
+      "image_sha256": "6c6193ca487cbe54810dc0adbe24b18478125a6ef9baa1f7eff5aa963dcbf594",
+      "sources": [
+        {
+          "source_commit": "86fe048db064979c9861f420d6b89d9cd4b22f16",
+          "source_dirty": true,
+          "source_diff_sha256": "55652e0ac0b5486064469f591faca93df7b5e369d0094a8dd2a1e0b4aa29f4e3",
+          "source_dirty_files": {
+            "docs/ship_pipeline/FLEET.md": "203bae67fe243921bb0f83c43e9fe296fa0bfc74",
+            "docs/ship_pipeline/fleet.json": "b660df11e0a3cba0c37950ccb480ce935ea2347e"
+          },
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "E15-E_full.png",
+      "source_commit": "83a08d0344cdbf8bcd4fb3246cac39a69618fa51",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-05T02:09:30Z",
+      "image_sha256": "f612e23b138c00e4f4e3ce63123604ebf3082acddee93fde6241fb34fed00e0a",
+      "sources": [
+        {
+          "source_commit": "83a08d0344cdbf8bcd4fb3246cac39a69618fa51",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    596,
+    684,
+    720
+  ],
+  "strip_size": [
+    684,
+    124
+  ],
+  "strip_sha256": [
+    "2684cdfea84598cabbb4140c2f3f02d3de3fddadb914ff746770796a3d397bc7"
+  ],
+  "stamp_template_sha256": "2684cdfea84598cabbb4140c2f3f02d3de3fddadb914ff746770796a3d397bc7",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAqwAAAB8CAIAAAAjAXVhAAACNElEQVR4nO3ZsQmAUBAFQb9YgCbWYW5o/z3ZhKKwMwU8Lly4sa37BAD0zF8fAAB8QwQAQJQIAIAoEQAAUSIAAKJEAABEiQAAiBIBABAlAgAgSgQAQJQIAIAoEQAAUSIAAKJEAABEiQAAiBIBABAlAgAgSgQAQNTy7Nx5XM8OAgAvGdu6v7UNAPyYdwAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFEiAACiRAAARIkAAIgSAQAQJQIAIEoEAECUCACAKBEAAFPTDSh0AhUet28JAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "d36944f91e8ac480112cf74048c1c8be21188159eae9c3b66c3da756640486d7"
+}
