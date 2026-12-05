@@ -17,7 +17,7 @@ const RUPTURE := preload("res://fx/layers/rupture.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const HULL_INTERIOR := preload("res://fx/fx_hull.gd")
 const RENDER_LOOK := preload("res://render/look.gd")
-const MAPS := {"sunward_death": ["flash", "core", "smoke"],
+const MAPS := {"sunward_death": ["flash", "core", "smoke", "sparks"],
 	"glasswright_death": ["flash", "core"], "sunward_heavy_hit": ["flash", "core", "scorch"]}
 const SUNWARD_PLATES := 12
 const CHANNELS := {"atlas": "color", "motion": "flow", "thickness": "thickness"}
@@ -228,6 +228,9 @@ func _fire_pixels(mat: ShaderMaterial) -> void:
 	if life <= 0.5 or roll <= 0.0 or roll >= 1.0: return
 	_check(peak > 0.10 and peak < 0.25, "the opening gap's fire swells after ignition")
 	var gain: float = RENDER_LOOK.FX_GAIN[RENDER_LOOK.TONEMAP]
+	var peak_light := ramp.gradient.sample(1.0) * (2.8 * gain)
+	var peak_channel := maxf(peak_light.r, maxf(peak_light.g, peak_light.b))
+	peak_light = peak_light.lerp(Color(peak_channel, peak_channel, peak_channel), 0.65)
 	var soft := float(mat.get_shader_parameter("soft_flash"))
 	var white_max := 0.0
 	for age_s: float in [0.05, 0.10, 0.16, 0.20, 0.25, 0.30, 0.40, 0.50]:
@@ -258,7 +261,7 @@ func _fire_pixels(mat: ShaderMaterial) -> void:
 					var radius := (Vector2(p) / float(w) - Vector2(0.5, 0.5)).length()
 					var hot := smoothstep(0.35, 0.62, keep) * coverage * (1.0 - smoothstep(0.065, 0.19, radius)) \
 						* (1.0 - smoothstep(0.07, 0.17, age_s)) * (1.0 - soft)
-					rgb = rgb.lerp(Color(3.1, 2.95, 2.58) * gain, hot)
+					rgb = rgb.lerp(peak_light, hot)
 				if alpha * rgb.r < 0.025: continue
 				lit += 1
 				if rgb.r > rgb.b * 1.4 and rgb.r - rgb.b > 0.045: warm += 1
