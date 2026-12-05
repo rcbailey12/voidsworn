@@ -6699,8 +6699,10 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 			frame, wreck, Vector3.ZERO, impact.y, growth)
 		if fx.quality != "low":
 			var L: float = src.hull.L
-			PILOT.draw(fx, PILOT.HIT, "sparks", p, away, fx.now, L * 0.38 * growth, 0.34, 0.85,
+			var sparks := PILOT.draw(fx, PILOT.HIT, "sparks", p, away, fx.now, L * 0.38 * growth, 0.34, 1.65,
 				fire_px * 0.35 * growth, soft, src, null, away * L * 0.14, frame, true, true)
+			if sparks != null:
+				(sparks.material_override as ShaderMaterial).set_shader_parameter("metal_mote_tint", dcol(src, "spark", FLOOK_W.core(src.faction)))
 		# R518 (issue 2669): no death of any size or faction draws the grey death front ring.
 		# Both faces catch the same brief flash. A refused flash gives a gentle lift at the joint instead.
 		var light_col := dcol(src, "light", FLOOK_W.core(src.faction))

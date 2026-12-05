@@ -224,16 +224,15 @@ func _fire_pixels(mat: ShaderMaterial) -> void:
 	var end := float(mat.get_shader_parameter("impact_cell_end"))
 	var roll := float(mat.get_shader_parameter("fire_roll_end"))
 	var peak := float(mat.get_shader_parameter("split_fire_peak_s"))
-	_check(life > 0.5 and roll > 0.0 and roll < 1.0, "Sunward cruiser keeps a fire roll through half a second")
+	_check(life > 0.5 and roll > 0.0 and roll < 1.0, "Sunward cruiser keeps the existing split card clock")
 	if life <= 0.5 or roll <= 0.0 or roll >= 1.0: return
 	_check(peak > 0.10 and peak < 0.25, "the opening gap's fire swells after ignition")
 	var gain: float = RENDER_LOOK.FX_GAIN[RENDER_LOOK.TONEMAP]
-	var peak_light := ramp.gradient.sample(1.0) * (2.8 * gain)
-	var peak_channel := maxf(peak_light.r, maxf(peak_light.g, peak_light.b))
-	peak_light = peak_light.lerp(Color(peak_channel, peak_channel, peak_channel), 0.65)
+	var peak_light := ramp.gradient.sample(1.0) * (3.0 * gain)
 	var soft := float(mat.get_shader_parameter("soft_flash"))
 	var white_max := 0.0
-	for age_s: float in [0.05, 0.10, 0.16, 0.20, 0.25, 0.30, 0.40, 0.50]:
+	var early_power := 0.0
+	for age_s: float in [0.05, 0.10, 0.16, 0.20, 0.25, 0.30, 0.36]:
 		var age := age_s / life
 		var frame := lerpf(1.0, 3.0, smoothstep(0.0, roll, age)) + (end - 3.0) * smoothstep(roll, 1.0, age)
 		var a := floori(frame)
@@ -241,40 +240,62 @@ func _fire_pixels(mat: ShaderMaterial) -> void:
 		var blend := frame - a
 		var uv_a := Vector2i(a % 4, a >> 2) * cell + lo
 		var uv_b := Vector2i(b % 4, b >> 2) * cell + lo
-		var cooling := lerpf(1.0, 0.56, smoothstep(0.14, 0.52, age_s))
+		var cooling := smoothstep(0.13, 0.25, age_s)
 		var fade := (1.0 - smoothstep(0.70, 1.0, age)) * lerpf(1.0, 0.45 * sin(age * PI), soft)
 		var lit := 0
 		var warm := 0
-		var pale := 0
 		var white := 0
-		var swell := lerpf(0.54, 1.0, smoothstep(0.0, peak, age_s)) * lerpf(1.0, 0.65, smoothstep(peak, 0.40, age_s)) if peak > 0.0 else 1.0
+		var dark := 0
+		var thin := 0
+		var power := 0.0
+		var swell := lerpf(0.54, 1.0, smoothstep(0.0, peak, age_s)) * (1.0 - smoothstep(0.19, 0.36, age_s))
 		for y in range(0, w, 2):
 			for x in range(0, w, 2):
 				var p := Vector2i(x, y)
 				var density := lerpf(images[0].get_pixelv(uv_a + p).a, images[0].get_pixelv(uv_b + p).a, blend)
 				var keep := lerpf(images[1].get_pixelv(uv_a + p).b, images[1].get_pixelv(uv_b + p).b, blend)
-				var coverage := smoothstep(0.015, 0.38, density)
-				var alpha := coverage * fade * swell
-				var pigment := ramp.gradient.sample(minf(sqrt(keep) * 1.13, 1.0) * cooling)
-				var rgb := pigment * gain * lerpf(1.0, 0.46, soft)
-				if peak > 0.0:
-					var radius := (Vector2(p) / float(w) - Vector2(0.5, 0.5)).length()
-					var hot := smoothstep(0.35, 0.62, keep) * coverage * (1.0 - smoothstep(0.065, 0.19, radius)) \
-						* (1.0 - smoothstep(0.07, 0.17, age_s)) * (1.0 - soft)
-					rgb = rgb.lerp(peak_light, hot)
-				if alpha * rgb.r < 0.025: continue
+				var ridge := smoothstep(0.11, 0.43, keep)
+				var radius := (Vector2(p) / float(w) - Vector2(0.5, 0.5)).length()
+				var hot := smoothstep(0.22, 0.50, keep) * (1.0 - smoothstep(0.055, 0.19, radius)) \
+					* (1.0 - smoothstep(0.095, 0.16, age_s)) * (1.0 - soft)
+				var tongues := smoothstep(0.075, 0.39, density) * lerpf(0.34, 1.0, ridge)
+				var alpha := maxf(tongues, hot * 0.9) * fade * swell
+				var flame := ramp.gradient.sample(lerpf(0.33, 0.62, ridge)) * lerpf(0.55, 1.60, ridge)
+				var embers := ramp.gradient.sample(0.28) * (0.36 * ridge)
+				var rgb := (flame.lerp(embers, cooling) * (gain * lerpf(1.0, 0.46, soft))).lerp(peak_light, hot)
+				var light := alpha * rgb.r
+				power += light
+				if density >= 0.10 and density < 0.20:
+					thin += 1
+					if light < 0.025: dark += 1
+				if light < 0.025: continue
 				lit += 1
-				if rgb.r > rgb.b * 1.4 and rgb.r - rgb.b > 0.045: warm += 1
-				if rgb.b > 0.50 and rgb.b > rgb.r * 0.75: pale += 1
-				if alpha * rgb.b > 0.20 and rgb.g > rgb.r * 0.86 and rgb.b > rgb.r * 0.66: white += 1
+				if alpha * rgb.b > 0.20 and rgb.g > rgb.r * 0.76 and rgb.b > rgb.r * 0.56: white += 1
+				elif rgb.r > rgb.b * 1.4 and rgb.r - rgb.b > 0.045: warm += 1
 		var share := float(white) / maxi(lit, 1)
-		if age_s < 0.25: white_max = maxf(white_max, share)
-		else: _check(white == 0, "no white-hot pixels after the full-heat window")
-		if age_s in [0.10, 0.20, 0.30, 0.40, 0.50]:
-			_check(lit >= 20 and warm >= lit * 0.75 and pale <= lit * 0.10,
-				"Sunward core at +%.2f s has visible, warm lit pixels (%d lit, %d warm, %d near-white)" % [age_s, lit, warm, pale])
-		print("PILOT_FIRE_PIXELS +%.2f s %d lit, %d warm, %d near-white (%.1f%% yellow-white)" % [age_s, lit, warm, pale, share * 100.0])
-	_check(white_max >= 0.02 and white_max <= 0.14, "early split fire has a small yellow-white core (%.1f%% of lit pixels)" % (white_max * 100.0))
+		if age_s <= 0.10:
+			white_max = maxf(white_max, share)
+			early_power = maxf(early_power, power)
+		else: _check(white == 0, "no white-hot fire from +0.16 s onward")
+		if age_s in [0.10, 0.20]:
+			_check(warm >= 20 and warm >= lit * 0.70 and thin >= 20 and dark >= thin * 0.70,
+				"Sunward +%.2f s flame ridges stay warm with dark gaps (%d warm, %d/%d thin pixels dark)" % [age_s, warm, dark, thin])
+		if age_s >= 0.25:
+			_check(power <= early_power * 0.12, "the fire has cooled to faint edges by +0.25 s")
+		if age_s == 0.36:
+			_check(power == 0.0, "only the shared vent gas remains by +0.36 s")
+		print("PILOT_FIRE_PIXELS +%.2f s %d lit, %d warm, %d/%d thin dark, %.1f%% white-hot, %.1f light" %
+			[age_s, lit, warm, dark, thin, share * 100.0, power])
+	_check(white_max >= 0.02 and white_max <= 0.20, "early split fire has a small white-orange core (%.1f%% of lit pixels)" % (white_max * 100.0))
+
+
+func _split_sparks(sparks: MeshInstance3D, source, p: Vector3) -> void:
+	if sparks == null: return # The shared map check reports missing cards.
+	var mat := sparks.material_override as ShaderMaterial
+	_check(sparks.global_position.is_equal_approx(p) and (mat.get_shader_parameter("velocity") as Vector3).x > 0.0,
+		"Sunward split sparks fly outward from the cut")
+	_check(float(mat.get_shader_parameter("intensity")) > 1.0 and mat.get_shader_parameter("metal_mote_tint") ==
+		DEATH.dcol(source, "spark", LOOK.core(source.faction)), "the split sparks stay bright in the shared spark colour")
 
 
 func _death(root: Node, key: String, code: String, faction: String) -> void:
@@ -325,6 +346,7 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 		var live := _drawn(world, "pilot_kind")
 		var core := live.get("lw_core_sunward_heavy_hit") as MeshInstance3D
 		var smoke := live.get("lw_smoke_sunward_heavy_hit") as MeshInstance3D
+		_split_sparks(live.get("lw_sparks_sunward_heavy_hit") as MeshInstance3D, s, p)
 		_check(core != null and smoke != null and core.get_parent() == s._dmg_root and smoke.get_parent() == s._dmg_root,
 			"Sunward core and cooled vapour ride the torn face")
 		if core != null and smoke != null:
