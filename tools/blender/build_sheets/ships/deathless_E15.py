@@ -242,10 +242,10 @@ def build(K):
     K.point('core', 'hp_core', (0, 0, 0))
 
     # K.finish dresses these enclosed volumes with the shared Eclipse machinery, trusses and atlas.
-    for side in (1, -1):
+    for side, suffix in ((1, 'p'), (-1, 's')):
         centre = side*1.24
         lo, hi = centre-.29, centre+.29
-        K.room('capacitor_gallery_%s' % side, 'machinery', x(6.1), x(3.6), lo, hi, .27, .57)
+        K.room('capacitor_bank_' + suffix, 'machinery', x(6.1), x(3.6), lo, hi, .27, .57)
         K.room('bow_service_%s' % side, 'magazine', x(5.9), x(2.0), lo, hi, -.53, -.28)
         K.room('drive_gallery_%s' % side, 'engroom', x(19.0), x(16.25),
                min(centre*.62, centre*.20), max(centre*.62, centre*.20), -.38, .46)
