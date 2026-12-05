@@ -294,7 +294,7 @@ function seedSource(tmp) {
   return { source, pins: { one, two, changed, scriptPin, baseTip, benchPin } };
 }
 
-function stage7({ tmp, attempt, run }, { one }) {
+function stage7({ tmp, attempt, attempts, run }, { one }) {
   const shipRoot = path.join(tmp, 'stage7-vt');
   const sourceGame = path.join(shipRoot, 'build', 'godot');
   const previous = {
@@ -310,7 +310,10 @@ function stage7({ tmp, attempt, run }, { one }) {
     assert.equal(result.status, 0, result.out);
     return result.out;
   };
-  const a = attempt('pilot_pass', 1, shipRoot);
+  const job = path.join(shipRoot, 'pilot_pass', 'ship_V16_37');
+  const a = path.join(job, 'out_slot_20261204_211826_1824316');
+  fs.mkdirSync(a, { recursive: true });
+  attempts.push([a, shipRoot]);
   stage('slot', a, 'ship', one);
   const repo = read(path.join(a, 'slot_repo.txt')).trim(), dir = path.dirname(repo);
   const ledger = () => JSON.parse(read(path.join(dir, 'write_ledger.json')));
@@ -334,6 +337,9 @@ function stage7({ tmp, attempt, run }, { one }) {
   write(at(pinnedHullFile), fs.readFileSync(at(oldHull + '/pin.bin')));
   write(at(oldHull + '/V16_37.glb.import'), 'old unique sidecar\n');
   write(at(failedPin), Buffer.from([0, 13, 10, 255]));
+  const oldMap = oldHull + '/V16_37_old_map.bin', rollbackBytes = 348 * 1024 * 1024;
+  write(at(oldMap), 'old map not in Git\n');
+  fs.truncateSync(at(oldMap), rollbackBytes);
   const large = 201 * 1024 * 1024;
   write(at(glb), '');
   fs.truncateSync(at(glb), large);
@@ -352,7 +358,7 @@ function stage7({ tmp, attempt, run }, { one }) {
   assert(!ledger().entries.some(entry => entry.path === 'godot/' + glb + '.import'), 'live ignored sidecars are covered by rule');
   assert(ledger().entries.some(entry => entry.path === 'godot/' + oldHull + '/V16_37.glb.import'), 'rollback sidecars are not cache');
   assert(!ledger().entries.some(entry => entry.path === 'godot/unrelated.txt'));
-  const out = path.join(a, 'out_ship');
+  const out = path.join(job, 'out');
   const evidence = 'godot/' + ship + '=installed/V16_37;godot/' + manifest + '=installed_manifest.json';
   write(path.join(out, 'installed_manifest.json'), 'wrong manifest\n');
   const savedGlb = path.join(out, 'installed/V16_37/V16_37.glb');
@@ -366,7 +372,13 @@ function stage7({ tmp, attempt, run }, { one }) {
   fs.copyFileSync(at(manifest), path.join(out, 'installed_manifest.json'));
   const sealed = seal();
   assert.equal(sealed.status, 0, sealed.out);
-  assert.equal(ledger().receipts[0].writer, 'stage7');
+  const manifestReceipt = ledger().receipts.find(r => r.path === 'godot/' + manifest);
+  assert.equal(manifestReceipt.writer, 'stage7');
+  assert.equal(manifestReceipt.output, path.join(a, 'out_ship'));
+  assert.equal(read(path.join(manifestReceipt.output, manifestReceipt.saved_path)), read(at(manifest)));
+  // The next run rotates out before taking the slot. Keep the large pilot receipt at its original path
+  // so this fixture tests the manifest and rollback budget independently of the live hull.
+  fs.renameSync(path.join(out, 'installed_manifest.json'), path.join(out, 'installed_manifest_rotated.json'));
   // Bytes modified after the writer was recorded remain unexplained, even if they are in a writer's scope.
   const changed = 'gen/ships/V16_37.scn';
   write(at(changed), 'later scene\n');
@@ -382,7 +394,7 @@ function stage7({ tmp, attempt, run }, { one }) {
   assert(!fs.existsSync(debris));
   assert(!fs.existsSync(at('.stage7.lock')));
   assert(!fs.existsSync(path.join(dir, 'hold.txt')));
-  const leftovers = path.join(out, 'slot_leftovers');
+  const leftovers = path.join(a, 'out_ship', 'slot_leftovers');
   assert.equal(read(path.join(leftovers, 'files/godot/unrelated.txt')), 'save me\n');
   assert.equal(read(path.join(leftovers, 'files/godot', changed)), 'later scene\n');
   assert.equal(read(path.join(leftovers, 'files/godot', other)), '{"ships":{"V16_37":{}}}\n',
@@ -396,11 +408,46 @@ function stage7({ tmp, attempt, run }, { one }) {
   assert(!fs.existsSync(path.join(savedOldHull, 'pin.bin')), 'the rollback file matching its original Git blob resets');
   assert.equal(read(path.join(savedOldHull, 'V16_37.glb')), previous[glb], 'the previous loose fleet file is saved');
   assert.equal(read(path.join(savedOldHull, 'V16_37.glb.import')), 'old unique sidecar\n');
+  const savedMap = path.join(leftovers, 'files/godot', oldMap);
+  assert.equal(fs.statSync(savedMap).size, rollbackBytes);
+  assert.match(read(path.join(leftovers, 'leftovers.txt')), /copied [a-f0-9]{64} 364904448 godot\/\.stage7-replaced-new\/previous\/V16_37\/V16_37_old_map\.bin/);
   assert.deepEqual(fs.readFileSync(path.join(leftovers, 'files/godot', failedPin)), Buffer.from([0, 13, 10, 255]));
   assert(!fs.existsSync(at('.stage7-replaced-new')), 'saved rollback files also leave the slot');
   assert(!fs.existsSync(path.join(leftovers, 'changes.patch')), 'sealed manifest is not included in leftover patches');
   stage('slotrelease', next);
-  console.log('PASS slot ledger: saved 201 MiB pilot and Git-identical rollback file reset, unsaved paths and later edits are preserved');
+  console.log('PASS slot ledger: saved 201 MiB pilot resets, 348 MiB of unique rollback is verified outside the cap, and the manifest receipt survives result rotation');
+}
+
+function legacyStage7({ vt, attempt, attempts, run }, { one }) {
+  const a = path.join(vt, 'job2851pilots', 'ship_V17_37', 'out_slot_20261204_204047_1632698');
+  const next = attempt('next_legacy_ship', 2);
+  const opts = { OJ_SLOT_KIND: 'gpu', PC_TEST_SLOT_OWNER_PID: String(process.pid), PC_TEST_LEFTOVER_CAP: '1024' };
+  const call = (...args) => {
+    const result = run(opts, ...args);
+    assert.equal(result.status, 0, result.out);
+    return result.out;
+  };
+  fs.mkdirSync(a, { recursive: true });
+  attempts.push([a, vt]);
+  call('slot', a, 'ship', one);
+  const repo = read(path.join(a, 'slot_repo.txt')).trim();
+  const backup = 'godot/.stage7-replaced-legacy/previous/V17_37/V17_37.glb';
+  const manifest = 'godot/assets/ships/manifest.json';
+  const bytes = Buffer.alloc(2048, 51);
+  // Old helpers used the warm slot but never recorded their stage 7 writes.
+  write(path.join(repo, backup), bytes);
+  write(path.join(repo, manifest), '{}\n');
+  call('slotrelease', a);
+  assert.match(call('slot', next, 'next', one), /slot repo reused/);
+  assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo);
+  assert.equal(read(path.join(repo, manifest)), '{"ships":{}}\n');
+  assert(!fs.existsSync(path.join(repo, backup)) && !fs.existsSync(path.join(path.dirname(repo), 'hold.txt')));
+  const saved = path.join(a, 'out_ship', 'slot_leftovers');
+  assert.deepEqual(fs.readFileSync(path.join(saved, 'files', backup)), bytes);
+  const patch = read(path.join(saved, 'changes.patch'));
+  assert(patch.includes(manifest) && patch.includes('+{}'), 'an unledgered manifest is preserved as a patch');
+  call('slotrelease', next);
+  console.log('PASS slot ledger: the legacy nested ship job gets its rollback bytes and unledgered manifest patch back without a hold');
 }
 
 function stray({ vt, attempt, run }, { one, two }) {
@@ -1406,6 +1453,7 @@ const origins = ['published', 'unpushed', 'descendant', 'unavailable'];
 const cases = {
   sky: ({ tmp }) => skyFiles(tmp),
   stage7,
+  legacyStage7,
   stray,
   overlay,
   benchHook,
@@ -1447,10 +1495,10 @@ async function main() {
     return;
   }
   const order = process.argv.includes('--imports-only') ? ['imports'] : process.argv.includes('--bench-hook-only') ? ['benchHook']
-    : process.argv.includes('--rehabilitate-only') ? ['stray'] : baseOnly ? ['pins', 'base'] : stageOnly ? ['stage7', 'stray', 'overlay', 'sky'] : warmOnly
+    : process.argv.includes('--rehabilitate-only') ? ['stray'] : baseOnly ? ['pins', 'base'] : stageOnly ? ['stage7', 'legacyStage7', 'stray', 'overlay', 'sky'] : warmOnly
     ? ['stage7', ...origins, 'publication', 'pins', 'base', 'fleet', 'sky']
     // Start the largest independent roots first. The dependent cold/reset cases keep the same warm slots.
-    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'imports', 'benchHook', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'overlay', 'pins', 'sky'];
+    : ['life', 'stage7', 'holds', 'base', 'fleet', 'stray', 'imports', 'benchHook', ...(windows ? [] : ['cpu']), ...origins, 'publication', 'legacyStage7', 'overlay', 'pins', 'sky'];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'opus-slots-'));
   try {
     const { source, pins } = seedSource(tmp);
