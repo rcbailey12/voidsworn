@@ -53,6 +53,7 @@ function hueBreach(c, rule) {
 function paletteColour(fac, key, ctx, table) {
   if (Array.isArray(key)) return key;
   const { palette, colour_map: colourMap } = table.factions[fac];
+  if (key === 'damage_glow' && !colourMap?.[key]) return ctx.looks[fac].damage_glow;
   const p = String(palette).split('.').reduce((entry, part) => entry?.[part], ctx.looks[fac]);
   if (Array.isArray(p)) return p;
   return p?.[colourMap?.[key] || key];

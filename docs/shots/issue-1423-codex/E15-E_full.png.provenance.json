@@ -1,0 +1,57 @@
+{
+  "source_commit": "83a08d0344cdbf8bcd4fb3246cac39a69618fa51",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "E15-E_full.png",
+  "date": "2026-12-05T02:09:30Z",
+  "sources": [
+    {
+      "source_commit": "83a08d0344cdbf8bcd4fb3246cac39a69618fa51",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    1113,
+    552,
+    1211
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "3e12bbc135302f871b21956cd701c47f6970c35ae670857bc0b2e288c4ec6ded"
+  ],
+  "stamp_template_sha256": "3e12bbc135302f871b21956cd701c47f6970c35ae670857bc0b2e288c4ec6ded",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABhElEQVR4nO3XMREAIBADwQcFFNT4l4mLq3YNpLzJuucNAFR2tgQAwgNAzeMBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeACY0gfuNAEGEUyaCgAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "f612e23b138c00e4f4e3ce63123604ebf3082acddee93fde6241fb34fed00e0a",
+  "concept_stage": "concept, not built",
+  "generator": "Codex built-in image generation; labelled native art",
+  "prompt": "Use case: stylized-concept. Draw a professional photoreal spacecraft turnaround sheet for one original fictional Eclipse battleship, Totality. The references are not edit targets: the first is the existing Eclipse family geometry (its exposed open hoop surrounding a separate spine), the second is the previous Split Shield study (only its violet finish, machined surface and two deeply recessed forward firing notches are to be borrowed). Design a new massive warship, not the reference ships. Keep the ring and central spine immediately visible as separate load-bearing masses. A compact heavy spine, deep integrated armor collars and thick, broad, smooth machined violet-black alloy bands with thin etched curved lines. Restrained lavender-white edge light, studio key and gentle fill that make armor faces readable, no bloom and absolutely no green. Pair of short recessed forward emitters with clear line of sight and integrated mounts, single small central point-defense nub, protected core, twin recessed aft drive bells. No long swept slab or wedge, no layered fins, no boxy rectangular panels, no clutter, no naval features, no exposed fragile trusses. No markings or writing. Pure black background. Landscape canvas, three clean rows: top row true 90-degree orthographic TOP with bow to the LEFT. Middle row true orthographic SIDE with bow to the LEFT, no perspective. Bottom row front-above THREE-QUARTER with bow to LEFT foreground. Three complete views, no clipping, three distinct black gutters, no dividers or text. Allocate 39%, 22%, 39% of canvas height to the rows. Use the same design in all three views, same length and ring positions in the two orthographic views. Close framing but leave clean black separation between the silhouettes. Make the overall geometry clear at small scale.\n\nDesign E15-E, Gatehouse: TWO structural hoops sit in planes PERPENDICULAR to the bow-to-aft spine, like two bulkhead hoops around a locomotive's barrel, NOT a horizontal plate. A broad thick vertical ARCH HOOP at midships wraps all the way around above and below the central hull, a second distinctly smaller transverse hoop near the twin drives. Open interior quadrants visible in the three-quarter, and in top as two armored transverse bands, never one horizontal ring or slab. Side view shows the forward hoop rising far above and below the spine as a heavy armored bell collar. The spine projects forward into a heavy short BLUNT split bow, pair of parallel armor cheeks separated by deep firing slots. Four chunky curved supports lock each elliptical hoop to the spine; no sails or fins, no flat grid panels, no circular space station core. The big high hoop with clear openings should be the unmistakable silhouette in three-quarter and distinctly unlike a flat hoop.",
+  "edit_prompt": "Targeted refinement of the same exact violet battleship, keep the three-view presentation and cameras. It must be unmistakably an armored hoop ship FROM TRUE TOP DOWN, not only in the three-quarter. Tip the two transverse structural hoops backwards toward the engines at about 40 degrees from upright. Make the midship hoop much wider than the bow when seen from above, and shape it as a wide broad oval with two obvious black open windows around the spine and few structural attachments, not just a broad bar crossing the hull. Keep its dramatic tilted arched height in the side and three-quarter angles. The rear hoop remains distinctly smaller, around the drive housing. Side is exact orthographic with one engine visible, no top-down perspective. Two short blunt bow cheeks; their two forward recessed Corona emitters are dark apertures with a tiny violet rim, never a projecting barrel. Add two symmetric squat Null cannon turrets in integrated saddles on the raised outer shoulders of the LARGE hoop, one each side, with a single clearly visible short dark forward muzzle per saddle and free space around them. Keep the existing one point-defense nub on the spine. No other weapons. Same thick smooth violet machined armor, thin etched lines, restrained lighting, twin aligned aft engines, on pure black. Leave 24 px of pure black margin around the whole render and obvious pure black gutters between the three views. No lettering, debris, glow haze or effects.",
+  "reference_files": [
+    "docs/shots/swap_eclipse_1118/D20_23_E14.png",
+    "docs/shots/issue-1423-codex/E15-B_full.png"
+  ],
+  "raw_sha256": "59684f6e08feb4293e7ccee023e7265aef841affd3bec5e581399e6634e13e13",
+  "artwork_native_px": [
+    1536,
+    1024
+  ],
+  "intended_length_hexes": 1.15,
+  "views": [
+    "TOP",
+    "SIDE",
+    "THREE-QUARTER"
+  ]
+}

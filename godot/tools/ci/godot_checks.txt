@@ -108,6 +108,7 @@ headless|rules/test/api_smoke.gd|-|-|plays scenario s1 through the rules API the
 headless|rules/test/undo_test.gd|-|-|issue 1450: undo a move before firing: the whole state and dice come back, a free or pivot turn comes back, battles with every move undone and redone end identical, and undo is refused after a shot, fire on the move, ram, boarding, ability, order, Command, the ship ending, the enemy phase or any other change
 headless|rules/test/two_hex_2501_test.gd|-|-|issue 2501 (R497): top-tier ships cover two hexes: footprint and picking, reach and the bow, turns refused out loud, range, sight and targeting from and at either hex, ramming with the bow, boarding contact, deployment of every top hull, the shared placement fix
 headless|rules/test/arrival_preview_test.gd|-|-|issue 1289: the rules name the reinforcement hull at battle start without changing the battle, and the ship that arrives is that hull
+headless|rules/test/totality_1423_check.gd|-|-|issue 1423: Eclipse Totality loadout, FS-2 price ladder, shipyard unlock and generated enemy fleets
 headless|rules/test/safety/ruled_numbers_test.gd|-|-|issue 979: 15 independent rules values with FINDINGS references, no browser fixtures; also run by the rules safety net
 headless|rules/test/effect_caps_test.gd|-|res://rules/test/effect_caps_cases.json|effect cap sums and derives match the saved cases
 headless|rules/test/map_trial_test.gd|-|-|issues 1050 and 1160: compare every map-trial encounter with saved results and the approved fleet pin
@@ -229,6 +230,7 @@ headless|fx/test/standalone_hit_check.gd|-|-|issue 1974: a standalone shield blo
 headless|fx/test/close_action_moments_check.gd|-|-|issues 1524, 1461 and 2039: in test battle s1 a ram, a boarding and the admiral's command fire their effects at their battle moment with their approved sound (evt_ram_impact at 0.8, board_grapple by faction, ui_command_issue for the player) and keep their holds. A torpedo shot down plays evt_torp_intercept at the destroy point. A turn in place or slide uses the thruster puff
 headless|fx/test/broadside_mount_check.gd|-|-|issue 1117: every muzzle tier checks fixed gun bearing and turret reach, a broadside leaves from the facing flank, and missing muzzles use plating or skip the effect
 headless|fx/test/fx_smoke.gd|-|-|every weapon look, the damage ladder, shield breaks and every death cause on box ships
+headless|fx/test/shared_death_sources_check.gd|-|-|issue 2886 (R546): shared death core, smoke and fragment sources, station and hard-coded tint guard
 headless|fx/test/fx_correctness_1933_check.gd|-|-|issue 1933: early brownout and wear on battle-prepared hulls, one shield-blocked ram, shader patch text, equal-time callbacks and boarding on the manual clock
 headless|fx/test/fx_kind_registry_check.gd|-|-|issue 2176: shared IDs, named emitters and competing shader arms, with collision fixtures
 headless|fx/test/death_interiors_check.gd|-|-|issue 2866: visible fitted decks, frames, liner and machinery, shared colour variance, and flat and run 3 tile controls

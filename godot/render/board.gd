@@ -1,4 +1,7 @@
 extends Node3D
+
+const FRAGMENTS := preload("res://fx/fx_fragments.gd")
+const FACTION_LOOK := preload("res://fx/faction_look.gd")
 const SV := preload("res://render/ship_view.gd")   # issue 1434: retire_build collects a terrain load left running
 const SKEEP := preload("res://render/shader_keep.gd")
 const STAGE_IN := preload("res://render/stage_in.gd")
@@ -1209,9 +1212,10 @@ func _hulk(c: Vector3, rng: RandomNumberGenerator, own := "") -> void:
 	_warm_hulks.erase(code)
 	var warmed := is_instance_valid(node)
 	if not warmed:
-		node = _make_hulk(code)
+		node = _make_hulk(code, own)
 	if node == null:
-		BV.hulk_fallback(props, c, rng)
+		var faction := own if not own.is_empty() else A4P.hulk_faction(code)
+		BV.hulk_fallback(props, c, rng, faction)
 		return
 	# Same rotation draws and scale as the cold path. Move the parked hulk before making it visible.
 	var turn := Basis.from_euler(Vector3(rng.randf_range(-0.5, 0.5), rng.randf() * TAU, rng.randf_range(-0.6, 0.6)))
@@ -1223,20 +1227,33 @@ func _hulk(c: Vector3, rng: RandomNumberGenerator, own := "") -> void:
 		node.show()
 
 
-func _make_hulk(code: String) -> Node3D:
+func _make_hulk(code: String, faction := "") -> Node3D:
 	var a4 := A4P.hulk(code)
 	if a4 != null:
 		return a4
 	var p := "res://gen/hulls/%s.res" % code
 	if not ResourceLoader.exists(p):
 		return null
+	if faction.is_empty(): faction = A4P.hulk_faction(code)
+	return _fallback_hulk(load(p) as Mesh, faction)
+
+
+static func _fallback_hulk(mesh: Mesh, faction: String) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	mi.mesh = load(p)
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.09, 0.08, 0.075)
-	m.roughness = 0.85
-	m.metallic = 0.3
-	mi.material_override = m
+	mi.mesh = mesh
+	# Old painted hulls already have a finish. Only an unpainted surface
+	# needs the picked wreck faction's deliberate fallback.
+	if faction.is_empty(): faction = FACTION_LOOK.FALLBACK
+	for i in mi.mesh.get_surface_count():
+		var src := mi.mesh.surface_get_material(i) as BaseMaterial3D
+		var m := src.duplicate() as BaseMaterial3D if src != null else StandardMaterial3D.new()
+		if src == null:
+			m.albedo_color = FRAGMENTS.fallback_paint(faction)
+			m.roughness = 0.85
+			m.metallic = 0.3
+		m.emission_enabled = false
+		mi.set_surface_override_material(i, m)
+	mi.set_meta("wreck_fallback_faction", faction)
 	return mi
 
 
@@ -1358,8 +1375,23 @@ func _stage_station(station: Node3D, warm: bool) -> void:
 
 func _put_station(station: Node3D) -> void:
 	props.add_child(station)
+	station.set_meta("board_station", true)
 	if station.has_meta("station_T2") and BattleLook.post_fx_enabled("DECALS"):
 		TerrainScorch.station(station)
+
+
+func station_at(point: Vector3) -> Node3D:
+	var nearest: Node3D
+	var best := INF
+	for node in props.get_children():
+		if not node.has_meta("board_station"): continue
+		var candidate := node as Node3D
+		var distance := Vector2(point.x, point.z).distance_squared_to(
+			Vector2(candidate.global_position.x, candidate.global_position.z))
+		if distance < best:
+			nearest = candidate
+			best = distance
+	return nearest
 
 
 # Issue 1536 (Ryan, Nov 22 2026, "Yes"): in a Hold battle the Navy relay beacon O3_11 stands under the hold hex, so the gold hex

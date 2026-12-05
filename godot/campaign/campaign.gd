@@ -3,6 +3,7 @@ extends RefCounted
 const PreviewOp = preload("res://campaign/preview_op.gd")
 const CombatRecords = preload("res://rules/combat_records.gd")
 const CaptainData = preload("res://rules/captain_data.gd")
+const HullAvailability = preload("res://rules/hull_availability.gd")
 # Voidsworn campaign (G3): the rules of a run and its screen flow, a GDScript port of the browser game's core.js (run parts),
 # campaign_run.js, campaign_meta.js and campaign3d.js (the root game files). Same names, same order, same maths as the JS.
 #
@@ -98,7 +99,8 @@ func load_tables(path: String = TABLES_PATH) -> String:
 	var sum := JSM.sha256(JSM.canon(tables, "t", {}, true))
 	if sum != j["sha256"]: return "campaign table checksum differs: " + sum + " vs " + str(j["sha256"])
 	TB = tables
-	W_ = TB.W; HULLS = TB.HULLS; FACTIONS = TB.FACTIONS; MODULES = TB.MODULES; PERKS = TB.PERKS; RELICS = TB.RELICS; ADMIRALS = TB.ADMIRALS
+	W_ = TB.W; HULLS = TB.HULLS; MODULES = TB.MODULES; PERKS = TB.PERKS; RELICS = TB.RELICS; ADMIRALS = TB.ADMIRALS
+	FACTIONS = HullAvailability.live_factions(TB.FACTIONS, HULLS)
 	RANKS = TB.RANKS; RANK_XP = TB.RANK_XP; PATRONS = TB.PATRONS; BOONS = TB.BOONS; BOON_FX = TB.BOON_FX; BOON_D = TB.BOON_D; BOON_NEED = TB.BOON_NEED
 	RARITY = TB.RARITY; ASPECTS = TB.ASPECTS; HEAT = TB.HEAT; HULL_VARIANTS = TB.HULL_VARIANTS; MASTERY_XP = TB.MASTERY_XP; MASTERY_PERKS = TB.MASTERY_PERKS; LINEAGE_XP = TB.LINEAGE_XP; LINEAGE_TREES = TB.LINEAGE_TREES; TREE_FX = TB.TREE_FX
 	CAPSTONE_MASTERY_XP = TB.CAPSTONE_MASTERY_XP; CAPSTONE_MASTERY_PERKS = TB.CAPSTONE_MASTERY_PERKS; CAPSTONE_MASTERY_FX = TB.CAPSTONE_MASTERY_FX; MASTERY_I_FX = TB.MASTERY_I_FX
@@ -2387,7 +2389,13 @@ func _has_num(arr: Array, x) -> bool:
 		if (v is int or v is float) and float(v) == float(x): return true
 	return false
 func shipyardStock(n: Dictionary) -> Dictionary:
-	if jt(n.get("stock")): return n["stock"]
+	if jt(n.get("stock")):
+		# An older save may still have an offer rolled before the hull was gated.
+		var stock: Dictionary = n["stock"]
+		for key in ["hulls", "cap"]:
+			if stock.get(key) is Array:
+				stock[key] = HullAvailability.released_roster(stock[key], HULLS)
+		return stock
 	var hulls = ["warden", "harrow", "penitent"]
 	if legacyHullOn("u_carrier"): hulls.append("reliquary")
 	if legacyHullOn("u_battleship"): hulls.append("cathedral")

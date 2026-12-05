@@ -1233,6 +1233,15 @@ func analyse(root: Node3D, meshes: Array, seed_v: int, build := {}) -> void:
 	mounts = (samples["mounts"] as Dictionary).duplicate(true)
 	nozzles = (geo["nozzles"] as Array).duplicate(true)
 	_kit_nozzles(root)
+	# These two installed hulls have legacy seats behind their bells. Seat the drive at the
+	# first surface down the same bore, keeping its centreline and the authored plume direction.
+	if code in ["H10_23", "C14s_23"]:
+		for nozzle: Dictionary in nozzles:
+			var p: Vector3 = nozzle["p"]
+			var d: Vector3 = nozzle["d"]
+			var hit := ray(p + d * 0.01 * L, -d)
+			if not hit.is_empty() and p.distance_to(hit["p"]) <= float(nozzle["r"]) * 1.1:
+				nozzle["p"] = hit["p"]
 	_find_core(geo["faces"], geo)
 	for k in turrets.size():
 		(turrets[k] as Dictionary).merge((geo["turrets"][k] as Dictionary).duplicate(true), true)

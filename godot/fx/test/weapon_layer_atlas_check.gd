@@ -53,7 +53,7 @@ func _run() -> void:
 				print("  FAIL layer %s draws no baked lw_ kind" % layer)
 				fails += 1
 	fails += _shield_lit()
-	fails += PILOT_CHECKS.new().run(root, "--pilot-unbound" in OS.get_cmdline_user_args())
+	fails += await PILOT_CHECKS.new().run(root, "--pilot-unbound" in OS.get_cmdline_user_args())
 	print("WEAPON_LAYER_ATLAS %s: %d kinds, %d failures" % ["PASS" if fails == 0 else "FAIL", kinds.size(), fails])
 	quit(0 if fails == 0 else 1)
 

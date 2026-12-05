@@ -1,0 +1,57 @@
+{
+  "source_commit": "83a08d0344cdbf8bcd4fb3246cac39a69618fa51",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "E15-D_full.png",
+  "date": "2026-12-05T02:09:30Z",
+  "sources": [
+    {
+      "source_commit": "83a08d0344cdbf8bcd4fb3246cac39a69618fa51",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    1113,
+    552,
+    1211
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "5dd266e5e3e4d04369332af58d6ac98b57d4bce5245366ae5b36f861f44b6e80"
+  ],
+  "stamp_template_sha256": "5dd266e5e3e4d04369332af58d6ac98b57d4bce5245366ae5b36f861f44b6e80",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABhElEQVR4nO3XMREAIBADwQcFFNT4l4mLq3YNpLzJuucNAFR2tgQAwgNAzeMBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeACY0gfuNAEGEUyaCgAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "d180ed5fbca080ca6777757fd44a01eb03a963149c6aad520fac1042f5135633",
+  "concept_stage": "concept, not built",
+  "generator": "Codex built-in image generation; labelled native art",
+  "prompt": "Use case: stylized-concept. Draw a professional photoreal spacecraft turnaround sheet for one original fictional Eclipse battleship, Totality. The references are not edit targets: the first is the existing Eclipse family geometry (its exposed open hoop surrounding a separate spine), the second is the previous Split Shield study (only its violet finish, machined surface and two deeply recessed forward firing notches are to be borrowed). Design a new massive warship, not the reference ships. Keep the ring and central spine immediately visible as separate load-bearing masses. A compact heavy spine, deep integrated armor collars and thick, broad, smooth machined violet-black alloy bands with thin etched curved lines. Restrained lavender-white edge light, studio key and gentle fill that make armor faces readable, no bloom and absolutely no green. Pair of short recessed forward emitters with clear line of sight and integrated mounts, single small central point-defense nub, protected core, twin recessed aft drive bells. No long swept slab or wedge, no layered fins, no boxy rectangular panels, no clutter, no naval features, no exposed fragile trusses. No markings or writing. Pure black background. Landscape canvas, three clean rows: top row true 90-degree orthographic TOP with bow to the LEFT. Middle row true orthographic SIDE with bow to the LEFT, no perspective. Bottom row front-above THREE-QUARTER with bow to LEFT foreground. Three complete views, no clipping, three distinct black gutters, no dividers or text. Allocate 39%, 22%, 39% of canvas height to the rows. Use the same design in all three views, same length and ring positions in the two orthographic views. Close framing but leave clean black separation between the silhouettes. Make the overall geometry clear at small scale.\n\nDesign E15-D, Lockring: ONE continuous very wide slightly oval horizontal ring of thick forged violet armor, clearly closed around an independent broad central spine in the top view. The ring stays mostly planar, and is clearly pierced by TWO big crescent-shaped open windows, port and starboard, black through to space; each window should be at least as wide as the spine. The ellipse is blunt and broad at both ends, not a ship-shaped perimeter. The forward arc is broadened and visibly stepped down at the center to form two stout prongs and two deep muzzle notches without breaking the hoop. Small wide radial shoulders tie the spine to the ring at a few obvious locations. Low central command capsule, thick belly and scalloped ring inner walls. This is the heaviest single-frame perimeter defense version.",
+  "edit_prompt": "The existing thick oval Eclipse armor ring and spine are successful. Refine this exact design and camera layout. Close the outer hoop visibly at the bow with a stout shallow curved connecting bridge, leaving TWO separate dark recessed firing notches immediately outside or alongside that bridge, cut into the front edge with fully clear paths to the left. The frontal contour should be blunt squared-off chamfers, no pointed mandibles. Leave the two big black openings around the spine and twin engines intact. In every view make the two bow emitters short dark recessed apertures with a tiny violet rim instead of projecting barrels. Add exactly two low-profile matched Null cannon turret pods mounted on the top of the left/right thick ring shoulders, well behind the bow, level with the center of the ship, with obvious bearings and one short dark forward-facing muzzle on each. They should read as a matched pair from above and sit above the armor lip. Keep the one low central point-defense nub. No other weapons. In the bottom three-quarter make sure the whole ship is visible and there are at least 24 px of black around it. For the side, use true orthographic, no view of the deck or both engines. Leave an obvious black gutter between the three rows. Preserve violet, precise smooth thick machined bands, etched curves and pure black background, no lettering, no other objects.",
+  "reference_files": [
+    "contrib/opus/reviews/paint_v2_2408/D21_23_c170.jpg",
+    "docs/shots/issue-1423-codex/E15-B_full.png"
+  ],
+  "raw_sha256": "627d842522c50ac4acca0ccd35c027022fc44f4dae8c8a80030caea6f8edf1dd",
+  "artwork_native_px": [
+    1536,
+    1024
+  ],
+  "intended_length_hexes": 1.15,
+  "views": [
+    "TOP",
+    "SIDE",
+    "THREE-QUARTER"
+  ]
+}

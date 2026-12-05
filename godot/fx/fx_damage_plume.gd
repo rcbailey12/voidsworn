@@ -5,7 +5,8 @@ extends RefCounted
 const SH := preload("res://fx/fx_shaders.gd")
 const ATLAS := "res://fx/atlases/death/cruiser/vent_"
 const SCORCH_LIFE := 1.0
-const CORE_LIFE := 0.62
+const CORE_LIFE := 0.20
+const LOOK := preload("res://fx/faction_look.gd")
 const HULK_DENSITY := 0.75
 const HULK_WISP_DENSITY := 0.11
 const HULK_SETTLE_S := 60.0
@@ -21,9 +22,67 @@ static func material(fx) -> ShaderMaterial:
 	return m
 
 
+# One baked gas volume, whether a hit washes over the plate, a joint vents,
+# or a wreck leaks. Density and linear size share the same faction setting.
+static func gas(faction: String) -> Color:
+	return LOOK.scorch(faction)
+
+
+static func gas_size(length: float, amount: float) -> float:
+	return length * sqrt(amount)
+
+
+static func set_gas(m: ShaderMaterial, faction: String, length: float, width: float,
+		amount: float, density: float) -> void:
+	var tint := gas(faction)
+	var reach := gas_size(length, amount)
+	var rgb := Vector3(tint.r, tint.g, tint.b)
+	m.set_shader_parameter("colour_sheath", rgb)
+	m.set_shader_parameter("split_wisp_tint", rgb)
+	m.set_shader_parameter("dimensions", Vector2(reach * width, reach))
+	m.set_shader_parameter("density", density * amount)
+
+
+static func puff(fx, faction: String, p: Vector3, axis: Vector3, at: float, length: float,
+		life: float, amount: float, velocity := Vector3.ZERO, density := 0.85, width := 0.9,
+		heated := false, anchor: Node3D = null) -> MeshInstance3D:
+	if amount <= 0.0 or length <= 0.0 or life <= 0.0 or not p.is_finite(): return null
+	var plume: MeshInstance3D
+	var attached := is_instance_valid(anchor) and anchor.is_inside_tree()
+	if attached:
+		plume = MeshInstance3D.new()
+		plume.name = "fx_shared_gas"
+		plume.mesh = fx.pictures().quad
+		plume.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		plume.material_override = material(fx)
+		anchor.add_child(plume)
+		fx.later(at + life, fx.free_effect.bind(weakref(plume)))
+	else:
+		plume = fx.picture("shared_gas", material.bind(fx), "fx_shared_gas")
+		fx.later(at + life, fx.free_picture.bind(weakref(plume), int(plume.get_meta("pic_gen"))))
+	plume.set_meta("fx_picture_kind", "gas")
+	plume.set_meta("gas_root", p)
+	plume.global_position = p
+	plume.extra_cull_margin = length * 2.0 + velocity.length() * life
+	var m := plume.material_override as ShaderMaterial
+	set_gas(m, faction, length, width, amount, density)
+	m.set_shader_parameter("world_velocity", velocity)
+	var direction := axis.normalized() if not axis.is_zero_approx() else Vector3.UP
+	m.set_shader_parameter("axis_local", plume.global_basis.inverse() * direction if attached else direction)
+	m.set_shader_parameter("phase", fposmod(p.dot(Vector3(0.13, 0.71, 0.29)), 1.0))
+	m.set_shader_parameter("born", at)
+	m.set_shader_parameter("life_s", life)
+	m.set_shader_parameter("core_power", 0.0)
+	m.set_shader_parameter("heated_sheath", heated)
+	if heated:
+		var glow := LOOK.core(faction)
+		m.set_shader_parameter("colour_core", Vector3(glow.r, glow.g, glow.b))
+	return plume
+
+
 static func build(fx, parent: Node3D, p: Vector3, axis: Vector3, length: float, form: Form,
 		fac: Dictionary, phase: float, name: String, tint := Color.TRANSPARENT,
-		profile: Profile = Profile.BASE) -> MeshInstance3D:
+		profile: Profile = Profile.BASE, faction := LOOK.FALLBACK) -> MeshInstance3D:
 	var glow: Color = fac.damage_glow if tint == Color.TRANSPARENT else tint
 	var substance: int = fac.wound_kind
 	var width := 0.52
@@ -54,22 +113,21 @@ static func build(fx, parent: Node3D, p: Vector3, axis: Vector3, length: float, 
 			width = 0.43
 			period = 3.4
 			density = HULK_DENSITY
-	var cold := form in [Form.SCORCH, Form.VENT, Form.HULK]
-	var sheath := Color(0.075, 0.085, 0.10) if cold else Color(0.030, 0.026, 0.025)
+	var sheath := LOOK.scorch_for(fac)
 	match substance:
 		1: # Living tissue vents organic mist and a low bioluminescent pulse, never metal fire.
-			sheath = glow * (0.25 if cold else 0.17)
 			power *= 0.42
+			if form == Form.WING: sheath = glow * 0.17
 		2: # Clean pale vapour, with no soot or thermal core.
-			sheath = glow * 0.30
 			power = 0.0
-		3: # Violet ionisation, including in the colder vent.
-			sheath = glow * (0.20 if cold else 0.095)
+		3: # Ionisation takes the wound colour, never flame.
+			if form == Form.WING: sheath = glow * 0.095
+			else: power = 0.0
 	match profile:
 		Profile.ELECTRIC:
 			# Wounds V2's cold electric vent (old sprite kind 26), with no thermal ramp or soot.
-			sheath = glow * 0.18
 			power *= 0.38
+			if form == Form.WING: sheath = glow * 0.18
 		Profile.VIOLET:
 			# The Eclipse wound lights its own buses, without a bright plume over the opening.
 			power *= 0.35
@@ -80,6 +138,11 @@ static func build(fx, parent: Node3D, p: Vector3, axis: Vector3, length: float, 
 	m.set_shader_parameter("core_power", power)
 	m.set_shader_parameter("density", density)
 	m.set_shader_parameter("dimensions", Vector2(length * width, length))
+	if form == Form.HULK:
+		var amount := LOOK.smoke(faction)
+		set_gas(m, faction, length, width, amount, HULK_DENSITY)
+		m.set_shader_parameter("core_power", 0.0)
+		m.set_meta("smoke_amount", amount)
 	m.set_shader_parameter("axis_local", axis.normalized() if axis.length_squared() > 0.0001 else Vector3.UP)
 	m.set_shader_parameter("period", period)
 	m.set_shader_parameter("phase", phase)
@@ -104,7 +167,7 @@ static func build(fx, parent: Node3D, p: Vector3, axis: Vector3, length: float, 
 static func thin_hulk(m: ShaderMaterial, age: float) -> bool:
 	var done := age >= HULK_SETTLE_S
 	var density := HULK_WISP_DENSITY if done else lerpf(HULK_DENSITY, HULK_WISP_DENSITY, smoothstep(0.0, HULK_SETTLE_S, age))
-	m.set_shader_parameter("density", density)
+	m.set_shader_parameter("density", density * float(m.get_meta("smoke_amount", 1.0)))
 	return done
 
 

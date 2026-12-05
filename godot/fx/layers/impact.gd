@@ -1,6 +1,9 @@
 # Issue 2436, the impact layer of the layered weapon effects. Loaded only when VS_LAYER_SPLIT names "impact" or "all"
 # (fx/fx_layers.gd); with the switch off nothing here is parsed and the game is today's.
 extends RefCounted
+
+const PLUME := preload("res://fx/fx_damage_plume.gd")
+const LOOK := preload("res://fx/faction_look.gd")
 #
 # A weapon hit on a hull, judged up close (camera 26) on the heavy families: the macro shell, torpedo and rocket hits,
 # the lance burn and the gauss punch-through. Run 2 (R492, RULEBOOK 6.9a): every visible piece is an authored Blender
@@ -25,10 +28,8 @@ const BOOK := preload("res://fx/layers/book.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
 const SP := preload("res://fx/layers/sparks.gd")   # is_glass only
 
-const NO_SMOKE := {"ithar": true, "deathless": true, "chorus": true}
 const LIFT := 0.45          # world units (times k) a glow sits off the plate, clear of the soft depth fade
 const CORE_LIFE := 0.22     # seconds the contact core holds (full heat cap 0.25)
-const WASH_GAS := {"hegemony": Color(0.30, 0.35, 0.42), "corsair": Color(0.26, 0.23, 0.21), "voidsworn": Color(0.34, 0.31, 0.28)}
 const LOG_CAP := 256
 const WOUND_K := 0.5        # wound glow size against today's heat ring (run 2 look)
 const WOUND_HEAT := 0.5     # and its heat
@@ -204,7 +205,7 @@ static func embers(fx, W, p: Vector3, n: Vector3, T: float, k: float, count: int
 # The hit's heat on the plate. Returns false for today's path (no hull, energy, tissue).
 static func heat_spot(fx, W, p: Vector3, T: float, k: float, size: float, fam: String, px: float, i: float, src,
 		surface_frame = null) -> bool:
-	if src == null or fam == "energy":
+	if not W._surface_hull_present(src) or fam == "energy":
 		return false
 	var response: Dictionary = W._impact_response(src)
 	if response.debris == "drop":
@@ -226,8 +227,9 @@ static func heat_spot(fx, W, p: Vector3, T: float, k: float, size: float, fam: S
 	# (sheets_run2/LW2_lw_torp_close__c26); now about a third the size and half the heat, in the hull's own glow
 	var origin := p if surface else p + wout * LIFT * 0.4 * k
 	if surface: fx.record_surface_origin(src, "hit heat", origin, xf)
+	var attached: bool = W._surface_hull_present(src) and not src.dead and is_instance_valid(src._dmg_root)
 	_draw(fx, "lw_impact_wound", origin, wout, T + 0.03, size * k * WOUND_K * _weight(fx, fam), life,
-		glow, (i if metal else i * 1.2) * calm * WOUND_HEAT, Vector3.ZERO, 1.0, 0.0, px * 0.8, src, true)
+		glow, (i if metal else i * 1.2) * calm * WOUND_HEAT, Vector3.ZERO, 1.0, 0.0, px * 0.8, src, attached)
 	fx.rng.state = st
 	return true
 
@@ -246,9 +248,9 @@ static func star_fracture(fx, target, p: Vector3, n: Vector3, at: float, tint: C
 
 
 # A penetrating or damaging hull hit, after its family recipe ran. k is the recipe's matter scale.
-static func contact(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, k: float) -> void:
-	# Rockets and torpedoes already draw the shared fireball at the contact. No second white core.
-	if lk in ["torp", "rockets"]: return
+static func contact(fx, W, lk: String, _w: int, Tg, tg: Dictionary, T: float, _col: Color, dir: Vector3, k: float) -> void:
+	# These hits already stage the flash, core and gas in _big_hit.
+	if lk in ["torp", "rockets", "star"]: return
 	var c: Dictionary = fx.dstate.get("impact_layer_ctx", {})
 	var hd: Dictionary = c.get("hd", {}) if float(c.get("now", -1.0)) == float(fx.now) else {}
 	# the context stays for this hit's later beats (a critical's afterbeats read the same hit, Codex on PR 2461); the
@@ -270,67 +272,34 @@ static func contact(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		var s: float = (1.8 if torp else (1.1 if lk == "gauss" else 1.0)) * k * wk * 0.55
 		var cpx: float = (22.0 if torp else 12.0) * float(tg.get("tk", 1.0))
 		var origin := p + n * LIFT * k
-		if lk == "star":
-			_draw(fx, "impact", origin, n, T + 0.01, s * 0.7, 0.10, col.lerp(glow, 0.35),
-				0.64 * calm, Vector3.ZERO, 0.23, 0.0, cpx * 0.65, Tg)
-		else:
-			_core(fx, origin, n, T + 0.01, glow, calm, s, cpx, Tg)
-	if lk == "star":
-		_wash(fx, W, Tg, p, n, T, k * wk)
-	elif lk == "gauss":
+		_core(fx, origin, n, T + 0.01, glow, calm, s, cpx, Tg)
+	if lk == "gauss":
 		_gauss_exit(fx, W, Tg, tg, T, k, wk, dir, glow, calm)
 	fx.rng.state = st
 
 
-# One tight puff replaces both the wide metal vapour and the detached wash sheets for torpedoes and rockets.
-static func ordnance_smoke(fx, W, target, tg: Dictionary, at: float, k: float, response: Dictionary) -> void:
+# One rooted gas card for torpedoes, rockets and star torpedoes.
+static func ordnance_smoke(fx, W, target, tg: Dictionary, at: float, k: float, response: Dictionary, star := false) -> void:
 	var kind: int = response.gas_kind
 	if kind == 0 or fx.quality == "low": return
-	var p: Vector3 = tg["p"]
-	var n: Vector3 = tg["n"]
-	var frame = tg.get("surface_frame")
-	var anchor: Node3D = target._dmg_root if target != null and frame is Transform3D else null
 	var wk := _weight(fx, "torp")
-	var width: float = 1.45 * k * wk * fx.unit
-	if target != null: width = minf(width, target.hull.L * 0.18)
+	var width: float = (2.5 if star else 1.45) * k * wk * fx.unit
+	if target != null and not star: width = minf(width, target.hull.L * 0.18)
 	var life := 1.65
-	var drift := n * width * 0.17
-	var puff := PILOT.draw(fx, PILOT.HIT, "smoke", p, n, at, width, life, 0.78,
-		0.0, false, null, anchor, drift, null, true) if kind == 7 else null
-	if puff != null:
-		var mat := puff.material_override as ShaderMaterial
-		var ember: Color = W._impact_color(response, target, Color(1.0, 0.48, 0.12))
-		mat.set_shader_parameter("ordnance_contact", true)
-		mat.set_shader_parameter("metal_mote_tint", ember * 0.74)
-	else:
-		var tint: Color = response.get("mist", Color(0.09, 0.08, 0.08))
-		var size: float = width / fx.unit
-		fx.spr(p, at, life, tint, 0.42, size * 0.6, size, 27 if kind == 7 else kind, drift, 0.7)
-	if frame is Transform3D:
-		fx.record_surface_origin(target, "hit puff", puff.global_position if puff != null else p, frame)
-	W._note(fx, "gas", "torp", drift, n, life)
-
-
-# The star's blast washes over the plate and thins away.
-static func _wash(fx, W, Tg, p: Vector3, n: Vector3, T: float, k: float) -> void:
-	if fx.quality == "low" or NO_SMOKE.has(Tg.faction):
-		return
-	var r := _rng(p, T, 0x3a5)
-	var tg2 := _tangents(n)
-	var gas: Color = WASH_GAS.get(Tg.faction, Color(0.32, 0.30, 0.29))
-	var thin := 0.55 if Tg.faction == "voidsworn" else 1.0
-	var sheets := 5 if fx.quality == "max" else 3
-	var a0 := r.randf() * TAU
-	for j in sheets:
-		var a := a0 + TAU * float(j) / float(sheets) + r.randf_range(-0.4, 0.4)
-		var tang: Vector3 = tg2[0] * cos(a) + tg2[1] * sin(a)
-		var d: Vector3 = (tang + n * 0.32).normalized()
-		var v: Vector3 = d * r.randf_range(2.5, 4.0) * k * fx.unit
-		var life: float = r.randf_range(1.3, 2.0)
-		_draw(fx, "impact", p + n * 0.25 * k + tang * 0.4 * k, d, T + 0.05 + r.randf() * 0.05, 1.0 * k, life, gas,
-			0.35, v, 0.15 * thin, 1.0, 0.0, Tg)
-		W._note(fx, "gas", "torp", v, n, life)
-
+	var faction := str(response.get("faction", LOOK.FALLBACK))
+	var amount := LOOK.smoke(faction)
+	fx.later(at, func l_ordnance_smoke() -> void:
+		var anchor: Node3D = W._refresh_surface_contact(target, tg)
+		var p: Vector3 = tg["p"]
+		var n: Vector3 = tg["n"]
+		var frame = tg.get("surface_frame")
+		var drift := n * PLUME.gas_size(width, amount) * 0.17
+		var puff := PLUME.puff(fx, faction, p, n, at, width, life, amount, drift, 0.55 if star else 0.85,
+			0.9, not star, null if star else anchor)
+		if puff == null: return
+		if frame is Transform3D:
+			fx.record_surface_origin(target, "hit puff", p, frame)
+		W._note(fx, "gas", "torp", drift, n, life))
 
 # The gauss exit wound: the slug's far-side hole glows in the hull's colour and cools, with a baked jet of hot metal
 # shooting out along the slug's line.
@@ -339,14 +308,17 @@ static func _gauss_exit(fx, W, Tg, tg: Dictionary, T: float, k: float, wk: float
 	var ex = tg.get("exit")
 	if not (ex is Dictionary):
 		return
-	var xp: Vector3 = ex["p"]; var xn: Vector3 = ex["n"]
-	_core(fx, xp + xn * LIFT * k, xn, T + 0.05, glow, calm, 0.6 * k * wk, 10.0, Tg)
-	# The old jet bake contains threads. On metal the exit already throws the shared compact droplets.
-	if not W._metal_hit(Tg.faction):
-		_draw(fx, "lw_impact_gauss_jet", xp + xn * 0.1 * k, _out(xn, dir), T + 0.05, 2.2 * k * wk, 0.45, glow.lerp(Color.WHITE, 0.4),
-			2.6 * calm, Vector3.ZERO, 1.0, 1.0, 6.0, Tg)
-	heat_spot(fx, W, xp + xn * 0.12 * k, T + 0.04, k, 0.65, "shell", 6.0, 2.0, Tg)
-
+	var at := T + 0.05
+	fx.later(at, func l_gauss_layer_exit() -> void:
+		W._refresh_surface_contact(Tg, ex)
+		var xp: Vector3 = ex["p"]
+		var xn: Vector3 = ex["n"]
+		_core(fx, xp + xn * LIFT * k, xn, at, glow, calm, 0.6 * k * wk, 10.0, Tg)
+		# The old jet bake contains threads. On metal the exit already throws compact droplets.
+		if not W._metal_hit(Tg.faction):
+			_draw(fx, "lw_impact_gauss_jet", xp + xn * 0.1 * k, _out(xn, dir), at, 2.2 * k * wk, 0.45, glow.lerp(Color.WHITE, 0.4),
+				2.6 * calm, Vector3.ZERO, 1.0, 1.0, 6.0, Tg)
+		heat_spot(fx, W, xp + xn * 0.12 * k, at, k, 0.65, "shell", 6.0, 2.0, Tg, ex.get("surface_frame")))
 
 # The contact core: a short sharp burst of the baked impact gas on the plate, near white in the hull's glow.
 static func _core(fx, p: Vector3, n: Vector3, at: float, glow: Color, calm: float, s: float, px: float, Tg) -> void:

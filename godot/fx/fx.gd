@@ -674,6 +674,8 @@ func late_shader_names() -> Array:
 func _process(delta: float) -> void:
 	if not manual:
 		step(delta)
+		# ShipView can still bob, bank or move after the FX clock runs this frame.
+		_remember_displayed_contacts.call_deferred()
 
 
 var step_count := 0   # fx steps taken (issue 1237: the shared power-down budget is per step, manual tests included)
@@ -734,7 +736,18 @@ func step(delta: float) -> void:
 		else:
 			(pools[k] as POOLS.Pool).flush()
 	pend("lights_pools", t0)
+	if manual:
+		_remember_displayed_contacts()
 	pend("frame_cpu", frame_start)
+
+
+func _remember_displayed_contacts() -> void:
+	for ship: SHIP in ships.values():
+		if not WEAP._surface_hull_present(ship) or not ship.root.is_visible_in_tree():
+			continue
+		var pose := WEAP._contact_frame(ship)
+		if pose.is_finite() and not is_zero_approx(pose.basis.determinant()):
+			ship.last_displayed_contact_frame = pose
 
 
 # Issue 1279: Jolt runs its step jobs on the shared worker lanes and keeps each job in a fixed table (2048) until a
@@ -2348,6 +2361,10 @@ func shield_break(id: String, quad: int, hit_lp := Vector3.INF) -> void:
 
 
 # kill carries the rules weapon and source unit ids, plus the hull-local contact if it was drawn.
+func station_fall(station: Node3D, faction: String) -> void:
+	DEATH.station_fall(self, station, faction)
+
+
 func death(id: String, cause := "blast", kill: Dictionary = {}) -> float:
 	var s: SHIP = ships.get(id)
 	if s == null or s.dead or s.gone:
@@ -2657,7 +2674,12 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 			await get_tree().process_frame
 			if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	mats.append(mat(SH.TEAR, 1))   # issue 462: the dying hull's tear overlay
-	for lname in FX_LAYERS.LAYERS:   # issue 2419 r4: the layers' own picture and plate materials, when on
+	var shared_core = load("res://fx/layers/core.gd")
+	var shared_debris = load("res://fx/layers/debris.gd")
+	mats.append_array(shared_core.warm_mats(self))
+	mats.append_array(shared_debris.warm_mats(self))
+	for lname in FX_LAYERS.LAYERS:
+		if lname in ["core", "debris"]: continue   # issue 2419 r4: the layers' own picture and plate materials, when on
 		var LW = FX_LAYERS.mod(lname)
 		if LW != null and LW.has_method("warm_mats"): mats.append_array(LW.warm_mats(self))
 	# issue 220: the torpedo and rocket bodies (drive glow, star torpedo body, exhaust plume) and the weapon bursts' atlas
@@ -2704,7 +2726,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		var mi = MeshInstance3D.new()
 		mi.mesh = box
 		# The no-pieces pop uses the same pooled quad and stage shader as the normal core flash.
-		if death_cards.has(mats[i]):
+		if death_cards.has(mats[i]) or mats[i].shader.code == shared_core.CORE_BODY:
 			mi.mesh = pictures().quad
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.material_override = mats[i]
