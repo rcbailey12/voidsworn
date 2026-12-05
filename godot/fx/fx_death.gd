@@ -1957,6 +1957,10 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		var mi = m as MeshInstance3D
 		if mi == null or mi.mesh == null or not mi.is_inside_tree():
 			continue
+		# Rupture sheds the flexible organ whole. The fixed recessed wall stays
+		# with the hull, and a precut never copies a skin in its bind pose.
+		if s.hull.drops_from_wreck(mi, s.root):
+			continue
 		# A deferred cut must not bake in the jolt or roll that the death animation already applies.
 		var xf: Transform3D = hull_inv * death_poses[mi] if death_poses.has(mi) else inv * mi.global_transform
 		for si in mi.mesh.get_surface_count():
@@ -4386,8 +4390,14 @@ static func _rupture_anchor(s) -> Dictionary:
 	if not point.is_finite():
 		var hit: Dictionary = s.get_meta("rupture_contact", {})
 		if not hit.is_empty():
+			var hit_sac := int(hit.get("sac", -1))
+			if hit_sac >= 0:
+				return s.hull.flank_contact(hit_sac)
 			return hit
 		point = last[0] if not last.is_empty() else s.hull.c
+	var sac: int = s.hull.flank_contact_near(point)
+	if sac >= 0:
+		return s.hull.flank_contact(sac)
 	var away: Vector3 = point - s.hull.c
 	if away.is_zero_approx():
 		var breach: Dictionary = s._anchor(-1, "a")

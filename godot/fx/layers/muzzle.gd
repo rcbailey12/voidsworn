@@ -92,6 +92,13 @@ static func blast(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float, 
 		3.0)
 
 
+# Wet pressure ring for a fitted Chorus mouth. No smoke, flame or sparks.
+static func thorn(fx, p: Vector3, dir: Vector3, t: float, col: Color, k: float) -> void:
+	var size: float = k * BOOK.size(fx)
+	BOOK.draw(fx, "lw_muzzle_ring", _centred(p, dir, size), dir, t, size, 0.23, col,
+		1.2 * _calm(fx), Vector3.ZERO, 0.65, 1.0, 12.0)
+
+
 # --------------------------------------------------------------------------------------------------- gauss
 
 # Replaces the capacitor coils, muzzle flash, gas ring and lens of the gauss branch in fx_weapons._shot.
