@@ -303,7 +303,7 @@ func _run() -> void:
 		# 4. the ion crawl
 		var r0: int = fx.pools["rib"].emitted
 		var pd0 := _log(s, "power_dip")
-		WEAP._ion_crawl(fx, s, s.to_world(Vector3(0, 2.5, 0)), Vector3.UP, fx.now, Color(0.5, 0.7, 1.0), 1.0)
+		WEAP._ion_crawl(fx, s, {"p": s.to_world(Vector3(0, 2.5, 0)), "n": Vector3.UP}, fx.now, Color(0.5, 0.7, 1.0), 1.0)
 		# issue 1690 (Artoo on PR 1699): the hit's own brownout (hit_power) is the ion dip; the crawl adds none of its own
 		var r1: int = fx.pools["rib"].emitted
 		settle(0.1)
