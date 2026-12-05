@@ -251,7 +251,22 @@ varying float elapsed;
 	vec2 fa =""") \
 		.replace("gas.a * fade * soft *", "gas.a * fade * (pilot_surface ? 1.0 : soft) *") \
 		.replace("keep = clamp(thick.b, 0.0, 1.0);", """keep = clamp(thick.b, 0.0, 1.0);
-	if (impact_fire) {
+	if (impact_fire && split_fire_peak_s > 0.0) {
+		// Keep the flow-warped flame ridges, not the thin gas between them.
+		// The card still reaches the same peak size as the joint opens.
+		float ridge = smoothstep(0.11, 0.43, keep);
+		float cool = smoothstep(0.13, 0.25, elapsed);
+		float hot = smoothstep(0.22, 0.50, keep)
+			* (1.0 - smoothstep(0.055, 0.19, length(UV - 0.5)))
+			* (1.0 - smoothstep(0.095, 0.16, elapsed)) * (1.0 - softened);
+		vec3 flame = metal_fire_color(mix(0.33, 0.62, ridge), mix(0.55, 1.60, ridge));
+		vec3 embers = metal_fire_color(0.28, 0.36 * ridge);
+		ALBEDO = mix(mix(flame, embers, cool) * mix(1.0, 0.46, softened), metal_fire_color(1.0, 3.0), hot);
+		float tongues = smoothstep(0.075, 0.39, gas.a) * mix(0.34, 1.0, ridge);
+		float swell = mix(0.54, 1.0, smoothstep(0.0, split_fire_peak_s, elapsed));
+		// Drop the last embers into the shared vent gas already rising behind this card.
+		gas.a = max(tongues, hot * 0.9) * swell * (1.0 - smoothstep(0.19, 0.36, elapsed));
+	} else if (impact_fire) {
 		// The pilot PNG has pale RGB (and clips red). Use the baked heat and
 		// coverage as data, so the body keeps its faction colour under bloom.
 		float cool = mix(1.0, 0.56, smoothstep(0.14, 0.52, elapsed));
@@ -261,18 +276,6 @@ varying float elapsed;
 		if (ordnance_contact) {
 			ALBEDO = min(ALBEDO, vec3(1.0));
 			gas.a *= 0.76 * (1.0 - smoothstep(0.06, 0.20, elapsed));
-		}
-		if (split_fire_peak_s > 0.0) {
-			// Let the amber body swell as the gap opens. Only the dense, irregular
-			// centre goes yellow-white. Leave the rim and later rolls amber.
-			float swell = mix(0.54, 1.0, smoothstep(0.0, split_fire_peak_s, elapsed))
-				* mix(1.0, 0.65, smoothstep(split_fire_peak_s, 0.40, elapsed));
-			float hot = smoothstep(0.35, 0.62, keep) * gas.a
-				* (1.0 - smoothstep(0.065, 0.19, length(UV - 0.5)))
-				* (1.0 - smoothstep(0.07, 0.17, elapsed)) * (1.0 - softened);
-			vec3 peak_light = metal_fire_color(1.0, 2.8);
-			ALBEDO = mix(ALBEDO, mix(peak_light, vec3(max(peak_light.r, max(peak_light.g, peak_light.b))), 0.65), hot);
-			gas.a *= swell;
 		}
 	} else if (impact_cell_end > 0.0) {
 		// Only the flash is white. Tighten the hottest area and get it off
