@@ -472,12 +472,14 @@ def build(K):
     for m_ in getattr(HP, 'METALLIC', ()):
         if m_ in bpy.data.materials:
             bpy.data.materials[m_].node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = 0.3
-    # ---------- the forged plating, laid last so every mount has claimed its ground (keep-outs) ----------
-    def keep(pc, hd):
-        return any((pc - c).length < r + hd * 0.6 for c, r in K.keepouts)
+    # Same seam depth as the Hammer. The Vigil's close loft stations keep the
+    # installed slat rhythm, and the original face runs keep the deck layout.
+    def keep(pc, reach):
+        # Reserve the full plate footprint plus the lip and rivet height.
+        return any((pc - c).length < r + reach + 0.024 for c, r in K.keepouts)
     for nm_, rs_, spec in plate_jobs:
         acc, (RV, RF), laid = HP.forged_plates(rs_, spec['faces'], spec['size'], spec['thick'], spec['mats'], seed=spec['seed'], keep=keep,
-                                               tri=spec.get('tri', False), closed=spec.get('closed', True), unit=0.6)
+                                               tri=spec.get('tri', False), closed=spec.get('closed', True), unit=0.78)
         for m_, (V_, F_) in acc.items():
             if V_:
                 K._obj('S10_%s_plates_%s' % (nm_, m_), V_, F_, m_, grp='hull')

@@ -150,37 +150,29 @@ def pair(k, read=False):
 SCALE = 1.0          # every size below is in ship lengths (the recipe's frame: the ship is 1.0 long)
 LAYERS = dict(
     ao_short=.004, ao_long=.025, edge_radius=.0018, edge_gain=24.0,
-    # Sunward iron stays free of visible grain. The shared satin coat varies in roughness.
-    side_dark=.25, grain_scale=260.0, mottle_scale=40.0, grain=0.0,
+    # Fine forged-metal texture is normal-only, not pale wear speckle.
+    side_dark=.25, grain_scale=395.0, mottle_scale=40.0, grain=.82,
     rough=.33, metal=.55, wear=1.0, grime=.55, ao_dark=.90, red_tone=0.0,
     rough_floor=.22, bare_roughness=.16, rough_grain=.12, coat_roughness=.18,
     cavity_roughness=.22, scuff_roughness=.30, recess_streaks=1.0, plate_tone_range=.08,
-    # R540: panel_nodes owns the fore-to-aft forged courses.
-    patch_big=(.070, .038, .028), patch_small=(.030, .018, .014), patch_over=(.060, .036, .026), patch_over_share=.08,
-    patch_region=3.0, patch_seam=.0014, seam_dark=.90,
-    # R243 (Ryan, Nov 13 2026: "Sunward could have more triangle sleek panels"; a hull's order follows its faction's lore): the
-    # Sunward plates are FORGED, not scavenged, so their order is deliberate and stays exact. patch_warp, patch_band and
-    # patch_split are 0 and stay 0: the uneven warped grid is the Hullbreakers' opt-in only (R240, PR 682), never "fix" this order
-    # into warp. panel_nodes follows modeled plate islands and draws the Sunward pattern on exposed shell fields, so the
-    # shared _grid never sees these zeros.
-    patch_warp=0, patch_band=0, patch_split=0,
+    # R540: the long tapered courses and rib rivets are forged_plates meshes.
+    parts_patchwork=1.0,
     cavity_pow=1.6, wear_lo=.22, wear_hi=.46,
-    scuff=.35, scuff_size=.050,
-    rivets=1, rivet_pitch=.011, rivet_band=(.0012, .0040),               # sunward.md 4: rivet lines are the trim, pitch .011
-    rivet_set=.0016, rivet_head=.0026,                                    # the painted rivet rows along the plates' long edges
+    scuff=.24, scuff_size=.050, scuffs_on_edges=True,
+    rivets=0,                                                        # rivet rows belong to the forged mesh
     trim_size=dict(), trim_aspect=dict(),
     streak_scale=4.0, streak_stretch=60.0, rust_blot=26.0,                # never rust (every zone's rust is 0)
     grime_z=(-.12, -.04), soot_x=(-.50, -.30), soot_aft=.30,              # soot gathers low and toward the ember bells
-    wear_scale=50.0, wear_patch=3.0, bump_distance=.0008, bump_strength=.50, panel_relief=1.30,
+    wear_scale=50.0, wear_patch=3.0, bump_distance=.0008, bump_strength=.50,
 )
 
 
 def hull_bump_distance(length_world):
-    """Give battleship-sized Sunward hulls more relief."""
-    # The bake uses a unit-length hull, so the capital's long armour fields
-    # otherwise read too flat. Hearth passed with the base depth. Keep that
-    # depth below the battleship band and on older bakes with no sheet length.
-    return LAYERS['bump_distance'] * (1.28 if length_world >= 21.0 else 1.0)
+    """Keep the iron's existing microfinish legible on large unit-length bakes."""
+    # No seams, rivets or steps in this normal. They are in forged_plates.
+    # The tangent bake needs its own depth because it cannot count mesh walls.
+    large_hull = min(1., max(0., (length_world - 7.) / 7.5))
+    return LAYERS['bump_distance'] * (1. + .75 * large_hull)
 
 
 # Grime is carbon soot (GRIME below), with rust 0 everywhere. Recesses keep a rougher coat than exposed iron.
@@ -218,8 +210,7 @@ PART_FAMILIES = dict(gun='worked', engine='worked', radiator='worked')
 SURFACE_DUTIES = dict(siron='panel', siron2='recess', sworn='band', dark='recess')
 for (_kind, _zone), _part_zone in ZONE_BY_KIND.items():
     SURFACE_DUTIES[_part_zone] = dict(siron='machinery', siron2='recess', sworn='edge')[_zone]
-BARE = lin(wear_tone(CONCEPT['wear'][1]))   # the wear tone, dulled bright iron (the shared wear and scuff layers and the
-#                                              rivet heads mix toward it), after the R258 wear step
+BARE = lin(wear_tone(CONCEPT['wear'][1]))
 GRIME = lin(CONCEPT['soot'][0])       # carbon soot
 RUST = RUST_DARK = GRIME              # read by the shared rust layer only where a zone has rust, and no Sunward zone has
 
@@ -252,59 +243,23 @@ def authored_panel_mesh(obj):
     return '_plates_' in obj.name
 
 
-def _zone_of(nt):
-    """the zone of the material this node tree belongs to (the shared stack names it ps_<zone>_<group>)"""
-    for m in bpy.data.materials:
-        if m.node_tree is not None and m.node_tree == nt:
-            return m.name[3:].rsplit('_', 1)[0] if m.name.startswith('ps_') else m.name
-    return ''
-
-
 def panel_nodes(c, col, amount, families=None, cells=None):
-    """R540: fore-to-aft iron courses and rivet rows, no checkerboard or over-plates."""
-    from paint_stack import node, math_, mixc, mulc, ramp, surface_line
+    """Keep the satin iron values and shade only modeled plates and recesses."""
+    from paint_stack import node, math_, mixc, mulc, ramp
+
     nt = c.nt
-    n = node(nt, 'ShaderNodeSeparateXYZ')
-    nt.links.new(c.geo.outputs['Normal'], n.inputs[0])
-    deck = ramp(nt, math_(nt, 'SUBTRACT', math_(nt, 'ABSOLUTE', n.outputs[2]),
-                          math_(nt, 'ABSOLUTE', n.outputs[1])), -.12, .12)
-    width = cells[0][1] if cells else .026
-    d_y, seam_y = surface_line(c, c.y, width, .0016, axis=1, phase=.5)
-    d_z, seam_z = surface_line(c, c.z, width * .8, .0016, axis=2, phase=.5)
-
-    def on_facet(top, flank):
-        return math_(nt, 'ADD', math_(nt, 'MULTIPLY', top, deck),
-                     math_(nt, 'MULTIPLY', flank, math_(nt, 'SUBTRACT', 1, deck)))
-
-    seam = laid_line = on_facet(seam_y, seam_z)
-    d = on_facet(d_y, d_z)
-    # Recessed welds between long lengths, not equal rows of transverse panel edges.
-    _, splice = surface_line(c, c.x, .22, .0012, axis=0, phase=.5)
-    seam = math_(nt, 'MAXIMUM', seam, math_(nt, 'MULTIPLY', splice, .55))
-    dx, _ = surface_line(c, c.x, LAYERS['rivet_pitch'], LAYERS['rivet_set'], phase=.5)
-    dv = math_(nt, 'SUBTRACT', d, .0035)
-    rr = math_(nt, 'SQRT', math_(nt, 'ADD', math_(nt, 'MULTIPLY', dx, dx), math_(nt, 'MULTIPLY', dv, dv)))
-    hr = LAYERS['rivet_head'] / 2
-    head = math_(nt, 'SUBTRACT', 1, ramp(nt, rr, hr * .55, hr))
-    ring = math_(nt, 'MULTIPLY', ramp(nt, rr, hr * .55, hr),
-                 math_(nt, 'SUBTRACT', 1, ramp(nt, rr, hr, hr * 1.6)))
-    seam = math_(nt, 'MAXIMUM', seam, math_(nt, 'MULTIPLY', ring, .55))
-    if cells is None:
-        plates = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY',
-                      attribute_name='ps_authored_panels').outputs['Fac']
-        exposed = math_(nt, 'SUBTRACT', 1, plates)
-        seam = math_(nt, 'MULTIPLY', seam, exposed)
-        # Shallow lengthwise tooling remains on modeled strakes, without
-        # drawing a second coat of dark seams or repeating the rivets.
-        rolled = math_(nt, 'MULTIPLY', laid_line, math_(nt, 'MULTIPLY', plates, .55))
-        c.seam_normal = math_(nt, 'MULTIPLY', math_(nt, 'MAXIMUM', seam, rolled), amount, clamp=True)
-        head = math_(nt, 'MULTIPLY', head, exposed)
-        island = c.geo.outputs['Random Per Island']
-        shade = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', 1, island), LAYERS['plate_tone_range'])
-        col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', plates, shade)))
-        c.plate_rand = island
-    col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', head, .30))
-    return col, math_(nt, 'MULTIPLY', seam, amount, clamp=True)
+    plates = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY',
+                  attribute_name='ps_authored_panels').outputs['Fac']
+    island = c.geo.outputs['Random Per Island']
+    # A small value change per real plate, not alternating blocks of paint.
+    span = LAYERS['plate_tone_range']
+    step = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', island, .5), span)
+    col = mulc(nt, col, math_(nt, 'ADD', 1, math_(nt, 'MULTIPLY', plates, step)))
+    # Keep soot at the actual occluded seats. The shared bevel mask already
+    # puts the wear on the raised lips, with no painted seam or height layer.
+    cavity = math_(nt, 'MULTIPLY', ramp(nt, c.ao, .96, .83), .3 * amount)
+    col = mixc(nt, col, GRIME, cavity)
+    return col, None
 
 
 # ------------------------------------------------------------------------------------------------------------ the light
@@ -689,14 +644,9 @@ def _tile_noise(n, k, rng):
 
 
 def trim_sheet():
-    """the faction's trim tiles, each RGBA in 0..1 (alpha is the tile's mask and height): drawn here (own work). Forged domed
-    rivets (a round head, a thin dark ring), and scuffs wiped along the ship: few, short, never chips of colour"""
+    """Scuffs wiped along the ship: few, short, never chips of colour."""
     rng = np.random.default_rng(756)
     T = {}
-    n = 128; y, x = np.mgrid[0:n, 0:n]; r = np.hypot(x - n / 2, y - n / 2) / (n * .15)
-    dome = np.clip(1 - r * r, 0, 1); ring = np.clip(1 - np.abs(r - 1.12) * 3.5, 0, 1)
-    a = np.clip(dome + ring * .45, 0, 1); col = np.stack([.28 + .32 * dome] * 3, -1) * (1 - ring[..., None] * .6)
-    T['rivets'] = np.dstack([col, a])
     n = 512; m = np.zeros((n, n), np.float32)
     for _ in range(140):
         L = rng.uniform(12, 110); th = rng.normal(0, .18) + (math.pi / 2 if rng.random() < .15 else 0)
@@ -728,7 +678,7 @@ def write_textures(folder, rows, decals):
     png(os.path.join(folder, 'sunward_trim.png'), _sheet_image(rows))
     png(os.path.join(folder, 'sunward_decals.png'), decals)
     src = 'own work, drawn by tools/blender/kits/voidsworn/stack.py and dedicated CC0 (no downloaded asset)'
-    lines = [dict(file='sunward_trim.png', source=src, licence='CC0', used='trim sheet: forged rivets, scuffs (rows: ' + ', '.join(rows) + ')'),
+    lines = [dict(file='sunward_trim.png', source=src, licence='CC0', used='trim sheet: scuffs (rows: ' + ', '.join(rows) + ')'),
              dict(file='sunward_decals.png', source=src, licence='CC0', used='decal atlas: half-sun crest, spine line, deck row numbers, heat-shed marks, hull number, hatch stencils, deck-edge ticks')]
     lp = os.path.join(os.path.dirname(folder.rstrip('/\\')), 'licences.json')
     old = json.load(open(lp, encoding='utf-8')).get('textures', []) if os.path.exists(lp) else []
