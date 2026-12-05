@@ -4,6 +4,7 @@ const RUPTURE := preload("res://fx/layers/rupture.gd")
 ## Closed pieces with a shared index layout, drawn by one MultiMesh.
 ## Each control point is (x, bend height, z, half thickness), ordered around the cap centre.
 
+const LOOK := preload("res://fx/faction_look.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const PLATE := 0
@@ -169,10 +170,11 @@ static func _add_face(vertices: PackedVector3Array, normals: PackedVector3Array,
 
 # The hull BVH keeps the shipping mesh's triangle order. Resolve its hit back to the
 # original part. Chorus scutes use the live paint on that part with their own chitin shading.
-static func source(target, at: Vector3, normal: Vector3, live := false) -> Dictionary:
+static func source(target, at: Vector3, normal: Vector3, live := false, frame = null) -> Dictionary:
 	if target == null or target.hull.tm == null:
 		return {}
-	var inv: Transform3D = target.xf().affine_inverse()
+	var pose: Transform3D = frame if frame is Transform3D else target.xf()
+	var inv := pose.affine_inverse()
 	var p := inv * at
 	var out := (inv.basis * normal).normalized()
 	var finish := _source_at(target, p, out, live)
@@ -259,7 +261,7 @@ static func _finish_hit(target, hit: Dictionary, live: bool) -> Dictionary:
 		elif material is ShaderMaterial and material.has_meta("fx_hull_source"):
 			paint = material.get_meta("fx_hull_source") as BaseMaterial3D
 			shader = material
-	if paint == null or (shader == null and paint.albedo_texture == null): return {}
+	if paint == null: return {}
 	var arrays: Array = target.arrays_of(row["mesh"], int(row["surface"]))
 	return _finish(row["mi"].global_transform.basis, arrays, paint, patch["corners"], patch["point"], shader)
 
@@ -276,8 +278,8 @@ static func warm_source(target) -> void:
 static func _finish(world: Basis, arrays: Array, material: BaseMaterial3D, corners: Vector3i, at: Vector3,
 		live: ShaderMaterial = null) -> Dictionary:
 	var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV] if arrays[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
-	if uv.is_empty():
-		return {}
+	if uv.is_empty() or material.albedo_texture == null:
+		return material_finish(material)
 	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
 	var a := corners.x
@@ -316,6 +318,67 @@ static func _finish(world: Basis, arrays: Array, material: BaseMaterial3D, corne
 		"v": (across_uv * scale).limit_length(0.4), "tint": tint.srgb_to_linear(),
 		"finish": Vector4(material.roughness, material.metallic, material.metallic_specular, 1.0 if maps[1] != null else 0.0),
 		"normal_scale": material.normal_scale if material.normal_enabled else 0.0, "slot": -1}
+
+
+# A solid authored material is still a live finish. Only missing source
+# geometry/material/atlas capacity falls through to the faction palette.
+static func material_finish(material: BaseMaterial3D) -> Dictionary:
+	return {"maps": [null, null, null], "tint": material.albedo_color.srgb_to_linear(),
+		"uv": Vector2.ZERO, "u": Vector2.ZERO, "v": Vector2.ZERO, "normal_scale": 0.0,
+		"finish": Vector4(material.roughness, material.metallic, material.metallic_specular, 0.0), "slot": -1}
+
+
+static func fallback_paint(faction: String) -> Color:
+	var look := LOOK.of(faction)
+	return look.get("fragment_paint", LOOK.ichor(faction) if faction == "chorus" else LOOK.core(faction))
+
+
+# The break and its later beats may be in a moving wreck frame or outlive
+# the original node. Save the first live hit patch while that node still exists.
+static func death_source(ship, p: Vector3, n: Vector3, frame = null) -> Dictionary:
+	var saved: Dictionary = ship.get_meta("death_debris", {})
+	if ship.has_meta("death_hidden"):
+		return saved.get("surface_finish", {}).duplicate()
+	var finish := source(ship, p, n, true, frame)
+	if not finish.is_empty(): return finish
+	return saved.get("surface_finish", {}).duplicate()
+
+
+# Stations are board props, not live ShipViews. Sample actual authored
+# triangles and their active materials without inventing a victim ship.
+static func station_sites(station: Node3D, count: int) -> Array[Dictionary]:
+	var meshes: Array[Node] = station.find_children("*", "MeshInstance3D", true, false)
+	if station is MeshInstance3D: meshes.push_front(station)
+	meshes.sort_custom(func(a: MeshInstance3D, b: MeshInstance3D) -> bool:
+		return _world_span(a) > _world_span(b))
+	var sites: Array[Dictionary] = []
+	for node in meshes:
+		var mi := node as MeshInstance3D
+		if mi.mesh == null: continue
+		for i in mi.mesh.get_surface_count():
+			var material := mi.get_active_material(i) as BaseMaterial3D
+			if material == null: continue
+			var arrays := mi.mesh.surface_get_arrays(i)
+			var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+			var triangles := (indices.size() if not indices.is_empty() else v.size()) / 3
+			if triangles < 1: continue
+			for j in count - sites.size():
+				var t := mini(roundi((j + 0.5) * triangles / count), triangles - 1) * 3
+				var a := indices[t] if not indices.is_empty() else t
+				var b := indices[t + 1] if not indices.is_empty() else t + 1
+				var c := indices[t + 2] if not indices.is_empty() else t + 2
+				var point := (v[a] + v[b] + v[c]) / 3.0
+				var axis := (mi.global_basis * (v[c] - v[a])).cross(mi.global_basis * (v[b] - v[a])).normalized()
+				if axis.is_zero_approx(): continue
+				sites.append({"p": mi.to_global(point), "n": axis,
+					"finish": _finish(mi.global_basis, arrays, material, Vector3i(t, t + 1, t + 2), point)})
+			if sites.size() >= count: return sites
+	return sites
+
+
+static func _world_span(mi: MeshInstance3D) -> float:
+	return (mi.get_aabb().size * mi.global_basis.get_scale().abs()).length_squared() if mi.mesh != null else 0.0
 
 
 static func finish_maps(material: BaseMaterial3D) -> Array:
@@ -403,6 +466,7 @@ class Pool:
 		if finish.is_empty():
 			return
 		var maps: Array = finish["maps"]
+		if maps[0] == null: return
 		var available := -1
 		for i in _slots.size():
 			if _slots[i] == maps:

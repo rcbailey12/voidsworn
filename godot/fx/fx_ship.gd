@@ -766,6 +766,14 @@ func update(fx, dt: float) -> void:
 		_shield_mi.visible = fx.now < _shield_until or fx.now < _ion_until or (_route_on != Vector4.ZERO and not dead and not gone)
 
 
+func stop_dead_drive(clock) -> void:
+	engine_level = 0.0
+	_eng_cur = 0.0
+	remove_meta("death_flare_until")
+	if clock != null:
+		_write_engine_gate(clock, 0.0)
+
+
 func _write_engine_gate(fx, gate: float) -> void:
 	if _eng_mat == null:
 		return

@@ -91,7 +91,7 @@ shader_type spatial;
 render_mode shadows_disabled;
 global uniform float scene_t;
 uniform sampler2D chitin_map : source_color, filter_linear_mipmap;
-uniform sampler2D hull_paint : source_color, filter_linear_mipmap;
+uniform sampler2D hull_paint : source_color, hint_default_white, filter_linear_mipmap;
 uniform vec3 paint_tint;
 uniform vec2 paint_uv;
 uniform vec2 paint_u;

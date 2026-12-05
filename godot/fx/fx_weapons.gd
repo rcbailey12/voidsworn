@@ -2585,8 +2585,7 @@ const IMPACT_RESPONSE := {
 	"metal": {"fire_body": true, "gas_kind": 7, "debris": "plate", "hot_plate": true},
 	"hegemony": {"fire_body": true, "gas_kind": 7, "debris": "plate", "faction_glow": true},
 	"glass": {"fire_body": false, "gas_kind": 0, "debris": "glass", "faction_glow": true, "prism": 1.0},
-	"bio": {"fire_body": false, "gas_kind": 20, "debris": "drop", "tint": Color(0.72, 0.86, 0.27),
-		"mist": Color(0.32, 0.38, 0.15)},
+	"bio": {"fire_body": false, "gas_kind": 20, "debris": "drop"},
 	"obsidian": {"fire_body": true, "gas_kind": 0, "debris": "plate", "faction_glow": true},
 }
 const METAL_EMBER := Color(0.42, 0.07, 0.02)
@@ -2632,7 +2631,10 @@ static func _metal_motes(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k:
 
 
 static func _response_for(faction: String) -> Dictionary:
-	return IMPACT_RESPONSE[faction if faction == "hegemony" else HULL.target_substance(faction)]
+	var response: Dictionary = IMPACT_RESPONSE[faction if faction == "hegemony" else HULL.target_substance(faction)]
+	if faction == "chorus":
+		return response.merged({"faction": faction, "tint": FLOOK.ichor(faction), "mist": FLOOK.scorch(faction)})
+	return response.merged({"faction": faction})
 
 
 static func _impact_color(response: Dictionary, target, fallback: Color) -> Color:
@@ -2651,18 +2653,10 @@ static func _impact_flash(fx, target, p: Vector3, n: Vector3, T: float, k: float
 
 static func _impact_gas(fx, p: Vector3, n: Vector3, T: float, k: float, col: Color, count: int,
 		size: float, fam: String, alpha: float, response: Dictionary, axis := Vector3.ZERO, surface_src = null, surface_frame = null) -> void:
-	if int(response.gas_kind) == 7 and fx.quality != "low":
-		var aim := n if axis.is_zero_approx() else (n + axis.normalized()).normalized()
-		var life := 2.30 if fam == "torp" else 1.18
-		var vapour := PILOT.draw(fx, PILOT.HIT, "smoke", p, aim, T, size * k * fx.unit, life,
-			clampf(alpha * 2.0, 0.36, 0.82), 0.0, false, null, null, aim * 0.25 * k * fx.unit, null, true)
-		if vapour != null:
-			if surface_src != null: fx.record_surface_origin(surface_src, "hit puff", vapour.global_position, surface_frame)
-			for j in count:
-				_note(fx, "gas", fam, aim * k * fx.unit, n, life)
-			return
-	var LY = LAYERS.mod("smoke")   # issue 2419 smoke layer
-	if surface_src == null and LY != null and LY.impact_gas(fx, p, n, T, k, col, count, size, fam, alpha, response, axis):
+	var smoke = load("res://fx/layers/smoke.gd")
+	if smoke.impact_gas(fx, p, n, T, k, col, count, size, fam, alpha, response, axis):
+		if surface_src != null:
+			fx.record_surface_origin(surface_src, "hit puff", p, surface_frame)
 		return
 	var kind: int = response.gas_kind
 	if kind != 0:
@@ -3184,7 +3178,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 			if (not tg.get("pilot_cards", true) or PILOT.draw(fx, PILOT.HIT, "scorch", p, n, T, width, 1.28, 1.0,
 					0.0, false, Tg, Tg._dmg_root, Vector3.ZERO, null, true) == null) and not Tg.dead:
 				_heat_spot(fx, p, T, matter_k, width, "shell", 6.0, 2.0, Tg)
-	elif LI0 != null:   # issue 2436: the optional contact core, star wash and gauss exit wound
+	elif LI0 != null:   # issue 2436: the optional contact core and gauss exit wound
 		LI0.contact(fx, load("res://fx/fx_weapons.gd"), lk, w, Tg, tg, T, col, dir, matter_k)
 	if crit:
 		if bio:
@@ -3787,7 +3781,7 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 	var shape := Vector2(fx.rng.randf_range(0.9, 1.25), fx.rng.randf_range(0.85, 1.1))
 	var fire_delay := 0.012
 	for body in [false, true]:
-		if body and (flash_only or (not response.fire_body and not tight)):
+		if body and (flash_only or response.debris == "drop" or (not response.fire_body and not tight)):
 			continue
 		var rel: String = ("weapons/impact/" if torpedo else "weapons/macro/") + ("impact_" if body else "flash_")
 		var at: float = T + (fire_delay if body else 0.0)
@@ -3816,27 +3810,26 @@ static func _staged_hit(fx, src, p: Vector3, T: float, torpedo: bool, ks := 1.0,
 			var duration: float = (0.30 if energy else (0.65 if torpedo else 0.46)) if body else (1.2 if lift else ((0.50 if torpedo else 0.42) if soft else life))
 			if not surface_hit.is_empty():
 				fx.record_surface_origin(src, "hit fireball" if body else "hit flash", origin, frame)
-			if tight:
-				duration = ORDNANCE_FIRE_LIFE if body else life
-				var px := body_px if body else flash_px
-				var pic := PILOT.impact_blast(fx, src, origin, normal, at, px * DEATH.STAGING_UNITS_PER_PIXEL,
-					px, duration, soft, body, frame, anchor, false, true)
+			if tight and not body:
+				var pic := PILOT.impact_blast(fx, src, origin, normal, at, extent,
+					flash_px, life, soft, false, frame, anchor, false, true)
 				if pic != null:
-					if not body:
-						(pic.material_override as ShaderMaterial).set_shader_parameter("metal_mote_tint", contact)
+					(pic.material_override as ShaderMaterial).set_shader_parameter("metal_mote_tint", contact)
 					return
-			if pilot_cards:
+			if pilot_cards and (not body or not clean and PILOT.death_key(src) == PILOT.SUNWARD):
 				var share := PILOT.IMPACT_FIRE_SHARE if body else 1.0
 				var pic := PILOT.impact_blast(fx, src, origin, normal, at, pilot_world * share, pilot_px * share,
 					PILOT.HIT_FLAME_LIFE if body else duration, soft, body, frame, anchor)
 				if pic != null: return
 			if body and star_cap:
 				duration = 0.14
-			if body and not star_cap and not tight:
-				var LYC = preload("res://fx/fx_layers.gd").mod("core")   # issue 2419: the core layer's fire body (off: nothing)
-				if LYC != null:
-					LYC.hit_body(fx, src, origin, normal, at, duration, body_px, soft, (1.0 if soft else 3.8), contact, energy, flash_px, frame)
-					return
+			if body:
+				if tight: duration = ORDNANCE_FIRE_LIFE
+				var profile := "star" if star_cap else ("tight" if tight else ("" if LAYERS.on("core") else "staged"))
+				load("res://fx/layers/core.gd").hit_body(fx, src, origin, normal, at, duration, body_px, soft,
+					1.0 if soft else 3.8, contact, energy, flash_px, frame, profile,
+					0.0, Vector3.ZERO, FLOOK.FALLBACK, "", 0.0, anchor if tight else null)
+				return
 			var mi: MeshInstance3D = fx.picture("impact|" + rel, func() -> ShaderMaterial: return hull_impact_material(fx, rel),
 				"fx_staged_body" if body else "fx_staged_flash")
 			mi.set_meta("fx_picture_kind", "impact" if body else "flash")
@@ -3920,11 +3913,12 @@ static func _big_hit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, sta
 				fx.spr(p + n * 0.3 * k, T + 0.04 + j * 0.014, 0.55, tint, 2.6, 0.78 * k, 0.24 * k,
 					16, ray * fx.rng.randf_range(16.0, 30.0) * k, 0.75, 0.0, 0.0, 15.0)
 			fx.spr(p + n * 0.4 * k, T + 0.12, 0.50, tint, 1.6, 1.8 * k, 0.5 * k, 13, Vector3.ZERO, 0.0, 0.0, 0.0, 23.0)
-	else:
-		if impact_layer != null and lk in ["torp", "rockets"]:
-			impact_layer.ordnance_smoke(fx, load("res://fx/fx_weapons.gd"), Tg, tg, T + 0.08, k * m, response)
-		else:
-			_impact_gas(fx, p + n * 0.3 * k, n, T + 0.08, k, Color(0.36, 0.34, 0.33), 3, 4.5 * m, "torp", 0.30, response)
+	if layered:
+		impact_layer.ordnance_smoke(fx, load("res://fx/fx_weapons.gd"), Tg, tg, T + 0.08, k * m, response, star)
+	elif not star:
+		var gas_tint := FLOOK.scorch(str(response.get("faction", FLOOK.FALLBACK)))
+		_impact_gas(fx, p + n * 0.3 * k, n, T + 0.08, k, gas_tint, 3, 4.5 * m, "torp", 0.30, response)
+	if not star:
 		_heat_spot(fx, p if surface else p + n * 0.3 * k, T + 0.1, k, 1.6 * m, "torp", 12.0 * m, 1.8, Tg, frame)
 	fx.dst(p, T, 0.18, k, HIT_DISTORT_REACH * k, 0, 0.10 if layered else 0.28)
 	if not hero_torp:
@@ -3937,7 +3931,8 @@ static func _crit(fx, Tg, tg: Dictionary, T: float, k: float, col: Color, w := 2
 	var response := _impact_response(Tg)
 	# This extra beat belongs to the opened target, not the incoming round. Non-metal crits only use the clean,
 	# tinted contact pass, never the raw orange bake, the warm glass ricochet tint, or the heated metal vent.
-	var glow: Color = Tg.fac.damage_glow if Tg != null else col
+	# Chorus uses the wet contact's muted ichor, not its legacy wound glow.
+	var glow: Color = response.get("tint", Tg.fac.damage_glow if Tg != null else col)
 	var ordnance: bool = tg.get("ordnance_surface_hit", false)
 	var frame = tg.get("surface_frame")
 	var surface := frame is Transform3D

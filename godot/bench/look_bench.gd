@@ -1362,7 +1362,10 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			if not T.hull.craft.is_empty():
 				_cam(T.hull.craft[0].global_position, r)
 	var anchors := {"fire": t_ev, "event": t_ev, "impact": t_ev + (float(impacts[0]) if impacts.size() > 0 else 0.6)}
-	var fatal_at := float(anchors["impact"]) + 0.90 if fatal != "" else INF
+	var fatal_at := float(anchors["impact"]) + float(row.get("fatal_after_impact", 0.90)) if fatal != "" else INF
+	var sync_after: Variant = row.get("sync_after_impact")
+	var wound_at := float(anchors["impact"]) + float(row.get("wound_after_impact", 0.50)) if sync_after is Dictionary else INF
+	anchors["wound"] = wound_at
 	# Issue 504: a row may fire a second volley from A at T during the event ("also": [seconds after the event, kind,
 	# weapon]), for example a torpedo landing on a dying capital; the "also" anchor is that volley's first impact.
 	var also: Array = row.get("also", [])
@@ -1452,6 +1455,9 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			_cam(track_p + Vector3(float(fo[0]), 0.0, float(fo[1])), r)
 		elif what == "wing" and is_instance_valid(A) and A.hull != null and A.hull.has_method("step"):
 			A.hull.step(STEP)
+		if fx.now + 1e-4 >= wound_at:
+			wound_at = INF
+			fx.sync_ship("T", sync_after)
 		if fx.now + 1e-4 >= fatal_at:
 			fatal_at = INF
 			if cut != "":

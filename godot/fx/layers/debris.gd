@@ -2,7 +2,7 @@ extends RefCounted
 
 const PILOT := preload("res://fx/layers/pilot.gd")
 # Issue 2419, layer-split effects experiment: the DEBRIS layer (thrown matter: hull fragments, plates, chips and shards).
-# Loaded only when VS_LAYER_SPLIT includes "debris" (fx/fx_layers.gd); with the switch off nothing here runs.
+# Hit debris is optional. Death fragments and their pooled plate finish stay shared with the layer switch off.
 #
 # What it changes, all inside today's pools (no new nodes, no lights, no flashes):
 #   hit_debris   heavy and ordinary hull hits (fx_weapons.gd _throw_debris): a graded throw instead of one even handful,
@@ -14,6 +14,8 @@ const PILOT := preload("res://fx/layers/pilot.gd")
 #                faction rim, dark; Glasswright plates match the hull and catch light briefly on the cut edge.
 # It draws from its own random sequence, so the other layers' random draws stay the same with this layer on.
 
+const LOOK := preload("res://fx/faction_look.gd")
+const HULL := preload("res://fx/fx_hull.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const RUPTURE := preload("res://fx/layers/rupture.gd")
@@ -24,8 +26,15 @@ render_mode cull_disabled, fog_disabled;
 global uniform float scene_t;
 global uniform float fx_gain;
 instance uniform float spawn_t = -100.0;
-instance uniform vec3 rim_col = vec3(1.0, 0.34, 0.05);
-instance uniform vec3 paint = vec3(0.2, 0.21, 0.22);
+instance uniform vec3 rim_col = vec3(0.0);
+instance uniform vec3 paint = vec3(0.0);
+instance uniform vec3 cut_col = vec3(0.0);
+instance uniform vec3 scorch_col = vec3(0.0);
+instance uniform vec4 chart_u = vec4(0.0);
+instance uniform vec2 chart_v = vec2(0.0);
+instance uniform vec2 finish = vec2(0.64, 0.4);
+uniform bool textured = false;
+uniform sampler2D hull_color : source_color, filter_linear_mipmap, repeat_enable;
 instance uniform float glass = 0.0;
 varying vec3 lp;
 varying float rim;
@@ -42,12 +51,15 @@ void fragment() {
 	float age = max(scene_t - spawn_t, 0.0);
 	float g = en(lp * 9.0);
 	float edge_n = en(lp * 5.0 + 3.0);
+	vec2 chart = chart_u.xy + lp.x * chart_u.zw + lp.z * chart_v;
+	vec3 skin = paint * (textured ? texture(hull_color, chart).rgb : vec3(1.0));
+	vec3 base = mix(skin, cut_col, smoothstep(0.80, 1.0, rim));
 	if (glass > 0.5) {
 		// a pane of pearl glass: smooth, bright where it faces the light, a rainbow fringe at grazing angles, and the
 		// stored light inside fading slowly from the torn edge inward (never orange)
 		float fres = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 3.0);
 		vec3 spectral = clamp(abs(fract(fres * 1.4 + lp.x * 0.9 + lp.z * 0.6 + vec3(0.0, 0.333, 0.667)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-		ALBEDO = mix(vec3(0.62, 0.68, 0.74), vec3(0.80, 0.86, 0.92), g) * 0.55;
+		ALBEDO = base * mix(0.55, 0.85, g);
 		METALLIC = 0.0;
 		ROUGHNESS = 0.08 + 0.1 * g;
 		SPECULAR = 0.9;
@@ -59,10 +71,10 @@ void fragment() {
 		// torn plate of the ship's own metal, sooted toward the tear; the torn rim starts white-gold along most of the
 		// edge, narrows and reddens to the faction rim colour, then goes dark (about two seconds)
 		float soot = smoothstep(0.25, 0.75, en(lp * 3.0 + 7.0)) * (0.45 + 0.55 * rim);
-		vec3 metal = paint * (0.75 + 0.5 * g);
-		ALBEDO = mix(metal, vec3(0.03, 0.028, 0.026), soot * 0.8);
-		METALLIC = mix(0.65, 0.25, soot);
-		ROUGHNESS = mix(0.45, 0.9, soot);
+		vec3 metal = base * (0.75 + 0.5 * g);
+		ALBEDO = mix(metal, scorch_col, soot * 0.5);
+		METALLIC = mix(finish.y, finish.y * 0.4, soot);
+		ROUGHNESS = mix(finish.x, 0.9, soot);
 		float hot = exp(-age / 0.22);
 		float warm = exp(-age / 1.25);
 		float reach = mix(0.9, 0.55, hot);
@@ -86,15 +98,13 @@ static func clear_static() -> void:
 
 # issue 2419 r4: fx.warmup draws the plate material under the loading cover (the fragments use the shared pools).
 static func warm_mats(fx) -> Array:
-	return [_plate_mat(), RUPTURE.chitin_material(fx)] + RUPTURE.warm_mats(fx, ["tissue_tear", "ichor_jet"])
+	return [plate_material(), RUPTURE.chitin_material(fx)] + RUPTURE.warm_mats(fx, ["tissue_tear", "ichor_jet"])
 
 
-static func _plate_mat() -> ShaderMaterial:
+static func plate_material() -> ShaderMaterial:
 	if _mat == null:
-		var sh := Shader.new()
-		sh.code = PLATE_SHADER
 		_mat = ShaderMaterial.new()
-		_mat.shader = sh
+		_mat.shader = HULL.shared_shader(PLATE_SHADER, "death debris plate")
 	return _mat
 
 
@@ -316,14 +326,15 @@ static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3
 	if organic:
 		return
 	var hot: bool = s.faction in ["voidsworn", "corsair"]
-	var paint: Color = s.fac.get("fragment_paint", Color(0.20, 0.21, 0.22))
+	var paint := FRAGMENTS.fallback_paint(s.faction)
 	if glass:
 		# whole panes shear off too: three more of the big pooled plates (dressed as glass by dress_plate)
 		D._spawn_ship_debris(fx, s, p, inherited, 3, L * 0.03, D.STORY_DEBRIS_DAMP if fx.death_story else 0.0)
 	var out := out_w
 	out.y *= 0.3
 	out = out.normalized() if out.length() > 1e-4 else Vector3.RIGHT
-	var finish := FRAGMENTS.source(s, p - out * L * 0.03, out)
+	var finish := FRAGMENTS.death_source(s, p, out, frame)
+	if not finish.is_empty(): paint = finish.get("tint", paint)
 	(fx.pools["plate"] as FRAGMENTS.Pool).bind_finish(finish, fx.now, T + 9.0)
 	FRAGMENTS.with_interior(finish, s.faction)
 	var share := _share(fx) * (1.5 if big else 1.0)
@@ -362,21 +373,61 @@ static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3
 			paint, _profile(r, glass, j % 3 == 0), false, finish)
 
 
-# ---------------------------------------------------------------- physics plates
-
-# Called from fx_death.gd _spawn_debris_inner in place of today's instance-parameter block (rendering only).
-static func dress_plate(fx, mesh: MeshInstance3D, piece: Dictionary, rim: Color) -> void:
-	if DisplayServer.get_name() == "headless" or RenderingServer.get_current_rendering_method() == "dummy" or mesh.material_override == null:
+# Beat, ram and craft flecks use the hit fragment pool and the same finish
+# as the main throw. Chorus scutes use the live shell over the shared tissue.
+static func death_fragment(fx, s, p: Vector3, t: float, life: float, vel: Vector3,
+		size: float, heat: float, spin: float, drag: float) -> void:
+	var axis := vel.normalized() if not vel.is_zero_approx() else Vector3.UP
+	var finish := FRAGMENTS.death_source(s, p, axis)
+	if s.faction == "chorus":
+		var look := RUPTURE.palette(RUPTURE.interior_of(s.faction))
+		RUPTURE.chitin(fx, look.chitin, p, axis, size, t, life, vel, null, "scute_chip", finish)
 		return
-	if mesh.material_override != _plate_mat():
-		mesh.material_override = _plate_mat()
-	var st: Dictionary = piece.get("dstyle", {})
-	var glass := str(st.get("style", "")) == "shatter"
-	var paint := Color(0.2, 0.21, 0.22)
-	var s = fx.ships.get(piece.get("leash", ""))
-	if s != null and is_instance_valid(s) and "fac" in s and s.fac is Dictionary:
-		paint = s.fac.get("fragment_paint", paint)
+	shed(fx, s.faction, p, t, life, vel, size, heat, spin, drag, finish)
+
+
+static func shed(fx, faction: String, p: Vector3, t: float, life: float, vel: Vector3, size: float, heat: float,
+		spin: float, drag: float, finish: Dictionary) -> void:
+	if not fx.pools.has("plate"): return
+	var pool := fx.pools["plate"] as FRAGMENTS.Pool
+	pool.bind_finish(finish, fx.now, t + life)
+	FRAGMENTS.with_interior(finish, faction)
+	var paint: Color = finish.get("tint", FRAGMENTS.fallback_paint(faction))
+	var r := _rng(p + vel * 0.01, t)
+	var warm: bool = faction in ["voidsworn", "corsair"]
+	_emit(fx, r, p, t, life, vel, size / maxf(fx.unit, 0.001), heat if warm else 0.0, spin, drag,
+		paint, _profile(r, faction == "ithar", false), false, finish)
+
+
+# One material per live colour map, shared by all body plates. UV patch,
+# finish and cooling are per instance, so a recycled plate cannot keep old paint.
+static func dress_plate(fx, mesh: MeshInstance3D, piece: Dictionary, rim: Color) -> void:
+	var faction := str(piece.get("faction", LOOK.FALLBACK))
+	var skin: Dictionary = piece.get("surface_finish", {})
+	var maps: Array = skin.get("maps", [null])
+	var texture := maps[0] as Texture2D
+	var mat := plate_material()
+	if texture != null:
+		var cache: Dictionary = fx.dstate.get_or_add("body_plate_materials", {})
+		if not cache.has(texture):
+			var textured := mat.duplicate() as ShaderMaterial
+			textured.set_shader_parameter("textured", true)
+			textured.set_shader_parameter("hull_color", texture)
+			cache[texture] = textured
+		mat = cache[texture]
+	mesh.material_override = mat
+	if DisplayServer.get_name() == "headless" or RenderingServer.get_current_rendering_method() == "dummy": return
+	var uv: Vector2 = skin.get("uv", Vector2.ZERO)
+	var u: Vector2 = skin.get("u", Vector2.ZERO)
+	var v: Vector2 = skin.get("v", Vector2.ZERO)
+	var factors: Vector4 = skin.get("finish", Vector4(0.64, 0.40, 0.5, 0.0))
+	var rooms := RUPTURE.section_roles(RUPTURE.interior_of(faction))
 	mesh.set_instance_shader_parameter("spawn_t", fx.now)
 	mesh.set_instance_shader_parameter("rim_col", rim)
-	mesh.set_instance_shader_parameter("paint", paint)
-	mesh.set_instance_shader_parameter("glass", 1.0 if glass else 0.0)
+	mesh.set_instance_shader_parameter("cut_col", rooms.z)
+	mesh.set_instance_shader_parameter("scorch_col", LOOK.scorch(faction))
+	mesh.set_instance_shader_parameter("paint", skin.get("tint", FRAGMENTS.fallback_paint(faction)))
+	mesh.set_instance_shader_parameter("chart_u", Vector4(uv.x, uv.y, u.x, u.y))
+	mesh.set_instance_shader_parameter("chart_v", v)
+	mesh.set_instance_shader_parameter("finish", Vector2(factors.x, factors.y))
+	mesh.set_instance_shader_parameter("glass", 1.0 if faction == "ithar" else 0.0)

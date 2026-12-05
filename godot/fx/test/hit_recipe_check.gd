@@ -104,8 +104,8 @@ func _midflight_calm_check() -> void:
 				mode + " lifted metal core and atlas share the soft envelope")
 			_check_picture(node, (1.0 if is_body else 1.25) if calm else (3.8 if is_body else 5.2),
 				0.46 if is_body else (0.42 if calm else 0.12), mode + " lifted metal impact")
-		_check(lifted == (1 if LAYERS.on("core") else 2), "lifted metal flash and body both reached the material check")   # issue 2419: the core layer draws its own body
-		if LAYERS.on("core"):   # issue 2419: the core layer's metal body, checked at its own hit position (Artoo on PR 2428)
+		_check(lifted == 1, "lifted metal flash reached the atlas material check")
+		if lifted == 1:   # The shared core is checked separately at the same hit position.
 			var core_bodies: Array = fx.get_children().filter(func(nd): return nd is MeshInstance3D and str(nd.get_meta("fx_picture_kind", "")) == "core" \
 				and nd.global_position.x >= 30.0)
 			_check(core_bodies.size() == 1, "%s core layer metal body reached the check (%d found)" % [mode, core_bodies.size()])
@@ -135,7 +135,7 @@ func _check_picture(picture: MeshInstance3D, power: float, duration: float, labe
 		"in-flight %s at arrival: %.2f power, %.2f s" % [label, actual_power, actual_duration])
 
 
-func _world(calm: bool) -> Array:
+func _world(calm: bool, quality := "max") -> Array:
 	var world := Node3D.new()
 	root.add_child(world)
 	var cam := Camera3D.new()
@@ -146,7 +146,7 @@ func _world(calm: bool) -> Array:
 	var fx = FX.new()
 	world.add_child(fx)
 	fx.manual = true
-	fx.setup({"camera": cam, "quality": "max", "reduce_flashing": calm, "shake": 0.0, "unit": 1.0})
+	fx.setup({"camera": cam, "quality": quality, "reduce_flashing": calm, "shake": 0.0, "unit": 1.0})
 	fx.flash_area_logging = true
 	return [world, fx]
 
@@ -201,6 +201,7 @@ func _run() -> void:
 		world.queue_free()
 		await process_frame
 	_recipes(seen)
+	await _torpedo_gas_check()
 	await _impact_tiers()
 	await _status_afterbeats()
 	await _substance_hits()
@@ -300,7 +301,7 @@ func _impact_tiers() -> void:
 			var mat := body.material_override as ShaderMaterial if body != null else null
 			_check(vents.size() == 1 and vents[0].life < WEAP.FLAME_CAP and pool != null and pool.mi.get_parent() == target._dmg_root,
 				"penetration gives one short, outward, hull-local afterbeat")
-			_check((LAYERS.on("core") and body != null) or (mat != null and mat.shader.code.contains("smoothstep(0.12, 0.55, thick.b)") and mat.get_shader_parameter("smoke_tone") != 0.14),   # issue 2419: the core layer draws its own body
+			_check(mat != null and mat.get_shader_parameter("soot") == 0.0,
 				"penetrating fire body rejects dark atlas lobes instead of painting an opaque soot cap")
 			_check(not target._marks.is_empty() and not log.any(func(e): return e.fam == "glance"),
 				"damaging heavy macro at %.1f percent mitigation stays a hull hit" % (float(hit.armorFraction) * 100.0))
@@ -386,8 +387,8 @@ func _substance_hits() -> void:
 					and fx._lev.is_empty(), label + ": no plates, wet globs, haze or lamp")
 			elif faction == "chorus":
 				_check(plate.emitted == 0 and kinds.has(15) and kinds.has(20) and not kinds.has(27) and not kinds.has(19)
-					and lamp.g > lamp.r and lamp.r > lamp.b,
-					label + ": bile, mist and amber-green light")
+					and maxf(lamp.r, lamp.g) < 0.55 and minf(lamp.r, lamp.g) > lamp.b,
+					label + ": bile, mist and muted olive to amber light")
 			elif faction == "deathless":
 				var glow: Color = target.fac.damage_glow
 				_check(lamp.is_equal_approx(glow) and not kinds.has(27) and not kinds.has(19) and _eclipse_ejecta(fx, glow),
@@ -399,11 +400,11 @@ func _substance_hits() -> void:
 				if LAYERS.on("impact"):   # issue 2436 run 2: baked embers and a baked chunk spray (fx.dstate["impact_layer_log"])
 					embers = embers or _lw_has(fx, "lw_impact_embers")
 					plates = plates or (_lw_debris() and _lw_has(fx, "lw_impact_debris"))
-				var vapour_nodes: Array = target._dmg_root.get_children() if layered_ordnance else fx.get_children()
-				var vapour: bool = vapour_nodes.any(func(n): return n.get_meta("metal_hit_ejecta", "") == "vapour")
+				var vapour_nodes: Array = target._dmg_root.get_children() + fx.get_children()
+				var vapour: bool = vapour_nodes.any(func(n): return n.get_meta("metal_hit_ejecta", "") == "vapour" or n.get_meta("fx_picture_kind", "") == "gas")
 				var droplets: bool = fx.get_children().any(func(n): return n.get_meta("metal_hit_ejecta", "") == "droplets")
 				_check(plates and vapour and droplets and (look == "crit" or embers) and not kinds.has(27),
-					label + ": metal keeps its plates and embers and uses baked droplets and vapour")
+					label + ": metal keeps its plates and embers and uses baked droplets and shared vapour")
 			# The fire body starts on the second beat. Inspect the live pooled pictures after it would arrive.
 			fx.now += 0.03
 			fx._run_later()
@@ -414,13 +415,14 @@ func _substance_hits() -> void:
 			elif layered_ordnance:
 				var maps: Dictionary = PILOT.event(PILOT.HIT)["maps"]
 				var flash_pic := target._dmg_root.get_node_or_null(NodePath(maps["flash"]["kind"])) as MeshInstance3D
-				var fire_pic := target._dmg_root.get_node_or_null(NodePath(maps["core"]["kind"])) as MeshInstance3D
 				var flash_mat := flash_pic.material_override as ShaderMaterial if flash_pic != null else null
-				var fire_mat := fire_pic.material_override as ShaderMaterial if fire_pic != null else null
+				var fire_mat := body.material_override as ShaderMaterial if body != null else null
+				var glow: Color = target.fac.damage_glow
 				_check(flash_mat != null and flash_mat.get_shader_parameter("ordnance_contact") == true
 					and (flash_mat.get_shader_parameter("metal_mote_tint") as Color).is_equal_approx(lamp),
 					label + ": capped shared flash takes the hull contact tint")
-				_check(fire_mat != null and fire_mat.get_shader_parameter("impact_fire") == true
+				_check(fire_mat != null and fire_mat.get_shader_parameter("impact_tight") == true
+					and fire_mat.get_shader_parameter("mid_col") == Vector3(glow.r, glow.g, glow.b)
 					and float(fire_mat.get_shader_parameter("lifetime")) <= 0.23,
 					label + ": layered ordnance ignites the shared fire briefly")
 			elif faction == "ithar" or faction == "chorus" or faction == "deathless":
@@ -562,8 +564,8 @@ func _class_ladder() -> void:
 				id + " death core selects the " + band + " atlas")
 		if id == "Cruiser":
 			DEATH._core_gas_veil(fx, fx.ship(id), weakref(fx.ship(id).root), Vector3.ZERO, Vector3.ZERO)
-			_check(fx.get_children().any(func(n): return n.get_meta("pic_key", "") == "fb|cruiser|cool|" and n.global_position == at),
-				"Cruiser death veil selects the cruiser atlas")
+			_check(fx.get_children().any(func(n): return n.get_meta("pic_key", "") == "shared_gas" and n.global_position == at),
+				"Cruiser death veil selects the shared vent atlas")
 	fx.dstate["hit_log"] = []
 	fx.volley_at(Vector3.BACK * 30.0, "battery", Vector3.FORWARD * 30.0, opts)
 	_check(is_equal_approx(_shell_flash_px(fx), base), "effect-only volley has neutral gun and target factors")
@@ -627,17 +629,51 @@ func _recipes(seen: Dictionary) -> void:
 	_check(int(la.get("heat", 0)) >= 4, "lance: the burn crawls (%d glowing points along its line)" % int(la.get("heat", 0)))
 	var gas_count: int = to.get("gas", 0)
 	var compact: bool = LAYERS.on("impact")
-	_check((gas_count == 1 if compact else gas_count >= 2) and int(to.get("debris", 0)) >= 6, "torpedo: gas and thrown debris")
+	_check(gas_count == 1 and int(to.get("debris", 0)) >= 6, "torpedo: one gas card and thrown debris at max quality")
 	_check(int(io.get("spark", 0)) == 0, "ion: a lance burn with arcs and no molten spray")
 	var to_life: Dictionary = kinds.get("torp", [{}, {}])[1]
 	var gas_life: float = to_life.get("gas", 0.0)
-	var gas_ok: bool = (gas_life > WEAP.FLAME_CAP and gas_life <= 2.0) if compact else gas_life >= 2.0
+	var gas_ok := gas_life > WEAP.FLAME_CAP and is_equal_approx(gas_life, 1.65 if compact else 2.30)
 	_check(float(to_life.get("debris", 0.0)) > 1.0 and gas_ok and float(to_life.get("heat", 0.0)) >= 3.0,
 		"torpedo: debris, gas and the wound's glow outlive the flame (%s)" % str(to_life))
 	# the shell's sparks skip up off the plate in a cone; the energy splash skates along it
 	var up_shell := _mean_up(seen.get("hbattery", []))
 	var up_las := _mean_up(seen.get("turret", []))
 	_check(up_las < 0.45 and up_shell > up_las + 0.15, "shell sparks skip off the plate (mean outward share %.2f), the energy splash runs along it (%.2f)" % [up_shell, up_las])
+
+
+func _torpedo_gas_check() -> void:
+	var compact := LAYERS.on("impact")
+	for quality in ["low", "high", "max"]:
+		var wf := _world(false, quality)
+		var world: Node3D = wf[0]
+		var fx: FX = wf[1]
+		_ship(world, fx, "T", "Cruiser", 1.0, Vector3.ZERO, "hegemony")
+		fx.dstate["hit_logging"] = true
+		WEAP._impact(fx, "torp", 3, fx.ship("T"), {"p": Vector3(0, 1.5, 0), "n": Vector3.UP},
+			fx.now + 0.05, Color.WHITE, Vector3.DOWN, {"hull": 9.0}, 1.0, 0.0)
+		await _advance(fx, 0.25)
+		var gas := world.find_children("*", "MeshInstance3D", true, false).filter(func(n: MeshInstance3D) -> bool:
+			return n.visible and n.get_meta("fx_picture_kind", "") == "gas")
+		var notes: Array = fx.dstate.get("hit_log", []).filter(func(e: Dictionary) -> bool:
+			return e["what"] == "gas" and e["fam"] == "torp")
+		var low: bool = quality == "low"
+		# The optional impact layer skips its smoke card on low. The default uses three unheated shared puffs.
+		var expected := (0 if compact else 3) if low else 1
+		var life := 1.65 if compact else 2.30
+		var label := "%s torpedo gas" % quality
+		_check(gas.size() == expected and notes.size() == gas.size(),
+			"%s: %d cards, %d notes, expected %d each" % [label, gas.size(), notes.size(), expected])
+		for card in gas:
+			var mat := card.material_override as ShaderMaterial
+			_check(mat != null and is_equal_approx(float(mat.get_shader_parameter("life_s")), life)
+				and mat.get_shader_parameter("heated_sheath") == not low,
+				"%s: card uses %.2f s and the expected heat mode" % [label, life])
+		_check(notes.all(func(e: Dictionary) -> bool: return is_equal_approx(float(e["life"]), life)),
+			"%s: every note matches the card lifetime" % label)
+		fx.release()
+		world.queue_free()
+		await process_frame
 
 
 func _mean_up(log: Array) -> float:
