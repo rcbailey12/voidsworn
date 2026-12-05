@@ -3,6 +3,7 @@ extends RefCounted
 
 const SWITCH := preload("res://fx/fx_layers.gd")
 const SH := preload("res://fx/fx_shaders.gd")
+const PLUME := preload("res://fx/fx_damage_plume.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const WEIGHT := preload("res://fx/weapon_weight.gd")
@@ -20,6 +21,8 @@ const IMPACT_CROP := 0.35
 const IMPACT_FIRE_SHARE := 0.96
 const HIT_FLAME_LIFE := 0.43
 const FIRE_ROLL_END := 0.82  # share of the life spent on the first three, highest-coverage cells
+const SPLIT_PLUME_AT := 0.25
+const SPLIT_PLUME_LIFE := 1.25
 const METAL_FIRE_GRADE := """
 uniform sampler2D metal_fire_ramp : filter_linear, repeat_disable;
 vec3 metal_fire_color(float heat, float gain) {
@@ -434,7 +437,7 @@ static func impact_blast(fx, s, p: Vector3, n: Vector3, at: float, width: float,
 	return pic
 
 
-## The weapon fireball, then only its dark vapour. Use the caller's blast size and flash permit.
+## The weapon fireball, then cold gas. Use the caller's blast size and flash permit.
 static func death_fireball(fx, s, p: Vector3, n: Vector3, width: float, pixels: float, soft: bool,
 		frame, anchor: Node3D = null, push := Vector3.ZERO, life := 0.30, split_growth := 0.0) -> bool:
 	var growth := maxf(split_growth, 1.0)
@@ -446,6 +449,22 @@ static func death_fireball(fx, s, p: Vector3, n: Vector3, width: float, pixels: 
 		mat.set_shader_parameter("split_fire_growth", growth)
 	if fx.quality == "low": return true
 	var attached := is_instance_valid(anchor) and anchor.is_inside_tree()
+	if split_growth > 0.0 and attached:
+		# Keep the plume at the old blast scale, not the enlarged flame radius.
+		# Only the split uses this handoff. Leave the smaller pops' vapour alone.
+		var amount := minf(LOOK.smoke(s.faction) * 8.0, 1.0) # A core collapse releases more gas than a vent wisp.
+		var plume := PLUME.puff(fx, s.faction, p, n, fx.now + SPLIT_PLUME_AT, width * 1.2,
+			SPLIT_PLUME_LIFE, amount, Vector3.ZERO, 0.88, 0.76, false, anchor)
+		if plume != null:
+			var mat := plume.material_override as ShaderMaterial
+			mat.set_shader_parameter("split_stream", true)
+			mat.set_shader_parameter("split_fade_start_s", 0.25)
+			mat.render_priority = 0
+			if frame is Transform3D:
+				plume.set_meta("spawn_frame", frame)
+				fx.record_surface_origin(s, "death puff", p, frame)
+			fx.record_spawn(s, p, false, frame)
+		return true
 	var local := anchor.to_local(p) if attached else p
 	var local_dir := anchor.global_basis.inverse() * n if attached else n
 	fx.later(fx.now + life * 0.40, func l_death_vapour() -> void:
