@@ -1,0 +1,129 @@
+{
+  "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "pre-merge capture",
+  "schema": 1,
+  "picture_name": "GW-I8_37-GW-R1B-O1-close-r8.png",
+  "date": "2026-12-04T22:57:59Z",
+  "sources": [
+    {
+      "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "GW-I8_37-GW-R1-O1-close-r7.png",
+      "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:40:04Z",
+      "image_sha256": "d9abc649cc71375f27308a39e960ed6e6d93778294aaaafc2f871e475cbd0e25",
+      "sources": [
+        {
+          "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    622,
+    504,
+    720
+  ],
+  "strip_size": [
+    504,
+    98
+  ],
+  "strip_sha256": [
+    "9e868f20b5f2912cd0998e26b227d91bd2e9e1fb9b89bd2ff317f773a8228c3a"
+  ],
+  "stamp_template_sha256": "9e868f20b5f2912cd0998e26b227d91bd2e9e1fb9b89bd2ff317f773a8228c3a",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAfgAAABiCAIAAAAzwFa5AAABeklEQVR4nO3UMQ0AIQDAQHgJLKz4V/kqCElzp6BT59pnAND1vQ4A4C6jB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gNH2AzvDAQ029UbiAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "d6b534933952beb67e5cda2ac43379d8f918ca2b30f35abf8d8f7f900a8590a8",
+  "concept_source": {
+    "method": "Built-in Codex ImageGen edit assembled as a review sheet. Swatches are pixel crops, not rendered material tests.",
+    "socket": "O1",
+    "reference": "GW-I8_37-GW-R1-O1-close-r7.png",
+    "variant": "One broad ribbon rolls into the fluted tip. A neighbor lifts into its lower flank.",
+    "generation_input_sha256": "cfcddd0953faea9c6443787a3de7923d7bdb15568abbfdc0b94b1ff64878868e",
+    "swatches": [
+      {
+        "bearing_degrees": 0,
+        "hull_center_px": [
+          135,
+          354
+        ],
+        "hull_crop_size_px": [
+          54,
+          18
+        ],
+        "concept_center_px": [
+          420,
+          332
+        ],
+        "concept_crop_size_px": [
+          68,
+          22
+        ],
+        "hull_sample_luma": 200.0,
+        "concept_sample_luma": 191.5
+      },
+      {
+        "bearing_degrees": 48,
+        "hull_center_px": [
+          612,
+          354
+        ],
+        "hull_crop_size_px": [
+          54,
+          18
+        ],
+        "concept_center_px": [
+          945,
+          305
+        ],
+        "concept_crop_size_px": [
+          68,
+          22
+        ],
+        "hull_sample_luma": 200.0,
+        "concept_sample_luma": 137.3
+      },
+      {
+        "bearing_degrees": -48,
+        "hull_center_px": [
+          1089,
+          354
+        ],
+        "hull_crop_size_px": [
+          54,
+          18
+        ],
+        "concept_center_px": [
+          1469,
+          356
+        ],
+        "concept_crop_size_px": [
+          68,
+          22
+        ],
+        "hull_sample_luma": 199.7,
+        "concept_sample_luma": 168.5
+      }
+    ]
+  }
+}

@@ -56,6 +56,8 @@ const CAP_LIP_INSET := Color(0.25, 0.30, 0, 1)
 const CAP_RIB := Color(0.45, 0, 0, 1)
 const CAP_DECK := Color(0.60, 0, 0, 1)
 const CAP_WALL := Color(0.75, 0, 0, 1)
+const CAP_MACHINERY := Color(0.82, 0, 0, 1)
+const CAP_CORE := Color(0.86, 0, 0, 1)
 
 # Issue 462 (docs/playbooks/deaths_and_hits.md, "A death in three beats"): times are seconds from the killing blow.
 # A cruiser: the tell to 1.38 (lights die, engines flare and go black, a tear opens from the hit side with three chain
@@ -161,14 +163,19 @@ global uniform float fx_gain;
 uniform float heat = 0.0;
 uniform int cap_kind = 0; // 0: metal, 1: glass, 2: flesh
 uniform float section_scale = 1.0;
-uniform vec3 scorch_tint = vec3(0.20, 0.21, 0.22);
 uniform bool cold_soot = false;
 uniform vec3 cap_albedo = vec3(0.32);
+uniform vec3 cap_bone;
 uniform bool chorus_rupture = false;
 uniform vec3 rupture_tissue;
 uniform vec3 rupture_tissue_edge;
 uniform vec3 rupture_chitin;
 uniform vec3 rupture_ichor;
+uniform sampler2D section_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D section_orm : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool section_has_normal = false;
+uniform bool section_has_orm = false;
+uniform float section_shadow_gap = 0.0;
 // R367: the seam's heat in the faction's death colours (defaults for an unstyled hull).
 uniform vec3 heat_cool = vec3(0.12, 0.025, 0.013);
 uniform vec3 heat_hot = vec3(0.95, 0.40, 0.09);
@@ -176,9 +183,9 @@ uniform vec3 heat_white = vec3(0.94, 0.84, 0.64);
 uniform float heat_peak = 0.55;
 uniform float cool_pow = 3.0;
 varying vec3 slag_p;
-varying vec2 slag_band;
-void vertex() { slag_p = VERTEX; slag_band = COLOR.rg; }
-""" + RUPTURE.TISSUE + RUPTURE.INTERIOR_TISSUE + """
+varying vec3 slag_band;
+void vertex() { slag_p = VERTEX; slag_band = COLOR.rgb; }
+""" + RUPTURE.TISSUE + RUPTURE.INTERIOR_TISSUE + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + """
 // Continuous waves break the seam into runs. No per-cell noise on the light.
 float bends(vec3 p) {
 	return 0.5 + 0.3 * sin(dot(p, vec3(19.0, 11.0, 23.0)))
@@ -195,7 +202,7 @@ void fragment() {
 	if (cap_kind == 2) {
 		float fibre = pow(abs(sin(dot(p, vec3(41.0, 67.0, 29.0)) + coarse * 8.0)), 6.0);
 		vec3 flesh = cap_albedo * mix(0.40, 1.20, coarse * 0.7 + fibre * 0.3);
-		ALBEDO = rib ? vec3(0.095, 0.070, 0.040) * (0.65 + coarse * 0.35) : flesh;
+		ALBEDO = rib ? cap_bone * (0.65 + coarse * 0.35) : flesh;
 		ROUGHNESS = 0.74;
 		if (chorus_rupture) {
 			vec3 strata = tissue_structure(p * 4.0);
@@ -213,39 +220,79 @@ void fragment() {
 			ROUGHNESS = rib ? mix(0.64, 0.43, coarse) : mix(0.73, 0.23, wet);
 			SPECULAR = (rib ? 0.21 : mix(0.14, 0.45, wet)) * AO;
 		}
-	} else if (cap_kind == 1) {
-		// Frosted pearl glass keeps its colour even after the stored light fades.
-		ALBEDO = cap_albedo * (lip ? 1.0 : 0.86) * (0.88 + coarse * 0.12);
-		ROUGHNESS = lip ? 0.30 : 0.48;
-		CLEARCOAT = lip ? 0.68 : 0.32;
-		CLEARCOAT_ROUGHNESS = 0.28;
-		EMISSION = heat_hot * edge * (0.24 + 0.38 * coarse) * temperature * temperature * fx_gain;
 	} else {
-		// Repeated deck levels and the broken ends of bulkheads interrupt the hot metal, not the glass or flesh.
-		float deck_gap = smoothstep(0.16, 0.48, abs(sin(p.y * 34.0 + coarse * 0.35)));
-		float frame_gap = smoothstep(0.16, 0.48, abs(sin(p.z * 30.0 + coarse * 0.45)));
-		float structure = mix(0.20, 1.0, deck_gap * frame_gap);
-		// Cold metal takes the hull pigment, never the hot rim colour. Recessed walls stay darker than the bent lip.
-		vec3 base = scorch_tint * (lip ? 0.17 : (rib ? 0.14 : (deck ? 0.11 : 0.065)));
-		ALBEDO = base * (0.58 + 0.42 * coarse) * mix(0.28, 1.0, structure);
-		ROUGHNESS = mix(0.95, 0.67, coarse);
-		METALLIC = lip ? 0.46 : 0.23;
-		if (cold_soot) {
-			// Bare metal still reflects the board lights when its pigment darkens. Cooled soot is matte.
-			float soot = 1.0 - temperature * temperature;
-			ALBEDO *= mix(1.0, 0.18, soot);
-			ROUGHNESS = mix(ROUGHNESS, 1.0, soot);
-			METALLIC *= 1.0 - soot;
-			SPECULAR = 0.5 * (1.0 - soot);
+		// Baked joint strips encode the two sides of the rim in red, not the roles
+		// of the fitted section kit. Their blue channel is 1 at both ends.
+		bool joint = slag_band.z > 0.99;
+		if (joint) { lip = slag_band.y > 0.62; }
+		bool machine = !joint && slag_band.x > 0.80 && slag_band.x < 0.84;
+		bool core = !joint && slag_band.x >= 0.84 && slag_band.x < 0.89;
+		int layer_role = lip ? 3 : (joint ? 0 : (rib || machine || core ? 2 : (deck ? 1 : 0)));
+		bool backing = layer_role == 0;
+		// The weld is sealed at the real edge. Sample light just off the
+		// backing/liner to keep the adjoining skin out of its own shadow lookup.
+		if (backing) { LIGHT_VERTEX = VERTEX + NORMAL * section_shadow_gap; }
+		float nominal_depth = lip ? 0.06 : (rib ? 0.50 : (deck ? 0.30 : 0.90));
+		float plane_depth = section_depth(rupture_depth_plane, slag_p, nominal_depth);
+		// Each opening has its own fit. Do not let a plane for the opposite side of a middle piece
+		// make this lip or backing swap depths.
+		float fitted_depth = joint ? 1.0 - slag_band.y : (slag_band.z > 0.0 ? slag_band.z : nominal_depth);
+		float depth = mix(fitted_depth, plane_depth, 0.26);
+		vec4 finish;
+		vec3 grain_p = p * 7.0;
+		mat3 roles = mat3(interior_hardware[2], interior_roles[1],
+			machine ? interior_hardware[0] : (core ? interior_hardware[1] : interior_roles[2]));
+		ALBEDO = section_colour(grain_p, depth, layer_role, roles, interior_cut,
+			interior_light_depth, interior_wall_max, finish);
+		AO = finish.x;
+		AO_LIGHT_AFFECT = 0.6;
+		ROUGHNESS = mix(min(1.0, interior_roughness + 0.20), interior_roughness * 0.70, finish.y);
+		SPECULAR = (backing ? 0.10 : mix(0.18, 0.36, finish.y)) * AO;
+		METALLIC = backing ? 0.0 : (lip ? 0.56 : 0.32);
+		if (cap_kind == 1) {
+			if (!backing && !core) { ALBEDO = mix(ALBEDO, cap_albedo * (0.18 + 0.43 * AO), 0.24); }
+			ALBEDO *= section_prism(grain_p, depth, finish.y, interior_prism);
+			// Preserve pearl on the torn edge, show ribs and panes through the opening,
+			// and leave the wall in their shadow instead of presenting it as a face.
+			ALBEDO *= backing ? 0.36 : 1.0;
+			float frost = lip ? (0.42 + 0.58 * edge) * (0.62 + 0.38 * coarse) : 0.0;
+			ALBEDO = mix(ALBEDO, interior_cut[1], frost * 0.48);
+			ROUGHNESS = lip ? mix(0.52, 0.32, frost) : mix(0.25, 0.54, depth);
+			CLEARCOAT = lip ? 0.64 : (backing ? 0.0 : 0.28);
+			CLEARCOAT_ROUGHNESS = 0.28;
+			METALLIC = 0.0;
+			EMISSION = heat_hot * edge * (0.24 + 0.38 * coarse) * temperature * temperature * fx_gain;
+			if (core) { EMISSION += section_light(interior_light, finish.z, 0.18); }
+		} else {
+			if (cold_soot) {
+				float soot = (1.0 - temperature * temperature) * (1.0 - depth) * (0.32 + 0.44 * finish.y);
+				ALBEDO = mix(ALBEDO, interior_cut[2] * 0.48, soot);
+				ROUGHNESS = mix(ROUGHNESS, 1.0, soot);
+				METALLIC *= 1.0 - soot;
+			}
+			float structure = 1.0 - finish.w * 0.6;
+			vec3 hot = mix(heat_cool, heat_hot, smoothstep(0.10, 0.72, temperature));
+			hot = mix(hot, heat_white, 0.18 * smoothstep(0.82, 1.0, temperature));
+			float seam = edge * mix(0.06, 1.0, smoothstep(0.27, 0.68, coarse));
+			float glow = heat_peak * pow(temperature, cool_pow) * seam * structure;
+			EMISSION = min(hot * glow, vec3(heat_peak)) * fx_gain;
+			if (core) { EMISSION += section_light(interior_light, finish.z, 0.07); }
 		}
-		vec3 hot = mix(heat_cool, heat_hot, smoothstep(0.10, 0.72, temperature));
-		hot = mix(hot, heat_white, 0.18 * smoothstep(0.82, 1.0, temperature));
-		float seam = edge * mix(0.06, 1.0, smoothstep(0.27, 0.68, coarse));
-		float glow = heat_peak * pow(temperature, cool_pow) * seam * structure;
-		EMISSION = min(hot * glow, vec3(heat_peak)) * fx_gain;
+		// The trim supplies a fine finish, not the deck layout. Keep its panel edges
+		// out of broad backing faces and leave all silhouette detail to the kit.
+		float trim_weight = backing ? 0.32 : 0.70;
+		if (section_has_orm) {
+			vec3 orm = texture(section_orm, UV).rgb;
+			AO *= mix(1.0, max(orm.r, 0.45), trim_weight);
+			ROUGHNESS = mix(ROUGHNESS, orm.g, trim_weight);
+		}
+		if (section_has_normal) {
+			NORMAL_MAP = texture(section_normal, UV).rgb;
+			NORMAL_MAP_DEPTH = trim_weight;
+		}
 	}
 	// A dim read on structure in deep shadow. It does not turn a cold wall into a light source.
-	EMISSION += ALBEDO * 0.08;
+	if (cap_kind == 2) { EMISSION += ALBEDO * 0.08; }
 	if (chorus_rupture) { EMISSION = vec3(0.0); }
 }
 """
@@ -435,9 +482,9 @@ static func rupture_palette(src, faction := "") -> Dictionary:
 	if not RUPTURE.enabled():
 		return {}
 	if is_instance_valid(src):
-		return RUPTURE.palette(dstyle(src))
+		return RUPTURE.palette(src.fac.get("interior", {})) if dstyle(src).get("style") == "rupture" else {}
 	if FLOOK_W.has(faction):
-		return RUPTURE.palette(_read_style(FLOOK_W.of(faction).get("death")))
+		return RUPTURE.palette(RUPTURE.interior_of(faction))
 	return {}
 
 
@@ -1920,6 +1967,12 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 			var mat: Material = mi.get_active_material(si)
 			var src_mat: Material = mi.mesh.surface_get_material(si)
 			var sd := {"arrays": s.current_arrays(mi, si, true), "xf": xf, "mat": mat, "interior": s.hull.authored and HULL.interior_material(src_mat), "fmt": (mi.mesh as ArrayMesh).surface_get_format(si) if mi.mesh is ArrayMesh else 0}
+			if sd["interior"]:
+				var role := str(src_mat.get_meta("interior_role", src_mat.resource_name)).to_lower()
+				sd["kit_detail"] = role in ["deck", "core", "machinery", "frame", "glass_strut"] or "core" in role
+				if s.faction != "chorus" and src_mat is BaseMaterial3D:
+					var base := src_mat as BaseMaterial3D
+					sd["room_finish"] = base.albedo_texture == null and base.normal_texture == null and HULL.interior_orm(base) == null
 			if _keep_wreck_paint(s.faction) and not sd["interior"]:
 				sd["source_slot"] = Vector2i(mesh_i, si)
 			# issue 600: the hull plating surface (<code>_hull, RECIPE.md stage 7) tears with the insides under it; only the
@@ -2277,11 +2330,6 @@ static func build_pieces(fx, s, job: Dictionary, deadline: int) -> bool:
 			job.erase("upload_mesh")
 			job.erase("upload_surface")
 		pc["dstyle"] = dstyle(s)
-		var paint: Color = s.fac.get("fragment_paint", Color(0.20, 0.21, 0.22))
-		# Heat only changes the seam. These cold faces take the darker finish of their own scorched hull.
-		if s.faction in ["deathless", "corsair"]:
-			paint = BREACH.wound_col(s.fac.get("wound", {}), "scorch_col", paint)
-		pc["scorch_tint"] = paint
 		var material_start := Time.get_ticks_usec()
 		meshes.append(_piece_materials(mesh, pc, false, fx))
 		fx.pend("piece_materials", material_start)
@@ -2377,26 +2425,26 @@ static func _open_edges(indices: PackedInt32Array) -> Dictionary:
 # time it was built, so its wreck look was fully settled on the first frame. At the break its interior surfaces take the
 # wreck interior of the death moment (fx.wreck_interior keys by it), so the look settles in over WRECK_SETTLE from then.
 static func _restamp_interiors(fx, am: ArrayMesh, pc: Dictionary, wet := {}, finishes := {}) -> void:
+	# Leave the authored rooms unsooted with the story off, except for the Chorus's own rupture finish.
 	if fx == null or (not fx.death_story and wet.is_empty()): return
 	var si := 0
 	for sd in pc["surfs"]:
 		if bool(sd.get("interior", false)) and not sd.has("joint_face") and si < am.get_surface_count():
-			var mat: Material = fx.wreck_interior(sd["mat"], String(pc.get("faction", "")), float(pc.get("L", 1.0)))
+			var mat: Material = _wreck_room(fx, sd, pc)
 			if not wet.is_empty() and BREACH.v2_on() and mat is ShaderMaterial:
 				# One copy per source for this death. The WreckHull carries its own split plane.
 				if not finishes.has(mat):
 					var finish := mat.duplicate() as ShaderMaterial
-					_bind_rupture_colours(finish, wet, "v2_")
+					RUPTURE.bind_tissue(finish, wet, "v2_")
 					finishes[mat] = finish
 				mat = finishes[mat]
 			am.surface_set_material(si, mat)
 		si += 1
 
 
-static func _bind_rupture_colours(mat: ShaderMaterial, look: Dictionary, prefix := "") -> void:
-	for key in ["tissue", "tissue_edge", "chitin", "ichor"]:
-		var colour: Color = look[key]
-		mat.set_shader_parameter(prefix + "rupture_" + key, Vector3(colour.r, colour.g, colour.b))
+static func _wreck_room(fx, sd: Dictionary, pc: Dictionary) -> Material:
+	var finish: Array = pc.get("room_finish", []) if sd.get("room_finish", false) else []
+	return fx.wreck_interior(sd["mat"], String(pc.get("faction", "")), float(pc.get("L", 1.0)), finish)
 
 
 static func _rupture_depth_plane(pc: Dictionary, cen: Vector3, seeds: PackedVector3Array,
@@ -2418,6 +2466,8 @@ static func _rupture_depth_plane(pc: Dictionary, cen: Vector3, seeds: PackedVect
 
 # The piece's materials, in surface order (main thread).
 static func _piece_materials(am: ArrayMesh, pc: Dictionary, weathered := false, fx = null) -> ArrayMesh:
+	if (pc["surfs"] as Array).any(func(sd: Dictionary) -> bool: return sd.get("room_finish", false)):
+		pc["room_finish"] = _section_finish_maps(pc)
 	var si := 0
 	for sd in pc["surfs"]:
 		if sd.has("joint_face"):
@@ -2430,7 +2480,7 @@ static func _piece_materials(am: ArrayMesh, pc: Dictionary, weathered := false, 
 			# issue 1077 (prototype): the grouped wreck keeps its torn insides in view up close, and the live inside paint read
 			# as flat grey slabs there (pass 3, c26), so a strained wreck's insides are powered down and sooted
 			# R416 5.3 (Wounds V2): the faction's own interior shader carries on into the wreck (fx.wreck_interior)
-			am.surface_set_material(si, fx.wreck_interior(sd["mat"], String(pc.get("faction", "")), float(pc.get("L", 1.0))) if fx != null and fx.death_story else sd["mat"])
+			am.surface_set_material(si, _wreck_room(fx, sd, pc) if fx != null and fx.death_story else sd["mat"])
 			si += 1
 			continue
 		var length := float(pc.get("section_scale", 1.0))
@@ -2447,7 +2497,7 @@ static func _piece_materials(am: ArrayMesh, pc: Dictionary, weathered := false, 
 		# with Wounds V2 on, a wreck piece's plating carries its faction's wound profile, so the scorch keeps the
 		# faction's soot weight and only steel (Sunward, Hullbreakers) keeps a few cooling embers (fx_hull.gd EXTERIOR)
 		if WOUNDS.v2():
-			var wv = FLOOK_W.of(String(pc.get("faction", ""))).get("wound", {})
+			var wv := BREACH.wound_of(String(pc.get("faction", "voidsworn")))
 			HULL.set_v2(hull_mat, wv if wv is Dictionary else {})
 		# issue 484: blackened, heat-stained plating round the wound (fx_hull.gd DAMAGE_UNIFORMS, fx_scorch)
 		var scorch: Array = pc.get("scorch", [])
@@ -2563,20 +2613,64 @@ static func _slag_material(pc: Dictionary) -> ShaderMaterial:
 	mat.shader = HULL.shared_shader(SLAG if LYS == null else LYS.slag(SLAG), "death piece slag")
 	var kind := int(pc.get("cap_kind", CAP_METAL))
 	mat.set_shader_parameter("cap_kind", kind)
-	mat.set_shader_parameter("scorch_tint", pc.get("scorch_tint", Color(0.20, 0.21, 0.22)))
+	var faction := String(pc.get("faction", "ithar" if kind == CAP_GLASS else ("chorus" if kind == CAP_FLESH else "voidsworn")))
+	var profile := RUPTURE.interior_of(faction)
+	RUPTURE.bind_interior(mat, profile)
 	if pc.get("faction", "") == "corsair":
 		mat.set_shader_parameter("cold_soot", true)
 	if kind == CAP_GLASS:
 		mat.set_shader_parameter("cap_albedo", _cap_albedo("ithar", "glass", Vector3(0.32, 0.32, 0.32)))
 	elif kind == CAP_FLESH:
-		mat.set_shader_parameter("cap_albedo", _cap_albedo("chorus", "organ", Vector3(0.07, 0.035, 0.028)))
+		mat.set_shader_parameter("cap_albedo", RUPTURE.role_rgb(profile, "organ"))
+		mat.set_shader_parameter("cap_bone", RUPTURE.role_rgb(profile, "bone"))
+	if kind != CAP_FLESH:
+		_bind_section_trim(mat, pc)
+		mat.set_shader_parameter("section_shadow_gap", clampf(float(pc.get("L", 1.0)) * 0.0005, 0.002, 0.02))
 	mat.set_shader_parameter("section_scale", pc.get("section_scale", 1.0))
 	_style_heat(mat, pc.get("dstyle", {}), "heat_")
 	return mat
 
 
+# Prefer the small Interior Kit trim that stage 7 shares across the roles.
+# On older exports keep the ship's normal and roughness variation, never project its exterior paint onto the opening.
+static func _bind_section_trim(mat: ShaderMaterial, pc: Dictionary) -> void:
+	var maps := _section_finish_maps(pc)
+	if maps[0] != null:
+		mat.set_shader_parameter("section_normal", maps[0])
+		mat.set_shader_parameter("section_has_normal", true)
+	if maps[1] != null:
+		mat.set_shader_parameter("section_orm", maps[1])
+		mat.set_shader_parameter("section_has_orm", true)
+
+
+static func _section_finish_maps(pc: Dictionary) -> Array[Texture2D]:
+	var normal: Texture2D
+	var orm: Texture2D
+	var skin: BaseMaterial3D
+	for sd: Dictionary in pc.get("surfs", []):
+		if sd.has("joint_face"): continue
+		var src: Material = sd.get("mat")
+		if src != null and src.has_meta("fx_hull_source"): src = src.get_meta("fx_hull_source")
+		if not src is BaseMaterial3D: continue
+		var b := src as BaseMaterial3D
+		if sd.get("skin", false) and skin == null: skin = b
+		if not sd.get("interior", false): continue
+		var packed := HULL.interior_orm(b)
+		if normal == null and b.normal_enabled: normal = b.normal_texture
+		if packed == null: continue
+		if orm == null: orm = packed
+		if b.normal_enabled and b.normal_texture != null:
+			normal = b.normal_texture
+			orm = packed
+			break
+	if skin != null:
+		if normal == null and skin.normal_enabled: normal = skin.normal_texture
+		if orm == null: orm = HULL.interior_orm(skin)
+	return [normal, orm]
+
+
 static func _cap_albedo(faction: String, role: String, fallback: Vector3) -> Vector3:
-	var rgb = FLOOK_W.of(faction).get("interior", {}).get("roles", {}).get(role)
+	var rgb = RUPTURE.interior_of(faction).get("roles", {}).get(role)
 	return Vector3(float(rgb[0]), float(rgb[1]), float(rgb[2])) if rgb is Array and rgb.size() >= 3 else fallback
 
 
@@ -3092,6 +3186,8 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 	var vl = xf * v
 	# a mirrored hull (negative determinant) turns its triangles inside out: flip the winding back
 	var flip = xf.basis.determinant() < 0.0
+	var section: bool = sd.get("interior", false) and str(job.get("faction", "")) != "chorus" and not job.get("organic", false)
+	var normal_basis := xf.basis.inverse().transposed() if section else xf.basis
 	var idx = PackedInt32Array()
 	if arr[Mesh.ARRAY_INDEX] != null and (arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size() > 0:
 		idx = arr[Mesh.ARRAY_INDEX]
@@ -3200,7 +3296,7 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			var dn = PackedVector3Array()
 			dn.resize(order.size())
 			for i in order.size():
-				dn[i] = (xf.basis * src[order[i]]).normalized()
+				dn[i] = (normal_basis * src[order[i]]).normalized()
 			na[Mesh.ARRAY_NORMAL] = dn
 		if arr[Mesh.ARRAY_TANGENT] != null and (arr[Mesh.ARRAY_TANGENT] as PackedFloat32Array).size() == nv * 4:
 			var src4: PackedFloat32Array = arr[Mesh.ARRAY_TANGENT]
@@ -3212,7 +3308,7 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 				dt[i * 4] = tv.x
 				dt[i * 4 + 1] = tv.y
 				dt[i * 4 + 2] = tv.z
-				dt[i * 4 + 3] = src4[o4 + 3]
+				dt[i * 4 + 3] = -src4[o4 + 3] if section and flip else src4[o4 + 3]
 			na[Mesh.ARRAY_TANGENT] = dt
 		for key in [Mesh.ARRAY_TEX_UV, Mesh.ARRAY_TEX_UV2]:
 			if arr[key] != null and (arr[key] as PackedVector2Array).size() == nv:
@@ -3231,7 +3327,17 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			na[Mesh.ARRAY_COLOR] = dc
 		na[Mesh.ARRAY_INDEX] = nidx
 		var pc: Dictionary = pieces[c]
-		pc["surfs"].append({"arrays": na, "mat": sd["mat"], "interior": sd.get("interior", false), "fmt": int(sd.get("fmt", 0)), "tur": int(sd.get("tur", -1)), "skin": bool(sd.get("skin", false))})
+		var projected := bool(sd.get("room_finish", false)) or sd.has("joint_face")
+		var fmt := int(sd.get("fmt", 0))
+		if section:
+			if _section_room_charts(na, _section_texel_scale(float(job.get("L", 1.0))), projected, abort):
+				# Mixed trim charts can have very different ranges. Quantizing
+				# them together can collapse the small triangles we just repaired.
+				fmt &= ~Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+			if abort != null and abort.cancelled(): return
+		pc["surfs"].append({"arrays": na, "mat": sd["mat"], "interior": sd.get("interior", false), "fmt": fmt, "tur": int(sd.get("tur", -1)), "skin": bool(sd.get("skin", false))})
+		if sd.get("room_finish", false): pc["surfs"][-1]["room_finish"] = true
+		if sd.get("kit_detail", false): pc["surfs"][-1]["kit_detail"] = true
 		if sd.has("source_slot"):
 			pc["surfs"][-1]["source_slot"] = sd["source_slot"]
 			pc["surfs"][-1]["source_pose"] = xf
@@ -3382,12 +3488,15 @@ static func _seal_loops(pc: Dictionary, abort: CutAbort = null, envelope: Triang
 				walk.resize(seen + 1)
 			else: walk.append(next)
 	if not (cap["v"] as PackedVector3Array).is_empty():
-		_trim_glass_cut_draws(pc, cap.get("glass_clear", []), abort)
+		# The cut already split the authored rooms. Fitting a seal must not cut them again.
 		var arr := []
 		arr.resize(Mesh.ARRAY_MAX)
 		arr[Mesh.ARRAY_VERTEX] = cap["v"]
 		arr[Mesh.ARRAY_NORMAL] = cap["n"]
 		arr[Mesh.ARRAY_COLOR] = cap["c"]
+		if int(pc.get("cap_kind", CAP_METAL)) != CAP_FLESH:
+			_section_cap_charts(arr, _section_texel_scale(float(pc.get("L", 1.0))), abort)
+			if abort != null and abort.cancelled(): return
 		pc["cap"] = arr
 
 
@@ -3438,14 +3547,14 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 				indices.append_array(PackedInt32Array([lo, hi - 1, hi]))
 				hi -= 1
 	var kit := false
-	if authored and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
-		kit = _section_kit(cap, pc, outline, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
+	if (authored or kind != CAP_FLESH) and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
+		kit = _section_kit(cap, pc, outline, inset, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
 	if not kit and (torn or not authored):
 		# Legacy shells are sealed at the lip. It also closes slivers that cannot fit any interior relief.
 		for i in range(0, indices.size(), 3):
 			_cap_tri(cap, inset[indices[i]], inset[indices[i + 1]], inset[indices[i + 2]], Color(0.9, 0, 0, 1))
-	if not authored and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
-		_section_kit(cap, pc, outline, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
+	if not authored and kind == CAP_FLESH and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
+		_section_kit(cap, pc, outline, inset, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
 	var edge_col := CAP_LIP if torn and kind != CAP_FLESH else CAP_LIP_INSET
 	for i in outline.size():
 		var j := (i + 1) % outline.size()
@@ -3538,6 +3647,7 @@ class SectionFit:
 	var bounds: AABB
 	var opening: TriangleMesh
 	var shell: TriangleMesh
+	var rooms: TriangleMesh
 	var envelope: TriangleMesh
 	var depth: float
 	var quantum: float
@@ -3571,122 +3681,22 @@ class SectionFit:
 				or not envelope.intersect_ray(p, x).is_empty() and not envelope.intersect_ray(p, -x).is_empty())
 		return enclosed[p]
 
-
-# Source geometry between the actual tear and its backing can read as a decal:
-# included parts, the liner and room trim otherwise retain their painted surfaces.
-class GlassCutFace:
-	var rect: Rect2
-	var min_depth: float
-	var max_depth: float
-	var planes: Array[Plane] = []
-
-	func clip(poly: PackedVector3Array) -> PackedVector3Array:
-		for plane in planes:
-			var kept := PackedVector3Array()
-			var a := poly[-1]
-			var da := plane.distance_to(a)
-			for b in poly:
-				var db := plane.distance_to(b)
-				if (da < 0.0) != (db < 0.0): kept.append(a.lerp(b, da / (da - db)))
-				if db >= 0.0: kept.append(b)
-				a = b
-				da = db
-			poly = kept
-			if poly.is_empty(): break
-		return poly
-
-
-class GlassCutClearance:
-	var centre: Vector3
-	var x: Vector3
-	var y: Vector3
-	var inward: Vector3
-	var bounds: AABB
-	var mouths: Array[GlassCutFace]
-	var walls: Array[GlassCutFace]
-
-	func _project(p: Vector3) -> Vector3:
-		var d := p - centre
-		return Vector3(d.dot(x), d.dot(y), d.dot(inward))
-
-	func faces(verts: PackedVector3Array, depth_sign: float, slack: float) -> Array[GlassCutFace]:
-		var result: Array[GlassCutFace] = []
-		for i in range(0, verts.size(), 3):
-			var a := _project(verts[i])
-			var b := _project(verts[i + 1])
-			var c := _project(verts[i + 2])
-			var n := (b - a).cross(c - a)
-			if absf(n.z) < 1e-12: continue
-			var winding := signf(n.z)
-			var face := GlassCutFace.new()
-			face.rect = _rect(a, b, c)
-			face.min_depth = minf(a.z, minf(b.z, c.z)) - slack
-			face.max_depth = maxf(a.z, maxf(b.z, c.z)) + slack
-			var corners := [a, b, c]
-			for j in 3:
-				var edge: Vector3 = corners[(j + 1) % 3] - corners[j]
-				var side := Vector3(-edge.y, edge.x, 0.0).normalized() * winding
-				face.planes.append(Plane(side, corners[j]))
-			face.planes.append(Plane(n.normalized() * winding * depth_sign, a - Vector3.BACK * depth_sign * slack))
-			result.append(face)
-		return result
-
-	func _rect(a: Vector3, b: Vector3, c: Vector3) -> Rect2:
-		return Rect2(Vector2(a.x, a.y), Vector2.ZERO).expand(Vector2(b.x, b.y)).expand(Vector2(c.x, c.y))
-
-	func overlaps_triangle(a: Vector3, b: Vector3, c: Vector3, tri: AABB) -> bool:
-		if not bounds.intersects(tri): return false
-		var u := _project(a)
-		var v := _project(b)
-		var w := _project(c)
-		var rect := _rect(u, v, w)
-		var near := minf(u.z, minf(v.z, w.z))
-		var far := maxf(u.z, maxf(v.z, w.z))
-		# Clip in section space. The three side planes check projected overlap;
-		# the sloping fourth plane checks depth at that overlap, even on a ragged cut.
-		var card := PackedVector3Array([u, v, w])
-		for wall in walls:
-			if near > wall.max_depth or not wall.rect.intersects(rect, true): continue
-			var overlap := wall.clip(card)
-			if overlap.is_empty(): continue
-			for mouth in mouths:
-				if far >= mouth.min_depth and mouth.rect.intersects(rect, true) and mouth.rect.intersects(wall.rect, true) \
-						and not mouth.clip(overlap).is_empty():
-					return true
-		return false
-
-
-static func _trim_glass_cut_draws(pc: Dictionary, cuts: Array, abort: CutAbort) -> void:
-	if cuts.is_empty(): return
-	var kept := []
-	for sd: Dictionary in pc["surfs"]:
-		if abort != null and abort.cancelled(): return
-		if sd.get("skin", false):
-			kept.append(sd)
-			continue
-		var arrays: Array = sd["arrays"]
-		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-		var clean := PackedInt32Array()
-		for i in range(0, idx.size(), 3):
-			if (i & 1023) == 0 and abort != null and abort.cancelled(): return
-			var a := verts[idx[i]]
-			var b := verts[idx[i + 1]]
-			var c := verts[idx[i + 2]]
-			var tri := AABB(a, Vector3.ZERO).expand(b).expand(c).grow(0.00001)
-			var blocked := false
-			for cut: GlassCutClearance in cuts:
-				if cut.overlaps_triangle(a, b, c, tri):
-					blocked = true
-					break
-			if not blocked:
-				clean.append(idx[i])
-				clean.append(idx[i + 1])
-				clean.append(idx[i + 2])
-		if not clean.is_empty():
-			arrays[Mesh.ARRAY_INDEX] = clean
-			kept.append(sd)
-	pc["surfs"] = kept
+	func shows_room(footprint: PackedVector2Array, rect: Rect2) -> bool:
+		if rooms == null: return false
+		# A fitted room is needed only where the opening does not already look into
+		# the ship's own deck or machinery. Count hits in front of this bay's seal.
+		var visible := 0
+		var tried := 0
+		for iy in [0.24, 0.43, 0.62, 0.78]:
+			for ix in [0.20, 0.40, 0.60, 0.80]:
+				var p := rect.position + rect.size * Vector2(ix, iy)
+				if not Geometry2D.is_point_in_polygon(p, footprint): continue
+				tried += 1
+				var a := point(p, 0.0)
+				var b := point(p, 0.78)
+				if not a.is_equal_approx(b) and not rooms.intersect_segment(a, b).is_empty():
+					visible += 1
+		return visible >= 2 and visible * 3 >= tried
 
 
 static func _section_envelope(pieces: Array, abort: CutAbort) -> TriangleMesh:
@@ -3724,9 +3734,18 @@ static func _section_shell(pc: Dictionary, abort: CutAbort) -> TriangleMesh:
 	return _section_trimesh(faces)
 
 
-# Runtime fit of the part kit in build_sheets/kit.py: a hull-following bulkhead loft, flat deck lofts and raised
-# frame bars. Authored kit surfaces remain in front when present. No diagram paints or bright cross-section grid.
-static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3Array, indices: PackedInt32Array,
+static func _section_rooms(pc: Dictionary, abort: CutAbort) -> TriangleMesh:
+	var faces := PackedVector3Array()
+	for sd: Dictionary in pc["surfs"]:
+		if not bool(sd.get("kit_detail", false)): continue
+		_section_faces(sd, faces, abort)
+		if abort != null and abort.cancelled(): return null
+	return _section_trimesh(faces)
+
+
+# The torn hull keeps the actual kit rooms. Where a break needs a new wall, fit the Interior Kit V2 section
+# profiles (girders, bulkhead pass-through and collared machinery) to the real opening and skin.
+static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3Array, rim: PackedVector3Array, indices: PackedInt32Array,
 		polygon: PackedVector2Array, centre: Vector3, x: Vector3, y: Vector3, inward: Vector3, lip_depth: float,
 		bounds: AABB, quantum: float, abort: CutAbort) -> bool:
 	var rect := Rect2(polygon[0], Vector2.ZERO)
@@ -3749,64 +3768,222 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 	fit.bounds = bounds
 	fit.quantum = quantum
 	var authored := bool(pc.get("authored", false))
-	# On older shells the detail sits in front of the already sealed backing, not behind it.
-	fit.depth = minf(lip_depth * (4.0 if authored else 0.56), narrow * 0.52)
+	var kind := int(pc.get("cap_kind", CAP_METAL))
+	# Keep the approved Chorus fit and the recessed Glasswright bay. Metal gets a deeper bay, not a slab at the lip.
+	var reach := 6.2 if kind == CAP_METAL else (4.0 if authored else 0.56)
+	fit.depth = minf(lip_depth * reach, narrow * (0.66 if kind == CAP_METAL else 0.52))
+	if authored and kind != CAP_FLESH:
+		if not cap.has("rooms"): cap["rooms"] = _section_rooms(pc, abort)
+		fit.rooms = cap["rooms"]
+		# Let the authored room occupy the mouth. The old depth limit was tied to the
+		# lip, placing a false wall across the first row of kit details on thick hulls.
+		# SectionFit still clamps each vertex to its first real shell hit.
+		var tagged := fit.rooms != null
+		var room_depth := minf(narrow * (1.20 if tagged else 0.85), float(pc.get("L", 1.0)) * (0.17 if tagged else 0.13))
+		fit.depth = maxf(fit.depth, room_depth)
 	fit.envelope = cap.get("envelope")
 	if not cap.has("shell"): cap["shell"] = _section_shell(pc, abort)
 	fit.shell = cap["shell"]
-	var kind := int(pc.get("cap_kind", CAP_METAL))
+	var faction := str(pc.get("faction", "voidsworn"))
+	if faction.is_empty(): faction = "voidsworn"
+	var bend := float(RUPTURE.interior_of(faction).get("cut", {}).get("bend", 0.0))
+	if abort != null and abort.cancelled(): return false
+	if kind != CAP_FLESH:
+		if not _section_recess(cap, fit, outline, rim, polygon, indices, inset, abort): return false
+		# The seal shrinks toward its backing. Keep freestanding modules away
+		# from its sloping side faces so they cannot share the liner's plane.
+		var inner := Geometry2D.offset_polygon(polygon, -narrow * 0.08, Geometry2D.JOIN_MITER)
+		for footprint in inner:
+			if abort != null and abort.cancelled(): break
+			if fit.shows_room(footprint, rect): continue
+			_section_modules(cap, fit, footprint, rect, narrow, kind == CAP_GLASS, faction, bend)
+		return true
 	var covered := false
-	var clearance: GlassCutClearance
-	var gap := maxf(maxf(fit.depth * 0.035, quantum * 12.0), float(pc.get("L", 1.0)) * 0.002)
 	for footprint in inset:
-		if abort != null and abort.cancelled(): return covered
-		var first: int = cap["v"].size()
-		if not authored and kind == CAP_GLASS: continue
+		if abort != null and abort.cancelled(): break
 		if authored and not _section_loft(cap, fit, footprint, 0.83, 0.97, CAP_WALL): continue
 		covered = true
-		if kind == CAP_GLASS:
-			var walls: PackedVector3Array = cap["v"].slice(first)
-			if clearance == null:
-				clearance = GlassCutClearance.new()
-				clearance.centre = centre
-				clearance.x = x
-				clearance.y = y
-				clearance.inward = inward
-				clearance.mouths = clearance.faces(faces, 1.0, gap * 2.0)
-				clearance.bounds = AABB(outline[0], Vector3.ZERO)
-				for p in outline: clearance.bounds = clearance.bounds.expand(p)
-			clearance.walls.append_array(clearance.faces(walls, -1.0, gap))
-			for p in walls: clearance.bounds = clearance.bounds.expand(p)
-			continue
-		if kind == CAP_FLESH:
-			# The old hulls have no authored bone; put two curved struts in the membrane opening.
-			if not authored: _section_bone(cap, fit, footprint, rect, narrow)
-			continue
-		# Glasswright decks and frames already come from the authored hull. Add only the backing behind them.
-		var t := narrow * 0.035
-		for level in [0.29, 0.67]:
-			var h := rect.position.y + rect.size.y * float(level)
-			var deck := Rect2(Vector2(rect.position.x, h - t), Vector2(rect.size.x, 2.0 * t))
-			_section_members(cap, fit, footprint, deck, 0.29, 0.88, CAP_DECK)
-		for level in [0.23, 0.54, 0.78]:
-			var w := rect.position.x + rect.size.x * float(level)
-			var rib := Rect2(Vector2(w - t * 0.62, rect.position.y), Vector2(t * 1.24, rect.size.y))
-			_section_members(cap, fit, footprint, rib, 0.54, 0.88, CAP_RIB)
-	if clearance != null and not clearance.walls.is_empty():
-		clearance.bounds = clearance.bounds.grow(gap * 2.0)
-		cap.get_or_add("glass_clear", []).append(clearance)
+		# The old hulls have no authored bone; put two curved struts in the membrane opening.
+		if not authored: _section_bone(cap, fit, footprint, rect, narrow)
 	return covered
 
 
+# The rim, liner and backing share the same ordered vertices. The recessed bay closes the cut itself,
+# not just the inset footprint that holds the freestanding modules.
+static func _section_recess(cap: Dictionary, fit: SectionFit, outline: PackedVector3Array, rim: PackedVector3Array,
+		polygon: PackedVector2Array, indices: PackedInt32Array, inset: Array[PackedVector2Array], abort: CutAbort) -> bool:
+	var winding := 0.0
+	var scale := 0.90
+	for i in polygon.size():
+		var side := polygon[i].cross(polygon[(i + 1) % polygon.size()])
+		if is_zero_approx(side): continue
+		if winding != 0.0 and side * winding < 0.0:
+			# The centre cannot see every edge. Use the local inset instead of crossing a notch.
+			scale = 1.0
+			break
+		winding = signf(side)
+	var mouth := PackedVector3Array()
+	var back := PackedVector3Array()
+	var has_depth := false
+	for i in polygon.size():
+		if (i & 63) == 0 and abort != null and abort.cancelled(): return false
+		var edge := polygon[i]
+		var q := edge * scale if scale < 1.0 else _section_inset_point(edge, inset)
+		var p := fit.point(q, 0.88)
+		# Pull both sides of the liner inside tapered skin before welding it to the lip.
+		var lip := fit.point(edge.lerp(q, 0.38), 0.13)
+		if not fit.inside(lip): lip = outline[i].move_toward(lip, fit.quantum * 4.0)
+		if not fit.inside(p):
+			# Step back toward the skin at a tight corner without punching a hole in the backing.
+			for depth in [0.66, 0.44, 0.22]:
+				p = fit.point(q, depth)
+				if fit.inside(p): break
+			# Where no depth fits, taper the liner back to the existing skin edge.
+			if not fit.inside(p): p = outline[i].move_toward(p, fit.quantum * 8.0)
+		has_depth = has_depth or (p - fit.point(q, 0.0)).dot(fit.inward) > fit.quantum * 2.0
+		mouth.append(lip)
+		back.append(p)
+	if not has_depth: return false
+	if fit.shell != null:
+		_section_clear_backing(fit, back, mouth, indices, abort)
+	var patch := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	var wall := Color(CAP_WALL.r, CAP_WALL.g, 0.88)
+	for i in range(0, indices.size(), 3):
+		_cap_lit_tri(patch, back[indices[i]], back[indices[i + 1]], back[indices[i + 2]], -fit.inward,
+			wall, wall, wall)
+	var near := Color(CAP_WALL.r, CAP_WALL.g, 0.13)
+	var far := Color(CAP_WALL.r, CAP_WALL.g, 0.86)
+	var orientation := -1.0 if Geometry2D.is_polygon_clockwise(polygon) else 1.0
+	for i in mouth.size():
+		var j := (i + 1) % mouth.size()
+		var edge := polygon[j] - polygon[i]
+		var cavity := (fit.x * -edge.y + fit.y * edge.x) * orientation
+		_cap_lit_tri(patch, mouth[i], mouth[j], back[j], cavity, near, near, far)
+		_cap_lit_tri(patch, mouth[i], back[j], back[i], cavity, near, far, far)
+	# If the fit rejected a face, let the caller use the complete shallow seal, never a partial bay.
+	if patch["v"].size() != indices.size() + rim.size() * 6: return false
+	for i in rim.size(): rim[i] = mouth[i]
+	for key in patch: cap[key].append_array(patch[key])
+	return true
+
+
+static func _section_clear_backing(fit: SectionFit, back: PackedVector3Array, mouth: PackedVector3Array,
+		indices: PackedInt32Array, abort: CutAbort) -> void:
+	# The tapered skin can run nearly parallel to an interpolated backing
+	# triangle even when its three fit points are inside. Pull that triangle
+	# off the shell together with its shared liner vertices, leaving the lip welded.
+	var gap := clampf(fit.bounds.size.length() * 0.0007, 0.004, 0.016)
+	var close := {}
+	for i in range(0, indices.size(), 3):
+		if (i & 255) == 0 and abort != null and abort.cancelled(): return
+		var a := back[indices[i]]
+		var b := back[indices[i + 1]]
+		var c := back[indices[i + 2]]
+		var n := (b - a).cross(c - a).normalized()
+		if n.is_zero_approx(): continue
+		var p := (a + b + c) / 3.0
+		var h := fit.shell.intersect_segment(p - n * gap, p + n * gap)
+		if h.is_empty() or absf(n.dot(h["normal"])) < 0.90: continue
+		for j in range(i, i + 3): close[indices[j]] = true
+	for i: int in close:
+		var toward := mouth[i] - back[i]
+		# Do not pull a backing across its room to fix a subpixel contact.
+		back[i] += fit.inward * (-minf(gap * 3.0, maxf(0.0, -toward.dot(fit.inward)) * 0.12))
+
+
+static func _section_inset_point(edge: Vector2, inset: Array[PackedVector2Array]) -> Vector2:
+	var nearest := edge
+	var best := INF
+	for footprint in inset:
+		for i in footprint.size():
+			var p := Geometry2D.get_closest_point_to_segment(edge, footprint[i], footprint[(i + 1) % footprint.size()])
+			var d := edge.distance_squared_to(p)
+			if d >= best: continue
+			best = d
+			nearest = p
+	# Retain a little of the original edge so two rim vertices cannot collapse onto one inset corner.
+	return edge.lerp(nearest, 0.90)
+
+
+static func _section_modules(cap: Dictionary, fit: SectionFit, footprint: PackedVector2Array, rect: Rect2,
+		narrow: float, glass: bool, faction: String, bend: float) -> void:
+	var left := rect.position.x
+	var floor_y := rect.position.y
+	var w := rect.size.x
+	var h := rect.size.y
+	var t := narrow * (0.076 if glass else 0.043)
+	if glass:
+		var levels := [0.20, 0.49, 0.76]
+		for k in levels.size():
+			var vertical := floor_y + h * float(levels[k])
+			var deck := Rect2(left, vertical - t, w, 2.0 * t)
+			var front := 0.23 + 0.18 * k
+			_section_members(cap, fit, footprint, deck, front, front + 0.10, CAP_DECK, bend)
+		for k in 3:
+			var across := left + w * float([0.23, 0.54, 0.78][k])
+			_section_members(cap, fit, footprint, Rect2(across - t * 0.62, floor_y, t * 1.24, h),
+				0.39 + 0.085 * k, 0.54 + 0.085 * k, CAP_RIB, bend * -0.45)
+	else:
+		# Deck slabs have a deeper run and a separate flange underneath. The rear portal is open,
+		# not a flat bulkhead with a picture of a doorway.
+		for k in 2:
+			var vertical := floor_y + h * (0.24 + 0.42 * k)
+			var front := 0.25 + 0.14 * k
+			var skew := bend * 1.5 * (1.0 if k == 0 else -1.0)
+			_section_members(cap, fit, footprint, Rect2(left, vertical - t * 0.4, w, t * 0.8),
+				front, 0.78, CAP_DECK, skew)
+			_section_members(cap, fit, footprint, Rect2(left, vertical - t * 1.24, w, t * 0.68),
+				front + 0.06, 0.51 + 0.13 * k, CAP_RIB, skew)
+		var portal_w := w * (0.62 if faction == "hegemony" else 0.53)
+		var portal := Rect2(Vector2(left + (w - portal_w) * 0.45, floor_y + h * 0.28), Vector2(portal_w, h * 0.36))
+		for edge_x in [portal.position.x, portal.end.x]:
+			var skew := (float(edge_x) - portal.get_center().x) * 0.74 if faction == "deathless" else bend * t * 1.8
+			# Legs terminate below the header. A stacked pair with the same back
+			# plane stamped two triangles across each upper corner.
+			var leg := Rect2(float(edge_x) - t, portal.position.y, 2.0 * t, portal.size.y - t * 0.54)
+			var corners := PackedVector2Array([leg.position, Vector2(leg.end.x, leg.position.y),
+				leg.end - Vector2(skew, 0.0), Vector2(leg.position.x - skew, leg.end.y)])
+			_section_profile(cap, fit, footprint, corners, 0.50, 0.73, CAP_RIB)
+		_section_members(cap, fit, footprint, Rect2(portal.position.x, portal.end.y - t * 0.5, portal.size.x, t),
+			0.51, 0.73, CAP_RIB)
+	# A nested collar and a smaller inset lens/cap are separate solids at the back of one bay.
+	# Use the kit's hexagonal crystal section for glass and octagonal machinery collars for metal.
+	var centre := Vector2(left + w * (0.38 if glass else 0.63), floor_y + h * (0.36 if glass else 0.47))
+	var radius := narrow * (0.11 if glass else 0.12)
+	var sides := 6 if glass else 8
+	var collar := PackedVector2Array()
+	var lens := PackedVector2Array()
+	for i in sides:
+		var radial := Vector2.from_angle(TAU * i / sides)
+		collar.append(centre + radial * radius)
+		lens.append(centre + radial * radius * 0.56)
+	_section_profile(cap, fit, footprint, collar, 0.68, 0.84, CAP_MACHINERY)
+	_section_profile(cap, fit, footprint, lens, 0.62, 0.672, CAP_CORE)
+
+
 static func _section_members(cap: Dictionary, fit: SectionFit, footprint: PackedVector2Array, strip: Rect2,
-		front: float, back: float, role: Color) -> void:
+		front: float, back: float, role: Color, skew := 0.0) -> void:
 	var corners := PackedVector2Array([strip.position, Vector2(strip.end.x, strip.position.y),
 		strip.end, Vector2(strip.position.x, strip.end.y)])
-	for clipped in Geometry2D.intersect_polygons(footprint, corners):
-		_section_loft(cap, fit, clipped, front, back, role)
+	var rise := minf(strip.size.x, strip.size.y) * skew
+	corners[1].y += rise
+	corners[2].y += rise
+	_section_profile(cap, fit, footprint, corners, front, back, role)
 
 
-static func _section_loft(cap: Dictionary, fit: SectionFit, ring: PackedVector2Array, front: float, back: float, role: Color) -> bool:
+static func _section_profile(cap: Dictionary, fit: SectionFit, footprint: PackedVector2Array, profile: PackedVector2Array,
+		front: float, back: float, role: Color) -> void:
+	for clipped in Geometry2D.intersect_polygons(footprint, profile):
+		_section_loft(cap, fit, clipped, front, back, role, true)
+
+
+static func _section_loft(cap: Dictionary, fit: SectionFit, ring: PackedVector2Array, front: float, back: float, role: Color,
+		whole := false) -> bool:
+	# Godot culls clockwise. Keep the volume's outward normals even if the
+	# source loop or its clipping op returned the opposite winding.
+	if whole and Geometry2D.is_polygon_clockwise(ring) != (fit.x.cross(fit.y).dot(fit.inward) < 0.0):
+		ring = ring.duplicate()
+		ring.reverse()
 	var tris := Geometry2D.triangulate_polygon(ring)
 	if tris.is_empty(): return false
 	var a := PackedVector3Array()
@@ -3816,19 +3993,27 @@ static func _section_loft(cap: Dictionary, fit: SectionFit, ring: PackedVector2A
 		b.append(fit.point(p, back))
 	var first: int = cap["v"].size()
 	for i in range(0, tris.size(), 3):
-		_section_tri(cap, fit, a[tris[i]], a[tris[i + 1]], a[tris[i + 2]], role)
-		_section_tri(cap, fit, b[tris[i]], b[tris[i + 2]], b[tris[i + 1]], role)
+		var rev := whole and fit.x.cross(fit.y).dot(fit.inward) < 0.0
+		var j := tris[i + (2 if rev else 1)]
+		var k := tris[i + (1 if rev else 2)]
+		_section_tri(cap, fit, a[tris[i]], a[j], a[k], role, front, front, front)
+		_section_tri(cap, fit, b[tris[i]], b[k], b[j], role, back, back, back)
 	if cap["v"].size() == first: return false
 	for i in ring.size():
 		var j := (i + 1) % ring.size()
-		_section_tri(cap, fit, a[i], b[i], b[j], role)
-		_section_tri(cap, fit, a[i], b[j], a[j], role)
+		_section_tri(cap, fit, a[i], b[i], b[j], role, front, back, back)
+		_section_tri(cap, fit, a[i], b[j], a[j], role, front, back, front)
+	# Keep a fitted module only when all of its faces fit. A clipped face cannot be left open.
+	if whole and cap["v"].size() - first != (tris.size() + ring.size() * 3) * 2:
+		for key in ["v", "n", "c"]: cap[key].resize(first)
+		return false
 	return true
 
 
-static func _section_tri(cap: Dictionary, fit: SectionFit, a: Vector3, b: Vector3, c: Vector3, role: Color) -> void:
+static func _section_tri(cap: Dictionary, fit: SectionFit, a: Vector3, b: Vector3, c: Vector3,
+		role: Color, da: float, db: float, dc: float) -> void:
 	if fit.inside(a) and fit.inside(b) and fit.inside(c) and fit.inside((a + b + c) / 3.0):
-		_cap_tri(cap, a, b, c, role)
+		_cap_tri(cap, a, b, c, Color(role.r, role.g, da), Color(role.r, role.g, db), Color(role.r, role.g, dc))
 
 
 static func _section_bone(cap: Dictionary, fit: SectionFit, polygon: PackedVector2Array, rect: Rect2, narrow: float) -> void:
@@ -3852,6 +4037,14 @@ static func _section_bone(cap: Dictionary, fit: SectionFit, polygon: PackedVecto
 			_cap_bone(cap, m, b, -fit.inward, wa * 1.22, wa * 0.64)
 
 
+static func _cap_lit_tri(cap: Dictionary, a: Vector3, b: Vector3, c: Vector3, facing: Vector3,
+		ca: Color, cb: Color, cc: Color) -> void:
+	if (c - a).cross(b - a).dot(facing) < 0.0:
+		_cap_tri(cap, a, c, b, ca, cc, cb)
+	else:
+		_cap_tri(cap, a, b, c, ca, cb, cc)
+
+
 static func _cap_tri(cap: Dictionary, a: Vector3, b: Vector3, c: Vector3, color: Color,
 		color_b := Color.TRANSPARENT, color_c := Color.TRANSPARENT) -> void:
 	var n := (c - a).cross(b - a)   # Godot's front face is clockwise.
@@ -3860,6 +4053,118 @@ static func _cap_tri(cap: Dictionary, a: Vector3, b: Vector3, c: Vector3, color:
 	cap["v"].append_array(PackedVector3Array([a, b, c]))
 	cap["n"].append_array(PackedVector3Array([n, n, n]))
 	cap["c"].append_array(PackedColorArray([color, color if color_b.a == 0.0 else color_b, color if color_c.a == 0.0 else color_c]))
+
+
+# Stage 7's Interior Kit V2 uses one trim repeat per 5.5 percent of hull length.
+static func _section_texel_scale(length: float) -> float:
+	return 1.0 / maxf(length * 0.055, 0.001)
+
+
+# A dominant-axis chart cannot collapse on the face it describes. Keep the chart
+# in ship space, so neighbouring triangles on a flat deck sample the same trim.
+static func _section_chart(n: Vector3) -> Vector2i:
+	var a := n.abs()
+	if a.x >= maxf(a.y, a.z): return Vector2i(2, 1)
+	return Vector2i(0, 2 if a.y >= a.z else 1)
+
+
+static func _section_frame(n: Vector3, u: Vector3, v: Vector3) -> Vector4:
+	var t := u.slide(n).normalized()
+	if t.length_squared() < 0.5: t = n.cross(v).normalized()
+	return Vector4(t.x, t.y, t.z, -1.0 if n.cross(t).dot(v) < 0.0 else 1.0)
+
+
+static func _section_cap_charts(arr: Array, scale: float, abort: CutAbort) -> void:
+	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var uv := PackedVector2Array()
+	var tangents := PackedFloat32Array()
+	uv.resize(verts.size())
+	tangents.resize(verts.size() * 4)
+	for i in range(0, verts.size(), 3):
+		if (i & 1023) == 0 and abort != null and abort.cancelled(): return
+		var axes := _section_chart(normals[i])
+		var u := Vector3.ZERO
+		var v := Vector3.ZERO
+		u[axes.x] = 1.0
+		v[axes.y] = 1.0
+		var t := _section_frame(normals[i], v.cross(normals[i]) * signf(v.cross(normals[i]).dot(u)), v)
+		for j in range(i, i + 3):
+			var p := verts[j]
+			uv[j] = Vector2(p[axes.x], p[axes.y]) * scale
+			for k in 4: tangents[j * 4 + k] = t[k]
+	arr[Mesh.ARRAY_TEX_UV] = uv
+	arr[Mesh.ARRAY_TANGENT] = tangents
+
+
+# Preserve the artist's trim on good triangles. Legacy exports with all-zero UVs,
+# and individual broken UV faces in newer exports, get a real local chart instead.
+# Split only the corners that need a different frame. Positions and triangle order stay put.
+static func _section_room_charts(arr: Array, scale: float, project: bool, abort: CutAbort) -> bool:
+	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var count := verts.size()
+	var indices: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	var normals: PackedVector3Array = arr[Mesh.ARRAY_NORMAL] if arr[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+	var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV] if arr[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+	var tangents: PackedFloat32Array = arr[Mesh.ARRAY_TANGENT] if arr[Mesh.ARRAY_TANGENT] != null else PackedFloat32Array()
+	var colors: PackedColorArray = arr[Mesh.ARRAY_COLOR] if arr[Mesh.ARRAY_COLOR] != null else PackedColorArray()
+	var uv2: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV2] if arr[Mesh.ARRAY_TEX_UV2] != null else PackedVector2Array()
+	var has_uv := uv.size() == verts.size()
+	var has_tangents := tangents.size() == verts.size() * 4 and normals.size() == verts.size()
+	normals.resize(verts.size())
+	uv.resize(verts.size())
+	tangents.resize(verts.size() * 4)
+	for i in range(0, indices.size(), 3):
+		if (i & 1023) == 0 and abort != null and abort.cancelled(): return false
+		var ia := indices[i]
+		var ib := indices[i + 1]
+		var ic := indices[i + 2]
+		var ab := verts[ib] - verts[ia]
+		var ac := verts[ic] - verts[ia]
+		var n := ac.cross(ab).normalized()
+		if n.is_zero_approx(): continue
+		var ub := uv[ib] - uv[ia]
+		var uc := uv[ic] - uv[ia]
+		var det := ub.cross(uc)
+		var chart := project or not has_uv or not is_finite(det) or absf(det) < 1e-10
+		if not chart and has_tangents:
+			var valid := true
+			for id in [ia, ib, ic]:
+				var t := Vector3(tangents[id * 4], tangents[id * 4 + 1], tangents[id * 4 + 2])
+				if not t.is_finite() or t.slide(normals[id]).length_squared() < 0.25:
+					valid = false
+					break
+			if valid: continue
+		var axes := _section_chart(n)
+		var u := Vector3.ZERO
+		var v := Vector3.ZERO
+		if chart:
+			u[axes.x] = 1.0
+			v[axes.y] = 1.0
+			u = v.cross(n) * signf(v.cross(n).dot(u))
+		else:
+			u = (ab * uc.y - ac * ub.y) * signf(det)
+			v = (ac * ub.x - ab * uc.x) * signf(det)
+		for j in range(i, i + 3):
+			var id := indices[j]
+			var p := verts[id]
+			var nn := normals[id] if not normals[id].is_zero_approx() else n
+			var t := _section_frame(nn, u, v)
+			indices[j] = verts.size()
+			verts.append(p)
+			normals.append(nn)
+			uv.append(Vector2(p[axes.x], p[axes.y]) * scale if chart else uv[id])
+			tangents.append_array(PackedFloat32Array([t.x, t.y, t.z, t.w]))
+			if not colors.is_empty(): colors.append(colors[id])
+			if not uv2.is_empty(): uv2.append(uv2[id])
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_INDEX] = indices
+	arr[Mesh.ARRAY_NORMAL] = normals
+	arr[Mesh.ARRAY_TEX_UV] = uv
+	arr[Mesh.ARRAY_TANGENT] = tangents
+	if not colors.is_empty(): arr[Mesh.ARRAY_COLOR] = colors
+	if not uv2.is_empty(): arr[Mesh.ARRAY_TEX_UV2] = uv2
+	return verts.size() != count
 
 
 static func _cap_bone(cap: Dictionary, a: Vector3, b: Vector3, n: Vector3, wa: float, wb: float) -> void:
@@ -5962,7 +6267,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			pc["split_axis"] = (seeds[seam + 1] - seeds[seam]).normalized()
 			pc["split_width"] = h.L * 0.04
 		var stamp_start := Time.get_ticks_usec()
-		var depth := _rupture_depth_plane(pc, cen, seeds, i, h.c, h.L) if not wet.is_empty() else Vector4.ZERO
+		var depth := _rupture_depth_plane(pc, cen, seeds, i, h.c, h.L)
 		_restamp_interiors(fx, am, pc, wet, rupture_finishes)
 		fx.pend("split:restamp_interiors", stamp_start)
 		var mesh_start := Time.get_ticks_usec()
@@ -5971,7 +6276,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		mi.mesh = am
 		mi.position = -cen
 		node.add_child(mi)
-		if not wet.is_empty() and BREACH.v2_on():
+		if not organic or not wet.is_empty():
 			mi.set_instance_shader_parameter(&"rupture_depth_plane", depth)
 		fx.pend("split:mesh_install", mesh_start)
 		_cache_leash_geometry(node)
@@ -5983,7 +6288,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			mat.set_shader_parameter("heat", 0.0)
 			if not wet.is_empty():
 				mat.set_shader_parameter("chorus_rupture", true)
-				_bind_rupture_colours(mat, wet)
+				RUPTURE.bind_tissue(mat, wet)
 			if fx.quality != "low" and not organic and (s.death_big or is_main): piece_mats.append(mat)
 		wreck["mats"].append_array(piece_mats)
 		wreck["nodes"].append(node)
@@ -6223,6 +6528,8 @@ static func _make_frags(fx, s, wreck: Dictionary, job: Dictionary, pieces: Array
 		mi.position = -cen
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(mi)
+		var seeds: PackedVector3Array = job.get("seeds", PackedVector3Array())
+		mi.set_instance_shader_parameter(&"rupture_depth_plane", _rupture_depth_plane(pc, cen, seeds, i, s.hull.c, s.hull.L))
 		fx.pend("split:mesh_install", mesh_start)
 		_cache_leash_geometry(node)
 		if pc.has("cap_mat"):

@@ -1,0 +1,48 @@
+{
+  "source_commit": "35445c7a49000fc525439df96280b13db8ac8983",
+  "source_dirty": true,
+  "source_diff_sha256": "3b139168ea1afa2f71f5af800e99f87b4d3ed08ccc3ade697bc0c5c900ef53b9",
+  "source_dirty_files": {
+    "godot/fx/fx.gd": "12d2822df4024f90d66aceb3975c4b7ff5a52960",
+    "godot/fx/fx_death.gd": "b1c64208b789212d7b75fdb18274f46965291ab3",
+    "godot/fx/fx_shaders.gd": "19bc8952c3a048fef0acfdc17aefcd511cd7c016",
+    "godot/fx/test/death_interiors_check.gd": "e8f6a72ca9b4d46714aa3b078263f7ad7c6d046c"
+  },
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "H10_23_r7_interior_surface_data.png",
+  "date": "2026-12-04T20:20:19Z",
+  "sources": [
+    {
+      "source_commit": "35445c7a49000fc525439df96280b13db8ac8983",
+      "source_dirty": true,
+      "source_diff_sha256": "3b139168ea1afa2f71f5af800e99f87b4d3ed08ccc3ade697bc0c5c900ef53b9",
+      "source_dirty_files": {
+        "godot/fx/fx.gd": "12d2822df4024f90d66aceb3975c4b7ff5a52960",
+        "godot/fx/fx_death.gd": "b1c64208b789212d7b75fdb18274f46965291ab3",
+        "godot/fx/fx_shaders.gd": "19bc8952c3a048fef0acfdc17aefcd511cd7c016",
+        "godot/fx/test/death_interiors_check.gd": "e8f6a72ca9b4d46714aa3b078263f7ad7c6d046c"
+      },
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    554,
+    684,
+    652
+  ],
+  "strip_size": [
+    684,
+    98
+  ],
+  "strip_sha256": [
+    "41140d8d1f9008083e7c60a063057ef3e4e58235e8737555335a15890867e41f"
+  ],
+  "stamp_template_sha256": "41140d8d1f9008083e7c60a063057ef3e4e58235e8737555335a15890867e41f",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAqwAAABiCAYAAACVv4HdAAACAUlEQVR4nO3WoQHAIADAMMYFyMn9/yR8gF1FckFln/V+ewAAQNT8OwAAAG4MKwAAaYYVAIA0wwoAQJphBQAgzbACAJBmWAEASDOsAACkGVYAANIMKwAAaYYVAIA0wwoAQJphBQAgzbACAJBmWAEASDOsAACkGVYAANIMKwAAaYYVAIA0wwoAQJphBQAgzbACAJBmWAEASDOsAACkGVYAANIMKwAAaYYVAIA0wwoAQJphBQAgzbACAJBmWAEASDOsAACkGVYAANIMKwAAaYYVAIA0wwoAQJphBQAgzbACAJBmWAEASDOsAACkGVYAANIMKwAAaYYVAIA0wwoAQJphBQAgzbACAJBmWAEASDOsAACkGVYAANIMKwAAaYYVAIA0wwoAQJphBQAgzbACAJBmWAEASDOsAACkGVYAANIMKwAAaYYVAIA0wwoAQJphBQAgzbACAJBmWAEASDOsAACkGVYAANIMKwAAaYYVAIA0wwoAQJphBQAgzbACAJBmWAEASDOsAACkGVYAANIMKwAAaYYVAIA0wwoAQJphBQAgzbACAJBmWAEASDOsAACkGVYAANIMKwAAaYYVAIA0wwoAQJphBQAgzbACAJBmWAEASDOsAACkGVYAANIMKwAAaYYVAIA0wwoAQJphBQAgzbACAJBmWAEASDOsAACkGVYAAEbZAepZAgvg624XAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "707ffa564db11681408713840a7b9a41064f0422e0d3494274f03865ae35bc40"
+}

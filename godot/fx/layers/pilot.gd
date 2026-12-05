@@ -588,17 +588,20 @@ static func _scrap_data(fx, part: Node3D, source, spec: Dictionary, card_length:
 	if patch.is_empty():
 		patch = FRAGMENTS.paint_patch(source, source.hull.c, Vector3.UP)
 	if patch.is_empty(): return {}
-	var inside_src: Material = interior_source if interior_source != null else patch.get("source")
-	if inside_src == null: inside_src = patch["material"]
-	var inside: Material = fx.wreck_interior(inside_src, source.faction, l)
+	# A hollow card has no authored room to borrow. Use the same kit profile, never the exterior
+	# patch (which is for the outside chart only and carries no interior role).
+	var inside: Material = fx.wreck_interior(interior_source, source.faction, l)
+	var bounds: AABB = mi.mesh.get_aabb()
+	var inverse_depth := 1.0 / maxf(bounds.size.y, 0.001)
+	var depth := Vector4(0.0, -inverse_depth, 0.0, bounds.end.y * inverse_depth)
 	# The forked lattice rib is structure, not a pane. Projecting a window's
 	# emission dye onto that narrow crown made it a solid amber L.
 	if spec["rib"]:
-		return {"mesh": mi.mesh, "surface": inside_src, "skin": inside, "uv": PackedVector2Array(), "interior": inside}
+		return {"mesh": mi.mesh, "surface": interior_source, "skin": inside, "uv": PackedVector2Array(), "interior": inside, "depth": depth}
 	var texel_scale := l * SCRAP_LENGTH * float(spec["scale"]) / card_length if source.faction == "ithar" else 0.0
 	var mesh := _painted_mesh(mi.mesh, patch, texel_scale)
 	if mesh == null: return {}
-	return {"mesh": mesh, "surface": patch["material"], "skin": _cold_shell(patch["material"]), "uv": patch["uv"], "interior": inside}
+	return {"mesh": mesh, "surface": patch["material"], "skin": _cold_shell(patch["material"]), "uv": patch["uv"], "interior": inside, "depth": depth}
 
 
 static func _mount_scrap(data: Dictionary) -> MeshInstance3D:
@@ -611,6 +614,7 @@ static func _mount_scrap(data: Dictionary) -> MeshInstance3D:
 	part.set_meta("pilot_paint_uv", data["uv"])
 	part.set_meta("pilot_paint_source", data["surface"])
 	part.set_meta("pilot_interior", data["interior"])
+	part.set_instance_shader_parameter(&"rupture_depth_plane", data["depth"])
 	return part
 
 
@@ -702,7 +706,7 @@ static func cache_fallback_finish(fx, source) -> void:
 		source.set_meta("pilot_fallback_finish", fx.wreck_interior(inside, source.faction, source.hull.L))
 
 
-# An unprepared chip only needs a representative finish, not a UV patch.
+# The physical fallback still follows the hull's finish, including an unpainted outer face.
 static func _shell_source(source) -> Material:
 	for mi: MeshInstance3D in source.meshes:
 		if not is_instance_valid(mi) or mi.mesh == null: continue

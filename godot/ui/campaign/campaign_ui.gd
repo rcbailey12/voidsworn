@@ -278,11 +278,18 @@ func _arg_of(list: Array, act: String) -> String:   # the arg of the first butto
 	for x in list:
 		if x[0] == act: return x[1]
 	return ""
-# The number key that picks this action in a dialog (1 to 9 pick the dialog's enabled actions in order, _unhandled_input)
+# These dialogs require a button press. Keep the hints and dispatch on the same rule.
+const NO_NUMBER_KEYS := ["intro", "sector", "abandon", "brokenRun", "sell", "lineagePick", "lineageRespec",
+	"retreat", "eatCore", "relic_pick"]
+
+func _number_actions(list: Array) -> Array:
+	if C.modal_d == null or C.modal_d["kind"] in NO_NUMBER_KEYS: return []
+	return list.filter(func(a): return a[2] == 1)
+
+# The number key that picks this action in a dialog (1 to 9 pick the numbered actions in order).
 func _key_for(list, act: String, arg) -> String:
 	if list == null or C.modal_d == null or list != _modal_acts: return ""
-	if C.modal_d["kind"] in ["intro", "sector", "abandon", "brokenRun", "sell", "lineagePick", "lineageRespec"]: return ""
-	var on = list.filter(func(a): return a[2] == 1)
+	var on := _number_actions(list)
 	var a0 = "" if arg == null else str(arg)
 	for i in range(min(9, on.size())):
 		if on[i][0] == act and on[i][1] == a0: return str(i + 1)
@@ -3040,6 +3047,6 @@ func _unhandled_input(e: InputEvent) -> void:
 		var n = e.keycode - KEY_1
 		if n < 0 or n >= 9: n = e.keycode - KEY_KP_1   # the keypad's digits too, as on the map (item 26)
 		if n >= 0 and n < 9:
-			var on = acts.filter(func(a): return a[2] == 1)
+			var on := _number_actions(acts)
 			if n < on.size():
 				Kit.play(Kit.press_cue(cue_role(str(on[n][0]), "quiet"))); C.act(on[n][0], on[n][1]); get_viewport().set_input_as_handled()

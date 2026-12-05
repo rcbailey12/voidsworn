@@ -1,0 +1,211 @@
+{
+  "source_commit": "8e0515390c122c0c06bfcfacc9c4cfbe8597b571",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "pre-merge capture",
+  "schema": 1,
+  "picture_name": "GW-I8_37-GW-R2-O3-close-r6.png",
+  "date": "2026-12-04T22:27:29Z",
+  "sources": [
+    {
+      "source_commit": "8e0515390c122c0c06bfcfacc9c4cfbe8597b571",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "ark-O3-0-raw.png",
+      "source_commit": "8e0515390c122c0c06bfcfacc9c4cfbe8597b571",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:27:28Z",
+      "image_sha256": "fcd3eb7279057e96ff8b0cfd9aa0cfb5a4dfd8074cbbbff5e92aae3e4e53e68c",
+      "sources": [
+        {
+          "source_commit": "8e0515390c122c0c06bfcfacc9c4cfbe8597b571",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "ark-O3-48-raw.png",
+      "source_commit": "8e0515390c122c0c06bfcfacc9c4cfbe8597b571",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:27:28Z",
+      "image_sha256": "b2a589fa324ae33db31b5cbed04c3cd11896327b26ddff7f7d697b06f06fb8a5",
+      "sources": [
+        {
+          "source_commit": "8e0515390c122c0c06bfcfacc9c4cfbe8597b571",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "ark-O3--48-raw.png",
+      "source_commit": "8e0515390c122c0c06bfcfacc9c4cfbe8597b571",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:27:29Z",
+      "image_sha256": "22ff10668ef6bd922ed8c73fd2a866a839f7d1738538e608e011b5ee3c831e26",
+      "sources": [
+        {
+          "source_commit": "8e0515390c122c0c06bfcfacc9c4cfbe8597b571",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    622,
+    504,
+    720
+  ],
+  "strip_size": [
+    504,
+    98
+  ],
+  "strip_sha256": [
+    "1865c1ebc20064e7d1047c06eed5c5ef992abe5320da9d2e3c404f2daf5fb093"
+  ],
+  "stamp_template_sha256": "1865c1ebc20064e7d1047c06eed5c5ef992abe5320da9d2e3c404f2daf5fb093",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAfgAAABiCAIAAAAzwFa5AAABeklEQVR4nO3UMQ0AIQDAQHgFLMz4d/kqCElzp6BT59pnAND1vQ4A4C6jB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gNH2A+seAQi5u2qrAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "6ae33622bda06713e2bcfa1b60a2658d46271fa23721729210eec0820ea843b9",
+  "concept_source": {
+    "method": "Native 468 px Cycles CPU concepts from the installed Ark GLB with its original turret mesh hidden in memory. Custom continuous root and unlit bore use a fixed close camera. No capture crop or upscaling.",
+    "socket": "O3",
+    "hard_point_sources": [
+      "godot/assets/ships/I8_37/I8_37.glb",
+      "godot/gen/ships/I8_37.scn"
+    ],
+    "source_hull_sha256": "03f30748469286baff18a4b0a48067aee12be39f54cf2e29800bad2bbe7624ba",
+    "train_deg": 360,
+    "ray_test_muzzle_to_hull": "each shown pose clear",
+    "poses": [
+      {
+        "sha256": "e23943fbb365108d0ad5b4b170cbd2e8523ceaf3a321b34869a3c5640dd3e753",
+        "width": 468,
+        "height": 468,
+        "angle": 0,
+        "axis": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "mount": [
+          0.2318146973848343,
+          0.0,
+          0.06662783026695251
+        ],
+        "muzzle": [
+          0.2668147087097168,
+          0.0,
+          0.08662782609462738
+        ],
+        "direction": [
+          0.9950371384620667,
+          0.0,
+          0.09950371831655502
+        ],
+        "aim_start": [
+          0.6926552057266235,
+          0.4387854337692261
+        ],
+        "aim_end": [
+          0.8237143754959106,
+          0.4565035104751587
+        ],
+        "hull_hit": false
+      },
+      {
+        "sha256": "0cc487bcab13af227b0077327a58071df4dafdb603628b9f92d3ae4fcd3fc255",
+        "width": 468,
+        "height": 468,
+        "angle": 48,
+        "axis": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "mount": [
+          0.2318146973848343,
+          0.0,
+          0.06662783026695251
+        ],
+        "muzzle": [
+          0.2552342712879181,
+          0.026010068133473396,
+          0.08662782609462738
+        ],
+        "direction": [
+          0.6658098101615906,
+          0.7394567131996155,
+          0.09950371831655502
+        ],
+        "aim_start": [
+          0.666422963142395,
+          0.3103826642036438
+        ],
+        "aim_end": [
+          0.7808546423912048,
+          0.24671286344528198
+        ],
+        "hull_hit": false
+      },
+      {
+        "sha256": "66b4856567e031198948fbba0ef697f29dd07cc0875a3e6d4930b2379eb943a3",
+        "width": 468,
+        "height": 468,
+        "angle": -48,
+        "axis": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "mount": [
+          0.2318146973848343,
+          0.0,
+          0.06662783026695251
+        ],
+        "muzzle": [
+          0.2552342712879181,
+          -0.026010068133473396,
+          0.08662782609462738
+        ],
+        "direction": [
+          0.6658098101615906,
+          -0.7394567131996155,
+          0.09950371831655502
+        ],
+        "aim_start": [
+          0.5820616483688354,
+          0.5392197668552399
+        ],
+        "aim_end": [
+          0.6430211067199707,
+          0.6205981075763702
+        ],
+        "hull_hit": false
+      }
+    ]
+  }
+}

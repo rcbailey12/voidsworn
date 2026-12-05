@@ -1978,10 +1978,14 @@ void fragment() {
 const HIT_FRAGMENT := """
 shader_type spatial;
 render_mode cull_back, fog_disabled;
-""" + COMMON + """
+""" + COMMON + RUPTURE.SECTION + """
 uniform sampler2D fragment_meshes : filter_nearest, repeat_disable;
 uniform sampler2D fragment_instances : filter_nearest, repeat_disable;
 uniform int glass_profile;
+uniform vec3 fragment_roles[18];
+uniform vec3 fragment_cut[18];
+uniform vec4 fragment_light[6];
+varying flat int interior_id;
 // FINISH_SAMPLERS
 varying vec4 part_pos; // template position and distance from cap centre toward the rim
 varying flat vec4 surface_data; // surface class, glass, heat, visibility
@@ -2036,7 +2040,9 @@ void vertex() {
 		vec2 offset = (points.xz + vec2(a3.y - 0.5, fract(a3.y * 7.0) - 0.5) * 0.55) * a3.x;
 		paint_uv = patch_u.xy + patch_u.zw * offset.x + patch_v.xy * offset.y;
 		finish_tint = particle_data(7, slot_index);
-		finish_orm = vec4(particle_data(8, slot_index).xyz, patch_v.z);
+		vec4 finish_row = particle_data(8, slot_index);
+		finish_orm = vec4(finish_row.xyz, patch_v.z);
+		interior_id = clamp(int(finish_row.w), 0, 5);
 		normal_scale = patch_v.w;
 		float heat = a4.w * (1.0 - smoothstep(0.08, 1.05, age));
 		surface_data = vec4(normals.w, float(profile >= glass_profile), heat, distance_fade * (1.0 - smoothstep(0.55, 1.0, t)));
@@ -2078,8 +2084,15 @@ void fragment() {
 	if (slot >= 0) {
 		baked *= finish_tint.rgb;
 	}
-	vec3 charred = baked * 0.11 + vec3(0.023, 0.018, 0.014);
-	ALBEDO = mix(baked, charred, max(scorch, inside));
+	int colour_index = 3 * interior_id;
+	mat3 rooms = mat3(fragment_roles[colour_index], fragment_roles[colour_index + 1], fragment_roles[colour_index + 2]);
+	mat3 cut = mat3(fragment_cut[colour_index], fragment_cut[colour_index + 1], fragment_cut[colour_index + 2]);
+	vec4 light = fragment_light[interior_id];
+	float depth_in = wall > 0.5 ? clamp(0.5 - tear_uv.y * 0.5, 0.0, 1.0) : 0.72;
+	vec4 section_finish;
+	vec3 room = section_colour(part_pos.xyz * 4.0, depth_in, wall > 0.5 ? 3 : 1, rooms, cut,
+		0.0, light.w, section_finish);
+	ALBEDO = mix(baked * (1.0 - 0.58 * scorch), room, inside);
 	METALLIC = mix(0.23, 0.63, wall);
 	ROUGHNESS = mix(0.79 - 0.15 * wear, 0.38, wall);
 	if (slot >= 0) {
@@ -2098,8 +2111,8 @@ void fragment() {
 		vec2 grain = tear_uv * vec2(108.0, 4.0);
 		float scratch = vnoise(grain);
 		float grain_filter = 1.0 - smoothstep(0.28, 1.15, length(fwidth(grain)));
-		vec3 alloy = vec3(0.29, 0.25, 0.21) * mix(0.58, 1.35, mix(0.5, scratch, grain_filter));
-		ALBEDO = mix(mix(alloy, charred * 0.62, liner), baked * 0.59, skin);
+		vec3 torn_edge = room * mix(0.74, 1.18, mix(0.5, scratch, grain_filter));
+		ALBEDO = mix(mix(torn_edge, rooms[0] * section_finish.x, liner), baked * 0.59, skin);
 		METALLIC = mix(0.83, 0.27, max(skin, liner));
 		ROUGHNESS = mix(0.32 + 0.15 * scratch, 0.72, max(skin, liner));
 		vec2 grain_normal = vec2(scratch - vnoise(grain + vec2(0.37, 0.0)), (scratch - 0.5) * 0.18);
@@ -2114,13 +2127,14 @@ void fragment() {
 			NORMAL = mapped_normal(NORMAL, px, py, tx, ty, vec2(0.0, ribs * 0.29 * rib_mask));
 		}
 	}
-	vec3 hot_edge = mix(vec3(0.78, 0.055, 0.009), vec3(1.0, 0.24, 0.045), clamp(heat * 1.7, 0.0, 1.0));
+	vec3 hot_edge = light.rgb * mix(0.62, 1.0, clamp(heat * 1.7, 0.0, 1.0));
 	EMISSION = hot_edge * heat * mix(2.1 * lip, 3.7, wall) * mix(0.52, 1.0, wear) * fx_gain;
+	AO = mix(AO, section_finish.x, max(inside, wall));
 	if (surface_data.y > 0.5) {
 		float rim = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 		float prism = clamp(rim + part_pos.x * 0.55 + part_pos.z * 0.35, 0.0, 1.0);
 		vec3 spectral = mix(vec3(0.32, 0.78, 0.90), vec3(0.78, 0.57, 0.92), prism);
-		ALBEDO = mix(ALBEDO, spectral, 0.32 * rim + 0.28 * wall);
+		ALBEDO = mix(ALBEDO, mix(spectral, light.rgb * 0.20, max(inside, wall)), 0.32 * rim + 0.28 * wall);
 		METALLIC = 0.10;
 		ROUGHNESS = mix(clamp(ROUGHNESS * 0.55, 0.10, 0.32), 0.23, wall);
 		float glint = smoothstep(0.32, 0.86, rim) * (0.28 + 0.39 * lip);
@@ -2497,7 +2511,7 @@ void fragment() {
 const HOLE := """
 shader_type spatial;
 render_mode cull_disabled, fog_disabled;
-""" + COMMON + RUPTURE.TISSUE + """
+""" + COMMON + RUPTURE.TISSUE + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + """
 uniform int wound_kind = 0;
 uniform vec3 glow = vec3(1.0, 0.45, 0.12);
 uniform int wound_v2 = -1;   // R416 Wounds V2 faction kind (0 Sunward .. 5 Eclipse); -1 off (the old look)
@@ -2505,6 +2519,9 @@ uniform vec3 v2_scorch_col = vec3(0.1);
 uniform vec3 v2_rim_metal = vec3(0.6);
 uniform vec3 v2_interior_lift = vec3(0.3);
 uniform vec3 v2_interior_accent = vec3(1.0, 0.5, 0.15);
+uniform vec3 v2_bone;
+uniform vec3 v2_organ;
+uniform vec3 v2_rupture_ichor;
 uniform vec3 v2_rupture_chitin = vec3(0.0);
 uniform vec3 v2_rupture_tissue = vec3(0.0);
 uniform vec3 v2_rupture_tissue_edge = vec3(0.0);
@@ -2593,7 +2610,7 @@ void fragment() {
 		if (dress > 0.2 && dress < 0.3) { base = v2_rim_metal * (0.35 + 0.3 * vC.g); metal = wound_v2 == 5 ? 0.5 : 0.75; rough = 0.45; ao = 0.9; }
 		if (part > 0.8 && part < 0.9) {
 			// R420: wet crimson-umber tendon; dry weathered ochre-ivory bone (0.14 to 0.18 linear, no glow)
-			base = dress > 0.4 ? vec3(0.075, 0.03, 0.022) * (0.8 + 0.4 * n2) : vec3(0.17, 0.15, 0.11) * (0.85 + 0.2 * n2);
+			base = dress > 0.4 ? v2_organ * (0.8 + 0.4 * n2) : v2_bone * (0.85 + 0.2 * n2);
 			rough = dress > 0.4 ? 0.2 : 0.5; metal = 0.0; ao = 1.0;
 		}
 		if (dress > 0.7 && dress < 0.8) { base = min(v2_rim_metal * 0.2, vec3(0.18)); rough = 0.05; metal = 0.25; ao = 1.0; }
@@ -2627,6 +2644,18 @@ void fragment() {
 			em = base * 0.16;
 			if (seam) { em += mix(v2_interior_accent, vec3(0.63, 0.49, 1.0), vC.g) * 0.25; }
 			em_hdr = vec3(0.0);
+		}
+		if (wound_v2 != 3 && style != 14) {
+			vec4 finish;
+			int layer_role = part > 0.95 ? 3 : (dress > 0.2 ? 2 : (part > 0.3 ? 1 : 0));
+			float depth = clamp(deep, 0.0, 1.0);
+			vec3 layers = section_colour(p * 0.5, depth, layer_role, interior_roles, interior_cut,
+				interior_light_depth, interior_wall_max, finish);
+			if (wound_v2 == 4) { layers *= section_prism(p * 0.5, depth, finish.y, interior_prism); }
+			base = mix(base, layers, layer_role == 3 ? 0.55 : 0.78);
+			ao *= mix(0.68, 1.0, finish.x);
+			rough = mix(rough, interior_roughness, finish.y * 0.28);
+			em += section_light(interior_light, finish.z, 0.12 * step(0.2, dress));
 		}
 		if (style == 1 && wound_v2 != 4) {
 			// a fresh lance burn-through: the ember ramp only on Sunward and Hullbreaker steel; Directorate burns
@@ -3276,17 +3305,14 @@ void fragment() {
 """
 
 # R416 5.3 (issue 1741, Wounds V2 only): the one interior shader for authored inside surfaces (decks, bulkheads, rooms,
-# organs, bone hoops, light cores) once a ship is holed or dying; intact ships keep their own material. The surfaces have
-# no UVs, so the detail is triplanar in the hull frame: floors and decks one pattern, walls another, per faction
-# (wound_v2 0 Sunward iron grating and riveted panels, 1 Directorate pale panels and blue strips, 2 Hullbreakers bolted
-# scrap and red-amber seams, 3 Chorus wet muscle, bone and bile veins, 4 Glasswright facets and braided light, 5 Eclipse
-# milled obsidian ribs and violet seams), with a bump from the pattern and cavity shading in its grooves. Live
+# organs, bone hoops, light cores) once a ship is holed or dying; intact ships keep their own material. Kit surfaces
+# keep their UV-mapped normal and ORM finish. Only Chorus uses a projected organic pattern in the hull frame. Live
 # (fx_wreck 0), only what an open mouth looks into is lifted out of the dark (fx_mouths, the same list the hull's cut
 # uses); fx_mouth_count < 0 lifts it all (a wreck piece). fx_wreck 1 settles it into the faction's own wreck look.
 const INTERIOR := """
 shader_type spatial;
 render_mode cull_disabled, fog_disabled;
-""" + COMMON + RUPTURE.TISSUE + RUPTURE.INTERIOR_TISSUE + """
+""" + COMMON + RUPTURE.TISSUE + RUPTURE.INTERIOR_TISSUE + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + """
 uniform vec4 base_albedo : source_color = vec4(0.5, 0.5, 0.5, 1.0);
 uniform sampler2D base_tex : source_color, hint_default_white;
 uniform vec4 base_emission : source_color = vec4(0.0);
@@ -3311,7 +3337,9 @@ uniform vec3 v2_rupture_chitin = vec3(0.0);
 uniform vec3 v2_rupture_tissue = vec3(0.0);
 uniform vec3 v2_rupture_tissue_edge = vec3(0.0);
 uniform vec3 v2_rupture_ichor = vec3(0.0);
-instance uniform vec4 rupture_depth_plane : instance_index(15) = vec4(0.0);
+uniform int section_role = 0;
+uniform vec3 v2_bone;
+uniform vec3 v2_organ;
 uniform int rupture_structure = 0; // muscle, membrane, sac, vessel. The existing bone role selects chitin.
 uniform float v2_wall_max = 0.11;   // the faction's interior wall ceiling (R420 0.11; Glasswrights 0.45, Ryan Nov 24)
 uniform float v2_rough = 0.6;
@@ -3327,91 +3355,18 @@ uniform float fx_wreck_t0 = -1.0;   // the death moment (scene_t): the wreck loo
 uniform float fx_power = 1.0;
 varying vec3 vP;
 varying vec3 vN;
-float ih(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
-float inz(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(ih(i), ih(i + vec2(1.0, 0.0)), f.x), mix(ih(i + vec2(0.0, 1.0)), ih(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-// 1 on a seam line (within w of a whole number of x), 0 across the panel (Fable review B2: it was inverted)
-float line(float x, float w) { return smoothstep(0.0, w, abs(fract(x) - 0.5) * 2.0 - (1.0 - w * 2.0)); }
-// Filter narrow seams before they become single-pixel glints, then fade the pattern below pixel scale.
+// Only the approved Chorus flesh uses projected fibre and veins.
 float filtered_line(float x, float w, float span) {
 	float aa = max(0.5 * span, 0.001);
 	return (1.0 - smoothstep(max(0.0, w - aa), w + aa, abs(fract(x + 0.5) - 0.5)))
 		* (1.0 - smoothstep(0.16, 0.5, span));
 }
-vec2 icells(vec2 p) {
-	vec2 g = floor(p);
-	vec2 f = fract(p);
-	float d1 = 8.0, d2 = 8.0, id = 0.0;
-	for (int j = -1; j <= 1; j++) {
-		for (int i = -1; i <= 1; i++) {
-			vec2 o = vec2(float(i), float(j));
-			vec2 c = o + vec2(ih(g + o), ih(g + o + 17.3)) - f;
-			float d = dot(c, c);
-			if (d < d1) { d2 = d1; d1 = d; id = ih(g + o + 5.1); } else if (d < d2) { d2 = d; }
-		}
-	}
-	return vec2(sqrt(d2) - sqrt(d1), id);
-}
-// One plane of the pattern: x shade, y groove (1 deep in a seam), z glowing line, w roughness offset.
-vec4 pat(vec2 uv, vec2 span, bool flat_f) {
-	vec4 r = vec4(1.0, 0.0, 0.0, 0.0);
-	if (wound_v2 == 0) {
-		float n = inz(uv * 3.0);
-		if (flat_f) { float slat = line(uv.x * 4.0, 0.25); float bar = line(uv.y * 0.5, 0.06); r.y = max(slat, bar) * 0.8; r.x = 0.85 + 0.3 * n; }
-		else {
-			vec2 pc = fract(uv * vec2(1.0, 1.6));
-			float seam = max(line(uv.x, 0.04), line(uv.y * 1.6, 0.05));
-			float rivet = 1.0 - smoothstep(0.03, 0.05, min(length(pc - vec2(0.08)), length(pc - vec2(0.92, 0.08))));
-			float rib = line(uv.x * 0.25, 0.08);
-			r.y = max(seam, rib * 0.7); r.x = 0.8 + 0.4 * n + rivet * 0.5; r.z = seam * step(0.85, inz(uv * 0.7)) * 0.6;
-		}
-	} else if (wound_v2 == 1) {
-		// Larger clean bays and recessed louvers, not triplanar micro-grain across every wall.
-		vec2 scale = flat_f ? vec2(0.48, 0.48) : vec2(0.48, 0.28);
-		vec2 bay = uv * scale;
-		vec2 dx = span * scale;
-		float seam = max(filtered_line(bay.x, 0.036, dx.x), filtered_line(bay.y, 0.042, dx.y));
-		r.x = 1.03 - seam * 0.14;
-		r.y = seam * 0.45;
-		if (!flat_f) {
-			vec2 pc = abs(fract(bay) - 0.5);
-			float rack = (1.0 - smoothstep(0.22, 0.28, pc.x)) * (1.0 - smoothstep(0.18, 0.24, pc.y));
-			r.y = max(r.y, rack * filtered_line(bay.y * 5.0, 0.16, dx.y * 5.0) * 0.24);
-			r.z = filtered_line(bay.y + 0.12, 0.035, dx.y) * 0.42;
-		}
-	} else if (wound_v2 == 2) {
-		vec2 sz = vec2(0.7 + ih(floor(uv * 0.5)) * 0.8, 0.5 + ih(floor(uv * 0.5) + 3.1) * 0.7);
-		vec2 pc = fract(uv / sz);
-		float edge = max(line(uv.x / sz.x, 0.05), line(uv.y / sz.y, 0.06));
-		float bolt = (1.0 - smoothstep(0.03, 0.06, abs(pc.y - 0.07))) * step(0.5, fract(pc.x * 6.0));
-		float rust = smoothstep(0.55, 0.8, inz(uv * 1.3 + 7.0));
-		r.y = max(edge, bolt * 0.5); r.x = (0.7 + 0.5 * ih(floor(uv / sz))) * (1.0 - rust * 0.3); r.w = 0.1 + rust * 0.15;
-		r.z = edge * step(0.8, inz(uv * 0.5 + 3.0)) * 0.7;
-	} else if (wound_v2 == 3) {
-		// Broad muscle bundles and sparse winding veins. No cell-edge bump on the wet tissue.
-		float fibre = 0.5 + 0.5 * sin(uv.x * 1.75 + sin(uv.y * 0.52) * 1.05);
-		float detail = 1.0 - smoothstep(0.3, 1.25, dot(span, vec2(1.75, 0.55)));
-		float fold = (fibre - 0.5) * detail;
-		float vein = filtered_line(uv.y * 0.14 + sin(uv.x * 0.44) * 0.24, 0.06, dot(span, vec2(0.11, 0.14)));
-		r.x = 1.0 + 0.42 * fold; r.y = (0.5 - fold) * 0.36; r.z = vein * 0.55; r.w = 0.04;
-	} else if (wound_v2 == 4) {
-		vec2 cc = icells(uv * 1.6);
-		float edge = 1.0 - smoothstep(0.0, 0.05, cc.x);
-		float braid = pow(abs(sin(uv.x * 3.0 + sin(uv.y * 2.0) * 1.5)), 48.0) + pow(abs(sin(uv.x * 3.0 - sin(uv.y * 2.0) * 1.5 + 1.0)), 48.0);
-		// sanity frame (Nov 22): the braid at 0.8 lit the whole wall as a lattice; a faint thread, the cell edges carry it
-		r.x = 0.75 + 0.5 * cc.y; r.y = edge * 0.5; r.z = edge * 0.35 + braid * 0.2; r.w = -0.2;
-	} else {
-		float n = inz(uv * 3.0);
-		float rib = line(uv.y * 6.0, 0.18);
-		vec2 g = fract(uv * 1.5);
-		float chan = max(line(uv.x * 1.5, 0.03) * step(0.3, inz(uv * 2.0)), line(uv.y * 1.5, 0.03) * step(0.6, inz(uv * 2.0 + 4.0)));
-		r.x = 0.8 + 0.25 * n; r.y = max(rib * 0.6, chan); r.z = chan * 0.9;
-	}
-	return r;
+vec4 tissue_pattern(vec2 uv, vec2 span) {
+	float fibre = 0.5 + 0.5 * sin(uv.x * 1.75 + sin(uv.y * 0.52) * 1.05);
+	float detail = 1.0 - smoothstep(0.3, 1.25, dot(span, vec2(1.75, 0.55)));
+	float fold = (fibre - 0.5) * detail;
+	float vein = filtered_line(uv.y * 0.14 + sin(uv.x * 0.44) * 0.24, 0.06, dot(span, vec2(0.11, 0.14)));
+	return vec4(1.0 + 0.42 * fold, (0.5 - fold) * 0.36, vein * 0.55, 0.04);
 }
 void vertex() {
 	vP = (fx_hull_frame * vec4(VERTEX, 1.0)).xyz;
@@ -3421,6 +3376,7 @@ void fragment() {
 	// how open this spot is to the outside: near an open mouth and below it
 	float open_f = fx_mouth_count < 0 ? 1.0 : 0.0;
 	float near = 0.0;
+	float live_depth = 0.52;
 	for (int i = 0; i < 64; i++) {
 		if (i >= fx_mouth_count) { break; }
 		vec3 d = vP - fx_mouths[i].xyz;
@@ -3430,6 +3386,7 @@ void fragment() {
 		float dist = sqrt(d2);
 		float h = dot(d, fx_axes[i].xyz);
 		float o = (1.0 - smoothstep(R * 1.4, R * 5.5, dist)) * (1.0 - smoothstep(R * 0.2, R * 0.6, h));
+		if (o > open_f) { live_depth = clamp(-h / R, 0.0, 1.0); }
 		open_f = max(open_f, o);
 		near = max(near, 1.0 - smoothstep(0.0, R * 3.0, dist));
 	}
@@ -3438,16 +3395,16 @@ void fragment() {
 	vec4 r = vec4(1.0, 0.0, 0.0, 0.0);
 	// Behind closed plating, keep the unlit trim without running the procedural material.
 	// A short blend keeps the edge of the mouth's influence from tracing a new seam.
-	if (open_f > 0.0) {
+	if (open_f > 0.0 && wound_v2 == 3) {
 		vec3 w = vN * vN;
 		w *= w;
 		w /= max(w.x + w.y + w.z, 1e-4);
 		// Ignore projections contributing under 0.4 percent, then re-normalize the survivors.
 		w *= step(vec3(0.004), w);
 		vec4 pattern = vec4(0.0);
-		if (w.x > 0.0) { pattern += pat(p.zy, span.zy, false) * w.x; }
-		if (w.y > 0.0) { pattern += pat(p.xz, span.xz, abs(vN.y) > 0.7) * w.y; }
-		if (w.z > 0.0) { pattern += pat(p.xy, span.xy, false) * w.z; }
+		if (w.x > 0.0) { pattern += tissue_pattern(p.zy, span.zy) * w.x; }
+		if (w.y > 0.0) { pattern += tissue_pattern(p.xz, span.xz) * w.y; }
+		if (w.z > 0.0) { pattern += tissue_pattern(p.xy, span.xy) * w.z; }
 		r = mix(r, pattern / max(w.x + w.y + w.z, 1e-4), smoothstep(0.0, 0.08, open_f));
 	}
 	if (role == 1 || role == 2 || role == 3) { r.z = 0.0; }   // bone, cores and glass carry no glowing pattern lines
@@ -3469,9 +3426,9 @@ void fragment() {
 		detail = clamp(tl / max(tm, 0.02), 0.4, 1.8);
 	}
 	vec3 hue = v2_interior_lift;
-	if (role == 1) { hue = vec3(0.17, 0.15, 0.11); }                       // dry weathered bone, never flesh
+	if (role == 1) { hue = v2_bone; }                       // dry weathered bone, never flesh
 	else if (role == 2) { hue = v2_interior_lift * 0.6; }                  // a core's housing is dark; its light does the work
-	else if (role == 4 && wound_v2 == 3) { hue = vec3(0.075, 0.03, 0.022); }   // wet crimson-umber organ
+	else if (role == 4 && wound_v2 == 3) { hue = v2_organ; }   // wet crimson-umber organ
 	vec3 surf = trusted ? baked : hue * detail;
 	if (chitin) { surf = v2_rupture_chitin * mix(0.38, 1.0, smoothstep(0.4, 1.8, detail)); }
 	if (organic && role == 4) {
@@ -3481,7 +3438,7 @@ void fragment() {
 	bool dressed = (chitin || organic) && fx_wreck > 0.0 && dot(rupture_depth_plane.xyz, rupture_depth_plane.xyz) > 0.0;
 	float wet_layer = 0.0;
 	if (dressed) {
-		float depth = clamp(dot(rupture_depth_plane, vec4(vP, 1.0)), 0.0, 1.0);
+		float depth = section_depth(rupture_depth_plane, vP, live_depth);
 		vec3 layers = tissue_structure(p * 0.9);
 		float folds = clamp(0.55 * layers.x + 0.25 * grain + 0.20 * (detail / 1.8), 0.0, 1.0);
 		float membrane = rupture_structure == 1 ? 0.87 : (rupture_structure == 2 ? 0.38 : 0.17);
@@ -3521,6 +3478,30 @@ void fragment() {
 	}
 	if (wound_v2 == 4) { wreck = mix(lit, v2_rim_metal * vec3(1.0, 0.97, 0.93) * 0.4 * (0.6 + 0.4 * r.x), 0.4); }   // pale frosted pearl glass, never dark grey (Ryan Nov 24)
 	lit = mix(lit, wreck, wr);
+	// Light the modeled kit's relief, not a second panel pattern projected over the slabs.
+	vec4 section_finish = vec4(1.0, 0.5, 0.0, 0.0);
+	if (wound_v2 != 3 && open_f > 0.0) {
+		float depth = section_depth(rupture_depth_plane, vP, live_depth);
+		bool hardware = section_role >= 4 || role == 2;
+		vec3 stock = section_role == 5 || role == 2 ? interior_hardware[1] : interior_hardware[0];
+		mat3 roles = mat3(interior_hardware[2], interior_roles[1], hardware ? stock : interior_roles[2]);
+		vec3 layer = section_colour(p * 0.24, depth, hardware ? 2 : section_role, roles, interior_cut,
+			interior_light_depth, interior_wall_max, section_finish);
+		if (wound_v2 == 4) { layer *= section_prism(p * 0.24, depth, section_finish.y, interior_prism); }
+		// Keep the role's hue and actual trim variation. The mean is a reference,
+		// not the colour drawn at every point. Limit contrast so fine stock
+		// variation supports the modeled ribs instead of drawing a second deck.
+		vec3 mean_stock = textureLod(base_tex, UV, 14.0).rgb;
+		vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+		float stock_value = clamp(dot(tex, luma) / max(dot(mean_stock, luma), 0.02), 0.72, 1.30);
+		float relief = section_role == 0 ? 0.22 : 0.52;
+		vec3 stock_tint = trusted ? base_albedo.rgb * mean_stock : layer;
+		lit = mix(layer, stock_tint, relief) * mix(0.68, 1.0, section_finish.x)
+			* mix(1.0, stock_value, relief);
+		if (glass_reveal > 0.0 && role == 3) { lit = mix(lit, glass_pearl, 0.18 * glass_reveal); }
+		lit *= mix(1.0, 1.0 - v2_wreck_soot * (1.0 - depth * 0.6), wr);
+		ao *= section_finish.x;
+	}
 	// R420: walls at most the faction's ceiling (0.11 linear mean; Glasswrights 0.45), held by scaling the colour so the
 	// hue stays; bone and glass trim are exempt unless it is the pearl surface of an open Glasswright wound.
 	if (role == 0 || role == 2 || role == 4 || glass_reveal > 0.0) {
@@ -3531,7 +3512,10 @@ void fragment() {
 	// (Antigravity audit on PR 1755, finding 1); a role-table surface keeps its own colour there
 	if (chitin) { ALBEDO = lit; }
 	else { ALBEDO = mix(trusted ? baked : lit * 0.15, lit, open_f); }
-	vec3 orm = has_orm ? texture(base_orm, UV).rgb : vec3(1.0, base_rough, base_metal);
+	bool exposed_stock = wound_v2 != 3 && open_f > 0.0;
+	float trim_weight = exposed_stock && section_role == 0 ? 0.55 : 1.0;
+	vec3 orm = has_orm ? mix(vec3(1.0, base_rough, base_metal),
+		texture(base_orm, UV).rgb, trim_weight) : vec3(1.0, base_rough, base_metal);
 	// Chorus bone is dry and the muscle has only a faint wet sheen. No polish or metal from imported maps.
 	if (dressed) {
 		ROUGHNESS = mix(chitin ? 0.62 : mix(0.71, 0.23, wet_layer), orm.g, has_orm ? 0.20 : 0.0);
@@ -3555,6 +3539,7 @@ void fragment() {
 		if (has_orm) { rough = mix(rough, orm.g, 0.5); }
 		if (role == 1) { rough = 0.55; }
 		if (wound_v2 <= 2) { rough = mix(rough, 0.92, wr * v2_wreck_soot); }
+		rough = mix(rough * 0.75, min(1.0, rough * 1.22), section_finish.y);
 		ROUGHNESS = mix(base_rough, rough, open_f);
 		float metal = (role == 1 || role == 4) ? 0.0 : ((wound_v2 <= 2 || wound_v2 == 5) ? 0.45 : 0.0);
 		if (has_orm) { metal = mix(metal, orm.b, 0.5); }
@@ -3563,8 +3548,11 @@ void fragment() {
 	}
 	AO = ao * (has_orm ? orm.r : 1.0);
 	AO_LIGHT_AFFECT = 0.6;
-	// bump from the pattern's grooves (screen-space derivatives: no tangents needed), over the trim's own normal map
-	if (has_normal) { NORMAL_MAP = texture(base_normal, UV).rgb; }
+	// Authored tangent-space relief stays in the wound and wreck. Do not project fake seams on new faces.
+	if (has_normal) {
+		NORMAL_MAP = texture(base_normal, UV).rgb;
+		if (exposed_stock) { NORMAL_MAP_DEPTH = trim_weight; }
+	}
 	float bump = (wound_v2 == 1 || wound_v2 == 3) ? mix(0.32, 0.10, wr) : 0.6;
 	float hgt = -r.y * bump;
 	vec3 sx = dFdx(VERTEX);
@@ -3582,6 +3570,12 @@ void fragment() {
 	vec3 em = v2_interior_accent * r.z * pulse * fade * open_f * 0.35 * pw;
 	em += v2_interior_accent * near * 0.04 * (1.0 - wr);
 	em += glass_pearl * 0.08 * glass_reveal;
+	// The small physical core can retain light. Do not emit from the whole housing or wall.
+	if (wound_v2 == 4 && role == 2 && wr > 0.0) {
+		vec3 core_tex = base_emission.rgb * base_emission_energy * texture(base_em_tex, UV).rgb;
+		float core_mask = clamp(max(core_tex.r, max(core_tex.g, core_tex.b)), 0.0, 1.0);
+		em += section_light(interior_light, section_finish.z * core_mask, 0.14 * open_f);
+	}
 	// Cut full-face Directorate emission on the first wreck frame. A 0.8 s fade could still light the entire box.
 	// Keep the narrow blue strips above, which still pulse and fade on the death clock.
 	bool directorate_wreck = wound_v2 == 1 && fx_wreck > 0.0;

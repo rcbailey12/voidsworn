@@ -1636,6 +1636,7 @@ func act(name: String, arg = "") -> void:
 		"continueRun": ACT_continueRun()
 		"newRunScreen": ACT_newRunScreen()
 		"abandonRun":
+			if modal_d == null or modal_d.get("kind") != "abandon": return
 			if _needs_run_recovery(): _show_run_recovery()
 			elif SAVED_RUN != null:
 				RUN = clone(SAVED_RUN); endRun(false, true)

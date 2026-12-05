@@ -2834,6 +2834,7 @@ static func _throw_debris(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 	var surface_origin := surface_frame is Transform3D
 	var finish := FRAGMENTS.source(target, p, n) if not surface_origin or _surface_hull_present(target) else {}
 	(fx.pools["plate"] as FRAGMENTS.Pool).bind_finish(finish, fx.now, T + DEBRIS_LIFE.y + 0.025)
+	FRAGMENTS.with_interior(finish, faction)
 	var shared_state: int = 0
 	for j in pieces:
 		# Extra fragments use a separate sequence. Soot, embers and later hits keep the original draw order.

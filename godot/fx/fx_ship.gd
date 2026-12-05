@@ -8,6 +8,7 @@ const SH := preload("res://fx/fx_shaders.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const SHIELD_CACHE := preload("res://fx/fx_shield_cache.gd")
 const WOUNDS := preload("res://fx/fx_wounds_flag.gd")
@@ -1496,8 +1497,7 @@ static func wounds_v2_setting() -> bool:
 func chorus_gas(glow: Color) -> Color:
 	if not wounds_v2:
 		return glow
-	var a = (fac.get("wound", {}) as Dictionary).get("interior_accent", [0.6, 0.52, 0.14]) if fac.get("wound") is Dictionary else [0.6, 0.52, 0.14]
-	return Color(float(a[0]), float(a[1]), float(a[2]))
+	return RUPTURE.light_colour(fac.get("interior", {}))
 
 
 static func fail_look_setting() -> int:
@@ -3141,7 +3141,7 @@ func _plume_glow() -> Color:
 	if faction == "chorus":
 		return chorus_gas(glow)
 	if wounds_v2 and faction in ["hegemony", "deathless"]:
-		return BREACH.wound_col(fac["wound"], "interior_accent", glow)
+		return RUPTURE.light_colour(fac.get("interior", {}))
 	return glow
 
 
@@ -3651,7 +3651,7 @@ func _blowout(fx, i: int) -> void:
 	var kind := 7
 	var eclipse_wound := wounds_v2 and faction == "deathless"
 	if eclipse_wound:
-		glow = BREACH.wound_col(fac["wound"], "interior_accent", glow)
+		glow = RUPTURE.light_colour(fac.get("interior", {}))
 		col = glow
 	if faction == "chorus":
 		col = chorus_gas(glow) * 0.6; kind = 20
