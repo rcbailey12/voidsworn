@@ -6,7 +6,7 @@ instead of generating a fresh unbaked stage 7 export in scratch.
 """
 import sys
 from collections import defaultdict
-from math import floor
+from math import dist, floor
 from pathlib import Path
 
 from mathutils import Vector
@@ -17,7 +17,7 @@ sys.path[:0] = [str(KITS / 'shared'), str(KITS), str(KITS.parent / 'build_sheets
 from eclipse import parts as eclipse
 from hegemony import parts as meridian
 from voidsworn import parts as sunward
-from surface_layout import area2, edges, intersect, rect
+from surface_layout import area2, cross, edges, inset, intersect, rect
 
 rings = [[(x, 1., 0.), (x, -1., 0.), (x, -1., -1.), (x, 1., -1.)] for x in (0., 4.)]
 
@@ -53,6 +53,78 @@ class LayoutAudit:
         assert self.by_facet, f'{name} did not produce any top faces'
         assert not broken, f'{name}: {len(broken)} layout faults\n' + '\n'.join(broken[:12])
         print(f'PASS R540: {name}, {sum(len(parts) for _, parts in self.by_facet.values())} plate faces; no overlaps or rotated caps')
+
+
+class TilingAudit:
+    """Measure a whole plate in its register, not its triangulation or its bevel."""
+    def __init__(self):
+        self.rows = defaultdict(list)
+
+    def cell(self, site, along, across, state, *, fitted=False):
+        if state == 'plate' and min(along, across) < .055:
+            state = 'sliver'
+        self.rows[fitted, state].append((site, along, across))
+
+    def report(self, code):
+        for fitted in sorted({fitted for fitted, _ in self.rows}):
+            rows = {kind: self.rows[fitted, kind] for kind in ('plate', 'gap', 'sliver', 'fitting')}
+            mode = f' ({"fitted flank" if fitted else "existing register"})' if code == 'V16_37' else ''
+            noun = 'band strips' if code == 'D21_23' else 'plates'
+            fittings = f', {len(rows["fitting"])} fitting exclusions' if code.startswith('V') else ''
+            print(f'R551 {code}{mode}: {len(rows["plate"]) + len(rows["sliver"])} {noun}; '
+                  f'{len(rows["gap"])} untiled gaps, {len(rows["sliver"])} slivers{fittings}')
+            for kind in ('gap', 'sliver'):
+                for site, dx, dy in rows[kind][:6]:
+                    print(f'  {kind} {site}: {dx:.3f} x {dy:.3f}')
+
+
+def polygon_span(poly):
+    """Minimum caliper span, so a tapered plate isn't mistaken for a box."""
+    return min((max(cross(a, b, p) / dist(a, b) for p in poly)
+                for a, b in edges(poly) if dist(a, b) > 1e-8), default=0.)
+
+
+def check_sunward_pilot_tiling():
+    from collections import Counter
+    from unittest.mock import patch
+    import bpy
+    import kit as sheet_kit
+    import variants
+    from ships import voidsworn_S10, voidsworn_V17
+
+    build = sunward.forged_plates
+    for code, sheet in (('V16_37', voidsworn_S10), ('V17_37', voidsworn_V17)):
+        tiling = TilingAudit()
+        detail = Counter()
+
+        def trace(rings, faces, *args, **kw):
+            fitted = kw.get('frames') is not None
+            def cell(face, ends, along, across, state):
+                tiling.cell(f'face {face} at x={min(ends):.2f}..{max(ends):.2f}',
+                            along, across, state, fitted=fitted)
+            if not fitted:
+                return build(rings, faces, *args, **kw, audit=cell)
+            with (patch.object(sunward, 'hatch', wraps=sunward.hatch) as hatches,
+                  patch.object(sunward, 'vent', wraps=sunward.vent) as vents,
+                  patch.object(sunward, 'rod', wraps=sunward.rod) as beads,
+                  patch.object(sunward, '_stud', wraps=sunward._stud) as studs):
+                result = build(rings, faces, *args, **kw, audit=cell)
+            detail.update(hatches=hatches.call_count, vents=vents.call_count,
+                          beads=beads.call_count, studs=studs.call_count)
+            return result
+
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        with (patch.object(sheet_kit, '_load_kit', return_value=sunward),
+              patch.object(sunward, 'forged_plates', side_effect=trace)):
+            variants.build(sheet)
+        tiling.report(code)
+        assert tiling.rows[False, 'plate'], f'{code}: no original plate register'
+        assert not tiling.rows[False, 'gap'] and not tiling.rows[False, 'sliver'], f'{code}: hull gaps or slivers'
+        if code == 'V16_37':
+            assert tiling.rows[True, 'plate'], 'Vigil lower flank did not use the fitted register'
+            assert not tiling.rows[True, 'gap'] and not tiling.rows[True, 'sliver'], 'Vigil fitted flank has gaps or slivers'
+            assert all(detail.values()), f'Vigil fitted flank is missing kit hardware: {dict(detail)}'
+            print(f'PASS V16_37 fitted geometry: {dict(detail)}')
 
 
 def check_sunward_courses():
@@ -93,6 +165,12 @@ def check_sunward_courses():
         slat_rings, [0], (.30, .72), (.018, .040), {'siron': 4}, rr=.018, unit=unit, keep=keep)
     assert 0 < n_clear < count, 'fitting exclusion did not remove slats'
     assert all((Vector(v) - fitting).length >= radius for v in clear['siron'][0] + studs)
+
+    # Exercise the new audit with an uncompensated gap and a real narrow cap.
+    audit = TilingAudit()
+    audit.cell('unfilled', .16, .3, 'gap', fitted=True)
+    audit.cell('narrow', .30, polygon_span(rect(0, .3, 0, .043)), 'plate', fitted=True)
+    assert audit.rows[True, 'gap'] and audit.rows[True, 'sliver']
 
 
 def check():
@@ -142,17 +220,33 @@ def check_pilot_layouts():
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     audit, roof_audit = LayoutAudit(), LayoutAudit()
+    tiling = TilingAudit()
     build, roof = meridian.module_panels, meridian._roof_cells
+    cut = meridian._machined_cell
+
+    def cell(facets, polygon, mesh, unit, gap, audit=None, *, solid=False):
+        made = cut(facets, polygon, mesh, unit, gap, audit, solid=solid)
+        span = polygon_span(polygon)
+        if polygon and span > .012 * unit:
+            cap = inset(polygon, gap + (.010 if solid else .021) * unit)
+            dx = max(p[0] for p in polygon) - min(p[0] for p in polygon)
+            z = sum(p[1] for p in polygon) / len(polygon)
+            site = f'{"roof" if solid else "hull"} x={polygon[0][0]:.2f}, cross-face={z:.2f}'
+            tiling.cell(site, dx, polygon_span(cap) if made else span, 'plate' if made else 'gap')
+        return made
+
     with (patch.object(sheet_kit, '_load_kit', return_value=meridian),
           patch.object(meridian, 'module_panels', side_effect=lambda *a, **kw: build(*a, **kw, audit=audit.top)),
-          patch.object(meridian, '_roof_cells', side_effect=lambda *a, **kw: roof(*a, **kw, audit=roof_audit.top))):
+          patch.object(meridian, '_roof_cells', side_effect=lambda *a, **kw: roof(*a, **kw, audit=roof_audit.top)),
+          patch.object(meridian, '_machined_cell', side_effect=cell)):
         ship = variants.build(hegemony_H10)
     audit.prove(hegemony_H10.CODE)
     roof_audit.prove('H10 turret roofs')
+    tiling.report('H10_23')
     return ship
 
 
-def check_eclipse_coverage(pilot_glb=None):
+def check_eclipse_coverage(pilot_glb=None, *, layout_only=False):
     from collections import Counter
     import os
     import tempfile
@@ -162,7 +256,7 @@ def check_eclipse_coverage(pilot_glb=None):
     import bpy
     import kit as sheet_kit
     import variants
-    from eclipse import stack
+    from eclipse import machining, stack
     from eclipse.machining import MIN_FACE_AREA
     from ships import deathless_E12
     from surface_glb_check import RECIPE, export_skin, verify
@@ -170,6 +264,30 @@ def check_eclipse_coverage(pilot_glb=None):
     planned = []
     checked = {}
     covered = defaultdict(Counter)
+    untiled = {}
+    tiling = TilingAudit()
+    register = machining._register
+
+    def layout(poly, length, band, service):
+        cuts = register(poly, length, band, service)
+        if not band:
+            return cuts
+        # The bands are integral skin, not applied plates. Measure the strips
+        # left between structural seams across the midpoint of each facet.
+        # The thin deburring etches are tooling inside those strips.
+        x = (min(p[0] for p in poly) + max(p[0] for p in poly)) / 2
+        stops = [a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0])
+                 for a, b in edges(poly) if min(a[0], b[0]) <= x < max(a[0], b[0])]
+        if len(stops) >= 2:
+            lo, hi = min(stops), max(stops)
+            seams = sorted((min(v[1] for v in cut.mouth), max(v[1] for v in cut.mouth))
+                           for cut in cuts if cut.kind == 'band seam' and
+                           min(v[0] for v in cut.mouth) < x < max(v[0] for v in cut.mouth))
+            for left, right in seams + [(hi, hi)]:
+                if left > lo:
+                    tiling.cell(f'band chart x={x:.2f}, across={lo:.2f}', length, left - lo, 'plate')
+                lo = max(lo, right)
+        return cuts
 
     def log(obj, index, normal, project, cuts):
         region = ('core' if obj.get('part_kind') == 'core' else 'frame' if '_frame_' in obj.name
@@ -183,6 +301,8 @@ def check_eclipse_coverage(pilot_glb=None):
         # one real cut on the parent face, not across a triangulation edge.
         if large:
             checked[obj.name, index] = checked.get((obj.name, index), False) or bool(cuts)
+            untiled[obj.name, index] = untiled.get((obj.name, index), False) or any(
+                cut.kind in ('band seam', 'service seam', 'cross seam') for cut in cuts)
         for cut in cuts:
             covered[region][cut.kind] += 1
             centre = sum(cut.floor, Vector((0, 0))) / len(cut.floor)
@@ -197,7 +317,8 @@ def check_eclipse_coverage(pilot_glb=None):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     finish = eclipse.finish_surfaces
     with (patch.object(sheet_kit, '_load_kit', return_value=eclipse),
-          patch.object(eclipse, 'finish_surfaces', side_effect=lambda K: finish(K, audit=log))):
+          patch.object(eclipse, 'finish_surfaces', side_effect=lambda K: finish(K, audit=log)),
+          patch.object(machining, '_register', side_effect=layout)):
         ship = variants.build(deathless_E12)
     missed = [f'{obj} face {index}' for (obj, index), cut in checked.items() if not cut]
     assert len(checked) > 0 and not missed, 'large Eclipse faces without cut geometry: ' + ', '.join(missed[:20])
@@ -209,6 +330,12 @@ def check_eclipse_coverage(pilot_glb=None):
             name = f'E12_arc_{arc}_{side}'
             assert any(obj.name == name and kind == 'band seam' for obj, _, kind, *_ in planned), name
     print(f'PASS R549: {len(checked)} large D21_23 faces cut; cage, frames and all eight arcs covered')
+    for (obj, index), seamed in untiled.items():
+        if not seamed:
+            tiling.cell(f'{obj} face {index} without a structural seam', 0., 0., 'gap')
+    tiling.report('D21_23')
+    if layout_only:
+        return
 
     bpy.context.view_layer.update()
     probes = [(f'{obj.name} face {index}', kind,
@@ -306,7 +433,12 @@ def check_materials():
     mask = bpy.data.images.new('dummy_masks', 4, 4)
     unstyled = object()
     assert patchwork(None, object(), unstyled, 1) == (unstyled, None)
-    for stack, zone in ((sunward_finish, 'siron'), (eclipse_finish, 'violet'), (meridian_finish, 'hgrey')):
+    assert sunward_finish.for_ship('V17_37') is None
+    assert sunward_finish.LAYERS['grain'] == 0.
+    assert sunward_finish.hull_bump_distance(21.) == .0008 * 1.28
+    assert sunward_finish.hull_bump_distance(14.5) == .0008
+    vigil = sunward_finish.for_ship('V16_37')
+    for stack, zone in ((vigil, 'siron'), (eclipse_finish, 'violet'), (meridian_finish, 'hgrey')):
         swatch = bpy.data.materials.new('ps_' + zone + '_H')
         swatch.use_nodes = True
         ctx = Ctx(swatch.node_tree, mask, stack.SCALE)
@@ -335,7 +467,9 @@ def check_materials():
 
 if __name__ == '__main__':
     check()
+    check_sunward_pilot_tiling()
     check_h10_inlays(check_pilot_layouts())
     check_materials()
-    pilot_glb = sys.argv[sys.argv.index('--') + 1] if '--' in sys.argv else None
-    check_eclipse_coverage(pilot_glb)
+    args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+    check_eclipse_coverage(next((arg for arg in args if arg != '--layout-only'), None),
+                           layout_only='--layout-only' in args)
