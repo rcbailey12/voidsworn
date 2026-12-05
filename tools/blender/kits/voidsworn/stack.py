@@ -149,21 +149,21 @@ def pair(k, read=False):
 # ------------------------------------------------------------------------------------------------------------ the layers
 SCALE = 1.0          # every size below is in ship lengths (the recipe's frame: the ship is 1.0 long)
 LAYERS = dict(
-    ao_short=.004, ao_long=.025, edge_radius=.0024, edge_gain=24.0,
+    ao_short=.004, ao_long=.025, edge_radius=.0018, edge_gain=24.0,
     # Fine forged-metal texture is normal-only, not pale wear speckle.
     side_dark=.25, grain_scale=395.0, mottle_scale=40.0, grain=.82,
     rough=.33, metal=.55, wear=1.0, grime=.55, ao_dark=.90, red_tone=0.0,
     rough_floor=.22, bare_roughness=.16, rough_grain=.12, coat_roughness=.18,
-    cavity_roughness=.22, scuff_roughness=.30, recess_streaks=1.0, plate_tone_range=.48,
+    cavity_roughness=.22, scuff_roughness=.30, recess_streaks=1.0, plate_tone_range=.08,
     # R540: the long tapered courses and rib rivets are forged_plates meshes.
     parts_patchwork=1.0,
     cavity_pow=1.6, wear_lo=.22, wear_hi=.46,
-    scuff=.12, scuff_size=.050, scuffs_on_edges=True,
+    scuff=.24, scuff_size=.050, scuffs_on_edges=True,
     rivets=0,                                                        # rivet rows belong to the forged mesh
     trim_size=dict(), trim_aspect=dict(),
     streak_scale=4.0, streak_stretch=60.0, rust_blot=26.0,                # never rust (every zone's rust is 0)
     grime_z=(-.12, -.04), soot_x=(-.50, -.30), soot_aft=.30,              # soot gathers low and toward the ember bells
-    wear_scale=50.0, wear_patch=3.0, bump_distance=.0008, bump_strength=.50, panel_relief=1.30,
+    wear_scale=50.0, wear_patch=3.0, bump_distance=.0008, bump_strength=.50,
 )
 
 
@@ -210,8 +210,7 @@ PART_FAMILIES = dict(gun='worked', engine='worked', radiator='worked')
 SURFACE_DUTIES = dict(siron='panel', siron2='recess', sworn='band', dark='recess')
 for (_kind, _zone), _part_zone in ZONE_BY_KIND.items():
     SURFACE_DUTIES[_part_zone] = dict(siron='machinery', siron2='recess', sworn='edge')[_zone]
-BARE = lin((65, 63, 60))                   # dark exposed iron, not a pale outline or silver flecks
-BRIGHT_SCUFF = lin(wear_tone(CONCEPT['wear'][0]))
+BARE = lin(wear_tone(CONCEPT['wear'][1]))
 GRIME = lin(CONCEPT['soot'][0])       # carbon soot
 RUST = RUST_DARK = GRIME              # read by the shared rust layer only where a zone has rust, and no Sunward zone has
 
@@ -245,28 +244,21 @@ def authored_panel_mesh(obj):
 
 
 def panel_nodes(c, col, amount, families=None, cells=None):
-    """Value steps across forged plates, with soot and wear on the real relief."""
+    """Keep the satin iron values and shade only modeled plates and recesses."""
     from paint_stack import node, math_, mixc, mulc, ramp
 
     nt = c.nt
     plates = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY',
                   attribute_name='ps_authored_panels').outputs['Fac']
     island = c.geo.outputs['Random Per Island']
-    # Each connected strake or buttress keeps one value across its whole face.
-    step = math_(nt, 'MULTIPLY_ADD', island, .84)
-    step.node.inputs[2].default_value = -.50
+    # A small value change per real plate, not alternating blocks of paint.
+    span = LAYERS['plate_tone_range']
+    step = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', island, .5), span)
     col = mulc(nt, col, math_(nt, 'ADD', 1, math_(nt, 'MULTIPLY', plates, step)))
-    c.plate_rand = island
-    # Short AO picks out the cut seams and stud seats, not broad lighting bands.
-    # The bevel mask is already cleared of occluded corners, so wear sits on
-    # the raised lips and rivet heads, never inside a recess.
-    cavity = ramp(nt, c.ao, .998, .912)
-    oxide = math_(nt, 'MULTIPLY', ramp(nt, c.edge, .04, .42), .80)
-    col = mixc(nt, col, GRIME, math_(nt, 'MAXIMUM', cavity, oxide))
-    lip = math_(nt, 'MULTIPLY', ramp(nt, c.edge, .13, .60), math_(nt, 'SUBTRACT', 1, cavity))
-    col = mixc(nt, col, BARE, lip)
-    crest = math_(nt, 'MULTIPLY', lip, ramp(nt, c.edge, .76, .99))
-    col = mixc(nt, col, BRIGHT_SCUFF, math_(nt, 'MULTIPLY', crest, .24))
+    # Keep soot at the actual occluded seats. The shared bevel mask already
+    # puts the wear on the raised lips, with no painted seam or height layer.
+    cavity = math_(nt, 'MULTIPLY', ramp(nt, c.ao, .96, .83), .3 * amount)
+    col = mixc(nt, col, GRIME, cavity)
     return col, None
 
 

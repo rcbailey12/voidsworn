@@ -17,7 +17,7 @@ sys.path[:0] = [str(KITS / 'shared'), str(KITS), str(KITS.parent / 'build_sheets
 from eclipse import parts as eclipse
 from hegemony import parts as meridian
 from voidsworn import parts as sunward
-from surface_layout import area2, edges, inset, intersect, loft_facets, planar_facets, rect
+from surface_layout import area2, edges, intersect, rect
 
 rings = [[(x, 1., 0.), (x, -1., 0.), (x, -1., -1.), (x, 1., -1.)] for x in (0., 4.)]
 
@@ -55,53 +55,48 @@ class LayoutAudit:
         print(f'PASS R540: {name}, {sum(len(parts) for _, parts in self.by_facet.values())} plate faces; no overlaps or rotated caps')
 
 
+def check_sunward_courses():
+    # Hammer dimensions, on the Vigil's close stations. Test the physical
+    # slots between strips and the low ribs, not a painted projection.
+    unit = .78
+    rise = .021 * unit
+    rib_rise = .030 * unit
+    slat_rings = [[(i / 4, y, z) for _, y, z in rings[0]] for i in range(17)]
+    plates, (studs, _), count = sunward.forged_plates(
+        slat_rings, [0], (.30, .72), (.018, .040), {'siron': 4}, rr=.018, unit=unit)
+    vertices, faces = plates['siron']
+    assert count == 16 * 7 and studs, 'missing Vigil slats or edge rivets'
+    caps = [[vertices[i] for i in face] for face in faces
+            if len(face) == 4 and all(abs(vertices[i][2] - rise) < 1e-6 for i in face)]
+    assert len(caps) == count
+    assert any(all(abs(vertices[i][2] - rib_rise) < 1e-6 for i in face) for face in faces)
+    assert any(min(vertices[i][2] for i in face) < 0 and max(vertices[i][2] for i in face) > 0
+               for face in faces), 'a cut seam must expose physical walls'
+    by_station = defaultdict(list)
+    for cap in caps:
+        lo, hi = min(v[0] for v in cap), max(v[0] for v in cap)
+        station = floor(lo * 4)
+        assert station * .25 < lo < hi < (station + 1) * .25, 'cap crossed a slat seam'
+        by_station[station].append((min(v[1] for v in cap), max(v[1] for v in cap)))
+    for intervals in by_station.values():
+        intervals.sort()
+        assert all(left[1] < right[0] for left, right in zip(intervals, intervals[1:])), 'closed strake gap'
+    print(f'PASS R540: {count} Sunward slats; open gaps, exposed walls, Hammer depth and raised rivets')
+
+    fitting = Vector((1.83, .11, 0.))
+    radius = .22
+
+    def keep(center, reach):
+        return (center - fitting).length < radius + reach + .024
+
+    clear, (studs, _), n_clear = sunward.forged_plates(
+        slat_rings, [0], (.30, .72), (.018, .040), {'siron': 4}, rr=.018, unit=unit, keep=keep)
+    assert 0 < n_clear < count, 'fitting exclusion did not remove slats'
+    assert all((Vector(v) - fitting).length >= radius for v in clear['siron'][0] + studs)
+
+
 def check():
-    fine_rings = [[(i / 4, y, z) for _, y, z in rings[0]] for i in range(17)]
-    forged = LayoutAudit()
-    armour, (rivets, _), courses = sunward.forged_plates(
-        fine_rings, [0], (.36, .4), (.03, .08), {'siron': 1}, step_every=4, audit=forged.top)
-    assert courses and rivets
-    vertices, faces = armour['siron']
-    heights = {round(v[2], 5) for v in vertices}
-    assert {-.009, .0495, .063, .075, .12375} <= heights, 'missing plate thickness, laps, shoulders or ribs'
-    walls = [[Vector(vertices[i]) for i in face] for face in faces if len(face) == 4]
-    assert any(min(v.z for v in wall) < 0 and max(v.z for v in wall) > .035
-               and abs((wall[1] - wall[0]).cross(wall[2] - wall[0]).normalized().z) < 1e-5
-               for wall in walls), 'plates have no exposed standing walls'
-    assert max(max(p[1] for p in poly) - min(p[1] for p in poly)
-               for _, parts in forged.by_facet.values() for poly, _, _ in parts) <= .33 + 1e-6, 'wide strake'
-    assert .12375 < max(p[2] for p in rivets) < .143, 'missing low raised rib rivets'
-    assert any(v[1] > .85 for v in rivets) and any(v[1] < -.85 for v in rivets), 'missing edge rivets'
-    # A long diagonal crosses several source triangles. Longitudinal and
-    # cross-course edges alone would reproduce the run 7 rectangular strakes.
-    angled = [(a, b) for _, parts in forged.by_facet.values() for poly, _, _ in parts for a, b in edges(poly)
-              if .06 < abs(a[0] - b[0]) and .16 < abs((a[1] - b[1]) / (a[0] - b[0])) < 2.4]
-    assert len(angled) >= 12, 'missing interlocking diagonal plate edges'
-    forged.prove('Sunward fixture')
-
-    boundary = rect(0, 1.8, 0, .4)
-    facets = planar_facets(boundary, 0)
-    top = inset(boundary, .0045)
-    lap = ([], [])
-    repair = sunward._repair_lap(facets, top, .035, 1, lap)
-    assert repair and lap[1] and min(v[2] for v in lap[0]) < .035 < max(v[2] for v in lap[0]), 'repair lap is not seated over its plate'
-    hatches = sunward._plate_service(facets, top, .035, 1, False, .25, [repair])
-    frames = [v for v, f in hatches if f and min(p[2] for p in v) < .035]
-    assert len(frames) >= 7 and len(hatches) > len(frames), 'long strake lacks distributed hatch rims and lids'
-    centres = sorted((min(x for x, _, _ in v) + max(x for x, _, _ in v)) / 2 for v in frames)
-    assert max(b - a for a, b in edges([0, *centres, 1.8]) if b > a) <= .25, 'bare hull between hatch frames'
-
-    flank = loft_facets(fine_rings, 1, 1.)
-    strip = rect(0, 1.8, .20, .70)
-    service = sunward._plate_service(flank, strip, .035, 1, False, .25)
-    # The grille tray has a separate floor and three slats, while the bent
-    # pipe's six-sided rings sit over its pad.
-    assert any(len(v) == 30 and len(f) == 26 for v, f in service), 'missing raised pipe run'
-    assert len(service) >= 24, 'missing flank grille rows'
-    welds = sunward._plate_service(facets, top, .035, 1, True, .25)
-    assert len(welds) >= 7 and all(min(z for _, _, z in v) < .035 < max(z for _, _, z in v)
-                                  for v, _ in welds), 'rib weld is not seated or distributed'
-
+    check_sunward_courses()
     machined = LayoutAudit()
     meridian_rings = [rings[0], [(2., y, z) for _, y, z in rings[0]], rings[1]]
     modules, count = meridian.module_panels(meridian_rings, [0], t_big=.1, t_small=.05, audit=machined.top)
@@ -120,11 +115,8 @@ def check():
         return (center - fitting).length < radius + .6 * reach
 
     decks, _ = meridian.module_panels(meridian_rings, [0], keep=keep)
-    strakes, (studs, _), _ = sunward.forged_plates(fine_rings, [0], (.36, .4), (.03, .08),
-                                                  {'siron': 1}, keep=keep)
-    for label, meshes in (('Meridian', decks), ('Sunward', {**strakes, 'studs': (studs, [])})):
-        points = [Vector(v) for vertices, _ in meshes.values() for v in vertices]
-        assert points and all((v - fitting).length >= radius for v in points), f'{label} overlaps the fitting'
+    points = [Vector(v) for vertices, _ in decks.values() for v in vertices]
+    assert points and all((v - fitting).length >= radius for v in points), 'Meridian overlaps the fitting'
 
     outline = rect(-.48, .48, -.30, .30)
     sight = (-.2, .0, .12, .22)
@@ -134,38 +126,30 @@ def check():
     roof_audit.prove('Meridian roof around sight')
 
     # Prove the auditor itself reports both faults, using actual emitted cells.
-    facet, parts = next(iter(forged.by_facet.values()))
+    facet, parts = next(iter(machined.by_facet.values()))
     poly, normal, points = parts[0]
-    forged.top(facet, poly, normal.cross(Vector((1, 0, 0))), points)
-    broken = forged.findings()
+    machined.top(facet, poly, normal.cross(Vector((1, 0, 0))), points)
+    broken = machined.findings()
     assert any('rotated' in problem for problem in broken) and any('overlapping' in problem for problem in broken)
 
 
 def check_pilot_layouts():
-    from contextlib import nullcontext
     from unittest.mock import patch
     import bpy
     import kit as sheet_kit
     import variants
-    from eclipse import stack
-    from ships import hegemony_H10, voidsworn_S10
+    from ships import hegemony_H10
 
-    for design, kit, name in ((voidsworn_S10, sunward, 'forged_plates'), (hegemony_H10, meridian, 'module_panels')):
-        bpy.ops.wm.read_factory_settings(use_empty=True)
-        audit = LayoutAudit()
-        build = getattr(kit, name)
-        roof_audit = LayoutAudit()
-        roof = meridian._roof_cells
-        watch_roofs = (patch.object(meridian, '_roof_cells', side_effect=lambda *a, **kw: roof(*a, **kw, audit=roof_audit.top))
-                       if kit is meridian else nullcontext())
-        with (patch.object(sheet_kit, '_load_kit', return_value=kit),
-              patch.object(kit, name, side_effect=lambda *a, **kw: build(*a, **kw, audit=audit.top)),
-              watch_roofs):
-            ship = variants.build(design)
-        audit.prove(design.CODE)
-        if design == hegemony_H10:
-            roof_audit.prove('H10 turret roofs')
-            return ship
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    audit, roof_audit = LayoutAudit(), LayoutAudit()
+    build, roof = meridian.module_panels, meridian._roof_cells
+    with (patch.object(sheet_kit, '_load_kit', return_value=meridian),
+          patch.object(meridian, 'module_panels', side_effect=lambda *a, **kw: build(*a, **kw, audit=audit.top)),
+          patch.object(meridian, '_roof_cells', side_effect=lambda *a, **kw: roof(*a, **kw, audit=roof_audit.top))):
+        ship = variants.build(hegemony_H10)
+    audit.prove(hegemony_H10.CODE)
+    roof_audit.prove('H10 turret roofs')
+    return ship
 
 
 def check_eclipse_coverage(pilot_glb=None):

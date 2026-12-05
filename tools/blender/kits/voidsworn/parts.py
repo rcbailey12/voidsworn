@@ -182,295 +182,95 @@ def plate_slab(bot, nrm, t, bevel=0.3, rivets=True, lift=0.0, rr=0.03, sink=0.02
     return (V, F), _join(RV) if RV else ([], [])
 
 
-def _seated_bead(facets, path, height, radius):
-    """A low weld or conduit following the actual plate, including loft breaks."""
-    from surface_layout import probe
-
-    rings = []
-    for uv, tangent in path:
-        side = Vector((-tangent[1], tangent[0])).normalized()
-        points = []
-        for i in range(6):
-            angle = math.tau * i / 6
-            p = Vector(uv) + radius * math.cos(angle) * side
-            seat = probe(facets, p, height + radius * (.35 + math.sin(angle)))
-            if seat is None:
-                return [], []
-            points.append(seat[0])
-        rings.append(points)
-    n = len(rings[0])
-    faces = [(j * n + i, j * n + (i + 1) % n, (j + 1) * n + (i + 1) % n, (j + 1) * n + i)
-             for j in range(len(rings) - 1) for i in range(n)]
-    faces.extend((tuple(reversed(range(n))), tuple(range((len(rings) - 1) * n, len(rings) * n))))
-    return [tuple(p) for ring in rings for p in ring], faces
-
-
-def _plate_pockets(top, unit):
-    """The run 13 cut-ins. Keep these floors, walls and cap breaks in place."""
-    from surface_layout import area2, inset, intersect, rect
-
-    inner = inset(top, .034 * unit)
-    lo, hi = min(p[0] for p in top), max(p[0] for p in top)
-    bottom, upper = min(p[1] for p in top), max(p[1] for p in top)
-    count = max(1, round((hi - lo) / (.68 * unit)))
-    length = (hi - lo) / count
-    cuts = []
-    for i in range(count):
-        bay = intersect(top, rect(lo + i * length, lo + (i + 1) * length, bottom, upper))
-        if not bay:
-            continue
-        x, y = (sum(c) / len(bay) for c in zip(*bay))
-        for run, across in ((.090, .032), (.060, .022), (.034, .016)):
-            dx, dy = run * unit, across * unit
-            pocket = rect(x - dx, x + dx, y - dy, y + dy)
-            pipe_seat = rect(x - dx, x + dx, y + 1.6 * dy, y + 2.4 * dy)
-            if all(area2(intersect(p, inner)) >= area2(p) * .999 for p in (pocket, pipe_seat)):
-                cuts.append((pocket, .0055 * unit, .0032 * unit))
-                break
-    return cuts
-
-
-def _plate_service(facets, top, height, unit, rib, max_gap, reserved=()):
-    """Fit small hardware to the plate cap, leaving its rolled edges and fasteners clear."""
-    from surface_layout import area2, edges, finish, inset, intersect, probe, rect
-
-    hardware = []
-    inner = inset(top, .048 * unit)
-
-    def clear(outline):
-        return not any(area2(intersect(outline, footprint)) > 1e-8 for footprint in reserved)
-
-    def block(outline, rise, toe, bevel, recesses=()):
-        mesh = ([], [])
-        finish(facets, outline, inset(outline, bevel), rise, toe, bevel, mesh,
-               solid=True, recesses=recesses)
-        if mesh[1]:
-            hardware.append(mesh)
-
-    def weld(outline):
-        # An unobtrusive seam on the narrow ribs and tapered tips where a
-        # service assembly will not fit. Split the bead along the loft.
-        trim = inset(outline, .005 * unit)
-        if not trim or not clear(trim):
-            return
-        direction = max((Vector(b) - Vector(a) for a, b in edges(trim)), key=lambda d: d.length).normalized()
-        a, b = min(trim, key=lambda q: direction.dot(Vector(q))), max(trim, key=lambda q: direction.dot(Vector(q)))
-        a, b = Vector(a), Vector(b)
-        mid = sum((Vector(p) for p in trim), Vector((0., 0.))) / len(trim)
-        a, b = a.lerp(mid, .38), b.lerp(mid, .38)
-        count = max(1, math.ceil((b - a).length / (.11 * unit)))
-        bead = _seated_bead(facets, [(a.lerp(b, i / count), b - a) for i in range(count + 1)],
-                            height, .005 * unit)
-        if bead[1]:
-            hardware.append(bead)
-
-    work = inner or inset(top, .014 * unit)
-    if not work:
-        return hardware
-    # Divide the usable face into short service bays. The axis follows the
-    # long run of the plate, including tall transverse buttresses.
-    bounds = [(min(p[i] for p in work), max(p[i] for p in work)) for i in range(2)]
-    axis = max(range(2), key=lambda i: bounds[i][1] - bounds[i][0])
-    lo, hi = bounds[axis]
-    pitch = min(.31 * unit, max_gap) if max_gap > 0 else .31 * unit
-    count = max(1, math.ceil((hi - lo) / pitch))
-    for i in range(count):
-        span = (lo + (hi - lo) * i / count, lo + (hi - lo) * (i + 1) / count)
-        u, v = (span, bounds[1]) if axis == 0 else (bounds[0], span)
-        bay = intersect(work, rect(*u, *v))
-        if not bay:
-            continue
-        if rib or not inner:
-            weld(bay)
-            continue
-        cx, cy = (sum(c) / len(bay) for c in zip(*bay))
-        seat = probe(facets, (cx, cy))
-        if seat is None:
-            continue
-        _, normal = seat
-        # Closely spaced grille rows live on the visible flank bands, not
-        # on the deck. Break the rows with conduit and access covers.
-        flank = abs(normal.y) > .46
-        grille = flank and math.floor(cx / (.20 * unit)) % 5 < 4
-        shift = .28 * (max(p[1] for p in bay) - min(p[1] for p in bay))
-        for scale in (1., .8, .6):
-            dx = (.050 if grille else .083) * unit * scale
-            dy = (.069 if grille else .048) * unit * scale
-            x = cx
-            fit = None
-            for y in (cy, cy - shift, cy + shift):
-                outline = rect(x - dx, x + dx, y - dy, y + dy)
-                if area2(intersect(outline, bay)) >= area2(outline) * .999 and clear(outline):
-                    fit = outline
-                    break
-            if fit is None:
-                continue
-            outline = fit
-            bevel = .007 * unit * scale
-            rise = height + .025 * unit * scale
-            if grille:
-                well = inset(outline, 2.1 * bevel)
-                depth = .017 * unit * scale
-                block(outline, rise, height - bevel, bevel, ((well, depth, bevel * .6),))
-                # Three separate slats sit on the recessed floor, just below
-                # the rim. The slots remain open and read in raking light.
-                for j in (-1, 0, 1):
-                    yy = y + j * dy * .38
-                    slat = rect(x - dx * .59, x + dx * .59, yy - dy * .075, yy + dy * .075)
-                    block(slat, rise - depth * .24, rise - depth - .001 * unit, bevel * .22)
-            else:
-                block(outline, rise, height - bevel, bevel)
-                if flank:
-                    points = [(x - dx * .75, y - dy * .45), (x - dx * .44, y + dy * .41),
-                              (x, y + dy * .41), (x + dx * .44, y + dy * .41), (x + dx * .75, y - dy * .45)]
-                    hardware.append(_seated_bead(facets, [(p, (1., 0.)) for p in points], rise,
-                                                 .012 * unit * scale))
-                else:
-                    # The smaller lid leaves a visible rim on its frame.
-                    lid = rect(x - dx * .65, x + dx * .65, y - dy * .49, y + dy * .49)
-                    block(lid, rise + .008 * unit * scale, rise - .002 * unit, bevel * .6)
-            break
-        else:
-            weld(bay)
-    return hardware
-
-
-def _repair_lap(facets, top, height, unit, mesh, cuts=()):
-    """Seat a Hammer-sized repair lap and reserve its footprint from hardware."""
-    from surface_layout import area2, finish, inset, intersect, rect
-
-    x, y = (sum(v) / len(top) for v in zip(*top))
-    plate = rect(x - .114 * unit, x + .114 * unit, y - .097 * unit, y - .045 * unit)
-    land = inset(top, .040 * unit)  # clear the perimeter fasteners
-    if area2(intersect(plate, land)) < area2(plate) * .999 or any(
-            area2(intersect(plate, pocket)) > 1e-8 for pocket, _, _ in cuts):
-        return ()
-    bevel = .0045 * unit
-    return plate if finish(facets, plate, inset(plate, bevel), height + .012 * unit, height - .004 * unit,
-                          bevel, mesh, solid=True, shoulder=height + .007 * unit) else ()
-
-
 def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False, offset=True,
-                  step_every=5, rr=0.026, closed=True, unit=1.0, *, skin_mesh=None, audit=None):
-    """Interlock long armour plates between continuous transverse buttresses."""
-    from itertools import pairwise
-    from surface_layout import clear_runs, edges, finish, grid, inset, intersect, loft_facets, probe, rect
-
+                  step_every=5, rr=0.026, closed=True, unit=1.0):
+    """R540: long iron strakes with rivet rows and tapered cross ribs, sunk into the hull.
+    The sheet's old plate pitch still sets the scale, but no pitch requests a square grid.
+    A rib is part of the same armour, not a machine or a second layer of plates.
+    """
     names = tuple(mats)
     acc = {m: ([], []) for m in names}
     rivets = []
     laid = 0
-    rings = [[Vector(p) for p in ring] for ring in rings]
     n = len(rings[0])
-    lo, hi = sorted((rings[0][0].x, rings[-1][0].x))
-    # Hammer: standing iron laps and taller transverse heels. Keep the plates
-    # within their own cells and preserve the smaller hull's height limit.
-    rise = min(max(thick), .075 * unit)
-    rib_rise = min(rise * 1.65, .13 * unit)
-    hull_height = max(p.z for ring in rings for p in ring) - min(p.z for ring in rings for p in ring)
-    # Keep the Hammer's long fore-to-aft pitch, but keep the courses narrow
-    # across the hull. Shallow fittings still need a minimum tooling width.
-    span = size[1] * 3.5
-    max_width = max(hull_height * .25, .33 * unit)
-    # Every lane shares the same run of frames. Never shift a rib to suit an
-    # individual plate. The bow and stern finish at the actual loft extent.
-    pitch = 2.55 * unit * (step_every / 5 if step_every else 1)
-    half_rib = min(.075 * unit, pitch * .085) if step_every else 0.
-    frames = [x for x in grid(lo, hi, pitch)[1:-1] if lo + .16 * unit < x < hi - .16 * unit]
-    joins = [lo] + [at for x in frames for at in (x - half_rib, x + half_rib)] + [hi]
-    joints = []
-    for i, (a, b) in enumerate(pairwise(joins)):
-        rib = bool(i % 2)
-        splits = 1 if rib else max(1, math.ceil((b - a) / span))
-        joints.extend((a + (b - a) * j / splits, a + (b - a) * (j + 1) / splits, rib) for j in range(splits))
+    faces = tuple(faces)
+    centres = [sum(map(Vector, ring), Vector()) / n for ring in rings]
 
-    for face in faces:
-        if not closed and face == n - 1:
-            continue
-        k = (face + 1) % n
-        width = sum((r[k] - r[face]).length for r in rings) / len(rings)
-        if width < .07 * unit or hi - lo < .09 * unit:
-            continue
-        facets = loft_facets(rings, face, width, skin_mesh)
-        if not facets:
-            continue
-        lanes = max(1, round(width / size[0]), math.ceil(width / max_width))
-        lane_width = width / lanes
-        mid_y = sum(r[k].y + r[face].y for r in rings)
-        # Diagonals mirror from the ridge and point along +X toward the bow.
-        uphill = sum(abs(r[k].y) - abs(r[face].y) for r in rings) >= 0
-        for row in range(lanes):
-            v0, v1 = row * lane_width, (row + 1) * lane_width
+    def armour(corners, normal, rise, sink):
+        # Export raycasts reject a backwards-facing skin. Loft ring order is not
+        # a reliable winding for mirrored cheeks or for the open belly strips.
+        if (corners[1] - corners[0]).cross(corners[2] - corners[0]).dot(normal) < 0:
+            corners.reverse()
+        mesh, _ = plate_slab(corners, normal, rise, rivets=False, sink=sink)
+        return mesh
 
-            def blocked(a, b):
-                if keep is None:
-                    return False
-                center = probe(facets, ((a + b) / 2, (v0 + v1) / 2))
-                if center is None:
-                    return True
-                points = [probe(facets, q) for q in rect(a, b, v0, v1)]
-                reach = max(((p[0] - center[0]).length for p in points if p), default=0)
-                # The sheet's keep-out callback discounts half-length for
-                # legacy plates. Supply the full swept radius here.
-                return keep(center[0], (reach + rib_rise) / .6)
+    def save(mat, mesh):
+        v, f = mesh
+        vv, ff = acc[mat]
+        start = len(vv)
+        vv.extend(v)
+        ff.extend(tuple(start + i for i in face) for face in f)
 
-            for station, (a, b, rib) in enumerate(joints):
-                if b - a < .05 * unit:
-                    continue
-                box = rect(a, b, v0, v1)
-                p, q, r, s = box
-                slope = uphill if abs(mid_y) > 1e-6 else row % 2 == 0
-                if rib or (b - a < lane_width * .9 and not tri):
-                    cells = [box]
-                elif slope:
-                    cells = [[p, q, s], [q, r, s]]
-                else:
-                    cells = [[p, q, r], [p, r, s]]
-                runs = clear_runs(a, b, .12 * unit, blocked) if keep else [(a, b)]
-                for left, right in runs:
-                    if right - left < .05 * unit:
+    for i, (fore, aft) in enumerate(zip(rings, rings[1:])):
+        for j in faces:
+            if not closed and j == n - 1:
+                continue
+            k = (j + 1) % n
+            a, b, d, c = map(Vector, (fore[j], fore[k], aft[j], aft[k]))
+            span = ((d - a).length + (c - b).length) / 2
+            width = ((b - a).length + (c - d).length) / 2
+            normal = (b - a).cross(d - a)
+            if span < .09 * unit or width < .12 * unit or normal.length < 1e-7:
+                continue
+            normal.normalize()
+            if normal.dot((a + c - centres[i] - centres[i + 1]) / 2) < 0:
+                normal.negate()
+
+            def point(u, v):
+                return a.lerp(d, u).lerp(b.lerp(c, u), v)
+
+            count = max(1, round(span / (size[1] * 3.5)))
+            lanes = max(1, round(width / size[0]))
+            gu = min(.012 * unit / span, .08 / count)
+            gv = min(.014 * unit / width, .18 / lanes)
+            rise = min(max(thick), .021 * unit)
+            rib_rise = min(rise * 1.5, .030 * unit)
+            sink = .025 * unit
+            for row in range(lanes):
+                v0, v1 = row / lanes + gv, (row + 1) / lanes - gv
+                stagger = offset and row % 2 and count > 1
+                cuts = [0.] + [(k - (.5 if stagger else 0.)) / count
+                                for k in range(1, count + int(bool(stagger)))] + [1.]
+                mat = names[(j + row + seed) % len(names)]
+                for col, (left, right) in enumerate(zip(cuts, cuts[1:])):
+                    u0, u1 = left + gu, right - gu
+                    lead = (u1 - u0) * (.13 if tri else 0.)
+                    corners = [point(u0 + lead, v0), point(u1, v0),
+                               point(u1 - lead, v1), point(u0, v1)]
+                    mid = sum(corners, Vector()) / 4
+                    reach = max((p - mid).length for p in corners)
+                    if keep and keep(mid, reach):
                         continue
-                    for i, cell in enumerate(cells):
-                        cell = intersect(cell, rect(left, right, v0, v1))
-                        base = inset(cell, .006 * unit)
-                        bevel = min((.014 if rib else .011) * unit, lane_width * .09)
-                        top = inset(base, bevel)
-                        if not top:
-                            continue
-                        # A shallow alternating lap exposes the edge of the
-                        # taller course without intersecting the next plate.
-                        height = rib_rise if rib else rise * (1 if (station + row + i) % 2 else .66)
-                        shoulder = height - min(.012 * unit, height * .28)
-                        tone = (seed + (0 if rib else station + row + i + 1)) % len(names)
-                        mat = names[tone]
-                        cuts = [] if rib else _plate_pockets(top, unit)
-                        if not finish(facets, base, top, height, -.009 * unit, bevel, acc[mat],
-                                      solid=True, recesses=cuts, audit=audit, shoulder=shoulder):
-                            continue
-                        laid += 1
-                        cap_facets = [facet for facet in facets if intersect(top, facet.uv)]
-                        reserved = [pocket for pocket, _, _ in cuts]
-                        if not rib and (seed + station + row + i) % 3 == 0:
-                            repair = _repair_lap(facets, top, height, unit, acc[names[(tone + 1) % len(names)]], cuts)
-                            if repair:
-                                reserved.append(repair)
-                        rivets.extend(_plate_service(cap_facets, top, height, unit, rib, hull_height * .25, reserved))
-                        # Follow every edge of the same cell, including the long
-                        # diagonal, and use the local triangle normal for each stud.
-                        radius = min(rr, .019 * unit, lane_width * .064)
-                        seats = inset(top, radius * 1.4)
-                        for u, v in edges(seats):
-                            length = math.dist(u, v)
-                            if length < radius * 2.5:
-                                continue
-                            count = max(1, round(length / (.115 * unit)))
-                            for j in range(count):
-                                t = (j + .5) / count
-                                uv = tuple(x + (y - x) * t for x, y in zip(u, v))
-                                seat = probe(cap_facets, uv, height - radius * .32)
-                                if seat:
-                                    point, normal = seat
-                                    rivets.append(_stud(point, normal, radius))
+                    save(mat, armour(corners, normal, rise, sink))
+                    laid += 1
+                    # Round, low rivets run down the strake, not in a two-dimensional grid.
+                    length = (u1 - u0) * span
+                    studs = max(2, round(length / max(size[1] * .75, .10 * unit)))
+                    radius = min(rr, .013 * unit, (v1 - v0) * width * .08)
+                    for r in range(studs):
+                        u = u0 + (u1 - u0) * ((r + .5) / studs)
+                        p = point(u, v0 + (v1 - v0) * .23) + normal * rise
+                        rivets.append(_stud(p, normal, radius))
+                    if step_every and (i + col) % max(2, step_every // 2) == 0:
+                        # Widen the rib at its heel, taper it over the armour toward the ridge.
+                        # The heel starts at the parent shell and never stacks above rib_rise.
+                        u = u0 + (u1 - u0) * .22
+                        half = min(.05 * unit / span, (u1 - u0) * .12)
+                        va = v0 + (v1 - v0) * .08
+                        vb = v1 - (v1 - v0) * .08
+                        heel = [point(u - half, va), point(u + half, va),
+                                point(u + half * .35, vb), point(u - half * .35, vb)]
+                        save(mat, armour(heel, normal, rib_rise, sink))
     return acc, _join(rivets) if rivets else ([], []), laid
 
 
