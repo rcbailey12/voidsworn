@@ -1,38 +1,22 @@
-Saved manifest before: ba5712a82931b58bcb823c125c347bf1f4a2e5442957313087f531737934a2bf
-Saved manifest after: 7be66f8747957ef058125b99de1f24ba338ed580b8a9a4572eca75ce27e9d3f2
+Saved manifest before: 070c1f5831ab160cb1a5f1a6fcf1c251cd1069623e57713a026264a1e4ccecbe
+Saved manifest after: f6b7ae456bbeca2f7565e1e67f542379ddbacd9f65935460dc9c08b76695f286
 
-Saved Godot results: changed battles
-Later differences count changed records after the first, aligned by turn index.
-FAIL battle s2
-  turn 145, round 8, after fire x08; unit x08 (player warden)
-  state.units[3].facing: 2 -> 1
-  later changed records: 21; total records: 167 -> 156
-FAIL battle s9
-  turn 125, round 3, after fire x012; unit x012 (enemy d_harvester)
-  state.units[7].aiLastT: "@x05" -> "@x06"
-  later changed records: 316; total records: 442 -> 370
-FAIL battle s24
-  turn 320, round 5, after end activation; unit x013 (enemy h_boss)
-  state.units[6].sh[0]: 20 -> 29
-  later changed records: 254; total records: 512 -> 575
-FAIL battle t_flakskip
-  turn 69, round 4, after command player; unit x05 (enemy d_boss)
-  state.units[2].crew: 77 -> 80
-  later changed records: 25; total records: 92 -> 95
-FAIL battle t_heg_secondvolley
-  turn 107, round 5, after fire x07; unit x07 (enemy h_boss)
-  state.units[3].facing: 2 -> 3
-  later changed records: 40; total records: 146 -> 148
-FAIL battle t7a_forgeahead
-  turn 63, round 4, after move x011; unit x05 (enemy d_boss)
-  state.units[2].crew: 74 -> 77
-  later changed records: 40; total records: 104 -> 103
-FAIL battle r1653_mirror
-  turn 112, round 5, after fire x05; unit x05 (player penitent)
-  state.units[0].dealt: 75 -> 69
-  later changed records: 44; total records: 155 -> 157
-FAIL battle t7a_forgeahead_m3
-  turn 63, round 4, after move x011; unit x05 (enemy d_boss)
-  state.units[2].crew: 72 -> 75
-  later changed records: 40; total records: 99 -> 104
-FAIL: saved Godot results; 379 battles checked, 8 changed, 0 other files changed, 8 failures; 67.269 s
+Issue 1423: unreleased Totality no longer changes generated fleets.
+
+Restored battle s9
+  turn 0, round 1, after tick player; unit x07 (player harrow)
+  state.units[2].facing: 1 -> 0
+  later changed records: 398; total records: 399 -> 370
+
+Restored battle s39
+  turn 0, round 1, after tick player; unit x08 (player penitent)
+  state.units[1].q: 6 -> 10
+  later changed records: 451; total records: 452 -> 427
+
+Restored battle s1480
+  turn 0, round 1, after tick player; unit x020 (enemy d_harvester)
+  state.units[14].armor: 0.44999999999999996 [d:3fdccccccccccccc] -> 0.4 [d:3fd999999999999a]
+  later changed records: 215; total records: 214 -> 216
+
+The explicit Totality escort scenario keeps its saved result.
+The map-trial fixtures and fleet pin are unchanged.
