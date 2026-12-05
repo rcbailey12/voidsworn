@@ -24,7 +24,8 @@ UP = Vector((0, 0, 1))
 FORE = Vector((1, 0, 0))
 # Tilt the cut of the mouth, not the fixed gun or its firing line. The
 # upward-facing bevel exposes the petals to the overhead battle camera.
-IRIS_RAKE = .72
+IRIS_RAKE = 1.52
+IRIS_LEAVES = 7
 
 
 def ease(t):
@@ -164,7 +165,7 @@ def tracking(K, hull, fid, size, pivot, muzzle, scale):
     cols = 64
     # The Prism's crown is a transverse ribbon. The other crowns run
     # fore and aft. The root tapers into the ribbon in its own direction.
-    along, across = (1.42, 2.90) if K.code == 'ithar_GP1' else (2.46, 1.48)
+    along, across = (1.88, 2.90) if K.code == 'ithar_GP1' else (2.46, 1.48)
     azimuth = [TAU * j / cols for j in range(cols)]
     land = []
     for a in azimuth:
@@ -202,7 +203,7 @@ def tracking(K, hull, fid, size, pivot, muzzle, scale):
             root.z = rim_z[j]
             neck = Vector((centre.x - .69 * r * sn, centre.y + .80 * r * c, throat_z))
             v = root.lerp(neck, t)
-            rise = t ** 1.25 if K.code == 'ithar_GP1' else ease(t)
+            rise = t ** 1.55 if K.code == 'ithar_GP1' else ease(t)
             v.z = rim_z[j] * (1 - rise) + throat_z * rise
             verts.append(v)
             weights.append(ease((t - .46) / .54))
@@ -260,6 +261,40 @@ def tracking(K, hull, fid, size, pivot, muzzle, scale):
     for face in ribbon.data.polygons:
         if face.index in silver:
             face.material_index = 1
+
+
+def iris_leaves(pos):
+    """Seven solid pearl vanes. The flush face and its return morph together."""
+    rows, cols = 18, 13
+    cells = grid(rows, cols)
+    count = rows * cols
+    edge = ([*range(cols)] + [i * cols + cols - 1 for i in range(1, rows)] +
+            [i for i in range(count - 2, count - cols - 1, -1)] +
+            [i * cols for i in range(rows - 2, 0, -1)])
+    verts, opened, faces = [], [], []
+    for k in range(IRIS_LEAVES):
+        offset = len(verts)
+        for layer in (0., -.065):
+            for i in range(rows):
+                t = i / (rows - 1)
+                for j in range(cols):
+                    u = j / (cols - 1)
+                    bevel = math.sin(math.pi * u) * math.sin(math.pi * t)
+                    # Set narrow spiral seams flush into the lip. As the
+                    # inner tips retract they separate into distinct leaves.
+                    a = (k + .004 + .992 * u) * TAU / IRIS_LEAVES + .84 * (1. - t) ** 1.35
+                    depth = -.035 + .036 * bevel + layer
+                    verts.append(pos(.01 + .995 * t, a, depth))
+                    open_rad = .45 + .555 * t + .07 * (1. - t) ** 2 * (1. - math.sin(math.pi * u))
+                    open_angle = a + (.14 + .13 * (1. - 2. * u)) * (1. - t)
+                    opened.append(pos(open_rad, open_angle, depth - .09 * (1. - t)))
+        # The visible face points outward. The return and side walls close
+        # the same leaf, rather than relying on double-sided material.
+        faces.extend(tuple(offset + k for k in reversed(f)) for f in cells)
+        faces.extend(tuple(offset + count + k for k in f) for f in cells)
+        faces.extend((offset + a, offset + b, offset + count + b, offset + count + a)
+                     for a, b in zip(edge, edge[1:] + edge[:1]))
+    return verts, opened, faces, rows, cols
 
 
 def lance(K, hull, fid, fit, scale):
@@ -330,23 +365,8 @@ def lance(K, hull, fid, fit, scale):
     flare = mesh(K, fid, 'rolled_flute_barrel', verts, grid(rows, cols, True))
     ribbon_fields(flare, [math.cos(a) for _ in range(rows) for a in angles],
                   [i / (rows - 1) for i in range(rows) for _ in angles])
-    # Keep the cup and lip static. Only the seven overlapping leaves morph.
-    verts, opened, faces = [], [], []
-    rows, cols = 18, 11
-    for k in range(7):
-        offset = len(verts)
-        for i in range(rows):
-            t = i / (rows - 1)
-            rad = .012 + .990 * t
-            for j in range(cols):
-                u = j / (cols - 1)
-                a = (k + 1.005 * u) * TAU / 7 + (1 - t) ** 1.5 * 1.56
-                relief = -.036 + .030 * math.sin(math.pi * u) * math.sin(math.pi * t)
-                verts.append(pos(rad, a, relief))
-                opened.append(pos(.65 + .352 * t, a + .20 * (1 - t), relief - .20 * (1 - t)))
-        # The grid runs around each leaf and then outward. Reverse it so
-        # the painted front, not the culled back, faces out of the barrel.
-        faces.extend(tuple(offset + k for k in reversed(f)) for f in grid(rows, cols))
+    # Keep the same barrel and shot line. Only the solid leaf assembly moves.
+    verts, opened, faces, rows, cols = iris_leaves(pos)
     blades = mesh(K, fid, 'iris_blades', verts, faces)
     strands(blades, rows, cols)
     blades['gw_iris'] = fid
@@ -380,7 +400,8 @@ def fit(K, scene):
                                   max(v.x for v in corners), max(v.z for v in corners), -min(v.y for v in corners)]
     # The Prism's old crown trims frame the collar like brackets in the
     # battle view. Leave the structural bridge, bare pearl at the knot.
-    brackets = {f'{K.code}_bridge_fwd_silver_{side}' for side in ('a', 'f')} if K.code == 'ithar_GP1' else set()
+    brackets = {f'{K.code}_bridge_{end}_silver_{side}' for end in ('aft', 'fwd') for side in ('a', 'f')
+               } if K.code == 'ithar_GP1' else set()
     for ob in list(K.coll.objects):
         if ob.type == 'MESH' and (ob.get('grp') in sockets or ob.name in brackets):
             bpy.data.objects.remove(ob, do_unlink=True)

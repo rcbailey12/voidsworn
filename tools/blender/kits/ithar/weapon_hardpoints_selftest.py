@@ -1,5 +1,6 @@
 """Exact stage 7 socket and turret frames before and after the weapon pass."""
 import argparse
+from collections import defaultdict
 import json
 from pathlib import Path
 import sys
@@ -40,7 +41,7 @@ def check_ribbon_weapons(folder, before):
     for socket in knots:
         if f'{socket}_tied_ribbon_knot' not in names:
             raise ValueError(f'{path.stem} {socket}: missing tied band geometry')
-    if path.stem == 'I15_11' and any(n.startswith('ithar_GP1_bridge_fwd_silver_') for n in names):
+    if path.stem == 'I15_11' and any(n.startswith('ithar_GP1_bridge_') and '_silver_' in n for n in names):
         raise ValueError('I15_11: old crown brackets still exported')
 
     launch = picks(doc, 'iris_exit')
@@ -58,8 +59,49 @@ def check_ribbon_weapons(folder, before):
     print(f'PASS {path.stem}: {len(knots)} knot sockets and {len(launch)} fixed fluted Iris firing lines')
 
 
+def iris_solids(closed, ix, label):
+    """Recover each leaf across glTF's UV/normal splits and check its wound shell."""
+    import numpy as np
+
+    _, weld = np.unique(np.round(closed, 7), axis=0, return_inverse=True)
+    edges, links = defaultdict(list), defaultdict(set)
+    for a, b, c in weld[ix].tolist():
+        for u, v in ((a, b), (b, c), (c, a)):
+            edges[min(u, v), max(u, v)].append(u < v)
+            links[u].add(v)
+            links[v].add(u)
+    if any(k[0] == k[1] or len(uses) != 2 or uses[0] == uses[1] for k, uses in edges.items()):
+        raise ValueError(f'{label}: leaf is not a solid, consistently wound shell')
+    todo = set(links)
+    components = 0
+    while todo:
+        stack = [todo.pop()]
+        components += 1
+        while stack:
+            new = links[stack.pop()] & todo
+            todo -= new
+            stack.extend(new)
+    if components < 5:
+        raise ValueError(f'{label}: only {components} solid leaves')
+    return components
+
+
+def aperture(pose, ix):
+    """Exact clearance to the closest projected triangle edge, not just a sample vertex."""
+    import numpy as np
+
+    tri = pose[ix][:, :, 1:]
+    side = np.roll(tri, -1, axis=1) - tri
+    cross = side[:, :, 1] * tri[:, :, 0] - side[:, :, 0] * tri[:, :, 1]
+    if np.any((cross > 1e-14).all(axis=1) | (cross < -1e-14).all(axis=1)):
+        return 0.
+    length_sq = (side ** 2).sum(axis=2)
+    t = -(tri * side).sum(axis=2) / np.maximum(length_sq, 1e-20)
+    return 2. * np.linalg.norm(tri + side * np.clip(t, 0., 1.)[:, :, None], axis=2).min()
+
+
 def check_iris_geometry(folder):
-    """Check the exported triangles at both ends of the actual morph."""
+    """Check the exported solid leaves and their clear apertures at both ends of the actual morph."""
     import numpy as np
     from check_export import accessor
 
@@ -77,42 +119,42 @@ def check_iris_geometry(folder):
         label = f'{path.stem} {socket}'
         exit_ = np.asarray(ex['iris_exit'])
         barrel_id = ids[f'{socket}_rolled_flute_barrel']
-        barrel = np.concatenate([
-            accessor(doc, blob, p['attributes']['POSITION'])[
-                accessor(doc, blob, p['attributes']['_CONTACT_PART']).ravel() == barrel_id]
-            for p in main
-        ]) - exit_
-        # Ignore the broad root weld. Measure the fluted shank by the mouth.
-        lip = barrel[barrel[:, 0] > -.28 * np.ptp(barrel[:, 0])]
-        width = np.ptp(lip[:, 2])
-        if width <= 0 or np.ptp(barrel[:, 0]) / width < 2.8:
-            raise ValueError(f'{label}: barrel does not have an exposed-length shank')
+        land = [(p['material'], accessor(doc, blob, p['attributes']['POSITION'])[mask])
+                for p in main if np.any(mask := accessor(doc, blob, p['attributes']['_CONTACT_PART']).ravel() == barrel_id)]
+        barrel = np.concatenate([points for _, points in land]) - exit_
         blades = doc['meshes'][nodes[ex['iris']]['mesh']]['primitives']
         for p in blades:
+            if p['material'] not in {m for m, _ in land}:
+                raise ValueError(f'{label}: leaves do not share the fluted pearl finish')
             closed = accessor(doc, blob, p['attributes']['POSITION']) - exit_
             opened = closed + accessor(doc, blob, p['targets'][0]['POSITION'])
             ix = accessor(doc, blob, p['indices']).reshape(-1, 3)
+            leaves = iris_solids(closed, ix, label)
+            rake = 0.
             for name, pose in (('closed', closed), ('open', opened)):
                 tri = pose[ix]
                 normal = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
-                if np.any(normal[:, 0] <= 0):
-                    raise ValueError(f'{label}: {name} leaves face into the barrel or fold over')
-            # An axial face can pass the morph test yet be edge-on at the
-            # battle camera. The lip and the leaves must face up together.
-            normal = np.cross(closed[ix[:, 1]] - closed[ix[:, 0]], closed[ix[:, 2]] - closed[ix[:, 0]]).sum(axis=0)
-            if normal[1] / normal[0] < .60:
-                raise ValueError(f'{label}: Iris face is too flat to read from above')
-            shut = 2 * np.linalg.norm(closed[:, 1:], axis=1).min() / width
-            # Bound sample error by subtracting the longest edge of the
-            # innermost ring's angular steps before scoring the opening.
-            radial = np.linalg.norm(opened[:, 1:], axis=1)
-            a, b = np.roll(ix, 1, axis=1), ix
-            inner_edge = (radial[a] <= radial.min() * 1.001) & (radial[b] <= radial.min() * 1.001)
-            error = np.linalg.norm(opened[a][inner_edge] - opened[b][inner_edge], axis=1).max()
-            opening = (2 * radial.min() - error) / width
+                front = normal[normal[:, 0] > .24 * np.linalg.norm(normal, axis=1)].sum(axis=0)
+                if front[0] <= 0 or front[1] < 1.20 * front[0]:
+                    raise ValueError(f'{label}: {name} Iris face is too flat to read from above')
+                if name == 'closed':
+                    rake = front[1] / front[0]
+            # Measure across the shank within one leaf radius of the lip
+            # in the cut's own plane. A fore-axis slice through the bevel
+            # can accidentally include the Ark's wider bow graft.
+            leaf_radius = np.linalg.norm(closed[:, 1:], axis=1).max()
+            cut = barrel[:, 0] + rake * barrel[:, 1]
+            lip = barrel[cut > -leaf_radius]
+            width = np.ptp(lip[:, 2]) if len(lip) else 0.
+            if width <= 0 or np.ptp(cut) / width < 2.8:
+                raise ValueError(f'{label}: barrel does not have an exposed-length shank')
+            seat = closed[:, 0] + rake * closed[:, 1]
+            if seat.min() < -.16 * leaf_radius or seat.max() > .05 * leaf_radius:
+                raise ValueError(f'{label}: closed leaves do not sit flush in the barrel lip')
+            shut, opening = (aperture(pose, ix) / width for pose in (closed, opened))
             if shut > .04 or opening < 1. / 3.:
                 raise ValueError(f'{label}: aperture diameters {shut:.1%} closed, {opening:.1%} open')
-        print(f'PASS {label}: forward-facing leaves, aperture {shut:.1%} shut and at least {opening:.1%} open')
+        print(f'PASS {label}: {leaves} solid pearl leaves, aperture {shut:.1%} shut and {opening:.1%} open')
 
 
 if __name__ == '__main__':

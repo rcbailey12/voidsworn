@@ -1,5 +1,46 @@
 # Glasswright weapons
 
+## Run 6, dorsal ribbon diagnosis, solid Iris and pearl knot lands
+
+The Ark's high separate leaf ribbons and crossing rail faces cast the dorsal bands in the grazing key.
+The matched cam 60 CPU geometry probe retained the bands with the tracking mounts hidden and with AO
+off. Turning off directional shadows removed the bands. The RGB normals show the raised edges and
+returns. The stage 7 contact triangles found a nearly coplanar lap between long ribbons 4 and 5 as well
+as runs of intersecting ribbon faces. These are geometry probes, not Godot look-bench captures.
+
+The Ark sheet still supplies its existing ribbon paths. The kit now grows the upper leaves as broad
+crests in the rails, divides the converging widths, and seats the silver inside the tapered pearl.
+The low tail supporting the fixed starboard breach stays in the same place. On the Prism, the dark
+edges were on the old silver rails and bridge shoulders, not a missing material. Both bridges now
+have a single convex pearl land and no separate silver rails. The fitted knot and its skinned root
+remain. None of these changes lifts albedo, alters the battle light or changes the pearl stack.
+
+The five fixed lance ends keep the long flutes and carry seven closed-shell pearl petals. The cut
+faces the overhead camera without turning the fitted lance. The opening is cut in the petal geometry,
+separate from the hex flash. The game still opens it on the original clock and uses the same muzzle
+fire without the smoke puff.
+
+Use the same four build sheets linked below. The private pilot manifest beside each GLB records the
+budget and required points. The receipt files beside it record the paint and contact checks. To test
+the diagnosed lap, run `ark_ridge_selftest.py` under Blender on the contact-tagged Ark GLB. It fails
+on run 5 and checks for both crossings in the dorsal crown and near-coplanar laps in the wider band.
+Use `weapon_hardpoints_selftest.py --iris-geometry` on the pilot folders to check the solid leaf shells,
+material sharing and open and shut clearances.
+
+| Pilot | Triangles including mounts | GLB and maps | Normal relief | Colour contrast | Roughness spread |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| I8_37 | 416,288 | 87.00 MiB | 3.12 degrees | 0.078 | 0.067 |
+| I15_11 | 583,144 | 47.77 MiB | 2.53 degrees | 0.085 | 0.066 |
+| I16_11 | 495,548 | 45.14 MiB | 2.86 degrees | 0.069 | 0.068 |
+| ithar_GV2 | 147,700 | 13.15 MiB | 3.41 degrees | 0.022 | 0.088 |
+
+The three capital pilots use the existing 4096 px stack with four CPU samples. The unchanged
+Starling retains its run 5 bake. The painted exports passed the surface and detail checks, stage 7
+validation and the contact sweep with no new failed joins. All five closed apertures are 0.8 percent of
+the shank width and open to 36.7 percent. The fitted frames and the A16 fixture record still match.
+Use `board/issue-2964/pilots-r6/pilots_sha256.txt` for the Board's cam 26 and 170 review. Do not install
+the private pilots before Ryan sees those views.
+
 ## Run 5, longer flutes and a visible Iris
 
 Use the existing Prism, Ark, Aperture and Starling sheets linked below. The pearl paint stack and installed assets

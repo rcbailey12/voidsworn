@@ -1,8 +1,8 @@
 """The Glasswright (ithar) hull builders, shared by every fleet hull (issue 1415, R333: one kit, so every Glasswright gets the
 same look and a fix lands on all of them).
 
-CD5 (tools/blender/build_sheets/ships/ithar_CD5.py, r5c) is the reference of record and keeps its own copy of these steps, so
-its accepted model and hash do not move. The four fleet hulls (Sliver, Lancet, Prism, Aperture; Ryan's Nov 16 picks in
+CD5 (tools/blender/build_sheets/ships/ithar_CD5.py) is the reference of record and supplies its own ribbon paths to this
+kit's Ark shell builder. The four fleet hulls (Sliver, Lancet, Prism, Aperture; Ryan's Nov 16 picks in
 contrib/muse/design/glasswright_family_2026_11/) build through this file:
 
   RibbonField     long pearl ribbons evenly round a body, twisting and swaying so the gaps between them are leaf windows,
@@ -454,7 +454,7 @@ def i8_shell(K, skin, field, x0, x1, tag, scale=1.0, leaves=8, seed=0, clamp=Non
 
 
 def lay_ribbons(K, ribbons, skin, thick, silver_r, nu=160, nv=8, grp=None, raise_=0.012, host=None,
-                trim_seat=None, land_silver=0.):
+                trim_seat=None, land_silver=0., root_seat=None, trim_tip=False):
     """pearl ribbons with real thickness and a silver line along each edge (raise_: the line's height over the edge; a strike
     craft passes its own, the 0.012 default would float the line off a body a few tenths across)"""
     obs = []
@@ -467,9 +467,19 @@ def lay_ribbons(K, ribbons, skin, thick, silver_r, nu=160, nv=8, grp=None, raise
             ob.data.attributes[an].data.foreach_set('value', vals)
         roots = ([r.root(skin, i / nu, -1 + 2 * j / nv, .055)
                   for i in range(nu + 1) for j in range(nv + 1)] if host else None)
+        if roots is not None and root_seat:
+            # Keep the existing thin shell wherever the side skin and its
+            # fitted breach frames have not been touched.
+            ob.data.update()
+            original = [v.co.copy() for v in ob.data.vertices]
+            half = [.5 * thick * n.vector for n in ob.data.vertex_normals]
+            for k, root in enumerate(roots):
+                seat = root_seat(r, (k // (nv + 1)) / nu)
+                ob.data.vertices[k].co = original[k] + half[k] * (1. - seat)
+                roots[k] = (original[k] - half[k]).lerp(root, seat)
         thick_shell(ob, thick, centre=True, roots=roots)
         ob['zone'] = 'pearl ribbon'
-        if host:
+        if host and not root_seat:
             ob['contact_hosts'] = host
             ob['contact_stations'] = 16
         obs.append(ob)
@@ -483,12 +493,91 @@ def lay_ribbons(K, ribbons, skin, thick, silver_r, nu=160, nv=8, grp=None, raise
                     pts[i] = tuple(a * (1 - w) + b * w for a, b in zip(pts[i], land_pts[i]))
                     widths[i] = silver_r * (1 - w) + land_silver * w
             radii = [width * (0.35 + 0.65 * math.sin(math.pi * i / nu) ** 0.4) for i, width in enumerate(widths)]
+            if trim_tip:
+                # Close the silver inside the tapered pearl end, not on
+                # the same cap plane.
+                pts, radii = pts[:-1], radii[:-1]
             trim = K._obj(r.name + ('_silver_p' if side > 0 else '_silver_s'), *tube_mesh(pts, radii, 6),
                           'gw_silver', smooth=True, grp=grp)
             if host:
                 trim['contact_hosts'] = r.name
                 trim['contact_stations'] = 16
     return obs
+
+
+def ark_ribbon_shell(K, skin, rails, leaves, host):
+    """Grow the Ark's leaf crests into its rails instead of overlaying a second shell."""
+    gw = gw_kit('parts')
+    accents = [[] for _ in rails]
+    for leaf in leaves:
+        mid = leaf.x0 + .46 * (leaf.x1 - leaf.x0)
+        if math.sin(leaf.centre(mid)) < .55:
+            continue
+        index = min(range(len(rails)), key=lambda j: (
+            len(accents[j]), abs(math.remainder(leaf.centre(mid) - rails[j].centre(mid), TAU))))
+        accents[index].append(leaf)
+
+    def at(r, x):
+        return max(0., min(1., (x - r.x0) / (r.x1 - r.x0)))
+
+    def dorsal(r, x):
+        return _smoothstep((math.sin(r.centre(x)) - .64) / .23)
+
+    def crest(j, x):
+        for leaf in accents[j]:
+            t = at(leaf, x)
+            if 0 < t < 1:
+                return math.sin(math.pi * t) ** 2
+        return 0.
+
+    def wanted(j, x):
+        r = rails[j]
+        return (1. + (.55 + .96 * crest(j, x)) * dorsal(r, x)) * r.half(at(r, x))
+
+    def edge(j, t, side):
+        r = rails[j]
+        x = r.x0 + (r.x1 - r.x0) * t
+        k = (j + side) % len(rails)
+        w = wanted(j, x)
+        gap = abs(math.remainder(rails[k].centre(x) - r.centre(x), TAU))
+        # Each rail owns its share of the gap. The seam stays a slot rather
+        # than two pearl skins crossing when the long lines converge.
+        stop = max(1e-5, gap - .012) * w / max(1e-5, w + wanted(k, x))
+        limit = max(1e-5, min(w, stop) - .15 * max(0., .012 - abs(w - stop)) ** 2 / .012)
+        blend = max(dorsal(r, x), dorsal(rails[k], x))
+        return r.half(t) * (1. - blend) + limit * blend
+
+    def lift(j, t, v):
+        r = rails[j]
+        x = r.x0 + (r.x1 - r.x0) * t
+        dome = (1. - v * v) ** 2
+        # The low rounded crown still has thickness. It no longer hangs
+        # above its neighbour like a shelf in the grazing battle key.
+        mix = dorsal(r, x)
+        return r.lift(t, v) * (1. - mix) + (.009 + dome * (.063 + .076 * crest(j, x))) * mix
+
+    fitted = [gw.Ribbon(r.x0, r.x1, r.centre, r.half, lambda t, v, j=j: lift(j, t, v), r.name, r.clamp,
+                        seat_width=lambda t, side, j=j: edge(j, t, side))
+              for j, r in enumerate(rails)]
+    # Tuck the silver into the narrower dorsal joins. Keep the side frames
+    # and the independent leaves below the ridge as the sheet built them.
+    down = [leaf for leaf in leaves if not any(leaf in group for group in accents)]
+    obs = lay_ribbons(K, fitted, skin, .035, .024, nu=180, nv=8, host=host, land_silver=.004,
+                      trim_seat=dorsal, root_seat=lambda r, t: dorsal(r, r.x0 + (r.x1 - r.x0) * t), trim_tip=True)
+    obs += lay_ribbons(K, down, skin, .035, .024, nu=180, nv=8)
+    # The forward starboard breach is fitted to the low tail of leaf 1,
+    # not to the core. Keep its original side stations (and their exact
+    # triangulation), but bury the new starting lip before the ridge.
+    leaf = leaves[1]
+    first = 91
+    span = (leaf.x1 - leaf.x0) / 180
+    old_t = lambda t: (first + t * (180 - first)) / 180
+    emerge = lambda t: _smoothstep(t / .16)
+    tail = gw.Ribbon(leaf.x0 + first * span, leaf.x1, leaf.centre,
+                     lambda t: leaf.half(old_t(t)) * (.04 + .96 * emerge(t)),
+                     lambda t, v: -.026 * (1. - emerge(t)) + leaf.lift(old_t(t), v) * emerge(t),
+                     name=leaf.name, clamp=leaf.clamp)
+    return obs + lay_ribbons(K, [tail], skin, .035, .024, nu=180 - first, nv=8)
 
 
 def optic_clamp(optics, flat=0.02):
@@ -503,8 +592,8 @@ def optic_clamp(optics, flat=0.02):
 
 
 # ------------------------------------------------------------------------------------------------------------ weapons
-def _prism_crossbar(bridge, forward):
-    """Grow bevelled ribs out of the solid pearl bridge, with no glass pockets."""
+def _prism_crossbar(bridge):
+    """One wide convex pearl ribbon, without raised rails over the crown."""
     import bpy
 
     old = bridge.data
@@ -521,13 +610,12 @@ def _prism_crossbar(bridge, forward):
         span = _smoothstep(min(i, n - 1 - i) / 9)
         for j, angle in enumerate(angles):
             x, z = math.cos(angle), math.sin(angle)
-            lift = .086 * span * max(z, 0.) ** .55
-            if not forward and 0 < j < 2 * m:
-                shoulder = _smoothstep((.23 - abs(abs(x) - .49)) / .13)
-                lift += .15 * span * shoulder
-            # On the forward bridge the knot grows out of one convex pearl
-            # crown. Two raised shoulders make a dark channel under it.
-            verts.append((top.x + (rim.x - top.x) * x, rim.y, rim.z + (top.z - bottom.z) * .5 * z + lift))
+            lift = .086 * span * max(z, 0.) ** 2
+            # Widen the upper land into a ribbon and tuck the return below
+            # it. This keeps the bridge and the lantern on its underside.
+            width = 1. + .19 * span * max(z, 0.) ** .5
+            verts.append((top.x + (rim.x - top.x) * x * width, rim.y,
+                          rim.z + (top.z - bottom.z) * .5 * z + lift))
             across.append(x)
             along.append(i / (n - 1))
 
@@ -570,7 +658,7 @@ def turret_optic(K, fid, pos, weapon, colour, s=1.0, slot='T', note=''):
         for end in ('aft', 'fwd'):
             name = f'{K.code}_bridge_{end}'
             bridge = K.coll.objects[name]
-            _prism_crossbar(bridge, end == 'fwd')
+            _prism_crossbar(bridge)
             K.gw_bridges[name] = BridgeSkin(bridge, K.gw_bridges[name].centre)
         mount = _prism_optic_collar(s)
     else:
