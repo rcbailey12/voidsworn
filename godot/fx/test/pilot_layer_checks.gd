@@ -17,7 +17,7 @@ const RUPTURE := preload("res://fx/layers/rupture.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const HULL_INTERIOR := preload("res://fx/fx_hull.gd")
 const RENDER_LOOK := preload("res://render/look.gd")
-const MAPS := {"sunward_death": ["flash", "core", "smoke", "sparks"],
+const MAPS := {"sunward_death": ["flash", "core", "sparks"],
 	"glasswright_death": ["flash", "core"], "sunward_heavy_hit": ["flash", "core", "scorch"]}
 const SUNWARD_PLATES := 12
 const CHANNELS := {"atlas": "color", "motion": "flow", "thickness": "thickness"}
@@ -345,20 +345,37 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 	if key == PILOT.SUNWARD:
 		var live := _drawn(world, "pilot_kind")
 		var core := live.get("lw_core_sunward_heavy_hit") as MeshInstance3D
-		var smoke := live.get("lw_smoke_sunward_heavy_hit") as MeshInstance3D
+		var plume := s._dmg_root.get_node_or_null("fx_shared_gas") as MeshInstance3D
 		_split_sparks(live.get("lw_sparks_sunward_heavy_hit") as MeshInstance3D, s, p)
-		_check(core != null and smoke != null and core.get_parent() == s._dmg_root and smoke.get_parent() == s._dmg_root,
+		_check(core != null and plume != null and core.get_parent() == s._dmg_root and plume.global_position == p,
 			"Sunward core and cooled vapour ride the torn face")
-		if core != null and smoke != null:
+		if core != null and plume != null:
 			var hot := core.material_override as ShaderMaterial
-			var gas := smoke.material_override as ShaderMaterial
+			var gas := plume.material_override as ShaderMaterial
 			var life := float(hot.get_shader_parameter("lifetime"))
+			var split_at := float(hot.get_shader_parameter("born"))
+			var gas_at := float(gas.get_shader_parameter("born"))
+			var gas_life := float(gas.get_shader_parameter("life_s"))
+			var fade_at := float(gas.get_shader_parameter("split_fade_start_s"))
+			var tint := PLUME.gas(s.faction)
+			var atlas := gas.get_shader_parameter("colour_atlas") as Texture2D
 			_check(life > PILOT.HIT_FLAME_LIFE and life <= 0.70 and hot.get_shader_parameter("impact_fire") == true
-				and gas.get_shader_parameter("metal_death_vapour") and not gas.get_shader_parameter("metal_hit_vapour")
-				and float(gas.get_shader_parameter("born")) > float(hot.get_shader_parameter("born")),
-				"Sunward draws a short fireball before dark vapour, not an orange jet")
+				and is_equal_approx(gas_at - split_at, 0.25) and gas.get_shader_parameter("split_stream") == true
+				and gas.get_shader_parameter("core_power") == 0.0 and not gas.get_shader_parameter("heated_sheath")
+				and atlas != null and atlas.resource_path == PLUME.ATLAS + "color.png"
+				and gas.get_shader_parameter("colour_sheath") == Vector3(tint.r, tint.g, tint.b),
+				"Sunward keeps the short fireball, then uses the shared curling gas and faction tint without heat")
 			_check(gas.render_priority < hot.render_priority, "the cooled vapour sorts behind the fire")
 			_fire_pixels(hot)
+			fx.step(0.05)
+			var age: float = fx.now - gas_at
+			var visible_at_03 := is_equal_approx(fx.now - split_at, 0.30) and plume.is_visible_in_tree() \
+				and float(gas.get_shader_parameter("density")) > 0.0 and age > 0.0 and age < fade_at
+			fx.step(1.21)
+			var gone_by_15 := is_equal_approx(gas_at + gas_life - split_at, 1.50) and plume.is_queued_for_deletion()
+			_check(visible_at_03 and is_equal_approx(gas_life - fade_at, 1.0) and gone_by_15,
+				"Sunward shared plume is live at +0.30 s and fades out by +1.50 s")
+			print("PILOT_SPLIT_PLUME live at +0.30 s: %s, gone by +1.50 s: %s" % [visible_at_03, gone_by_15])
 		DEATH._blast(fx, s, p, Vector3.UP, 100.0, Color.WHITE, frame)
 		var chain := fx.get_node_or_null("lw_core_sunward_heavy_hit") as MeshInstance3D
 		var chain_flash := fx.get_node_or_null("lw_flash_sunward_heavy_hit") as MeshInstance3D
