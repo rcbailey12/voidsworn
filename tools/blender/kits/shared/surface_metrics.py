@@ -61,6 +61,35 @@ def _bind_maps(glb, doc, src, tag):
     return material
 
 
+def mesh_detail(meshes, scale):
+    """Hull sharp edges per square game unit, excluding UV splits and flat tessellation."""
+    area = count = total = 0
+    for coords, indices in meshes:
+        # Weld coincident positions before deciding whether an edge is open.
+        # The exported vertex stream splits at UV and hard-normal seams.
+        weld, remap = np.unique(np.round(coords, 6), axis=0, return_inverse=True)
+        tri = remap[indices]
+        a, b, c = weld[tri].transpose((1, 0, 2))
+        raw = np.cross(b - a, c - a)
+        sizes = np.linalg.norm(raw, axis=1)
+        valid = sizes > 1e-12
+        area += sizes[valid].sum() * .5 * scale ** 2
+        tri, normals = tri[valid], raw[valid] / sizes[valid, None]
+        edges = np.sort(np.stack((tri, np.roll(tri, -1, axis=1)), axis=2).reshape(-1, 2), axis=1)
+        order = np.lexsort((edges[:, 1], edges[:, 0]))
+        edges, normals = edges[order], np.repeat(normals, 3, axis=0)[order]
+        starts = np.r_[0, np.flatnonzero(np.any(edges[1:] != edges[:-1], axis=1)) + 1]
+        group = np.diff(np.r_[starts, len(edges)])
+        paired = starts[group == 2]
+        turns = (normals[paired] * normals[paired + 1]).sum(axis=1) < np.cos(np.deg2rad(30))
+        # Do not count unpaired edges. Clipped cap triangulation can contain
+        # T-junctions that are not real creases on the surface.
+        sharp = edges[paired[turns]]
+        count += len(sharp)
+        total += np.linalg.norm(weld[sharp[:, 0]] - weld[sharp[:, 1]], axis=1).sum() * scale
+    return {'area': float(area), 'sharp_edges_per_unit2': count / area, 'sharp_length_per_unit2': total / area}
+
+
 def exported_metrics(glb):
     """Rebuild only exterior triangles and UVs to use the stage 5 area sampler."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -69,6 +98,8 @@ def exported_metrics(glb):
     transforms, _ = world_matrices(doc)
     materials = {}
     tri_counts = dict(hull=0, parts=0)
+    hull_meshes = []
+    ship_coords = []
     for i, node in enumerate(doc['nodes']):
         if 'mesh' not in node:
             continue
@@ -88,6 +119,9 @@ def exported_metrics(glb):
             if atlas == 'glow':
                 obj['emissive_zone'] = 'glow'
                 continue
+            ship_coords.append(coords)
+            if atlas == 'hull':
+                hull_meshes.append((coords, indices))
             tri_counts[atlas] += len(indices)
             if idx not in materials:
                 materials[idx] = _bind_maps(glb, doc, m, f'{cell}_{atlas}')
@@ -97,6 +131,10 @@ def exported_metrics(glb):
             mesh.uv_layers.new().data.foreach_set('uv', uv[indices].ravel())
     assert all(tri_counts.values()), f'{glb}: both exterior atlases are required'
     result = {'file': str(glb), 'triangles': tri_counts, 'finish': measure(glb.parent, cell)}
+    length_world = next((n.get('extras', {}).get('length_world') for n in doc['nodes'] if n.get('name') == cell), None)
+    if cell in ('V16_37', 'V17_37') and length_world:
+        extent = np.ptp(np.concatenate(ship_coords), axis=0).max()
+        result['hull_detail'] = mesh_detail(hull_meshes, length_world / extent)
     # Compare the armour separately from machinery and emissive geometry.
     if cell == 'D21_23':
         weights = skin_texels(cell, REF)['hull']

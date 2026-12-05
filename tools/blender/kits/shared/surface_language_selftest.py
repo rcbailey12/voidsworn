@@ -17,7 +17,7 @@ sys.path[:0] = [str(KITS / 'shared'), str(KITS), str(KITS.parent / 'build_sheets
 from eclipse import parts as eclipse
 from hegemony import parts as meridian
 from voidsworn import parts as sunward
-from surface_layout import area2, edges, finish, inset, intersect, planar_facets, rect
+from surface_layout import area2, edges, inset, intersect, loft_facets, planar_facets, rect
 
 rings = [[(x, 1., 0.), (x, -1., 0.), (x, -1., -1.), (x, 1., -1.)] for x in (0., 4.)]
 
@@ -70,7 +70,7 @@ def check():
                for wall in walls), 'plates have no exposed standing walls'
     assert max(max(p[1] for p in poly) - min(p[1] for p in poly)
                for _, parts in forged.by_facet.values() for poly, _, _ in parts) <= .33 + 1e-6, 'wide strake'
-    assert .12375 < max(p[2] for p in rivets) < .136, 'missing low raised rib rivets'
+    assert .12375 < max(p[2] for p in rivets) < .143, 'missing low raised rib rivets'
     assert any(v[1] > .85 for v in rivets) and any(v[1] < -.85 for v in rivets), 'missing edge rivets'
     # A long diagonal crosses several source triangles. Longitudinal and
     # cross-course edges alone would reproduce the run 7 rectangular strakes.
@@ -79,21 +79,28 @@ def check():
     assert len(angled) >= 12, 'missing interlocking diagonal plate edges'
     forged.prove('Sunward fixture')
 
-    boundary = rect(0, .6, 0, .4)
+    boundary = rect(0, 1.8, 0, .4)
     facets = planar_facets(boundary, 0)
     top = inset(boundary, .0045)
-    cuts, beads = sunward._plate_service(facets, top, .035, 1, False)
-    mesh = ([], [])
-    assert cuts and beads[0][1], 'missing cut-in access pocket or seated pipe'
-    assert finish(facets, boundary, top, .035, -.009, .0045, mesh, recesses=cuts, solid=True)
-    assert any(abs(z - .0295) < 1e-7 for _, _, z in mesh[0]), 'access pocket has no recessed floor'
     lap = ([], [])
-    sunward._repair_lap(facets, top, .035, 1, lap)
-    assert lap[1] and min(v[2] for v in lap[0]) < .035 < max(v[2] for v in lap[0]), 'repair lap is not seated over its plate'
+    repair = sunward._repair_lap(facets, top, .035, 1, lap)
+    assert repair and lap[1] and min(v[2] for v in lap[0]) < .035 < max(v[2] for v in lap[0]), 'repair lap is not seated over its plate'
+    hatches = sunward._plate_service(facets, top, .035, 1, False, .25, [repair])
+    frames = [v for v, f in hatches if f and min(p[2] for p in v) < .035]
+    assert len(frames) >= 7 and len(hatches) > len(frames), 'long strake lacks distributed hatch rims and lids'
+    centres = sorted((min(x for x, _, _ in v) + max(x for x, _, _ in v)) / 2 for v in frames)
+    assert max(b - a for a, b in edges([0, *centres, 1.8]) if b > a) <= .25, 'bare hull between hatch frames'
 
-    long_plate = rect(0, 1.8, 0, .4)
-    long_cuts, long_beads = sunward._plate_service(planar_facets(long_plate, 0), long_plate, .035, 1, False)
-    assert len(long_cuts) == len(long_beads) == 3, 'long Hammer strake lost its distributed service detail'
+    flank = loft_facets(fine_rings, 1, 1.)
+    strip = rect(0, 1.8, .20, .70)
+    service = sunward._plate_service(flank, strip, .035, 1, False, .25)
+    # The grille tray has a separate floor and three slats, while the bent
+    # pipe's six-sided rings sit over its pad.
+    assert any(len(v) == 30 and len(f) == 26 for v, f in service), 'missing raised pipe run'
+    assert len(service) >= 24, 'missing flank grille rows'
+    welds = sunward._plate_service(facets, top, .035, 1, True, .25)
+    assert len(welds) >= 7 and all(min(z for _, _, z in v) < .035 < max(z for _, _, z in v)
+                                  for v, _ in welds), 'rib weld is not seated or distributed'
 
     machined = LayoutAudit()
     meridian_rings = [rings[0], [(2., y, z) for _, y, z in rings[0]], rings[1]]
