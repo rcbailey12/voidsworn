@@ -1,129 +1,136 @@
 # E15 Totality | Gatehouse build sheet
 
-Eclipse (`deathless`) battleship, rules hull `d_totality`. Sheet v3, Dec 5 2026. Refs #1423.
-Ryan picked [E15-E Gatehouse](../../../shots/issue-1423-codex/E15-E_full.png) on the Dec 5 2026 02:29 UTC decision card.
-**Stage: build-sheet blockout, not built.** No asset code assigned, no recipe run, no install. Keep `unreleased: true`.
-
-[Top, side and front beside E15-E](../../../shots/issue-1423-codex/E15_Gatehouse_blockout.png) |
-[V1 fit and cutaway for interior layout only](../../../shots/issue-1423-codex/E15_Gatehouse_fit_inside.png)
-
-The v1 fit plate is retained for the compartment layout. Use the v3 plate and table for the bow, hoop and collar.
+Eclipse (`deathless`) battleship, rules hull `d_totality`. Sheet v4, Dec 5 2026. Refs #1423.
+Ryan picked [E15-E Gatehouse](../../../shots/issue-1423-codex/E15-E_full.png) on the Dec 5 02:29 UTC card.
+**Stage: painted pilot for review only.** Asset code `E15`. The albedo detail floor is not met. No install.
+Keep `unreleased: true`.
+[Blender model](../../../../tools/blender/build_sheets/ships/deathless_E15.py) |
+[Recipe settings](../../../../tools/recipe/ships/deathless_E15.json) |
+[Build manifest](manifest.json) |
+[Original v3 planning plate](../../../shots/issue-1423-codex/E15_Gatehouse_blockout.png)
 
 ## Form and scale
 
-- **Length 21.00 world units**, the Battleship class length in `godot/render/hull_table.gd`. That is the authored length, not a
-  measurement from the concept or a change to rules `size: 1.0`. The battle read is about 1.15 hexes under R491.
-- Station `s` runs aft from the bow tip, in world units. Game frame `X = 10.50 - s`, `Y` up, `Z` across, negative toward port.
-  Side is true port beam, bow left. Top is directly overhead, bow up, port left. Both use one scale with a 5-unit bar.
-  Front is bow-on, underside is orthographic and the concept three-quarter is for shape, not measurement.
-- Two slim curved mandibles run nearly parallel down the nose, with tips that turn in and leave a 0.70-unit split.
-  Their upper and lower lips frame each recessed Corona lens without bridging the split or covering the fixed bore.
-- The guard wraps the pressure spine from **s 5.90 to 15.35**, or **45% of the 21-unit hull**. From above, the long oval
-  narrows into the spine at both ends. From the side, one broad band rises from low forward to a rounded crest and sweeps
-  down into the aft roots. From the bow, the hoop is an ellipse canted **24°**, high on starboard. Keep the open windows
-  around the spine. The smaller drive collar and the twin bells behind it are unchanged.
-- **Beam 5.00** at the midship guard, about 1.50 times the 3.33-unit spine beam over the local guard shoulder lands.
-  The narrower pressure spine itself is unchanged. The nose overhang is **0.55**
-  from the tip to the upper deck edge. The belly has a shallow armored service flat, no keel fin.
-- Use the side for longitudinal placement and elevation, the top for beam and offset. The feature table wins on count.
-  The revised guard is one schematic volume across the v3 views. They establish form and planned fit, not measured kit-mesh clearance.
+The authored length is 21.00 world units from the Godot Battleship class, not the concept or rules `size: 1.0`.
+The built model measures 21.028 including engine lips. Its side and overhead orthographics both measure 21.075 at
+40 pixels per unit. Station runs aft from the bow. In the Blender frame +X is bow, +Y is port and +Z is up.
+
+The paired mandibles narrow toward nearly parallel tips and leave two open faces for the recessed Corona lenses.
+The guard is one closed, canted wrap. Its edges at s 5.86 and 15.40 enclose 45.4% of the 21-unit hull, and it spans
+5.00 units across against the 3.34-unit spine. The 24-degree starting section sweeps up to a crest, then drops into
+the aft roots. The smaller tilted collar spans 4.32 units across. Both open engine lips sit behind it.
 
 ## Route per part
 
-Kit means the existing [Eclipse parts](../../../../tools/blender/kits/eclipse/parts.py), with the Zenith E12 as the assembly
-reference. Hand-built means sheet-specific mass or fit work in the future build, not a kit fork. No generated part ships.
+All fittings in the feature table use the [Eclipse parts kit](../../../../tools/blender/kits/eclipse/parts.py).
+The hull, mandible lips, bearing fairings and both bands are hand-built. The guard's four struts and the drive yoke
+use the kit strut form. No generated geometry ships. The artwork is only an outline and grime reference.
 
-| Part and route | Count | Center station / span from bow | Centerline offset, height and facing | Fit and subparts |
-|---|---:|---|---|---|
-| Hand-built curved mandibles | 2 | 3.15 (15%), s 0 to 7.00 | Tips Z ±0.35; roots sweep out to maximum outer edges Z ±2.35; facing +X | Taper the paired tips inward. Upper and lower lips leave an open bore around each recessed emitter, with a thick fixed mount at the root. Do not join the tips. |
-| Hand-built pressure spine and armor sole | 1 | 10.35 (49%), s 2.50 to 19.70 | Z 0; low oval shoulders, width 2.10 at the waist; forward +X | Spine runs through both hoops and stays distinct between the guard roots. Low dorsal bridge at s 8.4 (40%); shallow ventral service flat. Blend deck edge into the mandible roots. |
-| Hand-built guard hoop with kit strut forms | 1 + 4 struts | 10.63 (51%) envelope center, outer s 5.90 to 15.35 | Start the bow section at radii 2.50 across Z and 1.74 in Y, roll it 24° about the spine at Y +0.38, and scale across Z to a 5.00-unit beam. With `u = (Y - 0.38) / 1.89` on that datum, the belt center runs at `s = 9.70 + 1.98*u + 0.25*u²`. Crown the upper face and ease it down into the aft returns. | Broad beveled belt, 2.46 to 2.80 wide along s and 0.28 thick radially. Two forward roots begin at s 5.90. Two aft returns sweep down from the crest near s 12.0 and reach the spine at s 15.35. Keep the recessed liner and side windows. |
-| Hand-built drive collar and socket yoke | 1 | 18.35 (87%) center plane, s 17.40 to 19.30 | `s = 18.35 + 0.50*Y` at mid-surface; outer radii Y 1.25, Z 2.16; inner radii Y 1.09, Z 2.01; axial width 0.65 | Narrow separate band on the aft yoke, 4.32 units across against the guard's 5.00. Twin bells stand proud of it and exit at s 21.00. Check collar clearance on the actual housings. |
-| Kit `gun(weapon='gauss')`, hand-built saddles | 2 | 10.55 (50%) pivot | Z ±2.12; Y +1.10 port, +1.87 starboard; rest +X | One rail pair per Null cannon. Low shade, accelerator collars, rails and shock ring above the outer shoulder. Move the saddles in with the narrower guard and seat each to the canted shoulder. Fixed gaiter follows the hoop skin around the whole traverse. |
-| Kit `spinal(kind='arc')`, cheek sockets | 2 | 3.25 (15%) mount | Z ±1.05, Y 0; fixed +X | Corona arc lenses recessed at the open bow notches. Keep the horn crown and lens, not a cannon barrel. Shorten the enclosing cheek lip as needed for the actual kit firing lane. |
-| Kit `gun(weapon='gsentry')` | 1 | 7.50 (36%) pivot | Z 0, Y +1.07; rest +X | Low Null spire on the central upper land on the forward spine. Seat, banded post, crescent head and two needle rails. |
-| Kit `engine_bell` | 2 | 19.20 (91%) bodies, exits s 21.00 | Z ±1.30, Y 0; aft -X; radius 0.71 | Ribbed housing, vanes, open throats and thin pale-violet exit rings. No solid plug at the exit, no flames. |
-| Kit `reactor_core`, `corewin`, `vent`, `hatch` | 1 core, 2 slits, 2 vents, 2 hatches | core s 12.75 (61%); slits s 14.20 (68%); vents s 16.10 (77%); hatches s 14.70 (70%) | Core Z 0; slit, vent and hatch pairs follow the local flank | Armored Archive cage, thin baffled side slits, recessed drive cooling and flush service hatches. No exposed ball or added lamp strip. |
-| Kit `thruster`; hand-built boarding sockets | 2 of each | RCS s 4.90 (23%); boarding s 14.70 (70%) | Paired on the local flank; RCS points +X, boarding outboard | Cut real openings, keep the hull skin closed around each socket and put the anchor at the actual opening. |
+## Feature table (every gun, launcher, engine, dish, claw, chain and major fitting)
+
+| ID | Fitting | Count | Station % | Offset | Height | Points | Game slot | Source | Note |
+|---|---|---:|---:|---:|---:|---|---|---|---|
+| foreP | truss strut, 1.5 long | 1 | 37.6 | 0.94 | -0.18 | - | - | designed |  |
+| aftP | truss strut, 1.1 long | 1 | 69.9 | 0.94 | 0.25 | - | - | designed |  |
+| YokeP | truss strut, 0.5 long | 1 | 85.1 | 0.46 | -0.62 | - | - | designed |  |
+| foreS | truss strut, 1.0 long | 1 | 37.6 | -0.94 | -0.18 | - | - | designed |  |
+| aftS | truss strut, 1.0 long | 1 | 69.9 | -0.94 | 0.25 | - | - | designed |  |
+| YokeS | truss strut, 0.5 long | 1 | 85.1 | -0.46 | -0.62 | - | - | designed |  |
+| TP | null cannon, single turret | 1 barrel | 59.9 | 2.18 | 0.74 | forward | T gauss | picture | Fixed flared saddle, single tracking rail pair |
+| TS | null cannon, single turret | 1 barrel | 57.3 | -1.61 | 2.56 | forward | T gauss | picture | Fixed flared saddle, single tracking rail pair |
+| AP | spinal arc emitter (fixed) | 1 barrel | 16.9 | 1.05 | 0.00 | forward | F doom | picture | Fixed lens behind open cheeks |
+| AS | spinal arc emitter (fixed) | 1 barrel | 16.9 | -1.05 | 0.00 | forward | F doom | picture | Fixed lens behind open cheeks |
+| G1 | null spire, twin turret | 2 barrels | 35.7 | 0.00 | 1.03 | forward | T gsentry | picture |  |
+| E0 | engine, bell 1.5 across | 1 | 99.9 | 1.30 | 0.00 | exhaust aft | - | picture |  |
+| E1 | engine, bell 1.5 across | 1 | 99.9 | -1.30 | 0.00 | exhaust aft | - | picture |  |
+| Archive | caged core of trapped light, 1.1 across | 1 | 60.6 | 0.00 | -0.02 | - | - | picture |  |
+| Archive_baffle0 | core port, hexagonal, 0.4 across | 1 | 61.3 | 1.23 | -0.40 | - | - | picture |  |
+| Heat_sink0 | louvre panel 0.5 x 0.2 | 1 | 80.6 | 1.39 | 0.10 | - | - | picture |  |
+| Service_dock0 | square hatch 0.3 | 1 | 73.9 | 1.29 | -0.38 | - | - | picture |  |
+| Brake0 | attitude thruster quad | 1 | 22.6 | 2.26 | -0.27 | - | - | designed |  |
+| Archive_baffle1 | core port, hexagonal, 0.4 across | 1 | 61.3 | -1.23 | -0.40 | - | - | picture |  |
+| Heat_sink1 | louvre panel 0.5 x 0.2 | 1 | 80.6 | -1.39 | 0.10 | - | - | picture |  |
+| Service_dock1 | square hatch 0.3 | 1 | 73.9 | -1.29 | -0.38 | - | - | picture |  |
+| Brake1 | attitude thruster quad | 1 | 22.6 | -2.26 | -0.27 | - | - | designed |  |
+
+Totals: 5 gun mounts with 6 barrels; 0 launcher tubes; 2 engines; 0 intakes; 0 dishes; 0 claws; 0 chains.
+No gun rests facing aft: every gun row above points forward or out to the side (yaw under 90 degrees).
+
+## Major masses
+
+| Mass | Station % | Offset range | Height range | Colour | Note |
+|---|---|---|---|---|---|
+| Hull pressure spine | 11.9 to 93.7 | -1.67 to 1.67 | -0.85 to 0.92 | machined armour |  |
+| P bow shade | 0.0 to 33.3 | 0.22 to 2.34 | 0.03 to 0.86 | machined armour |  |
+| P bow sole | 0.0 to 33.3 | 0.22 to 2.34 | -0.86 to -0.03 | machined armour |  |
+| S bow shade | 0.0 to 33.3 | -2.34 to -0.22 | 0.03 to 0.86 | machined armour |  |
+| S bow sole | 0.0 to 33.3 | -2.34 to -0.22 | -0.86 to -0.03 | machined armour |  |
+| Guard hoop | 27.9 to 73.2 | -2.50 to 2.50 | -1.58 to 2.34 | machined shade metal |  |
+| Drive collar | 82.8 to 91.7 | -2.16 to 2.16 | -1.25 to 1.25 | machined shade metal |  |
 
 ## Hard points and fit
 
-Use the [hard-point contract](../../HARDPOINTS.md). Take slot number, weapon and arc directly from
-[`tables.json`](../../../../godot/rules/data/tables.json). Register the paired mounts port first in build order.
-The coordinates below are design stations, not export offsets. Put each point on its actual muzzle or opening after fit.
+Read from [Godot's rules table](../../../../godot/rules/data/tables.json), with port first for paired weapons.
 
-| Godot slot | Mount | Planned muzzle (s, Y, Z) | Hard point and rest axes |
-|---:|---|---|---|
-| 0 | Port Null cannon | (8.95, +1.24, -2.12) | `hp_w0_gauss_T_0`, child of port turret; -Z along +X in the ship frame at rest |
-| 1 | Starboard Null cannon | (8.95, +2.01, +2.12) | `hp_w1_gauss_T_0`, child of starboard turret; same rest direction |
-| 2 | Port Corona arc | (2.40, 0, -1.05) | `hp_w2_doom_F_0`, at the lens; fixed +X |
-| 3 | Starboard Corona arc | (2.40, 0, +1.05) | `hp_w3_doom_F_0`, at the lens; fixed +X |
-| 4 | Central Null spire | (7.03, +1.48, ±0.04) | `hp_w4_gsentry_T_0` and `hp_w4_gsentry_T_1`, one per needle, both children of the spire turret and both aimed forward. |
+| Slot | Mount | Weapon and arc | Muzzles and facing |
+|---|---|---|---|
+| 0 | TP | gauss T | `hp_w0_gauss_T_0`, tracks with the port turret |
+| 1 | TS | gauss T | `hp_w1_gauss_T_0`, tracks with the starboard turret |
+| 2 | AP | doom F | `hp_w2_doom_F_0`, fixed at the port lens |
+| 3 | AS | doom F | `hp_w3_doom_F_0`, fixed at the starboard lens |
+| 4 | G1 | gsentry T | `hp_w4_gsentry_T_0` and `hp_w4_gsentry_T_1`, track with the spire |
 
-- Two `hp_eng` at s 21.00, exits along -X and local up along ship +Y. One `hp_core` at planned mass center
-  s 10.50, Y 0, Z 0, identity frame. No bay or shield surface.
-- Two `hp_rcs` at the s 4.90 sockets and two `hp_board` at the s 14.70 hatches, port then starboard for each.
-  Up is ship +Y. The boarding axes point away from their respective flanks.
-- Exactly six `hp_breach`: paired port/starboard on the exposed cheek shade bands at s 4.0 (prow), guard lower shoulder bands
-  near s 10.0 (mid), and drive-collar bands about s 18.2 (eng). Seat to the actual skin with outward +Y and fore-aft tangent -Z.
-  Keep each at least 0.03 ship units clear of all part surfaces under the contract.
-- **Blockout fit read:** the two Corona centers have straight parallel lines between the mandible lips, the Null cannon rest
-  lines are outboard of the cheeks, the spire is between the fixed lanes, and the bells exit behind the small collar.
-  In the build, check full emitter horns and bore clearance, actual turret traverse and elevation against both hoops,
-  and both exhaust cones. Keep the fixed collar and turret foot attached to the same armor piece and the turning skin
-  nested in its saddle throughout. Measure with stage 4, not from the diagram. Do not narrow a rules arc to cure a bad fit.
+All five mounts rest forward. The two `hp_eng` point aft through the two exits. The `hp_core` lies at the center.
+The paired brake and boarding points are on the fitting flanks. The six breach points are split across bow, guard and
+stern. The aft pair is staggered across the collar and drive approach so both stay clear of fittings and each other.
+The fit report has zero mount, clearance, weapon traverse, lane and exhaust findings. The port breech flange seats
+in the upper cheek. The two lenses and both horn crowns clear the opening. No rules arcs were changed.
 
-## Inside
+## INSIDE
 
-Armor is real thickness, not a single shell. Start with a 0.22-unit cheek skin, 0.18-unit spine skin and a 0.12-unit dark
-inner liner under the shade bands. Each hoop has a closed beveled lip and curved internal ribs. Route the load and feed lines
-through the four guard roots and the aft yoke into the spine. No exposed room faces in intact views.
+The shell has a .18-unit pressure skin, tapered cheek liners up to .22, and a .28-unit guard section. The shared Eclipse
+interior kit dresses the enclosed capacitor galleries, the Archive vault, the bridge and the twin drive galleries.
+Seven bulkhead stations and two service decks carry modeled machinery and frames. The Archive reactor stays inside
+the pressure shell. Its two baffles sit clear of the guard returns. The shared interior trim atlas uses albedo, normal,
+ORM and local emission. The Godot geometry break check found no split machine, no interior outside the ship and
+interior wall, floor and frame detail across all three main pieces.
 
-| Region | Authored interior through the full length | Failure order |
+| Break line | Station % | What it opens |
 |---|---|---|
-| s 0 to 7.00, split bow | Two capped emitter galleries around fixed capacitors, finned service racks, ribbed decks, arched bulkheads and feed conduits through each cheek root. | Outer cheek bands peel off their curved joins first. An irregular relief path around s 6.2 to 7.0 passes behind both emitter housings and ahead of the spire; no machine is split. |
-| s 7.00 to 15.80, bridge and Archive | Dark ribbed galleries above and below the Archive cage, framed vault bays on either side and curved inner ribs reaching the hoop backs. Deep baffles block the windows from reading as gaping holes. | Guard shade peels in curved band segments between its roots. Turrets and saddles ride each shoulder whole. Archive walls and galleries tear with the pressure shell rather than staying as flat panels. |
-| s 15.80 to 21.00, drive | Two ribbed turbine galleries, real bore walls, service decks on both sides of the enclosed central feed, arched bulkheads and collar liner. | Kink the aft break between s 15.5 and 16.3 ahead of the turbine bodies and aft of the hatch pair. Collar bands then peel along their curves; each bell and exit ring stays with its housing. |
-
-Use the existing Eclipse modeled interior kit and shared interior trim atlas (albedo, normal, ORM and local emission at the
-Archive). Run lining, decks and frames to each end. The cutaway plate is a layout check. At build, show each authored break
-open, and prove zero inside pixels escaping the intact shell. Rag the inside and outside along the same seam. Keep optional
-peel paths inside their compartments rather than crossing a transverse seam.
+| B-1 | 30.4 (seam wanders 29.0 to 31.9) | Cheek armour tears behind the paired emitters |
+| B-2 | 75.1 (seam wanders 73.9 to 76.0) | Archive aft frame and drive tubes tear together |
+| Guard peels | 33.8 to 71.8 (along) | Curved side courses peel away between the roots |
 
 ## Paint stack
 
-`tools/blender/kits/eclipse/stack.py`, recipe `"bake": "stack"`. Match D21_23 as approved on the #2851 run 13 pilot
-(`86dfc36f`, Ryan's Dec 5 00:18 UTC pick). R540 means **smooth machined violet-black bands and thin etched lines**. Give
-band boundaries and etched edges shallow modeled cuts or steps. No raised rectangular tiles and no paint or normal map in
-place of a structural seam. Carry the same finish onto the turret shades, bell lips and sockets. Keep the bright, narrow
-violet-white rim intermittent and the core light behind the slit baffles. No green, pooled glow, large glowing windows or flames.
+The pilot used `tools/blender/kits/eclipse/stack.py` from the approved #2851 run 13 finish (`86dfc36f`), with its
+matching Eclipse palette in scratch. The checked-out game palette was not changed.
+The ship carries no projected concept paint. The band edges and etches are actual groove walls and floors laid along
+the curve, with masks derived from the same vertices. The Eclipse stack provides the dark violet metal, trim, diagnostics
+and restrained emission. The class calls for 4096 maps, calibrated Eclipse AO and Godot import LODs on the final asset.
 
-Use geometry masks for shade face, band edge, metal, liner and restricted emission. Use the Eclipse trim for fine machining
-and flush fasteners, and the Eclipse sigil, archive glyphs and ticks sparingly as decals. No concept projection. Use the existing
-authored look and faction light colors. Plan 4096 maps by class, calibrated AO and Godot import LODs at build.
-The checked-out stack is the integration starting point, not a claim that #2851 run 13's exact pilot revision is already merged.
+## Budget and review
 
-## Budget and next build proof
+The painted GLB readback counts 101,678 triangles including the three tracking meshes, 23,712 of them authored
+interior. Godot read 18 intact surfaces. The four analysis LODs carry 101,678, 77,366, 38,708 and 16,464 triangles.
+These are geometry counts, not measured frame time or draw calls.
 
-Planning estimate only: **65k to 95k triangles** at LOD0 (32k to 45k skin, hoops and seats, 17k to 24k external kit and
-fittings, 16k to 26k authored interiors). Allow **9 to 14 surfaces and roughly 9 to 14 main-pass draws** for one intact visible
-hull at LOD0, excluding shadow and FX passes. Report the actual triangles, draw calls and surfaces after the build, plus
-triangles and edge features per area for hull and parts (within 25%). R111 binds on the measured RTX 5080 scene gate,
-not the estimates. No ms result or export manifest exists yet.
+| Detail measure | Pilot | Eclipse floor |
+|---|---:|---:|
+| Normal relief | 2.23 degrees | 0.88 |
+| Albedo contrast | 0.288 | 0.400 |
+| Roughness spread | 0.185 | 0.110 |
 
-Next build run: take the approved concept as the stage 2 outline and grime reference only. Build the sheet through the
-contract, then report outline overlap, weapon match, fit, stage 4 audit, surface and stage 7 checks. Show all nine blob cells
-and the R547 views at cameras 26 and 170 beside the approved concept before any final bake or publish.
+Deepening the real grooves raised albedo contrast from 0.256 without changing the paint or floor. The paint-density
+check flagged no parts. Engine mesh density and strut triangle density are below the hull's target. The Board captures
+the R547 views at cameras 26 and 170 before any install or final rebake. TRELLIS timed out waiting for admission, so
+the independent shape-reference scores and the full recipe completion are not claimed.
 
 ## Changed from the picture
 
-- The v3 guard is a long oval over 45% of the hull. Its broader arched belt replaces the flat diagonal of v2, with four
-  tapered load paths returning to the spine. The shoulder saddles follow the narrower guard and its front cant.
-- Tapered the mandibles toward their close, separate tips rather than flaring them. Kept the two Corona lenses recessed
-  between the lips and the collar narrower than the guard, short of the twin engine exits.
-- Replaced round concept weapon barrels with the Eclipse kit's rail and emitter shapes. Kept weapon count and intent, and
-  made each cannon foot or emitter mount part of the surrounding metal rather than a separate silhouette.
-- Opened the two drive throats past the collar, added the belly plate, inset service hatches and two braking sockets. These are
-  explicit fit and section decisions where the concept left the stern or underside unclear.
-- Added hull thickness, real band breaks and the through-hull interior. The approved cant, small aft collar, close-set mandibles
-  and violet Eclipse family finish stay.
+- The 45%-length guard closes into the ship fore and aft. Its broad upper arch replaces the flat diagonal of the v3 blockout.
+- The paired mandibles keep the nose split. The breech flange seats in the cheek, not in the firing lane.
+- The canted shoulders carry raised bearings so the cannons can turn without moving through the guard. The archive baffles
+  moved forward and the dock pair aft to stay clear of the returns. The aft breach pair is staggered to clear the drive fittings.
+- A separate short collar leaves the twin bell openings visible. The pressure shell carries an authored liner and enclosed
+  trusses, galleries and machinery all the way through.
