@@ -522,11 +522,11 @@ def _prism_crossbar(bridge, forward):
         for j, angle in enumerate(angles):
             x, z = math.cos(angle), math.sin(angle)
             lift = .086 * span * max(z, 0.) ** .55
-            if 0 < j < 2 * m:
+            if not forward and 0 < j < 2 * m:
                 shoulder = _smoothstep((.23 - abs(abs(x) - .49)) / .13)
-                # Keep the forward crown's shallow flutes through the knot
-                # seat, without the two raised ends of the old collar land.
-                lift += (.045 if forward else .15) * span * shoulder
+                lift += .15 * span * shoulder
+            # On the forward bridge the knot grows out of one convex pearl
+            # crown. Two raised shoulders make a dark channel under it.
             verts.append((top.x + (rim.x - top.x) * x, rim.y, rim.z + (top.z - bottom.z) * .5 * z + lift))
             across.append(x)
             along.append(i / (n - 1))

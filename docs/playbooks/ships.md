@@ -123,7 +123,9 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    No wear. The bake marks it authored_look so the game keeps its values (R329). The game's rim back light skips Glasswright
    hulls (`godot/render/look.gd` READ ithar rim_light 0, issue 1315): its specular flared white on the pearl lips.
    **Glasswright weapons** (Ryan Dec 5, issues 2959 and 2964): fixed fore lances roll the bow pearl ribbon into a long fluted
-   barrel (R1B) with an Iris at its tip. The Iris opens on fire without a smoke puff. On every tracking gun and point defence
+   barrel (R1B) with an Iris at its tip. Keep an exposed length of flute beyond the bow ribbon. Rake the mouth up so the
+   leaves read from above without tilting the gun or its shot. The leaves close flush and open by at least a third of the
+   barrel width on fire. Keep the firing glint inside the aperture and leave out the smoke puff. On every tracking gun and point defence
    mount, including the former Needle domes, a pearl ribbon loops over and under itself around the gun head. Grow the knot
    straight out of the hull ribbon without dark collars or brackets. Its flexing root stays seated while the head aims about
    the fitted normal and fires from its own muzzle. No plating fallback for a jam or missing mount. Do not move a fitted

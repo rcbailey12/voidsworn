@@ -12,11 +12,18 @@ var failures := 0
 
 class RecordFX extends "res://fx/fx.gd":
 	var fired: Array[Vector3] = []
+	var glints: Array[Vector4] = []
 
 	func flight_streak(p: Vector3, t: float, life: float, col: Color, i: float, length: float, w: float, kind: int, vel: Vector3,
 			drag := 0.0, acc := 0.0, wpx := 0.0, lpx := 0.0, contact_at := 0.0) -> void:
 		fired.append(p)
 		super.flight_streak(p, t, life, col, i, length, w, kind, vel, drag, acc, wpx, lpx, contact_at)
+
+	func spr(p: Vector3, t: float, life: float, col: Color, i: float, s0: float, s1: float, kind: int, vel := Vector3.ZERO,
+			drag := 0.0, spin := 0.0, acc := 0.0, px := 0.0, contact_at := 0.0) -> void:
+		if kind in [12, 13, 18]:
+			glints.append(Vector4(p.x, p.y, p.z, maxf(s0, s1) * unit))
+		super.spr(p, t, life, col, i, s0, s1, kind, vel, drag, spin, acc, px, contact_at)
 
 
 func _init() -> void:
@@ -195,12 +202,22 @@ func _rear_turn(h, k: int, pt: Dictionary, at: float) -> void:
 func _iris_volley(fx, ship, pt: Dictionary) -> void:
 	var h = ship.hull
 	fx.now = 0.0
+	fx.glints.clear()
 	var where: Vector3 = ship.to_world((pt["p"] as Vector3) + Vector3.RIGHT * 30.0)
 	var volley := WEAPONS._volley(fx, ship, ship.to_world(h.core), "lance", null, where,
 		{"slot": pt["slot"], "weapon_id": "pulsar", "shots": [false]})
 	var fires: Array = volley.get("fires", [])
 	_require(fires.size() == 1, "Iris fires its fixed volley")
 	if fires.size() == 1:
+		var blades: MeshInstance3D = pt["iris"]
+		var width := blades.get_aabb().size.z * blades.global_basis.z.length()
+		var muzzle: Vector3 = ship.to_world(pt["iris_p"])
+		var cues := 0
+		for glint: Vector4 in fx.glints:
+			if Vector3(glint.x, glint.y, glint.z).distance_to(muzzle) < 2.0 * width:
+				cues += 1
+				_require(glint.w <= width * 0.36, "Iris cue fits within the moving leaves")
+		_require(cues == 1, "Iris has one aperture-sized cue, without the legacy muzzle flare")
 		fx.now += float(fires[0]) + 0.01
 		fx._run_later()
 		_require(fx.find_children("fx_weapon_flash*", "MeshInstance3D", true, false).is_empty(),

@@ -22,6 +22,9 @@ FITS = {
 TAU = 2 * math.pi
 UP = Vector((0, 0, 1))
 FORE = Vector((1, 0, 0))
+# Tilt the cut of the mouth, not the fixed gun or its firing line. The
+# upward-facing bevel exposes the petals to the overhead battle camera.
+IRIS_RAKE = .72
 
 
 def ease(t):
@@ -93,14 +96,21 @@ def spline(points, steps):
     yield points[-1]
 
 
-def tied_ribbon(centre, reach, throat, r, start, end):
+def tied_ribbon(centre, reach, throat, r, start, end, compact=False):
     """One band, two loops and a lifted crossover, sewn between two openings in the shoulder."""
     # Measured aft from the old firing point. The wide silver-edged band
     # curves around the head, but never crosses the plane of its mouth.
-    path = ((-.80, -.56, .33), (-.70, -1.21, .81),
-            (-.11, -1.28, 1.02), (.23, -.69, .95), (-.22, 0, .65),
-            (-.75, .79, .65), (-.32, 1.28, .96), (.22, 1.05, 1.28),
-            (.23, .58, 1.54), (-.22, 0, 1.42), (-.67, -.30, .71))
+    path = ((-.80, -.56, .39), (-.82, -1.18, .92),
+            (-.20, -1.33, 1.14), (.23, -.73, 1.03), (-.22, 0, .72),
+            (-.82, .76, .76), (-.41, 1.34, 1.10), (.22, 1.14, 1.41),
+            (.23, .64, 1.70), (-.22, 0, 1.58), (-.68, -.34, .80))
+    if compact:
+        # The larger capital knot pulls away from the Starling's close
+        # muzzle. Keep the fitted compact loop on that short-wing mount.
+        path = ((-.80, -.56, .33), (-.70, -1.21, .81),
+                (-.11, -1.28, 1.02), (.23, -.69, .95), (-.22, 0, .65),
+                (-.75, .79, .65), (-.32, 1.28, .96), (.22, 1.05, 1.28),
+                (.23, .58, 1.54), (-.22, 0, 1.42), (-.67, -.30, .71))
     origin = Vector((centre.x + .18 * reach, centre.y, throat))
     points = list(spline([start] + [origin + r * Vector(v) for v in path] + [end], 7))
     cols = 32
@@ -113,7 +123,7 @@ def tied_ribbon(centre, reach, throat, r, start, end):
         roll = .84 * math.sin(TAU * t - .30)
         side, normal = (side * math.cos(roll) + normal * math.sin(roll),
                         normal * math.cos(roll) - side * math.sin(roll))
-        width = .31 + .14 * math.sin(math.pi * t)
+        width = (.31 if compact else .33) + .14 * math.sin(math.pi * t)
         for j in range(cols):
             a = TAU * j / cols
             c, s = math.cos(a), math.sin(a)
@@ -227,7 +237,7 @@ def tracking(K, hull, fid, size, pivot, muzzle, scale):
     holes_b, b = graft_edge(shoulder_rows, -5, cols)
     sides = len(a)
     end_a, end_b = (sum((verts[i] for i in ring), Vector()) / sides for ring in (a, b))
-    band, across, along = tied_ribbon(centre, reach, throat_z, r, end_a, end_b)
+    band, across, along = tied_ribbon(centre, reach, throat_z, r, end_a, end_b, compact=K.code == 'ithar_GV2')
     pivot['gw_skin_contact'] = list(max(band, key=lambda v: v.z))
     seams = (align_edge(verts, a, band[:sides]), align_edge(verts, b[::-1], band[-sides:]))
     band_rows = len(band) // sides
@@ -261,15 +271,23 @@ def lance(K, hull, fid, fit, scale):
         if p is None:
             raise ValueError(f'{K.code} {fid}: no bow skin along the original lance side')
         p = p.copy()
-    # Roll the bow ribbon into the barrel on the original firing line. The
-    # authored socket stays put and the Iris exit follows the new end face.
+    # Roll the bow ribbon into a shank with free air around its muzzle.
+    # Find the bow in the *whole* mouth footprint: on the Ark the mosaic
+    # nose beyond the side socket hid part of the old muzzle in profile.
     bow = p
-    p = bow + FORE * (4.1 * r)
-    cols = 64
+    cols = 72
     angles = [TAU * j / cols for j in range(cols)]
+    front = bow.x
+    for d in (0., .60, 1.22):
+        for a in angles[::3]:
+            q, _ = hull.sample(bow + r * d * Vector((0., math.cos(a), math.sin(a))), FORE, 12. * r)
+            if q is not None:
+                front = max(front, q.x)
+    p = Vector((max(bow.x + 7.2 * r, front + 4.4 * r), bow.y, bow.z))
 
     def pos(rad, angle, depth):
-        return p + Vector((depth * r, r * rad * math.cos(angle), r * rad * math.sin(angle)))
+        z = rad * math.sin(angle)
+        return p + r * Vector((depth - IRIS_RAKE * z, rad * math.cos(angle), z))
 
     roots = []
     for a in angles:
@@ -291,15 +309,22 @@ def lance(K, hull, fid, fit, scale):
     for i in range(rows):
         t = i / (rows - 1)
         for a, root in zip(angles, roots):
-            lip = pos(1.09 + soft_flutes(a, 9), a, -.18)
-            v = root.lerp(lip, t)
-            radial = Vector((0., math.cos(a), math.sin(a)))
-            v += radial * (r * math.sin(math.pi * t) * (.17 + .28 * math.sin(a)))
-            v += radial * (r * soft_flutes(a, 9) * (ease(t * 2.) - t))
-            verts.append(v)
+            # The wide heel and lower flank merge into one tube early.
+            # Carry the grooves along the exposed shank, not just the lip.
+            c, s = math.cos(a), math.sin(a)
+            flute = 1.64 * soft_flutes(a, 9)
+            radius = 1.13 + flute - .10 * math.sin(math.pi * t) ** 2
+            v = pos(radius, a, -.27)
+            merge = ease(t / .49)
+            lateral = root.lerp(v, merge)
+            lateral.x = root.x * (1. - t) + v.x * t
+            lateral.y += r * .20 * c * math.sin(math.pi * merge)
+            lateral.z -= r * .30 * max(-s, 0.) * math.sin(math.pi * merge)
+            verts.append(lateral)
     # Round the flutes into the pearl lip. The returned rim leaves a real
     # pocket around the seven overlapping leaves, with no paint disc.
-    lip_profile = ((1.05, -.045, .71), (1., 0., .18), (.95, -.08, 0.), (.86, -.45, 0.))
+    lip_profile = ((1.10, -.095, 1.0), (1.065, -.015, .47), (1.01, 0., 0.),
+                   (.97, -.065, 0.), (.91, -.45, 0.))
     verts.extend(pos(rad + weight * soft_flutes(a, 9), a, d) for rad, d, weight in lip_profile for a in angles)
     rows += len(lip_profile)
     flare = mesh(K, fid, 'rolled_flute_barrel', verts, grid(rows, cols, True))
@@ -312,14 +337,16 @@ def lance(K, hull, fid, fit, scale):
         offset = len(verts)
         for i in range(rows):
             t = i / (rows - 1)
-            rad = .037 + .946 * t
+            rad = .012 + .990 * t
             for j in range(cols):
                 u = j / (cols - 1)
-                a = (k + .98 * u) * TAU / 7 + (1 - t) ** 1.5 * 1.56
-                relief = -.12 + .115 * math.sin(math.pi * u) * math.sin(math.pi * t)
+                a = (k + 1.005 * u) * TAU / 7 + (1 - t) ** 1.5 * 1.56
+                relief = -.036 + .030 * math.sin(math.pi * u) * math.sin(math.pi * t)
                 verts.append(pos(rad, a, relief))
-                opened.append(pos(.58 + .403 * t, a + .16 * (1 - t), relief - .38 * (1 - t)))
-        faces.extend(tuple(offset + k for k in f) for f in grid(rows, cols))
+                opened.append(pos(.65 + .352 * t, a + .20 * (1 - t), relief - .20 * (1 - t)))
+        # The grid runs around each leaf and then outward. Reverse it so
+        # the painted front, not the culled back, faces out of the barrel.
+        faces.extend(tuple(offset + k for k in reversed(f)) for f in grid(rows, cols))
     blades = mesh(K, fid, 'iris_blades', verts, faces)
     strands(blades, rows, cols)
     blades['gw_iris'] = fid
@@ -329,7 +356,7 @@ def lance(K, hull, fid, fit, scale):
     blades['gw_iris_exit'] = list(p)
     blades['contact_hosts'] = flare.name
     # A moulded pocket behind the iris, not a transparent paint insert.
-    verts = [pos(rad, a, d) for rad, d in ((.89, -.44), (.74, -.90), (.38, -1.22), (.01, -1.25))
+    verts = [pos(rad, a, d) for rad, d in ((.93, -.40), (.83, -.83), (.42, -1.14), (.01, -1.21))
              for a in angles]
     well = mesh(K, fid, 'iris_well', verts, grid(4, len(angles), True), 'gw_silver')
     well['contact_hosts'] = flare.name

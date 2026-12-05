@@ -384,7 +384,10 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 				str(hd.get("section", ""))])
 		var mouth_forward: Vector3 = m.get("mouth_forward", Vector3.ZERO)
 		var iris: MeshInstance3D = m.get("iris")
-		var r = _shot(fx, lk, kind, w, i, total, from, m["n"], tgt, T0 + float(m.get("lead", 0.0)), col, fac, A, Tg, hd, ka, kt, faction, pattern[i], rhythm, hero_torp, last_guided_hit, mouth_forward, iris != null)
+		# The stage 7 mesh's local Z is the mouth's width. Keep the glint
+		# on that scale, separate from the weapon-class scale of the beam.
+		var iris_width := iris.get_aabb().size.z * iris.global_basis.z.length() if iris != null else 0.0
+		var r = _shot(fx, lk, kind, w, i, total, from, m["n"], tgt, T0 + float(m.get("lead", 0.0)), col, fac, A, Tg, hd, ka, kt, faction, pattern[i], rhythm, hero_torp, last_guided_hit, mouth_forward, iris_width)
 		if hit and guided:
 			last_guided_hit = float(r[3])
 		var gun := int(m.get("tur", -1))
@@ -539,7 +542,7 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Vector3, mn: Vector3, tg: Dictionary, T0: float,
 		col: Color, fac: Dictionary, A, Tg, hd: Dictionary, ka: float, kt: float, faction := "voidsworn",
 		variation: Dictionary = {}, rhythm: RandomNumberGenerator = null, hero_torp := false, last_guided_hit := -INF,
-		mouth_forward := Vector3.ZERO, iris := false) -> Array:
+		mouth_forward := Vector3.ZERO, iris_width := 0.0) -> Array:
 	if rhythm == null:
 		rhythm = _volley_rng(fx)
 	var beat: float = float(variation.get("phase", i))
@@ -679,6 +682,8 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			tf = T0 + charge + beat * 0.45
 			var dur = float(fx.timing.get("lance", 0.7)) if lk != "pulsar" else 0.45
 			var wd = (2.4 if lk != "doom" else 1.6) * ka * (1.15 if w >= 3 else 1.0)
+			var iris := iris_width > 0.0
+			var mouth_size: float = iris_width / fx.unit
 			var LYM = LAYERS.mod("muzzle")   # issue 2436: the muzzle layer (off by default)
 			if lk == "doom" and LYM != null:
 				LYM.doom_charge(fx, from, dir, mn, tf, charge, col, ka, w)
@@ -688,6 +693,11 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 				fx.light(from + dir + mn * ka, tf - charge, charge, 6.0, col, 2)
 				fx.ring(from, dir, tf - charge, charge, col, 1.8, 0.5 * ka, 1.8 * ka, 3, 0.0, 0.0, 32.0)
 				fx.spr(from, tf - charge * 0.55, charge * 0.55, col, 2.5, 0.6 * ka, 1.6 * ka, 12, Vector3.ZERO, 0.0, 0.0, 0.0, 26.0)
+			elif iris:
+				# Keep the charge cue without the gathering sprite that
+				# used to hide the leaves as they opened.
+				fx.ring(from, dir, tf - charge, charge, col, 0.84, 3.6 * ka, mouth_size * 0.4,
+					SH.RING_HARMONIC, -1.0 * ka)
 			else:
 				_beam_charge(fx, from, dir, tf, charge, col, ka, lk)
 				fx.light(from + dir + mn * ka, tf - charge, charge, 6.0, col, 2)
@@ -695,14 +705,16 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 			if iris:
 				# The aperture opens onto light. Skip the general flash flipbook,
 				# including its cooling gas frames and the optional muzzle layer.
-				fx.spr(from, tf, 0.16, col.lerp(Color.WHITE, 0.5), 3.6, 0.45 * ka, 0.9 * ka, 12,
-					Vector3.ZERO, 0.0, 0.0, 0.0, 14.0)
+				fx.spr(from, tf, 0.16, col.lerp(Color.WHITE, 0.5), 3.6, 0.15 * mouth_size, 0.35 * mouth_size, 12)
 			elif LYM != null:
 				LYM.beam_fire(fx, from, dir, tf, dur, col, ka, lk, w)
 			else:
 				_burst(fx, from, dir, tf, 4.5 * ka, "flash", 0.28, col, 3.6, 22.0)
 			fx.rib(from, dir, dist, tf, dur, col, 2.4 if lk == "doom" else 1.65, wd, wd * 0.85, rk)
-			_beam_ends(fx, from, to, tf, dur, col, beam_end_col, ka, lk == "doom", not rupture_tip)
+			if not iris:
+				_beam_ends(fx, from, to, tf, dur, col, beam_end_col, ka, lk == "doom", not rupture_tip)
+			elif not rupture_tip:
+				_beam_end(fx, to, tf, dur, beam_end_col, ka)
 			fx.light(from + dir * 1.5 + mn * ka, tf, dur, 6.0, col, 1)
 			if lk == "doom":
 				_doom_shed(fx, from, to, tf, dur, faction, ka)

@@ -1,5 +1,37 @@
 # Glasswright weapons
 
+## Run 5, longer flutes and a visible Iris
+
+Use the existing Prism, Ark, Aperture and Starling sheets linked below. The pearl paint stack and installed assets
+are unchanged. The lance heel rolls into a longer grooved shank that clears the bow. The mouth is cut upward to show
+the seven moving leaves from above. The fixed socket and shot direction do not tilt. The Prism's forward bridge is one
+convex pearl crown instead of two raised shoulders. Capital knots have fuller loops and the Starling keeps its compact
+knot. All six mounts keep their skinned roots and their own firing origins. The fixed lance still charges, fires and
+hits on the same clock. The Iris replaces the large gathering flare with a charge ring and a glint sized to the leaf
+mesh, without bringing back the muzzle puff or changing the beam and impact.
+
+The matched run 4 cam 60 probe separated the old black patches from the finish. Turning off screen-space AO left the
+patches. Turning off the directional key's shadows removed them. The hull casts the broad dorsal bands and the knot
+adds its local shadow. Raising the key shortened both without changing the paint. This probe is a diagnosis, not
+signoff on a different battle light.
+
+Use `weapon_hardpoints_selftest.py --iris-geometry` to check the shipped triangle winding, upward-facing mouth and
+open and closed aperture sizes. The run 4 Ark fails the upward-facing mouth check. Use `--run4-before` with the run 4
+pilot directory to check that each visual exit moved only along its old firing line.
+
+The private `board/issue-2964/pilots-r5` folder holds the exports, their check receipts and
+`pilots_sha256.txt`. Use these files for the Board's cam 26 and 170 review before any install (R547).
+
+| Pilot | Triangles including mounts | GLB and maps | Normal relief | Colour contrast | Roughness spread |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| I15_11 | 586,468 | 46.25 MiB | 2.34 degrees | 0.084 | 0.066 |
+| I8_37 | 489,048 | 84.33 MiB | 2.89 degrees | 0.095 | 0.066 |
+| I16_11 | 502,040 | 43.92 MiB | 2.75 degrees | 0.069 | 0.067 |
+| ithar_GV2 | 158,336 | 13.15 MiB | 3.41 degrees | 0.022 | 0.088 |
+
+The detail floors stay at 0.47 degrees, 0.020 colour contrast and 0.010 roughness spread. The Starling is
+close to its colour floor. The sheets, fitted frames and pearl stack are unchanged.
+
 ## Run 4, tied knots and fluted bow lances
 
 Review the private `board/issue-2964/pilots-r4` exports. Do not install them. The Board takes cam 26 and 170 views from
