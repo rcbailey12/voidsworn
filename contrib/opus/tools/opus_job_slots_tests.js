@@ -374,18 +374,22 @@ function stage7({ tmp, attempt, attempts, run }, { one }) {
   assert.equal(sealed.status, 0, sealed.out);
   const manifestReceipt = ledger().receipts.find(r => r.path === 'godot/' + manifest);
   assert.equal(manifestReceipt.writer, 'stage7');
-  assert.equal(manifestReceipt.output, path.join(a, 'out_ship'));
   assert.equal(read(path.join(manifestReceipt.output, manifestReceipt.saved_path)), read(at(manifest)));
-  // The next run rotates out before taking the slot. Keep the large pilot receipt at its original path
-  // so this fixture tests the manifest and rollback budget independently of the live hull.
-  fs.renameSync(path.join(out, 'installed_manifest.json'), path.join(out, 'installed_manifest_rotated.json'));
+  // The same hull job rotates its whole result folder before asking for its next slot.
+  const stamp = '20261204_221826_1824316';
+  const archive = path.join(job, 'out_before_' + stamp);
+  fs.renameSync(out, archive);
+  fs.mkdirSync(out);
+  assert.equal(fs.statSync(path.join(archive, 'installed/V16_37/V16_37.glb')).size, large);
   // Bytes modified after the writer was recorded remain unexplained, even if they are in a writer's scope.
   const changed = 'gen/ships/V16_37.scn';
   write(at(changed), 'later scene\n');
   write(at(changedRollback), 'later rollback edit\n');
   stage('slotrelease', a);
-  const next = attempt('next_pass', 2, shipRoot);
-  assert.match(stage('slot', next, 'next', one), /slot repo reused/);
+  const next = path.join(job, 'out_slot_' + stamp);
+  fs.mkdirSync(next);
+  attempts.push([next, shipRoot]);
+  assert.match(stage('slot', next, 'ship', one), /slot repo reused/);
   assert.equal(read(path.join(next, 'slot_repo.txt')).trim(), repo);
   for (const [rel, bytes] of Object.entries(previous)) assert.equal(read(at(rel)), bytes, rel);
   assert.equal(fs.statSync(at(glb)).mtimeMs, mtime);
@@ -415,7 +419,7 @@ function stage7({ tmp, attempt, attempts, run }, { one }) {
   assert(!fs.existsSync(at('.stage7-replaced-new')), 'saved rollback files also leave the slot');
   assert(!fs.existsSync(path.join(leftovers, 'changes.patch')), 'sealed manifest is not included in leftover patches');
   stage('slotrelease', next);
-  console.log('PASS slot ledger: saved 201 MiB pilot resets, 348 MiB of unique rollback is verified outside the cap, and the manifest receipt survives result rotation');
+  console.log('PASS slot ledger: the whole rotated install and manifest prove the 201 MiB pilot for same-slot reuse, and 348 MiB of unique rollback is saved outside the cap');
 }
 
 function legacyStage7({ vt, attempt, attempts, run }, { one }) {
@@ -450,14 +454,17 @@ function legacyStage7({ vt, attempt, attempts, run }, { one }) {
   console.log('PASS slot ledger: the legacy nested ship job gets its rollback bytes and unledgered manifest patch back without a hold');
 }
 
-function stray({ vt, attempt, run }, { one, two }) {
+function stray({ vt, attempt, attempts, run }, { one, two }) {
   const opts = { OJ_SLOT_KIND: 'gpu', PC_TEST_SLOT_OWNER_PID: String(process.pid), PC_TEST_LEFTOVER_CAP: '32' };
   const call = (...args) => {
     const result = run(opts, ...args);
     assert.equal(result.status, 0, result.out);
     return result.out;
   };
-  const a = attempt('stray', 1);
+  const job = path.join(vt, 'stray');
+  const a = path.join(job, 'out_slot_20261204_211826_1824316');
+  fs.mkdirSync(a, { recursive: true });
+  attempts.push([a, vt]);
   call('slot', a, 'ship', one);
   const repo = read(path.join(a, 'slot_repo.txt')).trim(), dir = path.dirname(repo);
   const extra = 'godot/.stage7-replaced-looking/unique.bin';
@@ -476,11 +483,18 @@ function stray({ vt, attempt, run }, { one, two }) {
   const legacy = JSON.parse(read(ledgerFile));
   for (const rel of [pinned, unique, wrongPath]) legacy.entries.find(entry => entry.path === rel).rebuildable = true;
   write(ledgerFile, JSON.stringify(legacy)); // An in-flight run from the previous head trusted the whole tree.
-  const out = path.join(a, 'out_ship');
+  const out = path.join(job, 'out');
   for (const rel of [missing, corrupted, verified]) write(path.join(out, rel), Buffer.alloc(47, 9));
   call('slotwrite', a, 'saved', 'stage7', out, '-Evidence', [missing, corrupted, verified].map(rel => rel + '=' + rel).join(';'));
-  fs.unlinkSync(path.join(out, missing));
-  write(path.join(out, corrupted), Buffer.alloc(47, 1)); // Same size, different hash.
+  const archive = path.join(job, 'out_before_20261204_221826_1824316');
+  fs.renameSync(out, archive);
+  fs.unlinkSync(path.join(archive, missing));
+  write(path.join(archive, corrupted), Buffer.alloc(47, 1)); // Same size, different hash.
+  const later = path.join(job, 'out_before_20261204_231826_1824316');
+  // Neither another run's out nor a newer archive can stand in for the stamped folder, even with matching bytes.
+  for (const decoy of [out, later]) {
+    for (const rel of [missing, corrupted]) write(path.join(decoy, rel), Buffer.alloc(47, 9));
+  }
   write(path.join(repo, extra), Buffer.alloc(47, 7));
   call('slotrelease', a);
   const next = attempt('next_stray', 2);
@@ -495,7 +509,7 @@ function stray({ vt, attempt, run }, { one, two }) {
   assert(note.includes('unexplained: ' + unsealed), 'unreceipted writes remain protected');
   assert(note.includes('unexplained: ' + missing), 'a missing copy cannot authorize reset');
   assert(note.includes('unexplained: ' + corrupted), 'a changed copy cannot authorize reset');
-  assert(!note.includes('unexplained: ' + verified), 'the exact intact copy still counts');
+  assert(!note.includes('unexplained: ' + verified), 'the exact intact copy in the stamped archive still counts');
   assert.deepEqual(fs.readFileSync(path.join(repo, missing)), Buffer.alloc(47, 9));
   assert.deepEqual(fs.readFileSync(path.join(repo, corrupted)), Buffer.alloc(47, 9));
   assert.equal(fs.statSync(path.join(repo, extra)).size, 47);

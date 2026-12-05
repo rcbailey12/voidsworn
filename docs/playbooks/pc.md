@@ -56,8 +56,8 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   that must be saved or held. An empty list marks none of the hook's writes as rebuildable.
   A writer saves its output outside the slot before release. `slotwrite saved` reads back the named copies and
   records the source path, SHA-256 and saved location for each file. For example, the ship job verifies the checked
-  hull folder and installed manifest in `out`. The manifest receipt points to a verified copy in the
-  attempt's own `out_ship` so the next ship run can rotate `out` without losing that proof.
+  hull folder and installed manifest in `out` and marks the folder with the attempt's ledger stamp. When the next
+  ship run rotates `out`, reset finds the `out_before_*` folder with that stamp and checks each saved file there.
   A receipt for one file says nothing about any other file.
   Codex writes that made it into a confirmed push are recorded separately with Git blob hashes, never as proof of
   unstaged or staged bytes. A missing commit triggers a fetch of named branch refs from origin before the reachability

@@ -1072,6 +1072,28 @@ function Get-SlotOutputRoot($path) {
       -not (Test-PlainDir (Get-Item -LiteralPath $out -Force))) { throw 'slot outputs must be saved outside slots on the PC' }
   return $out
 }
+function Test-SlotShipOutput($out, $stamp) {
+  try {
+    $root = Get-SlotOutputRoot $out
+    $marker = Assert-SlotWritePath $root 'slot_output_stamp.txt'
+    return ([IO.File]::Exists($marker) -and [IO.File]::ReadAllText($marker) -ceq $stamp)
+  } catch { return $false }
+}
+function Find-SlotShipOutput($out, $stamp) {
+  try {
+    if ((Split-Path -Leaf $out) -cne 'out') { return }
+    if (Test-SlotShipOutput $out $stamp) { return $out }
+    $job = Get-SlotOutputRoot (Split-Path -Parent $out)
+    $match = $null
+    foreach ($archive in (Get-ChildItem -LiteralPath $job -Directory -Filter 'out_before_*' -Force)) {
+      if ($archive.Name -cnotmatch '\Aout_before_[0-9]{8}_[0-9]{6}_[0-9]{7}\z' -or
+          -not (Test-SlotShipOutput $archive.FullName $stamp)) { continue }
+      if ($match) { return } # More than one archived folder claims this attempt.
+      $match = $archive.FullName
+    }
+    return $match
+  } catch { return } # An unreadable output cannot prove a saved copy.
+}
 function Test-SlotSavedCopy($receipt, $entry, $size) {
   if (-not $receipt -or $receipt.writer -cne $entry.writer -or $receipt.hash -cne $entry.hash) { return $false }
   $out = Get-SlotOutputRoot $receipt.output
@@ -1179,24 +1201,18 @@ function Update-SlotWrites($attempt, $mode, $writer, $arg) {
           }
         }
         if (-not $proof.Count) { throw 'slot save receipt has no verified files' }
-        $manifest = 'godot/assets/ships/manifest.json'
-        if ($writer -ceq 'stage7' -and $proof.ContainsKey($manifest)) {
-          $entry = $ledger.entries | Where-Object { $_.path -ceq $manifest -and $_.writer -ceq $writer }
-          $receipt = $proof[$manifest]
-          $results = Get-SlotResultRoot $last
-          if ($results -and $entry.hash -ceq $receipt.hash) {
-            # The ship wrapper rotates its out folder before taking the next lease. Bind the manifest to this attempt.
-            Assert-NoLinks $results
-            $null = [IO.Directory]::CreateDirectory($results)
-            $copyName = "stage7-manifest-$($receipt.hash).json"
-            $copy = Assert-SlotWritePath $results $copyName
-            if (-not [IO.File]::Exists($copy)) {
-              [IO.File]::Copy((Assert-SlotWritePath $out $receipt.saved_path), $copy, $false)
-            }
-            if ((Hash $copy) -cne $receipt.hash) { throw 'stage 7 manifest copy does not read back the same' }
-            $receipt.output = $results
-            $receipt.saved_path = $copyName
+        if ($writer -ceq 'stage7' -and $last.name -ceq 'ship' -and
+            (Split-Path -Leaf $attempt) -cmatch '\Aout_slot_[0-9]{8}_[0-9]{6}_[0-9]{7}\z' -and
+            $out -ieq (Join-Path (Split-Path -Parent $attempt) 'out')) {
+          # The ship wrapper renames the whole out folder before the next lease. The stamp moves with it.
+          $marker = Assert-SlotWritePath $out 'slot_output_stamp.txt'
+          if (-not [IO.File]::Exists($marker)) {
+            $bytes = [Text.Encoding]::ASCII.GetBytes($ledger.clean)
+            $stream = [IO.File]::Open($marker, 'CreateNew', 'Write', 'None')
+            try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
           }
+          if ([IO.File]::ReadAllText($marker) -cne $ledger.clean) { throw 'ship output belongs to a different slot checkout' }
+          foreach ($receipt in $proof.Values) { $receipt.ship_output = $true }
         }
         $ledger.receipts = @($ledger.receipts | Where-Object { $_.path -and -not $proof.ContainsKey($_.path) }) + @($proof.Values)
       }
@@ -1731,7 +1747,18 @@ function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null) {
   $known = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
   $saved = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
   if ($ledger) {
-    foreach ($receipt in $ledger.receipts) { if ($receipt.path) { $saved[$receipt.path] = $receipt } }
+    $resolved = @{}
+    foreach ($receipt in $ledger.receipts) {
+      if (-not $receipt.path) { continue }
+      if ($receipt.ship_output) {
+        $out = $receipt.output
+        if (-not $out -or $receipt.writer -cne 'stage7') { continue }
+        if (-not $resolved.ContainsKey($out)) { $resolved[$out] = Find-SlotShipOutput $out $ledger.clean }
+        if (-not $resolved[$out]) { continue }
+        $receipt.output = $resolved[$out]
+      }
+      $saved[$receipt.path] = $receipt
+    }
     foreach ($entry in $ledger.entries) { if ($entry) { $known[$entry.path] = $entry } }
   } else {
     # A slot already in service at rollout may still have its copy-time fleet receipt.
