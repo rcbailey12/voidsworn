@@ -1850,6 +1850,13 @@
       "records": 108,
       "scenario_sha256": "5c8c72128d63e45b74a3f4802932d112dbb13c48afb2a926de28e0283520d28c"
     },
+    "r1423_totality_escort": {
+      "sha256": "56b14bfdf2993257f7c9f10e2d7fa2809416624ce49f071f7c250d0030c50968",
+      "bytes": 21921226,
+      "archive": "r1423_totality_escort.jsonl.br",
+      "records": 285,
+      "scenario_sha256": "38d941b1ca4b12099efc225e4e349c88dfa774c4e742c5f12ddf57b1d567014e"
+    },
     "t7b_ecl_triage": {
       "sha256": "9ec57af0cd6deea775666d594b0984c3c51875daf3b974a0fe3cef0c73dd73cd",
       "bytes": 3867051,

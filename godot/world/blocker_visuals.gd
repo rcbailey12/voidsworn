@@ -6,15 +6,18 @@ const A4P := preload("res://assets/ships/a4_props.gd")
 const LIVING := preload("res://world/world_living.gd")
 const WS := preload("res://world/world_shaders.gd")
 const HT := preload("res://render/hull_table.gd")
+const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 # issue 2459 (Neon on PR 2462): a hole's one derelict is never longer than the longest drawn capital
 static var HULK_HOLE_MAX_LEN: float = HT.hulk_hole_max_len()   # issue 2471: the size table owns it (a capital at most)
 static var _wreck_mat: ShaderMaterial
+static var _faction_wreck_mats: Dictionary[String, ShaderMaterial] = {}
 var visuals := {}   # hex key -> actual solid node, used by the coverage check
 
 
 # Issue 1204: drop what this script's statics hold before the engine shuts down (render/static_caches.gd calls it at quit)
 static func clear_static() -> void:
 	_wreck_mat = null
+	_faction_wreck_mats.clear()
 
 # Review-only station footprint, read from the real view. No live asset swap here:
 # issue 373 requires the build sheet, scene gate and Ryan's look first. The main
@@ -188,9 +191,10 @@ func one_piece(hole: Dictionary, kind: String, hw: Callable, info: Dictionary, b
 		else:
 			piece = station_fallback(self, c)
 	else:
-		var hulk := A4P.hulk(A4P.pick_hulk(rng.randi(), battle_factions(board)))
+		var code := A4P.pick_hulk(rng.randi(), battle_factions(board))
+		var hulk := A4P.hulk(code)
 		if hulk == null:
-			hulk = hulk_fallback(self, c, rng)
+			hulk = hulk_fallback(self, c, rng, A4P.hulk_faction(code))
 		else:
 			add_child(hulk)
 		hulk.name = "HoleHulk"
@@ -379,14 +383,22 @@ static func cluster_piece(parent: Node3D, mesh: Mesh, mat: Material, off: Vector
 	return mi
 
 
-static func hulk_fallback(parent: Node3D, p: Vector3, rng: RandomNumberGenerator) -> Node3D:
+static func hulk_fallback(parent: Node3D, p: Vector3, rng: RandomNumberGenerator, faction := "") -> Node3D:
 	# Also called by the board when its painted derelict is missing. Use the
 	# surrounding debris field's torn plates, ribs, trusses and deck sections.
 	var wreck_meshes := LIVING.wreck_pieces()
-	wreck_material()
+	var mat := wreck_material()
+	if not faction.is_empty():
+		if not _faction_wreck_mats.has(faction):
+			var painted := mat.duplicate() as ShaderMaterial
+			painted.set_shader_parameter("use_faction_paint", true)
+			painted.set_shader_parameter("faction_paint", FRAGMENTS.fallback_paint(faction))
+			_faction_wreck_mats[faction] = painted
+		mat = _faction_wreck_mats[faction]
 	var n := Node3D.new()
 	n.name = "SolidDerelict"
 	n.set_meta("solid_derelict", true)
+	n.set_meta("wreck_fallback_faction", faction)
 	parent.add_child(n)
 	n.position = p
 	var phase := rng.randf() * TAU
@@ -394,7 +406,7 @@ static func hulk_fallback(parent: Node3D, p: Vector3, rng: RandomNumberGenerator
 		var angle := phase + (i - 3) * TAU / 6.0
 		var off := Vector3(rng.randf_range(-1, 1), rng.randf_range(0.5, 3.0), rng.randf_range(-1, 1)) if i < 3 else Vector3(cos(angle) * 4.7, rng.randf_range(0.0, 2.5), sin(angle) * 4.7)
 		var radius := rng.randf_range(5.8, 6.6) if i < 3 else rng.randf_range(3.5, 3.8)
-		cluster_piece(n, wreck_meshes[rng.randi() % wreck_meshes.size()], _wreck_mat, off, radius, rng)
+		cluster_piece(n, wreck_meshes[rng.randi() % wreck_meshes.size()], mat, off, radius, rng)
 	return n
 
 

@@ -8482,6 +8482,36 @@
   },
   "note": "Eclipse Nadir Iteration Runs During Fire (nekhet:A:1:0): a repaired ship fires at +15%"
  },
+ "r1423_totality_escort": {
+  "sector": 3,
+  "obj": "rout",
+  "shape": "open",
+  "map": "open",
+  "dep": "line",
+  "kind": "boss",
+  "bot": "full",
+  "fac_player": "voidsworn",
+  "admiral": "vex",
+  "fleet": [
+   "ascendant",
+   "cathedral",
+   "penitent",
+   "reliquary",
+   "harrow"
+  ],
+  "fac": "deathless",
+  "enemies": [
+   "d_boss",
+   "d_totality",
+   "d_harvester",
+   "d_jackal",
+   "d_scythe",
+   "d_scythe"
+  ],
+  "rounds": 8,
+  "seed": 1423,
+  "note": "Issue 1423: The Unsetting keeps its flagship role while the Eclipse totality and zenith hold its line with Repair swarm."
+ },
  "t7b_ecl_triage": {
   "sector": 1,
   "obj": "rout",

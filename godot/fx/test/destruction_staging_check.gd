@@ -116,11 +116,11 @@ func _run() -> void:
 				await _advance(fx, 1.0 / 60.0)
 				var sparks := 0
 				for node in fx.get_children():
-					if node is MeshInstance3D and node.get_meta("fx_picture_kind", "") == "flash":
+					if node is MeshInstance3D and node.get_meta("death_core_tier", "") == "wing":
 						sparks += 1
 						var mat: ShaderMaterial = node.material_override
 						_check(float(mat.get_shader_parameter("min_pixels")) < 40.0, "wing spark uses the sub-40 px row")
-						_check(float(mat.get_shader_parameter("lifetime")) <= (0.70 if calm else 1.0 / 60.0), "wing flash keeps its one-frame normal life and softened twin")
+						_check(float(mat.get_shader_parameter("lifetime")) <= 0.20, "wing core is a short pulse in both comfort modes")
 				_check(sparks == 1, "a wing emits one spark")
 				await _advance(fx, 0.4)
 				_check(fx.dstate.wrecks.is_empty() and fx.dstate.debris.is_empty(), "a wing has no wreck or physical debris")
@@ -248,7 +248,7 @@ func _run() -> void:
 		for id in fx.ships: fx.death(id, "blast")
 		fx.step(1.0 / 60.0)
 		for node in fx.get_children():
-			if node is MeshInstance3D and node.has_meta("fx_picture_kind"):
+			if node is MeshInstance3D and node.get_meta("death_core_tier", "") == "wing":
 				var mat: ShaderMaterial = node.material_override
 				_check(float(mat.get_shader_parameter("min_pixels")) < 40.0, "twenty wing sparks keep the sub-40 px row")
 		await _advance(fx, 0.5)

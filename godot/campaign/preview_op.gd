@@ -1,6 +1,8 @@
 extends RefCounted
 ## Build an action plan from current yard state. Only campaign.gd applies the plan.
 
+const HullAvailability = preload("res://rules/hull_availability.gd")
+
 const STATS := {"hp": "hull", "maxHp": "max_hull", "shMax": "shield_pool", "regen": "shield_regen",
 	"armor": "armor", "speed": "speed", "turns": "turns", "ev": "evasion", "aim": "aim", "crit": "crit",
 	"dmg": "weapon_damage_multiplier", "hangar": "hangar", "hullRegen": "hull_regen"}
@@ -66,6 +68,9 @@ static func plan(c, action: String, key: String, slot: int) -> Dictionary:
 				return _finish(p)
 			var captured: Array = stock["cap"] if stock.get("cap") is Array else []
 			var t: Dictionary = c.HULLS[key]
+			if not HullAvailability.is_released(t):
+				p["reason"] = "This hull has not been released."
+				return _finish(p)
 			p["captured"] = captured.has(key)
 			p["purse"] = c.hullKey()
 			p["price"] = c.capturedHullPrice(t) if p["captured"] else c.jsround(float(t["cost"]) * c.priceMult())

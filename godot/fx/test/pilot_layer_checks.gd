@@ -6,6 +6,8 @@ const WEAP := preload("res://fx/fx_weapons.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
 const CORE := preload("res://fx/layers/core.gd")
+const LOOK := preload("res://fx/faction_look.gd")
+const PLUME := preload("res://fx/fx_damage_plume.gd")
 const BOOK := preload("res://fx/layers/book.gd")
 const WW := preload("res://fx/weapon_weight.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
@@ -371,7 +373,8 @@ func _metal_core_palettes(root: Node) -> void:
 		_check(ramp != null and m.get_shader_parameter("metal_fire"), faction + " fallback hit uses the shared fire grade")
 		if ramp != null:
 			var mid := ramp.gradient.sample(0.54)
-			_check(mid.r > mid.b * 2.0 if faction == "corsair" else mid.b > mid.r * 1.4,
+			_check(mid.is_equal_approx(LOOK.core(faction) * 0.92)
+				and (mid.r > mid.b * 2.0 if faction == "corsair" else mid.b > mid.r * 1.4),
 				faction + " fallback hit retains its own fire colour")
 		fx.step(0.60)
 	world.free()
@@ -573,16 +576,16 @@ func _hit(root: Node, mode: String, hd: Dictionary, faction: String, expected: b
 			if child.has_meta("metal_hit_ejecta"):
 				kinds.append(child.get_meta("metal_hit_ejecta"))
 				var m := (child as MeshInstance3D).material_override as ShaderMaterial
-				var vapour: bool = child.get_meta("metal_hit_ejecta") == "vapour"
-				var maps := PILOT.bindings(PILOT.HIT, "smoke" if vapour else "sparks")
+				_check(child.get_meta("metal_hit_ejecta") != "vapour", "the legacy hit vapour card is not also emitted")
+				var maps := PILOT.bindings(PILOT.HIT, "sparks")
 				_check(not maps.is_empty(), "metal ejecta has its authored maps")
 				for uniform in CHANNELS:
 					_check(m.get_shader_parameter(uniform) == maps.get(uniform), "metal ejecta binds its own baked " + uniform)
-				_check(m.get_shader_parameter("metal_hit_vapour") == vapour, "only the gas layer uses the hot-to-grey finish")
+				_check(not m.get_shader_parameter("metal_hit_vapour"), "only the gas layer uses the hot-to-grey finish")
 		var label := "%s %s %s" % [mode, faction, look]
 		_check("droplets" in kinds, label + " throws authored droplets")
 		if look in ["macro", "plasma"] and hd.get("hull", 0.0) >= 25.0:
-			_check("vapour" in kinds, label + " has a hot-to-grey gas pass")
+			_check(_shared_vapour(fx, faction, label), label + " has a hot-to-grey gas pass")
 			_check(not fx.pools["plate"].particles.is_empty(), label + " throws metal flakes")
 		for i in 36: fx.step(0.025)
 		_check(fx.pools["stk"].emitted == stock, label + " no analytic line sparks, including the delayed crit")
@@ -591,6 +594,29 @@ func _hit(root: Node, mode: String, hd: Dictionary, faction: String, expected: b
 		for rec in fx.dstate.get("impact_layer_log", []):
 			_check(not str(rec[0]).contains("threads") and rec[0] != "lw_impact_gauss_jet", label + " no baked line sparks")
 	world.free()
+
+
+func _shared_vapour(fx: FX, faction: String, label: String) -> bool:
+	var found := false
+	var scorch := LOOK.scorch(faction)
+	var hot := LOOK.core(faction)
+	var source := PLUME.material(fx)
+	var colour := source.get_shader_parameter("colour_atlas") as Texture2D
+	var heat := source.get_shader_parameter("heat_atlas") as Texture2D
+	for child in fx.get_children():
+		if not child is MeshInstance3D or child.get_meta("fx_picture_kind", "") != "gas" or not child.visible:
+			continue
+		found = true
+		var mat := child.material_override as ShaderMaterial
+		_check(mat != null and mat.shader == source.shader and colour != null and heat != null
+			and mat.get_shader_parameter("colour_atlas") == colour and mat.get_shader_parameter("heat_atlas") == heat,
+			label + " gas binds the shared baked maps")
+		_check(mat != null and mat.get_shader_parameter("heated_sheath") == true
+			and mat.get_shader_parameter("colour_core") == Vector3(hot.r, hot.g, hot.b)
+			and mat.get_shader_parameter("colour_sheath") == Vector3(scorch.r, scorch.g, scorch.b)
+			and mat.get_shader_parameter("core_power") == 0.0,
+			label + " gas cools from the hit hue to wound scorch without a second core")
+	return found
 
 
 func _missing_hit_droplets(root: Node) -> void:
@@ -649,7 +675,8 @@ func _default_atlas_fallback(root: Node) -> void:
 		"default hit keeps its stock fireball when the pilot core is unbound")
 	for node in fx.get_children():
 		_check(node.get_meta("metal_hit_ejecta", "") != "vapour", "missing vapour never installs an unbound card")
-	_check(int(fx.spr_kinds.get(27, 0)) > 0, "missing default vapour draws the stock metal soot")
+	_check(PILOT.bindings(PILOT.HIT, "smoke").is_empty() and _shared_vapour(fx, s.faction, "missing pilot vapour"),
+		"missing pilot vapour still draws the stock metal soot from the shared atlas")
 	_check(fx.get_node_or_null("fx_staged_flash") != null, "default hit still draws its flash without the vapour atlas")
 	death_maps["flash"] = flash
 	hit_maps["smoke"] = smoke
@@ -658,7 +685,7 @@ func _default_atlas_fallback(root: Node) -> void:
 	_check(DEATH._core_flash(fx, p, 3.0, 70.0, Color.WHITE, null, Vector3.ZERO, s, "cruiser", frame),
 		"default death binds the shared impact flash when restored")
 	var authored := _drawn(world, "pilot_kind").get("lw_flash_sunward_heavy_hit") as MeshInstance3D
-	_check(authored != null and authored != stock and not stock.visible and authored.name == &"fx_baked_flash"
+	_check(authored != null and stock != null and authored != stock and not stock.visible and authored.name == &"fx_baked_flash"
 		and authored.get_meta("pic_key", "") == stock.get_meta("pic_key", ""),
 		"the shared and stock core materials use separate banks for the same staged picture")
 	print("PILOT_DEFAULT_ATLAS_FALLBACK checked missing vapour, unbound death flash, and restored atlas")
@@ -963,33 +990,44 @@ func _ordnance_surface(root: Node, look: String, detach: bool, glance := false) 
 	var cards := _drawn(s._dmg_root, "pilot_kind")
 	for layer in ["flash", "core"]:
 		var kind: String = PILOT.event(PILOT.HIT)["maps"][layer]["kind"]
-		var pic := cards.get(kind) as MeshInstance3D
+		var pic := (cards.get(kind) if layer == "flash" else s._dmg_root.get_node_or_null("fx_staged_body")) as MeshInstance3D
 		_check(pic != null and (inv * pic.global_position).distance_to(contact) <= limit, look + " draws shared " + layer + " at the live wound")
 		if pic == null: continue
 		var mat := pic.material_override as ShaderMaterial
 		var hot_until := float(mat.get_shader_parameter("born")) + float(mat.get_shader_parameter("lifetime")) - at
-		_check(mat.get_shader_parameter("atlas") == PILOT.bindings(PILOT.HIT, layer)["atlas"]
-			and mat.get_shader_parameter("ordnance_contact") == true and hot_until <= 0.25,
+		var shared: bool
+		if layer == "flash":
+			shared = (mat.get_shader_parameter("atlas") == PILOT.bindings(PILOT.HIT, "flash")["atlas"]
+				and mat.get_shader_parameter("ordnance_contact") == true)
+		else:
+			shared = (mat.shader == CORE._material(fx).shader
+				and mat.get_shader_parameter("impact_tight") == true and mat.get_shader_parameter("metal_fire") == true)
+		_check(shared and hot_until <= 0.25,
 			look + " uses the capped shared " + layer + " with no full heat after 0.25 s")
 	_check(not s._marks.is_empty(), look + " leaves a hull mark")
 	var burst_pieces := _ordnance_debris(fx, s.xf(), contact, limit, 0, look + " burst")
 	fx.now = at + 0.11
 	fx._run_later()
-	var puffs: Array = s._dmg_root.get_children().filter(func(n): return n.get_meta("metal_hit_ejecta", "") == "vapour")
+	var puffs: Array = s._dmg_root.get_children().filter(func(n): return n.get_meta("fx_picture_kind", "") == "gas")
 	_check(puffs.size() == 1, look + " has exactly one hull-attached puff")
-	_check(fx.get_children().all(func(n): return n.get_meta("metal_hit_ejecta", "") != "vapour"),
+	_check(fx.get_children().all(func(n): return (n.get_meta("fx_picture_kind", "") != "gas"
+		and n.get_meta("metal_hit_ejecta", "") != "vapour")),
 		look + " has no detached vapour")
 	var puff: MeshInstance3D = puffs[0] if not puffs.is_empty() else null
 	if puff != null:
 		var mat := puff.material_override as ShaderMaterial
-		var extent: float = mat.get_shader_parameter("extent")
-		var life: float = mat.get_shader_parameter("lifetime")
-		var drift: Vector3 = mat.get_shader_parameter("velocity")
+		var extent: float = (mat.get_shader_parameter("dimensions") as Vector2).y
+		var life: float = mat.get_shader_parameter("life_s")
+		var drift: Vector3 = mat.get_shader_parameter("world_velocity")
 		_check((inv * puff.global_position).distance_to(contact) <= limit, look + " smoke starts at the wound")
 		_check(extent <= s.hull.L * 0.18 + limit and life <= 1.9 and drift.length() * life <= extent * 0.35,
 			look + " smoke remains compact and drifts less than one third of its width")
-		_check(mat.get_shader_parameter("ordnance_contact") == true
-			and (mat.get_shader_parameter("metal_mote_tint") as Color).r > 0.0, look + " smoke carries the ember and soot grade")
+		var hot := LOOK.core(s.faction)
+		var cold := LOOK.scorch(s.faction)
+		_check(mat.get_shader_parameter("heated_sheath") == true
+			and mat.get_shader_parameter("colour_core") == Vector3(hot.r, hot.g, hot.b)
+			and mat.get_shader_parameter("colour_sheath") == Vector3(cold.r, cold.g, cold.b),
+			look + " smoke carries the ember and soot grade")
 	# Check the late debris against a different hull pose than the original burst.
 	s.root.position += Vector3(-2.0, 3.0, 4.0)
 	s.root.rotation.y -= 0.28

@@ -30,7 +30,7 @@ class Playback extends "res://scenes/battle/battle.gd":
 class WarmBoard extends "res://render/board.gd":
 	var made: Array[String] = []
 
-	func _make_hulk(code: String) -> Node3D:
+	func _make_hulk(code: String, faction := "") -> Node3D:
 		made.append(code)
 		var mi := MeshInstance3D.new()
 		mi.mesh = BoxMesh.new()

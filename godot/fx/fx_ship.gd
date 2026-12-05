@@ -715,6 +715,8 @@ func update(fx, dt: float) -> void:
 	_step_rift_pose(fx.now)
 	if not dead:
 		if not hull.turrets.is_empty():
+			if not hull.flank_sacs.is_empty():
+				hull.step_flank_target(fx.now, xf().affine_inverse())
 			hull.turret_step(fx.now)    # issue 560: each turret's node at its pose for the effect clock
 		if not hull.doors.is_empty():
 			hull.door_step(fx.now)      # issue 1543: each launch mouth's door lobes at their pose for the effect clock
@@ -762,6 +764,14 @@ func update(fx, dt: float) -> void:
 	_update_trails(fx, moved > 1e-4)
 	if _shield_mi != null:
 		_shield_mi.visible = fx.now < _shield_until or fx.now < _ion_until or (_route_on != Vector4.ZERO and not dead and not gone)
+
+
+func stop_dead_drive(clock) -> void:
+	engine_level = 0.0
+	_eng_cur = 0.0
+	remove_meta("death_flare_until")
+	if clock != null:
+		_write_engine_gate(clock, 0.0)
 
 
 func _write_engine_gate(fx, gate: float) -> void:

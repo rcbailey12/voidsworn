@@ -318,15 +318,15 @@ static func set_impact_cells(m: ShaderMaterial, fire: bool, src = null, ordnance
 	m.render_priority = 1 if fire else 2
 	if fire:
 		m.set_shader_parameter("fire_roll_end", FIRE_ROLL_END)
-		var row: Dictionary = src.fac.get("death", {}) if src != null else LOOK.of("voidsworn").get("death", {})
-		var mid := _fire_color(row, "fire_mid", Color(1.0, 0.48, 0.12))
-		var hot := _fire_color(row, "fire", Color(1.0, 0.9, 0.7))
-		var rim := _fire_color(row, "rim", mid)
+		var faction: String = src.faction if src != null else LOOK.FALLBACK
+		var mid := LOOK.core(faction)
+		var hot := mid.lerp(Color.WHITE, 0.58)
+		var rim := _fire_color(LOOK.of(faction)["death"], "rim", mid)
 		if ordnance:
 			# An explosive charge burns warm, with the struck hull colouring the edge.
-			var charge: Dictionary = LOOK.of("voidsworn")["death"]
-			hot = _fire_color(charge, "fire", hot).lerp(hot, 0.25)
-			mid = _fire_color(charge, "fire_mid", mid).lerp(mid, 0.35)
+			var charge := LOOK.core(LOOK.FALLBACK)
+			hot = charge.lerp(Color.WHITE, 0.58).lerp(hot, 0.25)
+			mid = charge.lerp(mid, 0.35)
 		m.set_shader_parameter("metal_fire_ramp", fire_ramp(hot, mid, rim))
 	var uv: Array = event(HIT)["origin_uv"]
 	m.set_shader_parameter("pilot_origin", Vector2(uv[0], uv[1]))

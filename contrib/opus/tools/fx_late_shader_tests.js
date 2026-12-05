@@ -19,13 +19,15 @@ const ok = (cond, msg) => { if (!cond) fails.push(msg); };
 const fxPath = path.join(ROOT, 'godot/fx/fx.gd');
 const hullPath = path.join(ROOT, 'godot/fx/fx_hull.gd');
 const deathPath = path.join(ROOT, 'godot/fx/fx_death.gd');
+const debrisPath = path.join(ROOT, 'godot/fx/layers/debris.gd');
 const checkPath = path.join(ROOT, 'godot/fx/test/late_shader_check.gd');
 const lookPath = path.join(ROOT, 'godot/bench/look_bench.gd');
 const gatePath = path.join(ROOT, 'godot/bench/scene_gate.gd');
-for (const p of [fxPath, hullPath, deathPath, checkPath, lookPath, gatePath]) ok(fs.existsSync(p), 'missing ' + path.relative(ROOT, p).replace(/\\/g, '/'));
+for (const p of [fxPath, hullPath, deathPath, debrisPath, checkPath, lookPath, gatePath]) ok(fs.existsSync(p), 'missing ' + path.relative(ROOT, p).replace(/\\/g, '/'));
 const fx = fs.existsSync(fxPath) ? fs.readFileSync(fxPath, 'utf8') : '';
 const hull = fs.existsSync(hullPath) ? fs.readFileSync(hullPath, 'utf8') : '';
 const death = fs.existsSync(deathPath) ? fs.readFileSync(deathPath, 'utf8') : '';
+const debris = fs.existsSync(debrisPath) ? fs.readFileSync(debrisPath, 'utf8') : '';
 const look = fs.existsSync(lookPath) ? fs.readFileSync(lookPath, 'utf8') : '';
 const gate = fs.existsSync(gatePath) ? fs.readFileSync(gatePath, 'utf8') : '';
 
@@ -53,7 +55,7 @@ ok(/tmp\.queue_free\(\)\n\tHULL\.start_late_watch\(\)/.test(warmBody), 'the warm
 ok(/static func shared_shader\(code: String, label := ""\)/.test(hull), 'the shared shader cache takes no label');
 ok(/note_late\(label if label != "" else/.test(hull), 'the shared shader cache does not note a late build');
 ok(/shared_shader\(dmg, "damage " \+ str\(dmg\.hash\(\)\)\)/.test(hull), 'the hull damage helper does not name its shader');
-ok(/HULL\.note_late\("death debris body"\)/.test(death), 'the death debris shader is not named');
+ok(/_mat\.shader = HULL\.shared_shader\(PLATE_SHADER, "death debris plate"\)/.test(debris), 'the shared death debris shader is not named');
 ok(/fx\.mat\(SH\.DEATH_FLIPBOOK, 2, .*"flipbook " \+ band \+ "\/" \+ kind\)/.test(death), 'the death flipbook helper does not name its shader');
 ok(/fx\.mat\(code, 2, .*"route " \+ rel\)/.test(death), 'the death route helper does not name its shader');
 
@@ -76,7 +78,7 @@ function findGodot() {
   return onPath.status === 0 ? 'godot' : null;
 }
 
-const godot = findGodot();
+const godot = process.argv.includes('--wiring-only') ? null : findGodot();
 if (!godot) {
   console.log('NOTE: wiring only here. The headless Godot game checks run godot/fx/test/late_shader_check.gd.');
   process.exit(0);

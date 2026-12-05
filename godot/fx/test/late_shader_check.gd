@@ -5,6 +5,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const DEBRIS := preload("res://fx/layers/debris.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
 
 var failures := 0
@@ -76,9 +77,13 @@ func _run() -> void:
 	var dm = HULL.damage_material(StandardMaterial3D.new(), Transform3D.IDENTITY, {}, 1.0)
 	check(dm is ShaderMaterial and HULL.late_shader_count() == 4 and _has_line(HULL.late_shader_names(), "damage "),
 		"the hull damage helper names a late shader")
+	var plate := DEBRIS.plate_material()
+	check(plate.shader != null and HULL.late_shader_count() == 5 and _has_line(HULL.late_shader_names(), "death debris plate"),
+		"the shared death plate names a late shader")
+	check(DEBRIS.plate_material() == plate and HULL.late_shader_count() == 5, "the shared plate is not logged twice")
 	# The flag does not clear the list, but a new run does.
 	HULL.pause_late_watch()
-	check(HULL.late_shader_count() == 4, "a pause keeps the names already found")
+	check(HULL.late_shader_count() == 5, "a pause keeps the names already found")
 	HULL.reset_late()
 	check(HULL.late_shader_count() == 0 and HULL.late_shader_names().is_empty() and not HULL.late_watch,
 		"a reset starts a new run clean")
