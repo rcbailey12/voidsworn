@@ -36,6 +36,9 @@ MARGIN = 0.006        # of the ship's length: the closest a point added outside 
 SEG = 0.03            # of the ship's length: the longest segment of a long piece (death seam tearing)
 CHORUS_ORGANS = ('organ', 'gut', 'gland', 'brood', 'vat', 'ganglion')
 THIN_KINDS = ('hemerg',)   # light strips the sheet builds as rooms: nothing to furnish
+# Open bays are opt-in by ship. Future machine or optical kits supply their
+# own layout; an unlisted faction never inherits Sunward crew spaces.
+OPEN_BAYS = {('voidsworn', 'voidsworn_S10'): 'VIGIL'}
 
 
 class Mesh:
@@ -218,6 +221,67 @@ class Dresser:
             self._room(ob, kind)
         finally:
             self.room_box = None
+
+    def open_room(self, ob, profile, habitable):
+        """Turn the sheet's solid room envelope into framed, open geometry."""
+        lo, hi = bounds(ob)
+        self.room_box = (lo, hi)
+        d = hi - lo
+        c = (hi + lo) / 2
+        frames, panels, cables = Mesh(), Mesh(), Mesh()
+        t = min(d.y, d.z) * profile['plate']
+        r = min(d.y, d.z) * profile['rib']
+        def member(out, at, half, seg=None):
+            v, f = box(at, half, seg)
+            if max(range(3), key=half.__getitem__) == 1:
+                f = [face[::-1] for face in f]
+            self.piece(out, (v, f))
+
+        # Each shell member sits inside the original envelope. Stagger the
+        # plate joins against the frames, and leave the room mouths open.
+        bays = max(1, math.ceil(d.x / (self.seg * 1.6)))
+        dx = d.x / bays
+        for i in range(bays):
+            x = lo.x + (i + 0.5) * dx
+            reach = dx * 0.5 - min(t * 0.2, dx * 0.05)
+            if habitable:
+                for z in (lo.z + t, hi.z - t):
+                    member(panels, (x, c.y, z), (reach, d.y * 0.5 - t, t), self.seg)
+                for side in (-1, 1):
+                    y = c.y + side * (d.y * 0.5 - 2 * t)
+                    # Keep the sill and lintel at inspection bays. A wound
+                    # through the flank can see between them into the room.
+                    if i % 3 == 1:
+                        member(panels, (x, y, c.z), (reach, t, d.z * 0.5 - 2 * t), self.seg)
+                    else:
+                        for z in (lo.z + 3 * t, hi.z - 3 * t):
+                            member(panels, (x, y, z), (reach, t, t), self.seg)
+            if i in (0, bays - 1) or i % 3 == 1:
+                # A bulkhead has an actual hatch throat. The crosspiece and
+                # two cheeks are thick enough to cast distinct shadows.
+                throat = d.y * profile['hatch_width'] * 0.5
+                head = lo.z + d.z * profile['hatch_height']
+                for side in (-1, 1):
+                    width = (d.y * 0.5 - throat - t) * (1.0 if habitable else 0.42)
+                    y = c.y + side * (throat + width * 0.5)
+                    member(frames, (x, y, (head + lo.z) * 0.5 + t),
+                           (r, width * 0.5, (head - lo.z) * 0.5 - t))
+                member(frames, (x, c.y, (head + hi.z) * 0.5 - t),
+                       (r, d.y * 0.5 - t, (hi.z - head) * 0.5 - t))
+        # Services run down the upper corners, not across the walkway. The
+        # doglegs carry the loom down to its junction box at each end.
+        for side in profile['risers']:
+            for k in range(profile['cable_count']):
+                y = c.y + side * d.y + (k - 1) * t * 1.6
+                z = hi.z - (2.8 + k * 0.55) * t
+                pts = [(lo.x + (i + 0.5) * dx, y, z) for i in range(bays)]
+                pts = [(lo.x + dx * 0.16, y, z - 4 * t), *pts,
+                       (hi.x - dx * 0.16, y, z - 4 * t)]
+                self.piece(cables, path_tube(pts, t * 0.43), True)
+        self.room_box = None
+        self.emit(ob, panels, profile['panel'])
+        self.emit(ob, frames, profile['frame'])
+        self.emit(ob, cables, profile['hardware'])
 
     def _room(self, ob, kind):
         lo, hi = bounds(ob)
@@ -710,6 +774,15 @@ def dress(K, kit_name):
     fac = faction_of(K, kit_name)
     D = Dresser(K, fac)
     src = [ob for ob in list(K.cin.objects) if ob.type == 'MESH']
+    profile = None
+    layout = OPEN_BAYS.get((fac, K.code))
+    if layout:
+        import importlib.util
+        path = os.path.join(os.path.dirname(__file__), '..', 'kits', fac, 'rooms.py')
+        spec = importlib.util.spec_from_file_location('faction_rooms', path)
+        rooms = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rooms)
+        profile = getattr(rooms, layout)
     skins = getattr(K, 'gw_skins', ())
     hoops = []
     for ob in src:
@@ -733,7 +806,13 @@ def dress(K, kit_name):
         elif m in CHORUS_ORGANS:
             D.organ(ob, m)
         elif m:
-            D.room(ob, m)
+            if not profile or ob.name not in profile['clear_passages']:
+                D.room(ob, m)
+            if profile and m not in THIN_KINDS:
+                D.open_room(ob, profile, m in profile['open_kinds'])
+                # The box was a volume marker. Keeping it would hide all
+                # the equipment and turn the breach back into a flat wall.
+                bpy.data.objects.remove(ob, do_unlink=True)
     if hoops:
         D.hoops(hoops)
     if skins:
@@ -743,10 +822,17 @@ def dress(K, kit_name):
         if bad or not count:
             raise ValueError(f'{K.code} rooms: {bad} of {count} inside parts past the inner skin')
     tile = TILE * K.length
+    version = VERSION + int(profile is not None)
+    skin_ratio = 0.0
+    if profile:
+        skin_ratio = next(m.thickness / K.length for o in K.coll.all_objects
+                          for m in o.modifiers if m.name == 'shell' and m.type == 'SOLIDIFY')
     for ob in K.cin.objects:
         if ob.type == 'MESH':
-            box_uv(ob, tile); ob['interior_kit'] = VERSION
-    summary = dict(version=VERSION, faction=fac, pieces=D.kept, dropped_outside=D.dropped, dropped_points=D.why, faces_by_material=D.added,
+            box_uv(ob, tile); ob['interior_kit'] = version
+            if skin_ratio:
+                ob['wreck_skin_ratio'] = skin_ratio
+    summary = dict(version=version, faction=fac, pieces=D.kept, dropped_outside=D.dropped, dropped_points=D.why, faces_by_material=D.added,
                    tile=round(tile, 3))
     print('[interior_kit] %s' % summary)
     return summary
