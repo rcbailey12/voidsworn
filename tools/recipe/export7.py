@@ -426,7 +426,9 @@ destruction['interior_materials'] = [m for m in destruction['interior_materials'
 _roles = {m.name: str(m['interior_role']) for m in inside_mats.values() if m.get('interior_role') and m.name in destruction['interior_materials']}
 if _roles:
     destruction['interior_roles'] = _roles
-destruction['interior_kit'] = 2 if any(o.get('role') == 'interior' and o.get('interior_kit', 0) >= 2 for o in src) else 0
+destruction['interior_kit'] = max((int(o.get('interior_kit', 0)) for o in src if o.get('role') == 'interior'), default=0)
+if destruction['interior_kit'] == 3:
+    destruction['wreck_skin_ratio'] = next(float(o['wreck_skin_ratio']) for o in src if o.get('wreck_skin_ratio'))
 J.data.calc_loop_triangles(); TRIS = len(J.data.loop_triangles)
 TURRET_TRIS = 0
 for t in TURN_OBJS:

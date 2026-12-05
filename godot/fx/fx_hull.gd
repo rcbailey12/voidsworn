@@ -42,6 +42,7 @@ var mounts = {}                    # "port", "stb", "top" -> Array of {p, n}
 var tri_count = 0
 var bvh_ranges: Array = []         # The BVH's face ranges, with original geometry and paint for hit fragments.
 var authored := false
+var wreck_skin_ratio := 0.0  # opt-in from the export with open, modeled bays
 var seams: Array = []             # version 1, transformed into this hull analysis frame
 var machines: Array = []          # issue 600: {name, kind, box (AABB)} from the export, in this hull analysis frame
 var destruct_v2 := {}             # nested stage 7 label contract, empty on legacy or unreadable hulls
@@ -1062,6 +1063,7 @@ static func _partition_rooms_sliced(mi: MeshInstance3D, checkpoint: Callable, on
 
 func _authored(root: Node3D) -> void:
 	authored = false
+	wreck_skin_ratio = 0.0
 	seams.clear()
 	machines.clear()
 	destruct_v2 = {}
@@ -1117,6 +1119,8 @@ func _authored(root: Node3D) -> void:
 				bb = AABB(xf * p, Vector3.ZERO) if k == 0 else bb.expand(xf * p)
 			machines.append({"name": str(m.get("name", "")), "kind": str(m.get("kind", "")), "box": bb})
 		authored = not seams.is_empty()
+		if authored and int(contract.get("interior_kit", 0)) == 3:
+			wreck_skin_ratio = clampf(float(contract.get("wreck_skin_ratio", 0.0)), 0.0, 0.03)
 		var labels := preload("res://fx/fx_destruct_labels.gd")
 		destruct_v2 = labels.read(contract, seams.size())
 		if not destruct_v2.is_empty():

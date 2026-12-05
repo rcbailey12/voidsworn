@@ -49,6 +49,7 @@ func _run() -> void:
 	fx.free()
 	_authored_bay()
 	_generated_backing_clearance()
+	_open_bay_uv()
 	print("DEATH_INTERIORS failures=", failures)
 	quit(1 if failures else 0)
 
@@ -126,6 +127,62 @@ func _generated_backing_clearance() -> void:
 	for i in back.size():
 		_check(is_equal_approx(mouth[i].x, 0.0) and back[i].x < skin[i].x - 0.004 and back[i].x > 1.9,
 			"only the generated backing moves off the skin, retaining room depth")
+
+
+func _open_bay_uv() -> void:
+	var cut := Vector3(0.8, 2.0, 3.0)
+	var rim := PackedVector3Array([-cut, Vector3(-0.8, 2, -3), cut, Vector3(0.8, -2, 3)])
+	var bounds := AABB(Vector3(-1, -2, -3), Vector3(7, 4, 6))
+	var pc := {"authored": true, "L": 8.0, "wreck_skin": 0.09, "cap_loops": 0, "cap_fallbacks": 0}
+	var cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	DEATH._cap_outline(cap, rim, bounds, 0.000001, pc)
+	_check(cap.v.size() == rim.size() * 6, "the pilot keeps welded skin thickness without any generated backing or liner")
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = cap.v
+	arrays[Mesh.ARRAY_NORMAL] = cap.n
+	# The atlas has 960 px per hull unit. A 128 px repeating trim has to
+	# tile at least 7.5 times per unit in both directions on every face.
+	var floor_density := 960.0
+	DEATH._section_cap_charts(arrays, 7.6, null, true)
+	_check(_bad_cut_uv(arrays, 128.0, floor_density) == 0, "oblique lip has hull density and low UV stretch")
+	DEATH._section_cap_charts(arrays, 3.8, null, true)
+	_check(_bad_cut_uv(arrays, 128.0, floor_density) > 0, "half-density cut fails")
+	DEATH._section_cap_charts(arrays, 7.6, null, true)
+	var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+	for i in uv.size(): uv[i].x *= 2.0
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	_check(_bad_cut_uv(arrays, 128.0, floor_density) > 0, "two-to-one stretch fails even at full density")
+
+
+# The singular values of the local mapping are texels per unit along its
+# best and worst directions. Area alone misses a chart stretched in one axis.
+static func _bad_cut_uv(arr: Array, pixels: float, density: float) -> int:
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	if not arr[Mesh.ARRAY_TEX_UV] is PackedVector2Array: return 1
+	var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
+	if uv.size() != v.size(): return 1
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(v.size()))
+	var failed := 0
+	for i in range(0, idx.size(), 3):
+		var a := idx[i]
+		var b := idx[i + 1]
+		var c := idx[i + 2]
+		var ab := v[b] - v[a]
+		var ac := v[c] - v[a]
+		var area := ab.cross(ac).length()
+		if area <= 1e-12: continue
+		var run := ab.length()
+		var rise := area / run
+		var s := (uv[b] - uv[a]) * (pixels / run)
+		var t := ((uv[c] - uv[a]) * pixels - s * ac.dot(ab / run)) / rise
+		var det := absf(s.cross(t))
+		var sum_sq := s.length_squared() + t.length_squared()
+		var best_sq := 0.5 * (sum_sq + sqrt(maxf(0.0, sum_sq * sum_sq - 4.0 * det * det)))
+		var worst := det / sqrt(maxf(best_sq, 1e-24))
+		if not is_finite(worst) or worst <= 0.0 or worst < density or best_sq > worst * worst * 1.25 * 1.25:
+			failed += 1
+	return failed
 
 
 func _normal_fixture(flat: bool) -> ImageTexture:
