@@ -3,6 +3,7 @@ extends RefCounted
 
 const SWITCH := preload("res://fx/fx_layers.gd")
 const SH := preload("res://fx/fx_shaders.gd")
+const PLUME := preload("res://fx/fx_damage_plume.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const WEIGHT := preload("res://fx/weapon_weight.gd")
@@ -20,6 +21,8 @@ const IMPACT_CROP := 0.35
 const IMPACT_FIRE_SHARE := 0.96
 const HIT_FLAME_LIFE := 0.43
 const FIRE_ROLL_END := 0.82  # share of the life spent on the first three, highest-coverage cells
+const SPLIT_PLUME_AT := 0.25
+const SPLIT_PLUME_LIFE := 1.25
 const METAL_FIRE_GRADE := """
 uniform sampler2D metal_fire_ramp : filter_linear, repeat_disable;
 vec3 metal_fire_color(float heat, float gain) {
@@ -201,6 +204,7 @@ uniform float impact_cell_end = 0.0;
 uniform bool impact_fire = false;
 uniform float fire_roll_end = 0.82;
 uniform float split_fire_peak_s = 0.0;
+uniform float split_fire_growth = 1.0;
 uniform float staged_impact_scale = 0.0;
 varying float elapsed;
 """ + METAL_FIRE_GRADE).replace("size /= size_divisor;",
@@ -212,10 +216,12 @@ varying float elapsed;
 		local += vec2(0.5 - pilot_origin.x, pilot_origin.y - 0.5);
 	}
 	vec2 along = mix(vec2(1.0, 0.0), axis, directional);
-	// Grow out from the ignition point as the wreck parts, then let coverage,
-	// not the outline folding back in on itself, dissolve the fire.
+	// Keep the ignition local. The extra reach crests as the wreck opens and
+	// drops back to the old footprint before the last rolls fade into vapour.
 	if (split_fire_peak_s > 0.0) {
-		size *= mix(0.48, 1.0, smoothstep(0.0, split_fire_peak_s, elapsed));
+		float rise = smoothstep(0.0, split_fire_peak_s, elapsed);
+		float surge = rise * (1.0 - smoothstep(split_fire_peak_s, 0.38, elapsed));
+		size *= mix(0.48, 1.0, rise) * mix(1.0 / split_fire_growth, 1.0, surge);
 	}
 	vec2 offset = (along * local.x + vec2(-along.y, along.x) * local.y) * size;""") \
 		.replace("POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);",
@@ -248,7 +254,22 @@ varying float elapsed;
 	vec2 fa =""") \
 		.replace("gas.a * fade * soft *", "gas.a * fade * (pilot_surface ? 1.0 : soft) *") \
 		.replace("keep = clamp(thick.b, 0.0, 1.0);", """keep = clamp(thick.b, 0.0, 1.0);
-	if (impact_fire) {
+	if (impact_fire && split_fire_peak_s > 0.0) {
+		// Keep the flow-warped flame ridges, not the thin gas between them.
+		// The card still reaches the same peak size as the joint opens.
+		float ridge = smoothstep(0.11, 0.43, keep);
+		float cool = smoothstep(0.13, 0.25, elapsed);
+		float hot = smoothstep(0.22, 0.50, keep)
+			* (1.0 - smoothstep(0.055, 0.19, length(UV - 0.5)))
+			* (1.0 - smoothstep(0.095, 0.16, elapsed)) * (1.0 - softened);
+		vec3 flame = metal_fire_color(mix(0.33, 0.62, ridge), mix(0.55, 1.60, ridge));
+		vec3 embers = metal_fire_color(0.28, 0.36 * ridge);
+		ALBEDO = mix(mix(flame, embers, cool) * mix(1.0, 0.46, softened), metal_fire_color(1.0, 3.0), hot);
+		float tongues = smoothstep(0.075, 0.39, gas.a) * mix(0.34, 1.0, ridge);
+		float swell = mix(0.54, 1.0, smoothstep(0.0, split_fire_peak_s, elapsed));
+		// Drop the last embers into the shared vent gas already rising behind this card.
+		gas.a = max(tongues, hot * 0.9) * swell * (1.0 - smoothstep(0.19, 0.36, elapsed));
+	} else if (impact_fire) {
 		// The pilot PNG has pale RGB (and clips red). Use the baked heat and
 		// coverage as data, so the body keeps its faction colour under bloom.
 		float cool = mix(1.0, 0.56, smoothstep(0.14, 0.52, elapsed));
@@ -258,17 +279,6 @@ varying float elapsed;
 		if (ordnance_contact) {
 			ALBEDO = min(ALBEDO, vec3(1.0));
 			gas.a *= 0.76 * (1.0 - smoothstep(0.06, 0.20, elapsed));
-		}
-		if (split_fire_peak_s > 0.0) {
-			// Let the amber body swell as the gap opens. Only the dense, irregular
-			// centre goes yellow-white. Leave the rim and later rolls amber.
-			float swell = mix(0.54, 1.0, smoothstep(0.0, split_fire_peak_s, elapsed))
-				* mix(1.0, 0.65, smoothstep(split_fire_peak_s, 0.40, elapsed));
-			float hot = smoothstep(0.35, 0.62, keep) * gas.a
-				* (1.0 - smoothstep(0.065, 0.19, length(UV - 0.5)))
-				* (1.0 - smoothstep(0.07, 0.17, elapsed)) * (1.0 - softened);
-			ALBEDO = mix(ALBEDO, vec3(3.1, 2.95, 2.58) * fx_gain, hot);
-			gas.a *= swell;
 		}
 	} else if (impact_cell_end > 0.0) {
 		// Only the flash is white. Tighten the hottest area and get it off
@@ -394,6 +404,7 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	m.set_shader_parameter("impact_cell_end", 0.0)
 	m.set_shader_parameter("impact_fire", false)
 	m.set_shader_parameter("split_fire_peak_s", 0.0)
+	m.set_shader_parameter("split_fire_growth", 1.0)
 	m.set_shader_parameter("born", at)
 	m.set_shader_parameter("lifetime", life)
 	m.set_shader_parameter("extent", width)
@@ -426,15 +437,34 @@ static func impact_blast(fx, s, p: Vector3, n: Vector3, at: float, width: float,
 	return pic
 
 
-## The weapon fireball, then only its dark vapour. Use the caller's blast size and flash permit.
+## The weapon fireball, then cold gas. Use the caller's blast size and flash permit.
 static func death_fireball(fx, s, p: Vector3, n: Vector3, width: float, pixels: float, soft: bool,
-		frame, anchor: Node3D = null, push := Vector3.ZERO, life := 0.30, split := false) -> bool:
-	var body := impact_blast(fx, s, p, n, fx.now, width, pixels, life, soft, true, frame, anchor, true)
+		frame, anchor: Node3D = null, push := Vector3.ZERO, life := 0.30, split_growth := 0.0) -> bool:
+	var growth := maxf(split_growth, 1.0)
+	var body := impact_blast(fx, s, p, n, fx.now, width * growth, pixels * growth, life, soft, true, frame, anchor, true)
 	if body == null: return false
-	if split:
-		(body.material_override as ShaderMaterial).set_shader_parameter("split_fire_peak_s", life * 0.28)
+	if split_growth > 0.0:
+		var mat := body.material_override as ShaderMaterial
+		mat.set_shader_parameter("split_fire_peak_s", life * 0.28)
+		mat.set_shader_parameter("split_fire_growth", growth)
 	if fx.quality == "low": return true
 	var attached := is_instance_valid(anchor) and anchor.is_inside_tree()
+	if split_growth > 0.0 and attached:
+		# Keep the plume at the old blast scale, not the enlarged flame radius.
+		# Only the split uses this handoff. Leave the smaller pops' vapour alone.
+		var amount := minf(LOOK.smoke(s.faction) * 8.0, 1.0) # A core collapse releases more gas than a vent wisp.
+		var plume := PLUME.puff(fx, s.faction, p, n, fx.now + SPLIT_PLUME_AT, width * 1.2,
+			SPLIT_PLUME_LIFE, amount, Vector3.ZERO, 0.88, 0.76, false, anchor)
+		if plume != null:
+			var mat := plume.material_override as ShaderMaterial
+			mat.set_shader_parameter("split_stream", true)
+			mat.set_shader_parameter("split_fade_start_s", 0.25)
+			mat.render_priority = 0
+			if frame is Transform3D:
+				plume.set_meta("spawn_frame", frame)
+				fx.record_surface_origin(s, "death puff", p, frame)
+			fx.record_spawn(s, p, false, frame)
+		return true
 	var local := anchor.to_local(p) if attached else p
 	var local_dir := anchor.global_basis.inverse() * n if attached else n
 	fx.later(fx.now + life * 0.40, func l_death_vapour() -> void:
@@ -860,7 +890,8 @@ static func fracture(fx, source, key: String, ship_frame: Transform3D, inherited
 	cast.fx = fx
 	cast.born = fx.now
 	cast.drag = float(e["drag"])
-	cast.travel = (0.5 if fx.reduce_motion else 1.0) * float(e["travel"])
+	var big: bool = source.death_big
+	cast.travel = (0.5 if fx.reduce_motion else 1.0) * float(e["travel"]) * (1.45 if big else 1.18)
 	cast.inherited = holder.global_transform.basis.inverse() * inherited
 	holder.add_child(cast)
 	for i in pieces.size():
@@ -868,7 +899,7 @@ static func fracture(fx, source, key: String, ship_frame: Transform3D, inherited
 		var part := _release_part(prep, spec)
 		cast.add_child(part)
 		cast.rows.append({"node": part, "pivot": _card(spec["pivot_card"]) * 0.35, "velocity": _card(spec["velocity_card"]),
-			"spin": _card(spec["spin_rad"]), "release_seconds": spec["release_seconds"]})
+			"spin": _card(spec["spin_rad"]), "release_seconds": float(spec["release_seconds"]) * (0.65 if big else 0.85)})
 	cast._process(0.0)
 	fx.later(fx.now + 4.0, fx.free_effect.bind(weakref(holder)))
 	return true

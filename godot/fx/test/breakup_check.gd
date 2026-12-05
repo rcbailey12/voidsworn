@@ -153,6 +153,12 @@ func _opening_blast(quality: String, cold := false) -> void:
 				var fire_born := float(mat.get_shader_parameter("born"))
 				check(is_equal_approx(fire_born, ignition) and float(mat.get_shader_parameter("lifetime")) <= 0.70,
 					tag + " split fire starts on ignition and ends within 0.70 FX seconds")
+				var old_px := 185.0 * (60.0 / 170.0) / 0.32 * 0.96  # Cruiser peak at bc098360.
+				var gain_px := float(mat.get_shader_parameter("min_pixels")) / old_px
+				var gain_world := float(mat.get_shader_parameter("extent")) / (old_px * DEATH.STAGING_UNITS_PER_PIXEL)
+				check(is_equal_approx(gain_px, 1.70) and is_equal_approx(gain_px, gain_world)
+					and is_equal_approx(float(mat.get_shader_parameter("split_fire_growth")), gain_px),
+					"%s Sunward split fireball peaks at %.2fx the old size in world space and at the pixel floor" % [tag, gain_px])
 				peak = fire_born - ignition + float(mat.get_shader_parameter("split_fire_peak_s"))
 				break
 			continue

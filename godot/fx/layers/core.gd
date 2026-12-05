@@ -289,6 +289,10 @@ static func sunward_scale(tier: String, flagship: bool, chain: float) -> Vector3
 	return Vector3(cruiser_card * row.x * chain, row.y * lerpf(0.84, 1.0, chain), row.z)
 
 
+static func sunward_split_growth(tier: String) -> float:
+	return {"small": 1.25, "destroyer": 1.40, "cruiser": 1.70, "capital": 1.85}[tier]
+
+
 static func sunward_chain_blast(fx, s, p: Vector3, n: Vector3, frame, tier: String, chain: float, tint: Color, tell: bool) -> bool:
 	if PILOT.bindings(PILOT.HIT, "flash").is_empty() or PILOT.bindings(PILOT.HIT, "core").is_empty(): return false
 	var size := sunward_scale(tier, s.flagship, chain)
