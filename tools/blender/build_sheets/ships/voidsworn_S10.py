@@ -427,8 +427,9 @@ def build(K):
     side_room('gun_gallery', 'gallery', 2.6, -3.1, -0.31, 0.3, 0.78, note='the gun crews\' galleries behind the ports, ember-lit: the old manual gun deck (lore 2.5)')
     for suffix, y0, y1 in (('p', 0.5, 0.74), ('s', -0.74, -0.5)):
         K.room('shell_rooms_' + suffix, 'magazine', -3.0, 2.5, y0, y1, -0.3, 0.05, note='the battery shell room inboard of the gun gallery')
-    room('fire_plot', 'bridge', 1.0, -0.5, -0.31, 0.3, ymax=0.45, note='the broadside plotting room (no AI: plotted by hand)')
-    room('crew_mid', 'crew', -0.7, -3.1, -0.31, 0.3, ymax=0.45, note='crew berths between the galleries')
+    room('gun_deck_passage', 'crew', 2.6, -3.1, -0.31, 0.3, ymax=0.13, note='long centre passage between the crew bays')
+    K.room('fire_plot', 'bridge', -0.5, 1.0, 0.16, 0.45, -0.31, 0.3, note='the broadside plotting room (no AI: plotted by hand)')
+    K.room('crew_mid', 'crew', -3.1, -0.7, -0.45, -0.16, -0.31, 0.3, note='crew berths alongside the passage')
     room('upper_rooms', 'crew', 2.6, -1.2, 0.4, 0.62, note='the gunners\' mess and the chalk wall where the names go up before launch')
     room('command', 'bridge', -1.4, -2.2, 0.4, 0.62, note='the command deck under the spine block\'s slits')
     room('plenum', 'machinery', -2.3, -5.7, 0.4, 0.62, note='the heat plenum feeding the spire line')
@@ -509,6 +510,8 @@ def build(K):
              'factions.md "How it breaks" (lengthwise between deck rows, the spire line as one piece); the build contract keeps every long seam inside one transverse compartment, and the spire line overlaps the gun deck stations on this hull')
     K.change('B-3 peels the belly plating below the gun deck, the liner is relieved along that seam and at both joints, frames between the breaks stop above it, and the keel deck and ballast tanks are gone',
              'the first peel sat on the sloped lower hull and tore through the liner and the rooms behind it, so the death check found 411 inside faces on the outer hull; the S8 liner relief and a clear belly bring that to 0')
+    K.change('The gun crew bays open onto a centre passage. Room boxes give way to forged plates, bulkhead throats, machinery and service looms inside the original shell',
+             'INT-SUN (issue 2966): a cut or breach shows through the same physical rooms, not a filled-in section')
     K.change('The battery ports are S8\'s heavy broadside mount (forged surround, ball mantlet, a real barrel) scaled to the hull (14.5 / 27, then 1.2 times on Ryan\'s "slightly bigger")',
              'Ryan, Nov 20 2026: the concept\'s open tube ports read as torpedo tubes in game; he picked S8\'s gun mounts "sized appropriately for the ship size", which also ties the Vigil to S8\'s family')
     K.open_item('The belly is designed here; the concept shows no underside')
