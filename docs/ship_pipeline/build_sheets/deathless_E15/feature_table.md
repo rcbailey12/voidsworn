@@ -1,13 +1,13 @@
 # E15 Totality | Gatehouse build sheet
 
-Eclipse (`deathless`) battleship, rules hull `d_totality`. Sheet v2, Dec 5 2026. Refs #1423.
+Eclipse (`deathless`) battleship, rules hull `d_totality`. Sheet v3, Dec 5 2026. Refs #1423.
 Ryan picked [E15-E Gatehouse](../../../shots/issue-1423-codex/E15-E_full.png) on the Dec 5 2026 02:29 UTC decision card.
 **Stage: build-sheet blockout, not built.** No asset code assigned, no recipe run, no install. Keep `unreleased: true`.
 
 [Top, side and front beside E15-E](../../../shots/issue-1423-codex/E15_Gatehouse_blockout.png) |
 [V1 fit and cutaway for interior layout only](../../../shots/issue-1423-codex/E15_Gatehouse_fit_inside.png)
 
-The v1 fit plate is retained for the compartment layout. Use the v2 plate and table for the bow, hoop and collar.
+The v1 fit plate is retained for the compartment layout. Use the v3 plate and table for the bow, hoop and collar.
 
 ## Form and scale
 
@@ -18,13 +18,15 @@ The v1 fit plate is retained for the compartment layout. Use the v2 plate and ta
   Front is bow-on, underside is orthographic and the concept three-quarter is for shape, not measurement.
 - Two slim curved mandibles run nearly parallel down the nose, with tips that turn in and leave a 0.70-unit split.
   Their upper and lower lips frame each recessed Corona lens without bridging the split or covering the fixed bore.
-- A thin canted ellipse wraps the pressure spine from **s 5.90 to 14.50**, or **41% of the 21-unit hull**. In top view
-  the hoop runs from just behind the mandibles through midship. In side view it sweeps once from low forward to high aft.
-  Leave open windows both sides of the spine. The narrow drive collar is separate and both engine bells project behind it.
-- **Beam 7.50** at s 10.20 (49%), with a 4.71-unit guard height from Y -2.35 to +2.35. The nose overhang is **0.55**
+- The guard wraps the pressure spine from **s 5.90 to 15.35**, or **45% of the 21-unit hull**. From above, the long oval
+  narrows into the spine at both ends. From the side, one broad band rises from low forward to a rounded crest and sweeps
+  down into the aft roots. From the bow, the hoop is an ellipse canted **24°**, high on starboard. Keep the open windows
+  around the spine. The smaller drive collar and the twin bells behind it are unchanged.
+- **Beam 5.00** at the midship guard, about 1.50 times the 3.33-unit spine beam over the local guard shoulder lands.
+  The narrower pressure spine itself is unchanged. The nose overhang is **0.55**
   from the tip to the upper deck edge. The belly has a shallow armored service flat, no keel fin.
 - Use the side for longitudinal placement and elevation, the top for beam and offset. The feature table wins on count.
-  The v2 blockout views are projections of one schematic volume. They establish form and planned fit, not measured kit-mesh clearance.
+  The revised guard is one schematic volume across the v3 views. They establish form and planned fit, not measured kit-mesh clearance.
 
 ## Route per part
 
@@ -35,9 +37,9 @@ reference. Hand-built means sheet-specific mass or fit work in the future build,
 |---|---:|---|---|---|
 | Hand-built curved mandibles | 2 | 3.15 (15%), s 0 to 7.00 | Tips Z ±0.35; roots sweep out to maximum outer edges Z ±2.35; facing +X | Taper the paired tips inward. Upper and lower lips leave an open bore around each recessed emitter, with a thick fixed mount at the root. Do not join the tips. |
 | Hand-built pressure spine and armor sole | 1 | 10.35 (49%), s 2.50 to 19.70 | Z 0; low oval shoulders, width 2.10 at the waist; forward +X | Spine runs through both hoops and stays distinct between the guard roots. Low dorsal bridge at s 8.4 (40%); shallow ventral service flat. Blend deck edge into the mandible roots. |
-| Hand-built guard hoop with kit strut forms | 1 + 4 struts | 10.20 (49%), outer s 5.90 to 14.50 | Top outer ellipse radii 4.30 along s, 3.75 across Z, inner radii 3.52 and 3.01. With d = s - 10.20, the sweep datum is Y = 0.52d + 0.35(d/4.30)^2 - 0.12. Roll the narrow section inward, with the outer lip about 0.25 below that datum and the inner lip about 0.25 above. | Bevel the narrow shade and return the edges into the liner. Two low forward roots and two higher aft roots join the hoop to the spine without closing the side windows. Tie shoulder saddles into the shade. |
-| Hand-built drive collar and socket yoke | 1 | 18.35 (87%) center plane, s 17.40 to 19.30 | `s = 18.35 + 0.50*Y` at mid-surface; outer radii Y 1.25, Z 2.16; inner radii Y 1.09, Z 2.01; axial width 0.65 | Narrow separate band on the aft yoke, 4.32 units across against the guard's 7.50. Twin bells stand proud of it and exit at s 21.00. Check collar clearance on the actual housings. |
-| Kit `gun(weapon='gauss')`, hand-built saddles | 2 | 10.55 (50%) pivot | Z ±2.94, Y +1.00; rest +X | One rail pair per Null cannon. Low shade, accelerator collars, rails and shock ring above the outer shoulder. Fixed gaiter follows the hoop skin around the whole traverse. |
+| Hand-built guard hoop with kit strut forms | 1 + 4 struts | 10.63 (51%) envelope center, outer s 5.90 to 15.35 | Start the bow section at radii 2.50 across Z and 1.74 in Y, roll it 24° about the spine at Y +0.38, and scale across Z to a 5.00-unit beam. With `u = (Y - 0.38) / 1.89` on that datum, the belt center runs at `s = 9.70 + 1.98*u + 0.25*u²`. Crown the upper face and ease it down into the aft returns. | Broad beveled belt, 2.46 to 2.80 wide along s and 0.28 thick radially. Two forward roots begin at s 5.90. Two aft returns sweep down from the crest near s 12.0 and reach the spine at s 15.35. Keep the recessed liner and side windows. |
+| Hand-built drive collar and socket yoke | 1 | 18.35 (87%) center plane, s 17.40 to 19.30 | `s = 18.35 + 0.50*Y` at mid-surface; outer radii Y 1.25, Z 2.16; inner radii Y 1.09, Z 2.01; axial width 0.65 | Narrow separate band on the aft yoke, 4.32 units across against the guard's 5.00. Twin bells stand proud of it and exit at s 21.00. Check collar clearance on the actual housings. |
+| Kit `gun(weapon='gauss')`, hand-built saddles | 2 | 10.55 (50%) pivot | Z ±2.12; Y +1.10 port, +1.87 starboard; rest +X | One rail pair per Null cannon. Low shade, accelerator collars, rails and shock ring above the outer shoulder. Move the saddles in with the narrower guard and seat each to the canted shoulder. Fixed gaiter follows the hoop skin around the whole traverse. |
 | Kit `spinal(kind='arc')`, cheek sockets | 2 | 3.25 (15%) mount | Z ±1.05, Y 0; fixed +X | Corona arc lenses recessed at the open bow notches. Keep the horn crown and lens, not a cannon barrel. Shorten the enclosing cheek lip as needed for the actual kit firing lane. |
 | Kit `gun(weapon='gsentry')` | 1 | 7.50 (36%) pivot | Z 0, Y +1.07; rest +X | Low Null spire on the central upper land on the forward spine. Seat, banded post, crescent head and two needle rails. |
 | Kit `engine_bell` | 2 | 19.20 (91%) bodies, exits s 21.00 | Z ±1.30, Y 0; aft -X; radius 0.71 | Ribbed housing, vanes, open throats and thin pale-violet exit rings. No solid plug at the exit, no flames. |
@@ -52,8 +54,8 @@ The coordinates below are design stations, not export offsets. Put each point on
 
 | Godot slot | Mount | Planned muzzle (s, Y, Z) | Hard point and rest axes |
 |---:|---|---|---|
-| 0 | Port Null cannon | (8.95, +1.14, -2.94) | `hp_w0_gauss_T_0`, child of port turret; -Z along +X in the ship frame at rest |
-| 1 | Starboard Null cannon | (8.95, +1.14, +2.94) | `hp_w1_gauss_T_0`, child of starboard turret; same rest direction |
+| 0 | Port Null cannon | (8.95, +1.24, -2.12) | `hp_w0_gauss_T_0`, child of port turret; -Z along +X in the ship frame at rest |
+| 1 | Starboard Null cannon | (8.95, +2.01, +2.12) | `hp_w1_gauss_T_0`, child of starboard turret; same rest direction |
 | 2 | Port Corona arc | (2.40, 0, -1.05) | `hp_w2_doom_F_0`, at the lens; fixed +X |
 | 3 | Starboard Corona arc | (2.40, 0, +1.05) | `hp_w3_doom_F_0`, at the lens; fixed +X |
 | 4 | Central Null spire | (7.03, +1.48, ±0.04) | `hp_w4_gsentry_T_0` and `hp_w4_gsentry_T_1`, one per needle, both children of the spire turret and both aimed forward. |
@@ -115,8 +117,8 @@ and the R547 views at cameras 26 and 170 beside the approved concept before any 
 
 ## Changed from the picture
 
-- The v2 guard is an open, thin ellipse over 41% of the hull. One rising sweep replaces the short barrel band in v1.
-  Kept four load paths and dark inner lips without closing the open windows around the spine.
+- The v3 guard is a long oval over 45% of the hull. Its broader arched belt replaces the flat diagonal of v2, with four
+  tapered load paths returning to the spine. The shoulder saddles follow the narrower guard and its front cant.
 - Tapered the mandibles toward their close, separate tips rather than flaring them. Kept the two Corona lenses recessed
   between the lips and the collar narrower than the guard, short of the twin engine exits.
 - Replaced round concept weapon barrels with the Eclipse kit's rail and emitter shapes. Kept weapon count and intent, and
