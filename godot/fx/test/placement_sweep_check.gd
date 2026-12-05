@@ -7,6 +7,7 @@ const FX := preload("res://fx/fx.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const DT := 1.0 / 60.0
 const KNOWN_PATH := "res://fx/test/placement_sweep_known.json"
@@ -20,6 +21,8 @@ class ObservedFX extends FX:
 	var records: Array = []
 	var breaches: Array[Vector3] = []
 	var impacts_drawn: Array = []
+	var arriving: Array[Dictionary] = []
+	var observed_target: SHIP
 	var observing := false
 	var organic_tell := false
 	var observe_impact := false
@@ -29,6 +32,12 @@ class ObservedFX extends FX:
 		if observe_impact and key.begins_with("impact|"):
 			impacts_drawn.append(weakref(node))
 		return node
+
+	func record_surface_origin(src: SHIP, kind: String, p: Vector3, frame: Transform3D) -> void:
+		if src != null and src == observed_target and kind in ["hull arrival", "shield arrival", "hit fireball", "hit flash", "beam tail"]:
+			var live_frame := src.xf() if WEAP._surface_hull_present(src) else frame
+			arriving.append({"p": p, "kind": kind, "frame": live_frame})
+		super.record_surface_origin(src, kind, p, frame)
 
 	func record_spawn(src: SHIP, p: Vector3, _wide := false, frame = null) -> void:
 		if observing and src != null:
@@ -55,6 +64,7 @@ var peaks := {}
 var known_remaining := {}
 var known_count := 0
 var turret_surfaces := {}
+var contacts_only := "--contacts-only" in OS.get_cmdline_user_args()
 
 
 func _init() -> void:
@@ -144,8 +154,13 @@ func _run() -> void:
 		_report()
 		SV.clear_static()
 		FX.clear_static()
+	code = "H10_23"
+	if _installed(code):
+		await _detached_ordnance()
 	code = "baseline"
 	for key: String in known_remaining:
+		if contacts_only and key.contains("|death tell|"):
+			continue
 		_fail("%s no longer measured, check coverage before removing from the list" % key)
 	print("PLACEMENT SWEEP %d samples, %d known groups within margin, %d failed checks" %
 		[count, known_count, failures])
@@ -235,7 +250,8 @@ func _pilot(pilot: String) -> void:
 		await _attached(view, p, surface)
 		fx.remove_ship("Q")
 		other.queue_free()
-		await _death(p, surface)
+		if not contacts_only:
+			await _death(p, surface)
 	fx.release()
 	world.queue_free()
 	await process_frame
@@ -250,6 +266,9 @@ func _volley(a: SHIP, target: SHIP, a_surface: PROBE.Surface, hull: PROBE.Surfac
 	var start: float = fx.now
 	var base_a := a.root.transform
 	var base_t := target.root.transform
+	fx.arriving.clear()
+	fx.observed_target = target
+	fx.observe_impact = not shield
 	var result: Dictionary = fx.volley(a.id, kind, target.id, opts)
 	var fired_from_hull: bool = not result.get("fires", []).is_empty()
 	if not fired_from_hull:
@@ -260,6 +279,8 @@ func _volley(a: SHIP, target: SHIP, a_surface: PROBE.Surface, hull: PROBE.Surfac
 		result = WEAP._volley(fx, null, a.to_world(a.hull.c), kind, target, target.to_world(target.hull.c), opts)
 	if result.get("impacts", []).is_empty():
 		_fail("%s did not schedule an impact" % weapon)
+		fx.observe_impact = false
+		fx.observed_target = null
 		return
 	var contact: Vector3 = result.points[0]
 	var surface := "shield" if shield else "hull"
@@ -275,31 +296,34 @@ func _volley(a: SHIP, target: SHIP, a_surface: PROBE.Surface, hull: PROBE.Surfac
 	var rounds: Dictionary = {}
 	var recorded_mount := false
 	var wanted_launches: int = fx.dstate.get("proj", []).size()
-	var launch_roots: Array[Vector3] = []
-	fx.observe_impact = not shield
+	var arrival := {}
+	var moving_launcher := fired_from_hull and wanted_launches > 0
+	var mount_local: Vector3 = a.xf().affine_inverse() * (result.muzzles[0].p as Vector3) if moving_launcher else Vector3.ZERO
+	_sample_picture_roots(weapon, target, hull)  # Ram can play at booking, before the first step.
 	while fx.now < start + float(result.done) + 0.24:
 		# A separate short translation and yaw, like a ship moving during a booked volley.
-		# Finish the motion before contact. Observe the same world-space origin in the moved hull frame.
+		# Finish the target motion before contact. Track the real effect, not the initial aim.
 		var u := clampf((fx.now + DT - start) / maxf(impact - start, DT), 0.0, 1.0)
 		target.root.transform = _moved(base_t, u)
+		if moving_launcher:
+			a.root.transform = _moved(base_a, clampf((fx.now + DT - start) / 0.12, 0.0, 1.0))
 		fx.step(DT)
-		if not contact_seen and fx.now >= impact:
-			contact_seen = true
-			_sample("first contact", weapon, surface, geo, contact, target.xf(), target.hull.L)
+		for row in fx.arriving:
+			if row.kind == ("shield arrival" if shield else "hull arrival"):
+				contact_seen = true
+				_sample("first contact", weapon, surface, geo, row.p, row.frame, target.hull.L)
+			if contact_seen:
+				arrival = row
+		fx.arriving.clear()
 		if not muzzle_seen and fx.now >= fire:
 			muzzle_seen = true
-			if weapon not in ["ram", "guns", "bombs", "sporeb"]:
+			if not moving_launcher and weapon not in ["ram", "guns", "bombs", "sporeb"]:
 				var muzzle: Vector3 = result.muzzles[0].p
 				_sample_muzzle("muzzle at fire", weapon, a, a_surface, result.muzzles[0], muzzle)
 				recorded_mount = true
 		# Baked impact pictures are spawned at their own time, not at booking.
 		# Read their actual recorded mouth separately from the projectile's booked contact.
-		for ref: WeakRef in fx.impacts_drawn:
-			var node := ref.get_ref() as MeshInstance3D
-			if is_instance_valid(node) and node.has_meta("gas_root"):
-				_sample("spawned picture root", weapon, "hull", hull,
-					node.get_meta("gas_root"), target.xf(), target.hull.L)
-		fx.impacts_drawn.clear()
+		_sample_picture_roots(weapon, target, hull)
 		for round_row: Dictionary in fx.dstate.get("proj", []):
 			var node: Node3D = round_row.mesh
 			if not is_instance_valid(node) or not node.visible or rounds.has(node.get_instance_id()):
@@ -309,24 +333,89 @@ func _volley(a: SHIP, target: SHIP, a_surface: PROBE.Surface, hull: PROBE.Surfac
 				# A few hundredths of ejection have elapsed on the first drawn frame.
 				# l0 is the actual launch root used by that round, not the projectile centre as it leaves.
 				var launch: Vector3 = round_row.get("l0", round_row.a)
-				_sample_muzzle("slide root", weapon, a, a_surface, result.muzzles[0], launch)
-				launch_roots.append(launch)
+				var mouth: Dictionary = result.muzzles[0].duplicate()
+				mouth["p"] = a.to_world(mount_local)
+				_sample_muzzle("slide root", weapon, a, a_surface, mouth, launch)
 		await process_frame
 	fx.observe_impact = false
+	fx.observed_target = null
 	if not contact_seen or not muzzle_seen or rounds.size() != wanted_launches:
 		_fail("%s missed a first frame (contact %s, muzzle %s, launch %d/%d)" %
 			[label, contact_seen, muzzle_seen, rounds.size(), wanted_launches])
-	target.root.transform = _moved(base_t, 1.0)
-	_sample("end pose", weapon, surface, geo, contact, target.xf(), target.hull.L)
+	if contact_seen and arrival.kind not in ["hull arrival", "shield arrival"]:
+		# A spent flash, missile or craft is not supposed to move with the ship.
+		_sample("end pose", weapon, surface, geo, arrival.p, arrival.frame, target.hull.L)
 	if recorded_mount:
 		# Do not test a spent turret flash against a gun that has already trained back to rest.
 		if int(result.muzzles[0].tur) < 0:
 			var muzzle: Vector3 = result.muzzles[0].p
 			_sample_muzzle("muzzle end pose", weapon, a, a_surface, result.muzzles[0], muzzle)
-			for launch in launch_roots:
-				_sample_muzzle("slide end pose", weapon, a, a_surface, result.muzzles[0], launch)
 	target.root.transform = base_t
 	a.root.transform = base_a
+
+
+func _sample_picture_roots(weapon: String, target: SHIP, hull: PROBE.Surface) -> void:
+	for ref: WeakRef in fx.impacts_drawn:
+		var node := ref.get_ref() as MeshInstance3D
+		if is_instance_valid(node) and node.has_meta("gas_root"):
+			_sample("spawned picture root", weapon, "hull", hull,
+				node.get_meta("gas_root"), target.xf(), target.hull.L)
+	fx.impacts_drawn.clear()
+
+
+func _detached_ordnance() -> void:
+	var previous := OS.get_environment("VS_LAYER_SPLIT")
+	OS.set_environment("VS_LAYER_SPLIT", "impact")
+	LAYERS.reset()
+	world = Node3D.new()
+	root.add_child(world)
+	fx = ObservedFX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "max", "shake": 0.0})
+	for look in ["torp", "rockets"]:
+		var view := _ship("split", Vector3.ZERO, 0)
+		var target: SHIP = fx.ship("split")
+		if look == "torp":
+			var centre: Vector3 = target.hull.shield_centre()
+			var radii: Vector3 = target.hull.shield_radii()
+			var from := target.to_world(centre + radii * Vector3(-2, 1.5, 0.5))
+			var rim := target.shield_point(from, centre + radii * Vector3(2, 1.5, 0.5), false)
+			var point: Vector3 = (rim["local"] as Vector3) / radii
+			if not is_equal_approx(point.length(), 1.0) or point.y < 0.85:
+				_fail("off-axis shield miss did not resolve to its ellipsoid rim")
+		var hit := {"shield": 10, "hull": 12, "section": "mid", "crit": false}
+		var source := Vector3(30, 5, 30)
+		var site := WEAP._target(fx, target, target.to_world(target.hull.c), source, true, hit, -1, 1.0)
+		if not site.has("through"):
+			_fail("%s fixture did not book a shield break" % look)
+		site["breaking"] = true
+		fx.arriving.clear()
+		fx.observed_target = target
+		var at: float = fx.now + 0.02
+		WEAP._impact(fx, look, 3, target, site, at, Color.WHITE, Vector3.FORWARD, hit, 1.0, 0.0)
+		fx.step(0.04)
+		view.transform = _moved(view.transform, 1.0)
+		var expected: Vector3 = target.xf() * (site["lp"] as Vector3)
+		fx.remove_ship("split")
+		view.free()
+		while fx.now < at + WEAP.BREAK_HULL_BEAT + 0.05:
+			fx.step(DT)
+		var did_arrive := false
+		var drew_flash := false
+		for row in fx.arriving:
+			if row.kind == "hull arrival": did_arrive = (row.p as Vector3).distance_to(expected) < 0.001
+			if row.kind == "hit flash": drew_flash = (row.p as Vector3).distance_to(expected) < 0.001
+		if not did_arrive or not drew_flash:
+			_fail("%s lost the hull burst when the target was freed during the shield break" % look)
+		else:
+			print("PLACEMENT %s detached shield-break burst stayed at the last intact pose" % look)
+	fx.observed_target = null
+	fx.release()
+	world.queue_free()
+	await process_frame
+	OS.set_environment("VS_LAYER_SPLIT", previous)
+	LAYERS.reset()
 
 
 func _moved(base: Transform3D, u: float) -> Transform3D:
@@ -384,8 +473,6 @@ func _bay(ship: SHIP, hull: PROBE.Surface) -> void:
 			seen[node.get_instance_id()] = row.a
 			_sample("craft departure", "bay", "hull", hull, row.a, ship.xf(), ship.hull.L)
 		await process_frame
-	for departure: Vector3 in seen.values():
-		_sample("mouth end pose", "bay", "hull", hull, departure, ship.xf(), ship.hull.L)
 	if seen.size() != 6:
 		_fail("observed %d of 6 bay departures" % seen.size())
 	ship.root.transform = before

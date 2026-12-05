@@ -38,7 +38,7 @@ static func _body(fx, k: float) -> Node3D:
 
 # One shot. Returns [fire time, impact time, end time] like fx_weapons._shot's arms.
 static func shot(fx, from: Vector3, mn: Vector3, to: Vector3, T0: float, beat: float, col: Color, ka: float, A,
-		tg: Dictionary, hull_delay := 0.0, mouth_forward := Vector3.ZERO) -> Array:
+		tg: Dictionary, hull_delay := 0.0, mouth_forward := Vector3.ZERO, target = null) -> Array:
 	var dv := to - from
 	var dist := maxf(dv.length(), 0.01)
 	var dir := dv / dist
@@ -80,6 +80,9 @@ static func shot(fx, from: Vector3, mn: Vector3, to: Vector3, T0: float, beat: f
 		"k": bk, "miss": miss, "spd": dist / maxf(ft, 0.001)}
 	if fitted:
 		thorn["mouth_lead"] = launch_dir * minf(1.5 * fx.unit, dist * 0.25)
+	if not miss and tg.has("surface_frame"):
+		thorn["contact"] = tg
+		thorn["target"] = target
 	list.append(thorn)
 	fx.dstate["thorn_proj"] = list
 	# The contact hides the travelling light with the body. A miss keeps its old fly-by lighting.
@@ -119,24 +122,32 @@ static func impact(fx, tg: Dictionary, T: float, col: Color, k: float, target = 
 		fx.shd(p + n * 0.1 * k, T, 0.55 + 0.08 * j, v * speed, (0.18 if shield else 0.26) * k, 0.0, 6.0 + j, 0.45, 5.0 + j % 2)
 		fx.spr(p, T, 0.42, ACID.lerp(col, 0.28), 0.9, 0.25 * k, 0.12 * k, 15, v * speed * 0.7, 0.6)
 	if not shield:
-		var t1 := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
-		_pool(fx, p, n, t1, n.cross(t1).normalized(), T + 0.2, col, k, 1.1, 5,
-			target == null or target.acid_vapour_allowed())
+		_pool(fx, target, tg, T + 0.2, col, k, 1.1, 5, target == null or target.acid_vapour_allowed())
 
 
-# The acid at work: small bubbles popping on the etched mark for a while, with thin grey fumes. The shared acid mark
-# (fx_breach S_ACID, a dark etched burn) is the acid itself.
-static func _pool(fx, p: Vector3, n: Vector3, t1: Vector3, t2: Vector3, T: float, col: Color, k: float, size: float, bubbles: int,
+# The acid bubbles and fumes are emitted from the same etched mark even after the ship turns.
+static func _pool(fx, target, tg: Dictionary, T: float, col: Color, k: float, size: float, bubbles: int,
 		vapour: bool) -> void:
+	var W = _fxw()
 	for j in bubbles:
-		var off: Vector3 = (t1 * fx.rng.randf_range(-1.0, 1.0) + t2 * fx.rng.randf_range(-1.0, 1.0)) * size * 0.6 * k
+		var off := Vector2(fx.rng.randf_range(-1.0, 1.0), fx.rng.randf_range(-1.0, 1.0)) * size * 0.6 * k
 		var at: float = T + fx.rng.randf_range(0.1, 2.6)
-		fx.spr(p + off + n * 0.15 * k, at, 0.35, ACID.lerp(col, 0.3), 0.6, 0.06 * k, 0.2 * k, 15, n * 0.6 * k, 0.5)
+		fx.later(at, func l_acid_bubble() -> void:
+			W._refresh_surface_contact(target, tg)
+			var n: Vector3 = tg["n"]
+			var t1 := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
+			var p: Vector3 = tg["p"]
+			p += t1 * off.x + n.cross(t1) * off.y + n * 0.15 * k
+			fx.spr(p, at, 0.35, ACID.lerp(col, 0.3), 0.6, 0.06 * k, 0.2 * k, 15, n * 0.6 * k, 0.5))
 	if not vapour:
 		return
 	for j in 3:
-		fx.spr(p + n * 0.5 * k, T + 0.3 + j * 0.7, 1.6, Color(0.34, 0.33, 0.3), 0.35, 0.4 * k, 1.4 * k, 20, n * 1.2 * k, 0.4)
-
+		var at := T + 0.3 + j * 0.7
+		fx.later(at, func l_acid_fume() -> void:
+			W._refresh_surface_contact(target, tg)
+			var n: Vector3 = tg["n"]
+			fx.spr((tg["p"] as Vector3) + n * 0.5 * k, at, 1.6, Color(0.34, 0.33, 0.3),
+				0.35, 0.4 * k, 1.4 * k, 20, n * 1.2 * k, 0.4))
 
 static func update(fx, _dt: float) -> void:
 	var list: Array = fx.dstate.get("thorn_proj", [])
@@ -159,6 +170,11 @@ static func update(fx, _dt: float) -> void:
 			_recycle(fx, p)
 			continue
 		var d: Vector3 = p["dir"]
+		if p.has("contact"):
+			var contact: Dictionary = p["contact"]
+			_fxw()._refresh_surface_contact(p["target"], contact)
+			p["b"] = contact["p"]
+			d = ((p["b"] as Vector3) - (p["a"] as Vector3)).normalized()
 		var s: float = float(p["k"]) * SCALE * fx.unit
 		var finish: Vector3 = (p["b"] as Vector3) - d * TIP * s
 		var u := clampf((now - float(p["t0"])) / maxf(t1 - float(p["t0"]), 0.001), 0.0, 1.0)
