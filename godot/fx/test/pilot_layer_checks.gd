@@ -11,6 +11,8 @@ const WW := preload("res://fx/weapon_weight.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const SV := preload("res://render/ship_view.gd")
+const RUPTURE := preload("res://fx/layers/rupture.gd")
+const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const HULL_INTERIOR := preload("res://fx/fx_hull.gd")
 const RENDER_LOOK := preload("res://render/look.gd")
 const MAPS := {"sunward_death": ["flash", "core", "smoke"],
@@ -377,11 +379,13 @@ func _metal_core_palettes(root: Node) -> void:
 
 func _scrap_paint(node: Node3D, path: String) -> void:
 	var actual := _mesh(node)
-	var src := node.get_meta("pilot_paint_source", null) as Material
+	var src := node.get_meta("pilot_paint_source") as Material if node.has_meta("pilot_paint_source") else null
 	if path in PILOT.GLASS_RIBS and not node.has_meta("pilot_piece_fallback"):
-		var inside := node.get_meta("pilot_interior", null) as Material
-		_check(actual != null and inside != null and src != null and actual.mesh.get_surface_count() > 0,
-			path + " has source-backed interior structure")
+		var inside := node.get_meta("pilot_interior", null) as ShaderMaterial
+		_check(actual != null and inside != null and actual.mesh.get_surface_count() > 0
+			and inside.get_shader_parameter("interior_roles") == RUPTURE.section_roles(RUPTURE.interior_of("ithar"))
+			and (src == null or HULL_INTERIOR.interior_material(src)),
+			path + " uses the shared glass interior, never the exterior paint patch")
 		if actual != null:
 			for i in actual.mesh.get_surface_count():
 				_check(actual.get_active_material(i) == inside, path + " never takes a pane's colour")
@@ -438,8 +442,7 @@ func _fallback_finishes(root: Node) -> void:
 	world.add_child(fx)
 	fx.setup({"quality": "high", "unit": 1.0})
 	var pool = fx.pools["plate"]
-	for spec in [["voidsworn", -3.0], ["ithar", 0.0], ["corsair", 0.0]]:
-		var faction: String = spec[0]
+	for faction: String in ["voidsworn", "ithar", "corsair"]:
 		var s = _ship(world, fx, "fallback_" + faction, faction, StandardMaterial3D.new())
 		var before: int = pool.particles.size()
 		var plates: int = fx.dstate["debris"].size()
@@ -458,7 +461,7 @@ func _fallback_finishes(root: Node) -> void:
 			continue
 		_check(pool.particles.size() > before, faction + " non-pilot death emits shared fragments")
 		for row in pool.particles.slice(before):
-			_check(is_equal_approx(row[-1], spec[1]), faction + " fragment carries only its own death finish")
+			_check(int(row[FRAGMENTS.INTERIOR_ROW]) == RUPTURE.INTERIOR_FACTIONS.find(faction), faction + " fragment carries its victim interior")
 	# Like the simultaneous-death fixture, this hull uses Godot's default surface material.
 	var plain = _ship(world, fx, "fallback_unpainted", "voidsworn")
 	var plates: int = fx.dstate["debris"].size()
@@ -547,7 +550,7 @@ func _hit(root: Node, mode: String, hd: Dictionary, faction: String, expected: b
 	_check(_drawn(world, "pilot_kind").is_empty(), "hit waits for its own contact time")
 	fx.step(0.075)
 	for row in fx.pools["plate"].particles:
-		_check(is_zero_approx(row[-1]), "hits never use a death finish")
+		_check(int(row[FRAGMENTS.INTERIOR_ROW]) == RUPTURE.INTERIOR_FACTIONS.find(faction), "hit debris uses the same victim interior as death debris")
 	if expected:
 		_bound_maps(world, PILOT.HIT)
 		var live := _drawn(world, "pilot_kind")
@@ -897,6 +900,152 @@ func _surface_sequence(root: Node, code: String, faction: String) -> void:
 	if faction == "voidsworn": expected.append_array(["death puff", "hit flash", "hit fireball", "hit puff", "hit debris", "hit vent"])
 	for kind in expected: _check(counts.has(kind), "%s logs the %s origin" % [faction, kind])
 	print("PILOT_SURFACE %s origins=%d max=%.5f margin=%.5f negative=%.5f %s" % [faction, fx.surface_origins.size(), far, limit, negative, counts])
+	world.free()
+
+
+func _ordnance_debris(fx: FX, pose: Transform3D, contact: Vector3, limit: float, first: int, label: String) -> int:
+	var plate: Array = fx.pools["plate"].particles
+	var inv := pose.affine_inverse()
+	var far := 0.0
+	for i in range(first, plate.size()):
+		var row: PackedFloat32Array = plate[i]
+		var origin := inv * Vector3(row[4], row[5], row[6])
+		far = maxf(far, origin.distance_to(contact))
+	_check(plate.size() > first and far <= limit,
+		"%s physical debris must start at the wound (%d pieces, max %.5f, limit %.5f)" % [label, plate.size() - first, far, limit])
+	print("ORDNANCE_DEBRIS %s pieces=%d max=%.5f margin=%.5f" % [label, plate.size() - first, far, limit])
+	return plate.size()
+
+
+func _ordnance_surface(root: Node, look: String, detach: bool, glance := false) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	fx.setup({"quality": "high", "unit": 1.0, "reduce_flashing": true})
+	fx.surface_origins = []
+	fx.dstate["hit_logging"] = true
+	# Glass ricochets throw physical shards instead of the metal target's spark motes.
+	var s = _ship(world, fx, look, "ithar" if glance else "voidsworn", StandardMaterial3D.new(),
+		Transform3D(Basis(Vector3.FORWARD, 0.24), Vector3(2, 3, -1)))
+	var faces: PackedVector3Array = s.hull.tm.get_faces()
+	var ray: Dictionary = s.hull.ray(s.hull.c + Vector3.UP * s.hull.L, Vector3.DOWN)
+	var contact: Vector3 = ray.p
+	var bad_point := contact + Vector3.UP * 0.10 * float(s.hull.L)
+	var limit: float = s.hull.L * 0.001
+	_check(_distance_to_hull(faces, bad_point) > limit, look + " fixture starts off the hull")
+	var at := 0.5
+	var tg := {"p": s.to_world(bad_point), "n": s.dir_world(Vector3.UP), "lp": bad_point, "ln": Vector3.UP}
+	var hd := {"hull": 0.0, "armorFraction": 1.0} if glance else {"hull": 30.0, "crit": true}
+	var shield_beat := at
+	if look == "rockets" and not glance:
+		tg["through"] = s.shield_point(s.to_world(bad_point + Vector3.UP * 30.0), contact)
+		tg["breaking"] = true
+		hd["shield"] = 10.0
+		shield_beat -= WEAP.BREAK_HULL_BEAT
+	WEAP._impact(fx, look, 3, s, tg, shield_beat, Color.WHITE, Vector3.DOWN, hd, 1.0, 0.0)
+	fx.now = at - 0.01
+	fx._run_later()
+	_check(fx.surface_origins.is_empty() and fx.pools["plate"].particles.is_empty(), look + " waits for contact")
+	# The hull has moved a full ship width since aim. The burst must use the new hull pose, not the stale world aim.
+	s.root.position += Vector3(8.0, 2.0, -12.0)
+	s.root.rotation.y = 0.61
+	fx.now = at
+	fx._run_later()
+	if glance:
+		_ordnance_debris(fx, s.xf(), contact, limit, 0, look + " ricochet")
+		world.free()
+		return
+	fx.now = at + 0.04
+	fx._run_later()
+	var inv: Transform3D = s.xf().affine_inverse()
+	var cards := _drawn(s._dmg_root, "pilot_kind")
+	for layer in ["flash", "core"]:
+		var kind: String = PILOT.event(PILOT.HIT)["maps"][layer]["kind"]
+		var pic := cards.get(kind) as MeshInstance3D
+		_check(pic != null and (inv * pic.global_position).distance_to(contact) <= limit, look + " draws shared " + layer + " at the live wound")
+		if pic == null: continue
+		var mat := pic.material_override as ShaderMaterial
+		var hot_until := float(mat.get_shader_parameter("born")) + float(mat.get_shader_parameter("lifetime")) - at
+		_check(mat.get_shader_parameter("atlas") == PILOT.bindings(PILOT.HIT, layer)["atlas"]
+			and mat.get_shader_parameter("ordnance_contact") == true and hot_until <= 0.25,
+			look + " uses the capped shared " + layer + " with no full heat after 0.25 s")
+	_check(not s._marks.is_empty(), look + " leaves a hull mark")
+	var burst_pieces := _ordnance_debris(fx, s.xf(), contact, limit, 0, look + " burst")
+	fx.now = at + 0.11
+	fx._run_later()
+	var puffs: Array = s._dmg_root.get_children().filter(func(n): return n.get_meta("metal_hit_ejecta", "") == "vapour")
+	_check(puffs.size() == 1, look + " has exactly one hull-attached puff")
+	_check(fx.get_children().all(func(n): return n.get_meta("metal_hit_ejecta", "") != "vapour"),
+		look + " has no detached vapour")
+	var puff: MeshInstance3D = puffs[0] if not puffs.is_empty() else null
+	if puff != null:
+		var mat := puff.material_override as ShaderMaterial
+		var extent: float = mat.get_shader_parameter("extent")
+		var life: float = mat.get_shader_parameter("lifetime")
+		var drift: Vector3 = mat.get_shader_parameter("velocity")
+		_check((inv * puff.global_position).distance_to(contact) <= limit, look + " smoke starts at the wound")
+		_check(extent <= s.hull.L * 0.18 + limit and life <= 1.9 and drift.length() * life <= extent * 0.35,
+			look + " smoke remains compact and drifts less than one third of its width")
+		_check(mat.get_shader_parameter("ordnance_contact") == true
+			and (mat.get_shader_parameter("metal_mote_tint") as Color).r > 0.0, look + " smoke carries the ember and soot grade")
+	# Check the late debris against a different hull pose than the original burst.
+	s.root.position += Vector3(-2.0, 3.0, 4.0)
+	s.root.rotation.y -= 0.28
+	fx.now = at + WEAP.CRIT_BEAT + 0.16
+	fx._run_later()
+	_ordnance_debris(fx, s.xf(), contact, limit, burst_pieces, look + " critical")
+	if puff != null:
+		_check((s.xf().affine_inverse() * puff.global_position).distance_to(contact) <= limit, look + " smoke follows the moving hull")
+	var gas: Array = fx.dstate.get("hit_log", []).filter(func(e): return e.what == "gas")
+	_check(gas.size() == 1, look + " has no smoke sheets or extra crit haze")
+	var counts := {}
+	var far := 0.0
+	for entry in fx.surface_origins:
+		var point: Vector3 = entry[2]
+		if detach and entry[1] == "hit flash": point = bad_point
+		var d := _distance_to_hull(faces, point)
+		far = maxf(far, d)
+		counts[entry[1]] = counts.get(entry[1], 0) + 1
+		_check(d <= limit, "%s %s misses hull by %.4f (limit %.4f)" % [look, entry[1], d, limit])
+	for kind in ["hit pop", "hit flash", "hit fireball", "hit puff", "hit debris", "hit heat"]:
+		_check(counts.has(kind), "%s logs the %s origin" % [look, kind])
+	_check(counts.get("hit flash", 0) == 1 and counts.get("hit fireball", 0) == 1 and not counts.has("hit vent"),
+		look + " has one flash and one fireball with no delayed relight")
+	fx.now = at + 2.0
+	fx._run_later()
+	if puff != null: _check(puff.is_queued_for_deletion(), look + " smoke retires within two seconds of impact")
+	print("ORDNANCE_SURFACE %s origins=%d max=%.5f margin=%.5f %s" % [look, fx.surface_origins.size(), far, limit, counts])
+	world.free()
+
+
+func _ordnance_shield(root: Node, look: String) -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	fx.manual = true
+	world.add_child(fx)
+	fx.setup({"quality": "high", "unit": 1.0, "reduce_flashing": true})
+	fx.surface_origins = []
+	var s = _ship(world, fx, look, "voidsworn")
+	var from := Vector3.UP * 30.0
+	var hd := {"shield": 10.0, "hull": 0.0, "section": "mid"}
+	var tg := WEAP._target(fx, s, s.to_world(s.hull.c), from, true, hd, -1, 1.0, {}, null, {}, true, true)
+	WEAP._impact(fx, look, 3, s, tg, fx.now, Color.WHITE, Vector3.DOWN, hd, 1.0, 0.0)
+	fx._run_later()
+	var hits: Vector4 = s._hits[s._hit_i]
+	var ripple: Vector4 = s._hitw[s._hit_i]
+	var arc_kind := "lw_shield_arc_star" if look == "star" else "lw_shield_arc_torp"
+	var arc := fx.get_node_or_null("fx_weapon_" + arc_kind) as MeshInstance3D
+	var faces: PackedVector3Array = s.hull.tm.get_faces()
+	_check(arc != null and arc.global_position.distance_to(tg["p"]) <= 0.16
+		and _distance_to_hull(faces, s.xf().affine_inverse() * tg["p"]) > s.hull.L * 0.001,
+		look + " arcs on the raised shield, not the hull")
+	_check(ripple.z > 0.0 and Vector3(hits.x, hits.y, hits.z).is_equal_approx(tg["local"]),
+		look + " sends a ripple along the bubble from the impact")
+	_check(fx.surface_origins.is_empty() and fx.pools["plate"].particles.is_empty()
+		and s._marks.is_empty() and _drawn(s._dmg_root, "pilot_kind").is_empty(), look + " shield block makes no hull wound or fire")
 	world.free()
 
 
@@ -1362,6 +1511,13 @@ func run(root: Node, unbound: bool) -> int:
 		_installed_paint(root, "V17_37", "voidsworn", SUNWARD_PLATES)
 		_installed_paint(root, "V18_51", "voidsworn", SUNWARD_PLATES)
 		_installed_paint(root, "I15_11", "ithar", 21)
+	OS.set_environment("VS_LAYER_SPLIT", "all")
+	LAYERS.reset()
+	for look in ["torp", "rockets"]:
+		_ordnance_surface(root, look, "--ordnance-detached" in OS.get_cmdline_user_args())
+		_ordnance_surface(root, look, false, true)
+	for look in ["rockets", "torp", "star"]:
+		_ordnance_shield(root, look)
 	OS.set_environment("VS_LAYER_SPLIT", old)
 	LAYERS.reset()
 	print("PILOT_LAYER_ATLAS %s: live flipbooks, 12 Sunward plates, real glass cuts, no metal line sparks, two paint swaps, %d failures" %

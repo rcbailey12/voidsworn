@@ -1,5 +1,6 @@
 extends RefCounted
 # Refs #2827. Common material and placement for the Chorus wound, tear and wet ejecta.
+const LOOK := preload("res://fx/faction_look.gd")
 const SWITCH := preload("res://fx/fx_layers.gd")
 const DIR := "res://fx/atlases/death/chorus/"
 const MAPS := {
@@ -19,6 +20,53 @@ const TISSUE := """
 vec3 tissue_albedo(vec3 deep, vec3 rim, float edge, float grain) {
 	float blend = clamp(edge * 0.76 + grain * 0.30, 0.0, 1.0);
 	return mix(deep, rim, blend) * mix(0.67, 1.04, grain);
+}
+"""
+
+# R544/R546: one section finish for kit rooms, caps, liners and debris. The caller supplies
+# the visible mesh role and the actual distance behind its opening, not a second palette.
+const SECTION_UNIFORMS := """
+uniform mat3 interior_roles;
+uniform mat3 interior_cut;
+uniform mat3 interior_hardware;
+uniform float interior_light_depth;
+uniform vec3 interior_light;
+uniform mat3 interior_prism;
+uniform float interior_roughness = 0.6;
+uniform float interior_wall_max = 0.11;
+"""
+const SECTION_DEPTH := """
+instance uniform vec4 rupture_depth_plane : instance_index(15) = vec4(0.0);
+"""
+const SECTION := """
+float section_depth(vec4 plane, vec3 p, float fallback) {
+	return dot(plane.xyz, plane.xyz) > 0.0 ? clamp(dot(plane, vec4(p, 1.0)), 0.0, 1.0) : fallback;
+}
+// Roles 0 liner, 1 deck, 2 frame, 3 cut edge. No projected structure: the cut and kit meshes supply it.
+vec3 section_colour(vec3 p, float depth, int role, mat3 roles, mat3 cut, float light_bias,
+		float wall_max, out vec4 finish) {
+	float mottle = 0.5 + 0.5 * sin(dot(p, vec3(0.47, 0.83, 0.62)) + depth * 1.7)
+		* sin(dot(p, vec3(-0.91, 0.38, 0.54)));
+	bool edge = role == 3;
+	float occlusion = mix(1.0, 0.43, depth);
+	float tint = (0.08 + 0.26 * mottle) * (1.0 - smoothstep(0.10, 0.75, depth));
+	vec3 pigment = edge ? mix(cut[2], cut[1], 0.33 + mottle * 0.24)
+		: mix(roles[min(role, 2)], cut[2], tint);
+	pigment *= (0.88 + 0.20 * mottle) * (role == 0 ? 0.34 : 1.0) * mix(0.45, 1.0, occlusion);
+	float mean_rgb = dot(pigment, vec3(0.333333));
+	pigment *= mean_rgb > wall_max ? wall_max / mean_rgb : 1.0;
+	float light_depth = mix(1.0, light_bias < 0.0 ? 1.0 - depth : depth, abs(light_bias));
+	finish = vec4(occlusion, mottle, light_depth, 1.0 - occlusion);
+	return pigment;
+}
+vec3 section_prism(vec3 p, float depth, float sheen, mat3 tints) {
+	float wave = 0.5 + 0.5 * sin(p.x * 2.4 + p.y * 1.6 + depth * 8.2);
+	vec3 a = mix(tints[0], tints[1], wave);
+	vec3 b = mix(tints[1], tints[2], wave);
+	return mix(vec3(1.0), mix(a, b, depth), 0.28 + sheen * 0.35);
+}
+vec3 section_light(vec3 light, float mask, float strength) {
+	return min(light * mask * strength, vec3(0.25));
 }
 """
 
@@ -265,20 +313,73 @@ static func enabled() -> bool:
 	return SWITCH.on("core") and SWITCH.on("debris") and SWITCH.on("scorch")
 
 
-static func palette(style: Dictionary) -> Dictionary:
-	if style.get("style") != "rupture":
+const INTERIOR_FACTIONS := ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]
+const RUPTURE_ROLES := ["tissue", "tissue_edge", "chitin", "ichor"]
+
+
+static func interior_of(faction: String) -> Dictionary:
+	return LOOK.of(faction).get("interior", {})
+
+
+static func rgb(value: Array) -> Vector3:
+	return Vector3(float(value[0]), float(value[1]), float(value[2]))
+
+
+static func role_rgb(profile: Dictionary, key: String) -> Vector3:
+	var roles: Dictionary = profile.get("roles", {})
+	return rgb(roles.get(key, roles.get(profile.get("skin", {}).get("role", "wall"), [0.055, 0.05, 0.045])))
+
+
+static func light_rgb(profile: Dictionary) -> Vector3:
+	return rgb(profile.get("cut", {}).get("light", [1.0, 0.5, 0.15]))
+
+
+static func light_colour(profile: Dictionary) -> Color:
+	var c := light_rgb(profile)
+	return Color(c.x, c.y, c.z)
+
+
+static func palette(profile: Dictionary) -> Dictionary:
+	var roles: Dictionary = profile.get("roles", {})
+	if not roles.has("tissue"):
 		return {}
-	for key in ["tissue", "tissue_edge", "chitin", "ichor"]:
-		if not style.get(key) is Color:
-			return {}
-	return style
+	var look := {}
+	for key in RUPTURE_ROLES:
+		var c := role_rgb(profile, key)
+		look[key] = Color(c.x, c.y, c.z)
+	return look
 
 
-static func bind_interior(mat: ShaderMaterial, wound: Dictionary) -> void:
-	for key: String in ["chitin", "tissue", "tissue_edge"]:
-		var param := "rupture_" + key
-		var rgb: Array = wound.get(param, [0.0, 0.0, 0.0])
-		mat.set_shader_parameter("v2_" + param, Vector3(rgb[0], rgb[1], rgb[2]))
+static func section_roles(profile: Dictionary) -> Basis:
+	return Basis(role_rgb(profile, "wall"), role_rgb(profile, "deck"), role_rgb(profile, "frame"))
+
+
+static func section_cut(profile: Dictionary) -> Basis:
+	return Basis(role_rgb(profile, "trim"), role_rgb(profile, "cut_edge"), role_rgb(profile, "scorched"))
+
+
+static func bind_interior(mat: ShaderMaterial, profile: Dictionary) -> void:
+	var cut: Dictionary = profile.get("cut", {})
+	mat.set_shader_parameter("interior_roles", section_roles(profile))
+	mat.set_shader_parameter("interior_cut", section_cut(profile))
+	mat.set_shader_parameter("interior_hardware", Basis(
+		role_rgb(profile, "machinery"), role_rgb(profile, "core"),
+		role_rgb(profile, str(profile.get("skin", {}).get("role", "wall")))))
+	mat.set_shader_parameter("interior_light_depth", float(cut.get("light_depth", 0.0)))
+	mat.set_shader_parameter("interior_light", light_rgb(profile))
+	var zones: Dictionary = profile.get("zone_tint", {})
+	mat.set_shader_parameter("interior_prism", Basis(
+		rgb(zones.get("gw_in_amber", [1.0, 1.0, 1.0])),
+		rgb(zones.get("gw_in_green", [1.0, 1.0, 1.0])),
+		rgb(zones.get("gw_in_violet", [1.0, 1.0, 1.0]))))
+	mat.set_shader_parameter("interior_roughness", float(cut.get("roughness", 0.6)))
+	mat.set_shader_parameter("interior_wall_max", float(profile.get("wall_max", 0.11)))
+
+
+static func bind_tissue(mat: ShaderMaterial, look: Dictionary, prefix := "") -> void:
+	for key in RUPTURE_ROLES:
+		var c: Color = look.get(key, Color.BLACK)
+		mat.set_shader_parameter(prefix + "rupture_" + key, Vector3(c.r, c.g, c.b))
 
 
 static func _material(fx, asset: String, gash := false) -> ShaderMaterial:

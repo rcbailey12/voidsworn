@@ -74,8 +74,14 @@ for (const [file, settings] of [[ship, ship], ...fs.readdirSync(recipe)
   }
 }
 assert(ship.includes('if not defined PC_GPU_WAIT_SECONDS set PC_GPU_WAIT_SECONDS=3600'));
-assert(Number(ship.match(/set "SHIP_IMPORT_CAP=(\d+)"/)[1]) >= 2 * 1150, 'allow twice the measured cold Godot import');
 pass('ship and recipe watchdog calls use named step caps and ship GPU admission keeps its 3600 s default');
+
+// The ship batch cap is for warm imports. The watchdog sets the floor for both cold states.
+const slotImportPolicy = source.match(/^function Get-SlotImportCeiling\([^\r\n]+\) \{([\s\S]*?)^\}/m)?.[1];
+const coldImportFloor = Number(slotImportPolicy?.match(/return \[Math\]::Max\(\$seconds, (\d+)\)/)?.[1]);
+const measuredColdImportSeconds = 1150;
+assert(coldImportFloor >= 2 * measuredColdImportSeconds, 'watchdog must allow twice the measured cold Godot import');
+pass('GPU slot cold import floor allows twice the measured cold Godot import');
 
 if (process.platform !== 'win32') {
   console.log('SKIP Windows process and file probes: Windows standing checks run them');

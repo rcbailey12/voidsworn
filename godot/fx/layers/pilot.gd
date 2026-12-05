@@ -195,6 +195,7 @@ uniform bool pilot_surface = false;
 uniform bool pilot_attached = false;
 uniform bool metal_hit_vapour = false;
 uniform bool metal_death_vapour = false;
+uniform bool ordnance_contact = false;
 uniform vec4 metal_mote_tint : source_color = vec4(0.0);
 uniform float impact_cell_end = 0.0;
 uniform bool impact_fire = false;
@@ -254,6 +255,10 @@ varying float elapsed;
 		float heat = min(sqrt(keep) * 1.13, 1.0) * cool;
 		ALBEDO = metal_fire_color(heat, mix(1.0, 0.46, softened));
 		gas.a = smoothstep(0.015, 0.38, gas.a);
+		if (ordnance_contact) {
+			ALBEDO = min(ALBEDO, vec3(1.0));
+			gas.a *= 0.76 * (1.0 - smoothstep(0.06, 0.20, elapsed));
+		}
 		if (split_fire_peak_s > 0.0) {
 			// Let the amber body swell as the gap opens. Only the dense, irregular
 			// centre goes yellow-white. Leave the rim and later rolls amber.
@@ -272,13 +277,23 @@ varying float elapsed;
 		ALBEDO = mix(vec3(1.0, 0.62, 0.27), vec3(1.0, 0.97, 0.92), hot)
 			* mix(0.65 + 2.0 * hot, 0.78, softened) * fx_gain;
 		gas.a *= 1.0 - smoothstep(mix(0.045, 0.09, softened), mix(0.10, 0.22, softened), elapsed);
+		if (ordnance_contact) {
+			ALBEDO = min(ALBEDO * mix(vec3(1.0), metal_mote_tint.rgb, 0.65), vec3(1.0));
+			gas.a *= mix(0.66, 0.22, smoothstep(0.0, 1.0 / 60.0, elapsed));
+		}
 	} else if (metal_death_vapour) {
 		ALBEDO = vec3(dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722))) * 0.45;
 		gas.a *= smoothstep(0.05, 0.18, elapsed);
 	} else if (metal_hit_vapour) {
 		float lum = dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722));
 		float heat = 1.0 - smoothstep(0.04, 0.22, elapsed);
-		ALBEDO = lum * mix(vec3(0.53), mix(vec3(1.8, 0.81, 0.35), vec3(1.15), fx_calm), heat * keep);
+		if (ordnance_contact) {
+			// Lit density inside the puff, dark soot at the edge and after ignition.
+			float ember = heat * smoothstep(0.28, 0.72, keep) * mix(1.0, 0.5, fx_calm);
+			ALBEDO = mix(vec3(0.035 + lum * 0.10), metal_mote_tint.rgb, ember);
+		} else {
+			ALBEDO = lum * mix(vec3(0.53), mix(vec3(1.8, 0.81, 0.35), vec3(1.15), fx_calm), heat * keep);
+		}
 	} else if (metal_mote_tint.a > 0.0) {
 		float lum = dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722));
 		ALBEDO = lum * metal_mote_tint.rgb / max(dot(metal_mote_tint.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.08);
@@ -296,7 +311,7 @@ static func tell_material(fx) -> ShaderMaterial:
 	return fx.mat(SEAM_TELL, 1, "", "Sunward cut tell")
 
 
-static func set_impact_cells(m: ShaderMaterial, fire: bool, src = null) -> void:
+static func set_impact_cells(m: ShaderMaterial, fire: bool, src = null, ordnance := false) -> void:
 	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, IMPACT_CROP, IMPACT_CROP))
 	m.set_shader_parameter("impact_cell_end", 6.0 if fire else 2.0)
 	m.set_shader_parameter("impact_fire", fire)
@@ -306,7 +321,13 @@ static func set_impact_cells(m: ShaderMaterial, fire: bool, src = null) -> void:
 		var row: Dictionary = src.fac.get("death", {}) if src != null else LOOK.of("voidsworn").get("death", {})
 		var mid := _fire_color(row, "fire_mid", Color(1.0, 0.48, 0.12))
 		var hot := _fire_color(row, "fire", Color(1.0, 0.9, 0.7))
-		m.set_shader_parameter("metal_fire_ramp", fire_ramp(hot, mid, _fire_color(row, "rim", mid)))
+		var rim := _fire_color(row, "rim", mid)
+		if ordnance:
+			# An explosive charge burns warm, with the struck hull colouring the edge.
+			var charge: Dictionary = LOOK.of("voidsworn")["death"]
+			hot = _fire_color(charge, "fire", hot).lerp(hot, 0.25)
+			mid = _fire_color(charge, "fire_mid", mid).lerp(mid, 0.35)
+		m.set_shader_parameter("metal_fire_ramp", fire_ramp(hot, mid, rim))
 	var uv: Array = event(HIT)["origin_uv"]
 	m.set_shader_parameter("pilot_origin", Vector2(uv[0], uv[1]))
 
@@ -368,6 +389,7 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	m.set_shader_parameter("pilot_attached", attached and not surface)
 	m.set_shader_parameter("metal_hit_vapour", metal_hit_ejecta and layer == "smoke")
 	m.set_shader_parameter("metal_death_vapour", death_blast and layer == "smoke")
+	m.set_shader_parameter("ordnance_contact", false)
 	m.set_shader_parameter("metal_mote_tint", Color.TRANSPARENT)
 	m.set_shader_parameter("impact_cell_end", 0.0)
 	m.set_shader_parameter("impact_fire", false)
@@ -394,11 +416,13 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 ## The shared baked flash and hot fireball. Width is the cropped card, which
 ## is also the footprint the caller books before either layer can go bright.
 static func impact_blast(fx, s, p: Vector3, n: Vector3, at: float, width: float, pixels: float,
-		life: float, soft: bool, fire: bool, frame, anchor: Node3D = null, death := false) -> MeshInstance3D:
+		life: float, soft: bool, fire: bool, frame, anchor: Node3D = null, death := false, ordnance := false) -> MeshInstance3D:
 	var pic := draw(fx, HIT, "core" if fire else "flash", p, n, at, width, life,
 		3.8 if fire else 4.2, pixels, soft, s, anchor, Vector3.ZERO, frame, true, death)
 	if pic != null:
-		set_impact_cells(pic.material_override as ShaderMaterial, fire, s)
+		var mat := pic.material_override as ShaderMaterial
+		mat.set_shader_parameter("ordnance_contact", ordnance)
+		set_impact_cells(mat, fire, s, ordnance)
 	return pic
 
 
@@ -564,17 +588,20 @@ static func _scrap_data(fx, part: Node3D, source, spec: Dictionary, card_length:
 	if patch.is_empty():
 		patch = FRAGMENTS.paint_patch(source, source.hull.c, Vector3.UP)
 	if patch.is_empty(): return {}
-	var inside_src: Material = interior_source if interior_source != null else patch.get("source")
-	if inside_src == null: inside_src = patch["material"]
-	var inside: Material = fx.wreck_interior(inside_src, source.faction, l)
+	# A hollow card has no authored room to borrow. Use the same kit profile, never the exterior
+	# patch (which is for the outside chart only and carries no interior role).
+	var inside: Material = fx.wreck_interior(interior_source, source.faction, l)
+	var bounds: AABB = mi.mesh.get_aabb()
+	var inverse_depth := 1.0 / maxf(bounds.size.y, 0.001)
+	var depth := Vector4(0.0, -inverse_depth, 0.0, bounds.end.y * inverse_depth)
 	# The forked lattice rib is structure, not a pane. Projecting a window's
 	# emission dye onto that narrow crown made it a solid amber L.
 	if spec["rib"]:
-		return {"mesh": mi.mesh, "surface": inside_src, "skin": inside, "uv": PackedVector2Array(), "interior": inside}
+		return {"mesh": mi.mesh, "surface": interior_source, "skin": inside, "uv": PackedVector2Array(), "interior": inside, "depth": depth}
 	var texel_scale := l * SCRAP_LENGTH * float(spec["scale"]) / card_length if source.faction == "ithar" else 0.0
 	var mesh := _painted_mesh(mi.mesh, patch, texel_scale)
 	if mesh == null: return {}
-	return {"mesh": mesh, "surface": patch["material"], "skin": _cold_shell(patch["material"]), "uv": patch["uv"], "interior": inside}
+	return {"mesh": mesh, "surface": patch["material"], "skin": _cold_shell(patch["material"]), "uv": patch["uv"], "interior": inside, "depth": depth}
 
 
 static func _mount_scrap(data: Dictionary) -> MeshInstance3D:
@@ -587,6 +614,7 @@ static func _mount_scrap(data: Dictionary) -> MeshInstance3D:
 	part.set_meta("pilot_paint_uv", data["uv"])
 	part.set_meta("pilot_paint_source", data["surface"])
 	part.set_meta("pilot_interior", data["interior"])
+	part.set_instance_shader_parameter(&"rupture_depth_plane", data["depth"])
 	return part
 
 
@@ -678,7 +706,7 @@ static func cache_fallback_finish(fx, source) -> void:
 		source.set_meta("pilot_fallback_finish", fx.wreck_interior(inside, source.faction, source.hull.L))
 
 
-# An unprepared chip only needs a representative finish, not a UV patch.
+# The physical fallback still follows the hull's finish, including an unpainted outer face.
 static func _shell_source(source) -> Material:
 	for mi: MeshInstance3D in source.meshes:
 		if not is_instance_valid(mi) or mi.mesh == null: continue

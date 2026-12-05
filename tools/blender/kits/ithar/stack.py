@@ -437,6 +437,7 @@ def setup(kit):
         'gw_pearl': pearl(), 'gw_silver': silver(), 'gw_mosaic': mosaic(), 'gw_tip': tip(), 'gw_lance': lance_pearl(),
         'gw_gem_amber': gem('gw_gem_amber', PANEL['amber']), 'gw_gem_violet': gem('gw_gem_violet', PANEL['violet']),
         'gw_gem_green': gem('gw_gem_green', PANEL['green']),
+        'gw_prism_lens': gem('gw_prism_lens', PANEL['violet'], .22),
         # the grown optic's root: the same stone, dimmer, so the lens reads as the bright point on it
         'gw_root_amber': gem('gw_root_amber', PANEL['amber'], 0.7), 'gw_root_violet': gem('gw_root_violet', PANEL['violet'], 0.7),
         'gw_root_green': gem('gw_root_green', PANEL['green'], 0.7),
@@ -503,6 +504,7 @@ DECALS = ()
 GLOW = {
     'gw_gem_amber': (PANEL['amber'], LOOK['gem']['emission']), 'gw_gem_violet': (PANEL['violet'], LOOK['gem']['emission']),
     'gw_gem_green': (PANEL['green'], LOOK['gem']['emission']),
+    'gw_prism_lens': (PANEL['violet'], .22),
     'gw_drive': ((0.62, 0.42, 1.0), 0.45), 'gw_drive_cut': ((0.78, 0.62, 1.0), 0.7), 'gw_drive_core': ((0.80, 0.62, 1.0), 0.9),
     'gw_tip': (LOOK['tip']['base'], 4.0),
     'gw_light': (LIGHT, 1.4),
@@ -692,6 +694,11 @@ def surface_layers(c, zone, tiles):
             # No per-cell emission noise or sparkle. Bounded smooth light through the leaf.
             transmit = {'G1': .85, 'G2': .31, 'G3': .90, 'G4': .045, 'G5': .43}[variant]
             energy = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', glow, lead.outputs[0]), transmit / EMISSIVE_STRENGTH)
+            if satin and variant == 'G3' and _os.path.basename(_os.environ.get('R209_SHIP', '')) == 'ithar_GP1.json':
+                # ORM already carries geometry AO. Keep stored light from filling the same contact shadow.
+                # Only the low-AO joins dim; the tint, saturation and open glass stay on G3s.
+                contact = ramp(nt, c.ao, .93, .42)
+                energy = math_(nt, 'MULTIPLY', energy, math_(nt, 'SUBTRACT', 1., math_(nt, 'MULTIPLY', .42, contact)))
         else:
             sp = node(nt, 'ShaderNodeTexVoronoi', voronoi_dimensions='3D'); sp.inputs['Scale'].default_value = cells_per_length() * 3.1
             nt.links.new(c.pos, sp.inputs['Vector'])
@@ -785,7 +792,7 @@ def glow_material(zone, hull=False):
     m = bpy.data.materials.new(f'ithar_glow_{zone}'); m.use_nodes = True
     b = m.node_tree.nodes.get('Principled BSDF')
     b.inputs['Base Color'].default_value = (*(v * 0.3 for v in rgb), 1)
-    b.inputs['Roughness'].default_value = 0.08
+    b.inputs['Roughness'].default_value = 0.18 if zone == 'gw_prism_lens' else 0.08
     b.inputs['Emission Color'].default_value = (*rgb, 1); b.inputs['Emission Strength'].default_value = power
     m['ps_glow'] = 1; m['authored_look'] = 1
     if hull:

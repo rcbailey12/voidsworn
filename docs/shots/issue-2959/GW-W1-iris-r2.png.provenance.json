@@ -1,0 +1,57 @@
+{
+  "source_commit": "61f346e28a350e77ee114b87200ebef861f60c64",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "GW-W1-iris-r2.png",
+  "date": "2026-12-04T21:29:12Z",
+  "sources": [
+    {
+      "source_commit": "61f346e28a350e77ee114b87200ebef861f60c64",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    552,
+    720
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "60ec7402dc57b9def9dbb34d4f61bf3d01316131c8dd2253b824cc9295bd271d"
+  ],
+  "stamp_template_sha256": "60ec7402dc57b9def9dbb34d4f61bf3d01316131c8dd2253b824cc9295bd271d",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAYAAAB6USimAAAB0ElEQVR4nO3WoQHAIADAMMYBqNn9fyZ4HlhFckFln/V+ewAAhMy/AwAAbgYFAMgxKABAjkEBAHIMCgCQY1AAgByDAgDkGBQAIMegAAA5BgUAyDEoAECOQQEAcgwKAJBjUACAHIMCAOQYFAAgx6AAADkGBQDIMSgAQI5BAQByDAoAkGNQAIAcgwIA5BgUACDHoAAAOQYFAMgxKABAjkEBAHIMCgCQY1AAgByDAgDkGBQAIMegAAA5BgUAyDEoAECOQQEAcgwKAJBjUACAHIMCAOQYFAAgx6AAADkGBQDIMSgAQI5BAQByDAoAkGNQAIAcgwIA5BgUACDHoAAAOQYFAMgxKABAjkEBAHIMCgCQY1AAgByDAgDkGBQAIMegAAA5BgUAyDEoAECOQQEAcgwKAJBjUACAHIMCAOQYFAAgx6AAADkGBQDIMSgAQI5BAQByDAoAkGNQAIAcgwIA5BgUACDHoAAAOQYFAMgxKABAjkEBAHIMCgCQY1AAgByDAgDkGBQAIMegAAA5BgUAyDEoAECOQQEAcgwKAJBjUACAHIMCAOQYFAAgx6AAADkGBQDIMSgAQI5BAQByDAoAkGNQAIAcgwIA5BgUACDHoAAAo+YAwQgCAnUkaZsAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "656293c0db907662f3550d53de895d3a46d417d29ecbba32fe761331150e206b",
+  "concept": {
+    "label": "concept, not in game",
+    "issue": 2959,
+    "run": 2,
+    "generator": "Codex built-in image generation",
+    "reference": {
+      "pull_request": 2921,
+      "relay": "pc-out-2914r4",
+      "path": "out_20261204_r4_58642893/frames/after_intact_I15_11__c26.png",
+      "sha256": "b05c0d2b3650694f48efdea195b17a05107699165300fd86b9c3eb2a398293ea"
+    },
+    "studies": [
+      {
+        "study": "iris",
+        "prompt": "Stylized-concept close-up edit from the attached approved I15_11 cam 26 ship image, a fictional glass sci-fi spacecraft. Three equal side-by-side close-ups on dark starfield, identical scale and camera. Keep the two visible bow tips aimed down-left, and behind them the original opaque nacre ribs, silver edges, and inlaid mosaic amber, green, violet panes. Do not redesign the hull. Replace both old long crystal spikes with smooth rounded pearl end closures exactly at their roots. Show ONE new fixed forward lance shared between both tips: a small pearl web spans the tips, with a flush camera shutter set in its forward face looking down-left, no outward barrel, no raised ring. Three states of the exact same geometry: LEFT the shutter is CLOSED as a spiral of overlapping nacre blades, unlit; CENTER the shutter is still closed and narrow violet/amber light is running forward along the existing stained-glass seams from both sides toward it, not all over the panels; RIGHT the blades are OPEN as a shallow aperture with a defined luminous smooth opaque violet optic inside emitting a single narrow beam straight along the bow axis down-left. No pivot or off-axis beam, no turret, no cut crystal, no silver metal other than edge finish. Shot as a realistic close-up of a built object, not an illustration. No text and no titles. Three vertical equal columns, so that each state can be cropped independently. Parts under discussion are centrally framed in each column.",
+        "sha256": "18a71bb88398e4821eda7b690b65f67e78d2ffc5aafbcc1360684703d308fb97"
+      }
+    ]
+  }
+}

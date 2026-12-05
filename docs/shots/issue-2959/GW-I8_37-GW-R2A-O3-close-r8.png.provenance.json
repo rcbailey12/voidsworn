@@ -1,0 +1,129 @@
+{
+  "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "pre-merge capture",
+  "schema": 1,
+  "picture_name": "GW-I8_37-GW-R2A-O3-close-r8.png",
+  "date": "2026-12-04T22:58:00Z",
+  "sources": [
+    {
+      "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "GW-I8_37-GW-R2-O3-close-r7.png",
+      "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:40:04Z",
+      "image_sha256": "eb8a14732dad415dd22fa434a229ac5c80210492a939fc0326f193aeafcf4c1d",
+      "sources": [
+        {
+          "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    622,
+    504,
+    720
+  ],
+  "strip_size": [
+    504,
+    98
+  ],
+  "strip_sha256": [
+    "374f7708f39f6dc9f56a3adcc0ad8adf67951bc23b2ff8319f3f1b12b60f042a"
+  ],
+  "stamp_template_sha256": "374f7708f39f6dc9f56a3adcc0ad8adf67951bc23b2ff8319f3f1b12b60f042a",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAfgAAABiCAIAAAAzwFa5AAABeklEQVR4nO3UMQ0AIQDAQHgJLKz4V/kqCElzp6BT59pnAND1vQ4A4C6jB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gNH2AzvDAQ029UbiAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "4e26200ea70cf4b4d2ed28a1b3bb0fd31f174fbd9ef9236d7b16b71b3f1694cf",
+  "concept_source": {
+    "method": "Built-in Codex ImageGen edit assembled as a review sheet. Swatches are pixel crops, not rendered material tests.",
+    "socket": "O3",
+    "reference": "GW-I8_37-GW-R2-O3-close-r7.png",
+    "variant": "Two ribbons lift and wrap around the recessed emitter eye.",
+    "generation_input_sha256": "e1852218842684ab6012022685acba5407cf5712e13b0ce08b81322e4738634e",
+    "swatches": [
+      {
+        "bearing_degrees": 0,
+        "hull_center_px": [
+          155,
+          234
+        ],
+        "hull_crop_size_px": [
+          54,
+          18
+        ],
+        "concept_center_px": [
+          315,
+          319
+        ],
+        "concept_crop_size_px": [
+          68,
+          22
+        ],
+        "hull_sample_luma": 214.3,
+        "concept_sample_luma": 206.6
+      },
+      {
+        "bearing_degrees": 48,
+        "hull_center_px": [
+          632,
+          234
+        ],
+        "hull_crop_size_px": [
+          54,
+          18
+        ],
+        "concept_center_px": [
+          917,
+          303
+        ],
+        "concept_crop_size_px": [
+          68,
+          22
+        ],
+        "hull_sample_luma": 214.3,
+        "concept_sample_luma": 192.3
+      },
+      {
+        "bearing_degrees": -48,
+        "hull_center_px": [
+          1109,
+          234
+        ],
+        "hull_crop_size_px": [
+          54,
+          18
+        ],
+        "concept_center_px": [
+          1470,
+          310
+        ],
+        "concept_crop_size_px": [
+          68,
+          22
+        ],
+        "hull_sample_luma": 214.3,
+        "concept_sample_luma": 185.6
+      }
+    ]
+  }
+}

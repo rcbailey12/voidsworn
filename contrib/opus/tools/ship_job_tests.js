@@ -106,6 +106,11 @@ assert.equal(tailLines[cache - 1], 'if defined FAILED goto finish_failed');
 assert.deepEqual(tailLines.slice(cache + 2, cache + 12), ['call :slot_cleanup', 'if defined FAILED goto finish_failed',
   'echo done PASS %DATE% %TIME% >> "%RES%"', 'echo all done >> "%RES%"', 'exit /b 0', ':finish_failed', 'call :slot_cleanup',
   'echo done FAILED: %FAILED% %DATE% %TIME% >> "%RES%"', 'echo all done >> "%RES%"', 'exit /b 1']);
+const stageSection = lines.slice(lines.indexOf(':stage')).join('\n');
+assert.match(stageSection, /call :begin_slot_install[\s\S]+call "%C%\\tools\\recipe\\%1\.bat"[\s\S]+slotwrite "%SHIP_SLOT%" end stage7/);
+const sealed = tailLines.findIndex(l => /slotwrite "%SHIP_SLOT%" saved stage7/.test(l));
+assert(sealed > install && sealed < cache && sealed < tailLines.findIndex(l => /slotrelease "%SHIP_SLOT%"/.test(l)),
+  'the saved install is verified after copying and before releasing the slot');
 const start = code.findIndex(l => /^echo start /.test(l.s));
 const subs = code.findIndex(l => l.s === ':ship');
 assert(/call "%J%\\ship_job_running\.bat"\s+if errorlevel 1 \(\s+endlocal & [^\n]*exit \/b 1\s+\)\s+endlocal & [^\n]*exit \/b 0/.test(text),
@@ -253,6 +258,11 @@ if (process.platform === 'win32') {
     fs.writeFileSync(path.join(tmp, 'slot-tmo-original.bat'), 'original\r\n');
     const helper = path.join(tmp, 'slot-helper.ps1');
     fs.writeFileSync(helper, `if ($args[0] -eq 'ship-slot-cache') { Write-Output 'checked cache retention'; exit 0 }
+      if ($args[0] -eq 'slotwrite' -and $args[2] -eq 'saved') {
+        Write-Output 'saved install verification called'
+        if ($env:TEST_SEAL_FAIL) { exit 1 }
+        exit 0
+      }
       throw 'unexpected request for a slot'`);
     const runCase = (name, extra, before = []) => {
       const o = path.join(tmp, name);
@@ -260,6 +270,7 @@ if (process.platform === 'win32') {
       const probe = path.join(tmp, name + '.bat');
       const head = ['@echo off', 'setlocal', `set "O=${o}"`, 'set "RES=%O%\\result.txt"', `set "RECIPE=${recipe}"`,
         `set "SHIP_SLOT=${path.join(o, 'lease')}"`, 'set "C="', 'set "TMO_COPY="', 'set "PAINT_STAGED="',
+        'set "TEST_SEAL_FAIL="',
         `set "J=${tmp}"`, `set "OJ_HEAD=${helper}"`, `set "SLOT_COMMON=${helper}"`,
         'set "SHIP=ithar_GP1"', 'set "CODE=G1"', 'set "STAGES=1_concept_in 7_export"', `set "START_TICKS=${ticks}"`, ...extra];
       fs.writeFileSync(probe, [...head, ...before, ...section].join('\r\n') + '\r\n');
@@ -295,7 +306,15 @@ if (process.platform === 'win32') {
     assert.equal(passed1516.status, 0, passed1516.res);
     assert(fs.existsSync(path.join(passed1516.o, 'recipe', 'export', 'G1', 'G1.glb')), "this run's export is collected");
     assert.equal(fs.readFileSync(path.join(passed1516.o, 'installed', 'G1', 'G1.glb'), 'utf8'), 'checked install');
-    assert.match(passed1516.res, /checked cache retention[\s\S]*done PASS/);
+    assert.match(passed1516.res, /saved install verification called[\s\S]*checked cache retention[\s\S]*done PASS/);
+    const failedInstall = runCase('stage7_failed', ['set "STAGES_RAN=1"', 'set "FAILED=a stage (see the SKIPPED line above)"']);
+    assert.equal(failedInstall.status, 1, failedInstall.res);
+    assert.match(failedInstall.res, /done FAILED: a stage/);
+    assert.doesNotMatch(failedInstall.res, /saved install verification called/);
+    const failedSeal = runCase('save_verify_failed', ['set "STAGES_RAN=1"', 'set "TEST_SEAL_FAIL=1"', `set "C=${repo}"`]);
+    assert.equal(failedSeal.status, 1, failedSeal.res);
+    assert.match(failedSeal.res, /saved install verification called[\s\S]*done FAILED: could not verify the saved install/);
+    assert.equal(failedSeal.res.match(/saved install verification called/g).length, 1);
     const cleanup = ['set "STAGES_RAN=1"', `set "C=${repo}"`, `set "TEMP=${tmp}"`, `set "TMO=${live}"`, 'set "TMO_COPY=1"'];
     fs.copyFileSync(live, watchdog);
     const restored = runCase('restore_watchdog', cleanup);

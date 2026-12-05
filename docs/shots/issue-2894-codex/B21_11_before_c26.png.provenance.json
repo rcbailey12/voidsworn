@@ -1,0 +1,642 @@
+{
+  "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+  "source_commit_date": "2026-12-04T01:36:31Z",
+  "source_diff_sha256": "",
+  "source_dirty": false,
+  "stage": "pre-merge capture",
+  "schema": 1,
+  "picture_name": "B21_11_before_c26.png",
+  "date": "2026-12-04T05:04:31Z",
+  "sources": [
+    {
+      "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+      "source_commit_date": "2026-12-04T01:36:31Z",
+      "source_diff_sha256": "",
+      "source_dirty": false,
+      "stage": "installed in game"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "B21_11_finalists.png",
+      "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T04:15:38Z",
+      "image_sha256": "0cf9b4b1971b1fdb14233167d2b7650f7aa1d2fdd6d5fc57dc9bafcd1d25d72e",
+      "sources": [
+        {
+          "source_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+          "source_commit_date": "2026-12-04T01:36:31Z",
+          "source_diff_sha256": "",
+          "source_dirty": false,
+          "stage": "installed in game"
+        }
+      ],
+      "source_commit_date": "2026-12-04T01:36:31Z"
+    }
+  ],
+  "stamp_box": [
+    0,
+    637,
+    270,
+    686
+  ],
+  "strip_size": [
+    270,
+    49
+  ],
+  "strip_sha256": [
+    "8585eac6f4400b1dd3a80903a4b1df19e3ab96507255930a034430fa5914f67b"
+  ],
+  "stamp_template_sha256": "8585eac6f4400b1dd3a80903a4b1df19e3ab96507255930a034430fa5914f67b",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAQ4AAAAxCAIAAACkiNA+AAAAoklEQVR4nO3VMREAIAADMUADGzP+LSKBF5DMXf8697kD+FnfBSAVqLwKJFKBRCqQSAUSqUAiFUikAolUIJEKJFKBRCqQSAUSqUAiFUikAolUIJEKJFKBRCqQSAUSqUAiFUikAolUIJEKJFKBRCqQSAUSqUAiFUikAolUIJEKJFKBRCqQSAUSqUAiFUikAolUIJEKJFKBRCqQSAUSqUAiFRjFA0ToALbbK1FmAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "4798dcf198be1c3ff8a10ca35cf4447ab4eb6b7337cc3fa9422a8e83439163b9",
+  "contact_review": {
+    "variant": "C1+A3b",
+    "camera": 26,
+    "parent_crop": [
+      4004,
+      82,
+      4734,
+      622
+    ],
+    "recipe_commit": "2d0c41e2bdeb78fddc8877b67567023758cd4396",
+    "rendered_game_commit": "9563f51030e6aacb3842b73e0f47bdeb07417503",
+    "checked_export": {
+      "recipe_commit": "2d0c41e2bdeb78fddc8877b67567023758cd4396",
+      "variant": "C1+A3b",
+      "code": "B21_11",
+      "files": {
+        "B21_11.glb": "8ba30d78f4368dd3be4e4cbeb22dbfc6431eceb617d49a203d3d8f87e599c8a8",
+        "B21_11_base.jpg": "f0aecbb932c01039eb44ece6f46eb427edb1e575847c1a50f27cc51379e1f3f9",
+        "B21_11_emission.jpg": "a72c4865d09443cdbcd887fc15942c904a888721bad7c17d3283b626f185b694",
+        "B21_11_inside_bone_5fe29214_base.jpg": "12a970ebb856338f7d5245eca9228d8d252ffc1905de03357d91c38dfa9be226",
+        "B21_11_inside_bone_5fe29214_normal.png": "8d8217d076c44b4b2f7cb6d607609378867a9f03fd51d8bcafbe94a13ed469d6",
+        "B21_11_inside_bone_5fe29214_orm.png": "6f50cfcf76c12100dd7fb9407d0b22c82fa1c4f1c54631f96c02c3182c36171e",
+        "B21_11_inside_flesh_db5ef8ee_base.jpg": "38dcf3cefbd1dce9dac2533310d23bddce63e098ac336608eddefdfa7b8287e7",
+        "B21_11_inside_flesh_db5ef8ee_normal.png": "fe6efe2b8fc01972adca9a0077612d877b4a435b7b1161833c5e3962fff4ac20",
+        "B21_11_inside_flesh_db5ef8ee_orm.png": "fa853255728f075af891e19df293405db46fbaecc4372af7794a0776269fb2e9",
+        "B21_11_inside_flesh_e72372ff_base.jpg": "f08c9f75edde4fa22c7274e61e378143188b0688770e32e45706879ff0dd6ecc",
+        "B21_11_inside_flesh_e72372ff_emission.jpg": "f343818dafc34a48f3bb9cdb96a5031dac875d568d0c908a61d8fb6e78d02d1c",
+        "B21_11_inside_flesh_e72372ff_normal.png": "0f170ee7b571a39407acb96ee9dda774b73ef90549581e27fcd8804ac686cb32",
+        "B21_11_inside_flesh_e72372ff_orm.png": "c047fb0ca1f3c1017666d41a819f988a96a3439c21f458434138ecf5947b2c1c",
+        "B21_11_normal.png": "247c4b2c0767c632a59e808e584073a6112347d30ad775ac2422d7bea6e9dfd5",
+        "B21_11_orm.png": "533e9c4b848ccd36d65ae03c9caa2c3c63a74b39f92a60390a6b6f23ad09cae4",
+        "B21_11_parts_base.jpg": "3c772bada121b92b5aec17f5f4a3468ae2e222fde530587ccb3e69f9032f4349",
+        "B21_11_parts_normal.png": "fda536b9c7fe9e25986dfbac75d6e53f8c668eb921f4b3484dbefb3fb2adee0f",
+        "B21_11_parts_orm.png": "7ee06832c344f52b6e4311577781560e69912f79fb4254084f3f7a8e4c443d08"
+      },
+      "geometry_sha256": "c5a47c927d53772293b97804c34fd1067db24ec32642d211b1c0b35b2c1d3d2d",
+      "hard_points": [
+        {
+          "name": "hp_w1_bioplasma_F_0",
+          "p": [
+            0.43483,
+            0.08408,
+            -0.0193
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "gun",
+          "size": "S",
+          "arc": "F",
+          "arc_deg": 30,
+          "slot": 1,
+          "weapon": "bioplasma",
+          "radius": 0.03955970427757977,
+          "socket": "M1"
+        },
+        {
+          "name": "hp_w1_bioplasma_F_1",
+          "p": [
+            0.43483,
+            -0.08408,
+            -0.0193
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "gun",
+          "size": "S",
+          "arc": "F",
+          "arc_deg": 30,
+          "slot": 1,
+          "weapon": "bioplasma",
+          "radius": 0.03955970427757977,
+          "socket": "M2"
+        },
+        {
+          "name": "hp_w0_tendril_T_0",
+          "p": [
+            -0.27959,
+            0.13507,
+            0.31396
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "gun",
+          "size": "S",
+          "arc": "T",
+          "arc_deg": 135,
+          "slot": 0,
+          "weapon": "tendril",
+          "radius": 0.002412177090096328,
+          "socket": "T1"
+        },
+        {
+          "name": "hp_w0_tendril_T_1",
+          "p": [
+            -0.25948,
+            0.08209,
+            0.29732
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "gun",
+          "size": "S",
+          "arc": "T",
+          "arc_deg": 135,
+          "slot": 0,
+          "weapon": "tendril",
+          "radius": 0.002412177090096328,
+          "socket": "T1"
+        },
+        {
+          "name": "hp_w0_tendril_T_2",
+          "p": [
+            -0.2417,
+            -0.01959,
+            0.294
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "gun",
+          "size": "S",
+          "arc": "T",
+          "arc_deg": 135,
+          "slot": 0,
+          "weapon": "tendril",
+          "radius": 0.002412177090096328,
+          "socket": "T1"
+        },
+        {
+          "name": "hp_eng_0",
+          "p": [
+            -0.38595,
+            0.03581,
+            0.0193
+          ],
+          "fwd": [
+            -1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "engine",
+          "radius": 0.012302103159491273,
+          "engine": "E1"
+        },
+        {
+          "name": "hp_eng_1",
+          "p": [
+            -0.38595,
+            0.03581,
+            -0.01654
+          ],
+          "fwd": [
+            -1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "engine",
+          "radius": 0.012302103159491273,
+          "engine": "E6"
+        },
+        {
+          "name": "hp_eng_2",
+          "p": [
+            -0.38595,
+            0.0,
+            0.03722
+          ],
+          "fwd": [
+            -1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "engine",
+          "radius": 0.012302103159491273,
+          "engine": "E2"
+        },
+        {
+          "name": "hp_eng_3",
+          "p": [
+            -0.38595,
+            -0.0,
+            -0.03446
+          ],
+          "fwd": [
+            -1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "engine",
+          "radius": 0.012302103159491273,
+          "engine": "E5"
+        },
+        {
+          "name": "hp_eng_4",
+          "p": [
+            -0.38595,
+            -0.03581,
+            0.0193
+          ],
+          "fwd": [
+            -1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "engine",
+          "radius": 0.012302103159491273,
+          "engine": "E3"
+        },
+        {
+          "name": "hp_eng_5",
+          "p": [
+            -0.38595,
+            -0.03581,
+            -0.01654
+          ],
+          "fwd": [
+            -1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "engine",
+          "radius": 0.012302103159491273,
+          "engine": "E4"
+        },
+        {
+          "name": "hp_breach_0",
+          "p": [
+            0.27572,
+            0.20756,
+            0.01635
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.4024,
+            0.9111,
+            0.0891
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "breach",
+          "radius": 0.0,
+          "section": "prow",
+          "side": "P",
+          "clear": 0.0536
+        },
+        {
+          "name": "hp_breach_1",
+          "p": [
+            0.08269,
+            -0.16134,
+            -0.12272
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0782,
+            -0.6585,
+            -0.7485
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "breach",
+          "radius": 0.0,
+          "section": "mid",
+          "side": "S",
+          "clear": 0.0311
+        },
+        {
+          "name": "hp_breach_2",
+          "p": [
+            -0.09685,
+            0.10358,
+            -0.1112
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            -0.2958,
+            0.566,
+            -0.7695
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "breach",
+          "radius": 0.0,
+          "section": "mid",
+          "side": "P",
+          "clear": 0.032
+        },
+        {
+          "name": "hp_breach_3",
+          "p": [
+            -0.28992,
+            -0.0585,
+            -0.03898
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            -0.3584,
+            -0.7788,
+            -0.5148
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "breach",
+          "radius": 0.0,
+          "section": "eng",
+          "side": "S",
+          "clear": 0.0327
+        },
+        {
+          "name": "hp_core",
+          "p": [
+            0.04135,
+            0.0,
+            -0.00345
+          ],
+          "fwd": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "core"
+        },
+        {
+          "name": "hp_rcs_0",
+          "p": [
+            0.31375,
+            0.16285,
+            -0.09654
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "rcs",
+          "side": "P",
+          "radius": 0.0
+        },
+        {
+          "name": "hp_rcs_1",
+          "p": [
+            0.31375,
+            -0.16025,
+            -0.09507
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "rcs",
+          "side": "S",
+          "radius": 0.0
+        },
+        {
+          "name": "hp_rcs_2",
+          "p": [
+            -0.27272,
+            0.07629,
+            0.02135
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "rcs",
+          "side": "P",
+          "radius": 0.0
+        },
+        {
+          "name": "hp_rcs_3",
+          "p": [
+            -0.27272,
+            -0.07505,
+            0.02113
+          ],
+          "fwd": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "rcs",
+          "side": "S",
+          "radius": 0.0
+        },
+        {
+          "name": "hp_board_0",
+          "p": [
+            0.05484,
+            0.18815,
+            0.01748
+          ],
+          "fwd": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "board",
+          "side": "P",
+          "radius": 0.0
+        },
+        {
+          "name": "hp_board_1",
+          "p": [
+            0.05484,
+            -0.22361,
+            0.02079
+          ],
+          "fwd": [
+            0.0,
+            -1.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "frame": "ship (x bow, y port, z up)",
+          "kind": "board",
+          "side": "S",
+          "radius": 0.0
+        }
+      ],
+      "weapons": [
+        {
+          "slot": 0,
+          "weapon": "tendril",
+          "arc": "T",
+          "hard_points": [
+            "hp_w0_tendril_T_0",
+            "hp_w0_tendril_T_1",
+            "hp_w0_tendril_T_2"
+          ]
+        },
+        {
+          "slot": 1,
+          "weapon": "bioplasma",
+          "arc": "F",
+          "hard_points": [
+            "hp_w1_bioplasma_F_0",
+            "hp_w1_bioplasma_F_1"
+          ]
+        }
+      ],
+      "triangles": 291348,
+      "coverage": {
+        "bow": 98.8,
+        "mid": 100.0,
+        "stern": 100.0,
+        "belly": 99.3
+      },
+      "stage": "variant bake, not installed"
+    }
+  }
+}

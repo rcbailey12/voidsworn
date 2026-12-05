@@ -93,16 +93,8 @@ static func clear_static() -> void:
 
 
 # Shared by live hulls, wreck backs and slag. Stable embers, never lit compartments.
-const BURNT := """
+const SCORCH_GRAIN := """
 float burnt_hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
-vec3 hull_inside(vec3 Pe, vec3 D, float depth, vec3 cell, float heat, vec3 glow, float tm) {
-	vec3 q = Pe / max(abs(cell), vec3(0.001));
-	float grain = burnt_hash(floor(q * 23.0));
-	float ember = smoothstep(0.982, 1.0, grain);
-	float occlusion = exp(-clamp(depth / max(abs(cell.x), 0.001), 0.0, 20.0));
-	return clamp(vec3(0.004, 0.003, 0.0025) * (0.65 + grain * 0.35)
-		+ vec3(0.16, 0.032, 0.006) * ember * clamp(heat, 0.0, 1.0) * (0.25 + occlusion * 0.75), 0.0, 0.2);
-}
 """
 
 const MOUTHS := 64
@@ -212,8 +204,6 @@ uniform float fx_scorch_heat = 0.0;
 uniform vec3 fx_scorch_col = vec3(1.0, 0.30, 0.05);   // R367: the scorch heat in the faction's death colour
 uniform int fx_v2 = -1;   // R416 Wounds V2: the faction's wound kind (0 Sunward .. 5 Eclipse); -1 off
 uniform float fx_v2_soot = 1.0;
-uniform vec3 fx_v2_lift = vec3(0.3);
-uniform vec3 fx_v2_accent = vec3(1.0, 0.5, 0.15);
 varying vec3 fx_hull_p;
 varying vec3 fx_hull_n;
 float fx_scorch_at(vec3 p) {
@@ -365,6 +355,7 @@ static func damage_material(src: Material, frame: Transform3D, mouths: Dictionar
 			mat.set_shader_parameter(param, value)
 	mat.set_meta("fx_hull_source", src)
 	mat.set_shader_parameter("fx_organic", organic)
+	RUPTURE.bind_interior(mat, RUPTURE.interior_of("chorus" if organic else "voidsworn"))
 	mat.set_shader_parameter("fx_burnt_cell", Vector3.ONE * maxf(L * 0.05, 0.001))
 	if not fixed_wreck:
 		set_damage_pose(mat, frame, mouths)
@@ -409,10 +400,7 @@ static func set_v2(mat: ShaderMaterial, wv: Dictionary) -> void:
 		return
 	mat.set_shader_parameter("fx_v2", int(wv.get("kind", 0)))
 	mat.set_shader_parameter("fx_v2_soot", float(wv.get("soot_weight", 1.0)))
-	for k in [["interior_lift", "fx_v2_lift"], ["interior_accent", "fx_v2_accent"]]:
-		var v = wv.get(k[0])
-		if v is Array and (v as Array).size() >= 3:
-			mat.set_shader_parameter(k[1], Vector3(float(v[0]), float(v[1]), float(v[2])))
+	RUPTURE.bind_interior(mat, wv.get("interior", {}))
 
 
 static func set_damage_pose(mat: ShaderMaterial, frame: Transform3D, mouths: Dictionary) -> void:
@@ -453,14 +441,15 @@ static func _damage_code(source: String, disable_fog := false, fixed_wreck := fa
 		code = code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode cull_disabled;")
 	# Issue 2199: the live flicker rides on the mesh, so it does not dirty the damage material's mouth arrays.
 	var flick := "instance uniform float fx_flick = 1.0;\n" if not fixed_wreck else ""
-	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + BURNT + DAMAGE_UNIFORMS + flick)
+	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + SCORCH_GRAIN + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + DAMAGE_UNIFORMS + flick)
 	# Board chunks are already cut and never get mouths. Keeping the discard in their shader
 	# makes Forward+ compile material-specific depth and shadow shaders for a path that cannot run.
 	var hull_pos := "VERTEX" if fixed_wreck else "(fx_hull_frame * vec4(VERTEX, 1.0)).xyz"
 	code = _inject(code, "vertex", "", "\nfx_hull_p = %s;\nfx_hull_n = mat3(fx_hull_frame) * NORMAL;\n" % hull_pos)
 	var soot := """
 float fx_soot = 0.0;
-float fx_near = 0.0;   // R416: how close this pixel is to an open mouth (the V2 back-face look stays at the wounds)
+float fx_near = 0.0;
+float fx_inner_depth = 0.78;   // R416: how close this pixel is to an open mouth (the V2 back-face look stays at the wounds)
 // cull_disabled flips back-facing normals in the renderer, including mirrored exteriors.
 bool fx_mirrored = determinant(mat3(MODEL_MATRIX)) < 0.0;
 bool fx_back_face = FRONT_FACING == fx_mirrored;
@@ -473,7 +462,9 @@ if (fx_mirrored) { NORMAL = -NORMAL; }
 	float R = max(fx_mouths[i].w, 0.0001);
 	float d2 = dot(d, d);
 	if (fx_v2 >= 0 && fx_back_face && d2 < (3.0 * R) * (3.0 * R)) {
-		fx_near = max(fx_near, 1.0 - smoothstep(R * 1.2, R * 3.0, sqrt(d2)));
+		float near_mouth = 1.0 - smoothstep(R * 1.2, R * 3.0, sqrt(d2));
+		if (near_mouth > fx_near) { fx_inner_depth = clamp(-dot(d, fx_axes[i].xyz) / R, 0.0, 1.0); }
+		fx_near = max(fx_near, near_mouth);
 	}
 	float h = dot(d, fx_axes[i].xyz);
 	if (h < -fx_axes[i].w || h > R * 0.8) { continue; }
@@ -501,7 +492,7 @@ ALBEDO *= fx_surface_tone;
 EMISSION *= (1.0 - fx_soot) * clamp(fx_power, 0.0, 1.0) * fx_flick;
 if (fx_v2 == 4 || fx_v2 == 5) {
 	// Colour stays on the cut lip. A broad sheen makes a pearl opening read flat and obsidian read lilac.
-	EMISSION += fx_v2_accent * smoothstep(0.83, 1.0, fx_soot) * (fx_v2 == 5 ? 0.12 : 0.05);
+	EMISSION += interior_light * smoothstep(0.83, 1.0, fx_soot) * (fx_v2 == 5 ? 0.12 : 0.05);
 }
 if (fx_scorch_count > 0) {
 	// issue 484: soot black at the wound, heat-stained bronze further out, embers that cool with the torn faces
@@ -521,28 +512,33 @@ if (fx_scorch_count > 0) {
 if (fx_back_face) {
 	ALBEDO = vec3(0.0); METALLIC = 0.0; SPECULAR = 0.0; ROUGHNESS = 1.0;
 	RIM = 0.0; CLEARCOAT = 0.0; SSS_STRENGTH = 0.0; BACKLIGHT = vec3(0.0);
-	// R416 (Nov 24, Ryan's yes): the orange ember speckle on the back of the plating stays on steel only (Sunward,
-	// Hullbreakers); every other faction's backface is its own matter, never orange
-	EMISSION = hull_inside(fx_hull_p, vec3(0.0), 0.0, fx_burnt_cell, (fx_v2 == 0 || fx_v2 == 2) ? 0.35 : 0.0, vec3(1.0), 0.0);
 	vec3 section = fx_hull_p / max(fx_burnt_cell, vec3(0.001));
-	float rib = 1.0 - smoothstep(0.02, 0.065, abs(fract(section.y * 0.65) - 0.5));
-	float beam = 1.0 - smoothstep(0.015, 0.045, abs(fract(section.z * 0.5) - 0.5));
-	vec3 structure = mix(vec3(0.008, 0.006, 0.007), vec3(0.032, 0.025, 0.021), max(rib, beam));
+	float depth = section_depth(rupture_depth_plane, fx_hull_p, fx_inner_depth);
+	vec4 finish;
+	mat3 roles = mat3(interior_hardware[2], interior_roles[1], interior_roles[2]);
+	vec3 pigment = section_colour(section, depth, 0, roles, interior_cut, interior_light_depth, interior_wall_max, finish);
+	float opening = max(fx_near, step(0.00001, dot(rupture_depth_plane.xyz, rupture_depth_plane.xyz)));
+	ALBEDO = pigment * mix(0.26, 1.0, opening);
+	ROUGHNESS = mix(0.95, interior_roughness, finish.y * opening);
+	METALLIC = (fx_organic || fx_v2 == 4) ? 0.0 : 0.38 * opening;
+	SPECULAR = 0.36 * finish.x * opening;
+	AO = finish.x;
+	EMISSION = vec3(0.0);
 	if (fx_organic) {
-		// R416: umber, never magenta (the old magenta flesh is retired, Nov 24)
+		// Keep the Chorus liner's dry rib and umber fibre finish, sourced from the same kit palette.
+		float rib = 1.0 - smoothstep(0.02, 0.065, abs(fract(section.y * 0.65) - 0.5));
+		float beam = 1.0 - smoothstep(0.015, 0.045, abs(fract(section.z * 0.5) - 0.5));
 		float fibre = pow(abs(sin(section.x * 6.0 + sin(section.y * 3.0))), 8.0);
-		structure = mix(vec3(0.016, 0.008, 0.004), vec3(0.036, 0.016, 0.008), fibre);
-		structure = mix(structure, vec3(0.085, 0.062, 0.033), rib * 0.7);
-	}
-	EMISSION = max(EMISSION, structure);
-	if (fx_v2 >= 0 && fx_near > 0.0) {
-		// R416: the back of the plating seen through a cut is the faction's own lit matter, never a flat black (only
-		// round the wounds: a single-sided fin or sail seen from behind keeps its old look)
-		ALBEDO = mix(ALBEDO, fx_v2_lift * (0.45 + 0.55 * max(rib, beam)), fx_near);
-		ROUGHNESS = mix(ROUGHNESS, fx_v2 == 4 ? 0.1 : (fx_v2 == 3 ? 0.25 : 0.6), fx_near);
-		METALLIC = mix(METALLIC, (fx_v2 <= 2 || fx_v2 == 5) ? 0.4 : 0.0, fx_near);   // mixed, so no ring at 3 R (M3)
-		SPECULAR = 0.4 * fx_near;
-		EMISSION = mix(EMISSION, fx_v2_lift * 0.03 + fx_v2_accent * (fx_v2 == 4 ? 0.05 : 0.01), fx_near);
+		vec3 liner = mix(mix(interior_cut[2], interior_cut[0], fibre), interior_cut[1], rib * 0.7);
+		float live = fx_v2 >= 0 ? fx_near : 0.0;
+		ALBEDO = interior_roles[0] * (0.45 + 0.55 * max(rib, beam)) * live;
+		ROUGHNESS = mix(1.0, 0.25, live);
+		SPECULAR = 0.4 * live;
+		AO = 1.0;
+		EMISSION = mix(liner, interior_roles[0] * 0.03 + interior_light * 0.01, live);
+	} else if (fx_v2 == 0 || fx_v2 == 2) {
+		float ember = smoothstep(0.982, 1.0, burnt_hash(floor(section * 23.0)));
+		EMISSION += section_light(interior_light, ember, 0.055);
 	}
 }
 """
@@ -629,6 +625,15 @@ static func interior_material(mat: Material) -> bool:
 	return mat != null and bool(mat.get_meta("fx_authored_interior", false))
 
 
+# Stage 7's glTF packs AO, roughness and metal in R, G and B, respectively.
+static func interior_orm(m: BaseMaterial3D) -> Texture2D:
+	if m is ORMMaterial3D:
+		return m.orm_texture
+	if m.roughness_texture != null: return m.roughness_texture
+	if m.metallic_texture != null: return m.metallic_texture
+	return m.ao_texture if m.ao_enabled else null
+
+
 # R416 5.3 (issue 1741, Wounds V2): the shared interior shader (fx_shaders INTERIOR) for one authored inside surface,
 # with the source's own colour and glow kept underneath. It keeps the source as fx_hull_source, so interior_material()
 # still knows it for an inside surface. wreck 1: a dead hull's piece (every surface open, settled into the wreck look).
@@ -640,6 +645,7 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 	var rl := interior_role(src)
 	m.set_shader_parameter("role", int(rl[0]))
 	m.set_shader_parameter("trusted", bool(rl[1]))
+	m.set_shader_parameter("section_role", _section_role(src))
 	if src != null and wreck > 0.0 and int(wv.get("kind", 0)) == 3:
 		# The role table groups several organic parts under "organ". Keep the authored zone for their finish.
 		var zone := String(src.get_meta("interior_zone", src.resource_name)).to_lower()
@@ -662,7 +668,7 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 		if b.normal_enabled and b.normal_texture != null:
 			m.set_shader_parameter("base_normal", b.normal_texture)
 			m.set_shader_parameter("has_normal", true)
-		var orm: Texture2D = b.roughness_texture if b.roughness_texture != null else b.metallic_texture
+		var orm := interior_orm(b)
 		if orm != null:
 			m.set_shader_parameter("base_orm", orm)
 			m.set_shader_parameter("has_orm", true)
@@ -673,15 +679,21 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 				m.set_shader_parameter("base_em_tex", b.emission_texture)
 	m.set_shader_parameter("tri_scale", 1.0 / maxf(L * 0.012, 1e-3))
 	m.set_shader_parameter("wound_v2", int(wv.get("kind", 0)))
-	for key in ["scorch_col", "rim_metal", "interior_lift", "interior_accent"]:
+	for key in ["scorch_col", "rim_metal"]:
 		var v = wv.get(key)
 		if v is Array and (v as Array).size() >= 3:
 			m.set_shader_parameter("v2_" + key, Vector3(float(v[0]), float(v[1]), float(v[2])))
-	RUPTURE.bind_interior(m, wv)
-	m.set_shader_parameter("v2_rough", float(wv.get("interior_rough", 0.6)))
+	var profile: Dictionary = wv.get("interior", {})
+	RUPTURE.bind_interior(m, profile)
+	RUPTURE.bind_tissue(m, RUPTURE.palette(profile) if RUPTURE.enabled() else {}, "v2_")
+	m.set_shader_parameter("v2_bone", RUPTURE.role_rgb(profile, "bone"))
+	m.set_shader_parameter("v2_organ", RUPTURE.role_rgb(profile, "tendon"))
+	m.set_shader_parameter("v2_interior_lift", RUPTURE.role_rgb(profile, "deck" if int(wv.get("kind", 0)) == 4 else "wall"))
+	m.set_shader_parameter("v2_interior_accent", RUPTURE.light_rgb(profile))
+	m.set_shader_parameter("v2_rough", float(profile.get("cut", {}).get("roughness", 0.6)))
 	m.set_shader_parameter("v2_soot", float(wv.get("soot_weight", 1.0)))
 	m.set_shader_parameter("v2_wreck_soot", float(wv.get("wreck_soot", 0.3)))
-	m.set_shader_parameter("v2_wall_max", float(wv.get("wall_max", 0.11)))
+	m.set_shader_parameter("v2_wall_max", float(profile.get("wall_max", 0.11)))
 	m.set_shader_parameter("fx_wreck", wreck)
 	if wreck > 0.0:
 		mouths = {"count": -1}
@@ -721,6 +733,16 @@ static func interior_role(src: Material) -> Array:
 	if nm.contains("glass") or nm.contains("gw_in"):
 		return [3, false]
 	return [0, false]
+
+
+static func _section_role(src: Material) -> int:
+	if src == null: return 0
+	var name := str(src.get_meta("interior_role", src.resource_name)).to_lower()
+	if "frame" in name or "rib" in name or "strut" in name: return 2
+	if "deck" in name or "glass" in name: return 1
+	if "machinery" in name or "rack" in name or "turbine" in name: return 4
+	if "core" in name or "reactor" in name: return 5
+	return 0
 
 
 static func set_interior_pose(m: ShaderMaterial, frame: Transform3D, mouths: Dictionary) -> void:
@@ -1332,7 +1354,8 @@ func _geometry_input(root: Node3D, meshes: Array, inv: Transform3D, resources: A
 		resources.append(mesh)
 	var mounts_at_rest: Array = []
 	for t in turrets:
-		mounts_at_rest.append({"xf": t["xf"], "lo": t["lo"], "hi": t["hi"], "name": t["name"], "id": t["id"], "blocked": []})
+		mounts_at_rest.append({"xf": t["xf"], "lo": t["lo"], "hi": t["hi"], "name": t["name"], "id": t["id"],
+			"blocked": [], "skin_yaw": t.get("skin_yaw", 0.0)})
 	var muzzles: Array = []
 	for p in points["gun"]:
 		if p.has("tur"):
@@ -2077,6 +2100,8 @@ func _read_points(root: Node3D) -> void:
 					row["lp"] = ti * xf.origin
 					row["lf"] = (ti.basis * f).normalized()
 					row["ln"] = (ti.basis * u).normalized()
+					if turrets[tk].has("rig"):
+						(turrets[tk]["mouth_nodes"] as Array).append([n3, n3.transform])
 					(turrets[tk]["muzzles"] as Array).append(nm)
 			elif k != "core":
 				row["i"] = int(m.get_string(1))
@@ -2211,6 +2236,13 @@ func guns(slot: int, weapon: String, target_local: Vector3, n: int, bow_first :=
 			_took("gun", "hp")
 		_gun_turn[key] = off + 1
 		return out
+	if not flank_sacs.is_empty():
+		# A missing or jammed mouth must not turn into a gun on the skin.
+		_attach_note("gun", "skip", "hp_w on %s: no authored muzzle bears; no surface ray for flank-skin guns" % _who())
+		for i in n:
+			out.append({})
+			_took("gun", "skip")
+		return out
 	# no usable authored point: the plating found by the station rays (cast once at analyse, the same each shot)
 	# (the bow is a ray hit too: _find_bow's ray from ahead, or the foremost surface sample when that ray finds a hole)
 	var from_bow := bow_first and d.x > 0.5
@@ -2252,6 +2284,8 @@ func _gun_points(slot: int, weapon: String, target_local: Vector3, d: Vector3) -
 	for pt in points.get("gun", []):
 		var ws: bool = weapon != "" and str(pt["weapon"]) == weapon
 		var matches_slot: bool = slot >= 0 and int(pt["slot"]) == slot
+		if not flank_sacs.is_empty() and str(pt["weapon"]) == "tendril" and int(pt.get("tur", -1)) not in flank_sacs:
+			continue  # refuse obsolete deck points on earlier versions of this rig
 		if not (ws or matches_slot) or not _bears(pt, target_local, d):
 			continue
 		if matches_slot:
@@ -2269,7 +2303,13 @@ func _gun_points(slot: int, weapon: String, target_local: Vector3, d: Vector3) -
 
 func _bears(pt: Dictionary, target_local: Vector3, d: Vector3) -> bool:
 	if pt.has("tur"):
-		return turret_reaches(int(pt["tur"]), target_local)
+		var k: int = pt["tur"]
+		if k in flank_sacs:
+			var side: float = (pt["p"] as Vector3).z - core.z
+			# A rules-approved shot can use either flank on the centreline. The sac
+			# clamps its visual aim, even outside the idle tracking cone.
+			return side * d.z >= -0.001
+		return turret_reaches(k, target_local)
 	return maxf((pt["f"] as Vector3).dot(d), (pt["n"] as Vector3).dot(d)) > 0.2
 
 
@@ -2425,14 +2465,21 @@ const TURN_ACC := 900.0      # degrees a second squared: the most a traverse spe
 const BARREL_KICK_T := 0.19  # seconds from shot to the barrel returning to battery
 const TURN_HOLD := 0.9       # seconds a turret holds its aim after its last shot before it trains back to rest
 const CLEAR_STEP := 2.0      # degrees between the barrel clearance samples at analyse
+const FLANK_TRACK_ARC := 92.0  # keep far-side sacs at rest
 var turrets: Array = []      # {node, name, id, rest (its local transform), xf (root frame at rest), lo, hi, ymin, ymax, full, segs, ...}
 var turret_clock := 0.0      # the effect clock now (fx.now): fx_ship.update and every volley set it before guns()
 var _turret_of := {}         # turret node instance id -> index
+var flank_sacs: Array[int] = []
+var _flank_target := Callable()
+var _flank_until := -INF
+var _flank_next := -INF
 
 
 func _read_turrets(root: Node3D) -> void:
 	turrets = []
 	_turret_of = {}
+	flank_sacs.clear()
+	_flank_target = Callable()
 	var inv := root.global_transform.affine_inverse()
 	var re := RegEx.new()
 	re.compile(TURRET_RE)
@@ -2450,10 +2497,30 @@ func _read_turrets(root: Node3D) -> void:
 	for row in found:
 		var n3: Node3D = row[1]
 		var ex: Dictionary = row[2]
+		var skin := {}
+		if ex.has("skin_bone"):
+			var rigs := n3.find_children("*", "Skeleton3D", true, false)
+			var rig := rigs[0] as Skeleton3D if rigs.size() == 1 else null
+			var bone := rig.find_bone(str(ex["skin_bone"])) if rig != null else -1
+			var limit := float(ex.get("skin_yaw", 0.0))
+			if bone < 0 or limit < 30.0 or limit > 40.0:
+				push_error("Invalid flank sac rig %s on %s" % [n3.name, code])
+			else:
+				var bind := rig.get_bone_rest(bone).basis
+				var axis := (bind.inverse() * rig.global_basis.inverse() * n3.global_basis.y).normalized()
+				skin = {"rig": rig, "bone": bone, "bind": bind.get_rotation_quaternion(), "axis": axis, "skin_yaw": limit,
+					"full": false, "ymin": -limit, "ymax": limit, "mouth_nodes": [], "seat": int(ex.get("flank_seat", 0))}
+				if ex.has("skin_contact") and ex.has("skin_normal"):
+					var p: Array = ex["skin_contact"]
+					var n: Array = ex["skin_normal"]
+					skin["contact"] = Vector3(p[0], p[1], p[2])
+					skin["normal"] = Vector3(n[0], n[1], n[2])
+				flank_sacs.append(turrets.size())
 		_turret_of[n3.get_instance_id()] = turrets.size()
 		turrets.append({"node": n3, "name": String(n3.name), "id": str(ex.get("id", n3.name)), "rest": n3.transform,
 			"xf": inv * n3.global_transform, "lo": float(ex.get("arc_lo", -180.0)), "hi": float(ex.get("arc_hi", 180.0)),
 			"muzzles": [], "ymin": -180.0, "ymax": 180.0, "full": true, "blocked": [], "segs": [], "yaw": 0.0, "aims": 0})
+		(turrets[-1] as Dictionary).merge(skin, true)
 
 
 # The turret a node hangs under (its nearest turret ancestor below the root), or -1.
@@ -2483,6 +2550,37 @@ func turret_xf(k: int, yaw: float) -> Transform3D:
 	return (turrets[k]["xf"] as Transform3D) * Transform3D(Basis(Vector3.UP, deg_to_rad(yaw)), Vector3.ZERO)
 
 
+# A strike near the crown uses the existing Chorus wound decal and leak. Pick
+# in the same bind frame as the hull hit solver, then follow the drawn bone.
+func flank_contact_near(point: Vector3) -> int:
+	var nearest := -1
+	var best := pow(L * 0.038, 2)
+	for k in flank_sacs:
+		var t: Dictionary = turrets[k]
+		if not t.has("contact"):
+			continue
+		var d := point.distance_squared_to((t["xf"] as Transform3D) * (t["contact"] as Vector3))
+		if d < best:
+			best = d
+			nearest = k
+	return nearest
+
+
+func flank_contact(k: int, at_rest := false) -> Dictionary:
+	var t: Dictionary = turrets[k]
+	var pose := turret_xf(k, 0.0 if at_rest else float(t["yaw"]))
+	return {"p": pose * (t["contact"] as Vector3), "n": (pose.basis * (t["normal"] as Vector3)).normalized()}
+
+
+func flank_delta(k: int) -> Transform3D:
+	var t: Dictionary = turrets[k]
+	return turret_xf(k, float(t["yaw"])) * (t["xf"] as Transform3D).affine_inverse()
+
+
+func drops_from_wreck(mi: MeshInstance3D, root: Node3D) -> bool:
+	return _turret_above(mi, root) in flank_sacs
+
+
 # Where a turret muzzle is, and where it points, with its turret at a yaw: {"p", "n", "f"} in the root frame.
 func muzzle_at(pt: Dictionary, yaw: float) -> Dictionary:
 	var T := turret_xf(int(pt["tur"]), yaw)
@@ -2496,6 +2594,8 @@ func _turned(pt: Dictionary, aim: Dictionary) -> Dictionary:
 	m["yaw"] = float(aim["yaw"])
 	m["arrive"] = float(aim["arrive"])
 	m["clamped"] = bool(aim["clamped"])
+	if m["tur"] in flank_sacs:
+		m["seat"] = turrets[m["tur"]]["seat"]
 	return m
 
 
@@ -2521,6 +2621,13 @@ func _turret_clearance(tmf: TriangleMesh, cancel: GeometryCancel) -> void:
 		if cancel != null and cancel.stopped():
 			return
 		var t: Dictionary = turrets[k]
+		var flex := float(t.get("skin_yaw", 0.0))
+		if flex > 0.0:
+			# No rigid barrel to probe. The skin travel is checked on the exported mesh.
+			t["full"] = false
+			t["ymin"] = -flex
+			t["ymax"] = flex
+			continue
 		var ok_at := func(yaw: float) -> bool: return _turret_ok(k, yaw, tmf)
 		if not ok_at.call(0.0):
 			print("[turret] %s on %s: its barrels touch the ship at rest; it stays at rest" % [t["name"], _who()])
@@ -2654,11 +2761,18 @@ func gun_turrets(slot: int, weapon: String, target_local: Vector3, n: int) -> Ar
 func turret_need(k: int, target_local: Vector3, now: float) -> float:
 	var t: Dictionary = turrets[k]
 	var want := _want_yaw(k, target_local)
+	if t.has("rig"):
+		want = clampf(want, float(t["ymin"]), float(t["ymax"]))
 	var y0 := turret_yaw(k, now)
 	var goal := want + 360.0 * roundf((y0 - want) / 360.0) if bool(t["full"]) else want
 	if absf(goal - y0) <= 0.25:
 		return 0.0
-	return _traverse_time(goal - y0, _turret_speed(k, now))
+	return _turret_traverse(t, goal - y0, _turret_speed(k, now))
+
+
+func _turret_traverse(t: Dictionary, dy: float, v0: float) -> float:
+	var dur := _traverse_time(dy, v0)
+	return maxf(dur, absf(dy) / 64.0) if t.has("rig") else dur
 
 
 func turret_aim(k: int, target_local: Vector3, now: float) -> Dictionary:
@@ -2672,7 +2786,10 @@ func turret_aim(k: int, target_local: Vector3, now: float) -> Dictionary:
 	var v0 := _turret_speed(k, now)
 	var goal := want
 	var clamped := false
-	if bool(t["full"]):
+	if k in flank_sacs:
+		goal = clampf(want, float(t["ymin"]), float(t["ymax"]))
+		clamped = goal != want
+	elif bool(t["full"]):
 		goal = want + 360.0 * roundf((y0 - want) / 360.0)      # the nearest turn to where it already points
 	else:
 		var lo: float = t["ymin"]
@@ -2696,13 +2813,54 @@ func turret_aim(k: int, target_local: Vector3, now: float) -> Dictionary:
 		segs.pop_back()
 	var arrive := now
 	if absf(goal - y0) > 0.25 or absf(v0) > 1.0:
-		var dur := _traverse_time(goal - y0, v0)
+		var dur := _turret_traverse(t, goal - y0, v0)
 		segs.append({"t0": now, "t1": now + dur, "y0": y0, "y1": goal, "v0": v0})
 		arrive = now + dur
 	elif not segs.is_empty():
 		arrive = maxf(now, float(segs[-1]["t1"]))
 	t["aims"] = int(t["aims"]) + 1
 	return {"yaw": goal, "arrive": arrive, "clamped": clamped}
+
+
+# Free sacs follow the volley target. A firing sac first finishes its normal
+# turret shot lock so its drawn mouth is still on the planned release pose.
+func follow_flank_target(target: Callable, until: float) -> void:
+	_flank_target = target
+	_flank_until = until
+	_flank_next = -INF
+
+
+func step_flank_target(t: float, world_to_hull: Transform3D) -> void:
+	if not _flank_target.is_valid():
+		return
+	if t > _flank_until:
+		_flank_target = Callable()
+		return
+	if t < _flank_next:
+		return
+	_flank_next = t + 0.10
+	var target: Vector3 = world_to_hull * (_flank_target.call() as Vector3)
+	for k in flank_sacs:
+		var want := _want_yaw(k, target)
+		if absf(want) > FLANK_TRACK_ARC or t < float(turrets[k].get("busy", -INF)):
+			continue
+		var goal := clampf(want, float(turrets[k]["ymin"]), float(turrets[k]["ymax"]))
+		var state: Dictionary = turrets[k]
+		var segs: Array = state["segs"]
+		if not segs.is_empty() and absf(goal - float(state.get("flank_goal", INF))) < 1.0:
+			# Keep the current traverse. Only extend its hold before home begins.
+			if float(segs[-1]["t0"]) > t:
+				var home: Dictionary = segs[-1]
+				var wait := maxf(t + TURN_HOLD - float(home["t0"]), 0.0)
+				home["t0"] = float(home["t0"]) + wait
+				home["t1"] = float(home["t1"]) + wait
+				continue
+		state["flank_goal"] = goal
+		var aim := turret_aim(k, target, t)
+		# Schedule home even if the target disappears between samples. Unlike a
+		# firing mount, visual tracking has no shot lock during this hold.
+		turret_release(k, maxf(t, float(aim["arrive"]) - TURN_HOLD))
+		turrets[k].erase("busy")
 
 
 # After its shots: turret k holds its aim through its last shot (fired at `last`) and TURN_HOLD more, then trains back to rest
@@ -2764,6 +2922,8 @@ func _seg_at(k: int, t: float) -> Dictionary:
 # leaves from the turned muzzle; the heavy kick moves them with the barrels.
 func turret_fire(k: int, t: float, travel: float, sockets := true) -> void:
 	var tt: Dictionary = turrets[k]
+	if tt.has("rig"):
+		return  # the thorn already squeezes the gland, with no mechanical kick
 	if not tt.has("kick_parts"):
 		var muzzle := _first_muzzle(k)
 		var axis: Vector3 = muzzle.get("lf", Vector3.FORWARD)
@@ -2843,7 +3003,19 @@ func turret_step(t: float) -> void:
 		var bs := Basis(Vector3.UP, deg_to_rad(y))
 		if droop != 0.0:
 			bs = bs * Basis(Vector3.RIGHT, deg_to_rad(-droop))
-		(n as Node3D).transform = (tt["rest"] as Transform3D) * Transform3D(bs, Vector3.ZERO)
+		if tt.has("rig"):
+			var rig: Skeleton3D = tt["rig"]
+			var pose := clampf(y, float(tt["ymin"]), float(tt["ymax"]))
+			tt["yaw"] = pose
+			if pose != float(tt.get("applied_yaw", INF)):
+				rig.set_bone_pose_rotation(int(tt["bone"]), (tt["bind"] as Quaternion) * Quaternion(tt["axis"], deg_to_rad(pose)))
+				# The skin joint and its socket share the same yaw about the fixed root.
+				var turn := Transform3D(Basis(Vector3.UP, deg_to_rad(pose)), Vector3.ZERO)
+				for socket in tt["mouth_nodes"]:
+					(socket[0] as Node3D).transform = turn * (socket[1] as Transform3D)
+				tt["applied_yaw"] = pose
+		else:
+			(n as Node3D).transform = (tt["rest"] as Transform3D) * Transform3D(bs, Vector3.ZERO)
 		if tt.has("kicks"):
 			_turret_kick(tt, t)   # issue 1690 (Wave 1A): the barrel kick, on top of 1587's jam sag
 
