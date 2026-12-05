@@ -322,8 +322,11 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    - Faction order still follows R243 and R540 (Hullbreakers stay irregular patchwork; Chorus and Glasswrights have their own
      surfaces). Sunward's reference is the installed Hammer V17_37 deck: long riveted plates that taper into triangles toward
      the bow. Meridian is a clean grid aligned to the hull; Eclipse dead-even aligned panel lines.
-   The kit's surface selftest reports undetailed faces, overlapping plates and plates rotated off their face (issue 2851 run
-   8). Why: "Let's also use all of my feedback to ensure we're doing global consistent rules, like not painting on seams but
+   - The layout makes sense for the hull's shape (R551, Ryan, Dec 5 2026 04:08 UTC): plates, tiles and seams are sized and
+     shaped to the face they sit on (they taper with a tapering hull, bend with a curve, split evenly between frames), so no
+     face is left with an odd gap, an untiled strip, a sliver plate or a pattern that stops short of an edge or fitting.
+   The kit's surface selftest reports undetailed faces, overlapping plates, plates rotated off their face (issue 2851 run
+   8) and untiled gaps or sliver plates (R551). Why: "Let's also use all of my feedback to ensure we're doing global consistent rules, like not painting on seams but
    actually cut in, or ensuring the tiles and panels follow the hull, every part of the ship gets fine detail etc". 14:35 UTC: "Make sure it faction specific obviously but those are
    consistent rules we went to follow so ships look truly finished". 14:36 UTC: "Ensure rivets and other paneling and exterior
    material follows the seams too we shouldn't use paint to fake it but paint and contrast should be used to highlight and
