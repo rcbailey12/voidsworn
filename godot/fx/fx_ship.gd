@@ -34,6 +34,7 @@ const SCALE_K_MAX := 2.5
 var id = ""
 var root: Node3D
 var hull_pivot: Node3D
+var last_displayed_contact_frame := Transform3D(Basis.IDENTITY, Vector3.INF)
 var meshes: Array = []
 var faction = "voidsworn"
 var fac: Dictionary

@@ -3127,11 +3127,16 @@ static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: C
 
 
 # Keep a hull-local point and normal. Shield points also keep "local", relative to the shield centre,
-# for the ripple shader. On split/teardown leave the last resolved world point and normal untouched.
+# for the ripple shader. Once the hull is gone, seat new beats on its last displayed pose.
 static func _refresh_surface_contact(target, tg: Dictionary) -> Node3D:
 	if not tg.has("surface_frame"): return null
 	if not _surface_hull_present(target):
-		# Derived sites can have local coordinates only until their first beat.
+		if target != null and not tg.get("keep_detached_contact", false):
+			var last: Transform3D = target.last_displayed_contact_frame
+			if last.is_finite():
+				if tg.has("sac"): last *= target.hull.flank_delta(tg["sac"])
+				_set_surface_contact_frame(tg, last)
+		# A target that never reached a displayed frame only has its booked pose.
 		if not tg.has("p"): _set_surface_contact_frame(tg, tg["surface_frame"])
 		return null
 	var pose := _contact_frame(target)
@@ -3309,11 +3314,14 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		elif surface:
 			var at := T + CRIT_BEAT
 			var force := noted_force(fx)
+			# A crit on a vanished hull keeps the resolved impact, not a later hull pose.
+			var crit_contact := tg.duplicate()
+			crit_contact["keep_detached_contact"] = true
 			fx.later(at, func l_surface_crit() -> void:
-				_refresh_surface_contact(Tg, tg)
+				_refresh_surface_contact(Tg, crit_contact)
 				var previous: Dictionary = fx.dstate.get("lw_force", {})
 				note_force(fx, force)
-				_crit(fx, Tg, tg, at, k, col, w)
+				_crit(fx, Tg, crit_contact, at, k, col, w)
 				fx.dstate["lw_force"] = previous)
 		else:
 			_crit(fx, Tg, tg, T + CRIT_BEAT, k, col, w)

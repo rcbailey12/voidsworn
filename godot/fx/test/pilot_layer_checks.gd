@@ -767,23 +767,35 @@ func _hit_survives_target_removal(root: Node, before_impact: bool) -> void:
 	WEAP._impact(fx, "macro", 3, s, {"p": hint, "n": n, "through": {}, "breaking": true},
 		fx.now, Color.WHITE, -n, {"hull": 30.0, "crit": true}, 1.0, 0.15)
 	if before_impact:
+		var booked_point := frame * lp
+		await root.get_tree().process_frame
+		hull_root.position += Vector3(4.0, -1.0, 2.0)
+		hull_root.rotate_y(0.65)
 		fx.step(0.04)
+		await root.get_tree().process_frame
+		frame = s.xf()
+		_check(not (frame * lp).is_equal_approx(booked_point) and not s.dir_world(Vector3.UP).is_equal_approx(n),
+			"removed target fixture changes both the booked point and normal on a live frame")
 		_check(_drawn(world, "pilot_kind").is_empty(), "removed target fixture still waits for the shield-break beat")
 	else:
 		hull_root.position.x += 4.0
-		var saw_core := false
+		var saw_flash := false
 		while fx.now < at + 0.03:
 			# Scheduled beats read the pose before this step applies the ship's reaction.
 			var pre_step: Transform3D = s.xf()
 			fx.step(0.01)
-			if not saw_core and s._dmg_root.has_node("lw_core_sunward_heavy_hit"):
+			if not saw_flash and s._dmg_root.has_node("lw_flash_sunward_heavy_hit"):
 				frame = pre_step
-				saw_core = true
-		_check(saw_core, "the fireball lands on the moved hull before it is removed")
+				saw_flash = true
+		_check(saw_flash and s._dmg_root.has_node("lw_core_sunward_heavy_hit"),
+			"the flash and fireball land on the moved hull before it is removed")
+		hull_root.position.z += 3.0
+		hull_root.rotate_y(-0.55)
+		fx.step(0.01) # A later live pose must not move the resolved crit after removal.
 	var p := frame * lp
 	var normal := (frame.basis * Vector3.UP).normalized()
 	var label := "removed before impact" if before_impact else "removed before crit"
-	hull_root.position.x += 10.0 # This pose was never seen by the hit.
+	hull_root.position.x += 10.0 # This pose was never displayed.
 	fx.remove_ship(s.id)
 	hull_root.free()
 	while fx.now < at + 0.03: fx.step(0.01)
@@ -1528,10 +1540,10 @@ func run(root: Node, unbound: bool) -> int:
 	_hit_surface_fallback(root, false)
 	_hit_surface_fallback(root, true)
 	_hit_survives_shield_break_kill(root)
-	_hit_survives_target_removal(root, true)
+	await _hit_survives_target_removal(root, true)
 	OS.set_environment("VS_LAYER_SPLIT", "all")
 	LAYERS.reset()
-	_hit_survives_target_removal(root, false)
+	await _hit_survives_target_removal(root, false)
 	_hit(root, "off", {"hull": 30.0}, "voidsworn", false, "torp")
 	_hit(root, "off", {"hull": 30.0}, "voidsworn", false, "star")
 	_missing_hit_droplets(root)

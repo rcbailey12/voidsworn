@@ -396,10 +396,9 @@ func _detached_ordnance() -> void:
 		WEAP._impact(fx, look, 3, target, site, at, Color.WHITE, Vector3.FORWARD, hit, 1.0, 0.0)
 		fx.step(0.04)
 		view.transform = _moved(view.transform, 1.0)
+		fx.step(0.01)
 		var expected: Vector3 = target.xf() * (site["lp"] as Vector3)
-		# Sample the moving target as the guiding projectile would, then remove it in
-		# a pose the contact never saw. The detached burst keeps the last resolved point.
-		WEAP._refresh_surface_contact(target, site)
+		# Remove in a pose that was never displayed, without refreshing the booked hit.
 		view.position += Vector3(10.0, 0.0, 0.0)
 		fx.remove_ship("split")
 		view.free()
@@ -413,7 +412,7 @@ func _detached_ordnance() -> void:
 		if not did_arrive or not drew_flash:
 			_fail("%s lost the hull burst when the target was freed during the shield break" % look)
 		else:
-			print("PLACEMENT %s detached shield-break burst stayed at the last resolved pose" % look)
+			print("PLACEMENT %s detached shield-break burst stayed at the last displayed pose" % look)
 	fx.observed_target = null
 	fx.release()
 	world.queue_free()
