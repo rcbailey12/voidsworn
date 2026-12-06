@@ -74,7 +74,7 @@ follow the Board's current seat assignments (RULEBOOK 2.6).
 | Ship models in Blender (blockouts, build sheets, hulls, kits, the station) | Opus worker threads (R557, Ryan Dec 6 2026). See RULEBOOK 2.6. |
 | Hard or open-ended builds, and read-only code audits | Board-assigned Opus workers (RULEBOOK 2.6) |
 | Well-specified code: services, checks, tables, wiring, screens and builds to a spec | DeepSeek workhorse for small, exact fixes until API credit runs out (R557); Opus worker threads otherwise (R557) |
-| Captures, benches, look-bench runs, scripted pipeline steps that shape no ship, code, image-tool jobs | Codex on the PC, up to twelve local lanes, one job per lane: GPU jobs on the main lane, Godot UI and lighter captures on lane B, lanes C to L code only, no GPU (RULEBOOK 2.7, R514) |
+| Jobs that need the PC lanes: captures, benches, look-bench runs, PC GPU and Blender runs, scripted pipeline steps that shape no ship, image-tool jobs (code and Godot UI builds go to Opus workers, RULEBOOK 2.6, R557) | Codex on the PC, up to twelve local lanes, one job per lane: GPU jobs on the main lane, Godot UI and lighter captures on lane B, lanes C to L code only, no GPU (RULEBOOK 2.7, R514) |
 | Concept and mock pictures, including edits to accepted references | Codex image generation (R451) |
 | Research, design ideas and recommendations, design text, outside checks | Muse (R451) |
 | Picks, looks, money | Ryan |
@@ -101,12 +101,12 @@ The live order of every open job, placed once under its plan, is contrib/opus/pl
 |---|---|---|---|
 | Explosion route A or B on one sheet | 353 | Fable helper (running) | nothing |
 | Ryan's pick of the route | decision 1 | Ryan | 353 |
-| Effects start on the ship: attach point service | 370 | DeepSeek until API credit runs out (R557), then an Opus worker | nothing |
+| Effects start on the ship: attach point service | DONE: 370 closed | DeepSeek | nothing |
 | Rebake every explosion by the picked route | 365 | Codex (GPU) | decision 1 |
 | Shield options sheet | DONE: Muse design PR 699 (merged Nov 14); Ryan picked Rim and Gap and one pool (R246) | Muse | nothing |
 | Shield model (371, rules and balance first) then surface (372) | DONE: 371 and 372 closed | DeepSeek for 371 (moved from Kimi, no longer a seat, R257); Codex or an Opus worker for 372 | nothing: R246 ruled |
-| Trails, beams and flares: options sheet, then one kit | 367 | Fable options, then an DeepSeek until API credit runs out (R557), then an Opus worker | decision on the sheet |
-| Deaths in three beats to the staging table | 366 | DeepSeek build until API credit runs out (R557), then an Opus worker, Fable review | 365, 370 |
+| Trails, beams and flares: options sheet, then one kit | DONE: 367 closed | Fable options, then DeepSeek | decision on the sheet |
+| Deaths in three beats to the staging table | DONE: 366 closed | DeepSeek build, Fable review | 365, 370 |
 | Every faction readable at the played camera | 362 | Fable helper | the above, last |
 
 Playbook: docs/playbooks/effects.md, started when the explosion route is picked. It holds the staging table's numbers, the
@@ -117,7 +117,7 @@ bake route, the bench rows for each moment, and the job template for "one more w
 | Step | Job | Seat | Waits on |
 |---|---|---|---|
 | Three-view concept standard, tried on C15s | 398 | Muse | nothing |
-| Hard point contract: counts by hull class, break lines by faction theme | 363 | DeepSeek until API credit runs out (R557), then an Opus worker, to a Fable spec | nothing |
+| Hard point contract: counts by hull class, break lines by faction theme | DONE: 363 closed | DeepSeek, to a Fable spec | nothing |
 | Faction theme sheets: one page per faction (shape language, where guns sit, where it breaks, what it never has) | new | Fable (Board) | nothing |
 | Ryan's pick of the second fleet for the finished battle | decision 2 | Ryan | the theme sheets |
 | Concepts in three views for the finished battle's hulls | 276 | Codex image generation (R451); Board art direction | 398, decision 2 |
@@ -136,7 +136,7 @@ from it by the assigned Blender builders, with Codex on captures and the Board r
 | Sky and backdrop strength: one sheet at half, as now, and near black, with ships and effects in frame | new | Fable (Board), from bench captures | nothing |
 | Nebula and ion storm hexes with depth: two routes measured against the frame gate | 368 | Fable helper, PC | the sheet |
 | Planet and rocks from real data, remixed: three options | 369 | Fable options, Codex build | nothing |
-| Environment reconciliation and nebula motion | 230 | DeepSeek until API credit runs out (R557), then an Opus worker, to the picked look | 368 |
+| Environment reconciliation and nebula motion | DONE: 230 closed | DeepSeek, to the picked look | 368 |
 
 Playbook: docs/playbooks/space.md, not written yet; until it is, the space rules are RULEBOOK section 10. It is to hold the
 frame gate numbers, the data sources and the remix rules ("Shouldn't be obvious planets we know").
