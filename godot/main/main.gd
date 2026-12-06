@@ -148,6 +148,13 @@ func quit_clean(code := 0, route := "menu") -> void:
 		_host_script = ResourceLoader.load_threaded_get(HOST_SCRIPT)
 		_host_reading = false
 	Sfx.drop_pending()
+	# Issue 3107: a rules step a left battle handed off is joined before the engine exits (it may still be thinking)
+	if ResourceLoader.has_cached(BATTLE_SCRIPT):
+		var tq := Time.get_ticks_msec()
+		var left: int = load(BATTLE_SCRIPT)._detached_thinks.size()
+		if left > 0:
+			load(BATTLE_SCRIPT).reap_thinks(true)
+			print("[main] quit joined %d handed-off rules steps in %d ms" % [left, Time.get_ticks_msec() - tq])
 	var t_queued := Time.get_ticks_msec()
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -155,11 +162,25 @@ func quit_clean(code := 0, route := "menu") -> void:
 	# issue 1204: every script with a GPU-holding static is on one list (render/static_caches.gd)
 	StaticCaches.trace = true
 	StaticCaches.clear_all()
+	# Issue 3107: a lambda still on a RenderingServer frame signal is freed after the GDScript language at exit (abort 134)
+	var lambdas := 0
+	for sig in ["frame_pre_draw", "frame_post_draw"]:
+		for c: Dictionary in RenderingServer.get_signal_connection_list(sig):
+			if (c["callable"] as Callable).is_custom():
+				lambdas += 1
+				disconnect_lambda(sig, c["callable"])
+	print("[main] quit: frame signal lambdas %d" % lambdas)
 	var t2 := Time.get_ticks_msec()
 	print("[main] quit stages: scenes freed + 2 frames %d ms, statics and fx drain %d ms, engine exit from %d ms" % [t1 - t0, t2 - t1, t2])
 	print("[main] quit split: stop and queue %d ms, dispose scenes %d ms, engine handoff wall ms %d" % [
 		t_queued - t0, t1 - t_queued, int(Time.get_unix_time_from_system() * 1000.0)])
 	get_tree().quit(code)
+
+
+# Issue 3107: the quit takes a stray lambda off RenderingServer while the GDScript language still exists
+static func disconnect_lambda(sig: String, c: Callable) -> void:
+	push_warning("[main] quit: a lambda was still on RenderingServer.%s; taken off" % sig)
+	RenderingServer.disconnect(sig, c)
 
 
 # Issue 1435 (W3): the system close (title bar X, Alt-F4) used to end the process straight from SceneTree, past
@@ -923,6 +944,18 @@ func _retire_battle(b: Node, parts: Dictionary) -> void:
 	_free_after_title_draws(b, parts, vp, restore_3d)
 
 
+# Issue 3107: a battle left mid enemy turn still has its rules step running. The campaign reads the rules right after
+# this returns, so wait for the step here, a frame at a time with the battle parked, instead of a frozen frame.
+func _rules_worker_done(b) -> void:
+	if not is_instance_valid(b) or not b.recovery_worker_active():
+		return
+	var t0 := Time.get_ticks_msec()
+	b.park_for_recovery()
+	while is_inside_tree() and is_instance_valid(b) and b.recovery_worker_active():
+		await get_tree().process_frame
+	print("[main] waited %d ms for the left battle's rules step" % (Time.get_ticks_msec() - t0))
+
+
 # Do not join a slow rules worker on the title's main thread. The retired battle cannot publish more results.
 func _park_recovery_battle(b) -> void:
 	b.park_for_recovery()
@@ -1039,8 +1072,11 @@ func _time_title_return(t_leave: int, parts := {}) -> void:
 	var marks: Array = []
 	# a draw counts as a title frame only with the title in the tree (Fable on PR 1445: show_title may wait on the host read)
 	var on_draw := func() -> void: marks.append(["draw" if title != null and is_instance_valid(title) and title.is_inside_tree() else "draw_no_title", Time.get_ticks_usec() - t_leave])
+	var on_pre := func() -> void: marks.append(["pre", Time.get_ticks_usec() - t_leave])
 	RenderingServer.frame_post_draw.connect(on_draw)
-	RenderingServer.frame_pre_draw.connect(func() -> void: marks.append(["pre", Time.get_ticks_usec() - t_leave]), CONNECT_ONE_SHOT)
+	# Issue 3107: a one-shot that never fired (headless never draws) stayed on RenderingServer until the engine freed it
+	# after the GDScript language, and the exit aborted (134). Both lambdas come off below, fired or not.
+	RenderingServer.frame_pre_draw.connect(on_pre, CONNECT_ONE_SHOT)
 	await get_tree().process_frame
 	var t_free := Time.get_ticks_usec()
 	marks.append(["step", t_free - t_leave])
@@ -1052,6 +1088,8 @@ func _time_title_return(t_leave: int, parts := {}) -> void:
 		await get_tree().process_frame
 		marks.append(["step", Time.get_ticks_usec() - t_leave])
 	RenderingServer.frame_post_draw.disconnect(on_draw)
+	if RenderingServer.frame_pre_draw.is_connected(on_pre):
+		RenderingServer.frame_pre_draw.disconnect(on_pre)
 	# issue 1519: the first title frame is the first frame drawn after the leave with the title in the tree (from the leave
 	# on, unless the title waited on the host read); before, this line gave the second process step, which also held the
 	# battle's free. The worst frame counts every draw.
@@ -1110,7 +1148,8 @@ func start_battle(run: Dictionary, cfg: Dictionary, opts := {}) -> Dictionary:
 	if r.get("result") == "recovery_quit" and b.recovery_worker_active():
 		_park_recovery_battle(b)
 	else:
-		b.queue_free()
+		await _rules_worker_done(b)
+		if is_instance_valid(b): b.queue_free()
 	for c in hidden:
 		if is_instance_valid(c):
 			c.visible = true
@@ -1153,7 +1192,8 @@ func play_api(a, opts := {}) -> Dictionary:
 	if r.get("result") == "recovery_quit" and b.recovery_worker_active():
 		_park_recovery_battle(b)
 	else:
-		b.queue_free()
+		await _rules_worker_done(b)
+		if is_instance_valid(b): b.queue_free()
 	return r
 
 

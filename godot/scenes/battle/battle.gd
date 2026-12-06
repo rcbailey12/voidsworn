@@ -2273,6 +2273,41 @@ func _join_think() -> void:
 	thinking = false
 
 
+# Issue 3107: rules steps handed off by a battle that left while they ran. Each is joined once it completes (every frame
+# while any is left), and the quit joins the rest before the engine exits: a task never joined keeps its lambda, and
+# with it this script, until the engine frees it after the GDScript language (the abort 134 class).
+static var _detached_thinks: Array[int] = []   # not GPU: task ids only
+
+
+static func _detach_think(tid: int) -> void:
+	_detached_thinks.append(tid)
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null:
+		reap_thinks(true)
+		return
+	if not tree.process_frame.is_connected(reap_thinks):
+		tree.process_frame.connect(reap_thinks)
+	if tree.root != null and not tree.root.tree_exiting.is_connected(_reap_thinks_at_exit):
+		tree.root.tree_exiting.connect(_reap_thinks_at_exit)
+
+
+# Joins every finished handed-off step (every one with block, waiting as long as it takes); returns how many are left.
+static func reap_thinks(block := false) -> int:
+	for tid in _detached_thinks.duplicate():
+		if block or WorkerThreadPool.is_task_completed(tid):
+			WorkerThreadPool.wait_for_task_completion(tid)
+			_detached_thinks.erase(tid)
+	if _detached_thinks.is_empty():
+		var tree := Engine.get_main_loop() as SceneTree
+		if tree != null and tree.process_frame.is_connected(reap_thinks):
+			tree.process_frame.disconnect(reap_thinks)
+	return _detached_thinks.size()
+
+
+static func _reap_thinks_at_exit() -> void:
+	reap_thinks(true)
+
+
 # The rules only through battle_api.gd (the verifier's rule, Oct 26): the wrappers below are the API's; until each lands
 # in battle_api.gd the marked fallback reads api.R in this one place only.
 func _api_battle_kind() -> String:
@@ -2453,7 +2488,14 @@ func _exit_tree() -> void:
 		WorkerThreadPool.wait_for_task_completion(_threat_tid)
 		_threat_tid = -1
 	_threat_busy = false
-	_join_think()
+	# Issue 3107: an enemy step still thinking is not waited on here (leaving mid AI turn held this frame about 5.5 s).
+	# Its task reads only the rules object it captured, so it finishes on its own and is joined by reap_thinks.
+	if _think_tid >= 0 and not WorkerThreadPool.is_task_completed(_think_tid):
+		_detach_think(_think_tid)
+		_think_tid = -1
+		thinking = false
+	else:
+		_join_think()
 	# issue 1204: the per-hull look copies are keyed by this battle's materials; drop them so a run does not grow them
 	ShipView.clear_look_cache()
 	last_exit_us = Time.get_ticks_usec() - t_exit
