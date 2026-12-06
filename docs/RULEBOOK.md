@@ -815,6 +815,10 @@ Why: a fixture typed by hand let 137 checks pass while real play was broken (R15
 
 12.3 **Every push to an agent branch runs the checks once; every test script under godot/**/test/ has its line in
 godot/tools/ci/godot_checks.txt.** Why: a missing test must fail loudly (PR 400). Set: Board. Ids: handoff-07, loop-10.
+A new check adds only its row there (merge=union lets independent rows land together). A pull request never edits
+godot/tools/ci/godot_check_times.txt: a check with no time counts as 10 s, and the Board refreshes the file from green
+main runs with `node contrib/opus/tools/check_times.js --write`. The list step fails on a name twice in either file
+(issue 3138).
 A push that changes only docs and pictures (tools/ci/docs_only.js) runs the standing checks and skips the Godot
 game shards and rules jobs. On main that requires a proved diff from the push's previous SHA. If that cannot be proved,
 main runs every check. Main always runs A16 and prepares its Godot import, even without game shards or rules jobs.
