@@ -153,8 +153,9 @@ Ryan, "Agree no" (issue 1560 item 14) and "Yes agree on skills". Set: Ryan, Nov 
 rest, when they take separate bands (issue 2335). Cruisers, destroyers, transports and
 carriers sit a little above or below it, frigates and escorts a little further off it, each at its own height for the
 whole battle, and strike craft patrol well above the ships (godot/render/altitude_band.gd). A faint drop-line in the
-footprint's colour (a line style role, render/line_style.gd) runs from every off-plane hull and wing to an anchor dot on
-its hex, brighter on hover and selection, and a pointer on a raised hull's or wing's middle picks its own hex. Wings dive
+footprint's colour (a line style role, render/line_style.gd) runs from an off-plane hull or wing to an anchor dot on
+its hex only while it is hovered, selected or in move planning, never at rest, so ships never stand on flight pegs
+(R554, Ryan Dec 6 2026: hex rings quieter and the starfield dimmer too), and a pointer on a raised hull's or wing's middle picks its own hex. Wings dive
 steeply onto their target on an attack pass (a miss flies past beside the hull, never under the board) and climb back
 out; under Reduce motion the dive is gentle and neither craft nor warships bank (7.5). Loose rock chips hang
 under the plane, below every ship band. Torpedoes stay flat between heights (ships.md section 9). Each faction moves
