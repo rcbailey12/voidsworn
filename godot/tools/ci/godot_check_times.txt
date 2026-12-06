@@ -162,6 +162,7 @@ ledger_readability_test 4
 line_style_check 3
 lineage_test 2
 live_wounds_1587_check 5
+look_extras_3057_check 3
 main_plume_kit_check 2
 map_input_check 5
 map_jump_queue_test 2
