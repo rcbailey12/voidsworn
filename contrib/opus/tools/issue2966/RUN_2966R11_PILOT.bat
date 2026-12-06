@@ -63,10 +63,14 @@ call "%JW%" init "%J%\check" "2966" "pil"
 if errorlevel 1 exit /b 1
 set "JW_STEP=orb and breach pixel counts"
 set "JW_EXPECT=%J%\check\orb_check.txt"
-call "%JW%" run 300 "%JW_PIL%" -B "%~dp0orb_check.py" "%LB_HOME%\runs" > "%J%\check\orb_check.txt" 2>&1
+set "JW_CONTINUE=1"
+rem Artoo on PR 3106: only this run's capture folder, and an orb or a missing still fails the job.
+call "%JW%" run 300 "%JW_PIL%" -B "%~dp0orb_check.py" "%LB_HOME%\runs\%LB_RUN_NAME%" > "%J%\check\orb_check.txt" 2>&1
 call "%JW%" end
+set "END_RC=%ERRORLEVEL%"
 type "%J%\check\orb_check.txt"
-echo PILOT2966R11 frames: "%LB_HOME%\runs"  fx trace: the [fx_trace] lines in that run's bench log
+echo PILOT2966R11 frames: "%LB_HOME%\runs\%LB_RUN_NAME%"  fx trace: the [fx_trace] lines in that run's bench log
+if not "%END_RC%"=="0" (echo PILOT2966R11 FAILED at %PIN%: see orb_check.txt and %J%\check\done.txt & exit /b %END_RC%)
 echo PILOT2966R11 done at %PIN%
 exit /b 0
 

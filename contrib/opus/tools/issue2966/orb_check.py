@@ -1,6 +1,9 @@
 """Issue 2966 r11: count near-white pixels (every channel over 220) in the regions Neon named on the run 10 pilot.
 
-    python orb_check.py <look bench run folder> [more run folders] > orb_check.txt
+    python orb_check.py <this run's look bench folder> > orb_check.txt
+
+Exit 1 when any orb box has a pixel over 220 or any row still is missing (Artoo on PR 3106: a missing still or an orb
+must never read as done). Give it only this run's folder (runs/<LB_RUN_NAME>), never all runs.
 
 Searches each folder (recursively) for the row stills by name, <row>__c<cam>*.png, and prints one line per region:
 the stern orb boxes on the split rows and the breach cavity box. Boxes are in the bench still's own pixels (the r6 split
@@ -50,7 +53,8 @@ def main(folders):
             hits += glob.glob(os.path.join(f, "**", "%s__c%d*.png" % (row, cam)), recursive=True)
         hits = [h for h in hits if "provenance" not in h]
         if not hits:
-            print("MISSING %s c%d %s" % (row, cam, label))
+            bad += 1
+            print("FAIL MISSING %s c%d %s" % (row, cam, label))
             continue
         for h in sorted(hits):
             over, white, size = count(h, box)
@@ -59,8 +63,11 @@ def main(folders):
                 bad += 1
             print("%s %s c%d %s: %d px over 220, %d pure white (%dx%d) %s" % (
                 "FAIL" if orb and over > 0 else "ok", row, cam, label, over, white, size[0], size[1], h))
+    if not folders or not all(os.path.isdir(f) for f in folders):
+        bad += 1
+        print("FAIL no run folder: %s" % folders)
     print("ORB_CHECK %s" % ("PASS" if bad == 0 else "FAIL %d" % bad))
-    return 0
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":
