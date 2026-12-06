@@ -42,9 +42,18 @@ set BAKE_RES=
 for /f "usebackq delims=" %%L in (`""%BPY%" "%RC%\ship.py" %SHIP% get bake_res"`) do set BAKE_RES=%%L
 if not defined BAKE_RES set BAKE_RES=4096
 echo Stage 5: baking at %BAKE_RES% px
+rem Issue 3095 follow-up: with no GPU job-count ceiling the declared VRAM need is the guard, so a bake above 4096 declares
+rem 4 GiB per 4096 squared (8192 = 16, capped at 14 on the 16 GB card) unless the caller already set PC_GPU_VRAM_GB.
+set "BAKE_OLD_VRAM=%PC_GPU_VRAM_GB%"
+set /a BAKE_RES_N=BAKE_RES 2>nul
+set /a BAKE_VRAM=(4*BAKE_RES_N/4096*BAKE_RES_N+4095)/4096
+if %BAKE_VRAM% GTR 14 set BAKE_VRAM=14
+if not defined PC_GPU_VRAM_GB if %BAKE_RES_N% GTR 4096 set "PC_GPU_VRAM_GB=%BAKE_VRAM%"
 set "TMO_STEP=recipe 5 paint bake"
 call "%REPO%\tools\pc\tmo.bat" %RECIPE_BAKE_CAP% "%B%" -b --python-exit-code 1 -P "%R%\%BAKE%" -- "%JOB%" "%B0%" none %CELL% %BAKE_RES% 64 > "%JOB%\log_bake.txt" 2>&1
-if not "%ERRORLEVEL%"=="0" (echo Stage 5 FAILED: the bake ^(%BAKE%^) exited code %ERRORLEVEL%. See %JOB%\log_bake.txt & goto bad)
+set "BAKE_ERR=%ERRORLEVEL%"
+set "PC_GPU_VRAM_GB=%BAKE_OLD_VRAM%"
+if not "%BAKE_ERR%"=="0" (echo Stage 5 FAILED: the bake ^(%BAKE%^) exited code %BAKE_ERR%. See %JOB%\log_bake.txt & goto bad)
 rem Issue 726: Cycles can fail shader compilation while Blender still exits zero and writes the completion marker.
 findstr /i /c:"out of SVM stack space" /c:"failed to compile" /c:"shader compilation failed" /c:"shader compilation error" /c:"shader compile error" /c:"error compiling" "%JOB%\log_bake.txt" > nul
 if not errorlevel 1 (echo Stage 5 FAILED: Cycles could not compile a bake shader. See %JOB%\log_bake.txt & goto bad)
