@@ -159,7 +159,8 @@ if (!dynamic) {
   const branchRef = 'refs/heads/' + branch;
   classify(conflictRight, 'refs/heads/main', 0, '', 'true', /Running on main/);
   // Issue 2383: the plan lines come from tools/ci/select_checks.js on the merge-base diff.
-  const tools = 'opus_job_head_tests,runner_cleanup_tests,opus_job_slots_tests,janitor_free_space_1739_tests,janitor_r455_tests,runner_job_tests';
+  const tools = 'opus_job_head_tests,runner_cleanup_tests,opus_job_slots_tests,janitor_free_space_1739_tests,janitor_r455_tests,' +
+    'runner_job_tests,janitor_r505_tests,helper_clone_tests,relay_push_tests,mirror_lock_tests,lane_tools_refresh_selftest';
   const bookkeeping = ',seat_facts_tests,retired_names_lint';
   const docsPlan = 'rules=false\nskip_rows=' + tools + ',r1_tests,naming_lint_game';
   classify(base, branchRef, 0, base, 'false', /Nothing ahead/, 'rules=false\nskip_rows=');
