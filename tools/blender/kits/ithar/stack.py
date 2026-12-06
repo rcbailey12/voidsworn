@@ -247,18 +247,43 @@ def nacre(nt, col, across, along, line):
 CROWN_GRAIN = 0.25
 
 
+# Issue 2964 run 12 (Neon look on pc-out-2964r11: black-and-white dalmatian speckle along every upper ribbon edge of I8_37).
+# The edges are the silver lines (gw_silver) and the pearl walls that hull.relax_ribbon_normals leans toward the crown. The
+# silver's twist noise swung its roughness from 0 to 0.45 at full metal, so under the battle key and the near-black sky it
+# read as mirror-black blots beside grey ones; on the leaned walls the full pearl grain flipped texels across the key.
+# The silver keeps one satin roughness with a faint twist (SILVER_SATIN, SILVER_ROUGH_SPREAD) and a SILVER_GRAIN share of its
+# detail normal; the pearl grain also fades to CROWN_GRAIN wherever the shading normal leans more than LEAN_FADE degrees off
+# the true face (the walls and rounded lips), whichever way the face points.
+SILVER_SATIN = 0.30
+SILVER_ROUGH_SPREAD = 0.06
+SILVER_GRAIN = 0.30
+LEAN_FADE = (12.0, 30.0)
+
+
 def bump_strength(c, zone, strength):
-    """the detail normal's strength socket for a zone: pearl and lance grain fades on upward crowns (CROWN_GRAIN)"""
-    if zone not in ('gw_pearl', 'gw_lance'):
-        return None
+    """the detail normal's strength socket for a zone: pearl and lance grain fades on upward crowns (CROWN_GRAIN) and on
+    leaned walls (LEAN_FADE); the silver lines keep SILVER_GRAIN of theirs"""
     from paint3 import node
     nt = c.nt
+    if zone in ('gw_silver', 'cd5_silver'):
+        k = node(nt, 'ShaderNodeMath', operation='MULTIPLY'); k.inputs[0].default_value = strength
+        k.inputs[1].default_value = SILVER_GRAIN
+        return k.outputs[0]
+    if zone not in ('gw_pearl', 'gw_lance'):
+        return None
     geo = node(nt, 'ShaderNodeNewGeometry')
     sep = node(nt, 'ShaderNodeSeparateXYZ'); nt.links.new(geo.outputs['Normal'], sep.inputs[0])
     up = node(nt, 'ShaderNodeMapRange', clamp=True); nt.links.new(sep.outputs[2], up.inputs[0])
     up.inputs[1].default_value = math.cos(math.radians(45.0)); up.inputs[2].default_value = math.cos(math.radians(15.0))
     up.inputs[3].default_value = strength; up.inputs[4].default_value = strength * CROWN_GRAIN
-    return up.outputs[0]
+    lean = node(nt, 'ShaderNodeVectorMath', operation='DOT_PRODUCT')
+    nt.links.new(geo.outputs['Normal'], lean.inputs[0]); nt.links.new(geo.outputs['True Normal'], lean.inputs[1])
+    wall = node(nt, 'ShaderNodeMapRange', clamp=True); nt.links.new(lean.outputs['Value'], wall.inputs[0])
+    wall.inputs[1].default_value = math.cos(math.radians(LEAN_FADE[1])); wall.inputs[2].default_value = math.cos(math.radians(LEAN_FADE[0]))
+    wall.inputs[3].default_value = strength * CROWN_GRAIN; wall.inputs[4].default_value = strength
+    both = node(nt, 'ShaderNodeMath', operation='MINIMUM')
+    nt.links.new(up.outputs[0], both.inputs[0]); nt.links.new(wall.outputs[0], both.inputs[1])
+    return both.outputs[0]
 
 
 def pearl(name='gw_pearl', tint=None):
@@ -719,9 +744,10 @@ def surface_layers(c, zone, tiles):
         # relief (issue 1517): drawn silver wire, finely twisted, never a smooth tube
         tw = node(nt, 'ShaderNodeTexNoise'); tw.inputs['Scale'].default_value = cells_per_length() * RELIEF['silver_scale']
         tw.inputs['Detail'].default_value = 2.0; nt.links.new(c.pos, tw.inputs['Vector'])
-        s_rough = 0.12 if contrast else L['game_roughness']
+        s_rough = 0.12 if contrast else SILVER_SATIN
+        spread = RELIEF['silver_rough'] if contrast else SILVER_ROUGH_SPREAD    # run 12: no mirror-black blots
         return (mixc(nt, L['base'], L['base'], 0.0), math_(nt, 'MULTIPLY', tw.outputs['Fac'], RELIEF['silver_twist']),
-                math_(nt, 'ADD', s_rough, math_(nt, 'MULTIPLY', _spread(nt, tw.outputs['Fac']), RELIEF['silver_rough'])),
+                math_(nt, 'ADD', s_rough, math_(nt, 'MULTIPLY', _spread(nt, tw.outputs['Fac']), spread)),
                 L['metallic'])
     if zone == 'gw_smoke':      # R421 smoked inner lining: dark glass with a faint poured ripple, no glow, no metal
         L = LOOK['smoke']

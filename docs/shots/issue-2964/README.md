@@ -1,5 +1,53 @@
 # Glasswright weapons
 
+## Run 12, clean silver edges, eased lance lands, Prism bridges that stop at the knot
+
+Neon's run 11 look (`neon/issue-2964-look-r11-af03f89b-partial`, look_2964r11_af03f89b.md) was FIX FIRST on four points.
+
+**I8_37 edge speckle (`kits/ithar/stack.py`).** A cloud render of the run 11 export under a 7.5 degree key with the
+material channels split shows the speckled band is the silver edge lines: their twist noise swung roughness from 0 to 0.45
+at full metal, so beside the near-black sky the line read as mirror-black blots next to grey ones, with or without ship
+shadows. The silver now keeps one satin roughness (`SILVER_SATIN` 0.30, twist spread 0.06; the contrast pilot keeps its own)
+and 0.30 of its detail normal (`SILVER_GRAIN`). The pearl grain also fades to `CROWN_GRAIN` where the shading normal leans
+12 to 30 degrees off the true face (`LEAN_FADE`: the leaned walls and lips run 11 rounded). ![I8_37](I8_37_r12_silver_edges_before_after.jpg)
+
+**Self-shadow.** Rendering the run 11 export from four key headings, the remaining dark bands are cast by the hull's own
+shapes: the stacked dorsal ribbons over the ones below them, the dorsal crest, and the O1 knot (a 7.5 degree key throws a
+shadow about 7.6 times the caster's height). They are expected cast shadows for the 3020 shade floor (PR 3021) to lift;
+no part here throws a thin long sliver that geometry should drop. On I15_11 the bridges now stand lower past the cleft, so
+their shadows across the pods are shorter.
+
+**I15_11 bridges (`kits/ithar/weapons.py` ribbon_bridge).** The knot's bridge sweeps both arms aft from the knot
+(`SEAT_SWEEP` 0.55, smooth under it), so nothing of it reaches past O1. Past the cleft every strap sinks into its pods
+(`ROOT_SINK` 1.2 drum half-heights), widens a little into them (`ROOT_FLARE` 0.15) and closes to a rounded buried tip
+(`END_ROUND`), so the aft bridge no longer lands on the far pod as a flat T-bar. The stored-light tube shrinks with the strap
+where it dives. ![I15_11](I15_11_r12_bridges_before_after.jpg)
+
+**Lance roots (`weapons.lance`, `sink_into_root`).** I8_37's flap was the land stepping from its broad heel to a point near
+the barrel's axis within one column, where the bow skin falls away aft (the fallback root). The land outline is now eased
+round the ring (`HEEL_EASE` 6 columns either side) and no land point leads the land's middle by more than 0.8 barrel radii
+(`HEEL_LEAD`). Barrel faces over 2e-5 square units within 0.04 of a lance root, stage 4 geometry: I8_37 15 (largest
+6.1e-5) to 0; I15_11 about the same (largest 2.1e-5 to 2.2e-5); I16_11 none before or after. I15_11's splinters were strip tips held at 0.88 of the
+ring's widest reach, outside the narrow top of the land: each vertex is now held under the barrel skin in its own direction
+(no deeper than `ROOT_FLOOR` 0.55 of the widest reach). ![roots](lance_roots_r12_before_after.jpg)
+
+Cloud pilots (4096, four samples):
+
+| Pilot | Hull pad | Parts pad | AO min on islands | Black on islands / ring | Albedo contrast (r11) | Normal relief (r11) | Death seam |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| I8_37 | 11 | 12 | 102 | 0 / 0 | 0.028 (0.028) | 2.47 deg (2.78) | 0 failures |
+| I16_11 | 8 | 12 | 102 | 0 / 0 | 0.022 (0.022) | 2.21 deg (2.50) | 0 failures |
+| I15_11 | 10 | 12 | 102 | 0 / 0 | 0.030 (0.030) | 1.80 deg (2.04) | 0 failures |
+
+The detail floors are 0.020 albedo contrast and 0.47 degrees normal relief; the relief drops a little because the silver
+lines and leaned walls carry less grain.
+
+check_export passes on all three, death seam 0 failures on all three. weapon_hardpoints_selftest passes on I8_37; on I16_11
+it reports hp_breach_2 and hp_breach_3 moved, the same on the run 11 pilot, so not from this run. Not changed here: the O1
+turret's grey puff and flat hexagon rings (weapon effects, R529), I16_11's lilac drive cone and hangar teeth (base hull), and
+the I16_11 pane colour step (pane colour attribute). The private pilots are on voidsworn-relay `pc-in-2964r12` with
+`pilots_sha256.txt`; bench rows [moments-r12.json](moments-r12.json) repeat run 11's frames.
+
 ## Run 11, banked crowns, nacre pearl, swept Prism bridges
 
 Neon's run 10 look (`neon/issue-2964-look-r10-af9c6b58-partial`, look_2964r10_af9c6b58.md) found the dorsal bands still on

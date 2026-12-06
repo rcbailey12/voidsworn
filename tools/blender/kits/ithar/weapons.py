@@ -313,6 +313,9 @@ def iris_leaves(pos):
 ROOT_HOLD = 0.88    # a ribbon vertex beside the barrel is drawn to this share of the barrel's radius there
 ROOT_NEAR = (1.25, 1.9)   # full draw within the first barrel radii from the axis, none past the second
 ROOT_LEAD = 1.5    # the draw eases in over this many barrel radii aft of the barrel's root
+ROOT_FLOOR = 0.55  # run 12: where the land falls back near the axis, strips are held no deeper than this share of the widest reach
+HEEL_LEAD = 0.8    # run 12: no point of a lance's land leads the land's middle by more than this many barrel radii
+HEEL_EASE = 6      # run 12: the land's outline is eased over this many of the 72 columns either side (30 degrees)
 
 
 def sink_into_root(K, shank, cols, p):
@@ -338,6 +341,28 @@ def sink_into_root(K, shank, cols, p):
             if xa <= x <= xb:
                 return ra + (rb - ra) * (x - xa) / max(xb - xa, 1e-9)
         return sta[-1][1]
+    # Run 12 (Neon r11 look: tiny white splinters right above the back rim of I15_11's lance roots): the hold was a share of
+    # the ring's widest reach, but the land is broad at the heel and narrow over the top, so a strip tip drawn to 0.88 of the
+    # widest reach still stood out of the narrow top. Each vertex is held under the barrel skin in its own direction.
+    rings = []
+    for i in range(rows):
+        ring = shank[i * cols:(i + 1) * cols]
+        x = sum(v.x for v in ring) / cols
+        rings.append((x, sorted((math.atan2(v.z - p.z, v.y - p.y), math.hypot(v.y - p.y, v.z - p.z)) for v in ring)))
+    rings.sort(key=lambda r: r[0])
+
+    def reach_at(ring, a):
+        k = min(range(len(ring)), key=lambda j: abs(math.remainder(ring[j][0] - a, TAU)))
+        return ring[k][1]
+
+    def skin(x, a):
+        if x <= rings[0][0]:
+            return reach_at(rings[0][1], a)
+        for (xa, ra), (xb, rb) in zip(rings, rings[1:]):
+            if xa <= x <= xb:
+                t = (x - xa) / max(xb - xa, 1e-9)
+                return reach_at(ra, a) * (1. - t) + reach_at(rb, a) * t
+        return reach_at(rings[-1][1], a)
     r0 = sta[0][1]
     lead = ROOT_LEAD * r0
     for ob in K.coll.objects:
@@ -345,18 +370,25 @@ def sink_into_root(K, shank, cols, p):
             continue
         mw = ob.matrix_world
         inv = mw.inverted()
-        moved = False
-        for v in ob.data.vertices:
-            w = mw @ v.co
+        world = [mw @ v.co for v in ob.data.vertices]
+        draw = []
+        for w in world:
             if w.x < x0 - lead or w.x > x1:
+                draw.append(0.)
                 continue
             R = radius(w.x)
             d = math.hypot(w.y - p.y, w.z - p.z)
             near = ease((ROOT_NEAR[1] * R - d) / ((ROOT_NEAR[1] - ROOT_NEAR[0]) * R))
-            k = near * ease((w.x - (x0 - lead)) / lead)
-            if k <= 0. or d <= ROOT_HOLD * R or d < 1e-9:
+            draw.append(near * ease((w.x - (x0 - lead)) / lead))
+        moved = False
+        for v, w, k in zip(ob.data.vertices, world, draw):
+            if k <= 0.:
                 continue
-            nd = d + (ROOT_HOLD * R - d) * k
+            d = math.hypot(w.y - p.y, w.z - p.z)
+            hold = ROOT_HOLD * max(skin(w.x, math.atan2(w.z - p.z, w.y - p.y)), ROOT_FLOOR * radius(w.x))
+            if d <= hold or d < 1e-9:
+                continue
+            nd = d + (hold - d) * k
             w.y = p.y + (w.y - p.y) * nd / d
             w.z = p.z + (w.z - p.z) * nd / d
             v.co = inv @ w
@@ -407,6 +439,25 @@ def lance(K, hull, fid, fit, scale):
         else:
             raise ValueError(f'{K.code} {fid}: fluted lance has no bow land at {a:.2f}')
         roots.append(q - FORE * (.65 * r))
+    # Run 12 (Neon r11 look: a flat pale trapezoid flap on I8_37 lance 1's inner flank, over the glass): where the bow skin
+    # beside the barrel lies far ahead of the rest of the land (the inner flank between the two Ark lances), its root
+    # dragged the heel forward along the barrel as a flat fin. A land point may lead the land's middle by HEEL_LEAD barrel
+    # radii at most; behind the bow skin it sits inside the hull.
+    lead_x = sorted(q.x for q in roots)[len(roots) // 2] + HEEL_LEAD * r
+    roots = [Vector((min(q.x, lead_x), q.y, q.z)) for q in roots]
+    # Where the bow skin falls away aft of the land (aft_limit), the root fell back to a point near the barrel's axis, so the
+    # land stepped from the broad heel to the axis within one column: a flat straight-edged flap. The land's outline (each
+    # root's reach from the axis and its station along the barrel) is eased round the ring, HEEL_EASE columns either side.
+    reach = [math.hypot(q.y - p.y, q.z - p.z) for q in roots]
+    turn = [math.atan2(q.z - p.z, q.y - p.y) for q in roots]
+    span = [math.cos(.5 * math.pi * k / (HEEL_EASE + 1)) ** 2 for k in range(-HEEL_EASE, HEEL_EASE + 1)]
+    total = sum(span)
+
+    def eased(vals, j):
+        return sum(w * vals[(j + k - HEEL_EASE) % cols] for k, w in enumerate(span)) / total
+    xs = [q.x for q in roots]
+    roots = [Vector((eased(xs, j), p.y + eased(reach, j) * math.cos(turn[j]), p.z + eased(reach, j) * math.sin(turn[j])))
+             for j in range(cols)]
     verts = []
     rows = 29
     for i in range(rows):
@@ -452,6 +503,10 @@ def lance(K, hull, fid, fit, scale):
 
 
 BRIDGE_SWEEP = 0.9
+SEAT_SWEEP = 0.55   # run 12: the knot's bridge sweeps both arms aft from the knot (a chevron), never past it
+ROOT_FLARE = 0.15   # run 12: each strap widens a little into its pod, like a fillet, not a crease
+ROOT_SINK = 1.2     # run 12: past the cleft each strap's top sinks this many drum half-heights, so its end dives into the pod
+END_ROUND = 0.14    # run 12: the last share of each strap's run closes to a rounded, buried tip (no flat T-bar cap)
 LIGHT_NARROW = 0.5
 LIGHT_TUCK = 0.3
 LIGHT_RING = 6
@@ -498,7 +553,21 @@ def ribbon_bridge(ob, light, sway, seat=False):
         cx_old = cx
         # Run 11 (Neon r10 look): the strap crosses the cleft on a diagonal (BRIDGE_SWEEP drum half-widths of run at
         # its buried ends, the same hand as its sway), so it leaves each pod swept along the braid, not square to it.
-        cx += sway * BRIDGE_SWEEP * w0 * u
+        if seat:
+            # Run 12 (Neon r11 look: the far half ran on past O1 as a pale hooked arm): the knot sits at the forward apex and
+            # both arms sweep aft from it into their pods, so nothing of the strap reaches past the knot.
+            cx -= SEAT_SWEEP * w0 * (math.sqrt(u * u + .05) - math.sqrt(.05))   # smooth under the knot
+        else:
+            cx += sway * BRIDGE_SWEEP * w0 * u
+        # Run 12: the roots broaden into the pods (a fillet), and the buried ends close to a rounded tip.
+        w *= 1. + ROOT_FLARE * (1. - span) ** 2
+        zc -= ROOT_SINK * h0 * (1. - span)
+        end = (abs(u) - (1. - END_ROUND)) / END_ROUND
+        if end > 0.:
+            tip = math.sqrt(max(1. - end * end, .04))
+            zc += h * (1. - tip)
+            w *= tip
+            h *= tip
         cx += sway * .30 * w0 * math.sin(math.pi * u / .52) * span * (1. - hold)
         # Run 11: the seat under the knot stays level. Banked at full width beside the knot, one edge rose as a C lip.
         roll = sway * .34 * math.sin(math.pi * u / .52) * span * (1. - hold)
@@ -518,7 +587,7 @@ def ribbon_bridge(ob, light, sway, seat=False):
             across.append(px)
             along.append(i / (n - 1))
         # the strip runs along the middle of the banked underside (not its lowest edge, which banking turns outward)
-        bottoms.append((y, zc - h * cr - bot0, cx_old, cx + h * sr, h))
+        bottoms.append((y, zc - h * cr - bot0, cx_old, cx + h * sr, h, min(1., w / (.40 * w0), h / (.30 * h0))))
     faces = [(i * cols + j, (i + 1) * cols + j, (i + 1) * cols + (j + 1) % cols, i * cols + (j + 1) % cols)
              for i in range(n - 1) for j in range(cols)]
     faces += [tuple(range(cols)), tuple(reversed(range((n - 1) * cols, n * cols)))]
@@ -547,13 +616,14 @@ def ribbon_bridge(ob, light, sway, seat=False):
             pts = [vs[r0 + j].co.copy() for j in range(ring)]
             mid = sum(pts, Vector()) / ring
             k = min(range(n), key=lambda i: abs(bottoms[i][0] - mid.y))
-            _, drop, _, under_x, h = bottoms[k]
+            _, drop, _, under_x, h, size = bottoms[k]
             # the tube's centre on the middle of the underside, the tube LIGHT_NARROW of its old size, LIGHT_TUCK of the
             # strap's half depth up inside it: a glowing seam seen from below, never a sliver on the flank
             centre = Vector((under_x, mid.y, mid.z + drop + LIGHT_TUCK * h))
             for j, p in enumerate(pts):
                 d = p - mid
-                vs[r0 + j].co = Vector((centre.x + d.x * LIGHT_NARROW, p.y, centre.z + d.z * LIGHT_NARROW))
+                # run 12: the tube shrinks with the strap where it dives into a pod or closes to its tip (no pale tendril)
+                vs[r0 + j].co = Vector((centre.x + d.x * LIGHT_NARROW * size, p.y, centre.z + d.z * LIGHT_NARROW * size))
         light.data.update()
 
 

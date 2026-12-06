@@ -146,6 +146,13 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    The Prism's bridges cross the cleft on a diagonal (`BRIDGE_SWEEP`), their seat under the knot stays level, and the
    stored-light strip runs tucked into the middle of the underside. The other knots seat their land 0.30 deep and rise on
    a concave curve (`KNOT_INSET`, `KNOT_FLARE`), so the knot flares out of the ribbon instead of sitting on a puck.
+   Run 12: the silver lines keep one satin roughness (`stack.SILVER_SATIN` 0.30, twist spread 0.06) and 0.30 of their
+   detail normal, and the pearl grain also fades wherever the shading normal leans over 12 to 30 degrees off the face
+   (`LEAN_FADE`), so ribbon edges never read as black-and-white speckle at full metal. A lance's land outline is eased
+   round the barrel (`HEEL_EASE`, `HEEL_LEAD`: no flat flap where the bow skin falls away), and ribbon tips are held under
+   the barrel skin in their own direction (no splinters over the narrow top). The Prism's knot bridge sweeps both arms aft
+   from the knot (`SEAT_SWEEP`, never past it); every bridge dives into its pods past the cleft (`ROOT_SINK`) and closes
+   to a rounded buried tip (`END_ROUND`).
 
    **Glasswright V2 stack** (ship exteriors Wave 1, issue 2409; R431 and R441 stay as above, never 1778's seafoam glass line): a
    two-sided split, the pearl shell, silver lines and lead genuinely metallic (pearl `stack.PEARL_METAL` 0.65, R431's approved
