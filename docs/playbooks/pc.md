@@ -313,9 +313,10 @@ path and keeps the copy. The step boundaries and actual render claim and release
 The RAM floor is 8 GiB after the declared need, set by `ramFloorGb` for all PC launchers (R539).
 A job preparing to use the GPU reserves its declared
 memory until the live reading can account for its child. A queue reservation and its watchdog step count as one job.
-The four-job ceiling is set in `tools/pc/facts.json`. The old `gpu_slots.json` count is no longer read. Slots 3 and 4 are
-seeded only when first needed and disk clears the same threshold. The janitor follows the same list and hold rules
-for all four. GPU clearance still wins, timing still runs solo, and the decision and numbers go to
+There is no job-count ceiling (issue 3095, R556): declared RAM and VRAM, the RAM floor, live free VRAM on the 16 GB card
+and disk decide. Six warm slots are listed in `tools/pc/facts.json`; a queue job needs its own, so they bound queue jobs.
+The old `gpu_slots.json` count is no longer read. Slots 3 and up are seeded only when first needed and disk clears the
+same threshold. The janitor follows the same list and hold rules for all of them. GPU clearance still wins, timing still runs solo, and the decision and numbers go to
 `queue/logs/gpu_admission.log` and, for the watchdog's check, the job log.
 
 New capture bats from `tools/pc/jobs/opus_job_template.bat` use a warm checkout and a shared world bake cache.

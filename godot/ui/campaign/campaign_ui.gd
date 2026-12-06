@@ -11,6 +11,7 @@ const CampaignTips = preload("res://ui/campaign/campaign_tips.gd")
 const RowHover = preload("res://ui/campaign/row_hover.gd")
 var teaching: Node
 const Map3D = preload("res://ui/campaign/map3d.gd")
+const LoadClock = preload("res://main/load_clock.gd")
 const ChoiceScript = preload("res://ui/campaign/choice_button.gd")
 const Crest = preload("res://ui/campaign/crest.gd")
 const CaptainFace := preload("res://ui/captain_face.gd")
@@ -1636,6 +1637,7 @@ func _confirm_map_jump(route_id := "") -> void:
 
 func _jump() -> void:
 	if not _can_jump(): return
+	LoadClock.click("campaign")   # issue 3010: the map's Jump starts the clock (off unless VS_LOAD_CLOCK is set)
 	if _overlay != "": _close_overlay()   # issue 1559 item 25: Jump on the rail works with a slide-over open
 	if map3d != null and map3d.visible and not map3d.backdrop: map3d.fly_to(picked)   # the fleet flies the route, then the campaign enters the stop
 	else: C.act("enterNode", picked)

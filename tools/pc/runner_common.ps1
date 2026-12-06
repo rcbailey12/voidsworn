@@ -1105,12 +1105,14 @@ function Get-QueueGpuMode($job) {
 function Get-QueueDispatchHold($root, $job) {
   $running = @(Get-RunningQueueJobs $root)
   if (-not $running.Count) { return }
-  $cap = [int](Get-PcGpuFacts).maxJobs
-  if ($cap -lt 1) { throw 'facts.json has an invalid GPU job ceiling' }
+  # Issue 3095 (R556): no separate job-count ceiling; a queue job needs its own warm checkout, so the warm slots bound it
+  # (each seeded only when disk allows), and gpu_slots.js admits by declared RAM, VRAM and disk.
+  $cap = @((Get-PcGpuFacts).warmSlots).Count
+  if ($cap -lt 1) { throw 'facts.json lists no GPU warm slots' }
   $mode = Get-QueueGpuMode $job
   if ($mode -eq 'solo') { return 'waiting to run solo' }
   if ($mode -notin @('shared','staged')) { return 'waiting to run serially' }
-  if ($running.Count -ge $cap) { return 'queue job ceiling' }
+  if ($running.Count -ge $cap) { return 'every warm slot taken' }
   foreach ($active in $running) {
     if ((Get-QueueGpuMode $active) -notin @('shared','staged') -and
         (Test-Path -LiteralPath $active.FullName)) { return 'solo or serial job is active' }

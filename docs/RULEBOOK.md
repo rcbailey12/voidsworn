@@ -92,6 +92,13 @@ workers feedback before review (issue 1660).
 Main is guarded by the ruleset "main: All checks green" (id 28588337, read Dec 3 2026): a pull request with "All checks"
 green and one approval, stale approvals dismissed on push, an admin exemption for the Board's bookkeeping pushes (2.2, R533). The hook and the Board's direct-push rule still apply (2.4).
 
+0.12 **Standing order: no artificial limits (R553, R556).** No ship has a per-ship triangle budget or target; trim only what
+does not read at cam 26 or 170. Every cap, budget or failing check names a real reason: the RTX 5080 and 32 GB, the measured
+12.5 ms frame gate, flash comfort, minimum text size, saves, crashes or rules parity. A worker that finds one without such a
+reason removes it in its pull request or files it, and never shrinks the work to fit it. Why: Ryan, Dec 6 2026 15:02 UTC,
+"We're trying to scale this up significantly", and 15:10 UTC, "anything that's artificially limiting our capabilities for no
+reason, we need to get rid of". Set: Ryan, Dec 6 2026 (his Board list, parts 1 to 3).
+
 ## 1. Working with Ryan
 
 1.1 **Plain words, the answer first, your pick and why; no em dashes; no human-hour estimates** (estimate in agent runs and
@@ -209,10 +216,10 @@ those old jobs were already merged? That's a big miss."). Set: Board (R288).
 | Work | Seat | Why |
 |---|---|---|
 | Board: reviews, merges, specs, visual calls, picks put to Ryan | One Claude thread, Opus 5.5 | judgement is the bottleneck (R128, R194) |
-| Ship models in Blender (blockouts, build sheets, hulls, kits, the station) | Opus API arm by default (R449). The Board assigns Opus Project helpers for closeout work under R463. | Ryan picked Opus for Blender (R205), moved builds to the API arm to save plan usage (R449), then brought some helpers back for closeout (R463) |
-| Hard or open-ended builds, and read-only code audits | Board-assigned Opus workers, using the API arm or helpers as assigned | Reserve Opus for the work that needs its judgement (R206, R242, R449, R463) |
-| Well-specified code: rules, tests, scripts, screens to a spec | DeepSeek V4.1 Flash workhorse on the PC | merged on one review pass for nine cents (R127, R134) |
-| Pipeline and engine jobs that need Codex's depth (export, import, effects plumbing); captures and benches only when no cheaper seat can run them | Codex on the PC, up to twelve local lanes, one job per lane (lanes C to L code only; 2.7), while its weekly usage lasts | "Codex and deepseek should do other work to free you up on these crucial items" (R206); "We're starting to run low on codex usage ... We may just need to move other things to opus instead of codex being the workhorse with DeepSeek" (R219) |
+| Ship models in Blender (blockouts, build sheets, hulls, kits, the station) | Opus worker threads (R557, Ryan Dec 6 2026); the Blender runs that need the PC go to Codex lanes | Ryan picked Opus for Blender (R205); "yes opus for builds" (R557) |
+| Hard or open-ended builds, and read-only code audits | Board-assigned Opus worker threads (R557) | Reserve Opus for the work that needs its judgement (R206, R242); Opus usage reset Dec 6 (R557) |
+| Well-specified code: rules, tests, scripts, screens to a spec | Small, exact, cheap fixes: DeepSeek V4.1 Flash workhorse on the PC until its API credit runs out (R519, R557); other well-specified code: Opus worker threads (R557) | "If not finish it out" (R557, Ryan Dec 6 2026 20:14 UTC); "yes opus for builds" (R557) |
+| Jobs that need the PC lanes: captures, benches, PC GPU and Blender runs | Codex on the PC, up to twelve local lanes, one job per lane (lanes C to L code only; 2.7), normal speed (2.7a) | Codex is low, about 18 percent weekly on Dec 6; builds and fixes go to Opus workers (R557) |
 | Checks of a seat's own work: a different model checks it (Codex's pipeline work is traced or checked by Opus or Muse) | Opus worker or Muse | "It feels like that makes sense to be checked by a different model" (R219) |
 | Research, design ideas and recommendations, design text, outside checks (no concept pictures) | Muse (Rey chairs) | several models, an outside view (R128); Ryan, Nov 24 (R451): "muse should have ideas for designs and recommendations but it shouldn't actually concept it, leave that to codex and its better image gen. muse does the research and views" |
 | Visual, audio and effects support and review before Ryan sees or hears the work. Check progress at big milestones. Review whole-game sound cohesion and how the sky looks beside ships and effects (issues 2647, 2648, 2652 to 2654). | Neon (Gemini via T3; Claude Opus fallback when its quota runs out), review only since R527; when Neon is out, the Board (Opus) reviews (R528). On big finished work Muse may add an optional outside review, above all for design: never primary or final, never on PR reviews, nothing waits for it (R541, replaces R528's no-review line). | Ryan, Dec 1 2026 (R516): 22:22 UTC "keep using neon for visual/audio review and any VFX/effect review and support, as well as monitoring the ongoing work at big milestones. muse can be a good backstop too"; 22:23 UTC "muse can be used as an additioanl reviewer, not just when neon is down since it uses different llms" |
@@ -221,11 +228,10 @@ those old jobs were already merged? That's a big miss."). Set: Board (R288).
 
 The standing seat rules (rewritten Nov 15 from Muse's opus_check_719; dated seat state, such as whether this month's API
 credit is live, is status and lives in LOOP.md "The seats"):
-- Route small, exact, cheap fixes to the DeepSeek workhorse (work217) while its API credit lasts, and mid-size jobs to Sonnet
-  (R519, Ryan Dec 2 2026: "use DeepSeek if we can for cheap easy fixes ... use it until it runs out. No downside."). For larger builds, follow the Board's live assignments
-  in LOOP.md (R242, R449, R463).
-- Codex is a regular build seat for code jobs in lanes A to L, used whenever a lane is free; GPT 6.2 Sol (2.7). R234 ("Codex only
-  when nothing else can") is retired (R478; Ryan, Nov 29 2026 23:54 UTC (project chat), "Yes those are okay", on the workflow audit calls).
+- Codex takes only jobs that need the PC lanes (captures, benches, PC GPU and Blender runs); builds and fixes go to Opus worker
+  threads (R557, Ryan Dec 6 2026). Small, exact, cheap code fixes stay with the DeepSeek workhorse until its API credit runs out
+  (R519, kept by R557: Ryan Dec 6 2026 20:14 UTC, "If DeepSeek is done with API credits, sure. If not finish it out"); then Opus workers take them. R234 ("Codex only when nothing else can") stays retired (R478). Ends when Ryan says Codex usage or Opus
+  usage has changed.
 - Kimi is no longer a seat. Nothing is sent to Kimi (R257, Ryan, Nov 15: "Kimi is maxed out until 12/12. I just cancelled. I don't think it's worth continuing given the usage issues"). Route its former jobs through the current seat list in LOOP.md.
 - Codex is on the Pro plan (R264, Ryan, Nov 15: "it's on the pro plan, so significant usage upgrade"). SUPERSEDED, kept so nobody follows it: "Codex is near its weekly limit ... the Board runs the PC GPU steps" (R257,
   ended by R264 the same day).
@@ -268,11 +274,10 @@ commenting independently by itself for those comments and reviews. it shouldn't 
 merge issues, bugs or other technical issues, absolutely should be independent" (Ryan, Nov 16, R295; replaces R270's read-only
 librarian clause).
 
-2.7a **Codex fast mode only on jobs that block other work.** A queue line gets `fast` when the job blocks a playtest gate,
-another lane or other roadmap work; everything else runs at normal speed. This holds while usage resets are confirmed; the
-Board drops fast when they are not. Why: "use fast mode only on blocking lanes", "Or if they block other roadmap work, also
-do fast", "It's just something we're doing now while we have confirmed resets coming." (Ryan, Dec 2 2026 04:52, 04:53 and
-05:10 UTC, Board thread; R520).
+2.7a **No fast mode for new Codex jobs (R559).** Queue lines go out at normal speed; none gets `fast`. Why: Ryan, Dec 3 2026
+04:30 UTC, "Down to 2% no reset yet so it may go dark for a bit, nofast mode for new" (approved again in his Dec 6 2026 list),
+and Codex is low (about 18 percent weekly, Dec 6). R520's "fast on blocking lanes" is superseded (Ryan, Dec 2 2026
+04:52 to 05:10 UTC). Ends when Ryan turns fast mode back on.
 
 2.8 **Muse: a blind Rey leg written before Rey reads the others, on research, design and review jobs** (not on low-code fix
 jobs). Why: "Let's ensure muse is running its own blind leg room not just chairing." Set: Ryan, Nov 3 (R89). Ids: R89,
@@ -544,7 +549,8 @@ Ship a safe double-click Windows `.bat` script (dry-run default first) ... to pr
 solo. Lanes C to L stay code only.** The Board decides per job how many share the card: light captures and probes can run side by
 side, heavy bakes and Blender renders take more of it, and nothing is started that would run the card out of its 16 GB of
 graphics memory. The queue and watchdog take and release claims through `tools/pc/gpu_slots.js`. Admission checks available
-RAM, VRAM and C: space, with a four-job ceiling in `tools/pc/facts.json` (issue 2812).
+RAM, VRAM and C: space against each job's declared RAM and VRAM; there is no job-count ceiling (issue 3095, R556), and queue
+jobs are bound only by the warm slots listed in `tools/pc/facts.json`, each seeded when disk allows (issue 2812).
 The RAM floor is 8 GiB after the declared need, set by `ramFloorGb` for all PC launchers (R539).
 A solo claim waits until every other GPU job finishes and blocks new GPU work while it measures.
 Slot files are replaced atomically. A slot or solo claim with damaged JSON
@@ -639,7 +645,7 @@ exterior lighting, per-faction micro-detail, PBR separation and Godot 4.7 engine
 default-on Space PBR reflection IBL and per-faction `ao_light_affect`, zoom-tracked crisp contact shadows without `LookRim`
 plastic glare, BC5 ship normal compression (already true BC5: S3TC with the normal source, as Godot 4.7 has no RGTC mode; guarded by `ship_look_v2_check`), native per-faction PBR channels and six faction tiling micro-detail
 normal/roughness maps, true paint-vs-metal separation, massive-scale cues, a hard export ban on lossy `.jpg` normal and ORM
-maps, battle 3D LUT + kill-cam DoF + selective SSR/CompositorEffect (R554, Ryan Dec 6 2026: BattleLens shockwaves, the LUT grade, SSR and close-up DoF go on after one look test each; the key and rim light follow the board's landmark, the Hollow Sun or planet, and reflections come from the real battle sky), plus cached `.gdshader` PSOs, BC7 world VRAM
+maps, battle 3D LUT + kill-cam DoF + selective SSR/CompositorEffect (R554, Ryan Dec 6 2026: BattleLens shockwaves, SSR and close-up DoF go on after one look test each, the LUT grade is already on, gravity lensing and scorch decals stay off until Ryan picks from the same sheet; the key and rim light follow the board's landmark, the Hollow Sun or planet, and reflections come from the real battle sky), plus cached `.gdshader` PSOs, BC7 world VRAM
 compression, FSR 2.2 AA option and empty volumetric fog gating). A fix for one faction is made at the shared root for all
 six. Why: silo patches kept drifting (chalk-white Directorate corridors, neon Chorus organs from diagram colours, clay-ish
 ship exteriors under black-space reflection defaults, purple and mustard leaks, unwired 8K planet maps, runtime shader
@@ -667,6 +673,11 @@ wreck keeps about a third (dead metal about a seventh) of its paint; the band an
 R426 (Ryan, Nov 23 2026 03:22 UTC, on the #1777 before and after sheets): Ship Look V2 is the default look for every
 hull, the darker Hullbreaker red included; `VS_SHIP_LOOK_V2=0` keeps the old look for A/B captures only, and new ship
 work is judged under V2 (`look.gd` `ship_look_v2_enabled()`, guarded by `ship_look_v2_check`).
+
+3.15 **Everything is one model (R558).** Damage, material, exterior, fine detail and weapons come from the ship's own
+geometry, kit and hull finish, never a separate shader or paint standing in for shape. Why: Ryan, Dec 4 2026 20:12 UTC:
+"everything needs to be part of one model. The damage effects, the material, the exterior, the fine detail, it all has to be
+cohesive, not faked with paint". Set: Ryan, Dec 4 2026, approved again in his Dec 6 2026 list.
 
 ## 4. Ships and concepts
 
@@ -813,7 +824,7 @@ workflows, pins main once and produces all job and skip decisions. A conflict wi
 proof of an exact open PR head outside main, the Godot jobs are skipped and `All checks` fails (R466). Issue 3050 (Duet's
 Dec 6 queue audit): `checks.yml` does not run on `claude/` pushes, because a worker's `claude/` push usually has no PR and
 the Board moves the job branch to that commit, which runs the real checks. Opening a PR from a `claude/` branch, or pushing to
-one, starts `checks.yml` for its head with base main (`claude_pr_checks.yml`); until that run reports, the required
+one, starts `checks.yml` for its head with base main (`claude_pr_checks.yml`, on `pull_request`: GitHub blocks `pull_request_target` on public repos by default); until that run reports, the required
 `All checks` shows as expected, never as passed (a skipped job would count as passing, Artoo on PR 3052). A thread that
 pushes a `claude/` branch with an open PR does not start checks by hand. A branch whose own copy of `checks.yml` or `auto_pr.yml` differs from pinned main,
 where the branch did not change that file itself, fails "Take main first" (R552): a push runs the branch's own workflow copy, and #2975,

@@ -1,0 +1,38 @@
+{
+	"covered_pixels": [
+		"iVBORw0KGgoAAAANSUhEUgAAAPwAAAAxCAYAAAD+3cQNAAAAAXNSR0IArs4c6QAAAK9JREFUeJzt0zEBwCAAwLAxBTy8+HfJXIyjiYI+HXPt8wAJ7+0A4D+GhxDDQ4jhIcTwEGJ4CDE8hBgeQgwPIYaHEMNDiOEhxPAQYngIMTyEGB5CDA8hhocQw0OI4SHE8BBieAgxPIQYHkIMDyGGhxDDQ4jhIcTwEGJ4CDE8hBgeQgwPIYaHEMNDiOEhxPAQYngIMTyEGB5CDA8hhocQw0OI4SHE8BBieAgxPIQYHkI+r8wBpFyO4gMAAAAASUVORK5CYII="
+	],
+	"date": "2026-12-06T11:10:21Z",
+	"image_sha256": "cc880e9a8387d8d80ba0ac61ab1b6c93ed681128ecd39c578e159e0645f36aa3",
+	"inputs": [],
+	"picture_name": "3020r3_C14s_23_cloud_c1455e40.png",
+	"schema": 1,
+	"source_commit": "c1455e40284abf65d23a60cd787182996a071a00",
+	"source_diff_sha256": "",
+	"source_dirty": false,
+	"source_dirty_files": {},
+	"sources": [
+		{
+			"source_commit": "c1455e40284abf65d23a60cd787182996a071a00",
+			"source_diff_sha256": "",
+			"source_dirty": false,
+			"source_dirty_files": {},
+			"stage": "pre-merge capture"
+		}
+	],
+	"stage": "pre-merge capture",
+	"stamp_box": [
+		0,
+		600,
+		252,
+		649
+	],
+	"stamp_template_sha256": "bba61a0b0bbd88b41fe64aab5cb6a21a9ee253b53d21ceec423fef95a9201d3a",
+	"strip_sha256": [
+		"bba61a0b0bbd88b41fe64aab5cb6a21a9ee253b53d21ceec423fef95a9201d3a"
+	],
+	"strip_size": [
+		252,
+		49
+	]
+}

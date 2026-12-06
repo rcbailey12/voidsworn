@@ -204,7 +204,7 @@ R225: one home per fact):
    trim=True)` instead (R420): each zone takes its role's colour from the faction's `interior` table in
    `godot/fx/faction_looks.json` and its trim set from the stack through
    `interior_trim.role_material()` (`tools/blender/kits/shared/interior_trim.py`), never the kit's zone colour or light, inside
-   the shared wall ceiling and emission budget, the core alone keeping a constant light; the paint report records
+   the shared wall and emission guides, which warn and never fail (R555), the core alone keeping a constant light; the paint report records
    `interior_kit`. Stage 7 writes one set per trim style as `<CODE>_inside_<style>_<key>_base`, `_orm`, `_normal` and
    `_emission`, records `voidsworn_destruct.interior_kit` and each interior map's measured mean (`interior_map_means`);
    check_export.py holds a V2 export to them (docs/playbooks/ships.md 2b);
@@ -377,7 +377,7 @@ sheet ship. Issue 1036 sets the Sunward parameters for [the shared satin finish]
   sheet's own lamps on the blade's edge: `RUNNING_LIGHTS` is None and no `lights.json` is written;
 - decals (sunward.md 4): frost-white markings only (`#e7f4ff`), never a plate family: the half-sun crest on the forward deck,
   a spine line, deck row numbers on each broadside, heat-shed marks beside the spire roots; worn, and edge wear runs over them;
-  `FROST_CAP` 0.06 of any visible face;
+  about `FROST_CAP` 0.06 of any visible face (R555: a warning line over it, never a fail);
 - the liner is sunward.md's dark warm liner; the reactor core keeps its ember light.
 
 The six installed Sunward ships use the [A4 ship definitions](../../tools/blender/a4/ships.py). The S8 sheet has the same
@@ -506,16 +506,20 @@ never bent to raise it (5.10).
 
 ## Stage 7: the game export (issue 209 round 7; FINDINGS R155, R156)
 
-**Map size by band (R411, RULEBOOK 5.18; issue 1680).** Stage 5 bakes at 4096. Stage 7 writes maps by the ship's length
-band: 4096 for length 21 and up (flagships, battleships), 2048 for 6.5 to 16.5 (cruisers, carriers, destroyers,
-frigates), 1024 for strike craft (1.6); a length between bands takes the lower one. The length is the ship json's
-`length_world`, else the class length (`hardpoints.CLASS_LENGTH`, kept equal to hull_table.gd CLS_LEN by
-contract_tables_selftest.py); `export7.py` picks it with no per-ship flag and logs `[export7] maps N (...)`. `EXPORT_MAPS=N`
-before `7_export.bat` (or `maps=N` to export7.py) overrides it for a test, and the log says so (issue 1680). Maps are only
-ever shrunk, never upscaled: the export report keeps the target (`maps_target`) apart from what was written (`maps`, the
-smallest hull or parts atlas, and `maps_measured`), and `check_export.py` reads each written map's real size and fails a
-hull or parts map under the target, so a re-export from an older, smaller bake is never counted as done (Artoo on PR 1724;
-its selftest case `maps_undersized`). Rebake that ship at stage 5 first. The export also carries `hp_rcs` and
+**Map size by band, a floor (R411, R555; RULEBOOK 5.18; issues 1680, 3069).** Stage 5 bakes at 4096 by default; a ship may bake larger (`bake_res` in its json), since band sizes are minimums (R555). Each ship's length
+band sets its SMALLEST map size: 4096 for length 21 and up (flagships, battleships), 2048 for 6.5 to 16.5 (cruisers,
+carriers, destroyers, frigates), 1024 for strike craft (1.6); a length between bands takes the lower one. The length is
+the ship json's `length_world`, else the class length (`hardpoints.CLASS_LENGTH`, kept equal to hull_table.gd CLS_LEN by
+contract_tables_selftest.py); `export7.py` picks it with no per-ship flag and logs `[export7] maps N (...)`. Since R555
+(Ryan, Dec 6 2026: bands are minimums, never ceilings) stage 7 keeps the bake's own size, so a 4096 cruiser bake exports
+at 4096. `EXPORT_MAPS=N` before `7_export.bat` (or `maps=N` to export7.py) resizes every map down to N for a test, and the
+log says so (issue 1680). Maps are never upscaled: the export report keeps the floor (`maps_target`) apart from what was
+written (`maps`, the smallest hull or parts atlas, and `maps_measured`), and `check_export.py` reads each written map's real
+size and fails a hull or parts map under the floor, so a re-export from an older, smaller bake is never counted as done
+(Artoo on PR 1724; its selftest case `maps_undersized`); a map over the floor passes with a note (`maps_oversized`).
+Rebake that ship at stage 5 first. A trim+mask pilot ship (issue 3065, R554: the ship json sets `"trim_mask": true`) is
+checked instead for the trim sheet and mask its export report lists under `"trim_mask": {"sheet": [...], "mask": [...]}`
+(each named by the glb, present and readable; no size floor), selftest cases `trim_mask` and `trim_mask_none`. The export also carries `hp_rcs` and
 `hp_board` on every destroyer and larger.
 
 The recipe writes the hard points as a required output, and the effects are built to that contract (outside audit pass 1,

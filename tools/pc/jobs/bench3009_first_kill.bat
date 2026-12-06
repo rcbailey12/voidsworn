@@ -1,7 +1,7 @@
 @echo off
 rem BENCH3009 (issue 3009, Astra P3): the first kill's frame time, before and after the prewarm.
 rem   bench3009_first_kill.bat <new out folder> [after commit] [before commit]
-rem   after defaults to origin/claude/project-thread-3i12qk, before to 5a3be861 (main the branch started from).
+rem   after defaults to origin/main, before to 5a3be861. Pass commit shas: worker branches get deleted after merge.
 rem One checkout (Downloads\voidsworn_test\job3009\src, cloned on first use) switched between the two commits, with Ryan's
 rem installed ship cache and import copied in once (build\godot is only read), so both sides draw the same bytes.
 rem Each side: import, one warm launch (discarded: the shader cache), then res://bench/scene_gate.tscn mode deaths, 3
@@ -18,7 +18,7 @@ set "SRC=%J%\src"
 set "OUT=%~f1"
 set "AFTER=%~2"
 set "BEFORE=%~3"
-if not defined AFTER set "AFTER=origin/claude/project-thread-3i12qk"
+if not defined AFTER set "AFTER=origin/main"
 if not defined BEFORE set "BEFORE=5a3be861"
 if not defined OUT (echo bench3009: give a new out folder & exit /b 2)
 if exist "%OUT%" (echo bench3009: %OUT% already exists & exit /b 2)
@@ -36,8 +36,10 @@ set "MISSED="
 > "%ST%" echo BENCH3009 start %DATE% %TIME%
 if not exist "%SRC%\.git" git clone -q https://github.com/rcbailey12/voidsworn "%SRC%" > "%OUT%\git_log.txt" 2>&1
 if not exist "%SRC%\.git" (set "FAILS=clone" & goto finish)
-git -C "%SRC%" fetch -q origin main claude/project-thread-3i12qk >> "%OUT%\git_log.txt" 2>&1
+git -C "%SRC%" fetch -q origin main >> "%OUT%\git_log.txt" 2>&1
 if errorlevel 1 (set "FAILS=git fetch" & goto finish)
+git -C "%SRC%" rev-parse -q --verify "%AFTER%^{commit}" >nul 2>&1 || git -C "%SRC%" fetch -q origin "%AFTER%" >> "%OUT%\git_log.txt" 2>&1
+git -C "%SRC%" rev-parse -q --verify "%BEFORE%^{commit}" >nul 2>&1 || git -C "%SRC%" fetch -q origin "%BEFORE%" >> "%OUT%\git_log.txt" 2>&1
 set "AFTER_SHA="
 set "BEFORE_SHA="
 for /f "delims=" %%H in ('git -C "%SRC%" rev-parse --verify "%AFTER%"') do set "AFTER_SHA=%%H"
