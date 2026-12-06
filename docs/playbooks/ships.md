@@ -322,8 +322,11 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    - Faction order still follows R243 and R540 (Hullbreakers stay irregular patchwork; Chorus and Glasswrights have their own
      surfaces). Sunward's reference is the installed Hammer V17_37 deck: long riveted plates that taper into triangles toward
      the bow. Meridian is a clean grid aligned to the hull; Eclipse dead-even aligned panel lines.
-   The kit's surface selftest reports undetailed faces, overlapping plates and plates rotated off their face (issue 2851 run
-   8). Why: "Let's also use all of my feedback to ensure we're doing global consistent rules, like not painting on seams but
+   - The layout makes sense for the hull's shape (R551, Ryan, Dec 5 2026 04:08 UTC): plates, tiles and seams are sized and
+     shaped to the face they sit on (they taper with a tapering hull, bend with a curve, split evenly between frames), so no
+     face is left with an odd gap, an untiled strip, a sliver plate or a pattern that stops short of an edge or fitting.
+   The kit's surface selftest reports undetailed faces, overlapping plates, plates rotated off their face (issue 2851 run
+   8) and untiled gaps or sliver plates (R551). Why: "Let's also use all of my feedback to ensure we're doing global consistent rules, like not painting on seams but
    actually cut in, or ensuring the tiles and panels follow the hull, every part of the ship gets fine detail etc". 14:35 UTC: "Make sure it faction specific obviously but those are
    consistent rules we went to follow so ships look truly finished". 14:36 UTC: "Ensure rivets and other paneling and exterior
    material follows the seams too we shouldn't use paint to fake it but paint and contrast should be used to highlight and
@@ -843,7 +846,9 @@ rockets 0.7 of the old round, with trail and flashes to match; the slide distanc
 Ryan approved the Ship Graphical Detail and Consistency Upgrade Plan as the standing standard for every ship from now on.
 A build brief, sheet or PR for any ship follows all four; a ship that cannot says why on its sheet.
 
-R540: Each metal faction keeps its own surface language and none uses another faction's raised panel grid. Sunward forges riveted strakes with rib buttresses, Eclipse etches smooth machined bands, and Meridian engraves straight seams into flush panels.
+R540: Each metal faction keeps its own surface language and none uses another faction's raised panel grid. Sunward uses the installed Hammer's tapered, riveted iron courses with real gaps, bevelled plate edges and raised rib buttresses. Keep the Vigil's installed slat rhythm, deck layout and iron values. On the Vigil, paint only shades the actual relief, with no projected seams or scattered dark panels. Meridian stays flush with visible machined seam gaps and recessed hardware on the hull and roofs. Both follow the real facets and stop at fittings. Eclipse uses one dark metal hue across its machined bands, with real etched seams, fasteners and inset access covers on bands and inner faces. The plates change in value and sheen, with enough base value to read under the battle lights while the grooves stay dark and only the actual lights emit.
+Fine detail follows those surfaces. Sunward uses seated weld beads, edge and rib rivets, and repair laps. Meridian cuts secondary seams, flush fastener seats, vents and stamped access markings into its module fields. Eclipse keeps its fittings and smooth coat, with finer tool cuts, recessed service covers and sensor seats in the bands. Baked tooling shares a shaped profile across normal, AO and roughness.
+Fit each course to its own face and split the space between frames evenly. Check for untiled strips and sliver plates separately from cut seams and fitting clearances. On the Vigil, lower and stern courses carry Hammer-style welds, stepped laps and recessed service fittings. The installed Hammer's finish is the control, not a shared paint change.
 
 1. **Maps by size band.** Stage 7 exports at 4096 for flagships and battleships (length 21 and up), 2048 for cruisers,
    carriers, destroyers and frigates (6.5 to 16.5), 1024 for strike craft (1.6). The export reads the band from

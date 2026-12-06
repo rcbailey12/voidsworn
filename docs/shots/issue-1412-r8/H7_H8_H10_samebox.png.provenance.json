@@ -1,0 +1,38 @@
+{
+  "source_commit": "487d4d938dd1a8bd3bb2847ab1f6835da2aee792",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "H7_H8_H10_samebox.png",
+  "date": "2026-12-06T06:21:41Z",
+  "sources": [
+    {
+      "source_commit": "487d4d938dd1a8bd3bb2847ab1f6835da2aee792",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    664,
+    216,
+    713
+  ],
+  "strip_size": [
+    216,
+    49
+  ],
+  "strip_sha256": [
+    "92bcab8c47ac071e454ce1dabebe362ad57c7a5b1cf5e768ef39d92c2cd14b7a"
+  ],
+  "stamp_template_sha256": "92bcab8c47ac071e454ce1dabebe362ad57c7a5b1cf5e768ef39d92c2cd14b7a",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAANgAAAAxCAIAAAA3CfDwAAAAoElEQVR4nO3SMQEAIAzAsIECDvxrRQY9EgU9us65A7/t3wEwY0QijEiCEUkwIglGJMGIJBiRBCOSYEQSjEiCEUkwIglGJMGIJBiRBCOSYEQSjEiCEUkwIglGJMGIJBiRBCOSYEQSjEiCEUkwIglGJMGIJBiRBCOSYEQSjEiCEUkwIglGJMGIJBiRBCOSYEQSjEiCEUkwIglGJMGIJBiRhAeBKQCWbxj4OQAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "dee1df16f4a7f22876414e1265ee8283c565e9284573bd3c10c2cd1840216447"
+}

@@ -70,7 +70,7 @@
     "rift_shape": "bloom",
     "wound_kind": 1,
     "death": {"style": "rupture", "smoke": 0.0, "prism": 0.0},
-    "interior": {"cut": {"light": [0.6, 0.52, 0.14], "roughness": 0.3}, "skin": {"role": "organ", "roughness": 0.35}, "roles": {"organ": [0.07, 0.035, 0.028], "gland": [0.06, 0.03, 0.024], "bone": [0.17, 0.15, 0.11], "tendon": [0.075, 0.03, 0.022], "trim": [0.036, 0.016, 0.008], "cut_edge": [0.085, 0.062, 0.033], "scorched": [0.016, 0.008, 0.004], "tissue": [0.058, 0.021, 0.019], "tissue_edge": [0.081, 0.044, 0.027], "chitin": [0.050, 0.027, 0.014], "ichor": [0.085, 0.081, 0.030]}, "unlit": ["organ", "bone"], "glow": {"rgb": [0.6, 0.52, 0.14], "strength": 0.25, "share": 0.08}, "light_area_max": 0.02},
+    "interior": {"cut": {"light": [0.6, 0.52, 0.14], "roughness": 0.3}, "skin": {"role": "organ", "roughness": 0.35}, "roles": {"organ": [0.07, 0.035, 0.028], "gland": [0.06, 0.03, 0.024], "bone": [0.17, 0.15, 0.11], "tendon": [0.075, 0.03, 0.022], "trim": [0.036, 0.016, 0.008], "cut_edge": [0.085, 0.062, 0.033], "scorched": [0.016, 0.008, 0.004], "tissue": [0.058, 0.021, 0.019], "tissue_edge": [0.081, 0.044, 0.027], "chitin": [0.050, 0.027, 0.014], "ichor": [0.062, 0.036, 0.018]}, "unlit": ["organ", "bone"], "glow": {"rgb": [0.6, 0.52, 0.14], "strength": 0.25, "share": 0.08}, "light_area_max": 0.02},
     "wound": {"kind": 3, "rim_style": "chitin", "scorch_col": [0.2, 0.13, 0.07], "rim_metal": [0.17, 0.15, 0.11], "soot_weight": 0.0, "wreck_soot": 0.0},
     "weapon": [0.72, 0.88, 0.18],
     "shield": null,

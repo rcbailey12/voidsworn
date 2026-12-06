@@ -307,6 +307,41 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     return col, math_(nt, 'MULTIPLY', seam, amount, clamp=True)
 
 
+def for_ship(code):
+    """The Vigil shades its modeled plates. All other hulls keep the installed stack."""
+    if code != 'V16_37':
+        return None
+
+    from types import SimpleNamespace
+
+    layers = dict(LAYERS, grain=.62, grain_scale=395., rivets=0, scuff=.24, scuffs_on_edges=True,
+                  parts_patchwork=1.0)
+    return SimpleNamespace(**{**globals(), 'LAYERS': layers, 'panel_nodes': vigil_panel_nodes,
+                              'hull_bump_distance': lambda _: .0014})
+
+
+def vigil_panel_nodes(c, col, amount, families=None, cells=None):
+    """Keep the satin iron values and shade only modeled plates and recesses."""
+    from paint_stack import node, math_, mixc, mulc, ramp
+
+    nt = c.nt
+    plates = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY',
+                  attribute_name='ps_authored_panels').outputs['Fac']
+    island = c.geo.outputs['Random Per Island']
+    # A small value change per real plate, not alternating blocks of paint.
+    span = .08
+    step = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', island, .5), span)
+    col = mulc(nt, col, math_(nt, 'ADD', 1, math_(nt, 'MULTIPLY', plates, step)))
+    # Darken occluded seats and expose a little bare iron on the actual cut
+    # lips. Broad plate faces keep the same value and get no painted seam.
+    cavity = ramp(nt, c.ao, .97, .82)
+    lip = math_(nt, 'MULTIPLY', ramp(nt, c.edge, .18, .65), math_(nt, 'SUBTRACT', 1, cavity))
+    col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', lip, .26 * amount))
+    cavity = math_(nt, 'MULTIPLY', cavity, .46 * amount)
+    col = mixc(nt, col, GRIME, cavity)
+    return col, None
+
+
 # ------------------------------------------------------------------------------------------------------------ the light
 # sunward.md 5. Nothing on the intact ship crosses the game's 0.8 glow threshold (godot/render/look.gd): the values below are the
 # brightest linear channel of each light's emission colour times its strength, read as absolute values against 0.8, the way

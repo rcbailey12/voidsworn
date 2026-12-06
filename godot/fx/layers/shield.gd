@@ -62,7 +62,7 @@ static func impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Ve
 	var spread: float = float(spec["spread"]) * k * (0.76 if torp else 1.0) * rung
 	var life: float = float(spec["life"])
 	var breaking := bool(tg.get("breaking", false))
-	if Tg != null:
+	if FXW._surface_hull_present(Tg):
 		Tg.shield_hit(fx, tg["local"], T, strength, spread, life, fraction)
 	# The ladder sizes, as today.
 	var gt: float = float(tg.get("gk", 1.0)) * float(tg.get("tk", 1.0))

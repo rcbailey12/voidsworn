@@ -235,11 +235,12 @@ func _playtest_on() -> Variant:
 	if main == null or not main.has_campaign():
 		return null
 	var on := true
-	var p := "user://voidsworn_campaign.json"
-	if FileAccess.file_exists(p):
-		var d = JSON.parse_string(FileAccess.get_file_as_string(p))
-		if d is Dictionary and d.get("meta") is Dictionary and d["meta"].get("opts") is Dictionary and d["meta"]["opts"].has("playtestAll"):
-			on = bool(d["meta"]["opts"]["playtestAll"])
+	# Issue 3000 (Astra QA-07): read the save the way the campaign loads it (campaign.gd _read_save), so a damaged main
+	# save that the campaign restores from its .bak shows the backup's switch here too.
+	var camp: GDScript = load("res://campaign/campaign.gd")
+	var d: Dictionary = camp._read_save(camp.SAVE_PATH)
+	if d.get("meta") is Dictionary and d["meta"].get("opts") is Dictionary and d["meta"]["opts"].has("playtestAll"):
+		on = bool(d["meta"]["opts"]["playtestAll"])
 	return on
 
 

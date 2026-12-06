@@ -109,15 +109,20 @@ func _slab(parent: Node, length: float) -> MeshInstance3D:
 	parent.add_child(hull)
 	return hull
 
-func _check_beam_ends(fx: FX, sprites: POOLS.Pool, result: Dictionary, label: String) -> void:
+func _check_beam_ends(fx: FX, sprites: POOLS.Pool, result: Dictionary, label: String, target: Node3D) -> void:
 	var mixed: bool = result.hit_pts.size() == 1 and result.points.size() > 1
 	_ok(mixed, label + " includes a hit and a miss")
 	if not mixed:
 		return
-	# Prism lance flares at both ends as each beam fires, including beams that miss.
+	# The hit follows the target at firing time. Miss flares stay at their fixed aim.
+	var booked_at: float = fx.now
+	var shift := Vector3(0, 2.0, 3.0)
+	target.position += shift
+	fx.now = booked_at + float(result.fires.max())
+	fx._run_later()
 	for shot in result.points.size():
-		var end: Vector3 = result.points[shot]
-		var fire_time: float = fx.now + result.fires[shot]
+		var end: Vector3 = (result.points[shot] as Vector3) + (shift if shot == 0 else Vector3.ZERO)
+		var fire_time: float = booked_at + result.fires[shot]
 		var flares := 0
 		for i in range(0, sprites.pending.size(), sprites.vpp * POOLS.STRIDE):
 			if int(sprites.pending[i + 18]) != 13:
@@ -190,7 +195,7 @@ func _hull_volleys() -> void:
 			var fired: bool = lost == 0 and result.fires.size() == shots.size()
 			_ok(fired, "%s: %d skipped, %d/%d fired" % [label, lost, result.fires.size(), shots.size()])
 			if fired and check_beam:
-				_check_beam_ends(fx, sprites, result, label)
+				_check_beam_ends(fx, sprites, result, label, target)
 				beam_volleys += 1
 			skipped_shots += lost
 			volleys += 1

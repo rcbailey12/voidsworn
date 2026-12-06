@@ -1,0 +1,38 @@
+{
+  "source_commit": "487d4d938dd1a8bd3bb2847ab1f6835da2aee792",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "H7_23_r7_r8_high.png",
+  "date": "2026-12-06T06:21:41Z",
+  "sources": [
+    {
+      "source_commit": "487d4d938dd1a8bd3bb2847ab1f6835da2aee792",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    349,
+    216,
+    398
+  ],
+  "strip_size": [
+    216,
+    49
+  ],
+  "strip_sha256": [
+    "aa1a97b8bc8dd6ee1abd7a186552468ea1f331f1475eaf8dffbe6d40a4273bf2"
+  ],
+  "stamp_template_sha256": "aa1a97b8bc8dd6ee1abd7a186552468ea1f331f1475eaf8dffbe6d40a4273bf2",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAANgAAAAxCAIAAAA3CfDwAAAAoElEQVR4nO3SMQEAIAzAsIECDvxrRQY9EgU9us65A7/t3wEwY0QijEiCEUkwIglGJMGIJBiRBCOSYEQSjEiCEUkwIglGJMGIJBiRBCOSYEQSjEiCEUkwIglGJMGIJBiRBCOSYEQSjEiCEUkwIglGJMGIJBiRBCOSYEQSjEiCEUkwIglGJMGIJBiRBCOSYEQSjEiCEUkwIglGJMGIJBiRhAeBKQCWbxj4OQAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "ef4510d84e66a18bf64db36b895f9a988f3cb68c55d321d5d525d8a67fe5331b"
+}

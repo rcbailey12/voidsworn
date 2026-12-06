@@ -1129,7 +1129,9 @@ func show_end(title: String, body: String, win: bool, external := false, continu
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", s(14))
 	if external:
-		row.add_child(_button(continue_label, "continue", null, true, true))
+		var next := _button(continue_label, "continue", null, true, true)
+		next.name = &"BattleResultContinue"
+		row.add_child(next)
 	else:
 		row.add_child(_button("Fight again", "restart", null, true, true))
 		row.add_child(_button("Quit", "quit", null, false, true))
