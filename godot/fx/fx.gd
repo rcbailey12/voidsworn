@@ -593,6 +593,7 @@ func setup(opts := {}) -> void:
 		pools["dst"] = POOLS.Pool.new(256, _mat(SH.DISTORT, -20), self, "fx_distort", POOLS.quad_shape())
 	director = DIRECTOR.new()
 	director.enabled = bool(opts.get("director", OS.get_environment("VS_FX_DIRECTOR") != "off"))
+	director.blast_shadows = bool(opts.get("blast_shadows", OS.get_environment("VS_FX_BLAST_SHADOWS") != "off"))
 	director.bind(self)
 	gas_batch = GAS_BATCH.new(self, 512 if big else 256)
 	for k in (64 if big else (24 if rich else 8)):
@@ -2888,7 +2889,10 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	# touches it: the first big death light did that mid-fight); and the physics a death first uses, a wreck piece's
 	# convex body and pooled debris bodies (Jolt's first bodies and shapes), far below the board and out of view
 	var wl := OmniLight3D.new()
-	wl.shadow_enabled = false
+	# Issue 3063 (R555): where a blast may cast a shadow, the warm-up light casts one too, so the shadow cube pass of
+	# every material here compiles now and not at the first big death
+	wl.omni_shadow_mode = OmniLight3D.SHADOW_CUBE
+	wl.shadow_enabled = not compat and quality != "low" and director.enabled and director.blast_shadows
 	wl.light_energy = 2.0
 	wl.omni_range = 20.0 * unit
 	tmp.add_child(wl)

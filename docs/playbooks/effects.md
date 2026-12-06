@@ -152,7 +152,10 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
   read off the key shot (a flash that says who fired, a kill) goes through a path the director does not thin, or keeps its
   ship key. Background gas puffs are one MultiMesh (godot/fx/fx_gas_batch.gd, made from DAMAGE_PLUME): a new per-puff
   uniform in DAMAGE_PLUME needs a per-instance slot there, or the batch turns itself off and fx_director_check fails.
-  The one or two biggest blast lights on screen cast shadows inside the frame gate (R555, fx.gd _claim_blast_shadow).
+  The one or two biggest blast lights on screen cast shadows inside the frame gate (R555, fx.gd _claim_blast_shadow):
+  each frame's new blasts claim slots biggest first and keep them for life; the warm-up light casts one so the shadow
+  pass compiles before the fight. VS_FX_DIRECTOR=off turns the director off, VS_FX_BLAST_SHADOWS=off only the shadows
+  (scene_gate's shadow_frames and gpu_shadowed_median rows give their cost). A kept stage calls fx.reset_director().
 
 ## 6. Worked example
 

@@ -9,7 +9,9 @@ rem   look   look_bench rows V16_37 on I15_11 (battery and lance on the hull, sh
 rem          (the control reads the head's rows file, copied into the out folder, so both draw the same rows)
 rem   gate   scene_gate (20 ships, real battle scene, volleys about 3 a second): base, deaths and res_2160, 3 sessions
 rem          each. res_2160 is the base load at 3840x2160 with no deaths; this packet makes no 4K capital-death claim
-rem          (the #3087 slice bench owns that). The head runs it twice: director on, then VS_FX_DIRECTOR=off.
+rem          (the #3087 slice bench owns that). The head runs it three times: director on, VS_FX_DIRECTOR=off, and
+rem          VS_FX_BLAST_SHADOWS=off (director on, no blast shadows), so the summary gives the ms cost of the R555 blast
+rem          shadows (Ryan's Dec 6 list item 7): head vs head_noshadow, and each run's frames with a shadow vs without.
 rem summary.md in the out folder (fxdir3063_summary.js): every side needs 3 measured sessions of each mode, and every row
 rem at both cameras must exist on head and control on one installed fleet, or the summary says INCOMPLETE and the job
 rem fails (Artoo on PR 3085, as #3083). A side that stops early is recorded as a failure and the other side still runs.
@@ -47,8 +49,13 @@ set "VS_FX_DIRECTOR=off"
 call :gate head_off
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "head_off timing stopped early, see status.txt")
 set "VS_FX_DIRECTOR="
+set "VS_FX_BLAST_SHADOWS=off"
+call :gate head_noshadow
+if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "head_noshadow timing stopped early, see status.txt")
+set "VS_FX_BLAST_SHADOWS="
 :control
 set "VS_FX_DIRECTOR="
+set "VS_FX_BLAST_SHADOWS="
 call :one control %PIN_CONTROL%
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "control side %PIN_CONTROL% stopped early, see status.txt")
 set "PC_GPU_MODE="
@@ -95,7 +102,7 @@ findstr /l /c:"SCRIPT ERROR" "%O%\gate.txt" > "%O%\gate_script_errors.txt"
 if not errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "%1: scene_gate logged a script error, see %1\gate_script_errors.txt")
 exit /b 0
 
-rem ---- summary.md: 3 sessions per mode on every side, every row and camera on head and control, one fleet. Exit 1 = INCOMPLETE.
+rem ---- summary.md: 3 sessions per mode on all four sides, the blast shadow cost, every row and camera on head and control, one fleet. Exit 1 = INCOMPLETE.
 :report
 if not exist "%OJ_OUT%\fxdir3063_summary.js" (set "JW_CONTINUE=1" & call "%JW%" fail "no summary script: the head side never got that far" & exit /b 1)
 set "JW_STEP=summary" & set "JW_CONTINUE=1" & set "JW_EXPECT=%OJ_OUT%\summary.md" & call "%JW%" run 120 "%JW_NODE%" "%OJ_OUT%\fxdir3063_summary.js" "%OJ_OUT%" %PIN_HEAD% %PIN_CONTROL% > "%OJ_OUT%\summary_console.txt" 2>&1

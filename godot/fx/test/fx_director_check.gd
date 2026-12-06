@@ -168,6 +168,10 @@ func _units() -> void:
 	check(d.shadow_slots() == 1, "one blast shadow between 10 ms and the 12.5 ms gate")
 	d.frame_ms = 13.0
 	check(d.shadow_slots() == 0, "no blast shadow over the frame gate")
+	d.frame_ms = 0.0
+	d.blast_shadows = false
+	check(d.shadow_slots() == 0, "VS_FX_BLAST_SHADOWS=off: no blast shadow, for the cost run")
+	d.blast_shadows = true
 	check(DIRECTOR.shadow_score(9.0, 52.0, 0) > 0.0 and DIRECTOR.shadow_score(7.9, 0.0, 0) == 0.0 and DIRECTOR.shadow_score(9.0, 52.0, 1) == 0.0,
 		"a capital core flash may cast a shadow; an ordinary hit light or a sustained glow never does")
 	var seq = DIRECTOR.new()

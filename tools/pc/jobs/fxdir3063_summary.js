@@ -1,6 +1,7 @@
 'use strict';
 // Issue 3063: summary.md for OPUS3063_FXDIR.bat. Usage: node fxdir3063_summary.js <out folder> <head sha> <control sha>
-// Timing: every side (control = main, head = the director, head_off = the same head with VS_FX_DIRECTOR=off) must have a
+// Timing: every side (control = main, head = the director, head_off = the same head with VS_FX_DIRECTOR=off,
+// head_noshadow = director on with VS_FX_BLAST_SHADOWS=off) must have a
 // scene_gate.json with three measured sessions of each planned mode (base, deaths, res_2160). Look: every row of the rows
 // file (look_moments_3063.json, copied into <out>) at every camera must exist on control and head, and both must have
 // measured the same installed fleet. Anything missing is INCOMPLETE and the script exits 1 (Artoo on PR 3085, as #3083).
@@ -13,7 +14,8 @@ if (!out) { console.error('usage: fxdir3063_summary.js <out> <head> <control>');
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
 const MODES = ['base', 'deaths', 'res_2160'];
 const SESSIONS = 3;
-const SIDES = [['control', 'main (control)'], ['head', 'this PR, director on'], ['head_off', 'this PR, VS_FX_DIRECTOR=off']];
+const SIDES = [['control', 'main (control)'], ['head', 'this PR, director on'], ['head_off', 'this PR, VS_FX_DIRECTOR=off'],
+  ['head_noshadow', 'this PR, VS_FX_BLAST_SHADOWS=off']];
 const problems = [];
 const med = (a) => { const s = a.filter((x) => typeof x === 'number').sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
 const f2 = (x) => (x === null || x === undefined ? 'n/a' : Number(x).toFixed(2));
@@ -24,6 +26,7 @@ lines.push('Frame gate 12.5 ms at 1080p (RULEBOOK 3.9). Medians across sessions 
   'session\'s p99). res_2160 is the base load at 3840x2160, no deaths; 4K capital deaths are #3087\'s slice bench.', '');
 lines.push('| side | mode | sessions | GPU ms | frame ms | frame p99 ms | draw calls (visible) | late shaders |');
 lines.push('|---|---|---|---|---|---|---|---|');
+const gates = {};
 for (const [side, label] of SIDES) {
   const dir = path.join(out, side, 'gate');
   if (fs.existsSync(path.join(dir, 'stalled.txt'))) problems.push(`${side}: scene_gate stalled (${side}/gate/stalled.txt)`);
@@ -31,6 +34,7 @@ for (const [side, label] of SIDES) {
   let d = null;
   if (text === null) problems.push(`${side}/gate/scene_gate.json is missing`);
   else { try { d = JSON.parse(text); } catch (e) { problems.push(`${side}/gate/scene_gate.json is unreadable: ${e.message}`); } }
+  gates[side] = d;
   for (const m of MODES) {
     const rows = ((d && d.modes) || {})[m] || [];
     const good = rows.filter((r) => typeof r.gpu_median === 'number' && typeof r.frame_median === 'number');
@@ -44,6 +48,26 @@ for (const [side, label] of SIDES) {
   else for (const l of log.split(/\r?\n/)) if (/SCRIPT ERROR|\[scene_gate\] STALLED/.test(l)) problems.push(`${side} gate: ${l.trim()}`);
 }
 lines.push('');
+
+// Ryan's Dec 6 list item 7 (R555): what the blast shadows cost. Two reads: the same head with and without them, and
+// inside the head's own sessions, the GPU time of frames that had a shadow against those that had none.
+lines.push('## Blast shadow cost (R555)', '');
+lines.push('| mode | shadow frames (head) | GPU ms, frames with a shadow | GPU ms, frames without | head GPU p99 | no-shadow GPU p99 | head frame p99 | no-shadow frame p99 |');
+lines.push('|---|---|---|---|---|---|---|---|');
+const pick = (side, m) => (((gates[side] || {}).modes || {})[m] || []).filter((r) => typeof r.gpu_median === 'number');
+let anyShadow = false;
+for (const m of MODES) {
+  const h = pick('head', m);
+  const n = pick('head_noshadow', m);
+  const frames = h.reduce((a, r) => a + (typeof r.shadow_frames === 'number' ? r.shadow_frames : 0), 0);
+  if (h.length && h.every((r) => typeof r.shadow_frames !== 'number')) problems.push(`head ${m}: scene_gate wrote no shadow_frames (an older scene_gate.gd?)`);
+  if (n.some((r) => (r.shadow_frames || 0) > 0)) problems.push(`head_noshadow ${m}: a blast shadow was cast with VS_FX_BLAST_SHADOWS=off`);
+  if (frames > 0) anyShadow = true;
+  lines.push(`| ${m} | ${frames} | ${f2(med(h.map((r) => r.gpu_shadowed_median)))} | ${f2(med(h.map((r) => r.gpu_unshadowed_median)))} | ${f2(med(h.map((r) => r.gpu_p99)))} | ${f2(med(n.map((r) => r.gpu_p99)))} | ${f2(med(h.map((r) => r.frame_p99)))} | ${f2(med(n.map((r) => r.frame_p99)))} |`);
+}
+if (gates.head && !anyShadow) problems.push('head: no frame had a blast shadow in any mode, so its cost is not measured');
+lines.push('', 'Shadows only cast for a big blast on screen, inside the frame gate (at most two, one between 10 and 12.5 ms,',
+  'none over the gate), so their cost shows in the shadow frames and the p99, not in the session medians.', '');
 
 let spec = null;
 try { spec = JSON.parse(read(path.join(out, 'look_moments_3063.json')) || ''); } catch { spec = null; }
@@ -76,7 +100,7 @@ else if (ids[0] !== ids[1]) problems.push('head and control measured different i
 lines.push('## Fleet', '', ids.every((t) => t !== null) && ids[0] === ids[1] ? 'Both sides measured the same installed fleet.' : 'Fleet not proved the same, see below.', '');
 
 lines.push(`## Verdict: ${problems.length ? 'INCOMPLETE' : 'COMPLETE'}`, '');
-lines.push(problems.length ? problems.map((p) => `- ${p}`).join('\n') : `Three sessions of ${MODES.join(', ')} on all three sides, every look row at both cameras on both sides, one fleet.`, '');
+lines.push(problems.length ? problems.map((p) => `- ${p}`).join('\n') : `Three sessions of ${MODES.join(', ')} on all four sides, blast shadow cost measured, every look row at both cameras on both sides, one fleet.`, '');
 lines.push('Stage: PC timing and look, not yet Neon-reviewed. The key shot is the only pair in the look rows, so control and',
   'head should match except a big core flash\'s blast shadow (R555).', '');
 fs.writeFileSync(path.join(out, 'summary.md'), lines.join('\n'));

@@ -46,6 +46,7 @@ const SHADOW_MIN_SCORE := 150.0  # peak times reach: a death core or a nova, nev
 const SHADOW_MIN_REACH := 20.0
 
 var enabled := true
+var blast_shadows := true       # R555; VS_FX_BLAST_SHADOWS=off (or opts "blast_shadows") measures their cost
 var pair: Array = []            # [attacker id, target id] of the latest volley
 var _old_pair: Array = []
 var _pair_at := -INF
@@ -283,7 +284,7 @@ func batch_gas(p: Vector3) -> bool:
 
 # R555: how many blast lights may cast a shadow now, inside the frame gate.
 func shadow_slots() -> int:
-	if not enabled:
+	if not enabled or not blast_shadows:
 		return 0
 	if frame_ms <= 0.0 or frame_ms < SHADOW_ROOM_MS:
 		return SHADOW_MAX

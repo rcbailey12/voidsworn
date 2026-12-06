@@ -914,7 +914,7 @@ func _mode(mode: String, s: int) -> Dictionary:
 					death_cls[str(u["id"])] = want
 					break
 	var cols := {"gpu": [], "cpu": [], "frame": [], "dc_vis": [], "dc_sh": [], "prim_vis": [], "prim_sh": [], "obj_vis": [],
-		"obj_sh": [], "proc": []}
+		"obj_sh": [], "proc": [], "shadows": []}
 	var trace := bool(args.get("trace", false)) and mode in ["base", "deaths"]
 	var tr: Array = []
 	var last := Time.get_ticks_usec()
@@ -967,6 +967,8 @@ func _mode(mode: String, s: int) -> Dictionary:
 		cols["obj_vis"].append(RenderingServer.viewport_get_render_info(vrid, 0, 0))
 		cols["obj_sh"].append(RenderingServer.viewport_get_render_info(vrid, 1, 0))
 		cols["proc"].append(Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0)
+		# issue 3063 (R555): blast lights casting a shadow this frame (0 on a commit without them)
+		cols["shadows"].append(b.gfx.shadowed_lights() if b.gfx != null and b.gfx.has_method("shadowed_lights") else 0)
 		if trace:
 			var pf := {}
 			if b.gfx != null:
@@ -1043,6 +1045,16 @@ func _mode(mode: String, s: int) -> Dictionary:
 		for v in arr:
 			sum += float(v)
 		row[k + "_mean"] = sum / maxf(1.0, arr.size())
+	# issue 3063 (R555): the GPU time of frames with a blast shadow against the rest of the same session
+	var sh_on: Array = []
+	var sh_off: Array = []
+	for i in cols["shadows"].size():
+		(sh_on if int(cols["shadows"][i]) > 0 else sh_off).append(float(cols["gpu"][i]))
+	sh_on.sort()
+	sh_off.sort()
+	row["shadow_frames"] = sh_on.size()
+	row["gpu_shadowed_median"] = sh_on[sh_on.size() / 2] if not sh_on.is_empty() else null
+	row["gpu_unshadowed_median"] = sh_off[sh_off.size() / 2] if not sh_off.is_empty() else null
 	# the still and the counts come after the measured frames, so the GPU read-back never lands inside them
 	if s == 0 and mode == "base":
 		await _shot("scene_base.png")
