@@ -115,6 +115,7 @@ func _run() -> void:
 	# 3. The hover breakdown adds up to the hit chance, for every ready gun at every enemy on 12 boards.
 	var pairs := 0
 	var bad := []
+	var texts_bad := []
 	for sc in ["s1", "s2", "s3", "s5", "s8", "s10", "s12", "s17", "s23", "s29", "s33", "s40"]:
 		api.new_battle_scenario(sc, 3111)
 		R = api.R
@@ -130,7 +131,11 @@ func _run() -> void:
 					pairs += 1
 					if absf(sum - hc) > 0.5 and bad.size() < 5:
 						bad.append("%s %s>%s %s: parts %.1f, hit %.1f" % [sc, u["name"], x["name"], wpn["id"], sum, hc])
+					var tsum := _text_sum(R.hitWhyText(u, wpn, x))
+					if tsum != int(hc) and texts_bad.size() < 5:
+						texts_bad.append("%s %s: %s" % [sc, wpn["id"], R.hitWhyText(u, wpn, x)])
 	_check(pairs > 200 and bad.is_empty(), "the hover breakdown adds up to the hit chance for %d gun and target pairs %s" % [pairs, str(bad)])
+	_check(texts_bad.is_empty(), "the hover text's whole numbers add up to the chance it shows, for every pair %s" % str(texts_bad))
 
 	# A worked example in the words the hover uses: a torpedo at a still frigate in a nebula.
 	api.new_battle_scenario("s1", 3111)
@@ -144,9 +149,34 @@ func _run() -> void:
 	var tq = R.mkWeapon("torp", "F", {})
 	var txt: String = R.hitWhyText(sh, tq, tg)
 	print("      example: ", txt)
+	# Artoo on PR 3132 (d50d507a): fractional parts. Aim 1.4 and evasion 0.3 over 20 (torpedo: 0.6) show as whole numbers that add up.
+	sh["aim"] = 1.4; tg["evBuff"] = 0.3
+	var frac: String = R.hitWhyText(sh, tq, tg)
+	print("      fractional: ", frac)
+	_check(_text_sum(frac) == int(R.hitChance(sh, tq, tg)), "fractional parts still add up on screen (%s)" % frac)
+	# Artoo on PR 3132 (33cb6861): the sure-hit lance against a fleet on Surge names no 95 and shows the Surge cut.
+	sh["aim"] = 0; tg["evBuff"] = 0
+	var lw = R.mkWeapon("lance", "F", {})
+	sh["fx"]["lanceSure"] = 1
+	R.B["cmdE"] = {"id": "surge", "round": R.B["round"]}
+	var stxt: String = R.hitWhyText(sh, lw, tg)
+	print("      sure lance on surge: ", stxt)
+	_check(R.hitChance(sh, lw, tg) == 75.0 and not stxt.contains("95") and stxt.contains("Surge -20") and stxt.ends_with("= 75%") and _text_sum(stxt) == 75,
+		"the sure-hit lance against a Surge fleet reads 75%% with the Surge cut named (%s)" % stxt)
+	R.B.erase("cmdE"); sh["fx"].erase("lanceSure")
 	_check(txt.contains("Target evasion (frigate, doubled against torpedoes) -40") and txt.contains("Target in nebula -15") and txt.contains("Target has not moved +10"),
 		"the example names evasion, nebula and a still target in plain words")
 	_done()
+
+
+# the whole numbers in a breakdown line before " = N%", added up
+func _text_sum(txt: String) -> int:
+	var body := txt.substr(0, txt.rfind(" = "))
+	var sum := 0
+	for bit in body.split(", "):
+		var words := bit.split(" ")
+		sum += int(words[words.size() - 1])
+	return sum
 
 
 func _first_fire(evs: Array) -> int:

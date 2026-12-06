@@ -3453,7 +3453,7 @@ func hitWhy(u, w, t, shown: float = -1.0) -> Array:
 	if jt(u.get("fullAhead")): add.call("Full ahead", -15.0)
 	var d = hdist(u, t); var best := float(w["opt"]) + float(z0(g(u.get("fx"), "longAim")))
 	var noFall = u["side"] == "player" and B != null and B.get("tr") != null and B["tr"].get("sunTarget") == t.get("id") and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == "player"
-	if not noFall and d > best: add.call("Range %d, past this gun's best %d" % [int(d), int(best)], -(d - best) * float(w["fall"]))
+	if not noFall and d > best: add.call("Range %d (this gun's best is %d)" % [int(d), int(best)], -(d - best) * float(w["fall"]))
 	var evT = min(45, t["ev"] + z0(t.get("evBuff")) + treeScreenEv(t))
 	var cutT = riderEvCut(t)
 	if cutT > 0: evT = max(0.0, evT - cutT)
@@ -3477,22 +3477,33 @@ func hitWhy(u, w, t, shown: float = -1.0) -> Array:
 	if jt(u.get("nem")) and nemWeak("brawl") and d <= 2: add.call("Nemesis weak at close range", -10.0)
 	if jt(t.get("isSq")) and wingStance(t) == "hunt": add.call("Wing on the hunt", 10.0)
 	if B != null and B.get("mark") != null and B["mark"].get(u["side"]) != null and B["mark"][u["side"]]["r"] == B["round"] and B["mark"][u["side"]]["id"] == t.get("id"): add.call("Marked", float(B["mark"][u["side"]].get("aim", 10.0)))
+	# Artoo on PR 3132: every part shows as a whole number, so the parts are rounded here and any gap the rounding leaves
+	# is its own line; the sure-hit boon and relic name no number (Surge takes 20 off them too, shown on its own line).
+	var raw := 0.0
+	for p in parts: raw += float(p["v"])
+	for p in parts: p["v"] = float(JSM.jsround(float(p["v"])))
 	var known := 0.0
 	for p in parts: known += float(p["v"])
+	var surge = cmdActive(t["side"], "surge") or (t["side"] == "player" and t.get("burnCarry") != null)
+	var goal := final_hc
 	var sure := ""
-	if w.get("k") == "lance" and jt(g(u.get("fx"), "lanceSure")): sure = "Lance always hits at 95% (One Clean Line)"
-	elif u["side"] == "player" and not jt(u.get("isSq")) and not (z0(u.get("sureUsed")) > 0) and jt(runFx().get("firstSure")): sure = "First attack hits at 95% (Founders' rangefinder)"
-	if sure != "" and absf(final_hc - known) >= 0.5: parts.append({"txt": sure, "v": final_hc - known})
-	elif final_hc >= 95.0 and known > 95.0: parts.append({"txt": "Capped at 95%", "v": 95.0 - known})
-	elif final_hc <= 5.0 and known < 5.0: parts.append({"txt": "Never below 5%", "v": 5.0 - known})
-	elif absf(final_hc - known) >= 0.5: parts.append({"txt": "Other effects (skills, orders, called shot)", "v": final_hc - known})
-	return parts
-# The same parts as one line for a tooltip: "Weapon accuracy 64, target evasion (frigate) -40, ... = 34%".
+	if w.get("k") == "lance" and jt(g(u.get("fx"), "lanceSure")): sure = "One Clean Line: lances hit at a set chance"
+	elif u["side"] == "player" and not jt(u.get("isSq")) and not (z0(u.get("sureUsed")) > 0) and jt(runFx().get("firstSure")): sure = "Founders' rangefinder: first attack hits at a set chance"
+	if surge and final_hc > 5.0: goal = final_hc + 20.0   # surge: max(5, chance - 20)
+	if sure != "": parts.append({"txt": sure, "v": goal - known})
+	elif goal >= 95.0 and known > 95.0: parts.append({"txt": "Capped at 95%", "v": 95.0 - known})
+	elif goal <= 5.0 and known < 5.0: parts.append({"txt": "Never below 5%", "v": 5.0 - known})
+	elif absf(goal - raw) < 0.5 and goal != known: parts.append({"txt": "Rounding", "v": goal - known})
+	elif goal != known: parts.append({"txt": "Other effects (skills, orders, called shot)", "v": goal - known})
+	if surge and final_hc > 5.0: parts.append({"txt": "Target's fleet on Surge", "v": -20.0})
+	return parts.filter(func(p): return float(p["v"]) != 0.0 or p == parts[0])
+# The same parts as one line for a tooltip: "Weapon accuracy 64, target evasion (frigate) -40, ... = 34%". Every part is a
+# whole number and they add up to the chance shown.
 func hitWhyText(u, w, t, shown: float = -1.0) -> String:
 	var final_hc: float = hitChance(u, w, t) if shown < 0.0 else shown
 	var bits := []
 	for p in hitWhy(u, w, t, final_hc):
-		var v := int(round(float(p["v"])))
+		var v := int(float(p["v"]))
 		bits.append("%s %s%d" % [p["txt"], "+" if v >= 0 and bits.size() > 0 else "", v] if bits.size() > 0 else "%s %d" % [p["txt"], v])
 	return ", ".join(bits) + " = %d%%" % int(final_hc)
 func boonFx(u, id, txt = null, dy = null) -> void:
