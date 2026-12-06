@@ -143,6 +143,26 @@ func _run() -> void:
 		for id in _player_ships(b):
 			_check(seen.count(id) == 1, "%s: ship %s has one round 1 entry (entries %s)" % [how, id, seen])
 		_free(b)
+	# with no ship up (no open log entry, nothing on the card) Space does nothing: no guessed ship, no pass to the enemy
+	var d := _battle()
+	if d == null:
+		quit(1)
+		return
+	var before: Array = _player_ships(d).filter(func(id): return d.api.R.jt(d.api.unit(id).get("activated")))
+	d.plog.close("switched")
+	d.sel = ""
+	await _space(d)
+	var after: Array = _player_ships(d).filter(func(id): return d.api.R.jt(d.api.unit(id).get("activated")))
+	_check(after.size() == before.size() and d.enemy_steps == 0 and d.api.phase == "player",
+		"no ship up: Space ends no ship and the enemy takes no step")
+	# repeated batches with the same ship up add no second entry
+	var up := str(_player_ships(d)[0])
+	d.select(up)
+	var logged: int = d.plog.acts.size()
+	d._after_batches()
+	d._after_batches()
+	_check(d.plog.acts.size() == logged and d.plog.open_for() == up, "repeated batches keep one open entry for the ship that is up")
+	_free(d)
 	# a ship picked in the fleet list while the enemy steps stays up next round and still gets its log entry
 	var c := _battle()
 	if c == null:
@@ -165,5 +185,5 @@ func _run() -> void:
 	_check(c.plog.is_open() and c.plog.open_for() == picked and int(c.plog.cur["r"]) == 2, "the picked ship has its round 2 log entry")
 	_free(c)
 	if failures == 0:
-		print("PASS: Space ends the ship that is up, once per round, and a fleet list pick keeps its log entry")
+		print("PASS: Space ends the ship that is up, once per round, does nothing with no ship up, and a fleet list pick keeps its log entry")
 	quit(1 if failures else 0)

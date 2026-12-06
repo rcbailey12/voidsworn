@@ -7272,9 +7272,10 @@ func _end_ship(how: String) -> void:
 	var id := sel
 	if not _classic() and active == "" and not _usable(_sel_unit()):
 		# issue 3141: the card can show a ship that is done (a fleet list pick) or nothing at all. End still ends the ship
-		# that is up; it never passes to the enemy with no ship ended, which gave the enemy a free step and the ship a second turn.
+		# that is up, and with no ship up it does nothing: it never passes with no ship ended (a free enemy step, a second turn).
 		id = _up_ship()
 		if id == "":
+			hud.toast("Pick one of your ready ships first.")
 			return
 	_tip_retire_seen("fired", "end_ship")
 	if _classic():
@@ -7295,13 +7296,10 @@ func _end_activation() -> void:
 	_end_ship("button")
 
 
-# issue 3141: the ship that is up when the card shows another one: the play log's open entry, else the next ready ship
+# issue 3141: the ship that is up when the card shows another one: the play log's open entry. With none, no ship is up.
 func _up_ship() -> String:
 	var open := plog.open_for()
-	if open != "" and _usable(VU.get(open, {})):
-		return open
-	var ready := _ready_ships()
-	return "" if ready.is_empty() else str(ready[0])
+	return open if open != "" and _usable(VU.get(open, {})) else ""
 
 
 # Issue 1450 (Ryan, Nov 21 2026, R376): Backspace or the Undo move button takes the ship's last move or turn back. The rules
@@ -7845,7 +7843,8 @@ func _after_batches() -> void:
 		return
 	if sel != "" and _usable(_sel_unit()):
 		# issue 3141: a ship picked in the fleet list during the enemy's step stays up without a hand-over; give it its entry
-		plog.open(_sel_unit(), int(V.get("round", 0)), "roster")
+		if plog.open_for() != sel:
+			plog.open(_sel_unit(), int(V.get("round", 0)), "roster")
 		return
 	_hand_over()
 
