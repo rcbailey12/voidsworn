@@ -9,10 +9,12 @@ const MAX_BYTES := 32 * 1024 * 1024
 const MAX_CACHE_BYTES := 128 * 1024 * 1024
 
 
-static func key_for(box: AABB, faces: PackedVector3Array) -> String:
+# shape: the bake's shape parameters (fx_shield_cage.shape_tag(), issue 3061); "" is the old fitted shell, whose keys stay
+# as they were.
+static func key_for(box: AABB, faces: PackedVector3Array, shape := "") -> String:
 	var digest := HashingContext.new()
 	digest.start(HashingContext.HASH_SHA256)
-	digest.update(var_to_bytes([VERSION, Engine.get_version_info()["string"], box]))
+	digest.update(var_to_bytes([VERSION, Engine.get_version_info()["string"], box] + ([shape] if shape != "" else [])))
 	digest.update(faces.to_byte_array())
 	return digest.finish().hex_encode()
 

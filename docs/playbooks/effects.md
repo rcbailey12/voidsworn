@@ -22,11 +22,21 @@ effect: a weapon hit, a shield response, a trail, a death.
   it is a comfort rule for every player, not only under reduce flashing.
 - **Hits must read at camera 170 (R208 (1)).** Ryan picked "Merge, then push harder" on the first hits build; subtle is a
   fail. Light on neighbouring hulls stays faint for now (R208 (3)).
-- Shields (R246, Ryan, Nov 14): the resting look is Rim and Gap: a faint rim in the faction edge colour on live sides, a dark
-  gap where a side is open, nothing else at rest; shields keep faction colours (R163), with Glacier pale blue only for screen
+- Shields (R554, Ryan, Dec 6 2026, issue 3061; RULEBOOK 6.11): the shield is a smoothed cage further out than the old
+  fitted shell (fx/fx_shield_cage.gd: `CLEARANCE` of the hull's smaller cross span, its distance field blurred and the mesh
+  smoothed, so a waist or a gap between parts never pinches in), clear at rest (nothing drawn, no rim, no haze), and a hit
+  lights only the struck side: a soft ripple from the impact, a thin bright edge where the lit cage meets anything behind
+  it (the depth texture; dropped on Compatibility or `VS_SHIELD_QUALITY=low`), tighter and hotter as the shield runs low.
+  Faction patterns sit in triplanar or 3D cell space in the hull frame, never a wrapped angle. Dev only, for sheets:
+  `VS_SHIELD_LOOK=fitted` (or `rendering/effects/shield_look`) draws the old shell, its shader and Rim and Gap as the
+  control; `VS_SHIELD_REST=edge` shows Neon's mid option (a thin edge on the live sides while hovered or selected).
+  `fx/test/shield_cage_3061_check.gd -- --glb <ship glb>` prints a hull's clearance and smoothness numbers.
+  Superseded by R554: the resting Rim and Gap of R246 (Ryan, Nov 14: a faint rim in the faction edge colour on live sides,
+  a dark gap where a side is open). Shields keep faction colours (R163), with Glacier pale blue only for screen
   readouts (R210). The rules are one pool per ship with per-side coverage and lossy routing (issue 371); the look is issue
   372. A shield hit makes no smoke, only an energy crackle (R271, issue 815). Settled: do not reopen the options sheet.
-- Ryan, Nov 18 (issue 1045): the R303 fitted skin replaces the R297 egg default.
+- Ryan, Nov 18 (issue 1045): the R303 fitted skin replaces the R297 egg default (since R554 it is offset further out and
+  smoothed into the cage above; the cage's skins carry its shape parameters in their cache key).
   The fitted skin offsets sampled hull surfaces at a uniform gap, preserving
   waists and ring openings. Select the egg with `VS_SHIELD_SHAPE=egg` or
   `rendering/effects/shield_shape="egg"`.
@@ -36,7 +46,10 @@ effect: a weapon hit, a shield response, a trail, a death.
 - Shield failure (R340, Ryan Nov 19 2026, issue 1078): every shielded ship fails with the clean collapse, on both shapes:
   one even flash, then one band closes from the far side into the breach in 1.225 s (R358, Ryan Nov 20 2026, issue 1239:
   75% slower than the first 0.7 s, picked on the pace sheet; `COLLAPSE_CLOSE` in fx_ship.gd, the shader's `brk_close`),
-  a knot and a flat ring of sparks there, nothing left behind. The collapse closes where the breaking shot struck, and a
+  a knot and a flat ring of sparks there, nothing left behind. On the cage (R554) the flash is local to the breach, there
+  is no whole-cage fill, and each faction breaks its own way inside the band: Meridian hex cells light and pop whole,
+  Glasswright prism cascade (three hue bands, glass facets glinting out), Sunward gold veil cracking into sheets,
+  Hullbreaker patches sputtering out; fx_ship.gd `_cage_break_bits` throws the matching pieces as the band reaches them. The collapse closes where the breaking shot struck, and a
   ship killed by that volley keeps it to its end (issue 1239). Faction colour stays (R163); hits are unchanged. It lives only in the shared shield code
   (fx_ship.gd `_break_collapse`, the SHIELD shader), so Sunward, Hegemony, Ashfall and the Glasswrights all pick up any
   change to it; never add a per-ship failure. The old per-faction break (`today`) and the energy shear (`shear`) stay
