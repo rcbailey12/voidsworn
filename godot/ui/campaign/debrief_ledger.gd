@@ -7,7 +7,6 @@ const ShipPortrait = preload("res://ui/campaign/ledger_ship.gd")
 const Killmail = preload("res://ui/campaign/killmail.gd")
 const FIT_H := 1080.0   # issue 1559 item 3: the design sheet the fixed layout needs (height, and width before columns meet)
 const FIT_W := 1800.0
-const FIT_SHRINK := 0.9   # issue 3001: the fixed sheet may draw text at most 10 percent under the player's UI scale
 const KEYS := {KEY_S: "cores", KEY_L: "nemesis", KEY_R: "record", KEY_P: "spend", KEY_B: "renown", KEY_V: "hulls", KEY_A: "lineage", KEY_F: "fleet"}
 var ui
 var C
@@ -32,13 +31,11 @@ var _compact := false
 func setup(host, data: Dictionary) -> void:
 	ui = host; C = ui.C; d = data; R = d["run"]; receipt = R["carry"]["inheritance"]
 	# issue 1559 item 3: the page is laid out in fixed places on a 1080-high, at least 1800-wide design sheet, so its scale
-	# is the shared one capped where that sheet still fits the window.
-	# Issue 3001 (UX07): that cap stopped Large and Larger text growing on a 1080p screen. When the sheet would draw the
-	# text more than FIT_SHRINK below the player's chosen size, the page uses the scrolling layout at the full scale.
+	# is the shared one capped where that sheet still fits the window. At Large and Larger (and in a narrow window) the
+	# page stops growing instead of running off the bottom or squeezing its columns into each other.
 	var vs: Vector2 = ui.get_viewport().get_visible_rect().size
-	var fit := minf(vs.y / FIT_H, vs.x / FIT_W)
-	_compact = vs.x < 1200 or vs.y < 700 or fit < ui.k * FIT_SHRINK
-	k = ui.k if _compact else minf(ui.k, fit)
+	_compact = vs.x < 1200 or vs.y < 700
+	k = ui.k if _compact else minf(ui.k, minf(vs.y / FIT_H, vs.x / FIT_W))
 	width = vs.x / k
 	name = "DB1"; set_anchors_preset(Control.PRESET_FULL_RECT); theme = GS.ledger_theme(k)
 	var veil = TextureRect.new(); veil.texture = GS.ledger_veil(); veil.set_anchors_preset(Control.PRESET_FULL_RECT); veil.mouse_filter = MOUSE_FILTER_IGNORE; add_child(veil)
@@ -167,14 +164,14 @@ func _build_compact() -> void:
 	scroll.add_child(body)
 	if _first_loss() != "": _compact_words(body, _first_loss(), "hint")
 	_compact_words(body, _headline().to_upper(), "title", GS.TEXT, GS.sheet_name())
-	_compact_words(body, _outcome(), "outcome", GS.TEXT2, null, "heading")   # issue 3001: the fixed sheet's outcome size
-	_compact_words(body, "WHAT IT BOUGHT", "heading", GS.TEXT, GS.sheet_name(), "display")
+	_compact_words(body, _outcome(), "outcome")
+	_compact_words(body, "WHAT IT BOUGHT", "heading", GS.TEXT, GS.sheet_name(), "heading")
 	_compact_words(body, "Renown +" + C.numstr(R["carry"]["ren"]), "receipt", GS.TEXT)
 	var reward = ui.flow(10)
 	for entry in [["Full receipt", "renown"], ["The record", "record"], ["View hull rewards", "hulls"], ["View admiral line", "lineage"]]:
 		reward.add_child(Kit.link(entry[0], k, open_detail.bind(entry[1])))
 	body.add_child(reward)
-	_compact_words(body, "PRIORITY TRAINING", "heading", GS.TEXT, GS.sheet_name(), "display")
+	_compact_words(body, "PRIORITY TRAINING", "heading", GS.TEXT, GS.sheet_name(), "heading")
 	_compact_words(body, "Whoever is named earns double for this line.", "note")
 	var heirs = ui.flow(8)
 	for id in C.shadowAdmirals(R["fac"], R["admiral"]):
@@ -186,7 +183,7 @@ func _build_compact() -> void:
 		cards.append(card)
 		heirs.add_child(card)
 	body.add_child(heirs)
-	_compact_words(body, "RUN RECAP", "heading", GS.TEXT, GS.sheet_name(), "display")
+	_compact_words(body, "RUN RECAP", "heading", GS.TEXT, GS.sheet_name(), "heading")
 	for row in _figures():
 		_compact_words(body, row[0] + "  " + row[1], "receipt", GS.TEXT2)
 	timeline = _run_events()
@@ -196,30 +193,17 @@ func _build_compact() -> void:
 		recap.add_child(Kit.link(entry[0], k, open_detail.bind(entry[1])))
 	body.add_child(recap)
 	if not ui._end_confirmed: _compact_words(body, "Confirm priority training first.", "note")
-	_compact_words(body, "NEXT RUN", "heading", GS.TEXT, GS.sheet_name(), "display")
+	_compact_words(body, "NEXT RUN", "heading", GS.TEXT, GS.sheet_name(), "heading")
 	var footer = ui.flow(12)
 	page.add_child(footer)
-	# Issue 3001: the same ember action as the fixed sheet (light words on the jump box, dark only while pressed), since
-	# Large and Larger at 1080p now use this layout.
-	primary = Button.new(); primary.name = "ConfirmHeir"; primary.set_meta("end_primary", true)
-	var boxes := GS.sheet_jump_boxes(k)
-	for state in boxes: primary.add_theme_stylebox_override(state, boxes[state])
-	primary.add_theme_stylebox_override("focus", GS.ledger_focus(k))
-	GS.button_pointer(primary)
-	var action_words := Kit.role_label(_action_text(), "Run debrief", "action", k, GS.TEXT, GS.sheet_medium())
-	action_words.add_theme_font_size_override("font_size", px(20))
-	action_words.autowrap_mode = TextServer.AUTOWRAP_OFF
-	action_words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; action_words.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	action_words.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	primary.add_child(action_words)
-	primary.custom_minimum_size = Vector2(action_words.get_minimum_size().x + px(44), px(56))
-	GS.bind_sheet_label(primary, action_words, GS.TEXT)
-	primary.pressed.connect(advance)
+	var next := "Confirm priority" if not ui._end_confirmed else ("Play as " + str(C.FACTIONS[d["next"]]["n"]) if d["next"] != null else "Pick the next faction")
+	primary = Kit.button(next, k, "primary", advance)
+	primary.name = "ConfirmHeir"
+	primary.set_meta("end_primary", true)
 	footer.add_child(primary)
 	for entry in [["Pick a faction", "newRunScreen"], ["Title screen", "title"]]:
 		var b := Kit.link(entry[0], k, ui._campaign_action.bind(entry[1]))
 		b.disabled = not ui._end_confirmed
-		b.add_theme_color_override("font_disabled_color", GS.TEXT3)   # issue 3001: the sheet's dim ink, as on the fixed page
 		b.tooltip_text = "Confirm priority training first." if b.disabled else ""
 		exits.append(b)
 		footer.add_child(b)
@@ -378,13 +362,11 @@ func _build_heirs(x: float, w: float) -> void:
 	primary.add_theme_stylebox_override("focus", GS.ledger_focus(k))
 	GS.button_pointer(primary)
 	_at(primary, Rect2(x, 851, w, 56))
-	var action_words = words(_action_text(), Rect2(22, 0, w - 44, 56), 20, GS.TEXT, GS.sheet_medium(), primary)
+	var label = "CONFIRM PRIORITY" if not ui._end_confirmed else ("PLAY AS " + str(C.FACTIONS[d["next"]]["n"]).to_upper() if d["next"] != null else "PICK THE NEXT FACTION")
+	var action_words = words(label, Rect2(22, 0, w - 44, 56), 20, GS.TEXT, GS.sheet_medium(), primary)
 	action_words.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	GS.bind_sheet_label(primary, action_words, GS.TEXT)
 	primary.pressed.connect(advance)
-
-func _action_text() -> String:
-	return "CONFIRM PRIORITY" if not ui._end_confirmed else ("PLAY AS " + str(C.FACTIONS[d["next"]]["n"]).to_upper() if d["next"] != null else "PICK THE NEXT FACTION")
 
 func choose_heir(id: String) -> void:
 	if ui._end_confirmed: return
