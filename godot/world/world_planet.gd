@@ -152,7 +152,7 @@ static func trial_detail_tile(look_kind: int) -> Texture2D:
 # Only the compatibility path and the legacy parity check select separate passes.
 static func board_job(look_kind: int, seed_v: int) -> Dictionary:
 	var L: Dictionary = BOARD_LOOKS.get(look_kind, BOARD_LOOKS[0])
-	var size := BOARD_SIZE
+	var size := BOARD_SIZE * BK.trial_scale()
 	if OS.has_environment("VS_WORLD_PREVIEW"): size = Vector2i(1024, 512)
 	return {"key": "board_planet|%d|%d" % [look_kind, posmod(seed_v, 997)], "code": bake_code(), "size": size,
 		"params": {"seed": float(posmod(seed_v * 31 + look_kind * 7, 997)) * 0.71, "kind": int(L["bake"]), "ca": L["a"], "cb": L["b"], "cc": L["c"], "pass_id": 0}}

@@ -7,9 +7,26 @@ const CACHE_MAX := 24
 const CACHE_DIR := "user://world_bakes/v3"
 # R79: the sector map primes the same 4K surface the backdrop planet uses.
 # Size and shader source are part of cache_key, so older bakes cannot be reused.
+# Issue 3096 measure (Dec 6 2026, computed from the stored formats; PC bake and frame times: OPUS3096_BAKES.bat receipts,
+# recorded in PR for issue 3096): one 4096x2048 planet is 10.7 MB of graphics memory as BC7 with mips (42.7 MB if the BC7
+# encoder is missing); a baked board planet's three maps (BC7 colour, RGBA8, R32F) are 96 MB. Both are well inside 16 GB.
 const PLANET_SIZE := Vector2i(4096, 2048)
 # Issue 1765: moons bake at 2K so craters and rays stay crisp when a moon sits large in the frame.
+# Issue 3096 measure: one 2048x1024 moon is 2.7 MB as BC7 with mips (10.7 MB as RGBA8).
 const MOON_SIZE := Vector2i(2048, 1024)
+# Issue 3096: VS_PLANET_BAKE_TRIAL=8k doubles planet, board planet and moon bakes (8192x4096 and 4096x2048) for the PC
+# measurement only, so the next raise is judged on real bake time, memory and frame time. Players never set it.
+static func trial_scale() -> int:
+	return 2 if OS.get_environment("VS_PLANET_BAKE_TRIAL") == "8k" else 1
+
+
+static func planet_size() -> Vector2i:
+	return PLANET_SIZE * trial_scale()
+
+
+static func moon_size() -> Vector2i:
+	return MOON_SIZE * trial_scale()
+
 # Issue 1265: the disk cache on C: is capped. A sector bakes about three 4096 by 2048 maps (sky, planet a and b) plus
 # moons, so 500 MB holds the last several sectors (Neon audit P6). After a bake is saved, least recently used maps go
 # first; maps the running battle holds never go; a stray .tmp older than a day goes. Only rebuildable bakes are removed.

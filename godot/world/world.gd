@@ -156,7 +156,7 @@ func surface_material(sun: Vector3) -> ShaderMaterial:
 
 func _planet_size() -> Vector2i:
 	if OS.has_environment("VS_WORLD_PREVIEW"): return Vector2i(512, 256)
-	return BAKER.PLANET_SIZE
+	return BAKER.planet_size()
 
 
 # issue 1519: a left battle stays in the tree switched off (PROCESS_MODE_DISABLED) while main.gd frees it in slices
@@ -932,7 +932,7 @@ func system(with_planet: bool) -> void:
 		var mkind := int(ML["kind"])
 		var tints := [Vector3(1.0, 0.97, 0.93), Vector3(0.94, 0.93, 0.92), Vector3(1.0, 0.92, 0.84), Vector3(0.95, 0.97, 1.02)]
 		var MP := {"kind": mkind, "a": ML["a"], "b": ML["b"], "c": ML["c"], "atmo": Vector3.ZERO, "rings": false}
-		var mq := BAKER.MOON_SIZE
+		var mq := BAKER.moon_size()
 		if OS.has_environment("VS_WORLD_PREVIEW"):
 			mq = Vector2i(256, 128)
 		_sphere(_center + mdir * dist, dist * sin(mang), Basis(Vector3(r.randfn(), r.randfn(), r.randfn()).normalized(), r.randf() * TAU), MP,

@@ -8,6 +8,7 @@ const WORLD := preload("res://world/world.gd")
 const MAPS := ["planet", "storm", "belt"]
 const STAGES := ["map", "battle_1", "leave_1", "battle_2", "leave_2"]
 const CAMPAIGN_SEED := 2691
+const PICTURES := preload("res://tools/picture_provenance.gd")
 
 
 class Fixture extends GATE:
@@ -53,8 +54,26 @@ func _hold(images: Dictionary, entries: Dictionary, uploaded: Dictionary, textur
 	return bytes
 
 
-func _snapshot(stage: String, map_ui: CanvasLayer, battle: Node) -> Dictionary:
-	var snapshot := {"stage": stage, "video_bytes": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED),
+# Issue 3096: wall-clock frame times while the 4K view draws, so bake size changes are checked against the 12.5 ms gate.
+func _frame_times(count: int) -> Dictionary:
+	var times := []
+	for i in count:
+		var t := Time.get_ticks_usec()
+		await process_frame
+		await RenderingServer.frame_post_draw
+		times.append(float(Time.get_ticks_usec() - t) / 1000.0)
+	times.sort()
+	return {"frames": count, "p50_ms": times[count / 2], "p95_ms": times[int(count * 0.95)], "max_ms": times[-1]}
+
+
+func _snapshot(stage: String, map_ui: CanvasLayer, battle: Node, shown: SubViewport = null) -> Dictionary:
+	var timing := await _frame_times(240) if shown != null else {}
+	if shown != null and "--pictures" in OS.get_cmdline_user_args():
+		var shot := argument("--out").get_basename() + "_" + stage + ".png"
+		if PICTURES.save_png(shown.get_texture().get_image(), shot, PICTURES.capture_stage()) != OK:
+			fail("Cannot save " + shot)
+			return {}
+	var snapshot := {"stage": stage, "frame_time": timing, "bake_trial": OS.get_environment("VS_PLANET_BAKE_TRIAL"), "video_bytes": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED),
 		"texture_bytes": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TEXTURE_MEM_USED),
 		"buffer_bytes": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_BUFFER_MEM_USED),
 		"map_visible": map_ui.visible}
@@ -69,7 +88,8 @@ func _snapshot(stage: String, map_ui: CanvasLayer, battle: Node) -> Dictionary:
 	if battle != null:
 		TEXTURES.add_scene(textures, battle, "battle")
 	snapshot["textures"] = await texture_details(textures)
-	print("PERF2691 memory ", stage, " held image bytes ", snapshot["held_image_bytes"], " renderer texture bytes ", snapshot["texture_bytes"])
+	print("PERF2691 memory ", stage, " held image bytes ", snapshot["held_image_bytes"], " renderer texture bytes ", snapshot["texture_bytes"],
+		" frame ms ", timing)
 	return snapshot
 
 
@@ -128,7 +148,7 @@ func _run() -> void:
 		return
 	# Keep the map priming and in-process battle reload used by stop_sky_timing
 	# and load_1434, while leaving the actual campaign map resident between fights.
-	var rows := [await _snapshot("map", ui, null)]
+	var rows := [await _snapshot("map", ui, null, map_view)]
 	var seed_for_map := 4210 if map == "planet" else 4207
 	var scene_checks := []
 	for turn in [1, 2]:
@@ -158,7 +178,7 @@ func _run() -> void:
 			fail("Unexpected world, bake state or resolution for " + map)
 			return
 		scene_checks.append({"battle": turn, "planet_code": planet, "fog_volumes": fogs.size(), "msaa": view.msaa_3d})
-		rows.append(await _snapshot("battle_%d" % turn, ui, b))
+		rows.append(await _snapshot("battle_%d" % turn, ui, b, view))
 		fixture.queue_free()
 		ui.show()
 		await drawn_frames(60)
