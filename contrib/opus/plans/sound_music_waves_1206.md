@@ -51,10 +51,26 @@ takes in a set, so new takes need wiring only, no new code.
 40 seconds, so a 10 minute fight hears the same loop 15 times. One map loop per sector. Shipyard, career and debrief
 reuse the map loop.
 
-**Silent events** (Wave I `next_hooks`, still silent on main): Eclipse rising again, fire start, fire tick, acid tick,
-tidal tick, ion storm tick, gravity pull, section down, wing stance, ship activation, ship fled, and nine abilities
-(evasive, reload, focus, surge, nova charge, ion pulse, overburn, frenzy, regrow, reclaim). **No terrain bed** for ion
-storm (shares the nebula bed), debris, asteroid fields, stations or wrecks.
+**Silent events** (Wave I `next_hooks`, still silent on main): 21 battle events, 11 general and 10 abilities. Section
+down gets one cue per hull material, so J4 has 24 new cue routes. Blink, phase and wing launch already have routes;
+system loss reuses the existing `dmg_*` cues; asteroid scrape is 3125's. **No terrain bed** for ion storm (shares the
+nebula bed), debris, asteroid fields, stations or wrecks; the storm bed is counted only in the bed rows.
+
+| Event | New cue | Routes |
+|---|---|---|
+| risen (Eclipse reassembles) | `evt_risen` | 1 |
+| burning | `evt_fire_start` | 1 |
+| tick.fire | `evt_fire_tick` | 1 |
+| tick.acid | `evt_acid_tick` | 1 |
+| tick.tidal | `evt_tidal_tick` | 1 |
+| tick.storm | `evt_ion_storm_tick` | 1 |
+| pulled | `evt_gravity_pull` | 1 |
+| section_down | `dmg_section_down` metal, glass, bio, obsidian | 4 |
+| stance | `evt_wing_stance` | 1 |
+| activation | `ui_ship_activation` | 1 |
+| fled | `evt_ship_fled` | 1 |
+| ability.evasive, reload, focus, surge, nova, ionpulse, overburn, frenzy, regrow, reclaim | `ab_evasive`, `ab_reload`, `ab_focus`, `ab_surge`, `ab_nova_charge`, `ab_ionpulse`, `ab_overburn`, `ab_frenzy`, `ab_regrow`, `ab_reclaim` | 10 |
+| **Total** | | **24** |
 
 **Owned elsewhere, not in these waves:** 3118 mix loudness (lands first), 3125 shield break for every faction plus
 asteroid scrape plus Hullbreaker vent, 3115 music stings, 3137 UI redesign (UI sounds wait for it; never electronic).
@@ -70,7 +86,7 @@ needed, so Neon and Ryan can reject.
 | **J1 Old sounds out** | Wave I's 21 death and leftover rows (drop its two sting rows: 3115 covers them), plus `acid_sizzle`, `shield_sputter`, `hit_heavy.deathless`, 4 takes each. Apply Neon's preflight: Eclipse rows lose stone wording, no-static rule and soft top on every prompt | about 96 | **1,800** | 6,000 | Ryan (new Chorus and Glasswright character), after Neon |
 | **M1 Music, first** | New title theme (2 takes, 120 s, no stems); second battle pair for Sunward and Directorate (2 takes each, 100 s, stems); between-battles loop for shipyard, career, debrief (2 takes, 90 s) | 8 | **18,300** | same | Ryan, after Neon |
 | **J2 Variety: combat** | Weapons, charges, hits, shields, explosions to 4 takes (189 keepers, 2 candidates each) | about 380 | **6,900** | 23,000 | Neon picks to match the approved keeper; Ryan hears one before/after reel |
-| **J4 Gaps** | The 24 silent events at 4 takes (1.5 s); 6 terrain beds at 3 takes (20 s loops): ion storm, debris, asteroid field, station hum, wreck field, a second battle ambience | about 115 | **6,000** | 20,000 | Ryan, after Neon |
+| **J4 Gaps** | The 24 event routes in section 1's table at 4 takes (1.5 s; 96 takes); 6 terrain beds at 3 takes (20 s loops): ion storm, debris, asteroid field, station hum, wreck field, a second battle ambience | about 115 | **6,000** | 20,000 | Ryan, after Neon |
 | **J3 Variety: deaths and movement** | Death chain and wrecks to 3 takes (74 keepers); `puff`, `launch`, `phase`, `charge`, `cough`, `dmg_*`, warp-in, ram, torpedo intercept, hull alarm, brace, grapple, adapt to 4 | about 250 | **6,200** | 20,000 | Neon picks; Ryan reel |
 | Reserve | Re-rolls for rows that fail Neon or Ryan | | **4,000** | | |
 | **Total** | | | **43,200 of 46,601** | | |
