@@ -593,6 +593,7 @@ func setup(opts := {}) -> void:
 		pools["dst"] = POOLS.Pool.new(256, _mat(SH.DISTORT, -20), self, "fx_distort", POOLS.quad_shape())
 	director = DIRECTOR.new()
 	director.enabled = bool(opts.get("director", OS.get_environment("VS_FX_DIRECTOR") != "off"))
+	director.bind(self)
 	gas_batch = GAS_BATCH.new(self, 512 if big else 256)
 	for k in (64 if big else (24 if rich else 8)):
 		var l = OmniLight3D.new()

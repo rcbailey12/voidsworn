@@ -4,8 +4,10 @@ extends RefCounted
 # never loses anything and a 20-ship brawl does not pay full price for effects nobody is looking at.
 #
 # The key shot is the latest volley's attacker and target, the line between them (the shots in flight), and every
-# ship that is dying. The previous volley's pair stays key for HANDOVER_S, so its shots land as fired. Nothing near the
-# key shot is ever thinned. Everything else is the background, and it thins by the larger of three pressures:
+# ship that is dying. The battle plays volleys one after another and aims at each (battle.gd _aim_on), so the latest is
+# the one on show. Volleys fired on the same beat (SAME_BEAT_S, a whole fleet's salvo in a stress scene) do not each
+# take the key: the pair nearest the middle of the camera's view keeps it. The previous pair stays key for HANDOVER_S,
+# so its shots land as fired. Nothing near the key shot is ever thinned. Everything else is the background, and it thins by the larger of three pressures:
 #   distance  from the camera, past FAR (Neon: about 140 units) to full at FAR_FULL;
 #   load      volleys in flight in the last IN_FLIGHT_S, past BUSY (Neon: more than 6) to full at BUSY_FULL;
 #   frame     the viewport's measured CPU or GPU frame time past the frame gate (RULEBOOK 3.9, 12.5 ms) to 16.7 ms.
@@ -34,6 +36,7 @@ const KEY_MARGIN := 6.0        # world units round a key hull (over fx.unit) tha
 const LINE_MARGIN := 5.0       # and round the key line of fire
 const DYING_REACH := 1.6       # a dying hull's pieces fly: this many hull lengths round it stay crisp
 const HANDOVER_S := 1.0
+const SAME_BEAT_S := 0.05
 const DYING_HOLD_S := 9.0      # a death's story (cut, core, breakup, first wreck gas) runs about this long
 const FRAME_GATE_MS := 12.5    # RULEBOOK 3.9: the measured scene gate
 const FRAME_FULL_MS := 16.7
@@ -45,6 +48,8 @@ const SHADOW_MIN_REACH := 20.0
 var enabled := true
 var pair: Array = []            # [attacker id, target id] of the latest volley
 var _old_pair: Array = []
+var _pair_at := -INF
+var _pair_off := INF            # the key pair's distance from the camera's line of sight (same-beat volleys)
 var _old_until := -1.0
 var _dying := {}                # ship id -> effect time it stops being key
 var _volleys := PackedFloat64Array()
@@ -60,6 +65,13 @@ var _lines: Array = []          # [a, b] key lines of fire this frame
 var _cam := Vector3.INF
 var _unit := 1.0
 var _now := 0.0
+var _fx_ref: WeakRef = null     # the fx node (bind), so a volley or death between steps re-marks the key shot at once
+var _stale := false
+
+
+func bind(fx) -> void:
+	_fx_ref = weakref(fx)
+	_unit = maxf(float(fx.unit), 1e-4)
 
 
 # ---------------------------------------------------------------- what the battle tells it (through fx.gd)
@@ -67,14 +79,37 @@ var _now := 0.0
 func note_volley(now: float, attacker_id: String, target_id: String) -> void:
 	_volleys.append(now)
 	var next := [attacker_id, target_id]
+	var off := _off_view(next)
+	if not pair.is_empty() and now - _pair_at <= SAME_BEAT_S and off >= _pair_off:
+		return   # the same salvo: the pair nearer the middle of the view keeps the key
 	if not pair.is_empty() and pair != next:
 		_old_pair = pair
 		_old_until = now + HANDOVER_S
 	pair = next
+	_pair_at = now
+	_pair_off = off
+	_stale = true
+
+
+# How far a pair's midpoint is from the camera's line of sight (INF without a camera or ships).
+func _off_view(p: Array) -> float:
+	var fx = _fx_ref.get_ref() if _fx_ref != null else null
+	if fx == null or not is_instance_valid(fx.camera) or not fx.camera.is_inside_tree():
+		return INF
+	var a = _centre(fx, p[0])
+	var b = _centre(fx, p[1])
+	if a == null or b == null:
+		return INF
+	var mid: Vector3 = ((a[0] as Vector3) + (b[0] as Vector3)) * 0.5
+	var cxf: Transform3D = fx.camera.global_transform
+	var rel: Vector3 = mid - cxf.origin
+	var fwd: Vector3 = -cxf.basis.z.normalized()
+	return (rel - fwd * rel.dot(fwd)).length()
 
 
 func note_death(now: float, id: String) -> void:
 	_dying[id] = now + DYING_HOLD_S
+	_stale = true
 
 
 func idle() -> bool:
@@ -105,6 +140,12 @@ func step(fx, real_delta: float) -> void:
 	if _old_until >= 0.0 and _now > _old_until:
 		_old_pair = []
 		_old_until = -1.0
+	_rebuild(fx)
+
+
+# Where the key shot is now: its hulls (spheres) and its line of fire.
+func _rebuild(fx) -> void:
+	_stale = false
 	_spheres.clear()
 	_lines.clear()
 	if idle():
@@ -155,6 +196,8 @@ func _measure(cam: Camera3D) -> void:
 func is_key(p: Vector3) -> bool:
 	if idle():
 		return true
+	if _stale and _fx_ref != null and _fx_ref.get_ref() != null:
+		_rebuild(_fx_ref.get_ref())
 	for s in _spheres:
 		if p.distance_squared_to(s[0]) <= float(s[1]) * float(s[1]):
 			return true

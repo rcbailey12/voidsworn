@@ -85,10 +85,10 @@ func _stress(director_on: bool) -> Dictionary:
 			var length: float = 40.0 if capital else [22.0, 16.0, 11.0][i % 3]
 			_hull(world, fx, id, FACTIONS[i % FACTIONS.size()], cls, Vector3(-120.0 + col * 60.0, 0.0, -75.0 + row * 50.0), length)
 			ids.append(id)
-	# the key pair stands in the middle: Sunward (s06 is voidsworn) on a Glasswright (s07 is ithar)
-	var key_a := "s06"
+	# the key pair stands in the middle of the view: Sunward (s12 is voidsworn) on a Glasswright (s07 is ithar)
+	var key_a := "s12"
 	var key_t := "s07"
-	var background := [["s00", "s05"], ["s01", "s02"], ["s04", "s09"], ["s10", "s15"], ["s11", "s12"], ["s13", "s14"],
+	var background := [["s00", "s05"], ["s01", "s02"], ["s04", "s09"], ["s10", "s15"], ["s11", "s06"], ["s13", "s14"],
 		["s17", "s18"], ["s19", "s08"]]
 	var hits := [{"shield": 0, "hull": 6, "section": "mid", "crit": false}, {"shield": 0, "hull": 6, "section": "fore", "crit": false},
 		{"shield": 0, "hull": 6, "section": "aft", "crit": false}]
@@ -108,8 +108,9 @@ func _stress(director_on: bool) -> Dictionary:
 			fx.volley(key_a, "battery", key_t, {"weapon_id": "battery", "shots": shots, "hits": hits})
 			for p in background:
 				fx.volley(p[0], "battery", p[1], {"weapon_id": "battery", "shots": shots, "hits": hits})
-			# the key shot is the latest volley: the battle aims its camera at the volley it plays (battle.gd _aim_on)
-			fx.volley(key_a, "battery", key_t, {"weapon_id": "battery", "shots": [true], "hits": [hits[0]]})
+			# a background volley fired last on the same beat does not take the key from the pair in the middle
+			fx.volley("s16", "battery", "s17", {"weapon_id": "battery", "shots": [true], "hits": [hits[0]]})
+			check(fx.director.pair == [key_a, key_t], "a same-beat salvo leaves the key with the pair in the middle of the view")
 			wave += 1
 		if not killed and t >= 1.6:
 			fx.death("s03", "blast")
@@ -169,6 +170,10 @@ func _units() -> void:
 	check(d.shadow_slots() == 0, "no blast shadow over the frame gate")
 	check(DIRECTOR.shadow_score(9.0, 52.0, 0) > 0.0 and DIRECTOR.shadow_score(7.9, 0.0, 0) == 0.0 and DIRECTOR.shadow_score(9.0, 52.0, 1) == 0.0,
 		"a capital core flash may cast a shadow; an ordinary hit light or a sustained glow never does")
+	var seq = DIRECTOR.new()
+	seq.note_volley(0.0, "a", "t")
+	seq.note_volley(1.0, "b", "u")
+	check(seq.pair == ["b", "u"] and seq._old_pair == ["a", "t"], "a later volley takes the key; the last pair hands over")
 	var off = DIRECTOR.new()
 	off.enabled = false
 	off.note_volley(0.0, "a", "t")
