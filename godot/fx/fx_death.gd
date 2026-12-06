@@ -6546,13 +6546,13 @@ static func _rupture_break(fx, s, wet: Dictionary, xf: Transform3D, inherited: V
 				# the heavy hit's size; the torn chunks and the mist carry the burst.
 				var jet_aim := aim if i == 0 else (n - tangent * 0.44 + Vector3.UP * 0.57).normalized()
 				debris.organic_jet(fx, wet, root, jet_aim, fx.now + 0.055 * i, L * (0.11 if i == 0 else 0.09),
-					0.80 if i == 0 else 0.70, "ichor", node, 0.26 if i == 0 else 0.24)
+					0.80 if i == 0 else 0.70, "ichor", node, 0.32 if i == 0 else 0.30)
 			# Run 4: the third, forked jet at the split is gone; its droplets were the soft round orbs on the split lip
 			# (Neon look r3). One leak from each torn face is enough.
 			if i == 0 and faces.size() == 1:
 				var fork := (n * 0.6 - tangent * 0.50 + Vector3.UP * 0.78).normalized()
 				debris.organic_jet(fx, wet, p.lerp(q, 0.17) + fork * L * 0.012, fork, fx.now + 0.115,
-					L * 0.08, 0.66, "ichor", node, 0.26)
+					L * 0.08, 0.66, "ichor", node, 0.32)
 	if faces.size() >= 2:
 		if core != null:
 			var a: Node3D = faces[0][0]
