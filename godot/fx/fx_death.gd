@@ -819,6 +819,29 @@ static func _spawn_debris_inner(fx, pos: Vector3, vel: Vector3, count: int, size
 		DEBRIS.dress_plate(fx, b.get_node("mesh") as MeshInstance3D, piece, _debris_rim(piece))
 
 
+# Issue 3064 (Artoo on PR 3083): a battle stage kept between encounters (issue 3055) parks its plates. Each goes back to
+# hidden, asleep, below the board in the neutral plate material, and the hull maps the last battle's plates wore are
+# dropped, so the next battle can never show an old plate or hold an old ship's textures.
+static func park_debris(fx) -> void:
+	var st: Dictionary = fx.dstate
+	for b in st.get("debris", []):
+		if not is_instance_valid(b): continue
+		var rb := b as RigidBody3D
+		rb.linear_velocity = Vector3.ZERO
+		rb.angular_velocity = Vector3.ZERO
+		rb.visible = false
+		if rb.is_inside_tree(): rb.global_position = Vector3(0.0, -2000.0 * fx.unit, 0.0)
+		rb.sleeping = true
+		rb.remove_meta("debris_piece")
+		rb.remove_meta("leash_born")
+		var mesh := rb.get_node_or_null("mesh") as MeshInstance3D
+		if mesh != null:
+			mesh.material_override = st.get("debris_mat")
+			mesh.remove_meta("debris_finish")
+	st.erase("body_plate_materials")
+	st["debris_awake"] = {}
+
+
 static func _remember_woken_plate(fx, b) -> void:
 	if not _moving_plate(b) or not fx.dstate.has("debris_awake"): return
 	var awake: Dictionary = fx.dstate["debris_awake"]

@@ -59,6 +59,9 @@ func _run() -> void:
 		OS.set_environment("VS_LAYER_SPLIT", case[1])
 		LAYERS.reset()
 		await _death(case[0], case[1], case[2])
+	OS.set_environment("VS_LAYER_SPLIT", "all")
+	LAYERS.reset()
+	if fixture_stage(): await _kept_stage()
 	OS.set_environment("VS_LAYER_SPLIT", old)
 	LAYERS.reset()
 	check(totals["bodies"] > 0, "the deaths threw debris bodies to check")
@@ -68,6 +71,10 @@ func _run() -> void:
 
 
 func prepare() -> bool:
+	return true
+
+
+func fixture_stage() -> bool:
 	return true
 
 
@@ -214,6 +221,56 @@ func _death(row: Array, mode: String, quality: String) -> void:
 	totals["bodies"] += bodies
 	totals["hull"] += hull
 	totals["generic"] += generic
+	world.free()
+	await process_frame
+
+
+# Artoo on PR 3083: a kept battle stage (issue 3055) runs battle B on battle A's effects. After A's death and the park,
+# every plate is hidden in the neutral material with no finish, A's hull maps are gone, and B's death wears only B.
+func _kept_stage() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx = FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "high", "shake": 0.0, "seed": 3064})
+	var a = make_ship(fx, world, FIXTURES[2])
+	var a_maps := hull_maps(a)
+	fx.death(a.id, "blast")
+	for frame in 120:
+		await physics_frame
+		fx.step(STEP)
+	var thrown: int = fx.dstate["debris"].filter(func(b): return b.visible).size()
+	DEATH.park_debris(fx)
+	var clean := true
+	for b in fx.dstate["debris"]:
+		var mesh := b.get_node("mesh") as MeshInstance3D
+		clean = clean and not b.visible and b.sleeping and not b.has_meta("debris_piece") \
+			and mesh.material_override == fx.dstate["debris_mat"] and not mesh.has_meta("debris_finish")
+	check(thrown > 0 and clean and not fx.dstate.has("body_plate_materials"),
+		"kept stage: after battle A (%d plates) every plate is parked hidden and neutral, A's maps dropped" % thrown)
+	var b_ship = make_ship(fx, world, FIXTURES[3])
+	var b_maps := hull_maps(b_ship)
+	fx.death(b_ship.id, "blast")
+	for frame in 120:
+		await physics_frame
+		fx.step(STEP)
+	var stale := 0
+	var shown := 0
+	for b in fx.dstate["debris"]:
+		if not b.visible: continue
+		shown += 1
+		var mat := (b.get_node("mesh") as MeshInstance3D).material_override as ShaderMaterial
+		var worn = mat.get_shader_parameter("hull_color") if mat != null else null
+		if str(b.get_meta("debris_piece", {}).get("leash", "")) != b_ship.id or not [worn, mat.get_shader_parameter("hull_orm"),
+				mat.get_shader_parameter("hull_normal")] in b_maps:
+			stale += 1
+	var held := 0
+	for key in fx.dstate.get("body_plate_materials", {}):
+		if (key as Array).slice(1) in a_maps: held += 1
+	print("DEATH_DEBRIS_HULL kept stage A plates=%d parked_clean=%s B plates=%d stale=%d A_maps_held=%d" % [thrown, clean, shown, stale, held])
+	check(shown > 0 and stale == 0 and held == 0,
+		"kept stage: battle B shows %d plates, %d stale, %d of A's hull maps still held" % [shown, stale, held])
 	world.free()
 	await process_frame
 

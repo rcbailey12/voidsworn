@@ -25,6 +25,10 @@ func plan() -> Array:
 	return cases
 
 
+func fixture_stage() -> bool:
+	return false
+
+
 func prepare() -> bool:
 	var args := OS.get_cmdline_user_args()
 	var gen := str(args[0]).replace("\\", "/") if not args.is_empty() else "res://gen"
