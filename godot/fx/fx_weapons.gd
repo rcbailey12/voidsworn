@@ -174,6 +174,24 @@ static func default_shots(lk: String) -> int:
 
 # The cosmetic stream is independent of particle counts, frame steps and rules RNG.
 # Each weapon keeps its cadence, with a small start delay and clumps and gaps.
+# Issue 3001 (GFX-04): the shooter's stand-in muzzle when no authored muzzle or bearing plating fires this volley. The plating
+# facing the target (RULEBOOK 6.7: effects start on the ship), else the hull's core; a flank-sac hull always uses its core so
+# a missing mouth never turns into a gun on its skin. Fixed (no turret, no lead), marked so checks can tell it apart.
+static func _mount_fallback(A, target_local: Vector3) -> Dictionary:
+	var core: Vector3 = A.hull.core
+	var d := target_local - core
+	d = d.normalized() if d.length() > 1e-4 else Vector3(1, 0, 0)
+	var p := core
+	var n := d
+	if A.hull.flank_sacs.is_empty():
+		var plate: Dictionary = A.hull.surface(core, d)
+		if not plate.is_empty():
+			p = plate["p"]
+			n = plate["n"]
+	return {"p": A.to_world(p), "n": A.dir_world(n), "tur": -1, "lead": 0.0, "seat": 0, "mouth_forward": Vector3.ZERO,
+		"fallback": true}
+
+
 static func _volley_rng(fx) -> RandomNumberGenerator:
 	var serial: int = int(fx.dstate.get("volley_serial", 0))
 	fx.dstate["volley_serial"] = serial + 1
@@ -326,9 +344,11 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 				"lead": maxf(0.0, float(m.get("arrive", T0)) - T0), "seat": int(m.get("seat", 0)),
 				"mouth_forward": A.dir_world(m["f"]) if m.has("seat") else Vector3.ZERO})
 		if mounts.is_empty():
-			# no muzzle on this hull for this weapon and no plating that bears: nothing to draw (logged and counted by
-			# the hull); the battle keeps its own timing for the hits (battle.gd: 0.3 s with no impact times)
-			return {"impacts": [], "fires": [], "done": 0.0, "skipped": shots.size()}
+			# no muzzle on this hull for this weapon and no plating that bears (logged and counted by the hull as a skip).
+			# Issue 3001 (GFX-04): the damage and the sound still play, so the target's hit visuals must too. The shots
+			# leave from the hull itself: the plating facing the target, or the hull's core when no plating is found or
+			# the hull fires from flank sacs (a missing mouth never becomes a gun on the skin there).
+			mounts.append(_mount_fallback(A, tl))
 	else:
 		for i in maxi(shots.size(), 1):
 			mounts.append({"p": from_c, "n": (to_c - from_c).normalized()})
@@ -411,6 +431,8 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 		if gun >= 0:
 			tur_last[gun] = maxf(float(tur_last.get(gun, -INF)), fire_at)
 		var origin := {"p": from, "tur": gun}
+		if bool(m.get("fallback", false)):
+			origin["fallback"] = true   # issue 3001: drawn from the hull's stand-in muzzle (see _mount_fallback)
 		if not mouth_forward.is_zero_approx():
 			origin["seat"] = m["seat"]
 		froms.append(origin)
@@ -3045,7 +3067,9 @@ static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking:
 	var hull_damage := float(hit["hull"]) > 0.0 or bool(hit.get("killed", false))
 	var glance := armor_glance(hit)
 	var shield_contact := not hull_damage and not glance and (float(hit["shield"]) > 0.0 or breaking)
-	var ion := bool(hit.get("regenLock", false))
+	# Issue 3001 (GFX-05): the electrical short (rules.gd arcShort, sent as a hull hit with shield_short) is electrical
+	# damage, so it takes the ion look (crawling arcs, electrical burn), never the plain shell bite.
+	var ion := bool(hit.get("regenLock", false)) or bool(hit.get("shield_short", false))
 	if not hull_damage and not shield_contact and not ion and not glance:
 		return null
 	var quad := int(hit.get("quad", 0))
@@ -3053,7 +3077,7 @@ static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking:
 	if from == Vector3.INF or from.is_equal_approx(center):
 		from = target.to_world(target.hull.c + target.hull.quad_dir(quad) * target.hull.L * 2.0)
 	var scale := maxf(target.scale_k(), VIS_K_HIT)
-	# Use the light shell recipe or the ion recipe when it locked shield regen.
+	# Use the light shell recipe, or the ion recipe when it locked shield regen or is an electrical short.
 	var look := "ion" if ion else "auto"
 	var contact := _target(fx, target, center, from, true, hit, quad, scale, {}, null, {}, shield_contact, true)
 	contact["breaking"] = breaking
