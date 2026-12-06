@@ -352,6 +352,10 @@ func _status_afterbeats() -> void:
 		await process_frame
 
 
+func response_debris(target) -> String:
+	return str(WEAP._impact_response(target).get("debris", ""))
+
+
 # Run each contact recipe on the same box with four different hull materials.
 func _substance_hits() -> void:
 	for look in ["macro", "torp", "rockets", "gauss", "lance", "plasma", "crit"]:
@@ -424,6 +428,9 @@ func _substance_hits() -> void:
 				body = target._dmg_root.get_node_or_null("fx_staged_body") as MeshInstance3D
 			if wet:
 				_check(flash == null, label + ": rupture replaces the staged flash")
+			elif layered_ordnance and response_debris(target) == "drop":
+				# issue 3123: Chorus hide takes the shared flash but never a fire body (bio response: no fire, bile mist)
+				_check(body == null, label + ": layered ordnance lights no fire on Chorus hide")
 			elif layered_ordnance:
 				var maps: Dictionary = PILOT.event(PILOT.HIT)["maps"]
 				var flash_pic := target._dmg_root.get_node_or_null(NodePath(maps["flash"]["kind"])) as MeshInstance3D

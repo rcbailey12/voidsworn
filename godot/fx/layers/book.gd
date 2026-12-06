@@ -86,6 +86,39 @@ static func fit_row(fx, p: Vector3, size: float, floor_kind: int, row_px: float)
 # as today's heat ring does (fx_weapons._heat_spot, parented to the ship's damage root). Its own quad, not a pooled
 # picture (a pooled node must stay under fx), shaded exactly as fx_weapons._weapon_gas shades a piece. Skipped when the
 # ship is dead or gone by the time it starts, like today's guard; freed with the ship if the ship goes first.
+# Issue 3123 (issue 1558 item 10, fx_audit_1558_check): with the impact layer on by default, every metal hit drew its
+# wound on a new MeshInstance3D and material. Attached pieces now take a node from a small ring per hull and kind: a
+# finished (hidden) one first, else a new one up to ATTACHED_RING, else the oldest, as today's heat ring reuses its spots.
+const ATTACHED_RING := 16
+
+
+static func _attached_node(fx, src, kind: String) -> MeshInstance3D:
+	var rings: Dictionary = fx.dstate.get("lw_attached", {})
+	var key := "%s|%s" % [str(src.id), kind]
+	var ring: Array = (rings.get(key, []) as Array).filter(func(n): return is_instance_valid(n) and n.get_parent() == src._dmg_root)
+	var mi: MeshInstance3D = null
+	for n in ring:
+		if not n.visible:
+			mi = n
+			break
+	if mi == null and ring.size() >= ATTACHED_RING:
+		mi = ring[0]
+	if mi != null:
+		ring.erase(mi)
+	else:
+		mi = MeshInstance3D.new()
+		mi.name = "fx_weapon_" + kind   # siblings past the first get Godot's @ names: find them by the lw_kind meta
+		mi.set_meta("lw_kind", kind)
+		mi.mesh = fx.pictures().quad
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.material_override = FXW._weapon_gas_material(fx, kind)
+		src._dmg_root.add_child(mi)
+	ring.append(mi)
+	rings[key] = ring
+	fx.dstate["lw_attached"] = rings
+	return mi
+
+
 static func draw_attached(fx, kind: String, src, p: Vector3, axis: Vector3, T: float, size: float, life: float, col: Color,
 		strength := 1.0, opacity := 1.0, directional := 1.0, px := 0.0) -> bool:
 	if src == null or src.get("_dmg_root") == null:
@@ -104,12 +137,10 @@ static func draw_attached(fx, kind: String, src, p: Vector3, axis: Vector3, T: f
 		if src.dead or src.gone or not is_instance_valid(src._dmg_root):
 			return
 		var now_axis: Vector3 = (src._dmg_root.global_transform.basis * la).normalized() if src._dmg_root.is_inside_tree() else axis
-		var mi := MeshInstance3D.new()
-		mi.name = "fx_weapon_" + kind
-		mi.mesh = fx.pictures().quad
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mi := _attached_node(fx, src, kind)
 		mi.extra_cull_margin = size * 3.0
-		var m: ShaderMaterial = FXW._weapon_gas_material(fx, kind)
+		mi.set_meta("lw_born", T)
+		var m := mi.material_override as ShaderMaterial
 		m.set_shader_parameter("born", T)
 		m.set_shader_parameter("lifetime", life)
 		m.set_shader_parameter("extent", size * fx.unit)
@@ -126,14 +157,14 @@ static func draw_attached(fx, kind: String, src, p: Vector3, axis: Vector3, T: f
 		m.set_shader_parameter("soft_flash", 0.0)
 		m.set_shader_parameter("calm_intensity", 0.0)
 		m.set_shader_parameter("fade_soft_opacity", false)
-		mi.material_override = m
-		src._dmg_root.add_child(mi)
 		mi.position = lp
+		mi.visible = true
 		var ref := weakref(mi)
 		fx.later(T + life + 0.1, func l_wgas_attached_end() -> void:
 			var node = ref.get_ref()
-			if is_instance_valid(node):
-				node.queue_free()
+			# a node the ring handed to a later piece keeps drawing that piece
+			if is_instance_valid(node) and float(node.get_meta("lw_born", -1.0)) == T:
+				node.visible = false
 		)
 	)
 	return true

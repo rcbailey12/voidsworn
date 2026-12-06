@@ -288,6 +288,15 @@ static func ordnance_smoke(fx, W, target, tg: Dictionary, at: float, k: float, r
 	var life := 1.65
 	var faction := str(response.get("faction", LOOK.FALLBACK))
 	var amount := LOOK.smoke(faction)
+	if amount <= 0.0:
+		# Issue 3123: a hull that makes no smoke but has its own gas (the Chorus bile mist) keeps today's mist, so the
+		# layered torpedo and rocket hit never lands blank on it.
+		var mist := LOOK.scorch(faction)
+		fx.later(at, func l_ordnance_mist() -> void:
+			W._refresh_surface_contact(target, tg)
+			var normal: Vector3 = tg["n"]
+			W._impact_gas(fx, (tg["p"] as Vector3) + normal * 0.3 * k, normal, at, k, mist, 3, 4.5, "torp", 0.30, response))
+		return
 	fx.later(at, func l_ordnance_smoke() -> void:
 		var anchor: Node3D = W._refresh_surface_contact(target, tg)
 		var p: Vector3 = tg["p"]

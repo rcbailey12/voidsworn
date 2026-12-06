@@ -244,7 +244,22 @@ func _per_hit() -> void:
 	for c in s._dmg_root.get_children():
 		if String(c.name).begins_with("fx_hit_heat"):
 			spots += 1
-	_check(spots == 1, "10: six metal hits share one heat ring on the hull (%d nodes)" % spots)
+	if not preload("res://fx/fx_layers.gd").on("impact"):
+		_check(spots == 1, "10: six metal hits share one heat ring on the hull (%d nodes)" % spots)
+	else:
+		# issue 3123: the impact layer (on by default) draws each hit's heat as its baked wound, from a ring of nodes per
+		# hull (fx/layers/book.gd ATTACHED_RING); thirty hits never grow it past the ring
+		for i in 24:
+			WEAP._heat_spot(fx, target.global_position + Vector3(i * 0.2, 0, 0), fx.now, 1.0, 1.0, "shell", 6.0, 2.0, s)
+			fx.step(1.0 / 60.0)
+		for i in 3:
+			fx.step(1.0 / 60.0)
+		var wounds := 0
+		for c in s._dmg_root.get_children():
+			if c.get_meta("lw_kind", "") == "lw_impact_wound":
+				wounds += 1
+		var ring: int = preload("res://fx/layers/book.gd").ATTACHED_RING
+		_check(wounds > 0 and wounds <= ring, "10: thirty metal hits reuse one ring of %d wound nodes on the hull (%d nodes)" % [ring, wounds])
 	var a: Node3D = WEAP._projectile_body(fx, "torp", 1.0, Color(1, 0.6, 0.3), "")
 	var b: Node3D = WEAP._projectile_body(fx, "torp", 1.0, Color(0.3, 0.6, 1.0), "")
 	var qa: Array = []
