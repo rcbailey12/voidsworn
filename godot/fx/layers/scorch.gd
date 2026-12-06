@@ -59,8 +59,12 @@ static func _fit_pocket(target, fx, look: Dictionary, local: Vector3, n: Vector3
 		frame.basis * x, frame.basis * y, Vector2(size, size), fx.now, 1.1, Vector3.ZERO, null,
 		Vector2(0, 9), true, seat)
 	if wound != null:
+		# Issue 3019 run 4: the cut floor sits a bowl depth below the deepest skin inside the mouth, not a bowl depth
+		# below the hit plane. Where B16_23's flank curves away, the skin under the old floor (0.63 R) was left over the
+		# bowl as a straight glossy bar and a tan tab across the top of the wound (Neon look r3).
+		var floor_depth := mouth.x * RUPTURE.BOWL_DEPTH * 1.15 + float(seat.get("skin_drop", 0.0))
 		wound.set_meta("skin_mouth", [Vector4(local.x, local.y, local.z, mouth.x),
-			Vector4(n.x, n.y, n.z, mouth.x * RUPTURE.BOWL_DEPTH * 1.15), Vector4(x.x, x.y, x.z, 0.0),
+			Vector4(n.x, n.y, n.z, floor_depth), Vector4(x.x, x.y, x.z, 0.0),
 			Vector4(0.0, mouth.y, mouth.z, mouth.w)])
 	RUPTURE.follow_hull(fx, wound, pose)
 	return wound

@@ -92,24 +92,29 @@ func _scan(node: Node, look: Dictionary, active := {}) -> void:
 			if fx.now >= float(material.get_shader_parameter("born")):
 				active[part] = int(active.get(part, 0)) + 1
 			if not saw.has(part):
-				var slot := "chitin" if asset == "chitin_chip" or part == "gristle" else ("ichor" if asset == "ichor_jet" else "tissue")
+				# Issue 3019 run 4: torn tissue, tear and gristle at a death are broken solid chunks (chitin_chip) in their own tones.
+				var slot := "tissue"
+				if asset == "ichor_jet":
+					slot = "ichor"
+				elif part == "gristle" or (asset == "chitin_chip" and part not in ["tissue", "tear"]):
+					slot = "chitin"
 				var colour: Color = look[slot]
 				var tint: Vector3 = material.get_shader_parameter("pigment")
 				_check(RUPTURE.bound(material, asset), part + " has its actual atlas and data bindings")
 				_check(tint.is_equal_approx(Vector3(colour.r, colour.g, colour.b)), part + " uses the victim's " + slot)
-				if slot == "tissue":
+				if slot == "tissue" and asset != "chitin_chip":
 					var edge: Vector3 = material.get_shader_parameter("tissue_edge")
 					_check(edge.is_equal_approx(_rgb(look.tissue_edge)), part + " binds the victim's umber edges")
 				_check(material.shader.code.contains("EMISSION = vec3(0.0)"), part + " is lit by the scene without emission")
 				var slots: Array = RUPTURE.MAPS.get(asset, ["chitin_map"])
 				if asset == "chitin_chip":
-					_check(child.mesh == (chitin_scute if part == "scute_chip" else chitin_spur), part + " uses the kit's textured geometry")
+					_check(child.mesh == (chitin_scute if part in ["scute_chip", "tissue", "tear"] else chitin_spur), part + " uses the kit's textured geometry")
 					if is_scute:
 						_check((material.get_shader_parameter("piece_scale") as Vector3).x < 0.35, part + " is a thin shell, not a lump")
 						slots = ["chitin_map", "hull_paint"]
-				elif part == "gristle":
-					var size := (child.mesh as QuadMesh).size
-					_check(size.x > 8.0 * size.y, "gristle uses a narrow strand of the tear bake")
+					if part in ["scute", "scute_chip", "tissue", "gristle", "tear"]:
+						_check(float(material.get_shader_parameter("jag")) > 0.0,
+							part + " is broken along its own planes, not a smooth oval (issue 3019 run 4)")
 				elif asset == "ichor_jet":
 					var size := (child.mesh as QuadMesh).size
 					_check(size.y >= 0.75 * size.x, part + " keeps the bake's rounded proportions")
@@ -158,6 +163,8 @@ func _victim_debris(material: ShaderMaterial, part: String, asset: String, look:
 		var paint_tint: Variant = material.get_shader_parameter("paint_tint")
 		return material.get_shader_parameter("painted") == true and material.get_shader_parameter("hull_paint") == hull_paint.albedo_texture \
 			and paint_tint is Vector3 and paint_tint.is_equal_approx(_rgb(hull_paint.albedo_color.srgb_to_linear()))
+	if asset == "chitin_chip":
+		return true
 	var edge: Variant = material.get_shader_parameter("tissue_edge")
 	return edge is Vector3 and edge.is_equal_approx(_rgb(look.chitin if part == "gristle" else look.tissue_edge))
 
@@ -232,13 +239,13 @@ func _contact(weapon: String, kind: String, attacker: String, victim: String, hi
 						and (jet.mesh as QuadMesh).size.x <= size.x * 0.95, tag + " has one compact opening and a short spill")
 					_check(_live_gas(fx) > 0, tag + " vents a brief rupture mist (issue 3019)")
 					# Run 3: the mist is a broken spray of small dark puffs, never one card longer than the wound grid
-					# (run 2 drew a giant beige banana, Neon look r2).
+					# (run 2 drew a giant beige banana, Neon look r2). Run 4: still umber, a little lighter so it reads (Neon look r3).
 					var cards := _gas_cards(fx)
 					var small_dark := cards.size() >= 3
 					for card in cards:
 						var cm := (card as MeshInstance3D).material_override as ShaderMaterial
 						small_dark = small_dark and (cm.get_shader_parameter("dimensions") as Vector2).y <= size.x * 0.75 \
-							and (cm.get_shader_parameter("colour_sheath") as Vector3).x <= 0.2
+							and (cm.get_shader_parameter("colour_sheath") as Vector3).x <= 0.3
 					_check(small_dark, tag + " sprays small dark mist puffs, no big pale card (issue 3019 run 3, %d cards)" % cards.size())
 					var skin := RUPTURE.skin_mouths(target)
 					_check(skin.size() == 1 and (skin[0][0] as Vector4).distance_to(Vector4(contact.p.x, contact.p.y, contact.p.z, (skin[0][0] as Vector4).w)) < 1e-4,

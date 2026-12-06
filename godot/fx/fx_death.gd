@@ -6537,12 +6537,16 @@ static func _rupture_break(fx, s, wet: Dictionary, xf: Transform3D, inherited: V
 				# under two seconds, with the shard and ichor burst below.
 				# Run 3: a short broken spray of small dark puffs at each torn face, not one card half the ship long (run 2
 				# drew a beige C-arc beside the hull, Neon look r2).
-				debris.rupture_mist(fx, root, (n + aim * 0.6).normalized(), fx.now + 0.02 * i, L * (0.13 if i == 0 else 0.10),
-					1.0, face[3] + n * L * 0.03, 1.0 if i == 0 else 0.85)
+				# Run 4: run 3's puffs (L * 0.13) barely registered at cam 60 (Neon look r3). Larger, fanned along the torn
+				# face and up across the screen, still a broken umber spray that is gone in about a second and a half.
+				debris.rupture_mist(fx, root, (n * 0.8 + aim * 0.5 + Vector3.UP * 0.3).normalized(), fx.now + 0.02 * i,
+					L * (0.24 if i == 0 else 0.19), 1.3, face[3] + n * L * 0.04, 1.25 if i == 0 else 1.1, tangent)
 				var jet_aim := aim if i == 0 else (n - tangent * 0.44 + Vector3.UP * 0.57).normalized()
 				debris.organic_jet(fx, wet, root, jet_aim, fx.now + 0.055 * i, L * (0.34 if i == 0 else 0.27),
 					1.18 if i == 0 else 0.95, "ichor", node, 0.36 if i == 0 else 0.32)
-			if i == 0 and (faces.size() == 1 or fx.quality != "low"):
+			# Run 4: the third, forked jet at the split is gone; its droplets were the soft round orbs on the split lip
+			# (Neon look r3). One leak from each torn face is enough.
+			if i == 0 and faces.size() == 1:
 				var fork := (n * 0.6 - tangent * 0.50 + Vector3.UP * 0.78).normalized()
 				debris.organic_jet(fx, wet, p.lerp(q, 0.17) + fork * L * 0.012, fork, fx.now + 0.115,
 					L * 0.22, 0.82, "ichor", node, 0.38)

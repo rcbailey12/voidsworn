@@ -1,5 +1,5 @@
 {
-  "about": "Refs #3019. Set LB_MOMENTS to this file, LB_TOOL_REF to the full PR head, and VS_LAYER_SPLIT=all. Run look_bench.bat with the same full head followed by none go; relay to pc-out-3019r3. Same rows, cameras and times as 2827 r9, 3019 r1 and r2 (pc-out-3019r2), before = run 2 813a249f: run 3 turns the hit and split mist into a short broken spray of small dark puffs (no beige banana or C-arc), cuts the whole bowl up to 1.6 R over the mouth with a matte lip (no white bar or tan tab), and starts the heavy-hit ichor jet at the lip aimed out past the hull. Package the real after PNGs, not a copy of before (Neon r2 item 5).",
+  "about": "Refs #3019. Set LB_MOMENTS to this file, LB_TOOL_REF to the full PR head, and VS_LAYER_SPLIT=all. Run look_bench.bat with the same full head followed by none go; relay to pc-out-3019r4. Same rows, cameras and times as 2827 r9 and 3019 r1 to r3, before = run 3 687c0c7e: run 4 makes the hit and split mist bigger, a little lighter umber and fanned across the hull face; lowers the skin cut floor below the deepest skin inside the mouth (no white bar or tan tab); aims the heavy-hit jet sideways from the mid lip; and swaps the split's comb strips, oval coins and soft amber orbs for torn chunks and ragged dark droplets. Package the real after PNGs.",
   "cameras": [
     60,
     26
@@ -22,7 +22,7 @@
     {
       "id": "chorus_capital_heavy_hit",
       "group": "Chorus rupture",
-      "label": "B16_23 | Chorus heavy bioplasma hit | 3019 r3 in-game capture, not signed off",
+      "label": "B16_23 | Chorus heavy bioplasma hit | 3019 r4 in-game capture, not signed off",
       "att": [
         "chorus",
         "Cruiser"
@@ -141,7 +141,7 @@
     {
       "id": "chorus_capital_death",
       "group": "Chorus rupture",
-      "label": "B16_23 | Chorus capital death | 3019 r3 in-game capture, not signed off",
+      "label": "B16_23 | Chorus capital death | 3019 r4 in-game capture, not signed off",
       "att": [
         "chorus",
         "Cruiser"

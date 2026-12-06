@@ -112,12 +112,31 @@ uniform vec3 center;
 uniform float born;
 uniform float lifetime = 1.0;
 uniform bool strut = false;
+// Issue 3019 run 4: a thrown piece is broken, not a smooth stamped oval. Four seeded planes across its broad face chop
+// its outline into a torn polygon (run 3's flattened ovoid scutes read as brown coins, Neon look r3).
+uniform float jag = 0.0;
+uniform float piece_seed = 0.0;
+uniform vec3 half_size = vec3(1.0);
 
 void vertex() {
 	float age = clamp(scene_t - born, 0.0, lifetime);
 	float a = strut ? 0.0 : age * 5.7;
 	mat3 spin = mat3(vec3(cos(a), 0.0, sin(a)), vec3(0.0, 1.0, 0.0), vec3(-sin(a), 0.0, cos(a)));
 	vec3 p = VERTEX - center;
+	if (jag > 0.0 && !strut) {
+		vec3 q = p / max(half_size, vec3(1e-4));
+		for (int k = 0; k < 4; k++) {
+			float ang = piece_seed * 6.17 + float(k) * 2.39996 + 0.6 * sin(piece_seed * 3.1 + float(k));
+			vec3 cut_n = normalize(vec3(0.22 * sin(ang * 1.7 + piece_seed), cos(ang), sin(ang)));
+			float reach = mix(0.30, 0.72, fract(sin(piece_seed * 12.9898 + float(k) * 78.233) * 43758.5453));
+			float over = dot(q, cut_n) - reach;
+			if (over > 0.0) {
+				q -= cut_n * over * jag;
+				NORMAL = normalize(mix(NORMAL, cut_n / max(half_size, vec3(1e-4)), jag));
+			}
+		}
+		p = q * half_size;
+	}
 	if (strut) {
 		// The kit spur spans local Z. Place that span along the torn face tangent (local X).
 		p = vec3(p.z, p.y, -p.x);
@@ -271,13 +290,25 @@ void fragment() {
 	// off-axis, while the curved normals pick up specular light from the actual battle.
 	float thin = 1.0 - smoothstep(0.03, 0.7, depth);
 	float flight = smoothstep(0.32, 0.98, UV.x);
-	ALBEDO = pigment * mix(vec3(1.0), vec3(1.38, 1.06, 0.58), thin)
-		* mix(0.33, 1.14, body.r) * mix(1.0, 0.73, flight);
+	// Issue 3019 run 4: the bake's droplets are round. Its thin edges were tinted amber and faded softly, so they read as
+	// soft glowing amber orbs on the split lip (Neon look r3). The edges are now darker than the core, not lighter, and
+	// a seeded ripple tears each droplet's outline, so the spill reads as ragged wet splashes.
+	vec2 rg = UV * vec2(9.0, 5.0) + vec2(born * 13.7, born * 5.3);
+	vec2 rc = floor(rg);
+	vec2 rf = fract(rg);
+	rf = rf * rf * (3.0 - 2.0 * rf);
+	float h00 = fract(sin(dot(rc, vec2(12.9898, 78.233))) * 43758.5453);
+	float h10 = fract(sin(dot(rc + vec2(1.0, 0.0), vec2(12.9898, 78.233))) * 43758.5453);
+	float h01 = fract(sin(dot(rc + vec2(0.0, 1.0), vec2(12.9898, 78.233))) * 43758.5453);
+	float h11 = fract(sin(dot(rc + vec2(1.0, 1.0), vec2(12.9898, 78.233))) * 43758.5453);
+	float ripple = mix(mix(h00, h10, rf.x), mix(h01, h11, rf.x), rf.y);
+	ALBEDO = pigment * mix(1.0, 0.62, thin) * mix(0.33, 1.0, body.r) * mix(1.0, 0.73, flight);
 	// Issue 3019 run 2: dark wet umber droplets with a modest wet sheen. Run 1's olive ichor and hot highlights read as
 	// glowing yellow-green orbs on the split seam (R506, Ryan Dec 3).
-	SPECULAR = mix(0.20, 0.32, thin);
-	ROUGHNESS = mix(0.22, 0.31, thin);
-	ALPHA = body.a * mix(0.57, 0.9, 1.0 - thin) * mix(1.0, 0.83, flight)
+	SPECULAR = mix(0.20, 0.28, thin);
+	ROUGHNESS = mix(0.22, 0.34, thin);
+	float solid = smoothstep(0.18 + 0.30 * ripple, 0.30 + 0.30 * ripple, body.a);
+	ALPHA = solid * mix(0.72, 0.95, 1.0 - thin) * mix(1.0, 0.83, flight)
 		* (1.0 - smoothstep(0.40, 1.0, t));
 #else
 	float edge = 0.0;
@@ -490,7 +521,8 @@ static func chitin_material(fx, part := CHITIN_PART) -> ShaderMaterial:
 
 static func chitin(fx, colour: Color, p: Vector3, axis: Vector3, length: float, at: float,
 		life: float, velocity: Vector3, wreck: Node3D = null, scute := "", paint := {}) -> MeshInstance3D:
-	var piece := SCUTE_PART if scute == "scute_chip" else CHITIN_PART
+	# Issue 3019 run 4: torn tissue chunks use the kit's broad body piece too (the thin spur was a sliver, unseen).
+	var piece := SCUTE_PART if scute in ["scute_chip", "tissue", "tear"] else CHITIN_PART
 	var m := chitin_material(fx, piece)
 	if not paint.is_empty():
 		var tint: Color = paint.tint
@@ -512,7 +544,17 @@ static func chitin(fx, colour: Color, p: Vector3, axis: Vector3, length: float, 
 	m.set_shader_parameter("strut", wreck != null)
 	if not scute.is_empty():
 		# Both authored keratin pieces are thinnest in local X. Flatten before tumbling, not after it.
-		m.set_shader_parameter("piece_scale", Vector3(0.24, 0.82, 1.12) if scute == "scute" else Vector3(0.31, 1.0, 0.84))
+		# Run 4: each piece is broken along seeded planes and stretched unevenly, so no two read as the same oval.
+		var seed_v := fposmod(p.dot(Vector3(1.73, 3.11, 2.37)) + at * 7.3, 97.0)
+		var warp := Vector3(1.0, 0.8 + 0.4 * fposmod(seed_v * 0.618, 1.0), 0.8 + 0.4 * fposmod(seed_v * 0.382, 1.0))
+		var shell := Vector3(0.24, 0.82, 1.12) if scute == "scute" else Vector3(0.31, 1.0, 0.84)
+		if scute in ["tissue", "gristle", "tear"]:
+			# Torn flesh is a thicker, lumpier chunk than a shell plate.
+			shell = Vector3(0.62, 0.86, 1.0) if scute != "gristle" else Vector3(0.36, 0.55, 1.25)
+		m.set_shader_parameter("piece_scale", shell * warp)
+		m.set_shader_parameter("jag", 1.0)
+		m.set_shader_parameter("piece_seed", seed_v)
+		m.set_shader_parameter("half_size", bounds.size * 0.5)
 	var part := "chitin_strut" if wreck != null else (scute if not scute.is_empty() else "chitin")
 	var node := _spawn(fx, part, "chitin_chip", mesh, m,
 		p, axis, Vector3.UP, at, life, velocity, wreck)
@@ -603,6 +645,9 @@ static func _seat_pocket(grid: QuadMesh, seat: Dictionary) -> ArrayMesh:
 	var cols := (side - 2) / step + 2 if dense else verts.size()
 	var lines := (rows - 2) / step + 2 if dense else 1
 	var sample := func(sx: int, sy: int) -> int: return mini(sy * step, rows - 1) * side + mini(sx * step, side - 1)
+	# Issue 3019 run 4: how far the skin inside the mouth falls away below the hit plane (a curved flank or a step).
+	# The bowl seats under that skin, so the skin cut must reach down past it (scorch.gd _fit_pocket reads it).
+	var drop := 0.0
 	var hs := PackedFloat32Array()
 	var ns := PackedVector3Array()
 	var on := PackedByteArray()
@@ -624,6 +669,8 @@ static func _seat_pocket(grid: QuadMesh, seat: Dictionary) -> ArrayMesh:
 			hs[k] = offset
 			ns[k] = (to_local * (hit.n as Vector3)).normalized()
 			on[k] = 1
+			if q.length() <= 1.2 * mouth_radius(mouth, q):
+				drop = maxf(drop, -offset)
 	var near := func(k: int) -> Array:
 		var out := []
 		var cx := k % cols
@@ -701,6 +748,7 @@ static func _seat_pocket(grid: QuadMesh, seat: Dictionary) -> ArrayMesh:
 					sum += normals[j]
 				soft[i] = sum.normalized()
 			normals = soft
+	seat["skin_drop"] = drop
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_COLOR] = coverage
