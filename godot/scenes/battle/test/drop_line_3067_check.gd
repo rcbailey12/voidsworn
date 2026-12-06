@@ -198,17 +198,23 @@ func _run() -> void:
 	_check("Height lines|height_lines_always|choice" in title_rows, "Settings lists the Height lines choice (On hover / Always)")
 	_check(str(preload("res://main/title.gd").SETTINGS_CHOICES.get("height_lines_always", [[null]])[0][0]) == "false", "Height lines defaults to On hover")
 	_check(not LS.always_drop, "height lines start hover only")
-	b.sel = ""
+	# the planned move (step 4) can hand the battle to the rules worker; a refresh made then is skipped and the
+	# planned ship stays selected, so wait for it as step 2 does (CI 47710059871 caught x04 still selected)
+	await _rules_free()
 	b._plan_clear()
+	await _rules_free()
+	b.sel = ""
 	b._refresh_ui()
 	_away()
+	await _settle()
+	_check(_shown().is_empty(), "back at rest before the setting goes on (%s, sel '%s')" % [str(_shown()), str(b.sel)])
 	LS.always_drop = true
 	await _settle()
 	var all_raised := _raised()
 	_check(_shown() == all_raised and all_raised.size() >= 2, "with the setting on every raised hull and wing shows its line at rest (%s of %s)" % [str(_shown()), str(all_raised)])
 	LS.always_drop = false
 	await _settle()
-	_check(_shown().is_empty(), "turning it off hides them again at rest (%s)" % str(_shown()))
+	_check(_shown().is_empty(), "turning it off hides them again at rest (%s, sel '%s', hover '%s')" % [str(_shown()), str(b.sel), str(b._hover_uid)])
 	_done()
 
 
