@@ -1,5 +1,9 @@
 # V16_37 wreck pilot
 
+## Run 10c
+
+A16 fixture (Artoo on PR 2969, comment 7460674747). The run 10 rebake moved the committed A16 model hash only because it was baked in the cloud with the pip bpy 4.5.4 module (glTF exporter 4.5.49); main's is from Blender 4.5.14 (exporter 4.5.51). Byte diff of the two GLBs: same JSON apart from the generator line and float rounding (at most 2.2e-8) in hard point rotations and one mesh's positions; 2 of 71 buffer views differ, no index data, same counts. Run 10's interior builder changes are Sunward only (open bays are opt-in by ship, `OPEN_BAYS` in `interior_kit.py`), and a bake of main plus this branch is byte-identical to the 4.5.4 bake, so this branch does not change the A16 model. The branch now carries main's exact A16 GLB again (main merged at abfa76ac) with a record fresh for the merged inputs. Control on main's A16: main's death code and this branch's death code give the same numbers (death seam: 29 machines, 0 split, 21,711 inside triangles, 0 outside their piece, 13 pieces, 7,959 fragment inside triangles, 0 failures). Main's own record is stale since #3074 (its model is unchanged, so CI passes it with a note).
+
 ## Run 10b
 
 Stage: game shader only, cloud check. No rebake (the export is unchanged). The Board's note (R556, R555): R420's 0.25 starting value for interior glow is art direction, not flash comfort, so it does not bind the wreck lamps.
