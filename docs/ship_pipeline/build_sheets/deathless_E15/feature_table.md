@@ -108,7 +108,7 @@ The checked-out stack is the integration starting point, not a claim that #2851 
 Planning estimate only, not a limit (R553): **65k to 95k triangles** at LOD0 (32k to 45k skin, hoops and seats, 17k to 24k external kit and
 fittings, 16k to 26k authored interiors). Allow **9 to 14 surfaces and roughly 9 to 14 main-pass draws** for one intact visible
 hull at LOD0, excluding shadow and FX passes. Report the actual triangles, draw calls and surfaces after the build, plus
-triangles and edge features per area for hull and parts (within 25%). R111 binds on the measured RTX 5080 scene gate,
+triangles and edge features per area for hull and parts (parts at least the hull's, R555). R111 binds on the measured RTX 5080 scene gate,
 not the estimates. No ms result or export manifest exists yet.
 
 Next build run: take the approved concept as the stage 2 outline and grime reference only. Build the sheet through the

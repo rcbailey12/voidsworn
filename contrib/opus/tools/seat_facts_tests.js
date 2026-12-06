@@ -190,7 +190,7 @@ function checkPolicy(root, facts) {
     ['ramFloorGb', /(\d+)\s*Gi?B (?:of )?(?:free (?:physical )?RAM|of RAM free)\b|\b(?:free RAM is under|(?:free )?RAM floor (?:is|of))\s*(\d+)\s*Gi?B\b/gi, facts.ramFloorGb, Number],
     ['disk.floorGb', /\b(?:below (?:the )?|over (?:the )?|default )?(\d+)\s*GB (?:job|disk) floor\b/gi, facts.disk.floorGb, Number],
     ['disk.targetGb', /\b(?:janitor_free_gb\s*=\s*(\d+)|(?:aims? for|goes for) (?:about )?(\d+)\s*GB free|\(default (\d+) GB, R505\))/gi, facts.disk.targetGb, Number],
-    ['gpu.maxJobs', /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+)-job ceiling\b[^\n]*\bfacts\.json\b/gi, facts.gpu.maxJobs, number],
+    ['gpu.warmSlots', /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+) warm slots\b[^\n]*\bfacts\.json\b/gi, (facts.gpu.warmSlots || []).length, number],
     ['gpu.directWaitSeconds', /\bdirect GPU admission defaults to (\d+) seconds\b/gi, facts.gpu.directWaitSeconds, Number],
     ['gpu.agentWaitSeconds', /\bdefaults to (\d+) seconds in the agent runners\b/gi, facts.gpu.agentWaitSeconds, Number],
     ['gpu.maxWaitSeconds', /\b(\d+) (?:seconds in the shared ship runner|s for the GPU)\b|\bPC_GPU_WAIT_SECONDS=(\d+)\b/gi, facts.gpu.maxWaitSeconds, Number],
@@ -257,7 +257,7 @@ function fixture(bad, opts = {}) {
   return plant({
     [FACTS]: JSON.stringify({
       ramFloorGb: 7, disk: { floorGb: 50, targetGb: 200 },
-      gpu: { maxJobs: 3, directWaitSeconds: 80, agentWaitSeconds: 120, maxWaitSeconds: 600 },
+      gpu: { warmSlots: ['slot_gpu_1', 'slot_gpu_2', 'slot_gpu_3'], directWaitSeconds: 80, agentWaitSeconds: 120, maxWaitSeconds: 600 },
       lanes: { ids: 'ABCD', codeOnly: 'CD', waitForSolo: 'CD' },
       codexEffort: ['high', 'xhigh'],
       review: { codexAndDeepSeekCode: 'Board (Opus)', visualAudioFx: 'Neon', boardCode: 'Codex sol',
@@ -271,8 +271,8 @@ function fixture(bad, opts = {}) {
     [TEMPLATE]: (bad ? 'Owner: codex | muse\n' : 'Owner: codex | muse | neon\n') + 'Effort (Codex): high | xhigh\n',
     'docs/plans/pc/guard.md': 'Every Codex lane waits before claiming an issue if free RAM is under ' + (bad ? 6 : 7) + ' GB.\n'
       + (bad ? 'Muse for visuals, audio and effects.\n' : 'Neon for visuals, audio and effects.\n'),
-    'docs/playbooks/pc.md': (bad ? 'The RAM floor is 8 GiB.\nA four-job ceiling' : 'The RAM floor is 7 GiB.\nA three-job ceiling')
-      + ' is set in `tools/pc/facts.json`.\n',
+    'docs/playbooks/pc.md': (bad ? 'The RAM floor is 8 GiB.\nFour warm slots' : 'The RAM floor is 7 GiB.\nThree warm slots')
+      + ' are listed in `tools/pc/facts.json`.\n',
     'AGENTS.md': 'The label says who has it: `codex`, `muse`,\n  `ryan`, plus `neon` and `blocked`.\nCodex runs in up to four lanes, C to D code only.\n',
     [RULEBOOK]: '2.4 **Board.** Agents deliver on `codex/`' + (bad ? '' : ', `neon/`') + ' branches.\n2.5 next\n'
       + (bad ? '2.7 Codex runs GPT 6.1 Sol today. One Codex job per lane (nine lanes).\n' : '2.7 Codex runs GPT 6.2 Sol. Ryan: "we usually use Sol 6.1". Was four lanes.\n')
@@ -307,7 +307,7 @@ if (require.main === module) {
     ['E catches a narrowing with an unmarked target', /^E contrib\/opus\/findings\/R301\.md:1 R301 is overridden by R537/],
     ['E catches a replacement with an unmarked target', /^E contrib\/opus\/findings\/R302\.md:1 R302 is overridden by R538/],
     ['G catches a GPU RAM floor mismatch', /^G docs\/playbooks\/pc\.md:1 says 8 for ramFloorGb/],
-    ['G catches a GPU job ceiling mismatch', /^G docs\/playbooks\/pc\.md:2 says 4 for gpu\.maxJobs/],
+    ['G catches a GPU warm slot count mismatch', /^G docs\/playbooks\/pc\.md:2 says 4 for gpu\.warmSlots/],
   ]) {
     const fired = bad.some(f => expected.test(f));
     console.log((fired ? 'PASS' : 'FAIL') + ' fixture check ' + label);

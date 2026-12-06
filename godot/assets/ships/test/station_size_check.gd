@@ -41,6 +41,12 @@ func _report(ok: bool, description: String) -> void:
 		failures += 1
 
 
+func _warn_over(value: float, ceiling: float, what: String) -> void:
+	# issue 3095 (R556): a look guide prints its value and never fails the check
+	if value > ceiling + 1e-3:
+		print("WARNING: %s lands at %.4f linear, over the %.3f hulk ceiling (a look guide, judge by eye)" % [what, value, ceiling])
+
+
 func _run() -> void:
 	if not ResourceLoader.exists(T2_PATH):
 		_keep.append(_t2_stand_in())
@@ -348,9 +354,12 @@ func _hulk_checks() -> void:
 	var us := Time.get_ticks_usec() - t0
 	_report(absf(mean.r - 0.5) < 0.03 and absf(mean.b - 0.4) < 0.03 and us < 20000,
 		"the texture mean reads a small mip: %s in %d us" % [str(mean), us])
-	_report(ye <= PROPS.HULK_BAND.y + 1e-3 and ye >= PROPS.HULK_BAND.x - 1e-3, "a textured pale Glasswright hulk lands at %.3f linear, inside the dull band" % ye)
+	# issue 3095 (R556): the hulk band's ceiling (0.045, Chorus 0.03) is a look guide judged by eye, so going over it is a
+	# WARNING line with the value; the floor (a wreck stays readable on the dark board) and R425 still fail
+	_warn_over(ye, PROPS.HULK_BAND.y, "a textured pale Glasswright hulk")
+	_report(ye >= PROPS.HULK_BAND.x - 1e-3, "a textured pale Glasswright hulk lands at %.3f linear, over the band floor" % ye)
 	# visible burn (Board look-tune on the PROPS_E pictures, Nov 22): metal hulks carry scorch patches, Hullbreakers the
-	# most; Chorus chitin, Glasswright glass and Eclipse obsidian carry none; the ceiling sits at 0.045
+	# most; Chorus chitin, Glasswright glass and Eclipse obsidian carry none (the band ceiling is reported, not held)
 	var plain := StandardMaterial3D.new()
 	var burnt := {}
 	for fac in ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]:
@@ -358,8 +367,8 @@ func _hulk_checks() -> void:
 		var bt := dm.detail_albedo as NoiseTexture2D
 		burnt[fac] = bt.color_ramp.offsets[1] if dm.detail_enabled and bt != null else 0.0
 	_report(burnt["corsair"] > burnt["voidsworn"] and burnt["voidsworn"] > burnt["hegemony"] and burnt["hegemony"] > 0.0
-		and burnt["chorus"] == 0.0 and burnt["ithar"] == 0.0 and burnt["deathless"] == 0.0
-		and is_equal_approx(PROPS.HULK_BAND.y, 0.045), "burn patches by wreck_soot: %s" % str(burnt))
+		and burnt["chorus"] == 0.0 and burnt["ithar"] == 0.0 and burnt["deathless"] == 0.0,
+		"burn patches by wreck_soot: %s; hulk band ceiling %.3f (Chorus %.3f), a look guide" % [str(burnt), PROPS.HULK_BAND.y, PROPS.CHORUS_HULK_BAND.y])
 	# one burnt material per source material and faction, shared by every hulk of that hull (LOAD probe, Board Nov 22)
 	var sh1 := PROPS.derelict_shared(plain, "corsair")
 	_report(sh1 == PROPS.derelict_shared(plain, "corsair") and sh1 != PROPS.derelict_shared(plain, "voidsworn"),
@@ -380,7 +389,8 @@ func _hulk_checks() -> void:
 	tan.albedo_color = Color(0.7, 0.55, 0.4)
 	var cy := PROPS.linear_luma(PROPS.derelict(tan, "chorus").albedo_color)
 	var my := PROPS.linear_luma(PROPS.derelict(tan, "hegemony").albedo_color)
-	_report(cy <= 0.03 + 1e-3 and cy >= PROPS.CHORUS_HULK_BAND.x - 1e-3 and cy < my,
+	_warn_over(cy, PROPS.CHORUS_HULK_BAND.y, "a Chorus hulk")
+	_report(cy >= PROPS.CHORUS_HULK_BAND.x - 1e-3 and cy < my,
 		"Chorus hulks sit at %.3f linear, below the metal hulks' %.3f (R423)" % [cy, my])
 	# R425 (Ryan, Nov 23): a wreck is never lighter than its dimmed live paint, for any faction (the 0.04 floor had lifted the
 	# Hullbreaker hull from 0.027 live to 0.040 dead, and left the dark Chorus body undimmed)
@@ -409,9 +419,10 @@ func _hulk_checks() -> void:
 			var live2 := PROPS.effective_luma(mean2, tm.albedo_color)
 			var dead2 := PROPS.effective_luma(mean2, dm2.albedo_color)
 			var cap: float = (PROPS.CHORUS_HULK_BAND if fac == "chorus" else PROPS.HULK_BAND).y
-			if dead2 > cap + 1e-4 or dead2 > maxf(live2 * PROPS.DEAD_DIM, PROPS.HULK_BAND.x) + 1e-4:
-				tex_off.append("%s %.2f: live %.4f dead %.4f cap %.3f" % [fac, v, live2, dead2, cap])
-	_report(tex_off.is_empty(), "textured hulks land under the ceiling in linear space, never above dimmed paint: %s" % str(tex_off))
+			_warn_over(dead2, cap, "a textured %s hulk at %.2f" % [fac, v])
+			if dead2 > maxf(live2 * PROPS.DEAD_DIM, PROPS.HULK_BAND.x) + 1e-4:
+				tex_off.append("%s %.2f: live %.4f dead %.4f" % [fac, v, live2, dead2])
+	_report(tex_off.is_empty(), "textured hulks measured in linear space are never above dimmed paint (R425): %s" % str(tex_off))
 
 
 func _board(terrain: Dictionary, holes: Array, units: Array, map: Dictionary, radius: int, seed := 7) -> Node3D:
