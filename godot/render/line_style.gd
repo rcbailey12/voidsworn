@@ -14,7 +14,7 @@ const SKEEP := preload("res://render/shader_keep.gd")
 #   close, the same CORE_PX floor further out) and fainter (grid_holo), so the ships win the frame at camera 170; Z's
 #   tactical grid, the move hexes and the hovered hex keep the full width;
 # - the drop-line under a raised hull and its anchor dot show only while it is hovered, selected or in move planning,
-#   never at rest (drop_k; issue 3067, R554, RULEBOOK 7.10).
+#   never at rest (drop_k; issue 3067, R554, RULEBOOK 7.10), unless the player turns on "Always show height lines".
 
 const SHADER_CACHE := preload("res://render/shader_cache.gd")
 const CORE_W := 0.32
@@ -127,7 +127,14 @@ static func glow(role: String) -> float:
 # issue 3067 (R554, RULEBOOK 7.10): how much of the drop-line and anchor dot shows for a hull's eased hover strength
 # (ship_view.gd drop_hot: 0 at rest, 1 hovered, selected or in move planning). 0 hides both, so ships never stand on
 # flight pegs at rest; it eases in and out with the hover instead of popping.
+# Neon's look on PR 3084 (Board, Dec 6): the player's "Always show height lines" setting (main.gd sets it from
+# settings["height_lines_always"], off by default) brings back the faint resting line on every raised hull and wing.
+static var always_drop := false
+
+
 static func drop_k(hot: float) -> float:
+	if always_drop:
+		return 1.0
 	return clampf(hot, 0.0, 1.0) if hot > DROP_SHOW else 0.0
 
 

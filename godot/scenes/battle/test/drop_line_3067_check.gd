@@ -4,7 +4,8 @@ extends SceneTree
 #   at rest (nothing hovered or selected) 0 are drawn;
 #   while the player plans the ship that is up (selected, then a move planned on its ghost), only that ship's;
 #   while the pointer is on a raised hull, only that hull's (plus the planning ship's);
-#   Z's full tactical grid still toggles both ways and adds no drop-lines.
+#   Z's full tactical grid still toggles both ways and adds no drop-lines;
+#   the "Always show height lines" setting (off by default) shows every resting line, and off hides them again.
 # Also checks the quiet grid: the plain grid draws at GRID_W outside the tactical view, fainter than before.
 # Headless, placeholder hulls (the same battle the other battle checks boot).
 const BattleScene = preload("res://scenes/battle/battle.tscn")
@@ -188,6 +189,26 @@ func _run() -> void:
 	_check(BL.tactical == was and int(rm.get_shader_parameter("mode")) == 1, "Z puts the normal view back")
 	_check(LS.GRID_W < LS.CORE_W and LS.col("grid_holo").a < 0.2, "the plain grid is thinner (%.2f) and fainter (%.2f) than before" % [LS.GRID_W, LS.col("grid_holo").a])
 	_check(b.board.RING_SHADER.contains("ls_grid_w(") and b.board.RING_SHADER.contains("mode != 3"), "the ring shader draws the plain grid at the quiet width outside the tactical view")
+
+	# 6. Neon on PR 3084: the "Always show height lines" setting (off by default) brings every resting line back
+	var title_rows: Array = []
+	for sec in preload("res://main/title.gd").SETTINGS_LAYOUT:
+		for item in sec[2]:
+			title_rows.append(str(item[1]) + "|" + str(item[2]) + "|" + str(item[0]))
+	_check("Height lines|height_lines_always|choice" in title_rows, "Settings lists the Height lines choice (On hover / Always)")
+	_check(str(preload("res://main/title.gd").SETTINGS_CHOICES.get("height_lines_always", [[null]])[0][0]) == "false", "Height lines defaults to On hover")
+	_check(not LS.always_drop, "height lines start hover only")
+	b.sel = ""
+	b._plan_clear()
+	b._refresh_ui()
+	_away()
+	LS.always_drop = true
+	await _settle()
+	var all_raised := _raised()
+	_check(_shown() == all_raised and all_raised.size() >= 2, "with the setting on every raised hull and wing shows its line at rest (%s of %s)" % [str(_shown()), str(all_raised)])
+	LS.always_drop = false
+	await _settle()
+	_check(_shown().is_empty(), "turning it off hides them again at rest (%s)" % str(_shown()))
 	_done()
 
 
