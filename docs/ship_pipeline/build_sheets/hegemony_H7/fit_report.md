@@ -1,4 +1,4 @@
-# hegemony_H7 fit report (Picket v3 dart with the Meridian machined skin and intake; RULEBOOK 5.15 and 5.16, ships.md 2c, R217 to R219)
+# hegemony_H7 fit report (Picket v3 dart plated with the Meridian flush plates and a recessed ion intake; RULEBOOK 5.15 and 5.16, ships.md 2c, R217 to R219)
 
 Made by `tools/blender/build_sheets/clash.py` on the built blockout (it runs inside every `build.py ... render` and on its own
 with `build.py <code> <out> fit`). What it tests, on every part of every type:
@@ -28,30 +28,24 @@ core.js inArc), `rest_yaw`, `rest_pitch`; its turning meshes `<id>_turn_<materia
 also `turret=1`); its fixed ring and bolt ring `<id>_mount_<material>` stay on the hull. Casemates are single fixed parts
 (`turret=0`, `gun_fixed=1`).
 
-## Run 4 Picket, checked (before)
 
-The same dart and fittings, with a separate layer of panels over the hull. Counts: CLASH 0, MOUNT 0, STRUT 0, DRESS 0, CROSS 0, ARC 0, SENSOR 0, SWEEP 0, EXHAUST 0, EXIT 0, LANE 0.
-
-| Check | Part | Against | Hits | What |
-|---|---|---|---:|---|
-
-## How Picket v3 dart with the Meridian machined skin and intake fixed them
+## How Picket v3 dart plated with the Meridian flush plates and a recessed ion intake fixed them
 
 | Clash (before) | Fix |
 |---|---|
+| Run 6: the deck read as mottled slate, one dissolved skin with no plate breaks for the finish to step between | Run 7: the deck, flanks and belly are real flush plates (HP.module_panels, the H8 and H10 register) on a plain skin; the Picket-only albedo pass is gone |
+| Run 6: the bow intake was four flat blue quads that baked to grey slate, with a black notch at the aft corners of its carved well | Run 7: a lined well opened through the skin grid (no carve, no dissolve) holding a lens in a bezel, three capacitor bands and field contacts, lit and baked like the H8 and H10 trench lens |
+| Run 6: the collar shoulders on bare bright metal flashed silver on the lit flank; the latch rows read as chunky studs | Run 7: the collar shoulders take the hull metal; the latch rows are low flush clamps |
+| Run 6: the deck access pockets read as glazed blue tiles | Run 7: they are gone with the milled skin; the plate register carries milled service slots with dark floors and return walls, as on H8 |
 | Run 4 panels lay almost on top of the midship deck, including the patch aft of the flak plinth | Remove the second deck layer. The continuous hull mesh now owns the plate caps, seams and counterbores. |
 
-The fit check missed the layered deck in run 4. A downward ray probe around the deck aft of the flak plinth hit both the deck and panel surfaces in 11,370 of 24,111 samples. At the closest hit the surfaces were only 0.000514 world units apart. Run 5 has one exterior deck surface under the same probe. This removes the overlapping panel layer. The Board pilot still needs to check the checker artifact at camera 26.
+Run 7 passed the fit check, the stage 4 audit, the sheet contract, check_export and the death seam check in the cloud.
 
 ## The sheet as delivered (after)
 
-Counts: CLASH 0, MOUNT 0, STRUT 0, DRESS 0, CROSS 0, ARC 0, SENSOR 0, SWEEP 0, EXHAUST 0, EXIT 0, LANE 0. Tested: 175 objects, 36 parts, 89 close pairs, 219 rays, 2 guns, 12 sensor pairs, 1 turrets swept, 8 cones, 17 apertures, 0 lanes, 0 struts, 0 dress floats, {'panels': {'objects': 1, 'pieces': 1, 'crossings': 0, 'reported': 3}, 'plate': {'objects': 4, 'pieces': 4, 'crossings': 0, 'reported': 3}, 'fin': {'objects': 1, 'pieces': 1, 'crossings': 0, 'reported': 0}, 'vane': {'objects': 2, 'pieces': 6, 'crossings': 0, 'reported': 0}} cross kinds.
+Counts: CLASH 0, MOUNT 0, STRUT 0, DRESS 0, CROSS 0, ARC 0, SENSOR 0, SWEEP 0, EXHAUST 0, EXIT 0, LANE 0. Tested: 212 objects, 36 parts, 176 close pairs, 219 rays, 2 guns, 12 sensor pairs, 1 turrets swept, 8 cones, 17 apertures, 0 lanes, 0 struts, 0 dress floats, {'plate': {'objects': 4, 'pieces': 4, 'crossings': 0, 'reported': 0}, 'fin': {'objects': 1, 'pieces': 1, 'crossings': 0, 'reported': 0}, 'vane': {'objects': 2, 'pieces': 6, 'crossings': 0, 'reported': 0}, 'panels': {'objects': 18, 'pieces': 973, 'crossings': 0, 'reported': 0}} cross kinds.
 
 **Zero clashes left.** No clash is left in as intended.
-
-The extent, fitting positions, break paths and authored room records match run 4. The new skin filters more of the automatically generated ribs near the plating. The authored decks, frames, rooms and emergency light positions are unchanged.
-
-The 2048 CPU paint proof passed the detail floor (2.44 degrees of relief, 0.133 albedo contrast, 0.174 roughness spread) with no exposed interior or bare surface pixels. Its painted export passed `check_export` with 14 hard points, 24 rooms, 3 segments, 2 joints and 4 legal joint combinations. The LOD0 budget is 52,896 triangles including the turret. This is a local proof, not a Board pilot or an install.
 
 | Turret | Slot | Arc (bearings) | Sweep steps clear | Rest | Reach to port | Stopped by | Reach to starboard | Stopped by | Under 60 |
 |---|---|---|---:|---:|---:|---|---:|---|---|
@@ -59,4 +53,4 @@ The 2048 CPU paint proof passed the detail floor (2.44 degrees of relief, 0.133 
 
 Reach is measured from the rest bearing, in degrees, turning toward port (bearings rising) and toward starboard; "all round" means nothing stops it within 180. Every turret clears its whole data.js slot arc (sweep steps above). Under 60 degrees either way: none.
 
-The [previous fit picture](fit_view.jpg) records the unchanged mounts. Rebuild the run 5 overlay from the sheet before judging the new exterior.
+Picture: [fit_view.jpg](fit_view.jpg) (top and side with arcs, sweep circles, exhaust cones and exits).

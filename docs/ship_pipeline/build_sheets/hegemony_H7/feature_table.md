@@ -1,8 +1,6 @@
 # hegemony_H7: Picket frigate (Meridian Directorate Navy escort), build sheet
 
-Meridian Directorate (hegemony) | class Frigate | version 5 (Picket v3 dart with the Meridian machined skin and intake), 2026-12-05 | blockout: Blender 4.5, Cycles CPU build-sheet proof; `build.py hegemony_H7 <out> render` rebuilds it from this file
-
-Run 5 changes only Picket. The pictures already in this folder show the previous sheet. The new surface uses the Meridian kit approved on H10_23 at `86dfc36f`. The dark service recesses and bright cut edges are geometry. A Picket-only rolled-steel grain changes only the colour within the plate.
+Meridian Directorate (hegemony) | class Frigate | version 7 (Picket v3 dart plated with the Meridian flush plates and a recessed ion intake), 2026-12-06 | blockout: Blender 4.5, Cycles CPU build-sheet proof; `build.py hegemony_H7 <out> render` rebuilds it from this file
 
 **Length 6.5 world units** (data.js h_picket (cls 'Frigate', 'Directorate picket'; the Godot rules table godot/rules/data/tables.json carries it); length from godot/render/hull_table.gd CLS_LEN['Frigate'] = 6.5; game folder H7_23 (AI_HULLS hegemony|Frigate)). Frame: +X bow, +Y port, +Z up; station % from the prow tip; offset + port / - starboard; height from the hull datum (the hull centreline is z 0). Counts in this table outrank the pictures.
 
@@ -18,16 +16,16 @@ Weapon match (R241): **PASS**, 0 problems. [Full record](weapon_match.json).
 | Check | Value |
 |---|---|
 | model length | 6.504 |
-| length side | 6.55 |
-| length top | 6.55 |
+| length side | 6.525 |
+| length top | 6.525 |
 | length disagreement percent | 0.0 |
-| beam top | 2.4 |
-| beam bow | 2.45 |
-| beam disagreement percent | 0.77 |
-| height side | 1.225 |
-| height bow | 1.2 |
-| height disagreement percent | 0.38 |
-| widest at station percent | 48.3 |
+| beam top | 2.425 |
+| beam bow | 2.425 |
+| beam disagreement percent | 0.0 |
+| height side | 1.188 |
+| height bow | 1.188 |
+| height disagreement percent | 0.0 |
+| widest at station percent | 49.5 |
 | hull beam | 2.3 |
 | hull depth | 0.71 |
 | L to B hull | 2.83 |
@@ -140,7 +138,7 @@ Bulkhead and frame stations: F1 90.0%, F2 77.1%, F3 60.8%, F4 43.1%, F5 25.9%, F
 Insides through the hull, hidden until a piece breaks: feed racks and capacitor banks forward, sensors, control and the reactor midships, the drive racks aft, a deck through each module, open frames, blue emergency strips on the racks. The Navy breaks in modules at its joints (factions.md).
 
 
-Modeled interior (issue 1743): 379 pieces of machinery, ribs, girders and frames inside the rooms, decks and bulkheads (178 left out at the skin); box UVs for the hegemony interior trim maps, one tile per 0.36 units.
+Modeled interior (issue 1743): 444 pieces of machinery, ribs, girders and frames inside the rooms, decks and bulkheads (113 left out at the skin); box UVs for the hegemony interior trim maps, one tile per 0.36 units.
 
 
 ## Hard points (the contract of PR 530, tools/blender/kits/shared/hardpoints.py)
@@ -157,7 +155,7 @@ Modeled interior (issue 1743): 379 pieces of machinery, ribs, girders and frames
 
 ## Fit check (RULEBOOK 5.15, R217 to R219)
 
-Clashes left: CLASH 0, MOUNT 0, STRUT 0, DRESS 0, CROSS 0, ARC 0, SENSOR 0, SWEEP 0, EXHAUST 0, EXIT 0, LANE 0. Tested: 175 objects, 36 parts, 89 close pairs, 219 rays, 2 guns, 12 sensor pairs, 1 turrets swept, 8 cones, 17 apertures, 0 lanes, 0 struts, 0 dress floats, {'panels': {'objects': 1, 'pieces': 1, 'crossings': 0, 'reported': 3}, 'plate': {'objects': 4, 'pieces': 4, 'crossings': 0, 'reported': 3}, 'fin': {'objects': 1, 'pieces': 1, 'crossings': 0, 'reported': 0}, 'vane': {'objects': 2, 'pieces': 6, 'crossings': 0, 'reported': 0}} cross kinds. Every clash found on the round 2 layout and how it was fixed: [fit_report.md](fit_report.md); picture: [fit_view.jpg](fit_view.jpg).
+Clashes left: CLASH 0, MOUNT 0, STRUT 0, DRESS 0, CROSS 0, ARC 0, SENSOR 0, SWEEP 0, EXHAUST 0, EXIT 0, LANE 0. Tested: 212 objects, 36 parts, 176 close pairs, 219 rays, 2 guns, 12 sensor pairs, 1 turrets swept, 8 cones, 17 apertures, 0 lanes, 0 struts, 0 dress floats, {'plate': {'objects': 4, 'pieces': 4, 'crossings': 0, 'reported': 0}, 'fin': {'objects': 1, 'pieces': 1, 'crossings': 0, 'reported': 0}, 'vane': {'objects': 2, 'pieces': 6, 'crossings': 0, 'reported': 0}, 'panels': {'objects': 18, 'pieces': 973, 'crossings': 0, 'reported': 0}} cross kinds. Every clash found on the round 2 layout and how it was fixed: [fit_report.md](fit_report.md); picture: [fit_view.jpg](fit_view.jpg).
 
 ## Parts inventory (R218)
 
@@ -170,7 +168,6 @@ Written from the concept before modelling; ticked per blob-sweep cell (present, 
 - **Flat belly through all three modules.** Ryan, Nov 22 2026: flatten the speedboat keel into a space hull (rule 4.1).
 - **The armour skin now carries the seams and counterbores itself, at or below the loft datum.** R540 and R551: three long deck courses taper with the dart, with cuts on the frame register rather than a patchwork of overlaid plates.
 - **A blue-lit intake is milled into the bow above the fixed plasma casemate, with dark segment bands inset at the original break joints.** Carry the approved H10_23 family cues at frigate scale with the same kit finish, without changing the outline, cannon, or break paths.
-- **Run 6 finish only.** The Picket deck uses the standard Meridian satin coat again. The kit brings out the already milled lips and recesses with its bare steel tone and geometry masks instead of adding a second grain layer. The collar bands, intake, outline, and internal build stay as in run 5.
 - **Three visible flak emitters on a low eight-sided plinth.** designs.md: three emitters; the plinth lifts their firing plane over the receiver (R240).
 - **No drone doors, window slits or deck louvres over the capacitors: Astra's light races and boarding doors carry the lights and the access.** Ryan, Nov 23 2026: the added Opus fittings read as a different colour and patched on at random; fewer, placed with intent (R442 follow-up).
 

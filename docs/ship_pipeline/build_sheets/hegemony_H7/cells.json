@@ -30,7 +30,7 @@
   {
    "cell": "bow/top",
    "id": "deck_panels",
-   "built": 1,
+   "built": 3,
    "listed": 1,
    "present": true,
    "shaped": true,
@@ -129,7 +129,7 @@
   {
    "cell": "bow/side",
    "id": "flank_panels",
-   "built": 1,
+   "built": 3,
    "listed": 1,
    "present": true,
    "shaped": true,
@@ -183,7 +183,7 @@
   {
    "cell": "mid/top",
    "id": "deck_panels",
-   "built": 1,
+   "built": 3,
    "listed": 1,
    "present": true,
    "shaped": true,
@@ -264,7 +264,7 @@
   {
    "cell": "mid/side",
    "id": "flank_panels",
-   "built": 1,
+   "built": 3,
    "listed": 1,
    "present": true,
    "shaped": true,
@@ -273,7 +273,7 @@
   {
    "cell": "mid/side",
    "id": "belly_panels",
-   "built": 1,
+   "built": 3,
    "listed": 1,
    "present": true,
    "shaped": true,
@@ -318,7 +318,7 @@
   {
    "cell": "stern/top",
    "id": "deck_panels",
-   "built": 1,
+   "built": 3,
    "listed": 1,
    "present": true,
    "shaped": true,
@@ -390,7 +390,7 @@
   {
    "cell": "stern/side",
    "id": "flank_panels",
-   "built": 1,
+   "built": 3,
    "listed": 1,
    "present": true,
    "shaped": true,
@@ -471,10 +471,10 @@
    "hull_LH": 6.59
   },
   "build": {
-   "env_LB": 2.75,
-   "env_LH": 5.53,
-   "hull_LB": 2.84,
-   "hull_LH": 8.12
+   "env_LB": 2.7,
+   "env_LH": 5.54,
+   "hull_LB": 2.82,
+   "hull_LH": 8.4
   }
  }
 }

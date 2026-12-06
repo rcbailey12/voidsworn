@@ -311,22 +311,6 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     return mixc(nt, col, BARE, math_(nt, 'MULTIPLY', ink, .11 * amount)), None
 
 
-def authored_albedo(c, col):
-    """Polish the actual milled lips on a continuous skin, not the flat plate."""
-    if ship_code() != 'H7':
-        return col
-    from paint_stack import node, mixc, mulc, ramp
-
-    nt = c.nt
-    skin = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY',
-                attribute_name='meridian_milled_skin').outputs['Fac']
-    # Unlike disconnected plates, the Picket skin has no island breaks to
-    # carry the tonal step. Its existing bevels and occluded cuts do the work.
-    shade = ramp(nt, c.ao, .94, .98)
-    lip = ramp(nt, c.edge, .24, .50)
-    return mixc(nt, col, mixc(nt, mulc(nt, col, shade), BARE, lip), skin)
-
-
 # ------------------------------------------------------------------------------------------------------------ the light
 # hegemony.md 5. Nothing on the intact ship crosses the game's 0.8 glow threshold (godot/render/look.gd): the values below are the
 # brightest linear channel of each light's emission colour times its strength, read as absolute values against 0.8, the way
@@ -421,7 +405,8 @@ def glow_vertex(o):
     """Issue 930: lens coordinates and light identity, preserved through the shared map's bake copy. No new geometry."""
     from paint_stack import glow_zone
     zone = glow_zone(o)
-    ion = o.get('grp') == 'I1' and o.get('part_kind') == 'spinal'
+    # Run 7 (issue 1412): the Picket's recessed bow intake carries the same graded lens and field contacts (ion_lens)
+    ion = (o.get('grp') == 'I1' and o.get('part_kind') == 'spinal') or bool(o.get('ion_lens'))
     kind = (1 if zone == 'hblue' else 2) if ion else (3 if zone == 'hblue' else 4)
     me = o.data
     at = me.attributes.get('ps_kind') or me.attributes.new('ps_kind', 'FLOAT', 'POINT')

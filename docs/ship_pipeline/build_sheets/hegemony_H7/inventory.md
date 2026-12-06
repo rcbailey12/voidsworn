@@ -48,7 +48,7 @@ Left as surface, and why:
 
 ## Every built part has a job (R221)
 
-Built kit parts: 46; parts whose inventory id names no line with a job: 0.
+Built kit parts: 52; parts whose inventory id names no line with a job: 0.
 
 ## Per cell: present, shaped, detailed (from the model, hegemony_H7_model.json)
 
@@ -61,7 +61,7 @@ Y = yes, n = no. Counts are parts built with this inventory id against the count
 | dart | nine lofted cross-sections: a clipped nose, broad aft shoulders, a fla | 1 / 1 | Y | Y | Y |
 | bow_face | the blunt gun face with cheek webs, a sill and a lintel round the mout | 1 / 1 | Y | Y | Y |
 | module_bands | two dark collars milled into the skin at the original break joints, ea | 1 / 1 | Y | Y | Y |
-| deck_panels | three long tapered deck courses with flush counterbores | 1 / 1 | Y | Y | Y |
+| deck_panels | three long tapered deck courses with flush counterbores | 3 / 1 | Y | Y | Y |
 | bow_intake | recessed intake above the casemate with four blue contacts | 1 / 1 | Y | Y | Y |
 | casemate | a fixed casemate inside the bow face, two short bores side by side, re | 1 / 1 | Y | Y | Y |
 | sensor_fin | a low swept receiver on the centreline, ahead of the barbette | 1 / 1 | Y | Y | Y |
@@ -77,7 +77,7 @@ Y = yes, n = no. Counts are parts built with this inventory id against the count
 | bow_face | the blunt gun face with cheek webs, a sill and a lintel round the mout | 1 / 1 | Y | Y | Y |
 | module_bands | two dark collars milled into the skin at the original break joints, ea | 1 / 1 | Y | Y | Y |
 | blue_line | a trim race with a blue light along each flank band, broken at the joi | 1 / 1 | Y | Y | Y |
-| flank_panels | plates on the upper and lower bevels and the chines | 1 / 1 | Y | Y | Y |
+| flank_panels | plates on the upper and lower bevels and the chines | 3 / 1 | Y | Y | Y |
 | casemate | a fixed casemate inside the bow face, two short bores side by side, re | 1 / 1 | Y | Y | Y |
 | sensor_fin | a low swept receiver on the centreline, ahead of the barbette | 1 / 1 | Y | Y | Y |
 | thrusters | rectangular nozzle blocks | 6 / 6 | Y | Y | Y |
@@ -94,7 +94,7 @@ Y = yes, n = no. Counts are parts built with this inventory id against the count
 |---|---|---|---|---|---|
 | dart | nine lofted cross-sections: a clipped nose, broad aft shoulders, a fla | 1 / 1 | Y | Y | Y |
 | module_bands | two dark collars milled into the skin at the original break joints, ea | 1 / 1 | Y | Y | Y |
-| deck_panels | three long tapered deck courses with flush counterbores | 1 / 1 | Y | Y | Y |
+| deck_panels | three long tapered deck courses with flush counterbores | 3 / 1 | Y | Y | Y |
 | barbette | one low dorsal turret on an eight-sided plinth, three short emitters | 2 / 1 | Y | Y | Y |
 | latches | rows of clamp heads against the joint collars, running along them | 8 / 8 | Y | Y | Y |
 | vents | louvres on the aft deck | 2 / 2 | Y | Y | Y |
@@ -108,8 +108,8 @@ Y = yes, n = no. Counts are parts built with this inventory id against the count
 | belly_floor | five removable centreline covers with paired runners along the flat so | 1 / 1 | Y | Y | Y |
 | module_bands | two dark collars milled into the skin at the original break joints, ea | 1 / 1 | Y | Y | Y |
 | blue_line | a trim race with a blue light along each flank band, broken at the joi | 1 / 1 | Y | Y | Y |
-| flank_panels | plates on the upper and lower bevels and the chines | 1 / 1 | Y | Y | Y |
-| belly_panels | plates on the flat sole either side of the service trunk | 1 / 1 | Y | Y | Y |
+| flank_panels | plates on the upper and lower bevels and the chines | 3 / 1 | Y | Y | Y |
+| belly_panels | plates on the flat sole either side of the service trunk | 3 / 1 | Y | Y | Y |
 | coolers | slatted cooler cassettes on the belly, five a side | 10 / 10 | Y | Y | Y |
 | hatches | flush rectangular armoured hatches | 5 / 5 | Y | Y | Y |
 
@@ -125,7 +125,7 @@ Y = yes, n = no. Counts are parts built with this inventory id against the count
 |---|---|---|---|---|---|
 | dart | nine lofted cross-sections: a clipped nose, broad aft shoulders, a fla | 1 / 1 | Y | Y | Y |
 | module_bands | two dark collars milled into the skin at the original break joints, ea | 1 / 1 | Y | Y | Y |
-| deck_panels | three long tapered deck courses with flush counterbores | 1 / 1 | Y | Y | Y |
+| deck_panels | three long tapered deck courses with flush counterbores | 3 / 1 | Y | Y | Y |
 | engines | two nozzle pods seated in the stern | 2 / 2 | Y | Y | Y |
 | latches | rows of clamp heads against the joint collars, running along them | 8 / 8 | Y | Y | Y |
 | vents | louvres on the aft deck | 2 / 2 | Y | Y | Y |
@@ -138,7 +138,7 @@ Y = yes, n = no. Counts are parts built with this inventory id against the count
 | dart | nine lofted cross-sections: a clipped nose, broad aft shoulders, a fla | 1 / 1 | Y | Y | Y |
 | module_bands | two dark collars milled into the skin at the original break joints, ea | 1 / 1 | Y | Y | Y |
 | blue_line | a trim race with a blue light along each flank band, broken at the joi | 1 / 1 | Y | Y | Y |
-| flank_panels | plates on the upper and lower bevels and the chines | 1 / 1 | Y | Y | Y |
+| flank_panels | plates on the upper and lower bevels and the chines | 3 / 1 | Y | Y | Y |
 | engines | two nozzle pods seated in the stern | 2 / 2 | Y | Y | Y |
 | thrusters | rectangular nozzle blocks | 6 / 6 | Y | Y | Y |
 
@@ -172,6 +172,6 @@ Measured the same way on both: the concept sheet's top and side views and the bl
 | | Envelope L:B | Envelope L:H | Hull L:B | Hull L:H |
 |---|---:|---:|---:|---:|
 | concept | 2.77 | 5.18 | 2.81 | 6.59 |
-| build | 2.75 | 5.53 | 2.84 | 8.12 |
+| build | 2.70 | 5.54 | 2.82 | 8.40 |
 
 Lines not present, shaped and detailed without a reason: 0.
