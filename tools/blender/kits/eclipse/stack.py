@@ -208,6 +208,10 @@ FRAME_COAT_ZONES = dict(
 if SHIP_FINISH.get('frame'):
     LAYERS.update(FRAME_COAT_LAYERS)
     ZONES.update({k: dict(z) for k, z in FRAME_COAT_ZONES.items()})
+# issue 1423 run 15: a sheet ship's own layer and contrast settings (recipe json "eclipse_finish": {"layers": {...},
+# "contrast": {...}}); none for every other ship. E15 rougher bare edges, so the mandible bevels never flash white at cam 170.
+LAYERS.update(SHIP_FINISH.get('layers', {}))
+CONTRAST_PILOT.update(SHIP_FINISH.get('contrast', {}))
 _BASE = dict(shade='shade', shade2='shade2', violet='violet', mauve='mauve', lilac='lilac', gunv='gunv', steel='steel', iron='iron',
              dark='grime', bell='gunv')
 # A sheet ship's own zone overrides (recipe json "eclipse_finish": {"zones": {...}}); none for every other ship.
@@ -293,6 +297,9 @@ def frame_finish(c, col, amount, finish):
     Returns (colour, seam, has): has is 1 on a skin that carries ps_frame, 0 elsewhere (parts keep the kit's finish)."""
     from paint_stack import node, math_, mulc, ramp
     nt = c.nt
+    # issue 1423 run 15: a zone may change the finish (recipe json "zone_finish": {"gunv": {...}}): E15's hoop crown (gunv) takes
+    # no etched hairlines, since any run of parallel lines round its crown reads as rings (Neon, runs 12 and 13)
+    finish = {**finish, **finish.get('zone_finish', {}).get(getattr(c, 'zone', None), {})}
     attr = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name='ps_frame')
     f = node(nt, 'ShaderNodeSeparateXYZ'); nt.links.new(attr.outputs['Vector'], f.inputs[0])
     along, around, has = f.outputs[0], f.outputs[1], f.outputs[2]
@@ -332,6 +339,14 @@ def frame_finish(c, col, amount, finish):
             nt.links.new(bv.outputs[0], bn.inputs['Vector'])
             lines = math_(nt, 'MULTIPLY', lines, ramp(nt, bn.outputs['Fac'], lo, hi))
         lines = math_(nt, 'MULTIPLY', lines, amount, clamp=True)
+        tone = finish.get('hairline_tone')
+        if tone is not None:
+            # issue 1423 run 15: the etched lines run unbroken along the part as a quiet value step in the colour alone (tone:
+            # how much darker the line's floor is), never through the seam channel, so they neither go black (the seam's
+            # darkening) nor change the roughness or relief that drew rings in the crown's highlight. They follow each part's
+            # own length (R540 Eclipse language, thin etched lines) and replace the broken dashes Neon called black ticks.
+            col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', lines, tone)))
+            lines = math_(nt, 'MULTIPLY', lines, 0.0)
         seam = math_(nt, 'MAXIMUM', seam, lines)
         # the etched lines are colour and only a share of the relief (hairline_relief, 1 when unset), so the crown's light
         # never catches a stack of grooves
@@ -577,6 +592,10 @@ def engine_glow_nodes(nt, r, e, d, a, tc, H):
     lh = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', math_(nt, 'ADD', C['base'], math_(nt, 'MULTIPLY', arc, C['arc'])), prof), brk)
     # Cap intensity before scaling RGB so the emission map cannot clip the blue first and bleach the rim.
     arc_colour = math_(nt, 'MULTIPLY', arc, prof)
+    if C.get('rim_mix'):
+        # issue 1423 run 15: a ship may hold its lines nearer the saturated rim violet everywhere (Neon on pc-out-1423r14: E15's
+        # dim stretches read pale grey-violet and broke into dots at cam 170)
+        arc_colour = math_(nt, 'MAXIMUM', arc_colour, float(C['rim_mix']))
     line = mulc(nt, mixc(nt, death_fire(f)[1], tuple(f['death']['rim']), arc_colour),
                 math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', lh, C['hot'], clamp=True), math_(nt, 'SUBTRACT', 1, d)))
     core_edge, core_hot = tuple(f['death']['rim']), core_hot_colour(f)

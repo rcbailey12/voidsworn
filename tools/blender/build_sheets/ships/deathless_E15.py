@@ -14,7 +14,7 @@ BEAUTY = 'docs/shots/issue-1423-codex/E15-E_full.png'
 CONCEPT_SHEET = BEAUTY
 CONCEPT_VIEWS = dict(top=dict(box=(235, 87, 1300, 445), flip=True),
                      side=dict(box=(235, 455, 1300, 654), flip=True))
-SHEET = dict(version=7, round='Gatehouse pilot r13', date='2026-12-06', blend='recipe stage 4')
+SHEET = dict(version=7, round='Gatehouse pilot r15', date='2026-12-06', blend='recipe stage 4')
 
 TAU = 2 * math.pi
 CANT = math.radians(24)
@@ -221,7 +221,9 @@ def band(K, name, point, cross_seams, along_seams, depth, mats, wrap_base=120, b
 # Run 12: the hoop's corona lines sit in its two recessed edge courses (u .07 and .93, half width .035, floor within .55 of
 # that). Half width of the lit line across the band (in the band's 0..1 across), its seat above the course floor and its height.
 CORONA_COURSES = (.07, .93)
-CORONA_HALF = .014     # run 13: a hair wider and much dimmer (HOOP_CORONA_GAIN), so it holds as a line at cam 170
+CORONA_HALF = .020     # run 15: wider again (Neon on pc-out-1423r14: .014 still broke into dots at cam 170); the edge courses widen
+                       # to CORONA_COURSE so the line still sits on their flat floor (the floor spans .55 of a course's half width)
+CORONA_COURSE = .038
 # Run 13 (Neon on pc-out-1423r12: the rim lines still read as near-white tape): the hoop's lines carry a share of the
 # ship's corona light (kits/eclipse/stack.py glow_vertex reads the object's corona_gain), a thin warm-violet line.
 HOOP_CORONA_GAIN = .70
@@ -410,7 +412,8 @@ def build(K):
     # recessed edge courses, as on the concept and the installed Eclipse rims.
     hoop_seams = [(i / 6 + .03, .003, E) for i in range(6)]
     band(K, 'Guard hoop', guard, hoop_seams,
-         [(.07, .035, B), (.93, .035, B), (.50, .02, E)], .28, ('gunv',), wrap_base=88, bevel=HOOP_BEVEL)
+         [(.07, CORONA_COURSE, B), (.93, CORONA_COURSE, B), (.50, .02, E)], .28, ('gunv',), wrap_base=88,
+         bevel=HOOP_BEVEL)
     # Run 12 (Neon look on pc-out-1423r11: white tape clipping through the guard, a white tab behind TS): each corona line is
     # seated on the floor of its recessed edge course, built on the hoop's own stations and its own (across, inset) frame,
     # so it can never cut a plate. A closed ring (no end caps to stack into a tab), narrow, its lit top below the plate face.

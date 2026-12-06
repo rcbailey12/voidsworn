@@ -161,7 +161,10 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=
         x = xt + r_exit * 0.3 + (body_len - r_exit * 0.3 - br * 0.35) * (i + 0.5) / nb
         p.add('rib%d' % i, 'mount', 'gunv', revolve([(x - br * 0.05, br * 0.99), (x - br * 0.05, br * 1.05), (x + br * 0.05, br * 1.05), (x + br * 0.05, br * 0.99)],
                                                     hn, closed=True, phase=math.pi / hn))
-    panels(p, 'housing', 'mount', ('shade2', 'violet', 'shade'), xt + r_exit * 0.28, xf - br * 0.47, br, hn, math.pi / hn)   # issue 618, R224
+    # issue 1423 run 15: a machined engine (E15) wraps its housing in one panel tone (Neon on pc-out-1423r14: the alternating
+    # violet and shade rings read as black pinstripes on the 24-sided drum); every other Eclipse engine keeps its three tones
+    panels(p, 'housing', 'mount', ('shade2',) if machined else ('shade2', 'violet', 'shade'), xt + r_exit * 0.28, xf - br * 0.47, br, hn,
+           math.pi / hn)   # issue 618, R224
     p.add('collar', 'mount', 'mauve', revolve([(xf - br * 0.45, br * 0.98), (xf - br * 0.45, br * 1.12), (xf - br * 0.22, br * 1.12),
                                                (xf - br * 0.22, br * 0.98)], hn, closed=True, phase=math.pi / hn))
     for i in range(struts):
