@@ -288,10 +288,11 @@ void fragment() {
 			vec3 plate_n = NORMAL;
 			vec3 plate = plate_finish(slag_p, slag_n, VERTEX, plate_n);
 			NORMAL = plate_n;
-			// The plate's face is dark iron; only the bare torn edge shows brighter worked steel.
-			ALBEDO = mix(plate * (backing ? 0.7 : 1.0), plate * 2.4, edge * 0.55);
+			// Issue 2966 r7: the plate and its torn edge are one dark forged iron (the r6 2.4x edge lift read chalky
+			// silver); the edge reads by its smoother, shinier worked steel, not a brighter albedo.
+			ALBEDO = plate * (backing ? 0.7 : 1.0);
 			AO = backing ? 0.75 : 1.0;
-			ROUGHNESS = mix(0.62, 0.42, edge);
+			ROUGHNESS = mix(0.62, 0.48, edge);
 			METALLIC = 0.55;
 			SPECULAR = 0.45 * AO;
 		}

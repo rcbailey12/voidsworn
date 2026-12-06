@@ -2519,31 +2519,71 @@ void fragment() {
 # hull back faces wear the hull's own finish: the faction's plate tone (faction_looks.json wound.plate, the exterior
 # plating's mean linear albedo) under the same micro grain and grain relief as the exterior detail layer (render/look.gd
 # _detail_layer), at the same grain size in game units. A faction without wound.plate keeps plate_on false (old look).
-# plate_finish() returns the albedo and bends NORMAL (view space) by the grain's own relief; no tangents are needed.
+# Issue 2966 r7 (Neon look r6, FIX FIRST 1): the r6 bump took screen derivatives of the grain's own height (dFdx(h)) at
+# full strength against a tiny view-space det, so every 2x2 pixel quad got a random normal: black and white static.
+# Now the relief is the hull's own detail normal map (render/look.gd detail_maps()[1], the map the exterior detail layer
+# uses), sampled triplanar with mipmaps (mip-safe: far away it flattens instead of aliasing), whiteout blended in model
+# space, then carried to view space through the surface's own geometric Jacobian (dFdx of the position, which is smooth;
+# never of a texture). The grain runs at the exterior's size in game units: the p to game scale k is read from the same
+# Jacobian, so no fitted scale has to be passed in. The albedo is the plate tone under the grain normalised to its mean:
+# the same dark forged iron as the exterior, with no edge brightening.
+# Issue 2966 r7: see INTERIOR's fragment and fx_hull.gd's wreck damage code: a back face's depth scale (a string so it
+# splices into shader source). 0.99985 moves it 0.015 percent of its distance farther, about 3 mm at camera 26.
+const BACK_FACE_DEPTH := "0.99985"
+
 const PLATE_FINISH := """
 uniform bool plate_on = false;
 uniform vec3 plate_tone = vec3(0.05);
 uniform sampler2D plate_grain : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D plate_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool plate_has_normal = false;
 uniform float plate_tiles = 0.9;
-uniform float plate_relief = 1.0;
-vec4 plate_tri(vec3 p, vec3 n) {
-	vec3 w = pow(abs(n), vec3(4.0));
-	w /= max(dot(w, vec3(1.0)), 1e-4);
-	return texture(plate_grain, p.xy) * w.z + texture(plate_grain, p.xz) * w.y + texture(plate_grain, p.zy) * w.x;
+uniform float plate_relief = 0.6;
+uniform float plate_grain_mean = 0.85;
+vec3 plate_tn(vec2 uv) {
+	vec2 t = (texture(plate_normal, uv).rg * 2.0 - 1.0) * plate_relief;
+	return vec3(t, sqrt(max(1.0 - dot(t, t), 0.0)));
 }
 vec3 plate_finish(vec3 p, vec3 n_model, vec3 view_pos, inout vec3 view_n) {
-	vec4 g = plate_tri(p * plate_tiles, n_model);
-	vec3 grain = mix(vec3(1.0), g.rgb, g.a);
-	float h = dot(grain, vec3(0.333));
 	vec3 dpx = dFdx(view_pos);
 	vec3 dpy = dFdy(view_pos);
-	vec3 r1 = cross(dpy, view_n);
-	vec3 r2 = cross(view_n, dpx);
-	float det = dot(dpx, r1);
-	vec3 grad = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
-	vec3 bn = abs(det) * view_n - grad * plate_relief;
-	view_n = dot(bn, bn) > 1e-12 ? normalize(bn) : view_n;
-	return plate_tone * grain * 1.35;
+	vec3 dmx = dFdx(p);
+	vec3 dmy = dFdy(p);
+	float lm = length(dmx) + length(dmy);
+	float k = lm > 1e-9 ? (length(dpx) + length(dpy)) / lm : 1.0;
+	vec3 q = p * plate_tiles * k;
+	vec3 nm = normalize(n_model);
+	vec3 w = pow(abs(nm), vec3(4.0));
+	w /= max(dot(w, vec3(1.0)), 1e-4);
+	vec4 g = texture(plate_grain, q.xy) * w.z + texture(plate_grain, q.xz) * w.y + texture(plate_grain, q.zy) * w.x;
+	vec3 grain = mix(vec3(1.0), g.rgb, g.a) / max(plate_grain_mean, 0.2);
+	if (plate_has_normal && plate_relief > 0.0) {
+		vec3 tx = plate_tn(q.zy);
+		vec3 ty = plate_tn(q.xz);
+		vec3 tz = plate_tn(q.xy);
+		tx = vec3(tx.xy + nm.zy, abs(tx.z) * nm.x);
+		ty = vec3(ty.xy + nm.xz, abs(ty.z) * nm.y);
+		tz = vec3(tz.xy + nm.xy, abs(tz.z) * nm.z);
+		vec3 bent = normalize(tx.zyx * w.x + ty.xzy * w.y + tz.xyz * w.z);
+		vec3 dn = bent - nm * dot(bent, nm);
+		// dn = a * dmx + b * dmy in the surface plane; the same a, b on dpx, dpy give it in view space
+		float e = dot(dmx, dmx);
+		float f = dot(dmx, dmy);
+		float gg = dot(dmy, dmy);
+		float det2 = e * gg - f * f;
+		if (det2 > 1e-24 * max(e * gg, 1e-30)) {
+			float r1 = dot(dn, dmx);
+			float r2 = dot(dn, dmy);
+			float a = (r1 * gg - r2 * f) / det2;
+			float b = (r2 * e - r1 * f) / det2;
+			vec3 dv = (a * dpx + b * dpy) / max(k, 1e-6);
+			// a back face (cull_disabled) or a mirrored hull flips the normal; the bend flips with it
+			float s = sign(dot(cross(dmx, dmy), nm)) * sign(dot(cross(dpx, dpy), view_n));
+			vec3 bn = view_n + dv * (s == 0.0 ? 1.0 : s);
+			view_n = dot(bn, bn) > 1e-8 ? normalize(bn) : view_n;
+		}
+	}
+	return plate_tone * grain;
 }
 """
 
@@ -2692,9 +2732,10 @@ void fragment() {
 			vec3 plate_n = NORMAL;
 			vec3 plate = plate_finish(vL, vNl, VERTEX, plate_n);
 			NORMAL = plate_n;
-			if (part > 0.95) { base = plate * 2.2; rough = 0.45; metal = 0.7; ao = 1.0; }
+			// Issue 2966 r7: the lip is the same iron as the plate (no 2.2x edge lift: it read chalky silver at cam 26)
+			if (part > 0.95) { base = plate; rough = 0.5; metal = 0.62; ao = 1.0; }
 			else if (part > 0.2 && part < 0.3) { base = plate * 0.8; rough = 0.62; metal = 0.55; }
-			else if (dress > 0.2 && dress < 0.3) { base = plate * 1.3; rough = 0.55; metal = 0.6; ao = 0.9; }
+			else if (dress > 0.2 && dress < 0.3) { base = plate; rough = 0.58; metal = 0.58; ao = 0.9; }
 			else if (part < 0.2) { base = plate * mix(0.35, 0.8, vC.g); rough = 0.7; metal = 0.4; }
 		}
 		if (wound_v2 != 3 && style != 14 && !plate_part) {
@@ -3428,6 +3469,12 @@ void vertex() {
 	vN = normalize(mat3(fx_hull_frame) * NORMAL);
 }
 void fragment() {
+	// Issue 2966 r7 (Neon look r6, FIX FIRST 3): rooms draw both sides, and a deck's underside or a wall's back can sit
+	// in the same plane as the next part's lit face (wreck_overlap_probe: opposite-facing pairs under 1 mm apart). The
+	// back face lost its light and won the depth tie on whole triangles (black bands across a grey plate). It now sits
+	// a hair behind (reversed Z: a smaller depth is farther), so the lit face always wins. A mirrored ship flips sides.
+	bool depth_back = FRONT_FACING == (determinant(mat3(MODEL_MATRIX)) < 0.0);
+	DEPTH = FRAGCOORD.z * (depth_back ? """ + BACK_FACE_DEPTH + """ : 1.0);
 	// how open this spot is to the outside: near an open mouth and below it
 	float open_f = fx_mouth_count < 0 ? 1.0 : 0.0;
 	float near = 0.0;

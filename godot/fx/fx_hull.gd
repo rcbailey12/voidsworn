@@ -187,6 +187,10 @@ void fragment() {
 }
 """
 
+# Issue 2966 r7: reversed-Z depth scale for a back face on a two-sided wreck or interior surface, so a coplanar front
+# face always wins the depth tie (fx_shaders.gd INTERIOR uses the same number).
+const BACK_FACE_DEPTH := SHD.BACK_FACE_DEPTH
+
 # Issue 2966 r6: the hull finish for torn plate (fx_shaders.gd PLATE_FINISH, bound by bind_plate below).
 const PLATE_FINISH := SHD.PLATE_FINISH
 
@@ -424,7 +428,36 @@ static func bind_plate(mat: ShaderMaterial, faction: String, wv: Dictionary = {}
 	mat.set_shader_parameter("plate_tone", Vector3(float(tone[0]), float(tone[1]), float(tone[2])))
 	mat.set_shader_parameter("plate_grain", maps[0])
 	mat.set_shader_parameter("plate_tiles", float(look.v2_of("tiles")))
+	# Issue 2966 r7: the exterior's own detail normal map carries the relief (no screen-derivative bump on the grain),
+	# and the grain is divided by its own mean so the plate keeps the exterior's tone instead of a fixed 1.35 lift.
+	mat.set_shader_parameter("plate_normal", maps[1])
+	mat.set_shader_parameter("plate_has_normal", maps[1] != null)
+	mat.set_shader_parameter("plate_grain_mean", grain_mean(maps[0] as Texture2D, float(maps[2])))
 	return true
+
+
+# Issue 2966 r7: the mean the grain layer multiplies a surface by (mix(1, linear grain, its alpha)), read once per map.
+static var _grain_means := {}   # not GPU: texture id -> float
+static func grain_mean(t: Texture2D, a: float) -> float:
+	if t == null:
+		return 1.0
+	var key := t.get_instance_id()
+	if not _grain_means.has(key):
+		var img := t.get_image()
+		var m := 1.0
+		if img != null:
+			if img.is_compressed():
+				img.decompress()
+			var small := img.duplicate() as Image
+			small.resize(16, 16, Image.INTERPOLATE_BILINEAR)
+			var sum := 0.0
+			for y in 16:
+				for x in 16:
+					var c := small.get_pixel(x, y).srgb_to_linear()
+					sum += (c.r + c.g + c.b) / 3.0
+			m = lerpf(1.0, sum / 256.0, clampf(a, 0.0, 1.0))
+		_grain_means[key] = clampf(m, 0.2, 1.0)
+	return _grain_means[key]
 
 
 static func set_damage_pose(mat: ShaderMaterial, frame: Transform3D, mouths: Dictionary) -> void:
@@ -479,6 +512,13 @@ bool fx_mirrored = determinant(mat3(MODEL_MATRIX)) < 0.0;
 bool fx_back_face = FRONT_FACING == fx_mirrored;
 if (fx_mirrored) { NORMAL = -NORMAL; }
 """
+	if fixed_wreck:
+		# Issue 2966 r7 (Neon look r6, FIX FIRST 3): a wreck piece draws both sides, and the Vigil's layered plates touch
+		# back to back (wreck_overlap_probe: hundreds of opposite-facing pairs at gap 0). The back face (painted dark
+		# below) then tied the lit face in depth and won on whole triangles: the black bands on the bow plate. A back
+		# face now sits a hair behind (0.015 percent of its distance, about 3 mm at camera 26), so a front face always
+		# wins a tie and nothing else moves.
+		soot += "DEPTH = FRAGCOORD.z * (fx_back_face ? %s : 1.0);\n" % BACK_FACE_DEPTH
 	if not fixed_wreck:
 		soot += """for (int i = 0; i < 64; i++) {
 	if (i >= fx_mouth_count) { break; }
@@ -534,7 +574,12 @@ if (fx_scorch_count > 0) {
 	if (fx_v2 >= 0) {
 		vec3 fx_q = fx_hull_p / max(fx_burnt_cell, vec3(0.001));
 		float fx_vein = 0.5 + 0.5 * sin(dot(fx_q, vec3(2.3, 1.7, 2.9)) + 1.7 * sin(dot(fx_q, vec3(-1.1, 2.6, 0.7))));
-		fx_em = (fx_v2 == 0 || fx_v2 == 2) ? smoothstep(0.82, 1.0, fx_sc) * smoothstep(0.78, 0.97, fx_vein) * 0.5 : 0.0;
+		// Issue 2966 r7 (Neon look r6, FIX FIRST 4): the vein drew soft orange ovals on intact pods, barrels and loose
+		// armour. Heat now lives only on real torn steel: the lip band of a cut mouth (fx_soot near 1 sits inside 0.1 R
+		// of the torn edge). Plating with no mouth near it, and every wreck piece's skin (its torn faces are the slag
+		// cap, which has its own heat seam), keeps no glow.
+		float fx_torn = smoothstep(0.86, 0.98, fx_soot);
+		fx_em = (fx_v2 == 0 || fx_v2 == 2) ? fx_torn * smoothstep(0.55, 1.0, fx_sc) * smoothstep(0.6, 0.95, fx_vein) * 0.5 : 0.0;
 	}
 	EMISSION += fx_scorch_col * fx_em * clamp(fx_scorch_heat, 0.0, 1.0) * 2.0;
 }
@@ -680,6 +725,10 @@ static func interior_orm(m: BaseMaterial3D) -> Texture2D:
 # with the source's own colour and glow kept underneath. It keeps the source as fx_hull_source, so interior_material()
 # still knows it for an inside surface. wreck 1: a dead hull's piece (every surface open, settled into the wreck look).
 static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dictionary, wv: Dictionary, L: float, wreck := 0.0) -> ShaderMaterial:
+	# Issue 2966 r7 (Neon look r6, FIX FIRST 2): the death power-down hands the wreck fx.dark_interior's copy (emission
+	# off), so the lamp lenses never bound base_em_tex or fixture_floor. Read the lit source; the shader does the dimming.
+	if src != null and src.has_meta("fx_lit_source"):
+		src = src.get_meta("fx_lit_source")
 	if src != null and src.has_meta("fx_hull_source"):
 		src = src.get_meta("fx_hull_source")
 	var m := ShaderMaterial.new()

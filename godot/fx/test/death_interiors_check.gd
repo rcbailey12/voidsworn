@@ -142,6 +142,16 @@ func _open_bay_material() -> void:
 		# Issue 2966 r6: the modelled lens keeps a faint share of its own emission map on a dark wreck.
 		_check(is_equal_approx(float(material.get_shader_parameter("fixture_floor")), HULL.FIXTURE_FLOOR),
 			"an open-bay lamp or core lens keeps its residual wreck glow")
+	# Issue 2966 r7 (Neon look r6): the real death route powers the room down through fx.dark_interior first (emission
+	# off on the copy), then the wreck builds its v2 interior from that copy. The lens must still bind its map and floor.
+	var fx_dark := FX.new()
+	var dark: Material = fx_dark.dark_interior(source)
+	_check(dark is BaseMaterial3D and not (dark as BaseMaterial3D).emission_enabled, "the power-down copy has its emission off")
+	var dead_lens := HULL.interior_material_v2(dark, Transform3D.IDENTITY, {}, wound, 14.5, 1.0)
+	_check(dead_lens.get_shader_parameter("base_em_tex") == source.emission_texture
+		and is_equal_approx(float(dead_lens.get_shader_parameter("fixture_floor")), HULL.FIXTURE_FLOOR),
+		"a lens powered down by dark_interior keeps its emission map and wreck glow floor")
+	fx_dark.free()
 	source.emission_enabled = false
 	var wall := HULL.interior_material_v2(source, Transform3D.IDENTITY, {}, wound, 14.5, 1.0)
 	_check(wall.get_shader_parameter("fixture_floor") == null or float(wall.get_shader_parameter("fixture_floor")) == 0.0,
@@ -149,6 +159,24 @@ func _open_bay_material() -> void:
 	# Issue 2966 r6: torn plate wears the hull finish only where the faction names its plate tone (Sunward this run).
 	var slag := ShaderMaterial.new()
 	_check(HULL.bind_plate(slag, "voidsworn") and slag.get_shader_parameter("plate_grain") != null, "Sunward torn plate binds the hull grain")
+	# Issue 2966 r7 (Neon look r6, FIX FIRST 1): relief from the exterior's detail normal map, never a screen-derivative
+	# bump on the grain's height, and no edge albedo lift on lips or breach rims.
+	_check(slag.get_shader_parameter("plate_normal") != null and slag.get_shader_parameter("plate_has_normal") == true,
+		"Sunward torn plate binds the exterior's detail normal map")
+	var gm := float(slag.get_shader_parameter("plate_grain_mean"))
+	_check(gm > 0.5 and gm <= 1.0, "the grain mean keeps the plate at the exterior's tone (%.3f)" % gm)
+	_check(not SH.PLATE_FINISH.contains("dFdx(h)") and not SH.PLATE_FINISH.contains("dFdy(h)")
+		and SH.PLATE_FINISH.contains("texture(plate_normal"), "the plate relief is mip-filtered, not screen-space static")
+	_check(not DEATH.SLAG.contains("plate * 2.4"), "torn lips carry no edge albedo lift")
+	_check(not SH.HOLE.contains("plate * 2.2"), "breach lips carry no edge albedo lift")
+	# Issue 2966 r7 (Neon look r6, FIX FIRST 3): two-sided wreck and room faces put a back face behind a coplanar lit
+	# face, so back-to-back plates no longer draw black bands.
+	_check(SH.INTERIOR.contains("DEPTH = FRAGCOORD.z * (depth_back ? " + SH.BACK_FACE_DEPTH), "room back faces lose the depth tie")
+	var wreck_code: String = HULL._damage_code("shader_type spatial;\nvoid fragment() {\n\tALBEDO = vec3(1.0);\n}\n", false, true)
+	var live_code: String = HULL._damage_code("shader_type spatial;\nvoid fragment() {\n\tALBEDO = vec3(0.9);\n}\n", false, false)
+	_check(wreck_code.contains("DEPTH = FRAGCOORD.z * (fx_back_face ? " + SH.BACK_FACE_DEPTH), "wreck piece back faces lose the depth tie")
+	_check(not live_code.contains("DEPTH = FRAGCOORD.z"), "a live hull keeps its early depth test")
+	_check(float(SH.BACK_FACE_DEPTH) < 1.0 and float(SH.BACK_FACE_DEPTH) > 0.999, "the back-face push is a hair, not a gap")
 	_check(not HULL.bind_plate(ShaderMaterial.new(), "hegemony"), "a faction without wound.plate keeps its old torn plate")
 	var hull_mat := ShaderMaterial.new()
 	HULL.set_v2(hull_mat, wound)

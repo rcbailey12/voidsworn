@@ -21,7 +21,7 @@ func _run() -> void:
 	var fx = FX.new()
 	world.add_child(fx)
 	fx.manual = true
-	fx.setup({"death_story": args[2] if args.size() > 2 else "strain", "quality": "low", "camera": null, "shake": 0.0})
+	fx.setup({"death_story": args[2] if args.size() > 2 else "strain", "quality": args[3] if args.size() > 3 else "low", "camera": null, "shake": 0.0})
 	fx.add_ship("p", holder, {"faction": "voidsworn", "cls": "Cruiser", "size": 0.8})
 	var s = fx.ship("p")
 	fx.death("p", "big")
@@ -44,10 +44,37 @@ func _run() -> void:
 			var mat = sd.get("mat")
 			var label := "%s%s%s" % [mat.resource_name if mat != null else "?", " joint" if sd.has("joint_face") else "", " in" if sd.get("interior", false) else ""]
 			for i in range(0, idx.size(), 3): tris.append([v[idx[i]], v[idx[i + 1]], v[idx[i + 2]], label])
+			# Issue 2966 r7: Godot's front face is clockwise, so a front face's winding cross product points against its vertex
+			# normals. A triangle wound the other way shades as a back face (cull_disabled flips NORMAL) and reads near black
+			# from the side that should be lit.
+			var nn = arr[Mesh.ARRAY_NORMAL]
+			if nn != null and (nn as PackedVector3Array).size() == v.size():
+				var flipped := 0
+				var flipped_area := 0.0
+				var area := 0.0
+				for i in range(0, idx.size(), 3):
+					var g: Vector3 = (v[idx[i + 1]] - v[idx[i]]).cross(v[idx[i + 2]] - v[idx[i]])
+					var a := g.length() * 0.5
+					area += a
+					var vn: Vector3 = nn[idx[i]] + nn[idx[i + 1]] + nn[idx[i + 2]]
+					if a > 1e-9 and g.dot(vn) > 0.0:
+						flipped += 1
+						flipped_area += a
+				if flipped > 0:
+					print("piece %d WINDING %s: %d of %d triangles wound as back faces (%.1f%% of area)" % [pi, label, flipped, idx.size() / 3, 100.0 * flipped_area / maxf(area, 1e-9)])
 		if pc.has("cap"):
 			var cv: PackedVector3Array = pc.cap[Mesh.ARRAY_VERTEX]
 			var cc: PackedColorArray = pc.cap[Mesh.ARRAY_COLOR]
 			for i in range(0, cv.size(), 3): tris.append([cv[i], cv[i + 1], cv[i + 2], "cap%.2f/%.2f" % [cc[i].r, cc[i].g]])
+			var cn = pc.cap[Mesh.ARRAY_NORMAL]
+			if cn != null and (cn as PackedVector3Array).size() == cv.size():
+				var cf := {}
+				for i in range(0, cv.size(), 3):
+					var g: Vector3 = (cv[i + 1] - cv[i]).cross(cv[i + 2] - cv[i])
+					if g.length() > 2e-9 and g.dot(cn[i] + cn[i + 1] + cn[i + 2]) > 0.0:
+						var k := "cap%.2f/%.2f" % [cc[i].r, cc[i].g]
+						cf[k] = int(cf.get(k, 0)) + 1
+				for k in cf: print("piece %d WINDING %s: %d triangles wound as back faces" % [pi, k, cf[k]])
 		var cen := Vector3.ZERO
 		for t in tris: cen += t[0]
 		cen /= maxf(tris.size(), 1)
