@@ -1,0 +1,210 @@
+extends SceneTree
+# Issue 3020: a cloud direction probe for the battle shadow floor. Not a CI check (it needs a renderer).
+# Draws simple stand-ins lit by the real LOOK.apply lights and LOOK.hull materials: a broad grey sphere (the O1_37
+# station's shadow hemisphere), a Meridian slab with a turret well, a Corsair block with a nozzle and slots, and a pale
+# Glasswright pearl capsule. Renders twice, under R545's first numbers ("before") and today's look.gd ("after"), plus a
+# mask pass, and prints per object: the share of its pixels at pure black (max channel <= 2) and the mean luminance of
+# its darkest third. The pictures are a direction check only: no baked hulls, no sky lobes; the PC look bench decides.
+#   VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json xvfb-run -a -s "-screen 0 1280x720x24" godot --path godot
+#     --rendering-driver vulkan --resolution 1280x720 --script res://render/test/shadow_floor_probe.gd -- OUT_DIR
+
+const LOOK := preload("res://render/look.gd")
+const BEFORE := {"ambient": 0.00362, "fill": 0.00681, "shadow_blur": 1.0}
+# about the battle camera 26 pitch: view 0 from the sunlit quarter, view 1 from the shadow quarter
+const VIEWS := [Vector3(4, 13, 20), Vector3(-10, 13, -14)]
+
+var out := "user://shadow_floor_probe"
+var key: DirectionalLight3D
+var fill: DirectionalLight3D
+var env: Environment
+var parts: Array = []   # [name, [MeshInstance3D...], [Material...]]
+var cam: Camera3D
+
+
+func _init() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.size() > 0:
+		out = args[0]
+	DirAccess.make_dir_recursive_absolute(out)
+	LOOK.v2_force = 1
+	process_frame.connect(_run, CONNECT_ONE_SHOT)
+
+
+func _mat(faction: String, c: Color, metal: float, rough: float) -> Material:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.metallic = metal
+	m.roughness = rough
+	return LOOK.hull(m, faction) if faction != "" else m
+
+
+func _box(parent: Node3D, size: Vector3, pos: Vector3, m: Material, list: Array) -> void:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.position = pos
+	mi.material_override = m
+	parent.add_child(mi)
+	list.append(mi)
+
+
+func _part(name: String, origin: Vector3, faction: String, c: Color, metal: float, rough: float) -> Array:
+	var n := Node3D.new()
+	n.position = origin
+	get_root().get_node("Stage").add_child(n)
+	var entry := [name, [], _mat(faction, c, metal, rough), n]
+	parts.append(entry)
+	return entry
+
+
+func _build() -> void:
+	var stage := Node3D.new()
+	stage.name = "Stage"
+	get_root().add_child(stage)
+	var we := WorldEnvironment.new()
+	env = Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.0, 0.0, 0.0)
+	we.environment = env
+	stage.add_child(we)
+	key = DirectionalLight3D.new()
+	fill = DirectionalLight3D.new()
+	stage.add_child(key)
+	stage.add_child(fill)
+	# station: a broad sphere, its far side turned away from the grazing key
+	var st := _part("O1_37 station (sphere stand-in)", Vector3(-7.5, 0, 0), "", Color(0.42, 0.42, 0.44), 0.35, 0.55)
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 3.0
+	sm.height = 6.0
+	sm.radial_segments = 96
+	sm.rings = 48
+	mi.mesh = sm
+	mi.material_override = st[2]
+	st[3].add_child(mi)
+	st[1].append(mi)
+	# Meridian slab with a square turret well (four walls and a floor around a hole)
+	var h := _part("H10 Meridian turret well", Vector3(0.5, 0, 0), "hegemony", Color(0.62, 0.64, 0.66), 0.5, 0.45)
+	_box(h[3], Vector3(5, 0.5, 4), Vector3(0, -0.6, 0), h[2], h[1])              # floor of the well
+	_box(h[3], Vector3(1.6, 1.0, 4), Vector3(-1.7, 0.15, 0), h[2], h[1])
+	_box(h[3], Vector3(1.6, 1.0, 4), Vector3(1.7, 0.15, 0), h[2], h[1])
+	_box(h[3], Vector3(1.8, 1.0, 1.3), Vector3(0, 0.15, -1.35), h[2], h[1])
+	_box(h[3], Vector3(1.8, 1.0, 1.3), Vector3(0, 0.15, 1.35), h[2], h[1])
+	# Corsair stern: a block with three deep slots and a nozzle box
+	var c := _part("C14s Corsair stern slots", Vector3(7.0, 0, 0), "corsair", Color(0.36, 0.22, 0.16), 0.55, 0.6)
+	_box(c[3], Vector3(4, 2, 0.6), Vector3(0, 0, -1.7), c[2], c[1])
+	for i in 4:
+		_box(c[3], Vector3(0.55, 2, 3.0), Vector3(-1.72 + i * 1.147, 0, 0), c[2], c[1])
+	_box(c[3], Vector3(4, 0.4, 3.0), Vector3(0, -0.8, 0), c[2], c[1])
+	# Glasswright pearl: a capsule lying along x, half of it turned away from the key
+	var g := _part("I15 Glasswright pearl", Vector3(0.5, 0.2, 5.5), "ithar", Color(0.88, 0.88, 0.9), 0.3, 0.35)
+	var gm := MeshInstance3D.new()
+	var cm := CapsuleMesh.new()
+	cm.radius = 1.4
+	cm.height = 6.0
+	cm.radial_segments = 64
+	cm.rings = 16
+	gm.mesh = cm
+	gm.rotation = Vector3(0, 0, PI / 2)
+	gm.material_override = g[2]
+	g[3].add_child(gm)
+	g[1].append(gm)
+	cam = Camera3D.new()
+	cam.fov = 45
+	stage.add_child(cam)
+
+
+func _light(tune: Dictionary) -> void:
+	LOOK.tune = {"v2": tune}
+	LOOK.apply(env, key, fill, {"quality": "max", "rim": false})
+	LOOK.tune = {}
+
+
+func _grab() -> Image:
+	for i in 8:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	return get_root().get_texture().get_image()
+
+
+func _mask(on: bool) -> void:
+	var white := StandardMaterial3D.new()
+	white.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	for p in parts.size():
+		var tint := StandardMaterial3D.new()
+		tint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		tint.albedo_color = Color8(40 + 50 * p, 255, 255)
+		for m in parts[p][1]:
+			(m as MeshInstance3D).material_override = tint if on else parts[p][2]
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	env.glow_enabled = not on and env.glow_enabled
+
+
+func _stats(img: Image, mask: Image, label: String) -> String:
+	var s := ""
+	for p in parts.size():
+		var want := 40 + 50 * p
+		var lum: Array = []
+		var black := 0
+		for y in range(0, img.get_height(), 2):
+			for x in range(0, img.get_width(), 2):
+				var mc := mask.get_pixel(x, y)
+				if mc.g < 0.9 or absi(roundi(mc.r * 255.0) - want) > 12:
+					continue
+				var c := img.get_pixel(x, y)
+				var l := 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+				lum.append(l * 255.0)
+				if maxf(c.r, maxf(c.g, c.b)) * 255.0 <= 2.0:
+					black += 1
+		lum.sort()
+		var third: Array = lum.slice(0, maxi(lum.size() / 3, 1))
+		var dark := 0.0
+		for v in third:
+			dark += float(v)
+		var all := 0.0
+		for v in lum:
+			all += float(v)
+		s += "%s | %s | pixels %d | pure black %.1f%% | darkest third mean %.1f | top tenth mean %.1f | whole mean %.1f\n" % [
+			label, parts[p][0], lum.size(), 100.0 * black / maxf(lum.size(), 1), dark / maxf(third.size(), 1),
+			_top(lum), all / maxf(lum.size(), 1)]
+	return s
+
+
+func _top(lum: Array) -> float:
+	var top: Array = lum.slice(lum.size() * 9 / 10)
+	var t := 0.0
+	for v in top:
+		t += float(v)
+	return t / maxf(top.size(), 1)
+
+
+func _run() -> void:
+	_build()
+	var mask: Image
+	var report := "SHADOW FLOOR PROBE (issue 3020, cloud direction check, lavapipe Forward+)\n"
+	var rows := [["before", BEFORE], ["after", {}]]
+	# extra candidates for tuning: VS_PROBE_ROWS='[["name", {"ambient": 0.03, "fill": 0.035}], ...]'
+	var extra = JSON.parse_string(OS.get_environment("VS_PROBE_ROWS"))
+	if extra is Array:
+		rows.append_array(extra)
+	for view in VIEWS.size():
+		cam.look_at_from_position(VIEWS[view], Vector3(0, 0, 2), Vector3.UP)
+		_light({})
+		_mask(true)
+		mask = await _grab()
+		mask.save_png(out.path_join("mask_v%d.png" % view))
+		_mask(false)
+		for row in rows:
+			_light(row[1])
+			var img := await _grab()
+			img.save_png(out.path_join("%s_v%d.png" % [row[0], view]))
+			report += "%s view %d: ambient %.4f fill %.4f key %.2f blur %.2f\n" % [row[0], view, env.ambient_light_energy,
+				fill.light_energy, key.light_energy, key.shadow_blur]
+			report += _stats(img, mask, "%s v%d" % [row[0], view])
+	print(report)
+	var f := FileAccess.open(out.path_join("stats.txt"), FileAccess.WRITE)
+	f.store_string(report)
+	f.close()
+	print("SHADOW FLOOR PROBE DONE")
+	quit(0)

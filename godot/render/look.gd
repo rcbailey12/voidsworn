@@ -113,6 +113,15 @@ static func ship_look_v2_enabled() -> bool:
 #   key, fill     a low, strong sun and a much weaker opposing fill, without increasing the key's specular budget
 #   ambient       flat ambient share of the key; the space reflections (world.gd, the #1679 sky lobes) carry shadow-side
 #                 readability, so the flat fill can drop and shadows deepen
+#   shadow floor  issue 3020 (Neon sweep 2, FIX FIRST): R545's first numbers (ambient 0.00362, fill 0.00681: about 1 percent
+#                 of the key between them) crushed the shadow side to #000000 on the O1_37 station, Meridian turret wells,
+#                 the Corsair stern and charred the Glasswright pearl. The floor is now about 7 percent of the key (old
+#                 look: 35 percent), so the shade falls to a cool grey that still reads as shade. The cool fill comes from
+#                 almost straight opposite the key and lifts the turned-away hemisphere; the ambient is the only light in
+#                 a cast shadow on a sunward face (turret wells, slots), so it carries the larger share. Baked AO and SSAO
+#                 still darken it in the recesses, so they stay darker than the faces around them. Probe:
+#                 render/test/shadow_floor_probe.gd (docs/shots/issue-3020/README.md has its numbers).
+#   shadow_blur   the key's shadow filter radius (Godot default 1.0): softens the jagged grazing terminator on broad hulls
 #   normal_bias   the key light's shadow normal bias (was 2.0, which floated every turret and rib shadow off its deck)
 #   bias          the key light's depth bias, raised a little with the lower normal bias to keep acne off the plated hulls
 #   rim_spec      the rim light's specular (was 8.0: the wet white streaks on beveled decks, S8, S9, S10)
@@ -123,8 +132,8 @@ static func ship_look_v2_enabled() -> bool:
 #                 contrib/opus/tools/issue1777/make_detail_maps.py): normal relief plus a colour grain, on object-space
 #                 triplanar UVs so every hull gets the same grain size whatever its atlas; tiles is grain tiles per game unit
 const V2 := {
-	"key": 6.9, "key_spec": 0.28, "ambient": 0.00362, "fill": 0.00681,
-	"normal_bias": 0.22, "bias": 0.06, "rim_spec": 2.2,
+	"key": 6.9, "key_spec": 0.28, "ambient": 0.04, "fill": 0.032,
+	"normal_bias": 0.22, "bias": 0.06, "shadow_blur": 1.6, "rim_spec": 2.2,
 	"rim_energy": 0.32, "rim_soft_energy": 0.75,
 	# R545: neutral runtime gains, including on authored atlases. No colour or texture change.
 	# [diffuse lift, material rim gain, specular gain, direct-light AO floor]
@@ -468,6 +477,7 @@ static func apply(env: Environment, key: DirectionalLight3D, fill: DirectionalLi
 		# Issue 1777 and R545: V2 tightens it so turrets, spires and ribs cast contact shadows onto the decks.
 		key.shadow_normal_bias = float(v2_of("normal_bias")) if v2 else 2.0
 		key.shadow_bias = float(v2_of("bias")) if v2 else 0.1
+		key.shadow_blur = float(v2_of("shadow_blur")) if v2 else 1.0
 		# issue 1437 (item 8): Low takes the cheaper soft filter and two splits; Max and High keep today's
 		var low := q == "low"
 		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW if low else RenderingServer.SHADOW_QUALITY_SOFT_HIGH)

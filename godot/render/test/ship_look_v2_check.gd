@@ -3,7 +3,8 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # Issue 1777 (Ship Exteriors V2, RULEBOOK 3.14 law 6; the global cohesion standard's exterior gate, section 6.2 item 2):
 #   1. Off (the default today): the hull material, the key light, the ambient and the rim light are exactly as before.
 #   2. On: the space reflections and per-faction ao_light_affect are on (graduating #1679), key.shadow_normal_bias <= 0.5,
-#      the ambient is lower, the rim light's specular is tamed, and the hot accents gain glow.
+#      the ambient is lower but keeps a shadow floor (issue 3020), the rim light's specular is tamed, and the hot accents
+#      gain glow.
 #   3. On: all six faction micro-detail maps load (normal map plus grain), import with mipmaps (normal maps as normal
 #      maps), tile with no seam, and every faction's hull material carries its own pair on object-space triplanar UVs.
 #   4. On: a damaged hull keeps the layer (fx_hull.gd damage material), and the fitted grain size follows the hull scale.
@@ -127,8 +128,14 @@ func _run() -> void:
 	check(key.shadow_normal_bias <= 0.5, "on: key.shadow_normal_bias <= 0.5 (is %.2f)" % key.shadow_normal_bias)
 	var amb := (on[1] as Environment).ambient_light_energy
 	var fill := on[3] as DirectionalLight3D
-	check(amb > 0.0 and amb < 0.15 and fill.light_energy < 0.25,
-		"on: preserve a low shadow floor without an opposing key (ambient %.3f, fill %.3f)" % [amb, fill.light_energy])
+	# issue 3020: the shade floor (ambient plus the opposing fill) is a real floor, so broad shadow sides and turret wells
+	# never crush to #000000, but stays far under the old flat look (35 percent of the key) so R545's contrast holds
+	var floor_share := (amb + fill.light_energy) / key.light_energy
+	check(floor_share >= 0.04 and floor_share <= 0.10 and fill.light_energy < 0.1 * key.light_energy,
+		"on: shadow floor between 4 and 10 percent of the key, fill under a tenth of it (ambient %.3f, fill %.3f, key %.2f)"
+		% [amb, fill.light_energy, key.light_energy])
+	check(fill.basis.z.dot(key.basis.z) < -0.8, "on: the fill lights the key's shadow side")
+	check(key.shadow_blur > 1.0, "on: the key's shadow edge is softened on broad hulls (blur %.2f)" % key.shadow_blur)
 	check(key.basis.z.is_equal_approx(LOOK.sun_direction()) and key.basis.z.y < 0.5,
 		"on: key and sky reflection lobe share the grazing sun")
 	check(LOOK.sky_sun_direction().is_equal_approx(-LOOK.KEY_DIR.normalized())
