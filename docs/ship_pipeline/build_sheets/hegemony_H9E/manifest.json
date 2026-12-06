@@ -116,7 +116,7 @@
   {
    "id": "V",
    "what": "Cooling louvres",
-   "count": 4,
+   "count": 6,
    "route": "kit",
    "kind": "vent",
    "source": "designed",
@@ -127,7 +127,7 @@
   {
    "id": "H",
    "what": "Access hatches",
-   "count": 2,
+   "count": 4,
    "route": "kit",
    "kind": "hatch",
    "source": "designed",

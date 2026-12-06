@@ -16,7 +16,9 @@ scene = bpy.context.scene
 scene.render.engine = 'CYCLES'
 scene.cycles.device = 'CPU'
 scene.cycles.samples = 48
-scene.render.resolution_x, scene.render.resolution_y = 1600, 900
+import os
+scale = float(os.environ.get('CAM_SCALE', '1'))
+scene.render.resolution_x, scene.render.resolution_y = int(1600 * scale), int(900 * scale)
 scene.view_settings.view_transform = 'AgX'
 world = bpy.data.worlds.new('w')
 world.use_nodes = True

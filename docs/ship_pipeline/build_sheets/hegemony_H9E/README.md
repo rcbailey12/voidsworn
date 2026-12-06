@@ -7,7 +7,7 @@ Meridian Directorate, issue 2094 run 5. Ryan approved [H9E Spineguard](../../../
 - **Route per part** One hand-built faceted saddle, octagonal barrel jacket, bow collar, concentric bore liner and four grooved clamps. The emitter and fixed mount, rectangular drives, lances, fin, doors, vents, windows, hatches and panel grid reuse the Directorate kit and the H7/H8/H10 build pattern. No generated geometry ships.
 - **Paint stack** Shared `hegemony/stack.py` via `bake: stack`. Pale steel-slate plate, steel-blue trim, an even two-size plate grid, recessed dark seams, blue side strips and blue-white drives. Hull masks, shared trim and decals, no projected concept.
 - **Inside** Two module joints make three pieces. Each has decks, framing and machinery with Directorate Interior Kit V2 trim. Forward capacitor rooms and crew spaces, a middle reactor and gunnery deck, and an aft drive and drone handling section. The two flush side doors serve the same rules hangar.
-- **Budget** Unpainted test export has 54,060 triangles across 15 GLB primitives, including 21,840 interior triangles and 5,184 turning turret triangles. Baked materials, draw calls and the installed scene gate remain for the queued build.
+- **Budget** No triangle budget (R553). Issue 3122 cloud paint proof at 4096: 115,113 triangles (7,394 turning turret), maps 4096, detail check PASS (normal relief 1.59, colour contrast 0.179, roughness spread 0.172). The installed scene gate is read on the PC after install.
 
 ## Changes from the picture
 
