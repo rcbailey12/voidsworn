@@ -7,6 +7,7 @@ extends SceneTree
 const SKY := preload("res://world/world_sky.gd")
 const PL := preload("res://world/world_planet.gd")
 const BAKER := preload("res://world/world_bake.gd")
+const Picture := preload("res://tools/picture_provenance.gd")
 const SUN := Vector3(0.88, 0.33, 0.34)
 var out := "user://storm_spot_shots"
 var tag := "now"
@@ -114,6 +115,6 @@ func _run() -> void:
 			await RenderingServer.frame_post_draw
 			var img := root.get_texture().get_image()
 			var file := out.path_join("storm_%s_%s_%s%s.png" % [name, view[0], tag, label])
-			img.save_png(file)
+			Picture.save_png(img, file, Picture.capture_stage())
 			print("storm shot ", file)
 	quit(0)

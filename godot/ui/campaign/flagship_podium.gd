@@ -249,6 +249,12 @@ func _setup_gantry(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	mouse_default_cursor_shape = CURSOR_DRAG
 	view.calm = true  # The gantry owns movement and holds the ship steady while dragged.
 	view.set_process(false)
+	# Issue 3136 (Neon, PR 3149): a docked ship's drives are cold. ShipView's guessed stern glows are HDR billboards
+	# placed by hull length, not at the nozzles, and the battle glow bloomed them into a white flare off the stern.
+	# The hull's own baked nozzle emission stays.
+	view.fx_engines = true
+	for glow: Sprite3D in view.engines:
+		glow.hide()
 	_bounds = _mesh_bounds(view)
 	_pivot.rotation_degrees.y = GANTRY_YAW
 	var L = float(view.L)
