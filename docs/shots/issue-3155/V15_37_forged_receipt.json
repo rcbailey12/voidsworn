@@ -10,7 +10,7 @@
   "tools/blender/build_sheets/kit.py": "b0f471a5a4498039",
   "tools/blender/build_sheets/voidsworn_capital.py": "bde6974e9ca30e3a",
   "tools/blender/kits/voidsworn/parts.py": "2f5f7d55159f0776",
-  "tools/blender/kits/voidsworn/stack.py": "5b1cf4bcbd4bee0b"
+  "tools/blender/kits/voidsworn/stack.py": "8bbd7cdbb9081595"
  },
  "counts": {
   "forged_scale_calls": 12,

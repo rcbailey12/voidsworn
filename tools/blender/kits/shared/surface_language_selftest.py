@@ -544,6 +544,8 @@ def check_materials():
     hammer = sunward_finish.for_ship('V17_37')
     assert hammer is not None and hammer.LAYERS['rivets'] == 0 and hammer.DECALS is sunward_finish.DECALS
     assert sunward_finish.for_ship('V16_37').DECALS is not sunward_finish.DECALS
+    # the strike craft still lay straight strakes, so they keep the old finish and its painted rivets (Artoo, PR 3159)
+    assert all(sunward_finish.for_ship(c) is None for c in ('voidsworn_SB4', 'voidsworn_SF3'))
     assert sunward_finish.LAYERS['grain'] == 0.
     assert sunward_finish.hull_bump_distance(21.) == .0008 * 1.28
     assert sunward_finish.hull_bump_distance(14.5) == .0008

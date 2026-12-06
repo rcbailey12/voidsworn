@@ -312,12 +312,18 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     return col, math_(nt, 'MULTIPLY', seam, amount, clamp=True)
 
 
+# Sunward recipe codes whose sheets still call forged_plates (the strike craft): they keep the old finish.
+OLD_STRAKES = frozenset(('voidsworn_SB4', 'voidsworn_SF3'))
+
+
 def for_ship(code):
     """Forged scale's finish (2851 r22, Ryan's R547 OK Dec 6 2026) for every Sunward hull: the modeled lames and courses
     carry the shading, so no painted rivets, the hammered grain and the interlocking light and dark plates (issue 3155: an
     approval gated to one hull never rolls out, the 3018 lesson). Only the Vigil's decal stations stay its own (they aim at
-    its calm plates). Unknown or missing codes keep the plain stack."""
-    if not code:
+    its calm plates). Unknown or missing codes keep the plain stack, and so do the hulls still built with the old straight
+    strakes (OLD_STRAKES: their geometry has no lames, so they keep their painted rivets until they are rebuilt; Artoo on
+    PR 3159)."""
+    if not code or code in OLD_STRAKES:
         return None
 
     from types import SimpleNamespace
