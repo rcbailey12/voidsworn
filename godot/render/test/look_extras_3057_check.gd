@@ -9,11 +9,13 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #
 # Two modes:
 #   default (GitHub): two fixture hulls made from the T560 turret test glb with the extras two faction stacks write (Sunward:
-#     authored_look + rim_soft + rim; Glasswrights: authored_look only, SOFT_RIM False). Fails if the built scene or LOOK.hull
-#     loses a flag, or if a material without extras gains one.
+#     authored_look + rim_soft + rim; Glasswrights: authored_look only, SOFT_RIM False) and one negative hull whose key survives
+#     with value 0 (Artoo, PR 3060). Fails if the built scene or LOOK.hull loses a flag or an authored value, if a material
+#     without extras gains one, or if the negative hull is not caught.
 #   --ships <folder> [--codes A,B]: real shipped hulls (on Ryan's PC: build\godot\assets\ships). Copies nothing, builds into
 #     user://, reads each source glb's own JSON too. Fails if a baked (stack-painted) hull's source glb carries no flag (an export
-#     drop), or if any flag in the source glb is missing from the built scene (an import drop).
+#     drop), if authored_look is present but not 1, if the built scene has fewer authored or rim_soft materials than the source
+#     (an import drop), or if LOOK.hull does not draw a flagged material with its authored rim, ao_light and soft rim mark.
 #   godot --headless --path godot --script res://render/test/look_extras_3057_check.gd [-- --ships <folder> [--codes A,B]]
 # Prints LOOK EXTRAS PASS or FAIL; exit 0 only on PASS.
 
@@ -24,6 +26,9 @@ const FLAGS := ["authored_look", "rim_soft"]
 const FIXTURES := {
 	"ZZ3057A": ["voidsworn", {"authored_look": 1, "rim_soft": 1, "rim": 0.03, "rim_tint": 0.2, "ao_light": 0.93}],
 	"ZZ3057B": ["ithar", {"authored_look": 1, "rim": 0.04, "rim_tint": 0.1, "ao_light": 0.93}],
+	# Artoo on PR 3060: the negative case. The key survives but its value is not 1, so look.gd's authored branch is off;
+	# consumer_problems() must name it, so a real hull in that state can never pass.
+	"ZZ3057C": ["voidsworn", {"authored_look": 0, "rim_soft": 1, "rim": 0.03, "rim_tint": 0.2, "ao_light": 0.93}],
 }
 
 var fails := 0
@@ -128,12 +133,49 @@ func count(mats: Dictionary, flag: String) -> int:
 	return n
 
 
+# look.gd's own test for the authored branch (hull(): ex.get("authored_look", 0) == 1), never a bare has()
+static func authored_on(ex: Dictionary) -> bool:
+	return ex.get("authored_look", 0) == 1
+
+
+func active(mats: Dictionary) -> int:
+	var n := 0
+	for k in mats:
+		if authored_on(mats[k]["extras"]):
+			n += 1
+	return n
+
+
+# What LOOK.hull got wrong for one material whose extras carry an authored_look key or rim_soft, judged by what the
+# shader path consumes: the authored value is 1, the rim is the authored rim (times the V2 READ response), ao_light is the
+# authored one, and rim_soft sets the soft rim mark. Empty when the material is drawn as its paint stack meant.
+static func consumer_problems(ex: Dictionary, look: BaseMaterial3D, faction: String) -> Array:
+	var out := []
+	if ex.has("rim_soft") and not look.has_meta("look_rim_soft"):
+		out.append("rim_soft present but LOOK.hull set no soft rim mark")
+	if not ex.has("authored_look"):
+		return out
+	if not authored_on(ex):
+		out.append("authored_look is %s, not 1: look.gd ignores the authored values" % str(ex["authored_look"]))
+		return out
+	var resp: Array = (LOOK.v2_of("read") as Dictionary).get(faction, []) if LOOK.ship_look_v2_enabled() else []
+	var rim := float(ex.get("rim", 0.08)) * (float(resp[1]) if not resp.is_empty() else 1.0)
+	if not is_equal_approx(look.rim, rim):
+		out.append("rim %.4f, authored %.4f" % [look.rim, rim])
+	if LOOK.fleet_lighting_enabled() and ex.has("ao_light"):
+		var ao := float(ex["ao_light"])
+		if not resp.is_empty():
+			ao = maxf(ao, float(resp[3]))
+		if not is_equal_approx(look.ao_light_affect, ao):
+			out.append("ao_light %.3f, authored %.3f" % [look.ao_light_affect, ao])
+	return out
+
+
 func fixture_run() -> void:
 	var ships := run.path_join("fixture_ships")
 	for code: String in FIXTURES:
 		write_fixture(ships.path_join(code).path_join(code + ".glb"), FIXTURES[code][1])
 	var man := build(ships, [])
-	var v2 := LOOK.ship_look_v2_enabled()
 	for code: String in FIXTURES:
 		var faction: String = FIXTURES[code][0]
 		var want: Dictionary = FIXTURES[code][1]
@@ -153,14 +195,13 @@ func fixture_run() -> void:
 			for flag in FLAGS:
 				check(ex.has(flag) == want.has(flag), "%s %s: %s %s in the built scene" % [code, nm, flag, "kept" if want.has(flag) else "absent"])
 			check(look.has_meta("look_rim_soft") == want.has("rim_soft"), "%s %s: LOOK.hull %s the soft rim mark" % [code, nm, "sets" if want.has("rim_soft") else "leaves off"])
-			# the authored branch: the rim comes from the extras (times the V2 READ response), not the faction's READ row
-			var resp: Array = (LOOK.v2_of("read") as Dictionary).get(faction, []) if v2 else []
-			var rim := float(want["rim"]) * (float(resp[1]) if not resp.is_empty() else 1.0)
-			check(is_equal_approx(look.rim, rim), "%s %s: LOOK.hull takes the authored rim %.4f (got %.4f)" % [code, nm, rim, look.rim])
-			if LOOK.fleet_lighting_enabled():
-				check(look.ao_light_affect >= 0.93 - 0.0001, "%s %s: LOOK.hull takes the authored ao_light (got %.3f)" % [code, nm, look.ao_light_affect])
+			var probs := consumer_problems(ex, look, faction)
+			if authored_on(want):
+				check(probs.is_empty(), "%s %s: LOOK.hull takes the authored values (%s)" % [code, nm, "; ".join(probs) if probs else "rim %.4f, ao_light %.3f" % [look.rim, look.ao_light_affect]])
+			else:
+				check(probs.size() == 1 and "not 1" in str(probs[0]), "%s %s: a kept key with value %s is caught as inactive (%s)" % [code, nm, str(want["authored_look"]), "; ".join(probs)])
 		check(painted >= 2, "%s: hull and parts materials found (%d)" % [code, painted])
-		print("     %s %s: %d materials, authored_look on %d, rim_soft on %d" % [code, faction, mats.size(), count(mats, "authored_look"), count(mats, "rim_soft")])
+		print("     %s %s: %d materials, authored_look 1 on %d, rim_soft on %d" % [code, faction, mats.size(), active(mats), count(mats, "rim_soft")])
 
 
 func real_run(ships: String, codes: Array) -> void:
@@ -178,24 +219,33 @@ func real_run(ships: String, codes: Array) -> void:
 		var baked := not bool(aex.get("unbaked", false)) and not (src.get("images", []) as Array).is_empty()
 		var faction := str(aex.get("faction", repo_ships.get(code, {}).get("faction", "")))
 		var src_flags := {}
+		var src_on := 0
 		for m: Dictionary in src.get("materials", []):
+			var mex: Dictionary = m.get("extras", {})
 			for flag in FLAGS:
-				if (m.get("extras", {}) as Dictionary).has(flag):
+				if mex.has(flag):
 					src_flags[flag] = int(src_flags.get(flag, 0)) + 1
+			if authored_on(mex):
+				src_on += 1
+			elif mex.has("authored_look"):
+				check(false, "%s %s: the source glb has authored_look %s, not 1 (export)" % [code, str(m.get("name", "")), str(mex["authored_look"])])
 		if baked:
-			check(not src_flags.is_empty(), "%s: the stack-painted source glb carries authored_look or rim_soft (export)" % code)
+			check(src_on > 0 or src_flags.has("rim_soft"), "%s: the stack-painted source glb carries authored_look 1 or rim_soft (export)" % code)
 		if not man.has(code):
 			check(false, "%s: built into the ship cache" % code)
 			continue
-		var mats := built_materials(str(man[code]["res"]), faction if faction != "" else "hegemony")
+		if faction == "":
+			faction = "hegemony"   # a hull the repo manifest does not list: LOOK.hull's own fallback faction
+		var mats := built_materials(str(man[code]["res"]), faction)
 		for flag in FLAGS:
 			check(count(mats, flag) >= int(src_flags.get(flag, 0)), "%s: %s on %d source materials, %d built" % [code, flag, int(src_flags.get(flag, 0)), count(mats, flag)])
-		var soft := 0
-		for nm in mats:
-			if (mats[nm]["look"] as Material).has_meta("look_rim_soft"):
-				soft += 1
-		check(soft == count(mats, "rim_soft"), "%s: LOOK.hull marks every rim_soft material (%d of %d)" % [code, soft, count(mats, "rim_soft")])
-		print("     %s %s baked=%s: %d materials, authored_look on %d, rim_soft on %d" % [code, faction, baked, mats.size(), count(mats, "authored_look"), count(mats, "rim_soft")])
+		check(active(mats) >= src_on, "%s: authored_look 1 on %d source materials, %d built" % [code, src_on, active(mats)])
+		for nm: String in mats:
+			var ex: Dictionary = mats[nm]["extras"]
+			if ex.has("authored_look") or ex.has("rim_soft"):
+				var probs := consumer_problems(ex, mats[nm]["look"] as BaseMaterial3D, faction)
+				check(probs.is_empty(), "%s %s: LOOK.hull draws it as authored (%s)" % [code, nm, "; ".join(probs) if probs else "ok"])
+		print("     %s %s baked=%s: %d materials, authored_look 1 on %d, rim_soft on %d" % [code, faction, baked, mats.size(), active(mats), count(mats, "rim_soft")])
 
 
 func _run() -> void:
