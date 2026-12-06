@@ -1,0 +1,28 @@
+{
+ "about": "Issue 3068: Neon's pass bars for the graphics slice (moonshot section 8, Dec 6 2026; R554), the targets bench/slice_vigil_prism.gd measures against. Targets to measure, not claims: the bench writes each next to what it measured. Visual bars are judged by eye on the beat sheets; numeric bars are compared by the timing part. Neon's report is evidence, not a ruling (the Board may change a bar).",
+ "source": "/mnt/project-files/audits/1206/neon_visual_moonshot_1206.md section 8, Shot List and RTX 5080 Windows Proof",
+ "numeric": [
+  {"gate": 3, "measure": "flash_busiest_second_max", "res": "1080", "max": 3, "bar": "WCAG flash counter <= 3 counted flashes/s (20 ships, 1080p Max)"},
+  {"gate": 3, "measure": "flash_busiest_second_max", "res": "2160", "max": 3, "bar": "WCAG flash counter <= 3 counted flashes/s (20 ships, 4K Max)"},
+  {"gate": 4, "measure": "warm_late_shaders_max", "res": "1080", "max": 0, "bar": "warm: 0 late shaders after warm-up"},
+  {"gate": 4, "measure": "warm_late_shaders_max", "res": "2160", "max": 0, "bar": "warm: 0 late shaders after warm-up"},
+  {"gate": 4, "measure": "warm_first_use_worst_frame_ms", "res": "1080", "max": 16.6, "bar": "warm: worst frame in first volley, shield break, wound, death <= 16.6 ms (1080p)"},
+  {"gate": 4, "measure": "warm_first_use_worst_frame_ms", "res": "2160", "max": 22.0, "bar": "warm: worst frame in first volley, shield break, wound, death <= 22 ms (4K)"},
+  {"gate": 4, "measure": "warm_load_worst_frame_ms", "res": "1080", "max": 250, "bar": "warm: battle load worst frame < 250 ms"},
+  {"gate": 4, "measure": "warm_load_worst_frame_ms", "res": "2160", "max": 250, "bar": "warm: battle load worst frame < 250 ms"},
+  {"gate": 4, "measure": "cold_worst_frame_ms", "res": "1080", "max": 1500, "bar": "cold: no single frame > 1500 ms"},
+  {"gate": 4, "measure": "cold_worst_frame_ms", "res": "2160", "max": 1500, "bar": "cold: no single frame > 1500 ms"},
+  {"gate": 5, "measure": "warm_p99_frame_ms", "res": "1080", "max": 8.3, "bar": "1080p Max: p99 <= 8.3 ms (120+ fps)"},
+  {"gate": 5, "measure": "warm_worst_frame_ms", "res": "1080", "max": 16.6, "bar": "1080p Max: worst frame <= 16.6 ms"},
+  {"gate": 5, "measure": "warm_p99_frame_ms", "res": "2160", "max": 16.6, "bar": "4K Max: p99 <= 16.6 ms (60+ fps)"},
+  {"gate": 5, "measure": "warm_worst_frame_ms", "res": "2160", "max": 24.0, "bar": "4K Max: worst frame <= 24 ms"},
+  {"gate": 6, "measure": "texture_drift_after_battle2_pct", "res": "1080", "max": 5.0, "bar": "no monotonic texture memory growth across 5 battles (< 5% drift after battle 2)"},
+  {"gate": 6, "measure": "buffer_drift_after_battle2_pct", "res": "1080", "max": 5.0, "bar": "no monotonic buffer memory growth across 5 battles (< 5% drift after battle 2)"}
+ ],
+ "by_eye": [
+  {"gate": 1, "where": "sheet_c170.png, compare/*__c170.png", "bar": "At camera 170 with the HUD hidden, a player names faction, facing, shield state, the mid-fight wound and the kill cause in under 2 s. No shrink-wrap whole-shell glow; no flight-stand sticks at rest; both ships hold contrast over dark space and the nebula."},
+  {"gate": 2, "where": "sheet_c26.png, look_bench rows bench/look_moments_slice_vigil_prism.json", "bar": "At camera 26: under 2% pure black pixels in the hull box, no blocky orange confetti, no untextured flat slabs or generic grey debris; flying chunks match the struck hull. Blender cam170 silhouette length within 3% of Godot c170 (a separate overlay, not in this bench)."},
+  {"gate": 3, "where": "--part beats --crowd sheets", "bar": "The active target's silhouette is never buried under additive whiteout; any load shedding happens without visible popping."},
+  {"gate": 6, "where": "slice_timing_1080.json ship_textures", "bar": "Pilot trim+mask ships cut per-ship GPU texture memory by >= 50% against the dual-4K control (V16_37, I15_11): compare the control and slice runs' ship_textures payloads."}
+ ]
+}
