@@ -117,17 +117,17 @@ def faction_trim(S, faction, n=TRIM_RES):
         roles['chips'] = dict(slot='chip', size=.6, normal=.35, soft=.04)
     elif faction == 'ithar':
         R = S.RELIEF; cpl = float(S.CELLS_PER_LENGTH)
-        # the stack's look variant (G3s is the kit finish): a satin shell pours a broad, gentle ripple with no fine octaves
-        # (ithar/stack.py surface_layers), so the trim follows the same numbers
+        # the stack's look variant (G3s is the kit finish, ithar/stack.py surface_layers)
         variant = S._look_variant() if hasattr(S, '_look_variant') else ''
         satin = variant in ('G2s', 'G3s')
         base = variant[:-1] if satin else variant
-        p_scale, p_ripple = (.32, .065) if satin else (R['pearl_scale'], R['pearl_ripple'])
-        p_oct, p_rough = (1, .075) if satin else (2, R['pearl_rough'])
         size = 1.0
-        rip = tile_noise(n, size / _len_m(1.0 / (cpl * p_scale)), 3068, p_oct, .6)
-        layers['ripple'] = layer(rip, 10.0, tone=tile_noise(n, 3.0, 3069, 2, .5))
-        roles['ripple'] = dict(slot='d1', size=size, normal=float(p_ripple) * 1.6, tone=.03, rough=float(p_rough))
+        if not satin:
+            rip = tile_noise(n, size / _len_m(1.0 / (cpl * R['pearl_scale'])), 3068, 2, .6)
+            layers['ripple'] = layer(rip, 10.0, tone=tile_noise(n, 3.0, 3069, 2, .5))
+            roles['ripple'] = dict(slot='d1', size=size, normal=float(R['pearl_ripple']) * 1.6, tone=.03, rough=float(R['pearl_rough']))
+        # a satin shell's ripple is broad (about 0.4 m) and the stack bakes it at a fixed height that macro_stack does not zero, so
+        # the per-ship normal and ORM carry it and the trim has no shell layer (no double ripple)
         hammer = float(R['hammer']) * (.48 if base in ('G1', 'G2', 'G4') else 1.0)
         ham = tile_noise(n, size / _len_m(1.0 / (cpl * R['hammer_scale'])), 3070, 3, .55)
         layers['hammer'] = layer(ham, 10.0)

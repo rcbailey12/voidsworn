@@ -8,10 +8,12 @@
 #     ship's atlas surfaces; saves OUT/<CELL>.blend and OUT/<CELL>.json
 #   stage 7 (export): runs tools/recipe/export7.py on that blend into OUT/export/<CODE>/, then writes the mask (<CODE>_aux.png,
 #     <CODE>_parts_aux.png), the faction trim set (trim_<faction>.json and its layers) and <CODE>_trim_pilot.json (what each
-#     map costs on the GPU, the pilot against the installed band)
+#     map costs on the GPU, the pilot against the installed band); the glb names the masks and trim layers, the export report
+#     lists them under trim_mask, and check_export.py runs on the folder in its trim+mask pilot mode (issue 3069) through a side
+#     copy of the ship json that sets trim_mask (OUT/<CODE>_trim_pilot_ship.json; the real ship json is never changed)
 #
 # usage (Blender 4.5, or the cloud bpy wheel's python with no -b -P):
-#   blender -b -P tools/recipe/trim_mask_pilot.py -- SHIP_JSON OUT [tint=1024] [parts=512] [samples=16] [glow=4096] [only=bake|export]
+#   blender -b -P tools/recipe/trim_mask_pilot.py -- SHIP_JSON OUT [tint=1024] [parts=512] [samples=16] [glow=4096] [only=bake|export|check]
 #   tint: the hull's tint, ORM, normal and mask size; parts: the parts atlas size; glow: the stage 5 size the engine glow map is
 #   taken from (the installed ships bake at 4096), so the pilot's glows match the installed ones.
 import os, sys, json, time, runpy, shutil, importlib.util
@@ -90,10 +92,57 @@ def export():
     shutil.copyfile(os.path.join(OUT, files['hull_aux']), os.path.join(EXPORT, f'{CODE}_aux.png'))
     shutil.copyfile(os.path.join(OUT, files['parts_aux']), os.path.join(EXPORT, f'{CODE}_parts_aux.png'))
     trim_dir = os.path.join(OUT, 'trim')
-    for fn in os.listdir(trim_dir):
+    sheet = []
+    for fn in sorted(os.listdir(trim_dir)):
         shutil.copyfile(os.path.join(trim_dir, fn), os.path.join(EXPORT, fn))
+        if fn.endswith('.png'): sheet.append(fn)
+    # the glb names every map the pilot draws with (issue 3069's check_export pilot mode reads the glb's images): the aux masks
+    # and the faction trim layers join its image list by uri, beside the tint, ORM and normal maps its materials already use
+    mask = [f'{CODE}_aux.png', f'{CODE}_parts_aux.png']
+    name_in_glb(os.path.join(EXPORT, f'{CODE}.glb'), mask + sheet)
+    rp = os.path.join(EXPORT, f'{CODE}_export.json')
+    rec = json.load(open(rp, encoding='utf-8'))
+    own = [f'{CODE}{a}_{r}' for a in ('', '_parts') for r in ('base.jpg', 'orm.png', 'normal.png')]
+    rec['trim_mask'] = dict(sheet=sheet, mask=[f for f in own if os.path.exists(os.path.join(EXPORT, f))] + mask, issue=3065)
+    json.dump(rec, open(rp, 'w', encoding='utf-8'), indent=1)
     write_report()
     print('[3065] exported', EXPORT, flush=True)
+    check()
+
+
+def name_in_glb(glb, uris):
+    """adds image entries (uri only) to a .glb's JSON chunk for files that sit beside it; the binary chunk is kept as written"""
+    import struct
+    data = open(glb, 'rb').read()
+    magic, version, _ = struct.unpack_from('<III', data, 0)
+    jlen, jtype = struct.unpack_from('<II', data, 12)
+    g = json.loads(data[20:20 + jlen])
+    rest = data[20 + jlen:]
+    have = {im.get('uri') for im in g.get('images', [])}
+    for u in uris:
+        if u not in have:
+            g.setdefault('images', []).append(dict(uri=u, name=os.path.splitext(u)[0]))
+    js = json.dumps(g, separators=(',', ':')).encode('utf-8')
+    js += b' ' * (-len(js) % 4)
+    with open(glb, 'wb') as f:
+        f.write(struct.pack('<III', magic, version, 20 + len(js) + len(rest)) + struct.pack('<II', len(js), jtype) + js + rest)
+
+
+def check():
+    """stage 7's check on the pilot folder through a side copy of the ship json that sets trim_mask (issue 3069's pilot mode);
+    the real ship json stays as it is, so the installed ship keeps its R411 floor"""
+    import subprocess
+    side = dict(SHIP, trim_mask=True)
+    sj = os.path.join(OUT, f'{CODE}_trim_pilot_ship.json')
+    json.dump(side, open(sj, 'w', encoding='utf-8'), indent=1)
+    py = os.environ.get('R209_PLAIN_PYTHON') or sys.executable      # Blender's own python has numpy; check_export needs no bpy
+    r = subprocess.run([py, os.path.join(HERE, 'check_export.py'), sj, EXPORT], capture_output=True, text=True)
+    tail = (r.stdout + r.stderr).strip().splitlines()[-12:]
+    print('[3065] check_export (trim+mask pilot mode) exit', r.returncode, *tail, sep='\n', flush=True)
+    rp = os.path.join(EXPORT, f'{CODE}_trim_pilot.json')
+    rep = json.load(open(rp, encoding='utf-8'))
+    rep['check_export'] = dict(exit=r.returncode, ship_json=os.path.basename(sj), tail=tail)
+    json.dump(rep, open(rp, 'w', encoding='utf-8'), indent=1)
 
 
 def write_report():
@@ -132,3 +181,4 @@ def write_report():
 
 if ONLY in ('', 'bake'): bake()
 if ONLY in ('', 'export'): export()
+if ONLY == 'check': check()
