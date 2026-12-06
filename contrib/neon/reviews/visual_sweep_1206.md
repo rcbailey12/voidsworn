@@ -204,3 +204,114 @@ Standards applied: Ryan's one-model rule (damage, materials, exterior, and fine 
 - `pc-out-2958r3`: no cam 170 capture was present in the branch (only cams 26 and 60).
 - `pc-out-2916r2`: contains 2D concept paint-overs only, not baked in-game ships.
 - Audio files and MP4 video playback were not checked (stills and frame sequences reviewed directly).
+
+---
+
+## Round 2 (Dec 6 2026 Follow-Up)
+
+Added per follow-up request on #2982 (newest branches first). Same standards: Ryan's one-model rule and R551.
+
+### Round 2 Summary Verdicts
+
+| # | Relay Branch | Issue / Stage | Verdict | One-Line Read |
+|---|--------------|---------------|---------|---------------|
+| R2-1 | `pc-out-2908r3` | 2908 r3 (`a1d76b0b`, Sunward break fireball) | **FIX FIRST** | Nearly identical to r2: `+0.1 s` still shows the wispy swirling ribbon card and `+0.3 s` still vanishes completely at cam 26 and cam 170. |
+| R2-2 | `pc-out-2886cap` | 2886 (`main` `0705d557`, 6-faction hit/wound/death) | **FIX FIRST** | Giant smooth featureless white/violet circular airbrush orbs swallow Hegemony and Deathless deaths; Corsair has a flat orange oval; Chorus death stays intact without rupturing. |
+| R2-3 | `pc-out-2866r8close` | 2866 r8 (`79a9fb7d` vs r3, 5-faction interior close-ups) | **FIX FIRST** | Removes r3's fake wallpaper grids but leaves flat untextured putty-grey/tan cardboard caps across H10, V16, and D21, plus hollow flat-grey tubes and pixelated exterior tear checkers on I15. |
+| R2-4 | `pc-out-cohesion1204` | Dec 4 cohesion pilot sheet (`sheet_20261204_2358_r13`) | **FIX FIRST** | Clear value/material break between weathered metal ships vs chalk-white clay station/shipyard (`2924 r6`) and smooth unsegmented Chorus `C1+A3b` shell, plus orb deaths and missing S2 hit cell. |
+| R2-5 | `pc-out-2924r6` | 2924 r6 (`ba5de4dc`, neutral shipyard S2/S2w and station T2) | **FIX FIRST** | Clean geometry and anchors, but bright unweathered chalk-white clay surfaces clash beside V17_37 and H10_23, and `station_T2_broken` shadow faces crush to near-black. |
+| R2-6 | `pc-out-2914r3` | 2914 r3 (`3b7b4ed8`, I15_11 G3s lattice proof) | **FIX FIRST** | Blocked with zero pictures: `proof_log.txt` failed pre-render check (`need G3s at the pinned #2894 tip and current descendant, with new geometry and unchanged fitted points`). |
+| R2-7 | `pc-out-2894r7cmp` | 2894 r4 vs r7 (`cmp_20261204_r4_r7`, Chorus comparison) | **FIX FIRST** | Blocked with zero pictures and no README: `C1+A3b/stage5` paint bake exited with status 1 before rendering. |
+| R2-8 | `pc-out-2910r2` | 2910 r2 (`8006a3ae`, Sunward V16/V17/V18 review bake) | **FIX FIRST** | Regresses Hammer V17_37 and Hearth V18_51 from clean forged strakes into noisy waffle-iron grating with an oversized orange spiky sunburst ornament bolted on the deck; V16_37 keeps R551 gaps. |
+| R2-9 | `pc-out-2486r7` | 2486 r7 (`eb41d829`, neutral station T2/outpost/broken) | **FIX FIRST** | Same unweathered matte-clay material problem as 2924 r6, plus faceted circular rings, sharp polygonal shard artifacts poking out of `station_outpost`'s lower wall, and crushed black damage shadows. |
+
+---
+
+### R2-1. `pc-out-2908r3` (2908 r3 Sunward Break Fireball)
+
+- **Verdict:** **FIX FIRST**
+- **Sources checked:** `pc-out-2908r3/look_20261205_r2_a1d76b0b` (`README.txt`, `codex/issue-2908` `a1d76b0b` vs `3f28e1b7`, `V16_37` and `V17_37` `+0.1 s` and `+0.3 s` pairs at cams 26 and 170).
+- **What is wrong and where in the frame:**
+  - Visually virtually unchanged from `2908 r2`. At `+0.1 s` (`d2908_V16_37_t01__c26_before_after.png`, `V17_37_t01__c26`), the core flash is bright, but the same wispy cream S-curve swirling ribbon card silhouette repeats across both ships and washes flatly across `V17_37`'s deck.
+  - At `+0.3 s` (`d2908_V16_37_t03__c26_before_after.png`, `V17_37_t03__c26`, `V16_37_t03__c170`), the fireball has still vanished almost completely, leaving only a faint brown smudge in space.
+- **Likely cause:** The `a1d76b0b` revision did not fix the active opacity/lifetime drop-off on the Sunward split fireball flipbook path, so late frames still decay to near-zero before `+0.3 s`.
+
+### R2-2. `pc-out-2886cap` (2886 6-Faction Hit, Wound, and Death Capture)
+
+- **Verdict:** **FIX FIRST**
+- **Sources checked:** `pc-out-2886cap/cap_20261205_0705d557` (`README.txt`, `main` `0705d557`, all 6 `sheets/<faction>_hit_death_c26.png`).
+- **What is wrong and where in the frame:**
+  - **Hegemony (`hegemony_hit_death_c26.png`, panels 4-5) and Deathless (`deathless_hit_death_c26.png`, panel 4):** Death splits are swallowed by massive, completely smooth, featureless circular white / white-violet airbrush orbs (Gaussian cotton balls with zero arc filaments, volumetric structure, or texture; panel 5 of Hegemony shows two smaller matching white ping-pong orbs).
+  - **Corsair (`corsair_hit_death_c26.png`, panel 4) and Sunward (`voidsworn_hit_death_c26.png`, panels 2 and 4):** Corsair death shows a smooth, featureless orange radial oval; Sunward hit shows a soft Gaussian orange-red glow blob, and death shows the muddy swirling cloud.
+  - **Chorus (`chorus_hit_death_c26.png`, panels 4-5):** The cruiser does not visibly rupture or break apart on death, remaining one intact hull with only tiny pale yellow-green dust specks near the flank.
+  - **Ithar (`ithar_hit_death_c26.png`):** Cleanest of the six; crystal hull shatters cleanly into prismatic chunks without a smooth Gaussian orb.
+- **Likely cause:** Oversized smooth radial flash/glow cards dominating death and hit beats on metal/Eclipse factions (violating volumetric and one-model visual discipline), and under-triggered split/rupture geometry on the Chorus cruiser death.
+
+### R2-3. `pc-out-2866r8close` (2866 r8 Interior Close-Ups vs r3)
+
+- **Verdict:** **FIX FIRST**
+- **Sources checked:** `pc-out-2866r8close/close_20261204_r8_79a9fb7d` (`README.txt`, `79a9fb7d` vs r3 `519a8d2f`, all 5 `pairs/*_2866r8_interior_closeup_before_after.png` at cam 26 fov 20, split `+2.0 s`).
+- **What is wrong and where in the frame:**
+  - Removing r3's fake painted grid wallpaper on cross-sections was the right step, but r8 leaves **flat, smooth, untextured cardboard cut faces**: `H10_23` (upper-right twin stern pods and lower-right hull break are uniform flat putty-grey slabs), `V16_37` (flat yellow-tan stern box, flat smooth grey sawtooth bow, blocky flat orange core squares at bottom-right), and `D21_23` (smooth dark-grey flat caps and clay-grey floating debris lumps).
+  - **`I15_11` (Glasswrights):** Broken twin hulls (bottom-left and center-right) open into hollow dark tubes containing jagged flat-grey/white untextured polygons, while the torn exterior collar (right side) shows pixelated orange-and-purple checkerboard squares.
+  - **`C14s_23` (Hullbreakers):** Camera framing shows mostly intact exterior plating with 4 pitch-black unlit debris silhouettes floating at left.
+- **Likely cause:** Turning off procedural cross-section wallpaper without modeled interiors (`2966`) or crisp textured normal/roughness cap detail exposes raw low-poly `SLAG` cap polygons and unshaded debris pieces.
+
+### R2-4. `pc-out-cohesion1204` (Dec 4 Cross-Faction Cohesion Pilot Sheet)
+
+- **Verdict:** **FIX FIRST**
+- **Sources checked:** `pc-out-cohesion1204/sheet_20261204_2358_r13` (`README.txt` and `cohesion1204_sheet.png`).
+- **What is wrong and where in the frame:**
+  - **Cross-asset material break:** Rows 1-3 (`V16_37`, `D21_23`, `H10_23` from 2851 r13) share a grounded weathered PBR finish, while rows 6-7 (`Station T2` and `Shipyard S2` from `2924 r6`) stand out as bright chalk-white clay renders with pitch-black shadows, and row 4 (`B21_11` Chorus `C1+A3b`) reads as a smooth, glossy, unsegmented tan shell lacking organic ridge detail.
+  - **Damage and coverage gaps:** `D21_23` and `H10_23` wrecks (right column, rows 2-3) show giant circular glow orbs; `I15_11` wreck (row 5 right) exposes flat light-grey circular end-caps; `V16_37` intact (row 1 left) shows the R551 untiled aft/bow gaps; `Shipyard S2 hit` cell is missing (`not rendered`).
+- **Likely cause:** Mismatched albedo/roughness weathering targets between neutral structures (`2924`), the smooth `C1+A3b` Chorus shell, and the metal ship kits, plus the radial glow-orb death FX seen in `2886cap`.
+
+### R2-5. `pc-out-2924r6` (2924 r6 Neutral Shipyard S2/S2w and Station T2 Pilot)
+
+- **Verdict:** **FIX FIRST**
+- **Sources checked:** `pc-out-2924r6/out_20261204_r6_ba5de4dc` (`README.txt`, `2924r6_ba5de4dc_pilot_bake_not_installed.png`) and `pc-out-2924r6/station_20261204_r6_ba5de4dc` (`README.txt`, `station_T2_compare_26.png`, `station_T2_cam26_native.png`, `station_T2_broken_cam26_native.png`).
+- **What is wrong and where in the frame:**
+  - **Unweathered chalk-white clay finish:** In `2924r6_ba5de4dc_pilot_bake_not_installed.png` (top-right `CAM 26 S2 work bay` directly above `V17_37` and `H10_23`) and `station_T2_compare_26.png` / `station_T2_cam26_native.png`, the neutral `S2` shipyard and `station_T2` read like untextured white/cream clay renders beside the dark weathered steel of the ships. Lit walkways and cylindrical wall panels blow out to flat matte chalk-white with uniform black grid lines and almost no metal grime, roughness breakup, or tonal panel steps.
+  - **Crushed dark side and flat wreck cuts:** `station_T2_broken_cam26_native.png` and the `station_T2` bearing-ring crops crush the shaded side to near-pure pitch black, while `S2w` (row 2 right) shows flat smooth orange-brown cut triangles inside bright white girders.
+- **Likely cause:** Neutral structure paint stack base albedo is far too bright and uniform with weak metallic/roughness variation and weathering, combined with high-contrast shadow falloff and no subtle local fill/window life on dark faces.
+
+### R2-6. `pc-out-2914r3` (2914 r3 Glasswright I15_11 G3s Lattice Proof)
+
+- **Verdict:** **FIX FIRST (BLOCKED: NO PICTURES PRODUCED)**
+- **Sources checked:** `pc-out-2914r3/out_20261204_r3_3b7b4ed8` (`README.txt`, `proof_log.txt`).
+- **What is wrong:** Zero rendered images exist in the branch. `proof_log.txt` ends with:
+  `FAILED glasswright-proof: need G3s at the pinned #2894 tip and current descendant, with new geometry and unchanged fitted points`.
+- **Likely cause:** The proof gate aborted before rendering because the `3b7b4ed8` branch did not meet the required `#2894` tip ancestry or unchanged fitted-point check.
+
+### R2-7. `pc-out-2894r7cmp` (2894 r4 vs r7 Chorus Look Comparison)
+
+- **Verdict:** **FIX FIRST (BLOCKED: NO PICTURES PRODUCED)**
+- **Sources checked:** `pc-out-2894r7cmp/cmp_20261204_r4_r7` (`status.txt`, `bake_log.txt`). No README or image files exist in the branch.
+- **What is wrong:** Zero rendered images were produced. `bake_log.txt` shows `C0` finished stage 5 and preview, then `C1+A3b/stage5` failed (`5_paint_bake.bat` exited with status 1).
+- **Likely cause:** Stage 5 Blender paint bake failure on the `C1+A3b` Chorus variant stopped the comparison run before any renders were captured.
+
+### R2-8. `pc-out-2910r2` (2910 r2 Sunward Kit Review Bake: V16_37, V17_37, V18_51)
+
+- **Verdict:** **FIX FIRST**
+- **Sources checked:** `pc-out-2910r2/r2_sheets` (`README.txt`, `V16_37_2910r2_review_bake_before_after.png`, `V17_37_2910r2_review_bake_before_after.png`, `V18_51_2910r2_review_bake_before_after.png`) and `out_20261204_r2_extra/README.txt`.
+- **What is wrong and where in the frame:**
+  - **Oversized orange spiky sunburst boss on dorsal decks:** On `V17_37` (center dorsal spine, glaring orange splotch even at cam 170), `V18_51` (center of flight deck), and tucked behind `V16_37`'s spires, a large protruding bronze/orange star ornament reads like a bolted-on trophy badge rather than Sunward forged armor (and clashes with the restrained frost-white decal crest language).
+  - **Noisy waffle-iron rib grating regresses Hammer and Hearth:** Comparing BEFORE (left) vs AFTER (right) on `V17_37` and `V18_51`, the clean, heavy forged longitudinal strakes of the installed hulls are overwritten by a busy, high-contrast silver-grey grid of repetitive ribs and frames that breaks silhouette calm at both cam 26 and cam 170.
+  - **`V16_37` R551 gaps and missing metadata:** Vigil AFTER still leaves bare untiled areas near the aft vents and bow taper, and `out_20261204_r2_extra/README.txt` reports `queue failed: True` with missing anchor counts.
+- **Likely cause:** Kit-wide Sunward surface pass added an overly dense high-contrast rib/frame overlay plus a 3D orange sunburst ornament, overwriting Hammer and Hearth's proven forged strake plating.
+
+### R2-9. `pc-out-2486r7` (2486 r7 Neutral Station T2, Outpost, and Broken Pilot)
+
+- **Verdict:** **FIX FIRST**
+- **Sources checked:** `pc-out-2486r7/out_20261204_r7_eb41d829` (`README.txt`, `shots/station_T2_compare_26.png`, `station_T2_cam26_native.png`, `station_outpost_cam26_native.png`, `station_T2_damage.png`).
+- **What is wrong and where in the frame:**
+  - **Untextured matte-clay material finish:** Slightly lower albedo than `2924 r6`, but `station_T2_cam26_native.png` and `station_outpost_cam26_native.png` still read as flat matte grey clay/plastic with uniform dark black panel lines, zero weathered steel grime, and zero metallic roughness variation.
+  - **Geometry artifacts on `station_outpost_cam26_native.png`:** Two sharp, jagged flat-grey polygonal shard/fan artifacts poke awkwardly out of the lower-middle drum gallery wall (lower center-left and lower center-right), and the top circular collar shows visible low-poly segment faceting.
+  - **Crushed shadows in `station_T2_damage.png`:** The shaded half of the drum crushes to pitch black with flat bright door frames floating on black, and the tan cylindrical tank on the left looks smooth and plastic.
+- **Likely cause:** Same unweathered flat base paint stack as `2924 r6` (lacking metal grime, edge wear, and roughness spread), plus stray/mismatched hull-cut or trim shard geometry on `station_outpost` and insufficient polygon count on large curved station collars.
+
+### Round 2 Not Checked
+
+- `pc-out-2914r3` and `pc-out-2894r7cmp`: no rendered images exist in either branch due to pre-render proof/bake failures.
+- `pc-out-2924r6` / `pc-out-cohesion1204`: `Shipyard S2 hit` was not rendered by any existing route.
+- `pc-out-2886cap`: raw `c60` and `c170` stills were spot-checked alongside all 6 `c26` hit/death sheets; no audio or video clips checked.
