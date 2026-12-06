@@ -18,7 +18,7 @@ var args := {}
 
 
 func _init() -> void:
-	GUARD.arm(self, "trim_mask_probe", 900.0)
+	GUARD.arm(self, "trim_mask_probe", 2400.0)   # under a minute on the PC; a cloud CPU renderer (lavapipe) takes 10 to 20 minutes
 	var a := OS.get_cmdline_user_args()
 	var i := 0
 	while i < a.size():
