@@ -1486,7 +1486,7 @@ func _route_row(r: Dictionary) -> Control:
 			_route_click_rect = b.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, b.size)
 		elif e is InputEventKey and e.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
 			b.accept_event()
-			if e.pressed and not e.echo: _confirm_map_jump())
+			if e.pressed and not e.echo: _confirm_map_jump(id))   # issue 3000 (UX03): Enter jumps to the focused route
 	b.tooltip_text = _wrap_words(_detail_text(r)); v.add_child(b)
 	if on:
 		if r.get("nemesis", false):
@@ -1624,7 +1624,12 @@ func cover_confirm() -> void:
 	if C == null or C.page.get("kind") != "map" or C.modal_d != null or _overlay != "" or not is_same(C.modal_d, _shown_modal): return
 	_confirm_map_jump()
 
-func _confirm_map_jump() -> void:
+# route_id: the route row that had the keyboard when Enter or Space was pressed. It becomes the pick first, so the
+# Jump goes where the focus is, not to the route picked before (issue 3000, Astra UX03).
+func _confirm_map_jump(route_id := "") -> void:
+	if route_id != "" and route_id != picked:
+		pick_route(route_id)
+		if picked != route_id: return   # the pick was refused (the fleet is already flying): no Jump to the old pick
 	if not _can_jump(): return
 	Kit.play("ui_confirm")
 	_jump()
