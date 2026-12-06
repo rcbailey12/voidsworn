@@ -1747,6 +1747,7 @@ static func apply(fx, s, job: Dictionary) -> bool:
 			_restore_overrides(mi, orig, ks)
 	clear_nodes(s)
 	var ents: Array = job["ents"]
+	s.set_meta("fx_drawn_ents", ents)
 	var ends_by: Array = res.get("ends", [])
 	var glow: Color = s.fac.get("damage_glow", Color(1.0, 0.45, 0.12))
 	# R416 (issue 1741): with Wounds V2 on, every wound shader reads the faction's own profile (faction_looks.json "wound")
@@ -1814,12 +1815,29 @@ static func _reaches(aabb: AABB, ents: Array) -> bool:
 	return false
 
 
+# Issue 3019: open (or close) the skin over the ship's heavy Chorus wounds without rebuilding any geometry. The same
+# meshes a rebuild would gather take their damage surfaces with the drawn cutouts plus the wound mouths.
+static func refresh_skin(fx, s) -> void:
+	if s.dead or s.gone or not is_instance_valid(s.root) or not s.root.is_inside_tree() or not is_instance_valid(s._dmg_root):
+		return
+	var mis: Array = []
+	for m in s.meshes:
+		var mi := m as MeshInstance3D
+		if mi == null or not is_instance_valid(mi) or mi.is_queued_for_deletion() or not mi.is_inside_tree():
+			continue
+		var am := mi.mesh as ArrayMesh
+		if am == null or am.get_blend_shape_count() > 0 or is_moving_damage_mesh(s, mi):
+			continue
+		mis.append(mi)
+	_inside_overlay(fx, s, mis, s.get_meta("fx_drawn_ents", []), Color.WHITE)
+
+
 # The actual surface material owns discard and burnt back faces. Overlays cannot
 # remove the opaque skin below them. Work in the damage root frame, including mirrors.
 static func _inside_overlay(fx, s, mis: Array, ents: Array, glow: Color) -> void:
 	if s.dead or (fx != null and fx.compat):
 		return
-	var mouths := _mouth_uniforms(ents)
+	var mouths := _mouth_uniforms(ents, RUPTURE.skin_mouths(s))
 	var wv: Dictionary = wound_of("" if s.get("faction") == null else str(s.get("faction"))) if WOUNDS.v2() else {}
 	var wear_on: bool = "hull_wear" in s
 	var wear_p: Array = s.wear_patches() if wear_on else []
@@ -1877,8 +1895,19 @@ static func _interior_v2(s, mi: MeshInstance3D, si: int, base: Material, frame: 
 	return m
 
 
-static func _mouth_uniforms(ents: Array) -> Dictionary:
+static func _mouth_uniforms(ents: Array, skin: Array = []) -> Dictionary:
 	var out := {"count": 0, "mouths": [], "axes": [], "tangents": [], "shapes": [], "tears": []}
+	# Issue 3019: a heavy Chorus wound's bowl is cut through the skin with the same mouth (rupture.gd skin_mouths).
+	for spec: Array in skin:
+		if int(out["count"]) >= HULL.MOUTHS:
+			break
+		for k in 4:
+			out[["mouths", "axes", "tangents", "shapes"][k]].append(spec[k])
+		out["tears"].append(Vector4.ZERO)
+		out["count"] = int(out["count"]) + 1
+	# Issue 3019 run 2: the first `bowls` mouths are heavy-wound bowls. Inside them the hull cuts every face of its skin and
+	# its built interior down to the cut depth, so no rib, deck or frame stands across the bowl.
+	out["bowls"] = int(out["count"])
 	for e in ents:
 		var E: Ent = e
 		if not E.has_cut():

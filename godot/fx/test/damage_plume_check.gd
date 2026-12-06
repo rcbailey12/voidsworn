@@ -5,6 +5,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const PLUME := preload("res://fx/fx_damage_plume.gd")
+const PILOT := preload("res://fx/layers/pilot.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const LOOK := preload("res://fx/faction_look.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
@@ -279,6 +280,35 @@ func _check_ordnance(weapon: String) -> void:
 	await _end()
 
 
+# Issue 2908 run 7 (Artoo on PR 2979): an unattached split puff goes back to the shared_gas pool with its wider curl
+# and short tip. The next ordinary vent from that pool must get the loop's own curl and tip back. (The pool's give()
+# also clears every uniform to the shader default; an unset value here counts as that default.)
+func _check_pool_reuse() -> void:
+	_setup()
+	var p := Vector3(1.0, 0.0, 2.0)
+	var split = PLUME.puff(fx, "voidsworn", p, Vector3.UP, fx.now, 1.2, 0.5, 1.0)
+	_check(split != null, "pool reuse: the split puff draws")
+	if split != null:
+		var sm := split.material_override as ShaderMaterial
+		sm.set_shader_parameter("loop_curl", PILOT.SPLIT_GAS_CURL)
+		sm.set_shader_parameter("loop_tip", PILOT.SPLIT_GAS_TIP)
+		sm.set_shader_parameter("loop_tip_end", PILOT.SPLIT_GAS_TIP_END)
+		fx.free_picture(weakref(split), int(split.get_meta("pic_gen")))
+		var vent = PLUME.puff(fx, "voidsworn", p, Vector3.UP, fx.now, 1.2, 0.5, 1.0)
+		_check(vent == split, "pool reuse: the vent takes the split puff's pooled card")
+		if vent != null:
+			var vm := vent.material_override as ShaderMaterial
+			var tip = vm.get_shader_parameter("loop_tip")
+			var curl = vm.get_shader_parameter("loop_curl")
+			var tip_end = vm.get_shader_parameter("loop_tip_end")
+			_check(is_equal_approx(PLUME.LOOP_TIP if tip == null else float(tip), PLUME.LOOP_TIP)
+				and is_equal_approx(PLUME.LOOP_TIP_END if tip_end == null else float(tip_end), PLUME.LOOP_TIP_END)
+				and is_equal_approx(PLUME.LOOP_CURL if curl == null else float(curl), PLUME.LOOP_CURL),
+				"pool reuse: a vent after a split puff gets the loop's own tip %.2f and curl %.2f back (tip %s, curl %s)"
+				% [PLUME.LOOP_TIP, PLUME.LOOP_CURL, str(vm.get_shader_parameter("loop_tip")), str(vm.get_shader_parameter("loop_curl"))])
+	await _end()
+
+
 func _end() -> void:
 	fx.release()
 	world.queue_free()
@@ -290,6 +320,7 @@ func _run() -> void:
 	for faction in FACTIONS:
 		await _check_wounds(faction)
 	await _check_wing()
+	await _check_pool_reuse()
 	for faction in ["hegemony", "deathless", "chorus", "ithar"]:
 		await _check_hulk(faction)
 	for faction in ["deathless", "chorus", "ithar"]:

@@ -15,4 +15,4 @@ tools/recipe/paint_guard.py
 tools/blender/kits/shared/contrast_pilot.py
 # data.js entry c_boss: the fields the build reads (tools/recipe/gamedata.py), sorted keys, JSON
 {"cls":"Battle-barge","fac":"corsair","hangar":2,"weapons":[["scatter","P"],["scatter","S"],["htorp","F"],["flak","T"]]}
-# fixture sha256 cd76dba079162d96730b712348abcfa5722a53d2506864f811141f93e8208e9b
+# fixture sha256 9460b84f15abbc08ce3dfbad37e2fcc7816bded72fc5b19403b770a7361fa76d

@@ -1441,6 +1441,10 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 			breaks[-1]["n"] = transverse[i]["n"]
 			breaks[-1]["k"] = k * 0.25
 			breaks[-1]["waves"] = _waves(r, L, L * (0.004 if i == lance_b else 0.012), 3)
+			if s.faction == "chorus" and i != lance_b:
+				# Issue 3019: a Chorus split tears through grown tissue, not along a machined seam plane. Deeper
+				# waves and a fine fourth octave break the flat-plane look of the split edges.
+				breaks[-1]["waves"] = _waves(r, L, L * 0.022, 4)
 			breaks[-1]["cy"] = h.c.y
 			breaks[-1]["cz"] = h.c.z
 			breaks[-1]["hw"] = W * 0.5
@@ -5534,7 +5538,7 @@ static func gas_puff(fx, src, p: Vector3, n: Vector3, at: float, length: float, 
 
 
 # Beat 2's flash lands on the lip of the torn face. If it cannot vent, it keeps a small local puff and real debris.
-static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: Color, cause: String, tl: DeathTimeline, gas_vents: int) -> void:
+static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: Color, cause: String, tl: DeathTimeline, gas_vents: int, joint: Vector3) -> void:
 	var node := node_ref.get_ref() as Node3D
 	if not is_instance_valid(node) or node.is_queued_for_deletion():
 		fx.resolve_death_core(s, false)
@@ -5545,7 +5549,9 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	var capital := tl.tier == "capital"
 	var away_l: Vector3 = (s.get_meta("death_grow", [Vector3.UP])[0] as Vector3)
 	var away_w: Vector3 = (s.xf().basis * away_l).normalized() if away_l.length() > 0.01 else Vector3.UP
-	_core_flash(fx, p, R, 70.0, tint, null, Vector3.ZERO, s, tl.tier, frame, node, away_w)
+	# One light spills across both faces from just inside the open joint. The fire still starts on the lip.
+	var light_at := p + (frame * joint - p).limit_length(float(s.hull.L) * 0.10) if joint.is_finite() else p
+	_core_flash(fx, p, R, 70.0, tint, null, Vector3.ZERO, s, tl.tier, frame, node, away_w, light_at)
 	fx.resolve_death_core(s, true)
 	# Labelled hulls only vent through their open joints. Keep the short body fallback for v1 hulls.
 	var needs_body: bool = gas_vents == 0 and s.hull.destruct_v2.is_empty() and not _sunward_tear(s)
@@ -6292,7 +6298,9 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			local = lip.get_meta("tear_site") if _pilot_surface_death(s) else bc - (lip.get_meta("piece_cen", Vector3.ZERO) as Vector3)
 			_make_frags(fx, s, wreck, job, pieces, n_main, xf, inherited, T, T + tl.core_delay)
 			fx.later(T + tl.core_delay, _throw_frags.bind(fx, s, wreck, plan, weakref(lip), tl))
-		fx.later(T + tl.core_delay, _big_core.bind(fx, s, weakref(lip), local, R, tint, cause, tl, gas_vents))
+		var joint := Vector3.INF
+		if tl.core_delay == 0.0 and not plan.is_empty(): joint = plan["breaks"][_first_crack(s, plan)]["at"]
+		fx.later(T + tl.core_delay, _big_core.bind(fx, s, weakref(lip), local, R, tint, cause, tl, gas_vents, joint))
 		_schedule_secondaries(fx, s, wreck, pieces, seeds, T, tl)
 		return
 	var flash_site := break_origin
@@ -6535,16 +6543,29 @@ static func _rupture_break(fx, s, wet: Dictionary, xf: Transform3D, inherited: V
 			if not rib.is_zero_approx():
 				debris.organic_strut(fx, wet, p.lerp(q, 0.30) + n * L * 0.016, rib,
 					minf(L * 0.14, p.distance_to(q) * 0.52), node)
-			debris.organic_death_throw(fx, wet, paint, root, n, aim, L * 0.038, L * 0.32, face[3],
+			debris.organic_death_throw(fx, wet, paint, root, n, aim, L * (0.05 if i < 2 else 0.038), L * 0.32, face[3],
 				i == 0 or (i == 1 and fx.quality != "low"))
 			if i < 2:
+				# Issue 3019: a short pressurized rupture burst at the break: mist out of each torn face that thins in
+				# under two seconds, with the shard and ichor burst below.
+				# Run 3: a short broken spray of small dark puffs at each torn face, not one card half the ship long (run 2
+				# drew a beige C-arc beside the hull, Neon look r2).
+				# Run 4: run 3's puffs (L * 0.13) barely registered at cam 60 (Neon look r3). Larger, fanned along the torn
+				# face and up across the screen, still a broken umber spray that is gone in about a second and a half.
+				debris.rupture_mist(fx, root, (n * 0.8 + aim * 0.5 + Vector3.UP * 0.3).normalized(), fx.now + 0.02 * i,
+					L * (0.24 if i == 0 else 0.19), 1.3, face[3] + n * L * 0.04, 1.25 if i == 0 else 1.1, tangent)
+				# Run 5: the two split jets were L * 0.34 and 0.27 long, so the bake's round droplets drew as giant dark
+				# balls and an oval pod, plainly round even at cam 60 (Neon look r4). They are now a short wet leak about
+				# the heavy hit's size; the torn chunks and the mist carry the burst.
 				var jet_aim := aim if i == 0 else (n - tangent * 0.44 + Vector3.UP * 0.57).normalized()
-				debris.organic_jet(fx, wet, root, jet_aim, fx.now + 0.055 * i, L * (0.34 if i == 0 else 0.27),
-					1.18 if i == 0 else 0.95, "ichor", node, 0.36 if i == 0 else 0.32)
-			if i == 0 and (faces.size() == 1 or fx.quality != "low"):
+				debris.organic_jet(fx, wet, root, jet_aim, fx.now + 0.055 * i, L * (0.11 if i == 0 else 0.09),
+					0.80 if i == 0 else 0.70, "ichor", node, 0.32 if i == 0 else 0.30)
+			# Run 4: the third, forked jet at the split is gone; its droplets were the soft round orbs on the split lip
+			# (Neon look r3). One leak from each torn face is enough.
+			if i == 0 and faces.size() == 1:
 				var fork := (n * 0.6 - tangent * 0.50 + Vector3.UP * 0.78).normalized()
 				debris.organic_jet(fx, wet, p.lerp(q, 0.17) + fork * L * 0.012, fork, fx.now + 0.115,
-					L * 0.22, 0.82, "ichor", node, 0.38)
+					L * 0.08, 0.66, "ichor", node, 0.32)
 	if faces.size() >= 2:
 		if core != null:
 			var a: Node3D = faces[0][0]
@@ -6577,16 +6598,39 @@ static func _rupture_break(fx, s, wet: Dictionary, xf: Transform3D, inherited: V
 const CORE_LIGHT_REACH := {"small": 26.0, "destroyer": 30.0, "cruiser": 35.0, "capital": 52.0}
 
 
+# Issue 2908 run 6: the glowing scrap must read through the flame: larger motes (about 2 to 3 px at camera 170)
+# and brighter than the orange tongues behind them.
+# Run 7 (Neon on 47609af1): the second burst still barely read at +0.3 s. It is now two sprays, one each way across
+# the tear, each larger and brighter than run 6's single one, so there are about twice the motes through the hold.
+const SPLIT_SPARK_PX := 0.55
+const SPLIT_SPARK_PX_SECOND := 0.62
+const SPLIT_SPARK_POWER := 2.6
+const SPLIT_SPARK_POWER_SECOND := 3.4
+const SPLIT_SPARK_SIDE := 0.55  # how far each second spray leans across the tear
+
+
+static func _split_sparks(fx, src, p: Vector3, dir: Vector3, frame, width: float, life: float, pixels: float,
+		soft: bool, velocity: Vector3, extra := false, power := SPLIT_SPARK_POWER) -> void:
+	var sparks := PILOT.draw(fx, PILOT.HIT, "sparks", p, dir, fx.now, width, life, power, pixels, soft, src, null,
+		velocity, frame, true, true)
+	if sparks == null: return
+	sparks.set_meta("split_extra", extra)
+	var mat := sparks.material_override as ShaderMaterial
+	mat.set_shader_parameter("metal_mote_tint", dcol(src, "spark", FLOOK_W.core(src.faction)))
+	# Sort the glowing scrap over the flame and soot so it stays visible through them.
+	mat.render_priority = 2
+
+
 static func _core_flash(fx, p: Vector3, R: float, px: float, tint: Color, node: Node3D = null, local_p := Vector3.ZERO,
-		src = null, band_override := "", frame = null, wreck: Node3D = null, away := Vector3.UP) -> bool:
+		src = null, band_override := "", frame = null, wreck: Node3D = null, away := Vector3.UP, light_at := Vector3.INF) -> bool:
 	_boom += 1
-	var authored := _core_flash_inner(fx, p, R, px, tint, node, local_p, src, band_override, frame, wreck, away)
+	var authored := _core_flash_inner(fx, p, R, px, tint, node, local_p, src, band_override, frame, wreck, away, light_at)
 	_boom -= 1
 	return authored
 
 
 static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, node: Node3D = null, local_p := Vector3.ZERO,
-		src = null, band_override := "", frame = null, wreck: Node3D = null, away := Vector3.UP) -> bool:
+		src = null, band_override := "", frame = null, wreck: Node3D = null, away := Vector3.UP, light_at := Vector3.INF) -> bool:
 	if is_instance_valid(node): p = node.to_global(local_p)
 	if not p.is_finite() or R <= 0.0: return false
 	if _pilot_surface_death(src) and frame is Transform3D: fx.record_surface_origin(src, "death flash", p, frame)
@@ -6606,12 +6650,15 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 	var impact_maps := PILOT.bindings(PILOT.HIT, "flash") if staged and _sunward_tear(src) else {}
 	var authored := not impact_maps.is_empty() and not PILOT.bindings(PILOT.HIT, "core").is_empty()
 	var impact := Vector3.ZERO
+	var growth := 1.0
 	var allowed: bool
 	if authored:
 		var core = load("res://fx/layers/core.gd")
 		impact = core.sunward_scale(band, src.flagship, 1.0)
+		growth = core.sunward_split_growth(band)
 		# The split, unlike the chain and magazine pops, can use the reserved hero slot.
-		allowed = core.sunward_flash_ok(fx, p, impact.x, float(row[1]), hero or src.death_big)
+		# Book the wider hot core and the original flash together.
+		allowed = core.sunward_flash_ok(fx, p, impact.x * growth * PILOT.IMPACT_FIRE_SHARE, float(row[1]), hero or src.death_big)
 	else:
 		var span: float = load("res://fx/layers/core.gd").death_pixels(band) if staged else px
 		allowed = fx.flash_ok(fx.now, p, span * STAGING_UNITS_PER_PIXEL, span, float(row[1]), hero)
@@ -6666,20 +6713,66 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		mat.set_shader_parameter("fac_smoke", 0.0)
 		flash.set_meta("pilot_kind", PILOT.event(PILOT.HIT)["maps"]["flash"]["kind"])
 		PILOT.set_impact_cells(mat, false)
+		# Issue 2908 run 9: the split flash's tail turns gold over the seam (the +0.1 s streak read milky).
+		mat.set_shader_parameter("impact_flash_warm", 1.0)
 		mat.set_shader_parameter("pic_spin", 0.0)
 		# Calibrate the crop in world space as well as at the pixel floor, before the staged read minimum.
 		var card_px := px * shape.x / divisor
 		mat.set_shader_parameter("staged_impact_scale", impact.x / card_px)
 		var fire_px := impact.x * PILOT.IMPACT_FIRE_SHARE
+		# Issue 2908 run 6: the side lobes sit along the tear (away runs across the beam in the break plane) and inside
+		# the hull's cross section; the gas leaves the gap toward the hull's top. The break plane's normal is the
+		# tell's split axis, in this piece's frame.
+		var cut_normal := Vector3.ZERO
+		var grow: Array = src.get_meta("death_grow", []) if src != null else []
+		if frame is Transform3D and grow.size() >= 4 and grow[3] is Vector3:
+			var piece_frame: Transform3D = frame
+			cut_normal = piece_frame.basis * (grow[3] as Vector3)
 		PILOT.death_fireball(fx, src, p, away, fire_px * STAGING_UNITS_PER_PIXEL, fire_px, soft,
-			frame, wreck, Vector3.ZERO, impact.y, true)
+			frame, wreck, Vector3.ZERO, impact.y, growth, cut_normal, frame, src.hull.box)
+		if fx.quality != "low":
+			var L: float = src.hull.L
+			_split_sparks(fx, src, p, away, frame, L * 0.38 * growth, 0.34, fire_px * SPLIT_SPARK_PX * growth, soft, away * L * 0.14)
+			# Issue 2908 run 5: a second, wider spray of glowing scrap keeps the rupture readable while the flame holds.
+			var side := away.cross(Vector3.UP if absf(away.y) < 0.9 else Vector3.RIGHT).normalized()
+			# Artoo on PR 2979 (087fb659): the delayed burst launches from the wreck's live torn edge, not the place
+			# the cut was when the flame began, so a drifting or turning wreck still sprays from its lip.
+			var wref = weakref(wreck) if is_instance_valid(wreck) else null
+			var inv: Transform3D = wreck.global_transform.affine_inverse() if wref != null else Transform3D.IDENTITY
+			var p_loc := inv * p
+			var frame_loc = (inv * frame) if frame is Transform3D else frame
+			var spray_loc: Array[Vector3] = []
+			for lean_sign in [1.0, -1.0]:
+				spray_loc.append(inv.basis * (away + side * SPLIT_SPARK_SIDE * lean_sign).normalized())
+			fx.later(fx.now + PILOT.SPLIT_SPARK_SECOND, func l_split_scrap() -> void:
+				var at := p
+				var at_frame = frame
+				var g := Transform3D.IDENTITY
+				var live := false
+				if wref != null:
+					var w: Node3D = wref.get_ref()
+					if is_instance_valid(w):
+						g = w.global_transform
+						live = true
+						at = g * p_loc
+						at_frame = (g * frame_loc) if frame_loc is Transform3D else frame
+				for i in spray_loc.size():
+					var dir: Vector3 = (g.basis * spray_loc[i]).normalized() if live \
+						else (away + side * SPLIT_SPARK_SIDE * (1.0 if i == 0 else -1.0)).normalized()
+					_split_sparks(fx, src, at, dir, at_frame, L * 0.44 * growth, 0.36,
+						fire_px * SPLIT_SPARK_PX_SECOND * growth, soft, dir * L * 0.11, true, SPLIT_SPARK_POWER_SECOND))
 		# R518 (issue 2669): no death of any size or faction draws the grey death front ring.
-		# Keep the faction light and its reach. A soft core gives a gentle rise instead of a sharp peak or no light.
+		# Both faces catch the same brief flash. A refused flash gives a gentle lift at the joint instead.
 		var light_col := dcol(src, "light", FLOOK_W.core(src.faction))
+		var light_p := light_at if light_at.is_finite() else p
+		var light_life := minf(life, 0.22)
 		if soft:
-			fx.light(p, fx.now, life, 2.0, light_col, 3, CORE_LIGHT_REACH[band])
+			fx.light(light_p, fx.now, light_life, 2.0, light_col, 3, CORE_LIGHT_REACH[band])
 		else:
-			fx.light(p, fx.now, life, 5.4 if shrink else 9.0, light_col, 0, CORE_LIGHT_REACH[band], true)
+			fx.light(light_p, fx.now, light_life, 5.4 if shrink else 9.0, light_col, 0, CORE_LIGHT_REACH[band], true)
+		if growth > 1.0:
+			# The held flame keeps lighting both faces of the cut, a soft rise and fall, never another flash.
+			fx.light(light_p, fx.now + 0.12, PILOT.SPLIT_FIRE_HOLD - 0.12, 1.6, light_col, 3, CORE_LIGHT_REACH[band])
 		return authored
 	return false
 
