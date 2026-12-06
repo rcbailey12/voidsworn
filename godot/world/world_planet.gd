@@ -710,7 +710,8 @@ void fragment() {
 				scol = mix(scol, deep * 0.85, eye * 0.6);
 				alb = mix(alb, clamp(scol, vec3(0.0), vec3(0.88)), inside * (kind == 0 ? 0.92 : 0.6));
 				// the pale collar: torn belt cloud whipped round the rim
-				float collar = exp(-pow((sdw - 1.12) / 0.16, 2.0)) * (0.55 + 0.45 * curl);
+				float cr = (sdw - 1.12) / 0.16;
+				float collar = exp(-(cr * cr)) * (0.55 + 0.45 * curl);
 				alb = mix(alb, mix(cc, vec3(0.9, 0.88, 0.84), 0.4), collar * 0.55);
 				// the wake: eddies trailing downstream along the band, fading with distance
 				float down = smoothstep(0.6, 1.4, sq.x) * (1.0 - smoothstep(1.4, 2.6, sq.x)) * (1.0 - smoothstep(0.3, 0.9, abs(sq.y)));
