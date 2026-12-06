@@ -46,7 +46,9 @@ rem Issue 3095 follow-up: with no GPU job-count ceiling the declared VRAM need i
 rem 4 GiB per 4096 squared (8192 = 16, capped at 14 on the 16 GB card) unless the caller already set PC_GPU_VRAM_GB.
 set "BAKE_OLD_VRAM=%PC_GPU_VRAM_GB%"
 set /a BAKE_RES_N=BAKE_RES 2>nul
-set /a BAKE_VRAM=(4*BAKE_RES_N/4096*BAKE_RES_N+4095)/4096
+rem Round once at the end (Artoo on PR 3109): in units of 64 px, 4 GiB at 64x64 units is 4096 px; ceil(4*R*R/4096).
+set /a BAKE_RES_U=(BAKE_RES_N+63)/64
+set /a BAKE_VRAM=(4*BAKE_RES_U*BAKE_RES_U+4095)/4096
 if %BAKE_VRAM% GTR 14 set BAKE_VRAM=14
 if not defined PC_GPU_VRAM_GB if %BAKE_RES_N% GTR 4096 set "PC_GPU_VRAM_GB=%BAKE_VRAM%"
 set "TMO_STEP=recipe 5 paint bake"
