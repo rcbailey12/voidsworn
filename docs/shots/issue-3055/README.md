@@ -53,13 +53,19 @@ this run is a valid abandon result per the issue, or a partial keep with the fol
 ## PC jobs for the Board
 
 1. `tools\pc\jobs\OPUS3055_STAGE_CLOCK.bat <head>`, GPU solo: the 3010 launches twice in one build, stage off
-   (`loadclock_nostage`) then on (`loadclock_stage`), each with `summary.md`, then a `quick:10` soak
-   (`loadclock_stage\soak_soak.jsonl`: nodes, orphans, RAM, VRAM per battle). Pass: stage repeat under 2.0 s, soak flat.
-2. The packaged-exe run, two Quick Battles back to back, as the Board's playtest job does.
-3. A look at battle 1 vs battle 4 of the same seed (any cam 26 picture pair) to rule out cross-battle contamination.
+   (`loadclock_nostage`) then on (`loadclock_stage`), each with `summary.md`, then a `quick:10` soak with pictures of
+   battle 1 and battle 4 at camera 170 and 26 (`soak_b1_c26.png`, `soak_b4_c26.png`). `stage_soak_report.js` writes
+   `soak.md` and fails the job unless all ten battles finished on one stage with the last row after the final return
+   (Artoo on PR 3079); nodes, orphans, stager keys, RAM and VRAM per battle are measurements in that file.
+2. `tools\pc\jobs\OPUS3055_EXE.bat <head>`: the usual export, check and bot smoke through `g2_export.bat` with
+   `G2_EXPORT_TO`, into `build\export-3055-<first 8 of the commit>` (never `build\export`), then two Quick battles back
+   to back on that exe with the load clock (`exe\exe.md`). About 7 GB, rebuildable.
+
+Pass for the issue: stage repeat click to first order under 2.0 s, soak flat, battle 4 pictures match battle 1.
 
 ## For graphics jobs 3061 to 3069
 
+The first-draw stager (`render/stage_in.gd`) is kept too; `prune_freed()` drops its keys of freed objects at each reset.
 Effects code that keeps state across a battle must clear it in `fx.reset_encounter()` (godot/fx/fx.gd) or add the key to
 `ENCOUNTER_STATE`; anything made once per stage belongs in `setup()` and is kept. New battle.gd script variables are reset
 from the snapshot automatically; list one in `STAGE_KEEP` only if it must survive between battles.
