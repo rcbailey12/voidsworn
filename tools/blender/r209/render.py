@@ -101,10 +101,10 @@ if not ONLY or 'battle' in ONLY:
     hidden = [o for o in sc.objects if o.type == 'MESH' and o.get('role') == 'interior' and not o.hide_render]
     for o in hidden: o.hide_render = True
     o = battle_view.add_camera(sc, Lw, cls, 'battle'); battle_view.add_light(sc, o, fac)
-    lift = battle_view.look_numbers()['read'].get(fac, [1.0])[0]; undo = battle_view.lift_albedo(sc, lift)
+    lift = battle_view.faction_lift(fac); battle_view.lift_albedo(sc, lift)
     print('[209] battle: faction %s, V2 diffuse lift %.2f' % (fac or 'unknown', lift), flush=True)
     shot('battle')
-    undo()
+    battle_view.lift_albedo(sc, 1.0)
     for o in hidden: o.hide_render = False
     for ob in [ob for ob in sc.objects if ob.type == 'LIGHT']: bpy.data.objects.remove(ob)
     setup()   # the studio light back for the break views

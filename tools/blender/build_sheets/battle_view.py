@@ -8,7 +8,8 @@
 #           camera (look_rim.gd), all read from look.gd, never copied (R490). The battle's sky reflections (world.gd) and
 #           a seeded Hollow Sun direction are not here: Godot look_bench c170 stays the picture that approves a look.
 # The numbers and the projection are plain Python (contrib/opus/tools/battle_view_selftest.py runs them without Blender);
-# only add_camera, add_light and lift_albedo need bpy.
+# only add_camera, add_light and lift_albedo need bpy. Both previews also take the same albedo lift: the faction's V2 diffuse
+# lift (faction_lift), whatever lift a sheet's other views use.
 #   python3 tools/blender/build_sheets/battle_view.py 9.5 Destroyer   -> the camera and the hull's length in screen pixels
 import json, math, os, re, sys
 from pathlib import Path
@@ -19,6 +20,7 @@ import board_size
 ROOT = board_size.ROOT
 SCREEN = (1920, 1080)   # the screen the game is judged at (RULEBOOK 1.2 captures, a4_shots.gd)
 CROP = (640, 360)       # the middle of it, at true pixel size
+LIFT_NODE = 'albedo_lift'
 
 
 def _text(path):
@@ -171,25 +173,28 @@ def add_light(sc, cam_obj, faction=''):
     _sun(sc, 'rim_spec', tuple(-to_light), L['rim_col'], L['rim'] * L['rim_spec'], diffuse=False, shadow=False)
 
 
-def lift_albedo(sc, k):
-    """the game's diffuse lift (look.gd V2 read[0]) on every baked base colour, as a linear multiply; returns the undo"""
-    import bpy
-    added = []
-    if abs(k - 1.0) < 1e-6:
-        return lambda: None
-    for m in bpy.data.materials:
-        if not m.use_nodes: continue
-        nt = m.node_tree; bs = nt.nodes.get('Principled BSDF')
-        if bs is None or not bs.inputs['Base Color'].links: continue
-        src = bs.inputs['Base Color'].links[0].from_socket
-        mul = nt.nodes.new('ShaderNodeMix'); mul.data_type = 'RGBA'; mul.blend_type = 'MULTIPLY'; mul.inputs[0].default_value = 1
-        nt.links.new(src, mul.inputs[6]); mul.inputs[7].default_value = (k, k, k, 1); nt.links.new(mul.outputs[2], bs.inputs['Base Color'])
-        added.append((nt, mul, src, bs))
+def faction_lift(faction):
+    """the game's diffuse lift for a faction's hull (look.gd V2 read[0]); 1.0 for an unknown faction"""
+    return float(look_numbers()['read'].get(faction, [1.0])[0])
 
-    def undo():
-        for nt, mul, src, bs in added:
-            nt.links.new(src, bs.inputs['Base Color']); nt.nodes.remove(mul)
-    return undo
+
+def lift_albedo(sc, k):
+    """multiply every baked hull and parts base colour (materials marked p3_textured) by k in linear light, as the game
+    does. One node per material, named LIFT_NODE: calling it again sets the new factor, so paint_sheet's sheet lift and the
+    battle view's faction lift can never stack, and lift_albedo(sc, 1.0) puts the paint back."""
+    import bpy
+    n = 0
+    for m in bpy.data.materials:
+        if not m.get('p3_textured') or not m.use_nodes: continue
+        nt = m.node_tree; mul = nt.nodes.get(LIFT_NODE)
+        if mul is None:
+            bs = nt.nodes.get('Principled BSDF')
+            if bs is None or not bs.inputs['Base Color'].links: continue
+            src = bs.inputs['Base Color'].links[0].from_socket
+            mul = nt.nodes.new('ShaderNodeMix'); mul.name = LIFT_NODE; mul.data_type = 'RGBA'; mul.blend_type = 'MULTIPLY'
+            mul.inputs[0].default_value = 1; nt.links.new(src, mul.inputs[6]); nt.links.new(mul.outputs[2], bs.inputs['Base Color'])
+        mul.inputs[7].default_value = (k, k, k, 1); n += 1
+    return n
 
 
 if __name__ == '__main__':

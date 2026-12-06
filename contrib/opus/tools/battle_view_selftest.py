@@ -2,7 +2,7 @@
 1. Its camera shows a hull as long on screen as the game's own rule (camera_rig.gd fov and radius, hull_table.gd drawn length)
    for every class, within 3 percent (the real-render check, issue3078/battle_parity_render.py, measured 0 to 2 percent
    against the game's camera rig in Godot).
-2. render.py's battle shot and paint_sheet.py's cam170 both build their camera and light from it, and no Blender script keeps
+2. render.py's battle shot and paint_sheet.py's cam170 both build their camera, light and albedo lift from it, and no Blender script keeps
    the retired 55 degree orthographic studio battle shot.
 3. Its light numbers are read from look.gd, so a look.gd edit reaches both previews."""
 import ast
@@ -43,7 +43,8 @@ for rel in ('tools/blender/r209/render.py', 'tools/blender/build_sheets/paint_sh
     tree = ast.parse((ROOT / rel).read_text(encoding='utf-8'))
     calls[rel] = {f'{c.func.value.id}.{c.func.attr}' for c in ast.walk(tree) if isinstance(c, ast.Call)
                   and isinstance(c.func, ast.Attribute) and isinstance(c.func.value, ast.Name)}
-    for name in ('battle_view.add_camera', 'battle_view.add_light', 'battle_view.scene_ship'):
+    for name in ('battle_view.add_camera', 'battle_view.add_light', 'battle_view.scene_ship', 'battle_view.faction_lift',
+                 'battle_view.lift_albedo'):   # one camera, one light, one faction lift (Artoo on PR 3086)
         check(name in calls[rel], f'{rel} calls {name}')
 old = re.compile(r'ortho\s*=\s*400\s*/\s*180')
 for p in sorted((ROOT / 'tools/blender').rglob('*.py')):
