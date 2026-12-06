@@ -8,7 +8,8 @@
 #          rivets, plate tones, rust, wear), sampled at random points; so the hull reads PAINT_TOP by definition and a part type
 #          painted smoother, or at a lower resolution, reads less
 # A part type more than 25 percent under the hull on any of the four is flagged (R224: flagged on the sheet, fixed in the build).
-# Reported, never a pass bar of its own: the sheet carries the table.
+# Only the lower side counts (R555, Ryan Dec 6 2026, ships.md 4.11): a part may be MORE detailed than its hull, never less, so
+# a part over the hull is never flagged (part_flags). Reported, never a pass bar of its own: the sheet carries the table.
 import math
 import numpy as np
 import bpy
@@ -44,6 +45,20 @@ def _sharp_edges(o):
         if len(e.link_faces) == 2 and e.calc_face_angle(0) > SHARP: n += 1
         elif len(e.link_faces) == 1: n += 1      # an open rim is an edge feature too
     bm.free(); return n
+
+
+def part_flags(out):
+    """R224 with R555: each part type's four densities against the hull's ('<key>_vs_hull' written into its row); a part type
+    under UNDER of the hull is flagged, one at or over the hull never is (the lower side only). Plain Python, so CI tests it."""
+    hull = out.get('hull'); flags = []
+    if not hull:
+        return flags
+    for kind, d in out.items():
+        if kind == 'hull': continue
+        for k in ('tris_per_unit2', 'edges_per_unit2', 'texels_per_unit2', 'paint_detail_share'):
+            ratio = d[k] / max(hull[k], 1e-9); d[k + '_vs_hull'] = round(ratio, 2)
+            if ratio < UNDER: flags.append(f'{kind}: {k} {d[k]} is {ratio:.2f} of the hull\'s {hull[k]}')
+    return flags
 
 
 def measure(scene, hull_albedo, parts_albedo):
@@ -82,13 +97,7 @@ def measure(scene, hull_albedo, parts_albedo):
     bar = float(np.quantile(vals['hull'], 1 - PAINT_TOP)) if 'hull' in vals else 0.0
     for kind, v in vals.items(): out[kind]['paint_detail_share'] = round(float((v > bar).mean()), 3)
     hull = out.get('hull')
-    flags = []
-    if hull:
-        for kind, d in out.items():
-            if kind == 'hull': continue
-            for k in ('tris_per_unit2', 'edges_per_unit2', 'texels_per_unit2', 'paint_detail_share'):
-                ratio = d[k] / max(hull[k], 1e-9); d[k + '_vs_hull'] = round(ratio, 2)
-                if ratio < UNDER: flags.append(f'{kind}: {k} {d[k]} is {ratio:.2f} of the hull\'s {hull[k]}')
+    flags = part_flags(out)
     summary = dict(paint_flags=[f for f in flags if 'texels' in f or 'paint' in f], mesh_flags=[f for f in flags if 'tris' in f or 'edges' in f],
-                   hull=hull, rule='R224: a part type more than 25 percent under the hull is flagged', paint_bar_per_unit=round(bar, 2), paint_top=PAINT_TOP)
+                   hull=hull, rule='R224/R555: a part type more than 25 percent under the hull is flagged; over the hull is fine', paint_bar_per_unit=round(bar, 2), paint_top=PAINT_TOP)
     return dict(summary=summary, types=out)

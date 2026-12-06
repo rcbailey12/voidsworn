@@ -573,8 +573,9 @@ LAMP_STRENGTH = .9          # linear red channel 0.80 x 0.9 = 0.72: lit, under t
 # enforced in the kit (their Never list bans bright light)", never a clean lit window cluster). plating.py cuts them into a few
 # flank plates: each a framed housing in bevelled oily iron, a recess with a dark back wall, and a narrow lens set deep in it.
 # They never line up: sizes, tilt, spacing and colour differ, and some are dead (no light). Each tint below is (sRGB, strength);
-# a lit lens's brightest linear channel times its strength must stay under CAP (well under the running lights' 0.77 and the
-# game's 0.8 glow threshold, so a slit never blooms). slit_material refuses a tint over the cap.
+# a lit lens's brightest linear channel times its strength sits under CAP (well under the running lights' 0.77 and the
+# game's 0.8 glow threshold, so a slit never blooms). R555 (Ryan Dec 6 2026): CAP is a look guide; slit_material warns on a
+# tint over it (slit_warnings) and builds it anyway, never refuses it.
 SLITS = dict(cap=.32, tints=dict(slit_a=((214, 120, 52), .34),     # dim salvage amber
                                  slit_b=((170, 46, 24), .40),      # dull red, an old warship's battle lamp
                                  slit_c=((150, 138, 96), .26)),    # a tired yellow-white work lamp, the dimmest
@@ -589,11 +590,16 @@ def slit_brightness(zone):
     return max(_lin(rgb)) * LIGHT_GAIN * k
 
 
+def slit_warnings(zones=None):
+    """R555: the slit lenses over the SLITS cap, as warning lines for the sheet (a look number, never a fail)"""
+    return [f'WARNING: hullbreakers slit {z} at {slit_brightness(z):.3f} is over the {SLITS["cap"]} brightness guide (R472; judge by eye)'
+            for z in (zones or SLITS['tints']) if slit_brightness(z) > SLITS['cap']]
+
+
 def slit_material(zone):
-    """one salvaged slit lens (SLITS): emissive, dim, under the kit's cap"""
+    """one salvaged slit lens (SLITS): emissive, dim, about the kit's guide (a brighter tint is built, with a warning)"""
     rgb, k = SLITS['tints'][zone]
-    if slit_brightness(zone) > SLITS['cap']:
-        raise SystemExit(f'hullbreakers stack: slit {zone} at {slit_brightness(zone):.3f} is over the brightness cap {SLITS["cap"]} (R472)')
+    for w in slit_warnings([zone]): print('[hullbreakers stack]', w, flush=True)
     m = bpy.data.materials.new(f'p3_{zone}'); m.use_nodes = True
     b = m.node_tree.nodes['Principled BSDF']; col = [c * LIGHT_GAIN for c in _lin(rgb)]
     b.inputs['Base Color'].default_value = (col[0] * .04, col[1] * .04, col[2] * .04, 1); b.inputs['Roughness'].default_value = .5
