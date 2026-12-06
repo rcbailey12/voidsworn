@@ -1441,6 +1441,10 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 			breaks[-1]["n"] = transverse[i]["n"]
 			breaks[-1]["k"] = k * 0.25
 			breaks[-1]["waves"] = _waves(r, L, L * (0.004 if i == lance_b else 0.012), 3)
+			if s.faction == "chorus" and i != lance_b:
+				# Issue 3019: a Chorus split tears through grown tissue, not along a machined seam plane. Deeper
+				# waves and a fine fourth octave break the flat-plane look of the split edges.
+				breaks[-1]["waves"] = _waves(r, L, L * 0.022, 4)
 			breaks[-1]["cy"] = h.c.y
 			breaks[-1]["cz"] = h.c.z
 			breaks[-1]["hw"] = W * 0.5
@@ -6529,6 +6533,10 @@ static func _rupture_break(fx, s, wet: Dictionary, xf: Transform3D, inherited: V
 			debris.organic_death_throw(fx, wet, paint, root, n, aim, L * 0.038, L * 0.32, face[3],
 				i == 0 or (i == 1 and fx.quality != "low"))
 			if i < 2:
+				# Issue 3019: a short pressurized rupture burst at the break: mist out of each torn face that thins in
+				# under two seconds, with the shard and ichor burst below.
+				debris.rupture_mist(fx, root, aim, fx.now + 0.02 * i, L * (0.30 if i == 0 else 0.24), 1.6,
+					face[3] + aim * L * 0.05)
 				var jet_aim := aim if i == 0 else (n - tangent * 0.44 + Vector3.UP * 0.57).normalized()
 				debris.organic_jet(fx, wet, root, jet_aim, fx.now + 0.055 * i, L * (0.34 if i == 0 else 0.27),
 					1.18 if i == 0 else 0.95, "ichor", node, 0.36 if i == 0 else 0.32)

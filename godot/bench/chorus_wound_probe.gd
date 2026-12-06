@@ -1,0 +1,65 @@
+extends SceneTree
+# Issue 3019 cloud probe: one heavy Chorus wound on a stand-in organic capsule hull, Forward+ (lavapipe in the cloud).
+# VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver vulkan
+#   --path godot --script res://bench/chorus_wound_probe.gd -- <out dir>. A direction check only: not the real hull or the game look.
+const FX := preload("res://fx/fx.gd")
+const DEATH := preload("res://fx/fx_death.gd")
+const WEAP := preload("res://fx/fx_weapons.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")
+const WW := preload("res://fx/weapon_weight.gd")
+var out := ""
+
+func _init():
+	out = OS.get_cmdline_user_args()[0]
+	process_frame.connect(_run, CONNECT_ONE_SHOT)
+
+func _shot(name: String) -> void:
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	root.get_viewport().get_texture().get_image().save_png(out + "/" + name + ".png")
+	print("saved ", name)
+
+func _run():
+	OS.set_environment("VS_LAYER_SPLIT", "all")
+	LAYERS.reset()
+	root.size = Vector2i(1280, 720)
+	var world := Node3D.new(); root.add_child(world)
+	var env := WorldEnvironment.new(); env.environment = Environment.new()
+	env.environment.background_mode = Environment.BG_COLOR
+	env.environment.background_color = Color(0.01, 0.012, 0.02)
+	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.environment.ambient_light_color = Color(0.25, 0.27, 0.32)
+	env.environment.tonemap_mode = Environment.TONE_MAPPER_ACES
+	world.add_child(env)
+	var sun := DirectionalLight3D.new(); sun.light_energy = 2.6
+	sun.rotation_degrees = Vector3(-38, 35, 0); world.add_child(sun)
+	var fx := FX.new(); fx.manual = true; world.add_child(fx); fx.setup({"quality": "high", "shake": 0.0})
+	var holder := Node3D.new(); world.add_child(holder)
+	var model := MeshInstance3D.new()
+	var cap := CapsuleMesh.new(); cap.radius = 3.0; cap.height = 18.0; cap.radial_segments = 96; cap.rings = 48
+	var am := ArrayMesh.new(); am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, cap.get_mesh_arrays())
+	model.mesh = am
+	model.rotation_degrees = Vector3(0, 0, 90)
+	var mat := StandardMaterial3D.new(); mat.albedo_color = Color(0.16, 0.10, 0.07); mat.roughness = 0.55
+	model.set_surface_override_material(0, mat)
+	holder.add_child(model)
+	fx.add_ship("T", holder, {"faction": "chorus", "cls": "Cruiser", "size": 1.0, "shielded": false, "meshes": [model]})
+	var target = fx.ship("T")
+	var look := DEATH.rupture_palette(target)
+	var cam := Camera3D.new(); world.add_child(cam)
+	cam.fov = 40
+	cam.look_at_from_position(Vector3(4.5, 5.5, 11.0), Vector3(0, 0.4, 2.6))
+	cam.current = true
+	await _shot("0_before")
+	var hit := {"lp": Vector3(0, 0, 3), "ln": Vector3.BACK, "p": Vector3(0, 0, 3), "n": Vector3.BACK}
+	var t0: float = fx.now + 0.01
+	WEAP._rupture_hit(fx, target, hit, t0, (Vector3.FORWARD + Vector3.LEFT * 0.3).normalized(), 1.0, "spine", look, WW.Severity.HEAVY, 20.0)
+	var marks := [[0.16, "1_peak"], [0.45, "2_mid"], [1.2, "3_settle"], [2.5, "4_late"]]
+	for m in marks:
+		while fx.now < t0 + float(m[0]):
+			fx.step(1.0 / 60.0)
+			await process_frame
+		await _shot(m[1])
+	cam.look_at_from_position(Vector3(1.2, 2.4, 6.6), Vector3(0, 0, 3))
+	await _shot("5_close")
+	quit()

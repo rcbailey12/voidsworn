@@ -14,6 +14,10 @@ const CHITIN_KIT := "res://fx/munition_bodies/chorus_bolt.glb"
 const CHITIN_PART := "chorus_bolt_spur_chitin"
 const SCUTE_PART := "chorus_bolt_body_chitin"
 const MAX_HULL_POCKETS := 4
+# Issue 3019: the heavy wound's mouth radius as a share of its grid side, and the bowl and rim as shares of that radius.
+const MOUTH_SHARE := 0.28
+const BOWL_DEPTH := 0.55
+const RIM_HEIGHT := 0.10
 
 # The same flesh ramp on the wound, flying tissue and split faces. Pigments are linear.
 const TISSUE := """
@@ -164,20 +168,33 @@ uniform vec3 scute;
 uniform float patch_seed;
 
 #ifdef GASH
-uniform float relief = 0.1;
+// Issue 3019: the heavy wound is a bowl cut into the carapace, not a lump laid on it. The hull's own damage
+// shader discards its skin inside the same mouth (fx_hull fx_mouth_edge, shape 0, the same radius and phases),
+// so the ship's own skin is the lip and this grid is the floor and torn rim below and around it.
+uniform vec4 mouth_shape = vec4(1.0, 0.0, 0.0, 0.0);   // mouth radius in local units, then the hull's three phases
+uniform float bowl_depth = 0.4;
+uniform float rim_height = 0.04;
 uniform vec4 rupture_depth_plane;
 uniform vec3 pocket_ichor;
 varying vec3 pocket_p;
-// Distance from the torn inner edge, the individual scute's crest, and distance from its outer edge.
-vec3 contact_profile(vec2 uv) {
-	vec2 q = (uv * 2.0 - 1.0) * vec2(1.0, 1.08);
-	float r = length(q);
-	float a = r > 0.0001 ? atan(q.y, q.x) : 0.0;
-	float tooth = 1.0 - abs(fract(a * (6.0 / TAU) + patch_seed + 0.14 * sin(3.0 * a)) * 2.0 - 1.0);
-	float mouth = 0.64 + 0.10 * sin(3.0 * a + patch_seed) + 0.045 * sin(11.0 * a - patch_seed);
-	float bank = r - mouth + 0.11 * tooth;
-	float silhouette = bank - mix(0.04, 0.23, tooth);
-	return vec3(bank, tooth, silhouette);
+varying float pocket_r;
+varying float pocket_depth;
+float mouth_radius(vec2 q) {
+	float a = length(q) > 0.00001 ? atan(q.y, q.x) : 0.0;
+	return mouth_shape.x * (1.0 + 0.16 * sin(3.0 * a + mouth_shape.y) + 0.09 * sin(5.0 * a + mouth_shape.z)
+		+ 0.05 * sin(9.0 * a + mouth_shape.w));
+}
+// Broken scute plates round the rim: smooth lobes in angle, never a sawtooth crease.
+float rim_tooth(vec2 q) {
+	float a = length(q) > 0.00001 ? atan(q.y, q.x) : 0.0;
+	return 0.5 + 0.36 * sin(7.0 * a + patch_seed) + 0.10 * sin(13.0 * a - 1.7 * patch_seed);
+}
+// Height off the skin: a raised torn rim at the mouth that falls into a rounded floor below the carapace.
+float wound_height(vec2 q) {
+	float rr = length(q) / max(mouth_radius(q), 0.0001);
+	float floor_k = 1.0 - smoothstep(0.16, 0.99, rr);
+	float rim = smoothstep(0.80, 1.0, rr) * (1.0 - smoothstep(1.0, 1.22, rr)) * mix(0.55, 1.15, rim_tooth(q));
+	return rim_height * rim - bowl_depth * floor_k * (2.0 - floor_k);
 }
 """ + INTERIOR_TISSUE + """
 #endif
@@ -185,13 +202,18 @@ vec3 contact_profile(vec2 uv) {
 void vertex() {
 	float age = clamp(scene_t - born, 0.0, lifetime);
 #ifdef GASH
-	vec3 profile = contact_profile(UV);
-	float curl = smoothstep(-0.17, 0.013, profile.x) * (1.0 - smoothstep(0.018, 0.23, profile.x));
-	// Keep the scute roots on the fitted skin. Lift the broken tips around the recessed floor.
-	float tip = curl * (0.22 + 0.78 * profile.y * profile.y);
-	VERTEX.z += tip * relief;
-	// Depth below the mouth in local relief space, independent of the hull's curvature.
-	pocket_p = vec3(UV - vec2(0.5), tip - 0.62 * (1.0 - smoothstep(-0.56, -0.04, profile.x)));
+	// The grid is centred on the contact; local XY is the hull mouth's own tangent frame.
+	vec2 q = VERTEX.xy;
+	float e = mouth_shape.x * 0.05;
+	float h = wound_height(q);
+	vec2 slope = vec2(wound_height(q + vec2(e, 0.0)) - wound_height(q - vec2(e, 0.0)),
+		wound_height(q + vec2(0.0, e)) - wound_height(q - vec2(0.0, e))) / (2.0 * e);
+	VERTEX.z += h;
+	// Smooth normals: the fitted skin normal tilted by the wound's own slope.
+	NORMAL = normalize(NORMAL + vec3(-slope, 0.0));
+	pocket_r = length(q) / max(mouth_radius(q), 0.0001);
+	pocket_depth = clamp(-h / max(bowl_depth, 0.0001), 0.0, 1.0);
+	pocket_p = vec3(q / max(mouth_shape.x, 0.0001), -pocket_depth);
 #endif
 #ifndef LIP
 	// Roll the ribbon about its long axis so it stays legible without moving its root or aim.
@@ -253,11 +275,10 @@ void fragment() {
 	float alpha = body.a;
 	float tone = sqrt(dot(body.rgb, vec3(0.2126, 0.7152, 0.0722)));
 #ifdef GASH
-	vec3 profile = contact_profile(UV);
-	float bank = profile.x;
-	if (profile.z > 0.0 || COLOR.r < 0.48) { discard; }
+	// Ragged outer edge of the torn rim; outside it the hull's own skin shows.
+	if (pocket_r > 1.20 - 0.12 * rim_tooth(pocket_p.xy) || COLOR.r < 0.48) { discard; }
 	alpha = 1.0;
-	edge = smoothstep(-0.40, -0.035, bank);
+	edge = smoothstep(0.55, 0.97, pocket_r);
 #elif defined(LIP)
 	edge = mix(0.36, 0.92, clamp(length((UV - 0.5) * vec2(1.0, 1.35)) * 2.0, 0.0, 1.0));
 #else
@@ -272,27 +293,29 @@ void fragment() {
 	ROUGHNESS = mix(ROUGHNESS + 0.15, 0.25, wet);
 	SPECULAR = mix(0.19, specular_level, wet);
 #ifdef GASH
-	vec3 slope = cross(dFdx(VERTEX), dFdy(VERTEX));
-	if (dot(slope, slope) > 1e-12) {
-		NORMAL = normalize(dot(slope, NORMAL) < 0.0 ? -slope : slope);
-	}
-	float depth = clamp(dot(rupture_depth_plane, vec4(pocket_p, 1.0)), 0.0, 1.0);
-	vec3 strata = tissue_structure(pocket_p * vec3(1.6, 1.6, 0.7));
-	float folds = mix(grain, strata.x, 0.62);
+	float depth = pocket_depth;
+	// The baked lip atlas carries the wet fibre; the code waves only break it up, so no regular stripes.
+	grain = clamp(0.30 + tone * 0.62 + broad * 0.06, 0.0, 1.0);
+	wet = smoothstep(0.38, 0.83, grain);
+	vec3 strata = tissue_structure(pocket_p * vec3(1.1, 1.1, 0.7) + vec3(patch_seed));
+	float folds = mix(grain, strata.x, 0.40);
 	float membrane = edge * (0.46 + 0.32 * strata.z);
-	float pool = depth * strata.z * (1.0 - strata.x) * 0.28;
-	float shell = smoothstep(-0.005, 0.018, bank + 0.024 * broad);
+	// Dark wet ichor pools in the floor's folds.
+	float pool = (1.0 - smoothstep(0.35, 0.85, pocket_r)) * strata.z * (1.0 - strata.x) * 0.55;
+	float shell = smoothstep(0.93, 1.02, pocket_r + 0.03 * broad);
 	float catchlight = smoothstep(0.31, 0.85, folds + membrane * 0.22);
 	vec3 floor_tissue = tissue_albedo(pigment, tissue_edge, membrane * (1.0 - depth * 0.6), folds);
-	floor_tissue = mix(floor_tissue * (1.0 - 0.38 * strata.y), pocket_ichor * 0.55, pool);
+	floor_tissue = mix(floor_tissue * (1.0 - 0.14 * strata.y), pocket_ichor * 0.55, pool);
 	AO = tissue_occlusion(depth, folds);
 	AO_LIGHT_AFFECT = 0.65;
-	float scute_grain = mix(0.69, 1.48, grain) * mix(0.68, 1.12, profile.y);
-	ALBEDO = mix(floor_tissue * mix(0.22, 1.0, AO), scute * scute_grain, shell);
+	// The torn rim is the carapace's own dark horn, darker than intact skin where it broke.
+	float scute_grain = mix(0.55, 0.95, grain) * mix(0.80, 1.05, rim_tooth(pocket_p.xy));
+	ALBEDO = mix(floor_tissue * mix(0.16, 0.85, AO) * mix(1.0, 0.55, depth), scute * scute_grain, shell);
 	float damp = mix(1.0, 0.64, smoothstep(0.27, 1.0, t));
-	ROUGHNESS = mix(mix(0.73, 0.24, membrane * catchlight * damp), mix(0.47, 0.33, wet * damp), shell);
-	SPECULAR = mix(mix(0.095, 0.52, membrane * catchlight * damp), 0.28, shell);
-	NORMAL_MAP_DEPTH = 0.70 * body.a;
+	float wet_floor = max(membrane * catchlight, pool) * damp;
+	ROUGHNESS = mix(mix(0.70, 0.22, wet_floor), mix(0.50, 0.40, wet * damp), shell);
+	SPECULAR = mix(mix(0.10, 0.48, wet_floor), 0.24, shell);
+	NORMAL_MAP_DEPTH = 0.35 * body.a;
 #endif
 #ifndef GASH
 #ifdef LIP
@@ -517,9 +540,13 @@ static func draw(fx, part: String, asset: String, look: Dictionary, p: Vector3, 
 		m.set_shader_parameter("scute", Vector3(scute.r, scute.g, scute.b))
 		m.set_shader_parameter("pocket_ichor", Vector3(fluid.r, fluid.g, fluid.b))
 		m.set_shader_parameter("rupture_depth_plane", Vector4(0, 0, -1.0, 0.32))
-		m.set_shader_parameter("relief", size.y * 0.20)
-		mesh.subdivide_width = 19
-		mesh.subdivide_depth = 19
+		var mouth: Vector4 = seat.get("mouth", Vector4(minf(size.x, size.y) * MOUTH_SHARE, 0.0, 0.0, 0.0))
+		m.set_shader_parameter("mouth_shape", mouth)
+		m.set_shader_parameter("bowl_depth", mouth.x * BOWL_DEPTH)
+		m.set_shader_parameter("rim_height", mouth.x * RIM_HEIGHT)
+		# Fine enough for a smooth bowl wall and rim; the skin seat is one native ray per vertex.
+		mesh.subdivide_width = 47
+		mesh.subdivide_depth = 47
 	# The moving bakes start at the left edge. The lip is centred on the wound contact.
 	mesh.center_offset.x = 0.0 if centered else size.x * (0.44 if asset == "ichor_jet" else 0.40)
 	var surface: Mesh = _seat_pocket(mesh, seat) if gash else mesh
@@ -527,7 +554,7 @@ static func draw(fx, part: String, asset: String, look: Dictionary, p: Vector3, 
 	if asset != "wound_lip":
 		node.extra_cull_margin += size.y * 0.5
 	elif gash:
-		node.extra_cull_margin += size.y * 0.20
+		node.extra_cull_margin += size.y * 0.30
 	return node
 
 
@@ -536,26 +563,46 @@ static func _seat_pocket(grid: QuadMesh, seat: Dictionary) -> ArrayMesh:
 	# opposing face is not this scute. Unseated edges die out before they can hang over a gap.
 	var arrays := grid.get_mesh_arrays()
 	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
 	var coverage := PackedColorArray()
 	coverage.resize(verts.size())
 	var reach := grid.size.x * 0.38
 	var hull = seat.hull
 	var frame: Transform3D = seat.frame
 	var n := frame.basis.z
+	var to_local := frame.basis.inverse()
 	for i in verts.size():
 		var v := verts[i]
 		var at := frame * v
 		var hit: Dictionary = hull.ray(at + n * reach, -n)
 		var height := 0.0
 		var on_skin := v.length_squared() < 1e-8
+		normals[i] = Vector3.BACK
 		if not hit.is_empty():
 			var offset := n.dot((hit.p as Vector3) - at)
 			if absf(offset) < reach and n.dot(hit.n) > 0.12:
 				height = offset
 				on_skin = true
+				normals[i] = (to_local * (hit.n as Vector3)).normalized()
 		verts[i].z = height
 		coverage[i] = Color(1.0 if on_skin else 0.0, 0.0, 0.0)
+	# Issue 3019: the hull's collision faces are flat. Blur their normals over the grid so the
+	# wound shades smoothly instead of repeating the facets of the analysis mesh.
+	var side := grid.subdivide_width + 2
+	if side * (grid.subdivide_depth + 2) == verts.size():
+		for _pass in 2:
+			var soft := normals.duplicate()
+			for i in verts.size():
+				var x := i % side
+				var y := i / side
+				var sum := Vector3.ZERO
+				for j in [i, i - 1 if x > 0 else i, i + 1 if x < side - 1 else i,
+						i - side if y > 0 else i, i + side if i + side < verts.size() else i]:
+					sum += normals[j]
+				soft[i] = sum.normalized()
+			normals = soft
 	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_COLOR] = coverage
 	var fitted := ArrayMesh.new()
 	fitted.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
@@ -629,6 +676,24 @@ static func queue_pocket(fx, target, contact: Vector3, size: float, fit: Callabl
 	queue[target.get_instance_id()] = weakref(target)
 
 
+# Issue 3019: each fitted heavy wound opens the hull's skin over its bowl, in the hull frame the breach
+# shader uses (centre and radius, outward axis and cut depth, tangent, round shape with the wound's phases).
+static func skin_mouths(target) -> Array:
+	var out := []
+	for pocket: Array in target.get_meta("rupture_pockets", []):
+		var ref := pocket[0] as WeakRef
+		var wound := ref.get_ref() as MeshInstance3D if ref != null else null
+		if wound == null or wound.is_queued_for_deletion() or not wound.has_meta("skin_mouth"):
+			continue
+		out.append(wound.get_meta("skin_mouth"))
+	return out
+
+
+static func cut_skin(fx, target) -> void:
+	if target.has_method("damage_surface"):
+		load("res://fx/fx_breach.gd").refresh_skin(fx, target)
+
+
 static func _fit_pockets(fx) -> void:
 	var queue: Dictionary = fx.dstate.get("rupture_pocket_queue", {})
 	for id in queue.keys():
@@ -646,6 +711,8 @@ static func _fit_pockets(fx) -> void:
 				pockets.remove_at(i)
 			else:
 				pockets[i] = [weakref(wound), pocket[1]]
+			# The hull's own skin opens over the new bowl (and closes over any evicted one).
+			cut_skin(fx, target)
 			break   # one grid upload per hull per FX step, after the contact callbacks have applied the cap
 		if pockets.is_empty() or pockets.back()[0] != null:
 			queue.erase(id)

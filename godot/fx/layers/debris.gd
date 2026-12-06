@@ -241,6 +241,12 @@ static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Ve
 		var reach := size * (2.2 if heavy_hit else 5.4)
 		if organic_jet(fx, look, p + n * size * 0.16, aim, T, reach, life, "ichor", null, width) != null:
 			velocities.append([aim * speed * 0.4, life, look.ichor])
+		if heavy_hit:
+			# Issue 3019: the heavy hit reads at cam 60 and 26 as a pressurized burst: a second, shorter fork of
+			# dark ichor and a brief mist from the baked gas volume that thins and is gone in about a second (R529).
+			var fork := (n - along * 0.62 + Vector3.UP * 0.3).normalized()
+			organic_jet(fx, look, p + n * size * 0.12, fork, T + 0.03, reach * 0.8, life * 0.85, "ichor_fork", null, 0.38)
+			rupture_mist(fx, p + n * size * 0.25, (n + along * 0.35).normalized(), T, size * 5.5, 1.05, n * size * 1.2)
 	if severity >= 2:
 		parts.append("chitin")
 		if fx.quality != "low":
@@ -265,6 +271,12 @@ static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Ve
 	return velocities
 
 
+# Issue 3019: a short pressurized mist for a Chorus rupture, from the shared baked gas volume in the Chorus wound
+# colour (dark umber, never lime). It rises fast, spreads and thins; nothing lingers (R529).
+static func rupture_mist(fx, p: Vector3, axis: Vector3, T: float, length: float, life: float, drift: Vector3) -> MeshInstance3D:
+	return load("res://fx/fx_damage_plume.gd").puff(fx, "chorus", p, axis, T, length, life, 1.0, drift, 0.72, 0.95)
+
+
 static func organic_death_throw(fx, look: Dictionary, paint: Dictionary, p: Vector3, n: Vector3, axis: Vector3,
 		size: float, speed: float, inherited: Vector3, gristle: bool) -> void:
 	var T: float = fx.now
@@ -272,6 +284,9 @@ static func organic_death_throw(fx, look: Dictionary, paint: Dictionary, p: Vect
 	var parts := ["scute", "tissue", "scute_chip"]
 	if fx.quality != "low":
 		parts.append("tissue")
+	if gristle:
+		# Issue 3019: the main split faces throw a burst of chitin shards, not one or two plates.
+		parts.append_array(["scute_chip", "scute", "scute_chip"] if fx.quality != "low" else ["scute_chip"])
 	if gristle:
 		parts.append("gristle")
 	for i in parts.size():

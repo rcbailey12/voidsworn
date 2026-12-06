@@ -51,10 +51,17 @@ static func _fit_pocket(target, fx, look: Dictionary, local: Vector3, n: Vector3
 	if x.is_zero_approx():
 		x = n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
 	var y := n.cross(x)
-	var seat := {"hull": target.hull, "frame": Transform3D(Basis(x, y, n), local)}
-	var wound := RUPTURE.draw(fx, "heavy_wound", "wound_lip", look, frame * (local + n * size * 0.022),
-		frame.basis * x, frame.basis * y, Vector2(size, size * 0.94), fx.now, 1.1, Vector3.ZERO, null,
+	# Issue 3019: one mouth shape for the bowl and for the hull skin it is cut through.
+	var seed_v := fposmod(local.dot(Vector3(1.73, 3.11, 2.37)), TAU)
+	var mouth := Vector4(size * RUPTURE.MOUTH_SHARE, seed_v, seed_v * 1.7 + 0.9, seed_v * 2.3 + 2.1)
+	var seat := {"hull": target.hull, "frame": Transform3D(Basis(x, y, n), local), "mouth": mouth}
+	var wound := RUPTURE.draw(fx, "heavy_wound", "wound_lip", look, frame * (local + n * size * 0.008),
+		frame.basis * x, frame.basis * y, Vector2(size, size), fx.now, 1.1, Vector3.ZERO, null,
 		Vector2(0, 9), true, seat)
+	if wound != null:
+		wound.set_meta("skin_mouth", [Vector4(local.x, local.y, local.z, mouth.x),
+			Vector4(n.x, n.y, n.z, mouth.x * RUPTURE.BOWL_DEPTH * 1.15), Vector4(x.x, x.y, x.z, 0.0),
+			Vector4(0.0, mouth.y, mouth.z, mouth.w)])
 	RUPTURE.follow_hull(fx, wound, pose)
 	return wound
 

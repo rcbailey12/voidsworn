@@ -119,8 +119,14 @@ func _scan(node: Node, look: Dictionary, active := {}) -> void:
 					_check(mesh != null and mesh.surface_get_array_len(0) > 300
 						and mesh.surface_get_format(0) & Mesh.ARRAY_FORMAT_COLOR != 0,
 						part + " has a fitted skin grid with a coverage mask")
-					_check(scute.is_equal_approx(_rgb(look.chitin)) and float(material.get_shader_parameter("relief")) > 0.0,
-						part + " binds dark chitin and positive curl height")
+					var mouth: Vector4 = material.get_shader_parameter("mouth_shape")
+					_check(scute.is_equal_approx(_rgb(look.chitin)) and mouth.x > 0.0
+						and float(material.get_shader_parameter("bowl_depth")) > 0.4 * mouth.x
+						and float(material.get_shader_parameter("rim_height")) < 0.25 * mouth.x,
+						part + " binds dark chitin and a recessed bowl deeper than its rim (issue 3019)")
+					_check(not material.shader.code.contains("cross(dFdx(VERTEX), dFdy(VERTEX))")
+						and material.shader.code.contains("NORMAL = normalize(NORMAL + vec3(-slope, 0.0))"),
+						part + " shades with smooth normals, not flat facets (issue 3019)")
 					_check(plane.z < 0.0 and plane.w < 0.5 and material.shader.code.contains(RUPTURE.INTERIOR_TISSUE)
 						and (material.get_shader_parameter("pocket_ichor") as Vector3).is_equal_approx(_rgb(look.ichor)),
 						part + " shades the recessed floor with the split's tissue and depth-dependent occlusion")
@@ -222,6 +228,10 @@ func _contact(weapon: String, kind: String, attacker: String, victim: String, hi
 					_check(size.x > target.hull.L * 0.125 and size.x < target.hull.L * 0.205
 						and size.y >= size.x * 0.9 and jet != null
 						and (jet.mesh as QuadMesh).size.x <= size.x * 0.56, tag + " has one compact opening and a short spill")
+					_check(_live_gas(fx) > 0, tag + " vents a brief rupture mist (issue 3019)")
+					var skin := RUPTURE.skin_mouths(target)
+					_check(skin.size() == 1 and (skin[0][0] as Vector4).distance_to(Vector4(contact.p.x, contact.p.y, contact.p.z, (skin[0][0] as Vector4).w)) < 1e-4,
+						tag + " registers the wound bowl's mouth on its hull (issue 3019)")
 				else:
 					_check(false, tag + " has a live heavy wound at the contact")
 			if "ichor" in expected:
@@ -235,6 +245,29 @@ func _contact(weapon: String, kind: String, attacker: String, victim: String, hi
 	elif attacker == "chorus" and victim == "voidsworn":
 		_check(target.has_meta("acid_spots"), "a Chorus weapon still marks metal without ejecting organic matter")
 	await _close()
+
+
+# Issue 3019: the baked gas volume of the heavy hit's mist, still drawn.
+func _live_gas(node: Node) -> int:
+	var count := 0
+	for child in node.get_children():
+		if child is MeshInstance3D and child.get_meta("fx_picture_kind", "") == "gas" and child.visible:
+			count += 1
+		count += _live_gas(child)
+	return count
+
+
+# Issue 3019: some skin surface of the hull carries the wound's mouth in its damage shader.
+func _skin_cut(target) -> bool:
+	for m in target.meshes:
+		var mi := m as MeshInstance3D
+		if mi == null:
+			continue
+		for si in mi.get_surface_override_material_count():
+			var mat := mi.get_surface_override_material(si) as ShaderMaterial
+			if mat != null and int(mat.get_shader_parameter("fx_mouth_count")) >= 1:
+				return true
+	return false
 
 
 func _check_bioplasma_tell(ichor: Color) -> void:
@@ -443,7 +476,7 @@ func _run() -> void:
 				_check(false, "ichor normal atlas loads")
 	var solid := {"shield": 0, "hull": 9, "section": "mid"}
 	var heavy := {"shield": 0, "hull": 29, "section": "mid", "crit": true}
-	var heavy_parts := ["heavy_wound", "ichor", "chitin"]
+	var heavy_parts := ["heavy_wound", "ichor", "ichor_fork", "chitin"]
 	for row in [["battery", "battery"], ["gsentry", "flak"], ["turbo", "battery"], ["nlance", "lance"],
 			["gauss", "gauss"], ["torp", "torp"], ["bioplasma", "bio"], ["tendril", "bio"]]:
 		var attacker := "chorus" if row[1] == "bio" else "voidsworn"
@@ -454,6 +487,7 @@ func _run() -> void:
 	await _contact("", "", "voidsworn", "chorus", {"shield": 4, "hull": 30, "killed": true, "breaking": true},
 		heavy_parts, "all", "low")
 	await _contact("", "", "voidsworn", "chorus", heavy, heavy_parts, "core,debris,scorch")
+	await _check_skin_cut()
 	await _check_pocket_weight()
 	await _check_pocket_budget()
 	await _check_heavy_cut_guard()
@@ -474,6 +508,33 @@ func _run() -> void:
 
 func _rgb(colour: Color) -> Vector3:
 	return Vector3(colour.r, colour.g, colour.b)
+
+
+# Issue 3019: the heavy wound is cut into the carapace. The hull's own skin surface discards inside the same mouth
+# the bowl uses, and closes again when that pocket is evicted.
+func _check_skin_cut() -> void:
+	_mode("all")
+	_ship("T", "chorus", "Cruiser", Vector3.ZERO, false, StandardMaterial3D.new())
+	var target = fx.ship("T")
+	var look := DEATH.rupture_palette(target)
+	_wound_at(target, look, fx.now + 0.01, 0.0, 0.0)
+	await _advance(0.1, look)
+	var skin := RUPTURE.skin_mouths(target)
+	_check(skin.size() == 1 and _skin_cut(target), "a heavy wound opens the hull's own skin over its bowl")
+	if skin.size() == 1:
+		var spec: Array = skin[0]
+		var wound := fx.find_child("Rupture_heavy_wound", false, false) as MeshInstance3D
+		var mouth: Vector4 = wound.material_override.get_shader_parameter("mouth_shape") if wound != null else Vector4.ZERO
+		_check(is_equal_approx((spec[0] as Vector4).w, mouth.x) and (spec[3] as Vector4).x == 0.0
+			and is_equal_approx((spec[3] as Vector4).y, mouth.y) and is_equal_approx((spec[3] as Vector4).w, mouth.w),
+			"the skin cut and the bowl share one mouth radius and shape")
+		_check((spec[1] as Vector4).w > float(wound.material_override.get_shader_parameter("bowl_depth")) if wound != null else false,
+			"the skin cut reaches below the bowl floor")
+	for x in [-7.5, -4.5, 4.5, 7.5]:
+		_wound_at(target, look, fx.now + 0.01, x, 0.0)
+	await _advance(0.2, look)
+	_check(RUPTURE.skin_mouths(target).size() == RUPTURE.MAX_HULL_POCKETS, "evicted pockets close their skin cut")
+	await _close()
 
 
 func _check_pocket_weight() -> void:
