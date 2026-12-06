@@ -280,9 +280,9 @@ func _fire_pixels(mat: ShaderMaterial) -> void:
 				cooling_flame = cooling_flame.lerp(ramp.gradient.sample(1.0) * (1.6 * gain), hot_late)
 				var fire := cooling_flame.lerp(peak_light, hot_open)
 				var tongues := smoothstep(0.075, 0.39, density) * lerpf(0.34, 1.0, ridge)
-				var held := smoothstep(0.14, 0.42, density) * smoothstep(0.22, 0.36, keep)
+				var held := smoothstep(0.14, 0.42, density) * smoothstep(0.26, 0.40, keep)
 				var fire_a := maxf(maxf(lerpf(tongues, held, smoothstep(0.15, 0.24, age_s)), hot_open * 0.9), hot_late * 0.9)
-				var soot_a := smoothstep(0.04, 0.22, density) * smoothstep(0.10, 0.18, age_s) \
+				var soot_a := smoothstep(0.03, 0.16, density) * smoothstep(0.10, 0.18, age_s) \
 					* (1.0 - smoothstep(0.45, life, age_s)) * PILOT.SPLIT_SOOT_ALPHA
 				var cover := fire_a + soot_a * (1.0 - fire_a)
 				var rgb := (fire * fire_a + soot_rgb * (soot_a * (1.0 - fire_a))) / maxf(cover, 0.0001)
