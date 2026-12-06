@@ -444,6 +444,167 @@ func release(wait := true) -> void:
 		HULL.clear_shader_cache()
 
 
+# ---------------------------------------------------------------- issue 3055: the battle stage keeps this fx
+# The battle stage (scenes/battle/battle.gd, "the battle stage") keeps one fx for the session. Between battles it drops
+# everything one battle made: its ships and their background jobs (retired, never waited on, as release does), wrecks,
+# live projectiles, queued effects, event lights, shakes, punches and the dim. It keeps the pools, the materials and
+# shaders (so their pipelines stay built), the light pool, the physics debris stock, the pooled pictures and projectile
+# stock, and the warm state. Live particles are aged out by moving the effect clock past every life.
+const STAGE_CLOCK_SKIP := 600.0   # effect seconds: past the longest particle, picture or trail life
+var _stage_kids := {}             # instance id -> true: the nodes setup made (pools, lights, physics root)
+
+
+# Leaving a battle on the stage: no new jobs, the running ones retired, the ships let go. Their nodes are the battle's.
+func park_encounter() -> void:
+	closed = true
+	cut_abort.cancel()
+	_drop_encounter(0)
+
+
+# What one battle left under this fx, for main to free in slices: effect nodes that are not pools, lights or stock, and
+# wreck pieces under the physics root (the debris stock stays). Live pooled pictures go back to their pool in reset.
+func encounter_nodes() -> Array:
+	var out: Array = []
+	var stock := {}
+	for body in dstate.get("debris", []):
+		if is_instance_valid(body):
+			stock[body.get_instance_id()] = true
+	for bodies in dstate.get("projectile_pool", {}).values():
+		for body in bodies:
+			if is_instance_valid(body):
+				stock[body.get_instance_id()] = true
+	for c in get_children():
+		var id := c.get_instance_id()
+		if _stage_kids.has(id) or stock.has(id) or c.has_meta("pic_key") or c == _dim_veil:
+			continue
+		out.append(c)
+	if is_instance_valid(phys_root):
+		for c in phys_root.get_children():
+			if not stock.has(c.get_instance_id()):
+				out.append(c)
+	return out
+
+
+# The next battle on the stage: the effect clock moves past every live particle, pooled pictures still out come back,
+# and the per-battle state is as setup left it. Call after encounter_nodes are freed (battle.gd reset_encounter).
+func reset_encounter() -> void:
+	_drop_encounter(0)
+	cut_abort = DEATH.CutAbort.new()
+	closed = false
+	if is_instance_valid(camera) and _fov_base > 0.0 and camera is Camera3D:
+		(camera as Camera3D).fov = _fov_base   # a punch cut short by the leave
+	_fov_base = -1.0
+	_fov_set = -1.0
+	now += STAGE_CLOCK_SKIP
+	_speed = 1.0
+	_pause_until = -1.0
+	_pause_left = 0.0
+	_pause_depth = 1.0
+	_death_slow_left = 0.0
+	_death_hurry_until = -1.0
+	kill_slowmo = false
+	_trauma = 0.0
+	_shakes.clear()
+	_pauses.clear()
+	_punches.clear()
+	_kick = 0.0
+	_shake_off = Vector2.ZERO
+	flash_cands.clear()
+	flash_area_log.clear()
+	_flashes = PackedFloat64Array()
+	flash_log = PackedFloat64Array()
+	_refused = PackedFloat64Array()
+	_soft_mem.clear()
+	effect_spawns.clear()
+	surface_origins = null
+	well = Vector3.INF
+	stats = {"volleys": 0, "deaths": 0}
+	installs.clear()
+	prof.clear()
+	_arrival_cuts = 0
+	prep_step = ""
+	prep_clock = {}
+	cut_hold = false
+	prep_running = false
+	_late_watch_after_prep = false
+	for l in _lpool:
+		if is_instance_valid(l):
+			l.light_energy = 0.0
+			l.visible = false
+	var pics = dstate.get("pics")
+	if pics != null:
+		for c in get_children():
+			if c.has_meta("pic_key") and bool(c.get_meta("pic_live", false)):
+				pics.give(c)
+		pics.live = 0
+	for body in dstate.get("debris", []):
+		if is_instance_valid(body) and body is RigidBody3D:
+			(body as RigidBody3D).linear_velocity = Vector3.ZERO
+			(body as RigidBody3D).angular_velocity = Vector3.ZERO
+			(body as RigidBody3D).sleeping = true
+	_set_physics_awake(true)
+
+
+# dstate entries one battle fills (the rest are the session's warm resources: atlases, shaders, stock, pictures)
+const ENCOUNTER_STATE := ["wrecks", "proj", "ptrails", "thorn_proj", "craft_runs", "anchors", "hit_log", "impact_layer_log",
+	"impact_layer_ctx", "pd_puff_ends", "rupture_hull_links", "rupture_links", "rupture_pocket_queue", "power_spent",
+	"power_frame", "heat_pools", "lw_force", "debris_awake", "debris_scan", "debris_speed", "pilot_cards", "volley_serial"]
+
+
+# The battle's ships and jobs, as release() drops them, without freeing the pools or shaders. deadline 0: never waits.
+func _drop_encounter(deadline: int) -> void:
+	var tids: Array = []
+	var keep: Array = []
+	for tid in _death_cut_tasks.keys():
+		if not join_death_cut(tid, deadline):
+			tids.append(tid)
+	_death_cut_tasks.clear()
+	for job in _shield_jobs.values():
+		if worker_ready_before(job["task"], deadline):
+			WorkerThreadPool.wait_for_task_completion(job["task"])
+		else:
+			tids.append(job["task"])
+	_shield_jobs.clear()
+	for id in ships:
+		var sh = ships[id]
+		_clear_thrust_spark_sink(sh.root)
+		sh.cancel_damage()
+		if not sh.wait_damage(self, deadline):
+			tids.append(sh._dmg_task)
+			keep.append(sh._dmg_job)
+			sh._dmg_task = -1
+		for m in ["cut_job", "cut_prev"]:
+			if sh.has_meta(m):
+				keep.append(sh.get_meta(m))
+		for m in ["cut_task", "cut_work", "cut_job", "cut_prev"]:
+			sh.remove_meta(m)
+	if not tids.is_empty():
+		_retire(tids, keep)
+	for w in dstate.get("wrecks", []):
+		for l in w.get("lights", []):
+			l["on"] = false
+	_end_dim()
+	WEAP.release_live_projectiles(self)
+	ships.clear()
+	wrecks.clear()
+	hull_arrays.clear()
+	_damage_templates.clear()
+	_power_templates.clear()
+	shield_poses.clear()
+	shield_keys.clear()
+	_dark_interiors.clear()
+	_wreck_interiors.clear()
+	_piece_builds.clear()
+	_damage_ready.clear()
+	_later.clear()
+	event_paths.clear()
+	_core_at.clear()
+	_lev.clear()
+	_lsrc.clear()
+	for k in ENCOUNTER_STATE:
+		dstate.erase(k)
+
+
 static func _retire(tids: Array, keep: Array) -> void:
 	_retired.append({"tids": tids, "keep": keep})
 	_watch_retired()
@@ -601,6 +762,8 @@ func setup(opts := {}) -> void:
 	_phys_check_ms = 0
 	DEATH.setup_physics(self)
 	notes.append("fx: quality %s, %d lights in the event pool" % [quality, _lpool.size()])
+	for c in get_children():
+		_stage_kids[c.get_instance_id()] = true   # issue 3055: what the battle stage keeps (encounter_nodes)
 
 
 # One Shader per distinct source (materials share it): identical shaders compile once, not once per material.

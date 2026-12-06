@@ -96,6 +96,7 @@ func _quick(n: int) -> void:
 	for i in n:
 		if not await _title_quiet():
 			return
+		_soak_row(i)
 		var qb := _title_button("Quick battle")
 		if qb == null:
 			_fail("no Quick battle button on the title")
@@ -107,6 +108,8 @@ func _quick(n: int) -> void:
 		await _pause(2.0)
 		if is_instance_valid(b) and main.battle == b:
 			b._on_action("to_title", null)
+	if await _title_quiet():
+		_soak_row(n)   # issue 3055: after the last battle too
 
 
 func _campaign() -> void:
@@ -144,3 +147,37 @@ func _campaign() -> void:
 	if await _first_order(LoadClock.count) == null:
 		return
 	await _pause(2.0)
+
+
+# Issue 3055: the 10-battle soak. Before each Quick battle press (the title quiet, the last battle freed or parked), one
+# line of what the process holds: nodes, orphans, objects, resources, RAM and video memory, and the nodes of the title's
+# backdrop battle and of the kept battle stage apart (the backdrop changes faction and map each visit).
+func _soak_row(i: int) -> void:
+	var sc = main.showcase
+	var stage = main.get("stage_battle")
+	var count := func(n) -> int:
+		if n == null or not is_instance_valid(n):
+			return 0
+		return (n as Node).find_children("*", "", true, false).size() + 1
+	var row := {"before_battle": i + 1, "nodes": int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
+		"orphans": int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)),
+		"objects": int(Performance.get_monitor(Performance.OBJECT_COUNT)),
+		"resources": int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)),
+		"ram_mb": snappedf(Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, 0.1),
+		"vram_mb": snappedf(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, 0.1),
+		"tex_mb": snappedf(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0, 0.1),
+		"buf_mb": snappedf(Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED) / 1048576.0, 0.1),
+		"backdrop_nodes": count.call(sc), "stage_nodes": count.call(stage),
+		"stage_battles": int(stage.get("stage_battles")) if stage != null and is_instance_valid(stage) else 0}
+	print("[loadclock] soak %s" % JSON.stringify(row))
+	var f: FileAccess = null
+	var p := LoadClock.path.get_basename() + "_soak.jsonl"
+	if FileAccess.file_exists(p):
+		f = FileAccess.open(p, FileAccess.READ_WRITE)
+		if f != null:
+			f.seek_end()
+	else:
+		f = FileAccess.open(p, FileAccess.WRITE)
+	if f != null:
+		f.store_line(JSON.stringify(row))
+		f.close()

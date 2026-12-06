@@ -341,6 +341,8 @@ func _ready() -> void:
 		tips_off = true
 	if DisplayServer.get_name() != "headless":
 		print("[load] battle scene ready in %d ms%s (%s; made %d ms before its ready: the scene's instancing and its children's ready)" % [(Time.get_ticks_usec() - t_ready) / 1000, " (title backdrop)" if title_backdrop else "", _us_ms(rp), (t_ready - made_us) / 1000])
+	if stage_mode:
+		_stage_snapshot()   # issue 3055: the clean stage, put back by reset_encounter before each later battle
 	if not external:
 		start_default()
 	if args.has("breach-shots"):
@@ -829,6 +831,8 @@ static func _has_station(v: Dictionary) -> bool:
 
 func _begin(a) -> void:
 	var replacing := api != null
+	if stage_mode:
+		stage_battles += 1   # issue 3055: battle 2 and later on the stage may skip the warm-ups it already did
 	_gen += 1   # issue 1433: work still awaiting from the last battle on this node is stale now
 	_clear_comms()
 	_threat_inputs.clear()
@@ -1370,6 +1374,7 @@ var begin_us := {}   # issue 1434 (LOAD9: start to board 1 to 3 s of process ste
 
 
 func _warmup(gen: int) -> void:
+	stage_warm_skipped = false
 	prep_result = []
 	pipe_base = -1
 	pipe_base_surface_mesh = -1
@@ -1436,17 +1441,26 @@ func _warmup(gen: int) -> void:
 			elif not await _prep_finished(gen):
 				return
 	if gfx != null and gfx.has_method("warmup") and render_warmup and not title_backdrop:
-		load_phase = "fx_warmup"
-		# at most 20 s: a warm-up that never returns must never hold the battle (Opus review, Nov 3)
-		var done := [false]
-		var run := func() -> void:
-			await gfx.warmup(cam)
-			done[0] = true
-		run.call()
-		var t0 := Time.get_ticks_msec()
-		while not done[0] and Time.get_ticks_msec() - t0 < 20000:
-			await get_tree().process_frame
-			if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+		stage_warm_skipped = _stage_warm_known()
+		if stage_warm_skipped:
+			# issue 3055: the stage's effects drew every hull of this battle before; nothing new needs warming
+			print("[load] battle stage: effect warm-up skipped (battle %d on the stage, every hull drawn before)" % stage_battles)
+			if LoadClock.on:
+				LoadClock.note("stage_warm_skipped", true)
+		else:
+			load_phase = "fx_warmup"
+			# at most 20 s: a warm-up that never returns must never hold the battle (Opus review, Nov 3)
+			var done := [false]
+			var run := func() -> void:
+				await gfx.warmup(cam)
+				done[0] = true
+			run.call()
+			var t0 := Time.get_ticks_msec()
+			while not done[0] and Time.get_ticks_msec() - t0 < 20000:
+				await get_tree().process_frame
+				if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+			if done[0] and stage_mode:
+				_stage_note_warmed()
 		if arrival_warm != null:
 			arrival_warm.park()
 		load_phase = "wreck_hulk_warm"
@@ -1479,7 +1493,12 @@ func _warmup(gen: int) -> void:
 	await get_tree().process_frame
 	if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	load_phase = "settle"
-	await load("res://main/load_screen.gd").settle(get_tree())
+	# issue 3055: with nothing new warmed on the stage, the cover still waits for a quiet pipeline count, a few frames
+	# instead of half a second (a compile still resets the count and holds the cover as before)
+	if stage_warm_skipped:
+		await load("res://main/load_screen.gd").settle(get_tree(), 4, 0)
+	else:
+		await load("res://main/load_screen.gd").settle(get_tree())
 	if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	load_phase = ""
 	pipe_base = _pipe_count()
@@ -10552,3 +10571,221 @@ func _quit(code := 0) -> void:
 	# issue 1204: every script with a GPU-holding static is on one list (render/static_caches.gd)
 	load("res://render/static_caches.gd").clear_all()
 	get_tree().quit(code)
+
+
+# ---------------------------------------------------------------- issue 3055: the battle stage
+# Neon's performance moonshot, Bet B. main.gd keeps one battle node for the session (stage_mode) and plays each later
+# quick or campaign battle on it: the WorldEnvironment, lights, camera, board node, sound, the effects (their pools,
+# materials, shaders, light pool and warmed stock) and the arrow and path meshes stay; everything one battle made goes.
+# Leaving a battle parks the stage (hidden, switched off, its WorldEnvironment out of the tree so the title's backdrop owns
+# the sky), main frees the battle's nodes in slices behind the title (stage_encounter_nodes), then reset_encounter puts
+# this node's script state back as it was at the end of _ready, so no field of the last battle reaches the next one.
+var stage_mode := false        # set by main before add_child; this node is the session's battle stage
+var stage_parked := false
+var stage_battles := 0         # battles begun on this stage (1: the first, from a fresh scene)
+var _stage_snap := {}          # script variable -> its value at the end of _ready (containers deep-copied)
+var _stage_kids := {}          # instance id -> true: the children _ready made, kept between battles
+# What the stage keeps across reset_encounter, or what main and _begin set again for each battle. The generation counters
+# never go back: a stale await from the last battle must stay stale.
+const STAGE_KEEP := ["_build_gen", "_gen", "_stage_snap", "_stage_kids", "_stage_parts", "stage_mode", "stage_parked", "stage_battles",
+	"made_us", "music", "softlock_s", "live_cpu_trace", "_vp_saved", "stage", "hud", "quitting", "warmed_hulls",
+	"_threat_tid", "_think_tid"]
+var warmed_hulls := {}         # hull key -> true: hulls this stage's effects have drawn (warm-up skip test)
+var stage_warm_skipped := false   # this battle skipped the effect warm-up (the load clock and the bench read it)
+
+
+# The end of _ready on a stage: remember the clean state (no battle has begun yet: main starts it after add_child).
+func _stage_snapshot() -> void:
+	_stage_kids.clear()
+	for c in get_children(true):
+		_stage_kids[c.get_instance_id()] = true
+	_stage_snap.clear()
+	for p in get_property_list():
+		if not (int(p["usage"]) & PROPERTY_USAGE_SCRIPT_VARIABLE):
+			continue
+		var n: String = p["name"]
+		if n in STAGE_KEEP:
+			continue
+		var v = get(n)
+		_stage_snap[n] = v.duplicate(true) if (v is Array or v is Dictionary) else v
+	# the environment, lights and camera as _build_world left them: each battle's look (grade, SSR, fog, the world's sky,
+	# a finale's dawn) changes them, and the next battle must start from the same place a fresh scene does
+	_stage_parts.clear()
+	for o in [env, key_light, fill_light, cam]:
+		if o != null:
+			_stage_parts.append([o, _stage_obj_snap(o)])
+
+
+var _stage_parts: Array = []   # [object, its stored properties at the end of _ready]
+
+
+static func _stage_obj_snap(o: Object) -> Dictionary:
+	var d := {}
+	for p in o.get_property_list():
+		var u := int(p["usage"])
+		if not (u & PROPERTY_USAGE_STORAGE) and not (u & PROPERTY_USAGE_SCRIPT_VARIABLE):
+			continue
+		var n: String = p["name"]
+		if n in ["script", "owner", "scene_file_path", "unique_name_in_owner", "current", "visible", "process_mode", "name"] or n.begins_with("metadata/"):
+			continue
+		var v = o.get(n)
+		d[n] = v.duplicate(true) if (v is Array or v is Dictionary) else v
+	return d
+
+
+static func _stage_obj_restore(o: Object, d: Dictionary) -> void:
+	for n in d:
+		var v = d[n]
+		if typeof(o.get(n)) != typeof(v) and v != null and o.get(n) != null:
+			continue
+		o.set(n, v.duplicate(true) if (v is Array or v is Dictionary) else v)
+
+
+# Leaving a battle on the stage: stop it, hide it and switch it off at once (no frame of it draws behind the title), and
+# take its WorldEnvironment and camera out of the viewport. The nodes go next, in main's slices.
+func park_stage() -> void:
+	stage_parked = true
+	stop_build()
+	_retire()
+	_drop_preload()
+	if _threat_tid >= 0:
+		WorkerThreadPool.wait_for_task_completion(_threat_tid)   # as _exit_tree: a leave drains the threat task
+		_threat_tid = -1
+	_threat_busy = false
+	_join_think()
+	if gfx != null and gfx.has_method("park_encounter"):
+		gfx.park_encounter()   # no new jobs, live ones retired (fx.gd), before the ships go
+	if sfx != null:
+		sfx.stop_all()
+		sfx.ambient_stop()
+	if death_audio != null:
+		death_audio.deaths.clear()
+	if _death_dof and cam != null:
+		cam.set_close_dof(false)
+	if cam != null:
+		cam.current = false
+	if is_instance_valid(_world_environment) and _world_environment.get_parent() == self:
+		remove_child(_world_environment)   # the title's backdrop battle owns the viewport's sky while the stage is parked
+	if not title_backdrop and get_viewport() != null and get_viewport().scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2:
+		restore_render_scale(get_viewport())   # issue 1780: the menu and map after an FSR 2.2 battle (as _exit_tree)
+	visible = false
+	process_mode = Node.PROCESS_MODE_DISABLED
+	if is_instance_valid(hud):
+		hud.hide()
+
+
+# Everything the last battle made, for main to free in slices: every child _ready did not make (ship views, the world,
+# the ghost and previews, the arrival copies) and what the kept nodes hold for one battle (board meshes, the backdrop's
+# and markers' children, the effects' wrecks and leftover effect nodes). Parents come before children.
+func stage_encounter_nodes() -> Array:
+	var out: Array = []
+	for c in get_children(true):
+		if not _stage_kids.has(c.get_instance_id()):
+			out.append(c)
+	for holder in [board, backdrop, marker_root]:
+		if is_instance_valid(holder):
+			out.append_array(holder.get_children())
+	if gfx != null and gfx.has_method("encounter_nodes"):
+		out.append_array(gfx.encounter_nodes())
+	return out
+
+
+# After the slices (or at once, before a battle that comes sooner): the stage as it was at the end of _ready, with a fresh
+# HUD. False when the stage cannot take another battle (it was freed, or a kept part is gone): main makes a fresh scene.
+func reset_encounter() -> bool:
+	for n in stage_encounter_nodes():
+		if is_instance_valid(n):
+			MESH_RETIRE.detach(n)
+			(n as Node).free()   # anything the slices have not reached yet
+	if not (is_instance_valid(board) and is_instance_valid(cam) and is_instance_valid(gfx) and is_instance_valid(_world_environment)):
+		return false
+	if board.has_method("reset_encounter"):
+		board.reset_encounter()
+	fx.clear()
+	gfx.reset_encounter()
+	ShipView.clear_look_cache()   # as _exit_tree: the per-hull look copies are keyed by the last battle's materials
+	# the first-draw stager stays (what it has seen is keyed by shader and material instance, so it never skips a new
+	# one); only its per-load counts start again
+	stage.given = 0
+	stage.waiting_peak = 0
+	stage.late = 0
+	for part in _stage_parts:
+		if is_instance_valid(part[0]):
+			_stage_obj_restore(part[0], part[1])
+	var keep_args := args
+	for n in _stage_snap:
+		var v = _stage_snap[n]
+		set(n, v.duplicate(true) if (v is Array or v is Dictionary) else v)
+	args = keep_args   # main hands each battle its own args (main.gd _battle_node)
+	retiring = false
+	# what main sets per battle starts from a fresh scene's defaults (the snapshot holds the first battle's values)
+	external = true
+	bot = false
+	in_campaign = false
+	can_retreat = false
+	round_save_cb = Callable()
+	# a fresh HUD: it is 2D only and cheap to make, and it carries a lot of one battle's state (plates, floats, log, cards)
+	var old_hud := hud
+	_stage_kids.erase(old_hud.get_instance_id())
+	remove_child(old_hud)
+	old_hud.free()
+	hud = HUD.new()
+	add_child(hud)
+	_stage_kids[hud.get_instance_id()] = true
+	hud.action.connect(_on_action)
+	hud.rescaled.connect(_refresh_ui)
+	hud.rescaled.connect(_frame_planning)
+	_load_opts()
+	return true
+
+
+# The next battle on the stage: back in the tree's drawing and processing, its WorldEnvironment and camera back.
+func unpark_stage() -> void:
+	stage_parked = false
+	if is_instance_valid(_world_environment) and _world_environment.get_parent() == null:
+		add_child(_world_environment)
+		move_child(_world_environment, 0)
+	visible = true
+	process_mode = Node.PROCESS_MODE_INHERIT
+	cam.current = true
+	if not title_backdrop:
+		_apply_quality(str(args.get("quality", "max")))   # the viewport's AA and shadow atlas, as _build_world set them
+	if is_instance_valid(hud):
+		hud.show()
+
+
+# True when this stage was built for these settings: the environment, lights and effect pools follow the Graphics quality
+# (and the AA settings), so a stage made at another quality is replaced by a fresh scene.
+func stage_fits(a: Dictionary) -> bool:
+	for k in ["quality", "nebula_wake", "taa", "battle_aa"]:
+		if str(args.get(k, "")) != str(a.get(k, "")):
+			return false
+	return true
+
+
+# Issue 3055 item 1: battle 2 and later on the stage skip the effect warm-up when every hull of this battle was drawn
+# before by these effects (the effect materials and shaders are the stage's own, so their pipelines are built; a hull is
+# known by its code, faction and quality, the same file and paint). One new hull warms everything as before.
+func _stage_warm_known() -> bool:
+	if not stage_mode or stage_battles < 2 or gfx == null or not bool(gfx.get("warmed")) or args.has("stage-full-warm"):
+		return false
+	for k in _stage_hull_keys():
+		if not warmed_hulls.has(k):
+			return false
+	return true
+
+
+func _stage_hull_keys() -> Array:
+	var out: Array = []
+	for id in gfx.ships:
+		var s = gfx.ships[id]
+		var code := str(s.hull.code) if s.hull != null else ""
+		out.append("%s|%s|%d" % [code, str(s.faction) if "faction" in s else "", (s.meshes as Array).size()])
+	return out
+
+
+func _stage_note_warmed() -> void:
+	if gfx == null:
+		return
+	for k in _stage_hull_keys():
+		warmed_hulls[k] = true

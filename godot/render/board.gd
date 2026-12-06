@@ -432,6 +432,20 @@ func _drop_terrain_loads(wait := true) -> void:
 		SV.retire_build(running, [])
 
 
+# Issue 3055: the battle stage keeps this board between battles. Its meshes go in main's slices (battle.gd
+# stage_encounter_nodes); this drops what the last build still held, as a leave did. The next build makes the rest.
+func reset_encounter() -> void:
+	for station in _station_pending:
+		if is_instance_valid(station):
+			station.free()
+	_station_pending.clear()
+	_drop_terrain_loads(false)
+	wrecks.clear()
+	wreck_hulls.clear()
+	_warm_hulks.clear()
+	planet_pending = false
+
+
 func _exit_tree() -> void:
 	for station in _station_pending:
 		station.free()

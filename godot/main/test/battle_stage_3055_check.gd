@@ -1,0 +1,118 @@
+extends SceneTree
+# Issue 3055 (Neon's moonshot Bet B): one battle stage kept for the session. Plays the same quick battle (seed 1001) on
+# one battle node four times, parking it, freeing its battle's nodes and resetting it in between as main.gd does, and
+# checks that nothing of one battle reaches the next: no ship, world, view, wreck or HUD of the last battle, the effects
+# keep their pools but no ship or job, the environment and lights back as the stage made them, the script state back to
+# a fresh scene's, and the process's node count flat from the second reset on (no node grows battle over battle). Also
+# Map3D's battle release (item 2): its hidden full-screen target drops to 2 x 2 with no MSAA and comes back as it was.
+# Headless: no pipelines or warm-up; the PC load clock (OPUS3010_LOAD_CLOCK.bat) times the real thing.
+
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const BATTLE := preload("res://scenes/battle/battle.tscn")
+const FX := preload("res://fx/fx.gd")
+const SV := preload("res://render/ship_view.gd")
+const MAP3D := preload("res://ui/campaign/map3d.gd")
+
+var failures := 0
+
+
+func _init() -> void:
+	GUARD.arm(self, "battle_stage_3055_check", 600)
+	_run.call_deferred()
+
+
+func _check(ok: bool, why: String) -> void:
+	if not ok:
+		failures += 1
+		printerr("FAIL: " + why)
+
+
+func _load_to_cover(b: Node, k: int) -> bool:
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 300000:
+		if b.get("_deployment_api") != null and b.hud.get("ask_panel") != null:
+			b._on_action("ask", "skip_skill_target")
+		if int(b.get("cover_drop_us")) > 0 and not b.warming:
+			return true
+		if not (b.errors as Array).is_empty():
+			_check(false, "battle %d: %s" % [k, str(b.errors)])
+			return false
+		await process_frame
+	_check(false, "battle %d never finished loading (phase %s)" % [k, b.load_phase])
+	return false
+
+
+func _args_for(k: int) -> Dictionary:
+	return {"seed": "1001", "no-tips": true, "sliced-load": true, "quality": "high", "nebula_wake": "true", "taa": false}
+
+
+func _run() -> void:
+	var b = BATTLE.instantiate()
+	b.stage_mode = OS.get_environment("T_NOSTAGE") == ""
+	b.external = true
+	b.args.merge(_args_for(1), true)
+	root.add_child(b)
+	b.softlock_s = 1.0e9
+	var kids: int = (b._stage_kids as Dictionary).size()
+	var env_bg: int = b.env.background_mode
+	var key_energy: float = b.key_light.light_energy
+	var nodes_after_reset: Array = []
+	var fx_kids: int = b.gfx.get_child_count()
+	for k in range(1, 5):
+		b.start_default()
+		if not await _load_to_cover(b, k):
+			break
+		_check(int(b.stage_battles) == k, "battle %d is battle %d on the stage" % [k, int(b.stage_battles)])
+		var ships: int = (b.gfx.ships as Dictionary).size()
+		_check(ships >= 6, "battle %d has its ships in the effects (%d)" % [k, ships])
+		_check(b.world != null and (b.views as Dictionary).size() == ships, "battle %d has its world and ship views" % k)
+		var old_hud = b.hud
+		var old_api = b.api
+		# leave the battle as main.gd does: park, free the battle's nodes (main does it in slices), reset
+		b.park_stage()
+		_check(not b.visible and not b.can_process(), "battle %d: the parked stage is hidden and off" % k)
+		_check(not b._world_environment.is_inside_tree() and not b.cam.current, "battle %d: the parked stage gives up the sky and the camera" % k)
+		for n in b.stage_encounter_nodes():
+			if is_instance_valid(n):
+				(n as Node).free()
+		_check(b.reset_encounter(), "battle %d: the stage resets" % k)
+		_check((b.gfx.ships as Dictionary).is_empty() and (b.gfx.wrecks as Array).is_empty(), "battle %d: no ship or wreck left in the effects" % k)
+		_check(b.gfx.get_child_count() <= fx_kids + 64, "battle %d: the effects hold only their pools, lights and stock (%d children, %d at setup)" % [k, b.gfx.get_child_count(), fx_kids])
+		_check(b.world == null and (b.views as Dictionary).is_empty() and b.api == null, "battle %d: no world, ship view or rules left" % k)
+		# the WorldEnvironment is out of the tree while the stage is parked
+		_check(b.get_children(true).size() == kids - 1, "battle %d: only the stage's own %d children left (%d)" % [k, kids - 1, b.get_children(true).size()])
+		_check(b.board.get_child_count() == 0 and b.marker_root.get_child_count() == 0, "battle %d: the board and markers are empty" % k)
+		_check(b.hud != old_hud and is_instance_valid(b.hud) and not is_instance_valid(old_hud), "battle %d: a fresh HUD" % k)
+		_check(old_api != null and b.result.is_empty() and not b.ended and not b.retiring and (b.batches as Array).is_empty(), "battle %d: the script state is a fresh scene's" % k)
+		_check(b.env.background_mode == env_bg and is_equal_approx(b.key_light.light_energy, key_energy), "battle %d: environment and key light as the stage made them" % k)
+		await process_frame
+		await process_frame
+		nodes_after_reset.append(int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)))
+		b.args = _args_for(k + 1)
+		b.unpark_stage()
+		_check(b.visible and b.can_process() and b._world_environment.is_inside_tree() and b.cam.current, "battle %d: the stage is back for the next battle" % k)
+	print("battle_stage_3055_check: nodes after each reset %s" % str(nodes_after_reset))
+	if nodes_after_reset.size() >= 3:
+		_check(int(nodes_after_reset[-1]) <= int(nodes_after_reset[1]), "the node count does not grow battle over battle (%s)" % str(nodes_after_reset))
+	b.queue_free()
+	await process_frame
+	var tw := Time.get_ticks_msec()
+	while (FX.retired_count() > 0 or SV.retired_build_count() > 0) and Time.get_ticks_msec() - tw < 20000:
+		await process_frame
+	_map3d_release()
+	print("battle_stage_3055_check: %s" % ("PASS" if failures == 0 else "FAIL (%d)" % failures))
+	quit(0 if failures == 0 else 1)
+
+
+func _map3d_release() -> void:
+	var m = MAP3D.new()
+	root.add_child(m)
+	m.quality = "high"
+	m._apply_quality()
+	m.release_for_battle()
+	_check(m.vp.size == Vector2i(2, 2) and m.vp.msaa_3d == Viewport.MSAA_DISABLED and m.vp.positional_shadow_atlas_size == 0
+		and m.vp.render_target_update_mode == SubViewport.UPDATE_DISABLED, "Map3D drops its full-screen target for a battle")
+	m.restore_after_battle()
+	_check(m.vpc.stretch and m.vp.msaa_3d == Viewport.MSAA_4X and m.vp.positional_shadow_atlas_size == 4096
+		and not m.released_for_battle(), "Map3D's target comes back as it was")
+	m.free()
