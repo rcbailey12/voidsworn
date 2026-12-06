@@ -38,11 +38,16 @@ static func rupture_lip(fx, look: Dictionary, p: Vector3, n: Vector3, dir: Vecto
 
 static func rupture_pocket(fx, target, look: Dictionary, local: Vector3, n: Vector3, dir: Vector3,
 		size: float, pose_of: Callable) -> void:
-	RUPTURE.queue_pocket(fx, target, local, size, _fit_pocket.bind(fx, look, local, n, dir, size, pose_of))
+	# Issue 3019 run 6 (Artoo on PR 3045): each heavy wound on a ship gets the next hit id. Its detail and its skin's cracks
+	# are seeded by that id with the place, so two hits on one spot differ, and the same battle replayed matches.
+	var hit_id := int(target.get_meta("rupture_wound_seq", 0)) + 1 if target is Object else 1
+	if target is Object:
+		target.set_meta("rupture_wound_seq", hit_id)
+	RUPTURE.queue_pocket(fx, target, local, size, _fit_pocket.bind(fx, look, local, n, dir, size, pose_of, hit_id))
 
 
 static func _fit_pocket(target, fx, look: Dictionary, local: Vector3, n: Vector3, dir: Vector3,
-		size: float, pose_of: Callable) -> MeshInstance3D:
+		size: float, pose_of: Callable, hit_id := 0) -> MeshInstance3D:
 	var pose := pose_of.bind(target)
 	var frame: Transform3D = pose.call()
 	if not frame.is_finite():
@@ -52,8 +57,9 @@ static func _fit_pocket(target, fx, look: Dictionary, local: Vector3, n: Vector3
 		x = n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
 	var y := n.cross(x)
 	# Issue 3019: one mouth shape for the bowl and for the hull skin it is cut through.
-	var seed_v := fposmod(local.dot(Vector3(1.73, 3.11, 2.37)), TAU)
-	var variant := wound_variant(local)
+	# The bowl and the hull's skin cut share this one mouth (radius and phases), so they stay in step.
+	var seed_v := fposmod(local.dot(Vector3(1.73, 3.11, 2.37)) + float(hit_id) * 2.39996, TAU)
+	var variant := wound_variant(local, hit_id)
 	var mouth := Vector4(size * RUPTURE.MOUTH_SHARE * float(variant.size), seed_v, seed_v * 1.7 + 0.9, seed_v * 2.3 + 2.1)
 	var seat := {"hull": target.hull, "frame": Transform3D(Basis(x, y, n), local), "mouth": mouth, "variant": variant}
 	var wound := RUPTURE.draw(fx, "heavy_wound", "wound_lip", look, frame * (local + n * size * 0.008),
@@ -71,12 +77,12 @@ static func _fit_pocket(target, fx, look: Dictionary, local: Vector3, n: Vector3
 	return wound
 
 
-# Issue 3019 run 6: no two heavy wounds alike (Ryan Dec 6). Seeded by the hit's place on the hull, so a replay matches:
+# Issue 3019 run 6: no two heavy wounds alike (Ryan Dec 6). Seeded by the hit id and its place on the hull, so a replay matches:
 # the mouth's size, the bowl's depth, how far the torn lip curls, the muscle bundles, the sacs and the torn sinew strands.
 # The outline keeps run 5's shape (Ryan: "the wound shape is right"); its lobes already turn with the hit's phases.
-static func wound_variant(local: Vector3) -> Dictionary:
+static func wound_variant(local: Vector3, hit_id := 0) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(Vector3i(roundi(local.x * 97.0), roundi(local.y * 97.0), roundi(local.z * 97.0)))
+	rng.seed = hash([hit_id, Vector3i(roundi(local.x * 97.0), roundi(local.y * 97.0), roundi(local.z * 97.0))])
 	var strands := []
 	var intact := rng.randi_range(1, 3)
 	var torn := rng.randi_range(0, 2)

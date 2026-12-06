@@ -613,11 +613,33 @@ func _check_skin_cut() -> void:
 		seen[key] = true
 	_check(live >= 3 and seen.size() == live,
 		"each heavy wound gets its own size, depth and lip curl (issue 3019 run 6)")
-	var v1 := SCORCH.wound_variant(Vector3(1.0, 0.2, 0.5))
-	_check(v1.hash() == SCORCH.wound_variant(Vector3(1.0, 0.2, 0.5)).hash()
-		and v1.hash() != SCORCH.wound_variant(Vector3(-2.0, 0.4, 0.5)).hash(),
-		"a wound's variation is seeded by where it hit, so a replay matches (issue 3019 run 6)")
+	var v1 := SCORCH.wound_variant(Vector3(1.0, 0.2, 0.5), 3)
+	_check(v1.hash() == SCORCH.wound_variant(Vector3(1.0, 0.2, 0.5), 3).hash()
+		and v1.hash() != SCORCH.wound_variant(Vector3(1.0, 0.2, 0.5), 4).hash()
+		and v1.hash() != SCORCH.wound_variant(Vector3(-2.0, 0.4, 0.5), 3).hash(),
+		"a wound's variation is seeded by its hit id and place, so a replay matches (issue 3019 run 6)")
 	_check(RUPTURE.skin_mouths(target).size() == RUPTURE.MAX_HULL_POCKETS, "evicted pockets close their skin cut")
+	await _close()
+	# Run 6 (Artoo on PR 3045): two hits on one spot are different wounds: the second replaces the first with its own
+	# detail and crack seed, and the bowl and the skin cut still share one mouth.
+	_mode("all")
+	_ship("T", "chorus", "Cruiser", Vector3.ZERO, false, StandardMaterial3D.new())
+	target = fx.ship("T")
+	var firsts := []
+	for k in 2:
+		_wound_at(target, look, fx.now + 0.01, 0.0, 0.0)
+		await _advance(0.1, look)
+		var spec: Array = RUPTURE.skin_mouths(target)[0] if RUPTURE.skin_mouths(target).size() == 1 else []
+		var bowl: MeshInstance3D = null
+		for node in fx.get_children():
+			if node is MeshInstance3D and node.get_meta("rupture_part", "") == "heavy_wound" and not node.is_queued_for_deletion():
+				bowl = node
+		var mouth: Vector4 = bowl.material_override.get_shader_parameter("mouth_shape") if bowl != null else Vector4.ZERO
+		firsts.append([mouth, spec])
+	var same_spot_ok: bool = (firsts[0][1] as Array).size() == 4 and (firsts[1][1] as Array).size() == 4 \
+		and not is_equal_approx((firsts[0][0] as Vector4).y, (firsts[1][0] as Vector4).y) \
+		and is_equal_approx(((firsts[1][1] as Array)[3] as Vector4).y, (firsts[1][0] as Vector4).y)
+	_check(same_spot_ok, "two hits on one spot get different detail and cracks, the bowl and skin cut in step (issue 3019 run 6)")
 	await _close()
 	# Safe mode cannot open the skin (Artoo on PR 3023): it keeps the visible surface lip, not a hidden floor.
 	_mode("all")
