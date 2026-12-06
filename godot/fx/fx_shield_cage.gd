@@ -120,7 +120,8 @@ static func smooth_field(field: PackedFloat32Array, size: Vector3i, stride: Vect
 			var swap := field
 			field = tmp
 			tmp = swap
-	# GDScript packed arrays are copy-on-write values: after an odd number of swaps the result sits in the other buffer
+	# Packed arrays are passed by reference and `field` is the caller's array; the swaps only rebind the local names, so
+	# after an odd number of swaps the caller's buffer is `tmp`, and the blurred result is copied into it
 	if BLUR_PASSES * 3 % 2 == 1:
 		for i in field.size():
 			tmp[i] = field[i]

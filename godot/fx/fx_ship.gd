@@ -124,6 +124,7 @@ var _hits = PackedVector4Array()
 var _hitw = PackedVector4Array()
 var _hitk = PackedFloat32Array()   # issue 3061: shield left at each hit (the cage ripple tightens and heats as it drops)
 var _cage: bool = CAGE.on()        # issue 3061: this ship draws the cage (the game look); false: the old fitted shell
+var _rest_edge := false              # issue 3061: VS_SHIELD_REST=edge, read once when the shield is built
 var _rest_shown := 0.0              # issue 3061, dev only (VS_SHIELD_REST=edge): the hover or selection edge written
 var _shield_until = -1.0
 # Issue 1446 (R246): the sides the rules route shield power to (struck this round; they catch more and drain the pool
@@ -779,7 +780,7 @@ func update(fx, dt: float) -> void:
 		var resting := false
 		if not _cage:
 			resting = _route_on != Vector4.ZERO and not dead and not gone
-		elif CAGE.rest_edge():
+		elif _rest_edge:
 			resting = _rest_edge_step()
 		_shield_mi.visible = fx.now < _shield_until or fx.now < _ion_until or resting
 
@@ -977,6 +978,7 @@ func _build_shield(fx) -> void:
 		shape = str(ProjectSettings.get_setting("rendering/effects/shield_shape", "fitted"))
 	# Issue 3061 (R554): the cage replaces the tight fitted shell and its shader; VS_SHIELD_LOOK=fitted is the control.
 	_cage = CAGE.on()
+	_rest_edge = _cage and CAGE.rest_edge()
 	var skin: Mesh = _shield_skin(fx) if shape == "fitted" else sph
 	if skin == null:
 		skin = sph
