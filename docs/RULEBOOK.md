@@ -813,7 +813,7 @@ workflows, pins main once and produces all job and skip decisions. A conflict wi
 proof of an exact open PR head outside main, the Godot jobs are skipped and `All checks` fails (R466). Issue 3050 (Duet's
 Dec 6 queue audit): `checks.yml` does not run on `claude/` pushes, because a worker's `claude/` push usually has no PR and
 the Board moves the job branch to that commit, which runs the real checks. Opening a PR from a `claude/` branch, or pushing to
-one, starts `checks.yml` for its head with base main (`claude_pr_checks.yml`); until that run reports, the required
+one, starts `checks.yml` for its head with base main (`claude_pr_checks.yml`, on `pull_request`: GitHub blocks `pull_request_target` on public repos by default); until that run reports, the required
 `All checks` shows as expected, never as passed (a skipped job would count as passing, Artoo on PR 3052). A thread that
 pushes a `claude/` branch with an open PR does not start checks by hand. A branch whose own copy of `checks.yml` or `auto_pr.yml` differs from pinned main,
 where the branch did not change that file itself, fails "Take main first" (R552): a push runs the branch's own workflow copy, and #2975,

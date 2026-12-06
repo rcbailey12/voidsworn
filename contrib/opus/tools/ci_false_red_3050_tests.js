@@ -184,7 +184,8 @@ async function replays() {
   assert.equal(routes('claude/project-thread-x').checks, true, 'a dispatched claude/ run is still a checks branch');
   assert.match(checks, /^ {2}workflow_dispatch:\n {4}inputs:\n {6}base:/m);
   const start = workflow('claude_pr_checks.yml');
-  assert.match(start, /^ {2}pull_request_target:\n {4}types: \[opened, reopened, synchronize\]/m);
+  assert.match(start, /^ {2}pull_request:\n {4}types: \[opened, reopened, synchronize\]/m);
+  assert.doesNotMatch(start, /^ {2}pull_request_target:/m, 'GitHub blocks pull_request_target on public repos (PR 3071 startup failure)');
   assert.match(start, /startsWith\(github\.event\.pull_request\.head\.ref, 'claude\/'\) && github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
   assert.doesNotMatch(start, /actions\/checkout/, 'never checks out PR code');
   assert.doesNotMatch(runBlock(start, 'Start checks.yml for the PR head', 10), /\$\{\{/, 'PR values reach the shell through env only');
