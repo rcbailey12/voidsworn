@@ -1880,7 +1880,21 @@ static func _cut_key(inputs: Dictionary) -> Dictionary:
 				faces.append(_key_surf(f))
 			labels["faces"] = faces
 		key["labels"] = labels
+	# Which surfaces share a material (Artoo on PR 3049): the kept pieces name materials by their place in _cut_mats, so
+	# two inputs match only when their surfaces share materials the same way, whatever the materials themselves are.
+	var mats := _cut_mats(inputs)
+	var pattern := PackedInt32Array()
+	for sd: Dictionary in inputs["surfs"]:
+		pattern.append(mats.find(sd["mat"]))
+	if _faces_in(inputs) is Array:
+		for f: Dictionary in _faces_in(inputs):
+			pattern.append(mats.find(f["mat"]))
+	key["mat_pattern"] = pattern
 	return key
+
+
+static func _faces_in(inputs: Dictionary) -> Variant:
+	return (inputs.get("labels", {}) as Dictionary).get("faces")
 
 
 # A surface without its material, its pose snapped to a ten-thousandth: the same hull settled in another battle reads
@@ -1912,7 +1926,9 @@ static func _swap_piece_mats(pieces: Array, mats: Array, to_index: bool) -> Vari
 				if i < 0: return null
 				d["mat"] = i
 			else:
-				d["mat"] = mats[int(d["mat"])]
+				var i := int(d["mat"])
+				if i < 0 or i >= mats.size(): return null   # never remap past the new list: cut afresh instead
+				d["mat"] = mats[i]
 			surfs.append(d)
 		copy["surfs"] = surfs
 		out.append(copy)

@@ -5,7 +5,8 @@ extends SceneTree
 #   2. another ship id (other seeds), or the session store switched off, cuts afresh
 #   3. while battle.gd holds the installs (fx.cut_hold) the cuts finish on their workers but install nothing; released,
 #      the prep finishes with every piece built
-#   4. clear_static (the quit path) empties the store
+#   4. the same geometry with its surfaces sharing materials another way (Artoo on PR 3049) cuts afresh
+#   5. clear_static (the quit path) empties the store
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
@@ -118,6 +119,32 @@ func _run() -> void:
 	DEATH.session_cut_off = false
 	_check(DEATH.session_cut_hits == hits0 + 2, "store switched off: battle 3 cuts afresh")
 	_end(c)
+
+	# Same hulls and ids, but two surfaces of s1 now share one material: the kept pieces cannot be mapped, so no hit.
+	var f := _battle(["s1", "s2"])
+	var shared_one := false
+	for m in f[1].ship("s1").meshes:
+		var mi := m as MeshInstance3D
+		if mi == null or mi.mesh == null or mi.mesh.get_surface_count() < 2: continue
+		if mi.get_active_material(0) != mi.get_active_material(1):
+			mi.set_surface_override_material(1, mi.get_active_material(0))
+			shared_one = true
+			break
+	_check(shared_one, "the fixture has a mesh with two surfaces on different materials")
+	var before := DEATH.session_cut_hits
+	await f[1].prepare_battle_hulls()
+	_check(DEATH.session_cut_hits == before + 1, "a new material sharing pattern misses (only s2 hits: %d)" % (DEATH.session_cut_hits - before))
+	var foreign := 0
+	var own := {}
+	for m in f[1].ship("s1").meshes:
+		var mi := m as MeshInstance3D
+		if mi == null or mi.mesh == null: continue
+		for si in mi.mesh.get_surface_count(): own[mi.get_active_material(si)] = true
+	for pc: Dictionary in _pieces(f[1], "s1"):
+		for sd: Dictionary in pc["surfs"]:
+			if not own.has(sd["mat"]): foreign += 1
+	_check(foreign == 0 and not _pieces(f[1], "s1").is_empty(), "its fresh cut draws only its own materials")
+	_end(f)
 
 	# The hold: workers run, installs wait.
 	var d := _battle(["s7", "s8"])
