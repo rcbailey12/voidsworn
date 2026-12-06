@@ -777,9 +777,10 @@ func start_battle(run: Dictionary, cfg: Dictionary) -> void:
 
 # A battle with its rules initialized, including one handed over by the campaign.
 func begin_with(a) -> void:
+	_note_report_seed(a)
 	if LoadClock.on and not title_backdrop and not showcase:
 		LoadClock.mark("rules_ready")
-	_note_report_seed(a)
+		_clock_workload(a)
 	if a.phase == "halted":
 		_stop_before_battle(str(a.halted))
 		return
@@ -799,6 +800,18 @@ func begin_with(a) -> void:
 		_show_skill_picker()
 	else:
 		_begin(a)
+
+
+# issue 3010: what this battle loads (seed, map, every ship), so the timing report compares like with like
+func _clock_workload(a) -> void:
+	var v = a.view() if a != null and a.has_method("view") else null
+	var ships: Array = []
+	if v is Dictionary:
+		for u in v.get("units", []):
+			ships.append("%s %s %s" % [str(u.get("side", "")), str(u.get("fac", "")), str(u.get("cls", ""))])
+	ships.sort()
+	LoadClock.note("workload", {"seed": _report_seed, "map": str(battle_cfg.get("map", "")), "ships": ships,
+		"terrain": (v.get("terrain", {}) as Dictionary).size() if v is Dictionary and v.get("terrain") is Dictionary else 0})
 
 
 # true when a battle view has station terrain or a station hole (the board then draws station_T2)

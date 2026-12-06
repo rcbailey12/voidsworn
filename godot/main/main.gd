@@ -857,6 +857,8 @@ func quick_battle() -> void:
 	b.args["nebula_wake"] = str(PlayerSettings.nebula_wake(settings, args))
 	b.args["taa"] = bool(settings.get("taa", false))
 	if player_launch(): b.args["battle_aa"] = str(settings.get("battle_aa", "default"))   # issue 1780: jobs keep the default
+	if LoadClock.quick_seed > 0:
+		b.args["seed"] = str(LoadClock.quick_seed)   # issue 3010: the timing drive's fixed battle (never set in play)
 	add_child(b)
 	LoadClock.mark("scene_instanced")
 	_settings_to_battle(b)

@@ -3,7 +3,8 @@ rem Issue 3010 run 1: time battle loading in the real game, from the player's cl
 rem The Board queues it with the reviewed head: OPUS3010_LOAD_CLOCK.bat <40-character commit>
 rem Three plain game launches (no command-line flags, so the game takes the player's own launch path and settings), each
 rem with a fresh throwaway profile from the watchdog and the GPU held solo for timing:
-rem   quick     title Quick battle four times: the first battle and three repeats, back to the title in between
+rem   quick     title Quick battle four times, all the same battle (seed 1001): the first and three repeats, back to the
+rem             title in between; summary.md fails any row whose seed, map or ships differ
 rem   campaign  New run (campaign seed 31), the usual first choices, Jump to the first battle
 rem   second    Quick battle twice in a new launch, to show what a second launch keeps on disk
 rem VS_LOAD_CLOCK names each launch's log (main/load_clock.gd); VS_LOAD_CLOCK_DRIVE presses the buttons
@@ -51,6 +52,7 @@ if errorlevel 1 exit /b 1
 if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" imports "%OJ_SIDE%_ships_identity.txt" "%JW_GODOT%" >> "%OJ_ST%" 2>&1
 set "VS_WORLD_CACHE="
 set "VS_LOAD_CLOCK_SEED=31"
+set "VS_LOAD_CLOCK_QUICK_SEED=1001"
 set "PC_GPU_MODE=solo"
 call :launch quick quick:4
 call :launch campaign campaign

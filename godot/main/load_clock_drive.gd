@@ -1,7 +1,8 @@
 extends Node
 # Issue 3010: plays the battle starts that main/load_clock.gd times, through the player's own buttons. Main adds it only
 # when VS_LOAD_CLOCK_DRIVE is set (tools/pc/jobs/OPUS3010_LOAD_CLOCK.bat); the player's game never has it.
-#   quick:N   press the title's Quick battle N times; each battle quits to the title once it takes its first order
+#   quick:N   press the title's Quick battle N times, every one the same battle (seed VS_LOAD_CLOCK_QUICK_SEED, default
+#             1001); each battle quits to the title once it takes its first order
 #   campaign  New run (campaign seed VS_LOAD_CLOCK_SEED, default 31), the regular campaign choices to the map, Jump to the
 #             first battle, skip any skill-target pick, and quit once it takes its first order
 # It never gives an order. The game closes when the drive ends; any failure prints [loadclock] FAIL and exits 1.
@@ -21,6 +22,10 @@ func start(game: Node) -> void:
 		_fail("VS_LOAD_CLOCK is not set: nothing would be logged")
 		return
 	if spec.begins_with("quick"):
+		# Artoo on PR 3015: one fixed battle for every timed Quick battle, or a slower row could be a bigger fleet or map
+		var qs := OS.get_environment("VS_LOAD_CLOCK_QUICK_SEED")
+		LoadClock.quick_seed = int(qs) if qs.is_valid_int() and int(qs) > 0 else 1001
+		print("[loadclock] Quick battle seed %d" % LoadClock.quick_seed)
 		await _quick(maxi(1, int(spec.get_slice(":", 1)) if spec.contains(":") else 4))
 	elif spec == "campaign":
 		await _campaign()

@@ -11,6 +11,7 @@ func _initialize() -> void:
 	var file := OS.get_temp_dir().path_join("load_clock_3010_check_%d.jsonl" % OS.get_process_id())
 	if FileAccess.file_exists(file):
 		DirAccess.remove_absolute(file)
+	_check(LoadClock.quick_seed == 0, "the player's Quick battle keeps its fresh roll (no fixed seed unless the drive sets one)")
 	LoadClock.on = false
 	LoadClock.path = file
 	LoadClock.click("quick")
@@ -24,6 +25,7 @@ func _initialize() -> void:
 			LoadClock.mark(stage)
 			OS.delay_usec(20000 if stage == "picker_shown" else 2000)   # a stage runs from its stamp to the next
 		LoadClock.note("seen", n)
+		LoadClock.note("workload", {"seed": 1001, "map": "open", "ships": ["enemy hegemony Picket"]})
 		OS.delay_usec(1000)
 		LoadClock.first_order()
 		_check(not LoadClock.active, "battle %d: the first order closes the clock" % (n + 1))
@@ -34,6 +36,7 @@ func _initialize() -> void:
 	if r is Dictionary:
 		_check(int(r["n"]) == 1 and not bool(r["repeat"]) and r["kind"] == "quick", "line 1 is the first quick battle")
 		_check(float(r["human_ms"]) >= 18.0 and float(r["load_ms"]) < float(r["total_ms"]), "the skill pick is counted apart from the load")
+		_check(r["workload"]["seed"] == 1001 and r["workload"]["map"] == "open", "the record names its battle")
 		_check(r["stages_ms"].has("ships") and r["groups_ms"].has("ship import") and r["groups_ms"].has("effects"), "stages and groups are named")
 		_check(r["top3"].size() == 3 and r["top3"].all(func(t): return t[0] != "picker_shown"), "top three leaves out the player's pick")
 		_check(r["marks_ms"][-1][0] == "first_order" and r["cover_drop_ms"] != null, "the marks end at the first order, after the cover drop")

@@ -15,6 +15,9 @@ static var count := 0
 static var t0 := 0
 static var marks: Array = []
 static var notes := {}
+# Set only by main/load_clock_drive.gd (VS_LOAD_CLOCK_QUICK_SEED): every timed Quick battle plays the same fleets and map,
+# so a first and a repeat battle differ only by what the game has warm. 0 (the player's game): a fresh roll as always.
+static var quick_seed := 0
 
 # Each stage's group for the summary. Phase names are battle.gd load_phase values; the rest are stamps below.
 const GROUPS := {
@@ -81,7 +84,7 @@ static func first_order() -> void:
 	top.sort_custom(func(a, b): return int(stages[a]) > int(stages[b]))
 	var ms := func(us: int) -> float: return snappedf(us / 1000.0, 0.1)
 	var row := {"n": count, "kind": kind, "repeat": count > 1, "total_ms": ms.call(total), "load_ms": ms.call(total - human),
-		"human_ms": ms.call(human), "cover_drop_ms": ms.call(cover) if cover >= 0 else null,
+		"workload": notes.get("workload", {}), "human_ms": ms.call(human), "cover_drop_ms": ms.call(cover) if cover >= 0 else null,
 		"stages_ms": {}, "groups_ms": {}, "top3": [], "marks_ms": [], "notes": notes}
 	for s in order:
 		row["stages_ms"][s] = ms.call(int(stages[s]))
