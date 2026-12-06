@@ -213,6 +213,11 @@ func _run() -> void:
 	var seam := LOOK.hull(authored, "ithar", true) as BaseMaterial3D
 	check(is_equal_approx(seam.emission_energy_multiplier, authored.emission_energy_multiplier)
 		and seam.emission == authored.emission, "R545: seam-glass atlas keeps its authored emission")
+	# issue 3018 run 2: an authored Chorus shell keeps its baked satin roughness (no coat) but keeps the backlight
+	var shell := StandardMaterial3D.new()
+	shell.set_meta("extras", {"authored_look": 1})
+	var satin := LOOK.hull(shell, "chorus", true) as BaseMaterial3D
+	check(not satin.clearcoat_enabled and satin.backlight_enabled, "chorus authored shell: no coat, backlight kept")
 	authored.resource_name = "chorus_light_membrane"
 	var membrane := LOOK.hull(authored, "chorus", true) as BaseMaterial3D
 	authored.resource_name = "chorus_light_bile"

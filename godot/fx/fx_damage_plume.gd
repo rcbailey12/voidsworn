@@ -81,6 +81,7 @@ static func puff(fx, faction: String, p: Vector3, axis: Vector3, at: float, leng
 	m.set_shader_parameter("loop_curl", LOOP_CURL)
 	m.set_shader_parameter("loop_tip", LOOP_TIP)
 	m.set_shader_parameter("loop_tip_end", LOOP_TIP_END)
+	m.set_shader_parameter("fade_in_s", 0.0)
 	if heated:
 		var glow := LOOK.core(faction)
 		m.set_shader_parameter("colour_core", Vector3(glow.r, glow.g, glow.b))

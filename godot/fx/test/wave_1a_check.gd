@@ -220,7 +220,7 @@ func _ion_hull(tag: String, wounded: bool) -> void:
 		_advance(0.5)
 	var p: Vector3 = s.to_world(s.hull.c + Vector3(0, s.hull.H * 0.5, 0))
 	_impact(s, "ion", 2, 0, 6)
-	WEAP._ion_crawl(fx, s, p, Vector3.UP, fx.now, Color.SKY_BLUE, 1.0)
+	WEAP._ion_crawl(fx, s, {"p": p, "n": Vector3.UP}, fx.now, Color.SKY_BLUE, 1.0)
 	_advance(0.08)
 	_check(s._dip_peak >= 0.60 and s._power_dip > 0.0, "%s hull: an ion hull hit dims its lights once (peak %.2f, now %.2f)" % [tag, s._dip_peak, s._power_dip])
 	var dips := 0

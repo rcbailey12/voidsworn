@@ -174,12 +174,12 @@ func _run() -> void:
 	check(hits.size() == 2 and hits[0].get("shieldFraction") == 0.25 and hits[1].get("shieldFraction") == target.shp / target.shMax,
 		"the first hit leaves exactly 25 percent and the second reports its routed pool")
 	fx.volley(attacker.id, "battery", s.id, {"shots": [true, true], "hits": hits})
+	check(not sounds.has("shield_sputter"), "the sputter waits for the hit")
+	for i in 80: fx.step(0.05)
 	var strained := 0
 	for w in s._hitw:
 		if w.w > 0.0: strained += 1
 	check(strained == 1, "only the below-quarter hit books a strained ripple")
-	check(not sounds.has("shield_sputter"), "the sputter waits for the hit")
-	for i in 80: fx.step(0.05)
 	check(sounds.count("shield_sputter") == 1, "one sputter plays for the strained hit")
 	s.shield_hit(fx, Vector3.RIGHT, fx.now, 1.0, 5.0, 0.5, 0.0)
 	check(s._hitw[s._hit_i].w == 0.0, "an empty pool leaves the collapse unstrained")
@@ -254,6 +254,9 @@ func _check_bio_palettes(eclipse: SHIP, control: SHIP, world: Node3D, box: Mesh)
 			check(false, "Chorus volley hits " + ship.faction)
 			continue
 		var impact_at: float = fx.now + float(volley.impacts[0])
+		# Play the impact and its first fume beat without flushing the payloads under test.
+		fx.now = impact_at + 0.10
+		fx._run_later()
 		var contact := Vector3(expected.r, expected.g, expected.b)
 		var drops := 0
 		var fumes := 0
@@ -296,7 +299,7 @@ func _check_bio_palettes(eclipse: SHIP, control: SHIP, world: Node3D, box: Mesh)
 		check(not fx.spr_kinds.has(19) and contact_streaks == 0, "bioplasma contact emits no warm vent sparks on " + ship.faction)
 		var light: Color = fx._lev.back()[4]
 		check(_same_hue(Vector3(light.r, light.g, light.b), flash_rgb), "bioplasma impact light uses the hull's flash palette on " + ship.faction)
-		fx.step(float(volley.impacts[0]) + 0.26)
+		fx.step(0.16)
 		var heat_pools: Dictionary = fx.dstate.get("heat_pools", {})
 		check(not heat_pools.has(ship.id) and not fx.spr_kinds.has(21), "bioplasma leaves no orange heat spot on " + ship.faction)
 		ship.flush_damage(fx)
@@ -351,13 +354,15 @@ func _check_bio_crit(ship: SHIP) -> void:
 		check(false, "critical Chorus volley hits " + ship.faction)
 		return
 	var impact_at: float = fx.now + float(volley.impacts[0])
+	fx.now = impact_at
+	fx._run_later()
 	var contact_streaks := 0
 	for offset in range(0, streaks.pending.size(), POOLS.STRIDE * streaks.vpp):
 		if streaks.pending[offset + 7] >= impact_at - 0.0001:
 			contact_streaks += 1
 	check(not fx.spr_kinds.has(19) and contact_streaks == 0 and fx.pools["plate"].emitted == plates_before,
 		"critical bio hits do not add generic impact sparks or fragments on " + ship.faction)
-	fx.step(float(volley.impacts[0]) + 0.15)
+	fx.step(0.15)
 
 
 func _check_contact_mist_window(ship: SHIP) -> void:

@@ -31,7 +31,8 @@ def stack_for(ship):
     p = os.path.join(KITS, kit, 'stack.py')
     if not os.path.exists(p): return None, kit
     sp = importlib.util.spec_from_file_location('stack_' + kit, p); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
-    return m, kit
+    override = m.for_ship(ship.get('game_code')) if hasattr(m, 'for_ship') else None
+    return override or m, kit
 
 
 def main():

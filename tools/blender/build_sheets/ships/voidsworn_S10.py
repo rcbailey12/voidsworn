@@ -189,7 +189,6 @@ def build(K):
     K.hull_sections = [(r[0], r[1], r[1], r[3], r[2], 0.0, 0.0) for r in ST]
     K.hull_rounded = False
     xs = sorted({r[0] for r in ST} | {x / 4 for x in range(-25, 26)}, reverse=True)
-    xbow = [x for x in xs if x >= 3.2]; xaft = [x for x in xs if x <= 3.2]
     rings = [ring(x) for x in xs]
     hull = K.loft_rings(CODE + '_hull', [shell_ring(x) for x in xs], 'siron')
     md = hull.modifiers.new('shell', 'SOLIDIFY'); md.thickness = SHELL; md.offset = -1; md.use_rim = True
@@ -197,13 +196,32 @@ def build(K):
     K.mass('Hull: the blade', hull, 'black iron plate',
            note='a long faceted blade: crowned deck, big upper facets, the broadside band, lower facets, a flat worked belly; widest (2.9) at the stern third')
     K.mark('blade', 'hull', ['facet', 'step', 'chamfer'])
-    rb = [ring(x) for x in xbow]; ra = [ring(x) for x in xaft]
-    plate_jobs = [('hull', rings, dict(PL, faces=[0, 13], mats={'siron': 3, 'siron2': 2}, seed=11, inv='deck_plates')),
+    # The side below the gallery runs between the actual hull frames. Aft of
+    # the guns, carry the same register up the belt into the drive shoulder.
+    frames = tuple(r[0] for r in ST)
+    drive = -2.9
+    # Keep the installed quarter-unit slat rhythm above the flank. Split each
+    # frame bay evenly rather than leaving an untiled remainder at its end.
+    slat_stations = [frames[0]]
+    for a, b in zip(frames, frames[1:]):
+        count = max(1, round((a - b) / .25))
+        slat_stations.extend(a + (b - a) * i / count for i in range(1, count))
+        slat_stations.append(b)
+    slats = [ring(x) for x in slat_stations]
+    rb = [r for r in slats if r[0][0] >= 3.2]
+    ra = [r for r in slats if r[0][0] <= 3.2]
+    belt = [r for r in slats if r[0][0] >= drive]
+    stern = [ring(x) for x in xs if x <= drive]
+    plate_jobs = [('hull', slats, dict(PL, faces=[0, 13], mats={'siron': 3, 'siron2': 2}, seed=11, inv='deck_plates')),
                   ('hull_fb', rb, dict(PL, faces=[2, 11], tri=True, mats={'siron': 4, 'siron2': 2}, seed=12, inv='flank_plates', size=(0.32, 0.6))),
                   ('hull_f', ra, dict(PL, faces=[2, 11], mats={'siron': 4, 'siron2': 2}, seed=16, inv='flank_plates')),
-                  ('hull_b', rings, dict(PL, faces=[3, 10], mats={'siron2': 3, 'siron': 2}, seed=13, inv='flank_plates', size=(0.24, 0.45))),
-                  ('hull_l', rings, dict(PL, faces=[4, 9], mats={'siron': 3, 'siron2': 2}, seed=14, inv='flank_plates')),
-                  ('hull_v', rings, dict(PL, faces=[6, 7], mats={'siron2': 3, 'siron': 2}, seed=15, inv='belly_plates'))]
+                  ('hull_b', belt, dict(PL, faces=[3, 10], mats={'siron2': 3, 'siron': 2}, seed=13, inv='flank_plates', size=(0.24, 0.45))),
+                  ('stern_belt', stern, dict(PL, faces=[3, 10], mats={'siron2': 3, 'siron': 2}, seed=13,
+                                            inv='flank_plates', size=(0.27, 0.68),
+                                            frames=(drive, *(x for x in frames if x < drive)))),
+                  ('hull_l', rings, dict(PL, faces=[4, 9], mats={'siron': 3, 'siron2': 2}, seed=14,
+                                        inv='flank_plates', frames=frames, size=(0.27, 0.68))),
+                  ('hull_v', slats, dict(PL, faces=[6, 7], mats={'siron2': 3, 'siron': 2}, seed=15, inv='belly_plates'))]
 
     # ---------------- the bow: the spearhead runs into the Oath lance's muzzle collar (one emitter in the point) ----------------
     LZ = -0.02   # the point's height (mid height: a blade, never a stem)
@@ -297,7 +315,9 @@ def build(K):
     SPZ = deck_z(-3.6, 0.0) - 0.05 + 0.34   # the spine block's top: the spire roots stand on it
     K.mass('Spine block (the spire line\'s base)', spine, 'darker iron',
            note='a forged block along the centreline aft; the spires stand on it, and it snaps off with them (B-4)')
-    plate_jobs.append(('spine', sp, dict(PL, faces=[0, 2, 4], mats={'siron': 2, 'siron2': 2}, seed=31, inv='spine_plates', size=(0.2, 0.42))))
+    # The .03 window land belongs to the first course, not a separate sliver.
+    plate_jobs.append(('spine', sp[:1] + sp[2:], dict(PL, faces=[0, 2, 4], mats={'siron': 2, 'siron2': 2}, seed=31,
+                                                     inv='spine_plates', size=(0.2, 0.42))))
     # the command deck: ember slits in the spine block's stepped forward face (station 60 percent in the table; the face is at 59)
     for i, y in enumerate((-0.22, 0.0, 0.22)):
         K.slit('W%d' % (i + 1), (SPX[0] + 0.004, y, deck_z(SPX[0], 0.0) - 0.05 + 0.19), (1, 0, 0), 0.1, 0.04, inv='bridge_slits',
@@ -473,19 +493,25 @@ def build(K):
     for m_ in getattr(HP, 'METALLIC', ()):
         if m_ in bpy.data.materials:
             bpy.data.materials[m_].node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = 0.3
-    # ---------- the forged plating, laid last so every mount has claimed its ground (keep-outs) ----------
-    def keep(pc, hd):
-        return any((pc - c).length < r + hd * 0.6 for c, r in K.keepouts)
+    # Same seam depth as the Hammer. The Vigil's close loft stations keep the
+    # installed slat rhythm, and the original face runs keep the deck layout.
+    def keep(pc, reach):
+        # Reserve the full plate footprint plus the lip and rivet height.
+        return any((pc - c).length < r + reach + 0.024 for c, r in K.keepouts)
     for nm_, rs_, spec in plate_jobs:
         acc, (RV, RF), laid = HP.forged_plates(rs_, spec['faces'], spec['size'], spec['thick'], spec['mats'], seed=spec['seed'], keep=keep,
-                                               tri=spec.get('tri', False), closed=spec.get('closed', True), unit=0.6)
+                                               tri=spec.get('tri', False), closed=spec.get('closed', True), unit=0.78,
+                                               frames=spec.get('frames'))
         for m_, (V_, F_) in acc.items():
             if V_:
                 K._obj('S10_%s_plates_%s' % (nm_, m_), V_, F_, m_, grp='hull')
         if RV:
             K._obj('S10_%s_rivets' % nm_, RV, RF, 'sworn', grp='hull')
+        detail = ['slab', 'step', 'bevel', 'rivet']
+        if spec.get('frames'):
+            detail += ['weld', 'recessed service fittings']
         K.built.append(dict(id='S10_%s_plates' % nm_, kind='plate', type='plate', inv=[spec['inv']], shaped=True, detailed=laid > 0,
-                            subs=['slab', 'step', 'bevel', 'rivet']))
+                            subs=detail))
 
     # ---------- changed from the picture (designer's decisions, R207, R233, R236) ----------
     K.change('The bow is one spearhead point carrying the Oath lance in a heavy forged round collar (about a third of the concept\'s opening): one emitter in the point, a dark bore, a small ember lens deep inside',

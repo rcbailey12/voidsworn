@@ -48,12 +48,19 @@ def ramp(stops, t):
     return mix(stops[i], stops[i + 1], x - i)
 
 
+def death_fire(look):
+    """R546 (issue 2886): damage_glow is the one shared core hue; fire_mid is it, fire is it lifted toward white."""
+    glow = look['damage_glow']
+    return tuple(c + .55 * (1 - c) for c in glow), tuple(glow)
+
+
 def cooling(look):
     death = look['death']
-    red = tuple(c * k for c, k in zip(death['fire_mid'], (.43, .10, .28)))
+    fire, fire_mid = death_fire(look)
+    red = tuple(c * k for c, k in zip(fire_mid, (.43, .10, .28)))
     ash = mix(scale(look['fragment_paint'], .095), scale(look['accent'], .055), .35)
     violet = tuple(c * k for c, k in zip(ash, (.95, .65, 1.22)))
-    return death['fire'], death['spark'], red, violet
+    return fire, death['spark'], red, violet
 
 
 def emission(name, rgb, strength=1, opacity=1, radial=False):
@@ -279,7 +286,7 @@ def gas_pass(sc, origin, look, rng, folder, smoke, hit, phase, inputs):
         if phase == 'sim':
             gas_cache.save(folder, cache, dom, ds, inputs, elapsed)
             return None, None
-    tint = mix(look['death']['fire_mid'], look['fragment_paint'], .40)
+    tint = mix(death_fire(look)[1], look['fragment_paint'], .40)
     density = look['death']['smoke'] * (6.9 if hit else 7.5)
     route.smoke_material(dom, colour=scale(tint, .83), density=density, soft_bounds=True, glow=.78)
     return ([dom], lambda t: None), dict(solver='Mantaflow CPU', grid=res, noise=not smoke,
@@ -351,8 +358,8 @@ def bake_one(args, name, recipe):
     else:
         gas, sim = None, dict(solver=None, smoke_share=0, flame=False)
 
-    flash_tint = (look['death']['fire'] if hit or glass else mix(look['accent'], (1, 1, 1), .72))
-    core_tint = look['death']['fire'] if glass else mix(flash_tint, look['death']['fire_mid'], .17 if hit else .05)
+    flash_tint = (death_fire(look)[0] if hit or glass else mix(look['accent'], (1, 1, 1), .72))
+    core_tint = death_fire(look)[0] if glass else mix(flash_tint, death_fire(look)[1], .17 if hit else .05)
     delay = 0 if hit else .058 if glass else .095
     layers = {
         'flash': light_pass('White stored light' if glass else 'Contact flash' if hit else 'Blue-white reactor',
@@ -361,7 +368,7 @@ def bake_one(args, name, recipe):
     }
     if glass or hit:
         layers['core'] = light_pass('Stored-light core' if glass else 'Cooling core',
-                           point, core_tint, look['death']['rim'] if not glass else look['death']['fire_mid'],
+                           point, core_tint, look['death']['rim'] if not glass else death_fire(look)[1],
                            .34 if glass else .43, delay+.035, core=True, shatter=glass, heat=not glass)
     if hit:
         layers['sparks'] = hit_droplets(point, cooling(look), rng)

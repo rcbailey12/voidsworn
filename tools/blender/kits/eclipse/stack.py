@@ -34,6 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, '..', '..', '..', '..'))
 SHARED = os.path.normpath(os.path.join(HERE, '..', 'shared'))
 if SHARED not in sys.path: sys.path.insert(0, SHARED)
+if os.path.dirname(SHARED) not in sys.path: sys.path.insert(0, os.path.dirname(SHARED))
 from paint_colors import LIGHT_GAIN, battle_lift, lin, lin_raw
 FACTION = 'deathless'
 
@@ -82,7 +83,8 @@ LIFT = 1.0 if AUTHORED_LOOK else GAME_LIFT
 # rim_tint and ao_light from them on an authored surface). The dark Eclipse keeps its outline on the darkest sky through this
 # rim (R227); without it the authored default (0.08, 0.15) would drop the outline.
 # shared/paint_stack.py copies them onto the hull and parts materials where it sets authored_look.
-AUTHORED_EXTRAS = dict(rim=.40, rim_tint=.50, ao_light=.40)
+# Keep the outline lift, but do not tint exposed band edges with the light colour.
+AUTHORED_EXTRAS = dict(rim=.40, rim_tint=0.0, ao_light=.40)
 
 # ------------------------------------------------------------------------------------------------------------ concept colours
 # Sampled from the accepted concepts contrib/muse/design/concept_round8c_2026_11/deathless_E11_beauty.jpg (box x 40 to 1900,
@@ -129,17 +131,15 @@ def pair(k):
 SCALE = 1.0          # every size below is in ship lengths (the recipe's frame: the ship is 1.0 long)
 LAYERS = dict(
     ao_short=.004, ao_long=.025, edge_radius=.0014, edge_gain=24.0,
-    # The authored bands carry colour. Fine grain mainly changes the sheen of the coat.
-    side_dark=.18, grain_scale=260.0, mottle_scale=40.0, grain=.015, mottle_range=.05,
-    rough=.36, metal=.22, wear=1.25, grime=.50, ao_dark=.78, parts_ao_dark=.70, red_tone=0.0,
-    rough_floor=.30, bare_roughness=.22, rough_grain=.10, coat_roughness=.15,
-    cavity_roughness=.20, scuff_roughness=.24, recess_streaks=1.25,
-    # R540: etched lines on smooth machined bands, in the ship coordinate frame.
-    patch_big=(.090, .060, .050), patch_small=(.040, .026, .022), patch_over=(.110, .070, .060), patch_over_share=.06,
-    patch_region=3.0, patch_seam=.0020, seam_dark=.95,
+    # Clean plate faces get their value from the zone, panel breaks and real
+    # light. The bake still exports occlusion separately in ORM.
+    side_dark=0.0, grain_scale=260.0, mottle_scale=40.0, grain=0.0, mottle_range=0.0,
+    rough=.36, metal=.22, wear=0.0, grime=0.0, ao_dark=0.0, parts_ao_dark=0.0, red_tone=0.0,
+    rough_floor=.25, bare_roughness=.22, rough_grain=0.0,
+    scuff_roughness=.24,
     cavity_pow=1.6, wear_lo=.16, wear_hi=.38,
-    scuff=.08, scuff_size=.050,                                           # a few machining scratches, never chips
-    rivets=0, rivet_pitch=.016, rivet_band=(.0015, .0045),               # no raised fasteners in the surface bake
+    scuff=0.0, scuff_size=.050,
+    rivets=0,                                                        # counterbores are part of the mesh
     trim_size=dict(), trim_aspect=dict(),
     streak_scale=4.0, streak_stretch=60.0, rust_blot=26.0,                # no rust on the Eclipse (every zone's rust is 0)
     grime_z=(-.12, -.04), soot_x=(-.50, -.30), soot_aft=.10,              # a little grime low and toward the engines; no soot (no flame)
@@ -159,13 +159,13 @@ LAYERS = dict(
 # are hung on, are genuinely metal (0.86 to 0.92). Bare worn edges reach about 0.9 and over through the shared wear layer
 # (metal + wear x (1 - metal)). These are final values: an authored surface skips the READ metal factor.
 ZONES = dict(
-    shade=dict(rust=0, grime=.50, patchwork=1.0, rough=.49, metal=.15),
-    shade2=dict(rust=0, grime=.55, patchwork=1.0, rough=.43, metal=.20),
-    violet=dict(rust=0, grime=.50, patchwork=.9, rough=.35, metal=.32),
-    mauve=dict(rust=0, grime=.50, patchwork=.7, rough=.37, metal=.28),
-    lilac=dict(rust=0, grime=.60, patchwork=.6, rough=.40, metal=.24),
-    gunv=dict(rust=0, metal=.88, rough=.27, wear=1.42, handling_wear=.45),
-    steel=dict(rust=0, metal=.92, rough=.23, wear=1.40, handling_wear=.55),
+    shade=dict(rust=0, patchwork=1.0, rough=.37, metal=.15),
+    shade2=dict(rust=0, patchwork=1.0, rough=.32, metal=.20),
+    violet=dict(rust=0, patchwork=.9, rough=.29, metal=.32),
+    mauve=dict(rust=0, patchwork=.7, rough=.31, metal=.28),
+    lilac=dict(rust=0, patchwork=.6, rough=.34, metal=.24),
+    gunv=dict(rust=0, patchwork=.58, metal=.88, rough=.27),
+    steel=dict(rust=0, patchwork=.44, metal=.92, rough=.23, wear=1.40, scuff=.08, handling_wear=.55),
     iron=dict(rust=0, metal=.86, rough=.30, rivets=0, scuff=.05, handling_wear=.40),
     dark=dict(rust=0, grime=.2, wear=.10, scuff=.05, rivets=0, metal=.05, rough=.92),
     bell=dict(base='gunv', rust=0, metal=.18, rough=.59, wear=.6, grime=.7),     # engine bells and housings stay matte (a coat)
@@ -215,30 +215,61 @@ def legacy_panel_colour(c, colour):
     return mixc(nt, colour, lin_raw((27, 20, 34)), math_(nt, 'MULTIPLY', weight, .66))
 
 
-def panel_nodes(c, col, amount, families=None, cells=None):
-    """R540: thin groups of tool cuts divide broad, smooth machined bands.
-    The normal bake only subtracts at the cuts. It never adds a raised lip.
-    """
-    from paint_stack import math_, mulc, surface_line
+_LUMA = (.2126, .7152, .0722)
+_METAL_RGB = np.array((.90, .82, 1.25))
+METAL_HUE = tuple(_METAL_RGB / (_METAL_RGB @ _LUMA))
+METAL_VALUE_GAIN = 3.10
+METAL_VALUE_CEILING = .30  # linear luma, well below near-white even at the hue's brightest channel
+
+
+def authored_albedo(c, colour):
+    """Lift the authored metal without filling the cuts or tinting the bands."""
+    from paint_stack import math_, mulc, node, ramp
+
     nt = c.nt
-    pitch = cells[0][0] * 2.5 if cells else .082
-    _, cut = surface_line(c, c.x, pitch, HAIRLINE['width'], axis=0, phase=.5)
-    _, front = surface_line(c, c.x, pitch, HAIRLINE['width'] * .8, axis=0, phase=.6)
-    _, rear = surface_line(c, c.x, pitch, HAIRLINE['width'] * .8, axis=0, phase=.4)
-    fine = math_(nt, 'MAXIMUM', front, rear)
-    seam = math_(nt, 'MAXIMUM', cut, math_(nt, 'MULTIPLY', fine, HAIRLINE['depth']))
-    # Fine honing marks repeat in the direction of the etches. Each polished
-    # trace has a darker return beside it, so the finish gains local detail
-    # without broad paint bands, a new hue, or a raised edge in the height map.
-    _, burnish = surface_line(c, c.x, .014, .0028, axis=0, phase=.55)
-    _, dull = surface_line(c, c.x, .014, .0028, axis=0, phase=.26)
-    sheen = math_(nt, 'SUBTRACT', burnish, math_(nt, 'MULTIPLY', dull, .68))
-    col = mulc(nt, col, math_(nt, 'ADD', 1, math_(nt, 'MULTIPLY', sheen, amount * 1.25)))
-    c.plate_rand = math_(nt, 'MULTIPLY', math_(nt, 'PINGPONG', math_(nt, 'DIVIDE', c.x, pitch), 1.0), .6)
-    return col, math_(nt, 'MULTIPLY', seam, amount, clamp=True)
+    value = node(nt, 'ShaderNodeRGBToBW')
+    nt.links.new(colour, value.inputs[0])
+    luma = value.outputs[0]
+    coat = node(nt, 'ShaderNodeRGB').outputs[0]
+    coat.default_value = (*METAL_HUE, 1.)
+    # Deep cuts get less lift than open iron. A uniform gain moved both into
+    # the same range after the bake's sRGB conversion and lost local contrast.
+    open_metal = ramp(nt, luma, .003, .020)
+    boost = math_(nt, 'ADD', .55, math_(nt, 'MULTIPLY', .45, open_metal))
+    gain = math_(nt, 'ADD', 1., math_(nt, 'MULTIPLY', METAL_VALUE_GAIN - 1., boost))
+    lifted = math_(nt, 'MULTIPLY', luma, gain)
+    return mulc(nt, coat, math_(nt, 'MINIMUM', lifted, METAL_VALUE_CEILING))
 
 
-HAIRLINE = dict(width=.00165, depth=.74)
+def panel_nodes(c, col, amount, families=None, cells=None):
+    """Keep the run 8 value layout and finish the real cuts as recesses."""
+    from eclipse.machining import BAND_FINISH, CUT_MASK
+    from paint_stack import math_, mulc, node, ramp
+    from tool_profiles import ToolProfiles
+
+    cut = node(c.nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name=CUT_MASK).outputs['Fac']
+    band = node(c.nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name=BAND_FINISH).outputs['Fac']
+    tools = c.tool_profiles = ToolProfiles(c)
+    floor = math_(c.nt, 'GREATER_THAN', cut, .7)
+    recess = math_(c.nt, 'GREATER_THAN', cut, .1)
+    chamfer = math_(c.nt, 'SUBTRACT', recess, floor)
+    face = math_(c.nt, 'SUBTRACT', 1, recess)
+    # Use dark machining shoulders and contact wear for local contrast. A
+    # pale metal accent made even shallow curves read as violet splotches.
+    edge = ramp(c.nt, c.edge, .040, .33)
+    contact = ramp(c.nt, c.ao, .97, .63)
+    lip = math_(c.nt, 'MULTIPLY', edge, face)
+    finish = math_(c.nt, 'MULTIPLY', math_(c.nt, 'MAXIMUM', edge, contact), face)
+    col = mulc(c.nt, col, 1.05)
+    tools.add(finish, tone=-.93)
+    tools.add(floor, ao=.62, rough=.39, tone=-.985)
+    tools.add(chamfer, ao=.34, rough=.23, tone=-.95)
+    # This fine honing affects the tangent normal only. The unbroken
+    # violet coat keeps its constant colour and has no machined-in noise.
+    tools.add(c.noise(605., 1), height=.88)
+    tools.add(math_(c.nt, 'MULTIPLY', band, face), rough=-.075)
+    tools.add(lip, rough=-.035)
+    return col, None
 
 
 # ------------------------------------------------------------------------------------------------------------ the light
@@ -268,6 +299,13 @@ def faction_look():
     with open(p, encoding='utf-8') as src:
         d = json.load(src)
     return d.get(FACTION) or d.get('factions', {}).get(FACTION)
+
+
+def death_fire(f):
+    """R546 (issue 2886): the death block no longer carries fire and fire_mid; damage_glow is the one shared core hue.
+    fire_mid is damage_glow; fire is damage_glow lifted toward white, matching the old hot colour."""
+    glow = f['damage_glow']
+    return tuple(c + .55 * (1 - c) for c in glow), tuple(glow)
 
 
 def core_hot_colour(f):
@@ -379,7 +417,7 @@ def engine_glow_nodes(nt, r, e, d, a, tc, H):
     lh = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', math_(nt, 'ADD', C['base'], math_(nt, 'MULTIPLY', arc, C['arc'])), prof), brk)
     # Cap intensity before scaling RGB so the emission map cannot clip the blue first and bleach the rim.
     arc_colour = math_(nt, 'MULTIPLY', arc, prof)
-    line = mulc(nt, mixc(nt, tuple(f['death']['fire_mid']), tuple(f['death']['rim']), arc_colour),
+    line = mulc(nt, mixc(nt, death_fire(f)[1], tuple(f['death']['rim']), arc_colour),
                 math_(nt, 'MULTIPLY', lh, C['hot'], clamp=True))
     core_edge, core_hot = tuple(f['death']['rim']), core_hot_colour(f)
     k = math_(nt, 'POWER', ramp(nt, d, CORE['hot_radius'], 0.0), CORE['falloff'])
@@ -416,7 +454,7 @@ def inside_trims():
     if _TRIMS is None:
         _TRIMS = dict(main=dict(style='panels', seed=1746, panel=8, split=0.3, var=0.1, grime=0.15, grille=0.1, conduit_rows=1, metal=0.3,
                     rough=(0.28, 0.55), relief=5.0, tones=((1.0, 0.9, 1.1), (0.86, 0.8, 0.96)),
-                    strip=dict(rgb=tuple(faction_look()['death']['fire']), every=4, strength=interior_trim.faction_interior(FAC_KEY)['strip'])))
+                    strip=dict(rgb=death_fire(faction_look())[0], every=4, strength=interior_trim.faction_interior(FAC_KEY)['strip'])))
     return _TRIMS
 
 
@@ -531,14 +569,9 @@ def _tile_noise(n, k, rng):
 
 
 def trim_sheet():
-    """the faction's trim tiles, each RGBA in 0..1 (alpha is the tile's mask and height): drawn here (own work). The Eclipse plate
-    is machine-cut: flush round fasteners (a thin dark ring, never a domed rivet) and fine straight machining scratches."""
+    """Fine machining scratches for the handling-wear finish."""
     rng = np.random.default_rng(642)
     T = {}
-    n = 128; y, x = np.mgrid[0:n, 0:n]; r = np.hypot(x - n / 2, y - n / 2) / (n * .14)
-    ring = np.clip(1 - np.abs(r - 1.0) * 4, 0, 1); cap = np.clip(1 - r, 0, 1) > 0
-    a = np.clip(ring * .9 + cap * .25, 0, 1); col = np.stack([.30 + .2 * cap] * 3, -1) * (1 - ring[..., None] * .7)
-    T['rivets'] = np.dstack([col, a])
     n = 512; m = np.zeros((n, n), np.float32)
     for _ in range(160):
         L = rng.uniform(20, 180); th = rng.normal(0, .08) + (math.pi / 2 if rng.random() < .3 else 0)
@@ -570,7 +603,7 @@ def write_textures(folder, rows, decals):
     png(os.path.join(folder, 'eclipse_trim.png'), _sheet_image(rows))
     png(os.path.join(folder, 'eclipse_decals.png'), decals)
     src = 'own work, drawn by tools/blender/kits/eclipse/stack.py and dedicated CC0 (no downloaded asset)'
-    lines = [dict(file='eclipse_trim.png', source=src, licence='CC0', used='trim sheet: flush fasteners, machining scratches (rows: ' + ', '.join(rows) + ')'),
+    lines = [dict(file='eclipse_trim.png', source=src, licence='CC0', used='trim sheet: machining scratches (rows: ' + ', '.join(rows) + ')'),
              dict(file='eclipse_decals.png', source=src, licence='CC0', used='decal atlas: eclipse sigil, archive glyphs, band ticks')]
     lp = os.path.join(os.path.dirname(folder.rstrip('/\\')), 'licences.json')
     old = json.load(open(lp, encoding='utf-8')).get('textures', []) if os.path.exists(lp) else []

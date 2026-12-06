@@ -262,6 +262,8 @@ uniform float gate = 1.0;
 uniform bool split_stream = false;
 uniform vec3 split_wisp_tint = vec3(0.0);
 uniform float split_fade_start_s = 0.46;
+// Issue 3019 run 5: a plume's own fade-in; 0 keeps the default ramp. The Chorus rupture mist uses 0.06 s.
+uniform float fade_in_s = 0.0;
 uniform float sheath_prism = 0.0;
 uniform vec3 split_skin_normal = vec3(0.0);
 // Issue 2908 run 6: how far the loop's gas curls across the plume. A split's compact puffs curl about twice as far.
@@ -353,7 +355,7 @@ void fragment() {
 	float depth = -hit.z / max(hit.w, 0.000001);
 	soft = smoothstep(0.0, max(dimensions.y * 0.08, 0.035), depth - plume_depth_v);
 #endif
-	float live = smoothstep(0.0, heated_sheath ? 0.04 : (split_stream ? 0.07 : 0.16), age);
+	float live = smoothstep(0.0, fade_in_s > 0.0 ? fade_in_s : (heated_sheath ? 0.04 : (split_stream ? 0.07 : 0.16)), age);
 	if (life_s > 0.0) {
 		float fade_start = split_stream ? split_fade_start_s : life_s * 0.42;
 		live *= 1.0 - smoothstep(fade_start, life_s, age);
@@ -3362,8 +3364,11 @@ uniform float v2_wreck_soot = 0.3;
 uniform float tri_scale = 1.0;
 uniform mat4 fx_hull_frame;
 uniform int fx_mouth_count = 0;
+uniform int fx_bowl_count = 0;   // issue 3019 run 2: the first mouths are heavy-wound bowls
 uniform vec4 fx_mouths[64];
 uniform vec4 fx_axes[64];
+uniform vec4 fx_tangents[64];
+uniform vec4 fx_shapes[64];
 uniform float fx_wreck = 0.0;
 uniform float fx_wreck_t0 = -1.0;   // the death moment (scene_t): the wreck look settles in over 4 s from it; < 0 at once
 uniform float fx_power = 1.0;
@@ -3399,6 +3404,16 @@ void fragment() {
 		if (d2 >= (5.5 * R) * (5.5 * R)) { continue; }
 		float dist = sqrt(d2);
 		float h = dot(d, fx_axes[i].xyz);
+		// Issue 3019 run 2: nothing built inside may cross a heavy wound's bowl: cut it inside the bowl's own mouth (the
+		// hull's round mouth with its three phases) out to its tucked rim at 1.2, down to the cut depth.
+		// Run 3: up to 1.6 R over the mouth, like the hull cut, so no shelf or tab is left across the top (Neon look r2).
+		if (i < fx_bowl_count && h > -fx_axes[i].w && h < R * 1.6) {
+			float bx = dot(d, fx_tangents[i].xyz);
+			float by = dot(d, cross(fx_axes[i].xyz, fx_tangents[i].xyz));
+			float ba = abs(bx) + abs(by) > 0.00001 ? atan(by, bx) : 0.0;
+			vec4 bs = fx_shapes[i];
+			if (length(vec2(bx, by)) < 1.2 * R * (1.0 + 0.16 * sin(3.0 * ba + bs.y) + 0.09 * sin(5.0 * ba + bs.z) + 0.05 * sin(9.0 * ba + bs.w))) { discard; }
+		}
 		float o = (1.0 - smoothstep(R * 1.4, R * 5.5, dist)) * (1.0 - smoothstep(R * 0.2, R * 0.6, h));
 		if (o > open_f) { live_depth = clamp(-h / R, 0.0, 1.0); }
 		open_f = max(open_f, o);

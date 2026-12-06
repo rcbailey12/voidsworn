@@ -212,14 +212,22 @@ static func warm_mats(fx) -> Array:
 	return [m] + RUPTURE.warm_mats(fx, ["tissue_tear"])
 
 
+# Issue 3019 run 4: the tear at the split is a spill of broken tissue chunks out of the gap, not one flat strand card.
+# Run 3's card (the tear bake's parallel strands bridged across both faces) read as a rigid pink comb (Neon look r3).
 static func rupture_tear(fx, look: Dictionary, p: Vector3, axis: Vector3, length: float, at: float,
 		a: Node3D = null, a_local := Vector3.ZERO, b: Node3D = null, b_local := Vector3.ZERO) -> void:
 	var split := is_instance_valid(a) and is_instance_valid(b)
-	var card := RUPTURE.draw(fx, "tear", "tissue_tear", look, p, axis, Vector3.UP,
-		Vector2(length, length * (0.38 if split else 0.42)), at, 0.82 if split else 0.40,
-		Vector3.ZERO, null, Vector2(0, 15) if split else Vector2(0, 9), split)
-	if split:
-		RUPTURE.bridge(fx, card, a, a_local, b, b_local)
+	var along := axis.normalized() if not axis.is_zero_approx() else Vector3.UP
+	var across := along.cross(Vector3.UP if absf(along.y) < 0.9 else Vector3.RIGHT).normalized()
+	var over := along.cross(across).normalized()
+	var count := (5 if split else 3) if fx.quality != "low" else 2
+	for i in count:
+		var ang := TAU * (float(i) + 0.37 * sin(float(i) * 2.3 + p.x)) / float(count)
+		var out := (across * cos(ang) + over * sin(ang) + along * (0.35 * sin(float(i) * 1.9 + p.z))).normalized()
+		var piece := length * (0.075 + 0.03 * fposmod(float(i) * 0.618 + p.y, 1.0))
+		RUPTURE.chitin(fx, look.tissue, p + out * length * 0.05, out, piece, at + i * 0.012, (0.82 if split else 0.40)
+			+ 0.08 * float(i % 3), out * length * (0.55 + 0.25 * float(i % 2)), null, "tear")
+
 
 
 static func _material(fx) -> ShaderMaterial:

@@ -248,10 +248,14 @@ func _impact_tiers() -> void:
 			var sprites: POOLS.Pool = fx.pools["spr"]
 			var glints := 0
 			var contrast := false
+			var fire_at: float = fx.now + r.fires[0]
+			# The contact is not emitted into the pool until the shot arrives.
+			fx.now += float(r.impacts[0]) + 0.001
+			fx._run_later()
 			for j in range(0, sprites.pending.size(), POOLS.STRIDE * sprites.vpp):
 				if int(sprites.pending[j + 18]) == 18:
 					var from := Vector3(sprites.pending[j + 4], sprites.pending[j + 5], sprites.pending[j + 6])
-					if is_equal_approx(sprites.pending[j + 11], 0.11) and absf(sprites.pending[j + 7] - fx.now - r.fires[0] + 0.11) < 0.001 \
+					if is_equal_approx(sprites.pending[j + 11], 0.11) and absf(sprites.pending[j + 7] - fire_at + 0.11) < 0.001 \
 							and from.is_equal_approx(r.muzzles[0].p):
 						glints += 1
 				if int(sprites.pending[j + 18]) == 13:
@@ -371,10 +375,16 @@ func _substance_hits() -> void:
 				WEAP._crit(fx, target, tg, fx.now, 1.0, weapon_tint, 3)
 			else:
 				WEAP._impact(fx, look, 3, target, tg, fx.now, weapon_tint, Vector3.FORWARD, hit, 1.0, 0.4)
+			var lamp: Color = fx._lev[-1][4] if not fx._lev.is_empty() else Color.BLACK
+			var first_flash := fx.get_node_or_null("fx_staged_flash") as MeshInstance3D
+			var first_flash_look := _flash_look(first_flash)
+			if look in ["torp", "rockets"] or (look == "gauss" and faction == "voidsworn") or (look == "lance" and faction != "deathless"):
+				# Check gas, exit spray and crawl ejecta after their own clock beats.
+				fx.now += 0.25 if look == "lance" else 0.09
+				fx._run_later()
 			var label := "%s on %s" % [look, faction]
 			var plate: FRAGMENTS.Pool = fx.pools["plate"]
 			var kinds: Dictionary = fx.spr_kinds
-			var lamp: Color = fx._lev[-1][4] if not fx._lev.is_empty() else Color.BLACK
 			if faction == "ithar":
 				# issue 2436 run 2: with the impact layer on, glass throws the baked crystal slivers, not plate pieces
 				var shards: bool = _lw_has(fx, "lw_impact_shards") and not _lw_has(fx, "lw_impact_debris") \
@@ -410,6 +420,8 @@ func _substance_hits() -> void:
 			fx._run_later()
 			var flash := fx.get_node_or_null("fx_staged_flash") as MeshInstance3D
 			var body := fx.get_node_or_null("fx_staged_body") as MeshInstance3D
+			if body == null and layered_ordnance:
+				body = target._dmg_root.get_node_or_null("fx_staged_body") as MeshInstance3D
 			if wet:
 				_check(flash == null, label + ": rupture replaces the staged flash")
 			elif layered_ordnance:
@@ -426,12 +438,11 @@ func _substance_hits() -> void:
 					and float(fire_mat.get_shader_parameter("lifetime")) <= 0.23,
 					label + ": layered ordnance ignites the shared fire briefly")
 			elif faction == "ithar" or faction == "chorus" or faction == "deathless":
-				var mat := flash.material_override as ShaderMaterial if flash != null else null
+				var flash_look := first_flash_look if not first_flash_look.is_empty() else _flash_look(flash)
 				var tint := Vector3(lamp.r, lamp.g, lamp.b)
 				var prism := 1.0 if faction == "ithar" else 0.0
-				_check(mat != null and mat.get_shader_parameter("impact_tinted") == 1.0 and mat.get_shader_parameter("impact_clean") == 1.0
-					and mat.get_shader_parameter("impact_prism") == prism
-					and (mat.get_shader_parameter("impact_tint") as Vector3).is_equal_approx(tint),
+				_check(not flash_look.is_empty() and flash_look[0] == 1.0 and flash_look[1] == 1.0
+					and flash_look[2] == prism and (flash_look[3] as Vector3).is_equal_approx(tint),
 					label + ": flash renders with the same material tint as its light")
 			if not layered_ordnance:
 				var expect_body: bool = faction in ["voidsworn", "deathless"] and look in ["macro", "torp", "rockets", "plasma"]
@@ -439,6 +450,13 @@ func _substance_hits() -> void:
 			fx.release()
 			world.queue_free()
 			await process_frame
+
+
+func _flash_look(flash: MeshInstance3D) -> Array:
+	if flash == null: return []
+	var mat := flash.material_override as ShaderMaterial
+	return [mat.get_shader_parameter("impact_tinted"), mat.get_shader_parameter("impact_clean"),
+		mat.get_shader_parameter("impact_prism"), mat.get_shader_parameter("impact_tint")]
 
 
 # issue 2436: the impact layer drew this baked piece (fx/layers/impact.gd logs each one as [kind, size, life, colour])
@@ -549,7 +567,9 @@ func _class_ladder() -> void:
 		_ship(world, fx, id + "_gun", cls, 1.0, at + Vector3.BACK * 60.0, "voidsworn", length)
 		_ship(world, fx, id, cls, 1.0, at, "voidsworn", length)
 		fx.dstate["hit_log"] = []
-		fx.volley(id + "_gun", "battery", id, opts)
+		var shot := fx.volley(id + "_gun", "battery", id, opts)
+		fx.now += float(shot.impacts[0]) + 0.001
+		fx._run_later()
 		var ratio := _shell_flash_px(fx) / base
 		var expected := float(WEAP.GUN_K[band]) * float(WEAP.TARGET_K[band])
 		_check(is_equal_approx(ratio, expected), "%s at %.3f, same-class gun on target %.2f (want %.2f)" % [id, length, ratio, expected])
@@ -567,7 +587,9 @@ func _class_ladder() -> void:
 			_check(fx.get_children().any(func(n): return n.get_meta("pic_key", "") == "shared_gas" and n.global_position == at),
 				"Cruiser death veil selects the shared vent atlas")
 	fx.dstate["hit_log"] = []
-	fx.volley_at(Vector3.BACK * 30.0, "battery", Vector3.FORWARD * 30.0, opts)
+	var shot := fx.volley_at(Vector3.BACK * 30.0, "battery", Vector3.FORWARD * 30.0, opts)
+	fx.now += float(shot.impacts[0]) + 0.001
+	fx._run_later()
 	_check(is_equal_approx(_shell_flash_px(fx), base), "effect-only volley has neutral gun and target factors")
 	_check(DEATH.atlas_band(17.9) == "small" and DEATH.atlas_band(18.0) == "cruiser"
 		and DEATH.atlas_band(30.0) == "capital", "effect-only pictures keep the length cutoffs")

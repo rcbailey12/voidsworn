@@ -249,7 +249,7 @@ function Get-LeftoverCap {
   if ($test -and $env:PC_TEST_LEFTOVER_CAP) { return [long]$env:PC_TEST_LEFTOVER_CAP }
   return [long]200MB
 }
-function Save-Leftovers($repo, [string[]]$work, $dest, [ref]$slotPatches) {
+function Save-Leftovers($repo, [string[]]$work, $dest, [ref]$slotPatches, [switch]$Stage7Rollback) {
   # Issue 1497: a passing job nearly always leaves a few small files of its own in the checkout (build_info.json, Godot
   # .import sidecars of ship files, probe copies), and keeping 20 GB for them filled C: on Nov 21. Save them with the
   # results, read every copy back, then the checkout can go. Throws (and the checkout stays) on anything it cannot save.
@@ -264,13 +264,24 @@ function Save-Leftovers($repo, [string[]]$work, $dest, [ref]$slotPatches) {
     } else { throw $w }
   }
   $cap = Get-LeftoverCap
-  $bytes = [long]0; $files = @()
+  $bytes = [long]0; $rollbackBytes = [long]0; $files = @()
   foreach ($rel in $new) {
-    $f = Get-Item -LiteralPath (Join-Path $repo $rel.Replace('/', $sep)) -Force -ErrorAction SilentlyContinue
+    $path = Join-Path $repo $rel.Replace('/', $sep)
+    $isRollback = $Stage7Rollback -and (Test-Stage7RollbackPath $rel)
+    if ($isRollback) { Assert-NoLinks $path }
+    $f = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
     if ($f -isnot [IO.FileInfo] -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "not a plain file: $rel" }
-    $bytes += $f.Length; $files += $f
+    if ($isRollback) { $rollbackBytes += $f.Length }
+    else { $bytes += $f.Length }
+    $files += $f
   }
-  if ($bytes -gt $cap) { throw ("{0} new file(s) of {1:N0} MB are more than the {2:N0} MB the results may take" -f $new.Count, ($bytes / 1MB), ($cap / 1MB)) }
+  if ($bytes -gt $cap) { throw ("new files subject to the results cap total {0} bytes, more than the {1} bytes the results may take" -f $bytes, $cap) }
+  if ($rollbackBytes) {
+    $floor = (Get-PcDiskSettings (Join-Path $vt 'work217/runner_settings.txt')).Floor
+    $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($dest))
+    $copyBytes = $bytes + $rollbackBytes
+    if ((Read-PcFreeBytes $drive) - $copyBytes -le $floor * 1GB) { throw 'stage 7 rollback save would cross the PC disk floor' }
+  }
   if (Test-Path -LiteralPath $dest) { throw "$dest already exists" }
   Assert-NoLinks $dest
   $null = [IO.Directory]::CreateDirectory($dest)
@@ -307,6 +318,7 @@ function Save-Leftovers($repo, [string[]]$work, $dest, [ref]$slotPatches) {
     if ($bytes -gt $cap) { throw ("changes.patch brings the saved files to {0:N0} MB, more than {1:N0} MB" -f ($bytes / 1MB), ($cap / 1MB)) }
     foreach ($rel in $changed) { $list += "changed (in changes.patch): $rel" }
   }
+  if ($rollbackBytes -and (Read-PcFreeBytes $drive) - $copyBytes -le $floor * 1GB) { throw 'stage 7 rollback save would cross the PC disk floor' }
   for ($i = 0; $i -lt $new.Count; $i++) {
     $to = Join-Path (Join-Path $dest 'files') $new[$i].Replace('/', $sep)
     $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $to))
@@ -316,7 +328,7 @@ function Save-Leftovers($repo, [string[]]$work, $dest, [ref]$slotPatches) {
     $list += "copied $h $($files[$i].Length) $($new[$i])"
   }
   [IO.File]::WriteAllLines((Join-Path $dest 'leftovers.txt'), [string[]]$list)
-  return ("saved {0} changed and {1} new file(s), {2:N1} MB, to {3}" -f ($changed.Count + $staged.Count), $new.Count, ($bytes / 1MB), $dest)
+  return ("saved {0} changed and {1} new file(s), {2:N1} MB, to {3}" -f ($changed.Count + $staged.Count), $new.Count, (($bytes + $rollbackBytes) / 1MB), $dest)
 }
 function Remove-LinkSafeTree($root) {
   # scratch_done.ps1's walk: a link is removed as a link and never followed; read-only files (git packs) are cleared first.
@@ -1060,6 +1072,28 @@ function Get-SlotOutputRoot($path) {
       -not (Test-PlainDir (Get-Item -LiteralPath $out -Force))) { throw 'slot outputs must be saved outside slots on the PC' }
   return $out
 }
+function Test-SlotShipOutput($out, $stamp) {
+  try {
+    $root = Get-SlotOutputRoot $out
+    $marker = Assert-SlotWritePath $root 'slot_output_stamp.txt'
+    return ([IO.File]::Exists($marker) -and [IO.File]::ReadAllText($marker) -ceq $stamp)
+  } catch { return $false }
+}
+function Find-SlotShipOutput($out, $stamp) {
+  try {
+    if ((Split-Path -Leaf $out) -cne 'out') { return }
+    if (Test-SlotShipOutput $out $stamp) { return $out }
+    $job = Get-SlotOutputRoot (Split-Path -Parent $out)
+    $match = $null
+    foreach ($archive in (Get-ChildItem -LiteralPath $job -Directory -Filter 'out_before_*' -Force)) {
+      if ($archive.Name -cnotmatch '\Aout_before_[0-9]{8}_[0-9]{6}_[0-9]{7}\z' -or
+          -not (Test-SlotShipOutput $archive.FullName $stamp)) { continue }
+      if ($match) { return } # More than one archived folder claims this attempt.
+      $match = $archive.FullName
+    }
+    return $match
+  } catch { return } # An unreadable output cannot prove a saved copy.
+}
 function Test-SlotSavedCopy($receipt, $entry, $size) {
   if (-not $receipt -or $receipt.writer -cne $entry.writer -or $receipt.hash -cne $entry.hash) { return $false }
   $out = Get-SlotOutputRoot $receipt.output
@@ -1167,6 +1201,19 @@ function Update-SlotWrites($attempt, $mode, $writer, $arg) {
           }
         }
         if (-not $proof.Count) { throw 'slot save receipt has no verified files' }
+        if ($writer -ceq 'stage7' -and $last.name -ceq 'ship' -and
+            (Split-Path -Leaf $attempt) -cmatch '\Aout_slot_[0-9]{8}_[0-9]{6}_[0-9]{7}\z' -and
+            $out -ieq (Join-Path (Split-Path -Parent $attempt) 'out')) {
+          # The ship wrapper renames the whole out folder before the next lease. The stamp moves with it.
+          $marker = Assert-SlotWritePath $out 'slot_output_stamp.txt'
+          if (-not [IO.File]::Exists($marker)) {
+            $bytes = [Text.Encoding]::ASCII.GetBytes($ledger.clean)
+            $stream = [IO.File]::Open($marker, 'CreateNew', 'Write', 'None')
+            try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+          }
+          if ([IO.File]::ReadAllText($marker) -cne $ledger.clean) { throw 'ship output belongs to a different slot checkout' }
+          foreach ($receipt in $proof.Values) { $receipt.ship_output = $true }
+        }
         $ledger.receipts = @($ledger.receipts | Where-Object { $_.path -and -not $proof.ContainsKey($_.path) }) + @($proof.Values)
       }
       'published' {
@@ -1681,12 +1728,37 @@ function Get-SlotLastUse($dir) {
   }
   return $u
 }
+function Get-SlotResultRoot($use) {
+  if (-not $use.attempt -or $use.name -cnotmatch '\A[A-Za-z0-9_-]{1,40}\z') { return }
+  if (Get-AttemptProblem $use.attempt) {
+    # Ship pilots may put each hull's attempt one level inside the job folder.
+    $hull = Split-Path -Parent $use.attempt
+    $job = Split-Path -Parent $hull
+    if ($use.name -cne 'ship' -or (Split-Path -Leaf $use.attempt) -cnotmatch '\Aout_slot_[A-Za-z0-9_-]+\z' -or
+        (Split-Path -Leaf $hull) -cnotmatch '\Aship_[A-Za-z0-9_-]+\z' -or
+        (Split-Path -Leaf $job) -cnotmatch '\A[A-Za-z0-9_-]+\z' -or (Split-Path -Parent $job) -ine $vt -or
+        -not (Test-PlainDir (Get-Item -LiteralPath $use.attempt -Force -ErrorAction SilentlyContinue))) { return }
+  }
+  Assert-NoLinks $use.attempt
+  return (Join-Path $use.attempt "out_$($use.name)")
+}
 function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null) {
   $ledger = Read-SlotLedger $dir
   $known = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
   $saved = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
   if ($ledger) {
-    foreach ($receipt in $ledger.receipts) { if ($receipt.path) { $saved[$receipt.path] = $receipt } }
+    $resolved = @{}
+    foreach ($receipt in $ledger.receipts) {
+      if (-not $receipt.path) { continue }
+      if ($receipt.ship_output) {
+        $out = $receipt.output
+        if (-not $out -or $receipt.writer -cne 'stage7') { continue }
+        if (-not $resolved.ContainsKey($out)) { $resolved[$out] = Find-SlotShipOutput $out $ledger.clean }
+        if (-not $resolved[$out]) { continue }
+        $receipt.output = $resolved[$out]
+      }
+      $saved[$receipt.path] = $receipt
+    }
     foreach ($entry in $ledger.entries) { if ($entry) { $known[$entry.path] = $entry } }
   } else {
     # A slot already in service at rollout may still have its copy-time fleet receipt.
@@ -1962,12 +2034,14 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
       $exists = $false
     }
     if ($exists -and $work.Count) {
-      $dest = $null
-      if ($u.attempt -and $u.name -match '\A[A-Za-z0-9_-]+\z' -and -not (Get-AttemptProblem $u.attempt)) { $dest = Join-Path (Join-Path $u.attempt "out_$($u.name)") 'slot_leftovers' }
-      else { $dest = Join-Path $dir ('leftovers_' + [DateTime]::UtcNow.ToString('yyyyMMdd_HHmmss')) }
-      if (Test-Path -LiteralPath $dest) { $dest = $dest + '_' + [DateTime]::UtcNow.ToString('HHmmssfff') }
       $patches = @()
-      try { Write-Output (Save-Leftovers $repo $work $dest ([ref]$patches)) }
+      try {
+        $results = Get-SlotResultRoot $u
+        $dest = if ($results) { Join-Path $results 'slot_leftovers' }
+          else { Join-Path $dir ('leftovers_' + [DateTime]::UtcNow.ToString('yyyyMMdd_HHmmss')) }
+        if (Test-Path -LiteralPath $dest) { $dest = $dest + '_' + [DateTime]::UtcNow.ToString('HHmmssfff') }
+        Write-Output (Save-Leftovers $repo $work $dest ([ref]$patches) -Stage7Rollback:([bool]$results))
+      }
       catch {
         $saved = if ($patches.Count) { "; saved patches: $($patches -join ', ')" }
         if (-not (Move-ReleasedSlotRepo $dir)) { Set-SlotHold $dir "the last job's leftovers in $repo could not be saved ($($_.Exception.Message)$saved); the slot is kept as it is" $u $attempt $details }
