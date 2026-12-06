@@ -862,7 +862,7 @@ func _still_one(name: String, focus: Vector3, r: float) -> void:
 		return
 	var img := get_viewport().get_texture().get_image()
 	if img != null and not img.is_empty():
-		PICTURE.save_png(img, out.path_join("beats").path_join(name), PICTURE.capture_stage())
+		preload("res://tools/picture_provenance.gd").save_png(img, out.path_join("beats").path_join(name), PICTURE.capture_stage())
 
 
 # where the Hollow Sun's well lands in the battle camera's frame, centred between the two ships
@@ -915,7 +915,7 @@ func _sheets() -> void:
 			var path := out.path_join("beats").path_join("%d_%s__c%d.png" % [i + 1, beat[0], int(c)])
 			var cell := _cell(path, int(c), SHEET_CELL, "%s  cam %d  %s" % [beat[1], int(c), "crowd" if crowd else "solo"])
 			sheet.blit_rect(cell, Rect2i(Vector2i.ZERO, SHEET_CELL), Vector2i((i % 4) * SHEET_CELL.x, (i / 4) * SHEET_CELL.y))
-		PICTURE.save_png(sheet, out.path_join("sheet_c%d.png" % int(c)), PICTURE.capture_stage(), true)
+		preload("res://tools/picture_provenance.gd").save_png(sheet, out.path_join("sheet_c%d.png" % int(c)), PICTURE.capture_stage(), true)
 
 
 # ------------------------------------------------------------------------------------------------ compare
@@ -939,7 +939,7 @@ func _compare_part() -> bool:
 			var right := _cell(after.path_join("beats").path_join(name), int(c), COMPARE_CELL, "slice %s  %s  cam %d" % [str(ra.get("commit", "")).left(8), beat[1], int(c)])
 			pair.blit_rect(left, Rect2i(Vector2i.ZERO, COMPARE_CELL), Vector2i.ZERO)
 			pair.blit_rect(right, Rect2i(Vector2i.ZERO, COMPARE_CELL), Vector2i(COMPARE_CELL.x, 0))
-			if PICTURE.save_png(pair, d.path_join(name), PICTURE.capture_stage(), true) == OK:
+			if preload("res://tools/picture_provenance.gd").save_png(pair, d.path_join(name), PICTURE.capture_stage(), true) == OK:
 				made += 1
 	_sl_log("compare: %d pairs in %s" % [made, d])
 	return made == BEATS.size() * CAMS.size()
