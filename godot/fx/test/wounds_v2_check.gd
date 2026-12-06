@@ -460,7 +460,7 @@ func _run() -> void:
 	for u in dm.shader.get_shader_uniform_list():
 		dn.append(u["name"])
 	check(dn.has("fx_v2") and dn.has("fx_v2_soot"), "the hull damage shader parses with its V2 uniforms")
-	check(dm.shader.code.contains("(fx_v2 == 0 || fx_v2 == 2) ? smoothstep(0.65, 1.0, fx_sc) * step(0.95,") and dm.shader.code.contains("float fx_sw = clamp(fx_v2_soot, 0.0, 1.0);"), "JOINT_B: with V2 the scorch keeps the faction soot weight and only steel keeps sparse embers")
+	check(dm.shader.code.contains("(fx_v2 == 0 || fx_v2 == 2) ? smoothstep(0.82, 1.0, fx_sc) * smoothstep(0.78, 0.97, fx_vein)") and dm.shader.code.contains("float fx_sw = clamp(fx_v2_soot, 0.0, 1.0);"), "JOINT_B: with V2 the scorch keeps the faction soot weight and only steel keeps sparse embers")
 	var want_b := {0: 0.25, 1: 0.25, 2: 0.25, 3: 0.5, 4: 0.75, 5: 1.0}
 	for faction in ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]:
 		var eh = BREACH.place_hole(slab, Vector3(0, 3, 0), Vector3.UP, 1.0, 2.0, faction)
@@ -794,6 +794,6 @@ func _retired_looks() -> void:
 	var dc: String = HULL._damage_code(HULL.EXTERIOR)
 	check(not dc.contains("fx_v2 >= 0 ? clamp(fx_v2_soot"), "retired: the 94% soot collar always follows the faction soot weight")
 	check(not dc.contains("vec3(0.018, 0.003, 0.009)"), "retired: no magenta flesh on the back of the plating")
-	check(dc.contains("else if (fx_v2 == 0 || fx_v2 == 2) {\n\t\tfloat ember")
+	check(dc.contains("else if (fx_v2 == 0 || fx_v2 == 2) {\n\t\tif (plate_on) {")
 		and dc.contains("section_light(interior_light, ember,"), "retired: backface embers take the interior light on steel only")
 	check(not DEATH.SLAG.contains("vec3(0.025, 0.005, 0.013)"), "retired: SLAG has no magenta organic face")
