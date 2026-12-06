@@ -1445,7 +1445,8 @@ const LAUNCH_HANDOFF := 0.8
 
 
 # The shared launch speed curve, fixed once per round at its first launch frame (after the live mouth refresh) so the
-# body, its exhaust samples, the shoot-down point and the tumble all read the same travel progress.
+# body, its exhaust samples, the shoot-down point and the tumble all read the same travel progress. A call before the
+# refresh (point defence booking its streaks at the order) gets a prediction that is not kept (Artoo on PR 3135).
 static func _launch_curve(p: Dictionary) -> Dictionary:
 	if p.has("launch_curve"):
 		return p["launch_curve"]
@@ -1459,7 +1460,8 @@ static func _launch_curve(p: Dictionary) -> Dictionary:
 			var exit_speed := minf(2.0 * push / ts, LAUNCH_HANDOFF * open)   # a steady push (u^2) unless that outruns the drive
 			curve["slide_pow"] = clampf(exit_speed * ts / push, 1.0, 2.0)
 			curve["s0"] = clampf(float(curve["slide_pow"]) * push / ts / open, 0.0, 1.0)
-	p["launch_curve"] = curve
+	if not p.has("mouth"):
+		p["launch_curve"] = curve
 	return curve
 
 

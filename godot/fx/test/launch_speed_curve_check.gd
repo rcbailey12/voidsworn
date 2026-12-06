@@ -120,7 +120,19 @@ func _check_mode(mode: String) -> void:
 		await process_frame
 		world.queue_free()
 		await process_frame
+	_check_prediction_not_kept()
 	print("LAUNCH_SPEED_CURVE mode=%s failures=%d rounds=%d" % [mode, failures - before, traced])
+
+# Artoo on PR 3135: point defence books its streaks at the order, before the live mouth refresh moves the path. That
+# early read must not fix the curve; the first read after the refresh does.
+func _check_prediction_not_kept() -> void:
+	var p := {"lt": 0.3, "t0": 1.0, "t1": 2.0, "l0": Vector3.ZERO, "a": Vector3(2, 0, 0), "b": Vector3(10, 0, 0), "c": Vector3(30, 0, 0), "mouth": {}}
+	FXW._launch_curve(p)
+	check(not p.has("launch_curve"), "a curve read before the mouth refresh was kept")
+	p.erase("mouth")
+	p["a"] = Vector3(3, 0, 1)
+	var live: Dictionary = FXW._launch_curve(p)
+	check(p.has("launch_curve") and p["launch_curve"] == live, "the first read after the mouth refresh was not kept")
 
 func _speed_at(track: Array, t: float) -> float:
 	for i in range(1, track.size()):
