@@ -94,11 +94,13 @@ CLASS_LENGTH = {
     'Battleship': 21.0, 'Battle-barge': 26.0, 'Ark': 26.0, 'Dreadnought': 27.0, 'Bio-titan': 28.0, 'Tomb-ark': 28.0,
     'Super-dreadnought': 31.0, 'beacon': 9.5, 'station': 31.0,
 }
-MAP_BANDS = ((21.0, 4096), (6.5, 2048), (0.0, 1024))   # length at least, map size; a length between bands takes the lower one
+# R555 (Ryan Dec 6 2026): each band is a FLOOR, never a ceiling: any ship may carry larger maps (cruisers and destroyers at
+# 4096 included); check_export.py fails only a map under its band, and stage 7 keeps a larger bake as it is.
+MAP_BANDS = ((21.0, 4096), (6.5, 2048), (0.0, 1024))   # length at least, smallest map size; a length between bands takes the lower one
 
 
 def map_size(cls, length=None):
-    """the stage 7 map size for a hull: 4096 at length 21 and up, 2048 from 6.5, else 1024 (strike craft)"""
+    """the smallest stage 7 map size for a hull (R555: a floor): 4096 at length 21 and up, 2048 from 6.5, else 1024 (strike craft)"""
     if length is None:
         if cls not in CLASS_LENGTH:
             raise ValueError(f'unknown hull class {cls!r}: add it to CLASS_LENGTH in hardpoints.py (never a silent default)')
