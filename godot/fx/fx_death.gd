@@ -2463,6 +2463,12 @@ static func _keep_wreck_paint(faction: String) -> bool:
 	return faction in ["voidsworn", "ithar"]
 
 
+# Issue 2966 r8b (Artoo on eea5342f): the painted copy's back-face depth line is Sunward only until a matched Glasswright
+# wreck capture shows it; Glasswright keeps the live shader as it is.
+static func _wreck_depth_copy(faction: String) -> bool:
+	return faction == "voidsworn"
+
+
 const WRECK_PAINT_GRACE := 0.25
 
 
@@ -2508,9 +2514,10 @@ static func _prepare_wreck_surface(s, pc: Dictionary, mesh: ArrayMesh, si: int, 
 	if source == null: return
 	var mat := source.duplicate() as Material
 	if mat is ShaderMaterial:
-		# Issue 2966 r8: the painted copy keeps the live shader but its back faces sit a hair behind, like the fixed
-		# wreck's (fx_hull.gd wreck_copy_shader), so back-to-back plates no longer draw black bands.
-		mat.shader = HULL.wreck_copy_shader(mat.shader)
+		# Issue 2966 r8: the painted Sunward copy keeps the live shader but its back faces sit a hair behind, like the
+		# fixed wreck's (fx_hull.gd wreck_copy_shader), so back-to-back plates no longer draw black bands.
+		if _wreck_depth_copy(s.faction):
+			mat.shader = HULL.wreck_copy_shader(mat.shader)
 		if not shaders.has(mat.shader):
 			shaders[mat.shader] = mat.shader.code
 		var code: String = shaders[mat.shader]

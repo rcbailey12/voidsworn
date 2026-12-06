@@ -1,5 +1,9 @@
 # V16_37 wreck pilot
 
+## Run 8b
+
+CI fixes for run 8, no look change. (1) The painted-wreck depth copy (`fx_hull.gd` `wreck_copy_shader`) is now Sunward only (`fx_death.gd` `_wreck_depth_copy`, also the battle-load warm-up in `fx.gd`); run 8 also gave it to Glasswright wrecks (Artoo on eea5342f). Glasswright keeps the live shader as before run 8; the PC pilot's Glasswright split is the control. (2) `pilot_layer_checks.gd` now expects the Sunward wreck to use the live shader's wreck copy (same code plus the back-face depth line) and Glasswright the live shader itself. (3) `death_damage_2170_check` uses a Glasswright fixture: run 8 made its frame-budgeted wreck paint step build a new shader copy per surface at death, so on the slower CI runner the paint was not ready when the check asked for the split. With the copy Sunward only, that path is the same as run 7, which passed CI.
+
 ## Run 8
 
 Neon's look at the run 7 pilot (contrib/neon/reviews/look_2966r7_5f6a7dbe.md, FIX FIRST) found three things still wrong. Sunward only.
