@@ -18,12 +18,9 @@ for p in (os.path.join(REPO, 'tools', 'blender', 'kits', 'shared'), os.path.join
     sys.path.insert(0, p)
 import bpy
 import variants
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from r540_verdict import verdict, ALLOW_UNCLIPPED
 
-# Hulls whose panels need no skin clip, with the reason (Board reviews this list).
-ALLOW_UNCLIPPED = {
-    'O3_11': 'the relay beacon is a chamfered box with flat faces between its panel stations, so clipping changes nothing; '
-             'its hull is lofted from ring_fine (death seam) and its panels from ring, so the two share no vertex layout',
-}
 CAP = {}
 _build = variants.build
 def _capture(design, game=None):
@@ -72,17 +69,15 @@ if fac == 'eclipse':
         if n_cut: per[o.name] = dict(cut_faces=n_cut, band_faces=n_band, faces=len(a.data))
     counts.update(machined_objects=len(per), cut_faces=cut_faces, band_finish_faces=band_faces, machined_object_faces=coat_faces,
                   band_registers=len(getattr(K, '_eclipse_bands', {})))
-    ok = len(per) > 0 and cut_faces > 0
 elif fac == 'hegemony':
     counts.update(panel_jobs=len(HP_CALLS), panel_jobs_skin_clipped=sum(c['skin_clipped'] for c in HP_CALLS),
                   panel_cells_laid=sum(c['laid'] for c in HP_CALLS), panel_triangles=sum(c['tris'] for c in HP_CALLS))
     per = {'job_%d' % i: c for i, c in enumerate(HP_CALLS)}
-    allowed = ALLOW_UNCLIPPED.get(ship['game_code'])
-    ok = bool(HP_CALLS) and all(c['laid'] > 0 and (c['skin_clipped'] or allowed) for c in HP_CALLS)
-    if allowed:
-        counts['unclipped_allowed'] = allowed
+    if ship['game_code'] in ALLOW_UNCLIPPED:
+        counts['unclipped_allowed'] = ALLOW_UNCLIPPED[ship['game_code']]
 else:
     raise SystemExit('r540_receipt: %s is not a Meridian or Eclipse ship' % ship.get('game_code'))
+ok = verdict(fac, ship['game_code'], per)
 sheet = os.path.join(REPO, 'tools', 'blender', 'build_sheets', 'ships', ship['sheet'] + '.py')
 kitd = os.path.join(REPO, 'tools', 'blender', 'kits', fac)
 kitf = [os.path.join(kitd, f) for f in sorted(os.listdir(kitd)) if f.endswith('.py')]
@@ -93,3 +88,5 @@ rep = dict(code=ship['game_code'], game_ship=ship.get('game_ship'), faction=fac,
            counts=counts, detail=per)
 json.dump(rep, open(OUT, 'w'), indent=1)
 print('r540_receipt', ship['game_code'], 'PASS' if ok else 'FAIL', json.dumps(counts), flush=True)
+if not ok:   # Artoo on PR 3143: a launcher that reads only the exit code must stop here; the JSON stays as evidence
+    sys.exit(1)
