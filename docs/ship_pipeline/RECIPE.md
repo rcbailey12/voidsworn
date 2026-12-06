@@ -204,7 +204,7 @@ R225: one home per fact):
    trim=True)` instead (R420): each zone takes its role's colour from the faction's `interior` table in
    `godot/fx/faction_looks.json` and its trim set from the stack through
    `interior_trim.role_material()` (`tools/blender/kits/shared/interior_trim.py`), never the kit's zone colour or light, inside
-   the shared wall ceiling and emission budget, the core alone keeping a constant light; the paint report records
+   the shared wall and emission guides, which warn and never fail (R555), the core alone keeping a constant light; the paint report records
    `interior_kit`. Stage 7 writes one set per trim style as `<CODE>_inside_<style>_<key>_base`, `_orm`, `_normal` and
    `_emission`, records `voidsworn_destruct.interior_kit` and each interior map's measured mean (`interior_map_means`);
    check_export.py holds a V2 export to them (docs/playbooks/ships.md 2b);
