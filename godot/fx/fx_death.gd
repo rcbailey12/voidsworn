@@ -1441,6 +1441,10 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 			breaks[-1]["n"] = transverse[i]["n"]
 			breaks[-1]["k"] = k * 0.25
 			breaks[-1]["waves"] = _waves(r, L, L * (0.004 if i == lance_b else 0.012), 3)
+			if s.faction == "chorus" and i != lance_b:
+				# Issue 3019: a Chorus split tears through grown tissue, not along a machined seam plane. Deeper
+				# waves and a fine fourth octave break the flat-plane look of the split edges.
+				breaks[-1]["waves"] = _waves(r, L, L * 0.022, 4)
 			breaks[-1]["cy"] = h.c.y
 			breaks[-1]["cz"] = h.c.z
 			breaks[-1]["hw"] = W * 0.5
@@ -6535,16 +6539,29 @@ static func _rupture_break(fx, s, wet: Dictionary, xf: Transform3D, inherited: V
 			if not rib.is_zero_approx():
 				debris.organic_strut(fx, wet, p.lerp(q, 0.30) + n * L * 0.016, rib,
 					minf(L * 0.14, p.distance_to(q) * 0.52), node)
-			debris.organic_death_throw(fx, wet, paint, root, n, aim, L * 0.038, L * 0.32, face[3],
+			debris.organic_death_throw(fx, wet, paint, root, n, aim, L * (0.05 if i < 2 else 0.038), L * 0.32, face[3],
 				i == 0 or (i == 1 and fx.quality != "low"))
 			if i < 2:
+				# Issue 3019: a short pressurized rupture burst at the break: mist out of each torn face that thins in
+				# under two seconds, with the shard and ichor burst below.
+				# Run 3: a short broken spray of small dark puffs at each torn face, not one card half the ship long (run 2
+				# drew a beige C-arc beside the hull, Neon look r2).
+				# Run 4: run 3's puffs (L * 0.13) barely registered at cam 60 (Neon look r3). Larger, fanned along the torn
+				# face and up across the screen, still a broken umber spray that is gone in about a second and a half.
+				debris.rupture_mist(fx, root, (n * 0.8 + aim * 0.5 + Vector3.UP * 0.3).normalized(), fx.now + 0.02 * i,
+					L * (0.24 if i == 0 else 0.19), 1.3, face[3] + n * L * 0.04, 1.25 if i == 0 else 1.1, tangent)
+				# Run 5: the two split jets were L * 0.34 and 0.27 long, so the bake's round droplets drew as giant dark
+				# balls and an oval pod, plainly round even at cam 60 (Neon look r4). They are now a short wet leak about
+				# the heavy hit's size; the torn chunks and the mist carry the burst.
 				var jet_aim := aim if i == 0 else (n - tangent * 0.44 + Vector3.UP * 0.57).normalized()
-				debris.organic_jet(fx, wet, root, jet_aim, fx.now + 0.055 * i, L * (0.34 if i == 0 else 0.27),
-					1.18 if i == 0 else 0.95, "ichor", node, 0.36 if i == 0 else 0.32)
-			if i == 0 and (faces.size() == 1 or fx.quality != "low"):
+				debris.organic_jet(fx, wet, root, jet_aim, fx.now + 0.055 * i, L * (0.11 if i == 0 else 0.09),
+					0.80 if i == 0 else 0.70, "ichor", node, 0.32 if i == 0 else 0.30)
+			# Run 4: the third, forked jet at the split is gone; its droplets were the soft round orbs on the split lip
+			# (Neon look r3). One leak from each torn face is enough.
+			if i == 0 and faces.size() == 1:
 				var fork := (n * 0.6 - tangent * 0.50 + Vector3.UP * 0.78).normalized()
 				debris.organic_jet(fx, wet, p.lerp(q, 0.17) + fork * L * 0.012, fork, fx.now + 0.115,
-					L * 0.22, 0.82, "ichor", node, 0.38)
+					L * 0.08, 0.66, "ichor", node, 0.32)
 	if faces.size() >= 2:
 		if core != null:
 			var a: Node3D = faces[0][0]
