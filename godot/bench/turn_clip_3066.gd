@@ -115,7 +115,9 @@ func _run() -> void:
 				printerr("TURN3066 FAIL %s: the glide is still flying at %.1f s" % [route, seconds + EXTRA_S])
 				code = 1
 			if drawn:
-				print("TURN3066 frames route=%s cam=%s n=%d" % [route, c, int(r.frames)])
+				print("TURN3066 frames route=%s cam=%s n=%d errors=%d" % [route, c, int(r.frames), int(r.frame_errors)])
+				if int(r.frame_errors) > 0:
+					code = 1
 	print("TURN3066_DONE")
 	if not drawn:
 		board.free()
@@ -272,6 +274,7 @@ func _fly(route: String, r_cam: float, seconds: float, out: String) -> Dictionar
 	var started := false
 	var trace := PackedFloat32Array()
 	var frames := 0
+	var frame_errors := 0
 	var t := 0.0
 	var start_pos: Vector3 = sv.position
 	var still_start := 0.0
@@ -313,11 +316,17 @@ func _fly(route: String, r_cam: float, seconds: float, out: String) -> Dictionar
 			label.text = "%s   %s   %s   cam %d   t = %.2f s" % [tag, route, ship.code, int(r_cam), maxf(t - PARK_S, 0.0)]
 			await RenderingServer.frame_post_draw
 			if n % 2 == 1:
+				# Artoo on d374895d: a frame that cannot be grabbed or written fails the route (the report also checks the
+				# numbered sequence against the frame count printed below)
 				var img := vp.get_texture().get_image()
+				var err := ERR_CANT_ACQUIRE_RESOURCE
 				if img != null and not img.is_empty():
 					img.convert(Image.FORMAT_RGB8)
-					img.save_png("%s/f_%04d.png" % [dir, frames])
-					frames += 1
+					err = img.save_png("%s/f_%04d.png" % [dir, frames])
+				if err != OK:
+					frame_errors += 1
+					printerr("TURN3066 FAIL %s c%d: frame %d not saved (error %d)" % [route, int(r_cam), frames, err])
+				frames += 1
 		n += 1
 	# how long the hull sat within 0.05 hex of its end hex before the move was over (a stop-and-pivot at the end)
 	var still_end := 0.0
@@ -335,7 +344,7 @@ func _fly(route: String, r_cam: float, seconds: float, out: String) -> Dictionar
 	var res := {"digest": digest, "done": finished_at >= 0.0, "dur": finished_at, "still_start": still_start, "still_end": still_end,
 		"end_err": Vector2(sv.position.x - end.x, sv.position.z - end.z).length(),
 		"yaw_err": absf(angle_difference(float(sv.cur_yaw), SV.yaw_of(path[-1]["f"]))), "bank": bank,
-		"mass": float(data.opts.mass), "unit_s": float(data.unit_s), "frames": frames, "code": ship.code}
+		"mass": float(data.opts.mass), "unit_s": float(data.unit_s), "frames": frames, "frame_errors": frame_errors, "code": ship.code}
 	if drawn:
 		if fx.has_method("remove_ship"):
 			fx.remove_ship(u.id)

@@ -20,6 +20,7 @@ const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return 
 const problems = [];
 const lines = [`# 3066 gentle turns: control ${(control || '').slice(0, 8)} vs head ${(head || '').slice(0, 8)}`, ''];
 
+const logged = { control: {}, head: {} };
 function parse(side) {
   const text = read(path.join(out, side, 'clip.txt'));
   if (text === null) { problems.push(`${side}/clip.txt is missing`); return {}; }
@@ -28,6 +29,8 @@ function parse(side) {
   for (const l of text.split(/\r?\n/)) if (/TURN3066 FAIL|SCRIPT ERROR/.test(l)) problems.push(`${side}: ${l.trim()}`);
   const routes = {};
   for (const l of text.split(/\r?\n/)) {
+    const f = /^TURN3066 frames route=(\S+) cam=(\d+) n=(\d+)(?: errors=(\d+))?/.exec(l.trim());
+    if (f) { logged[side][`${f[1]}_c${f[2]}`] = { n: Number(f[3]), errors: Number(f[4] || 0) }; continue; }
     const m = /^TURN3066 route=(\S+) (.*)$/.exec(l.trim());
     if (!m) continue;
     const kv = {};
@@ -38,10 +41,23 @@ function parse(side) {
 }
 const nums = { control: parse('control'), head: parse('head') };
 
-function frames(side, route, cam) {
-  const d = path.join(out, side, 'clips', `${route}_c${cam}`);
-  if (!fs.existsSync(d)) return 0;
-  return fs.readdirSync(d).filter((f) => /^f_\d{4}\.png$/.test(f)).length;
+// Artoo on d374895d: a side's frames count only as an unbroken f_0000 .. f_<n-1> sequence of nonempty files, where n is
+// the count the clip run logged for that route and camera with no write errors, and long enough to show the settled end.
+function frames(side, route, cam, dur) {
+  const key = `${route}_c${cam}`;
+  const d = path.join(out, side, 'clips', key);
+  const log = logged[side][key];
+  if (!log) { problems.push(`${side} ${key}: no frame count logged`); return 0; }
+  if (log.errors) problems.push(`${side} ${key}: ${log.errors} frame(s) failed to save`);
+  for (let i = 0; i < log.n; i++) {
+    const f = path.join(d, `f_${String(i).padStart(4, '0')}.png`);
+    let size = 0;
+    try { size = fs.statSync(f).size; } catch { size = 0; }
+    if (!size) { problems.push(`${side} ${key}: frame ${i} of ${log.n} missing or empty`); return 0; }
+  }
+  const need = Math.ceil((PARK_S + dur + 0.4) * FPS);
+  if (log.n < need) { problems.push(`${side} ${key}: ${log.n} frames, the settled end needs ${need}`); return 0; }
+  return log.n;
 }
 function ff(args) {
   const r = spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { encoding: 'utf8' });
@@ -73,7 +89,7 @@ for (const route of ROUTES) {
   const beats = [['open', 0.6], ['mid', dur * 0.5], ['end', dur + 0.4]];
   for (const cam of CAMS) {
     const key = `${route}_c${cam}`;
-    const n = SIDES.map((s) => frames(s, route, cam));
+    const n = SIDES.map((s) => frames(s, route, cam, dur));
     if (n.some((x) => x === 0)) { problems.push(`${key}: frames missing (control ${n[0]}, head ${n[1]})`); lines.push(`- ${key}: INCOMPLETE, frames control ${n[0]}, head ${n[1]}`); continue; }
     const src = SIDES.map((s) => path.join(out, s, 'clips', key, 'f_%04d.png'));
     const mp4 = path.join(cmpDir, `${key}.mp4`);
