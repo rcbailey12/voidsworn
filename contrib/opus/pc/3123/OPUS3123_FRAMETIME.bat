@@ -19,7 +19,8 @@ rem   4. Look clips bench\look_moments_layer_weapons.json (laser, macro, torpedo
 rem      cameras 170 and 26) off then default. Out: out_new\clips_<arm>\ (for Neon, then Ryan)
 rem   5. out_new\frame_time_summary.txt: per arm and mode, frame and GPU median, p99, worst, late shaders, against the
 rem      2419 step 1 gate (1080p frame median and 4K GPU median 12.5 ms or less, 1080p p99 at most 1 ms worse than off,
-rem      no frame over 33 ms that off did not have, late shaders 0). The summary only reports; the 3123 thread grades.
+rem      no frame over 33 ms that off did not have, from every traced frame; a missing trace session is UNMEASURED and
+rem      counts against the gate, late shaders 0). The summary only reports; the 3123 thread grades.
 setlocal EnableExtensions
 rem ---- FILL 1: the job folder name under Downloads\voidsworn_test (letters, digits, - and _)
 set "JOB=opus3123ft1"
@@ -276,6 +277,34 @@ function Summary {
         $ok = $gm -le $limit
         if (-not $ok) { $bad++ }
         Write-Output ('{0} 4K: GPU median {1:N2} ms: {2}' -f $arm, $gm, $(if ($ok) { 'PASS' } else { 'OVER' }))
+    }
+    # Artoo on PR 3153: the hitch gate reads every measured frame from the --trace files, never only medians
+    Write-Output ''
+    Write-Output 'Hitches (every traced frame, all sessions): worst frame and frames over 33 ms; a missing session is UNMEASURED'
+    $over = @{}
+    foreach ($arm in 'off', 'default', 'all') {
+        foreach ($mode in 'base', 'deaths', 'res_2160') {
+            $frames = @()
+            $missing = 0
+            for ($s = 1; $s -le 3; $s++) {
+                $tf = Join-Path $o "gate_$arm\trace_${mode}_s$s.json"
+                if (-not (Test-Path -LiteralPath $tf)) { $missing++; continue }
+                $frames += @(Get-Content -LiteralPath $tf -Raw | ConvertFrom-Json | ForEach-Object { [double]$_.frame })
+            }
+            $n33 = @($frames | Where-Object { $_ -gt 33.0 }).Count
+            $over["$arm|$mode"] = $n33
+            $worst = if ($frames.Count -gt 0) { ($frames | Measure-Object -Maximum).Maximum } else { [double]::NaN }
+            $state = if ($missing -gt 0 -or $frames.Count -eq 0) { $bad++; "UNMEASURED ($missing of 3 sessions missing)" } else { 'measured' }
+            Write-Output ('{0,-8} {1,-10} frames {2,6} worst {3,8:N2} ms  over 33 ms {4,4}  {5}' -f $arm, $mode, $frames.Count, $worst, $n33, $state)
+        }
+    }
+    foreach ($arm in 'default', 'all') {
+        foreach ($mode in 'base', 'deaths', 'res_2160') {
+            $new = $over["$arm|$mode"] - $over["off|$mode"]
+            $ok = $new -le 0
+            if (-not $ok) { $bad++ }
+            Write-Output ('{0} {1}: {2} more frames over 33 ms than off: {3}' -f $arm, $mode, [math]::Max(0, $new), $(if ($ok) { 'PASS' } else { 'OVER' }))
+        }
     }
     foreach ($arm in 'off', 'default', 'all') {
         $f = Assert-Layers (Join-Path $o "flash_$arm\flash.json") $arm
