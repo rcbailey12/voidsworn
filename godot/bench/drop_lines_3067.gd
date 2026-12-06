@@ -8,7 +8,9 @@ extends SceneTree
 #       plan   a raised player ship selected with a move planned on its ghost
 #       rest   nothing selected or hovered (the plan cleared)
 #       hover  the pointer on a raised enemy hull (or another raised ship) through the real pointer pick
-#     writes <state>_c170.png and <state>_c26.png, and summary.md / summary.json with the drop-lines drawn per state
+#     writes <state>_c170.png and <state>_c26.png, and summary.md / summary.json with the drop-lines drawn per state,
+#     what the pointer pick actually hovered and whether a move is really planned at each frame; a mismatch, or no move
+#     planned for the plan frames (INCOMPLETE), fails the run (Artoo on 1a2ea63b)
 #   --part compare --before <control dir> --after <head dir> --out <dir>
 #     control left, head right, one picture per state and camera (headless)
 # Pictures save only through res://tools/picture_provenance.gd. A look only: no rules change.
@@ -106,6 +108,12 @@ func _shoot(state: String, subject: String, hover_id: String, out: String) -> bo
 			b._on_hover(b.cam.unproject_position(b.views[hover_id].visual_position()))
 		else:
 			_away()
+		# Artoo on 1a2ea63b: the receipt names what the pick actually hovered, never the request
+		var picked := str(b._hover_uid)
+		var hover_ok := picked == hover_id
+		var plan_ok := true
+		if state == "plan":
+			plan_ok = b.plan != null and str(b.sel) == subject
 		for id in b.views:
 			var sv = b.views[id]
 			if is_instance_valid(sv) and sv.drop != null:
@@ -123,8 +131,18 @@ func _shoot(state: String, subject: String, hover_id: String, out: String) -> bo
 		elif PICTURE.save_png(img, path, PICTURE.capture_stage(), true) != OK:
 			ok = false
 			lines.append("- %s cam %d: picture FAILED to save" % [state, c])
-		lines.append("- %s cam %d: subject %s, hovered %s, drop-lines drawn %d %s" % [state, c, subject, hover_id if hover_id != "" else "none", drawn.size(), str(drawn)])
-		data["%s_c%d" % [state, c]] = {"subject": subject, "hover": hover_id, "drawn": drawn}
+		var verdict := "ok"
+		if not hover_ok:
+			verdict = "FAIL: pick hovered %s, wanted %s" % [picked if picked != "" else "none", hover_id if hover_id != "" else "none"]
+			ok = false
+		elif not plan_ok:
+			verdict = "FAIL: no planned move on %s at this frame" % subject
+			ok = false
+		lines.append("- %s cam %d: subject %s, selected %s, move planned %s, pick hovered %s, drop-lines drawn %d %s (%s)" % [state, c, subject,
+			str(b.sel) if str(b.sel) != "" else "none", "yes" if b.plan != null else "no", picked if picked != "" else "none",
+			drawn.size(), str(drawn), verdict])
+		data["%s_c%d" % [state, c]] = {"subject": subject, "selected": str(b.sel), "planned": b.plan != null,
+			"hover_wanted": hover_id, "hover_picked": picked, "drawn": drawn, "verdict": verdict}
 	return ok
 
 
@@ -175,15 +193,25 @@ func _shots() -> bool:
 	if b.reach_map.is_empty():
 		b._update_reach()
 	var here := Vector2i(int(b.VU[plan_id]["q"]), int(b.VU[plan_id]["r"]))
+	var planned_to := ""
 	for k in b.reach_map:
 		var kp: PackedStringArray = str(k).split(",")
 		var h := Vector2i(int(kp[0]), int(kp[1]))
 		if h != here and b._unit_at(h.x, h.y).is_empty():
 			b.hover = h
 			b._on_click()
-			break
-	lines.append("Planned move for %s: %s" % [plan_id, "yes" if b.plan != null else "no (selection only)"])
-	ok = await _shoot("plan", plan_id, "", out) and ok
+			await _rules_free()
+			if b.plan != null:
+				planned_to = str(k)
+				break
+	# Artoo on 1a2ea63b: a frame is labelled plan only when a real move is planned on the ghost
+	if planned_to == "":
+		lines.append("Plan: INCOMPLETE, no move could be planned for %s; no plan frames shot" % plan_id)
+		data["plan"] = "INCOMPLETE"
+		ok = false
+	else:
+		lines.append("Planned move for %s to %s" % [plan_id, planned_to])
+		ok = await _shoot("plan", plan_id, "", out) and ok
 	# rest: the plan cleared, nothing selected or hovered
 	b._plan_clear()
 	b.sel = ""
