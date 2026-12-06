@@ -1,13 +1,13 @@
 # Issue 3068 (Neon gate 2, R554): the slice hulls' length at the battle camera, Blender against Godot.
 #   blender -b --factory-startup --python-exit-code 1 -P cam170_silhouette.py -- SIL_DIR SHIPS_DIR [COMMIT]
-# SIL_DIR holds godot/bench/slice_vigil_prism.gd --part silhouette's output (silhouette_godot.json and one white-on-black
-# <CODE>_godot_c170.png per hull, the middle 640 x 360 of the game's 1920 x 1080 frame). For each hull this renders the
-# installed glb (SHIPS_DIR/<CODE>/<CODE>.glb, the file the game loads) white on black with paint_sheet.py's cam170
-# camera (tools/blender/build_sheets/paint_sheet.py: distance 170 / drawn length model units, pitch 0.98 from straight
-# down, vertical fov 45 cut to 360 of 1080 rows; the drawn length from board_size.py, the game's size law read, never
-# copied), then writes <CODE>_cam170_overlay.png (Blender red, Godot cyan, both white where they agree; the extents
-# as thin lines) and silhouette_c170.json / .md with both lengths in pixels. Within 3 percent is Neon's bar, a target
-# to measure: the script exits 0 whenever it measured, 1 only when it could not.
+# SIL_DIR holds godot/bench/slice_vigil_prism.gd --part silhouette's output (silhouette_godot.json naming each hull's
+# code, class and class length). For each hull this renders the installed glb (SHIPS_DIR/<CODE>/<CODE>.glb, the file the
+# game loads) white on black with paint_sheet.py's cam170 camera (tools/blender/build_sheets/paint_sheet.py: distance
+# 170 / drawn length model units, pitch 0.98 from straight down, vertical fov 45 cut to 360 of 1080 rows; the drawn
+# length from board_size.py, the game's size law read, never copied) and writes <CODE>_blender_cam170.mask (raw bytes,
+# one a pixel, 255 lit, rows top first: the same format as Godot's) and silhouette_blender.json. Nothing here is a
+# review picture: slice_vigil_prism.gd --part silhouette_overlay measures both masks and writes the stamped overlay and
+# the lengths (Artoo on dd96ca70: never measure a stamped picture). Exit 0 when every hull rendered, 1 otherwise.
 import bpy, json, math, os, sys
 import numpy as np
 from mathutils import Vector
@@ -25,15 +25,6 @@ import board_size  # noqa: E402
 W, H = 640, 360
 PITCH = 0.98
 BAR_PCT = 3.0
-
-
-def extent(mask):
-    """the columns and rows holding any pixel over half white; mask is rows x cols, row 0 at the top"""
-    ys, xs = np.nonzero(mask > 0.5)
-    if xs.size == 0:
-        return dict(x0=0, y0=0, x1=-1, y1=-1, w=0, h=0)
-    return dict(x0=int(xs.min()), y0=int(ys.min()), x1=int(xs.max()), y1=int(ys.max()),
-                w=int(xs.max() - xs.min() + 1), h=int(ys.max() - ys.min() + 1))
 
 
 def load_mask(path):
@@ -118,65 +109,34 @@ def blender_mask(glb, drawn, out_png):
     return dict(dist_model_units=dist, model_size=[float(v) for v in size], meshes=len(meshes))
 
 
-def overlay(bm, gm, eb, eg, out_png):
-    rgb = np.zeros((H, W, 3), dtype=np.float32)
-    rgb[..., 0] = (bm > 0.5) * 1.0
-    rgb[..., 1] = (gm > 0.5) * 0.9
-    rgb[..., 2] = (gm > 0.5) * 0.9
-    for e, col in ((eb, (1.0, 0.25, 0.25)), (eg, (0.25, 0.95, 0.95))):
-        if e['w'] > 0:
-            for x in (e['x0'], e['x1']):
-                rgb[:, x, :] = np.maximum(rgb[:, x, :] * 0.5, np.array(col, dtype=np.float32) * 0.8)
-    img = bpy.data.images.new('overlay', W, H, alpha=True)
-    rgba = np.concatenate([rgb, np.ones((H, W, 1), dtype=np.float32)], axis=2)[::-1]
-    img.pixels[:] = rgba.ravel()
-    img.filepath_raw = out_png
-    img.file_format = 'PNG'
-    img.save()
-    bpy.data.images.remove(img)
-
-
 def main():
+    import tempfile
     gj = json.load(open(os.path.join(SIL, 'silhouette_godot.json'), encoding='utf-8'))
-    rows, bad = [], []
+    ships, bad = [], []
+    tmp = tempfile.mkdtemp(prefix='cam170_')
     for s in gj.get('ships', []):
         code, cls = s['code'], s.get('cls', '')
         glb = os.path.join(SHIPS, code, code + '.glb')
-        gmask = os.path.join(SIL, s['mask'])
-        if not os.path.isfile(glb) or not os.path.isfile(gmask):
-            bad.append('%s: missing %s' % (code, glb if not os.path.isfile(glb) else gmask)); continue
+        if not os.path.isfile(glb):
+            bad.append('%s: no %s' % (code, glb)); continue
         drawn = board_size.drawn_length(float(s['class_length']), cls)
-        bpng = os.path.join(SIL, '%s_blender_cam170.png' % code)
-        info = blender_mask(glb, drawn, bpng)
-        if info is None or not os.path.isfile(bpng):
+        render = os.path.join(tmp, code + '.png')
+        info = blender_mask(glb, drawn, render)
+        if info is None or not os.path.isfile(render):
             bad.append('%s: Blender drew nothing' % code); continue
-        bm, gm = load_mask(bpng), load_mask(gmask)
-        eb, eg = extent(bm), extent(gm)
-        if eb['w'] == 0 or eg['w'] == 0:
-            bad.append('%s: an empty silhouette (Blender %d px, Godot %d px)' % (code, eb['w'], eg['w'])); continue
-        overlay(bm, gm, eb, eg, os.path.join(SIL, '%s_cam170_overlay.png' % code))
-        pct = (eb['w'] - eg['w']) / float(eg['w']) * 100.0
-        rows.append(dict(code=code, cls=cls, class_length=s['class_length'], drawn_blender=round(drawn, 4),
-                         drawn_godot=s.get('drawn_length'), blender_px=eb['w'], godot_px=eg['w'], diff_pct=round(pct, 2),
-                         blender_h_px=eb['h'], godot_h_px=eg['h'], within_bar=abs(pct) <= BAR_PCT,
-                         overlay='%s_cam170_overlay.png' % code, blender=info))
-        print('[cam170] %s: Blender %d px, Godot %d px long (%+.2f%%)' % (code, eb['w'], eg['w'], pct))
-    rep = dict(commit=COMMIT, bar_pct=BAR_PCT, blender=bpy.app.version_string, ships=rows, problems=bad,
-               about='Neon gate 2: Blender cam170 silhouette length within 3 percent of Godot c170. A target to measure.')
-    json.dump(rep, open(os.path.join(SIL, 'silhouette_c170.json'), 'w', encoding='utf-8'), indent=1)
-    md = ['# Camera 170 silhouette length, Blender vs Godot (issue 3068), commit %s' % COMMIT[:12], '',
-          'Blender %s renders the installed glb with paint_sheet.py cam170; Godot draws the built ship view at camera 170. '
-          'Both are the middle 640 x 360 of a 1920 x 1080 frame, never scaled. Bar: within %.0f%% (Neon gate 2), a target.'
-          % (bpy.app.version_string, BAR_PCT), '',
-          '| Hull | Class | Drawn length (Blender rule / Godot) | Blender px | Godot px | Difference | Within 3% |', '|---|---|---|---|---|---|---|']
-    for r in rows:
-        md.append('| %s | %s | %.2f / %s | %d | %d | %+.2f%% | %s |' % (r['code'], r['cls'], r['drawn_blender'], r['drawn_godot'],
-                  r['blender_px'], r['godot_px'], r['diff_pct'], 'yes' if r['within_bar'] else 'no'))
-    if bad:
-        md += ['', 'Not measured: ' + '; '.join(bad)]
-    md += ['', 'Overlays: <CODE>_cam170_overlay.png (red Blender, cyan Godot, white both; lines at each length\'s ends).']
-    open(os.path.join(SIL, 'silhouette_c170.md'), 'w', encoding='utf-8').write('\n'.join(md) + '\n')
-    return 0 if rows and not bad else 1
+        m = load_mask(render)
+        if m.shape != (H, W):
+            bad.append('%s: render is %s, not %dx%d' % (code, str(m.shape), W, H)); continue
+        name = '%s_blender_cam170.mask' % code
+        ((m > 0.5).astype(np.uint8) * 255).tofile(os.path.join(SIL, name))
+        os.remove(render)
+        ships.append(dict(code=code, cls=cls, class_length=s['class_length'], drawn_length=round(drawn, 4), mask=name, **info))
+        print('[cam170] %s: rendered at drawn length %.3f' % (code, drawn))
+    os.rmdir(tmp) if not os.listdir(tmp) else None
+    json.dump(dict(commit=COMMIT, bar_pct=BAR_PCT, blender=bpy.app.version_string, ships=ships, problems=bad,
+                   mask_format='raw bytes, one a pixel (255 lit, 0 empty), rows top first, %dx%d' % (W, H)),
+              open(os.path.join(SIL, 'silhouette_blender.json'), 'w', encoding='utf-8'), indent=1)
+    return 0 if ships and not bad else 1
 
 
 sys.exit(main())

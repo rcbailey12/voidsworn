@@ -194,6 +194,33 @@ func _init() -> void:
 	var ex: Dictionary = S.silhouette_extent(sil)
 	check(int(ex["w"]) == 30 and int(ex["h"]) == 5 and int(ex["x0"]) == 10, "silhouette extent reads a 30 x 5 bar (%s)" % str(ex))
 	check(int(S.silhouette_extent(Image.create_empty(8, 8, false, Image.FORMAT_RGB8))["w"]) == 0, "an empty silhouette is 0 long")
+	# Artoo on dd96ca70: the stamp strip lies over a picture's bottom rows. A small off-centre hull plus a bright strip:
+	# measuring the picture (the old route) reads the strip as ship; the raw mask route reads the hull alone.
+	var crop := Image.create_empty(640, 360, false, Image.FORMAT_RGB8)
+	crop.fill_rect(Rect2i(40, 50, 40, 6), Color.WHITE)
+	var stamped := crop.duplicate() as Image
+	stamped.fill_rect(Rect2i(0, 330, 640, 30), Color.WHITE)
+	check(int(S.silhouette_extent(stamped)["w"]) != 40, "the old route (measuring the stamped picture) misreads the length (%d px)" % int(S.silhouette_extent(stamped)["w"]))
+	var gpath := OS.get_user_data_dir().path_join("slice_check_godot.mask")
+	var bpath := OS.get_user_data_dir().path_join("slice_check_blender.mask")
+	check(S.write_mask(crop, gpath) == OK, "the raw mask writes")
+	var bimg := Image.create_empty(640, 360, false, Image.FORMAT_RGB8)
+	bimg.fill_rect(Rect2i(39, 49, 41, 7), Color.WHITE)
+	S.write_mask(bimg, bpath)
+	var gm: Image = S.read_mask(gpath, Vector2i(640, 360))
+	var bmk: Image = S.read_mask(bpath, Vector2i(640, 360))
+	check(gm != null and bmk != null and S.read_mask(gpath, Vector2i(64, 36)) == null, "raw masks read back at their size only")
+	var cmp: Dictionary = S.silhouette_compare(gm, bmk, 3.0)
+	check(int(cmp["godot_px"]) == 40 and int(cmp["blender_px"]) == 41 and bool(cmp["measured"]) and is_equal_approx(float(cmp["diff_pct"]), 2.5)
+		and bool(cmp["within_bar"]), "the raw route measures 40 vs 41 px, +2.5%%, within 3%% (%s px, %s px, %s)" % [str(cmp["godot_px"]), str(cmp["blender_px"]), str(cmp["diff_pct"])])
+	var edge := Image.create_empty(640, 360, false, Image.FORMAT_RGB8)
+	edge.fill_rect(Rect2i(0, 100, 200, 8), Color.WHITE)
+	S.write_mask(edge, gpath)
+	var cut: Dictionary = S.silhouette_compare(S.read_mask(gpath, Vector2i(640, 360)), bmk, 3.0)
+	check(not bool(cut["measured"]) and cut["diff_pct"] == null and cut["within_bar"] == null and bool(cut["godot_clipped"]),
+		"a silhouette cut by the crop's edge is not measured")
+	DirAccess.remove_absolute(gpath)
+	DirAccess.remove_absolute(bpath)
 	var rss: Dictionary = S._process_rss()
 	if OS.get_name() == "Linux" or OS.get_name() == "Windows":
 		check(rss.get("process_rss_mb") != null and float(rss["process_rss_mb"]) > 10.0, "process RAM is read (%s)" % str(rss))

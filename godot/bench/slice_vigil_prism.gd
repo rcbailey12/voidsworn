@@ -56,9 +56,11 @@ extends "res://bench/scene_gate.gd"
 #   compare  --before DIR --after DIR (two beats runs): DIR/compare/<n>_<beat>__c<cam>.png, control left, slice right,
 #            each 960x540 (camera 170 a 1 to 1 crop, camera 26 the frame at half), with the two commits in the footer.
 #   silhouette  each slice hull broadside at camera 170, white on black, as the battle draws it: DIR/silhouette/
-#            <CODE>_godot_c170.png (the middle 640x360) and silhouette_godot.json. Then contrib/opus/tools/issue3068/
-#            cam170_silhouette.py renders the installed glb with paint_sheet.py's cam170 in Blender and writes the
-#            overlay and both lengths (Neon gate 2: within 3 percent, a target).
+#            <CODE>_godot_c170.mask (the middle 640x360, raw bytes: what is measured), a stamped picture of it and
+#            silhouette_godot.json. Then contrib/opus/tools/issue3068/cam170_silhouette.py renders the installed glb
+#            with paint_sheet.py's cam170 in Blender into raw masks, and --part silhouette_overlay (headless) measures
+#            both and writes the stamped overlays and silhouette_c170.json / .md (Neon gate 2: within 3 percent, a
+#            target; a silhouette cut by the crop's edge is not measured).
 #   setup    builds nothing: places the slice on the rules board (solo and crowd) and writes DIR/slice_setup.json; the
 #            headless check (bench/test/slice_vigil_prism_check.gd) runs the same placement.
 # The background (--crowd and timing): your side Ascendant (capital), Cathedral, Reliquary, two Harrows, four Wardens; the
@@ -126,6 +128,8 @@ func _run() -> void:
 			ok = _compare_part()
 		"silhouette":
 			ok = await _silhouette_part()
+		"silhouette_overlay":
+			ok = _silhouette_overlay_part()
 		_:
 			_sl_fail("unknown --part " + part)
 	if b != null and is_instance_valid(b):
@@ -1082,7 +1086,7 @@ func _silhouette_part() -> bool:
 	var d := out.path_join("silhouette")
 	DirAccess.make_dir_recursive_absolute(d)
 	var rep := {"commit": str(args.get("commit", "")), "godot": Engine.get_version_info().get("string", ""),
-		"camera": {"r": 170.0, "b": CAM_B, "fov": CAM_FOV, "frame": [SIL_FRAME.x, SIL_FRAME.y], "crop": [SIL_CROP.x, SIL_CROP.y]},
+		"mask_format": "raw bytes, one a pixel (255 lit, 0 empty), rows top first, crop size", "camera": {"r": 170.0, "b": CAM_B, "fov": CAM_FOV, "frame": [SIL_FRAME.x, SIL_FRAME.y], "crop": [SIL_CROP.x, SIL_CROP.y]},
 		"ships": []}
 	for id in [att_id, tgt_id]:
 		var sv = b.views.get(id)
@@ -1091,11 +1095,11 @@ func _silhouette_part() -> bool:
 		var u := _unit_view(id)
 		var code := str(sv.code)
 		var cls := str(u.get("cls", ""))
-		var row: Dictionary = await godot_silhouette(self, sv, d.path_join("%s_godot_c170.png" % code))
+		var row: Dictionary = await godot_silhouette(self, sv, d.path_join("%s_godot_c170.mask" % code), d.path_join("%s_godot_c170.png" % code))
 		if row.is_empty():
 			return _sl_fail("could not draw the silhouette of " + code)
 		row.merge({"code": code, "cls": cls, "class_length": HT.length_for(code, cls), "drawn_length": HT.drawn_length(code, cls),
-			"view_L": float(sv.L), "mask": "%s_godot_c170.png" % code})
+			"view_L": float(sv.L), "mask": "%s_godot_c170.mask" % code, "picture": "%s_godot_c170.png" % code})
 		rep["ships"].append(row)
 		_sl_log("silhouette %s: %d px long, %d px tall at camera 170 (drawn length %.2f)" % [code, int(row["length_px"]), int(row["height_px"]), float(row["drawn_length"])])
 	var f := FileAccess.open(d.path_join("silhouette_godot.json"), FileAccess.WRITE)
@@ -1106,7 +1110,7 @@ func _silhouette_part() -> bool:
 	return true
 
 
-static func godot_silhouette(host: Node, sv: Node3D, path: String) -> Dictionary:
+static func godot_silhouette(host: Node, sv: Node3D, mask_path: String, picture_path: String) -> Dictionary:
 	var vp := SubViewport.new()
 	vp.size = SIL_FRAME
 	vp.own_world_3d = true
@@ -1169,11 +1173,133 @@ static func godot_silhouette(host: Node, sv: Node3D, path: String) -> Dictionary
 		return {}
 	img.convert(Image.FORMAT_RGB8)
 	var crop := img.get_region(Rect2i((SIL_FRAME - SIL_CROP) / 2, SIL_CROP))
+	# Artoo on dd96ca70: the stamp strip lies over a picture's bottom rows, so the measured mask is a raw file, never
+	# a stamped picture; the shareable copy carries its stamp below the frame (footer)
 	var ext := silhouette_extent(crop)
-	if preload("res://tools/picture_provenance.gd").save_png(crop, path, PICTURE.capture_stage()) != OK:
+	if write_mask(crop, mask_path) != OK:
+		return {}
+	if preload("res://tools/picture_provenance.gd").save_png(crop, picture_path, PICTURE.capture_stage(), true) != OK:
 		return {}
 	return {"meshes": n, "length_px": ext["w"], "height_px": ext["h"], "box": [ext["x0"], ext["y0"], ext["x1"], ext["y1"]],
-		"cut_by_crop": ext["x0"] == 0 or ext["y0"] == 0 or ext["x1"] == SIL_CROP.x - 1 or ext["y1"] == SIL_CROP.y - 1}
+		"clipped": clipped(ext, crop.get_size())}
+
+
+# a silhouette that touches the crop's edge (or is empty) is cut off: its length is not measured
+static func clipped(ext: Dictionary, size: Vector2i) -> bool:
+	return int(ext["w"]) == 0 or int(ext["x0"]) <= 0 or int(ext["y0"]) <= 0 or int(ext["x1"]) >= size.x - 1 or int(ext["y1"]) >= size.y - 1
+
+
+# the measured mask: one byte a pixel (255 where over half white), rows top first, no header (the size is SIL_CROP)
+static func write_mask(img: Image, path: String) -> Error:
+	var g := img.duplicate() as Image
+	g.convert(Image.FORMAT_L8)
+	var data := g.get_data()
+	for i in data.size():
+		data[i] = 255 if data[i] > 127 else 0
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return FileAccess.get_open_error()
+	f.store_buffer(data)
+	f.close()
+	return OK
+
+
+static func read_mask(path: String, size: Vector2i) -> Image:
+	if not FileAccess.file_exists(path):
+		return null
+	var data := FileAccess.get_file_as_bytes(path)
+	if data.size() != size.x * size.y:
+		return null
+	return Image.create_from_data(size.x, size.y, false, Image.FORMAT_L8, data)
+
+
+# Blender's mask against Godot's for one hull: lengths, the difference, and the overlay (Blender red, Godot cyan, white
+# where they agree, a thin line at each end of each length). A clipped or empty silhouette leaves the length unmeasured.
+static func silhouette_compare(godot_mask: Image, blender_mask: Image, bar_pct: float) -> Dictionary:
+	var size := godot_mask.get_size()
+	var eg := silhouette_extent(godot_mask)
+	var eb := silhouette_extent(blender_mask)
+	var over := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGB8)
+	for y in size.y:
+		for x in size.x:
+			var bl := blender_mask.get_pixel(x, y).r > 0.5
+			var gl := godot_mask.get_pixel(x, y).r > 0.5
+			if bl or gl:
+				over.set_pixel(x, y, Color(1.0 if bl else 0.0, 0.9 if gl else 0.0, 0.9 if gl else 0.0))
+	for e in [[eb, Color(1.0, 0.25, 0.25)], [eg, Color(0.25, 0.95, 0.95)]]:
+		var ex: Dictionary = e[0]
+		if int(ex["w"]) > 0:
+			for x in [int(ex["x0"]), int(ex["x1"])]:
+				for y in size.y:
+					over.set_pixel(x, y, over.get_pixel(x, y).lerp(e[1], 0.6))
+	var cut_g := clipped(eg, size)
+	var cut_b := clipped(eb, size)
+	var row := {"godot_px": eg["w"], "blender_px": eb["w"], "godot_h_px": eg["h"], "blender_h_px": eb["h"],
+		"godot_clipped": cut_g, "blender_clipped": cut_b, "measured": not cut_g and not cut_b, "diff_pct": null, "within_bar": null}
+	if row["measured"]:
+		var pct := (float(eb["w"]) - float(eg["w"])) / float(eg["w"]) * 100.0
+		row["diff_pct"] = snappedf(pct, 0.01)
+		row["within_bar"] = absf(pct) <= bar_pct
+	row["overlay"] = over
+	return row
+
+
+# headless: silhouette_godot.json and silhouette_blender.json (with their raw masks) in DIR/silhouette, into
+# DIR/silhouette/<CODE>_cam170_overlay.png (stamped below the frame), silhouette_c170.json and silhouette_c170.md
+func _silhouette_overlay_part() -> bool:
+	var d := out.path_join("silhouette")
+	var gj := _read_json(d.path_join("silhouette_godot.json"))
+	var bj := _read_json(d.path_join("silhouette_blender.json"))
+	if gj.is_empty() or bj.is_empty():
+		return _sl_fail("silhouette_overlay needs silhouette_godot.json and silhouette_blender.json in " + d)
+	var bar := float(bj.get("bar_pct", 3.0))
+	var bships := {}
+	for s in bj.get("ships", []):
+		bships[str(s["code"])] = s
+	var rows: Array = []
+	var problems: Array = (bj.get("problems", []) as Array).duplicate()
+	for g in gj.get("ships", []):
+		var code := str(g["code"])
+		var bs: Dictionary = bships.get(code, {})
+		var gm := read_mask(d.path_join(str(g.get("mask", ""))), SIL_CROP)
+		var bm := read_mask(d.path_join(str(bs.get("mask", ""))), SIL_CROP) if not bs.is_empty() else null
+		if gm == null or bm == null:
+			problems.append("%s: no %s mask" % [code, "Godot" if gm == null else "Blender"])
+			continue
+		var c := silhouette_compare(gm, bm, bar)
+		var over: Image = c["overlay"]
+		c.erase("overlay")
+		var name := "%s_cam170_overlay.png" % code
+		if preload("res://tools/picture_provenance.gd").save_png(over, d.path_join(name), PICTURE.capture_stage(), true) != OK:
+			problems.append("%s: could not save the overlay" % code)
+			continue
+		c.merge({"code": code, "cls": g.get("cls"), "class_length": g.get("class_length"), "drawn_godot": g.get("drawn_length"),
+			"drawn_blender": bs.get("drawn_length"), "overlay": name})
+		rows.append(c)
+		_sl_log("cam170 %s: Blender %d px, Godot %d px%s" % [code, int(c["blender_px"]), int(c["godot_px"]),
+			(" (%+.2f%%)" % float(c["diff_pct"])) if c["measured"] else " (clipped: not measured)"])
+	var rep := {"commit": str(gj.get("commit", "")), "blender": bj.get("blender"), "godot": gj.get("godot"), "bar_pct": bar,
+		"ships": rows, "problems": problems}
+	var f := FileAccess.open(d.path_join("silhouette_c170.json"), FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(rep, "  ") + "\n")
+		f.close()
+	var md: Array = ["# Camera 170 silhouette length, Blender vs Godot (issue 3068), commit %s" % str(rep["commit"]).left(12), "",
+		"Blender %s renders the installed glb with paint_sheet.py cam170; Godot %s draws the built ship view at camera 170. Both are the middle 640 x 360 of a 1920 x 1080 frame, never scaled. Bar: within %.0f%% (Neon gate 2), a target to measure. A silhouette that touches the crop's edge is not measured." % [str(rep["blender"]), str(rep["godot"]), bar], "",
+		"| Hull | Class | Drawn length (Blender rule / Godot) | Blender px | Godot px | Difference | Within %.0f%% |" % bar, "|---|---|---|---|---|---|---|"]
+	for r in rows:
+		md.append("| %s | %s | %s / %s | %d | %d | %s | %s |" % [r["code"], str(r["cls"]), str(r["drawn_blender"]), str(r["drawn_godot"]),
+			int(r["blender_px"]), int(r["godot_px"]), ("%+.2f%%" % float(r["diff_pct"])) if r["measured"] else "not measured (clipped)",
+			("yes" if r["within_bar"] else "no") if r["measured"] else "not measured"])
+	if not problems.is_empty():
+		md.append_array(["", "Not measured: " + "; ".join(PackedStringArray(problems))])
+	md.append_array(["", "Overlays: <CODE>_cam170_overlay.png (red Blender, cyan Godot, white both; a line at each end of each length)."])
+	f = FileAccess.open(d.path_join("silhouette_c170.md"), FileAccess.WRITE)
+	if f == null:
+		return _sl_fail("could not write silhouette_c170.md")
+	f.store_string("\n".join(PackedStringArray(md)) + "\n")
+	f.close()
+	return not rows.is_empty() and rows.size() == (gj.get("ships", []) as Array).size()
 
 
 # the columns and rows that hold any lit pixel (over half white); w and h are 0 for an empty mask

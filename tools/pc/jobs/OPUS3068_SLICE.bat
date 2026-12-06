@@ -8,7 +8,8 @@ rem   beats_solo    the seven beats at cameras 170 and 26 (Vigil V16_37 vs Prism
 rem   beats_crowd   the same beats with the 18 background ships firing and the two capital deaths
 rem   look          look_bench rows: both ships intact, stage 2 wound, stage 4 breach, wreck +2 s, cameras 170 and 26
 rem   silhouette    each hull broadside at camera 170, Godot (the built ship view) against Blender (paint_sheet.py
-rem                 cam170 on the installed glb): lengths in pixels and an overlay (Neon gate 2, within 3 percent)
+rem                 cam170 on the installed glb), both as raw masks, then a headless overlay with the lengths in pixels
+rem                 (Neon gate 2, within 3 percent; a silhouette cut by the crop is not measured)
 rem   timing_1080   5 battles in one launch (1 cold, 4 warm), 30 s each, 20 ships, GPU solo: p99, worst, first use,
 rem                 load, flash counter, texture and buffer memory; VS_LOAD_CLOCK keeps the load clock line when the
 rem                 commit has main/load_clock.gd (issue 3010)
@@ -77,7 +78,8 @@ set "TMO_FATAL_PATTERN=\[scene_gate\] STALLED"
 set "JW_STEP=%1 silhouette godot" & set "JW_EXPECT=%O%\silhouette\silhouette_godot.json" & call "%JW%" run 1200 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 %SCENE% -- --part silhouette --out "%O%" --commit %2 > "%O%\silhouette_godot.txt" 2>&1
 if errorlevel 1 exit /b 1
 rem A length outside the 3 percent bar is a measured result, not a failure; the step fails only when nothing was measured.
-set "JW_STEP=%1 silhouette blender" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\silhouette\silhouette_c170.md" & call "%JW%" run 1200 "%JW_BLENDER%" -b --factory-startup --python-exit-code 1 -P "%OJ_REPO%\contrib\opus\tools\issue3068\cam170_silhouette.py" -- "%O%\silhouette" "%OJ_REPO%\godot\assets\ships" %2 > "%O%\silhouette_blender.txt" 2>&1
+set "JW_STEP=%1 silhouette blender" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\silhouette\silhouette_blender.json" & call "%JW%" run 1200 "%JW_BLENDER%" -b --factory-startup --python-exit-code 1 -P "%OJ_REPO%\contrib\opus\tools\issue3068\cam170_silhouette.py" -- "%O%\silhouette" "%OJ_REPO%\godot\assets\ships" %2 > "%O%\silhouette_blender.txt" 2>&1
+set "JW_STEP=%1 silhouette overlay" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\silhouette\silhouette_c170.md" & call "%JW%" run 600 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" %SCENE% -- --part silhouette_overlay --out "%O%" > "%O%\silhouette_overlay.txt" 2>&1
 set "TMO_FATAL_PATTERN=\[scene_gate\] STALLED"
 set "PC_GPU_MODE=solo"
 set "VS_LOAD_CLOCK=%O%\load_clock_1080.jsonl"
