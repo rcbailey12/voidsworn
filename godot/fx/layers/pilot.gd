@@ -21,8 +21,11 @@ const IMPACT_CROP := 0.35
 const IMPACT_FIRE_SHARE := 0.96
 const HIT_FLAME_LIFE := 0.43
 const FIRE_ROLL_END := 0.82  # share of the life spent on the first three, highest-coverage cells
-const SPLIT_PLUME_AT := 0.25
-const SPLIT_PLUME_LIFE := 1.25
+const SPLIT_FIRE_HOLD := 0.60
+const SPLIT_FIRE_END := 0.70
+const SPLIT_PLUME_AT := 0.52
+const SPLIT_PLUME_END := 2.00
+const SPLIT_PLUME_FADE := 0.26  # gas age, not time since the break
 const METAL_FIRE_GRADE := """
 uniform sampler2D metal_fire_ramp : filter_linear, repeat_disable;
 vec3 metal_fire_color(float heat, float gain) {
@@ -205,6 +208,8 @@ uniform bool impact_fire = false;
 uniform float fire_roll_end = 0.82;
 uniform float split_fire_peak_s = 0.0;
 uniform float split_fire_growth = 1.0;
+uniform float split_fire_clock_s = 0.0;
+uniform float split_fire_hold_s = 0.0;
 uniform float staged_impact_scale = 0.0;
 varying float elapsed;
 """ + METAL_FIRE_GRADE).replace("size /= size_divisor;",
@@ -216,12 +221,13 @@ varying float elapsed;
 		local += vec2(0.5 - pilot_origin.x, pilot_origin.y - 0.5);
 	}
 	vec2 along = mix(vec2(1.0, 0.0), axis, directional);
-	// Keep the ignition local. The extra reach crests as the wreck opens and
-	// drops back to the old footprint before the last rolls fade into vapour.
+	// Keep the ignition local, then let the full-size flame billow as the wreck opens.
 	if (split_fire_peak_s > 0.0) {
 		float rise = smoothstep(0.0, split_fire_peak_s, elapsed);
-		float surge = rise * (1.0 - smoothstep(split_fire_peak_s, 0.38, elapsed));
-		size *= mix(0.48, 1.0, rise) * mix(1.0 / split_fire_growth, 1.0, surge);
+		float relax = 1.0 - smoothstep(split_fire_peak_s, 0.38, elapsed);
+		float surge = rise * mix(relax, 1.0, smoothstep(0.15, 0.24, elapsed));
+		float billow = mix(1.0, 1.12, smoothstep(0.15, split_fire_hold_s, elapsed));
+		size *= mix(0.48, 1.0, rise) * mix(1.0 / split_fire_growth, 1.0, surge) * billow;
 	}
 	vec2 offset = (along * local.x + vec2(-along.y, along.x) * local.y) * size;""") \
 		.replace("POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);",
@@ -235,6 +241,13 @@ varying float elapsed;
 	}
 	particle_depth = -view_c.z;""") \
 		.replace("max(extent * 0.1, 0.05)", "max(extent * (impact_cell_end > 0.0 ? 0.012 : 0.1), 0.05)") \
+		.replace("float live_calm =", """if (split_fire_clock_s > 0.0) {
+		// Replay the exact opening before easing into a longer roll through the dense cells.
+		float legacy_age = clamp(elapsed / split_fire_clock_s, 0.0, 1.0);
+		float held_age = mix(0.15 / split_fire_clock_s, fire_roll_end * 0.86, clamp((elapsed - 0.15) / (lifetime - 0.15), 0.0, 1.0));
+		age = mix(legacy_age, held_age, smoothstep(0.15, 0.24, elapsed));
+	}
+	float live_calm =""") \
 		.replace("float a = floor(frame);", """if (impact_cell_end > 0.0) {
 		// Keep the rolling hot cells readable before the thin last cells take over.
 		frame = impact_fire ? mix(1.0, 3.0, smoothstep(0.0, fire_roll_end, age)) + (impact_cell_end - 3.0) * smoothstep(fire_roll_end, 1.0, age)
@@ -258,17 +271,24 @@ varying float elapsed;
 		// Keep the flow-warped flame ridges, not the thin gas between them.
 		// The card still reaches the same peak size as the joint opens.
 		float ridge = smoothstep(0.11, 0.43, keep);
-		float cool = smoothstep(0.13, 0.25, elapsed);
+		float cool = smoothstep(0.13, 0.25, min(elapsed, 0.15));
 		float hot = smoothstep(0.22, 0.50, keep)
 			* (1.0 - smoothstep(0.055, 0.19, length(UV - 0.5)))
 			* (1.0 - smoothstep(0.095, 0.16, elapsed)) * (1.0 - softened);
 		vec3 flame = metal_fire_color(mix(0.33, 0.62, ridge), mix(0.55, 1.60, ridge));
 		vec3 embers = metal_fire_color(0.28, 0.36 * ridge);
-		ALBEDO = mix(mix(flame, embers, cool) * mix(1.0, 0.46, softened), metal_fire_color(1.0, 3.0), hot);
+		vec3 orange = metal_fire_color(mix(0.30, 0.53, ridge), mix(0.72, 2.10, ridge));
+		vec3 cooling_flame = mix(mix(flame, embers, cool), orange, smoothstep(0.15, split_fire_hold_s, elapsed));
+		ALBEDO = mix(cooling_flame * mix(1.0, 0.46, softened), metal_fire_color(1.0, 3.0), hot);
 		float tongues = smoothstep(0.075, 0.39, gas.a) * mix(0.34, 1.0, ridge);
+		float rolls = smoothstep(0.045, 0.32, gas.a) * mix(0.40, 1.0, ridge);
+		tongues = mix(tongues, rolls, smoothstep(0.15, 0.30, elapsed));
+		// Let the wider rolls stay dense without filling the dark gaps between them.
+		float gap = mix(0.15, 1.0, smoothstep(0.12, 0.25, gas.a));
+		tongues *= mix(1.0, gap, smoothstep(0.15, 0.20, elapsed));
 		float swell = mix(0.54, 1.0, smoothstep(0.0, split_fire_peak_s, elapsed));
-		// Drop the last embers into the shared vent gas already rising behind this card.
-		gas.a = max(tongues, hot * 0.9) * swell * (1.0 - smoothstep(0.19, 0.36, elapsed));
+		// Keep the orange roll visible through the hold, then give way to the cold vent.
+		gas.a = max(tongues, hot * 0.9) * swell * (1.0 - smoothstep(split_fire_hold_s, lifetime, elapsed));
 	} else if (impact_fire) {
 		// The pilot PNG has pale RGB (and clips red). Use the baked heat and
 		// coverage as data, so the body keeps its faction colour under bloom.
@@ -405,6 +425,8 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	m.set_shader_parameter("impact_fire", false)
 	m.set_shader_parameter("split_fire_peak_s", 0.0)
 	m.set_shader_parameter("split_fire_growth", 1.0)
+	m.set_shader_parameter("split_fire_clock_s", 0.0)
+	m.set_shader_parameter("split_fire_hold_s", 0.0)
 	m.set_shader_parameter("born", at)
 	m.set_shader_parameter("lifetime", life)
 	m.set_shader_parameter("extent", width)
@@ -441,24 +463,28 @@ static func impact_blast(fx, s, p: Vector3, n: Vector3, at: float, width: float,
 static func death_fireball(fx, s, p: Vector3, n: Vector3, width: float, pixels: float, soft: bool,
 		frame, anchor: Node3D = null, push := Vector3.ZERO, life := 0.30, split_growth := 0.0) -> bool:
 	var growth := maxf(split_growth, 1.0)
-	var body := impact_blast(fx, s, p, n, fx.now, width * growth, pixels * growth, life, soft, true, frame, anchor, true)
+	var split := split_growth > 0.0
+	var fire_life := SPLIT_FIRE_END if split else life
+	var body := impact_blast(fx, s, p, n, fx.now, width * growth, pixels * growth, fire_life, soft, true, frame, anchor, true)
 	if body == null: return false
-	if split_growth > 0.0:
+	if split:
 		var mat := body.material_override as ShaderMaterial
 		mat.set_shader_parameter("split_fire_peak_s", life * 0.28)
 		mat.set_shader_parameter("split_fire_growth", growth)
+		mat.set_shader_parameter("split_fire_clock_s", life)
+		mat.set_shader_parameter("split_fire_hold_s", SPLIT_FIRE_HOLD)
 	if fx.quality == "low": return true
 	var attached := is_instance_valid(anchor) and anchor.is_inside_tree()
-	if split_growth > 0.0 and attached:
-		# Keep the plume at the old blast scale, not the enlarged flame radius.
-		# Only the split uses this handoff. Leave the smaller pops' vapour alone.
+	if split:
+		# Let cold gas build behind the last orange rolls. Give the shared vent the
+		# expanded blast's footprint so the depth-softened wisps can clear the lip.
 		var amount := minf(LOOK.smoke(s.faction) * 8.0, 1.0) # A core collapse releases more gas than a vent wisp.
-		var plume := PLUME.puff(fx, s.faction, p, n, fx.now + SPLIT_PLUME_AT, width * 1.2,
-			SPLIT_PLUME_LIFE, amount, Vector3.ZERO, 0.88, 0.76, false, anchor)
+		var plume := PLUME.puff(fx, s.faction, p, n, fx.now + SPLIT_PLUME_AT, width * growth * 1.25,
+			SPLIT_PLUME_END - SPLIT_PLUME_AT, amount, Vector3.ZERO if attached else push, 0.98, 0.90, false, anchor)
 		if plume != null:
 			var mat := plume.material_override as ShaderMaterial
 			mat.set_shader_parameter("split_stream", true)
-			mat.set_shader_parameter("split_fade_start_s", 0.25)
+			mat.set_shader_parameter("split_fade_start_s", SPLIT_PLUME_FADE)
 			mat.render_priority = 0
 			if frame is Transform3D:
 				plume.set_meta("spawn_frame", frame)
