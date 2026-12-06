@@ -2,7 +2,7 @@
 rem Issue 3136 run 1: today vs head look at the shipyard bay and the gas giant's great storm, with the installed hulls.
 rem The Board queues it with the reviewed head and today's main: OPUS3136_LOOK.bat <head 40-character commit> <main 40-character commit>
 rem Each side runs two capture scripts from the head (copied into the main checkout for the "today" side):
-rem   ui/campaign/test/shipyard_bay_shots.gd  the whole SY-A shipyard screen and the bay crop, the real flagship
+rem   ui/campaign/shipyard_bay_shots.gd  the whole SY-A shipyard screen and the bay crop, the real flagship
 rem   world/storm_spot_shots.gd               three gas giant palettes turned so the great storm faces the camera
 rem Out: OJ_OUT\look\today and OJ_OUT\look\head (relay these for the Neon look, then Ryan).
 setlocal EnableExtensions DisableDelayedExpansion
@@ -45,10 +45,10 @@ call "%HEAD%" ships
 if errorlevel 1 exit /b 1
 if "%2"=="new" (
   if not exist "%SCRIPTS%" mkdir "%SCRIPTS%"
-  copy /y "%OJ_REPO%\godot\ui\campaign\test\shipyard_bay_shots.gd" "%SCRIPTS%\" > nul
+  copy /y "%OJ_REPO%\godot\ui\campaign\shipyard_bay_shots.gd" "%SCRIPTS%\" > nul
   copy /y "%OJ_REPO%\godot\world\storm_spot_shots.gd" "%SCRIPTS%\" > nul
 ) else (
-  copy /y "%SCRIPTS%\shipyard_bay_shots.gd" "%OJ_REPO%\godot\ui\campaign\test\" > nul
+  copy /y "%SCRIPTS%\shipyard_bay_shots.gd" "%OJ_REPO%\godot\ui\campaign\" > nul
   copy /y "%SCRIPTS%\storm_spot_shots.gd" "%OJ_REPO%\godot\world\" > nul
 )
 set "O=%OJ_OUT%\look\%1"
@@ -56,7 +56,7 @@ if not exist "%O%" mkdir "%O%"
 set "JW_STEP=%1 import" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\import.txt" 2>&1
 if errorlevel 1 exit /b 1
 if "%OJ_SLOTS%"=="1" if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" imports "%OJ_SIDE%_ships_identity.txt" "%JW_GODOT%" >> "%OJ_ST%" 2>&1
-set "JW_STEP=%1 shipyard" & set "JW_EXPECT=%O%\SY-A_bay_%1_real.png" & call "%JW%" run 900 "%JW_GODOT%" --path "%OJ_REPO%\godot" --resolution 1920x1080 --script res://ui/campaign/test/shipyard_bay_shots.gd -- --out "%O%" --tag %1 > "%O%\shipyard_console.txt" 2>&1
+set "JW_STEP=%1 shipyard" & set "JW_EXPECT=%O%\SY-A_bay_%1_real.png" & call "%JW%" run 900 "%JW_GODOT%" --path "%OJ_REPO%\godot" --resolution 1920x1080 --script res://ui/campaign/shipyard_bay_shots.gd -- --out "%O%" --tag %1 > "%O%\shipyard_console.txt" 2>&1
 if errorlevel 1 exit /b 1
 set "JW_STEP=%1 storm" & set "JW_EXPECT=%O%\storm_alt0_close_%1.png" & call "%JW%" run 1200 "%JW_GODOT%" --path "%OJ_REPO%\godot" --resolution 1280x720 --script res://world/storm_spot_shots.gd -- --out "%O%" --tag %1 > "%O%\storm_console.txt" 2>&1
 if errorlevel 1 exit /b 1

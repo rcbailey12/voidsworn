@@ -2,7 +2,7 @@ extends SceneTree
 ## Issue 3136: stills of the SY-A shipyard bay (the whole shipyard screen and the bay alone) for the before/after look.
 ## On the PC (installed hulls) it shows the real flagship. In a cloud checkout with no hulls it fits a plain stand-in
 ## hull through the manifest, the same way shipyard_gantry_test.gd does, and labels the file "standin".
-## godot --path godot --resolution 1920x1080 --script res://ui/campaign/test/shipyard_bay_shots.gd -- --out DIR --tag now
+## godot --path godot --resolution 1920x1080 --script res://ui/campaign/shipyard_bay_shots.gd -- --out DIR --tag now
 
 const Campaign := preload("res://campaign/campaign.gd")
 const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
