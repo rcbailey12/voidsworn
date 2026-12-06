@@ -43,7 +43,7 @@ const BREATH := 0.18
 const ROLE := {
 	# the hex grid, per board look ("grid" is the normal view's)
 	"grid": Color(0.66, 0.70, 0.78, 0.075),
-	"grid_holo": Color(0.55, 0.85, 1.0, 0.13),   # the normal (cine) view's grid; issue 3067 (R554): fainter, was 0.2
+	"grid_holo": Color(0.55, 0.85, 1.0, 0.11),   # the normal (cine) view's grid; issue 3067 (R554): fainter, was 0.2
 	"grid_ghost": Color(0.6, 0.82, 1.0, 0.16),
 	"grid_tactical": Color(0.6, 0.8, 0.95, 0.13),
 	# a ship's move hexes and its path

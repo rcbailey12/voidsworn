@@ -1,7 +1,8 @@
 extends SceneTree
 # Issue 3067: cloud frames of the real test battle at its home camera (placeholder hulls in the cloud), for a quick
 # control-vs-branch look before the PC look_bench. Writes <out>_plan.png (the ship that is up, planning), <out>_rest.png
-# (nothing selected or hovered) and <out>_hover.png (the pointer on one raised hull).
+# (nothing selected or hovered) and <out>_hover.png (the pointer on one raised hull). Under cloud lavapipe the battle did
+# not reach the player turn in 25 min (Dec 6); use it on a GPU, or grid_shot.gd for the grid alone.
 # Run: VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json xvfb-run -a -s "-screen 0 1920x1080x24" godot --path godot
 #   --rendering-driver vulkan --resolution 1920x1080 --script <abs path>/drop_shot.gd -- <out prefix>
 const BattleScene = preload("res://scenes/battle/battle.tscn")
