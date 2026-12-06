@@ -242,18 +242,23 @@ static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Ve
 		var reach := size * (3.6 if heavy_hit else 5.4)
 		if heavy_hit:
 			width = 0.5
-		if organic_jet(fx, look, p + n * size * 0.16, aim, T, reach, life, "ichor", null, width) != null:
+		var root := p + n * size * 0.16
+		if heavy_hit:
+			# Issue 3019 run 3: the jet leaves the wound from its lip (the mouth is about 1.1 size across), aimed out past
+			# the hull rather than along it, so it reads as leaving the wound instead of a blotch in the bowl (Neon r2).
+			aim = (n * 1.15 + along * 0.55 + Vector3.UP * 0.3).normalized()
+			root = p + along * size * 0.95 + n * size * 0.28
+		if organic_jet(fx, look, root, aim, T, reach, life, "ichor", null, width) != null:
 			velocities.append([aim * speed * 0.4, life, look.ichor])
 		if heavy_hit:
 			# Issue 3019: the heavy hit reads at cam 60 and 26 as a pressurized burst: a second, shorter fork of
 			# dark ichor and a brief mist from the baked gas volume that thins and is gone in about a second (R529).
 			var fork := (n - along * 0.62 + Vector3.UP * 0.3).normalized()
-			organic_jet(fx, look, p + n * size * 0.12, fork, T + 0.03, reach * 0.85, life * 0.85, "ichor_fork", null, 0.46)
-			# Run 2: a denser, larger mist that clears the hull, then a second, thinner breath behind it; both are gone by
-			# about 1.3 s (Neon on run 1: mean change 0.32 at cam 60).
-			rupture_mist(fx, p + n * size * 0.35, (n + along * 0.35).normalized(), T, size * 9.0, 1.15, n * size * 2.2, 1.7)
-			rupture_mist(fx, p + n * size * 0.2, (n - along * 0.25 + Vector3.UP * 0.2).normalized(), T + 0.06, size * 6.5,
-				1.25, n * size * 1.4, 1.1)
+			organic_jet(fx, look, p - along * size * 0.85 + n * size * 0.24, fork, T + 0.03, reach * 0.85, life * 0.85, "ichor_fork", null, 0.46)
+			# Run 3: run 2's two big mist cards drew a giant blurry beige banana across the aft hull (Neon look r2). The mist
+			# is now a short broken spray of small dark puffs at the wound, gone in well under a second (R529).
+			rupture_mist(fx, p + n * size * 0.3, (n + along * 0.3 + Vector3.UP * 0.15).normalized(), T, size * 3.4, 0.72,
+				n * size * 1.6, 1.0)
 	if severity >= 2:
 		parts.append("chitin")
 		if fx.quality != "low":
@@ -279,19 +284,34 @@ static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Ve
 
 
 # Issue 3019: a short pressurized mist for a Chorus rupture, from the shared baked gas volume in the Chorus wound
-# colour (dark umber, never lime). It rises fast, spreads and thins; nothing lingers (R529).
-# Run 2: run 1's 0.72 density read as a faint smudge on dark space. `strength` scales density and size; the mist is the
-# wound's umber lifted toward the torn tissue edge so its lit side reads, never lime or bone.
-const MIST_LIFT := Vector3(0.30, 0.20, 0.12)
+# colour (dark umber, never lime or bone). Nothing lingers (R529).
+# Run 3: run 2 scaled one card up to the whole reach and lifted it toward tan, which drew a smooth beige banana on the
+# hit and a C-arc on the split (Neon look r2). Now `length` is the reach of a broken spray: several small dark puffs
+# fanned around the axis, each a fraction of it, staggered and gone fast. `strength` scales their density.
+const MIST_TONE := Vector3(0.15, 0.095, 0.055)
+const MIST_PUFFS := 6
 static func rupture_mist(fx, p: Vector3, axis: Vector3, T: float, length: float, life: float, drift: Vector3,
-		strength := 1.0) -> MeshInstance3D:
-	var mist: MeshInstance3D = load("res://fx/fx_damage_plume.gd").puff(fx, "chorus", p, axis, T, length, life, strength,
-		drift, 0.95, 1.05)
-	if mist != null:
-		var m := mist.material_override as ShaderMaterial
-		m.set_shader_parameter("colour_sheath", MIST_LIFT)
-		m.set_shader_parameter("split_wisp_tint", MIST_LIFT)
-	return mist
+		strength := 1.0) -> Array:
+	var puffs := []
+	var r := _rng(p, T + 0.37)
+	var dir := axis.normalized() if not axis.is_zero_approx() else Vector3.UP
+	var side := dir.cross(Vector3.UP if absf(dir.y) < 0.9 else Vector3.RIGHT).normalized()
+	var lift := dir.cross(side).normalized()
+	var count := MIST_PUFFS if fx.quality != "low" else 3
+	for i in count:
+		var fan := (dir + side * r.randf_range(-0.55, 0.55) + lift * r.randf_range(-0.45, 0.45)).normalized()
+		var start := p + fan * length * r.randf_range(0.0, 0.32)
+		var span := length * r.randf_range(0.26, 0.40)
+		var born := T + i * 0.035 + r.randf_range(0.0, 0.03)
+		var last := life * r.randf_range(0.55, 0.85)
+		var mist: MeshInstance3D = load("res://fx/fx_damage_plume.gd").puff(fx, "chorus", start, fan, born, span, last,
+			strength * r.randf_range(0.75, 1.0), drift * r.randf_range(0.6, 1.1) + fan * span * 0.6, 0.85, 0.8)
+		if mist != null:
+			var m := mist.material_override as ShaderMaterial
+			m.set_shader_parameter("colour_sheath", MIST_TONE)
+			m.set_shader_parameter("split_wisp_tint", MIST_TONE)
+			puffs.append(mist)
+	return puffs
 
 
 static func organic_death_throw(fx, look: Dictionary, paint: Dictionary, p: Vector3, n: Vector3, axis: Vector3,

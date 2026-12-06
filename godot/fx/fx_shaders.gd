@@ -3397,7 +3397,8 @@ void fragment() {
 		float h = dot(d, fx_axes[i].xyz);
 		// Issue 3019 run 2: nothing built inside may cross a heavy wound's bowl: cut it inside the bowl's own mouth (the
 		// hull's round mouth with its three phases) out to its tucked rim at 1.2, down to the cut depth.
-		if (i < fx_bowl_count && h > -fx_axes[i].w && h < R * 0.45) {
+		// Run 3: up to 1.6 R over the mouth, like the hull cut, so no shelf or tab is left across the top (Neon look r2).
+		if (i < fx_bowl_count && h > -fx_axes[i].w && h < R * 1.6) {
 			float bx = dot(d, fx_tangents[i].xyz);
 			float by = dot(d, cross(fx_axes[i].xyz, fx_tangents[i].xyz));
 			float ba = abs(bx) + abs(by) > 0.00001 ? atan(by, bx) : 0.0;

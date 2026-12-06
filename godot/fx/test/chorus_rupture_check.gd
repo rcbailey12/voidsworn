@@ -231,6 +231,15 @@ func _contact(weapon: String, kind: String, attacker: String, victim: String, hi
 						and size.y >= size.x * 0.9 and jet != null
 						and (jet.mesh as QuadMesh).size.x <= size.x * 0.95, tag + " has one compact opening and a short spill")
 					_check(_live_gas(fx) > 0, tag + " vents a brief rupture mist (issue 3019)")
+					# Run 3: the mist is a broken spray of small dark puffs, never one card longer than the wound grid
+					# (run 2 drew a giant beige banana, Neon look r2).
+					var cards := _gas_cards(fx)
+					var small_dark := cards.size() >= 3
+					for card in cards:
+						var cm := (card as MeshInstance3D).material_override as ShaderMaterial
+						small_dark = small_dark and (cm.get_shader_parameter("dimensions") as Vector2).y <= size.x * 0.75 \
+							and (cm.get_shader_parameter("colour_sheath") as Vector3).x <= 0.2
+					_check(small_dark, tag + " sprays small dark mist puffs, no big pale card (issue 3019 run 3, %d cards)" % cards.size())
 					var skin := RUPTURE.skin_mouths(target)
 					_check(skin.size() == 1 and (skin[0][0] as Vector4).distance_to(Vector4(contact.p.x, contact.p.y, contact.p.z, (skin[0][0] as Vector4).w)) < 1e-4,
 						tag + " registers the wound bowl's mouth on its hull (issue 3019)")
@@ -257,6 +266,15 @@ func _live_gas(node: Node) -> int:
 			count += 1
 		count += _live_gas(child)
 	return count
+
+
+func _gas_cards(node: Node) -> Array:
+	var cards := []
+	for child in node.get_children():
+		if child is MeshInstance3D and child.get_meta("fx_picture_kind", "") == "gas" and child.visible:
+			cards.append(child)
+		cards.append_array(_gas_cards(child))
+	return cards
 
 
 # Issue 3019: some skin surface of the hull carries the wound's mouth in its damage shader.
@@ -550,10 +568,11 @@ func _check_skin_cut() -> void:
 		_check(_bowl_count(target) == 1, "the skin surface marks the heavy wound as a bowl (issue 3019 run 2)")
 		var code: String = HULL._damage_code("shader_type spatial;\nvoid fragment() { ALBEDO = vec3(1.0); }")
 		_check(code.contains("bool fx_bowl = i < fx_bowl_count;") and code.contains("!fx_bowl && dot(plane_d, plane_d)")
-			and code.contains("fx_surface_tone *= 1.0 - 0.45 * fx_lip;"),
+			and code.contains("fx_surface_tone *= 1.0 - 0.45 * fx_lip;")
+			and code.contains("h > R * (fx_bowl ? 1.6 : 0.8)") and code.contains("max(ROUGHNESS, 0.7), fx_lip"),
 			"a bowl cuts rib sides and walls and darkens the hull's own skin at its torn lip (issue 3019 run 2)")
-		_check(SHD.INTERIOR.contains("if (i < fx_bowl_count && h > -fx_axes[i].w && h < R * 0.45)"),
-			"the built interior is cut inside a bowl (issue 3019 run 2)")
+		_check(SHD.INTERIOR.contains("if (i < fx_bowl_count && h > -fx_axes[i].w && h < R * 1.6)"),
+			"the built interior is cut inside a bowl up to 1.6 R over the mouth (issue 3019 run 3)")
 		if wound != null:
 			var wm := wound.material_override as ShaderMaterial
 			_check(float(wm.get_shader_parameter("tuck_share")) * float(wm.get_shader_parameter("bowl_depth"))

@@ -6535,9 +6535,10 @@ static func _rupture_break(fx, s, wet: Dictionary, xf: Transform3D, inherited: V
 			if i < 2:
 				# Issue 3019: a short pressurized rupture burst at the break: mist out of each torn face that thins in
 				# under two seconds, with the shard and ichor burst below.
-				# Run 2: denser and larger (Neon on run 1: a faint tan haze, nearly gone at cam 60).
-				debris.rupture_mist(fx, root, aim, fx.now + 0.02 * i, L * (0.42 if i == 0 else 0.34), 1.7,
-					face[3] + aim * L * 0.08, 1.6 if i == 0 else 1.3)
+				# Run 3: a short broken spray of small dark puffs at each torn face, not one card half the ship long (run 2
+				# drew a beige C-arc beside the hull, Neon look r2).
+				debris.rupture_mist(fx, root, (n + aim * 0.6).normalized(), fx.now + 0.02 * i, L * (0.13 if i == 0 else 0.10),
+					1.0, face[3] + n * L * 0.03, 1.0 if i == 0 else 0.85)
 				var jet_aim := aim if i == 0 else (n - tangent * 0.44 + Vector3.UP * 0.57).normalized()
 				debris.organic_jet(fx, wet, root, jet_aim, fx.now + 0.055 * i, L * (0.34 if i == 0 else 0.27),
 					1.18 if i == 0 else 0.95, "ichor", node, 0.36 if i == 0 else 0.32)

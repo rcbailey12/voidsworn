@@ -58,6 +58,17 @@ func _run():
 		rib.set_surface_override_material(0, rmat)
 		holder.add_child(rib)
 		meshes.append(rib)
+	# Run 3: a raised shelf standing well over the skin across the top of the hit (B16_23's dorsal step), glossy, so an
+	# uncut straight bar shows if the bowl cut stops too low.
+	var shelf := MeshInstance3D.new()
+	var sb := BoxMesh.new(); sb.size = Vector3(3.2, 0.25, 1.4)
+	var sm := ArrayMesh.new(); sm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, sb.get_mesh_arrays())
+	shelf.mesh = sm
+	shelf.position = Vector3(0, 0.55, 3.0)
+	var smat := StandardMaterial3D.new(); smat.albedo_color = Color(0.22, 0.15, 0.09); smat.roughness = 0.15
+	shelf.set_surface_override_material(0, smat)
+	holder.add_child(shelf)
+	meshes.append(shelf)
 	var plus := MeshInstance3D.new()
 	var pm := ArrayMesh.new()
 	var inner := StandardMaterial3D.new(); inner.albedo_color = Color(0.5, 0.4, 0.2); inner.resource_name = "chorus_organ"
@@ -87,6 +98,12 @@ func _run():
 			fx.step(1.0 / 60.0)
 			await process_frame
 		await _shot(m[1])
+		if m[1] == "1_peak" or m[1] == "2_mid":
+			# Run 3: the same moment from the side, where the jet and the spray should read leaving the wound.
+			var keep := cam.global_transform
+			cam.look_at_from_position(Vector3(-2.0, 3.2, 9.5), Vector3(-0.8, 0.2, 3.4))
+			await _shot(m[1] + "_side")
+			cam.global_transform = keep
 	cam.look_at_from_position(Vector3(1.2, 2.4, 6.6), Vector3(0, 0, 3))
 	await _shot("5_close")
 	cam.look_at_from_position(Vector3(-3.4, 1.0, 5.4), Vector3(0, 0, 3))
