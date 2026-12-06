@@ -65,7 +65,8 @@ function makePlan({ paths = [], branchPaths = paths, main = false, pin = '', prH
   const outputs = {
     eligible, main_sha: pin, pr_head_sha: prHead,
     run_standing: eligible, run_parity: rules, run_rules_safety: rules, run_game: game, run_a16: a16,
-    require_fresh_a16: a16 && !main && a16HashedInputChanged(branchPaths),
+    // An unreadable branch diff (branchPaths null) is unknown, not 'nothing changed': a stale record must fail (Artoo, PR 2993).
+    require_fresh_a16: a16 && !main && (branchPaths === null || a16HashedInputChanged(branchPaths)),
     run_campaign_reads: game && !rules,
     game_mode: game ? selection.gameMode : 'none',
     game_shards: JSON.stringify(game ? selection.gameShards : []),
@@ -184,7 +185,7 @@ async function checkPlan(env, { pulls = pullList, wait = () => delay(5000), plan
     if (!SHA.test(tree)) throw new Error('Merge did not produce a tree.');
     packMerge(path.join(env.RUNNER_TEMP, 'ci-merge.pack'), tree, sha, pin);
   }
-  return makePlan({ paths: paths ?? [], branchPaths: branchPaths ?? [], pin, prHead: verdict.prHeadSha, ahead, forceFull, area, prepare, tree });
+  return makePlan({ paths: paths ?? [], branchPaths, pin, prHead: verdict.prHeadSha, ahead, forceFull, area, prepare, tree });
 }
 
 function verify(results, env, pin) {

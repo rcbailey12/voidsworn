@@ -104,6 +104,8 @@ function a16Inputs() {
   }
   assert.equal(a16Plan(files[0], { branchPaths: ['godot/fx/fx_death.gd'] }).require_fresh_a16, false,
     'a hashed input found only in the broader selection must not make a stale record blocking');
+  assert.equal(a16Plan('docs/notes.md', { forceFull: true, branchPaths: null }).require_fresh_a16, true,
+    'an unreadable branch diff is unknown, so a stale record still blocks (Artoo, PR 2993)');
   console.log('PASS A16 inputs: every hashed path, fixture folder, seam dependencies and full-check override');
 }
 
