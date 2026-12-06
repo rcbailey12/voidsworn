@@ -184,6 +184,14 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   one-off. A second publish from the same job folder needs a new ship run; it also writes `manifest_patch_<CODE>.json`
   in its publish folder, which the Board applies with `publish_ship.py apply-patch` and commits with the publish so
   `godot/assets/ships/manifest.json` follows every publish (issue 1357).
+- `tools/pc/manifest_drift.bat` (issue 3056) keeps that from depending on memory: at the end of every `publish_ship.bat`,
+  after every stage 7 install whose `INSTALL_TO` is build\godot (`7_export.bat`), and once a night in the janitor, it
+  compares build\godot's `assets/ships/manifest.json` with main's (downloaded at main's commit) and writes
+  `manifest_patch_<CODE>.json` for every row that differs, plus `drift.txt`, under `voidsworn_test\manifest_drift\`. When
+  anything drifts, and the drift is not the one relayed last, it relays the folder to `pc-out-manifest-<yyyymmdd>`. The
+  Board applies the patches with `publish_ship.py apply-patch` on the PC (it rechecks the live row) in one PR; a row
+  listed "refused" (its files do not match it) or "same glb, other fields differ" needs a look first. It is a report,
+  never a gate: no caller fails on it. Run by hand: `manifest_drift.bat` (reason defaults to by-hand).
 - `opus_job_head.ps1 survey` lists every job checkout and ship clone on the PC with its size and state, read only, for
   a Board one-off cleanup request to Ryan.
 
