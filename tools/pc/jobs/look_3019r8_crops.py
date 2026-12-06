@@ -67,6 +67,17 @@ for side, _, _ in SIDES:
             problems.append("%s: %s" % (side, l.strip()))
 
 
+# Artoo on PR 3101 (6f88bc2f): the three sides must have measured the same installed fleet, or a hull rebake between
+# sides could pass for a wound change. opus_job_head writes each checkout's fleet to <out>\<side>_ships_identity.txt.
+ids = [read(os.path.join(out, "%s_ships_identity.txt" % side)) for side, _, _ in SIDES]
+if any(t is None for t in ids):
+    problems.append("a side has no ships identity record (r5, r7, r8 _ships_identity.txt)")
+elif not (ids[0] == ids[1] == ids[2]):
+    problems.append("the three sides measured different installed fleets (hull assets differ)")
+lines += ["## Fleet", "", "All three sides measured the same installed fleet." if not any(t is None for t in ids)
+          and ids[0] == ids[1] == ids[2] else "Fleet not proved the same, see the verdict.", ""]
+
+
 def spots(side, name):
     t = read(os.path.join(out, side, "look", "moments", name + ".wounds.json"))
     try:

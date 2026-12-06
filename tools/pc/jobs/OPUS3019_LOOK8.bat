@@ -10,7 +10,8 @@ rem the watchdog, its throwaway profile and the solo GPU claim. Every side runs 
 rem run 8 checkout after the fleet check, as look_bench.bat's LB_TOOL_REF does), so all three get the same rows, cameras
 rem 60 and 26, 1920x960 review crops at camera 26 and each wound's place beside them. VS_LAYER_SPLIT=all.
 rem summary.md and wound_crops\ in the out folder (look_3019r8_crops.py): every row at both cameras on all three sides,
-rem every review crop, three heavy wounds on each run 8 hit row, no script error, else INCOMPLETE and the job fails. Every
+rem every review crop, three heavy wounds on each run 8 hit row, one installed fleet on all three sides (each side's
+rem ships_identity receipt), no script error, else INCOMPLETE and the job fails. Every
 rem nonzero return is recorded in status.txt; a side that stops early is a failure and the other sides still run.
 setlocal EnableExtensions DisableDelayedExpansion
 set "JOB=opus3019r8"
