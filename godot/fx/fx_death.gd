@@ -6598,6 +6598,18 @@ static func _rupture_break(fx, s, wet: Dictionary, xf: Transform3D, inherited: V
 const CORE_LIGHT_REACH := {"small": 26.0, "destroyer": 30.0, "cruiser": 35.0, "capital": 52.0}
 
 
+static func _split_sparks(fx, src, p: Vector3, dir: Vector3, frame, width: float, life: float, pixels: float,
+		soft: bool, velocity: Vector3, extra := false) -> void:
+	var sparks := PILOT.draw(fx, PILOT.HIT, "sparks", p, dir, fx.now, width, life, 1.65, pixels, soft, src, null,
+		velocity, frame, true, true)
+	if sparks == null: return
+	sparks.set_meta("split_extra", extra)
+	var mat := sparks.material_override as ShaderMaterial
+	mat.set_shader_parameter("metal_mote_tint", dcol(src, "spark", FLOOK_W.core(src.faction)))
+	# Sort the glowing scrap over the flame and soot so it stays visible through them.
+	mat.render_priority = 2
+
+
 static func _core_flash(fx, p: Vector3, R: float, px: float, tint: Color, node: Node3D = null, local_p := Vector3.ZERO,
 		src = null, band_override := "", frame = null, wreck: Node3D = null, away := Vector3.UP, light_at := Vector3.INF) -> bool:
 	_boom += 1
@@ -6699,10 +6711,12 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 			frame, wreck, Vector3.ZERO, impact.y, growth)
 		if fx.quality != "low":
 			var L: float = src.hull.L
-			var sparks := PILOT.draw(fx, PILOT.HIT, "sparks", p, away, fx.now, L * 0.38 * growth, 0.34, 1.65,
-				fire_px * 0.35 * growth, soft, src, null, away * L * 0.14, frame, true, true)
-			if sparks != null:
-				(sparks.material_override as ShaderMaterial).set_shader_parameter("metal_mote_tint", dcol(src, "spark", FLOOK_W.core(src.faction)))
+			_split_sparks(fx, src, p, away, frame, L * 0.38 * growth, 0.34, fire_px * 0.35 * growth, soft, away * L * 0.14)
+			# Issue 2908 run 5: a second, wider spray of glowing scrap keeps the rupture readable while the flame holds.
+			var side := away.cross(Vector3.UP if absf(away.y) < 0.9 else Vector3.RIGHT).normalized()
+			fx.later(fx.now + PILOT.SPLIT_SPARK_SECOND, func l_split_scrap() -> void:
+				_split_sparks(fx, src, p, (away + side * 0.55).normalized(), frame, L * 0.44 * growth, 0.36,
+					fire_px * 0.30 * growth, soft, (away + side * 0.55).normalized() * L * 0.11, true))
 		# R518 (issue 2669): no death of any size or faction draws the grey death front ring.
 		# Both faces catch the same brief flash. A refused flash gives a gentle lift at the joint instead.
 		var light_col := dcol(src, "light", FLOOK_W.core(src.faction))
@@ -6712,6 +6726,9 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 			fx.light(light_p, fx.now, light_life, 2.0, light_col, 3, CORE_LIGHT_REACH[band])
 		else:
 			fx.light(light_p, fx.now, light_life, 5.4 if shrink else 9.0, light_col, 0, CORE_LIGHT_REACH[band], true)
+		if growth > 1.0:
+			# The held flame keeps lighting both faces of the cut, a soft rise and fall, never another flash.
+			fx.light(light_p, fx.now + 0.12, PILOT.SPLIT_FIRE_HOLD - 0.12, 1.6, light_col, 3, CORE_LIGHT_REACH[band])
 		return authored
 	return false
 

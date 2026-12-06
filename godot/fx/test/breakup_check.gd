@@ -12,6 +12,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #   the pick is the same for the same ship, cause and hit, and different ships and hits give all three.
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const PILOT := preload("res://fx/layers/pilot.gd")
 const OVERLAP_MAX := 0.02
 const SPREAD_YAW := 0.3
 const FAR_MAX := 0.6
@@ -156,9 +157,20 @@ func _opening_blast(quality: String, cold := false) -> void:
 				var old_px := 185.0 * (60.0 / 170.0) / 0.32 * 0.96  # Cruiser peak at bc098360.
 				var gain_px := float(mat.get_shader_parameter("min_pixels")) / old_px
 				var gain_world := float(mat.get_shader_parameter("extent")) / (old_px * DEATH.STAGING_UNITS_PER_PIXEL)
-				check(is_equal_approx(gain_px, 1.70) and is_equal_approx(gain_px, gain_world)
-					and is_equal_approx(float(mat.get_shader_parameter("split_fire_growth")), gain_px),
-					"%s Sunward split fireball peaks at %.2fx the old size in world space and at the pixel floor" % [tag, gain_px])
+				# Run 5: no lobe card past 1.3x, and the lobes together still span 1.7x the old fireball along the seam.
+				var span := 0.0
+				var lobes := 0
+				for lobe: Node in node.get_children():
+					if not (lobe is MeshInstance3D and lobe.get_meta("pilot_kind", "") == "lw_core_sunward_heavy_hit"): continue
+					var lm := (lobe as MeshInstance3D).material_override as ShaderMaterial
+					var scale := float(lm.get_shader_parameter("min_pixels")) / old_px
+					check(scale <= PILOT.SPLIT_LOBE_MAX + 0.001, "%s no Sunward split fire lobe is magnified past %.2fx (%.2fx)" % [tag, PILOT.SPLIT_LOBE_MAX, scale])
+					span = maxf(span, scale * (2.0 * absf((lm.get_shader_parameter("split_lobe_offset") as Vector2).x) + 1.0))
+					lobes += 1
+				check(is_equal_approx(gain_px, PILOT.SPLIT_LOBE_MAX) and is_equal_approx(gain_px, gain_world)
+					and is_equal_approx(float(mat.get_shader_parameter("split_fire_growth")), gain_px)
+					and lobes == 3 and absf(span - 1.70) < 0.01,
+					"%s Sunward split fireball spans %.2fx the old size from %d lobes, centre lobe %.2fx in world space and at the pixel floor" % [tag, span, lobes, gain_px])
 				peak = fire_born - ignition + float(mat.get_shader_parameter("split_fire_peak_s"))
 				break
 			continue
