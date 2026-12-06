@@ -84,3 +84,57 @@ H4_11, C19_51), moments d_cruiser and p_crit, full-size crops 33_O1_37, 03_H10_2
 skipped until issue 3031. Pass: no pure-black nozzle cone on C14s_23, no #000000 pockets under O1_37's overhang or in its
 lower bay, a clean ridge terminator, no AO mottling, lit contrast as run 1. Note for the comparison: main's bench still
 draws shadows at reach 600, so part of any terminator change in the after column is the bench now matching the game.
+
+# Issue 3020 r3: the last black pockets (baked AO floor, sky smoothstep)
+
+Code commit: c1455e40 (branch claude/project-thread-hktgfj, on run 2's 32f6b507). Answers Neon's look on run 2
+(contrib/neon/reviews/look_3020r2_fb32cd63.md, FIX FIRST). Lights, SSAO, bias and the specular shade floor stay at run 2.
+
+## Cause
+
+Godot 4 multiplies the ambient light and the sky reflections by a material's AO texture at full strength
+(ao_light_affect only sets the AO's share of the direct light). The repo's O1_37 AO map bakes 0 under 0.7 % of its
+surface (2 % under 0.1) and C14s_23's under 3.2 % (6 % under 0.1), sampled by area on hulls_hi. A pixel with AO 0 that
+the key does not reach gets no ambient and no sky reflection at all, so no flat floor (run 1) or specular floor (run 2)
+could lift those pockets or the nozzle cone. Separately, run 2's sky shade floor used smoothstep(0.1, -0.5, x): edges
+reversed, undefined in SPIR-V. Lavapipe computes it as the formula (the same as the fix), so the cloud probe could never
+show that part; on the RTX 5080 it may have returned 0.
+
+## What changed
+
+| Value | Run 2 | Run 3 |
+| --- | --- | --- |
+| baked AO texture floor (V2 "ao_floor") | none (AO 0 kills ambient and reflections) | 0.3: AO = 0.3 + 0.7 x map |
+| sky shade floor ramp (world_sky.gd) | smoothstep(0.1, -0.5, sun_side), undefined | 1.0 - smoothstep(-0.5, 0.1, sun_side) |
+
+How: LOOK.ao_floor folds the floor into the material's AO channel mask (Godot reads AO as dot(texture, mask); the
+mask's alpha weight is the floor, alpha is 1 on these RGB maps), so there is no texture copy and no cost. It runs in
+LOOK.hull for every hull and station (V2 only), fx_hull.gd's damaged hull shader keeps it, and the old O1_37 fallback in
+board.gd takes it. ORMMaterial3D and AO-in-alpha materials are left alone. render/test/ship_look_v2_check.gd checks the
+mask (off: unchanged; on: floored; damaged: kept) and that every smoothstep in the sky reflections has its edges in order.
+
+## Cloud direction check (not the PC look)
+
+The probe now also draws the real hulls_hi O1_37 and C14s_23 meshes with their own baked AO maps (render/build_assets.gd's
+material: vertex cavity as albedo, AO in red, normal map). Sheets: `3020r3_O1_37_cloud_c1455e40.png`,
+`3020r3_C14s_23_cloud_c1455e40.png` (left run 2, right run 3). Numbers: `probe_stats_c1455e40.txt`. Out of 255:
+
+| Real mesh, view | Pure black run 2 / r3 | Darkest third run 2 / r3 | Lit top tenth run 2 / r3 |
+| --- | --- | --- | --- |
+| O1_37, view 3 | 0.0 % / 0.0 % | 36.2 / 37.9 | 186.5 / 187.7 |
+| O1_37, view 4 | 0.0 % / 0.0 % | 41.4 / 42.8 | 172.8 / 173.6 |
+| C14s_23 stern, view 5 | 0.5 % / 0.0 % | 8.6 / 9.9 | 141.5 / 142.1 |
+| C14s_23 stern, view 6 | 0.2 % / 0.0 % | 7.9 / 9.5 | 74.7 / 75.8 |
+
+The cloud does not reproduce the PC's 24 % black nozzle cone or O1_37's 12 to 20 % pockets: the PC draws the painted
+A4 glbs, not hulls_hi, under the real battle sky, and lavapipe hides the smoothstep bug. What the probe shows is the
+mechanism: the last pure-black pixels on the real meshes are the AO-0 ones, and the floor clears them while the lit
+tenth moves about 1 level. The PC look decides.
+
+## PC look for the Board to queue (pc-out-3020r3)
+
+Same set as pc-out-3020r2, main vs this head (offline pilot sheets allowed): six pilots at cams 26 and 170, fleet sheets
+on all six skies, moments d_cruiser and p_crit, full-size crops 33_O1_37, 03_H10_23, 12_C14s_23, 23_I15_11, with the
+pocket boxes from Neon's run 2 review re-measured. Pass: the C14s_23 middle nozzle cone and O1_37's overhang, bays and
+strut underside out of #000000 (still the darkest parts of each hull), lit contrast as run 2. O1_37's ridge sawteeth
+and slope mottling are asset properties (Neon, run 2) and not judged here.
