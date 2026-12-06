@@ -8,10 +8,12 @@
 #     map_under        maps half the band floor                                           must FAIL "maps under the"
 #     wall_02          the faction's wall colour 0.2 (table and room agree)               must PASS with a WARNING (wall value guide)
 #     emission_04      one room's trim light 0.4                                          must PASS with a WARNING (emission guide)
-#     trim_mask        a trim+mask pilot ship (ship json trim_mask), maps far under the   must PASS with its pilot notes
-#                      floor, the report naming a sheet and a mask
+#     trim_mask        a trim+mask pilot ship (V16_37, ship json trim_mask), maps far     must PASS with its pilot notes
+#                      under the floor, the report naming a sheet and a mask
 #     trim_mask_none   the same with no mask maps listed                                  must FAIL "no trim_mask mask maps"
 #     trim_unmarked    the same small maps without the pilot mark                         must FAIL "maps under the"
+#     trim_third_hull  the mark on a hull outside R554's two (C19_51)                     must FAIL "pilots it on V16_37 and I15_11
+#                      only", and its maps are still held to the floor (trim_third_floor)
 #   kit caps, unit (the kit files loaded with a stand-in bpy):
 #     slits_05         a Hullbreaker slit tint at 0.5                                     a WARNING line, slit_material does not refuse
 #     glass_08         a Glasswright hull at 0.8 bare glass                               mosaic_gate returns, prints a report line
@@ -53,26 +55,27 @@ def png(path, size, value=GREY):
     Image.new('RGB', (size, size), (value, value, value)).save(path)
 
 
-def export(d, size=256, floor=256, wall=None, lit=None, trim_mask=None):
+def export(d, size=256, floor=256, wall=None, lit=None, trim_mask=None, code=CODE):
     """the C19_51 fixture glb as a painted export: hull and parts maps at size, the report's floor, every room a corsair
     wall painted with flat trim maps (wall: the room albedo, default the table's own; lit: one room's trim light), and, for
-    the pilot, the report's trim_mask block"""
+    the pilot, the report's trim_mask block; code renames the hull (the fixture carried as a pilot identity, R554)"""
     os.makedirs(d, exist_ok=True)
     with gzip.open(os.path.join(REPO, 'godot', 'fx', 'test', 'fixtures', 'C19_51_unbaked.glb.gz')) as f:
         raw = f.read()
     tmp = os.path.join(d, '_src.glb'); open(tmp, 'wb').write(raw); g, blob = read_glb(tmp); os.remove(tmp)
+    if code != CODE: g = json.loads(json.dumps(g).replace(CODE, code))
     g['asset']['extras']['unbaked'] = False
-    maps = [f'{CODE}_{r}.png' for r in ('base', 'orm', 'normal')]
+    maps = [f'{code}_{r}.png' for r in ('base', 'orm', 'normal')]
     trims = ['trim_base.png', 'trim_orm.png', 'trim_normal.png', 'trim_emission.png']
     g['images'] = [dict(uri=u) for u in maps + trims]
     g['textures'] = [dict(source=i) for i in range(len(g['images']))]
     for u in maps: png(os.path.join(d, u), size)
     png(os.path.join(d, 'trim_base.png'), 8); png(os.path.join(d, 'trim_orm.png'), 8, 255); png(os.path.join(d, 'trim_normal.png'), 8)
     png(os.path.join(d, 'trim_emission.png'), 8, 255)      # linear mean 1.0, so a room's light is its factor x strength
-    root = next(n for n in g['nodes'] if n.get('name') == CODE); contract = root['extras']['voidsworn_destruct']
+    root = next(n for n in g['nodes'] if n.get('name') == code); contract = root['extras']['voidsworn_destruct']
     ref = np.array(IT.faction_interior(FAC)['roles']['wall'], float) * np.array(IT.faction_interior(FAC).get('zone_tint', {}).get('hangar', (1, 1, 1)))
     alb = ref if wall is None else np.full(3, wall)
-    rooms = [m for m in g['materials'] if m['name'].startswith(CODE + '_inside_') and m['name'] != CODE + '_inside_skin']
+    rooms = [m for m in g['materials'] if m['name'].startswith(code + '_inside_') and m['name'] != code + '_inside_skin']
     for i, m in enumerate(rooms):
         m['pbrMetallicRoughness'] = dict(baseColorFactor=[float(c) / GREY_LIN for c in alb] + [1], baseColorTexture=dict(index=3),
                                          metallicRoughnessTexture=dict(index=4), metallicFactor=0.0, roughnessFactor=1.0)
@@ -82,7 +85,7 @@ def export(d, size=256, floor=256, wall=None, lit=None, trim_mask=None):
         if lit is not None and i == 0:
             m['emissiveTexture'] = dict(index=6); m['emissiveFactor'] = [1, 1, 1]
             m['extensions'] = dict(KHR_materials_emissive_strength=dict(emissiveStrength=float(lit)))
-    write_glb(os.path.join(d, CODE + '.glb'), g, blob)
+    write_glb(os.path.join(d, code + '.glb'), g, blob)
     c = {}
     for n in g['nodes']:
         ex = n.get('extras') or {}
@@ -90,7 +93,7 @@ def export(d, size=256, floor=256, wall=None, lit=None, trim_mask=None):
     json.dump(dict(hardpoints=c, breaches=c.get('breach', 0), cls='Battle-barge'), open(os.path.join(d, 'manifest_entry.json'), 'w'))
     rep = dict(maps_target=floor)
     if trim_mask is not None: rep['trim_mask'] = trim_mask
-    json.dump(rep, open(os.path.join(d, CODE + '_export.json'), 'w'))
+    json.dump(rep, open(os.path.join(d, code + '_export.json'), 'w'))
     return d
 
 
@@ -129,14 +132,26 @@ try:
     case('map_under', export(os.path.join(base, 'map_under'), size=128, floor=256), 1, 'maps under the 256 floor')
     case('wall_02', export(os.path.join(base, 'wall_02'), wall=0.2), 0, 'WARNING: interior palette', wall_table=0.2)
     case('emission_04', export(os.path.join(base, 'emission_04'), lit=0.4), 0, 'over the faction\'s 0.25 emission guide')
-    pilot = json.load(open(SHIP)); pilot['trim_mask'] = True
+    # R554: the pilot runs on V16_37 and I15_11 only. The fixture is carried under V16_37's name for the pilot cases; the same
+    # mark on the fixture's own hull (C19_51) is refused (Artoo on PR 3074)
+    P = 'V16_37'
+    pilot = json.load(open(SHIP)); pilot['trim_mask'] = True; pilot['game_code'] = P
     pj = os.path.join(base, 'pilot_ship.json'); json.dump(pilot, open(pj, 'w'))
-    tm = dict(sheet=[f'{CODE}_base.png', f'{CODE}_normal.png'], mask=[f'{CODE}_orm.png'])
-    case('trim_mask', export(os.path.join(base, 'trim_mask'), size=64, floor=4096, trim_mask=tm), 0,
+    other = json.load(open(SHIP)); other['trim_mask'] = True
+    oj = os.path.join(base, 'other_ship.json'); json.dump(other, open(oj, 'w'))
+    plain = json.load(open(SHIP)); plain['game_code'] = P
+    nj = os.path.join(base, 'plain_ship.json'); json.dump(plain, open(nj, 'w'))
+    tm = lambda c: dict(sheet=[f'{c}_base.png', f'{c}_normal.png'], mask=[f'{c}_orm.png'])
+    case('trim_mask', export(os.path.join(base, 'trim_mask'), size=64, floor=4096, trim_mask=tm(P), code=P), 0,
          'trim+mask pilot (issue 3065): the per-ship R411 map floor is not applied', ship=pj)
-    case('trim_mask_none', export(os.path.join(base, 'trim_mask_none'), size=64, floor=4096, trim_mask=dict(sheet=tm['sheet'], mask=[])), 1,
+    case('trim_mask_none', export(os.path.join(base, 'trim_mask_none'), size=64, floor=4096, trim_mask=dict(sheet=tm(P)['sheet'], mask=[]), code=P), 1,
          'no trim_mask mask maps', ship=pj)
-    case('trim_unmarked', export(os.path.join(base, 'trim_unmarked'), size=64, floor=4096, trim_mask=tm), 1, 'maps under the 4096 floor')
+    case('trim_unmarked', export(os.path.join(base, 'trim_unmarked'), size=64, floor=4096, trim_mask=tm(P), code=P), 1,
+         'maps under the 4096 floor', ship=nj)
+    case('trim_third_hull', export(os.path.join(base, 'trim_third_hull'), size=64, floor=4096, trim_mask=tm(CODE)), 1,
+         'sets trim_mask but R554 pilots it on V16_37 and I15_11 only', ship=oj)
+    case('trim_third_floor', export(os.path.join(base, 'trim_third_floor'), size=64, floor=4096, trim_mask=tm(CODE)), 1,
+         'maps under the 4096 floor', ship=oj)
 finally:
     shutil.rmtree(base, ignore_errors=True)
 

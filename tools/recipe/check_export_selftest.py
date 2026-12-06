@@ -45,9 +45,12 @@
 #                   twice the size its maps were written at
 #   maps_oversized  (a painted export, strike craft too)   the report asks for half    must PASS, reported (R555: the band
 #                   the smallest side its maps were written at                         is a floor, never a ceiling)
-#   trim_mask       (a painted export, issue 3065) the ship json marks a trim+mask     must PASS with its pilot notes, even
-#                   pilot and the report names one map as the sheet, one as the mask  with the floor raised past every map
-#   trim_mask_none  the same, the report names no mask maps                          must FAIL (no trim_mask mask maps)
+#   trim_mask       (a painted export, issue 3065) the ship json marks a trim+mask     on V16_37 or I15_11 (R554): must PASS
+#                   pilot and the report names one map as the sheet, one as the mask  with its pilot notes, the floor raised
+#                                                                                      past every map; any other hull must
+#                                                                                      FAIL (pilots it on ... only)
+#   trim_mask_none  the same, the report names no mask maps                          must FAIL (no mask maps; another hull:
+#                                                                                      the pilot refusal)
 #   maps_unreadable (a painted export, Artoo on PR 1724)   one map's header zeroed     must FAIL (size could not be read)
 #   lossy_renamed   (a painted export, issue 2391) the hull normal map's bytes made   must FAIL (stored JPEG, read from its bytes)
 #                   a JPEG under its .png name
@@ -406,7 +409,8 @@ def maps_unreadable(d):
 if 'unbaked=1' not in sys.argv[3:] and os.path.exists(os.path.join(src, code + '_export.json')):
     CASES += (('maps_undersized', None, 1, 'maps under the'), ('maps_oversized', None, 0, ''),
               ('maps_unreadable', None, 1, 'size could not be read'),
-              ('trim_mask', None, 0, ''), ('trim_mask_none', None, 1, 'no trim_mask mask maps'))
+              ('trim_mask', None, 0 if code in CE.TRIM_MASK_PILOTS else 1, '' if code in CE.TRIM_MASK_PILOTS else 'pilots it on'),
+              ('trim_mask_none', None, 1, 'no trim_mask mask maps' if code in CE.TRIM_MASK_PILOTS else 'pilots it on'))
     POST['maps_undersized'] = maps_undersized; POST['maps_oversized'] = maps_oversized; POST['maps_unreadable'] = maps_unreadable
     POST['trim_mask'] = lambda d: trim_mask_mark(d, True); POST['trim_mask_none'] = lambda d: trim_mask_mark(d, False)
 # issue 2391: the lossless gate reads the maps' real bytes and roles. A JPEG under a normal map's .png name, a JPEG normal
@@ -442,7 +446,8 @@ if 'unbaked=1' not in sys.argv[3:] and _normal_uri(_g0):
 if SKIPPED: print('skip', ', '.join(SKIPPED) + ': the export carries none of their points (the pass case proves the check accepts that)')
 # R555 (Ryan Dec 6 2026): these cases pass, and must say why on a WARNING or note line
 WARN_EXPECT = dict(interior_bright='WARNING: interior palette', interior_lit='WARNING: interior palette',
-                   maps_oversized='floor (allowed, R555', trim_mask='trim+mask pilot (issue 3065)')
+                   maps_oversized='floor (allowed, R555')
+if code in CE.TRIM_MASK_PILOTS: WARN_EXPECT['trim_mask'] = 'trim+mask pilot (issue 3065)'
 bad = 0; base = os.path.join(src, '_selftest')
 for name, fn, want, why_must in CASES:
     d = os.path.join(base, name); os.makedirs(d, exist_ok=True)

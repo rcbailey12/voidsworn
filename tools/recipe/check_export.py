@@ -38,7 +38,8 @@
 #     guide is a WARNING line (judged by eye on the sheet), exit 0.
 #   - a hull or parts map is smaller than its R411 band (hardpoints.map_size, the floor; RULEBOOK 5.18). A map LARGER than the
 #     band passes (R555: bands are minimums, never ceilings). A trim+mask pilot ship (issue 3065: the ship json sets trim_mask,
-#     R554) is checked for its trim sheet and mask instead of the per-ship floor (trim_mask_problems).
+#     R554, on V16_37 or I15_11 only: TRIM_MASK_PILOTS; the mark on any other hull fails) is checked for its trim sheet and mask
+#     instead of the per-ship floor (trim_mask_problems).
 #   - turrets (issue 560, RULEBOOK 6.17; docs/ship_pipeline/HARDPOINTS.md "Turrets"): a turret the kit marks (a ship json part
 #     whose part is 'turret', or the asset extras turrets_marked the export recorded from the blend) has no turret_<n> node of its
 #     own (the export merged it into the ship mesh), or one of its muzzles hangs on the ship node instead of under its turret; a
@@ -281,10 +282,23 @@ def map_floor_split(sizes, floor):
     return sorted(u for u, v in sizes.items() if min(v) < floor), sorted(u for u, v in sizes.items() if max(v) > floor)
 
 
+# R554 (Ryan Dec 6 2026): the trim+mask pilot runs on these two hulls only (Artoo on PR 3074: a copied ship json must not opt
+# another hull out of the R411 floor). A third hull joins only when the fleet standard changes after Ryan sees the pilot.
+TRIM_MASK_PILOTS = ('V16_37', 'I15_11')
+
+
 def trim_mask_ship(ship):
     """issue 3065 (R554 pilot): the ship json marks a trim+mask pilot ship (one shared faction trim sheet plus one small mask
-    per ship), so the per-ship R411 map floor does not apply to it"""
-    return bool(ship.get('trim_mask'))
+    per ship) and the hull is one of TRIM_MASK_PILOTS, so the per-ship R411 map floor does not apply to it"""
+    return bool(ship.get('trim_mask')) and (ship.get('game_code') or ship.get('ship')) in TRIM_MASK_PILOTS
+
+
+def trim_mask_refused(ship):
+    """a trim_mask mark on a hull outside the R554 pilot: a problem (the normal floor still applies to it)"""
+    code = ship.get('game_code') or ship.get('ship')
+    if ship.get('trim_mask') and code not in TRIM_MASK_PILOTS:
+        return [f'trim+mask pilot: {code} sets trim_mask but R554 pilots it on {" and ".join(TRIM_MASK_PILOTS)} only']
+    return []
 
 
 def trim_mask_problems(ship, out, code, imgs):
@@ -624,6 +638,7 @@ def main():
     if not unb and trim_mask_ship(ship):
         tp, tn = trim_mask_problems(ship, out, code, imgs); probs.extend(tp); notes.extend(tn)
     elif not unb:
+        probs.extend(trim_mask_refused(ship))
         rep = os.path.join(out, code + '_export.json')
         target = json.load(open(rep)).get('maps_target') if os.path.exists(rep) else None
         target = target or HP_CONTRACT.map_size(cls, ship.get('length_world'))
