@@ -129,9 +129,15 @@ set "H_DIR=pilot3124_%~2"
 echo 1 ship job %H_CODE% (%H_SHIP%) stages 1-7 at %PIN_ARG% >> "%RES%"
 set "SHIP=%H_SHIP%" & set "CODE=%H_CODE%" & set "BRANCH=%BR%" & set "JOB_DIR=%H_DIR%" & set "PIN=%PIN_ARG%" & set "PC_GPU_ISSUE=3124"
 call "%TL%\pc\jobs\ship_job.bat"
+set "SJ_EXIT=%ERRORLEVEL%"
 set "SJ=%VT%\%H_DIR%\out\result.txt"
+if exist "%SJ%" copy /y "%SJ%" "%D%\ship_jobs\%H_CODE%_result.txt" > nul
+rem Artoo on PR 3134 (same fix as PILOT3122): a ship job that fails before it renames the old out folder leaves the previous
+rem run's PASS and hull in place, so trust the folder only when this call exited 0 and its result names this exact commit.
+if not "%SJ_EXIT%"=="0" (echo 1 %H_CODE% FAILED: ship job exit %SJ_EXIT%, see %VT%\%H_DIR% >> "%RES%" & set "HULL_FAILS=%HULL_FAILS% %H_CODE%" & exit /b 0)
 if not exist "%SJ%" (echo 1 %H_CODE% FAILED: ship job wrote no result >> "%RES%" & set "HULL_FAILS=%HULL_FAILS% %H_CODE%" & exit /b 0)
-copy /y "%SJ%" "%D%\ship_jobs\%H_CODE%_result.txt" > nul
+findstr /x /c:"commit=%PIN_ARG%" "%SJ%" > nul
+if errorlevel 1 (echo 1 %H_CODE% FAILED: ship job result does not name commit=%PIN_ARG% ^(an older run's folder?^) >> "%RES%" & set "HULL_FAILS=%HULL_FAILS% %H_CODE%" & exit /b 0)
 findstr /b /c:"done PASS" "%SJ%" > nul
 if errorlevel 1 (echo 1 %H_CODE% FAILED: ship job, ship_jobs\%H_CODE%_result.txt >> "%RES%" & set "HULL_FAILS=%HULL_FAILS% %H_CODE%" & exit /b 0)
 set "H_SHIPDIR=%VT%\%H_DIR%\out\installed\%H_CODE%"
