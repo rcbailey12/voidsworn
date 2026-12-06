@@ -848,16 +848,30 @@ def proof_picture(code, title, paths, receipts, dest, rig, pin, detail, *, battl
     verify(dest)
 
 
-def preview_proof(after, before, glass_before, shots, *, joins, anchors, middle=None, pair_run4=False):
+def preview_proof(after, before, glass_before, shots, *, joins, anchors, middle=None, pair_run4=False, pair_main=False):
     pin = preflight()
-    pairs = {'B21_11': JOIN_PAIRS['B21_11']} if middle or pair_run4 else JOIN_PAIRS
+    # Issue 3018: pair the revised Chorus with run 10 as installed (a fresh
+    # C1+A3b bake from a main checkout), using the run 4 pair's views.
+    pair_base = pair_run4 or pair_main
+    pairs = {'B21_11': JOIN_PAIRS['B21_11']} if middle or pair_base else JOIN_PAIRS
     fixed = {code: checked_leg(after, pair[1], fixed=True) for code, pair in pairs.items()}
     if joins:
         if before is None:
             raise ValueError('pass --before with the run folder holding the pre-fix controls')
         controls = {code: checked_leg((glass_before or before) if code == 'I15_11' else before,
-                                      pair[1] if pair_run4 else pair[0], fixed=pair_run4)
+                                      pair[1] if pair_base else pair[0], fixed=pair_base)
                     for code, pair in pairs.items()}
+    if pair_main:
+        base = controls['B21_11'][1]
+        revised = fixed['B21_11'][1]
+        # A pilot-only commit after the bake (join_targets.py) keeps the bake.
+        made = revised['recipe_commit']
+        pilot_only = made == pin or (ancestor(made, pin) and not git(
+            'diff', '--name-only', made, pin, '--', '.', ':(exclude)contrib/opus/pc/look_variants'))
+        if (base['recipe_commit'] in (pin, made) or not pilot_only
+                or not ancestor(JOIN_FIX_MAIN, base['recipe_commit']) or not ancestor(base['recipe_commit'], pin)
+                or revised['geometry_sha256'] == base['geometry_sha256']):
+            raise ValueError('Chorus pair needs a checked C1+A3b bake from main (run 10 installed) and the current revised export')
     if pair_run4:
         run4 = controls['B21_11'][1]
         revised = fixed['B21_11'][1]
@@ -883,7 +897,7 @@ def preview_proof(after, before, glass_before, shots, *, joins, anchors, middle=
         if joins:
             report_path = attempt / f'{code}_contact.json'
             glb = preview / code / f'{code}.glb'
-            before_glb = [controls[code][0] / code / glb.name] if pair_run4 else []
+            before_glb = [controls[code][0] / code / glb.name] if pair_base else []
             step(attempt / f'{code}_contact.txt', 1800, BLENDER, '-b', '--python-exit-code', '1', '-P',
                  PREVIEW_BENCH.with_name('join_targets.py'), '--', glb, report_path, *before_glb, cpu=True)
             report = read(report_path)
@@ -902,7 +916,7 @@ def preview_proof(after, before, glass_before, shots, *, joins, anchors, middle=
             receipts.append(receipt)
             if joins:
                 frames.append(preview_frames(game, leg, rig, receipt, targets))
-            if middle or pair_run4:
+            if middle or pair_base:
                 battle_leg = leg / 'battle'
                 capture(game, battle_leg, pin, rig, [PILOTS['C']], {code: receipt}, cameras=(170,))
                 far.append(bench_pictures(battle_leg, code, rig, cameras=(170,))[170])
@@ -916,10 +930,10 @@ def preview_proof(after, before, glass_before, shots, *, joins, anchors, middle=
                 proof_picture(code, f'Cam 26, 1:1  |  {target["label"]}', paths, receipts,
                               dest, rig, pin, dict(target=target, stills=stills))
             print(f'PASS {code}: {len(targets)} labelled {len(legs)}-way join crops in {shots}', flush=True)
-        if middle or pair_run4:
+        if middle or pair_base:
             proof_picture(code, 'Cam 170, 3x nearest  |  Whole hull', far, receipts,
                           shots / f'{code}_cam170.png', rig, pin, dict(camera=170, crop=BATTLE, zoom=3), battle=True)
-        if pair_run4:
+        if pair_base:
             # Same new mesh and view, only rotate the hull key. A dark line
             # that tracks the key is not a painted stripe.
             key_leg = after_leg / 'key90'
@@ -1041,6 +1055,8 @@ def main():
     parser.add_argument('--middle', type=Path, help='checked run 3 bake for a Chorus-only three-way join proof')
     parser.add_argument('--game-pin', help='commit for the cohesion moments, default checkout HEAD (fetched from origin)')
     parser.add_argument('--pair-run4', action='store_true', help='compare the new Chorus to checked run 4 at the same moments')
+    parser.add_argument('--pair-main', action='store_true',
+                        help='issue 3018: compare the new Chorus to a checked C1+A3b bake from main at the same moments')
     args = parser.parse_args()
     try:
         shots = Path(args.shots).resolve() if args.shots else None
@@ -1048,8 +1064,9 @@ def main():
             raise ValueError('--middle is for Chorus-only joins or proof, without --glass-before')
         if args.game_pin and args.step not in ('sheets', 'glasswright-proof', 'dry-run'):
             raise ValueError('--game-pin is for sheets, glasswright-proof or dry-run')
-        if args.pair_run4 and (args.step not in ('joins', 'proof') or not args.before or args.middle or args.glass_before):
-            raise ValueError('--pair-run4 needs --before and Chorus-only joins or proof')
+        if (args.pair_run4 or args.pair_main) and (args.step not in ('joins', 'proof') or not args.before
+                                                   or args.middle or args.glass_before or args.pair_run4 == args.pair_main):
+            raise ValueError('--pair-run4 or --pair-main needs --before and Chorus-only joins or proof')
         if args.step == 'bake':
             mode = str(args.run) if args.run else 'finalists'
             if mode not in BAKE_MODES:
@@ -1079,7 +1096,7 @@ def main():
                 os.environ['PC_GPU_ISSUE'] = '2894'
             preview_proof(after, before, glass_before, shots or (Path(baked_shots) if baked_shots else SHOTS),
                           joins=args.step != 'anchors', anchors=args.step != 'joins', middle=middle,
-                          pair_run4=args.pair_run4)
+                          pair_run4=args.pair_run4, pair_main=args.pair_main)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as err:
         parser.exit(1, f'FAILED {args.step}: {err}\n')
 

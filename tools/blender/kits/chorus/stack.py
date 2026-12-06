@@ -419,6 +419,42 @@ def _satin_roughness(nt, dry, damp, wet):
     return math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', damp, math_(nt, 'SUBTRACT', wet, dry)))
 
 
+BOW_FIBRE_RADIUS = .45  # ship units: the angular fibre spacing matches the flank grain part way out on the bow dome
+
+
+def _radial_fibres(c):
+    """Fibres that run out from the hull axis (constant along each meridian)."""
+    nt = c.nt
+    r = math_(nt, 'SQRT', math_(nt, 'ADD', math_(nt, 'ADD', math_(nt, 'MULTIPLY', c.y, c.y),
+                                                   math_(nt, 'MULTIPLY', c.z, c.z)), .0025))
+    v = node(nt, 'ShaderNodeCombineXYZ')
+    nt.links.new(c.x, v.inputs[0])
+    nt.links.new(math_(nt, 'MULTIPLY', math_(nt, 'DIVIDE', c.y, r), BOW_FIBRE_RADIUS), v.inputs[1])
+    nt.links.new(math_(nt, 'MULTIPLY', math_(nt, 'DIVIDE', c.z, r), BOW_FIBRE_RADIUS), v.inputs[2])
+    mp = node(nt, 'ShaderNodeMapping')
+    mp.inputs['Scale'].default_value = (.07, 1., 1.)
+    nt.links.new(v.outputs[0], mp.inputs['Vector'])
+    n = node(nt, 'ShaderNodeTexNoise', noise_dimensions='4D')
+    n.inputs['Scale'].default_value = 150
+    n.inputs['Detail'].default_value = 2
+    n.inputs['Roughness'].default_value = .5
+    n.inputs['W'].default_value = 2.3
+    nt.links.new(mp.outputs[0], n.inputs['Vector'])
+    return ramp(nt, n.outputs['Fac'], .47, .58)
+
+
+def _end_facing(c):
+    """1 where the skin faces fore or aft (the bow dome), 0 on the flanks."""
+    nt = c.nt
+    nx = node(nt, 'ShaderNodeSeparateXYZ')
+    nt.links.new(c.geo.outputs['Normal'], nx.inputs[0])
+    facing = ramp(nt, math_(nt, 'ABSOLUTE', nx.outputs[0]), .5, .8)
+    # The meridians crowd below a pixel at the very tip; keep the plain
+    # grain on that small cap so it does not read as a smooth grey disc.
+    r = math_(nt, 'SQRT', math_(nt, 'ADD', math_(nt, 'MULTIPLY', c.y, c.y), math_(nt, 'MULTIPLY', c.z, c.z)))
+    return math_(nt, 'MULTIPLY', facing, ramp(nt, r, .06, .2))
+
+
 def _satin_scutes(c, zone, layers):
     """B21_11 only. Let relief, not alternating paint, describe the plates."""
     if zone == 'pit':
@@ -433,14 +469,24 @@ def _satin_scutes(c, zone, layers):
         wet = ramp(nt, recess, .46, .88)
         grain = ramp(nt, c.noise(60, 3, .45, stretch=(.15, 1., 1.)), .40, .65)
         flecks = ramp(nt, c.noise(165, 2, .53, stretch=(.72, 1., 1.), w=5.1), .42, .63)
+        # Issue 3018: r10's broad mottle and wet patches read as wax. Fine
+        # fibres along each plate carry the grain in colour and relief.
+        fibres = ramp(nt, c.noise(150, 2, .5, stretch=(.07, 1., 1.), w=2.3), .47, .58)
+        # Issue 3018 run 2: those fibres run along the ship's X only, so the
+        # bow dome (facing +X) cut them end-on into stipple. Where the skin
+        # faces fore or aft, run them out from the hull axis instead: the
+        # flank grain carries on over the nose as meridians.
+        fibres = _satin_roughness(nt, fibres, _end_facing(c), _radial_fibres(c))
         ridges, pores = _keratin_and_pores(c)
-        col = mixc(nt, (.078, .040, .022), (.106, .061, .032), mottle)
+        col = mixc(nt, (.083, .044, .024), (.100, .057, .030), mottle)
         # Put the colour detail within each plate as fibres and fine flecks,
         # not back into a bright crest or dark line at the roots.
         # The now-continuous skin loses the colour changes at the old part
         # borders. Keep the albedo detail in small fibres, not in new bands.
         col = mixc(nt, col, (.047, .024, .013), math_(nt, 'MULTIPLY', grain, .82))
-        col = mixc(nt, col, (.133, .078, .040), math_(nt, 'MULTIPLY', flecks, .70))
+        col = mixc(nt, col, (.045, .022, .012), math_(nt, 'MULTIPLY', fibres, .85))
+        # Fewer pale flecks: with the fibres they stacked into camouflage blots.
+        col = mixc(nt, col, (.124, .072, .037), math_(nt, 'MULTIPLY', flecks, .34))
         col = mixc(nt, col, (.061, .030, .017), math_(nt, 'MULTIPLY', pores, .38))
         col = mixc(nt, col, (.070, .036, .019), math_(nt, 'MULTIPLY', wet, .28))
         # The organ thins toward its crown, but keeps the shell's grain and
@@ -458,15 +504,22 @@ def _satin_scutes(c, zone, layers):
         # Keep the fine keratin and pore relief but none of the parallel
         # growth lines in the stock progress-driven height map.
         height = math_(nt, 'MULTIPLY', grain, -.18)
+        height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', fibres, -.18))
         height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', ridges, KERATIN['lift']))
         height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', pores, PORE['depth']))
         # Keep the albedo mask above as it was. For roughness, pick up the
         # shallower shoulders of the authored folds and let the crests dry.
         crest = node(nt, 'ShaderNodeAttribute', attribute_name='scute_ridge').outputs['Fac']
-        dry = math_(nt, 'ADD', .69, math_(nt, 'MULTIPLY', mottle, .17))
-        dry = math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', crest, .07))
-        rough = _satin_roughness(nt, dry, ramp(nt, recess, .12, .66), .24)
-        rough = _satin_roughness(nt, rough, inner, .76)
+        # Issue 3018: satin dry chitin on every open face, the spread now
+        # from the fibres and crests. Only deep creases and the inside of
+        # each sac mouth keep a wet sheen (r10 wet every fold shoulder).
+        dry = math_(nt, 'ADD', .66, math_(nt, 'MULTIPLY', mottle, .12))
+        dry = math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', crest, .06))
+        dry = math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', fibres, .16), clamp=True)
+        rough = _satin_roughness(nt, dry, ramp(nt, recess, .52, .92), .36)
+        # Issue 3018 run 2: the lip itself stays dry satin. Only the deep
+        # inside wall is damp, so the rim's grazing edge cannot flash white.
+        rough = _satin_roughness(nt, rough, ramp(nt, mouth, .78, .98), .40)
     elif zone in HARD_ZONES:
         # Horn and scars have no scute depth mask. Use tight contact AO for
         # their creases, with a small coat change across exposed faces.

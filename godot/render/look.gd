@@ -184,7 +184,9 @@ const V2 := {
 		"voidsworn": {"aniso": 0.0},
 		"hegemony": {"aniso": 0.0},
 		"corsair": {},
-		"chorus": {"coat": 0.35, "coat_rough": 0.35, "back": [0.30, 0.10, 0.08]},
+		# issue 3018 run 2: authored_coat 0 keeps the coat off hulls whose paint stack bakes its own roughness (Neon look
+		# r1b: the scalar coat ignored the satin ORM and drew wet-plastic streaks and blue-white latex on the shadow flank)
+		"chorus": {"coat": 0.35, "coat_rough": 0.35, "authored_coat": 0.0, "back": [0.30, 0.10, 0.08]},
 		"ithar": {"coat": 0.08, "coat_rough": 0.42, "metal_k": 0.60},
 		"deathless": {"coat": 0.25, "coat_rough": 0.2},
 	},
@@ -268,15 +270,16 @@ static func apply_fog_key(parent: Node, enabled: bool) -> void:
 
 
 # Issue 1777: the faction's native Godot material channels (V2 "pbr").
-static func _pbr_channels(m: BaseMaterial3D, faction: String) -> void:
+static func _pbr_channels(m: BaseMaterial3D, faction: String, authored := false) -> void:
 	var p: Dictionary = (v2_of("pbr") as Dictionary).get(faction, {})
+	var coat := float(p.get("authored_coat", p.get("coat", 0.0))) if authored else float(p.get("coat", 0.0))
 	m.metallic *= float(p.get("metal_k", 1.0))
 	if float(p.get("aniso", 0.0)) > 0.0:
 		m.anisotropy_enabled = true
 		m.anisotropy = float(p["aniso"])
-	if float(p.get("coat", 0.0)) > 0.0:
+	if coat > 0.0:
 		m.clearcoat_enabled = true
-		m.clearcoat = float(p["coat"])
+		m.clearcoat = coat
 		m.clearcoat_roughness = float(p.get("coat_rough", 0.3))
 	if float(p.get("sss", 0.0)) > 0.0:
 		m.subsurf_scatter_enabled = true
@@ -451,7 +454,8 @@ const BATTLE_LUTS := {
 	"deep": "res://assets/luts/deep.png",
 	"deadstar": "res://assets/luts/deadstar.png",
 }
-const SSR_HULLS := ["ithar", "deathless", "chorus"]
+# issue 3018 run 2: Chorus left with its coat; a satin authored shell has nothing for SSR to mirror
+const SSR_HULLS := ["ithar", "deathless"]
 const MAX_SSR_STEPS := 32
 
 
@@ -641,7 +645,7 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 		m.ao_light_affect = ao_light
 	if v2:
 		_detail_layer(m, faction)
-		_pbr_channels(m, faction)
+		_pbr_channels(m, faction, authored)
 		ao_floor(m)   # issue 3020 r3
 	if authored:
 		m.rim_enabled = true

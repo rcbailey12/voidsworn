@@ -647,19 +647,69 @@ static func _packed_piece(path: String) -> PackedScene:
 	return null
 
 
-# Draw the shared card and seam ribbon
+## Issue 3009 (Astra P3): the first kill of a battle loaded the baked flash, core and vapour maps from disk mid-fight
+## (Dec 5 PC bench, scene_gate deaths: the vapour 19 to 23 ms a quarter second after the first frigate kill, the kill frame
+## 35 ms). This loads every pilot map the battle's ships can draw (the Sunward heavy hit, which every metal death's
+## fireball, vapour and drum pops use, and each ship's own pilot death), plus the fire ramp of each faction present, and
+## returns the cards: fx keeps them for the battle (dstate "pilot_cards"), so the maps stay loaded. The same maps and
+## material a kill makes; nothing about the look changes. fx.prepare_battle_hulls calls it under the load cover.
+static func prepare_cards(fx) -> Array[Resource]:
+	var keys: Array = [HIT, SUNWARD]
+	var factions: Array = []
+	for value in fx.ships.values():
+		var key := death_key(value)
+		if not key.is_empty() and not keys.has(key): keys.append(key)
+		if not value.squadron and not factions.has(value.faction): factions.append(value.faction)
+	var out: Array[Resource] = []
+	for key in keys:
+		var layers: Variant = event(key).get("maps")
+		if not layers is Dictionary: continue
+		for layer in layers:
+			var maps := bindings(key, layer)
+			if maps.is_empty(): continue
+			var m := card_material(fx, maps)
+			m.set_shader_parameter("born", fx.now)
+			m.set_shader_parameter("intensity", 0.01)
+			m.set_shader_parameter("extent", 0.5 * fx.unit)
+			out.append(m)
+	# The kill's hot core takes its faction's fire ramp (set_impact_cells), a small texture made on first use.
+	var core := bindings(HIT, "core")
+	if not core.is_empty():
+		for faction in factions:
+			for ordnance in [false, true]:
+				var m := card_material(fx, core)
+				m.set_shader_parameter("born", fx.now)
+				m.set_shader_parameter("intensity", 0.01)
+				m.set_shader_parameter("extent", 0.5 * fx.unit)
+				set_impact_cells(m, true, _FactionSrc.new(faction), ordnance)
+				out.append(m)
+	return out
+
+
+# set_impact_cells reads only .faction from its source.
+class _FactionSrc:
+	var faction := ""
+	func _init(f: String) -> void:
+		faction = f
+
+
+# Draw the shared cards (prepare_cards) and seam ribbon
 # under the battle load cover. Keep their resources after the stand-ins leave.
 static func warm_draws(fx, parent: Node3D) -> Array[Resource]:
-	var card := MeshInstance3D.new()
-	card.name = "PilotWarmCard"
-	card.mesh = fx.pictures().quad
-	var baked := card_material(fx, bindings(SUNWARD, "flash"))
-	baked.set_shader_parameter("born", fx.now)
-	baked.set_shader_parameter("intensity", 0.01)
-	baked.set_shader_parameter("extent", 0.5 * fx.unit)
-	card.material_override = baked
-	card.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(card)
+	var cards: Array = fx.dstate.get("pilot_cards", [])
+	if cards.is_empty():
+		cards = prepare_cards(fx)
+		fx.dstate["pilot_cards"] = cards
+	var baked: ShaderMaterial = null
+	for i in cards.size():
+		var card := MeshInstance3D.new()
+		card.name = "PilotWarmCard" if i == 0 else "PilotWarmCard%d" % i
+		card.mesh = fx.pictures().quad
+		card.material_override = cards[i]
+		card.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		card.position = Vector3((i % 4) * 0.6, 1.5 + (i / 4) * 0.6, 0.0) * fx.unit
+		parent.add_child(card)
+		if baked == null: baked = cards[i]
 	var tell := MeshInstance3D.new()
 	tell.name = "PilotWarmTell"
 	tell.mesh = seam_mesh(PackedVector3Array([Vector3.LEFT, Vector3.RIGHT]))
@@ -669,7 +719,10 @@ static func warm_draws(fx, parent: Node3D) -> Array[Resource]:
 	tell.material_override = seam
 	tell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(tell)
-	return [baked, seam]
+	var keep: Array[Resource] = [baked, seam]
+	for c in cards:
+		if c != baked: keep.append(c)
+	return keep
 
 
 static func _scrap_specs(key: String) -> Array:

@@ -31,7 +31,8 @@ import os
 import sys
 from mathutils import Vector, Matrix
 
-sys.path.insert(0, os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'shared')))
+_KITS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [os.path.join(_KITS, 'shared'), _KITS]
 from geom import Part, P, D, frame, revolve, prism, octa, block, moved, ring_band, rod  # noqa: E402,F401
 import geom  # noqa: E402
 
@@ -886,42 +887,85 @@ def plate_slab(bot, nrm, t, bevel=0.35, rivets=True, lift=0.0, rr=0.03):
 
 
 # ---------------------------------------------------------------------------------------------------- machined bands
-def even_panels(rings, faces, size=(0.3, 0.3), thick=0.035, gap=0.03, mats=('shade2', 'violet'),
-                band=3, keepouts=(), fasteners=True):
-    """R540: thin surface inlays, with one tone around a band's section and no raised fasteners."""
-    from geom import flush_skin, loft_surface
-    out = {m: ([], []) for m in mats}
-    kept = 0
-    for i, _, corners, normal, span, width in loft_surface(rings, faces):
-        a, b, c, d = corners
+def _arc_fittings(K, name, rings, faces, keepouts):
+    """Restore the old raised block and frame rhythm as hardware, not a skin grid."""
+    from geom import loft_surface
+    buckets = {'gunv': ([], []), 'shade2': ([], [])}
+    for _, _, (a, b, c, d), normal, span, width in loft_surface(rings, faces):
+        if normal.z < -.1 or span < .26 or width < .26:
+            continue
+        centre = (a + b + c + d) / 4
+        half_length = min(.15 / span, .32)
+        half_width = min(.15 / width, .32)
+        if any((centre - Vector(p)).length < r + .23 for p, r in keepouts):
+            continue
+
+        for mat, scale, seat, height in (('gunv', 1.0, 0.0, .065), ('shade2', .73, .065, .055)):
+            quad = []
+            for u_sign, v_sign in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                u, v = .5 + u_sign * half_length * scale, .5 + v_sign * half_width * scale
+                quad.append(a.lerp(d, u).lerp(b.lerp(c, u), v) + normal * seat)
+            (verts, polys), _ = plate_slab(quad, normal, height, bevel=.10, rivets=False)
+            vv, ff = buckets[mat]
+            base = len(vv)
+            vv.extend(verts)
+            ff.extend(tuple(base + v for v in f) for f in polys)
+
+    for mat, (verts, polys) in buckets.items():
+        if polys:
+            K._obj(f'{name}_clamps_{mat}', verts, polys, mat, grp='hull')
+
+
+def lay_panels(K, name, rings, faces, inv, *, mats=('shade2', 'violet'), **_legacy):
+    """Register the bands on their skin. Do not lay flush cards over the cuts."""
+    from geom import loft_surface
+
+    faces = tuple(faces)
+    is_arc = inv == 'arc_plates'
+    n = len(rings[0])
+    # Some sheets passed every second or third ring to the old inlay
+    # builder. Cut the actual loft faces, not those coarser overlay spans.
+    skin = K.coll.objects.get(name)
+    if skin is None:
+        # Older sheets gave the inlay a different name from the loft.
+        skin = K.coll.objects[K.code + '_hull']
+        points = skin.data.vertices
+        if len(points) != len(rings) * n or (points[0].co - Vector(rings[0][0])).length > 1e-5:
+            raise ValueError(f'{name}: no matching skin for the band register')
+    vertices = skin.data.vertices
+    if len(vertices) > len(rings) * n and len(vertices) % n == 0:
+        rings = [[vertices[i + j].co for j in range(n)] for i in range(0, len(vertices), n)]
+    centres = [sum(map(Vector, ring), Vector()) / n for ring in rings]
+    stations = [0.]
+    for a, b in zip(centres, centres[1:]):
+        stations.append(stations[-1] + (b - a).length)
+    bands = getattr(K, '_eclipse_bands', {})
+    K._eclipse_bands = bands
+    entries = bands[skin.name] = {}
+    for i, j, (a, b, c, d), _, span, width in loft_surface(rings, faces):
         if min(span, width) < .05:
             continue
-        length = max(size[1] * max(1, band), .1)
-        count = max(1, round(span / length))
-        inset = min(.001 / span, .05 / count)
-        for k in range(count):
-            u0, u1 = k / count + inset, (k + 1) / count - inset
-            quad = [a.lerp(d, u0), a.lerp(d, u1), b.lerp(c, u1), b.lerp(c, u0)]
-            mid = sum(quad, Vector()) / 4
-            if any((mid - Vector(p)).length < r + span / count * .2 for p, r in keepouts):
-                continue
-            vv, ff = out[mats[(i + k) % len(mats)]]
-            v, f = flush_skin(quad, normal)
-            base = len(vv)
-            vv.extend(v)
-            ff.extend(tuple(base + j for j in face) for face in f)
-            kept += 1
-    return out, ([], []), kept
-
-
-def lay_panels(K, name, rings, faces, inv, **kw):
-    """Fit the machined skin to the sheet's hull, keeping the mounts clear."""
-    out, _, kept = even_panels(rings, faces, keepouts=[(tuple(c), r) for c, r in K.keepouts], **kw)
-    for m, (V, F) in out.items():
-        if F:
-            K._obj('%s_panels_%s' % (name, m), V, F, m, grp='hull')
+        direction = ((d + c) - (a + b)).normalized()
+        # A band's across-track zero lies between its edges, not on an atlas seam.
+        entries[i * n + j] = direction, (a + b) / 2, stations[i], (i % len(mats)) / max(len(mats) - 1, 1)
+    if is_arc:
+        _arc_fittings(K, name, rings, faces, [(tuple(c), r) for c, r in K.keepouts])
     if inv:
         for iid in ([inv] if isinstance(inv, str) else inv):
-            K.built.append(dict(id=name + '_panels', kind='plate', inv=[iid], shaped=True, detailed=kept > 0,
+            K.built.append(dict(id=name + '_panels', kind='plate', inv=[iid], shaped=True, detailed=bool(entries),
                                 subs=['band', 'etching']))
-    return kept
+    return len(entries)
+
+
+def finish_surfaces(K, *, audit=None):
+    """Cut the machined register before unwrap, paint, LOD and damage export."""
+    from eclipse.machining import machine
+
+    bands = getattr(K, '_eclipse_bands', {})
+    for ob in K.coll.objects:
+        if ob.type != 'MESH' or not ob.data.materials or ob.get('inside'):
+            continue
+        if ob.get('part_kind') == 'engine':
+            continue
+        service = ob.get('part_kind') == 'core' or '_frame_' in ob.name
+        machine(ob, K.length, bands.get(ob.name, {}), service=service, audit=audit)

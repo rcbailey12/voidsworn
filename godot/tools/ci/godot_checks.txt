@@ -349,6 +349,7 @@ gpu|story/test/career_shots.gd|compat|{out}|Career screen screenshots: needs a w
 gpu|fx/test/damage_alpha_probe.gd|env:SAIL_ALPHA_OUT|-|issue 569: one damaged Glasswright cruiser at camera 60 over a checker, so a see-through sail is plain; needs the GPU and the ship files
 gpu|fx/test/damage_surface_probe.gd|env:DAMAGE_OUT|-|damage stills and 20 real hull frame cost: needs the GPU and the ship files
 gpu|fx/test/death_leap_probe.gd|env:DEATH_OUT|-|real-ship death recordings and a 4K profile: needs the GPU and the ship files
+gpu|fx/test/first_kill_probe.gd|-|-|issue 3009: two frigate kills after the battle's load prep and warm-up; prints the first kill's effect sections against the second's (times only)
 gpu|fx/test/death_spawn_check.gd|-|-|death pictures sit on the plating and every one is recorded (issue 354): runs without a window but needs the ship files
 gpu|fx/test/placement_sweep_check.gd|-|-|issue 2861: CPU-only sweep of mounted and spawned battle FX against the six installed pilot hulls and their shield meshes at game size
 gpu|fx/test/death_vent_strip_probe.gd|env:DV_OUT|-|strip of the death vent beat at the battle camera and the closest camera (issue 354): needs the GPU and the ship files
