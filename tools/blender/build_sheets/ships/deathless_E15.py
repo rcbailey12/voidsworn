@@ -14,10 +14,11 @@ BEAUTY = 'docs/shots/issue-1423-codex/E15-E_full.png'
 CONCEPT_SHEET = BEAUTY
 CONCEPT_VIEWS = dict(top=dict(box=(235, 87, 1300, 445), flip=True),
                      side=dict(box=(235, 455, 1300, 654), flip=True))
-SHEET = dict(version=6, round='Gatehouse pilot r10', date='2026-12-06', blend='recipe stage 4')
+SHEET = dict(version=7, round='Gatehouse pilot r11', date='2026-12-06', blend='recipe stage 4')
 
 TAU = 2 * math.pi
 CANT = math.radians(24)
+HOOP_DROP = .30     # run 10: 1.62 pressed the aft crown onto the spine
 
 
 def x(s):
@@ -42,7 +43,7 @@ def courses(seams, base, closed=False):
 
     us = {round(i / base, 6) for i in range(base + (0 if closed else 1))}
     for c, hw, _ in seams:
-        for d in (-hw, -hw * .55, 0, hw * .55, hw):
+        for d in (-hw, -hw * .55, hw * .55, hw):        # run 11: mouth and floor edges only (R224 budget)
             u = c + d
             us.add(round(u % 1 if closed else min(1, max(0, u)), 6))
     if closed:
@@ -106,6 +107,46 @@ def crisp(ob, angle=38):
     ob.data.set_sharp_from_angle(angle=math.radians(angle))
 
 
+def frame(ob, along, around):
+    """Run 11: the part's own frame for the Eclipse finish (kits/eclipse/stack.py frame_finish): a point attribute
+    ps_frame = (distance along the part, distance around it, 1), in ship lengths, so the brushed grain follows the
+    part's length instead of world X."""
+    me = ob.data
+    if len(along) != len(me.vertices):
+        raise ValueError('%s: ps_frame has %d values for %d vertices' % (ob.name, len(along), len(me.vertices)))
+    a = me.attributes.get('ps_frame') or me.attributes.new('ps_frame', 'FLOAT_VECTOR', 'POINT')
+    flat = []
+    for u, v in zip(along, around):
+        flat += [u / LENGTH, v / LENGTH, 1.0]
+    me.attributes['ps_frame'].data.foreach_set('vector', flat)
+
+
+def ring_frame(rings, along, mirror=None):
+    """along and around values for loft rings: along is given per ring; around is the share of the way round each ring
+    (so a line of constant around follows the skin's own iso-lines and converges with the shape, never wanders across it)
+    times the skin's mean girth, measured from the ring's mirror line (share mirror, 0 to 1) both ways, so port and
+    starboard match."""
+    shares, girth = [], []
+    for ring in rings:
+        n = len(ring)
+        cum = [0.0]
+        for j in range(1, n + 1):
+            cum.append(cum[-1] + math.dist(ring[j - 1], ring[j % n]))
+        per = cum[-1] or 1.0
+        girth.append(per)
+        shares.append([c / per for c in cum[:n]])
+    mean = sum(girth) / len(girth)
+    A, R = [], []
+    for row, u in zip(shares, along):
+        for f in row:
+            if mirror is not None:
+                f = abs(f - mirror)
+                f = min(f, 1 - f)
+            A.append(u)
+            R.append(f * mean)
+    return A, R
+
+
 # Cut sizes in ship-scale units (the skins' own 0..1 coordinates are converted per skin).
 SHOULDER = False
 ETCH = .020        # a thin etched seam: shallow, two texels wide on the 1024 atlas
@@ -117,8 +158,9 @@ def guard(theta, across, inset=0):
     c, h = math.cos(theta), math.sin(theta)
     y, z = (2.62 - inset) * c, (1.77 - inset) * h
     s = 10.625 + 3.36 * h + across * (1.32 + .09 * h * h)
+    # Run 11: the aft crown no longer drops onto the spine; the hoop stands free with an air gap all round.
     aft = max(0, (h-.44)/.56)
-    drop = 1.62 * aft * aft * (3-2*aft)
+    drop = HOOP_DROP * aft * aft * (3-2*aft)
     crown = .30 * math.exp(-((h-.47)/.32)**2)
     return x(s), y * math.cos(CANT) + z * math.sin(CANT), (
         .36 - y * math.sin(CANT) + z * math.cos(CANT) + crown - drop)
@@ -130,11 +172,11 @@ def drive(theta, across, inset=0):
     return x(18.35 + .50*z + .325*across), y, z
 
 
-def band(K, name, point, cross_seams, along_seams, depth, mats):
+def band(K, name, point, cross_seams, along_seams, depth, mats, wrap_base=120):
     """A closed machined band (guard hoop, drive collar): long plates around the loop, crossed by a few named
     seams, with etched lines and recessed edge courses running along it. Its back face is the plain liner."""
-    wrap = courses(cross_seams, 120, closed=True)
-    rails = courses(along_seams, 14)
+    wrap = courses(cross_seams, wrap_base, closed=True)
+    rails = courses(along_seams, 10)
     segments = []
     for t, cut_t, _ in wrap:
         theta = TAU * t
@@ -142,6 +184,14 @@ def band(K, name, point, cross_seams, along_seams, depth, mats):
         root = [point(theta, 2*u-1, depth) for u, _, _ in reversed(rails)]
         segments.append(face + root)
     ob = closed_loft(K, name, segments, mats[0])
+    # along the band = round its own loop; around = across the band
+    loop = 0.0
+    mids = [seg[len(rails) // 2] for seg in segments]
+    for a_, b_ in zip(mids, mids[1:] + mids[:1]):
+        loop += math.dist(a_, b_)
+    width = math.dist(segments[0][0], segments[0][len(rails) - 1])
+    frame(ob, [t * loop for t, _, _ in wrap for _ in range(2 * len(rails))],
+          [u * width for _ in wrap for u in [r[0] for r in rails] + [r[0] for r in reversed(rails)]])
     nr = len(rails)
     cols_floor = [f for _, _, f in rails] + [False] * nr
     finish_faces(ob, wrap, list(range(2 * nr)), mats, [f for _, _, f in wrap], cols_floor,
@@ -167,8 +217,10 @@ SPINE = [(2.5, .43, -.42, .43), (3.2, .66, -.59, .55), (5, 1.20, -.69, .67),
          (7, 1.34, -.76, .83), (8.4, 1.05, -.80, .93), (10.6, 1.05, -.82, .75),
          (12.6, 1.21, -.85, .79), (14.7, 1.25, -.84, .75), (16.2, 1.31, -.79, .79),
          (17.6, 1.45, -.83, .76), (18.8, 1.68, -.72, .70), (19.7, .91, -.48, .47)]
-BOW = [(0, .03, .03, .86, .16), (.45, .24, .09, .92, .17), (1.3, .58, .17, 1.06, .21),
-       (2.4, 1.00, .27, 1.22, .27), (3.3, 1.01, .32, 1.30, .22), (4.5, .97, .34, 1.38, .09),
+# Run 11: the jaw's gap (last column) closes to a hair forward of the root, so each mandible reads as one blade with a
+# parting line; the height takes up the closed gap so the outline is kept. It opens only round the Corona lens.
+BOW = [(0, .03, .05, .86, .004), (.45, .24, .15, .92, .004), (1.3, .58, .25, 1.06, .04),
+       (2.4, 1.00, .27, 1.22, .27), (3.3, 1.01, .32, 1.30, .22), (4.5, .97, .34, 1.38, .12),
        (5.9, .75, .32, 1.30, .03), (7, .36, .20, 1.19, .025)]
 
 
@@ -195,7 +247,7 @@ def cover_cut(u, t, covers):
     return best, floor
 
 
-def skin(K, name, stations, layout, seams, shell, mats, cheek=False, base=(64, 64), covers=()):
+def skin(K, name, stations, layout, seams, shell, mats, cheek=False, base=(64, 64), covers=(), mirror=None):
     """Long machined plates that follow the hull's length and curves: a few transverse seams, longitudinal
     band courses around it, thin etched lines and a few inset covers. seams = (along, around), each
     [(centre, half width, depth)]; covers as cover_cut."""
@@ -216,6 +268,8 @@ def skin(K, name, stations, layout, seams, shell, mats, cheek=False, base=(64, 6
         rings.append(ring)
         floors.append(row)
     ob = K.loft_rings(name, rings, mats[0])
+    fa, fr = ring_frame(rings, [a + (b - a) * u for u, _, _ in along], mirror=mirror)
+    frame(ob, fa, fr)
     finish_faces(ob, along, around, mats, [f for _, _, f in along], [f for _, _, f in around],
                  lambda i, j: region(around[j][0], seams[1]), cut_rows=[d for _, d, _ in along],
                  cut_cols=[d for _, d, _ in around], floor_at=lambda i, j: floors[i][j])
@@ -229,7 +283,9 @@ def skin(K, name, stations, layout, seams, shell, mats, cheek=False, base=(64, 6
             width, height, centre, gap = data = blend(stations, s)
             depth = min(shell, width*.55, height*.60)
             liner.append([layout(s, data, t*TAU/32, depth) for t in range(32)])
-        K.loft_rings(name + ' liner', liner, 'shade')   # the jaw's inner wall is coated plate too
+        lob = K.loft_rings(name + ' liner', liner, 'shade')   # the jaw's inner wall is coated plate too
+        fa, fr = ring_frame(liner, [a + (b - a) * i / 34 for i in range(1, 34)])
+        frame(lob, fa, fr)
     else:
         mod = ob.modifiers.new('skin', 'SOLIDIFY')
         mod.thickness, mod.offset = shell, -1
@@ -280,31 +336,39 @@ def build(K):
     # Long bands down the spine: recessed courses at the deck edges, waterline and keel, a few etched lines between,
     # and only five frame seams across its length (2851 run 13 Eclipse language; no tiled grid).
     E, B = ETCH, BAND
-    spine_around = [(.16, .020, B), (.34, .020, B), (0, .020, B), (.5, .020, B), (.75, .016, B),
-                    (.08, .006, E), (.25, .005, E), (.42, .006, E), (.62, .006, E), (.88, .006, E),
-                    (.205, .004, E), (.295, .004, E), (.56, .005, E), (.68, .005, E), (.82, .005, E), (.94, .005, E)]
-    spine_along = [(.19, .0028, E), (.36, .0028, E), (.55, .0045, B), (.74, .0028, E), (.88, .0028, E)]
-    # Each recessed course is shouldered by two thin deburring etches (the 2851 run 13 register).
-    spine_around += [(c + k * (hw + .013), .0045, E) for c, hw, d in spine_around if d == B for k in (-1, 1)]
+    # Run 11 (Neon look on pc-out-1423r10): a few broad machined bands, not a ribbed grid. Three recessed courses (the
+    # two deck edges and the keel) and three etched lines (the crest and the two waterlines) run the spine's length;
+    # three frame seams cross it. No deburring etches beside the courses.
+    spine_around = [(.16, .020, B), (.34, .020, B), (.75, .018, B),
+                    (.25, .005, E), (0, .006, E), (.5, .006, E)]
+    spine_along = [(.36, .0028, E), (.55, .0045, B), (.74, .0028, E)]
     hu, ht = .03 / 17.2, .03 / 6.0
     spine_covers = [(u0, u1, t0, t1, hu, ht) for u0, u1, t0, t1 in (
-        (.05, .13, .19, .24), (.05, .13, .26, .31),            # bow service hatches either side of the top etch
         (.40, .50, .44, .48), (.40, .50, .02, .06),            # archive access, port and starboard flanks
-        (.60, .70, .19, .24), (.60, .70, .26, .31),            # drive feed covers on the deck
-        (.78, .86, .54, .60), (.78, .86, .90, .96))]           # under-flank drive covers
+        (.60, .70, .19, .23), (.60, .70, .27, .31))]           # drive feed covers either side of the crest etch
     skin(K, 'Hull pressure spine', SPINE, spine_skin, (spine_along, spine_around), .18, ('shade2', 'shade'),
-         base=(72, 72), covers=spine_covers)
-    blade_around = [(.13, .007, E), (.25, .006, E), (.37, .007, E), (.75, .008, E)]
-    blade_along = [(.55, .006, E)]
+         base=(34, 40), covers=spine_covers, mirror=.25)
+    # Two smooth blades: each jaw's upper and lower halves meet in one parting line forward of the root (the BOW gap
+    # closes to a hair), and part only at the root, round the Corona lens. One crest etch, no ribbing.
+    blade_around = [(.25, .006, E)]
     for side, letter in ((1, 'P'), (-1, 'S')):
         for upper, label in ((1, 'shade'), (-1, 'sole')):
-            skin(K, letter + ' bow ' + label, BOW, bow_skin(side, upper), (blade_along, blade_around), .22,
-                 ('shade2',), cheek=True, base=(56, 64))
-    # The guard reads as its own lighter gunmetal oval: dark recessed edge courses outline it against the spine.
-    band(K, 'Guard hoop', guard, [(i / 8 + .03, .003, E) for i in range(8)],
-         [(.07, .035, B), (.93, .035, B), (.36, .02, E), (.64, .02, E)], .28, ('lilac',))
+            skin(K, letter + ' bow ' + label, BOW, bow_skin(side, upper), ((), blade_around if upper > 0 else ()), .22,
+                 ('shade2',), cheek=True, base=(30, 36))
+    # The guard: dark gunmetal, one value step off the spine, standing free of it. Thin corona lines run in its two
+    # recessed edge courses, as on the concept and the installed Eclipse rims.
+    band(K, 'Guard hoop', guard, [(i / 6 + .03, .003, E) for i in range(6)],
+         [(.07, .035, B), (.93, .035, B), (.50, .02, E)], .28, ('gunv',), wrap_base=88)
+    for u, tag in ((.07, 'fore'), (.93, 'aft')):
+        pts, nrm = [], []
+        for i in range(97):
+            th = TAU * i / 96
+            a_ = Vector(guard(th, 2 * u - 1, .035 * .2))
+            b_ = Vector(guard(th, 2 * u - 1, .035 * .2 + .1))
+            pts.append(tuple(a_)); nrm.append(tuple((a_ - b_).normalized()))
+        K.strip('E15_corona_hoop_' + tag, pts, w=.045, t=.012, normals=nrm)
     band(K, 'Drive collar', drive, [(i / 6, .004, E) for i in range(6)],
-         [(.12, .05, B), (.88, .05, B), (.5, .03, E)], .16, ('shade',))
+         [(.12, .05, B), (.88, .05, B)], .16, ('shade',), wrap_base=64)
 
     for side, letter in ((1, 'P'), (-1, 'S')):
         # The four truss ends ride the belt's underside and the enclosed pressure spine.
@@ -318,11 +382,13 @@ def build(K):
                     r=.05, inv='drive_yoke')
 
     # Fit the bearings onto the sloped belt while keeping the pivot upright for full traverse.
-    for letter, theta in (('P', .78), ('S', 2.57)):
+    for letter, theta in (('P', 1.6), ('S', 2.57)):
         p = Vector(guard(theta, -.29, .027))
-        base = p + Vector((0, 0, .57 if letter == 'P' else .31))
+        # Run 11: no tall pedestals stacked into a spire. Both guns ride the hoop's crown a quarter turn apart: the starboard
+        # gun on a low saddle, the port gun on a short slim neck that just clears the rising hoop through its traverse.
+        base = p + Vector((0, 0, .32 if letter == 'P' else .16))
         K.cyl('Faired bearing ' + letter, p - Vector((0, 0, .17)), base,
-              .39, 'gunv', r1=.28, n=36)
+              .24 if letter == 'P' else .34, 'gunv', r1=.30 if letter == 'P' else .29, n=36)
         K.gun('T' + letter, base, 0, barrels=1, cal=.087, blen=1.26, size=.72,
               slot='T', weapon='gauss', inv='null_cannons',
               note='Fixed flared saddle, single tracking rail pair')
@@ -342,6 +408,21 @@ def build(K):
         K.engine('E%d' % i, (x(21), side*1.30, 0), .71, 2.85, bell=1,
                  body_r=.66, rings=3, nose='flat', inv='twin_bells',
                  kw=dict(seg=36, machined=True), note='Cut bell courses and rolled lip')
+    # Run 11: the engine exit rings carry a bright corona rim on the rolled lip (as on Zenith), and each Corona lens mouth
+    # a thin lit slit along the jaw's outer lip, so the lenses read from above where the upper blade hides the bore.
+    for i, side in enumerate((1, -1)):
+        # round the outside of the rolled lip, clear of the exhaust cone behind the exit plane
+        rr = .772
+        ring = [(x(21) + .02, side*1.30 + rr*math.cos(TAU*k/48), rr*math.sin(TAU*k/48)) for k in range(49)]
+        K.strip('E15_corona_exit%d' % i, ring, w=.05, t=.012,
+                normals=[(0.0, math.cos(TAU*k/48), math.sin(TAU*k/48)) for k in range(49)])
+        # on the upper blade's outer lip, just above the open mouth
+        lip = []
+        for k in range(15):
+            sk = 1.9 + 3.0 * k / 14
+            width, height, centre, gap = blend(BOW, sk)
+            lip.append((x(sk), side*(centre + width*.985), gap + .086*height))
+        K.strip('E15_corona_lens_lip%d' % i, lip, w=.04, t=.012, normals=[(0.0, float(side), 0.0)] * len(lip))
     K.core('Archive', (x(12.75), 0, -.02), .55, inv='archive',
            part=kit.HP.reactor_core(.55))
     # A contained machine, not an exterior fitting. Its light is proxied only by the baffled slits.

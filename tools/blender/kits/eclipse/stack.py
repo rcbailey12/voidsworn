@@ -38,6 +38,22 @@ from paint_colors import LIGHT_GAIN, battle_lift, lin, lin_raw
 FACTION = 'deathless'
 
 
+def _ship_finish():
+    """A sheet ship's own finish options: "eclipse_finish" in its recipe json (R209_SHIP). Read once per bake process, which
+    paints one ship. Empty for every ship that does not set it, so their bakes are unchanged."""
+    path = os.environ.get('R209_SHIP', '').strip()
+    if not path:
+        return {}
+    try:
+        with open(path, encoding='utf-8') as src:
+            return dict(json.load(src).get('eclipse_finish') or {})
+    except (OSError, ValueError):
+        return {}
+
+
+SHIP_FINISH = _ship_finish()
+
+
 battle_lift = partial(battle_lift, FACTION)
 # Ship exteriors Wave 1 (issue 2408, plan contrib/opus/plans/ship_exteriors_plan.md Wave 1 step 3; R411 item 3, RULEBOOK 5.18):
 # the Eclipse stack is an authored look. Its baked materials carry authored_look = 1, so godot/render/look.gd keeps their values
@@ -172,6 +188,9 @@ ZONES = dict(
 )
 _BASE = dict(shade='shade', shade2='shade2', violet='violet', mauve='mauve', lilac='lilac', gunv='gunv', steel='steel', iron='iron',
              dark='grime', bell='gunv')
+# A sheet ship's own zone overrides (recipe json "eclipse_finish": {"zones": {...}}); none for every other ship.
+for _k, _o in SHIP_FINISH.get('zones', {}).items():
+    ZONES[_k] = {**ZONES[_k], **_o}
 for _k, _z in ZONES.items():
     _z['lo'], _z['hi'] = pair(_BASE[_k])
 FALLBACK = 'shade'
@@ -215,10 +234,58 @@ def legacy_panel_colour(c, colour):
     return mixc(nt, colour, lin_raw((27, 20, 34)), math_(nt, 'MULTIPLY', weight, .66))
 
 
+
+
+def frame_finish(c, col, amount, finish):
+    """Issue 1423 run 11 (E15): the finish follows each part's own frame, not world X. The sheet writes a point attribute
+    ps_frame = (distance along the part, distance around it, 1) in ship lengths on its hull skins. A fine brushed grain runs
+    along each part's length (streaks across the around direction only), so a canted hoop is brushed round its own arc and the
+    spine and blades along theirs. The seams and the broad bands are the sheet's own cut geometry; no lattice is painted.
+    Returns (colour, seam, has): has is 1 on a skin that carries ps_frame, 0 elsewhere (parts keep the kit's finish)."""
+    from paint_stack import node, math_, mulc, ramp
+    nt = c.nt
+    attr = node(nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name='ps_frame')
+    f = node(nt, 'ShaderNodeSeparateXYZ'); nt.links.new(attr.outputs['Vector'], f.inputs[0])
+    along, around, has = f.outputs[0], f.outputs[1], f.outputs[2]
+    v = node(nt, 'ShaderNodeCombineXYZ')
+    nt.links.new(math_(nt, 'MULTIPLY', along, finish.get('grain_along', 14.0)), v.inputs[0])
+    nt.links.new(math_(nt, 'MULTIPLY', around, finish.get('grain_around', 260.0)), v.inputs[1])
+    n = node(nt, 'ShaderNodeTexNoise'); n.inputs['Scale'].default_value = 1.0; n.inputs['Detail'].default_value = 3.0
+    n.inputs['Roughness'].default_value = .55; nt.links.new(v.outputs[0], n.inputs['Vector'])
+    # noise sits mostly near its middle: stretch it so the brushing reads as clear light and dark streaks
+    brush = math_(nt, 'SUBTRACT', ramp(nt, n.outputs['Fac'], .36, .64), .5)
+    col = mulc(nt, col, math_(nt, 'ADD', 1, math_(nt, 'MULTIPLY', brush, amount * finish.get('brush', 1.1))))
+    # the deeper honing traces of the brushing: a thin share of the streaks, cut a hair into the plate
+    lo, hi = finish.get('trace_band', (.62, .74))
+    seam = math_(nt, 'MULTIPLY', ramp(nt, n.outputs['Fac'], lo, hi), amount * finish.get('trace', .45), clamp=True)
+    # thin etched hairlines running the part's length (constant distance around it), two offset pitches so they never
+    # space evenly; they never cross the part, so no lattice forms with the sheet's cut seams
+    hair = finish.get('hairline')
+    if hair:
+        from paint_stack import surface_line
+        pitch, width = hair
+        _, h1 = surface_line(c, around, pitch, width, phase=.21)
+        _, h2 = surface_line(c, around, pitch * 1.618, width * .8, phase=.67)
+        seam = math_(nt, 'MAXIMUM', seam, math_(nt, 'MULTIPLY', math_(nt, 'MAXIMUM', h1, h2), amount, clamp=True))
+    return col, seam, has
+
+
 def panel_nodes(c, col, amount, families=None, cells=None):
     """R540: thin groups of tool cuts divide broad, smooth machined bands.
     The normal bake only subtracts at the cuts. It never adds a raised lip.
     """
+    from paint_stack import math_, mulc, mixc, surface_line
+    nt = c.nt
+    if SHIP_FINISH.get('frame'):
+        lattice_col, lattice_seam = _lattice(c, col, amount, cells)
+        own_col, own_seam, has = frame_finish(c, col, amount, SHIP_FINISH)
+        seam = math_(nt, 'ADD', math_(nt, 'MULTIPLY', lattice_seam, math_(nt, 'SUBTRACT', 1, has)), math_(nt, 'MULTIPLY', own_seam, has))
+        return mixc(nt, lattice_col, own_col, has), seam
+    return _lattice(c, col, amount, cells)
+
+
+def _lattice(c, col, amount, cells=None):
+    """the kit's ship-frame lattice: hairline cuts and honing marks across world X (every Eclipse ship before E15)"""
     from paint_stack import math_, mulc, surface_line
     nt = c.nt
     pitch = cells[0][0] * 2.5 if cells else .082
