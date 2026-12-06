@@ -4,6 +4,7 @@ const SKEEP := preload("res://render/shader_keep.gd")
 const FX_LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419
 const RUPTURE := preload("res://fx/layers/rupture.gd")
 const HT := preload("res://render/hull_table.gd")
+const LOOK := preload("res://render/look.gd")   # issue 3020 r3: ao_floor_mask
 # Where effects sit on a hull, found from the hull's own triangles (in the ship root's frame: bow +X, up +Y, port +Z).
 #
 # The triangles go into a TriangleMesh (Godot's native BVH), so a ray against the real hull costs microseconds:
@@ -746,6 +747,9 @@ static func _exterior(src: Material) -> ShaderMaterial:
 		if int(pair[1]) < 4: channel[int(pair[1])] = 1.0
 		else: channel = Vector4(0.333333, 0.333333, 0.333333, 0.0)
 		mat.set_shader_parameter("hull_" + pair[0] + "_channel", channel)
+	# issue 3020 r3: a wounded hull keeps LOOK.ao_floor's floor under its baked AO (the same channel mask trick)
+	if m.ao_enabled and m.has_meta("look_ao_floor"):
+		mat.set_shader_parameter("hull_ao_channel", LOOK.ao_floor_mask(m.ao_texture_channel, float(m.get_meta("look_ao_floor"))))
 	return mat
 
 

@@ -109,6 +109,17 @@ var failed := ""   # issue 1877 (Artoo on PR 1904): a failed clip or strict row 
 var sfx: Node = null          # --sound only
 var death_audio: Node = null
 var _build_d_stub: Node = null   # only used when comparing Nova on a pre-2045 checkout
+var key_light: DirectionalLight3D = null
+# Issue 3020 r2: the battle (battle.gd _process) sets the key's shadow reach each frame from the camera's distance and the
+# farthest board hex; the bench kept a fixed 600, so its cascades were up to twice as coarse as the game's (a likely part of
+# the sawtooth Neon saw on O1_37's grazing ridge in pc-out-3020r1). The bench has no board, so it takes the standard 30 x 22
+# board's half diagonal (rules tables BW, BH, HEX_W, HEX_S), the board_far of a camera over the board's middle.
+const BENCH_BOARD_FAR := 307.8
+
+
+func _process(_dt: float) -> void:
+	if key_light != null and cam != null and LOOK.ship_look_v2_enabled():
+		key_light.directional_shadow_max_distance = LOOK.shadow_reach(float(cam.r), BENCH_BOARD_FAR)
 
 
 func _ready() -> void:
@@ -341,6 +352,7 @@ func _setup_view() -> void:
 	# effects keep quality max. The PC never passes it.
 	LOOK.apply(env, key, fill, {"quality": str(args.get("env-quality", "max"))})
 	key.directional_shadow_max_distance = 600.0
+	key_light = key
 	cam = CAMRIG.new()
 	world.add_child(cam)
 	cam.input_enabled = false

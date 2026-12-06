@@ -4,6 +4,8 @@ rem fill the five lines marked FILL, write the steps, and send it to the Board. 
 rem calls the head (opus_job_head.bat: tools_live watchdog, exact pins, a fresh checkout or warm slot per attempt, safe ships copy with
 rem the tracked-file check, throwaway Godot profiles, Ryan's options hashed before and after). Once queued, a bat is
 rem never edited: a change ships under a new name.
+rem Any capture script a job adds saves pictures only through res://tools/picture_provenance.gd (save_png or save_jpg with
+rem the stage); a bare Image.save_png fails picture_provenance_tests on GitHub (issue 3050).
 setlocal EnableExtensions
 rem ---- FILL 1: the job folder name under Downloads\voidsworn_test (letters, digits, - and _)
 set "JOB=opus0000"

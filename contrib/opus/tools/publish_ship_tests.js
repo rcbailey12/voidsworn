@@ -6,6 +6,7 @@
 //   the old files are kept, with the undo written, before the install; the publish is sealed after it;
 //   every Godot and Python step runs through tools_live's tmo.bat;
 //   nothing is deleted: no del, erase, rd, rmdir or Remove-Item anywhere; the undo reports FAILED on any failed step;
+//   tools/recipe/test/manifest_drift_selftest.py passes and manifest_drift.bat runs on every outcome (issue 3056);
 //   and tools/recipe/test/publish_ship_selftest.py (the real receipts, publish A, publish B, undo A, forced failures) passes.
 //   the job ends "all done PASS" or "all done FAILED: ..." on every way out; CRLF line ends.
 const assert = require('assert');
@@ -114,5 +115,15 @@ assert(pyCmd, 'no Python 3 to run publish_ship_selftest.py');
 const py = spawnSync(pyCmd, ['-B', path.join(ROOT, 'tools/recipe/test/publish_ship_selftest.py')], { encoding: 'utf8' });
 assert.equal(py.status, 0, 'publish_ship_selftest.py failed:\n' + py.stdout + py.stderr);
 pass('publish_ship_selftest.py: ' + py.stdout.trim().split('\n').pop());
+
+// Issue 3056: the drift report against main (manifest_drift.py) and its hook at the end of the publish, on every outcome
+const drift = spawnSync(pyCmd, ['-B', path.join(ROOT, 'tools/recipe/test/manifest_drift_selftest.py')], { encoding: 'utf8' });
+assert.equal(drift.status, 0, 'manifest_drift_selftest.py failed:\n' + drift.stdout + drift.stderr);
+pass('manifest_drift_selftest.py: ' + drift.stdout.trim().split('\n').pop());
+const iDrift = code.findIndex(l => /pc\\manifest_drift\.bat" publish-%CODE%/.test(l.s));
+const iEnding = code.findIndex(l => /^:ending$/.test(l.s));
+const iFailedJump = code.findIndex((l, i) => i > iEnding && /^if defined FAILED goto failed$/.test(l.s));
+assert(iDrift > iEnding && iDrift < iFailedJump, 'manifest_drift.bat runs after :ending and before the pass or fail split');
+pass('the publish runs manifest_drift.bat on every outcome, before the pass or fail split');
 
 console.log(`publish_ship_tests: ${passed} passed`);
