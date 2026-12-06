@@ -146,28 +146,37 @@ func active(mats: Dictionary) -> int:
 	return n
 
 
-# What LOOK.hull got wrong for one material whose extras carry an authored_look key or rim_soft, judged by what the
-# shader path consumes: the authored value is 1, the rim is the authored rim (times the V2 READ response), ao_light is the
-# authored one, and rim_soft sets the soft rim mark. Empty when the material is drawn as its paint stack meant.
-static func consumer_problems(ex: Dictionary, look: BaseMaterial3D, faction: String) -> Array:
+# The extras look.gd reads off a hull material (hull(): authored_look, rim, rim_tint, ao_light, rim_soft).
+const LOOK_KEYS := ["authored_look", "rim_soft", "rim", "rim_tint", "ao_light"]
+
+
+# What went wrong for one painted material, judged against WANT, the extras put in (the fixture's input, or the source glb's
+# own material extras by name), never against what the import kept (Artoo, PR 3060 on d2c43d06): EX, the built scene's
+# extras, must keep every look key of WANT at its value, and LOOK, the material LOOK.hull made, must be drawn from WANT:
+# authored_look == 1 turns the authored branch on, its rim (times the V2 READ response) and ao_light are WANT's, rim_soft sets
+# the soft rim mark. Empty when the material is drawn as its paint stack meant.
+static func consumer_problems(want: Dictionary, ex: Dictionary, look: BaseMaterial3D, faction: String) -> Array:
 	var out := []
-	if ex.has("rim_soft") and not look.has_meta("look_rim_soft"):
-		out.append("rim_soft present but LOOK.hull set no soft rim mark")
-	if not ex.has("authored_look"):
+	for k in LOOK_KEYS:
+		if want.has(k) and (not ex.has(k) or not is_equal_approx(float(ex[k]), float(want[k]))):
+			out.append("%s %s in, %s built" % [k, str(want[k]), str(ex.get(k, "missing"))])
+	if want.has("rim_soft") and not look.has_meta("look_rim_soft"):
+		out.append("rim_soft in but LOOK.hull set no soft rim mark")
+	if not want.has("authored_look"):
 		return out
-	if not authored_on(ex):
-		out.append("authored_look is %s, not 1: look.gd ignores the authored values" % str(ex["authored_look"]))
+	if not authored_on(want):
+		out.append("authored_look is %s, not 1: look.gd ignores the authored values" % str(want["authored_look"]))
 		return out
 	var resp: Array = (LOOK.v2_of("read") as Dictionary).get(faction, []) if LOOK.ship_look_v2_enabled() else []
-	var rim := float(ex.get("rim", 0.08)) * (float(resp[1]) if not resp.is_empty() else 1.0)
+	var rim := float(want.get("rim", 0.08)) * (float(resp[1]) if not resp.is_empty() else 1.0)
 	if not is_equal_approx(look.rim, rim):
-		out.append("rim %.4f, authored %.4f" % [look.rim, rim])
-	if LOOK.fleet_lighting_enabled() and ex.has("ao_light"):
-		var ao := float(ex["ao_light"])
+		out.append("LOOK.hull rim %.4f, authored %.4f" % [look.rim, rim])
+	if LOOK.fleet_lighting_enabled() and want.has("ao_light"):
+		var ao := float(want["ao_light"])
 		if not resp.is_empty():
 			ao = maxf(ao, float(resp[3]))
 		if not is_equal_approx(look.ao_light_affect, ao):
-			out.append("ao_light %.3f, authored %.3f" % [look.ao_light_affect, ao])
+			out.append("LOOK.hull ao_light %.3f, authored %.3f" % [look.ao_light_affect, ao])
 	return out
 
 
@@ -195,13 +204,36 @@ func fixture_run() -> void:
 			for flag in FLAGS:
 				check(ex.has(flag) == want.has(flag), "%s %s: %s %s in the built scene" % [code, nm, flag, "kept" if want.has(flag) else "absent"])
 			check(look.has_meta("look_rim_soft") == want.has("rim_soft"), "%s %s: LOOK.hull %s the soft rim mark" % [code, nm, "sets" if want.has("rim_soft") else "leaves off"])
-			var probs := consumer_problems(ex, look, faction)
+			var probs := consumer_problems(want, ex, look, faction)
 			if authored_on(want):
 				check(probs.is_empty(), "%s %s: LOOK.hull takes the authored values (%s)" % [code, nm, "; ".join(probs) if probs else "rim %.4f, ao_light %.3f" % [look.rim, look.ao_light_affect]])
 			else:
-				check(probs.size() == 1 and "not 1" in str(probs[0]), "%s %s: a kept key with value %s is caught as inactive (%s)" % [code, nm, str(want["authored_look"]), "; ".join(probs)])
+				check(probs.size() == 1 and "not 1" in str(probs[-1]), "%s %s: a kept key with value %s is caught as inactive (%s)" % [code, nm, str(want["authored_look"]), "; ".join(probs)])
 		check(painted >= 2, "%s: hull and parts materials found (%d)" % [code, painted])
 		print("     %s %s: %d materials, authored_look 1 on %d, rim_soft on %d" % [code, faction, mats.size(), active(mats), count(mats, "rim_soft")])
+
+	# Artoo on PR 3060 (d2c43d06): an import that keeps authored_look 1 but loses rim and ao_light must fail. Plant it on a
+	# built Sunward material: its extras cut down to authored_look 1 alone, then LOOK.hull as the game calls it.
+	var a_code := "ZZ3057A"
+	if man.has(a_code):
+		var ps = load(str(man[a_code]["res"]))
+		var root: Node = (ps as PackedScene).instantiate()
+		var planted := false
+		for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+			for i in mi.mesh.get_surface_count():
+				var m := mi.get_active_material(i)
+				if planted or m == null or not m.resource_name.ends_with("_hull"):
+					continue
+				var lost := m.duplicate() as BaseMaterial3D
+				lost.set_meta("extras", {"authored_look": 1, "rim_soft": 1})
+				var look := LOOK.hull(lost, "voidsworn", true) as BaseMaterial3D
+				var probs := consumer_problems(FIXTURES[a_code][1], lost.get_meta("extras"), look, "voidsworn")
+				var named := "; ".join(probs)
+				check("rim 0.03 in" in named and "ao_light 0.93 in" in named and "LOOK.hull rim" in named,
+					"a lost rim and ao_light under a kept authored_look 1 is caught (%s)" % named)
+				planted = true
+		root.free()
+		check(planted, "the lost-value case was planted")
 
 
 func real_run(ships: String, codes: Array) -> void:
@@ -220,8 +252,10 @@ func real_run(ships: String, codes: Array) -> void:
 		var faction := str(aex.get("faction", repo_ships.get(code, {}).get("faction", "")))
 		var src_flags := {}
 		var src_on := 0
+		var src_ex := {}
 		for m: Dictionary in src.get("materials", []):
 			var mex: Dictionary = m.get("extras", {})
+			src_ex[str(m.get("name", ""))] = mex
 			for flag in FLAGS:
 				if mex.has(flag):
 					src_flags[flag] = int(src_flags.get(flag, 0)) + 1
@@ -242,8 +276,10 @@ func real_run(ships: String, codes: Array) -> void:
 		check(active(mats) >= src_on, "%s: authored_look 1 on %d source materials, %d built" % [code, src_on, active(mats)])
 		for nm: String in mats:
 			var ex: Dictionary = mats[nm]["extras"]
-			if ex.has("authored_look") or ex.has("rim_soft"):
-				var probs := consumer_problems(ex, mats[nm]["look"] as BaseMaterial3D, faction)
+			var want: Dictionary = src_ex.get(nm, {})
+			if want.has("authored_look") or want.has("rim_soft") or ex.has("authored_look") or ex.has("rim_soft"):
+				check(src_ex.has(nm), "%s %s: the built material is named in the source glb" % [code, nm])
+				var probs := consumer_problems(want, ex, mats[nm]["look"] as BaseMaterial3D, faction)
 				check(probs.is_empty(), "%s %s: LOOK.hull draws it as authored (%s)" % [code, nm, "; ".join(probs) if probs else "ok"])
 		print("     %s %s baked=%s: %d materials, authored_look 1 on %d, rim_soft on %d" % [code, faction, baked, mats.size(), active(mats), count(mats, "rim_soft")])
 
