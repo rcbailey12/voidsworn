@@ -1094,29 +1094,6 @@ static func _interior_source(source) -> Material:
 	return null
 
 
-static func cache_fallback_finish(fx, source) -> void:
-	if death_key(source).is_empty(): return
-	var inside := _interior_source(source)
-	if inside == null:
-		inside = _shell_source(source)
-	if inside != null:
-		source.set_meta("pilot_fallback_finish", fx.wreck_interior(inside, source.faction, source.hull.L))
-
-
-# The physical fallback still follows the hull's finish, including an unpainted outer face.
-static func _shell_source(source) -> Material:
-	for mi: MeshInstance3D in source.meshes:
-		if not is_instance_valid(mi) or mi.mesh == null: continue
-		for i in mi.mesh.get_surface_count():
-			if HULL.interior_material(mi.mesh.surface_get_material(i)): continue
-			var active := mi.get_active_material(i)
-			if active != null:
-				return active.get_meta("fx_hull_source") if active.has_meta("fx_hull_source") else active
-	return null
-
-
-# Rechart one mesh at a time during the tell, after power-down has installed the
-# live paint. A finished attempt with no paint is distinct from a pending row.
 static func prepare_scrap(fx, source, key: String, deadline: int) -> bool:
 	var prep: Dictionary = source.get_meta("pilot_scrap_paint", {})
 	var specs := _scrap_specs(key)

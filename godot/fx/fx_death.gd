@@ -608,8 +608,10 @@ static func shard_mesh(rng: RandomNumberGenerator, size: float) -> Array:
 			if side < 0.0:
 				tri = [tri[0], tri[2], tri[1]]
 			for k in 3:
-				# vertex colour: 0 at the plate's middle, 1 on its torn rim (the debris shader glows only the rim)
-				st.set_color(Color.BLACK if tri[k].x == 0.0 and tri[k].z == 0.0 else Color.WHITE)
+				# vertex colour r: 0 at the plate's middle, 1 on its torn rim (the debris shader glows only the rim); g 0 on a
+				# face, b 1 on the outer face. UV: the flat plate (issue 3064: the hull chart is laid on it before the fold).
+				st.set_color(Color(0.0 if tri[k].x == 0.0 and tri[k].z == 0.0 else 1.0, 0.0, 0.5 + 0.5 * side))
+				st.set_uv(Vector2(tri[k].x, tri[k].z))
 				st.add_vertex(_fold(tri[k], crease, bend))
 		for v in ring_pts:
 			pts.append(_fold(Vector3(v.x, y, v.y), crease, bend))
@@ -619,7 +621,9 @@ static func shard_mesh(rng: RandomNumberGenerator, size: float) -> Array:
 		var q = [Vector3(a3.x, th * 0.5, a3.y), Vector3(b3.x, th * 0.5, b3.y), Vector3(b3.x, -th * 0.5, b3.y), Vector3(a3.x, -th * 0.5, a3.y)]
 		for tri in [[q[0], q[2], q[1]], [q[0], q[3], q[2]]]:
 			for v in tri:
-				st.set_color(Color.WHITE)
+				# the torn wall: rim 1, wall 1, and b runs from the inner face (0) to the outer face (1) across it
+				st.set_color(Color(1.0, 1.0, 1.0 if v.y > 0.0 else 0.0))
+				st.set_uv(Vector2(v.x, v.z))
 				st.add_vertex(_fold(v, crease, bend))
 	st.generate_normals()
 	return [st.commit(), pts]
@@ -648,25 +652,34 @@ static func _spawn_ship_debris(fx, s, pos: Vector3, vel: Vector3, count: int, si
 	# shard when the cut never arrived, not an extra cloud of flat pigment.
 	var key := PILOT.death_key(s)
 	if not no_cut and (_glass_shard_death(s) or _sunward_tear(s)): return
-	var spec := _debris_spec(s).duplicate()
+	var shared := _debris_spec(s)
+	var spec := shared.duplicate()
 	var pose: Transform3D = frame if frame is Transform3D else s.xf()
 	var n: Vector3 = (pos - pose * s.hull.c).normalized()
-	spec["surface_finish"] = FRAGMENTS.death_source(s, pos, n if not n.is_zero_approx() else Vector3.UP, pose)
+	spec["surface_finish"] = FRAGMENTS.plate_source(s, pos, n if not n.is_zero_approx() else Vector3.UP, pose)
+	# Issue 3064: keep the first finish found, so a later beat after the hull is hidden still wears it.
+	if not spec["surface_finish"].is_empty() and not spec["surface_finish"].has("default") and shared.get("surface_finish", {}).is_empty():
+		shared["surface_finish"] = spec["surface_finish"].duplicate()
 	if _pilot_surface_death(s):
 		if not pos.is_finite(): return
 		pose = frame if frame is Transform3D else _death_pose(s, s.get_meta("death_motion", Transform3D.IDENTITY))
 		fx.record_surface_origin(s, "death debris", pos, pose)
 		if no_cut and not key.is_empty():
 			if not PILOT.no_cut_scrap(fx, s, key, pose, pos, vel, size):
-				_spawn_pilot_fallback(fx, s, pos, vel, size, damp, pose)
+				_spawn_pilot_fallback(fx, s, pos, vel, size, damp, pose, spec)
 			return
 		spec = spec.merged({"surface_origin": true})
 	spawn_debris(fx, pos, vel, count, size, damp, spec)
 
 
-static func _spawn_pilot_fallback(fx, s, p: Vector3, v: Vector3, size: float, damp: float, frame = null) -> void:
+static func _spawn_pilot_fallback(fx, s, p: Vector3, v: Vector3, size: float, damp: float, frame = null, piece := {}) -> void:
 	if frame is Transform3D: fx.record_surface_origin(s, "death debris", p, frame)
-	var piece := _debris_spec(s)
+	if piece.is_empty(): piece = _debris_spec(s).duplicate()
+	if piece.get("surface_finish", {}).is_empty():
+		# Issue 3064: the fallback shard reads the hull where it leaves, like every other plate.
+		var pose: Transform3D = frame if frame is Transform3D else s.xf()
+		var n: Vector3 = (p - pose * s.hull.c).normalized()
+		piece = piece.merged({"surface_finish": FRAGMENTS.plate_source(s, p, n if n.is_finite() and not n.is_zero_approx() else Vector3.UP, pose)}, true)
 	if fx.dstate.get("physics_on", false):
 		spawn_debris(fx, p, v, 1, size, damp, piece.merged({"surface_origin": true}))
 	else:
@@ -674,7 +687,7 @@ static func _spawn_pilot_fallback(fx, s, p: Vector3, v: Vector3, size: float, da
 		var chip := MeshInstance3D.new()
 		chip.name = "pilot_cold_cut_chip"
 		chip.mesh = fx.dstate["debris_meshes"][0][0]
-		chip.material_override = piece.get("pilot_plate_finish") as Material
+		DEBRIS.dress_plate(fx, chip, piece, _debris_rim(piece))
 		var pose: Transform3D = frame if frame is Transform3D else s.xf()
 		PILOT.throw_scrap(fx, chip, pose, p, v, size)
 
@@ -710,11 +723,8 @@ static func _glass_tell_origin(fx, s) -> Vector3:
 
 static func _debris_spec(s) -> Dictionary:
 	if not s.has_meta("death_debris"):
+		# Issue 3064: every faction's plates, the pilot ships' too, wear the hull finish found at the throw (dress_plate).
 		var piece := {"leash": s.id, "dstyle": dstyle(s), "faction": s.faction}
-		if not PILOT.death_key(s).is_empty():
-			# No override is the finish of a hull with no assigned material.
-			# Keep the key even then so the pool does not dress it in generic pigment.
-			piece["pilot_plate_finish"] = s.get_meta("pilot_fallback_finish") if s.has_meta("pilot_fallback_finish") else null
 		s.set_meta("death_debris", piece)
 	return s.get_meta("death_debris")
 
@@ -806,15 +816,7 @@ static func _spawn_debris_inner(fx, pos: Vector3, vel: Vector3, count: int, size
 		b.sleeping = false
 		b.visible = true
 		awake[b] = fx.now
-		var mesh := b.get_node("mesh") as MeshInstance3D
-		if piece.has("pilot_plate_finish"):
-			mesh.material_override = piece["pilot_plate_finish"]
-			mesh.set_meta("pilot_plate_finish", true)
-			continue
-		if mesh.has_meta("pilot_plate_finish"):
-			mesh.material_override = st["debris_mat"]
-			mesh.remove_meta("pilot_plate_finish")
-		DEBRIS.dress_plate(fx, mesh, piece, _debris_rim(piece))
+		DEBRIS.dress_plate(fx, b.get_node("mesh") as MeshInstance3D, piece, _debris_rim(piece))
 
 
 static func _remember_woken_plate(fx, b) -> void:

@@ -335,13 +335,50 @@ static func fallback_paint(faction: String) -> Color:
 
 # The break and its later beats may be in a moving wreck frame or outlive
 # the original node. Save the first live hit patch while that node still exists.
+# Issue 3064: a throw from inside the break or off a fitting still finds the hull, by casting through it from outside
+# along the throw and then along the hull's axes.
 static func death_source(ship, p: Vector3, n: Vector3, frame = null) -> Dictionary:
 	var saved: Dictionary = ship.get_meta("death_debris", {})
 	if ship.has_meta("death_hidden"):
 		return saved.get("surface_finish", {}).duplicate()
 	var finish := source(ship, p, n, true, frame)
-	if not finish.is_empty(): return finish
-	return saved.get("surface_finish", {}).duplicate()
+	if finish.is_empty(): finish = _through_hull(ship, p, n, frame)
+	if finish.is_empty(): finish = saved.get("surface_finish", {}).duplicate()
+	return finish
+
+
+# The Jolt death plates' finish: the death source, or for a hull with no material Godot's default surface it is drawn in.
+static func plate_source(ship, p: Vector3, n: Vector3, frame = null) -> Dictionary:
+	var finish := death_source(ship, p, n, frame)
+	if finish.is_empty() and _unpainted(ship): finish = material_finish(StandardMaterial3D.new()).merged({"default": true})
+	return finish
+
+
+static func _through_hull(target, at: Vector3, normal: Vector3, frame = null) -> Dictionary:
+	if target == null or target.hull.tm == null: return {}
+	var pose: Transform3D = frame if frame is Transform3D else target.xf()
+	var inv := pose.affine_inverse()
+	var p := inv * at
+	var c: Vector3 = target.hull.c
+	if not p.is_finite(): p = c
+	var reach := maxf(float(target.hull.L), 1.0) * 2.0
+	for dir: Vector3 in [(inv.basis * normal).normalized(), (p - c).normalized(), Vector3.UP, Vector3.RIGHT, Vector3.LEFT,
+			Vector3.FORWARD, Vector3.BACK, Vector3.DOWN]:
+		if not dir.is_finite() or dir.is_zero_approx(): continue
+		for from: Vector3 in [p, c]:
+			var hit: Dictionary = target.hull.tm.intersect_segment(from + dir * reach, from)
+			if hit.is_empty(): continue
+			var finish := _finish_hit(target, hit, true)
+			if not finish.is_empty(): return finish
+	return {}
+
+
+static func _unpainted(target) -> bool:
+	for mi in target.meshes:
+		if not is_instance_valid(mi) or (mi as MeshInstance3D).mesh == null: continue
+		for i in (mi as MeshInstance3D).mesh.get_surface_count():
+			if (mi as MeshInstance3D).get_active_material(i) == null: return true
+	return false
 
 
 # Stations are board props, not live ShipViews. Sample actual authored

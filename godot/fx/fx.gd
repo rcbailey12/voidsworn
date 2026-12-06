@@ -2140,7 +2140,6 @@ func add_ship(id: String, root: Node3D, info := {}) -> void:
 	# Issue 462 (deaths_and_hits.md): a cruiser parts into two halves, a capital into three pieces.
 	s.set_meta("death_cut_count", 2 if s.death_tier == "capital" else 1)
 	ships[id] = s
-	PILOT.cache_fallback_finish(self, s)
 	var t_col := Time.get_ticks_usec()
 	DEATH.add_collider(self, s)
 	if s.hull_pivot != null and s.has_meta("collider"):

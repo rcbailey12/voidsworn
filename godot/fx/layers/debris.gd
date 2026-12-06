@@ -28,16 +28,23 @@ global uniform float fx_gain;
 instance uniform float spawn_t = -100.0;
 instance uniform vec3 rim_col = vec3(0.0);
 instance uniform vec3 paint = vec3(0.0);
-instance uniform vec3 cut_col = vec3(0.0);
 instance uniform vec3 scorch_col = vec3(0.0);
 instance uniform vec4 chart_u = vec4(0.0);
 instance uniform vec2 chart_v = vec2(0.0);
-instance uniform vec2 finish = vec2(0.64, 0.4);
-uniform bool textured = false;
-uniform sampler2D hull_color : source_color, filter_linear_mipmap, repeat_enable;
+// Issue 3064: the struck hull's own finish (roughness, metallic, specular, normal-map strength).
+instance uniform vec4 skin_finish = vec4(0.64, 0.4, 0.5, 0.0);
 instance uniform float glass = 0.0;
+uniform bool textured = false;
+uniform bool has_orm = false;
+uniform sampler2D hull_color : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D hull_orm : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D hull_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+""" + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION + """
 varying vec3 lp;
 varying float rim;
+varying float wall;
+varying float side;
+varying vec2 flat_uv;
 float eh(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
 float en(vec3 p) {
 	vec3 i = floor(p);
@@ -46,35 +53,78 @@ float en(vec3 p) {
 	return mix(mix(mix(eh(i), eh(i + vec3(1.0, 0.0, 0.0)), f.x), mix(eh(i + vec3(0.0, 1.0, 0.0)), eh(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
 		mix(mix(eh(i + vec3(0.0, 0.0, 1.0)), eh(i + vec3(1.0, 0.0, 1.0)), f.x), mix(eh(i + vec3(0.0, 1.0, 1.0)), eh(i + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z);
 }
-void vertex() { lp = VERTEX; rim = COLOR.r; }
+// The hit fragments' normal-map basis: built from the hull chart's own screen gradients.
+vec3 mapped_normal(vec3 n, vec3 dx, vec3 dy, vec2 ux, vec2 uy, vec2 tilt) {
+	vec3 t = cross(dy, n) * ux.x + cross(n, dx) * uy.x;
+	vec3 b = cross(dy, n) * ux.y + cross(n, dx) * uy.y;
+	float scale = max(dot(t, t), dot(b, b));
+	return normalize(n + (t * tilt.x + b * tilt.y) * inversesqrt(max(scale, 1e-12)));
+}
+// COLOR: r 0 at the plate's middle to 1 on its torn rim, g 1 on the torn wall, b 1 on the outer face (across the wall, 0
+// at the inner face). UV is the flat plate before its fold, in world units, so the hull chart does not stretch over the bend.
+void vertex() { lp = VERTEX; rim = COLOR.r; wall = COLOR.g; side = COLOR.b * 2.0 - 1.0; flat_uv = UV; }
 void fragment() {
 	float age = max(scene_t - spawn_t, 0.0);
 	float g = en(lp * 9.0);
 	float edge_n = en(lp * 5.0 + 3.0);
-	vec2 chart = chart_u.xy + lp.x * chart_u.zw + lp.z * chart_v;
-	vec3 skin = paint * (textured ? texture(hull_color, chart).rgb : vec3(1.0));
-	vec3 base = mix(skin, cut_col, smoothstep(0.80, 1.0, rim));
+	vec2 chart = chart_u.xy + flat_uv.x * chart_u.zw + flat_uv.y * chart_v;
+	vec2 cdx = dFdx(chart);
+	vec2 cdy = dFdy(chart);
+	vec3 px = dFdx(VERTEX);
+	vec3 py = dFdy(VERTEX);
+	// Outside: the dying ship's own paint, ORM and normal map at the patch the plate tore from (issue 3064, R546).
+	vec3 skin = paint;
+	vec3 orm = vec3(1.0);
+	vec2 tilt = vec2(0.0);
+	if (textured) {
+		skin *= textureGrad(hull_color, chart, cdx, cdy).rgb;
+		orm = has_orm ? textureGrad(hull_orm, chart, cdx, cdy).rgb : vec3(1.0);
+		tilt = (textureGrad(hull_normal, chart, cdx, cdy).xy * 2.0 - 1.0) * skin_finish.w;
+	}
+	float scorch = smoothstep(0.78, 1.0, rim) * mix(0.25, 0.69, g) * (1.0 - wall);
+	vec3 outside = mix(skin * (1.0 - 0.58 * scorch), scorch_col, 0.3 * scorch);
+	// Inside and torn faces: the shared interior path (the same section roles as the hit fragments, wound and wreck).
+	float back = (1.0 - wall) * (1.0 - step(0.0, side));
+	vec4 room_finish;
+	vec3 room = section_colour(lp * 4.0, wall > 0.5 ? clamp(0.5 - side * 0.5, 0.0, 1.0) : 0.72, wall > 0.5 ? 3 : 1,
+		interior_roles, interior_cut, 0.0, interior_wall_max, room_finish);
+	vec3 base = mix(outside, room, back);
+	float metal = mix(clamp(skin_finish.y * (has_orm ? orm.b : 1.0), 0.0, 1.0), 0.36, back);
+	float rough = mix(clamp(skin_finish.x * (has_orm ? orm.g : 1.0) + 0.13 * scorch, 0.18, 0.96), 0.62 + 0.16 * g, back);
+	float ao = mix(has_orm ? orm.r : 1.0, room_finish.x, back);
+	vec3 n = mapped_normal(NORMAL, px, py, cdx, cdy, tilt * (1.0 - back));
+	if (wall > 0.5) {
+		// The torn wall: thin paint on the outer face, the darker liner on the inner face, bright torn alloy between.
+		float skin_band = smoothstep(0.34, 0.42, side);
+		float liner = 1.0 - smoothstep(-0.48, -0.40, side);
+		vec3 torn = room * mix(0.74, 1.18, g);
+		base = mix(mix(torn, interior_roles[0] * room_finish.x, liner), outside * 0.59, skin_band);
+		metal = mix(0.83, 0.27, max(skin_band, liner));
+		rough = mix(0.32 + 0.15 * g, 0.72, max(skin_band, liner));
+		ao = room_finish.x;
+	}
+	NORMAL = n;
+	AO = ao;
 	if (glass > 0.5) {
-		// a pane of pearl glass: smooth, bright where it faces the light, a rainbow fringe at grazing angles, and the
-		// stored light inside fading slowly from the torn edge inward (never orange)
+		// a pane of the Glasswright's own glass: smooth, bright where it faces the light, a rainbow fringe at grazing angles,
+		// and the stored light inside fading slowly from the torn edge inward (never orange)
 		float fres = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 3.0);
 		vec3 spectral = clamp(abs(fract(fres * 1.4 + lp.x * 0.9 + lp.z * 0.6 + vec3(0.0, 0.333, 0.667)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-		ALBEDO = base * mix(0.55, 0.85, g);
-		METALLIC = 0.0;
-		ROUGHNESS = 0.08 + 0.1 * g;
+		ALBEDO = base * mix(0.82, 1.0, g);
+		METALLIC = 0.10;
+		ROUGHNESS = clamp(rough * 0.55, 0.08, 0.32);
 		SPECULAR = 0.9;
 		float stored = exp(-age / 2.6);
 		float edge = smoothstep(0.55, 1.0, rim) * (0.55 + 0.45 * edge_n);
 		vec3 light = rim_col * (0.10 + 1.1 * edge) * stored;
 		EMISSION = (light + mix(rim_col, spectral, 0.75) * fres * (0.35 + 0.65 * stored)) * fx_gain;
 	} else {
-		// torn plate of the ship's own metal, sooted toward the tear; the torn rim starts white-gold along most of the
-		// edge, narrows and reddens to the faction rim colour, then goes dark (about two seconds)
-		float soot = smoothstep(0.25, 0.75, en(lp * 3.0 + 7.0)) * (0.45 + 0.55 * rim);
-		vec3 metal = base * (0.75 + 0.5 * g);
-		ALBEDO = mix(metal, scorch_col, soot * 0.5);
-		METALLIC = mix(finish.y, finish.y * 0.4, soot);
-		ROUGHNESS = mix(finish.x, 0.9, soot);
+		// the torn rim starts white-hot along most of the edge, narrows and reddens to the faction rim colour, then goes
+		// dark (about two seconds)
+		ALBEDO = base;
+		METALLIC = metal;
+		ROUGHNESS = rough;
+		SPECULAR = mix(skin_finish.z, 0.5, max(back, wall));
 		float hot = exp(-age / 0.22);
 		float warm = exp(-age / 1.25);
 		float reach = mix(0.9, 0.55, hot);
@@ -474,35 +524,42 @@ static func shed(fx, faction: String, p: Vector3, t: float, life: float, vel: Ve
 		paint, _profile(r, faction == "ithar", false), false, finish)
 
 
-# One material per live colour map, shared by all body plates. UV patch,
-# finish and cooling are per instance, so a recycled plate cannot keep old paint.
+# One material per hull finish (colour, ORM and normal map) and faction, shared by all body plates of that hull. The UV
+# patch, finish and cooling are per instance, so a recycled plate cannot keep old paint (issue 3064, R546).
 static func dress_plate(fx, mesh: MeshInstance3D, piece: Dictionary, rim: Color) -> void:
 	var faction := str(piece.get("faction", LOOK.FALLBACK))
 	var skin: Dictionary = piece.get("surface_finish", {})
-	var maps: Array = skin.get("maps", [null])
-	var texture := maps[0] as Texture2D
-	var mat := plate_material()
-	if texture != null:
-		var cache: Dictionary = fx.dstate.get_or_add("body_plate_materials", {})
-		if not cache.has(texture):
-			var textured := mat.duplicate() as ShaderMaterial
-			textured.set_shader_parameter("textured", true)
-			textured.set_shader_parameter("hull_color", texture)
-			cache[texture] = textured
-		mat = cache[texture]
-	mesh.material_override = mat
+	var maps: Array = skin.get("maps", [null, null, null])
+	mesh.material_override = plate_for(fx, maps, faction)
+	# What the plate wears, for the probes: the hull's texture, its solid material, or (no hull to read) the faction paint.
+	mesh.set_meta("debris_finish", "hull_texture" if maps[0] != null else ("hull_solid" if not skin.is_empty() else "faction_fallback"))
 	if DisplayServer.get_name() == "headless" or RenderingServer.get_current_rendering_method() == "dummy": return
 	var uv: Vector2 = skin.get("uv", Vector2.ZERO)
 	var u: Vector2 = skin.get("u", Vector2.ZERO)
 	var v: Vector2 = skin.get("v", Vector2.ZERO)
 	var factors: Vector4 = skin.get("finish", Vector4(0.64, 0.40, 0.5, 0.0))
-	var rooms := RUPTURE.section_roles(RUPTURE.interior_of(faction))
 	mesh.set_instance_shader_parameter("spawn_t", fx.now)
 	mesh.set_instance_shader_parameter("rim_col", rim)
-	mesh.set_instance_shader_parameter("cut_col", rooms.z)
 	mesh.set_instance_shader_parameter("scorch_col", LOOK.scorch(faction))
 	mesh.set_instance_shader_parameter("paint", skin.get("tint", FRAGMENTS.fallback_paint(faction)))
 	mesh.set_instance_shader_parameter("chart_u", Vector4(uv.x, uv.y, u.x, u.y))
 	mesh.set_instance_shader_parameter("chart_v", v)
-	mesh.set_instance_shader_parameter("finish", Vector2(factors.x, factors.y))
+	mesh.set_instance_shader_parameter("skin_finish", Vector4(factors.x, factors.y, factors.z, float(skin.get("normal_scale", 0.0))))
 	mesh.set_instance_shader_parameter("glass", 1.0 if faction == "ithar" else 0.0)
+
+
+# The plate material for one hull finish: its own maps outside, its faction's interior roles on the inner face and torn wall.
+static func plate_for(fx, maps: Array, faction: String) -> ShaderMaterial:
+	var cache: Dictionary = fx.dstate.get_or_add("body_plate_materials", {})
+	var key := [faction, maps[0], maps[1], maps[2]]
+	if not cache.has(key):
+		var mat := plate_material().duplicate() as ShaderMaterial
+		RUPTURE.bind_interior(mat, RUPTURE.interior_of(faction))
+		if maps[0] != null:
+			mat.set_shader_parameter("textured", true)
+			mat.set_shader_parameter("hull_color", maps[0])
+			mat.set_shader_parameter("has_orm", maps[1] != null)
+			if maps[1] != null: mat.set_shader_parameter("hull_orm", maps[1])
+			if maps[2] != null: mat.set_shader_parameter("hull_normal", maps[2])
+		cache[key] = mat
+	return cache[key]

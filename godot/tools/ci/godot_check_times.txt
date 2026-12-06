@@ -136,6 +136,7 @@ graphics_correctness_check 2
 hazard_edge_check 1
 heat_test 1
 hit_fragments_check 2
+death_debris_hull_check 50
 hit_recipe_check 51
 hit_timing_check 49
 hold_beacon_check 2

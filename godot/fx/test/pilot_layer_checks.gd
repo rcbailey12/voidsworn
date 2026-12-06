@@ -641,9 +641,10 @@ func _fallback_finishes(root: Node) -> void:
 				"Sunward with no prepared paint throws one shared physical fallback, not a cloud")
 			if fx.dstate["debris"].size() > plates:
 				var shard = fx.dstate["debris"].back()
-				var finish: Material = s.get_meta("pilot_fallback_finish") if s.has_meta("pilot_fallback_finish") else null
-				_check(finish != null and shard.get_node("mesh").get_active_material(0) == finish,
-					"the rigid fallback draws the cached hull finish, not fragment_paint")
+				var mesh := shard.get_node("mesh") as MeshInstance3D
+				# Issue 3064: the rigid fallback wears the hull it tore from, never the faction paint.
+				_check(mesh.get_meta("debris_finish", "") == "hull_solid" and mesh.material_override is ShaderMaterial,
+					"the rigid fallback draws the hull's own finish, not fragment_paint")
 			continue
 		_check(pool.particles.size() > before, faction + " non-pilot death emits shared fragments")
 		for row in pool.particles.slice(before):
@@ -656,8 +657,8 @@ func _fallback_finishes(root: Node) -> void:
 	if fx.dstate["debris"].size() > plates:
 		var shard: RigidBody3D = fx.dstate["debris"].back()
 		var mesh := shard.get_node("mesh") as MeshInstance3D
-		_check(not plain.has_meta("pilot_fallback_finish") and mesh.get_active_material(0) == null,
-			"the unpainted plate keeps the hull's default finish instead of drawing generic pigment")
+		_check(mesh.get_meta("debris_finish", "") == "hull_solid",
+			"the unpainted plate wears the hull's default surface instead of generic pigment")
 	world.free()
 
 
@@ -1382,11 +1383,12 @@ func _swap(root: Node, faction: String, miss_scrap := false) -> void:
 	_check(not live.visible and before != null and job.get("built", false), faction + " swaps a textured hull into built wrecks")
 	_check(paint_ahead and swap_paint == 0, faction + " prepares wreck paint before the breakup frame")
 	if miss_scrap:
-		var cached := s.get_meta("pilot_fallback_finish") as Material if s.has_meta("pilot_fallback_finish") else null
 		var chip := world.find_child("pilot_cold_cut_chip", true, false) as MeshInstance3D
-		var rigid: bool = fx.dstate["debris"].any(func(node): return node.get_node("mesh").material_override == cached)
-		_check(dropped_scrap and cached != null and (rigid or (chip != null and chip.material_override == cached)),
-			"unprepared Glasswright breakup uses the cached shell finish without a live paint lookup")
+		var hull_finish := func(node: MeshInstance3D) -> bool:
+			return node != null and str(node.get_meta("debris_finish", "")).begins_with("hull_")
+		var rigid: bool = fx.dstate["debris"].any(func(node): return hull_finish.call(node.get_node("mesh")))
+		_check(dropped_scrap and (rigid or hull_finish.call(chip)),
+			"unprepared Glasswright breakup throws a plate in the hull's own finish (issue 3064)")
 		print("PILOT_SWAP_CPU ithar unprepared peak fx step %d us, swap %d us, swap paint preparation %d us" %
 			[peak_cpu, swap_cpu, swap_paint])
 		world.free()
