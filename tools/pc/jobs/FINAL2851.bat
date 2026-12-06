@@ -2,7 +2,9 @@
 rem Issue 2851 run 23 (FINAL2851): the final bake and install of the forged-scale Vigil V16_37 that Ryan approved on the run 22
 rem bench (R547 OK, Dec 6 2026 17:34 UTC, card "Approve run 22"). Queue it with the full commit the Board fast-forwarded
 rem codex/issue-2851 to:
-rem   FINAL2851.bat <full 40-character commit on codex/issue-2851>
+rem   FINAL2851.bat <full 40-character commit on codex/issue-2851> [<full commit an earlier passed FINAL2851 bake was built at>]
+rem The optional second commit lets a rerun reuse that bake (final2851\out, about 16 minutes on the 5080) when the only file that
+rem differs between the two commits is this bat. The install then names the commit the bake was built at.
 rem What it does, in order (any failure stops it; final2851\pc-out\result.txt ends "all done PASS" or "all done FAILED: <step>"):
 rem   1. the shared ship job (ship_job.bat) for V16_37, all seven stages 1_concept_in to 7_export, PIN = that commit, so the
 rem      bake is stage 5's default 4096 and stage 7 keeps 4096 maps (R555: map bands are floors). It installs only into its
@@ -25,6 +27,7 @@ rem Writes only Downloads\voidsworn_test\final2851, publish\ and build\godot (th
 setlocal EnableExtensions
 set "VT=%USERPROFILE%\Downloads\voidsworn_test"
 set "PIN_ARG=%~1"
+set "REUSE_FROM=%~2"
 if "%PIN_ARG%"=="" (
   echo usage: FINAL2851.bat ^<full commit on codex/issue-2851^>
   exit /b 2
@@ -35,6 +38,12 @@ if errorlevel 1 (
   echo FINAL2851: %PIN_ARG% is not a full 40-character commit
   exit /b 2
 )
+if defined REUSE_FROM powershell.exe -NoProfile -Command "if ($env:REUSE_FROM -cnotmatch '^[0-9a-f]{40}$') { exit 2 }"
+if errorlevel 1 (
+  echo FINAL2851: %REUSE_FROM% is not a full 40-character commit
+  exit /b 2
+)
+set "BUILT=%PIN_ARG%"
 set "J=%VT%\final2851"
 set "STAMP="
 for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "(Get-Date).ToString('yyyyMMdd_HHmmss')"`) do set "STAMP=%%T"
@@ -61,20 +70,29 @@ rem input stops the job before it bakes or installs anything
 if not exist "%R22%\07_V16_37.png" (set "FAILED=preflight: run 22 still missing: %R22%\07_V16_37.png" & goto done)
 if not exist "%R22%\07_V16_37__c26.png" (set "FAILED=preflight: run 22 still missing: %R22%\07_V16_37__c26.png" & goto done)
 call "%TL%\pc\job_wrap.bat" init "%D%" "2851" "pil" > "%D%\log_preflight.txt" 2>&1
-if errorlevel 1 (set "FAILED=preflight: no Python with Pillow (log_preflight.txt)" & goto done)
+if errorlevel 1 (set "FAILED=preflight: no Python with Pillow, log_preflight.txt" & goto done)
 set "PYP=%JW_PIL%"
 if not defined PYP (set "FAILED=preflight: job_wrap found no Python with Pillow" & goto done)
 echo 0 preflight PASS: run 22 stills at %R22%, Pillow at %PYP% >> "%RES%"
 
-rem ---- 1. the ship job (all seven stages, pinned)
+rem ---- 1. the ship job (all seven stages, pinned). A passed run of this same pin is reused (Board Dec 6 20:19 UTC: the
+rem 16 minute bake passed and only a later check failed): its result has the line commit=PIN, a line starting "done PASS",
+rem the exported glb and the job's own checkout at PIN. Anything else runs the ship job fresh.
+set "SJ=%J%\out\result.txt"
+set "REUSE="
+call :can_reuse
+if defined REUSE goto ship_reused
 echo 1 ship job V16_37 stages 1-7 at %PIN_ARG% >> "%RES%"
 set "SHIP=voidsworn_S10" & set "CODE=V16_37" & set "BRANCH=codex/issue-2851" & set "JOB_DIR=final2851" & set "PIN=%PIN_ARG%" & set "PC_GPU_ISSUE=2851"
 call "%VT%\ship_job\ship_job.bat"
-set "SJ=%J%\out\result.txt"
+goto ship_checked
+:ship_reused
+echo 1 ship job REUSED: final2851\out\result.txt is a passed run of %BUILT% for pin %PIN_ARG% >> "%RES%"
+:ship_checked
 if not exist "%SJ%" (set "FAILED=ship job wrote no result" & goto done)
 copy /y "%SJ%" "%D%\ship_job_result.txt" > nul
-findstr /x /c:"done PASS" "%SJ%" > nul
-if errorlevel 1 (set "FAILED=ship job (see ship_job_result.txt)" & goto done)
+findstr /b /c:"done PASS" "%SJ%" > nul
+if errorlevel 1 (set "FAILED=ship job, see ship_job_result.txt" & goto done)
 set "EXP=%J%\out\recipe\export\V16_37"
 if not exist "%EXP%\V16_37.glb" (set "FAILED=no exported V16_37.glb" & goto done)
 echo 1 ship job PASS >> "%RES%"
@@ -90,33 +108,33 @@ set "SHIP_FILE="
 set "R209_SHIP=%J%\repo\tools\recipe\ships\voidsworn_S10.json"
 "%BL%" -b --python-exit-code 1 -P "%J%\repo\contrib\opus\tools\issue2851\default_receipt.py" -- "%D%\V16_37_default_receipt.json" > "%D%\log_receipt.txt" 2>&1
 endlocal & set "RX=%ERRORLEVEL%"
-if not "%RX%"=="0" (set "FAILED=receipt: the default build is not forged scale (log_receipt.txt)" & goto done)
+if not "%RX%"=="0" (set "FAILED=receipt: the default build is not forged scale, log_receipt.txt" & goto done)
 findstr /c:"RECEIPT counts clinker_strakes=782 chevron_lames=290 " "%D%\log_receipt.txt" > nul
-if errorlevel 1 (set "FAILED=receipt: forged-scale counts differ from run 22 (log_receipt.txt)" & goto done)
+if errorlevel 1 (set "FAILED=receipt: forged-scale counts differ from run 22, log_receipt.txt" & goto done)
 findstr /c:" exterior_triangles_stage4=107994" "%D%\log_receipt.txt" > nul
-if errorlevel 1 (set "FAILED=receipt: exterior triangles differ from run 22 (log_receipt.txt)" & goto done)
+if errorlevel 1 (set "FAILED=receipt: exterior triangles differ from run 22, log_receipt.txt" & goto done)
 echo 2 receipt PASS: default build matches run 22 >> "%RES%"
 
 rem ---- 3. the install (publish_ship: keeps the old ship aside with an undo, deletes nothing)
 set "GLB_SHA="
 for /f "usebackq delims=" %%H in (`powershell -NoProfile -Command "(Get-Content -Raw '%EXP%\manifest_entry.json' | ConvertFrom-Json).files.'V16_37.glb'.sha256"`) do set "GLB_SHA=%%H"
 if not defined GLB_SHA (set "FAILED=no glb sha256 in manifest_entry.json" & goto done)
-echo 3 publish V16_37 %PIN_ARG% glb %GLB_SHA% >> "%RES%"
+echo 3 publish V16_37 built at %BUILT% glb %GLB_SHA% >> "%RES%"
 rem Artoo on PR 3103: this invocation's own receipt only. Note the newest publish folder before the call, fail on a nonzero
 rem exit, require a NEW folder with its own PASS, and check the GLB now in build\godot is exactly GLB_SHA.
 set "PUB_BEFORE="
 for /f "delims=" %%P in ('dir /b /ad /o-d "%VT%\publish\V16_37_*" 2^>nul') do if not defined PUB_BEFORE set "PUB_BEFORE=%%P"
-call "%TL%\pc\jobs\publish_ship.bat" final2851 V16_37 %PIN_ARG% %GLB_SHA% > "%D%\log_publish.txt" 2>&1
+call "%TL%\pc\jobs\publish_ship.bat" final2851 V16_37 %BUILT% %GLB_SHA% > "%D%\log_publish.txt" 2>&1
 set "PX=%ERRORLEVEL%"
 set "PUBDIR="
 set "PUBLEAF="
 for /f "delims=" %%P in ('dir /b /ad /o-d "%VT%\publish\V16_37_*" 2^>nul') do if not defined PUBLEAF set "PUBLEAF=%%P"
 if defined PUBLEAF if /i not "%PUBLEAF%"=="%PUB_BEFORE%" set "PUBDIR=%VT%\publish\%PUBLEAF%"
 if defined PUBDIR robocopy "%PUBDIR%" "%D%\publish" *.txt *.json *.png *.jpg /S /NFL /NDL /NJH /NJS /R:1 /W:1 > nul
-if not "%PX%"=="0" (set "FAILED=publish exit %PX% (log_publish.txt)" & goto done)
-if not defined PUBDIR (set "FAILED=publish made no new folder of its own (log_publish.txt)" & goto done)
+if not "%PX%"=="0" (set "FAILED=publish exit %PX%, log_publish.txt" & goto done)
+if not defined PUBDIR (set "FAILED=publish made no new folder of its own, log_publish.txt" & goto done)
 findstr /c:"all done PASS" "%PUBDIR%\result.txt" > nul
-if errorlevel 1 (set "FAILED=publish (publish\result.txt)" & goto done)
+if errorlevel 1 (set "FAILED=publish, publish\result.txt" & goto done)
 set "LIVE_SHA="
 for /f "usebackq delims=" %%H in (`powershell -NoProfile -Command "(Get-FileHash -Algorithm SHA256 '%VT%\build\godot\assets\ships\V16_37\V16_37.glb').Hash.ToLower()"`) do set "LIVE_SHA=%%H"
 echo 3 installed glb sha256 %LIVE_SHA% >> "%RES%"
@@ -134,10 +152,10 @@ set "VS_SHIP_LOOK_V2=1"
 set "VS_WOUNDS_V2=1"
 set "PC_GPU_ISSUE=2851"
 call "%TL%\pc\jobs\look_bench.bat" %PIN_ARG% none > "%D%\log_bench.txt" 2>&1
-if errorlevel 1 (set "FAILED=look bench (log_bench.txt, %LB_HOME%\status.txt)" & goto done)
+if errorlevel 1 (set "FAILED=look bench, log_bench.txt, %LB_HOME%\status.txt" & goto done)
 if not exist "%R22%" (set "FAILED=run 22 bench frames missing at %R22%" & goto done)
 "%PYP%" "%J%\repo\contrib\opus\tools\issue2851\final_match.py" "%R22%" "%LB_HOME%\runs" "%D%\match" %PIN_ARG% frontier > "%D%\log_match.txt" 2>&1
-if errorlevel 1 (set "FAILED=match sheets (log_match.txt)" & goto done)
+if errorlevel 1 (set "FAILED=match sheets, log_match.txt" & goto done)
 echo 4 match sheets in pc-out\match >> "%RES%"
 
 :done
@@ -148,4 +166,37 @@ if errorlevel 1 echo relay FAILED: see %J%\log_relay.txt >> "%RES%"
 if defined FAILED (echo all done FAILED: %FAILED% >> "%RES%" & type "%RES%" & exit /b 1)
 echo all done PASS >> "%RES%"
 type "%RES%"
+exit /b 0
+
+rem ---- subroutine: REUSE=1 when final2851\out holds a passed ship job of this pin, or of REUSE_FROM when the only file that
+rem differs between REUSE_FROM and the pin is this bat; BUILT is then the commit that bake was built at
+:can_reuse
+if not exist "%SJ%" exit /b 0
+if not exist "%J%\out\recipe\export\V16_37\V16_37.glb" exit /b 0
+if not exist "%J%\out\recipe\export\V16_37\manifest_entry.json" exit /b 0
+findstr /b /c:"done PASS" "%SJ%" > nul
+if errorlevel 1 exit /b 0
+set "CAND="
+findstr /b /c:"commit=%PIN_ARG%" "%SJ%" > nul
+if not errorlevel 1 set "CAND=%PIN_ARG%"
+if not defined CAND if defined REUSE_FROM call :reuse_from_ok
+if not defined CAND exit /b 0
+set "HEADNOW="
+for /f "delims=" %%H in ('git -C "%J%\repo" rev-parse HEAD 2^>nul') do set "HEADNOW=%%H"
+if /i not "%HEADNOW%"=="%CAND%" exit /b 0
+set "BUILT=%CAND%"
+set "REUSE=1"
+exit /b 0
+
+:reuse_from_ok
+findstr /b /c:"commit=%REUSE_FROM%" "%SJ%" > nul
+if errorlevel 1 exit /b 0
+git -C "%J%\repo" cat-file -e %PIN_ARG% 2> nul || git -C "%J%\repo" fetch -q "%VT%\repo-mirror.git" %PIN_ARG% > "%D%\log_reuse_fetch.txt" 2>&1
+git -C "%J%\repo" diff --name-only %REUSE_FROM% %PIN_ARG% > "%D%\reuse_diff.txt" 2> nul
+if errorlevel 1 exit /b 0
+findstr /b /c:"tools/pc/jobs/FINAL2851.bat" "%D%\reuse_diff.txt" > nul
+if errorlevel 1 exit /b 0
+findstr /v /b /c:"tools/pc/jobs/FINAL2851.bat" "%D%\reuse_diff.txt" > nul
+if not errorlevel 1 exit /b 0
+set "CAND=%REUSE_FROM%"
 exit /b 0
