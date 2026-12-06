@@ -40,6 +40,27 @@ def seam_point(part, host, kind):
     return np.array(q[:]), np.array(normal[:])
 
 
+def grown_sacs(parts, skin):
+    """Issue 3018: since PR 2901 the sacs are grown into the skin and export
+    as six moving flank skins, with no mount_flesh parts. Name them like the
+    old sockets: S1 is the foremost sac, p and s by side of the centreline."""
+    sacs = [p for p in parts if re.fullmatch(r'flank_sac_skin_\d+', p.meta['name'])]
+    if not sacs:
+        return {}
+    if len(sacs) != 6:
+        raise ValueError(f'expected six grown flank sacs, found {len(sacs)}')
+    middle = (skin.lo[2] + skin.hi[2]) * .5
+    named = {}
+    # glTF z is minus Blender y, and the kit puts port at +y.
+    for suffix, sign in (('p', -1.), ('s', 1.)):
+        side = [p for p in sacs if sign * ((p.lo[2] + p.hi[2]) * .5 - middle) > 0]
+        if len(side) != 3:
+            raise ValueError(f'expected three grown sacs on side {suffix}, found {len(side)}')
+        for i, part in enumerate(sorted(side, key=lambda p: -(p.lo[0] + p.hi[0])), 1):
+            named[f'S{i}{suffix}'] = part
+    return named
+
+
 def targets(code, parts, primary, joins, scale):
     by_name = {part.name: part for part in parts}
     # Explicit hosts are listed last. For ribs and crossbars use those rows,
@@ -59,11 +80,14 @@ def targets(code, parts, primary, joins, scale):
 
     if code == 'B21_11':
         skin = by_name[primary]
+        grown = grown_sacs(parts, skin)
         for suffix, side in (('p', 'port'), ('s', 'starboard')):
             for i in range(1, 4):
                 key = f'S{i}{suffix}'
                 part = max((p for p in parts if p.meta['name'] == f'{key}_mount_flesh'),
                            key=lambda p: p.area.sum(), default=None)
+                if part is None and grown:
+                    part = grown[key]
                 if part is None:
                     raise ValueError(f'{key}: socket missing from contact report')
                 point, _ = seam_point(part, skin, 'sac')
