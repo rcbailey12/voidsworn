@@ -29,11 +29,15 @@ const O_IN := 2
 static var enabled_override := -1   # probes and checks: 1 on, 0 off, -1 the default (on unless VS_DESTRUCT_PROXY=0)
 static var _cache := {}
 static var _order: Array = []
-static var _mutex := Mutex.new()
+static var _mutex := Mutex.new()     # guards the maps below, never held through a build
+static var _building := {}          # key -> Mutex its builder holds until the stand-in is in _cache
 static var _spread := PackedInt64Array()
 static var builds := 0              # stand-ins built this session (checks read it)
 static var _soup_verts := 0
 static var serial := false          # checks: run the wound pass's slices one after another on the calling thread
+# The wound pass's slices go to free lanes only when asked (VS_DESTRUCT_LANES=1, or lanes_override 1): on a 4-core cloud
+# box the lanes made the pass slower (GDScript on helper threads), so the PC job measures them before they become the default.
+static var lanes_override := -1
 const SLICE := 16384                # candidate triangles per slice of the wound pass
 
 
@@ -47,12 +51,20 @@ static func wants(tris: int) -> bool:
 	return enabled() and tris >= MIN_TRIS
 
 
-static func clear_session() -> void:
+# Quit path (render/static_caches.gd): the cached stand-ins hold the hulls' meshes by weak reference only, but they
+# and the kept overlay copies go before the RenderingServer does.
+static func clear_static() -> void:
 	_mutex.lock()
 	_cache.clear()
 	_order.clear()
+	_building.clear()
 	_soup_verts = 0
 	_mutex.unlock()
+
+
+# A fresh session (probes and checks): the same as the quit path.
+static func clear_session() -> void:
+	clear_static()
 
 
 # Add the time since t_us (microseconds) to prof[key] in milliseconds; returns now.
@@ -71,11 +83,17 @@ static func slice_of(n: int, count: int, k: int) -> Vector2i:
 	return Vector2i(n * k / count, n * (k + 1) / count)
 
 
+static func lanes_on() -> bool:
+	if lanes_override >= 0:
+		return lanes_override == 1
+	return OS.get_environment("VS_DESTRUCT_LANES") == "1"
+
+
 # Run work(0 .. count - 1), on the death cut's free lanes when called from a worker (fx_death's lane budget, so Jolt and
 # the cuts keep theirs), else one after another here. Each call writes only its own slot, so the order of the lanes
 # never changes the result.
 static func run_chunks(work: Callable, count: int, label: String) -> void:
-	if count <= 1 or serial or WorkerThreadPool.get_caller_task_id() < 0:
+	if count <= 1 or serial or not lanes_on() or WorkerThreadPool.get_caller_task_id() < 0:
 		for k in count:
 			work.call(k)
 		return
@@ -109,23 +127,46 @@ class Stand extends RefCounted:
 static func stand_for(sd: Dictionary, P: PackedVector3Array, idx: PackedInt32Array) -> Stand:
 	var mesh = sd.get("mesh")
 	var key := [mesh.get_instance_id() if mesh is Object else 0, int(sd.get("si", 0)), sd.get("xf", Transform3D()), P.size(), idx.size()]
-	_mutex.lock()
-	var got = _cache.get(key)
-	if got != null and got[1].get_ref() != null:
-		_mutex.unlock()
-		return got[0]
-	# build under the lock: two ships of one hull wounded together share the first build instead of making two
 	var arr: Array = sd["arrays"]
 	var N := PackedVector3Array()
 	if arr[Mesh.ARRAY_NORMAL] != null:
 		N = arr[Mesh.ARRAY_NORMAL]
-	var st := build(P, idx, N, (sd.get("xf", Transform3D()) as Transform3D).basis.inverse().transposed())
-	_cache[key] = [st, weakref(mesh) if mesh is Object else weakref(st)]
-	_order.append(key)
-	builds += 1
-	_trim()
-	_mutex.unlock()
-	return st
+	var nb := (sd.get("xf", Transform3D()) as Transform3D).basis.inverse().transposed()
+	return _get_or_build(key, P, idx, N, nb, mesh)
+
+
+# The session's stand-in for key, built from (P, idx, N, nb) when missing. Only builds of the same key wait for each
+# other (two ships of one hull wounded together share the first build); a different hull's build never waits on this one
+# (Artoo, PR 3093). holder: the object whose life the entry follows (the source mesh), or null to keep it for the session.
+static func _get_or_build(key: Array, P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3Array, nb: Basis, holder) -> Stand:
+	while true:
+		_mutex.lock()
+		var got = _cache.get(key)
+		if got != null and (got[1] as WeakRef).get_ref() != null:
+			_mutex.unlock()
+			return got[0]
+		var busy = _building.get(key)
+		if busy == null:
+			var mine := Mutex.new()
+			mine.lock()
+			_building[key] = mine
+			_mutex.unlock()
+			var st := build(P, idx, N, nb)
+			_mutex.lock()
+			_cache[key] = [st, weakref(holder) if holder is Object else weakref(st)]
+			_order.erase(key)
+			_order.append(key)
+			_building.erase(key)
+			builds += 1
+			_trim()
+			_mutex.unlock()
+			mine.unlock()
+			return st
+		_mutex.unlock()
+		# another thread is building this same stand-in: wait for it, then read it from the cache
+		(busy as Mutex).lock()
+		(busy as Mutex).unlock()
+	return null
 
 
 # Drop the oldest stand-ins past CACHE_MAX, and their kept overlay copies from the budget (under the lock).
@@ -465,18 +506,7 @@ static func lifted(st: Stand, l: int, P: PackedVector3Array, idx: PackedInt32Arr
 # shares one stand-in across every cut of the session (PR 3049 keeps the cuts themselves). No normals: the cut needs none.
 static func stand_for_arrays(vl: PackedVector3Array, idx: PackedInt32Array) -> Stand:
 	var key := ["cut", hash(vl), hash(idx), vl.size(), idx.size()]
-	_mutex.lock()
-	var got = _cache.get(key)
-	if got != null:
-		_mutex.unlock()
-		return got[0]
-	var st := build(vl, idx, PackedVector3Array(), Basis())
-	_cache[key] = [st, weakref(st)]
-	_order.append(key)
-	builds += 1
-	_trim()
-	_mutex.unlock()
-	return st
+	return _get_or_build(key, vl, idx, PackedVector3Array(), Basis(), null)
 
 
 # Each triangle's piece where the plan cannot change across its whole patch (the piece at the patch's centre), else -1:

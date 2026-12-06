@@ -1217,13 +1217,12 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 	pm.resize(nv)
 	var N2 := N.duplicate()
 	var changed := false
-	# Issue 3080: both passes run over slices of the candidates, side by side on the cut lanes where there are free ones
-	# (the stand-in's patches keep each slice in one part of the hull); merged in slice order, so the result is the same
-	# as one pass in candidate order.
+	# Issue 3080: both passes run as one slice, or (VS_DESTRUCT_LANES=1) as slices side by side on free cut lanes, merged
+	# in slice order; an edge shared by slices keeps its highest triangle's lip, so slices draw the same as one pass.
 	var cx := {"P": P, "idx": idx, "N": N, "has_n": has_n, "nb": nb, "back": back, "cand": cand, "tl": tl, "tf": tf,
 		"lists": lists, "maps": maps, "lin": lin, "ents": ents, "q": q, "ovl": ovl, "cancel": cancel,
 		"authored": bool(sd.get("authored", false)), "tbase": tbase}
-	var nch := PROXY.chunks(cand.size())
+	var nch := PROXY.chunks(cand.size()) if PROXY.lanes_on() and not PROXY.serial else 1
 	var outs: Array = []
 	for k in nch:
 		outs.append({})
@@ -1253,6 +1252,8 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 	cx["NR"] = NR
 	for k in nch:
 		outs[k] = {}
+	if nch == 1:
+		outs[0] = {"parts_into": parts, "edges_into": edges}
 	PROXY.run_chunks(func(k: int) -> void: _tris_chunk(cx, PROXY.slice_of(cand.size(), nch, k), outs[k]), nch, "wound triangles")
 	if _cancelled(cancel):
 		return null
@@ -1264,6 +1265,8 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 			nidx[rem[k] * 3 + 1] = rem[k + 1]
 			nidx[rem[k] * 3 + 2] = rem[k + 1]
 		removed_any = removed_any or not rem.is_empty()
+		if o.has("parts_into"):
+			continue
 		var cp: Array = o["parts"]
 		for ei in cp.size():
 			if cp[ei] == null:
@@ -1428,9 +1431,11 @@ static func _tris_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
 	var ovl: float = cx["ovl"]
 	var authored: bool = cx["authored"]
 	var cancel: HULL.GeometryCancel = cx["cancel"]
-	var parts: Array = []
-	parts.resize(ents.size())
-	var edges := {}
+	# one slice writes straight into the surface's parts and edges (no merge); lane slices keep their own
+	var parts: Array = out.get("parts_into", [])
+	if parts.is_empty():
+		parts.resize(ents.size())
+	var edges: Dictionary = out.get("edges_into", {})
 	var rem := PackedInt32Array()
 	var tri_i := PackedInt32Array([0, 0, 0])
 	var has_n := not N.is_empty()
