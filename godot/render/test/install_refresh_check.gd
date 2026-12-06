@@ -285,6 +285,32 @@ func check_vertex_and_resume(path: String) -> void:
 	scene.free()
 
 
+# Issue 3081 (Artoo on PR 3088): the stale-part prune never takes a generated part on an incomplete refresh. A stray wreck
+# scene for the current hull (its row names no wreck, its folder has no wreck glb) is kept while another hull fails to
+# import and while the run starts from an unreadable manifest, and goes only on a clean refresh.
+func check_prune_guards() -> void:
+	var stray := run.path_join("gen/wreck/%s_wreck.scn" % CODE)
+	copy(str(entry().get("res", "")), stray)
+	var broken := run.path_join("ships/ZZ599")
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(broken))
+	var f := FileAccess.open(broken.path_join("ZZ599.glb"), FileAccess.WRITE)
+	f.store_string("not a glb")
+	f.close()
+	var log := builder()
+	check(FileAccess.file_exists(stray) and "stale part prune skipped: imports failed this run: ZZ599" in log,
+		"a failed import elsewhere keeps the stray wreck scene and says why")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(broken.path_join("ZZ599.glb")))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(broken))
+	var m := FileAccess.open(run.path_join("gen/manifest.json"), FileAccess.WRITE)
+	m.store_string("{ not json")
+	m.close()
+	log = builder()
+	check(FileAccess.file_exists(stray) and "stale part prune skipped: the run began without a readable manifest" in log,
+		"an unreadable starting manifest keeps the stray wreck scene and says why")
+	log = builder()
+	check(not FileAccess.file_exists(stray) and "removed stale wreck scene" in log, "a clean refresh removes the stray wreck scene")
+
+
 func _run() -> void:
 	run = "user://install_refresh_check/%d" % int(Time.get_unix_time_from_system())
 	var sh := run.path_join("ships").path_join(CODE)
@@ -336,6 +362,7 @@ func _run() -> void:
 	check(not FileAccess.file_exists(run.path_join("gen/damage/%s_damage.scn" % CODE)) and
 		not FileAccess.file_exists(run.path_join("gen/wreck/%s_wreck.scn" % CODE)), "the old damage and wreck scene files left gen")
 	check_vertex_and_resume(hull)
+	check_prune_guards()
 	# 3. the readback stage 7 runs, and ShipView itself
 	var out := []
 	var rc := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--script",
