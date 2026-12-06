@@ -1,5 +1,60 @@
 # Glasswright weapons
 
+## Run 11, banked crowns, nacre pearl, swept Prism bridges
+
+Neon's run 10 look (`neon/issue-2964-look-r10-af9c6b58-partial`, look_2964r10_af9c6b58.md) found the dorsal bands still on
+I8_37 and I16_11 with ship shadows off: smoothing the normals left the upward crowns facing up past the 7.5 degree key, so a
+few degrees of roll or grain put them on the terminator. Nothing here depends on the shade floor of issue 3020.
+
+**Dorsal bands (every upward pearl ribbon, `kits/ithar/hull.py`).** `crown_normals` banks each crown toward the ship's up in
+its shading normals: tilts under 22 degrees keep 0.15 of their angle (so at most 3.3 degrees, under the key's 7.5 from any
+heading), fading back to the surface's own normal by 72 degrees, where the shoulder turns over and the terminator belongs.
+It runs inside `relax_ribbon_normals` and is relaxed four more passes over the grid so the bank fades smoothly, not per
+triangle. The wall corners lean halfway to the face they close (a rounded lip, not a hard black line). The mesh does not
+move. Share of upward ribbon corners (within 45 degrees of up) that a 7.5 degree key leaves dark, averaged over eight
+headings (stage 4 geometry, cloud):
+
+| Ship | Run 10 | Run 11 |
+| --- | ---: | ---: |
+| I8_37 Ark | 0.349 | 0.103 |
+| I16_11 Aperture | 0.343 | 0.093 |
+
+What remains is the 22 to 72 degree shoulders, the real terminator.
+![I8_37](I8_37_r11_dorsal_crowns_before_after.jpg) ![I16_11](I16_11_r11_dorsal_crowns_before_after.jpg)
+(cloud Cycles clay under a 7.5 degree key with ship shadows off, not the game; the PC stills decide.)
+
+**Terminator grain (`kits/ithar/stack.py` bump_strength, `kits/shared/paint_stack.py`).** A stack may now give the detail
+normal a strength socket. On the Glasswright pearl and lance it keeps 0.25 of its strength where the shading normal is
+within 15 degrees of up, full again by 45, so the prism etching and ripple no longer flip crown texels past the key.
+
+**I16_11 pearl (`stack.NACRE`, colour only).** The satin shell and lance roots carry nacre streaks along each strand (fine
+noise in strand space), a little more tone between neighbouring strands, and a cool silver edge line. The 0.020 floor
+is unchanged. Cloud pilots (4096, four samples):
+
+| Pilot | Hull pad | Parts pad | AO min on islands | Black on islands / ring | Albedo contrast (r10) | Normal relief | Death seam |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| I8_37 | 11 | 12 | 102 | 0 / 0 | 0.028 (0.023) | 2.78 deg | 0 failures |
+| I16_11 | 8 | 12 | 102 | 0 / 0 | **0.022 (0.018), PASS** | 2.50 deg | 0 failures |
+| I15_11 | 10 | 12 | 102 | 0 / 0 | 0.030 (0.023) | 2.04 deg | 0 failures |
+
+check_export passes on all three.
+
+**I15_11 bridges (`kits/ithar/weapons.py` ribbon_bridge).** Each strap crosses the cleft on a diagonal (`BRIDGE_SWEEP` 0.9
+drum half-widths at its buried ends, the hand of its sway), so it leaves the pods swept along the braid. The seat under the
+O1 knot no longer banks (its full-width banked edge was the C lip). The stored-light tube follows the strap's sway and
+sweep along the middle of its underside, half its old size and tucked 0.3 of the strap's half depth into it: seen from
+below only. ![bridges](I15_11_r11_bridges_before_after.jpg)
+
+**Carry-overs.** `sink_into_root` draws every pearl ribbon and silver line vertex within 1.9 barrel radii of a lance root in
+under the barrel skin, easing in from 1.5 radii aft, so ribbon tips no longer poke out of the root as V scraps or flaps
+(I16_11, I8_37 lance 1). The non-Prism knots seat their land 0.30 deep (was 0.23) and rise on a concave curve (`KNOT_FLARE`
+1.8), so I8_37's O1 flares out of the ribbon instead of standing on an oval puck. Not fixed here: the colour step on
+I16_11's green pane beside the lance root (pane colour attribute, not this run's geometry), and the O1 turret's grey puff
+and flat hexagon rings (weapon effects, R529, out of this hull job).
+
+The private pilots are on voidsworn-relay `pc-in-2964r11` with `pilots_sha256.txt`; bench rows
+[moments-r11.json](moments-r11.json) repeat run 10's frames.
+
 ## Run 10, smooth ribbon normals, true 8 texel margins, slim Prism bridges
 
 Neon's run 9 look (`neon/issue-2964-look-r9-ead82b10-partial`) proved the dorsal bands and sawtooth were not shadows: the

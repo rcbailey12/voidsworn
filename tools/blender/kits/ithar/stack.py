@@ -214,6 +214,53 @@ def strands(nt, across, along):
     return col, height, line
 
 
+# Issue 2964 run 11 (Neon look on pc-out-2964r10): with the dark margin fringe gone, the satin pearl read flat and chalky
+# on I16_11's wide ribbons and lance root (albedo contrast 0.018 against the 0.020 floor). Real nacre is layered: each strand
+# carries fine streaks along its length that take a slightly deeper or brighter tone, and the strands differ a little more
+# from their neighbours. NACRE sets those (colour only; the relief stays as issue 2440 left it).
+NACRE = dict(streaks=46.0, along=2.2, deep=lin((188, 172, 174), PEARL_LIFT), bright=lin((252, 242, 236), PEARL_LIFT),
+             streak_gain=1.0, strand_gain=0.40, silver=(0.80, 0.82, 0.86), silver_gain=0.55)
+
+
+def nacre(nt, col, across, along, line):
+    """satin pearl colour with nacre streaks along each strand and a cool silver edge line (NACRE)"""
+    from paint3 import node
+    N = NACRE
+    xyz = node(nt, 'ShaderNodeCombineXYZ')
+    nt.links.new(_m(nt, 'MULTIPLY', across, N['streaks']), xyz.inputs[0])
+    nt.links.new(_m(nt, 'MULTIPLY', along, N['along']), xyz.inputs[1])
+    fine = node(nt, 'ShaderNodeTexNoise'); fine.inputs['Scale'].default_value = 1.0; fine.inputs['Detail'].default_value = 3.0
+    fine.inputs['Roughness'].default_value = 0.55
+    nt.links.new(xyz.outputs[0], fine.inputs['Vector'])
+    st = _spread(nt, fine.outputs['Fac'])                                    # -0.5..0.5 streaks along the strand
+    strand = _m(nt, 'SUBTRACT', _m(nt, 'FRACT', _m(nt, 'MULTIPLY', _m(nt, 'SINE', _m(nt, 'MULTIPLY', _m(nt, 'FLOOR',
+                _m(nt, 'MULTIPLY', _m(nt, 'ADD', across, 1.0), LOOK['pearl']['strands'] * 0.5)), 78.233)), 43758.5453)), 0.5)
+    v = _m(nt, 'ADD', _m(nt, 'MULTIPLY', st, N['streak_gain']), _m(nt, 'MULTIPLY', strand, N['strand_gain']))
+    col = _mix(nt, col, N['deep'], _m(nt, 'MAXIMUM', _m(nt, 'MULTIPLY', v, -2.0), 0.0))
+    col = _mix(nt, col, N['bright'], _m(nt, 'MAXIMUM', _m(nt, 'MULTIPLY', v, 2.0), 0.0))
+    return _mix(nt, col, N['silver'], _m(nt, 'MULTIPLY', line, N['silver_gain']))
+
+
+# Issue 2964 run 11: the crowns of upward pearl ribbons are banked toward the ship's up in their shading normals
+# (hull.crown_normals), so the 7.5 degree battle key lights them from any heading. The detail normal's grain is held under
+# that margin there: on a crown it keeps CROWN_GRAIN of its strength, full again on the shoulders (paint_stack bump_strength).
+CROWN_GRAIN = 0.25
+
+
+def bump_strength(c, zone, strength):
+    """the detail normal's strength socket for a zone: pearl and lance grain fades on upward crowns (CROWN_GRAIN)"""
+    if zone not in ('gw_pearl', 'gw_lance'):
+        return None
+    from paint3 import node
+    nt = c.nt
+    geo = node(nt, 'ShaderNodeNewGeometry')
+    sep = node(nt, 'ShaderNodeSeparateXYZ'); nt.links.new(geo.outputs['Normal'], sep.inputs[0])
+    up = node(nt, 'ShaderNodeMapRange', clamp=True); nt.links.new(sep.outputs[2], up.inputs[0])
+    up.inputs[1].default_value = math.cos(math.radians(45.0)); up.inputs[2].default_value = math.cos(math.radians(15.0))
+    up.inputs[3].default_value = strength; up.inputs[4].default_value = strength * CROWN_GRAIN
+    return up.outputs[0]
+
+
 def pearl(name='gw_pearl', tint=None):
     """opaque reflective pearl ribbon made of fine strands with silver lines (attributes gw_along, gw_across from
     parts.Ribbon) and a facing colour shift (iridescence)"""
@@ -613,6 +660,8 @@ def surface_layers(c, zone, tiles):
         across, along = _attr(nt, 'gw_across').outputs['Fac'], _attr(nt, 'gw_along').outputs['Fac']
         col, height, line = strands(nt, across, along)    # the same strands and silver lines as the review material
         col = _mix(nt, col, (0.97, 0.96, 0.95), line)
+        if satin:                   # issue 2964 run 11: nacre streaks on the satin shell and the lance roots alike
+            col = nacre(nt, col, across, along, line)
         if zone == 'gw_lance':      # pearl at the root shading to violet toward the tip (x, length one: 0.19 to 0.48)
             t = node(nt, 'ShaderNodeMapRange', clamp=True); nt.links.new(c.x, t.inputs[0])
             t.inputs[1].default_value = 0.19; t.inputs[2].default_value = 0.48

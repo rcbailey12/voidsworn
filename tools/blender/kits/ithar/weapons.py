@@ -153,6 +153,10 @@ def align_edge(verts, rim, band):
                key=lambda ring: sum((verts[j] - p).length_squared for j, p in zip(ring, band)))
 
 
+KNOT_INSET = .30
+KNOT_FLARE = 1.8
+
+
 def tracking(K, hull, fid, size, pivot, muzzle, scale):
     """Grow the tied band and its inset emitter out of a fixed pearl land."""
     centre = pivot.matrix_world.translation
@@ -192,7 +196,9 @@ def tracking(K, hull, fid, size, pivot, muzzle, scale):
     # Run 9: the Prism bridge is now a thin banked ribbon. Seat the rim a
     # little deeper than the other crowns, but inside that ribbon's depth.
     # Run 10: deeper on the Prism, so no dark collar shows under the knot head.
-    inset = .36 if K.code == 'ithar_GP1' else .23
+    # Run 11 (Neon r10 look: the I8_37 knot sat on a flat oval puck): the other crowns seat their rim deeper too, and their
+    # shoulder rises on the Prism's concave curve, so the land flares out of the ribbons instead of standing on them.
+    inset = .36 if K.code == 'ithar_GP1' else KNOT_INSET
     rim_z = [min(q.z, z) - r * inset for q, z in zip(land, smooth_z)]
     verts, weights = [], []
     # The turn is blended near the axis, where the rim moves least. Carry
@@ -207,7 +213,7 @@ def tracking(K, hull, fid, size, pivot, muzzle, scale):
             root.z = rim_z[j]
             neck = Vector((centre.x - .69 * r * sn, centre.y + .80 * r * c, throat_z))
             v = root.lerp(neck, t)
-            rise = t ** 1.55 if K.code == 'ithar_GP1' else ease(t)
+            rise = t ** 1.55 if K.code == 'ithar_GP1' else t ** KNOT_FLARE
             v.z = rim_z[j] * (1 - rise) + throat_z * rise
             verts.append(v)
             weights.append(ease((t - .46) / .54))
@@ -304,6 +310,61 @@ def iris_leaves(pos):
     return verts, opened, faces, rows, cols
 
 
+ROOT_HOLD = 0.88    # a ribbon vertex beside the barrel is drawn to this share of the barrel's radius there
+ROOT_NEAR = (1.25, 1.9)   # full draw within the first barrel radii from the axis, none past the second
+ROOT_LEAD = 1.5    # the draw eases in over this many barrel radii aft of the barrel's root
+
+
+def sink_into_root(K, shank, cols, p):
+    """Run 11 (Neon r10 look: V-shaped ribbon scraps over the glass beside I16_11's lance root, a flat flap beside I8_37's
+    lance 1, strands ending in needles short of the collar). The hull ribbons that run into the bow end inside or just
+    beside the barrel's root, so their tips poked out of it. Every pearl ribbon and silver line vertex near the barrel is
+    drawn in toward the lance's axis, under the barrel skin, easing in from aft: the strands run into the root and end
+    inside it. Nothing beyond ROOT_NEAR moves."""
+    rows = len(shank) // cols
+    sta = []
+    for i in range(rows):
+        ring = shank[i * cols:(i + 1) * cols]
+        x = sum(v.x for v in ring) / cols
+        rad = max(math.hypot(v.y - p.y, v.z - p.z) for v in ring)
+        sta.append((x, rad))
+    sta.sort()
+    x0, x1 = sta[0][0], sta[-1][0]
+
+    def radius(x):
+        if x <= x0:
+            return sta[0][1]
+        for (xa, ra), (xb, rb) in zip(sta, sta[1:]):
+            if xa <= x <= xb:
+                return ra + (rb - ra) * (x - xa) / max(xb - xa, 1e-9)
+        return sta[-1][1]
+    r0 = sta[0][1]
+    lead = ROOT_LEAD * r0
+    for ob in K.coll.objects:
+        if ob.type != 'MESH' or not (ob.get('zone') == 'pearl ribbon' or ('ribbon' in ob.name and '_silver_' in ob.name)):
+            continue
+        mw = ob.matrix_world
+        inv = mw.inverted()
+        moved = False
+        for v in ob.data.vertices:
+            w = mw @ v.co
+            if w.x < x0 - lead or w.x > x1:
+                continue
+            R = radius(w.x)
+            d = math.hypot(w.y - p.y, w.z - p.z)
+            near = ease((ROOT_NEAR[1] * R - d) / ((ROOT_NEAR[1] - ROOT_NEAR[0]) * R))
+            k = near * ease((w.x - (x0 - lead)) / lead)
+            if k <= 0. or d <= ROOT_HOLD * R or d < 1e-9:
+                continue
+            nd = d + (ROOT_HOLD * R - d) * k
+            w.y = p.y + (w.y - p.y) * nd / d
+            w.z = p.z + (w.z - p.z) * nd / d
+            v.co = inv @ w
+            moved = True
+        if moved:
+            ob.data.update()
+
+
 def lance(K, hull, fid, fit, scale):
     x, y, z, radius = fit
     r = scale * radius
@@ -369,6 +430,7 @@ def lance(K, hull, fid, fit, scale):
                    (.97, -.065, 0.), (.91, -.45, 0.))
     verts.extend(pos(rad + weight * soft_flutes(a, 9), a, d) for rad, d, weight in lip_profile for a in angles)
     rows += len(lip_profile)
+    sink_into_root(K, verts[:29 * cols], cols, p)
     flare = mesh(K, fid, 'rolled_flute_barrel', verts, grid(rows, cols, True))
     ribbon_fields(flare, [math.cos(a) for _ in range(rows) for a in angles],
                   [i / (rows - 1) for i in range(rows) for _ in angles])
@@ -387,6 +449,12 @@ def lance(K, hull, fid, fit, scale):
              for a in angles]
     well = mesh(K, fid, 'iris_well', verts, grid(4, len(angles), True), 'gw_silver')
     well['contact_hosts'] = flare.name
+
+
+BRIDGE_SWEEP = 0.9
+LIGHT_NARROW = 0.5
+LIGHT_TUCK = 0.3
+LIGHT_RING = 6
 
 
 def ribbon_bridge(ob, light, sway, seat=False):
@@ -427,8 +495,13 @@ def ribbon_bridge(ob, light, sway, seat=False):
         # Roots 0.56 of the drum, waist 0.40 over the cleft; the knot's seat 0.80 at the middle.
         hold = ease((.26 - abs(u)) / .16) if seat else 0.
         w = w0 * (.56 - .16 * span + .40 * hold * span)
+        cx_old = cx
+        # Run 11 (Neon r10 look): the strap crosses the cleft on a diagonal (BRIDGE_SWEEP drum half-widths of run at
+        # its buried ends, the same hand as its sway), so it leaves each pod swept along the braid, not square to it.
+        cx += sway * BRIDGE_SWEEP * w0 * u
         cx += sway * .30 * w0 * math.sin(math.pi * u / .52) * span * (1. - hold)
-        roll = sway * .34 * math.sin(math.pi * u / .52) * span
+        # Run 11: the seat under the knot stays level. Banked at full width beside the knot, one edge rose as a C lip.
+        roll = sway * .34 * math.sin(math.pi * u / .52) * span * (1. - hold)
         cr, sr = math.cos(roll), math.sin(roll)
         low = top0
         for j in range(cols):
@@ -444,7 +517,8 @@ def ribbon_bridge(ob, light, sway, seat=False):
             low = min(low, zc + z)
             across.append(px)
             along.append(i / (n - 1))
-        bottoms.append((y, low - bot0))
+        # the strip runs along the middle of the banked underside (not its lowest edge, which banking turns outward)
+        bottoms.append((y, zc - h * cr - bot0, cx_old, cx + h * sr, h))
     faces = [(i * cols + j, (i + 1) * cols + j, (i + 1) * cols + (j + 1) % cols, i * cols + (j + 1) % cols)
              for i in range(n - 1) for j in range(cols)]
     faces += [tuple(range(cols)), tuple(reversed(range((n - 1) * cols, n * cols)))]
@@ -465,9 +539,21 @@ def ribbon_bridge(ob, light, sway, seat=False):
     bpy.data.meshes.remove(me)
     ribbon_fields(ob, across, along)
     if light is not None:
-        for v in light.data.vertices:
-            k = min(range(n), key=lambda i: abs(bottoms[i][0] - v.co.y))
-            v.co.z += bottoms[k][1]
+        # Run 11 (Neon r10 look: two purple slivers on the aft bridge's flanks): the strip follows the strap's sway and
+        # sweep along the middle of its underside, narrowed and tucked up into the underside, so it shows only from below.
+        vs = light.data.vertices
+        ring = LIGHT_RING if len(vs) % LIGHT_RING == 0 else 1
+        for r0 in range(0, len(vs), ring):
+            pts = [vs[r0 + j].co.copy() for j in range(ring)]
+            mid = sum(pts, Vector()) / ring
+            k = min(range(n), key=lambda i: abs(bottoms[i][0] - mid.y))
+            _, drop, _, under_x, h = bottoms[k]
+            # the tube's centre on the middle of the underside, the tube LIGHT_NARROW of its old size, LIGHT_TUCK of the
+            # strap's half depth up inside it: a glowing seam seen from below, never a sliver on the flank
+            centre = Vector((under_x, mid.y, mid.z + drop + LIGHT_TUCK * h))
+            for j, p in enumerate(pts):
+                d = p - mid
+                vs[r0 + j].co = Vector((centre.x + d.x * LIGHT_NARROW, p.y, centre.z + d.z * LIGHT_NARROW))
         light.data.update()
 
 

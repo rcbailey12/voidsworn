@@ -209,7 +209,13 @@ def relax_ribbon_normals(ob, nu, nv, iters=8, limit=60.0):
             perp /= np.maximum(np.linalg.norm(perp, axis=2, keepdims=True), 1e-12)
             cone = cos_lim * base + math.sin(math.radians(limit)) * perp
             cur[far] = cone[far]
-        out[layer] = cur.reshape(-1, 3)
+        # run 11: bank the crown toward the ship's up, then relax again so the bank fades over the grid, not per triangle
+        flat = crown_normals(cur.reshape(-1, 3), ob).reshape(cur.shape)
+        for _ in range(4):
+            p = np.pad(flat, ((1, 1), (1, 1), (0, 0)), mode='edge')
+            avg = 2 * flat + p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:]
+            flat = avg / np.maximum(np.linalg.norm(avg, axis=2, keepdims=True), 1e-12)
+        out[layer] = crown_normals(flat.reshape(-1, 3), ob)
     vnorm = np.concatenate([out[0], out[1]])
     li = np.zeros(len(me.polygons), dtype=int); me.polygons.foreach_get('loop_start', li)
     lt = np.zeros(len(me.polygons), dtype=int); me.polygons.foreach_get('loop_total', lt)
@@ -219,7 +225,44 @@ def relax_ribbon_normals(ob, nu, nv, iters=8, limit=60.0):
     loopn = fn[face_of].copy()
     grid = face_of < 2 * nf
     loopn[grid] = vnorm[lv[grid]]
+    # Issue 2964 run 11: each wall corner leans halfway to the face (or back) it closes, so a ribbon edge reads as a rounded
+    # lip, not a hard black line where the wall turns away from the grazing key.
+    wall = ~grid & (lv < 2 * n)
+    if wall.any():
+        lip = loopn[wall] + vnorm[lv[wall]]
+        loopn[wall] = lip / np.maximum(np.linalg.norm(lip, axis=1, keepdims=True), 1e-12)
     me.normals_split_custom_set([tuple(v) for v in loopn])
+
+
+# Issue 2964 run 11 (Neon look on pc-out-2964r10): the battle key (render/look.gd V2_KEY_DIR) is 7.5 degrees over the
+# horizon with almost no ambient, so any pearl crown tilted more than 7.5 degrees away from it shades black, and an upward
+# ribbon whose crown rolls a few degrees either way sits right on that terminator: black bands and dashes along the spine,
+# whichever way the ship faces. The crown of every upward ribbon is banked toward the ship's up (+Z) in its shading normals:
+# tilts under CROWN_HOLD keep CROWN_KEEP of their angle (so the crown stays lit from every heading), and the bank fades back
+# to the surface's own normal by CROWN_FREE, where the shoulder turns over and the terminator belongs. The mesh is unchanged.
+CROWN_HOLD = 22.0
+CROWN_FREE = 72.0
+CROWN_KEEP = 0.15
+
+
+def crown_normals(nrm, ob=None):
+    """bank upward shading normals (rows of unit vectors, object space) toward the ship's up; see CROWN_HOLD"""
+    import numpy as np
+    up = np.array([0.0, 0.0, 1.0])
+    if ob is not None:      # the ship's up in the object's own space (sheets build at identity; stay right if not)
+        m = np.array(ob.matrix_world.to_3x3())
+        up = np.linalg.solve(m, up) if abs(np.linalg.det(m)) > 1e-12 else up
+        up = up / max(np.linalg.norm(up), 1e-12)
+    cz = np.clip(nrm @ up, -1.0, 1.0)
+    tilt = np.degrees(np.arccos(cz))
+    t = np.clip((tilt - CROWN_HOLD) / (CROWN_FREE - CROWN_HOLD), 0.0, 1.0)
+    keep = CROWN_KEEP + (1.0 - CROWN_KEEP) * t * t * (3 - 2 * t)
+    side = nrm - cz[:, None] * up
+    sl = np.linalg.norm(side, axis=1, keepdims=True)
+    side = np.where(sl > 1e-9, side / np.maximum(sl, 1e-12), 0.0)
+    a = np.radians(tilt * keep)[:, None]
+    out = np.cos(a) * up + np.sin(a) * side
+    return np.where((tilt < CROWN_FREE)[:, None], out, nrm)
 
 
 def smooth_group(K, fid):

@@ -138,6 +138,14 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    edges and its face takes relaxed grid normals (`kits/ithar/hull.py` relax_ribbon_normals), because under the battle
    key (7.5 degrees up, almost no ambient) a normal bent by a wall or a folded quad turns black. The Glasswright stack
    packs islands with a 12 texel pad and floors the baked occlusion at 0.4 (`AO_FLOOR`); bake_margin_check.py --pad 8 passes.
+   Bank every upward pearl crown toward the ship's up in its shading normals (issue 2964 run 11, `hull.crown_normals`):
+   tilts under 22 degrees keep 0.15 of their angle, fading back to the surface by 72, so the crown stays lit from any
+   heading and the terminator falls on the shoulders; the detail normal's grain keeps 0.25 of its strength on those
+   crowns (`stack.bump_strength`). The satin pearl carries nacre streaks along each strand and a cool silver edge line
+   (`stack.NACRE`, colour only). Ribbon tips near a lance root are drawn in under the barrel (`weapons.sink_into_root`).
+   The Prism's bridges cross the cleft on a diagonal (`BRIDGE_SWEEP`), their seat under the knot stays level, and the
+   stored-light strip runs tucked into the middle of the underside. The other knots seat their land 0.30 deep and rise on
+   a concave curve (`KNOT_INSET`, `KNOT_FLARE`), so the knot flares out of the ribbon instead of sitting on a puck.
 
    **Glasswright V2 stack** (ship exteriors Wave 1, issue 2409; R431 and R441 stay as above, never 1778's seafoam glass line): a
    two-sided split, the pearl shell, silver lines and lead genuinely metallic (pearl `stack.PEARL_METAL` 0.65, R431's approved
