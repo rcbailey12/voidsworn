@@ -24,23 +24,30 @@ func check(ok: bool, what: String) -> void:
 
 func _run() -> void:
 	check(HullAge.layout("V14_23") == "NEW", "V14_23 is NEW")
-	check(HullAge.layout("H7_23") == "OLD", "H7_23 is OLD")
+	# Issue 3053: the old-hull cases use a fixture row, not a real hull, so landing a rebuilt ship's manifest row never
+	# breaks this check (it named H7_23 until the Picket rebuild landed). The real manifest row stays read above.
+	var real_rows: Dictionary = HullAge.rows()
+	var fixture := real_rows.duplicate()
+	fixture["ZZ3053_OLD"] = {"files": {"ZZ3053_OLD.glb": {}, "ZZ3053_OLD_base.jpg": {}}}
+	HullAge._rows = fixture
+	check(HullAge.layout("ZZ3053_OLD") == "OLD", "ZZ3053_OLD is OLD")
 	check(HullAge.layout("ZZ1410_NOPE") == "UNLISTED", "an unknown code is UNLISTED")
 	check(HullAge.label("V14_23") == "V14_23 NEW", "label of a new hull")
-	check(HullAge.label("H7_23") == "H7_23 OLD hull", "label of an old hull")
+	check(HullAge.label("ZZ3053_OLD") == "ZZ3053_OLD OLD hull", "label of an old hull")
 	check(HullAge.label("ZZ1410_NOPE") == "ZZ1410_NOPE UNLISTED", "label of an unknown code")
 	var kept := OS.get_environment("ALLOW_OLD_HULLS")   # the check sets it itself, then puts it back
 	OS.unset_environment("ALLOW_OLD_HULLS")
 	check(HullAge.guard(["V14_23", "O1_37"]) == "", "guard passes a new hull and the teaching station O1_37")
-	var msg := HullAge.guard(["H7_23"])
-	check(msg.contains("H7_23"), "guard names H7_23: " + msg)
-	check(HullAge.guard(["V14_23", "H7_23", "ZZ1410_NOPE"]).contains("ZZ1410_NOPE"), "guard names an unlisted code too")
+	var msg := HullAge.guard(["ZZ3053_OLD"])
+	check(msg.contains("ZZ3053_OLD"), "guard names ZZ3053_OLD: " + msg)
+	check(HullAge.guard(["V14_23", "ZZ3053_OLD", "ZZ1410_NOPE"]).contains("ZZ1410_NOPE"), "guard names an unlisted code too")
 	OS.set_environment("ALLOW_OLD_HULLS", "1")
-	check(HullAge.guard(["H7_23"]) == "", "ALLOW_OLD_HULLS=1 lets H7_23 through")
+	check(HullAge.guard(["ZZ3053_OLD"]) == "", "ALLOW_OLD_HULLS=1 lets ZZ3053_OLD through")
 	OS.unset_environment("ALLOW_OLD_HULLS")
-	check(HullAge.guard(["H7_23"]) != "", "the guard is back on once ALLOW_OLD_HULLS is unset")
+	check(HullAge.guard(["ZZ3053_OLD"]) != "", "the guard is back on once ALLOW_OLD_HULLS is unset")
 	if kept != "":
 		OS.set_environment("ALLOW_OLD_HULLS", kept)
+	HullAge._rows = real_rows
 
 	# a ShipView for a code the cache does not know draws the placeholder block (headless has no gen folder)
 	var sv := SV.new()
