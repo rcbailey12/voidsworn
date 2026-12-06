@@ -1,0 +1,141 @@
+extends Node
+# Issue 3010: plays the battle starts that main/load_clock.gd times, through the player's own buttons. Main adds it only
+# when VS_LOAD_CLOCK_DRIVE is set (tools/pc/jobs/OPUS3010_LOAD_CLOCK.bat); the player's game never has it.
+#   quick:N   press the title's Quick battle N times; each battle quits to the title once it takes its first order
+#   campaign  New run (campaign seed VS_LOAD_CLOCK_SEED, default 31), the regular campaign choices to the map, Jump to the
+#             first battle, skip any skill-target pick, and quit once it takes its first order
+# It never gives an order. The game closes when the drive ends; any failure prints [loadclock] FAIL and exits 1.
+const LoadClock := preload("res://main/load_clock.gd")
+const PlayerPath := preload("res://main/player_path.gd")
+const BATTLE_TIMEOUT_S := 300.0
+const TITLE_TIMEOUT_S := 120.0
+
+var main: Node
+
+
+func start(game: Node) -> void:
+	main = game
+	var spec := OS.get_environment("VS_LOAD_CLOCK_DRIVE")
+	print("[loadclock] drive %s, log %s" % [spec, LoadClock.path])
+	if not LoadClock.on:
+		_fail("VS_LOAD_CLOCK is not set: nothing would be logged")
+		return
+	if spec.begins_with("quick"):
+		await _quick(maxi(1, int(spec.get_slice(":", 1)) if spec.contains(":") else 4))
+	elif spec == "campaign":
+		await _campaign()
+	else:
+		_fail("unknown VS_LOAD_CLOCK_DRIVE %s (quick:N or campaign)" % spec)
+		return
+	if not main.quitting:
+		print("[loadclock] drive done: %d battles timed" % LoadClock.count)
+		main.quit_clean(0)
+
+
+func _fail(reason: String) -> void:
+	printerr("[loadclock] FAIL ", reason)
+	if not main.quitting:
+		main.quit_clean(1)
+
+
+func _pause(seconds: float) -> void:
+	await get_tree().create_timer(seconds, true, false, true).timeout
+
+
+func _title_button(caption: String) -> Button:
+	if not main._title_up():
+		return null
+	for item in main.title.find_children("*", "Button", true, false):
+		var b := item as Button
+		if b.text == caption and b.is_visible_in_tree() and not b.disabled:
+			return b
+	return null
+
+
+# The title is up and quiet: its backdrop battle built (or none wanted), the last battle freed, then a short beat as a
+# player's reaction. The same wait before every press, so the first and the repeats start alike.
+func _title_quiet() -> bool:
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < TITLE_TIMEOUT_S * 1000.0:
+		if main.quitting:
+			return false
+		var sc = main.showcase
+		var backdrop_done: bool = not main._showcase_wanted() or (sc != null and is_instance_valid(sc) and bool(sc.get("showcase_ready")))
+		if main._title_up() and main.battle == null and not main.retire_pending() and backdrop_done:
+			await _pause(1.5)
+			return true
+		await get_tree().process_frame
+	_fail("the title did not settle within %d s" % int(TITLE_TIMEOUT_S))
+	return false
+
+
+# Waits for the battle's first order (load_clock.first_order closes the line), skipping any skill-target pick.
+func _first_order(n: int) -> Node:
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < BATTLE_TIMEOUT_S * 1000.0:
+		if main.quitting:
+			return null
+		var b = main.battle
+		if b != null and is_instance_valid(b) and b.get("_deployment_api") != null and b.hud.get("ask_panel") != null:
+			await _pause(0.5)   # a player reads the pick; picker_shown to picker_done is counted apart
+			if is_instance_valid(b) and b.get("_deployment_api") != null:
+				b._on_action("ask", "skip_skill_target")
+		if LoadClock.count >= n and not LoadClock.active:
+			return b
+		await get_tree().process_frame
+	_fail("battle %d took no order within %d s (last stamp %s)" % [n, int(BATTLE_TIMEOUT_S), str(LoadClock.marks.back() if not LoadClock.marks.is_empty() else "none")])
+	return null
+
+
+func _quick(n: int) -> void:
+	for i in n:
+		if not await _title_quiet():
+			return
+		var qb := _title_button("Quick battle")
+		if qb == null:
+			_fail("no Quick battle button on the title")
+			return
+		qb.pressed.emit()
+		var b = await _first_order(i + 1)
+		if b == null:
+			return
+		await _pause(2.0)
+		if is_instance_valid(b) and main.battle == b:
+			b._on_action("to_title", null)
+
+
+func _campaign() -> void:
+	if not await _title_quiet():
+		return
+	# New run, seeded so every PC run meets the same first battle (the button's own call, plus the seed)
+	main.new_run({"player_path_seed": int(OS.get_environment("VS_LOAD_CLOCK_SEED")) if OS.get_environment("VS_LOAD_CLOCK_SEED") != "" else 31})
+	await _pause(1.0)
+	# The player-path recorder's campaign steps (story cards, teaching cards, choices, the map pick and the Jump press),
+	# driven here without its recording: its log goes to a side file beside the clock's.
+	var pp = PlayerPath.new()
+	pp.main = main
+	pp.headless = DisplayServer.get_name() == "headless"
+	pp.route = {"sector_enemy": "", "stops": ["0-0"]}
+	pp.report_file = FileAccess.open(LoadClock.path.get_basename() + "_campaign_steps.jsonl", FileAccess.WRITE)
+	add_child(pp)
+	var steps := 0
+	while steps < 70 and not main.quitting:
+		steps += 1
+		var host = main.campaign
+		if not is_instance_valid(host):
+			_fail("the campaign returned to the title")
+			return
+		if host.in_battle or LoadClock.active:
+			break
+		var run = host.C.RUN
+		if run is Dictionary and run.get("map") is Dictionary:
+			pp.route["sector_enemy"] = str(run["map"].get("fac", ""))
+		if not await pp._campaign_step(host):
+			return
+		await _pause(0.4)
+	if not LoadClock.active and not (is_instance_valid(main.campaign) and main.campaign.in_battle):
+		_fail("the campaign never jumped to a battle")
+		return
+	if await _first_order(LoadClock.count) == null:
+		return
+	await _pause(2.0)

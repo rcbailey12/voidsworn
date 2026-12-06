@@ -42,6 +42,7 @@ const ShipView := preload("res://render/ship_view.gd")
 const CamRig := preload("res://render/camera_rig.gd")
 const StageIn := preload("res://render/stage_in.gd")   # issue 1434 (LOAD22): new meshes' first draws spread over the load
 const MESH_RETIRE := preload("res://render/mesh_retire.gd")
+const LoadClock := preload("res://main/load_clock.gd")   # issue 3010: click to first order, off unless VS_LOAD_CLOCK is set
 const HT := preload("res://render/hull_table.gd")
 const FLOOK := preload("res://fx/faction_look.gd")   # issue 1205: faction colours come from fx/faction_looks.json only
 const WEAPON_FX := preload("res://fx/fx_weapons.gd")
@@ -776,6 +777,8 @@ func start_battle(run: Dictionary, cfg: Dictionary) -> void:
 
 # A battle with its rules initialized, including one handed over by the campaign.
 func begin_with(a) -> void:
+	if LoadClock.on and not title_backdrop and not showcase:
+		LoadClock.mark("rules_ready")
 	_note_report_seed(a)
 	if a.phase == "halted":
 		_stop_before_battle(str(a.halted))
@@ -791,6 +794,8 @@ func begin_with(a) -> void:
 			hud.toggle_log()
 		hud.hide_tipcard()
 		hud.set_playing(false)
+		if LoadClock.on and not title_backdrop and not showcase:
+			LoadClock.mark("picker_shown")   # issue 3010: the player's skill pick is not load time
 		_show_skill_picker()
 	else:
 		_begin(a)
@@ -1289,7 +1294,11 @@ var arrival_warm = null   # issue 1289: the hidden copies of the hulls that arri
 
 
 # issue 1434: what the load is doing now (bench/load_1434.gd names the phase of the worst frame under the cover)
-var load_phase := ""
+var load_phase := "":
+	set(v):
+		load_phase = v
+		if LoadClock.on and v != "" and not title_backdrop and not showcase:
+			LoadClock.mark(v)   # issue 3010: each load phase is a stage of the click-to-first-order clock
 var stage := StageIn.new()   # issue 1434 (LOAD22): holds each new mesh's first draw until the load gives it back
 var _staged_ship: ShipView   # not owned by the tree until its final surface materials are warm
 var _warm_arc: MeshInstance3D
@@ -1413,6 +1422,10 @@ func _warmup(gen: int) -> void:
 	pipe_base = _pipe_count()
 	pipe_base_surface_mesh = _pipe_surface_mesh_count()
 	cover_drop_us = Time.get_ticks_usec()
+	if LoadClock.on and not title_backdrop and not showcase:
+		LoadClock.mark("cover_drop")
+		LoadClock.note("ships", load_stats.duplicate())
+		LoadClock.note("begin_us", begin_us.duplicate())
 	hud.loading(false)
 	warming = false
 	remove_from_group("battle_loading")
@@ -8402,6 +8415,8 @@ func _finish_skill_pick(skipped: bool) -> void:
 			_deploy_grid.queue_free()
 			_deploy_grid = null
 		hud.hide_ask()
+		if LoadClock.on:
+			LoadClock.mark("picker_done")
 		_begin(a)
 
 
@@ -9388,6 +9403,9 @@ func _board_far(p: Vector3) -> float:
 func _process(dt: float) -> void:
 	if _deployment_api != null:
 		return
+	if LoadClock.active and not title_backdrop and not showcase and not warming and _ready_for_input():
+		LoadClock.note("opening_beat_running", opening)
+		LoadClock.first_order()   # issue 3010: the first frame this battle takes an order
 	if _rules_halt_shown and not bot:
 		return
 	if _watch_progress(Time.get_ticks_msec() / 1000.0):
