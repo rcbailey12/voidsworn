@@ -1,27 +1,27 @@
 {
  "code": "V14_23",
  "game_ship": "warden",
- "ship_json": "tools/recipe/ships/voidsworn_S9.json",
+ "ship_json": "tools/recipe/ships/voidsworn_S9O.json",
  "variant": null,
  "env_flags": [],
  "built_by": "tools/blender/r209/sheet_hull.py build_geometry (recipe stage 4, no variant, no look flag)",
  "inputs": {
-  "tools/blender/build_sheets/ships/voidsworn_S9.py": "5ebd01efbadbdf79",
+  "tools/blender/build_sheets/ships/voidsworn_S9O.py": "66c33bcbbadacb46",
   "tools/blender/build_sheets/kit.py": "b0f471a5a4498039",
   "tools/blender/build_sheets/voidsworn_capital.py": "bde6974e9ca30e3a",
-  "tools/blender/kits/voidsworn/parts.py": "2f5f7d55159f0776",
+  "tools/blender/kits/voidsworn/parts.py": "81d062c9419fb444",
   "tools/blender/kits/voidsworn/stack.py": "8bbd7cdbb9081595"
  },
  "counts": {
   "forged_scale_calls": 10,
-  "chevron_lames": 131,
-  "lapped_courses": 38,
-  "clean_band_tiers": 2,
-  "rivet_heads": 200,
+  "chevron_lames": 147,
+  "lapped_courses": 32,
+  "clean_band_tiers": 0,
+  "rivet_heads": 152,
   "straight_strake_calls": 0,
   "straight_strakes": 0,
-  "exterior_triangles_stage4": 40206,
-  "all_triangles_stage4": 60766
+  "exterior_triangles_stage4": 49464,
+  "all_triangles_stage4": 56012
  },
  "turrets": {
   "pivots": 2,

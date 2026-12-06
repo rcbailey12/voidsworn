@@ -2149,7 +2149,13 @@ def _blocked(chart, x0, x1, v0, v1, clear, margin):
     """does the chart rectangle (x0..x1, v0..v1) come within a recess's footprint? clear: (centre, radius[, half length])"""
     if not clear:
         return False
-    for c, r, *hx in clear:
+    for entry in clear:
+        if callable(entry):
+            # issue 3155: a sheet's own keep-out zone as a test on hull points (S9O's trunk footing and ridge spike)
+            if any(entry(chart.at(x0 + (x1 - x0) * qx / 4, v0 + (v1 - v0) * qv / 4)) for qx in range(5) for qv in range(5)):
+                return True
+            continue
+        c, r, *hx = entry
         c = Vector(c)
         if len(hx) == 2:
             # run 22: a box recess (centre, 0, half length along x, half reach across): a louvre bank set across a facet
@@ -2552,7 +2558,7 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
     xs = [r[0][0] for r in rings]
     x0, x1 = xs[0], xs[-1]
     L = x0 - x1
-    clear = [c for c in (clear or ())]
+    clear = list(clear or ())
     margin = .06 * s   # the plate rise plus a gap: a flat fitting (hatch, boarding collar) never ends up under a course
 
     def save(mat, mesh):
@@ -2565,7 +2571,8 @@ def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, k
         ff.extend(tuple(o + i for i in face) for face in f)
 
     def busy(x, half):
-        return any(abs(c[0].x - x) < c[1] + half + margin + (c[2] if len(c) > 2 else 0.) for c in clear)
+        return any(abs(Vector(c[0]).x - x) < c[1] + half + margin + (c[2] if len(c) > 2 else 0.)
+                   for c in clear if not callable(c))
 
     # clean bands: evenly placed along a long run, nudged clear of every fitting, never at the run's ends
     bw = BAND_W * s
