@@ -1,0 +1,10 @@
+FIRST_KILL prepare_battle_hulls ok=false ms=27389
+FIRST_KILL cuts ready ms=27390
+FIRST_KILL warmup ms=214724
+FIRST_KILL renderer=forward_plus adapter=llvmpipe (LLVM 20.1.2, 256 bits) headless=false
+FIRST_KILL steady max_ms=600.18 (60 frames before the first kill)
+FIRST_KILL frame kill=1 i=0 ms=1384.14 fx={"PD:assign":0.35,"PD:surface":2.04,"PS:dup_template":1.83,"PS:params":0.09,"death":29.67,"flash":0.07,"frame_cpu":2.12,"later":1.62,"lights_pools":0.09,"piece_wreck_paint":1.55,"power_down":2.49,"ships":0.21,"weap_death":0.16}
+FIRST_KILL kill=1 max_ms=3621.38 death_ms=29.67 power_down_ms=2.49 vapour_ms=23.89
+FIRST_KILL frame kill=2 i=0 ms=631.20 fx={"PD:assign":0.3,"PD:surface":1.7,"PS:dup_template":1.52,"PS:params":0.06,"PS:template":0.06,"death":4.41,"frame_cpu":2.01,"later":1.67,"lights_pools":0.08,"piece_wreck_paint":1.58,"power_down":2.1,"ships":0.09,"weap_death":0.14}
+FIRST_KILL kill=2 max_ms=811.28 death_ms=4.41 power_down_ms=2.10 vapour_ms=0.30
+FIRST_KILL summary first_max=3621.38 second_max=811.28 first_over_second=2810.10 warm=true

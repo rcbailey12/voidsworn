@@ -1,0 +1,119 @@
+{
+  "source_commit": "b3f011678ad4f13694b61b4bc08128cf6af790d2",
+  "source_dirty": true,
+  "source_diff_sha256": "f49be54efec52252f2b0ae8edeeb4216e7688b5e7e0ad365b63466a7bd933596",
+  "source_dirty_files": {
+    "docs/ship_pipeline/build_sheets/hegemony_H7/feature_table.md": "f1a6f95e13d5af374cbbfde644e066e76f1c49d5",
+    "tools/blender/build_sheets/ships/hegemony_H7.py": "7d3997b95d3e66bde5f9d2f5169ea308c9708128",
+    "tools/blender/kits/hegemony/stack.py": "a536f906a6f5f0a4e51a3baf7d5572eb601856c8"
+  },
+  "stage": "paint proof",
+  "schema": 1,
+  "picture_name": "H7_H8_H10_c26_samebox.png",
+  "date": "2026-12-06T00:42:48Z",
+  "sources": [
+    {
+      "source_commit": "b3f011678ad4f13694b61b4bc08128cf6af790d2",
+      "source_dirty": true,
+      "source_diff_sha256": "f49be54efec52252f2b0ae8edeeb4216e7688b5e7e0ad365b63466a7bd933596",
+      "source_dirty_files": {
+        "docs/ship_pipeline/build_sheets/hegemony_H7/feature_table.md": "f1a6f95e13d5af374cbbfde644e066e76f1c49d5",
+        "tools/blender/build_sheets/ships/hegemony_H7.py": "7d3997b95d3e66bde5f9d2f5169ea308c9708128",
+        "tools/blender/kits/hegemony/stack.py": "a536f906a6f5f0a4e51a3baf7d5572eb601856c8"
+      },
+      "stage": "paint proof"
+    },
+    {
+      "source_commit": "3adcccc2d29c4efdc21b4c93309cee8a8d7653f3",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "paint proof"
+    },
+    {
+      "source_commit": "86dfc36fbc103f8e24693524c714e842c44a6baa",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "paint proof"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "H7_23_r6_c26_source.png",
+      "source_commit": "b3f011678ad4f13694b61b4bc08128cf6af790d2",
+      "source_dirty": true,
+      "source_diff_sha256": "f49be54efec52252f2b0ae8edeeb4216e7688b5e7e0ad365b63466a7bd933596",
+      "stage": "paint proof",
+      "date": "2026-12-06T00:42:47Z",
+      "image_sha256": "a17535df9b28ac211bc76e95dd9bcef6aefb2c0ac4b92dc88e86d320320c25e6",
+      "sources": [
+        {
+          "source_commit": "b3f011678ad4f13694b61b4bc08128cf6af790d2",
+          "source_dirty": true,
+          "source_diff_sha256": "f49be54efec52252f2b0ae8edeeb4216e7688b5e7e0ad365b63466a7bd933596",
+          "source_dirty_files": {
+            "docs/ship_pipeline/build_sheets/hegemony_H7/feature_table.md": "f1a6f95e13d5af374cbbfde644e066e76f1c49d5",
+            "tools/blender/build_sheets/ships/hegemony_H7.py": "7d3997b95d3e66bde5f9d2f5169ea308c9708128",
+            "tools/blender/kits/hegemony/stack.py": "a536f906a6f5f0a4e51a3baf7d5572eb601856c8"
+          },
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "H8_23_r4_c26_source.png",
+      "source_commit": "3adcccc2d29c4efdc21b4c93309cee8a8d7653f3",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "paint proof",
+      "date": "2026-12-06T00:42:47Z",
+      "image_sha256": "7861f77233525093b24fa6fcd4c426879398984b2e8b3deb242b4fd6b6e77dc8",
+      "sources": [
+        {
+          "source_commit": "3adcccc2d29c4efdc21b4c93309cee8a8d7653f3",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "paint proof"
+        }
+      ]
+    },
+    {
+      "picture_name": "H10_23_r13_c26_source.png",
+      "source_commit": "86dfc36fbc103f8e24693524c714e842c44a6baa",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "paint proof",
+      "date": "2026-12-06T00:42:48Z",
+      "image_sha256": "7f201e805e64d5e0fa21a7e1cca838ad75a89549e948ee33db461b6d27f644d7",
+      "sources": [
+        {
+          "source_commit": "86dfc36fbc103f8e24693524c714e842c44a6baa",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "paint proof"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    425,
+    564,
+    575
+  ],
+  "strip_size": [
+    564,
+    150
+  ],
+  "strip_sha256": [
+    "4dea3e0ea3b8ea87d99d77d028d32ae90fc42cd41a8cbd5df6d83f8f2d939c87"
+  ],
+  "stamp_template_sha256": "4dea3e0ea3b8ea87d99d77d028d32ae90fc42cd41a8cbd5df6d83f8f2d939c87",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAjQAAACWCAIAAABGooWYAAACVElEQVR4nO3VIQEAIQDAQPgICCT9Y76nABN3CeY21z4DAEq+1wEAcDMnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAyDEnAHLMCYAccwIgx5wAGDU/j9YBclPN5BwAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "31d996d8ddc923b61ff74c321c85fe7b0079bf0217fa9f546a18f9e17c96e8b9"
+}

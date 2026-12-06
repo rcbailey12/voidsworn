@@ -80,7 +80,6 @@ func start(game: Node) -> void:
 		"manifest_sha256": FileAccess.get_sha256(ShipView.manifest_path), "mesh_lod_threshold": get_viewport().mesh_lod_threshold,
 		"headless": headless, "build": build_info, "profile_isolated": true, "user_data_dir": ProjectSettings.globalize_path("user://")})
 	if not _press(main.title, "New run"):
-		_fail("New run button is unavailable")
 		return
 	await _pause(1.0)
 	var steps := 0
@@ -92,7 +91,7 @@ func start(game: Node) -> void:
 			return
 		if is_instance_valid(battle):
 			await _play_battle()
-			if battle_number == 3 or main.is_queued_for_deletion():
+			if battle_number == 3 or main.quitting:
 				return
 		elif not host.in_battle:
 			if not await _campaign_step(host):
@@ -141,20 +140,30 @@ func _pause(seconds: float) -> void:
 	await get_tree().create_timer(seconds).timeout
 
 
-func _press(node: Node, caption: String) -> bool:
-	var button := _button(node, caption)
-	if button == null:
+func _press(node: Node, target: String, by_name := false) -> bool:
+	var button: Button
+	if by_name:
+		if is_instance_valid(node):
+			button = node.find_child(target, true, false) as Button
+	else:
+		button = _button(node, target)
+	if not _can_press(button):
+		_fail("Battle %d: button %s '%s' is missing or unavailable" % [battle_number, "named" if by_name else "captioned", target])
 		return false
 	button.pressed.emit()
 	return true
 
 
+func _can_press(button: Button) -> bool:
+	return is_instance_valid(button) and not button.is_queued_for_deletion() and button.is_visible_in_tree() and not button.disabled
+
+
 func _button(node: Node, caption: String) -> Button:
-	if node == null:
+	if not is_instance_valid(node):
 		return null
 	for item in node.find_children("*", "Button", true, false):
 		var button := item as Button
-		if button.text == caption and button.is_visible_in_tree() and not button.disabled:
+		if button.text == caption and _can_press(button):
 			return button
 	return null
 
@@ -171,7 +180,8 @@ func _campaign_step(host: Node) -> bool:
 	if ui.teaching.current != "":
 		_event("campaign_card", {"id": ui.teaching.current})
 		await _pause(3.0)
-		_press(ui.teaching, "Got it")
+		if not _press(ui.teaching, "Got it"):
+			return false
 		await _pause(0.35)
 		return true
 	var page: String = str(c.page.get("kind", ""))
@@ -385,7 +395,7 @@ func _play_battle() -> void:
 				main.quit_clean(0)
 			else:
 				battle = null
-				_press(b.hud, "Continue")
+				_press(b.hud.endcard, "BattleResultContinue", true)
 			return
 		if not danger_seen and b._danger_shown() and not b._danger.is_empty():
 			danger_seen = true
@@ -393,7 +403,8 @@ func _play_battle() -> void:
 		if b.hud.tipcard != null and not b.busy:
 			_event("teaching_card", {"id": b.tip_current, "round": b.V["round"]})
 			await _pause(3.0)
-			_press(b.hud.tipcard, "Got it")
+			if not _press(b.hud.tipcard, "Got it"):
+				return
 			await _pause(0.3)
 		elif b._can_act() and not b.ended:
 			if b.sel.is_empty():
@@ -402,6 +413,8 @@ func _play_battle() -> void:
 				await _pause(0.4)
 			else:
 				await _orders(b)
+				if main.quitting:
+					return
 		else:
 			await get_tree().process_frame
 	_fail("Battle %d exceeded its replay limit" % battle_number)
@@ -431,7 +444,7 @@ func _orders(b: Node) -> void:
 		plan = _move_plan(b, u, foes, rally)
 	if not rally.is_empty() and not plan.is_empty() and _distance(u, rally) > 1 and _distance(plan, rally) <= 1:
 		moved[label] = true
-		if await _move(b, u, plan):
+		if await _move(b, u, plan) or main.quitting:
 			return
 	var target: Dictionary = _target(b, foes, rally)
 	if not target.is_empty():
@@ -450,8 +463,7 @@ func _orders(b: Node) -> void:
 		if b.target == target["id"]:
 			_event("target_preview", {"ship": target["name"], "round": b.V["round"]})
 			await _pause(0.65)
-			await _clear_tip(b)
-			if b.target != target["id"]:
+			if not await _clear_tip(b) or b.target != target["id"]:
 				return
 			b._on_key(KEY_ENTER)
 			await _pause(0.2)
@@ -459,9 +471,9 @@ func _orders(b: Node) -> void:
 	if not plan.is_empty() and not moved.has(label):
 		moved[label] = true
 		if rally.is_empty() and (first_preview or int(b.V["round"]) > 1):
-			if await _attack_move(b, foes):
+			if await _attack_move(b, foes) or main.quitting:
 				return
-		if await _move(b, u, plan):
+		if await _move(b, u, plan) or main.quitting:
 			return
 	if b._ui(u["id"]).get("orders", {}).get("brace", false):
 		b._on_key(KEY_B)
@@ -480,7 +492,8 @@ func _move(b: Node, u: Dictionary, plan: Dictionary) -> bool:
 			return false
 		_event("move_preview", {"hex": [plan.q, plan.r], "ship": u["name"], "round": b.V["round"]})
 		await _pause(0.55)
-		await _clear_tip(b)
+		if not await _clear_tip(b):
+			return false
 		if b.plan == null or not b._can_act():
 			_event("plan_dropped", {"hex": [plan.q, plan.r], "ship": u["name"], "round": b.V["round"]})
 			await _pause(0.3)
@@ -493,12 +506,14 @@ func _move(b: Node, u: Dictionary, plan: Dictionary) -> bool:
 
 # Issue 1457: a teaching card that opens while an order is previewed takes the Enter meant for the order, and the ship
 # then sat out the round (seed 121, Battle 3 round 1). Read the card first, as a player would.
-func _clear_tip(b: Node) -> void:
+func _clear_tip(b: Node) -> bool:
 	if b.hud.tipcard != null:
 		_event("teaching_card", {"id": b.tip_current, "round": b.V["round"]})
 		await _pause(3.0)
-		_press(b.hud.tipcard, "Got it")
+		if not _press(b.hud.tipcard, "Got it"):
+			return false
 		await _pause(0.3)
+	return true
 
 
 func _attack_move(b: Node, foes: Array) -> bool:
@@ -510,8 +525,7 @@ func _attack_move(b: Node, foes: Array) -> bool:
 			first_preview = true
 			_event("attack_move_preview", {"ship": e["name"]})
 			await _pause(0.85)
-			await _clear_tip(b)
-			if b.atk == null:
+			if not await _clear_tip(b) or b.atk == null:
 				return false
 			b._on_key(KEY_ENTER)
 			await _pause(0.2)

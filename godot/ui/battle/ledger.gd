@@ -312,8 +312,9 @@ func layout() -> void:
 		# odds or status height can push them off the sheet
 		var keys := plain(str(card.get("keys", "")))
 		if keys != "" and str(primary.get("act", "")) == "confirm":
-			var kl := _trim(keys, f_body, 16, action_w)
-			_text(roundf(action_x + (action_w - _width(kl, f_body, 16)) * 0.5), action_y + px(57), kl, f_body, 16, TEXT2, "keys")
+			# issue 3001 (UX07): at the 17 px floor like every other word on the sheet (it was 16)
+			var kl := _trim(keys, f_body, 17, action_w)
+			_text(roundf(action_x + (action_w - _width(kl, f_body, 17)) * 0.5), action_y + px(57), kl, f_body, 17, TEXT2, "keys")
 	if mine_turn() and ask.is_empty():
 		_orders(action_x, action_y + px(77), action_w, foot, primary)
 	_fleet(pad, foot, usable)

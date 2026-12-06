@@ -34,6 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, '..', '..', '..', '..'))
 SHARED = os.path.normpath(os.path.join(HERE, '..', 'shared'))
 if SHARED not in sys.path: sys.path.insert(0, SHARED)
+if os.path.dirname(SHARED) not in sys.path: sys.path.insert(0, os.path.dirname(SHARED))
 from paint_colors import LIGHT_GAIN, battle_lift, lin, lin_raw
 FACTION = 'deathless'
 
@@ -98,7 +99,8 @@ LIFT = 1.0 if AUTHORED_LOOK else GAME_LIFT
 # rim_tint and ao_light from them on an authored surface). The dark Eclipse keeps its outline on the darkest sky through this
 # rim (R227); without it the authored default (0.08, 0.15) would drop the outline.
 # shared/paint_stack.py copies them onto the hull and parts materials where it sets authored_look.
-AUTHORED_EXTRAS = dict(rim=.40, rim_tint=.50, ao_light=.40)
+# Keep the outline lift, but do not tint exposed band edges with the light colour.
+AUTHORED_EXTRAS = dict(rim=.40, rim_tint=0.0, ao_light=.40)
 
 # ------------------------------------------------------------------------------------------------------------ concept colours
 # Sampled from the accepted concepts contrib/muse/design/concept_round8c_2026_11/deathless_E11_beauty.jpg (box x 40 to 1900,
@@ -145,17 +147,15 @@ def pair(k):
 SCALE = 1.0          # every size below is in ship lengths (the recipe's frame: the ship is 1.0 long)
 LAYERS = dict(
     ao_short=.004, ao_long=.025, edge_radius=.0014, edge_gain=24.0,
-    # The authored bands carry colour. Fine grain mainly changes the sheen of the coat.
-    side_dark=.18, grain_scale=260.0, mottle_scale=40.0, grain=.015, mottle_range=.05,
-    rough=.36, metal=.22, wear=1.25, grime=.50, ao_dark=.78, parts_ao_dark=.70, red_tone=0.0,
-    rough_floor=.30, bare_roughness=.22, rough_grain=.10, coat_roughness=.15,
-    cavity_roughness=.20, scuff_roughness=.24, recess_streaks=1.25,
-    # R540: etched lines on smooth machined bands, in the ship coordinate frame.
-    patch_big=(.090, .060, .050), patch_small=(.040, .026, .022), patch_over=(.110, .070, .060), patch_over_share=.06,
-    patch_region=3.0, patch_seam=.0020, seam_dark=.95,
+    # Clean plate faces get their value from the zone, panel breaks and real
+    # light. The bake still exports occlusion separately in ORM.
+    side_dark=0.0, grain_scale=260.0, mottle_scale=40.0, grain=0.0, mottle_range=0.0,
+    rough=.36, metal=.22, wear=0.0, grime=0.0, ao_dark=0.0, parts_ao_dark=0.0, red_tone=0.0,
+    rough_floor=.25, bare_roughness=.22, rough_grain=0.0,
+    scuff_roughness=.24,
     cavity_pow=1.6, wear_lo=.16, wear_hi=.38,
-    scuff=.08, scuff_size=.050,                                           # a few machining scratches, never chips
-    rivets=0, rivet_pitch=.016, rivet_band=(.0015, .0045),               # no raised fasteners in the surface bake
+    scuff=0.0, scuff_size=.050,
+    rivets=0,                                                        # counterbores are part of the mesh
     trim_size=dict(), trim_aspect=dict(),
     streak_scale=4.0, streak_stretch=60.0, rust_blot=26.0,                # no rust on the Eclipse (every zone's rust is 0)
     grime_z=(-.12, -.04), soot_x=(-.50, -.30), soot_aft=.10,              # a little grime low and toward the engines; no soot (no flame)
@@ -175,13 +175,13 @@ LAYERS = dict(
 # are hung on, are genuinely metal (0.86 to 0.92). Bare worn edges reach about 0.9 and over through the shared wear layer
 # (metal + wear x (1 - metal)). These are final values: an authored surface skips the READ metal factor.
 ZONES = dict(
-    shade=dict(rust=0, grime=.50, patchwork=1.0, rough=.49, metal=.15),
-    shade2=dict(rust=0, grime=.55, patchwork=1.0, rough=.43, metal=.20),
-    violet=dict(rust=0, grime=.50, patchwork=.9, rough=.35, metal=.32),
-    mauve=dict(rust=0, grime=.50, patchwork=.7, rough=.37, metal=.28),
-    lilac=dict(rust=0, grime=.60, patchwork=.6, rough=.40, metal=.24),
-    gunv=dict(rust=0, metal=.88, rough=.27, wear=1.42, handling_wear=.45),
-    steel=dict(rust=0, metal=.92, rough=.23, wear=1.40, handling_wear=.55),
+    shade=dict(rust=0, patchwork=1.0, rough=.37, metal=.15),
+    shade2=dict(rust=0, patchwork=1.0, rough=.32, metal=.20),
+    violet=dict(rust=0, patchwork=.9, rough=.29, metal=.32),
+    mauve=dict(rust=0, patchwork=.7, rough=.31, metal=.28),
+    lilac=dict(rust=0, patchwork=.6, rough=.34, metal=.24),
+    gunv=dict(rust=0, patchwork=.58, metal=.88, rough=.27),
+    steel=dict(rust=0, patchwork=.44, metal=.92, rough=.23, wear=1.40, scuff=.08, handling_wear=.55),
     iron=dict(rust=0, metal=.86, rough=.30, rivets=0, scuff=.05, handling_wear=.40),
     dark=dict(rust=0, grime=.2, wear=.10, scuff=.05, rivets=0, metal=.05, rough=.92),
     bell=dict(base='gunv', rust=0, metal=.18, rough=.59, wear=.6, grime=.7),     # engine bells and housings stay matte (a coat)
@@ -234,6 +234,30 @@ def legacy_panel_colour(c, colour):
     return mixc(nt, colour, lin_raw((27, 20, 34)), math_(nt, 'MULTIPLY', weight, .66))
 
 
+_LUMA = (.2126, .7152, .0722)
+_METAL_RGB = np.array((.90, .82, 1.25))
+METAL_HUE = tuple(_METAL_RGB / (_METAL_RGB @ _LUMA))
+METAL_VALUE_GAIN = 3.10
+METAL_VALUE_CEILING = .30  # linear luma, well below near-white even at the hue's brightest channel
+
+
+def authored_albedo(c, colour):
+    """Lift the authored metal without filling the cuts or tinting the bands."""
+    from paint_stack import math_, mulc, node, ramp
+
+    nt = c.nt
+    value = node(nt, 'ShaderNodeRGBToBW')
+    nt.links.new(colour, value.inputs[0])
+    luma = value.outputs[0]
+    coat = node(nt, 'ShaderNodeRGB').outputs[0]
+    coat.default_value = (*METAL_HUE, 1.)
+    # Deep cuts get less lift than open iron. A uniform gain moved both into
+    # the same range after the bake's sRGB conversion and lost local contrast.
+    open_metal = ramp(nt, luma, .003, .020)
+    boost = math_(nt, 'ADD', .55, math_(nt, 'MULTIPLY', .45, open_metal))
+    gain = math_(nt, 'ADD', 1., math_(nt, 'MULTIPLY', METAL_VALUE_GAIN - 1., boost))
+    lifted = math_(nt, 'MULTIPLY', luma, gain)
+    return mulc(nt, coat, math_(nt, 'MINIMUM', lifted, METAL_VALUE_CEILING))
 
 
 def frame_finish(c, col, amount, finish):
@@ -317,11 +341,44 @@ def panel_nodes(c, col, amount, families=None, cells=None):
         # paint_stack carves the normal from c.seam_normal when a kit sets it (as the Sunward kit does)
         c.seam_normal = math_(nt, 'ADD', rest, math_(nt, 'MULTIPLY', own_relief, has))
         return mixc(nt, lattice_col, own_col, has), seam
-    return _lattice(c, col, amount, cells)
+    return _machined_panels(c, col, amount)
+
+
+def _machined_panels(c, col, amount):
+    """Keep the run 8 value layout and finish the real cuts as recesses (issue 2851, R540: every Eclipse ship but a frame-finish
+    sheet ship such as E15)."""
+    from eclipse.machining import BAND_FINISH, CUT_MASK
+    from paint_stack import math_, mulc, node, ramp
+    from tool_profiles import ToolProfiles
+
+    cut = node(c.nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name=CUT_MASK).outputs['Fac']
+    band = node(c.nt, 'ShaderNodeAttribute', attribute_type='GEOMETRY', attribute_name=BAND_FINISH).outputs['Fac']
+    tools = c.tool_profiles = ToolProfiles(c)
+    floor = math_(c.nt, 'GREATER_THAN', cut, .7)
+    recess = math_(c.nt, 'GREATER_THAN', cut, .1)
+    chamfer = math_(c.nt, 'SUBTRACT', recess, floor)
+    face = math_(c.nt, 'SUBTRACT', 1, recess)
+    # Use dark machining shoulders and contact wear for local contrast. A
+    # pale metal accent made even shallow curves read as violet splotches.
+    edge = ramp(c.nt, c.edge, .040, .33)
+    contact = ramp(c.nt, c.ao, .97, .63)
+    lip = math_(c.nt, 'MULTIPLY', edge, face)
+    finish = math_(c.nt, 'MULTIPLY', math_(c.nt, 'MAXIMUM', edge, contact), face)
+    col = mulc(c.nt, col, 1.05)
+    tools.add(finish, tone=-.93)
+    tools.add(floor, ao=.62, rough=.39, tone=-.985)
+    tools.add(chamfer, ao=.34, rough=.23, tone=-.95)
+    # This fine honing affects the tangent normal only. The unbroken
+    # violet coat keeps its constant colour and has no machined-in noise.
+    tools.add(c.noise(605., 1), height=.88)
+    tools.add(math_(c.nt, 'MULTIPLY', band, face), rough=-.075)
+    tools.add(lip, rough=-.035)
+    return col, None
 
 
 def _lattice(c, col, amount, cells=None):
-    """the kit's ship-frame lattice: hairline cuts and honing marks across world X (every Eclipse ship before E15)"""
+    """the kit's ship-frame lattice: hairline cuts and honing marks across world X (issue 2851 retired it for every other Eclipse ship; E15 keeps it only on the few hull
+    surfaces without its own frame)"""
     from paint_stack import math_, mulc, surface_line
     nt = c.nt
     pitch = cells[0][0] * 2.5 if cells else .082
@@ -647,14 +704,9 @@ def _tile_noise(n, k, rng):
 
 
 def trim_sheet():
-    """the faction's trim tiles, each RGBA in 0..1 (alpha is the tile's mask and height): drawn here (own work). The Eclipse plate
-    is machine-cut: flush round fasteners (a thin dark ring, never a domed rivet) and fine straight machining scratches."""
+    """Fine machining scratches for the handling-wear finish."""
     rng = np.random.default_rng(642)
     T = {}
-    n = 128; y, x = np.mgrid[0:n, 0:n]; r = np.hypot(x - n / 2, y - n / 2) / (n * .14)
-    ring = np.clip(1 - np.abs(r - 1.0) * 4, 0, 1); cap = np.clip(1 - r, 0, 1) > 0
-    a = np.clip(ring * .9 + cap * .25, 0, 1); col = np.stack([.30 + .2 * cap] * 3, -1) * (1 - ring[..., None] * .7)
-    T['rivets'] = np.dstack([col, a])
     n = 512; m = np.zeros((n, n), np.float32)
     for _ in range(160):
         L = rng.uniform(20, 180); th = rng.normal(0, .08) + (math.pi / 2 if rng.random() < .3 else 0)
@@ -686,7 +738,7 @@ def write_textures(folder, rows, decals):
     png(os.path.join(folder, 'eclipse_trim.png'), _sheet_image(rows))
     png(os.path.join(folder, 'eclipse_decals.png'), decals)
     src = 'own work, drawn by tools/blender/kits/eclipse/stack.py and dedicated CC0 (no downloaded asset)'
-    lines = [dict(file='eclipse_trim.png', source=src, licence='CC0', used='trim sheet: flush fasteners, machining scratches (rows: ' + ', '.join(rows) + ')'),
+    lines = [dict(file='eclipse_trim.png', source=src, licence='CC0', used='trim sheet: machining scratches (rows: ' + ', '.join(rows) + ')'),
              dict(file='eclipse_decals.png', source=src, licence='CC0', used='decal atlas: eclipse sigil, archive glyphs, band ticks')]
     lp = os.path.join(os.path.dirname(folder.rstrip('/\\')), 'licences.json')
     old = json.load(open(lp, encoding='utf-8')).get('textures', []) if os.path.exists(lp) else []

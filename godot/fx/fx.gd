@@ -674,6 +674,8 @@ func late_shader_names() -> Array:
 func _process(delta: float) -> void:
 	if not manual:
 		step(delta)
+		# ShipView can still bob, bank or move after the FX clock runs this frame.
+		_remember_displayed_contacts.call_deferred()
 
 
 var step_count := 0   # fx steps taken (issue 1237: the shared power-down budget is per step, manual tests included)
@@ -734,7 +736,18 @@ func step(delta: float) -> void:
 		else:
 			(pools[k] as POOLS.Pool).flush()
 	pend("lights_pools", t0)
+	if manual:
+		_remember_displayed_contacts()
 	pend("frame_cpu", frame_start)
+
+
+func _remember_displayed_contacts() -> void:
+	for ship: SHIP in ships.values():
+		if not WEAP._surface_hull_present(ship) or not ship.root.is_visible_in_tree():
+			continue
+		var pose := WEAP._contact_frame(ship)
+		if pose.is_finite() and not is_zero_approx(pose.basis.determinant()):
+			ship.last_displayed_contact_frame = pose
 
 
 # Issue 1279: Jolt runs its step jobs on the shared worker lanes and keeps each job in a fixed table (2048) until a
@@ -1994,6 +2007,15 @@ func prepare_battle_hulls() -> bool:
 				await get_tree().process_frame
 				if _parked(): return false   # issues 1434 and 1519: a left battle stops here
 				deadline = Time.get_ticks_usec() + LOAD_PIECE_BUDGET
+	# Issue 3009: the baked pilot maps a kill draws (flash, core, vapour), loaded here, not on the first kill
+	prep_step = "pilot cards"
+	var t_p := Time.get_ticks_usec()
+	dstate["pilot_cards"] = PILOT.prepare_cards(self)
+	pend("prep:pilot_cards", t_p)
+	if Time.get_ticks_usec() >= deadline:
+		await get_tree().process_frame
+		if _parked(): return false   # issues 1434 and 1519: a left battle stops here
+		deadline = Time.get_ticks_usec() + LOAD_PIECE_BUDGET
 	for value in ships.values():
 		var ship: SHIP = value
 		prep_step = "surfaces " + str(ship.id)

@@ -22,7 +22,7 @@ const RUN_EVERYTHING = ['.github/', 'tools/ci/', 'contrib/opus/tools/run_all_che
 
 // Keep the hashed paths in sync with sheet_fixture_hash.py --files. The planner's trusted sparse
 // checkout has only tools/ci, so it cannot read Python or the fixture record when planning a run.
-const A16_INPUTS = [
+const A16_HASHED_INPUTS = [
   'tools/blender/build_sheets/ships/corsair_A16.py',
   'tools/blender/build_sheets/kit.py',
   'tools/blender/build_sheets/interior_kit.py',
@@ -37,6 +37,9 @@ const A16_INPUTS = [
   'tools/recipe/gamedata.py',
   'tools/recipe/paint_guard.py',
   'tools/blender/kits/shared/contrast_pilot.py',
+];
+const A16_INPUTS = [
+  ...A16_HASHED_INPUTS,
   // The CI hash check and the seam test's direct inputs in fixture mode.
   'tools/recipe/sheet_fixture_hash.py',
   'godot/fx/test/fixtures/',
@@ -50,6 +53,7 @@ const A16_INPUTS = [
   'godot/tools/ci/world_root.gd',
 ];
 const a16InputChanged = paths => paths.some(file => covers(A16_INPUTS, file));
+const a16HashedInputChanged = paths => paths.some(file => A16_HASHED_INPUTS.includes(file));
 
 // Sources shared by the whole game, including campaign, round and career save owners.
 const GAME_CORE = [
@@ -215,7 +219,16 @@ const RULES_INPUTS = [
 
 // Rows of contrib/opus/tools/run_all_checks.js that run only when one of their inputs changes. Measured Nov 27 to 29 on
 // GitHub: about 1,000 of the standing checks' 1,549 s, plus 139 s of naming lint.
-const PC_TOOL_FOLDERS = ['tools/pc/', 'contrib/opus/tools/', 'tools/recipe/'];
+const PC_TOOL_OPUS_ROWS = [
+  'opus_job_head_tests', 'runner_cleanup_tests', 'opus_job_slots_tests', 'janitor_free_space_1739_tests',
+  'janitor_r455_tests', 'runner_job_tests', 'janitor_r505_tests', 'helper_clone_tests', 'relay_push_tests', 'mirror_lock_tests',
+];
+const PC_TOOL_INPUTS = [
+  'tools/pc/', ...PC_TOOL_OPUS_ROWS.map(row => `contrib/opus/tools/${row}.js`), 'contrib/opus/tools/test_teardown.js',
+  // opus_job_slots_tests reads the two launchers and runs the file-list helper.
+  'contrib/opus/pc/sky/capture_sky_2662.bat', 'contrib/opus/pc/sky/timing_sky_2662.bat',
+  'contrib/opus/pc/sky/sky_2662_files.py',
+];
 const OLD_GAME_FILES = ['data.js', 'core.js', 'battle.js', 'campaign_meta.js', 'campaign_run.js', 'campaign3d.js', 'ui3d.js',
   'main3d.js', 'head.html'];
 // R405: these fixtures exercise the retired browser game. Do not waive rows that also check live Godot
@@ -263,13 +276,12 @@ function loadOpusTool(name) {
 const BOOKKEEPING = ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint']
   .map(row => [row, loadOpusTool(row).inputGlobs]);
 const ROW_GROUPS = [
-  { what: 'PC tool tests', inputs: PC_TOOL_FOLDERS,
-    rows: ['opus_job_head_tests', 'runner_cleanup_tests', 'opus_job_slots_tests', 'janitor_free_space_1739_tests',
-      'janitor_r455_tests', 'runner_job_tests'] },
+  { what: 'PC tool tests', inputs: PC_TOOL_INPUTS, rows: [...PC_TOOL_OPUS_ROWS, 'lane_tools_refresh_selftest'] },
   // r1_tests runs the old browser game files, reads the Nemesis scar list, and wants zero naming lint hard hits in the old
   // game files, godot/rules, godot/campaign and godot/ui/campaign (the lint judges each file on its own).
   { what: 'R1 rules fix tests',
-    inputs: [...PC_TOOL_FOLDERS, ...OLD_GAME_FILES, ...WORD_LISTS, 'godot/rules/', 'godot/campaign/', 'godot/ui/campaign/',
+    inputs: ['contrib/opus/tools/r1_tests.js', 'contrib/opus/tools/naming_lint_game.js', 'contrib/opus/tools/naming_lint_allow.json',
+      ...OLD_GAME_FILES, ...WORD_LISTS, 'godot/rules/', 'godot/campaign/', 'godot/ui/campaign/',
       'godot/portraits/nemesis/scars/scars.json'],
     rows: ['r1_tests'] },
   { what: 'naming lint', inputs: NAMING_INPUTS, rows: ['naming_lint_game'] },
@@ -331,9 +343,14 @@ function selfTest() {
     ['a scar list PR', ['godot/portraits/nemesis/scars/scars.json'], true, skipTools],
     ['a campaign UI PR', ['godot/ui/campaign/map_intel.gd'], false, skipTools],
     ['a project settings PR', ['godot/project.godot'], true, skipRules],
-    ['a tools/pc PR', ['tools/pc/runner.ps1'], false, ['naming_lint_game', ...bookkeeping]],
-    ['a recipe PR', ['tools/recipe/kit.py'], false, ['naming_lint_game', ...bookkeeping]],
-    ['a contrib/opus/tools PR', ['contrib/opus/tools/memory_lint.js'], false, bookkeeping],
+    ['a tools/pc PR', ['tools/pc/runner_common.ps1'], false, ['r1_tests', 'naming_lint_game', ...bookkeeping]],
+    ['a recipe PR', ['tools/recipe/kit.py'], false, [...skipDocs, ...bookkeeping]],
+    ['an unrelated Opus tool PR', ['contrib/opus/tools/memory_lint.js'], false, skipRules],
+    ['a PC test PR', ['contrib/opus/tools/helper_clone_tests.js'], false, ['r1_tests', ...bookkeeping]],
+    ['a PC test helper PR', ['contrib/opus/tools/test_teardown.js'], false, ['r1_tests', ...bookkeeping]],
+    ['a job slots fixture PR', ['contrib/opus/pc/sky/sky_2662_files.py'], false, ['r1_tests', 'naming_lint_game', ...bookkeeping]],
+    ['an R1 test PR', ['contrib/opus/tools/r1_tests.js'], false, skipTools],
+    ['a naming allow list PR', ['contrib/opus/tools/naming_lint_allow.json'], false, skipTools],
     ['an old game file PR', ['ui3d.js'], false, skipTools],
     ['a rename map PR', ['contrib/opus/compute/rename_map_final.md'], false, skipTools],
     ['a workflow PR', ['docs/a.md', '.github/workflows/checks.yml'], true, []],
@@ -345,9 +362,9 @@ function selfTest() {
     ['a plan edit', ['docs/plans/pc/guard.md'], false, skipDocs],
     ['a playbook edit', ['docs/playbooks/pc.md'], false, skipDocs],
     ['an agent skill edit', ['.agents/skills/ship-kit/SKILL.md'], false, skipDocs],
-    ['a facts edit', ['tools/pc/facts.json'], false, ['naming_lint_game', ...retired]],
-    ['a Codex runner model edit', ['tools/pc/codex_issue.bat'], false, ['naming_lint_game', ...retired]],
-    ['a Board log reader edit', ['contrib/opus/tools/board_logs.js'], false, retired],
+    ['a facts edit', ['tools/pc/facts.json'], false, ['r1_tests', 'naming_lint_game', ...retired]],
+    ['a Codex runner model edit', ['tools/pc/codex_issue.bat'], false, ['r1_tests', 'naming_lint_game', ...retired]],
+    ['a Board log reader edit', ['contrib/opus/tools/board_logs.js'], false, [...tools, 'r1_tests', ...retired]],
     ['a bookkeeping doc plus rules', ['HANDOFF.md', 'godot/rules/data/tables.json'], true, tools],
   ];
   for (const p of ['contrib/opus/LOOP.md', 'HANDOFF.md', 'AGENTS.md', 'CLAUDE.md', 'GLOSSARY.md',
@@ -455,5 +472,5 @@ if (require.main === module) {
   }
 }
 
-module.exports = { select, checksForShard, skipReason, covers, a16InputChanged, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS,
+module.exports = { select, checksForShard, skipReason, covers, a16InputChanged, a16HashedInputChanged, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS,
   RULES_INPUTS, ROW_GROUPS, BROWSER_ROWS, BROWSER_INPUTS };

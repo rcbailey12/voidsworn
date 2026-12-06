@@ -197,14 +197,17 @@ func _pulses_and_bay() -> void:
 	var lens := _count("rib")
 	var mist := _count("smk")
 	fx.spr_kinds = {}
+	var launch_at: float = fx.now
 	fx.launch("bay", "wing")
+	fx.now = launch_at + 0.18
+	fx._run_later()
 	_check(_count("rng") == ring + 1 and _count("stk") == rail + 2 and _count("rib") == lens + 1,
 		"bay has mouth, paired rails and a directional wash")
-	_check(_count("smk") == mist + 2 and int(fx.spr_kinds.get(20, 0)) == 2 and int(fx.spr_kinds.get(18, 0)) >= 6,
-		"Chorus bay uses organic vapor and six ignition beats")
+	_check(_count("smk") == mist + 2 and int(fx.spr_kinds.get(20, 0)) == 2, "Chorus bay uses organic vapor")
 	var packed: PackedFloat32Array = fx.pools["rng"].pending
 	_check(Vector3(packed[4], packed[5], packed[6]).is_equal_approx(Vector3(2.0, 1.4, -1.7)), "bay starts on its authored mouth")
-	_step_to(fx.now + 2.0)
+	_step_to(launch_at + 2.0)
+	_check(int(fx.spr_kinds.get(18, 0)) >= 6, "Chorus bay plays six ignition beats")
 
 
 func _run() -> void:
