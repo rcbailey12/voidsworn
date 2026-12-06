@@ -1638,7 +1638,7 @@ static func _dark_nozzle(mat: Material) -> Material:
 	# nozzle material p3_glow either way
 	if not ("engine_emission" in t.resource_name or "engine_emission" in t.resource_path or m.resource_name == "p3_glow"):
 		return null
-	var d := m.duplicate() as BaseMaterial3D
+	var d := HULL.LOOK.hull_copy(m)   # issue 3020 r4: the dark nozzle keeps the hull's AO floor
 	d.emission_enabled = false
 	return d
 

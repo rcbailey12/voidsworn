@@ -446,8 +446,35 @@ static func _o1(size: float, kind: String) -> Node3D:
 	root.name = "station"
 	root.set_meta("station_kind", kind)
 	n.scale = Vector3.ONE * size  # A4 ships are about 1.0 long (+X), so the scale is the size
+	_o1_floor(n)
 	root.add_child(n)
 	return root
+
+
+# Issue 3020 r4: the A4 O1_37 skips LOOK.hull (the old station look stays as it was), but its AO map bakes 0 in its
+# pockets, so its AO surfaces take the battle AO floor on their own copies (one per source material, held weakly like the
+# painted copies, as the board's old O1_37 does in board.gd _station). No change when V2 is off.
+static var _o1_cache := {}   # source material id -> [weakref(source), weakref(floored copy)], owns nothing
+static func _o1_floor(n: Node) -> void:
+	var look = load("res://render/look.gd")
+	if not look.ship_look_v2_enabled():
+		return
+	for child in n.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for i in mi.mesh.get_surface_count():
+			var src := mi.get_active_material(i) as BaseMaterial3D
+			if src == null or not src.ao_enabled or src.ao_texture == null or look.ao_floor_held(src):
+				continue
+			var key := src.get_instance_id()
+			var hit = _o1_cache.get(key)
+			var made: BaseMaterial3D = (hit[1] as WeakRef).get_ref() if hit != null and (hit[0] as WeakRef).get_ref() == src else null
+			if made == null:
+				made = look.hull_copy(src)
+				look.ao_floor(made)
+				_o1_cache[key] = [weakref(src), weakref(made)]
+			mi.set_surface_override_material(i, made)
 
 
 # Issue 1536 (Ryan, Nov 22 2026: "Yes" to showing the Relay in Hold battles): the Navy relay beacon O3_11 for the hold hex, in
@@ -695,7 +722,7 @@ static func into_band(c: Color, mean := Color.WHITE, band := HULK_BAND) -> Color
 
 # the burnt copy of one hull material for a faction's derelict
 static func derelict(src: BaseMaterial3D, fac: String) -> BaseMaterial3D:
-	var b := src.duplicate() as BaseMaterial3D
+	var b: BaseMaterial3D = load("res://render/look.gd").hull_copy(src)   # issue 3020 r4: keeps a hull's AO floor
 	b.emission_enabled = false
 	if old_path():
 		b.albedo_color = Color(0.32, 0.29, 0.27)  # the old shared soot (VS_1767_OLD before pictures only)
@@ -765,6 +792,7 @@ static func clear_static() -> void:
 	_burn_cache.clear()
 	_derelict_cache.clear()
 	_painted_cache.clear()
+	_o1_cache.clear()
 
 
 # one scorch-patch texture per faction (white = untouched paint, the scorch multiplier where burnt), built once

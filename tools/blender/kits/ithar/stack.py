@@ -475,10 +475,9 @@ CRAFT_CELLS_PER_LENGTH = 45.0
 SATURATION = 1.25
 
 # R431 (Ryan, Nov 23 2026, on I8_37 against I15_11: "the top is how we want it to look across the board"): every Glasswright
-# hull is a pearl shell with the stained glass only in the seams and openings. MOSAIC_MAX is the most bare gw_mosaic the outside
-# may show from above or from the battle camera (hull.mosaic_share; the reference I8_37 / CD5 shows about 0.35). The review
-# fails a hull over it.
-MOSAIC_MAX = 0.42
+# hull was a pearl shell with the stained glass only in the seams and openings, capped at 0.42 bare gw_mosaic from above or the
+# battle camera. R555 (Ryan Dec 6 2026, for the blown-glass B "drawn cane" pick) removed that cap: hull.mosaic_share is still
+# measured and printed on every review as a report line (the reference I8_37 / CD5 shows about 0.35), and nothing fails on it.
 
 
 def cells_per_length():
