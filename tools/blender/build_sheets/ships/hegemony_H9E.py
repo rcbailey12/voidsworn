@@ -135,6 +135,7 @@ def collar(K, HP):
 
 
 def spine(K, HP):
+    import kit
     from mathutils import Vector
 
     def profile(x):
@@ -155,10 +156,13 @@ def spine(K, HP):
         rings = [profile(hi + (lo - hi) * j / n) for j in range(n + 1)]
         if i == len(ends) - 1:
             rings.extend(aft)
-        acc, _ = HP.module_panels(rings, (0, 1, 2, 3, 7), pv=0.49, gap=0.022, t_big=0.047, t_small=0.031)
+        floors = {}
+        acc, _ = HP.module_panels(rings, (0, 1, 2, 3, 7), pv=0.49, gap=0.022, t_big=0.047, t_small=0.031,
+                                  floor_faces=floors, line_returns=True, unit=0.75)
         for material, (v, f) in acc.items():
             if v:
-                K._obj(f'H9E_jacket_panels_{i}_{material}', v, f, material, grp='hull')
+                ob = K._obj(f'H9E_jacket_panels_{i}_{material}', v, f, material, grp='hull', recalc_normals=False)
+                HP.finish_wells(ob, floors[material], kit.mat('dark'))
         for j in (1, 2):
             x0, y, z = profile(hi)[j]
             normal = Vector((0, y, z - JACKET_Z)).normalized()
@@ -195,9 +199,11 @@ def fittings(K, HP):
               'hgrey2', r1=0.51, n=8, grp='hull')
         K.gun(f'T{i}', (x, y, deck + 0.325), 0, barrels=2, cal=0.085, blen=0.49,
               size=0.72, slot='T', weapon='turbo', inv='lance', note='one of the rules-listed Plasma lances')
-    for i, y in enumerate((1.50, 0.50, -0.50, -1.50), 1):
+    # Each mouth's doubled-width test corners must land in open space, not on a neighbour's lip
+    # (check_export_selftest exhaust_width): pitch > 3.3 half-widths plus the lip.
+    for i, y in enumerate((1.59, 0.53, -0.53, -1.59), 1):
         K.engine(f'E{i}', (STERN + 0.02, y, -0.02), 0.30, 0.70, bell=1.0, body_r=0.40,
-                 kw=dict(w=0.74, h=0.62), inv='engines', note='rectangular blue-white nozzle in the transom row')
+                 kw=dict(w=0.60, h=0.62), inv='engines', note='rectangular blue-white nozzle in the transom row')
     x = -5.36
     K.organ('A1', HP.antenna(0.15, L=1.05, t=0.22), (x, 0, section(x)[1]), (0, 0, 1),
             kind='antenna', inv='sensor_fin', what='one low sensor fin')
@@ -236,6 +242,7 @@ def fittings(K, HP):
 
 
 def finish_shell(K, HP):
+    import kit
     for i, x in enumerate(JOINTS, 1):
         loop = [(y, z) for _, y, z in ring(x)]
         for j, (lo, hi) in enumerate(((x - 0.13, x - 0.036), (x + 0.036, x + 0.13))):
@@ -260,10 +267,16 @@ def finish_shell(K, HP):
                     or any((p - c).length < r + radius * 0.6 for c, r in K.keepouts))
 
         for tag, faces in (('deck', (0, 9)), ('flank', (1, 3, 6, 8)), ('belly', (4, 5))):
-            acc, _ = HP.module_panels(rings, faces, pv=0.32, keep=keep, unit=0.74)
+            # R540/R551: the H7 and H8 register, with milled service slots whose dark
+            # floors and return walls are cut into the plate, never a decal.
+            floors = {}
+            acc, _ = HP.module_panels(rings, faces, pv=0.32, keep=keep, unit=0.74,
+                                      floor_faces=floors, line_returns=True)
             for material, (verts, faces_) in acc.items():
                 if verts:
-                    K._obj(f'H9E_{tag}_{i}_panels_{material}', verts, faces_, material, grp='hull')
+                    ob = K._obj(f'H9E_{tag}_{i}_panels_{material}', verts, faces_, material, grp='hull',
+                                recalc_normals=False)
+                    HP.finish_wells(ob, floors[material], kit.mat('dark'))
 
 
 def interior(K):
@@ -319,3 +332,7 @@ def build(K):
     K.change('Seat the octagonal cannon in the solid saddle.', 'Keep a clear muzzle and four distinct hoops in the Directorate trim.')
     K.change('Flatten the deep keel and segment the light line.', 'Picket and Cordon set the faceted belly and panel language.')
     K.change('Add launch origins to the two flush flank doors.', 'Both serve the one hangar already in the Vanguard rules.')
+    K.fix('2094 run 6: the saddle and jacket plates were bare raised tiles with no milled detail, unlike Picket H7 and Cordon H8',
+          '3122 run 1: the same R540/R551 register as H7 and H8: milled service slots and counterbores with dark well floors and return walls cut into each plate')
+    K.fix('2094 run 6: the 0.74 wide nozzles sat on a 1.0 pitch, so a doubled test mouth landed on its neighbour lip and the stage 7 self-test passed a broken export (failed on main too)',
+          '3122 run 1: 0.60 by 0.62 mouths on a 1.06 pitch, still one flat row of four filling the transom')
