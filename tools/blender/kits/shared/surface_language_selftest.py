@@ -125,17 +125,21 @@ def check_vigil_forged_scale(sheet):
     cells = defaultdict(list)       # (job, face) -> [(x0, x1, along, across, state)]
     calls = defaultdict(int)
     laid = defaultdict(int)
+    lame_at = defaultdict(list)     # hull facet -> the x spans its chevron lames take
     lames, courses, straight = sunward.scale_lames, sunward.clinker, sunward.forged_plates
 
     def traced(fn, kind):
         def run(rings, faces, *args, **kw):
             calls[kind] += 1
             # the hull skin's 14-point rings are one surface whichever job clads a stretch of it: merge their cover
-            job = ('hull', 0) if len(rings[0]) == 14 else (kind, calls[kind])
+            # (run 22: so are the lames and courses that share one ring list, the belly step's bottom)
+            job = ('hull', 0) if len(rings[0]) == 14 else ('rings', id(rings))
 
             def cell(face, ends, along, across, state):
                 cells[job, face].append((min(ends), max(ends), along, across, state))
                 laid[kind] += state == 'plate'
+                if kind == 'lames' and state == 'plate' and len(rings[0]) == 14:
+                    lame_at[face].append((min(ends), max(ends)))
                 if state != 'filler':
                     tiling.cell(f'{kind} face {face} at x={min(ends):.2f}..{max(ends):.2f}', along, across, state)
             return fn(rings, faces, *args, **kw, audit=cell)
@@ -156,7 +160,11 @@ def check_vigil_forged_scale(sheet):
     assert tiling.rows[False, 'plate'], 'Vigil: no lames laid'
     assert not tiling.rows[False, 'gap'] and not tiling.rows[False, 'sliver'], 'Vigil lames: gaps or slivers'
     n_lames, n_courses = laid['lames'], laid['clinker']
-    assert n_lames >= 400 and n_courses >= 200, f'Vigil cladding too thin: {n_lames} lames, {n_courses} courses'
+    # run 22 (Neon's r21 look): bolder lames on the spearhead and stern quarter, lapped courses over the citadel
+    assert n_lames >= 120 and n_courses >= 300, f'Vigil cladding too thin: {n_lames} lames, {n_courses} courses'
+    cf, ca = sheet.CITADEL
+    flank = [(face, x0, x1) for face in (2, 4, 9, 11) for x0, x1 in lame_at[face] if x1 > ca + .05 and x0 < cf - .05]
+    assert not flank, f'Vigil citadel flank still carries short chevron lames: {flank[:4]}'
 
     # Every hull facet is clad bow to stern: the lames, the collars, the clean bands and the fittings in their recesses
     # leave no bare run longer than 0.7 on any facet (R551).
@@ -186,7 +194,11 @@ def check_vigil_forged_scale(sheet):
     for need in ('S10_collar_bow_0', 'S10_collar_bow_1', 'S10_collar_stern_0', 'S10_collar_stern_1',
                  'S10_band0_top', 'S10_band1_top', 'S10_band2_top', 'S10_rail_1', 'S10_rail_12', 'S10_rail_5', 'S10_rail_8'):
         assert need in names, f'Vigil is missing {need}'
-    assert all(any(n.startswith(f'S10_{j}_lips') for n in names) for j in ('upper', 'lower', 'deck')), 'lames lost their steel lips'
+    # run 22: every lip is part of its own plate (no separate bright steel strips); the calm pads carry the markings
+    assert not [n for n in names if n.startswith('S10_') and n.endswith('_lips')], 'Vigil still has separate steel lip strips'
+    for need in ('S10_cheekpad_plates_siron2', 'S10_namepad_plates_siron2', 'S10_boardpad_plates_siron2', 'S10_heatpad_p',
+                 'S10_heatpad_s', 'S10_band0_top_cap', 'S10_upperc_rivets'):
+        assert need in names, f'Vigil is missing {need}'
 
     # The lames are hard-edged forged iron: flat-shaded facets, never the Chorus's soft bands.
     plates = [o for o in bpy.data.objects if o.name.startswith('S10_') and ('_plates_' in o.name or o.name.endswith('_lips'))]

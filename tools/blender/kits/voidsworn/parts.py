@@ -2072,6 +2072,24 @@ def _stud3(c, nrm, r):
     return [tuple(v) for v in V], [(0, 1, 3), (1, 2, 3), (2, 0, 3)]
 
 
+def _dome6(c, nrm, r):
+    """a readable rivet head for the major lap seams and the collars (run 22): a six-sided forged dome, its base buried"""
+    c = Vector(c); n = Vector(nrm).normalized()
+    u = n.orthogonal().normalized(); w = n.cross(u)
+    V = []
+    for h, s in ((-.35, 1.0), (.45, .74)):
+        for i in range(6):
+            a = i * math.pi / 3
+            V.append(tuple(c + (u * math.cos(a) + w * math.sin(a)) * r * s + n * r * h))
+    V.append(tuple(c + n * r * .72))
+    F = [(i, (i + 1) % 6, 6 + (i + 1) % 6, 6 + i) for i in range(6)] + [(6 + i, 6 + (i + 1) % 6, 12) for i in range(6)]
+    return V, F
+
+
+def _rivet(spec):
+    return _dome6 if spec.get('dome') else _stud3
+
+
 def _lame_mesh(chart, rows, spec, body, lip, rivets, rivet_mesh=True):
     """one lame or strake: rows are (back (x, v), lip (x, v)) chart pairs along its lip. Sweeps the forged profile from the
     tucked back edge up to the proud steel lip and adds it to body / lip meshes and the rivet list. The body is a wedge
@@ -2123,7 +2141,7 @@ def _lame_mesh(chart, rows, spec, body, lip, rivets, rivet_mesh=True):
             t = s / seg[i] if seg[i] > 1e-9 else 0.
             p = lips[i][0].lerp(lips[i + 1][0], t)
             nn = lips[i][1].lerp(lips[i + 1][1], t).normalized()
-            rivets.append(_stud3(p, nn, spec['rivet_r']))
+            rivets.append(_rivet(spec)(p, nn, spec['rivet_r']))
     return sum(seg)
 
 
@@ -2133,9 +2151,25 @@ def _blocked(chart, x0, x1, v0, v1, clear, margin):
         return False
     for c, r, *hx in clear:
         c = Vector(c)
+        if len(hx) == 2:
+            # run 22: a box recess (centre, 0, half length along x, half reach across): a louvre bank set across a facet
+            hl, hv = hx
+            if min(x0, x1) > c.x + hl + margin or max(x0, x1) < c.x - hl - margin:
+                continue
+            for qx in range(5):
+                x = x0 + (x1 - x0) * qx / 4
+                if abs(x - c.x) > hl + margin:
+                    continue
+                for qv in range(5):
+                    d = chart.at(x, v0 + (v1 - v0) * qv / 4) - c
+                    d.x = 0.
+                    if d.length < hv + margin:
+                        return True
+            continue
         if hx and (min(x0, x1) > c.x + hx[0] + margin or max(x0, x1) < c.x - hx[0] - margin):
             continue
-        if min(x0, x1) > c.x + r + margin or max(x0, x1) < c.x - r - margin:
+        reach = r + (hx[0] if hx else 0.)   # run 22: a capsule reaches its half length plus its radius along x
+        if min(x0, x1) > c.x + reach + margin or max(x0, x1) < c.x - reach - margin:
             continue
         for qx in range(5):
             x = x0 + (x1 - x0) * qx / 4
@@ -2150,7 +2184,7 @@ def _blocked(chart, x0, x1, v0, v1, clear, margin):
 
 
 def scale_lames(rings, faces, pitch, mats, *, bays=None, angle=26., closed=True, spec=None, clear=(), margin=.02,
-                split=.62, seed=0, audit=None, rivets=True, vrange=None):
+                split=.62, seed=0, audit=None, rivets=True, vrange=None, merge_lips=False):
     """Chevron scale lames over the given facets of a loft (rings bow to stern). bays: (x_fore, x_aft) runs that carry
     lames (the collar bands sit between them); default the whole loft. vrange: (v0, v1), lay lames only across that share of
     each facet (the strip of a belly facet left showing beside an armour step). Each bay is cut into whole lames of about `pitch`
@@ -2247,7 +2281,7 @@ def scale_lames(rings, faces, pitch, mats, *, bays=None, angle=26., closed=True,
                             k = max(1, int(math.ceil((s1 - s0) * w / .45)))
                             vs += [s0 + (s1 - s0) * s / k for s in range(1, k + 1)]
                         rows = [((bound(q, v) - g, v), (bound(q + 1, v) + g, v)) for v in vs]
-                        _lame_mesh(ch, rows, spec, body[mat], lip, studs, rivets)
+                        _lame_mesh(ch, rows, spec, body[mat], body[mat] if merge_lips else lip, studs, rivets)
                         laid += 1
                         if audit:
                             lens = [rw[0][0] - rw[1][0] for rw in rows]
@@ -2257,11 +2291,15 @@ def scale_lames(rings, faces, pitch, mats, *, bays=None, angle=26., closed=True,
 
 
 def clinker(rings, faces, length, courses, mats, *, closed=True, spec=None, clear=(), margin=.02, min_piece=.10,
-            seed=0, audit=None, rivets=True, stations=None):
+            seed=0, audit=None, rivets=True, stations=None, merge_lips=False, vrange=None, splits=None, skip=()):
     """Lapped forged courses along the ship over the given facets: `courses` per facet, each tucked under the one above
     with its lower edge standing proud over the one below, cut into strakes about `length` long with butt joints staggered
     course by course. stations: x positions where every course breaks (frames); a strake never runs across one. clear: true
-    recesses (centre, radius[, half length]): a course is cut round them in x. Returns like scale_lames."""
+    recesses (centre, radius[, half length]): a course is cut round them in x. Run 22: merge_lips lays each lip into its own
+    strake's mesh and material (no separate bright steel strip); vrange (v0, v1) clads only that share of each facet; splits
+    gives the course edges as shares of the facet, top to bottom (a course sized round a louvre bank, so the courses above and
+    below run whole past it); skip lists (x_fore, x_aft) runs left bare for a band or a pad that clads them. Returns like
+    scale_lames."""
     spec = dict(LAME, **(spec or {}))
     names = tuple(mats)
     body = {m: ([], []) for m in names}
@@ -2280,21 +2318,26 @@ def clinker(rings, faces, length, courses, mats, *, closed=True, spec=None, clea
         if wmax < .06:
             continue
         nc = max(1, min(courses, int(wmax / .09)))
+        edges = list(splits) if splits else [c / nc for c in range(nc + 1)]
+        nc = len(edges) - 1
         g = spec['gap'] / 2
+        r0, r1 = vrange or (0., 1.)
         for c in range(nc):
             # course c counts from the top: its back edge up, its lip down
-            ua, ub = c / nc, (c + 1) / nc
+            ua, ub = edges[c], edges[c + 1]
             va, vb = (1 - ua, 1 - ub) if low == 0. else (ua, ub)
+            va, vb = r0 + (r1 - r0) * va, r0 + (r1 - r0) * vb
             mat = names[(c + seed + j) % len(names)]
             for sa, sb in zip(stops, stops[1:]):
                 span = sa - sb
-                if span < .05:
+                if span < .05 or any(lo_ < (sa + sb) / 2 < hi_ for hi_, lo_ in skip):
                     continue
                 cnt = max(1, round(span / length))
                 off = (.5 if c % 2 else 0.) if cnt > 1 else 0.
                 cuts = [sa] + [sa - span * (k - off) / cnt for k in range(1, cnt + (1 if off else 0))] + [sb]
                 cuts = sorted(set(cuts), reverse=True)
                 for x0, x1 in zip(cuts, cuts[1:]):
+                    inner = (x0 != sa, x1 != sb)     # a butt joint inside the run (not a station) may be scarfed
                     x0, x1 = x0 - g, x1 + g
                     if x0 - x1 < .03:
                         continue
@@ -2320,8 +2363,17 @@ def clinker(rings, faces, length, courses, mats, *, closed=True, spec=None, clea
                             s = e
                             continue
                         k = max(1, int(math.ceil((a - b) / .6)))
-                        rows = [((a - (a - b) * t / k, vback), (a - (a - b) * t / k, vlip)) for t in range(k + 1)]
-                        _lame_mesh(ch, rows, spec, body[mat], lip, studs, rivets)
+                        # run 22 scarf: an inner butt joint is cut on the slant, its lip edge further aft than its back edge,
+                        # so the butts of a course lean like the spearhead's chevrons (forged scale strakes, not square boards)
+                        sh = spec.get('scarf', 0.) * abs(vlip - vback) * w / 2
+                        sa_ = sh if (s == 0 and inner[0]) else 0.
+                        sb_ = sh if (e - 1 == steps and inner[1]) else 0.
+                        rows = []
+                        for t in range(k + 1):
+                            f = t / k
+                            x_, d_ = a - (a - b) * f, sa_ + (sb_ - sa_) * f
+                            rows.append(((x_ + d_, vback), (x_ - d_, vlip)))
+                        _lame_mesh(ch, rows, spec, body[mat], body[mat] if merge_lips else lip, studs, rivets)
                         laid += 1
                         if audit:
                             audit(j, (b, a), a - b, abs(vlip - vback) * w, 'plate')
@@ -2354,7 +2406,7 @@ def _section_normals(sec, faces):
     return out
 
 
-def collar_band(section, x, width, rise, faces, *, tiers=2, sink=.02, rivet_r=.014, rivet_pitch=.085, bevel=.012):
+def collar_band(section, x, width, rise, faces, *, tiers=2, sink=.02, rivet_r=.014, rivet_pitch=.085, bevel=.012, dome=False):
     """A telescoping forged girdle at station x over a run of contiguous faces: section(x) gives the hull ring there. Tier 1
     is a wide low saddle; each further tier is narrower and prouder, so the band steps out like a telescoping collar. Rivet
     rows run along both edges of the top tier. Returns ([(V, F) per tier], rivets (V, F))."""
@@ -2390,12 +2442,15 @@ def collar_band(section, x, width, rise, faces, *, tiers=2, sink=.02, rivet_r=.0
                     k = max(1, round((c - a).length / rivet_pitch))
                     for s in range(k):
                         f = (s + .5) / k
+                        if dome:   # run 22: fewer, larger domed rivets that read at camera 26
+                            studs.append(_dome6(a.lerp(c, f), na.lerp(nc, f).normalized(), rivet_r))
+                            continue
                         v_, f_ = _stud(a.lerp(c, f), na.lerp(nc, f).normalized(), rivet_r)
                         studs.append((v_, f_[:4]))   # no base quad: it would lie in the band's face (contact_check fringe)
     return tiers_out, _join(studs) if studs else ([], [])
 
 
-def edge_rail(rings, face, x0, x1, *, height=.028, share=.7, rivet_r=.013, rivet_pitch=.22, sink=.02, closed=True):
+def edge_rail(rings, face, x0, x1, *, height=.028, share=.7, rivet_r=.013, rivet_pitch=.22, sink=.02, closed=True, dome=False):
     """A forged steel rail along one narrow facet (a chamfer) from x0 to x1: a bevelled bar, `share` of the facet wide,
     with a rivet every `rivet_pitch`. Returns (V, F), rivets (V, F)."""
     n = len(rings[0])
@@ -2423,7 +2478,7 @@ def edge_rail(rings, face, x0, x1, *, height=.028, share=.7, rivet_r=.013, rivet
     m = max(1, round((x0 - x1) / rivet_pitch))
     for s in range(m):
         x = x0 - (x0 - x1) * (s + .5) / m
-        studs.append(_stud3(ch.at(x, .5) + ch.normal(x, .5) * height, ch.normal(x, .5), rivet_r))
+        studs.append((_dome6 if dome else _stud3)(ch.at(x, .5) + ch.normal(x, .5) * height, ch.normal(x, .5), rivet_r))
     return (V, F), _join(studs)
 
 

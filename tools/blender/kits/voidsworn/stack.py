@@ -89,7 +89,8 @@ CONCEPT = dict(
     soot=((8, 8, 7), (20, 18, 17)),             # carbon soot: the iron_shade dark end, never rust streaks
     # Direction A (issue 2851 run 21, Neon 3033 sec 4.3): dark heat-tinted foundry bronze, only on the weapon collars and the
     # spire roots (the kit's zone sbronze); tarnished, never bright gold
-    bronze=((34, 24, 15), (112, 84, 52)),
+    # run 22 (Neon's r21 look: the Sear bezels read as cool grey steel): warmer oil-rubbed bronze, still dark, never gold
+    bronze=((46, 28, 12), (142, 94, 46)),
     liner=((13, 11, 10), (26, 21, 18)),         # interior liner #0d0b0a / #1a1512, dark with a faint warm tint
     frost=((231, 244, 255), (231, 244, 255)),   # frost markings (paint, not light): #e7f4ff, the sRGB read of the game accent
 )
@@ -197,7 +198,7 @@ _Z = dict(
     siron2=dict(rust=0, grime=.70, patchwork=.8, rough=.62, metal=.12, wear=.48),
     sworn=dict(rust=0, grime=.45, patchwork=1.0, rough=.22, metal=.90, wear=1.32, handling_wear=.50),
     dark=dict(rust=0, grime=.2, wear=.10, scuff=.05, rivets=0, metal=0.0, rough=.92),
-    sbronze=dict(rust=0, grime=.50, patchwork=1.0, rough=.30, metal=.86, wear=.95),
+    sbronze=dict(rust=0, grime=.50, patchwork=1.0, rough=.34, metal=.86, wear=.95),
 )
 _BASE = dict(siron='iron', siron2='iron_shade', sworn='worked', dark='soot', sbronze='bronze')
 # sunward.md 3 grime by place: gun decks .60, spire roots .20 (heat burns them cleaner), bells .30. A part kind's plates take
@@ -318,10 +319,27 @@ def for_ship(code):
 
     from types import SimpleNamespace
 
-    layers = dict(LAYERS, grain=.62, grain_scale=395., rivets=0, scuff=.24, scuffs_on_edges=True,
+    # run 22 (Neon's r21 look: the relief floor passed by 0.004 deg): a deeper, broader hammered and rolled breakup in the
+    # Vigil's iron (the grain layer's normal only; no colour, no seams), so grazing light breaks up on the broad plates
+    layers = dict(LAYERS, grain=.80, grain_scale=320., rivets=0, scuff=.24, scuffs_on_edges=True,
                   parts_patchwork=1.0)
     return SimpleNamespace(**{**globals(), 'LAYERS': layers, 'panel_nodes': vigil_panel_nodes,
-                              'hull_bump_distance': lambda _: .0014})
+                              'hull_bump_distance': lambda _: .0014, 'DECALS': vigil_decals()})
+
+
+# Run 22 (Neon's r21 look): on the Vigil the hull number sat across two lame steps and the heat-shed marks across a band.
+# The sheet now carries calm plates for them (voidsworn_S10.py NAME_PAD, HEAT_PADS); these stations aim the two rules at those
+# plates, as shares of the hull's own box (x from the bow, z up the side) and y in ship lengths, the way place_decals reads
+# them. Measured on the run 22 build: hull box x 6.312 to -6.454, z -1.150 to 1.159, ship 14.485 long.
+VIGIL_DECAL_AT = {
+    'hull number': dict(x=(.112, .104, .120, .098, .126), z=(.478, .500)),
+    'heat-shed marks port': dict(x=(.651, .648, .654), y=(.0435, .0430, .0440)),
+    'heat-shed marks starboard': dict(x=(.651, .648, .654), y=(-.0435, -.0430, -.0440)),
+}
+
+
+def vigil_decals():
+    return [dict(r, **VIGIL_DECAL_AT.get(r['name'], {})) for r in DECALS]
 
 
 def vigil_panel_nodes(c, col, amount, families=None, cells=None):
