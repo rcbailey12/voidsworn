@@ -275,8 +275,8 @@ merge issues, bugs or other technical issues, absolutely should be independent" 
 librarian clause).
 
 2.7a **No fast mode for new Codex jobs (R559).** Queue lines go out at normal speed; none gets `fast`. Why: Ryan, Dec 3 2026
-04:30 UTC, no fast mode for new Codex jobs (his exact words are not in the repo; the Board's record of them was approved in his
-Dec 6 2026 list), and Codex is low (about 18 percent weekly, Dec 6). R520's "fast on blocking lanes" is superseded (Ryan, Dec 2 2026
+04:30 UTC, "Down to 2% no reset yet so it may go dark for a bit, nofast mode for new" (approved again in his Dec 6 2026 list),
+and Codex is low (about 18 percent weekly, Dec 6). R520's "fast on blocking lanes" is superseded (Ryan, Dec 2 2026
 04:52 to 05:10 UTC). Ends when Ryan turns fast mode back on.
 
 2.8 **Muse: a blind Rey leg written before Rey reads the others, on research, design and review jobs** (not on low-code fix
