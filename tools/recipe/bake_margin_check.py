@@ -111,22 +111,26 @@ def narrowest_pad(labels):
 def atlas(out, cell, name, objects):
     albedo_path = os.path.join(out, f'{cell}_{name}_albedo.png')
     orm_path = os.path.join(out, f'{cell}_{name}_orm.png')
-    if not objects or not os.path.exists(albedo_path):
-        return None
+    if not objects:
+        return None  # this cell has no objects on the atlas: deliberately absent, not a missing bake
+    missing = [os.path.basename(p) for p in (albedo_path, orm_path) if not os.path.exists(p)]
+    if missing:
+        return dict(missing=missing)
     albedo = np.asarray(Image.open(albedo_path).convert('RGB'))
-    orm = np.asarray(Image.open(orm_path).convert('RGB')) if os.path.exists(orm_path) else None
+    orm = np.asarray(Image.open(orm_path).convert('RGB'))
     size = albedo.shape[0]
     cov, labels, count = coverage(triangles(objects), size)
+    if not cov.any():
+        return dict(missing=['UV coverage (no island texels)'])
     ring = dilate(cov, RING) & ~cov
     black = albedo.max(axis=2) <= BLACK
     row = dict(size=size, islands=int(count), share=round(float(cov.mean()), 4),
                black_on_islands=int((black & cov).sum()), black_in_ring=int((black & ring).sum()),
                ring_texels=int(ring.sum()), narrowest_pad=narrowest_pad(labels))
-    if orm is not None:
-        ao_zero = orm[..., 0] <= BLACK
-        row.update(ao_zero_on_islands=int((ao_zero & cov).sum()), ao_zero_in_ring=int((ao_zero & ring).sum()),
-                   ao_min_on_islands=int(orm[..., 0][cov].min()) if cov.any() else None,
-                   ao_p01_on_islands=float(np.percentile(orm[..., 0][cov], 1)) if cov.any() else None)
+    ao_zero = orm[..., 0] <= BLACK
+    row.update(ao_zero_on_islands=int((ao_zero & cov).sum()), ao_zero_in_ring=int((ao_zero & ring).sum()),
+               ao_min_on_islands=int(orm[..., 0][cov].min()),
+               ao_p01_on_islands=float(np.percentile(orm[..., 0][cov], 1)))
     lum = albedo.mean(axis=2)
     row['albedo_ring_p01'] = float(np.percentile(lum[ring], 1)) if ring.any() else None
     row['albedo_island_p01'] = float(np.percentile(lum[cov], 1)) if cov.any() else None
@@ -146,7 +150,12 @@ def main():
     rows = {k: atlas(out, cell, k, v) for k, v in by_atlas.items()}
     rows = {k: v for k, v in rows.items() if v is not None}
     bad = []
+    if not rows:
+        bad.append(f'no {cell}_hull_mat or {cell}_parts_mat objects in this blend, nothing checked')
     for k, r in rows.items():
+        if 'missing' in r:
+            bad.append(f'{k}: missing {", ".join(r["missing"])}')
+            continue
         if r['black_on_islands'] or r['black_in_ring']:
             bad.append(f'{k}: {r["black_on_islands"]} black albedo texels on the islands, {r["black_in_ring"]} in their ring')
         if r.get('ao_zero_on_islands') or r.get('ao_zero_in_ring'):
