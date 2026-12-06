@@ -127,7 +127,7 @@ async function main() {
       if (nextMode === 'at cap') {
         const factsFile = path.join(dir, 'facts.json');
         const facts = JSON.parse(read(factsFile));
-        facts.gpu.maxJobs = 1;
+        facts.gpu.warmSlots = facts.gpu.warmSlots.slice(0, 1);
         write(factsFile, JSON.stringify(facts));
       }
       write(path.join(dir, 'gpu_go.txt'), 'GPU cleared\r\n');
@@ -193,7 +193,7 @@ async function main() {
               'replacement watcher did not poll a second time while holding the serial batch');
           } else {
             const admission = path.join(queue, 'logs', 'gpu_admission.log');
-            const why = nextMode === 'solo' ? 'waiting to run solo' : 'queue job ceiling';
+            const why = nextMode === 'solo' ? 'waiting to run solo' : 'every warm slot taken';
             await until(() => fs.existsSync(admission) && read(admission).includes('GPU hold ' + next + ': ' + why),
               'replacement watcher did not record the ' + nextMode + ' hold');
           }
@@ -482,18 +482,18 @@ if (Test-Path -LiteralPath '${requested}') {
         for (const [key, override] of [['RAM', null], ['VRAM', { vram: 11.99 }], ['disk', { disk: 72 }]]) {
           if (override) resources(override);
           await until(() => fs.existsSync(log) && read(log).split(/\r?\n/).some(line =>
-            line.includes('GPU hold look-3.bat (shared): jobs 2 / 4') && line.endsWith('; ' + key)), 'third job not held for ' + key);
+            line.includes('GPU hold look-3.bat (shared): jobs 2 running') && line.endsWith('; ' + key)), 'third job not held for ' + key);
           assert(fs.existsSync(controls.get('look-3').queueFile), 'third job left the queue with low ' + key);
         }
         resources();
         await controls.get('look-3').wait();
-        assert(saw('GPU admit look-3.bat (shared): jobs 2 / 4'), fs.existsSync(log) ? read(log) : 'no GPU admission log');
+        assert(saw('GPU admit look-3.bat (shared): jobs 2 running'), fs.existsSync(log) ? read(log) : 'no GPU admission log');
         enqueue('speed-test', 'solo');
         await until(() => saw('waiting to run solo'), 'speed test was not held');
         assert(fs.existsSync(controls.get('speed-test').queueFile), 'speed test left the queue too early');
         for (const label of ['look-1', 'look-2', 'look-3']) controls.get(label).done();
         await controls.get('speed-test').wait();
-        assert(saw('GPU admit speed-test.bat (solo): jobs 0 / 4'), read(log));
+        assert(saw('GPU admit speed-test.bat (solo): jobs 0 running'), read(log));
         enqueue('look-after', 'shared');
         await until(() => saw('GPU hold look-after'), 'shared job was not held during solo');
         assert(fs.existsSync(controls.get('look-after').queueFile), 'shared job left while speed was running');
@@ -660,7 +660,7 @@ exit /b %ERRORLEVEL%
       assert.equal(read(old), shared.replaceAll('\n', '\r\n') + '@exit /b 29');
       assert.equal(read(pending), '@exit /b 0');
       if (!laneB) {
-        assert.match(read(path.join(queue, 'logs', 'gpu_admission.log')), /GPU admit unblocked\.bat \(shared\): jobs 0 \/ 4/);
+        assert.match(read(path.join(queue, 'logs', 'gpu_admission.log')), /GPU admit unblocked\.bat \(shared\): jobs 0 running/);
         assert(await slots.soloBusy(), 'F3 did not finish alongside the live solo reservation in the other root');
         console.log('F3 shared batch admitted while the other root held a live solo reservation');
       }

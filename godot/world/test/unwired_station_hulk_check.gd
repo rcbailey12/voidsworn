@@ -220,6 +220,7 @@ func _finishes() -> void:
 	var sources := [Color(0.95, 0.93, 0.9), Color(0.5, 0.62, 0.7), Color(0.05, 0.05, 0.06)]
 	for fac in A4P.HULKS:
 		var worst := ""
+		var bright := ""
 		for c in sources:
 			var src := StandardMaterial3D.new()
 			src.albedo_color = c
@@ -227,8 +228,12 @@ func _finishes() -> void:
 			var d := A4P.derelict(src, fac)
 			var y := A4P.linear_luma(d.albedo_color)
 			var band: Vector2 = A4P.CHORUS_HULK_BAND if fac == "chorus" else A4P.HULK_BAND   # R423: Chorus only, lower
-			if y < band.x - 1e-3 or y > band.y + 1e-3:
+			# issue 3095 (R556): the band's floor keeps a wreck readable on the dark board, so it fails; its ceiling is a look
+			# number judged by eye, so going over it prints a WARNING line with the value instead
+			if y < band.x - 1e-3:
 				worst = "luma %.3f from %s" % [y, str(c)]
+			elif y > band.y + 1e-3:
+				bright = "luma %.3f from %s over the %.3f ceiling" % [y, str(c), band.y]
 			var g := d.albedo_color
 			if fac == "deathless" and g.g > g.r * 1.15 and g.g > g.b * 1.15:
 				worst = "green %s" % str(g)
@@ -236,4 +241,6 @@ func _finishes() -> void:
 				worst = "the old shared soot"
 			if d.emission_enabled:
 				worst = "lights still on"
-		_report(worst == "", "%s derelicts stay in the dull band with their identity (%s)" % [fac, worst if worst != "" else "ok"])
+		if bright != "":
+			print("WARNING: %s derelict %s (a look guide, judge by eye)" % [fac, bright])
+		_report(worst == "", "%s derelicts stay over the band floor with their identity (%s)" % [fac, worst if worst != "" else "ok"])
