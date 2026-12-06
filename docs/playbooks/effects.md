@@ -185,7 +185,7 @@ One effect is one or two Codex runs (a rebake is the long step) plus one Ryan lo
 
 1. Issue 419: the up-to-date routes sheet, committed. 2. Issue 365: rebake every explosion by route B with the hot core, to
 the table. 3. Issue 370: the attach point service (after the hard point contract, issue 363). 4. Issue 366: deaths in three
-beats. 5. Shields: Ryan picked Rim and Gap (R246); issues 371 (rules) and 372 (look), smoke off shield hits in 815. 6. Trails,
+beats. 5. Shields: Ryan picked Rim and Gap (R246), replaced Dec 6 2026 by the clear cage (R554, issue 3061); issues 371 (rules) and 372 (look), smoke off shield hits in 815. 6. Trails,
 beams and flares: issue 367, then rounds 2 and 3 (800, 815). 7. Issue 362: every faction readable at the played camera.
 
 ## 9. Seat

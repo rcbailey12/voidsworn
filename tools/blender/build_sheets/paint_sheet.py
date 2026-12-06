@@ -178,7 +178,17 @@ if kw.get('cam170') == '1':
     # issue 642: the ship at the size the battle camera shows it (godot/render/camera_rig.gd fov 45 vertical; a4_shots.gd set cams:
     # distance 170, pitch 0.98, bow to screen right) on a 1920 x 1080 screen, the middle 640 x 360 of it, never scaled: a sandbox
     # preview of the pixel size, beside which the PC run's own CODE_cam170.jpg is the game's
-    Lw = float(sc.get('r209_length_world', 0) or 0) or 1.0; b_ = 0.98; dist = 170.0 / Lw
+    # issue 3057: the recipe model is length one and the game draws it at its drawn length (hull_table.gd size law: SHIP_K 1.6 up
+    # to the knee, the curve past it, two hexes for the top tier; read by board_size.py, never copied), not its class length, so
+    # the camera stands 170 / drawn length model units off. Before this it used the class length and showed every ship smaller.
+    sys.path.insert(0, HERE); import board_size
+    cls = ''
+    try:
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), 'recipe')); import gamedata
+        cls = str(gamedata.ship_attr(sc.get('r209_game_ship', ''), 'cls', default='') or '') if sc.get('r209_game_ship') else ''
+    except Exception as e: print('cam170: no class for the two-hex size (%s); size curve only' % e)
+    Lw = float(sc.get('r209_length_world', 0) or 0) or 1.0; Ld = board_size.drawn_length(Lw, cls); b_ = 0.98; dist = 170.0 / Ld
+    print('cam170: class length %.2f (%s) draws %.2f world units on the board; camera %.3f model units off' % (Lw, cls or 'no class', Ld, dist))
     c = bpy.data.cameras.new('cam170'); o2 = bpy.data.objects.new('cam170', c); sc.collection.objects.link(o2)
     # pitch b_ is measured from straight down, as camera_rig.gd's _cb (y = cos(_cb)): 0.98 rad is 34 degrees above the board
     # (issue 756 found sin and cos swapped here, which put this camera 56 degrees up; previews before Nov 15 used that)
