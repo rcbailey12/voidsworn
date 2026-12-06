@@ -90,11 +90,44 @@ function Invoke-NeonIndexGit($index, [string[]]$words) {
   if ($gitExit -ne 0) { throw "Git $($words[2]) failed while saving Neon work" }
   return $lines
 }
+function Get-NeonContentTrees($dir, $head, $scratch) {
+  # Byte-exact identity of a worktree's work (Artoo on PR 3090, 68673f23): the tree of the real staged index (read from a
+  # copy, so the real index is never written) and the tree of every working file that is not ignored.
+  $realIndex = @(Read-CleanupGit @('-C',$dir.FullName,'rev-parse','--path-format=absolute','--git-path','index'))
+  if ($gitExit -ne 0 -or $realIndex.Count -ne 1 -or -not (Test-Path -LiteralPath $realIndex[0] -PathType Leaf)) { throw 'worktree index could not be found' }
+  $staged = Join-Path $scratch "staged-$([guid]::NewGuid().ToString('N')).index"
+  [IO.File]::Copy($realIndex[0], $staged)
+  $stagedTree = @(Invoke-NeonIndexGit $staged @('-C',$dir.FullName,'write-tree'))[0]
+  $working = Join-Path $scratch "working-$([guid]::NewGuid().ToString('N')).index"
+  $null = Invoke-NeonIndexGit $working @('-C',$dir.FullName,'read-tree',$head)
+  $null = Invoke-NeonIndexGit $working @('-C',$dir.FullName,'-c','core.longpaths=true','add','-A','--','.')
+  $workingTree = @(Invoke-NeonIndexGit $working @('-C',$dir.FullName,'write-tree'))[0]
+  foreach ($tree in @($stagedTree, $workingTree)) { if ($tree -notmatch '\A[0-9a-f]{40,64}\z') { throw 'worktree content could not be read' } }
+  return [pscustomobject]@{ Staged = $stagedTree; Working = $workingTree }
+}
+function Save-NeonTreePatch($dir, $head, $tree, $file, $scratch) {
+  # A binary patch from HEAD to the tree, then a restore proof: applied to HEAD in a throwaway index it rebuilds that tree.
+  $headTree = @(Read-CleanupGit @('-C',$dir.FullName,'rev-parse',"$head^{tree}"))[0]
+  if ($gitExit -ne 0) { throw 'HEAD tree could not be read' }
+  if ($tree -ceq $headTree) { return 0L }
+  $null = Read-CleanupGit @('-C',$dir.FullName,'-c','diff.autoRefreshIndex=false','diff','--no-ext-diff','--no-textconv','--binary',
+    '--full-index','--no-color','--no-relative','--src-prefix=a/','--dst-prefix=b/',"--output=$file",$headTree,$tree,'--')
+  $saved = Get-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+  if ($gitExit -ne 0 -or -not $saved -or -not $saved.Length) { throw 'a change patch could not be written' }
+  $check = Join-Path $scratch "check-$([guid]::NewGuid().ToString('N')).index"
+  $null = Invoke-NeonIndexGit $check @('-C',$dir.FullName,'read-tree',$head)
+  $null = Invoke-NeonIndexGit $check @('-C',$dir.FullName,'apply','--cached',$file)
+  $restored = @(Invoke-NeonIndexGit $check @('-C',$dir.FullName,'write-tree'))[0]
+  if ($restored -cne $tree) { throw 'a saved change patch does not restore the same files' }
+  return $saved.Length
+}
 function Save-NeonWork($dir, $branch, $head, $tips, $unpushed, $status, $dryRun) {
-  # Issue 3076: unpushed commits as format-patch files and every changed or new (not ignored) file as one binary patch,
-  # each proven before the worktree may go. The branch ref also stays in the T3 clone after the worktree is removed.
+  # Issue 3076: unpushed commits as format-patch files; the staged versions (index.patch) and the working versions
+  # (worktree.patch, new files included, ignored ones not) as binary patches from HEAD, each proven to restore the exact
+  # tree. Returns the save folder and the trees, so the removal can check the same bytes are still there. The branch ref
+  # also stays in the T3 clone after the worktree is removed.
   $saves = Join-Path $root 'board/saved_neon_patches'
-  if ($dryRun) { return "$saves (dry run: not written)" }
+  if ($dryRun) { return [pscustomobject]@{ Path = "$saves (dry run: not written)"; Trees = $null } }
   $parent = [IO.Directory]::CreateDirectory($saves)
   Assert-PlainDirectory $parent
   $staging = [IO.Directory]::CreateDirectory((Join-Path $parent.FullName ".saving-$([guid]::NewGuid().ToString('N'))"))
@@ -112,23 +145,16 @@ function Save-NeonWork($dir, $branch, $head, $tips, $unpushed, $status, $dryRun)
       if ($gitExit -ne 0 -or "$($files.Count)" -cne "$($count[0])") { throw 'saved commit patches do not match the unpushed commits' }
       $commitCount = $files.Count
     }
-    $patchBytes = 0L
+    $trees = $null; $indexBytes = 0L; $workBytes = 0L
     if ($status.Count) {
-      $patch = Join-Path $staging.FullName 'worktree.patch'
-      $index = Join-Path $scratch 'save.index'
-      $null = Invoke-NeonIndexGit $index @('-C',$dir.FullName,'read-tree',$head)
-      $null = Invoke-NeonIndexGit $index @('-C',$dir.FullName,'-c','core.longpaths=true','add','-A','--','.')
-      $null = Invoke-NeonIndexGit $index @('-C',$dir.FullName,'-c','diff.autoRefreshIndex=false','diff','--cached','--no-ext-diff','--no-textconv',
-        '--binary','--full-index','--no-color','--no-relative','--src-prefix=a/','--dst-prefix=b/',"--output=$patch",$head,'--')
-      $saved = Get-Item -LiteralPath $patch -Force -ErrorAction SilentlyContinue
-      if (-not $saved -or -not $saved.Length) { throw 'changed files could not be saved' }
-      # Proof: the patch applies cleanly to HEAD in a second throwaway index.
-      $check = Join-Path $scratch 'check.index'
-      $null = Invoke-NeonIndexGit $check @('-C',$dir.FullName,'read-tree',$head)
-      $null = Invoke-NeonIndexGit $check @('-C',$dir.FullName,'apply','--cached','--check',$patch)
-      $patchBytes = $saved.Length
+      $trees = Get-NeonContentTrees $dir $head $scratch
+      $indexBytes = Save-NeonTreePatch $dir $head $trees.Staged (Join-Path $staging.FullName 'index.patch') $scratch
+      $workBytes = Save-NeonTreePatch $dir $head $trees.Working (Join-Path $staging.FullName 'worktree.patch') $scratch
     }
     Put (Join-Path $staging.FullName 'info.txt') ((@("worktree: $($dir.FullName)", "branch: $branch", "HEAD: $head",
+      "staged tree: $(if ($trees) { $trees.Staged } else { 'HEAD' })", "working tree: $(if ($trees) { $trees.Working } else { 'HEAD' })",
+      'restore: git checkout <HEAD>; git apply --index index.patch; then git diff --binary <staged tree> <working tree> | git apply',
+      "  (or: git apply worktree.patch on HEAD for the working versions alone)",
       "published tips: $($tips -join ' ')", "unpushed commits: $($unpushed -join ' ')", 'git status:') + @($status) +
       @("saved (UTC): $([DateTime]::UtcNow.ToString('o'))")) -join "`n")
     # One folder per distinct state: a later run that finds the same work reuses it.
@@ -141,17 +167,30 @@ function Save-NeonWork($dir, $branch, $head, $tips, $unpushed, $status, $dryRun)
       $key = [BitConverter]::ToString($sha.ComputeHash($utf8.GetBytes("$head`n$($hashes -join "`n")"))).Replace('-', '').Substring(0, 12).ToLowerInvariant()
     } finally { $sha.Dispose() }
     $final = Join-Path $parent.FullName "$($dir.Name)-$key"
-    if (Test-Path -LiteralPath $final) { return $final }
-    if (Cleanup-Paused) { throw 'PC pause is active' }
-    [IO.Directory]::Move($staging.FullName, $final)
-    Log "Neon work saved: $final ($commitCount commit patches, change patch $patchBytes bytes)"
-    return $final
+    if (-not (Test-Path -LiteralPath $final)) {
+      if (Cleanup-Paused) { throw 'PC pause is active' }
+      [IO.Directory]::Move($staging.FullName, $final)
+      Log "Neon work saved: $final ($commitCount commit patches, staged patch $indexBytes bytes, working patch $workBytes bytes)"
+    }
+    return [pscustomobject]@{ Path = $final; Trees = $trees }
   } finally {
     foreach ($leftover in @($staging.FullName, $scratch)) {
       if (Test-Path -LiteralPath $leftover) {
         try { Remove-Item -LiteralPath $leftover -Recurse -Force -ErrorAction Stop } catch { Log "Neon save scratch kept: $leftover" }
       }
     }
+  }
+}
+function Assert-NeonWorkUnchanged($dir, $head, $trees) {
+  # Immediately before a forced removal: the same staged and working bytes the save proved, not only the same status text.
+  if (-not $trees) { return }
+  $scratch = Join-Path $root "board/saved_neon_patches/.index-$([guid]::NewGuid().ToString('N'))"
+  $null = [IO.Directory]::CreateDirectory($scratch)
+  try {
+    $now = Get-NeonContentTrees $dir $head $scratch
+    if ($now.Staged -cne $trees.Staged -or $now.Working -cne $trees.Working) { throw 'worktree content changed after its save' }
+  } finally {
+    try { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction Stop } catch { Log "Neon save scratch kept: $scratch" }
   }
 }
 function Assert-NeonStillIdle($thread, $workspace, $db, $now) {
@@ -264,9 +303,10 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
           $statusWords = @('-C',$full,'status','--porcelain=v1','--untracked-files=all','--ignore-submodules=none')
           $status = @(Read-CleanupGit $statusWords)
           if ($gitExit -ne 0) { throw 'worktree status could not be read' }
-          $saved = ''
+          $saved = ''; $save = $null
           if ($unpushed.Count -or $status.Count) {
-            $saved = Save-NeonWork $dir $thread.branch $git.Head $publishedTips $unpushed $status $dryRun
+            $save = Save-NeonWork $dir $thread.branch $git.Head $publishedTips $unpushed $status $dryRun
+            $saved = $save.Path
             $active = $stats.WorktreeLatest
             if ($thread.lastMs) {
               $threadActive = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$thread.lastMs).UtcDateTime
@@ -287,6 +327,7 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
             Assert-NeonStillIdle $thread $workspace $db $now
             $again = @(Read-CleanupGit $statusWords)
             if ($gitExit -ne 0 -or ($again -join "`n") -cne ($status -join "`n")) { throw 'worktree changed during cleanup' }
+            if ($status.Count) { Assert-NeonWorkUnchanged $dir $git.Head $save.Trees }
             if (Cleanup-Paused) { throw 'PC pause is active' }
             # Issue 3076: T3 may stay open. The thread is idle in T3's own state (checked again just above) and no process
             # names the folder. A clean tree needs no force; a changed one goes only after its patch is saved and proven.

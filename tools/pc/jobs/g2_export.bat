@@ -43,6 +43,9 @@ set "CANDIDATE_EXPORT=%ROOT%export-candidate-%BUILD_ID%"
 set "BACKUP_EXPORT=%ROOT%export-previous-%BUILD_ID%"
 mkdir "%CANDIDATE_EXPORT%" >> "%LOG%" 2>&1
 if errorlevel 1 goto failed
+rem Issue 3076: a candidate kept as evidence (set G2_KEEP_ISSUE=<issue number>) gets a KEEP note, so no cleanup
+rem removes it while that issue is open. The redirect comes first so a final digit is never read as a handle.
+if defined G2_KEEP_ISSUE (>"%CANDIDATE_EXPORT%\KEEP_%G2_KEEP_ISSUE%.txt" echo held as evidence for issue #%G2_KEEP_ISSUE%)
 echo exporting >> "%LOG%"
 set "PC_GODOT_EXPORT_TEMPLATES=%TPL%"
 call "%TMO%" 1800 "%G%" --headless --path "%PROJ%" --export-release "Windows Desktop" "%CANDIDATE_EXPORT%\Voidsworn.exe" >> "%LOG%" 2>&1
