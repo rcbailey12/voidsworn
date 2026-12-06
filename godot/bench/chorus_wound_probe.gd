@@ -16,7 +16,8 @@ func _init():
 func _shot(name: String) -> void:
 	await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
-	root.get_viewport().get_texture().get_image().save_png(out + "/" + name + ".png")
+	preload("res://tools/picture_provenance.gd").save_png(root.get_viewport().get_texture().get_image(),
+		out + "/" + name + ".png", "cloud direction check")
 	print("saved ", name)
 
 func _run():
