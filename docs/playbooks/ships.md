@@ -106,7 +106,8 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    number under the decal rules, and dim mismatched salvaged slits on flank plates by `kits/hullbreakers/plating.py` (framed
    bevelled housing, dark recess, deep narrow lens, a brow plate; sizes, tilt and colour differ, some dead), placed once the
    whole ship stands and only where nothing covers them (`plating.place_slits`, at most `stack.SLITS['most']`, spaced apart),
-   each lens under the kit's brightness cap (`stack.SLITS` cap 0.32, refused above it), never a clean lit window cluster.
+   each lens about the kit's brightness guide (`stack.SLITS` cap 0.32; R555: a brighter tint builds with a warning line,
+   never refused), never a clean lit window cluster.
    Violet trophy paint is deep, never pastel lilac: held by `stack.VIOLET` (value cap 0.40, saturation floor 0.48, the pair
    scaled together).
    **The Glasswright finish** (R337, Ryan Nov 18 and 19 2026: "glass like, so almost reflective", restart CD5 from the concept;
@@ -114,10 +115,9 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    reflective champagne pearl ribbons (warm, never lilac grey: issue 1282), many and fine, each a bundle of strands with silver
    lines and a colour shift, over a core of emissive amber, violet and emerald stained-glass mosaic panels lit from behind (hot
    in the middle, dark at the lead edge), one colour per leaf as on I8_37 (`parts.MIX` 'blocks', R431; the Nov 21 marble read as pastel confetti in game); the pearl is the shell, built on every hull, strike craft included (Ryan Nov 24), with the kit's `hull.i8_field` and `hull.i8_shell` (the CD5 Ark's twelve fine pillowed ribbons spiralling round the body with crossing leaves that curl up, scaled to the hull; Ryan Nov 23: the white "more detailed and wrapping" like I8_37), in I8_37's warm white, not gold (`stack.LOOK` pearl) and the glass shows only in the seams and openings between
-   ribbons, as on I8_37: at most `stack.MOSAIC_MAX` (0.42) of the outside is bare glass from above or from the battle camera,
-   measured and enforced by the kit review (`hull.mosaic_share`; R431, Ryan Nov 23 2026: "the top is how we want it to look
-   ascross the board", after the Prism I15_11 showed about 0.77 glass; the old "ribbons cover under half" wording let it
-   through); a slender spindle, about 4 to 1; stones are cut and
+   ribbons, as on I8_37 (R431, Ryan Nov 23 2026: "the top is how we want it to look ascross the board"). The bare-glass
+   share is measured and printed by the kit review (`hull.mosaic_share`, `hull.mosaic_report`) as a report line only: the
+   old 0.42 cap (`stack.MOSAIC_MAX`) was removed by R555 (Ryan Dec 6 2026) for the blown-glass B "drawn cane" pick; a slender spindle, about 4 to 1; stones are cut and
    glowing, and optics are small glints, never domes (round 5 outside read, Nov 19). Judge each round at camera 170 beside the
    concept first. Never see-through: every intact-hull surface has transmission 0 and the interior shows only in the break-up.
    No wear. The bake marks it authored_look so the game keeps its values (R329). The game's rim back light skips Glasswright
@@ -628,8 +628,9 @@ we don't run into the issues of before with just empty looking husks". What he w
   the glow and the area light budget; the stack only picks the trim set per role (`interior_trim.py`: panels, flesh, bone,
   glass; albedo, ORM, normal, emission). Rooms
   differ by their modeled pieces, roughness and panel contrast, and a fixed per-zone shift of at most 15 percent, never by
-  colour coding. Shared budgets: every role but bone and glass at most 0.11 linear albedo (`WALL_MAX`), trim light at most
-  0.25 area weighted (`EMISSION_AREA_MAX`), and only the core keeps a constant light. The values match the 1741 breach interior
+  colour coding. Shared guides (R555: look numbers, a warning line on the sheet over them, never a fail): every role but
+  bone and glass about 0.11 linear albedo (`WALL_MAX`), trim light about 0.25 area weighted (`EMISSION_AREA_MAX`; a trim's
+  strength is fitted under it unless its strip or glow sets `area_fit` False); only the core keeps a constant light. The values match the 1741 breach interior
   (faction_looks.json `wound`). Chorus bone is dry ochre-ivory with no glow and its tissue deep wet crimson-umber with a few
   dim olive-amber pores (Ryan, Nov 22, insides only; the hull keeps its olive hide); the Directorate is cool brushed steel-slate
   with blue strips. Stage 7 writes one `<CODE>_inside_<style>_<key>_*` set per trim style, records each interior map's
