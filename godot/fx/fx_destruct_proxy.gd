@@ -59,6 +59,9 @@ static func wants(tris: int) -> bool:
 # and the kept overlay copies go before the RenderingServer does.
 static func clear_static() -> void:
 	_mutex.lock()
+	for c in [_cache, _cut_cache]:
+		for entry in (c as Dictionary).values():
+			_drop(entry)
 	_cache.clear()
 	_order.clear()
 	_cut_cache.clear()
@@ -129,6 +132,7 @@ class Stand extends RefCounted:
 	var xf := Transform3D()                  # the pose it was built in (ship frame from the mesh's own frame)
 	var rmax := 0.0                          # the farthest vertex from the mesh's own origin
 	var span := 0.0                          # the surface's size (bounding box diagonal)
+	var live := true                         # still in a cache: false once evicted, so late copies are not kept (lifted())
 
 
 # The stand-in for one prepared surface (positions P in the ship's frame, indices idx, the surface's own normals). Keyed
@@ -211,11 +215,12 @@ static func _get_or_build(cache: Dictionary, order: Array, cap: int, key: Array,
 	return null
 
 
-# A cache entry leaves: its kept overlay copies leave the session's budget (under the lock).
+# A cache entry leaves: its kept overlay copies leave the session's budget, and it keeps no new ones (under the lock).
 static func _drop(entry: Array) -> void:
 	var st: Stand = entry[0]
 	if st == null:
 		return
+	st.live = false   # a worker still holding it gets its copies but keeps and charges none (Artoo, PR 3093)
 	for soup in st.soup.values():
 		_soup_verts -= (soup[0] as PackedVector3Array).size()
 	st.soup.clear()
@@ -546,7 +551,7 @@ static func lifted(st: Stand, l: int, P: PackedVector3Array, idx: PackedInt32Arr
 	var out := [pos, nrm]
 	_mutex.lock()
 	# past the session's budget a patch's copy is made each time instead of kept (the same result, a little slower)
-	if not st.soup.has(key) and _soup_verts + pos.size() <= SOUP_MAX:
+	if st.live and not st.soup.has(key) and _soup_verts + pos.size() <= SOUP_MAX:
 		st.soup[key] = out
 		_soup_verts += pos.size()
 	_mutex.unlock()

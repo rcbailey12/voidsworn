@@ -33,6 +33,7 @@ func _run() -> void:
 	for authored in [true, false]:
 		await _case(authored)
 	_two_ships()
+	_evicted()
 	PROXY.enabled_override = -1
 	PROXY.serial = false
 	PROXY.lanes_override = -1
@@ -43,6 +44,29 @@ func _run() -> void:
 		return
 	print("destruct_proxy_3080_check PASS")
 	quit()
+
+
+# A worker still holding a stand-in after it was evicted gets its overlay copy, but keeps and charges none (Artoo, PR 3093).
+func _evicted() -> void:
+	PROXY.clear_session()
+	var sm := SphereMesh.new()
+	var arr: Array = sm.get_mesh_arrays()
+	var P: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	var N: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var st = PROXY._get_or_build(PROXY._cache, PROXY._order, PROXY.CACHE_MAX, ["t3080", 0], P, idx, N, Basis(), null)
+	var v0: int = PROXY._soup_verts
+	var live: Array = PROXY.lifted(st, 0, P, idx, N, Basis(), 0.01)
+	_ok(PROXY._soup_verts == v0 + (live[0] as PackedVector3Array).size() and st.soup.size() == 1, "a cached stand-in keeps its overlay copy and charges it")
+	var one := PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+	var tri := PackedInt32Array([0, 1, 2])
+	for k in PROXY.CACHE_MAX:
+		PROXY._get_or_build(PROXY._cache, PROXY._order, PROXY.CACHE_MAX, ["t3080", k + 1], one, tri, PackedVector3Array(), Basis(), null)
+	_ok(not PROXY._cache.has(["t3080", 0]) and not st.live and PROXY._soup_verts == v0, "eviction drops it and gives its copies back to the budget")
+	var late: Array = PROXY.lifted(st, 1, P, idx, N, Basis(), 0.01)
+	_ok(not (late[0] as PackedVector3Array).is_empty(), "a worker holding the evicted stand-in still gets its patch")
+	_ok(PROXY._soup_verts == v0 and st.soup.is_empty(), "and the evicted stand-in keeps and charges nothing (budget %d, start %d)" % [PROXY._soup_verts, v0])
+	PROXY.clear_session()
 
 
 # Two ships of one hull: the mesh sits off-centre and turned in each ship, and the second ship is far away and turned,
