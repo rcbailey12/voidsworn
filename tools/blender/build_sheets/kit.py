@@ -1316,5 +1316,3 @@ class Kit:
 
     def open_item(self, what):
         self.tbd.append(what)
-
-# TEMPORARY issue 3050 planted case: a text-only edit, the A16 model bytes do not move (reverted before merge)
