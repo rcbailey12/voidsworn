@@ -14,7 +14,8 @@ extends RefCounted
 const LEAF := 64            # triangles per patch
 const GROUP := 32           # patches per group
 const MIN_TRIS := 20000     # surfaces at least this dense use the stand-in
-const CACHE_MAX := 24       # surfaces kept for the session (one per hull surface and pose)
+const CACHE_MAX := 24       # wound stand-ins kept for the session (one per hull surface), least recently used goes first
+const CUT_MAX := 4          # death-cut stand-ins kept apart from them (a wounded hull's cut rarely repeats; Duet, PR 3093)
 const SOUP_MAX := 3000000   # lifted overlay vertices kept for the session across every stand-in (about 72 MB)
 
 # patch flags
@@ -28,11 +29,14 @@ const O_IN := 2
 
 static var enabled_override := -1   # probes and checks: 1 on, 0 off, -1 the default (on unless VS_DESTRUCT_PROXY=0)
 static var _cache := {}
-static var _order: Array = []
+static var _order: Array = []       # _cache keys, least recently used first
+static var _cut_cache := {}
+static var _cut_order: Array = []
 static var _mutex := Mutex.new()     # guards the maps below, never held through a build
 static var _building := {}          # key -> Mutex its builder holds until the stand-in is in _cache
 static var _spread := PackedInt64Array()
 static var builds := 0              # stand-ins built this session (checks read it)
+static var last_slack := 0.0        # the last stand_for's slack (checks read it)
 static var _soup_verts := 0
 static var serial := false          # checks: run the wound pass's slices one after another on the calling thread
 # The wound pass's slices go to free lanes only when asked (VS_DESTRUCT_LANES=1, or lanes_override 1): on a 4-core cloud
@@ -57,6 +61,8 @@ static func clear_static() -> void:
 	_mutex.lock()
 	_cache.clear()
 	_order.clear()
+	_cut_cache.clear()
+	_cut_order.clear()
 	_building.clear()
 	_soup_verts = 0
 	_mutex.unlock()
@@ -119,30 +125,58 @@ class Stand extends RefCounted:
 	var group_cen := PackedVector3Array()
 	var group_rad := PackedFloat32Array()
 	var build_ms := 0
-	var soup := {}                           # Vector2i(patch, lift) -> [lifted positions, normals] (lifted())
+	var soup := {}                           # [patch, lift, pose] -> [lifted positions, normals] (lifted())
+	var xf := Transform3D()                  # the pose it was built in (ship frame from the mesh's own frame)
+	var rmax := 0.0                          # the farthest vertex from the mesh's own origin
+	var span := 0.0                          # the surface's size (bounding box diagonal)
 
 
 # The stand-in for one prepared surface (positions P in the ship's frame, indices idx, the surface's own normals). Keyed
-# by the source mesh, surface and pose, so every ship of a hull shares one.
+# by the source mesh and surface, so every ship of a hull shares one (Duet, PR 3093: the pose differs between ships by
+# float rounding). sd["stand_slack"] is how far this ship's positions can sit from the stand-in's: gather() widens every
+# bound by it, so the answer stays exact. A pose further off than a rounding error gets a stand-in of its own.
+# Null when the build failed: the caller takes the plain path.
 static func stand_for(sd: Dictionary, P: PackedVector3Array, idx: PackedInt32Array) -> Stand:
 	var mesh = sd.get("mesh")
-	var key := [mesh.get_instance_id() if mesh is Object else 0, int(sd.get("si", 0)), sd.get("xf", Transform3D()), P.size(), idx.size()]
+	var xf: Transform3D = sd.get("xf", Transform3D())
+	var key: Array = [mesh.get_instance_id() if mesh is Object else 0, int(sd.get("si", 0)), P.size(), idx.size()]
 	var arr: Array = sd["arrays"]
 	var N := PackedVector3Array()
 	if arr[Mesh.ARRAY_NORMAL] != null:
 		N = arr[Mesh.ARRAY_NORMAL]
-	var nb := (sd.get("xf", Transform3D()) as Transform3D).basis.inverse().transposed()
-	return _get_or_build(key, P, idx, N, nb, mesh)
+	var nb := xf.basis.inverse().transposed()
+	var st := _get_or_build(_cache, _order, CACHE_MAX, key, P, idx, N, nb, mesh, xf)
+	var slack := slack_for(st, xf) if st != null else 0.0
+	if st != null and slack > st.span * 1e-3:
+		key.append(xf)   # a real second pose of the same mesh (a moving part): its own stand-in, exact
+		st = _get_or_build(_cache, _order, CACHE_MAX, key, P, idx, N, nb, mesh, xf)
+		slack = 0.0
+	sd["stand_slack"] = slack
+	last_slack = slack
+	return st
 
 
-# The session's stand-in for key, built from (P, idx, N, nb) when missing. Only builds of the same key wait for each
-# other (two ships of one hull wounded together share the first build); a different hull's build never waits on this one
-# (Artoo, PR 3093). holder: the object whose life the entry follows (the source mesh), or null to keep it for the session.
-static func _get_or_build(key: Array, P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3Array, nb: Basis, holder) -> Stand:
+# How far a vertex placed by pose xf can sit from where the stand-in's own pose put it: the origin's move plus the farthest
+# vertex times each basis column's change, and a float rounding margin. 0 for the very pose it was built in.
+static func slack_for(st: Stand, xf: Transform3D) -> float:
+	if xf == st.xf:
+		return 0.0
+	var db: float = (xf.basis.x - st.xf.basis.x).length() + (xf.basis.y - st.xf.basis.y).length() + (xf.basis.z - st.xf.basis.z).length()
+	return (xf.origin - st.xf.origin).length() + st.rmax * db + st.span * 1e-5
+
+
+# The stand-in for key in one cache, built from (P, idx, N, nb) when missing, and moved to the cache's recent end when used.
+# Only builds of the same key wait for each other (two ships of one hull wounded together share the first build); a
+# different hull's build never waits on this one (Artoo, PR 3093). holder: the object whose life the entry follows (the
+# source mesh), or null to keep it for the session. Null when the build failed (no waiter hangs on it).
+static func _get_or_build(cache: Dictionary, order: Array, cap: int, key: Array, P: PackedVector3Array, idx: PackedInt32Array,
+		N: PackedVector3Array, nb: Basis, holder, xf := Transform3D()) -> Stand:
 	while true:
 		_mutex.lock()
-		var got = _cache.get(key)
+		var got = cache.get(key)
 		if got != null and (got[1] as WeakRef).get_ref() != null:
+			order.erase(key)
+			order.append(key)
 			_mutex.unlock()
 			return got[0]
 		var busy = _building.get(key)
@@ -151,39 +185,48 @@ static func _get_or_build(key: Array, P: PackedVector3Array, idx: PackedInt32Arr
 			mine.lock()
 			_building[key] = mine
 			_mutex.unlock()
-			var st := build(P, idx, N, nb)
+			var st := build(P, idx, N, nb, xf)
 			_mutex.lock()
-			_cache[key] = [st, weakref(holder) if holder is Object else weakref(st)]
-			_order.erase(key)
-			_order.append(key)
 			_building.erase(key)
-			builds += 1
-			_trim()
+			if st != null:
+				if cache.has(key):
+					_drop(cache[key])   # its mesh was freed: the old one's kept overlays leave the budget
+				cache[key] = [st, weakref(holder) if holder is Object else weakref(st)]
+				order.erase(key)
+				order.append(key)
+				builds += 1
+				while order.size() > cap:
+					var old_key = order.pop_front()
+					var old = cache.get(old_key)
+					cache.erase(old_key)
+					if old != null:
+						_drop(old)
 			_mutex.unlock()
 			mine.unlock()
 			return st
 		_mutex.unlock()
-		# another thread is building this same stand-in: wait for it, then read it from the cache
+		# another thread is building this same stand-in: wait for it, then read it from the cache (or build it, if that failed)
 		(busy as Mutex).lock()
 		(busy as Mutex).unlock()
 	return null
 
 
-# Drop the oldest stand-ins past CACHE_MAX, and their kept overlay copies from the budget (under the lock).
-static func _trim() -> void:
-	while _order.size() > CACHE_MAX:
-		var key = _order.pop_front()
-		var old = _cache.get(key)
-		_cache.erase(key)
-		if old == null:
-			continue
-		for soup in (old[0] as Stand).soup.values():
-			_soup_verts -= (soup[0] as PackedVector3Array).size()
+# A cache entry leaves: its kept overlay copies leave the session's budget (under the lock).
+static func _drop(entry: Array) -> void:
+	var st: Stand = entry[0]
+	if st == null:
+		return
+	for soup in st.soup.values():
+		_soup_verts -= (soup[0] as PackedVector3Array).size()
+	st.soup.clear()
 
 
 static func _morton_table() -> PackedInt64Array:
+	_mutex.lock()   # built once, by whichever build comes first (Duet, PR 3093: two workers could both write it)
 	if _spread.size() == 1024:
-		return _spread
+		var have := _spread
+		_mutex.unlock()
+		return have
 	var t := PackedInt64Array()
 	t.resize(1024)
 	for v in 1024:
@@ -193,14 +236,16 @@ static func _morton_table() -> PackedInt64Array:
 				o |= 1 << (b * 3)
 		t[v] = o
 	_spread = t
+	_mutex.unlock()
 	return t
 
 
-static func build(P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3Array, nb: Basis) -> Stand:
+static func build(P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3Array, nb: Basis, xf := Transform3D()) -> Stand:
 	var t_ms := Time.get_ticks_msec()
 	var st := Stand.new()
 	var nt := idx.size() / 3
 	st.tris = nt
+	st.xf = xf
 	if nt == 0:
 		return st
 	var spread := _morton_table()
@@ -210,6 +255,10 @@ static func build(P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3
 		lo = lo.min(p)
 		hi = hi.max(p)
 	var span := (hi - lo).max(Vector3.ONE * 1e-6)
+	st.span = span.length()
+	var inv := xf.affine_inverse()
+	for p in P:
+		st.rmax = maxf(st.rmax, (inv * p).length())
 	var sc := Vector3(1023.0, 1023.0, 1023.0) / span
 	var codes := PackedInt64Array()
 	codes.resize(nt)
@@ -346,7 +395,9 @@ static func _overlay_whole(E, cen: Vector3, rad: float, axis: Vector3, cmin: flo
 # The stand-in's answer for one rebuild: the candidate triangles (patch by patch), for each the index of its patch's
 # mark list (tl) and its flags (tf), and per list the marks (lists), their indices in ents (maps) and the overlay
 # relation of each (lin). List 0 is every mark, for triangles the refinement adds.
-static func gather(st: Stand, ents: Array, tess_min: float) -> Dictionary:
+# slack: how far this ship's positions can sit from the stand-in's (stand_for); every bound widens by it, and the
+# whole-patch overlay answer for marks that gate by normal is not taken (the normals may have turned a hair).
+static func gather(st: Stand, ents: Array, tess_min: float, slack := 0.0) -> Dictionary:
 	var ne := ents.size()
 	# the shortest edge any mark asks for (as in fx_breach._refine): a patch with no longer edge never splits
 	var lmin := 1e9
@@ -378,7 +429,7 @@ static func gather(st: Stand, ents: Array, tess_min: float) -> Dictionary:
 	for g in st.ngroup:
 		gents.clear()
 		var gc := st.group_cen[g]
-		var gr := st.group_rad[g]
+		var gr := st.group_rad[g] + slack
 		for ei in ne:
 			var r: float = (reach[ei] as PackedFloat32Array)[0] + gr
 			if gc.distance_squared_to(cs[ei]) <= r * r:
@@ -388,7 +439,9 @@ static func gather(st: Stand, ents: Array, tess_min: float) -> Dictionary:
 		var l1 := mini((g + 1) * GROUP, st.nleaf)
 		for l in range(g * GROUP, l1):
 			var lc := st.leaf_cen[l]
-			var lr := st.leaf_rad[l]
+			var lr := st.leaf_rad[l] + slack
+			var le := sqrt(st.leaf_e2[l]) + 2.0 * slack
+			var lcos: float = st.leaf_cos[l] if slack == 0.0 else -2.0
 			var sub: Array = []
 			var map := PackedInt32Array()
 			var rel := PackedByteArray()
@@ -405,14 +458,14 @@ static func gather(st: Stand, ents: Array, tess_min: float) -> Dictionary:
 					fl |= F_NEAR
 				if E.has_cut() and d <= rr[2] + lr:
 					fl |= F_CUT
-				if E.tess > 0.0 and d <= rr[4] + lr and st.leaf_e2[l] > lmin2:
+				if E.tess > 0.0 and d <= rr[4] + lr and le * le > lmin2:
 					fl |= F_REFINE
 				var o := O_OUT
 				if E.ov > 0.0 and d <= rr[3] + lr:
 					o = O_PART
 					# the whole-patch answer only where nothing moves the skin (the gate reads the moved normals there)
 					# and the patch sits inside the exact pass's own reach test (centre within ov + hl)
-					if d + lr <= E.ov + E.hl and _overlay_whole(E, lc, lr, st.leaf_axis[l], st.leaf_cos[l]):
+					if d + lr <= E.ov + E.hl and _overlay_whole(E, lc, lr, st.leaf_axis[l], lcos):
 						o = O_IN
 				rel.append(o)
 			if sub.is_empty():
@@ -450,8 +503,8 @@ static func gather(st: Stand, ents: Array, tess_min: float) -> Dictionary:
 # the way fx_breach._otri winds it. Kept on the stand-in for the session (the same patches sit under every rebuild's
 # halos), so a whole-patch overlay is two array appends.
 static func lifted(st: Stand, l: int, P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3Array, nb: Basis,
-		ovl: float) -> Array:
-	var key := Vector2i(l, int(round(ovl * 1e7)))
+		ovl: float, pose := Transform3D()) -> Array:
+	var key := [l, int(round(ovl * 1e7)), pose]   # per exact pose: ships sharing a stand-in keep their own copies
 	_mutex.lock()
 	var got = st.soup.get(key)
 	_mutex.unlock()
@@ -503,10 +556,12 @@ static func lifted(st: Stand, l: int, P: PackedVector3Array, idx: PackedInt32Arr
 # ---------------------------------------------------------------- the death cut
 
 # The stand-in for a cut's own arrays (positions already in the ship's frame), keyed by their content: an unwounded hull
-# shares one stand-in across every cut of the session (PR 3049 keeps the cuts themselves). No normals: the cut needs none.
+# shares one stand-in across every cut of the session (PR 3049 keeps the cuts themselves). A wounded hull's cut builds its
+# own (still cheaper than the per-triangle plan on a dense hull), kept in a small cache of its own so it never pushes the
+# wound stand-ins out (Duet, PR 3093). No normals: the cut needs none.
 static func stand_for_arrays(vl: PackedVector3Array, idx: PackedInt32Array) -> Stand:
 	var key := ["cut", hash(vl), hash(idx), vl.size(), idx.size()]
-	return _get_or_build(key, vl, idx, PackedVector3Array(), Basis(), null)
+	return _get_or_build(_cut_cache, _cut_order, CUT_MAX, key, vl, idx, PackedVector3Array(), Basis(), null)
 
 
 # Each triangle's piece where the plan cannot change across its whole patch (the piece at the patch's centre), else -1:
@@ -516,6 +571,8 @@ static func plan_pieces(vl: PackedVector3Array, idx: PackedInt32Array, plan: Dic
 	if plan.is_empty() or not wants(idx.size() / 3):
 		return out
 	var st := stand_for_arrays(vl, idx)
+	if st == null:
+		return out
 	out.resize(st.tris)
 	out.fill(-1)
 	for l in st.nleaf:

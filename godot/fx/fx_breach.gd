@@ -1062,7 +1062,9 @@ static func _prepare_surface(sd: Dictionary, cell: float) -> void:
 		sd["P"] = P
 		sd["idx"] = idx
 		sd["stand"] = PROXY.stand_for(sd, P, idx)
-		return
+		if sd["stand"] != null:
+			return
+		sd.erase("stand")
 	# Every triangle goes into each cell its box overlaps, up to 64 cells. Larger plates go in the always-check list:
 	# a plate's centroid can be cells away from a mark that still touches the plate (r4, r13).
 	var grid := {}
@@ -1115,7 +1117,7 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 	var still := PackedInt32Array()
 	var stand = sd.get("stand")
 	if stand != null:
-		var g: Dictionary = PROXY.gather(stand, ents, tess_min)
+		var g: Dictionary = PROXY.gather(stand, ents, tess_min, float(sd.get("stand_slack", 0.0)))
 		still = g["still"]
 		cand = g["cand"]
 		rcand = g["rcand"]
@@ -1173,7 +1175,7 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 			tl[t] = 0
 	t_us = PROXY.lap(prof, "gather", t_us)
 	if not still.is_empty():
-		_still_overlays(stand, still, lists, maps, lin, parts, P, idx, N, xf.basis.inverse().transposed(), ovl)
+		_still_overlays(stand, still, lists, maps, lin, parts, P, idx, N, xf.basis.inverse().transposed(), ovl, xf)
 	t_us = PROXY.lap(prof, "still", t_us)
 	if cand.is_empty():
 		return null
@@ -1534,7 +1536,7 @@ static func _tris_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
 # Issue 3080: the overlay skins over the stand-in's still patches (no mark moves or cuts them), patch by patch: a patch
 # wholly under a mark's overlay takes its lifted copy at once; one partly under it tests each triangle as _surface does.
 static func _still_overlays(stand, still: PackedInt32Array, lists: Array, maps: Array, lin: Array, parts: Array,
-		P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3Array, nb: Basis, ovl: float) -> void:
+		P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3Array, nb: Basis, ovl: float, pose := Transform3D()) -> void:
 	var has_n := N.size() == P.size()
 	for k in range(0, still.size(), 2):
 		var l := still[k]
@@ -1549,7 +1551,7 @@ static func _still_overlays(stand, still: PackedInt32Array, lists: Array, maps: 
 			var pt: Part = parts[lmap[lj]]
 			var col := Color(float(Em.style) / 32.0, 0, 0, 1)
 			if rel[lj] == PROXY.O_IN:
-				var soup: Array = PROXY.lifted(stand, l, P, idx, N, nb, ovl)
+				var soup: Array = PROXY.lifted(stand, l, P, idx, N, nb, ovl, pose)
 				var cnt := (soup[0] as PackedVector3Array).size()
 				pt.opos.append_array(soup[0])
 				pt.onrm.append_array(soup[1])

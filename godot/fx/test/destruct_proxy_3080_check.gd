@@ -2,8 +2,9 @@ extends SceneTree
 ## Refs #3080 (Bet D). The destruct stand-in must not change what the player sees: on a dense synthetic hull (with kit
 ## plates, authored and plain), the wound rebuild draws the same triangles (positions, faces, normals, colours, the
 ## marks' data, cut lips and caps: bench/destruct_canon.gd) with the stand-in off and on, and with the wound pass in lane
-## slices or serial; the death cut gives the same pieces triangle for triangle; and the stand-in is built once per
-## surface and reused by the next rebuild of the session.
+## slices or serial; the death cut gives the same pieces triangle for triangle; the stand-in is built once per
+## surface and reused by the next rebuild of the session; and a second ship of the same hull, placed and turned elsewhere,
+## reuses the first ship's stand-in and still draws exactly what it draws without it (Duet, PR 3093).
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const PROXY := preload("res://fx/fx_destruct_proxy.gd")
@@ -31,6 +32,7 @@ func _run() -> void:
 	root.add_child(world)
 	for authored in [true, false]:
 		await _case(authored)
+	_two_ships()
 	PROXY.enabled_override = -1
 	PROXY.serial = false
 	PROXY.lanes_override = -1
@@ -41,6 +43,36 @@ func _run() -> void:
 		return
 	print("destruct_proxy_3080_check PASS")
 	quit()
+
+
+# Two ships of one hull: the mesh sits off-centre and turned in each ship, and the second ship is far away and turned,
+# so its pose differs from the first by float rounding only.
+func _two_ships() -> void:
+	PROXY.lanes_override = -1
+	PROXY.serial = false
+	var local := Transform3D(Basis(Vector3(0.2, 1, 0).normalized(), 0.37), Vector3(0.31, 0.07, -0.13))
+	var a: Array = CANON.synthetic_ship(world, 192, true, true, "ithar", null, "P", Vector3.ZERO, null, 0.0, local)
+	var mesh: Mesh = (a[2] as MeshInstance3D).mesh
+	var b: Array = CANON.synthetic_ship(world, 192, true, true, "ithar", null, "P", Vector3(731.7, -12.3, 419.9), mesh, 2.2, local)
+	PROXY.enabled_override = 1
+	PROXY.clear_session()
+	var ents_a: Array = CANON.ents(a[0], a[1])
+	a[1]._orig = []
+	CANON.rebuild(a[1], ents_a)
+	var built := PROXY.builds
+	var ents_b: Array = CANON.ents(b[0], b[1])
+	b[1]._orig = []
+	var on: Dictionary = CANON.wound_canon(CANON.rebuild(b[1], ents_b), b[1].hull.L)
+	var slack: float = PROXY.last_slack
+	_ok(PROXY.builds == built, "two ships of one hull share one stand-in (built %d, after the second ship %d; slack %s)" % [built, PROXY.builds, str(slack)])
+	PROXY.enabled_override = 0
+	b[1]._orig = []
+	var off: Dictionary = CANON.wound_canon(CANON.rebuild(b[1], ents_b), b[1].hull.L)
+	var d: Dictionary = CANON.diff(off, on)
+	_ok(d.is_empty(), "the second ship draws the same wound on the shared stand-in as without it %s" % str(d))
+	PROXY.enabled_override = -1
+	a[0].queue_free()
+	b[0].queue_free()
 
 
 func _case(authored: bool) -> void:

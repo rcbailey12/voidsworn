@@ -64,15 +64,19 @@ static func dense_mesh(segs: int, plates := false) -> ArrayMesh:
 	return am
 
 
-# The synthetic dense ship "P" on a fresh fx under world; returns [fx, ship].
+# The synthetic dense ship "P" on a fresh fx under world; returns [fx, ship, its MeshInstance3D].
 # fx_in: add the ship to this running fx (id at pos) instead of a fresh manual one.
+# mesh_in: share this mesh (two ships of one hull); yaw turns the ship about its up axis; local: the mesh's own place in
+# the ship.
 static func synthetic_ship(world: Node3D, segs: int, plates: bool, authored: bool, faction := "ithar", fx_in = null, id := "P",
-		pos := Vector3.ZERO) -> Array:
+		pos := Vector3.ZERO, mesh_in: Mesh = null, yaw := 0.0, local := Transform3D()) -> Array:
 	var body := Node3D.new()
 	world.add_child(body)
 	body.position = pos
+	body.rotation.y = yaw
 	var mi := MeshInstance3D.new()
-	mi.mesh = dense_mesh(segs, plates)
+	mi.mesh = mesh_in if mesh_in != null else dense_mesh(segs, plates)
+	mi.transform = local
 	body.add_child(mi)
 	var fx = fx_in
 	if fx == null:
@@ -90,7 +94,7 @@ static func synthetic_ship(world: Node3D, segs: int, plates: bool, authored: boo
 		var x := (i - 1) * 7.0
 		s._anchors["a%d" % i] = {"p": Vector3(x, 2.5, 0), "n": Vector3.UP, "t": {}}
 		s._anchors["b%d" % i] = {"p": Vector3(x + 2.0, 2.3, 1.2), "n": Vector3(0, 0.9, 0.3).normalized(), "t": {}}
-	return [fx, s]
+	return [fx, s, mi]
 
 
 # An installed A4 hull (gen = the installed godot/gen) as ship "P" on a fresh fx; [] when it cannot load.
