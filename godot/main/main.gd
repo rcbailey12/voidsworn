@@ -856,6 +856,8 @@ func quick_battle() -> void:
 	if player_launch(): keys["battle_aa"] = str(settings.get("battle_aa", "default"))   # issue 1780: jobs keep the default
 	if LoadClock.quick_seed > 0:
 		keys["seed"] = str(LoadClock.quick_seed)   # issue 3010: the timing drive's fixed battle (never set in play)
+	for k in LoadClock.quick_extra:
+		keys[k] = LoadClock.quick_extra[k]   # issue 3055: the drive's combat proof (faction, map, encounter, sky)
 	var b = _battle_node(keys)
 	b.external = true
 	_enter_battle(b)

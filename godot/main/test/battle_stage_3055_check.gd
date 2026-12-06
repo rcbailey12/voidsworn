@@ -101,6 +101,11 @@ func _run() -> void:
 			_check(StageIn._key_alive(String(key), true), "battle %d: stager key of a freed object kept: %s" % [k, key])
 		seen_after_reset.append(b.stage.seen_count())
 		_check((b.gfx.ships as Dictionary).is_empty() and (b.gfx.wrecks as Array).is_empty(), "battle %d: no ship or wreck left in the effects" % k)
+		for key in b.gfx._dstate_base:
+			_check(b.gfx.dstate.has(key) and typeof(b.gfx.dstate[key]) == typeof(b.gfx._dstate_base[key]) \
+				and (not (b.gfx.dstate[key] is Array) or (b.gfx.dstate[key] as Array).is_empty()),
+				"battle %d: the effects' %s table is back as setup made it" % [k, key])
+		_check((b.gfx._dstate_base as Dictionary).has("wrecks"), "the effects' setup made a wrecks table (the next break-up appends to it)")
 		_check(b.gfx.get_child_count() <= fx_kids + 64, "battle %d: the effects hold only their pools, lights and stock (%d children, %d at setup)" % [k, b.gfx.get_child_count(), fx_kids])
 		_check(b.world == null and (b.views as Dictionary).is_empty() and b.api == null, "battle %d: no world, ship view or rules left" % k)
 		# the WorldEnvironment is out of the tree while the stage is parked
@@ -120,8 +125,17 @@ func _run() -> void:
 		_check(int(seen_after_reset[-1]) <= int(seen_after_reset[1]), "the first-draw stager's keys do not grow battle over battle (%s)" % str(seen_after_reset))
 	if nodes_after_reset.size() >= 3:
 		_check(int(nodes_after_reset[-1]) <= int(nodes_after_reset[1]), "the node count does not grow battle over battle (%s)" % str(nodes_after_reset))
+	# Neon on pc-out-3055r1: the quit frees a parked stage; its WorldEnvironment, held out of the tree, must go with it
+	b.park_stage()
+	var parked_env: Node = b._world_environment
+	_check(is_instance_valid(parked_env) and parked_env.get_parent() == null, "the parked stage holds its WorldEnvironment out of the tree")
+	var orphans_parked := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
 	b.queue_free()
 	await process_frame
+	await process_frame
+	_check(not is_instance_valid(parked_env), "freeing a parked stage frees its WorldEnvironment (no exit leak)")
+	var orphans_after := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	_check(orphans_after < orphans_parked, "no orphan left by the freed stage (%d parked, %d after)" % [orphans_parked, orphans_after])
 	var tw := Time.get_ticks_msec()
 	while (FX.retired_count() > 0 or SV.retired_build_count() > 0) and Time.get_ticks_msec() - tw < 20000:
 		await process_frame

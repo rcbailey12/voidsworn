@@ -3,6 +3,8 @@ extends Node
 # when VS_LOAD_CLOCK_DRIVE is set (tools/pc/jobs/OPUS3010_LOAD_CLOCK.bat); the player's game never has it.
 #   quick:N   press the title's Quick battle N times, every one the same battle (seed VS_LOAD_CLOCK_QUICK_SEED, default
 #             1001); each battle quits to the title once it takes its first order
+#   combat    issue 3055: three Quick battles, A then B then A (another faction, map and sky in B), each fought by the AI
+#             on both sides with pictures at its start, first hit, a breach, the first death and its wreck smoke
 #   campaign  New run (campaign seed VS_LOAD_CLOCK_SEED, default 31), the regular campaign choices to the map, Jump to the
 #             first battle, skip any skill-target pick, and quit once it takes its first order
 # It never gives an order. The game closes when the drive ends; any failure prints [loadclock] FAIL and exits 1.
@@ -27,10 +29,12 @@ func start(game: Node) -> void:
 		LoadClock.quick_seed = int(qs) if qs.is_valid_int() and int(qs) > 0 else 1001
 		print("[loadclock] Quick battle seed %d" % LoadClock.quick_seed)
 		await _quick(maxi(1, int(spec.get_slice(":", 1)) if spec.contains(":") else 4))
+	elif spec == "combat":
+		await _combat()
 	elif spec == "campaign":
 		await _campaign()
 	else:
-		_fail("unknown VS_LOAD_CLOCK_DRIVE %s (quick:N or campaign)" % spec)
+		_fail("unknown VS_LOAD_CLOCK_DRIVE %s (quick:N, combat or campaign)" % spec)
 		return
 	if not main.quitting:
 		print("[loadclock] drive done: %d battles timed" % LoadClock.count)
@@ -155,15 +159,22 @@ func _campaign() -> void:
 # on the kept stage can be compared for anything one battle leaves on the next. Windowed only; after the first order.
 func _stage_shots(b: Node, n: int) -> void:
 	var spec := OS.get_environment("VS_LOAD_CLOCK_SHOTS")
-	if spec == "" or not str(n) in spec.split(",") or DisplayServer.get_name() == "headless":
+	if spec == "" or not str(n) in spec.split(","):
 		return
-	if not is_instance_valid(b) or b.get("cam") == null or (b.views as Dictionary).is_empty():
+	await _shots(b, "b%d" % n, Vector3.INF)
+
+
+# Two pictures beside the log: <log>_<name>_c170.png at the battle camera's home and <log>_<name>_c26.png at camera 26 on
+# focus (or on the first ship by id). The camera goes back to its home after. Windowed only.
+func _shots(b: Node, name: String, focus: Vector3) -> void:
+	if DisplayServer.get_name() == "headless" or not is_instance_valid(b) or b.get("cam") == null:
 		return
 	var cam = b.cam
-	var ids: Array = (b.views as Dictionary).keys()
-	ids.sort()
-	var first = b.views[ids[0]]
-	for pose in [["c170", cam.home_r, cam.home], ["c26", 26.0, (first as Node3D).global_position if first is Node3D else cam.home]]:
+	if not focus.is_finite():
+		var ids: Array = (b.views as Dictionary).keys()
+		ids.sort()
+		focus = (b.views[ids[0]] as Node3D).global_position if not ids.is_empty() and b.views[ids[0]] is Node3D else cam.home
+	for pose in [["c170", cam.home_r, cam.home], ["c26", 26.0, focus]]:
 		if not is_instance_valid(b):
 			return
 		cam.focus(pose[2], pose[1])
@@ -172,10 +183,114 @@ func _stage_shots(b: Node, n: int) -> void:
 			await get_tree().process_frame
 		await RenderingServer.frame_post_draw
 		var img := get_viewport().get_texture().get_image()
-		var file := LoadClock.path.get_basename() + "_b%d_%s.png" % [n, pose[0]]
+		var file := LoadClock.path.get_basename() + "_%s_%s.png" % [name, pose[0]]
 		# the shared provenance stamp (picture_provenance_selftest); loaded here only, so the player's game never loads it
 		var err: Error = load("res://tools/picture_provenance.gd").save_png(img, file, load("res://tools/picture_provenance.gd").capture_stage())
-		print("[loadclock] shot battle %d %s %s (%s)" % [n, pose[0], file, error_string(err)])
+		print("[loadclock] shot %s %s %s (%s)" % [name, pose[0], file, error_string(err)])
+	if is_instance_valid(b):
+		cam.focus(cam.home, cam.home_r)
+
+
+# Issue 3055 (Neon FIX FIRST on pc-out-3055r1; Artoo on #3055, A then B then A): the kept stage through real combat and a
+# change of sky and fleet. A is the timing battle's seed as an ambush (the fleets start in gun reach), B another seed,
+# the other enemy faction, another map and the sector 3 sky. Each battle: pictures at its first order (a clean start
+# shows nothing carried over), then both sides go to the AI at the game's Fast speed, with pictures at the first hit, a
+# breach (a ship under half its hull), the first death and four seconds after it (wreck smoke); then back to the title.
+# The bat runs it with the stage on and with VS_BATTLE_STAGE=0 for the before and after pairs.
+const COMBAT_FIGHTS := [
+	{"tag": "A", "seed": 1001, "fac": "corsair", "map": "storm", "obj": "ambush", "sky_stage": 1},
+	{"tag": "B", "seed": 2002, "fac": "hegemony", "map": "planet", "obj": "ambush", "sky_stage": 3},
+	{"tag": "A", "seed": 1001, "fac": "corsair", "map": "storm", "obj": "ambush", "sky_stage": 1}]
+const FIGHT_TIMEOUT_S := 360.0
+
+
+func _combat() -> void:
+	for i in COMBAT_FIGHTS.size():
+		var f: Dictionary = COMBAT_FIGHTS[i]
+		if not await _title_quiet():
+			return
+		_soak_row(i)
+		LoadClock.quick_seed = int(f["seed"])
+		LoadClock.quick_extra = {"fac": f["fac"], "map": f["map"], "obj": f["obj"], "sky_stage": f["sky_stage"]}
+		var qb := _title_button("Quick battle")
+		if qb == null:
+			_fail("no Quick battle button on the title")
+			return
+		qb.pressed.emit()
+		var b = await _first_order(i + 1)
+		if b == null:
+			return
+		var name := "b%d%s" % [i + 1, f["tag"]]
+		await _shots(b, name + "_start", Vector3.INF)
+		await _fight(b, name)
+		if is_instance_valid(b) and main.battle == b and not b.ended:
+			b._on_action("to_title", null)
+	LoadClock.quick_extra = {}
+	if await _title_quiet():
+		_soak_row(COMBAT_FIGHTS.size())
+
+
+func _fight(b: Node, name: String) -> void:
+	b.user_speed = 0.45   # the game's Fast speed
+	b.bot = true          # both sides on the AI, as the capture tools hand a battle over (battle.gd _sync_handoff)
+	var got := {}
+	var pos := {}         # ship id -> its last place on the board
+	var dead_at := 0
+	var dead_pos := Vector3.INF
+	var t0 := Time.get_ticks_msec()
+	while is_instance_valid(b) and main.battle == b and not got.has("smoke") and Time.get_ticks_msec() - t0 < FIGHT_TIMEOUT_S * 1000.0:
+		await get_tree().process_frame
+		if not is_instance_valid(b) or main.battle != b or b.api == null:
+			break
+		for id in b.views:
+			if is_instance_valid(b.views[id]) and b.views[id] is Node3D:
+				pos[id] = (b.views[id] as Node3D).global_position
+		var hurt := ""
+		var holed := ""
+		var dead := ""
+		for u in (b.V.get("units", []) as Array):
+			if not u is Dictionary or bool(u.get("squadron", false)):
+				continue
+			var id := str(u.get("id", ""))
+			var hp := float(u.get("hp", 0.0))
+			var mx := maxf(1.0, float(u.get("maxHp", 1.0)))
+			if bool(u.get("dead", false)) or hp <= 0.0:
+				if dead == "" and pos.has(id):
+					dead = id
+			elif hp < mx and hurt == "":
+				hurt = id
+			if not bool(u.get("dead", false)) and hp > 0.0 and hp < mx * 0.5 and holed == "":
+				holed = id
+		if hurt != "" and not got.has("hit"):
+			got["hit"] = true
+			await _shots(b, name + "_hit", pos.get(hurt, Vector3.INF))
+		elif holed != "" and not got.has("breach"):
+			got["breach"] = true
+			await _shots(b, name + "_breach", pos.get(holed, Vector3.INF))
+		elif dead != "" and not got.has("death"):
+			got["death"] = true
+			dead_at = Time.get_ticks_msec()
+			dead_pos = pos[dead]
+			await _shots(b, name + "_death", dead_pos)
+		elif got.has("death") and Time.get_ticks_msec() - dead_at > 4000:
+			got["smoke"] = true
+			await _shots(b, name + "_smoke", dead_pos)
+	var missing := PackedStringArray()
+	for k in ["hit", "breach", "death", "smoke"]:
+		if not got.has(k):
+			missing.append(k)
+	print("[loadclock] combat %s: %s" % [name, "hit, breach, death and wreck smoke reached" if missing.is_empty() else "NOT reached: " + ", ".join(missing)])
+
+
+# Issue 3055: debris plates of the kept stage still visible on the title (a parked stage must show none)
+func _plates_shown(stage) -> int:
+	if stage == null or not is_instance_valid(stage) or stage.get("gfx") == null or not is_instance_valid(stage.gfx):
+		return 0
+	var n := 0
+	for body in (stage.gfx.dstate as Dictionary).get("debris", []):
+		if is_instance_valid(body) and (body as Node3D).visible:
+			n += 1
+	return n
 
 
 # Issue 3055: the 10-battle soak. Before each Quick battle press (the title quiet, the last battle freed or parked), one
@@ -198,7 +313,8 @@ func _soak_row(i: int) -> void:
 		"buf_mb": snappedf(Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED) / 1048576.0, 0.1),
 		"backdrop_nodes": count.call(sc), "stage_nodes": count.call(stage),
 		"stage_battles": int(stage.get("stage_battles")) if stage != null and is_instance_valid(stage) else 0,
-		"stager_keys": int(stage.stage.seen_count()) if stage != null and is_instance_valid(stage) and stage.get("stage") != null else 0}
+		"stager_keys": int(stage.stage.seen_count()) if stage != null and is_instance_valid(stage) and stage.get("stage") != null else 0,
+		"stage_plates_shown": _plates_shown(stage)}
 	print("[loadclock] soak %s" % JSON.stringify(row))
 	var f: FileAccess = null
 	var p := LoadClock.path.get_basename() + "_soak.jsonl"

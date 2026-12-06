@@ -10677,6 +10677,15 @@ func park_stage() -> void:
 # Everything the last battle made, for main to free in slices: every child _ready did not make (ship views, the world,
 # the ghost and previews, the arrival copies) and what the kept nodes hold for one battle (board meshes, the backdrop's
 # and markers' children, the effects' wrecks and leftover effect nodes). Parents come before children.
+# Issue 3055 (Neon on pc-out-3055r1: 11 leak lines at exit on every stage-on launch): a parked stage holds its
+# WorldEnvironment out of the tree, so freeing the stage (the quit, or a stage dropped for other settings) does not free
+# it with the children. Free it here, with its Environment, Sky and their GPU resources.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and _world_environment != null and is_instance_valid(_world_environment) \
+			and _world_environment.get_parent() == null:
+		_world_environment.free()
+
+
 func stage_encounter_nodes() -> Array:
 	var out: Array = []
 	for c in get_children(true):

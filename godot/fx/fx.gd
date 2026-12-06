@@ -452,6 +452,7 @@ func release(wait := true) -> void:
 # stock, and the warm state. Live particles are aged out by moving the effect clock past every life.
 const STAGE_CLOCK_SKIP := 600.0   # effect seconds: past the longest particle, picture or trail life
 var _stage_kids := {}             # instance id -> true: the nodes setup made (pools, lights, physics root)
+var _dstate_base := {}            # issue 3055: ENCOUNTER_STATE keys as setup made them (not GPU: empty lists, numbers)
 
 
 # Leaving a battle on the stage: no new jobs, the running ones retired, the ships let go. Their nodes are the battle's.
@@ -537,18 +538,32 @@ func reset_encounter() -> void:
 			if c.has_meta("pic_key") and bool(c.get_meta("pic_live", false)):
 				pics.give(c)
 		pics.live = 0
+	# the debris plates stay as stock, but none of the last battle's: hidden and parked far off the board (a hull must not
+	# knock one awake), the neutral plate material back, and no hold on the last battle's hull pieces or their textures
+	# (combat proof on the kept stage: plates from battle 1 still floated in battle 2). PR 3083's DEATH.park_debris takes
+	# this over once both have landed.
 	for body in dstate.get("debris", []):
 		if is_instance_valid(body) and body is RigidBody3D:
-			(body as RigidBody3D).linear_velocity = Vector3.ZERO
-			(body as RigidBody3D).angular_velocity = Vector3.ZERO
-			(body as RigidBody3D).sleeping = true
+			var rb := body as RigidBody3D
+			rb.linear_velocity = Vector3.ZERO
+			rb.angular_velocity = Vector3.ZERO
+			rb.visible = false
+			rb.global_position = Vector3(0.0, -100000.0, 0.0)
+			rb.sleeping = true
+			rb.remove_meta("debris_piece")
+			rb.remove_meta("leash_born")
+			var mesh := rb.get_node_or_null("mesh") as MeshInstance3D
+			if mesh != null:
+				mesh.material_override = dstate.get("debris_mat")
+				mesh.remove_meta("pilot_plate_finish")
 	_set_physics_awake(true)
 
 
 # dstate entries one battle fills (the rest are the session's warm resources: atlases, shaders, stock, pictures)
 const ENCOUNTER_STATE := ["wrecks", "proj", "ptrails", "thorn_proj", "craft_runs", "anchors", "hit_log", "impact_layer_log",
 	"impact_layer_ctx", "pd_puff_ends", "rupture_hull_links", "rupture_links", "rupture_pocket_queue", "power_spent",
-	"power_frame", "heat_pools", "lw_force", "debris_awake", "debris_scan", "debris_speed", "pilot_cards", "volley_serial"]
+	"power_frame", "heat_pools", "lw_force", "debris_awake", "debris_scan", "debris_speed", "pilot_cards", "volley_serial",
+	"body_plate_materials", "missing_volley_ships"]   # plate materials hold the last battle's hull textures
 
 
 # The battle's ships and jobs, as release() drops them, without freeing the pools or shaders. deadline 0: never waits.
@@ -601,8 +616,14 @@ func _drop_encounter(deadline: int) -> void:
 	_core_at.clear()
 	_lev.clear()
 	_lsrc.clear()
+	# back to what setup made: a table setup made stays (empty), one a battle added goes (combat proof on the kept stage:
+	# erasing "wrecks" broke the next battle's first break-up)
 	for k in ENCOUNTER_STATE:
-		dstate.erase(k)
+		if _dstate_base.has(k):
+			var v = _dstate_base[k]
+			dstate[k] = v.duplicate(true) if v is Array or v is Dictionary else v
+		else:
+			dstate.erase(k)
 
 
 static func _retire(tids: Array, keep: Array) -> void:
@@ -764,6 +785,11 @@ func setup(opts := {}) -> void:
 	notes.append("fx: quality %s, %d lights in the event pool" % [quality, _lpool.size()])
 	for c in get_children():
 		_stage_kids[c.get_instance_id()] = true   # issue 3055: what the battle stage keeps (encounter_nodes)
+	# issue 3055: the encounter tables as setup made them (an empty wrecks list and the like), for reset_encounter
+	_dstate_base = {}
+	for k in ENCOUNTER_STATE:
+		if dstate.has(k):
+			_dstate_base[k] = dstate[k].duplicate(true) if dstate[k] is Array or dstate[k] is Dictionary else dstate[k]
 
 
 # One Shader per distinct source (materials share it): identical shaders compile once, not once per material.

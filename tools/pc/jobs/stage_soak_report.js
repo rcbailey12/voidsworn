@@ -28,7 +28,7 @@ else {
 out.push(fails.length ? '**FAIL: the soak did not finish**' : `**PASS: ${want} battles finished on one kept stage**`, '');
 for (const f of fails) out.push('- ' + f);
 if (rows && rows.length) {
-  const cols = ['nodes', 'orphans', 'objects', 'resources', 'stager_keys', 'ram_mb', 'vram_mb', 'tex_mb', 'buf_mb', 'stage_nodes', 'stage_battles'];
+  const cols = ['nodes', 'orphans', 'objects', 'resources', 'stager_keys', 'stage_plates_shown', 'ram_mb', 'vram_mb', 'tex_mb', 'buf_mb', 'stage_nodes', 'stage_battles'];
   out.push('', 'Measurements, taken on the title before each battle (row 1 is before any battle):', '');
   out.push('| Before battle | ' + cols.join(' | ') + ' |', '|' + ' --- |'.repeat(cols.length + 1));
   for (const r of rows) out.push(`| ${r.before_battle} | ` + cols.map((c) => (r[c] == null ? '-' : r[c])).join(' | ') + ' |');
