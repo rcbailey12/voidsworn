@@ -9,8 +9,9 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #     hull is under way before the nose has come half round, and it never spins faster than its own turn in place;
 #   - a 120 or 180 degree reversal still pivots at rest (the hull holds still while the nose comes most of the way round);
 #   - bank (7.5): frigates and cruisers bank in their ranges on a bend, capitals and carriers stay exactly level, and
-#     Reduce motion removes bank and the climb trim;
-#   - a climb over a rock trims the nose up to 3 to 5 degrees, never more.
+#     Reduce motion removes bank.
+# (The brief's optional climb trim is left out: the battle's clearance box budgets 1.2 degrees of nod, which the
+# ignition and braking nod already use; Artoo's review on PR 3073.)
 #   godot --headless --path godot --script res://scenes/battle/test/turn_curve_3066_check.gd
 const MOVE_HEX := [560.0, 860.0]
 # class, size, drawn length, bank range on a 60 degree bend (degrees)
@@ -51,20 +52,12 @@ func _init() -> void:
 			print("%-11s %-12s %5.2f s   %4.2f       %4.2f s      %5.1f / %5.1f deg             %4.0f / %4.0f deg/s      %5.2f deg" % [
 				c[0], name, r.dur, r.minv, r.rest_pivot, r.turned_early, r.turned_at_move, r.peak_turn, inplace, r.bank])
 			_check(c, name, r, inplace)
-		# Reduce motion: no bank, no climb trim
+		# Reduce motion: no bank
 		B.reduce_motion = true
 		var calm := _fly(c, sk, "bend60_mid", true)
 		B.reduce_motion = false
 		if calm.bank != 0.0:
 			fails.append("%s: Reduce motion still banks (%.2f deg)" % [c[0], calm.bank])
-		var climb := _climb(c, sk, false)
-		var climb_calm := _climb(c, sk, true)
-		print("%-11s climb trim %.2f deg (Reduce motion %.2f)" % [c[0], climb, climb_calm])
-		# the climb trim (up to 4 degrees, 3 on a capital) rides on the ignition and braking nod: 5 degrees at most in all
-		if climb < 1.0 or climb > 5.0:
-			fails.append("%s: climb trim %.2f deg, wanted 1 to 5" % [c[0], climb])
-		if climb_calm > 1e-4:
-			fails.append("%s: Reduce motion still trims the nose on a climb" % c[0])
 	B.board.free()
 	B.free()
 	if fails.is_empty():
@@ -242,20 +235,3 @@ func _check(c: Array, name: String, r: Dictionary, inplace: float) -> void:
 	elif bounds == Vector2.ZERO and float(r.bank) != 0.0:
 		fails.append("%s: a capital banks %.2f degrees (R554: level)" % [tag, r.bank])
 
-
-# a three-hex run straight over a rock in the middle hex; the largest nose trim (degrees)
-func _climb(c: Array, sk: float, calm: bool) -> float:
-	var sv = _view(c, calm)
-	var hd: float = B.board.HW
-	var steps := [{"kind": "move", "p": Vector3(hd, 0, 0), "w": 1.0}, {"kind": "move", "p": Vector3(2.0 * hd, sv.L * 0.18, 0), "w": 1.0},
-		{"kind": "move", "p": Vector3(3.0 * hd, 0, 0), "w": 1.0}]
-	sv.position = Vector3.ZERO
-	sv.play_glide(steps, _unit_s(sk, false), {"mass": sk, "cap": 7.0})
-	var peak := 0.0
-	var t := 0.0
-	while sv.burning() and t < 14.0:
-		sv._process(1.0 / 60.0)
-		t += 1.0 / 60.0
-		peak = maxf(peak, absf(rad_to_deg(float(sv.nod))))
-	sv.queue_free()
-	return peak

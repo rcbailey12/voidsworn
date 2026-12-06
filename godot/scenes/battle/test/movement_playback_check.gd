@@ -221,6 +221,17 @@ func _crowd() -> void:
 		for gap in paced.gap:
 			_check(gap > 0.0, "Brisk crowded glide clears every obstacle at %d Hz" % rate)
 	battle.movement = "cinematic"
+	# issue 3066 (Artoo on PR 3073): a long hull flies a curved opening and closing 60 degree turn past the same crowd
+	mover.snap_to(Vector3.ZERO, 0.0)
+	battle._set_rest_band(u, mover)
+	var swing: Array = [{"q": 0, "r": 0, "f": 5, "rot": true}, {"q": 1, "r": -1, "f": 5}, {"q": 2, "r": -2, "f": 5},
+		{"q": 3, "r": -3, "f": 5}, {"q": 3, "r": -3, "f": 0, "rot": true}]
+	var swung := _fly(mover, u, swing, boxes)
+	print("Crowded capital, curved start and end: clearance %s, %.3f preview delta" % [str(swung.gap), swung.preview])
+	_check(mover.gl_cv0 > 0.0 and mover.gl_cv1 < INF, "the swing route flies a curved start and end (R554)")
+	for gap in swung.gap:
+		_check(gap > 0.0, "a curved start and end past the crowd clears every hull and rock")
+	_check(swung.preview <= 0.5 and swung.bank == 0.0, "the curved swing follows its preview and the capital stays level")
 	battle.views.clear()
 	battle.VU.clear()
 	battle.V.clear()

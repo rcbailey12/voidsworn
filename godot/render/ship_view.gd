@@ -2953,16 +2953,7 @@ func _glide_thrusters(d: Array, dts: float) -> void:
 	# The trim nod is independent of the roll into a moving bend.
 	var hard := clampf(fwd, -1.0, 1.0) * maxf(on_nose, 1.0 if braking else 0.0)
 	var nk := deg_to_rad(lerpf(GL_NOD[0], GL_NOD[1], clampf(mass / 1.25, 0.0, 1.0)))
-	# R554 (issue 3066): a small nose trim on a climb over a rock or a dip under a ship: the nose follows the flight path,
-	# up to 4 degrees (3 on a capital), lifting into the climb, level over the top, settling on the way down. Reduce
-	# motion keeps the hull level.
-	var climb := 0.0
-	if (not gl_clearance.is_empty() or _gl_has_y) and v.length() > 1e-4:
-		var ep := 1.0 / 480.0
-		var climb_vy := (_gl_height(minf(gl_p + ep, 1.0)) - _gl_height(maxf(gl_p - ep, 0.0))) / (2.0 * ep) / maxf(gl_T + 2.0 * gl_clear_lead, 1e-4)
-		var lim := deg_to_rad(lerpf(4.0, 3.0, clampf(mass, 0.0, 1.0)))
-		climb = clampf(atan2(climb_vy, v.length()), -lim, lim) * smoothstep(0.05, 0.3, maxf(v_fwd, 0.0))
-	nod = lerpf(nod, 0.0 if calm else hard * nk * 0.6 + climb, 1.0 - exp(-dts * 3.0))
+	nod = lerpf(nod, 0.0 if calm else hard * nk * 0.6, 1.0 - exp(-dts * 3.0))
 	var bank_target := 0.0
 	var distance := _gl_dist(tm - gl_tm0)
 	var can_bank := not calm and not gl_thr_only and not backing and gl_bank_limit > 0.0 and _gl_powered_at(distance)
