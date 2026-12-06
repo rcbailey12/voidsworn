@@ -306,7 +306,8 @@ static func _pbr_channels(m: BaseMaterial3D, faction: String, authored := false)
 	# paint stack with the roughness it was tuned against (E15: none, so the faction coat stops drawing a grey crown cap and
 	# white bevel dashes over its baked roughness). Surfaces without it keep the faction values.
 	var extras = m.get_meta("extras", {})
-	if authored and extras is Dictionary and (extras as Dictionary).has("coat"):
+	var own_coat: bool = authored and extras is Dictionary and (extras as Dictionary).has("coat")
+	if own_coat:
 		coat = float(extras["coat"])
 		coat_rough = float((extras as Dictionary).get("coat_rough", coat_rough))
 	m.metallic *= float(p.get("metal_k", 1.0))
@@ -317,6 +318,9 @@ static func _pbr_channels(m: BaseMaterial3D, faction: String, authored := false)
 		m.clearcoat_enabled = true
 		m.clearcoat = coat
 		m.clearcoat_roughness = coat_rough
+	elif own_coat:
+		# an explicit baked zero also clears a coat the imported or copied material already carries (Artoo on PR 3104)
+		m.clearcoat_enabled = false
 	if float(p.get("sss", 0.0)) > 0.0:
 		m.subsurf_scatter_enabled = true
 		m.subsurf_scatter_strength = float(p["sss"])
