@@ -535,6 +535,16 @@ func _check_skin_cut() -> void:
 	await _advance(0.2, look)
 	_check(RUPTURE.skin_mouths(target).size() == RUPTURE.MAX_HULL_POCKETS, "evicted pockets close their skin cut")
 	await _close()
+	# Safe mode cannot open the skin (Artoo on PR 3023): it keeps the visible surface lip, not a hidden floor.
+	_mode("all")
+	fx.compat = true
+	_ship("T", "chorus", "Cruiser", Vector3.ZERO, false, StandardMaterial3D.new())
+	target = fx.ship("T")
+	_wound_at(target, look, fx.now + 0.01, 0.0, 0.0)
+	await _advance(0.1, look)
+	_check(fx.find_child("Rupture_heavy_wound", false, false) == null and fx.find_child("Rupture_wound_lip", false, false) != null,
+		"safe mode keeps the surface lip for a heavy hit")
+	await _close()
 
 
 func _check_pocket_weight() -> void:

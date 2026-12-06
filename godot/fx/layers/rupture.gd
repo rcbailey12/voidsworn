@@ -571,25 +571,60 @@ static func _seat_pocket(grid: QuadMesh, seat: Dictionary) -> ArrayMesh:
 	var frame: Transform3D = seat.frame
 	var n := frame.basis.z
 	var to_local := frame.basis.inverse()
+	var side := grid.subdivide_width + 2
+	var rows := grid.subdivide_depth + 2
+	# Issue 3019 (Artoo on PR 3023): the dense grid is for the bowl's shape. Seat it from a coarse grid of hull rays,
+	# about as many as the old 21 x 21 grid, and interpolate the skin height, normal and coverage between them.
+	var step := 3 if side * rows == verts.size() else 1
+	var seats := {}
 	for i in verts.size():
+		var x := i % side
+		var y := i / side
+		if not ((x % step == 0 or x == side - 1) and (y % step == 0 or y == rows - 1)):
+			continue
 		var v := verts[i]
 		var at := frame * v
 		var hit: Dictionary = hull.ray(at + n * reach, -n)
-		var height := 0.0
-		var on_skin := v.length_squared() < 1e-8
-		normals[i] = Vector3.BACK
+		var seat_h := 0.0
+		var seat_n := Vector3.BACK
+		var on := 0.0
 		if not hit.is_empty():
 			var offset := n.dot((hit.p as Vector3) - at)
 			if absf(offset) < reach and n.dot(hit.n) > 0.12:
-				height = offset
-				on_skin = true
-				normals[i] = (to_local * (hit.n as Vector3)).normalized()
-		verts[i].z = height
+				seat_h = offset
+				seat_n = (to_local * (hit.n as Vector3)).normalized()
+				on = 1.0
+		seats[i] = [seat_h, seat_n, on]
+	for i in verts.size():
+		var got: Array
+		if seats.has(i):
+			got = seats[i]
+		else:
+			var x := i % side
+			var y := i / side
+			var x0 := mini((x / step) * step, side - 1)
+			var y0 := mini((y / step) * step, rows - 1)
+			var x1 := mini(x0 + step, side - 1)
+			var y1 := mini(y0 + step, rows - 1)
+			var fx_ := float(x - x0) / maxf(float(x1 - x0), 1.0)
+			var fy := float(y - y0) / maxf(float(y1 - y0), 1.0)
+			var c: Array = [seats[y0 * side + x0], seats[y0 * side + x1], seats[y1 * side + x0], seats[y1 * side + x1]]
+			var wts := [(1.0 - fx_) * (1.0 - fy), fx_ * (1.0 - fy), (1.0 - fx_) * fy, fx_ * fy]
+			var hh := 0.0
+			var nn := Vector3.ZERO
+			var oo := 0.0
+			for k in 4:
+				hh += float(c[k][0]) * wts[k]
+				nn += (c[k][1] as Vector3) * wts[k]
+				oo += float(c[k][2]) * wts[k]
+			got = [hh, nn.normalized() if not nn.is_zero_approx() else Vector3.BACK, oo]
+		verts[i].z = float(got[0])
+		normals[i] = got[1]
+		var on_skin := float(got[2]) >= 0.5 or verts[i].length_squared() < 1e-8
 		coverage[i] = Color(1.0 if on_skin else 0.0, 0.0, 0.0)
 	# Issue 3019: the hull's collision faces are flat. Blur their normals over the grid so the
 	# wound shades smoothly instead of repeating the facets of the analysis mesh.
-	var side := grid.subdivide_width + 2
-	if side * (grid.subdivide_depth + 2) == verts.size():
+	if side * rows == verts.size():
 		for _pass in 2:
 			var soft := normals.duplicate()
 			for i in verts.size():
