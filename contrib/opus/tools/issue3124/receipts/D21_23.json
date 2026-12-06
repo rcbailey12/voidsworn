@@ -1,0 +1,367 @@
+{
+ "code": "D21_23",
+ "game_ship": "d_harvester",
+ "faction": "eclipse",
+ "ship_json": "tools/recipe/ships/deathless_E12.json",
+ "env_flags": [],
+ "pass_r540_default": true,
+ "built_by": "tools/blender/r209/sheet_hull.py build_geometry (recipe stage 4, no look flag)",
+ "inputs": {
+  "tools/blender/build_sheets/ships/deathless_E12.py": "4ad743cc4578cb41",
+  "tools/blender/kits/eclipse/machining.py": "8bc5275bd65fea4b",
+  "tools/blender/kits/eclipse/parts.py": "085af4e201b35160",
+  "tools/blender/kits/eclipse/stack.py": "2b929c7f2548a4cf",
+  "tools/blender/kits/eclipse/surface_selftest.py": "e988e39a09379157"
+ },
+ "counts": {
+  "exterior_objects": 423,
+  "exterior_triangles_stage4": 149066,
+  "machined_objects": 68,
+  "cut_faces": 213594,
+  "band_finish_faces": 134176,
+  "machined_object_faces": 343868,
+  "band_registers": 17
+ },
+ "detail": {
+  "deathless_E12_hull": {
+   "cut_faces": 13284,
+   "band_faces": 15632,
+   "faces": 20292
+  },
+  "E12_roofstep": {
+   "cut_faces": 2556,
+   "band_faces": 2348,
+   "faces": 4080
+  },
+  "E12_cheeks": {
+   "cut_faces": 3948,
+   "band_faces": 3004,
+   "faces": 6164
+  },
+  "E12_neckface": {
+   "cut_faces": 792,
+   "band_faces": 0,
+   "faces": 1304
+  },
+  "E12_spine_fore": {
+   "cut_faces": 660,
+   "band_faces": 424,
+   "faces": 1172
+  },
+  "E12_collar0": {
+   "cut_faces": 180,
+   "band_faces": 0,
+   "faces": 356
+  },
+  "E12_collar1": {
+   "cut_faces": 180,
+   "band_faces": 0,
+   "faces": 356
+  },
+  "E12_collar2": {
+   "cut_faces": 180,
+   "band_faces": 0,
+   "faces": 356
+  },
+  "E12_collar3": {
+   "cut_faces": 180,
+   "band_faces": 0,
+   "faces": 356
+  },
+  "E12_arc_fore_p": {
+   "cut_faces": 19428,
+   "band_faces": 16770,
+   "faces": 30218
+  },
+  "E12_frame_fore_p_0": {
+   "cut_faces": 402,
+   "band_faces": 0,
+   "faces": 664
+  },
+  "E12_frame_fore_p_1": {
+   "cut_faces": 462,
+   "band_faces": 0,
+   "faces": 760
+  },
+  "E12_frame_fore_p_2": {
+   "cut_faces": 402,
+   "band_faces": 0,
+   "faces": 664
+  },
+  "E12_frame_fore_p_3": {
+   "cut_faces": 522,
+   "band_faces": 0,
+   "faces": 856
+  },
+  "E12_frame_fore_p_5": {
+   "cut_faces": 462,
+   "band_faces": 0,
+   "faces": 760
+  },
+  "E12_frame_fore_p_6": {
+   "cut_faces": 402,
+   "band_faces": 0,
+   "faces": 664
+  },
+  "E12_arc_centre_p": {
+   "cut_faces": 17361,
+   "band_faces": 15816,
+   "faces": 26782
+  },
+  "E12_frame_centre_p_0": {
+   "cut_faces": 456,
+   "band_faces": 0,
+   "faces": 754
+  },
+  "E12_frame_centre_p_2": {
+   "cut_faces": 522,
+   "band_faces": 0,
+   "faces": 860
+  },
+  "E12_frame_centre_p_3": {
+   "cut_faces": 1209,
+   "band_faces": 0,
+   "faces": 1912
+  },
+  "E12_frame_centre_p_4": {
+   "cut_faces": 795,
+   "band_faces": 0,
+   "faces": 1286
+  },
+  "E12_arc_aft_p": {
+   "cut_faces": 15903,
+   "band_faces": 14304,
+   "faces": 24682
+  },
+  "E12_frame_aft_p_0": {
+   "cut_faces": 522,
+   "band_faces": 0,
+   "faces": 856
+  },
+  "E12_frame_aft_p_1": {
+   "cut_faces": 462,
+   "band_faces": 0,
+   "faces": 760
+  },
+  "E12_frame_aft_p_2": {
+   "cut_faces": 402,
+   "band_faces": 0,
+   "faces": 664
+  },
+  "E12_frame_aft_p_4": {
+   "cut_faces": 462,
+   "band_faces": 0,
+   "faces": 760
+  },
+  "E12_frame_aft_p_5": {
+   "cut_faces": 402,
+   "band_faces": 0,
+   "faces": 664
+  },
+  "E12_arc_stern_p": {
+   "cut_faces": 6756,
+   "band_faces": 6084,
+   "faces": 10574
+  },
+  "E12_frame_stern_p_0": {
+   "cut_faces": 462,
+   "band_faces": 0,
+   "faces": 760
+  },
+  "E12_frame_stern_p_1": {
+   "cut_faces": 402,
+   "band_faces": 0,
+   "faces": 664
+  },
+  "E12_frame_stern_p_2": {
+   "cut_faces": 522,
+   "band_faces": 0,
+   "faces": 856
+  },
+  "E12_arc_fore_s": {
+   "cut_faces": 19428,
+   "band_faces": 16770,
+   "faces": 30218
+  },
+  "E12_frame_fore_s_0": {
+   "cut_faces": 402,
+   "band_faces": 0,
+   "faces": 664
+  },
+  "E12_frame_fore_s_1": {
+   "cut_faces": 462,
+   "band_faces": 0,
+   "faces": 760
+  },
+  "E12_frame_fore_s_2": {
+   "cut_faces": 402,
+   "band_faces": 0,
+   "faces": 664
+  },
+  "E12_frame_fore_s_3": {
+   "cut_faces": 522,
+   "band_faces": 0,
+   "faces": 856
+  },
+  "E12_frame_fore_s_5": {
+   "cut_faces": 462,
+   "band_faces": 0,
+   "faces": 760
+  },
+  "E12_frame_fore_s_6": {
+   "cut_faces": 402,
+   "band_faces": 0,
+   "faces": 664
+  },
+  "E12_arc_centre_s": {
+   "cut_faces": 17361,
+   "band_faces": 15816,
+   "faces": 26782
+  },
+  "E12_frame_centre_s_0": {
+   "cut_faces": 456,
+   "band_faces": 0,
+   "faces": 754
+  },
+  "E12_frame_centre_s_2": {
+   "cut_faces": 522,
+   "band_faces": 0,
+   "faces": 860
+  },
+  "E12_frame_centre_s_3": {
+   "cut_faces": 1209,
+   "band_faces": 0,
+   "faces": 1912
+  },
+  "E12_frame_centre_s_4": {
+   "cut_faces": 795,
+   "band_faces": 0,
+   "faces": 1286
+  },
+  "E12_arc_aft_s": {
+   "cut_faces": 15903,
+   "band_faces": 14304,
+   "faces": 24682
+  },
+  "E12_frame_aft_s_0": {
+   "cut_faces": 522,
+   "band_faces": 0,
+   "faces": 856
+  },
+  "E12_frame_aft_s_1": {
+   "cut_faces": 462,
+   "band_faces": 0,
+   "faces": 760
+  },
+  "E12_frame_aft_s_2": {
+   "cut_faces": 402,
+   "band_faces": 0,
+   "faces": 664
+  },
+  "E12_frame_aft_s_4": {
+   "cut_faces": 462,
+   "band_faces": 0,
+   "faces": 760
+  },
+  "E12_frame_aft_s_5": {
+   "cut_faces": 402,
+   "band_faces": 0,
+   "faces": 664
+  },
+  "E12_arc_stern_s": {
+   "cut_faces": 6756,
+   "band_faces": 6084,
+   "faces": 10574
+  },
+  "E12_frame_stern_s_0": {
+   "cut_faces": 462,
+   "band_faces": 0,
+   "faces": 760
+  },
+  "E12_frame_stern_s_1": {
+   "cut_faces": 402,
+   "band_faces": 0,
+   "faces": 664
+  },
+  "E12_frame_stern_s_2": {
+   "cut_faces": 522,
+   "band_faces": 0,
+   "faces": 856
+  },
+  "C1_mount_mauve": {
+   "cut_faces": 10344,
+   "band_faces": 0,
+   "faces": 16152
+  },
+  "C1_body_gunv": {
+   "cut_faces": 7680,
+   "band_faces": 0,
+   "faces": 17368
+  },
+  "C1_body_shade2": {
+   "cut_faces": 11190,
+   "band_faces": 0,
+   "faces": 17520
+  },
+  "C1_body_violet": {
+   "cut_faces": 14016,
+   "band_faces": 0,
+   "faces": 21024
+  },
+  "E12_saddle1": {
+   "cut_faces": 2688,
+   "band_faces": 2172,
+   "faces": 4308
+  },
+  "E12_saddle1_deck": {
+   "cut_faces": 1320,
+   "band_faces": 1238,
+   "faces": 2144
+  },
+  "T1_turn_mauve": {
+   "cut_faces": 126,
+   "band_faces": 0,
+   "faces": 1672
+  },
+  "E12_saddle2": {
+   "cut_faces": 2688,
+   "band_faces": 2172,
+   "faces": 4308
+  },
+  "E12_saddle2_deck": {
+   "cut_faces": 1320,
+   "band_faces": 1238,
+   "faces": 2144
+  },
+  "T2_turn_mauve": {
+   "cut_faces": 126,
+   "band_faces": 0,
+   "faces": 1672
+  },
+  "A1_mount_mauve": {
+   "cut_faces": 960,
+   "band_faces": 0,
+   "faces": 1920
+  },
+  "E12_arc_centre_p_clamps_gunv": {
+   "cut_faces": 720,
+   "band_faces": 0,
+   "faces": 1552
+  },
+  "E12_arc_aft_p_clamps_gunv": {
+   "cut_faces": 150,
+   "band_faces": 0,
+   "faces": 628
+  },
+  "E12_arc_centre_s_clamps_gunv": {
+   "cut_faces": 720,
+   "band_faces": 0,
+   "faces": 1552
+  },
+  "E12_arc_aft_s_clamps_gunv": {
+   "cut_faces": 150,
+   "band_faces": 0,
+   "faces": 628
+  }
+ }
+}

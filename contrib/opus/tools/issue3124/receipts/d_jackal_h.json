@@ -1,0 +1,572 @@
+{
+ "code": "d_jackal_h",
+ "game_ship": "d_jackal_h",
+ "faction": "eclipse",
+ "ship_json": "tools/recipe/ships/deathless_E14_guard.json",
+ "env_flags": [],
+ "pass_r540_default": true,
+ "built_by": "tools/blender/r209/sheet_hull.py build_geometry (recipe stage 4, no look flag)",
+ "inputs": {
+  "tools/blender/build_sheets/ships/deathless_E14.py": "2cf11b885efac462",
+  "tools/blender/kits/eclipse/machining.py": "8bc5275bd65fea4b",
+  "tools/blender/kits/eclipse/parts.py": "085af4e201b35160",
+  "tools/blender/kits/eclipse/stack.py": "2b929c7f2548a4cf",
+  "tools/blender/kits/eclipse/surface_selftest.py": "e988e39a09379157"
+ },
+ "counts": {
+  "exterior_objects": 287,
+  "exterior_triangles_stage4": 199956,
+  "machined_objects": 109,
+  "cut_faces": 330048,
+  "band_finish_faces": 169236,
+  "machined_object_faces": 539132,
+  "band_registers": 15
+ },
+ "detail": {
+  "deathless_E14_hull": {
+   "cut_faces": 54426,
+   "band_faces": 39636,
+   "faces": 82968
+  },
+  "E14_drum": {
+   "cut_faces": 11004,
+   "band_faces": 4656,
+   "faces": 17364
+  },
+  "E14_focus_collar": {
+   "cut_faces": 5700,
+   "band_faces": 0,
+   "faces": 9204
+  },
+  "E14_collar0": {
+   "cut_faces": 2340,
+   "band_faces": 0,
+   "faces": 3828
+  },
+  "E14_collar1": {
+   "cut_faces": 2580,
+   "band_faces": 0,
+   "faces": 4212
+  },
+  "E14_flankp0": {
+   "cut_faces": 840,
+   "band_faces": 0,
+   "faces": 1488
+  },
+  "E14_flankp0_step": {
+   "cut_faces": 420,
+   "band_faces": 0,
+   "faces": 724
+  },
+  "E14_flankp1": {
+   "cut_faces": 480,
+   "band_faces": 0,
+   "faces": 912
+  },
+  "E14_flankp1_step": {
+   "cut_faces": 300,
+   "band_faces": 0,
+   "faces": 532
+  },
+  "E14_flanks0": {
+   "cut_faces": 840,
+   "band_faces": 0,
+   "faces": 1488
+  },
+  "E14_flanks0_step": {
+   "cut_faces": 420,
+   "band_faces": 0,
+   "faces": 724
+  },
+  "E14_flanks1": {
+   "cut_faces": 480,
+   "band_faces": 0,
+   "faces": 912
+  },
+  "E14_flanks1_step": {
+   "cut_faces": 300,
+   "band_faces": 0,
+   "faces": 532
+  },
+  "E14_keel": {
+   "cut_faces": 1950,
+   "band_faces": 0,
+   "faces": 3256
+  },
+  "E14_hoop": {
+   "cut_faces": 21612,
+   "band_faces": 5784,
+   "faces": 36312
+  },
+  "E14_plate_00": {
+   "cut_faces": 14160,
+   "band_faces": 9930,
+   "faces": 22040
+  },
+  "E14_plate_00_layer1": {
+   "cut_faces": 360,
+   "band_faces": 0,
+   "faces": 704
+  },
+  "E14_plate_00_band": {
+   "cut_faces": 240,
+   "band_faces": 0,
+   "faces": 536
+  },
+  "E14_plate_01": {
+   "cut_faces": 14160,
+   "band_faces": 9930,
+   "faces": 22040
+  },
+  "E14_plate_01_layer1": {
+   "cut_faces": 360,
+   "band_faces": 0,
+   "faces": 704
+  },
+  "E14_plate_01_band": {
+   "cut_faces": 240,
+   "band_faces": 0,
+   "faces": 536
+  },
+  "E14_plate_02": {
+   "cut_faces": 14160,
+   "band_faces": 9930,
+   "faces": 22040
+  },
+  "E14_plate_02_layer1": {
+   "cut_faces": 360,
+   "band_faces": 0,
+   "faces": 704
+  },
+  "E14_plate_02_band": {
+   "cut_faces": 240,
+   "band_faces": 0,
+   "faces": 536
+  },
+  "E14_plate_03": {
+   "cut_faces": 14160,
+   "band_faces": 9930,
+   "faces": 22040
+  },
+  "E14_plate_03_layer1": {
+   "cut_faces": 360,
+   "band_faces": 0,
+   "faces": 704
+  },
+  "E14_plate_03_band": {
+   "cut_faces": 240,
+   "band_faces": 0,
+   "faces": 536
+  },
+  "E14_plate_04": {
+   "cut_faces": 14160,
+   "band_faces": 9930,
+   "faces": 22040
+  },
+  "E14_plate_04_layer1": {
+   "cut_faces": 360,
+   "band_faces": 0,
+   "faces": 704
+  },
+  "E14_plate_04_band": {
+   "cut_faces": 240,
+   "band_faces": 0,
+   "faces": 536
+  },
+  "E14_plate_05": {
+   "cut_faces": 14160,
+   "band_faces": 9930,
+   "faces": 22040
+  },
+  "E14_plate_05_layer1": {
+   "cut_faces": 360,
+   "band_faces": 0,
+   "faces": 704
+  },
+  "E14_plate_05_band": {
+   "cut_faces": 240,
+   "band_faces": 0,
+   "faces": 536
+  },
+  "E14_plate_06": {
+   "cut_faces": 14160,
+   "band_faces": 9930,
+   "faces": 22040
+  },
+  "E14_plate_06_layer1": {
+   "cut_faces": 360,
+   "band_faces": 0,
+   "faces": 704
+  },
+  "E14_plate_06_band": {
+   "cut_faces": 240,
+   "band_faces": 0,
+   "faces": 536
+  },
+  "E14_plate_07": {
+   "cut_faces": 14160,
+   "band_faces": 9930,
+   "faces": 22040
+  },
+  "E14_plate_07_layer1": {
+   "cut_faces": 360,
+   "band_faces": 0,
+   "faces": 704
+  },
+  "E14_plate_07_band": {
+   "cut_faces": 240,
+   "band_faces": 0,
+   "faces": 536
+  },
+  "E14_plate_08": {
+   "cut_faces": 14160,
+   "band_faces": 9930,
+   "faces": 22040
+  },
+  "E14_plate_08_layer1": {
+   "cut_faces": 360,
+   "band_faces": 0,
+   "faces": 704
+  },
+  "E14_plate_08_band": {
+   "cut_faces": 240,
+   "band_faces": 0,
+   "faces": 536
+  },
+  "E14_plate_09": {
+   "cut_faces": 14160,
+   "band_faces": 9930,
+   "faces": 22040
+  },
+  "E14_plate_09_layer1": {
+   "cut_faces": 360,
+   "band_faces": 0,
+   "faces": 704
+  },
+  "E14_plate_09_band": {
+   "cut_faces": 240,
+   "band_faces": 0,
+   "faces": 536
+  },
+  "E14_plate_10": {
+   "cut_faces": 14160,
+   "band_faces": 9930,
+   "faces": 22040
+  },
+  "E14_plate_10_layer1": {
+   "cut_faces": 360,
+   "band_faces": 0,
+   "faces": 704
+  },
+  "E14_plate_10_band": {
+   "cut_faces": 240,
+   "band_faces": 0,
+   "faces": 536
+  },
+  "E14_plate_11": {
+   "cut_faces": 14160,
+   "band_faces": 9930,
+   "faces": 22040
+  },
+  "E14_plate_11_layer1": {
+   "cut_faces": 360,
+   "band_faces": 0,
+   "faces": 704
+  },
+  "E14_plate_11_band": {
+   "cut_faces": 240,
+   "band_faces": 0,
+   "faces": 536
+  },
+  "S1_mount_mauve": {
+   "cut_faces": 720,
+   "band_faces": 0,
+   "faces": 1296
+  },
+  "S2_mount_mauve": {
+   "cut_faces": 720,
+   "band_faces": 0,
+   "faces": 1296
+  },
+  "S3_mount_mauve": {
+   "cut_faces": 720,
+   "band_faces": 0,
+   "faces": 1296
+  },
+  "S4_mount_mauve": {
+   "cut_faces": 720,
+   "band_faces": 0,
+   "faces": 1296
+  },
+  "C1_mount_mauve": {
+   "cut_faces": 11376,
+   "band_faces": 0,
+   "faces": 17376
+  },
+  "C1_body_steel": {
+   "cut_faces": 9072,
+   "band_faces": 0,
+   "faces": 16016
+  },
+  "E14_cage_0_step": {
+   "cut_faces": 120,
+   "band_faces": 0,
+   "faces": 268
+  },
+  "E14_cage_0_webf": {
+   "cut_faces": 300,
+   "band_faces": 0,
+   "faces": 528
+  },
+  "E14_cage_0_weba": {
+   "cut_faces": 300,
+   "band_faces": 0,
+   "faces": 528
+  },
+  "E14_cage_1_step": {
+   "cut_faces": 120,
+   "band_faces": 0,
+   "faces": 268
+  },
+  "E14_cage_1_webf": {
+   "cut_faces": 360,
+   "band_faces": 0,
+   "faces": 624
+  },
+  "E14_cage_1_weba": {
+   "cut_faces": 360,
+   "band_faces": 0,
+   "faces": 624
+  },
+  "E14_cage_2_step": {
+   "cut_faces": 120,
+   "band_faces": 0,
+   "faces": 268
+  },
+  "E14_cage_2_webf": {
+   "cut_faces": 300,
+   "band_faces": 0,
+   "faces": 528
+  },
+  "E14_cage_2_weba": {
+   "cut_faces": 300,
+   "band_faces": 0,
+   "faces": 528
+  },
+  "E14_cage_3_step": {
+   "cut_faces": 120,
+   "band_faces": 0,
+   "faces": 268
+  },
+  "E14_cage_3_webf": {
+   "cut_faces": 300,
+   "band_faces": 0,
+   "faces": 528
+  },
+  "E14_cage_3_weba": {
+   "cut_faces": 300,
+   "band_faces": 0,
+   "faces": 528
+  },
+  "E14_cage_4_step": {
+   "cut_faces": 120,
+   "band_faces": 0,
+   "faces": 268
+  },
+  "E14_cage_4_webf": {
+   "cut_faces": 360,
+   "band_faces": 0,
+   "faces": 624
+  },
+  "E14_cage_4_weba": {
+   "cut_faces": 360,
+   "band_faces": 0,
+   "faces": 624
+  },
+  "E14_cage_5_step": {
+   "cut_faces": 120,
+   "band_faces": 0,
+   "faces": 268
+  },
+  "E14_cage_5_webf": {
+   "cut_faces": 300,
+   "band_faces": 0,
+   "faces": 528
+  },
+  "E14_cage_5_weba": {
+   "cut_faces": 300,
+   "band_faces": 0,
+   "faces": 528
+  },
+  "L1_mount_mauve": {
+   "cut_faces": 1884,
+   "band_faces": 0,
+   "faces": 3232
+  },
+  "L1_mount_violet": {
+   "cut_faces": 960,
+   "band_faces": 0,
+   "faces": 1728
+  },
+  "L1_body_violet": {
+   "cut_faces": 7080,
+   "band_faces": 0,
+   "faces": 14592
+  },
+  "L1_body_mauve": {
+   "cut_faces": 1440,
+   "band_faces": 0,
+   "faces": 3008
+  },
+  "L1_body_gunv": {
+   "cut_faces": 1248,
+   "band_faces": 0,
+   "faces": 3664
+  },
+  "L1_body_steel": {
+   "cut_faces": 2040,
+   "band_faces": 0,
+   "faces": 9552
+  },
+  "E14_capbank": {
+   "cut_faces": 3480,
+   "band_faces": 0,
+   "faces": 5716
+  },
+  "E14_capbank_rib0": {
+   "cut_faces": 552,
+   "band_faces": 0,
+   "faces": 960
+  },
+  "E14_capbank_rib1": {
+   "cut_faces": 552,
+   "band_faces": 0,
+   "faces": 960
+  },
+  "E14_capbank_rib2": {
+   "cut_faces": 552,
+   "band_faces": 0,
+   "faces": 960
+  },
+  "Q2p_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "L0p_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "L1p_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "V1p_mount_gunv": {
+   "cut_faces": 120,
+   "band_faces": 0,
+   "faces": 392
+  },
+  "Q2s_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "L0s_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "L1s_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "V1s_mount_gunv": {
+   "cut_faces": 120,
+   "band_faces": 0,
+   "faces": 392
+  },
+  "DL1_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "DL2_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "DL3_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "DL4_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "HL00_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "HL01_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "HL02_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "HL03_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "HL04_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "HL05_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "HL06_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "HL07_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "HL08_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "HL09_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "HL10_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  },
+  "HL11_mount_gunv": {
+   "cut_faces": 60,
+   "band_faces": 0,
+   "faces": 148
+  }
+ }
+}

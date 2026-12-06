@@ -1,0 +1,117 @@
+{
+ "code": "D22_23",
+ "game_ship": "d_boss",
+ "faction": "eclipse",
+ "ship_json": "tools/recipe/ships/deathless_E11.json",
+ "env_flags": [],
+ "pass_r540_default": true,
+ "built_by": "tools/blender/r209/sheet_hull.py build_geometry (recipe stage 4, no look flag)",
+ "inputs": {
+  "tools/blender/build_sheets/ships/deathless_E11.py": "44a70b7a3418cd12",
+  "tools/blender/kits/eclipse/machining.py": "8bc5275bd65fea4b",
+  "tools/blender/kits/eclipse/parts.py": "085af4e201b35160",
+  "tools/blender/kits/eclipse/stack.py": "2b929c7f2548a4cf",
+  "tools/blender/kits/eclipse/surface_selftest.py": "e988e39a09379157"
+ },
+ "counts": {
+  "exterior_objects": 196,
+  "exterior_triangles_stage4": 128120,
+  "machined_objects": 18,
+  "cut_faces": 180915,
+  "band_finish_faces": 184834,
+  "machined_object_faces": 300328,
+  "band_registers": 10
+ },
+ "detail": {
+  "deathless_E11_hull": {
+   "cut_faces": 44103,
+   "band_faces": 50478,
+   "faces": 70830
+  },
+  "E11_crescent_blade": {
+   "cut_faces": 67281,
+   "band_faces": 81830,
+   "faces": 109386
+  },
+  "E11_crescent_upper": {
+   "cut_faces": 25863,
+   "band_faces": 26528,
+   "faces": 42840
+  },
+  "E11_crescent_root": {
+   "cut_faces": 7323,
+   "band_faces": 9306,
+   "faces": 12906
+  },
+  "A1_mount_mauve": {
+   "cut_faces": 2670,
+   "band_faces": 0,
+   "faces": 4694
+  },
+  "A1_mount_violet": {
+   "cut_faces": 960,
+   "band_faces": 0,
+   "faces": 1764
+  },
+  "A1_mount_shade2": {
+   "cut_faces": 720,
+   "band_faces": 0,
+   "faces": 1200
+  },
+  "A1_body_mauve": {
+   "cut_faces": 2670,
+   "band_faces": 0,
+   "faces": 4742
+  },
+  "A1_body_violet": {
+   "cut_faces": 240,
+   "band_faces": 0,
+   "faces": 624
+  },
+  "E11_tier1": {
+   "cut_faces": 2823,
+   "band_faces": 2112,
+   "faces": 4980
+  },
+  "E11_barb1": {
+   "cut_faces": 252,
+   "band_faces": 48,
+   "faces": 804
+  },
+  "E11_barb2": {
+   "cut_faces": 252,
+   "band_faces": 48,
+   "faces": 804
+  },
+  "E11_belt": {
+   "cut_faces": 6816,
+   "band_faces": 48,
+   "faces": 11064
+  },
+  "E11_skirt": {
+   "cut_faces": 13032,
+   "band_faces": 9768,
+   "faces": 20640
+  },
+  "E11_band": {
+   "cut_faces": 5628,
+   "band_faces": 4668,
+   "faces": 9600
+  },
+  "T1_turn_mauve": {
+   "cut_faces": 126,
+   "band_faces": 0,
+   "faces": 1672
+  },
+  "T2_turn_mauve": {
+   "cut_faces": 126,
+   "band_faces": 0,
+   "faces": 1672
+  },
+  "HB1_mount_mauve": {
+   "cut_faces": 30,
+   "band_faces": 0,
+   "faces": 106
+  }
+ }
+}

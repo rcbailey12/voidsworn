@@ -1,0 +1,157 @@
+{
+ "code": "d_scythe_s",
+ "game_ship": "d_scythe_s",
+ "faction": "eclipse",
+ "ship_json": "tools/recipe/ships/deathless_E13_sentinel.json",
+ "env_flags": [],
+ "pass_r540_default": true,
+ "built_by": "tools/blender/r209/sheet_hull.py build_geometry (recipe stage 4, no look flag)",
+ "inputs": {
+  "tools/blender/build_sheets/ships/deathless_E13.py": "b01f4109104a1640",
+  "tools/blender/kits/eclipse/machining.py": "8bc5275bd65fea4b",
+  "tools/blender/kits/eclipse/parts.py": "085af4e201b35160",
+  "tools/blender/kits/eclipse/stack.py": "2b929c7f2548a4cf",
+  "tools/blender/kits/eclipse/surface_selftest.py": "e988e39a09379157"
+ },
+ "counts": {
+  "exterior_objects": 83,
+  "exterior_triangles_stage4": 113984,
+  "machined_objects": 26,
+  "cut_faces": 186264,
+  "band_finish_faces": 92446,
+  "machined_object_faces": 298670,
+  "band_registers": 7
+ },
+ "detail": {
+  "deathless_E13_hull": {
+   "cut_faces": 28884,
+   "band_faces": 21864,
+   "faces": 44130
+  },
+  "E13_block": {
+   "cut_faces": 13764,
+   "band_faces": 10134,
+   "faces": 21468
+  },
+  "E13_rootcollar": {
+   "cut_faces": 4410,
+   "band_faces": 0,
+   "faces": 7228
+  },
+  "E13_roofstep": {
+   "cut_faces": 1320,
+   "band_faces": 0,
+   "faces": 2248
+  },
+  "E13_blade_crest": {
+   "cut_faces": 12429,
+   "band_faces": 7138,
+   "faces": 20704
+  },
+  "E13_layer_crest": {
+   "cut_faces": 2520,
+   "band_faces": 0,
+   "faces": 4320
+  },
+  "E13_blade_inner_p": {
+   "cut_faces": 28227,
+   "band_faces": 15684,
+   "faces": 44450
+  },
+  "E13_layer_inner_p": {
+   "cut_faces": 4437,
+   "band_faces": 0,
+   "faces": 7416
+  },
+  "E13_blade_inner_s": {
+   "cut_faces": 26820,
+   "band_faces": 15294,
+   "faces": 42350
+  },
+  "E13_layer_inner_s": {
+   "cut_faces": 4437,
+   "band_faces": 0,
+   "faces": 7416
+  },
+  "E13_blade_outer_p": {
+   "cut_faces": 21048,
+   "band_faces": 10782,
+   "faces": 33470
+  },
+  "E13_layer_outer_p": {
+   "cut_faces": 3861,
+   "band_faces": 0,
+   "faces": 6506
+  },
+  "E13_blade_outer_s": {
+   "cut_faces": 19812,
+   "band_faces": 11550,
+   "faces": 31634
+  },
+  "E13_layer_outer_s": {
+   "cut_faces": 3861,
+   "band_faces": 0,
+   "faces": 6506
+  },
+  "C1_mount_mauve": {
+   "cut_faces": 7152,
+   "band_faces": 0,
+   "faces": 11232
+  },
+  "T1_turn_mauve": {
+   "cut_faces": 126,
+   "band_faces": 0,
+   "faces": 1672
+  },
+  "Q1p_mount_gunv": {
+   "cut_faces": 180,
+   "band_faces": 0,
+   "faces": 340
+  },
+  "Q2p_mount_gunv": {
+   "cut_faces": 438,
+   "band_faces": 0,
+   "faces": 772
+  },
+  "L0p_mount_gunv": {
+   "cut_faces": 180,
+   "band_faces": 0,
+   "faces": 340
+  },
+  "L1p_mount_gunv": {
+   "cut_faces": 180,
+   "band_faces": 0,
+   "faces": 340
+  },
+  "V1p_mount_gunv": {
+   "cut_faces": 600,
+   "band_faces": 0,
+   "faces": 1168
+  },
+  "Q1s_mount_gunv": {
+   "cut_faces": 180,
+   "band_faces": 0,
+   "faces": 340
+  },
+  "Q2s_mount_gunv": {
+   "cut_faces": 438,
+   "band_faces": 0,
+   "faces": 772
+  },
+  "L0s_mount_gunv": {
+   "cut_faces": 180,
+   "band_faces": 0,
+   "faces": 340
+  },
+  "L1s_mount_gunv": {
+   "cut_faces": 180,
+   "band_faces": 0,
+   "faces": 340
+  },
+  "V1s_mount_gunv": {
+   "cut_faces": 600,
+   "band_faces": 0,
+   "faces": 1168
+  }
+ }
+}
