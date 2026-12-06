@@ -188,7 +188,9 @@ def tracking(K, hull, fid, size, pivot, muzzle, scale):
                 for j in range(cols)]
     # The wing of the Prism bridge is flatter than the other hulls. Seat
     # the rim deeper there so the two surfaces cross instead of skimming.
-    inset = .64 if K.code == 'ithar_GP1' else .23
+    # Run 9: the Prism bridge is now a thin banked ribbon. Seat the rim a
+    # little deeper than the other crowns, but inside that ribbon's depth.
+    inset = .30 if K.code == 'ithar_GP1' else .23
     rim_z = [min(q.z, z) - r * inset for q, z in zip(land, smooth_z)]
     verts, weights = [], []
     # The turn is blended near the axis, where the rim moves least. Carry
@@ -385,6 +387,81 @@ def lance(K, hull, fid, fit, scale):
     well['contact_hosts'] = flare.name
 
 
+def ribbon_bridge(ob, light, sway):
+    """Run 9: the Prism bridge as one banked pearl ribbon, not a drum between the pods.
+
+    The station curve, the crown height under the knot and the buried ends
+    stay where the sheet put them. Across the open cleft the strap thins to
+    a ribbon's depth, broadens, sways in plan and banks like the hull
+    ribbons, so no pylon stands between the pods. Its stored-light strip
+    follows the new underside.
+    """
+    me = ob.data
+    n = 41
+    row = len(me.vertices) // n
+    if row * n != len(me.vertices):
+        raise ValueError(f'{ob.name}: unexpected Prism bridge stations')
+    stations = []
+    for i in range(n):
+        ring = [me.vertices[i * row + j].co for j in range(row)]
+        xs, zs = [v.x for v in ring], [v.z for v in ring]
+        stations.append((sum(v.y for v in ring) / row, (min(xs) + max(xs)) / 2, (max(xs) - min(xs)) / 2,
+                         min(zs), max(zs)))
+    half = max(abs(s[0]) for s in stations)
+    cols = 48
+    verts, across, along, bottoms = [], [], [], []
+    for i, (y, cx, w0, bot0, top0) in enumerate(stations):
+        u = y / half
+        # 1 over the open cleft, 0 where the ends are buried in the pods.
+        span = ease((.52 - abs(u)) / .26)
+        h0 = (top0 - bot0) / 2
+        h = h0 * (1. - .64 * span)
+        zc = top0 - h
+        w = w0 * (1. + .20 * span)
+        cx += sway * .34 * w0 * math.sin(math.pi * u / .52) * span
+        roll = sway * .30 * math.sin(math.pi * u / .52) * span
+        cr, sr = math.cos(roll), math.sin(roll)
+        low = top0
+        for j in range(cols):
+            a = TAU * j / cols
+            px, pz = math.cos(a), math.sin(a)
+            # A lens section with a soft fluted top, like the hull ribbons.
+            dz = h * math.copysign(abs(pz) ** .55, pz)
+            if pz > 0:
+                dz += h * .16 * span * pz * pz * (.5 + .5 * math.cos(6 * math.pi * px))
+            dx = w * px
+            x, z = dx * cr - dz * sr, dx * sr + dz * cr
+            verts.append((cx + x, y, zc + z))
+            low = min(low, zc + z)
+            across.append(px)
+            along.append(i / (n - 1))
+        bottoms.append((y, low - bot0))
+    faces = [(i * cols + j, (i + 1) * cols + j, (i + 1) * cols + (j + 1) % cols, i * cols + (j + 1) % cols)
+             for i in range(n - 1) for j in range(cols)]
+    faces += [tuple(range(cols)), tuple(reversed(range((n - 1) * cols, n * cols)))]
+    new = bpy.data.meshes.new(me.name + '_ribbon')
+    new.from_pydata(verts, [], faces)
+    new.materials.append(me.materials[0])
+    for p in new.polygons:
+        p.use_smooth = p.index < len(faces) - 2
+    new.update()
+    # Keep the caps pointing out of the strap, as the old tube's were.
+    import bmesh
+    bm = bmesh.new()
+    bm.from_mesh(new)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(new)
+    bm.free()
+    ob.data = new
+    bpy.data.meshes.remove(me)
+    ribbon_fields(ob, across, along)
+    if light is not None:
+        for v in light.data.vertices:
+            k = min(range(n), key=lambda i: abs(bottoms[i][0] - v.co.y))
+            v.co.z += bottoms[k][1]
+        light.data.update()
+
+
 def fit(K, scene):
     if K.code not in FITS:
         return
@@ -408,6 +485,11 @@ def fit(K, scene):
     for ob in list(K.coll.objects):
         if ob.type == 'MESH' and (ob.get('grp') in sockets or ob.name in brackets):
             bpy.data.objects.remove(ob, do_unlink=True)
+    if K.code == 'ithar_GP1':
+        # Run 9 (Neon r8 look, one-model rule): no pylons between the pods.
+        for end, sway in (('aft', -1.), ('fwd', 1.)):
+            name = f'{K.code}_bridge_{end}'
+            ribbon_bridge(K.coll.objects[name], K.coll.objects.get(name + '_light'), sway)
     bpy.context.view_layer.update()
     surfaces = [o for o in K.coll.objects if o.type == 'MESH' and
                 (o.get('role') == 'hull' or o.get('zone') == 'pearl ribbon' or

@@ -1,5 +1,48 @@
 # Glasswright weapons
 
+## Run 9, padded atlases, AO floor, ribbon bridges and the shadow diagnosis rows
+
+Run 8's proof split the dorsal artifacts into two causes. This run fixes the baked one at its source, rebuilds the
+Prism's bridges, and writes the shadow diagnosis rows for the PC.
+
+**Baked stipple (I8_37, I16_11 and every Glasswright bake).** The ithar stack now pads every UV island by 8 texels of
+the bake size on each side (`UV_PAD_PX`), bakes an 8 texel margin, fills every albedo and ORM texel the bake left
+unwritten from the baked texels around it (`fill_unbaked` in `tools/blender/kits/shared/paint_stack.py`: the whole gap and
+the slivers too thin to own a texel), and floors the baked AO at 0.4 (`AO_FLOOR`). Other factions are unchanged: each
+knob is opt-in by stack. `tools/recipe/bake_margin_check.py` reads a stage 5 bake and counts pure black albedo texels
+and AO 0 texels on the islands and in the two texels around them, plus the narrowest island padding.
+
+Cloud bake of the Ark (`ithar_CD5`) at 4096 with four CPU samples, same sheet and stack, run 8 code against run 9:
+
+| Hull atlas | Island share | Black albedo on islands / ring | AO 0 on islands / ring | Narrowest pad |
+| --- | ---: | ---: | ---: | ---: |
+| Run 8 (c6fe3599) | 0.249 | 1,073 / 2,462 | 430,352 / 321,562 | 0 |
+| Run 9 | 0.170 | 0 / 0 | 0 / 0 | 7 |
+
+The parts atlas goes from 9 black and 643,916 AO 0 texels to 0 and 0 (share 0.50 to 0.38). Low AO (under 60 of 255) on
+the hull islands' edge texels falls from 671,364 to 318. The cost is texel share: the hull islands keep about two thirds
+of their old area. ![ORM AO](I8_37_r9_orm_ao_before_after.png) (the islands repack, so the two crops are not the same
+spot.) The AO 0 texels darkened ambient light fully and direct light by the Glasswright `ao_light` share, so some of the
+dorsal darkness may go with them; the PC stills decide.
+
+**Dorsal bands and streaks.** Not changed in this run. A Godot 4.7.2 Forward+ test scene (lavapipe) of thin closed
+ribbons under the V2 key biases rendered the same with double-sided and single-sided materials, so back-face casting
+is not the cause there and single-sided export was dropped. [moments-r9.json](moments-r9.json) carries the four
+diagnosis rows run 8 asked for, for all three capitals at the run 8 framing: `_no_ship_shadows` (a), `_high_bias` (b),
+`_front_face_shadows` (c) and `_normals` (d), beside each plain `_O1_rest` row, plus the ten front Iris rows and the
+rear-seam clip. Capture them on the run 9 pilots (and on run 8 if its cache is still there). The material-level fix
+waits on which probe clears the bands.
+
+**I15_11 mounts.** The two Prism bridges were short oval drums between the pods, so from the side both read as pylons,
+the aft one as a bare stump. `ribbon_bridge` in `tools/blender/kits/ithar/weapons.py` keeps each bridge's station curve,
+crown height and buried ends, and across the open cleft thins it to a ribbon's depth, broadens it, sways it in plan and
+banks it like the hull ribbons (the two bridges sway opposite ways), with a soft fluted top and the hull's strand
+fields. The stored-light strip follows the new underside. The O1 knot's land now seats 0.30 of its radius into that
+ribbon (was 0.64 into the drum). ![bridges](I15_11_r9_bridge_before_after.png) (cloud Cycles clay-light preview, not
+the game.)
+
+Keep everything else from run 8: Iris petals and front stills, barrels, knots, tracking, muzzle fire, no-puff.
+
 ## Run 8, ridge clearance and front Iris views
 
 The Ark's lowered ribbon shoulders let the separately triangulated mosaic pane intersect the visible pearl.

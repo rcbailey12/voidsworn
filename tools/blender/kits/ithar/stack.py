@@ -489,6 +489,15 @@ def cells_per_length():
         length = 0.0
     return CRAFT_CELLS_PER_LENGTH if 0 < length <= 1.6 + 1e-6 else CELLS_PER_LENGTH
 LAYERS = dict(ao_short=.009, ao_long=.026, edge_radius=.0004, edge_gain=14, bump_distance=.0032, bump_strength=1.0)
+# Issue 2964 run 9 (Neon look on pc-out-2964r8): the ribbons' edges baked a black stipple that stayed black under the
+# unshadowed muzzle light. The islands sat about one texel apart at 4096 (margin .0003), so filtering and mipmaps pulled the
+# neighbouring pane's dark leading and the black fill onto the pearl edge, and texels starting inside a crossing baked AO 0.
+# Pad every island by UV_PAD_PX texels of the bake size on each side (tools/blender/kits/shared/paint_stack.py unwrap),
+# then dilate every albedo and ORM texel the bake left unwritten from the baked texels around it (fill_unbaked: the whole
+# gap, and the slivers too thin to own a texel), and floor the baked AO so no texel reaches 0 (checked by
+# tools/recipe/bake_margin_check.py). Cloud bake of the Ark at 4096: hull islands' share 0.23 to 0.17 (bake_margin_check.py).
+UV_PAD_PX = 8
+AO_FLOOR = 0.4
 # Surface relief heights (issue 1517, Nov 21: the PC's 1415E atlases measured normal relief 0.2 deg against the 3.5 floor)
 # Issue 2440 (Nov 30): the pearl shell is smooth poured nacre. The raised strand ridges (pearl_strand, was a fixed 0.3) and
 # silver lines (silver_line, was 0.3) baked into lumps on the shell at camera 26, and the four-octave ripple (pearl_detail 4,
