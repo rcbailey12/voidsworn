@@ -74,9 +74,25 @@ func glyph_rects(l: Label) -> Array:
 		out.append(Rect2(Vector2(x, y), sz)); y += sz.y
 	return out
 
+func page_ink(L) -> Array:
+	# The fixed sheet records its words in ink; the scrolling layout (narrow windows, and Large and Larger at 1080p since
+	# issue 3001) is measured from its real Labels and Buttons.
+	if not L._compact: return L.ink
+	var out = []
+	for n in L.find_children("*", "Control", true, false):
+		if (n is Label or n is Button) and str(n.text) != "" and not (is_instance_valid(L.overlay) and L.overlay.is_ancestor_of(n)):
+			out.append({"node": n, "text": n.text})
+	return out
+
+func outcome_px(L) -> float:
+	# issue 3001 (UX07): the outcome line's drawn size in screen pixels, the page's body text the player reads first
+	for item in page_ink(L):
+		if item["text"] == L._outcome(): return float(item["node"].get_theme_font_size("font_size"))
+	return 0.0
+
 func readability(tag: String) -> void:
 	var L = ui.debrief; var boxes = []; var worst = 99.0; var strengths = {}
-	for item in L.ink:
+	for item in page_ink(L):
 		var n = item["node"]
 		if not n.is_visible_in_tree(): continue
 		var actual_size = n.get_theme_font_size("font_size") / L.k
@@ -159,11 +175,20 @@ func run() -> void:
 			check(ui.debrief.ship_portrait == null or ui.debrief.ship_portrait.installed, state + ": capture uses installed model")
 	# Issue 1559 item 3: at the player's Large and Larger UI scale, and in a 4:3 window, every line and action of the page
 	# stays on screen and nothing overlaps (it ran off the bottom at Larger and lost width in 4:3)
+	# Issue 3001 (UX07): at 1080p, Large and Larger make the page's text bigger than Normal (the fixed sheet capped them
+	# at Normal's size), and no window draws it more than 10 percent under the player's scale.
+	UiScale.set_player(1.0); root.size = Vector2i(1920, 1080); await frames(); ui._rescale(); fixture("loss"); ui.render(); await frames()
+	var normal_px := outcome_px(ui.debrief)
+	check(normal_px > 0.0, "UX07: the outcome line is found at Normal")
 	for case in [[1.15, Vector2i(1920, 1080), "large"], [1.3, Vector2i(1920, 1080), "larger"], [1.0, Vector2i(1440, 1080), "four_three"], [1.3, Vector2i(1440, 1080), "four_three_larger"]]:
 		UiScale.set_player(case[0]); root.size = case[1]
 		if shots != "": DisplayServer.window_set_size(case[1])
 		await frames(); ui._rescale(); fixture("loss"); ui.render(); await frames()
 		readability("loss_" + str(case[2]))
+		check(ui.debrief.k >= ui.k * 0.9 - 0.001, "UX07 loss_%s: page scale %.2f within 10 percent of the UI scale %.2f" % [case[2], ui.debrief.k, ui.k])
+		if case[1] == Vector2i(1920, 1080):
+			var grown := outcome_px(ui.debrief)
+			check(grown >= normal_px * (case[0] - 0.02), "UX07 loss_%s: outcome text grows with the player's scale at 1080p (%d px vs %d at Normal)" % [case[2], grown, normal_px])
 		await capture("loss_" + str(case[2]))
 	UiScale.set_player(1.0); root.size = Vector2i(1920, 1080)
 	if shots != "": DisplayServer.window_set_size(Vector2i(1920, 1080))
