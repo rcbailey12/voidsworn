@@ -18,8 +18,8 @@
   "lights": {},
   "light_min_px": 2.0,
   "parts": [],
-  "eclipse_finish": {"_note": "issue 1423 run 11: the finish follows each part's own frame (ps_frame from the sheet), not world X stripes. Run 12: the hairlines break into dashes and carry a fifth of the relief (no crown fluting); the corona lines are dimmer. Run 13: traces and hairlines are mostly colour (trace_relief 0.4, hairline_relief 0) and the hairlines break inside the noise's real range, so the crown bakes no rings; gunv is rougher (no white glint, no grey crown at cam 170); the corona is lower and the hoop and lens lip lines take a share of it (corona_gain on the sheet's objects)",
+  "eclipse_finish": {"_note": "issue 1423 run 11: the finish follows each part's own frame (ps_frame from the sheet), not world X stripes. Run 12: the hairlines break into dashes and carry a fifth of the relief (no crown fluting); the corona lines are dimmer. Run 13: traces and hairlines are mostly colour (trace_relief 0.4, hairline_relief 0) and the hairlines break inside the noise's real range, so the crown bakes no rings; gunv is rougher (no white glint, no grey crown at cam 170); the corona is lower and the hoop and lens lip lines take a share of it (corona_gain on the sheet's objects). Run 14: the peen is coarser and a little deeper (scale 700 to 360, tone 1.4 to 1.6, depth 0.07 to 0.10): at 700 one dimple was about one texel of the 1024 reference, so the PC's 4096 bake averaged it away and stage 5 failed (relief 0.86, albedo 0.395); at 360 it holds at 4096 without reading as hammered metal",
                      "frame": true, "grain_around": 450, "grain_along": 12, "brush": 0.3, "trace": 0.7, "trace_band": [0.6, 0.72],
-                     "trace_relief": 0.4, "peen": [700, 1.4, 0.07], "hairline": [0.016, 0.0016], "hairline_relief": 0.0, "hairline_break": [30, 0.50, 0.58],
+                     "trace_relief": 0.4, "peen": [360, 1.6, 0.10], "hairline": [0.016, 0.0016], "hairline_relief": 0.0, "hairline_break": [30, 0.50, 0.58],
                      "corona": {"base": 0.6, "arc": 0.7, "hot": 0.6}, "zones": {"gunv": {"patchwork": 1.0, "rough": 0.40}}}
 }
