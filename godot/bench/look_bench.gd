@@ -1109,6 +1109,11 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	if row.has("engine"):
 		for sid in fx.ships.keys():
 			fx.set_engine(str(sid), float(row["engine"]))
+	# Issue 3061: a row may mark the target selected ("tgt_selected": true), for the shield cage's hover or selection edge
+	# (VS_SHIELD_REST=edge). The bench keeps ShipView's processing off, so the eased hover value is set at once.
+	if bool(row.get("tgt_selected", false)):
+		T.set_selected(true)
+		T.drop_hot = 1.0
 	var focus: Vector3 = (A if str(row.get("focus", "target")) == "attacker" else T).global_position
 	if row.get("focus") == "midpoint":
 		focus = A.global_position.lerp(T.global_position, 0.55)
