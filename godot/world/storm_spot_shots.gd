@@ -114,6 +114,7 @@ func _run() -> void:
 			await RenderingServer.frame_post_draw
 			var img := root.get_texture().get_image()
 			var file := out.path_join("storm_%s_%s_%s%s.png" % [name, view[0], tag, label])
-			preload("res://tools/picture_provenance.gd").save_png(img, file, preload("res://tools/picture_provenance.gd").capture_stage())
+			if preload("res://tools/picture_provenance.gd").save_png(img, file, preload("res://tools/picture_provenance.gd").capture_stage()) != OK:
+				printerr("storm shots: FAIL saving ", file, " or its provenance"); quit(1); return
 			print("storm shot ", file)
 	quit(0)

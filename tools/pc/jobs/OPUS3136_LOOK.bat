@@ -56,8 +56,8 @@ if not exist "%O%" mkdir "%O%"
 set "JW_STEP=%1 import" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\import.txt" 2>&1
 if errorlevel 1 exit /b 1
 if "%OJ_SLOTS%"=="1" if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" imports "%OJ_SIDE%_ships_identity.txt" "%JW_GODOT%" >> "%OJ_ST%" 2>&1
-set "JW_STEP=%1 shipyard" & set "JW_EXPECT=%O%\SY-A_bay_%1_real.png" & call "%JW%" run 900 "%JW_GODOT%" --path "%OJ_REPO%\godot" --resolution 1920x1080 --script res://ui/campaign/shipyard_bay_shots.gd -- --out "%O%" --tag %1 > "%O%\shipyard_console.txt" 2>&1
+set "JW_STEP=%1 shipyard" & set "JW_EXPECT=%O%\SY-A_bay_%1_real.png.provenance.json" & call "%JW%" run 900 "%JW_GODOT%" --path "%OJ_REPO%\godot" --resolution 1920x1080 --script res://ui/campaign/shipyard_bay_shots.gd -- --out "%O%" --tag %1 > "%O%\shipyard_console.txt" 2>&1
 if errorlevel 1 exit /b 1
-set "JW_STEP=%1 storm" & set "JW_EXPECT=%O%\storm_alt0_close_%1.png" & call "%JW%" run 1200 "%JW_GODOT%" --path "%OJ_REPO%\godot" --resolution 1280x720 --script res://world/storm_spot_shots.gd -- --out "%O%" --tag %1 > "%O%\storm_console.txt" 2>&1
+set "JW_STEP=%1 storm" & set "JW_EXPECT=%O%\storm_alt0_close_%1.png.provenance.json" & call "%JW%" run 1200 "%JW_GODOT%" --path "%OJ_REPO%\godot" --resolution 1280x720 --script res://world/storm_spot_shots.gd -- --out "%O%" --tag %1 > "%O%\storm_console.txt" 2>&1
 if errorlevel 1 exit /b 1
 exit /b 0

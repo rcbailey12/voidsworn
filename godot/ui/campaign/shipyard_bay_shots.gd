@@ -70,10 +70,12 @@ func _run() -> void:
 	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
 	var label := "%s_%s" % [tag, "real" if real else "standin"]
-	preload("res://tools/picture_provenance.gd").save_png(image, out.path_join("SY-A_screen_%s.png" % label), preload("res://tools/picture_provenance.gd").capture_stage())
+	if preload("res://tools/picture_provenance.gd").save_png(image, out.path_join("SY-A_screen_%s.png" % label), preload("res://tools/picture_provenance.gd").capture_stage()) != OK:
+		printerr("SY-A bay shots: FAIL saving the screen picture or its provenance"); quit(1); return
 	var bay: Rect2 = yard._stage.get_global_rect()
 	var crop := image.get_region(Rect2i(bay.position, bay.size))
-	preload("res://tools/picture_provenance.gd").save_png(crop, out.path_join("SY-A_bay_%s.png" % label), preload("res://tools/picture_provenance.gd").capture_stage())
+	if preload("res://tools/picture_provenance.gd").save_png(crop, out.path_join("SY-A_bay_%s.png" % label), preload("res://tools/picture_provenance.gd").capture_stage()) != OK:
+		printerr("SY-A bay shots: FAIL saving the bay picture or its provenance"); quit(1); return
 	print("SY-A bay shots: ", out, " ", label, " code ", yard._podium.code)
 	quit(0)
 
