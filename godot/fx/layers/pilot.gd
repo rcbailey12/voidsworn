@@ -44,9 +44,12 @@ const SPLIT_GAS_SHARE := 0.34  # each compact puff's length, as a share of the w
 const SPLIT_GAS_SPREAD := 0.35  # how far each puff leans along the tear, away from straight out of the gap
 const SPLIT_GAS_WIDTH := 1.35
 const SPLIT_GAS_CURL := 0.30
-const SPLIT_SOOT_ALPHA := 0.92  # mirrors of the split fire shader's soot body, for the pixel checks
-const SPLIT_SOOT_DARK := 0.05
-const SPLIT_SOOT_LIT := 0.12  # the shared loop's curl, about twice a damage vent's, so the puffs roll at camera 26
+# Mirrors of the split fire shader's soot body, for the pixel checks. Linear values: after the gain and tonemap the
+# soot shows at about 0.05 to 0.12 on screen. The cloud preview at 0.05 to 0.12 linear read as grey-brown, no darker
+# than the nebula behind it.
+const SPLIT_SOOT_ALPHA := 0.92
+const SPLIT_SOOT_DARK := 0.012
+const SPLIT_SOOT_LIT := 0.035  # the shared loop's curl, about twice a damage vent's, so the puffs roll at camera 26
 const SPLIT_GAS_LAG := 0.07
 const SPLIT_SPARK_SECOND := 0.14
 const METAL_FIRE_GRADE := """
@@ -235,8 +238,8 @@ uniform float split_fire_clock_s = 0.0;
 uniform float split_fire_hold_s = 0.0;
 uniform float split_lobe_side = 0.0;
 const float SPLIT_SOOT_ALPHA = 0.92;
-const float SPLIT_SOOT_DARK = 0.05;
-const float SPLIT_SOOT_LIT = 0.12;
+const float SPLIT_SOOT_DARK = 0.012;
+const float SPLIT_SOOT_LIT = 0.035;
 uniform float staged_impact_scale = 0.0;
 varying float elapsed;
 """ + METAL_FIRE_GRADE).replace("size /= size_divisor;",
@@ -325,10 +328,10 @@ varying float elapsed;
 		vec3 fire = mix(cooling_flame, metal_fire_color(1.0, 3.0), hot_open);
 		// Opening tongues as run 3. After +0.15 s only the hot ridges stay flame, with a tight alpha cut.
 		float tongues = smoothstep(0.075, 0.39, gas.a) * mix(0.34, 1.0, ridge);
-		float held = smoothstep(0.14, 0.42, gas.a) * smoothstep(0.22, 0.36, keep);
+		float held = smoothstep(0.14, 0.42, gas.a) * smoothstep(0.26, 0.40, keep);
 		float fire_a = max(max(mix(tongues, held, smoothstep(0.15, 0.24, elapsed)), hot_open * 0.9), hot_late * 0.9);
-		// From about +0.12 s the whole outer body of the lobe is dark, sun-shaded soot (value about 0.05 to 0.12).
-		float soot_a = smoothstep(0.04, 0.22, gas.a) * smoothstep(0.10, 0.18, elapsed)
+		// From about +0.12 s the whole outer body of the lobe is dark, sun-shaded soot (about 0.05 to 0.12 on screen).
+		float soot_a = smoothstep(0.03, 0.16, gas.a) * smoothstep(0.10, 0.18, elapsed)
 			* (1.0 - smoothstep(0.45, lifetime, elapsed)) * SPLIT_SOOT_ALPHA;
 		vec3 soot = mix(vec3(SPLIT_SOOT_DARK), vec3(SPLIT_SOOT_LIT), clamp(lit, 0.0, 1.0)) * vec3(1.0, 0.92, 0.86) * fx_gain;
 		float cover = fire_a + soot_a * (1.0 - fire_a);
