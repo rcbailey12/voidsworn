@@ -271,6 +271,8 @@ uniform float loop_curl = 0.14;
 // Issue 2908 run 7: where the loop's outer end starts to thin. A split's puffs thin from halfway, so they stay
 // compact curls at the cut instead of long ribbons arching off the ship.
 uniform float loop_tip = 0.87;
+// Issue 2908 run 8: where the outer end is fully gone. A split's puffs keep only their root.
+uniform float loop_tip_end = 1.0;
 varying float plume_depth_v;
 varying float plume_skin_distance;
 
@@ -307,7 +309,7 @@ void fragment() {
 	vec4 sheet;
 	float foot;
 	float edge_x = x;
-	float tip = 1.0 - smoothstep(loop_tip, 1.0, s);
+	float tip = 1.0 - smoothstep(loop_tip, loop_tip_end, s);
 	vec3 sheath_light = colour_sheath;
 	if (split_stream) {
 		// Pull two young atlas layers from the lip on different curves. Their soft cores never

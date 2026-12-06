@@ -292,6 +292,7 @@ func _check_pool_reuse() -> void:
 		var sm := split.material_override as ShaderMaterial
 		sm.set_shader_parameter("loop_curl", PILOT.SPLIT_GAS_CURL)
 		sm.set_shader_parameter("loop_tip", PILOT.SPLIT_GAS_TIP)
+		sm.set_shader_parameter("loop_tip_end", PILOT.SPLIT_GAS_TIP_END)
 		fx.free_picture(weakref(split), int(split.get_meta("pic_gen")))
 		var vent = PLUME.puff(fx, "voidsworn", p, Vector3.UP, fx.now, 1.2, 0.5, 1.0)
 		_check(vent == split, "pool reuse: the vent takes the split puff's pooled card")
@@ -299,7 +300,9 @@ func _check_pool_reuse() -> void:
 			var vm := vent.material_override as ShaderMaterial
 			var tip = vm.get_shader_parameter("loop_tip")
 			var curl = vm.get_shader_parameter("loop_curl")
+			var tip_end = vm.get_shader_parameter("loop_tip_end")
 			_check(is_equal_approx(PLUME.LOOP_TIP if tip == null else float(tip), PLUME.LOOP_TIP)
+				and is_equal_approx(PLUME.LOOP_TIP_END if tip_end == null else float(tip_end), PLUME.LOOP_TIP_END)
 				and is_equal_approx(PLUME.LOOP_CURL if curl == null else float(curl), PLUME.LOOP_CURL),
 				"pool reuse: a vent after a split puff gets the loop's own tip %.2f and curl %.2f back (tip %s, curl %s)"
 				% [PLUME.LOOP_TIP, PLUME.LOOP_CURL, str(vm.get_shader_parameter("loop_tip")), str(vm.get_shader_parameter("loop_curl"))])
