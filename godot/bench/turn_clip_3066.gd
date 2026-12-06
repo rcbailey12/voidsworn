@@ -20,6 +20,7 @@ const SV := preload("res://render/ship_view.gd")
 const CAMRIG := preload("res://render/camera_rig.gd")
 const LOOK := preload("res://render/look.gd")
 const FX := preload("res://fx/fx.gd")
+const PICTURE := preload("res://tools/picture_provenance.gd")
 const DIRS := [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]]
 # "A" ahead, "S" slip to starboard, "T" turn to starboard, "U" turn to port
 const ROUTES := {
@@ -322,7 +323,7 @@ func _fly(route: String, r_cam: float, seconds: float, out: String) -> Dictionar
 				var err := ERR_CANT_ACQUIRE_RESOURCE
 				if img != null and not img.is_empty():
 					img.convert(Image.FORMAT_RGB8)
-					err = img.save_png("%s/f_%04d.png" % [dir, frames])
+					err = preload("res://tools/picture_provenance.gd").save_png(img, "%s/f_%04d.png" % [dir, frames], PICTURE.capture_stage())
 				if err != OK:
 					frame_errors += 1
 					printerr("TURN3066 FAIL %s c%d: frame %d not saved (error %d)" % [route, int(r_cam), frames, err])
