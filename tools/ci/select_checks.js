@@ -22,7 +22,7 @@ const RUN_EVERYTHING = ['.github/', 'tools/ci/', 'contrib/opus/tools/run_all_che
 
 // Keep the hashed paths in sync with sheet_fixture_hash.py --files. The planner's trusted sparse
 // checkout has only tools/ci, so it cannot read Python or the fixture record when planning a run.
-const A16_INPUTS = [
+const A16_HASHED_INPUTS = [
   'tools/blender/build_sheets/ships/corsair_A16.py',
   'tools/blender/build_sheets/kit.py',
   'tools/blender/build_sheets/interior_kit.py',
@@ -37,6 +37,9 @@ const A16_INPUTS = [
   'tools/recipe/gamedata.py',
   'tools/recipe/paint_guard.py',
   'tools/blender/kits/shared/contrast_pilot.py',
+];
+const A16_INPUTS = [
+  ...A16_HASHED_INPUTS,
   // The CI hash check and the seam test's direct inputs in fixture mode.
   'tools/recipe/sheet_fixture_hash.py',
   'godot/fx/test/fixtures/',
@@ -50,6 +53,7 @@ const A16_INPUTS = [
   'godot/tools/ci/world_root.gd',
 ];
 const a16InputChanged = paths => paths.some(file => covers(A16_INPUTS, file));
+const a16HashedInputChanged = paths => paths.some(file => A16_HASHED_INPUTS.includes(file));
 
 // Sources shared by the whole game, including campaign, round and career save owners.
 const GAME_CORE = [
@@ -468,5 +472,5 @@ if (require.main === module) {
   }
 }
 
-module.exports = { select, checksForShard, skipReason, covers, a16InputChanged, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS,
+module.exports = { select, checksForShard, skipReason, covers, a16InputChanged, a16HashedInputChanged, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS,
   RULES_INPUTS, ROW_GROUPS, BROWSER_ROWS, BROWSER_INPUTS };

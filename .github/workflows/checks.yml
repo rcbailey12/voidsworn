@@ -37,6 +37,7 @@ jobs:
       run_rules_safety: ${{ steps.plan.outputs.run_rules_safety }}
       run_game: ${{ steps.plan.outputs.run_game }}
       run_a16: ${{ steps.plan.outputs.run_a16 }}
+      require_fresh_a16: ${{ steps.plan.outputs.require_fresh_a16 }}
       run_campaign_reads: ${{ steps.plan.outputs.run_campaign_reads }}
       game_mode: ${{ steps.plan.outputs.game_mode }}
       game_shards: ${{ steps.plan.outputs.game_shards }}
@@ -393,13 +394,9 @@ jobs:
       - name: Campaign read checks (when rules jobs skip)
         if: ${{ !cancelled() && steps.prepared.outcome == 'success' && needs.changes.outputs.run_campaign_reads == 'true' && matrix.shard == fromJSON(needs.changes.outputs.game_core_shard) }}
         run: sh tools/ci/campaign_checks.sh reads
-  # (d) the A16 death seam (issue 600) on its own job, so a stale fixture record never fails a branch by itself (issue 1174).
-  # The record (tools/recipe/sheet_fixture_hash.py) hashes shared kit files (kit.py, export7.py, contract.py, variants.py,
-  # gamedata.py, shared hardpoints.py and turrets.py), so every shared kit fix (R333) used to fail here until someone rebaked
-  # on the PC: 6 of 8 failed runs on Nov 19 14:00 to 15:51 UTC. Now: a fresh record runs the seam check on the committed
-  # fixture, as before. A stale record bakes A16 again here with pinned Blender 4.5.14 (one copy cached on main, issue 1487), into the runner's temp
-  # folder only, and runs the same seam check on that bake: a clean seam passes, with "fixture record stale: refresh before
-  # merge" in the summary; a seam failure on the fresh bake fails. A broken record (missing or unreadable) still fails.
+  # A16 death seam (issue 600). Check the committed fixture when its record is fresh.
+  # A stale record fails on main or on a branch that changes a hashed input (issue 2988).
+  # Other branches keep the temporary Blender bake and seam check. A broken record still fails.
   # godot/tools/ci/godot_checks.txt marks death_seam_check.gd "step:" so the list step does not run it a second time.
   a16-fixture:
     name: A16 death seam (fixture or fresh bake)
@@ -431,6 +428,8 @@ jobs:
           echo "Using the import prepared for $MERGED_TREE." >> "$GITHUB_STEP_SUMMARY"
       - name: Is the A16 fixture record fresh? (sheet_fixture_hash.py --check)
         id: record
+        env:
+          REQUIRE_FRESH_A16: ${{ needs.changes.outputs.require_fresh_a16 }}
         timeout-minutes: 2
         run: |
           set +e
@@ -439,6 +438,9 @@ jobs:
             0) echo "state=fresh" >> "$GITHUB_OUTPUT" ;;
             3) if [ "$GITHUB_REF" = refs/heads/main ]; then   # issue 2790: a temporary bake must not pass a stale record on main
                  echo "::error::A16 fixture record is stale on main. Rebuild and commit the fixture pair."
+                 exit 1
+               elif [ "$REQUIRE_FRESH_A16" = true ]; then
+                 echo "::error::This branch changes an A16 input and the fixture record is stale. Please refresh with sheet_fixture_hash.py --bake on the PC and commit the fixture pair."
                  exit 1
                fi
                echo "state=stale" >> "$GITHUB_OUTPUT"
