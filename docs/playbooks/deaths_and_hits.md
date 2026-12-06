@@ -188,7 +188,7 @@ approved the pass 6 clip (Nov 20 2026, "Yep perfect"). Check: fx/test/death_stor
 Many deaths at once (issue 1237, Neon's destruction audit F7): thrown plates fly two seconds as before, then slow and come
 to rest by five and a half, where they stay until the plate ring reuses them; wreck sections keep drifting and turning,
 but on the effect clock after four seconds instead of in Jolt. Death pictures are reused from a pool, the power-down
-budget is one per frame for every dying ship, and only the two strongest event lights light the fog. Done when three
+budget is one per frame for every dying ship, and only the two strongest event lights light the fog; the one or two biggest blasts on screen also cast shadows inside the frame gate (R555, issue 3063). Done when three
 capitals at once keep p99 inside the 12.5 ms gate on the PC; check: fx/test/multi_death_check.gd (headless counts).
 
 ### Frigate, escort, destroyer

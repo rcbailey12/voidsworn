@@ -202,8 +202,9 @@ ships catch, store and release light.
   nothing crazy"; stack.py SATURATION 1.25, applied once in the shared mosaic).
   The pearl is the shell and the glass is the seams (R431, Ryan Nov 23 2026, I8_37 against I15_11: "the top is how we want
   it to look ascross the board"): every Glasswright hull, craft included, shows the coloured glass only in the leaf-shaped
-  seams and openings between pearl ribbons, never as a whole-hull mosaic; the kit review fails a hull above stack.MOSAIC_MAX
-  (0.42) bare glass from above or the battle camera. Each seam carries its one colour per leaf, as above.
+  seams and openings between pearl ribbons, never as a whole-hull mosaic; the kit review reports the bare-glass share from
+  above and the battle camera (the old 0.42 cap was removed by R555, Ryan Dec 6 2026, for the blown-glass B pick, so the
+  blown-glass hulls may show far more). Each seam carries its one colour per leaf, as above.
 - **Guns sit:** on the optical axis. The prism lance is the hull's stored light let out through the bow optic: a white core
   with a rainbow fringe. Smaller lenses along the hull are the secondary guns.
 - **Engines:** no flame. A soft white bloom at the stern optic.

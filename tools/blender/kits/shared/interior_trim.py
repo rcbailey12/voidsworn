@@ -17,8 +17,9 @@
 # R420 (Ryan, Nov 22; contrib/opus/plans/global_cohesion_standard.md sections 3 and 6.1): the kit's zone colours
 # (tools/blender/build_sheets/kit.py, engroom orange, magazine red, vat lime and the rest) are role tags only, never a final
 # colour or light. role_material() maps each zone to a ROLE and takes its colour from the faction's own role table
-# (INSIDE_ROLES in the stack), inside one shared value budget (WALL_MAX) and emission budget (EMISSION_AREA_MAX); only the core
-# keeps a constant light. check_export.py fails an export outside these budgets.
+# (INSIDE_ROLES in the stack), about one shared value guide (WALL_MAX) and emission guide (EMISSION_AREA_MAX); only the core
+# keeps a constant light. R555 (Ryan Dec 6 2026): both are look numbers, so the bake and check_export.py print a WARNING line
+# outside them and never fail.
 import hashlib, json, math
 import numpy as np
 
@@ -291,8 +292,8 @@ def trim_material(name, fac, spec, albedo, emission=None, strip_strength=None, l
 
 
 # ------------------------------------------------------------------------------------------------------------ roles (R420)
-WALL_MAX = 0.11            # linear mean albedo of every interior surface but bone and glass (global_cohesion_standard.md 6.1.2)
-EMISSION_AREA_MAX = 0.25   # a non-core surface's light: strength x the emission map's mean, area weighted (6.1.3)
+WALL_MAX = 0.11            # guide (R555: warns, never fails): linear mean albedo of every interior surface but bone and glass (6.1.2)
+EMISSION_AREA_MAX = 0.25   # guide (R555: warns, never fails): a non-core surface's light, strength x the emission map's mean (6.1.3)
 TINT_MAX = 0.15            # a zone's own shift off its role colour, so rooms are not all one but never colour-coded (3.1)
 EXEMPT = ('bone', 'glass', 'glass_strut')      # roles the wall ceiling does not bind (dry bone and crystal read lighter)
 # Every kit zone names a role; the zone's kit.py colour and light are never read (3.1). A zone missing here stops the paint.
@@ -381,6 +382,24 @@ def _jitter(zone):
     return 1 + (h - 0.5) * TINT_MAX
 
 
+def wall_warning(fac, role, zone, value, wall_max):
+    """R555 (Ryan Dec 6 2026): a room's albedo over the wall value guide is a look number, so it is a warning line for the
+    sheet (judged by eye), never a fail; bone and glass (EXEMPT) are not held to it"""
+    if role in EXEMPT or value <= wall_max:
+        return None
+    return f'WARNING: {fac}: interior role {role} ({zone}) albedo {value:.3f} is over the {wall_max} wall value guide (judge by eye)'
+
+
+def fit_strength(want, mean, cap, area_fit=True):
+    """a lit trim's strength: by default fitted down so its area light sits just under the faction's guide (cap). This fit sets
+    today's approved Glasswright crystal room glow (strength about 0.73 to 0.81, Ryan Nov 24), so it stays the default; a trim
+    that sets area_fit False on its strip or glow takes its strength as written (R556: the guide never stops a brighter pick;
+    check_export.py then shows a warning line)"""
+    if not area_fit or mean <= 0:
+        return want
+    return min(want, cap * 0.98 / mean)
+
+
 def role_material(name, fac, zone, roles, trims, core=None, zones=None):
     """the Interior Kit V2 material for one kit zone (R420): its role's colour from the faction's role table (roles: role ->
     dict(rgb linear, trim key into trims, light True|False, tint rgb multiplier)), the role's trim maps, light only from the
@@ -391,8 +410,8 @@ def role_material(name, fac, zone, roles, trims, core=None, zones=None):
     r = roles[role]; j = _jitter(zone); wall_max = wall_max_of(fac)
     tint = r.get('tint', {}).get(zone, (1.0, 1.0, 1.0))
     rgb = tuple(c * j * t for c, t in zip(r['rgb'], tint))
-    if role not in EXEMPT and sum(rgb) / 3 > wall_max:
-        raise ValueError(f'{fac}: interior role {role} ({zone}) albedo {sum(rgb) / 3:.3f} is over the {wall_max} wall ceiling')
+    w = wall_warning(fac, role, zone, sum(rgb) / 3, wall_max)      # R555: a look number warns, never stops the bake
+    if w: print('[interior_trim]', w, flush=True)
     spec = trims.get(zone) or trims[r.get('trim', 'main')]      # a zone may carry its own trim (the Glasswrights' lit crystals)
     emission = strength = None; light = bool(r.get('light', True))
     if role == 'core':
@@ -409,7 +428,7 @@ def role_material(name, fac, zone, roles, trims, core=None, zones=None):
             mean = sum(ims['emission'].get('mean_linear', [0, 0, 0])) / 3
             want = spec.get('strip', spec.get('glow', {})).get('strength', 1.0)
             cap = min(EMISSION_AREA_MAX, faction_interior(fac).get('light_area_max', EMISSION_AREA_MAX))
-            strength = min(want, cap * 0.98 / mean) if mean > 0 else want
+            strength = fit_strength(want, mean, cap, spec.get('strip', spec.get('glow', {})).get('area_fit', True))
     m = trim_material(name, fac, spec, rgb, emission=emission, strip_strength=strength, light=light)
     m['interior_role'] = role; m['interior_zone'] = zone
     return m
