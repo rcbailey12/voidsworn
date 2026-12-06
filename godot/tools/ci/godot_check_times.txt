@@ -293,6 +293,7 @@ tree_gun_limits_2171_test 1
 tree_prompt_test 2
 truth_pass_test 4
 turn_corner_check 15
+turn_curve_3066_check 5
 turret_check 3
 undo_scene_check 20
 undo_test 56

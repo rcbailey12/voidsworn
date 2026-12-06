@@ -1925,6 +1925,8 @@ var nod := 0.0                # the trim nod now (radians, about the beam; laid 
 var bank := 0.0
 var flight_half := Vector3.ZERO
 var gl_bank_limit := 0.0
+var gl_cv0 := 0.0             # R554: the flown curve out of a gentle opening turn ends at this distance (0: none)
+var gl_cv1 := INF             # R554: the flown curve into a gentle final turn starts at this distance (INF: none)
 var gl_clearance := PackedFloat32Array()
 var gl_clear_lead := 0.0
 var gl_end_band := 0.0
@@ -1950,6 +1952,13 @@ const GL_SPIN := 2.4          # a turn step's weight to units of the move's time
 const GL_LEAD := 0.95         # a turn before the run: this share of the spin is flown before the drive lights
 const GL_DWELL := 0.4         # a big turn at a corner (two steps or more): the hull rests this share of the spin there
 const GL_DWELL_NF := 0.9      # share of a sharp nose-first spin flown at rest
+# R554 (Ryan, Dec 6 2026, issue 3066): a gentle bend is flown as one curve, never a stop and a pivot. A course bend at a corner up to GL_CURVE_MAX is rounded at the corner pace (60 degrees, and the 90 degree
+# junction between a diagonal leg and a straight one); a turn of up to GL_CURVE_END at either end of the move is flown as
+# the hull sets off or settles (it leaves along its old nose and arrives along the rules' final facing, Hermite curves
+# inside the start and end hexes). The sharp 120 to 180 degree reversals still bring the hull to rest and pivot.
+const GL_CURVE_MAX := PI * 91.0 / 180.0
+const GL_CURVE_END := PI / 3.0 + 0.002
+const GL_CURVE_K := 0.6       # the end tangent's length, as a share of its chord (shorter: the nose swings round sooner)
 const GL_IGNITE := [0.10, 0.28]   # issue 1581: the drive flares this many seconds before the hull breaks inertia
 const GL_COAST := 0.15        # the drive while coasting under way (battle level about 0.6 of 2): hot, never dark
 const GL_NOD := [1.0, 2.0]    # degrees of axial trim nod on a hard ignition or stop
@@ -2007,6 +2016,12 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 	var nf := bool(opts.get("nose_first", false))
 	gl_nose_first = nf and not gl_thr_only
 	gl_bank_limit = deg_to_rad(float(opts.get("bank_degrees", 0.0)))
+	# R554 (godot-battle 7.5): capitals and carriers stay level; frigates, destroyers and cruisers bank as before
+	var cls := str(u.get("cls", "")) if u.get("cls") != null else ""
+	if cls in ALT_BAND.PLANE or cls == "Carrier":
+		gl_bank_limit = 0.0
+	gl_cv0 = 0.0
+	gl_cv1 = INF
 	gl_clearance = PackedFloat32Array()
 	gl_clear_lead = 0.0
 	gl_end_band = float(opts.get("end_band", band_y))
@@ -2082,11 +2097,11 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 			run["weave"][k] = true
 		if corners.has(k) or (not nf and din.length() > 0.01 and dout.length() > 0.01):
 			bend = float(corners[k]) if corners.has(k) else din.angle_to(dout)
-			if bend > PI / 3.0 + 0.002 or (side_leg and bend > 0.6):
+			if bend > GL_CURVE_MAX or (side_leg and bend > 0.6):
 				r = 0.0
 		for g in groups:
 			if int(g["k"]) == k:
-				if absf(float(g["d"])) > PI / 3.0 + 0.002 or (side_leg and absf(float(g["d"])) > 0.15):
+				if absf(float(g["d"])) > GL_CURVE_MAX or (side_leg and absf(float(g["d"])) > 0.15):
 					r = 0.0
 				if r == 0.0:
 					dwell_at[k] = float(g["w"]) * GL_SPIN * (GL_DWELL_NF if nf else GL_DWELL)
@@ -2094,6 +2109,8 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 			run["round"][k] = true
 			var corner := float(opts.get("corner_pace", lerpf(0.65, 0.32, clampf(mass, 0.0, 1.0))))
 			r = lerpf(1.0, corner, clampf(bend / (PI / 3.0), 0.0, 1.0))
+			# R554: a 90 degree bend is rounded too, a little slower than a 60 degree one
+			r *= lerpf(1.0, 0.75, clampf((bend - PI / 3.0) / (PI / 6.0), 0.0, 1.0))
 			for j in range(k * 16 - 6, k * 16 + 7):
 				vl[j] = minf(vl[j], hexd * r)
 		# issue 1581: a heavy hull heaves over or under an obstacle slower than it cruises (a frigate swoops at speed)
@@ -2119,10 +2136,62 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 		var dir: Vector3 = pts[-1] - pts[end_leg]
 		dir.y = 0.0
 		run["weave_ends"][n_pts - 1] = dir.normalized()
+	# R554: a gentle turn at either end of an engine-flown move is flown, not pivoted at rest. The hull sets off along
+	# its old nose and curves onto the run (the turn's spin times the curve); it settles into the end hex along the rules'
+	# final facing. Each curve stays inside its end hex and the next one (a Hermite whose end tangent is the nose).
+	var curve_start := false
+	var curve_end := false
+	if n_pts > 1 and not gl_thr_only and not opts.get("wing", false):
+		for g in groups:
+			var gd := float(g["d"])
+			if absf(gd) < 0.02 or absf(gd) > GL_CURVE_END:
+				continue
+			if int(g["k"]) == 0 and powered[0] == 1:
+				var lead: Vector3 = run["weave_ends"][0] if run["weave_ends"].has(0) else (pts[1] as Vector3) - (pts[0] as Vector3)
+				lead.y = 0.0
+				if lead.length() > 1e-4 and lead.normalized().dot(Vector3(cos(cur_yaw + gd), 0, -sin(cur_yaw + gd))) > 0.95:
+					curve_start = true
+					run["weave"][0] = true
+					run["weave_ends"][0] = Vector3(cos(cur_yaw), 0, -sin(cur_yaw)) * GL_CURVE_K
+			elif int(g["k"]) == n_pts - 1 and powered[n_pts - 2] == 1 and not opts.get("charge", false):
+				var tail: Vector3 = run["weave_ends"][n_pts - 1] if run["weave_ends"].has(n_pts - 1) else (pts[n_pts - 1] as Vector3) - (pts[n_pts - 2] as Vector3)
+				tail.y = 0.0
+				if tail.length() > 1e-4 and tail.normalized().dot(Vector3(cos(la - gd), 0, -sin(la - gd))) > 0.95:
+					curve_end = true
+					run["weave"][n_pts - 1] = true
+					run["weave_ends"][n_pts - 1] = Vector3(cos(la), 0, -sin(la)) * GL_CURVE_K
 	_prep_run(run)
 	var cum: PackedFloat32Array = run["cum"]
 	for k in run["round"]:
 		run["bank_ranges"].append(Vector2(cum[int(k) * 16 - 7], cum[int(k) * 16 + 7]))
+	# R554: the nose follows a flown end curve, so the hull is held to a pace at which that never turns it faster than its
+	# own turn in place (the tight first and last stretch is flown slowly; the curve opens out as the hull gathers way).
+	# No roll there: the hull is slow, and the roll belongs to the bends it takes under way (7.5).
+	var ta_curve := clampf(lerpf(0.3, 0.45, mass), 0.3, 0.5)
+	var smp_run: PackedVector3Array = run["smp"]
+	var curve_caps: Array = []   # [span (samples), in-place peak rate (rad per unit), curvature per sample]
+	for g in groups:
+		var span := Vector2i(-1, -1)
+		if curve_start and int(g["k"]) == 0:
+			gl_cv0 = float(cum[16])
+			span = Vector2i(0, 16)
+		elif curve_end and int(g["k"]) == n_pts - 1:
+			gl_cv1 = float(cum[ns - 17])
+			span = Vector2i(ns - 17, ns - 1)
+		if span.x < 0:
+			continue
+		var kap := PackedFloat32Array()
+		kap.resize(ns)
+		for j in range(maxi(span.x, 1), mini(span.y, ns - 2) + 1):
+			var c0 := smp_run[j] - smp_run[j - 1]
+			var c1 := smp_run[j + 1] - smp_run[j]
+			c0.y = 0.0
+			c1.y = 0.0
+			var arc := (c0.length() + c1.length()) * 0.5
+			if arc > 1e-5 and c0.length() > 1e-6 and c1.length() > 1e-6:
+				kap[j] = absf(c0.angle_to(c1)) / arc
+		# its in-place peak rate (radians per unit), the spin's own: _spin's top speed over the spin's window
+		curve_caps.append([span, absf(float(g["d"])) / maxf(float(g["w"]) * GL_SPIN, 1e-3) / (1.0 - ta_curve), kap, 1.0])
 	var sharp_d := PackedFloat32Array()
 	for k in sharp:
 		sharp_d.append(cum[int(k) * 16])
@@ -2137,26 +2206,56 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 	_gl_is_round = bool(run["is_round"])
 	_gl_has_y = bool(run["has_y"]) or not is_zero_approx(gl_end_band - band_y)
 	# 3. the speed profile, leg by leg (a reversal of course or a big turn splits the move: the hull comes to rest there)
-	gl_ds = PackedFloat32Array()
 	var cuts: Array = [0]
 	for k in range(1, n_pts - 1):
 		if vl[k * 16] <= 0.0:
 			cuts.append(k * 16)
 	cuts.append(ns - 1)
 	var hold_mid := {}        # point index -> motion time (units) at the middle of its rest
-	if n_pts > 1 and float(cum[ns - 1]) > 1e-4:
-		for ci in cuts.size() - 1:
-			var leg := _gl_leg(cum, vl, int(cuts[ci]), int(cuts[ci + 1]), amax, tr)
-			var off: float = gl_ds[gl_ds.size() - 1] if gl_ds.size() > 0 else 0.0
-			for i in range(0 if gl_ds.is_empty() else 1, leg.size()):
-				gl_ds.append(off + leg[i])
-			var kc := int(cuts[ci + 1]) / 16
-			if dwell_at.has(kc) and ci < cuts.size() - 2:
-				var nh := maxi(int(round(float(dwell_at[kc]) / gl_dtg)), 1)
-				hold_mid[kc] = (gl_ds.size() - 1 + nh * 0.5) * gl_dtg
-				var dlast: float = gl_ds[gl_ds.size() - 1]
-				for i in nh:
-					gl_ds.append(dlast)
+	var vl_base := vl
+	# R554: an end curve's pace is set so its nose turns at the ship's own in-place rate at most; the profile's smoothing
+	# can lift that a little, so the pace is measured on the built profile and trimmed (at most two more passes)
+	for pass_i in 3:
+		vl = vl_base.duplicate()
+		for cc: Array in curve_caps:
+			var kap: PackedFloat32Array = cc[2]
+			for j in range((cc[0] as Vector2i).x, (cc[0] as Vector2i).y + 1):
+				if kap[j] > 1e-5:
+					vl[j] = minf(vl[j], float(cc[3]) * float(cc[1]) / kap[j])
+		gl_ds = PackedFloat32Array()
+		hold_mid = {}
+		if n_pts > 1 and float(cum[ns - 1]) > 1e-4:
+			for ci in cuts.size() - 1:
+				var leg := _gl_leg(cum, vl, int(cuts[ci]), int(cuts[ci + 1]), amax, tr)
+				var off: float = gl_ds[gl_ds.size() - 1] if gl_ds.size() > 0 else 0.0
+				for i in range(0 if gl_ds.is_empty() else 1, leg.size()):
+					gl_ds.append(off + leg[i])
+				var kc := int(cuts[ci + 1]) / 16
+				if dwell_at.has(kc) and ci < cuts.size() - 2:
+					var nh := maxi(int(round(float(dwell_at[kc]) / gl_dtg)), 1)
+					hold_mid[kc] = (gl_ds.size() - 1 + nh * 0.5) * gl_dtg
+					var dlast: float = gl_ds[gl_ds.size() - 1]
+					for i in nh:
+						gl_ds.append(dlast)
+		var fast := false
+		for cc: Array in curve_caps:
+			var d0 := float(cum[(cc[0] as Vector2i).x])
+			var d1 := float(cum[(cc[0] as Vector2i).y])
+			var peak := 0.0
+			var prev := NAN
+			for i in gl_ds.size():
+				if gl_ds[i] < d0 or gl_ds[i] > d1:
+					prev = NAN
+					continue
+				var y := _gl_tan_yaw(gl_ds[i])
+				if not is_nan(prev):
+					peak = maxf(peak, absf(angle_difference(prev, y)) / gl_dtg)
+				prev = y
+			if peak > float(cc[1]) * 1.02:
+				cc[3] = float(cc[3]) * float(cc[1]) * 0.98 / peak
+				fast = true
+		if not fast:
+			break
 	var t_motion := float(maxi(gl_ds.size() - 1, 0)) * gl_dtg
 	# 4. the timeline: the heading is flown on its own. A spin before the first run, then the motion once the nose is
 	#    nearly round; spins at a corner centred on the hull's passage (or its rest) there; a spin after the last run
@@ -2170,7 +2269,7 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 			lead_u = float(g["w"]) * GL_SPIN
 			lead_d = absf(float(g["d"]))
 	gl_tm0 = 0.0
-	if lead_u > 0.0:
+	if lead_u > 0.0 and not curve_start:
 		# issue 1581: turn, then burn. The drive lights once GL_LEAD of the opening spin is flown (a nose within about 3
 		# degrees of a 60 degree turn's heading), so the hull never sets off sideways off its nose
 		var want := maxf(float(opts.get("lead", GL_LEAD)), 1.0 - deg_to_rad(3.0) / maxf(lead_d, 0.001))
@@ -2194,6 +2293,8 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 	var d01: Vector3 = (pts[1] as Vector3) - (pts[0] as Vector3) if n_pts > 1 else Vector3.ZERO
 	d01.y = 0.0
 	var along := d01.normalized().dot(Vector3(cos(h0), 0, -sin(h0))) if d01.length() > 1e-4 else 0.0
+	if curve_start:
+		along = 1.0   # R554: the hull sets off along its old nose
 	if n_pts > 1 and not opts.get("wing", false) and not gl_thr_only and t_motion > 0.0 and along > 0.9:
 		# issue 1582: each faction spools its drive its own way (Sunward lags, Hullbreakers kick, Eclipse is all but instant)
 		gl_ign_u = lerpf(GL_IGNITE[0], GL_IGNITE[1], clampf(mass / 1.25, 0.0, 1.0)) * float(tp.get("ign", 1.0)) * (0.5 if calm else 1.0) / maxf(unit_s, 1e-3)
@@ -2217,8 +2318,13 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 		if n_pts == 1:
 			gl_turns.append({"t0": t_cursor, "t1": t_cursor + su, "d": float(g["d"])})
 			t_cursor += su
+		elif k == 0 and curve_start:
+			# R554: the opening spin is flown along the curve out of the start hex (the nose follows the curve there)
+			gl_turns.append({"t0": gl_tm0, "t1": gl_tm0 + maxf(_gl_time_at(gl_cv0), 1e-3), "d": float(g["d"])})
 		elif k == 0:
 			gl_turns.append({"t0": 0.0, "t1": su, "d": float(g["d"])})
+		elif k == n_pts - 1 and curve_end:
+			gl_turns.append({"t0": gl_tm0 + _gl_time_at(gl_cv1), "t1": maxf(t_end, gl_tm0 + _gl_time_at(gl_cv1) + 1e-3), "d": float(g["d"])})
 		elif k == n_pts - 1:
 			gl_turns.append({"t0": t_trail0, "t1": t_trail0 + su, "d": float(g["d"])})
 		else:
@@ -2395,7 +2501,7 @@ func _gl_clear_pose(t: float) -> Array:
 	var byaw := gl_yaw0
 	for tn in gl_turns:
 		byaw += float(tn["d"]) * _spin((t - float(tn["t0"])) / maxf(float(tn["t1"]) - float(tn["t0"]), 1e-4))
-	if gl_nose_first and gl_ds.size() > 1:
+	if (gl_nose_first or gl_cv0 > 0.0 or gl_cv1 < INF) and gl_ds.size() > 1:
 		byaw = _gl_nose(byaw, distance, tm)
 	var u := clampf(t / maxf(gl_T, 1e-3), 0.0, 1.0)
 	var out := 1.0 - smoothstep(0.0, 0.25, u)
@@ -2444,6 +2550,11 @@ func _gl_turn_rate_bound(t: float, tm: float) -> float:
 			rate += absf(float(tn["d"])) * vmax / maxf(t1 - t0, 1e-4)
 	if gl_start_rest_yaw != 0.0 or gl_end_rest_yaw != 0.0:
 		rate += maxf(absf(gl_start_rest_yaw), absf(gl_end_rest_yaw)) * 6.0 / maxf(gl_T, 1e-3)
+	if (gl_cv0 > 0.0 or gl_cv1 < INF) and gl_ds.size() > 1:
+		# R554: the nose follows a flown end curve: bound it like any bent heading (full poses there)
+		var ec := gl_hexd * 0.012
+		if _gl_dist(tm - PAD_T) - ec < gl_cv0 or _gl_dist(tm + PAD_T) + ec > gl_cv1:
+			return INF
 	if not gl_nose_first or gl_ds.size() <= 1:
 		return rate
 	if not _gl_is_round:
@@ -2553,7 +2664,7 @@ func _gl_base_pose(t: float) -> Array:
 	var yaw := gl_yaw0
 	for tn in gl_turns:
 		yaw += float(tn["d"]) * _spin((t - float(tn["t0"])) / maxf(float(tn["t1"]) - float(tn["t0"]), 1e-4))
-	if gl_nose_first and gl_ds.size() > 1:
+	if (gl_nose_first or gl_cv0 > 0.0 or gl_cv1 < INF) and gl_ds.size() > 1:
 		yaw = _gl_nose(yaw, distance, t - gl_tm0)
 	return [pos, yaw]
 
@@ -2561,6 +2672,10 @@ func _gl_base_pose(t: float) -> Array:
 # Keep the nose on the flown tangent at speed. Near rest the authored turn takes over.
 # Side and retro legs keep their authored heading all the way through.
 func _gl_nose(yaw: float, dist: float, tm: float) -> float:
+	if dist < gl_cv0 or dist > gl_cv1:
+		return _gl_curve_nose(yaw, dist)
+	if not gl_nose_first:
+		return yaw
 	var h := 2.0 * gl_dtg
 	var sp := (_gl_dist(tm + h) - _gl_dist(tm - h)) / (2.0 * h) / maxf(gl_hexd, 1e-4)
 	# Blend the final facing into the slow end of the brake, not just the last few frames.
@@ -2582,6 +2697,32 @@ func _gl_nose(yaw: float, dist: float, tm: float) -> float:
 		return yaw
 	var a := angle_difference(yaw, atan2(-tg.z, tg.x))
 	return yaw + (a - clampf(a, -deg_to_rad(2.0), deg_to_rad(2.0))) * w
+
+
+# R554: on the curve out of a gentle opening turn or into a gentle final turn the nose is the curve's tangent, at any
+# speed (the curve leaves along the old nose and arrives along the final facing), eased onto the authored spin over the
+# first and last few hundredths of a hex so the rest headings stay exact.
+func _gl_curve_nose(yaw: float, dist: float) -> float:
+	var lo := 0.0
+	var hi := _gl_len
+	for sd in _gl_sharp_d:
+		if sd <= dist:
+			lo = maxf(lo, sd)
+		else:
+			hi = minf(hi, sd)
+	var e := gl_hexd * 0.012
+	var tg := _gl_curve_at(minf(dist + e, hi)) - _gl_curve_at(maxf(dist - e, lo))
+	if Vector2(tg.x, tg.z).length_squared() < 1e-8:
+		return yaw
+	var ramp := gl_hexd * 0.04
+	return yaw + angle_difference(yaw, atan2(-tg.z, tg.x)) * smoothstep(0.0, ramp, dist) * smoothstep(0.0, ramp, _gl_len - dist)
+
+
+# the flown curve's heading at a distance (the same tangent _gl_curve_nose reads), for pacing an end curve
+func _gl_tan_yaw(dist: float) -> float:
+	var e := gl_hexd * 0.012
+	var tg := _gl_curve_at(minf(dist + e, _gl_len)) - _gl_curve_at(maxf(dist - e, 0.0))
+	return atan2(-tg.z, tg.x)
 
 
 func _gl_powered_at(dist: float) -> bool:
@@ -2812,7 +2953,16 @@ func _glide_thrusters(d: Array, dts: float) -> void:
 	# The trim nod is independent of the roll into a moving bend.
 	var hard := clampf(fwd, -1.0, 1.0) * maxf(on_nose, 1.0 if braking else 0.0)
 	var nk := deg_to_rad(lerpf(GL_NOD[0], GL_NOD[1], clampf(mass / 1.25, 0.0, 1.0)))
-	nod = lerpf(nod, 0.0 if calm else hard * nk * 0.6, 1.0 - exp(-dts * 3.0))
+	# R554 (issue 3066): a small nose trim on a climb over a rock or a dip under a ship: the nose follows the flight path,
+	# up to 4 degrees (3 on a capital), lifting into the climb, level over the top, settling on the way down. Reduce
+	# motion keeps the hull level.
+	var climb := 0.0
+	if (not gl_clearance.is_empty() or _gl_has_y) and v.length() > 1e-4:
+		var ep := 1.0 / 480.0
+		var climb_vy := (_gl_height(minf(gl_p + ep, 1.0)) - _gl_height(maxf(gl_p - ep, 0.0))) / (2.0 * ep) / maxf(gl_T + 2.0 * gl_clear_lead, 1e-4)
+		var lim := deg_to_rad(lerpf(4.0, 3.0, clampf(mass, 0.0, 1.0)))
+		climb = clampf(atan2(climb_vy, v.length()), -lim, lim) * smoothstep(0.05, 0.3, maxf(v_fwd, 0.0))
+	nod = lerpf(nod, 0.0 if calm else hard * nk * 0.6 + climb, 1.0 - exp(-dts * 3.0))
 	var bank_target := 0.0
 	var distance := _gl_dist(tm - gl_tm0)
 	var can_bank := not calm and not gl_thr_only and not backing and gl_bank_limit > 0.0 and _gl_powered_at(distance)
