@@ -1,0 +1,128 @@
+@echo off
+rem Issue 2851 run 23 (FINAL2851): the final bake and install of the forged-scale Vigil V16_37 that Ryan approved on the run 22
+rem bench (R547 OK, Dec 6 2026 17:34 UTC, card "Approve run 22"). Queue it with the full commit the Board fast-forwarded
+rem codex/issue-2851 to:
+rem   FINAL2851.bat <full 40-character commit on codex/issue-2851>
+rem What it does, in order (any failure stops it; final2851\pc-out\result.txt ends "all done PASS" or "all done FAILED: <step>"):
+rem   1. the shared ship job (ship_job.bat) for V16_37, all seven stages 1_concept_in to 7_export, PIN = that commit, so the
+rem      bake is stage 5's default 4096 and stage 7 keeps 4096 maps (R555: map bands are floors). It installs only into its
+rem      own clone and runs the readback, interiors and death seam checks and its own shots.
+rem   2. the export receipt from the job's own checkout with a clean environment (contrib/opus/tools/issue2851/default_receipt.py,
+rem      Blender, no VS_* or variant variables): the default build's forged-scale counts. Run 22 (63233070) and run 23 both
+rem      read: clinker strakes 782, chevron lames 290, collar tiers 4, clean band tiers 18, no separate lip strips,
+rem      107994 exterior triangles at stage 4. A different count stops the job before the install.
+rem   3. publish_ship.bat final2851 V16_37 <commit> <glb sha256> (tools_live's copy): the install into build\godot (R417:
+rem      installs that delete nothing; the old V16_37 goes to build\godot\_replaced\ with an UNDO_V16_37.bat), the cache rebuild,
+rem      the readback and the in-game shots from build\godot.
+rem   4. the look bench at the same commit, fleet at cameras 170 and 26 (LB_HOME look_bench_final2851; slots start with
+rem      build\godot, so it draws the installed ship), then final_match.py: r22 | final | difference sheets and numbers against
+rem      the run 22 bench frames (job2851r22\work_20261206_164720\bench\frames\after). Expected: pixel match except the moved
+rem      crest and the sharper 4096 maps. Neon judges the match from the sheets.
+rem   5. relays final2851\pc-out to voidsworn-relay branch pc-out-2851final (relay_push.ps1).
+rem Writes only Downloads\voidsworn_test\final2851, look_bench_final2851, publish\ and build\godot (through publish_ship).
+setlocal EnableExtensions
+set "VT=%USERPROFILE%\Downloads\voidsworn_test"
+set "PIN_ARG=%~1"
+if "%PIN_ARG%"=="" (
+  echo usage: FINAL2851.bat ^<full commit on codex/issue-2851^>
+  exit /b 2
+)
+echo %PIN_ARG%| findstr /r /x "[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]" > nul
+if errorlevel 1 (
+  echo FINAL2851: %PIN_ARG% is not a full 40-character commit
+  exit /b 2
+)
+set "J=%VT%\final2851"
+set "D=%J%\pc-out"
+set "R22=%VT%\job2851r22\work_20261206_164720\bench\frames\after"
+if not exist "%J%" mkdir "%J%"
+if exist "%D%" (
+  for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "(Get-Date).ToString('yyyyMMdd_HHmmss')"`) do ren "%D%" "pc-out_before_%%T"
+)
+mkdir "%D%" || exit /b 1
+set "RES=%D%\result.txt"
+echo start FINAL2851 %PIN_ARG% %DATE% %TIME% > "%RES%"
+
+rem tools_live first (the installed main tools), else this file's own folder
+set "TLV="
+set "TL="
+if exist "%VT%\tools_live\current.txt" set /p TLV=<"%VT%\tools_live\current.txt"
+if defined TLV if exist "%VT%\tools_live\%TLV%\pc\jobs\publish_ship.bat" set "TL=%VT%\tools_live\%TLV%"
+if not defined TL set "TL=%~dp0.."
+set "FAILED="
+
+rem ---- 1. the ship job (all seven stages, pinned)
+echo 1 ship job V16_37 stages 1-7 at %PIN_ARG% >> "%RES%"
+set "SHIP=voidsworn_S10" & set "CODE=V16_37" & set "BRANCH=codex/issue-2851" & set "JOB_DIR=final2851" & set "PIN=%PIN_ARG%" & set "PC_GPU_ISSUE=2851"
+call "%VT%\ship_job\ship_job.bat"
+set "SJ=%J%\out\result.txt"
+if not exist "%SJ%" (set "FAILED=ship job wrote no result" & goto done)
+copy /y "%SJ%" "%D%\ship_job_result.txt" > nul
+findstr /x /c:"done PASS" "%SJ%" > nul
+if errorlevel 1 (set "FAILED=ship job (see ship_job_result.txt)" & goto done)
+set "EXP=%J%\out\recipe\export\V16_37"
+if not exist "%EXP%\V16_37.glb" (set "FAILED=no exported V16_37.glb" & goto done)
+echo 1 ship job PASS >> "%RES%"
+
+rem ---- 2. the export receipt: the default build, clean environment, from the job's own checkout
+echo 2 export receipt >> "%RES%"
+set "BL=%VT%\blender\blender-4.5.14-windows-x64\blender.exe"
+if not exist "%BL%" (set "FAILED=receipt: Blender not found at %BL%" & goto done)
+setlocal
+for /f "delims==" %%V in ('set VS_ 2^>nul') do set "%%V="
+for /f "delims==" %%V in ('set R209_PAINT 2^>nul') do set "%%V="
+set "SHIP_FILE="
+set "R209_SHIP=%J%\repo\tools\recipe\ships\voidsworn_S10.json"
+"%BL%" -b --python-exit-code 1 -P "%J%\repo\contrib\opus\tools\issue2851\default_receipt.py" -- "%D%\V16_37_default_receipt.json" > "%D%\log_receipt.txt" 2>&1
+endlocal & set "RX=%ERRORLEVEL%"
+if not "%RX%"=="0" (set "FAILED=receipt: the default build is not forged scale (log_receipt.txt)" & goto done)
+findstr /c:"\"clinker_strakes\": 782, \"chevron_lames\": 290" "%D%\log_receipt.txt" > nul
+if errorlevel 1 (set "FAILED=receipt: forged-scale counts differ from run 22 (log_receipt.txt)" & goto done)
+findstr /c:"\"exterior_triangles_stage4\": 107994" "%D%\log_receipt.txt" > nul
+if errorlevel 1 (set "FAILED=receipt: exterior triangles differ from run 22 (log_receipt.txt)" & goto done)
+echo 2 receipt PASS: default build matches run 22 >> "%RES%"
+
+rem ---- 3. the install (publish_ship: keeps the old ship aside with an undo, deletes nothing)
+set "GLB_SHA="
+for /f "usebackq delims=" %%H in (`powershell -NoProfile -Command "(Get-Content -Raw '%EXP%\manifest_entry.json' | ConvertFrom-Json).files.'V16_37.glb'.sha256"`) do set "GLB_SHA=%%H"
+if not defined GLB_SHA (set "FAILED=no glb sha256 in manifest_entry.json" & goto done)
+echo 3 publish V16_37 %PIN_ARG% glb %GLB_SHA% >> "%RES%"
+call "%TL%\pc\jobs\publish_ship.bat" final2851 V16_37 %PIN_ARG% %GLB_SHA% > "%D%\log_publish.txt" 2>&1
+set "PUBDIR="
+for /f "delims=" %%P in ('dir /b /ad /o-d "%VT%\publish\V16_37_*" 2^>nul') do if not defined PUBDIR set "PUBDIR=%VT%\publish\%%P"
+if not defined PUBDIR (set "FAILED=publish wrote no folder (log_publish.txt)" & goto done)
+robocopy "%PUBDIR%" "%D%\publish" *.txt *.json *.png *.jpg /S /NFL /NDL /NJH /NJS /R:1 /W:1 > nul
+findstr /c:"all done PASS" "%PUBDIR%\result.txt" > nul
+if errorlevel 1 (set "FAILED=publish (publish\result.txt)" & goto done)
+echo 3 installed in build\godot >> "%RES%"
+
+rem ---- 4. look bench on the installed ship (cams 170 and 26) and the match against run 22
+echo 4 look bench at %PIN_ARG% >> "%RES%"
+set "LB_HOME=%VT%\look_bench_final2851"
+set "LB_ARGS=--part fleet --fleet-cams 170,26"
+set "LB_MOMENTS="
+set "LB_QUIET=1"
+set "VS_SHIP_LOOK_V2=1"
+set "VS_WOUNDS_V2=1"
+set "PC_GPU_ISSUE=2851"
+call "%TL%\pc\jobs\look_bench.bat" %PIN_ARG% none > "%D%\log_bench.txt" 2>&1
+if errorlevel 1 (set "FAILED=look bench (log_bench.txt, %LB_HOME%\status.txt)" & goto done)
+if not exist "%R22%" (set "FAILED=run 22 bench frames missing at %R22%" & goto done)
+rem a Python with Pillow, found by the shared preflight (job_wrap.bat init sets JW_PIL)
+call "%TL%\pc\job_wrap.bat" init "%D%" "2851" "pil" > "%D%\log_preflight.txt" 2>&1
+if errorlevel 1 (set "FAILED=no Python with Pillow (log_preflight.txt)" & goto done)
+set "PYP=%JW_PIL%"
+"%PYP%" "%J%\repo\contrib\opus\tools\issue2851\final_match.py" "%R22%" "%LB_HOME%\runs" "%D%\match" > "%D%\log_match.txt" 2>&1
+if errorlevel 1 (set "FAILED=match sheets (log_match.txt)" & goto done)
+for /f "delims=" %%F in ('dir /b /s "%LB_HOME%\runs\07_V16_37*.png" 2^>nul') do copy /y "%%F" "%D%\match\" > nul
+echo 4 match sheets in pc-out\match >> "%RES%"
+
+:done
+if defined FAILED (echo done FAILED: %FAILED% >> "%RES%") else (echo done PASS >> "%RES%")
+rem ---- 5. relay (on a pass or a fail, so the Board sees either)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TL%\pc\relay_push.ps1" 2851final "%D%" > "%J%\log_relay.txt" 2>&1
+if errorlevel 1 echo relay FAILED: see %J%\log_relay.txt >> "%RES%"
+if defined FAILED (echo all done FAILED: %FAILED% >> "%RES%" & type "%RES%" & exit /b 1)
+echo all done PASS >> "%RES%"
+type "%RES%"
+exit /b 0

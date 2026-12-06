@@ -328,10 +328,15 @@ def for_ship(code):
 
 
 # Run 22 (Neon's r21 look): on the Vigil the hull number sat across two lame steps and the heat-shed marks across a band.
+# Run 23 adds the half-sun crest (below).
 # The sheet now carries calm plates for them (voidsworn_S10.py NAME_PAD, HEAT_PADS); these stations aim the two rules at those
 # plates, as shares of the hull's own box (x from the bow, z up the side) and y in ship lengths, the way place_decals reads
 # them. Measured on the run 22 build: hull box x 6.312 to -6.454, z -1.150 to 1.159, ship 14.485 long.
 VIGIL_DECAL_AT = {
+    # run 23 (Neon's r22 note): the half-sun crest sat on the lance trunk where the bow collar and a trunk band cross it (x 3.25).
+    # It moves aft onto the flat trunk bay between the trunk bands at x 1.98 and 1.36 (centre x 1.67, clear of the 1.09 clean
+    # band); same rule, size, look and paint, only the station changes.
+    'half-sun crest': dict(x=(.3636, .3675, .3597), y=(0.0,)),
     'hull number': dict(x=(.112, .104, .120, .098, .126), z=(.478, .500)),
     'heat-shed marks port': dict(x=(.651, .648, .654), y=(.0435, .0430, .0440)),
     'heat-shed marks starboard': dict(x=(.651, .648, .654), y=(-.0435, -.0430, -.0440)),
