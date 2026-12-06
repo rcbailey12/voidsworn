@@ -261,7 +261,9 @@ def frame_finish(c, col, amount, finish):
     # thin etched hairlines running the part's length (constant distance around it), two offset pitches so they never
     # space evenly; they never cross the part, so no lattice forms with the sheet's cut seams
     hair = finish.get('hairline')
-    relief = seam
+    # issue 1423 run 13: the traces keep their colour but carry only trace_relief of their depth into the normal (1 when unset),
+    # so a smooth crown never bakes the brushing as concentric grooves under the key light
+    relief = math_(nt, 'MULTIPLY', seam, finish.get('trace_relief', 1.0))
     if hair:
         from paint_stack import surface_line
         pitch, width = hair
@@ -285,6 +287,19 @@ def frame_finish(c, col, amount, finish):
         # the etched lines are colour and only a share of the relief (hairline_relief, 1 when unset), so the crown's light
         # never catches a stack of grooves
         relief = math_(nt, 'MAXIMUM', relief, math_(nt, 'MULTIPLY', lines, finish.get('hairline_relief', 1.0)))
+    peen = finish.get('peen')
+    if peen:
+        # issue 1423 run 13: a fine even peened texture, the same scale along and around the part, so the detail floor's relief and
+        # colour contrast come from a satin machined surface with no direction (it never lines up into rings on a curved crown)
+        scale, tone, depth = peen
+        pv = node(nt, 'ShaderNodeCombineXYZ')
+        nt.links.new(math_(nt, 'MULTIPLY', along, scale), pv.inputs[0])
+        nt.links.new(math_(nt, 'MULTIPLY', around, scale), pv.inputs[1])
+        pn = node(nt, 'ShaderNodeTexNoise'); pn.inputs['Scale'].default_value = 1.0; pn.inputs['Detail'].default_value = 2.0
+        pn.inputs['Roughness'].default_value = .5; nt.links.new(pv.outputs[0], pn.inputs['Vector'])
+        dots = ramp(nt, pn.outputs['Fac'], .38, .62)
+        col = mulc(nt, col, math_(nt, 'ADD', 1, math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', dots, .5), amount * tone)))
+        relief = math_(nt, 'ADD', relief, math_(nt, 'MULTIPLY', dots, amount * depth), clamp=True)
     return col, seam, has, relief
 
 
@@ -404,6 +419,9 @@ def glow_vertex(o):
     if z == 'corona':
         strip = o.get('role') == 'hull' and n % 4 == 0 and n >= 8
         col[:, 0] = np.tile(np.array((0.0, 1.0, 1.0, 0.0), np.float32), n // 4 + 1)[:n] if strip else 0.5
+        # issue 1423 run 13: B is the share of the corona light a line gives up (1 - the object's corona_gain, 0 when unset), so a
+        # sheet can dim one line (E15's hoop rims) without dimming the engine exit rings that share the ship's settings
+        col[:, 2] = min(1.0, max(0.0, 1.0 - float(o.get('corona_gain', 1.0))))
         kind = 1.0
         if o.get('role') == 'hull': o['ps_close'] = 'rim'
     else:
@@ -478,7 +496,7 @@ def engine_glow_nodes(nt, r, e, d, a, tc, H):
     # Cap intensity before scaling RGB so the emission map cannot clip the blue first and bleach the rim.
     arc_colour = math_(nt, 'MULTIPLY', arc, prof)
     line = mulc(nt, mixc(nt, death_fire(f)[1], tuple(f['death']['rim']), arc_colour),
-                math_(nt, 'MULTIPLY', lh, C['hot'], clamp=True))
+                math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', lh, C['hot'], clamp=True), math_(nt, 'SUBTRACT', 1, d)))
     core_edge, core_hot = tuple(f['death']['rim']), core_hot_colour(f)
     k = math_(nt, 'POWER', ramp(nt, d, CORE['hot_radius'], 0.0), CORE['falloff'])
     core = mulc(nt, mixc(nt, core_edge, core_hot, k), math_(nt, 'ADD', CORE['edge'], math_(nt, 'MULTIPLY', k, 1 - CORE['edge'])))

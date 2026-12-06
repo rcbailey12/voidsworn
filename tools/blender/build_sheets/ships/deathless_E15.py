@@ -14,7 +14,7 @@ BEAUTY = 'docs/shots/issue-1423-codex/E15-E_full.png'
 CONCEPT_SHEET = BEAUTY
 CONCEPT_VIEWS = dict(top=dict(box=(235, 87, 1300, 445), flip=True),
                      side=dict(box=(235, 455, 1300, 654), flip=True))
-SHEET = dict(version=7, round='Gatehouse pilot r12', date='2026-12-06', blend='recipe stage 4')
+SHEET = dict(version=7, round='Gatehouse pilot r13', date='2026-12-06', blend='recipe stage 4')
 
 TAU = 2 * math.pi
 CANT = math.radians(24)
@@ -172,33 +172,48 @@ def drive(theta, across, inset=0):
     return x(18.35 + .50*z + .325*across), y, z
 
 
-def band(K, name, point, cross_seams, along_seams, depth, mats, wrap_base=120):
+def band(K, name, point, cross_seams, along_seams, depth, mats, wrap_base=120, bevel=0.0, across_scale=1.32):
     """A closed machined band (guard hoop, drive collar): long plates around the loop, crossed by a few named
-    seams, with etched lines and recessed edge courses running along it. Its back face is the plain liner."""
+    seams, with etched lines and recessed edge courses running along it. Its back face is the plain liner.
+    bevel (run 13): a rounded chamfer of that size on the band's four long corners (both side walls, face and liner),
+    four stations a quarter turn apart, so the key light rolls round the edge instead of filling a flat side wall
+    (the white tab behind TS on the hoop). across_scale converts a ship-scale size to the band's across."""
     wrap = courses(cross_seams, wrap_base, closed=True)
     rails = courses(along_seams, 10)
+    # the band's cross-section: (across 0..1, inset, on a course floor, cut depth); face first, then the liner back
+    face = [(u, cut, fl, cut) for u, cut, fl in rails]
+    root = [(u, depth, False, 0) for u, _, _ in reversed(rails)]
+    if bevel:
+        du = bevel / (2 * across_scale)
+        quarter = [math.radians(a) for a in (0, 30, 60, 90)]
+        inner = lambda u: du + 1e-4 < u < 1 - du - 1e-4
+        face = ([(du * (1 - math.sin(a)), bevel * (1 - math.cos(a)), False, 0) for a in reversed(quarter)]
+                + [r for r in face if inner(r[0])]
+                + [(1 - du * (1 - math.sin(a)), bevel * (1 - math.cos(a)), False, 0) for a in quarter])
+        root = ([(1 - du * (1 - math.sin(a)), depth - bevel * (1 - math.cos(a)), False, 0) for a in reversed(quarter)]
+                + [r for r in root if inner(r[0])]
+                + [(du * (1 - math.sin(a)), depth - bevel * (1 - math.cos(a)), False, 0) for a in quarter])
+    profile = face + root
+    nf, npf = len(face), len(profile)
     segments = []
     for t, cut_t, _ in wrap:
         theta = TAU * t
-        face = [point(theta, 2*u-1, max(cut_t, cut_u)) for u, cut_u, _ in rails]
-        root = [point(theta, 2*u-1, depth) for u, _, _ in reversed(rails)]
-        segments.append(face + root)
+        segments.append([point(theta, 2*u-1, max(cut_t, ins) if k < nf else ins)
+                         for k, (u, ins, _, _) in enumerate(profile)])
     ob = closed_loft(K, name, segments, mats[0])
     # along the band = round its own loop; around = across the band
     loop = 0.0
-    mids = [seg[len(rails) // 2] for seg in segments]
+    mids = [seg[nf // 2] for seg in segments]
     for a_, b_ in zip(mids, mids[1:] + mids[:1]):
         loop += math.dist(a_, b_)
-    width = math.dist(segments[0][0], segments[0][len(rails) - 1])
-    frame(ob, [t * loop for t, _, _ in wrap for _ in range(2 * len(rails))],
-          [u * width for _ in wrap for u in [r[0] for r in rails] + [r[0] for r in reversed(rails)]])
-    nr = len(rails)
-    cols_floor = [f for _, _, f in rails] + [False] * nr
-    finish_faces(ob, wrap, list(range(2 * nr)), mats, [f for _, _, f in wrap], cols_floor,
-                 lambda i, j: region(wrap[i][0], cross_seams) if j < nr - 1 else 0, closed_rows=True,
-                 cut_rows=[d for _, d, _ in wrap], cut_cols=[d for _, d, _ in rails] + [0] * nr)
+    width = math.dist(segments[0][0], segments[0][nf - 1])
+    frame(ob, [t * loop for t, _, _ in wrap for _ in range(npf)],
+          [r[0] * width for _ in wrap for r in profile])
+    finish_faces(ob, wrap, list(range(npf)), mats, [f for _, _, f in wrap], [r[2] for r in profile],
+                 lambda i, j: region(wrap[i][0], cross_seams) if j < nf - 1 else 0, closed_rows=True,
+                 cut_rows=[d for _, d, _ in wrap], cut_cols=[r[3] for r in profile])
     crisp(ob)
-    K.mass(name, ob, 'dark gunmetal machined band, long plates, etched seams')
+    K.mass(name, ob, 'dark gunmetal machined band, long plates, etched seams' + (', rounded edges' if bevel else ''))
     K.mark(name, 'ring', ['closed liner', 'recessed seams', 'band edges'])
     return ob
 
@@ -206,7 +221,12 @@ def band(K, name, point, cross_seams, along_seams, depth, mats, wrap_base=120):
 # Run 12: the hoop's corona lines sit in its two recessed edge courses (u .07 and .93, half width .035, floor within .55 of
 # that). Half width of the lit line across the band (in the band's 0..1 across), its seat above the course floor and its height.
 CORONA_COURSES = (.07, .93)
-CORONA_HALF = .010
+CORONA_HALF = .014     # run 13: a hair wider and much dimmer (HOOP_CORONA_GAIN), so it holds as a line at cam 170
+# Run 13 (Neon on pc-out-1423r12: the rim lines still read as near-white tape): the hoop's lines carry a share of the
+# ship's corona light (kits/eclipse/stack.py glow_vertex reads the object's corona_gain), a thin warm-violet line.
+HOOP_CORONA_GAIN = .70
+LIP_CORONA_GAIN = .55
+HOOP_BEVEL = .08
 CORONA_SEAT = .003
 CORONA_T = .030
 
@@ -227,7 +247,8 @@ def seated_corona(K, cross_seams, wrap_base=88):
         n = len(wrap)
         F = [(i * 4 + j, i * 4 + (j + 1) % 4, ((i + 1) % n) * 4 + (j + 1) % 4, ((i + 1) % n) * 4 + j)
              for i in range(n) for j in range(4)]
-        K._obj('E15_corona_hoop_' + tag, V, F, 'corona')
+        ob = K._obj('E15_corona_hoop_' + tag, V, F, 'corona')
+        ob['corona_gain'] = HOOP_CORONA_GAIN
 
 
 def blend(stations, s):
@@ -386,7 +407,7 @@ def build(K):
     # recessed edge courses, as on the concept and the installed Eclipse rims.
     hoop_seams = [(i / 6 + .03, .003, E) for i in range(6)]
     band(K, 'Guard hoop', guard, hoop_seams,
-         [(.07, .035, B), (.93, .035, B), (.50, .02, E)], .28, ('gunv',), wrap_base=88)
+         [(.07, .035, B), (.93, .035, B), (.50, .02, E)], .28, ('gunv',), wrap_base=88, bevel=HOOP_BEVEL)
     # Run 12 (Neon look on pc-out-1423r11: white tape clipping through the guard, a white tab behind TS): each corona line is
     # seated on the floor of its recessed edge course, built on the hoop's own stations and its own (across, inset) frame,
     # so it can never cut a plate. A closed ring (no end caps to stack into a tab), narrow, its lit top below the plate face.
@@ -398,7 +419,7 @@ def build(K):
         # The four truss ends ride the belt's underside and the enclosed pressure spine.
         for end, s, theta in (('fore', 7.9, -1.10 if side > 0 else -2.13),
                               ('aft', 14.7, 1.06 if side > 0 else 2.08)):
-            target = guard(theta, -.33 if end == 'fore' else .32, .19)   # run 12: the strut end stays inside the band (foreS poked out)
+            target = guard(theta, -.33 if end == 'fore' else .32, .23)   # run 13: deeper still (foreS poked out at .19)
             mount_strut(K, end + letter, (x(s), side*.94, -.18 if end == 'fore' else .25),
                         target, w=.34, r=.055, inv='guard_roots')
         mount_strut(K, 'Yoke' + letter, (x(17.9), side*.46, -.62),
@@ -446,7 +467,8 @@ def build(K):
             sk = 1.9 + 3.0 * k / 14
             width, height, centre, gap = blend(BOW, sk)
             lip.append((x(sk), side*(centre + width*.985), gap + .086*height))
-        K.strip('E15_corona_lens_lip%d' % i, lip, w=.04, t=.012, normals=[(0.0, float(side), 0.0)] * len(lip))
+        # run 13: narrower and dimmer (Neon: a flat white bar on the jaw's lip)
+        K.strip('E15_corona_lens_lip%d' % i, lip, w=.028, t=.010, normals=[(0.0, float(side), 0.0)] * len(lip))['corona_gain'] = LIP_CORONA_GAIN
     K.core('Archive', (x(12.75), 0, -.02), .55, inv='archive',
            part=kit.HP.reactor_core(.55))
     # A contained machine, not an exterior fitting. Its light is proxied only by the baffled slits.

@@ -151,21 +151,24 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=
     xf = xt + body_len
     house = [(xt - t, rt * 1.05), (xt + r_exit * 0.15, br * 0.82), (xt + r_exit * 0.25, br), (xf - br * 0.2, br), (xf - br * 0.05, br * 0.88)]
     house += [(xf, br * 0.7), (xf, 0.001)] if nose == 'flat' else [(xf + br * 0.15, br * 0.45), (xf + br * 0.2, 0.001)]
-    p.add('housing', 'mount', 'shade', revolve(house, 8, cap0=True, phase=math.pi / 8))
+    # issue 1423 run 13: a machined engine (E15) turns its housing, ribs, collar and panels round 24 sides, not an octagon (Neon:
+    # faceted, low-poly mounts beside the smooth bell); every other Eclipse engine keeps the octagonal drum
+    hn = 24 if machined else 8
+    p.add('housing', 'mount', 'shade', revolve(house, hn, cap0=True, phase=math.pi / hn))
     nb = max(2, int(body_len / (br * 0.55)))
     for i in range(nb):
         x = xt + r_exit * 0.3 + (body_len - r_exit * 0.3 - br * 0.35) * (i + 0.5) / nb
         p.add('rib%d' % i, 'mount', 'gunv', revolve([(x - br * 0.05, br * 0.99), (x - br * 0.05, br * 1.05), (x + br * 0.05, br * 1.05), (x + br * 0.05, br * 0.99)],
-                                                    8, closed=True, phase=math.pi / 8))
-    panels(p, 'housing', 'mount', ('shade2', 'violet', 'shade'), xt + r_exit * 0.28, xf - br * 0.47, br, 8, math.pi / 8)   # issue 618, R224
+                                                    hn, closed=True, phase=math.pi / hn))
+    panels(p, 'housing', 'mount', ('shade2', 'violet', 'shade'), xt + r_exit * 0.28, xf - br * 0.47, br, hn, math.pi / hn)   # issue 618, R224
     p.add('collar', 'mount', 'mauve', revolve([(xf - br * 0.45, br * 0.98), (xf - br * 0.45, br * 1.12), (xf - br * 0.22, br * 1.12),
-                                               (xf - br * 0.22, br * 0.98)], 8, closed=True, phase=math.pi / 8))
+                                               (xf - br * 0.22, br * 0.98)], hn, closed=True, phase=math.pi / hn))
     for i in range(struts):
         a = 2 * math.pi * (i + 0.5) / struts
         c, s = math.cos(a), math.sin(a)
         # a vane: a thin plate from the housing's aft edge out onto the bell's back
         x0, x1 = xt + r_exit * 0.3, xt * 0.35
-        r0, r1 = br * 0.97, rt + (r_exit - rt) * 0.65 ** 1.3 + t
+        r0, r1 = br * (0.995 if machined else 0.97), rt + (r_exit - rt) * 0.65 ** 1.3 + t
         V = [(x0, r0 * c - 0.02 * s, r0 * s + 0.02 * c), (x0, r0 * c + 0.02 * s, r0 * s - 0.02 * c),
              (x1, r1 * c + 0.02 * s, r1 * s - 0.02 * c), (x1, r1 * c - 0.02 * s, r1 * s + 0.02 * c)]
         V += [(x0, (r0 + t * 1.6) * c - 0.02 * s, (r0 + t * 1.6) * s + 0.02 * c), (x0, (r0 + t * 1.6) * c + 0.02 * s, (r0 + t * 1.6) * s - 0.02 * c),
