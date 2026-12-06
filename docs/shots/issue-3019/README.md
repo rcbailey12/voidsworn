@@ -40,3 +40,35 @@ exports at 1024, the check's own kill):
 
 A16 fixture death seam check on main plus this change: PASS (failures=0). The Chorus split edges now tear in broader,
 equally deep tongues; Neon should see a Chorus death before rollout.
+
+# Issue 3019 run 8: keep run 7's layers, fix Neon's five problems
+
+Stage: cloud direction check only (stand-in capsule hull, lavapipe Forward+), run 7 (0564c188) vs run 8. Not B16_23 or
+B21_11 and not the PC look. The PC look is tools/pc/jobs/OPUS3019_LOOK8.bat (LOOK3019R8, pc-out-3019r8) with
+contrib/opus/pc/3019/capture_rows_r8.json: run 5 (main) vs run 7 vs run 8, cams 60 and 26, 1920x960 review crops and a
+run 5 | run 7 | run 8 close crop round every wound (wound_crops/).
+
+What run 8 changes (Ryan Dec 6 16:54: "Keep r7's layers, fix them"; Neon look r7 on pc-out-3019r7 7adf9c85):
+1. Depth, not a clay patch: a narrow fibre shelf, then a muscle wall that drops fast to a deep, nearly flat membrane
+   floor (1.1 bowl depths, the skin cut floor follows). Deeper torn muscle bundles, darker and duller tissue that darkens
+   with depth, stronger cavity shadow, and the wet sheen comes on by depth, so there is no hard glossy disc. The floor
+   closes with a zigzag across a small inner ring, not one centre vertex (no star hub). Veins are wider and softer.
+2. Run 5's silhouette: the broken outline is run 5's curved lobed mouth less small inward bites and a fine jag, never
+   bigger (a check walks 720 angles). The rim and upper wall are drawn only where a ray found the skin, so nothing hangs
+   past the hull's silhouette, and where a rib was cut away the plate's fracture face runs down to the bowl.
+3. Lips, cracks, shards: no darkened top band; a band of the hull's own paint runs just under the skin cut, so the
+   cut's pixel steps show hull, not a black seam; the broken top bevels down and in, so the thickness reads from every
+   side. A crack under about a pixel wide is shaded, not cut, and every crack is a shaded chipped bevel, not ink. Shards
+   are bigger, follow the skin under them and carry the hull paint; pried ones stand proud of the skin.
+4. B21_11's pod: the hull's inside seen through a heavy wound stays dark (no pale bulge), and the skin round the lip
+   loses its sheen at grazing view (no white speckle). Overlapping heavy wounds are one cavity: the younger wound's rim,
+   shell, cracks and sinew give way inside the older mouth, and the older clears its shell inside the younger. The
+   B21_11 row aims every shot at the flank facing the attacker, so its three hits land on three broadside sites.
+5. Sinew is never thinner than about 1.6 px on screen and roots well down the muscle wall, clear of the lip cracks.
+No brightness cap (Ryan's limits list removes them): run 7's luminance cap is gone; the colours are dark on their own.
+
+Pictures (each left run 7, right run 8):
+- 3019r8_cloud_probe_m1_close_r7_vs_r8.jpg, 3019r8_cloud_probe_m2_close_r7_vs_r8.jpg: close on two wounds.
+- 3019r8_cloud_probe_m4_grazing_r7_vs_r8.jpg: grazing view (lip thickness on the far side).
+- 3019r8_cloud_probe_m0_hull_r7_vs_r8.jpg: the whole stand-in hull with three wounds.
+- 3019r8_cloud_probe_overlap.jpg: run 8 only, two heavy hits half a mouth apart merged into one cavity.

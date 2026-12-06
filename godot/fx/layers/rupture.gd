@@ -210,6 +210,10 @@ uniform vec2 paint_v;
 varying vec4 wound_layers;         // bowl: fibre, muscle, membrane weights and the bundle crest; sinew: slack, along
 varying float pocket_depth;
 varying float wound_kind;
+// Run 8 (Neon look r7: two heavy wounds on B21_11's pod made a flat slab with slits): a younger wound that overlaps this
+// one is one cavity with it. Its mouth (centre in this wound's mesh space, radius) clears this wound's shell and skirt.
+uniform vec4 clip_mouths[2];
+varying vec3 wound_local;
 """ + INTERIOR_TISSUE + """
 #endif
 
@@ -220,8 +224,15 @@ void vertex() {
 	wound_layers = CUSTOM0;
 	wound_kind = COLOR.g;
 	pocket_depth = COLOR.b;
+	wound_local = VERTEX;
 	if (COLOR.g > 0.75) {
 		VERTEX.z -= CUSTOM0.x * mouth_shape.x * 0.018 * (1.0 + sin(scene_t * 2.1 + COLOR.a * 6.2831853));
+		// Run 8 (Neon look r7: B21_11's strands broke into dotted 1 px hairlines at cam 26): a strand is never thinner
+		// than about 1.6 px on screen. The ring radius rides in CUSTOM0.z; the vertex moves out along its own normal.
+		float dist = length((MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
+		float per_px = 2.0 * dist / max(PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE.y, 1.0);
+		float scale = max(length(MODEL_MATRIX[0].xyz), 1e-5);
+		VERTEX += normalize(NORMAL) * clamp(1.6 * per_px / scale - CUSTOM0.z, 0.0, mouth_shape.x * 0.04);
 	}
 #endif
 #ifndef LIP
@@ -310,6 +321,11 @@ void fragment() {
 #ifdef GASH
 	// The tucked skirt is drawn only where the skin was found over it; nothing of the wound lies on intact plating.
 	if (COLOR.r < 0.48) { discard; }
+	for (int k = 0; k < 2; k++) {
+		// The shell and the tucked skirt give way inside a younger overlapping wound's mouth; its bowl carries on.
+		if (clip_mouths[k].w > 0.0 && (wound_kind > 0.15 || pocket_depth < 0.2)
+				&& length(wound_local.xy - clip_mouths[k].xy) < clip_mouths[k].w) { discard; }
+	}
 	alpha = 1.0;
 #elif defined(LIP)
 	edge = mix(0.36, 0.92, clamp(length((UV - 0.5) * vec2(1.0, 1.35)) * 2.0, 0.0, 1.0));
@@ -348,19 +364,25 @@ void fragment() {
 		occl = mix(1.0, 0.55, depth);
 	} else if (wound_kind > 0.38) {
 		// A pried shard's top: the hull's own paint, a little darker where it broke loose.
+		// Run 8: the band under the skin cut (0.50) is the hull exactly, so the cut's pixel steps read as hull, not seam.
+		float loose = wound_kind < 0.48 ? 0.82 : 1.0;
 		col = painted ? texture(hull_paint, paint_uv + UV2.x * mouth_shape.x * paint_u + UV2.y * mouth_shape.x * paint_v).rgb
-			* paint_tint * 0.78 : scute * mix(0.75, 1.1, g);
+			* paint_tint * loose : scute * mix(0.75, 1.1, g) * loose;
 		rough = 0.58;
-		spec = 0.30;
+		spec = 0.30 * smoothstep(0.10, 0.40, ndv);
 	} else if (wound_kind > 0.15) {
 		// The shell's broken cross-section: laminated horn, its outer finish a thin dark line on top, the laminae in
 		// bands through the plate's depth, wandering per broken plate.
 		float lam = depth;
 		float band = 0.5 + 0.5 * sin(lam * 17.0 + COLOR.a * 6.0 + 1.4 * sin(UV2.x * 21.0 + UV2.y * 15.0));
-		vec3 horn = mix(scute * 1.25, mix(scute, tissue_edge, 0.40), band) * mix(0.8, 1.05, g);
-		col = mix(scute * 0.55, horn, smoothstep(0.06, 0.16, lam)) * mix(1.0, 0.62, smoothstep(0.75, 1.0, lam));
-		// A crack's groove is a shadowed split: its walls stay dark, darkest at the bottom.
-		col *= wound_kind > 0.28 && wound_kind < 0.33 ? mix(0.55, 0.25, lam) : 1.0;
+		// Run 8: the broken horn is no lighter than the shell itself (r7's 1.25 lifted the whole rim into a pale frame).
+		vec3 horn = mix(scute * 0.95, mix(scute, tissue_edge, 0.40) * 0.80, band) * mix(0.8, 1.05, g);
+		// Run 8 (Neon look r7): no darkened top band (it drew a second black outline against the skin cut); the
+		// broken horn is darker only deep down, where it meets the tissue.
+		col = horn * mix(1.0, 0.62, smoothstep(0.75, 1.0, lam));
+		// A crack's groove is a chipped split: its bevelled walls take the light at the top and fall into shadow below,
+		// so the geometry shades it, not black ink.
+		col *= wound_kind > 0.28 && wound_kind < 0.33 ? mix(0.75, 0.30, lam) : 1.0;
 		rough = 0.64;
 		spec = 0.16 * smoothstep(0.08, 0.35, ndv);
 	} else {
@@ -371,31 +393,34 @@ void fragment() {
 		float crest = wound_layers.w;
 		float vein = smoothstep(0.30, 0.62, UV2.x);
 		float sac = UV2.y;
-		vec3 fibre_col = tissue_edge * mix(0.50, 0.80, g) * mix(0.85, 1.05, fibre * 0.5 + 0.5);
-		vec3 muscle_col = wound_muscle * mix(0.58, 1.0, crest) * mix(0.82, 1.06, g);
-		vec3 membrane_col = pigment * mix(0.85, 1.12, g);
-		membrane_col = mix(membrane_col, wound_muscle * 0.55 * mix(0.9, 1.3, pulse), vein * 0.9);
-		membrane_col = mix(membrane_col, mix(pigment, pocket_ichor, 0.55) * mix(1.0, 1.22, pulse) * (0.75 + 0.35 * sac),
+		// Run 8 (Neon look r7: "bright, smooth, salmon clay apron" and "a pasted-on glossy rosette"): the torn tissue is
+		// darker and duller, more so the deeper it lies, the bundle troughs fall into shadow, and the wet comes on by
+		// depth, not by layer, so the dry shelf runs into the wet floor with no hard disc edge.
+		vec3 fibre_col = tissue_edge * mix(0.30, 0.46, g) * mix(0.85, 1.05, fibre * 0.5 + 0.5);
+		vec3 muscle_col = wound_muscle * mix(0.34, 0.78, crest) * mix(0.82, 1.06, g);
+		vec3 membrane_col = pigment * mix(0.70, 0.95, g);
+		membrane_col = mix(membrane_col, wound_muscle * 0.45 * mix(0.9, 1.25, pulse), vein * 0.8);
+		membrane_col = mix(membrane_col, mix(pigment, pocket_ichor, 0.55) * mix(0.9, 1.1, pulse) * (0.70 + 0.30 * sac),
 			smoothstep(0.15, 0.6, sac));
-		col = fibre_col * wf + muscle_col * wm + membrane_col * wb;
-		col *= mix(1.0, 0.58, depth);
-		occl = mix(1.0, 0.50, depth) * mix(1.0, mix(0.72, 1.0, crest), wm);
+		float wet_d = smoothstep(0.50, 0.97, depth);
+		vec3 wall = (fibre_col * wf + muscle_col * (wm + wb)) / max(wf + wm + wb, 0.0001);
+		col = mix(wall, membrane_col, wet_d * smoothstep(0.0, 0.5, wb + wet_d * 0.5));
+		col *= mix(1.0, 0.42, depth);
+		occl = mix(1.0, 0.38, depth) * mix(1.0, mix(0.55, 1.0, crest), wm);
 		float wet_m = smoothstep(0.45, 0.95, crest);
-		rough = 0.82 * wf + mix(0.58, 0.36, wet_m) * wm + mix(0.22, 0.12, max(vein, sac)) * wb;
-		spec = 0.10 * wf + mix(0.16, 0.30, wet_m) * wm + 0.50 * wb;
+		rough = mix(mix(0.86, mix(0.66, 0.44, wet_m), wm), mix(0.26, 0.16, max(vein, sac)), wet_d);
+		spec = mix(mix(0.08, mix(0.12, 0.24, wet_m), wm), mix(0.38, 0.30, vein), wet_d);
 		rough = mix(rough + 0.18, rough, damp);
 		spec *= mix(0.7, 1.0, damp);
 	}
-	// Nothing pale inside the wound (Neon look r6: a bright bulge on B21_11), and no grazing speckle at broken edges.
-	float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-	float cap = wound_kind > 0.38 && wound_kind < 0.75 ? 0.30 : 0.13;
-	col *= lum > cap ? cap / lum : 1.0;
+	// Run 8: no brightness cap (Ryan's limits list removes them); the tissue colours above are dark on their own.
 	ALBEDO = col;
 	ROUGHNESS = rough;
 	SPECULAR = spec * smoothstep(0.03, 0.22, ndv);
 	AO = occl;
-	AO_LIGHT_AFFECT = 0.6;
-	NORMAL_MAP_DEPTH = wound_kind < 0.15 ? 0.22 * body.a : 0.0;
+	// Run 8: stronger cavity shadow and fibre relief (r7's 0.6 and 0.22 left the tissue smooth, Neon look r7).
+	AO_LIGHT_AFFECT = 0.85;
+	NORMAL_MAP_DEPTH = wound_kind < 0.15 ? 0.45 * body.a * (1.0 - 0.5 * smoothstep(0.5, 0.97, pocket_depth)) : 0.0;
 #endif
 #ifndef GASH
 #ifdef LIP

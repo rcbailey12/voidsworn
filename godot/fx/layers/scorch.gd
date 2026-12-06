@@ -63,6 +63,27 @@ static func _fit_pocket(target, fx, look: Dictionary, local: Vector3, n: Vector3
 	var variant := wound_variant(local, hit_id)
 	var mouth := Vector4(size * RUPTURE.MOUTH_SHARE * float(variant.size), seed_v, seed_v * 1.7 + 0.9, seed_v * 2.3 + 2.1)
 	var seat := {"hull": target.hull, "frame": Transform3D(Basis(x, y, n), local), "mouth": mouth, "variant": variant}
+	# Run 8 (Neon look r7: two heavy wounds on B21_11's pod made a flat slab cut by slits): wounds that overlap are one
+	# cavity. This wound's shell, skirt and rim give way inside an older wound's mouth (wound_mesh.gd), and each older
+	# wound clears its own shell and skirt inside this one's (rupture.gd clip_mouths).
+	var basis_here := Basis(x, y, n)
+	var others := []
+	var older := []
+	if target is Object:
+		for w: Array in target.get_meta("rupture_wounds", []):
+			var node := (w[0] as WeakRef).get_ref() as MeshInstance3D
+			if not is_instance_valid(node) or node.is_queued_for_deletion():
+				continue
+			var there: Vector3 = w[1]
+			var b_old: Basis = w[2]
+			var r_old := float(w[3])
+			var c_here := basis_here.transposed() * (there - local)
+			var reach := mouth.x * 1.3 + r_old * 1.3
+			if Vector2(c_here.x, c_here.y).length() >= reach:
+				continue
+			others.append([Vector2(c_here.x, c_here.y), r_old * 0.92])
+			older.append([node, b_old.transposed() * (local - there)])
+	seat["others"] = others
 	# Run 7: the pried shards wear the hull's own paint from the plate under the hit.
 	seat["paint"] = FRAGMENTS.source(target, frame * local, (frame.basis * n).normalized(), true, frame)
 	# Run 7: the mesh is built on the skin's own height (the plate edge stands on the cut outline), so the node sits exactly
@@ -74,10 +95,28 @@ static func _fit_pocket(target, fx, look: Dictionary, local: Vector3, n: Vector3
 		# Issue 3019 run 4: the cut floor sits a bowl depth below the deepest skin inside the mouth, not a bowl depth
 		# below the hit plane. Where B16_23's flank curves away, the skin under the old floor (0.63 R) was left over the
 		# bowl as a straight glossy bar and a tan tab across the top of the wound (Neon look r3).
-		var floor_depth := mouth.x * RUPTURE.BOWL_DEPTH * float(variant.depth) * 1.15 + float(seat.get("skin_drop", 0.0))
+		# Run 8: the deeper bowl (wound_mesh.gd: floor 1.1 bowl depths plus sacs) stays above the cut floor.
+		var floor_depth := mouth.x * (RUPTURE.BOWL_DEPTH * float(variant.depth) * 1.15 + 0.12) + float(seat.get("skin_drop", 0.0))
 		wound.set_meta("skin_mouth", [Vector4(local.x, local.y, local.z, mouth.x),
 			Vector4(n.x, n.y, n.z, floor_depth), Vector4(x.x, x.y, x.z, float(seat.get("tan_w", 0.0))),
 			Vector4(0.0, mouth.y, mouth.z, mouth.w), seat.get("tears", Vector4.ZERO)])
+		for o: Array in older:
+			var om := (o[0] as MeshInstance3D).material_override as ShaderMaterial
+			if om == null:
+				continue
+			var clips: Array = om.get_meta("clip_mouths", [])
+			if clips.size() >= 2:
+				continue
+			var c: Vector3 = o[1]
+			clips.append(Vector4(c.x, c.y, c.z, mouth.x * 0.92))
+			om.set_meta("clip_mouths", clips)
+			var arr := PackedVector4Array(clips)
+			arr.resize(2)
+			om.set_shader_parameter("clip_mouths", arr)
+		if target is Object:
+			var list: Array = target.get_meta("rupture_wounds", [])
+			list.append([weakref(wound), local, basis_here, mouth.x])
+			target.set_meta("rupture_wounds", list)
 	RUPTURE.follow_hull(fx, wound, pose)
 	return wound
 

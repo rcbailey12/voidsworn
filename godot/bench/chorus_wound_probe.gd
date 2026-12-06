@@ -111,7 +111,7 @@ func _run():
 	var hit := {"lp": Vector3(0, 0, zc), "ln": Vector3.BACK, "p": Vector3(0, 0, zc), "n": Vector3.BACK}
 	var t0: float = fx.now + 0.01
 	WEAP._rupture_hit(fx, target, hit, t0, (Vector3.FORWARD + Vector3.LEFT * 0.3).normalized(), 1.0, "spine", look, WW.Severity.HEAVY, 20.0)
-	if mode == "multi":
+	if mode == "multi" or mode == "overlap":
 		await _multi(fx, target, look, cam, t0, zc)
 		quit()
 		return
@@ -157,6 +157,9 @@ func _run():
 # crop into each wound, settled. Same stand-in hull as above.
 func _multi(fx, target, look: Dictionary, cam: Camera3D, t0: float, zc: float) -> void:
 	var spots := [Vector3(0, 0, zc), Vector3(-5.6, 1.1, sqrt(zc * zc - 1.21)), Vector3(5.2, -0.9, sqrt(zc * zc - 0.81))]
+	if mode == "overlap":
+		# Run 8 (Neon look r7, B21_11's pod): a second heavy hit lands half a mouth from the first; the two are one cavity.
+		spots = [Vector3(0, 0, zc), Vector3(0.75, -0.45, sqrt(zc * zc - 0.2025))]
 	for k in range(1, spots.size()):
 		var p: Vector3 = spots[k]
 		var nn := Vector3(0, p.y, p.z).normalized()

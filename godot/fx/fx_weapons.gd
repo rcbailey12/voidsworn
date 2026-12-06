@@ -465,6 +465,8 @@ static func _shield_lp(tg: Dictionary) -> Vector3:
 static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Dictionary, quad: int, kt: float,
 		variation: Dictionary = {}, rhythm: RandomNumberGenerator = null, clusters: Dictionary = {},
 		force_shield := false, exact := false, hero := false) -> Dictionary:
+	# Issue 3019 run 8: a look bench row can aim each shot at one broadside (hd "quad"); battle hits never carry it.
+	quad = int(hd.get("quad", quad))
 	if Tg == null:
 		var d = (to_c - from).normalized()
 		return {"p": to_c, "n": -d, "shield": false, "miss": not hit}

@@ -565,6 +565,24 @@ func _grab() -> Image:
 	return img
 
 
+# Issue 3019 run 8: where each heavy Chorus wound sits in a saved review crop (pixels, oldest first), next to the PNG as
+# <png>.wounds.json, so the job's crop sheet can cut a close crop round every wound (tools/pc/jobs/look_3019r8_crops.py).
+func _wound_spots(png: String, crop: Vector2i) -> void:
+	var spots := []
+	var corner := Vector2((W - crop.x) / 2, (H - crop.y) / 2)
+	for node in fx.find_children("*", "MeshInstance3D", true, false):
+		if node.get_meta("rupture_part", "") != "heavy_wound" or node.is_queued_for_deletion() or cam.is_position_behind(node.global_position):
+			continue
+		var p: Vector3 = node.global_position
+		var reach := float(node.get_meta("wound_side", 1.0)) * 0.28 * node.global_basis.x.length()
+		var at: Vector2 = cam.unproject_position(p) - corner
+		var edge: Vector2 = cam.unproject_position(p + cam.global_basis.x * reach) - corner
+		spots.append({"x": roundi(at.x), "y": roundi(at.y), "r": roundi(at.distance_to(edge))})
+	var f := FileAccess.open(png + ".wounds.json", FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify({"wounds": spots}))
+
+
 func _crop(img: Image, size: Vector2i, cell: Vector2i) -> Image:
 	var c := img.get_region(Rect2i((W - size.x) / 2, (H - size.y) / 2, size.x, size.y))
 	if size != cell:
@@ -799,6 +817,13 @@ func _moment_volley(row: Dictionary, faction: String) -> Dictionary:
 		WEAP._old_casing = bool(row["fallback_casing"])
 	var hits := _hits(n - pd, str(row.get("on", "hull")) == "shield", bool(row.get("crit", false)),
 		bool(row.get("crit_all", false)), row.get("sections", []))
+	if bool(row.get("broadside", false)) and A != null and T != null:
+		# Issue 3019 run 8 (Neon look r7): B21_11's shots landed twice on its aft ventral pod. A broadside row aims every
+		# shot at the flank facing the attacker, so each section's hit lands on its own broadside plate.
+		var seen_from: Vector3 = T.xf().affine_inverse() * A.visual_position()
+		var side := 1 if seen_from.z * float(T.hull.stb_z) >= 0.0 else 3
+		for hit in hits:
+			hit["quad"] = side
 	if row.has("armor_fraction"):
 		for hit in hits:
 			hit["armorFraction"] = float(row["armor_fraction"])
@@ -1556,6 +1581,8 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 					return _fail_moment(id, r, "could not save review crop " + file)
 				sample["review_file"] = "moments/" + file
 				review_saved[stage] = true
+				if row.get("measure_rupture", false):
+					_wound_spots(dest, crop)
 			if clip:
 				if keep:
 					var fp := clip_dir.path_join("f%03d.png" % ci)

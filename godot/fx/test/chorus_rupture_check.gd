@@ -577,7 +577,7 @@ func _check_skin_cut() -> void:
 		_check(_bowl_count(target) == 1, "the skin surface marks the heavy wound as a bowl (issue 3019 run 2)")
 		var code: String = HULL._damage_code("shader_type spatial;\nvoid fragment() { ALBEDO = vec3(1.0); }")
 		_check(code.contains("bool fx_bowl = i < fx_bowl_count;") and code.contains("!fx_bowl && dot(plane_d, plane_d)")
-			and code.contains("fx_surface_tone *= 1.0 - 0.45 * fx_lip;")
+			and code.contains("fx_surface_tone *= 1.0 - 0.15 * fx_lip;")
 			and code.contains("h > R * (fx_bowl ? 1.6 : 0.8)") and code.contains("max(ROUGHNESS, 0.7), fx_lip"),
 			"a bowl cuts rib sides and walls and darkens the hull's own skin at its torn lip (issue 3019 run 2)")
 		_check(SHD.INTERIOR.contains("if (i < fx_bowl_count && h > -fx_axes[i].w && h < R * 1.6)"),
@@ -592,11 +592,21 @@ func _check_skin_cut() -> void:
 				"the wound mesh carries the stepped bowl, the broken shell and torn sinew (issue 3019 run 7)")
 			_check_wound_geometry(target, wound, spec)
 		# Run 7: the skin is cut on the broken outline and along real crack splits, the same functions as the mesh.
-		_check(code.contains("edge = fx_armour(i, x, y, R, fx_seam, fx_lean, fx_gone);")
-			and code.contains("0.10 * max(d - 0.30, 0.0) / 0.70 + 0.10 * max(d - 0.80, 0.0) / 0.20")
+		_check(code.contains("edge = fx_armour(i, x, y, R, fx_px, fx_seam, fx_lean, fx_gone);")
+			and code.contains("0.06 * d * d * (1.0 - abs(2.0 * f - 1.0)) + 0.008 * (0.5 + 0.5 * sin(a * 29.0 + fx_shapes[i].z * 3.0))")
 			and code.contains("0.5 + 0.5 * sin(x * 7.13 + 2.0 * sin(x * 3.31))")
 			and code.contains("NORMAL = normalize(NORMAL + fx_lean_view);") and not code.contains("fx_hash("),
 			"the hull's own skin is cut on the wound's broken outline and its cracks, nothing painted (issue 3019 run 7)")
+		# Run 8 (Neon look r7): thin crack splits shade instead of cutting a 1 px black line; the hull's inside seen
+		# through a heavy wound stays dark (B21_11's pale pod bulge); grazing sheen is held off round the lip.
+		_check(code.contains("float fx_px = length(fwidth(fx_hull_p));") and code.contains("if (d.x < w - px * 0.75) { gone = true; }")
+			and code.contains("if (fx_wound_back > 0.0) {") and code.contains("smoothstep(0.06, 0.32, abs(dot(NORMAL, VIEW))), fx_lip_wide)"),
+			"thin cracks shade not alias, the hull's inside stays dark, no grazing speckle at the lip (issue 3019 run 8)")
+		if wound != null:
+			var wcode: String = (wound.material_override as ShaderMaterial).shader.code
+			_check(wcode.contains("1.6 * per_px / scale - CUSTOM0.z") and wcode.contains("clip_mouths[k]")
+				and not wcode.contains("float cap = "),
+				"sinew holds a minimum on-screen thickness, overlapping wounds clear each other's shell, no brightness cap (issue 3019 run 8)")
 	for x in [-7.5, -4.5, 4.5, 7.5]:
 		_wound_at(target, look, fx.now + 0.01, x, 0.0)
 	await _advance(0.2, look)
@@ -640,6 +650,34 @@ func _check_skin_cut() -> void:
 		and not is_equal_approx((firsts[0][0] as Vector4).y, (firsts[1][0] as Vector4).y) \
 		and is_equal_approx(((firsts[1][1] as Array)[3] as Vector4).y, (firsts[1][0] as Vector4).y)
 	_check(same_spot_ok, "two hits on one spot get different detail and cracks, the bowl and skin cut in step (issue 3019 run 6)")
+	await _close()
+	# Run 8 (Neon look r7: two heavy wounds on B21_11's pod made a flat slab cut by slits): overlapping wounds are one
+	# cavity. The younger wound's rim and shell give way inside the older mouth; the older clears its shell inside the younger.
+	_mode("all")
+	_ship("T", "chorus", "Cruiser", Vector3.ZERO, false, StandardMaterial3D.new())
+	target = fx.ship("T")
+	_wound_at(target, look, fx.now + 0.01, 0.0, 0.0)
+	await _advance(0.1, look)
+	var first := _live_wounds()
+	var r0: float = (first[0].material_override.get_shader_parameter("mouth_shape") as Vector4).x if first.size() == 1 else 0.0
+	_wound_at(target, look, fx.now + 0.01, r0 * 1.6, 0.0)
+	await _advance(0.1, look)
+	var both := _live_wounds()
+	var merged := false
+	if both.size() == 2:
+		var clips = (both[0].material_override as ShaderMaterial).get_shader_parameter("clip_mouths")
+		var dropped := 0
+		var cols: PackedColorArray = both[1].mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+		for c in cols:
+			if c.r < 0.48:
+				dropped += 1
+		merged = clips is PackedVector4Array and (clips as PackedVector4Array).size() == 2 and (clips as PackedVector4Array)[0].w > 0.0 \
+			and dropped > 200
+	if not merged:
+		print("overlap debug: wounds=", both.size(), " r0=", r0, " meta=", target.get_meta("rupture_wounds", []).size())
+		if both.size() == 2:
+			print("  clips=", (both[0].material_override as ShaderMaterial).get_shader_parameter("clip_mouths"), " / ", (both[1].material_override as ShaderMaterial).get_shader_parameter("clip_mouths"))
+	_check(merged, "two overlapping heavy wounds clear each other's shell and rim into one cavity (issue 3019 run 8)")
 	await _close()
 	# Safe mode cannot open the skin (Artoo on PR 3023): it keeps the visible surface lip, not a hidden floor.
 	_mode("all")
@@ -692,6 +730,13 @@ func _check_wound_geometry(target, wound: MeshInstance3D, spec: Array) -> void:
 		for k in 3:
 			if custom[i * 4 + k] > 0.99:
 				depth_of[["fibre", "muscle", "membrane"][k]].append(under / R)
+	# Run 8: the broken outline only bites into run 5's curve, never out past it (r7's chord corners grew the footprint).
+	var grown := 0
+	for j in 720:
+		var ang := -PI + float(j) / 720.0 * TAU
+		if WM.outline_r(mouth, ang, cells) > R * (WM.mouth_f(mouth, ang) - 0.035) + 1e-6:
+			grown += 1
+	_check(grown == 0, "the broken outline keeps run 5's curved mouth and never grows past it (issue 3019 run 8)")
 	_check(outside > 100 and over == 0, "the bowl's tucked skirt stays under the intact skin (%d of %d over, issue 3019 run 7)" % [over, outside])
 	var med := func(a: Array) -> float:
 		if a.is_empty(): return -1.0
@@ -813,6 +858,14 @@ func _check_pocket_budget() -> void:
 		_check(uploads.size() == 6 and evicted_before_upload[5], "a full hull evicts its oldest fitted pocket before uploading another")
 	_check(not fx.dstate.has("rupture_pocket_queue"), "the fit queue drains when no hull is waiting")
 	await _close()
+
+
+func _live_wounds() -> Array:
+	var out := []
+	for node in fx.get_children():
+		if node is MeshInstance3D and node.get_meta("rupture_part", "") == "heavy_wound" and not node.is_queued_for_deletion():
+			out.append(node)
+	return out
 
 
 func _wound_at(target, look: Dictionary, at: float, x: float, world_x: float) -> void:
