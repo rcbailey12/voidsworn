@@ -4,7 +4,8 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #   1. Off (the default today): the hull material, the key light, the ambient and the rim light are exactly as before.
 #   2. On: the space reflections and per-faction ao_light_affect are on (graduating #1679), key.shadow_normal_bias <= 0.5,
 #      the ambient is lower but keeps a shadow floor (issue 3020; run 2 adds a cool specular floor for metal, eases SSAO
-#      and blends the shadow cascades), the rim light's specular is tamed, and the hot accents gain glow.
+#      and blends the shadow cascades; run 3 floors the baked AO map, also on a damaged hull, and keeps every smoothstep
+#      in the sky reflections with its edges in order), the rim light's specular is tamed, and the hot accents gain glow.
 #   3. On: all six faction micro-detail maps load (normal map plus grain), import with mipmaps (normal maps as normal
 #      maps), tile with no seam, and every faction's hull material carries its own pair on object-space triplanar UVs.
 #   4. On: a damaged hull keeps the layer (fx_hull.gd damage material), and the fitted grain size follows the hull scale.
@@ -60,6 +61,15 @@ func _hull(faction: String) -> StandardMaterial3D:
 	m.emission_energy_multiplier = 4.0
 	m.metallic = 0.5
 	return LOOK.hull(m, faction, true) as StandardMaterial3D
+
+
+# issue 3020 r3: a hull material with a baked AO map in red, through the hull pass
+func _ao_hull() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.ao_enabled = true
+	m.ao_texture = ImageTexture.create_from_image(Image.create(4, 4, false, Image.FORMAT_RGB8))
+	m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	return LOOK.hull(m, "hegemony", true) as StandardMaterial3D
 
 
 func _import_param(path: String, key: String) -> String:
@@ -121,6 +131,10 @@ func _run() -> void:
 	check(LOOK.shade_spec_floor() == Vector3.ZERO and is_equal_approx((off[1] as Environment).ssao_intensity, 1.6)
 		and not (off[2] as DirectionalLight3D).directional_shadow_blend_splits,
 		"off: no specular shade floor, SSAO and shadow splits as before (issue 3020 r2)")
+	var ao_off := _ao_hull()
+	var p_off = RenderingServer.material_get_param(ao_off.get_rid(), "ao_texture_channel")   # null on the dummy renderer
+	check((p_off == null or p_off == Plane(1, 0, 0, 0)) and not ao_off.has_meta("look_ao_floor"),
+		"off: the baked AO map reads as before (issue 3020 r3)")
 	(off[0] as Node).queue_free()
 
 	# 2. on: lights
@@ -147,6 +161,28 @@ func _run() -> void:
 	check(env_on.ssao_intensity < 1.6 and env_on.ssao_detail < 0.5,
 		"on: SSAO eased in recesses (intensity %.2f, detail %.2f)" % [env_on.ssao_intensity, env_on.ssao_detail])
 	check(key.directional_shadow_blend_splits, "on: the key's cascades blend at their edges")
+	# issue 3020 r3: Godot scales ambient and sky reflections by the baked AO map at full strength, and O1_37's and the
+	# Corsair's maps bake 0 in their deepest pockets (pure black under any floor). The hull pass folds a floor into the AO
+	# channel mask (AO = floor + (1 - floor) x map, alpha 1 on the RGB maps), and a damaged hull keeps it.
+	var aof := float(LOOK.v2_of("ao_floor"))
+	check(aof >= 0.15 and aof <= 0.45, "on: the baked AO floor keeps recesses dark but off black (%.2f)" % aof)
+	var ao_on := _ao_hull()
+	var want := Plane(1.0 - aof, 0, 0, aof)
+	check(LOOK.ao_floor_mask(BaseMaterial3D.TEXTURE_CHANNEL_RED, aof) == want
+		and is_equal_approx(float(ao_on.get_meta("look_ao_floor", 0.0)), aof), "on: the hull's AO mask folds in the floor")
+	# the dummy renderer (headless) keeps no material params; a real renderer must hold the mask on the material
+	var p_on = RenderingServer.material_get_param(ao_on.get_rid(), "ao_texture_channel")
+	check(p_on == null or p_on == want, "on: the material holds the floored AO mask (%s)" % str(p_on))
+	var ao_dmg := HULL.damage_material(ao_on, Transform3D.IDENTITY, {}, 10.0)
+	check(ao_dmg.get_shader_parameter("hull_ao_channel") == Vector4(want.x, want.y, want.z, want.d),
+		"on: a damaged hull keeps the AO floor (%s)" % str(ao_dmg.get_shader_parameter("hull_ao_channel")))
+	var sky_src: String = load("res://world/world_sky.gd").FLEET_REFLECTIONS
+	var rx := RegEx.create_from_string("smoothstep\\(\\s*(-?[0-9.]+)\\s*,\\s*(-?[0-9.]+)\\s*,")
+	var reversed := []
+	for mt in rx.search_all(sky_src):
+		if float(mt.get_string(1)) >= float(mt.get_string(2)):
+			reversed.append(mt.get_string(0))
+	check(reversed.is_empty(), "on: sky reflection smoothsteps have edges in order (SPIR-V undefined otherwise) %s" % str(reversed))
 	check(key.basis.z.is_equal_approx(LOOK.sun_direction()) and key.basis.z.y < 0.5,
 		"on: key and sky reflection lobe share the grazing sun")
 	check(LOOK.sky_sun_direction().is_equal_approx(-LOOK.KEY_DIR.normalized())

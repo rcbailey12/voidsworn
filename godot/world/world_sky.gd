@@ -401,7 +401,7 @@ vec3 fleet_reflection_gradient(vec3 direction, vec3 sun_direction) {
 		float fr_band = exp(-fr_bd * fr_bd) * (1.0 - smoothstep(-0.6, 0.2, sun_side));   // and smoothstep edges in order
 		float fr_trough = smoothstep(0.55, 0.95, abs(direction.y));
 		c = c * (1.0 - 0.75 * fr_trough) + vec3(0.86, 0.83, 0.78) * fr_lobe + vec3(0.045, 0.07, 0.11) * fr_band;
-		c += fleet_shade_floor * smoothstep(0.1, -0.5, sun_side) * (1.0 - 0.5 * fr_trough);
+		c += fleet_shade_floor * (1.0 - smoothstep(-0.5, 0.1, sun_side)) * (1.0 - 0.5 * fr_trough);   // 3020 r3: edges in order
 	}
 	return c;
 }

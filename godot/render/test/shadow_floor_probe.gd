@@ -4,19 +4,28 @@ extends SceneTree
 # station's shadow hemisphere), a Meridian slab with a turret well, a Corsair block with a nozzle and slots, and a pale
 # Glasswright pearl capsule. Renders twice, under R545's first numbers ("before") and today's look.gd ("after"), plus a
 # mask pass, and prints per object: the share of its pixels at pure black (max channel <= 2) and the mean luminance of
-# its darkest third. The pictures are a direction check only: no baked hulls, no sky lobes; the PC look bench decides.
+# its darkest third. The pictures are a direction check only; the PC look bench decides.
+# Issue 3020 r3: two real meshes with their own baked AO maps join the stand-ins (hulls_hi/O1_37 and hulls_hi/C14s_23, the
+# repo's mesh-and-map hulls, drawn as render/build_assets.gd draws them: vertex cavity as albedo, AO map in red, normal
+# map), because both maps bake AO 0 in their deepest pockets and the stand-ins carried no AO at all. Views 3 to 6 look at them.
 #   VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json xvfb-run -a -s "-screen 0 1280x720x24" godot --path godot
 #     --rendering-driver vulkan --resolution 1280x720 --script res://render/test/shadow_floor_probe.gd -- OUT_DIR
 
 const LOOK := preload("res://render/look.gd")
 const BEFORE := {"ambient": 0.00362, "fill": 0.00681, "shadow_blur": 1.0, "normal_bias": 0.22, "bias": 0.06,
-	"ssao": [1.6, 0.5], "shade_spec": [0.0, 0.0, 0.0]}
+	"ssao": [1.6, 0.5], "shade_spec": [0.0, 0.0, 0.0], "ao_floor": 0.0}
 # issue 3020 r2: run 1's numbers, the row run 2 is judged against
-const RUN1 := {"normal_bias": 0.22, "bias": 0.06, "ssao": [1.6, 0.5], "shade_spec": [0.0, 0.0, 0.0]}
+const RUN1 := {"normal_bias": 0.22, "bias": 0.06, "ssao": [1.6, 0.5], "shade_spec": [0.0, 0.0, 0.0], "ao_floor": 0.0}
+# issue 3020 r3: run 2's numbers (no AO floor), the row run 3 is judged against
+const RUN2 := {"ao_floor": 0.0}
 const SKY := preload("res://world/world_sky.gd")
 # about the battle camera 26 pitch: view 0 from the sunlit quarter, view 1 from the shadow quarter
-const VIEWS := [Vector3(4, 13, 20), Vector3(-10, 13, -14), Vector3(6.2, 2.4, 7.0)]
-const AIMS := [Vector3(0, 0, 2), Vector3(0, 0, 2), Vector3(7.0, 0, 2.2)]   # view 2 (run 2): into the Corsair nozzle bell
+const VIEWS := [Vector3(4, 13, 20), Vector3(-10, 13, -14), Vector3(6.2, 2.4, 7.0),
+	Vector3(-12, 9, -28), Vector3(12, 9, -52), Vector3(-11, 2.5, 44.5), Vector3(-11, 2.5, 35.5)]
+const AIMS := [Vector3(0, 0, 2), Vector3(0, 0, 2), Vector3(7.0, 0, 2.2),   # view 2 (run 2): into the Corsair nozzle bell
+	Vector3(0, 0, -40), Vector3(0, 0, -40), Vector3(-4, 0, 40), Vector3(-4, 0, 40)]   # r3: O1_37 both quarters, C14s_23 stern
+const REAL := [["O1_37 real mesh + baked AO (hulls_hi)", "O1_37", "hegemony", Vector3(0, 0, -40), 14.0],
+	["C14s_23 real mesh + baked AO (hulls_hi)", "C14s_23", "corsair", Vector3(0, 0, 40), 10.0]]
 
 var out := "user://shadow_floor_probe"
 var key: DirectionalLight3D
@@ -149,14 +158,103 @@ func _build() -> void:
 	gm.material_override = g[2]
 	g[3].add_child(gm)
 	g[1].append(gm)
+	for r in REAL:
+		_real(r[0], r[1], r[2], r[3], r[4])
 	cam = Camera3D.new()
 	cam.fov = 45
 	stage.add_child(cam)
 
 
+# issue 3020 r3: a hulls_hi mesh with its AO and normal maps, the way render/build_assets.gd builds gen/hulls (decode copied
+# from its _decode: int16 positions over ext, int8 normals, uint16 UVs with v flipped, one cavity byte per vertex)
+func _real(label: String, code: String, faction: String, origin: Vector3, scale: float) -> void:
+	var dir := ProjectSettings.globalize_path("res://").path_join("../hulls_hi")
+	var jp := dir.path_join(code + ".json")
+	if not FileAccess.file_exists(jp):
+		push_warning("shadow floor probe: no " + jp)
+		return
+	var j: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(jp))
+	var ext: Array = j["ext"]
+	var p := Marshalls.base64_to_raw(j["p"])
+	var q := Marshalls.base64_to_raw(j["q"])
+	var ib := Marshalls.base64_to_raw(j["i"])
+	var u := Marshalls.base64_to_raw(j["u"])
+	var a := Marshalls.base64_to_raw(j["a"])
+	var n := p.size() / 6
+	var pos := PackedVector3Array()
+	var nor := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var col := PackedColorArray()
+	pos.resize(n)
+	nor.resize(n)
+	uv.resize(n)
+	col.resize(n)
+	for v in n:
+		pos[v] = Vector3(p.decode_s16(v * 6) * float(ext[0]), p.decode_s16(v * 6 + 2) * float(ext[1]), p.decode_s16(v * 6 + 4) * float(ext[2])) / 32767.0
+		nor[v] = Vector3(q.decode_s8(v * 3), q.decode_s8(v * 3 + 1), q.decode_s8(v * 3 + 2)).normalized()
+		uv[v] = Vector2(u.decode_u16(v * 4) / 65535.0, 1.0 - u.decode_u16(v * 4 + 2) / 65535.0)
+		var k := a[v] / 255.0
+		col[v] = Color(k, k, k, 1.0)
+	var idx := PackedInt32Array()
+	if bool(j.get("i32", false)):
+		idx = ib.to_int32_array()
+	else:
+		idx.resize(ib.size() / 2)
+		for k in idx.size():
+			idx[k] = ib.decode_u16(k * 2)
+	for k in range(0, idx.size() - 2, 3):
+		var t := idx[k + 1]
+		idx[k + 1] = idx[k + 2]
+		idx[k + 2] = t
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = pos
+	arr[Mesh.ARRAY_NORMAL] = nor
+	arr[Mesh.ARRAY_TEX_UV] = uv
+	arr[Mesh.ARRAY_COLOR] = col
+	arr[Mesh.ARRAY_INDEX] = idx
+	var st := SurfaceTool.new()
+	st.create_from_arrays(arr)
+	st.generate_tangents()
+	var mesh := st.commit()
+	var fin := preload("res://render/hull_table.gd").finish(faction)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(fin[0])
+	m.metallic = fin[1]
+	m.roughness = fin[2]
+	m.vertex_color_use_as_albedo = true
+	var ni := Image.load_from_file(dir.path_join(code + "_n.webp"))
+	if ni != null and not ni.is_empty():
+		ni.generate_mipmaps(true)
+		m.normal_enabled = true
+		m.normal_texture = ImageTexture.create_from_image(ni)
+	var ai := Image.load_from_file(dir.path_join(code + "_m.webp"))
+	if ai != null and not ai.is_empty():
+		ai.generate_mipmaps()
+		m.ao_enabled = true
+		m.ao_texture = ImageTexture.create_from_image(ai)
+		m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+		m.ao_light_affect = 0.9
+	var entry := _part(label, origin, "", Color.WHITE, 0.0, 1.0)
+	entry[2] = m   # LOOK.hull runs per row in _light (it reads the row's tune)
+	entry.append(faction)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.scale = Vector3.ONE * scale
+	mi.material_override = m
+	entry[3].add_child(mi)
+	entry[1].append(mi)
+
+
 func _light(tune: Dictionary) -> void:
 	LOOK.tune = {"v2": tune}
 	LOOK.apply(env, key, fill, {"quality": "max", "rim": false})
+	# issue 3020 r3: the real meshes take this row's hull pass (the AO floor is a material setting, not a light)
+	for e in parts:
+		if e.size() > 4:
+			var hm: Material = LOOK.hull(e[2], String(e[4]), true)
+			for mi in e[1]:
+				(mi as MeshInstance3D).material_override = hm
 	sky_mat.set_shader_parameter("sun_dir", LOOK.sun_direction())
 	sky_mat.set_shader_parameter("fleet_shade_floor", LOOK.shade_spec_floor())
 	LOOK.tune = {}
@@ -175,7 +273,7 @@ func _mask(on: bool) -> void:
 	for p in parts.size():
 		var tint := StandardMaterial3D.new()
 		tint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		tint.albedo_color = Color8(40 + 50 * p, 255, 255)
+		tint.albedo_color = Color8(30 + 35 * p, 255, 255)
 		for m in parts[p][1]:
 			(m as MeshInstance3D).material_override = tint if on else parts[p][2]
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
@@ -185,7 +283,7 @@ func _mask(on: bool) -> void:
 func _stats(img: Image, mask: Image, label: String) -> String:
 	var s := ""
 	for p in parts.size():
-		var want := 40 + 50 * p
+		var want := 30 + 35 * p
 		var lum: Array = []
 		var black := 0
 		for y in range(0, img.get_height(), 2):
@@ -224,7 +322,7 @@ func _run() -> void:
 	_build()
 	var mask: Image
 	var report := "SHADOW FLOOR PROBE (issue 3020, cloud direction check, lavapipe Forward+)\n"
-	var rows := [["before", BEFORE], ["run1", RUN1], ["after", {}]]
+	var rows := [["before", BEFORE], ["run1", RUN1], ["run2", RUN2], ["after", {}]]
 	# extra candidates for tuning: VS_PROBE_ROWS='[["name", {"ambient": 0.03, "fill": 0.035}], ...]'
 	var extra = JSON.parse_string(OS.get_environment("VS_PROBE_ROWS"))
 	if extra is Array:
@@ -240,9 +338,10 @@ func _run() -> void:
 			_light(row[1])
 			var img := await _grab()
 			preload("res://tools/picture_provenance.gd").save_png(img, out.path_join("%s_v%d.png" % [row[0], view]), preload("res://tools/picture_provenance.gd").capture_stage())
-			report += "%s view %d: ambient %.4f fill %.4f key %.2f blur %.2f nbias %.2f ssao %.2f/%.2f shade %s\n" % [row[0],
+			report += "%s view %d: ambient %.4f fill %.4f key %.2f blur %.2f nbias %.2f ssao %.2f/%.2f shade %s ao_floor %.2f\n" % [row[0],
 				view, env.ambient_light_energy, fill.light_energy, key.light_energy, key.shadow_blur, key.shadow_normal_bias,
-				env.ssao_intensity, env.ssao_detail, str(sky_mat.get_shader_parameter("fleet_shade_floor"))]
+				env.ssao_intensity, env.ssao_detail, str(sky_mat.get_shader_parameter("fleet_shade_floor")),
+				float((row[1] as Dictionary).get("ao_floor", LOOK.V2["ao_floor"]))]
 			report += _stats(img, mask, "%s v%d" % [row[0], view])
 	print(report)
 	var f := FileAccess.open(out.path_join("stats.txt"), FileAccess.WRITE)

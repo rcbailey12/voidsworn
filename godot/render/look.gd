@@ -133,6 +133,11 @@ static func ship_look_v2_enabled() -> bool:
 #   shade_spec    issue 3020 r2: metal has almost no diffuse (albedo x (1 - metallic)), so the flat ambient floor of run 1
 #                 left shadowed metal (the Corsair nozzle: 24 percent #000000) black. This cool radiance on the turned-away
 #                 side of the sky reflections lifts shadowed metal through its specular, and leaves the lit side alone.
+#   ao_floor      issue 3020 r3: the lowest value a hull's baked AO texture can reach. In Godot 4 the AO texture scales the
+#                 ambient light and the sky reflections at full strength (ao_light_affect only sets its share of the direct
+#                 light), and O1_37's AO map bakes 0 in its deepest pockets, so those pockets and the Corsair nozzle cone
+#                 stayed #000000 under any ambient or specular floor. A floor of 0.3 keeps the recesses clearly darker than
+#                 the faces around them without ever reaching pure black. ao_floor() applies it.
 #   rim_spec      the rim light's specular (was 8.0: the wet white streaks on beveled decks, S8, S9, S10)
 #   emit          per faction, multiplies the baked hull glow on top of READ emit, so the hot accents (Sunward ember spires,
 #                 engine bells, core slits, Directorate bays, Eclipse corona) clear the 0.8 glow threshold; Glasswrights
@@ -146,6 +151,7 @@ const V2 := {
 	# issue 3020 r2: [SSAO intensity, SSAO detail] (legacy 1.6 and Godot's 0.5) and the cool specular floor (linear sky
 	# radiance on the side turned away from the sun, world_sky.gd fleet_shade_floor)
 	"ssao": [1.0, 0.2], "shade_spec": [0.10, 0.13, 0.17],
+	"ao_floor": 0.3,   # issue 3020 r3
 	"rim_energy": 0.32, "rim_soft_energy": 0.75,
 	# R545: neutral runtime gains, including on authored atlases. No colour or texture change.
 	# [diffuse lift, material rim gain, specular gain, direct-light AO floor]
@@ -192,6 +198,37 @@ static func shade_spec_floor() -> Vector3:
 		return Vector3.ZERO
 	var c: Array = v2_of("shade_spec")
 	return Vector3(float(c[0]), float(c[1]), float(c[2]))
+
+
+# Issue 3020 r3: a floor under the baked AO texture, so a deep pocket keeps some ambient and sky reflection (see V2
+# "ao_floor"). Godot's StandardMaterial3D reads AO as dot(texture, ao_texture_channel); the channel mask gets 1 - floor on
+# the AO channel and the floor on alpha (1 on these opaque RGB maps), so AO becomes floor + (1 - floor) x AO with no
+# texture copy. The mask lives on the material's RenderingServer copy, so a duplicate() of the result loses it: call this
+# again on the copy (fx_hull.gd's damaged hull reads the "look_ao_floor" meta instead). ORMMaterial3D reads AO without a
+# mask and is left as it is. A no-op when V2 is off, the floor is 0 or the material has no AO texture.
+static func ao_floor(m: BaseMaterial3D) -> void:
+	if m == null or m is ORMMaterial3D or not m.ao_enabled or m.ao_texture == null or not ship_look_v2_enabled():
+		return
+	if m.ao_texture_channel == BaseMaterial3D.TEXTURE_CHANNEL_ALPHA:
+		return   # AO in alpha: no constant channel left to carry the floor
+	var f := clampf(float(v2_of("ao_floor")), 0.0, 1.0)
+	if f <= 0.0:
+		return
+	RenderingServer.material_set_param(m.get_rid(), "ao_texture_channel", ao_floor_mask(m.ao_texture_channel, f))
+	m.set_meta("look_ao_floor", f)
+
+
+# The AO channel mask with the floor folded in (also used by fx_hull.gd for the damaged hull shader).
+static func ao_floor_mask(channel: int, f: float) -> Plane:
+	var w := Vector4.ZERO
+	if channel < 3:
+		w[channel] = 1.0 - f
+	elif channel == BaseMaterial3D.TEXTURE_CHANNEL_GRAYSCALE:
+		w = Vector4(1.0, 1.0, 1.0, 0.0) * ((1.0 - f) / 3.0)
+	else:
+		return Plane(0.0, 0.0, 0.0, 1.0)   # AO in alpha: the plain mask (ao_floor skips it)
+	w.w = f
+	return Plane(w.x, w.y, w.z, w.w)
 
 
 static func shadow_reach(cam_r: float, board_far: float) -> float:
@@ -605,6 +642,7 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 	if v2:
 		_detail_layer(m, faction)
 		_pbr_channels(m, faction)
+		ao_floor(m)   # issue 3020 r3
 	if authored:
 		m.rim_enabled = true
 		m.rim = float(ex.get("rim", 0.08))
