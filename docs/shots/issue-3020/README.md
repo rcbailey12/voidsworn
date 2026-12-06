@@ -41,3 +41,46 @@ Same set as pc-out-2569r7 (587e60b1_vs_3d2d2bdc), now main vs this branch head:
 - moments d_cruiser and p_crit.
 Pass: no #000000 shadow areas on O1_37, Meridian turret wells or the Corsair stern; Glasswright shade cool pearl-grey,
 not charred; lit-side contrast kept; empty sky within 2 levels of main. Then a Neon look.
+
+# Issue 3020 r2: shadowed metal, SSAO, grazing terminator
+
+Code commit: 78d27d0a (branch claude/project-thread-g2ws45, on run 1's bdcc6d40). Answers Neon's look on run 1
+(contrib/neon/reviews/look_3020r1_d0a40287.md, FIX FIRST but close). Flat ambient and fill stay at run 1's numbers.
+
+## What changed
+
+| Value | Run 1 | Run 2 | Why |
+| --- | --- | --- | --- |
+| cool specular shade floor (sky reflections, side turned away from the sun) | none | linear (0.10, 0.13, 0.17) | metal takes almost no diffuse ambient, so run 1 left the Corsair nozzle 24 % #000000; this lifts shadowed metal through its reflection and leaves the lit side alone |
+| SSAO intensity, detail (Max) | 1.6, 0.5 | 1.0, 0.2 | SSAO over the baked AO crushed deep recesses; the detail pass drew the wormy mottling on O1_37's shadowed rock |
+| key shadow normal bias, depth bias | 0.22, 0.06 | 0.4, 0.08 | the sawtooth terminator under the grazing key; still a fifth of the old 2.0, so contact shadows stay on the decks |
+| key cascade blend | off | on | one shadow edge where a broad hull crosses a cascade split |
+| look bench shadow reach | fixed 600 | the game's own reach (LOOK.shadow_reach, camera distance plus the 30 x 22 board's half diagonal) | the battle already does this each frame; the bench drew shadows up to twice as coarse as the game |
+
+All V2 only: with V2 off, the sky floor is zero and SSAO, bias and cascades are as before (render/test/ship_look_v2_check.gd).
+Files: render/look.gd, world/world_sky.gd (fleet_shade_floor), world/world.gd and scenes/battle/battle.gd (pass it to
+the sky), bench/look_bench.gd (shadow reach).
+
+## Cloud direction check (not the PC look)
+
+`3020r2_shadow_floor_cloud_78d27d0a.png`: the run 1 probe plus the game's sky reflection lobes and an open engine bell
+(metal 0.85) seen from behind. Numbers: `probe_stats_78d27d0a.txt`. Mean luminance out of 255:
+
+| Stand-in | Darkest third main / r1 / r2 | Lit top tenth main / r1 / r2 |
+| --- | --- | --- |
+| nozzle bell, looking in | 19.4 / 27.3 / 46.0 | 36.1 / 49.2 / 65.5 (the bell's brightest is its shaded inside) |
+| nozzle bell, shadow quarter | 0.7 (41 % pure black) / 5.3 / 7.0 | 88.2 / 93.4 / 95.5 |
+| Corsair slots, shadow quarter | 1.3 / 13.0 / 18.1 | 143.8 / 146.7 / 151.3 |
+| station sphere, shadow quarter | 5.3 / 39.9 / 41.9 | 151.4 / 156.6 / 159.6 |
+
+Lavapipe's SSAO barely moves these stand-ins (rows with only the SSAO change matched run 1 to within 2 levels), and they
+have no baked AO, so the SSAO and terminator parts are judged only on the PC. The bell's lit rim moves about 2 levels;
+the slots' lit tenth moves 4.6, the most of any lit number.
+
+## PC look for the Board to queue (pc-out-3020r2)
+
+Same set as pc-out-3020r1, main vs this head: six pilots at cams 26 and 170, fleet sheets on all six skies (O1_37,
+H4_11, C19_51), moments d_cruiser and p_crit, full-size crops 33_O1_37, 03_H10_23, 12_C14s_23, 23_I15_11. Sky stat may be
+skipped until issue 3031. Pass: no pure-black nozzle cone on C14s_23, no #000000 pockets under O1_37's overhang or in its
+lower bay, a clean ridge terminator, no AO mottling, lit contrast as run 1. Note for the comparison: main's bench still
+draws shadows at reach 600, so part of any terminator change in the after column is the bench now matching the game.
