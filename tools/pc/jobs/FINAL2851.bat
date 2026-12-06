@@ -29,7 +29,8 @@ if "%PIN_ARG%"=="" (
   echo usage: FINAL2851.bat ^<full commit on codex/issue-2851^>
   exit /b 2
 )
-echo %PIN_ARG%| findstr /r /x "[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]" > nul
+rem a full commit: PowerShell's regex (findstr's /r runs out of memory on 40 classes and always failed, Board Dec 6 19:37 UTC)
+powershell.exe -NoProfile -Command "if ($env:PIN_ARG -cnotmatch '^[0-9a-f]{40}$') { exit 2 }"
 if errorlevel 1 (
   echo FINAL2851: %PIN_ARG% is not a full 40-character commit
   exit /b 2
@@ -90,9 +91,9 @@ set "R209_SHIP=%J%\repo\tools\recipe\ships\voidsworn_S10.json"
 "%BL%" -b --python-exit-code 1 -P "%J%\repo\contrib\opus\tools\issue2851\default_receipt.py" -- "%D%\V16_37_default_receipt.json" > "%D%\log_receipt.txt" 2>&1
 endlocal & set "RX=%ERRORLEVEL%"
 if not "%RX%"=="0" (set "FAILED=receipt: the default build is not forged scale (log_receipt.txt)" & goto done)
-findstr /c:"\"clinker_strakes\": 782, \"chevron_lames\": 290" "%D%\log_receipt.txt" > nul
+findstr /c:"RECEIPT counts clinker_strakes=782 chevron_lames=290 " "%D%\log_receipt.txt" > nul
 if errorlevel 1 (set "FAILED=receipt: forged-scale counts differ from run 22 (log_receipt.txt)" & goto done)
-findstr /c:"\"exterior_triangles_stage4\": 107994" "%D%\log_receipt.txt" > nul
+findstr /c:" exterior_triangles_stage4=107994" "%D%\log_receipt.txt" > nul
 if errorlevel 1 (set "FAILED=receipt: exterior triangles differ from run 22 (log_receipt.txt)" & goto done)
 echo 2 receipt PASS: default build matches run 22 >> "%RES%"
 

@@ -81,6 +81,8 @@ rep = dict(code='V16_37', ship_json=os.path.relpath(os.environ.get('R209_SHIP', 
 os.makedirs(os.path.dirname(os.path.abspath(OUT)), exist_ok=True)
 json.dump(rep, open(OUT, 'w'), indent=1)
 print('RECEIPT', json.dumps(c))
+# a plain line with no quotes, for findstr /c: in FINAL2851.bat
+print('RECEIPT counts ' + ' '.join('%s=%s' % (k, v) for k, v in c.items()))
 ok = c['clinker_strakes'] > 0 and c['chevron_lames'] > 0 and c['collar_tiers'] >= 4 and c['clean_band_tiers'] > 0 and c['separate_lip_strips'] == 0
 print('RECEIPT forged scale by default:', 'PASS' if ok else 'FAILED')
 sys.exit(0 if ok else 1)
