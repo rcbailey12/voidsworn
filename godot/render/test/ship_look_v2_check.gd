@@ -5,7 +5,8 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #   2. On: the space reflections and per-faction ao_light_affect are on (graduating #1679), key.shadow_normal_bias <= 0.5,
 #      the ambient is lower but keeps a shadow floor (issue 3020; run 2 adds a cool specular floor for metal, eases SSAO
 #      and blends the shadow cascades; run 3 floors the baked AO map, also on a damaged hull, and keeps every smoothstep
-#      in the sky reflections with its edges in order), the rim light's specular is tamed, and the hot accents gain glow.
+#      in the sky reflections with its edges in order; run 5 keeps a share of the sky floor in every direction), the rim
+#      light's specular is tamed, and the hot accents gain glow.
 #   3. On: all six faction micro-detail maps load (normal map plus grain), import with mipmaps (normal maps as normal
 #      maps), tile with no seam, and every faction's hull material carries its own pair on object-space triplanar UVs.
 #   4. On: a damaged hull keeps the layer (fx_hull.gd damage material), and the fitted grain size follows the hull scale.
@@ -196,6 +197,13 @@ func _run() -> void:
 		if float(mt.get_string(1)) >= float(mt.get_string(2)):
 			reversed.append(mt.get_string(0))
 	check(reversed.is_empty(), "on: sky reflection smoothsteps have edges in order (SPIR-V undefined otherwise) %s" % str(reversed))
+	# issue 3020 r5: the shade floor keeps a minimum share in every direction (straight up the V2 sun sits at +0.13, where the
+	# sun-side gate was 0: shadowed upward metal reflected black), and only the cubemap pass draws it
+	var rm := RegEx.create_from_string("uniform float fleet_shade_min = ([0-9.]+);")
+	var mm := rm.search(sky_src)
+	var shade_min := float(mm.get_string(1)) if mm != null else 0.0
+	check(shade_min >= 0.35 and shade_min <= 0.5 and sky_src.contains("max(fr_away, fleet_shade_min)"),
+		"on: the sky shade floor keeps 0.35 to 0.5 of itself in every direction, zenith included (%.2f)" % shade_min)
 	check(key.basis.z.is_equal_approx(LOOK.sun_direction()) and key.basis.z.y < 0.5,
 		"on: key and sky reflection lobe share the grazing sun")
 	check(LOOK.sky_sun_direction().is_equal_approx(-LOOK.KEY_DIR.normalized())

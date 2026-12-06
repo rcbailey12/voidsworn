@@ -133,11 +133,15 @@ static func ship_look_v2_enabled() -> bool:
 #   shade_spec    issue 3020 r2: metal has almost no diffuse (albedo x (1 - metallic)), so the flat ambient floor of run 1
 #                 left shadowed metal (the Corsair nozzle: 24 percent #000000) black. This cool radiance on the turned-away
 #                 side of the sky reflections lifts shadowed metal through its specular, and leaves the lit side alone.
+#                 Run 5: every direction keeps world_sky.gd's fleet_shade_min share of it (straight up included).
 #   ao_floor      issue 3020 r3: the lowest value a hull's baked AO texture can reach. In Godot 4 the AO texture scales the
 #                 ambient light and the sky reflections at full strength (ao_light_affect only sets its share of the direct
 #                 light), and O1_37's AO map bakes 0 in its deepest pockets, so those pockets and the Corsair nozzle cone
 #                 stayed #000000 under any ambient or specular floor. A floor of 0.3 keeps the recesses clearly darker than
-#                 the faces around them without ever reaching pure black. ao_floor() applies it.
+#                 the faces around them without ever reaching pure black. ao_floor() applies it. Run 5: 0.4, because the
+#                 PC look at 0.3 (pc-out-3020r4) still held black in O1_37's deepest non-metal pockets (the overhang fold,
+#                 the upper-right bay) and showed no washed-out recess on any faction; it only moves texels the map bakes
+#                 dark (AO 0 becomes 0.4, AO 0.5 becomes 0.7, open faces stay 1).
 #   rim_spec      the rim light's specular (was 8.0: the wet white streaks on beveled decks, S8, S9, S10)
 #   emit          per faction, multiplies the baked hull glow on top of READ emit, so the hot accents (Sunward ember spires,
 #                 engine bells, core slits, Directorate bays, Eclipse corona) clear the 0.8 glow threshold; Glasswrights
@@ -151,7 +155,7 @@ const V2 := {
 	# issue 3020 r2: [SSAO intensity, SSAO detail] (legacy 1.6 and Godot's 0.5) and the cool specular floor (linear sky
 	# radiance on the side turned away from the sun, world_sky.gd fleet_shade_floor)
 	"ssao": [1.0, 0.2], "shade_spec": [0.10, 0.13, 0.17],
-	"ao_floor": 0.3,   # issue 3020 r3
+	"ao_floor": 0.4,   # issue 3020 r3 (0.3), r5 (0.4)
 	"rim_energy": 0.32, "rim_soft_energy": 0.75,
 	# R545: neutral runtime gains, including on authored atlases. No colour or texture change.
 	# [diffuse lift, material rim gain, specular gain, direct-light AO floor]

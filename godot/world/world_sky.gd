@@ -389,6 +389,12 @@ uniform bool fleet_reflections_v2 = false;
 // specular reflection instead. It fades out in the dark troughs straight up and down only by half, so the turned-away
 // side never reflects pure black.
 uniform vec3 fleet_shade_floor = vec3(0.0);
+// Issue 3020 r5: the share of that floor every direction keeps, whatever its side or trough. Run 2 to 4 gated the floor to
+// zero wherever the reflection leans sunward (sun_side above 0.1), and straight up the V2 key's sun sits at +0.13, so the
+// zenith the steep battle camera sees in every upward face got about 200 times less than the far side: a shadowed
+// upward nozzle flute or deck under an overhang reflected black. The camera-facing walls reflect the lower sky at the
+// same pitch, gated the same way. Scales fleet_shade_floor, so zero when V2 is off; the visible sky never draws it.
+uniform float fleet_shade_min = 0.4;
 
 vec3 fleet_reflection_gradient(vec3 direction, vec3 sun_direction) {
 	float sun_side = dot(direction, sun_direction);
@@ -401,7 +407,8 @@ vec3 fleet_reflection_gradient(vec3 direction, vec3 sun_direction) {
 		float fr_band = exp(-fr_bd * fr_bd) * (1.0 - smoothstep(-0.6, 0.2, sun_side));   // and smoothstep edges in order
 		float fr_trough = smoothstep(0.55, 0.95, abs(direction.y));
 		c = c * (1.0 - 0.75 * fr_trough) + vec3(0.86, 0.83, 0.78) * fr_lobe + vec3(0.045, 0.07, 0.11) * fr_band;
-		c += fleet_shade_floor * (1.0 - smoothstep(-0.5, 0.1, sun_side)) * (1.0 - 0.5 * fr_trough);   // 3020 r3: edges in order
+		float fr_away = (1.0 - smoothstep(-0.5, 0.1, sun_side)) * (1.0 - 0.5 * fr_trough);   // 3020 r3: edges in order
+		c += fleet_shade_floor * max(fr_away, fleet_shade_min);   // 3020 r5: never under the min share, zenith included
 	}
 	return c;
 }

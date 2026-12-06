@@ -10,6 +10,10 @@ extends SceneTree
 # map), because both maps bake AO 0 in their deepest pockets and the stand-ins carried no AO at all. Views 3 to 6 look at them.
 # Issue 3020 r4: they take LOOK.fitted() after LOOK.hull(), the way ShipView draws every hull, and the probe exits 1 when the
 # fitted copy lacks the AO floor mask (rows with ao_floor 0 are skipped).
+# Issue 3020 r5: a dark metal ball wholly in the cast shadow of a block on its sun side, seen from the look bench's camera
+# pitch (polar 0.98, from +z). A ball reflects every direction of the sky cubemap, so its top rim shows the zenith and its
+# middle the band at right angles to the sun, where run 2 to 4's sky floor was gated to zero (Neon, look_3020r4). View 7.
+# The "run4" row puts world_sky.gd's fleet_shade_min back to 0 (run 4's sky); "after" leaves the shader default.
 #   VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json xvfb-run -a -s "-screen 0 1280x720x24" godot --path godot
 #     --rendering-driver vulkan --resolution 1280x720 --script res://render/test/shadow_floor_probe.gd -- OUT_DIR
 
@@ -19,13 +23,18 @@ const BEFORE := {"ambient": 0.00362, "fill": 0.00681, "shadow_blur": 1.0, "norma
 # issue 3020 r2: run 1's numbers, the row run 2 is judged against
 const RUN1 := {"normal_bias": 0.22, "bias": 0.06, "ssao": [1.6, 0.5], "shade_spec": [0.0, 0.0, 0.0], "ao_floor": 0.0}
 # issue 3020 r3: run 2's numbers (no AO floor), the row run 3 is judged against
-const RUN2 := {"ao_floor": 0.0}
+const RUN2 := {"ao_floor": 0.0, "shade_min": 0.0}
+# issue 3020 r5: run 4's numbers (AO floor 0.3, no minimum share of the sky floor), the row run 5 is judged against
+const RUN4 := {"ao_floor": 0.3, "shade_min": 0.0}
+const BALL := Vector3(20, 0, -6)
 const SKY := preload("res://world/world_sky.gd")
 # about the battle camera 26 pitch: view 0 from the sunlit quarter, view 1 from the shadow quarter
 const VIEWS := [Vector3(4, 13, 20), Vector3(-10, 13, -14), Vector3(6.2, 2.4, 7.0),
-	Vector3(-12, 9, -28), Vector3(12, 9, -52), Vector3(-11, 2.5, 44.5), Vector3(-11, 2.5, 35.5)]
+	Vector3(-12, 9, -28), Vector3(12, 9, -52), Vector3(-11, 2.5, 44.5), Vector3(-11, 2.5, 35.5),
+	BALL + Vector3(0, cos(0.98), sin(0.98)) * 7.0]   # r5: the bench's pitch onto the shadowed ball
 const AIMS := [Vector3(0, 0, 2), Vector3(0, 0, 2), Vector3(7.0, 0, 2.2),   # view 2 (run 2): into the Corsair nozzle bell
-	Vector3(0, 0, -40), Vector3(0, 0, -40), Vector3(-4, 0, 40), Vector3(-4, 0, 40)]   # r3: O1_37 both quarters, C14s_23 stern
+	Vector3(0, 0, -40), Vector3(0, 0, -40), Vector3(-4, 0, 40), Vector3(-4, 0, 40),   # r3: O1_37 both quarters, C14s_23 stern
+	BALL]
 const REAL := [["O1_37 real mesh + baked AO (hulls_hi)", "O1_37", "hegemony", Vector3(0, 0, -40), 14.0],
 	["C14s_23 real mesh + baked AO (hulls_hi)", "C14s_23", "corsair", Vector3(0, 0, 40), 10.0]]
 
@@ -161,6 +170,28 @@ func _build() -> void:
 	gm.material_override = g[2]
 	g[3].add_child(gm)
 	g[1].append(gm)
+	# issue 3020 r5: the shadowed metal ball and the block that shades it (the block is not measured)
+	var mb := _part("metal ball in cast shadow (sky floor, every direction)", BALL, "corsair", Color(0.30, 0.28, 0.27), 0.85, 0.45)
+	var bmi := MeshInstance3D.new()
+	var bsm := SphereMesh.new()
+	bsm.radius = 1.2
+	bsm.height = 2.4
+	bsm.radial_segments = 96
+	bsm.rings = 48
+	bmi.mesh = bsm
+	bmi.material_override = mb[2]
+	mb[3].add_child(bmi)
+	mb[1].append(bmi)
+	var blk := MeshInstance3D.new()
+	var bbm := BoxMesh.new()
+	bbm.size = Vector3(3.6, 3.2, 1.0)
+	blk.mesh = bbm
+	var sun := -LOOK.V2_KEY_DIR.normalized()
+	var sun_flat := Vector3(sun.x, 0, sun.z).normalized()
+	blk.position = BALL + sun_flat * 4.5 + Vector3(0, 0.4, 0)
+	blk.rotation = Vector3(0, atan2(sun_flat.x, sun_flat.z), 0)   # its broad face square to the sun
+	blk.material_override = _mat("", Color(0.4, 0.4, 0.4), 0.0, 0.8)
+	stage.add_child(blk)
 	for r in REAL:
 		_real(r[0], r[1], r[2], r[3], r[4])
 	cam = Camera3D.new()
@@ -269,6 +300,8 @@ func _light(tune: Dictionary) -> void:
 				(mi as MeshInstance3D).material_override = hm
 	sky_mat.set_shader_parameter("sun_dir", LOOK.sun_direction())
 	sky_mat.set_shader_parameter("fleet_shade_floor", LOOK.shade_spec_floor())
+	# issue 3020 r5: a row may set the sky floor's minimum share; null takes world_sky.gd's own default
+	sky_mat.set_shader_parameter("fleet_shade_min", tune.get("shade_min", null))
 	LOOK.tune = {}
 
 
@@ -285,7 +318,7 @@ func _mask(on: bool) -> void:
 	for p in parts.size():
 		var tint := StandardMaterial3D.new()
 		tint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		tint.albedo_color = Color8(30 + 35 * p, 255, 255)
+		tint.albedo_color = Color8(30 + 28 * p, 255, 255)   # r5: 28 apart, so eight parts stay under 255
 		for m in parts[p][1]:
 			(m as MeshInstance3D).material_override = tint if on else parts[p][2]
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
@@ -295,7 +328,7 @@ func _mask(on: bool) -> void:
 func _stats(img: Image, mask: Image, label: String) -> String:
 	var s := ""
 	for p in parts.size():
-		var want := 30 + 35 * p
+		var want := 30 + 28 * p
 		var lum: Array = []
 		var black := 0
 		for y in range(0, img.get_height(), 2):
@@ -334,7 +367,7 @@ func _run() -> void:
 	_build()
 	var mask: Image
 	var report := "SHADOW FLOOR PROBE (issue 3020, cloud direction check, lavapipe Forward+)\n"
-	var rows := [["before", BEFORE], ["run1", RUN1], ["run2", RUN2], ["after", {}]]
+	var rows := [["before", BEFORE], ["run1", RUN1], ["run2", RUN2], ["run4", RUN4], ["after", {}]]
 	# extra candidates for tuning: VS_PROBE_ROWS='[["name", {"ambient": 0.03, "fill": 0.035}], ...]'
 	var extra = JSON.parse_string(OS.get_environment("VS_PROBE_ROWS"))
 	if extra is Array:
