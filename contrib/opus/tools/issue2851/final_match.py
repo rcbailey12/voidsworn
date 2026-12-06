@@ -4,7 +4,8 @@
 # Expected differences, said in the report: the half-sun crest moved (run 23 item 1) and, since R555 (Dec 6) keeps a larger
 # bake, the final export carries 4096 maps where the r22 bench exported 2048 (sharper fine detail, same look). Anything else
 # (shape, values, a different ship) is a mismatch for Neon and the Board to judge from the sheet; this script never decides.
-# Usage: python final_match.py R22_FRAMES_DIR FINAL_BENCH_DIR OUT_DIR   (Python with Pillow; no numpy needed)
+# Usage: python final_match.py R22_FRAMES_DIR FINAL_BENCH_DIR OUT_DIR [PIN]   (Python with Pillow; no numpy needed)
+# Each folder must hold exactly one capture of each still; with PIN, the final capture's run commit.txt must equal it.
 import os, sys
 from PIL import Image, ImageChops, ImageDraw, ImageStat
 
@@ -13,14 +14,27 @@ THRESH = 24
 
 
 def find(root, name):
+    """the one capture of `name` under root; more than one, or none, is an error (Artoo on PR 3103: never pick the newest of
+    several, the caller passes this invocation's own folder)"""
     hits = []
     for d, _, fs in os.walk(root):
         if name in fs:
             hits.append(os.path.join(d, name))
-    # the after side of a bench that holds both, else the newest
-    after = [h for h in hits if os.sep + 'after' + os.sep in h]
-    pool = after or hits
-    return max(pool, key=os.path.getmtime) if pool else None
+    if len(hits) != 1:
+        raise SystemExit('final_match: %d captures of %s under %s (want exactly one): %s' % (len(hits), name, root, hits))
+    return hits[0]
+
+
+def capture_commit(path, root):
+    """the commit.txt the look bench wrote in the run folder holding this capture (walks up to root)"""
+    d = os.path.dirname(os.path.abspath(path)); top = os.path.abspath(root)
+    while True:
+        f = os.path.join(d, 'commit.txt')
+        if os.path.isfile(f):
+            return open(f).read().strip()
+        if d == top or os.path.dirname(d) == d:
+            return None
+        d = os.path.dirname(d)
 
 
 def label(im, text):
@@ -30,7 +44,7 @@ def label(im, text):
     return im
 
 
-def main(r22_dir, final_dir, out):
+def main(r22_dir, final_dir, out, pin=None):
     os.makedirs(out, exist_ok=True)
     lines = ['FINAL2851 match: installed V16_37 vs the run 22 bench frames (Ryan R547 OK 2026-12-06 17:34 UTC)',
              'r22 frames: ' + r22_dir, 'final frames: ' + final_dir,
@@ -39,9 +53,10 @@ def main(r22_dir, final_dir, out):
     missing = 0
     for name in STILLS:
         a, b = find(r22_dir, name), find(final_dir, name)
-        if not a or not b:
-            lines.append('%s: MISSING (r22 %s, final %s)' % (name, a, b)); missing += 1
-            continue
+        if pin:
+            got = capture_commit(b, final_dir)
+            if got != pin:
+                raise SystemExit('final_match: %s was captured at %s, not the pin %s' % (b, got, pin))
         A = Image.open(a).convert('RGB'); B = Image.open(b).convert('RGB')
         if A.size != B.size:
             B = B.resize(A.size, Image.LANCZOS)
@@ -70,6 +85,6 @@ def main(r22_dir, final_dir, out):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 4:
-        print('usage: final_match.py R22_FRAMES_DIR FINAL_BENCH_DIR OUT_DIR'); sys.exit(2)
+    if len(sys.argv) not in (4, 5):
+        print('usage: final_match.py R22_FRAMES_DIR FINAL_BENCH_DIR OUT_DIR [PIN]'); sys.exit(2)
     sys.exit(main(*sys.argv[1:]))

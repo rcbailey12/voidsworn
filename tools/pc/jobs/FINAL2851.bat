@@ -13,13 +13,14 @@ rem      read: clinker strakes 782, chevron lames 290, collar tiers 4, clean ban
 rem      107994 exterior triangles at stage 4. A different count stops the job before the install.
 rem   3. publish_ship.bat final2851 V16_37 <commit> <glb sha256> (tools_live's copy): the install into build\godot (R417:
 rem      installs that delete nothing; the old V16_37 goes to build\godot\_replaced\ with an UNDO_V16_37.bat), the cache rebuild,
-rem      the readback and the in-game shots from build\godot.
-rem   4. the look bench at the same commit, fleet at cameras 170 and 26 (LB_HOME look_bench_final2851; slots start with
+rem      the readback and the in-game shots from build\godot. A nonzero exit, no new publish folder of its own, or an installed
+rem      V16_37.glb whose sha256 is not this export's stops the job (Artoo on PR 3103).
+rem   4. the look bench at the same commit, fleet at cameras 170 and 26 (a fresh LB_HOME final2851\bench_<stamp>; slots start with
 rem      build\godot, so it draws the installed ship), then final_match.py: r22 | final | difference sheets and numbers against
 rem      the run 22 bench frames (job2851r22\work_20261206_164720\bench\frames\after). Expected: pixel match except the moved
 rem      crest and the sharper 4096 maps. Neon judges the match from the sheets.
 rem   5. relays final2851\pc-out to voidsworn-relay branch pc-out-2851final (relay_push.ps1).
-rem Writes only Downloads\voidsworn_test\final2851, look_bench_final2851, publish\ and build\godot (through publish_ship).
+rem Writes only Downloads\voidsworn_test\final2851, publish\ and build\godot (through publish_ship).
 setlocal EnableExtensions
 set "VT=%USERPROFILE%\Downloads\voidsworn_test"
 set "PIN_ARG=%~1"
@@ -33,12 +34,13 @@ if errorlevel 1 (
   exit /b 2
 )
 set "J=%VT%\final2851"
+set "STAMP="
+for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "(Get-Date).ToString('yyyyMMdd_HHmmss')"`) do set "STAMP=%%T"
+if not defined STAMP exit /b 1
 set "D=%J%\pc-out"
 set "R22=%VT%\job2851r22\work_20261206_164720\bench\frames\after"
 if not exist "%J%" mkdir "%J%"
-if exist "%D%" (
-  for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "(Get-Date).ToString('yyyyMMdd_HHmmss')"`) do ren "%D%" "pc-out_before_%%T"
-)
+if exist "%D%" ren "%D%" "pc-out_before_%STAMP%"
 mkdir "%D%" || exit /b 1
 set "RES=%D%\result.txt"
 echo start FINAL2851 %PIN_ARG% %DATE% %TIME% > "%RES%"
@@ -87,18 +89,31 @@ set "GLB_SHA="
 for /f "usebackq delims=" %%H in (`powershell -NoProfile -Command "(Get-Content -Raw '%EXP%\manifest_entry.json' | ConvertFrom-Json).files.'V16_37.glb'.sha256"`) do set "GLB_SHA=%%H"
 if not defined GLB_SHA (set "FAILED=no glb sha256 in manifest_entry.json" & goto done)
 echo 3 publish V16_37 %PIN_ARG% glb %GLB_SHA% >> "%RES%"
+rem Artoo on PR 3103: this invocation's own receipt only. Note the newest publish folder before the call, fail on a nonzero
+rem exit, require a NEW folder with its own PASS, and check the GLB now in build\godot is exactly GLB_SHA.
+set "PUB_BEFORE="
+for /f "delims=" %%P in ('dir /b /ad /o-d "%VT%\publish\V16_37_*" 2^>nul') do if not defined PUB_BEFORE set "PUB_BEFORE=%%P"
 call "%TL%\pc\jobs\publish_ship.bat" final2851 V16_37 %PIN_ARG% %GLB_SHA% > "%D%\log_publish.txt" 2>&1
+set "PX=%ERRORLEVEL%"
 set "PUBDIR="
-for /f "delims=" %%P in ('dir /b /ad /o-d "%VT%\publish\V16_37_*" 2^>nul') do if not defined PUBDIR set "PUBDIR=%VT%\publish\%%P"
-if not defined PUBDIR (set "FAILED=publish wrote no folder (log_publish.txt)" & goto done)
-robocopy "%PUBDIR%" "%D%\publish" *.txt *.json *.png *.jpg /S /NFL /NDL /NJH /NJS /R:1 /W:1 > nul
+set "PUBLEAF="
+for /f "delims=" %%P in ('dir /b /ad /o-d "%VT%\publish\V16_37_*" 2^>nul') do if not defined PUBLEAF set "PUBLEAF=%%P"
+if defined PUBLEAF if /i not "%PUBLEAF%"=="%PUB_BEFORE%" set "PUBDIR=%VT%\publish\%PUBLEAF%"
+if defined PUBDIR robocopy "%PUBDIR%" "%D%\publish" *.txt *.json *.png *.jpg /S /NFL /NDL /NJH /NJS /R:1 /W:1 > nul
+if not "%PX%"=="0" (set "FAILED=publish exit %PX% (log_publish.txt)" & goto done)
+if not defined PUBDIR (set "FAILED=publish made no new folder of its own (log_publish.txt)" & goto done)
 findstr /c:"all done PASS" "%PUBDIR%\result.txt" > nul
 if errorlevel 1 (set "FAILED=publish (publish\result.txt)" & goto done)
+set "LIVE_SHA="
+for /f "usebackq delims=" %%H in (`powershell -NoProfile -Command "(Get-FileHash -Algorithm SHA256 '%VT%\build\godot\assets\ships\V16_37\V16_37.glb').Hash.ToLower()"`) do set "LIVE_SHA=%%H"
+echo 3 installed glb sha256 %LIVE_SHA% >> "%RES%"
+if /i not "%LIVE_SHA%"=="%GLB_SHA%" (set "FAILED=installed V16_37.glb is not this job's export" & goto done)
 echo 3 installed in build\godot >> "%RES%"
 
 rem ---- 4. look bench on the installed ship (cams 170 and 26) and the match against run 22
 echo 4 look bench at %PIN_ARG% >> "%RES%"
-set "LB_HOME=%VT%\look_bench_final2851"
+rem a fresh bench home for this invocation only (Artoo on PR 3103: never compare a reused or older capture)
+set "LB_HOME=%J%\bench_%STAMP%"
 set "LB_ARGS=--part fleet --fleet-cams 170,26"
 set "LB_MOMENTS="
 set "LB_QUIET=1"
@@ -112,9 +127,8 @@ rem a Python with Pillow, found by the shared preflight (job_wrap.bat init sets 
 call "%TL%\pc\job_wrap.bat" init "%D%" "2851" "pil" > "%D%\log_preflight.txt" 2>&1
 if errorlevel 1 (set "FAILED=no Python with Pillow (log_preflight.txt)" & goto done)
 set "PYP=%JW_PIL%"
-"%PYP%" "%J%\repo\contrib\opus\tools\issue2851\final_match.py" "%R22%" "%LB_HOME%\runs" "%D%\match" > "%D%\log_match.txt" 2>&1
+"%PYP%" "%J%\repo\contrib\opus\tools\issue2851\final_match.py" "%R22%" "%LB_HOME%\runs" "%D%\match" %PIN_ARG% > "%D%\log_match.txt" 2>&1
 if errorlevel 1 (set "FAILED=match sheets (log_match.txt)" & goto done)
-for /f "delims=" %%F in ('dir /b /s "%LB_HOME%\runs\07_V16_37*.png" 2^>nul') do copy /y "%%F" "%D%\match\" > nul
 echo 4 match sheets in pc-out\match >> "%RES%"
 
 :done
