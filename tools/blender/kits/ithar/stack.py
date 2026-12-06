@@ -496,7 +496,10 @@ LAYERS = dict(ao_short=.009, ao_long=.026, edge_radius=.0004, edge_gain=14, bump
 # then dilate every albedo and ORM texel the bake left unwritten from the baked texels around it (fill_unbaked: the whole
 # gap, and the slivers too thin to own a texel), and floor the baked AO so no texel reaches 0 (checked by
 # tools/recipe/bake_margin_check.py). Cloud bake of the Ark at 4096: hull islands' share 0.23 to 0.17 (bake_margin_check.py).
-UV_PAD_PX = 8
+# Run 10 (Neon r9 look): at 8 the packer left I16_11's 3,808 hull islands 6 texels apart (wanted 8), and at 10 still 7.
+# Pack with 12 and keep checking for 8 (bake_margin_check.py --pad 8): the packer's ADD margin falls short of its
+# nominal texels on a crowded atlas, so the extra four keep every ship at a true 8 or more.
+UV_PAD_PX = 12
 AO_FLOOR = 0.4
 # Surface relief heights (issue 1517, Nov 21: the PC's 1415E atlases measured normal relief 0.2 deg against the 3.5 floor)
 # Issue 2440 (Nov 30): the pearl shell is smooth poured nacre. The raised strand ridges (pearl_strand, was a fixed 0.3) and

@@ -132,8 +132,12 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    the fitted normal and fires from its own muzzle. No plating fallback for a jam or missing mount. Do not move a fitted
    point or add hardware around a non-weapon lens. Grow the Ark's raised dorsal leaves into their host ribbons, not over
    a second layer of faces. Keep the visible shoulders clear of the pane mesh, sink only the returns, and inlay the dorsal
-   silver in the pearl. The Prism's aft bridge uses a shallow pearl crown that rounds into its existing underside
-   without folding back over the edge beside the knot.
+   silver in the pearl. The Prism's two bridges are slim, banked pearl ribbons that taper out of the pods (no drum,
+   flap or slab); the forward one swells only under its knot, and the knot's land follows that ribbon alone, inset in it.
+   Shade every thick pearl ribbon from its own surface (issue 2964 run 10): its side walls are split off by sharp
+   edges and its face takes relaxed grid normals (`kits/ithar/hull.py` relax_ribbon_normals), because under the battle
+   key (7.5 degrees up, almost no ambient) a normal bent by a wall or a folded quad turns black. The Glasswright stack
+   packs islands with a 12 texel pad and floors the baked occlusion at 0.4 (`AO_FLOOR`); bake_margin_check.py --pad 8 passes.
 
    **Glasswright V2 stack** (ship exteriors Wave 1, issue 2409; R431 and R441 stay as above, never 1778's seafoam glass line): a
    two-sided split, the pearl shell, silver lines and lead genuinely metallic (pearl `stack.PEARL_METAL` 0.65, R431's approved

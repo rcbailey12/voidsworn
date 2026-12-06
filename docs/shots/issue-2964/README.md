@@ -1,5 +1,58 @@
 # Glasswright weapons
 
+## Run 10, smooth ribbon normals, true 8 texel margins, slim Prism bridges
+
+Neon's run 9 look (`neon/issue-2964-look-r9-ead82b10-partial`) proved the dorsal bands and sawtooth were not shadows: the
+pearl ribbons' shading normals crossed the terminator of the 7.5 degree battle key. This run fixes the normals at the
+source, makes the margins real, and slims the Prism's bridges. Nothing here depends on the shade floor of issue 3020.
+
+**Dorsal bands and sawtooth (I8_37, I16_11, I15_11, every Glasswright ribbon).** Two causes in `kits/ithar/hull.py`:
+- `thick_shell` gave each ribbon side walls at a right angle and shaded them smooth with the face, so every edge row's
+  normal leaned up to 45 degrees toward the wall: a dark line down each ribbon edge, and a sawtooth where a quad's two
+  triangles split across it. Each wall now meets its faces at sharp edges.
+- The ribbons are sampled analytic surfaces; where a lift, seat or clamp turns fast the quads fold and the normals jump
+  from row to row. `relax_ribbon_normals` shades each ribbon's face and back from relaxed grid normals (eight passes,
+  held within 60 degrees of the surface's own), as custom normals the GLB carries. The geometry does not move.
+
+Shading-normal steps over 30 degrees between neighbouring corners on the pearl ribbons (stage 4 geometry, cloud):
+
+| Ship | Run 9 | Run 10 |
+| --- | ---: | ---: |
+| I8_37 Ark | 34,362 | 1,871 |
+| I16_11 Aperture | 31,914 | 2,368 |
+| I15_11 Prism | 48,714 | 59 |
+
+![I8_37 dorsal](I8_37_r10_dorsal_normals_before_after.jpg) ![I16_11 behind O1](I16_11_r10_dorsal_normals_before_after.jpg)
+(cloud Cycles clay under a 7.5 degree key with ship shadows off, not the game; the PC stills decide.)
+
+**Margins (I16_11 failed at 6 texels).** The Glasswright stack packs with `UV_PAD_PX` 12 and keeps checking for 8. The
+padded bakes extend each island's own edge texels into the margin (`margin_type` EXTEND): the default adjacent-faces
+margin had faded 43 percent of I16_11's hull ORM below the occlusion floor, toward black, which the mips read back onto the
+pearl edges. The ORM's occlusion now holds the stack's 0.4 floor as well as the masks (`paint_stack.py`).
+
+| Pilot | Hull pad | Parts pad | AO min on islands | Black on islands / ring | Hull share | Albedo contrast |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| I8_37 | 11 | 12 | 102 | 0 / 0 | 0.139 | 0.023 |
+| I16_11 | 8 | 12 | 102 | 0 / 0 | 0.128 | **0.018 (floor 0.020)** |
+| I15_11 | 10 | 12 | 102 | 0 / 0 | 0.113 | 0.023 |
+
+**Open: the detail floor on I16_11.** Run 9 measured albedo contrast 0.042 on all three. About half of that was the dark
+margin fringe this run removes, so I16_11 now reads 0.018 against the Glasswright floor 0.020 and its detail check
+FAILs; the other two pass at 0.023. Lifting it needs a small pearl colour variation in the stack (a look call) or Ryan's
+dated opt-out. Not changed here.
+
+**I15_11 bridges.** `ribbon_bridge` keeps each bridge's buried top line and station curve, but the strap is now a slim
+ribbon its whole length: roots 0.56 of the old drum fore and aft, a 0.40 waist over the cleft, under half its depth,
+banked and swayed. The forward one swells to 0.80 only under the knot. The knot's land follows that bridge ribbon alone
+(sampling the pods too ran its rim down their flanks into wings and legs) and sits 0.36 of its radius into it (was 0.30).
+![bridges](I15_11_r10_bridges_before_after.jpg) (cloud Cycles clay preview, not the game.)
+
+The private pilots are on voidsworn-relay `pc-in-2964r10` with `pilots_sha256.txt`; bench rows
+[moments-r10.json](moments-r10.json) repeat run 9's frames. All three pass bake_margin_check (--pad 8), check_export and
+the death seam (0 failures). `prism_hardpoints_selftest.py` reports hp_breach_0 and hp_breach_1 differing from #2894 on
+the run 9 pilot too, so that is not from this run. Keep everything else: Iris petals and front stills, barrels, knots,
+tracking, muzzle fire.
+
 ## Run 9, padded atlases, AO floor, ribbon bridges and the shadow diagnosis rows
 
 Run 8's proof split the dorsal artifacts into two causes. This run fixes the baked one at its source, rebuilds the

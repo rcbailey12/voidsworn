@@ -146,6 +146,18 @@ def thick_shell(ob, t, centre, back=None, roots=None):
         new.attributes[name].data.foreach_set('value' if kind == 'FLOAT' else 'color', vals + vals)
     for p in new.polygons:
         p.use_smooth = True
+    # Issue 2964 run 10: the walls meet both faces at a right angle. Shared smooth normals there bent every face's edge
+    # rows up to 45 degrees toward the wall, so under the low battle key each ribbon edge and its sawtooth of triangles
+    # turned black. A sharp edge on each wall keeps the face's own normals (and the wall's) apart.
+    open_edges = {e for e, c in count.items() if c == 1}
+    if open_edges:
+        sharp = [False] * len(new.edges)
+        for e in new.edges:
+            a2, b2 = sorted(e.vertices)
+            if (a2, b2) in open_edges or (a2 >= n and b2 >= n and (a2 - n, b2 - n) in open_edges):
+                sharp[e.index] = True
+        at = new.attributes.get('sharp_edge') or new.attributes.new('sharp_edge', 'BOOLEAN', 'EDGE')
+        at.data.foreach_set('value', sharp)
     if back is not None:      # R421 smoked lining: the back layer (and nothing else) takes its own material
         new.materials.append(back)
         nf = len(me.polygons)
@@ -153,6 +165,61 @@ def thick_shell(ob, t, centre, back=None, roots=None):
             p.material_index = len(new.materials) - 1
     ob.data = new
     new.update()
+
+
+
+def relax_ribbon_normals(ob, nu, nv, iters=8, limit=60.0):
+    """Issue 2964 run 10: shade each thick ribbon's face and back layers with relaxed grid normals. The ribbon surfaces are
+    sampled analytic shapes; where a lift, seat or clamp turns quickly the quads fold, and their per-corner normals jump
+    from one row to the next. Under the battle key (7.5 degrees up, almost no ambient) a jump across the terminator shows
+    as a black band or a sawtooth of triangles. The geometry stays as built; only the shading normals are averaged over a
+    few grid cells (held within `limit` degrees of the surface's own normal). The walls keep flat normals (sharp edges)."""
+    import numpy as np
+    me = ob.data
+    row = nv + 1
+    n = (nu + 1) * row
+    nf = nu * nv
+    if len(me.vertices) < 2 * n or len(me.polygons) < 2 * nf:
+        return
+    co = np.zeros(3 * len(me.vertices)); me.vertices.foreach_get('co', co); co = co.reshape(-1, 3)
+    out = {}
+    for layer in (0, 1):
+        g = co[layer * n:(layer + 1) * n].reshape(nu + 1, row, 3)
+        a, b, c, d = g[:-1, :-1], g[:-1, 1:], g[1:, 1:], g[1:, :-1]
+        fnrm = np.cross(c - a, d - b)            # area-weighted quad normal, by its diagonals
+        # the kit may have turned a strip's faces over so they face out: follow the faces' own winding, layer by layer
+        own = np.array([me.polygons[layer * nf + k].normal[:] for k in range(0, nf, max(1, nf // 64))])
+        mine = fnrm.reshape(-1, 3)[::max(1, nf // 64)]
+        if np.sum(own * mine) < 0:
+            fnrm = -fnrm
+        vn = np.zeros((nu + 1, row, 3))
+        for di, dj in ((0, 0), (0, 1), (1, 1), (1, 0)):
+            vn[di:di + nu, dj:dj + nv] += fnrm
+        base = vn / np.maximum(np.linalg.norm(vn, axis=2, keepdims=True), 1e-12)
+        cur = base.copy()
+        for _ in range(iters):
+            p = np.pad(cur, ((1, 1), (1, 1), (0, 0)), mode='edge')
+            avg = 2 * cur + p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:]
+            cur = avg / np.maximum(np.linalg.norm(avg, axis=2, keepdims=True), 1e-12)
+        cos_lim = math.cos(math.radians(limit))
+        dot = np.sum(cur * base, axis=2, keepdims=True)
+        far = (dot < cos_lim)[..., 0]
+        if far.any():   # pull a normal that drifted too far back toward the surface's own, on the limit cone
+            perp = cur - dot * base
+            perp /= np.maximum(np.linalg.norm(perp, axis=2, keepdims=True), 1e-12)
+            cone = cos_lim * base + math.sin(math.radians(limit)) * perp
+            cur[far] = cone[far]
+        out[layer] = cur.reshape(-1, 3)
+    vnorm = np.concatenate([out[0], out[1]])
+    li = np.zeros(len(me.polygons), dtype=int); me.polygons.foreach_get('loop_start', li)
+    lt = np.zeros(len(me.polygons), dtype=int); me.polygons.foreach_get('loop_total', lt)
+    lv = np.zeros(len(me.loops), dtype=int); me.loops.foreach_get('vertex_index', lv)
+    fn = np.zeros(3 * len(me.polygons)); me.polygons.foreach_get('normal', fn); fn = fn.reshape(-1, 3)
+    face_of = np.repeat(np.arange(len(me.polygons)), lt)
+    loopn = fn[face_of].copy()
+    grid = face_of < 2 * nf
+    loopn[grid] = vnorm[lv[grid]]
+    me.normals_split_custom_set([tuple(v) for v in loopn])
 
 
 def smooth_group(K, fid):
@@ -478,6 +545,7 @@ def lay_ribbons(K, ribbons, skin, thick, silver_r, nu=160, nv=8, grp=None, raise
                 ob.data.vertices[k].co = original[k] + half[k] * (1. - seat)
                 roots[k] = (original[k] - half[k]).lerp(root, seat)
         thick_shell(ob, thick, centre=True, roots=roots)
+        relax_ribbon_normals(ob, nu, nv)
         ob['zone'] = 'pearl ribbon'
         if host and not root_seat:
             ob['contact_hosts'] = host

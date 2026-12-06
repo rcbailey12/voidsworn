@@ -165,7 +165,8 @@ def tracking(K, hull, fid, size, pivot, muzzle, scale):
     cols = 64
     # The Prism's crown is a transverse ribbon. The other crowns run
     # fore and aft. The root tapers into the ribbon in its own direction.
-    along, across = (1.88, 2.90) if K.code == 'ithar_GP1' else (2.46, 1.48)
+    # Run 10: the Prism land fits the slim seat of the run 10 bridge ribbon.
+    along, across = (1.05, 1.70) if K.code == 'ithar_GP1' else (2.46, 1.48)
     azimuth = [TAU * j / cols for j in range(cols)]
     land = []
     for a in azimuth:
@@ -190,7 +191,8 @@ def tracking(K, hull, fid, size, pivot, muzzle, scale):
     # the rim deeper there so the two surfaces cross instead of skimming.
     # Run 9: the Prism bridge is now a thin banked ribbon. Seat the rim a
     # little deeper than the other crowns, but inside that ribbon's depth.
-    inset = .30 if K.code == 'ithar_GP1' else .23
+    # Run 10: deeper on the Prism, so no dark collar shows under the knot head.
+    inset = .36 if K.code == 'ithar_GP1' else .23
     rim_z = [min(q.z, z) - r * inset for q, z in zip(land, smooth_z)]
     verts, weights = [], []
     # The turn is blended near the axis, where the rim moves least. Carry
@@ -387,7 +389,7 @@ def lance(K, hull, fid, fit, scale):
     well['contact_hosts'] = flare.name
 
 
-def ribbon_bridge(ob, light, sway):
+def ribbon_bridge(ob, light, sway, seat=False):
     """Run 9: the Prism bridge as one banked pearl ribbon, not a drum between the pods.
 
     The station curve, the crown height under the knot and the buried ends
@@ -395,6 +397,11 @@ def ribbon_bridge(ob, light, sway):
     a ribbon's depth, broadens, sways in plan and banks like the hull
     ribbons, so no pylon stands between the pods. Its stored-light strip
     follows the new underside.
+
+    Run 10 (Neon r9 look: chunky flaps and a blunt slab): the strap is a slim ribbon along its whole length. It tapers
+    from its roots into a narrow waist over the cleft (fore and aft a little under half the old drum), is under half the
+    drum's depth, and keeps its buried top line, so it grows out of the pods like the hull ribbons. With `seat` it swells
+    only under the knot, just enough for the knot's land, so the knot sits inset in the ribbon.
     """
     me = ob.data
     n = 41
@@ -415,11 +422,13 @@ def ribbon_bridge(ob, light, sway):
         # 1 over the open cleft, 0 where the ends are buried in the pods.
         span = ease((.52 - abs(u)) / .26)
         h0 = (top0 - bot0) / 2
-        h = h0 * (1. - .64 * span)
+        h = h0 * (.46 - .16 * span)
         zc = top0 - h
-        w = w0 * (1. + .20 * span)
-        cx += sway * .34 * w0 * math.sin(math.pi * u / .52) * span
-        roll = sway * .30 * math.sin(math.pi * u / .52) * span
+        # Roots 0.56 of the drum, waist 0.40 over the cleft; the knot's seat 0.80 at the middle.
+        hold = ease((.26 - abs(u)) / .16) if seat else 0.
+        w = w0 * (.56 - .16 * span + .40 * hold * span)
+        cx += sway * .30 * w0 * math.sin(math.pi * u / .52) * span * (1. - hold)
+        roll = sway * .34 * math.sin(math.pi * u / .52) * span
         cr, sr = math.cos(roll), math.sin(roll)
         low = top0
         for j in range(cols):
@@ -489,14 +498,17 @@ def fit(K, scene):
         # Run 9 (Neon r8 look, one-model rule): no pylons between the pods.
         for end, sway in (('aft', -1.), ('fwd', 1.)):
             name = f'{K.code}_bridge_{end}'
-            ribbon_bridge(K.coll.objects[name], K.coll.objects.get(name + '_light'), sway)
+            ribbon_bridge(K.coll.objects[name], K.coll.objects.get(name + '_light'), sway, seat=end == 'fwd')
     bpy.context.view_layer.update()
     surfaces = [o for o in K.coll.objects if o.type == 'MESH' and
                 (o.get('role') == 'hull' or o.get('zone') == 'pearl ribbon' or
                  'ribbon_' in o.name or '_leaf_' in o.name or o.name.endswith(('_bridge_fwd', '_bridge_aft')))
                 and '_silver_' not in o.name]
     hull = Skin(surfaces)
+    # Run 10: the Prism knot's land follows its own bridge ribbon only. Sampling the pods as well dropped its rim down
+    # the pods' inner flanks and into the cleft, so the knot base read as wings and legs, not a knot set in the ribbon.
+    seat = Skin([K.coll.objects[f'{K.code}_bridge_fwd']]) if K.code == 'ithar_GP1' else hull
     for fid, size in tracking_fits.items():
-        tracking(K, hull, fid, size, K.coll.objects[f'{fid}_turret'], muzzles[fid], scale)
+        tracking(K, seat, fid, size, K.coll.objects[f'{fid}_turret'], muzzles[fid], scale)
     for fid, design in iris_fits.items():
         lance(K, hull, fid, design, scale)

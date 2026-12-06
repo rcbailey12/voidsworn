@@ -695,6 +695,10 @@ def _zone_outputs(m, bs, c, S, zone, group, col, height, rough, metal, normal_im
     # the bake's labelled outputs (paint3's names, so the same emit switch bakes them)
     orm = node(nt, 'ShaderNodeCombineColor'); orm.label = 'ORM'
     occ = math_(nt, 'MULTIPLY', c.ao, math_(nt, 'ADD', .5, math_(nt, 'MULTIPLY', c.aol, .5)))
+    if getattr(S, 'AO_FLOOR', 0.0) > 0:
+        # issue 2964 run 10 (Neon r9 look): the mask floor alone left the ORM's occlusion at 0.4 x 0.7 and the zones'
+        # own occlusion ramps took island texels down to 3 of 255. The stack's floor holds for the baked occlusion too.
+        occ = math_(nt, 'MAXIMUM', occ, S.AO_FLOOR)
     nt.links.new(occ, orm.inputs[0])
     if isinstance(rough, float): orm.inputs[1].default_value = rough
     else: nt.links.new(rough, orm.inputs[1])
@@ -760,9 +764,14 @@ def _target(mats, im):
         tn.image = im; nt.nodes.active = tn
 
 
-def bake(obj, kind, margin):
+def bake(obj, kind, margin, extend=False):
     sc = bpy.context.scene; rb = sc.render.bake
     rb.use_selected_to_active = False; rb.margin = margin; rb.target = 'IMAGE_TEXTURES'
+    # issue 2964 run 10: a padded stack extends each island's own edge texels into its margin. The default (adjacent
+    # faces) margin sampled across the UV seams and faded the Glasswright margins to near black (43 percent of the
+    # I16_11 hull ORM under the 0.4 occlusion floor), which mipmaps read back onto the pearl edges.
+    if extend:
+        rb.margin_type = 'EXTEND'
     bpy.ops.object.select_all(action='DESELECT'); obj.select_set(True); bpy.context.view_layer.objects.active = obj
     t0 = time.time()
     if kind == 'NORMAL':
@@ -1267,7 +1276,7 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
         zones = [s.material.name if s.material else 'soot' for s in J.material_slots]
         for i in range(len(J.material_slots)): J.material_slots[i].material = mm
         masks = new_image(f'{cell}_{group}_masks', R, colour=False, fill=(1, 0, 1, 1))
-        _target([mm], masks); INFO[f'bake_{group}_masks_s'] = bake(J, 'EMIT', margin); save(masks, out, f'{cell}_{"hull" if group == "H" else "parts"}_masks')
+        _target([mm], masks); INFO[f'bake_{group}_masks_s'] = bake(J, 'EMIT', margin, bool(pad)); save(masks, out, f'{cell}_{"hull" if group == "H" else "parts"}_masks')
         mats = {}
         for i, z in enumerate(zones):
             zz = z if z in S.ZONES else S.FALLBACK
@@ -1281,14 +1290,14 @@ def _run_impl(S, out, cell, res, parts_res, samples, textures_dir=None):
             im = new_image(f'{cell}_{"hull" if group == "H" else "parts"}_{kind}', R, colour=cs)
             _target(ml, im)
             for m in ml: _emit_switch(m, {'albedo': 'ALBEDO', 'orm': 'ORM', 'emission': 'EMIT'}[kind])
-            INFO[f'bake_{group}_{kind}_s'] = bake(J, 'EMIT', margin)
+            INFO[f'bake_{group}_{kind}_s'] = bake(J, 'EMIT', margin, bool(pad))
             if pad and kind in ('albedo', 'orm'):
                 INFO[f'bake_{group}_{kind}_filled'] = fill_unbaked(im, (0, 0, 0, 1))
             save(im, out, im.name); imgs[kind] = im
         for m in ml: _emit_switch(m, None)
         atlas = 'hull' if group == 'H' else 'parts'
         im = new_image(f'{cell}_{atlas}_normal', R, colour=False, fill=(.5, .5, 1, 1))
-        _target(ml, im); INFO[f'bake_{group}_normal_s'] = bake(J, 'NORMAL', margin); save(im, out, im.name); imgs['normal'] = im
+        _target(ml, im); INFO[f'bake_{group}_normal_s'] = bake(J, 'NORMAL', margin, bool(pad)); save(im, out, im.name); imgs['normal'] = im
         maps[group] = imgs
         for o in objs: o.hide_render = hid[o.name]
         bpy.data.objects.remove(J)
