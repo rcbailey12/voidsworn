@@ -529,7 +529,7 @@ static func death_fireball(fx, s, p: Vector3, n: Vector3, width: float, pixels: 
 		# Two smaller side lobes ignite just after the centre, one each way along the cut seam, overlapping it.
 		var side := centre * SPLIT_SIDE_LOBE
 		if growth > centre + 0.001:
-			var at := split_lobe_centres(p, axis, rise, width * centre, hull_xf, box)
+			var at := split_lobe_centres(p, axis, rise, width * centre, hull_xf, box, cut_normal)
 			for i in SPLIT_LOBE_DELAYS.size():
 				var delay: float = SPLIT_LOBE_DELAYS[i]
 				var lobe := impact_blast(fx, s, at[i], n, fx.now + delay, width * side, pixels * side, fire_life - delay,
@@ -593,23 +593,38 @@ static func split_rise(axis: Vector3, cut_normal: Vector3, hull_xf = null) -> Ve
 	return -rise if rise.dot(up) < 0.0 else rise
 
 
-## Issue 2908 run 6: the two side lobes' centres. Each sits on the cut, at most SPLIT_LOBE_REACH of the centre lobe's
-## visible flame radius from it, and inside the hull's cross section there (box, in the frame hull_xf).
+## Issue 2908 run 6: the two side lobes' centres. Each sits in the break plane (normal cut_normal, the hull's length
+## when the caller has nothing better), at most SPLIT_LOBE_REACH of the centre lobe's visible flame radius from it, and
+## inside the hull's cross section there (box, in the frame hull_xf). Artoo on PR 2979 (9102f4fa): an oblique break
+## tilts the plane, so after the cross-section clamp the centre slides along the hull's length back onto that plane.
 static func split_lobe_centres(p: Vector3, axis: Vector3, rise: Vector3, centre_width: float, hull_xf = null,
-		box := AABB()) -> Array[Vector3]:
+		box := AABB(), cut_normal := Vector3.ZERO) -> Array[Vector3]:
+	var normal := cut_normal
+	if normal.length_squared() < 0.0001 and hull_xf is Transform3D:
+		var frame: Transform3D = hull_xf
+		normal = frame.basis.x
+	if normal.length_squared() < 0.0001: normal = rise.cross(axis)
+	normal = normal.normalized()
+	var along := axis - normal * axis.dot(normal)
+	along = along.normalized() if along.length_squared() > 0.0001 else rise.cross(normal).normalized()
+	var lift := normal.cross(along).normalized()
+	if lift.dot(rise) < 0.0: lift = -lift
 	var radius := centre_width * SPLIT_FLAME_RADIUS
 	var out: Array[Vector3] = []
 	for i in SPLIT_LOBE_ALONG.size():
-		var off := Vector2(SPLIT_LOBE_ALONG[i], SPLIT_LOBE_LIFT[i]) * radius
-		off = off.limit_length(radius * SPLIT_LOBE_REACH)
-		var at := p + axis * off.x + rise * off.y
+		var o := (Vector2(SPLIT_LOBE_ALONG[i], SPLIT_LOBE_LIFT[i]) * radius).limit_length(radius * SPLIT_LOBE_REACH)
+		var off := along * o.x + lift * o.y
 		if hull_xf is Transform3D and box.has_volume():
+			# Clamp the centre into the cross section (local y and z of the box), then slide it along the hull's
+			# length back onto the tilted plane, and keep it within reach (shrinking toward p stays inside both).
 			var xf: Transform3D = hull_xf
-			var local := xf.affine_inverse() * at
-			var root := xf.affine_inverse() * p
-			local = Vector3(root.x, clampf(local.y, box.position.y, box.end.y), clampf(local.z, box.position.z, box.end.z))
-			at = xf * local
-		out.append(at)
+			var local := xf.affine_inverse() * (p + off)
+			local.y = clampf(local.y, box.position.y, box.end.y)
+			local.z = clampf(local.z, box.position.z, box.end.z)
+			var slope := xf.basis.x.dot(normal)
+			if absf(slope) > 0.0001: local.x -= (xf * local - p).dot(normal) / slope
+			off = (xf * local - p).limit_length(radius * SPLIT_LOBE_REACH)
+		out.append(p + off)
 	return out
 
 
