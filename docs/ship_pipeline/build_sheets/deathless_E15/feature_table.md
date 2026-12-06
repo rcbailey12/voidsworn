@@ -112,6 +112,12 @@ and follow the curve, tapering with the thin mandible tips. The fine etch settin
 The ship carries no projected concept paint. The class calls for 4096 maps, calibrated Eclipse AO and Godot import LODs
 on the final asset.
 
+Run 16 (issue 1423): the etched lines are real V grooves in the baked relief, a third of run 15's painted width, with
+only the cut floor darkened; a machined border groove runs inset along every plate crease; the hoop crown's cuts are
+shallower. E15 bakes its own clearcoat (none) into its material extras, so the game's faction coat no longer draws a grey
+crown cap and white bevel dashes over the baked roughness. The 24-sided nacelle plates are real slabs standing proud of
+the drum, not skins 0.0004 over it. Settings: `eclipse_finish` in tools/recipe/ships/deathless_E15.json.
+
 ## Budget and review
 
 The run 9 pilot exports 107,822 triangles including the three tracking meshes, up from 101,678 in run 7. The authored

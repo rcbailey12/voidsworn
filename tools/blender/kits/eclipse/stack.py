@@ -101,6 +101,11 @@ LIFT = 1.0 if AUTHORED_LOOK else GAME_LIFT
 # shared/paint_stack.py copies them onto the hull and parts materials where it sets authored_look.
 # Keep the outline lift, but do not tint exposed band edges with the light colour.
 AUTHORED_EXTRAS = dict(rim=.40, rim_tint=0.0, ao_light=.40)
+# issue 1423 run 16: a sheet ship may bake its own game clearcoat (recipe json "eclipse_finish": {"extras": {"coat": 0}}).
+# look.gd's faction coat (deathless 0.25 at roughness 0.2) sits over the baked roughness and ignores it, so E15's rougher
+# crown and bare edges still drew a grey cap and white bevel dashes at cam 170 (Neon on pc-out-1423r15, same pixels as r14).
+# The coat now travels with the material; every other Eclipse ship carries none and keeps the faction coat.
+AUTHORED_EXTRAS.update(SHIP_FINISH.get('extras', {}))
 
 # ------------------------------------------------------------------------------------------------------------ concept colours
 # Sampled from the accepted concepts contrib/muse/design/concept_round8c_2026_11/deathless_E11_beauty.jpg (box x 40 to 1900,
@@ -295,7 +300,7 @@ def frame_finish(c, col, amount, finish):
     along each part's length (streaks across the around direction only), so a canted hoop is brushed round its own arc and the
     spine and blades along theirs. The seams and the broad bands are the sheet's own cut geometry; no lattice is painted.
     Returns (colour, seam, has): has is 1 on a skin that carries ps_frame, 0 elsewhere (parts keep the kit's finish)."""
-    from paint_stack import node, math_, mulc, ramp
+    from paint_stack import node, math_, mulc, mixc, ramp
     nt = c.nt
     # issue 1423 run 15: a zone may change the finish (recipe json "zone_finish": {"gunv": {...}}): E15's hoop crown (gunv) takes
     # no etched hairlines, since any run of parallel lines round its crown reads as rings (Neon, runs 12 and 13)
@@ -323,9 +328,24 @@ def frame_finish(c, col, amount, finish):
     if hair:
         from paint_stack import surface_line
         pitch, width = hair
-        _, h1 = surface_line(c, around, pitch, width, phase=.21)
-        _, h2 = surface_line(c, around, pitch * 1.618, width * .8, phase=.67)
+        d1, h1 = surface_line(c, around, pitch, width, phase=.21)
+        d2, h2 = surface_line(c, around, pitch * 1.618, width * .8, phase=.67)
         lines = math_(nt, 'MAXIMUM', h1, h2)
+        cut = finish.get('hairline_cut')
+        if cut:
+            # issue 1423 run 16 (Neon on pc-out-1423r15: the colour-only lines read as painted pinstripes and woodgrain at cam 26;
+            # one-model rule): each etched line is a real V groove cut into the plate. Its depth falls straight from the line's
+            # centre to its lips (vee), so the normal bake gives it a lit wall and a shaded wall and the light draws the line.
+            # Only a thin floor at the very bottom of the cut darkens (floor: its share of the half width; tone: how much), the
+            # grime and shadow a real cut holds, never a painted stripe.
+            # The cut is narrower than the old painted line (width: its half width in ship lengths): a fine engraving.
+            # Its lips carry a hair of burnished bare metal (lip), the bright burr a cutter leaves, so the line reads as a cut
+            # edge catching light beside its shadowed floor, not as a dark stripe laid on the plate.
+            cw = cut.get('width', width)
+            d = math_(nt, 'MINIMUM', d1, math_(nt, 'MULTIPLY', d2, 1 / .8))
+            lines = math_(nt, 'SUBTRACT', 1, math_(nt, 'DIVIDE', d, cw), clamp=True)
+            cut_floor = ramp(nt, lines, 1 - cut.get('floor', .35), 1.0)
+            cut_lip = math_(nt, 'MULTIPLY', ramp(nt, d, cw * .55, cw), math_(nt, 'SUBTRACT', 1, ramp(nt, d, cw, cw * 1.7)))
         brk = finish.get('hairline_break')
         if brk:
             # Run 12 (Neon on pc-out-1423r11: the unbroken hairlines baked as concentric "vinyl" fluting on the hoop crown and
@@ -337,10 +357,18 @@ def frame_finish(c, col, amount, finish):
             nt.links.new(math_(nt, 'MULTIPLY', around, 1.0 / max(pitch, 1e-4)), bv.inputs[1])
             bn = node(nt, 'ShaderNodeTexNoise'); bn.inputs['Scale'].default_value = 1.0; bn.inputs['Detail'].default_value = 1.0
             nt.links.new(bv.outputs[0], bn.inputs['Vector'])
-            lines = math_(nt, 'MULTIPLY', lines, ramp(nt, bn.outputs['Fac'], lo, hi))
+            brk_fac = ramp(nt, bn.outputs['Fac'], lo, hi)
+            lines = math_(nt, 'MULTIPLY', lines, brk_fac)
         lines = math_(nt, 'MULTIPLY', lines, amount, clamp=True)
         tone = finish.get('hairline_tone')
-        if tone is not None:
+        if cut:
+            # the breaks (hairline_break) and the finish amount fade the floor and lip with the cut
+            fade = math_(nt, 'MULTIPLY', brk_fac, amount, clamp=True) if brk else amount
+            col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', cut_floor, fade), cut.get('tone', .4))))
+            col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', cut_lip, fade), cut.get('lip', 0.0)))
+            relief = math_(nt, 'MAXIMUM', relief, math_(nt, 'MULTIPLY', lines, cut.get('relief', .6)))
+            lines = math_(nt, 'MULTIPLY', lines, 0.0)
+        elif tone is not None:
             # issue 1423 run 15: the etched lines run unbroken along the part as a quiet value step in the colour alone (tone:
             # how much darker the line's floor is), never through the seam channel, so they neither go black (the seam's
             # darkening) nor change the roughness or relief that drew rings in the crown's highlight. They follow each part's
@@ -351,6 +379,18 @@ def frame_finish(c, col, amount, finish):
         # the etched lines are colour and only a share of the relief (hairline_relief, 1 when unset), so the crown's light
         # never catches a stack of grooves
         relief = math_(nt, 'MAXIMUM', relief, math_(nt, 'MULTIPLY', lines, finish.get('hairline_relief', 1.0)))
+    eg = finish.get('edge_groove')
+    if eg:
+        # issue 1423 run 16: a machined border groove inset from every crease of the plate (its edges, the bevel shoulders, the
+        # crisp blade edges), the line a cutter leaves where a machined face is framed. It follows the part's own structure, so
+        # its value comes from the shape, never from evenly spaced stripes laid across the plate. near, far: the groove's inner
+        # and outer offset from the crease in ship lengths (read from the geometry by two bevel samples); tone: how much darker
+        # its floor; depth: its share of the relief (a real cut in the normal).
+        near, far, etone, edepth = eg
+        band = math_(nt, 'SUBTRACT', c.bevel_edge(far, 30.0), c.bevel_edge(near, 30.0), clamp=True)
+        band = math_(nt, 'MULTIPLY', band, amount, clamp=True)
+        col = mulc(nt, col, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', band, etone)))
+        relief = math_(nt, 'MAXIMUM', relief, math_(nt, 'MULTIPLY', band, edepth))
     peen = finish.get('peen')
     if peen:
         # issue 1423 run 13: a fine even peened texture, the same scale along and around the part, so the detail floor's relief and

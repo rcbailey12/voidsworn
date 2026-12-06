@@ -206,6 +206,14 @@ static func apply_fog_key(parent: Node, enabled: bool) -> void:
 static func _pbr_channels(m: BaseMaterial3D, faction: String, authored := false) -> void:
 	var p: Dictionary = (v2_of("pbr") as Dictionary).get(faction, {})
 	var coat := float(p.get("authored_coat", p.get("coat", 0.0))) if authored else float(p.get("coat", 0.0))
+	var coat_rough := float(p.get("coat_rough", 0.3))
+	# issue 1423 run 16: an authored surface may carry its own clearcoat in its glTF extras (coat, coat_rough), baked by its
+	# paint stack with the roughness it was tuned against (E15: none, so the faction coat stops drawing a grey crown cap and
+	# white bevel dashes over its baked roughness). Surfaces without it keep the faction values.
+	var extras = m.get_meta("extras", {})
+	if authored and extras is Dictionary and (extras as Dictionary).has("coat"):
+		coat = float(extras["coat"])
+		coat_rough = float((extras as Dictionary).get("coat_rough", coat_rough))
 	m.metallic *= float(p.get("metal_k", 1.0))
 	if float(p.get("aniso", 0.0)) > 0.0:
 		m.anisotropy_enabled = true
@@ -213,7 +221,7 @@ static func _pbr_channels(m: BaseMaterial3D, faction: String, authored := false)
 	if coat > 0.0:
 		m.clearcoat_enabled = true
 		m.clearcoat = coat
-		m.clearcoat_roughness = float(p.get("coat_rough", 0.3))
+		m.clearcoat_roughness = coat_rough
 	if float(p.get("sss", 0.0)) > 0.0:
 		m.subsurf_scatter_enabled = true
 		m.subsurf_scatter_strength = float(p["sss"])

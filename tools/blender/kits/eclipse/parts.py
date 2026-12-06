@@ -83,8 +83,12 @@ def _zrev(profile, n, phase=0.0, **kw):
 PANEL = (0.18, 0.36)   # world units across and along: the small end of the hull's plate sizes (the sheets' PL run 0.2 to 0.32 by 0.45 to 0.75)
 
 
-def panels(p, tag, role, mats, x0, x1, r, n, phase, skip=(), th=0.022, size=PANEL, seed=0):
-    """R540: smooth inlaid bands wrap a fitting. Etching is in its normal map."""
+def panels(p, tag, role, mats, x0, x1, r, n, phase, skip=(), th=0.022, size=PANEL, seed=0, solid=0.0):
+    """R540: smooth inlaid bands wrap a fitting. Etching is in its normal map.
+    solid (issue 1423 run 16): the plates' standing height as a share of r. 0 keeps the single-sided skins a hair over the
+    fitting (every other Eclipse ship). Above 0 each plate is a closed slab, its back sunk into the fitting and its face that
+    share of r proud of it, with real side walls: Neon on pc-out-1423r15 traced the pitch-black facet strips on E15's 24-sided
+    nacelles to skins 0.0004 over the housing (the housing under them baked black and z-fought through them in the game)."""
     if x1 - x0 < 0.05:
         return   # issue 2460 (sol round 3): a span too short for a course; its plates came out inside out and crossing
     ap = r * math.cos(math.pi / n); fw = 2 * r * math.sin(math.pi / n)
@@ -101,9 +105,15 @@ def panels(p, tag, role, mats, x0, x1, r, n, phase, skip=(), th=0.022, size=PANE
             for j in range(across):
                 ta = -fw / 2 + fw * j / across + g; tb = -fw / 2 + fw * (j + 1) / across - g
                 # Colour breaks wrap the fitting as rings, with no proud fasteners or bevel lips.
-                V = [Vector((x, 0, 0)) + nv * (ap + .0004) + tv * t
-                     for x, t in ((xa, ta), (xb, ta), (xb, tb), (xa, tb))]
-                F = [(3, 2, 1, 0)]
+                if solid > 0:
+                    rise, sink = r * solid, r * solid * .5
+                    V = [Vector((x, 0, 0)) + nv * h + tv * t for h in (ap + rise, ap - sink)
+                         for x, t in ((xa, ta), (xb, ta), (xb, tb), (xa, tb))]
+                    F = [(3, 2, 1, 0), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+                else:
+                    V = [Vector((x, 0, 0)) + nv * (ap + .0004) + tv * t
+                         for x, t in ((xa, ta), (xb, ta), (xb, tb), (xa, tb))]
+                    F = [(3, 2, 1, 0)]
                 m = mats[(i + seed) % len(mats)]
                 VV, FF = acc[m]; o = len(VV); VV.extend(tuple(v) for v in V); FF.extend(tuple(q + o for q in f) for f in F)
     for m, (VV, FF) in acc.items():
@@ -163,8 +173,10 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=
                                                     hn, closed=True, phase=math.pi / hn))
     # issue 1423 run 15: a machined engine (E15) wraps its housing in one panel tone (Neon on pc-out-1423r14: the alternating
     # violet and shade rings read as black pinstripes on the 24-sided drum); every other Eclipse engine keeps its three tones
-    panels(p, 'housing', 'mount', ('shade2',) if machined else ('shade2', 'violet', 'shade'), xt + r_exit * 0.28, xf - br * 0.47, br, hn,
-           math.pi / hn)   # issue 618, R224
+    # issue 1423 run 16: on a machined engine the plates are real slabs standing proud of the drum (solid), not coplanar skins
+    # (they start just forward of the vane roots at xt + r_exit * 0.3, so no vane passes through a slab: the fit check's CROSS)
+    panels(p, 'housing', 'mount', ('shade2',) if machined else ('shade2', 'violet', 'shade'), xt + r_exit * (0.33 if machined else 0.28),
+           xf - br * 0.47, br, hn, math.pi / hn, solid=.018 if machined else 0.0)   # issue 618, R224
     p.add('collar', 'mount', 'mauve', revolve([(xf - br * 0.45, br * 0.98), (xf - br * 0.45, br * 1.12), (xf - br * 0.22, br * 1.12),
                                                (xf - br * 0.22, br * 0.98)], hn, closed=True, phase=math.pi / hn))
     for i in range(struts):
