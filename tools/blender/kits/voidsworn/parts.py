@@ -183,10 +183,14 @@ def plate_slab(bot, nrm, t, bevel=0.3, rivets=True, lift=0.0, rr=0.03, sink=0.02
 
 
 def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False, offset=True,
-                  step_every=5, rr=0.026, closed=True, unit=1.0, *, frames=None, openings=(), audit=None):
+                  step_every=5, rr=0.026, closed=True, unit=1.0, *, frames=None, openings=(), audit=None,
+                  clear=None, min_piece=.12):
     """R540: long iron strakes with rivet rows and tapered cross ribs, sunk into the hull.
     The sheet's old plate pitch still sets the scale, but no pitch requests a square grid.
     A rib is part of the same armour, not a machine or a second layer of plates.
+    clear: optional (centre, radius) fittings. A strake that meets one is cut around it
+    instead of being dropped whole, so a hatch or gun leaves a seat, never a blank bay
+    (R551). Pieces shorter than min_piece are left to the fitting's own collar.
     """
     if frames is not None:
         return _fitted_courses(rings, faces, frames, size, thick, mats, seed, keep, unit, openings, audit)
@@ -248,44 +252,89 @@ def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False,
                                 for k in range(1, count + int(bool(stagger)))] + [1.]
                 mat = names[(j + row + seed) % len(names)]
                 for col, (left, right) in enumerate(zip(cuts, cuts[1:])):
-                    u0, u1 = left + gu, right - gu
-                    lead = (u1 - u0) * (.13 if tri else 0.)
-                    corners = [point(u0 + lead, v0), point(u1, v0),
-                               point(u1 - lead, v1), point(u0, v1)]
-                    mid = sum(corners, Vector()) / 4
-                    reach = max((p - mid).length for p in corners)
-                    if keep and keep(mid, reach):
+                    pieces = [(left + gu, right - gu)]
+                    if clear is not None:
+                        def dropped(p0, p1):
+                            if audit:
+                                audit(j, (point(p0, v0).x, point(p1, v0).x), (p1 - p0) * span,
+                                      (v1 - v0) * width, 'fitting')
+                        pieces = _clear_pieces(point, pieces[0], (v0, v1), span, clear,
+                                               rise + .03, min_piece, gu, dropped)
+                    for u0, u1 in pieces:
+                        lead = (u1 - u0) * (.13 if tri else 0.)
+                        corners = [point(u0 + lead, v0), point(u1, v0),
+                                   point(u1 - lead, v1), point(u0, v1)]
+                        mid = sum(corners, Vector()) / 4
+                        reach = max((p - mid).length for p in corners)
+                        if clear is None and keep and keep(mid, reach):
+                            if audit:
+                                audit(j, (corners[0].x, corners[1].x), (u1 - u0) * span,
+                                      (v1 - v0) * width, 'fitting')
+                            continue
+                        save(mat, armour(corners, normal, rise, sink))
                         if audit:
-                            audit(j, (corners[0].x, corners[1].x), (u1 - u0) * span,
-                                  (v1 - v0) * width, 'fitting')
-                        continue
-                    save(mat, armour(corners, normal, rise, sink))
-                    if audit:
-                        # plate_slab draws the bevel into the cap on both ends.
-                        cap = acc[mat][0][-4:]
-                        audit(j, (corners[0].x, corners[1].x), math.dist(cap[0], cap[1]),
-                              math.dist(cap[1], cap[2]), 'plate')
-                    laid += 1
-                    # Round, low rivets run down the strake, not in a two-dimensional grid.
-                    length = (u1 - u0) * span
-                    studs = max(2, round(length / max(size[1] * .75, .10 * unit)))
-                    radius = min(rr, .013 * unit, (v1 - v0) * width * .08)
-                    for r in range(studs):
-                        u = u0 + (u1 - u0) * ((r + .5) / studs)
-                        p = point(u, v0 + (v1 - v0) * .23) + normal * rise
-                        rivets.append(_stud(p, normal, radius))
-                    if step_every and (i + col) % max(2, step_every // 2) == 0:
-                        # Widen the rib at its heel, taper it over the armour toward the ridge.
-                        # The heel starts at the parent shell and never stacks above rib_rise.
-                        u = u0 + (u1 - u0) * .22
-                        half = min(.05 * unit / span, (u1 - u0) * .12)
-                        va = v0 + (v1 - v0) * .08
-                        vb = v1 - (v1 - v0) * .08
-                        heel = [point(u - half, va), point(u + half, va),
-                                point(u + half * .35, vb), point(u - half * .35, vb)]
-                        save(mat, armour(heel, normal, rib_rise, sink))
+                            # plate_slab draws the bevel into the cap on both ends.
+                            cap = acc[mat][0][-4:]
+                            audit(j, (corners[0].x, corners[1].x), math.dist(cap[0], cap[1]),
+                                  math.dist(cap[1], cap[2]), 'plate')
+                        laid += 1
+                        # Round, low rivets run down the strake, not in a two-dimensional grid.
+                        length = (u1 - u0) * span
+                        studs = max(2, round(length / max(size[1] * .75, .10 * unit)))
+                        radius = min(rr, .013 * unit, (v1 - v0) * width * .08)
+                        for r in range(studs):
+                            u = u0 + (u1 - u0) * ((r + .5) / studs)
+                            p = point(u, v0 + (v1 - v0) * .23) + normal * rise
+                            rivets.append(_stud(p, normal, radius))
+                        if step_every and (i + col) % max(2, step_every // 2) == 0 and (clear is None or length > .3):
+                            # Widen the rib at its heel, taper it over the armour toward the ridge.
+                            # The heel starts at the parent shell and never stacks above rib_rise.
+                            u = u0 + (u1 - u0) * .22
+                            half = min(.05 * unit / span, (u1 - u0) * .12)
+                            va = v0 + (v1 - v0) * .08
+                            vb = v1 - (v1 - v0) * .08
+                            heel = [point(u - half, va), point(u + half, va),
+                                    point(u + half * .35, vb), point(u - half * .35, vb)]
+                            save(mat, armour(heel, normal, rib_rise, sink))
     return acc, _join(rivets) if rivets else ([], []), laid
 
+
+def _clear_pieces(point, span_uv, lane, span, clear, margin, min_piece, gu, dropped):
+    """Cut one strake (a u range in its lane) around round fittings; return the free pieces."""
+    u0, u1 = span_uv
+    v0, v1 = lane
+    steps = max(8, int((u1 - u0) * span / .01))
+
+    def blocked(u):
+        a, b = point(u, v0), point(u, v1)
+        ab = b - a
+        for c, r in clear:
+            t = max(0., min(1., (c - a).dot(ab) / max(ab.length_squared, 1e-12)))
+            if (c - (a + ab * t)).length < r + margin:
+                return True
+        return False
+
+    us = [u0 + (u1 - u0) * q / steps for q in range(steps + 1)]
+    free = [not blocked(u) for u in us]
+    if all(free):
+        return [(u0, u1)]
+    out, q = [], 0
+    while q <= steps:
+        start = q
+        while q <= steps and free[q] == free[start]:
+            q += 1
+        a, b = us[start], us[q - 1]
+        if not free[start]:
+            dropped(a, b)
+            continue
+        # a cut end gets the same butt gap as a station joint
+        a += gu if start > 0 else 0.
+        b -= gu if q - 1 < steps else 0.
+        if (b - a) * span >= min_piece:
+            out.append((a, b))
+        elif b > a:
+            dropped(a, b)
+    return out
 
 def _fitted_courses(rings, faces, frames, size, thick, mats, seed, keep, unit, openings, audit):
     """Lay long forged strakes across loft samples, with joints on structural bays."""

@@ -85,7 +85,6 @@ def polygon_span(poly):
 
 
 def check_sunward_pilot_tiling():
-    from collections import Counter
     from unittest.mock import patch
     import bpy
     import kit as sheet_kit
@@ -93,52 +92,63 @@ def check_sunward_pilot_tiling():
     from ships import voidsworn_S10, voidsworn_V17
 
     build = sunward.forged_plates
+    hull_faces = {0, 13, 2, 11, 3, 10, 4, 9, 6, 7}
     for code, sheet in (('V16_37', voidsworn_S10), ('V17_37', voidsworn_V17)):
         tiling = TilingAudit()
-        detail = Counter()
-        spans = defaultdict(list)
+        cover = defaultdict(list)
+        aspects = []
+        stations = []
 
         def trace(rings, faces, *args, **kw):
             fitted = kw.get('frames') is not None
+            hull = set(faces) & hull_faces == set(faces) and len(rings[0]) == 14
+            if hull:
+                stations.append([r[0][0] for r in rings])
+
             def cell(face, ends, along, across, state):
                 tiling.cell(f'face {face} at x={min(ends):.2f}..{max(ends):.2f}',
                             along, across, state, fitted=fitted)
-                if fitted and state == 'plate':
-                    spans[face].append((min(ends), max(ends), along / across))
-            if not fitted:
-                return build(rings, faces, *args, **kw, audit=cell)
-            with (patch.object(sunward, 'hatch', wraps=sunward.hatch) as hatches,
-                  patch.object(sunward, 'vent', wraps=sunward.vent) as vents,
-                  patch.object(sunward, 'rod', wraps=sunward.rod) as beads,
-                  patch.object(sunward, '_stud', wraps=sunward._stud) as studs):
-                result = build(rings, faces, *args, **kw, audit=cell)
-            detail.update(hatches=hatches.call_count, vents=vents.call_count,
-                          beads=beads.call_count, studs=studs.call_count)
-            return result
+                if hull and state in ('plate', 'fitting'):
+                    cover[face].append((min(ends), max(ends)))
+                if hull and state == 'plate':
+                    aspects.append(along / across)
+            return build(rings, faces, *args, **kw, audit=cell)
 
         bpy.ops.wm.read_factory_settings(use_empty=True)
         with (patch.object(sheet_kit, '_load_kit', return_value=sunward),
               patch.object(sunward, 'forged_plates', side_effect=trace)):
-            variants.build(sheet)
+            K = variants.build(sheet)
         tiling.report(code)
         assert tiling.rows[False, 'plate'], f'{code}: no original plate register'
         assert not tiling.rows[False, 'gap'] and not tiling.rows[False, 'sliver'], f'{code}: hull gaps or slivers'
-        if code == 'V16_37':
-            assert tiling.rows[True, 'plate'], 'Vigil lower flank did not use the fitted register'
-            assert not tiling.rows[True, 'gap'] and not tiling.rows[True, 'sliver'], 'Vigil fitted flank has gaps or slivers'
-            assert set(spans) == {2, 3, 4, 9, 10, 11}, 'Vigil strakes must cover both cheeks, gun belts and lower flanks'
-            for face, intervals in spans.items():
-                reach = voidsworn_S10.ST[-1][0]
-                for lo, hi, aspect in sorted(intervals):
-                    assert aspect >= 2.5, f'Vigil face {face} has a short tile at x={lo:.2f}: {aspect:.2f}:1'
-                    assert lo <= reach + 1e-7, f'Vigil face {face} has a blank band at x={reach:.2f}'
-                    reach = max(reach, hi)
-                assert abs(reach - voidsworn_S10.ST[0][0]) < 1e-7, f'Vigil face {face} stops short of the bow'
-            shortest = min(aspect for intervals in spans.values() for _, _, aspect in intervals)
-            print(f'PASS V16_37 strakes: six full-length facets, shortest cap {shortest:.2f}:1')
-            assert all(detail.values()), f'Vigil fitted flank is missing kit hardware: {dict(detail)}'
-            print(f'PASS V16_37 fitted geometry: {dict(detail)}')
-
+        if code != 'V16_37':
+            continue
+        # Run 19 (Neon 2998 sec 1.4): the Vigil is plated the Hammer's way, on its hull stations, bow to stern.
+        assert not any(fitted for fitted, _ in tiling.rows), 'Vigil still uses the fitted square register'
+        plate_x = sorted(voidsworn_S10.PLATE_X)
+        assert stations and all(sorted(xs) == plate_x for xs in stations), 'Vigil hull plating must break only at PLATE_X'
+        assert min(b - a for a, b in zip(plate_x, plate_x[1:])) >= .35, 'Vigil plating rings are the 0.25 loft rings'
+        assert set(cover) == hull_faces, f'Vigil hull faces left bare: {sorted(hull_faces - set(cover))}'
+        for face, spans in cover.items():
+            reach = plate_x[0]
+            for lo, hi in sorted(spans):
+                assert lo <= reach + .09, f'Vigil face {face} has an untiled band at x={reach:.2f}..{lo:.2f}'
+                reach = max(reach, hi)
+            assert reach >= plate_x[-1] - .09, f'Vigil face {face} stops short of the bow at x={reach:.2f}'
+        aspects.sort()
+        long_share = sum(a >= 2.5 for a in aspects) / len(aspects)
+        median = aspects[len(aspects) // 2]
+        assert long_share >= .6 and median >= 2.5, f'Vigil plates read as tiles: {long_share:.0%} long, median {median:.1f}:1'
+        print(f'PASS V16_37 strakes: {len(aspects)} hull plates on {len(plate_x)} stations, '
+              f'{long_share:.0%} at 2.5:1 or longer, median {median:.1f}:1, every hull face tiled bow to stern')
+        names = {o.name for o in bpy.data.objects}
+        for lip in ('upper_p', 'lower_p', 'upper_s', 'lower_s'):
+            assert any(n.startswith(f'S10_lip_{lip}_plates_') for n in names), f'Vigil gun lip {lip} is not plated'
+        lamps = [f for f in K.features if f['kind'] == 'lamp']
+        lit = [f for f in lamps if f['what'] == 'running light']
+        assert len(lit) == 4 and len(lamps) == 14, f'Vigil lamps: {len(lit)} lit of {len(lamps)}'
+        assert {f['id'] for f in K.features} >= {'BOARD0', 'BOARD1'}, 'Vigil boarding hatch collars missing'
+        print('PASS V16_37 fittings: plated gun lips, 2 lit lamps a side, boarding hatch collars at hp_board')
 
 def check_sunward_courses():
     # Hammer dimensions, on the Vigil's close stations. Test the physical
