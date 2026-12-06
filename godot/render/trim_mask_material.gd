@@ -87,6 +87,7 @@ vec3 tm_plate_shift(float plate) {
 
 void fragment() {
 	vec3 col = texture(tm_tint, UV).rgb;
+	vec3 tint = col;
 	vec3 orm = texture(tm_orm, UV).rgb;
 	vec4 aux = texture(tm_aux, UV);
 	float rough = orm.g;
@@ -154,7 +155,7 @@ void fragment() {
 	CLEARCOAT_ROUGHNESS = tm_coat_rough;
 	AO = orm.r;
 	AO_LIGHT_AFFECT = tm_ao_light;
-	EMISSION = texture(tm_tint, UV).rgb * aux.b * tm_emit;
+	EMISSION = tint * aux.b * tm_emit;
 	RIM = tm_rim;
 	RIM_TINT = tm_rim_tint;
 }
@@ -277,15 +278,29 @@ static func trim_set(folder: String, faction: String) -> Array:
 	var recipe = JSON.parse_string(text)
 	if not (recipe is Dictionary):
 		return []
+	# a packed build has no source PNG to hash (get_md5 gives ""), so that layer is read and its pixels hashed instead
 	var key := faction + ":" + text.md5_text()
+	var read := {}
 	for k in recipe.get("layers", []):
-		key += ":" + FileAccess.get_md5(folder.path_join(str(recipe["files"][k])))
+		var lp := folder.path_join(str(recipe["files"][k]))
+		var md5 := FileAccess.get_md5(lp) if FileAccess.file_exists(lp) else ""
+		if md5 == "":
+			var img := _image(lp)
+			if img == null or img.is_empty():
+				push_warning("trim pilot: layer not read: " + str(k))
+				return []
+			read[k] = img
+			var h := HashingContext.new()
+			h.start(HashingContext.HASH_MD5)
+			h.update(img.get_data())
+			md5 = "px" + h.finish().hex_encode()
+		key += ":" + md5
 	if _trims.has(key):
 		_trims[jp] = _trims[key]
 		return _trims[key]
 	var images: Array[Image] = []
 	for k in recipe.get("layers", []):
-		var img := _image(folder.path_join(str(recipe["files"][k])))
+		var img: Image = read[k] if read.has(k) else _image(folder.path_join(str(recipe["files"][k])))
 		if img == null or img.is_empty():
 			push_warning("trim pilot: layer not read: " + str(k))
 			return []
@@ -308,6 +323,26 @@ static func _plain_look(bm: BaseMaterial3D, faction: String) -> BaseMaterial3D:
 		c.remove_meta("trim_dir")
 	var out = load("res://render/look.gd").hull(c, faction, false)
 	return out if out is BaseMaterial3D else c
+
+
+# The BaseMaterial3D behind any hull surface material, for code that reads albedo, maps or tint from a BaseMaterial3D
+# (hit fragments, death debris, section cut maps; Neon blocker 1 on PR 3092). A plain surface is itself; a trim pilot
+# surface gives its plain look (same tint, ORM and normal maps, look.gd numbers); an fx_hull wound shader gives what it
+# was built on, followed down. Null when none is found.
+static func paint_of(mat: Material) -> BaseMaterial3D:
+	var m := mat
+	for i in 4:
+		if m == null:
+			return null
+		if m is BaseMaterial3D:
+			return m
+		if m.has_meta("trim_plain"):
+			m = m.get_meta("trim_plain") as Material
+		elif m.has_meta("fx_hull_source"):
+			m = m.get_meta("fx_hull_source") as Material
+		else:
+			return null
+	return m as BaseMaterial3D
 
 
 static func _slot(m: ShaderMaterial, uniform: String, role: Dictionary, last: String) -> void:
@@ -380,6 +415,7 @@ static func material(src: Material, faction: String, _read := {}) -> Material:
 	m.set_shader_parameter("tm_rim_tint", plain.rim_tint)
 	m.set_meta("extras", ex)
 	m.set_meta("trim_dir", folder)
+	m.set_meta("trim_plain", plain)   # what paint_of hands to code that needs a BaseMaterial3D (fragments, debris, cuts)
 	for k in ["look_hull", "look_rim_soft", "look_rim_none"]:
 		if plain.has_meta(k):
 			m.set_meta(k, plain.get_meta(k))

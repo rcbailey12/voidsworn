@@ -2654,7 +2654,7 @@ func _warm_fragment_finish(at: Vector3, t: float, color: Color) -> void:
 	var finish := {}
 	for ship: SHIP in ships.values():
 		for row in ship.hull.bvh_ranges:
-			var paint: BaseMaterial3D = row["paint"]
+			var paint := FRAGMENTS.row_paint(row)   # a trim pilot surface gives its plain look (3065)
 			if paint != null and paint.albedo_texture != null:
 				var maps := FRAGMENTS.finish_maps(paint)
 				finish = {"maps": maps, "uv": Vector2(0.5, 0.5), "finish": Vector4(1, 0, 0, float(maps[1] != null)),

@@ -2759,10 +2759,8 @@ static func _section_finish_maps(pc: Dictionary) -> Array[Texture2D]:
 	var skin: BaseMaterial3D
 	for sd: Dictionary in pc.get("surfs", []):
 		if sd.has("joint_face"): continue
-		var src: Material = sd.get("mat")
-		if src != null and src.has_meta("fx_hull_source"): src = src.get_meta("fx_hull_source")
-		if not src is BaseMaterial3D: continue
-		var b := src as BaseMaterial3D
+		var b := FRAGMENTS.TM.paint_of(sd.get("mat"))   # wound shader or trim pilot surface: the BaseMaterial3D under it (3065)
+		if b == null: continue
 		if sd.get("skin", false) and skin == null: skin = b
 		if not sd.get("interior", false): continue
 		var packed := HULL.interior_orm(b)
