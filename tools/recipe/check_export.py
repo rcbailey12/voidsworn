@@ -60,15 +60,20 @@ NC = dict(SCALAR=1, VEC2=2, VEC3=3, VEC4=4, MAT4=16)
 CHORUS_SHELL_OPT_OUT = ('C0', 'C1', 'C2', 'C3', 'C4', 'C5', 'A1', 'A2', 'A3', 'A3b')
 
 
-def chorus_shell_problems(ship, code, flank_seats, src=None, env=None):
+def chorus_shell_problems(ship, code, flank_seats, src=None, env=None, install=False):
     """Issue 3018 run 3: the approved C1+A3b grown satin shell is the Chorus default. The B21_11 final bake on main
     414b0fef silently built the old shell (no switch set, "turrets": []). A Chorus export fails here unless its stage 5
     built the grown shell and the satin stack, and B21_11 unless it carries its six grown flank sac turrets. Only a
-    named private comparison (R209_LOOK_VARIANT, preview root only) may build another shell."""
+    named private comparison (R209_LOOK_VARIANT, preview root only) may build another shell, and never for an install:
+    install=1 (stage 7's installer) needs the stage 5 log (src=) to show the kit default, not a named preview."""
     env = os.environ if env is None else env
-    if ship.get('faction') != 'chorus' or env.get('R209_LOOK_VARIANT', '') in CHORUS_SHELL_OPT_OUT:
+    if ship.get('faction') != 'chorus':
+        return []
+    if not install and env.get('R209_LOOK_VARIANT', '') in CHORUS_SHELL_OPT_OUT:
         return []
     probs = []
+    if install and not src:
+        return [f'{code}: a Chorus install needs its stage 5 job folder (src=) to prove the grown shell and satin stack (issue 3018)']
     if code == 'B21_11' and sorted(flank_seats) != list(range(1, 7)):
         probs.append(f'B21_11 has {len(flank_seats)} grown flank sac turrets, not 6: the Chorus default C1+A3b shell did not build (issue 3018)')
     if src:
@@ -76,9 +81,12 @@ def chorus_shell_problems(ship, code, flank_seats, src=None, env=None):
         text = open(log, encoding='utf-8', errors='replace').read() if os.path.isfile(log) else ''
         stem = ship['ship']
         shell = (f'[3018] {stem} C1+A3b armour' in text) or (code == 'B21_11' and '[2878] B21_11 C1+A3b armour' in text)
-        paint = (f'[3018] {stem} Chorus default C1+A3b satin stack' in text) or '[2878] B21_11 C1+A3b preview stack' in text
+        paint = (f'[3018] {stem} Chorus default C1+A3b satin stack' in text) or (
+            not install and '[2878] B21_11 C1+A3b preview stack' in text)
         if not (shell and paint):
             probs.append(f'{code}: the stage 5 bake log ({log}) does not show the Chorus grown shell and satin stack (issue 3018)')
+        if install and re.search(r'\[2878\] \S+ \S+ preview stack', text):
+            probs.append(f'{code}: the stage 5 bake was a named look preview ({log}); rebake with R209_LOOK_VARIANT unset to install (issue 3018)')
     return probs
 
 def accessor(g, blob, i):
@@ -560,7 +568,7 @@ def main():
     if flank_seats and (sorted(flank_seats) != list(range(1, 7)) or set(flank_muzzles) != {
             i for i, n in hps if (n.get('extras') or {}).get('weapon') == 'tendril'}):
         probs.append('B21_11 needs six unique flank seats and no tendril points away from their mouths')
-    probs += chorus_shell_problems(ship, code, flank_seats, kw.get('src'))
+    probs += chorus_shell_problems(ship, code, flank_seats, kw.get('src'), install=kw.get('install') == '1')
     probs += HP_CONTRACT.turret_problems(trows)
     marked = set(g.get('asset', {}).get('extras', {}).get('turrets_marked') or [])
     for e in ship.get('parts', []):
