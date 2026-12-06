@@ -6762,6 +6762,8 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		mat.set_shader_parameter("fac_smoke", 0.0)
 		flash.set_meta("pilot_kind", PILOT.event(PILOT.HIT)["maps"]["flash"]["kind"])
 		PILOT.set_impact_cells(mat, false)
+		# Issue 2908 run 9: the split flash's tail turns gold over the seam (the +0.1 s streak read milky).
+		mat.set_shader_parameter("impact_flash_warm", 1.0)
 		mat.set_shader_parameter("pic_spin", 0.0)
 		# Calibrate the crop in world space as well as at the pixel floor, before the staged read minimum.
 		var card_px := px * shape.x / divisor
