@@ -91,100 +91,123 @@ def check_sunward_pilot_tiling():
     import variants
     from ships import voidsworn_S10, voidsworn_V17
 
+    # The installed Hammer (V17_37) is the control: its strakes keep their register with no gaps or slivers.
     build = sunward.forged_plates
-    hull_faces = {0, 13, 2, 11, 3, 10, 4, 9, 6, 7}
-    for code, sheet in (('V16_37', voidsworn_S10), ('V17_37', voidsworn_V17)):
-        tiling = TilingAudit()
-        cover = defaultdict(list)
-        aspects = []
-        stations = []
-        facets = defaultdict(list)   # run 20: every plated facet's cells, to measure what fittings took from it
+    tiling = TilingAudit()
 
-        def trace(rings, faces, *args, **kw):
-            fitted = kw.get('frames') is not None
-            hull = set(faces) & hull_faces == set(faces) and len(rings[0]) == 14
-            if hull:
-                stations.append([r[0][0] for r in rings])
-            job = 'hull' if hull else ('lip' if kw.get('clear') == [] else
-                                       'spine wall' if len(rings[0]) == 6 and tuple(faces) == (0, 4) else
-                                       f'{len(rings[0])}-ring {tuple(faces)}')
-            jid = (job, id(rings))
+    def trace(rings, faces, *args, **kw):
+        fitted = kw.get('frames') is not None
+
+        def cell(face, ends, along, across, state):
+            tiling.cell(f'face {face} at x={min(ends):.2f}..{max(ends):.2f}', along, across, state, fitted=fitted)
+        return build(rings, faces, *args, **kw, audit=cell)
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    with (patch.object(sheet_kit, '_load_kit', return_value=sunward),
+          patch.object(sunward, 'forged_plates', side_effect=trace)):
+        variants.build(voidsworn_V17)
+    tiling.report('V17_37')
+    assert tiling.rows[False, 'plate'], 'V17_37: no original plate register'
+    assert not tiling.rows[False, 'gap'] and not tiling.rows[False, 'sliver'], 'V17_37: hull gaps or slivers'
+
+    check_vigil_forged_scale(voidsworn_S10)
+
+
+def check_vigil_forged_scale(sheet):
+    """Run 21 (Ryan's pick Dec 6 2026, Direction A): the Vigil is clad in chevron lames and lapped courses from the kit,
+    with telescoping collars, clean bands, edge rails and a little foundry bronze, all real geometry, R551-tiled."""
+    from unittest.mock import patch
+    import bpy
+    import kit as sheet_kit
+    import variants
+
+    tiling = TilingAudit()
+    cells = defaultdict(list)       # (job, face) -> [(x0, x1, along, across, state)]
+    calls = defaultdict(int)
+    laid = defaultdict(int)
+    lames, courses, straight = sunward.scale_lames, sunward.clinker, sunward.forged_plates
+
+    def traced(fn, kind):
+        def run(rings, faces, *args, **kw):
+            calls[kind] += 1
+            # the hull skin's 14-point rings are one surface whichever job clads a stretch of it: merge their cover
+            job = ('hull', 0) if len(rings[0]) == 14 else (kind, calls[kind])
 
             def cell(face, ends, along, across, state):
-                facets[jid, face].append((min(ends), max(ends), along, across, state))
-                tiling.cell(f'face {face} at x={min(ends):.2f}..{max(ends):.2f}',
-                            along, across, state, fitted=fitted)
-                if hull and state in ('plate', 'fitting'):
-                    cover[face].append((min(ends), max(ends)))
-                if hull and state == 'plate':
-                    aspects.append(along / across)
-            return build(rings, faces, *args, **kw, audit=cell)
+                cells[job, face].append((min(ends), max(ends), along, across, state))
+                laid[kind] += state == 'plate'
+                if state != 'filler':
+                    tiling.cell(f'{kind} face {face} at x={min(ends):.2f}..{max(ends):.2f}', along, across, state)
+            return fn(rings, faces, *args, **kw, audit=cell)
+        return run
 
-        bpy.ops.wm.read_factory_settings(use_empty=True)
-        with (patch.object(sheet_kit, '_load_kit', return_value=sunward),
-              patch.object(sunward, 'forged_plates', side_effect=trace)):
-            K = variants.build(sheet)
-        tiling.report(code)
-        assert tiling.rows[False, 'plate'], f'{code}: no original plate register'
-        assert not tiling.rows[False, 'gap'] and not tiling.rows[False, 'sliver'], f'{code}: hull gaps or slivers'
-        if code != 'V16_37':
-            continue
-        # Run 19 (Neon 2998 sec 1.4): the Vigil is plated the Hammer's way, on its hull stations, bow to stern.
-        assert not any(fitted for fitted, _ in tiling.rows), 'Vigil still uses the fitted square register'
-        plate_x = sorted(voidsworn_S10.PLATE_X)
-        assert stations and all(sorted(xs) == plate_x for xs in stations), 'Vigil hull plating must break only at PLATE_X'
-        assert min(b - a for a, b in zip(plate_x, plate_x[1:])) >= .35, 'Vigil plating rings are the 0.25 loft rings'
-        assert set(cover) == hull_faces, f'Vigil hull faces left bare: {sorted(hull_faces - set(cover))}'
-        for face, spans in cover.items():
-            reach = plate_x[0]
-            for lo, hi in sorted(spans):
-                assert lo <= reach + .09, f'Vigil face {face} has an untiled band at x={reach:.2f}..{lo:.2f}'
-                reach = max(reach, hi)
-            assert reach >= plate_x[-1] - .09, f'Vigil face {face} stops short of the bow at x={reach:.2f}'
-        aspects.sort()
-        long_share = sum(a >= 2.5 for a in aspects) / len(aspects)
-        median = aspects[len(aspects) // 2]
-        assert long_share >= .6 and median >= 2.5, f'Vigil plates read as tiles: {long_share:.0%} long, median {median:.1f}:1'
-        print(f'PASS V16_37 strakes: {len(aspects)} hull plates on {len(plate_x)} stations, '
-              f'{long_share:.0%} at 2.5:1 or longer, median {median:.1f}:1, every hull face tiled bow to stern')
-        # Run 20 (Neon's r19 look): the hull shell wears the stack material, so a facet whose strakes were dropped around
-        # fittings still reported "0 bare". Measure it instead: on every plated facet, the share of strake area that
-        # fittings took, and the longest run along the ship with no strake in any lane. Only a recess's own footprint may
-        # be cut (the biggest is a battery collar, 0.63 across); a bolt-on fitting sits on unbroken strakes.
-        worst_share, worst_run, bad = 0., 0., []
-        for (jid, face), cells in facets.items():
-            if jid[0].startswith('4-ring (1,)'):
-                continue   # the cheek housings carry their own louvres
-            plate = sum(a * c for *_, a, c, st in cells if st == 'plate')
-            taken = sum(a * c for *_, a, c, st in cells if st == 'fitting')
-            lo, hi = min(c[0] for c in cells), max(c[1] for c in cells)
-            reach, run, at = lo, 0., lo
-            for a, b in sorted((c[0], c[1]) for c in cells if c[4] == 'plate'):
-                if a - reach > run:
-                    run, at = a - reach, reach
-                reach = max(reach, b)
-            if hi - reach > run:
-                run, at = hi - reach, reach
-            share = taken / max(plate + taken, 1e-9)
-            worst_share, worst_run = max(worst_share, share), max(worst_run, run)
-            if share > .4 or run > .8:
-                bad.append(f'{jid[0]} face {face}: fittings took {share:.0%}, bare run {run:.2f} from x={at:.2f}')
-        assert not bad, 'Vigil plating dropped around fittings (R551):\n  ' + '\n  '.join(bad[:8])
-        lips = {jid for (jid, face), cells in facets.items() if jid[0] == 'lip' and face == 1 and
-                any(c[4] == 'plate' for c in cells)}
-        assert len(lips) == 4, f'Vigil gun lips with a plated outer face: {len(lips)} of 4'
-        wall = [c for (jid, _), cells in facets.items() if jid[0] == 'spine wall' for c in cells if c[4] == 'plate']
-        assert wall and max(c[3] for c in wall) < .15, 'Vigil spine block walls need two strake courses'
-        print(f'PASS V16_37 R551 drops: fittings take at most {worst_share:.0%} of a plated facet, longest bare run '
-              f'{worst_run:.2f}; 4 gun lips plated on the outer face; spine walls in two courses')
-        names = {o.name for o in bpy.data.objects}
-        for lip in ('upper_p', 'lower_p', 'upper_s', 'lower_s'):
-            assert any(n.startswith(f'S10_lip_{lip}_plates_') for n in names), f'Vigil gun lip {lip} is not plated'
-        lamps = [f for f in K.features if f['kind'] == 'lamp']
-        lit = [f for f in lamps if f['what'] == 'running light']
-        assert len(lit) == 4 and len(lamps) == 14, f'Vigil lamps: {len(lit)} lit of {len(lamps)}'
-        assert {f['id'] for f in K.features} >= {'BOARD0', 'BOARD1'}, 'Vigil boarding hatch collars missing'
-        print('PASS V16_37 fittings: plated gun lips, 2 lit lamps a side, boarding hatch collars at hp_board')
+    def no_strakes(*args, **kw):
+        calls['strakes'] += 1
+        return straight(*args, **kw)
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    with (patch.object(sheet_kit, '_load_kit', return_value=sunward),
+          patch.object(sunward, 'scale_lames', side_effect=traced(lames, 'lames')),
+          patch.object(sunward, 'clinker', side_effect=traced(courses, 'clinker')),
+          patch.object(sunward, 'forged_plates', side_effect=no_strakes)):
+        K = variants.build(sheet)
+    tiling.report('V16_37')
+    assert not calls['strakes'], 'Vigil still lays flat straight strakes (forged_plates)'
+    assert tiling.rows[False, 'plate'], 'Vigil: no lames laid'
+    assert not tiling.rows[False, 'gap'] and not tiling.rows[False, 'sliver'], 'Vigil lames: gaps or slivers'
+    n_lames, n_courses = laid['lames'], laid['clinker']
+    assert n_lames >= 400 and n_courses >= 200, f'Vigil cladding too thin: {n_lames} lames, {n_courses} courses'
+
+    # Every hull facet is clad bow to stern: the lames, the collars, the clean bands and the fittings in their recesses
+    # leave no bare run longer than 0.7 on any facet (R551).
+    bands = [(c - w / 2, c + w / 2) for c, w in [sheet.BOW_COLLAR[:2], sheet.STERN_COLLAR[:2]] +
+             [(x, sheet.BAND_W) for x in sheet.CLEAN_BANDS]]
+    worst, bad = 0., []
+    for (job, face), cs in cells.items():
+        plate = sum(a * c for *_, a, c, st in cs if st == 'plate')
+        taken = sum(a * c for *_, a, c, st in cs if st == 'fitting')
+        share = taken / max(plate + taken, 1e-9)
+        # a true recess is clad by its own fitting (louvre bank, port collar, hatch): it closes a run, never opens one
+        spans = sorted([(c[0], c[1]) for c in cs if c[4] in ('plate', 'fitting')] +
+                       [b for b in bands if min(c[0] for c in cs) - .2 < b[0] < max(c[1] for c in cs) + .2])
+        lo, hi = min(c[0] for c in cs), max(c[1] for c in cs)
+        reach, run = lo, 0.
+        for a, b in spans:
+            run = max(run, a - reach)
+            reach = max(reach, b)
+        run = max(run, hi - reach)
+        worst = max(worst, run)
+        # on the big facets (over 2 square units) the recesses may take at most 45 percent; a housing may be mostly louvres
+        if (share > .45 and plate + taken > 2.) or run > .7:
+            bad.append(f'{job} face {face}: recesses took {share:.0%}, bare run {run:.2f}')
+    assert not bad, 'Vigil cladding left bare (R551):\n  ' + '\n  '.join(bad[:8])
+
+    names = {o.name for o in bpy.data.objects}
+    for need in ('S10_collar_bow_0', 'S10_collar_bow_1', 'S10_collar_stern_0', 'S10_collar_stern_1',
+                 'S10_band0_top', 'S10_band1_top', 'S10_band2_top', 'S10_rail_1', 'S10_rail_12', 'S10_rail_5', 'S10_rail_8'):
+        assert need in names, f'Vigil is missing {need}'
+    assert all(any(n.startswith(f'S10_{j}_lips') for n in names) for j in ('upper', 'lower', 'deck')), 'lames lost their steel lips'
+
+    # The lames are hard-edged forged iron: flat-shaded facets, never the Chorus's soft bands.
+    plates = [o for o in bpy.data.objects if o.name.startswith('S10_') and ('_plates_' in o.name or o.name.endswith('_lips'))]
+    assert plates and not any(p.use_smooth for o in plates for p in o.data.polygons), 'Vigil lames must stay flat-shaded'
+
+    # Bronze stays restrained: the weapon collars and spire roots, under 8 percent of the outer area.
+    def area(o):
+        return sum(p.area for p in o.data.polygons)
+    outer = [o for o in bpy.data.objects if o.type == 'MESH' and not o.get('inside')]
+    bronze = [o for o in outer if any(s.material and s.material.name.startswith('sbronze') for s in o.material_slots)]
+    share = sum(map(area, bronze)) / sum(map(area, outer))
+    assert bronze and share < .08, f'Vigil bronze share {share:.1%}'
+
+    lamps = [f for f in K.features if f['kind'] == 'lamp']
+    lit = [f for f in lamps if f['what'] == 'running light']
+    assert len(lit) == 4 and len(lamps) == 14, f'Vigil lamps: {len(lit)} lit of {len(lamps)}'
+    assert {f['id'] for f in K.features} >= {'BOARD0', 'BOARD1'}, 'Vigil boarding hatch collars missing'
+    print(f'PASS V16_37 forged scale: {n_lames} chevron lames, {n_courses} lapped courses, no straight strakes; every facet '
+          f'clad bow to stern (longest bare run {worst:.2f}); 2 collars, {len(sheet.CLEAN_BANDS)} clean bands, 4 rails; '
+          f'bronze {share:.1%} of the outer area; 2 lit lamps a side')
+
 
 def check_sunward_courses():
     # Hammer dimensions, on the Vigil's close stations. Test the physical
@@ -283,8 +306,8 @@ def check_pilot_layouts():
     build, roof = meridian.module_panels, meridian._roof_cells
     cut = meridian._machined_cell
 
-    def cell(facets, polygon, mesh, unit, gap, audit=None, *, solid=False):
-        made = cut(facets, polygon, mesh, unit, gap, audit, solid=solid)
+    def cell(facets, polygon, mesh, unit, gap, audit=None, *, solid=False, **kw):   # kw: floors= (issue 1412)
+        made = cut(facets, polygon, mesh, unit, gap, audit, solid=solid, **kw)
         span = polygon_span(polygon)
         if polygon and span > .012 * unit:
             cap = inset(polygon, gap + (.010 if solid else .021) * unit)

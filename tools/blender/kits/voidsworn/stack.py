@@ -87,6 +87,9 @@ CONCEPT = dict(
     worked=((30, 28, 27), (88, 87, 86)),
     wear=((101, 101, 100), (132, 131, 130)),    # dulled bright iron at the edges, #656564 to #848382 (S8's lit-edge clusters)
     soot=((8, 8, 7), (20, 18, 17)),             # carbon soot: the iron_shade dark end, never rust streaks
+    # Direction A (issue 2851 run 21, Neon 3033 sec 4.3): dark heat-tinted foundry bronze, only on the weapon collars and the
+    # spire roots (the kit's zone sbronze); tarnished, never bright gold
+    bronze=((34, 24, 15), (112, 84, 52)),
     liner=((13, 11, 10), (26, 21, 18)),         # interior liner #0d0b0a / #1a1512, dark with a faint warm tint
     frost=((231, 244, 255), (231, 244, 255)),   # frost markings (paint, not light): #e7f4ff, the sRGB read of the game accent
 )
@@ -194,8 +197,9 @@ _Z = dict(
     siron2=dict(rust=0, grime=.70, patchwork=.8, rough=.62, metal=.12, wear=.48),
     sworn=dict(rust=0, grime=.45, patchwork=1.0, rough=.22, metal=.90, wear=1.32, handling_wear=.50),
     dark=dict(rust=0, grime=.2, wear=.10, scuff=.05, rivets=0, metal=0.0, rough=.92),
+    sbronze=dict(rust=0, grime=.50, patchwork=1.0, rough=.30, metal=.86, wear=.95),
 )
-_BASE = dict(siron='iron', siron2='iron_shade', sworn='worked', dark='soot')
+_BASE = dict(siron='iron', siron2='iron_shade', sworn='worked', dark='soot', sbronze='bronze')
 # sunward.md 3 grime by place: gun decks .60, spire roots .20 (heat burns them cleaner), bells .30. A part kind's plates take
 # their own zone (ZONE_BY_KIND, read by the shared bake): the guns' ports and mantlets, the radiator spires' sockets and posts,
 # the engine bells' drums and housings.
@@ -215,7 +219,7 @@ FALLBACK = 'siron'
 MODULE_TONES = dict(body=1.0, dark_cast=.94, worked=1.02)
 HULL_FAMILIES = ('body', 'dark_cast')
 PART_FAMILIES = dict(gun='worked', engine='worked', radiator='worked')
-SURFACE_DUTIES = dict(siron='panel', siron2='recess', sworn='band', dark='recess')
+SURFACE_DUTIES = dict(siron='panel', siron2='recess', sworn='band', dark='recess', sbronze='band')
 for (_kind, _zone), _part_zone in ZONE_BY_KIND.items():
     SURFACE_DUTIES[_part_zone] = dict(siron='machinery', siron2='recess', sworn='edge')[_zone]
 BARE = lin(wear_tone(CONCEPT['wear'][1]))   # the wear tone, dulled bright iron (the shared wear and scuff layers and the
