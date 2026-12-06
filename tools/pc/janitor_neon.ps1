@@ -295,6 +295,12 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
           $unpushed = @(foreach ($commit in @($git.Head; $reflog) | Select-Object -Unique) {
             if (-not (Test-NeonPublished $workspace $commit $publishedTips)) { $commit }
           })
+          if ($unpushed.Count) {
+            # Artoo on 9287b2b5: format-patch skips merges, so a merge's own resolution has no saved copy. Such a worktree
+            # (merge on the branch or in its reflog alone) stays and is listed; the Board decides by hand.
+            $merges = @(Read-CleanupGit (@('-C',$full,'rev-list','--count','--merges') + @($unpushed) + @('--not') + @($publishedTips)))
+            if ($gitExit -ne 0 -or "$($merges[0])" -cne '0') { throw 'an unpublished merge commit; kept for the Board, never removed' }
+          }
           $index = @(Read-CleanupGit @('-C',$full,'ls-files','-v'))
           if ($gitExit -ne 0 -or @($index | Where-Object { $_ -cmatch '\A(?:S|[a-z]) ' }).Count) {
             throw 'worktree index could not prove that all tracked files are visible'

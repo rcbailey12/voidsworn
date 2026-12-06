@@ -96,6 +96,13 @@ function testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedTh
   // Artoo on 68673f23: a file with one version staged and another on disk keeps both; a change after the save keeps the tree.
   const raced = add('neon/issue-909-race', { close: true });
   put(path.join(raced.local, 'tracked.txt'), 'before the save\n');
+  // Artoo on 9287b2b5: an unpublished merge (here reachable only from the reflog) is never removed.
+  const merged = add('neon/issue-911-merge', { publish: false, changed: false });
+  put(path.join(merged.local, 'side.txt'), 'side\n');
+  git('-C', merged.local, 'add', 'side.txt');
+  git('-C', merged.local, 'commit', '-qm', 'side');
+  git('-C', merged.local, 'merge', '-q', '--no-ff', '-m', 'local merge', privateTip);
+  git('-C', merged.local, 'reset', '-q', '--hard', 'main');
   const staged = add('neon/issue-910-staged', { close: true });
   put(path.join(staged.local, 'tracked.txt'), 'staged version\n');
   git('-C', staged.local, 'add', 'tracked.txt');
@@ -143,7 +150,7 @@ Clear-NeonThreads $now $false '' 300
   assert.deepEqual(listed(dry, 'would remove'), [...removable, raced].map(t => t.local).sort(), log);
   assert.deepEqual(listed(live, 'removed'), removable.map(t => t.local).sort(), log);
   for (const t of removable) assert(!fs.existsSync(t.local), `live run kept ${t.local}\n${log}`);
-  for (const t of [locked, active, seenByProcess, shared, hidden, freshWork, tooFresh, raced]) {
+  for (const t of [locked, active, seenByProcess, shared, hidden, freshWork, tooFresh, raced, merged]) {
     assert(fs.existsSync(t.local), `live run removed ${t.local}\n${log}`);
   }
   assert.match(live, /a running process names this folder/);
@@ -166,6 +173,7 @@ Clear-NeonThreads $now $false '' 300
   assert.equal(git('-C', workspace, 'rev-parse', 'refs/heads/neon/issue-905-prompts'), privateTip, 'the branch ref stays in the T3 clone');
   assert.equal(savedFor(reflog).length, 1, 'a reset-away commit is saved too');
   assert.match(live, /neon-issue-909-race-[0-9a-f]+ \(worktree content changed after its save\)/, log);
+  assert.match(live, /neon-issue-911-merge-[0-9a-f]+ \(an unpublished merge commit; kept for the Board, never removed\)/, log);
   assert.equal(fs.readFileSync(path.join(raced.local, 'tracked.txt'), 'utf8'), 'after the save\n');
   const [stagedSave] = savedFor(staged);
   assert(stagedSave, `staged work saved\n${folders}\n${log}`);
@@ -180,7 +188,7 @@ Clear-NeonThreads $now $false '' 300
   git('-C', restore, 'apply', path.join(stagedSave, 'worktree.patch'));
   assert.equal(fs.readFileSync(path.join(restore, 'tracked.txt'), 'utf8'), 'working version\n');
   assert.equal(folders.filter(f => f.startsWith('.')).length, 0, `no staging left behind: ${folders}`);
-  console.log('PASS janitor_neon_tests: with T3 open, idle finished worktrees go (pushed and clean after 2 h; other work saved as patches, then after 24 h); live, locked, hidden and process-named ones stay; staged and working versions restore; a change after the save keeps the tree');
+  console.log('PASS janitor_neon_tests: with T3 open, idle finished worktrees go (pushed and clean after 2 h; other work saved as patches, then after 24 h); live, locked, hidden and process-named ones stay; staged and working versions restore; a change after the save or an unpublished merge keeps the tree');
 }
 
 module.exports = { fixtureGitHub, testNeonDryRun };
