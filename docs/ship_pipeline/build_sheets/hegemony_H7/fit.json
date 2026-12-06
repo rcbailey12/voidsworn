@@ -15,9 +15,9 @@
   "LANE": 0
  },
  "tested": {
-  "objects": 175,
+  "objects": 215,
   "parts": 36,
-  "close_pairs": 89,
+  "close_pairs": 208,
   "rays": 219,
   "guns": 2,
   "sensor_pairs": 12,
@@ -28,17 +28,11 @@
   "struts": 0,
   "dress_floats": 0,
   "cross_kinds": {
-   "panels": {
-    "objects": 1,
-    "pieces": 1,
-    "crossings": 0,
-    "reported": 3
-   },
    "plate": {
     "objects": 4,
     "pieces": 4,
     "crossings": 0,
-    "reported": 3
+    "reported": 0
    },
    "fin": {
     "objects": 1,
@@ -49,6 +43,12 @@
    "vane": {
     "objects": 2,
     "pieces": 6,
+    "crossings": 0,
+    "reported": 0
+   },
+   "panels": {
+    "objects": 18,
+    "pieces": 401,
     "crossings": 0,
     "reported": 0
    }
@@ -486,59 +486,7 @@
  ],
  "struts": [],
  "dress": [],
- "crosses": [
-  {
-   "kind": "panels",
-   "other": "plate",
-   "a": "H7_dart_panels_skin",
-   "b": "H7_bowplate_0",
-   "units": [
-    "H7_dart_panels_skin",
-    "H7_bowplate_0"
-   ],
-   "faces": 8,
-   "at": [
-    3.22,
-    -0.038,
-    -0.13
-   ],
-   "fails": false
-  },
-  {
-   "kind": "panels",
-   "other": "plate",
-   "a": "H7_dart_panels_skin",
-   "b": "H7_bowplate_1",
-   "units": [
-    "H7_dart_panels_skin",
-    "H7_bowplate_1"
-   ],
-   "faces": 8,
-   "at": [
-    3.22,
-    -0.038,
-    -0.13
-   ],
-   "fails": false
-  },
-  {
-   "kind": "panels",
-   "other": "plate",
-   "a": "H7_dart_panels_skin",
-   "b": "H7_casemate_backplate",
-   "units": [
-    "H7_dart_panels_skin",
-    "H7_casemate_backplate"
-   ],
-   "faces": 12,
-   "at": [
-    2.875,
-    0.249,
-    0.101
-   ],
-   "fails": false
-  }
- ],
+ "crosses": [],
  "sweeps": [
   {
    "id": "dorsal",
@@ -710,8 +658,8 @@
    "id": "transfer0",
    "kind": "hatch",
    "pos": [
-    0.019999999552965164,
-    -1.2669999599456787,
+    -0.019999999552965164,
+    -1.267222285270691,
     -0.03500000014901161
    ],
    "dir": [
@@ -822,8 +770,8 @@
    "id": "transfer1",
    "kind": "hatch",
    "pos": [
-    0.019999999552965164,
-    1.2669999599456787,
+    -0.019999999552965164,
+    1.267222285270691,
     -0.03500000014901161
    ],
    "dir": [
@@ -965,6 +913,42 @@
  ],
  "lanes": [],
  "fixes": [
+  [
+   "Run 7: the bow deck, the ground round the intake, hatch H1, the receiver fin and the whole stern deck shredded into stepped tiles and crumbs or lay bare, because the plates were held back by padded circles round every fitting (the casemate and nozzle circles reached over the deck)",
+   "Run 8: the deck is cut into strips and frame stops that line up with the hatches, the barbette, the louvres, the doors and the intake; a plate is held back only where a fitting's own outer surface reaches it, never as a quarter cell; the plates are laid on the module's own loft (skin_mesh), and the receiver and latch rows sit on the plate tops"
+  ],
+  [
+   "Run 7: every fourth plate was glossy trim metal (htrim) that reflected black space and fizzed on its bevels",
+   "Run 8: the small plates are the matte naval armour (hpanel), as on H10"
+  ],
+  [
+   "Run 7: the collar shoulders were broad blue-grey hull shade and read as pale painted stripes on the lit flank",
+   "Run 8: each joint is a dark groove with two framed steel trim collars proud of the skin either side, the H8 and H10 band"
+  ],
+  [
+   "Run 7: the service wells were wide (0.055) and read as a row of pale blue tiles",
+   "Run 8: the kit's narrow slot (0.030), as on H10"
+  ],
+  [
+   "Run 7: the intake read as three thin stripes with a bright bus sliver on the port wall",
+   "Run 8: the field contacts fill the floor between the capacitor bands as one glowing pool; the wall bus bars are gone"
+  ],
+  [
+   "Run 6: the deck read as mottled slate, one dissolved skin with no plate breaks for the finish to step between",
+   "Run 7: the deck, flanks and belly are real flush plates (HP.module_panels, the H8 and H10 register) on a plain skin; the Picket-only albedo pass is gone"
+  ],
+  [
+   "Run 6: the bow intake was four flat blue quads that baked to grey slate, with a black notch at the aft corners of its carved well",
+   "Run 7: a lined well opened through the skin grid (no carve, no dissolve) holding a lens in a bezel, three capacitor bands and field contacts, lit and baked like the H8 and H10 trench lens"
+  ],
+  [
+   "Run 6: the collar shoulders on bare bright metal flashed silver on the lit flank; the latch rows read as chunky studs",
+   "Run 7: the collar shoulders take the hull metal; the latch rows are low flush clamps"
+  ],
+  [
+   "Run 6: the deck access pockets read as glazed blue tiles",
+   "Run 7: they are gone with the milled skin; the plate register carries milled service slots with dark floors and return walls, as on H8"
+  ],
   [
    "Run 4 panels lay almost on top of the midship deck, including the patch aft of the flak plinth",
    "Remove the second deck layer. The continuous hull mesh now owns the plate caps, seams and counterbores."

@@ -172,6 +172,6 @@ Measured the same way on both: the concept sheet's top and side views and the bl
 | | Envelope L:B | Envelope L:H | Hull L:B | Hull L:H |
 |---|---:|---:|---:|---:|
 | concept | 2.77 | 5.18 | 2.81 | 6.59 |
-| build | 2.70 | 5.54 | 2.82 | 8.40 |
+| build | 2.73 | 5.54 | 2.82 | 8.40 |
 
 Lines not present, shaped and detailed without a reason: 0.

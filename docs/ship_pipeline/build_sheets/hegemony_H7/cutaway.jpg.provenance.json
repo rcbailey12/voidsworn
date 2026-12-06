@@ -1,45 +1,36 @@
 {
-  "source_commit": "c347f3ffd6dd47521499afcc982b4e32e9eeb226",
-  "source_dirty": true,
-  "source_diff_sha256": "84c86d15efdb442a25ebfd0138737f183b73b39228126dc9dd5d2bf5e9cfa656",
-  "source_dirty_files": {
-    "tools/blender/build_sheets/ships/hegemony_H7.py": "67e7344b696f7ca521efa16c2578d6caff028ccf",
-    "tools/blender/kits/hegemony/stack.py": "2a3c7d724b2c2cea0261771f4d309a92565fa892"
-  },
+  "source_commit": "487d4d938dd1a8bd3bb2847ab1f6835da2aee792",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
   "stage": "sheet built",
   "schema": 1,
   "picture_name": "cutaway.jpg",
-  "date": "2026-12-06T03:35:03Z",
+  "date": "2026-12-06T06:23:12Z",
   "sources": [
     {
-      "source_commit": "c347f3ffd6dd47521499afcc982b4e32e9eeb226",
-      "source_dirty": true,
-      "source_diff_sha256": "84c86d15efdb442a25ebfd0138737f183b73b39228126dc9dd5d2bf5e9cfa656",
-      "source_dirty_files": {
-        "tools/blender/build_sheets/ships/hegemony_H7.py": "67e7344b696f7ca521efa16c2578d6caff028ccf",
-        "tools/blender/kits/hegemony/stack.py": "2a3c7d724b2c2cea0261771f4d309a92565fa892"
-      },
+      "source_commit": "487d4d938dd1a8bd3bb2847ab1f6835da2aee792",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
       "stage": "sheet built"
     }
   ],
   "inputs": [
     {
       "picture_name": "cutaway.png",
-      "source_commit": "c347f3ffd6dd47521499afcc982b4e32e9eeb226",
-      "source_dirty": true,
-      "source_diff_sha256": "84c86d15efdb442a25ebfd0138737f183b73b39228126dc9dd5d2bf5e9cfa656",
+      "source_commit": "487d4d938dd1a8bd3bb2847ab1f6835da2aee792",
+      "source_dirty": false,
+      "source_diff_sha256": "",
       "stage": "sheet built",
-      "date": "2026-12-06T03:34:45Z",
-      "image_sha256": "236102dad528c30d462829ec52e8b20db2316aa33b39b5f9d9645be8d736abdc",
+      "date": "2026-12-06T06:22:51Z",
+      "image_sha256": "be4b7da170406ef8026026eb6ce4cee3c138c4c7a614bfdc6d8c9b4f2a85e0bb",
       "sources": [
         {
-          "source_commit": "c347f3ffd6dd47521499afcc982b4e32e9eeb226",
-          "source_dirty": true,
-          "source_diff_sha256": "84c86d15efdb442a25ebfd0138737f183b73b39228126dc9dd5d2bf5e9cfa656",
-          "source_dirty_files": {
-            "tools/blender/build_sheets/ships/hegemony_H7.py": "67e7344b696f7ca521efa16c2578d6caff028ccf",
-            "tools/blender/kits/hegemony/stack.py": "2a3c7d724b2c2cea0261771f4d309a92565fa892"
-          },
+          "source_commit": "487d4d938dd1a8bd3bb2847ab1f6835da2aee792",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
           "stage": "sheet built"
         }
       ]
@@ -48,19 +39,19 @@
   "stamp_box": [
     0,
     524,
-    282,
+    216,
     573
   ],
   "strip_size": [
-    282,
+    216,
     49
   ],
   "strip_sha256": [
-    "b32f322f7123fc20cec2e10a3e4fee4a7b70a2f2957805c5138e2d754b603ac2"
+    "0e86074f431459ae34b1548bd636ce93d9797a3442e30e609e50028f5fa83579"
   ],
-  "stamp_template_sha256": "2363449431dd285e1fab2ea0a0a2b4f811af070dde50fc33afd58ac49a866fed",
+  "stamp_template_sha256": "56becf1a8b23b0d13101185ac65011f561afcaa011eb109b6fb0f8f670088b15",
   "covered_pixels": [
-    "iVBORw0KGgoAAAANSUhEUgAAARoAAAAxCAIAAACKzfGsAAACr0lEQVR4nO3aTUgUcRiA8ZnYHbNsZ9a0ENNLJH2QRCCSLmQGRUR0Sjr0cRCCIsLoUmGnSOgQdJA61TFIiqhLXZJISrIso0PbF2hq0+aqaB+MitlhYFrC3QV5d7f/zvM7vcu+A+/lOewyel1dRFNT/ZaaUyePunPnoyftV66l3q+sKL986bw7R999PHuuLbP3wX8W5fqAhXOmpry5wAim3TcM4++zzlSKTWBhVM4pIYnEVJIxEpJzHCcjN8HfFM7px89f3myaobT7Ycuc91lAisI52XZsbm7OnUtLlqfdL0nYse2vmToLPqZwTtPT099GRt3ZskJLCgtT75eVrfTmwaEvGbwMfqVwTpqm9Q98dgdd16uqVqdeXrd2TcKDQxk8C36ldk69va+9eVP1hhSbxcXhVeVl7tw/MBiPj2b2MviS2jn1vOjzfj41bK0LBALJNrdvi+i67s7Pel5m4zj4j9o5TU5+f9r93J1DoWV7du+Yd80yQ95XMzMzDzu7snQffEbtnDRNu3Hzzuzsb3fe37S3euP6fxYWFxS0nDhSVLTU/Xj/QWd8dCyrJ8I3lM/JtmMdt+66czAYbD3TcvhgU2VFuWEY4bAZqa+92NbqNTY8bHfcvpe7Y5HndHXf2Ut0/FhzY0N96p2JicnTrRdisZHsnAQfypOcdF3ftbPx0IF9yd42etX3pv3q9fHxiSwfBl/Jk5xclhmKRGprazavKC2xLNNxnLGx8ej7T4+7ut9GP+T6OuS/vMoJyC3l/4oA/h/kBIghJ0AMOQFiyAkQQ06AGHICxJATIIacADHkBIghJ0AMOQFiyAkQQ06AGHICxJATIIacADHkBIghJ0AMOQFiyAkQQ06AGHICxJATIIacADHkBIghJ0AMOQFiyAkQQ06AGHICxJATIIacADF/APT0lbCDqknaAAAAAElFTkSuQmCC"
+    "iVBORw0KGgoAAAANSUhEUgAAANgAAAAxCAIAAAA3CfDwAAACo0lEQVR4nO3ZPWgTcRjH8TtJLlbr3aWmSojtIhZfsIhQgknAWkERESeLgy+DICgiFReVOIkFB8Gh6KSjYFFEF10MYtFitVpxML5Ba1vP2LyQ+MIlocbhD2eQ5pIL3OX5h99nekKeg2f4DgknhkIRgU/hLT2nTx1jc+zx06Gr1833OzsCVy5fYHP8/adz5wftvQ+sWNToA+qn5/PG7JHcVfclSfr3rJ432QTn8RxiWUzlkVUilcWq67otN0G9OA7x56/fxqwoctV9r6os+CxQwHGImpYolUpsbvctr7rvK9vRtG92nQV14TjEQqHwfS7FZlWVl7S0mO/7/SuNeXrmq42XgXUchygIwuTUFzaIotjVtdp8ed3aNWUPzth4FljHd4jj42+MeVP3BpPNtjbvqoCfzZNT08lkyt7LwCK+Qxx7OWH8TOzdGnK5XJU2t2+LiKLI5udjr5w4DqzgO8Rc7sez0RdsluVle3bvWHBNVWTjq2Kx+Cg24tB9UDO+QxQE4eatu/Pzf9i8v39v98b1/y0s9ngGTh5tbV3KPj54GEum0o6eCDXgPkRNSwzfvsdmt9sdPTtw+GB/Z0dAkiSvV4mEg5cGo0ads7Pa8J37jTsWKhL5fddc7sTxI329YfOdbDZ3JnoxkZhz5iSwpElCFEVx186+Qwf2VXrX93ri7dC1G5lM1uHDoEZNEiKjKnIkEgz2bF7R7lNVRdf1dDoT//D5ycjou/jHRl8HZpoqROAX939WoDkgRCABIQIJCBFIQIhAAkIEEhAikIAQgQSECCQgRCABIQIJCBFIQIhAAkIEEhAikIAQgQSECCQgRCABIQIJCBFIQIhAAkIEEhAikIAQgQSECCQgRCABIQIJCBFIQIhAAkIEEhAikIAQgQSECCT8BUKIlbCmcjTfAAAAAElFTkSuQmCC"
   ],
-  "image_sha256": "b2441d66c4bdc66798393217ea6e5e80e240ad3e473778f4b100932e9071e376"
+  "image_sha256": "b88af5c6e7397b0646c092cce206ca50e0f567f731c6a627d8c4d725f0173d3a"
 }

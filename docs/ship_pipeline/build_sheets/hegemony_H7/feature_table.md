@@ -1,6 +1,6 @@
 # hegemony_H7: Picket frigate (Meridian Directorate Navy escort), build sheet
 
-Meridian Directorate (hegemony) | class Frigate | version 7 (Picket v3 dart plated with the Meridian flush plates and a recessed ion intake), 2026-12-06 | blockout: Blender 4.5, Cycles CPU build-sheet proof; `build.py hegemony_H7 <out> render` rebuilds it from this file
+Meridian Directorate (hegemony) | class Frigate | version 8 (Picket v3 dart plated bow to stern, plates fitted to every fitting, dark framed collars), 2026-12-06 | blockout: Blender 4.5, Cycles CPU build-sheet proof; `build.py hegemony_H7 <out> render` rebuilds it from this file
 
 **Length 6.5 world units** (data.js h_picket (cls 'Frigate', 'Directorate picket'; the Godot rules table godot/rules/data/tables.json carries it); length from godot/render/hull_table.gd CLS_LEN['Frigate'] = 6.5; game folder H7_23 (AI_HULLS hegemony|Frigate)). Frame: +X bow, +Y port, +Z up; station % from the prow tip; offset + port / - starboard; height from the hull datum (the hull centreline is z 0). Counts in this table outrank the pictures.
 
@@ -25,7 +25,7 @@ Weapon match (R241): **PASS**, 0 problems. [Full record](weapon_match.json).
 | height side | 1.188 |
 | height bow | 1.188 |
 | height disagreement percent | 0.0 |
-| widest at station percent | 49.5 |
+| widest at station percent | 50.3 |
 | hull beam | 2.3 |
 | hull depth | 0.71 |
 | L to B hull | 2.83 |
@@ -40,10 +40,10 @@ Weapon match (R241): **PASS**, 0 problems. [Full record](weapon_match.json).
 |---|---|---:|---:|---:|---:|---|---|---|---|
 | bow | plasma cannon, twin casemate in the bow face (fixed) | 2 barrels | 4.8 | 0.00 | -0.04 | forward | F laser | picture | the Plasma cannon (laser F, 2 shots): two short bores in a lined recess in the blunt bow face |
 | dorsal | picket lasers, triple turret | 3 barrels | 62.5 | 0.00 | 0.46 | forward, +5 elev | T flak | picture | the Picket lasers (flak T, 3 shots over 3 emitters) on the raised dorsal barbette |
-| receiver | low swept sensor | 1 | 33.1 | 0.00 | 0.33 | - | - | picture | the one low sensor receiver, ahead of the barbette |
+| receiver | low swept sensor | 1 | 33.1 | 0.00 | 0.34 | - | - | picture | the one low sensor receiver, ahead of the barbette |
 | drive0 | engine, rectangular nozzle 0.50 x 0.49 | 1 | 100.0 | -0.48 | -0.00 | exhaust aft | - | picture | rectangular nozzle pod seated in the stern |
 | intake0 | louvre panel 0.3 x 0.5 | 1 | 86.2 | -0.48 | 0.37 | - | - | picture | drive feed louvre |
-| transfer0 | square hatch 0.2 | 1 | 49.7 | -1.15 | -0.04 | - | - | picture | boarding door: the waist light breaks round it |
+| transfer0 | square hatch 0.2 | 1 | 50.3 | -1.15 | -0.04 | - | - | picture | boarding door: the waist light breaks round it |
 | cooler0_0 | louvre panel 0.2 x 0.3 | 1 | 84.2 | -0.53 | -0.34 | - | - | picture | slatted cooler cassette on the belly |
 | cooler0_1 | louvre panel 0.2 x 0.3 | 1 | 68.0 | -0.56 | -0.34 | - | - | picture | slatted cooler cassette on the belly |
 | cooler0_2 | louvre panel 0.2 x 0.3 | 1 | 49.7 | -0.56 | -0.34 | - | - | picture | slatted cooler cassette on the belly |
@@ -52,13 +52,13 @@ Weapon match (R241): **PASS**, 0 problems. [Full record](weapon_match.json).
 | Q1s | retro thruster, two rectangular nozzles | 1 | 0.5 | -0.40 | -0.04 | - | - | designed | retro thruster on the bow face beside the casemate (lore 3.4; the evasive burn) |
 | Q2s | attitude thruster, two rectangular nozzles | 1 | 14.7 | -0.70 | 0.13 | - | - | designed | attitude thruster on the upper facet |
 | Q3s | attitude thruster, two rectangular nozzles | 1 | 90.0 | -0.90 | 0.19 | - | - | designed | attitude thruster on the upper facet |
-| LW0sf | module latch row (3 clamps) | 1 | 75.2 | -0.42 | 0.38 | - | - | picture | locks two hull modules together across the joint |
+| LW0sf | module latch row (3 clamps) | 1 | 75.2 | -0.42 | 0.39 | - | - | picture | locks two hull modules together across the joint |
 | LW0sa | module latch row (3 clamps) | 1 | 78.9 | -0.42 | 0.38 | - | - | picture | locks two hull modules together across the joint |
 | LW1sf | module latch row (3 clamps) | 1 | 24.0 | -0.42 | 0.28 | - | - | picture | locks two hull modules together across the joint |
 | LW1sa | module latch row (3 clamps) | 1 | 27.7 | -0.42 | 0.30 | - | - | picture | locks two hull modules together across the joint |
 | drive1 | engine, rectangular nozzle 0.50 x 0.49 | 1 | 100.0 | 0.48 | -0.00 | exhaust aft | - | picture | rectangular nozzle pod seated in the stern |
 | intake1 | louvre panel 0.3 x 0.5 | 1 | 86.2 | 0.48 | 0.37 | - | - | picture | drive feed louvre |
-| transfer1 | square hatch 0.2 | 1 | 49.7 | 1.15 | -0.04 | - | - | picture | boarding door: the waist light breaks round it |
+| transfer1 | square hatch 0.2 | 1 | 50.3 | 1.15 | -0.04 | - | - | picture | boarding door: the waist light breaks round it |
 | cooler1_0 | louvre panel 0.2 x 0.3 | 1 | 84.2 | 0.53 | -0.34 | - | - | picture | slatted cooler cassette on the belly |
 | cooler1_1 | louvre panel 0.2 x 0.3 | 1 | 68.0 | 0.56 | -0.34 | - | - | picture | slatted cooler cassette on the belly |
 | cooler1_2 | louvre panel 0.2 x 0.3 | 1 | 49.7 | 0.56 | -0.34 | - | - | picture | slatted cooler cassette on the belly |
@@ -67,7 +67,7 @@ Weapon match (R241): **PASS**, 0 problems. [Full record](weapon_match.json).
 | Q1p | retro thruster, two rectangular nozzles | 1 | 0.5 | 0.40 | -0.04 | - | - | designed | retro thruster on the bow face beside the casemate (lore 3.4; the evasive burn) |
 | Q2p | attitude thruster, two rectangular nozzles | 1 | 14.7 | 0.70 | 0.13 | - | - | designed | attitude thruster on the upper facet |
 | Q3p | attitude thruster, two rectangular nozzles | 1 | 90.0 | 0.90 | 0.19 | - | - | designed | attitude thruster on the upper facet |
-| LW0pf | module latch row (3 clamps) | 1 | 75.2 | 0.42 | 0.38 | - | - | picture | locks two hull modules together across the joint |
+| LW0pf | module latch row (3 clamps) | 1 | 75.2 | 0.42 | 0.39 | - | - | picture | locks two hull modules together across the joint |
 | LW0pa | module latch row (3 clamps) | 1 | 78.9 | 0.42 | 0.38 | - | - | picture | locks two hull modules together across the joint |
 | LW1pf | module latch row (3 clamps) | 1 | 24.0 | 0.42 | 0.28 | - | - | picture | locks two hull modules together across the joint |
 | LW1pa | module latch row (3 clamps) | 1 | 27.7 | 0.42 | 0.30 | - | - | picture | locks two hull modules together across the joint |
@@ -148,14 +148,14 @@ Modeled interior (issue 1743): 444 pieces of machinery, ribs, girders and frames
 | hp_breach_0 | 77.1 | -1.12 | -0.05 | S | eng |  |
 | hp_breach_1 | 25.9 | 0.96 | -0.05 | P | prow |  |
 | hp_rcs_0 | -0.2 | -0.40 | -0.04 | S |  |  |
-| hp_board_0 | 49.7 | -1.15 | -0.04 | S |  |  |
+| hp_board_0 | 50.3 | -1.15 | -0.04 | S |  |  |
 | hp_rcs_1 | -0.2 | 0.40 | -0.04 | P |  |  |
-| hp_board_1 | 49.7 | 1.15 | -0.04 | P |  |  |
+| hp_board_1 | 50.3 | 1.15 | -0.04 | P |  |  |
 | hp_core | 69.2 | 0.00 | -0.04 |  |  |  |
 
 ## Fit check (RULEBOOK 5.15, R217 to R219)
 
-Clashes left: CLASH 0, MOUNT 0, STRUT 0, DRESS 0, CROSS 0, ARC 0, SENSOR 0, SWEEP 0, EXHAUST 0, EXIT 0, LANE 0. Tested: 212 objects, 36 parts, 176 close pairs, 219 rays, 2 guns, 12 sensor pairs, 1 turrets swept, 8 cones, 17 apertures, 0 lanes, 0 struts, 0 dress floats, {'plate': {'objects': 4, 'pieces': 4, 'crossings': 0, 'reported': 0}, 'fin': {'objects': 1, 'pieces': 1, 'crossings': 0, 'reported': 0}, 'vane': {'objects': 2, 'pieces': 6, 'crossings': 0, 'reported': 0}, 'panels': {'objects': 18, 'pieces': 973, 'crossings': 0, 'reported': 0}} cross kinds. Every clash found on the round 2 layout and how it was fixed: [fit_report.md](fit_report.md); picture: [fit_view.jpg](fit_view.jpg).
+Clashes left: CLASH 0, MOUNT 0, STRUT 0, DRESS 0, CROSS 0, ARC 0, SENSOR 0, SWEEP 0, EXHAUST 0, EXIT 0, LANE 0. Tested: 215 objects, 36 parts, 208 close pairs, 219 rays, 2 guns, 12 sensor pairs, 1 turrets swept, 8 cones, 17 apertures, 0 lanes, 0 struts, 0 dress floats, {'plate': {'objects': 4, 'pieces': 4, 'crossings': 0, 'reported': 0}, 'fin': {'objects': 1, 'pieces': 1, 'crossings': 0, 'reported': 0}, 'vane': {'objects': 2, 'pieces': 6, 'crossings': 0, 'reported': 0}, 'panels': {'objects': 18, 'pieces': 401, 'crossings': 0, 'reported': 0}} cross kinds. Every clash found on the round 2 layout and how it was fixed: [fit_report.md](fit_report.md); picture: [fit_view.jpg](fit_view.jpg).
 
 ## Parts inventory (R218)
 
