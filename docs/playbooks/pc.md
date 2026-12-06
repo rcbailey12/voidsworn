@@ -56,7 +56,9 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   that must be saved or held. An empty list marks none of the hook's writes as rebuildable.
   A writer saves its output outside the slot before release. `slotwrite saved` reads back the named copies and
   records the source path, SHA-256 and saved location for each file. For example, the ship job verifies the checked
-  hull folder and installed manifest in `out`. A receipt for one file says nothing about any other file.
+  hull folder and installed manifest in `out` and marks the folder with the attempt's ledger stamp. When the next
+  ship run rotates `out`, reset finds the `out_before_*` folder with that stamp and checks each saved file there.
+  A receipt for one file says nothing about any other file.
   Codex writes that made it into a confirmed push are recorded separately with Git blob hashes, never as proof of
   unstaged or staged bytes. A missing commit triggers a fetch of named branch refs from origin before the reachability
   check. If origin cannot be checked, the reset stops and leaves the checkout alone without creating a hold.
@@ -67,7 +69,10 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   Outside that tree, Git-ignored Godot and Python caches are covered by rule, and exact fleet input copies recorded
   at checkout remain part of the baseline.
   Unrecorded, unsealed or changed files, missing or changed saved copies, and unexplained index entries go to the
-  last run's `out_<name>\slot_leftovers` before reset. If they cannot be saved, the slot is skipped. `hold.txt`
+  last run's `out_<name>\slot_leftovers` before reset. Loose files under `godot/.stage7-replaced-*` are
+  copied there and verified outside the 200 MB results cap. This also works for a per-hull ship attempt nested
+  one level inside a pilot job folder. The ordinary cap still applies to all other leftovers and to Git patches.
+  The rollback save cannot cross the PC disk floor. If leftovers cannot be saved, the slot is skipped. `hold.txt`
   names the last job and lists the unexplained paths and sizes.
   The runner tries to save a verified `leftovers.zip` under `board/gpu_slot_recovery/`. A new ledger hold emits one
   event in `board/ALERT_gpu_slots.jsonl` with the ZIP path or the recovery error. Older and daemon holds still report

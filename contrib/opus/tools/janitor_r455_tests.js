@@ -269,7 +269,7 @@ try {
   const resetAttempt = attempt(469, 1);
   const slotHead = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(tools, 'jobs/opus_job_head.ps1')];
   const pin = git('--git-dir', mirror, 'rev-parse', 'HEAD');
-  const slotEnv = { PC_TEST_SLOT_OWNER_PID: String(process.pid), PC_TEST_LEFTOVER_CAP: '100', OJ_SLOT_WAIT_MINUTES: '0' };
+  const slotEnv = { PC_TEST_SLOT_OWNER_PID: String(process.pid), OJ_SLOT_WAIT_MINUTES: '0' };
   try {
     const checkout = run(shell, [...slotHead, 'slot', resetAttempt, 'new', pin], undefined, slotEnv);
     assert.match(checkout, /slot slot_gpu_1 taken/);
@@ -294,9 +294,13 @@ try {
     assert.equal(ledger.receipts[0].writer, 'fixture-copy');
     put(path.join(shipSource, newGlb), 'repainted after the install');
     // The ignored scene has new bytes. The untracked resource matches a tracked file at another path only.
-    const unproved = { 'job-edit.scn': 'unique scene', 'job-edit.res': 'tracked' };
+    const unproved = { 'job-edit.scn': 'unique scene', 'job-edit.res': 'tracked', 'empty-marker': '' };
     for (const [name, bytes] of Object.entries(unproved)) put(path.join(slotGodot, 'gen', name), bytes);
-    const reset = run(shell, [...slotHead, 'slot', resetAttempt, 'next', pin], undefined, slotEnv);
+    // The verified ship copy must not be counted. The three loose files together fit the exact byte cap.
+    const cap = Object.values(unproved).reduce((sum, bytes) => sum + Buffer.byteLength(bytes), 0);
+    const reset = run(shell, [...slotHead, 'slot', resetAttempt, 'next', pin], undefined,
+      { ...slotEnv, PC_TEST_LEFTOVER_CAP: String(cap) });
+    assert.match(reset, /slot repo reused/);
     const leftovers = path.join(out, 'slot_leftovers', 'files', 'godot');
     assert(!fs.existsSync(installed), 'the saved ledger proves the old copy after the source changes');
     assert(!fs.existsSync(path.join(leftovers, newGlb)), 'the verified output is not saved again');
