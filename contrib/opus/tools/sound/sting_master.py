@@ -109,6 +109,14 @@ def main(a):
         enc(y, f"{out}/game/{name}.ogg", "ogg")
         enc(y, f"{out}/page/{name}.mp3", "mp3")
         li, lp = loudness(load(f"{out}/game/{name}.ogg"))
+        if lp > -1.0:
+            # the lossy encode can overshoot the pre-encode ceiling a few tenths: drop the gain by the overshoot, once
+            g = -1.1 - lp
+            y *= 10 ** (g / 20)
+            info["gain_db"] = round(info["gain_db"] + g, 2)
+            enc(y, f"{out}/game/{name}.ogg", "ogg")
+            enc(y, f"{out}/page/{name}.mp3", "mp3")
+            li, lp = loudness(load(f"{out}/game/{name}.ogg"))
         info.update(lufs=round(li, 1), peak_dbfs=round(lp, 1))
         lo, hi = TARGET.get(sid, (0, 99))
         flags = []

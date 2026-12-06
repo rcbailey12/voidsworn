@@ -253,3 +253,7 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
 - `../tools/sound/sting_page.py <out> <page>`: the listening page (today's fanfares dashed, new takes, pick chips; up to two
   victory picks because the game plays one victory slot at random). Wire only Ryan's picks into `godot/music/tracks/`,
   `music.json` `stings` and `CREDITS.md` (ElevenLabs paid plan terms, as in the 2485 rows).
+- Run 1 mastered (relay `pc-out-stings3115` 84cfab1a): `stings_3115_r1_report.json`; game Oggs and page in project files
+  `board/stings_3115/`; listening page https://claude.ai/artifact/UrNJME9gZxHKtgThZEoFi3. Every take runs 1 to 2 s past its
+  target length because the music plays loud to the final chord (about 9 s victory, 10 s boss, 5 s defeat); none were cut.
+  Defeat takes 2 to 4 sit at -18 to -20 LUFS: they are peak bound (sharp first hit), so they stay under -16.
