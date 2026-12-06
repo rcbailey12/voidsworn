@@ -3469,12 +3469,7 @@ void vertex() {
 	vN = normalize(mat3(fx_hull_frame) * NORMAL);
 }
 void fragment() {
-	// Issue 2966 r7 (Neon look r6, FIX FIRST 3): rooms draw both sides, and a deck's underside or a wall's back can sit
-	// in the same plane as the next part's lit face (wreck_overlap_probe: opposite-facing pairs under 1 mm apart). The
-	// back face lost its light and won the depth tie on whole triangles (black bands across a grey plate). It now sits
-	// a hair behind (reversed Z: a smaller depth is farther), so the lit face always wins. A mirrored ship flips sides.
-	bool depth_back = FRONT_FACING == (determinant(mat3(MODEL_MATRIX)) < 0.0);
-	DEPTH = FRAGCOORD.z * (depth_back ? """ + BACK_FACE_DEPTH + """ : 1.0);
+	// WRECK_BACK_DEPTH (INTERIOR_WRECK only; live rooms keep early depth)
 	// how open this spot is to the outside: near an open mouth and below it
 	float open_f = fx_mouth_count < 0 ? 1.0 : 0.0;
 	float near = 0.0;
@@ -3706,6 +3701,16 @@ void fragment() {
 	EMISSION = (chitin || (organic && (role == 4 || fx_wreck > 0.0))) ? vec3(0.0) : soft + (hdr_core ? bem : vec3(0.0));
 }
 """
+
+
+# Issue 2966 r7 (Neon look r6, FIX FIRST 3; Artoo on PR 3028: wreck rooms only): rooms draw both sides, and a deck's
+# underside or a wall's back can sit in the same plane as the next part's lit face (wreck_overlap_probe: opposite-facing
+# pairs under 1 mm apart). On a wreck the back face lost its light and won the depth tie on whole triangles (black bands
+# across a grey plate). In this wreck variant it sits a hair behind (reversed Z: a smaller depth is farther), so the lit
+# face always wins. A mirrored ship flips sides. Live breach rooms use INTERIOR and keep early depth.
+# fx_hull.gd interior_material_v2 swaps this mark in INTERIOR for the depth line on a wreck room.
+const WRECK_BACK_MARK := "\t// WRECK_BACK_DEPTH (INTERIOR_WRECK only; live rooms keep early depth)\n"
+const WRECK_BACK_LINES := "\tbool depth_back = FRONT_FACING == (determinant(mat3(MODEL_MATRIX)) < 0.0);\n\tDEPTH = FRAGCOORD.z * (depth_back ? " + BACK_FACE_DEPTH + " : 1.0);\n"
 
 # Issue 462, the tell: a tear along one or two break lines (a capital has two), drawn as an overlay on the dying hull. It
 # grows across the hull from the hit side (grow, half_span: -1 at the hit side, +1 across), white-hot at its moving tip

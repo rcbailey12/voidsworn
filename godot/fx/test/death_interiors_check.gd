@@ -171,7 +171,14 @@ func _open_bay_material() -> void:
 	_check(not SH.HOLE.contains("plate * 2.2"), "breach lips carry no edge albedo lift")
 	# Issue 2966 r7 (Neon look r6, FIX FIRST 3): two-sided wreck and room faces put a back face behind a coplanar lit
 	# face, so back-to-back plates no longer draw black bands.
-	_check(SH.INTERIOR.contains("DEPTH = FRAGCOORD.z * (depth_back ? " + SH.BACK_FACE_DEPTH), "room back faces lose the depth tie")
+	_check(not SH.INTERIOR.contains("DEPTH = FRAGCOORD.z") and SH.INTERIOR.contains(SH.WRECK_BACK_MARK), "the live room source keeps early depth")
+	var wreck_room := HULL.interior_material_v2(null, Transform3D.IDENTITY, {}, wound, 14.5, 1.0)
+	var piece_room := HULL.interior_material_v2(null, Transform3D.IDENTITY, {"count": -1}, wound, 14.5)
+	var live_room := HULL.interior_material_v2(null, Transform3D.IDENTITY, {"count": 1, "mouths": [Vector4.ZERO], "axes": [Vector4(0, 1, 0, 1)]}, wound, 14.5)
+	_check(wreck_room.shader.code.contains("DEPTH = FRAGCOORD.z * (depth_back ? " + SH.BACK_FACE_DEPTH)
+		and piece_room.shader.code.contains("DEPTH = FRAGCOORD.z"), "wreck room back faces lose the depth tie")
+	_check(not live_room.shader.code.contains("DEPTH = FRAGCOORD.z"),
+		"a live breach room writes no depth (early depth test kept)")
 	var wreck_code: String = HULL._damage_code("shader_type spatial;\nvoid fragment() {\n\tALBEDO = vec3(1.0);\n}\n", false, true)
 	var live_code: String = HULL._damage_code("shader_type spatial;\nvoid fragment() {\n\tALBEDO = vec3(0.9);\n}\n", false, false)
 	_check(wreck_code.contains("DEPTH = FRAGCOORD.z * (fx_back_face ? " + SH.BACK_FACE_DEPTH), "wreck piece back faces lose the depth tie")

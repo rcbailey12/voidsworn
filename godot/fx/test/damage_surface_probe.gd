@@ -209,7 +209,7 @@ func _profile_wounds(ships: Array) -> Dictionary:
 		for mi: MeshInstance3D in s.meshes:
 			for i in mi.get_surface_override_material_count():
 				var mat := mi.get_surface_override_material(i) as ShaderMaterial
-				if mat != null and mat.shader.code == SH.INTERIOR:
+				if mat != null and mat.shader.code in [SH.INTERIOR, preload("res://fx/fx_hull.gd").interior_code(true)]:
 					interiors.append([mi, i, mat])
 		for node in s._hole_nodes:
 			var mi := node as MeshInstance3D

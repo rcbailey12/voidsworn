@@ -321,7 +321,7 @@ func _run() -> void:
 	for m in s0.meshes:
 		var mi0 := m as MeshInstance3D
 		if mi0 != null and mi0.get_surface_override_material_count() > 1:
-			interior_kept = interior_kept and not (mi0.get_surface_override_material(1) is ShaderMaterial and (mi0.get_surface_override_material(1) as ShaderMaterial).shader.code == SH.INTERIOR)
+			interior_kept = interior_kept and not (mi0.get_surface_override_material(1) is ShaderMaterial and _any_interior((mi0.get_surface_override_material(1) as ShaderMaterial).shader.code))
 	check(interior_kept, "switch off: the built interior keeps its own material")
 
 	OS.set_environment("VS_WOUNDS_V2", "1")
@@ -556,7 +556,7 @@ func _run() -> void:
 						var m: Mesh = (mi as MeshInstance3D).mesh
 						for j in (m.get_surface_count() if m != null else 0):
 							var sm = m.surface_get_material(j)
-							if sm is ShaderMaterial and (sm as ShaderMaterial).shader.code == SH.INTERIOR and float(sm.get_shader_parameter("fx_wreck")) == 1.0:
+							if sm is ShaderMaterial and _any_interior((sm as ShaderMaterial).shader.code) and float(sm.get_shader_parameter("fx_wreck")) == 1.0:
 								found += 1
 								var stamp := float(sm.get_shader_parameter("fx_wreck_t0"))
 								timed = timed and stamp >= death_request - 0.06 and stamp <= fx.now + 0.06
@@ -600,7 +600,7 @@ func _run() -> void:
 					var m: Mesh = (mi as MeshInstance3D).mesh
 					for j in (m.get_surface_count() if m != null else 0):
 						var sm = m.surface_get_material(j)
-						if sm is ShaderMaterial and (sm as ShaderMaterial).shader.code == SH.INTERIOR and float(sm.get_shader_parameter("fx_wreck")) == 1.0:
+						if sm is ShaderMaterial and _any_interior((sm as ShaderMaterial).shader.code) and float(sm.get_shader_parameter("fx_wreck")) == 1.0:
 							t0s.append(float(sm.get_shader_parameter("fx_wreck_t0")))
 		if not t0s.is_empty(): break
 	check(pre_built and not t0s.is_empty() and t0s.all(func(v: float) -> bool: return v >= t_death - 0.11), "a death with meshes built ahead settles its wreck look from the death (built ahead %s, death %.2f, starts %s)" % [pre_built, t_death, str(t0s.slice(0, 4))])
@@ -609,7 +609,7 @@ func _run() -> void:
 	src.set_meta("fx_authored_interior", true)
 	for faction in ["ithar", "chorus"]:
 		var wm = fx.wreck_interior(src, faction, 24.0)
-		check(wm is ShaderMaterial and (wm as ShaderMaterial).shader.code == SH.INTERIOR and float((wm as ShaderMaterial).get_shader_parameter("fx_wreck")) == 1.0, "%s: the wreck keeps the faction interior shader" % faction)
+		check(wm is ShaderMaterial and _any_interior((wm as ShaderMaterial).shader.code) and float((wm as ShaderMaterial).get_shader_parameter("fx_wreck")) == 1.0, "%s: the wreck keeps the faction interior shader" % faction)
 		if faction == "chorus" and wm is ShaderMaterial:
 			# Headless does not render fragments. Check the final outputs of the actual wreck shader, not the ORM inputs.
 			var finish := RegEx.create_from_string("if \\(wound_v2 == 3\\) \\{\\s*ROUGHNESS = role == 1 \\? ([0-9.]+) : ([0-9.]+);\\s*METALLIC = ([0-9.]+);")
@@ -775,7 +775,7 @@ func _review_fixes() -> void:
 	tmpn.free()
 	var kept := 0
 	for key in fx._damage_templates:
-		if str(key).begins_with("interior_v2_") and (fx._damage_templates[key] as ShaderMaterial).shader.code == SH.INTERIOR:
+		if str(key).begins_with("interior_v2_") and _any_interior((fx._damage_templates[key] as ShaderMaterial).shader.code):
 			kept += 1
 	check(kept >= 1, "the warm-up keeps its interior material, so the interior shader is not made again late (%d kept)" % kept)
 	check(tried > 0 and opened == tried, "H5: midship cutouts on the real hull open into the ship, not chip (%d of %d)" % [opened, tried])
@@ -797,3 +797,12 @@ func _retired_looks() -> void:
 	check(dc.contains("else if (fx_v2 == 0 || fx_v2 == 2) {\n\t\tif (plate_on) {")
 		and dc.contains("section_light(interior_light, ember,"), "retired: backface embers take the interior light on steel only")
 	check(not DEATH.SLAG.contains("vec3(0.025, 0.005, 0.013)"), "retired: SLAG has no magenta organic face")
+
+
+# Issue 2966 r7: a wreck room uses the INTERIOR source with its back-face depth line (fx_hull.gd interior_code).
+func _interior_codes() -> Array:
+	return [SH.INTERIOR, HULL.interior_code(true)]
+
+
+func _any_interior(code: String) -> bool:
+	return code in _interior_codes()

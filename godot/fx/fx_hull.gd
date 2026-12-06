@@ -724,6 +724,11 @@ static func interior_orm(m: BaseMaterial3D) -> Texture2D:
 # R416 5.3 (issue 1741, Wounds V2): the shared interior shader (fx_shaders INTERIOR) for one authored inside surface,
 # with the source's own colour and glow kept underneath. It keeps the source as fx_hull_source, so interior_material()
 # still knows it for an inside surface. wreck 1: a dead hull's piece (every surface open, settled into the wreck look).
+# Issue 2966 r7: the INTERIOR source for a live room, or for a wreck room with the back-face depth line.
+static func interior_code(wreck_room: bool) -> String:
+	return SHD.INTERIOR.replace(SHD.WRECK_BACK_MARK, SHD.WRECK_BACK_LINES) if wreck_room else SHD.INTERIOR
+
+
 static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dictionary, wv: Dictionary, L: float, wreck := 0.0) -> ShaderMaterial:
 	# Issue 2966 r7 (Neon look r6, FIX FIRST 2): the death power-down hands the wreck fx.dark_interior's copy (emission
 	# off), so the lamp lenses never bound base_em_tex or fixture_floor. Read the lit source; the shader does the dimming.
@@ -732,7 +737,10 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 	if src != null and src.has_meta("fx_hull_source"):
 		src = src.get_meta("fx_hull_source")
 	var m := ShaderMaterial.new()
-	m.shader = shared_shader(SHD.INTERIOR, "interior v2")
+	# Issue 2966 r7 (Artoo on PR 3028): only a wreck room (wreck > 0, or a wreck piece with no mouths) pushes its back
+	# faces behind in depth; a live breach room keeps early depth (no DEPTH write in its shader).
+	var wreck_room := wreck > 0.0 or int(mouths.get("count", 0)) < 0
+	m.shader = shared_shader(interior_code(wreck_room), "interior v2 wreck" if wreck_room else "interior v2")
 	var rl := interior_role(src)
 	m.set_shader_parameter("role", int(rl[0]))
 	m.set_shader_parameter("trusted", bool(rl[1]))
