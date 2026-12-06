@@ -384,6 +384,11 @@ uniform bool fleet_reflections = false;
 // a tight warm sun lobe for a real specular highlight on metal plates, a cool bounce band low on the far side (the
 // nebula and planet light), and dark-space troughs straight up and straight down so curved armor keeps deep contrast.
 uniform bool fleet_reflections_v2 = false;
+// Issue 3020 r2: a cool radiance floor on the side turned away from the sun (LOOK.shade_spec_floor, zero when V2 is off).
+// Metal has almost no diffuse, so the flat ambient cannot lift a shadowed nozzle or plate; this lifts it through its
+// specular reflection instead. It fades out in the dark troughs straight up and down only by half, so the turned-away
+// side never reflects pure black.
+uniform vec3 fleet_shade_floor = vec3(0.0);
 
 vec3 fleet_reflection_gradient(vec3 direction, vec3 sun_direction) {
 	float sun_side = dot(direction, sun_direction);
@@ -396,6 +401,7 @@ vec3 fleet_reflection_gradient(vec3 direction, vec3 sun_direction) {
 		float fr_band = exp(-fr_bd * fr_bd) * (1.0 - smoothstep(-0.6, 0.2, sun_side));   // and smoothstep edges in order
 		float fr_trough = smoothstep(0.55, 0.95, abs(direction.y));
 		c = c * (1.0 - 0.75 * fr_trough) + vec3(0.86, 0.83, 0.78) * fr_lobe + vec3(0.045, 0.07, 0.11) * fr_band;
+		c += fleet_shade_floor * smoothstep(0.1, -0.5, sun_side) * (1.0 - 0.5 * fr_trough);
 	}
 	return c;
 }

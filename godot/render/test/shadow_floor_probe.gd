@@ -9,9 +9,14 @@ extends SceneTree
 #     --rendering-driver vulkan --resolution 1280x720 --script res://render/test/shadow_floor_probe.gd -- OUT_DIR
 
 const LOOK := preload("res://render/look.gd")
-const BEFORE := {"ambient": 0.00362, "fill": 0.00681, "shadow_blur": 1.0}
+const BEFORE := {"ambient": 0.00362, "fill": 0.00681, "shadow_blur": 1.0, "normal_bias": 0.22, "bias": 0.06,
+	"ssao": [1.6, 0.5], "shade_spec": [0.0, 0.0, 0.0]}
+# issue 3020 r2: run 1's numbers, the row run 2 is judged against
+const RUN1 := {"normal_bias": 0.22, "bias": 0.06, "ssao": [1.6, 0.5], "shade_spec": [0.0, 0.0, 0.0]}
+const SKY := preload("res://world/world_sky.gd")
 # about the battle camera 26 pitch: view 0 from the sunlit quarter, view 1 from the shadow quarter
-const VIEWS := [Vector3(4, 13, 20), Vector3(-10, 13, -14)]
+const VIEWS := [Vector3(4, 13, 20), Vector3(-10, 13, -14), Vector3(6.2, 2.4, 7.0)]
+const AIMS := [Vector3(0, 0, 2), Vector3(0, 0, 2), Vector3(7.0, 0, 2.2)]   # view 2 (run 2): into the Corsair nozzle bell
 
 var out := "user://shadow_floor_probe"
 var key: DirectionalLight3D
@@ -19,6 +24,7 @@ var fill: DirectionalLight3D
 var env: Environment
 var parts: Array = []   # [name, [MeshInstance3D...], [Material...]]
 var cam: Camera3D
+var sky_mat: ShaderMaterial
 
 
 func _init() -> void:
@@ -64,8 +70,23 @@ func _build() -> void:
 	get_root().add_child(stage)
 	var we := WorldEnvironment.new()
 	env = Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.0, 0.0, 0.0)
+	# issue 3020 r2: the game's sky reflections (the 1679/1777 lobes plus the run 2 shade floor) over a black panorama,
+	# so shadowed metal sees the same specular the battle gives it
+	sky_mat = ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = SKY.PANORAMA_SKY
+	sky_mat.shader = sh
+	var black := Image.create(8, 4, false, Image.FORMAT_RGB8)
+	sky_mat.set_shader_parameter("pano", ImageTexture.create_from_image(black))
+	sky_mat.set_shader_parameter("fleet_reflections", true)
+	sky_mat.set_shader_parameter("fleet_reflections_v2", true)
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	sky.radiance_size = Sky.RADIANCE_SIZE_256
+	sky.process_mode = Sky.PROCESS_MODE_REALTIME
+	env.sky = sky
+	env.background_mode = Environment.BG_SKY
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	we.environment = env
 	stage.add_child(we)
 	key = DirectionalLight3D.new()
@@ -97,6 +118,24 @@ func _build() -> void:
 	for i in 4:
 		_box(c[3], Vector3(0.55, 2, 3.0), Vector3(-1.72 + i * 1.147, 0, 0), c[2], c[1])
 	_box(c[3], Vector3(4, 0.4, 3.0), Vector3(0, -0.8, 0), c[2], c[1])
+	# issue 3020 r2: an engine bell (open cone) out of the stern, the C14s_23 middle nozzle that stayed 24 percent black
+	var bell := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.45
+	cyl.bottom_radius = 0.85
+	cyl.height = 1.4
+	cyl.cap_top = false
+	cyl.cap_bottom = false
+	cyl.radial_segments = 48
+	bell.mesh = cyl
+	bell.rotation = Vector3(-PI / 2, 0, 0)
+	bell.position = Vector3(0, 0.0, 2.2)
+	var nb := _part("C14s nozzle bell (inside)", Vector3(7.0, 0, 0), "corsair", Color(0.30, 0.28, 0.27), 0.85, 0.45)
+	if nb[2] is BaseMaterial3D:
+		(nb[2] as BaseMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED   # the inside of the open cone faces away
+	bell.material_override = nb[2]
+	nb[3].add_child(bell)
+	nb[1].append(bell)
 	# Glasswright pearl: a capsule lying along x, half of it turned away from the key
 	var g := _part("I15 Glasswright pearl", Vector3(0.5, 0.2, 5.5), "ithar", Color(0.88, 0.88, 0.9), 0.3, 0.35)
 	var gm := MeshInstance3D.new()
@@ -118,6 +157,8 @@ func _build() -> void:
 func _light(tune: Dictionary) -> void:
 	LOOK.tune = {"v2": tune}
 	LOOK.apply(env, key, fill, {"quality": "max", "rim": false})
+	sky_mat.set_shader_parameter("sun_dir", LOOK.sun_direction())
+	sky_mat.set_shader_parameter("fleet_shade_floor", LOOK.shade_spec_floor())
 	LOOK.tune = {}
 
 
@@ -183,13 +224,13 @@ func _run() -> void:
 	_build()
 	var mask: Image
 	var report := "SHADOW FLOOR PROBE (issue 3020, cloud direction check, lavapipe Forward+)\n"
-	var rows := [["before", BEFORE], ["after", {}]]
+	var rows := [["before", BEFORE], ["run1", RUN1], ["after", {}]]
 	# extra candidates for tuning: VS_PROBE_ROWS='[["name", {"ambient": 0.03, "fill": 0.035}], ...]'
 	var extra = JSON.parse_string(OS.get_environment("VS_PROBE_ROWS"))
 	if extra is Array:
 		rows.append_array(extra)
 	for view in VIEWS.size():
-		cam.look_at_from_position(VIEWS[view], Vector3(0, 0, 2), Vector3.UP)
+		cam.look_at_from_position(VIEWS[view], AIMS[view], Vector3.UP)
 		_light({})
 		_mask(true)
 		mask = await _grab()
@@ -199,8 +240,9 @@ func _run() -> void:
 			_light(row[1])
 			var img := await _grab()
 			preload("res://tools/picture_provenance.gd").save_png(img, out.path_join("%s_v%d.png" % [row[0], view]), preload("res://tools/picture_provenance.gd").capture_stage())
-			report += "%s view %d: ambient %.4f fill %.4f key %.2f blur %.2f\n" % [row[0], view, env.ambient_light_energy,
-				fill.light_energy, key.light_energy, key.shadow_blur]
+			report += "%s view %d: ambient %.4f fill %.4f key %.2f blur %.2f nbias %.2f ssao %.2f/%.2f shade %s\n" % [row[0],
+				view, env.ambient_light_energy, fill.light_energy, key.light_energy, key.shadow_blur, key.shadow_normal_bias,
+				env.ssao_intensity, env.ssao_detail, str(sky_mat.get_shader_parameter("fleet_shade_floor"))]
 			report += _stats(img, mask, "%s v%d" % [row[0], view])
 	print(report)
 	var f := FileAccess.open(out.path_join("stats.txt"), FileAccess.WRITE)

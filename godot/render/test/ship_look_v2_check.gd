@@ -3,8 +3,8 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # Issue 1777 (Ship Exteriors V2, RULEBOOK 3.14 law 6; the global cohesion standard's exterior gate, section 6.2 item 2):
 #   1. Off (the default today): the hull material, the key light, the ambient and the rim light are exactly as before.
 #   2. On: the space reflections and per-faction ao_light_affect are on (graduating #1679), key.shadow_normal_bias <= 0.5,
-#      the ambient is lower but keeps a shadow floor (issue 3020), the rim light's specular is tamed, and the hot accents
-#      gain glow.
+#      the ambient is lower but keeps a shadow floor (issue 3020; run 2 adds a cool specular floor for metal, eases SSAO
+#      and blends the shadow cascades), the rim light's specular is tamed, and the hot accents gain glow.
 #   3. On: all six faction micro-detail maps load (normal map plus grain), import with mipmaps (normal maps as normal
 #      maps), tile with no seam, and every faction's hull material carries its own pair on object-space triplanar UVs.
 #   4. On: a damaged hull keeps the layer (fx_hull.gd damage material), and the fitted grain size follows the hull scale.
@@ -118,6 +118,9 @@ func _run() -> void:
 	check(not m0.detail_enabled and not m0.has_meta("look_detail"), "off: no detail layer")
 	check(is_equal_approx(m0.emission_energy_multiplier, 4.0 * float(LOOK.READ["voidsworn"]["emit"])), "off: glow unchanged")
 	check(LOOK.fleet_lighting_enabled() == (OS.get_environment("VS_FLEET_LIGHTING") != "0"), "off: fleet lighting follows its own option (on by default, R433)")
+	check(LOOK.shade_spec_floor() == Vector3.ZERO and is_equal_approx((off[1] as Environment).ssao_intensity, 1.6)
+		and not (off[2] as DirectionalLight3D).directional_shadow_blend_splits,
+		"off: no specular shade floor, SSAO and shadow splits as before (issue 3020 r2)")
 	(off[0] as Node).queue_free()
 
 	# 2. on: lights
@@ -136,6 +139,14 @@ func _run() -> void:
 		% [amb, fill.light_energy, key.light_energy])
 	check(fill.basis.z.dot(key.basis.z) < -0.8, "on: the fill lights the key's shadow side")
 	check(key.shadow_blur > 1.0, "on: the key's shadow edge is softened on broad hulls (blur %.2f)" % key.shadow_blur)
+	# issue 3020 r2: shadowed metal gets a cool specular floor from the sky reflections (metal takes almost no diffuse
+	# ambient), SSAO eases off the baked AO in deep recesses, and cascade edges blend
+	var ssf := LOOK.shade_spec_floor()
+	check(ssf.x > 0.0 and ssf.z > ssf.x and ssf.z < 0.3, "on: a cool, low specular shade floor (%s)" % str(ssf))
+	var env_on := on[1] as Environment
+	check(env_on.ssao_intensity < 1.6 and env_on.ssao_detail < 0.5,
+		"on: SSAO eased in recesses (intensity %.2f, detail %.2f)" % [env_on.ssao_intensity, env_on.ssao_detail])
+	check(key.directional_shadow_blend_splits, "on: the key's cascades blend at their edges")
 	check(key.basis.z.is_equal_approx(LOOK.sun_direction()) and key.basis.z.y < 0.5,
 		"on: key and sky reflection lobe share the grazing sun")
 	check(LOOK.sky_sun_direction().is_equal_approx(-LOOK.KEY_DIR.normalized())

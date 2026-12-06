@@ -122,8 +122,17 @@ static func ship_look_v2_enabled() -> bool:
 #                 still darken it in the recesses, so they stay darker than the faces around them. Probe:
 #                 render/test/shadow_floor_probe.gd (docs/shots/issue-3020/README.md has its numbers).
 #   shadow_blur   the key's shadow filter radius (Godot default 1.0): softens the jagged grazing terminator on broad hulls
-#   normal_bias   the key light's shadow normal bias (was 2.0, which floated every turret and rib shadow off its deck)
+#   normal_bias   the key light's shadow normal bias (was 2.0, which floated every turret and rib shadow off its deck;
+#                 R545's 0.22 left a sawtooth terminator on O1_37's sunlit ridge under the grazing key, so run 2 of issue
+#                 3020 takes 0.4: still a fifth of the old value, so contact shadows stay on the decks)
 #   bias          the key light's depth bias, raised a little with the lower normal bias to keep acne off the plated hulls
+#   ssao          issue 3020 r2: SSAO stacked on the baked AO (and the per-faction ao_light_affect) multiplied deep
+#                 recesses (the Corsair nozzle cone, O1_37's overhangs and bays) to #000000; intensity 1.6 drops to 1.0,
+#                 and the detail pass (Godot's default 0.5) to 0.2, which drew the wormy mottling on the station's
+#                 shadowed rock once the floor lifted. The baked AO still carries the recess depth.
+#   shade_spec    issue 3020 r2: metal has almost no diffuse (albedo x (1 - metallic)), so the flat ambient floor of run 1
+#                 left shadowed metal (the Corsair nozzle: 24 percent #000000) black. This cool radiance on the turned-away
+#                 side of the sky reflections lifts shadowed metal through its specular, and leaves the lit side alone.
 #   rim_spec      the rim light's specular (was 8.0: the wet white streaks on beveled decks, S8, S9, S10)
 #   emit          per faction, multiplies the baked hull glow on top of READ emit, so the hot accents (Sunward ember spires,
 #                 engine bells, core slits, Directorate bays, Eclipse corona) clear the 0.8 glow threshold; Glasswrights
@@ -133,7 +142,10 @@ static func ship_look_v2_enabled() -> bool:
 #                 triplanar UVs so every hull gets the same grain size whatever its atlas; tiles is grain tiles per game unit
 const V2 := {
 	"key": 6.9, "key_spec": 0.28, "ambient": 0.04, "fill": 0.032,
-	"normal_bias": 0.22, "bias": 0.06, "shadow_blur": 1.6, "rim_spec": 2.2,
+	"normal_bias": 0.4, "bias": 0.08, "shadow_blur": 1.6, "rim_spec": 2.2,
+	# issue 3020 r2: [SSAO intensity, SSAO detail] (legacy 1.6 and Godot's 0.5) and the cool specular floor (linear sky
+	# radiance on the side turned away from the sun, world_sky.gd fleet_shade_floor)
+	"ssao": [1.0, 0.2], "shade_spec": [0.10, 0.13, 0.17],
 	"rim_energy": 0.32, "rim_soft_energy": 0.75,
 	# R545: neutral runtime gains, including on authored atlases. No colour or texture change.
 	# [diffuse lift, material rim gain, specular gain, direct-light AO floor]
@@ -171,6 +183,15 @@ const V2 := {
 		"deathless": {"coat": 0.25, "coat_rough": 0.2},
 	},
 }
+
+
+# Issue 3020 r2: the cool specular floor the sky reflections add on the side turned away from the sun (zero when V2 is
+# off, so the legacy look is unchanged).
+static func shade_spec_floor() -> Vector3:
+	if not ship_look_v2_enabled():
+		return Vector3.ZERO
+	var c: Array = v2_of("shade_spec")
+	return Vector3(float(c[0]), float(c[1]), float(c[2]))
 
 
 static func shadow_reach(cam_r: float, board_far: float) -> float:
@@ -462,7 +483,8 @@ static func apply(env: Environment, key: DirectionalLight3D, fill: DirectionalLi
 	env.ssil_enabled = q == "max" and perf_old("ssil")
 	if q == "max":
 		env.ssao_radius = 1.2
-		env.ssao_intensity = 1.6
+		env.ssao_intensity = float((v2_of("ssao") as Array)[0]) if v2 else 1.6
+		env.ssao_detail = float((v2_of("ssao") as Array)[1]) if v2 else 0.5
 		env.ssr_enabled = false
 		env.sdfgi_enabled = false
 	if key != null:
@@ -482,6 +504,8 @@ static func apply(env: Environment, key: DirectionalLight3D, fill: DirectionalLi
 		var low := q == "low"
 		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW if low else RenderingServer.SHADOW_QUALITY_SOFT_HIGH)
 		key.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if low else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		# issue 3020 r2: blend across cascade edges, so a broad hull crossing a split keeps one shadow edge, not two
+		key.directional_shadow_blend_splits = v2
 	if fill != null:
 		fill.transform = Transform3D(Basis.looking_at(FILL_DIR.normalized(), Vector3.UP), Vector3.ZERO)
 		fill.light_color = FILL_COL
