@@ -158,13 +158,35 @@ static func _orient(cv: PackedVector3Array, ci: PackedInt32Array) -> float:
 
 
 # A shot from far outside along `dir` (pointing in) aimed at hull corner p: the first thing it meets is the cage, ahead
-# of p. Returns the gap between that cage hit and p along the shot (negative or INF when the cage is missed or behind p).
-static func _shot_gap(p: Vector3, dir: Vector3, cage: TriangleMesh, far: float) -> float:
+# of p. Returns the gap between that cage hit and p along the shot (negative or -INF when the cage is missed or behind
+# p). Its own brute-force ray test over every cage triangle, with a small edge tolerance, so a shot through a seam or a
+# vertex still counts as a hit (TriangleMesh.intersect_ray can slip between two triangles on an exact edge).
+static func _shot_gap(p: Vector3, dir: Vector3, cv: PackedVector3Array, ci: PackedInt32Array, far: float) -> float:
 	var o := p - dir * far
-	var h := cage.intersect_ray(o, dir)
-	if h.is_empty():
+	var best := INF
+	for t in range(0, ci.size(), 3):
+		var a := cv[ci[t]]
+		var e1 := cv[ci[t + 1]] - a
+		var e2 := cv[ci[t + 2]] - a
+		var pv := dir.cross(e2)
+		var det := e1.dot(pv)
+		if absf(det) < 1e-20:
+			continue
+		var inv := 1.0 / det
+		var tv := o - a
+		var u := tv.dot(pv) * inv
+		if u < -1e-6 or u > 1.0 + 1e-6:
+			continue
+		var qv := tv.cross(e1)
+		var w := dir.dot(qv) * inv
+		if w < -1e-6 or u + w > 1.0 + 1e-6:
+			continue
+		var d := e2.dot(qv) * inv
+		if d > 0.0 and d < best:
+			best = d
+	if best == INF:
 		return -INF
-	return (p - (h["position"] as Vector3)).dot(dir)
+	return far - best
 
 
 # Angles (degrees) between the normals of faces that share an edge.
@@ -256,7 +278,7 @@ func _measure(label: String, faces: PackedVector3Array, every := 1, names := Pac
 				var sd := _side(faces[i], verts, ci, orient)
 				var part := names[i / 3] if i / 3 < names.size() else "hull"
 				var dir := (faces[i] - (sd["q"] as Vector3)).normalized()
-				var gap := _shot_gap(faces[i], dir, tm, far)
+				var gap := _shot_gap(faces[i], dir, verts, ci, far)
 				gaps.append(gap)
 				if sd["outside"]:
 					r["outside"] += 1
@@ -269,7 +291,8 @@ func _measure(label: String, faces: PackedVector3Array, every := 1, names := Pac
 					for z in [-1, 0, 1]:
 						if x == 0 and y == 0 and z == 0:
 							continue
-						var d := Vector3(x, y, z).normalized()
+						# skewed off the axes, so no shot runs exactly along a grid line of the cage
+						var d := (Vector3(x, y, z) + Vector3(0.013, 0.007, 0.011)).normalized()
 						var bi := 0
 						var bd := -INF
 						for k in range(0, faces.size(), every):
@@ -277,13 +300,19 @@ func _measure(label: String, faces: PackedVector3Array, every := 1, names := Pac
 							if v > bd:
 								bd = v
 								bi = k
-						gaps.append(_shot_gap(faces[bi], -d, tm, far))
+						var sg := _shot_gap(faces[bi], -d, verts, ci, far)
+						gaps.append(sg)
+						if sg < span * 0.1:
+							print("    %s shot from side (%d, %d, %d) at corner %s (%s): the cage is met %.3f of the cross span ahead of it" % [
+								label, x, y, z, faces[bi], names[bi / 3] if bi / 3 < names.size() else "hull", sg / span])
 			r["shot_min"] = _pct(gaps, 0.0) / span
+			r["folds"] = CAGE.folded(verts, ci).size()
 			r["shots"] = gaps.size()
 		row[tag] = r
 		print("  %s %-6s: clearance min %.3f p5 %.3f median %.3f max %.3f of the cross span (%.2f); hull corners outside %d (parity strays %d); face angles median %.1f p99 %.1f p99.9 %.1f max %.1f deg; %d verts; bake %d ms" % [
 			label, tag, r.min, r.p5, r.median, r.max, span, r.outside, r.strays, r.angle_median, r.angle_p99, r.angle_p999, r.angle_max, r.verts, ms])
 		if r.has("shot_min"):
+			print("  %s cage: %d vertices on face pairs bent past %d deg (folds)" % [label, r.folds, int(CAGE.FOLD_DEG)])
 			print("  %s cage: %d shots (26 sides at the most exposed corners, plus each stray) all meet the cage first; the closest is %.3f of the cross span ahead of the hull" % [label, r.shots, r.shot_min])
 	return row
 
@@ -383,6 +412,18 @@ func _run() -> void:
 		_check(c["min"] > f["max"] * 0.9, "the cage stands further out than the old fitted shell (cage min %.3f, fitted max %.3f)" % [c["min"], f["max"]])
 		_check(c["angle_p99"] < f["angle_p99"], "the cage is smoother than the fitted shell (p99 face angle %.1f vs %.1f deg)" % [c["angle_p99"], f["angle_p99"]])
 		_check(c["angle_p999"] < 30.0, "no crease on the cage (99.9th percentile face angle %.1f deg)" % c["angle_p999"])
+		_check(c["folds"] == 0, "the cage never folds over itself (%d vertices on face pairs past %d deg)" % [c["folds"], int(CAGE.FOLD_DEG)])
+	# Issue 3061 run 1 (PC): the baked I15_11 cage folded 171 deg where two hull parts meet across a slot. A hull with a
+	# slot between two blocks and a row of thin fins folded the same way before the unfold pass.
+	var slot := _box_faces(Vector3(-5, 0, 0), Vector3(8, 4, 4))
+	slot.append_array(_box_faces(Vector3(6, 0, 0), Vector3(8, 4, 4)))
+	for k in 6:
+		slot.append_array(_box_faces(Vector3(-8 + k * 3.0, 2.5, 0), Vector3(0.2, 2.5, 3)))
+	var srow := _measure("slot+fins", slot)
+	if srow.has("cage"):
+		var c: Dictionary = srow["cage"]
+		_check(c["folds"] == 0, "slot+fins: the cage never folds over itself (%d vertices on face pairs past %d deg; max face angle %.1f)" % [c["folds"], int(CAGE.FOLD_DEG), c["angle_max"]])
+		_check(c["outside"] == 0 and c["shot_min"] >= 0.1, "slot+fins: nothing outside, and every shot meets the cage first (%d outside, closest %.3f)" % [c["outside"], c["shot_min"]])
 	for path in glbs:
 		var names := PackedStringArray()
 		var gf := _glb_faces(path, names)
@@ -397,6 +438,7 @@ func _run() -> void:
 			_check(c["outside"] == 0, "%s: no hull corner lies outside the cage (%d parity strays, each settled as inside; fitted shell %d strays)" % [r["label"], c["strays"], (r["fitted"] as Dictionary).get("strays", -1)])
 			_check(c["shot_min"] >= 0.10, "%s: a shot from each side meets the cage before the hull's most exposed corner, and before every stray (closest %.3f of the cross span)" % [r["label"], c["shot_min"]])
 			_check(c["min"] >= 0.12, "%s: the cage clears every hull face (min %.3f of the cross span)" % [r["label"], c["min"]])
+			_check(c["folds"] == 0, "%s: the cage never folds over itself (%d vertices on face pairs past %d deg; max face angle %.1f)" % [r["label"], c["folds"], int(CAGE.FOLD_DEG), c["angle_max"]])
 
 	# 2 to 4. Runtime on box ships of the four shielded factions.
 	print("2-4. runtime")

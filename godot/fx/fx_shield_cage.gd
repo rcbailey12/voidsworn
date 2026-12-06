@@ -59,7 +59,8 @@ static func low_quality(fx = null) -> bool:
 static func shape_tag(cage := true) -> String:
 	if not cage:
 		return ""
-	return "cage:c%.3f:g%.1f:b%d:s%d:%.2f:%.2f:f%.2f" % [CLEARANCE, CELLS_PER_GAP, BLUR_PASSES, SMOOTH_PASSES, TAUBIN_LAMBDA, TAUBIN_MU, FLOOR]
+	return "cage:c%.3f:g%.1f:b%d:s%d:%.2f:%.2f:f%.2f:u%d:%d" % [CLEARANCE, CELLS_PER_GAP, BLUR_PASSES, SMOOTH_PASSES, TAUBIN_LAMBDA,
+		TAUBIN_MU, FLOOR, int(FOLD_DEG), UNFOLD_ROUNDS]
 
 
 static func material(fx) -> ShaderMaterial:
@@ -170,9 +171,7 @@ static func push_out(vertices: PackedVector3Array, raw: PackedFloat32Array, size
 	return moved
 
 
-# Shrink-free Taubin smoothing of the meshed cage, in place.
-static func smooth_mesh(vertices: PackedVector3Array, indices: PackedInt32Array) -> PackedVector3Array:
-	var n := vertices.size()
+static func _links(n: int, indices: PackedInt32Array) -> Array[PackedInt32Array]:
 	var links: Array[PackedInt32Array] = []
 	links.resize(n)
 	for t in range(0, indices.size(), 3):
@@ -183,6 +182,13 @@ static func smooth_mesh(vertices: PackedVector3Array, indices: PackedInt32Array)
 				links[a].append(b)
 			if not links[b].has(a):
 				links[b].append(a)
+	return links
+
+
+# Shrink-free Taubin smoothing of the meshed cage, then unfold (below).
+static func smooth_mesh(vertices: PackedVector3Array, indices: PackedInt32Array) -> PackedVector3Array:
+	var n := vertices.size()
+	var links := _links(n, indices)
 	var v := vertices
 	for k in SMOOTH_PASSES * 2:
 		var f := TAUBIN_LAMBDA if k % 2 == 0 else TAUBIN_MU
@@ -199,6 +205,65 @@ static func smooth_mesh(vertices: PackedVector3Array, indices: PackedInt32Array)
 			mean /= float(l.size())
 			next[i] = v[i] + (mean - v[i]) * f
 		v = next
+	return unfold(v, indices, links)
+
+
+# Taubin's inflating step can fold the cage over itself where two hull parts meet across a slot (between fins, a deck
+# gap): the field's crease there is sharp, and neighbours overshoot past each other (171 deg on the PC's I15_11, issue
+# 3061 run 1). A fold draws as a dark or bright speck under cull_back. Every vertex of a face pair bent past FOLD_DEG,
+# and its ring, gets plain Laplacian steps (which never fold) until no pair is bent that far, at most UNFOLD_ROUNDS.
+const FOLD_DEG := 100.0
+const UNFOLD_ROUNDS := 8
+
+
+static func folded(v: PackedVector3Array, indices: PackedInt32Array) -> PackedInt32Array:
+	var normals := PackedVector3Array()
+	normals.resize(indices.size() / 3)
+	for t in range(0, indices.size(), 3):
+		var nn := (v[indices[t + 2]] - v[indices[t]]).cross(v[indices[t + 1]] - v[indices[t]])
+		normals[t / 3] = nn.normalized() if nn.length_squared() > 1e-24 else Vector3.ZERO
+	var limit := cos(deg_to_rad(FOLD_DEG))
+	var edges := {}
+	var bad := {}
+	for t in range(0, indices.size(), 3):
+		for e in 3:
+			var a := indices[t + e]
+			var b := indices[t + (e + 1) % 3]
+			var key := Vector2i(mini(a, b), maxi(a, b))
+			var other = edges.get(key)
+			if other == null:
+				edges[key] = t / 3
+				continue
+			var na := normals[t / 3]
+			var nb := normals[int(other)]
+			if na != Vector3.ZERO and nb != Vector3.ZERO and na.dot(nb) < limit:
+				for k in 3:
+					bad[indices[t + k]] = true
+					bad[indices[int(other) * 3 + k]] = true
+	return PackedInt32Array(bad.keys())
+
+
+static func unfold(v: PackedVector3Array, indices: PackedInt32Array, links: Array[PackedInt32Array]) -> PackedVector3Array:
+	for _round in UNFOLD_ROUNDS:
+		var bad := folded(v, indices)
+		if bad.is_empty():
+			break
+		var region := {}
+		for i in bad:
+			region[i] = true
+			for j in links[i]:
+				region[j] = true
+		for _k in 2:
+			var next := v.duplicate()
+			for i in region:
+				var l := links[i]
+				if l.is_empty():
+					continue
+				var mean := Vector3.ZERO
+				for j in l:
+					mean += v[j]
+				next[i] = v[i] + (mean / float(l.size()) - v[i]) * 0.5
+			v = next
 	return v
 
 
