@@ -648,10 +648,11 @@ static func spawn_debris(fx, pos: Vector3, vel: Vector3, count: int, size: float
 
 
 static func _spawn_ship_debris(fx, s, pos: Vector3, vel: Vector3, count: int, size: float, damp: float, no_cut := false, frame = null) -> void:
-	# The pilots throw their own cut skin and painted scrap. Keep a single real
-	# shard when the cut never arrived, not an extra cloud of flat pigment.
+	# The pilots throw their own cut skin and painted scrap. Issue 3064 run 2 (Neon look r1): the real Sunward tear and
+	# Glasswright shard deaths also throw a few Jolt plates in the hull's own finish (they threw none, so the slice ships
+	# showed no change); capped so the authored scrap and the real cut stay the main read.
 	var key := PILOT.death_key(s)
-	if not no_cut and (_glass_shard_death(s) or _sunward_tear(s)): return
+	if not no_cut and (_glass_shard_death(s) or _sunward_tear(s)): count = mini(count, PILOT_PLATES)
 	var shared := _debris_spec(s)
 	var spec := shared.duplicate()
 	var pose: Transform3D = frame if frame is Transform3D else s.xf()
@@ -670,6 +671,9 @@ static func _spawn_ship_debris(fx, s, pos: Vector3, vel: Vector3, count: int, si
 			return
 		spec = spec.merged({"surface_origin": true})
 	spawn_debris(fx, pos, vel, count, size, damp, spec)
+
+
+const PILOT_PLATES := 3   # most Jolt plates one pilot-death throw adds beside the authored scrap (issue 3064 run 2)
 
 
 static func _spawn_pilot_fallback(fx, s, p: Vector3, v: Vector3, size: float, damp: float, frame = null, piece := {}) -> void:

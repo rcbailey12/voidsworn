@@ -4,6 +4,7 @@ extends SceneTree
 # paint outside, interior roles on the inner face and torn wall. Not the PC look: no real hull, sky or battle lights.
 #   VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver vulkan \
 #     --resolution 1200x640 --path godot --script <abs path>/plate_shot.gd -- <out.png> <faction> <preview code> [age s]
+#     [inside preview code]  (run 2: the stand-in also wears the faction micro-detail and a stand-in authored inside)
 
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
@@ -55,6 +56,19 @@ func _setup() -> void:
 	paint.albedo_texture = ImageTexture.create_from_image(img)
 	paint.roughness = 0.6
 	paint.metallic = 0.5
+	# Run 2: the faction micro-detail layer the live hull wears (render/look.gd), at its object-space tiling.
+	RL._detail_layer(paint, faction)
+	# Run 2: a stand-in authored inside (the Interior Kit liner role), another preview as its trim map.
+	var inner_arg: String = args[4] if args.size() > 4 else code
+	var inner_img := Image.load_from_file(inner_arg if inner_arg.begins_with("/") else
+		ProjectSettings.globalize_path("res://assets/ships/previews/%s.jpg" % inner_arg))
+	var inside := StandardMaterial3D.new()
+	inside.albedo_texture = ImageTexture.create_from_image(inner_img)
+	inside.albedo_color = Color(0.55, 0.55, 0.58)
+	inside.roughness = 0.8
+	inside.metallic = 0.3
+	inside.set_meta("fx_authored_interior", true)
+	inside.set_meta("interior_role", "glass" if faction == "ithar" else "wall")
 	var holder := Node3D.new()
 	world.add_child(holder)
 	holder.position = Vector3(0, 0, -400)
@@ -64,6 +78,10 @@ func _setup() -> void:
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
 	mesh.surface_set_material(0, paint)
+	var room := BoxMesh.new()
+	room.size = Vector3(18, 2.5, 4)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, room.get_mesh_arrays())
+	mesh.surface_set_material(1, inside)
 	mi.mesh = mesh
 	holder.add_child(mi)
 	fx.add_ship("ship", holder, {"faction": faction, "cls": "Cruiser", "size": 1.0, "shielded": false})

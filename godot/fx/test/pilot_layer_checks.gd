@@ -525,14 +525,18 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 			"Sunward chain blast shares the weapon flash and core at its contact, with no broad haze card")
 	var pieces := _drawn(world, "pilot_piece")
 	if key == PILOT.GLASS:
-		_check(pieces.is_empty() and fx.dstate["debris"].is_empty(), "Glasswright makes no whole-hull debris outside its actual break")
+		# Issue 3064 run 2: beside the real cut, only a few Jolt panes in the hull's own finish (never a whole pilot hull).
+		_check(pieces.is_empty() and _hull_plates(fx, DEATH.PILOT_PLATES), "Glasswright makes no whole-hull debris outside its actual break")
 		# Artoo on PR 2826: a cold or empty cut still throws the one fallback shard, never light and smoke alone.
 		_check(DEATH._glass_shard_death(s), "Glasswright pilot takes the glass shard route")
-		DEATH._spawn_ship_debris(fx, s, p, Vector3.RIGHT, 1, 0.3, 0.0)
-		_check(fx.dstate["debris"].is_empty(), "Glasswright plate call with a cut throws nothing generic")
+		var thrown: int = fx.dstate["debris"].size()
+		DEATH._spawn_ship_debris(fx, s, p, Vector3.RIGHT, 8, 0.3, 0.0)
+		_check(fx.dstate["debris"].size() - thrown <= DEATH.PILOT_PLATES and _hull_plates(fx, thrown + DEATH.PILOT_PLATES),
+			"Glasswright plate call with a cut throws at most a few plates, all in the hull's own finish")
+		thrown = fx.dstate["debris"].size()
 		DEATH._spawn_ship_debris(fx, s, p, Vector3.RIGHT, 1, 0.3, 0.0, true)
 		var fallback := _drawn(world, "pilot_fallback_scrap")
-		_check(fallback.size() == 1 and fx.dstate["debris"].is_empty(), "Glasswright empty-cut fallback still throws one painted physical shard")
+		_check(fallback.size() == 1 and fx.dstate["debris"].size() == thrown, "Glasswright empty-cut fallback still throws one painted physical shard")
 		if fallback.has(PILOT.GLASS): _scrap_paint(fallback[PILOT.GLASS], "Glasswright empty-cut fallback")
 		world.free()
 		return
@@ -634,7 +638,8 @@ func _fallback_finishes(root: Node) -> void:
 		var plates: int = fx.dstate["debris"].size()
 		LAYERS.mod("debris").death_cloud(fx, DEATH, s, Vector3(0, 1.5, 0), Vector3.RIGHT, Vector3.ZERO, false)
 		if faction == "ithar":
-			_check(pool.particles.size() == before and fx.dstate["debris"].size() == plates, "Glasswright never adds a generic shard cloud")
+			_check(pool.particles.size() == before and fx.dstate["debris"].size() - plates <= DEATH.PILOT_PLATES and _hull_plates(fx, 999),
+				"Glasswright never adds a generic shard cloud, only a few panes in its own finish")
 			continue
 		if faction == "voidsworn":
 			_check(pool.particles.size() == before and fx.dstate["debris"].size() == plates + 1,
@@ -1553,6 +1558,14 @@ func _glass_cut_overlaps(world: Node3D, wreck: Dictionary, negative: bool) -> vo
 	quad.free()
 
 
+# Issue 3064 run 2: the Jolt plates beside a pilot death are few and every one wears the hull's own finish.
+func _hull_plates(fx, most: int) -> bool:
+	var plates: Array = fx.dstate.get("debris", []).filter(func(b): return is_instance_valid(b) and b.visible)
+	for b in plates:
+		if not str((b.get_node("mesh") as MeshInstance3D).get_meta("debris_finish", "")).begins_with("hull_"): return false
+	return plates.size() <= most
+
+
 func _glass_scrap(world: Node3D, fx, ship, wreck: Dictionary) -> void:
 	var cast := world.find_child("pilot_glasswright_scrap", true, false) as PILOT.Fracture
 	_check(cast != null and cast.born == wreck["t0"], "Glasswright debris begins at the split, before the core")
@@ -1576,7 +1589,8 @@ func _glass_scrap(world: Node3D, fx, ship, wreck: Dictionary) -> void:
 		else:
 			panes += 1
 			sizes[row["scale"]] = true
-	_check(panes == 18 and ribs == 3 and sizes.size() == 3 and fx.dstate["debris"].is_empty(),
+	# Issue 3064 run 2: the whole death adds a few Jolt panes in the hull finish (two throws, at most PILOT_PLATES each).
+	_check(panes == 18 and ribs == 3 and sizes.size() == 3 and _hull_plates(fx, 2 * DEATH.PILOT_PLATES),
 		"Glasswright throws broad panes, small glass shards and three lattice ribs, not generic plates")
 	for i in 5: fx.step(1.0 / 60.0)
 	cast._process(0.0)

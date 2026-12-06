@@ -3,7 +3,7 @@ extends SceneTree
 ## binds that hull's colour, ORM and normal maps at the patch it tore from, and its inner face and torn wall use the
 ## faction's shared interior roles (the same section path as the hit fragments, the wound and the wreck). It counts
 ## every body a real death throws, plus the late fallback shard after the hull is hidden, and fails on any plate in the
-## generic faction paint. Headless with textured fixture hulls; death_debris_hull_probe.gd runs it on the built
+## generic faction paint, or on a high-quality death whose only body is that synthetic late fallback (Neon look r1). Headless with textured fixture hulls; death_debris_hull_probe.gd runs it on the built
 ## V16_37 and I15_11.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -20,7 +20,7 @@ const FIXTURES := [["V16_37", "voidsworn"], ["I15_11", "ithar"], ["C15s_23", "co
 const STEP := 1.0 / 60.0
 
 var failures := 0
-var totals := {"bodies": 0, "hull": 0, "generic": 0}
+var totals := {"bodies": 0, "real": 0, "hull": 0, "generic": 0}
 
 
 func _init() -> void:
@@ -65,7 +65,8 @@ func _run() -> void:
 	OS.set_environment("VS_LAYER_SPLIT", old)
 	LAYERS.reset()
 	check(totals["bodies"] > 0, "the deaths threw debris bodies to check")
-	print("DEATH_DEBRIS_HULL total bodies=%d hull=%d generic=%d" % [totals["bodies"], totals["hull"], totals["generic"]])
+	print("DEATH_DEBRIS_HULL total bodies=%d real=%d hull=%d generic=%d" % [totals["bodies"], totals["real"], totals["hull"],
+		totals["generic"]])
 	print("%s: %s (%d failures)" % [guard_name(), "PASS" if failures == 0 else "FAIL", failures])
 	quit(0 if failures == 0 else 1)
 
@@ -197,6 +198,11 @@ func _death(row: Array, mode: String, quality: String) -> void:
 		fx.step(STEP)
 		_collect(fx, id, seen)
 		_collect_chips(world, chips)
+	# Neon look r1: the real death must throw its own bodies; the late fallback below never counts toward that.
+	var real := seen.size() + chips.size()
+	if quality != "low":
+		check(real > 0, tag + ": the real death threw Jolt debris bodies, not only the late fallback shard")
+	totals["real"] += real
 	# A late beat after the hull is hidden still throws the fallback shard in the same finish.
 	DEATH._spawn_pilot_fallback(fx, s, s.xf() * s.hull.c, Vector3.RIGHT, s.hull.L * 0.03, DEATH.STORY_DEBRIS_DAMP, s.xf())
 	_collect(fx, id, seen)
@@ -217,7 +223,7 @@ func _death(row: Array, mode: String, quality: String) -> void:
 		if ok: hull += 1
 	check(bodies > 0, tag + ": the death threw at least one debris body")
 	check(hull == bodies and generic == 0, "%s: %d of %d debris bodies wear the hull's own maps, %d generic" % [tag, hull, bodies, generic])
-	print("DEATH_DEBRIS_HULL %s bodies=%d hull=%d generic=%d" % [tag, bodies, hull, generic])
+	print("DEATH_DEBRIS_HULL %s bodies=%d real=%d hull=%d generic=%d" % [tag, bodies, real, hull, generic])
 	totals["bodies"] += bodies
 	totals["hull"] += hull
 	totals["generic"] += generic
@@ -267,7 +273,7 @@ func _kept_stage() -> void:
 			stale += 1
 	var held := 0
 	for key in fx.dstate.get("body_plate_materials", {}):
-		if (key as Array).slice(1) in a_maps: held += 1
+		if (key as Array).slice(1, 4) in a_maps: held += 1
 	print("DEATH_DEBRIS_HULL kept stage A plates=%d parked_clean=%s B plates=%d stale=%d A_maps_held=%d" % [thrown, clean, shown, stale, held])
 	check(shown > 0 and stale == 0 and held == 0,
 		"kept stage: battle B shows %d plates, %d stale, %d of A's hull maps still held" % [shown, stale, held])

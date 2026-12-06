@@ -45,6 +45,9 @@ const SPLIT_LOBE_LIFT := [0.10, -0.08]  # across the tear in the break plane (to
 const SPLIT_GAS_SHARE := 0.24  # each compact puff's length, as a share of the whole fire footprint
 const SPLIT_GAS_SPREAD := 0.16  # how far each puff leans along the tear, away from straight out of the gap
 const SPLIT_GAS_WIDTH := 1.05
+# Issue 3064 run 2 (Neon look r1 on V16_37 at +3.0 s): at full density the two puffs still sat over the cut as thick
+# opaque ochre blobs. They keep their shape and timing, thinner, so the split reads through them.
+const SPLIT_GAS_DENSITY := 0.55
 # Run 8 (Neon on f5267e7b): at +1.2 s the puff's curled midsection still hung past Hammer's stern as a smooth brown arc
 # while its foot faded. The puffs keep only their root: they thin from a fifth of their length and are gone by
 # SPLIT_GAS_TIP_END, with a damage vent's own curl, so no ribbon midsection is left to arc away from the cut.
@@ -705,7 +708,8 @@ static func death_fireball(fx, s, p: Vector3, n: Vector3, width: float, pixels: 
 			# and wide, so each puff rolls at the cut.
 			var lean := (rise + axis * SPLIT_GAS_SPREAD * (1.0 if i == 0 else -1.0)).normalized()
 			var plume := PLUME.puff(fx, s.faction, p, lean, at, width * growth * SPLIT_GAS_SHARE,
-				fx.now + SPLIT_PLUME_END - at, amount, Vector3.ZERO if attached else push, 1.0, SPLIT_GAS_WIDTH, false, anchor)
+				fx.now + SPLIT_PLUME_END - at, amount, Vector3.ZERO if attached else push, SPLIT_GAS_DENSITY, SPLIT_GAS_WIDTH, false,
+				anchor)
 			if plume == null: continue
 			var mat := plume.material_override as ShaderMaterial
 			mat.set_shader_parameter("split_stream", false)
@@ -945,7 +949,11 @@ static func _scrap_data(fx, part: Node3D, source, spec: Dictionary, card_length:
 	var texel_scale := l * SCRAP_LENGTH * float(spec["scale"]) / card_length if source.faction == "ithar" else 0.0
 	var mesh := _painted_mesh(mi.mesh, patch, texel_scale)
 	if mesh == null: return {}
-	return {"mesh": mesh, "surface": patch["material"], "skin": _cold_shell(patch["material"]), "uv": patch["uv"], "interior": inside, "depth": depth}
+	# Issue 3064 run 2 (Neon look r1: dull flat-grey backs): the cut and underside wear the same back face as the Jolt
+	# plates, the hull's own authored inside at its chart scale (debris.gd backing_material).
+	var back: ShaderMaterial = load("res://fx/layers/debris.gd").backing_material(fx, source, source.faction)
+	return {"mesh": mesh, "surface": patch["material"], "skin": _cold_shell(patch["material"]), "uv": patch["uv"],
+		"interior": back, "depth": depth, "inner_density": float(FRAGMENTS.inner_finish(source).get("density", 0.0))}
 
 
 static func _mount_scrap(data: Dictionary) -> MeshInstance3D:
@@ -959,7 +967,13 @@ static func _mount_scrap(data: Dictionary) -> MeshInstance3D:
 	part.set_meta("pilot_paint_source", data["surface"])
 	part.set_meta("pilot_interior", data["interior"])
 	part.set_instance_shader_parameter(&"rupture_depth_plane", data["depth"])
+	part.set_meta("pilot_inner_density", float(data.get("inner_density", 0.0)))
 	return part
+
+
+# The back face's chart scale on a thrown scrap: its inside chart cycles per world unit and world units per mesh unit.
+static func _scale_backing(part: MeshInstance3D, world_per_unit: float) -> void:
+	part.set_instance_shader_parameter(&"surface_k", Vector3(0.0, float(part.get_meta("pilot_inner_density", 0.0)), world_per_unit))
 
 
 class Fracture extends Node3D:
@@ -1158,6 +1172,7 @@ static func throw_scrap(fx, part: MeshInstance3D, frame: Transform3D, p: Vector3
 	fx.add_child(holder)
 	var scale := size / maxf(part.mesh.get_aabb().get_longest_axis_size(), 0.001)
 	holder.global_transform = Transform3D(frame.basis.orthonormalized().scaled(Vector3.ONE * scale), p)
+	_scale_backing(part, scale)
 	var cast := Fracture.new()
 	cast.fx = fx
 	cast.born = fx.now
@@ -1195,6 +1210,7 @@ static func glass_scrap(fx, source, frame: Transform3D, contact: Vector3, normal
 		var part := _release_part(prep, spec)
 		cast.add_child(part)
 		var size := float(spec["scale"])
+		_scale_backing(part, k * size)
 		var fan := (fposmod(float(i) * 0.618, 1.0) * 2.0 - 1.0) * 1.22
 		var tilt := (fposmod(float(i) * 0.382, 1.0) * 2.0 - 1.0) * 0.46
 		var v := pose.inverse() * (out * cos(fan) + side * sin(fan) + up * tilt).normalized()
@@ -1242,6 +1258,7 @@ static func fracture(fx, source, key: String, ship_frame: Transform3D, inherited
 		var spec: Dictionary = pieces[i]
 		var part := _release_part(prep, spec)
 		cast.add_child(part)
+		_scale_backing(part, size / float(e["card_length"]))
 		cast.rows.append({"node": part, "pivot": _card(spec["pivot_card"]) * 0.35, "velocity": _card(spec["velocity_card"]),
 			"spin": _card(spec["spin_rad"]), "release_seconds": float(spec["release_seconds"]) * (0.65 if big else 0.85)})
 	cast._process(0.0)

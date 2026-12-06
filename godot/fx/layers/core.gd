@@ -29,6 +29,10 @@ const HEAT_HOLD := 0.20         # full heat cap 0.25
 # The 140 px reference is the existing heavy torpedo staging read.
 const HEAVY_HIT_PX := 140.0
 const DEATH_SCALE := {"wing": 0.22, "small": 0.78, "destroyer": 1.05, "cruiser": 1.95, "capital": 2.8}
+# Issue 3064 run 2 (Neon look r1, cohesion fix (a)): a death core card is at most this share of the dying hull's length
+# (times the beat for a follow-on pop). A cruiser's 273 px core was 1.8 hull lengths across and buried the split at
+# camera 26 as one white disc; the pixel floor still keeps it readable at battle distance.
+const DEATH_BODY_MAX_L := 0.5
 
 const CORE_BODY := """
 shader_type spatial;
@@ -145,7 +149,8 @@ void fragment() {
 		float facet = 0.75 + 0.25 * smoothstep(0.0, 0.06, f.y - f.x);   // faint seams between the panes
 		float pane = 0.65 + 0.35 * h21(floor(vec2(ang * 1.6, r * 3.2) + seed * 5.0));
 		float cs = mix(0.05, 0.30, grow) * (1.0 - 0.45 * smoothstep(0.35, 1.0, age));
-		float core = exp(-(r * r) / (cs * cs));
+		// Issue 3064 run 2 (Neon look r1: a smooth white orb behind the Prism): the core is light in separate panes, not a disc
+		float core = exp(-(r * r) / (cs * cs)) * mix(0.35, 1.0, pane) * facet;
 		// each shard of the edge its own reach, with a short soft step between shards (no hard cut lines)
 		float sa = ang * 2.2 + seed * 9.0;
 		float jag = 0.90 + 0.20 * mix(h21(vec2(floor(sa), 0.0)), h21(vec2(floor(sa) + 1.0, 0.0)), smoothstep(0.75, 1.0, fract(sa)));
@@ -171,12 +176,19 @@ void fragment() {
 		float r = length(c);
 		float flick_v = flick(0.65 + 0.35 * vnoise(vec2(t * 38.0, seed * 9.0)), t, seed);
 		float sz = mix(0.10, 0.42, 1.0 - exp(-t / 0.06)) * (1.0 - 0.85 * smoothstep(0.25, 0.85, age));
-		float core = exp(-(r * r) / max(sz * sz, 1e-4));
-		float rd = (r - sz * 1.3) / max(sz * 0.5, 0.01);
-		float rim = exp(-rd * rd);
+		// Issue 3064 run 2 (Neon look r1: a featureless opaque white disc over the split): a ragged, broken core whose
+		// edge reaches unevenly and which tears into holes as it gutters, so the split reads through it
+		float ang = atan(c.y, c.x);
+		float brk = fbm(vec2(ang * 1.6, r * 3.0 - t * 4.0) + seed * 13.0);
+		float rr = r / mix(0.62, 1.30, brk);
+		float core = exp(-(rr * rr) / max(sz * sz, 1e-4));
+		float holes = vnoise(c * 7.0 + seed * 5.0 + vec2(t * 5.0, -t * 3.0)) * 0.55 + brk * 0.55;
+		core *= smoothstep(0.15 + 0.55 * age, 0.40 + 0.55 * age, holes + 0.35 * exp(-(r * r) / max(sz * sz * 0.12, 1e-4)));
+		float rd = (rr - sz * 1.3) / max(sz * 0.5, 0.01);
+		float rim = exp(-rd * rd) * smoothstep(0.35, 0.75, brk);
 		col = (vec3(1.0) * core * 2.4 + hot_col * core * 1.2 + mid_col * rim * 1.4) * flick_v * power * fx_gain;
 		col *= 1.0 - smoothstep(0.85, 1.0, age);
-		alpha = clamp(max(max(col.r, col.g), col.b), 0.0, 1.0);
+		alpha = clamp(max(max(col.r, col.g), col.b) * 0.85, 0.0, 0.9);
 	}
 	// Keep the hull visible through the short ordnance body, as with the previous hit bake.
 	if (impact_star) {
@@ -377,6 +389,8 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 	# r4 (Neon on issue 2443): the body stays inside the footprint its parent flash booked with fx.flash_at
 	var booked: float = flash_px * DEATH.STAGING_UNITS_PER_PIXEL if flash_px > 0.0 else INF
 	world = minf(world, booked)
+	if src != null and death_scale > 0.0:
+		world = minf(world, float(src.hull.L) * DEATH_BODY_MAX_L * clampf(death_beat if death_beat > 0.0 else 1.0, 0.0, 1.0))
 	var mi := _body(fx, src, centre, at, life, world, body_px * (0.8 if layered else 1.0), "fx_death_core" if death_scale > 0.0 else "fx_staged_body", mode, n, hot, mid, soot, soft, power, frame, velocity, anchor)
 	if death_scale > 0.0:
 		mi.set_meta("death_core_tier", death_tier)
