@@ -406,3 +406,5 @@ headless|main/test/export_ship_check_test.gd|-|-|issue 1438: the export ship che
 headless|fx/test/shared_spark_check.gd|-|-|issue 2018: shared spark packing, faction palette, quiet shield blocks and no low-res spark sprites
 headless|fx/test/weapon_layer_atlas_check.gd|-|-|issue 2436 (R492): every weapon layer recipe kind has its packed flipbook atlas (baked on the PC GPU, OPUS2436_BAKE3), each delivered layer has recipe kinds and draws a baked kind, and every kind a layer draws comes from a recipe
 retired|fx/test/pilot_layer_checks.gd|-|-|issue 2533: helper preloaded by fx/test/weapon_layer_atlas_check.gd, which runs its checks; not a check on its own
+headless|main/test/exit_after_leave_3107_check.gd|-|-|issue 3107: the real game plays one Quick battle through the load clock drive, goes back to the title and quits with exit 0 and no lambda left on RenderingServer's frame signals
+headless|scenes/battle/test/leave_mid_think_3107_check.gd|-|-|issue 3107: leaving while the enemy's rules step thinks does not wait for it; the step is handed off, joined once done, and the quit joins any still running

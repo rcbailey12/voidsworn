@@ -119,7 +119,7 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    share is measured and printed by the kit review (`hull.mosaic_share`, `hull.mosaic_report`) as a report line only: the
    old 0.42 cap (`stack.MOSAIC_MAX`) was removed by R555 (Ryan Dec 6 2026) for the blown-glass B "drawn cane" pick; a slender spindle, about 4 to 1; stones are cut and
    glowing, and optics are small glints, never domes (round 5 outside read, Nov 19). Judge each round at camera 170 beside the
-   concept first. Never see-through: every intact-hull surface has transmission 0 and the interior shows only in the break-up.
+   concept first. Never see-through: every intact-hull surface has transmission 0 and the interior shows only in the break-up. Glasswright refraction is allowed again (R555); 2964 run 13 owns it.
    No wear. The bake marks it authored_look so the game keeps its values (R329). The game's rim back light skips Glasswright
    hulls (`godot/render/look.gd` READ ithar rim_light 0, issue 1315): its specular flared white on the pearl lips.
    **Glasswright V2 stack** (ship exteriors Wave 1, issue 2409; R431 and R441 stay as above, never 1778's seafoam glass line): a
@@ -625,7 +625,7 @@ we don't run into the issues of before with just empty looking husks". What he w
   role tags only. `interior_trim.ZONE_ROLE` maps every zone to a role (wall, deck, frame, machinery, core, organ, gland, bone,
   glass, glass_strut; an unknown zone stops the paint), and the faction's `interior` block in `godot/fx/faction_looks.json`
   (one table for Blender and the game) gives each role's colour, which roles stay unlit, the strip strength, the core light,
-  the glow and the area light budget; the stack only picks the trim set per role (`interior_trim.py`: panels, flesh, bone,
+  the glow and the area light guide (a warning, R555); the stack only picks the trim set per role (`interior_trim.py`: panels, flesh, bone,
   glass; albedo, ORM, normal, emission). Rooms
   differ by their modeled pieces, roughness and panel contrast, and a fixed per-zone shift of at most 15 percent, never by
   colour coding. Shared guides (R555: look numbers, a warning line on the sheet over them, never a fail): every role but
@@ -800,7 +800,7 @@ results, and every change made to the sheet. A build pull request without it com
 
 The Board assigns the Blender build and recipe run (RULEBOOK 2.6). Codex makes concept pictures and runs captures and
 benches that shape no ship. Muse supplies written design, research and reviews (R451). DeepSeek does well-specified tool
-repairs (a check, a table, a file format). The Board writes the fleet briefs, accepts sheets, looks at every sweep and
+repairs until its API credit runs out, then an Opus worker (R557) (a check, a table, a file format). The Board writes the fleet briefs, accepts sheets, looks at every sweep and
 puts one image in front of Ryan. Hand a picture back to the Board whenever a gate passes but the ship looks wrong:
 a pass on the numbers is not a pass on the look.
 
@@ -847,7 +847,7 @@ rockets 0.7 of the old round, with trail and flashes to match; the slide distanc
 Ryan approved the Ship Graphical Detail and Consistency Upgrade Plan as the standing standard for every ship from now on.
 A build brief, sheet or PR for any ship follows all four; a ship that cannot says why on its sheet.
 
-R540: Each metal faction keeps its own surface language and none uses another faction's raised panel grid. Sunward uses the installed Hammer's tapered, riveted iron courses with real gaps, bevelled plate edges and raised rib buttresses. Keep the Vigil's installed slat rhythm, deck layout and iron values. On the Vigil, paint only shades the actual relief, with no projected seams or scattered dark panels. Meridian stays flush with visible machined seam gaps and recessed hardware on the hull and roofs. Both follow the real facets and stop at fittings. Eclipse uses one dark metal hue across its machined bands, with real etched seams, fasteners and inset access covers on bands and inner faces. The plates change in value and sheen, with enough base value to read under the battle lights while the grooves stay dark and only the actual lights emit.
+R540: Each metal faction keeps its own surface language and none uses another faction's raised panel grid. Sunward is forged scale (Ryan's Direction A, Dec 6). The installed Hammer keeps its tapered, riveted iron courses with real gaps, bevelled plate edges and raised rib buttresses. The Vigil and every later Sunward rebuild use the kit's forged scale (tools/blender/kits/voidsworn/parts.py): chevron scale lames pointing at the bow with proud steel lips that step over the lame behind (scale_lames), lapped clinker courses with staggered butt joints on the gun deck, ridges and ramps (clinker), rivet rows on every lip, telescoping collar bands at bow and stern (collar_band), a few clean bands at gun and spire stations so the scales read at camera 170, edge rails along the chines (edge_rail) and sbronze only on weapon collars and spire roots (bronze_ring, under 8 percent of the outer area). Run 22 (Neon's r21 look): the midship citadel takes broad lapped courses (two to three a facet, staggered and scarfed butts, a domed rivet row on each lap) and the lames stay on the narrowing bow and stern, fewer and bolder; every lip is part of its own plate, never a separate bright strip; collars and clean bands are wide and proud enough to read as macro breaks at camera 170; recesses frame their fittings (no bare slab round a louvre) and markings sit on calm plates. Detail comes first: Ryan, Dec 6 15:01 UTC, no triangle cut for its own sake. Lames stay flat-shaded and hard-edged so they never echo the Chorus. Keep the Vigil's deck layout and iron values. On the Vigil, paint only shades the actual relief, with no projected seams or scattered dark panels. Meridian stays flush with visible machined seam gaps and recessed hardware on the hull and roofs. Both follow the real facets and stop at fittings. Eclipse uses one dark metal hue across its machined bands, with real etched seams, fasteners and inset access covers on bands and inner faces. The plates change in value and sheen, with enough base value to read under the battle lights while the grooves stay dark and only the actual lights emit.
 Fine detail follows those surfaces. Sunward uses seated weld beads, edge and rib rivets, and repair laps. Meridian cuts secondary seams, flush fastener seats, vents and stamped access markings into its module fields. Eclipse keeps its fittings and smooth coat, with finer tool cuts, recessed service covers and sensor seats in the bands. Baked tooling shares a shaped profile across normal, AO and roughness.
 Fit each course to its own face and split the space between frames evenly. Check for untiled strips and sliver plates separately from cut seams and fitting clearances. On the Vigil, lower and stern courses carry Hammer-style welds, stepped laps and recessed service fittings. The installed Hammer's finish is the control, not a shared paint change.
 
@@ -875,8 +875,8 @@ Fit each course to its own face and split the space between frames evenly. Check
      bolts, brass machinery) 0.90 at roughness 0.22, bare worn edges 0.16, recessed fields 0.12 and soot 0 (coated, not
      metal); never rust, never blue light. Scale cues: wide ember windows built as small lit pane clusters (`parts.slit`:
      chamfered frame with corner bolts, dark reveal, worked-iron mullions, sill and brow, one dark pane in three or more),
-     a stencil hull number from the game code, hatch stencils and deck-edge frost ticks, all under the 6 percent frost cap
-     (`stack.frost_share`). Pilot V16_37.
+     a stencil hull number from the game code, hatch stencils and deck-edge frost ticks, with the frost share reported against
+     the 6 percent guide (R555) (`stack.frost_share`). Pilot V16_37.
    - **Chorus** (issue 2410, stack only; ships rebuilt in 1291): metal 0 everywhere; its split is wet against dry: wet
      crevices (roughness about 0.14, darker) at the scute roots, the deep contact shadows and in the pores, against dry
      chalky horn. Scale cues: fine keratin ridges along the growth and sparse pores on the horn, in the normal map and the

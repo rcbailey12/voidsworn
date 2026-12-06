@@ -2209,16 +2209,19 @@ func _runner() -> void:
 func _think() -> Variant:
 	var rules = api
 	return await _think_batch(func() -> Dictionary:
-		return {"events": rules.step(), "view": rules.view()})
+		return {"events": rules.step(), "view": rules.view()}, true)
 
 
 # The enemy and the replay bot use the same worker slot. The main thread plays the completed batch.
-func _think_batch(collect: Callable) -> Variant:
+# detachable (issue 3107): collect reads only the rules object it captured, so a leave may hand the task off (_join_think);
+# the bot's commands may touch the battle itself, so they are always waited on.
+func _think_batch(collect: Callable, detachable := false) -> Variant:
 	var gen := _gen
 	var out := [null]
 	thinking = true
 	var tid := WorkerThreadPool.add_task(func() -> void: out[0] = collect.call())
 	_think_tid = tid
+	_think_detachable = detachable
 	while _think_tid == tid and not WorkerThreadPool.is_task_completed(tid):
 		await get_tree().process_frame
 	if _think_tid != tid:
@@ -2266,11 +2269,63 @@ var _think_tid := -1
 var _threat_tid := -1
 
 
+# Issue 3107: the enemy's step still thinking is handed off, never waited on (leaving mid AI turn held the leave frame about 5.5 s,
+# from _exit_tree or any other leave that joins here). Its task reads only the rules object it captured, so it finishes
+# on its own and reap_thinks joins it; _handed_off keeps this battle's own, for recovery_worker_active.
 func _join_think() -> void:
 	if _think_tid >= 0:
-		WorkerThreadPool.wait_for_task_completion(_think_tid)
+		if not _think_detachable or WorkerThreadPool.is_task_completed(_think_tid):
+			WorkerThreadPool.wait_for_task_completion(_think_tid)
+		else:
+			_handed_off.append(_think_tid)
+			_detach_think(_think_tid)
 		_think_tid = -1
 	thinking = false
+
+
+var _handed_off: Array[int] = []
+var _think_detachable := false   # issue 3107: the running think is the enemy's own step (see _think_batch)
+
+
+# Issue 3107: a step this battle handed off that the reaper has not joined yet (it may still be changing the rules)
+func handed_off_running() -> bool:
+	_handed_off = _handed_off.filter(func(t: int) -> bool: return _detached_thinks.has(t))
+	return not _handed_off.is_empty()
+
+
+# Issue 3107: rules steps handed off by a battle that left while they ran. Each is joined once it completes (every frame
+# while any is left), and the quit joins the rest before the engine exits: a task never joined keeps its lambda, and
+# with it this script, until the engine frees it after the GDScript language (the abort 134 class).
+static var _detached_thinks: Array[int] = []   # not GPU: task ids only
+
+
+static func _detach_think(tid: int) -> void:
+	_detached_thinks.append(tid)
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null:
+		reap_thinks(true)
+		return
+	if not tree.process_frame.is_connected(reap_thinks):
+		tree.process_frame.connect(reap_thinks)
+	if tree.root != null and not tree.root.tree_exiting.is_connected(_reap_thinks_at_exit):
+		tree.root.tree_exiting.connect(_reap_thinks_at_exit)
+
+
+# Joins every finished handed-off step (every one with block, waiting as long as it takes); returns how many are left.
+static func reap_thinks(block := false) -> int:
+	for tid in _detached_thinks.duplicate():
+		if block or WorkerThreadPool.is_task_completed(tid):
+			WorkerThreadPool.wait_for_task_completion(tid)
+			_detached_thinks.erase(tid)
+	if _detached_thinks.is_empty():
+		var tree := Engine.get_main_loop() as SceneTree
+		if tree != null and tree.process_frame.is_connected(reap_thinks):
+			tree.process_frame.disconnect(reap_thinks)
+	return _detached_thinks.size()
+
+
+static func _reap_thinks_at_exit() -> void:
+	reap_thinks(true)
 
 
 # The rules only through battle_api.gd (the verifier's rule, Oct 26): the wrappers below are the API's; until each lands
@@ -2453,7 +2508,7 @@ func _exit_tree() -> void:
 		WorkerThreadPool.wait_for_task_completion(_threat_tid)
 		_threat_tid = -1
 	_threat_busy = false
-	_join_think()
+	_join_think()   # issue 3107: hands a step still thinking off instead of waiting on it
 	# issue 1204: the per-hull look copies are keyed by this battle's materials; drop them so a run does not grow them
 	ShipView.clear_look_cache()
 	last_exit_us = Time.get_ticks_usec() - t_exit
@@ -2563,7 +2618,7 @@ func _watch_progress(now: float) -> bool:
 
 
 func recovery_worker_active() -> bool:
-	return (_think_tid >= 0 and not WorkerThreadPool.is_task_completed(_think_tid)) or (_threat_tid >= 0 and not WorkerThreadPool.is_task_completed(_threat_tid))
+	return handed_off_running() or (_think_tid >= 0 and not WorkerThreadPool.is_task_completed(_think_tid)) or (_threat_tid >= 0 and not WorkerThreadPool.is_task_completed(_threat_tid))
 
 
 # Keep the battle alive for its worker, but remove its rendering from the shared title viewport immediately.

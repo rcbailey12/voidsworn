@@ -171,7 +171,7 @@ issue 600). Ids: ships-2c.
 
 5.18 **The ship detail standard: textures by size (as floors, never ceilings, R555), AO and LODs on import, one authored look, full hard points.** For every
 ship from now on: (1) stage 7 exports maps by the ship's length band, flagships and battleships (length 21 and up) at 4096
-(stage 5 already bakes 4096), cruisers, carriers, destroyers and frigates (6.5 to 16.5) at 2048, strike craft (1.6) at 1024
+(stage 5 bakes 4096 by default, larger when the ship json sets `bake_res`; a map above 4096 adds its VRAM to the scene total, which stays inside the 16 GB card, RULEBOOK 3.4), cruisers, carriers, destroyers and frigates (6.5 to 16.5) at 2048, strike craft (1.6) at 1024
 (issue 1680; R555, Ryan Dec 6 2026: these are minimums, any ship may go larger, cruisers and destroyers 4096 included; R554: a shared faction trim sheet plus one small per-ship mask is piloted on V16_37 and I15_11 only and may
 break these bands; the fleet standard changes only after Ryan sees that pilot); (2) every hull gets a calibrated `ao_light_affect` (never Godot's default 0.0; per faction in look.gd READ, 0.35
 to 0.55, Glasswrights 0.2) and automatic Godot mesh LODs on import (issues 1678, 1679); (3) each faction's paint stack moves

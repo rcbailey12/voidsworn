@@ -171,7 +171,7 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
 ## 7. Job template (one effect to its row)
 
 ```
-Owner: codex (GPU bakes and bench runs) or opus/deepseek for code-only changes
+Owner: codex (GPU bakes and bench runs) or opus for builds and code changes (R557); deepseek for small exact fixes until its API credit runs out (R557)
 Brief: docs/playbooks/effects.md; contrib/muse/design/hit_staging_2026_11/synthesis.md (the row: EVENT); FINDINGS R170
 Deliver to: godot/fx/ (the effect), godot/bench/look_moments.json (if a moment is added), docs/shots/look_bench/EFFECT/ (before and after strips)
 Branch: codex/issue-<number>
@@ -190,5 +190,5 @@ beams and flares: issue 367, then rounds 2 and 3 (800, 815). 7. Issue 362: every
 
 ## 9. Seat
 
-Codex bakes, benches and builds effects from a row. DeepSeek does code-only parts (services, checks, tables). Muse researches
+Codex bakes and benches effects from a row on the PC. An Opus worker builds them (R557); DeepSeek does small code-only parts (services, checks, tables) until its API credit runs out (R557). Muse researches
 and checks from outside. The Board makes the options sheets, looks at every strip and brings Ryan one image.

@@ -23,6 +23,9 @@ import variants
 
 # sRGB luma. The washout was lilac, not neutral RGB white, so do not
 # require every channel to clip. The run 9 wall colour reached .78 luma.
+# Issue 3095 (R555, R556): the near-white share, the armour hue window and the glow area share below are look numbers,
+# judged by eye on the sheet. They print a WARNING line with their value and never fail the run; the structural checks
+# (finish follows the cuts, no emission outside the light geometry, cut skin dark, manifold skin) still fail.
 BRIGHT_LUMA = .68
 BRIGHT_SHARE = .02
 GLOW_AREA_LIMIT = .03
@@ -31,7 +34,8 @@ GLOW_AREA_LIMIT = .03
 def check_albedo(label, rgb, weights=None):
     luma = rgb @ (.2126, .7152, .0722)
     bright = float(np.average(luma >= BRIGHT_LUMA, weights=weights))
-    assert bright <= BRIGHT_SHARE, f'{label}: {bright:.2%} near-white albedo, limit {BRIGHT_SHARE:.0%}'
+    if bright > BRIGHT_SHARE:
+        print(f'WARNING Eclipse: {label}: {bright:.2%} near-white albedo, over the {BRIGHT_SHARE:.0%} guide (judge by eye)')
     return bright
 
 
@@ -131,11 +135,12 @@ def check_painted_ship(path):
         rgb = _blend_atlas(f'{cell}_{atlas}_albedo')
         assert rgb is not None and atlas in weights, f'{cell}: missing painted {atlas}'
         bright = check_albedo(f'{cell} {atlas}', rgb, weights[atlas])
-        print(f'PASS Eclipse: {cell} {atlas} near-white albedo {bright:.2%} (limit {BRIGHT_SHARE:.0%})')
+        print(f'Eclipse: {cell} {atlas} near-white albedo {bright:.2%} (guide {BRIGHT_SHARE:.0%})')
         if atlas == 'hull':
             hue = hue_spread(rgb, weights[atlas])
-            assert 240 <= hue['p05_deg'] <= hue['p95_deg'] <= 262, f'{cell}: metal hue wandered: {hue}'
-            print(f'PASS Eclipse: {cell} armour hue {hue}', flush=True)
+            if not 240 <= hue['p05_deg'] <= hue['p95_deg'] <= 262:
+                print(f'WARNING Eclipse: {cell} armour hue outside the 240 to 262 degree guide (judge by eye): {hue}')
+            print(f'Eclipse: {cell} armour hue {hue}', flush=True)
             print(f'Eclipse: {cell} armour value {hull_value(rgb, weights[atlas])}', flush=True)
 
     # Count the full area of any emitting exterior face, even a dim one.
@@ -161,8 +166,9 @@ def check_painted_ship(path):
             if tri.material_index in emitting:
                 glow += area
     assert total > 0 and glow > 0, f'{cell}: missing exterior or authored lights'
-    assert glow <= GLOW_AREA_LIMIT * total, f'{cell}: {glow/total:.2%} emitting area, limit {GLOW_AREA_LIMIT:.0%}'
-    print(f'PASS Eclipse: {cell} emitting exterior area at most {glow/total:.2%} (limit {GLOW_AREA_LIMIT:.0%})')
+    if glow > GLOW_AREA_LIMIT * total:
+        print(f'WARNING Eclipse: {cell} {glow/total:.2%} emitting exterior area, over the {GLOW_AREA_LIMIT:.0%} guide (judge by eye)')
+    print(f'Eclipse: {cell} emitting exterior area {glow/total:.2%} (guide {GLOW_AREA_LIMIT:.0%})')
 
 
 def values(mesh, key):
