@@ -129,6 +129,15 @@ func _run() -> void:
 		density = DEATH._hull_texel_density(job.surfs, metrics.x)
 	if "--require-paint" in args:
 		check(density > 0.0 and metrics.y > 0.0, "painted proof has measured hull atlas and cut trim density")
+		var fixtures := {}
+		for sd in job.surfs:
+			var material := sd.mat as BaseMaterial3D
+			if not sd.interior or material == null or fixtures.has(material) or not material.emission_enabled:
+				continue
+			check(material.emission_texture != null, "each physical light has an emission map, never a flat fill")
+			fixtures[material] = int(HULL.interior_role(material)[0])
+		check(fixtures.size() == 2 and fixtures.values().has(2) and fixtures.values().has(0),
+			"only the Vigil's two mapped fixture materials emit, one for reactor lenses and one for service lamps")
 	for sd in job.surfs:
 		if sd.interior and not sd.has("joint_face"):
 			original_area += _area(sd.arrays[Mesh.ARRAY_VERTEX], sd.arrays[Mesh.ARRAY_INDEX], sd.xf)

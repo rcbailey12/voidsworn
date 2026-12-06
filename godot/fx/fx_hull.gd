@@ -663,6 +663,7 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 		m.set_shader_parameter("base_albedo", b.albedo_color)
 		if b.albedo_texture != null:
 			m.set_shader_parameter("base_tex", b.albedo_texture)
+			m.set_shader_parameter("stock_trim", bool(rl[1]) and bool(b.get_meta("fx_open_bay_trim", false)))
 		m.set_shader_parameter("base_rough", b.roughness)
 		m.set_shader_parameter("base_metal", b.metallic)
 		# Fable review B3: the trim's own maps are read, not dropped (glTF packs occlusion, roughness, metal in one map)
@@ -760,6 +761,8 @@ static func _mark_interior(part: MeshInstance3D, contract: Dictionary) -> void:
 		if mat == null or mat.resource_name not in contract.get("interior_materials", []):
 			continue
 		mat.set_meta("fx_authored_interior", true)
+		if int(contract.get("interior_kit", 0)) == 3:
+			mat.set_meta("fx_open_bay_trim", true)
 		# Godot drops glTF material extras. Roles ride in the hull contract.
 		var roles = contract.get("interior_roles", {})
 		if roles is Dictionary and roles.has(mat.resource_name):

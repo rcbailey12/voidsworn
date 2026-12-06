@@ -186,6 +186,8 @@ def build(K):
     HP = _k.HP
     for k_, v_ in getattr(HP, 'MATS', {}).items():   # the Sunward colour zones live in the faction kit (tools/blender/kits/voidsworn)
         _k.MATS.setdefault(k_, v_)
+    for lens in ('vigil_lamp', 'vigil_core'):
+        _k.MATS[lens] = ((0.05, 0.044, 0.035), 0)  # stage 5 supplies the mapped light, never a flat emissive swatch
     K.hull_sections = [(r[0], r[1], r[1], r[3], r[2], 0.0, 0.0) for r in ST]
     K.hull_rounded = False
     xs = sorted({r[0] for r in ST} | {x / 4 for x in range(-25, 26)}, reverse=True)
@@ -386,18 +388,27 @@ def build(K):
                 pts.append(((fo[a_][0] + (fo[b_][0] - fo[a_][0]) * t0, fo[a_][1] + (fo[b_][1] - fo[a_][1]) * t0),
                             (fi[a_][0] + (fi[b_][0] - fi[a_][0]) * t0, fi[a_][1] + (fi[b_][1] - fi[a_][1]) * t0)))
         bands = zr or [(-99.0, 99.0)]
-        V, F = [], []
         m = len(pts)
-        for kk in range(m):
-            (oa, ia), (ob, ib) = pts[kk], pts[(kk + 1) % m]
-            zs_ = [oa[1], ob[1], ia[1], ib[1]]
-            if not any(all(lo_ <= z_ <= hi_ for z_ in zs_) for lo_, hi_ in bands):
+        V = [(x + d, y, z) for pair in pts for d in (0.04, -0.04) for y, z in pair]
+        keep = [any(all(lo_ <= z <= hi_ for pair in (pts[k], pts[(k + 1) % m]) for _, z in pair)
+                    for lo_, hi_ in bands) for k in range(m)]
+        F = []
+        # Weld neighboring wedges into one collar. End walls belong only at
+        # the ends of a partial collar, not between every pair of wedges.
+        for k in range(m):
+            if not keep[k]:
                 continue
-            q = [oa, ob, ib, ia]
-            o = len(V)
-            V += [(x + 0.04, y_, z_) for (y_, z_) in q] + [(x - 0.04, y_, z_) for (y_, z_) in q]
-            F += [(o, o + 1, o + 2, o + 3), (o + 7, o + 6, o + 5, o + 4), (o, o + 4, o + 5, o + 1), (o + 1, o + 5, o + 6, o + 2), (o + 2, o + 6, o + 7, o + 3), (o + 3, o + 7, o + 4, o)]
+            a, b = 4 * k, 4 * ((k + 1) % m)
+            F += [(a, b, b + 1, a + 1), (a + 3, b + 3, b + 2, a + 2),
+                  (a, a + 2, b + 2, b), (b + 1, b + 3, a + 3, a + 1)]
+            if not keep[k - 1]:
+                F.append((a + 1, a + 3, a + 2, a))
+            if not keep[(k + 1) % m]:
+                F.append((b, b + 2, b + 3, b + 1))
         if F:
+            used = sorted({i for face in F for i in face})
+            remap = {old: new for new, old in enumerate(used)}
+            V, F = [V[i] for i in used], [tuple(remap[i] for i in face) for face in F]
             K._obj('in_bh_' + name, V, F, 'frame', inside=True)
             if record:
                 K.inside.append(dict(kind='bulkhead', name=name.split('_')[0], x=x))

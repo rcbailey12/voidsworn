@@ -3321,14 +3321,15 @@ shader_type spatial;
 render_mode cull_disabled, fog_disabled;
 """ + COMMON + RUPTURE.TISSUE + RUPTURE.INTERIOR_TISSUE + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + """
 uniform vec4 base_albedo : source_color = vec4(0.5, 0.5, 0.5, 1.0);
-uniform sampler2D base_tex : source_color, hint_default_white;
+uniform sampler2D base_tex : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec4 base_emission : source_color = vec4(0.0);
 uniform float base_emission_energy = 1.0;
-uniform sampler2D base_em_tex : source_color, hint_default_white;
-uniform sampler2D base_normal : hint_normal;
+uniform sampler2D base_em_tex : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D base_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_normal = false;
-uniform sampler2D base_orm : hint_default_white;
+uniform sampler2D base_orm : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_orm = false;
+uniform bool stock_trim = false;
 uniform float base_metal = 0.0;
 uniform float base_rough = 0.8;
 // Fable review B3: the surface's role (0 wall, deck, frame or machinery; 1 bone; 2 core; 3 glass; 4 organ or gland) and
@@ -3485,9 +3486,13 @@ void fragment() {
 	}
 	if (wound_v2 == 4) { wreck = mix(lit, v2_rim_metal * vec3(1.0, 0.97, 0.93) * 0.4 * (0.6 + 0.4 * r.x), 0.4); }   // pale frosted pearl glass, never dark grey (Ryan Nov 24)
 	lit = mix(lit, wreck, wr);
-	// Light the modeled kit's relief, not a second panel pattern projected over the slabs.
+	// The open-bay kit has real plates, ribs and lamps. Only shade its depth.
+	// Untagged rooms and unpainted liners keep the older section fallback.
 	vec4 section_finish = vec4(1.0, 0.5, 0.0, 0.0);
-	if (wound_v2 != 3 && open_f > 0.0) {
+	if (stock_trim && open_f > 0.0) {
+		float depth = section_depth(rupture_depth_plane, vP, live_depth);
+		lit *= mix(1.0, 0.52, depth);
+	} else if (wound_v2 != 3 && open_f > 0.0) {
 		float depth = section_depth(rupture_depth_plane, vP, live_depth);
 		bool hardware = section_role >= 4 || role == 2;
 		vec3 stock = section_role == 5 || role == 2 ? interior_hardware[1] : interior_hardware[0];
@@ -3520,7 +3525,7 @@ void fragment() {
 	if (chitin) { ALBEDO = lit; }
 	else { ALBEDO = mix(trusted ? baked : lit * 0.15, lit, open_f); }
 	bool exposed_stock = wound_v2 != 3 && open_f > 0.0;
-	float trim_weight = exposed_stock && section_role == 0 ? 0.55 : 1.0;
+	float trim_weight = exposed_stock && !stock_trim && section_role == 0 ? 0.55 : 1.0;
 	vec3 orm = has_orm ? mix(vec3(1.0, base_rough, base_metal),
 		texture(base_orm, UV).rgb, trim_weight) : vec3(1.0, base_rough, base_metal);
 	// Chorus bone is dry and the muscle has only a faint wet sheen. No polish or metal from imported maps.
@@ -3541,6 +3546,10 @@ void fragment() {
 		ROUGHNESS = role == 1 ? 0.88 : 0.78;
 		METALLIC = 0.0;
 		SPECULAR = (role == 1 ? 0.04 : 0.12) * ao;
+	} else if (stock_trim) {
+		ROUGHNESS = orm.g;
+		METALLIC = orm.b;
+		SPECULAR = 0.5;
 	} else {
 		float rough = clamp(v2_rough + r.w, 0.04, 1.0);
 		if (has_orm) { rough = mix(rough, orm.g, 0.5); }
@@ -3575,7 +3584,7 @@ void fragment() {
 	float fade = wound_v2 == 4 ? mix(1.0, 0.25, wr) : (1.0 - wr * 0.85);
 	float pw = clamp(fx_power, 0.0, 1.0);
 	vec3 em = v2_interior_accent * r.z * pulse * fade * open_f * 0.35 * pw;
-	em += v2_interior_accent * near * 0.04 * (1.0 - wr);
+	if (!stock_trim) { em += v2_interior_accent * near * 0.04 * (1.0 - wr); }
 	em += glass_pearl * 0.08 * glass_reveal;
 	// The small physical core can retain light. Do not emit from the whole housing or wall.
 	if (wound_v2 == 4 && role == 2 && wr > 0.0) {

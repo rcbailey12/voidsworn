@@ -507,6 +507,19 @@ def CORE_LIGHT():
     return (tuple(t.get('core_rgb') or tuple(ember_rgb())), t['core_strength'])
 
 
+def open_bay_material(room):
+    """INT-SUN V16_37. The room walls do not carry the old painted light strips."""
+    import interior_trim
+    main = {k: v for k, v in inside_trims()['main'].items() if k != 'strip'}
+    rgb, strength = CORE_LIGHT()
+    trims = dict(main=main,
+                 vigil_lamp=dict(style='fixture', size=256, seed=2966,
+                                 glow=dict(rgb=tuple(min(1, c) for c in rgb), strength=0.34)),
+                 vigil_core=dict(style='fixture', size=256, seed=2967,
+                                 glow=dict(rgb=tuple(min(1, c) for c in rgb), strength=strength * 0.55)))
+    return interior_trim.role_material(f'ps_inside_{room}', FAC_KEY, room, INSIDE_ROLES, trims, core=(rgb, strength))
+
+
 def inside_material(room, trim=False):
     """trim: the insides carry the Interior Kit V2 UVs, so the zone takes its role's colour and trim from INSIDE_ROLES (R420; the
     kit's zone colour and light are never read, only the core keeps its light)"""

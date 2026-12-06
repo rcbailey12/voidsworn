@@ -50,8 +50,43 @@ func _run() -> void:
 	_authored_bay()
 	_generated_backing_clearance()
 	_open_bay_uv()
+	_open_bay_material()
 	print("DEATH_INTERIORS failures=", failures)
 	quit(1 if failures else 0)
+
+
+func _open_bay_material() -> void:
+	var source := ORMMaterial3D.new()
+	source.resource_name = "vigil_inside_fixture"
+	var mesh := BoxMesh.new()
+	mesh.material = source
+	var inst := MeshInstance3D.new()
+	inst.mesh = mesh
+	HULL._mark_interior(inst, {"interior_kit": 3, "interior_materials": [source.resource_name],
+		"interior_roles": {source.resource_name: "core"}})
+	var wound := BREACH.wound_of("voidsworn")
+	var liner := HULL.interior_material_v2(source, Transform3D.IDENTITY, {}, wound, 14.5)
+	_check(liner.get_shader_parameter("stock_trim") != true, "an untextured liner keeps the fallback finish")
+	var map := ImageTexture.create_from_image(Image.create_empty(8, 8, true, Image.FORMAT_RGB8))
+	source.albedo_texture = map
+	source.normal_texture = map
+	source.normal_enabled = true
+	source.orm_texture = map
+	source.emission_enabled = true
+	source.emission = Color.WHITE
+	source.emission_texture = map
+	for wreck in [0.0, 1.0]:
+		var material := HULL.interior_material_v2(source, Transform3D.IDENTITY, {}, wound, 14.5, wreck)
+		_check(material.get_shader_parameter("stock_trim") == true
+			and material.get_shader_parameter("base_tex") == source.albedo_texture
+			and material.get_shader_parameter("base_normal") == source.normal_texture
+			and material.get_shader_parameter("base_orm") == source.orm_texture
+			and material.get_shader_parameter("base_em_tex") == source.emission_texture,
+			"the live and wreck routes bind all four maps from the open-bay kit")
+	source.remove_meta("fx_open_bay_trim")
+	var old := HULL.interior_material_v2(source, Transform3D.IDENTITY, {}, wound, 14.5, 1.0)
+	_check(old.get_shader_parameter("stock_trim") != true, "untagged ships keep the existing section finish")
+	inst.free()
 
 
 func _authored_bay() -> void:

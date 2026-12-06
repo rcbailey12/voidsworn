@@ -178,7 +178,7 @@ def maps(spec, n=SIZE):
         rough = rlo + (rhi - rlo) * (0.5 * grain + 0.5 * fine)
         metal = np.zeros((n, n))
         nrm = _normal(h, spec.get('relief', 4.0))
-    else:                                                                     # glass
+    elif style == 'glass':
         F1, F2, idn = _cells(n, int(spec.get('cells', 60)), rng)
         k = int(spec.get('cells', 60))
         tilt = rng.normal(0, spec.get('facet', 0.18), (k, 2))[idn]
@@ -195,6 +195,20 @@ def maps(spec, n=SIZE):
             g = spec['glow']; em = np.array(g['rgb'], float)[None, None] * (line[..., None] ** 2) * g.get('share', 0.4)
             if g.get('fill'):      # lit crystal (Glasswright pearl insides, Ryan Nov 24): the faces glow too, brightest on the lines
                 em = em + np.array(g['rgb'], float)[None, None] * (g['fill'] * (0.4 + 0.6 * pr))[..., None]
+    elif style == 'fixture':
+        # This chart covers one physical diffuser, not the wall around it.
+        y, x = np.mgrid[0:n, 0:n] / (n - 1)
+        edge = np.minimum(np.minimum(x, 1 - x), np.minimum(y, 1 - y))
+        fade = np.clip(edge / 0.17, 0, 1)
+        grain = _noise(n, n * 0.034, rng)
+        glass = 0.8 + grain * 0.32
+        diffuser = (0.18 + 0.82 * fade) * (0.48 + 0.52 * np.sin(np.pi * x)) * glass
+        alb = np.repeat(glass[..., None], 3, axis=2)
+        ao, rough, metal = 0.74 + 0.26 * fade, 0.38 + 0.16 * grain, np.zeros_like(grain)
+        nrm = _normal(grain * 0.06, 2.0)
+        em = np.array(spec['glow']['rgb'], float)[None, None] * diffuser[..., None]
+    else:
+        raise ValueError(f'unknown interior trim style {style!r}')
     alb = np.clip(alb, 0, None); alb = alb / (alb.reshape(-1, 3).mean(0) + 1e-6) * 0.5     # the detail averages 0.5 per channel
     alb = np.clip(alb, 0, 1)
     srgb = lambda c: np.where(c <= 0.0031308, 12.92 * c, 1.055 * np.clip(c, 0, None) ** (1 / 2.4) - 0.055)
@@ -220,7 +234,7 @@ def images(fac, spec, n=SIZE):
     surface = {k: v for k, v in spec.items() if k != 'glow'} if style == 'glass' else spec
     pre = f'trim_{fac}_{style}_'
     keys = {k: pre + _key(fac, surface, n) + '_' + k for k in ('base', 'orm', 'normal')}
-    if (style == 'panels' and spec.get('strip')) or (style in ('glass', 'flesh') and spec.get('glow')):
+    if (style == 'panels' and spec.get('strip')) or (style in ('glass', 'flesh', 'fixture') and spec.get('glow')):
         keys['emission'] = pre + _key(fac, spec, n) + '_emission'
     out = {k: bpy.data.images.get(name) for k, name in keys.items()}
     if all(out.values()):
@@ -244,9 +258,9 @@ def images(fac, spec, n=SIZE):
 
 def trim_material(name, fac, spec, albedo, emission=None, strip_strength=None, light=True):
     """one interior material: the faction's trim maps, scaled by the room's albedo (linear rgb, each at most 0.5), with its own
-    constant emission (the core: rgb, strength) or else, when light, the faction's strip emission map"""
+    legacy constant core emission (rgb, strength) or, when light, the material's emission map"""
     import bpy
-    ims = images(fac, spec)
+    ims = images(fac, spec, spec.get('size', SIZE))
     m = bpy.data.materials.new(name); m.use_nodes = True; nt = m.node_tree; N = nt.nodes; Lk = nt.links
     b = N['Principled BSDF']
     tb = N.new('ShaderNodeTexImage'); tb.image = ims['base']
@@ -284,6 +298,7 @@ ZONE_ROLE = {
     'deck': 'deck', 'darkdeck': 'deck',
     'frame': 'frame', 'armour': 'frame', 'truss': 'frame',
     'core': 'core', 'ecore': 'core',
+    'vigil_core': 'core', 'vigil_lamp': 'wall',
     'engroom': 'machinery', 'machinery': 'machinery', 'magazine': 'machinery', 'hrack': 'machinery',
     'hangar': 'wall', 'hold': 'wall', 'crew': 'wall', 'bridge': 'wall', 'archive': 'wall', 'hcorr': 'wall', 'hemerg': 'wall',
     'gallery': 'wall',
@@ -367,7 +382,7 @@ def _jitter(zone):
 def role_material(name, fac, zone, roles, trims, core=None, zones=None):
     """the Interior Kit V2 material for one kit zone (R420): its role's colour from the faction's role table (roles: role ->
     dict(rgb linear, trim key into trims, light True|False, tint rgb multiplier)), the role's trim maps, light only from the
-    trim's own strips or pores inside EMISSION_AREA_MAX, and a constant light on the core alone (core: (rgb, strength))"""
+    trim's own maps inside EMISSION_AREA_MAX, and an HDR light on the core alone (core: (rgb, strength))"""
     role = role_of(zone, zones or FACTION_ZONES.get(fac))
     if role not in roles:
         raise KeyError(f'{fac}: interior role {role!r} (zone {zone!r}) has no entry in the stack\'s INSIDE_ROLES')
@@ -379,10 +394,13 @@ def role_material(name, fac, zone, roles, trims, core=None, zones=None):
     spec = trims.get(zone) or trims[r.get('trim', 'main')]      # a zone may carry its own trim (the Glasswrights' lit crystals)
     emission = strength = None; light = bool(r.get('light', True))
     if role == 'core':
-        if core is None: raise ValueError(f'{fac}: the core zone {zone!r} needs the faction core light')
-        emission = (tuple(core[0]), float(core[1])); light = False
+        if spec.get('style') == 'fixture':
+            light = True
+        else:
+            if core is None: raise ValueError(f'{fac}: the core zone {zone!r} needs the faction core light')
+            emission = (tuple(core[0]), float(core[1])); light = False
     elif light:
-        ims = images(fac, spec)
+        ims = images(fac, spec, spec.get('size', SIZE))
         if ims['emission'] is None:
             light = False
         else:

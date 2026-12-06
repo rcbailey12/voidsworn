@@ -1,4 +1,24 @@
-# V16_37 wreck pilot, run 4
+# V16_37 wreck pilot
+
+## Run 5
+
+The Vigil's mapped room surfaces now keep their own albedo, normal and ORM in live breaches and in wrecks. The shader darkens the room into depth without projecting a second colour layer or orange fill over it. The untextured liner and older room exports keep their fallback. The four room samplers use anisotropic mipmaps.
+
+The [Vigil build sheet](../../../tools/blender/build_sheets/ships/voidsworn_S10.py) and [Sunward room kit](../../../tools/blender/kits/voidsworn/rooms.py) now put the orange light behind modeled iron bezels. Only the service lamp and reactor lens materials emit. The metal trim still tiles at 1024 px, about 1280 texels per world unit on this cruiser. The lenses have separate 256 px charts. Doubling the metal trim to 2048 is not warranted for this pilot before seeing the same pixels with the corrected shader. Measure a capital separately.
+
+The bow deck had 49 overlapping slab-to-frame face pairs and 85 overlapping pairs within its old girders. Both counts are zero after seating the ribs into the slab and making each web and flange one mesh. The sheet's frame collars and the reactor barrel also no longer need closed faces between adjacent sections.
+
+The unbaked Stage 7 geometry pilot and checksums are in `board/issue-2966/pilots-r5`. It has 121,296 triangles, including 40,316 authored interior triangles across 10 surfaces. The export and Blender audit passed. The Godot cut retained 96.71% of the authored interior area. The seam check found no split machinery or interior triangles outside the hull. The nine room materials also exported to glTF in a separate trim check, with varying emission only on the two lens materials. The A16 fixture record is fresh. Nothing was installed.
+
+### GPU proof still to capture
+
+Lane E cannot run the painted bake or capture. Run the V16_37 pilot on the GPU lane and run `authored_interiors_check.gd` on the painted GLB with `--require-paint` before review.
+
+- Compare the run 4 painted split at camera 26 and FOV 20 with the same row in run 5. The run 4 file is `pilot_20261205_r4_3f28e1b7/frames_pilot/d2966_V16_37__c26.png` under `relay_stage_2966`.
+- Use `close_20261205_r4_3f28e1b7/frames_pilot` from the same relay stage for the FOV 10 fore, aft and breach frames. Match the camera, row and frame from `job2966r5/moments_2966close.json`. Keep native pixels and take one matched 2x crop over the fore room ribs. Save the marked proofs and their provenance sidecars in the issue's `shots` folder.
+- The other ships, including H10_23, stay unchanged until the Sunward review.
+
+## Run 4
 
 This is the Sunward geometry pilot, not a fleet rollout or a visual approval. The unbaked export is staged at `board/issue-2966/pilots-r4` with `pilots_sha256.txt`. Nothing was installed. The approved look is [INT-SUN](../issue-2966-codex/INT-SUN.png).
 
