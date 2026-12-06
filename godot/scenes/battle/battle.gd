@@ -1331,6 +1331,38 @@ func _drop_warm_arc() -> void:
 	_warm_arc = null
 
 
+# Issue 3038: the hull prep started in _warmup, [done, prepared]; empty when this load did not run it
+var prep_result: Array = []
+
+
+# Waits for the hull prep (at most its own worker limit, fx.LOAD_WORKER_LIMIT_MS, after the hold), then reports it.
+# False when the battle was left or the prep failed (the load then stops with the usual worker timeout).
+func _prep_finished(gen: int) -> bool:
+	while not prep_result[0]:
+		await get_tree().process_frame
+		if _left(gen): return false   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+	_print_prep_clock()
+	if not prep_result[1]:
+		_load_worker_timeout("effects prep: " + gfx.prep_step)
+		return false
+	return true
+
+
+# Issue 3038: where prepare_hulls spent its time, by step (wall ms and frames), one console line per battle
+var prep_clock := {}
+func _print_prep_clock() -> void:
+	if gfx == null or not (gfx.get("prep_clock") is Dictionary):
+		return
+	prep_clock = (gfx.prep_clock as Dictionary).duplicate()
+	var parts: Array = []
+	for step in ["adapters", "shields", "pilot_cards", "surfaces", "cuts", "pieces"]:
+		if prep_clock.has(step):
+			parts.append("%s %.0f ms/%d frames" % [step, int(prep_clock[step]) / 1000.0, int(prep_clock.get("frames:" + step, 0))])
+	print("[load] prepare_hulls steps%s: %s" % [" (title backdrop)" if title_backdrop else "", ", ".join(parts)])
+	if LoadClock.on and not title_backdrop and not showcase:
+		LoadClock.note("prep_steps_us", prep_clock.duplicate())   # issue 3038: the hull prep's own steps in the load clock log
+
+
 # --sliced-load: the windowed path in a headless check (main/test/showcase_quiet_check.gd)
 func _sliced() -> bool:
 	return DisplayServer.get_name() != "headless" or args.has("sliced-load")
@@ -1338,6 +1370,7 @@ var begin_us := {}   # issue 1434 (LOAD9: start to board 1 to 3 s of process ste
 
 
 func _warmup(gen: int) -> void:
+	prep_result = []
 	pipe_base = -1
 	pipe_base_surface_mesh = -1
 	cover_drop_us = -1
@@ -1385,10 +1418,22 @@ func _warmup(gen: int) -> void:
 				if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 		if _sliced():
 			load_phase = "prepare_hulls"
-			var prepared: bool = await gfx.prepare_battle_hulls()
-			if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
-			if not prepared:
-				_load_worker_timeout("effects prep: " + gfx.prep_step)
+			# Issue 3038: the hull prep runs on beside the effect warm-up below. Its cut workers keep going while the
+			# warm-ups draw; only their piece installs wait (gfx.cut_hold) until the warm-ups are done, then the prep
+			# finishes under the cover as before (cut_finish), so nothing is left for the battle's first frames.
+			var prep_res := [false, false]   # done, prepared; this load's own array, so a rebuilt battle never reads it
+			prep_result = prep_res
+			var prep_fx = gfx
+			var prep_run := func() -> void:
+				prep_res[1] = await prep_fx.prepare_battle_hulls()
+				prep_res[0] = true
+			prep_run.call()
+			while not prep_result[0] and (not render_warmup or str(gfx.prep_step) != "cuts"):
+				await get_tree().process_frame
+				if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+			if not prep_result[0]:
+				gfx.cut_hold = true
+			elif not await _prep_finished(gen):
 				return
 	if gfx != null and gfx.has_method("warmup") and render_warmup and not title_backdrop:
 		load_phase = "fx_warmup"
@@ -1407,6 +1452,11 @@ func _warmup(gen: int) -> void:
 		load_phase = "wreck_hulk_warm"
 		await board.warm_wreck_hulks(cam, func() -> bool: return not _left(gen))
 		if _left(gen): return
+	if not prep_result.is_empty() and not prep_result[0]:
+		load_phase = "cut_finish"   # issue 3038: the hull prep's held cuts install now, still under the cover
+		gfx.cut_hold = false
+		if not await _prep_finished(gen):
+			return
 	# The firing-arc outline first drew at the round 2 handoff in KILLFT (issue 1843).
 	# Use the camera's two held frames under the cover to draw its exact material and mesh format.
 	if not title_backdrop:
