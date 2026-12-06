@@ -715,6 +715,9 @@ static func queue_pocket(fx, target, contact: Vector3, size: float, fit: Callabl
 # shader uses (centre and radius, outward axis and cut depth, tangent, round shape with the wound's phases).
 static func skin_mouths(target) -> Array:
 	var out := []
+	# Some checks hand the breach a plain Dictionary stand-in for a ship: it carries no pockets.
+	if not target is Object:
+		return out
 	for pocket: Array in target.get_meta("rupture_pockets", []):
 		var ref := pocket[0] as WeakRef
 		var wound := ref.get_ref() as MeshInstance3D if ref != null else null
