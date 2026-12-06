@@ -187,6 +187,10 @@ void fragment() {
 }
 """
 
+# Issue 2966 r6: the hull finish for torn plate (fx_shaders.gd PLATE_FINISH, bound by bind_plate below).
+const PLATE_FINISH := SHD.PLATE_FINISH
+
+
 const DAMAGE_UNIFORMS := """
 uniform float fx_weather = 0.0;
 uniform mat4 fx_hull_frame;
@@ -402,6 +406,25 @@ static func set_v2(mat: ShaderMaterial, wv: Dictionary) -> void:
 	mat.set_shader_parameter("fx_v2", int(wv.get("kind", 0)))
 	mat.set_shader_parameter("fx_v2_soot", float(wv.get("soot_weight", 1.0)))
 	RUPTURE.bind_interior(mat, wv.get("interior", {}))
+	if wv.has("faction"):
+		bind_plate(mat, String(wv["faction"]), wv)
+
+
+# Issue 2966 r6: bind the hull finish (PLATE_FINISH) for a faction. Off, and unchanged, for a faction with no wound.plate.
+static func bind_plate(mat: ShaderMaterial, faction: String, wv: Dictionary = {}) -> bool:
+	if wv.is_empty():
+		wv = (load("res://fx/faction_look.gd").of(faction) as Dictionary).get("wound", {})
+	var tone = wv.get("plate")
+	var look := load("res://render/look.gd")
+	var maps: Array = look.detail_maps(faction)
+	if not tone is Array or (tone as Array).size() < 3 or maps.is_empty():
+		mat.set_shader_parameter("plate_on", false)
+		return false
+	mat.set_shader_parameter("plate_on", true)
+	mat.set_shader_parameter("plate_tone", Vector3(float(tone[0]), float(tone[1]), float(tone[2])))
+	mat.set_shader_parameter("plate_grain", maps[0])
+	mat.set_shader_parameter("plate_tiles", float(look.v2_of("tiles")))
+	return true
 
 
 static func set_damage_pose(mat: ShaderMaterial, frame: Transform3D, mouths: Dictionary) -> void:
@@ -442,7 +465,7 @@ static func _damage_code(source: String, disable_fog := false, fixed_wreck := fa
 		code = code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode cull_disabled;")
 	# Issue 2199: the live flicker rides on the mesh, so it does not dirty the damage material's mouth arrays.
 	var flick := "instance uniform float fx_flick = 1.0;\n" if not fixed_wreck else ""
-	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + SCORCH_GRAIN + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + DAMAGE_UNIFORMS + flick)
+	code = code.replace("shader_type spatial;", "shader_type spatial;\n" + SCORCH_GRAIN + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + DAMAGE_UNIFORMS + PLATE_FINISH + flick)
 	# Board chunks are already cut and never get mouths. Keeping the discard in their shader
 	# makes Forward+ compile material-specific depth and shadow shaders for a path that cannot run.
 	var hull_pos := "VERTEX" if fixed_wreck else "(fx_hull_frame * vec4(VERTEX, 1.0)).xyz"
@@ -506,7 +529,13 @@ if (fx_scorch_count > 0) {
 	float fx_em = smoothstep(0.65, 1.0, fx_sc) * step(0.72, burnt_hash(floor(fx_hull_p / max(fx_burnt_cell, vec3(0.001)) * 5.0)));
 	// issue 1741 (JOINT_B): a quarter of tiny cells lit read as glitter at camera 26 and 170; with V2, embers stay only
 	// on steel (Sunward, Hullbreakers), one cell in twenty, each cell two and a half times bigger
-	if (fx_v2 >= 0) { fx_em = (fx_v2 == 0 || fx_v2 == 2) ? smoothstep(0.65, 1.0, fx_sc) * step(0.95, burnt_hash(floor(fx_hull_p / max(fx_burnt_cell, vec3(0.001)) * 2.0))) * 0.6 : 0.0; }
+	// Issue 2966 r6: the cell step drew sharp orange voxel blocks across curved pods and barrels. With V2 the heat is a
+	// smooth, thin seam that follows the scorch's hot core and the plate's own surface, never a grid.
+	if (fx_v2 >= 0) {
+		vec3 fx_q = fx_hull_p / max(fx_burnt_cell, vec3(0.001));
+		float fx_vein = 0.5 + 0.5 * sin(dot(fx_q, vec3(2.3, 1.7, 2.9)) + 1.7 * sin(dot(fx_q, vec3(-1.1, 2.6, 0.7))));
+		fx_em = (fx_v2 == 0 || fx_v2 == 2) ? smoothstep(0.82, 1.0, fx_sc) * smoothstep(0.78, 0.97, fx_vein) * 0.5 : 0.0;
+	}
 	EMISSION += fx_scorch_col * fx_em * clamp(fx_scorch_heat, 0.0, 1.0) * 2.0;
 }
 // Mirrored ship models reverse raster winding; keep their outside as the outside.
@@ -538,8 +567,20 @@ if (fx_back_face) {
 		AO = 1.0;
 		EMISSION = mix(liner, interior_roles[0] * 0.03 + interior_light * 0.01, live);
 	} else if (fx_v2 == 0 || fx_v2 == 2) {
-		float ember = smoothstep(0.982, 1.0, burnt_hash(floor(section * 23.0)));
-		EMISSION += section_light(interior_light, ember, 0.055);
+		if (plate_on) {
+			// Issue 2966 r6: the back of a torn plate is the same iron as its face, not a painted section layer; it
+			// darkens into the opening's depth and keeps no glowing cells.
+			vec3 fx_bn = NORMAL;
+			ALBEDO = plate_finish(fx_hull_p, fx_hull_n, VERTEX, fx_bn) * mix(0.55, 1.0, 1.0 - depth * 0.6);
+			NORMAL = fx_bn;
+			ROUGHNESS = 0.62;
+			METALLIC = 0.55;
+			SPECULAR = 0.4;
+			AO = mix(1.0, 0.6, depth);
+		} else {
+			float ember = smoothstep(0.982, 1.0, burnt_hash(floor(section * 23.0)));
+			EMISSION += section_light(interior_light, ember, 0.055);
+		}
 	}
 }
 """
@@ -679,6 +720,10 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 			m.set_shader_parameter("base_emission_energy", b.emission_energy_multiplier)
 			if b.emission_texture != null:
 				m.set_shader_parameter("base_em_tex", b.emission_texture)
+				# Issue 2966 r6: an open-bay kit emits only from its modelled lamp lenses and reactor core (their own
+				# emission maps), so those keep a faint residual glow on a dark wreck. Walls carry no emission map.
+				if bool(rl[1]) and bool(b.get_meta("fx_open_bay_trim", false)) and int(rl[0]) in [0, 2]:
+					m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR)
 	m.set_shader_parameter("tri_scale", 1.0 / maxf(L * 0.012, 1e-3))
 	m.set_shader_parameter("wound_v2", int(wv.get("kind", 0)))
 	for key in ["scorch_col", "rim_metal"]:
@@ -710,6 +755,8 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 # material extras (interior_role), and its colour came from the faction role table, so it is trusted and kept; an older
 # surface is read from its name and light, and only its texture's light and dark are kept. Godot does not import glTF
 # material extras, so _authored copies the role from the hull contract's interior_roles {material name: role} as meta.
+# Issue 2966 r6: share of a modelled lamp lens or core's own emission kept on a powered-down wreck.
+const FIXTURE_FLOOR := 0.22
 const INTERIOR_ROLES := {"bone": 1, "core": 2, "glass": 3, "glass_strut": 3, "organ": 4, "gland": 4}
 
 

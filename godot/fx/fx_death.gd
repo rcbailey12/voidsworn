@@ -183,8 +183,9 @@ uniform float heat_peak = 0.55;
 uniform float cool_pow = 3.0;
 varying vec3 slag_p;
 varying vec3 slag_band;
-void vertex() { slag_p = VERTEX; slag_band = COLOR.rgb; }
-""" + RUPTURE.TISSUE + RUPTURE.INTERIOR_TISSUE + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + """
+varying vec3 slag_n;
+void vertex() { slag_p = VERTEX; slag_band = COLOR.rgb; slag_n = NORMAL; }
+""" + HULL.PLATE_FINISH + RUPTURE.TISSUE + RUPTURE.INTERIOR_TISSUE + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION_DEPTH + """
 // Continuous waves break the seam into runs. No per-cell noise on the light.
 float bends(vec3 p) {
 	return 0.5 + 0.3 * sin(dot(p, vec3(19.0, 11.0, 23.0)))
@@ -231,6 +232,9 @@ void fragment() {
 		// The weld is sealed at the real edge. Sample light just off the
 		// backing/liner to keep the adjoining skin out of its own shadow lookup.
 		if (backing) { LIGHT_VERTEX = VERTEX + NORMAL * section_shadow_gap; }
+		// Issue 2966 r6: a torn lip, a peeled plate and a sealed fragment face are the hull's own plate, so they wear
+		// its finish (fx_hull.gd PLATE_FINISH), never a painted section layer or the room trim's panel lines.
+		bool plate_face = plate_on && cap_kind == 0 && (lip || backing);
 		float nominal_depth = lip ? 0.06 : (rib ? 0.50 : (deck ? 0.30 : 0.90));
 		float plane_depth = section_depth(rupture_depth_plane, slag_p, nominal_depth);
 		// Each opening has its own fit. Do not let a plane for the opposite side of a middle piece
@@ -279,13 +283,24 @@ void fragment() {
 		}
 		// The trim supplies a fine finish, not the deck layout. Keep its panel edges
 		// out of broad backing faces and leave all silhouette detail to the kit.
-		float trim_weight = backing ? 0.32 : 0.70;
-		if (section_has_orm) {
+		float trim_weight = plate_face ? 0.0 : (backing ? 0.32 : 0.70);
+		if (plate_face) {
+			vec3 plate_n = NORMAL;
+			vec3 plate = plate_finish(slag_p, slag_n, VERTEX, plate_n);
+			NORMAL = plate_n;
+			// The plate's face is dark iron; only the bare torn edge shows brighter worked steel.
+			ALBEDO = mix(plate * (backing ? 0.7 : 1.0), plate * 2.4, edge * 0.55);
+			AO = backing ? 0.75 : 1.0;
+			ROUGHNESS = mix(0.62, 0.42, edge);
+			METALLIC = 0.55;
+			SPECULAR = 0.45 * AO;
+		}
+		if (section_has_orm && !plate_face) {
 			vec3 orm = texture(section_orm, UV).rgb;
 			AO *= mix(1.0, max(orm.r, 0.45), trim_weight);
 			ROUGHNESS = mix(ROUGHNESS, orm.g, trim_weight);
 		}
-		if (section_has_normal) {
+		if (section_has_normal && !plate_face) {
 			NORMAL_MAP = texture(section_normal, UV).rgb;
 			NORMAL_MAP_DEPTH = trim_weight;
 		}
@@ -2505,6 +2520,11 @@ static func _prepare_wreck_surface(s, pc: Dictionary, mesh: ArrayMesh, si: int, 
 			mat.set_shader_parameter("wreck_part_space", true)
 			mat.set_shader_parameter("wreck_to_part", pose.affine_inverse())
 			mat.set_shader_parameter("wreck_normal_to_part", pose.basis.transposed())
+		# Issue 2966 r6: the copied live plating can still carry fx_v2 -1 (never damaged before death), which ran the
+		# legacy voxel ember grid over the engine pods and guns. A wreck piece always takes its faction's wound profile.
+		if WOUNDS.v2() and code.contains("uniform int fx_v2"):
+			var wv = BREACH.wound_of(String(pc.get("faction", s.faction)))
+			HULL.set_v2(mat, wv if wv is Dictionary else {})
 		var scorch: Array = pc.get("scorch", [])
 		if not scorch.is_empty() and code.contains("uniform vec4 fx_scorch[8]"):
 			var old: Variant = mat.get_shader_parameter("fx_scorch")
@@ -2557,6 +2577,8 @@ static func _slag_material(pc: Dictionary) -> ShaderMaterial:
 	elif kind == CAP_FLESH:
 		mat.set_shader_parameter("cap_albedo", RUPTURE.role_rgb(profile, "organ"))
 		mat.set_shader_parameter("cap_bone", RUPTURE.role_rgb(profile, "bone"))
+	if kind == CAP_METAL and String(pc.get("faction", "")) != "":
+		HULL.bind_plate(mat, String(pc["faction"]))   # issue 2966 r6: off unless the faction has wound.plate
 	if kind != CAP_FLESH:
 		_bind_section_trim(mat, pc)
 		mat.set_shader_parameter("section_shadow_gap", clampf(float(pc.get("L", 1.0)) * 0.0005, 0.002, 0.02))
@@ -3469,12 +3491,21 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 	# Sealing that volume across the mouth would hide the authored interior.
 	var open_bay := torn and authored and pc.has("wreck_skin") and not bool(pc.get("frag", false))
 	if open_bay: depth = minf(float(pc["wreck_skin"]), radius * 0.35)
+	# Issue 2966 r6 (Neon on the r5 pilot: black triangles fighting across the bow plate): on a cut across the hull the
+	# lip ran from the skin straight along the cut normal, which lies in the skin's own plane, so the lip band sat on the
+	# plating and the two fought for depth and shadow. On an export with an authored skin thickness the inner edge also
+	# steps that thickness in from the skin, so the band crosses the plate's real cut thickness and leaves the skin plane.
+	var skin_step := float(pc["wreck_skin"]) if pc.has("wreck_skin") and kind == CAP_METAL else 0.0
 	for p in outline:
 		polygon.append(Vector2((p - centre).dot(x), (p - centre).dot(y)))
 		# Keep the outside welded to the skin. Bend the inside of the broken edge, not the whole section.
 		var rough := sin(p.dot(Vector3(3.1, 5.7, 2.3))) * sin(p.dot(Vector3(8.3, 2.1, 4.7)))
 		var bend := 0.42 if torn and kind == CAP_METAL else 0.12
-		inset.append(p + (centre - p) * 0.018 + inward * depth * (1.0 + rough * bend))
+		var step := Vector3.ZERO
+		if skin_step > 0.0:
+			var radial := (centre - p) - inward * (centre - p).dot(inward)
+			if radial.length_squared() > 1e-12: step = radial.normalized() * minf(skin_step, radial.length() * 0.5)
+		inset.append(p + (centre - p) * 0.018 + step + inward * depth * (1.0 + rough * bend))
 	var indices := Geometry2D.triangulate_polygon(polygon)
 	if abort != null and abort.cancelled(): return
 	if indices.is_empty():
@@ -3514,7 +3545,12 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 		pc["lip"] = lip
 	# Issue 484: a torn rim, not a clean outline: peel dark plates or skin outward from the real break.
 	if ragged and kind != CAP_GLASS and outline.size() >= 6 and radius > bounds.size.length() * 0.05:
-		_cap_petals(cap, outline, centre, inward, radius, quantum, bounds.size.length())
+		# Issue 2966 r6: Sunward petals are torn plate with the skin's real thickness, not paper (the other factions wait
+		# for Ryan's OK on the Sunward pilot and keep their sheet petals).
+		var thick := 0.0
+		if kind == CAP_METAL and String(pc.get("faction", "")) == "voidsworn":
+			thick = float(pc.get("wreck_skin", depth * 0.3))
+		_cap_petals(cap, outline, centre, inward, radius, quantum, bounds.size.length(), thick)
 	pc["cap_loops"] = int(pc["cap_loops"]) + 1
 
 
@@ -3547,7 +3583,7 @@ static func _rand01(p: Vector3, k: float) -> float:
 # Bent plates peeled out from the torn rim: each spans a stretch of the outline, leans out of the face and away from
 # its middle, and ends in a torn tooth. The peeled plates stay dark, leaving the heat on the welded edge. A Chorus
 # rim gets torn flaps of skin instead (the organic slag colour).
-static func _cap_petals(cap: Dictionary, outline: PackedVector3Array, centre: Vector3, inward: Vector3, radius: float, quantum: float, span_len: float) -> void:
+static func _cap_petals(cap: Dictionary, outline: PackedVector3Array, centre: Vector3, inward: Vector3, radius: float, quantum: float, span_len: float, thick := 0.0) -> void:
 	var m := outline.size()
 	var step := maxi(1, m / 26)
 	var i := 0
@@ -3573,11 +3609,42 @@ static func _cap_petals(cap: Dictionary, outline: PackedVector3Array, centre: Ve
 			var a2 := a + out * reach * lerpf(0.55, 1.0, _rand01(a, 6.0)) + along * 0.12
 			var b2 := b + out * reach * lerpf(0.35, 0.85, _rand01(b, 7.0)) - along * 0.18
 			var tooth := (a2 + b2) * 0.5 + out * reach * lerpf(0.15, 0.45, _rand01(mid, 8.0)) + along * (_rand01(mid, 9.0) - 0.5) * 0.4
+			if thick > 0.0:
+				_thick_petal(cap, a, b, a2, b2, out, reach, mid, inward, thick)
+				made += 1
+				i += maxi(span, 1)
+				continue
 			_cap_tri(cap, a, b, b2, CAP_LIP_INSET)
 			_cap_tri(cap, a, b2, a2, CAP_LIP_INSET)
 			_cap_tri(cap, a2, b2, tooth, CAP_LIP_INSET)
 			made += 1
 		i += maxi(span, 1)
+
+
+# Issue 2966 r6 (Neon on the r5 pilot: razor sawtooth spikes and paper plates at the split): a peeled plate with the
+# skin's own thickness. Its torn end is two uneven teeth with a notch, not one spike, and its sides are closed, so it
+# reads as bent iron from any angle. The base stays welded to the lip.
+static func _thick_petal(cap: Dictionary, a: Vector3, b: Vector3, a2: Vector3, b2: Vector3, out: Vector3, reach: float, mid: Vector3, inward: Vector3, thick: float) -> void:
+	var t1 := a2.lerp(b2, lerpf(0.22, 0.38, _rand01(mid, 10.0))) + out * reach * lerpf(0.12, 0.34, _rand01(mid, 11.0))
+	var notch := a2.lerp(b2, lerpf(0.48, 0.6, _rand01(mid, 12.0))) + out * reach * 0.03
+	var t2 := a2.lerp(b2, lerpf(0.7, 0.85, _rand01(mid, 13.0))) + out * reach * lerpf(0.06, 0.26, _rand01(mid, 14.0))
+	var front := PackedVector3Array([a, b, b2, t2, notch, t1, a2])
+	var pn := (b - a).cross(a2 - a)
+	if pn.length_squared() < 1e-20: return
+	pn = pn.normalized()
+	if pn.dot(inward) < 0.0: pn = -pn
+	var back := PackedVector3Array()
+	for k in front.size():
+		# The base slides along the cut into the hull; the free end is offset across the plate.
+		back.append(front[k] + (inward if k < 2 else pn) * thick)
+	var fan := [[0, 1, 2], [0, 2, 6], [6, 2, 4], [6, 4, 5], [4, 2, 3]]
+	for f: Array in fan:
+		_cap_tri(cap, front[f[0]], front[f[1]], front[f[2]], CAP_LIP_INSET)
+		_cap_tri(cap, back[f[0]], back[f[2]], back[f[1]], CAP_LIP_INSET)
+	for k in front.size():
+		var j := (k + 1) % front.size()
+		_cap_tri(cap, front[k], back[k], back[j], CAP_LIP_INSET)
+		_cap_tri(cap, front[k], back[j], front[j], CAP_LIP_INSET)
 
 
 # An opening's fit in the ship frame. Sample the real ragged surface at each kit vertex, then stop short of the

@@ -2515,10 +2515,43 @@ void fragment() {
 # point inside that the scene's lights cannot give; deeper is darker. Fires settle to a smoulder; a lance cut glows
 # white, then red, then goes black; acid keeps a faint green working glow.
 # HOLE and MARK share BreachStyle in fx.gd.
+# Issue 2966 r6 (Ryan Dec 4 2026: one model, never paint standing in for shape): torn plate, breach lips, rim frames and
+# hull back faces wear the hull's own finish: the faction's plate tone (faction_looks.json wound.plate, the exterior
+# plating's mean linear albedo) under the same micro grain and grain relief as the exterior detail layer (render/look.gd
+# _detail_layer), at the same grain size in game units. A faction without wound.plate keeps plate_on false (old look).
+# plate_finish() returns the albedo and bends NORMAL (view space) by the grain's own relief; no tangents are needed.
+const PLATE_FINISH := """
+uniform bool plate_on = false;
+uniform vec3 plate_tone = vec3(0.05);
+uniform sampler2D plate_grain : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float plate_tiles = 0.9;
+uniform float plate_relief = 1.0;
+vec4 plate_tri(vec3 p, vec3 n) {
+	vec3 w = pow(abs(n), vec3(4.0));
+	w /= max(dot(w, vec3(1.0)), 1e-4);
+	return texture(plate_grain, p.xy) * w.z + texture(plate_grain, p.xz) * w.y + texture(plate_grain, p.zy) * w.x;
+}
+vec3 plate_finish(vec3 p, vec3 n_model, vec3 view_pos, inout vec3 view_n) {
+	vec4 g = plate_tri(p * plate_tiles, n_model);
+	vec3 grain = mix(vec3(1.0), g.rgb, g.a);
+	float h = dot(grain, vec3(0.333));
+	vec3 dpx = dFdx(view_pos);
+	vec3 dpy = dFdy(view_pos);
+	vec3 r1 = cross(dpy, view_n);
+	vec3 r2 = cross(view_n, dpx);
+	float det = dot(dpx, r1);
+	vec3 grad = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
+	vec3 bn = abs(det) * view_n - grad * plate_relief;
+	view_n = dot(bn, bn) > 1e-12 ? normalize(bn) : view_n;
+	return plate_tone * grain * 1.35;
+}
+"""
+
+
 const HOLE := """
 shader_type spatial;
 render_mode cull_disabled, fog_disabled;
-""" + COMMON + RUPTURE.TISSUE + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + """
+""" + COMMON + PLATE_FINISH + RUPTURE.TISSUE + RUPTURE.SECTION + RUPTURE.SECTION_UNIFORMS + """
 uniform int wound_kind = 0;
 uniform vec3 glow = vec3(1.0, 0.45, 0.12);
 uniform int wound_v2 = -1;   // R416 Wounds V2 faction kind (0 Sunward .. 5 Eclipse); -1 off (the old look)
@@ -2652,7 +2685,19 @@ void fragment() {
 			if (seam) { em += mix(v2_interior_accent, vec3(0.63, 0.49, 1.0), vC.g) * 0.25; }
 			em_hdr = vec3(0.0);
 		}
-		if (wound_v2 != 3 && style != 14) {
+		// Issue 2966 r6 (one model): with the faction's plate finish on, the cut thickness, the plate's back, the cavity and
+		// the frames are the hull's own iron under its grain, never the painted section layer below.
+		bool plate_part = plate_on && metalk && style != 14;
+		if (plate_part) {
+			vec3 plate_n = NORMAL;
+			vec3 plate = plate_finish(vL, vNl, VERTEX, plate_n);
+			NORMAL = plate_n;
+			if (part > 0.95) { base = plate * 2.2; rough = 0.45; metal = 0.7; ao = 1.0; }
+			else if (part > 0.2 && part < 0.3) { base = plate * 0.8; rough = 0.62; metal = 0.55; }
+			else if (dress > 0.2 && dress < 0.3) { base = plate * 1.3; rough = 0.55; metal = 0.6; ao = 0.9; }
+			else if (part < 0.2) { base = plate * mix(0.35, 0.8, vC.g); rough = 0.7; metal = 0.4; }
+		}
+		if (wound_v2 != 3 && style != 14 && !plate_part) {
 			vec4 finish;
 			int layer_role = part > 0.95 ? 3 : (dress > 0.2 ? 2 : (part > 0.3 ? 1 : 0));
 			float depth = clamp(deep, 0.0, 1.0);
@@ -3330,6 +3375,8 @@ uniform bool has_normal = false;
 uniform sampler2D base_orm : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_orm = false;
 uniform bool stock_trim = false;
+// Issue 2966 r6: a modelled lens or core keeps this share of its own emission map on a powered-down wreck.
+uniform float fixture_floor = 0.0;
 uniform float base_metal = 0.0;
 uniform float base_rough = 0.8;
 // Fable review B3: the surface's role (0 wall, deck, frame or machinery; 1 bone; 2 core; 3 glass; 4 organ or gland) and
@@ -3601,7 +3648,8 @@ void fragment() {
 		vec3 bsrc = base_emission.rgb * base_emission_energy * texture(base_em_tex, UV).rgb;
 		float bl = max(bsrc.r, max(bsrc.g, bsrc.b));
 		float am = max(v2_interior_accent.r, max(v2_interior_accent.g, v2_interior_accent.b));
-		bem = (trusted ? bsrc : v2_interior_accent / max(am, 1e-3) * bl) * pw * (1.0 - wr) * mix(0.15, 1.0, open_f);
+		// Issue 2966 r6: only an open-bay lens or core (fixture_floor > 0) keeps a faint glow once the wreck is dark.
+		bem = (trusted ? bsrc : v2_interior_accent / max(am, 1e-3) * bl) * max(pw * (1.0 - wr), fixture_floor) * mix(0.15, 1.0, open_f);
 	}
 	bool hdr_core = role == 2 && !directorate_wreck;
 	// R420: non-core light at most 0.25, held by scaling (Fable review H2); a core is the HDR band and passes

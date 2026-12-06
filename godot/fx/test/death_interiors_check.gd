@@ -51,8 +51,64 @@ func _run() -> void:
 	_generated_backing_clearance()
 	_open_bay_uv()
 	_open_bay_material()
+	_lip_leaves_skin()
+	_thick_petals()
 	print("DEATH_INTERIORS failures=", failures)
 	quit(1 if failures else 0)
+
+
+# Issue 2966 r6: the black triangles on the r5 bow piece were the cut lip lying in the skin's own plane on a cut across
+# the hull (the band ran from the skin along the cut normal, which is tangent to the plating). On an export with an
+# authored skin thickness the band must cross the plate's thickness and leave the skin plane by at least 20 degrees.
+func _lip_leaves_skin() -> void:
+	var ring := PackedVector3Array()
+	for i in 24:
+		var a := TAU * i / 24.0
+		ring.append(Vector3(0.0, cos(a) * 1.4, sin(a) * 1.1))
+	var bounds := AABB(Vector3(0, -1.4, -1.1), Vector3(6, 2.8, 2.2))
+	for skin in [0.0, 0.16]:
+		var pc := {"authored": true, "L": 14.5, "cap_loops": 0, "cap_fallbacks": 0, "faction": "voidsworn"}
+		if skin > 0.0: pc["wreck_skin"] = skin
+		var cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+		DEATH._cap_outline(cap, ring, bounds, 0.000001, pc)
+		var flat := 0
+		var lips := 0
+		for t in range(0, cap.v.size(), 3):
+			if not is_equal_approx(cap.c[t].r, DEATH.CAP_LIP.r) or cap.c[t].g < 0.99: continue   # the outline lip band only
+			lips += 1
+			var p: Vector3 = cap.v[t]
+			var skin_n := Vector3(0.0, p.y / 1.96, p.z / 1.21).normalized()   # the elliptic ring's outward normal
+			if absf(cap.n[t].dot(skin_n)) > cos(deg_to_rad(20.0)): flat += 1
+		if skin > 0.0:
+			_check(lips > 0 and flat == 0, "with a skin thickness no lip triangle lies in the skin plane (%d of %d)" % [flat, lips])
+		else:
+			_check(lips > 0 and flat > 0, "the fixture reproduces the r5 lip on the skin without a thickness (%d of %d)" % [flat, lips])
+
+
+# Issue 2966 r6: Sunward petals are closed plates with the skin's thickness, never a single sheet ending in one spike.
+func _thick_petals() -> void:
+	var ring := PackedVector3Array()
+	for i in 48:
+		var a := TAU * i / 48.0
+		ring.append(Vector3(0.05 * sin(a * 7.0), cos(a) * 1.4, sin(a) * 1.1))
+	var cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	DEATH._cap_petals(cap, ring, Vector3.ZERO, Vector3.RIGHT, 1.4, 0.000001, 14.5, 0.16)
+	var sheet := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+	DEATH._cap_petals(sheet, ring, Vector3.ZERO, Vector3.RIGHT, 1.4, 0.000001, 14.5, 0.0)
+	_check(sheet.v.size() > 0 and cap.v.size() / 3 == (sheet.v.size() / 9) * 24,
+		"each thick petal is a closed plate of 24 triangles (%d sheet petals, %d triangles)" % [sheet.v.size() / 9, cap.v.size() / 3])
+	var open_edges := {}
+	for t in range(0, cap.v.size(), 3):
+		for k in 3:
+			var a: Vector3 = cap.v[t + k]
+			var b: Vector3 = cap.v[t + (k + 1) % 3]
+			var key := [a.snapped(Vector3.ONE * 1e-5), b.snapped(Vector3.ONE * 1e-5)]
+			key.sort()
+			open_edges[str(key)] = int(open_edges.get(str(key), 0)) + 1
+	var single := 0
+	for k in open_edges:
+		if open_edges[k] == 1: single += 1
+	_check(single == 0, "thick petals are closed solids (%d open edges, %d petals)" % [single, sheet.v.size() / 9])
 
 
 func _open_bay_material() -> void:
@@ -83,6 +139,21 @@ func _open_bay_material() -> void:
 			and material.get_shader_parameter("base_orm") == source.orm_texture
 			and material.get_shader_parameter("base_em_tex") == source.emission_texture,
 			"the live and wreck routes bind all four maps from the open-bay kit")
+		# Issue 2966 r6: the modelled lens keeps a faint share of its own emission map on a dark wreck.
+		_check(is_equal_approx(float(material.get_shader_parameter("fixture_floor")), HULL.FIXTURE_FLOOR),
+			"an open-bay lamp or core lens keeps its residual wreck glow")
+	source.emission_enabled = false
+	var wall := HULL.interior_material_v2(source, Transform3D.IDENTITY, {}, wound, 14.5, 1.0)
+	_check(wall.get_shader_parameter("fixture_floor") == null or float(wall.get_shader_parameter("fixture_floor")) == 0.0,
+		"a wall with no emission map never glows on a wreck")
+	# Issue 2966 r6: torn plate wears the hull finish only where the faction names its plate tone (Sunward this run).
+	var slag := ShaderMaterial.new()
+	_check(HULL.bind_plate(slag, "voidsworn") and slag.get_shader_parameter("plate_grain") != null, "Sunward torn plate binds the hull grain")
+	_check(not HULL.bind_plate(ShaderMaterial.new(), "hegemony"), "a faction without wound.plate keeps its old torn plate")
+	var hull_mat := ShaderMaterial.new()
+	HULL.set_v2(hull_mat, wound)
+	_check(hull_mat.get_shader_parameter("plate_on") == true, "the Sunward wound profile carries the plate finish to the hull back faces")
+	source.emission_enabled = true
 	source.remove_meta("fx_open_bay_trim")
 	var old := HULL.interior_material_v2(source, Transform3D.IDENTITY, {}, wound, 14.5, 1.0)
 	_check(old.get_shader_parameter("stock_trim") != true, "untagged ships keep the existing section finish")

@@ -1,5 +1,25 @@
 # V16_37 wreck pilot
 
+## Run 6
+
+Neon's look at the run 5 pilot found five problems. Each is fixed in the game code, Sunward only. The other factions keep their old look until Ryan OKs this pilot.
+
+1. **Lamps went dark on wrecks.** A wreck switched off every authored emission map. The Vigil's modelled lamp lenses and reactor lens now keep 22 percent of their own emission map on a dark wreck (`fx_hull.gd` `FIXTURE_FLOOR`). Walls have no emission map, so they stay dark.
+2. **Orange voxel blocks on the engine pods and gun barrel.** The wreck copy of the live plating kept `fx_v2 = -1` when the ship died without an earlier hit, which ran the old grid of glowing cubes. Wreck pieces now always take the faction's wound profile, and the Sunward and Hullbreaker ember is a thin smooth seam at the scorch's hot core instead of grid cells (`fx_hull.gd`).
+3. **Black triangles on the bow plate.** The real pair was the cut lip against the hull plating, not a room or deck face. On a cut across the hull the lip ran from the skin along the cut normal, which lies in the skin's own plane, so the lip band sat on the plating and the two fought for depth and shadow. The lip's inner edge now also steps the authored skin thickness in from the skin, so the band crosses the plate's cut thickness. On the unbaked Vigil cut, lip faces lying on the hull (closer than 0.0002 units) fell from 149 to 21 (`godot/bench/wreck_overlap_probe.gd`). `death_interiors_check.gd` proves it on a fixture ring: with no skin thickness the old lip lies in the skin plane, with the Vigil's thickness no lip triangle is within 20 degrees of it.
+4. **Paper breach rims and smooth struts.** Breach rims, the plate's back, frames and the cavity now wear the hull finish (the faction plate tone under the exterior grain and its relief) instead of the painted section layer. The cut edge is bevelled across the plate thickness. Girders are chamfered eight-sided beams. The metal collar is a bent frame of girder lengths, not a round hose. Pipes have eight sides.
+5. **Grey slabs and sawtooth spikes at the split.** Torn lips, peeled plates, sealed fragment faces and joint strips wear the same hull finish (`fx_death.gd` SLAG). Each peeled plate is a closed plate with the skin's thickness and ends in two uneven teeth with a notch, not one razor spike.
+
+The hull finish is one shared shader block (`fx_shaders.gd` `PLATE_FINISH`) used by the hull back faces, the breach and the split. It reads the faction's `wound.plate` tone in `faction_looks.json` (Sunward: the iron hull mid cluster #434242 from the Sunward paint stack) and the same grain map and grain size as the exterior detail layer.
+
+### Checks
+
+Headless in the cloud on Godot 4.7.2: `death_interiors_check.gd` with the new lip, petal, lamp and plate checks; `authored_interiors_check.gd` on the rebuilt unbaked V16_37 export (`--open-bays`); the full headless list in `godot/tools/ci/godot_checks.txt`. See the pull request for results.
+
+### Still to show
+
+The painted pilot on the GPU lane, same frames as run 5 (split fore and aft and the breach at cameras 26 and 60), with the r5 frames beside them.
+
 ## Run 5
 
 The Vigil's mapped room surfaces now keep their own albedo, normal and ORM in live breaches and in wrecks. The shader darkens the room into depth without projecting a second colour layer or orange fill over it. The untextured liner and older room exports keep their fallback. The four room samplers use anisotropic mipmaps.
