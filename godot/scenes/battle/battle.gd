@@ -1448,6 +1448,12 @@ func _warmup(gen: int) -> void:
 			print("[load] battle stage: effect warm-up skipped (battle %d on the stage, every hull drawn before)" % stage_battles)
 			if LoadClock.on:
 				LoadClock.note("stage_warm_skipped", true)
+			# Duet on PR 3079: the hull prep paused the late shader watch and only the warm-up starts it again, so a
+			# skipped warm-up starts it here (after the prep's held cuts install, as the warm-up does)
+			if gfx.get("prep_running") == true:
+				gfx._late_watch_after_prep = true
+			else:
+				preload("res://fx/fx_hull.gd").start_late_watch()
 		else:
 			load_phase = "fx_warmup"
 			# at most 20 s: a warm-up that never returns must never hold the battle (Opus review, Nov 3)
@@ -4726,7 +4732,10 @@ func _aim_off(land: Dictionary) -> void:
 func _schedule_impact(t_id, h: Dictionary, delay: float, L: float, shield_col: Color, fam: String, k := -1, land := {}, afac := "", wid := "") -> void:
 	var tfac := str(VU.get(t_id, {}).get("fac", ""))
 	var tier := _sound_hit_tier(h)
+	var gen := _gen   # Duet on PR 3079: a hit timed in a battle that has ended (the kept stage moved on) lands nowhere
 	get_tree().create_timer(maxf(delay, 0.001)).timeout.connect(func() -> void:
+		if _stale(gen):
+			return
 		if land.is_empty():
 			_apply_hit(h)
 		else:
@@ -4972,8 +4981,9 @@ func _kill_hold(core_id := "", group_ids: Array[String] = []) -> void:
 				var tail := KILL_CAPITAL_AFTER if dying_ship.death_tier == "capital" or dying_ship.flagship else KILL_AFTER
 				hold = tail + (0.0 if reduce_motion else float(gfx.DEATH_SLOW_S))
 	kill_hold_until = game_t + hold
+	var gen := _gen   # Duet on PR 3079: a hold from a battle the kept stage has left never lets go of the next one's
 	get_tree().create_timer(hold).timeout.connect(func() -> void:
-		if n == _kill_hold_n:
+		if n == _kill_hold_n and not _stale(gen):
 			_kill_let_go())
 
 
@@ -10590,7 +10600,7 @@ var _stage_kids := {}          # instance id -> true: the children _ready made, 
 # never go back: a stale await from the last battle must stay stale.
 const STAGE_KEEP := ["_build_gen", "_gen", "_stage_snap", "_stage_kids", "_stage_parts", "stage_mode", "stage_parked", "stage_battles",
 	"made_us", "music", "softlock_s", "live_cpu_trace", "_vp_saved", "stage", "hud", "quitting", "warmed_hulls",
-	"_threat_tid", "_think_tid"]
+	"_threat_tid", "_think_tid", "_kill_hold_n"]
 var warmed_hulls := {}         # hull key -> true: hulls this stage's effects have drawn (warm-up skip test)
 var stage_warm_skipped := false   # this battle skipped the effect warm-up (the load clock and the bench read it)
 
@@ -10647,6 +10657,8 @@ static func _stage_obj_restore(o: Object, d: Dictionary) -> void:
 func park_stage() -> void:
 	stage_parked = true
 	stop_build()
+	if is_in_group("battle_loading"):
+		remove_from_group("battle_loading")   # Duet on PR 3079: a parked stage must not hold the world bakes' writes
 	_retire()
 	_drop_preload()
 	if _threat_tid >= 0:

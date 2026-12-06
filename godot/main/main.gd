@@ -1212,7 +1212,10 @@ func _battle_node(keys: Dictionary, bot := false) -> Node:
 			return st
 		print("[main] battle stage: dropped (%s)" % ("it does not fit these settings" if _stage_wanted(bot) else "not wanted for this battle"))
 		_drop_stage_if(st)
-		st.queue_free()
+		if bool(st.stage_parked) and not st.is_queued_for_deletion():
+			_free_dropped_stage(st)   # Duet on PR 3079: a few milliseconds a frame, not the whole stage in one frame
+		else:
+			st.queue_free()
 	var b = _battle_packed().instantiate()
 	b.args.merge(keys, true)
 	if _stage_wanted(bot) and "stage_mode" in b:
@@ -1220,6 +1223,36 @@ func _battle_node(keys: Dictionary, bot := false) -> Node:
 		stage_battle = b
 		LoadClock.note("stage", {"battle": 1})
 	return b
+
+
+# A parked stage dropped for other settings (or a bot battle) goes as a retired battle does: children first, about
+# RETIRE_BUDGET_US a frame, the battle node last. It is hidden, switched off and out of the sky, so nothing draws it
+# meanwhile. A close hands the rest to the engine at once.
+func _free_dropped_stage(st: Node) -> void:
+	var order: Array = [st]
+	var i := 0
+	while i < order.size():
+		order.append_array((order[i] as Node).get_children())   # internal children go with their owner (as _free_in_slices)
+		i += 1
+	var slices := 0
+	while not order.is_empty():
+		var t0 := Time.get_ticks_usec()
+		while not order.is_empty():
+			var n = order.pop_back()
+			if is_instance_valid(n) and (n == st or st.is_ancestor_of(n)):
+				MESH_RETIRE.detach(n)
+				(n as Node).free()
+			if Time.get_ticks_usec() - t0 >= RETIRE_BUDGET_US:
+				break
+		slices += 1
+		if order.is_empty():
+			break
+		await get_tree().process_frame
+		if quitting or not is_instance_valid(st):
+			if is_instance_valid(st) and not st.is_queued_for_deletion():
+				st.queue_free()
+			return
+	print("[main] battle stage: dropped stage freed in %d slices" % slices)
 
 
 func _enter_battle(b: Node) -> void:
@@ -1250,10 +1283,22 @@ func _stage_free_in_slices(b: Node, parts: Dictionary) -> void:
 	_stage_slice_gen += 1
 	var gen := _stage_slice_gen
 	_stage_slicing = true
+	# Duet on PR 3079: as _free_after_title_draws, the title paints twice before the first slice
+	var draws := 0
+	while draws < 2:
+		await _title_drawn()
+		if quitting or gen != _stage_slice_gen or not is_instance_valid(b):
+			if gen == _stage_slice_gen:
+				_stage_slicing = false
+			return
+		if is_instance_valid(title) and title.is_inside_tree() and not title.is_queued_for_deletion():
+			draws += 1
+		else:
+			break   # the title was left: the slices start now
 	var order: Array = b.stage_encounter_nodes()   # parents first, so taking from the back frees children first
 	var i := 0
 	while i < order.size():
-		order.append_array((order[i] as Node).get_children(true))
+		order.append_array((order[i] as Node).get_children())   # internal children go with their owner (as _free_in_slices)
 		i += 1
 	var st := {"nodes": order.size(), "freed": 0, "slices": 0, "free_us": 0, "worst_us": 0}
 	retire_stats = st
@@ -1275,6 +1320,8 @@ func _stage_free_in_slices(b: Node, parts: Dictionary) -> void:
 			break
 		await get_tree().process_frame
 		if quitting or gen != _stage_slice_gen or not is_instance_valid(b):
+			if gen == _stage_slice_gen:
+				_stage_slicing = false   # Duet on PR 3079: a stop here must not leave the title's backdrop waiting
 			return   # the next battle took the stage (its reset frees the rest at once), or the game is closing
 	var t_reset := Time.get_ticks_usec()
 	var ok: bool = b.reset_encounter()
