@@ -823,9 +823,6 @@ var _drop_sel := false
 var _drop_hover := false
 const DROP_MIN := 0.9         # a hull closer to the plane than this draws no line (capitals on the plane)
 const DROP_A := [0.43, 1.0]   # the line's strength at rest and when hovered or selected, times its line style role's
-# issue 3102: camera distance to the hull (world units) where the line starts to show and where it is at full strength;
-# camera 26 is the closest zoom, 60 the middle view (tuning by eye, RULEBOOK 7.7)
-const DROP_NEAR := [34.0, 50.0]
 const DROP_QW := 3.0          # the quad the line is drawn on (world units); the line inside it takes the shared width
 
 
@@ -928,18 +925,11 @@ func _draw_drop() -> void:
 	top.z = _guard_local_offset.z
 	var plane := -position.y + 0.05   # the battle plane in this node's frame (a move over a rock lifts the root)
 	var h := top.y - plane
-	# issue 3102 (Neon on pc-out-3055r1): up close the line is a violet stem standing out of a below-plane hull's deck
-	# or hanging under a raised one, through the ship's own framing. At that range the hull and its footprint ring
-	# already show the hex, so the line fades out as the camera comes in and is back by the middle distances.
-	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
-	var near_k := 1.0
-	if cam != null:
-		near_k = smoothstep(DROP_NEAR[0], DROP_NEAR[1], cam.global_position.distance_to(to_global(top)))
-	drop.visible = on and absf(h) >= DROP_MIN * 0.5 and near_k > 0.001
+	drop.visible = on and absf(h) >= DROP_MIN * 0.5
 	drop_dot.visible = drop.visible
 	if not drop.visible:
 		return
-	var col := _drop_col(lerpf(DROP_A[0], DROP_A[1], drop_hot) * fade * near_k)
+	var col := _drop_col(lerpf(DROP_A[0], DROP_A[1], drop_hot) * fade)
 	var lm := drop.material_override as ShaderMaterial
 	lm.set_shader_parameter("col", col)
 	lm.set_shader_parameter("wide", 1.0 + drop_hot * 0.6)
@@ -947,6 +937,7 @@ func _draw_drop() -> void:
 	dm.set_shader_parameter("col", col)
 	dm.set_shader_parameter("grow", 1.0 + drop_hot * 0.5)
 	# the root yaws with the ship; undo it so the quad's face can turn to the camera about the vertical
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
 	var yaw := 0.0
 	if cam != null:
 		var to_cam := cam.global_position - global_position
