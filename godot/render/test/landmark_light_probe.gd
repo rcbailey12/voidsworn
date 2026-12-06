@@ -243,6 +243,20 @@ func _run() -> void:
 		check(not LOOK.post_fx_enabled(flag, windowed, fwd), flag + " stays opt in until Ryan picks")
 		if saved != "":
 			OS.set_environment("VS_BATTLE_" + flag, saved)
+	# the flagship podium's far DoF keeps its opt-in default outside the battle (Artoo on PR 3089)
+	var dof_saved := OS.get_environment("VS_BATTLE_DOF")
+	OS.unset_environment("VS_BATTLE_DOF")
+	var podium_default := LOOK.post_fx_opt_in("DOF", windowed, fwd)
+	OS.set_environment("VS_BATTLE_DOF", "1")
+	var podium_on := LOOK.post_fx_opt_in("DOF", windowed, fwd)
+	if dof_saved == "":
+		OS.unset_environment("VS_BATTLE_DOF")
+	else:
+		OS.set_environment("VS_BATTLE_DOF", dof_saved)
+	var podium_src := FileAccess.get_file_as_string("res://ui/campaign/flagship_podium.gd")
+	check(not podium_default and podium_on and podium_src.contains('Look.post_fx_opt_in("DOF")')
+		and not podium_src.contains('Look.post_fx_enabled("DOF")'),
+		"the flagship podium's far DoF stays opt in (VS_BATTLE_DOF=1)")
 
 	# gas over a hull: today's crisp cut by default; the wisp test (Ryan, Dec 6 15:42) only with VS_GAS_WISPS=1
 	for pair in [["nebula", LIV.GAS_SHADER], ["storm", ION.CARDS]]:

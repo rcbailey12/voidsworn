@@ -548,6 +548,15 @@ static func post_fx_enabled(flag: String, display_name: Callable = DisplayServer
 		and rendering_method.call() == "forward_plus"
 
 
+# Issue 3062 (Artoo on PR 3089): the battle defaults above are for the battle. A screen outside it (the flagship podium's
+# far DoF) keeps the old opt-in default until it has its own look proof: on only with VS_BATTLE_<flag>=1.
+static func post_fx_opt_in(flag: String, display_name: Callable = DisplayServer.get_name,
+		rendering_method: Callable = RenderingServer.get_current_rendering_method) -> bool:
+	return OS.get_environment("VS_BATTLE_" + flag) == "1" \
+		and display_name.call() != "headless" \
+		and rendering_method.call() == "forward_plus"
+
+
 const BATTLE_LUTS := {
 	"frontier": "res://assets/luts/frontier.png",
 	"nebula": "res://assets/luts/nebula.png",

@@ -140,7 +140,7 @@ func _build(C, ship: Dictionary, accent: Color, still: bool) -> void:
 	# Frame the hole above and past the ship. Its disc may bleed out of the stage, but not into the refit column.
 	var star_center := _camera.to_global(length * Vector3(0.69, 0.93, -8.0))
 	world.build_hollow_sun_backdrop(e, star_center, length * 0.52 / 15.0)
-	if installed and Look.post_fx_enabled("DOF"):
+	if installed and Look.post_fx_opt_in("DOF"): # stays opt in outside the battle (issue 3062)
 		# Keep the whole turning hull sharp. The live star is the distant subject of the optional blur.
 		var lens := CameraRig.far_dof(-local_center.z, Vector2(footprint, half_height).length())
 		lens.dof_blur_far_enabled = true
