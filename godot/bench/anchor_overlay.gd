@@ -171,7 +171,10 @@ func _markers(ship, view: SV) -> Array[Dictionary]:
 	for turret: Dictionary in ship.hull.turrets:
 		var pivot: Node3D = turret.node
 		if is_instance_valid(pivot):
-			marks.append({"kind": "turret", "ink": "mount", "p": pivot.global_position})
+			# Issue 3018: a grown flank sac's pivot is its rotation centre inside the body by design. Measure it where
+			# export7 seats its FX on the crown skin (skin_contact, in the pivot's own frame), not at the pivot.
+			var at: Vector3 = pivot.to_global(turret["contact"]) if turret.has("contact") else pivot.global_position
+			marks.append({"kind": "turret", "ink": "mount", "p": at})
 	var jets := {}
 	for kind in ["retro", "aft", "side", "couple", "lift"]:
 		for side in [-1.0, 1.0]:

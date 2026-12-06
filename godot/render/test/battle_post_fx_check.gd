@@ -106,12 +106,13 @@ func _run() -> void:
 			textures[lut.resource_path] = true
 	_check(textures.size() == WorldSky.REGION.size(), "each region needs its own grade")
 	_check(Look.battle_lut("unknown") == Look.battle_lut("frontier"), "unknown regions fall back to Frontier")
-	for faction in ["ithar", "deathless", "chorus"]:
+	for faction in ["ithar", "deathless"]:
 		_check(Look.ssr_candidate("max", [{"fac": faction}]), faction + " qualifies for Max SSR")
 		_check(not Look.ssr_candidate("high", [{"fac": faction}]), "High does not qualify")
 		_check(not Look.ssr_candidate("max", [{"fac": faction, "dead": true}, {"fac": faction, "fled": true},
 			{"fac": faction, "squadron": true}]), "dead, fled and squadron hulls do not qualify")
 	_check(not Look.ssr_candidate("max", [{"fac": "voidsworn"}]), "opaque metal fleet leaves SSR off")
+	_check(not Look.ssr_candidate("max", [{"fac": "chorus"}]), "satin Chorus shell leaves SSR off (issue 3018)")
 
 	var lens := Lens.new()
 	_check(not lens.enabled, "a fresh compositor is idle")

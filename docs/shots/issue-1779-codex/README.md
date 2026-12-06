@@ -6,7 +6,7 @@ Run 1 adds Forward+ effects. The colour grade is on by default in Forward+; set 
 | --- | --- |
 | `VS_BATTLE_LUT` | Selects the battle world's 33 x 33 x 33 grade, on by default in Forward+ and off in Mobile, Compatibility and headless; `VS_BATTLE_LUT=0` turns it off. The Dead Star has its own grade, including on a campaign sector with a different regional sky. |
 | `VS_BATTLE_DOF` | Eases in far blur on the close kill camera, hull close-up captures and the flagship podium. The podium has four dim lights in its 3D background. |
-| `VS_BATTLE_SSR` | Enables Godot's scene-wide, half-resolution SSR at Max while a live Glasswright, Eclipse or Chorus hull is on the board. The ray march is capped at 32 steps. |
+| `VS_BATTLE_SSR` | Enables Godot's scene-wide, half-resolution SSR at Max while a live Glasswright or Eclipse hull is on the board (Chorus dropped in issue 3018: satin shell, no coat). The ray march is capped at 32 steps. |
 | `VS_BATTLE_LENSING` | Adds a depth-gated ripple outside the Dead Star's core. |
 | `VS_BATTLE_SHOCKWAVE` | Adds a short distortion ring timed to the capital's staged core flash. Both comfort options suppress it. |
 | `VS_BATTLE_DECALS` | Adds surface-placed scorch and plasma marks to the installed T2 station and up to eight primary blocker rocks. Marked rocks carry their marks through the tumble. |
