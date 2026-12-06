@@ -65,7 +65,7 @@ housing, barrel and muzzle), never a shared silhouette; a gun in another weapon'
 Ryan on the Hullbreakers: "let's get rid of the chains randomly around the ship. There's no purpose" and "a gun directly
 behind the rocket pods on a16 ... seems like it conflicts"; on Eclipse: "their turrets look the same as hullbreakers" (R221).
 Set: Ryan, Nov 12 (R221). Parts carry the hull's detail density: triangles and edge features per square unit, per part
-type, within 25 percent of the hull's, reported on every sheet (R224: "They also just look smoother and less detailed, maybe
+type, at least the hull's (R555: a part may be more detailed than the hull, never less), reported on every sheet (R224: "They also just look smoother and less detailed, maybe
 slightly less poly than the rest of the ship").
 
 ## 5. Ship build pipeline
@@ -169,10 +169,11 @@ gun reads as sliced, a torn plate as blown apart (R186, "blown apart, never slic
 of the broken A16 as big flat squares (Ryan, Nov 12, issue 600). Set: Board, Nov 12 (R226; insides added from Ryan's eye,
 issue 600). Ids: ships-2c.
 
-5.18 **The ship detail standard: textures by size, AO and LODs on import, one authored look, full hard points.** For every
+5.18 **The ship detail standard: textures by size (as floors, never ceilings, R555), AO and LODs on import, one authored look, full hard points.** For every
 ship from now on: (1) stage 7 exports maps by the ship's length band, flagships and battleships (length 21 and up) at 4096
 (stage 5 already bakes 4096), cruisers, carriers, destroyers and frigates (6.5 to 16.5) at 2048, strike craft (1.6) at 1024
-(issue 1680); (2) every hull gets a calibrated `ao_light_affect` (never Godot's default 0.0; per faction in look.gd READ, 0.35
+(issue 1680; R555, Ryan Dec 6 2026: these are minimums, any ship may go larger, cruisers and destroyers 4096 included; R554: a shared faction trim sheet plus one small per-ship mask is piloted on V16_37 and I15_11 only and may
+break these bands; the fleet standard changes only after Ryan sees that pilot); (2) every hull gets a calibrated `ao_light_affect` (never Godot's default 0.0; per faction in look.gd READ, 0.35
 to 0.55, Glasswrights 0.2) and automatic Godot mesh LODs on import (issues 1678, 1679); (3) each faction's paint stack moves
 to `authored_look = 1`, calibrated to the one battle light rig, the next time that faction is baked or repainted, and its
 look.gd READ albedo lift (Navy 0.4x, Eclipse 2.2x and the rest) retires with it; (4) every new destroyer and larger carries
