@@ -864,7 +864,11 @@ def preview_proof(after, before, glass_before, shots, *, joins, anchors, middle=
     if pair_main:
         base = controls['B21_11'][1]
         revised = fixed['B21_11'][1]
-        if (base['recipe_commit'] == pin or revised['recipe_commit'] != pin
+        # A pilot-only commit after the bake (join_targets.py) keeps the bake.
+        made = revised['recipe_commit']
+        pilot_only = made == pin or (ancestor(made, pin) and not git(
+            'diff', '--name-only', made, pin, '--', '.', ':(exclude)contrib/opus/pc/look_variants'))
+        if (base['recipe_commit'] in (pin, made) or not pilot_only
                 or not ancestor(JOIN_FIX_MAIN, base['recipe_commit']) or not ancestor(base['recipe_commit'], pin)
                 or revised['geometry_sha256'] == base['geometry_sha256']):
             raise ValueError('Chorus pair needs a checked C1+A3b bake from main (run 10 installed) and the current revised export')
