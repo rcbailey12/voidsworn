@@ -230,7 +230,7 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
 6. **The concept guides; the builder designs.** Section 2a (R207, R213): identity from the picture, every other decision the
    designer's own, each listed on the sheet.
 7. **Seats.** The Board assigns Blender builds using RULEBOOK 2.6 and LOOP.md "The seats".
-8. **Costs.** Triangles, draw calls and surfaces per ship are reported, never capped; the only binding law is the measured
+8. **Costs.** Triangles, draw calls and surfaces per ship are reported, never capped, with no budget or target (R553: detail scales up); the only binding law is the measured
    scene gate on the RTX 5080 (R111, R121). Challengers earn adoption by Ryan's judgement on comparison sheets with costs
    reported (R121).
 9. **Fidelity and fit.** Section 2c: parts read as what they are, the fit check with zero clashes (R217); a parts inventory
@@ -786,7 +786,7 @@ Build sheet: docs/ship_pipeline/build_sheets/SHIP/ (passed standard.md on <date>
 Route per part: kit, hand-built, or generated (generated names its reviewed part-library entry, R96 Q5)
 Inside: the sheet's INSIDE section (decks, frames, spaces and machinery through the whole hull, armour, break lines by the faction's rule, breach anchors)
 Paint stack: the faction paint by name (sheet ships: tools/blender/kits/FACTION/stack.py, "bake": "stack"; traced hulls: paint.py), its masks, trim sheets and decals (R96 Q1)
-Budget: triangles, draw calls and surfaces reported; scene gate ms measured on the 5080 (R111); a triangle count alone never cuts detail that reads on screen (R553)
+Budget: triangles, draw calls and surfaces reported; scene gate ms measured on the 5080 (R111); no triangle budget or target (R553)
 ```
 
 The four last lines are filled in before the build starts. A change to the sheet during the build is written on the sheet,

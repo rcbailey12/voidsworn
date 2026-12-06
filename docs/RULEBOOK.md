@@ -573,7 +573,7 @@ A Codex usage limit saves new work to the job's `-partial` branch. The runner re
 Set: Ryan (AGENTS.md; R110). Ids: R110b, agents-20, audit-02.
 
 3.9 **Performance has one binding law: the measured scene gate, 12.5 ms of the 16.7 ms frame on the #207 scene** (frame median
-at 1080p, GPU ms at 4K). Triangles, draw calls and surfaces are reported, never capped. 60 fps at 4K is the goal, 1440p the
+at 1080p, GPU ms at 4K). Triangles, draw calls and surfaces are reported, never capped, and no ship has a triangle budget or target (R553). 60 fps at 4K is the goal, 1440p the
 floor. Why: new content needs a spending limit, Ryan plays at 1440p and 4K (R116); "measurements exist to find where fidelity
 can scale up and where performance forces scale down" (R121). Set: Ryan, Nov 6 to 8 (R111, R113, R116, R121, R122a). Ids:
 R111a, R111b, R113, R116, R121a, R121b.
