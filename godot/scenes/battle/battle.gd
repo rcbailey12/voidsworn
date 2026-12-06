@@ -462,6 +462,7 @@ func _build_world() -> void:
 			pano.set_shader_parameter("sun_dir", LOOK.sun_direction())
 			pano.set_shader_parameter("fleet_reflections", true)
 			pano.set_shader_parameter("fleet_reflections_v2", LOOK.ship_look_v2_enabled())   # issue 1777
+			pano.set_shader_parameter("fleet_shade_floor", LOOK.shade_spec_floor())   # issue 3020 r2
 		var sky := Sky.new()
 		sky.sky_material = pano
 		sky.radiance_size = Sky.RADIANCE_SIZE_256

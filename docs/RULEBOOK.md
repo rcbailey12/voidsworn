@@ -639,7 +639,7 @@ exterior lighting, per-faction micro-detail, PBR separation and Godot 4.7 engine
 default-on Space PBR reflection IBL and per-faction `ao_light_affect`, zoom-tracked crisp contact shadows without `LookRim`
 plastic glare, BC5 ship normal compression (already true BC5: S3TC with the normal source, as Godot 4.7 has no RGTC mode; guarded by `ship_look_v2_check`), native per-faction PBR channels and six faction tiling micro-detail
 normal/roughness maps, true paint-vs-metal separation, massive-scale cues, a hard export ban on lossy `.jpg` normal and ORM
-maps, battle 3D LUT + kill-cam DoF + selective SSR/CompositorEffect (R554, Ryan Dec 6 2026: BattleLens shockwaves, the LUT grade, SSR and close-up DoF go on after one look test each; the key and rim light follow the board's landmark, the Hollow Sun or planet, and reflections come from the real battle sky), plus cached `.gdshader` PSOs, BC7 world VRAM
+maps, battle 3D LUT + kill-cam DoF + selective SSR/CompositorEffect (R554, Ryan Dec 6 2026: BattleLens shockwaves, SSR and close-up DoF go on after one look test each, the LUT grade is already on, gravity lensing and scorch decals stay off until Ryan picks from the same sheet; the key and rim light follow the board's landmark, the Hollow Sun or planet, and reflections come from the real battle sky), plus cached `.gdshader` PSOs, BC7 world VRAM
 compression, FSR 2.2 AA option and empty volumetric fog gating). A fix for one faction is made at the shared root for all
 six. Why: silo patches kept drifting (chalk-white Directorate corridors, neon Chorus organs from diagram colours, clay-ish
 ship exteriors under black-space reflection defaults, purple and mustard leaks, unwired 8K planet maps, runtime shader
@@ -813,7 +813,7 @@ workflows, pins main once and produces all job and skip decisions. A conflict wi
 proof of an exact open PR head outside main, the Godot jobs are skipped and `All checks` fails (R466). Issue 3050 (Duet's
 Dec 6 queue audit): `checks.yml` does not run on `claude/` pushes, because a worker's `claude/` push usually has no PR and
 the Board moves the job branch to that commit, which runs the real checks. Opening a PR from a `claude/` branch, or pushing to
-one, starts `checks.yml` for its head with base main (`claude_pr_checks.yml`); until that run reports, the required
+one, starts `checks.yml` for its head with base main (`claude_pr_checks.yml`, on `pull_request`: GitHub blocks `pull_request_target` on public repos by default); until that run reports, the required
 `All checks` shows as expected, never as passed (a skipped job would count as passing, Artoo on PR 3052). A thread that
 pushes a `claude/` branch with an open PR does not start checks by hand. A branch whose own copy of `checks.yml` or `auto_pr.yml` differs from pinned main,
 where the branch did not change that file itself, fails "Take main first" (R552): a push runs the branch's own workflow copy, and #2975,
