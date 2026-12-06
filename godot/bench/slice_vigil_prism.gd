@@ -1091,7 +1091,7 @@ func _silhouette_part() -> bool:
 		var u := _unit_view(id)
 		var code := str(sv.code)
 		var cls := str(u.get("cls", ""))
-		var row: Dictionary = await _godot_silhouette(sv, d.path_join("%s_godot_c170.png" % code))
+		var row: Dictionary = await godot_silhouette(self, sv, d.path_join("%s_godot_c170.png" % code))
 		if row.is_empty():
 			return _sl_fail("could not draw the silhouette of " + code)
 		row.merge({"code": code, "cls": cls, "class_length": HT.length_for(code, cls), "drawn_length": HT.drawn_length(code, cls),
@@ -1106,14 +1106,14 @@ func _silhouette_part() -> bool:
 	return true
 
 
-func _godot_silhouette(sv: Node3D, path: String) -> Dictionary:
+static func godot_silhouette(host: Node, sv: Node3D, path: String) -> Dictionary:
 	var vp := SubViewport.new()
 	vp.size = SIL_FRAME
 	vp.own_world_3d = true
 	vp.transparent_bg = false
 	vp.msaa_3d = Viewport.MSAA_DISABLED
 	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	add_child(vp)
+	host.add_child(vp)
 	var we := WorldEnvironment.new()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
