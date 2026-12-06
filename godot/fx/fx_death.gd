@@ -4551,8 +4551,10 @@ static func _power_down_step(fx, s, budget: int) -> void:
 			prepared.append(mat)
 			if not inside: mats.append(mat)
 		if prepared.size() >= mi.mesh.get_surface_count():
+			var t_set := Time.get_ticks_usec()
 			mi.material_override = null
 			for k in prepared.size(): mi.set_surface_override_material(k, prepared[k])
+			fx.pend("power:assign", t_set)
 			queue.pop_front()
 		if budget >= 0 and Time.get_ticks_usec() - t0 > budget: break
 	s.set_meta("death_power_max_usec", maxi(int(s.get_meta("death_power_max_usec", 0)), Time.get_ticks_usec() - t0))
@@ -4584,7 +4586,13 @@ static func _power_surface(fx, s, mi: MeshInstance3D, i: int, pose: Transform3D)
 	var source: Material = mi.get_active_material(i)
 	if s.hull.authored and HULL.interior_material(mi.mesh.surface_get_material(i)):
 		return fx.dark_interior(source)
+	# Issue 3009: the first kill's power-down cost 18 ms on the PC (Dec 5 bench) and later kills 2 to 3 ms, and the cloud
+	# fixture does not show it. These sub-sections (inside "power_down") name the part in the PC trace: the template
+	# (built under the load cover by prepare_battle_hulls; "power:template_late" if a kill had to build one) and the copy.
+	var t0 := Time.get_ticks_usec()
+	var built: int = fx._power_templates.size()
 	var template: ShaderMaterial = fx.hull_damage_template(source, s.hull.L, s.faction == "chorus", true)
+	t0 = fx.pend("power:template_late" if fx._power_templates.size() != built else "power:template", t0)
 	var mat: ShaderMaterial
 	if source is ShaderMaterial and source.has_meta("fx_hull_source"):
 		mat = source.duplicate()
@@ -4592,6 +4600,7 @@ static func _power_surface(fx, s, mi: MeshInstance3D, i: int, pose: Transform3D)
 	else:
 		mat = template.duplicate()
 		HULL.set_damage_pose(mat, pose, {})
+	fx.pend("power:copy", t0)
 	if _glass_shard_death(s):
 		mat.set_shader_parameter("death_glass_pigment", true)
 	var box: AABB = s.hull.box

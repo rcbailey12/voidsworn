@@ -18,6 +18,8 @@ extends Node
 #         [--sessions 3] [--warmup 120] [--frames 720] [--modes base,shadows_off,...] [--camera engagement|turn]
 #         [--build-wait-s 180] (a cold clone that bakes its skies first needs longer)
 #         [--nebula_wake false] (for a matched wake-off timing run)
+#         [--stall-s 300] (issue 3009: no frame for this long prints "[scene_gate] STALLED" and stops Godot non-zero; 0 off;
+#         --test-stall hangs the main loop on purpose to prove it)
 #
 # Writes DIR/scene_gate.json (every mode, every session, plus the scene's per-ship and per-class counts) and
 # DIR/scene_base.png (the base scene as measured). Modes, each on a freshly built battle:
@@ -103,6 +105,18 @@ var build_ms := 0.0
 var build_wait_usec := 180_000_000
 var vol_looks: Array = []   # --trace: the volleys fired this frame (faction:kind:weapon)
 var film_focus: Array = [] # issue 538: actual impact positions and times, for the proof camera only
+# Issue 3009 (P1): a second launch printed "battle scene ready" and then nothing for an hour, until the PC watchdog's
+# 3,600 s ceiling (its idle check counted the driver's CPU time as progress). The bench now prints a progress line every
+# PROGRESS_S seconds (frames drawn and what it is doing), and a watchdog thread stops the run when no frame has been
+# drawn for --stall-s seconds: it prints "[scene_gate] STALLED", writes stalled.txt in --out and crashes Godot (non-zero).
+const PROGRESS_S := 10.0
+var stage := "start"
+var _beat_usec := 0
+var _frames := 0
+var _mark_usec := 0
+var _stall_s := 300.0
+var _watch: Thread
+var _watch_stop := false
 
 
 func _ready() -> void:
@@ -128,10 +142,46 @@ func _ready() -> void:
 	AudioServer.set_bus_mute(0, true)   # a benchmark, not a battle to listen to (and Ryan's PC may be in a quiet room)
 	BL.set_look("cine", false)          # Ryan's pick (Nov 1), whatever user://board_look.cfg says; not saved
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+	_stall_s = float(args.get("stall-s", 300))
+	_beat_usec = Time.get_ticks_usec()
+	_mark_usec = _beat_usec
+	if _stall_s > 0.0:
+		_watch = Thread.new()
+		_watch.start(_watchdog)
 	_run.call_deferred()
 
 
+func _exit_tree() -> void:
+	_watch_stop = true
+	if _watch != null and _watch.is_started():
+		_watch.wait_to_finish()
+
+
+# Issue 3009: runs on its own thread, so it still sees a main loop that has stopped drawing.
+func _watchdog() -> void:
+	while not _watch_stop:
+		OS.delay_msec(500)
+		var quiet := float(Time.get_ticks_usec() - _beat_usec) / 1000000.0
+		if quiet < _stall_s or _watch_stop:
+			continue
+		var line := "[scene_gate] STALLED: no frame drawn for %.0f s (limit --stall-s %.0f), %d frames before it, while %s" % [quiet, _stall_s, _frames, stage]
+		print(line)
+		printerr(line)
+		var f := FileAccess.open(out.path_join("stalled.txt"), FileAccess.WRITE)
+		if f != null:
+			f.store_string(line + "\n")
+			f.close()
+		OS.crash(line)
+		return
+
+
 func _process(delta: float) -> void:
+	var now := Time.get_ticks_usec()
+	_beat_usec = now
+	_frames += 1
+	if now - _mark_usec >= int(PROGRESS_S * 1000000.0):
+		_mark_usec = now
+		print("[scene_gate] progress: %d frames, %s" % [_frames, stage])
 	if b == null or not is_instance_valid(b):
 		return
 	if kill_shadows:
@@ -177,6 +227,11 @@ func _run() -> void:
 	# Nov 25 2026: 60 s timed out the 2035 gas bench and STB clips while four Codex lanes loaded the CPU; 180 s by
 	# default, read before the still and flash branches so they get it too.
 	build_wait_usec = int(float(args.get("build-wait-s", 180)) * 1000000.0)
+	if args.has("test-stall"):
+		# Issue 3009: proves the watchdog (run with --stall-s 5); the main loop never draws again, as in the hung launch.
+		stage = "a test stall (--test-stall)"
+		while true:
+			OS.delay_msec(100)
 	if args.has("still"):
 		await _still_run()
 		PG.finish(0)
@@ -696,6 +751,7 @@ func _build(mode: String, seed: int) -> bool:
 			u["fac"] = str(hulls[t]["fac"])
 	b.battle_cfg = sc
 	_configure_battle(api)
+	stage = "building the %s battle" % mode
 	var tb := Time.get_ticks_usec()
 	add_child(b)
 	b.tips_off = true
@@ -841,6 +897,7 @@ func _mode(mode: String, s: int) -> Dictionary:
 	var warm := int(args.get("warmup", 120))
 	var n := int(args.get("frames", 720))
 	# effects need a couple of seconds to reach a steady mix of shots in flight before the warm-up frames count
+	stage = "session %d %s: settle and %d warm-up frames" % [s + 1, mode, warm]
 	var w0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - w0 < int(args.get("settle_ms", 2500)):
 		await get_tree().process_frame
@@ -883,6 +940,7 @@ func _mode(mode: String, s: int) -> Dictionary:
 	if prof:
 		print("[scene_gate] PROFILE BEGIN %d %s frames %d" % [s + 1, mode, n])
 		EngineDebugger.profiler_enable("scripts", true)
+	stage = "session %d %s: %d measured frames" % [s + 1, mode, n]
 	for i in n:
 		if mode == "deaths" and b.gfx != null:
 			for d in deaths.size():
