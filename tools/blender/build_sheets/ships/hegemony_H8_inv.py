@@ -47,11 +47,11 @@ INVENTORY = [
     dict(id='drone_doors', job='the faction\'s small drone bays (designs.md: flush flank doors only; no hangar in the rules, so no craft fly)', type='bay',
          what='flush armoured doors on the aft body\'s upper facets', count=2, cells=['stern/side'], reads='a trim frame, two door leaves with ribs, the centre seam, blue guide lamps', src='picture'),
     # ---------------- fittings ----------------
-    dict(id='latches', job='lock the hull modules together across each module band', type='latch', what='rows of clamp heads beside the bands', count=8, cells=ALL_TOP,
+    dict(id='latches', job='lock the stern module to the aft body', type='latch', what='rows of clamp heads beside the aft break', count=4, cells=['stern/top'],
          reads='a base plate, machined clamps', src='picture'),
     dict(id='vents', job='heat louvres over the ion capacitors, the reactor and the engine room (the concept\'s many ladder louvres)', type='vent',
          what='long louvres on the decks', count=8, cells=ALL_TOP, reads='a machined frame, straight slats over a dark recess', src='picture'),
-    dict(id='windows', job='blue-white windows of the crew decks (lore 3.3)', type='slit', what='window slits on the block\'s flank band', count=12,
+    dict(id='windows', job='blue-white windows of the crew decks (lore 3.3)', type='slit', what='window slits on the block\'s flank band', count=8,
          cells=['bow/side', 'mid/side', 'stern/side'], reads='a trim frame round a recessed pane', src='picture'),
     dict(id='hatches', job='crew and stores access: deck, belly and flank hatches', type='hatch', what='flush rectangular armoured hatches', count=9,
          cells=['bow/top', 'mid/top', 'stern/top', 'mid/side'], reads='a trim rim, a flush door, a seam, a recessed grip', src='picture'),
