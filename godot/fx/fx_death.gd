@@ -6647,9 +6647,16 @@ static func _rupture_break(fx, s, wet: Dictionary, xf: Transform3D, inherited: V
 const CORE_LIGHT_REACH := {"small": 26.0, "destroyer": 30.0, "cruiser": 35.0, "capital": 52.0}
 
 
+# Issue 2908 run 6: the glowing scrap must read through the flame: larger motes (about 2 to 3 px at camera 170)
+# and brighter than the orange tongues behind them.
+const SPLIT_SPARK_PX := 0.55
+const SPLIT_SPARK_PX_SECOND := 0.48
+const SPLIT_SPARK_POWER := 2.6
+
+
 static func _split_sparks(fx, src, p: Vector3, dir: Vector3, frame, width: float, life: float, pixels: float,
 		soft: bool, velocity: Vector3, extra := false) -> void:
-	var sparks := PILOT.draw(fx, PILOT.HIT, "sparks", p, dir, fx.now, width, life, 1.65, pixels, soft, src, null,
+	var sparks := PILOT.draw(fx, PILOT.HIT, "sparks", p, dir, fx.now, width, life, SPLIT_SPARK_POWER, pixels, soft, src, null,
 		velocity, frame, true, true)
 	if sparks == null: return
 	sparks.set_meta("split_extra", extra)
@@ -6756,11 +6763,19 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		var card_px := px * shape.x / divisor
 		mat.set_shader_parameter("staged_impact_scale", impact.x / card_px)
 		var fire_px := impact.x * PILOT.IMPACT_FIRE_SHARE
+		# Issue 2908 run 6: the side lobes sit along the tear (away runs across the beam in the break plane) and inside
+		# the hull's cross section; the gas leaves the gap toward the hull's top. The break plane's normal is the
+		# tell's split axis, in this piece's frame.
+		var cut_normal := Vector3.ZERO
+		var grow: Array = src.get_meta("death_grow", []) if src != null else []
+		if frame is Transform3D and grow.size() >= 4 and grow[3] is Vector3:
+			var piece_frame: Transform3D = frame
+			cut_normal = piece_frame.basis * (grow[3] as Vector3)
 		PILOT.death_fireball(fx, src, p, away, fire_px * STAGING_UNITS_PER_PIXEL, fire_px, soft,
-			frame, wreck, Vector3.ZERO, impact.y, growth)
+			frame, wreck, Vector3.ZERO, impact.y, growth, cut_normal, frame, src.hull.box)
 		if fx.quality != "low":
 			var L: float = src.hull.L
-			_split_sparks(fx, src, p, away, frame, L * 0.38 * growth, 0.34, fire_px * 0.35 * growth, soft, away * L * 0.14)
+			_split_sparks(fx, src, p, away, frame, L * 0.38 * growth, 0.34, fire_px * SPLIT_SPARK_PX * growth, soft, away * L * 0.14)
 			# Issue 2908 run 5: a second, wider spray of glowing scrap keeps the rupture readable while the flame holds.
 			var side := away.cross(Vector3.UP if absf(away.y) < 0.9 else Vector3.RIGHT).normalized()
 			# Artoo on PR 2979 (087fb659): the delayed burst launches from the wreck's live torn edge, not the place
@@ -6782,7 +6797,7 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 						at_frame = (g * frame_loc) if frame_loc is Transform3D else frame
 						dir = (g.basis * dir_loc).normalized()
 				_split_sparks(fx, src, at, dir, at_frame, L * 0.44 * growth, 0.36,
-					fire_px * 0.30 * growth, soft, dir * L * 0.11, true))
+					fire_px * SPLIT_SPARK_PX_SECOND * growth, soft, dir * L * 0.11, true))
 		# R518 (issue 2669): no death of any size or faction draws the grey death front ring.
 		# Both faces catch the same brief flash. A refused flash gives a gentle lift at the joint instead.
 		var light_col := dcol(src, "light", FLOOK_W.core(src.faction))

@@ -31,9 +31,22 @@ const SPLIT_LOBE_MAX := 1.30
 const SPLIT_SIDE_LOBE := 0.80  # side lobe size, as a share of the centre lobe
 const SPLIT_LOBE_DELAYS := [0.06, 0.12]
 const SPLIT_LOBE_SPIN := [0.85, -1.15]
-const SPLIT_LOBE_LIFT := [0.10, -0.06]  # along the parting axis, in lobe sizes
-const SPLIT_GAS_SHARE := 0.50  # each compact puff's length, as a share of the whole fire footprint
-const SPLIT_GAS_SPREAD := 0.62  # how far each puff leans along the cut from the parting axis
+# Issue 2908 run 6: the side lobes floated up to a ship length off the cut. The visible flame inside the cropped
+# hit card is only about a quarter of the card's width (alpha over 0.1 in cells 1 to 4 of lw_core_sunward_heavy_hit).
+# Each side lobe sits on the cut seam (the tear direction, tear_normal, which runs across the beam in the break plane),
+# at most SPLIT_LOBE_REACH of that visible radius from the centre lobe, so all three overlap at the cut, and never
+# outside the hull's own cross section there.
+const SPLIT_FLAME_RADIUS := 0.24  # visible flame radius, as a share of the card width
+const SPLIT_LOBE_REACH := 0.35  # largest lobe offset, as a share of the centre lobe's visible flame radius
+const SPLIT_LOBE_ALONG := [0.33, -0.33]  # along the tear, in visible flame radii
+const SPLIT_LOBE_LIFT := [0.10, -0.08]  # across the tear in the break plane (toward the hull's top), in visible flame radii
+const SPLIT_GAS_SHARE := 0.34  # each compact puff's length, as a share of the whole fire footprint
+const SPLIT_GAS_SPREAD := 0.35  # how far each puff leans along the tear, away from straight out of the gap
+const SPLIT_GAS_WIDTH := 1.35
+const SPLIT_GAS_CURL := 0.30
+const SPLIT_SOOT_ALPHA := 0.92  # mirrors of the split fire shader's soot body, for the pixel checks
+const SPLIT_SOOT_DARK := 0.05
+const SPLIT_SOOT_LIT := 0.12  # the shared loop's curl, about twice a damage vent's, so the puffs roll at camera 26
 const SPLIT_GAS_LAG := 0.07
 const SPLIT_SPARK_SECOND := 0.14
 const METAL_FIRE_GRADE := """
@@ -220,8 +233,10 @@ uniform float split_fire_peak_s = 0.0;
 uniform float split_fire_growth = 1.0;
 uniform float split_fire_clock_s = 0.0;
 uniform float split_fire_hold_s = 0.0;
-uniform vec2 split_lobe_offset = vec2(0.0);
 uniform float split_lobe_side = 0.0;
+const float SPLIT_SOOT_ALPHA = 0.92;
+const float SPLIT_SOOT_DARK = 0.05;
+const float SPLIT_SOOT_LIT = 0.12;
 uniform float staged_impact_scale = 0.0;
 varying float elapsed;
 """ + METAL_FIRE_GRADE).replace("size /= size_divisor;",
@@ -240,8 +255,6 @@ varying float elapsed;
 		float surge = rise * mix(relax, 1.0, smoothstep(0.15, 0.24, elapsed));
 		float billow = mix(1.0, 1.12, smoothstep(0.15, split_fire_hold_s, elapsed));
 		size *= mix(0.48, 1.0, rise) * mix(1.0 / split_fire_growth, 1.0, surge) * billow;
-		// Side lobes share the cut's spawn point and sit beside the centre lobe along the seam on screen.
-		view_c.xy += (vec2(-axis.y, axis.x) * split_lobe_offset.x + axis * split_lobe_offset.y) * size;
 	}
 	vec2 offset = (along * local.x + vec2(-along.y, along.x) * local.y) * size;""") \
 		.replace("POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);",
@@ -279,41 +292,45 @@ varying float elapsed;
 		vec2 drift = split_fire_peak_s > 0.0 ? q * (10.0 / (1.0 + age * 1.2))
 			: q * (10.0 - age * 1.2 / max(length(q), 0.001));
 		vec2 curl = vec2(vnoise(drift), vnoise(drift + vec2(4.2, 1.9))) - 0.5;
-		uv += curl * (0.26 * smoothstep(0.025, 0.30, length(q))) * atlas_rect.zw;
+		// The held split flame calms after +0.24 s, so its edges never comb out into ribbons and needles.
+		float split_calm = split_fire_peak_s > 0.0 ? mix(1.0, 0.45, smoothstep(0.24, 0.50, elapsed)) : 1.0;
+		uv += curl * (0.26 * split_calm * smoothstep(0.025, 0.30, length(q))) * atlas_rect.zw;
 	}
 	vec2 fa =""") \
 		.replace("gas.a * fade * soft *", "gas.a * fade * (pilot_surface ? 1.0 : soft) *") \
 		.replace("keep = clamp(thick.b, 0.0, 1.0);", """keep = clamp(thick.b, 0.0, 1.0);
 	if (impact_fire && split_fire_peak_s > 0.0) {
-		// Issue 2908 run 5: real fire, not haze. Three tones: a white-hot heart, bright orange tongues on
-		// the baked heat ridges, and dark soot in the thin gas between them, so the flame reads against smoke.
+		// Issue 2908 runs 5 and 6: real fire, not haze. Three tones: a small white-hot heart in the centre lobe only,
+		// saturated orange tongues on the baked heat ridges, and a dark soot body around them, so the flame reads
+		// against smoke. Run 6: HDR gains over 1.2 on broad ridges clipped to cream under bloom; the soot only showed
+		// in thin fringes. Now only the top ridge goes white, the tongues stay orange, and the lobe body is soot.
 		float ridge = smoothstep(0.11, 0.43, keep);
 		float cool = smoothstep(0.13, 0.25, min(elapsed, 0.15));
 		float r = length(UV - 0.5);
 		float hot_open = smoothstep(0.22, 0.50, keep) * (1.0 - smoothstep(0.055, 0.19, r))
 			* (1.0 - smoothstep(0.095, 0.16, elapsed));
-		// A shrinking yellow-white heart stays in the densest ridges to about +0.4 s.
-		float heart_r = mix(0.16, 0.07, smoothstep(0.15, 0.42, elapsed));
-		float hot_late = smoothstep(0.34, 0.46, keep) * (1.0 - smoothstep(heart_r * 0.45, heart_r, r))
-			* smoothstep(0.11, 0.17, elapsed) * (1.0 - smoothstep(0.32, 0.44, elapsed)) * mix(1.0, 0.45, split_lobe_side);
+		// A small, shrinking heart in the densest ridge of the centre lobe, to about +0.4 s.
+		float heart_r = mix(0.10, 0.05, smoothstep(0.15, 0.40, elapsed));
+		float hot_late = smoothstep(0.40, 0.52, keep) * (1.0 - smoothstep(heart_r * 0.40, heart_r, r))
+			* smoothstep(0.11, 0.17, elapsed) * (1.0 - smoothstep(0.30, 0.42, elapsed)) * (1.0 - split_lobe_side);
 		hot_open *= 1.0 - softened;
 		hot_late *= 1.0 - softened;
 		vec3 flame = metal_fire_color(mix(0.33, 0.62, ridge), mix(0.55, 1.60, ridge));
 		vec3 embers = metal_fire_color(0.28, 0.36 * ridge);
-		// Bright orange tongues through the hold, cooling to deep orange only after +0.4 s.
+		// Saturated orange tongues through the hold (gain 1.2 at most), deepening to red-orange after +0.4 s.
 		float burn = 1.0 - smoothstep(0.38, split_fire_hold_s, elapsed);
-		vec3 tongue = metal_fire_color(mix(0.40, 0.80, ridge) * mix(0.70, 1.0, burn), mix(0.70, 2.0, ridge) * mix(0.50, 1.0, burn));
+		vec3 tongue = metal_fire_color(mix(0.36, 0.58, ridge) * mix(0.82, 1.0, burn), mix(0.55, 1.20, ridge) * mix(0.60, 1.0, burn));
 		vec3 cooling_flame = mix(mix(flame, embers, cool), tongue, smoothstep(0.15, 0.22, elapsed)) * mix(1.0, 0.46, softened);
-		cooling_flame = mix(cooling_flame, metal_fire_color(1.0, 2.8), hot_late);
+		cooling_flame = mix(cooling_flame, metal_fire_color(1.0, 1.6), hot_late);
 		vec3 fire = mix(cooling_flame, metal_fire_color(1.0, 3.0), hot_open);
 		// Opening tongues as run 3. After +0.15 s only the hot ridges stay flame, with a tight alpha cut.
 		float tongues = smoothstep(0.075, 0.39, gas.a) * mix(0.34, 1.0, ridge);
-		float held = smoothstep(0.14, 0.42, gas.a) * smoothstep(0.20, 0.34, keep);
+		float held = smoothstep(0.14, 0.42, gas.a) * smoothstep(0.22, 0.36, keep);
 		float fire_a = max(max(mix(tongues, held, smoothstep(0.15, 0.24, elapsed)), hot_open * 0.9), hot_late * 0.9);
-		// The cool gas between the tongues turns to dark, sun-shaded soot instead of pale fill.
-		float soot_a = smoothstep(0.12, 0.34, gas.a) * (1.0 - smoothstep(0.20, 0.30, keep))
-			* smoothstep(0.14, 0.30, elapsed) * (1.0 - smoothstep(0.48, lifetime, elapsed)) * 0.82;
-		vec3 soot = mix(vec3(0.045, 0.040, 0.038), vec3(0.17, 0.15, 0.135), clamp(lit, 0.0, 1.0)) * fx_gain;
+		// From about +0.12 s the whole outer body of the lobe is dark, sun-shaded soot (value about 0.05 to 0.12).
+		float soot_a = smoothstep(0.04, 0.22, gas.a) * smoothstep(0.10, 0.18, elapsed)
+			* (1.0 - smoothstep(0.45, lifetime, elapsed)) * SPLIT_SOOT_ALPHA;
+		vec3 soot = mix(vec3(SPLIT_SOOT_DARK), vec3(SPLIT_SOOT_LIT), clamp(lit, 0.0, 1.0)) * vec3(1.0, 0.92, 0.86) * fx_gain;
 		float cover = fire_a + soot_a * (1.0 - fire_a);
 		ALBEDO = (fire * fire_a + soot * soot_a * (1.0 - fire_a)) / max(cover, 0.0001);
 		float swell = mix(0.54, 1.0, smoothstep(0.0, split_fire_peak_s, elapsed));
@@ -458,7 +475,6 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	m.set_shader_parameter("split_fire_growth", 1.0)
 	m.set_shader_parameter("split_fire_clock_s", 0.0)
 	m.set_shader_parameter("split_fire_hold_s", 0.0)
-	m.set_shader_parameter("split_lobe_offset", Vector2.ZERO)
 	m.set_shader_parameter("split_lobe_side", 0.0)
 	m.set_shader_parameter("born", at)
 	m.set_shader_parameter("lifetime", life)
@@ -495,44 +511,50 @@ static func impact_blast(fx, s, p: Vector3, n: Vector3, at: float, width: float,
 ## The weapon fireball, then cold gas. Use the caller's blast size and flash permit.
 ## A split (split_growth > 0) draws its larger footprint as overlapping lobes of the same card.
 static func death_fireball(fx, s, p: Vector3, n: Vector3, width: float, pixels: float, soft: bool,
-		frame, anchor: Node3D = null, push := Vector3.ZERO, life := 0.30, split_growth := 0.0) -> bool:
+		frame, anchor: Node3D = null, push := Vector3.ZERO, life := 0.30, split_growth := 0.0,
+		cut_normal := Vector3.ZERO, hull_xf = null, box := AABB()) -> bool:
 	var growth := maxf(split_growth, 1.0)
 	var split := split_growth > 0.0
 	var fire_life := SPLIT_FIRE_END if split else life
 	var centre := minf(growth, SPLIT_LOBE_MAX) if split else 1.0
 	var body := impact_blast(fx, s, p, n, fx.now, width * centre, pixels * centre, fire_life, soft, true, frame, anchor, true)
 	if body == null: return false
+	var axis := n.normalized() if n.length_squared() > 0.0001 else Vector3.UP
+	var rise := split_rise(axis, cut_normal, hull_xf)
 	if split:
-		_split_lobe(body, life, centre, SPLIT_FIRE_HOLD, Vector2.ZERO, 0.0, 0.0)
-		# Two smaller side lobes ignite just after the centre, one each way along the seam on screen. Together the
-		# three cover the same footprint the single 1.7x card did, without magnifying any card past 1.3x.
+		_split_lobe(body, life, centre, SPLIT_FIRE_HOLD, 0.0, 0.0)
+		# Two smaller side lobes ignite just after the centre, one each way along the cut seam, overlapping it.
 		var side := centre * SPLIT_SIDE_LOBE
-		var along := maxf(growth / (2.0 * side) - 0.5, 0.0)
 		if growth > centre + 0.001:
+			var at := split_lobe_centres(p, axis, rise, width * centre, hull_xf, box)
 			for i in SPLIT_LOBE_DELAYS.size():
 				var delay: float = SPLIT_LOBE_DELAYS[i]
-				var lobe := impact_blast(fx, s, p, n, fx.now + delay, width * side, pixels * side, fire_life - delay,
+				var lobe := impact_blast(fx, s, at[i], n, fx.now + delay, width * side, pixels * side, fire_life - delay,
 					soft, true, null, anchor, true)
 				if lobe == null: continue
 				lobe.set_meta("split_extra", true)
-				_split_lobe(lobe, life, 1.0, SPLIT_FIRE_HOLD - delay,
-					Vector2(along * (1.0 if i == 0 else -1.0), SPLIT_LOBE_LIFT[i]), SPLIT_LOBE_SPIN[i], 1.0)
+				lobe.set_meta("split_lobe_root", p)
+				# Side lobes sort under the centre lobe, so its tongues stay in front of their soot.
+				(lobe.material_override as ShaderMaterial).render_priority = 0
+				_split_lobe(lobe, life, 1.0, SPLIT_FIRE_HOLD - delay, SPLIT_LOBE_SPIN[i], 1.0)
 	if fx.quality == "low": return true
 	var attached := is_instance_valid(anchor) and anchor.is_inside_tree()
 	if split:
 		# Compact curling puffs of the shared vent gas (R546 tint) rise from the cut behind the last orange rolls,
 		# leaning both ways along the seam, instead of one long flat cone off the ship.
 		var amount := minf(LOOK.smoke(s.faction) * 8.0, 1.0) # A core collapse releases more gas than a vent wisp.
-		var axis := n.normalized() if n.length_squared() > 0.0001 else Vector3.UP
-		var seam := axis.cross(Vector3.UP if absf(axis.y) < 0.9 else Vector3.RIGHT).normalized()
 		for i in 2:
 			var at: float = fx.now + SPLIT_PLUME_AT + SPLIT_GAS_LAG * i
-			var lean := (axis + seam * SPLIT_GAS_SPREAD * (1.0 if i == 0 else -1.0)).normalized()
+			# Run 6: the gas leaves the open gap toward the hull's top and leans both ways along the tear. Run 5 aimed it
+			# along the tear, through the far half (hidden at camera 26) and across it as a ")" arc at camera 170. Short
+			# and wide, so each puff rolls at the cut.
+			var lean := (rise + axis * SPLIT_GAS_SPREAD * (1.0 if i == 0 else -1.0)).normalized()
 			var plume := PLUME.puff(fx, s.faction, p, lean, at, width * growth * SPLIT_GAS_SHARE,
-				fx.now + SPLIT_PLUME_END - at, amount, Vector3.ZERO if attached else push, 0.98, 1.10, false, anchor)
+				fx.now + SPLIT_PLUME_END - at, amount, Vector3.ZERO if attached else push, 1.0, SPLIT_GAS_WIDTH, false, anchor)
 			if plume == null: continue
 			var mat := plume.material_override as ShaderMaterial
 			mat.set_shader_parameter("split_stream", false)
+			mat.set_shader_parameter("loop_curl", SPLIT_GAS_CURL)
 			mat.render_priority = 0
 			if frame is Transform3D:
 				plume.set_meta("spawn_frame", frame)
@@ -544,22 +566,56 @@ static func death_fireball(fx, s, p: Vector3, n: Vector3, width: float, pixels: 
 	fx.later(fx.now + life * 0.40, func l_death_vapour() -> void:
 		if attached and (not is_instance_valid(anchor) or not anchor.is_inside_tree() or anchor.is_queued_for_deletion()): return
 		var site := anchor.to_global(local) if attached else local
-		var axis := (anchor.global_basis * local_dir).normalized() if attached else n
+		var vapour_axis := (anchor.global_basis * local_dir).normalized() if attached else n
 		var pose = anchor.global_transform * Transform3D(Basis.IDENTITY,
 			-Vector3(anchor.get_meta("piece_cen", Vector3.ZERO))) if attached else frame
-		draw(fx, HIT, "smoke", site, axis, fx.now, width * 1.2, 0.43, 0.72,
+		draw(fx, HIT, "smoke", site, vapour_axis, fx.now, width * 1.2, 0.43, 0.72,
 			0.0, false, s, anchor if attached else null, push, pose, true, true))
 	return true
 
 
-static func _split_lobe(card: MeshInstance3D, clock: float, growth: float, hold: float, offset: Vector2,
-		spin: float, side: float) -> void:
+## The other direction in the break plane, at right angles to the tear (tear_normal), turned toward the hull's top.
+## The break plane's normal is cut_normal (the hull's length, when the caller has nothing better).
+static func split_rise(axis: Vector3, cut_normal: Vector3, hull_xf = null) -> Vector3:
+	var up := Vector3.UP
+	var normal := cut_normal
+	if hull_xf is Transform3D:
+		var xf: Transform3D = hull_xf
+		up = xf.basis.y.normalized()
+		if normal.length_squared() < 0.0001: normal = xf.basis.x
+	var rise := normal.cross(axis)
+	if rise.length_squared() < 0.0001: rise = up - axis * up.dot(axis)
+	if rise.length_squared() < 0.0001: rise = axis.cross(Vector3.RIGHT if absf(axis.x) < 0.9 else Vector3.FORWARD)
+	rise = rise.normalized()
+	return -rise if rise.dot(up) < 0.0 else rise
+
+
+## Issue 2908 run 6: the two side lobes' centres. Each sits on the cut, at most SPLIT_LOBE_REACH of the centre lobe's
+## visible flame radius from it, and inside the hull's cross section there (box, in the frame hull_xf).
+static func split_lobe_centres(p: Vector3, axis: Vector3, rise: Vector3, centre_width: float, hull_xf = null,
+		box := AABB()) -> Array[Vector3]:
+	var radius := centre_width * SPLIT_FLAME_RADIUS
+	var out: Array[Vector3] = []
+	for i in SPLIT_LOBE_ALONG.size():
+		var off := Vector2(SPLIT_LOBE_ALONG[i], SPLIT_LOBE_LIFT[i]) * radius
+		off = off.limit_length(radius * SPLIT_LOBE_REACH)
+		var at := p + axis * off.x + rise * off.y
+		if hull_xf is Transform3D and box.has_volume():
+			var xf: Transform3D = hull_xf
+			var local := xf.affine_inverse() * at
+			var root := xf.affine_inverse() * p
+			local = Vector3(root.x, clampf(local.y, box.position.y, box.end.y), clampf(local.z, box.position.z, box.end.z))
+			at = xf * local
+		out.append(at)
+	return out
+
+
+static func _split_lobe(card: MeshInstance3D, clock: float, growth: float, hold: float, spin: float, side: float) -> void:
 	var mat := card.material_override as ShaderMaterial
 	mat.set_shader_parameter("split_fire_peak_s", clock * 0.28)
 	mat.set_shader_parameter("split_fire_growth", growth)
 	mat.set_shader_parameter("split_fire_clock_s", clock)
 	mat.set_shader_parameter("split_fire_hold_s", hold)
-	mat.set_shader_parameter("split_lobe_offset", offset)
 	mat.set_shader_parameter("split_lobe_side", side)
 	mat.set_shader_parameter("pic_spin", spin)
 
