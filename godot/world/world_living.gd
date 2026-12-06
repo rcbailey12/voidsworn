@@ -794,6 +794,16 @@ func _patches(ps: Array) -> Array:
 const HULL_WISP := {"gas": 0.14, "storm": 0.12}
 
 
+# Issue 3062 (Neon blocker 8): the gas is lit from the board's live landmark light (LOOK.landmark_rig's key_dir: the
+# dead-star disc as seen on its ring, else the key on the sky's Hollow Sun), not a fixed sun; world.gd SUN when the
+# world has none (a bench without the landmark rig).
+func gas_sun() -> Vector3:
+	var d := Vector3.ZERO
+	if W != null and W.has_method("landmark_info"):
+		d = (W.landmark_info() as Dictionary).get("key_dir", Vector3.ZERO)
+	return d.normalized() if d.length() > 0.001 else Vector3(0.45, 0.70, 0.55)
+
+
 static func wisps_on() -> bool:
 	return OS.get_environment("VS_GAS_WISPS") == "1"
 
@@ -891,7 +901,7 @@ func _gas(ps: Array, storm: bool, broad_count := -1) -> void:
 		m.set_shader_parameter("gas_hash_origin", _gas_lattice_origin)
 	if expanded:
 		m.set_shader_parameter("height_scale", GAS_HEIGHT)
-	m.set_shader_parameter("sun_v", Vector3(0.45, 0.70, 0.55))   # world.gd SUN
+	m.set_shader_parameter("sun_v", gas_sun())
 	if OS.get_environment("VS_GAS_FLAT") == "1":
 		m.set_shader_parameter("flat_rates", 1.0)   # capture variant only (#230 NB8); never set in play
 	if wisps_on():

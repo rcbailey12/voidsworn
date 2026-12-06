@@ -19,7 +19,10 @@ rem                and VRAM against 16 GB (GPU render time only, not total frame
 rem   black_boxes  issue 3020's last five Neon boxes (pc-out-3020r5 neon_boxes.txt): look_bench --part fleet --fleet-cams 26
 rem                --battle-grade on the world sky (head draws only C14s_23 and O1_37; a control without the filter draws the
 rem                whole fleet, same frames), then bench/black_box_share.gd prints the pure-black share per box
-rem Then control (same rows files, copied from the head before the slot moves): look_light, look_gas and black_boxes.
+rem   stations     look_bench --part props: the station_T2 items ST1 to ST5 at cameras 170 and 26 (Ryan's shot 8, black
+rem                blotches on station_T2; Neon blocker 8), control vs head
+rem Then control (same rows files, copied from the head before the slot moves): look_light, look_gas, black_boxes and
+rem stations.
 rem Every step's return code goes to returns.txt; a failed step is recorded and later steps still run. summary.md in
 rem the out folder says COMPLETE only when every expected picture and timing mode exists on every side (else INCOMPLETE).
 setlocal EnableExtensions DisableDelayedExpansion
@@ -84,6 +87,8 @@ set "RC=%ERRORLEVEL%" & call :rc "head probe"
 set "JW_STEP=%1 look light" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\look_light\bench.json" & call "%JW%" run 3600 "%JW_GODOT%" --path "%OJ_REPO%\godot" %LB% -- --out "%O%\look_light" --part moments --moments "%OJ_OUT%\look_moments_3062.json" --commit %2 > "%O%\look_light.txt" 2>&1
 set "RC=%ERRORLEVEL%" & call :rc "%1 look light"
 call :boxes %1 %2
+set "JW_STEP=%1 stations" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\props\props" & call "%JW%" run 3600 "%JW_GODOT%" --path "%OJ_REPO%\godot" %LB% -- --out "%O%\props" --part props --commit %2 > "%O%\props.txt" 2>&1
+set "RC=%ERRORLEVEL%" & call :rc "%1 stations"
 if /i "%1"=="head" goto one_gas_head
 set "JW_STEP=%1 look gas" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\look_gas\bench.json" & call "%JW%" run 3600 "%JW_GODOT%" --path "%OJ_REPO%\godot" %LB% -- --out "%O%\look_gas" --part moments --moments "%OJ_OUT%\look_moments_3062_gas.json" --commit %2 > "%O%\look_gas.txt" 2>&1
 set "RC=%ERRORLEVEL%" & call :rc "%1 look gas"

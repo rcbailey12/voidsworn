@@ -72,6 +72,22 @@ for (const [box, r5] of BOXES) {
 }
 L.push('');
 
+// Ryan's shot 8 (station_T2 black blotches, Neon blocker 8): the station items at cameras 170 and 26, control vs head.
+L.push('## station_T2 (Ryan shot 8): look_bench --part props, control vs head', '', '| item and camera | control | head |', '|---|---|---|');
+for (const item of ['ST1_teaching_3hex', 'ST2_big_19hex', 'ST3_hole_1hex', 'ST4_hole_19hex', 'ST5_hole_37hex']) {
+  for (const cam of [170, 26]) {
+    const name = `${item}_new__c${cam}.png`;
+    const cells = ['control', 'head'].map((side) => {
+      const rel = `${side}/props/props/${name}`;
+      if (has(path.join(out, rel))) return rel;
+      missing.push(rel);
+      return 'MISSING';
+    });
+    L.push(`| ${name} | ${cells.join(' | ')} |`);
+  }
+}
+L.push('');
+
 // Post effects: each effect alone, after side vs before side (battle_post_fx_bench --treat).
 const STILLS = ['dead_star_lens', 'ssr_ithar', 'ssr_deathless', 'ssr_chorus', 'capital_death', 'station_T2', 'asteroid', 'flagship_podium'];
 const EFFECTS = ['LUT', 'DOF', 'SSR', 'SHOCKWAVE', 'LENSING', 'DECALS', 'WISPS'];
@@ -96,7 +112,7 @@ const name = {
   ssr: 'SSR (ithar, deathless, 32 steps)', well: 'LENSING', shock: 'SHOCKWAVE (core window)', lut: 'LUT', dof: 'DOF',
   decals: 'DECALS', wisps: 'gas WISPS', ssr_all: 'cap: SSR on every faction (look.gd SSR_HULLS)',
   ssr_64: 'cap: SSR at 64 steps (look.gd MAX_SSR_STEPS)', pearl_free: 'cap: pearl glow uncapped (look.gd pearl_glow_cap)',
-  atlas_8192: 'cap: sun shadow atlas 8192 (battle.gd 4096)', defaults: 'every battle default on together',
+  atlas_8192: 'cap: sun shadow atlas 8192 (battle.gd 4096)', defaults: 'every approved effect on together (POST_FX_APPROVED)',
 };
 if (!timing) { missing.push('head/timing/1779_timing.json'); L.push('No timing report.', ''); }
 else {
@@ -119,7 +135,7 @@ else {
 }
 
 const fails = [];
-for (const f of ['control/look_light.txt', 'head/look_light.txt', 'control/look_gas.txt', 'head/look_gas_off.txt', 'head/look_gas_on.txt']) {
+for (const f of ['control/look_light.txt', 'head/look_light.txt', 'control/look_gas.txt', 'head/look_gas_off.txt', 'head/look_gas_on.txt', 'control/props.txt', 'head/props.txt', 'control/fleet_c26.txt', 'head/fleet_c26.txt']) {
   for (const l of read(path.join(out, f)).split(/\r?\n/)) if (/LOOK_BENCH (FAIL|CODE MISMATCH)|SCRIPT ERROR/.test(l)) fails.push(`${f}: ${l.trim()}`);
 }
 L.push('## Bench failures', '', fails.length ? fails.map((f) => `- ${f}`).join('\n') : 'None logged.', '');

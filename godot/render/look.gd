@@ -86,6 +86,7 @@ const RIM := {"energy": 0.35, "spec": 8.0, "alpha": 20.0, "color": Color(0.85, 0
 # map uses layers 2 to 4 (ui/campaign/map3d.gd); nothing else sets layers.
 const RIM_LAYER := 1 << 15
 const RIM_SOFT_LAYER := 1 << 14      # issue 601: the stack-painted surfaces (RIM soft); nothing else uses layer 15
+const FRONT_LAYER := 1 << 13         # issue 3062: station_T2's meshes (Ryan's shot 8), lit by the front fill only
 const RIM_SCRIPT := "res://render/look_rim.gd"
 # Issue 3062 (taking over issue 3020's last black pockets): the front fill. A shadowless light from just above and behind
 # the battle camera, on the hull layers only (look_rim.gd with front set), tinted by the board's landmark. Metal has almost
@@ -313,12 +314,15 @@ static func apply_fog_key(parent: Node, enabled: bool) -> void:
 # calibrated rig still lights every board: the key keeps V2's strength, specular budget and shadow, the fill keeps its
 # share, the rim keeps its energy. Only where the light comes from, and its colour, follow the landmark:
 #   deadstar  the Hollow Sun sits on the board (rules.gd puts the well near the middle), so one sun direction would light
-#             half the fleet from the wrong side. The disc's own light (world.gd dead_star, an omni at the well) becomes
-#             the key: amber, with shadows, at the key's strength on the "ref_hexes" ring and a gentle falloff ("decay")
-#             so ships near the well read warmer. The directional key (aimed at the sky's Hollow Sun) keeps "sky_share"
-#             of the key's strength with no shadow, so a hull's camera side, turned from the disc, still shows its shape
-#             (the cloud stand-in shots read too dark with the disc alone); the disc takes the rest. The well sits under
-#             the board plane, so the light grazes the hulls (long shadows), the same low angle R545 gave the V2 key.
+#             half the fleet from the wrong side. The disc becomes the key: amber, at the key's strength on the "ref_hexes"
+#             ring. "dir_share" of the disc's light is a directional light aimed from the disc as seen on that ring
+#             (look_disc_key.gd, LookDiscKey), which casts the board's shadows with the key's cascades; the rest stays on
+#             the disc's own omni (world.gd dead_star) with no shadow, a gentle falloff ("decay") so ships near the well
+#             read warmer (Neon blocker 2, Dec 6: a cube shadow over the whole board was 15 times coarser than the
+#             cascades and took a slot of the positional atlas #3063's blast shadows share). The directional key (aimed at
+#             the sky's Hollow Sun) keeps "sky_share" of the key's strength with no shadow, so a hull's camera side,
+#             turned from the disc, still shows its shape. The well sits under the board plane, so the light grazes the
+#             hulls (long shadows), the same low angle R545 gave the V2 key.
 #   planet    a planet fills part of the sky (the backdrop planet) or the board (a planet map): the fill and its bounce
 #             come from that planet, in its own colour ("fill_mix" of the way from the cool fill), at the same strength.
 #   open      neither: the calibrated key (aimed at the sky's Hollow Sun, world.gd _configure_sky) and fill, as before.
@@ -326,12 +330,29 @@ static func apply_fog_key(parent: Node, enabled: bool) -> void:
 # a hull's bright edge sits on the landmark's side when the landmark is behind the ships. Reflections: "refl" below.
 # Never an albedo change: hull materials are untouched. Probe: render/test/landmark_light_probe.gd.
 const LANDMARK := {
-	"deadstar": {"col": Color(1.0, 0.68, 0.40), "ref_hexes": 5.0, "decay": 0.5, "reach_k": 1.6, "sky_share": 0.25,
-		"shadow_bias": 0.06, "normal_bias": 0.9, "rim_col": Color(1.0, 0.66, 0.38), "rim_mix": 0.6, "rim_turn": 35.0},
+	"deadstar": {"col": Color(1.0, 0.68, 0.40), "ref_hexes": 5.0, "decay": 0.5, "reach_k": 1.6, "sky_share": 0.15,
+		"dir_share": 0.8, "rim_col": Color(1.0, 0.66, 0.38), "rim_mix": 0.6, "rim_turn": 35.0},
 	"planet": {"fill_mix": 0.65, "rim_mix": 0.3, "rim_turn": 25.0},
 	"open": {"rim_mix": 0.0, "rim_turn": 0.0},
 }
 const HEX_W := 17.3205   # one hex across in world units (board.gd HS * sqrt 3)
+const DISC_KEY_SCRIPT := "res://render/look_disc_key.gd"
+
+# The board's positional (cube) shadow budget, shared by every OmniLight3D that casts (Neon blocker 2, Dec 6). A light
+# that casts a cube shadow joins CUBE_SHADOW_GROUP while it casts; #3063's blast lights ask cube_shadows_left() first.
+# The dead-star disc spends none (its shadows are LookDiscKey's cascades).
+const CUBE_SHADOW_MAX := 2
+const CUBE_SHADOW_GROUP := "vs_cube_shadow"
+
+
+static func cube_shadows_left(tree: SceneTree) -> int:
+	var used := 0
+	if tree != null:
+		for n in tree.get_nodes_in_group(CUBE_SHADOW_GROUP):
+			var o := n as OmniLight3D
+			if o != null and o.is_visible_in_tree() and o.shadow_enabled and o.omni_shadow_mode == OmniLight3D.SHADOW_CUBE:
+				used += 1
+	return maxi(CUBE_SHADOW_MAX - used, 0)
 
 # Reflections (world_sky.gd, the cubemap pass only, so specular only: the ambient is a flat colour and never samples the
 # sky, so the diffuse stays dark). sky_gain lifts the real sky the reflection probe already draws (baked nebula, the sky's
@@ -415,7 +436,7 @@ static func landmark_rig(key: DirectionalLight3D, ctx: Dictionary) -> Dictionary
 	if key != null:
 		key.visible = share > 0.0
 		key.light_energy = key_e * share
-		key.shadow_enabled = kind != "deadstar"   # the disc casts the dead-star board's shadows
+		key.shadow_enabled = kind != "deadstar"   # LookDiscKey casts the dead-star board's shadows
 		out["key_dir"] = key.global_transform.basis.z if key.is_inside_tree() else key.transform.basis.z
 		out["key_share"] = share
 	if fill != null:
@@ -445,13 +466,13 @@ static func landmark_rig(key: DirectionalLight3D, ctx: Dictionary) -> Dictionary
 		disc.light_color = L["col"]
 		disc.omni_range = reach
 		disc.omni_attenuation = float(L["decay"])
-		disc.light_energy = disc_key_energy(key_e * (1.0 - share), ref_d, reach, float(L["decay"]))
+		var dir_share := clampf(float(L.get("dir_share", 0.0)), 0.0, 1.0)
+		disc.light_energy = disc_key_energy(key_e * (1.0 - share) * (1.0 - dir_share), ref_d, reach, float(L["decay"]))
 		disc.light_specular = float(v2_of("key_spec")) if ship_look_v2_enabled() else 1.0
 		disc.light_volumetric_fog_energy = 0.0 if ship_look_v2_enabled() else 1.0   # the fog keeps LookFogKey's light
-		disc.shadow_enabled = String(ctx.get("quality", "max")) != "low"
-		disc.omni_shadow_mode = OmniLight3D.SHADOW_CUBE
-		disc.shadow_bias = float(L["shadow_bias"])
-		disc.shadow_normal_bias = float(L["normal_bias"])
+		disc.shadow_enabled = false   # Neon blocker 2: LookDiscKey's cascades carry the shadows
+		if disc.is_in_group(CUBE_SHADOW_GROUP):
+			disc.remove_from_group(CUBE_SHADOW_GROUP)
 		var well: Vector3 = ctx.get("well", disc.global_position if disc.is_inside_tree() else disc.position)
 		var bc: Vector3 = ctx.get("board_c", Vector3.ZERO)
 		# a point on the reference ring, on the board plane, on the board centre's side of the well
@@ -459,9 +480,29 @@ static func landmark_rig(key: DirectionalLight3D, ctx: Dictionary) -> Dictionary
 		out_dir = out_dir.normalized() if out_dir.length() > 1.0 else Vector3.RIGHT
 		var ring := Vector3(well.x, 0.0, well.z) + out_dir * ref_d
 		out["key_dir"] = (well - ring).normalized()   # toward the disc, as seen from the reference ring
-		out["key_e_ring"] = disc.light_energy * omni_falloff(ref_d, reach, float(L["decay"]))
+		var dk := disc_key(key)
+		if dk != null:
+			var kd: Vector3 = out["key_dir"]
+			dk.transform = Transform3D(Basis.looking_at(-kd, Vector3.UP if absf(kd.y) < 0.999 else Vector3.RIGHT), Vector3.ZERO)
+			dk.light_color = L["col"]
+			dk.light_energy = key_e * (1.0 - share) * dir_share
+			dk.light_specular = disc.light_specular
+			dk.light_volumetric_fog_energy = 0.0 if ship_look_v2_enabled() else 1.0
+			dk.shadow_enabled = dk.light_energy > 0.0
+			for p in ["shadow_bias", "shadow_normal_bias", "shadow_blur", "directional_shadow_mode",
+					"directional_shadow_blend_splits", "directional_shadow_max_distance"]:
+				dk.set(p, key.get(p))
+			dk.visible = dk.light_energy > 0.0
+			out["disc_key_energy"] = dk.light_energy
+			out["disc_key_shadow"] = dk.shadow_enabled
+		out["key_e_ring"] = disc.light_energy * omni_falloff(ref_d, reach, float(L["decay"])) + float(out.get("disc_key_energy", 0.0))
 		out["disc_energy"] = disc.light_energy
 		out["disc_shadow"] = disc.shadow_enabled
+	elif key != null and key.get_parent() != null:
+		var dk_off := key.get_parent().get_node_or_null("LookDiscKey") as DirectionalLight3D
+		if dk_off != null:
+			dk_off.visible = false
+			dk_off.shadow_enabled = false
 	var rim := key.get_parent().get_node_or_null("LookRim") if key != null and key.get_parent() != null else null
 	var rim_soft := key.get_parent().get_node_or_null("LookRimSoft") if key != null and key.get_parent() != null else null
 	var rim_col: Color = L.get("rim_col", RIM["color"])
@@ -627,6 +668,20 @@ static func read_of(faction: String) -> Dictionary:
 	return r
 
 
+# Issue 3062: the dead-star board's shadow light (look_disc_key.gd), a sibling of the key, made once and reused.
+static func disc_key(key: DirectionalLight3D) -> DirectionalLight3D:
+	if key == null or key.get_parent() == null:
+		return null
+	var dk := key.get_parent().get_node_or_null("LookDiscKey") as DirectionalLight3D
+	if dk == null:
+		dk = DirectionalLight3D.new()
+		dk.set_script(load(DISC_KEY_SCRIPT))
+		dk.name = "LookDiscKey"
+		key.get_parent().add_child(dk)
+	dk.set("key", key)
+	return dk
+
+
 static func front_of() -> Dictionary:
 	var r := FRONT.duplicate()
 	r.merge(tune.get("front", {}), true)
@@ -657,11 +712,14 @@ static func msaa_for_quality(quality: String) -> Viewport.MSAA:
 		_: return Viewport.MSAA_4X
 
 
-# Issue 3062 (R554 item 8): the post effects Ryan approved are on by default in Forward+, each behind its own switch
-# (VS_BATTLE_<flag>=0 turns that one off, for the on and off sheet and a quick way back): the LUT grade, close-up depth of
-# field (DOF), selective SSR and the capital death shockwave (SHOCKWAVE). The dead-star lens (LENSING) and terrain scorch
-# (DECALS) were not in what he saw: they stay opt in (=1) until he picks, and the sheet shows them on and off too.
-const POST_FX_ON := ["LUT", "DOF", "SSR", "SHOCKWAVE"]
+# Issue 3062 (R554 item 8): the post effects Ryan approved (POST_FX_APPROVED: the LUT grade, close-up depth of field, selective
+# SSR, the capital death shockwave) go on by default in Forward+ once their PC look passes (Neon blocker 8, Dec 6: the
+# OPUS3062_LIGHT sheets show each on and off, and its timing run measures each). Until then only the LUT, on as before,
+# is in POST_FX_ON; the flip is the one line "const POST_FX_ON := POST_FX_APPROVED". A flag in POST_FX_ON turns off with
+# VS_BATTLE_<flag>=0; any other turns on with =1. The dead-star lens (LENSING) and terrain scorch (DECALS) were not in
+# what Ryan saw: they stay opt in until he picks.
+const POST_FX_APPROVED := ["LUT", "DOF", "SSR", "SHOCKWAVE"]
+const POST_FX_ON := ["LUT"]
 
 
 static func post_fx_enabled(flag: String, display_name: Callable = DisplayServer.get_name,

@@ -63,7 +63,7 @@ func _configure_front() -> void:
 	light_energy = float(_cfg.get("share", 0.045)) * LOOK.key_energy()
 	light_volumetric_fog_energy = 0.0   # a camera light has no place in the fog
 	light_specular = float(_cfg.get("spec", 2.0))
-	light_cull_mask = LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER
+	light_cull_mask = LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER | LOOK.FRONT_LAYER
 	shadow_enabled = false
 	visible = light_energy > 0.0
 
@@ -144,6 +144,20 @@ func _mark(n) -> void:
 				sl.call("configure")
 		else:
 			STAGE_IN.add_visible_layer(g, LOOK.RIM_LAYER)
+	elif front and _in_station(g) and not (STAGE_IN.visible_layers(g) & LOOK.FRONT_LAYER):
+		# issue 3062 (Neon blocker 8, Ryan's shot 8): station_T2's black pockets take the front fill, never the rims
+		STAGE_IN.add_visible_layer(g, LOOK.FRONT_LAYER)
+
+
+static func _in_station(n: Node) -> bool:
+	var p := n
+	for i in 12:
+		if p == null:
+			return false
+		if p.has_meta("station_T2"):
+			return true
+		p = p.get_parent()
+	return false
 
 
 static func _hull_mat(m: Material) -> bool:

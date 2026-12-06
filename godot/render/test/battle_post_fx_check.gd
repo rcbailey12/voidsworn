@@ -54,23 +54,31 @@ func _check_post_fx_flags() -> void:
 	_check(Look.post_fx_enabled("LUT", windowed, forward_plus), "only 0 turns off the Forward+ grade")
 	_restore_post_fx_env(saved)
 
-	# issue 3062 (R554 item 8): DOF, SSR and the shockwave are on by default in Forward+, each with its own off switch
+	# issue 3062 (R554 item 8): a flag in Look.POST_FX_ON is on by default in Forward+ with its own off switch; the rest
+	# (the approved effects until their PC look passes, and LENSING and DECALS until Ryan picks) stay opt in
 	saved = _save_post_fx_env()
-	for flag in ["DOF", "SSR", "SHOCKWAVE"]:
+	var on_flags: Array = Look.POST_FX_ON.filter(func(f): return f != "LUT")
+	for flag in ["DOF", "SSR", "LENSING", "SHOCKWAVE", "DECALS"]:
 		var variable := "VS_BATTLE_" + str(flag)
 		OS.unset_environment(variable)
-		_check(Look.post_fx_enabled(flag, windowed, forward_plus), flag + " defaults on in Forward+")
-		OS.set_environment(variable, "0")
-		_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " turns off at 0")
-		for other in ["DOF", "SSR", "SHOCKWAVE"]:
-			if other != flag:
-				_check(Look.post_fx_enabled(other, windowed, forward_plus), other + " stays on when only " + flag + " is off")
-		OS.unset_environment(variable)
-	for flag in ["LENSING", "DECALS"]:   # not in what Ryan saw: opt in until he picks
-		OS.unset_environment("VS_BATTLE_" + flag)
-		_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " defaults off in Forward+")
-		OS.set_environment("VS_BATTLE_" + flag, "other")
-		_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " stays off at other values")
+		if flag in on_flags:
+			_check(Look.post_fx_enabled(flag, windowed, forward_plus), flag + " defaults on in Forward+")
+			OS.set_environment(variable, "0")
+			_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " turns off at 0")
+			for other in on_flags:
+				if other != flag:
+					_check(Look.post_fx_enabled(other, windowed, forward_plus), other + " stays on when only " + flag + " is off")
+			OS.unset_environment(variable)
+		else:
+			_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " defaults off in Forward+")
+			OS.set_environment(variable, "0")
+			_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " stays off at 0")
+			OS.set_environment(variable, "other")
+			_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " stays off at other values")
+			OS.set_environment(variable, "1")
+			_check(Look.post_fx_enabled(flag, windowed, forward_plus), flag + " turns on at 1")
+			OS.unset_environment(variable)
+	_check(Look.POST_FX_APPROVED == ["LUT", "DOF", "SSR", "SHOCKWAVE"], "Ryan's approved post effects are listed (R554)")
 	_restore_post_fx_env(saved)
 
 	saved = _save_post_fx_env()

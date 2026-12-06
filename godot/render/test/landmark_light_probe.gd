@@ -140,8 +140,23 @@ func _run() -> void:
 	var share := float(LOOK.LANDMARK["deadstar"]["sky_share"])
 	check(is_equal_approx(dkey.light_energy, key_e * share) and not dkey.shadow_enabled,
 		"the sky key keeps a %.0f percent share, shadowless: the disc's own light is the key" % (share * 100.0))
-	check(disc != null and disc.shadow_enabled and disc.omni_shadow_mode == OmniLight3D.SHADOW_CUBE,
-		"the disc's light casts the shadows on Max")
+	# Neon blocker 2: the disc's shadows are cascades on LookDiscKey, never a board-wide cube shadow
+	var dk := (st["parent"] as Node).get_node_or_null("LookDiscKey") as DirectionalLight3D
+	var dir_share := float(LOOK.LANDMARK["deadstar"]["dir_share"])
+	check(dk != null and dk.visible and dk.shadow_enabled and dk.directional_shadow_mode == dkey.directional_shadow_mode
+		and is_equal_approx(dk.light_energy, key_e * (1.0 - share) * dir_share) and _toward(dk).dot(info.get("key_dir", Vector3.ZERO)) > 0.999,
+		"the disc's directional light casts the shadows with the key's cascades, aimed from the disc")
+	var liv = LIV.new()
+	liv.W = w
+	check((liv.gas_sun() as Vector3).dot(info.get("key_dir", Vector3.ZERO)) > 0.999,
+		"the gas is lit from the live landmark light (the disc), not a fixed sun")
+	liv.free()
+	check(disc != null and not disc.shadow_enabled and LOOK.cube_shadows_left(self) == LOOK.CUBE_SHADOW_MAX,
+		"the disc spends no cube shadow: the blast shadows keep the whole budget (%d)" % LOOK.CUBE_SHADOW_MAX)
+	if dk != null:
+		dkey.directional_shadow_max_distance = 333.0
+		dk.call("_process", 0.016)
+		check(is_equal_approx(dk.directional_shadow_max_distance, 333.0), "the disc's shadow follows the key's shadow reach")
 	var ring_total := float(info.get("key_e_ring", 0.0)) + dkey.light_energy
 	check(absf(ring_total - key_e) < key_e * 0.01,
 		"one calibrated rig: on the %.0f-hex ring disc plus sky share light hulls at the key's strength (%.2f + %.2f vs %.2f)" % [
@@ -149,7 +164,7 @@ func _run() -> void:
 	var near := LOOK.omni_falloff(3.5 * LOOK.HEX_W, disc.omni_range, disc.omni_attenuation) * disc.light_energy
 	var far := LOOK.omni_falloff(9.0 * LOOK.HEX_W, disc.omni_range, disc.omni_attenuation) * disc.light_energy
 	print("  disc light on hulls: %.2f at 3.5 hexes, %.2f at 9 hexes (range %.0f)" % [near, far, disc.omni_range])
-	var disc_ring := float(info.get("key_e_ring", 0.0))
+	var disc_ring := LOOK.omni_falloff(float(LOOK.LANDMARK["deadstar"]["ref_hexes"]) * LOOK.HEX_W, disc.omni_range, disc.omni_attenuation) * disc.light_energy
 	check(near > disc_ring and far < disc_ring and far > disc_ring * 0.5, "ships near the well read warmer, the far edge keeps most of the disc's light")
 	var kd: Vector3 = info.get("key_dir", Vector3.ZERO)
 	check(absf(kd.y) < 0.25, "the disc's light grazes the hulls (%.1f deg off the board plane): long shadows" % rad_to_deg(asin(kd.y)))
@@ -202,6 +217,9 @@ func _run() -> void:
 	check(info.get("kind") == "planet", "a planet map takes its planet as the landmark")
 	check(dkey.visible and dkey.shadow_enabled and is_equal_approx(dkey.light_energy, key_e),
 		"a kept stage brings the full directional key and its shadow back after a dead-star board")
+	var dk_kept := (st["parent"] as Node).get_node_or_null("LookDiscKey") as DirectionalLight3D
+	check(dk_kept == null or (not dk_kept.visible and not dk_kept.shadow_enabled),
+		"and hides the dead-star board's disc light and its shadow")
 	var fill: DirectionalLight3D = st["fill"]
 	sky_mat = w._sky_mat
 	check(env.sky != null and env.sky.sky_material == sky_mat, "the new board's sky is the reflection source")
@@ -218,8 +236,21 @@ func _run() -> void:
 		print("  front toward (%.3f, %.3f, %.3f), colour %s, energy %.3f, spec %.2f" % [src.x, src.y, src.z,
 			str(front.light_color), front.light_energy, front.light_specular])
 		check(src.dot(back) > 0.8 and src.y > back.y, "the front fill sits just above and behind the camera")
-		check(front.visible and not front.shadow_enabled and front.light_cull_mask == (LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER),
-			"the front fill is shadowless and lights hulls only")
+		check(front.visible and not front.shadow_enabled and front.light_cull_mask == (LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER | LOOK.FRONT_LAYER),
+			"the front fill is shadowless and lights hulls and station_T2 only")
+		# a station_T2 mesh joins the front fill's layer, and never the rims'
+		var st_root := Node3D.new()
+		st_root.set_meta("station_T2", true)
+		var st_mesh := MeshInstance3D.new()
+		st_mesh.mesh = BoxMesh.new()
+		st_root.add_child(st_mesh)
+		(st["parent"] as Node).add_child(st_root)
+		front.call("_mark", st_mesh)
+		var rim_l = (st["parent"] as Node).get_node("LookRim")
+		rim_l.call("_mark", st_mesh)
+		check(st_mesh.layers & LOOK.FRONT_LAYER and not (st_mesh.layers & (LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER)),
+			"station_T2 takes the front fill (Ryan's shot 8) and no rim")
+		st_root.queue_free()
 		var fc: Color = fill.light_color
 		check(front.light_color.is_equal_approx(LOOK.FILL_COL.lerp(fc, float(LOOK.front_of()["tint"]))),
 			"the front fill takes the planet's tint")
@@ -249,26 +280,23 @@ func _run() -> void:
 	check(is_equal_approx(rim.light_color.r, (LOOK.RIM["color"] as Color).r), "and the plain rim colour")
 	w.queue_free()
 
-	# post effects: on by default in Forward+, one switch each (the battle_post_fx_check covers the matrix)
+	# post effects: Look.POST_FX_ON on by default in Forward+ with one off switch each; the approved ones wait for their PC
+	# look (Neon blocker 8), LENSING and DECALS for Ryan's pick (the battle_post_fx_check covers the matrix)
 	var windowed := func() -> String: return "Windows"
 	var fwd := func() -> String: return "forward_plus"
-	for flag in ["LUT", "DOF", "SSR", "SHOCKWAVE"]:
+	check(LOOK.POST_FX_ON == ["LUT"] and LOOK.POST_FX_APPROVED == ["LUT", "DOF", "SSR", "SHOCKWAVE"],
+		"only the LUT is on by default until the LIGHT3062 look passes; DOF, SSR and SHOCKWAVE are listed for the flip")
+	for flag in ["LUT", "DOF", "SSR", "SHOCKWAVE", "LENSING", "DECALS"]:
 		var saved := OS.get_environment("VS_BATTLE_" + flag)
 		OS.unset_environment("VS_BATTLE_" + flag)
-		var on := LOOK.post_fx_enabled(flag, windowed, fwd)
-		OS.set_environment("VS_BATTLE_" + flag, "0")
-		var off := LOOK.post_fx_enabled(flag, windowed, fwd)
+		var dflt := LOOK.post_fx_enabled(flag, windowed, fwd)
+		OS.set_environment("VS_BATTLE_" + flag, "0" if flag in LOOK.POST_FX_ON else "1")
+		var flipped := LOOK.post_fx_enabled(flag, windowed, fwd)
 		if saved == "":
 			OS.unset_environment("VS_BATTLE_" + flag)
 		else:
 			OS.set_environment("VS_BATTLE_" + flag, saved)
-		check(on and not off, flag + " is on in Forward+ and VS_BATTLE_" + flag + "=0 turns only it off")
-	for flag in ["LENSING", "DECALS"]:
-		var saved := OS.get_environment("VS_BATTLE_" + flag)
-		OS.unset_environment("VS_BATTLE_" + flag)
-		check(not LOOK.post_fx_enabled(flag, windowed, fwd), flag + " stays opt in until Ryan picks")
-		if saved != "":
-			OS.set_environment("VS_BATTLE_" + flag, saved)
+		check(dflt == (flag in LOOK.POST_FX_ON) and flipped != dflt, flag + (" is on, and =0 turns it off" if dflt else " is opt in, and =1 turns it on"))
 	# the flagship podium's far DoF keeps its opt-in default outside the battle (Artoo on PR 3089)
 	var dof_saved := OS.get_environment("VS_BATTLE_DOF")
 	OS.unset_environment("VS_BATTLE_DOF")
