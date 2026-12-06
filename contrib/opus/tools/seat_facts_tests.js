@@ -159,7 +159,8 @@ function checkBoardShapes(root, facts) {
   const fails = [];
   for (const file of Object.values(WORKFLOWS)) {
     const yaml = readIf(root, file) || '';
-    if (!/^on:\r?\n  push:\r?\n    branches-ignore: \[main\][ \t]*(?:#[^\r\n]*)?\r?$/m.test(yaml)) {
+    // Issue 3050: checks.yml may also leave out claude/** (claude_pr_checks.yml starts it for a claude/ PR instead).
+    if (!/^on:\r?\n  push:\r?\n(?:    #[^\r\n]*\r?\n)*    branches-ignore: \[main(?:, 'claude\/\*\*')?\][ \t]*(?:#[^\r\n]*)?\r?$/m.test(yaml)) {
       fails.push('F ' + file + ' must leave branch routing to tools/ci/plan.js via the static push envelope');
     }
   }

@@ -11,6 +11,18 @@ function Log($line) {
   }
   Write-Host $line
 }
+function Invoke-ManifestDrift {
+  # Issue 3056: once a night, the installed ship manifest (build\godot) against main, with a relayed patch per drifting row.
+  # A report: it never fails or stops the janitor, and it deletes nothing.
+  $bat = Join-Path $PSScriptRoot 'manifest_drift.bat'
+  if (-not (Test-Path -LiteralPath $bat -PathType Leaf)) { Log 'manifest drift skipped: no manifest_drift.bat beside the janitor'; return }
+  $before = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try {
+    $lines = @(& $bat nightly 2>&1 | ForEach-Object { "$_" })
+    Log "manifest drift exit ${LASTEXITCODE}: $($lines | Select-Object -Last 1)"
+  } catch { Log "manifest drift skipped: $($_.Exception.Message)" }
+  finally { $ErrorActionPreference = $before }
+}
 function Open-JanitorLog($root) {
   # A skipped run can overlap an active one. Give each invocation a log it owns.
   $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
@@ -1620,6 +1632,7 @@ try {
     Log "deferred $($trigger.Substring(2)) disk scans: a GPU solo claim is active"
     exit 0
   }
+  if ($trigger -eq '--nightly' -and -not $test) { Invoke-ManifestDrift }
   $deferJobs = $trigger -eq '--after-job' -and (Test-JanitorGpuClaim)
   if ($deferJobs) { Log 'deferred after-job job-folder pass: a GPU claim is active' }
   $startedScan = $true
