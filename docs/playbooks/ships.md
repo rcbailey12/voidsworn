@@ -131,8 +131,9 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    straight out of the hull ribbon without dark collars or brackets. Its flexing root stays seated while the head aims about
    the fitted normal and fires from its own muzzle. No plating fallback for a jam or missing mount. Do not move a fitted
    point or add hardware around a non-weapon lens. Grow the Ark's raised dorsal leaves into their host ribbons, not over
-   a second layer of faces. Roll the pearl shoulders down into the panes and seat the silver inside the tapered ribbon ends.
-   The Prism's aft bridge uses a shallow pearl crown over its existing underside, with no raised wall beside the knot.
+   a second layer of faces. Keep the visible shoulders clear of the pane mesh, sink only the returns, and inlay the dorsal
+   silver in the pearl. The Prism's aft bridge uses a shallow pearl crown that rounds into its existing underside
+   without folding back over the edge beside the knot.
 
    **Glasswright V2 stack** (ship exteriors Wave 1, issue 2409; R431 and R441 stay as above, never 1778's seafoam glass line): a
    two-sided split, the pearl shell, silver lines and lead genuinely metallic (pearl `stack.PEARL_METAL` 0.65, R431's approved

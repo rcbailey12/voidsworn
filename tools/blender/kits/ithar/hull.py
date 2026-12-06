@@ -562,13 +562,25 @@ def ark_ribbon_shell(K, skin, rails, leaves, host):
         r = rails[j]
         x = r.x0 + (r.x1 - r.x0) * t
         dome = (1. - v * v) ** 2
-        # Bring the shoulders back to the pane instead of leaving an exposed
-        # return wall. Keep the leaf in the crown, at less than half its old
-        # rise, so it can't cast a stripe down the adjacent track.
+        # The pane follows this same analytic surface but has a separate
+        # triangle grid. Keep the entire visible shoulder clear of that grid.
+        # Only the return goes below it, so the pane cannot cut the pearl edge
+        # into alternating visible and buried triangles.
         mix = dorsal(r, x)
-        return r.lift(t, v) * (1. - mix) + (-.008 + dome * (.043 + .035 * crest(j, x))) * mix
+        return r.lift(t, v) * (1. - mix) + (.020 + dome * (.035 + .035 * crest(j, x))) * mix
 
-    fitted = [gw.Ribbon(r.x0, r.x1, r.centre, r.half, lambda t, v, j=j: lift(j, t, v), r.name, r.clamp,
+    def crown_clearance(r):
+        def clamp(x, point, h):
+            h = r.clamp(x, point, h) if r.clamp else h
+            # The mirrored pane has one narrow crown. Bridge both sides of
+            # that ridge instead of spanning its peak with a flat chord.
+            if point[2] > 0.:
+                seat = _smoothstep(1. - abs(point[1]) / .40)
+                h += max(0., .075 - h) * seat
+            return h
+        return clamp
+
+    fitted = [gw.Ribbon(r.x0, r.x1, r.centre, r.half, lambda t, v, j=j: lift(j, t, v), r.name, crown_clearance(r),
                         seat_width=lambda t, side, j=j: edge(j, t, side))
               for j, r in enumerate(rails)]
     # Tuck the silver into the narrower dorsal joins. Keep the side frames
@@ -584,11 +596,12 @@ def ark_ribbon_shell(K, skin, rails, leaves, host):
             return r.lift(t, v) * (1 - amount) - .040 * amount
         return gw.Ribbon(r.x0, r.x1, r.centre, r.half, cap, r.name, r.clamp)
 
-    # The turn of rail 5's negative edge made a nearly coplanar silver lap
-    # on the outer shoulder even with the trim inset. Inlay that edge.
+    # Make the dorsal trim part of the visible pearl skin. An inset tube
+    # still crosses both the ribbon and its pane at the grazing shoulder.
+    inlaid = {f'long_ribbon_{j}': (-1, 1) for j in (2, 3, 4, 5)}
     obs = lay_ribbons(K, fitted, skin, .035, .024, nu=180, nv=8, host=host, land_silver=.004,
                       trim_seat=dorsal, root_seat=lambda r, t: dorsal(r, r.x0 + (r.x1 - r.x0) * t),
-                      trim_tip=True, trim_inset=.17, inlaid_edges={'long_ribbon_5': (-1,)})
+                      trim_tip=True, trim_inset=.17, inlaid_edges=inlaid)
     obs += lay_ribbons(K, [shoulder_leaf(r) for r in down], skin, .035, .024, nu=180, nv=8,
                        trim_seat=dorsal, land_silver=.004)
     # The forward starboard breach is fitted to the low tail of leaf 1,
@@ -643,15 +656,15 @@ def _prism_crossbar(bridge):
             width = 1. + .19 * span * max(z, 0.) ** .5
             height = rim.z + (top.z - bottom.z) * .5 * z + lift
             if aft:
-                # Turn the crown into a shallow lens. The edge approaches
-                # the buried underside rather than rolling down a raised wall.
-                # Retain the stock ends and the stored-light underside.
-                width = 1. + span * .36 * max(z, 0.)
-                rise = .095 + .040 * (1. - x * x)
+                # Span-wise width only: widening the top by angle turned the
+                # profile back under itself before it reached the return.
+                # Keep the crown height for the knot and the closed lower
+                # bridge for the lantern, with one rounded join at each edge.
+                width = 1. + span * .15
                 if z >= 0.:
-                    lens = rim.z - .09 * x * x + rise * z ** 2
+                    lens = rim.z - .035 * x * x + .135 * z
                 else:
-                    lens = height - .09 * x ** 4
+                    lens = rim.z - .035 * x * x + (height - rim.z)
                 height = height * (1. - span) + lens * span
             verts.append((top.x + (rim.x - top.x) * x * width, rim.y, height))
             across.append(x)

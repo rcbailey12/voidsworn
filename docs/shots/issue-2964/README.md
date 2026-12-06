@@ -1,5 +1,32 @@
 # Glasswright weapons
 
+## Run 8, ridge clearance and front Iris views
+
+The Ark's lowered ribbon shoulders let the separately triangulated mosaic pane intersect the visible pearl.
+The run 7 contact export now fails a focused pane-crossing test on rails 2 through 5. The new outer shoulders
+clear the pane and bridge its narrow crown. The silver along those four rails is laid into the existing ribbon
+faces rather than crossing the shoulder on separate tubes. Returns still seat below the pane. On the Prism,
+the aft bridge's old width grew with angle, so the profile doubled back at the lip. The new shallow lens
+rounds into the return without that overhang and keeps the crown at the knot.
+
+Use [moments-r8.json](moments-r8.json) with the private pilot cache. Capture the two O1 rest rows and their
+four variants on **run 7** first, with the run 8 bench script. Run 7 is the control asset, not the new
+geometry. The variants turn off only the attacker's shadow casting, raise the bench key's two biases,
+substitute front-face-only shadow casters without changing the visible materials, or show the viewport
+normal buffer. Compare these at the same cam 60 frame before assigning the black band or streaks to
+shadows. The mesh checks establish the intersections and the overhanging lip, not the cause of every dark pixel.
+
+Load the run 8 cache and repeat the two unchanged O1 rest rows for the pairs. Keep each side view and
+capture the ten `_front` rows on run 8. The front view keys from the fitted lance socket and the bench
+checks the actual `IrisOpen` weight at capture. This includes both slots on I15_11 and I8_37 and slot 0 on I16_11.
+Save the cam 26 and 170 approval views separately before any install (R547).
+
+The two rebuilt pilots use the original pearl stack and the existing [Ark build sheet](../../ship_pipeline/build_sheets/ithar_CD5/)
+and [Prism build sheet](../../ship_pipeline/build_sheets/ithar_GP1/). Both passed the stage 5 detail and
+six-view surface checks. The Ark passed 154 joins and the Prism passed 223, including the weapon sweeps.
+The private manifests record 430,948 triangles and 86.08 MiB for the Ark and 593,780 triangles and 48.13 MiB for
+the Prism, with the turning meshes and sibling maps counted. I16_11 and the Starling retain their checked run 7 exports.
+
 ## Run 7, Iris proof in Godot and lower ribbon shoulders
 
 The run 6 GLBs already have `iris_L1` and `iris_L2` on I8_37 and I15_11, and `iris_L1` on

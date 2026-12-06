@@ -8,6 +8,8 @@ from math import hypot
 from pathlib import Path
 import sys
 
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'recipe'))
 from contact_check import PLANE, bounds_gap, fringe_faces, read_parts_fit
 
@@ -43,8 +45,26 @@ def check(path):
         raise ValueError(f'{len(bad)} pairs of ribbons with dorsal crossings or near-coplanar laps')
     if side_crossings:
         raise ValueError(f'{side_crossings} crossing triangle pairs on the visible side shoulders')
+    # A rail's buried return is supposed to cross the core. A crossing on
+    # the outward shoulder is not: it cuts triangular chips in the pearl.
+    core = next(p for p in parts if p.name.endswith('_mosaic_core'))
+    chips = []
+    dorsal_rails = {f'long_ribbon_{j}' for j in (2, 3, 4, 5)}
+    for ribbon in ribbons:
+        if ribbon.name not in dorsal_rails:
+            continue
+        faces = set()
+        for i, j in ribbon.tree.overlap(core.tree):
+            p, n, outer = ribbon.centres[i], ribbon.normals[i], core.normals[j]
+            if dorsal(p) and np.dot(outer[1:], p[1:]) > 0. and np.dot(n, outer) > .75:
+                faces.add(i)
+        if faces:
+            chips.append(f'{ribbon.name}: {len(faces)}')
+    if chips:
+        raise ValueError('pane intersects outward dorsal pearl faces: ' + ', '.join(chips))
     print(f'PASS {path.stem}: {len(ribbons)} ribbons, zero dorsal crossings or near-coplanar laps, '
-          f'{side_crossings} non-coplanar triangle crossings on the side shoulders')
+          f'{side_crossings} non-coplanar triangle crossings on the side shoulders, '
+          'no pane crossings on the outward dorsal shoulders')
 
 
 if __name__ == '__main__':

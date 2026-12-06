@@ -94,6 +94,8 @@ var out := ""
 var vp: SubViewport
 var world: Node3D
 var env: Environment
+var moment_key: DirectionalLight3D
+var moment_key_bias: Vector2
 var cam
 var fx
 var wld = null
@@ -341,6 +343,8 @@ func _setup_view() -> void:
 	# effects keep quality max. The PC never passes it.
 	LOOK.apply(env, key, fill, {"quality": str(args.get("env-quality", "max"))})
 	key.directional_shadow_max_distance = 600.0
+	moment_key = key
+	moment_key_bias = Vector2(key.shadow_bias, key.shadow_normal_bias)
 	cam = CAMRIG.new()
 	world.add_child(cam)
 	cam.input_enabled = false
@@ -782,6 +786,7 @@ func _moments_part() -> void:
 				return
 		_save_report()
 	_clear()
+	_reset_moment_probe()
 
 
 func _moment_volley(row: Dictionary, faction: String) -> Dictionary:
@@ -821,6 +826,19 @@ func _frame_moment_volley(row: Dictionary, res: Dictionary, anchors: Dictionary,
 	anchors["flight"] = t_ev + lerpf(fire, float(impacts[0]), 0.5)
 	var focus := muzzle
 	var shot_focus := str(row["shot_focus"])
+	if shot_focus == "aperture_front":
+		var points: Array[Node] = A.find_children("hp_w%d_*" % int(row["slot"]), "Node3D", true, false)
+		if points.size() != 1 or int(res["muzzles"][0].get("tur", -1)) != -1:
+			return _fail_moment(id, r, "front aperture framing needs one fixed socket in this slot")
+		var forward := -(points[0] as Node3D).global_basis.z.normalized()
+		var side := forward.cross(Vector3.UP).normalized()
+		var eye := (forward + side * 0.42 + Vector3.UP * 0.30).normalized()
+		cam.a = atan2(-eye.z, eye.x)
+		cam.b = acos(eye.y)
+		cam.r = r
+		cam.t = muzzle
+		cam.snap()
+		return true
 	if shot_focus == "ordnance" or shot_focus == "intercept":
 		var rounds: Array = fx.dstate.get("proj", [])
 		if rounds.is_empty():
@@ -838,6 +856,57 @@ func _frame_moment_volley(row: Dictionary, res: Dictionary, anchors: Dictionary,
 		focus = muzzle.lerp(res["points"][0], float(row.get("flight_focus", 0.5)))
 	_cam(focus, r)
 	return true
+
+
+func _reset_moment_probe() -> void:
+	moment_key.shadow_bias = moment_key_bias.x
+	moment_key.shadow_normal_bias = moment_key_bias.y
+	vp.debug_draw = Viewport.DEBUG_DRAW_DISABLED
+
+
+# Scope the diagnostic to this bench row. Keep the original color pass in the
+# front-faces case, and draw a separate caster with the same rig and transform.
+func _moment_shadow_probe(mode: String) -> Array[Array]:
+	var casters: Array[Array] = []
+	if mode == "high_bias":
+		moment_key.shadow_bias = maxf(moment_key_bias.x * 2.5, 0.15)
+		moment_key.shadow_normal_bias = maxf(moment_key_bias.y * 2.0, 2.0)
+	elif mode == "normals":
+		vp.debug_draw = Viewport.DEBUG_DRAW_NORMAL_BUFFER
+	elif mode == "no_ship_shadows" or mode == "front_face_shadows":
+		for candidate in A.meshes:
+			var source := candidate as MeshInstance3D
+			if source == null or source.mesh == null or not source.is_visible_in_tree():
+				continue
+			if source.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+				continue
+			if mode == "no_ship_shadows":
+				source.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				continue
+			var materials: Array[BaseMaterial3D] = []
+			for i in source.mesh.get_surface_count():
+				var original := source.get_active_material(i) as BaseMaterial3D
+				if original == null:
+					break
+				var single := original.duplicate() as BaseMaterial3D
+				single.cull_mode = BaseMaterial3D.CULL_BACK
+				materials.append(single)
+			if materials.size() != source.mesh.get_surface_count():
+				continue
+			var caster := MeshInstance3D.new()
+			caster.mesh = source.mesh
+			caster.skin = source.skin
+			caster.layers = source.layers
+			caster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			source.add_child(caster)
+			var rig := source.get_node_or_null(source.skeleton) as Skeleton3D
+			if rig != null:
+				caster.skeleton = caster.get_path_to(rig)
+			for i in materials.size():
+				caster.set_surface_override_material(i, materials[i])
+			source.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			casters.append([source, caster])
+	return casters
 
 
 func _hits(n: int, shield: bool, crit: bool) -> Array:
@@ -1044,6 +1113,7 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	var id := str(row["id"])
 	var strict := bool(row.get("strict", false)) or args.has("strict-moments")
 	_clear()
+	_reset_moment_probe()
 	var deadstar := bool(row.get("deadstar", false))
 	if deadstar != moment_deadstar:
 		await _moment_world(deadstar)
@@ -1371,6 +1441,21 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	var also: Array = row.get("also", [])
 	if what == "volley" and row.has("shot_focus") and not _frame_moment_volley(row, res, anchors, r):
 		return false
+	var shadow_probe := str(row.get("shadow_probe", ""))
+	if shadow_probe not in ["", "no_ship_shadows", "high_bias", "front_face_shadows", "normals"]:
+		return _fail_moment(id, r, "unknown shadow probe " + shadow_probe)
+	var casters := _moment_shadow_probe(shadow_probe)
+	if shadow_probe == "front_face_shadows" and casters.is_empty():
+		return _fail_moment(id, r, "no standard ship casters for the shadow face comparison")
+	var iris: MeshInstance3D
+	var iris_state := str(row.get("aperture_state", ""))
+	if not iris_state.is_empty():
+		for point in fx.ship("A").hull.points["gun"]:
+			if point["slot"] == int(row["slot"]) and point.has("iris"):
+				iris = point["iris"]
+				break
+		if iris == null or iris_state not in ["closed", "open"]:
+			return _fail_moment(id, r, "aperture state check needs a fixed Iris and an open or closed row")
 	var wins: Array = []
 	var total := 0
 	for wv in row.get("windows", [["impact", -0.07, 12]]):
@@ -1517,6 +1602,11 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 				await _step()
 			var img := _grab() if keep and not headless else null
 			var sample := {"t": snappedf(fx.now - t_ev, 0.0001), "step": steps}
+			if iris != null:
+				var weight := iris.get_blend_shape_value(iris.find_blend_shape_by_name(&"IrisOpen"))
+				if not iris.is_visible_in_tree() or (weight < 0.99 if iris_state == "open" else weight > 0.01):
+					return _fail_moment(id, r, "Iris %s is not visibly %s (blend %.3f)" % [iris.name, iris_state, weight])
+				sample["aperture"] = {"node": str(iris.name), "open_weight": weight}
 			if track_sacs and flank_verified > 0 and first_shot_still.is_empty() and bool(row.get("flank_first_shot_still", false)) \
 					and int(r) == int(row.get("flank_sac_still_camera", -1)) and keep and not headless:
 				var name := "%s__c%d__first_shot.png" % [id, int(r)]
@@ -1585,6 +1675,11 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			T.global_position = start_pos + offset
 			_cam(focus + offset, r)
 		await _step()
+		for pair in casters:
+			var source: MeshInstance3D = pair[0]
+			var caster: MeshInstance3D = pair[1]
+			for i in source.get_blend_shape_count():
+				caster.set_blend_shape_value(i, source.get_blend_shape_value(i))
 		if hit_probe != null: hit_probe.sample_hit_origins(cam, fx, hit_ship)
 		guard += 1
 	if hit_probe != null and not hit_probe.finish_hit_origins(cam, hit_ship):
