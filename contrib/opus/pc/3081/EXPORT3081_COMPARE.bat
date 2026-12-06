@@ -8,6 +8,8 @@ rem Logs and sizes: ..\shots\export3081\ (before_log.txt, after_log.txt, sizes.t
 setlocal EnableExtensions
 set "ROOT=%CD%\"
 set "G2_NO_PROMOTE=1"
+rem PR 3090 (janitor): g2_export.bat writes KEEP_3081.txt beside each candidate so the janitor leaves it; ignored before 3090.
+set "G2_KEEP_ISSUE=3081"
 set "OUT=%ROOT%..\shots\export3081"
 if not exist "%OUT%" mkdir "%OUT%"
 if not exist "%ROOT%tools\pc\jobs\g2_export.bat" (echo FAIL: run this from the checkout root & exit /b 1)
