@@ -238,9 +238,35 @@ static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Ve
 		var aim := (n + along * 0.78 + Vector3.UP * 0.25).normalized()
 		var life := 0.68 if severity >= 2 else 0.42
 		var width := 0.42 if severity >= 2 else 0.34
-		var reach := size * (2.2 if heavy_hit else 5.4)
-		if organic_jet(fx, look, p + n * size * 0.16, aim, T, reach, life, "ichor", null, width) != null:
+		# Issue 3019 run 2: a heavy hit's jet vents clear of the bowl and past the hull's outline (run 1 stayed inside it).
+		var reach := size * (3.6 if heavy_hit else 5.4)
+		if heavy_hit:
+			width = 0.5
+		var root := p + n * size * 0.16
+		# Issue 3019 run 4: the heavy burst lies across the hull's face, not toward the viewer. `side` runs along the
+		# hull level with the horizon (the shot's own side of it), `rise` up the face. Run 3 aimed the jet mostly down the
+		# strike normal, at the camera, and rooted it under the dorsal tentacles and over the ventral sac (Neon look r3).
+		var side := n.cross(Vector3.UP).normalized() if absf(n.y) < 0.95 else along
+		if side.dot(along) < 0.0:
+			side = -side
+		var rise := Vector3.UP.slide(n).normalized() if absf(n.y) < 0.95 else n.cross(side).normalized()
+		if heavy_hit:
+			# The jet leaves from the lip level with the wound's middle (the mouth is about 1.1 size across), where the
+			# lip shows, and arcs sideways and up past the hull's outline.
+			aim = (side * 0.85 + rise * 0.55 + n * 0.35).normalized()
+			root = p + side * size * 1.0 + n * size * 0.3
+		if organic_jet(fx, look, root, aim, T, reach, life, "ichor", null, width) != null:
 			velocities.append([aim * speed * 0.4, life, look.ichor])
+		if heavy_hit:
+			# Issue 3019: the heavy hit reads at cam 60 and 26 as a pressurized burst: a second, shorter fork of
+			# dark ichor and a brief mist from the baked gas volume that thins and is gone in about a second (R529).
+			var fork := (-side * 0.9 + rise * 0.2 + n * 0.35).normalized()
+			organic_jet(fx, look, p - side * size * 1.0 + n * size * 0.28, fork, T + 0.03, reach * 0.85, life * 0.85, "ichor_fork", null, 0.46)
+			# Run 3: run 2's two big mist cards drew a giant blurry beige banana across the aft hull (Neon look r2); run 3's
+			# small dark puffs were near invisible (Neon look r3). Run 4: a short broken spray of mid-size umber puffs fanned
+			# across the hull's face, up and to the shot's side, lit enough to part from the carapace, gone in about a second.
+			rupture_mist(fx, p + n * size * 0.35, (rise * 0.65 + side * 0.3 + n * 0.5).normalized(), T, size * 5.0, 1.0,
+				(rise * 0.6 + n * 0.8) * size * 1.6, 1.25, side)
 	if severity >= 2:
 		parts.append("chitin")
 		if fx.quality != "low":
@@ -265,6 +291,49 @@ static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Ve
 	return velocities
 
 
+# Issue 3019: a short pressurized mist for a Chorus rupture, from the shared baked gas volume in the Chorus wound
+# colour (dark umber, never lime or bone). Nothing lingers (R529).
+# Run 3: run 2 scaled one card up to the whole reach and lifted it toward tan, which drew a smooth beige banana on the
+# hit and a C-arc on the split (Neon look r2). Now `length` is the reach of a broken spray: several small dark puffs
+# fanned around the axis, each a fraction of it, staggered and gone fast. `strength` scales their density.
+# Run 4: run 3's puffs (0.26 to 0.40 of a 3.4 size reach, tone 0.15, under 0.6 s) were near invisible at cam 60 (Neon
+# look r3). The puffs are bigger, a little lighter (still umber, never beige or bone), live a little longer, and fan
+# across `across` (the hull's face) so the spray spreads over the screen instead of pointing at the camera.
+# Run 5: the heavy hit's mist missed its peak frame (impact + 0.16 s) and showed only at + 0.40 s as a muddy smudge over
+# the tan ribs (Neon look r4). All puffs are born within 0.03 s, start a little clear of the skin (the soft depth fade
+# hid them against the hull), fade in over 0.06 s, and the tone is a darker umber that holds against sunlit chitin.
+const MIST_TONE := Vector3(0.17, 0.085, 0.05)
+const MIST_FADE_IN := 0.06
+const MIST_PUFFS := 7
+static func rupture_mist(fx, p: Vector3, axis: Vector3, T: float, length: float, life: float, drift: Vector3,
+		strength := 1.0, across := Vector3.ZERO) -> Array:
+	var puffs := []
+	var r := _rng(p, T + 0.37)
+	var dir := axis.normalized() if not axis.is_zero_approx() else Vector3.UP
+	var side := across.slide(dir).normalized() if not across.slide(dir).is_zero_approx() else \
+		dir.cross(Vector3.UP if absf(dir.y) < 0.9 else Vector3.RIGHT).normalized()
+	var lift := dir.cross(side).normalized()
+	var count := MIST_PUFFS if fx.quality != "low" else 3
+	for i in count:
+		var fan := (dir + side * r.randf_range(-0.95, 0.95) + lift * r.randf_range(-0.25, 0.25)).normalized()
+		if i < 2:
+			# A couple of puffs climb past the dorsal outline, where they read against space.
+			fan = (fan + Vector3.UP * 0.55).normalized()
+		var start := p + fan * length * r.randf_range(0.08, 0.36)
+		var span := length * r.randf_range(0.36, 0.52)
+		var born := T + r.randf_range(0.0, 0.03)
+		var last := life * r.randf_range(0.6, 0.9)
+		var mist: MeshInstance3D = load("res://fx/fx_damage_plume.gd").puff(fx, "chorus", start, fan, born, span, last,
+			strength * r.randf_range(0.8, 1.0), drift * r.randf_range(0.6, 1.1) + fan * span * 0.6, 0.85, 1.0)
+		if mist != null:
+			var m := mist.material_override as ShaderMaterial
+			m.set_shader_parameter("colour_sheath", MIST_TONE)
+			m.set_shader_parameter("split_wisp_tint", MIST_TONE)
+			m.set_shader_parameter("fade_in_s", MIST_FADE_IN)
+			puffs.append(mist)
+	return puffs
+
+
 static func organic_death_throw(fx, look: Dictionary, paint: Dictionary, p: Vector3, n: Vector3, axis: Vector3,
 		size: float, speed: float, inherited: Vector3, gristle: bool) -> void:
 	var T: float = fx.now
@@ -272,6 +341,9 @@ static func organic_death_throw(fx, look: Dictionary, paint: Dictionary, p: Vect
 	var parts := ["scute", "tissue", "scute_chip"]
 	if fx.quality != "low":
 		parts.append("tissue")
+	if gristle:
+		# Issue 3019: the main split faces throw a burst of chitin shards, not one or two plates.
+		parts.append_array(["scute_chip", "scute", "scute_chip"] if fx.quality != "low" else ["scute_chip"])
 	if gristle:
 		parts.append("gristle")
 	for i in parts.size():
@@ -284,9 +356,12 @@ static func organic_death_throw(fx, look: Dictionary, paint: Dictionary, p: Vect
 			var scale := size * (1.6 if part == "scute" else 0.92)
 			RUPTURE.chitin(fx, look.chitin, p, d, scale, born, life, vel, null, part, paint)
 		else:
-			var span := Vector2(2.8, 0.31) if part == "gristle" else Vector2(1.9, 1.15)
-			RUPTURE.draw(fx, part, "tissue_tear", look, p + n * size * 0.10, d, Vector3.UP,
-				span * size * r.randf_range(0.84, 1.14), born, life, vel, null, Vector2(7, 15))
+			# Issue 3019 run 4: torn tissue and gristle are broken solid chunks in the tissue and chitin tones. Run 3 drew
+			# them from the tear bake's flat strand cards, which read as rigid parallel pink comb strips off the split
+			# (Neon look r3).
+			var tone: Color = look.chitin if part == "gristle" else look.tissue
+			RUPTURE.chitin(fx, tone, p + n * size * 0.10, d, size * (1.25 if part == "gristle" else 1.05) * r.randf_range(0.84, 1.14),
+				born, life, vel, null, part)
 
 
 # ---------------------------------------------------------------- deaths
