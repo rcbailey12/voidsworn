@@ -9,6 +9,8 @@ set "ROOT=%CD%\"
 set /p G=<"%ROOT%..\godot_path.txt"
 set "TMO=%ROOT%tools\pc\tmo.bat"
 set "LOG=%ROOT%..\shots\g2_export_log.txt"
+rem Issue 3081 (Artoo on PR 3088): G2_LOG names another log, so two comparison exports keep both receipts.
+if defined G2_LOG set "LOG=%G2_LOG%"
 set "PROJ=%ROOT%godot"
 if not "%~1"=="" set "PROJ=%ROOT%%~1"
 rem Issue 1663: the overnight export passes its checkout's full path (C:\...).
@@ -88,6 +90,9 @@ rem the latest smoke under fixed names for people (no report this run: the old c
 if exist "%SMOKE_REPORT%" (move /y "%SMOKE_REPORT%" "%SHOTS%\g2_export_smoke.json" >nul) else (if exist "%SHOTS%\g2_export_smoke.json" del /f /q "%SHOTS%\g2_export_smoke.json")
 if exist "%SMOKE_OUT%" move /y "%SMOKE_OUT%" "%SHOTS%\g2_export_smoke_output.txt" >nul
 if not "%SMOKE_OK%"=="1" goto failed
+rem Issue 3081 (Artoo on PR 3088): G2_NO_PROMOTE=1 checks a candidate (size, package check, smoke) and leaves the
+rem playable export untouched; the candidate folder stays for the janitor.
+if "%G2_NO_PROMOTE%"=="1" goto keep_candidate
 rem Issue 1663: the overnight export never replaces the live folder while the game runs (Ryan playing it).
 if not "%G2_PROMOTE_ONLY_IDLE%"=="1" goto promote
 tasklist /fo csv /nh 2>nul | findstr /i /c:"\"Voidsworn.exe\"" /c:"\"Voidsworn.console.exe\"" >nul
@@ -108,6 +113,10 @@ powershell -NoProfile -Command ^
   "} finally { $lock.Dispose() }" >> "%LOG%" 2>&1
 if errorlevel 1 goto failed
 echo OK: %LIVE_EXPORT%\Voidsworn.exe >> "%LOG%"
+exit /b 0
+
+:keep_candidate
+echo OK: candidate checked and kept in %CANDIDATE_EXPORT%; the live export was not replaced >> "%LOG%"
 exit /b 0
 
 :failed
