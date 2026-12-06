@@ -582,7 +582,8 @@ func _grab() -> Image:
 func _wound_spots(png: String, crop: Vector2i) -> void:
 	var spots := []
 	var corner := Vector2((W - crop.x) / 2, (H - crop.y) / 2)
-	for node in fx.find_children("*", "MeshInstance3D", true, false):
+	for child in fx.find_children("*", "MeshInstance3D", true, false):
+		var node := child as MeshInstance3D
 		if node.get_meta("rupture_part", "") != "heavy_wound" or node.is_queued_for_deletion() or cam.is_position_behind(node.global_position):
 			continue
 		var p: Vector3 = node.global_position
