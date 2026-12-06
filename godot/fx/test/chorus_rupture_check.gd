@@ -12,6 +12,7 @@ const HULL := preload("res://fx/fx_hull.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const WW := preload("res://fx/weapon_weight.gd")
 const SHD := preload("res://fx/fx_shaders.gd")
+const SCORCH := preload("res://fx/layers/scorch.gd")
 
 var fx: FX
 var world: Node3D
@@ -586,9 +587,36 @@ func _check_skin_cut() -> void:
 				> 2.0 * float(wm.get_shader_parameter("rim_height")) and float(wm.get_shader_parameter("rim_out")) > 1.1
 				and wm.shader.code.contains("if (pocket_r > rim_out || COLOR.r < 0.48) { discard; }"),
 				"the bowl's rim tucks under the intact skin, never over it (issue 3019 run 2)")
+			# Run 6: torn sinew strands are part of the wound's own mesh and material, and the inside is layered.
+			_check(wound.mesh.get_surface_count() == 2 and wound.mesh.surface_get_array_len(1) > 0
+				and wm.shader.code.contains("float shell = smoothstep(0.80, 0.86, rw);")
+				and wm.shader.code.contains("float muscle = smoothstep(0.36, 0.46, rw)")
+				and wm.get_shader_parameter("wound_muscle") is Vector3,
+				"the wound carries torn sinew strands and a shell, muscle and membrane inside (issue 3019 run 6)")
+		# Run 6: the armour round a bowl chips, crazes and cracks in the hull's own skin shader, nothing laid over it.
+		_check(code.contains("edge = fx_armour(i, x, y, R, edge, fx_seam, fx_lean, fx_gone);")
+			and code.contains("NORMAL = normalize(NORMAL + fx_lean_view);"),
+			"the hull's own skin breaks into chipped plates and cracks round a bowl (issue 3019 run 6)")
 	for x in [-7.5, -4.5, 4.5, 7.5]:
 		_wound_at(target, look, fx.now + 0.01, x, 0.0)
 	await _advance(0.2, look)
+	# Run 6: no two heavy wounds alike (Ryan Dec 6). Every live bowl differs in size, depth or curl from the others.
+	var seen := {}
+	var live := 0
+	for node in fx.get_children():
+		if not node is MeshInstance3D or node.get_meta("rupture_part", "") != "heavy_wound" or node.is_queued_for_deletion():
+			continue
+		live += 1
+		var wm := (node as MeshInstance3D).material_override as ShaderMaterial
+		var key := "%.3f %.3f %.3f" % [float((wm.get_shader_parameter("mouth_shape") as Vector4).x),
+			float(wm.get_shader_parameter("bowl_depth")), float(wm.get_shader_parameter("lip_curl"))]
+		seen[key] = true
+	_check(live >= 3 and seen.size() == live,
+		"each heavy wound gets its own size, depth and lip curl (issue 3019 run 6)")
+	var v1 := SCORCH.wound_variant(Vector3(1.0, 0.2, 0.5))
+	_check(v1.hash() == SCORCH.wound_variant(Vector3(1.0, 0.2, 0.5)).hash()
+		and v1.hash() != SCORCH.wound_variant(Vector3(-2.0, 0.4, 0.5)).hash(),
+		"a wound's variation is seeded by where it hit, so a replay matches (issue 3019 run 6)")
 	_check(RUPTURE.skin_mouths(target).size() == RUPTURE.MAX_HULL_POCKETS, "evicted pockets close their skin cut")
 	await _close()
 	# Safe mode cannot open the skin (Artoo on PR 3023): it keeps the visible surface lip, not a hidden floor.

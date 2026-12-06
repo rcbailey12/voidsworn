@@ -53,8 +53,9 @@ static func _fit_pocket(target, fx, look: Dictionary, local: Vector3, n: Vector3
 	var y := n.cross(x)
 	# Issue 3019: one mouth shape for the bowl and for the hull skin it is cut through.
 	var seed_v := fposmod(local.dot(Vector3(1.73, 3.11, 2.37)), TAU)
-	var mouth := Vector4(size * RUPTURE.MOUTH_SHARE, seed_v, seed_v * 1.7 + 0.9, seed_v * 2.3 + 2.1)
-	var seat := {"hull": target.hull, "frame": Transform3D(Basis(x, y, n), local), "mouth": mouth}
+	var variant := wound_variant(local)
+	var mouth := Vector4(size * RUPTURE.MOUTH_SHARE * float(variant.size), seed_v, seed_v * 1.7 + 0.9, seed_v * 2.3 + 2.1)
+	var seat := {"hull": target.hull, "frame": Transform3D(Basis(x, y, n), local), "mouth": mouth, "variant": variant}
 	var wound := RUPTURE.draw(fx, "heavy_wound", "wound_lip", look, frame * (local + n * size * 0.008),
 		frame.basis * x, frame.basis * y, Vector2(size, size), fx.now, 1.1, Vector3.ZERO, null,
 		Vector2(0, 9), true, seat)
@@ -62,12 +63,30 @@ static func _fit_pocket(target, fx, look: Dictionary, local: Vector3, n: Vector3
 		# Issue 3019 run 4: the cut floor sits a bowl depth below the deepest skin inside the mouth, not a bowl depth
 		# below the hit plane. Where B16_23's flank curves away, the skin under the old floor (0.63 R) was left over the
 		# bowl as a straight glossy bar and a tan tab across the top of the wound (Neon look r3).
-		var floor_depth := mouth.x * RUPTURE.BOWL_DEPTH * 1.15 + float(seat.get("skin_drop", 0.0))
+		var floor_depth := mouth.x * RUPTURE.BOWL_DEPTH * float(variant.depth) * 1.15 + float(seat.get("skin_drop", 0.0))
 		wound.set_meta("skin_mouth", [Vector4(local.x, local.y, local.z, mouth.x),
 			Vector4(n.x, n.y, n.z, floor_depth), Vector4(x.x, x.y, x.z, 0.0),
 			Vector4(0.0, mouth.y, mouth.z, mouth.w)])
 	RUPTURE.follow_hull(fx, wound, pose)
 	return wound
+
+
+# Issue 3019 run 6: no two heavy wounds alike (Ryan Dec 6). Seeded by the hit's place on the hull, so a replay matches:
+# the mouth's size, the bowl's depth, how far the torn lip curls, the muscle bundles, the sacs and the torn sinew strands.
+# The outline keeps run 5's shape (Ryan: "the wound shape is right"); its lobes already turn with the hit's phases.
+static func wound_variant(local: Vector3) -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector3i(roundi(local.x * 97.0), roundi(local.y * 97.0), roundi(local.z * 97.0)))
+	var strands := []
+	var intact := rng.randi_range(1, 3)
+	var torn := rng.randi_range(0, 2)
+	var turn := rng.randf() * TAU
+	for k in intact + torn:
+		var snapped := k >= intact
+		strands.append([turn + k * TAU / (intact + torn) + rng.randf_range(-0.4, 0.4), rng.randf_range(-0.7, 0.7),
+			rng.randf_range(0.10, 0.32), rng.randf_range(0.026, 0.048), snapped, rng.randf()])
+	return {"size": rng.randf_range(0.90, 1.10), "depth": rng.randf_range(0.80, 1.30), "curl": rng.randf_range(0.55, 1.6),
+		"fibres": rng.randi_range(12, 20), "sacs": rng.randi_range(2, 5), "strands": strands}
 
 
 static func _swap(code: String, old: String, new: String, what: String) -> String:

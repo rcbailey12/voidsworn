@@ -111,6 +111,10 @@ func _run():
 	var hit := {"lp": Vector3(0, 0, zc), "ln": Vector3.BACK, "p": Vector3(0, 0, zc), "n": Vector3.BACK}
 	var t0: float = fx.now + 0.01
 	WEAP._rupture_hit(fx, target, hit, t0, (Vector3.FORWARD + Vector3.LEFT * 0.3).normalized(), 1.0, "spine", look, WW.Severity.HEAVY, 20.0)
+	if mode == "multi":
+		await _multi(fx, target, look, cam, t0, zc)
+		quit()
+		return
 	var marks := [[0.16, "1_peak"], [0.45, "2_mid"], [1.2, "3_settle"], [2.5, "4_late"]]
 	for m in marks:
 		while fx.now < t0 + float(m[0]):
@@ -147,3 +151,32 @@ func _run():
 				await _shot("9_burst_close")
 				cam.global_transform = keep
 	quit()
+
+
+# Issue 3019 run 6: three heavy hits on one hull (the brief's "no two wounds alike"), then the hull from afar and a close
+# crop into each wound, settled. Same stand-in hull as above.
+func _multi(fx, target, look: Dictionary, cam: Camera3D, t0: float, zc: float) -> void:
+	var spots := [Vector3(0, 0, zc), Vector3(-5.6, 1.1, sqrt(zc * zc - 1.21)), Vector3(5.2, -0.9, sqrt(zc * zc - 0.81))]
+	for k in range(1, spots.size()):
+		var p: Vector3 = spots[k]
+		var nn := Vector3(0, p.y, p.z).normalized()
+		var hit := {"lp": p, "ln": nn, "p": p, "n": nn}
+		WEAP._rupture_hit(fx, target, hit, fx.now + 0.01, (Vector3.FORWARD + Vector3.RIGHT * 0.4 * k).normalized(), 1.0,
+			"spine", look, WW.Severity.HEAVY, 20.0)
+		for _f in 20:
+			fx.step(1.0 / 60.0)
+			await process_frame
+	while fx.now < t0 + 2.6:
+		fx.step(1.0 / 60.0)
+		await process_frame
+	cam.look_at_from_position(Vector3(0.0, 6.0, 17.0 + zc), Vector3(0, 0, zc * 0.5))
+	await _shot("m0_hull")
+	for k in spots.size():
+		var p: Vector3 = spots[k]
+		var nn := Vector3(0, p.y, p.z).normalized()
+		cam.look_at_from_position(p + nn * 3.6 + Vector3(0.9, 1.4, 0.0), p)
+		await _shot("m%d_close" % (k + 1))
+	var p0: Vector3 = spots[0]
+	var p1: Vector3 = spots[1]
+	cam.look_at_from_position(p1 + Vector3(-2.4, 1.6, 1.4), p1)
+	await _shot("m4_grazing")

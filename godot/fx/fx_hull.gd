@@ -248,6 +248,84 @@ float fx_mouth_edge(int i, float x, float y, float R) {
 	float a = length(vec2(x, y)) > 0.00001 ? atan(y, x) : 0.0;
 	return length(vec2(x, y)) - R * (1.0 + 0.16 * sin(3.0 * a + s.y) + 0.09 * sin(5.0 * a + s.z) + 0.05 * sin(9.0 * a + s.w));
 }
+float fx_hash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
+// Issue 3019 run 6: the carapace round a heavy Chorus wound is broken armour, not a clean cut (Ryan Dec 6: "the armor
+// edges and cracks are there"). All of it is the hull's own skin, seeded by the hit (fx_shapes.y), so no two wounds match:
+// 1. the cut edge chips back in straight broken plate facets (the bowl's tucked rim shows the plate's thickness below);
+// 2. the shell round the lip is crazed into loose plate fragments, each leaning its own way, pushed in toward the hole;
+// 3. a few long cracks with branches run out into the intact shell, open over the rim and closing as they run out.
+// Returns the chipped edge. crack is a dark open seam, tilt a hull-frame lean of the skin normal.
+float fx_armour(int i, float x, float y, float R, float edge, inout float crack, inout vec2 tilt, out bool gone) {
+	gone = false;
+	float sd = fx_shapes[i].y;
+	float r = length(vec2(x, y));
+	float a = r > 0.00001 ? atan(y, x) : 0.0;
+	vec2 radial = r > 0.00001 ? vec2(x, y) / r : vec2(1.0, 0.0);
+	// 1. Chipped edge: straight segments between seeded corner depths, a third of them left whole.
+	float cells = 13.0 + floor(fx_hash(sd * 3.71) * 6.0);
+	float ca = (a + 3.14159265) / 6.2831853 * cells;
+	float c0 = floor(ca);
+	float h0 = fx_hash(mod(c0, cells) + sd * 6.17);
+	float h1 = fx_hash(mod(c0 + 1.0, cells) + sd * 6.17);
+	float chipped = edge - R * 0.085 * max(mix(h0, h1, fract(ca)) - 0.30, 0.0) / 0.70;
+	// 2. Crazed plate fragments out to a seeded, uneven reach past the lip.
+	float reach = R * (0.36 + 0.14 * sin(a * 3.0 + sd) + 0.09 * sin(a * 7.0 - sd * 2.1));
+	float band = 1.0 - smoothstep(reach * 0.55, reach, edge);
+	if (band > 0.0) {
+		float cs = cos(sd), sn = sin(sd);
+		vec2 g = vec2(x * cs - y * sn, x * sn + y * cs) / R * 4.6 + vec2(sd * 3.1, sd * 1.7);
+		vec2 gi = floor(g);
+		float f1 = 9.0;
+		float f2 = 9.0;
+		vec2 id = gi;
+		vec2 id2 = gi;
+		for (int oy = -1; oy <= 1; oy++) {
+			for (int ox = -1; ox <= 1; ox++) {
+				vec2 c = gi + vec2(float(ox), float(oy));
+				vec2 jit = vec2(fx_hash(dot(c, vec2(1.0, 57.0)) + sd), fx_hash(dot(c, vec2(113.0, 1.0)) + sd * 1.3));
+				float dd = length(g - c - jit);
+				if (dd < f1) { f2 = f1; id2 = id; f1 = dd; id = c; }
+				else if (dd < f2) { f2 = dd; id2 = c; }
+			}
+		}
+		float hid = fx_hash(dot(id, vec2(7.0, 157.0)) + sd * 2.3);
+		// Not every border has broken through: some fragments are still fused to their neighbour, so it never reads as a
+		// regular tile pattern. Seams open widest at the lip.
+		float open_seam = step(0.38, fx_hash(dot(id + id2, vec2(3.1, 17.7)) + dot(abs(id - id2), vec2(5.3, 9.1)) + sd));
+		float seam = (1.0 - smoothstep(0.012, 0.030 + 0.025 * (1.0 - band), f2 - f1)) * band * band * open_seam;
+		crack = max(crack, seam * 0.85);
+		// A loose fragment right at the lip is gone: a bite with straight broken sides (over the tucked rim).
+		if (hid > 0.72 && edge < R * 0.10) { gone = true; }
+		vec2 lean = vec2(fx_hash(hid * 31.0) - 0.5, fx_hash(hid * 47.0) - 0.5);
+		tilt += (lean * 0.26 - radial * (0.10 + 0.16 * hid)) * band;
+	}
+	// 3. Long cracks with a branch each, running out into the intact shell.
+	float count = 4.0 + floor(fx_hash(sd * 7.13) * 4.0);
+	float s = max(edge, 0.0);
+	for (int k = 0; k < 7; k++) {
+		if (float(k) >= count) { break; }
+		float hk = fx_hash(float(k) * 1.618 + sd * 9.7);
+		float ak = sd + (float(k) + 0.2 + 0.6 * hk) / count * 6.2831853;
+		float len = R * (0.55 + 1.05 * fx_hash(hk * 17.0 + sd));
+		if (s > len || cos(a - ak) < 0.0) { continue; }
+		float sr = s / R;
+		float wander = (0.20 * sin(sr * 4.0 + hk * 9.0) + 0.07 * sin(sr * 11.0 + hk * 3.0)) * sr / max(r / R, 0.6);
+		float w = R * (0.050 * (1.0 - s / len) + 0.007);
+		float fade = 1.0 - smoothstep(len * 0.70, len, s);
+		for (int b = 0; b < 2; b++) {
+			float bend = b == 0 ? 0.0 : (hk > 0.5 ? 1.0 : -1.0) * 0.55 * smoothstep(len * 0.35, len, s) * R / max(r, R * 0.6);
+			float lat = r * sin(a - ak - wander - bend);
+			float bw = b == 0 ? w : w * 0.6;
+			float core = (1.0 - smoothstep(bw * 0.35, bw, abs(lat))) * fade * (b == 0 ? 1.0 : step(len * 0.35, s));
+			crack = max(crack, core);
+			if (core > 0.55 && s < R * 0.10) { gone = true; }
+			// The plates on both sides break down into the crack.
+			vec2 across = vec2(-sin(ak), cos(ak));
+			tilt -= across * sign(lat) * 0.12 * (1.0 - smoothstep(bw, bw * 3.0, abs(lat))) * fade;
+		}
+	}
+	return chipped;
+}
 """
 
 # Preserve hull textures, ORM, normals and faction rim in the actual surface pass.
@@ -451,6 +529,8 @@ static func _damage_code(source: String, disable_fog := false, fixed_wreck := fa
 	var soot := """
 float fx_soot = 0.0;
 float fx_lip = 0.0;   // issue 3019 run 2: the hull's own skin at a heavy wound's torn edge
+float fx_crack = 0.0;   // issue 3019 run 6: cracks and fragment seams in the broken armour round a heavy wound
+vec3 fx_tilt = vec3(0.0);   // run 6: hull-frame lean of the broken plates round a heavy wound
 float fx_near = 0.0;
 float fx_inner_depth = 0.78;   // R416: how close this pixel is to an open mouth (the V2 back-face look stays at the wounds)
 // cull_disabled flips back-facing normals in the renderer, including mirrored exteriors.
@@ -489,6 +569,16 @@ if (fx_mirrored) { NORMAL = -NORMAL; }
 	// goes, rib sides and walls included; a wall left standing crossed the bowl and z-fought with it.
 	if (fx_v2 >= 0 && (h > R * (fx_bowl ? 1.6 : 0.45) || (!fx_bowl && dot(plane_d, plane_d) > (R * 0.6) * (R * 0.6) && abs(dot(normalize(fx_hull_n), fx_axes[i].xyz)) < 0.25))) { continue; }
 	float edge = fx_mouth_edge(i, x, y, R);
+	if (fx_bowl && h > -R * 0.5 && h < R * 0.5) {
+		// Issue 3019 run 6: broken armour round the wound (chipped plate edge, loose fragments, long cracks).
+		bool fx_gone;
+		vec2 fx_lean = vec2(0.0);
+		float fx_seam = 0.0;
+		edge = fx_armour(i, x, y, R, edge, fx_seam, fx_lean, fx_gone);
+		if (fx_gone) { discard; }
+		fx_crack = max(fx_crack, fx_seam);
+		fx_tilt += fx_tangents[i].xyz * fx_lean.x + cross(fx_axes[i].xyz, fx_tangents[i].xyz) * fx_lean.y;
+	}
 	if (edge < -R * 0.035) { discard; }
 	if (fx_bowl) { fx_lip = max(fx_lip, 1.0 - smoothstep(0.0, R * 0.16, max(edge + R * 0.035, 0.0))); }
 	fx_soot = max(fx_soot, 1.0 - smoothstep(0.0, R * 0.65, max(edge, 0.0)));
@@ -501,6 +591,15 @@ float fx_surface_tone = 1.0 - fx_soot * 0.94 * clamp(fx_v2_soot, 0.0, 1.0);
 fx_surface_tone *= 1.0 - 0.45 * fx_lip;
 // Run 3: matte, not glossy (a glossy lip caught the sun as a white bar, Neon look r2).
 ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.7), fx_lip);
+// Run 6: the broken armour round it: dark open seams, and each loose plate leaning its own way, so the shell catches the
+// light as broken fragments. The skin's own normal is bent, nothing is painted on.
+if (!fx_back_face && (fx_crack > 0.0 || dot(fx_tilt, fx_tilt) > 0.0)) {
+	fx_surface_tone *= 1.0 - 0.85 * fx_crack;
+	// A seam is a shadowed gap: no sheen in it (a rough seam spread the light and read as a pale outline).
+	SPECULAR *= 1.0 - 0.9 * fx_crack;
+	vec3 fx_lean_view = mat3(VIEW_MATRIX) * (mat3(MODEL_MATRIX) * (inverse(mat3(fx_hull_frame)) * fx_tilt));
+	NORMAL = normalize(NORMAL + fx_lean_view);
+}
 if (fx_weather > 0.0 && fx_v2 != 1) { fx_surface_tone *= 1.0 - fx_weather * (0.25 + 0.65 * burnt_hash(fx_hull_p * 1.7)); }
 ALBEDO *= fx_surface_tone;
 EMISSION *= (1.0 - fx_soot) * clamp(fx_power, 0.0, 1.0) * fx_flick;
