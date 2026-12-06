@@ -17,6 +17,7 @@ extends RefCounted
 #     carries ragged heat tongues that shrink back to the edge over about two seconds.
 
 const RUPTURE := preload("res://fx/layers/rupture.gd")
+const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 
 static var _patched := {}   # not GPU: patched shader text by source hash
 
@@ -62,7 +63,11 @@ static func _fit_pocket(target, fx, look: Dictionary, local: Vector3, n: Vector3
 	var variant := wound_variant(local, hit_id)
 	var mouth := Vector4(size * RUPTURE.MOUTH_SHARE * float(variant.size), seed_v, seed_v * 1.7 + 0.9, seed_v * 2.3 + 2.1)
 	var seat := {"hull": target.hull, "frame": Transform3D(Basis(x, y, n), local), "mouth": mouth, "variant": variant}
-	var wound := RUPTURE.draw(fx, "heavy_wound", "wound_lip", look, frame * (local + n * size * 0.008),
+	# Run 7: the pried shards wear the hull's own paint from the plate under the hit.
+	seat["paint"] = FRAGMENTS.source(target, frame * local, (frame.basis * n).normalized(), true, frame)
+	# Run 7: the mesh is built on the skin's own height (the plate edge stands on the cut outline), so the node sits exactly
+	# on the contact, not lifted off it.
+	var wound := RUPTURE.draw(fx, "heavy_wound", "wound_lip", look, frame * local,
 		frame.basis * x, frame.basis * y, Vector2(size, size), fx.now, 1.1, Vector3.ZERO, null,
 		Vector2(0, 9), true, seat)
 	if wound != null:
@@ -71,8 +76,8 @@ static func _fit_pocket(target, fx, look: Dictionary, local: Vector3, n: Vector3
 		# bowl as a straight glossy bar and a tan tab across the top of the wound (Neon look r3).
 		var floor_depth := mouth.x * RUPTURE.BOWL_DEPTH * float(variant.depth) * 1.15 + float(seat.get("skin_drop", 0.0))
 		wound.set_meta("skin_mouth", [Vector4(local.x, local.y, local.z, mouth.x),
-			Vector4(n.x, n.y, n.z, floor_depth), Vector4(x.x, x.y, x.z, 0.0),
-			Vector4(0.0, mouth.y, mouth.z, mouth.w)])
+			Vector4(n.x, n.y, n.z, floor_depth), Vector4(x.x, x.y, x.z, float(seat.get("tan_w", 0.0))),
+			Vector4(0.0, mouth.y, mouth.z, mouth.w), seat.get("tears", Vector4.ZERO)])
 	RUPTURE.follow_hull(fx, wound, pose)
 	return wound
 
@@ -90,9 +95,16 @@ static func wound_variant(local: Vector3, hit_id := 0) -> Dictionary:
 	for k in intact + torn:
 		var snapped := k >= intact
 		strands.append([turn + k * TAU / (intact + torn) + rng.randf_range(-0.4, 0.4), rng.randf_range(-0.7, 0.7),
-			rng.randf_range(0.10, 0.32), rng.randf_range(0.026, 0.048), snapped, rng.randf()])
-	return {"size": rng.randf_range(0.90, 1.10), "depth": rng.randf_range(0.80, 1.30), "curl": rng.randf_range(0.55, 1.6),
+			rng.randf_range(0.10, 0.32), rng.randf_range(0.016, 0.055), snapped, rng.randf()])
+	var out := {"size": rng.randf_range(0.90, 1.10), "depth": rng.randf_range(0.80, 1.30), "curl": rng.randf_range(0.55, 1.6),
 		"fibres": rng.randi_range(12, 20), "sacs": rng.randi_range(2, 5), "strands": strands}
+	# Issue 3019 run 7: the broken shell (wound_mesh.gd, fx_hull fx_armour): how many plates its outline broke into, how
+	# many cracks run out, the plate's thickness and how many shards are pried up or sunk.
+	out["cells"] = rng.randi_range(13, 18)
+	out["cracks"] = rng.randi_range(4, 6)
+	out["plate"] = rng.randf_range(0.85, 1.20)
+	out["shards"] = rng.randi_range(2, 4)
+	return out
 
 
 static func _swap(code: String, old: String, new: String, what: String) -> String:

@@ -797,7 +797,8 @@ func _moment_volley(row: Dictionary, faction: String) -> Dictionary:
 	var old_casing := WEAP._old_casing
 	if row.has("fallback_casing"):
 		WEAP._old_casing = bool(row["fallback_casing"])
-	var hits := _hits(n - pd, str(row.get("on", "hull")) == "shield", bool(row.get("crit", false)))
+	var hits := _hits(n - pd, str(row.get("on", "hull")) == "shield", bool(row.get("crit", false)),
+		bool(row.get("crit_all", false)), row.get("sections", []))
 	if row.has("armor_fraction"):
 		for hit in hits:
 			hit["armorFraction"] = float(row["armor_fraction"])
@@ -840,11 +841,14 @@ func _frame_moment_volley(row: Dictionary, res: Dictionary, anchors: Dictionary,
 	return true
 
 
-func _hits(n: int, shield: bool, crit: bool) -> Array:
+# Issue 3019 run 7: "crit_all" makes every shot of a crit row a heavy hit (run 6's rows left shots 2 and 3 as plain
+# impacts), and "sections" spreads them over the hull so each lands in its own place.
+func _hits(n: int, shield: bool, crit: bool, crit_all := false, sections: Array = []) -> Array:
 	var h := []
-	var secs := ["mid", "prow", "mid", "eng"]
+	var secs: Array = sections if not sections.is_empty() else ["mid", "prow", "mid", "eng"]
 	for i in n:
-		h.append({"shield": 8 if shield else 0, "hull": 0 if shield else 9, "section": secs[i % 4], "crit": crit and i == 0})
+		h.append({"shield": 8 if shield else 0, "hull": 0 if shield else 9, "section": secs[i % secs.size()],
+			"crit": crit and (i == 0 or crit_all)})
 	return h
 
 

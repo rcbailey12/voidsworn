@@ -17,11 +17,8 @@ const MAX_HULL_POCKETS := 4
 # Issue 3019: the heavy wound's mouth radius as a share of its grid side, and the bowl and rim as shares of that radius.
 const MOUTH_SHARE := 0.28
 const BOWL_DEPTH := 0.55
-# Issue 3019 run 2: the bowl's top wall stands this far below the skin (a share of the radius), and the bowl's rim is
-# tucked under the intact skin at this share of the bowl depth, out to RIM_OUT radii, so no bowl face lies on the skin.
-const RIM_HEIGHT := 0.02
-const TUCK := 0.30
-const RIM_OUT := 1.18
+# Issue 3019 run 7: the bowl, the broken shell and the torn sinew are one mesh built on the hull (wound_mesh.gd).
+const WOUND := preload("res://fx/layers/wound_mesh.gd")
 
 # The same flesh ramp on the wound, flying tissue and split faces. Pigments are linear.
 const TISSUE := """
@@ -191,97 +188,40 @@ uniform vec3 scute;
 uniform float patch_seed;
 
 #ifdef GASH
-// Issue 3019: the heavy wound is a bowl cut into the carapace, not a lump laid on it. The hull's own damage
-// shader discards its skin inside the same mouth (fx_hull fx_mouth_edge, shape 0, the same radius and phases),
-// so the ship's own skin is the lip and this grid is the floor and torn rim below and around it.
+// Issue 3019: the heavy wound is cut into the carapace, not a lump laid on it. Run 7: it is one mesh built on the hull
+// (wound_mesh.gd): the stepped layers of the bowl, the broken shell with its thickness, pried shards and crack grooves,
+// and the torn sinew. The hull's own skin shader cuts the same broken outline and cracks (fx_hull fx_armour).
+// COLOR: r coverage (the tucked skirt only where the skin was found), g what the vertex is (0 bowl, 0.25 the shell's
+// broken cross-section, 0.45 a shard's painted top, 1 sinew), b depth share (or the shell's lamina), a a seed.
 uniform vec4 mouth_shape = vec4(1.0, 0.0, 0.0, 0.0);   // mouth radius in local units, then the hull's three phases
 uniform float bowl_depth = 0.4;
-uniform float rim_height = 0.01;   // how far the torn wall's top stands below the skin
-uniform float tuck_share = 0.3;    // the rim's depth under the intact skin, as a share of bowl_depth
-uniform float rim_out = 1.18;      // the tucked rim's outer edge in mouth radii
 uniform vec4 rupture_depth_plane;
 uniform vec3 pocket_ichor;
 // Issue 3019 run 6: each heavy wound is its own (Ryan Dec 6: "more variation or detail"). Seeded per hit in scorch.gd.
-uniform float lip_curl = 1.0;      // how far the torn plates of the wall stand up and lobe
-uniform float fibre_count = 16.0;  // muscle bundles round the wall
-uniform float sac_count = 3.0;     // sac pockets in the floor
+uniform float lip_curl = 1.0;
 uniform vec3 wound_muscle;         // the fibrous muscle layer under the shell (the kit's tendon role)
-varying vec3 pocket_p;
-varying float pocket_r;
+// Run 7: a pried shard's top is the hull's own paint, taken from the plate the hit landed on (fx_fragments source).
+uniform bool painted = false;
+uniform sampler2D hull_paint : source_color, hint_default_white, filter_linear_mipmap;
+uniform vec3 paint_tint = vec3(1.0);
+uniform vec2 paint_uv;
+uniform vec2 paint_u;
+uniform vec2 paint_v;
+varying vec4 wound_layers;         // bowl: fibre, muscle, membrane weights and the bundle crest; sinew: slack, along
 varying float pocket_depth;
-varying float pocket_strand;       // 1 on a torn sinew strand across the opening
-varying float strand_u;
-float mouth_radius(vec2 q) {
-	float a = length(q) > 0.00001 ? atan(q.y, q.x) : 0.0;
-	return mouth_shape.x * (1.0 + 0.16 * sin(3.0 * a + mouth_shape.y) + 0.09 * sin(5.0 * a + mouth_shape.z)
-		+ 0.05 * sin(9.0 * a + mouth_shape.w));
-}
-// Broken scute plates round the rim: smooth lobes in angle, never a sawtooth crease.
-float rim_tooth(vec2 q) {
-	float a = length(q) > 0.00001 ? atan(q.y, q.x) : 0.0;
-	return 0.5 + (0.36 * sin(7.0 * a + patch_seed) + 0.10 * sin(13.0 * a - 1.7 * patch_seed)) * min(lip_curl, 1.35);
-}
-// Run 6: small sac pockets swelling from the floor, placed and sized by the hit's seed.
-float sacs(vec2 u) {
-	float s = 0.0;
-	for (int k = 0; k < 5; k++) {
-		if (float(k) >= sac_count) { break; }
-		float h = fract(sin(float(k) * 7.31 + patch_seed * 3.7) * 43758.5453);
-		float a = patch_seed * 1.7 + float(k) * 2.39996 + h;
-		vec2 c = vec2(cos(a), sin(a)) * mix(0.26, 0.60, fract(h * 13.1));
-		float rad = mix(0.07, 0.13, fract(h * 29.7));
-		vec2 d = u - c;
-		s = max(s, exp(-dot(d, d) / (rad * rad)));
-	}
-	return s;
-}
-// Run 6: muscle bundles running down the wall from the shell to the floor membrane.
-float bundles(vec2 u) {
-	float a = atan(u.y, u.x);
-	float rr = length(u);
-	return sin(a * fibre_count + 2.2 * sin(rr * 6.0 + patch_seed) + patch_seed);
-}
-// Issue 3019 run 2: depth under the skin. A rounded floor rises to the torn wall, whose top stands just below the
-// skin inside the mouth (the hull cuts its skin there); past the mouth the bowl tucks under the intact skin, never on it.
-// The hull's own skin, darkened at its edge, is the lip: nothing is drawn over intact plating.
-float wound_height(vec2 q) {
-	float rr = length(q) / max(mouth_radius(q), 0.0001);
-	float base = -bowl_depth * mix(1.0, tuck_share, smoothstep(0.18, 0.86, rr));
-	float wall = smoothstep(0.76, 0.89, rr) * (1.0 - smoothstep(0.93, 1.0, rr));
-	// Run 6: fibrous muscle bundles ridge the slope and sacs swell from the floor, all well under the skin.
-	vec2 u = q / max(mouth_shape.x, 0.0001);
-	float slope_band = smoothstep(0.30, 0.48, rr) * (1.0 - smoothstep(0.70, 0.80, rr));
-	base += bowl_depth * (0.045 * bundles(u) * slope_band + 0.12 * sacs(u) * (1.0 - smoothstep(0.55, 0.75, rr)));
-	return mix(base, -rim_height * mix(0.6, 1.6, rim_tooth(q)), wall);
-}
+varying float wound_kind;
 """ + INTERIOR_TISSUE + """
 #endif
 
 void vertex() {
 	float age = clamp(scene_t - born, 0.0, lifetime);
 #ifdef GASH
-	// The grid is centred on the contact; local XY is the hull mouth's own tangent frame.
-	vec2 q = VERTEX.xy;
-	pocket_strand = COLOR.g;
-	strand_u = UV.x;
-	if (COLOR.g > 0.5) {
-		// Run 6: a torn sinew strand is already placed under the skin (rupture.gd _strands). It hangs and sways a little;
-		// COLOR.b is how free this point is, COLOR.a its phase.
-		VERTEX.z -= COLOR.b * mouth_shape.x * 0.025 * (1.0 + sin(scene_t * 2.1 + COLOR.a * 6.2831853));
-		pocket_r = length(q) / max(mouth_radius(q), 0.0001);
-		pocket_depth = 0.5;
-		pocket_p = vec3(q / max(mouth_shape.x, 0.0001), -0.5);
-	} else {
-		float e = mouth_shape.x * 0.05;
-		float h = wound_height(q);
-		vec2 slope = vec2(wound_height(q + vec2(e, 0.0)) - wound_height(q - vec2(e, 0.0)),
-			wound_height(q + vec2(0.0, e)) - wound_height(q - vec2(0.0, e))) / (2.0 * e);
-		VERTEX.z += h;
-		// Smooth normals: the fitted skin normal tilted by the wound's own slope.
-		NORMAL = normalize(NORMAL + vec3(-slope, 0.0));
-		pocket_r = length(q) / max(mouth_radius(q), 0.0001);
-		pocket_depth = clamp(-h / max(bowl_depth, 0.0001), 0.0, 1.0);
-		pocket_p = vec3(q / max(mouth_shape.x, 0.0001), -pocket_depth);
+	// Issue 3019 run 7: the mesh is built in place (wound_mesh.gd): nothing is pushed here but the sinew's slow sway.
+	wound_layers = CUSTOM0;
+	wound_kind = COLOR.g;
+	pocket_depth = COLOR.b;
+	if (COLOR.g > 0.75) {
+		VERTEX.z -= CUSTOM0.x * mouth_shape.x * 0.018 * (1.0 + sin(scene_t * 2.1 + COLOR.a * 6.2831853));
 	}
 #endif
 #ifndef LIP
@@ -368,10 +308,9 @@ void fragment() {
 	float alpha = body.a;
 	float tone = sqrt(dot(body.rgb, vec3(0.2126, 0.7152, 0.0722)));
 #ifdef GASH
-	// The tucked rim ends under the intact skin; outside it nothing of the wound is drawn.
-	if (pocket_r > rim_out || COLOR.r < 0.48) { discard; }
+	// The tucked skirt is drawn only where the skin was found over it; nothing of the wound lies on intact plating.
+	if (COLOR.r < 0.48) { discard; }
 	alpha = 1.0;
-	edge = smoothstep(0.55, 0.97, pocket_r);
 #elif defined(LIP)
 	edge = mix(0.36, 0.92, clamp(length((UV - 0.5) * vec2(1.0, 1.35)) * 2.0, 0.0, 1.0));
 #else
@@ -386,68 +325,77 @@ void fragment() {
 	ROUGHNESS = mix(ROUGHNESS + 0.15, 0.25, wet);
 	SPECULAR = mix(0.19, specular_level, wet);
 #ifdef GASH
+	// Issue 3019 run 7: a real wound, as the body is built (Ryan Dec 6: "the inside looks like an actual wound"). The
+	// layers are steps in the mesh; here each takes its own tissue: the shell's broken horn, a dull dry fibrous under-layer,
+	// red-brown muscle whose bundle crests catch a wet sheen, and a wet inner membrane with darker veins and umber sacs.
+	// The bake's wet fibre adds only fine grain. No white bone, no bright ichor; nothing is lighter than the hull's shadows.
 	float depth = pocket_depth;
-	// The baked lip atlas carries the wet fibre; the code waves only break it up, so no regular stripes.
-	grain = clamp(0.30 + tone * 0.62 + broad * 0.06, 0.0, 1.0);
-	wet = smoothstep(0.38, 0.83, grain);
-	vec3 strata = tissue_structure(pocket_p * vec3(1.1, 1.1, 0.7) + vec3(patch_seed));
-	float folds = mix(grain, strata.x, 0.40);
-	// Issue 3019 run 6: a real wound, layered as the body is built (Ryan Dec 6: "the inside looks like an actual wound"):
-	// the broken shell, a thin fibrous under-layer, red-brown muscle bundles down the wall, and a wet inner membrane on the
-	// floor with veins that pulse and small sac pockets. The layer boundaries wander round the wound, never rings.
-	vec2 u = pocket_p.xy;
-	float ang = atan(u.y, u.x + 0.00001);
-	float rw = pocket_r + 0.05 * sin(ang * 4.0 + patch_seed) + 0.035 * sin(ang * 9.0 - patch_seed * 1.3) + 0.04 * broad;
-	float shell = smoothstep(0.80, 0.86, rw);
-	float dermis = smoothstep(0.71, 0.77, rw) * (1.0 - shell);
-	float muscle = smoothstep(0.36, 0.46, rw) * (1.0 - smoothstep(0.71, 0.77, rw));
+	float damp = mix(1.0, 0.64, smoothstep(0.27, 1.0, t));
+	float g = clamp(0.32 + tone * 0.56 + broad * 0.05, 0.0, 1.0);
 	float pulse = 0.5 + 0.5 * sin(scene_t * 4.4 + patch_seed * 3.0);
 	pulse *= pulse;
-	// Inner membrane: dark wet tissue, raised veins that swell with the pulse, sac pockets with darker rims.
-	float membrane = edge * (0.46 + 0.32 * strata.z);
-	float pool = (1.0 - smoothstep(0.35, 0.85, pocket_r)) * strata.z * (1.0 - strata.x) * 0.55;
-	float catchlight = smoothstep(0.31, 0.85, folds + membrane * 0.22);
-	vec3 floor_tissue = tissue_albedo(pigment, tissue_edge, membrane * (1.0 - depth * 0.6), folds);
-	float vein = strata.y * (1.0 - muscle * 0.7) * (1.0 - shell);
-	floor_tissue = mix(floor_tissue, wound_muscle * mix(0.95, 1.30, pulse), vein * 0.85);
-	float sac = sacs(u) * (1.0 - smoothstep(0.55, 0.75, pocket_r));
-	float sac_rim = smoothstep(0.18, 0.34, sac) * (1.0 - smoothstep(0.40, 0.60, sac));
-	floor_tissue = mix(floor_tissue, mix(pigment, pocket_ichor, 0.35) * mix(1.0, 1.25, pulse), smoothstep(0.45, 0.70, sac));
-	floor_tissue *= 1.0 - 0.45 * sac_rim;
-	floor_tissue = mix(floor_tissue * (1.0 - 0.10 * strata.y), pocket_ichor * 0.55, pool);
-	// Muscle: bundles down the wall, each striated by fine fibres; the crests catch a wet sheen.
-	float bundle = 0.5 + 0.5 * bundles(u);
-	float fibres = 0.5 + 0.5 * sin(ang * fibre_count * 5.0 + 3.0 * sin(pocket_r * 9.0 + patch_seed) + broad * 1.5
-		+ 2.5 * strata.x);
-	fibres = mix(0.5, fibres, 0.55 + 0.45 * grain);
-	vec3 muscle_col = wound_muscle * mix(0.50, 1.12, fibres) * mix(0.62, 1.05, bundle);
-	// Under-layer: a thin dry fibrous band between the shell and the muscle (dull brown, never white).
-	vec3 dermis_col = tissue_edge * mix(0.62, 0.95, fibres) * 0.85;
-	AO = tissue_occlusion(depth, folds);
-	AO_LIGHT_AFFECT = 0.65;
-	// The torn wall and the tucked rim are the carapace's broken edge: laminated horn, layered through its depth.
-	float lamina = 0.5 + 0.5 * sin(pocket_depth * 34.0 + broad * 1.3 + 2.0 * sin(atan(pocket_p.y, pocket_p.x) * 5.0 + patch_seed));
-	float scute_grain = mix(0.55, 0.95, grain) * mix(0.80, 1.05, rim_tooth(pocket_p.xy)) * mix(0.62, 1.08, lamina);
-	vec3 inner = mix(floor_tissue, muscle_col, muscle);
-	inner = mix(inner, dermis_col, dermis);
-	ALBEDO = mix(inner * mix(0.16, 0.85, AO) * mix(1.0, 0.62, depth), scute * scute_grain, shell);
-	float damp = mix(1.0, 0.64, smoothstep(0.27, 1.0, t));
-	float wet_floor = max(max(membrane * catchlight, pool), max(vein * 0.6, smoothstep(0.45, 0.8, sac))) * (1.0 - muscle) * damp;
-	float wet_muscle = smoothstep(0.55, 0.95, bundle) * muscle * damp;
-	ROUGHNESS = mix(mix(mix(0.70, 0.22, wet_floor), 0.36, wet_muscle), mix(0.50, 0.40, wet * damp), shell);
-	ROUGHNESS = mix(ROUGHNESS, 0.82, dermis);
-	SPECULAR = mix(mix(mix(0.10, 0.48, wet_floor), 0.34, wet_muscle), 0.24, shell);
-	NORMAL_MAP_DEPTH = 0.35 * body.a;
-	if (pocket_strand > 0.5) {
-		// A torn sinew strand: long fibres along it, wet and a little lighter than the muscle it tore from.
-		// Fibres run along the strand (round its ring), knotted a little along its length.
-		float run = 0.5 + 0.5 * sin(UV.y * 6.2831853 * 3.0 + 1.6 * sin(strand_u * 17.0 + patch_seed));
-		ALBEDO = mix(tissue_edge, wound_muscle, 0.6) * mix(0.42, 0.78, run);
-		ROUGHNESS = mix(0.55, 0.36, run * damp);
-		SPECULAR = 0.26;
-		NORMAL_MAP_DEPTH = 0.0;
-		AO = 1.0;
+	float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	vec3 col;
+	float rough;
+	float spec;
+	float occl = 1.0;
+	if (wound_kind > 0.75) {
+		// Torn sinew: wet, darker as it hangs deeper, long fibres twisting round it.
+		float run = 0.5 + 0.5 * sin(UV2.y * 6.2831853 * 3.0 + UV2.x * 23.0 + COLOR.a * 9.0);
+		col = mix(wound_muscle, tissue_edge, 0.25) * mix(0.55, 0.92, run) * mix(1.0, 0.55, depth);
+		rough = mix(0.36, 0.24, run * damp);
+		spec = 0.42 * damp;
+		occl = mix(1.0, 0.55, depth);
+	} else if (wound_kind > 0.38) {
+		// A pried shard's top: the hull's own paint, a little darker where it broke loose.
+		col = painted ? texture(hull_paint, paint_uv + UV2.x * mouth_shape.x * paint_u + UV2.y * mouth_shape.x * paint_v).rgb
+			* paint_tint * 0.78 : scute * mix(0.75, 1.1, g);
+		rough = 0.58;
+		spec = 0.30;
+	} else if (wound_kind > 0.15) {
+		// The shell's broken cross-section: laminated horn, its outer finish a thin dark line on top, the laminae in
+		// bands through the plate's depth, wandering per broken plate.
+		float lam = depth;
+		float band = 0.5 + 0.5 * sin(lam * 17.0 + COLOR.a * 6.0 + 1.4 * sin(UV2.x * 21.0 + UV2.y * 15.0));
+		vec3 horn = mix(scute * 1.25, mix(scute, tissue_edge, 0.40), band) * mix(0.8, 1.05, g);
+		col = mix(scute * 0.55, horn, smoothstep(0.06, 0.16, lam)) * mix(1.0, 0.62, smoothstep(0.75, 1.0, lam));
+		// A crack's groove is a shadowed split: its walls stay dark, darkest at the bottom.
+		col *= wound_kind > 0.28 && wound_kind < 0.33 ? mix(0.55, 0.25, lam) : 1.0;
+		rough = 0.64;
+		spec = 0.16 * smoothstep(0.08, 0.35, ndv);
+	} else {
+		float wsum = max(wound_layers.x + wound_layers.y + wound_layers.z, 0.0001);
+		float wf = wound_layers.x / wsum;
+		float wm = wound_layers.y / wsum;
+		float wb = wound_layers.z / wsum;
+		float crest = wound_layers.w;
+		float vein = smoothstep(0.30, 0.62, UV2.x);
+		float sac = UV2.y;
+		vec3 fibre_col = tissue_edge * mix(0.50, 0.80, g) * mix(0.85, 1.05, fibre * 0.5 + 0.5);
+		vec3 muscle_col = wound_muscle * mix(0.58, 1.0, crest) * mix(0.82, 1.06, g);
+		vec3 membrane_col = pigment * mix(0.85, 1.12, g);
+		membrane_col = mix(membrane_col, wound_muscle * 0.55 * mix(0.9, 1.3, pulse), vein * 0.9);
+		membrane_col = mix(membrane_col, mix(pigment, pocket_ichor, 0.55) * mix(1.0, 1.22, pulse) * (0.75 + 0.35 * sac),
+			smoothstep(0.15, 0.6, sac));
+		col = fibre_col * wf + muscle_col * wm + membrane_col * wb;
+		col *= mix(1.0, 0.58, depth);
+		occl = mix(1.0, 0.50, depth) * mix(1.0, mix(0.72, 1.0, crest), wm);
+		float wet_m = smoothstep(0.45, 0.95, crest);
+		rough = 0.82 * wf + mix(0.58, 0.36, wet_m) * wm + mix(0.22, 0.12, max(vein, sac)) * wb;
+		spec = 0.10 * wf + mix(0.16, 0.30, wet_m) * wm + 0.50 * wb;
+		rough = mix(rough + 0.18, rough, damp);
+		spec *= mix(0.7, 1.0, damp);
 	}
+	// Nothing pale inside the wound (Neon look r6: a bright bulge on B21_11), and no grazing speckle at broken edges.
+	float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+	float cap = wound_kind > 0.38 && wound_kind < 0.75 ? 0.30 : 0.13;
+	col *= lum > cap ? cap / lum : 1.0;
+	ALBEDO = col;
+	ROUGHNESS = rough;
+	SPECULAR = spec * smoothstep(0.03, 0.22, ndv);
+	AO = occl;
+	AO_LIGHT_AFFECT = 0.6;
+	NORMAL_MAP_DEPTH = wound_kind < 0.15 ? 0.22 * body.a : 0.0;
 #endif
 #ifndef GASH
 #ifdef LIP
@@ -689,258 +637,36 @@ static func draw(fx, part: String, asset: String, look: Dictionary, p: Vector3, 
 		m.set_shader_parameter("rupture_depth_plane", Vector4(0, 0, -1.0, 0.32))
 		var mouth: Vector4 = seat.get("mouth", Vector4(minf(size.x, size.y) * MOUTH_SHARE, 0.0, 0.0, 0.0))
 		m.set_shader_parameter("mouth_shape", mouth)
-		# Issue 3019 run 6: the hit's own depth, lip curl, muscle bundles and sacs (scorch.gd wound_variant).
+		# Issue 3019 run 6: the hit's own depth and lip curl (scorch.gd wound_variant); run 7 builds the rest into the mesh.
 		var variant: Dictionary = seat.get("variant", {})
 		var curl := float(variant.get("curl", 1.0))
 		m.set_shader_parameter("bowl_depth", mouth.x * BOWL_DEPTH * float(variant.get("depth", 1.0)))
-		m.set_shader_parameter("rim_height", mouth.x * RIM_HEIGHT * curl)
 		m.set_shader_parameter("lip_curl", curl)
-		m.set_shader_parameter("fibre_count", float(variant.get("fibres", 16)))
-		m.set_shader_parameter("sac_count", float(variant.get("sacs", 3)))
 		var muscle: Color = look.get("tendon", look.tissue.lerp(look.tissue_edge, 0.3) * Color(1.3, 0.8, 0.8))
 		m.set_shader_parameter("wound_muscle", Vector3(muscle.r, muscle.g, muscle.b))
-		m.set_shader_parameter("tuck_share", TUCK)
-		m.set_shader_parameter("rim_out", RIM_OUT)
-		# Fine enough for a smooth bowl wall and rim; the skin seat is one native ray per vertex.
-		mesh.subdivide_width = 47
-		mesh.subdivide_depth = 47
+		# Run 7: the pried shards wear the hull's own paint from the plate the hit landed on.
+		var paint: Dictionary = seat.get("paint", {})
+		var maps: Array = paint.get("maps", [])
+		if not maps.is_empty() and maps[0] is Texture2D:
+			var tint: Color = paint.get("tint", Color.WHITE)
+			m.set_shader_parameter("painted", true)
+			m.set_shader_parameter("hull_paint", maps[0])
+			m.set_shader_parameter("paint_tint", Vector3(tint.r, tint.g, tint.b))
+			m.set_shader_parameter("paint_uv", paint.get("uv", Vector2.ZERO))
+			m.set_shader_parameter("paint_u", paint.get("u", Vector2.ZERO))
+			m.set_shader_parameter("paint_v", paint.get("v", Vector2.ZERO))
 	# The moving bakes start at the left edge. The lip is centred on the wound contact.
 	mesh.center_offset.x = 0.0 if centered else size.x * (0.44 if asset == "ichor_jet" else 0.40)
 	if gash:
 		seat["bowl_depth"] = float(m.get_shader_parameter("bowl_depth"))
-	var surface: Mesh = _seat_pocket(mesh, seat) if gash else mesh
+	var surface: Mesh = WOUND.build(seat, size.x) if gash else mesh
 	var node := _spawn(fx, part, asset, surface, m, p, axis, up, at, life, velocity, parent)
 	if asset != "wound_lip":
 		node.extra_cull_margin += size.y * 0.5
 	elif gash:
 		node.extra_cull_margin += size.y * 0.30
+		node.set_meta("wound_side", size.x)
 	return node
-
-
-# The hull's round mouth (fx_hull fx_mouth_edge shape 0): radius and three phases.
-static func mouth_radius(mouth: Vector4, q: Vector2) -> float:
-	var a := atan2(q.y, q.x) if q.length_squared() > 1e-10 else 0.0
-	return mouth.x * (1.0 + 0.16 * sin(3.0 * a + mouth.y) + 0.09 * sin(5.0 * a + mouth.z) + 0.05 * sin(9.0 * a + mouth.w))
-
-
-static func _seat_pocket(grid: QuadMesh, seat: Dictionary) -> ArrayMesh:
-	# Fit to the strike-side plating, not an infinite tangent plane. A distant return or an
-	# opposing face is not this scute. Unseated edges die out before they can hang over a gap.
-	var arrays := grid.get_mesh_arrays()
-	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
-	var coverage := PackedColorArray()
-	coverage.resize(verts.size())
-	var reach := grid.size.x * 0.38
-	var hull = seat.hull
-	var frame: Transform3D = seat.frame
-	var n := frame.basis.z
-	var to_local := frame.basis.inverse()
-	var mouth: Vector4 = seat.get("mouth", Vector4(minf(grid.size.x, grid.size.y) * MOUTH_SHARE, 0.0, 0.0, 0.0))
-	var side := grid.subdivide_width + 2
-	var rows := grid.subdivide_depth + 2
-	var dense := side * rows == verts.size()
-	# Issue 3019 run 2: hull rays on every second vertex, and only inside the wound's reach (about 260 on the 49 x 49
-	# grid, fewer than the 289 of run 1). Run 1 lifted the bowl onto the skin where rib sides missed a ray or the skin dipped
-	# between samples, which z-fought and broke the rim. Now a missed sample takes its lowest seated neighbour, and every
-	# sample takes the lowest skin round it, so the bowl only ever sits below the skin it is cut through.
-	var step := 2 if dense else 1
-	var cols := (side - 2) / step + 2 if dense else verts.size()
-	var lines := (rows - 2) / step + 2 if dense else 1
-	var sample := func(sx: int, sy: int) -> int: return mini(sy * step, rows - 1) * side + mini(sx * step, side - 1)
-	# Issue 3019 run 4: how far the skin inside the mouth falls away below the hit plane (a curved flank or a step).
-	# The bowl seats under that skin, so the skin cut must reach down past it (scorch.gd _fit_pocket reads it).
-	var drop := 0.0
-	var hs := PackedFloat32Array()
-	var ns := PackedVector3Array()
-	var on := PackedByteArray()
-	hs.resize(cols * lines)
-	ns.resize(cols * lines)
-	on.resize(cols * lines)
-	for k in cols * lines:
-		var i: int = sample.call(k % cols, k / cols) if dense else k
-		ns[k] = Vector3.BACK
-		var q := Vector2(verts[i].x, verts[i].y)
-		if q.length() > (RIM_OUT + 0.3) * mouth_radius(mouth, q):
-			continue
-		var at := frame * verts[i]
-		var hit: Dictionary = hull.ray(at + n * reach, -n)
-		if hit.is_empty():
-			continue
-		var offset := n.dot((hit.p as Vector3) - at)
-		if absf(offset) < reach and n.dot(hit.n) > 0.12:
-			hs[k] = offset
-			ns[k] = (to_local * (hit.n as Vector3)).normalized()
-			on[k] = 1
-			if q.length() <= 1.2 * mouth_radius(mouth, q):
-				drop = maxf(drop, -offset)
-	var near := func(k: int) -> Array:
-		var out := []
-		var cx := k % cols
-		var cy := k / cols
-		for dy in [-1, 0, 1]:
-			for dx in [-1, 0, 1]:
-				var x: int = cx + dx
-				var y: int = cy + dy
-				if x >= 0 and y >= 0 and x < cols and y < lines:
-					out.append(y * cols + x)
-		return out
-	if dense:
-		for _pass in 3:
-			var filled := on.duplicate()
-			for k in cols * lines:
-				if on[k] == 1:
-					continue
-				var low := INF
-				var nn := Vector3.ZERO
-				for j: int in near.call(k):
-					if on[j] == 1:
-						low = minf(low, hs[j])
-						nn += ns[j]
-				if low < INF:
-					hs[k] = low
-					ns[k] = nn.normalized()
-					filled[k] = 1
-			on = filled
-		var lowest := hs.duplicate()
-		for k in cols * lines:
-			for j: int in near.call(k):
-				if on[j] == 1:
-					lowest[k] = minf(lowest[k], hs[j])
-		hs = lowest
-	for i in verts.size():
-		var hh := 0.0
-		var nn := Vector3.ZERO
-		var oo := 0.0
-		if not dense:
-			hh = hs[i]
-			nn = ns[i]
-			oo = float(on[i])
-		else:
-			var x := i % side
-			var y := i / side
-			var x0 := mini(x / step, cols - 1)
-			var y0 := mini(y / step, lines - 1)
-			var x1 := mini(x0 + 1, cols - 1)
-			var y1 := mini(y0 + 1, lines - 1)
-			var px0 := mini(x0 * step, side - 1)
-			var py0 := mini(y0 * step, rows - 1)
-			var fx_ := float(x - px0) / maxf(float(mini(x1 * step, side - 1) - px0), 1.0)
-			var fy := float(y - py0) / maxf(float(mini(y1 * step, rows - 1) - py0), 1.0)
-			var c := [y0 * cols + x0, y0 * cols + x1, y1 * cols + x0, y1 * cols + x1]
-			var wts := [(1.0 - fx_) * (1.0 - fy), fx_ * (1.0 - fy), (1.0 - fx_) * fy, fx_ * fy]
-			for k in 4:
-				hh += hs[c[k]] * wts[k]
-				nn += ns[c[k]] * wts[k]
-				oo += float(on[c[k]]) * wts[k]
-		verts[i].z = hh
-		normals[i] = nn.normalized() if not nn.is_zero_approx() else Vector3.BACK
-		var on_skin := oo >= 0.5 or verts[i].length_squared() < 1e-8
-		coverage[i] = Color(1.0 if on_skin else 0.0, 0.0, 0.0)
-	# Issue 3019: the hull's collision faces are flat. Blur their normals over the grid so the
-	# wound shades smoothly instead of repeating the facets of the analysis mesh.
-	if side * rows == verts.size():
-		for _pass in 2:
-			var soft := normals.duplicate()
-			for i in verts.size():
-				var x := i % side
-				var y := i / side
-				var sum := Vector3.ZERO
-				for j in [i, i - 1 if x > 0 else i, i + 1 if x < side - 1 else i,
-						i - side if y > 0 else i, i + side if i + side < verts.size() else i]:
-					sum += normals[j]
-				soft[i] = sum.normalized()
-			normals = soft
-	seat["skin_drop"] = drop
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_COLOR] = coverage
-	var fitted := ArrayMesh.new()
-	fitted.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var strands := _strands(verts, side if dense else 0, mouth, float(seat.get("bowl_depth", mouth.x * BOWL_DEPTH)),
-		seat.get("variant", {}).get("strands", []))
-	if not strands.is_empty():
-		fitted.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, strands)
-	return fitted
-
-
-# Issue 3019 run 6: torn sinew strands across the opening, part of the wound's own mesh (one model, one material). Each
-# spec is [angle, span, sag, thickness, snapped, phase]: an intact strand runs lip to lip and sags into the bowl; a snapped
-# one hangs from one lip and curls down toward the floor. Both ends sit inside the torn wall, well under the skin.
-static func _strands(verts: PackedVector3Array, side: int, mouth: Vector4, depth: float, specs: Array) -> Array:
-	if specs.is_empty() or side < 3 or verts.size() < side * side:
-		return []
-	var x0 := verts[0].x
-	var y0 := verts[0].y
-	var dx := verts[1].x - x0
-	var dy := verts[side].y - y0
-	var rows := verts.size() / side
-	var skin := func(q: Vector2) -> float:
-		var ix := clampi(roundi((q.x - x0) / dx), 0, side - 1)
-		var iy := clampi(roundi((q.y - y0) / dy), 0, rows - 1)
-		return verts[iy * side + ix].z
-	const SEG := 14
-	const RING := 6
-	var pos := PackedVector3Array()
-	var nor := PackedVector3Array()
-	var tangents := PackedFloat32Array()
-	var col := PackedColorArray()
-	var uv := PackedVector2Array()
-	var idx := PackedInt32Array()
-	for spec: Array in specs:
-		var a := float(spec[0])
-		var snapped := bool(spec[4])
-		var r0 := mouth_radius(mouth, Vector2(cos(a), sin(a))) * 0.80
-		var p0 := Vector2(cos(a), sin(a)) * r0
-		var b := a + PI + float(spec[1])
-		var p1 := Vector2(cos(b), sin(b)) * mouth_radius(mouth, Vector2(cos(b), sin(b))) * 0.80
-		if snapped:
-			# Hangs from its lip, inward and down, to a free torn end above the floor.
-			p1 = p0.lerp(p1, 0.42) + Vector2(-sin(a), cos(a)) * mouth.x * 0.12 * signf(float(spec[1]))
-		var z0: float = skin.call(p0) - depth * 0.30
-		var z1: float = skin.call(p1) - depth * (0.62 if snapped else 0.30)
-		var thick := mouth.x * float(spec[3])
-		var base := pos.size()
-		var pts := []
-		for k in SEG + 1:
-			var t := float(k) / SEG
-			# A sinew is never a ruled line: it bows sideways a little as well as sagging.
-			var q := p0.lerp(p1, t) + Vector2(-(p1 - p0).y, (p1 - p0).x).normalized() * mouth.x * 0.10 \
-				* sin(PI * t) * sin(float(spec[5]) * TAU)
-			var z := lerpf(z0, z1, t) - depth * float(spec[2]) * (4.0 * t * (1.0 - t) if not snapped else t * t * 0.5)
-			pts.append(Vector3(q.x, q.y, z))
-		for k in SEG + 1:
-			var t := float(k) / SEG
-			var along: Vector3 = ((pts[mini(k + 1, SEG)] as Vector3) - (pts[maxi(k - 1, 0)] as Vector3)).normalized()
-			var ref := Vector3.BACK if absf(along.z) < 0.9 else Vector3.RIGHT
-			var e1 := along.cross(ref).normalized()
-			var e2 := along.cross(e1)
-			# Thick at the roots, thin and frayed toward a torn end, a little uneven along its length.
-			var w := thick * (0.75 + 0.25 * sin(t * 9.0 + float(spec[5]) * 6.0))
-			w *= (1.0 - 0.75 * t) if snapped else (1.0 - 0.35 * sin(PI * t))
-			var slack := (1.0 - absf(2.0 * t - 1.0)) if not snapped else t
-			for j in RING:
-				var ang := TAU * j / RING
-				var off := e1 * cos(ang) + e2 * sin(ang)
-				pos.append((pts[k] as Vector3) + off * w)
-				nor.append(off)
-				tangents.append_array([along.x, along.y, along.z, 1.0])
-				col.append(Color(1.0, 1.0, slack, float(spec[5])))
-				uv.append(Vector2(t, float(j) / RING))
-		for k in SEG:
-			for j in RING:
-				var a0 := base + k * RING + j
-				var a1 := base + k * RING + (j + 1) % RING
-				idx.append_array([a0, a0 + RING, a1, a1, a0 + RING, a1 + RING])
-	var out := []
-	out.resize(Mesh.ARRAY_MAX)
-	out[Mesh.ARRAY_VERTEX] = pos
-	out[Mesh.ARRAY_NORMAL] = nor
-	out[Mesh.ARRAY_TANGENT] = tangents
-	out[Mesh.ARRAY_COLOR] = col
-	out[Mesh.ARRAY_TEX_UV] = uv
-	out[Mesh.ARRAY_INDEX] = idx
-	return out
 
 
 static func _spawn(fx, part: String, asset: String, mesh: Mesh, m: ShaderMaterial, p: Vector3, axis: Vector3,

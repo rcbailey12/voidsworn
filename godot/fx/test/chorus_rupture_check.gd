@@ -128,12 +128,11 @@ func _scan(node: Node, look: Dictionary, active := {}) -> void:
 						part + " has a fitted skin grid with a coverage mask")
 					var mouth: Vector4 = material.get_shader_parameter("mouth_shape")
 					_check(scute.is_equal_approx(_rgb(look.chitin)) and mouth.x > 0.0
-						and float(material.get_shader_parameter("bowl_depth")) > 0.4 * mouth.x
-						and float(material.get_shader_parameter("rim_height")) < 0.25 * mouth.x,
-						part + " binds dark chitin and a recessed bowl deeper than its rim (issue 3019)")
+						and float(material.get_shader_parameter("bowl_depth")) > 0.4 * mouth.x,
+						part + " binds dark chitin and a recessed bowl (issue 3019)")
 					_check(not material.shader.code.contains("cross(dFdx(VERTEX), dFdy(VERTEX))")
-						and material.shader.code.contains("NORMAL = normalize(NORMAL + vec3(-slope, 0.0))"),
-						part + " shades with smooth normals, not flat facets (issue 3019)")
+						and mesh != null and mesh.surface_get_format(0) & Mesh.ARRAY_FORMAT_NORMAL != 0,
+						part + " shades with the mesh's own smooth normals, not flat facets (issue 3019)")
 					_check(plane.z < 0.0 and plane.w < 0.5 and material.shader.code.contains(RUPTURE.INTERIOR_TISSUE)
 						and (material.get_shader_parameter("pocket_ichor") as Vector3).is_equal_approx(_rgb(look.ichor)),
 						part + " shades the recessed floor with the split's tissue and depth-dependent occlusion")
@@ -226,7 +225,9 @@ func _contact(weapon: String, kind: String, attacker: String, victim: String, hi
 				var wound := fx.find_child("Rupture_heavy_wound", false, false) as MeshInstance3D
 				var contact: Dictionary = target.get_meta("rupture_contact", {})
 				if wound != null and not contact.is_empty():
-					var size := wound.mesh.get_aabb().size
+					# Run 7: the wound is a fitted mesh, not a square grid; it keeps the side it was drawn for.
+					var side := float(wound.get_meta("wound_side", 0.0))
+					var size := Vector2(side, side)
 					var jet := fx.find_child("Rupture_ichor", false, false) as MeshInstance3D
 					var frame := DEATH.rupture_pose(target)
 					var origin := frame.affine_inverse() * wound.global_position
@@ -583,20 +584,19 @@ func _check_skin_cut() -> void:
 			"the built interior is cut inside a bowl up to 1.6 R over the mouth (issue 3019 run 3)")
 		if wound != null:
 			var wm := wound.material_override as ShaderMaterial
-			_check(float(wm.get_shader_parameter("tuck_share")) * float(wm.get_shader_parameter("bowl_depth"))
-				> 2.0 * float(wm.get_shader_parameter("rim_height")) and float(wm.get_shader_parameter("rim_out")) > 1.1
-				and wm.shader.code.contains("if (pocket_r > rim_out || COLOR.r < 0.48) { discard; }"),
-				"the bowl's rim tucks under the intact skin, never over it (issue 3019 run 2)")
-			# Run 6: torn sinew strands are part of the wound's own mesh and material, and the inside is layered.
-			_check(wound.mesh.get_surface_count() == 2 and wound.mesh.surface_get_array_len(1) > 0
-				and wm.shader.code.contains("float shell = smoothstep(0.80, 0.86, rw);")
-				and wm.shader.code.contains("float muscle = smoothstep(0.36, 0.46, rw)")
-				and wm.get_shader_parameter("wound_muscle") is Vector3,
-				"the wound carries torn sinew strands and a shell, muscle and membrane inside (issue 3019 run 6)")
-		# Run 6: the armour round a bowl chips, crazes and cracks in the hull's own skin shader, nothing laid over it.
-		_check(code.contains("edge = fx_armour(i, x, y, R, edge, fx_seam, fx_lean, fx_gone);")
-			and code.contains("NORMAL = normalize(NORMAL + fx_lean_view);"),
-			"the hull's own skin breaks into chipped plates and cracks round a bowl (issue 3019 run 6)")
+			_check(wm.shader.code.contains("if (COLOR.r < 0.48) { discard; }"),
+				"the bowl's tucked skirt is drawn only where the skin was found over it (issue 3019 run 2, run 7)")
+			# Run 7: one mesh: the stepped bowl, the broken shell (its thickness, shards, crack grooves) and the sinew.
+			_check(wound.mesh.get_surface_count() == 3 and wound.mesh.surface_get_array_len(1) > 0
+				and wound.mesh.surface_get_array_len(2) > 0 and wm.get_shader_parameter("wound_muscle") is Vector3,
+				"the wound mesh carries the stepped bowl, the broken shell and torn sinew (issue 3019 run 7)")
+			_check_wound_geometry(target, wound, spec)
+		# Run 7: the skin is cut on the broken outline and along real crack splits, the same functions as the mesh.
+		_check(code.contains("edge = fx_armour(i, x, y, R, fx_seam, fx_lean, fx_gone);")
+			and code.contains("0.10 * max(d - 0.30, 0.0) / 0.70 + 0.10 * max(d - 0.80, 0.0) / 0.20")
+			and code.contains("0.5 + 0.5 * sin(x * 7.13 + 2.0 * sin(x * 3.31))")
+			and code.contains("NORMAL = normalize(NORMAL + fx_lean_view);") and not code.contains("fx_hash("),
+			"the hull's own skin is cut on the wound's broken outline and its cracks, nothing painted (issue 3019 run 7)")
 	for x in [-7.5, -4.5, 4.5, 7.5]:
 		_wound_at(target, look, fx.now + 0.01, x, 0.0)
 	await _advance(0.2, look)
@@ -636,7 +636,7 @@ func _check_skin_cut() -> void:
 				bowl = node
 		var mouth: Vector4 = bowl.material_override.get_shader_parameter("mouth_shape") if bowl != null else Vector4.ZERO
 		firsts.append([mouth, spec])
-	var same_spot_ok: bool = (firsts[0][1] as Array).size() == 4 and (firsts[1][1] as Array).size() == 4 \
+	var same_spot_ok: bool = (firsts[0][1] as Array).size() >= 4 and (firsts[1][1] as Array).size() >= 4 \
 		and not is_equal_approx((firsts[0][0] as Vector4).y, (firsts[1][0] as Vector4).y) \
 		and is_equal_approx(((firsts[1][1] as Array)[3] as Vector4).y, (firsts[1][0] as Vector4).y)
 	_check(same_spot_ok, "two hits on one spot get different detail and cracks, the bowl and skin cut in step (issue 3019 run 6)")
@@ -651,6 +651,107 @@ func _check_skin_cut() -> void:
 	_check(fx.find_child("Rupture_heavy_wound", false, false) == null and fx.find_child("Rupture_wound_lip", false, false) != null,
 		"safe mode keeps the surface lip for a heavy hit")
 	await _close()
+
+
+# Issue 3019 run 7 (Neon look r6): the wound is real geometry. Checked on the fitted mesh against the stand-in hull:
+# 1. nothing of the bowl outside the broken outline stands over the skin (the tucked rim poked through on B16_23);
+# 2. the shell's broken edge stands on the outline the skin is cut on and shows the plate's thickness below it;
+# 3. inside, the layers are steps: the muscle and the membrane each sit lower than the layer above;
+# 4. sinew sags, tapers and bows (run 6's read as straight rods); 5. cracks stop at a step in the hull.
+func _check_wound_geometry(target, wound: MeshInstance3D, spec: Array) -> void:
+	var WM := RUPTURE.WOUND
+	var mat := wound.material_override as ShaderMaterial
+	var mouth: Vector4 = mat.get_shader_parameter("mouth_shape")
+	var R := mouth.x
+	var tears: Vector4 = spec[4] if spec.size() > 4 else Vector4.ZERO
+	var cells := tears.x
+	_check(cells >= 13.0 and tears.y >= 4.0, "the skin cut carries the broken outline and its cracks (issue 3019 run 7)")
+	var centre := Vector3((spec[0] as Vector4).x, (spec[0] as Vector4).y, (spec[0] as Vector4).z)
+	var n := Vector3((spec[1] as Vector4).x, (spec[1] as Vector4).y, (spec[1] as Vector4).z)
+	var x := Vector3((spec[2] as Vector4).x, (spec[2] as Vector4).y, (spec[2] as Vector4).z)
+	var y := n.cross(x)
+	var skin_at := func(v: Vector3) -> float:
+		var at := centre + x * v.x + y * v.y
+		var hit: Dictionary = target.hull.ray(at + n * R * 3.0, -n)
+		return n.dot((hit.p as Vector3) - at) if not hit.is_empty() else -INF
+	var bowl: Array = wound.mesh.surface_get_arrays(0)
+	var verts: PackedVector3Array = bowl[Mesh.ARRAY_VERTEX]
+	var cols: PackedColorArray = bowl[Mesh.ARRAY_COLOR]
+	var custom: PackedFloat32Array = bowl[Mesh.ARRAY_CUSTOM0]
+	var over := 0
+	var outside := 0
+	var depth_of := {"fibre": [], "muscle": [], "membrane": []}
+	for i in verts.size():
+		var v := verts[i]
+		var q := Vector2(v.x, v.y)
+		var under: float = float(skin_at.call(v)) - v.z
+		if cols[i].r >= 0.48 and WM.outline_edge(mouth, q, cells) > 0.0:
+			outside += 1
+			if under < 0.0:
+				over += 1
+		for k in 3:
+			if custom[i * 4 + k] > 0.99:
+				depth_of[["fibre", "muscle", "membrane"][k]].append(under / R)
+	_check(outside > 100 and over == 0, "the bowl's tucked skirt stays under the intact skin (%d of %d over, issue 3019 run 7)" % [over, outside])
+	var med := func(a: Array) -> float:
+		if a.is_empty(): return -1.0
+		a.sort()
+		return float(a[a.size() / 2])
+	var df: float = med.call(depth_of.fibre)
+	var dm: float = med.call(depth_of.muscle)
+	var db: float = med.call(depth_of.membrane)
+	_check(df > 0.06 and dm > df + 0.05 and db > dm + 0.08,
+		"inside, the fibre, muscle and membrane layers step down in turn (%.2f %.2f %.2f R, issue 3019 run 7)" % [df, dm, db])
+	var shell: Array = wound.mesh.surface_get_arrays(1)
+	var sv: PackedVector3Array = shell[Mesh.ARRAY_VERTEX]
+	var sc: PackedColorArray = shell[Mesh.ARRAY_COLOR]
+	var on_edge := 0
+	var deepest := 0.0
+	var shard_tops := 0
+	for i in sv.size():
+		if absf(sc[i].g - WM.KIND_SHARD) < 0.01:
+			shard_tops += 1
+		if absf(sc[i].g - WM.KIND_SECTION) > 0.01:
+			continue
+		var e := WM.outline_edge(mouth, Vector2(sv[i].x, sv[i].y), cells)
+		if sc[i].b == 0.0 and absf(e) < R * 0.002:
+			on_edge += 1
+		if absf(e) < R * 0.08:
+			deepest = maxf(deepest, (float(skin_at.call(sv[i])) - sv[i].z) / R)
+	_check(on_edge >= int(cells) * 3 and deepest > 0.07,
+		"the shell's broken edge stands on the skin's cut outline with the plate's thickness below (%d, %.2f R, issue 3019 run 7)" % [on_edge, deepest])
+	_check(shard_tops >= 10, "a few shell shards are pried up or sunk at the lip (issue 3019 run 7)")
+	var sinew: Array = wound.mesh.surface_get_arrays(2)
+	var tv: PackedVector3Array = sinew[Mesh.ARRAY_VERTEX]
+	var tc: PackedFloat32Array = sinew[Mesh.ARRAY_CUSTOM0]
+	var ring_w := []
+	for i in range(0, mini(tv.size(), 21 * 8), 8):
+		var c := Vector3.ZERO
+		for j in 8:
+			c += tv[i + j]
+		c /= 8.0
+		ring_w.append([c, tv[i].distance_to(c)])
+	var sag_ok := false
+	var taper_ok := false
+	if ring_w.size() == 21:
+		var a: Vector3 = ring_w[0][0]
+		var b: Vector3 = ring_w[20][0]
+		var m: Vector3 = ring_w[10][0]
+		var chord := (a + b) * 0.5
+		sag_ok = (chord.z - m.z) > R * 0.05 and Vector2(m.x - chord.x, m.y - chord.y).length() > R * 0.02
+		taper_ok = float(ring_w[1][1]) > 1.4 * float(ring_w[10][1]) or float(ring_w[19][1]) < 0.5 * float(ring_w[1][1])
+	_check(sag_ok and taper_ok and tc.size() == tv.size() * 4,
+		"torn sinew sags, bows and tapers from flared roots, never a straight rod (issue 3019 run 7)")
+	# Cracks: packed stops round trip, and a march stops at a step in the hull.
+	var packed := WM.pack_cracks([60, 0, 17, 120, 33, 1], [3, 0, 1, 2, 0, 1])
+	var trip := true
+	for k in 6:
+		trip = trip and WM.unpack_crack(packed, k) == Vector2i([60, 0, 17, 120, 33, 1][k], [3, 0, 1, 2, 0, 1][k])
+	var stepped := func(q: Vector2) -> Dictionary:
+		return {"h": 0.0 if q.x < 0.8 else 0.3, "n": Vector3.BACK}
+	var walk: Dictionary = WM._march([Vector2.ZERO, Vector2(2.0, 0.0)], [0.0], [2.0], 1.0, stepped)
+	_check(trip and float(walk.stop) < 0.8 and float(walk.stop) > 0.6,
+		"crack stops pack and unpack, and a crack stops at a step in the hull (issue 3019 run 7)")
 
 
 func _check_pocket_weight() -> void:

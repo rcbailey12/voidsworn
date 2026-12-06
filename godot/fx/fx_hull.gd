@@ -248,83 +248,93 @@ float fx_mouth_edge(int i, float x, float y, float R) {
 	float a = length(vec2(x, y)) > 0.00001 ? atan(y, x) : 0.0;
 	return length(vec2(x, y)) - R * (1.0 + 0.16 * sin(3.0 * a + s.y) + 0.09 * sin(5.0 * a + s.z) + 0.05 * sin(9.0 * a + s.w));
 }
-float fx_hash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
-// Issue 3019 run 6: the carapace round a heavy Chorus wound is broken armour, not a clean cut (Ryan Dec 6: "the armor
-// edges and cracks are there"). All of it is the hull's own skin, seeded by the hit (fx_shapes.y), so no two wounds match:
-// 1. the cut edge chips back in straight broken plate facets (the bowl's tucked rim shows the plate's thickness below);
-// 2. the shell round the lip is crazed into loose plate fragments, each leaning its own way, pushed in toward the hole;
-// 3. a few long cracks with branches run out into the intact shell, open over the rim and closing as they run out.
-// Returns the chipped edge. crack is a dark open seam, tilt a hull-frame lean of the skin normal.
-float fx_armour(int i, float x, float y, float R, float edge, inout float crack, inout vec2 tilt, out bool gone) {
+// Issue 3019 run 7: the carapace round a heavy Chorus wound is broken armour, and every break is real (Neon look r6: no
+// paper-thin cut, no ink cracks). The skin is cut on a broken outline of straight plate edges (corners seeded by the hit,
+// fx_tears.x plates); the wound mesh stands the plate's own thickness on that same outline (wound_mesh.gd, which
+// evaluates these same functions). Cracks are real splits: the skin is cut along them and a V groove in the wound mesh
+// shows below. Each crack was marched along the hull on the CPU and stops where the skin turns, steps or leaves the plate
+// (never over a raised fin); its stop and branch are packed in fx_tears.zw and fx_tangents.w, two cracks to a float.
+float fx_sh(float x) { return 0.5 + 0.5 * sin(x * 7.13 + 2.0 * sin(x * 3.31)); }
+float fx_chip_amt(float d) { return 0.10 * max(d - 0.30, 0.0) / 0.70 + 0.10 * max(d - 0.80, 0.0) / 0.20; }
+vec2 fx_dir(float a) { return vec2(cos(a), sin(a)); }
+vec2 fx_corner(int i, float c, float cells, float R) {
+	float cc = mod(c, cells);
+	float a = -3.14159265 + cc / cells * 6.2831853;
+	vec4 s = fx_shapes[i];
+	float f = 1.0 + 0.16 * sin(3.0 * a + s.y) + 0.09 * sin(5.0 * a + s.z) + 0.05 * sin(9.0 * a + s.w);
+	return fx_dir(a) * R * (f - 0.035 + fx_chip_amt(fx_sh(cc * 1.37 + s.y * 2.11)));
+}
+float fx_outline_r(int i, float a, float cells, float R) {
+	a = mod(a + 3.14159265, 6.2831853) - 3.14159265;
+	float c0 = floor((a + 3.14159265) / 6.2831853 * cells);
+	vec2 p0 = fx_corner(i, c0, cells, R);
+	vec2 e = fx_corner(i, c0 + 1.0, cells, R) - p0;
+	vec2 u = fx_dir(a);
+	float den = e.x * u.y - e.y * u.x;
+	float t = -(p0.x * u.y - p0.y * u.x) / (abs(den) > 1e-9 ? den : 1e-9);
+	return length(p0 + e * clamp(t, 0.0, 1.0));
+}
+vec2 fx_seg(vec2 p, vec2 a, vec2 b) {
+	vec2 e = b - a;
+	float t = clamp(dot(p - a, e) / max(dot(e, e), 1e-10), 0.0, 1.0);
+	return vec2(length(p - a - e * t), t);
+}
+float fx_crack_w(float s, float stop, float R) { return R * (0.030 * pow(max(1.0 - s / max(stop, 1e-5), 0.0), 0.8) + 0.004); }
+// One crack run: cut the skin inside its open width; the plates on both sides bend down into it.
+void fx_crack_run(vec2 p, vec2 a, vec2 b, float s0, float len, float stop, float R, float scale,
+		inout float crack, inout vec2 tilt, inout bool gone) {
+	vec2 d = fx_seg(p, a, b);
+	float s = s0 + d.y * len;
+	if (s > stop) { return; }
+	float w = scale * fx_crack_w(s, stop, R);
+	if (d.x < w) { gone = true; }
+	float band = 1.0 - smoothstep(w, w * 3.2, d.x);
+	crack = max(crack, band * 0.45);
+	vec2 e = normalize(b - a);
+	vec2 across = vec2(-e.y, e.x);
+	tilt -= across * sign(dot(p - a, across)) * 0.16 * band;
+}
+// Returns the signed distance to the broken outline less the cut margin (the skin is cut where it is under -0.035 R).
+float fx_armour(int i, float x, float y, float R, inout float crack, inout vec2 tilt, out bool gone) {
 	gone = false;
+	vec2 p = vec2(x, y);
+	float cells = max(fx_tears[i].x, 3.0);
 	float sd = fx_shapes[i].y;
-	float r = length(vec2(x, y));
-	float a = r > 0.00001 ? atan(y, x) : 0.0;
-	vec2 radial = r > 0.00001 ? vec2(x, y) / r : vec2(1.0, 0.0);
-	// 1. Chipped edge: straight segments between seeded corner depths, a third of them left whole.
-	float cells = 13.0 + floor(fx_hash(sd * 3.71) * 6.0);
-	float ca = (a + 3.14159265) / 6.2831853 * cells;
-	float c0 = floor(ca);
-	float h0 = fx_hash(mod(c0, cells) + sd * 6.17);
-	float h1 = fx_hash(mod(c0 + 1.0, cells) + sd * 6.17);
-	float chipped = edge - R * 0.085 * max(mix(h0, h1, fract(ca)) - 0.30, 0.0) / 0.70;
-	// 2. Crazed plate fragments out to a seeded, uneven reach past the lip.
-	float reach = R * (0.36 + 0.14 * sin(a * 3.0 + sd) + 0.09 * sin(a * 7.0 - sd * 2.1));
-	float band = 1.0 - smoothstep(reach * 0.55, reach, edge);
-	if (band > 0.0) {
-		float cs = cos(sd), sn = sin(sd);
-		vec2 g = vec2(x * cs - y * sn, x * sn + y * cs) / R * 4.6 + vec2(sd * 3.1, sd * 1.7);
-		vec2 gi = floor(g);
-		float f1 = 9.0;
-		float f2 = 9.0;
-		vec2 id = gi;
-		vec2 id2 = gi;
-		for (int oy = -1; oy <= 1; oy++) {
-			for (int ox = -1; ox <= 1; ox++) {
-				vec2 c = gi + vec2(float(ox), float(oy));
-				vec2 jit = vec2(fx_hash(dot(c, vec2(1.0, 57.0)) + sd), fx_hash(dot(c, vec2(113.0, 1.0)) + sd * 1.3));
-				float dd = length(g - c - jit);
-				if (dd < f1) { f2 = f1; id2 = id; f1 = dd; id = c; }
-				else if (dd < f2) { f2 = dd; id2 = c; }
-			}
-		}
-		float hid = fx_hash(dot(id, vec2(7.0, 157.0)) + sd * 2.3);
-		// Not every border has broken through: some fragments are still fused to their neighbour, so it never reads as a
-		// regular tile pattern. Seams open widest at the lip.
-		float open_seam = step(0.38, fx_hash(dot(id + id2, vec2(3.1, 17.7)) + dot(abs(id - id2), vec2(5.3, 9.1)) + sd));
-		float seam = (1.0 - smoothstep(0.012, 0.030 + 0.025 * (1.0 - band), f2 - f1)) * band * band * open_seam;
-		crack = max(crack, seam * 0.85);
-		// A loose fragment right at the lip is gone: a bite with straight broken sides (over the tucked rim).
-		if (hid > 0.72 && edge < R * 0.10) { gone = true; }
-		vec2 lean = vec2(fx_hash(hid * 31.0) - 0.5, fx_hash(hid * 47.0) - 0.5);
-		tilt += (lean * 0.26 - radial * (0.10 + 0.16 * hid)) * band;
-	}
-	// 3. Long cracks with a branch each, running out into the intact shell.
-	float count = 4.0 + floor(fx_hash(sd * 7.13) * 4.0);
-	float s = max(edge, 0.0);
-	for (int k = 0; k < 7; k++) {
-		if (float(k) >= count) { break; }
-		float hk = fx_hash(float(k) * 1.618 + sd * 9.7);
-		float ak = sd + (float(k) + 0.2 + 0.6 * hk) / count * 6.2831853;
-		float len = R * (0.55 + 1.05 * fx_hash(hk * 17.0 + sd));
-		if (s > len || cos(a - ak) < 0.0) { continue; }
-		float sr = s / R;
-		float wander = (0.20 * sin(sr * 4.0 + hk * 9.0) + 0.07 * sin(sr * 11.0 + hk * 3.0)) * sr / max(r / R, 0.6);
-		float w = R * (0.050 * (1.0 - s / len) + 0.007);
-		float fade = 1.0 - smoothstep(len * 0.70, len, s);
-		for (int b = 0; b < 2; b++) {
-			float bend = b == 0 ? 0.0 : (hk > 0.5 ? 1.0 : -1.0) * 0.55 * smoothstep(len * 0.35, len, s) * R / max(r, R * 0.6);
-			float lat = r * sin(a - ak - wander - bend);
-			float bw = b == 0 ? w : w * 0.6;
-			float core = (1.0 - smoothstep(bw * 0.35, bw, abs(lat))) * fade * (b == 0 ? 1.0 : step(len * 0.35, s));
-			crack = max(crack, core);
-			if (core > 0.55 && s < R * 0.10) { gone = true; }
-			// The plates on both sides break down into the crack.
-			vec2 across = vec2(-sin(ak), cos(ak));
-			tilt -= across * sign(lat) * 0.12 * (1.0 - smoothstep(bw, bw * 3.0, abs(lat))) * fade;
+	float a = length(p) > 0.00001 ? atan(p.y, p.x) : 0.0;
+	float c0 = floor((a + 3.14159265) / 6.2831853 * cells);
+	vec2 p0 = fx_corner(i, c0, cells, R);
+	vec2 e = fx_corner(i, c0 + 1.0, cells, R) - p0;
+	float plate = -(e.x * (p.y - p0.y) - e.y * (p.x - p0.x)) / max(length(e), 1e-6);
+	float count = min(fx_tears[i].y, 6.0);
+	for (int k = 0; k < 6; k++) {
+		float fk = float(k);
+		if (fk >= count) { break; }
+		float code = k < 2 ? fx_tears[i].z : (k < 4 ? fx_tears[i].w : fx_tangents[i].w);
+		float c = (k % 2 == 0) ? mod(code, 512.0) : mod(floor(code / 512.0), 512.0);
+		float stop = mod(c, 128.0) / 60.0 * R;
+		if (stop <= 0.0) { continue; }
+		float L = R * (0.55 + 1.0 * fx_sh(fk * 4.3 + sd * 0.37));
+		float hk = fx_sh(fk * 2.71 + sd * 1.93);
+		float ak = mod(sd + (fk + 0.2 + 0.6 * hk) / count * 6.2831853 + 3.14159265, 6.2831853) - 3.14159265;
+		vec2 q0 = fx_dir(ak) * fx_outline_r(i, ak, cells, R) * 0.985;
+		if (length(p - q0) > stop + R * 0.12) { continue; }
+		float t0 = ak + (fx_sh(fk * 3.1 + sd * 0.7) - 0.5) * 0.9;
+		float t1 = ak + (fx_sh(fk * 5.3 + sd * 1.1) - 0.5) * 1.2;
+		float t2 = ak + (fx_sh(fk * 7.7 + sd * 1.7) - 0.5) * 1.2;
+		vec2 q1 = q0 + fx_dir(t0) * L * 0.30;
+		vec2 q2 = q1 + fx_dir(t1) * L * 0.35;
+		vec2 q3 = q2 + fx_dir(t2) * L * 0.35;
+		fx_crack_run(p, q0, q1, 0.0, L * 0.30, stop, R, 1.0, crack, tilt, gone);
+		fx_crack_run(p, q1, q2, L * 0.30, L * 0.35, stop, R, 1.0, crack, tilt, gone);
+		fx_crack_run(p, q2, q3, L * 0.65, L * 0.35, stop, R, 1.0, crack, tilt, gone);
+		float bq = floor(c / 128.0);
+		if (bq > 0.0) {
+			float tb = t0 + (hk > 0.5 ? 1.0 : -1.0) * (0.55 + 0.4 * fx_sh(fk * 9.1 + sd));
+			float bl = L * 0.42;
+			fx_crack_run(p, q1, q1 + fx_dir(tb) * bl, 0.0, bl, bl * bq / 3.0, R, 0.6, crack, tilt, gone);
 		}
 	}
-	return chipped;
+	return plate - 0.035 * R;
 }
 """
 
@@ -559,7 +569,8 @@ if (fx_mirrored) { NORMAL = -NORMAL; }
 	float plane2 = x * x + y * y;
 	// Even the square corners are within sqrt(2) * (1.10 + 0.65) R, including the soot rim.
 	// A slot can extend its half-length beyond that. Far plating needs none of the cut's trig.
-	float reach = 2.5 * R + (fx_shapes[i].x == 2.0 ? fx_tangents[i].w : 0.0);
+	// Issue 3019 run 7: a bowl's cracks run out past 3 R.
+	float reach = (fx_bowl ? 3.4 : 2.5) * R + (fx_shapes[i].x == 2.0 ? fx_tangents[i].w : 0.0);
 	if (plane2 >= reach * reach) { continue; }
 	// R416 4.2: only plating facing along the cut (or straight against it: the inner liner) is cut, never a wall at
 	// right angles or a face standing above the hole. The facing test holds only out past 0.6 R from the centre, so the
@@ -570,12 +581,13 @@ if (fx_mirrored) { NORMAL = -NORMAL; }
 	if (fx_v2 >= 0 && (h > R * (fx_bowl ? 1.6 : 0.45) || (!fx_bowl && dot(plane_d, plane_d) > (R * 0.6) * (R * 0.6) && abs(dot(normalize(fx_hull_n), fx_axes[i].xyz)) < 0.25))) { continue; }
 	float edge = fx_mouth_edge(i, x, y, R);
 	if (fx_bowl && h > -R * 0.5 && h < R * 0.5) {
-		// Issue 3019 run 6: broken armour round the wound (chipped plate edge, loose fragments, long cracks).
+		// Issue 3019 run 6/7: broken armour round the wound (the broken plate outline and its cracks, real cuts).
 		bool fx_gone;
 		vec2 fx_lean = vec2(0.0);
 		float fx_seam = 0.0;
-		edge = fx_armour(i, x, y, R, edge, fx_seam, fx_lean, fx_gone);
-		if (fx_gone) { discard; }
+		edge = fx_armour(i, x, y, R, fx_seam, fx_lean, fx_gone);
+		// A crack splits plating that faces out along the wound, never a wall standing across it.
+		if (fx_gone && abs(dot(normalize(fx_hull_n), fx_axes[i].xyz)) > 0.35) { discard; }
 		fx_crack = max(fx_crack, fx_seam);
 		fx_tilt += fx_tangents[i].xyz * fx_lean.x + cross(fx_axes[i].xyz, fx_tangents[i].xyz) * fx_lean.y;
 	}
@@ -591,6 +603,8 @@ float fx_surface_tone = 1.0 - fx_soot * 0.94 * clamp(fx_v2_soot, 0.0, 1.0);
 fx_surface_tone *= 1.0 - 0.45 * fx_lip;
 // Run 3: matte, not glossy (a glossy lip caught the sun as a white bar, Neon look r2).
 ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.7), fx_lip);
+// Run 7: no sheen right at the broken edge either (white 1 px speckle at grazing view on B21_11, Neon look r6).
+SPECULAR *= 1.0 - 0.8 * fx_lip;
 // Run 6: the broken armour round it: dark open seams, and each loose plate leaning its own way, so the shell catches the
 // light as broken fragments. The skin's own normal is bent, nothing is painted on.
 if (!fx_back_face && (fx_crack > 0.0 || dot(fx_tilt, fx_tilt) > 0.0)) {
