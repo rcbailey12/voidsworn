@@ -281,7 +281,8 @@ func _check_ordnance(weapon: String) -> void:
 
 
 # Issue 2908 run 7 (Artoo on PR 2979): an unattached split puff goes back to the shared_gas pool with its wider curl
-# and short tip. The next ordinary vent from that pool must get the loop's own curl and tip back.
+# and short tip. The next ordinary vent from that pool must get the loop's own curl and tip back. (The pool's give()
+# also clears every uniform to the shader default; an unset value here counts as that default.)
 func _check_pool_reuse() -> void:
 	_setup()
 	var p := Vector3(1.0, 0.0, 2.0)
@@ -296,8 +297,10 @@ func _check_pool_reuse() -> void:
 		_check(vent == split, "pool reuse: the vent takes the split puff's pooled card")
 		if vent != null:
 			var vm := vent.material_override as ShaderMaterial
-			_check(is_equal_approx(float(vm.get_shader_parameter("loop_tip")), PLUME.LOOP_TIP)
-				and is_equal_approx(float(vm.get_shader_parameter("loop_curl")), PLUME.LOOP_CURL),
+			var tip = vm.get_shader_parameter("loop_tip")
+			var curl = vm.get_shader_parameter("loop_curl")
+			_check(is_equal_approx(PLUME.LOOP_TIP if tip == null else float(tip), PLUME.LOOP_TIP)
+				and is_equal_approx(PLUME.LOOP_CURL if curl == null else float(curl), PLUME.LOOP_CURL),
 				"pool reuse: a vent after a split puff gets the loop's own tip %.2f and curl %.2f back (tip %s, curl %s)"
 				% [PLUME.LOOP_TIP, PLUME.LOOP_CURL, str(vm.get_shader_parameter("loop_tip")), str(vm.get_shader_parameter("loop_curl"))])
 	await _end()
