@@ -307,7 +307,13 @@ class Dresser:
                 j = (i + 1) % 4
                 faces.append((k + i, k + j, k + 4 + j, k + 4 + i))
         if self.piece(housing, (verts, faces)):
-            self.piece(glass, (verts[12:16], [(0, 1, 2, 3)]))
+            # Issue 2966 r8 (Neon look r7, FIX FIRST 3): a lens set flat at the top of the recess faced only straight
+            # down out of its bezel, so the battle cameras (26 and 60, looking in from above and the side) never saw it.
+            # The lens is now a shallow block that stands proud of the bezel's lip: its sides show from any angle into
+            # the bay, its face still points out of the fixture.
+            lens = loop(hx * 0.62, hy * 0.46, depth * 0.47) + loop(hx * 0.62, hy * 0.46, depth * 1.22)
+            sides = [(i, (i + 1) % 4, 4 + (i + 1) % 4, 4 + i) for i in range(4)]
+            self.piece(glass, (lens, sides + [(4, 5, 6, 7)]))
 
     def _room(self, ob, kind):
         lo, hi = bounds(ob)

@@ -4,7 +4,8 @@ extends SceneTree
 # Not the look bench: no sky, no grade, one key and one fill light; the pictures are direction checks, the PC pilot is
 # the real proof.
 #   VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json xvfb-run -a godot --rendering-driver vulkan --path godot \
-#       --script res://bench/wreck_split_shot.gd -- <ship.glb> <out dir> [seconds after split, default 2.0] [debug]
+#       --script res://bench/wreck_split_shot.gd -- <ship.glb> <out dir> [seconds after split, default 2.0] [debug|plain] [key]
+# key: the key light's energy (default 1.4; issue 2966 r8 used 6.9, the battle rig's key, with the fill and ambient cut)
 # Writes <out>/split_<view>.png for a few views around the break. "debug" paints each wreck surface a flat colour by
 # role (cap, room, hull) and names the colours in <out>/debug_key.txt, to find which faces fight.
 const FX = preload("res://fx/fx.gd")
@@ -48,7 +49,9 @@ func _run() -> void:
 	env.environment.tonemap_mode = Environment.TONE_MAPPER_ACES
 	world.add_child(env)
 	var key := DirectionalLight3D.new()
-	key.light_energy = 1.4
+	key.light_energy = float(args[4]) if args.size() > 4 else 1.4
+	if args.size() > 4:
+		env.environment.ambient_light_energy = 0.15
 	key.shadow_enabled = true
 	key.rotation_degrees = Vector3(-48, 35, 0)
 	world.add_child(key)

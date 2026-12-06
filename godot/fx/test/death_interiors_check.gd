@@ -95,8 +95,9 @@ func _thick_petals() -> void:
 	DEATH._cap_petals(cap, ring, Vector3.ZERO, Vector3.RIGHT, 1.4, 0.000001, 14.5, 0.16)
 	var sheet := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
 	DEATH._cap_petals(sheet, ring, Vector3.ZERO, Vector3.RIGHT, 1.4, 0.000001, 14.5, 0.0)
-	_check(sheet.v.size() > 0 and cap.v.size() / 3 == (sheet.v.size() / 9) * 24,
-		"each thick petal is a closed plate of 24 triangles (%d sheet petals, %d triangles)" % [sheet.v.size() / 9, cap.v.size() / 3])
+	# Issue 2966 r8: a creased plate with three teeth: 9 triangles a side and 11 edge quads (40)
+	_check(sheet.v.size() > 0 and cap.v.size() / 3 == (sheet.v.size() / 9) * 40,
+		"each thick petal is a closed, creased plate of 40 triangles (%d sheet petals, %d triangles)" % [sheet.v.size() / 9, cap.v.size() / 3])
 	var open_edges := {}
 	for t in range(0, cap.v.size(), 3):
 		for k in 3:
@@ -109,6 +110,34 @@ func _thick_petals() -> void:
 	for k in open_edges:
 		if open_edges[k] == 1: single += 1
 	_check(single == 0, "thick petals are closed solids (%d open edges, %d petals)" % [single, sheet.v.size() / 9])
+	_wreck_r8()
+
+
+# Issue 2966 r8 (Neon look r7, FIX FIRST): the painted wreck copy keeps the back-face depth line, the torn plate is dull
+# forged iron, and an inside wall along the break keeps its triangles on the tear.
+func _wreck_r8() -> void:
+	var live := HULL.damage_material(StandardMaterial3D.new(), Transform3D.IDENTITY, {}, 14.5)
+	_check(not live.shader.code.contains("DEPTH = FRAGCOORD.z"), "a live hull keeps early depth")
+	var copy := HULL.wreck_copy_shader(live.shader)
+	_check(copy.code.contains("DEPTH = FRAGCOORD.z * (fx_back_face ? " + HULL.BACK_FACE_DEPTH),
+		"the painted wreck copy pushes its back faces behind")
+	_check(HULL.wreck_copy_shader(copy) == copy, "the wreck copy is made once")
+	_check(SH.PLATE_FINISH.contains("q2 = q * 3.7") and SH.PLATE_FINISH.contains("rough = clamp(0.86"),
+		"the torn plate has the finer hammer octave and the grain's own roughness")
+	_check(DEATH.SLAG.contains("METALLIC = 0.4;") and not DEATH.SLAG.contains("METALLIC = 0.55;"), "torn lips are dull iron, not a metal sheen")
+	_check(HULL.FIXTURE_FLOOR >= 0.4, "a wreck lamp keeps a glow that reads at camera 26")
+	# a crosswise break at x = 0 and a bulkhead in its plane: the wall's triangle on the tear is kept, not blown away
+	var plan := {"L": 10.0, "breaks": [{"at": Vector3.ZERO, "n": Vector3.RIGHT, "k": 0.0, "side": Vector3.BACK, "zk": 0.0,
+		"waves": [[Vector3(0, 9.0, 0), 0.0, 0.05]]}], "bite": {}, "chips": {}, "n_main": 2}
+	var calm := DEATH._calm_plan(plan)
+	var wall := PackedVector3Array([Vector3(0.01, -0.2, 0.0), Vector3(0.01, 0.2, 0.0), Vector3(0.01, 0.0, 0.2)])
+	var vp := PackedInt32Array([-9, -9, -9])
+	_check(DEATH._torn(plan, wall, vp, 0, 1, 2), "the probe wall really straddles the wavy tear")
+	vp = PackedInt32Array([-9, -9, -9])
+	_check(DEATH._inside_piece(plan, calm, wall, vp, 0, 1, 2, true) >= 0, "a wall along the break keeps its torn triangles")
+	var deck := PackedVector3Array([Vector3(-0.1, 0.01, 0.0), Vector3(0.1, 0.01, 0.0), Vector3(0.0, 0.01, 0.1)])
+	vp = PackedInt32Array([-9, -9, -9])
+	_check(DEATH._inside_piece(plan, calm, deck, vp, 0, 1, 2, true) < 0, "a deck across the break still loses its torn strip")
 
 
 func _open_bay_material() -> void:

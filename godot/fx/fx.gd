@@ -2015,7 +2015,10 @@ func prepare_battle_hulls() -> bool:
 				if inside:
 					dark_interior(source)
 				if not inside:
-					hull_damage_template(source, ship.hull.L, ship.faction == "chorus", true)
+					var power_mat: ShaderMaterial = hull_damage_template(source, ship.hull.L, ship.faction == "chorus", true)
+					# Issue 2966 r8: a painted wreck copies this shader with a back-face depth line; make it now, not at death.
+					if DEATH._keep_wreck_paint(ship.faction):
+						HULL.wreck_copy_shader(power_mat.shader)
 				if not inside or original.resource_name.ends_with("_inside_skin"):
 					ship.damage_surface(self, mi, si, source)
 		pending.append(ship)

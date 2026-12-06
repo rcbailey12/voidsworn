@@ -616,11 +616,13 @@ if (fx_back_face) {
 			// Issue 2966 r6: the back of a torn plate is the same iron as its face, not a painted section layer; it
 			// darkens into the opening's depth and keeps no glowing cells.
 			vec3 fx_bn = NORMAL;
-			ALBEDO = plate_finish(fx_hull_p, fx_hull_n, VERTEX, fx_bn) * mix(0.55, 1.0, 1.0 - depth * 0.6);
+			float fx_pr = 0.8;
+			ALBEDO = plate_forged(fx_hull_p, fx_hull_n, VERTEX, fx_bn, fx_pr) * mix(0.55, 1.0, 1.0 - depth * 0.6);
 			NORMAL = fx_bn;
-			ROUGHNESS = 0.62;
-			METALLIC = 0.55;
-			SPECULAR = 0.4;
+			// Issue 2966 r8: dull forged iron, like the torn lip (fx_shaders.gd plate_forged)
+			ROUGHNESS = fx_pr;
+			METALLIC = 0.4;
+			SPECULAR = 0.35;
 			AO = mix(1.0, 0.6, depth);
 		} else {
 			float ember = smoothstep(0.982, 1.0, burnt_hash(floor(section * 23.0)));
@@ -644,6 +646,20 @@ if (fx_back_face) {
 		code = code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode fog_disabled;")
 	_dmg_code[key] = code
 	return code
+
+
+# Issue 2966 r8 (Neon look r7, FIX FIRST 1): a painted Sunward or Glasswright wreck keeps the live plating's shader
+# (fx_death.gd _prepare_wreck_surface), which never carried the fixed wreck's back-face depth line, so back-to-back
+# plates still drew black bands on the bow. The same live shader with that one line, shared per source shader.
+const _BACK_FACE_MARK := "bool fx_back_face = FRONT_FACING == fx_mirrored;\n"
+static var _wreck_copy := {}   # not GPU: live shader code -> its wreck copy's code
+static func wreck_copy_shader(shader: Shader) -> Shader:
+	if shader == null: return shader
+	var code := shader.code
+	if not code.contains(_BACK_FACE_MARK) or code.contains("DEPTH = FRAGCOORD.z"): return shader
+	if not _wreck_copy.has(code):
+		_wreck_copy[code] = code.replace(_BACK_FACE_MARK, _BACK_FACE_MARK + "DEPTH = FRAGCOORD.z * (fx_back_face ? %s : 1.0);\n" % BACK_FACE_DEPTH)
+	return shared_shader(_wreck_copy[code], "wreck paint copy " + str(code.hash()))
 
 
 static func _exterior(src: Material) -> ShaderMaterial:
@@ -813,7 +829,9 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 # surface is read from its name and light, and only its texture's light and dark are kept. Godot does not import glTF
 # material extras, so _authored copies the role from the hull contract's interior_roles {material name: role} as meta.
 # Issue 2966 r6: share of a modelled lamp lens or core's own emission kept on a powered-down wreck.
-const FIXTURE_FLOOR := 0.22
+# Issue 2966 r8 (Neon look r7: lamps still dark): 0.22 of the lamp's 0.34 was 0.075, under what reads at camera 26; 0.45
+# keeps it faint (0.15, inside R420's 0.25 for a non-core light) but seen, now that the lens stands proud of its bezel.
+const FIXTURE_FLOOR := 0.45
 const INTERIOR_ROLES := {"bone": 1, "core": 2, "glass": 3, "glass_strut": 3, "organ": 4, "gland": 4}
 
 

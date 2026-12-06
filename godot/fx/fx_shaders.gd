@@ -2544,7 +2544,19 @@ vec3 plate_tn(vec2 uv) {
 	vec2 t = (texture(plate_normal, uv).rg * 2.0 - 1.0) * plate_relief;
 	return vec3(t, sqrt(max(1.0 - dot(t, t), 0.0)));
 }
-vec3 plate_finish(vec3 p, vec3 n_model, vec3 view_pos, inout vec3 view_n) {
+// Issue 2966 r8 (Neon look r7, FIX FIRST 2): one grain octave at the exterior's size left a torn petal (a few tenths
+// of a game unit) inside one smooth patch of grain, and metal 0.55 at roughness 0.5 lit every flat facet as one pale
+// sheen under the 6.9 key. A second, finer octave (hammer and scale marks) rides on the first in colour and relief, and
+// the grain also sets the roughness: forged iron is rough and dull, with only its worn high spots a little smoother.
+vec2 plate_t2(vec2 uv, vec2 uv2) {
+	return ((texture(plate_normal, uv).rg * 2.0 - 1.0) + (texture(plate_normal, uv2).rg * 2.0 - 1.0) * 0.8) * plate_relief;
+}
+vec3 plate_tn2(vec2 uv, vec2 uv2) {
+	vec2 t = plate_t2(uv, uv2);
+	t *= min(1.0, 0.92 / max(length(t), 1e-4));
+	return vec3(t, sqrt(max(1.0 - dot(t, t), 0.0)));
+}
+vec3 plate_forged(vec3 p, vec3 n_model, vec3 view_pos, inout vec3 view_n, inout float rough) {
 	vec3 dpx = dFdx(view_pos);
 	vec3 dpy = dFdy(view_pos);
 	vec3 dmx = dFdx(p);
@@ -2552,15 +2564,21 @@ vec3 plate_finish(vec3 p, vec3 n_model, vec3 view_pos, inout vec3 view_n) {
 	float lm = length(dmx) + length(dmy);
 	float k = lm > 1e-9 ? (length(dpx) + length(dpy)) / lm : 1.0;
 	vec3 q = p * plate_tiles * k;
+	vec3 q2 = q * 3.7 + vec3(0.37, 0.11, 0.73);
 	vec3 nm = normalize(n_model);
 	vec3 w = pow(abs(nm), vec3(4.0));
 	w /= max(dot(w, vec3(1.0)), 1e-4);
 	vec4 g = texture(plate_grain, q.xy) * w.z + texture(plate_grain, q.xz) * w.y + texture(plate_grain, q.zy) * w.x;
+	vec4 g2 = texture(plate_grain, q2.xy) * w.z + texture(plate_grain, q2.xz) * w.y + texture(plate_grain, q2.zy) * w.x;
 	vec3 grain = mix(vec3(1.0), g.rgb, g.a) / max(plate_grain_mean, 0.2);
+	vec3 grain2 = mix(vec3(1.0), g2.rgb, g2.a) / max(plate_grain_mean, 0.2);
+	grain *= mix(vec3(1.0), grain2, 0.7);
+	float gl = dot(grain, vec3(0.3333));
+	rough = clamp(0.86 - 0.16 * smoothstep(0.85, 1.25, gl), 0.6, 0.9);
 	if (plate_has_normal && plate_relief > 0.0) {
-		vec3 tx = plate_tn(q.zy);
-		vec3 ty = plate_tn(q.xz);
-		vec3 tz = plate_tn(q.xy);
+		vec3 tx = plate_tn2(q.zy, q2.zy);
+		vec3 ty = plate_tn2(q.xz, q2.xz);
+		vec3 tz = plate_tn2(q.xy, q2.xy);
 		tx = vec3(tx.xy + nm.zy, abs(tx.z) * nm.x);
 		ty = vec3(ty.xy + nm.xz, abs(ty.z) * nm.y);
 		tz = vec3(tz.xy + nm.xy, abs(tz.z) * nm.z);
@@ -2584,6 +2602,10 @@ vec3 plate_finish(vec3 p, vec3 n_model, vec3 view_pos, inout vec3 view_n) {
 		}
 	}
 	return plate_tone * grain;
+}
+vec3 plate_finish(vec3 p, vec3 n_model, vec3 view_pos, inout vec3 view_n) {
+	float rough = 0.8;
+	return plate_forged(p, n_model, view_pos, view_n, rough);
 }
 """
 
@@ -2730,13 +2752,16 @@ void fragment() {
 		bool plate_part = plate_on && metalk && style != 14;
 		if (plate_part) {
 			vec3 plate_n = NORMAL;
-			vec3 plate = plate_finish(vL, vNl, VERTEX, plate_n);
+			float plate_r = 0.8;
+			vec3 plate = plate_forged(vL, vNl, VERTEX, plate_n, plate_r);
 			NORMAL = plate_n;
 			// Issue 2966 r7: the lip is the same iron as the plate (no 2.2x edge lift: it read chalky silver at cam 26)
-			if (part > 0.95) { base = plate; rough = 0.5; metal = 0.62; ao = 1.0; }
-			else if (part > 0.2 && part < 0.3) { base = plate * 0.8; rough = 0.62; metal = 0.55; }
-			else if (dress > 0.2 && dress < 0.3) { base = plate; rough = 0.58; metal = 0.58; ao = 0.9; }
-			else if (part < 0.2) { base = plate * mix(0.35, 0.8, vC.g); rough = 0.7; metal = 0.4; }
+			// Issue 2966 r8: forged iron is dull (the grain's roughness, metal 0.35 to 0.45), and the torn lip is
+			// scorched darker than the plate behind it, never paler.
+			if (part > 0.95) { base = plate * 0.7; rough = plate_r; metal = 0.42; ao = 0.85; }
+			else if (part > 0.2 && part < 0.3) { base = plate * 0.8; rough = plate_r; metal = 0.4; }
+			else if (dress > 0.2 && dress < 0.3) { base = plate * 0.9; rough = plate_r; metal = 0.42; ao = 0.85; }
+			else if (part < 0.2) { base = plate * mix(0.35, 0.8, vC.g); rough = max(plate_r, 0.8); metal = 0.35; }
 		}
 		if (wound_v2 != 3 && style != 14 && !plate_part) {
 			vec4 finish;

@@ -1,5 +1,15 @@
 # V16_37 wreck pilot
 
+## Run 8
+
+Neon's look at the run 7 pilot (contrib/neon/reviews/look_2966r7_5f6a7dbe.md, FIX FIRST) found three things still wrong. Sunward only.
+
+1. **Pale origami edges.** Torn rims, peeled plates and breach lips read as smooth pale facets. The plate finish had one grain octave at the exterior's size, so a petal sat inside one smooth patch of grain, and metal 0.55 at roughness 0.5 lit every flat facet as one sheen under the 6.9 key. The finish (`fx_shaders.gd` `plate_forged`) now adds a finer hammer-mark octave in colour and relief, takes its roughness from the grain (0.7 to 0.86), and the lip, peeled plate and plate back are metal 0.35 to 0.45, darker toward the torn edge (scorch). The peeled plates (`fx_death.gd` `_thick_petal`) now bend once across their middle and end in three uneven teeth, so light breaks across them like bent iron instead of lighting one flat wedge.
+2. **Lamps and core dark on the wreck.** The game path does bind the glow floor on a wreck built already dead (a headless probe with an emissive lamp read `fixture_floor` on every wreck room). The lens sat flat at the top of its recess, facing only out of its bezel, so cameras 26 and 60 never saw it, and its floor glow was 0.075. The Interior Kit lens (`interior_kit.py` `fixture`) is now a shallow block standing proud of the bezel lip (sides visible from any angle), for both the ceiling lamps and the reactor slits, and the wreck floor is 0.45 of the lamp's light (0.15, inside R420's 0.25). The V16_37 export has 125 lamp and 60 core faces (was 25 and 12).
+3. **Bow black triangles and the starboard chunk wall.** Two causes. (a) A painted Sunward wreck keeps the live plating's shader, which had no back-face depth line, so run 7's fix never reached it; the painted copy now uses the same shader with that line (`fx_hull.gd` `wreck_copy_shader`, made at battle load). (b) The bands of black right triangles were holes: an inside wall lying along the break crosses the wavy tear again and again, and every small inside triangle on the tear was dropped. Such a wall (found on the break's calm surface) now keeps its triangles, each going to the piece its middle lies in, so it parts in whole torn patches (`fx_death.gd` `_inside_piece`). Walls across the break still lose their torn strip.
+
+Cloud proof (Godot 4.7.2): the rebuilt unbaked V16_37 export passes check_export, `death_seam_check.gd` (0 machines split, 0 inside triangles outside their piece), and `authored_interiors_check.gd --open-bays` (97.68 percent of the authored interior kept, was 96.71). `death_interiors_check.gd` has the new checks. The A16 fixture is rebaked (interior_kit.py is a hashed input). [r8_cloud_r7_vs_r8.jpg](r8_cloud_r7_vs_r8.jpg) is the same break at the same frame, run 7 left, run 8 right: unbaked, so the hull is white and nothing glows; it shows the bent toothed petals and the darker finish only. The painted PC pilot is the real proof.
+
 ## Run 7
 
 Neon's look at the run 6 pilot (contrib/neon/reviews/look_2966r6_8c686090.md, FIX FIRST) found four things. Sunward only.
