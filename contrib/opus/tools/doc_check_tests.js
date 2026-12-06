@@ -6,8 +6,8 @@
 //   1. every repo path named in AGENTS.md, CLAUDE.md, HANDOFF.md section 0, the three
 //      skills under .claude/skills/ and every docs/playbooks/*.md exists (history files are
 //      out of scope: they name paths that are gone on purpose);
-//   2. HANDOFF.md section 0 names a FINDINGS ruling range ("R<a> to R<b>") whose top is not
-//      more than 3 rulings below the newest file in contrib/opus/findings/;
+//   2. HANDOFF.md section 0 is readable. No ruling range is required. The memory lint forbids
+//      ruling ranges in HANDOFF.md, and this check still flags a stale range if one appears;
 //   3. a README does not state a scenario or golden battle count that differs from
 //      godot/rules/test/scenarios.json, and no README keeps a hand-copied "Latest record"
 //      section (counts and records are generated or deleted, never hand-synced);
