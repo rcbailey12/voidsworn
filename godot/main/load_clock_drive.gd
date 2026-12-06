@@ -283,6 +283,21 @@ func _fight(b: Node, name: String) -> void:
 
 
 # Issue 3055: debris plates of the kept stage still visible on the title (a parked stage must show none)
+# Issue 3055 (Board watch on COMBAT3055 r2): the pooled debris stock grows up to fx DEBRIS_CAP over a session; the soak
+# row counts it so stage_nodes growth can be told apart from a leak.
+func _debris_stock(stage) -> int:
+	if stage == null or not is_instance_valid(stage) or stage.get("gfx") == null:
+		return 0
+	var ds = stage.gfx.get("dstate")
+	if not (ds is Dictionary):
+		return 0
+	var n := 0
+	for body in ds.get("debris", []):
+		if is_instance_valid(body):
+			n += 1
+	return n
+
+
 func _plates_shown(stage) -> int:
 	if stage == null or not is_instance_valid(stage) or stage.get("gfx") == null or not is_instance_valid(stage.gfx):
 		return 0
@@ -314,7 +329,7 @@ func _soak_row(i: int) -> void:
 		"backdrop_nodes": count.call(sc), "stage_nodes": count.call(stage),
 		"stage_battles": int(stage.get("stage_battles")) if stage != null and is_instance_valid(stage) else 0,
 		"stager_keys": int(stage.stage.seen_count()) if stage != null and is_instance_valid(stage) and stage.get("stage") != null else 0,
-		"stage_plates_shown": _plates_shown(stage)}
+		"stage_plates_shown": _plates_shown(stage), "stage_debris_stock": _debris_stock(stage)}
 	print("[loadclock] soak %s" % JSON.stringify(row))
 	var f: FileAccess = null
 	var p := LoadClock.path.get_basename() + "_soak.jsonl"
