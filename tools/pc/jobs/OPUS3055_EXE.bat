@@ -16,6 +16,7 @@ powershell.exe -NoProfile -Command "if ($env:PIN_NEW -notmatch '^[0-9a-f]{40}$')
 if errorlevel 1 (echo FAILED: pass the reviewed 40-character commit & exit /b 2)
 rem a fresh checkout, as the overnight export uses (a lean GPU slot drops payloads the export needs)
 set "OJ_SLOTS=0"
+set "OJ_COLD_SLOT_REASON=g2_export.bat exports and smokes a whole checkout, as the overnight export does; the exe then runs as a first-time player gets it"
 set "OJ_SLOT_KIND=gpu"
 set "OJ_SHARED_WORLD=0"
 set "OJ_COLD_WORLD_REASON=a first-time player has no world bakes; the first battle must bake its own as the game does"
