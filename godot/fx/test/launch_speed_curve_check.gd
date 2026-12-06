@@ -73,7 +73,7 @@ func _check_mode(mode: String) -> void:
 			fx.step(DT)
 			for r in rounds.size():
 				var p: Dictionary = rounds[r]
-				if p.has("pos") and fx.now >= float(p["lt"]) and fx.now < float(p["t1"]) and is_instance_valid(p["mesh"]):
+				if p.has("pos") and fx.now >= float(p["lt"]) and fx.now < float(p["t1"]) and is_instance_valid(p.get("mesh")):
 					(tracks[r] as Array).append([fx.now, p["pos"]])
 		for r in rounds.size():
 			var p: Dictionary = rounds[r]
@@ -113,7 +113,7 @@ func _check_mode(mode: String) -> void:
 				mode, lk, c[4], track.size(), float(FXW._launch_curve(p)["slide_pow"]), float(FXW._launch_curve(p)["s0"]),
 				speeds[0], _speed_at(track, float(p["t0"])), speeds[speeds.size() - 1], worst * 100.0])
 		for p in rounds:
-			if is_instance_valid(p["mesh"]):
+			if is_instance_valid(p.get("mesh")):
 				(p["mesh"] as Node).queue_free()
 		fx.dstate["proj"] = []
 		fx.queue_free()

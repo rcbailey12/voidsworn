@@ -836,7 +836,8 @@ board/torpedo_rework/launch_1121/TL_*.jpg, "Yes much better"): it starts at its 
 its drive and baked nozzle glow dark (a torpedo for 0.7 s, rockets 0.14 s, the star 0.22 s), lights with a flash at the
 nozzle, then turns onto the target. The slide and the flight are one speed curve (issue 3112, Ryan Dec 6 2026: they
 "jump out of the ship, stop and then accerlate"): the round leaves the mouth from rest, gathers speed along the tube,
-meets ignition at the speed the drive starts from and keeps accelerating, never slowing or stopping at ignition
+meets ignition at the speed the drive starts from and keeps accelerating, never slowing or stopping at ignition;
+the flight leaves along the tube's level heading and bends onto the target, paced along the path's own length
 (`_launch_curve`, `launch_speed_curve_check`). It flies flat (issue 1713, Ryan Nov 22: "I'd think we'd keep it flat"): a deck
 tube's slide rises at most about 20 degrees, and from ignition the flight never climbs above the higher of its ignition
 point and the target (`torpedo_flat_flight_check`). Between altitude bands (issue 1582) it stays a straight line that
