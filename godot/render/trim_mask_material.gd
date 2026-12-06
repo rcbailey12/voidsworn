@@ -162,7 +162,7 @@ void fragment() {
 
 static var _shader: Shader = null
 static var _textures := {}   # path -> Texture2D, one GPU copy per map
-static var _trims := {}      # trim json path -> [Texture2DArray, recipe]
+static var _trims := {}      # trim json path, and faction + content key -> [Texture2DArray, recipe]
 
 
 static func is_pilot(mat: Material) -> bool:
@@ -230,7 +230,7 @@ static func clear_static() -> void:
 static func _tex(path: String, normal := false) -> Texture2D:
 	if _textures.has(path):
 		return _textures[path]
-	var img := Image.load_from_file(path)
+	var img := _image(path)
 	if img == null or img.is_empty():
 		push_warning("trim pilot: map not read: " + path)
 		return null
@@ -253,6 +253,19 @@ static func compressed(img: Image, normal := false) -> Image:
 	return img
 
 
+# A map beside a pilot glb. Under res:// the imported resource is read first, so a packed build (which carries imported
+# textures, not the source PNGs) finds the same pixels; a plain folder (side copies, probes) reads the file itself.
+static func _image(path: String) -> Image:
+	if path.begins_with("res://") and ResourceLoader.exists(path):
+		var t := load(path) as Texture2D
+		if t != null:
+			return t.get_image()
+	return Image.load_from_file(path) if FileAccess.file_exists(path) else null
+
+
+# One array per faction trim CONTENT, not per folder (Artoo on PR 3092): two ships of a faction exported to two folders
+# with the same trim set share one GPU copy. The key is the faction, the recipe text and each layer file's md5; a folder
+# whose trim differs gets its own array.
 static func trim_set(folder: String, faction: String) -> Array:
 	var jp := folder.path_join("trim_%s.json" % faction)
 	if _trims.has(jp):
@@ -260,12 +273,19 @@ static func trim_set(folder: String, faction: String) -> Array:
 	if not FileAccess.file_exists(jp):
 		push_warning("trim pilot: no trim set " + jp)
 		return []
-	var recipe = JSON.parse_string(FileAccess.get_file_as_string(jp))
+	var text := FileAccess.get_file_as_string(jp)
+	var recipe = JSON.parse_string(text)
 	if not (recipe is Dictionary):
 		return []
+	var key := faction + ":" + text.md5_text()
+	for k in recipe.get("layers", []):
+		key += ":" + FileAccess.get_md5(folder.path_join(str(recipe["files"][k])))
+	if _trims.has(key):
+		_trims[jp] = _trims[key]
+		return _trims[key]
 	var images: Array[Image] = []
 	for k in recipe.get("layers", []):
-		var img := Image.load_from_file(folder.path_join(str(recipe["files"][k])))
+		var img := _image(folder.path_join(str(recipe["files"][k])))
 		if img == null or img.is_empty():
 			push_warning("trim pilot: layer not read: " + str(k))
 			return []
@@ -274,8 +294,9 @@ static func trim_set(folder: String, faction: String) -> Array:
 	if arr.create_from_images(images) != OK:
 		push_warning("trim pilot: trim array not made for " + faction)
 		return []
-	_trims[jp] = [arr, recipe]
-	return _trims[jp]
+	_trims[key] = [arr, recipe]
+	_trims[jp] = _trims[key]
+	return _trims[key]
 
 
 static func _plain_look(bm: BaseMaterial3D, faction: String) -> BaseMaterial3D:

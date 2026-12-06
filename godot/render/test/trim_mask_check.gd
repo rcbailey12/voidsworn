@@ -27,7 +27,10 @@ func _ok(cond: bool, what: String) -> void:
 func _png(path: String, size: int, c: Color) -> void:
 	var img := Image.create(size, size, true, Image.FORMAT_RGBA8)
 	img.fill(c)
-	img.save_png(path)
+	# a flat input map for the check (not a picture anyone reviews), written as bytes
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_buffer(img.save_png_to_buffer())
+	f.close()
 
 
 func _tex(c: Color) -> ImageTexture:
@@ -97,6 +100,13 @@ func _init() -> void:
 		_ok(str(m.get_meta("look_hull", "")) == "voidsworn" and m.has_meta("look_rim_soft"), "the rim light finds it (look_hull, rim soft)")
 		var second := LOOK.hull(_pilot(folder, "Y_aux.png"), "voidsworn", true) as ShaderMaterial
 		_ok(second != null and second.get_shader_parameter("tm_trim") == arr, "a second ship of the faction shares the trim array")
+		var other := folder.path_join("other_ship")
+		DirAccess.make_dir_recursive_absolute(other)
+		for fn in ["Y_aux.png", "trim_voidsworn.json", "trim_voidsworn_grain.png", "trim_voidsworn_chips.png"]:
+			DirAccess.copy_absolute(folder.path_join(fn), other.path_join(fn))
+		var third := LOOK.hull(_pilot(other, "Y_aux.png"), "voidsworn", true) as ShaderMaterial
+		_ok(third != null and third.get_shader_parameter("tm_trim") == arr,
+			"a ship exported to another folder with the same trim set shares the one array (Artoo on PR 3092)")
 		_ok(second != null and second.get_shader_parameter("tm_aux") != m.get_shader_parameter("tm_aux"), "each ship keeps its own mask")
 		_ok(LOOK.hull(m, "voidsworn") == m, "a finished pilot surface passes through look.gd unchanged")
 		var dmg := FXH.damage_material(m, Transform3D.IDENTITY, {}, 14.5)

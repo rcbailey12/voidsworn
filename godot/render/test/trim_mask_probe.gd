@@ -13,7 +13,6 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 const LOOK := preload("res://render/look.gd")
 const TM := preload("res://render/trim_mask_material.gd")
 const BA := preload("res://render/build_assets.gd")
-const PROV := preload("res://tools/picture_provenance.gd")
 
 var args := {}
 
@@ -136,7 +135,7 @@ func _shoot(cam: Camera3D, r: float, path: String) -> void:
 	var img := root.get_texture().get_image()
 	# the picture's stage (issue 1567): a software renderer is a cloud direction check; the PC's look is a pre-merge capture
 	var stage := str(args.get("stage", "cloud direction check" if RenderingServer.get_video_adapter_name().containsn("llvmpipe") else "pre-merge capture"))
-	if PROV.save_png(img, path, stage) != OK:
+	if load("res://tools/picture_provenance.gd").save_png(img, path, stage) != OK:
 		push_error("trim_mask_probe: could not save " + path)
 	print("trim_mask_probe: wrote " + path)
 
