@@ -16,7 +16,7 @@ R547: Ryan sees final cam 26/170 views of every ship before its final rebake. R5
 **Dec 6 rulings (RULEBOOK 0.4, 0.12, 2.6, 2.7a, 3.14, 3.15):** R553 no per-ship triangle budget or target, detail scales up.
 R554 graphics moonshot slice (Vigil vs Prism). R555 limits loosened: map sizes are minimums, look numbers warn and never fail,
 Glasswright glass may refract. R556 every cap names a real reason or goes; pictures attach full-size close crops. R557 builds
-and fixes go to Opus workers, Codex only for PC-lane jobs, no new DeepSeek jobs. R558 everything is one model. R559 no fast
+and fixes go to Opus workers, Codex only for PC-lane jobs, DeepSeek keeps small exact fixes until its API credit runs out. R558 everything is one model. R559 no fast
 mode for new Codex jobs.
 
 **Who builds now (Ryan, Dec 6 00:37 and 01:35 UTC):** Opus is reset, so builds and fixes go to Opus worker threads

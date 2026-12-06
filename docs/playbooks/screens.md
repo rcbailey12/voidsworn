@@ -346,5 +346,5 @@ enemy's lavender ring and the mint ring under your other ships are board colours
 
 ## 9. Seat
 
-The Board designs the options, writes the brief and judges the captures. An Opus worker builds and Codex runs the PC captures (R557). An Opus worker also does the
-well-specified follow-ups (a string, a test, a moved fact). Muse checks from outside before or straight after the merge.
+The Board designs the options, writes the brief and judges the captures. An Opus worker builds and Codex runs the PC captures (R557). DeepSeek does the
+well-specified follow-ups until its API credit runs out, then an Opus worker (R557) (a string, a test, a moved fact). Muse checks from outside before or straight after the merge.

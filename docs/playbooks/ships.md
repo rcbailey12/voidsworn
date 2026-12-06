@@ -119,7 +119,7 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    share is measured and printed by the kit review (`hull.mosaic_share`, `hull.mosaic_report`) as a report line only: the
    old 0.42 cap (`stack.MOSAIC_MAX`) was removed by R555 (Ryan Dec 6 2026) for the blown-glass B "drawn cane" pick; a slender spindle, about 4 to 1; stones are cut and
    glowing, and optics are small glints, never domes (round 5 outside read, Nov 19). Judge each round at camera 170 beside the
-   concept first. Never see-through to the interior: it shows only in the break-up. Glasswright refraction is allowed again (R555); 2964 run 13 owns it.
+   concept first. Never see-through: every intact-hull surface has transmission 0 and the interior shows only in the break-up. Glasswright refraction is allowed again (R555); 2964 run 13 owns it.
    No wear. The bake marks it authored_look so the game keeps its values (R329). The game's rim back light skips Glasswright
    hulls (`godot/render/look.gd` READ ithar rim_light 0, issue 1315): its specular flared white on the pearl lips.
    **Glasswright V2 stack** (ship exteriors Wave 1, issue 2409; R431 and R441 stay as above, never 1778's seafoam glass line): a
@@ -799,8 +799,8 @@ results, and every change made to the sheet. A build pull request without it com
 ## 8. Seat
 
 The Board assigns the Blender build and recipe run (RULEBOOK 2.6). Codex makes concept pictures and runs captures and
-benches that shape no ship. Muse supplies written design, research and reviews (R451). An Opus worker does well-specified tool
-repairs (R557) (a check, a table, a file format). The Board writes the fleet briefs, accepts sheets, looks at every sweep and
+benches that shape no ship. Muse supplies written design, research and reviews (R451). DeepSeek does well-specified tool
+repairs until its API credit runs out, then an Opus worker (R557) (a check, a table, a file format). The Board writes the fleet briefs, accepts sheets, looks at every sweep and
 puts one image in front of Ryan. Hand a picture back to the Board whenever a gate passes but the ship looks wrong:
 a pass on the numbers is not a pass on the look.
 

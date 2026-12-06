@@ -218,7 +218,7 @@ those old jobs were already merged? That's a big miss."). Set: Board (R288).
 | Board: reviews, merges, specs, visual calls, picks put to Ryan | One Claude thread, Opus 5.5 | judgement is the bottleneck (R128, R194) |
 | Ship models in Blender (blockouts, build sheets, hulls, kits, the station) | Opus worker threads (R557, Ryan Dec 6 2026); the Blender runs that need the PC go to Codex lanes | Ryan picked Opus for Blender (R205); "yes opus for builds" (R557) |
 | Hard or open-ended builds, and read-only code audits | Board-assigned Opus worker threads (R557) | Reserve Opus for the work that needs its judgement (R206, R242); Opus usage reset Dec 6 (R557) |
-| Well-specified code: rules, tests, scripts, screens to a spec | Opus worker threads (R557; DeepSeek gets no new build or fix jobs, R519 superseded) | "yes opus for builds" (R557) |
+| Well-specified code: rules, tests, scripts, screens to a spec | Small, exact, cheap fixes: DeepSeek V4.1 Flash workhorse on the PC until its API credit runs out (R519, R557); other well-specified code: Opus worker threads (R557) | "If not finish it out" (R557, Ryan Dec 6 2026 20:14 UTC); "yes opus for builds" (R557) |
 | Jobs that need the PC lanes: captures, benches, PC GPU and Blender runs | Codex on the PC, up to twelve local lanes, one job per lane (lanes C to L code only; 2.7), normal speed (2.7a) | Codex is low, about 18 percent weekly on Dec 6; builds and fixes go to Opus workers (R557) |
 | Checks of a seat's own work: a different model checks it (Codex's pipeline work is traced or checked by Opus or Muse) | Opus worker or Muse | "It feels like that makes sense to be checked by a different model" (R219) |
 | Research, design ideas and recommendations, design text, outside checks (no concept pictures) | Muse (Rey chairs) | several models, an outside view (R128); Ryan, Nov 24 (R451): "muse should have ideas for designs and recommendations but it shouldn't actually concept it, leave that to codex and its better image gen. muse does the research and views" |
@@ -229,8 +229,8 @@ those old jobs were already merged? That's a big miss."). Set: Board (R288).
 The standing seat rules (rewritten Nov 15 from Muse's opus_check_719; dated seat state, such as whether this month's API
 credit is live, is status and lives in LOOP.md "The seats"):
 - Codex takes only jobs that need the PC lanes (captures, benches, PC GPU and Blender runs); builds and fixes go to Opus worker
-  threads (R557, Ryan Dec 6 2026). DeepSeek gets no new build or fix jobs; Opus workers cover them (R557 supersedes R519's
-  DeepSeek routing). R234 ("Codex only when nothing else can") stays retired (R478). Ends when Ryan says Codex usage or Opus
+  threads (R557, Ryan Dec 6 2026). Small, exact, cheap code fixes stay with the DeepSeek workhorse until its API credit runs out
+  (R519, kept by R557: Ryan Dec 6 2026 20:14 UTC, "If DeepSeek is done with API credits, sure. If not finish it out"); then Opus workers take them. R234 ("Codex only when nothing else can") stays retired (R478). Ends when Ryan says Codex usage or Opus
   usage has changed.
 - Kimi is no longer a seat. Nothing is sent to Kimi (R257, Ryan, Nov 15: "Kimi is maxed out until 12/12. I just cancelled. I don't think it's worth continuing given the usage issues"). Route its former jobs through the current seat list in LOOP.md.
 - Codex is on the Pro plan (R264, Ryan, Nov 15: "it's on the pro plan, so significant usage upgrade"). SUPERSEDED, kept so nobody follows it: "Codex is near its weekly limit ... the Board runs the PC GPU steps" (R257,

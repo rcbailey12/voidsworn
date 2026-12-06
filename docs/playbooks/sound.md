@@ -74,5 +74,5 @@ What that means for every sound:
 
 ## 3. Seat
 
-Muse researches and sources. An Opus worker wires sounds into the game (R557) and builds the listening page. The Board writes the
+Muse researches and sources. An Opus worker (or DeepSeek for small exact fixes, until its API credit runs out, R557) wires sounds into the game and builds the listening page. The Board writes the
 ladder and judges with Ryan's picks. Ryan's ear decides.
