@@ -3578,6 +3578,7 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 		print("[move] %s %s %s size %.2f hexes %d turns %d dur %.2f s, %.0f ms a hex, speed %.2f" % [str(id), _side(id), str(u.get("cls", "")), size, path.size() - n_rot, n_rot, dur * mv_speed, per * mv_speed, mv_speed])
 	var engine_tag := "engine_%s_%s" % [gen, str(id)]
 	var move_sfx := sfx
+	var scrapes := _scrape_points(path)
 	move_sfx.move_engine(engine_tag, sv.visual_position, str(u.get("fac", "")), size, jets_only or turns_only, wing)
 	var eng_on: bool = gfx != null and gfx.has_method("set_engine")
 	# issue 1581 item 5: Burn and fire. The guns that will fire when the hull settles start turning toward the target
@@ -3608,6 +3609,13 @@ func _play_move(id, path: Array, charge: bool, ram_target := "") -> void:
 			gfx.pre_aim(str(id), str(pa["target"]), xf_end, int(pa["slot"]), str(pa["wid"]), int(pa["n"]))
 		if skip:
 			sv.speed_k = float(PACE["skip"])
+		if not scrapes.is_empty():
+			var at: Vector3 = sv.visual_position()
+			for k in range(scrapes.size() - 1, -1, -1):
+				var c: Vector3 = scrapes[k]
+				if Vector2(at.x - c.x, at.z - c.z).length() < board.HW * 0.45:
+					move_sfx.play("evt_asteroid_scrape", {"pos": c, "gain": 0.6 if bool(u.get("squadron", false)) else 1.0})
+					scrapes.remove_at(k)
 		if eng_on:
 			# The main drive follows the forward push (issue 505: a burn to gain speed, a hot low glow while coasting;
 			# G4 fx engine level: idle, 2 full burn)
@@ -3886,6 +3894,14 @@ func _flight_obstacles(sv: ShipView, steps: Array, half: Vector3, ram_target := 
 		var ext: Vector3 = box["half"]
 		if _near_flight_box(box["pos"], lo, hi, radius + Vector2(ext.x, ext.z).length()):
 			boxes.append(box)
+	for cell: Vector2i in _rock_cells().values():
+		if _near_flight_box(board.hex_world(cell.x, cell.y), lo, hi, radius + 13.0):
+			boxes.append(_rock_box(cell.x, cell.y))
+	return boxes
+
+
+# The asteroid hexes on the board (rock terrain and asteroid holes; hulks, stations, the dead star and planets are not rock).
+func _rock_cells() -> Dictionary:
 	var rock_cells := {}
 	for hole in V.get("map", {}).get("holes", []):
 		if str(hole.get("kind", "")) in ["hulk", "station", "deadstar", "planet"]:
@@ -3897,10 +3913,22 @@ func _flight_obstacles(sv: ShipView, steps: Array, half: Vector3, ram_target := 
 		if terrain[key] == "rock" and not rock_cells.has(key):
 			var qr: PackedStringArray = str(key).split(",")
 			rock_cells[key] = Vector2i(int(qr[0]), int(qr[1]))
-	for cell: Vector2i in rock_cells.values():
-		if _near_flight_box(board.hex_world(cell.x, cell.y), lo, hi, radius + 13.0):
-			boxes.append(_rock_box(cell.x, cell.y))
-	return boxes
+	return rock_cells
+
+
+# issue 3125: the hex centres of the asteroid hexes a move passes over (a ship may fly above or below a rock for +1
+# movement but never end on it), in path order. The glide plays evt_asteroid_scrape as the hull crosses each one.
+func _scrape_points(path: Array) -> Array:
+	var rocks := _rock_cells()
+	var out: Array = []
+	if rocks.is_empty():
+		return out
+	for st in path:
+		if _jt(st.get("rot")) or not st.has("q") or not st.has("r"):
+			continue
+		if rocks.has(board.key(int(st["q"]), int(st["r"]))):
+			out.append(board.hex_world(int(st["q"]), int(st["r"])))
+	return out
 
 
 static func _near_flight_box(p: Vector3, lo: Vector3, hi: Vector3, margin: float) -> bool:
