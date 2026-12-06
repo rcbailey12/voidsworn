@@ -173,17 +173,18 @@ function decision(holder, resources, active, pending, reserved, limits = policy)
   const diskNeed = diskFloor + limits.warmSlotGiB;
   const reasons = [];
   if (pending) reasons.push(pending);
-  if (active >= limits.maxJobs) reasons.push('job ceiling');
   if (!Number.isFinite(ram) || ram < ramNeed) reasons.push('RAM');
   if (!Number.isFinite(vram) || vram < vramNeed) reasons.push('VRAM');
   if (!Number.isFinite(disk) || !Number.isFinite(diskNeed) || disk <= diskNeed) reasons.push('disk');
-  const capacityBlocked = reasons.includes('job ceiling') ||
+  // Issue 3095 (R556): no job-count ceiling. Each job's declared RAM and VRAM, the 8 GiB RAM floor, the 16 GB card's live
+  // free VRAM and the disk floor decide; queue jobs are also bound by their warm checkouts (gpu_queue.js, runner_common.ps1).
+  const capacityBlocked =
     (Number.isFinite(ram) && reasons.includes('RAM')) || (Number.isFinite(vram) && reasons.includes('VRAM'));
   // A disk floor or a failed probe is its own reason to hold, never explained by a live job ahead.
   const independent = reasons.includes('disk') || !Number.isFinite(ram) || !Number.isFinite(vram);
   const show = n => Number.isFinite(n) ? n.toFixed(2) : 'unavailable';
   return { ok: !reasons.length, capacityBlocked, independent, line: `GPU ${reasons.length ? 'hold' : 'admit'} ${holder.issue} (${holder.mode}): ` +
-    `jobs ${active} / ${limits.maxJobs}; RAM ${show(ram)} GiB free, need >= ${show(ramNeed)}; ` +
+    `jobs ${active} running; RAM ${show(ram)} GiB free, need >= ${show(ramNeed)}; ` +
     `VRAM ${show(vram)} GiB free, need >= ${show(vramNeed)}; C: ${show(disk)} GiB free, need > ${show(diskNeed)}` +
     (reasons.length ? `; ${reasons.join(', ')}` : '') };
 }

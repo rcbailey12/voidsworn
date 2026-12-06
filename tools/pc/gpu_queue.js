@@ -45,14 +45,15 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
   const report = line => { append(admissionLog, line); reported = true; };
   if (staged) {
     // The watcher serializes dispatch decisions, not jobs. Bound concurrent staged jobs that
-    // have not yet acquired their warm checkout, without reserving a GPU or any VRAM.
+    // have not yet acquired their warm checkout, without reserving a GPU or any VRAM: one per warm slot (issue 3095,
+    // the slot count is the real bound, each a seeded checkout on disk; there is no separate job-count ceiling).
     const active = fs.readdirSync(path.dirname(running), { withFileTypes: true }).filter(entry => {
       if (!entry.isFile() || !/\.bat$/i.test(entry.name)) return false;
       try { return queueSpec(fs.readFileSync(path.join(path.dirname(running), entry.name), 'utf8'), entry.name)?.mode === 'staged'; }
       catch { return false; } // A different worker may have just filed its batch.
     });
     const { ram, disk, diskFloor } = await slots.measure(root);
-    const why = !slots.cleared() ? 'gpu_go.txt' : active.length >= slots.limits.maxJobs ? 'staged job ceiling'
+    const why = !slots.cleared() ? 'gpu_go.txt' : active.length >= slots.limits.warmSlots.length ? 'staged: every warm checkout taken'
       : !(ram >= slots.ramFloorGiB + spec.needs.ram) ? 'RAM' : !(disk > diskFloor) ? 'disk' : '';
     if (why) { report(`GPU hold ${name}: staged checkout/import; ${why}`); return 3; }
   } else if (!await slots.step(holder, holder, { report })) {

@@ -111,8 +111,10 @@ async function main() {
     readings = good;
     const fourth = await add('look-4', 'shared').start();
     const fifth = add('look-5', 'shared');
-    readings = { ...good, ram: 50, vram: 40 };
+    // issue 3095: no job-count ceiling; a fifth job waits only for real room (here VRAM), never for a count
+    readings = { ...good, ram: 50, vram: 7 };
     assert.equal(await fifth.try(), 3);
+    readings = { ...good, ram: 50, vram: 40 };
     const speed = add('speed-test', 'solo');
     assert.equal(await speed.try(), 3);
     await a.finish(); await b.finish(); await third.finish(7); await fourth.finish();
@@ -126,13 +128,13 @@ async function main() {
     assert(evidence.some(line => /hold look-3.*; VRAM$/.test(line)));
     assert(evidence.some(line => /hold look-3.*; disk$/.test(line)));
     assert(evidence.some(line => /hold look-3.*; gpu_go\.txt$/.test(line)));
-    assert(evidence.some(line => /admit look-3.*jobs 2 \/ 4/.test(line)));
-    assert(evidence.some(line => /hold look-5.*; job ceiling$/.test(line)));
+    assert(evidence.some(line => /admit look-3.*jobs 2 running/.test(line)));
+    assert(evidence.some(line => /hold look-5.*; VRAM$/.test(line)));
     assert(evidence.some(line => /hold speed-test.*waiting to run solo/.test(line)));
-    assert(evidence.some(line => /admit speed-test.*jobs 0 \/ 4/.test(line)));
+    assert(evidence.some(line => /admit speed-test.*jobs 0 running/.test(line)));
     assert(evidence.some(line => /hold look-5.*; solo$/.test(line)));
     for (const line of evidence.filter(line => /look-3|speed-test|hold look-5/.test(line))) console.log(line);
-    console.log('PASS GPU queue: third and fourth overlap, resource floors and ceiling hold, pause wins, speed runs alone');
+    console.log('PASS GPU queue: third and fourth overlap, resource floors hold with no count ceiling, pause wins, speed runs alone');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }
 main().catch(e => { console.error(e); process.exitCode = 1; });

@@ -27,14 +27,16 @@ for n in ('preview.jpg', 'feature_table.md', 'checks.json', 'manifest.json', 'fi
         PICTURES.copy('%s/%s' % (O, n), '%s/%s' % (D, n))
     else:
         shutil.copy('%s/%s' % (O, n), '%s/%s' % (D, n))
-im = PICTURES.open(ov); PICTURES.save(im.resize((im.width * 720 // im.height, 720)), '%s/outline_check.jpg' % D, quality=85)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from full_crops import save_with_crops  # issue 3095 (R556): full-size close crops beside each 720 px picture
+im = PICTURES.open(ov); save_with_crops(PICTURES, im.resize((im.width * 720 // im.height, 720)), '%s/outline_check.jpg' % D, [('outline', im)], quality=85)
 beauty = [l for l in open('%s/tools/blender/build_sheets/ships/%s.py' % (REPO, s)) if l.startswith('BEAUTY')][0].split("'")[1]
 a = PICTURES.open('%s/%s' % (REPO, beauty), reference=True).convert('RGB').resize((540, 360))
 b = PICTURES.open('%s/beauty_cam.png' % R).convert('RGBA'); bg = Image.new('RGBA', b.size, (58, 58, 60, 255)); bg.alpha_composite(b)
-b = bg.convert('RGB').resize((540, 360))
+b_full = bg.convert('RGB'); b = b_full.resize((540, 360))
 c = Image.new('RGB', (540, 720)); c.paste(a, (0, 0)); c.paste(b, (0, 360))
 d = ImageDraw.Draw(c); d.text((8, 8), s + ' accepted beauty', fill=(255, 255, 255)); d.text((8, 368), s + ' blockout at the fitted beauty camera', fill=(255, 255, 255))
-PICTURES.save(c, '%s/beauty_vs_blockout.jpg' % D, quality=85)
+save_with_crops(PICTURES, c, '%s/beauty_vs_blockout.jpg' % D, [('blockout', b_full)], quality=85)
 shutil.copy('%s/%s_fit.json' % (R, s), '%s/fit.json' % D)
 shutil.copy('%s/%s_weapon_match.json' % (R, s), '%s/weapon_match.json' % D)
 # R241 review picture: one named item, 1280 by 720, with the actual slot/mount table beside the concept comparison.

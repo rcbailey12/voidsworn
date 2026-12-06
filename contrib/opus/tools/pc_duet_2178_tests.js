@@ -127,7 +127,7 @@ async function main() {
       if (nextMode === 'at cap') {
         const factsFile = path.join(dir, 'facts.json');
         const facts = JSON.parse(read(factsFile));
-        facts.gpu.maxJobs = 1;
+        facts.gpu.warmSlots = facts.gpu.warmSlots.slice(0, 1);
         write(factsFile, JSON.stringify(facts));
       }
       write(path.join(dir, 'gpu_go.txt'), 'GPU cleared\r\n');
@@ -193,7 +193,7 @@ async function main() {
               'replacement watcher did not poll a second time while holding the serial batch');
           } else {
             const admission = path.join(queue, 'logs', 'gpu_admission.log');
-            const why = nextMode === 'solo' ? 'waiting to run solo' : 'queue job ceiling';
+            const why = nextMode === 'solo' ? 'waiting to run solo' : 'every warm slot taken';
             await until(() => fs.existsSync(admission) && read(admission).includes('GPU hold ' + next + ': ' + why),
               'replacement watcher did not record the ' + nextMode + ' hold');
           }
