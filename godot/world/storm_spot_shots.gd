@@ -57,7 +57,11 @@ func _run() -> void:
 		size = size / 2
 		label = "_preview"
 	# the gas giants Ryan can meet: ALT 0 is the pale green one in his Dec 6 shot
-	var looks := [["alt0", SKY.PLANETS_ALT[0], 4100], ["alt2", SKY.PLANETS_ALT[2], 4102], ["p3", SKY.PLANETS[3], 4103]]
+	var looks := [["alt0", SKY.PLANETS_ALT[0], 4100], ["alt2", SKY.PLANETS_ALT[2], 4102]]
+	for i in SKY.PLANETS.size():
+		if int(SKY.PLANETS[i]["kind"]) == 0:
+			looks.append(["p%d" % i, SKY.PLANETS[i], 4110 + i])
+			break
 	for entry in looks:
 		var name: String = entry[0]
 		var P: Dictionary = entry[1]
