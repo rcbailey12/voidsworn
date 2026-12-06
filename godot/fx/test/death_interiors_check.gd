@@ -182,6 +182,24 @@ func _open_bay_material() -> void:
 		and is_equal_approx(float(dead_lens.get_shader_parameter("fixture_floor")), HULL.FIXTURE_FLOOR),
 		"a lens powered down by dark_interior keeps its emission map and wreck glow floor")
 	fx_dark.free()
+	# Issue 2966 r10b (Board on R556/R555): a lamp lens (open-bay kit, role wall, own emission map) is a small HDR light
+	# like the core, so it reads as glowing under the battle key; the core keeps its own HDR band and no lamp scale.
+	_check(dead_lens.get_shader_parameter("lamp_hdr") == null or float(dead_lens.get_shader_parameter("lamp_hdr")) == 1.0,
+		"a core is not scaled as a lamp lens")
+	var lamp_src := source.duplicate() as ORMMaterial3D
+	lamp_src.resource_name = "vigil_inside_lamp"
+	var lamp_inst := MeshInstance3D.new()
+	var lamp_mesh := BoxMesh.new()
+	lamp_mesh.material = lamp_src
+	lamp_inst.mesh = lamp_mesh
+	HULL._mark_interior(lamp_inst, {"interior_kit": 3, "interior_materials": [lamp_src.resource_name],
+		"interior_roles": {lamp_src.resource_name: "wall"}})
+	var lamp := HULL.interior_material_v2(lamp_src, Transform3D.IDENTITY, {}, wound, 14.5, 1.0)
+	_check(is_equal_approx(float(lamp.get_shader_parameter("fixture_floor")), HULL.FIXTURE_FLOOR)
+		and is_equal_approx(float(lamp.get_shader_parameter("lamp_hdr")), HULL.LAMP_HDR) and HULL.LAMP_HDR > 1.0,
+		"a wreck lamp lens is a small HDR light (lamp_hdr), not held at R420's 0.25")
+	_check(SH.INTERIOR.contains("bool hdr_core = (role == 2 || lens > 0.0)"), "the lens joins the core's HDR band in the room shader")
+	lamp_inst.free()
 	source.emission_enabled = false
 	var wall := HULL.interior_material_v2(source, Transform3D.IDENTITY, {}, wound, 14.5, 1.0)
 	_check(wall.get_shader_parameter("fixture_floor") == null or float(wall.get_shader_parameter("fixture_floor")) == 0.0,

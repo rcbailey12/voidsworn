@@ -1,5 +1,13 @@
 # V16_37 wreck pilot
 
+## Run 10b
+
+Stage: game shader only, cloud check. No rebake (the export is unchanged). The Board's note (R556, R555): R420's 0.25 starting value for interior glow is art direction, not flash comfort, so it does not bind the wreck lamps.
+
+**Lamps glow under the key.** Under 0.25 a lamp lens in the battle key's direct light read as lit tan plastic. A lamp lens (open-bay kit, role wall, its own emission map) now joins the core's HDR band in the room shader (`fx_shaders.gd` INTERIOR, `lamp_hdr`; `fx_hull.gd` `LAMP_HDR` 6.0, on top of the 0.72 wreck floor). Its colour is deepened toward amber (`LAMP_DEEPEN`) so the game's AgX keeps it amber, not cream, and its diffuser takes a tenth of the key on the lens texels only, so the bezel is unchanged. It stays small (only the modelled lens) and steady (no pulse on the lens), so nothing flashes. `death_interiors_check` checks the lens binding and the HDR path.
+
+Cloud proof ([r10b_lamp_vs_deck_cards_cloud.jpg](r10b_lamp_vs_deck_cards_cloud.jpg), lavapipe Forward+, the wreck's own lamp and deck materials on flat cards, `wreck_split_shot.gd` lampview mode): with the 6.9 key falling straight on both, the run 10 lens is pale pink grey (sRGB 179, 162, 152) and the 10b lens is warm amber (198, 174, 137); with every light off, 129, 67, 28 against 198, 154, 74. In a straight-on key the lit deck plate is still whiter than the lens; the lens reads by colour there and by brightness in shade. Values tried: x3 read peach, x8 burned to cream. The PC pilot and Neon judge it.
+
 ## Run 10
 
 Stage: code, kit and cloud trace only. Nothing installed and no GPU pilot yet; PILOT2966R10 (pc-out-2966r10) proves the look. Base: main merged into codex/issue-2966 f891499a (one conflict, the A16 record; main's taken, then rebaked).

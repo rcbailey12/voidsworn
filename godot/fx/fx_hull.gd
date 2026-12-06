@@ -811,6 +811,8 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 				# emission maps), so those keep a faint residual glow on a dark wreck. Walls carry no emission map.
 				if bool(rl[1]) and bool(b.get_meta("fx_open_bay_trim", false)) and int(rl[0]) in [0, 2]:
 					m.set_shader_parameter("fixture_floor", FIXTURE_FLOOR)
+					if int(rl[0]) == 0:
+						m.set_shader_parameter("lamp_hdr", LAMP_HDR)
 	m.set_shader_parameter("tri_scale", 1.0 / maxf(L * 0.012, 1e-3))
 	m.set_shader_parameter("wound_v2", int(wv.get("kind", 0)))
 	for key in ["scorch_col", "rim_metal"]:
@@ -848,6 +850,10 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 # Issue 2966 r9 (Neon look r8: still no lamp reads on the wreck): 0.72 of the lamp's 0.34 is 0.245, at R420's 0.25 cap
 # for a non-core light, and the kit now also hangs lamps on the bay walls, facing across the room.
 const FIXTURE_FLOOR := 0.72
+# Issue 2966 r10b (Board, Dec 6: R420's 0.25 does not bind the wreck lamps under R556/R555; flash comfort still holds):
+# the r10 lens under the battle key read lit tan (sRGB 211, 173, 151), not lit. A lamp lens is now a small steady HDR
+# light like the core: this scales its own emission (0.34 x 0.72 floor on a wreck), no pulse, so nothing flashes.
+const LAMP_HDR := 6.0
 const INTERIOR_ROLES := {"bone": 1, "core": 2, "glass": 3, "glass_strut": 3, "organ": 4, "gland": 4}
 
 

@@ -179,7 +179,7 @@ func _lamp_views(world: Node, cam: Camera3D, out: String) -> void:
 			var mat := m.get_active_material(si)
 			var src: Material = mat.get_meta("fx_hull_source") if mat != null and mat.has_meta("fx_hull_source") else mat
 			if mat is ShaderMaterial and not quads.has("deck") and src != null and src.has_meta("extras") \
-					and str(src.get_meta("extras")).contains("'deck'"):
+					and str(src.get_meta("extras")).contains("deck") and not str(src.get_meta("extras")).contains("vigil"):
 				quads["deck"] = mat
 			if not (src != null and src.has_meta("extras") and str(src.get_meta("extras")).contains("vigil_lamp")): continue
 			if mat is ShaderMaterial and not quads.has("lamp"):
@@ -219,32 +219,54 @@ func _lamp_views(world: Node, cam: Camera3D, out: String) -> void:
 				found.append([n.dot((front - mid).normalized()), front, n])
 	# The wreck's own lens material (and a deck's beside it) on a plain card facing the camera, far from the wreck, under
 	# the same lights: the lens's emitted colour with no bezel, wall or angle in the way.
-	var card := MeshInstance3D.new()
-	var qm := QuadMesh.new()
-	qm.size = Vector2(1.0, 1.0)
-	card.mesh = qm
-	world.add_child(card)
+	# Issue 2966 r10b: a deck card beside it, so the picture shows the lens against lit iron under the same key.
+	var cards: Array = []
+	for side in [-1, 1]:
+		var card := MeshInstance3D.new()
+		var qm := QuadMesh.new()
+		qm.size = Vector2(0.9, 0.9)
+		card.mesh = qm
+		world.add_child(card)
+		card.global_position = Vector3(0.5 * side, 400, 0)
+		cards.append(card)
 	var lights := world.find_children("*", "Light3D", true, false)
 	for key in ["lamp", "lamp_dark"]:
 		if not quads.has("lamp"): continue
 		# lamp: under the scene's key and fill; lamp_dark: every light off, so only the lens's own glow is left
 		for l in lights: (l as Light3D).visible = key == "lamp"
-		card.material_override = quads["lamp"]
-		card.global_position = Vector3(0, 400, 0)
-		cam.global_position = Vector3(0, 400, 1.2)
-		cam.look_at(card.global_position, Vector3.UP)
+		(cards[0] as MeshInstance3D).material_override = quads["lamp"]
+		(cards[1] as MeshInstance3D).material_override = quads.get("deck", quads["lamp"])
+		# the key falls straight on both cards: the camera sits on the key's side, the cards face it (the worst case)
+		var kd := Vector3(0, 0, -1)
+		var best_e := -1.0
+		for l in lights:
+			if l is DirectionalLight3D and (l as Light3D).light_energy > best_e:
+				best_e = (l as Light3D).light_energy
+				kd = -(l as Node3D).global_transform.basis.z
+		var up := Vector3.UP if absf(kd.dot(Vector3.UP)) < 0.95 else Vector3.RIGHT
+		var right := kd.cross(up).normalized()
+		cam.global_position = Vector3(0, 400, 0) - kd * 1.6
+		cam.look_at(Vector3(0, 400, 0), up)
+		for i in 2:
+			var cd := cards[i] as MeshInstance3D
+			cd.global_position = Vector3(0, 400, 0) + right * (0.5 if i == 0 else -0.5)
+			cd.look_at(cd.global_position + kd, up)
+			cd.rotate_object_local(Vector3.UP, PI)   # a QuadMesh faces +Z; look_at points -Z at the target
 		for j in 4:
 			await process_frame
 		await RenderingServer.frame_post_draw
 		var img := root.get_texture().get_image()
-		var c := Vector2i(img.get_width() / 2, img.get_height() / 2)
-		var col := Color(0, 0, 0)
-		for dy in range(-4, 5):
-			for dx in range(-4, 5):
-				col += img.get_pixelv(c + Vector2i(dx, dy)) / 81.0
+		var picks := {}
+		for name in ["lamp", "deck"]:
+			var c := cam.unproject_position((cards[0] if name == "lamp" else cards[1]).global_position)
+			var col := Color(0, 0, 0)
+			for dy in range(-4, 5):
+				for dx in range(-4, 5):
+					col += img.get_pixelv(Vector2i(c) + Vector2i(dx, dy)) / 81.0
+			picks[name] = "%d %d %d" % [col.r8, col.g8, col.b8]
 		preload("res://tools/picture_provenance.gd").save_png(img, out.path_join("card_%s.png" % key), "pre-merge capture", true)
-		print("CARD %s centre sRGB %d %d %d" % [key, col.r8, col.g8, col.b8])
-	card.queue_free()
+		print("CARD %s lens sRGB %s deck sRGB %s" % [key, picks["lamp"], picks["deck"]])
+	for card in cards: (card as MeshInstance3D).queue_free()
 	for l in lights: (l as Light3D).visible = true
 	found.sort_custom(func(x, y): return x[0] > y[0])
 	var used: Array = []

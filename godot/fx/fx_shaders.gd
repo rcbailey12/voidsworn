@@ -3461,6 +3461,10 @@ uniform bool has_orm = false;
 uniform bool stock_trim = false;
 // Issue 2966 r6: a modelled lens or core keeps this share of its own emission map on a powered-down wreck.
 uniform float fixture_floor = 0.0;
+// Issue 2966 r10b (Board on R556/R555: R420's 0.25 is art direction, not flash comfort): an open-bay lamp lens is a
+// small HDR light like the core, so it reads as glowing even under the battle key. lamp_hdr scales its own emission map.
+uniform float lamp_hdr = 1.0;
+const vec3 LAMP_DEEPEN = vec3(1.0, 0.7, 0.45);
 const float WRECK_SHADOW_FILL = 0.3;   // issue 2966 r9: see the end of fragment()
 uniform float base_metal = 0.0;
 uniform float base_rough = 0.8;
@@ -3741,6 +3745,7 @@ void fragment() {
 	// Cut full-face Directorate emission on the first wreck frame. A 0.8 s fade could still light the entire box.
 	// Keep the narrow blue strips above, which still pulse and fade on the death clock.
 	bool directorate_wreck = wound_v2 == 1 && fx_wreck > 0.0;
+	float lens = 0.0;   // issue 2966 r10b: how much of this texel is a lamp lens (open-bay kit only)
 	vec3 bem = vec3(0.0);
 	if (!directorate_wreck) {
 		// H3: legacy surfaces keep only authored brightness, in faction colour. Role-table colour is already correct.
@@ -3749,9 +3754,18 @@ void fragment() {
 		float am = max(v2_interior_accent.r, max(v2_interior_accent.g, v2_interior_accent.b));
 		// Issue 2966 r6: only an open-bay lens or core (fixture_floor > 0) keeps a faint glow once the wreck is dark.
 		bem = (trusted ? bsrc : v2_interior_accent / max(am, 1e-3) * bl) * max(pw * (1.0 - wr), fixture_floor) * mix(0.15, 1.0, open_f);
+		// Issue 2966 r10b: a lamp lens (open-bay kit, role wall, its own emission map) joins the HDR band. Its diffuser
+		// takes little of the key (the map's lit texels only, so the bezel round it is unchanged), so it reads as a light,
+		// not as lit tan plastic.
+		if (role == 0 && fixture_floor > 0.0) {
+			lens = clamp(max(texture(base_em_tex, UV).r, max(texture(base_em_tex, UV).g, texture(base_em_tex, UV).b)) * 1.5, 0.0, 1.0);
+			bem *= lamp_hdr * mix(vec3(1.0), LAMP_DEEPEN, lens);   // deeper orange, so AgX keeps it amber, not cream
+			ALBEDO *= mix(1.0, 0.1, lens);
+		}
 	}
-	bool hdr_core = role == 2 && !directorate_wreck;
-	// R420: non-core light at most 0.25, held by scaling (Fable review H2); a core is the HDR band and passes
+	bool hdr_core = (role == 2 || lens > 0.0) && !directorate_wreck;
+	// R420: non-core light at most 0.25, held by scaling (Fable review H2); a core is the HDR band and passes, and so does
+	// a lamp lens (issue 2966 r10b, R556: the 0.25 is art direction, not flash comfort; the lens is small and steady)
 	vec3 soft = em + (hdr_core ? vec3(0.0) : bem);
 	float pk = max(soft.r, max(soft.g, soft.b));
 	soft *= pk > 0.25 ? 0.25 / pk : 1.0;
