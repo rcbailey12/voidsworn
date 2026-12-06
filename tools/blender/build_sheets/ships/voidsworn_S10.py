@@ -196,31 +196,19 @@ def build(K):
     K.mass('Hull: the blade', hull, 'black iron plate',
            note='a long faceted blade: crowned deck, big upper facets, the broadside band, lower facets, a flat worked belly; widest (2.9) at the stern third')
     K.mark('blade', 'hull', ['facet', 'step', 'chamfer'])
-    # The side below the gallery runs between the actual hull frames. Aft of
-    # the guns, carry the same register up the belt into the drive shoulder.
     frames = tuple(r[0] for r in ST)
-    drive = -2.9
-    # Keep the installed quarter-unit slat rhythm above the flank. Split each
-    # frame bay evenly rather than leaving an untiled remainder at its end.
+    # Keep the upper slat rhythm on the deck. The three flank facets use the
+    # longer register of the drive shoulder, gallery and bow instead.
     slat_stations = [frames[0]]
     for a, b in zip(frames, frames[1:]):
         count = max(1, round((a - b) / .25))
         slat_stations.extend(a + (b - a) * i / count for i in range(1, count))
         slat_stations.append(b)
     slats = [ring(x) for x in slat_stations]
-    rb = [r for r in slats if r[0][0] >= 3.2]
-    ra = [r for r in slats if r[0][0] <= 3.2]
-    belt = [r for r in slats if r[0][0] >= drive]
-    stern = [ring(x) for x in xs if x <= drive]
+    flank_frames = (frames[-1], -4.4, -2.95, -0.2, 2.95, 5.2, frames[0])
     plate_jobs = [('hull', slats, dict(PL, faces=[0, 13], mats={'siron': 3, 'siron2': 2}, seed=11, inv='deck_plates')),
-                  ('hull_fb', rb, dict(PL, faces=[2, 11], tri=True, mats={'siron': 4, 'siron2': 2}, seed=12, inv='flank_plates', size=(0.32, 0.6))),
-                  ('hull_f', ra, dict(PL, faces=[2, 11], mats={'siron': 4, 'siron2': 2}, seed=16, inv='flank_plates')),
-                  ('hull_b', belt, dict(PL, faces=[3, 10], mats={'siron2': 3, 'siron': 2}, seed=13, inv='flank_plates', size=(0.24, 0.45))),
-                  ('stern_belt', stern, dict(PL, faces=[3, 10], mats={'siron2': 3, 'siron': 2}, seed=13,
-                                            inv='flank_plates', size=(0.27, 0.68),
-                                            frames=(drive, *(x for x in frames if x < drive)))),
-                  ('hull_l', rings, dict(PL, faces=[4, 9], mats={'siron': 3, 'siron2': 2}, seed=14,
-                                        inv='flank_plates', frames=frames, size=(0.27, 0.68))),
+                  ('flank', rings, dict(PL, faces=[2, 3, 4, 9, 10, 11], mats={'siron': 4, 'siron2': 3},
+                                       seed=14, inv='flank_plates', frames=flank_frames, size=(0.30, 2.25))),
                   ('hull_v', slats, dict(PL, faces=[6, 7], mats={'siron2': 3, 'siron': 2}, seed=15, inv='belly_plates'))]
 
     # ---------------- the bow: the spearhead runs into the Oath lance's muzzle collar (one emitter in the point) ----------------
@@ -492,15 +480,19 @@ def build(K):
     for m_ in getattr(HP, 'METALLIC', ()):
         if m_ in bpy.data.materials:
             bpy.data.materials[m_].node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = 0.3
-    # Same seam depth as the Hammer. The Vigil's close loft stations keep the
-    # installed slat rhythm, and the original face runs keep the deck layout.
+    # Preserve the unchanged deck and separate masses. The flank strakes run
+    # beneath the existing mount collars, with local seats at open apertures.
     def keep(pc, reach):
         # Reserve the full plate footprint plus the lip and rivet height.
         return any((pc - c).length < r + reach + 0.024 for c, r in K.keepouts)
+    flank_openings = {'G': (.16, .065), 'V': (.23, .50)}  # gallery glass and reactor louvre throats
+    openings = [(f['pos'], *flank_openings[f['id'][0]]) for f in K.features
+                if (f['id'][0], f['kind']) in (('G', 'slit'), ('V', 'vent'))]
     for nm_, rs_, spec in plate_jobs:
+        fitted = dict(frames=spec['frames'], openings=openings) if 'frames' in spec else {}
         acc, (RV, RF), laid = HP.forged_plates(rs_, spec['faces'], spec['size'], spec['thick'], spec['mats'], seed=spec['seed'], keep=keep,
                                                tri=spec.get('tri', False), closed=spec.get('closed', True), unit=0.78,
-                                               frames=spec.get('frames'))
+                                               **fitted)
         for m_, (V_, F_) in acc.items():
             if V_:
                 K._obj('S10_%s_plates_%s' % (nm_, m_), V_, F_, m_, grp='hull')

@@ -183,13 +183,13 @@ def plate_slab(bot, nrm, t, bevel=0.3, rivets=True, lift=0.0, rr=0.03, sink=0.02
 
 
 def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False, offset=True,
-                  step_every=5, rr=0.026, closed=True, unit=1.0, *, frames=None, audit=None):
+                  step_every=5, rr=0.026, closed=True, unit=1.0, *, frames=None, openings=(), audit=None):
     """R540: long iron strakes with rivet rows and tapered cross ribs, sunk into the hull.
     The sheet's old plate pitch still sets the scale, but no pitch requests a square grid.
     A rib is part of the same armour, not a machine or a second layer of plates.
     """
     if frames is not None:
-        return _fitted_courses(rings, faces, frames, size, thick, mats, seed, keep, unit, audit)
+        return _fitted_courses(rings, faces, frames, size, thick, mats, seed, keep, unit, openings, audit)
 
     names = tuple(mats)
     acc = {m: ([], []) for m in names}
@@ -287,15 +287,10 @@ def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False,
     return acc, _join(rivets) if rivets else ([], []), laid
 
 
-def _fitted_courses(rings, faces, frames, size, thick, mats, seed, keep, unit, audit):
-    """Lay the Hammer's iron work along a tapered flank, between structural frames.
-
-    The loft triangles carry the metal. Fine hull samples are not plate joints.
-    Only a mount can trim a cell. Cut its service seat into the plate before
-    embedding the ordinary Sunward hatch or louvre.
-    """
+def _fitted_courses(rings, faces, frames, size, thick, mats, seed, keep, unit, openings, audit):
+    """Lay long forged strakes across loft samples, with joints on structural bays."""
     from itertools import pairwise
-    from surface_layout import finish, inset, loft_facets, probe, rect
+    from surface_layout import finish, inset, intersect, loft_facets, probe, rect
 
     names = tuple(mats)
     out = {m: ([], []) for m in names}
@@ -324,12 +319,30 @@ def _fitted_courses(rings, faces, frames, size, thick, mats, seed, keep, unit, a
         k = (j + 1) % len(rings[0])
         width = sum(math.dist(r[j], r[k]) for r in rings) / len(rings)
         facets = loft_facets(rings, j, width)
-        lanes = max(1, round(width / size[0]))
-        for i, (start, stop) in enumerate(pairwise(sorted(frames))):
-            bays = max(1, round((stop - start) / size[1]))
-            active = [f for f in facets if min(p[0] for p in f.uv) < stop and max(p[0] for p in f.uv) > start]
+        mirrored = j >= len(rings[0]) // 2
+        apertures = []
+        for centre, length, breadth in openings:
+            p = Vector(centre)
+            end = probe(facets, (p.x, width))
+            if end is None:
+                continue
+            a = probe(facets, (p.x, 0.))[0]
+            edge = end[0] - a
+            t = (p - a).dot(edge) / edge.length_squared
+            if 0 <= t <= 1 and (p - a - edge * t).length < .035 * unit:
+                x, y = p.x, t * width
+                half = breadth * width / edge.length / 2
+                apertures.append(rect(x - length / 2, x + length / 2, y - half, y + half))
 
-            def lay(x0, x1, y0, y1, row, col, count, trim=False):
+        for i, (start, stop) in enumerate(pairwise(sorted(frames))):
+            active = [f for f in facets if min(p[0] for p in f.uv) < stop and max(p[0] for p in f.uv) > start]
+            span = stop - start
+            mid_x = (start + stop) / 2
+            local_width = (probe(active, (mid_x, width))[0] - probe(active, (mid_x, 0.))[0]).length
+            lanes = max(1, round(local_width / size[0]))
+
+            def lay(x0, x1, y0, y1, row, col):
+                nonlocal laid
                 dx, dy = x1 - x0, y1 - y0
                 x, y = (x0 + x1) / 2, (y0 + y1) / 2
                 mid = probe(active, (x, y))
@@ -337,39 +350,41 @@ def _fitted_courses(rings, faces, frames, size, thick, mats, seed, keep, unit, a
                     if audit:
                         audit(j, (x0, x1), dx, dy, 'gap')
                     return
-                points = [probe(active, q)[0] for q in rect(x0, x1, y0, y1)]
-                p, n = mid
-                reach = max((q - p).length for q in points)
-                if keep and keep(p, reach):
-                    if max(dx, dy) >= .35:
-                        children = (((x0, x, y0, y1), (x, x1, y0, y1)) if dx >= dy else
-                                    ((x0, x1, y0, y), (x0, x1, y, y1)))
-                        for child in children:
-                            lay(*child, row, col, count, trim=True)
-                    elif audit:
-                        audit(j, (x0, x1), dx, dy, 'fitting')
-                    return
-
-                nonlocal laid
-                # A shallow lap between courses, not a second rectangular panel.
-                h = rise - (row % 2) * .004 * unit
-                seam = min(.009 * unit, .06 * min(dx, dy))
-                bevel = min(.014 * unit, .10 * min(dx, dy))
-                toe = inset(rect(x0, x1, y0, y1), seam)
+                # A square end joint stays tight. Alternating height on the
+                # long edges exposes the lip of the higher course.
+                h = rise + (row % 2) * .005 * unit
+                across = (probe(active, (x, y1))[0] - probe(active, (x, y0))[0]).length
+                scale = across / dy
+                seam = min(.007 * unit, .045 * dy)
+                bevel = min(.011 * unit, .075 * dy)
+                steel = rect(x0, x1, y0, y1)
+                toe = inset(steel, seam)
                 cap = inset(toe, bevel)
-                mat = names[(seed + min(row, lanes - 1 - row)) % len(names)]
-                service = not trim and row == lanes // 2 and col == count // 2 and i % 2 == 1
-                depth = .010 * unit
-                recesses = ()
-                if service and dx >= .33 and dy >= .23:
-                    if i % 4 == 1:
-                        pocket = rect(x - .113, x + .113, y - .068, y + .068)
-                        part = vent(.184, .088, slats=4, fr=.012, depth=.038)
-                    else:
-                        pocket = [(x + .082 * math.cos(q * math.tau / 12),
-                                   y + .082 * math.sin(q * math.tau / 12)) for q in range(12)]
-                        part = hatch(.093, .093)
-                    recesses = [(pocket, depth, .008 * unit)]
+                mat = names[(seed + row) % len(names)]
+                # Let armour carry on underneath the original fittings. Cut
+                # only their openings into the cap, never an entire square cell.
+                recesses = [(pocket, h + .002 * unit, .006 * unit)
+                            for pocket in apertures if intersect(cap, pocket)]
+                service = row == lanes // 2 and col == 0 and 0 < i < len(frames) - 2
+                fitted_part = None
+                if service and not recesses and across >= .24:
+                    louvre = (i + min(j, len(rings[0]) - 1 - j)) % 2 == 0
+                    hx, hy = (.175, .078 / scale) if louvre else (.102, .102 / scale)
+                    for fraction in (.50, .28, .72):
+                        u = x0 + fraction * dx
+                        seat, normal = probe(active, (u, y))
+                        if keep and keep(seat, max(hx, hy * scale)):
+                            continue
+                        if min(u - x0, x1 - u) <= hx + seam + bevel or hy + seam + bevel >= dy / 2:
+                            continue
+                        pocket = (rect(u - hx, u + hx, y - hy, y + hy) if louvre else
+                                  [(u + hx * math.cos(q * math.tau / 16), y + hy * math.sin(q * math.tau / 16))
+                                   for q in range(16)])
+                        depth = .018 * unit
+                        recesses.append((pocket, depth, .007 * unit))
+                        part = (vent(.30, .112, slats=5, fr=.018, depth=.038) if louvre else hatch(.10, .10))
+                        fitted_part = (part, probe(active, (u, y), h - depth)[0], normal, .34 if louvre else .12)
+                        break
                 if not finish(active, toe, cap, h, -sink, bevel, out[mat], solid=True,
                               shoulder=h - bevel, recesses=recesses):
                     if audit:
@@ -377,32 +392,32 @@ def _fitted_courses(rings, faces, frames, size, thick, mats, seed, keep, unit, a
                     return
                 laid += 1
                 if audit:
-                    across = (points[3] - points[0]).length / dy
-                    audit(j, (x0, x1), dx - 2 * (seam + bevel), (dy - 2 * (seam + bevel)) * across, 'plate')
-                if recesses:
-                    fitting(part, probe(active, (x, y), h - depth)[0], n, .08 if i % 4 == 3 else .20)
-                for side in (y0, y1):
-                    v = side + (1 if side == y0 else -1) * (seam + bevel + .016 * unit)
-                    count_rivets = max(2, round(dx / (.18 + .04 * (row % 2))))
+                    audit(j, (x0, x1), dx - 2 * (seam + bevel), (dy - 2 * (seam + bevel)) * scale, 'plate')
+                if fitted_part:
+                    fitting(*fitted_part)
+                radius = min(.013 * unit, across * .063)
+                lip = seam + bevel + (radius + .004 * unit) / scale
+                count_rivets = max(3, round(dx / .31))
+                for v in (y0 + lip, y1 - lip):
                     for q in range(count_rivets):
                         u = x0 + dx * (q + .5) / count_rivets
                         seat, nv = probe(active, (u, v), h)
-                        rivets.append(_stud(seat, nv, min(.014 * unit, dx * .055, dy * .045)))
-                if not trim and (i + col + row) % 2 == 0:
-                    # Short stitch welds follow the frame edge, leaving the cut gap open.
-                    u = x0 + seam + bevel
-                    for q in (.30, .64):
-                        a, b = (probe(active, (u, y0 + t * dy), h - .002 * unit)[0]
-                                for t in (q, q + .10))
-                        append(mat, rod(a, b, .006 * unit, 5))
+                        if not keep or not keep(seat, radius):
+                            rivets.append(_stud(seat, nv, radius))
+                # Short stitch welds lie on the course lip and between rivet heads.
+                v = y0 + lip if mirrored else y1 - lip
+                for index in range(1, count_rivets, 2):
+                    u = x0 + dx * index / count_rivets
+                    a, b = [probe(active, (u + d, v), h - .002 * unit)[0] for d in (-.035, .035)]
+                    if not keep or not keep(a.lerp(b, .5), .041):
+                        append(mat, rod(a, b, .007 * unit, 5))
 
             for row in range(lanes):
-                # Meet at structural frames, but stagger intermediate joints
-                # without a half-width end plate or a square panel grid.
-                count = max(1, bays - ((i + row) % 2 if lanes > 1 else 0))
-                cuts = [start + (stop - start) * q / count for q in range(count + 1)]
+                course = lanes - 1 - row if mirrored else row
+                count = max(1, round(span / size[1] + ((i + course) % 2) * .24))
+                cuts = [start + span * q / count for q in range(count + 1)]
                 for col, (x0, x1) in enumerate(pairwise(cuts)):
-                    lay(x0, x1, row * width / lanes, (row + 1) * width / lanes, row, col, count)
+                    lay(x0, x1, row * width / lanes, (row + 1) * width / lanes, course, col)
     return out, _join(rivets), laid
 
 

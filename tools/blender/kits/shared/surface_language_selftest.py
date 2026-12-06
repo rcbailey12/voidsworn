@@ -96,12 +96,15 @@ def check_sunward_pilot_tiling():
     for code, sheet in (('V16_37', voidsworn_S10), ('V17_37', voidsworn_V17)):
         tiling = TilingAudit()
         detail = Counter()
+        spans = defaultdict(list)
 
         def trace(rings, faces, *args, **kw):
             fitted = kw.get('frames') is not None
             def cell(face, ends, along, across, state):
                 tiling.cell(f'face {face} at x={min(ends):.2f}..{max(ends):.2f}',
                             along, across, state, fitted=fitted)
+                if fitted and state == 'plate':
+                    spans[face].append((min(ends), max(ends), along / across))
             if not fitted:
                 return build(rings, faces, *args, **kw, audit=cell)
             with (patch.object(sunward, 'hatch', wraps=sunward.hatch) as hatches,
@@ -123,6 +126,16 @@ def check_sunward_pilot_tiling():
         if code == 'V16_37':
             assert tiling.rows[True, 'plate'], 'Vigil lower flank did not use the fitted register'
             assert not tiling.rows[True, 'gap'] and not tiling.rows[True, 'sliver'], 'Vigil fitted flank has gaps or slivers'
+            assert set(spans) == {2, 3, 4, 9, 10, 11}, 'Vigil strakes must cover both cheeks, gun belts and lower flanks'
+            for face, intervals in spans.items():
+                reach = voidsworn_S10.ST[-1][0]
+                for lo, hi, aspect in sorted(intervals):
+                    assert aspect >= 2.5, f'Vigil face {face} has a short tile at x={lo:.2f}: {aspect:.2f}:1'
+                    assert lo <= reach + 1e-7, f'Vigil face {face} has a blank band at x={reach:.2f}'
+                    reach = max(reach, hi)
+                assert abs(reach - voidsworn_S10.ST[0][0]) < 1e-7, f'Vigil face {face} stops short of the bow'
+            shortest = min(aspect for intervals in spans.values() for _, _, aspect in intervals)
+            print(f'PASS V16_37 strakes: six full-length facets, shortest cap {shortest:.2f}:1')
             assert all(detail.values()), f'Vigil fitted flank is missing kit hardware: {dict(detail)}'
             print(f'PASS V16_37 fitted geometry: {dict(detail)}')
 
