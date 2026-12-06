@@ -40,22 +40,41 @@ const SPLIT_FLAME_RADIUS := 0.24  # visible flame radius, as a share of the card
 const SPLIT_LOBE_REACH := 0.35  # largest lobe offset, as a share of the centre lobe's visible flame radius
 const SPLIT_LOBE_ALONG := [0.33, -0.33]  # along the tear, in visible flame radii
 const SPLIT_LOBE_LIFT := [0.10, -0.08]  # across the tear in the break plane (toward the hull's top), in visible flame radii
-const SPLIT_GAS_SHARE := 0.34  # each compact puff's length, as a share of the whole fire footprint
-const SPLIT_GAS_SPREAD := 0.35  # how far each puff leans along the tear, away from straight out of the gap
-const SPLIT_GAS_WIDTH := 1.35
-const SPLIT_GAS_CURL := 0.30
+# Run 7 (Neon on 47609af1): run 6's long, wide puffs leaning 0.35 off the rise bent into a floating brown wishbone at
+# +1.2 s. The puffs are shorter, lean less, and thin from halfway (loop_tip), so they stay compact curls at the cut.
+const SPLIT_GAS_SHARE := 0.24  # each compact puff's length, as a share of the whole fire footprint
+const SPLIT_GAS_SPREAD := 0.16  # how far each puff leans along the tear, away from straight out of the gap
+const SPLIT_GAS_WIDTH := 1.05
+const SPLIT_GAS_CURL := 0.22  # the shared loop's curl, above a damage vent's 0.14, so the puffs roll at camera 26
+const SPLIT_GAS_TIP := 0.50
 # Mirrors of the split fire shader's soot body, for the pixel checks. Linear values: after the gain and tonemap the
 # soot shows at about 0.05 to 0.12 on screen. The cloud preview at 0.05 to 0.12 linear read as grey-brown, no darker
 # than the nebula behind it.
-const SPLIT_SOOT_ALPHA := 0.92
-const SPLIT_SOOT_DARK := 0.012
-const SPLIT_SOOT_LIT := 0.035  # the shared loop's curl, about twice a damage vent's, so the puffs roll at camera 26
+# Run 7 (Neon on 47609af1): 0.92 from alpha 0.03 over the whole card made a flat ink blot. Soot is the band just
+# outside the flame (this atlas's density tracks its heat, so the dense body is the flame): full from gas alpha 0.22,
+# thinning to 0.06, broken by noise, at most 0.66, never past 0.40 of the card, with a wide dark-to-lit range.
+const SPLIT_SOOT_ALPHA := 0.66
+const SPLIT_SOOT_DARK := 0.010
+const SPLIT_SOOT_LIT := 0.080
+const SPLIT_SOOT_FROM := 0.06
+const SPLIT_SOOT_FULL := 0.22
+const SPLIT_SOOT_REACH := 0.40
+# Run 7: the split fire's saturation curve on the shared ramp (green and blue as a power of their share of red).
+const SPLIT_VIVID := 1.8
 const SPLIT_GAS_LAG := 0.07
 const SPLIT_SPARK_SECOND := 0.14
 const METAL_FIRE_GRADE := """
 uniform sampler2D metal_fire_ramp : filter_linear, repeat_disable;
 vec3 metal_fire_color(float heat, float gain) {
 	return texture(metal_fire_ramp, vec2(clamp(heat, 0.0, 1.0), 0.5)).rgb * gain * fx_gain;
+}
+"""
+# The shared ramp, more saturated: same hue order and red channel, green and blue pulled down. Not a separate colour.
+const FIRE_VIVID := """
+vec3 fire_vivid(float heat, float gain) {
+	vec3 c = metal_fire_color(heat, gain);
+	float m = max(c.r, 0.0001);
+	return m * pow(clamp(c / m, 0.0, 1.0), vec3(%.2f));
 }
 """
 const GLASS_RIBS := [
@@ -237,12 +256,15 @@ uniform float split_fire_growth = 1.0;
 uniform float split_fire_clock_s = 0.0;
 uniform float split_fire_hold_s = 0.0;
 uniform float split_lobe_side = 0.0;
-const float SPLIT_SOOT_ALPHA = 0.92;
-const float SPLIT_SOOT_DARK = 0.012;
-const float SPLIT_SOOT_LIT = 0.035;
+const float SPLIT_SOOT_ALPHA = 0.66;
+const float SPLIT_SOOT_DARK = 0.010;
+const float SPLIT_SOOT_LIT = 0.080;
+const float SPLIT_SOOT_FROM = 0.06;
+const float SPLIT_SOOT_FULL = 0.22;
+const float SPLIT_SOOT_REACH = 0.40;
 uniform float staged_impact_scale = 0.0;
 varying float elapsed;
-""" + METAL_FIRE_GRADE).replace("size /= size_divisor;",
+""" + METAL_FIRE_GRADE + FIRE_VIVID % SPLIT_VIVID).replace("size /= size_divisor;",
 		"size /= size_divisor;\n\tif (staged_impact_scale > 0.0) { size *= staged_impact_scale; }") \
 		.replace("vec2 axis = (VIEW_MATRIX * vec4(tear_normal, 0.0)).xy;",
 		"vec2 axis = (VIEW_MATRIX * vec4(pilot_attached ? mat3(MODEL_MATRIX) * tear_normal : tear_normal, 0.0)).xy;") \
@@ -310,30 +332,41 @@ varying float elapsed;
 		float ridge = smoothstep(0.11, 0.43, keep);
 		float cool = smoothstep(0.13, 0.25, min(elapsed, 0.15));
 		float r = length(UV - 0.5);
-		float hot_open = smoothstep(0.22, 0.50, keep) * (1.0 - smoothstep(0.055, 0.19, r))
-			* (1.0 - smoothstep(0.095, 0.16, elapsed));
+		// Run 7: the opening heart is tighter and dimmer (run 6's +0.1 s still read milky cream).
+		float hot_open = smoothstep(0.26, 0.52, keep) * (1.0 - smoothstep(0.04, 0.13, r))
+			* (1.0 - smoothstep(0.09, 0.15, elapsed));
 		// A small, shrinking heart in the densest ridge of the centre lobe, to about +0.4 s.
 		float heart_r = mix(0.10, 0.05, smoothstep(0.15, 0.40, elapsed));
 		float hot_late = smoothstep(0.40, 0.52, keep) * (1.0 - smoothstep(heart_r * 0.40, heart_r, r))
 			* smoothstep(0.11, 0.17, elapsed) * (1.0 - smoothstep(0.30, 0.42, elapsed)) * (1.0 - split_lobe_side);
 		hot_open *= 1.0 - softened;
 		hot_late *= 1.0 - softened;
-		vec3 flame = metal_fire_color(mix(0.33, 0.62, ridge), mix(0.55, 1.60, ridge));
-		vec3 embers = metal_fire_color(0.28, 0.36 * ridge);
+		// Run 7: the shared ramp's mid is pale amber, which AgX turns beige. Flame and tongues take the same ramp
+		// with its green and blue pulled down (fire_vivid), so they read saturated orange to red-orange on screen.
+		vec3 flame = fire_vivid(mix(0.30, 0.60, ridge), mix(0.60, 1.30, ridge));
+		vec3 embers = fire_vivid(0.28, 0.36 * ridge);
 		// Saturated orange tongues through the hold (gain 1.2 at most), deepening to red-orange after +0.4 s.
 		float burn = 1.0 - smoothstep(0.38, split_fire_hold_s, elapsed);
-		vec3 tongue = metal_fire_color(mix(0.36, 0.58, ridge) * mix(0.82, 1.0, burn), mix(0.55, 1.20, ridge) * mix(0.60, 1.0, burn));
+		vec3 tongue = fire_vivid(mix(0.38, 0.62, ridge) * mix(0.82, 1.0, burn), mix(0.70, 1.20, ridge) * mix(0.65, 1.0, burn));
 		vec3 cooling_flame = mix(mix(flame, embers, cool), tongue, smoothstep(0.15, 0.22, elapsed)) * mix(1.0, 0.46, softened);
 		cooling_flame = mix(cooling_flame, metal_fire_color(1.0, 1.6), hot_late);
-		vec3 fire = mix(cooling_flame, metal_fire_color(1.0, 3.0), hot_open);
-		// Opening tongues as run 3. After +0.15 s only the hot ridges stay flame, with a tight alpha cut.
-		float tongues = smoothstep(0.075, 0.39, gas.a) * mix(0.34, 1.0, ridge);
-		float held = smoothstep(0.14, 0.42, gas.a) * smoothstep(0.26, 0.40, keep);
+		vec3 fire = mix(cooling_flame, metal_fire_color(1.0, 2.4), hot_open);
+		// Opening tongues as run 3. After +0.15 s only the hot ridges stay flame, with a tight, crisp alpha cut.
+		float tongues = smoothstep(0.10, 0.34, gas.a) * mix(0.34, 1.0, ridge);
+		float held = smoothstep(0.20, 0.34, gas.a) * smoothstep(0.26, 0.38, keep);
 		float fire_a = max(max(mix(tongues, held, smoothstep(0.15, 0.24, elapsed)), hot_open * 0.9), hot_late * 0.9);
-		// From about +0.12 s the whole outer body of the lobe is dark, sun-shaded soot (about 0.05 to 0.12 on screen).
-		float soot_a = smoothstep(0.03, 0.16, gas.a) * smoothstep(0.10, 0.18, elapsed)
-			* (1.0 - smoothstep(0.45, lifetime, elapsed)) * SPLIT_SOOT_ALPHA;
-		vec3 soot = mix(vec3(SPLIT_SOOT_DARK), vec3(SPLIT_SOOT_LIT), clamp(lit, 0.0, 1.0)) * vec3(1.0, 0.92, 0.86) * fx_gain;
+		// Run 7: run 6's soot took the faint outer skirt (alpha from 0.03) at 0.92, and three lobes stacked into a flat
+		// ink blot wider than the ship. Soot now takes only the dense body, broken by drifting noise, stops just past
+		// the visible flame (radius 0.24 of the card), and is shaded by the baked volume normal for billow relief.
+		float billow = fbm(UV * 6.0 + vec2(elapsed * 0.6, -elapsed * 0.9) + vec2(split_lobe_side * 3.7));
+		float body = smoothstep(SPLIT_SOOT_FROM, SPLIT_SOOT_FULL, gas.a + (billow - 0.5) * 0.22)
+			* (1.0 - smoothstep(SPLIT_SOOT_REACH - 0.12, SPLIT_SOOT_REACH, r));
+		float soot_a = body * smoothstep(0.10, 0.18, elapsed) * (1.0 - smoothstep(0.45, lifetime, elapsed)) * SPLIT_SOOT_ALPHA;
+		float relief = clamp(lit * mix(0.70, 1.20, billow), 0.0, 1.0);
+		vec3 soot = mix(vec3(SPLIT_SOOT_DARK), vec3(SPLIT_SOOT_LIT), relief * relief) * vec3(1.0, 0.92, 0.86) * fx_gain
+			* mix(1.0, 0.65, smoothstep(0.45, 0.85, gas.a));
+		// The smoke hugging the tongues catches their light: a faint ember underglow on the hot ridges only.
+		soot += fire_vivid(0.30, 0.14) * smoothstep(0.20, 0.30, keep) * burn;
 		float cover = fire_a + soot_a * (1.0 - fire_a);
 		ALBEDO = (fire * fire_a + soot * soot_a * (1.0 - fire_a)) / max(cover, 0.0001);
 		float swell = mix(0.54, 1.0, smoothstep(0.0, split_fire_peak_s, elapsed));
@@ -558,6 +591,7 @@ static func death_fireball(fx, s, p: Vector3, n: Vector3, width: float, pixels: 
 			var mat := plume.material_override as ShaderMaterial
 			mat.set_shader_parameter("split_stream", false)
 			mat.set_shader_parameter("loop_curl", SPLIT_GAS_CURL)
+			mat.set_shader_parameter("loop_tip", SPLIT_GAS_TIP)
 			mat.render_priority = 0
 			if frame is Transform3D:
 				plume.set_meta("spawn_frame", frame)
