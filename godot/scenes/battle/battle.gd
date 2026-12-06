@@ -719,7 +719,10 @@ func start_default() -> void:
 	var maps := ["open", "belt", "station", "planet", "storm", "graveyard"]
 	var g: Array = groups.get(fac, groups["hegemony"])[rng.randi() % 3]
 	var sc := {"seed": seed, "sector": 1, "admiral": "vex", "fleet": ["penitent", "harrow", "warden"], "fac": fac,
-		"obj": "rout", "shape": "open", "map": str(args.get("map", maps[rng.randi() % maps.size()])), "dep": "line", "kind": "battle"}
+		"obj": "rout", "shape": "open", "map": str(args.get("map", maps[rng.randi() % maps.size()])), "dep": "line", "kind": "battle", "undo": true}
+	# The enemy fleet is rolled during scenario setup, before _begin applies the scene settings.
+	if ai_level in ["standard", "veteran"]:
+		sc["ai"] = ai_level
 	# #271 HUD captures (docs/shots/ui_redesign/build/CAPTURES.md): --fleet-size N repeats the default trio to N ships (the
 	# 20-ship fleet list); --ui-demo adds a Nemesis (Hegemony, built like test scenario s38 with current names) and Heat 3 (Hunted, Vengeful
 	# flagships), so every block of the shell has real rules state to show
