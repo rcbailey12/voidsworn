@@ -15,6 +15,8 @@ var out := "user://galaxy_edge"
 var region := "deep"
 var tag := "after"
 var res := Vector2i(2560, 1440)
+# Where on screen the galaxy goes (share of width and height); the dead-star disc fills the middle and right.
+var at := Vector2(0.66, 0.15)
 var started := 0
 
 
@@ -24,14 +26,14 @@ func _init() -> void:
 
 
 func _process(_delta: float) -> bool:
-	if Time.get_ticks_msec() - started > 1500000:
+	if Time.get_ticks_msec() - started > 1700000:
 		printerr("galaxy shots: timeout")
 		quit(1)
 	return false
 
 
 func _save(img: Image, name: String) -> void:
-	PROV.save_png(img, out.path_join(name), PROV.capture_stage())
+	preload("res://tools/picture_provenance.gd").save_png(img, out.path_join(name), PROV.capture_stage())
 	print("galaxy shots: ", name)
 
 
@@ -41,9 +43,11 @@ func _run() -> void:
 		if argv[i] == "--out": out = argv[i + 1]
 		if argv[i] == "--region": region = argv[i + 1]
 		if argv[i] == "--tag": tag = argv[i + 1]
+	# Boot at 720p (the battle's warm-up renders many frames, very slow at 1440p on a software renderer), then
+	# switch to the capture size for the shots.
 	root.mode = Window.MODE_WINDOWED
-	root.size = res
-	root.content_scale_size = res
+	root.size = Vector2i(1280, 720)
+	root.content_scale_size = Vector2i(1280, 720)
 	DirAccess.make_dir_recursive_absolute(out)
 	BL.set_look("cine", false)
 	var b = BATTLE.instantiate()
@@ -59,32 +63,49 @@ func _run() -> void:
 	var deadstar := region == "deadstar"
 	var sc := {"seed": 3120, "sector": 2, "admiral": "vex", "fleet": ["penitent", "harrow", "warden"],
 		"enemies": ["h_picket", "h_dominion"], "fac": "hegemony", "obj": "rout",
-		"shape": "open", "map": "open", "dep": "line", "kind": "battle"}
+		"shape": "deadstar" if deadstar else "open", "map": "open", "dep": "line", "kind": "battle"}
 	api.new_battle_scenario(sc, 3120)
 	var biome := {"rock": "carbon", "planet": 6}
 	api.R.B["biome"] = biome
-	b.args["sector_setting"] = SKY.setting(biome, "hegemony", "open", deadstar, 0)
 	b.battle_cfg = sc
 	b.begin_with(api)
 	var t0 := Time.get_ticks_msec()
+	var said := 0
+	var cut_since := 0
+	var last_phase := ""
 	while b.warming or b.busy:
-		if Time.get_ticks_msec() - t0 > 900000:
+		# The cloud copy has no built hulls, so hull steps (prep, held cuts, effect warm-up) can stall there. The
+		# sky is built before them and does not need them: once the sky is up and one step has stalled for 90 s,
+		# take the pictures under the hidden cover.
+		var phase := str(b.load_phase)
+		if phase != last_phase:
+			last_phase = phase
+			cut_since = Time.get_ticks_msec()
+		elif phase in ["prepare_hulls", "fx_warmup", "cut_finish", "hull_debris"]:
+			if Time.get_ticks_msec() - cut_since > 90000:
+				print("galaxy shots: skipping stalled ship step '%s' (placeholder hulls)" % phase)
+				break
+		if Time.get_ticks_msec() - said > 30000:
+			said = Time.get_ticks_msec()
+			print("galaxy shots: waiting, warming %s busy %s phase '%s'" % [b.warming, b.busy, b.load_phase])
+		if Time.get_ticks_msec() - t0 > 1200000:
 			printerr("galaxy shots: battle warm-up timed out")
 			quit(1)
 			return
 		await process_frame
+	print("galaxy shots: battle ready after %d s" % ((Time.get_ticks_msec() - t0) / 1000))
 	b.hud.visible = false
 	for v in b.views.values(): v.visible = false
+	root.size = res
+	root.content_scale_size = res
 	b.cam.input_enabled = false
 	b.cam.screen_shift = 0.0
 	b.cam.r = 170.0
 	b.cam.t = b.world._center
 	b.cam.snap()
 	for i in 4: await process_frame
-	# The galaxy sits above the board, about where Ryan's playtest frame had it.
-	var basis: Basis = b.cam.global_transform.basis
-	var fwd := -basis.z
-	var gal_dir := (fwd + basis.y * 0.62 + basis.x * 0.34).normalized()
+	# The galaxy sits in the upper right of the frame, about where Ryan's playtest frame had it.
+	var gal_dir: Vector3 = b.cam.project_ray_normal(Vector2(res) * at).normalized()
 	var info: Dictionary = b.world.apply_sky_preview({"stage": 3, "companion": "P1", "galaxy_res": 2048,
 		"star_style": "STB", "quality": "high", "gas_detail": true, "force_on_deadstar": true,
 		"gal_dir_world": gal_dir, "gal_roll_deg": -18.0, "viewport_height": float(res.y)})
@@ -95,7 +116,7 @@ func _run() -> void:
 	_save(img, stem + ".png")
 	# Full-size crop around the galaxy's place on screen, and the same crop stretched x8 to show any edge.
 	var sp: Vector2 = b.cam.unproject_position(b.cam.global_position + gal_dir * 100.0)
-	var half := Vector2i(620, 400)
+	var half := Vector2i(400, 240)
 	var c := Vector2i(clampi(int(sp.x), half.x, res.x - half.x), clampi(int(sp.y), half.y, res.y - half.y))
 	var crop := img.get_region(Rect2i(c - half, half * 2))
 	_save(crop, stem + "_crop.png")
