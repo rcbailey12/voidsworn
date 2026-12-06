@@ -105,10 +105,10 @@ static func _clearances(hull: PackedVector3Array, verts: PackedVector3Array, rea
 	return out
 
 
-# How many of the hull's corners lie outside the cage (ray parity along +x and +y; a corner counts as outside only when
-# both rays say so, which keeps a ray grazing a seam from failing the check).
-static func _outside(hull: PackedVector3Array, cage: TriangleMesh, every: int) -> int:
-	var count := 0
+# Hull corners that ray parity reads as outside the cage (+x and +y rays, both must read even). Parity alone also
+# misreads a corner where a ray grazes a cage seam or vertex, so each one is then settled by _side (Artoo on PR 3091).
+static func _strays(hull: PackedVector3Array, cage: TriangleMesh, every: int) -> PackedInt32Array:
+	var found := PackedInt32Array()
 	for i in range(0, hull.size(), every):
 		var out := 0
 		for dir in [Vector3(1, 0.013, 0.007), Vector3(0.011, 1, 0.017)]:
@@ -123,8 +123,48 @@ static func _outside(hull: PackedVector3Array, cage: TriangleMesh, every: int) -
 			if crossings % 2 == 0:
 				out += 1
 		if out == 2:
-			count += 1
-	return count
+			found.append(i)
+	return found
+
+
+# Which side of the cage a point is on, from its nearest cage surface: the outward pseudo-normal (the outward normals of
+# every cage triangle tied for nearest, so a nearest point on an edge or vertex reads right) against the offset to the
+# point. Returns {"outside": bool, "depth": signed distance, outside positive}. Exact, and independent of ray seams.
+static func _side(p: Vector3, cv: PackedVector3Array, ci: PackedInt32Array, orient: float) -> Dictionary:
+	var best := INF
+	var near: Array[int] = []
+	for t in range(0, ci.size(), 3):
+		var q := _closest_on_tri(p, cv[ci[t]], cv[ci[t + 1]], cv[ci[t + 2]])
+		var d := p.distance_squared_to(q)
+		if d < best - 1e-12:
+			best = d
+			near = [t]
+		elif d <= best + 1e-12:
+			near.append(t)
+	var n := Vector3.ZERO
+	var q0 := _closest_on_tri(p, cv[ci[near[0]]], cv[ci[near[0] + 1]], cv[ci[near[0] + 2]])
+	for t in near:
+		n += (cv[ci[t + 1]] - cv[ci[t]]).cross(cv[ci[t + 2]] - cv[ci[t]]).normalized() * orient
+	var side := (p - q0).dot(n)
+	return {"outside": side > 0.0, "depth": sqrt(best) * (1.0 if side > 0.0 else -1.0), "q": q0}
+
+
+# +1 when the cage's triangle winding faces out (positive signed volume), -1 when it faces in.
+static func _orient(cv: PackedVector3Array, ci: PackedInt32Array) -> float:
+	var vol := 0.0
+	for t in range(0, ci.size(), 3):
+		vol += cv[ci[t]].dot(cv[ci[t + 1]].cross(cv[ci[t + 2]]))
+	return 1.0 if vol >= 0.0 else -1.0
+
+
+# A shot from far outside along `dir` (pointing in) aimed at hull corner p: the first thing it meets is the cage, ahead
+# of p. Returns the gap between that cage hit and p along the shot (negative or INF when the cage is missed or behind p).
+static func _shot_gap(p: Vector3, dir: Vector3, cage: TriangleMesh, far: float) -> float:
+	var o := p - dir * far
+	var h := cage.intersect_ray(o, dir)
+	if h.is_empty():
+		return -INF
+	return (p - (h["position"] as Vector3)).dot(dir)
 
 
 # Angles (degrees) between the normals of faces that share an edge.
@@ -176,7 +216,7 @@ static func _cross_span(box: AABB) -> float:
 
 
 # Bake both shapes for one hull and measure them.
-func _measure(label: String, faces: PackedVector3Array, every := 1) -> Dictionary:
+func _measure(label: String, faces: PackedVector3Array, every := 1, names := PackedStringArray()) -> Dictionary:
 	var box := AABB(faces[0], Vector3.ZERO)
 	for p in faces:
 		box = box.expand(p)
@@ -200,11 +240,51 @@ func _measure(label: String, faces: PackedVector3Array, every := 1) -> Dictionar
 		var dh := _dihedrals(arrays)
 		var r := {"ms": ms, "verts": verts.size(),
 			"min": _pct(cl, 0.0) / span, "p5": _pct(cl, 0.05) / span, "median": _pct(cl, 0.5) / span,
-			"max": _pct(cl, 1.0) / span, "outside": _outside(faces, tm, every),
+			"max": _pct(cl, 1.0) / span,
 			"angle_median": _pct(dh, 0.5), "angle_p99": _pct(dh, 0.99), "angle_p999": _pct(dh, 0.999), "angle_max": _pct(dh, 1.0)}
+		var strays := _strays(faces, tm, every)
+		r["strays"] = strays.size()
+		r["outside"] = strays.size()   # the fitted shell: parity only (a comparison number; it has hundreds)
+		if cage:
+			# Artoo on PR 3091: settle every parity stray exactly, name it, and shoot it from its own side
+			var ci: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+			var orient := _orient(verts, ci)
+			var far := box.size.length() * 2.0
+			var gaps := PackedFloat32Array()
+			r["outside"] = 0
+			for i in strays:
+				var sd := _side(faces[i], verts, ci, orient)
+				var part := names[i / 3] if i / 3 < names.size() else "hull"
+				var dir := (faces[i] - (sd["q"] as Vector3)).normalized()
+				var gap := _shot_gap(faces[i], dir, tm, far)
+				gaps.append(gap)
+				if sd["outside"]:
+					r["outside"] += 1
+				print("    %s stray corner %s (%s): %s, %.4f of the cross span from the cage; a shot from that side meets the cage %.3f of the cross span ahead of it" % [
+					label, faces[i], part, "OUTSIDE" if sd["outside"] else "inside (a ray seam misread)", absf(sd["depth"]) / span, gap / span])
+			# and the hull's most exposed corner on each of 26 sides (barrel tips, masts, fins), shot from that side
+			var c := box.get_center()
+			for x in [-1, 0, 1]:
+				for y in [-1, 0, 1]:
+					for z in [-1, 0, 1]:
+						if x == 0 and y == 0 and z == 0:
+							continue
+						var d := Vector3(x, y, z).normalized()
+						var bi := 0
+						var bd := -INF
+						for k in range(0, faces.size(), every):
+							var v := (faces[k] - c).dot(d)
+							if v > bd:
+								bd = v
+								bi = k
+						gaps.append(_shot_gap(faces[bi], -d, tm, far))
+			r["shot_min"] = _pct(gaps, 0.0) / span
+			r["shots"] = gaps.size()
 		row[tag] = r
-		print("  %s %-6s: clearance min %.3f p5 %.3f median %.3f max %.3f of the cross span (%.2f); hull corners outside %d; face angles median %.1f p99 %.1f p99.9 %.1f max %.1f deg; %d verts; bake %d ms" % [
-			label, tag, r.min, r.p5, r.median, r.max, span, r.outside, r.angle_median, r.angle_p99, r.angle_p999, r.angle_max, r.verts, ms])
+		print("  %s %-6s: clearance min %.3f p5 %.3f median %.3f max %.3f of the cross span (%.2f); hull corners outside %d (parity strays %d); face angles median %.1f p99 %.1f p99.9 %.1f max %.1f deg; %d verts; bake %d ms" % [
+			label, tag, r.min, r.p5, r.median, r.max, span, r.outside, r.strays, r.angle_median, r.angle_p99, r.angle_p999, r.angle_max, r.verts, ms])
+		if r.has("shot_min"):
+			print("  %s cage: %d shots (26 sides at the most exposed corners, plus each stray) all meet the cage first; the closest is %.3f of the cross span ahead of the hull" % [label, r.shots, r.shot_min])
 	return row
 
 
@@ -217,7 +297,7 @@ func _box_faces(centre: Vector3, size: Vector3) -> PackedVector3Array:
 	return out
 
 
-func _glb_faces(path: String) -> PackedVector3Array:
+func _glb_faces(path: String, names := PackedStringArray()) -> PackedVector3Array:
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
 	var faces := PackedVector3Array()
@@ -245,6 +325,8 @@ func _glb_faces(path: String) -> PackedVector3Array:
 			part = part.get_parent()
 		for p in mi.mesh.get_faces():
 			faces.append(xf * p)
+		for t in mi.mesh.get_faces().size() / 3:
+			names.append(String(mi.name))
 	scene.free()
 	return faces
 
@@ -295,23 +377,25 @@ func _run() -> void:
 		var c: Dictionary = row["cage"]
 		var f: Dictionary = row["fitted"]
 		_check(c["outside"] == 0, "no hull corner lies outside the cage (got %d)" % c["outside"])
+		_check(c["shot_min"] >= 0.15, "a shot from each of 26 sides meets the cage before the hull's most exposed corner (closest %.3f of the cross span)" % c["shot_min"])
 		_check(c["min"] >= 0.15, "the cage stands at least 15 percent of the cross span off every hull face (min %.3f)" % c["min"])
 		_check(c["median"] >= 0.18 and c["median"] <= 0.45, "typical clearance sits near Neon's 18 to 25 percent band (median %.3f)" % c["median"])
 		_check(c["min"] > f["max"] * 0.9, "the cage stands further out than the old fitted shell (cage min %.3f, fitted max %.3f)" % [c["min"], f["max"]])
 		_check(c["angle_p99"] < f["angle_p99"], "the cage is smoother than the fitted shell (p99 face angle %.1f vs %.1f deg)" % [c["angle_p99"], f["angle_p99"]])
 		_check(c["angle_p999"] < 30.0, "no crease on the cage (99.9th percentile face angle %.1f deg)" % c["angle_p999"])
 	for path in glbs:
-		var gf := _glb_faces(path)
+		var names := PackedStringArray()
+		var gf := _glb_faces(path, names)
 		if gf.is_empty():
 			_check(false, "could not read hull faces from " + path)
 			continue
 		var every := maxi(1, gf.size() / 6000)
-		var r := _measure(path.get_file().get_basename(), gf, every)
+		var r := _measure(path.get_file().get_basename(), gf, every, names)
 		if r.has("cage"):
 			var c: Dictionary = r["cage"]
-			# parity rays also cross the inside surfaces of pockets in a real hull, so a stray count is allowed
-			var sampled_n: int = r["hull_tris"] * 3 / every
-			_check(c["outside"] * 500 <= sampled_n, "%s: at most 1 in 500 sampled hull corners reads outside the cage (got %d of %d; fitted shell %d)" % [r["label"], c["outside"], sampled_n, (r["fitted"] as Dictionary).get("outside", -1)])
+			# Artoo on PR 3091: no tolerance. Parity strays are settled exactly by the nearest cage face (_side).
+			_check(c["outside"] == 0, "%s: no hull corner lies outside the cage (%d parity strays, each settled as inside; fitted shell %d strays)" % [r["label"], c["strays"], (r["fitted"] as Dictionary).get("strays", -1)])
+			_check(c["shot_min"] >= 0.10, "%s: a shot from each side meets the cage before the hull's most exposed corner, and before every stray (closest %.3f of the cross span)" % [r["label"], c["shot_min"]])
 			_check(c["min"] >= 0.12, "%s: the cage clears every hull face (min %.3f of the cross span)" % [r["label"], c["min"]])
 
 	# 2 to 4. Runtime on box ships of the four shielded factions.

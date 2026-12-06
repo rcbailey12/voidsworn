@@ -20,7 +20,7 @@ const problems = [];
 const lines = [`# 3061 shield cage: head ${(head || '').slice(0, 8)} vs control ${(control || '').slice(0, 8)}`, ''];
 
 const shapeText = read(path.join(out, 'head', 'shape.txt'));
-const shape = (shapeText || '').split(/\r?\n/).filter((l) => /clearance|face angle|outside|glb|shield_cage_3061_check:|FAIL/i.test(l));
+const shape = (shapeText || '').split(/\r?\n/).filter((l) => /clearance|face angle|outside|stray|shots|glb|shield_cage_3061_check:|FAIL/i.test(l));
 if (shapeText === null) problems.push('head/shape.txt is missing');
 else if (!/shield_cage_3061_check: PASS/.test(shapeText)) problems.push('the shape check did not pass');
 lines.push('## Shape on the installed V16_37 and I15_11 (head)', '');

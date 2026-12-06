@@ -466,9 +466,12 @@ void fragment() {
 		} else if (style == 3) {
 			// Glasswrights: a prism cascade; the band splits into three hues and the glass facets behind it glint out
 			float o = bw * 1.3;
-			float br = exp(-pow((dist - bp + o) / bw, 2.0));
-			float bg = exp(-pow((dist - bp) / bw, 2.0));
-			float bb = exp(-pow((dist - bp - o) / bw, 2.0));
+			float dr = (dist - bp + o) / bw;
+			float dg = (dist - bp) / bw;
+			float db = (dist - bp - o) / bw;
+			float br = exp(-dr * dr);
+			float bg = exp(-dg * dg);
+			float bb = exp(-db * db);
 			vec3 fc;
 			vec2 fv = vor3(lp * 0.42 + vec3(3.1, 7.7, 1.9), fc);
 			float glint = smoothstep(0.0, 0.02, passed) * exp(-max(passed - fv.y * 0.06, 0.0) / 0.05)
