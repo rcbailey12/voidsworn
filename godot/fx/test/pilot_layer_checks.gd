@@ -264,9 +264,12 @@ func _fire_pixels(mat: ShaderMaterial) -> void:
 		var swell := lerpf(0.54, 1.0, smoothstep(0.0, peak, age_s)) * (1.0 - smoothstep(hold, life, age_s))
 		var heart_r := lerpf(0.075, 0.035, smoothstep(0.15, 0.40, age_s))
 		var burn := 1.0 - smoothstep(0.38, hold, age_s)
-		var glow_r := lerpf(0.12, 0.07, smoothstep(0.15, 0.45, age_s))
+		var glow_r := lerpf(0.16, 0.10, smoothstep(0.15, 0.45, age_s))
 		# Run 9: mean noise (0.5) and mean volume light (0.5) on the tongue relief and the late soot breakup.
-		var relief_f := lerpf(0.50, 1.15, 0.5) * lerpf(0.80, 1.10, 0.5)
+		var relief_f := lerpf(0.82, 1.18, 0.5) * lerpf(0.90, 1.08, 0.5)
+		# Run 10: the cut rises from +0.30 s, so the late flame shrinks to its hot ridges; it thins to embers by +0.56 s.
+		var late_cut := 0.08 * smoothstep(0.30, 0.56, age_s)
+		var ember_fade := lerpf(1.0, 0.30, smoothstep(0.40, 0.56, age_s))
 		var late := smoothstep(0.34, 0.52, age_s)
 		# Run 7: mean billow (0.5) and mean lit (0.5) for the soot's dark-to-lit relief.
 		var relief := 0.5 * lerpf(0.70, 1.20, 0.5)
@@ -289,28 +292,36 @@ func _fire_pixels(mat: ShaderMaterial) -> void:
 				var flame := _vivid(ramp, lerpf(0.30, 0.60, ridge), lerpf(0.60, 1.30, ridge))
 				var embers := _vivid(ramp, 0.28, 0.36 * ridge)
 				var deep := smoothstep(0.22, 0.62, keep)
-				var tongue := _flame(ramp, lerpf(0.34, 0.62, deep) * lerpf(0.82, 1.0, burn),
-					lerpf(PILOT.SPLIT_TONGUE_GAIN[0] * 0.80, PILOT.SPLIT_TONGUE_GAIN[1], deep) * lerpf(0.60, 1.0, burn) * relief_f,
+				var tongue := _flame(ramp, lerpf(0.40, 0.66, deep) * lerpf(0.90, 1.0, burn),
+					lerpf(PILOT.SPLIT_TONGUE_GAIN[0] * 0.80, PILOT.SPLIT_TONGUE_GAIN[1], deep) * lerpf(0.80, 1.0, burn) * relief_f,
 					PILOT.SPLIT_FLAME_CAP, gain)
 				var cooling_flame := (flame * gain).lerp(embers * gain, cooling).lerp(tongue, smoothstep(0.15, 0.22, age_s)) * lerpf(1.0, 0.46, soft)
 				cooling_flame = cooling_flame.lerp(_flame(ramp, 0.80, PILOT.SPLIT_GLOW_GAIN, PILOT.SPLIT_GLOW_CAP, gain), glow * 0.85)
+				# Run 10: the hot gold filaments, at mean noise (0.5).
+				var filament := smoothstep(0.30, 0.48, keep) * smoothstep(0.46, 0.66, 0.5) \
+					* smoothstep(0.13, 0.19, age_s) * (1.0 - smoothstep(0.36, 0.50, age_s)) * (1.0 - soft)
+				cooling_flame = cooling_flame.lerp(_flame(ramp, 0.80, PILOT.SPLIT_RIDGE_GAIN, PILOT.SPLIT_RIDGE_CAP, gain), filament * 0.80)
 				cooling_flame = cooling_flame.lerp(heart, hot_late)
 				var fire := cooling_flame.lerp(_flame(ramp, 0.85, 1.5, 4.0, gain).lerp(heart * 1.1, open_white), hot_open)
 				# Run 8: mean edge noise (0.5) leaves the flame density as baked.
 				var tongues := smoothstep(0.12, 0.30, density) * lerpf(0.34, 1.0, ridge)
 				# Run 9: mean noise leaves keep and the cut as baked; the cut itself is narrower.
-				var held := smoothstep(0.24, 0.29, density) * smoothstep(0.30, 0.34, keep)
-				var fire_a := maxf(maxf(lerpf(tongues, held, smoothstep(0.15, 0.24, age_s)), hot_open * 0.9), hot_late * 0.9)
+				# Run 10: mean noise erodes nothing; the cut is wider, with a translucent fringe, and rises late.
+				var held := maxf(smoothstep(0.24, 0.29, density) * smoothstep(0.27 + late_cut, 0.35 + late_cut, keep),
+					smoothstep(0.18 + late_cut, 0.28 + late_cut, keep) * smoothstep(0.12, 0.24, density) * 0.28)
+				var fire_a := maxf(maxf(lerpf(tongues, held, smoothstep(0.15, 0.24, age_s)), hot_open * 0.9), hot_late * 0.9) * ember_fade
 				# Run 8: mean billow (0.5) on the multiplicative soot breakup.
 				var soot_a := smoothstep(PILOT.SPLIT_SOOT_FROM, PILOT.SPLIT_SOOT_FULL, density) \
 					* lerpf(PILOT.SPLIT_SOOT_BILLOW, 1.0, 0.5) * lerpf(1.0, smoothstep(0.38, 0.62, 0.5), late) \
 					* (1.0 - smoothstep(PILOT.SPLIT_SOOT_REACH - 0.10, PILOT.SPLIT_SOOT_REACH, radius)) \
-					* smoothstep(0.10, 0.18, age_s) * (1.0 - smoothstep(0.40, 0.62, age_s)) * PILOT.SPLIT_SOOT_ALPHA
+					* smoothstep(0.10, 0.18, age_s) * (1.0 - smoothstep(0.46, 0.70, age_s)) * PILOT.SPLIT_SOOT_ALPHA
 				var soot_rgb := soot_base * lerpf(1.0, 0.65, smoothstep(0.45, 0.85, density)) \
 					+ _vivid(ramp, 0.30, 0.14) * (gain * smoothstep(0.20, 0.30, keep) * burn)
 				if soot_a * fade * swell >= 0.35 and radius > PILOT.SPLIT_SOOT_REACH: soot_far += 1
 				var cover := fire_a + soot_a * (1.0 - fire_a)
-				var rgb := (fire * fire_a + soot_rgb * (soot_a * (1.0 - fire_a))) / maxf(cover, 0.0001)
+				# Run 10: flame is light, so its colour wins the mix sooner than its cover does.
+				var fire_w := minf(fire_a * 1.8, 1.0)
+				var rgb := (fire * fire_w + soot_rgb * (soot_a * (1.0 - fire_w))) / maxf(fire_w + soot_a * (1.0 - fire_w), 0.0001)
 				var alpha := cover * fade * swell
 				var light := alpha * rgb.r
 				power += light
@@ -319,7 +330,7 @@ func _fire_pixels(mat: ShaderMaterial) -> void:
 					# Run 6: thin gas reads dark either as a gap or as soot (value well under the flame's).
 					if light < 0.025 or maxf(rgb.r, maxf(rgb.g, rgb.b)) < 0.08: dark += 1
 				if alpha >= 0.35 and maxf(rgb.r, maxf(rgb.g, rgb.b)) < 0.08: soot += 1
-				if alpha >= 0.25 and hot_late < 0.05 and hot_open < 0.05 and glow < 0.05 and fire_a > 0.5:
+				if alpha >= 0.25 and hot_late < 0.05 and hot_open < 0.05 and glow < 0.05 and filament < 0.05 and fire_a > 0.5:
 					tongue_max = maxf(tongue_max, rgb.r)
 					if age_s >= 0.20: tongue_blue = maxf(tongue_blue, rgb.b / maxf(rgb.r, 0.0001))
 				# Soot is dark cover, not lit flame.
@@ -327,7 +338,8 @@ func _fire_pixels(mat: ShaderMaterial) -> void:
 				lit += 1
 				# Run 9: the heart is white-gold (blue pulled down so AgX does not cream it); it is the only fire past
 				# the flame's cap, well into AgX's highlights.
-				if alpha * rgb.r > PILOT.SPLIT_FLAME_CAP * 1.3 and rgb.g > rgb.r * 0.45: white += 1
+				# Run 10: past the hottest gold filament (SPLIT_RIDGE_CAP), not a share of the body cap.
+				if alpha * rgb.r > PILOT.SPLIT_RIDGE_CAP and rgb.g > rgb.r * 0.45: white += 1
 				elif rgb.r > rgb.b * 1.4 and rgb.r - rgb.b > 0.045:
 					warm += 1
 					warm_gr += rgb.g / maxf(rgb.r, 0.0001)
@@ -367,6 +379,12 @@ func _fire_pixels(mat: ShaderMaterial) -> void:
 	# Run 8 (Neon on f5267e7b): three lobes at 0.80 stacked to about 0.99 soot where they overlap.
 	var stacked := 1.0 - pow(1.0 - PILOT.SPLIT_SOOT_ALPHA * lerpf(PILOT.SPLIT_SOOT_BILLOW, 1.0, 0.5), 3.0)
 	_check(stacked <= 0.90, "three overlapping Sunward lobes stack to %.2f soot at mean billow, not an opaque blot" % stacked)
+	# Run 10 (Neon on 54a2b1f2): R529 order, fire then gas. By +0.60 s the flame is faint translucent embers while the
+	# soot it sits in is still there; run 9 faded the soot first and left opaque rust-brown flame in bare space.
+	var ember_06 := lerpf(1.0, 0.30, smoothstep(0.40, 0.56, 0.60))
+	var soot_06 := 1.0 - smoothstep(0.46, 0.70, 0.60)
+	_check(ember_06 <= 0.301 and soot_06 > ember_06,
+		"Sunward +0.60 s flame is faint embers (cover x%.2f) under soot that outlives it (x%.2f)" % [ember_06, soot_06])
 	_check(white_max >= 0.02 and white_max <= 0.20, "early split fire has a small white-orange core (%.1f%% of lit pixels)" % (white_max * 100.0))
 	_check(late_white > 0, "a white-hot heart stays in the flame after the opening flash (%d pixels at +0.20 and +0.30 s)" % late_white)
 
