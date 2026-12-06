@@ -19,6 +19,11 @@ for p in (os.path.join(REPO, 'tools', 'blender', 'kits', 'shared'), os.path.join
 import bpy
 import variants
 
+# Hulls whose panels need no skin clip, with the reason (Board reviews this list).
+ALLOW_UNCLIPPED = {
+    'O3_11': 'the relay beacon is a chamfered box with flat faces between its panel stations, so clipping changes nothing; '
+             'its hull is lofted from ring_fine (death seam) and its panels from ring, so the two share no vertex layout',
+}
 CAP = {}
 _build = variants.build
 def _capture(design, game=None):
@@ -72,7 +77,10 @@ elif fac == 'hegemony':
     counts.update(panel_jobs=len(HP_CALLS), panel_jobs_skin_clipped=sum(c['skin_clipped'] for c in HP_CALLS),
                   panel_cells_laid=sum(c['laid'] for c in HP_CALLS), panel_triangles=sum(c['tris'] for c in HP_CALLS))
     per = {'job_%d' % i: c for i, c in enumerate(HP_CALLS)}
-    ok = bool(HP_CALLS) and all(c['skin_clipped'] and c['laid'] > 0 for c in HP_CALLS)
+    allowed = ALLOW_UNCLIPPED.get(ship['game_code'])
+    ok = bool(HP_CALLS) and all(c['laid'] > 0 and (c['skin_clipped'] or allowed) for c in HP_CALLS)
+    if allowed:
+        counts['unclipped_allowed'] = allowed
 else:
     raise SystemExit('r540_receipt: %s is not a Meridian or Eclipse ship' % ship.get('game_code'))
 sheet = os.path.join(REPO, 'tools', 'blender', 'build_sheets', 'ships', ship['sheet'] + '.py')

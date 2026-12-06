@@ -157,15 +157,21 @@ def open_rectangular_exhaust(p, fwd, up, aperture, vertices, tol):
     quadrants = len(set(map(tuple, span[corners] > 0)))
     throat = int(((axis < -plane) & (axis > -2 * height) & (extent < .9)).sum())
     plug = int(((axis > plane) & (axis < 2 * height) & (extent < .8)).sum())
+    # Issue 3124: a thin slice at the mouth, as open_bell's clear mouth. Nozzle pods side by side (H4_11's six) let an
+    # opening recorded too wide find its neighbour's rim at every corner; the pod walls inside the claimed opening still
+    # give it away. Every true Meridian aperture (H4_11, H7, H8, H10) has 0 points there, a doubled one 30 or more.
+    mouth = int(((np.abs(axis) <= plane * .25) & (extent < .7)).sum())
     why = []
     if quadrants != 4:
         why.append(f'its rectangular rim covers {quadrants} of 4 corners on the exit plane')
+    if mouth:
+        why.append(f'{mouth} mesh points inside the claimed opening on the exit plane')
     if not throat:
         why.append('no throat upstream of the exit')
     if plug:
         why.append(f'{plug} mesh points in the exhaust path')
     return dict(ok=not why, why='; '.join(why), aperture=list(aperture), rim_corners=quadrants,
-                plane_tolerance=round(plane, 6), throat_vertices=throat, exhaust_vertices=plug)
+                plane_tolerance=round(plane, 6), throat_vertices=throat, exhaust_vertices=plug, mouth_vertices=mouth)
 
 def image_size(path):
     """(width, height) read from a PNG or JPEG header, without decoding; None when the header cannot be read

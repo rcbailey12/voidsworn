@@ -4,7 +4,7 @@
  "faction": "hegemony",
  "ship_json": "tools/recipe/ships/hegemony_O3.json",
  "env_flags": [],
- "pass_r540_default": false,
+ "pass_r540_default": true,
  "built_by": "tools/blender/r209/sheet_hull.py build_geometry (recipe stage 4, no look flag)",
  "inputs": {
   "tools/blender/build_sheets/ships/hegemony_O3.py": "8dbe8704821b095f",
@@ -17,7 +17,8 @@
   "panel_jobs": 1,
   "panel_jobs_skin_clipped": 0,
   "panel_cells_laid": 186,
-  "panel_triangles": 2774
+  "panel_triangles": 2774,
+  "unclipped_allowed": "the relay beacon is a chamfered box with flat faces between its panel stations, so clipping changes nothing; its hull is lofted from ring_fine (death seam) and its panels from ring, so the two share no vertex layout"
  },
  "detail": {
   "job_0": {
