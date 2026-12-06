@@ -17,7 +17,8 @@ rem      the readback and the in-game shots from build\godot. A nonzero exit, no
 rem      V16_37.glb whose sha256 is not this export's stops the job (Artoo on PR 3103).
 rem   4. the look bench at the same commit, fleet at cameras 170 and 26 (a fresh LB_HOME final2851\bench_<stamp>; slots start with
 rem      build\godot, so it draws the installed ship), then final_match.py: r22 | final | difference sheets and numbers against
-rem      the run 22 bench frames (job2851r22\work_20261206_164720\bench\frames\after). Expected: pixel match except the moved
+rem      the run 22 bench frames (job2851r22\r2_20261206_164720\out\frames\after\fleet\frontier; the frontier world only on
+rem      both sides, checked in a preflight before any bake). Expected: pixel match except the moved
 rem      crest and the sharper 4096 maps. Neon judges the match from the sheets.
 rem   5. relays final2851\pc-out to voidsworn-relay branch pc-out-2851final (relay_push.ps1).
 rem Writes only Downloads\voidsworn_test\final2851, publish\ and build\godot (through publish_ship).
@@ -38,7 +39,8 @@ set "STAMP="
 for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "(Get-Date).ToString('yyyyMMdd_HHmmss')"`) do set "STAMP=%%T"
 if not defined STAMP exit /b 1
 set "D=%J%\pc-out"
-set "R22=%VT%\job2851r22\work_20261206_164720\bench\frames\after"
+rem the run 22 bench stills Ryan approved: the frontier world only, one of each (Board PC safety read, Dec 6 19:15 UTC)
+set "R22=%VT%\job2851r22\r2_20261206_164720\out\frames\after\fleet\frontier"
 if not exist "%J%" mkdir "%J%"
 if exist "%D%" ren "%D%" "pc-out_before_%STAMP%"
 mkdir "%D%" || exit /b 1
@@ -52,6 +54,16 @@ if exist "%VT%\tools_live\current.txt" set /p TLV=<"%VT%\tools_live\current.txt"
 if defined TLV if exist "%VT%\tools_live\%TLV%\pc\jobs\publish_ship.bat" set "TL=%VT%\tools_live\%TLV%"
 if not defined TL set "TL=%~dp0.."
 set "FAILED="
+
+rem ---- 0. preflight before any bake: the run 22 stills and a Python with Pillow for the match must be here now, so a missing
+rem input stops the job before it bakes or installs anything
+if not exist "%R22%\07_V16_37.png" (set "FAILED=preflight: run 22 still missing: %R22%\07_V16_37.png" & goto done)
+if not exist "%R22%\07_V16_37__c26.png" (set "FAILED=preflight: run 22 still missing: %R22%\07_V16_37__c26.png" & goto done)
+call "%TL%\pc\job_wrap.bat" init "%D%" "2851" "pil" > "%D%\log_preflight.txt" 2>&1
+if errorlevel 1 (set "FAILED=preflight: no Python with Pillow (log_preflight.txt)" & goto done)
+set "PYP=%JW_PIL%"
+if not defined PYP (set "FAILED=preflight: job_wrap found no Python with Pillow" & goto done)
+echo 0 preflight PASS: run 22 stills at %R22%, Pillow at %PYP% >> "%RES%"
 
 rem ---- 1. the ship job (all seven stages, pinned)
 echo 1 ship job V16_37 stages 1-7 at %PIN_ARG% >> "%RES%"
@@ -123,11 +135,7 @@ set "PC_GPU_ISSUE=2851"
 call "%TL%\pc\jobs\look_bench.bat" %PIN_ARG% none > "%D%\log_bench.txt" 2>&1
 if errorlevel 1 (set "FAILED=look bench (log_bench.txt, %LB_HOME%\status.txt)" & goto done)
 if not exist "%R22%" (set "FAILED=run 22 bench frames missing at %R22%" & goto done)
-rem a Python with Pillow, found by the shared preflight (job_wrap.bat init sets JW_PIL)
-call "%TL%\pc\job_wrap.bat" init "%D%" "2851" "pil" > "%D%\log_preflight.txt" 2>&1
-if errorlevel 1 (set "FAILED=no Python with Pillow (log_preflight.txt)" & goto done)
-set "PYP=%JW_PIL%"
-"%PYP%" "%J%\repo\contrib\opus\tools\issue2851\final_match.py" "%R22%" "%LB_HOME%\runs" "%D%\match" %PIN_ARG% > "%D%\log_match.txt" 2>&1
+"%PYP%" "%J%\repo\contrib\opus\tools\issue2851\final_match.py" "%R22%" "%LB_HOME%\runs" "%D%\match" %PIN_ARG% frontier > "%D%\log_match.txt" 2>&1
 if errorlevel 1 (set "FAILED=match sheets (log_match.txt)" & goto done)
 echo 4 match sheets in pc-out\match >> "%RES%"
 
