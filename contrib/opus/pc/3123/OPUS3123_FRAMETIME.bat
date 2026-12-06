@@ -254,6 +254,7 @@ function Summary {
         foreach ($mode in 'base', 'deaths', 'res_2160') {
             $rows = @($gates[$arm].modes.$mode)
             if ($rows.Count -eq 0) { Write-Output "$arm $mode MISSING"; $bad++; continue }
+            if ($rows.Count -lt 3) { Write-Output "$arm $mode UNMEASURED: $($rows.Count) of 3 sessions"; $bad++ }
             $late = ($rows | Measure-Object -Property late_shaders -Maximum).Maximum
             Write-Output ('{0,-8} {1,-10} {2,8:N2} {3,8:N2} {4,9:N2} {5,8:N2} {6,5}' -f $arm, $mode,
                 (Med $rows 'frame_median'), (Med $rows 'gpu_median'), (Med $rows 'frame_p99'), (Med $rows 'gpu_p99'), $late)
@@ -280,10 +281,11 @@ function Summary {
     }
     # Artoo on PR 3153: the hitch gate reads every measured frame from the --trace files, never only medians
     Write-Output ''
-    Write-Output 'Hitches (every traced frame, all sessions): worst frame and frames over 33 ms; a missing session is UNMEASURED'
+    # scene_gate traces only base and deaths (scene_gate.gd: trace is for those modes); 4K keeps its GPU-median gate above
+    Write-Output 'Hitches at 1080p (every traced frame, all sessions): worst frame and frames over 33 ms; a missing session is UNMEASURED'
     $over = @{}
     foreach ($arm in 'off', 'default', 'all') {
-        foreach ($mode in 'base', 'deaths', 'res_2160') {
+        foreach ($mode in 'base', 'deaths') {
             $frames = @()
             $missing = 0
             for ($s = 1; $s -le 3; $s++) {
@@ -299,7 +301,7 @@ function Summary {
         }
     }
     foreach ($arm in 'default', 'all') {
-        foreach ($mode in 'base', 'deaths', 'res_2160') {
+        foreach ($mode in 'base', 'deaths') {
             $new = $over["$arm|$mode"] - $over["off|$mode"]
             $ok = $new -le 0
             if (-not $ok) { $bad++ }
