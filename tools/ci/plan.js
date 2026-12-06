@@ -7,7 +7,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { classify } = require('./docs_only');
 const { assess } = require('./pr_checks');
-const { select, checksForShard, a16InputChanged } = require('./select_checks');
+const { select, checksForShard, a16InputChanged, a16HashedInputChanged } = require('./select_checks');
 
 const PLAN_ROOT = path.resolve(__dirname, '../..');
 const FACTS = 'tools/pc/facts.json';
@@ -53,7 +53,7 @@ const areaEnabled = env => !['0', 'false', 'full'].includes(env.GODOT_CHANGED_AR
 const prepareEnabled = env => env.CI_PREPARE === '1';
 const GAME_SHARD_COUNT = select([]).gameShards.length;
 
-function makePlan({ paths = [], main = false, pin = '', prHead = '', eligible = true, ahead = true,
+function makePlan({ paths = [], branchPaths = paths, main = false, pin = '', prHead = '', eligible = true, ahead = true,
   forceFull = false, area = true, prepare = false, tree = '' }) {
   const selection = select(forceFull ? [] : paths, area && !forceFull);
   const docs = classify(paths);
@@ -65,6 +65,7 @@ function makePlan({ paths = [], main = false, pin = '', prHead = '', eligible = 
   const outputs = {
     eligible, main_sha: pin, pr_head_sha: prHead,
     run_standing: eligible, run_parity: rules, run_rules_safety: rules, run_game: game, run_a16: a16,
+    require_fresh_a16: a16 && !main && a16HashedInputChanged(branchPaths),
     run_campaign_reads: game && !rules,
     game_mode: game ? selection.gameMode : 'none',
     game_shards: JSON.stringify(game ? selection.gameShards : []),
@@ -173,15 +174,17 @@ async function checkPlan(env, { pulls = pullList, wait = () => delay(5000), plan
   }
   // An orphan still needs to reach the named late-PR gate. The retry rechecks the saved-results note.
   if (verdict.prHeadSha && verdict.error) throw new Error(verdict.error);
-  let paths;
-  try { paths = [...new Set([...diff(`${pin}...${sha}`), ...merged])].sort(); } catch { paths = null; }
+  // Only the branch's own changes make a stale record blocking. Keep the broader union for job selection.
+  let branchPaths;
+  try { branchPaths = diff(`${pin}...${sha}`); } catch { branchPaths = null; }
+  const paths = branchPaths && [...new Set([...branchPaths, ...merged])].sort();
   const forceFull = !paths || (event === 'workflow_dispatch' && !base) || Boolean(base && base !== 'main');
   const ahead = forceFull || Boolean(git('rev-list', '-1', `${pin}..${sha}`).trim());
   if (prepare) {
     if (!SHA.test(tree)) throw new Error('Merge did not produce a tree.');
     packMerge(path.join(env.RUNNER_TEMP, 'ci-merge.pack'), tree, sha, pin);
   }
-  return makePlan({ paths: paths ?? [], pin, prHead: verdict.prHeadSha, ahead, forceFull, area, prepare, tree });
+  return makePlan({ paths: paths ?? [], branchPaths: branchPaths ?? [], pin, prHead: verdict.prHeadSha, ahead, forceFull, area, prepare, tree });
 }
 
 function verify(results, env, pin) {
