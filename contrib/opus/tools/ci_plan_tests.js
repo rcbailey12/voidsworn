@@ -135,7 +135,7 @@ function replayA16() {
     fs.writeFileSync(output, '');
     fs.writeFileSync(summary, '');
     const r = spawnSync(bash, ['-e', '-c', `python3() { ${python} -B "$@"; }\n${body}`], {
-      cwd, encoding: 'utf8', timeout: 15000,
+      cwd, encoding: 'utf8', timeout: 120000,   // the real hash of the fixture glb can take over 15 s on a hosted runner
       env: { ...process.env, GITHUB_REF: ref, REQUIRE_FRESH_A16: String(plan.require_fresh_a16),
         GITHUB_OUTPUT: output.replace(/\\/g, '/'), GITHUB_STEP_SUMMARY: summary.replace(/\\/g, '/') },
     });
