@@ -93,7 +93,8 @@ func _run() -> void:
 			await process_frame
 		await RenderingServer.frame_post_draw
 		var img := root.get_texture().get_image()
-		img.save_png(out.path_join("split_%s%s.png" % [name, "_debug" if debug else ""]))
+		# the shared stamp: a provenance footer and sidecar on every review picture
+		preload("res://tools/picture_provenance.gd").save_png(img, out.path_join("split_%s%s.png" % [name, "_debug" if debug else ""]), "pre-merge capture", true)
 		print("wrote ", name)
 	quit(0)
 
