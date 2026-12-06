@@ -6763,9 +6763,26 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 			_split_sparks(fx, src, p, away, frame, L * 0.38 * growth, 0.34, fire_px * 0.35 * growth, soft, away * L * 0.14)
 			# Issue 2908 run 5: a second, wider spray of glowing scrap keeps the rupture readable while the flame holds.
 			var side := away.cross(Vector3.UP if absf(away.y) < 0.9 else Vector3.RIGHT).normalized()
+			# Artoo on PR 2979 (087fb659): the delayed burst launches from the wreck's live torn edge, not the place
+			# the cut was when the flame began, so a drifting or turning wreck still sprays from its lip.
+			var wref = weakref(wreck) if is_instance_valid(wreck) else null
+			var inv: Transform3D = wreck.global_transform.affine_inverse() if wref != null else Transform3D.IDENTITY
+			var p_loc := inv * p
+			var frame_loc = (inv * frame) if frame is Transform3D else frame
+			var dir_loc := inv.basis * (away + side * 0.55).normalized()
 			fx.later(fx.now + PILOT.SPLIT_SPARK_SECOND, func l_split_scrap() -> void:
-				_split_sparks(fx, src, p, (away + side * 0.55).normalized(), frame, L * 0.44 * growth, 0.36,
-					fire_px * 0.30 * growth, soft, (away + side * 0.55).normalized() * L * 0.11, true))
+				var at := p
+				var at_frame = frame
+				var dir := (away + side * 0.55).normalized()
+				if wref != null:
+					var w: Node3D = wref.get_ref()
+					if is_instance_valid(w):
+						var g := w.global_transform
+						at = g * p_loc
+						at_frame = (g * frame_loc) if frame_loc is Transform3D else frame
+						dir = (g.basis * dir_loc).normalized()
+				_split_sparks(fx, src, at, dir, at_frame, L * 0.44 * growth, 0.36,
+					fire_px * 0.30 * growth, soft, dir * L * 0.11, true))
 		# R518 (issue 2669): no death of any size or faction draws the grey death front ring.
 		# Both faces catch the same brief flash. A refused flash gives a gentle lift at the joint instead.
 		var light_col := dcol(src, "light", FLOOK_W.core(src.faction))
