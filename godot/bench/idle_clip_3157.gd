@@ -256,7 +256,7 @@ func _park(fac: String, on: bool, r_cam: float, seconds: float, out: String) -> 
 				var err := ERR_CANT_ACQUIRE_RESOURCE
 				if img != null and not img.is_empty():
 					img.convert(Image.FORMAT_RGB8)
-					err = PICTURE.save_png(img, "%s/f_%04d.png" % [dir, frames], PICTURE.capture_stage())
+					err = preload("res://tools/picture_provenance.gd").save_png(img, "%s/f_%04d.png" % [dir, frames], PICTURE.capture_stage())
 				if err != OK:
 					frame_errors += 1
 					printerr("IDLE3157 FAIL %s %s c%d: frame %d not saved (error %d)" % [fac, "on" if on else "off", int(r_cam), frames, err])
