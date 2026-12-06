@@ -852,7 +852,7 @@ static func _save(key: String, maps: Variant, keep: Dictionary, stages: Dictiona
 	if ok:
 		work_stage = 4
 		t = Time.get_ticks_usec()
-		prune(folder, CACHE_CAP_BYTES, keep, key)
+		prune(folder, CACHE_CAP_BYTES * trial_scale() * trial_scale(), keep, key)   # issue 3096: the 8K trial keeps its warm row cached
 		stages["prune"] = (Time.get_ticks_usec() - t) / 1000
 	work_stage = 0
 	return ok
