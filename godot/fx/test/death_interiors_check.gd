@@ -96,8 +96,11 @@ func _thick_petals() -> void:
 	var sheet := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
 	DEATH._cap_petals(sheet, ring, Vector3.ZERO, Vector3.RIGHT, 1.4, 0.000001, 14.5, 0.0)
 	# Issue 2966 r8: a creased plate with three teeth: 9 triangles a side and 11 edge quads (40)
-	_check(sheet.v.size() > 0 and cap.v.size() / 3 == (sheet.v.size() / 9) * 40,
-		"each thick petal is a closed, creased plate of 40 triangles (%d sheet petals, %d triangles)" % [sheet.v.size() / 9, cap.v.size() / 3])
+	# Issue 2966 r11 (Neon look r10: the lower rim read as a sawtooth): thick petals are sparser and longer than the
+	# sheet ones, so the counts no longer match one to one; every thick petal is still a whole 40 triangle plate.
+	var thick: int = cap.v.size() / 3
+	_check(sheet.v.size() > 0 and thick > 0 and thick % 40 == 0 and thick / 40 <= sheet.v.size() / 9,
+		"each thick petal is a closed, creased plate of 40 triangles, no more of them than sheet petals (%d sheet petals, %d triangles)" % [sheet.v.size() / 9, thick])
 	var open_edges := {}
 	for t in range(0, cap.v.size(), 3):
 		for k in 3:
@@ -325,7 +328,12 @@ func _open_bay_uv() -> void:
 	var pc := {"authored": true, "L": 8.0, "wreck_skin": 0.09, "cap_loops": 0, "cap_fallbacks": 0}
 	var cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
 	DEATH._cap_outline(cap, rim, bounds, 0.000001, pc)
-	_check(cap.v.size() == rim.size() * 6, "the pilot keeps welded skin thickness without any generated backing or liner")
+	# Issue 2966 r11: the open bay's lip is the forged lip (4 triangles a segment, the outline cut to half a skin),
+	# still with no generated backing or liner: every triangle carries a lip colour.
+	var lip_only: bool = cap.v.size() > 0 and (cap.v.size() / 3) % 4 == 0
+	for c: Color in cap.c:
+		if not is_equal_approx(c.r, DEATH.CAP_LIP.r) or c.g < 0.29: lip_only = false
+	_check(lip_only, "the pilot keeps welded skin thickness without any generated backing or liner")
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = cap.v

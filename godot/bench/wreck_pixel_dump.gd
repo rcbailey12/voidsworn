@@ -13,6 +13,7 @@ static func dump(bench: Node, vp: SubViewport, base: String) -> void:
 	var lab_ids := PackedInt32Array()
 	var nrms := PackedFloat32Array()
 	var locs := PackedFloat32Array()
+	var cols := PackedFloat32Array()   # issue 2966 r11: vertex colour (a cut cap's role: lip, inset, petal, seal)
 	for n in vp.find_children("*", "MeshInstance3D", true, false):
 		var mi := n as MeshInstance3D
 		if mi.mesh == null or not mi.is_visible_in_tree(): continue
@@ -39,6 +40,8 @@ static func dump(bench: Node, vp: SubViewport, base: String) -> void:
 			var ii: PackedInt32Array = idx if idx != null else PackedInt32Array(range(v.size()))
 			var vn = arr[Mesh.ARRAY_NORMAL]
 			var has_n: bool = vn != null and (vn as PackedVector3Array).size() == v.size()
+			var vc = arr[Mesh.ARRAY_COLOR]
+			var has_c: bool = vc != null and (vc as PackedColorArray).size() == v.size()
 			var nb := xf.basis.inverse().transposed()
 			for t in range(0, ii.size() - 2, 3):
 				for k in 3:
@@ -47,6 +50,8 @@ static func dump(bench: Node, vp: SubViewport, base: String) -> void:
 					locs.append(v[ii[t + k]].x); locs.append(v[ii[t + k]].y); locs.append(v[ii[t + k]].z)
 					var q: Vector3 = (nb * (vn as PackedVector3Array)[ii[t + k]]).normalized() if has_n else Vector3.ZERO
 					nrms.append(q.x); nrms.append(q.y); nrms.append(q.z)
+					var cc: Color = (vc as PackedColorArray)[ii[t + k]] if has_c else Color(-1, -1, -1, -1)
+					cols.append(cc.r); cols.append(cc.g); cols.append(cc.b)
 				lab_ids.append(li)
 	var f := FileAccess.open(base + "_tris.bin", FileAccess.WRITE)
 	f.store_buffer(tris.to_byte_array())
@@ -54,6 +59,8 @@ static func dump(bench: Node, vp: SubViewport, base: String) -> void:
 	f.store_buffer(locs.to_byte_array())
 	f = FileAccess.open(base + "_nrms.bin", FileAccess.WRITE)
 	f.store_buffer(nrms.to_byte_array())
+	f = FileAccess.open(base + "_cols.bin", FileAccess.WRITE)
+	f.store_buffer(cols.to_byte_array())
 	f = FileAccess.open(base + "_labs.bin", FileAccess.WRITE)
 	f.store_buffer(lab_ids.to_byte_array())
 	var c := cam.global_transform
@@ -95,3 +102,39 @@ static func _fx_nodes(bench: Node, vp: SubViewport) -> Array:
 				e["shader_head"] = (m as ShaderMaterial).shader.code.left(160)
 		out.append(e)
 	return out
+
+
+# Issue 2966 r11 (Board: "trace the exact draw that makes those pixels, print it in the bench"): one line per drawn effect
+# node and light at a still, with where it lands on the frame (centre and radius in pixels of the still), so a white
+# region of the PC frame can be matched to the picture card or light that drew it. look_bench prints it when
+# VS_LB_FX_TRACE is set (any value; a comma list of row ids limits it to those rows). Cheap: no triangle dump.
+static func fx_trace(bench: Node, vp: SubViewport, tag: String) -> void:
+	var cam := vp.get_camera_3d()
+	if cam == null: return
+	var n_out := 0
+	for n in vp.find_children("*", "VisualInstance3D", true, false):
+		var v := n as VisualInstance3D
+		if not v.is_visible_in_tree(): continue
+		if v is MeshInstance3D and (v as MeshInstance3D).mesh is ArrayMesh: continue
+		var p := v.global_position
+		if cam.is_position_behind(p): continue
+		var px := cam.unproject_position(p)
+		var rad_w := v.get_aabb().size.length() * 0.5 * v.global_transform.basis.get_scale().length() / sqrt(3.0)
+		var edge := cam.unproject_position(p + cam.global_transform.basis.x * rad_w)
+		if v is DirectionalLight3D or v is MultiMeshInstance3D: continue   # sun lights and pooled debris sit at the origin
+		if not Rect2(Vector2(-200, -200), Vector2(vp.size) + Vector2(400, 400)).has_point(px): continue
+		var line := "[fx_trace] %s %s %s px (%d, %d) r %d world (%.2f, %.2f, %.2f)" % [tag, v.get_class(),
+			String(v.name).left(48), int(px.x), int(px.y), int(px.distance_to(edge)), p.x, p.y, p.z]
+		if v is Light3D:
+			line += " energy %.2f" % (v as Light3D).light_energy
+		if v is GeometryInstance3D:
+			var m = (v as GeometryInstance3D).material_override
+			if m is ShaderMaterial:
+				var sh := (m as ShaderMaterial).shader
+				if sh != null: line += " shader %s" % (sh.resource_path.get_file() if sh.resource_path != "" else str(sh.get_meta("fx_name", "inline")))
+				for k in ["intensity", "soft_flash", "born", "lifetime", "extent", "min_pixels"]:
+					var val = (m as ShaderMaterial).get_shader_parameter(k)
+					if val != null: line += " %s %s" % [k, str(val)]
+		print(line)
+		n_out += 1
+	print("[fx_trace] %s nodes %d size %dx%d" % [tag, n_out, vp.size.x, vp.size.y])

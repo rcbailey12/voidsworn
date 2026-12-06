@@ -1,0 +1,75 @@
+@echo off
+setlocal EnableExtensions DisableDelayedExpansion
+rem Refs #2966 run 11 (PILOT2966R11). Run from a clean checkout of the reviewed pin, after green checks. No bake, no
+rem install into the game, no push: run 11 changes game code only, so it benches run 10's painted pilot export again.
+rem   1. checks run 10's painted V16_37 export by its sha256 (pc-out-2966r10 V16_37_export_sha256.txt) and stages it as
+rem      the overlay ship (a copy in this job's own folder);
+rem   2. look_bench.bat at this pin, rows from THIS checkout (contrib\opus\tools\issue2966\moments_2966r11.json, the run
+rem      10 rows plus the Glasswright control c2966_I15_11_split_ctrl), the export laid over the bench checkout by the
+rem      pinned tools\pc\jobs\lb_overlay_ship.bat (stage 7's manifest merge, cache rebuild and readback);
+rem      VS_LB_FX_TRACE prints every drawn effect card and light with its frame position at each split and breach still
+rem      ([fx_trace] lines in the bench log), so any white region can be named by the draw that made it;
+rem   3. orb_check.py counts pixels over 220 in Neon's orb boxes and the breach boxes (ORB_CHECK PASS needs 0 in each orb box).
+rem Pairs: run 10's frames are pc-out-2966r10 frames_r10 (same export, same rows), so only this pin is benched.
+rem Optional: R10_EXPORT, the run 10 export folder, if it moved.
+for %%R in ("%~dp0..\..\..\..") do set "SRC=%%~fR"
+set "PIN="
+git -C "%SRC%" diff --quiet HEAD -- || goto no_pin
+for /f "delims=" %%P in ('git -C "%SRC%" rev-parse --verify "HEAD^{commit}" 2^>nul') do set "PIN=%%P"
+if not defined PIN goto no_pin
+set "ROWS=%SRC%\contrib\opus\tools\issue2966\moments_2966r11.json"
+if not exist "%ROWS%" (echo FAILED: no rows file in the pinned checkout: %ROWS% & exit /b 1)
+findstr /c:"c2966_I15_11_split_ctrl" "%ROWS%" > nul || (echo FAILED: the rows file has no Glasswright control row & exit /b 1)
+
+set "VT=%USERPROFILE%\Downloads\voidsworn_test"
+set "J=%VT%\job2966r11"
+if not defined R10_EXPORT set "R10_EXPORT=%VT%\job2966r10\ship_V16_37\out\recipe\export\V16_37"
+set "R10_GLB_SHA=82e8ef6d55827a0d2d92d7d6c7d7577d3ffa32e6d39c9491141f78c09f7405a4"
+if not exist "%R10_EXPORT%\V16_37.glb" (echo FAILED: no run 10 export at %R10_EXPORT% & exit /b 1)
+if not exist "%R10_EXPORT%\manifest_entry.json" (echo FAILED: no manifest_entry.json at %R10_EXPORT% & exit /b 1)
+set "GOT="
+for /f "delims=" %%H in ('powershell -NoProfile -Command "(Get-FileHash -Algorithm SHA256 -LiteralPath '%R10_EXPORT%\V16_37.glb').Hash.ToLower()"') do set "GOT=%%H"
+if /i not "%GOT%"=="%R10_GLB_SHA%" (echo FAILED: %R10_EXPORT%\V16_37.glb is %GOT%, not run 10's %R10_GLB_SHA% & exit /b 1)
+if not exist "%J%" mkdir "%J%"
+rem The overlay source: a godot-shaped folder holding only the pilot ship (this job's own copy; lb_overlay_ship reads it).
+set "OV_FROM=%J%\ov_r10_export"
+robocopy "%R10_EXPORT%" "%OV_FROM%\assets\ships\V16_37" /E /NFL /NDL /NJH /NJS /R:1 /W:1 > "%J%\copy_export.txt"
+if errorlevel 8 (echo FAILED: could not stage the run 10 export & exit /b 1)
+set "OV_CODE=V16_37"
+set "OV_ENTRY=%R10_EXPORT%\manifest_entry.json"
+
+set "LB_HOME=%VT%\look_bench_2966r11"
+set "LB_SHIPS=%VT%\build\godot"
+set "LB_FRESH=1"
+set "LB_SHEETS=%LB_HOME%\sheets"
+set "LB_TOOL_REF=%PIN%"
+set "LB_RUN_NAME=r11_pilot"
+set "LB_PRE_RUN=%SRC%\tools\pc\jobs\lb_overlay_ship.bat"
+set "LB_MOMENTS=%ROWS%"
+set "LB_ARGS="
+set "LB_VIDEO="
+set "LB_QUIET=1"
+set "PC_GPU_ISSUE=2966"
+set "VS_LB_FX_TRACE=r6_V16_37_split,c2966_V16_37_split_fore,c2966_V16_37_split_aft,c2966_V16_37_breach"
+
+pushd "%SRC%" || exit /b 1
+call "%SRC%\tools\pc\jobs\look_bench.bat" "%PIN%" none
+set "BENCH_RC=%ERRORLEVEL%"
+popd
+if not "%BENCH_RC%"=="0" (echo FAILED: look bench exit %BENCH_RC%, see %LB_HOME% & exit /b %BENCH_RC%)
+
+set "JW=%SRC%\tools\pc\job_wrap.bat"
+call "%JW%" init "%J%\check" "2966" "pil"
+if errorlevel 1 exit /b 1
+set "JW_STEP=orb and breach pixel counts"
+set "JW_EXPECT=%J%\check\orb_check.txt"
+call "%JW%" run 300 "%JW_PIL%" -B "%~dp0orb_check.py" "%LB_HOME%\runs" > "%J%\check\orb_check.txt" 2>&1
+call "%JW%" end
+type "%J%\check\orb_check.txt"
+echo PILOT2966R11 frames: "%LB_HOME%\runs"  fx trace: the [fx_trace] lines in that run's bench log
+echo PILOT2966R11 done at %PIN%
+exit /b 0
+
+:no_pin
+echo FAILED: run from a clean committed checkout of the run 11 pin.
+exit /b 1

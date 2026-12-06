@@ -301,7 +301,7 @@ static func sunward_split_growth(tier: String) -> float:
 	return {"small": 1.25, "destroyer": 1.40, "cruiser": 1.70, "capital": 1.85}[tier]
 
 
-# Issue 2966 r10: true draws a wreck secondary's fireball hot as before (a probe's before picture only).
+# Issue 2966 r10/r11: true draws a wreck secondary's flash card and fireball hot as before (a probe's before picture only).
 static var wreck_secondary_hot := false
 
 
@@ -321,8 +321,13 @@ static func sunward_chain_blast(fx, s, p: Vector3, n: Vector3, frame, tier: Stri
 	# booked and drawn bright for its 0.13 s, so staging and the comfort counter are unchanged), but its fireball burns
 	# in the calm lane (intensity 1: orange fire, then gas, R529) under the 2.0 light, so no white ball holds on a wreck.
 	var hot_fire := bright and (tell or wreck_secondary_hot)
+	# Issue 2966 r11 (Neon look r10: the orb held, 10,104 px over 220 at split + 2.0 s, and grew a new one on split_aft
+	# c60): run 10 calmed only the fireball. The pilot still lands 0.003 s after the secondary ignites, when the bright
+	# flash card (intensity 4.2, the full booked width) is at its peak: a flat milky disc clipped by the deck behind it.
+	# A wreck secondary's flash card now draws in the calm lane as well (intensity 1, soft_flash). The flash is still
+	# booked bright above, so staging and the comfort counter are unchanged; only its picture is calm on a wreck.
 	var flash_life := size.z if bright else (0.24 if tell else 0.48)
-	PILOT.impact_blast(fx, s, p, n, fx.now, width, size.x, flash_life, not bright, false, frame, null, true)
+	PILOT.impact_blast(fx, s, p, n, fx.now, width, size.x, flash_life, not hot_fire, false, frame, null, true)
 	var fire_share := 0.70 if tell else PILOT.IMPACT_FIRE_SHARE
 	PILOT.death_fireball(fx, s, p, n, width * fire_share, size.x * fire_share,
 		not hot_fire, frame, null, Vector3.ZERO, 0.16 if tell else size.y)

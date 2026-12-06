@@ -2778,8 +2778,9 @@ void fragment() {
 			// Issue 2966 r10 (Neon: a harsh aliased silver streak on the pinched bevel, a white hotspot on the lip): a
 			// thin bevel's normal turns faster than a pixel, so its highlight sparkles. Widen the roughness by the
 			// normal's change across the pixel (geometric specular antialiasing) so it reads as a dull worked edge.
-			vec3 dn = fwidth(NORMAL);
-			rough = sqrt(clamp(rough * rough + min(2.0 * dot(dn, dn), 0.25), 0.0, 1.0));
+			// Issue 2966 r11 (Neon look r10: two pure white blooms in the cavity): forged iron never goes under 0.55 rough,
+			// so a curved lip or strut cannot focus the 6.9 key into a 255 highlight.
+			rough = max(rough, 0.55);
 		}
 		if (wound_v2 != 3 && style != 14 && !plate_part) {
 			vec4 finish;
@@ -2824,6 +2825,11 @@ void fragment() {
 		em = vec3(0.0);
 		em_hdr = vec3(0.0);
 	}
+	// Issue 2966 r10/r11 (Neon look r10: an aliased white triangle on the pinched bevel beside the breach, outside the
+	// plate finish): a thin bevel's normal turns faster than a pixel, so its highlight sparkles. Every part of the wound
+	// widens its roughness by the normal's change across the pixel (geometric specular antialiasing), not only the plate.
+	vec3 dn = fwidth(NORMAL);
+	rough = sqrt(clamp(rough * rough + min(2.0 * dot(dn, dn), 0.25), 0.0, 1.0));
 	ALBEDO = base;
 	ROUGHNESS = rough;
 	METALLIC = metal;
@@ -3753,13 +3759,17 @@ void fragment() {
 		float bl = max(bsrc.r, max(bsrc.g, bsrc.b));
 		float am = max(v2_interior_accent.r, max(v2_interior_accent.g, v2_interior_accent.b));
 		// Issue 2966 r6: only an open-bay lens or core (fixture_floor > 0) keeps a faint glow once the wreck is dark.
-		bem = (trusted ? bsrc : v2_interior_accent / max(am, 1e-3) * bl) * max(pw * (1.0 - wr), fixture_floor) * mix(0.15, 1.0, open_f);
+		float keep = max(pw * (1.0 - wr), fixture_floor);
+		bem = (trusted ? bsrc : v2_interior_accent / max(am, 1e-3) * bl) * keep * mix(0.15, 1.0, open_f);
 		// Issue 2966 r10b: a lamp lens (open-bay kit, role wall, its own emission map) joins the HDR band. Its diffuser
 		// takes little of the key (the map's lit texels only, so the bezel round it is unchanged), so it reads as a light,
 		// not as lit tan plastic.
 		if (role == 0 && fixture_floor > 0.0) {
 			lens = clamp(max(texture(base_em_tex, UV).r, max(texture(base_em_tex, UV).g, texture(base_em_tex, UV).b)) * 1.5, 0.0, 1.0);
-			bem *= lamp_hdr * mix(vec3(1.0), LAMP_DEEPEN, lens);   // deeper orange, so AgX keeps it amber, not cream
+			// Issue 2966 r11 (Neon look r10: two 255-white blooms in the live breach cavity, a headlight at cam 60): on a
+			// powered live hull keep was 1, so the lens burned at 6x its map, 1.4x the wreck lamp Neon passed, and AgX
+			// and glow turned it white. A lens holds the passed wreck level (floor x lamp_hdr) whatever the power.
+			bem *= lamp_hdr * fixture_floor / max(keep, 1e-3) * mix(vec3(1.0), LAMP_DEEPEN, lens);   // deeper orange, so AgX keeps it amber
 			ALBEDO *= mix(1.0, 0.1, lens);
 		}
 	}

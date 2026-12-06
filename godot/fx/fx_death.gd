@@ -3737,7 +3737,9 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 	var authored := bool(pc.get("authored", false))
 	# INT-SUN ships with actual decks and open room shells behind this lip.
 	# Sealing that volume across the mouth would hide the authored interior.
-	var open_bay := torn and authored and pc.has("wreck_skin") and not bool(pc.get("frag", false))
+	# Issue 2966 r11 (Neon look r10: smooth untextured slabs on the thrown fragments): a fragment that carries the
+	# ship's authored rooms opens on them like a main piece, instead of a flat backing seal across its torn face.
+	var open_bay := torn and authored and pc.has("wreck_skin") and (not bool(pc.get("frag", false)) or _carries_rooms(pc))
 	if open_bay: depth = minf(float(pc["wreck_skin"]), radius * 0.35)
 	# Issue 2966 r6 (Neon on the r5 pilot: black triangles fighting across the bow plate): on a cut across the hull the
 	# lip ran from the skin straight along the cut normal, which lies in the skin's own plane, so the lip band sat on the
@@ -3778,10 +3780,13 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 	if not authored and kind == CAP_FLESH and torn and not bool(pc.get("frag", false)) and pc.has("surfs"):
 		_section_kit(cap, pc, outline, inset, indices, polygon, centre, x, y, inward, depth, bounds, quantum, abort)
 	var edge_col := CAP_LIP if torn and kind != CAP_FLESH else CAP_LIP_INSET
-	for i in outline.size():
-		var j := (i + 1) % outline.size()
-		_cap_tri(cap, outline[i], outline[j], inset[j], edge_col, edge_col, CAP_LIP_INSET)
-		_cap_tri(cap, outline[i], inset[j], inset[i], edge_col, CAP_LIP_INSET, CAP_LIP_INSET)
+	if open_bay and skin_step > 0.0:
+		_forged_lip(cap, outline, centre, inward, depth, skin_step)
+	else:
+		for i in outline.size():
+			var j := (i + 1) % outline.size()
+			_cap_tri(cap, outline[i], outline[j], inset[j], edge_col, edge_col, CAP_LIP_INSET)
+			_cap_tri(cap, outline[i], inset[j], inset[i], edge_col, CAP_LIP_INSET, CAP_LIP_INSET)
 	# Only new tears get bent plates or fire sites, not existing kit openings.
 	var ragged := torn and bool(pc.get("ragged", false))
 	if ragged:
@@ -3800,6 +3805,83 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 			thick = float(pc.get("wreck_skin", depth * 0.3))
 		_cap_petals(cap, outline, centre, inward, radius, quantum, bounds.size.length(), thick)
 	pc["cap_loops"] = int(pc["cap_loops"]) + 1
+
+
+static func _carries_rooms(pc: Dictionary) -> bool:
+	for sd in pc.get("surfs", []):
+		if bool(sd.get("interior", false)) and not (sd["arrays"][Mesh.ARRAY_VERTEX] as PackedVector3Array).is_empty():
+			return true
+	return false
+
+
+const LIP_MID := Color(0.25, 0.62, 0, 1)   # issue 2966 r11: the forged lip's crease ring, between CAP_LIP and the inset
+
+
+# Issue 2966 r11 (Neon looks r9 and r10: a smooth pale fold on the fore lower rim, a repeating sawtooth strip under it).
+# Traced on the cloud replay of the pilot row: both were the torn lip band of an open-bay piece. Its outline runs in
+# segments up to a unit long on the flat hull bottom, so each quad of the band was one flat facet as wide as the skin
+# (0.19 here) plus its step, lit as a pale wedge, and its inset wobble came from sines of position, periodic along a
+# straight cut, so it repeated as even teeth. The forged lip is the cut skin's real thickness bent once: the rim is
+# split into short lengths (about half the skin), the band bends at a crease part way across the plate, and the depth,
+# step and crease wander slowly along the rim by hashed value noise (no period), so light breaks across worked iron.
+static func _forged_lip(cap: Dictionary, outline: PackedVector3Array, centre: Vector3, inward: Vector3, depth: float,
+		skin: float) -> void:
+	var seg := maxf(skin * 0.5, 0.0005)
+	var outer := PackedVector3Array()
+	var along := PackedFloat32Array()
+	var run := 0.0
+	var m := outline.size()
+	for i in m:
+		var a := outline[i]
+		var b := outline[(i + 1) % m]
+		var parts := clampi(ceili(a.distance_to(b) / seg), 1, 64)
+		for k in parts:
+			outer.append(a.lerp(b, float(k) / float(parts)))
+			along.append(run + a.distance_to(b) * float(k) / float(parts))
+		run += a.distance_to(b)
+	var wave := maxf(skin * 2.5, seg * 3.0)   # the length over which the tear wanders
+	var seed := _rand01(centre, 40.0) * 97.0
+	# The torn outline zigzags at its own vertex spacing (Neon look r10: a sawtooth lower rim); the lip's crease and
+	# inner edge follow a running mean of it over about one skin, so the plate's bend runs smooth and only its outer
+	# edge keeps the hull's torn line.
+	var n0 := outer.size()
+	var win := clampi(int(round(skin / seg)), 1, 8)
+	var smooth := PackedVector3Array()
+	for i in n0:
+		var acc := Vector3.ZERO
+		for k in range(-win, win + 1):
+			acc += outer[(i + k + n0) % n0]
+		smooth.append(acc / float(2 * win + 1))
+	var mid := PackedVector3Array()
+	var inner := PackedVector3Array()
+	for i in outer.size():
+		var p := smooth[i]
+		var u := along[i] / wave
+		var radial := (centre - p) - inward * (centre - p).dot(inward)
+		var rl := radial.length()
+		var rdir := radial / rl if rl > 1e-6 else Vector3.ZERO
+		var step := minf(skin, rl * 0.5)
+		var d := depth * lerpf(0.75, 1.3, _wander(u, seed + 1.0))
+		var q := p + (centre - p) * 0.018 + rdir * step * lerpf(0.7, 1.15, _wander(u, seed + 2.0)) + inward * d
+		inner.append(q)
+		# The crease: the plate bends part way across its cut, its middle standing a little out of the face.
+		var c := p.lerp(q, lerpf(0.35, 0.6, _wander(u, seed + 3.0)))
+		mid.append(c - inward * d * lerpf(0.06, 0.22, _wander(u, seed + 4.0)) - rdir * step * lerpf(0.0, 0.18, _wander(u, seed + 5.0)))
+	var n := outer.size()
+	for i in n:
+		var j := (i + 1) % n
+		_cap_tri(cap, outer[i], outer[j], mid[j], CAP_LIP, CAP_LIP, LIP_MID)
+		_cap_tri(cap, outer[i], mid[j], mid[i], CAP_LIP, LIP_MID, LIP_MID)
+		_cap_tri(cap, mid[i], mid[j], inner[j], LIP_MID, LIP_MID, CAP_LIP_INSET)
+		_cap_tri(cap, mid[i], inner[j], inner[i], LIP_MID, CAP_LIP_INSET, CAP_LIP_INSET)
+
+
+# Smooth hashed value noise along a rim (0..1): a new value each unit of u, eased between, never periodic.
+static func _wander(u: float, k: float) -> float:
+	var i := floorf(u)
+	var f := u - i
+	f = f * f * (3.0 - 2.0 * f)
+	return lerpf(_rand01(Vector3(i, k, 0.0), k), _rand01(Vector3(i + 1.0, k, 0.0), k), f)
 
 
 # True when a cap loop lies on the fracture plan's breaks or bite (a quarter of its points or more); with no plan
@@ -3837,11 +3919,13 @@ static func _cap_petals(cap: Dictionary, outline: PackedVector3Array, centre: Ve
 	var i := 0
 	var made := 0
 	while i < m and made < 28:
-		var span := step * (1 + int(_rand01(outline[i], 1.0) * 2.0))
+		# Issue 2966 r11 (Neon looks r9 and r10: a repeating sawtooth strip on the lower rim): a forged Sunward rim peels
+		# in fewer, uneven plates of one to four steps with bare runs between, not a petal every step or two.
+		var span := step * (1 + int(_rand01(outline[i], 1.0) * (4.0 if thick > 0.0 else 2.0)))
 		var j := (i + span) % m
 		var a := outline[i]
 		var b := outline[j]
-		if a.distance_to(b) > quantum * 3.0 and _rand01(a, 2.0) < 0.62:
+		if a.distance_to(b) > quantum * 3.0 and _rand01(a, 2.0) < (0.42 if thick > 0.0 else 0.62):
 			var mid := (a + b) * 0.5
 			var radial := mid - centre
 			radial -= inward * radial.dot(inward)

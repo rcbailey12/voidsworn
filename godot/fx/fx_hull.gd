@@ -50,6 +50,10 @@ var destruct_node: Node3D         # the origin of the segment extents and author
 var destruct_faces := {}          # exported node name -> hidden MeshInstance3D, resolved during analysis
 var _rng := RandomNumberGenerator.new()
 var _contact_rng := RandomNumberGenerator.new()  # secondary contacts do not advance the weapon aim stream
+# Issue 2966 r11: wound sites draw from their own stream, so a change in how many shots were aimed before a section
+# opened (the weapons work merged between runs 9 and 10) never moves where its second hole tears.
+var _site_rng := RandomNumberGenerator.new()
+var _site_seed := 0
 var stb_z = 1.0                    # +1: root +Z is starboard (G2), -1: +Z is port
 # the attach point service (issue 370)
 var code := ""                     # the hull's code (ShipView.code), for the log lines
@@ -1363,6 +1367,7 @@ func analyse(root: Node3D, meshes: Array, seed_v: int, build := {}) -> void:
 	_rng.seed = seed_v
 	_rng.state = samples["aim_state"]
 	_contact_rng.seed = seed_v
+	_site_seed = seed_v
 	tm = geo["tm"]
 	tri_count = (geo["faces"] as PackedVector3Array).size() / 3
 	bvh_ranges.clear()
@@ -2177,6 +2182,29 @@ func random_sample(sec: int, up_bias := 0.0) -> Dictionary:
 			bs = s
 			best = i
 	return {"p": sp[best], "n": sn[best]}
+
+
+# Issue 2966 r11: a seen plating sample of a section for a wound site, from a stream seeded by the hull and the site
+# alone (the same site on the same hull every battle, whatever was fired before), facing part way up (ny range).
+func site_sample(sec: int, key: int, ny := Vector2(-2.0, 2.0), up_bias := 0.0) -> Dictionary:
+	if tm == null or sp.is_empty():
+		return {}
+	_site_rng.seed = hash([_site_seed, sec, key])
+	var best := -1
+	var bs := -1e9
+	for k in 48:
+		var i: int = _site_rng.randi() % sp.size()
+		if sec >= 0 and ssec[i] != sec:
+			continue
+		var y: float = sn[i].y
+		var s: float = _site_rng.randf() + y * up_bias - (0.0 if (y > ny.x and y < ny.y) else 2.0)
+		if s > bs:
+			bs = s
+			best = i
+	if best < 0:
+		return {}
+	_took("breach", "ray")
+	return {"p": sp[best], "n": sn[best], "f": sn[best], "src": "ray"}
 
 
 func shield_radii() -> Vector3:
