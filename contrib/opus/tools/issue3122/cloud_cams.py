@@ -28,10 +28,12 @@ centres = []
 for path, length in ships:
     with bpy.data.libraries.load(path, link=False) as (src, dst):
         dst.objects = list(src.objects)
-    group = [o for o in dst.objects if o is not None and o.type == 'MESH' and not o.hide_render]
+    every = [o for o in dst.objects if o is not None and not o.hide_render and o.type in ('MESH', 'EMPTY')]
+    group = [o for o in every if o.type == 'MESH']
     # The painted blend is normalised to length 1 (the build contract); scale it to the game length.
-    roots = [o for o in group if o.parent is None or o.parent not in group]
-    for o in group:
+    # Turrets hang under empties, so only true roots move and scale.
+    roots = [o for o in every if o.parent is None]
+    for o in every:
         scene.collection.objects.link(o)
     for o in roots:
         o.location = o.location * length
@@ -52,7 +54,7 @@ cam_data.angle = math.radians(45)
 cam = bpy.data.objects.new('cam', cam_data)
 scene.collection.objects.link(cam)
 target = Vector((0, mid, 0))
-cam.location = target + Vector((-math.cos(elev) * dist * 0.55, -math.cos(elev) * dist * 0.84, math.sin(elev) * dist))
+cam.location = target + Vector((math.cos(elev) * dist * 0.55, -math.cos(elev) * dist * 0.84, math.sin(elev) * dist))
 cam.rotation_euler = (target - cam.location).to_track_quat('-Z', 'Y').to_euler()
 scene.camera = cam
 

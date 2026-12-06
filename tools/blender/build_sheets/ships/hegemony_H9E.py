@@ -91,6 +91,16 @@ def collar(K, HP):
     v, f = annulus(HP, shell, BORE_Z)
     ob = K._obj('H9E_bow_collar', v, f, 'hgrey', grp='hull')
     K.mass('Bow collar', ob, 'pale plate', note='heavy chamfered octagon around a deep concentric bore')
+    # The collar carries the same milled register as the saddle, so the bow is not one bare casting.
+    import kit
+    rings = [octagon(HP, x, 1.17, 0.98, 0.46, BORE_Z) for x in (7.04, 6.86, 6.68, 6.51)]
+    floors = {}
+    acc, _ = HP.module_panels(rings, range(8), pv=0.36, gap=0.022, floor_faces=floors, line_returns=True,
+                              unit=0.75, service_half_width=.062)
+    for material, (v, f) in acc.items():
+        if v:
+            ob = K._obj(f'H9E_collar_panels_{material}', v, f, material, grp='hull', recalc_normals=False)
+            HP.finish_wells(ob, floors[material], kit.mat('dark'))
 
     # Retain the kit's emitter, lens, and I1 attachment and aim contract. The kit's
     # rectangular trench walls and coils give way to closed octagonal liner rings.
@@ -152,13 +162,13 @@ def spine(K, HP):
     ends += [(hi - HOOP_HALF_LENGTH, lo + HOOP_HALF_LENGTH) for hi, lo in zip(HOOPS, HOOPS[1:])]
     ends += [(HOOPS[-1] - HOOP_HALF_LENGTH, -2.84)]
     for i, (hi, lo) in enumerate(ends):
-        n = max(1, round((hi - lo) / 0.65))
+        n = max(1, round((hi - lo) / 0.45))
         rings = [profile(hi + (lo - hi) * j / n) for j in range(n + 1)]
         if i == len(ends) - 1:
             rings.extend(aft)
         floors = {}
-        acc, _ = HP.module_panels(rings, (0, 1, 2, 3, 7), pv=0.49, gap=0.022, t_big=0.047, t_small=0.031,
-                                  floor_faces=floors, line_returns=True, unit=0.75)
+        acc, _ = HP.module_panels(rings, (0, 1, 2, 3, 7), pv=0.36, gap=0.022, t_big=0.047, t_small=0.031,
+                                  floor_faces=floors, line_returns=True, unit=0.75, service_half_width=.062)
         for material, (v, f) in acc.items():
             if v:
                 ob = K._obj(f'H9E_jacket_panels_{i}_{material}', v, f, material, grp='hull', recalc_normals=False)
@@ -222,6 +232,11 @@ def fittings(K, HP):
                    0.33, 0.065, inv='windows')
         x = -4.58
         K.vent('V1' + tag, (x, side * 0.84, section(x)[1]), (0, 0, 1), 0.27, 0.52, inv='vents')
+        # The forward shoulders beside the jacket: capacitor cooling louvres and a service hatch, as on Cordon's block.
+        x = 3.85
+        K.vent('V3' + tag, (x, side * 1.50, section(x)[1]), (0, 0, 1), 0.22, 0.36, inv='vents')
+        x = 5.30
+        K.hatch(f'H3{tag}', (x, side * 1.18, section(x)[1]), (0, 0, 1), 0.30, 0.24, inv='hatches')
         x = -1.26
         K.vent('V2' + tag, (x, side * 0.80, section(x)[2]), (0, 0, -1), 0.26, 0.51, inv='vents')
         for i, j in enumerate(JOINTS, 1):
