@@ -7,7 +7,8 @@ extends SceneTree
 # camera, time since the order). Every ship gets the same idle seed (bob_seed 3.0) and RNG seed on both sides.
 # Routes (Neon's spec on run 1, Dec 6): the Sunward cruiser V16_37 at its rules size on the moves this PR changes
 # (a 60 degree turn at the start, at the end, at both ends, a one-hex move that turns, a 90 degree bend), and the
-# Sunward battleship V17_37 on a 60 degree mid-route bend (main banks it; R554 keeps capitals level).
+# Sunward battleship V17_37 on a 60 degree mid-route bend (main banks it; R554 keeps capitals level); and, as filmed
+# references that should match main, the cruiser's mid-route 60 degree bend, a 120 degree corner and a reversal.
 # Every route prints one TURN3066 line with a digest of its motion (60 Hz positions, headings and bank) and the time
 # it sat still at the start and the end, so the summary can tell a head that changes nothing from one that does.
 # --numbers skips the drawing and the world (a headless proof of the same motion).
@@ -30,10 +31,14 @@ const ROUTES := {
 	"one_hex60": {"steps": ["T", "A"], "ship": "cruiser"},
 	"bend90": {"steps": ["S", "A", "S", "A", "U", "A", "A"], "ship": "cruiser"},
 	"bend60_mid_bb": {"steps": ["A", "T", "A", "A"], "ship": "battleship"},
-	# not in the default list: the cruiser's mid-route bend, which main already curves (the same on both sides)
+	# references (Board, Dec 6 22:15: film every turn case): moves this PR does not change, so both sides should match:
+	# the cruiser's mid-route 60 degree bend (main already curves it), a 120 degree corner and a reversal (both still
+	# pivot at rest, R554)
 	"bend60_mid": {"steps": ["A", "T", "A", "A"], "ship": "cruiser"},
+	"bend120": {"steps": ["A", "A", "T", "T", "A", "A"], "ship": "cruiser"},
+	"reverse": {"steps": ["A", "A", "T", "T", "T", "A"], "ship": "cruiser"},
 }
-const DEFAULT_ROUTES := "start60,end60,both60,one_hex60,bend90,bend60_mid_bb"
+const DEFAULT_ROUTES := "start60,end60,both60,one_hex60,bend90,bend60_mid_bb,bend60_mid,bend120,reverse"
 # the rules' own templates and sizes (rules/data/tables.json): Vigil-class cruiser 0.76, Bastion-class battleship 0.95
 const SHIPS := {
 	"cruiser": {"cls": "Cruiser", "tpl": "penitent", "size": 0.76, "code": "V16_37"},

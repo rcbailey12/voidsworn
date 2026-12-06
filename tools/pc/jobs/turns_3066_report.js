@@ -12,6 +12,8 @@ const { spawnSync } = require('child_process');
 const [out, head, control, ffmpeg] = process.argv.slice(2);
 if (!out || !ffmpeg) { console.error('usage: turns_3066_report.js <out> <head> <control> <ffmpeg>'); process.exit(2); }
 const ROUTES = ['start60', 'end60', 'both60', 'one_hex60', 'bend90', 'bend60_mid_bb'];
+// filmed references (moves this PR leaves alone): head should match control; a difference is reported, not failed
+const REFS = ['bend60_mid', 'bend120', 'reverse'];
 const CAMS = [170, 26];
 const FPS = 30;
 const PARK_S = 0.5;
@@ -70,20 +72,22 @@ fs.mkdirSync(stillDir, { recursive: true });
 
 lines.push('## Numbers (seconds; still = time within 0.05 hex of the start or end hex while the move runs)', '');
 lines.push('| route | hull | control: time, still start, still end, bank | head: time, still start, still end, bank | motion |', '|---|---|---|---|---|');
-for (const route of ROUTES) {
+for (const route of [...ROUTES, ...REFS]) {
+  const ref = REFS.includes(route);
   const c = nums.control[route];
   const h = nums.head[route];
   const cell = (n) => n ? `${n.dur}, ${n.still_start}, ${n.still_end}, ${n.bank} deg` : 'missing';
-  let verdict = 'differs';
+  let verdict = ref ? 'reference: matches main' : 'differs';
   if (!c || !h) { verdict = 'INCOMPLETE: missing'; problems.push(`${route}: no numbers on ${!c ? 'control' : 'head'}`); }
-  else if (c.digest === h.digest) { verdict = 'INCOMPLETE: head equals control'; problems.push(`${route}: head motion equals control (digest ${h.digest})`); }
+  else if (ref && c.digest !== h.digest) verdict = 'reference: DIFFERS from main (look)';
+  else if (!ref && c.digest === h.digest) { verdict = 'INCOMPLETE: head equals control'; problems.push(`${route}: head motion equals control (digest ${h.digest})`); }
   for (const [side, n] of [['control', c], ['head', h]]) if (n && n.done !== 'true') problems.push(`${side} ${route}: the glide never ended`);
   lines.push(`| ${route} | ${(h || c || {}).ship || '?'} | ${cell(c)} | ${cell(h)} | ${verdict} |`);
 }
 lines.push('');
 
 lines.push('## Side-by-side clips and stills (control left, head right)', '');
-for (const route of ROUTES) {
+for (const route of [...ROUTES, ...REFS]) {
   const dur = Math.max(Number((nums.control[route] || {}).dur) || 0, Number((nums.head[route] || {}).dur) || 0);
   // the opening swing, the middle of the move and the settled end (after both sides finished)
   const beats = [['open', 0.6], ['mid', dur * 0.5], ['end', dur + 0.4]];
@@ -118,8 +122,8 @@ if (ids.some((t) => t === null)) problems.push('a side has no ships identity rec
 else if (ids[0] !== ids[1]) problems.push('head and control measured different installed fleets');
 
 lines.push(`## Verdict: ${problems.length ? 'INCOMPLETE' : 'COMPLETE'}`, '');
-lines.push(problems.length ? problems.map((p) => `- ${p}`).join('\n') : 'Every route differs, every clip and still made on both sides, one fleet.', '');
-lines.push('Stage: PC look, not yet Neon-reviewed. The cruiser\'s mid-route bend is not here: main already curves it (run 1).', '');
+lines.push(problems.length ? problems.map((p) => `- ${p}`).join('\n') : 'Every changed route differs, every clip and still made on both sides, one fleet.', '');
+lines.push('Stage: PC look, not yet Neon-reviewed. References (bend60_mid, bend120, reverse) are moves this PR leaves alone.', '');
 fs.writeFileSync(path.join(out, 'summary.md'), lines.join('\n'));
 console.log(`summary.md: ${problems.length ? 'INCOMPLETE' : 'COMPLETE'} (${problems.length} problems)`);
 process.exit(problems.length ? 1 : 0);

@@ -6,13 +6,14 @@ rem   control: main without the PR (the clip script is copied into the control c
 rem Each side, on the installed hulls, under the watchdog with the solo GPU claim: one windowed Godot run of
 rem turn_clip_3066.gd, 1920x1080 at a fixed 60 Hz clock, on the battle board with the battle's world (Hollow Sun sky) and
 rem the effects on. Routes (Neon's spec on run 1): the Sunward cruiser V16_37 on start60, end60, both60, one_hex60 and
-rem bend90, the Sunward battleship V17_37 on bend60_mid_bb; 9 s after the order (longer if a glide still flies), cameras
+rem bend90, the Sunward battleship V17_37 on bend60_mid_bb, and references that should match main (Board, Dec 6: the
+rem cruiser's bend60_mid, bend120 and reverse); 9 s after the order (longer if a glide still flies), cameras
 rem 170 (fixed on the route) and 26 (following the hull), frames every 1/30 s with a stamped label (side, route, hull,
 rem camera, time). The same idle seed and RNG seed on both sides.
 rem Then summary.md (turns_3066_report.js): a side-by-side mp4 per route and camera (control left, head right, even sizes
 rem for libx264), stills at the opening swing, the middle and the settled end at both cameras, and each side's numbers.
 rem INCOMPLETE (the job fails) if a frame folder or clip is missing, a hull drew as a placeholder, a glide never ended, or
-rem any route's head motion equals control's exactly (the same digest).
+rem any changed route's head motion equals control's exactly (the same digest); a reference that differs is reported.
 setlocal EnableExtensions DisableDelayedExpansion
 set "JOB=opus3066"
 set "LABEL=3066"

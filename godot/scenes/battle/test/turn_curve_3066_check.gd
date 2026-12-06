@@ -5,8 +5,10 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # ShipView.play_glide at the battle's pace and 60 frames a second, and checks and logs, per class:
 #   - every move ends exactly on the rules' last hex and final facing and passes inside every route hex (7.4);
 #   - a 60 or 90 degree bend inside a move never drops below a set share of the move's peak speed (no corner stop);
-#   - a gentle (60 degree) turn at the start or end of a move is flown, not pivoted at rest: the drive is lit and the
-#     hull is under way before the nose has come half round, and it never spins faster than its own turn in place;
+#   - a gentle (60 degree) turn at the start or end of a move is flown, not pivoted at rest, and never spins faster than
+#     the ship's own turn in place; at the start the nose comes round from the order and the hull pulls away behind it
+#     (Neon on PC run 1: no pause): it waits at most 0.3 s longer than a straight start before it moves, the drive is
+#     lit before the nose is 15 degrees round, and its course never runs more than 5 degrees ahead of its nose;
 #   - a 120 or 180 degree reversal still pivots at rest (the hull holds still while the nose comes most of the way round);
 #   - bank (7.5): frigates and cruisers bank in their ranges on a bend, capitals and carriers stay exactly level, and
 #     Reduce motion removes bank.
@@ -23,6 +25,7 @@ const ROUTES := {
 	"bend60_mid": ["A", "T", "A", "A"],
 	"bend60_late": ["A", "A", "T", "A"],
 	"bend90": ["S", "A", "S", "A", "U", "A", "A"],
+	"straight3": ["A", "A", "A"],
 	"start60": ["T", "A", "A", "A"],
 	"end60": ["A", "A", "A", "T"],
 	"both60": ["T", "A", "A", "T"],
@@ -31,6 +34,8 @@ const ROUTES := {
 	"corner120": ["A", "A", "T", "T", "A", "A"],
 	"corner180": ["A", "A", "T", "T", "T", "A"],
 }
+const GRACE := 0.3   # seconds a 60 degree opening turn may hold the hull at its start beyond a straight start
+var straight_still := 0.0
 const SPEED_FLOOR := {"bend60_mid": 0.3, "bend60_late": 0.3, "bend90": 0.25}
 
 var fails: Array = []
@@ -43,14 +48,15 @@ func _init() -> void:
 	SV = load("res://render/ship_view.gd")
 	B = load("res://scenes/battle/battle.gd").new()
 	B.board = load("res://render/board.gd").new()
-	print("class       route        time    min speed  rest pivot  nose round at 0.02 / 0.1 hex  peak turn / in place  bank")
+	print("class       route        time    min speed  rest pivot  still at start  course ahead of nose  peak turn / in place  bank")
 	for c in CLASSES:
 		var sk := _mass(float(c[1]))
 		var inplace := _inplace_peak(c, sk)
+		straight_still = float(_fly(c, sk, "straight3").still)
 		for name in ROUTES:
 			var r := _fly(c, sk, name)
-			print("%-11s %-12s %5.2f s   %4.2f       %4.2f s      %5.1f / %5.1f deg             %4.0f / %4.0f deg/s      %5.2f deg" % [
-				c[0], name, r.dur, r.minv, r.rest_pivot, r.turned_early, r.turned_at_move, r.peak_turn, inplace, r.bank])
+			print("%-11s %-12s %5.2f s   %4.2f       %4.2f s      %4.2f s          %5.1f deg             %4.0f / %4.0f deg/s      %5.2f deg" % [
+				c[0], name, r.dur, r.minv, r.rest_pivot, r.still, r.lead, r.peak_turn, inplace, r.bank])
 			_check(c, name, r, inplace)
 		# Reduce motion: no bank
 		B.reduce_motion = true
@@ -150,6 +156,7 @@ func _fly(c: Array, sk: float, name: String, calm := false, path_in: Array = [])
 		t += dt
 		var mv := Vector2(sv.position.x - prev_pos.x, sv.position.z - prev_pos.z)
 		tel.append({"v": mv.length() / dt, "yr": rad_to_deg(absf(angle_difference(prev_yaw, float(sv.cur_yaw)))) / dt, "yaw": float(sv.cur_yaw),
+			"course": atan2(-mv.y, mv.x) if mv.length() > 1e-6 else NAN,
 			"moved": Vector2(sv.position.x - start.x, sv.position.z - start.z).length(), "thrust": float(sv.thrust)})
 		bank = maxf(bank, absf(rad_to_deg(float(sv.bank))))
 		for k in cells.size():
@@ -190,7 +197,18 @@ func _fly(c: Array, sk: float, name: String, calm := false, path_in: Array = [])
 		if float(x.moved) > 0.1 * B.board.HW:
 			turned = rad_to_deg(absf(float(x.yaw)))
 			break
-	return {"dur": t, "minv": minv, "rest_pivot": rest_pivot, "turned_at_move": turned, "turned_early": turned_early, "peak_turn": ypk, "bank": bank,
+	# how long the hull sat within 0.05 hex of its start after the order, and how far its course ever ran ahead of its
+	# nose in the turn's direction (sideways off its nose) once it moved at 5 percent of its peak speed
+	var still := 0.0
+	for x in tel:
+		if float(x.moved) > 0.05 * B.board.HW:
+			break
+		still += dt
+	var lead := 0.0
+	for x in tel:
+		if float(x.v) > 0.05 * vpk and not is_nan(float(x.course)):
+			lead = maxf(lead, -rad_to_deg(angle_difference(float(x.yaw), float(x.course))))
+	return {"still": still, "lead": lead, "dur": t, "minv": minv, "rest_pivot": rest_pivot, "turned_at_move": turned, "turned_early": turned_early, "peak_turn": ypk, "bank": bank,
 		"end_err": end_err, "yaw_err": yaw_err, "near": near, "tel": tel, "vpk": vpk}
 
 
@@ -207,10 +225,13 @@ func _check(c: Array, name: String, r: Dictionary, inplace: float) -> void:
 	if name in ["start60", "end60", "both60", "one_hex60"] and float(r.peak_turn) > inplace * 1.1 + 1.0:
 		fails.append("%s: turns at %.0f deg/s, faster than its own turn in place (%.0f)" % [tag, r.peak_turn, inplace])
 	if name in ["start60", "both60", "one_hex60"]:
-		# flown, not pivoted (main pivots 57 of the 60 degrees with the hull still and the drive dark): the hull is under
-		# way before the nose is half round, and the last quarter of the swing at least is flown past the first tenth of a hex
-		if float(r.turned_early) > 30.0 or float(r.turned_at_move) > 45.0:
-			fails.append("%s: the nose came %.0f degrees round by a fiftieth of a hex and %.0f by a tenth (a pivot)" % [tag, r.turned_early, r.turned_at_move])
+		# flown, not pivoted (main sat 2.1 s, nose coming round, before a cruiser moved; Neon on run 1: no pause): the nose
+		# starts round with the order and the hull pulls away behind it, waiting at most GRACE longer than a straight start
+		if float(r.still) > float(straight_still) + GRACE:
+			fails.append("%s: the hull waits %.2f s before it moves (a straight start waits %.2f s)" % [tag, r.still, straight_still])
+		# and it never sets off sideways: its course stays behind its nose (issue 1581's turn, then burn)
+		if float(r.lead) > 5.0:
+			fails.append("%s: the hull sets off %.1f degrees ahead of its nose (sideways)" % [tag, r.lead])
 		var lit := false
 		for x in r.tel:
 			if absf(rad_to_deg(float(x.yaw))) > 15.0:
