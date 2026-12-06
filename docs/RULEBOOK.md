@@ -544,7 +544,8 @@ Ship a safe double-click Windows `.bat` script (dry-run default first) ... to pr
 solo. Lanes C to L stay code only.** The Board decides per job how many share the card: light captures and probes can run side by
 side, heavy bakes and Blender renders take more of it, and nothing is started that would run the card out of its 16 GB of
 graphics memory. The queue and watchdog take and release claims through `tools/pc/gpu_slots.js`. Admission checks available
-RAM, VRAM and C: space, with a four-job ceiling in `tools/pc/facts.json` (issue 2812).
+RAM, VRAM and C: space against each job's declared RAM and VRAM; there is no job-count ceiling (issue 3095, R556), and queue
+jobs are bound only by the warm slots listed in `tools/pc/facts.json`, each seeded when disk allows (issue 2812).
 The RAM floor is 8 GiB after the declared need, set by `ramFloorGb` for all PC launchers (R539).
 A solo claim waits until every other GPU job finishes and blocks new GPU work while it measures.
 Slot files are replaced atomically. A slot or solo claim with damaged JSON

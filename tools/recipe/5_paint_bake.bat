@@ -37,8 +37,13 @@ rem Hullbreaker kit builds is a stack zone (seconds; the PC pilot of C14s_23 fai
 set "TMO_STEP=recipe 5 stack cover selftest"
 if /i "%BAKE%"=="bake_sheet.py" call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP% "%B%" -b --python-exit-code 1 -P "%RC%\stack_cover_selftest.py" -- %FACTION% > "%JOB%\log_stack_cover.txt" 2>&1
 if /i "%BAKE%"=="bake_sheet.py" if not "%ERRORLEVEL%"=="0" (findstr /b /c:"FAIL" "%JOB%\log_stack_cover.txt" & echo Stage 5 FAILED: a paint stack surface would read as unpainted. See %JOB%\log_stack_cover.txt & goto bad)
+rem R555 (issue 3095): 4096 is the default bake size, not a cap. A ship json's "bake_res" bakes larger; the size is printed.
+set BAKE_RES=
+for /f "usebackq delims=" %%L in (`""%BPY%" "%RC%\ship.py" %SHIP% get bake_res"`) do set BAKE_RES=%%L
+if not defined BAKE_RES set BAKE_RES=4096
+echo Stage 5: baking at %BAKE_RES% px
 set "TMO_STEP=recipe 5 paint bake"
-call "%REPO%\tools\pc\tmo.bat" %RECIPE_BAKE_CAP% "%B%" -b --python-exit-code 1 -P "%R%\%BAKE%" -- "%JOB%" "%B0%" none %CELL% 4096 64 > "%JOB%\log_bake.txt" 2>&1
+call "%REPO%\tools\pc\tmo.bat" %RECIPE_BAKE_CAP% "%B%" -b --python-exit-code 1 -P "%R%\%BAKE%" -- "%JOB%" "%B0%" none %CELL% %BAKE_RES% 64 > "%JOB%\log_bake.txt" 2>&1
 if not "%ERRORLEVEL%"=="0" (echo Stage 5 FAILED: the bake ^(%BAKE%^) exited code %ERRORLEVEL%. See %JOB%\log_bake.txt & goto bad)
 rem Issue 726: Cycles can fail shader compilation while Blender still exits zero and writes the completion marker.
 findstr /i /c:"out of SVM stack space" /c:"failed to compile" /c:"shader compilation failed" /c:"shader compilation error" /c:"shader compile error" /c:"error compiling" "%JOB%\log_bake.txt" > nul
