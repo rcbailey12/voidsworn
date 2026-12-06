@@ -1,4 +1,6 @@
 extends SceneTree
+# Run 9: superseded by fire_render.gd (the real renderer with AgX). This preview still names run 8 constants
+# (SPLIT_VIVID_LIFT, the old SPLIT_TONGUE_GAIN) that run 9 removed or changed, so it no longer runs as is.
 # Issue 2908 run 8: a CPU preview of the Sunward split fire, run 7 (d2127330) vs run 8 maths, at +0.1, +0.3, +0.45 and
 # +0.6 s, over a lit nebula colour. Each panel is the centre lobe plus the two side lobes (delayed 0.06 and 0.12 s,
 # offset along the cut by the shader's lobe spacing), composited back to front, so soot stacking in the overlap shows.

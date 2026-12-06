@@ -69,14 +69,21 @@ const SPLIT_SOOT_FULL := 0.19
 const SPLIT_SOOT_REACH := 0.31
 const SPLIT_SOOT_BILLOW := 0.55  # the soot's share left in the billow's thinnest gaps (mean about 0.78)
 # Run 7: the split fire's saturation curve on the shared ramp (green and blue as a power of their share of red).
-# Run 8: pulling green and blue down also cut the flame's brightness, so AgX mapped it to flat matte apricot. The
-# saturated colour now gets back up to SPLIT_VIVID_LIFT of the brightness it lost, so the tongues glow orange.
 const SPLIT_VIVID := 1.8
-const SPLIT_VIVID_LIFT := 1.40
-# Run 8: the tongues' gain (was 0.70 to 1.20 on the ridge, flat below bloom), and the hot inner band between the
-# white heart and the orange tongues.
-const SPLIT_TONGUE_GAIN := [0.80, 1.45]
-const SPLIT_GLOW_GAIN := 1.70
+# Run 9 (Neon on 2403284b): run 8 lifted the tongues back to 1.4x brightness (linear red about 1.4, blue about 0.09),
+# and the game's AgX (white 12, contrast 1.25) maps anything past about 0.9 linear red toward cream: (1.3, 0.36, 0.05)
+# shows as RGB 228/169/109. Measured in the cloud (contrib/opus/tools/issue2908/agx_probe.gd): the richest orange AgX
+# gives is red 0.6 to 0.9 linear, green 0.18 to 0.28 of red, blue near 0, about RGB 190..210 / 95..135 / 0..30. So the
+# flame (fire_flame) takes the ramp with green pulled harder (SPLIT_FLAME_G) and blue harder still (SPLIT_FLAME_B),
+# and rolls its red off softly from SPLIT_FLAME_KNEE to at most SPLIT_FLAME_CAP. Only the small heart goes past it.
+const SPLIT_FLAME_G := 2.4
+const SPLIT_FLAME_B := 3.2
+const SPLIT_FLAME_KNEE := 0.70
+const SPLIT_FLAME_CAP := 0.90
+# The tongues' gain on the ridge (run 8: 0.80 to 1.45 with the 1.4x lift), and the gold band round the heart.
+const SPLIT_TONGUE_GAIN := [0.85, 1.40]
+const SPLIT_GLOW_GAIN := 1.30
+const SPLIT_GLOW_CAP := 1.10
 const SPLIT_GAS_LAG := 0.07
 const SPLIT_SPARK_SECOND := 0.14
 const METAL_FIRE_GRADE := """
@@ -92,12 +99,15 @@ vec3 fire_vivid(float heat, float gain) {
 	float m = max(c.r, 0.0001);
 	return m * pow(clamp(c / m, 0.0, 1.0), vec3(%.2f));
 }
-// Run 8: the held tongues and hot band get back part of the brightness the saturation took (at most %.2fx).
-vec3 fire_glow(float heat, float gain) {
+// Run 9: the held flame, kept below AgX's cream knee. Green and blue pulled harder than fire_vivid, then the red rolls
+// off softly past knee toward cap (green and blue scale with it, so the hue holds).
+vec3 fire_flame(float heat, float gain, float cap) {
 	vec3 c = metal_fire_color(heat, gain);
-	vec3 v = fire_vivid(heat, gain);
-	const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
-	return v * clamp(dot(c, LUMA) / max(dot(v, LUMA), 0.0001), 1.0, %.2f);
+	float m = max(c.r, 0.0001);
+	vec3 v = m * vec3(1.0, pow(clamp(c.g / m, 0.0, 1.0), %.2f), pow(clamp(c.b / m, 0.0, 1.0), %.2f));
+	float knee = min(%.2f, cap);
+	float r = m <= knee ? m : knee + (cap - knee) * tanh((m - knee) / max(cap - knee, 0.0001));
+	return v * (r / m);
 }
 """
 const GLASS_RIBS := [
@@ -273,6 +283,7 @@ uniform bool ordnance_contact = false;
 uniform vec4 metal_mote_tint : source_color = vec4(0.0);
 uniform float impact_cell_end = 0.0;
 uniform bool impact_fire = false;
+uniform float impact_flash_warm = 0.0;
 uniform float fire_roll_end = 0.82;
 uniform float split_fire_peak_s = 0.0;
 uniform float split_fire_growth = 1.0;
@@ -286,12 +297,14 @@ const float SPLIT_SOOT_FROM = 0.07;
 const float SPLIT_SOOT_FULL = 0.19;
 const float SPLIT_SOOT_REACH = 0.31;
 const float SPLIT_SOOT_BILLOW = 0.55;
-const float SPLIT_TONGUE_LO = 0.80;
-const float SPLIT_TONGUE_HI = 1.45;
-const float SPLIT_GLOW_GAIN = 1.70;
+const float SPLIT_TONGUE_LO = 0.85;
+const float SPLIT_TONGUE_HI = 1.40;
+const float SPLIT_GLOW_GAIN = 1.30;
+const float SPLIT_GLOW_CAP = 1.10;
+const float SPLIT_FLAME_CAP = 0.90;
 uniform float staged_impact_scale = 0.0;
 varying float elapsed;
-""" + METAL_FIRE_GRADE + FIRE_VIVID % [SPLIT_VIVID, SPLIT_VIVID_LIFT, SPLIT_VIVID_LIFT]).replace("size /= size_divisor;",
+""" + METAL_FIRE_GRADE + FIRE_VIVID % [SPLIT_VIVID, SPLIT_FLAME_G, SPLIT_FLAME_B, SPLIT_FLAME_KNEE]).replace("size /= size_divisor;",
 		"size /= size_divisor;\n\tif (staged_impact_scale > 0.0) { size *= staged_impact_scale; }") \
 		.replace("vec2 axis = (VIEW_MATRIX * vec4(tear_normal, 0.0)).xy;",
 		"vec2 axis = (VIEW_MATRIX * vec4(pilot_attached ? mat3(MODEL_MATRIX) * tear_normal : tear_normal, 0.0)).xy;") \
@@ -349,7 +362,12 @@ varying float elapsed;
 		float split_calm = split_fire_peak_s > 0.0 ? mix(1.0, 0.12, smoothstep(0.20, 0.42, elapsed)) : 1.0;
 		uv += curl * (0.26 * split_calm * smoothstep(0.025, 0.30, length(q))) * atlas_rect.zw;
 	}
+	// Run 9: the base flow map advects the magnified late cells into parallel comb hairlines at +0.6 s. The held
+	// split flame eases its flow off after +0.3 s.
+	float split_flow = split_fire_peak_s > 0.0 ? mix(1.0, 0.25, smoothstep(0.28, 0.50, elapsed)) : 1.0;
 	vec2 fa =""") \
+		.replace("vec2 ua = cell_uv(uv - fa * blend, a);", "vec2 ua = cell_uv(uv - fa * (blend * split_flow), a);") \
+		.replace("vec2 ub = cell_uv(uv - fb * (1.0 - blend), b);", "vec2 ub = cell_uv(uv - fb * ((1.0 - blend) * split_flow), b);") \
 		.replace("gas.a * fade * soft *", "gas.a * fade * (pilot_surface ? 1.0 : soft) *") \
 		.replace("keep = clamp(thick.b, 0.0, 1.0);", """keep = clamp(thick.b, 0.0, 1.0);
 	if (impact_fire && split_fire_peak_s > 0.0) {
@@ -365,16 +383,20 @@ varying float elapsed;
 		// streak is hot yellow-orange (open_gold below).
 		float hot_open = smoothstep(0.26, 0.52, keep) * (1.0 - smoothstep(0.03, 0.11, r))
 			* (1.0 - smoothstep(0.09, 0.15, elapsed));
-		float open_white = smoothstep(0.44, 0.60, keep);
+		// Run 9: still milky peach at +0.1 s. Only the very top of the streak goes white-gold, the rest gold-orange.
+		float open_white = smoothstep(0.46, 0.62, keep);
 		// A small, shrinking heart in the densest ridge of the centre lobe, to about +0.4 s.
-		float heart_r = mix(0.10, 0.05, smoothstep(0.15, 0.40, elapsed));
+		// Run 9: smaller, so the white-gold stays in the smallest centre and the lobe body reads orange.
+		float heart_r = mix(0.075, 0.035, smoothstep(0.15, 0.40, elapsed));
 		float hot_late = smoothstep(0.40, 0.52, keep) * (1.0 - smoothstep(heart_r * 0.40, heart_r, r))
 			* smoothstep(0.11, 0.17, elapsed) * (1.0 - smoothstep(0.30, 0.42, elapsed)) * (1.0 - split_lobe_side);
 		// Run 8: the +0.3 s heart was a 15 px pinhole in flat apricot. A hot yellow-orange band now rings it on the
 		// densest ridges of every lobe, so the flame steps white heart, gold, orange tongue, red-orange edge.
-		float glow_r = mix(0.16, 0.10, smoothstep(0.15, 0.45, elapsed));
-		float glow = smoothstep(0.30, 0.46, keep) * (1.0 - smoothstep(glow_r * 0.45, glow_r, r))
-			* smoothstep(0.11, 0.17, elapsed) * (1.0 - smoothstep(0.36, 0.50, elapsed)) * mix(1.0, 0.70, split_lobe_side);
+		// Run 9: the band covered most of each lobe's ridge at gain 1.7 and turned it cream. Now it is a tight gold ring,
+		// mostly on the centre lobe.
+		float glow_r = mix(0.12, 0.07, smoothstep(0.15, 0.45, elapsed));
+		float glow = smoothstep(0.34, 0.48, keep) * (1.0 - smoothstep(glow_r * 0.45, glow_r, r))
+			* smoothstep(0.11, 0.17, elapsed) * (1.0 - smoothstep(0.36, 0.50, elapsed)) * mix(1.0, 0.35, split_lobe_side);
 		hot_open *= 1.0 - softened;
 		hot_late *= 1.0 - softened;
 		glow *= 1.0 - softened;
@@ -384,13 +406,20 @@ varying float elapsed;
 		vec3 embers = fire_vivid(0.28, 0.36 * ridge);
 		// Saturated orange tongues through the hold (gain 1.2 at most), deepening to red-orange after +0.4 s.
 		float burn = 1.0 - smoothstep(0.38, split_fire_hold_s, elapsed);
-		// Run 8: the tongue gain rises from 0.70 to 1.20 to SPLIT_TONGUE_LO to SPLIT_TONGUE_HI, so the ridges glow.
-		vec3 tongue = fire_glow(mix(0.38, 0.62, ridge) * mix(0.82, 1.0, burn),
-			mix(SPLIT_TONGUE_LO, SPLIT_TONGUE_HI, ridge) * mix(0.65, 1.0, burn));
+		// Run 9: the tongues stay under AgX's cream knee (fire_flame, red at most SPLIT_FLAME_CAP linear), no lift.
+		// The dense lobe body sat on the cap as one flat orange: the tongue's heat now follows a deeper ridge, and
+		// drifting noise and the baked volume light break its value into hot streaks and darker red-orange folds.
+		float deep = smoothstep(0.22, 0.62, keep);
+		float licks = fbm(UV * 9.0 + vec2(elapsed * 0.8, -elapsed * 2.2) + vec2(split_lobe_side * 1.7));
+		float relief_f = mix(0.50, 1.15, licks) * mix(0.80, 1.10, clamp(lit, 0.0, 1.0));
+		vec3 tongue = fire_flame(mix(0.34, 0.62, deep) * mix(0.82, 1.0, burn),
+			mix(SPLIT_TONGUE_LO * 0.80, SPLIT_TONGUE_HI, deep) * mix(0.60, 1.0, burn) * relief_f, SPLIT_FLAME_CAP);
 		vec3 cooling_flame = mix(mix(flame, embers, cool), tongue, smoothstep(0.15, 0.22, elapsed)) * mix(1.0, 0.46, softened);
-		cooling_flame = mix(cooling_flame, fire_glow(0.80, SPLIT_GLOW_GAIN), glow * 0.85);
-		cooling_flame = mix(cooling_flame, metal_fire_color(1.0, 1.6), hot_late);
-		vec3 open_gold = mix(fire_vivid(0.85, 2.0), metal_fire_color(1.0, 2.4), open_white);
+		cooling_flame = mix(cooling_flame, fire_flame(0.80, SPLIT_GLOW_GAIN, SPLIT_GLOW_CAP), glow * 0.85);
+		// The heart: white-gold, not cream (the ramp's top with blue pulled down), in the smallest centre only.
+		vec3 heart = fire_flame(1.0, 2.0, 4.0);
+		cooling_flame = mix(cooling_flame, heart, hot_late);
+		vec3 open_gold = mix(fire_flame(0.85, 1.5, 4.0), heart * 1.1, open_white);
 		vec3 fire = mix(cooling_flame, open_gold, hot_open);
 		// Opening tongues as run 3. After +0.15 s only the hot ridges stay flame, with a tight, crisp alpha cut.
 		// Run 8: the magnified atlas edge was soft and smooth. Fine drifting noise erodes the flame's density before
@@ -398,7 +427,12 @@ varying float elapsed;
 		float edge_n = fbm(UV * 13.0 + vec2(-elapsed * 1.3, elapsed * 1.7) + vec2(split_lobe_side * 5.3));
 		float flame_a = gas.a * mix(0.68, 1.32, edge_n);
 		float tongues = smoothstep(0.12, 0.30, flame_a) * mix(0.34, 1.0, ridge);
-		float held = smoothstep(0.23, 0.30, flame_a) * smoothstep(0.26, 0.36, keep);
+		// Run 9 (Neon on 2403284b): inside a dense lobe flame_a never drops below the cut, so the silhouette was the
+		// smooth, magnified keep threshold. Two scales of drifting noise now erode keep itself before a narrow cut, so
+		// the lobes break into ragged tongues with dark gaps instead of a pillow.
+		float edge_f = fbm(UV * 27.0 + vec2(elapsed * 2.1, -elapsed * 1.4) + vec2(split_lobe_side * 2.9));
+		float keep_e = keep + (edge_n - 0.5) * 0.22 + (edge_f - 0.5) * 0.18;
+		float held = smoothstep(0.24, 0.29, flame_a * mix(0.80, 1.20, edge_f)) * smoothstep(0.30, 0.34, keep_e);
 		float fire_a = max(max(mix(tongues, held, smoothstep(0.15, 0.24, elapsed)), hot_open * 0.9), hot_late * 0.9);
 		// Run 7: run 6's soot took the faint outer skirt (alpha from 0.03) at 0.92, and three lobes stacked into a flat
 		// ink blot wider than the ship. Soot now takes only the dense body, broken by drifting noise, stops just past
@@ -407,7 +441,11 @@ varying float elapsed;
 		// Run 8: the billow multiplies the soot down in its gaps; it never lifts faint outer alpha into solid soot.
 		float body = smoothstep(SPLIT_SOOT_FROM, SPLIT_SOOT_FULL, gas.a) * mix(SPLIT_SOOT_BILLOW, 1.0, billow)
 			* (1.0 - smoothstep(SPLIT_SOOT_REACH - 0.10, SPLIT_SOOT_REACH, r));
-		float soot_a = body * smoothstep(0.10, 0.18, elapsed) * (1.0 - smoothstep(0.45, lifetime, elapsed)) * SPLIT_SOOT_ALPHA;
+		// Run 9: at +0.6 s the soot showed the late cells' baked radial wisps as comb hairlines. Late soot now breaks
+		// into puffs (a coarse noise cut) and thins out sooner, before the stretched last cells.
+		float late = smoothstep(0.34, 0.52, elapsed);
+		body *= mix(1.0, smoothstep(0.38, 0.62, billow), late);
+		float soot_a = body * smoothstep(0.10, 0.18, elapsed) * (1.0 - smoothstep(0.40, 0.62, elapsed)) * SPLIT_SOOT_ALPHA;
 		float relief = clamp(lit * mix(0.70, 1.20, billow), 0.0, 1.0);
 		vec3 soot = mix(vec3(SPLIT_SOOT_DARK), vec3(SPLIT_SOOT_LIT), relief * relief) * vec3(1.0, 0.92, 0.86) * fx_gain
 			* mix(1.0, 0.65, smoothstep(0.45, 0.85, gas.a));
@@ -433,8 +471,12 @@ varying float elapsed;
 		// Only the flash is white. Tighten the hottest area and get it off
 		// the fire before its first visible roll, even on longer soft cards.
 		float hot = smoothstep(0.10, 0.68, keep);
-		ALBEDO = mix(vec3(1.0, 0.62, 0.27), vec3(1.0, 0.97, 0.92), hot)
-			* mix(0.65 + 2.0 * hot, 0.78, softened) * fx_gain;
+		// Issue 2908 run 9: the Sunward split's opening flash keeps its white first frames, then its tail turns gold
+		// over the seam, so the +0.1 s streak is not milky (impact_flash_warm, the split only).
+		float warm = impact_flash_warm * smoothstep(0.035, 0.08, elapsed);
+		vec3 hot_tint = mix(vec3(1.0, 0.97, 0.92), vec3(1.0, 0.66, 0.22), warm);
+		ALBEDO = mix(mix(vec3(1.0, 0.62, 0.27), vec3(1.0, 0.42, 0.06), warm), hot_tint, hot)
+			* mix(0.65 + 2.0 * hot, 0.78, softened) * mix(1.0, 0.72, warm) * fx_gain;
 		gas.a *= 1.0 - smoothstep(mix(0.045, 0.09, softened), mix(0.10, 0.22, softened), elapsed);
 		if (ordnance_contact) {
 			ALBEDO = min(ALBEDO * mix(vec3(1.0), metal_mote_tint.rgb, 0.65), vec3(1.0));
@@ -553,6 +595,7 @@ static func draw(fx, key: String, layer: String, p: Vector3, normal: Vector3, at
 	m.set_shader_parameter("metal_mote_tint", Color.TRANSPARENT)
 	m.set_shader_parameter("impact_cell_end", 0.0)
 	m.set_shader_parameter("impact_fire", false)
+	m.set_shader_parameter("impact_flash_warm", 0.0)
 	m.set_shader_parameter("split_fire_peak_s", 0.0)
 	m.set_shader_parameter("split_fire_growth", 1.0)
 	m.set_shader_parameter("split_fire_clock_s", 0.0)
