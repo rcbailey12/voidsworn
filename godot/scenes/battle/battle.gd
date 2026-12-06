@@ -4600,6 +4600,8 @@ static func volley_end(evs: Array, i: int) -> int:
 	for s in evs[i].get("shots", []):
 		if s:
 			left += 1
+	if not evs[i].has("shots"):
+		left = 1 << 30   # a hand-made fire event with no shot list: no cap (the rules always send one)
 	var j := i + 1
 	while j < evs.size():
 		if _volley_own(evs[j], tgt):
