@@ -334,10 +334,12 @@ def vigil_panel_nodes(c, col, amount, families=None, cells=None):
     col = mulc(nt, col, math_(nt, 'ADD', 1, math_(nt, 'MULTIPLY', plates, step)))
     # Darken occluded seats and expose a little bare iron on the actual cut
     # lips. Broad plate faces keep the same value and get no painted seam.
+    # Run 20 (Neon's r19 look): the bare-iron lip was a pale halo round every light strake, so the courses read as
+    # separate plaques; a thinner lip and darker seats let the light and dark strakes interlock like the Hammer's.
     cavity = ramp(nt, c.ao, .97, .82)
-    lip = math_(nt, 'MULTIPLY', ramp(nt, c.edge, .18, .65), math_(nt, 'SUBTRACT', 1, cavity))
-    col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', lip, .26 * amount))
-    cavity = math_(nt, 'MULTIPLY', cavity, .46 * amount)
+    lip = math_(nt, 'MULTIPLY', ramp(nt, c.edge, .30, .75), math_(nt, 'SUBTRACT', 1, cavity))
+    col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', lip, .12 * amount))
+    cavity = math_(nt, 'MULTIPLY', cavity, .58 * amount)
     col = mixc(nt, col, GRIME, cavity)
     return col, None
 

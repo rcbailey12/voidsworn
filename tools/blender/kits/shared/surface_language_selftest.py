@@ -98,14 +98,20 @@ def check_sunward_pilot_tiling():
         cover = defaultdict(list)
         aspects = []
         stations = []
+        facets = defaultdict(list)   # run 20: every plated facet's cells, to measure what fittings took from it
 
         def trace(rings, faces, *args, **kw):
             fitted = kw.get('frames') is not None
             hull = set(faces) & hull_faces == set(faces) and len(rings[0]) == 14
             if hull:
                 stations.append([r[0][0] for r in rings])
+            job = 'hull' if hull else ('lip' if kw.get('clear') == [] else
+                                       'spine wall' if len(rings[0]) == 6 and tuple(faces) == (0, 4) else
+                                       f'{len(rings[0])}-ring {tuple(faces)}')
+            jid = (job, id(rings))
 
             def cell(face, ends, along, across, state):
+                facets[jid, face].append((min(ends), max(ends), along, across, state))
                 tiling.cell(f'face {face} at x={min(ends):.2f}..{max(ends):.2f}',
                             along, across, state, fitted=fitted)
                 if hull and state in ('plate', 'fitting'):
@@ -141,6 +147,36 @@ def check_sunward_pilot_tiling():
         assert long_share >= .6 and median >= 2.5, f'Vigil plates read as tiles: {long_share:.0%} long, median {median:.1f}:1'
         print(f'PASS V16_37 strakes: {len(aspects)} hull plates on {len(plate_x)} stations, '
               f'{long_share:.0%} at 2.5:1 or longer, median {median:.1f}:1, every hull face tiled bow to stern')
+        # Run 20 (Neon's r19 look): the hull shell wears the stack material, so a facet whose strakes were dropped around
+        # fittings still reported "0 bare". Measure it instead: on every plated facet, the share of strake area that
+        # fittings took, and the longest run along the ship with no strake in any lane. Only a recess's own footprint may
+        # be cut (the biggest is a battery collar, 0.63 across); a bolt-on fitting sits on unbroken strakes.
+        worst_share, worst_run, bad = 0., 0., []
+        for (jid, face), cells in facets.items():
+            if jid[0].startswith('4-ring (1,)'):
+                continue   # the cheek housings carry their own louvres
+            plate = sum(a * c for *_, a, c, st in cells if st == 'plate')
+            taken = sum(a * c for *_, a, c, st in cells if st == 'fitting')
+            lo, hi = min(c[0] for c in cells), max(c[1] for c in cells)
+            reach, run, at = lo, 0., lo
+            for a, b in sorted((c[0], c[1]) for c in cells if c[4] == 'plate'):
+                if a - reach > run:
+                    run, at = a - reach, reach
+                reach = max(reach, b)
+            if hi - reach > run:
+                run, at = hi - reach, reach
+            share = taken / max(plate + taken, 1e-9)
+            worst_share, worst_run = max(worst_share, share), max(worst_run, run)
+            if share > .4 or run > .8:
+                bad.append(f'{jid[0]} face {face}: fittings took {share:.0%}, bare run {run:.2f} from x={at:.2f}')
+        assert not bad, 'Vigil plating dropped around fittings (R551):\n  ' + '\n  '.join(bad[:8])
+        lips = {jid for (jid, face), cells in facets.items() if jid[0] == 'lip' and face == 1 and
+                any(c[4] == 'plate' for c in cells)}
+        assert len(lips) == 4, f'Vigil gun lips with a plated outer face: {len(lips)} of 4'
+        wall = [c for (jid, _), cells in facets.items() if jid[0] == 'spine wall' for c in cells if c[4] == 'plate']
+        assert wall and max(c[3] for c in wall) < .15, 'Vigil spine block walls need two strake courses'
+        print(f'PASS V16_37 R551 drops: fittings take at most {worst_share:.0%} of a plated facet, longest bare run '
+              f'{worst_run:.2f}; 4 gun lips plated on the outer face; spine walls in two courses')
         names = {o.name for o in bpy.data.objects}
         for lip in ('upper_p', 'lower_p', 'upper_s', 'lower_s'):
             assert any(n.startswith(f'S10_lip_{lip}_plates_') for n in names), f'Vigil gun lip {lip} is not plated'

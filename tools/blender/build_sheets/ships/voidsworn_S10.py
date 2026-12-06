@@ -61,6 +61,8 @@ PL = dict(size=(0.3, 0.56), thick=(0.02, 0.045))
 PLATE_X = [r[0] for r in ST]
 PV = dict(PL, size=(0.24, 0.48), mats={'siron': 4, 'siron2': 3}, step_every=4)
 UNIT = 0.72
+PLATE_RISE = 0.021 * UNIT   # forged_plates' strake height on this hull: bolt-on fittings sit on the strakes, not under them (run 20)
+STUD_SCALE = 1.6             # run 20 (Neon r19 look): prouder rivet heads, so the rows read at camera 26 like the Hammer's
 LIT_LAMPS = (3.3, -4.2)   # two lit frost lamps a side; the rest are small unlit inspection fittings (the Hammer's discipline)
 TIP = 7.25
 
@@ -208,6 +210,11 @@ def build(K):
                   ('band', plating, dict(PV, faces=[3, 10], seed=13, inv='flank_plates', size=(0.22, 0.46))),
                   ('lower', plating, dict(PV, faces=[4, 9], seed=14, inv='flank_plates')),
                   ('hull_v', plating, dict(PV, faces=[6, 7], seed=15, inv='belly_plates'))]
+    # Run 20 (R551, Neon's r19 look): only true recesses cut the strakes, each by its own footprint (centre, radius[, half
+    # length along the ship]); bolt-on fittings (lamps, hatches, the hoist head, the boarding collar, ember slits, braces, the
+    # spire roots) sit on top of continuous strakes, as on the Hammer.
+    RECESS = []
+    CHEEK_RECESS = []   # the cheek louvres stand on the housings: they cut only the housings' own strakes
 
     # ---------------- the bow: the spearhead runs into the Oath lance's muzzle collar (one emitter in the point) ----------------
     LZ = -0.02   # the point's height (mid height: a blade, never a stem)
@@ -233,7 +240,6 @@ def build(K):
     K.mass('Dorsal ridge (the lance power trunk forward)', K.loft_rings('S10_trunk', tr, 'siron2'), 'darker iron',
            note='a raised armoured spine from the lance to the spire block; forward of station 30 percent it is the lance\'s power trunk (designs.md)')
     plate_jobs.append(('ridge', tr, dict(PV, faces=[1, 2, 3], mats={'siron': 2, 'siron2': 2}, seed=27, inv='trunk_plates', size=(0.18, 0.42), closed=False)))
-    band_keep = len(K.keepouts)   # the trunk bands' keep-outs guard the trunk, not the deck beside it (run 19)
     for i, x in enumerate([5.7 - j * 0.62 for j in range(11)]):
         if x < -0.3:
             break
@@ -241,7 +247,6 @@ def build(K):
         hgt = (0.08 + 0.12 * min(1.0, (6.2 - x) / 2.5)) * min(1.0, (x + 0.5) / 1.2 + 0.4)
         w = ridge_hw(x) + 0.07
         K.rib('S10_trunkband_%d' % i, [(x, w, hz + 0.01), (x, w * 0.62, hz + hgt + 0.035), (x, -w * 0.62, hz + hgt + 0.035), (x, -w, hz + 0.01)], w=0.05, t=0.03, m='sworn')
-    band_keep = (band_keep, len(K.keepouts))
     K.mark('trunk', 'spine', ['block', 'step', 'slit'])
     # the paired cheek housings: the lance's capacitor banks on the upper facets either side of the ridge (the faction's "one
     # heavy pair at the bow" in form, designs.md chair ruling)
@@ -257,12 +262,23 @@ def build(K):
         ob = K.loft_rings('S10_cheek_%s' % nm[0], rs, 'siron2')
         K.mass('Lance capacitor housing, %s' % nm, ob, 'darker iron', note='an armoured capacitor bank on the upper facet, one of the paired cheek housings')
         plate_jobs.append(('cheek%s' % nm[0], rs[::2], dict(PV, faces=[1], mats={'siron': 2, 'siron2': 1}, seed=20 + (side > 0) * 5,
-                                                              inv='bow_plates', size=(0.22, 0.46), closed=False)))
+                                                              inv='bow_plates', size=(0.22, 0.46), closed=False, cheek=True)))
         for k in range(3):
             x = 5.0 - k * 0.55
             p, n = facet_pt(x, side, 0.37)
             K.vent('C%d%s' % (k + 1, nm[0]), tuple(p + n * 0.13 * min(1.0, (5.4 - x) / 0.7)), tuple(n), 0.34, 0.16, slats=4, inv='cheek_vents',
                    note='a capacitor bank\'s heat louvre on the cheek housing')
+            CHEEK_RECESS.append((p + n * 0.13 * min(1.0, (5.4 - x) / 0.7), 0.18, 0.09))
+        # run 20: a bolted siron2 skirt along both long edges of the housing where it meets the hull (Neon's r19 look)
+        for f0, f1 in ((0.0, 0.18), (0.57, 0.75)):
+            sk = []
+            for x in [5.32 + (3.42 - 5.32) * i / 5 for i in range(6)]:
+                a, n = facet_pt(x, side, f0); b, _ = facet_pt(x, side, f1)
+                lift = n * 0.024
+                r4 = [tuple(a), tuple(a + lift), tuple(b + lift), tuple(b)]
+                sk.append(r4 if side > 0 else r4[::-1])
+            plate_jobs.append(('cheekskirt%s%d' % (nm[0], int(f0 > 0)), sk, dict(PV, faces=[1], mats={'siron2': 2}, seed=60 + (side > 0) * 3 + int(f0 > 0),
+                                                                                 inv='bow_plates', size=(0.12, 0.46), closed=False, unit=0.6)))
     K.mark('spearhead', 'hull', ['facet', 'step', 'chamfer'])
 
     # ---------------- the broadside band: the gun deck lips and four Sear battery ports a side ----------------
@@ -271,10 +287,11 @@ def build(K):
 
     def lip_ring(x, out, zz, side):
         _, hw, zt, zb, kt, kb, dwf = st_at(x)
+        # run 20: the outer faces are 0.08 deep, so they carry a riveted strake like the Hammer's crown and sill
         if zz == 0:
-            pts = [(hw - 0.04, kt + 0.09), (hw + out, kt + 0.01), (hw + out, kt - 0.05), (hw - 0.04, kt - 0.05)]
+            pts = [(hw - 0.04, kt + 0.09), (hw + out, kt + 0.02), (hw + out, kt - 0.06), (hw - 0.04, kt - 0.06)]
         else:
-            pts = [(hw - 0.04, kb + 0.05), (hw + out, kb + 0.05), (hw + out, kb - 0.02), (hw - 0.04, kb - 0.09)]
+            pts = [(hw - 0.04, kb + 0.06), (hw + out, kb + 0.06), (hw + out, kb - 0.02), (hw - 0.04, kb - 0.09)]
         return [(x, side * y, z) for (y, z) in (pts if side > 0 else pts[::-1])]
     # the lip's plating breaks midway between the battery ports, so each strake spans one gun bay
     LIP_X = [XL0 - 0.25] + [(a + b) / 2 for a, b in zip(GUN_X, GUN_X[1:])] + [XL1 + 0.25]
@@ -284,10 +301,10 @@ def build(K):
             rs = [lip_ring(x, 0.0 if i in (0, len(xl) - 1) else LIP_OUT, zz, side) for i, x in enumerate(xl)]
             ob = K.loft_rings('S10_lip_%s_%s' % (lip, nm[0]), rs, 'siron2')
             K.mass('Gun deck %s lip, %s' % (lip, nm), ob, 'darker iron', note='the armoured shelf over (under) the battery ports; its ends are angled')
-            # plate the shelf's top (the face the battle camera sees) and its outer edge, as the Hammer plates its crown and sill
+            # plate the shelf's top, its outer face and its underside, as the Hammer plates its crown and sill (run 20)
             plate_jobs.append(('lip_%s_%s' % (lip, nm[0]), [lip_ring(x, LIP_OUT, zz, side) for x in LIP_X],
-                               dict(PV, faces=[0, 1] if side > 0 else [1, 2], mats={'siron': 3, 'siron2': 3}, seed=50 + zz + (side > 0) * 2,
-                                    inv='lip_plates', size=(0.18, 0.44), closed=False, clear=False)))
+                               dict(PV, faces=[0, 1, 2], mats={'siron': 3, 'siron2': 3}, seed=50 + zz + (side > 0) * 2,
+                                    inv='lip_plates', size=(0.18, 0.44), closed=False, clear=False, unit=0.6)))
     K.mark('gun_deck', 'belt', ['band', 'plate'])
     for side in (1, -1):
         sn = 'P' if side > 0 else 'S'
@@ -296,6 +313,7 @@ def build(K):
             K.gun('%s%d' % (sn, i + 1), (x, side * (hw - 0.04), BALL_Z), 90 * side, 0.0, barrels=1, cal=0.115 * GUN_S, blen=0.72 * GUN_S, size=GUN_S, mount='casemate',
                   normal=(0, side, 0), slot=sn, weapon='battery', inv='broadside',
                   note='%s battery port %d of 4 (Sear battery, battery %s)' % ('port' if side > 0 else 'starboard', i + 1, sn))
+            RECESS.append((Vector((x, side * (hw - 0.04), BALL_Z)), 0.32))   # the collar: 0.63 across
 
     # ---------------- the spine block and the spire line (5 spires, R331: about 70 percent of the table's heights) ----------------
     SPX = (-1.35, -5.95)
@@ -311,8 +329,11 @@ def build(K):
     K.mass('Spine block (the spire line\'s base)', spine, 'darker iron',
            note='a forged block along the centreline aft; the spires stand on it, and it snaps off with them (B-4)')
     # The .03 window land belongs to the first course, not a separate sliver.
-    plate_jobs.append(('spine', sp[:1] + sp[2:], dict(PV, faces=[0, 2, 4], mats={'siron': 2, 'siron2': 2}, seed=31,
-                                                     inv='spine_plates', size=(0.18, 0.40))))
+    # run 20 (recipe 1.4 item 5): two horizontal strake courses on each side wall, broader strakes on the top
+    plate_jobs.append(('spine', sp[:1] + sp[2:], dict(PV, faces=[0, 4], mats={'siron': 2, 'siron2': 2}, seed=31,
+                                                     inv='spine_plates', size=(0.15, 0.40))))
+    plate_jobs.append(('spinetop', sp[:1] + sp[2:], dict(PV, faces=[2], mats={'siron': 2, 'siron2': 2}, seed=32,
+                                                        inv='spine_plates', size=(0.18, 0.40))))
     # two forged tie braces a side tie the spine block's skirt into the aft deck (the Hammer's cradle braces)
     for side, sn in ((1, 'P'), (-1, 'S')):
         for i, x in enumerate((-2.7, -4.85), 1):
@@ -327,6 +348,7 @@ def build(K):
     for i, y in enumerate((-0.22, 0.0, 0.22)):
         K.slit('W%d' % (i + 1), (SPX[0] + 0.004, y, deck_z(SPX[0], 0.0) - 0.05 + 0.19), (1, 0, 0), 0.1, 0.04, inv='bridge_slits',
                note='command deck window, ember-lit, in the spine block\'s face')
+        RECESS.append((Vector((SPX[0], y, deck_z(SPX[0], 0.0) - 0.05 + 0.19)), 0.08))
     K.mark('spine', 'spine', ['block', 'step', 'slit'])
     # five radiator spires at stations 66 / 71 / 76 / 81 / 86 percent (rev 2: one tight row), tallest (1.2) in the middle, each its own profile;
     # lit fin slats spaced wider and reaching less far, about half the old lit area (R331; the same radiator glow='slats' as S8's issue 1158)
@@ -346,6 +368,7 @@ def build(K):
     for side in (1, -1):
         K.engine('E%d' % (1 if side > 0 else 2), (-7.2, side * 0.8, -0.12), 0.6, 0.42, bell=1.0, body_r=0.52, rings=3,
                  inv='engines', note='%s main engine: a riveted drum deep-set in the stern, a deep bell, ember lining and plug' % ('port' if side > 0 else 'starboard'))
+        RECESS.append((Vector((-7.2, side * 0.8, -0.12)), 0.62, 1.15))   # the drum, aft of B-2 only
 
     # ---------------- the belly: an armour step ----------------
     belly = []
@@ -354,37 +377,41 @@ def build(K):
         bw = hw * BWF - 0.15
         belly.append([(x, bw, zb + 0.01), (x, bw - 0.07 * kk, zb - 0.08 * kk), (x, -bw + 0.07 * kk, zb - 0.08 * kk), (x, -bw, zb + 0.01)])
     K.mass('Belly armour step', K.loft_rings('S10_belly', belly, 'siron2'), 'darker iron', note='a second forged layer under the gun deck and the reactor')
-    plate_jobs.append(('belly', belly, dict(PV, faces=[1], mats={'siron2': 2, 'siron': 2}, seed=41, inv='belly_plates', closed=False)))
+    # run 20: the step's bevelled sides are plated too, so its forward and aft ramps carry tapering strakes
+    plate_jobs.append(('belly', belly, dict(PV, faces=[0, 1, 2], mats={'siron2': 2, 'siron': 2}, seed=41, inv='belly_plates', closed=False)))
 
     # ---------------- fittings ----------------
     for side in (1, -1):
         sn = 'p' if side > 0 else 's'
         p, n = lower_pt(5.6, side, 0.45)
         K.thruster('Q1' + sn, tuple(p), tuple(n), r=0.2, inv='thrusters', note='bow attitude thruster on the lower facet')
+        RECESS.append((p, 0.24, 0.2))   # the thruster block: 0.4 long
         p, n = facet_pt(-5.2, side, 0.6)
         K.thruster('Q2' + sn, tuple(p), tuple(n), r=0.2, inv='thrusters', note='stern attitude thruster on the upper facet')
+        RECESS.append((p, 0.24, 0.2))   # the thruster block: 0.4 long
         for i, x in enumerate((-3.0, -3.8, -4.6)):
             p, n = facet_pt(x, side, 0.5)
             K.vent('V%d%s' % (i + 1, sn), tuple(p), tuple(n), 0.5, 0.22, slats=5, inv='vents', note='reactor heat louvre over the reactor room')
+            RECESS.append((p, 0.27, 0.12))
         for i, x in enumerate(((GUN_X[0] + GUN_X[1]) / 2, (GUN_X[2] + GUN_X[3]) / 2)):
             hw = st_at(x)[1]
-            K.slit('G%d%s' % (i + 1, sn), (x, side * (hw + 0.004), BALL_Z), (0, side, 0), 0.14, 0.045, inv='gallery_slits',
+            K.slit('G%d%s' % (i + 1, sn), (x, side * (hw + 0.004 + PLATE_RISE), BALL_Z), (0, side, 0), 0.14, 0.045, inv='gallery_slits',
                    note='a gun gallery\'s ember slit between two ports')
         for i, x in enumerate((5.0, 4.1, 3.3, -1.9, -3.4, -4.2, -5.7)):
             p, n = lower_pt(x, side, 0.1) if x > 3 else facet_pt(x, side, 0.06)
             if x in LIT_LAMPS:
-                K.lamp('L%d%s' % (i + 1, sn), tuple(p + n * 0.006), tuple(n), inv='lamps', note='frost-white running point on the blade\'s edge')
+                K.lamp('L%d%s' % (i + 1, sn), tuple(p + n * (0.006 + PLATE_RISE)), tuple(n), inv='lamps', note='frost-white running point on the blade\'s edge')
                 continue
             part = HP.lamp(0.055)
             next(c for c in part.comps if c['name'] == 'lens')['mat'] = 'dark'
-            K._surface_part('L%d%s' % (i + 1, sn), part, tuple(p + n * 0.004), tuple(n), (0, 0, 1) if abs(n.z) < 0.7 else (1, 0, 0),
+            K._surface_part('L%d%s' % (i + 1, sn), part, tuple(p + n * (0.004 + PLATE_RISE)), tuple(n), (0, 0, 1) if abs(n.z) < 0.7 else (1, 0, 0),
                             'inspection_fittings', 'Unlit inspection fitting', 'lamp', 'designed',
                             'a small hooded fitting with a dark lens (run 19: only two lit lamps a side, as on the Hammer)')
     for i, (x, y) in enumerate(((2.55, 0.62), (2.55, -0.62), (-0.9, 0.66), (-0.9, -0.66))):
         K.hatch('H%d' % (i + 1), (x, y, deck_z(x, y) + 0.04), (0, -0.05 * (1 if y > 0 else -1), 1), 0.26, round_=True, inv='hatches', note='deck hatch')
     for i, (x, y) in enumerate(((1.5, 0.36), (1.5, -0.36), (-3.4, 0.36), (-3.4, -0.36))):
-        K.hatch('H%d' % (i + 5), (x, y, st_at(x)[3] - 0.08 - 0.02), (0, 0, -1), 0.28, round_=True, inv='hatches', note='belly hatch on the armour step')
-    K.hatchbox('HB1', (-0.2, 0.6, deck_z(-0.2, 0.6)), 0.34, 0.46, 0.16, inv='lift_heads', note='the hoist head over the gun deck: shells up from the shell rooms')
+        K.hatch('H%d' % (i + 5), (x, y, st_at(x)[3] - 0.08 - 0.02 - PLATE_RISE), (0, 0, -1), 0.28, round_=True, inv='hatches', note='belly hatch on the armour step')
+    K.hatchbox('HB1', (-0.2, 0.6, deck_z(-0.2, 0.6) + PLATE_RISE), 0.34, 0.46, 0.16, inv='lift_heads', note='the hoist head over the gun deck: shells up from the shell rooms')
 
     # ---------------- colour zones ----------------
     K.colour('black iron plate, frost-white markings (paint stage)', TIP, -TIP, 'whole hull')
@@ -510,15 +537,17 @@ def build(K):
     for m_ in getattr(HP, 'METALLIC', ()):
         if m_ in bpy.data.materials:
             bpy.data.materials[m_].node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = 0.3
-    # Every strake is cut around the fittings that claimed their ground (K.keepouts) instead of being dropped whole, so a
-    # hatch, gun or louvre sits in a seat in the plating and never leaves a blank bay (R551).
-    fittings = K.keepouts[:band_keep[0]] + K.keepouts[band_keep[1]:]
+    # Run 20 (R551): strakes are cut only by true recesses (RECESS: the guns, louvres, thrusters, the drums and the command
+    # slits), each by its own footprint with a tight margin, so a recess sits in a framed split bay and a bolt-on fitting
+    # sits on unbroken strakes. Short end pieces down to 0.10 stay as filler plates beside the recess, not a bare strip.
     for nm_, rs_, spec in plate_jobs:
         acc, (RV, RF), laid = HP.forged_plates(rs_, spec['faces'], spec['size'], spec['thick'], spec['mats'], seed=spec['seed'],
-                                               tri=spec.get('tri', False), closed=spec.get('closed', True), unit=UNIT,
-                                               step_every=spec.get('step_every', 5), rr=0.018, min_piece=0.24,
+                                               tri=spec.get('tri', False), closed=spec.get('closed', True), unit=spec.get('unit', UNIT),
+                                               step_every=spec.get('step_every', 5), rr=0.018, min_piece=0.10,
                                                # the lip shelves ride over the casemate surrounds, so the guns do not cut them
-                                               clear=fittings if spec.get('clear', True) else [])
+                                               clear=(CHEEK_RECESS if spec.get('cheek') else RECESS) if spec.get('clear', True) else [],
+                                               clear_margin=0.02,
+                                               stud_scale=STUD_SCALE, rib_stagger=True)
         for m_, (V_, F_) in acc.items():
             if V_:
                 K._obj('S10_%s_plates_%s' % (nm_, m_), V_, F_, m_, grp='hull')

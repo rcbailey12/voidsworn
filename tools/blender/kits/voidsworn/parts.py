@@ -184,13 +184,18 @@ def plate_slab(bot, nrm, t, bevel=0.3, rivets=True, lift=0.0, rr=0.03, sink=0.02
 
 def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False, offset=True,
                   step_every=5, rr=0.026, closed=True, unit=1.0, *, frames=None, openings=(), audit=None,
-                  clear=None, min_piece=.12):
+                  clear=None, min_piece=.12, clear_margin=None, stud_scale=1.0, rib_stagger=False):
     """R540: long iron strakes with rivet rows and tapered cross ribs, sunk into the hull.
     The sheet's old plate pitch still sets the scale, but no pitch requests a square grid.
     A rib is part of the same armour, not a machine or a second layer of plates.
     clear: optional (centre, radius) fittings. A strake that meets one is cut around it
     instead of being dropped whole, so a hatch or gun leaves a seat, never a blank bay
     (R551). Pieces shorter than min_piece are left to the fitting's own collar.
+    A clear entry may be (centre, radius, half_length): then it also stops half_length (plus the
+    margin) fore and aft of its centre along the ship, so a long louvre cuts only its own bay.
+    clear_margin: the gap left round a cut fitting (default the plate rise plus .03).
+    stud_scale: bigger, prouder rivet heads (run 20: the Vigil's rows read at camera 26).
+    rib_stagger: alternate the cross-rib position lane by lane, so ribs never stack in one column.
     """
     if frames is not None:
         return _fitted_courses(rings, faces, frames, size, thick, mats, seed, keep, unit, openings, audit)
@@ -259,7 +264,8 @@ def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False,
                                 audit(j, (point(p0, v0).x, point(p1, v0).x), (p1 - p0) * span,
                                       (v1 - v0) * width, 'fitting')
                         pieces = _clear_pieces(point, pieces[0], (v0, v1), span, clear,
-                                               rise + .03, min_piece, gu, dropped)
+                                               rise + .03 if clear_margin is None else clear_margin,
+                                               min_piece, gu, dropped)
                     for u0, u1 in pieces:
                         lead = (u1 - u0) * (.13 if tri else 0.)
                         corners = [point(u0 + lead, v0), point(u1, v0),
@@ -281,7 +287,7 @@ def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False,
                         # Round, low rivets run down the strake, not in a two-dimensional grid.
                         length = (u1 - u0) * span
                         studs = max(2, round(length / max(size[1] * .75, .10 * unit)))
-                        radius = min(rr, .013 * unit, (v1 - v0) * width * .08)
+                        radius = min(rr, .013 * unit, (v1 - v0) * width * .08) * stud_scale
                         for r in range(studs):
                             u = u0 + (u1 - u0) * ((r + .5) / studs)
                             p = point(u, v0 + (v1 - v0) * .23) + normal * rise
@@ -289,7 +295,7 @@ def forged_plates(rings, faces, size, thick, mats, seed=1, keep=None, tri=False,
                         if step_every and (i + col) % max(2, step_every // 2) == 0 and (clear is None or length > .3):
                             # Widen the rib at its heel, taper it over the armour toward the ridge.
                             # The heel starts at the parent shell and never stacks above rib_rise.
-                            u = u0 + (u1 - u0) * .22
+                            u = u0 + (u1 - u0) * ((.22, .62, .42)[row % 3] if rib_stagger else .22)
                             half = min(.05 * unit / span, (u1 - u0) * .12)
                             va = v0 + (v1 - v0) * .08
                             vb = v1 - (v1 - v0) * .08
@@ -308,7 +314,9 @@ def _clear_pieces(point, span_uv, lane, span, clear, margin, min_piece, gu, drop
     def blocked(u):
         a, b = point(u, v0), point(u, v1)
         ab = b - a
-        for c, r in clear:
+        for c, r, *hx in clear:
+            if hx and abs((a.x + b.x) / 2 - c.x) >= hx[0] + margin:
+                continue
             t = max(0., min(1., (c - a).dot(ab) / max(ab.length_squared, 1e-12)))
             if (c - (a + ab * t)).length < r + margin:
                 return True
