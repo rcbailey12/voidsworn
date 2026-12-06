@@ -336,6 +336,10 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    - Sacs, glands, weapon roots, spines, engines and armour plates grow out of the body. The surface flows from the shell
      into each part in one continuous form (tissue that thins, folds and wraps into it), with no collar ring, stacked disc,
      hard rim or seam where a part meets the body.
+   - The grown C1+A3b shell and its satin stack are the kit default on every Chorus hull (Ryan's R547 "Roll it out",
+     Dec 6 2026, issue 3018 run 3). `plates.armadillo` and `plates.dome_caps` grow the plates and sac chitin into the
+     skin with no switch set; `R209_LOOK_VARIANT` only names a private B21_11 comparison in its preview root (C0 is the
+     old shell). Stage 5's `stack_cover_selftest.py` and stage 7's `check_export.py` fail a Chorus bake that fell back.
    - B21_11 flank mouths train with the turret aim clock, up to 32 degrees either way. Paint the continuous skin before export
      splits off the weighted sacs. Keep each band's rim fixed on the rigid hull. Acid Thorns leave the fitted near-side
      mouth along its facing, with no ray fallback. The forward bioplasma throats and rules arcs stay unchanged.

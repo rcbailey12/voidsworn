@@ -409,8 +409,10 @@ def build(K):
                                                           'The Chorus bursts and tears: sacs rupture first, then the body tears open along ragged lines (R186).'))
     K.point('core', 'hp_core', (0.1, 0.0, 0.0))
     # seven breach anchors (Carrier base 6, the Chorus +1 on the big ones): front 2, middle 3, stern 2, beside the sacs and folds
+    # issue 3018 run 3: the grown shell is sculpted into the skin, not a shell standing proud of it, so the stern starboard anchor
+    # (was x -2.8, 0.55) sat too close to the L3 launch neck; it moves lower and a little forward onto open hide
     for i, (x, th, sec, side) in enumerate(((3.45, -0.55, 'prow', 1), (3.3, 0.75, 'prow', -1), (0.2, -0.05, 'mid', 1), (-0.4, -0.4, 'mid', -1),
-                                            (-1.3, -0.35, 'mid', 1), (-2.8, 0.55, 'eng', -1), (-3.9, -0.6, 'eng', 1))):
+                                            (-1.3, -0.35, 'mid', 1), (-2.5, -0.35, 'eng', -1), (-3.9, -0.6, 'eng', 1))):
         pos, nrm = K.hpt(x, side_th(th, side), out=0.02)
         K.point('breach', 'hp_breach_%d' % i, tuple(pos), side='port' if side > 0 else 'stbd', section=sec, note='open hide between the folds')
     k = 0
