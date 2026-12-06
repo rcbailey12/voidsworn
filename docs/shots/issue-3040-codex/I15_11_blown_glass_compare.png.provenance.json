@@ -1,0 +1,125 @@
+{
+  "source_commit": "2fe5a6c99d7264a8309b37179c1b924bffec43aa",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "I15_11_blown_glass_compare.png",
+  "date": "2026-12-06T13:00:04Z",
+  "sources": [
+    {
+      "source_commit": "2fe5a6c99d7264a8309b37179c1b924bffec43aa",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    552,
+    720
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "373082609f596ae5a324e37a77cf9d14288399c7139a3a3b6ff38dc396906af2"
+  ],
+  "stamp_template_sha256": "373082609f596ae5a324e37a77cf9d14288399c7139a3a3b6ff38dc396906af2",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABhElEQVR4nO3XMREAIBADwQcBtAjAv0dcXLVrIOVN1rlvAKCysyUAEB4Aah4PACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgPAlD7M6gEM7tcdsQAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "b3e3757e31dc86d8a68fc7ad014e0e8a438f24956a452c0af5d8a5287bf765d2",
+  "issue": 3040,
+  "ship": "I15_11",
+  "concept_source": {
+    "method": "Built-in Codex image generation with editorial labels and matched crops",
+    "direction": "A/B/C",
+    "reference": {
+      "relay": "pc-out-2964r12",
+      "path": "bench_20261206_r12_872519d5/rest60/I15_11_O1_rest__c60.png",
+      "local_filename": "I15_11_O1_rest__c60.png",
+      "camera": 60,
+      "image_sha256": "e7e4ab381ab8e745babd13cc79282b2b518a623444805ff9e68dfe496fc05912",
+      "capture_revision": "872519d527ba8d03f2997e27defc5b59fcbe4390",
+      "capture_overlay": "cea01eb72b39bf777b0b463eaa5aa9ff9ab23930a196180e862982ab484c82f3",
+      "relay_commit": "d2a8b0c8ef1985fa6dcda754b39b38cbea307d38"
+    },
+    "references": [
+      {
+        "relay": "pc-out-2964r12",
+        "path": "bench_20261206_r12_872519d5/rest60/I15_11_O1_rest__c60.png",
+        "local_filename": "I15_11_O1_rest__c60.png",
+        "camera": 60,
+        "image_sha256": "e7e4ab381ab8e745babd13cc79282b2b518a623444805ff9e68dfe496fc05912",
+        "capture_revision": "872519d527ba8d03f2997e27defc5b59fcbe4390",
+        "capture_overlay": "cea01eb72b39bf777b0b463eaa5aa9ff9ab23930a196180e862982ab484c82f3",
+        "relay_commit": "d2a8b0c8ef1985fa6dcda754b39b38cbea307d38"
+      },
+      {
+        "relay": "pc-out-2964r12",
+        "path": "bench_20261206_r12_872519d5/iris_front/I15_11_lance0_iris_open_front__c60.png",
+        "local_filename": "I15_11_lance0_iris_open_front__c60.png",
+        "camera": 60,
+        "image_sha256": "ae2598446d410d9ec2db513a58a201c62a60ff10df2d617b393ec26a58f3d35a",
+        "capture_revision": "872519d527ba8d03f2997e27defc5b59fcbe4390",
+        "capture_overlay": "cea01eb72b39bf777b0b463eaa5aa9ff9ab23930a196180e862982ab484c82f3",
+        "relay_commit": "d2a8b0c8ef1985fa6dcda754b39b38cbea307d38"
+      },
+      {
+        "relay": "pc-out-2964r8",
+        "path": "proof_20261206_r8_c6fe3599/cam170/I15_11_battle__c170.png",
+        "local_filename": "I15_11_battle__c170.png",
+        "camera": 170,
+        "image_sha256": "0f6fac4d906704950990cdb4c316a97b68dad857611825bffadb036f1f08dc6b",
+        "capture_revision": "c6fe3599b904c685fd8e6bb9fc2ef9c16a207d09",
+        "capture_overlay": "0fc50d0a564a93b13a3bd34a5eeb95e37caf8978ca412737a1e634b7e2cdd867",
+        "relay_commit": "d30423b5163fb3a444423ff70cba4cec7ca93bc0"
+      }
+    ],
+    "design_report_commit": "ff5368bf",
+    "studies": [
+      {
+        "direction": "A",
+        "concept": "I15_11_DirA_CasedCameo.png",
+        "generated_sha256": "b803c1960dd7afe77231fe18af080f425676d3fb1bbf372fda02abd1497f36e5"
+      },
+      {
+        "direction": "B",
+        "concept": "I15_11_DirB_DrawnCane.png",
+        "generated_sha256": "419759a2e0443e5f5fa53c09fcbf7bdc64729f8d5763b15a6cf421b64dccf143"
+      },
+      {
+        "direction": "C",
+        "concept": "I15_11_DirC_InnerAmpoule.png",
+        "generated_sha256": "d276b86d441212f454845486325b5bc548ea1362785f816ba4a98bde93854a43"
+      }
+    ],
+    "prompts": {
+      "A": [
+        "Create a wide landscape 3:2 photoreal game vehicle concept STUDY, image-to-image paintover of the Glasswright Prism I15_11. Reference 1 is the EXACT cam 60 main panel framing, reference 2 is existing Iris open closeup (replace plug), reference 3 is battle distance reference confirming the complete short-nose twin-pod silhouette. Layout precise as a clean two-tier design board with straight panel divisions and NO labels or text (typography added later). Top 65% is ONE unbroken main image. Lock cam 60 angle, object positions and direction to reference 1. Bows point RIGHT, two lances at right and stern cropped at LEFT as in ref 1. Keep exact pair of parallel pods and width/spacing and bow shank length, two curved fused bridges over a dark seafoam-lit cleft, aft small folded bud and forward O1 dorsal barrel above cleft. Bottom 35% is a three-panel strip in equal column widths: 1) closeup twin mini-views same continuous lance neck, closed and open with 7 flush spiral pearl blades and optical center; 2) main O1 R1B rolled-flute barrel in two mini-views side by side, forward rest and yawed 90 degrees on the identical smooth round glass neck; 3) close detail of small R2B folded bud on aft dorsal shoulder. Weapon silhouette is sci-fi optical glass. Absolutely no photomontage pieces in the main view, no diagrams or callouts. Show that every feature flows out of one integral blown-glass gather, satin etched warm pearl with slight rose-lilac nacre, fine optical micro-etch, warm ivory vs deep marbled swirls of amber, amethyst, emerald and sapphire. Jewel material is dense opaque marbled glass with reflected depth, not hollow and not gems sewn into jewelry. Convincing sculpted depth and fire-polished slopes. Elite crafted space warship, lighting comparable to reference 1, subtle reflections, no excessive glowing lines, no seams, no fixtures, no bolts, no straps, no drop shadows from free ribbons, no plaster bridge, no white bow sock, no rosettes, no cartilage, no wear. Keep main image dark navy starfield and panels dark navy.\nDirection A. Cased Cameo Gather. Thick continuous cameo pearl vessel for each pod with rolling sculpted helical swells, well-carved long sweeping meniscus windows revealing deeply recessed molten-marbled core. Smooth hourglass-filleted glass bridges, flowing swells at roots. Shell necks seamlessly into subtly fluted Iris. Taut concave swept collar extends into sleek canted R1B flute. Small flame-folded R2B.",
+        "Revision: preserve camera and layout. Remove the plug-shaped color border at both lance roots and in the iris insets. Carry nacre and jewel threads through an uninterrupted glass neck. Reinforce the separate pods, fused mounts, and the specific direction's hull treatment."
+      ],
+      "B": [
+        "Create a wide landscape 3:2 photoreal game vehicle concept STUDY, image-to-image paintover of the Glasswright Prism I15_11. Reference 1 is the EXACT cam 60 main panel framing, reference 2 is existing Iris open closeup (replace plug), reference 3 is battle distance reference confirming the complete short-nose twin-pod silhouette. Layout precise as a clean two-tier design board with straight panel divisions and NO labels or text (typography added later). Top 65% is ONE unbroken main image. Lock cam 60 angle, object positions and direction to reference 1. Bows point RIGHT, two lances at right and stern cropped at LEFT as in ref 1. Keep exact pair of parallel pods and width/spacing and bow shank length, two curved fused bridges over a dark seafoam-lit cleft, aft small folded bud and forward O1 dorsal barrel above cleft. Bottom 35% is a three-panel strip in equal column widths: 1) closeup twin mini-views same continuous lance neck, closed and open with 7 flush spiral pearl blades and optical center; 2) main O1 R1B rolled-flute barrel in two mini-views side by side, forward rest and yawed 90 degrees on the identical smooth round glass neck; 3) close detail of small R2B folded bud on aft dorsal shoulder. Weapon silhouette is sci-fi optical glass. Absolutely no photomontage pieces in the main view, no diagrams or callouts. Show that every feature flows out of one integral blown-glass gather, satin etched warm pearl with slight rose-lilac nacre, fine optical micro-etch, warm ivory vs deep marbled swirls of amber, amethyst, emerald and sapphire. Jewel material is dense opaque marbled glass with reflected depth, not hollow and not gems sewn into jewelry. Convincing sculpted depth and fire-polished slopes. Elite crafted space warship, lighting comparable to reference 1, subtle reflections, no excessive glowing lines, no seams, no fixtures, no bolts, no straps, no drop shadows from free ribbons, no plaster bridge, no white bow sock, no rosettes, no cartilage, no wear. Keep main image dark navy starfield and panels dark navy.\nDirection B. Drawn Venetian Cane and Pulled Points. Prominent uneven-walled pearl optical canes twist as integral sculpted surface relief, swell over hubs then taper aft into short feathered needle points without altering twin-pod proportions. Thin meniscus lips with local color bounce frame broad deep swirled marbled valleys. Two distinct swept diagonal arches join the pods; converging bow canes extend directly into fluted Iris with tapered jewel veins beneath satin; forward bridge pulls into a drawn swan-neck with canted fluted R1B. Crisp pulled-tulip R2B folded bud.",
+        "Revision: preserve camera and layout. Remove the plug-shaped color border at both lance roots and in the iris insets. Carry nacre and jewel threads through an uninterrupted glass neck. Reinforce the separate pods, fused mounts, and the specific direction's hull treatment."
+      ],
+      "C": [
+        "Create a wide landscape 3:2 photoreal game vehicle concept STUDY, image-to-image paintover of the Glasswright Prism I15_11. Reference 1 is the EXACT cam 60 main panel framing, reference 2 is existing Iris open closeup (replace plug), reference 3 is battle distance reference confirming the complete short-nose twin-pod silhouette. Layout precise as a clean two-tier design board with straight panel divisions and NO labels or text (typography added later). Top 65% is ONE unbroken main image. Lock cam 60 angle, object positions and direction to reference 1. Bows point RIGHT, two lances at right and stern cropped at LEFT as in ref 1. Keep exact pair of parallel pods and width/spacing and bow shank length, two curved fused bridges over a dark seafoam-lit cleft, aft small folded bud and forward O1 dorsal barrel above cleft. Bottom 35% is a three-panel strip in equal column widths: 1) closeup twin mini-views same continuous lance neck, closed and open with 7 flush spiral pearl blades and optical center; 2) main O1 R1B rolled-flute barrel in two mini-views side by side, forward rest and yawed 90 degrees on the identical smooth round glass neck; 3) close detail of small R2B folded bud on aft dorsal shoulder. Weapon silhouette is sci-fi optical glass. Absolutely no photomontage pieces in the main view, no diagrams or callouts. Show that every feature flows out of one integral blown-glass gather, satin etched warm pearl with slight rose-lilac nacre, fine optical micro-etch, warm ivory vs deep marbled swirls of amber, amethyst, emerald and sapphire. Jewel material is dense opaque marbled glass with reflected depth, not hollow and not gems sewn into jewelry. Convincing sculpted depth and fire-polished slopes. Elite crafted space warship, lighting comparable to reference 1, subtle reflections, no excessive glowing lines, no seams, no fixtures, no bolts, no straps, no drop shadows from free ribbons, no plaster bridge, no white bow sock, no rosettes, no cartilage, no wear. Keep main image dark navy starfield and panels dark navy.\nDirection C. Encased Inner-Core Ampoule. Smooth calmer blown-pearl outer mantle, broad streamlined fluid swells with wide deeply rolled teardrop apertures; strongly recessed volumetric multicolored marbled inner cores within each pod like dense glass ampoules, with deep meniscus and visible thickness. Two broad fused saddle bridges. Mantle necks to lightly fluted Iris spouts. Low ampoule-neck O1 R1B rolled flute; near-flush R2B folded bud.",
+        "Revision: preserve camera and layout. Remove the plug-shaped color border at both lance roots and in the iris insets. Carry nacre and jewel threads through an uninterrupted glass neck. Reinforce the separate pods, fused mounts, and the specific direction's hull treatment.",
+        "Targeted edit of Image 1; preserve its 3:2 board, proportions and layout, broad smooth glass mantles, deep teardrop apertures, and uninterrupted bow transitions. Image 2 is only a silhouette guide to where the aft bud and cross bridge should be. In the top frame, open the long center slot between the two separate full-height parallel pods: show dark seafoam water-like bounce in the recessed narrow gap, with TWO distinct crosswise inverted U-shaped fused saddles, one aft on the left and one forward under O1, not a single long piece or merged pods. Add one tiny shallow folded-lip R2B glass bud on the aft shoulder, at about 15% from the left, and show a crisp closeup of that exact near-flush folded R2B bud in bottom right pane. Give the middle inset right-hand yawed O1 flute a small dark optical mouth so it reads as the same barrel turned sideways. Preserve rest yaw neck, the pair of bow shapes, and other inset details. No raised bolt rings, no flowers, no ribbons, no text."
+      ]
+    },
+    "battle_thumbnail_note": "Run 8 cam 170 reference, concept redraws matched to 152-pixel ship width. Not in-game concept captures.",
+    "battle_study_sha256": "41bd5d5d1fa463dc9e10712c2bb4442c85039371605e79e5a72f953195a81676",
+    "battle_prompt": [
+      "Paint the exact Cam 170 ship silhouette at one scale for all three directions. Keep paired pods, two lances, two bridges and the central cleft. A has cased helical swells, B has fine pulled canes, and C has a smooth mantle with two deep apertures per pod.",
+      "Edit input 1, the exact stacked three-row long-distance concept board. Keep all three ship outer silhouettes, lengths, their rightward heading and all panel boundaries locked pixel-for-pixel. Apply only these changes. For each row, erase the sharp crosswise join at the heel of each forward lance and allow the pearl surfaces of the hull to flow into the lance without a lip, gap, seam or hard color change, like the corresponding details in inputs 2 through 4. First row maintain broad cased helical swells. Middle row only, refine material pattern to lit fine drawn Venetian optical cane: tight subtler pearl strands, integrated in hull, short wispy feather tips flowing aft into the outer contour, jewel glass between, like input 3. Bottom row keep broad simple shell with dark recessed wide jewel openings. Each of the three rows is its own standalone angle-matched full-ship view, one ship per row. No type. Preserve a subdued navy background."
+    ]
+  }
+}
