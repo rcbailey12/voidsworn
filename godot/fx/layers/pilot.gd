@@ -51,14 +51,14 @@ const SPLIT_GAS_TIP := 0.50
 # soot shows at about 0.05 to 0.12 on screen. The cloud preview at 0.05 to 0.12 linear read as grey-brown, no darker
 # than the nebula behind it.
 # Run 7 (Neon on 47609af1): 0.92 from alpha 0.03 over the whole card made a flat ink blot. Soot is the band just
-# outside the flame (this atlas's density tracks its heat, so the dense body is the flame): full from gas alpha 0.22,
-# thinning to 0.06, broken by noise, at most 0.66, never past 0.40 of the card, with a wide dark-to-lit range.
-const SPLIT_SOOT_ALPHA := 0.66
+# outside the flame (this atlas's density tracks its heat, so the dense body is the flame): full from gas alpha 0.16,
+# thinning to 0.05, broken by noise, at most 0.80, never past 0.36 of the card, with a wide dark-to-lit range.
+const SPLIT_SOOT_ALPHA := 0.80
 const SPLIT_SOOT_DARK := 0.010
 const SPLIT_SOOT_LIT := 0.080
-const SPLIT_SOOT_FROM := 0.06
-const SPLIT_SOOT_FULL := 0.22
-const SPLIT_SOOT_REACH := 0.40
+const SPLIT_SOOT_FROM := 0.05
+const SPLIT_SOOT_FULL := 0.16
+const SPLIT_SOOT_REACH := 0.36
 # Run 7: the split fire's saturation curve on the shared ramp (green and blue as a power of their share of red).
 const SPLIT_VIVID := 1.8
 const SPLIT_GAS_LAG := 0.07
@@ -256,12 +256,12 @@ uniform float split_fire_growth = 1.0;
 uniform float split_fire_clock_s = 0.0;
 uniform float split_fire_hold_s = 0.0;
 uniform float split_lobe_side = 0.0;
-const float SPLIT_SOOT_ALPHA = 0.66;
+const float SPLIT_SOOT_ALPHA = 0.80;
 const float SPLIT_SOOT_DARK = 0.010;
 const float SPLIT_SOOT_LIT = 0.080;
-const float SPLIT_SOOT_FROM = 0.06;
-const float SPLIT_SOOT_FULL = 0.22;
-const float SPLIT_SOOT_REACH = 0.40;
+const float SPLIT_SOOT_FROM = 0.05;
+const float SPLIT_SOOT_FULL = 0.16;
+const float SPLIT_SOOT_REACH = 0.36;
 uniform float staged_impact_scale = 0.0;
 varying float elapsed;
 """ + METAL_FIRE_GRADE + FIRE_VIVID % SPLIT_VIVID).replace("size /= size_divisor;",
