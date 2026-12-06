@@ -293,10 +293,16 @@ void fragment() {
 			// silver). Issue 2966 r8 (Neon look r7: pale flat origami facets): dull, rough forged iron (the grain's own
 			// roughness, metal 0.4), scorched darker toward the torn edge, so a facet turned to the key light reads as
 			// dark worked plate, not a pale sheen.
-			ALBEDO = plate * (backing ? 0.7 : 1.0) * mix(1.0, 0.55, edge);
-			AO = backing ? 0.7 : 0.85;
-			ROUGHNESS = mix(plate_r, plate_r * 0.9, edge);
-			METALLIC = 0.4;
+			// Issue 2966 r9 (Neon look r8: rims and peeled plates brighter and chalkier than r7): metal 0.4 raised the
+			// diffuse share by a third under the 6.9 key, and the scorch never reached a peeled plate (its vertex band
+			// is CAP_LIP_INSET, slag_band.y 0.30, so edge was 0 on every petal). Metal is back to forged iron's 0.6
+			// and every lip face is scorched: the inset and the peeled plates carry a baseline scorch broken by the
+			// seam's own waves, darkest at the torn edge.
+			float scorch = lip ? max(edge, 0.55 + 0.3 * coarse) : edge * 0.6;
+			ALBEDO = plate * (backing ? 0.7 : 1.0) * mix(1.0, 0.45, clamp(scorch, 0.0, 1.0));
+			AO = backing ? 0.7 : 0.8;
+			ROUGHNESS = mix(plate_r, min(1.0, plate_r * 1.08), scorch);
+			METALLIC = 0.6;
 			SPECULAR = 0.35 * AO;
 		}
 		if (section_has_orm && !plate_face) {
@@ -2135,7 +2141,8 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 			if abort.cancelled():
 				return
 			var site_plan: Dictionary = job["plan"] if work.split_route == "cut" else {}
-			pieces[i]["sec_sites"] = _piece_sites_in(job["sp"], job["sn"], job["seeds"], pieces[i]["cen"], 5, site_plan, i)
+			pieces[i]["sec_sites"] = _piece_sites_in(job["sp"], job["sn"], job["seeds"], pieces[i]["cen"], 5, site_plan, i,
+				SUNWARD_SITE_OFF_BREAK if str(job.get("faction", "")) == "voidsworn" else 0.0)
 	var tm := Time.get_ticks_usec()
 	var base_meshes: Array[ArrayMesh] = []
 	if work.build_live_meshes:
@@ -2683,11 +2690,22 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 	var m := PackedInt32Array([-1, -1, -1])
 	var refined := 0
 	var calm := _calm_plan(plan) if interior and whole_faces else {}
+	var part_piece := _small_parts(plan, vl, idx, abort) if interior and whole_faces else PackedInt32Array()
+	if interior and whole_faces and part_piece.is_empty() and idx.size() >= 3: return {}
 	for t in range(0, idx.size() - 2, 3):
 		if (t & 255) == 0 and abort != null and abort.cancelled(): return {}
 		var a0 := idx[t]
 		var b0 := idx[t + 1]
 		var c0 := idx[t + 2]
+		if not part_piece.is_empty():
+			var pp := part_piece[t / 3]
+			if pp == SMALL_PART_DROP: continue
+			if pp >= 0:
+				out_idx.append(a0)
+				out_idx.append(b0)
+				out_idx.append(c0)
+				out_piece.append(pp)
+				continue
 		var p0 := vl[a0]
 		var p1 := vl[b0]
 		var p2 := vl[c0]
@@ -2817,6 +2835,83 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 	if not uv2.is_empty(): out[Mesh.ARRAY_TEX_UV2] = uv2
 	if not col.is_empty(): out[Mesh.ARRAY_COLOR] = col
 	return {"vl": vl, "arr": out, "idx": out_idx, "piece": out_piece}
+
+
+# Issue 2966 r9 (Neon look r8: the bow's "black triangles" and the starboard chunk wall). Traced to the triangle on the
+# PC pilot's own frame (contrib/opus/tools/issue2966/pixel_pick.py on a headless replay of the same bench row): no two
+# faces fight there. The black right triangles are frame webs (the Vigil's longitudinal girder plates, about 0.27 game
+# units) cut by the tear into split-step triangles, half of each little quad kept on the thrown bow fragment and half
+# dropped or sent to the next piece, then lit edge-on by the key so they read as holes in the deck behind them. The
+# room kit is built from small closed parts (frames median 0.27, deck plates 0.61; L is 14.5), smaller than a few
+# split steps, so the per-triangle tear could only shred them. A small part now breaks as a part: whole with its piece
+# when all of it lies on one piece, gone (blown out) when the tear runs through it, never left as shards. Big walls and
+# decks still tear along the wave as before. -1 for a triangle of a big part (the old path), SMALL_PART_DROP to drop.
+const SMALL_PART := 0.05            # of the length: a welded inside part no longer than this breaks whole
+const SMALL_PART_DROP := -2
+const SMALL_PART_WELD := 0.0005     # of the length: corners closer than this are one corner (flat-shaded parts)
+
+
+static func _small_parts(plan: Dictionary, vl: PackedVector3Array, idx: PackedInt32Array, abort: CutAbort) -> PackedInt32Array:
+	var L := float(plan["L"])
+	var q := maxf(L * SMALL_PART_WELD, 1e-6)
+	var weld := {}
+	var wid := PackedInt32Array()
+	wid.resize(vl.size())
+	var wpos := PackedVector3Array()
+	for i in vl.size():
+		if (i & 4095) == 0 and abort != null and abort.cancelled(): return PackedInt32Array()
+		var k := Vector3i(roundi(vl[i].x / q), roundi(vl[i].y / q), roundi(vl[i].z / q))
+		var w: int = int(weld.get(k, -1))
+		if w < 0:
+			w = wpos.size()
+			weld[k] = w
+			wpos.append(vl[i])
+		wid[i] = w
+	# union-find over welded corners: one root per closed part
+	var root := PackedInt32Array(range(wpos.size()))
+	for t in range(0, idx.size() - 2, 3):
+		var ra := _uf_find(root, wid[idx[t]])
+		for k in [1, 2]:
+			var rb := _uf_find(root, wid[idx[t + k]])
+			if ra != rb:
+				root[rb] = ra
+	var lo := {}
+	var hi := {}
+	for w in wpos.size():
+		var r := _uf_find(root, w)
+		if lo.has(r):
+			lo[r] = (lo[r] as Vector3).min(wpos[w])
+			hi[r] = (hi[r] as Vector3).max(wpos[w])
+		else:
+			lo[r] = wpos[w]
+			hi[r] = wpos[w]
+	# a small part's piece: the same for every corner and its middle, else it is torn through and dropped
+	var decided := {}
+	for w in wpos.size():
+		if (w & 1023) == 0 and abort != null and abort.cancelled(): return PackedInt32Array()
+		var r := _uf_find(root, w)
+		var ext: Vector3 = (hi[r] as Vector3) - (lo[r] as Vector3)
+		if maxf(ext.x, maxf(ext.y, ext.z)) > L * SMALL_PART:
+			continue
+		var pk := _piece_at(plan, wpos[w])
+		var got: int = int(decided.get(r, -9))
+		if got == -9:
+			pk = pk if _piece_at(plan, ((lo[r] as Vector3) + (hi[r] as Vector3)) * 0.5) == pk else SMALL_PART_DROP
+			decided[r] = pk
+		elif got != pk:
+			decided[r] = SMALL_PART_DROP
+	var out := PackedInt32Array()
+	out.resize(idx.size() / 3)
+	for t in range(0, idx.size() - 2, 3):
+		out[t / 3] = int(decided.get(_uf_find(root, wid[idx[t]]), -1))
+	return out
+
+
+static func _uf_find(root: PackedInt32Array, i: int) -> int:
+	while root[i] != i:
+		root[i] = root[root[i]]
+		i = root[i]
+	return i
 
 
 # Issue 2966 r8 (Neon look r7: five bands of black triangles across the bow's bulkhead): an inside face that lies along
@@ -3677,7 +3772,9 @@ static func _cap_petals(cap: Dictionary, outline: PackedVector3Array, centre: Ve
 			var b2 := b + out * reach * lerpf(0.35, 0.85, _rand01(b, 7.0)) - along * 0.18
 			var tooth := (a2 + b2) * 0.5 + out * reach * lerpf(0.15, 0.45, _rand01(mid, 8.0)) + along * (_rand01(mid, 9.0) - 0.5) * 0.4
 			if thick > 0.0:
-				_thick_petal(cap, a, b, a2, b2, out, reach, mid, inward, thick)
+				# Issue 2966 r9 (Neon look r8: petals read as shoeboxes, their sides nearly as wide as the face): a peeled
+				# plate is the outer plate alone, about half the skin's built depth, never more than a tenth of its reach.
+				_thick_petal(cap, a, b, a2, b2, out, reach, mid, inward, minf(thick * 0.5, reach * 0.1))
 				made += 1
 				i += maxi(span, 1)
 				continue
@@ -6021,13 +6118,22 @@ static func _schedule_secondaries(fx, s, wreck: Dictionary, pieces: Array, seeds
 
 
 # Up to five sites on one piece's own plating, facing up toward the battle camera, spread apart.
-static func _piece_sites(h, seeds: PackedVector3Array, cen: Vector3, count: int, plan := {}, index := -1) -> PackedVector3Array:
-	return _piece_sites_in(h.sp, h.sn, seeds, cen, count, plan, index)
+static func _piece_sites(h, seeds: PackedVector3Array, cen: Vector3, count: int, plan := {}, index := -1, off_break := 0.0) -> PackedVector3Array:
+	return _piece_sites_in(h.sp, h.sn, seeds, cen, count, plan, index, off_break)
+
+
+# Issue 2966 r9 (Neon look r8: a pure-white orb in the open stern cavity, clipping hard across the fin). Traced on a
+# headless replay of the pilot row: the still at split + 2.0 s lands on a post-split secondary (_secondary_on), a staged
+# blast card up to 140 px at the battle camera (about 10 game units, two thirds of the Vigil's beam), whose plating site
+# was drawn next to the torn stern face after the rebake, so the card sat in the open rooms. Sunward secondaries now
+# keep off the breaks (this share of the length), so they go off on whole plating, and their card is capped (below).
+const SUNWARD_SITE_OFF_BREAK := 0.10
+const SUNWARD_SECONDARY_MAX_PX := 100.0
 
 
 # The same on plain arrays, so the worker cut can do it ahead of the death (issue 484 profiling: 2.4 ms per big break on
 # the death frame in the sandbox).
-static func _piece_sites_in(sp: PackedVector3Array, sn: PackedVector3Array, seeds: PackedVector3Array, cen: Vector3, count: int, plan := {}, index := -1) -> PackedVector3Array:
+static func _piece_sites_in(sp: PackedVector3Array, sn: PackedVector3Array, seeds: PackedVector3Array, cen: Vector3, count: int, plan := {}, index := -1, off_break := 0.0) -> PackedVector3Array:
 	var own := 0
 	var best := INF
 	for i in seeds.size():
@@ -6044,6 +6150,7 @@ static func _piece_sites_in(sp: PackedVector3Array, sn: PackedVector3Array, seed
 		if not plan.is_empty():
 			# issue 484: the plan's own pieces; never a site in the bite (that plating is gone)
 			if _plan_assign(plan, q) != _plan_main(plan, q): continue
+			if off_break > 0.0 and _near_break(plan, q, float(plan["L"]) * off_break): continue
 			mine = _plan_main(plan, q)
 		else:
 			var bd := INF
@@ -6077,13 +6184,21 @@ static func _piece_sites_in(sp: PackedVector3Array, sn: PackedVector3Array, seed
 	return out
 
 
+static func _near_break(plan: Dictionary, q: Vector3, reach: float) -> bool:
+	for b in plan["breaks"]:
+		if absf(_break_f(b, q)) < reach: return true
+	return false
+
+
 static func _secondary_on(fx, s, node_ref: WeakRef, ship_p: Vector3) -> void:
 	var node := node_ref.get_ref() as Node3D
 	if not is_instance_valid(node) or node.is_queued_for_deletion(): return
 	var frame: Transform3D = node.global_transform * Transform3D(Basis.IDENTITY, -(node.get_meta("piece_cen", Vector3.ZERO) as Vector3))
 	var p: Vector3 = frame * ship_p
 	# issue 484: secondaries vary plainly in size (the playbook floor is 75 px)
-	_blast(fx, s, p, frame.basis.y.normalized(), _death_rng(s).randf_range(76.0, 140.0),
+	var px := _death_rng(s).randf_range(76.0, 140.0)
+	if _sunward_tear(s): px = minf(px, SUNWARD_SECONDARY_MAX_PX)
+	_blast(fx, s, p, frame.basis.y.normalized(), px,
 		boom_col(s, "spark", FLOOK_W.core(s.faction)), frame, false, false)
 
 
@@ -6318,7 +6433,8 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		node.set_meta("piece_i", i)   # issue 1236 round 4: the plan's piece, whatever pieces were skipped (audit)
 		if float(pc.get("reach", -1.0)) >= 0.0: node.set_meta("reach_pre", float(pc["reach"]))   # issue 1395, _measure_reach
 		if s.death_big and not organic:
-			node.set_meta("sec_sites", pc["sec_sites"] if pc.has("sec_sites") else _piece_sites(h, seeds, cen, 5, plan, i))
+			node.set_meta("sec_sites", pc["sec_sites"] if pc.has("sec_sites") else _piece_sites(h, seeds, cen, 5, plan, i,
+				SUNWARD_SITE_OFF_BREAK if _sunward_tear(s) else 0.0))
 		if s.death_big or is_main: wreck["scorch_mats"].append_array(pc.get("hull_mats", []))
 		if not plan.is_empty() and not (plan["breaks"] as Array).is_empty():
 			# issue 484: the seam this piece's torn face belongs to (the bite's break where it has one)

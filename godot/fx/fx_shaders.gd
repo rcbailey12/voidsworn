@@ -3443,6 +3443,7 @@ uniform bool has_orm = false;
 uniform bool stock_trim = false;
 // Issue 2966 r6: a modelled lens or core keeps this share of its own emission map on a powered-down wreck.
 uniform float fixture_floor = 0.0;
+const float WRECK_SHADOW_FILL = 0.3;   // issue 2966 r9: see the end of fragment()
 uniform float base_metal = 0.0;
 uniform float base_rough = 0.8;
 // Fable review B3: the surface's role (0 wall, deck, frame or machinery; 1 bone; 2 core; 3 glass; 4 organ or gland) and
@@ -3724,6 +3725,14 @@ void fragment() {
 	float pk = max(soft.r, max(soft.g, soft.b));
 	soft *= pk > 0.25 ? 0.25 / pk : 1.0;
 	EMISSION = (chitin || (organic && (role == 4 || fx_wreck > 0.0))) ? vec3(0.0) : soft + (hdr_core ? bem : vec3(0.0));
+	// Issue 2966 r9 (Neon look r8: "pitch-black triangles" on the bow and a black panel across the starboard chunk wall).
+	// Traced per pixel on the pilot frame: no faces fight there. They are rib webs and walls of the open-bay kit turned
+	// edge-on or away from the battle key on a tumbling wreck piece. The hull's shadow side reads from the space
+	// reflections (look.gd V2, ambient only 0.025), but a room's dark, rough trim takes almost none of them, so its
+	// shadow side drew at 3 percent of a lit deck (pixel value 8 against 90), a black cut-out shape. A broken-open room
+	// is open to space and to the lit plating round it: its shadow side keeps a dim fill of its own colour, about a
+	// fifth of a lit deck, so a rib in shadow reads as dark iron, not as a hole. Open-bay kit trim on a wreck only.
+	if (stock_trim && fx_wreck > 0.0) { EMISSION += ALBEDO * AO * WRECK_SHADOW_FILL * clamp(fx_wreck, 0.0, 1.0); }
 }
 """
 

@@ -1515,6 +1515,10 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 					return _fail_moment(id, r, "no target hulk at %.2f s" % (fx.now - t_ev))
 				_cam(hulk.global_position, r)
 				await _step()
+			if OS.get_environment("VS_LB_DUMP") != "" and int(w["got"]) == 0:
+				if headless:
+					_cam(event_target if str(focus_by_window[wi] if wi < focus_by_window.size() else "") == "target" else focus, r)
+				preload("res://bench/wreck_pixel_dump.gd").dump(self, vp, "%s/%s__c%d_w%d" % [OS.get_environment("VS_LB_DUMP"), id, int(r), wi])
 			var img := _grab() if keep and not headless else null
 			var sample := {"t": snappedf(fx.now - t_ev, 0.0001), "step": steps}
 			if track_sacs and flank_verified > 0 and first_shot_still.is_empty() and bool(row.get("flank_first_shot_still", false)) \

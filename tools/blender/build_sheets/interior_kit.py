@@ -263,6 +263,15 @@ class Dresser:
                     z = head + 0.3 * t if has_frame else hi.z - 1.72 * t
                     self.fixture(frames, lamps, (x, c.y, z), (1, 0, 0), (0, 0, -1),
                                  min(dx * 0.37, 4.5 * t), 1.65 * t, 1.05 * t)
+                else:
+                    # Issue 2966 r9 (Neon look r8: no lamp shows on the wreck): a ceiling lamp faces straight down, so
+                    # cameras 26 and 60 looking into a broken bay from above and the side never see its lens. The
+                    # other bays carry a bulkhead lamp on each side's lintel, facing across the room, so a bay torn
+                    # open from any side shows some lenses.
+                    for side in (-1, 1):
+                        y = c.y + side * (d.y * 0.5 - 2.92 * t)
+                        self.fixture(frames, lamps, (x, y, hi.z - 3 * t), (1, 0, 0), (0, -side, 0),
+                                     min(dx * 0.22, 2.6 * t), 1.05 * t, 0.9 * t)
             if has_frame:
                 # A bulkhead has an actual hatch throat. The crosspiece and
                 # two cheeks are thick enough to cast distinct shadows.

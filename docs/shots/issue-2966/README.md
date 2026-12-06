@@ -1,5 +1,22 @@
 # V16_37 wreck pilot
 
+## Run 9
+
+Stage: code and cloud trace only. Nothing installed and no GPU pilot yet; the PC pilot proves the look.
+
+**Bow black triangles: not z-fight.** The cloud replay of the r8 pilot row (`contrib/opus/tools/issue2966/m_r9.json`, same seed and framing as the PC still) dumped every drawn triangle (`godot/bench/wreck_pixel_dump.gd`, set `VS_LB_DUMP=<dir>` on look_bench) and ray traced each PC pixel to the triangle under it (`pixel_pick.py`, `pixel_render.py`). The black shapes are frame girder webs and deck walls on the thrown bow fragment `frag_T_4`. Their normals run along the ship (plus or minus z), and the tumbling fragment turns them exactly edge-on to the key light, so they get no direct light and the battle rig's fill and ambient are near zero. The triangle shapes are half squares from the cut's refine split of torn parts. The nearest surface behind each one is 1.5 to 20 cm away: no coplanar or overlapping pairs. A key-light-only render of the traced triangles (`key_shade.py`) reproduces the PC's black shapes ([bow](r9_trace_bow_r8_vs_r9_cloud.jpg)).
+
+**Starboard chunk wall: not z-fight either.** It is one deck bulkhead on `frag_T_5`, facing away from the key ([chunk](r9_trace_chunk_r8_vs_r9_cloud.jpg)).
+
+**Fixes.**
+- Source cut (`fx_death.gd` `_small_parts`): a kit part no bigger than 0.05 L now goes whole to the piece it sits in, or is thrown out when it straddles the break, instead of being torn into shards. Long frames and walls still tear, so some dark triangles remain in the r9 trace.
+- Wreck room shadow fill (`fx_shaders.gd` INTERIOR, Sunward open bays on wrecks only): 0.3 of the surface colour as a floor, so a face edge-on to the key reads as dark iron, not a black hole. Needs Neon's look on the pilot.
+- Rims: torn plate METALLIC back to 0.6, scorch now reaches the petals (`lip` uses its own scorch term), petals half as thick.
+- Lamps: `FIXTURE_FLOOR` 0.45 to 0.72; the interior kit adds two lintel wall lamps on odd bays (vigil_lamp faces 125 to 325). A16 fixture rebaked.
+- Stern white orb: a post-split secondary blast whose site came from plating near the torn stern. Sunward secondary sites now skip points within 0.10 L of the break and their flash is capped at 100 px.
+
+Checks on the cloud r9 export (123,032 triangles, check_export PASS): death seam 0 failures, authored interiors 96.44% kept, death interiors, wounds v2, damage surface, weapon layer atlas, death cost, 2336 starts all pass.
+
 ## Run 8b
 
 CI fixes for run 8, no look change. (1) The painted-wreck depth copy (`fx_hull.gd` `wreck_copy_shader`) is now Sunward only (`fx_death.gd` `_wreck_depth_copy`, also the battle-load warm-up in `fx.gd`); run 8 also gave it to Glasswright wrecks (Artoo on eea5342f). Glasswright keeps the live shader as before run 8; the PC pilot's Glasswright split is the control. (2) `pilot_layer_checks.gd` now expects the Sunward wreck to use the live shader's wreck copy (same code plus the back-face depth line) and Glasswright the live shader itself. (3) `death_damage_2170_check` uses a Glasswright fixture: run 8 made its frame-budgeted wreck paint step build a new shader copy per surface at death, so on the slower CI runner the paint was not ready when the check asked for the split. With the copy Sunward only, that path is the same as run 7, which passed CI.

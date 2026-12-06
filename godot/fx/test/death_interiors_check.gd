@@ -124,8 +124,9 @@ func _wreck_r8() -> void:
 	_check(HULL.wreck_copy_shader(copy) == copy, "the wreck copy is made once")
 	_check(SH.PLATE_FINISH.contains("q2 = q * 3.7") and SH.PLATE_FINISH.contains("rough = clamp(0.86"),
 		"the torn plate has the finer hammer octave and the grain's own roughness")
-	_check(DEATH.SLAG.contains("METALLIC = 0.4;") and not DEATH.SLAG.contains("METALLIC = 0.55;"), "torn lips are dull iron, not a metal sheen")
-	_check(HULL.FIXTURE_FLOOR >= 0.4, "a wreck lamp keeps a glow that reads at camera 26")
+	_check(DEATH.SLAG.contains("METALLIC = 0.6;") and DEATH.SLAG.contains("float scorch = lip"),
+		"torn plates keep a forged metal read with scorch on the petals (run 9; run 8's 0.4 read as rubber)")
+	_check(HULL.FIXTURE_FLOOR >= 0.7, "a wreck lamp keeps a glow that reads at camera 26")
 	# a crosswise break at x = 0 and a bulkhead in its plane: the wall's triangle on the tear is kept, not blown away
 	var plan := {"L": 10.0, "breaks": [{"at": Vector3.ZERO, "n": Vector3.RIGHT, "k": 0.0, "side": Vector3.BACK, "zk": 0.0,
 		"waves": [[Vector3(0, 9.0, 0), 0.0, 0.05]]}], "bite": {}, "chips": {}, "n_main": 2}

@@ -831,7 +831,9 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 # Issue 2966 r6: share of a modelled lamp lens or core's own emission kept on a powered-down wreck.
 # Issue 2966 r8 (Neon look r7: lamps still dark): 0.22 of the lamp's 0.34 was 0.075, under what reads at camera 26; 0.45
 # keeps it faint (0.15, inside R420's 0.25 for a non-core light) but seen, now that the lens stands proud of its bezel.
-const FIXTURE_FLOOR := 0.45
+# Issue 2966 r9 (Neon look r8: still no lamp reads on the wreck): 0.72 of the lamp's 0.34 is 0.245, at R420's 0.25 cap
+# for a non-core light, and the kit now also hangs lamps on the bay walls, facing across the room.
+const FIXTURE_FLOOR := 0.72
 const INTERIOR_ROLES := {"bone": 1, "core": 2, "glass": 3, "glass_strut": 3, "organ": 4, "gland": 4}
 
 
