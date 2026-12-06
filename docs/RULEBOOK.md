@@ -37,7 +37,12 @@ loads them when it reads matching files. Other seats follow the section links wh
 parity.** A number names its measurement, or says it is a tuning value. Why: every hit size was tuned under a cap that was
 never the guideline it cited (R187); Ryan wanted the audit to find "these weird arbitrary, like, guidance on that is making
 it, you know, more restricted and less realistic and cinematic than it should be". Set: Ryan, Nov 7 (R121: assumed gates stop
-binding until a measurement earns them back) and Nov 11 (R187: "Keep comfort, loosen rest").
+binding until a measurement earns them back) and Nov 11 (R187: "Keep comfort, loosen rest"). Standing principle (R556, Ryan
+Dec 6 2026: "Basically anything that's artificially limiting our capabilities for no reason, we need to get rid of"): every
+cap, budget or failing check names its real reason (hardware, the measured frame gate, flash comfort, legibility such as
+minimum text size, saves, crashes or rules parity), or it is removed; a look number fails nothing and is a warning on the
+sheet, while detail floors that push quality up stay fails (R555). Anyone who trips over a limit with no such reason
+removes it or files it, without asking Ryan again.
 
 0.5 **Order follows the faction; motion and breaks never feel staged.** Hullbreaker armour is irregular patchwork. Eclipse
 panels are precise, dead even, ordered and aligned, with seams and slight relief (Ryan, Nov 13, R243: "make the eclipse panels
@@ -93,7 +98,7 @@ green and one approval, stale approvals dismissed on push, an admin exemption fo
 review rounds from the board's own history). Why: he is not a coder; and "every time estimate has been wildly off. its human
 based, not multiple LLMs and agent based." Set: Ryan (AGENTS.md; R99, Nov 4). Ids: agents-31, agents-36, R99d.
 
-1.2 **Pictures for anything visual: one per item, its code name on it, about 1280 px wide and no taller than 720 px.** Why: he
+1.2 **Pictures for anything visual: one per item, its code name on it, about 1280 px wide and no taller than 720 px, with full-size close crops attached** (R556: small sheets hid detail). Why: he
 judges by pictures, cannot see tall stacked sheets, and "I can't tell which one is a11" (R185). Set: Ryan (R185, Nov 11);
 sizes Board (HANDOFF). Ids: agents-32, handoff-05, R185c.
 
@@ -620,8 +625,8 @@ Outside reviews for the ship exteriors plan and the new effects work: the plan a
 3.14 **One global look and sound standard; no subsystem is tuned alone.** Every ship exterior and interior, weapon effect,
 wound, death, hulk, debris piece, station, planet, rock, sky and sound follows the six laws of
 `contrib/opus/plans/global_cohesion_standard.md`: (1) one value ladder (deep space near black; ship interiors and wreck cavities
-darker than lit armor, walls at most 0.11 linear (the Glasswrights 0.45: pale pearl glass insides, never dark grey, R448); full glow only on cores, weapons and small accent strips, non-core interior
-emission at most 0.25); (2) interior materials come from each faction's own role table, never from the `kit.py` diagram
+darker than lit armor, walls about 0.11 linear (a sheet warning, never a fail, R555) (the Glasswrights 0.45: pale pearl glass insides, never dark grey, R448); full glow only on cores, weapons and small accent strips, non-core interior
+emission about 0.25, also a warning); (2) interior materials come from each faction's own role table, never from the `kit.py` diagram
 colours, with structure (bone, frame, truss) kept apart from wall and flesh finishes; (3) one identity per faction across
 hull, interior, weapons, wounds, deaths, hulks and sound; (4) the world and audio tracks (10.11, the sound plan using Godot
 4.7 native `AudioStreamSynchronized`/`AudioStreamInteractive` in Gate 3) obey the same ladder and palette; (5) the standard's
@@ -637,8 +642,8 @@ ship exteriors under black-space reflection defaults, purple and mustard leaks, 
 stutters and raw RGBA8 VRAM bloat); Ryan: "We are moving from one-off visual tweaks to one global visual, material, world,
 and audio standard so subsystems stop drifting in silos." and "Yeah, A for all. Let's do everything and anything we can here."
 (Nov 22 2026, tracker #1774). Set: Ryan, Nov 22 (R420).
-R421 (Ryan, Nov 22 2026, on the Fable and Astra cohesion reviews): no Glasswright refraction (dark glass with clearcoat
-and fresnel instead); anisotropy stays at 0 until #1778 bakes flow maps; before Ship Look V2 goes default-on, the warm sun
+R421 (Ryan, Nov 22 2026, on the Fable and Astra cohesion reviews): [no Glasswright refraction: REMOVED by R555, Dec 6 2026,
+for the blown-glass B pick; the 42 percent bare-glass cap went with it]; anisotropy stays at 0 until #1778 bakes flow maps; before Ship Look V2 goes default-on, the warm sun
 reflection lobe is desaturated to a neutral warm-white so Eclipse stays obsidian-violet in deep shadow. Interiors (#1763,
 #1755) merge only after the #1755 breach-material and strip-mask fixes and one joint intact, breached and broken sheet under
 the #1786 lighting. The world PRs fold in the audit cleanups before merge: an obsidian Eclipse hulk finish (#1772), a

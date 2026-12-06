@@ -59,8 +59,10 @@ come from faction_looks.json, the one faction colour file (Eclipse violet-white 
 Glasswrights and Eclipse in issue 1399; the Crusade (drumbeat), Hegemony (arc) and Hullbreakers (patch) are also built, all
 five metal deaths in faction_looks.json.
 
-6.11 **Shields in space keep their faction colours; at rest, Rim and Gap: a faint rim in the faction edge colour on live
-sides, a dark gap where a side is open, nothing else** (R246, Nov 14). Why: his Oct 24 ruling (the cyan-only rule retired) and his
+6.11 **Shields in space keep their faction colours; at rest the shield is clear; a hit lights only the struck side, and
+the break runs toward the killing blow** (R554, Ryan Dec 6 2026: a smoothed cage further out than the fitted shell, each
+faction with its own break; replaces Rim and Gap). SUPERSEDED by R554: "at rest, Rim and Gap: a faint rim in the faction
+edge colour on live sides, a dark gap where a side is open, nothing else" (R246, Nov 14). Why: his Oct 24 ruling (the cyan-only rule retired) and his
 Rim and Gap pick with Muse (R246). Set: Ryan (R3, R246). SUPERSEDED, kept so nobody follows it: "at rest invisible, a faint edge
 glow on zoom, hover or a recent hit" (R163, ended by R246). Ids: R3a, R163a, R246, effects-04.
 
@@ -128,7 +130,9 @@ or facing) needs Ryan's own ruling and touches the Godot rules (R405). Why: R188
 R466: When cost and turn count tie, prefer fewer allied ship hexes, then gentler course bends (60 degrees scores 1, 120 scores 4, 180 scores 9), then hex centres closer to the direct line. The chosen route sets the preview and flight only. Rules such as evasion still count the shortest equal-cost route to that end state.
 
 7.5 **Bank only while flying a curved leg.** Frigates and destroyers bank 6 to 14 degrees, cruisers 4 to 6, and capitals
-at most 1.5. A pivot, slide or straight run does not bank. Reduce motion removes bank and nod. Why: Ryan called the old
+stay level (R554). Gentle bends are flown as one curve with no stop at the corner, the thrusters pushing the stern round,
+over the same hexes with the same end facing and result; sharp reversals still pivot (R554, Ryan Dec 6 2026). A pivot,
+slide or straight run does not bank. Reduce motion removes bank and nod. Why: Ryan called the old
 stop-and-turn movement "very jerky, like a tetris game of up 3, over 1." Set: Ryan and Board, Nov 29 (R466, issue 2335),
 replacing the Nov 11 no-roll rule (movespec-04).
 

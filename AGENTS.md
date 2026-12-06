@@ -103,7 +103,7 @@ Domain words: `GLOSSARY.md`; decisions are RULEBOOK rules and FINDINGS rows, nev
 
 - Plain words, short, lead with the answer, give your pick and why; no em dashes; no human-hour estimates (estimate in agent
   runs and review rounds, from the board's own history).
-- Pictures for anything visual: one per item, its code name on it, no taller than 720 px.
+- Pictures for anything visual: one per item, its code name on it, no taller than 720 px, plus full-size close crops (R556).
 - Anything Ryan runs himself is a double-click `.bat` file (Windows 10, PowerShell 5.1, no Python of his own).
 - In live chats with Ryan, ask 3 to 5 plain multiple-choice scope questions in one batch before anything bigger than a quick fix.
   Unattended Codex jobs work from the current issue brief.
