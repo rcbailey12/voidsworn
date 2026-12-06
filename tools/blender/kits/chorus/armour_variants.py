@@ -190,6 +190,10 @@ def grow(K, kit, variant):
         seats = flank_seats(K)
         roots = small_roots(K)
         sacs = ()  # The skin itself owns the sac and its shoulder.
+        # Issue 3018: the loft is about four edges across a sac mouth, so
+        # the pucker folded into V and N shaped highlights. Sculpt it on a
+        # finer skin instead.
+        densify_sac_skin(body, seats)
 
     for obj in (body, face):
         mesh = obj.data
@@ -204,6 +208,7 @@ def grow(K, kit, variant):
             damp = 0.
             sac_skin = 0.
             sac_mouth = 0.
+            relax = 0.
             if obj == face:
                 # Follow the head dome up to the existing throat holes. Do not
                 # move the mouth collar, the dome-to-body boundary, or its rim.
@@ -221,7 +226,7 @@ def grow(K, kit, variant):
                 shift = (-depth * fade, 0., 0.)
                 opening = collar < .095 and rho < .94
             else:
-                sec = sections[x]
+                sec = sections.get(x) or kit.sec_at(K.hull_sections, x)
                 middle = (sec[3] + sec[4]) * .5
                 vy, vz = y / (sec[1] if y >= 0 else sec[2]), (z - middle) / ((sec[4] - sec[3]) * .5)
                 th = math.atan2(vz, vy)
@@ -243,6 +248,11 @@ def grow(K, kit, variant):
                     clearance = sum(not blocked(x + dx, angle + da, side)
                                     for dx in (-.12, 0., .12) for da in (-.09, 0., .09)) / 9
                     clear = ease(clearance) * ease(min(bow - x, x - aft) / .24)
+                    if variant == 'C1+A3b':
+                        # Issue 3018: a short fade left the last loft ring
+                        # standing proud of the recessed plates, a thin
+                        # crease around the nose at cam 170. Ease out longer.
+                        clear = ease(clearance) * ease(min((bow - x) / BOW_FADE, (x - aft) / .24))
                     shift = (tuck * clear * f ** 4, 0., -depth * clear * f)
                     if variant == 'C1+A3b':
                         # Blend back to the run 2 seat around fittings. In open
@@ -276,12 +286,15 @@ def grow(K, kit, variant):
                         # shallower where they run down into soft tissue.
                         shift = Vector(shift) * (1 - .69 * carry) + lift + root_lift
                         damp = max(damp * (1 - carry), fold, root_fold)
+                        # Smooth the whole re-meshed patch, fading out at its edge.
+                        relax = max(ease((SAC_REACH - min((point - c).length / r for c, _, _, _, r in seats)) / .45),
+                                    carry)
                 # Stock fittings still own their holes. The skin beneath their
                 # footprints stays put and stays plated instead of opening
                 # a bare halo the size of a projected fitting.
                 opening = False
                 seam = seam and not fitting
-            sample.append((shift, growth, ridge, seam, opening, damp, sac_skin, sac_mouth))
+            sample.append((shift, growth, ridge, seam, opening, damp, sac_skin, sac_mouth, relax))
 
         for poly in mesh.polygons:
             ids = poly.vertices
@@ -298,6 +311,8 @@ def grow(K, kit, variant):
         for v, (shift, *_) in zip(mesh.vertices, sample):
             for axis, delta in enumerate(shift):
                 v.co[axis] += delta
+        if variant == 'C1+A3b' and obj == body:
+            relax_skin(mesh, [row[8] for row in sample])
         mesh.update()
         _attributes(obj, dict(scute_tone=[.48 + .17 * math.sin(.94 * v.x + .61 * v.z) for v in points],
                               scute_progress=[row[1] for row in sample], scute_ridge=[row[2] for row in sample]))
@@ -311,6 +326,64 @@ def grow(K, kit, variant):
         raise ValueError(f'{variant}: unexpected exposed body area: {coverage}')
     print(f'[2878] B21_11 {variant} armour {json.dumps(coverage)}', flush=True)
     return body, face
+
+
+BOW_FADE = 1.1
+SAC_REACH = 1.7
+
+
+def densify_sac_skin(body, seats, reach=SAC_REACH, cuts=1):
+    """Split the loft faces under each grown sac before it is sculpted."""
+    import bmesh
+
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+    ends = {f for f in bm.faces if len(f.verts) > 4}
+
+    def near(p):
+        for centre, n, _, _, radius in seats:
+            d = (p - centre) / radius
+            if d.length < reach and d.dot(n) > -.98:
+                return True
+        return False
+
+    faces = [f for f in bm.faces if f not in ends and near(f.calc_center_median())]
+    if not faces:
+        bm.free()
+        raise ValueError('C1+A3b: no loft skin under the flank sacs')
+    edges = list({e for f in faces for e in f.edges})
+    bmesh.ops.subdivide_edges(bm, edges=edges, cuts=cuts, use_grid_fill=True)
+    # Faces beside the split patch gain edge points. Keep them as triangles
+    # so the two loft end faces stay the only n-gons finish_body rolls.
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4 and f not in ends])
+    for f in bm.faces:
+        f.smooth = True
+    bm.to_mesh(body.data)
+    bm.free()
+    body.data.update()
+
+
+def relax_skin(mesh, weights, rounds=10, shrink=.5, inflate=-.53):
+    """Taubin smoothing, weighted to the sac skin, to round off the folded
+    rims beside each mouth without shrinking the organ."""
+    links = [[] for _ in mesh.vertices]
+    for edge in mesh.edges:
+        a, b = edge.vertices
+        links[a].append(b)
+        links[b].append(a)
+    active = [i for i, w in enumerate(weights) if w > .02 and links[i]]
+    co = [v.co.copy() for v in mesh.vertices]
+    for step in range(rounds * 2):
+        k = shrink if step % 2 == 0 else inflate
+        moved = {}
+        for i in active:
+            ring = links[i]
+            mean = sum((co[j] for j in ring), co[i] * 0) / len(ring)
+            moved[i] = co[i] + (mean - co[i]) * (k * min(1., weights[i]))
+        for i, p in moved.items():
+            co[i] = p
+    for i in active:
+        mesh.vertices[i].co = co[i]
 
 
 def grow_sac_chitin(K, kit, domes):
@@ -368,6 +441,17 @@ def fuse_spines(K, body, variant):
     weights = bm.verts.layers.deform.verify()
     for v in bm.verts:
         v[weights][lining.index] = 1.
+    mouth = bm.verts.layers.float.get('scute_sac_mouth')
+    if mouth is not None:
+        # Issue 3018: the inward liner is thicker than a sac mouth is wide.
+        # In the pucker it crossed back out through the skin as dark
+        # jagged teeth. Thin it in each mouth and over its lip.
+        thin = {v: ease(v[mouth] / .2) for v in bm.verts}
+        for _ in range(7):
+            thin = {v: max(t, .86 * max((thin[e.other_vert(v)] for e in v.link_edges), default=0.))
+                    for v, t in thin.items()}
+        for v, t in thin.items():
+            v[weights][lining.index] = 1. - .92 * t
     crown = [(face, face.calc_center_median()) for face in bm.faces
              if face.material_index == 1 and len(face.verts) == 4]
     aft = Vector((-1., 0., 0.))

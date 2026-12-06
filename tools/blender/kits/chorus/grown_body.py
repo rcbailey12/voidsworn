@@ -17,6 +17,41 @@ def flank_seats(K):
     return seats
 
 
+def nose_profile(r, eps):
+    """1 at the tip, 0 at the rim; eps > 0 gives the rim a finite slope."""
+    q = max(0., 1 - r * r)
+    if eps <= 0:
+        return q ** .58
+    return ((q + eps) ** .58 - eps ** .58) / ((1 + eps) ** .58 - eps ** .58)
+
+
+def nose_flare(v, rim, centre, tip_x):
+    """The eps that makes the nose leave rim vertex v along its loft line."""
+    back = [e.other_vert(v) for e in v.link_edges if e.other_vert(v) not in rim]
+    if not back:
+        return 0.
+    prev = min(back, key=lambda u: u.co.x)
+    radius = math.hypot(v.co.y - centre.y, v.co.z - centre.z)
+    run = v.co.x - prev.co.x
+    taper = (math.hypot(prev.co.y - centre.y, prev.co.z - centre.z) - radius) / run if run > 1e-6 else 0.
+    if taper <= .02 or radius <= 1e-6:
+        return 0.
+    # Along the nose, dx/dr at the rim is length * dh/dr. Match it to
+    # radius / taper, the loft line's own run per unit of radius.
+    want = radius / min(taper, 5.) / max(1e-6, tip_x - v.co.x)
+    lo, hi = 1e-6, 4.
+    for _ in range(50):
+        eps = (lo * hi) ** .5
+        slope = 1.16 * eps ** -.42 / ((1 + eps) ** .58 - eps ** .58)
+        lo, hi = (eps, hi) if slope > want else (lo, eps)
+    return (lo * hi) ** .5
+
+
+def soft_floor(x, k):
+    """max(0, x) with a rounded foot: zero slope at 0, x - k well above it."""
+    return x * x / (x + k) if x > 0 else 0.
+
+
 def sac_mouth(a, b):
     """A puckered opening in the crown, looking down the stock sac axis."""
     u, v = a / .27, (b - .24 * a) / .31
@@ -57,13 +92,15 @@ def flank_relief(point, seats):
                     for line, width, end in ((-.50, .13, -.52), (-.06, .12, -.26), (.44, .15, -.41)))
         folds *= ease((root + lobe) / .40)
         # A small blind crease follows the lower wall, with no pore insert.
-        crease = (math.exp(-((t + .46 + .22 * s * s) / .12) ** 2)
+        crease = (math.exp(-((t + .46 + .22 * s * s) / .19) ** 2)
                   * ease((.64 - abs(s + .14)) / .49) * lobe)
         rise = 1.20 * lobe + .32 * root * (1 - lobe) - .075 * folds - .14 * crease
         # Round out the sides of the crown at the original dome's seat and
         # scale. Fade before the shoulder so the grown join is left intact.
         crown = 1.29 * math.sqrt(max(0., 1 - a * a - (b / .96) ** 2))
-        rise += max(0., crown - depth - 1.20 * lobe) * ease((lobe - .23) / .43)
+        # Issue 3018: a hard max() left a kinked ring where the crown took
+        # over. Round its foot so the curvature starts at zero.
+        rise += soft_floor(crown - depth - 1.20 * lobe, .08) * ease((lobe - .23) / .43)
         inset, hollow = sac_mouth(a, b)
         rise += inset
         lift += n * (radius * facing * rise)
@@ -176,13 +213,13 @@ def finish_body(K, skin, old_face):
         centre.x += 1.6 - .12 * radius
     vents = [(Vector(row['exit']), row['radius'] / 1.05) for row in features.values() if row['kind'] == 'engine']
 
-    def end_surface(rim, centre, r, bow):
+    def end_surface(rim, centre, r, bow, eps=0.):
         y, z = centre.y + (rim.y - centre.y) * r, centre.z + (rim.z - centre.z) * r
         damp, thickness = 0., 1.
         if bow:
             # The old dome's overall projection, but it lands on the actual
             # loft edge. Compose the throat cuts into that piece of skin.
-            x = rim.x + (stock_bow - rim.x) * max(0., 1 - r * r) ** .58
+            x = rim.x + (stock_bow - rim.x) * nose_profile(r, eps)
             theta = math.atan2(z - centre.z, y - centre.y)
             relief, _, wet = grown_scutes(rim.x + 1.45 * (1 - r), theta)
             x -= relief * ease((1 - r) / .16) * ease(r / .20)
@@ -195,7 +232,13 @@ def finish_body(K, skin, old_face):
                 blend = ease((1.42 - d) / .54) * ease((1 - r) / .13) * ease(r / .04)
                 bowl = ease((1.01 - d) / .87)
                 lip = math.exp(-((d - .92) / .23) ** 2) * (.060 + .036 * math.sin(3 * angle + .2))
+                # Issue 3018: r4's throats had ringed rims. Two growth rings
+                # stand around the lip, in the same skin, broken a little
+                # around the mouth so they read grown, not turned.
+                rings = sum(height * (1 + .35 * math.sin(2 * angle + phase)) * math.exp(-((d - at) / .075) ** 2)
+                            for at, height, phase in ((1.14, .034, .9), (1.33, .024, 2.3)))
                 x += blend * (p.x + lip - .94 * bowl - x)
+                x += rings * ease((1 - r) / .13) * ease(r / .04)
                 # Leave the fitted bore clear from the face of the gland.
                 # A rounded floor falls behind the muzzle and rolls into
                 # the lip outside its calibre, without an added collar.
@@ -223,18 +266,22 @@ def finish_body(K, skin, old_face):
     for face, bow in zip(ends, (False, True)):
         rim = list(face.verts)
         centre = face.calc_center_median()
+        # Issue 3018: the nose left the loft at a right angle to its taper,
+        # a concave ring that read as a thin crease at cam 170. Start each
+        # line of the nose on the slope of the loft line it continues.
+        flare = [nose_flare(v, set(rim), centre, stock_bow) if bow else 0. for v in rim]
         bm.faces.remove(face)
         prev = rim
         count = 64 if bow else 32
         for i in range(1, count):
             # Eased near the perimeter so the turning edge does not facet.
             r = math.cos(math.pi * i / (2 * count))
-            ring = [vertex(*end_surface(v.co, centre, r, bow)) for v in rim]
+            ring = [vertex(*end_surface(v.co, centre, r, bow, eps)) for v, eps in zip(rim, flare)]
             for j, a in enumerate(prev):
                 k = (j + 1) % len(rim)
                 plate((a, prev[k], ring[k], ring[j]))
             prev = ring
-        tip = vertex(*end_surface(centre, centre, 0., bow))
+        tip = vertex(*end_surface(centre, centre, 0., bow, sum(flare) / len(flare)))
         for j, a in enumerate(prev):
             plate((a, prev[(j + 1) % len(rim)], tip))
 

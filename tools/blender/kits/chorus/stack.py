@@ -433,14 +433,19 @@ def _satin_scutes(c, zone, layers):
         wet = ramp(nt, recess, .46, .88)
         grain = ramp(nt, c.noise(60, 3, .45, stretch=(.15, 1., 1.)), .40, .65)
         flecks = ramp(nt, c.noise(165, 2, .53, stretch=(.72, 1., 1.), w=5.1), .42, .63)
+        # Issue 3018: r10's broad mottle and wet patches read as wax. Fine
+        # fibres along each plate carry the grain in colour and relief.
+        fibres = ramp(nt, c.noise(150, 2, .5, stretch=(.07, 1., 1.), w=2.3), .47, .58)
         ridges, pores = _keratin_and_pores(c)
-        col = mixc(nt, (.078, .040, .022), (.106, .061, .032), mottle)
+        col = mixc(nt, (.083, .044, .024), (.100, .057, .030), mottle)
         # Put the colour detail within each plate as fibres and fine flecks,
         # not back into a bright crest or dark line at the roots.
         # The now-continuous skin loses the colour changes at the old part
         # borders. Keep the albedo detail in small fibres, not in new bands.
         col = mixc(nt, col, (.047, .024, .013), math_(nt, 'MULTIPLY', grain, .82))
-        col = mixc(nt, col, (.133, .078, .040), math_(nt, 'MULTIPLY', flecks, .70))
+        col = mixc(nt, col, (.045, .022, .012), math_(nt, 'MULTIPLY', fibres, .85))
+        # Fewer pale flecks: with the fibres they stacked into camouflage blots.
+        col = mixc(nt, col, (.124, .072, .037), math_(nt, 'MULTIPLY', flecks, .34))
         col = mixc(nt, col, (.061, .030, .017), math_(nt, 'MULTIPLY', pores, .38))
         col = mixc(nt, col, (.070, .036, .019), math_(nt, 'MULTIPLY', wet, .28))
         # The organ thins toward its crown, but keeps the shell's grain and
@@ -458,15 +463,20 @@ def _satin_scutes(c, zone, layers):
         # Keep the fine keratin and pore relief but none of the parallel
         # growth lines in the stock progress-driven height map.
         height = math_(nt, 'MULTIPLY', grain, -.18)
+        height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', fibres, -.18))
         height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', ridges, KERATIN['lift']))
         height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', pores, PORE['depth']))
         # Keep the albedo mask above as it was. For roughness, pick up the
         # shallower shoulders of the authored folds and let the crests dry.
         crest = node(nt, 'ShaderNodeAttribute', attribute_name='scute_ridge').outputs['Fac']
-        dry = math_(nt, 'ADD', .69, math_(nt, 'MULTIPLY', mottle, .17))
-        dry = math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', crest, .07))
-        rough = _satin_roughness(nt, dry, ramp(nt, recess, .12, .66), .24)
-        rough = _satin_roughness(nt, rough, inner, .76)
+        # Issue 3018: satin dry chitin on every open face, the spread now
+        # from the fibres and crests. Only deep creases and the inside of
+        # each sac mouth keep a wet sheen (r10 wet every fold shoulder).
+        dry = math_(nt, 'ADD', .66, math_(nt, 'MULTIPLY', mottle, .12))
+        dry = math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', crest, .06))
+        dry = math_(nt, 'ADD', dry, math_(nt, 'MULTIPLY', fibres, .16), clamp=True)
+        rough = _satin_roughness(nt, dry, ramp(nt, recess, .52, .92), .36)
+        rough = _satin_roughness(nt, rough, ramp(nt, mouth, .55, .95), .32)
     elif zone in HARD_ZONES:
         # Horn and scars have no scute depth mask. Use tight contact AO for
         # their creases, with a small coat change across exposed faces.
