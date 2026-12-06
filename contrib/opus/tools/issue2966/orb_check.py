@@ -3,7 +3,7 @@
     python orb_check.py <this run's look bench folder> > orb_check.txt
 
 Exit 1 when any orb box has a pixel over 220 or any row still is missing (Artoo on PR 3106: a missing still or an orb
-must never read as done). Give it only this run's folder (runs/<LB_RUN_NAME>), never all runs.
+must never read as done). Give it only this run's folder (the bench's resolved runs/<name>_<tool8>_<rows8>), never all runs.
 
 Searches each folder (recursively) for the row stills by name, <row>__c<cam>*.png, and prints one line per region:
 the stern orb boxes on the split rows and the breach cavity box. Boxes are in the bench still's own pixels (the r6 split

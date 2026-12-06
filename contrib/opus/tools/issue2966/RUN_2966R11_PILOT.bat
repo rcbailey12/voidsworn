@@ -20,6 +20,15 @@ if not defined PIN goto no_pin
 set "ROWS=%SRC%\contrib\opus\tools\issue2966\moments_2966r11.json"
 if not exist "%ROWS%" (echo FAILED: no rows file in the pinned checkout: %ROWS% & exit /b 1)
 findstr /c:"c2966_I15_11_split_ctrl" "%ROWS%" > nul || (echo FAILED: the rows file has no Glasswright control row & exit /b 1)
+rem Artoo on PR 3106 (d09e3c40): with LB_MOMENTS set, look_bench.bat names the run folder <LB_RUN_NAME>_<tool8>_<rows8>
+rem (its :run_path, rows8 from git hash-object of the rows file), plus _<pin8> when that name is cached for another pin.
+rem Resolve it the same way here, before the GPU is taken, and read only that folder afterwards.
+set "ROWS_KEY="
+for /f %%H in ('git -C "%SRC%" hash-object "%ROWS%"') do set "ROWS_KEY=%%H"
+if not defined ROWS_KEY (echo FAILED: cannot hash the rows file %ROWS% & exit /b 1)
+set "PIN8=%PIN:~0,8%"
+set "RUN_DIR=%USERPROFILE%\Downloads\voidsworn_test\look_bench_2966r11\runs\r11_pilot_%PIN8%_%ROWS_KEY:~0,8%"
+echo PILOT2966R11 expects its stills in %RUN_DIR%
 
 set "VT=%USERPROFILE%\Downloads\voidsworn_test"
 set "J=%VT%\job2966r11"
@@ -65,11 +74,12 @@ set "JW_STEP=orb and breach pixel counts"
 set "JW_EXPECT=%J%\check\orb_check.txt"
 set "JW_CONTINUE=1"
 rem Artoo on PR 3106: only this run's capture folder, and an orb or a missing still fails the job.
-call "%JW%" run 300 "%JW_PIL%" -B "%~dp0orb_check.py" "%LB_HOME%\runs\%LB_RUN_NAME%" > "%J%\check\orb_check.txt" 2>&1
+if not exist "%RUN_DIR%\DONE.txt" if exist "%RUN_DIR%_%PIN8%\DONE.txt" set "RUN_DIR=%RUN_DIR%_%PIN8%"
+call "%JW%" run 300 "%JW_PIL%" -B "%~dp0orb_check.py" "%RUN_DIR%" > "%J%\check\orb_check.txt" 2>&1
 call "%JW%" end
 set "END_RC=%ERRORLEVEL%"
 type "%J%\check\orb_check.txt"
-echo PILOT2966R11 frames: "%LB_HOME%\runs\%LB_RUN_NAME%"  fx trace: the [fx_trace] lines in that run's bench log
+echo PILOT2966R11 frames: "%RUN_DIR%"  fx trace: the [fx_trace] lines in that run's bench log
 if not "%END_RC%"=="0" (echo PILOT2966R11 FAILED at %PIN%: see orb_check.txt and %J%\check\done.txt & exit /b %END_RC%)
 echo PILOT2966R11 done at %PIN%
 exit /b 0
