@@ -217,6 +217,29 @@ func _rank_and_reset() -> void:
 			if e.size() > 8 and bool(e[8]):
 				still += 1
 		check(still == 1, "a blast keeps or never gets its shadow for its whole life, even when a slot frees (%d)" % still)
+		var grouped := 0
+		for l in fx.get_tree().get_nodes_in_group(DIRECTOR.CUBE_GROUP):
+			grouped += 1
+		check(grouped >= 1 and grouped == fx.shadowed_lights() and DIRECTOR.board_cube_shadows(fx.get_tree(), fx._lpool) == 0,
+			"a casting blast light is in the shared cube-shadow group, and the cap does not count it twice (%d)" % grouped)
+		# Neon blocker 2: a board cube-shadow light (the dead-star Hollow Sun) takes one of the two shared slots
+		fx.now += 3.0
+		fx._update_lights()
+		var sun := OmniLight3D.new()
+		sun.omni_shadow_mode = OmniLight3D.SHADOW_CUBE
+		sun.shadow_enabled = true
+		sun.add_to_group(DIRECTOR.CUBE_GROUP)
+		world.add_child(sun)
+		check(DIRECTOR.board_cube_shadows(fx.get_tree()) == 1, "the board's cube-shadow light is counted")
+		fx.light(Vector3(-10, 0, 0), fx.now, 1.2, 9.0, Color.WHITE, 0, 52.0, true)
+		fx.light(Vector3(10, 0, 0), fx.now, 1.2, 9.0, Color.WHITE, 0, 35.0, true)
+		fx._update_lights()
+		var with_sun := 0
+		for e in fx._lev:
+			if e.size() > 8 and bool(e[8]):
+				with_sun += 1
+		check(with_sun == 1, "with the Hollow Sun casting a cube shadow, one blast shadow at most (%d): two cube omnis in all" % with_sun)
+		sun.queue_free()
 	# battle A fires and a ship dies; the stage reset leaves battle B idle until its own first volley
 	fx.director.note_volley(fx.now, "a1", "a2")
 	fx.director.note_death(fx.now, "a2")

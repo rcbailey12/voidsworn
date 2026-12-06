@@ -42,6 +42,10 @@ const FRAME_GATE_MS := 12.5    # RULEBOOK 3.9: the measured scene gate
 const FRAME_FULL_MS := 16.7
 const SHADOW_ROOM_MS := 10.0
 const SHADOW_MAX := 2          # R555: the one or two biggest blasts
+# Neon blocker 2 (implementation block review Dec 6): one shared cap on cube-shadow omnis in the scene. A board light
+# that casts a cube shadow (the dead-star Hollow Sun, #3062) joins CUBE_GROUP and takes a slot first; blasts get the rest.
+const CUBE_SHADOW_MAX := 2
+const CUBE_GROUP := "vs_cube_shadow"
 const SHADOW_MIN_SCORE := 150.0  # peak times reach: a death core or a nova, never an ordinary hit
 const SHADOW_MIN_REACH := 20.0
 
@@ -289,6 +293,21 @@ func shadow_slots() -> int:
 	if frame_ms <= 0.0 or frame_ms < SHADOW_ROOM_MS:
 		return SHADOW_MAX
 	return 1 if frame_ms < FRAME_GATE_MS else 0
+
+
+# Cube-shadow omnis casting now (members of CUBE_GROUP), leaving out the lights in mine (the effects pool, whose blasts
+# count by their own claims). #3062's render/look.gd cube_shadows_left reads the same group with the same cap.
+static func board_cube_shadows(tree: SceneTree, mine: Array = []) -> int:
+	if tree == null:
+		return 0
+	var n := 0
+	for l in tree.get_nodes_in_group(CUBE_GROUP):
+		if mine.has(l):
+			continue
+		if l is OmniLight3D and (l as OmniLight3D).shadow_enabled and (l as OmniLight3D).is_visible_in_tree() \
+				and (l as OmniLight3D).omni_shadow_mode == OmniLight3D.SHADOW_CUBE:
+			n += 1
+	return n
 
 
 # A blast big enough to cast a shadow: a decaying flash with its own long reach (death cores, novas), never a hit.

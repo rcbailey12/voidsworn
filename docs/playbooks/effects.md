@@ -156,6 +156,8 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
   each frame's new blasts claim slots biggest first and keep them for life; the warm-up light casts one so the shadow
   pass compiles before the fight. VS_FX_DIRECTOR=off turns the director off, VS_FX_BLAST_SHADOWS=off only the shadows
   (scene_gate's shadow_frames and gpu_shadowed_median rows give their cost). A kept stage calls fx.reset_director().
+  Cube-shadow omnis share one cap of 2 (fx_director.CUBE_SHADOW_MAX): any board light that casts a SHADOW_CUBE (the
+  dead-star Hollow Sun) joins group fx_director.CUBE_GROUP ("vs_cube_shadow") and goes first; blasts get what is left.
 
 ## 6. Worked example
 

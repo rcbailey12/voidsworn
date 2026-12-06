@@ -1583,15 +1583,18 @@ func _update_lights() -> void:
 			# each one a pass over the fog froxels); the rest light hulls only.
 			l.light_volumetric_fog_energy = 1.0 if scatters else 0.0
 			l.shadow_enabled = bool(ev[k][5])
+			_cube_group(l)
 			l.visible = true
 		else:
 			l.shadow_enabled = false
+			_cube_group(l)
 			l.visible = false
 
 
 # Issue 3063 (R555, Ryan Dec 6 2026: "the one or two biggest blasts on screen cast shadows, inside the frame gate"): a
 # decaying blast light with its own long reach (a death core, a nova) takes a shadow when it first shows, if it is on
-# screen and the director has a slot free for this frame time; it keeps it for its whole life, so no shadow flickers.
+# screen and the director has a slot free for this frame time and under the shared cube-shadow cap; it keeps it for its
+# whole life, so no shadow flickers.
 func _claim_blast_shadow(e: Array) -> bool:
 	if compat or quality == "low":
 		return false
@@ -1603,7 +1606,9 @@ func _claim_blast_shadow(e: Array) -> bool:
 	for o in _lev:
 		if o.size() > 8 and bool(o[8]) and now - float(o[1]) <= float(o[2]):
 			held += 1
-	if held >= director.shadow_slots():
+	# Neon blocker 2: the shared cube-shadow cap; a board light in fx_director.CUBE_GROUP (the Hollow Sun) goes first
+	var room: int = DIRECTOR.CUBE_SHADOW_MAX - DIRECTOR.board_cube_shadows(get_tree() if is_inside_tree() else null, _lpool)
+	if held >= mini(director.shadow_slots(), room):
 		return false
 	director.shadows_cast += 1
 	return true
@@ -1615,6 +1620,15 @@ func reset_director() -> void:
 	director.reset()
 	if gas_batch != null and gas_batch.ok:
 		gas_batch.clear()
+
+
+# A pool light is in the shared cube-shadow group exactly while it casts, so other cube-shadow users count it.
+func _cube_group(l: OmniLight3D) -> void:
+	if l.shadow_enabled != l.is_in_group(DIRECTOR.CUBE_GROUP):
+		if l.shadow_enabled:
+			l.add_to_group(DIRECTOR.CUBE_GROUP)
+		else:
+			l.remove_from_group(DIRECTOR.CUBE_GROUP)
 
 
 func _blast_score(e: Array) -> float:
