@@ -1,0 +1,278 @@
+extends SceneTree
+# Issue 3157 (R474 redo): the clips for ship idle motion, off against on, one capital per faction (OPUS3157_IDLE.bat).
+# Each clip is one ship parked on the battle board (render/board.gd's own hex grid) under the battle's world (world/world.gd:
+# the Hollow Sun sky, planet and lights, the battle grade), with the effects system on (fx.gd: engines at idle, jets, the
+# running lights). The flag VS_IDLE_MOTION is set before the ship is made (ShipView and fx_ship read it once per ship), so
+# "off" is the game today and "on" is this issue's motion. Stepped at 60 Hz on a fixed clock, drawn at 30 fps, 1920x1080,
+# with a stamped label (tag, faction, hull, off or on, camera, time). The same idle seed and RNG seed for off and on.
+# A settle of PRE_S runs first and is not recorded, so the motion has faded in (ShipView fades it in over 3 s at rest).
+# Every clip prints one IDLE3157 line: how far the drawn hull moved and turned from its start (max), how many station-
+# keeping jets fired, and a digest of the hull's motion, so the summary can prove on differs from off.
+# --numbers skips the drawing and the world (a headless proof of the same motion; jets are counted, not drawn).
+#   godot --path godot --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080
+#     --script res://bench/idle_clip_3157.gd -- --out <dir> --tag "HEAD 1234abcd" [--facs a,b] [--cams 170,26]
+#     [--seconds 10] [--modes off,on] [--numbers]
+const BATTLE := preload("res://scenes/battle/battle.gd")
+const BOARD := preload("res://render/board.gd")
+const SV := preload("res://render/ship_view.gd")
+const CAMRIG := preload("res://render/camera_rig.gd")
+const LOOK := preload("res://render/look.gd")
+const FX := preload("res://fx/fx.gd")
+const PICTURE := preload("res://tools/picture_provenance.gd")
+# one capital per faction, the rules' own templates and sizes (rules/data/tables.json HULLS), the installed hulls
+const SHIPS := {
+	"hegemony": {"cls": "Battleship", "tpl": "h_dominion", "size": 0.98, "code": "H10_23", "show": "Meridian Directorate"},
+	"voidsworn": {"cls": "Battleship", "tpl": "cathedral", "size": 0.95, "code": "V17_37", "show": "Sunward Crusade"},
+	"corsair": {"cls": "Carrier", "tpl": "c_hulk", "size": 0.86, "code": "C16s_23", "show": "Ashfall Hullbreakers"},
+	"ithar": {"cls": "Carrier", "tpl": "i_carrier", "size": 0.84, "code": "I16_11", "show": "Glasswrights"},
+	"deathless": {"cls": "Tomb-ark", "tpl": "d_boss", "size": 1.3, "code": "D22_23", "show": "Eclipse"},
+	"chorus": {"cls": "Carrier", "tpl": "b_brood", "size": 0.9, "code": "B22_11", "show": "Chorus"},
+}
+const DEFAULT_FACS := "hegemony,voidsworn,corsair,ithar,deathless,chorus"
+const W := 1920
+const H := 1080
+const STEP := 1.0 / 60.0
+const PRE_S := 4.0
+const BOB_SEED := 3.0
+const RINGS := 4
+
+class Rules extends RefCounted:
+	var v := {}
+	var w := {}
+	func view() -> Dictionary:
+		return v
+	func world_info() -> Dictionary:
+		return w
+
+var args := {}
+var battle
+var board
+var vp: SubViewport
+var world: Node3D
+var env: Environment
+var key: DirectionalLight3D
+var cam
+var fx
+var wld = null
+var label: Label
+var drawn := true
+
+
+func _init() -> void:
+	var a := OS.get_cmdline_user_args()
+	var i := 0
+	while i < a.size():
+		var k := a[i].trim_prefix("--")
+		if i + 1 < a.size() and not a[i + 1].begins_with("--"):
+			args[k] = a[i + 1]
+			i += 2
+		else:
+			args[k] = true
+			i += 1
+	drawn = not args.has("numbers") and DisplayServer.get_name() != "headless"
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var out := str(args.get("out", "user://idle_clip_3157"))
+	DirAccess.make_dir_recursive_absolute(out)
+	var facs := str(args.get("facs", DEFAULT_FACS)).split(",")
+	var cams := str(args.get("cams", "170,26")).split(",")
+	var modes := str(args.get("modes", "off,on")).split(",")
+	var seconds := float(args.get("seconds", "10"))
+	battle = BATTLE.new()
+	if drawn:
+		await _setup_view()
+	else:
+		board = BOARD.new()
+	var code := 0
+	for fac in facs:
+		if not SHIPS.has(fac):
+			printerr("IDLE3157 FAIL unknown faction " + fac)
+			code = 1
+			continue
+		var digests := {}
+		for mode in modes:
+			for c in (cams if drawn else PackedStringArray(["0"])):
+				var r: Dictionary = await _park(fac, mode == "on", float(c), seconds, out)
+				print("IDLE3157 fac=%s code=%s mode=%s cam=%s L=%.2f move=%.3f move_share=%.4f turn_deg=%.2f jets=%d digest=%s frames=%d errors=%d" % [
+					fac, r.code, mode, c, r.L, r.move, r.move / maxf(r.L, 0.01), r.turn, r.jets, r.digest, r.frames, r.frame_errors])
+				if int(r.frame_errors) > 0:
+					code = 1
+				digests[mode] = r.digest
+		if digests.has("off") and digests.has("on") and digests["off"] == digests["on"]:
+			printerr("IDLE3157 FAIL %s: on moved exactly like off (%s)" % [fac, digests["on"]])
+			code = 1
+	OS.set_environment("VS_IDLE_MOTION", "")
+	print("IDLE3157_DONE")
+	if not drawn:
+		board.free()
+	battle.free()
+	quit(code)
+
+
+func _setup_view() -> void:
+	vp = SubViewport.new()
+	vp.size = Vector2i(W, H)
+	vp.msaa_3d = Viewport.MSAA_4X
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(vp)
+	world = Node3D.new()
+	vp.add_child(world)
+	env = Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.01, 0.012, 0.02)
+	var we := WorldEnvironment.new()
+	we.environment = env
+	world.add_child(we)
+	key = DirectionalLight3D.new()
+	world.add_child(key)
+	var fill := DirectionalLight3D.new()
+	world.add_child(fill)
+	LOOK.apply(env, key, fill, {"quality": str(args.get("quality", "max"))})
+	key.directional_shadow_max_distance = 600.0
+	cam = CAMRIG.new()
+	world.add_child(cam)
+	cam.input_enabled = false
+	cam.keyboard_enabled = false
+	cam.current = true
+	var hexes := []
+	for q in range(-RINGS, RINGS + 1):
+		for r in range(-RINGS, RINGS + 1):
+			if absi(q + r) <= RINGS:
+				hexes.append({"q": q, "r": r})
+	var rules := Rules.new()
+	rules.v = {"hexes": hexes, "terrain": {}, "units": [], "map": {}}
+	rules.w = {"seed": 7, "biome": {"rock": "stone", "planet": 4}}
+	board = BOARD.new()
+	board.name = "board"
+	board.props_world = true
+	board.grid_button_enabled = false
+	world.add_child(board)
+	board.build(rules)
+	if ResourceLoader.exists("res://world/world.gd") and not args.has("no-world"):
+		wld = load("res://world/world.gd").new()
+		wld.name = "World"
+		world.add_child(wld)
+		wld.build({"map": {}, "terrain": {}, "units": [{"q": -3, "r": -2}, {"q": 3, "r": 2}], "round": 1},
+			{"biome": {"rock": "stone", "planet": 4}, "fac": "corsair", "hex_world": board.hex_world, "camera": cam,
+			"environment": env, "quality": str(args.get("quality", "max")), "seed": 7, "key_light": key, "sky_stage": 1})
+		var t0 := Time.get_ticks_msec()
+		await process_frame
+		while int(wld.pending_bakes) > 0 and Time.get_ticks_msec() - t0 < 120000:
+			await process_frame
+		if int(wld.pending_bakes) > 0:
+			printerr("IDLE3157 warning: the world bake is still pending after 120 s")
+		LOOK.battle_grade(env, "deadstar" if bool(wld.setting["deadstar"]) else str(wld.setting["region"]))
+	for k in 30:
+		await process_frame
+	var layer := CanvasLayer.new()
+	vp.add_child(layer)
+	label = Label.new()
+	label.position = Vector2(28, 20)
+	label.add_theme_font_size_override("font_size", 34)
+	label.add_theme_color_override("font_color", Color(1, 1, 1))
+	label.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	label.add_theme_constant_override("outline_size", 8)
+	layer.add_child(label)
+
+
+func _park(fac: String, on: bool, r_cam: float, seconds: float, out: String) -> Dictionary:
+	# the flag is read when the ship is made (ShipView.idle_sway) and when fx adds it (fx_ship.idle_on)
+	OS.set_environment("VS_IDLE_MOTION", "1" if on else "0")
+	var ship: Dictionary = SHIPS[fac]
+	var u := {"id": "i3157", "fac": fac, "cls": ship.cls, "tpl": ship.tpl, "code": ship.code, "facing": 0,
+		"size": ship.size, "q": 0, "r": 0, "side": "player", "hp": 100, "maxHp": 100, "squadron": false}
+	seed(3157)
+	var sv = SV.new()
+	var holder: Node3D = world if drawn else Node3D.new()
+	if not drawn:
+		root.add_child(holder)
+	holder.add_child(sv)
+	sv.setup(u, board.hex_world(0, 0), true)
+	sv.set_process(false)
+	sv.bob_seed = BOB_SEED
+	sv.snap_to(board.hex_world(0, 0), SV.yaw_of(1))
+	battle.views = {u.id: sv}
+	battle.VU = {u.id: u}
+	battle._set_rest_band(u, sv)
+	if drawn:
+		fx = FX.new()
+		world.add_child(fx)
+		fx.manual = true
+		fx.setup({"camera": cam, "quality": str(args.get("quality", "max")), "reduce_flashing": false, "shake": 0.0, "unit": 1.0, "seed": 20261206})
+		sv.fx_engines = true
+		sv.set_fallback_drive(0.0)
+		var info := {"faction": u.fac, "cls": u.cls, "size": u.size, "squadron": false, "flagship": false, "code": sv.code}
+		if not sv.a4:
+			info["meshes"] = sv.meshes
+		fx.add_ship(u.id, sv, info)
+		fx.set_engine(u.id, BATTLE.ENGINE_IDLE)
+	var dir := "%s/%s_%s_c%d" % [out, fac, "on" if on else "off", int(r_cam)]
+	if drawn:
+		DirAccess.make_dir_recursive_absolute(dir)
+		cam.a = -PI / 2.0
+		cam.b = 0.98
+		cam.fov = 45.0
+		cam.r = r_cam
+		cam.t = sv.position
+		cam.t.y = 0.0
+		cam.snap()
+	var pre := int(round(PRE_S / STEP))
+	var total := pre + int(round(seconds / STEP))
+	var trace := PackedFloat32Array()
+	var frames := 0
+	var frame_errors := 0
+	var t := 0.0
+	var move := 0.0
+	var turn := 0.0
+	var jets0 := 0
+	var start_xf := Transform3D.IDENTITY
+	var tag := str(args.get("tag", "?"))
+	for n in total:
+		sv._process(STEP)
+		t += STEP
+		if drawn:
+			fx.step(STEP)
+			if wld != null and wld.has_method("step"):
+				wld.step(STEP)
+		var xf: Transform3D = sv.hull.global_transform if sv.hull is Node3D else sv.global_transform
+		if n == pre:
+			start_xf = xf
+			jets0 = int(sv.jet_count)
+		if n >= pre:
+			move = maxf(move, xf.origin.distance_to(start_xf.origin))
+			turn = maxf(turn, rad_to_deg((start_xf.basis.orthonormalized().inverse() * xf.basis.orthonormalized()).get_rotation_quaternion().get_angle()))
+			trace.append(snappedf(xf.origin.x, 0.001))
+			trace.append(snappedf(xf.origin.y, 0.001))
+			trace.append(snappedf(xf.origin.z, 0.001))
+			trace.append(snappedf(xf.basis.x.y, 0.0001))
+			trace.append(snappedf(xf.basis.z.y, 0.0001))
+		if drawn and n >= pre:
+			label.text = "%s   %s   %s   idle motion %s   cam %d   t = %.2f s" % [tag, ship.show, ship.code, "ON" if on else "OFF", int(r_cam), t - PRE_S]
+			await RenderingServer.frame_post_draw
+			if (n - pre) % 2 == 1:
+				var img := vp.get_texture().get_image()
+				var err := ERR_CANT_ACQUIRE_RESOURCE
+				if img != null and not img.is_empty():
+					img.convert(Image.FORMAT_RGB8)
+					err = PICTURE.save_png(img, "%s/f_%04d.png" % [dir, frames], PICTURE.capture_stage())
+				if err != OK:
+					frame_errors += 1
+					printerr("IDLE3157 FAIL %s %s c%d: frame %d not saved (error %d)" % [fac, "on" if on else "off", int(r_cam), frames, err])
+				frames += 1
+		elif drawn:
+			await process_frame
+	var res := {"code": ship.code, "L": float(sv.L), "move": move, "turn": turn, "jets": int(sv.jet_count) - jets0,
+		"digest": trace.to_byte_array().hex_encode().md5_text().substr(0, 12), "frames": frames, "frame_errors": frame_errors}
+	if drawn:
+		fx.remove_ship(u.id)
+		world.remove_child(fx)
+		fx.queue_free()
+		await RenderingServer.frame_post_draw
+	battle.views.clear()
+	battle.VU.clear()
+	sv.queue_free()
+	if not drawn:
+		holder.queue_free()
+	return res
