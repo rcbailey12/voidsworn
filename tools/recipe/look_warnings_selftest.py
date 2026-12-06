@@ -21,6 +21,8 @@
 #     density_over     a part type twice the hull's density                               not flagged
 #     density_under    a part type at half the hull's density                             flagged (the lower side stays)
 #     room_wall        interior_trim.wall_warning at 0.2 and fit_strength area_fit False  a warning line; the strength as written
+#     room_light       fit_strength fitting a trim down (issue 3095)                     prints its before and after strength
+#     full_crops       build_sheets/full_crops.py beside a 1280 x 720 sheet (issue 3095)  one trimmed full-size crop, tiny views skipped
 # usage: python look_warnings_selftest.py      (exit 0 when every case behaves)
 import contextlib, copy, gzip, importlib.util, io, json, os, shutil, struct, sys, tempfile, types
 
@@ -202,9 +204,35 @@ ok(bool(ww) and ww.startswith('WARNING') and IT.wall_warning('corsair', 'bone', 
    f'room_wall: a 0.2 room wall is a warning line, bone is exempt: {ww}')
 ok(IT.fit_strength(1.0, .33, .25, area_fit=False) == 1.0 and abs(IT.fit_strength(1.0, .33, .25) - .25 * .98 / .33) < 1e-9,
    'room_light: a trim that sets area_fit False keeps its strength; the default fit is unchanged')
+_buf = io.StringIO()
+with contextlib.redirect_stdout(_buf):
+    IT.fit_strength(1.0, .33, .25, role='glow (crys)')
+ok('strength fitted from 1.000 to' in _buf.getvalue() and 'area_fit False' in _buf.getvalue(),
+   f'room_light: a fitted-down trim prints its before and after strength (issue 3095): {_buf.getvalue().strip()}')
 src = open(os.path.join(SHARED, 'interior_trim.py')).read()
 body = src[src.index('def role_material'):]
 ok('wall ceiling' not in body and 'is over the' not in body.split('def ', 2)[1], 'room_wall: role_material no longer raises on the wall value')
+
+# issue 3095 (R556): a sheet tool writes a full-size close crop beside each 720 px sheet, cropped to what is on it
+sys.path.insert(0, os.path.join(REPO, 'tools', 'blender', 'build_sheets'))
+import full_crops as FC
+
+
+class _Pics:
+    def __init__(self): self.sources, self.saved = ['src'], {}
+
+    def save(self, im, path, sources=(), **_):
+        if not sources: raise ValueError('no sources')
+        self.saved[path] = im.size; self.sources = []
+
+
+_pics = _Pics(); _big = Image.new('RGB', (2400, 1600), (14, 15, 18)); _big.paste((200, 90, 40), (600, 500, 1800, 1100))
+_tiny = Image.new('RGB', (200, 120), (14, 15, 18))
+with contextlib.redirect_stdout(io.StringIO()):
+    _out = FC.save_with_crops(_pics, Image.new('RGB', (1280, 720)), '/x/A16_sheet.jpg', [('Side view', _big), ('tiny', _tiny)], quality=90)
+ok(_out == ['/x/A16_sheet_full_side_view.jpg'] and _pics.saved.get('/x/A16_sheet.jpg') == (1280, 720)
+   and _pics.saved.get(_out[0]) == (1232, 632),
+   f'full_crops: the sheet saved, one full-size crop beside it trimmed to the ship, a tiny view skipped: {_pics.saved}')
 
 print(('FAIL' if bad else 'PASS') + f' look warnings selftest (issue 3069): {bad} wrong')
 sys.exit(1 if bad else 0)
