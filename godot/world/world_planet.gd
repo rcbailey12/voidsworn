@@ -682,6 +682,7 @@ void fragment() {
 		float t = clamp(belts * 0.75 + (stream - 0.5) * 0.55 * g + (fest - 0.5) * 0.25 * g + 0.1, 0.0, 1.0);
 		alb = t < 0.5 ? mix(cb, ca, t * 2.0) : mix(ca, cc, (t - 0.5) * 2.0);
 		alb *= 0.9 + 0.2 * fb(q * 5.0 + 3.0, 3);
+		float storm_relief = 0.0;
 		for (int i = 0; i < 5; i++) {
 			vec3 sc = normalize(vec3(hh(vec3(float(i), seed, 1.0)) - 0.5, (hh(vec3(float(i), seed, 2.0)) - 0.5) * 1.1, hh(vec3(float(i), seed, 3.0)) - 0.5));
 			float sr = i == 0 ? 0.13 : 0.025 + 0.03 * hh(vec3(float(i), seed, 4.0));
@@ -689,16 +690,43 @@ void fragment() {
 			vec3 e2 = cross(sc, e1);
 			vec2 sq = vec2(dot(d, e1) / 2.0, dot(d, e2)) / sr;
 			float sd = length(sq);
-			if (dot(d, sc) > 0.0 && sd < 1.8) {
+			if (i == 0 && dot(d, sc) > 0.0 && sd < 2.6) {
+				// Issue 3136 (Ryan, Dec 6: "a weird red blob on the planet ... doesnt show up well"): the great storm was
+				// one flat rust oval. Now it is a vortex: spiral cloud lanes wound round a darker eye, a pale collar of
+				// fast cloud where the belts are torn round it, a turbulent wake trailing down the band, and a raised
+				// swirl in the relief so the planet's own light shades it. Its colour comes from the belts, warmed.
+				float wob = fb(vec3(sq * 0.9, seed + 3.0), 3) - 0.5;
+				float sdw = sd * (1.0 + wob * 0.35);
+				float ang = atan(sq.y, sq.x);
+				float sw = ang + sdw * 1.4;
+				float lanes = 0.5 + 0.5 * sin(sdw * 11.0 - ang + fb(vec3(cos(sw) * sdw, sin(sw) * sdw, seed) * 2.6, 4) * 5.0);
+				float curl = fb(vec3(cos(sw) * sdw, sin(sw) * sdw, 7.0) * 4.0, 5);
+				float inside = 1.0 - smoothstep(0.7, 1.08, sdw);
+				float eye = 1.0 - smoothstep(0.0, 0.42, sdw);
+				vec3 warm = kind == 0 ? mix(mix(cb, ca, 0.35), vec3(0.62, 0.34, 0.22), 0.55) : mix(cb, ca, 0.3) * 0.85;
+				vec3 deep = warm * vec3(0.62, 0.55, 0.52);
+				vec3 hi = mix(warm, cc, 0.45);
+				vec3 scol = mix(deep, hi, lanes * 0.7 + (curl - 0.5) * 0.6);
+				scol = mix(scol, deep * 0.85, eye * 0.6);
+				alb = mix(alb, clamp(scol, vec3(0.0), vec3(0.88)), inside * (kind == 0 ? 0.92 : 0.6));
+				// the pale collar: torn belt cloud whipped round the rim
+				float collar = exp(-pow((sdw - 1.12) / 0.16, 2.0)) * (0.55 + 0.45 * curl);
+				alb = mix(alb, mix(cc, vec3(0.9, 0.88, 0.84), 0.4), collar * 0.55);
+				// the wake: eddies trailing downstream along the band, fading with distance
+				float down = smoothstep(0.6, 1.4, sq.x) * (1.0 - smoothstep(1.4, 2.6, sq.x)) * (1.0 - smoothstep(0.3, 0.9, abs(sq.y)));
+				float eddy = fb(vec3(sq.x * 3.0, sq.y * 7.0, seed + 5.0) + curl, 4);
+				alb = mix(alb, mix(cb, cc, eddy), down * 0.45);
+				storm_relief = inside * ((lanes - 0.5) * 0.18 + (curl - 0.5) * 0.12 + 0.06 * (1.0 - eye)) + collar * 0.05 + down * (eddy - 0.5) * 0.1;
+			} else if (i > 0 && dot(d, sc) > 0.0 && sd < 1.8) {
 				float sw = atan(sq.y, sq.x) + sd * 2.5;
 				float curl = fb(vec3(cos(sw) * sd, sin(sw) * sd, float(i)) * 3.0, 4);
-				vec3 scol = i == 0 ? mix(cb * 1.3, vec3(0.78, 0.38, 0.22), 0.6) : mix(cc, vec3(0.86, 0.88, 0.90), 0.5);
+				vec3 scol = mix(cc, vec3(0.86, 0.88, 0.90), 0.5);
 				float inside = (1.0 - smoothstep(0.75, 1.15, sd));
 				alb = mix(alb, min(scol * (0.8 + 0.2 * curl), vec3(0.90)), inside * (kind == 0 ? 0.9 : 0.55));
 				alb = mix(alb, mix(cb, ca, 0.35), (1.0 - smoothstep(1.1, 1.6, sd)) * (1.0 - inside) * 0.35 * curl);
 			}
 		}
-		relief = 0.5 + (stream - 0.5) * 0.4;
+		relief = 0.5 + (stream - 0.5) * 0.4 + storm_relief;
 	} else if (kind == 2) {
 		// terran (issue 1765): continents from warped noise with ridged mountain chains, shelf seas that step from a lit
 		// teal coast to a deep blue (never black) ocean, ice caps, deserts by latitude, and cloud bands wound into
