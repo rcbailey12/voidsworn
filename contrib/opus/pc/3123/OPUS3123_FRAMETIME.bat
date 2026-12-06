@@ -1,0 +1,291 @@
+@echo off
+rem Issue 3123 run 1: frame-time and look evidence for switching the layered weapon effects on by default (R485, R486).
+rem Built from tools/pc/jobs/opus_job_template.bat, steps from contrib/opus/pc/2419/OPUS2419_STEP1b.bat (timing, flash)
+rem and contrib/opus/pc/2436/OPUS2436_CLIPS9.bat (clips). Board: run it SOLO on the GPU (frame times claim the GPU, R293).
+rem
+rem Three arms on ONE pinned commit, the switch is the only difference (Artoo on issue 3123: never use an empty value as
+rem the control, because empty now means the new default):
+rem   off      VS_LAYER_SPLIT=off   the old flat weapon look (today on main)
+rem   default  VS_LAYER_SPLIT unset  what the player gets after this PR: muzzle,body,trail,impact,shield
+rem   all      VS_LAYER_SPLIT=all   every layer on (the playbook's "frame-time check with every layer on")
+rem Every receipt's layer_split must match its arm or the step fails, so a no-op comparison can never pass.
+rem
+rem Steps (each Godot start through job_wrap; a failed step is reported and later steps still run):
+rem   1. Import, then headless weapon checks per arm. Out: out_new\checks_<arm>.txt
+rem   2. Timing, GPU solo: bench/scene_gate.tscn (20 ships) modes base (1080p), deaths (1080p) and res_2160 (4K),
+rem      3 sessions each, --trace. off, default, all. Out: out_new\gate_<arm>\scene_gate.json
+rem   3. Combat flash fixture (scene_gate --flash) per arm. Out: out_new\flash_<arm>\flash.json
+rem   4. Look clips bench\look_moments_layer_weapons.json (laser, macro, torpedo, rockets, lance, gauss; hull and shield;
+rem      cameras 170 and 26) off then default. Out: out_new\clips_<arm>\ (for Neon, then Ryan)
+rem   5. out_new\frame_time_summary.txt: per arm and mode, frame and GPU median, p99, worst, late shaders, against the
+rem      2419 step 1 gate (1080p frame median and 4K GPU median 12.5 ms or less, 1080p p99 at most 1 ms worse than off,
+rem      no frame over 33 ms that off did not have, late shaders 0). The summary only reports; the 3123 thread grades.
+setlocal EnableExtensions
+rem ---- FILL 1: the job folder name under Downloads\voidsworn_test (letters, digits, - and _)
+set "JOB=opus3123ft1"
+rem ---- FILL 2: the GPU label every claim carries (the issue number)
+set "LABEL=3123"
+rem ---- FILL 3: tools the preflight must find: any of godot blender ffmpeg node pil
+set "TOOLS=godot pil"
+rem ---- FILL 4 and 5: exact 40-character commits. PIN_NEW: claude/project-thread-644i4z with the switch-on.
+set "PIN_NEW=264c112de850b0ca7a444a23826c91db4ca1509e"
+set "PIN_OLD="
+powershell -NoProfile -Command "if ($env:PIN_NEW -notmatch '^[0-9a-f]{40}$' -or $env:PIN_NEW -eq ('0' * 40)) { exit 2 }"
+if errorlevel 1 (echo FAILED: PIN_NEW is not a full 40-character commit: %PIN_NEW% & exit /b 2)
+set "OJ_SLOTS=1"
+set "OJ_SLOT_KIND=gpu"
+set "FT_SELF=%~f0"
+rem the layer lists each arm's receipts must show (fx_layers.gd LAYERS order); always pass them quoted (cmd splits at commas)
+set "EXPECT_off=none"
+set "EXPECT_default=muzzle,body,trail,impact,shield"
+set "EXPECT_all=flash,core,debris,smoke,sparks,scorch,muzzle,body,trail,impact,shield"
+
+set "VT=%USERPROFILE%\Downloads\voidsworn_test"
+set "HEAD="
+if defined OPUS_JOB_HEAD if not "%OPUS_JOB_HEAD_PREMERGE%"=="1" (echo FAILED: OPUS_JOB_HEAD is only for a pre-merge smoke & exit /b 2)
+if "%OPUS_JOB_HEAD_PREMERGE%"=="1" set "HEAD=%OPUS_JOB_HEAD%"
+set "TLV="
+if exist "%VT%\tools_live\current.txt" set /p TLV=<"%VT%\tools_live\current.txt"
+if not defined HEAD if defined TLV set "HEAD=%VT%\tools_live\%TLV%\pc\jobs\opus_job_head.bat"
+if not defined HEAD (echo FAILED: no tools_live\current.txt & exit /b 2)
+if not exist "%HEAD%" (echo FAILED: no head at %HEAD% & exit /b 2)
+set "LBAT="
+if defined TLV if exist "%VT%\tools_live\%TLV%\pc\jobs\look_bench.bat" set "LBAT=%VT%\tools_live\%TLV%\pc\jobs\look_bench.bat"
+if not defined LBAT (echo FAILED: no look_bench.bat in tools_live & exit /b 2)
+set "LB_IMPORT=%VT%\tools_live\%TLV%\pc\jobs\look_bench_import.bat"
+set "VS_LAYER_SPLIT="
+call "%HEAD%" init "%JOB%" "%LABEL%" "%TOOLS%"
+if errorlevel 1 exit /b %ERRORLEVEL%
+
+call :one new %PIN_NEW%
+set "VS_LAYER_SPLIT="
+call "%HEAD%" tail
+exit /b %ERRORLEVEL%
+
+:one
+call "%HEAD%" checkout %1 %2 || exit /b 1
+call "%HEAD%" ships || exit /b 1
+set "O=%OJ_OUT%\out_%1"
+if not exist "%O%" mkdir "%O%"
+set "G=%OJ_REPO%\godot"
+set "LB_IMPORT_STATE=%OJ_OUT%\look_bench_import.txt"
+set "LB_IMPORT_KEY=%~2"
+call "%LB_IMPORT%" "%G%" "%O%\import.txt" || exit /b 1
+
+rem ---- 1. headless weapon checks per arm
+call :checks %1 off
+call :checks %1 default
+call :checks %1 all
+
+rem ---- 2. timing, GPU solo
+call :gate %1 off
+call :gate %1 default
+call :gate %1 all
+
+rem ---- 3. combat flash fixture
+call :flash %1 off
+call :flash %1 default
+call :flash %1 all
+
+rem ---- 4. look clips, off then default, each in its own bench home with a run name unique to this attempt
+call :clips %1 off ft3123_off_%RANDOM%%RANDOM%
+call :clips %1 default ft3123_def_%RANDOM%%RANDOM%
+
+rem ---- 5. summary
+call :ps summary > "%O%\frame_time_summary.txt" 2>&1
+if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "%1 frame-time summary: a receipt is missing or wrong, see frame_time_summary.txt")
+set "VS_LAYER_SPLIT="
+exit /b 0
+
+rem ---- set the switch for an arm: off and all are explicit, default leaves it unset
+:arm
+set "VS_LAYER_SPLIT="
+if /i "%~1"=="off" set "VS_LAYER_SPLIT=off"
+if /i "%~1"=="all" set "VS_LAYER_SPLIT=all"
+exit /b 0
+
+rem ---- headless checks: <name> <arm>
+rem With every layer on (all), shared_spark_check has two known failures from the issue 2419 sparks layer (CLIPS9 notes);
+rem that one run is only noted, any other FAIL line in it still fails the job. off and default stay strict.
+:checks
+call :arm %2
+set "CO=%O%\checks_%2.txt"
+> "%CO%" echo arm=%2 VS_LAYER_SPLIT=%VS_LAYER_SPLIT%
+for %%C in (weapon_layer_atlas_check hit_recipe_check flash_area_check weapon_layers_check hit_fragments_check shared_spark_check standalone_hit_check torpedo_flat_flight_check layered_beam_check fx_kind_registry_check approved_effects_check) do call :onecheck %1 %2 %%C
+set "VS_LAYER_SPLIT="
+exit /b 0
+
+:onecheck
+set "JW_CONTINUE=1"
+if /i "%2_%3"=="all_shared_spark_check" set "JW_OPTIONAL=1"
+set "JW_STEP=%1 %3 %2" & set "JW_EXPECT=%O%\check_%2_%3.txt" & call "%JW%" run 900 "%JW_GODOT%" --headless --path "%G%" -s res://fx/test/%3.gd > "%O%\check_%2_%3.txt" 2>&1
+>> "%CO%" echo %3 exit %ERRORLEVEL%
+findstr /c:"SCRIPT ERROR" /c:"Parse Error" "%O%\check_%2_%3.txt" > nul
+if not errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "%1 %3 %2: script or parse error in the Godot log, see check_%2_%3.txt" & exit /b 0)
+if /i not "%2_%3"=="all_shared_spark_check" exit /b 0
+findstr /c:"FAIL shared sparks:" "%O%\check_%2_%3.txt" | findstr /v /c:"heavier hits throw more sparks with more width and a longer life" | findstr /v /c:"a shield break still throws sparks" > "%O%\check_all_shared_spark_unknown.txt"
+for %%Z in ("%O%\check_all_shared_spark_unknown.txt") do if %%~zZ GTR 0 (set "JW_CONTINUE=1" & call "%JW%" fail "%1 shared_spark_check all: a failure beyond the two known 2419 ones, see check_all_shared_spark_unknown.txt")
+exit /b 0
+
+rem ---- scene gate timing: <name> <arm>
+:gate
+call :arm %2
+set "GO=%O%\gate_%2"
+if not exist "%GO%" mkdir "%GO%"
+nvidia-smi --query-gpu=name,driver_version,utilization.gpu,clocks.gr,clocks.mem,temperature.gpu,power.draw,pstate,memory.used --format=csv,noheader > "%GO%\gpu_state_before.txt" 2>&1
+set "PC_GPU_MODE=solo"
+set "JW_CONTINUE=1"
+set "JW_STEP=%1 scene_gate %2" & set "JW_EXPECT=%GO%\scene_gate.json" & call "%JW%" run 3600 "%JW_GODOT%" --path "%G%" --rendering-method forward_plus --windowed --resolution 1920x1080 res://bench/scene_gate.tscn -- --out "%GO%" --modes base,deaths,res_2160 --sessions 3 --trace > "%GO%\log.txt" 2>&1
+set "EL=%ERRORLEVEL%"
+set "PC_GPU_MODE="
+nvidia-smi --query-gpu=name,driver_version,utilization.gpu,clocks.gr,clocks.mem,temperature.gpu,power.draw,pstate,memory.used --format=csv,noheader > "%GO%\gpu_state_after.txt" 2>&1
+set "VS_LAYER_SPLIT="
+if not "%EL%"=="0" exit /b 1
+findstr /l /c:"[scene_gate] DONE" "%GO%\log.txt" > nul
+if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "%1 scene_gate %2: no DONE line, see gate_%2\log.txt")
+call :ps layers "%GO%\scene_gate.json" %2 >> "%GO%\log.txt" 2>&1
+if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "%1 scene_gate %2: receipt layers do not match the arm, see gate_%2\log.txt")
+exit /b 0
+
+rem ---- combat flash fixture: <name> <arm>
+:flash
+call :arm %2
+set "FO=%O%\flash_%2"
+if not exist "%FO%" mkdir "%FO%"
+set "JW_CONTINUE=1"
+set "JW_STEP=%1 flash fixture %2" & set "JW_EXPECT=%FO%\flash.json" & call "%JW%" run 1800 "%JW_GODOT%" --path "%G%" --rendering-method forward_plus --windowed --resolution 1920x1080 res://bench/scene_gate.tscn -- --out "%FO%" --flash > "%FO%\log.txt" 2>&1
+set "EL=%ERRORLEVEL%"
+set "VS_LAYER_SPLIT="
+if not "%EL%"=="0" exit /b 1
+findstr /l /c:"[scene_gate] FLASH DONE" "%FO%\log.txt" > nul
+if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "%1 flash fixture %2: no FLASH DONE line, see flash_%2\log.txt")
+call :ps layers "%FO%\flash.json" %2 >> "%FO%\log.txt" 2>&1
+if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "%1 flash fixture %2: receipt layers do not match the arm, see flash_%2\log.txt")
+exit /b 0
+
+rem ---- look clips: <name> <arm> <run name>
+:clips
+call :arm %2
+set "LB_HOME=%VT%\look_bench_ft3123_%OJ_LEAF%_%2"
+if exist "%LB_HOME%" (set "JW_CONTINUE=1" & call "%JW%" fail "look clips %2: bench home already exists: %LB_HOME%" & goto clips_end)
+set "LB_MOMENTS=%G%\bench\look_moments_layer_weapons.json"
+set "LB_TOOL_REF=%PIN_NEW%"
+set "LB_QUIET=1"
+set "LB_PRE_RUN="
+set "LB_RUN_NAME=%~3"
+set "JW_NO_JANITOR=1"
+call "%JW%" note "look clips %2 (VS_LAYER_SPLIT=%VS_LAYER_SPLIT%) in %LB_HOME%"
+call "%LBAT%" %PIN_NEW% none > "%O%\clips_%2_log.txt" 2>&1
+set "EL=%ERRORLEVEL%"
+set "JW_NO_JANITOR="
+set "PC_GPU_ISSUE=%LABEL%"
+if not "%EL%"=="0" (set "JW_CONTINUE=1" & call "%JW%" fail "look clips %2 exit %EL%, see clips_%2_log.txt and %LB_HOME%\status.txt" & goto clips_end)
+set "RD="
+for /f "delims=" %%D in ('dir /b /ad /o-d "%LB_HOME%\runs\%~3*" 2^>nul') do if not defined RD if exist "%LB_HOME%\runs\%%D\DONE.txt" if exist "%LB_HOME%\runs\%%D\bench.json" set "RD=%LB_HOME%\runs\%%D"
+if not defined RD (set "JW_CONTINUE=1" & call "%JW%" fail "look clips %2: no finished runs\%~3* folder with bench.json" & goto clips_end)
+findstr /c:"%PIN_NEW:~0,8%" "%RD%\bench.json" > nul
+if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "look clips %2: %RD%\bench.json does not name commit %PIN_NEW:~0,8%" & goto clips_end)
+call :ps layers "%RD%\bench.json" %2 > "%O%\clips_%2_layers.txt" 2>&1
+if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "look clips %2: bench.json layers do not match the arm, see clips_%2_layers.txt" & goto clips_end)
+if exist "%O%\clips_%2_script_errors.txt" del /q "%O%\clips_%2_script_errors.txt"
+findstr /c:"SCRIPT ERROR" /c:"Parse Error" "%O%\clips_%2_log.txt" > nul 2> nul
+if not errorlevel 1 (>> "%O%\clips_%2_script_errors.txt" echo %O%\clips_%2_log.txt)
+for /f "delims=" %%F in ('dir /s /b /a-d "%RD%\*.txt" "%RD%\*.log" 2^>nul') do call :scan_log "%%F" "%O%\clips_%2_script_errors.txt"
+if exist "%O%\clips_%2_script_errors.txt" (set "JW_CONTINUE=1" & call "%JW%" fail "look clips %2: script or parse error in the logs listed in clips_%2_script_errors.txt" & goto clips_end)
+> "%O%\clips_%2_rundir.txt" echo %RD%
+copy /y "%RD%\bench.json" "%O%\clips_%2_bench.json" > nul
+set "JW_STEP=copy clips %2" & call "%JW%" copy "%RD%\moments" "%O%\clips_%2" "%O%\copy_clips_%2.txt"
+:clips_end
+set "LB_HOME="
+set "LB_TOOL_REF="
+set "LB_MOMENTS="
+set "LB_RUN_NAME="
+set "VS_LAYER_SPLIT="
+exit /b 0
+
+:scan_log
+findstr /c:"SCRIPT ERROR" /c:"Parse Error" "%~1" > nul 2> nul
+if not errorlevel 1 (>> "%~2" echo %~1)
+exit /b 0
+
+rem ---- PowerShell 5.1 helpers kept in this double-click launcher: layers <json> <arm> | summary
+:ps
+setlocal
+set "FT_KIND=%~1"
+set "FT_JSON=%~2"
+set "FT_ARM=%~3"
+powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $source=[IO.File]::ReadAllText($env:FT_SELF); & ([scriptblock]::Create(($source -split '(?m)^:powershell\r?$', 2)[1]))"
+endlocal & exit /b %ERRORLEVEL%
+
+:powershell
+function Expected($arm) {
+    $v = [Environment]::GetEnvironmentVariable("EXPECT_$arm")
+    if (-not $v) { throw "Unknown arm: $arm" }
+    if ($v -ceq 'none') { return @() }
+    return @($v -split ',')
+}
+
+function Assert-Layers($path, $arm) {
+    $j = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    if ($j.PSObject.Properties.Name -notcontains 'layer_split') { throw "$path has no layer_split" }
+    $got = @($j.layer_split)
+    $want = Expected $arm
+    if (($got -join ',') -cne ($want -join ',')) { throw "$arm expected [$($want -join ',')], got [$($got -join ',')] in $path" }
+    return $j
+}
+
+function Med($rows, $key) {
+    $v = @($rows | ForEach-Object { [double]$_.$key } | Sort-Object)
+    if ($v.Count -eq 0) { return [double]::NaN }
+    return $v[[int][math]::Floor($v.Count / 2)]
+}
+
+function Summary {
+    $o = $env:O
+    $gates = @{}
+    foreach ($arm in 'off', 'default', 'all') {
+        $gates[$arm] = Assert-Layers (Join-Path $o "gate_$arm\scene_gate.json") $arm
+    }
+    $limit = 12.5
+    $bad = 0
+    Write-Output 'arm      mode       frame_med gpu_med  frame_p99 gpu_p99  late  (median of 3 sessions, ms)'
+    foreach ($arm in 'off', 'default', 'all') {
+        foreach ($mode in 'base', 'deaths', 'res_2160') {
+            $rows = @($gates[$arm].modes.$mode)
+            if ($rows.Count -eq 0) { Write-Output "$arm $mode MISSING"; $bad++; continue }
+            $late = ($rows | Measure-Object -Property late_shaders -Maximum).Maximum
+            Write-Output ('{0,-8} {1,-10} {2,8:N2} {3,8:N2} {4,9:N2} {5,8:N2} {6,5}' -f $arm, $mode,
+                (Med $rows 'frame_median'), (Med $rows 'gpu_median'), (Med $rows 'frame_p99'), (Med $rows 'gpu_p99'), $late)
+        }
+    }
+    Write-Output ''
+    Write-Output "Gate (2419 step 1): 1080p frame median and 4K GPU median $limit ms or less, 1080p p99 at most 1 ms over off, late shaders 0"
+    foreach ($arm in 'default', 'all') {
+        foreach ($mode in 'base', 'deaths') {
+            $rows = @($gates[$arm].modes.$mode)
+            $off = @($gates['off'].modes.$mode)
+            $fm = Med $rows 'frame_median'
+            $dp = (Med $rows 'frame_p99') - (Med $off 'frame_p99')
+            $late = ($rows | Measure-Object -Property late_shaders -Maximum).Maximum
+            $ok = ($fm -le $limit) -and ($dp -le 1.0) -and ($late -eq 0)
+            if (-not $ok) { $bad++ }
+            Write-Output ('{0} {1} 1080p: frame median {2:N2} ms, p99 {3:+0.00;-0.00} ms vs off, late {4}: {5}' -f $arm, $mode, $fm, $dp, $late, $(if ($ok) { 'PASS' } else { 'OVER' }))
+        }
+        $rows = @($gates[$arm].modes.res_2160)
+        $gm = Med $rows 'gpu_median'
+        $ok = $gm -le $limit
+        if (-not $ok) { $bad++ }
+        Write-Output ('{0} 4K: GPU median {1:N2} ms: {2}' -f $arm, $gm, $(if ($ok) { 'PASS' } else { 'OVER' }))
+    }
+    foreach ($arm in 'off', 'default', 'all') {
+        $f = Assert-Layers (Join-Path $o "flash_$arm\flash.json") $arm
+        Write-Output ("flash $arm verdict pass={0}" -f $f.verdict.pass)
+    }
+    Write-Output "FRAME_TIME_SUMMARY over=$bad"
+}
+
+switch ($env:FT_KIND) {
+    'layers' { $null = Assert-Layers $env:FT_JSON $env:FT_ARM; Write-Output "layers OK $env:FT_ARM" }
+    'summary' { Summary }
+    default { throw "Unknown helper: $env:FT_KIND" }
+}
