@@ -75,15 +75,14 @@ class Capital:
         K.mass('Faceted pressure hull', ob, 'forged iron over a dark liner')
         return ob
 
-    def plates(self, label, rings, faces, pitch=(0.30, 0.72), closed=True, seed=1):
+    def plates(self, label, rings, faces, pitch=(0.30, 0.72), closed=True, seed=1, bands=None):
         K = self.K
 
-        def keep(p, hd):
-            return any((p - c).length < r + hd * 0.6 for c, r in K.keepouts)
-
-        acc, (rv, rf), laid = self.HP.forged_plates(
+        # issue 3155: the Vigil's approved forged scale (2851 r22) is the Sunward kit default; the capitals lay it from
+        # their own rings at unit 0.78, cut round every fitting (keepouts)
+        acc, (rv, rf), laid = self.HP.forged_scale(
             rings, faces, pitch, (0.018, 0.040), {'siron': 4, 'siron2': 3},
-            seed=seed, keep=keep, rr=0.018, closed=closed, unit=0.78,
+            seed=seed, closed=closed, unit=0.78, clear=list(K.keepouts), bands=bands,
         )
         for mat, (v, f) in acc.items():
             if v:
@@ -91,7 +90,7 @@ class Capital:
         if rv:
             K._obj(f'{self.code}_{label}_rivets', rv, rf, 'sworn', grp='hull')
         K.built.append(dict(id=label, kind='plate', type='plate', inv=[label],
-                            shaped=True, detailed=laid > 0, subs=['strake', 'rib', 'rivet']))
+                            shaped=True, detailed=laid > 0, subs=['slab', 'step', 'bevel', 'rivet']))
 
     def skin_courses(self, runs):
         for i, (lo, hi, faces) in enumerate(runs):

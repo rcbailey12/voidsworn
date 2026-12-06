@@ -91,24 +91,37 @@ def check_sunward_pilot_tiling():
     import variants
     from ships import voidsworn_S10, voidsworn_V17
 
-    # The installed Hammer (V17_37) is the control: its strakes keep their register with no gaps or slivers.
-    build = sunward.forged_plates
+    # Issue 3155: forged scale is the Sunward kit default. The Hammer (V17_37) now lays the Vigil's language from its own rings
+    # through the kit (forged_scale: chevron lames and lapped courses, R551-tiled), never the old straight strakes.
     tiling = TilingAudit()
+    laid = defaultdict(int)
+    lames, courses, straight = sunward.scale_lames, sunward.clinker, sunward.forged_plates
 
-    def trace(rings, faces, *args, **kw):
-        fitted = kw.get('frames') is not None
+    def traced(fn, kind):
+        def run(rings, faces, *args, **kw):
+            def cell(face, ends, along, across, state):
+                laid[kind] += state == 'plate'
+                if state != 'filler':
+                    tiling.cell(f'{kind} face {face} at x={min(ends):.2f}..{max(ends):.2f}', along, across, state)
+            kw.pop('audit', None)
+            return fn(rings, faces, *args, **kw, audit=cell)
+        return run
 
-        def cell(face, ends, along, across, state):
-            tiling.cell(f'face {face} at x={min(ends):.2f}..{max(ends):.2f}', along, across, state, fitted=fitted)
-        return build(rings, faces, *args, **kw, audit=cell)
+    def no_strakes(*args, **kw):
+        laid['strakes'] += 1
+        return straight(*args, **kw)
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     with (patch.object(sheet_kit, '_load_kit', return_value=sunward),
-          patch.object(sunward, 'forged_plates', side_effect=trace)):
+          patch.object(sunward, 'scale_lames', side_effect=traced(lames, 'lames')),
+          patch.object(sunward, 'clinker', side_effect=traced(courses, 'clinker')),
+          patch.object(sunward, 'forged_plates', side_effect=no_strakes)):
         variants.build(voidsworn_V17)
     tiling.report('V17_37')
-    assert tiling.rows[False, 'plate'], 'V17_37: no original plate register'
+    assert not laid['strakes'], 'V17_37 still lays straight strakes (forged_plates): forged scale is not the kit default'
+    assert laid['lames'] and laid['clinker'], f'V17_37: no forged scale ({laid["lames"]} lames, {laid["clinker"]} courses)'
     assert not tiling.rows[False, 'gap'] and not tiling.rows[False, 'sliver'], 'V17_37: hull gaps or slivers'
+    print(f'PASS 3155 V17_37 forged scale by kit default: {laid["lames"]} lames, {laid["clinker"]} lapped courses, no strakes')
 
     check_vigil_forged_scale(voidsworn_S10)
 
@@ -527,7 +540,10 @@ def check_materials():
     mask = bpy.data.images.new('dummy_masks', 4, 4)
     unstyled = object()
     assert patchwork(None, object(), unstyled, 1) == (unstyled, None)
-    assert sunward_finish.for_ship('V17_37') is None
+    # issue 3155: the forged finish is every Sunward hull's default; only the Vigil keeps its own decal stations
+    hammer = sunward_finish.for_ship('V17_37')
+    assert hammer is not None and hammer.LAYERS['rivets'] == 0 and hammer.DECALS is sunward_finish.DECALS
+    assert sunward_finish.for_ship('V16_37').DECALS is not sunward_finish.DECALS
     assert sunward_finish.LAYERS['grain'] == 0.
     assert sunward_finish.hull_bump_distance(21.) == .0008 * 1.28
     assert sunward_finish.hull_bump_distance(14.5) == .0008

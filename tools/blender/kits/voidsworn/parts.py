@@ -2482,6 +2482,173 @@ def edge_rail(rings, face, x0, x1, *, height=.028, share=.7, rivet_r=.013, rivet
     return (V, F), _join(studs)
 
 
+# Issue 3155 (D2, Ryan's R547 OK on the Vigil Dec 6 2026 17:34 UTC): forged scale is the Sunward kit DEFAULT. The Vigil's
+# run 22 look (2851) was laid by hand in voidsworn_S10.py; the 3018 lesson is that an approval hard-coded to one hull never
+# rolls out. forged_scale takes forged_plates' arguments and return shape, so every Sunward plate call (the sheet kit's
+# loft plates, the capital Capital.plates, each sheet's plate jobs) lays the same language from its own rings:
+#   level facets (deck, belly): chevron lames pointing at the bow, the Vigil's deck (pitch 0.5, 18 degrees);
+#   side facets: lapped clinker courses with domed rivets on every lap and scarfed butts (the Vigil's citadel, LAP), with
+#   chevron lames on the narrowing bow and stern quarters of a long run (the Vigil's spearhead and stern quarter);
+#   a long run (over BAND_EVERY) gets dark clean bands (collar_band: a burnished strap on a dark saddle) as its macro rhythm,
+#   placed clear of every fitting; the cladding breaks at each band and leaves it bare.
+# Sizes scale with unit (the Vigil is unit 0.72). Fittings are cleared round (cut in their lane, never dropped whole, R551).
+# No triangle cut (R553): every lame and course is real geometry; no paint stands in for any of it (R558).
+SCALE_UNIT = .72
+SCALE_LAP = dict(hi=.044, lip_h=.010, rivet_r=.024, rivet_pitch=.24, dome=True, scarf=1.1)
+BAND_EVERY = 2.6      # one clean band per this much run length (the Vigil: three bands and two collars over 14.5)
+BAND_W, BAND_RISE = .22, .075
+
+
+def _face_runs(faces, n, closed):
+    """contiguous runs of facet indices (a collar_band wants one run of neighbouring facets)"""
+    fs = sorted(set(faces))
+    runs = []
+    for j in fs:
+        if runs and runs[-1][-1] == j - 1:
+            runs[-1].append(j)
+        else:
+            runs.append([j])
+    if closed and len(runs) > 1 and runs[0][0] == 0 and runs[-1][-1] == n - 1:
+        runs[0] = runs.pop() + runs[0]
+    return runs
+
+
+def _ring_section(rings):
+    """section(x) for collar_band: the loft ring at x, interpolated between stations"""
+    xs = [r[0][0] for r in rings]
+
+    def section(x):
+        x = min(xs[0], max(xs[-1], x))
+        for i in range(len(xs) - 1):
+            if xs[i] >= x >= xs[i + 1]:
+                d = xs[i] - xs[i + 1]
+                t = (xs[i] - x) / d if d > 1e-9 else 0.
+                return [tuple(Vector(a).lerp(Vector(b), t)) for a, b in zip(rings[i], rings[i + 1])]
+        return [tuple(p) for p in rings[-1]]
+    return section
+
+
+def forged_scale(rings, faces, size=None, thick=None, mats=('siron',), seed=1, keep=None, tri=False, offset=True,
+                 step_every=5, rr=.026, closed=True, unit=SCALE_UNIT, *, clear=(), bands=None, audit=None, frames=None,
+                 openings=(), **_old):
+    """Sunward forged scale over a loft's facets (see the note above). Same arguments and return as forged_plates:
+    ({mat: (V, F)}, rivets (V, F), laid). clear: fittings (centre, radius[, half length]) the cladding is cut round (pass the
+    sheet kit's keepouts); keep is the old strake test and is not used. bands: x stations for clean bands, None to place
+    them by BAND_EVERY, () for none."""
+    rings = [list(r) for r in rings]
+    if len(rings) < 2:
+        return {m: ([], []) for m in tuple(mats)}, ([], []), 0
+    if rings[0][0][0] < rings[-1][0][0]:
+        rings.reverse()
+    s = max(.35, unit / SCALE_UNIT)
+    spec = {k: v * s for k, v in LAME.items()}
+    lap = dict(spec, **{k: (v * s if isinstance(v, float) and k != 'scarf' else v) for k, v in SCALE_LAP.items()})
+    n = len(rings[0])
+    faces = [j for j in faces if closed or j != n - 1]
+    names = tuple(mats)
+    acc = {m: ([], []) for m in names}
+    studs = []
+    laid = 0
+    xs = [r[0][0] for r in rings]
+    x0, x1 = xs[0], xs[-1]
+    L = x0 - x1
+    clear = [c for c in (clear or ())]
+    margin = .06 * s   # the plate rise plus a gap: a flat fitting (hatch, boarding collar) never ends up under a course
+
+    def save(mat, mesh):
+        v, f = mesh
+        if not f:
+            return
+        vv, ff = acc.setdefault(mat, ([], []))
+        o = len(vv)
+        vv.extend(v)
+        ff.extend(tuple(o + i for i in face) for face in f)
+
+    def busy(x, half):
+        return any(abs(c[0].x - x) < c[1] + half + margin + (c[2] if len(c) > 2 else 0.) for c in clear)
+
+    # clean bands: evenly placed along a long run, nudged clear of every fitting, never at the run's ends
+    bw = BAND_W * s
+    if bands is None:
+        bands = []
+        k = int(L / (BAND_EVERY * s))
+        if k >= 1:
+            for q in range(1, k + 1):
+                x = x0 - L * q / (k + 1)
+                for d in (0, .15, -.15, .3, -.3, .45, -.45):
+                    xx = x + d * s
+                    if x1 + .8 * s < xx < x0 - .8 * s and not busy(xx, bw / 2):
+                        bands.append(xx)
+                        break
+    bands = sorted((b for b in bands if x1 < b < x0), reverse=True)
+    skip = [(b + bw / 2, b - bw / 2) for b in bands]
+    edges = [e for b in bands for e in (b + bw / 2 + .01, b - bw / 2 - .01)]
+    bays, fore = [], x0
+    for b in bands:
+        bays.append((fore, b + bw / 2 + .01))
+        fore = b - bw / 2 - .01
+    bays.append((fore, x1))
+    bays = [(a, b) for a, b in bays if a - b > .05]
+
+    def emit(res):
+        nonlocal laid
+        body, lip, rv, cnt = res
+        for m, mesh in body.items():
+            save(m, mesh)
+        if lip[1]:
+            save('sworn', lip)
+        if rv[1]:
+            studs.append(rv)
+        laid += cnt
+
+    common = dict(closed=closed, seed=seed, clear=clear, margin=margin, merge_lips=True, audit=audit)
+    level, side = [], []
+    for j in faces:
+        ch = _Chart(rings, j, (j + 1) % n)
+        nz = abs(ch.normal((x0 + x1) / 2, .5).z)
+        wmax = max(ch.width(x0 - L * q / 8) for q in range(9))
+        if wmax < .1 * s:
+            continue   # a narrow chamfer is its own forged face: a lame on it would be a sliver (R551)
+        wide = wmax > .95 * s
+        # a narrow level facet (the Vigil's deck) keeps chevrons bow to stern; a wide capital deck takes the side rule (long
+        # lapped courses amidships, chevrons on the quarters), so its long ordered runs (the Hammer's strength) stay
+        (level if nz >= .6 and not wide else side).append(j)
+    if level:
+        emit(scale_lames(rings, level, .5 * s, names, bays=bays, angle=18, rivets=False, spec=spec, split=1.5 * s, **common))
+    if side:
+        # the narrowing quarters of a long run take lames, the body between them lapped courses
+        ends = L > 7 * .46 * s and L > 3.0 * s
+        cf = x0 - (.18 * L if ends else 0.)
+        ca = x1 + (.15 * L if ends else 0.)
+        if ends:
+            lb = [(min(a, x0), max(b, cf)) for a, b in bays if a > cf + .05] + \
+                 [(min(a, ca), max(b, x1)) for a, b in bays if b < ca - .05]
+            lb = [(a, b) for a, b in lb if a - b > .23 * s]
+            if lb:
+                emit(scale_lames(rings, side, .46 * s, names, bays=lb, angle=30, rivets=False, spec=spec, split=1.2 * s, **common))
+        sub = [r for r in rings if cf >= r[0][0] >= ca]
+        if not sub or sub[0][0][0] < cf - 1e-6:
+            sub = [_ring_section(rings)(cf)] + sub
+        if sub[-1][0][0] > ca + 1e-6:
+            sub = sub + [_ring_section(rings)(ca)]
+        if len(sub) >= 2:
+            for j in side:
+                ch = _Chart(sub, j, (j + 1) % n)
+                wmax = max(ch.width(cf - (cf - ca) * q / 8) for q in range(9))
+                courses = max(1, min(3, round(wmax / (.34 * s))))
+                emit(clinker(sub, [j], 1.1 * s, courses, names, spec=lap, stations=edges, skip=skip, **common))
+    section = _ring_section(rings)
+    for b in bands:
+        for run in _face_runs(faces, n, closed):
+            tiers, rv = collar_band(section, b, bw, BAND_RISE * s, run, tiers=2, rivet_r=.022 * s, rivet_pitch=.15 * s,
+                                    dome=True)
+            save('siron2', tiers[0])
+            save('sworn', tiers[1])
+            if rv[1]:
+                studs.append(rv)
+    return acc, _join(studs) if studs else ([], []), laid
+
+
 def bronze_ring(centre, normal, r_in, r_out, height, n=24, sink=.02, up=None, reach=None):
     """a flat foundry-bronze bezel ring (sbronze) seated on a face: a bevelled annulus round a port or a spire root. With
     up and reach, only the arcs that stay within reach of the centre along up are kept (a port between two lips gets its

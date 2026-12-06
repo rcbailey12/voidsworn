@@ -1,0 +1,58 @@
+{
+ "code": "V16_37",
+ "game_ship": "penitent",
+ "ship_json": "tools/recipe/ships/voidsworn_S10.json",
+ "variant": null,
+ "env_flags": [],
+ "built_by": "tools/blender/r209/sheet_hull.py build_geometry (recipe stage 4, no variant, no look flag)",
+ "inputs": {
+  "tools/blender/build_sheets/ships/voidsworn_S10.py": "409d4ae0493f817c",
+  "tools/blender/build_sheets/kit.py": "b0f471a5a4498039",
+  "tools/blender/build_sheets/voidsworn_capital.py": "bde6974e9ca30e3a",
+  "tools/blender/kits/voidsworn/parts.py": "2f5f7d55159f0776",
+  "tools/blender/kits/voidsworn/stack.py": "5b1cf4bcbd4bee0b"
+ },
+ "counts": {
+  "forged_scale_calls": 0,
+  "chevron_lames": 145,
+  "lapped_courses": 391,
+  "clean_band_tiers": 22,
+  "rivet_heads": 2804,
+  "straight_strake_calls": 0,
+  "straight_strakes": 0,
+  "exterior_triangles_stage4": 107994,
+  "all_triangles_stage4": 132034
+ },
+ "turrets": {
+  "pivots": 0,
+  "names": [],
+  "turning_meshes": 0,
+  "game_turret_slots": [],
+  "game_slots": [
+   [
+    "battery",
+    "P"
+   ],
+   [
+    "battery",
+    "S"
+   ],
+   [
+    "lance",
+    "F"
+   ]
+  ],
+  "fixed_guns": [
+   "L1",
+   "P1",
+   "P2",
+   "P3",
+   "P4",
+   "S1",
+   "S2",
+   "S3",
+   "S4"
+  ],
+  "note": "0 turrets by design: no T slot in the game table; every gun is fixed (battery P, battery S, lance F)"
+ }
+}

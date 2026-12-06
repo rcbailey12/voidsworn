@@ -263,11 +263,11 @@ class Kit:
                                  spec.get('inv'), size=spec.get('size', (.3, .4)),
                                  mats=tuple(spec.get('mats', ('shade2', 'violet'))))
         if KIT_NAME == 'voidsworn':
-            out, (rv, rf), count = HP.forged_plates(
+            # issue 3155: forged scale (lames, lapped courses, clean bands) is the Sunward default for every loft
+            out, (rv, rf), count = HP.forged_scale(
                 rings, spec.get('faces', range(len(rings[0]))), spec.get('size', (.3, .5)),
                 spec.get('thick', (.02, .03)), spec.get('mats', {'siron': 1, 'siron2': 1}),
-                seed=spec.get('seed', 1), keep=lambda p, reach: any(
-                    (p - q).length < r + reach * .6 for q, r in self.keepouts))
+                seed=spec.get('seed', 1), unit=spec.get('unit', HP.SCALE_UNIT), clear=list(self.keepouts))
             for mat, (v, f) in out.items():
                 if f:
                     self._obj(f'{name}_plates_{mat}', v, f, mat, grp='hull')
@@ -276,7 +276,7 @@ class Kit:
             inv = spec.get('inv', ())
             for iid in ([inv] if isinstance(inv, str) else inv):
                 self.built.append(dict(id=name + '_plates', kind='plate', inv=[iid], shaped=True,
-                                       detailed=count > 0, subs=['strake', 'rib', 'rivet']))
+                                       detailed=count > 0, subs=['slab', 'step', 'bevel', 'rivet']))
             return
         if KIT_NAME == 'hegemony':
             out, count = HP.module_panels(rings, spec.get('faces', range(len(rings[0]))),

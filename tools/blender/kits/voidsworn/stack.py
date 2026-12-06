@@ -313,8 +313,11 @@ def panel_nodes(c, col, amount, families=None, cells=None):
 
 
 def for_ship(code):
-    """The Vigil shades its modeled plates. All other hulls keep the installed stack."""
-    if code != 'V16_37':
+    """Forged scale's finish (2851 r22, Ryan's R547 OK Dec 6 2026) for every Sunward hull: the modeled lames and courses
+    carry the shading, so no painted rivets, the hammered grain and the interlocking light and dark plates (issue 3155: an
+    approval gated to one hull never rolls out, the 3018 lesson). Only the Vigil's decal stations stay its own (they aim at
+    its calm plates). Unknown or missing codes keep the plain stack."""
+    if not code:
         return None
 
     from types import SimpleNamespace
@@ -324,7 +327,8 @@ def for_ship(code):
     layers = dict(LAYERS, grain=.80, grain_scale=320., rivets=0, scuff=.24, scuffs_on_edges=True,
                   parts_patchwork=1.0)
     return SimpleNamespace(**{**globals(), 'LAYERS': layers, 'panel_nodes': vigil_panel_nodes,
-                              'hull_bump_distance': lambda _: .0014, 'DECALS': vigil_decals()})
+                              'hull_bump_distance': lambda _: .0014,
+                              'DECALS': vigil_decals() if code == 'V16_37' else DECALS})
 
 
 # Run 22 (Neon's r21 look): on the Vigil the hull number sat across two lame steps and the heat-shed marks across a band.
