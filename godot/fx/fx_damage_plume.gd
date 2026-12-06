@@ -5,6 +5,9 @@ extends RefCounted
 const SH := preload("res://fx/fx_shaders.gd")
 const ATLAS := "res://fx/atlases/death/cruiser/vent_"
 const SCORCH_LIFE := 1.0
+const LOOP_CURL := 0.14  # the loop shader's default curl (DAMAGE_PLUME loop_curl)
+const LOOP_TIP := 0.87  # the loop shader's default tip fade start (DAMAGE_PLUME loop_tip)
+const LOOP_TIP_END := 1.0  # the loop shader's default tip end (DAMAGE_PLUME loop_tip_end, issue 2908 run 8)
 const CORE_LIFE := 0.20
 const LOOK := preload("res://fx/faction_look.gd")
 const HULK_DENSITY := 0.75
@@ -74,6 +77,10 @@ static func puff(fx, faction: String, p: Vector3, axis: Vector3, at: float, leng
 	m.set_shader_parameter("life_s", life)
 	m.set_shader_parameter("core_power", 0.0)
 	m.set_shader_parameter("heated_sheath", heated)
+	# A pooled card may carry a split puff's wider curl and short tip (issue 2908 run 7, Artoo on PR 2979).
+	m.set_shader_parameter("loop_curl", LOOP_CURL)
+	m.set_shader_parameter("loop_tip", LOOP_TIP)
+	m.set_shader_parameter("loop_tip_end", LOOP_TIP_END)
 	m.set_shader_parameter("fade_in_s", 0.0)
 	if heated:
 		var glow := LOOK.core(faction)
