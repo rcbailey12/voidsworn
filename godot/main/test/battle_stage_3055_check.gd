@@ -130,9 +130,25 @@ func _run() -> void:
 	var parked_env: Node = b._world_environment
 	_check(is_instance_valid(parked_env) and parked_env.get_parent() == null, "the parked stage holds its WorldEnvironment out of the tree")
 	var orphans_parked := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	# Outside check on PR 3079: a parked stage freed behind the next battle (a Battle AA change drops it, sliced) must
+	# leave that battle's shared state alone: its FSR 2.2 scale, its look copies and its physics space's sleep.
+	var vp: Viewport = root
+	var scale_mode_was := vp.scaling_3d_mode
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
+	SV._look_cache["probe_3055"] = null
+	var space: RID = root.get_world_3d().space
+	var space_was := PhysicsServer3D.space_is_active(space)
+	PhysicsServer3D.space_set_active(space, false)
+	b.gfx._phys_awake = false   # as a stage whose space slept before the park would hold it
 	b.queue_free()
 	await process_frame
 	await process_frame
+	_check(vp.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2, "freeing a parked stage keeps the next battle's FSR 2.2 scale")
+	_check(SV._look_cache.has("probe_3055"), "freeing a parked stage keeps the next battle's look copies")
+	_check(not PhysicsServer3D.space_is_active(space), "freeing a parked stage leaves the next battle's physics space asleep")
+	SV._look_cache.erase("probe_3055")
+	PhysicsServer3D.space_set_active(space, space_was)
+	vp.scaling_3d_mode = scale_mode_was
 	_check(not is_instance_valid(parked_env), "freeing a parked stage frees its WorldEnvironment (no exit leak)")
 	var orphans_after := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
 	_check(orphans_after < orphans_parked, "no orphan left by the freed stage (%d parked, %d after)" % [orphans_parked, orphans_after])

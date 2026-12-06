@@ -2460,7 +2460,10 @@ func _exit_tree() -> void:
 	var t_exit := Time.get_ticks_usec()
 	# Unbind retiring painted meshes while they still own their materials.
 	MESH_RETIRE.detach_tree(self)
-	if not title_backdrop and get_viewport() != null and get_viewport().scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2:
+	# Issue 3055 (outside check on PR 3079): a parked stage gave the scale back in park_stage. Freed later (a Battle AA
+	# change drops it behind the next battle, sliced), the viewport's FSR 2.2 is that battle's, so it is left alone.
+	if not stage_parked and not title_backdrop and get_viewport() != null \
+			and get_viewport().scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2:
 		restore_render_scale(get_viewport())   # issue 1780: the menu and map after an FSR 2.2 battle
 	_drop_staged_ship()
 	_drop_warm_arc()
@@ -2479,8 +2482,11 @@ func _exit_tree() -> void:
 		_threat_tid = -1
 	_threat_busy = false
 	_join_think()
-	# issue 1204: the per-hull look copies are keyed by this battle's materials; drop them so a run does not grow them
-	ShipView.clear_look_cache()
+	# issue 1204: the per-hull look copies are keyed by this battle's materials; drop them so a run does not grow them.
+	# Issue 3055: not for a parked stage. Its slices can end mid-load of the next battle, whose copies the cache holds by
+	# then; the stage's own copies go at that battle's leave (reset_encounter or this exit).
+	if not stage_parked:
+		ShipView.clear_look_cache()
 	last_exit_us = Time.get_ticks_usec() - t_exit
 	last_exit_id = get_instance_id()
 

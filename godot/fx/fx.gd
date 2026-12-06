@@ -352,7 +352,10 @@ func _free_warm_parked() -> void:
 
 func _exit_tree() -> void:
 	_free_warm_parked()
-	_set_physics_awake(true)   # the world can outlive this fx (look bench battles share the root world)
+	# The world can outlive this fx (look bench battles share the root world). Issue 3055: a parked stage woke it at the
+	# park; freed later in slices, the space belongs to the battle loading by then, so it is left as that fx set it.
+	if not stage_parked:
+		_set_physics_awake(true)
 	# Issue 1435: leaving a battle no longer waits here for the death cut, shield and damage jobs (5.7 to 6.5 s on the
 	# caller with one A16 cut out). The jobs still running are retired with their inputs held and reaped over the
 	# next frames; quit drains them all before the rendering server goes (clear_static, and the root's exit as a backstop).
@@ -456,7 +459,12 @@ var _dstate_base := {}            # issue 3055: ENCOUNTER_STATE keys as setup ma
 
 
 # Leaving a battle on the stage: no new jobs, the running ones retired, the ships let go. Their nodes are the battle's.
+var stage_parked := false   # issue 3055: the kept battle stage is parked behind the title (park_encounter to reset)
+
+
 func park_encounter() -> void:
+	_set_physics_awake(true)   # as _exit_tree does for a battle that leaves: the shared space goes back awake
+	stage_parked = true
 	closed = true
 	cut_abort.cancel()
 	_drop_encounter(0)
@@ -492,6 +500,7 @@ func reset_encounter() -> void:
 	_drop_encounter(0)
 	cut_abort = DEATH.CutAbort.new()
 	closed = false
+	stage_parked = false
 	if is_instance_valid(camera) and _fov_base > 0.0 and camera is Camera3D:
 		(camera as Camera3D).fov = _fov_base   # a punch cut short by the leave
 	_fov_base = -1.0
@@ -951,7 +960,7 @@ const PHYS_CHECK_MS := 250
 
 
 func _set_physics_awake(on: bool) -> void:
-	if on == _phys_awake or phys_root == null or not phys_root.is_inside_tree():
+	if on == _phys_awake or not is_instance_valid(phys_root) or not phys_root.is_inside_tree():
 		return
 	PhysicsServer3D.space_set_active(phys_root.get_world_3d().space, on)
 	_phys_awake = on
