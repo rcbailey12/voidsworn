@@ -136,6 +136,8 @@ const V2 := {
 		"ithar": [0.52, 0.0, 0.24, 0.55],
 		"deathless": [1.78, 0.62, 0.65, 0.72],
 	},
+	# pearl_glow_cap: the 3062 timing bench measures it lifted (mode pearl_free, tune v2 pearl_glow_cap 8.0); a cap on
+	# glow costs no frame time, so it stays only for a look reason Neon names (R556)
 	"pearl_glow_cap": 0.86, "chorus_membrane_glow": 0.12,
 	"emit": {"voidsworn": 1.6, "hegemony": 1.35, "corsair": 1.3, "chorus": 1.25, "ithar": 1.0, "deathless": 1.45},
 	"tiles": 0.9,
@@ -146,9 +148,9 @@ const V2 := {
 	# Godot 4.7 material channels per faction (Ryan's engine audit, PR 1781), judged on the sheets; damaged hulls keep them
 	# (fx_hull.gd EXTERIOR). aniso: anisotropy (along the glTF tangents); coat/coat_rough: clearcoat; sss: subsurface
 	# scattering strength; back: backlight colour (light through thin membranes). Refraction is
-	# never used: it moves the hull into the transparent pass, where beams and shields are not in the screen copy (they
-	# would not bend) and sorting against effects and wounds breaks (Fable's review, H12); the Glasswrights are dark glass
-	# with clearcoat and the rim's fresnel instead. Chorus has no SSS: a screen-space pass for nothing visible at camera
+	# allowed (R555). A refracting hull moves to the transparent pass, where beams and shields are not in the screen copy
+	# and sorting can break (Fable H12), so a refracting surface ships only after a capture with beams, shields and wounds
+	# in frame passes Neon's look. Chorus has no SSS: a screen-space pass for nothing visible at camera
 	# 170 (same review); backlight and coat carry it. Anisotropy is wired but
 	# 0 for Sunward and the Directorate: with no flow map it follows the glTF tangents, which run every way across a baked
 	# atlas, and the cloud probe (contrib/opus/tools/issue1777/README.md) showed blotchy smeared highlights instead of a
@@ -566,8 +568,19 @@ const BATTLE_LUTS := {
 	"deadstar": "res://assets/luts/deadstar.png",
 }
 # issue 3018 run 2: Chorus left with its coat; a satin authored shell has nothing for SSR to mirror
+# Issue 3062 (R555, R556: measure then raise): the 3062 timing bench measures SSR on every faction and at 64 steps
+# (bench/battle_post_fx_bench.gd modes ssr_all and ssr_64, through tune "ssr_hulls" and "ssr_steps"); the measured ms
+# and VRAM go beside these two lines, and whatever fits 12.5 ms and 16 GB stays.
 const SSR_HULLS := ["ithar", "deathless"]
 const MAX_SSR_STEPS := 32
+
+
+static func ssr_hulls() -> Array:
+	return tune.get("ssr_hulls", SSR_HULLS)
+
+
+static func ssr_steps() -> int:
+	return int(tune.get("ssr_steps", MAX_SSR_STEPS))
 
 
 static func battle_lut(region: String) -> Texture3D:
@@ -586,15 +599,15 @@ static func battle_ssr(env: Environment, quality: String, units: Array) -> void:
 		and ProjectSettings.get_setting("rendering/environment/screen_space_reflection/half_size", true)
 	if use_ssr != env.ssr_enabled:
 		env.ssr_enabled = use_ssr
-	if use_ssr and env.ssr_max_steps != MAX_SSR_STEPS:
-		env.ssr_max_steps = MAX_SSR_STEPS
+	if use_ssr and env.ssr_max_steps != ssr_steps():
+		env.ssr_max_steps = ssr_steps()
 
 
 static func ssr_candidate(quality: String, units: Array) -> bool:
 	if quality != "max":
 		return false
 	for unit in units:
-		if unit.get("fac") in SSR_HULLS and not (unit.get("squadron", false) or unit.get("dead", false) or unit.get("fled", false)):
+		if unit.get("fac") in ssr_hulls() and not (unit.get("squadron", false) or unit.get("dead", false) or unit.get("fled", false)):
 			return true
 	return false
 

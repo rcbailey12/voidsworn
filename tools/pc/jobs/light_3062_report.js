@@ -58,20 +58,29 @@ for (const fx of EFFECTS) {
 }
 L.push('');
 
-// Solo GPU timing per effect.
-L.push('## Solo GPU timing per effect (head, camera 170, dead-star fixture)', '');
+// Solo GPU timing per effect and per lifted render cap (R555, R556: measure then raise; targets 12.5 ms and 16 GB).
+L.push('## Solo GPU timing per effect and per lifted cap (head, camera 170, dead-star fixture)', '');
 let timing = null;
 try { timing = JSON.parse(read(path.join(out, 'head', 'timing', '1779_timing.json'))); } catch { /* reported below */ }
-const MODES = ['ssr', 'well', 'shock', 'lut', 'dof', 'decals', 'wisps'];
+const MODES = ['ssr', 'well', 'shock', 'lut', 'dof', 'decals', 'wisps', 'ssr_all', 'ssr_64', 'pearl_free', 'atlas_8192', 'defaults'];
+const name = {
+  ssr: 'SSR (ithar, deathless, 32 steps)', well: 'LENSING', shock: 'SHOCKWAVE (core window)', lut: 'LUT', dof: 'DOF',
+  decals: 'DECALS', wisps: 'gas WISPS', ssr_all: 'cap: SSR on every faction (look.gd SSR_HULLS)',
+  ssr_64: 'cap: SSR at 64 steps (look.gd MAX_SSR_STEPS)', pearl_free: 'cap: pearl glow uncapped (look.gd pearl_glow_cap)',
+  atlas_8192: 'cap: sun shadow atlas 8192 (battle.gd 4096)', defaults: 'every battle default on together',
+};
 if (!timing) { missing.push('head/timing/1779_timing.json'); L.push('No timing report.', ''); }
 else {
-  L.push(`GPU: ${timing.gpu}`, '', '| mode | effect | p50 ms | p95 ms | delta p50 vs baseline ms |', '|---|---|---|---|---|');
-  const name = { ssr: 'SSR', well: 'LENSING', shock: 'SHOCKWAVE (core window)', lut: 'LUT', dof: 'DOF', decals: 'DECALS', wisps: 'WISPS' };
+  const t = timing.targets || { frame_ms: 12.5, vram_mb: 16384 };
+  L.push(`GPU: ${timing.gpu}. Fits = p95 at or under ${t.frame_ms} ms and video memory at or under ${t.vram_mb} MB.`, '');
+  L.push('| mode | what | p50 ms | p95 ms | delta p50 vs baseline ms | VRAM MB | fits |', '|---|---|---|---|---|---|---|');
   for (const m of ['baseline_a', ...MODES, 'baseline_b']) {
     const s = timing.modes && timing.modes[m];
-    if (!s) { missing.push(`timing mode ${m}`); L.push(`| ${m} | ${name[m] || ''} | MISSING | | |`); continue; }
+    if (!s) { missing.push(`timing mode ${m}`); L.push(`| ${m} | ${name[m] || 'baseline'} | MISSING | | | | |`); continue; }
     const w = m === 'shock' ? s.core : s.all;
-    L.push(`| ${m} | ${name[m] || 'baseline'} | ${w.p50_ms.toFixed(2)} | ${w.p95_ms.toFixed(2)} | ${s.delta_p50_ms === undefined ? '' : s.delta_p50_ms.toFixed(2)} |`);
+    const vram = typeof s.vram_mb === 'number' ? s.vram_mb : NaN;
+    const fits = s.all.p95_ms <= t.frame_ms && !(vram > t.vram_mb);
+    L.push(`| ${m} | ${name[m] || 'baseline'} | ${w.p50_ms.toFixed(2)} | ${w.p95_ms.toFixed(2)} | ${s.delta_p50_ms === undefined ? '' : s.delta_p50_ms.toFixed(2)} | ${isNaN(vram) ? '?' : vram.toFixed(0)} | ${fits ? 'yes' : 'NO'} |`);
   }
   L.push('');
 }

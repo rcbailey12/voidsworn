@@ -12,7 +12,9 @@ rem   look_gas     look_bench rows bench/look_moments_3062_gas.json: the same sh
 rem                VS_GAS_WISPS=0 (today's crisp cut) into head_wisps_off and VS_GAS_WISPS=1 into head_wisps_on
 rem   postfx       battle_post_fx_bench.gd --treat <effect>, one run per effect (LUT, DOF, SSR, SHOCKWAVE, LENSING,
 rem                DECALS, WISPS): every sheet is that effect off (left) and on (right)
-rem   timing       battle_post_fx_bench.gd --timing: one solo GPU timing per effect against two baselines
+rem   timing       battle_post_fx_bench.gd --timing: one solo GPU timing per effect against two baselines, then the
+rem                render caps lifted (SSR every faction, SSR 64 steps, pearl glow uncapped, sun shadow atlas 8192) and
+rem                every default on together, each with its VRAM; summary.md marks each against 12.5 ms and 16 GB
 rem Then control (same rows files, copied from the head before the slot moves): look_light and look_gas once.
 rem Every step's return code goes to returns.txt; a failed step is recorded and later steps still run. summary.md in
 rem the out folder says COMPLETE only when every expected picture and timing mode exists on every side (else INCOMPLETE).
@@ -91,7 +93,7 @@ set "RC=%ERRORLEVEL%" & call :rc "head look gas wisps on"
 set "VS_GAS_WISPS="
 set "TMO_FATAL_PATTERN=\[scene_gate\] STALLED"
 for %%F in (LUT DOF SSR SHOCKWAVE LENSING DECALS WISPS) do call :postfx %%F %2
-set "JW_STEP=head timing" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\timing\1779_timing.json" & call "%JW%" run 4800 "%JW_GODOT%" --path "%OJ_REPO%\godot" %PFX% -- --out "%O%\timing" --timing > "%O%\timing.txt" 2>&1
+set "JW_STEP=head timing" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\timing\1779_timing.json" & call "%JW%" run 7200 "%JW_GODOT%" --path "%OJ_REPO%\godot" %PFX% -- --out "%O%\timing" --timing > "%O%\timing.txt" 2>&1
 set "RC=%ERRORLEVEL%" & call :rc "head timing"
 set "TMO_FATAL_PATTERN="
 :one_errors

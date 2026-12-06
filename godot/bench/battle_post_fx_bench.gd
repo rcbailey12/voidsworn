@@ -292,14 +292,31 @@ func _capital_core() -> float:
 func _timings() -> bool:
 	_region = "deadstar"
 	var samples := {}
-	# Issue 3062: one solo GPU timing per post effect; the 1779 modes keep their names and order.
+	# Issue 3062: one solo GPU timing per post effect; the 1779 modes keep their names and order. Then the render caps
+	# measured lifted (R555, R556: measure then raise): SSR on every faction, SSR at 64 steps, the Glasswright pearl glow
+	# uncapped, the sun shadow atlas at 8192; and "defaults", every battle default on together. Each mode also records
+	# the video memory in use, so each cap can be judged against 12.5 ms and 16 GB.
 	var effect := {"ssr": ["SSR"], "well": ["LENSING"], "shock": ["SHOCKWAVE"], "lut": ["LUT"], "dof": ["DOF"],
-		"decals": ["DECALS"], "wisps": ["WISPS"]}
-	for mode in ["baseline_a", "ssr", "well", "shock", "lut", "dof", "decals", "wisps", "baseline_b"]:
+		"decals": ["DECALS"], "wisps": ["WISPS"], "ssr_all": ["SSR"], "ssr_64": ["SSR"], "defaults": Look.POST_FX_ON}
+	var tune_was: Dictionary = Look.tune.duplicate(true)
+	for mode in ["baseline_a", "ssr", "well", "shock", "lut", "dof", "decals", "wisps", "ssr_all", "ssr_64",
+			"pearl_free", "atlas_8192", "defaults", "baseline_b"]:
 		_flags(effect.get(mode, []))
+		Look.tune = tune_was.duplicate(true)
+		if mode == "ssr_all":
+			Look.tune["ssr_hulls"] = ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]
+		elif mode == "ssr_64":
+			Look.tune["ssr_steps"] = 64
+		elif mode == "pearl_free":
+			var v2: Dictionary = Look.tune.get("v2", {})
+			v2["pearl_glow_cap"] = 8.0
+			Look.tune["v2"] = v2
 		if not await _prepare_case():
+			Look.tune = tune_was
 			return false
-		if mode == "ssr" and not b.env.ssr_enabled:
+		if mode == "atlas_8192":
+			RenderingServer.directional_shadow_atlas_set_size(8192, true)
+		if mode in ["ssr", "ssr_all", "ssr_64"] and not b.env.ssr_enabled:
 			return _fail("half-resolution SSR did not activate")
 		b.cine = "off"
 		var capital_pos: Vector3 = b._pos(_capital)
@@ -326,10 +343,16 @@ func _timings() -> bool:
 			return _fail("missing GPU timestamps or capital core samples in " + mode)
 		if mode in ["well", "shock"] and lens_frames == 0:
 			return _fail("the compositor stayed idle for " + mode)
-		samples[mode] = {"all": _percentiles(gpu), "core": _percentiles(core_gpu), "lens_frames": lens_frames}
+		samples[mode] = {"all": _percentiles(gpu), "core": _percentiles(core_gpu), "lens_frames": lens_frames,
+			"vram_mb": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576.0}
 		print("[post_fx] ", mode, " ", samples[mode])
 		await _drop_battle()
-	for mode in effect:
+		if mode == "atlas_8192":
+			RenderingServer.directional_shadow_atlas_set_size(4096, true)   # the battle's Max quality size
+	Look.tune = tune_was
+	for mode in samples:
+		if mode.begins_with("baseline"):
+			continue
 		var window := "core" if mode == "shock" else "all"
 		var baseline: float = (samples["baseline_a"][window]["p50_ms"] + samples["baseline_b"][window]["p50_ms"]) * 0.5
 		samples[mode]["delta_p50_ms"] = samples[mode][window]["p50_ms"] - baseline
@@ -337,7 +360,8 @@ func _timings() -> bool:
 	if file == null:
 		return _fail("could not save the timing report")
 	file.store_string(JSON.stringify({"gpu": RenderingServer.get_video_adapter_name(), "seed": SEED,
-		"viewport": [RES.x, RES.y], "camera": 170, "ssr_half_size": true, "modes": samples}, "\t") + "\n")
+		"viewport": [RES.x, RES.y], "camera": 170, "ssr_half_size": true,
+		"targets": {"frame_ms": 12.5, "vram_mb": 16384.0}, "modes": samples}, "\t") + "\n")
 	file.close()
 	return true
 
