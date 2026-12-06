@@ -138,3 +138,50 @@ on all six skies, moments d_cruiser and p_crit, full-size crops 33_O1_37, 03_H10
 pocket boxes from Neon's run 2 review re-measured. Pass: the C14s_23 middle nozzle cone and O1_37's overhang, bays and
 strut underside out of #000000 (still the darkest parts of each hull), lit contrast as run 2. O1_37's ridge sawteeth
 and slope mottling are asset properties (Neon, run 2) and not judged here.
+
+# Issue 3020 r4: the AO floor reaches the drawn hull (code f4f716f9, base c238242f + main)
+
+## Why run 3 changed nothing on the PC
+
+Neon's run 3 look (contrib/neon/reviews/look_3020r3_6b963ecc.md) was right, and the cloud now reproduces it.
+ShipView draws `LOOK.fitted()`'s copy of each hull material (ship_view.gd `_detail_fit`), not the `LOOK.hull()` result.
+`fitted()` made that copy with a bare `duplicate()`, which rebuilds the AO channel mask from the plain enum and drops
+`ao_floor()`'s RenderingServer mask, while the copied `look_ao_floor` meta still said "floored". Every V2 hull with a
+detail layer (all six factions) lost the floor. Run 3's checks and probe read the `hull()` material, so they passed.
+
+## What changed
+
+- `render/look.gd`: `hull_copy()` is the one way to copy a hull material after `hull()`: it re-applies the floor on the
+  copy when the source had it. `fitted()` uses it. `ao_floor()` stamps `look_ao_floor_id` (the material's own instance
+  id) and `ao_floor_held()` tells a floored material from a copy that only kept the meta, on any renderer.
+- Same leak, other copies: `a4_props.gd derelict()` (hulk finish copies) and `fx_weapons.gd _dark_nozzle()` (the dark
+  nozzle copy a launch shot swaps in) now use `hull_copy()`. `a4_props.gd _o1()` (the A4 O1_37, only on the
+  VS_1767_OLD path) gives its AO surfaces floored copies; its old look is otherwise unchanged.
+- No number changed: `ao_floor` stays 0.3, `world_sky.gd`'s smoothstep fix stays (it changed 0 px on the PC, not counted).
+
+## Checks (cloud, Godot 4.7.2)
+
+- `ship_look_v2_check.gd`: new assertions that the fitted copy holds the floor itself (own id, and the mask on a real
+  renderer), that a bare `duplicate()` is caught, and that `hull_copy()` keeps it. On c238242f's look.gd it fails
+  (`fitted hull copy holds the AO floor itself (id 0, mask <null>)`); on f4f716f9 it passes.
+- `shadow_floor_probe.gd` (lavapipe): real meshes now go through `LOOK.hull()` then `LOOK.fitted()`, and the probe exits 1
+  when a fitted copy lacks the mask. On c238242f's look.gd: exit 1, mask `(1, 0, 0, 0)` where `(0.7, 0, 0, 0.3)` is wanted,
+  and its numbers equal the no-floor run 2 row exactly (the PC's "pixel-identical" finding). On f4f716f9: exit 0.
+  Numbers: `probe_stats_c238242f_fitted.txt`, `probe_stats_f4f716f9.txt`. Sheet: `3020r4_fitted_floor_cloud_f4f716f9.jpg`.
+
+| Real mesh, view (via fitted) | Pure black r3 / r4 | Darkest third r3 / r4 | Lit top tenth r3 / r4 |
+| --- | --- | --- | --- |
+| O1_37, view 3 | 0.0 % / 0.0 % | 34.4 / 36.1 | 182.7 / 183.9 |
+| O1_37, view 4 | 0.0 % / 0.0 % | 39.5 / 40.9 | 169.4 / 170.2 |
+| C14s_23 stern, view 5 | 0.7 % / 0.0 % | 7.4 / 8.7 | 136.5 / 137.2 |
+| C14s_23 stern, view 6 | 0.1 % / 0.0 % | 7.0 / 8.4 | 74.4 / 75.7 |
+
+Lavapipe still does not show the PC's black pockets (different meshes and sky), so this is direction only.
+
+## PC look for the Board to queue (pc-out-3020r4, LOOK3020R4)
+
+Same set and pocket boxes as pc-out-3020r3, main vs this head. Pass: the C14s_23 middle nozzle cone and O1_37's
+overhang, bays and strut underside out of #000000 and still the darkest parts of each hull; the six faction pilots and
+fleet sheets show no washed-out recesses now that the 0.3 floor really reaches every hull (first time on the PC); lit
+contrast as run 3. If the nozzle cone is still black with the floor live, the next step is easing `fr_trough`'s cut
+of `fleet_shade_floor` in world_sky.gd, not more flat ambient.
