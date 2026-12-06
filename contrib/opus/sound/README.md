@@ -241,3 +241,15 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   map 3 t1. Lessons from mastering them: every take had a drums stem, but takes open with up to 1.9 s of silence and
   end on a final chord one to three bars before the requested length, then fade. Loop from the first note to the final
   downbeat, not on the requested bar grid from zero. Listening page: https://claude.ai/artifact/GRfmHrGXjGq4qZ2XCCkBpz.
+
+## Victory, boss victory and defeat stings (issue 3115)
+
+- `elevenlabs_stings_3115.json`: four takes each of victory (10 s raw), boss victory (12 s raw) and defeat (8 s raw), about
+  1,800 credits, orchestral in D like the 2485 boss and map music. `stings_3115.bat --live <folder>` runs it on the PC
+  (R457); relay the mp3s to voidsworn-relay `pc-out-stings3115`.
+- `../tools/sound/sting_master.py <relay folder> <out>`: cuts the lead silence, keeps the final chord's natural ring to
+  45 dB down (no fade cut), levels to -16 LUFS and true peak under -1 dBFS, writes game Oggs, page MP3s and `report.json`
+  with flags against the issue's target lengths. `--end <take>=<s>` cuts a take that runs on past its final chord.
+- `../tools/sound/sting_page.py <out> <page>`: the listening page (today's fanfares dashed, new takes, pick chips; up to two
+  victory picks because the game plays one victory slot at random). Wire only Ryan's picks into `godot/music/tracks/`,
+  `music.json` `stings` and `CREDITS.md` (ElevenLabs paid plan terms, as in the 2485 rows).
