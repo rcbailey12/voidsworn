@@ -152,9 +152,13 @@ async function measureResources(root) {
 }
 
 function needsFor(label, weight = 1, ram = '', vram = '') {
+  // Issue 3095 (Artoo on PR 3100): with no job-count ceiling the declared needs are the protection, so a declared zero
+  // (an empty or mistaken estimate) takes the normal default instead of reserving nothing.
+  const declared = (value, label_) => value === '' ? 0 : amount(value, label_);
+  const r = declared(ram, 'GPU RAM need'), v = declared(vram, 'GPU VRAM need');
   return {
-    ram: ram === '' ? (/trellis/i.test(label) ? policy.trellisRamGiB : policy.defaultRamGiB) : amount(ram, 'GPU RAM need'),
-    vram: vram === '' ? policy.defaultVramGiB * weight : amount(vram, 'GPU VRAM need')
+    ram: r > 0 ? r : (/trellis/i.test(label) ? policy.trellisRamGiB : policy.defaultRamGiB),
+    vram: v > 0 ? v : policy.defaultVramGiB * weight
   };
 }
 

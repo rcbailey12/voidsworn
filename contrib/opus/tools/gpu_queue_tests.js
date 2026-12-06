@@ -58,6 +58,9 @@ async function main() {
     assert.deepEqual(queueSpec('rem PC_GPU_QUEUE=shared', 'Trellis'), { mode: 'shared', needs: { ram: 18, vram: 4 } });
     assert.deepEqual(queueSpec(' REM PC_GPU_QUEUE=shared 2.5 6', 'look'), { mode: 'shared', needs: { ram: 2.5, vram: 6 } });
     assert.deepEqual(queueSpec('rem PC_GPU_QUEUE=staged 2 5', 'look'), { mode: 'staged', needs: { ram: 2, vram: 5 } });
+    // issue 3095 (Artoo on PR 3100): a declared zero takes the normal defaults, never a free reservation
+    assert.deepEqual(queueSpec('rem PC_GPU_QUEUE=shared 0 0', 'paint'), { mode: 'shared', needs: { ram: 1, vram: 4 } });
+    assert.deepEqual(queueSpec('rem PC_GPU_QUEUE=shared 0 0', 'Trellis'), { mode: 'shared', needs: { ram: 18, vram: 4 } });
     assert.throws(() => queueSpec('rem PC_GPU_QUEUE=auto', 'test'), /expected one/);
     assert.equal(modeFor('Godot.exe', '--script speed_test.gd'), 'solo');
     go('GPU cleared');
@@ -115,14 +118,19 @@ async function main() {
     readings = { ...good, ram: 50, vram: 7 };
     assert.equal(await fifth.try(), 3);
     readings = { ...good, ram: 50, vram: 40 };
+    // and with room, a fifth shared job really starts beside the four (no count ceiling)
+    const fifthRun = await fifth.start();
+    assert.equal(fs.readdirSync(path.join(q, 'running')).length, 5);
+    await fifthRun.finish();
+    const sixth = add('look-6', 'shared');
     const speed = add('speed-test', 'solo');
     assert.equal(await speed.try(), 3);
     await a.finish(); await b.finish(); await third.finish(7); await fourth.finish();
     assert(fs.existsSync(path.join(q, 'failed', 'look-3.bat')), 'the worker must file the real exit status');
     const solo = await speed.start();
-    assert.equal(await fifth.try(), 3);
+    assert.equal(await sixth.try(), 3);
     await solo.finish();
-    await (await fifth.start()).finish();
+    await (await sixth.start()).finish();
     const evidence = fs.readFileSync(path.join(q, 'logs', 'gpu_admission.log'), 'utf8').trim().split(/\r?\n/);
     assert(evidence.some(line => /hold look-3.*; RAM$/.test(line)));
     assert(evidence.some(line => /hold look-3.*; VRAM$/.test(line)));
@@ -132,9 +140,9 @@ async function main() {
     assert(evidence.some(line => /hold look-5.*; VRAM$/.test(line)));
     assert(evidence.some(line => /hold speed-test.*waiting to run solo/.test(line)));
     assert(evidence.some(line => /admit speed-test.*jobs 0 running/.test(line)));
-    assert(evidence.some(line => /hold look-5.*; solo$/.test(line)));
-    for (const line of evidence.filter(line => /look-3|speed-test|hold look-5/.test(line))) console.log(line);
-    console.log('PASS GPU queue: third and fourth overlap, resource floors hold with no count ceiling, pause wins, speed runs alone');
+    assert(evidence.some(line => /hold look-6.*; solo$/.test(line)));
+    for (const line of evidence.filter(line => /look-3|speed-test|look-5|hold look-6/.test(line))) console.log(line);
+    console.log('PASS GPU queue: third and fourth overlap, resource floors hold, a fifth starts with room (no count ceiling), pause wins, speed runs alone');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }
 main().catch(e => { console.error(e); process.exitCode = 1; });
