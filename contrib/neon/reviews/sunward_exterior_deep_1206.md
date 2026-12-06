@@ -126,7 +126,7 @@ Coverage does NOT mean random greeble everywhere. Sunward ships read as massive 
 
 **Hard invariants kept unchanged:** Length `14.5 u` (`+7.25` to `-7.25`), loft stations `ST`, silhouette envelope, Oath lance `L1` (`x = +5.75..+7.25`), 4 broadside Sear battery ports per side (`GUN_X = +1.74, +0.435, -0.87, -2.175`, barrels prominent and unobstructed), 5 slatted radiator spires (`R1..R5`), twin engine bells (`E1, E2`), 2 lit frost running lamps per side (`x = +3.3, -4.2`), and break lines `B-1` (`x = +2.95`), `B-2` (`x = -6.05`), `B-3` (`z = -0.75`), `B-4` (spine peel). **No machine crosses a break line (R226); all structural ribs/plates stop cleanly clear of or tear at break lines.**
 
-**Target cam-26 exterior triangle budget:** ~70k to 75k exterior triangles (~95k to 100k total with 25.5k interior triangles, keeping interior share ~26%, well under the 45% guide).
+Withdrawn by R553 (Dec 6): no per-ship triangle budget or target; keep the detail. (Was: **Target cam-26 exterior triangle budget:** ~70k to 75k exterior triangles (~95k to 100k total with 25.5k interior triangles, keeping interior share ~26%, well under the 45% guide).)
 
 | Vigil Zone | Exact Stations & Faces (`voidsworn_S10.py`) | Plate / Armour Layout (Sizes, Directions, Overlaps) | Structural Ribs, Sun Motifs & Fine Detail Placement | Cam 26 Density & Material Notes |
 |---|---|---|---|---|

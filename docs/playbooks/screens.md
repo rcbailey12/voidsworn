@@ -329,11 +329,11 @@ three sectors, and stops ahead readable by icon).
 ## 7. Job template (one screen from a brief)
 
 ```
-Owner: codex (or an Opus helper at medium effort while Codex is busy)
+Owner: opus (an Opus worker builds; Codex only for the PC captures, R557)
 Brief: contrib/opus/briefs/SCREEN.md; docs/playbooks/screens.md; contrib/opus/briefs/ui_style.md and ui_spec.md
 Deliver to: godot/ui/SCREEN/, godot/ui/theme/ (only what the theme lacks), docs/shots/ui_redesign/SCREEN/
-Branch: codex/issue-<number>
-Effort (Codex): high
+Branch: claude/project-thread-<id> (Opus worker)
+Effort: high
 Done when: the checks pass with a read-only test for the screen; captures at 1080 and 1440 of every state the brief lists are committed from the final commit; the report lists every moved item and where it lives. What Ryan will see: the new screen beside the old one.
 ```
 
@@ -346,5 +346,5 @@ enemy's lavender ring and the mint ring under your other ships are board colours
 
 ## 9. Seat
 
-The Board designs the options, writes the brief and judges the captures. Codex or an Opus helper builds. DeepSeek does the
-well-specified follow-ups (a string, a test, a moved fact). Muse checks from outside before or straight after the merge.
+The Board designs the options, writes the brief and judges the captures. An Opus worker builds and Codex runs the PC captures (R557). DeepSeek does the
+well-specified follow-ups until its API credit runs out, then an Opus worker (R557) (a string, a test, a moved fact). Muse checks from outside before or straight after the merge.
