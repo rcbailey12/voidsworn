@@ -344,6 +344,10 @@ uniform float height_scale = 1.0;
 uniform float glow_from = 0.56;
 uniform float gain_a = 1.0;
 uniform float flat_rates = 0.0;   // #230 NB8 capture variant (VS_GAS_FLAT=1): every layer at the base rate; 0 shipped
+// Issue 3062 (R554 item 8, a test Ryan asked for Dec 6): over an opaque hull the gas may be a thin foreground wisp instead
+// of the hard cut: only its densest strands stay, capped at this alpha. 0 (the default) keeps today's crisp cut
+// (RULEBOOK 10.4 stands until Ryan judges the sheet); VS_GAS_WISPS=1 sets HULL_WISP.
+uniform float hull_wisp_cap = 0.0;
 varying vec4 vI;
 varying vec2 vQ;
 varying vec3 vW;
@@ -382,8 +386,9 @@ void fragment() {
 	float dz = texture(depth_tex, SCREEN_UV).r;
 	vec4 vv = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, dz, 1.0);
 	vec3 opaque_world = (INV_VIEW_MATRIX * vec4(vv.xyz / vv.w, 1.0)).xyz;
-	// All gas layers leave opaque hulls intact, even a veil in front of a ship (RULEBOOK 10.4).
-	if (dz > 0.000001 && opaque_world.y > -20.0) { discard; }
+	// All gas layers leave opaque hulls intact (RULEBOOK 10.4); issue 3062's test (off by default): a thin wisp in front.
+	float over_hull = (dz > 0.000001 && opaque_world.y > -20.0) ? 1.0 : 0.0;
+	if (over_hull > 0.5 && hull_wisp_cap <= 0.0) { discard; }
 	float phase = fract(vI.w);
 	// Layer rates and the base drift: contrib/opus/briefs/nebula_motion_spec.md (issue #230, NB8).
 	float rate = band < 0.5 ? 0.6 : (band < 1.5 ? 1.0 : (band < 2.5 ? 1.6 : 0.4));
@@ -439,6 +444,8 @@ void fragment() {
 	float a = 1.0 - exp(-d * dens * layer_gain * 3.2);
 	float ship_band = 1.0 - smoothstep(3.0, 4.5, vW.y);
 	a = min(a, mix(0.62, 0.36, ship_band));
+	// issue 3062: over a hull, keep only the densest strands of this layer, capped low
+	a = mix(a, min(a * smoothstep(0.52, 0.82, n), hull_wisp_cap), over_hull);
 	// Unshaded gas carries its internal light in the final radiance.
 	ALBEDO = col + energy + c_flash;
 	ALPHA = clamp(a * gain_a, 0.0, 0.62);
@@ -782,6 +789,15 @@ func _patches(ps: Array) -> Array:
 	return patches
 
 
+# Issue 3062: the foreground wisp over hulls (a test, off by default until Ryan judges it against today's crisp cut;
+# RULEBOOK 10.4). The most alpha a wisp keeps over a hull, under Neon's 0.18 ceiling. On with VS_GAS_WISPS=1.
+const HULL_WISP := {"gas": 0.14, "storm": 0.12}
+
+
+static func wisps_on() -> bool:
+	return OS.get_environment("VS_GAS_WISPS") == "1"
+
+
 static func _gas_card_shader(storm: bool, high: bool, cached_noise: bool) -> String:
 	var code: String = ION.CARDS if storm else GAS_SHADER
 	var noise: String = WS.NOISE_LATTICE if cached_noise else WS.NOISE
@@ -878,6 +894,8 @@ func _gas(ps: Array, storm: bool, broad_count := -1) -> void:
 	m.set_shader_parameter("sun_v", Vector3(0.45, 0.70, 0.55))   # world.gd SUN
 	if OS.get_environment("VS_GAS_FLAT") == "1":
 		m.set_shader_parameter("flat_rates", 1.0)   # capture variant only (#230 NB8); never set in play
+	if wisps_on():
+		m.set_shader_parameter("hull_wisp_cap", float(HULL_WISP["storm" if storm else "gas"]))   # issue 3062: the wisp test
 	var mk: Array = _mask(ps, 1.5 if storm else 2.0)
 	m.set_shader_parameter("mask_tex", mk[0])
 	m.set_shader_parameter("mask_box", mk[1])

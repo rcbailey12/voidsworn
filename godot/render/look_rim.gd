@@ -24,6 +24,14 @@ var _cfg := {}
 # issue 601: the soft rim light (LookRimSoft) lights only the stack-painted surfaces, with RIM soft of the specular
 var soft := false
 var _soft_seen := false
+# Issue 3062 (R554 item 2): the board's landmark (LOOK.landmark_rig). A share of its colour, and a turn of the light toward
+# it (around the vertical, at most `_lm_turn` degrees) so the bright edge sits on the landmark's side when the landmark is
+# beyond the ships. `_lm_pos` a point landmark (the dead-star well), `_lm_dir` a far one (a planet); neither on open boards.
+var _lm_col := Color.WHITE
+var _lm_mix := 0.0
+var _lm_turn := 0.0
+var _lm_pos := Vector3.INF
+var _lm_dir := Vector3.ZERO
 
 
 func _ready() -> void:
@@ -35,7 +43,7 @@ func _ready() -> void:
 
 func configure() -> void:
 	_cfg = LOOK.rim_of()
-	light_color = _cfg.get("color", Color(0.85, 0.9, 1.0))
+	light_color = (_cfg.get("color", Color(0.85, 0.9, 1.0)) as Color).lerp(_lm_col, clampf(_lm_mix, 0.0, 1.0))
 	light_energy = float(_cfg.get("energy", 0.35)) * (float(_cfg.get("soft_energy", 1.0)) if soft else 1.0)
 	# Fog ignores the hull mask. A rim tune may change surface energy, not the accepted fog budget.
 	light_volumetric_fog_energy = float(LOOK.RIM["energy"]) / light_energy if LOOK.ship_look_v2_enabled() and light_energy > 0.0 else 1.0
@@ -49,6 +57,31 @@ func _process(_dt: float) -> void:
 	_follow()
 
 
+# Issue 3062: set by LOOK.landmark_rig on every battle build (a kept stage resets it with mix 0 and no landmark).
+func set_landmark(col: Color, mix: float, turn_deg: float, pos := Vector3.INF, dir := Vector3.ZERO) -> void:
+	_lm_col = col
+	_lm_mix = mix
+	_lm_turn = turn_deg
+	_lm_pos = pos
+	_lm_dir = dir
+	configure()
+	_follow()
+
+
+# The landmark's bearing from the middle of the view (where the camera's line of sight meets the board plane), flat.
+func _landmark_bearing(cam: Camera3D) -> Vector3:
+	var d := Vector3.ZERO
+	if _lm_pos != Vector3.INF:
+		var o := cam.global_position
+		var f := -cam.global_transform.basis.z
+		var focus := o + f * (-o.y / f.y) if f.y < -0.05 else o + f * 170.0
+		d = _lm_pos - focus
+	elif not _lm_dir.is_zero_approx():
+		d = _lm_dir
+	d.y = 0.0
+	return d.normalized() if d.length() > 0.001 else Vector3.ZERO
+
+
 # The light sits along the camera's line of sight beyond the ships, tipped up by `alpha` degrees about the camera's right
 # axis, and shines back toward the camera.
 func _follow() -> void:
@@ -57,6 +90,12 @@ func _follow() -> void:
 		return
 	var b := cam.global_transform.basis
 	var to_light := (-b.z).rotated(b.x.normalized(), deg_to_rad(float(_cfg.get("alpha", 20.0)))).normalized()
+	if _lm_turn > 0.0:
+		var lm := _landmark_bearing(cam)
+		var flat := Vector3(to_light.x, 0.0, to_light.z)
+		if lm != Vector3.ZERO and flat.length() > 0.001:
+			var ang := flat.normalized().signed_angle_to(lm, Vector3.UP)
+			to_light = to_light.rotated(Vector3.UP, clampf(ang, -deg_to_rad(_lm_turn), deg_to_rad(_lm_turn))).normalized()
 	var up := Vector3.UP if absf(to_light.y) < 0.99 else Vector3.FORWARD
 	global_transform = Transform3D(Basis.looking_at(-to_light, up), global_transform.origin)
 

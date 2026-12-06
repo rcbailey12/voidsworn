@@ -202,6 +202,168 @@ static func apply_fog_key(parent: Node, enabled: bool) -> void:
 		fog_key.hide()
 
 
+# ---------------------------------------------------------------- the board's landmark light (issue 3062, R554 item 2)
+# Ryan, Dec 6 2026 (R554): the key and rim follow the board's landmark, and the ships reflect the real battle sky. One
+# calibrated rig still lights every board: the key keeps V2's strength, specular budget and shadow, the fill keeps its
+# share, the rim keeps its energy. Only where the light comes from, and its colour, follow the landmark:
+#   deadstar  the Hollow Sun sits on the board (rules.gd puts the well near the middle), so one sun direction would light
+#             half the fleet from the wrong side. The disc's own light (world.gd dead_star, an omni at the well) becomes
+#             the key: amber, with shadows, at the key's strength on the "ref_hexes" ring and a gentle falloff ("decay")
+#             so ships near the well read warmer. The directional key (aimed at the sky's Hollow Sun) keeps "sky_share"
+#             of the key's strength with no shadow, so a hull's camera side, turned from the disc, still shows its shape
+#             (the cloud stand-in shots read too dark with the disc alone); the disc takes the rest. The well sits under
+#             the board plane, so the light grazes the hulls (long shadows), the same low angle R545 gave the V2 key.
+#   planet    a planet fills part of the sky (the backdrop planet) or the board (a planet map): the fill and its bounce
+#             come from that planet, in its own colour ("fill_mix" of the way from the cool fill), at the same strength.
+#   open      neither: the calibrated key (aimed at the sky's Hollow Sun, world.gd _configure_sky) and fill, as before.
+# The rim light (look_rim.gd) takes "rim_mix" of the landmark's colour and turns up to "rim_turn" degrees toward it, so
+# a hull's bright edge sits on the landmark's side when the landmark is behind the ships. Reflections: "refl" below.
+# Never an albedo change: hull materials are untouched. Probe: render/test/landmark_light_probe.gd.
+const LANDMARK := {
+	"deadstar": {"col": Color(1.0, 0.68, 0.40), "ref_hexes": 5.0, "decay": 0.5, "reach_k": 1.6, "sky_share": 0.25,
+		"shadow_bias": 0.06, "normal_bias": 0.9, "rim_col": Color(1.0, 0.66, 0.38), "rim_mix": 0.6, "rim_turn": 35.0},
+	"planet": {"fill_mix": 0.65, "rim_mix": 0.3, "rim_turn": 25.0},
+	"open": {"rim_mix": 0.0, "rim_turn": 0.0},
+}
+const HEX_W := 17.3205   # one hex across in world units (board.gd HS * sqrt 3)
+
+# Reflections (world_sky.gd, the cubemap pass only, so specular only: the ambient is a flat colour and never samples the
+# sky, so the diffuse stays dark). sky_gain lifts the real sky the reflection probe already draws (baked nebula, the sky's
+# Hollow Sun disc, the P1 galaxy) over the #1679 gradient; planet_k is the backdrop planet's disc (lit side) and well_k the
+# dead-star disc's warm band, which are meshes the probe cannot see, so the sky pass draws them at their real bearing.
+const REFL := {"sky_gain": 1.6, "planet_k": 0.55, "well_k": 0.9, "well_col": Color(1.0, 0.58, 0.28)}
+
+# The battle starfield about 1.5 stops dimmer (R554; moved from issue 3067). RULEBOOK 10.11's 400 star centres stay:
+# dimmer, not fewer. Scales the star layers and the embedded lamp stars, never the gas, galaxy or Hollow Sun.
+const STAR_DIM := 0.3536   # 2 ^ -1.5
+
+
+static func landmark_kind(deadstar: bool, has_planet: bool) -> String:
+	if deadstar:
+		return "deadstar"
+	return "planet" if has_planet else "open"
+
+
+static func landmark_of(kind: String) -> Dictionary:
+	var d: Dictionary = (LANDMARK.get(kind, LANDMARK["open"]) as Dictionary).duplicate()
+	d.merge((tune.get("landmark", {}) as Dictionary).get(kind, {}), true)
+	return d
+
+
+static func refl_of() -> Dictionary:
+	var d: Dictionary = REFL.duplicate()
+	d.merge(tune.get("refl", {}), true)
+	return d
+
+
+# Godot 4's omni falloff (scene_forward_clustered light code, get_omni_attenuation): a window to zero at the range times
+# distance to the minus decay.
+static func omni_falloff(d: float, reach: float, decay: float) -> float:
+	var nd := pow(d / maxf(reach, 0.001), 4.0)
+	nd = maxf(1.0 - nd, 0.0)
+	return nd * nd * pow(maxf(d, 0.0001), -decay)
+
+
+# The disc light's energy so its light on the reference ring equals the calibrated key's.
+static func disc_key_energy(key_e: float, ref_d: float, reach: float, decay: float) -> float:
+	return key_e / maxf(omni_falloff(ref_d, reach, decay), 1e-6)
+
+
+static func key_energy() -> float:
+	return float(v2_of("key")) if ship_look_v2_enabled() else KEY_ENERGY
+
+
+# The fill's colour on a planet board: the planet's own colour at the cool fill's brightness, fill_mix of the way.
+static func planet_fill_colour(planet_col: Color, mix := -1.0) -> Color:
+	var k := float(landmark_of("planet").get("fill_mix", 0.65)) if mix < 0.0 else mix
+	var lum := planet_col.get_luminance()
+	var want := FILL_COL.get_luminance()
+	var c := planet_col * (want / maxf(lum, 0.001)) if lum > 0.001 else FILL_COL
+	c.a = 1.0
+	return FILL_COL.lerp(c, clampf(k, 0.0, 1.0))
+
+
+# The scene's fill light: the battle's one plain DirectionalLight3D beside the key (apply() aims it). The rim lights
+# carry a script and the fog key a name, so neither is taken for it.
+static func fill_of(key: DirectionalLight3D) -> DirectionalLight3D:
+	var parent := key.get_parent() if key != null else null
+	if parent == null:
+		return null
+	for c in parent.get_children():
+		if c is DirectionalLight3D and c != key and c.get_script() == null and not String(c.name).begins_with("Look"):
+			return c as DirectionalLight3D
+	return null
+
+
+# Points the scene's lights at the board's landmark. `ctx`: kind, and for deadstar "disc" (the well's OmniLight3D),
+# "well" (its position), "board_c" (the board's centre) and "board_far" (the farthest board point from the well); for
+# planet "planet_dir" (toward the planet, from the board) and "planet_col". Safe to call again on a kept stage: every
+# light is set whatever the last board was. Returns what it did, for the probe.
+static func landmark_rig(key: DirectionalLight3D, ctx: Dictionary) -> Dictionary:
+	var kind := String(ctx.get("kind", "open"))
+	var L := landmark_of(kind)
+	var out := {"kind": kind}
+	var fill := fill_of(key)
+	var key_e := key_energy()
+	var share := clampf(float(L.get("sky_share", 0.0)), 0.0, 1.0) if kind == "deadstar" else 1.0
+	if key != null:
+		key.visible = share > 0.0
+		key.light_energy = key_e * share
+		key.shadow_enabled = kind != "deadstar"   # the disc casts the dead-star board's shadows
+		out["key_dir"] = key.global_transform.basis.z if key.is_inside_tree() else key.transform.basis.z
+		out["key_share"] = share
+	if fill != null:
+		var fdir := FILL_DIR.normalized()
+		var fcol := FILL_COL
+		if kind == "planet" and ctx.get("planet_dir") is Vector3 and not (ctx["planet_dir"] as Vector3).is_zero_approx():
+			var to_planet: Vector3 = (ctx["planet_dir"] as Vector3).normalized()
+			fdir = -to_planet   # the fill shines from the planet toward the board
+			fcol = planet_fill_colour(ctx.get("planet_col", FILL_COL))
+		var up := Vector3.RIGHT if absf(fdir.y) > 0.999 else Vector3.UP
+		fill.transform = Transform3D(Basis.looking_at(fdir, up), Vector3.ZERO)
+		fill.light_color = fcol
+		out["fill_dir"] = -fdir   # toward the fill's source, like key_dir
+		out["fill_col"] = fcol
+	var disc := ctx.get("disc") as OmniLight3D
+	if kind == "deadstar" and disc != null:
+		var reach := float(ctx.get("board_far", 200.0)) * float(L["reach_k"])
+		var ref_d := float(L["ref_hexes"]) * HEX_W
+		disc.light_color = L["col"]
+		disc.omni_range = reach
+		disc.omni_attenuation = float(L["decay"])
+		disc.light_energy = disc_key_energy(key_e * (1.0 - share), ref_d, reach, float(L["decay"]))
+		disc.light_specular = float(v2_of("key_spec")) if ship_look_v2_enabled() else 1.0
+		disc.light_volumetric_fog_energy = 0.0 if ship_look_v2_enabled() else 1.0   # the fog keeps LookFogKey's light
+		disc.shadow_enabled = String(ctx.get("quality", "max")) != "low"
+		disc.omni_shadow_mode = OmniLight3D.SHADOW_CUBE
+		disc.shadow_bias = float(L["shadow_bias"])
+		disc.shadow_normal_bias = float(L["normal_bias"])
+		var well: Vector3 = ctx.get("well", disc.global_position if disc.is_inside_tree() else disc.position)
+		var bc: Vector3 = ctx.get("board_c", Vector3.ZERO)
+		# a point on the reference ring, on the board plane, on the board centre's side of the well
+		var out_dir := Vector3(bc.x - well.x, 0.0, bc.z - well.z)
+		out_dir = out_dir.normalized() if out_dir.length() > 1.0 else Vector3.RIGHT
+		var ring := Vector3(well.x, 0.0, well.z) + out_dir * ref_d
+		out["key_dir"] = (well - ring).normalized()   # toward the disc, as seen from the reference ring
+		out["key_e_ring"] = disc.light_energy * omni_falloff(ref_d, reach, float(L["decay"]))
+		out["disc_energy"] = disc.light_energy
+		out["disc_shadow"] = disc.shadow_enabled
+	var rim := key.get_parent().get_node_or_null("LookRim") if key != null and key.get_parent() != null else null
+	var rim_soft := key.get_parent().get_node_or_null("LookRimSoft") if key != null and key.get_parent() != null else null
+	var rim_col: Color = L.get("rim_col", RIM["color"])
+	if kind == "planet":
+		rim_col = planet_fill_colour(ctx.get("planet_col", FILL_COL), 1.0).lerp(Color.WHITE, 0.35)
+	var lm_pos: Vector3 = ctx.get("well", Vector3.INF) if kind == "deadstar" else Vector3.INF
+	var lm_dir: Vector3 = ctx.get("planet_dir", Vector3.ZERO) if kind == "planet" else Vector3.ZERO
+	for r in [rim, rim_soft]:
+		if r != null and r.has_method("set_landmark"):
+			r.call("set_landmark", rim_col, float(L.get("rim_mix", 0.0)), float(L.get("rim_turn", 0.0)), lm_pos, lm_dir)
+	if rim != null:
+		out["rim_col"] = (rim as Light3D).light_color
+		out["rim_turn"] = float(L.get("rim_turn", 0.0))
+	return out
+
+
 # Issue 1777: the faction's native Godot material channels (V2 "pbr").
 static func _pbr_channels(m: BaseMaterial3D, faction: String, authored := false) -> void:
 	var p: Dictionary = (v2_of("pbr") as Dictionary).get(faction, {})
@@ -371,10 +533,17 @@ static func msaa_for_quality(quality: String) -> Viewport.MSAA:
 		_: return Viewport.MSAA_4X
 
 
+# Issue 3062 (R554 item 8): the post effects Ryan approved are on by default in Forward+, each behind its own switch
+# (VS_BATTLE_<flag>=0 turns that one off, for the on and off sheet and a quick way back): the LUT grade, close-up depth of
+# field (DOF), selective SSR and the capital death shockwave (SHOCKWAVE). The dead-star lens (LENSING) and terrain scorch
+# (DECALS) were not in what he saw: they stay opt in (=1) until he picks, and the sheet shows them on and off too.
+const POST_FX_ON := ["LUT", "DOF", "SSR", "SHOCKWAVE"]
+
+
 static func post_fx_enabled(flag: String, display_name: Callable = DisplayServer.get_name,
 		rendering_method: Callable = RenderingServer.get_current_rendering_method) -> bool:
 	var value := OS.get_environment("VS_BATTLE_" + flag)
-	return (value != "0" if flag == "LUT" else value == "1") \
+	return (value != "0" if flag in POST_FX_ON else value == "1") \
 		and display_name.call() != "headless" \
 		and rendering_method.call() == "forward_plus"
 

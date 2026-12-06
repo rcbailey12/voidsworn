@@ -54,14 +54,22 @@ func _check_post_fx_flags() -> void:
 	_check(Look.post_fx_enabled("LUT", windowed, forward_plus), "only 0 turns off the Forward+ grade")
 	_restore_post_fx_env(saved)
 
+	# issue 3062 (R554 item 8): DOF, SSR and the shockwave are on by default in Forward+, each with its own off switch
 	saved = _save_post_fx_env()
-	for flag in ["DOF", "SSR", "LENSING", "SHOCKWAVE", "DECALS"]:
+	for flag in ["DOF", "SSR", "SHOCKWAVE"]:
 		var variable := "VS_BATTLE_" + str(flag)
 		OS.unset_environment(variable)
-		_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " defaults off in Forward+")
+		_check(Look.post_fx_enabled(flag, windowed, forward_plus), flag + " defaults on in Forward+")
 		OS.set_environment(variable, "0")
-		_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " stays off at 0")
-		OS.set_environment(variable, "other")
+		_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " turns off at 0")
+		for other in ["DOF", "SSR", "SHOCKWAVE"]:
+			if other != flag:
+				_check(Look.post_fx_enabled(other, windowed, forward_plus), other + " stays on when only " + flag + " is off")
+		OS.unset_environment(variable)
+	for flag in ["LENSING", "DECALS"]:   # not in what Ryan saw: opt in until he picks
+		OS.unset_environment("VS_BATTLE_" + flag)
+		_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " defaults off in Forward+")
+		OS.set_environment("VS_BATTLE_" + flag, "other")
 		_check(not Look.post_fx_enabled(flag, windowed, forward_plus), flag + " stays off at other values")
 	_restore_post_fx_env(saved)
 
