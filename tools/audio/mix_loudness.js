@@ -30,6 +30,8 @@ function run(cmd, args, log) {
 
 function capture(part) {
   console.log(`capturing ${part} (${secs} s from the first shot)...`);
+  const wav = path.join(out, part + ".wav");
+  if (fs.existsSync(wav)) fs.unlinkSync(wav);   // an old WAV never passes for this run's (Artoo, PR 3144)
   const text = run(godot, ["--headless", "--path", path.join(root, "godot"), "--script", "res://bench/mix_capture.gd", "--",
     "--out", out, "--part", part, "--secs", secs, "--seed", seed], path.join(out, part + "_log.txt"));
   if (!/mix capture: wrote/.test(text)) throw new Error(`no ${part}.wav; see ${path.join(out, part + "_log.txt")}`);
@@ -47,7 +49,11 @@ function measure(dir, part) {
   const summary = text.slice(text.lastIndexOf("Summary:"));
   const num = re => { const m = summary.match(re); return m ? parseFloat(m[1]) : NaN; };
   const short = [...text.matchAll(/ S:\s*(-?[0-9.]+)/g)].map(m => parseFloat(m[1])).filter(x => x > -70);
-  return { I: num(/I:\s*(-?[0-9.]+) LUFS/), LRA: num(/LRA:\s*(-?[0-9.]+) LU/), peak: num(/Peak:\s*(-?[0-9.]+) dBFS/),
+  const d = text.match(/Duration: (\d+):(\d+):([0-9.]+)/);
+  const length = d ? +d[1] * 3600 + +d[2] * 60 + parseFloat(d[3]) : NaN;
+  // Real-time capture loses a little at the start; anything shorter than 95 percent of the request is a broken run.
+  if (!(length >= 0.95 * parseFloat(secs))) throw new Error(`${wav} is ${length.toFixed(1)} s, not about ${secs} s: an incomplete capture`);
+  return { length, I: num(/I:\s*(-?[0-9.]+) LUFS/), LRA: num(/LRA:\s*(-?[0-9.]+) LU/), peak: num(/Peak:\s*(-?[0-9.]+) dBFS/),
     s50: pct(short, 0.5), s90: pct(short, 0.9) };
 }
 

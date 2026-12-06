@@ -32,6 +32,10 @@ func _run() -> void:
 	i = a.find("--out")
 	if i >= 0 and i + 1 < a.size(): out_dir = a[i + 1]
 	DirAccess.make_dir_recursive_absolute(out_dir)
+	# An old WAV must never pass for this run's: remove it before the battle starts (Artoo, PR 3144).
+	for f in [part + ".wav", part + "_cues.txt"]:
+		if FileAccess.file_exists(out_dir.path_join(f)):
+			DirAccess.remove_absolute(out_dir.path_join(f))
 	print("mix capture: part %s, %.0f s after the first shot" % [part, secs])
 	await super._run()
 
@@ -75,6 +79,7 @@ func _play_scene(b, label := "the battle") -> Dictionary:
 	AudioServer.add_bus_effect(0, _rec)   # last on Master, after the limiter: what the speakers get
 	b.begin_with(api)
 	_mute()
+	var full := false
 	while not done[0]:
 		await process_frame
 		_mute()
@@ -83,11 +88,18 @@ func _play_scene(b, label := "the battle") -> Dictionary:
 			_rec.set_recording_active(true)
 			_rec_t = _clock() - _t_start
 		if _first_shot >= 0.0 and _clock() - _t_start > _rec_t + secs:
+			full = true
 			break
-	_save()
+	if not full:
+		# The battle ended (or never fired) before the capture was long enough: no WAV, a failing exit.
+		ended = true
+		printerr("mix capture: FAIL: the battle ended %.1f s after the first shot, before the %.0f s capture" % [maxf(0.0, _clock() - _t_start - _rec_t), secs])
+		quit(1)
+		return {}
+	var ok := _save()
 	ended = true
 	print("mix capture: first shot at %.2f s, stopped at %.2f s, %d cues" % [_first_shot, _clock() - _t_start, _lines.size()])
-	quit(0)
+	quit(0 if ok else 1)
 	return {}
 
 
@@ -99,16 +111,21 @@ func _mute() -> void:
 			AudioServer.set_bus_mute(i, true)
 
 
-func _save() -> void:
+func _save() -> bool:
+	var ok := false
 	if _rec != null and _rec.is_recording_active():
 		_rec.set_recording_active(false)
 		var w := _rec.get_recording()
-		if w != null:
-			w.save_to_wav(out_dir.path_join(part + ".wav"))
-			print("mix capture: wrote %s (%.1f s)" % [out_dir.path_join(part + ".wav"), w.get_length()])
+		var wav := out_dir.path_join(part + ".wav")
+		var err := w.save_to_wav(wav) if w != null else ERR_CANT_CREATE
+		ok = err == OK and FileAccess.file_exists(wav)
+		if ok:
+			print("mix capture: wrote %s (%.1f s)" % [wav, w.get_length()])
+		else:
+			printerr("mix capture: FAIL: could not write %s (error %d)" % [wav, err])
 	var f := FileAccess.open(out_dir.path_join(part + "_cues.txt"), FileAccess.WRITE)
 	if f == null:
-		return
+		return ok
 	f.store_line("# time from the recording start (s), cue, variant, camera distance (-1 = no place), cue gain x call gain")
 	for l in _lines:
 		var c := l.split("\t")
@@ -116,3 +133,4 @@ func _save() -> void:
 		if t >= 0.0:
 			c[0] = "%.3f" % t
 			f.store_line("\t".join(c))
+	return ok
