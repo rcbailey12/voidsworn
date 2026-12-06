@@ -293,23 +293,33 @@ void fragment() {
 	// Issue 3019 run 4: the bake's droplets are round. Its thin edges were tinted amber and faded softly, so they read as
 	// soft glowing amber orbs on the split lip (Neon look r3). The edges are now darker than the core, not lighter, and
 	// a seeded ripple tears each droplet's outline, so the spill reads as ragged wet splashes.
-	vec2 rg = UV * vec2(9.0, 5.0) + vec2(born * 13.7, born * 5.3);
-	vec2 rc = floor(rg);
-	vec2 rf = fract(rg);
-	rf = rf * rf * (3.0 - 2.0 * rf);
-	float h00 = fract(sin(dot(rc, vec2(12.9898, 78.233))) * 43758.5453);
-	float h10 = fract(sin(dot(rc + vec2(1.0, 0.0), vec2(12.9898, 78.233))) * 43758.5453);
-	float h01 = fract(sin(dot(rc + vec2(0.0, 1.0), vec2(12.9898, 78.233))) * 43758.5453);
-	float h11 = fract(sin(dot(rc + vec2(1.0, 1.0), vec2(12.9898, 78.233))) * 43758.5453);
-	float ripple = mix(mix(h00, h10, rf.x), mix(h01, h11, rf.x), rf.y);
+	// Run 5: that ripple was coarse (9 x 5 cells per card) and the alpha cut hard, so the outlines stayed round and
+	// crisp: dark marbles at the split and flat polka dots while fading (Neon look r4). Two fine octaves now fray
+	// each outline into small torn bits, and the spill fades by eroding inward, not as a see-through disc.
+	float ripple = 0.0;
+	float amp = 0.62;
+	vec2 rg = UV * vec2(34.0, 19.0) + vec2(born * 13.7, born * 5.3);
+	for (int o = 0; o < 2; o++) {
+		vec2 rc = floor(rg);
+		vec2 rf = fract(rg);
+		rf = rf * rf * (3.0 - 2.0 * rf);
+		float h00 = fract(sin(dot(rc, vec2(12.9898, 78.233))) * 43758.5453);
+		float h10 = fract(sin(dot(rc + vec2(1.0, 0.0), vec2(12.9898, 78.233))) * 43758.5453);
+		float h01 = fract(sin(dot(rc + vec2(0.0, 1.0), vec2(12.9898, 78.233))) * 43758.5453);
+		float h11 = fract(sin(dot(rc + vec2(1.0, 1.0), vec2(12.9898, 78.233))) * 43758.5453);
+		ripple += amp * mix(mix(h00, h10, rf.x), mix(h01, h11, rf.x), rf.y);
+		amp = 0.38;
+		rg = rg * 2.37 + vec2(17.1, 3.9);
+	}
 	ALBEDO = pigment * mix(1.0, 0.62, thin) * mix(0.33, 1.0, body.r) * mix(1.0, 0.73, flight);
 	// Issue 3019 run 2: dark wet umber droplets with a modest wet sheen. Run 1's olive ichor and hot highlights read as
 	// glowing yellow-green orbs on the split seam (R506, Ryan Dec 3).
 	SPECULAR = mix(0.20, 0.28, thin);
 	ROUGHNESS = mix(0.22, 0.34, thin);
-	float solid = smoothstep(0.18 + 0.30 * ripple, 0.30 + 0.30 * ripple, body.a);
-	ALPHA = solid * mix(0.72, 0.95, 1.0 - thin) * mix(1.0, 0.83, flight)
-		* (1.0 - smoothstep(0.40, 1.0, t));
+	float erode = smoothstep(0.40, 1.0, t);
+	float cut = 0.14 + 0.34 * ripple + 0.55 * erode;
+	float solid = smoothstep(cut, cut + 0.16, body.a);
+	ALPHA = solid * mix(0.66, 0.92, 1.0 - thin) * mix(1.0, 0.80, flight) * (1.0 - 0.6 * erode);
 #else
 	float edge = 0.0;
 	float wet = 0.0;

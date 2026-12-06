@@ -262,6 +262,8 @@ uniform float gate = 1.0;
 uniform bool split_stream = false;
 uniform vec3 split_wisp_tint = vec3(0.0);
 uniform float split_fade_start_s = 0.46;
+// Issue 3019 run 5: a plume's own fade-in; 0 keeps the default ramp. The Chorus rupture mist uses 0.06 s.
+uniform float fade_in_s = 0.0;
 uniform float sheath_prism = 0.0;
 uniform vec3 split_skin_normal = vec3(0.0);
 varying float plume_depth_v;
@@ -346,7 +348,7 @@ void fragment() {
 	float depth = -hit.z / max(hit.w, 0.000001);
 	soft = smoothstep(0.0, max(dimensions.y * 0.08, 0.035), depth - plume_depth_v);
 #endif
-	float live = smoothstep(0.0, heated_sheath ? 0.04 : (split_stream ? 0.07 : 0.16), age);
+	float live = smoothstep(0.0, fade_in_s > 0.0 ? fade_in_s : (heated_sheath ? 0.04 : (split_stream ? 0.07 : 0.16)), age);
 	if (life_s > 0.0) {
 		float fade_start = split_stream ? split_fade_start_s : life_s * 0.42;
 		live *= 1.0 - smoothstep(fade_start, life_s, age);

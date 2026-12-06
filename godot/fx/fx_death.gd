@@ -6541,15 +6541,18 @@ static func _rupture_break(fx, s, wet: Dictionary, xf: Transform3D, inherited: V
 				# face and up across the screen, still a broken umber spray that is gone in about a second and a half.
 				debris.rupture_mist(fx, root, (n * 0.8 + aim * 0.5 + Vector3.UP * 0.3).normalized(), fx.now + 0.02 * i,
 					L * (0.24 if i == 0 else 0.19), 1.3, face[3] + n * L * 0.04, 1.25 if i == 0 else 1.1, tangent)
+				# Run 5: the two split jets were L * 0.34 and 0.27 long, so the bake's round droplets drew as giant dark
+				# balls and an oval pod, plainly round even at cam 60 (Neon look r4). They are now a short wet leak about
+				# the heavy hit's size; the torn chunks and the mist carry the burst.
 				var jet_aim := aim if i == 0 else (n - tangent * 0.44 + Vector3.UP * 0.57).normalized()
-				debris.organic_jet(fx, wet, root, jet_aim, fx.now + 0.055 * i, L * (0.34 if i == 0 else 0.27),
-					1.18 if i == 0 else 0.95, "ichor", node, 0.36 if i == 0 else 0.32)
+				debris.organic_jet(fx, wet, root, jet_aim, fx.now + 0.055 * i, L * (0.11 if i == 0 else 0.09),
+					0.80 if i == 0 else 0.70, "ichor", node, 0.26 if i == 0 else 0.24)
 			# Run 4: the third, forked jet at the split is gone; its droplets were the soft round orbs on the split lip
 			# (Neon look r3). One leak from each torn face is enough.
 			if i == 0 and faces.size() == 1:
 				var fork := (n * 0.6 - tangent * 0.50 + Vector3.UP * 0.78).normalized()
 				debris.organic_jet(fx, wet, p.lerp(q, 0.17) + fork * L * 0.012, fork, fx.now + 0.115,
-					L * 0.22, 0.82, "ichor", node, 0.38)
+					L * 0.08, 0.66, "ichor", node, 0.26)
 	if faces.size() >= 2:
 		if core != null:
 			var a: Node3D = faces[0][0]

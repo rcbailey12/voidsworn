@@ -299,7 +299,11 @@ static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Ve
 # Run 4: run 3's puffs (0.26 to 0.40 of a 3.4 size reach, tone 0.15, under 0.6 s) were near invisible at cam 60 (Neon
 # look r3). The puffs are bigger, a little lighter (still umber, never beige or bone), live a little longer, and fan
 # across `across` (the hull's face) so the spray spreads over the screen instead of pointing at the camera.
-const MIST_TONE := Vector3(0.21, 0.105, 0.06)
+# Run 5: the heavy hit's mist missed its peak frame (impact + 0.16 s) and showed only at + 0.40 s as a muddy smudge over
+# the tan ribs (Neon look r4). All puffs are born within 0.03 s, start a little clear of the skin (the soft depth fade
+# hid them against the hull), fade in over 0.06 s, and the tone is a darker umber that holds against sunlit chitin.
+const MIST_TONE := Vector3(0.17, 0.085, 0.05)
+const MIST_FADE_IN := 0.06
 const MIST_PUFFS := 7
 static func rupture_mist(fx, p: Vector3, axis: Vector3, T: float, length: float, life: float, drift: Vector3,
 		strength := 1.0, across := Vector3.ZERO) -> Array:
@@ -312,9 +316,12 @@ static func rupture_mist(fx, p: Vector3, axis: Vector3, T: float, length: float,
 	var count := MIST_PUFFS if fx.quality != "low" else 3
 	for i in count:
 		var fan := (dir + side * r.randf_range(-0.95, 0.95) + lift * r.randf_range(-0.25, 0.25)).normalized()
-		var start := p + fan * length * r.randf_range(0.0, 0.36)
+		if i < 2:
+			# A couple of puffs climb past the dorsal outline, where they read against space.
+			fan = (fan + Vector3.UP * 0.55).normalized()
+		var start := p + fan * length * r.randf_range(0.08, 0.36)
 		var span := length * r.randf_range(0.36, 0.52)
-		var born := T + i * 0.03 + r.randf_range(0.0, 0.03)
+		var born := T + r.randf_range(0.0, 0.03)
 		var last := life * r.randf_range(0.6, 0.9)
 		var mist: MeshInstance3D = load("res://fx/fx_damage_plume.gd").puff(fx, "chorus", start, fan, born, span, last,
 			strength * r.randf_range(0.8, 1.0), drift * r.randf_range(0.6, 1.1) + fan * span * 0.6, 0.85, 1.0)
@@ -322,6 +329,7 @@ static func rupture_mist(fx, p: Vector3, axis: Vector3, T: float, length: float,
 			var m := mist.material_override as ShaderMaterial
 			m.set_shader_parameter("colour_sheath", MIST_TONE)
 			m.set_shader_parameter("split_wisp_tint", MIST_TONE)
+			m.set_shader_parameter("fade_in_s", MIST_FADE_IN)
 			puffs.append(mist)
 	return puffs
 
