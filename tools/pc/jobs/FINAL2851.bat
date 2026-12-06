@@ -161,7 +161,7 @@ echo 4 match sheets in pc-out\match >> "%RES%"
 :done
 if defined FAILED (echo done FAILED: %FAILED% >> "%RES%") else (echo done PASS >> "%RES%")
 rem ---- 5. relay (on a pass or a fail, so the Board sees either)
-powershell -NoProfile -ExecutionPolicy Bypass -File "%TL%\pc\relay_push.ps1" 2851final "%D%" > "%J%\log_relay.txt" 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TL%\pc\relay_push.ps1" 2851final "%D%" results > "%J%\log_relay.txt" 2>&1
 if errorlevel 1 echo relay FAILED: see %J%\log_relay.txt >> "%RES%"
 if defined FAILED (echo all done FAILED: %FAILED% >> "%RES%" & type "%RES%" & exit /b 1)
 echo all done PASS >> "%RES%"
