@@ -703,7 +703,13 @@ func _fleet_part() -> void:
 	var codes: Array = []
 	for key in HT.AI_HULLS:
 		codes.append([str(key), str(HT.AI_HULLS[key])])
+	# Issue 3062: --fleet-skies world and --fleet-codes C14s_23,O1_37 draw only those skies and hulls. The file numbers
+	# stay those of the whole sheet, so a frame box measured on a full run (12_C14s_23__c26.png) names the same frame.
+	var only_skies: Array = Array(str(args.get("fleet-skies", "")).split(",", false))
+	var only_codes: Array = Array(str(args.get("fleet-codes", "")).split(",", false))
 	for sky in SKIES:
+		if not only_skies.is_empty() and not only_skies.has(str(sky[0])):
+			continue
 		var terrain := {}
 		if bool(sky[2]):
 			for k in STORM_HEXES:
@@ -714,6 +720,9 @@ func _fleet_part() -> void:
 		DirAccess.make_dir_recursive_absolute(d)
 		var n := 0
 		for fc in codes:
+			if not only_codes.is_empty() and not only_codes.has(str(fc[1])):
+				n += 1
+				continue
 			_clear()
 			seed(2070)
 			fx.rng.seed = 11

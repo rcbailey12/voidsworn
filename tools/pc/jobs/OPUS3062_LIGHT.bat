@@ -16,7 +16,10 @@ rem   timing       battle_post_fx_bench.gd --timing: one solo GPU timing per eff
 rem                render caps lifted (SSR every faction, SSR 64 steps, pearl glow uncapped, sun shadow atlas 8192) and
 rem                every default on together, each with its VRAM; summary.md marks each GPU render p95 against 12.5 ms
 rem                and VRAM against 16 GB (GPU render time only, not total frame time: that is the #3087 stress run)
-rem Then control (same rows files, copied from the head before the slot moves): look_light and look_gas once.
+rem   black_boxes  issue 3020's last five Neon boxes (pc-out-3020r5 neon_boxes.txt): look_bench --part fleet --fleet-cams 26
+rem                --battle-grade on the world sky (head draws only C14s_23 and O1_37; a control without the filter draws the
+rem                whole fleet, same frames), then bench/black_box_share.gd prints the pure-black share per box
+rem Then control (same rows files, copied from the head before the slot moves): look_light, look_gas and black_boxes.
 rem Every step's return code goes to returns.txt; a failed step is recorded and later steps still run. summary.md in
 rem the out folder says COMPLETE only when every expected picture and timing mode exists on every side (else INCOMPLETE).
 setlocal EnableExtensions DisableDelayedExpansion
@@ -80,6 +83,7 @@ set "RC=%ERRORLEVEL%" & call :rc "head probe"
 :one_look
 set "JW_STEP=%1 look light" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\look_light\bench.json" & call "%JW%" run 3600 "%JW_GODOT%" --path "%OJ_REPO%\godot" %LB% -- --out "%O%\look_light" --part moments --moments "%OJ_OUT%\look_moments_3062.json" --commit %2 > "%O%\look_light.txt" 2>&1
 set "RC=%ERRORLEVEL%" & call :rc "%1 look light"
+call :boxes %1 %2
 if /i "%1"=="head" goto one_gas_head
 set "JW_STEP=%1 look gas" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\look_gas\bench.json" & call "%JW%" run 3600 "%JW_GODOT%" --path "%OJ_REPO%\godot" %LB% -- --out "%O%\look_gas" --part moments --moments "%OJ_OUT%\look_moments_3062_gas.json" --commit %2 > "%O%\look_gas.txt" 2>&1
 set "RC=%ERRORLEVEL%" & call :rc "%1 look gas"
@@ -100,6 +104,25 @@ set "TMO_FATAL_PATTERN="
 :one_errors
 findstr /l /c:"SCRIPT ERROR" "%O%\*.txt" > "%O%\script_errors.txt"
 if not errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "%1: a run logged a script error, see %1\script_errors.txt")
+exit /b 0
+
+rem ---- the five Neon boxes: the world-sky fleet frames at camera 26, then the pure-black share in each box. The measuring
+rem script runs from the head's copy in OJ_OUT (a control commit may not have it).
+:boxes
+set "JW_STEP=%1 fleet c26" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\fleet_c26\fleet\world" & call "%JW%" run 5400 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 res://bench/look_bench.tscn -- --out "%O%\fleet_c26" --part fleet --fleet-cams 26 --fleet-skies world --fleet-codes C14s_23,O1_37 --battle-grade --commit %2 > "%O%\fleet_c26.txt" 2>&1
+set "RC=%ERRORLEVEL%" & call :rc "%1 fleet c26"
+if /i "%1"=="head" copy /y "%OJ_REPO%\godot\bench\black_box_share.gd" "%OJ_OUT%\black_box_share.gd" > nul
+set "FW=%O%\fleet_c26\fleet\world"
+set "F_C14="
+set "F_O1="
+for %%I in ("%FW%\*_C14s_23__c26.png") do set "F_C14=%%~fI"
+for %%I in ("%FW%\*_O1_37__c26.png") do set "F_O1=%%~fI"
+if not defined F_C14 set "F_C14=%FW%\missing_C14s_23__c26.png"
+if not defined F_O1 set "F_O1=%FW%\missing_O1_37__c26.png"
+set "JW_STEP=%1 black boxes C14s_23" & set "JW_CONTINUE=1" & call "%JW%" run 300 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --script "%OJ_OUT%\black_box_share.gd" -- "%F_C14%" C14s_23_nozzle_cone:575:530:612:585 C14s_23_fluted_nozzle_core:578:538:608:578 > "%O%\black_boxes_C14s_23.txt" 2>&1
+set "RC=%ERRORLEVEL%" & call :rc "%1 black boxes C14s_23"
+set "JW_STEP=%1 black boxes O1_37" & set "JW_CONTINUE=1" & call "%JW%" run 300 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --script "%OJ_OUT%\black_box_share.gd" -- "%F_O1%" O1_37_upper_left_overhang_fold:450:415:690:510 O1_37_lower_right_metal_groove:1260:680:1380:850 O1_37_upper_right_bay:1490:360:1630:440 > "%O%\black_boxes_O1_37.txt" 2>&1
+set "RC=%ERRORLEVEL%" & call :rc "%1 black boxes O1_37"
 exit /b 0
 
 rem ---- one post effect, off (left) and on (right) on every 1779 sheet

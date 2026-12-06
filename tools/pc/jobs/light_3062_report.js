@@ -43,6 +43,35 @@ function rowsTable(title, file, sides) {
 rowsTable('Look bench: landmark light (bench/look_moments_3062.json), cameras 170 and 26', 'look_moments_3062.json', ['control', 'head']);
 rowsTable('Look bench: gas over hulls (bench/look_moments_3062_gas.json)', 'look_moments_3062_gas.json', ['control', 'head_wisps_off', 'head_wisps_on']);
 
+// Issue 3020's last five Neon boxes (pc-out-3020r5 neon_boxes.txt), world sky, camera 26: pure-black (#000000) share.
+// Target (Board): under about 3 percent. Run 5 c497eb5e numbers are shown for reference.
+const BOXES = [
+  ['C14s_23_nozzle_cone', '14.64%'], ['C14s_23_fluted_nozzle_core', '21.42%'], ['O1_37_upper_left_overhang_fold', '9.11%'],
+  ['O1_37_lower_right_metal_groove', '7.31%'], ['O1_37_upper_right_bay', '5.29%'],
+];
+function boxes(side) {
+  const found = {};
+  for (const f of ['black_boxes_C14s_23.txt', 'black_boxes_O1_37.txt']) {
+    for (const l of read(path.join(out, side, f)).split(/\r?\n/)) {
+      const m = /^BLACK_BOX (\S+) ([\d.]+) (\d+)\/(\d+)/.exec(l.trim());
+      if (m) found[m[1]] = { pct: parseFloat(m[2]), px: `${m[3]}/${m[4]}` };
+    }
+  }
+  return found;
+}
+const bc = boxes('control');
+const bh = boxes('head');
+L.push('## Pure-black share in the five Neon boxes (world sky, camera 26, target under about 3%)', '',
+  '| box | 3020 run 5 | control (main) | head | head under 3% |', '|---|---|---|---|---|');
+for (const [box, r5] of BOXES) {
+  const c = bc[box];
+  const h = bh[box];
+  if (!c) missing.push(`control black box ${box}`);
+  if (!h) missing.push(`head black box ${box}`);
+  L.push(`| ${box} | ${r5} | ${c ? `${c.pct.toFixed(2)}% (${c.px})` : 'MISSING'} | ${h ? `${h.pct.toFixed(2)}% (${h.px})` : 'MISSING'} | ${h ? (h.pct < 3 ? 'yes' : 'NO') : ''} |`);
+}
+L.push('');
+
 // Post effects: each effect alone, after side vs before side (battle_post_fx_bench --treat).
 const STILLS = ['dead_star_lens', 'ssr_ithar', 'ssr_deathless', 'ssr_chorus', 'capital_death', 'station_T2', 'asteroid', 'flagship_podium'];
 const EFFECTS = ['LUT', 'DOF', 'SSR', 'SHOCKWAVE', 'LENSING', 'DECALS', 'WISPS'];
