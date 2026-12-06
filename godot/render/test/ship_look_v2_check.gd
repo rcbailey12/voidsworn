@@ -173,6 +173,19 @@ func _run() -> void:
 	# the dummy renderer (headless) keeps no material params; a real renderer must hold the mask on the material
 	var p_on = RenderingServer.material_get_param(ao_on.get_rid(), "ao_texture_channel")
 	check(p_on == null or Vector4(p_on.x, p_on.y, p_on.z, p_on.w if p_on is Vector4 else p_on.d) == want, "on: the material holds the floored AO mask (%s)" % str(p_on))
+	# issue 3020 r4: ShipView draws LOOK.fitted()'s copy, not the hull() result, and a duplicate() drops the RenderingServer
+	# mask while it keeps the meta (the PC drew run 3 unfloored). The mask must sit on the fitted copy itself: the copy
+	# carries its own instance id in "look_ao_floor_id" (the dummy renderer keeps no params) and, on a real renderer, the mask.
+	var ao_fit := LOOK.fitted(ao_on, 2.0) as BaseMaterial3D
+	var p_fit = RenderingServer.material_get_param(ao_fit.get_rid(), "ao_texture_channel")
+	check(ao_fit != ao_on and ao_fit.detail_enabled and ao_fit.get_meta("look_ao_floor_id", 0) == ao_fit.get_instance_id()
+		and (p_fit == null or Vector4(p_fit.x, p_fit.y, p_fit.z, p_fit.w if p_fit is Vector4 else p_fit.d) == want),
+		"on: ShipView's fitted hull copy holds the AO floor itself (id %s, own %d, mask %s)"
+		% [str(ao_fit.get_meta("look_ao_floor_id", 0)), ao_fit.get_instance_id(), str(p_fit)])
+	var ao_dup := ao_on.duplicate() as BaseMaterial3D
+	check(ao_dup.get_meta("look_ao_floor_id", 0) != ao_dup.get_instance_id(), "on: a bare duplicate() is caught as unfloored")
+	var ao_cp: BaseMaterial3D = LOOK.hull_copy(ao_on)
+	check(ao_cp.get_meta("look_ao_floor_id", 0) == ao_cp.get_instance_id(), "on: LOOK.hull_copy() keeps the AO floor")
 	var ao_dmg := HULL.damage_material(ao_on, Transform3D.IDENTITY, {}, 10.0)
 	check(ao_dmg.get_shader_parameter("hull_ao_channel") == want,
 		"on: a damaged hull keeps the AO floor (%s)" % str(ao_dmg.get_shader_parameter("hull_ao_channel")))

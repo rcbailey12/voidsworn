@@ -8,6 +8,8 @@ extends SceneTree
 # Issue 3020 r3: two real meshes with their own baked AO maps join the stand-ins (hulls_hi/O1_37 and hulls_hi/C14s_23, the
 # repo's mesh-and-map hulls, drawn as render/build_assets.gd draws them: vertex cavity as albedo, AO map in red, normal
 # map), because both maps bake AO 0 in their deepest pockets and the stand-ins carried no AO at all. Views 3 to 6 look at them.
+# Issue 3020 r4: they take LOOK.fitted() after LOOK.hull(), the way ShipView draws every hull, and the probe exits 1 when the
+# fitted copy lacks the AO floor mask (rows with ao_floor 0 are skipped).
 #   VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json xvfb-run -a -s "-screen 0 1280x720x24" godot --path godot
 #     --rendering-driver vulkan --resolution 1280x720 --script res://render/test/shadow_floor_probe.gd -- OUT_DIR
 
@@ -34,6 +36,7 @@ var env: Environment
 var parts: Array = []   # [name, [MeshInstance3D...], [Material...]]
 var cam: Camera3D
 var sky_mat: ShaderMaterial
+var fitted_fail: Array = []   # issue 3020 r4: real meshes whose fitted material lost the AO floor mask
 
 
 func _init() -> void:
@@ -238,6 +241,7 @@ func _real(label: String, code: String, faction: String, origin: Vector3, scale:
 	var entry := _part(label, origin, "", Color.WHITE, 0.0, 1.0)
 	entry[2] = m   # LOOK.hull runs per row in _light (it reads the row's tune)
 	entry.append(faction)
+	entry.append(scale)   # issue 3020 r4: the fitted scale LOOK.fitted takes (ShipView's k)
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.scale = Vector3.ONE * scale
@@ -250,9 +254,17 @@ func _light(tune: Dictionary) -> void:
 	LOOK.tune = {"v2": tune}
 	LOOK.apply(env, key, fill, {"quality": "max", "rim": false})
 	# issue 3020 r3: the real meshes take this row's hull pass (the AO floor is a material setting, not a light)
+	# issue 3020 r4: and then LOOK.fitted(), as ShipView._detail_fit does: run 3's probe drew hull()'s material, so it showed
+	# a floor the PC never drew (fitted()'s copy dropped the mask). The probe fails (exit 1) when a fitted copy lacks the mask.
 	for e in parts:
 		if e.size() > 4:
-			var hm: Material = LOOK.hull(e[2], String(e[4]), true)
+			var hm: Material = LOOK.fitted(LOOK.hull(e[2], String(e[4]), true), float(e[5]))
+			var aof := clampf(float(LOOK.v2_of("ao_floor")), 0.0, 1.0)
+			if aof > 0.0 and hm is BaseMaterial3D and (hm as BaseMaterial3D).ao_enabled:
+				var p = RenderingServer.material_get_param(hm.get_rid(), "ao_texture_channel")
+				var want := LOOK.ao_floor_mask(BaseMaterial3D.TEXTURE_CHANNEL_RED, aof)
+				if p == null or Vector4(p.x, p.y, p.z, p.w if p is Vector4 else p.d) != want:
+					fitted_fail.append("%s: fitted material mask %s, want %s" % [e[0], str(p), str(want)])
 			for mi in e[1]:
 				(mi as MeshInstance3D).material_override = hm
 	sky_mat.set_shader_parameter("sun_dir", LOOK.sun_direction())
@@ -347,5 +359,9 @@ func _run() -> void:
 	var f := FileAccess.open(out.path_join("stats.txt"), FileAccess.WRITE)
 	f.store_string(report)
 	f.close()
+	if not fitted_fail.is_empty():
+		print("SHADOW FLOOR PROBE FAIL: the fitted hull lost the AO floor\n  " + "\n  ".join(fitted_fail))
+		quit(1)
+		return
 	print("SHADOW FLOOR PROBE DONE")
 	quit(0)

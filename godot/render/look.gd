@@ -205,9 +205,12 @@ static func shade_spec_floor() -> Vector3:
 # Issue 3020 r3: a floor under the baked AO texture, so a deep pocket keeps some ambient and sky reflection (see V2
 # "ao_floor"). Godot's StandardMaterial3D reads AO as dot(texture, ao_texture_channel); the channel mask gets 1 - floor on
 # the AO channel and the floor on alpha (1 on these opaque RGB maps), so AO becomes floor + (1 - floor) x AO with no
-# texture copy. The mask lives on the material's RenderingServer copy, so a duplicate() of the result loses it: call this
-# again on the copy (fx_hull.gd's damaged hull reads the "look_ao_floor" meta instead). ORMMaterial3D reads AO without a
-# mask and is left as it is. A no-op when V2 is off, the floor is 0 or the material has no AO texture.
+# texture copy. The mask lives on the material's RenderingServer copy, so a duplicate() of the result loses it while the
+# copied "look_ao_floor" meta still says floored (issue 3020 r4: LOOK.fitted() did exactly that on every ShipView hull, so
+# the PC never drew the floor): copy a hull material with hull_copy(), never a bare duplicate(). fx_hull.gd's damaged hull
+# reads the "look_ao_floor" meta instead. "look_ao_floor_id" holds the instance id of the material the mask was set on, so
+# ao_floor_held() can tell a floored material from a copy of one even on the dummy renderer. ORMMaterial3D reads AO without
+# a mask and is left as it is. A no-op when V2 is off, the floor is 0 or the material has no AO texture.
 static func ao_floor(m: BaseMaterial3D) -> void:
 	if m == null or m is ORMMaterial3D or not m.ao_enabled or m.ao_texture == null or not ship_look_v2_enabled():
 		return
@@ -218,6 +221,27 @@ static func ao_floor(m: BaseMaterial3D) -> void:
 		return
 	RenderingServer.material_set_param(m.get_rid(), "ao_texture_channel", ao_floor_mask(m.ao_texture_channel, f))
 	m.set_meta("look_ao_floor", f)
+	m.set_meta("look_ao_floor_id", m.get_instance_id())
+
+
+# Issue 3020 r4: true when this very material carries the floored AO mask (not a copy that only kept the meta).
+static func ao_floor_held(m: Material) -> bool:
+	return m != null and m.has_meta("look_ao_floor") and m.get_meta("look_ao_floor_id", 0) == m.get_instance_id()
+
+
+# Issue 3020 r4: the one way to copy a hull material after hull() ran. A duplicate() keeps the meta but drops the AO floor's
+# RenderingServer mask, so the copy drops the stale floor metas and takes the floor again (only when its source had it).
+static func hull_copy(m: BaseMaterial3D) -> BaseMaterial3D:
+	if m == null:
+		return null
+	var c := m.duplicate() as BaseMaterial3D
+	for meta in m.get_meta_list():
+		c.set_meta(meta, m.get_meta(meta))
+	if c.has_meta("look_ao_floor"):
+		c.remove_meta("look_ao_floor")
+		c.remove_meta("look_ao_floor_id")
+		ao_floor(c)
+	return c
 
 
 # The AO channel mask with the floor folded in (also used by fx_hull.gd for the damaged hull shader).
@@ -385,9 +409,7 @@ static func fitted(m: Material, k: float) -> Material:
 		return m
 	var key := "%d|%.3f" % [m.get_instance_id(), absf(k)]
 	if not _fit_cache.has(key):
-		var c := b.duplicate() as BaseMaterial3D
-		for meta in b.get_meta_list():
-			c.set_meta(meta, b.get_meta(meta))
+		var c := hull_copy(b)   # issue 3020 r4: keeps the AO floor (a bare duplicate() dropped it on every ShipView hull)
 		detail_fit(c, k)
 		_fit_cache[key] = c
 	return _fit_cache[key]
