@@ -3245,7 +3245,7 @@ function Complete-CodexFailedRun($repo, $folder, $state, [switch]$Real) {
 function Runner-HashFiles {
   @('codex_issue.bat','codex_issue.ps1','runner_common.ps1','work_issue.bat','work_issue.ps1','review_evidence.ps1',
     'run_timeout.ps1','tmo.bat','gpu_slots.js','facts.json','disk_space.ps1','janitor.ps1','janitor_salvage.ps1',
-    'janitor_neon.ps1','janitor_relay.ps1','neon_idle_threads.js','janitor.bat','sandbox_handoff.ps1')
+    'janitor_neon.ps1','janitor_relay.ps1','janitor_export.ps1','neon_idle_threads.js','janitor.bat','sandbox_handoff.ps1')
 }
 function End-Announcement($s, $code = '', [hashtable]$diagnostic = $null, [switch]$KeepComment) {
   $g = $s.github

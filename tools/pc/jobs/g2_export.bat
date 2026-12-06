@@ -106,6 +106,9 @@ powershell -NoProfile -Command ^
   "} finally { $lock.Dispose() }" >> "%LOG%" 2>&1
 if errorlevel 1 goto failed
 echo OK: %LIVE_EXPORT%\Voidsworn.exe >> "%LOG%"
+rem Issue 3076: old export-candidate-* folders and all but the newest export-previous-* go now (KEEP_*.txt naming an open
+rem issue keeps a folder); the janitor logs each removal with its size. Its result never changes this job's.
+powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0..\janitor.ps1" --after-export "%ROOT%." "export-candidate-%BUILD_ID%" >> "%LOG%" 2>&1
 exit /b 0
 
 :failed
