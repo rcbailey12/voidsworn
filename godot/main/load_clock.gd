@@ -13,8 +13,8 @@ static var active := false
 static var kind := ""
 static var count := 0
 static var t0 := 0
-static var marks: Array = []
-static var notes := {}
+static var marks: Array = []   # not GPU: stage names and microsecond times
+static var notes := {}   # not GPU: numbers and text copied from the battle (seed, ships, load stats)
 # Set only by main/load_clock_drive.gd (VS_LOAD_CLOCK_QUICK_SEED): every timed Quick battle plays the same fleets and map,
 # so a first and a repeat battle differ only by what the game has warm. 0 (the player's game): a fresh roll as always.
 static var quick_seed := 0
