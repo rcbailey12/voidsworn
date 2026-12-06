@@ -13,6 +13,11 @@ say "Refs #N" for an issue with a queued Codex job (it blocks the run, exit 14).
 **Ryan's standing test (Dec 4 20:12 UTC): everything is one model.** Damage, material, exterior, fine detail and weapons
 come from the ship's own geometry, kit and hull finish, never a separate shader or paint standing in for shape.
 R547: Ryan sees final cam 26/170 views of every ship before its final rebake. R551: plates and seams fit the hull.
+**Dec 6 rulings (RULEBOOK 0.4, 0.12, 2.6, 2.7a, 3.14, 3.15):** R553 no per-ship triangle budget or target, detail scales up.
+R554 graphics moonshot slice (Vigil vs Prism). R555 limits loosened: map sizes are minimums, look numbers warn and never fail,
+Glasswright glass may refract. R556 every cap names a real reason or goes; pictures attach full-size close crops. R557 builds
+and fixes go to Opus workers, Codex only for PC-lane jobs, no new DeepSeek jobs. R558 everything is one model. R559 no fast
+mode for new Codex jobs.
 
 **Who builds now (Ryan, Dec 6 00:37 and 01:35 UTC):** Opus is reset, so builds and fixes go to Opus worker threads
 ("yes opus for builds"); Codex is low (about 18 percent weekly), so keep it for jobs that need the PC lanes. Neon is back
@@ -39,7 +44,7 @@ board\ALLOW_BOARD_AUTO2.bat (watcher restart and slot clears without him); don't
 - 2966 Sunward wreck insides r6 (Opus worker; PR 2969). r5 fixed the paint wash and blur Ryan saw.
 - 2964 Glasswright weapons r9 (Opus worker; PR 2968): baked black UV margins and shadow acne on I8_37, I15_11 pylons.
 - 1412 Picket H7 r7 (Opus worker; PR 2975): real flush plates, recessed intake. Cordon H8_23 approved (R547 OK in body).
-- 1423 Eclipse battleship E15 r11 (Opus worker; PR 2978): free-standing dark hoop, no corrugation, mesh budget.
+- 1423 Eclipse battleship E15 r11 (Opus worker; PR 2978): free-standing dark hoop, no corrugation; full detail kept; dense-hull cost goes to the destruct proxy (R553).
 - Not briefed yet, next for Opus workers: Neon sweep 2 FIX FIRST items on installed work (contrib/neon/reviews/
   visual_sweep2_1206.md: 2894 Chorus waxy, 2914 lattice nubs, 2483 Hammer/Hearth painted decals, 2827 Chorus wound, 2569
   crushed shadows). Parked: 3005 debrief text reflow. PR 2922 needs an A16 --bake after its main merge.

@@ -92,6 +92,13 @@ workers feedback before review (issue 1660).
 Main is guarded by the ruleset "main: All checks green" (id 28588337, read Dec 3 2026): a pull request with "All checks"
 green and one approval, stale approvals dismissed on push, an admin exemption for the Board's bookkeeping pushes (2.2, R533). The hook and the Board's direct-push rule still apply (2.4).
 
+0.12 **Standing order: no artificial limits (R553, R556).** No ship has a per-ship triangle budget or target; trim only what
+does not read at cam 26 or 170. Every cap, budget or failing check names a real reason: the RTX 5080 and 32 GB, the measured
+12.5 ms frame gate, flash comfort, minimum text size, saves, crashes or rules parity. A worker that finds one without such a
+reason removes it in its pull request or files it, and never shrinks the work to fit it. Why: Ryan, Dec 6 2026 15:02 UTC,
+"We're trying to scale this up significantly", and 15:10 UTC, "anything that's artificially limiting our capabilities for no
+reason, we need to get rid of". Set: Ryan, Dec 6 2026 (his Board list, parts 1 to 3).
+
 ## 1. Working with Ryan
 
 1.1 **Plain words, the answer first, your pick and why; no em dashes; no human-hour estimates** (estimate in agent runs and
@@ -221,11 +228,10 @@ those old jobs were already merged? That's a big miss."). Set: Board (R288).
 
 The standing seat rules (rewritten Nov 15 from Muse's opus_check_719; dated seat state, such as whether this month's API
 credit is live, is status and lives in LOOP.md "The seats"):
-- Route small, exact, cheap fixes to the DeepSeek workhorse (work217) while its API credit lasts, and mid-size jobs to Sonnet
-  (R519, Ryan Dec 2 2026: "use DeepSeek if we can for cheap easy fixes ... use it until it runs out. No downside."). For larger builds, follow the Board's live assignments
-  in LOOP.md (R242, R449, R463).
-- Codex is a regular build seat for code jobs in lanes A to L, used whenever a lane is free; GPT 6.2 Sol (2.7). R234 ("Codex only
-  when nothing else can") is retired (R478; Ryan, Nov 29 2026 23:54 UTC (project chat), "Yes those are okay", on the workflow audit calls).
+- Codex takes only jobs that need the PC lanes (captures, benches, PC GPU and Blender runs); builds and fixes go to Opus worker
+  threads (R557, Ryan Dec 6 2026). DeepSeek gets no new build or fix jobs; Opus workers cover them (R557 supersedes R519's
+  DeepSeek routing). R234 ("Codex only when nothing else can") stays retired (R478). Ends when Ryan says Codex usage or Opus
+  usage has changed.
 - Kimi is no longer a seat. Nothing is sent to Kimi (R257, Ryan, Nov 15: "Kimi is maxed out until 12/12. I just cancelled. I don't think it's worth continuing given the usage issues"). Route its former jobs through the current seat list in LOOP.md.
 - Codex is on the Pro plan (R264, Ryan, Nov 15: "it's on the pro plan, so significant usage upgrade"). SUPERSEDED, kept so nobody follows it: "Codex is near its weekly limit ... the Board runs the PC GPU steps" (R257,
   ended by R264 the same day).
@@ -268,11 +274,10 @@ commenting independently by itself for those comments and reviews. it shouldn't 
 merge issues, bugs or other technical issues, absolutely should be independent" (Ryan, Nov 16, R295; replaces R270's read-only
 librarian clause).
 
-2.7a **Codex fast mode only on jobs that block other work.** A queue line gets `fast` when the job blocks a playtest gate,
-another lane or other roadmap work; everything else runs at normal speed. This holds while usage resets are confirmed; the
-Board drops fast when they are not. Why: "use fast mode only on blocking lanes", "Or if they block other roadmap work, also
-do fast", "It's just something we're doing now while we have confirmed resets coming." (Ryan, Dec 2 2026 04:52, 04:53 and
-05:10 UTC, Board thread; R520).
+2.7a **No fast mode for new Codex jobs (R559).** Queue lines go out at normal speed; none gets `fast`. Why: Ryan, Dec 3 2026
+04:30 UTC, no fast mode for new Codex jobs (his exact words are not in the repo; the Board's record of them was approved in his
+Dec 6 2026 list), and Codex is low (about 18 percent weekly, Dec 6). R520's "fast on blocking lanes" is superseded (Ryan, Dec 2 2026
+04:52 to 05:10 UTC). Ends when Ryan turns fast mode back on.
 
 2.8 **Muse: a blind Rey leg written before Rey reads the others, on research, design and review jobs** (not on low-code fix
 jobs). Why: "Let's ensure muse is running its own blind leg room not just chairing." Set: Ryan, Nov 3 (R89). Ids: R89,
@@ -667,6 +672,11 @@ wreck keeps about a third (dead metal about a seventh) of its paint; the band an
 R426 (Ryan, Nov 23 2026 03:22 UTC, on the #1777 before and after sheets): Ship Look V2 is the default look for every
 hull, the darker Hullbreaker red included; `VS_SHIP_LOOK_V2=0` keeps the old look for A/B captures only, and new ship
 work is judged under V2 (`look.gd` `ship_look_v2_enabled()`, guarded by `ship_look_v2_check`).
+
+3.15 **Everything is one model (R558).** Damage, material, exterior, fine detail and weapons come from the ship's own
+geometry, kit and hull finish, never a separate shader or paint standing in for shape. Why: Ryan, Dec 4 2026 20:12 UTC:
+"everything needs to be part of one model. The damage effects, the material, the exterior, the fine detail, it all has to be
+cohesive, not faked with paint". Set: Ryan, Dec 4 2026, approved again in his Dec 6 2026 list.
 
 ## 4. Ships and concepts
 

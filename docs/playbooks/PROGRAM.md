@@ -71,9 +71,9 @@ follow the Board's current seat assignments (RULEBOOK 2.6).
 | Work | Seat |
 |---|---|
 | Options sheets, art direction, faction sheets, picture reviews, the playbooks, picks put to Ryan, merges | The Board (one Claude thread, Opus 5.5 since Nov 11, R194) |
-| Ship models in Blender (blockouts, build sheets, hulls, kits, the station) | Opus API arm by default (R449). The Board assigns Opus Project helpers for closeout work under R463. See RULEBOOK 2.6. |
+| Ship models in Blender (blockouts, build sheets, hulls, kits, the station) | Opus worker threads (R557, Ryan Dec 6 2026). See RULEBOOK 2.6. |
 | Hard or open-ended builds, and read-only code audits | Board-assigned Opus workers (RULEBOOK 2.6) |
-| Well-specified code: services, checks, tables, wiring, screens and builds to a spec | DeepSeek workhorse on the PC |
+| Well-specified code: services, checks, tables, wiring, screens and builds to a spec | Opus worker threads (R557; DeepSeek gets no new build or fix jobs) |
 | Captures, benches, look-bench runs, scripted pipeline steps that shape no ship, code, image-tool jobs | Codex on the PC, up to twelve local lanes, one job per lane: GPU jobs on the main lane, Godot UI and lighter captures on lane B, lanes C to L code only, no GPU (RULEBOOK 2.7, R514) |
 | Concept and mock pictures, including edits to accepted references | Codex image generation (R451) |
 | Research, design ideas and recommendations, design text, outside checks | Muse (R451) |
@@ -179,7 +179,7 @@ thread and the coordinator carries it to the project chat with the pictures atta
 - **Outside the sheets** the Board interrupts him only for: PC disk under 75 GB, a key to paste, or a stuck job to kill.
 - **Format.** A title line, then numbered items. Each item is one question in plain words, two to four lettered options
   with what each means for what he will see, the Board's pick and why in one line, and one current picture with its code
-  name on it (no taller than 720 px). A yes or no item says so. He answers on one line, `1=B, 2=Yes, 3=skip`; a skipped
+  name on it (no taller than 720 px, plus full-size close crops of the detail that matters, R556). A yes or no item says so. He answers on one line, `1=B, 2=Yes, 3=skip`; a skipped
   or unanswered item rolls to the next sheet once, then the Board decides it with its pick and says so.
 
 ```
@@ -197,10 +197,10 @@ Answer like: 1=B, 2=Yes
 
 ## Budget and pacing
 
-- No Fable helpers (R180). R449 shifted new builds away from Opus Project helpers to save plan usage. Ryan brought some
-  helpers back for closeout (R463). Read LOOP.md "The seats" for the live assignments and limits.
+- No Fable helpers (R180). Builds and fixes go to Opus worker threads; Codex takes only jobs that need the PC lanes (R557,
+  Ryan Dec 6 2026). Read LOOP.md "The seats" for the live assignments and limits.
 - Codex gives about 100 minutes of work per five-hour window; one Codex job per lane; GPU work sized to the job (RULEBOOK 3.4, R293).
-- If a limit is hit, nothing stops: DeepSeek, Muse and Codex keep running the rows that are theirs, and the Board's picks wait
+- If a limit is hit, nothing stops: Opus workers, Muse and Codex keep running the rows that are theirs, and the Board's picks wait
   in LOOP.md.
 
 ## Decisions: made, and still owed (Nov 11 2026 evening)
