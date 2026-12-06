@@ -19,6 +19,8 @@ const PILOT := preload("res://fx/layers/pilot.gd")
 const BOARDING := preload("res://fx/fx_boarding.gd")
 const EVENT_PATHS := preload("res://fx/fx_event_paths.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
+const DIRECTOR := preload("res://fx/fx_director.gd")   # issue 3063
+const GAS_BATCH := preload("res://fx/fx_gas_batch.gd")   # issue 3063
 const SHIP_VIEW := preload("res://render/ship_view.gd")
 
 # Shared effect kind registry (issue 2176). Numbers are unique within each family, not across families.
@@ -262,6 +264,9 @@ var wrecks: Array = []
 var phys_root: Node3D
 var notes: PackedStringArray = []
 var stats = {"volleys": 0, "deaths": 0}
+# Issue 3063: thins background effects by camera distance, load and the frame gate; the key shot stays whole
+var director = DIRECTOR.new()
+var gas_batch = null   # issue 3063: background gas puffs, one MultiMesh (fx_gas_batch.gd)
 var rng = RandomNumberGenerator.new()
 
 # --- lights
@@ -586,10 +591,14 @@ func setup(opts := {}) -> void:
 	pools["plate"] = FRAGMENTS.Pool.new(384 if big else 192, fragment_mat, finish_slots, self, FRAGMENTS.templates()[0], FRAGMENTS.atlas())
 	if big:
 		pools["dst"] = POOLS.Pool.new(256, _mat(SH.DISTORT, -20), self, "fx_distort", POOLS.quad_shape())
+	director = DIRECTOR.new()
+	director.enabled = bool(opts.get("director", OS.get_environment("VS_FX_DIRECTOR") != "off"))
+	gas_batch = GAS_BATCH.new(self, 512 if big else 256)
 	for k in (64 if big else (24 if rich else 8)):
 		var l = OmniLight3D.new()
 		l.light_energy = 0.0
 		l.shadow_enabled = false
+		l.omni_shadow_mode = OmniLight3D.SHADOW_CUBE   # issue 3063: a blast's shadow uses the hulls' own depth pass
 		l.visible = false
 		l.omni_range = LIGHT_REACH * unit
 		l.omni_attenuation = LIGHT_ATTEN
@@ -716,6 +725,7 @@ func step(delta: float) -> void:
 	now += dt
 	RenderingServer.global_shader_parameter_set(&"scene_t", now)
 	var t0 := Time.get_ticks_usec()
+	director.step(self, real)
 	_run_later()
 	_step_mesh_work(t0 + LIVE_MESH_BUDGET)
 	_gate_physics()
@@ -735,6 +745,8 @@ func step(delta: float) -> void:
 			(pools[k] as FRAGMENTS.Pool).flush(now)
 		else:
 			(pools[k] as POOLS.Pool).flush()
+	if gas_batch != null:
+		gas_batch.flush(now)
 	pend("lights_pools", t0)
 	if manual:
 		_remember_displayed_contacts()
@@ -1054,6 +1066,7 @@ func spark(p: Vector3, t: float, life: float, faction: String, intensity: float,
 	if closed or not p.is_finite() or not vel.is_finite() or life <= 0.0 or intensity <= 0.0:
 		return
 	if role == SparkRole.DEATH and faction == "ithar": return
+	if not director.keep("spark", p): return   # issue 3063: background sparks thin under load
 	var data := spark_particle(p, t, life, faction, intensity, shutter, width * unit, vel, drag, wpx, lpx, role, 0.0, tint)
 	if not data.is_empty():
 		(pools["stk"] as POOLS.Pool).emit(data)
@@ -1142,6 +1155,8 @@ func hit_fragment(p: Vector3, t: float, life: float, vel: Vector3, size: float, 
 
 func dst(p: Vector3, t: float, life: float, s0: float, s1: float, kind: int, strength: float) -> void:
 	if not pools.has("dst"):
+		return
+	if not director.lens_ok(p):   # issue 3063: no heat distortion away from the key shot once the background thins
 		return
 	(pools["dst"] as POOLS.Pool).emit(POOLS.pack(Vector4(p.x, p.y, p.z, t), Vector4(0, 1, 0, life), Vector4(1, 1, 1, 1),
 		Vector4(s0 * unit, s1 * unit, kind, strength), Vector4.ZERO))
@@ -1505,6 +1520,8 @@ func _update_lights() -> void:
 						e[5] = 3
 						break
 		e[7] = true
+		if e.size() < 9:
+			e.append(_claim_blast_shadow(e))   # issue 3063 (R555): decided once, when the light first shows
 		keep.append(e)
 		var u = a / float(e[2])
 		var I = 0.0
@@ -1513,7 +1530,7 @@ func _update_lights() -> void:
 			1: I = smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(0.85, 1.0, u)) * (1.0 if reduce_flashing else 0.88 + 0.12 * sin(now * 50.0))
 			2: I = u * u
 			3: I = smoothstep(0.0, 0.25, u) if u < 0.25 else pow(1.0 - (u - 0.25) / 0.75, 2.0)   # issue 504: soft rise
-		ev.append([e[0], I * float(e[3]), e[4], float(e[6]) if e.size() > 6 else 0.0, false])
+		ev.append([e[0], I * float(e[3]), e[4], float(e[6]) if e.size() > 6 else 0.0, false, bool(e[8])])
 	_lev = keep
 	var ks: Array = []
 	for s in _lsrc:
@@ -1526,12 +1543,18 @@ func _update_lights() -> void:
 		var fl = 1.0 - float(s["flick"]) * (0.5 + 0.5 * sin(now * 23.0 + float(s["seed"])) * sin(now * 7.1 + float(s["seed"]) * 2.0))
 		if reduce_flashing:
 			fl = 1.0 - float(s["flick"]) * 0.3 * (0.5 + 0.5 * sin(now * 2.0 + float(s["seed"])))
-		ev.append([n.global_transform * (s["off"] as Vector3), float(s["base"]) * fl, s["col"], s["reach"], s["local_only"]])
+		var at: Vector3 = n.global_transform * (s["off"] as Vector3)
+		# Issue 3063: a background cavity or wreck glow fades with the director's thinning (Neon: to nothing at full)
+		ev.append([at, float(s["base"]) * fl * director.light_k(at), s["col"], s["reach"], s["local_only"], false])
 	_lsrc = ks
 	# brightest first, nearer lights count more when the pool is short
+	# Issue 3063: the key shot's lights count four times over, and a blast that holds a shadow always keeps its slot
 	for e in ev:
-		e.append(float(e[1]) / (1.0 + (e[0] as Vector3).distance_to(cp) / (200.0 * unit)))
-	ev.sort_custom(func(a: Array, b: Array) -> bool: return float(a[5]) > float(b[5]))
+		var rank: float = float(e[1]) / (1.0 + (e[0] as Vector3).distance_to(cp) / (200.0 * unit))
+		if not director.idle() and director.is_key(e[0]):
+			rank *= 4.0
+		e.append(rank + (1e6 if e[5] else 0.0))
+	ev.sort_custom(func(a: Array, b: Array) -> bool: return float(a[6]) > float(b[6]))
 	var fog_rank := 0
 	for k in _lpool.size():
 		var scatters := false
@@ -1548,9 +1571,40 @@ func _update_lights() -> void:
 			# Issue 1237 (Neon F7.4): only the two strongest event lights scatter into volumetric fog (all 64 did,
 			# each one a pass over the fog froxels); the rest light hulls only.
 			l.light_volumetric_fog_energy = 1.0 if scatters else 0.0
+			l.shadow_enabled = bool(ev[k][5])
 			l.visible = true
 		else:
+			l.shadow_enabled = false
 			l.visible = false
+
+
+# Issue 3063 (R555, Ryan Dec 6 2026: "the one or two biggest blasts on screen cast shadows, inside the frame gate"): a
+# decaying blast light with its own long reach (a death core, a nova) takes a shadow when it first shows, if it is on
+# screen and the director has a slot free for this frame time; it keeps it for its whole life, so no shadow flickers.
+func _claim_blast_shadow(e: Array) -> bool:
+	if compat or quality == "low":
+		return false
+	var score: float = DIRECTOR.shadow_score(float(e[3]), float(e[6]), int(e[5]))
+	if score <= 0.0:
+		return false
+	if camera != null and camera.is_inside_tree() and not camera.is_position_in_frustum(e[0]):
+		return false
+	var held := 0
+	for o in _lev:
+		if o.size() > 8 and bool(o[8]) and now - float(o[1]) <= float(o[2]):
+			held += 1
+	if held >= director.shadow_slots():
+		return false
+	director.shadows_cast += 1
+	return true
+
+
+func shadowed_lights() -> int:
+	var n := 0
+	for l in _lpool:
+		if (l as OmniLight3D).visible and (l as OmniLight3D).shadow_enabled:
+			n += 1
+	return n
 
 
 func active_lights() -> int:
@@ -2336,6 +2390,7 @@ func record_surface_origin(src: SHIP, kind: String, p: Vector3, frame: Transform
 
 func volley(attacker_id: String, kind: String, target_id: String, opts := {}) -> Dictionary:
 	stats["volleys"] += 1
+	director.note_volley(now, attacker_id, target_id)   # issue 3063: the latest volley is the key shot
 	var t0 := Time.get_ticks_usec()
 	var r: Dictionary = WEAP.volley(self, attacker_id, kind, target_id, opts)
 	pend("volley", t0)
@@ -2384,6 +2439,7 @@ func death(id: String, cause := "blast", kill: Dictionary = {}) -> float:
 	s.clear_rift_pose()
 	s.end_brownout()
 	stats["deaths"] += 1
+	director.note_death(now, id)   # issue 3063: a dying ship stays key for its whole story
 	var t0 := Time.get_ticks_usec()
 	var r: float = DEATH.death(self, s, cause, kill)
 	pend("death", t0)

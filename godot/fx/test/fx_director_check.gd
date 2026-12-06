@@ -1,0 +1,204 @@
+extends SceneTree
+const GUARD = preload("res://tools/ci/check_guard.gd")
+# Issue 3063 (R554 item 3, R555): the effects director and the batched background gas.
+# A headless stress run, played twice from the same seed: once with the director off (today's look, everything drawn)
+# and once on. 20 box hulls of six factions on a 4 x 5 grid, the battle camera (radius 170, pitch 0.98, fov 45), four
+# waves of nine volleys each (the key pair, Sunward on Glasswright in the middle, plus eight background pairs, so more
+# than six are in flight), and two background capitals killed mid-fight. Prints one [director] line per run with the
+# effect nodes that draw (each visible MeshInstance3D or MultiMeshInstance3D is one draw; the GPU pools count once),
+# live pictures, gas puffs, sparks, lights and blast shadows, and the director's kept and thinned counts.
+# Checks: the batched gas shader is made; nothing on the key shot is ever thinned (and the key shot spawns the same with
+# the director on as off); the background really thins and keeps at least the floor share; fewer draws with it on; at
+# most two blast shadows at once, and at least one claimed by a capital's core flash; the director is idle before the
+# first volley and with the setting off.
+# Headless: frame times are the PC capture's job (scene_gate, 1080p and 4K, GPU solo).
+const FX := preload("res://fx/fx.gd")
+const DIRECTOR := preload("res://fx/fx_director.gd")
+const GAS := preload("res://fx/fx_gas_batch.gd")
+const SH := preload("res://fx/fx_shaders.gd")
+const FACTIONS := ["voidsworn", "ithar", "corsair", "hegemony", "deathless", "chorus"]
+const DT := 1.0 / 60.0
+var failures := 0
+
+
+func _init() -> void:
+	GUARD.arm(self, "fx_director_check", 400.0)
+	process_frame.connect(_run, CONNECT_ONE_SHOT)
+
+
+func check(ok: bool, message: String) -> void:
+	if not ok:
+		failures += 1
+		push_error("fx director check: FAIL " + message)
+
+
+func _hull(world: Node3D, fx, id: String, faction: String, cls: String, at: Vector3, length: float) -> void:
+	var r := Node3D.new()
+	world.add_child(r)
+	r.position = at
+	var mi := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(length, length * 0.14, length * 0.22)
+	box.subdivide_width = 11; box.subdivide_height = 2; box.subdivide_depth = 3
+	mi.mesh = box
+	r.add_child(mi)
+	fx.add_ship(id, r, {"faction": faction, "cls": cls, "size": 1.0, "meshes": [mi]})
+
+
+func _draws(fx: Node) -> Dictionary:
+	var meshes := 0
+	var batches := 0
+	var pictures := 0
+	for n in fx.find_children("*", "GeometryInstance3D", true, false):
+		if not (n as Node3D).is_visible_in_tree():
+			continue
+		if n is MultiMeshInstance3D:
+			batches += 1
+		elif n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
+			meshes += 1
+			if n.has_meta("pic_key") or String(n.name).begins_with("fx_"):
+				pictures += 1
+	return {"draws": meshes + batches, "pictures": pictures}
+
+
+func _stress(director_on: bool) -> Dictionary:
+	var world := Node3D.new()
+	root.add_child(world)
+	var cam := Camera3D.new()
+	world.add_child(cam)
+	cam.fov = 45.0
+	cam.position = Vector3(0.0, 170.0 * sin(0.98), 170.0 * cos(0.98))
+	cam.look_at(Vector3.ZERO)
+	cam.current = true
+	var fx = FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "max", "shake": 0.0, "camera": cam, "seed": 3063, "director": director_on})
+	check(fx.director.idle(), "%s: the director is idle before the first volley" % ("on" if director_on else "off"))
+	var ids: Array = []
+	for row in 4:
+		for col in 5:
+			var i := row * 5 + col
+			var id := "s%02d" % i
+			var capital := i == 3 or i == 16
+			var cls: String = "Battleship" if capital else ["Cruiser", "Destroyer", "Frigate"][i % 3]
+			var length: float = 40.0 if capital else [22.0, 16.0, 11.0][i % 3]
+			_hull(world, fx, id, FACTIONS[i % FACTIONS.size()], cls, Vector3(-120.0 + col * 60.0, 0.0, -75.0 + row * 50.0), length)
+			ids.append(id)
+	# the key pair stands in the middle: Sunward (s06 is voidsworn) on a Glasswright (s07 is ithar)
+	var key_a := "s06"
+	var key_t := "s07"
+	var background := [["s00", "s05"], ["s01", "s02"], ["s04", "s09"], ["s10", "s15"], ["s11", "s12"], ["s13", "s14"],
+		["s17", "s18"], ["s19", "s08"]]
+	var hits := [{"shield": 0, "hull": 6, "section": "mid", "crit": false}, {"shield": 0, "hull": 6, "section": "fore", "crit": false},
+		{"shield": 0, "hull": 6, "section": "aft", "crit": false}]
+	var shots := [true, true, true]
+	for i in 30:
+		fx.step(DT)
+		await process_frame
+	var peak := {"draws": 0, "pictures": 0, "lights": 0, "shadows": 0, "gas_batched": 0}
+	var sum_draws := 0
+	var frames := 0
+	var t0: float = fx.now
+	var wave := 0
+	var killed := false
+	while fx.now - t0 < 8.0:
+		var t: float = fx.now - t0
+		if wave < 4 and t >= 0.2 + wave * 1.0:
+			fx.volley(key_a, "battery", key_t, {"weapon_id": "battery", "shots": shots, "hits": hits})
+			for p in background:
+				fx.volley(p[0], "battery", p[1], {"weapon_id": "battery", "shots": shots, "hits": hits})
+			# the key shot is the latest volley: the battle aims its camera at the volley it plays (battle.gd _aim_on)
+			fx.volley(key_a, "battery", key_t, {"weapon_id": "battery", "shots": [true], "hits": [hits[0]]})
+			wave += 1
+		if not killed and t >= 1.6:
+			fx.death("s03", "blast")
+			fx.death("s16", "blast")
+			killed = true
+		fx.step(DT)
+		await process_frame
+		var d := _draws(fx)
+		peak["draws"] = maxi(int(peak["draws"]), int(d["draws"]))
+		peak["pictures"] = maxi(int(peak["pictures"]), int(d["pictures"]))
+		peak["lights"] = maxi(int(peak["lights"]), fx.active_lights())
+		peak["shadows"] = maxi(int(peak["shadows"]), fx.shadowed_lights())
+		peak["gas_batched"] = maxi(int(peak["gas_batched"]), fx.gas_batch.live(fx.now) if fx.gas_batch != null and fx.gas_batch.ok else 0)
+		sum_draws += int(d["draws"])
+		frames += 1
+	var rep: Dictionary = fx.director.report()
+	var out := {"peak": peak, "mean_draws": float(sum_draws) / maxf(frames, 1.0), "sparks_and_streaks": (fx.pools["stk"]).emitted,
+		"sprites": (fx.pools["spr"]).emitted, "pictures_made": fx.pictures().made, "pictures_taken": fx.pictures().made + fx.pictures().reused,
+		"gas_batched": fx.gas_batch.emitted if fx.gas_batch != null else 0, "director": rep}
+	print("[director] %s %s" % ["ON " if director_on else "OFF", JSON.stringify(out)])
+	fx.release()
+	world.queue_free()
+	for i in 4:
+		await process_frame
+	return out
+
+
+func _units() -> void:
+	# the batched gas shader is made from today's DAMAGE_PLUME, with every per-puff value read from the instance
+	var code := GAS.batched_code(SH.DAMAGE_PLUME)
+	check(not code.is_empty(), "the gas batch shader is made from DAMAGE_PLUME")
+	for u in GAS.PER_INSTANCE:
+		check(not RegEx.create_from_string("uniform\\s+\\w+\\s+" + u + "\\b").search(code), "the batch reads %s per instance" % u)
+	check(code.contains("INSTANCE_CUSTOM") and code.contains("varying flat vec4 b_clock;"), "the batch shader reads its instances")
+	# the key shot is never thinned, whatever the pressure; the background keeps its floor share, spread evenly
+	var d = DIRECTOR.new()
+	d.note_volley(0.0, "a", "t")
+	d.busy = 1.0
+	d._spheres = [[Vector3.ZERO, 20.0]]
+	d._lines = [[Vector3.ZERO, Vector3(100, 0, 0)]]
+	var key_kept := 0
+	var bg_kept := 0
+	for i in 100:
+		if d.keep("spark", Vector3(5, 0, 0)): key_kept += 1
+		if d.keep("spark", Vector3(60, 0, 2)): key_kept += 1   # on the line of fire
+		if d.keep("spark", Vector3(60, 0, 60)): bg_kept += 1
+	check(key_kept == 200, "the key hull and its line of fire are never thinned (%d of 200)" % key_kept)
+	check(bg_kept == 40, "at full pressure the background keeps 40 in 100, evenly (%d)" % bg_kept)
+	check(d.light_k(Vector3(60, 0, 60)) == 0.0 and d.light_k(Vector3(5, 0, 0)) == 1.0, "background cavity light fades out, key stays lit")
+	check(not d.lens_ok(Vector3(60, 0, 60)) and d.lens_ok(Vector3(5, 0, 0)), "no background lensing at full pressure, key keeps it")
+	d.busy = 0.0
+	check(d.thin_at(Vector3(60, 0, 60)) == 0.0, "calm and near: nothing thins")
+	check(d.shadow_slots() == 2, "two blast shadows with room in the frame")
+	d.frame_ms = 11.0
+	check(d.shadow_slots() == 1, "one blast shadow between 10 ms and the 12.5 ms gate")
+	d.frame_ms = 13.0
+	check(d.shadow_slots() == 0, "no blast shadow over the frame gate")
+	check(DIRECTOR.shadow_score(9.0, 52.0, 0) > 0.0 and DIRECTOR.shadow_score(7.9, 0.0, 0) == 0.0 and DIRECTOR.shadow_score(9.0, 52.0, 1) == 0.0,
+		"a capital core flash may cast a shadow; an ordinary hit light or a sustained glow never does")
+	var off = DIRECTOR.new()
+	off.enabled = false
+	off.note_volley(0.0, "a", "t")
+	check(off.idle() and off.keep("spark", Vector3(900, 0, 900)), "with the setting off nothing thins")
+
+
+func _run() -> void:
+	_units()
+	var a: Dictionary = await _stress(false)
+	var b: Dictionary = await _stress(true)
+	var ca: Dictionary = a["director"]["counts"]
+	var cb: Dictionary = b["director"]["counts"]
+	check(int(a["gas_batched"]) == 0, "director off: every puff is today's picture")
+	check(bool(a["director"]["idle"]), "director off: idle all battle")
+	for ch in ["spark", "flipbook", "gas"]:
+		var row: Array = cb.get(ch, [0, 0, 0])
+		check(int(row[1]) > 0, "director on: background %s thins under load (%s)" % [ch, str(row)])
+		var bg_kept := int(row[0]) - int(row[2])
+		check(float(bg_kept) >= 0.35 * float(bg_kept + int(row[1])), "director on: background %s keeps at least about 40 percent (%s)" % [ch, str(row)])
+		if ch == "gas":
+			continue   # only background puffs ask the director; key gas is today's picture, never counted
+		# the same battle asks for the same spawns: off counts every one of them as kept
+		var total_off := int((ca.get(ch, [0, 0, 0]) as Array)[0])
+		check(int(row[0]) + int(row[1]) == total_off, "director on asks for the same %s as off (%d + %d vs %d)" % [ch, row[0], row[1], total_off])
+		check(int(row[2]) > 0, "director on: the key shot spawned %s and kept every one" % ch)
+	check(int(b["gas_batched"]) > 0, "director on: background gas goes to the batch")
+	check(int(b["peak"]["draws"]) < int(a["peak"]["draws"]), "fewer effect draws with the director on (%d vs %d)" % [b["peak"]["draws"], a["peak"]["draws"]])
+	check(int(b["peak"]["shadows"]) <= DIRECTOR.SHADOW_MAX, "at most two blast shadows at once (%d)" % b["peak"]["shadows"])
+	check(int(b["director"]["shadows_cast"]) >= 1, "a capital core flash on screen cast a shadow")
+	check(int(a["director"]["shadows_cast"]) == 0, "director off: no blast shadows (today's lights)")
+	if failures == 0:
+		print("fx director check: PASS")
+	quit(1 if failures > 0 else 0)

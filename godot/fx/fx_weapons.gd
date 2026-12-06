@@ -1115,6 +1115,11 @@ static func _weapon_gas_material(fx, kind: String) -> ShaderMaterial:
 static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, kind: String, life: float, col: Color,
 		strength := 1.0, velocity := Vector3.ZERO, opacity := 1.0, directional := 1.0, px := 0.0, src = null, flash := -1.0) -> void:
 	var seed: float = fx.rng.randf()
+	# Issue 3063: plain gas flipbooks thin with the background (a booked flash piece always draws: it reads who fired).
+	# After the seed, so a thinned piece leaves fx.rng's sequence as it was.
+	var director = fx.get("director")
+	if flash < 0.0 and director != null and not director.keep("flipbook", p):
+		return
 	fx.record_spawn(src, p, true)
 	fx.later(T, func l_wgas() -> void:
 		var mi: MeshInstance3D = fx.picture("wgas|" + kind, func() -> ShaderMaterial: return _weapon_gas_material(fx, kind), "fx_weapon_" + kind)

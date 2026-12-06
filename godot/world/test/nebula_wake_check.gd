@@ -206,7 +206,8 @@ func _restart_check() -> void:
 # Run 9 lesson: the shader's numbers are filled in by position, and a reordered line once put the bow-wave reach where
 # the fade time belongs (the trail faded in 0.35 s). Every number must land in its own place.
 func _glsl_check() -> void:
-	var g: String = WAKE.glsl(WAKE.HIGH_POINTS)
+	# Issue 3063: the loop runs in the wake field's canvas shader; the gas reads the field texture.
+	var g: String = WAKE.field_glsl(WAKE.HIGH_POINTS)
 	var want := {
 		"uniform float wake_d[%d];" % (WAKE.HIGH_POINTS * WAKE.FLOATS): "the uniform size",
 		"if (min(age_a, age_b) >= %.3f)" % WAKE.FADE_S: "the skip of faded pieces",
@@ -217,6 +218,17 @@ func _glsl_check() -> void:
 	}
 	for k in want:
 		check(g.contains(k), "glsl: %s is in its place (%s)" % [want[k], k])
+	var gas: String = WAKE.glsl(WAKE.HIGH_POINTS)
+	check(not gas.contains("for (") and gas.contains("uniform sampler2D wake_tex") and gas.count("texture(wake_tex") == 2,
+		"glsl: the gas reads the wake field in two fetches, with no per-pixel loop (issue 3063)")
+	check(WAKE.field_shader(WAKE.HIGH_POINTS).contains("shader_type canvas_item;"), "glsl: the field is a canvas shader")
+	# the field's box holds every live trail with its 3-radius reach, and is empty with none
+	var w = WAKE.new("max")
+	check(w.field_rect(w.uniforms()) == Vector4.ZERO, "field: no live trail, no box")
+	w.hold_full([Vector3(10, 0, -20), Vector3(-40, 0, 30)], 20.0)
+	var r: Vector4 = w.field_rect(w.uniforms())
+	check(r.x <= -40.0 - 60.0 + 0.01 and r.y <= -20.0 - 60.0 + 0.01 and r.x + r.z >= 10.0 + WAKE.SEG + 60.0 - 0.01 and r.y + r.w >= 30.0 + 60.0 - 0.01,
+		"field: the box holds every live segment and its reach (%s)" % str(r))
 
 
 # Fable on PR 1181: a ship that moved once and then parked kept its newest piece, so once a fleet had each moved, every

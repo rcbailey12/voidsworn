@@ -145,6 +145,14 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
   For a new timing script, set `PC_GPU_MODE=solo` before its tmo call. The watchdog also detects timing code in scripts and
   scenes automatically. Lane C is code only. Never use a GPU-idle timeout as permission to start a measurement.
 - Editor .import files beside baked pictures are churn: commit them only when the game needs them to load.
+- The effects director (issue 3063, R554 item 3, godot/fx/fx_director.gd) thins the background, never the key shot (the
+  latest volley's pair, its line of fire, every dying ship). Away from it, past about 140 units from the camera, more than
+  6 volleys in flight or over the 12.5 ms frame gate, sparks (fx.spark), plain gas flipbooks (fx_weapons._weapon_gas)
+  and gas puffs keep about 40 percent, cavity lights fade out and heat distortion (fx.dst) stops. A new effect that must
+  read off the key shot (a flash that says who fired, a kill) goes through a path the director does not thin, or keeps its
+  ship key. Background gas puffs are one MultiMesh (godot/fx/fx_gas_batch.gd, made from DAMAGE_PLUME): a new per-puff
+  uniform in DAMAGE_PLUME needs a per-instance slot there, or the batch turns itself off and fx_director_check fails.
+  The one or two biggest blast lights on screen cast shadows inside the frame gate (R555, fx.gd _claim_blast_shadow).
 
 ## 6. Worked example
 
