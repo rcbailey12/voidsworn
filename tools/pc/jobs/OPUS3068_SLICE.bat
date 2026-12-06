@@ -91,5 +91,7 @@ exit /b 0
 rem ---- control left, slice right, one picture a beat and camera (from the slice checkout's bench)
 :compare
 set "O=%OJ_OUT%\compare_%1"
-set "JW_STEP=compare %1" & set "JW_EXPECT=%O%\compare\8_wreck__c26.png" & call "%JW%" run 600 "%JW_GODOT%" --headless --path "%R_slice%\godot" res://bench/slice_vigil_prism.tscn -- --part compare --before "%OJ_OUT%\control\beats_%1" --after "%OJ_OUT%\slice\beats_%1" --out "%O%" > "%OJ_OUT%\compare_%1.txt" 2>&1
+set "JW_STEP=compare %1" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\compare\8_wreck__c26.png" & call "%JW%" run 600 "%JW_GODOT%" --headless --path "%R_slice%\godot" res://bench/slice_vigil_prism.tscn -- --part compare --before "%OJ_OUT%\control\beats_%1" --after "%OJ_OUT%\slice\beats_%1" --out "%O%" > "%OJ_OUT%\compare_%1.txt" 2>&1
+rem A missing or unreadable source frame fails the step above (exit 1); name it in status so the job reads INCOMPLETE.
+if exist "%O%\compare\INCOMPLETE.txt" call "%JW%" note "compare %1 INCOMPLETE: source frames missing, see compare_%1\compare\INCOMPLETE.txt"
 exit /b 0

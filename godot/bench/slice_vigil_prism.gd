@@ -94,6 +94,7 @@ var _load_on := false
 var _load_last := 0
 var _load_frames: Array = []
 var _beat_idx := 0
+var _cells_missing: Array = []   # source frames _cell() could not read (each still drawn as a red placeholder)
 
 
 func _run() -> void:
@@ -891,6 +892,7 @@ func _cell(path: String, cam_r: int, size: Vector2i, label: String) -> Image:
 	var img := Image.load_from_file(path)
 	var cell := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGB8)
 	if img == null or img.is_empty():
+		_cells_missing.append(path)
 		cell.fill(Color(0.3, 0, 0))
 		_label(cell, label + " (missing)")
 		return cell
@@ -930,6 +932,7 @@ func _compare_part() -> bool:
 	var d := out.path_join("compare")
 	DirAccess.make_dir_recursive_absolute(d)
 	var made := 0
+	_cells_missing.clear()
 	for i in BEATS.size():
 		var beat: Array = BEATS[i]
 		for c in CAMS:
@@ -942,6 +945,18 @@ func _compare_part() -> bool:
 			if preload("res://tools/picture_provenance.gd").save_png(pair, d.path_join(name), PICTURE.capture_stage(), true) == OK:
 				made += 1
 	_sl_log("compare: %d pairs in %s" % [made, d])
+	# Artoo 18:04: a pair with a placeholder side is not a comparison. Keep the pictures for diagnosis, but the part fails
+	# (exit 1) and INCOMPLETE.txt names every source frame that was missing or unreadable.
+	var gone := d.path_join("INCOMPLETE.txt")
+	if not _cells_missing.is_empty():
+		var f := FileAccess.open(gone, FileAccess.WRITE)
+		if f != null:
+			f.store_string("\n".join(PackedStringArray(_cells_missing)) + "\n")
+			f.close()
+		_sl_log("compare INCOMPLETE: %d source frames missing or unreadable: %s" % [_cells_missing.size(), ", ".join(PackedStringArray(_cells_missing))])
+		return false
+	if FileAccess.file_exists(gone):
+		DirAccess.remove_absolute(gone)
 	return made == BEATS.size() * CAMS.size()
 
 
