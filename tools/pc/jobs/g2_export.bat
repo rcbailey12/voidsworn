@@ -52,6 +52,8 @@ copy /y "%~dp0..\Play_Voidsworn.bat" "%CANDIDATE_EXPORT%\Play_Voidsworn.bat" >> 
 if errorlevel 1 goto failed
 copy /y "%~dp0..\Play_Voidsworn_Safe.bat" "%CANDIDATE_EXPORT%\Play_Voidsworn_Safe.bat" >> "%LOG%" 2>&1
 if errorlevel 1 goto failed
+rem issue 3081: the package size goes in the log, so two exports compare by their logs alone
+for %%F in ("%CANDIDATE_EXPORT%\Voidsworn.pck") do echo pck bytes %%~zF >> "%LOG%"
 rem what is in the package: no test folders, the real campaign UI, fx, story and music player
 call "%TMO%" 300 "%CANDIDATE_EXPORT%\Voidsworn.console.exe" --headless -- --check-export >> "%LOG%" 2>&1
 if errorlevel 1 goto failed

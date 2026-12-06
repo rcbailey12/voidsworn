@@ -311,3 +311,4 @@ wreck_hex_check 35
 wreck_ledger_1402_test 5
 yard_repair_partial_2029_test 1
 plan_ghost_2464_check 3
+ship_pictures_export_check 2
