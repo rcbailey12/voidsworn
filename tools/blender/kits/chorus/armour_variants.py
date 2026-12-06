@@ -329,7 +329,7 @@ def grow(K, kit, variant):
 
 
 BOW_FADE = 1.1
-SAC_REACH = 1.7
+SAC_REACH = 1.15
 
 
 def densify_sac_skin(body, seats, reach=SAC_REACH, cuts=1):
@@ -447,6 +447,15 @@ def fuse_spines(K, body, variant):
         # In the pucker it crossed back out through the skin as dark
         # jagged teeth. Thin it in each mouth and over its lip.
         thin = {v: ease(v[mouth] / .2) for v in bm.verts}
+        region = bm.verts.layers.int.get('flank_sac_region')
+        if region is not None:
+            # The export recesses the hull under each moving sac skin. That
+            # hidden wall needs no liner, and a full one there folds out
+            # through the recess into the sac's own mouth.
+            inner = {v for v in bm.verts if v[region] and all(e.other_vert(v)[region] == v[region]
+                                                                for e in v.link_edges)}
+            for v in inner:
+                thin[v] = 1.
         for _ in range(7):
             thin = {v: max(t, .86 * max((thin[e.other_vert(v)] for e in v.link_edges), default=0.))
                     for v, t in thin.items()}

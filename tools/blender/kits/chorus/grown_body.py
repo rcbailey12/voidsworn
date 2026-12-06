@@ -60,7 +60,7 @@ def sac_mouth(a, b):
     hollow = ease((1.04 - r) / .77)
     # One lip curls over farther than the other. There is no added rim and
     # the muzzle is an off-centre fold rising out of the dark inner wall.
-    lip = .045 * ease((1.42 - r) / .31) * ease((r - .76) / .32) * (.5 + .5 * math.sin(angle + .6))
+    lip = .032 * ease((1.42 - r) / .31) * ease((r - .76) / .32) * (.5 + .5 * math.sin(angle + .6))
     muzzle = .15 * hollow * math.exp(-((u + .30 - .22 * v) / .47) ** 2 - ((v - .28) / .21) ** 2)
     return lip + muzzle - .50 * hollow, hollow
 
@@ -232,20 +232,23 @@ def finish_body(K, skin, old_face):
                 blend = ease((1.42 - d) / .54) * ease((1 - r) / .13) * ease(r / .04)
                 bowl = ease((1.01 - d) / .87)
                 lip = math.exp(-((d - .92) / .23) ** 2) * (.060 + .036 * math.sin(3 * angle + .2))
-                # Issue 3018: r4's throats had ringed rims. Two growth rings
-                # stand around the lip, in the same skin, broken a little
-                # around the mouth so they read grown, not turned.
-                rings = sum(height * (1 + .35 * math.sin(2 * angle + phase)) * math.exp(-((d - at) / .075) ** 2)
-                            for at, height, phase in ((1.14, .034, .9), (1.33, .024, 2.3)))
+                # Issue 3018: r4's throats had ringed rims. Two grooves cut
+                # growth rings into the skin around the lip, broken a little
+                # around the mouth so they read grown, not turned. Grooves,
+                # not ridges, so the nose limit below never flattens them.
+                rings = sum(depth * (1 + .35 * math.sin(2 * angle + phase)) * math.exp(-((d - at) / .10) ** 2)
+                            for at, depth, phase in ((1.12, .075, .9), (1.36, .055, 2.3)))
                 x += blend * (p.x + lip - .94 * bowl - x)
-                x += rings * ease((1 - r) / .13) * ease(r / .04)
+                x -= rings * ease((1 - r) / .13) * ease(r / .04)
                 # Leave the fitted bore clear from the face of the gland.
                 # A rounded floor falls behind the muzzle and rolls into
                 # the lip outside its calibre, without an added collar.
                 floor = muzzle.x - .05 - .15 * max(0., 1 - reach * reach)
                 x += min(0., floor - x) * ease((1.42 - reach) / .42)
                 damp = max(damp, blend * bowl)
-                thickness = min(thickness, 1 - .80 * blend)
+                # Issue 3018: .80 still left the inward liner showing as
+                # teeth along the throat rim. Thin it like the sac mouths.
+                thickness = min(thickness, 1 - .92 * blend)
             x = min(x, stock_bow)
         else:
             # Roll the flank into the tail membrane before the vent mouths.
