@@ -19,6 +19,7 @@ const Title := preload("res://main/title.gd")
 const OrdersKit := preload("res://ui/theme/orders_kit.gd")
 const CAMPAIGN_SCRIPT := "res://campaign/campaign.gd"
 const PlayerSettings := preload("res://main/player_settings.gd")
+const LoadClock := preload("res://main/load_clock.gd")   # issue 3010: click to first order, off unless VS_LOAD_CLOCK is set
 const SETTINGS_PATH := PlayerSettings.PATH
 const WORLD_BAKE := preload("res://world/world_bake.gd")   # issue 1434: bakes handed back, for the close frame log
 const StaticCaches := preload("res://render/static_caches.gd")
@@ -297,6 +298,12 @@ func _finish_launch(prefetch := false) -> void:
 		quick_battle()
 	else:
 		show_title()
+		if OS.get_environment("VS_LOAD_CLOCK_DRIVE") != "":
+			# issue 3010: the PC timing job presses the title's own buttons (main/load_clock_drive.gd)
+			var drive: Node = load("res://main/load_clock_drive.gd").new()
+			drive.name = "LoadClockDrive"
+			add_child(drive)
+			drive.start.call_deferred(self)
 
 
 func _prefetch_launch() -> void:
@@ -831,11 +838,13 @@ func _battle_packed() -> PackedScene:
 # the title's Quick battle (Fable on PR 1445, 98926849): waits a frame at a time for the battle scene's launch read, so
 # a click while it is still read never holds the window; the title must still be the screen when it ends
 func quick_battle_from_title() -> void:
+	LoadClock.click("quick")
 	var t0: Node = title
 	if not await battle_parts_ready():
 		return
 	if title != t0 or title == null or not is_instance_valid(title) or battle != null:
 		return
+	LoadClock.mark("scene_ready")
 	quick_battle()
 
 
@@ -848,7 +857,10 @@ func quick_battle() -> void:
 	b.args["nebula_wake"] = str(PlayerSettings.nebula_wake(settings, args))
 	b.args["taa"] = bool(settings.get("taa", false))
 	if player_launch(): b.args["battle_aa"] = str(settings.get("battle_aa", "default"))   # issue 1780: jobs keep the default
+	if LoadClock.quick_seed > 0:
+		b.args["seed"] = str(LoadClock.quick_seed)   # issue 3010: the timing drive's fixed battle (never set in play)
 	add_child(b)
+	LoadClock.mark("scene_instanced")
 	_settings_to_battle(b)
 	battle = b
 	b.start_default()
@@ -1107,8 +1119,10 @@ func start_battle(run: Dictionary, cfg: Dictionary, opts := {}) -> Dictionary:
 
 # A battle already set up by the campaign host (its rules API, built in battle_setup).
 func play_api(a, opts := {}) -> Dictionary:
+	LoadClock.mark("handoff")
 	if not await battle_parts_ready():
 		return {"result": "closing"}   # the game is closing before the battle began: not a result (campaign_host.gd)
+	LoadClock.mark("scene_ready")
 	var b = _battle_packed().instantiate()
 	b.external = true
 	b.bot = bot_mode or bool(opts.get("bot", false))
@@ -1128,6 +1142,7 @@ func play_api(a, opts := {}) -> Dictionary:
 	b.args["taa"] = bool(settings.get("taa", false))
 	if player_launch(): b.args["battle_aa"] = str(settings.get("battle_aa", "default"))   # issue 1780: jobs keep the default
 	add_child(b)
+	LoadClock.mark("scene_instanced")
 	_settings_to_battle(b)
 	battle = b
 	if player_path != null:
