@@ -1782,7 +1782,8 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	_shield_mat.set_shader_parameter("brk_dir", qd)
 	_shield_mat.set_shader_parameter("brk_close", close)
 	_shield_mat.set_shader_parameter("brk_win", maxf(1.6, close + 0.9))
-	_shield_until = maxf(_shield_until, T + maxf(1.45, close + 0.75))
+	# Issue 3061 (Neon r1): the cage's break ends clean a few tenths after the close (the shader fades it by then)
+	_shield_until = maxf(_shield_until, T + (close + 0.4 if _cage else maxf(1.45, close + 0.75)))
 	_brk_until = maxf(_brk_until, T + close + COLLAPSE_TAIL)
 	var rad = hull.shield_radii()
 	var contact := shield_point(to_world(hull.shield_centre() + qd * rad.length() * 2.0))
@@ -1804,7 +1805,7 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	# the knot where the field closes, and its ring of sparks flat along the hull
 	var Tk: float = T + close
 	# the Glasswrights' pale field needs a bigger knot to read against their pale hulls (matches the shader's band)
-	var gk: float = 1.5 if int(fac["shield_style"]) == 3 and not fx.reduce_flashing else 1.0
+	var gk: float = 1.5 if int(fac["shield_style"]) == 3 and not fx.reduce_flashing and not _cage else 1.0
 	fx.later(Tk, func l_shield_knot() -> void:
 		WEAP._refresh_surface_contact(self, contact)
 		var p: Vector3 = contact["p"]
@@ -1850,13 +1851,15 @@ func _cage_bit(fx, st: int, sc: Color, k: float, pi: Dictionary, at: float) -> v
 	match st:
 		1:
 			for j in 3:
-				fx.spr(p + fx.rdir() * 1.2 * k, at, 0.5 + fx.rng.randf() * 0.4, sc.lerp(Color.WHITE, 0.35), 2.6,
+				fx.spr(p + fx.rdir() * 1.2 * k, at, 0.35 + fx.rng.randf() * 0.2, sc.lerp(Color.WHITE, 0.35), 2.6,
 					0.45 * k, 0.25 * k, 16, fx.rcone(n, 0.8) * (5.0 + fx.rng.randf() * 6.0) * k, 0.8)
 		3:
-			for j in 2:
-				var tint := Color.from_hsv(fx.rng.randf(), 0.35, 1.0).lerp(sc, 0.4)
-				fx.spr(p + fx.rdir() * 1.0 * k, at, 0.8 + fx.rng.randf() * 0.5, tint, 2.0, 0.6 * k, 0.2 * k, 16,
-					n * (1.5 + fx.rng.randf() * 2.0) * k, 0.4, 1.5)
+			# prism slivers: short needles in the cascade's three hues, flicked along the glass (Neon r1: no white dots)
+			for j in 3:
+				var tint: Color = [Color(1.0, 0.22, 0.3), Color(0.25, 1.0, 0.5), Color(0.3, 0.45, 1.0)][j]
+				fx.spark(p + fx.rdir() * 0.6 * k, at + j * 0.03, 0.22 + fx.rng.randf() * 0.12, faction, 2.4, 0.05, 0.06,
+					(fx.rcone(n, 1.2).slide(n) + n * 0.35) * (5.0 + fx.rng.randf() * 5.0) * k, 2.5, 0.0, 0.0,
+					fx.SparkRole.SHIELD, tint)
 		0:
 			for j in 4:
 				fx.spark(p, at, 0.25 + fx.rng.randf() * 0.15, faction, 4.0, 0.06, 0.1,

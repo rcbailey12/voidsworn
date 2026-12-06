@@ -491,8 +491,11 @@ void fragment() {
 		for (int q = 0; q < 4; q++) {
 			s = max(s, rest_sides[q] * smoothstep(0.35, 0.8, dot(un, route_dirs[q])));
 		}
-		float rim = smoothstep(0.82, 0.97, 1.0 - ndv);
-		total += s * rim * rest_edge * 0.4;
+		// a soft grazing band at least a couple of pixels wide, so it reads as one clean line at camera 170 (Neon r1)
+		float g = 1.0 - ndv;
+		float gpx = fwidth(g) * 2.0;
+		float rim = smoothstep(0.74 - gpx, 0.95, g);
+		total += s * rim * rest_edge * 0.35;
 	}
 
 	// ---- the clean collapse (R340, R358): it gives way at the killing blow, one band closes from the far side into the
@@ -508,7 +511,7 @@ void fragment() {
 		float gw = style == 3 ? 1.0 : 0.0;
 		float bp = 1.0 - clamp((ba - 0.08) / max(brk_close - 0.08, 0.05), 0.0, 1.0);
 		float env = smoothstep(0.06, 0.18, ba) * step(0.001, bp) * mix(1.0, 0.6, fx_calm);
-		float bw = 0.028 + 0.022 * bp + 0.016 * gw;
+		float bw = 0.028 + 0.022 * bp;
 		// the flare where it gave way (at the breach only, never the whole cage)
 		float add = exp(-ba * 9.0) * exp(-dist * dist * 45.0) * 1.5 * calm;
 		float alive = 1.0 - smoothstep(bp - bw * 0.85, bp + bw * 0.85, dist);
@@ -530,8 +533,9 @@ void fragment() {
 			add += ahead + pop * (0.6 + 0.4 * edge) + rim_tear * 0.3;
 			hot += pop * 0.35;
 		} else if (style == 3) {
-			// Glasswrights: a prism cascade; the band splits into three hues and the glass facets behind it glint out
-			float o = bw * 1.3;
+			// Glasswrights: a prism cascade; the band splits into three clean hues and the glass facets behind it glint out
+			// in their own colours. Kept well under white per layer, since a twin hull stacks several walls (Neon r1).
+			float o = bw * 1.6;
 			float dr = (dist - bp + o) / bw;
 			float dg = (dist - bp) / bw;
 			float db = (dist - bp - o) / bw;
@@ -541,10 +545,13 @@ void fragment() {
 			vec3 fc;
 			vec2 fv = vor3(lp * 0.42 + vec3(3.1, 7.7, 1.9), fc);
 			float glint = smoothstep(0.0, 0.02, passed) * exp(-max(passed - fv.y * 0.06, 0.0) / 0.05)
-				* smoothstep(0.12, 0.0, fv.x) * 1.6 * calm;
-			add += (br + bg + bb) * 1.3 * env + glint * env;
-			C = mix(C, (vec3(1.0, 0.35, 0.3) * br + vec3(0.4, 1.0, 0.5) * bg + vec3(0.35, 0.5, 1.0) * bb) * length(col) * 0.75
-				+ C * 0.25, clamp(br + bg + bb, 0.0, 1.0) * (1.0 - 0.6 * fx_calm));
+				* smoothstep(0.12, 0.0, fv.x) * 0.7 * calm;
+			float hs = br + bg + bb;
+			vec3 hue = vec3(1.0, 0.16, 0.22) * br + vec3(0.18, 1.0, 0.42) * bg + vec3(0.22, 0.38, 1.0) * bb;
+			vec3 gc = rainbow(h21(fc.xy * 0.71 + fc.z * 0.13));
+			add += hs * 0.5 * env + glint * env;
+			C = mix(C, (hue / max(hs, 1e-3) * hs + gc * glint) / max(hs + glint, 1e-3) * length(col) * 0.5,
+				clamp(hs + glint, 0.0, 1.0) * (1.0 - 0.6 * fx_calm));
 			alive = 1.0 - smoothstep(bp - bw, bp + bw * 0.5, dist);
 		} else if (style == 0) {
 			// Sunward: the gold veil cracks into sheets; cracks run white-gold just ahead of the band, each sheet flares as
@@ -565,12 +572,18 @@ void fragment() {
 			float seam = smoothstep(0.06, 0.0, pv.x) * exp(-max(-pdie, 0.0) / 0.1) * 0.9;
 			add += (band * 0.8 + seam) * stut + rim_tear * 0.6;
 		}
-		// the knot where the field closes into the breach
+		// the knot where the field closes into the breach: measured across the hull from the breach line, so a long
+		// broadside never turns into a slab, and gone a few tenths of a second after the close (Neon r1)
 		float kt = ba - brk_close;
-		add += kt > 0.0 ? exp(-dist * dist * mix(600.0, 300.0, gw)) * exp(-kt * 5.0) * 3.0 * (1.0 + gw * (1.0 - fx_calm)) * calm : 0.0;
+		vec3 kd = snorm(rad * snorm(brk_dir));
+		float ka = dot(lp, kd);
+		float kr = length(lp - kd * ka) / (0.1 * maxR);
+		add += kt > 0.0 && ka > 0.0 ? exp(-kr * kr) * exp(-kt * 14.0) * 2.0 * calm : 0.0;
 		// what is left glows faintly only next to the band, never as a whole-cage fill
 		add += alive * exp(-max(bp - dist, 0.0) / 0.1) * 0.3 * pat * env;
-		total = total * alive + add * life * (0.6 + 0.4 * fres);
+		// and the whole break ends clean shortly after the close
+		float endf = 1.0 - smoothstep(brk_close + 0.1, brk_close + 0.35, ba);
+		total = total * alive + add * life * (0.6 + 0.4 * fres) * endf;
 		contact *= alive;
 		hot += (band * 0.25 + rim_tear * 0.3) * (1.0 - gw);
 	}

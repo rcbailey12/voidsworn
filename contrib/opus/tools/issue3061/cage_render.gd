@@ -10,7 +10,8 @@ const FX := preload("res://fx/fx.gd")
 const RL := preload("res://render/look.gd")
 const CAMRIG := preload("res://render/camera_rig.gd")
 # [label, seconds after the hit or break, what]
-const SHOTS := [["rest", 0.0, "rest"], ["hit", 0.14, "hit"], ["weak", 0.14, "weak"], ["break045", 0.45, "break"], ["break095", 0.95, "break"]]
+const SHOTS := [["rest", 0.0, "rest"], ["hit", 0.14, "hit"], ["weak", 0.14, "weak"], ["break020", 0.2, "break"], ["break045", 0.45, "break"],
+	["break095", 0.95, "break"], ["break135", 1.35, "break"], ["break150", 1.5, "break"]]
 
 var fx: FX
 var cam
