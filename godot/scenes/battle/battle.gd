@@ -773,6 +773,7 @@ func start_battle(run: Dictionary, cfg: Dictionary) -> void:
 
 # A battle with its rules initialized, including one handed over by the campaign.
 func begin_with(a) -> void:
+	_note_report_seed(a)
 	if a.phase == "halted":
 		_stop_before_battle(str(a.halted))
 		return
@@ -824,6 +825,7 @@ func _begin(a) -> void:
 	_threat_version = -1
 	_threat_one_ver = -1
 	api = a
+	_note_report_seed(a)
 	_sync_handoff()
 	last_progress = Time.get_ticks_msec() / 1000.0
 	_retire_room_task()
@@ -8148,6 +8150,26 @@ func _attack_tip(t_id: String) -> String:
 	return t
 
 
+# The browser's Report a problem: the battle's facts, the errors and the log, ready to paste. Issue 3000 (Astra QA-06):
+# the version is project.godot's application/config/version (it read "dev" while that line was missing), and the seed is
+# the one noted when the battle began, so a report copied from the recovery menu still names it (the rules are not read
+# after a halt).
+func problem_report() -> Dictionary:
+	var lines: Array = Array(hud.log_text.get_parsed_text().split("\n"))
+	return {"version": str(ProjectSettings.get_setting("application/config/version", "dev")), "round": V.get("round"), "phase": api.phase if api != null else "",
+		"seed": _report_seed, "errors": errors, "log": lines.slice(maxi(0, lines.size() - 60))}
+
+
+var _report_seed = null   # the battle's seed, noted on begin (issue 3000)
+
+
+func _note_report_seed(a) -> void:
+	_report_seed = null
+	# a battle halted while it was set up may have no board yet: world_info() would fail on it
+	if a == null or not a.has_method("world_info") or a.get("R") == null or not (a.R.get("B") is Dictionary): return
+	_report_seed = a.world_info().get("seed")
+
+
 func _on_action(name: String, arg) -> void:
 	if _rules_halt_shown and name not in ["halt_exit", "report"]:
 		return
@@ -8274,11 +8296,7 @@ func _on_action(name: String, arg) -> void:
 		"menu_close":
 			hud.hide_menu()
 		"report":
-			# the browser's Report a problem: the battle's facts, the errors and the log, ready to paste
-			var lines: Array = Array(hud.log_text.get_parsed_text().split("\n"))
-			var rep := {"version": ProjectSettings.get_setting("application/config/version", "dev"), "round": V.get("round"), "phase": api.phase if api != null else "",
-				"seed": api.world_info().get("seed") if not _rules_halt_shown and api != null and api.has_method("world_info") else null, "errors": errors, "log": lines.slice(maxi(0, lines.size() - 60))}
-			DisplayServer.clipboard_set(JSON.stringify(rep, "  "))
+			DisplayServer.clipboard_set(JSON.stringify(problem_report(), "  "))
 			hud.toast("Problem report copied to the clipboard. Paste it wherever you report bugs.")
 		"opt":
 			_toggle_opt(str(arg))
