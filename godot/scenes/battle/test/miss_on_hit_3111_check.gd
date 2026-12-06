@@ -7,7 +7,7 @@ extends SceneTree
 #   2. A torpedo volley that misses but bursts (Spread Pattern) still damages the target: it reads "Near miss", and the
 #      burst's own hits stay outside the volley.
 #   3. The target hover's hit breakdown (rules hitWhy) adds up to the hit chance for every gun and target on many boards.
-# A bot scan of every rules scenario found 25 split volleys in 3084 before the fix, 3 of them all hits shown as a miss.
+# A bot scan of 43 rules scenarios found 25 split volleys in 3084 before the fix, one with all its hits shown as a miss.
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const API := preload("res://rules/battle_api.gd")

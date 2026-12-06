@@ -3479,7 +3479,11 @@ func hitWhy(u, w, t, shown: float = -1.0) -> Array:
 	if B != null and B.get("mark") != null and B["mark"].get(u["side"]) != null and B["mark"][u["side"]]["r"] == B["round"] and B["mark"][u["side"]]["id"] == t.get("id"): add.call("Marked", float(B["mark"][u["side"]].get("aim", 10.0)))
 	var known := 0.0
 	for p in parts: known += float(p["v"])
-	if final_hc >= 95.0 and known > 95.0: parts.append({"txt": "Capped at 95%", "v": 95.0 - known})
+	var sure := ""
+	if w.get("k") == "lance" and jt(g(u.get("fx"), "lanceSure")): sure = "Lance always hits at 95% (One Clean Line)"
+	elif u["side"] == "player" and not jt(u.get("isSq")) and not (z0(u.get("sureUsed")) > 0) and jt(runFx().get("firstSure")): sure = "First attack hits at 95% (Founders' rangefinder)"
+	if sure != "" and absf(final_hc - known) >= 0.5: parts.append({"txt": sure, "v": final_hc - known})
+	elif final_hc >= 95.0 and known > 95.0: parts.append({"txt": "Capped at 95%", "v": 95.0 - known})
 	elif final_hc <= 5.0 and known < 5.0: parts.append({"txt": "Never below 5%", "v": 5.0 - known})
 	elif absf(final_hc - known) >= 0.5: parts.append({"txt": "Other effects (skills, orders, called shot)", "v": final_hc - known})
 	return parts
