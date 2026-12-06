@@ -44,7 +44,33 @@ func _run():
 	var mat := StandardMaterial3D.new(); mat.albedo_color = Color(0.16, 0.10, 0.07); mat.roughness = 0.55
 	model.set_surface_override_material(0, mat)
 	holder.add_child(model)
-	fx.add_ship("T", holder, {"faction": "chorus", "cls": "Cruiser", "size": 1.0, "shielded": false, "meshes": [model]})
+	# Run 2: raised chitin bands with flat side walls (their discs cross the hull, like B16_23's stepped ribs) and a
+	# built-interior "+" of two plates just under the skin at the hit, as on B16_23 in run 1.
+	var meshes: Array = [model]
+	for k in 7:
+		var rib := MeshInstance3D.new()
+		var cyl := CylinderMesh.new(); cyl.top_radius = 3.1; cyl.bottom_radius = 3.1; cyl.height = 0.45; cyl.radial_segments = 96
+		var rm := ArrayMesh.new(); rm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, cyl.get_mesh_arrays())
+		rib.mesh = rm
+		rib.rotation_degrees = Vector3(0, 0, 90)
+		rib.position = Vector3(-3.0 + k * 1.0, 0, 0)
+		var rmat := StandardMaterial3D.new(); rmat.albedo_color = Color(0.20, 0.13, 0.08); rmat.roughness = 0.5
+		rib.set_surface_override_material(0, rmat)
+		holder.add_child(rib)
+		meshes.append(rib)
+	var plus := MeshInstance3D.new()
+	var pm := ArrayMesh.new()
+	var inner := StandardMaterial3D.new(); inner.albedo_color = Color(0.5, 0.4, 0.2); inner.resource_name = "chorus_organ"
+	inner.set_meta("fx_authored_interior", true)
+	for dims in [Vector3(0.12, 2.2, 0.12), Vector3(2.2, 0.12, 0.12)]:
+		var box := BoxMesh.new(); box.size = dims
+		pm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
+		pm.surface_set_material(pm.get_surface_count() - 1, inner)
+	plus.mesh = pm
+	plus.position = Vector3(0, 0, 2.85)
+	holder.add_child(plus)
+	meshes.append(plus)
+	fx.add_ship("T", holder, {"faction": "chorus", "cls": "Cruiser", "size": 1.0, "shielded": false, "meshes": meshes})
 	var target = fx.ship("T")
 	var look := DEATH.rupture_palette(target)
 	var cam := Camera3D.new(); world.add_child(cam)
@@ -63,4 +89,6 @@ func _run():
 		await _shot(m[1])
 	cam.look_at_from_position(Vector3(1.2, 2.4, 6.6), Vector3(0, 0, 3))
 	await _shot("5_close")
+	cam.look_at_from_position(Vector3(-3.4, 1.0, 5.4), Vector3(0, 0, 3))
+	await _shot("6_grazing")
 	quit()

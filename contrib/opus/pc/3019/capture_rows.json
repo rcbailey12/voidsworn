@@ -1,5 +1,5 @@
 {
-  "about": "Refs #3019. Set LB_MOMENTS to this file, LB_TOOL_REF to the full PR head, and VS_LAYER_SPLIT=all. Run look_bench.bat with the same full head followed by none go; relay to pc-out-3019r1. Same rows, cameras and times as 2827 r9 (pc-out-2827r9), so the sheets compare 2827 r9 vs this run: the heavy wound is now a bowl cut through the hull's own skin with a torn rim, the hit adds a fork jet and a brief mist, and the split adds a mist and shard burst at each torn face.",
+  "about": "Refs #3019. Set LB_MOMENTS to this file, LB_TOOL_REF to the full PR head, and VS_LAYER_SPLIT=all. Run look_bench.bat with the same full head followed by none go; relay to pc-out-3019r2. Same rows, cameras and times as 2827 r9 and 3019 r1 (pc-out-3019r1): run 2 cuts the built interior and rib walls inside the bowl (no '+', no z-fight), tucks the bowl under the hull's own skin, whose darkened torn edge is the lip, gives the torn wall a laminated chitin finish, makes the hit and split mist denser and larger, and turns the ichor from olive to dark wet umber (no yellow-green orbs).",
   "cameras": [
     60,
     26
@@ -22,7 +22,7 @@
     {
       "id": "chorus_capital_heavy_hit",
       "group": "Chorus rupture",
-      "label": "B16_23 | Chorus heavy bioplasma hit | 3019 r1 in-game capture, not signed off",
+      "label": "B16_23 | Chorus heavy bioplasma hit | 3019 r2 in-game capture, not signed off",
       "att": [
         "chorus",
         "Cruiser"
@@ -141,7 +141,7 @@
     {
       "id": "chorus_capital_death",
       "group": "Chorus rupture",
-      "label": "B16_23 | Chorus capital death | 3019 r1 in-game capture, not signed off",
+      "label": "B16_23 | Chorus capital death | 3019 r2 in-game capture, not signed off",
       "att": [
         "chorus",
         "Cruiser"

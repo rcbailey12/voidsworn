@@ -6530,13 +6530,14 @@ static func _rupture_break(fx, s, wet: Dictionary, xf: Transform3D, inherited: V
 			if not rib.is_zero_approx():
 				debris.organic_strut(fx, wet, p.lerp(q, 0.30) + n * L * 0.016, rib,
 					minf(L * 0.14, p.distance_to(q) * 0.52), node)
-			debris.organic_death_throw(fx, wet, paint, root, n, aim, L * 0.038, L * 0.32, face[3],
+			debris.organic_death_throw(fx, wet, paint, root, n, aim, L * (0.05 if i < 2 else 0.038), L * 0.32, face[3],
 				i == 0 or (i == 1 and fx.quality != "low"))
 			if i < 2:
 				# Issue 3019: a short pressurized rupture burst at the break: mist out of each torn face that thins in
 				# under two seconds, with the shard and ichor burst below.
-				debris.rupture_mist(fx, root, aim, fx.now + 0.02 * i, L * (0.30 if i == 0 else 0.24), 1.6,
-					face[3] + aim * L * 0.05)
+				# Run 2: denser and larger (Neon on run 1: a faint tan haze, nearly gone at cam 60).
+				debris.rupture_mist(fx, root, aim, fx.now + 0.02 * i, L * (0.42 if i == 0 else 0.34), 1.7,
+					face[3] + aim * L * 0.08, 1.6 if i == 0 else 1.3)
 				var jet_aim := aim if i == 0 else (n - tangent * 0.44 + Vector3.UP * 0.57).normalized()
 				debris.organic_jet(fx, wet, root, jet_aim, fx.now + 0.055 * i, L * (0.34 if i == 0 else 0.27),
 					1.18 if i == 0 else 0.95, "ichor", node, 0.36 if i == 0 else 0.32)

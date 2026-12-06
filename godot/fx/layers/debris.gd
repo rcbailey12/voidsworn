@@ -238,15 +238,22 @@ static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Ve
 		var aim := (n + along * 0.78 + Vector3.UP * 0.25).normalized()
 		var life := 0.68 if severity >= 2 else 0.42
 		var width := 0.42 if severity >= 2 else 0.34
-		var reach := size * (2.2 if heavy_hit else 5.4)
+		# Issue 3019 run 2: a heavy hit's jet vents clear of the bowl and past the hull's outline (run 1 stayed inside it).
+		var reach := size * (3.6 if heavy_hit else 5.4)
+		if heavy_hit:
+			width = 0.5
 		if organic_jet(fx, look, p + n * size * 0.16, aim, T, reach, life, "ichor", null, width) != null:
 			velocities.append([aim * speed * 0.4, life, look.ichor])
 		if heavy_hit:
 			# Issue 3019: the heavy hit reads at cam 60 and 26 as a pressurized burst: a second, shorter fork of
 			# dark ichor and a brief mist from the baked gas volume that thins and is gone in about a second (R529).
 			var fork := (n - along * 0.62 + Vector3.UP * 0.3).normalized()
-			organic_jet(fx, look, p + n * size * 0.12, fork, T + 0.03, reach * 0.8, life * 0.85, "ichor_fork", null, 0.38)
-			rupture_mist(fx, p + n * size * 0.25, (n + along * 0.35).normalized(), T, size * 5.5, 1.05, n * size * 1.2)
+			organic_jet(fx, look, p + n * size * 0.12, fork, T + 0.03, reach * 0.85, life * 0.85, "ichor_fork", null, 0.46)
+			# Run 2: a denser, larger mist that clears the hull, then a second, thinner breath behind it; both are gone by
+			# about 1.3 s (Neon on run 1: mean change 0.32 at cam 60).
+			rupture_mist(fx, p + n * size * 0.35, (n + along * 0.35).normalized(), T, size * 9.0, 1.15, n * size * 2.2, 1.7)
+			rupture_mist(fx, p + n * size * 0.2, (n - along * 0.25 + Vector3.UP * 0.2).normalized(), T + 0.06, size * 6.5,
+				1.25, n * size * 1.4, 1.1)
 	if severity >= 2:
 		parts.append("chitin")
 		if fx.quality != "low":
@@ -273,8 +280,18 @@ static func organic_throw(fx, look: Dictionary, p: Vector3, n: Vector3, axis: Ve
 
 # Issue 3019: a short pressurized mist for a Chorus rupture, from the shared baked gas volume in the Chorus wound
 # colour (dark umber, never lime). It rises fast, spreads and thins; nothing lingers (R529).
-static func rupture_mist(fx, p: Vector3, axis: Vector3, T: float, length: float, life: float, drift: Vector3) -> MeshInstance3D:
-	return load("res://fx/fx_damage_plume.gd").puff(fx, "chorus", p, axis, T, length, life, 1.0, drift, 0.72, 0.95)
+# Run 2: run 1's 0.72 density read as a faint smudge on dark space. `strength` scales density and size; the mist is the
+# wound's umber lifted toward the torn tissue edge so its lit side reads, never lime or bone.
+const MIST_LIFT := Vector3(0.30, 0.20, 0.12)
+static func rupture_mist(fx, p: Vector3, axis: Vector3, T: float, length: float, life: float, drift: Vector3,
+		strength := 1.0) -> MeshInstance3D:
+	var mist: MeshInstance3D = load("res://fx/fx_damage_plume.gd").puff(fx, "chorus", p, axis, T, length, life, strength,
+		drift, 0.95, 1.05)
+	if mist != null:
+		var m := mist.material_override as ShaderMaterial
+		m.set_shader_parameter("colour_sheath", MIST_LIFT)
+		m.set_shader_parameter("split_wisp_tint", MIST_LIFT)
+	return mist
 
 
 static func organic_death_throw(fx, look: Dictionary, paint: Dictionary, p: Vector3, n: Vector3, axis: Vector3,

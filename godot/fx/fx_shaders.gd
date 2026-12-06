@@ -3355,8 +3355,11 @@ uniform float v2_wreck_soot = 0.3;
 uniform float tri_scale = 1.0;
 uniform mat4 fx_hull_frame;
 uniform int fx_mouth_count = 0;
+uniform int fx_bowl_count = 0;   // issue 3019 run 2: the first mouths are heavy-wound bowls
 uniform vec4 fx_mouths[64];
 uniform vec4 fx_axes[64];
+uniform vec4 fx_tangents[64];
+uniform vec4 fx_shapes[64];
 uniform float fx_wreck = 0.0;
 uniform float fx_wreck_t0 = -1.0;   // the death moment (scene_t): the wreck look settles in over 4 s from it; < 0 at once
 uniform float fx_power = 1.0;
@@ -3392,6 +3395,15 @@ void fragment() {
 		if (d2 >= (5.5 * R) * (5.5 * R)) { continue; }
 		float dist = sqrt(d2);
 		float h = dot(d, fx_axes[i].xyz);
+		// Issue 3019 run 2: nothing built inside may cross a heavy wound's bowl: cut it inside the bowl's own mouth (the
+		// hull's round mouth with its three phases) out to its tucked rim at 1.2, down to the cut depth.
+		if (i < fx_bowl_count && h > -fx_axes[i].w && h < R * 0.45) {
+			float bx = dot(d, fx_tangents[i].xyz);
+			float by = dot(d, cross(fx_axes[i].xyz, fx_tangents[i].xyz));
+			float ba = abs(bx) + abs(by) > 0.00001 ? atan(by, bx) : 0.0;
+			vec4 bs = fx_shapes[i];
+			if (length(vec2(bx, by)) < 1.2 * R * (1.0 + 0.16 * sin(3.0 * ba + bs.y) + 0.09 * sin(5.0 * ba + bs.z) + 0.05 * sin(9.0 * ba + bs.w))) { discard; }
+		}
 		float o = (1.0 - smoothstep(R * 1.4, R * 5.5, dist)) * (1.0 - smoothstep(R * 0.2, R * 0.6, h));
 		if (o > open_f) { live_depth = clamp(-h / R, 0.0, 1.0); }
 		open_f = max(open_f, o);

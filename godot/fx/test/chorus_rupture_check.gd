@@ -11,6 +11,7 @@ const BREACH := preload("res://fx/fx_breach.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const WW := preload("res://fx/weapon_weight.gd")
+const SHD := preload("res://fx/fx_shaders.gd")
 
 var fx: FX
 var world: Node3D
@@ -225,9 +226,10 @@ func _contact(weapon: String, kind: String, attacker: String, victim: String, hi
 					var wound_normal := (frame.basis * (contact.n as Vector3)).normalized()
 					_check(wound.global_basis.z.normalized().dot(wound_normal) > 0.999,
 						tag + " seats the wound on the struck face")
+					# Issue 3019 run 2: the heavy jet vents past the hull's outline (Neon on run 1), still shorter than the wound grid.
 					_check(size.x > target.hull.L * 0.125 and size.x < target.hull.L * 0.205
 						and size.y >= size.x * 0.9 and jet != null
-						and (jet.mesh as QuadMesh).size.x <= size.x * 0.56, tag + " has one compact opening and a short spill")
+						and (jet.mesh as QuadMesh).size.x <= size.x * 0.95, tag + " has one compact opening and a short spill")
 					_check(_live_gas(fx) > 0, tag + " vents a brief rupture mist (issue 3019)")
 					var skin := RUPTURE.skin_mouths(target)
 					_check(skin.size() == 1 and (skin[0][0] as Vector4).distance_to(Vector4(contact.p.x, contact.p.y, contact.p.z, (skin[0][0] as Vector4).w)) < 1e-4,
@@ -258,6 +260,19 @@ func _live_gas(node: Node) -> int:
 
 
 # Issue 3019: some skin surface of the hull carries the wound's mouth in its damage shader.
+func _bowl_count(target) -> int:
+	var most := 0
+	for m in target.meshes:
+		var mi := m as MeshInstance3D
+		if mi == null:
+			continue
+		for si in mi.get_surface_override_material_count():
+			var mat := mi.get_surface_override_material(si) as ShaderMaterial
+			if mat != null and mat.get_shader_parameter("fx_bowl_count") != null:
+				most = maxi(most, int(mat.get_shader_parameter("fx_bowl_count")))
+	return most
+
+
 func _skin_cut(target) -> bool:
 	for m in target.meshes:
 		var mi := m as MeshInstance3D
@@ -445,9 +460,9 @@ func _run() -> void:
 		and style.tissue_edge[0] < style.tissue_edge[1] * 2.0, "rupture edges move toward warm brown")
 	_check(style.chitin[0] <= 0.065 and style.chitin[0] > 1.5 * style.chitin[1]
 		and style.chitin[1] > 1.5 * style.chitin[2], "rupture solids are dark umber horn, not cream")
-	_check(style.ichor[0] <= 0.11 and style.ichor[1] <= 0.10 and style.ichor[2] > 0.025
-		and absf(style.ichor[0] - style.ichor[1]) < 0.02 and style.ichor[1] > 2.0 * style.ichor[2],
-		"ichor pigment stays dark, murky olive-amber")
+	# Issue 3019 run 2: olive ichor read as yellow-green orbs on the split seam (Neon, R506, Ryan Dec 3). Dark wet umber.
+	_check(style.ichor[0] <= 0.08 and style.ichor[1] < 0.75 * style.ichor[0] and style.ichor[2] < 0.75 * style.ichor[1]
+		and style.ichor[2] > 0.01, "ichor pigment stays dark wet umber, never olive or lime")
 	var kit := (load(RUPTURE.CHITIN_KIT) as PackedScene).instantiate()
 	chitin_spur = (kit.find_child("chorus_bolt_spur_chitin", true, false) as MeshInstance3D).mesh
 	chitin_scute = (kit.find_child(RUPTURE.SCUTE_PART, true, false) as MeshInstance3D).mesh
@@ -530,6 +545,21 @@ func _check_skin_cut() -> void:
 			"the skin cut and the bowl share one mouth radius and shape")
 		_check((spec[1] as Vector4).w > float(wound.material_override.get_shader_parameter("bowl_depth")) if wound != null else false,
 			"the skin cut reaches below the bowl floor")
+		# Run 2: inside a bowl the hull cuts every face (rib sides, walls) and its built interior, and the bowl is tucked
+		# under the intact skin rather than lying on it.
+		_check(_bowl_count(target) == 1, "the skin surface marks the heavy wound as a bowl (issue 3019 run 2)")
+		var code: String = HULL._damage_code("shader_type spatial;\nvoid fragment() { ALBEDO = vec3(1.0); }")
+		_check(code.contains("bool fx_bowl = i < fx_bowl_count;") and code.contains("!fx_bowl && dot(plane_d, plane_d)")
+			and code.contains("fx_surface_tone *= 1.0 - 0.45 * fx_lip;"),
+			"a bowl cuts rib sides and walls and darkens the hull's own skin at its torn lip (issue 3019 run 2)")
+		_check(SHD.INTERIOR.contains("if (i < fx_bowl_count && h > -fx_axes[i].w && h < R * 0.45)"),
+			"the built interior is cut inside a bowl (issue 3019 run 2)")
+		if wound != null:
+			var wm := wound.material_override as ShaderMaterial
+			_check(float(wm.get_shader_parameter("tuck_share")) * float(wm.get_shader_parameter("bowl_depth"))
+				> 2.0 * float(wm.get_shader_parameter("rim_height")) and float(wm.get_shader_parameter("rim_out")) > 1.1
+				and wm.shader.code.contains("if (pocket_r > rim_out || COLOR.r < 0.48) { discard; }"),
+				"the bowl's rim tucks under the intact skin, never over it (issue 3019 run 2)")
 	for x in [-7.5, -4.5, 4.5, 7.5]:
 		_wound_at(target, look, fx.now + 0.01, x, 0.0)
 	await _advance(0.2, look)

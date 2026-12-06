@@ -1905,6 +1905,9 @@ static func _mouth_uniforms(ents: Array, skin: Array = []) -> Dictionary:
 			out[["mouths", "axes", "tangents", "shapes"][k]].append(spec[k])
 		out["tears"].append(Vector4.ZERO)
 		out["count"] = int(out["count"]) + 1
+	# Issue 3019 run 2: the first `bowls` mouths are heavy-wound bowls. Inside them the hull cuts every face of its skin and
+	# its built interior down to the cut depth, so no rib, deck or frame stands across the bowl.
+	out["bowls"] = int(out["count"])
 	for e in ents:
 		var E: Ent = e
 		if not E.has_cut():
