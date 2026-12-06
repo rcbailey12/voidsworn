@@ -24,6 +24,7 @@ const LABELS := preload("res://fx/fx_destruct_labels.gd")
 const RUPTURE := preload("res://fx/layers/rupture.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
+const PROXY := preload("res://fx/fx_destruct_proxy.gd")   # issue 3080: the dense hulls' stand-in
 
 const HULL_LAYER := 1
 const DEBRIS_LAYER := 2
@@ -2619,7 +2620,9 @@ const REFINE_EPS_SKIN := 0.02
 const REFINE_CAP := 200000   # new points per surface at most (a guard; A16 needs a few thousand)
 
 
-static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx: PackedInt32Array, eps: float, interior: bool, abort: CutAbort = null) -> Dictionary:
+# pre (issue 3080): each triangle's piece where the stand-in already knows it (-1: ask _piece_at), or empty.
+static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx: PackedInt32Array, eps: float, interior: bool, abort: CutAbort = null,
+		pre := PackedInt32Array()) -> Dictionary:
 	var vl := vl_in.duplicate()   # the source arrays are shared with the live ship: never grown in place
 	var n0 := vl.size()
 	var nrm := PackedVector3Array()
@@ -2652,11 +2655,13 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 		var p1 := vl[b0]
 		var p2 := vl[c0]
 		if maxf(p0.distance_squared_to(p1), maxf(p1.distance_squared_to(p2), p2.distance_squared_to(p0))) < eps2:
-			if interior and _torn(plan, vl, vp, a0, b0, c0): continue
+			# a triangle whose whole patch is in one piece is never torn across two (issue 3080)
+			var known := pre[t / 3] if not pre.is_empty() else -1
+			if interior and known < 0 and _torn(plan, vl, vp, a0, b0, c0): continue
 			out_idx.append(a0)
 			out_idx.append(b0)
 			out_idx.append(c0)
-			out_piece.append(_piece_at(plan, (p0 + p1 + p2) / 3.0))
+			out_piece.append(known if known >= 0 else _piece_at(plan, (p0 + p1 + p2) / 3.0))
 			continue
 		# bisection can cycle on slivers at the tear (a split that leaves a child as long as its parent), so each triangle
 		# splits at most twice per halving of its longest edge down to eps; a triangle stopped there stays whole (a
@@ -3145,7 +3150,8 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			if (inside or bool(sd.get("skin", false))) and plan.has("mach"):
 				sp = plan.duplicate()
 				sp.erase("mach")
-			var rf := _refine(sp, vl, arr, idx, float(plan["L"]) * (REFINE_EPS if inside else REFINE_EPS_SKIN), inside, abort)
+			var rf := _refine(sp, vl, arr, idx, float(plan["L"]) * (REFINE_EPS if inside else REFINE_EPS_SKIN), inside, abort,
+				PROXY.plan_pieces(vl, idx, sp, _piece_at))
 			if rf.is_empty(): return
 			vl = rf["vl"]
 			arr = rf["arr"]
@@ -3155,6 +3161,7 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 	var buckets: Array = []
 	for c in ns:
 		buckets.append(PackedInt32Array())
+	var pre := PROXY.plan_pieces(vl, idx, plan, _piece_at) if not plan.is_empty() and tri_piece.is_empty() and whole_piece < 0 else PackedInt32Array()
 	for t in range(0, idx.size() - 2, 3):
 		if (t & 1023) == 0 and abort != null and abort.cancelled(): return
 		var a = idx[t]
@@ -3175,7 +3182,7 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			best = tri_piece[t / 3]
 			if best < 0: continue
 		elif not plan.is_empty():
-			best = _piece_at(plan, q)
+			best = pre[t / 3] if not pre.is_empty() and pre[t / 3] >= 0 else _piece_at(plan, q)
 		else:
 			# issue 484: a Chorus rupture tears along warped lines, not flat Voronoi planes
 			var qw: Vector3 = q

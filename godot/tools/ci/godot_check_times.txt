@@ -93,6 +93,7 @@ death_variety_1586_check 97
 death_view_retirement_check 6
 debrief_ledger_test 6
 desk_polish_2029_test 5
+destruct_proxy_3080_check 30
 destruction_staging_check 42
 destruction_steps_check 1
 dialog_keycaps_test 4

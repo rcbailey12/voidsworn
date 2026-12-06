@@ -24,6 +24,7 @@ const POOLS := preload("res://fx/fx_pool.gd")
 const WOUNDS := preload("res://fx/fx_wounds_flag.gd")
 const FL := preload("res://fx/faction_look.gd")
 const RUPTURE := preload("res://fx/layers/rupture.gd")
+const PROXY := preload("res://fx/fx_destruct_proxy.gd")   # issue 3080: the dense hulls' stand-in
 
 const PART_CUP := 0.0
 const PART_SKIN := 0.25
@@ -912,10 +913,11 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 	var out_s: Array = []
 	out_s.resize(surfs.size())
 	var edges := {}
+	var sprof := {}   # issue 3080: where the surface pass went (ms), for the probes
 	for k in active:
 		if _cancelled(cancel):
 			return {}
-		out_s[k] = _surface(surface_cache[k], ents, parts, edges, q, cell, float(job.get("ovl", 0.02)), q * 8.0, cancel)
+		out_s[k] = _surface(surface_cache[k], ents, parts, edges, q, cell, float(job.get("ovl", 0.02)), q * 8.0, cancel, sprof)
 	if _cancelled(cancel):
 		return {}
 	var t_surf := Time.get_ticks_msec() - t_ms
@@ -1008,6 +1010,7 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 	# where the time went (ms from the start): surfaces, cut edges and walls, conduits and spines, then the meshes
 	res["ms"] = Time.get_ticks_msec() - t_ms
 	res["phases"] = [t_surf, t_edges, t_parts]
+	res["surface_ms"] = sprof
 	return res
 
 
@@ -1054,6 +1057,12 @@ static func _prepare_surface(sd: Dictionary, cell: float) -> void:
 		idx.resize(P.size())
 		for i in idx.size():
 			idx[i] = i
+	# Bet D (issue 3080): a dense surface asks its light stand-in where the work is, instead of a cell grid
+	if PROXY.wants(idx.size() / 3):
+		sd["P"] = P
+		sd["idx"] = idx
+		sd["stand"] = PROXY.stand_for(sd, P, idx)
+		return
 	# Every triangle goes into each cell its box overlaps, up to 64 cells. Larger plates go in the always-check list:
 	# a plate's centroid can be cells away from a mark that still touches the plate (r4, r13).
 	var grid := {}
@@ -1083,95 +1092,124 @@ static func _prepare_surface(sd: Dictionary, cell: float) -> void:
 
 # Displace the skin near the damage, mark removed triangles zero-area and collect cavities and overlay skins.
 static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionary, q: float, cell: float,
-		ovl: float, tess_min: float, cancel: HULL.GeometryCancel):
+		ovl: float, tess_min: float, cancel: HULL.GeometryCancel, prof := {}):
+	var t_us := Time.get_ticks_usec()
 	var arr: Array = sd["arrays"]
 	var xf: Transform3D = sd["xf"]
 	var P: PackedVector3Array = sd["P"]
 	var idx: PackedInt32Array = sd["idx"]
-	var grid: Dictionary = sd["grid"]
-	var big_t: PackedInt32Array = sd["big"]
 	var N := PackedVector3Array()
 	if arr[Mesh.ARRAY_NORMAL] != null:
 		N = arr[Mesh.ARRAY_NORMAL]
 	var nv := P.size()
 	var nt := idx.size() / 3
 	var has_n := N.size() == nv
-	var tmark := PackedByteArray()
-	tmark.resize(nt)
 	var cand := PackedInt32Array()
-	# which marks reach each grid cell (r5: an 8K hull's damaged region holds tens of thousands of vertices, and testing
-	# every one against all 20 or so marks cost seconds; each triangle now only meets the marks of its own cell)
-	var cell_ents := {}
-	for ei in ents.size():
-		var E: Ent = ents[ei]
-		var rr := maxf(sqrt(E.inf2), E.ov + E.hl) + cell
-		var lo := (E.c - Vector3.ONE * rr) / cell
-		var hi := (E.c + Vector3.ONE * rr) / cell
-		for cx in range(floori(lo.x), floori(hi.x) + 1):
-			for cy in range(floori(lo.y), floori(hi.y) + 1):
-				for cz in range(floori(lo.z), floori(hi.z) + 1):
-					var key := Vector3i(cx, cy, cz)
-					if not grid.has(key):
-						continue
-					if not cell_ents.has(key):
-						cell_ents[key] = PackedInt32Array()
-					var ce: PackedInt32Array = cell_ents[key]
-					ce.append(ei)
-					cell_ents[key] = ce
-	# per triangle, the index of its cell's mark list (-2: all marks, for a triangle in several cells' reach)
 	var lists: Array = [ents]
 	var maps: Array = [PackedInt32Array(range(ents.size()))]
 	var tl := PackedInt32Array()
-	tl.resize(nt)
-	for key in cell_ents:
-		var ce: PackedInt32Array = cell_ents[key]
-		var sub: Array = []
-		for ei in ce:
-			sub.append(ents[ei])
-		var li := lists.size()
-		lists.append(sub)
-		maps.append(ce)
-		for t in grid[key]:
+	# issue 3080: the stand-in's per-triangle flags and per-list overlay answers (empty on the grid path: test everything)
+	var tf := PackedByteArray()
+	var lin: Array = []
+	var rcand := PackedInt32Array()
+	var still := PackedInt32Array()
+	var stand = sd.get("stand")
+	if stand != null:
+		var g: Dictionary = PROXY.gather(stand, ents, tess_min)
+		still = g["still"]
+		cand = g["cand"]
+		rcand = g["rcand"]
+		lists = g["lists"]
+		maps = g["maps"]
+		tl = g["tl"]
+		tf = g["tf"]
+		lin = g["lin"]
+	else:
+		var grid: Dictionary = sd["grid"]
+		var big_t: PackedInt32Array = sd["big"]
+		var tmark := PackedByteArray()
+		tmark.resize(nt)
+		# which marks reach each grid cell (r5: an 8K hull's damaged region holds tens of thousands of vertices, and testing
+		# every one against all 20 or so marks cost seconds; each triangle now only meets the marks of its own cell)
+		var cell_ents := {}
+		for ei in ents.size():
+			var E: Ent = ents[ei]
+			var rr := maxf(sqrt(E.inf2), E.ov + E.hl) + cell
+			var lo := (E.c - Vector3.ONE * rr) / cell
+			var hi := (E.c + Vector3.ONE * rr) / cell
+			for cx in range(floori(lo.x), floori(hi.x) + 1):
+				for cy in range(floori(lo.y), floori(hi.y) + 1):
+					for cz in range(floori(lo.z), floori(hi.z) + 1):
+						var key := Vector3i(cx, cy, cz)
+						if not grid.has(key):
+							continue
+						if not cell_ents.has(key):
+							cell_ents[key] = PackedInt32Array()
+						var ce: PackedInt32Array = cell_ents[key]
+						ce.append(ei)
+						cell_ents[key] = ce
+		# per triangle, the index of its cell's mark list (-2: all marks, for a triangle in several cells' reach)
+		tl.resize(nt)
+		for key in cell_ents:
+			var ce: PackedInt32Array = cell_ents[key]
+			var sub: Array = []
+			for ei in ce:
+				sub.append(ents[ei])
+			var li := lists.size()
+			lists.append(sub)
+			maps.append(ce)
+			for t in grid[key]:
+				if tmark[t] == 0:
+					tmark[t] = 1
+					cand.append(t)
+					tl[t] = li
+				elif tl[t] != li:
+					tl[t] = 0
+		# the big plates meet every mark (the overlay and vertex tests reject the far ones cheaply)
+		for t in big_t:
 			if tmark[t] == 0:
 				tmark[t] = 1
 				cand.append(t)
-				tl[t] = li
-			elif tl[t] != li:
-				tl[t] = 0
-	# the big plates meet every mark (the overlay and vertex tests reject the far ones cheaply)
-	for t in big_t:
-		if tmark[t] == 0:
-			tmark[t] = 1
-			cand.append(t)
-		tl[t] = 0
+			tl[t] = 0
+	t_us = PROXY.lap(prof, "gather", t_us)
+	if not still.is_empty():
+		_still_overlays(stand, still, lists, maps, lin, parts, P, idx, N, xf.basis.inverse().transposed(), ovl)
+	t_us = PROXY.lap(prof, "still", t_us)
 	if cand.is_empty():
 		return null
 	# split the big triangles near cutting and denting marks first, so a hole smaller than a plate can still be cut
-	var rf: Dictionary = _refine(arr, P, idx, cand, ents, tess_min, cancel)
+	var rf: Dictionary = _refine(arr, P, idx, rcand if stand != null else cand, ents, tess_min, cancel)
 	if _cancelled(cancel):
 		return null
 	if not rf.is_empty():
 		arr = rf["arr"]
 		P = rf["P"]
 		idx = rf["idx"]
-		cand = rf["cand"]
 		N = arr[Mesh.ARRAY_NORMAL] if has_n else N
 		nv = P.size()
 		nt = idx.size() / 3
-		# the split triangles meet every mark (a split triangle came from a big one, near several)
 		var old_nt := tl.size()
 		tl.resize(nt)
 		for t in range(old_nt, nt):
 			tl[t] = 0
-		for t in cand:
-			if t < old_nt and tl[t] > 0:
-				tl[t] = 0
+		if stand != null:
+			# issue 3080: a split triangle stays inside its patch, so it keeps the patch's marks; the new ones meet all
+			var rc: PackedInt32Array = rf["cand"]
+			cand.append_array(rc.slice(rcand.size()))
+			tf.resize(nt)
+			for t in range(old_nt, nt):
+				tf[t] = PROXY.F_NEAR | PROXY.F_CUT
+		else:
+			cand = rf["cand"]
+			# the split triangles meet every mark (a split triangle came from a big one, near several)
+			for t in cand:
+				if t < old_nt and tl[t] > 0:
+					tl[t] = 0
+	t_us = PROXY.lap(prof, "refine", t_us)
 	var nb: Basis = xf.basis.inverse().transposed()
 	var back: Basis = xf.basis.transposed()
 	var near := PackedByteArray()
 	near.resize(nv)
-	var seen := PackedByteArray()
-	seen.resize(nv)
 	var Dp := P.duplicate()
 	var NR := PackedVector3Array()
 	NR.resize(nv)
@@ -1179,7 +1217,125 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 	pm.resize(nv)
 	var N2 := N.duplicate()
 	var changed := false
-	for t in cand:
+	# Issue 3080: both passes run over slices of the candidates, side by side on the cut lanes where there are free ones
+	# (the stand-in's patches keep each slice in one part of the hull); merged in slice order, so the result is the same
+	# as one pass in candidate order.
+	var cx := {"P": P, "idx": idx, "N": N, "has_n": has_n, "nb": nb, "back": back, "cand": cand, "tl": tl, "tf": tf,
+		"lists": lists, "maps": maps, "lin": lin, "ents": ents, "q": q, "ovl": ovl, "cancel": cancel,
+		"authored": bool(sd.get("authored", false))}
+	var nch := PROXY.chunks(cand.size())
+	var outs: Array = []
+	for k in nch:
+		outs.append({})
+	PROXY.run_chunks(func(k: int) -> void: _verts_chunk(cx, PROXY.slice_of(cand.size(), nch, k), outs[k]), nch, "wound vertices")
+	if _cancelled(cancel):
+		return null
+	for o: Dictionary in outs:
+		var vid: PackedInt32Array = o["vid"]
+		var lv: PackedByteArray = o["lvl"]
+		var pv: PackedFloat32Array = o["pm"]
+		var dv: PackedVector3Array = o["dp"]
+		var rv: PackedVector3Array = o["nr"]
+		var n2v: PackedVector3Array = o["n2"]
+		for k in vid.size():
+			var i := vid[k]
+			near[i] = lv[k]
+			pm[i] = pv[k]
+			Dp[i] = dv[k]
+			NR[i] = rv[k]
+			if has_n:
+				N2[i] = n2v[k]
+		changed = changed or bool(o["changed"])
+	t_us = PROXY.lap(prof, "verts", t_us)
+	cx["near"] = near
+	cx["pm"] = pm
+	cx["Dp"] = Dp
+	cx["NR"] = NR
+	for k in nch:
+		outs[k] = {}
+	PROXY.run_chunks(func(k: int) -> void: _tris_chunk(cx, PROXY.slice_of(cand.size(), nch, k), outs[k]), nch, "wound triangles")
+	if _cancelled(cancel):
+		return null
+	var nidx := idx.duplicate()
+	var removed_any := false
+	for o: Dictionary in outs:
+		var rem: PackedInt32Array = o["rem"]
+		for k in range(0, rem.size(), 2):
+			nidx[rem[k] * 3 + 1] = rem[k + 1]
+			nidx[rem[k] * 3 + 2] = rem[k + 1]
+		removed_any = removed_any or not rem.is_empty()
+		var cp: Array = o["parts"]
+		for ei in cp.size():
+			if cp[ei] == null:
+				continue
+			var src: Part = cp[ei]
+			var dst: Part = parts[ei]
+			dst.pos.append_array(src.pos)
+			dst.nrm.append_array(src.nrm)
+			dst.col.append_array(src.col)
+			dst.opos.append_array(src.opos)
+			dst.onrm.append_array(src.onrm)
+			dst.ocol.append_array(src.ocol)
+			dst.cup_f.append_array(src.cup_f)
+			dst.cup_o.append_array(src.cup_o)
+		var ce: Dictionary = o["edges"]
+		for key in ce:
+			var src_e: Dictionary = ce[key]
+			var ed: Dictionary = edges.get(key, {})
+			if ed.is_empty():
+				edges[key] = src_e
+				continue
+			# the later slice writes last, as the one pass did: counts add, the rest is the later writer's
+			if src_e.has("k"):
+				ed["k"] = int(ed.get("k", 0)) + int(src_e["k"])
+				for f in ["a", "b", "na", "nb", "kc"]:
+					ed[f] = src_e[f]
+			if src_e.has("r"):
+				ed["r"] = int(ed.get("r", 0)) + int(src_e["r"])
+				ed["own"] = src_e["own"]
+	t_us = PROXY.lap(prof, "tris", t_us)
+	prof["slices"] = int(prof.get("slices", 0)) + nch
+	if not changed and not removed_any:
+		return null
+	var na := arr.duplicate()
+	na[Mesh.ARRAY_VERTEX] = xf.affine_inverse() * Dp
+	if has_n:
+		na[Mesh.ARRAY_NORMAL] = N2
+	na[Mesh.ARRAY_INDEX] = nidx
+	return na
+
+
+# Issue 3080: the vertex pass over cand[sl.x, sl.y): every vertex near a mark, its level (1 dented, 2 by a cut), how
+# far a peel moved it, where it moved and its new normal. Vertices no mark reaches are not listed (their normal is the
+# surface's own, worked out where it is read: _nr).
+static func _verts_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
+	var P: PackedVector3Array = cx["P"]
+	var idx: PackedInt32Array = cx["idx"]
+	var N: PackedVector3Array = cx["N"]
+	var has_n: bool = cx["has_n"]
+	var nb: Basis = cx["nb"]
+	var back: Basis = cx["back"]
+	var cand: PackedInt32Array = cx["cand"]
+	var tl: PackedInt32Array = cx["tl"]
+	var tf: PackedByteArray = cx["tf"]
+	var lists: Array = cx["lists"]
+	var cancel: HULL.GeometryCancel = cx["cancel"]
+	var vid := PackedInt32Array()
+	var lv := PackedByteArray()
+	var pmv := PackedFloat32Array()
+	var dpv := PackedVector3Array()
+	var nrv := PackedVector3Array()
+	var n2v := PackedVector3Array()
+	var changed := false
+	var seen := PackedByteArray()
+	seen.resize(P.size())
+	for ci in range(sl.x, sl.y):
+		if (ci & 1023) == 0 and _cancelled(cancel):
+			break
+		var t := cand[ci]
+		# issue 3080: no mark's influence reaches this triangle's patch, so its vertices keep their own normals
+		if not tf.is_empty() and (tf[t] & PROXY.F_NEAR) == 0:
+			continue
 		var lents: Array = lists[tl[t]]
 		for j in 3:
 			var i := idx[t * 3 + j]
@@ -1201,35 +1357,83 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 					eps = minf(eps, (E.w if E.kind == K_CLUSTER else E.R) * 0.04)
 					if E.has_cut() and d2 < E.cutr2:
 						lvl = 2
-			var nr := (nb * N[i]).normalized() if has_n else Vector3.UP
-			NR[i] = nr
 			if lvl == 0:
 				continue
-			near[i] = lvl
+			var nr := (nb * N[i]).normalized() if has_n else Vector3.UP
 			var pv := peel_at(p, lents)
 			var dv := pv + buckle_at(p, lents)
-			pm[i] = pv.length()
-			if dv.length_squared() < 1e-12:
-				continue
-			changed = true
-			var dp := p + dv
-			Dp[i] = dp
-			var ta := nr.cross(Vector3.UP if absf(nr.y) < 0.9 else Vector3.RIGHT).normalized()
-			var tb := nr.cross(ta)
-			var pa := p + ta * eps
-			pa += peel_at(pa, lents) + buckle_at(pa, lents)
-			var pb := p + tb * eps
-			pb += peel_at(pb, lents) + buckle_at(pb, lents)
-			var nn := (pa - dp).cross(pb - dp)
-			if nn.length_squared() > 1e-20:
-				nn = nn.normalized()
-				NR[i] = nn
-				if has_n:
-					N2[i] = (back * nn).normalized()
-	var nidx := idx.duplicate()
-	var removed_any := false
+			var dp := p
+			var nn := nr
+			var n2 := N[i] if has_n else Vector3.ZERO
+			if dv.length_squared() >= 1e-12:
+				changed = true
+				dp = p + dv
+				var ta := nr.cross(Vector3.UP if absf(nr.y) < 0.9 else Vector3.RIGHT).normalized()
+				var tb := nr.cross(ta)
+				var pa := p + ta * eps
+				pa += peel_at(pa, lents) + buckle_at(pa, lents)
+				var pb := p + tb * eps
+				pb += peel_at(pb, lents) + buckle_at(pb, lents)
+				var cr := (pa - dp).cross(pb - dp)
+				if cr.length_squared() > 1e-20:
+					nn = cr.normalized()
+					if has_n:
+						n2 = (back * nn).normalized()
+			vid.append(i)
+			lv.append(lvl)
+			pmv.append(pv.length())
+			dpv.append(dp)
+			nrv.append(nn)
+			if has_n:
+				n2v.append(n2)
+	out["vid"] = vid
+	out["lvl"] = lv
+	out["pm"] = pmv
+	out["dp"] = dpv
+	out["nr"] = nrv
+	out["n2"] = n2v
+	out["changed"] = changed
+
+
+static func _part_of(out_parts: Array, ei: int) -> Part:
+	var pt = out_parts[ei]
+	if pt == null:
+		pt = Part.new()
+		out_parts[ei] = pt
+	return pt
+
+
+# Issue 3080: the triangle pass over cand[sl.x, sl.y): removed triangles (rem: triangle, its first vertex), the cut edge
+# counts (edges), and each entry's cavity, back skin and overlay pieces (parts, by entry index).
+static func _tris_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
+	var P: PackedVector3Array = cx["P"]
+	var idx: PackedInt32Array = cx["idx"]
+	var cand: PackedInt32Array = cx["cand"]
+	var tl: PackedInt32Array = cx["tl"]
+	var lists: Array = cx["lists"]
+	var maps: Array = cx["maps"]
+	var lin: Array = cx["lin"]
+	var ents: Array = cx["ents"]
+	var near: PackedByteArray = cx["near"]
+	var pm: PackedFloat32Array = cx["pm"]
+	var Dp: PackedVector3Array = cx["Dp"]
+	var NR: PackedVector3Array = cx["NR"]
+	var N: PackedVector3Array = cx["N"] if cx["has_n"] else PackedVector3Array()
+	var nb: Basis = cx["nb"]
+	var q: float = cx["q"]
+	var ovl: float = cx["ovl"]
+	var authored: bool = cx["authored"]
+	var cancel: HULL.GeometryCancel = cx["cancel"]
+	var parts: Array = []
+	parts.resize(ents.size())
+	var edges := {}
+	var rem := PackedInt32Array()
 	var tri_i := PackedInt32Array([0, 0, 0])
-	for t in cand:
+	var has_n := not N.is_empty()
+	for ci in range(sl.x, sl.y):
+		if (ci & 1023) == 0 and _cancelled(cancel):
+			break
+		var t := cand[ci]
 		var lents: Array = lists[tl[t]]
 		var lmap: PackedInt32Array = maps[tl[t]]
 		var i0 := idx[t * 3]
@@ -1243,14 +1447,14 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 		var ri := removed_by(Q, lents) if cz else -1
 		if ri >= 0:
 			ri = lmap[ri]
-		var n0 := NR[i0]
-		var n1 := NR[i1]
-		var n2 := NR[i2]
+		# a vertex's normal after the vertex pass: moved where a mark reached it, else the surface's own
+		var n0: Vector3 = NR[i0] if near[i0] > 0 else ((nb * N[i0]).normalized() if has_n else Vector3.UP)
+		var n1: Vector3 = NR[i1] if near[i1] > 0 else ((nb * N[i1]).normalized() if has_n else Vector3.UP)
+		var n2: Vector3 = NR[i2] if near[i2] > 0 else ((nb * N[i2]).normalized() if has_n else Vector3.UP)
 		if ri >= 0:
-			removed_any = true
 			# a removed triangle stays in the buffer as a zero-area one (no index rebuild)
-			nidx[t * 3 + 1] = i0
-			nidx[t * 3 + 2] = i0
+			rem.append(t)
+			rem.append(i0)
 			var E: Ent = ents[ri]
 			for pr in [[a, b], [b, c], [c, a]]:
 				var key := _edge_key(pr[0], pr[1], q)
@@ -1258,22 +1462,27 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 				ed["r"] = int(ed.get("r", 0)) + 1
 				ed["own"] = ri
 				edges[key] = ed
-			if not E.through and not bool(sd.get("authored", false)):
-				_cup_tri(parts[ri], E, lents, a, b, c, n0 + n1 + n2)
+			if not E.through and not authored:
+				_cup_tri(_part_of(parts, ri), E, lents, a, b, c, n0 + n1 + n2)
 			continue
 		# the overlay skin over each mark this triangle lies under, lifted a hair off the hull
 		var DQ := (Dp[i0] + Dp[i1] + Dp[i2]) / 3.0
 		var tr2 := maxf(Q.distance_squared_to(a), maxf(Q.distance_squared_to(b), Q.distance_squared_to(c)))
 		var trr := sqrt(tr2)
+		# issue 3080: the stand-in already knows which overlays miss this patch and which cover it whole
+		var rel: PackedByteArray = lin[tl[t]] if not lin.is_empty() else PackedByteArray()
 		for lj in lents.size():
 			var Em: Ent = lents[lj]
 			if Em.ov <= 0.0:
 				continue
+			var o := PROXY.O_PART if rel.is_empty() else rel[lj]
+			if o == PROXY.O_OUT:
+				continue
 			var reach := Em.ov + Em.hl + trr
 			if Q.distance_squared_to(Em.c) > reach * reach:
 				continue
-			if _tri_in_overlay(a, b, c, Q, Em, n0 + n1 + n2):
-				_otri(parts[lmap[lj]], Dp[i0] + n0 * ovl, Dp[i1] + n1 * ovl, Dp[i2] + n2 * ovl, n0, n1, n2, n0 + n1 + n2, Color(float(Em.style) / 32.0, 0, 0, 1))   # styles to 31 (the MARK shader reads the exact style from CUSTOM2.w)
+			if o == PROXY.O_IN or _tri_in_overlay(a, b, c, Q, Em, n0 + n1 + n2):
+				_otri(_part_of(parts, lmap[lj]), Dp[i0] + n0 * ovl, Dp[i1] + n1 * ovl, Dp[i2] + n2 * ovl, n0, n1, n2, n0 + n1 + n2, Color(float(Em.style) / 32.0, 0, 0, 1))   # styles to 31 (the MARK shader reads the exact style from CUSTOM2.w)
 		if not cz:
 			continue
 		tri_i[0] = i0
@@ -1287,8 +1496,8 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 			ed["k"] = int(ed.get("k", 0)) + 1
 			ed["a"] = Dp[ia]
 			ed["b"] = Dp[ib]
-			ed["na"] = NR[ia]
-			ed["nb"] = NR[ib]
+			ed["na"] = n0 if e3 == 0 else (n1 if e3 == 1 else n2)
+			ed["nb"] = n1 if e3 == 0 else (n2 if e3 == 1 else n0)
 			ed["kc"] = DQ
 			edges[key] = ed
 		var ow := owner_of(Q, lents)
@@ -1298,19 +1507,62 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 		var Eo: Ent = ents[ow]
 		var nsum := n0 + n1 + n2
 		# the back of the skin round the cut (and of the peeled plates), a plate's thickness in
-		var pt: Part = parts[ow]
+		var pt: Part = _part_of(parts, ow)
 		var shade := 0.35 + 0.3 * _nz(Q * 5.0 / maxf(Eo.R, 1e-3))
 		_tri(pt, Dp[i0] - n0 * Eo.th, Dp[i1] - n1 * Eo.th, Dp[i2] - n2 * Eo.th, -n0, -n1, -n2, -nsum, Color(PART_SKIN, shade, 0, 1))
-		if maxf(pm[i0], maxf(pm[i1], pm[i2])) > Eo.R * 0.01 and not Eo.through and not bool(sd.get("authored", false)):
+		if maxf(pm[i0], maxf(pm[i1], pm[i2])) > Eo.R * 0.01 and not Eo.through and not authored:
 			_cup_tri(pt, Eo, lents, a, b, c, nsum)
-	if not changed and not removed_any:
-		return null
-	var na := arr.duplicate()
-	na[Mesh.ARRAY_VERTEX] = xf.affine_inverse() * Dp
-	if has_n:
-		na[Mesh.ARRAY_NORMAL] = N2
-	na[Mesh.ARRAY_INDEX] = nidx
-	return na
+	out["parts"] = parts
+	out["edges"] = edges
+	out["rem"] = rem
+
+
+# Issue 3080: the overlay skins over the stand-in's still patches (no mark moves or cuts them), patch by patch: a patch
+# wholly under a mark's overlay takes its lifted copy at once; one partly under it tests each triangle as _surface does.
+static func _still_overlays(stand, still: PackedInt32Array, lists: Array, maps: Array, lin: Array, parts: Array,
+		P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3Array, nb: Basis, ovl: float) -> void:
+	var has_n := N.size() == P.size()
+	for k in range(0, still.size(), 2):
+		var l := still[k]
+		var li := still[k + 1]
+		var lents: Array = lists[li]
+		var lmap: PackedInt32Array = maps[li]
+		var rel: PackedByteArray = lin[li]
+		for lj in lents.size():
+			var Em: Ent = lents[lj]
+			if rel[lj] == PROXY.O_OUT or Em.ov <= 0.0:
+				continue
+			var pt: Part = parts[lmap[lj]]
+			var col := Color(float(Em.style) / 32.0, 0, 0, 1)
+			if rel[lj] == PROXY.O_IN:
+				var soup: Array = PROXY.lifted(stand, l, P, idx, N, nb, ovl)
+				var cnt := (soup[0] as PackedVector3Array).size()
+				pt.opos.append_array(soup[0])
+				pt.onrm.append_array(soup[1])
+				var cc := PackedColorArray()
+				cc.resize(cnt)
+				cc.fill(col)
+				pt.ocol.append_array(cc)
+				continue
+			var s0 := l * PROXY.LEAF
+			for kk in range(s0, mini(s0 + PROXY.LEAF, stand.tris)):
+				var t: int = stand.order[kk]
+				var i0 := idx[t * 3]
+				var i1 := idx[t * 3 + 1]
+				var i2 := idx[t * 3 + 2]
+				var a := P[i0]
+				var b := P[i1]
+				var c := P[i2]
+				var Q := (a + b + c) / 3.0
+				var trr := sqrt(maxf(Q.distance_squared_to(a), maxf(Q.distance_squared_to(b), Q.distance_squared_to(c))))
+				var reach := Em.ov + Em.hl + trr
+				if Q.distance_squared_to(Em.c) > reach * reach:
+					continue
+				var n0 := (nb * N[i0]).normalized() if has_n else Vector3.UP
+				var n1 := (nb * N[i1]).normalized() if has_n else Vector3.UP
+				var n2 := (nb * N[i2]).normalized() if has_n else Vector3.UP
+				if _tri_in_overlay(a, b, c, Q, Em, n0 + n1 + n2):
+					_otri(pt, a + n0 * ovl, b + n1 * ovl, c + n2 * ovl, n0, n1, n2, n0 + n1 + n2, col)
 
 
 static func _cup_tri(pt: Part, E: Ent, ents: Array, a: Vector3, b: Vector3, c: Vector3, nsum: Vector3) -> void:

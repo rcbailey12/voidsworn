@@ -1,0 +1,565 @@
+extends RefCounted
+# Bet D (issue 3080, Ryan Dec 6 2026): a light stand-in for the wound and death-cut math, so dense hulls stay fast.
+#
+# The stand-in is the hull's triangles grouped into small spatial patches (leaves of LEAF triangles, sorted along a
+# Morton curve) and groups of leaves. Each patch keeps only its bounds (centre and radius), its longest edge and the
+# spread of its normals. The math asks the stand-in first, per patch: which marks can reach it at all, which may move
+# its vertices, which may cut it, which overlays cover it whole and which miss it. Only the patches the answer leaves
+# open run the exact per-triangle tests on the visible mesh; the rest take the patch's answer. The visible mesh, its
+# detail and its LODs are never simplified or replaced: the stand-in only says where the work is.
+#
+# Built once per mesh surface and pose, on the worker that first needs it, and kept for the session in memory (no disk
+# cache, Neon). Small surfaces (under MIN_TRIS) keep the old cell grid.
+
+const LEAF := 64            # triangles per patch
+const GROUP := 32           # patches per group
+const MIN_TRIS := 20000     # surfaces at least this dense use the stand-in
+const CACHE_MAX := 24       # surfaces kept for the session (one per hull surface and pose)
+const SOUP_MAX := 3000000   # lifted overlay vertices kept for the session across every stand-in (about 72 MB)
+
+# patch flags
+const F_NEAR := 1           # a mark's influence reaches it (its vertices may dent, buckle or peel)
+const F_CUT := 2            # a cutting mark reaches it (triangles may be removed, lips and backs built)
+const F_REFINE := 4         # its longest edge is longer than a mark asks for, inside that mark's reach
+# overlay relation of one mark to one patch
+const O_OUT := 0
+const O_PART := 1
+const O_IN := 2
+
+static var enabled_override := -1   # probes and checks: 1 on, 0 off, -1 the default (on unless VS_DESTRUCT_PROXY=0)
+static var _cache := {}
+static var _order: Array = []
+static var _mutex := Mutex.new()
+static var _spread := PackedInt64Array()
+static var builds := 0              # stand-ins built this session (checks read it)
+static var _soup_verts := 0
+static var serial := false          # checks: run the wound pass's slices one after another on the calling thread
+const SLICE := 16384                # candidate triangles per slice of the wound pass
+
+
+static func enabled() -> bool:
+	if enabled_override >= 0:
+		return enabled_override == 1
+	return OS.get_environment("VS_DESTRUCT_PROXY") != "0"
+
+
+static func wants(tris: int) -> bool:
+	return enabled() and tris >= MIN_TRIS
+
+
+static func clear_session() -> void:
+	_mutex.lock()
+	_cache.clear()
+	_order.clear()
+	_soup_verts = 0
+	_mutex.unlock()
+
+
+# Add the time since t_us (microseconds) to prof[key] in milliseconds; returns now.
+static func lap(prof: Dictionary, key: String, t_us: int) -> int:
+	var now := Time.get_ticks_usec()
+	prof[key] = float(prof.get(key, 0.0)) + (now - t_us) / 1000.0
+	return now
+
+
+# How many slices the wound pass cuts n candidate triangles into, and slice k's [start, end).
+static func chunks(n: int) -> int:
+	return clampi(n / SLICE, 1, 64)
+
+
+static func slice_of(n: int, count: int, k: int) -> Vector2i:
+	return Vector2i(n * k / count, n * (k + 1) / count)
+
+
+# Run work(0 .. count - 1), on the death cut's free lanes when called from a worker (fx_death's lane budget, so Jolt and
+# the cuts keep theirs), else one after another here. Each call writes only its own slot, so the order of the lanes
+# never changes the result.
+static func run_chunks(work: Callable, count: int, label: String) -> void:
+	if count <= 1 or serial or WorkerThreadPool.get_caller_task_id() < 0:
+		for k in count:
+			work.call(k)
+		return
+	var death = load("res://fx/fx_death.gd")   # not preloaded: fx_death preloads this file
+	var lanes: int = death._reserve_cut_lanes(count - 1, true)
+	if lanes <= 0:
+		for k in count:
+			work.call(k)
+		return
+	death._run_cut_batch(work, count, lanes, label)
+
+
+class Stand extends RefCounted:
+	var tris := 0
+	var order := PackedInt32Array()          # triangle ids, patch after patch
+	var nleaf := 0
+	var leaf_cen := PackedVector3Array()
+	var leaf_rad := PackedFloat32Array()
+	var leaf_e2 := PackedFloat32Array()      # longest edge, squared
+	var leaf_axis := PackedVector3Array()    # mean of the triangles' normals (summed vertex normals)
+	var leaf_cos := PackedFloat32Array()     # the least cosine between a triangle's normal and the axis
+	var ngroup := 0
+	var group_cen := PackedVector3Array()
+	var group_rad := PackedFloat32Array()
+	var build_ms := 0
+	var soup := {}                           # Vector2i(patch, lift) -> [lifted positions, normals] (lifted())
+
+
+# The stand-in for one prepared surface (positions P in the ship's frame, indices idx, the surface's own normals). Keyed
+# by the source mesh, surface and pose, so every ship of a hull shares one.
+static func stand_for(sd: Dictionary, P: PackedVector3Array, idx: PackedInt32Array) -> Stand:
+	var mesh = sd.get("mesh")
+	var key := [mesh.get_instance_id() if mesh is Object else 0, int(sd.get("si", 0)), sd.get("xf", Transform3D()), P.size(), idx.size()]
+	_mutex.lock()
+	var got = _cache.get(key)
+	if got != null and got[1].get_ref() != null:
+		_mutex.unlock()
+		return got[0]
+	# build under the lock: two ships of one hull wounded together share the first build instead of making two
+	var arr: Array = sd["arrays"]
+	var N := PackedVector3Array()
+	if arr[Mesh.ARRAY_NORMAL] != null:
+		N = arr[Mesh.ARRAY_NORMAL]
+	var st := build(P, idx, N, (sd.get("xf", Transform3D()) as Transform3D).basis.inverse().transposed())
+	_cache[key] = [st, weakref(mesh) if mesh is Object else weakref(st)]
+	_order.append(key)
+	builds += 1
+	_trim()
+	_mutex.unlock()
+	return st
+
+
+# Drop the oldest stand-ins past CACHE_MAX, and their kept overlay copies from the budget (under the lock).
+static func _trim() -> void:
+	while _order.size() > CACHE_MAX:
+		var key = _order.pop_front()
+		var old = _cache.get(key)
+		_cache.erase(key)
+		if old == null:
+			continue
+		for soup in (old[0] as Stand).soup.values():
+			_soup_verts -= (soup[0] as PackedVector3Array).size()
+
+
+static func _morton_table() -> PackedInt64Array:
+	if _spread.size() == 1024:
+		return _spread
+	var t := PackedInt64Array()
+	t.resize(1024)
+	for v in 1024:
+		var o := 0
+		for b in 10:
+			if v & (1 << b):
+				o |= 1 << (b * 3)
+		t[v] = o
+	_spread = t
+	return t
+
+
+static func build(P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3Array, nb: Basis) -> Stand:
+	var t_ms := Time.get_ticks_msec()
+	var st := Stand.new()
+	var nt := idx.size() / 3
+	st.tris = nt
+	if nt == 0:
+		return st
+	var spread := _morton_table()
+	var lo := P[0]
+	var hi := P[0]
+	for p in P:
+		lo = lo.min(p)
+		hi = hi.max(p)
+	var span := (hi - lo).max(Vector3.ONE * 1e-6)
+	var sc := Vector3(1023.0, 1023.0, 1023.0) / span
+	var codes := PackedInt64Array()
+	codes.resize(nt)
+	for t in nt:
+		var c := (P[idx[t * 3]] + P[idx[t * 3 + 1]] + P[idx[t * 3 + 2]]) * (1.0 / 3.0)
+		var q := (c - lo) * sc
+		codes[t] = ((spread[clampi(int(q.x), 0, 1023)] | (spread[clampi(int(q.y), 0, 1023)] << 1)
+			| (spread[clampi(int(q.z), 0, 1023)] << 2)) << 21) | t
+	codes.sort()
+	var order := PackedInt32Array()
+	order.resize(nt)
+	for i in nt:
+		order[i] = codes[i] & 0x1FFFFF
+	st.order = order
+	# per vertex normal in the ship's frame, as the wound pass computes it (summed per triangle for the overlay gate)
+	var has_n := N.size() == P.size()
+	var NR := PackedVector3Array()
+	if has_n:
+		NR.resize(N.size())
+		for i in N.size():
+			NR[i] = (nb * N[i]).normalized()
+	var nleaf := (nt + LEAF - 1) / LEAF
+	st.nleaf = nleaf
+	st.leaf_cen.resize(nleaf)
+	st.leaf_rad.resize(nleaf)
+	st.leaf_e2.resize(nleaf)
+	st.leaf_axis.resize(nleaf)
+	st.leaf_cos.resize(nleaf)
+	var tn := PackedVector3Array()
+	tn.resize(LEAF)
+	for l in nleaf:
+		var s := l * LEAF
+		var e := mini(s + LEAF, nt)
+		var a0 := P[idx[order[s] * 3]]
+		var blo := a0
+		var bhi := a0
+		var e2 := 0.0
+		var axis := Vector3.ZERO
+		for k in range(s, e):
+			var t := order[k]
+			var i0 := idx[t * 3]
+			var i1 := idx[t * 3 + 1]
+			var i2 := idx[t * 3 + 2]
+			var a := P[i0]
+			var b := P[i1]
+			var c := P[i2]
+			blo = blo.min(a).min(b).min(c)
+			bhi = bhi.max(a).max(b).max(c)
+			e2 = maxf(e2, maxf(a.distance_squared_to(b), maxf(b.distance_squared_to(c), c.distance_squared_to(a))))
+			var n := (NR[i0] + NR[i1] + NR[i2]) if has_n else Vector3.ZERO
+			n = n.normalized() if n.length_squared() > 1e-20 else Vector3.ZERO
+			tn[k - s] = n
+			axis += n
+		var cen := (blo + bhi) * 0.5
+		st.leaf_cen[l] = cen
+		st.leaf_rad[l] = (bhi - blo).length() * 0.5
+		st.leaf_e2[l] = e2
+		var ax := axis.normalized() if axis.length_squared() > 1e-20 else Vector3.ZERO
+		var cmin := 1.0 if ax != Vector3.ZERO else -2.0
+		for k in e - s:
+			if tn[k] == Vector3.ZERO:
+				cmin = -2.0   # a triangle with no usable normal: never take the whole-patch overlay answer
+				break
+			cmin = minf(cmin, tn[k].dot(ax))
+		st.leaf_axis[l] = ax
+		st.leaf_cos[l] = cmin
+	var ngroup := (nleaf + GROUP - 1) / GROUP
+	st.ngroup = ngroup
+	st.group_cen.resize(ngroup)
+	st.group_rad.resize(ngroup)
+	for g in ngroup:
+		var s := g * GROUP
+		var e := mini(s + GROUP, nleaf)
+		var blo := st.leaf_cen[s]
+		var bhi := blo
+		for l in range(s, e):
+			var r := Vector3.ONE * st.leaf_rad[l]
+			blo = blo.min(st.leaf_cen[l] - r)
+			bhi = bhi.max(st.leaf_cen[l] + r)
+		var cen := (blo + bhi) * 0.5
+		var rad := 0.0
+		for l in range(s, e):
+			rad = maxf(rad, cen.distance_to(st.leaf_cen[l]) + st.leaf_rad[l])
+		st.group_cen[g] = cen
+		st.group_rad[g] = rad
+	st.build_ms = Time.get_ticks_msec() - t_ms
+	return st
+
+
+# How far each mark can reach any point it changes, by kind of change (the same bounds the exact tests use):
+# [any, influence (vertices move), cut, overlay, refine]
+static func _reach(E) -> PackedFloat32Array:
+	var r_inf := sqrt(E.inf2) if E.kind != 5 else 0.0
+	var r_cut := sqrt(maxf(E.cutr2, 0.0)) if E.has_cut() else 0.0
+	var r_ovl := 0.0
+	if E.ov > 0.0:
+		# the overlay disc (and a slot's length) across, the overlay slab along the normal
+		r_ovl = Vector2(E.ov + E.hl, E.ov * 0.6 + absf(E.depth)).length()
+	var r_ref: float = (E.treach + E.hl) if E.tess > 0.0 else 0.0
+	# peel_at reaches as far as the cut radius, buckle_at as far as the influence
+	r_inf = maxf(r_inf, r_cut)
+	return PackedFloat32Array([maxf(maxf(r_inf, r_cut), maxf(r_ovl, r_ref)), r_inf, r_cut, r_ovl, r_ref])
+
+
+# Is every point within rad of cen inside E's overlay (the exact _in_overlay test), and does every triangle of the
+# patch face the hit when E gates by normal? Then each of its triangles is under E's overlay without testing it.
+static func _overlay_whole(E, cen: Vector3, rad: float, axis: Vector3, cmin: float) -> bool:
+	if E.ov <= rad:
+		return false
+	if E.v2 >= 0:
+		# the gate is tn.dot(E.n) >= 0.35 for each triangle; the patch's normals lie within acos(cmin) of its axis
+		if cmin < -1.5:
+			return false
+		var a_axis := acos(clampf(axis.dot(E.n), -1.0, 1.0))
+		var a_cone := acos(clampf(cmin, -1.0, 1.0))
+		if cos(minf(a_axis + a_cone, PI)) < 0.36:
+			return false
+	var d: Vector3 = cen - E.c
+	var h: float = d.dot(E.n)
+	var slab: float = E.ov * 0.6 + E.depth
+	if E.v2 >= 0:
+		slab = minf(slab, maxf(maxf(E.R * 0.35, E.depth + E.th * 3.0), E.ov * 0.22))
+	if absf(h) + rad >= slab:
+		return false
+	var lx: float = d.dot(E.t1)
+	var ly: float = d.dot(E.t2)
+	if E.kind == 2:
+		var al := clampf(lx * E.dx + ly * E.dy, -E.hl, E.hl)
+		lx -= E.dx * al
+		ly -= E.dy * al
+	return sqrt(lx * lx + ly * ly) + rad < E.ov
+
+
+# The stand-in's answer for one rebuild: the candidate triangles (patch by patch), for each the index of its patch's
+# mark list (tl) and its flags (tf), and per list the marks (lists), their indices in ents (maps) and the overlay
+# relation of each (lin). List 0 is every mark, for triangles the refinement adds.
+static func gather(st: Stand, ents: Array, tess_min: float) -> Dictionary:
+	var ne := ents.size()
+	# the shortest edge any mark asks for (as in fx_breach._refine): a patch with no longer edge never splits
+	var lmin := 1e9
+	for E in ents:
+		if E.tess > 0.0:
+			lmin = minf(lmin, maxf(E.tess, tess_min))
+	var lmin2 := lmin * lmin
+	var reach: Array = []
+	var cs := PackedVector3Array()
+	for E in ents:
+		reach.append(_reach(E))
+		cs.append(E.c)
+	var lists: Array = [ents]
+	var maps: Array = [PackedInt32Array(range(ne))]
+	var all_part := PackedByteArray()
+	all_part.resize(ne)
+	all_part.fill(O_PART)
+	var lin: Array = [all_part]
+	var lflags := PackedByteArray([F_NEAR | F_CUT | F_REFINE])
+	var cand := PackedInt32Array()
+	var rcand := PackedInt32Array()
+	var tl := PackedInt32Array()
+	tl.resize(st.tris)
+	var tf := PackedByteArray()
+	tf.resize(st.tris)
+	var gents := PackedInt32Array()
+	var still := PackedInt32Array()   # pairs: patch, list
+	var leaves_on := 0
+	for g in st.ngroup:
+		gents.clear()
+		var gc := st.group_cen[g]
+		var gr := st.group_rad[g]
+		for ei in ne:
+			var r: float = (reach[ei] as PackedFloat32Array)[0] + gr
+			if gc.distance_squared_to(cs[ei]) <= r * r:
+				gents.append(ei)
+		if gents.is_empty():
+			continue
+		var l1 := mini((g + 1) * GROUP, st.nleaf)
+		for l in range(g * GROUP, l1):
+			var lc := st.leaf_cen[l]
+			var lr := st.leaf_rad[l]
+			var sub: Array = []
+			var map := PackedInt32Array()
+			var rel := PackedByteArray()
+			var fl := 0
+			for ei in gents:
+				var rr: PackedFloat32Array = reach[ei]
+				var d := lc.distance_to(cs[ei])
+				if d > rr[0] + lr:
+					continue
+				var E = ents[ei]
+				sub.append(E)
+				map.append(ei)
+				if d <= rr[1] + lr:
+					fl |= F_NEAR
+				if E.has_cut() and d <= rr[2] + lr:
+					fl |= F_CUT
+				if E.tess > 0.0 and d <= rr[4] + lr and st.leaf_e2[l] > lmin2:
+					fl |= F_REFINE
+				var o := O_OUT
+				if E.ov > 0.0 and d <= rr[3] + lr:
+					o = O_PART
+					# the whole-patch answer only where nothing moves the skin (the gate reads the moved normals there)
+					# and the patch sits inside the exact pass's own reach test (centre within ov + hl)
+					if d + lr <= E.ov + E.hl and _overlay_whole(E, lc, lr, st.leaf_axis[l], st.leaf_cos[l]):
+						o = O_IN
+				rel.append(o)
+			if sub.is_empty():
+				continue
+			if (fl & F_NEAR) != 0:
+				# where the skin moves, a mark that gates its overlay by normal reads the moved normals: test each triangle
+				for k in rel.size():
+					if rel[k] == O_IN and (sub[k]).v2 >= 0:
+						rel[k] = O_PART
+			leaves_on += 1
+			var li := lists.size()
+			lists.append(sub)
+			maps.append(map)
+			lin.append(rel)
+			lflags.append(fl)
+			var s := l * LEAF
+			var e := mini(s + LEAF, st.tris)
+			var tris := st.order.slice(s, e)
+			if fl == 0:
+				# a still patch: only overlays reach it, so the wound pass copies it patch by patch (still_leaves)
+				still.append(l)
+				still.append(li)
+				continue
+			cand.append_array(tris)
+			if (fl & F_REFINE) != 0:
+				rcand.append_array(tris)
+			for t in tris:
+				tl[t] = li
+				tf[t] = fl
+	return {"cand": cand, "rcand": rcand, "tl": tl, "tf": tf, "lists": lists, "maps": maps, "lin": lin,
+		"leaves": leaves_on, "still": still}
+
+
+# A still patch's overlay copy for one lift: every triangle lifted ovl along its vertex normals (ship frame) and wound
+# the way fx_breach._otri winds it. Kept on the stand-in for the session (the same patches sit under every rebuild's
+# halos), so a whole-patch overlay is two array appends.
+static func lifted(st: Stand, l: int, P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3Array, nb: Basis,
+		ovl: float) -> Array:
+	var key := Vector2i(l, int(round(ovl * 1e7)))
+	_mutex.lock()
+	var got = st.soup.get(key)
+	_mutex.unlock()
+	if got != null:
+		return got
+	var s := l * LEAF
+	var e := mini(s + LEAF, st.tris)
+	var pos := PackedVector3Array()
+	var nrm := PackedVector3Array()
+	pos.resize((e - s) * 3)
+	nrm.resize((e - s) * 3)
+	var has_n := N.size() == P.size()
+	var w := 0
+	for k in range(s, e):
+		var t := st.order[k]
+		var i0 := idx[t * 3]
+		var i1 := idx[t * 3 + 1]
+		var i2 := idx[t * 3 + 2]
+		var n0 := (nb * N[i0]).normalized() if has_n else Vector3.UP
+		var n1 := (nb * N[i1]).normalized() if has_n else Vector3.UP
+		var n2 := (nb * N[i2]).normalized() if has_n else Vector3.UP
+		var a := P[i0] + n0 * ovl
+		var b := P[i1] + n1 * ovl
+		var c := P[i2] + n2 * ovl
+		if (b - a).cross(c - a).dot(n0 + n1 + n2) > 0.0:
+			var tv := b
+			b = c
+			c = tv
+			var tn := n1
+			n1 = n2
+			n2 = tn
+		pos[w] = a
+		pos[w + 1] = b
+		pos[w + 2] = c
+		nrm[w] = n0
+		nrm[w + 1] = n1
+		nrm[w + 2] = n2
+		w += 3
+	var out := [pos, nrm]
+	_mutex.lock()
+	# past the session's budget a patch's copy is made each time instead of kept (the same result, a little slower)
+	if not st.soup.has(key) and _soup_verts + pos.size() <= SOUP_MAX:
+		st.soup[key] = out
+		_soup_verts += pos.size()
+	_mutex.unlock()
+	return out
+
+
+# ---------------------------------------------------------------- the death cut
+
+# The stand-in for a cut's own arrays (positions already in the ship's frame), keyed by their content: an unwounded hull
+# shares one stand-in across every cut of the session (PR 3049 keeps the cuts themselves). No normals: the cut needs none.
+static func stand_for_arrays(vl: PackedVector3Array, idx: PackedInt32Array) -> Stand:
+	var key := ["cut", hash(vl), hash(idx), vl.size(), idx.size()]
+	_mutex.lock()
+	var got = _cache.get(key)
+	if got != null:
+		_mutex.unlock()
+		return got[0]
+	var st := build(vl, idx, PackedVector3Array(), Basis())
+	_cache[key] = [st, weakref(st)]
+	_order.append(key)
+	builds += 1
+	_trim()
+	_mutex.unlock()
+	return st
+
+
+# Each triangle's piece where the plan cannot change across its whole patch (the piece at the patch's centre), else -1:
+# those triangles still ask piece_at themselves. piece_at is fx_death._piece_at.
+static func plan_pieces(vl: PackedVector3Array, idx: PackedInt32Array, plan: Dictionary, piece_at: Callable) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	if plan.is_empty() or not wants(idx.size() / 3):
+		return out
+	var st := stand_for_arrays(vl, idx)
+	out.resize(st.tris)
+	out.fill(-1)
+	for l in st.nleaf:
+		var c := st.leaf_cen[l]
+		var r := st.leaf_rad[l]
+		if not plan_decided(plan, c, r):
+			continue
+		var p: int = piece_at.call(plan, c)
+		for k in range(l * LEAF, mini((l + 1) * LEAF, st.tris)):
+			out[st.order[k]] = p
+	return out
+
+
+static func _wave_amp(waves) -> float:
+	var a := 0.0
+	if waves is Array:
+		for w in waves:
+			a += absf(float(w[2]))
+	return a
+
+
+# Can no break, chip band, bite or machine box of the plan change the piece anywhere within r of c? Bounds only (the
+# waves add at most the sum of their amplitudes), so a patch near any of them says no and its triangles are asked one
+# by one, exactly as before.
+static func plan_decided(plan: Dictionary, c: Vector3, r: float) -> bool:
+	var mach: Dictionary = plan.get("mach", {})
+	if not mach.is_empty() and (mach["all"] as AABB).intersects(AABB(c - Vector3.ONE * r, Vector3.ONE * r * 2.0)):
+		return false
+	var bite: Dictionary = plan.get("bite", {})
+	if not bite.is_empty():
+		var rb := maxf(float(bite["rx"]), float(bite["ry"])) * 1.17
+		var d: Vector3 = c - (bite["c"] as Vector3)
+		if bite.has("drill"):
+			# a shaft from the hit side: open along the outward axis, closed drill deep inward
+			var o: Vector3 = (bite["out"] as Vector3).normalized()
+			var t := d.dot(o)
+			var side := (d - o * t).length()
+			if side - r <= rb * 1.2 and t + r >= -float(bite["drill"]) * 1.05:
+				return false
+		elif d.length() - r <= rb:
+			return false
+	var chips: Dictionary = plan.get("chips", {})
+	var band := float(chips["band"]) if not chips.is_empty() else 0.0
+	for b in plan.get("breaks", []):
+		var lo: float
+		var hi: float
+		if b.has("path"):
+			var near := float(b["near"])
+			if c.x + r < float(b["xmin"]) - near:
+				lo = c.x - r - float(b["xmin"])
+				hi = c.x + r - float(b["xmin"])
+			elif c.x - r > float(b["xmax"]) + near:
+				lo = c.x - r - float(b["xmax"])
+				hi = c.x + r - float(b["xmax"])
+			else:
+				return false
+		else:
+			var d: Vector3 = c - (b["at"] as Vector3)
+			var n: Vector3 = b["n"]
+			var sd: Vector3 = b["side"]
+			var k := float(b["k"])
+			var cn := d.dot(n)
+			var m := absf(d.dot(sd) - float(b["zk"]))
+			var rn := r * n.length()
+			var rs := r * sd.length()
+			var w := _wave_amp(b.get("waves", []))
+			# the kink term -k |m| over the patch, for either sign of k (the plan bends breaks both ways)
+			var mlo := maxf(0.0, m - rs)
+			var mhi := m + rs
+			var t_lo := -k * mhi if k >= 0.0 else -k * mlo
+			var t_hi := -k * mlo if k >= 0.0 else -k * mhi
+			lo = cn - rn + t_lo - w
+			hi = cn + rn + t_hi + w
+		if not (lo > band or hi < -band) or (lo <= 0.0 and hi > 0.0):
+			return false
+	return true
+
