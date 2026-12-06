@@ -11,7 +11,6 @@ const Yard := preload("res://ui/campaign/shipyard.gd")
 const ShipView := preload("res://render/ship_view.gd")
 const HullTable := preload("res://render/hull_table.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
-const Picture := preload("res://tools/picture_provenance.gd")
 
 var C := Campaign.new()
 var ui: CampaignUI
@@ -71,10 +70,10 @@ func _run() -> void:
 	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
 	var label := "%s_%s" % [tag, "real" if real else "standin"]
-	Picture.save_png(image, out.path_join("SY-A_screen_%s.png" % label), Picture.capture_stage())
+	preload("res://tools/picture_provenance.gd").save_png(image, out.path_join("SY-A_screen_%s.png" % label), preload("res://tools/picture_provenance.gd").capture_stage())
 	var bay: Rect2 = yard._stage.get_global_rect()
 	var crop := image.get_region(Rect2i(bay.position, bay.size))
-	Picture.save_png(crop, out.path_join("SY-A_bay_%s.png" % label), Picture.capture_stage())
+	preload("res://tools/picture_provenance.gd").save_png(crop, out.path_join("SY-A_bay_%s.png" % label), preload("res://tools/picture_provenance.gd").capture_stage())
 	print("SY-A bay shots: ", out, " ", label, " code ", yard._podium.code)
 	quit(0)
 
