@@ -106,7 +106,8 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    number under the decal rules, and dim mismatched salvaged slits on flank plates by `kits/hullbreakers/plating.py` (framed
    bevelled housing, dark recess, deep narrow lens, a brow plate; sizes, tilt and colour differ, some dead), placed once the
    whole ship stands and only where nothing covers them (`plating.place_slits`, at most `stack.SLITS['most']`, spaced apart),
-   each lens under the kit's brightness cap (`stack.SLITS` cap 0.32, refused above it), never a clean lit window cluster.
+   each lens about the kit's brightness guide (`stack.SLITS` cap 0.32; R555: a brighter tint builds with a warning line,
+   never refused), never a clean lit window cluster.
    Violet trophy paint is deep, never pastel lilac: held by `stack.VIOLET` (value cap 0.40, saturation floor 0.48, the pair
    scaled together).
    **The Glasswright finish** (R337, Ryan Nov 18 and 19 2026: "glass like, so almost reflective", restart CD5 from the concept;
@@ -114,10 +115,9 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    reflective champagne pearl ribbons (warm, never lilac grey: issue 1282), many and fine, each a bundle of strands with silver
    lines and a colour shift, over a core of emissive amber, violet and emerald stained-glass mosaic panels lit from behind (hot
    in the middle, dark at the lead edge), one colour per leaf as on I8_37 (`parts.MIX` 'blocks', R431; the Nov 21 marble read as pastel confetti in game); the pearl is the shell, built on every hull, strike craft included (Ryan Nov 24), with the kit's `hull.i8_field` and `hull.i8_shell` (the CD5 Ark's twelve fine pillowed ribbons spiralling round the body with crossing leaves that curl up, scaled to the hull; Ryan Nov 23: the white "more detailed and wrapping" like I8_37), in I8_37's warm white, not gold (`stack.LOOK` pearl) and the glass shows only in the seams and openings between
-   ribbons, as on I8_37: at most `stack.MOSAIC_MAX` (0.42) of the outside is bare glass from above or from the battle camera,
-   measured and enforced by the kit review (`hull.mosaic_share`; R431, Ryan Nov 23 2026: "the top is how we want it to look
-   ascross the board", after the Prism I15_11 showed about 0.77 glass; the old "ribbons cover under half" wording let it
-   through); a slender spindle, about 4 to 1; stones are cut and
+   ribbons, as on I8_37 (R431, Ryan Nov 23 2026: "the top is how we want it to look ascross the board"). The bare-glass
+   share is measured and printed by the kit review (`hull.mosaic_share`, `hull.mosaic_report`) as a report line only: the
+   old 0.42 cap (`stack.MOSAIC_MAX`) was removed by R555 (Ryan Dec 6 2026) for the blown-glass B "drawn cane" pick; a slender spindle, about 4 to 1; stones are cut and
    glowing, and optics are small glints, never domes (round 5 outside read, Nov 19). Judge each round at camera 170 beside the
    concept first. Never see-through: every intact-hull surface has transmission 0 and the interior shows only in the break-up.
    No wear. The bake marks it authored_look so the game keeps its values (R329). The game's rim back light skips Glasswright
@@ -230,7 +230,7 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
 6. **The concept guides; the builder designs.** Section 2a (R207, R213): identity from the picture, every other decision the
    designer's own, each listed on the sheet.
 7. **Seats.** The Board assigns Blender builds using RULEBOOK 2.6 and LOOP.md "The seats".
-8. **Costs.** Triangles, draw calls and surfaces per ship are reported, never capped; the only binding law is the measured
+8. **Costs.** Triangles, draw calls and surfaces per ship are reported, never capped, with no budget or target (R553: detail scales up); the only binding law is the measured
    scene gate on the RTX 5080 (R111, R121). Challengers earn adoption by Ryan's judgement on comparison sheets with costs
    reported (R121).
 9. **Fidelity and fit.** Section 2c: parts read as what they are, the fit check with zero clashes (R217); a parts inventory
@@ -628,8 +628,9 @@ we don't run into the issues of before with just empty looking husks". What he w
   the glow and the area light budget; the stack only picks the trim set per role (`interior_trim.py`: panels, flesh, bone,
   glass; albedo, ORM, normal, emission). Rooms
   differ by their modeled pieces, roughness and panel contrast, and a fixed per-zone shift of at most 15 percent, never by
-  colour coding. Shared budgets: every role but bone and glass at most 0.11 linear albedo (`WALL_MAX`), trim light at most
-  0.25 area weighted (`EMISSION_AREA_MAX`), and only the core keeps a constant light. The values match the 1741 breach interior
+  colour coding. Shared guides (R555: look numbers, a warning line on the sheet over them, never a fail): every role but
+  bone and glass about 0.11 linear albedo (`WALL_MAX`), trim light about 0.25 area weighted (`EMISSION_AREA_MAX`; a trim's
+  strength is fitted under it unless its strip or glow sets `area_fit` False); only the core keeps a constant light. The values match the 1741 breach interior
   (faction_looks.json `wound`). Chorus bone is dry ochre-ivory with no glow and its tissue deep wet crimson-umber with a few
   dim olive-amber pores (Ryan, Nov 22, insides only; the hull keeps its olive hide); the Directorate is cool brushed steel-slate
   with blue strips. Stage 7 writes one `<CODE>_inside_<style>_<key>_*` set per trim style, records each interior map's
@@ -786,7 +787,7 @@ Build sheet: docs/ship_pipeline/build_sheets/SHIP/ (passed standard.md on <date>
 Route per part: kit, hand-built, or generated (generated names its reviewed part-library entry, R96 Q5)
 Inside: the sheet's INSIDE section (decks, frames, spaces and machinery through the whole hull, armour, break lines by the faction's rule, breach anchors)
 Paint stack: the faction paint by name (sheet ships: tools/blender/kits/FACTION/stack.py, "bake": "stack"; traced hulls: paint.py), its masks, trim sheets and decals (R96 Q1)
-Budget: triangles, draw calls and surfaces reported; scene gate ms measured on the 5080 (R111)
+Budget: triangles, draw calls and surfaces reported; scene gate ms measured on the 5080 (R111); no triangle budget or target (R553)
 ```
 
 The four last lines are filled in before the build starts. A change to the sheet during the build is written on the sheet,
@@ -850,8 +851,8 @@ R540: Each metal faction keeps its own surface language and none uses another fa
 Fine detail follows those surfaces. Sunward uses seated weld beads, edge and rib rivets, and repair laps. Meridian cuts secondary seams, flush fastener seats, vents and stamped access markings into its module fields. Eclipse keeps its fittings and smooth coat, with finer tool cuts, recessed service covers and sensor seats in the bands. Baked tooling shares a shaped profile across normal, AO and roughness.
 Fit each course to its own face and split the space between frames evenly. Check for untiled strips and sliver plates separately from cut seams and fitting clearances. On the Vigil, lower and stern courses carry Hammer-style welds, stepped laps and recessed service fittings. The installed Hammer's finish is the control, not a shared paint change.
 
-1. **Maps by size band.** Stage 7 exports at 4096 for flagships and battleships (length 21 and up), 2048 for cruisers,
-   carriers, destroyers and frigates (6.5 to 16.5), 1024 for strike craft (1.6). The export reads the band from
+1. **Maps by size band, as minimums (R555).** Stage 7 exports at least 4096 for flagships and battleships (length 21 and up), at least 2048 for cruisers,
+   carriers, destroyers and frigates (6.5 to 16.5; 4096 allowed), at least 1024 for strike craft (1.6); the trim sheet pilot on V16_37 and I15_11 may differ (R554). The export reads the band from
    `length_world`; no per-ship flag (issue 1680, RECIPE.md stage 7). Normal and ORM maps are stored lossless (PNG): the
    export check fails a lossy one, read from the glb's real image roles and bytes and from the stage 5 source maps, and the
    manifest lint reports the installed ships still on JPEG maps until each is rebaked; O1_37 is the one kept exception

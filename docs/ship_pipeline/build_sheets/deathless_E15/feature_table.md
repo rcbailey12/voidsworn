@@ -118,7 +118,7 @@ shallower. E15 bakes its own clearcoat (none) into its material extras, so the g
 crown cap and white bevel dashes over the baked roughness. The 24-sided nacelle plates are real slabs standing proud of
 the drum, not skins 0.0004 over it. Settings: `eclipse_finish` in tools/recipe/ships/deathless_E15.json.
 
-## Budget and review
+## Counts and review (R553: reported, never a budget)
 
 The run 9 pilot exports 107,822 triangles including the three tracking meshes, up from 101,678 in run 7. The authored
 interior is unchanged at 23,712 triangles. These are geometry counts, not measured frame time or draw calls.

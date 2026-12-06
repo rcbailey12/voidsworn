@@ -4,6 +4,7 @@ const SKEEP := preload("res://render/shader_keep.gd")
 const FX_LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419
 const RUPTURE := preload("res://fx/layers/rupture.gd")
 const HT := preload("res://render/hull_table.gd")
+const LOOK := preload("res://render/look.gd")   # issue 3020 r3: ao_floor_mask
 # Where effects sit on a hull, found from the hull's own triangles (in the ship root's frame: bow +X, up +Y, port +Z).
 #
 # The triangles go into a TriangleMesh (Godot's native BVH), so a ray against the real hull costs microseconds:
@@ -190,6 +191,7 @@ const DAMAGE_UNIFORMS := """
 uniform float fx_weather = 0.0;
 uniform mat4 fx_hull_frame;
 uniform int fx_mouth_count = 0;
+uniform int fx_bowl_count = 0; // issue 3019 run 2: the first mouths are heavy-wound bowls (every face cut, torn lip)
 uniform vec4 fx_mouths[64]; // centre, radius
 uniform vec4 fx_axes[64]; // outward normal, cut depth
 uniform vec4 fx_tangents[64]; // tangent, slot half-length
@@ -406,6 +408,7 @@ static func set_v2(mat: ShaderMaterial, wv: Dictionary) -> void:
 static func set_damage_pose(mat: ShaderMaterial, frame: Transform3D, mouths: Dictionary) -> void:
 	mat.set_shader_parameter("fx_hull_frame", frame)
 	mat.set_shader_parameter("fx_mouth_count", int(mouths.get("count", 0)))
+	mat.set_shader_parameter("fx_bowl_count", int(mouths.get("bowls", 0)))
 	for key in ["mouths", "axes", "tangents", "shapes", "tears"]:
 		if mouths.has(key):
 			mat.set_shader_parameter("fx_" + key, mouths[key])
@@ -448,6 +451,7 @@ static func _damage_code(source: String, disable_fog := false, fixed_wreck := fa
 	code = _inject(code, "vertex", "", "\nfx_hull_p = %s;\nfx_hull_n = mat3(fx_hull_frame) * NORMAL;\n" % hull_pos)
 	var soot := """
 float fx_soot = 0.0;
+float fx_lip = 0.0;   // issue 3019 run 2: the hull's own skin at a heavy wound's torn edge
 float fx_near = 0.0;
 float fx_inner_depth = 0.78;   // R416: how close this pixel is to an open mouth (the V2 back-face look stays at the wounds)
 // cull_disabled flips back-facing normals in the renderer, including mirrored exteriors.
@@ -467,7 +471,10 @@ if (fx_mirrored) { NORMAL = -NORMAL; }
 		fx_near = max(fx_near, near_mouth);
 	}
 	float h = dot(d, fx_axes[i].xyz);
-	if (h < -fx_axes[i].w || h > R * 0.8) { continue; }
+	// Issue 3019 run 3: a heavy wound's bowl cuts everything standing over its mouth up to 1.6 R (a raised rib or shelf
+	// above the hit was left as a straight glossy bar across the top of the wound in run 2, Neon look r2).
+	bool fx_bowl = i < fx_bowl_count;
+	if (h < -fx_axes[i].w || h > R * (fx_bowl ? 1.6 : 0.8)) { continue; }
 	float x = dot(d, fx_tangents[i].xyz);
 	float y = dot(d, cross(fx_axes[i].xyz, fx_tangents[i].xyz));
 	float plane2 = x * x + y * y;
@@ -479,14 +486,22 @@ if (fx_mirrored) { NORMAL = -NORMAL; }
 	// right angles or a face standing above the hole. The facing test holds only out past 0.6 R from the centre, so the
 	// side faces of raised plates inside the mouth are cut with it, not left as strips across it (Fable review M3)
 	vec3 plane_d = d - fx_axes[i].xyz * h;
-	if (fx_v2 >= 0 && (h > R * 0.45 || (dot(plane_d, plane_d) > (R * 0.6) * (R * 0.6) && abs(dot(normalize(fx_hull_n), fx_axes[i].xyz)) < 0.25))) { continue; }
+	// Issue 3019 run 2: a heavy wound's bowl lies under its mouth, so every face inside the mouth down to the cut depth
+	// goes, rib sides and walls included; a wall left standing crossed the bowl and z-fought with it.
+	if (fx_v2 >= 0 && (h > R * (fx_bowl ? 1.6 : 0.45) || (!fx_bowl && dot(plane_d, plane_d) > (R * 0.6) * (R * 0.6) && abs(dot(normalize(fx_hull_n), fx_axes[i].xyz)) < 0.25))) { continue; }
 	float edge = fx_mouth_edge(i, x, y, R);
 	if (edge < -R * 0.035) { discard; }
+	if (fx_bowl) { fx_lip = max(fx_lip, 1.0 - smoothstep(0.0, R * 0.16, max(edge + R * 0.035, 0.0))); }
 	fx_soot = max(fx_soot, 1.0 - smoothstep(0.0, R * 0.65, max(edge, 0.0)));
 }
 """
 	var inside := """
 float fx_surface_tone = 1.0 - fx_soot * 0.94 * clamp(fx_v2_soot, 0.0, 1.0);
+// Issue 3019 run 2: the torn lip of a heavy wound is the ship's own skin, its grain and finish kept, darker and wet
+// where it broke. No patch is laid over it.
+fx_surface_tone *= 1.0 - 0.45 * fx_lip;
+// Run 3: matte, not glossy (a glossy lip caught the sun as a white bar, Neon look r2).
+ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.7), fx_lip);
 if (fx_weather > 0.0 && fx_v2 != 1) { fx_surface_tone *= 1.0 - fx_weather * (0.25 + 0.65 * burnt_hash(fx_hull_p * 1.7)); }
 ALBEDO *= fx_surface_tone;
 EMISSION *= (1.0 - fx_soot) * clamp(fx_power, 0.0, 1.0) * fx_flick;
@@ -601,6 +616,9 @@ static func _exterior(src: Material) -> ShaderMaterial:
 		if int(pair[1]) < 4: channel[int(pair[1])] = 1.0
 		else: channel = Vector4(0.333333, 0.333333, 0.333333, 0.0)
 		mat.set_shader_parameter("hull_" + pair[0] + "_channel", channel)
+	# issue 3020 r3: a wounded hull keeps LOOK.ao_floor's floor under its baked AO (the same channel mask trick)
+	if m.ao_enabled and m.has_meta("look_ao_floor"):
+		mat.set_shader_parameter("hull_ao_channel", LOOK.ao_floor_mask(m.ao_texture_channel, float(m.get_meta("look_ao_floor"))))
 	return mat
 
 
@@ -748,7 +766,8 @@ static func _section_role(src: Material) -> int:
 static func set_interior_pose(m: ShaderMaterial, frame: Transform3D, mouths: Dictionary) -> void:
 	m.set_shader_parameter("fx_hull_frame", frame)
 	m.set_shader_parameter("fx_mouth_count", int(mouths.get("count", 0)))
-	for key in ["mouths", "axes"]:
+	m.set_shader_parameter("fx_bowl_count", int(mouths.get("bowls", 0)))
+	for key in ["mouths", "axes"] + (["tangents", "shapes"] if int(mouths.get("bowls", 0)) > 0 else []):
 		if mouths.has(key):
 			m.set_shader_parameter("fx_" + key, mouths[key])
 

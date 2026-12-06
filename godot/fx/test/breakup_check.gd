@@ -12,6 +12,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #   the pick is the same for the same ship, cause and hit, and different ships and hits give all three.
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const PILOT := preload("res://fx/layers/pilot.gd")
 const OVERLAP_MAX := 0.02
 const SPREAD_YAW := 0.3
 const FAR_MAX := 0.6
@@ -31,6 +32,7 @@ func check(ok: bool, why: String) -> void:
 
 
 func _run() -> void:
+	_tilted_seam()
 	await _crack_near_hit()
 	for q in ["low", "high"]:
 		await _opening_blast(q)
@@ -98,6 +100,31 @@ func _wait_cut(fx, s) -> Dictionary:
 
 
 # Exercise the actual split card and moving nodes, with the kill slow in effect.
+# Artoo on PR 2979 (9102f4fa): on an oblique break the side lobes stay in the tilted cut plane (signed distance 0),
+# inside the hull's cross section, and within reach, including when the box clamp has to shorten an offset.
+func _tilted_seam() -> void:
+	var box := AABB(Vector3(-10.0, -1.5, -2.5), Vector3(20.0, 3.0, 5.0))
+	var xf := Transform3D(Basis(Vector3.UP, 0.7) * Basis(Vector3.RIGHT, 0.3), Vector3(3.0, -2.0, 1.0))
+	var ok := true
+	var shortened := false
+	for tilt: Vector3 in [Vector3(1.0, 0.0, 0.0), Vector3(1.0, 0.45, 0.0), Vector3(1.0, 0.2, -0.6)]:
+		for site: Vector3 in [Vector3(0.0, 0.0, 0.0), Vector3(0.0, 1.4, 2.3), Vector3(1.0, -1.2, -2.4)]:
+			var n := (xf.basis * tilt).normalized()
+			var p := xf * site
+			var tear := (xf.basis * Vector3(0.1, 0.25, 1.0)).normalized()
+			var rise := PILOT.split_rise(tear, n, xf)
+			var width := 12.0
+			var reach := width * PILOT.SPLIT_FLAME_RADIUS * PILOT.SPLIT_LOBE_REACH
+			for at: Vector3 in PILOT.split_lobe_centres(p, tear, rise, width, xf, box, n):
+				var local := xf.affine_inverse() * at
+				var d := (at - p).dot(n)
+				ok = ok and absf(d) <= 0.0001 and (at - p).length() <= reach + 0.0001 \
+					and local.y >= box.position.y - 0.0001 and local.y <= box.end.y + 0.0001 \
+					and local.z >= box.position.z - 0.0001 and local.z <= box.end.z + 0.0001
+				shortened = shortened or (at - p).length() < reach * 0.9
+	check(ok and shortened, "tilted seams: every side lobe stays in the oblique cut plane and inside the cross section")
+
+
 func _opening_blast(quality: String, cold := false) -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -153,6 +180,38 @@ func _opening_blast(quality: String, cold := false) -> void:
 				var fire_born := float(mat.get_shader_parameter("born"))
 				check(is_equal_approx(fire_born, ignition) and float(mat.get_shader_parameter("lifetime")) <= 0.70,
 					tag + " split fire starts on ignition and ends within 0.70 FX seconds")
+				var old_px := 185.0 * (60.0 / 170.0) / 0.32 * 0.96  # Cruiser peak at bc098360.
+				var gain_px := float(mat.get_shader_parameter("min_pixels")) / old_px
+				var gain_world := float(mat.get_shader_parameter("extent")) / (old_px * DEATH.STAGING_UNITS_PER_PIXEL)
+				# Run 5: no lobe card past 1.3x. Run 6: every side lobe's centre stays on the cut, inside the hull's cross
+				# section there and within SPLIT_LOBE_REACH of the centre lobe's visible flame radius, so all three overlap.
+				var lobes := 0
+				var on_cut := true
+				var worst := 0.0
+				var reach := float(mat.get_shader_parameter("extent")) * PILOT.SPLIT_FLAME_RADIUS * PILOT.SPLIT_LOBE_REACH
+				var hull_xf: Transform3D = node.global_transform * Transform3D(Basis.IDENTITY, -(node.get_meta("piece_cen", Vector3.ZERO) as Vector3))
+				var box: AABB = s.hull.box
+				# Signed distance to the break plane (the tell's split axis in this piece's frame), not equal hull X.
+				var grow: Array = s.get_meta("death_grow", [])
+				var cut_n: Vector3 = (hull_xf.basis * (grow[3] as Vector3)).normalized() if grow.size() >= 4 else hull_xf.basis.x.normalized()
+				for lobe: Node in node.get_children():
+					if not (lobe is MeshInstance3D and lobe.get_meta("pilot_kind", "") == "lw_core_sunward_heavy_hit"): continue
+					var lm := (lobe as MeshInstance3D).material_override as ShaderMaterial
+					var scale := float(lm.get_shader_parameter("min_pixels")) / old_px
+					check(scale <= PILOT.SPLIT_LOBE_MAX + 0.001, "%s no Sunward split fire lobe is magnified past %.2fx (%.2fx)" % [tag, PILOT.SPLIT_LOBE_MAX, scale])
+					lobes += 1
+					if lobe == card: continue
+					var at := hull_xf.affine_inverse() * (lobe as Node3D).global_position
+					var dist := (lobe as Node3D).global_position.distance_to(card.global_position)
+					worst = maxf(worst, dist / maxf(reach, 0.0001))
+					on_cut = on_cut and dist <= reach + 0.001 and absf(((lobe as Node3D).global_position - card.global_position).dot(cut_n)) <= 0.001 \
+						and at.y >= box.position.y - 0.001 and at.y <= box.end.y + 0.001 \
+						and at.z >= box.position.z - 0.001 and at.z <= box.end.z + 0.001
+				check(is_equal_approx(gain_px, PILOT.SPLIT_LOBE_MAX) and is_equal_approx(gain_px, gain_world)
+					and is_equal_approx(float(mat.get_shader_parameter("split_fire_growth")), gain_px) and lobes == 3,
+					"%s Sunward split fireball draws %d lobes, centre lobe %.2fx in world space and at the pixel floor" % [tag, lobes, gain_px])
+				check(on_cut and worst > 0.3,
+					"%s every Sunward side lobe sits on the cut seam inside the hull's cross section (largest offset %.2f of the reach)" % [tag, worst])
 				peak = fire_born - ignition + float(mat.get_shader_parameter("split_fire_peak_s"))
 				break
 			continue

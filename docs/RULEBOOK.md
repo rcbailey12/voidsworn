@@ -37,7 +37,12 @@ loads them when it reads matching files. Other seats follow the section links wh
 parity.** A number names its measurement, or says it is a tuning value. Why: every hit size was tuned under a cap that was
 never the guideline it cited (R187); Ryan wanted the audit to find "these weird arbitrary, like, guidance on that is making
 it, you know, more restricted and less realistic and cinematic than it should be". Set: Ryan, Nov 7 (R121: assumed gates stop
-binding until a measurement earns them back) and Nov 11 (R187: "Keep comfort, loosen rest").
+binding until a measurement earns them back) and Nov 11 (R187: "Keep comfort, loosen rest"). Standing principle (R556, Ryan
+Dec 6 2026: "Basically anything that's artificially limiting our capabilities for no reason, we need to get rid of"): every
+cap, budget or failing check names its real reason (hardware, the measured frame gate, flash comfort, legibility such as
+minimum text size, saves, crashes or rules parity), or it is removed; a look number fails nothing and is a warning on the
+sheet, while detail floors that push quality up stay fails (R555). Anyone who trips over a limit with no such reason
+removes it or files it, without asking Ryan again.
 
 0.5 **Order follows the faction; motion and breaks never feel staged.** Hullbreaker armour is irregular patchwork. Eclipse
 panels are precise, dead even, ordered and aligned, with seams and slight relief (Ryan, Nov 13, R243: "make the eclipse panels
@@ -93,7 +98,7 @@ green and one approval, stale approvals dismissed on push, an admin exemption fo
 review rounds from the board's own history). Why: he is not a coder; and "every time estimate has been wildly off. its human
 based, not multiple LLMs and agent based." Set: Ryan (AGENTS.md; R99, Nov 4). Ids: agents-31, agents-36, R99d.
 
-1.2 **Pictures for anything visual: one per item, its code name on it, about 1280 px wide and no taller than 720 px.** Why: he
+1.2 **Pictures for anything visual: one per item, its code name on it, about 1280 px wide and no taller than 720 px, with full-size close crops attached** (R556: small sheets hid detail). Why: he
 judges by pictures, cannot see tall stacked sheets, and "I can't tell which one is a11" (R185). Set: Ryan (R185, Nov 11);
 sizes Board (HANDOFF). Ids: agents-32, handoff-05, R185c.
 
@@ -144,7 +149,9 @@ the Godot rules and their saved results, every UI path, which tests really ran),
 job has finished. Why: a merged change left existing profiles with Heat closed (R129); PR 542 merged before its parity jobs
 ended (LOOP, Nov 12). Set: Board (R129); Ryan's project instructions. Ids: R129a, loop-03.
 
-Pictures carry their revision and stage. Every picture shown to Ryan is labelled with the revision that produced it and its
+Pictures carry their revision and stage. Every capture script saves its pictures only through the shared stamp,
+`res://tools/picture_provenance.gd` (`save_png` or `save_jpg`, naming the stage); a bare `Image.save_png` or `save_jpg` fails
+`picture_provenance_tests` (six times Dec 4 to 6 2026, every one a real catch, issue 3050). Every picture shown to Ryan is labelled with the revision that produced it and its
 stage (sheet built, paint proof, installed in game, cloud direction check for a cloud, software or placeholder render (issue 1567), Ryan accepted); a stale picture is never shown as current, and if the
 picture is stale the review stops there rather than judging it. A visual pull request merges only after its picture has been
 compared with the concept and the ruling it answers, in a view that actually shows the feature being judged, and the Board
@@ -156,7 +163,8 @@ passed fit, weapon match, triangles and density while missing their rulings, and
 2.4 **The job board is GitHub issues with owner labels, each opening with the fixed block** (Owner, Brief, Deliver to, Branch,
 Effort or Models, Done when; optional `Base: <branch>`; ship builds add Route per part, Inside, Paint stack, Budget, R214). Agents deliver on
 `codex/`, `muse/`, `work/`, `opus/issue-N`, `neon/` or `claude/` branches (Claude cloud threads push
-`claude/project-thread-*`; checks.yml runs on them, but auto_pr.yml does not open their pull request, so the thread opens it);
+`claude/project-thread-*`; auto_pr.yml does not open their pull request, so the thread opens it, and checks.yml runs on them
+only once that pull request is open, started by claude_pr_checks.yml on open and on every push, issue 3050);
 nobody pushes to main except the Board's bookkeeping commits, limited to `contrib/opus/findings/` ruling files,
 `contrib/opus/loop/` LATEST files and the `contrib/opus/LOOP.md` standing state. Why: any agent can
 pick up a job without asking, and main stays reviewed. Set: Ryan, Nov 2 and 4 (R75, R102). Ids: agents-04, agents-05,
@@ -171,7 +179,8 @@ A missing receipt or failed transfer does not let the runner skip its checkout s
 The PC runner merges a non-main branch named in the optional Base line and commits that merge before starting the agent;
 a clash in that separate Base merge still stops before the agent with the checkout kept. A rerun starts at the earlier
 delivery tip and merges `origin/main` only if `git merge-tree` reports a conflict, including when the Base line says
-`main` (issue 2786). A clash in that merge or in a saved `-partial` merge starts the agent with the merge in progress.
+`main` (issue 2786, R538), or when GitHub's checks fail the branch with "Take main first" because its own `checks.yml` or
+`auto_pr.yml` is older than main's (R552, 12.3). A clash in that merge or in a saved `-partial` merge starts the agent with the merge in progress.
 The resume note starts with the clashing files and tells the agent to resolve and commit that merge first, then merge any remaining pinned resume
 or Base refs in order. If only the two rules table files clash, the runner can merge their entries and reseal them itself
 when the two sides changed different entries; two different edits to the same entry go to the agent, named in the note. An unfinished merge, missing required merge, or leftover conflict marker fails
@@ -573,7 +582,7 @@ A Codex usage limit saves new work to the job's `-partial` branch. The runner re
 Set: Ryan (AGENTS.md; R110). Ids: R110b, agents-20, audit-02.
 
 3.9 **Performance has one binding law: the measured scene gate, 12.5 ms of the 16.7 ms frame on the #207 scene** (frame median
-at 1080p, GPU ms at 4K). Triangles, draw calls and surfaces are reported, never capped. 60 fps at 4K is the goal, 1440p the
+at 1080p, GPU ms at 4K). Triangles, draw calls and surfaces are reported, never capped, and no ship has a triangle budget or target (R553). 60 fps at 4K is the goal, 1440p the
 floor. Why: new content needs a spending limit, Ryan plays at 1440p and 4K (R116); "measurements exist to find where fidelity
 can scale up and where performance forces scale down" (R121). Set: Ryan, Nov 6 to 8 (R111, R113, R116, R121, R122a). Ids:
 R111a, R111b, R113, R116, R121a, R121b.
@@ -620,8 +629,8 @@ Outside reviews for the ship exteriors plan and the new effects work: the plan a
 3.14 **One global look and sound standard; no subsystem is tuned alone.** Every ship exterior and interior, weapon effect,
 wound, death, hulk, debris piece, station, planet, rock, sky and sound follows the six laws of
 `contrib/opus/plans/global_cohesion_standard.md`: (1) one value ladder (deep space near black; ship interiors and wreck cavities
-darker than lit armor, walls at most 0.11 linear (the Glasswrights 0.45: pale pearl glass insides, never dark grey, R448); full glow only on cores, weapons and small accent strips, non-core interior
-emission at most 0.25); (2) interior materials come from each faction's own role table, never from the `kit.py` diagram
+darker than lit armor, walls about 0.11 linear (a sheet warning, never a fail, R555) (the Glasswrights 0.45: pale pearl glass insides, never dark grey, R448); full glow only on cores, weapons and small accent strips, non-core interior
+emission about 0.25, also a warning); (2) interior materials come from each faction's own role table, never from the `kit.py` diagram
 colours, with structure (bone, frame, truss) kept apart from wall and flesh finishes; (3) one identity per faction across
 hull, interior, weapons, wounds, deaths, hulks and sound; (4) the world and audio tracks (10.11, the sound plan using Godot
 4.7 native `AudioStreamSynchronized`/`AudioStreamInteractive` in Gate 3) obey the same ladder and palette; (5) the standard's
@@ -630,15 +639,15 @@ exterior lighting, per-faction micro-detail, PBR separation and Godot 4.7 engine
 default-on Space PBR reflection IBL and per-faction `ao_light_affect`, zoom-tracked crisp contact shadows without `LookRim`
 plastic glare, BC5 ship normal compression (already true BC5: S3TC with the normal source, as Godot 4.7 has no RGTC mode; guarded by `ship_look_v2_check`), native per-faction PBR channels and six faction tiling micro-detail
 normal/roughness maps, true paint-vs-metal separation, massive-scale cues, a hard export ban on lossy `.jpg` normal and ORM
-maps, battle 3D LUT + kill-cam DoF + selective SSR/CompositorEffect benchmark, plus cached `.gdshader` PSOs, BC7 world VRAM
+maps, battle 3D LUT + kill-cam DoF + selective SSR/CompositorEffect (R554, Ryan Dec 6 2026: BattleLens shockwaves, SSR and close-up DoF go on after one look test each, the LUT grade is already on, gravity lensing and scorch decals stay off until Ryan picks from the same sheet; the key and rim light follow the board's landmark, the Hollow Sun or planet, and reflections come from the real battle sky), plus cached `.gdshader` PSOs, BC7 world VRAM
 compression, FSR 2.2 AA option and empty volumetric fog gating). A fix for one faction is made at the shared root for all
 six. Why: silo patches kept drifting (chalk-white Directorate corridors, neon Chorus organs from diagram colours, clay-ish
 ship exteriors under black-space reflection defaults, purple and mustard leaks, unwired 8K planet maps, runtime shader
 stutters and raw RGBA8 VRAM bloat); Ryan: "We are moving from one-off visual tweaks to one global visual, material, world,
 and audio standard so subsystems stop drifting in silos." and "Yeah, A for all. Let's do everything and anything we can here."
 (Nov 22 2026, tracker #1774). Set: Ryan, Nov 22 (R420).
-R421 (Ryan, Nov 22 2026, on the Fable and Astra cohesion reviews): no Glasswright refraction (dark glass with clearcoat
-and fresnel instead); anisotropy stays at 0 until #1778 bakes flow maps; before Ship Look V2 goes default-on, the warm sun
+R421 (Ryan, Nov 22 2026, on the Fable and Astra cohesion reviews): [no Glasswright refraction: REMOVED by R555, Dec 6 2026,
+for the blown-glass B pick; the 42 percent bare-glass cap went with it]; anisotropy stays at 0 until #1778 bakes flow maps; before Ship Look V2 goes default-on, the warm sun
 reflection lobe is desaturated to a neutral warm-white so Eclipse stays obsidian-violet in deep shadow. Interiors (#1763,
 #1755) merge only after the #1755 breach-material and strip-mask fixes and one joint intact, breached and broken sheet under
 the #1786 lighting. The world PRs fold in the audit cleanups before merge: an obsidian Eclipse hulk finish (#1772), a
@@ -801,7 +810,19 @@ main runs every check. Main always runs A16 and prepares its Godot import, even 
 Why: docs-only pushes ran 45 runner-minutes of Godot work for nothing (audit GH-03, issues 1487 and 2787).
 Real-hull coverage is reported as skipped when the hulls are absent. `tools/ci/plan.js` routes branches for both
 workflows, pins main once and produces all job and skip decisions. A conflict with pinned main fails the run. Without
-proof of an exact open PR head outside main, the Godot jobs are skipped and `All checks` fails (R466).
+proof of an exact open PR head outside main, the Godot jobs are skipped and `All checks` fails (R466). Issue 3050 (Duet's
+Dec 6 queue audit): `checks.yml` does not run on `claude/` pushes, because a worker's `claude/` push usually has no PR and
+the Board moves the job branch to that commit, which runs the real checks. Opening a PR from a `claude/` branch, or pushing to
+one, starts `checks.yml` for its head with base main (`claude_pr_checks.yml`, on `pull_request`: GitHub blocks `pull_request_target` on public repos by default); until that run reports, the required
+`All checks` shows as expected, never as passed (a skipped job would count as passing, Artoo on PR 3052). A thread that
+pushes a `claude/` branch with an open PR does not start checks by hand. A branch whose own copy of `checks.yml` or `auto_pr.yml` differs from pinned main,
+where the branch did not change that file itself, fails "Take main first" (R552): a push runs the branch's own workflow copy, and #2975,
+cut before the #2993 A16 guard, merged without it. A PR that carries a runner base (`Runner Base: origin/<branch>`) whose own PR
+is still open is held until that PR merges or closes, or until the Board adds "Carries #N on purpose" to the PR body and reruns
+checks (#2975 merged 18 of 2851's commits under review). A stale A16 fixture record bakes A16 on GitHub and compares the model
+bytes with the committed fixture: an identical model passes with a note (only the record's digest line is stale, #2972 and
+#3046), a changed one fails on main and on a branch that changed a hashed input, as before (issues 2790 and 2988). An empty,
+truncated or hand-broken record is not a stale digest: it fails before any bake.
 The #2818 workflow prepares the planner's exact merged tree once and passes it to every check job. When Godot
 is needed, prepare restores the engine, imports the project and verifies that scripts and scenes load once.
 The game shards, A16 fixture and both rules jobs use that same result. Main and branches can save a validated

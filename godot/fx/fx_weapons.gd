@@ -1638,7 +1638,7 @@ static func _dark_nozzle(mat: Material) -> Material:
 	# nozzle material p3_glow either way
 	if not ("engine_emission" in t.resource_name or "engine_emission" in t.resource_path or m.resource_name == "p3_glow"):
 		return null
-	var d := m.duplicate() as BaseMaterial3D
+	var d := HULL.LOOK.hull_copy(m)   # issue 3020 r4: the dark nozzle keeps the hull's AO floor
 	d.emission_enabled = false
 	return d
 
@@ -3392,7 +3392,9 @@ static func _rupture_hit(fx, target, tg: Dictionary, at: float, dir: Vector3, k:
 			target.set_meta("rupture_contact", contact)
 		var scorch = LAYERS.mod("scorch")
 		if scorch != null and severity > WW.Severity.GRAZE:
-			if live and heavy and sac < 0:
+			# Issue 3019: the pocket is a bowl under a skin cut, which needs the Forward+ damage surface. Safe mode
+			# (fx.compat) cannot open the skin, so it keeps the visible surface lip instead of a hidden floor.
+			if live and heavy and sac < 0 and not fx.compat:
 				scorch.rupture_pocket(fx, target, look, local, normal.normalized(), local_dir, size * 4.0, _rupture_hit_pose)
 			else:
 				var lip: MeshInstance3D = scorch.rupture_lip(fx, look, p, n, d, size * 2.8, fx.now)

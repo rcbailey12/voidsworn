@@ -28,9 +28,9 @@ for (const [tool, command] of [['godot', 'unzip -q '], ['blender', 'tar -xJf ']]
 
 // GitHub requires static push filters. Both workflows use the same broad envelope, and the
 // runtime table owns all policy. The auto-PR writer only starts after its read-only route job.
-for (const [name, workflow] of [['auto_pr', autoPr], ['checks', checks]]) {
-  assert.match(workflow, /^on:\n  push:\n    branches-ignore: \[main\]/m, name + ' push envelope');
-}
+// Issue 3050: checks.yml also leaves out claude/ pushes; claude_pr_checks.yml starts it for a claude/ PR's head instead.
+assert.match(autoPr, /^on:\n  push:\n    branches-ignore: \[main\]/m, 'auto_pr push envelope');
+assert.match(checks, /^on:\n  push:\n(?:    #.*\n)*    branches-ignore: \[main(?:, 'claude\/\*\*')?\]/m, 'checks push envelope');
 assert.match(autoPr, /run: node trusted-main\/tools\/ci\/plan\.js --auto-pr "\$BRANCH"\n  open-pr:\n    needs: route\n    if: needs\.route\.outputs\.open_pr == 'true'/);
 const routeJob = autoPr.split('\n  open-pr:')[0];
 assert.doesNotMatch(routeJob, /: write\b/, 'routing must stay read-only');
