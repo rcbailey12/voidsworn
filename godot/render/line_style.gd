@@ -9,7 +9,12 @@ const SKEEP := preload("res://render/shader_keep.gd")
 # - fade: when the pixel floor widens a line, it dims in step (WIDEN_DIM), so zooming out never makes lines heavier;
 # - glow: a soft band GLOW_W wide on one side (edges) or both (path lines), starting at GLOW_K of the core's strength;
 #   the grid and the target rings are core only (no glow), so the board stays quiet (RULEBOOK 10.1);
-# - breath: terrain and hazard edges shimmer slowly (BREATH deep), everything the player acts on stays steady.
+# - breath: terrain and hazard edges shimmer slowly (BREATH deep), everything the player acts on stays steady;
+# - the quiet grid (issue 3067, R554): the plain hex grid of the normal view is thinner than the other lines (GRID_W up
+#   close, the same CORE_PX floor further out) and fainter (grid_holo), so the ships win the frame at camera 170; Z's
+#   tactical grid, the move hexes and the hovered hex keep the full width;
+# - the drop-line under a raised hull and its anchor dot show only while it is hovered, selected or in move planning,
+#   never at rest (drop_k; issue 3067, R554, RULEBOOK 7.10).
 
 const SHADER_CACHE := preload("res://render/shader_cache.gd")
 const CORE_W := 0.32
@@ -22,6 +27,11 @@ const CORE_MAX_PX := 6.0
 const DROP_MAX_PX := 3.0
 const DOT_R := 0.55
 const DOT_MAX_PX := 7.0
+# issue 3067 (R554): the plain grid's core width up close, half the other lines'; the CORE_PX floor still holds, so it
+# never breaks into dashes zoomed out
+const GRID_W := 0.16
+# issue 3067: below this eased hover strength the drop-line and its dot are hidden, not drawn at zero
+const DROP_SHOW := 0.002
 const GLOW_W := 1.9
 const GLOW_K := 0.3
 const WIDEN_DIM := 0.6
@@ -33,7 +43,7 @@ const BREATH := 0.18
 const ROLE := {
 	# the hex grid, per board look ("grid" is the normal view's)
 	"grid": Color(0.66, 0.70, 0.78, 0.075),
-	"grid_holo": Color(0.55, 0.85, 1.0, 0.2),
+	"grid_holo": Color(0.55, 0.85, 1.0, 0.13),   # the normal (cine) view's grid; issue 3067 (R554): fainter, was 0.2
 	"grid_ghost": Color(0.6, 0.82, 1.0, 0.16),
 	"grid_tactical": Color(0.6, 0.8, 0.95, 0.13),
 	# a ship's move hexes and its path
@@ -114,6 +124,13 @@ static func glow(role: String) -> float:
 	return 0.0 if NO_GLOW.has(role) else 1.0
 
 
+# issue 3067 (R554, RULEBOOK 7.10): how much of the drop-line and anchor dot shows for a hull's eased hover strength
+# (ship_view.gd drop_hot: 0 at rest, 1 hovered, selected or in move planning). 0 hides both, so ships never stand on
+# flight pegs at rest; it eases in and out with the hover instead of popping.
+static func drop_k(hot: float) -> float:
+	return clampf(hot, 0.0, 1.0) if hot > DROP_SHOW else 0.0
+
+
 # the shared shader code. d: distance into the line from its outer edge (world units); fw: how far d moves per screen
 # pixel (fwidth(d)), so the pixel floor holds at any zoom; g: 1 for a glow band, 0 for core only
 const GLSL := """
@@ -130,6 +147,10 @@ const float LS_BREATH = %s;
 // never brightened (ls_dim holds at 1 below CORE_W)
 float ls_core_w(float fw) { return min(max(LS_CORE_W, LS_CORE_PX * fw), max(LS_CORE_MAX_PX, LS_CORE_PX) * fw); }
 float ls_dim(float w) { return mix(1.0, LS_CORE_W / max(w, LS_CORE_W), LS_WIDEN_DIM); }
+// issue 3067 (R554): the quiet plain grid, GRID_W up close with the same pixel floor and ceiling, dimmed by the same law
+const float LS_GRID_W = %s;
+float ls_grid_w(float fw) { return min(max(LS_GRID_W, LS_CORE_PX * fw), max(LS_CORE_MAX_PX, LS_CORE_PX) * fw); }
+float ls_grid_dim(float w) { return mix(1.0, LS_GRID_W / max(w, LS_GRID_W), LS_WIDEN_DIM); }
 // issue 2464 (Codex sol round 3): a width is set from the true screen gradient (ls_px: world units per pixel across the
 // line, Euclidean), which fwidth overstates by up to 1.41 on a diagonal; fwidth stays for the antialiased edge only
 float ls_px(float v) { return max(length(vec2(dFdx(v), dFdy(v))), 0.0001); }
@@ -148,7 +169,7 @@ const vec3 LS_THREAT = vec3(%s, %s, %s);
 const vec3 LS_BOLT_CORE = vec3(%s, %s, %s);
 const vec3 LS_BOLT_SKIRT = vec3(%s, %s, %s);
 const vec3 LS_BOLT_CORONA = vec3(%s, %s, %s);
-""" % [CORE_W, CORE_PX, CORE_MAX_PX, GLOW_W, GLOW_K, WIDEN_DIM, BREATH,
+""" % [CORE_W, CORE_PX, CORE_MAX_PX, GLOW_W, GLOW_K, WIDEN_DIM, BREATH, GRID_W,
 	ROLE["move_rim"].r, ROLE["move_rim"].g, ROLE["move_rim"].b,
 	ROLE["move_rim_hot"].r, ROLE["move_rim_hot"].g, ROLE["move_rim_hot"].b,
 	ROLE["threat"].r, ROLE["threat"].g, ROLE["threat"].b,

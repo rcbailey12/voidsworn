@@ -176,9 +176,14 @@ void vertex() {
 		float dist = length((VIEW_MATRIX * vec4(wv, 1.0)).xyz);
 		float px = 2.0 * dist / (PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE.y);
 		float w = ls_core_w(px);   // issue 2464: the shared width carries the pixel ceiling up close
+		thin = ls_dim(w);
+		// issue 3067 (R554): the plain grid outside Z's tactical view draws at the quiet grid width (render/line_style.gd)
+		if (INSTANCE_CUSTOM.r < 0.5 && mode != 3) {
+			w = ls_grid_w(px);
+			thin = ls_grid_dim(w);
+		}
 		vec2 dir = normalize(VERTEX.xz);
 		VERTEX.xz -= dir * (w - LS_CORE_W) * 1.1547;
-		thin = ls_dim(w);
 	}
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	if (well.w > 0.0 && style < 0.5) {
@@ -202,7 +207,7 @@ void fragment() {
 			float e = min(vuv.x, 1.0 - vuv.x);
 			float tick = 1.0 - smoothstep(0.07, 0.2, e);
 			k = max(kf, 0.85 * kc) * mix(0.3, 1.0, tick);
-			k *= 1.0 + 0.9 * smoothstep(0.95, 1.0, sin(dot(wp.xz, vec2(0.018, 0.03)) - TIME * 0.9));
+			k *= 1.0 + 0.4 * smoothstep(0.95, 1.0, sin(dot(wp.xz, vec2(0.018, 0.03)) - TIME * 0.9));   // issue 3067: a quieter sweep (was 0.9)
 		} else if (mode == 2) {
 			k = (1.0 - smoothstep(9.0, 30.0, distance(wp.xz, cursor.xz))) * 0.9;
 		}
