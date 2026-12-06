@@ -616,7 +616,7 @@ DECALS = [
          h=.016, alpha=.80, min_facing=.80, min_room=.6),
     # Ship exteriors Wave 1 step 2 (issue 2410), scale cue 3 (Ryan's pick, plan section 8 item 1): small stencils and the hull
     # number tell the eye how big the ship is. Frost white, stencil-cut (bridged strokes) and worn like the marks above, all
-    # inside the 6 percent frost cap (FROST_CAP). frost_share() measures it; the shared bake does not call it yet (Artoo on PR
+    # inside the 6 percent frost guide (FROST_CAP; R555: a warning, never a fail). frost_share() measures it; the shared bake does not call it yet (Artoo on PR
     # 2417), so a proof runs it by hand (contrib/opus/tools/issue2410/receipts.py) until the shared stack takes a faction check
     # hook (tools/blender/kits/shared is outside this job). Sizes in ship lengths: on a cruiser
     # 14.5 long the hull number is about 0.4 tall and a stencil line about 0.07, tiny beside a 0.9 plate.
@@ -631,12 +631,13 @@ DECALS = [
     dict(name='deck-edge frost ticks starboard', cell=6, face='top', x=(.36, .40, .44, .32, .48), y=(-.05, -.06, -.04, -.07, -.08),
          w=.022, h=.004, alpha=.80, min_facing=.85, min_room=.6),
 ]
-FROST_CAP = .06
+FROST_CAP = .06      # R555 (Ryan Dec 6 2026): a look guide, judged by eye; over it is a warning line, never a fail
 
 
 def frost_share(hull_objs, decal_records):
-    """the share of the hull's outside area the frost marks cover (sunward.md: under FROST_CAP): the placed boxes' areas over
-    the hull mesh area, both in the recipe frame (the ship one unit long); an upper bound, as a box is never fully inked"""
+    """the share of the hull's outside area the frost marks cover (sunward.md: about FROST_CAP): the placed boxes' areas over
+    the hull mesh area, both in the recipe frame (the ship one unit long); an upper bound, as a box is never fully inked.
+    R555: over the guide is a warning (the 'warning' line), never a fail, so ok is always True"""
     area = 0.0
     for o in hull_objs:
         me = o.data; M = o.matrix_world
@@ -645,7 +646,12 @@ def frost_share(hull_objs, decal_records):
             for k in range(1, len(vs) - 1): area += (vs[k] - vs[0]).cross(vs[k + 1] - vs[0]).length / 2
     inked = sum(d['w'] * d['h'] for d in decal_records)
     return dict(hull_area=round(area, 5), decal_area=round(inked, 5), share=round(inked / max(area, 1e-9), 4), cap=FROST_CAP,
-                ok=inked / max(area, 1e-9) < FROST_CAP)
+                ok=True, warning=frost_warning(inked / max(area, 1e-9)))
+
+
+def frost_warning(share):
+    """R555: the frost marks' share over FROST_CAP is a look number, so it reads as a warning line for the sheet, never a fail"""
+    return f'WARNING: frost marks cover {share:.3f} of the hull, over the {FROST_CAP} guide (judge by eye)' if share >= FROST_CAP else None
 
 
 # stencil digits (seven strokes, each cut by a stencil bridge), for the hull number

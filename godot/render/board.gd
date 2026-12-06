@@ -1360,6 +1360,7 @@ func _station(c: Vector3, rng: RandomNumberGenerator, size := STATION_BIG_LEN, t
 		m.ao_enabled = (src as StandardMaterial3D).ao_enabled
 		m.ao_texture = (src as StandardMaterial3D).ao_texture
 		m.ao_texture_channel = (src as StandardMaterial3D).ao_texture_channel
+	BattleLook.ao_floor(m)   # issue 3020 r3: the old O1_37's AO map bakes 0 in its pockets
 	mi.material_override = m
 	mi.transform = Transform3D(Basis.from_euler(Vector3(0.06, bearing, 0.04)).scaled(Vector3(size, size, -size)), c + Vector3(0, 3, 0))
 	_stage_station(mi, warm)
