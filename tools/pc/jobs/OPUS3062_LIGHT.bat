@@ -14,7 +14,8 @@ rem   postfx       battle_post_fx_bench.gd --treat <effect>, one run per effect 
 rem                DECALS, WISPS): every sheet is that effect off (left) and on (right)
 rem   timing       battle_post_fx_bench.gd --timing: one solo GPU timing per effect against two baselines, then the
 rem                render caps lifted (SSR every faction, SSR 64 steps, pearl glow uncapped, sun shadow atlas 8192) and
-rem                every default on together, each with its VRAM; summary.md marks each against 12.5 ms and 16 GB
+rem                every default on together, each with its VRAM; summary.md marks each GPU render p95 against 12.5 ms
+rem                and VRAM against 16 GB (GPU render time only, not total frame time: that is the #3087 stress run)
 rem Then control (same rows files, copied from the head before the slot moves): look_light and look_gas once.
 rem Every step's return code goes to returns.txt; a failed step is recorded and later steps still run. summary.md in
 rem the out folder says COMPLETE only when every expected picture and timing mode exists on every side (else INCOMPLETE).

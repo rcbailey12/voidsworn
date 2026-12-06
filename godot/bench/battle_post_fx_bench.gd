@@ -295,7 +295,8 @@ func _timings() -> bool:
 	# Issue 3062: one solo GPU timing per post effect; the 1779 modes keep their names and order. Then the render caps
 	# measured lifted (R555, R556: measure then raise): SSR on every faction, SSR at 64 steps, the Glasswright pearl glow
 	# uncapped, the sun shadow atlas at 8192; and "defaults", every battle default on together. Each mode also records
-	# the video memory in use, so each cap can be judged against 12.5 ms and 16 GB.
+	# the video memory in use, so each cap's GPU render time (not total frame time) can be read against 12.5 ms and its
+	# memory against 16 GB.
 	var effect := {"ssr": ["SSR"], "well": ["LENSING"], "shock": ["SHOCKWAVE"], "lut": ["LUT"], "dof": ["DOF"],
 		"decals": ["DECALS"], "wisps": ["WISPS"], "ssr_all": ["SSR"], "ssr_64": ["SSR"], "defaults": Look.POST_FX_ON}
 	var tune_was: Dictionary = Look.tune.duplicate(true)

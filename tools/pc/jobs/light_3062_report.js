@@ -72,15 +72,19 @@ const name = {
 if (!timing) { missing.push('head/timing/1779_timing.json'); L.push('No timing report.', ''); }
 else {
   const t = timing.targets || { frame_ms: 12.5, vram_mb: 16384 };
-  L.push(`GPU: ${timing.gpu}. Fits = p95 at or under ${t.frame_ms} ms and video memory at or under ${t.vram_mb} MB.`, '');
-  L.push('| mode | what | p50 ms | p95 ms | delta p50 vs baseline ms | VRAM MB | fits |', '|---|---|---|---|---|---|---|');
+  L.push(`GPU: ${timing.gpu}. These are the viewport's GPU render times only, not total frame time: "under" means GPU render p95`,
+    `at or under ${t.frame_ms} ms and measured video memory at or under ${t.vram_mb} MB. Total frame time with the chosen settings`,
+    'comes from the #3087 slice stress run. The shock row uses its core window for every column.', '');
+  L.push(`| mode | what | GPU render p50 ms | GPU render p95 ms | delta p50 vs baseline ms | VRAM MB | GPU render p95 vs ${t.frame_ms} ms (not total frame time) | VRAM vs ${t.vram_mb} MB |`,
+    '|---|---|---|---|---|---|---|---|');
   for (const m of ['baseline_a', ...MODES, 'baseline_b']) {
     const s = timing.modes && timing.modes[m];
-    if (!s) { missing.push(`timing mode ${m}`); L.push(`| ${m} | ${name[m] || 'baseline'} | MISSING | | | | |`); continue; }
+    if (!s) { missing.push(`timing mode ${m}`); L.push(`| ${m} | ${name[m] || 'baseline'} | MISSING | | | | | |`); continue; }
     const w = m === 'shock' ? s.core : s.all;
-    const vram = typeof s.vram_mb === 'number' ? s.vram_mb : NaN;
-    const fits = s.all.p95_ms <= t.frame_ms && !(vram > t.vram_mb);
-    L.push(`| ${m} | ${name[m] || 'baseline'} | ${w.p50_ms.toFixed(2)} | ${w.p95_ms.toFixed(2)} | ${s.delta_p50_ms === undefined ? '' : s.delta_p50_ms.toFixed(2)} | ${isNaN(vram) ? '?' : vram.toFixed(0)} | ${fits ? 'yes' : 'NO'} |`);
+    const vram = typeof s.vram_mb === 'number' && Number.isFinite(s.vram_mb) && s.vram_mb > 0 ? s.vram_mb : null;
+    const gpu = w.p95_ms <= t.frame_ms ? 'under' : 'OVER';
+    const mem = vram === null ? 'not measured' : (vram <= t.vram_mb ? 'under' : 'OVER');
+    L.push(`| ${m} | ${name[m] || 'baseline'} | ${w.p50_ms.toFixed(2)} | ${w.p95_ms.toFixed(2)} | ${s.delta_p50_ms === undefined ? '' : s.delta_p50_ms.toFixed(2)} | ${vram === null ? 'not measured' : vram.toFixed(0)} | ${gpu} | ${mem} |`);
   }
   L.push('');
 }
