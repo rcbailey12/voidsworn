@@ -128,7 +128,7 @@ func _shoot(state: String, subject: String, hover_id: String, out: String) -> bo
 		var drawn := _shown()
 		if img == null:
 			lines.append("- %s cam %d: no picture (headless dry run)" % [state, c])
-		elif PICTURE.save_png(img, path, PICTURE.capture_stage(), true) != OK:
+		elif preload("res://tools/picture_provenance.gd").save_png(img, path, PICTURE.capture_stage(), true) != OK:
 			ok = false
 			lines.append("- %s cam %d: picture FAILED to save" % [state, c])
 		var verdict := "ok"
@@ -261,6 +261,6 @@ func _compare() -> bool:
 			pair.blit_rect(r, Rect2i(Vector2i.ZERO, r.get_size()), Vector2i(l.get_width() + 8, 0))
 			# half size: one picture no taller than 720 px (RULEBOOK 1)
 			pair.resize(pair.get_width() / 2, pair.get_height() / 2, Image.INTERPOLATE_LANCZOS)
-			if PICTURE.save_png(pair, out.path_join("control_left_head_right_" + name), PICTURE.capture_stage(), true) != OK:
+			if preload("res://tools/picture_provenance.gd").save_png(pair, out.path_join("control_left_head_right_" + name), PICTURE.capture_stage(), true) != OK:
 				ok = false
 	return ok
