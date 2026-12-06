@@ -219,16 +219,16 @@ static func ao_floor(m: BaseMaterial3D) -> void:
 
 
 # The AO channel mask with the floor folded in (also used by fx_hull.gd for the damaged hull shader).
-static func ao_floor_mask(channel: int, f: float) -> Plane:
+static func ao_floor_mask(channel: int, f: float) -> Vector4:
 	var w := Vector4.ZERO
 	if channel < 3:
 		w[channel] = 1.0 - f
 	elif channel == BaseMaterial3D.TEXTURE_CHANNEL_GRAYSCALE:
 		w = Vector4(1.0, 1.0, 1.0, 0.0) * ((1.0 - f) / 3.0)
 	else:
-		return Plane(0.0, 0.0, 0.0, 1.0)   # AO in alpha: the plain mask (ao_floor skips it)
+		return Vector4(0.0, 0.0, 0.0, 1.0)   # AO in alpha: the plain mask (ao_floor skips it)
 	w.w = f
-	return Plane(w.x, w.y, w.z, w.w)
+	return w
 
 
 static func shadow_reach(cam_r: float, board_far: float) -> float:

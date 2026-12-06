@@ -604,8 +604,7 @@ static func _exterior(src: Material) -> ShaderMaterial:
 		mat.set_shader_parameter("hull_" + pair[0] + "_channel", channel)
 	# issue 3020 r3: a wounded hull keeps LOOK.ao_floor's floor under its baked AO (the same channel mask trick)
 	if m.ao_enabled and m.has_meta("look_ao_floor"):
-		var fm: Plane = LOOK.ao_floor_mask(m.ao_texture_channel, float(m.get_meta("look_ao_floor")))
-		mat.set_shader_parameter("hull_ao_channel", Vector4(fm.x, fm.y, fm.z, fm.d))
+		mat.set_shader_parameter("hull_ao_channel", LOOK.ao_floor_mask(m.ao_texture_channel, float(m.get_meta("look_ao_floor"))))
 	return mat
 
 

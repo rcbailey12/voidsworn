@@ -133,7 +133,7 @@ func _run() -> void:
 		"off: no specular shade floor, SSAO and shadow splits as before (issue 3020 r2)")
 	var ao_off := _ao_hull()
 	var p_off = RenderingServer.material_get_param(ao_off.get_rid(), "ao_texture_channel")   # null on the dummy renderer
-	check((p_off == null or p_off == Plane(1, 0, 0, 0)) and not ao_off.has_meta("look_ao_floor"),
+	check((p_off == null or Vector4(p_off.x, p_off.y, p_off.z, p_off.w if p_off is Vector4 else p_off.d) == Vector4(1, 0, 0, 0)) and not ao_off.has_meta("look_ao_floor"),
 		"off: the baked AO map reads as before (issue 3020 r3)")
 	(off[0] as Node).queue_free()
 
@@ -167,14 +167,14 @@ func _run() -> void:
 	var aof := float(LOOK.v2_of("ao_floor"))
 	check(aof >= 0.15 and aof <= 0.45, "on: the baked AO floor keeps recesses dark but off black (%.2f)" % aof)
 	var ao_on := _ao_hull()
-	var want := Plane(1.0 - aof, 0, 0, aof)
+	var want := Vector4(1.0 - aof, 0, 0, aof)
 	check(LOOK.ao_floor_mask(BaseMaterial3D.TEXTURE_CHANNEL_RED, aof) == want
 		and is_equal_approx(float(ao_on.get_meta("look_ao_floor", 0.0)), aof), "on: the hull's AO mask folds in the floor")
 	# the dummy renderer (headless) keeps no material params; a real renderer must hold the mask on the material
 	var p_on = RenderingServer.material_get_param(ao_on.get_rid(), "ao_texture_channel")
-	check(p_on == null or p_on == want, "on: the material holds the floored AO mask (%s)" % str(p_on))
+	check(p_on == null or Vector4(p_on.x, p_on.y, p_on.z, p_on.w if p_on is Vector4 else p_on.d) == want, "on: the material holds the floored AO mask (%s)" % str(p_on))
 	var ao_dmg := HULL.damage_material(ao_on, Transform3D.IDENTITY, {}, 10.0)
-	check(ao_dmg.get_shader_parameter("hull_ao_channel") == Vector4(want.x, want.y, want.z, want.d),
+	check(ao_dmg.get_shader_parameter("hull_ao_channel") == want,
 		"on: a damaged hull keeps the AO floor (%s)" % str(ao_dmg.get_shader_parameter("hull_ao_channel")))
 	var sky_src: String = load("res://world/world_sky.gd").FLEET_REFLECTIONS
 	var rx := RegEx.create_from_string("smoothstep\\(\\s*(-?[0-9.]+)\\s*,\\s*(-?[0-9.]+)\\s*,")
