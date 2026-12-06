@@ -27,8 +27,10 @@
 # godot/assets/ships/manifest.json.
 # usage: blender -b CELL.blend -P export7.py -- SHIP_JSON OUT_DIR [maps=N] [unbaked=1]
 # Issue 2651: only the private pilot capture uses preview=1, with both paths under its preview root.
-#   maps: by default the R411 band rule (hardpoints.map_size: 4096 flagships and battleships, 2048 escorts, 1024 strike
-#   craft, issue 1680); maps=N overrides it for a test or a hand run and the log says so.
+#   maps: by default the R411 band rule is a FLOOR (hardpoints.map_size: 4096 flagships and battleships, 2048 escorts, 1024
+#   strike craft, issue 1680; R555, Ryan Dec 6 2026: bands are minimums, never ceilings), so the stage 5 bake's own size is
+#   written, never shrunk to the band (a 4096 cruiser bake exports at 4096); maps=N resizes every map down to N for a test
+#   or a hand run and the log says so.
 #   unbaked=1 is for testing the geometry and hard points on a build that has not been baked (no maps are written and the
 #   export json says so; check_export.py fails such a folder unless it is told the same).
 #   contact=1 retains source part IDs for contact_check.py. Private preview exports do this by default.
@@ -81,10 +83,11 @@ try: WEAPONS = gamedata.weapons(GAME)      # [(kind, arc), ...] in slot order, f
 except ValueError as e: die(str(e))
 CLS = gamedata.ship_attr(GAME, 'cls', default='Cruiser')
 if 'maps' in kw:
-    MAPS = int(kw['maps']); MAPS_WHY = 'maps=%d given on the command line' % MAPS
+    MAPS = int(kw['maps']); MAPS_WHY = 'maps=%d given on the command line (maps over it are resized down)' % MAPS
 else:
     MAPS = HP_CONTRACT.map_size(CLS, ship.get('length_world'))
-    MAPS_WHY = 'R411 band rule: %s, length %s' % (CLS, ship.get('length_world') or HP_CONTRACT.CLASS_LENGTH.get(CLS))
+    MAPS_WHY = 'R411 band floor (R555: larger bakes are kept): %s, length %s' % (CLS, ship.get('length_world') or HP_CONTRACT.CLASS_LENGTH.get(CLS))
+RESIZE_DOWN = 'maps' in kw      # R555: only a hand-given maps=N shrinks a map; the band itself is a floor
 print('[export7] maps %d (%s)' % (MAPS, MAPS_WHY), flush=True)
 FAC = gamedata.ship_attr(GAME, 'fac', default=ship.get('faction'))
 WING = CLS == 'Squadron'
@@ -479,7 +482,7 @@ def resize_atlas(image, role):
     image.update()
 
 
-MAP_SIZES = {}      # each hull and parts atlas's real size after the resize (never upscaled; a smaller older bake stays small)
+MAP_SIZES = {}      # each hull and parts atlas's real size as written (never upscaled, and over the band floor kept, R555)
 if UNBAKED:      # test only: the plain role materials set before the join (<CODE>_hull, <CODE>_parts) so the glb still loads; no maps
     for s in J.material_slots: s.material.use_nodes = True
 else:
@@ -499,7 +502,7 @@ else:
         em = bs.inputs['Emission Color'].links      # issue 1183: a stack's hull emission atlas goes to the same map size
         if em and em[0].from_node.type == 'TEX_IMAGE': role['emission'] = em[0].from_node.image
         for r, im in role.items():
-            if max(im.size) > MAPS:
+            if RESIZE_DOWN and max(im.size) > MAPS:
                 resize_atlas(im, r)
             MAP_SIZES[f'{pre}_{r}'] = int(max(im.size))     # Artoo on PR 1724: what is written, never only the target
     glow = next((s.material for s in J.material_slots if s.material and s.material.name.startswith('p3_glow')), None)

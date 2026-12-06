@@ -577,6 +577,7 @@ func _make_sky(env: Environment, bake := true) -> void:
 		m.set_shader_parameter("reflection_sun_dir", LOOK.sun_direction())
 		m.set_shader_parameter("fleet_reflections", true)
 		m.set_shader_parameter("fleet_reflections_v2", LOOK.ship_look_v2_enabled())   # issue 1777: the extra lobes
+		m.set_shader_parameter("fleet_shade_floor", LOOK.shade_spec_floor())   # issue 3020 r2: shadowed metal's floor
 		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	m.set_shader_parameter("turn", Basis(Vector3.UP, -_yaw))
 	# the panorama always rides on the sky material (shown only on the dead-star board): the battle keeps one Environment
@@ -719,7 +720,7 @@ const SKY_BASE_PARAMS := [
 	"neb_tex", "has_neb", "neb_gain", "map_sun_dir", "map_saturation", "map_heat", "map_star_void",
 	"mood_tint", "mood_mix", "mood_gain", "mood_dim", "seed", "star_k", "star_floor", "band_n", "band",
 	"lamp", "lamp_col", "sun_dir", "sun_col", "px", "turn", "pano", "has_pano", "sun_k", "dawn", "dawn_dir",
-	"fleet_reflections", "fleet_reflections_v2", "reflection_sun_dir",
+	"fleet_reflections", "fleet_reflections_v2", "fleet_shade_floor", "reflection_sun_dir",
 ]
 
 
