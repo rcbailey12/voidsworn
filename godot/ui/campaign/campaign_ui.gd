@@ -1434,9 +1434,8 @@ func _briefing_column() -> Control:
 func _objective_line(r: Dictionary) -> String:
 	var short = {"Engagement": "Break their fleet to make it flee.", "Ambush": "Break the fleets closing in from both sides.", "Hold the station": "Keep enemies off the station through round 6.", "Hunt": "Destroy their flagship before round 6 ends.", "Intercept": "Destroy the transports before they escape.", "Breakthrough": "Get your ships onto the far jump hexes.", "Relay": "Hold the relay, unopposed, for 3 rounds.", "Decapitation": "Destroy their flagship to scatter the fleet.", "Sector flagship": "Beat the command ship to end the sector."}
 	var be := str(r.get("boss_enc", ""))
-	if be != "" and short.has(be):   # issue 1175: the flagship stop names the fight it rolled with the map
-		var o := str(short[be]).trim_suffix(".")
-		return be + ": " + o.substr(0, 1).to_lower() + o.substr(1) + ", or destroy the command ship."
+	if be != "":   # Keep the rolled encounter name, but only the command ship's death wins.
+		return be + ": destroy the command ship to win."
 	return str(short.get(r["name"], str(r["objective"]).split(". ")[0].trim_suffix(".") + ".")) if r["objective"] != "" else ""
 
 func _route_row(r: Dictionary) -> Control:
