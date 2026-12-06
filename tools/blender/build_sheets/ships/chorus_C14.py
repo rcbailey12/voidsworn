@@ -402,8 +402,12 @@ def build(K):
                  path=[(4.45, 7.0), (4.45, 2.9), (4.1, 1.8), (4.55, 0.7), (4.1, -0.4), (4.5, -1.5), (4.15, -2.6), (4.15, -7.0)])
     K.break_line('B-2', 1.95, 'across the middle, ahead of the pore patch: the sac tears open through the heart vat\'s front and the gut, the teardrops bursting first',
                  path=[(2.1, 7.0), (2.1, 3.2), (1.9, 1.6), (2.05, 0.0), (1.85, -1.6), (2.0, -3.2), (2.0, -7.0)])
-    K.break_line('B-3', -3.65, 'ahead of the stern: the vents and the membranes tear free, opening the pulse bladder',
-                 path=[(-3.5, 7.0), (-3.5, 2.2), (-3.85, 1.2), (-3.45, 0.2), (-3.9, -0.9), (-3.55, -2.0), (-3.55, -7.0)])
+    # issue 3018 run 4: B-3 runs just behind the stern launch opening L1, not under it (it was at x -3.65, through the middle
+    # of L1's hole). Under an open mouth no plating lies over the rooms and the liner, so where the tear crossed under the
+    # hole they stood outside their own piece (death seam check: 146 inside triangles). Between L1's hole (back to x -4.2)
+    # and the vent mounts (from x -4.53) the tear has plating over it all the way across.
+    K.break_line('B-3', -4.44, 'at the stern, behind the stern launch opening: the vents and the membranes tear free with the stern cap, opening the pulse bladder\'s aft end',
+                 path=[(-4.42, 7.0), (-4.42, 1.5), (-4.48, 0.8), (-4.4, 0.1), (-4.48, -0.6), (-4.43, -1.4), (-4.43, -7.0)])
     K.inside.append(dict(kind='note', name='insides', note='Flesh, bone and organs through the whole body (R215), hidden until a piece breaks: bone hoops for frames, '
                                                           'membrane septa for decks, organs and chambers that never reach the skin; a brood chamber under each opening. '
                                                           'The Chorus bursts and tears: sacs rupture first, then the body tears open along ragged lines (R186).'))
@@ -465,4 +469,6 @@ def build(K):
     K.change('Siphons added, a pair low on the flanks amidships and a pair low aft', 'a ship in space must turn; the picture shows none; siphons, not nozzles')
     K.change('Insides: a brood chamber under each opening, the spore store under the patch, the heart vat, two guts, spore feed stores over the sacs, regrowth tissue and the pulse bladder',
              'R209, R215: flesh, bone and organs through the whole body; the hangar is the body\'s own chambers')
+    K.change('The stern tear B-3 runs at x -4.44, just behind the stern launch opening L1, instead of at x -3.65 through it; the stern piece is the stern cap with the four vents and the membranes',
+             'issue 3018 run 4: under L1\'s open hole no plating lies over the insides, so the old tear left 146 inside triangles outside their piece (death seam check, PC final bake FINAL3018R3); L1\'s hole reaches back to x -4.2 and the vent mounts start at x -4.53, so this is the one place the stern tear has plating above it')
     K.open_item('The belly between the sacs is designed here; the sheet has no underside view')

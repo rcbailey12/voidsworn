@@ -166,6 +166,7 @@ if SAC_SEATS:
     if CODE != 'B21_11' or [o['flank_sac'] for o in SAC_SEATS] != list(range(1, 7)):
         die('B21_11 flank skin needs all six authored seats')
 SAC_SKINS = []
+SAC_WELLS = []   # the hollow under each sac skin (flank_rig.clip_wells)
 SAC_SLOT = WEAPONS.index(('tendril', 'T')) if SAC_SEATS else -1
 
 # ---------------------------------------------------------------------------------------------------------------- the ship mesh
@@ -375,7 +376,7 @@ def prep(o):
     if SAC_SEATS and c.data.attributes.get(flank_rig.REGION):
         if SAC_SKINS:
             die('more than one flank rig source mesh')
-        try: SAC_SKINS.extend(flank_rig.separate(c, SAC_SEATS))
+        try: SAC_SKINS.extend(flank_rig.separate(c, SAC_SEATS, SAC_WELLS))
         except ValueError as e: die(str(e))
     if o.get('role') == 'interior':
         for i, m in enumerate(c.data.materials): c.data.materials[i] = inside_material(m)
@@ -430,6 +431,11 @@ if CONTACT:
 keep = [prep(o) for o in src if o.name not in TURNING and o.name not in DOOR_LOBES]   # the ship mesh: not the turrets' turning parts, not the door lobes
 if SAC_SEATS and not SAC_SKINS:
     die('missing flank rig source mesh')
+if SAC_WELLS:
+    # issue 3018 run 4: no liner or room corner may stand in the hollow under a sac skin, outside the rigid hull
+    _liner = lambda ob, f: not ob.data.materials[f.material_index].name.endswith('_inside_skin') if ob.get('role') != 'interior' else False
+    SAC_CLIPPED = flank_rig.clip_wells([c for c in keep if c.get('role') in ('hull', 'interior')], SAC_WELLS, _liner)
+    print('[export7] flank sac wells: %d liner and room faces removed' % SAC_CLIPPED, flush=True)
 J = join(keep, CODE)
 TURN_OBJS = [join([prep(o) for o in ms], f'turret_{k}_turn') for k, (pv, ms) in enumerate(PIVOTS)]
 DOOR_OBJS = [[join([prep(o)], f'door_{n}_lobe_{k}_mesh') for k, o in enumerate(obs)] for n, (fid, obs) in enumerate(DOORS)]

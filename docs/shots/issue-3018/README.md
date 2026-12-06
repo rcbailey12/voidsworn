@@ -27,3 +27,33 @@ What each hull gets:
   outside the sheet's own shell stations.
 - C14's hp_breach_5 moved from (-2.8, 0.55) to (-2.5, -0.35): without the proud shell, its old spot beside the L3 launch
   neck had no open hull clear of parts.
+
+## Run 4: the death seam check passes on every Chorus hull
+
+Stage: cloud checks only (unbaked export at 1024). Not installed, not the PC bake. The PC final bake FINAL3018R3 failed the
+death seam check on B21_11 (6) and B22_11 (146); both causes are fixed at the source:
+
+- B22_11 (C14): the stern tear B-3 ran at x -3.65, through the middle of the stern launch opening L1. Under an open mouth
+  no plating lies over the rooms and the liner, so where the game's wavy tear crossed under the hole they read as outside
+  their piece. L1's hole reaches back to x -4.2 and the vent mounts start at x -4.53, so B-3 now runs at x -4.44 (small
+  zigzag kept). The stern piece is now the stern cap with the four vents and the membranes, a smaller piece than before:
+  a change to how C14 dies that Neon and Ryan should see.
+- B21_11 (C11): the export recesses the hull under each of the six moving flank sac skins. The dark hull liner folded into
+  that hollow at the rim, and room corners laid out against the stock skin stood in it. Export now removes every liner and
+  room face with a corner in a sac's hollow (flank_rig.clip_wells): 8522 faces, all hidden under the sac skins. The six
+  skin turrets are unchanged.
+
+Every hull ran the full cloud chain (stage 4 audit, outline steps, sheet contract, export, check_export and its self-test,
+death seam). Death seam inside-outside, with the check's own kill, then with each joint forced open by a hit near it:
+
+| Hull | Check | Forced joints | Outside the whole ship (sheet matter, not gated) |
+|---|---|---|---|
+| B16_23 (C10) | 0 | 1, 0, 0 (the 1 is with a hit at the stern; C10 builds and exports exactly as before this run) | 30 |
+| B21_11 (C11) | 0 (was 6) | 0, 0 | 43 (was 1010) |
+| B19_11 (C12) | 0 | 0 | 0 |
+| B20_11 (C13) | 0 | 0, 0 | 53 |
+| B22_11 (C14) | 0 (was 146) | 0, 0, 0 | 1 |
+| CS1BA2 (spore craft) | 0 (no breakup) | n/a | n/a |
+
+The exporter changed, so the A16 seam fixture and its record are rebaked (sheet_fixture_hash.py --check PASS; the A16
+fixture's death seam check PASS).
