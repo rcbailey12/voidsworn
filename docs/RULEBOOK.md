@@ -804,15 +804,18 @@ Why: docs-only pushes ran 45 runner-minutes of Godot work for nothing (audit GH-
 Real-hull coverage is reported as skipped when the hulls are absent. `tools/ci/plan.js` routes branches for both
 workflows, pins main once and produces all job and skip decisions. A conflict with pinned main fails the run. Without
 proof of an exact open PR head outside main, the Godot jobs are skipped and `All checks` fails (R466). Issue 3050 (Duet's
-Dec 6 queue audit): a `claude/` push that finds no PR after the minute's wait is skipped, not failed, because the Board moves
-the job branch to that commit and the job branch runs the real checks; opening a PR from the `claude/` branch later reruns
-that push run once (`late_claude_pr.yml`). A branch whose own copy of `checks.yml` or `auto_pr.yml` differs from pinned main,
+Dec 6 queue audit): `checks.yml` does not run on `claude/` pushes, because a worker's `claude/` push usually has no PR and
+the Board moves the job branch to that commit, which runs the real checks. Opening a PR from a `claude/` branch, or pushing to
+one, starts `checks.yml` for its head with base main (`claude_pr_checks.yml`); until that run reports, the required
+`All checks` shows as expected, never as passed (a skipped job would count as passing, Artoo on PR 3052). A thread that
+pushes a `claude/` branch with an open PR does not start checks by hand. A branch whose own copy of `checks.yml` or `auto_pr.yml` differs from pinned main,
 where the branch did not change that file itself, fails "Take main first": a push runs the branch's own workflow copy, and #2975,
 cut before the #2993 A16 guard, merged without it. A PR that carries a runner base (`Runner Base: origin/<branch>`) whose own PR
 is still open is held until that PR merges or closes, or until the Board adds "Carries #N on purpose" to the PR body and reruns
 checks (#2975 merged 18 of 2851's commits under review). A stale A16 fixture record bakes A16 on GitHub and compares the model
 bytes with the committed fixture: an identical model passes with a note (only the record's digest line is stale, #2972 and
-#3046), a changed one fails on main and on a branch that changed a hashed input, as before (issues 2790 and 2988).
+#3046), a changed one fails on main and on a branch that changed a hashed input, as before (issues 2790 and 2988). An empty,
+truncated or hand-broken record is not a stale digest: it fails before any bake.
 The #2818 workflow prepares the planner's exact merged tree once and passes it to every check job. When Godot
 is needed, prepare restores the engine, imports the project and verifies that scripts and scenes load once.
 The game shards, A16 fixture and both rules jobs use that same result. Main and branches can save a validated

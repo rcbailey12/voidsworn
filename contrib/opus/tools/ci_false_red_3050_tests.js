@@ -8,7 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { execFileSync, spawnSync } = require('node:child_process');
-const { BRANCH_WORKFLOWS, checkPlan, carriedBases, skipsWithoutPr, stackedHolds, workflowLag } = require('../../../tools/ci/plan');
+const { BRANCH_WORKFLOWS, checkPlan, carriedBases, routes, stackedHolds, workflowLag } = require('../../../tools/ci/plan');
 const { carriesOnPurpose } = require('../../../tools/ci/pr_checks');
 const { runBlock } = require('./workflow_patch_fixture');
 
@@ -40,6 +40,7 @@ function workflow(name) {
   const proposed = path.join(root, 'contrib/opus/workflows/issue-3050', name);
   const liveText = fs.existsSync(live) ? fs.readFileSync(live, 'utf8') : '';
   const pasted = name === 'checks.yml' ? liveText.includes('same_model_required') : Boolean(liveText);
+  if (!pasted && !fs.existsSync(proposed)) return liveText.replace(/\r\n/g, '\n');
   return (pasted ? liveText : fs.readFileSync(proposed, 'utf8')).replace(/\r\n/g, '\n');
 }
 
@@ -72,11 +73,7 @@ function notes() {
   assert.deepEqual(carriedBases(log, 'codex/issue-9'), [{ base: 'codex/issue-7', sha: 'b'.repeat(40) }],
     'main and the job\'s own issue are not stacked bases');
   assert.deepEqual(stackedHolds(carriedBases(log, 'codex/issue-9'), '', () => []), [], 'a merged or closed base passes');
-  assert.equal(skipsWithoutPr('claude/project-thread-x'), true);
-  for (const branch of ['codex/issue-1', 'opus/issue-1', 'muse/x', 'neon/issue-1', 'work/issue-1', 'claude', 'other/x']) {
-    assert.equal(skipsWithoutPr(branch), false, branch);
-  }
-  console.log('PASS notes: the "Carries #N on purpose" line, runner base parsing and the claude/ skip list');
+  console.log('PASS notes: the "Carries #N on purpose" line and runner base parsing');
 }
 
 // A blobless clone with the real history, the same layout CI gives the planner: a candidate and a trusted main.
@@ -164,43 +161,36 @@ async function replays() {
     assert.equal((await plan(ownEdit)).outputs.pr_head_sha, ownEdit, 'a branch that edits checks.yml itself passes');
     console.log('PASS take main first: a branch from current main and a branch that edits checks.yml itself both pass');
 
-    // Item 5: a claude/ push with no PR skips (no red); the job branch at the same commit still runs full checks.
+    // Item 5: a claude/ branch runs checks only once it has a PR, started by claude_pr_checks.yml with base main.
     candidate(fresh);
     const worker = 'claude/project-thread-3050test';
-    let waits = 0;
-    const skipped = await checkPlan(env(worker, fresh), { pulls: () => [], wait: async () => { waits++; }, planRoot: trusted });
-    assert.equal(waits, 11, 'the claude/ push still waits the full minute for a PR');
-    assert.equal(skipped.outputs.eligible, false);
-    assert.equal(skipped.outputs.run_standing, false);
-    assert.match(skipped.notes[0], /claude\/ branch without a PR skips its checks: nothing failed and nothing passed/);
+    const dispatch = { ...env(worker, fresh, 'workflow_dispatch'), BASE: 'main' };
+    const started = await checkPlan(dispatch, { pulls: () => [prAt(worker, fresh)], planRoot: trusted });
+    assert.equal(started.outputs.pr_head_sha, fresh, 'the PR-open dispatch verifies the exact PR head');
+    assert.match(started.notes[1], /Nothing ahead of pinned main|Docs-only|Code changed/, 'base main selects from the diff, not full checks');
     const job = 'codex/issue-3050';
     const full = await checkPlan(env(job, fresh), { pulls: () => [prAt(job, fresh)], planRoot: trusted });
-    assert.equal(full.outputs.eligible, true);
-    assert.equal(full.outputs.pr_head_sha, fresh);
-    const late = await checkPlan(env(worker, fresh), { pulls: () => [prAt(worker, fresh)], planRoot: trusted });
-    assert.equal(late.outputs.pr_head_sha, fresh, 'the rerun after the PR opens gets the real checks');
-    const manual = await checkPlan(env(worker, fresh, 'workflow_dispatch'), { pulls: () => [], planRoot: trusted });
-    assert.equal(manual.outputs.eligible, true, 'a hand-started run with no PR still fails red at All checks');
-    assert.equal(manual.outputs.pr_head_sha, '');
-    const orphan = await checkPlan(env(job, fresh), { pulls: () => [], wait: async () => {}, planRoot: trusted });
-    assert.equal(orphan.outputs.eligible, true, 'a job branch with no PR still fails red: auto_pr retries it');
-    console.log('PASS claude/ no-PR skip: skipped with a note after the wait; the codex/ branch at the same commit runs full checks');
+    assert.equal(full.outputs.pr_head_sha, fresh, 'the job branch at the same commit runs its own push checks');
+    const manual = await checkPlan(dispatch, { pulls: () => [], planRoot: trusted });
+    assert.equal(manual.outputs.pr_head_sha, '', 'a hand-started run with no PR is still refused at All checks');
+    console.log('PASS claude/ PR dispatch: the PR head is verified with base main selection; the codex/ branch at the same commit runs its own checks');
   } finally {
     process.chdir(original);
   }
-  const retry = spawnSync(process.execPath, [path.join(root, 'tools/ci/late_pr_retry.js'), '--self-test'], { encoding: 'utf8', timeout: 30000 });
-  assert.equal(retry.status, 0, retry.stdout + retry.stderr);
-  assert.match(retry.stdout, /PASS: claude\/ push skipped without a PR/);
-  const late = workflow('late_claude_pr.yml');
-  assert.match(late, /^ {2}pull_request_target:\n {4}types: \[opened, reopened\]/m);
-  assert.match(late, /startsWith\(github\.event\.pull_request\.head\.ref, 'claude\/'\) && github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
-  assert.match(late, /ref: main\n +sparse-checkout: tools\/ci\n +persist-credentials: false/);
-  assert.equal((late.match(/uses: actions\/checkout@v4/g) || []).length, 1, 'never checks out the PR head');
-  assert.doesNotMatch(late, /run:[^\n]*\$\{\{/, 'PR values reach the shell through env only');
-  assert.match(late, /run: node tools\/ci\/late_pr_retry\.js "\$REPO" "\$BRANCH" "\$SHA" "\$PR"/);
-  assert.match(workflow('checks.yml'), /name: All checks\n +if: [^\n]+needs\.changes\.outputs\.eligible != 'false'/,
-    'a skipped plan skips All checks rather than failing it');
-  console.log('PASS late claude/ PR: opening the PR reruns the skipped push run once (late_pr_retry.js self-test and workflow)');
+  const checks = workflow('checks.yml');
+  const pushOn = /^on:\n {2}push:\n(?: {4}#.*\n)* {4}branches-ignore: \[(.*)\]$/m.exec(checks)?.[1];
+  assert.equal(pushOn, "main, 'claude/**'", 'a claude/ push starts no checks run, so it leaves no check run, red or skipped');
+  assert.match(workflow('auto_pr.yml'), /^on:\n {2}push:\n {4}branches-ignore: \[main\]/m, 'auto_pr keeps its envelope');
+  assert.equal(routes('claude/project-thread-x').checks, true, 'a dispatched claude/ run is still a checks branch');
+  assert.match(checks, /^ {2}workflow_dispatch:\n {4}inputs:\n {6}base:/m);
+  const start = workflow('claude_pr_checks.yml');
+  assert.match(start, /^ {2}pull_request_target:\n {4}types: \[opened, reopened, synchronize\]/m);
+  assert.match(start, /startsWith\(github\.event\.pull_request\.head\.ref, 'claude\/'\) && github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
+  assert.doesNotMatch(start, /actions\/checkout/, 'never checks out PR code');
+  assert.doesNotMatch(runBlock(start, 'Start checks.yml for the PR head', 10), /\$\{\{/, 'PR values reach the shell through env only');
+  assert.match(start, /gh api -X POST "repos\/\$REPO\/actions\/workflows\/checks\.yml\/dispatches" -f ref="\$BRANCH" -f 'inputs\[base\]=main'/);
+  assert.match(start, /^permissions:\n {2}actions: write\n {2}contents: read\n(?! )/m);
+  console.log('PASS claude/ envelope: no push run on claude/; opening or pushing to a claude/ PR starts checks.yml with base main');
 }
 
 function a16Steps() {
@@ -230,7 +220,20 @@ function a16Steps() {
     assert.ifError(r.error);
     return { status: r.status, out: values(fs.readFileSync(out, 'utf8')), log: r.stdout + r.stderr };
   };
+  // Main may carry a stale digest line now, so write the fresh record for these inputs with the script's own functions.
+  execFileSync(python, ['-B', '-c', 'import sys; sys.path.insert(0, "tools/recipe"); import sheet_fixture_hash as h; ' +
+    't, g = h.extract(); h.OUT.write_bytes(h.record(t, g, h.digest(t), h.FIXTURE.read_bytes()).encode())'], { cwd });
   assert.deepEqual(run(record, { required: true }).out, { state: 'fresh' });
+  const recordFile = path.join(cwd, fixtureDir, 'C19_51_unbaked.sheet.txt');
+  const goodRecord = fs.readFileSync(recordFile);
+  for (const [label, text] of [['empty', ''], ['truncated', goodRecord.subarray(0, 200)], ['not UTF-8', Buffer.from([0xff, 0xfe, 0x00])]]) {
+    fs.writeFileSync(recordFile, text);
+    const broken = run(record, { ref: 'refs/heads/main' });
+    assert.equal(broken.status, 1, label + ' record: ' + broken.log);
+    assert.deepEqual(broken.out, {}, label + ' record never reaches the bake or the identical-model pass');
+    assert.match(broken.log, /missing or unreadable|malformed/, label);
+  }
+  fs.writeFileSync(recordFile, goodRecord);
   fs.appendFileSync(path.join(cwd, 'tools/blender/build_sheets/kit.py'), '\n# a text-only edit: the model bytes do not move\n');
   for (const [label, opts] of [['input-changing branch', { required: true }], ['main', { ref: 'refs/heads/main' }]]) {
     const stale = run(record, opts);
@@ -256,7 +259,7 @@ function a16Steps() {
   fs.rmSync(bake);
   assert.equal(run(compareStep, { sameRequired: 'true' }).status, 1, 'a missing bake never passes');
   console.log('PASS A16 compare: a stale record with a byte-identical model passes with a note on main and on the ' +
-    'input-changing branch; a changed model still fails there');
+    'input-changing branch; a changed model still fails there; an empty, truncated or non-UTF-8 record fails before any bake');
 }
 
 (async () => {

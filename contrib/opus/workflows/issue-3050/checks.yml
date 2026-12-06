@@ -2,7 +2,10 @@
 name: checks
 on:
   push:
-    branches-ignore: [main]  # Static push envelope; plan.js owns branch policy.
+    # Static push envelope; plan.js owns branch policy. Issue 3050: a claude/ push starts no run at all, so a worker push
+    # whose job branch the Board moves to the same commit leaves no false red, and a claude/ PR shows All checks as
+    # expected (pending) until claude_pr_checks.yml starts this workflow for the PR head. A skipped job would count as passing.
+    branches-ignore: [main, 'claude/**']
   workflow_call:      # main_checks.yml tests main after each merge
   workflow_dispatch:
     inputs:

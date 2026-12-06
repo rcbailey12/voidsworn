@@ -20,6 +20,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -103,11 +104,26 @@ class Stale(ValueError):
     """The record no longer matches the A16 inputs or the compressed GLB: a rebake fixes it."""
 
 
+HEX64 = re.compile(r'[0-9a-f]{64}')
+
+
+def well_formed(saved):
+    """A record a rebake can explain: the input digest, a nonempty body and the fixture digest, line for line (issue 3050).
+    Empty, truncated or hand-broken text is not a stale digest and never takes CI's identical-model pass."""
+    lines = saved.split('\n')
+    return (len(lines) >= 5 and lines[-1] == '' and all(lines[:-1]) and lines[0].startswith('sha256 ')
+            and bool(HEX64.fullmatch(lines[0][7:])) and lines[-2].startswith('# fixture sha256 ')
+            and bool(HEX64.fullmatch(lines[-2][17:])) and any(line.startswith('# data.js entry ') for line in lines[1:-2]))
+
+
 def check(out=None, fixture=None):
     out, fixture = out or OUT, fixture or FIXTURE
     text, game = extract()
     expected = record(text, game, digest(text), fixture.read_bytes())
-    if out.read_text(encoding='utf-8') != expected:
+    saved = out.read_text(encoding='utf-8')
+    if saved != expected:
+        if not well_formed(saved):
+            raise ValueError('fixture record is malformed (empty, truncated or edited by hand). Repair it with --bake.')
         raise Stale('fixture record is stale or the compressed GLB changed. Rebuild with --bake.')
     print('PASS fixture record matches the A16 inputs and compressed GLB')
 

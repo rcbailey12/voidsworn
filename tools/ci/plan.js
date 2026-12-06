@@ -37,9 +37,6 @@ function routes(branch = '') {
   const eligible = accepts(checks, branch);
   return { checks: eligible, auto_pr: eligible && accepts(autoPr, branch) };
 }
-// Issue 3050: a worker's claude/ push with no PR is a copy of a job branch the Board moves; it skips instead of failing.
-const skipsWithoutPr = branch => routes(branch).checks && accepts(branchFacts().skipWithoutPr || [], branch);
-
 // Issue 3050: a branch push runs the branch's own copy of these workflows. ci_plan_tests checks the list against the files.
 const BRANCH_WORKFLOWS = ['.github/workflows/checks.yml', '.github/workflows/auto_pr.yml'];
 function workflowLag(changed, own) {
@@ -88,7 +85,7 @@ const prepareEnabled = env => env.CI_PREPARE === '1';
 const GAME_SHARD_COUNT = select([]).gameShards.length;
 
 function makePlan({ paths = [], branchPaths = paths, main = false, pin = '', prHead = '', eligible = true, ahead = true,
-  forceFull = false, area = true, prepare = false, tree = '', noPr = false }) {
+  forceFull = false, area = true, prepare = false, tree = '' }) {
   const selection = select(forceFull ? [] : paths, area && !forceFull);
   const docs = classify(paths);
   const trusted = main || Boolean(prHead);
@@ -111,9 +108,7 @@ function makePlan({ paths = [], branchPaths = paths, main = false, pin = '', prH
   };
   // The live envelope opts in after this planner lands on main. Standing only needs the source tree.
   if (prepare) Object.assign(outputs, { run_prepare: eligible, run_godot_prepare: needsGodot(outputs), merged_tree: tree });
-  const notes = noPr ? ['No open PR for this commit after the wait. A claude/ branch without a PR skips its checks: nothing ' +
-    'failed and nothing passed. Opening its PR reruns this run (late_claude_pr.yml); the job branch at this commit runs its own.'] :
-    !eligible ? ['Not a checks branch.'] : [
+  const notes = !eligible ? ['Not a checks branch.'] : [
     'Pinned main ' + pin,
     !trusted ? 'No open PR was verified for this exact commit. All Godot jobs skipped.' :
       !ahead ? 'Nothing ahead of pinned main. All Godot jobs skipped.' :
@@ -210,7 +205,6 @@ async function checkPlan(env, { pulls = pullList, wait = () => delay(5000), plan
     if (verdict.prHeadSha) break;
     if (i + 1 < attempts) await wait();
   }
-  if (!verdict.prHeadSha && event === 'push' && skipsWithoutPr(branch)) return makePlan({ eligible: false, prepare, noPr: true });
   // An orphan still needs to reach the named late-PR gate. The retry rechecks the saved-results note.
   if (verdict.prHeadSha && verdict.error) throw new Error(verdict.error);
   // Only the branch's own changes make a stale record blocking. Keep the broader union for job selection.
@@ -284,5 +278,4 @@ if (require.main === module) cli(process.argv.slice(2), process.env).catch(error
   process.exitCode = 1;
 });
 
-module.exports = { JOBS, BRANCH_WORKFLOWS, checkPlan, carriedBases, makePlan, routes, skipsWithoutPr, stackedHolds, verify,
-  workflowLag };
+module.exports = { JOBS, BRANCH_WORKFLOWS, checkPlan, carriedBases, makePlan, routes, stackedHolds, verify, workflowLag };
