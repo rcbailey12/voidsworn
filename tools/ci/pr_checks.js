@@ -8,16 +8,31 @@ function savedResultsChanged(paths) {
     /^godot\/(?:rules|campaign)\/test\/saved\/.*\.(?:json|jsonl|txt)\.br$/.test(p));
 }
 
-function rulesChangeLine(body) {
+// Body lines outside HTML comments and fenced code: only these can carry a note the checks read.
+function proseLines(body) {
+  const lines = [];
   let fence = '';
   for (const line of (body || '').replace(/<!--[\s\S]*?(?:-->|$)/g, '').split(/\r?\n/)) {
     const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (match) {
       if (!fence) fence = match[1];
       else if (fence[0] === match[1][0] && match[1].length >= fence.length && !match[2].trim()) fence = '';
-    } else if (!fence && /^ {0,3}Rules change:[ \t]*\S/.test(line)) return line.trim();
+    } else if (!fence) lines.push(line);
   }
-  return '';
+  return lines;
+}
+
+function rulesChangeLine(body) {
+  return proseLines(body).find(line => /^ {0,3}Rules change:[ \t]*\S/.test(line))?.trim() || '';
+}
+
+// Issue 3050: the Board's note that a PR carries another job's runner base on purpose.
+function carriesOnPurpose(body, branch, issue = '') {
+  const names = [branch, 'origin/' + branch, ...(issue ? ['#' + issue] : [])];
+  return proseLines(body).some(line => {
+    const match = /^ {0,3}Carries[ \t]+(\S+)[ \t]+on purpose\b/i.exec(line);
+    return Boolean(match && names.includes(match[1]));
+  });
 }
 
 const hasRulesChange = body => Boolean(rulesChangeLine(body));
@@ -59,4 +74,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { assess, savedResultsChanged, hasRulesChange, keepRulesChange };
+module.exports = { assess, carriesOnPurpose, savedResultsChanged, hasRulesChange, keepRulesChange };

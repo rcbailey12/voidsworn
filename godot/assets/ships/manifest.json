@@ -840,36 +840,52 @@
    "turrets": 4,
    "files": {
     "H10_23.glb": {
-     "bytes": 6245404,
-     "sha256": "7b04efd4b3bcded22a9d744cf1b1d08f1861cb243f681f7f0882c1315f1e8f09"
+     "bytes": 8580988,
+     "sha256": "00920e2906ab7faf2215f6f78e60c51913bd4661355b049b66766e3d914b395d"
     },
     "H10_23_base.jpg": {
-     "bytes": 1560686,
-     "sha256": "0f7e0348e3daf8bb90c94f6666dddf67c96d4dde51a0159430927f9032df592b"
+     "bytes": 4047639,
+     "sha256": "fb616ab034261a9ab6f17994dd7346fd6a7b66da3492fcddff4e8b94caf51134"
     },
     "H10_23_glow_emission.jpg": {
-     "bytes": 599093,
-     "sha256": "7b5124ee4ac48a246fee1703844449d5620f14a64977faff599c1b6d667a399a"
+     "bytes": 598876,
+     "sha256": "ae2d49e02dd7add08140aefbe517eb6debe9b47d6004b61c7d37bd027ebe53f7"
+    },
+    "H10_23_inside_panels_545b0513_base.jpg": {
+     "bytes": 86271,
+     "sha256": "ff0efa35dafbcfbedbe7783ca2b43e95b6af6b4c582b6ab30f0b57de4cf834c3"
+    },
+    "H10_23_inside_panels_545b0513_emission.jpg": {
+     "bytes": 35953,
+     "sha256": "7b3b88b476bdb9c9cc1c8a975e1408abe752008301eeb738eb855b4e6ddf942c"
+    },
+    "H10_23_inside_panels_545b0513_normal.png": {
+     "bytes": 49460,
+     "sha256": "33427c9009355161c47b6f88075f4a2f03528b57dbfadd5d36678bc6e2d52897"
+    },
+    "H10_23_inside_panels_545b0513_orm.png": {
+     "bytes": 244528,
+     "sha256": "97c017a598bcda58555be4649e91fbc27d3c24d2b2c0aead55a7050a13e989cb"
     },
     "H10_23_normal.png": {
-     "bytes": 4426508,
-     "sha256": "90211e01fa0c5c094bf86f7b5734c861f8a1022d168a447ccb3608bd100e832c"
+     "bytes": 16105089,
+     "sha256": "e64e00fa512d53904181ffc224d9bf39b228aabcc46a35079b3f01bda961bcbe"
     },
     "H10_23_orm.png": {
-     "bytes": 6645485,
-     "sha256": "af492bfb6e0e561a22a64d7b402770ba6c20765518c630305b8464849ffce957"
+     "bytes": 22198765,
+     "sha256": "d18df91977c41e7e34c49a7b24834d58f5c13b59c830f2a55cecc71bb6cf58f4"
     },
     "H10_23_parts_base.jpg": {
-     "bytes": 1080983,
-     "sha256": "bcd0bcb46cc8fd94be8f312054940380d31ec66c5d0bcea54ed1211cec3ef99f"
+     "bytes": 2769883,
+     "sha256": "9f95b334d689061a4877796174e84b278dda5d18f3b05382648c511f72adac52"
     },
     "H10_23_parts_normal.png": {
-     "bytes": 4505516,
-     "sha256": "af81638f4f281324e6a89135b328b8368ebe0cf40e8704de8d39e447b2610cd9"
+     "bytes": 14917485,
+     "sha256": "c812e02b1c5fc5c8c471a02629b0350b0520ea915999e1893261c0265abe33b7"
     },
     "H10_23_parts_orm.png": {
-     "bytes": 5425789,
-     "sha256": "85b1de3119596e047e39a94d805bd6ce5bb1190359922ab47675571ddc7703b7"
+     "bytes": 17161896,
+     "sha256": "2bbacbf47c42d69fe5d42bf634e6d84fa771141a3d2d54c28d954d15c63fdd82"
     }
    },
    "pc_path": "godot/assets/ships/H10_23/"
@@ -928,100 +944,142 @@
    "pc_path": "godot/assets/ships/H4_11/"
   },
   "H7_23": {
-   "name": "Hegemony picket",
+   "name": "Picket frigate, the Hegemony Navy's smallest escort (Hegemony Navy)",
    "faction": "hegemony",
    "cls": "Frigate",
    "band": "S",
+   "game_ship": "h_picket",
    "length_world": 6.5,
    "hardpoints": {
-    "gun": 3,
+    "gun": 5,
     "engine": 2,
-    "breach": 4,
-    "core": 1
+    "breach": 2,
+    "core": 1,
+    "rcs": 2,
+    "board": 2
    },
-   "breaches": 4,
-   "skins": 9,
+   "breaches": 2,
+   "turrets": 1,
    "files": {
     "H7_23.glb": {
-     "bytes": 4973692,
-     "sha256": "4fb79a975f03c4d842af0e94a2a26fcbd3001e80dea0de92ef37d08cd57d6bd1"
+     "bytes": 6502112,
+     "sha256": "bdb6d616ce23b143a424d33f433566f31917a5ad8c1ae6b69dd6a0b6828cbdc2"
     },
     "H7_23_base.jpg": {
-     "bytes": 1302156,
-     "sha256": "93affa00e23fe433d25b8ccd39284a45caadececc353698b017bf8b327acae39"
+     "bytes": 982661,
+     "sha256": "94a57f2adaa4b04bc6040fc8fe8b361cf15d6154c1db6414bd00de927a0fae1e"
     },
-    "H7_23_damage.glb": {
-     "bytes": 15547220,
-     "sha256": "c8f58d4df3a6123a6777efbb7cf6f221d37c10c135ca98f498baf636f714a7b4"
+    "H7_23_glow_emission.jpg": {
+     "bytes": 517219,
+     "sha256": "91ecd27efaca6bfe78c18e43d93af672b9e6687b8f3b8ff1057f21ec6d9550cf"
     },
-    "H7_23_emissive.jpg": {
-     "bytes": 160716,
-     "sha256": "6ae3d5390e69895a3e0955260b6b47ccf2b9f3b96af300d0a0045b0f2f11f9c2"
+    "H7_23_inside_panels_545b0513_base.jpg": {
+     "bytes": 86271,
+     "sha256": "ff0efa35dafbcfbedbe7783ca2b43e95b6af6b4c582b6ab30f0b57de4cf834c3"
     },
-    "H7_23_normal.jpg": {
-     "bytes": 2474890,
-     "sha256": "9e04d0591cc3e0f27dd3ba84a164584bae2ea3b4354f51b03d98a8175905c0a9"
+    "H7_23_inside_panels_545b0513_emission.jpg": {
+     "bytes": 35953,
+     "sha256": "7b3b88b476bdb9c9cc1c8a975e1408abe752008301eeb738eb855b4e6ddf942c"
     },
-    "H7_23_orm.jpg": {
-     "bytes": 1810532,
-     "sha256": "d6a9fd20350dd5400db519a6c46639b61de0f3299eccb8b70b20906500008e9e"
+    "H7_23_inside_panels_545b0513_normal.png": {
+     "bytes": 49460,
+     "sha256": "33427c9009355161c47b6f88075f4a2f03528b57dbfadd5d36678bc6e2d52897"
     },
-    "H7_23_wreck.glb": {
-     "bytes": 2722088,
-     "sha256": "ddfd9584584251586dc14b8bda98b6e8b849e9b54b690068d4f847b7f40aaa11"
+    "H7_23_inside_panels_545b0513_orm.png": {
+     "bytes": 244528,
+     "sha256": "97c017a598bcda58555be4649e91fbc27d3c24d2b2c0aead55a7050a13e989cb"
+    },
+    "H7_23_normal.png": {
+     "bytes": 6102215,
+     "sha256": "30313c30cc17a6e80b61163c3e5e0d9828cf07c0b5a76bfc4f757d0b66d1c82d"
+    },
+    "H7_23_orm.png": {
+     "bytes": 5358615,
+     "sha256": "637977d7cfed4376d186b3c5adf3ffedc7a1049823249e51e5e6c2de0abb1c35"
+    },
+    "H7_23_parts_base.jpg": {
+     "bytes": 733053,
+     "sha256": "1b4208e2b0a2df7cc6bde12f424bb13c9bea91fc8784fd78a247078cf11aca0c"
+    },
+    "H7_23_parts_normal.png": {
+     "bytes": 6175137,
+     "sha256": "c93959d3c1f6a68148048aeeb1ebf4d8e2d603440cb1a7fd2b389b91c819f299"
+    },
+    "H7_23_parts_orm.png": {
+     "bytes": 4865608,
+     "sha256": "4d8b5e74f6dff2f6b9376c1742f16bd2bc094f3f26cbe9c2e16636b4daa06295"
     }
    },
-   "pc_path": "Downloads\\voidsworn_test\\build\\godot\\assets\\ships\\H7_23\\",
-   "preview": "previews/H7_23.jpg",
-   "damage_preview": "previews/H7_23_damage.jpg"
+   "pc_path": "godot/assets/ships/H7_23/"
   },
   "H8_23": {
-   "name": "Cordon destroyer",
+   "name": "Cordon destroyer, the Hegemony Navy's ion escort (Hegemony Navy)",
    "faction": "hegemony",
    "cls": "Destroyer",
    "band": "M",
+   "game_ship": "h_interdictor",
    "length_world": 9.5,
    "hardpoints": {
-    "gun": 2,
+    "gun": 3,
     "engine": 2,
-    "breach": 6,
-    "core": 1
+    "breach": 3,
+    "core": 1,
+    "rcs": 2,
+    "board": 2
    },
-   "breaches": 6,
-   "skins": 13,
+   "breaches": 3,
+   "turrets": 1,
    "files": {
     "H8_23.glb": {
-     "bytes": 3947544,
-     "sha256": "6f5b376d805845e3d3cc1612f032d2f72d26ab923950535c5c8f3df754826109"
+     "bytes": 8393756,
+     "sha256": "f55d94a56e2d40881a27d61422cdeee693301430194fd7522838ab8d3e3f6b95"
     },
     "H8_23_base.jpg": {
-     "bytes": 1143530,
-     "sha256": "4af77debf843ed5bfef93f8bb5d1a11201116c46de79bd7ca9f3baed692c5936"
+     "bytes": 965124,
+     "sha256": "035fbf96b117b4ac60f5f2cbc8d89696e2f4a07d4e5d989a4524e20f6ca867e4"
     },
-    "H8_23_damage.glb": {
-     "bytes": 18797680,
-     "sha256": "ac3223336f259d426dbc6beee900975f5cae093a55c654e51479fa9fea6b303c"
+    "H8_23_glow_emission.jpg": {
+     "bytes": 526272,
+     "sha256": "0c968b71b81d5b6b694bc96afdfcf2b368b6c3d33c76203c9986e9d769415a35"
     },
-    "H8_23_emissive.jpg": {
-     "bytes": 161332,
-     "sha256": "e9bf36e3b6dac4df0499044d6c2aa571981f16ca532bb9a4499d4c734d834fee"
+    "H8_23_inside_panels_545b0513_base.jpg": {
+     "bytes": 86271,
+     "sha256": "ff0efa35dafbcfbedbe7783ca2b43e95b6af6b4c582b6ab30f0b57de4cf834c3"
     },
-    "H8_23_normal.jpg": {
-     "bytes": 2443259,
-     "sha256": "7996ff68ec575bf63c9e955b551dfb6fc1013e410255ab6885bf1c3d86922260"
+    "H8_23_inside_panels_545b0513_emission.jpg": {
+     "bytes": 35953,
+     "sha256": "7b3b88b476bdb9c9cc1c8a975e1408abe752008301eeb738eb855b4e6ddf942c"
     },
-    "H8_23_orm.jpg": {
-     "bytes": 1621731,
-     "sha256": "6cef9b2d2d72ab60ba211078b4ded0117e8d9391af61f1ad752c2ff84d146e3c"
+    "H8_23_inside_panels_545b0513_normal.png": {
+     "bytes": 49460,
+     "sha256": "33427c9009355161c47b6f88075f4a2f03528b57dbfadd5d36678bc6e2d52897"
     },
-    "H8_23_wreck.glb": {
-     "bytes": 2293296,
-     "sha256": "e7463eab3a25883bdf241ad0290dd29c4ca7605a14cee4a933ad45b600a764ea"
+    "H8_23_inside_panels_545b0513_orm.png": {
+     "bytes": 244528,
+     "sha256": "97c017a598bcda58555be4649e91fbc27d3c24d2b2c0aead55a7050a13e989cb"
+    },
+    "H8_23_normal.png": {
+     "bytes": 6247363,
+     "sha256": "c1b14931b01aa549c7d4226cde0a1a0c705bd3cd3a3ee9b6e40290234ba295c1"
+    },
+    "H8_23_orm.png": {
+     "bytes": 5508620,
+     "sha256": "b91119d0e9ff43a43e45fc291c52dc70913843abc8805a216542cf6d5f90d4a2"
+    },
+    "H8_23_parts_base.jpg": {
+     "bytes": 766724,
+     "sha256": "1980bf4790dd620b801a484b038ae7ae9fe4e5692f3d9af70d37a8385909cbc5"
+    },
+    "H8_23_parts_normal.png": {
+     "bytes": 5971804,
+     "sha256": "52321151c7fcb9e3ad01ba5ecaacbceb2407a12f70ffb57f80c269bd7cc9ff3e"
+    },
+    "H8_23_parts_orm.png": {
+     "bytes": 4903531,
+     "sha256": "0c1c45c2dc39073a66ffb85b9070154e7d5a3ef9970e81bfef8fada795537fd2"
     }
    },
-   "pc_path": "Downloads\\voidsworn_test\\build\\godot\\assets\\ships\\H8_23\\",
-   "preview": "previews/H8_23.jpg",
-   "damage_preview": "previews/H8_23_damage.jpg"
+   "pc_path": "godot/assets/ships/H8_23/"
   },
   "H9_23": {
    "name": "Vanguard cruiser",
@@ -1744,136 +1802,194 @@
    "turrets": 0,
    "files": {
     "V16_37.glb": {
-     "bytes": 10443868,
-     "sha256": "dd2b04cc555989ff3d90eb91b49af65850238082c2d922616bdd478b1a6b567d"
+     "bytes": 11996836,
+     "sha256": "c1024fb5c8ba6266016612dc9ce8c1248c0e446c3c7b6e9550827356d2b6997b"
     },
     "V16_37_base.jpg": {
-     "bytes": 1663959,
-     "sha256": "8e73334600fc8053eb9a00aa54d4df9ce54f8fcc98e838734c869443d1d6c1c1"
+     "bytes": 1792945,
+     "sha256": "9dedae51caad9b926b6607e0ce2cc82ec252ee584a14d6bac86180094c2c19da"
     },
     "V16_37_glow_emission.jpg": {
-     "bytes": 514774,
-     "sha256": "4e7c68647522b3aea55d38c35014362b2a0ecccf7008fa9a1f089646bd9d9b94"
+     "bytes": 515736,
+     "sha256": "d5c79ee785084af1905b758c141003cc14bbf8ddcb1ba20371d00e0d162c1fd4"
+    },
+    "V16_37_inside_panels_8365db2c_base.jpg": {
+     "bytes": 92358,
+     "sha256": "dedba7674f070a5c0f24121b9f16fed53386c622e48b4c140e06fd48e62b6d35"
+    },
+    "V16_37_inside_panels_8365db2c_emission.jpg": {
+     "bytes": 30285,
+     "sha256": "d09d2d96f9338e0c7298afa0ca40b72e679735bd29c6cf06152e86a48ef89011"
+    },
+    "V16_37_inside_panels_8365db2c_normal.png": {
+     "bytes": 57403,
+     "sha256": "45cd8603a7c1b8b98bedaad0878a7dc1c5bb2916f794bc56aad802acd827a0fc"
+    },
+    "V16_37_inside_panels_8365db2c_orm.png": {
+     "bytes": 324046,
+     "sha256": "190230810ff00001a4d2c7f99a6c4f1f9d2b23e9c0650da81a352b4fa95dcf64"
     },
     "V16_37_normal.png": {
-     "bytes": 4379124,
-     "sha256": "d4f06cd1ff75eb0be4872410a85663821de0abadb69f292cc48cc7ace70baaa4"
+     "bytes": 4379957,
+     "sha256": "69f724748b42f20dc143500349755d2ea4692ffa6ea5ab71225bf06c51012ecf"
     },
     "V16_37_orm.png": {
-     "bytes": 8390764,
-     "sha256": "c2ab18f8676e47201d0dbc23daa079afd5cb4f52817df6065b49de4a4c3f3804"
+     "bytes": 8301430,
+     "sha256": "810a89f89e65f15501ea9b7b5bb431bbbf7c2c8a4bd9869e303da5b35dc770fc"
     },
     "V16_37_parts_base.jpg": {
-     "bytes": 1070987,
-     "sha256": "9e74f505000e685f54510f45e8cdadbfe273e4586fb6f0250e87fac3c8e66692"
+     "bytes": 1165586,
+     "sha256": "cf3b1452e0a4ebff597e7f038cabfc49e3c3f80a08383e9c345a93e773646da1"
     },
     "V16_37_parts_normal.png": {
-     "bytes": 3044792,
-     "sha256": "5fdd138f317d0e208d859054b9b6bc8323efa028653825238f9d7faa9928cd33"
+     "bytes": 3036773,
+     "sha256": "c9f12809c143921d7daae82c9ee6482b02b27ad1d4fe47916cbf748bd0722aa1"
     },
     "V16_37_parts_orm.png": {
-     "bytes": 6352726,
-     "sha256": "566d8938e9575e3b5512df4f7b094c8eab2a9b2a5061a9b6ff0b16f2f0f97b90"
+     "bytes": 6233032,
+     "sha256": "9436d43fb1b938e2be30056c50e046b09eed542294ae0cab7b3dadb5931eddd5"
     }
    },
-   "pc_path": "Downloads\\voidsworn_test\\build\\godot\\assets\\ships\\V16_37\\"
+   "pc_path": "godot/assets/ships/V16_37/"
   },
   "V17_37": {
-   "name": "Bastion-class battleship",
+   "name": "Bastion-class battleship (Sunward Crusade)",
    "faction": "voidsworn",
    "cls": "Battleship",
    "band": "L",
-   "length_world": 21,
+   "game_ship": "cathedral",
+   "length_world": 21.0,
    "hardpoints": {
-    "gun": 7,
+    "gun": 15,
     "engine": 3,
-    "breach": 8,
-    "core": 1
+    "breach": 6,
+    "core": 1,
+    "rcs": 2,
+    "board": 2
    },
-   "breaches": 8,
-   "skins": 17,
+   "breaches": 6,
+   "turrets": 2,
    "files": {
     "V17_37.glb": {
-     "bytes": 5968664,
-     "sha256": "17b02771a9ecbd0e24f6ae43c0cdaab1bdac3b8ab96fd8082dbc44a2bf3fe2be"
+     "bytes": 13790840,
+     "sha256": "b3ae780a804d610257779de640b6ff345d2a9c16612ed8b34cf0f8b3b13ae238"
     },
     "V17_37_base.jpg": {
-     "bytes": 3693911,
-     "sha256": "fe82832c194e5ae1b90c58df257c075f8ce9c80502a2e5fe3b5a10a2ff508cdc"
+     "bytes": 3381482,
+     "sha256": "3da9a3f2f346ee0639447586618dd0da2cd240f7cd5331bfa6c25e91c7989761"
     },
-    "V17_37_damage.glb": {
-     "bytes": 32030148,
-     "sha256": "80ed65322e45e8717053ac5e93142e604490918dfe565019c7342767ce49de49"
+    "V17_37_glow_emission.jpg": {
+     "bytes": 682553,
+     "sha256": "31c52bf0ab153973a0eada4c9bd2ecadb719977ba534ba8034e4bacf356f5df1"
     },
-    "V17_37_emissive.jpg": {
-     "bytes": 149888,
-     "sha256": "abce5f0528d341a7a31e1ad1647b40ff931749c08b386c358d58ac5ba3fbbbbf"
+    "V17_37_inside_panels_8365db2c_base.jpg": {
+     "bytes": 92358,
+     "sha256": "dedba7674f070a5c0f24121b9f16fed53386c622e48b4c140e06fd48e62b6d35"
     },
-    "V17_37_normal.jpg": {
-     "bytes": 9555944,
-     "sha256": "a69c1e42607de0e68adfc5b7a312794f8833caef3ddbafe921760e2199e1c45f"
+    "V17_37_inside_panels_8365db2c_emission.jpg": {
+     "bytes": 30285,
+     "sha256": "d09d2d96f9338e0c7298afa0ca40b72e679735bd29c6cf06152e86a48ef89011"
     },
-    "V17_37_orm.jpg": {
-     "bytes": 1660747,
-     "sha256": "576335f0f1ee63d3f7c8d21168c96e169624cb9c0f76059dbfe5e999b93f17d3"
+    "V17_37_inside_panels_8365db2c_normal.png": {
+     "bytes": 57403,
+     "sha256": "45cd8603a7c1b8b98bedaad0878a7dc1c5bb2916f794bc56aad802acd827a0fc"
     },
-    "V17_37_wreck.glb": {
-     "bytes": 3472580,
-     "sha256": "b793670d36e629b00d344f830e3ed674fbbf87a1fd1d0d47fc41617bf1ddc3f1"
+    "V17_37_inside_panels_8365db2c_orm.png": {
+     "bytes": 324046,
+     "sha256": "190230810ff00001a4d2c7f99a6c4f1f9d2b23e9c0650da81a352b4fa95dcf64"
+    },
+    "V17_37_normal.png": {
+     "bytes": 14349500,
+     "sha256": "d542815052a41bdfad30fa0ff6fec58a0b7b773c2a13c29549527b187b5f4f86"
+    },
+    "V17_37_orm.png": {
+     "bytes": 16328955,
+     "sha256": "2c912ffad005cd58fef0bdad7293edc960a2788cac87474d0af3aded055b4a12"
+    },
+    "V17_37_parts_base.jpg": {
+     "bytes": 3400996,
+     "sha256": "5ac32a597339a3d2f0933746eadbabb179194517ad0e1c6393f6329b09ea4115"
+    },
+    "V17_37_parts_normal.png": {
+     "bytes": 8580575,
+     "sha256": "16f009c47b532932228e52b57809fbf82d7f2f93a3427af63b7537d96f3ec25d"
+    },
+    "V17_37_parts_orm.png": {
+     "bytes": 15555922,
+     "sha256": "6e1c2e4399c34a40c6eb70e81017246a56a6ccd4d597fc6a5da33e020165bfb3"
     }
    },
-   "pc_path": "Downloads\\voidsworn_test\\build\\godot\\assets\\ships\\V17_37\\",
-   "preview": "previews/V17_37.jpg",
-   "damage_preview": "previews/V17_37_damage.jpg"
+   "pc_path": "godot/assets/ships/V17_37/"
   },
   "V18_51": {
-   "name": "Hearth-class carrier",
+   "name": "Hearth-class carrier (Sunward Crusade)",
    "faction": "voidsworn",
    "cls": "Carrier",
    "band": "L",
+   "game_ship": "reliquary",
    "length_world": 16.5,
    "hardpoints": {
-    "gun": 3,
+    "gun": 6,
+    "engine": 3,
     "bay": 2,
-    "engine": 4,
-    "breach": 8,
-    "core": 1
+    "breach": 6,
+    "core": 1,
+    "rcs": 2,
+    "board": 2
    },
-   "breaches": 8,
-   "skins": 17,
+   "breaches": 6,
+   "turrets": 4,
    "files": {
     "V18_51.glb": {
-     "bytes": 8286936,
-     "sha256": "cccad8736865e55b56d9ca8e0f8ed0ba396c69604041185a40f6332c6ba8fad0"
+     "bytes": 9826728,
+     "sha256": "3b72fdb79b1a8ba9183ed9a6b07cf98d6a0f669e52e9d5dd48f352b2751df731"
     },
     "V18_51_base.jpg": {
-     "bytes": 3625441,
-     "sha256": "b87f2cc939aaf9fbcf3c429e3d190f017b0e1a11792b783aeda7dcfae0af05d2"
+     "bytes": 1019232,
+     "sha256": "862f1420d144c792e011b45d7b6e96380ac60fa88c01aa7719bd1f3de283706b"
     },
-    "V18_51_damage.glb": {
-     "bytes": 29477340,
-     "sha256": "f5f5daf3fec4bee941380b7b5d1e8726817dbc835d6e3c51d372494f96b970be"
+    "V18_51_glow_emission.jpg": {
+     "bytes": 612512,
+     "sha256": "de4ec07b599d51d8137cec1a02335bb09943e77d5f60dbf2a73d543113436502"
     },
-    "V18_51_emissive.jpg": {
-     "bytes": 156064,
-     "sha256": "f7174f10dab438dce6ded45b359bb24827434484397942aaf2086bb044a12a1b"
+    "V18_51_inside_panels_8365db2c_base.jpg": {
+     "bytes": 92358,
+     "sha256": "dedba7674f070a5c0f24121b9f16fed53386c622e48b4c140e06fd48e62b6d35"
     },
-    "V18_51_normal.jpg": {
-     "bytes": 8615614,
-     "sha256": "defc196101faffd79791657f6bcfa760afa846c4dabae43e1d0b8204e4e34d6b"
+    "V18_51_inside_panels_8365db2c_emission.jpg": {
+     "bytes": 30285,
+     "sha256": "d09d2d96f9338e0c7298afa0ca40b72e679735bd29c6cf06152e86a48ef89011"
     },
-    "V18_51_orm.jpg": {
-     "bytes": 1770262,
-     "sha256": "a478af0c6a331719f58aefe2f39944173fa7f054e642f7afd33880eff288b5b7"
+    "V18_51_inside_panels_8365db2c_normal.png": {
+     "bytes": 57403,
+     "sha256": "45cd8603a7c1b8b98bedaad0878a7dc1c5bb2916f794bc56aad802acd827a0fc"
     },
-    "V18_51_wreck.glb": {
-     "bytes": 4860296,
-     "sha256": "97c33da502bdcd761b133cb0fc5a2f9d3a32b561e3442b27fad57f6cf3f4514b"
+    "V18_51_inside_panels_8365db2c_orm.png": {
+     "bytes": 324046,
+     "sha256": "190230810ff00001a4d2c7f99a6c4f1f9d2b23e9c0650da81a352b4fa95dcf64"
+    },
+    "V18_51_normal.png": {
+     "bytes": 4339996,
+     "sha256": "f3bb9bf0ae39856503e827095a313e0d0b35449c900497e6852d0ed4ecc4e4b7"
+    },
+    "V18_51_orm.png": {
+     "bytes": 5175584,
+     "sha256": "df875ed2d8a93c5d3a910068cedd3a57651aa1b09b636cbd8f9879a36649197e"
+    },
+    "V18_51_parts_base.jpg": {
+     "bytes": 1070788,
+     "sha256": "a8e1824c3bd20ee8a57a28b47060aa2acc5ab4fc3212b0d16b6ced43d5eccbf1"
+    },
+    "V18_51_parts_normal.png": {
+     "bytes": 2891690,
+     "sha256": "828d3621e099f1364bc11e5c1fa19d13e2d938ed7a937bb20d18cf0c915818a9"
+    },
+    "V18_51_parts_orm.png": {
+     "bytes": 5145622,
+     "sha256": "11f9a4859ce15dc7fe222bc3d9a4b73f1a3d5ea96b93ac905e89dead96c88c9e"
     }
    },
-   "pc_path": "Downloads\\voidsworn_test\\build\\godot\\assets\\ships\\V18_51\\",
-   "preview": "previews/V18_51.jpg",
-   "damage_preview": "previews/V18_51_damage.jpg"
+   "pc_path": "godot/assets/ships/V18_51/"
   },
   "V1b_r_23": {
    "name": "Daybreak-class dreadnought, the Sunward flagship (Sunward Crusade)",

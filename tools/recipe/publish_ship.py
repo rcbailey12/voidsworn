@@ -40,6 +40,8 @@
       overtaken by a later publish of the same hull is refused and touches nothing. Then puts the patch row for its code into
       MANIFEST.json, replacing or adding only ships[CODE] and keeping every other key and ship row in order. Writes indent 1
       and LF line ends, so applying the same patch twice leaves the file byte for byte as it was.
+      A drift patch (manifest_drift.py, issue 3056) also carries main_row, the row it compared against: it is refused when
+      MANIFEST.json's row for CODE is neither that row nor the patch row, so it never overwrites a row main changed since.
 """
 import hashlib
 import json
@@ -146,6 +148,10 @@ def apply_patch(patch, manifest):
                              f'landed); nothing was written')
         _row_files(game, code, data, source)
         whole = read_json(target)
+        current = whole.get('ships', {}).get(code)
+        if 'main_row' in patch and current != patch['main_row'] and current != data:
+            raise ValueError(f'the {code} patch is stale: {manifest} no longer holds the row the drift report compared '
+                             f'against (main moved on); nothing was written')
         whole.setdefault('ships', {})[code] = data
         target.write_text(json.dumps(whole, indent=1) + '\n', encoding='utf-8', newline='\n')
     print(f'[publish] applied {code} to {manifest}')

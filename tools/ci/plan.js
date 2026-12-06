@@ -6,7 +6,7 @@ const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { classify } = require('./docs_only');
-const { assess } = require('./pr_checks');
+const { assess, carriesOnPurpose } = require('./pr_checks');
 const { select, checksForShard, a16InputChanged, a16HashedInputChanged } = require('./select_checks');
 
 const PLAN_ROOT = path.resolve(__dirname, '../..');
@@ -36,6 +36,37 @@ function routes(branch = '') {
   const { checks, autoPr } = branchFacts();
   const eligible = accepts(checks, branch);
   return { checks: eligible, auto_pr: eligible && accepts(autoPr, branch) };
+}
+// Issue 3050: a branch push runs the branch's own copy of these workflows. ci_plan_tests checks the list against the files.
+const BRANCH_WORKFLOWS = ['.github/workflows/checks.yml', '.github/workflows/auto_pr.yml'];
+function workflowLag(changed, own) {
+  const mine = new Set(own || []);
+  return BRANCH_WORKFLOWS.filter(file => changed.includes(file) && !mine.has(file));
+}
+const takeMainFirst = files => 'Take main first: main changed ' + files.join(', ') + ' after this branch was cut, and a ' +
+  'push runs the branch\'s own copy, so these checks would use old rules. Merge main into this branch and push again.';
+
+// Issue 3050: #2975 merged 18 unreviewed 2851 commits through its runner base. Hold a PR that carries a job branch whose
+// own PR is still open, unless the PR body says "Carries #N on purpose" (or names the branch).
+const RUNNER_BASE = /^Runner Base: origin\/(\S+)$/;
+const issueOf = branch => /(?:^|\/)issue-(\d+)/.exec(branch)?.[1] || '';
+function carriedBases(log, branch) {
+  const found = new Map();
+  for (const line of log.split('\n')) {
+    const [sha, subject = ''] = line.split('\0');
+    const base = RUNNER_BASE.exec(subject.trim())?.[1];
+    if (!base || base === 'main' || base === branch || (issueOf(base) && issueOf(base) === issueOf(branch))) continue;
+    if (!found.has(base)) found.set(base, sha);
+  }
+  return [...found].map(([base, sha]) => ({ base, sha }));
+}
+function stackedHolds(carried, body, openPrs) {
+  return carried.filter(({ base }) => !carriesOnPurpose(body, base, issueOf(base))).flatMap(({ base, sha }) => {
+    const open = openPrs(base);
+    return open.length ? ['Held: this branch carries ' + base + ' (runner base commit ' + sha.slice(0, 10) + ') while its PR #' +
+      open[0].number + ' is still open. Merge that PR first and rebuild this branch from main, or add the line "Carries ' +
+      (issueOf(base) ? '#' + issueOf(base) : base) + ' on purpose" to this PR\'s body and rerun checks.'] : [];
+  });
 }
 
 const JOBS = {
@@ -167,9 +198,10 @@ async function checkPlan(env, { pulls = pullList, wait = () => delay(5000), plan
   }
   const merged = diff(pin, tree);
   const attempts = event === 'push' ? 12 : 1;
-  let verdict;
+  let verdict, open;
   for (let i = 0; i < attempts; i++) {
-    verdict = assess(pulls(repo, branch), repo, branch, sha, merged);
+    open = pulls(repo, branch);
+    verdict = assess(open, repo, branch, sha, merged);
     if (verdict.prHeadSha) break;
     if (i + 1 < attempts) await wait();
   }
@@ -178,6 +210,14 @@ async function checkPlan(env, { pulls = pullList, wait = () => delay(5000), plan
   // Only the branch's own changes make a stale record blocking. Keep the broader union for job selection.
   let branchPaths;
   try { branchPaths = diff(`${pin}...${sha}`); } catch { branchPaths = null; }
+  const lag = workflowLag(diff(pin, sha), branchPaths);
+  const problems = lag.length ? [takeMainFirst(lag)] : [];
+  if (verdict.prHeadSha) {
+    const carried = carriedBases(git('log', '--format=%H%x00%s', `${pin}..${sha}`), branch);
+    const body = open.find(pr => pr.head?.sha === sha && pr.head?.ref === branch)?.body;
+    problems.push(...stackedHolds(carried, body, base => pulls(repo, base)));
+  }
+  if (problems.length) throw new Error(problems.join(' '));
   const paths = branchPaths && [...new Set([...branchPaths, ...merged])].sort();
   const forceFull = !paths || (event === 'workflow_dispatch' && !base) || Boolean(base && base !== 'main');
   const ahead = forceFull || Boolean(git('rev-list', '-1', `${pin}..${sha}`).trim());
@@ -238,4 +278,4 @@ if (require.main === module) cli(process.argv.slice(2), process.env).catch(error
   process.exitCode = 1;
 });
 
-module.exports = { JOBS, checkPlan, makePlan, routes, verify };
+module.exports = { JOBS, BRANCH_WORKFLOWS, checkPlan, carriedBases, makePlan, routes, stackedHolds, verify, workflowLag };

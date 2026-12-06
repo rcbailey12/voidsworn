@@ -36,8 +36,8 @@ and naming the commit it read; general sweeps go on issue 906 (RULEBOOK 2.7, R29
 - The push makes GitHub open the pull request by itself (.github/workflows/auto_pr.yml, for those branch shapes) and run the
   checks once (.github/workflows/checks.yml: standing checks, no em dashes in changed files, Godot rules parity, Godot game
   checks; a docs-only push skips the Godot jobs, "All checks" is the one mark to read, a conflict with main fails, RULEBOOK
-  12.3, R386). checks.yml also runs on `claude/**` branches, but auto_pr.yml does not open their pull request: the thread
-  opens it by hand. A branch with any other name gets no automatic checks: open its pull request by hand, then start them by hand
+  12.3, R386). A `claude/**` push starts no checks (issue 3050): auto_pr.yml does not open its pull request, and once the
+  thread opens one by hand, claude_pr_checks.yml starts checks.yml for the PR head on open and on every later push. A branch with any other name gets no automatic checks: open its pull request by hand, then start them by hand
   (Actions tab, "checks", "Run workflow"; or `gh workflow run checks.yml --ref <branch>`). The Board reviews and merges;
   nobody merges their own pull request except the Board (R452; RULEBOOK 2.2).
 - Codex runs locally on the PC only, in up to twelve lanes, with C to L code only (RULEBOOK 2.7, R514). Cloud tasks cannot
@@ -103,7 +103,7 @@ Domain words: `GLOSSARY.md`; decisions are RULEBOOK rules and FINDINGS rows, nev
 
 - Plain words, short, lead with the answer, give your pick and why; no em dashes; no human-hour estimates (estimate in agent
   runs and review rounds, from the board's own history).
-- Pictures for anything visual: one per item, its code name on it, no taller than 720 px.
+- Pictures for anything visual: one per item, its code name on it, no taller than 720 px, plus full-size close crops (R556).
 - Anything Ryan runs himself is a double-click `.bat` file (Windows 10, PowerShell 5.1, no Python of his own).
 - In live chats with Ryan, ask 3 to 5 plain multiple-choice scope questions in one batch before anything bigger than a quick fix.
   Unattended Codex jobs work from the current issue brief.
