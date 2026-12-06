@@ -1,0 +1,36 @@
+# Issue 3050: a claude/ branch push that finds no PR skips its checks (tools/ci/plan.js) instead of failing red, because the
+# Board moves the job branch to the same commit and that branch runs the real checks. A skipped job counts as passing for the
+# required "All checks", so when a thread opens a PR from a claude/ branch later, rerun that exact push run once: the
+# rerun finds the PR and runs every planned check. This runs main's copy of the helper and never checks out PR code.
+name: late-claude-pr
+on:
+  pull_request_target:
+    types: [opened, reopened]
+    branches: [main]
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+jobs:
+  rerun-skipped-push-checks:
+    if: ${{ startsWith(github.event.pull_request.head.ref, 'claude/') && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: tools/ci
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Rerun the push checks if they skipped for want of a PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATE_PR_ATTEMPTS: '210'
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: node tools/ci/late_pr_retry.js "$REPO" "$BRANCH" "$SHA" "$PR"

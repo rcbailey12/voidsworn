@@ -1,0 +1,529 @@
+# The push and main callers share one plan in tools/ci/plan.js.
+name: checks
+on:
+  push:
+    branches-ignore: [main]  # Static push envelope; plan.js owns branch policy.
+  workflow_call:      # main_checks.yml tests main after each merge
+  workflow_dispatch:
+    inputs:
+      base:
+        description: 'Leave empty for full checks on a verified PR. Use main to select from the diff against pinned main.'
+        required: false
+        default: ''
+# Read-only token: no step here writes to the repo, issues or pull requests (issue 1488, audit GH-06).
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: checks-${{ github.ref }}-${{ github.event_name }}${{ github.run_attempt > 1 && format('-rerun-{0}', github.sha) || '' }}   # issue 1507: a by-hand run no longer cancels the push run
+  cancel-in-progress: true
+env:
+  CI_PREPARE: '1'
+jobs:
+  changes:
+    name: What changed (picks the checks this push needs)
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      eligible: ${{ steps.plan.outputs.eligible }}
+      main_sha: ${{ steps.plan.outputs.main_sha }}
+      pr_head_sha: ${{ steps.plan.outputs.pr_head_sha }}
+      run_prepare: ${{ steps.plan.outputs.run_prepare }}
+      run_godot_prepare: ${{ steps.plan.outputs.run_godot_prepare }}
+      merged_tree: ${{ steps.plan.outputs.merged_tree }}
+      run_standing: ${{ steps.plan.outputs.run_standing }}
+      run_parity: ${{ steps.plan.outputs.run_parity }}
+      run_rules_safety: ${{ steps.plan.outputs.run_rules_safety }}
+      run_game: ${{ steps.plan.outputs.run_game }}
+      run_a16: ${{ steps.plan.outputs.run_a16 }}
+      require_fresh_a16: ${{ steps.plan.outputs.require_fresh_a16 }}
+      run_campaign_reads: ${{ steps.plan.outputs.run_campaign_reads }}
+      game_mode: ${{ steps.plan.outputs.game_mode }}
+      game_shards: ${{ steps.plan.outputs.game_shards }}
+      game_core_shard: ${{ steps.plan.outputs.game_core_shard }}
+      game_shard_count: ${{ steps.plan.outputs.game_shard_count }}
+      skip_rows: ${{ steps.plan.outputs.skip_rows }}
+    steps:
+      # Pin the code first. A main run uses its event SHA even if main has moved.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref == 'refs/heads/main' && github.sha || 'refs/heads/main' }}
+          path: trusted-main
+          filter: blob:none
+          sparse-checkout: tools/ci
+          persist-credentials: false
+      # Git operates here for the candidate diff. No candidate script or local action runs in this job.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+          filter: blob:none
+          sparse-checkout: tools/ci
+      - name: Plan checks
+        id: plan
+        working-directory: candidate
+        env:
+          BASE: ${{ inputs.base }}
+          GH_TOKEN: ${{ github.token }}
+          GODOT_CHANGED_AREA_CHECKS: ${{ vars.GODOT_CHANGED_AREA_CHECKS }}
+        run: node ../trusted-main/tools/ci/plan.js
+      - name: Pass the objects produced by the planned merge
+        if: ${{ steps.plan.outputs.run_prepare == 'true' && github.ref != 'refs/heads/main' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-merge-objects
+          path: ${{ runner.temp }}/ci-merge.pack
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 7
+  prepare:
+    name: Prepare the merged tree and Godot
+    needs: changes
+    if: needs.changes.outputs.run_prepare == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PINNED_MAIN: ${{ needs.changes.outputs.main_sha }}
+      MERGED_TREE: ${{ needs.changes.outputs.merged_tree }}
+    steps:
+      # The runner context is not available in job-level env, so set the throwaway Godot profile here.
+      - run: echo "XDG_DATA_HOME=$RUNNER_TEMP/ci-godot-user" >> "$GITHUB_ENV"
+      # Reuse the standing job's sparse inputs. The archived index still sees omitted paths.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/shots/
+            !/docs/ship_pipeline/build_sheets/*/*
+            /docs/ship_pipeline/build_sheets/*/checks.json
+            !/contrib/muse/design/
+            !/hulls_hi/
+            !/rocks_hi/
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.changes.outputs.main_sha }}
+          path: trusted-main
+          filter: blob:none
+          sparse-checkout: tools/ci
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: github.ref != 'refs/heads/main'
+        with:
+          name: ci-merge-objects
+          path: ${{ runner.temp }}
+      - name: Materialize the exact tree of the plan
+        run: sh trusted-main/tools/ci/prepare_tree.sh
+      - name: Pack the sparse Git checkout
+        run: |
+          if git config --local --get-regexp '^http\..*\.extraheader$' >/dev/null; then
+            echo '::error::The prepared repository still has a checkout credential.'
+            exit 1
+          fi
+          tar -cf "$RUNNER_TEMP/ci-source.tar" .git
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-prepared-source
+          path: ${{ runner.temp }}/ci-source.tar
+          if-no-files-found: error
+          compression-level: 1
+          overwrite: true
+          retention-days: 7
+      - name: Get Godot once
+        if: needs.changes.outputs.run_godot_prepare == 'true'
+        uses: ./.github/actions/setup-godot
+      - name: Hash the import inputs of the merged tree
+        if: needs.changes.outputs.run_godot_prepare == 'true'
+        id: asset-key
+        run: |
+          key=$(sh tools/ci/prepare_godot.sh key)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Restore only an exact import cache
+        if: needs.changes.outputs.run_godot_prepare == 'true'
+        id: assets
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ci-import.tar
+          key: ${{ steps.asset-key.outputs.key }}
+      - name: Import the game's assets once
+        if: needs.changes.outputs.run_godot_prepare == 'true'
+        env:
+          CACHE_HIT: ${{ steps.assets.outputs.cache-hit }}
+        run: sh tools/ci/prepare_godot.sh import "$CACHE_HIT"
+      - name: Load every Godot script and scene once
+        if: needs.changes.outputs.run_godot_prepare == 'true'
+        run: sh tools/ci/prepare_godot.sh load
+      - name: Pack the validated import and engine
+        if: needs.changes.outputs.run_godot_prepare == 'true'
+        run: sh tools/ci/prepare_godot.sh pack
+      - name: Save a validated import cache on main or on the branch
+        if: needs.changes.outputs.run_godot_prepare == 'true' && steps.assets.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ci-import.tar
+          key: ${{ steps.asset-key.outputs.key }}
+      - uses: actions/upload-artifact@v4
+        if: needs.changes.outputs.run_godot_prepare == 'true'
+        with:
+          name: ci-prepared-godot
+          path: |
+            ${{ runner.temp }}/ci-import.tar
+            ${{ runner.temp }}/ci-godot-tree
+            ${{ runner.temp }}/ci-godot-bin/godot
+          if-no-files-found: error
+          compression-level: 1
+          overwrite: true
+          retention-days: 7
+  standing-checks:
+    name: Standing checks (rules, text, saves)
+    needs: [changes, prepare]
+    if: needs.changes.outputs.run_standing == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-prepared-source
+          path: ${{ runner.temp }}
+      - name: Use the merged tree
+        env:
+          MERGED_TREE: ${{ needs.changes.outputs.merged_tree }}
+        run: |
+          tar -xf "$RUNNER_TEMP/ci-source.tar"
+          git checkout-index --all --index
+          test "$(git rev-parse 'HEAD^{tree}')" = "$MERGED_TREE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # issue 2788: Python is set up before the fleet check so the standing table still runs after a fleet failure.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: tools/ci/requirements.txt
+      - name: Picture provenance and detail check self-test dependencies
+        run: python -m pip install -r tools/ci/requirements.txt
+      - name: Fleet page current after merging main
+        run: node contrib/opus/tools/fleet_list.js --check-page
+      - name: No em dashes in changed text files (house rule)
+        env:
+          PIN: ${{ needs.changes.outputs.main_sha }}
+        run: node contrib/opus/tools/check_em_dashes.js "$PIN...HEAD"
+      # Issue 2383: rows the changes job found not needed print "SKIP: ... not needed" with the reason; only the rows
+      # tools/ci/select_checks.js names can be skipped this way. Main only waives frozen browser rows.
+      - name: Run all standing checks
+        if: ${{ !cancelled() }}   # issue 2788: an earlier fleet-page or em-dash failure must not hide the standing table
+        env:
+          CI_PLAN_MAIN: ${{ needs.changes.outputs.main_sha }}
+          SKIP_ROWS: ${{ needs.changes.outputs.skip_rows }}
+        run: node contrib/opus/tools/run_all_checks.js --jobs 4 --skip-rows "$SKIP_ROWS"   # issue 1489: four rows at once, same table
+  godot-parity:
+    name: Godot rules (saved results)
+    needs: [changes, prepare]
+    if: needs.changes.outputs.run_parity == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ci-prepared-*
+          merge-multiple: true
+          path: ${{ runner.temp }}
+      - name: Use the merged tree, Godot and its import
+        id: prepared
+        env:
+          MERGED_TREE: ${{ needs.changes.outputs.merged_tree }}
+        run: |
+          tar -xf "$RUNNER_TEMP/ci-source.tar"
+          git checkout-index --all --index
+          test "$(git rev-parse 'HEAD^{tree}')" = "$MERGED_TREE"
+          test "$(cat "$RUNNER_TEMP/ci-godot-tree")" = "$MERGED_TREE"
+          tar -xf "$RUNNER_TEMP/ci-import.tar"
+          test -d godot/.godot/imported
+          chmod +x "$RUNNER_TEMP/ci-godot-bin/godot"
+          echo "GODOT=$RUNNER_TEMP/ci-godot-bin/godot" >> "$GITHUB_ENV"
+          echo "Using the import prepared for $MERGED_TREE." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # If battle parity fails, keep its evidence but skip the expensive campaign comparison.
+      # Each script prints PASS or FAIL and exits 1 on any FAIL, which fails this job and the PR (issue #264).
+      # Issue 1654 (R405, Ryan Nov 22 2026): the browser rules twin is retired. Godot is the only rules source; every battle,
+      # seeded campaign run and Nemesis scenario is compared byte for byte with the reviewed saved Godot results in the repo.
+      - name: Rules, every battle against the saved Godot results
+        id: parity
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
+        run: sh godot/rules/test/run_parity.sh
+      - name: Saved results this branch changes compared with main
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
+        env:
+          PIN: ${{ needs.changes.outputs.main_sha }}
+        run: node godot/rules/test/saved/diff_vs_main.js "$PIN" "$RUNNER_TEMP/saved_changes_vs_main.txt"
+      - name: Keep changed-battles evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: saved-godot-results
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/voidsworn-parity-*/changed-battles.txt
+            ${{ runner.temp }}/voidsworn-parity-*/saved_summary.json
+            ${{ runner.temp }}/voidsworn-parity-*/summary.json
+            ${{ runner.temp }}/saved_changes_vs_main.txt
+      - name: Campaign, 30 seeded runs and the Nemesis scenarios against the saved Godot results
+        if: ${{ !cancelled() && steps.parity.outcome == 'success' }}
+        run: sh godot/campaign/test/run_campaign_checks.sh 1 30
+      - name: Tree hand-off (campaign picks reach the battle)
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
+        run: sh tools/ci/campaign_checks.sh tree
+  # Issue 979: Godot-only rules safety net: every battle with scoring caches on and off, byte for byte, plus the ruled
+  # numbers test. Its own job, so it adds no time to the saved-results job (kept as is after the twin's retirement, R405).
+  rules-safety:
+    name: Rules safety net (Godot only)
+    needs: [changes, prepare]
+    if: needs.changes.outputs.run_rules_safety == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ci-prepared-*
+          merge-multiple: true
+          path: ${{ runner.temp }}
+      - name: Use the merged tree, Godot and its import
+        id: prepared
+        env:
+          MERGED_TREE: ${{ needs.changes.outputs.merged_tree }}
+        run: |
+          tar -xf "$RUNNER_TEMP/ci-source.tar"
+          git checkout-index --all --index
+          test "$(git rev-parse 'HEAD^{tree}')" = "$MERGED_TREE"
+          test "$(cat "$RUNNER_TEMP/ci-godot-tree")" = "$MERGED_TREE"
+          tar -xf "$RUNNER_TEMP/ci-import.tar"
+          test -d godot/.godot/imported
+          chmod +x "$RUNNER_TEMP/ci-godot-bin/godot"
+          echo "GODOT=$RUNNER_TEMP/ci-godot-bin/godot" >> "$GITHUB_ENV"
+          echo "Using the import prepared for $MERGED_TREE." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run Godot-only rules safety net
+        run: sh godot/rules/test/safety/run_cache_check.sh
+  # Issue 359: GitHub opens the game the player sees (the battle scene, HUD, effects, world, story), not only the rules.
+  # Its own job, so it runs beside the parity job and has its own 25 minute limit per shard. Ship files (godot/gen) are never on
+  # GitHub: ships are placeholder blocks.
+  # The load step in prepare is the gate: when a script or scene does not load, the job fails there in seconds and names the file,
+  # and the steps after it do not run (they would only repeat the same error, some by waiting out their time limits).
+  # After prepare passes, the list and bot battle keep separate budgets and can report failures independently.
+  # Full mode balances the entire headless list across five shards. Area mode runs the names selected for each area.
+  # The first selected shard plays the bot battle. All checks treats the matrix as one dependency.
+  godot-game:
+    name: Godot game checks (${{ matrix.shard }} of ${{ needs.changes.outputs.game_shard_count }})
+    needs: [changes, prepare]
+    if: needs.changes.outputs.run_game == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.game_shards) }}
+    env:
+      XDG_DATA_HOME: ${{ github.workspace }}/.godot_user   # user:// for every Godot run here; never a real profile
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ci-prepared-*
+          merge-multiple: true
+          path: ${{ runner.temp }}
+      - name: Use the merged tree, Godot and its import
+        id: prepared
+        env:
+          MERGED_TREE: ${{ needs.changes.outputs.merged_tree }}
+        run: |
+          tar -xf "$RUNNER_TEMP/ci-source.tar"
+          git checkout-index --all --index
+          test "$(git rev-parse 'HEAD^{tree}')" = "$MERGED_TREE"
+          test "$(cat "$RUNNER_TEMP/ci-godot-tree")" = "$MERGED_TREE"
+          tar -xf "$RUNNER_TEMP/ci-import.tar"
+          test -d godot/.godot/imported
+          chmod +x "$RUNNER_TEMP/ci-godot-bin/godot"
+          echo "GODOT=$RUNNER_TEMP/ci-godot-bin/godot" >> "$GITHUB_ENV"
+          echo "Using the import prepared for $MERGED_TREE." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Use pinned selection code with the merged candidate's test list as data.
+      - uses: actions/checkout@v4
+        id: trusted
+        with:
+          ref: ${{ needs.changes.outputs.main_sha }}
+          path: trusted-main
+          filter: blob:none
+          sparse-checkout: tools/ci
+          persist-credentials: false
+      # The plan chooses timing shards or named area checks. The runner proves list coverage.
+      - name: Headless Godot checks from the list (shard ${{ matrix.shard }})
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' && steps.trusted.outcome == 'success' }}
+        env:
+          GAME_SHARD: ${{ matrix.shard }}
+          GAME_MODE: ${{ needs.changes.outputs.game_mode }}
+          GAME_SHARD_COUNT: ${{ needs.changes.outputs.game_shard_count }}
+          GODOT_CI_TREE: ${{ needs.changes.outputs.merged_tree }}
+          GODOT_CHECKS_BUDGET: 600
+        run: |
+          node trusted-main/tools/ci/plan.js --game 2>&1 | tee "$RUNNER_TEMP/run_checks.log"; code=${PIPESTATUS[0]}
+          { echo "### Godot checks from the list (shard $GAME_SHARD)"; echo '```'; grep -E '^  [a-z0-9_]+: |^  list: |^Ran |^PASS|^FAIL' "$RUNNER_TEMP/run_checks.log" || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+      # (c) one battle reached from a real campaign start, played to its end by the game's AI on both sides in the real
+      # battle scene. Fail on script errors and unknown events. Rotate 359, 360, 361 by changing this pin in a commit,
+      # so rerunning the same revision uses the same seed. No retry. The driver stops at the first error or at 300 s.
+      - name: Bot battle from a real campaign start (pinned seed)
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' && matrix.shard == fromJSON(needs.changes.outputs.game_core_shard) }}
+        run: |
+          seed=361
+          echo "Pinned bot battle seed: $seed" | tee -a "$GITHUB_STEP_SUMMARY"
+          timeout -k 10 360 "$GODOT" --headless --path godot --script res://tools/ci/bot_battle.gd -- --seed "$seed" 2>&1 | tee "$RUNNER_TEMP/bot_battle.log"; code=${PIPESTATUS[0]}
+          { echo '### Bot battle'; echo '```'; grep '^bot battle:' "$RUNNER_TEMP/bot_battle.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if grep -qE 'SCRIPT ERROR|unknown event' "$RUNNER_TEMP/bot_battle.log"; then echo "SCRIPT ERROR or unknown event lines above"; exit 1; fi
+          exit $code
+      - name: Campaign read checks (when rules jobs skip)
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' && needs.changes.outputs.run_campaign_reads == 'true' && matrix.shard == fromJSON(needs.changes.outputs.game_core_shard) }}
+        run: sh tools/ci/campaign_checks.sh reads
+  # A16 death seam (issue 600). Check the committed fixture when its record is fresh.
+  # A stale record bakes A16 fresh and compares the model bytes with the committed fixture (issue 3050). On main or on a
+  # branch that changes a hashed input (issue 2988) a changed model fails; a byte-identical model passes with a note, since
+  # only the record's digest line is stale. Other branches keep the temporary bake and seam check. A broken record fails.
+  # godot/tools/ci/godot_checks.txt marks death_seam_check.gd "step:" so the list step does not run it a second time.
+  a16-fixture:
+    name: A16 death seam (fixture or fresh bake)
+    needs: [changes, prepare]
+    if: needs.changes.outputs.run_a16 == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      XDG_DATA_HOME: ${{ github.workspace }}/.godot_user
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ci-prepared-*
+          merge-multiple: true
+          path: ${{ runner.temp }}
+      - name: Use the merged tree, Godot and its import
+        id: prepared
+        env:
+          MERGED_TREE: ${{ needs.changes.outputs.merged_tree }}
+        run: |
+          tar -xf "$RUNNER_TEMP/ci-source.tar"
+          git checkout-index --all --index
+          test "$(git rev-parse 'HEAD^{tree}')" = "$MERGED_TREE"
+          test "$(cat "$RUNNER_TEMP/ci-godot-tree")" = "$MERGED_TREE"
+          tar -xf "$RUNNER_TEMP/ci-import.tar"
+          test -d godot/.godot/imported
+          chmod +x "$RUNNER_TEMP/ci-godot-bin/godot"
+          echo "GODOT=$RUNNER_TEMP/ci-godot-bin/godot" >> "$GITHUB_ENV"
+          echo "Using the import prepared for $MERGED_TREE." >> "$GITHUB_STEP_SUMMARY"
+      - name: Is the A16 fixture record fresh? (sheet_fixture_hash.py --check)
+        id: record
+        env:
+          REQUIRE_FRESH_A16: ${{ needs.changes.outputs.require_fresh_a16 }}
+        timeout-minutes: 2
+        run: |
+          set +e
+          python3 tools/recipe/sheet_fixture_hash.py --check --quiet-stale; code=$?
+          case $code in
+            0) echo "state=fresh" >> "$GITHUB_OUTPUT" ;;
+            3) echo "state=stale" >> "$GITHUB_OUTPUT"
+               # issue 2790 kept a temporary bake from passing a stale record on main; issue 3050 lets an identical model pass
+               if [ "$GITHUB_REF" = refs/heads/main ] || [ "$REQUIRE_FRESH_A16" = true ]; then
+                 echo "same_model_required=true" >> "$GITHUB_OUTPUT"
+                 echo "fixture record stale: this run bakes A16 fresh and fails unless the model is byte-identical to the committed fixture" | tee -a "$GITHUB_STEP_SUMMARY"
+               else
+                 echo "fixture record stale: refresh before merge (this run bakes A16 fresh and checks the seam on that bake)" | tee -a "$GITHUB_STEP_SUMMARY"
+               fi ;;
+            *) echo "The fixture record is missing or unreadable (exit $code): repair it, a rebake alone will not." | tee -a "$GITHUB_STEP_SUMMARY"; exit 1 ;;
+          esac
+      - name: Get Blender 4.5.14 from main's cache (stale record only)
+        if: steps.record.outputs.state == 'stale'
+        uses: ./.github/actions/setup-blender
+      - name: Bake A16 fresh into the runner's temp folder (stale record only)
+        if: steps.record.outputs.state == 'stale'
+        timeout-minutes: 8
+        run: |
+          set +e   # the step shell is bash -e: keep going after a failed bake so its log tail is printed
+          python3 tools/recipe/sheet_fixture_hash.py --bake "$BLENDER" --out "$RUNNER_TEMP/a16" > "$RUNNER_TEMP/a16_bake.log" 2>&1
+          code=$?
+          tail -40 "$RUNNER_TEMP/a16_bake.log"
+          exit $code
+      # Issue 3050: most stale records were a kit.py text edit with a byte-identical model (#2972, #3046).
+      - name: Compare the fresh bake with the committed model (stale record only)
+        if: steps.record.outputs.state == 'stale'
+        timeout-minutes: 2
+        env:
+          SAME_MODEL_REQUIRED: ${{ steps.record.outputs.same_model_required }}
+        run: |
+          set +e
+          python3 tools/recipe/sheet_fixture_hash.py --compare "$RUNNER_TEMP/a16" | tee "$RUNNER_TEMP/a16_compare.log"; code=${PIPESTATUS[0]}
+          cat "$RUNNER_TEMP/a16_compare.log" >> "$GITHUB_STEP_SUMMARY"
+          case $code in
+            0) echo "::notice::A16 model unchanged: only the fixture record's digest line is stale. Not blocking; refresh it with sheet_fixture_hash.py --bake (a cloud thread can) when convenient." ;;
+            4) if [ "$SAME_MODEL_REQUIRED" = true ]; then
+                 echo "::error::The A16 model changed and its fixture record is stale. Refresh the fixture pair with sheet_fixture_hash.py --bake (a cloud thread can) and commit both files."
+                 exit 1
+               fi ;;
+            *) exit 1 ;;
+          esac
+      - name: Death seam check (fx/test/death_seam_check.gd)
+        timeout-minutes: 5
+        run: |
+          args=(-- --a16-fixture)
+          if [ "${{ steps.record.outputs.state }}" = "stale" ]; then
+            args+=("$RUNNER_TEMP/a16/C19_51_unbaked.glb.gz")
+            src="fresh bake (record stale)"
+          else
+            src="committed fixture"
+          fi
+          timeout -k 10 300 "$GODOT" --headless --path godot --script res://fx/test/death_seam_check.gd "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/death_seam.log"; code=${PIPESTATUS[0]}
+          { echo "### A16 death seam on the $src"; echo '```'; grep -E '^DEATH_SEAM (ship|fixture|stale|machines|inside|failures)' "$RUNNER_TEMP/death_seam.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if grep -q 'SCRIPT ERROR' "$RUNNER_TEMP/death_seam.log"; then echo "SCRIPT ERROR lines above"; exit 1; fi
+          exit $code
+  # One mark for eligible runs. An absent or failed plan never excuses a job.
+  all-checks:
+    name: All checks
+    if: ${{ !cancelled() && !github.event.deleted && (needs.changes.result != 'success' || needs.changes.outputs.eligible != 'false') }}
+    needs: [changes, prepare, standing-checks, godot-parity, rules-safety, godot-game, a16-fixture]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      # Do not let an empty ref default to the candidate checkout.
+      - name: Require a check plan
+        if: ${{ needs.changes.result != 'success' || needs.changes.outputs.main_sha == '' }}
+        run: |
+          echo '::error::The changes job did not produce a pinned check plan, so no check can be waived.'
+          exit 1
+      # Issue 2755: this exact step name is the retry signal. A planner failure must not look like a late PR.
+      - name: Require exact PR head
+        if: ${{ github.ref != 'refs/heads/main' && needs.changes.result == 'success' }}
+        env:
+          PR_HEAD_SHA: ${{ needs.changes.outputs.pr_head_sha }}
+        run: |
+          if [ "$PR_HEAD_SHA" != "$GITHUB_SHA" ]; then
+            echo "::error::No open PR was verified for this exact commit ($GITHUB_SHA). auto_pr.yml can retry an exact push run once."
+            exit 1
+          fi
+          echo "Verified PR head $GITHUB_SHA"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.changes.outputs.main_sha }}
+          path: trusted-main
+          filter: blob:none
+          sparse-checkout: tools/ci
+          persist-credentials: false
+      - name: Verify job results against the plan
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: node trusted-main/tools/ci/plan.js --verify

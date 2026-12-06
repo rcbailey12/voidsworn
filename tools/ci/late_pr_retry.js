@@ -1,10 +1,14 @@
 'use strict';
 
-// Run from main in auto_pr.yml, only after it has opened a PR. Retry an
-// existing push run on the same SHA, not a fresh workflow on a moving ref.
+// Run from main in auto_pr.yml, only after it has opened a PR, and in late_claude_pr.yml when a thread opens a claude/
+// PR by hand (issue 3050). Retry an existing push run on the same SHA, not a fresh workflow on a moving ref.
 const { execFileSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const missingHeadStep = 'Require exact PR head';
+const gateJob = 'All checks';
+// Issue 3050: tools/ci/plan.js skips a claude/ push that found no PR, so its All checks job is skipped, not failed.
+// A skipped required check counts as passing, so the PR opened later must get this run's real checks.
+const { skipsWithoutPr } = require('./plan');
 
 async function recover({ repo, branch, sha, prNumber }, api, wait, attempts = 72) {
   const root = 'repos/' + repo;
@@ -28,7 +32,9 @@ async function recover({ repo, branch, sha, prNumber }, api, wait, attempts = 72
     const step = jobs.flatMap(job => job.steps || []).find(step => step.name === missingHeadStep);
     if (step?.conclusion === 'success' || step?.conclusion === 'skipped') return 'No late PR retry needed';
     if (run.status !== 'completed') continue;
-    if (run.conclusion !== 'failure' || step?.conclusion !== 'failure') return 'No missing PR failure to retry';
+    const skipped = skipsWithoutPr(branch) && run.conclusion === 'success' &&
+      jobs.find(job => job.name === gateJob)?.conclusion === 'skipped';
+    if (!skipped && (run.conclusion !== 'failure' || step?.conclusion !== 'failure')) return 'No missing PR failure to retry';
 
     const pr = api(root + '/pulls/' + prNumber);
     if (pr.state !== 'open' || pr.base?.ref !== 'main' || pr.base?.repo?.full_name !== repo ||
@@ -48,12 +54,10 @@ async function recover({ repo, branch, sha, prNumber }, api, wait, attempts = 72
 
 async function selfTest() {
   const assert = require('node:assert/strict');
-  const input = { repo: 'owner/game', branch: 'codex/issue-42', sha: 'a'.repeat(40), prNumber: '42' };
-  const { repo, branch, sha } = input;
-  const run = { id: 123, event: 'push', head_branch: branch, head_sha: sha, head_repository: { full_name: repo },
-    run_attempt: 1, status: 'completed', conclusion: 'failure' };
+  const base = { repo: 'owner/game', branch: 'codex/issue-42', sha: 'a'.repeat(40), prNumber: '42' };
+  const { repo, sha } = base;
   const pr = { state: 'open', base: { ref: 'main', repo: { full_name: repo } },
-    head: { ref: branch, repo: { full_name: repo }, sha } };
+    head: { ref: base.branch, repo: { full_name: repo }, sha } };
   const root = 'repos/' + repo;
   const endpoint = root + '/actions/runs/123';
   const cases = [
@@ -68,8 +72,22 @@ async function selfTest() {
     ['PR head moved', { pr: { head: { ...pr.head, sha: 'b'.repeat(40) } } }, 0, /no longer at this head/],
     ['ref moved before PR refreshed', { head: 'b'.repeat(40) }, 0, /newer push/],
     ['unrelated push or manual dispatch', { wrongRuns: true }, 0, /Timed out/, 2],
+    ['claude/ push skipped without a PR', { branch: 'claude/project-thread-x', run: { conclusion: 'success' }, gate: null,
+      gateJob: 'skipped' }, 1, /^Queued retry/],
+    ['claude/ push skipped, still running', { branch: 'claude/project-thread-x', run: { conclusion: 'success' }, gate: null,
+      gateJob: 'skipped', pending: true }, 1, /^Queued retry/, 2],
+    ['claude/ push that saw the PR', { branch: 'claude/project-thread-x', gate: 'success' }, 0, /No late PR/],
+    ['claude/ green run with a passing gate job', { branch: 'claude/project-thread-x', run: { conclusion: 'success' }, gate: null,
+      gateJob: 'success' }, 0, /No missing PR/],
+    ['job branch with a skipped gate is never retried', { run: { conclusion: 'success' }, gate: null, gateJob: 'skipped' }, 0,
+      /No missing PR/],
   ];
   for (const [name, opts, posts, result, waits = 0] of cases) {
+    const input = { ...base, branch: opts.branch || base.branch };
+    const { branch } = input;
+    const run = { id: 123, event: 'push', head_branch: branch, head_sha: sha, head_repository: { full_name: repo },
+      run_attempt: 1, status: 'completed', conclusion: 'failure' };
+    const branchPr = { ...pr, head: { ...pr.head, ref: branch } };
     let waited = 0;
     const writes = [];
     const api = (path, method) => {
@@ -83,9 +101,10 @@ async function selfTest() {
       }
       if (path === endpoint + '/attempts/1/jobs?per_page=100') {
         const gate = opts.gate === undefined ? 'failure' : opts.gate;
-        return { jobs: [{ steps: gate ? [{ name: missingHeadStep, conclusion: gate }] : [] }] };
+        return { jobs: [{ name: 'What changed (picks the checks this push needs)', conclusion: 'success', steps: [] },
+          { name: gateJob, conclusion: opts.gateJob || gate, steps: gate ? [{ name: missingHeadStep, conclusion: gate }] : [] }] };
       }
-      if (path === root + '/pulls/42') return { ...pr, ...opts.pr };
+      if (path === root + '/pulls/42') return { ...branchPr, ...opts.pr };
       if (path === root + '/git/ref/heads/' + branch) return { object: { sha: opts.head || sha } };
       if (path === endpoint) return { ...run, ...opts.latest };
       assert.fail('Unexpected endpoint ' + path);

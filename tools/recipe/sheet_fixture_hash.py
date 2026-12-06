@@ -4,9 +4,12 @@
    python tools/recipe/sheet_fixture_hash.py --files
    python tools/recipe/sheet_fixture_hash.py --bake BLENDER_EXE
    python tools/recipe/sheet_fixture_hash.py --bake BLENDER_EXE --out DIR
+   python tools/recipe/sheet_fixture_hash.py --compare DIR
 
 --files lists the hashed paths, one per line, for CI's changed-file gate. --out DIR bakes a fresh pair into DIR and
-leaves the committed fixture alone. --check --quiet-stale exits 3, not 1, when the record is only stale, so CI can
+leaves the committed fixture alone, then says whether its model matches the committed one. --compare DIR exits 0 when
+the model baked into DIR is byte-identical to the committed fixture (uncompressed GLB), 4 when it differs (issue 3050:
+a stale record whose model did not change is only a stale digest line). --check --quiet-stale exits 3, not 1, when the record is only stale, so CI can
 fail main on stale without treating it like a missing or unreadable record.
 
 The first record line, file list and Godot hull extract also feed death_seam_check.gd.
@@ -75,6 +78,27 @@ def record(text, game, input_digest, fixture_bytes):
                       f'# fixture sha256 {fixture_digest}', ''))
 
 
+def same_model(fresh_dir):
+    """Compare the GLB baked into fresh_dir with the committed fixture, byte for byte after gzip (issue 3050)."""
+    committed = gzip.decompress(FIXTURE.read_bytes())
+    fresh = gzip.decompress((Path(fresh_dir) / FIXTURE.name).read_bytes())
+    same = committed == fresh
+    detail = (f'sha256 {hashlib.sha256(fresh).hexdigest()}, {len(fresh)} bytes' if same else
+              f'committed sha256 {hashlib.sha256(committed).hexdigest()} ({len(committed)} bytes), '
+              f'fresh sha256 {hashlib.sha256(fresh).hexdigest()} ({len(fresh)} bytes)')
+    return same, detail
+
+
+def compare(fresh_dir):
+    same, detail = same_model(fresh_dir)
+    if same:
+        print(f'MODEL SAME: the fresh A16 bake is byte-identical to the committed fixture ({detail}). '
+              'Only the record digest is stale.')
+        return 0
+    print(f'MODEL CHANGED: the fresh A16 bake differs from the committed fixture ({detail}).')
+    return 4
+
+
 class Stale(ValueError):
     """The record no longer matches the A16 inputs or the compressed GLB: a rebake fixes it."""
 
@@ -127,6 +151,8 @@ def bake(blender, dest=None):
     os.replace(metadata.name, out)
     check(out, fixture)
     print(f'BAKED {fixture}')
+    if dest is not None and FIXTURE.exists():
+        compare(dest)
 
 
 def main():
@@ -135,6 +161,7 @@ def main():
     mode.add_argument('--check', action='store_true')
     mode.add_argument('--files', action='store_true', help='list the hashed input paths for CI')
     mode.add_argument('--bake', metavar='BLENDER_EXE')
+    mode.add_argument('--compare', metavar='DIR', help='compare the model baked into DIR with the committed fixture')
     parser.add_argument('--out', metavar='DIR', help='with --bake: write the fresh pair here, not over the committed one')
     parser.add_argument('--quiet-stale', action='store_true', help='with --check: exit 3 when the record is only stale')
     args = parser.parse_args()
@@ -144,6 +171,8 @@ def main():
         print(*FILES, sep='\n')
         return 0
     try:
+        if args.compare:
+            return compare(args.compare)
         if args.check:
             check()
         else:
@@ -151,7 +180,7 @@ def main():
     except Stale as exc:
         print('STALE' if args.quiet_stale else 'FAIL', exc)
         return 3 if args.quiet_stale else 1
-    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError, EOFError, gzip.BadGzipFile, subprocess.CalledProcessError) as exc:
         print('FAIL', exc)
         return 1
     return 0

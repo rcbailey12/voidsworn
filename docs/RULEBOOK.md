@@ -144,7 +144,9 @@ the Godot rules and their saved results, every UI path, which tests really ran),
 job has finished. Why: a merged change left existing profiles with Heat closed (R129); PR 542 merged before its parity jobs
 ended (LOOP, Nov 12). Set: Board (R129); Ryan's project instructions. Ids: R129a, loop-03.
 
-Pictures carry their revision and stage. Every picture shown to Ryan is labelled with the revision that produced it and its
+Pictures carry their revision and stage. Every capture script saves its pictures only through the shared stamp,
+`res://tools/picture_provenance.gd` (`save_png` or `save_jpg`, naming the stage); a bare `Image.save_png` or `save_jpg` fails
+`picture_provenance_tests` (six times Dec 4 to 6 2026, every one a real catch, issue 3050). Every picture shown to Ryan is labelled with the revision that produced it and its
 stage (sheet built, paint proof, installed in game, cloud direction check for a cloud, software or placeholder render (issue 1567), Ryan accepted); a stale picture is never shown as current, and if the
 picture is stale the review stops there rather than judging it. A visual pull request merges only after its picture has been
 compared with the concept and the ruling it answers, in a view that actually shows the feature being judged, and the Board
@@ -801,7 +803,16 @@ main runs every check. Main always runs A16 and prepares its Godot import, even 
 Why: docs-only pushes ran 45 runner-minutes of Godot work for nothing (audit GH-03, issues 1487 and 2787).
 Real-hull coverage is reported as skipped when the hulls are absent. `tools/ci/plan.js` routes branches for both
 workflows, pins main once and produces all job and skip decisions. A conflict with pinned main fails the run. Without
-proof of an exact open PR head outside main, the Godot jobs are skipped and `All checks` fails (R466).
+proof of an exact open PR head outside main, the Godot jobs are skipped and `All checks` fails (R466). Issue 3050 (Duet's
+Dec 6 queue audit): a `claude/` push that finds no PR after the minute's wait is skipped, not failed, because the Board moves
+the job branch to that commit and the job branch runs the real checks; opening a PR from the `claude/` branch later reruns
+that push run once (`late_claude_pr.yml`). A branch whose own copy of `checks.yml` or `auto_pr.yml` differs from pinned main,
+where the branch did not change that file itself, fails "Take main first": a push runs the branch's own workflow copy, and #2975,
+cut before the #2993 A16 guard, merged without it. A PR that carries a runner base (`Runner Base: origin/<branch>`) whose own PR
+is still open is held until that PR merges or closes, or until the Board adds "Carries #N on purpose" to the PR body and reruns
+checks (#2975 merged 18 of 2851's commits under review). A stale A16 fixture record bakes A16 on GitHub and compares the model
+bytes with the committed fixture: an identical model passes with a note (only the record's digest line is stale, #2972 and
+#3046), a changed one fails on main and on a branch that changed a hashed input, as before (issues 2790 and 2988).
 The #2818 workflow prepares the planner's exact merged tree once and passes it to every check job. When Godot
 is needed, prepare restores the engine, imports the project and verifies that scripts and scenes load once.
 The game shards, A16 fixture and both rules jobs use that same result. Main and branches can save a validated

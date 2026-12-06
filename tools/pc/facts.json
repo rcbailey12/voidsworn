@@ -33,6 +33,7 @@
       "!codex/issue-*-partial", "!work/issue-*-partial", "!opus/issue-*-partial", "!neon/issue-*-partial",
       "!muse/wip-*", "!muse/*-partial"],
     "checks": ["codex/**", "muse/**", "work/**", "opus/**", "neon/**", "claude/**",
-      "!codex/**-partial", "!work/**-partial", "!opus/**-partial", "!neon/**-partial", "!muse/wip-**"]
+      "!codex/**-partial", "!work/**-partial", "!opus/**-partial", "!neon/**-partial", "!muse/wip-**"],
+    "skipWithoutPr": ["claude/**"]
   }
 }
