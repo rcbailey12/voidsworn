@@ -255,10 +255,12 @@ func _fire_pixels(mat: ShaderMaterial) -> void:
 		var thin := 0
 		var soot := 0
 		var power := 0.0
+		var tongue_max := 0.0
 		var swell := lerpf(0.54, 1.0, smoothstep(0.0, peak, age_s)) * (1.0 - smoothstep(hold, life, age_s))
-		var heart_r := lerpf(0.16, 0.07, smoothstep(0.15, 0.42, age_s))
+		var heart_r := lerpf(0.10, 0.05, smoothstep(0.15, 0.40, age_s))
 		var burn := 1.0 - smoothstep(0.38, hold, age_s)
-		var soot_rgb := Color(0.045, 0.040, 0.038).lerp(Color(0.17, 0.15, 0.135), 0.5) * gain
+		var soot_rgb := Color(PILOT.SPLIT_SOOT_DARK, PILOT.SPLIT_SOOT_DARK, PILOT.SPLIT_SOOT_DARK).lerp(
+			Color(PILOT.SPLIT_SOOT_LIT, PILOT.SPLIT_SOOT_LIT, PILOT.SPLIT_SOOT_LIT), 0.5) * Color(1.0, 0.92, 0.86) * gain
 		for y in range(0, w, 2):
 			for x in range(0, w, 2):
 				var p := Vector2i(x, y)
@@ -268,20 +270,20 @@ func _fire_pixels(mat: ShaderMaterial) -> void:
 				var radius := (Vector2(p) / float(w) - Vector2(0.5, 0.5)).length()
 				var hot_open := smoothstep(0.22, 0.50, keep) * (1.0 - smoothstep(0.055, 0.19, radius)) \
 					* (1.0 - smoothstep(0.095, 0.16, age_s)) * (1.0 - soft)
-				var hot_late := smoothstep(0.34, 0.46, keep) * (1.0 - smoothstep(heart_r * 0.45, heart_r, radius)) \
-					* smoothstep(0.11, 0.17, age_s) * (1.0 - smoothstep(0.32, 0.44, age_s)) * (1.0 - soft)
+				var hot_late := smoothstep(0.40, 0.52, keep) * (1.0 - smoothstep(heart_r * 0.40, heart_r, radius)) \
+					* smoothstep(0.11, 0.17, age_s) * (1.0 - smoothstep(0.30, 0.42, age_s)) * (1.0 - soft)
 				var flame := ramp.gradient.sample(lerpf(0.33, 0.62, ridge)) * lerpf(0.55, 1.60, ridge)
 				var embers := ramp.gradient.sample(0.28) * (0.36 * ridge)
-				var tongue := ramp.gradient.sample(lerpf(0.40, 0.80, ridge) * lerpf(0.70, 1.0, burn)) \
-					* (lerpf(0.70, 2.0, ridge) * lerpf(0.50, 1.0, burn))
+				var tongue := ramp.gradient.sample(lerpf(0.36, 0.58, ridge) * lerpf(0.82, 1.0, burn)) \
+					* (lerpf(0.55, 1.20, ridge) * lerpf(0.60, 1.0, burn))
 				var cooling_flame := flame.lerp(embers, cooling).lerp(tongue, smoothstep(0.15, 0.22, age_s)) * (gain * lerpf(1.0, 0.46, soft))
-				cooling_flame = cooling_flame.lerp(ramp.gradient.sample(1.0) * (2.8 * gain), hot_late)
+				cooling_flame = cooling_flame.lerp(ramp.gradient.sample(1.0) * (1.6 * gain), hot_late)
 				var fire := cooling_flame.lerp(peak_light, hot_open)
 				var tongues := smoothstep(0.075, 0.39, density) * lerpf(0.34, 1.0, ridge)
-				var held := smoothstep(0.14, 0.42, density) * smoothstep(0.20, 0.34, keep)
+				var held := smoothstep(0.14, 0.42, density) * smoothstep(0.22, 0.36, keep)
 				var fire_a := maxf(maxf(lerpf(tongues, held, smoothstep(0.15, 0.24, age_s)), hot_open * 0.9), hot_late * 0.9)
-				var soot_a := smoothstep(0.12, 0.34, density) * (1.0 - smoothstep(0.20, 0.30, keep)) \
-					* smoothstep(0.14, 0.30, age_s) * (1.0 - smoothstep(0.48, life, age_s)) * 0.82
+				var soot_a := smoothstep(0.04, 0.22, density) * smoothstep(0.10, 0.18, age_s) \
+					* (1.0 - smoothstep(0.45, life, age_s)) * PILOT.SPLIT_SOOT_ALPHA
 				var cover := fire_a + soot_a * (1.0 - fire_a)
 				var rgb := (fire * fire_a + soot_rgb * (soot_a * (1.0 - fire_a))) / maxf(cover, 0.0001)
 				var alpha := cover * fade * swell
@@ -289,22 +291,31 @@ func _fire_pixels(mat: ShaderMaterial) -> void:
 				power += light
 				if density >= 0.10 and density < 0.20:
 					thin += 1
-					if light < 0.025: dark += 1
-				if alpha >= 0.25 and maxf(rgb.r, maxf(rgb.g, rgb.b)) < 0.30: soot += 1
-				if light < 0.025: continue
+					# Run 6: thin gas reads dark either as a gap or as soot (value well under the flame's).
+					if light < 0.025 or maxf(rgb.r, maxf(rgb.g, rgb.b)) < 0.08: dark += 1
+				if alpha >= 0.50 and maxf(rgb.r, maxf(rgb.g, rgb.b)) < PILOT.SPLIT_SOOT_LIT * gain: soot += 1
+				if alpha >= 0.25 and hot_late < 0.05 and hot_open < 0.05: tongue_max = maxf(tongue_max, rgb.r / gain)
+				# Soot is dark cover, not lit flame.
+				if light < 0.025 or maxf(rgb.r, maxf(rgb.g, rgb.b)) < 0.08: continue
 				lit += 1
 				if alpha * rgb.b > 0.20 and rgb.g > rgb.r * 0.76 and rgb.b > rgb.r * 0.56: white += 1
 				elif rgb.r > rgb.b * 1.4 and rgb.r - rgb.b > 0.045: warm += 1
 		var share := float(white) / maxi(lit, 1)
 		if age_s <= 0.10:
 			white_max = maxf(white_max, share)
-		if age_s in [0.20, 0.30]: late_white += white
+		if age_s in [0.20, 0.30]:
+			late_white += white
+			# Run 6: the white heart is small. Broad cream lobes were the haze Ryan and Neon saw.
+			_check(share <= 0.06, "Sunward +%.2f s white-hot heart stays small, not cream lobes (%.1f%% of lit pixels)" % [age_s, share * 100.0])
+		if age_s >= 0.20:
+			var cap := ramp.gradient.sample(1.0).r * 1.2 + 0.001
+			_check(tongue_max <= cap, "Sunward +%.2f s orange tongues stay at a gain of 1.2 or less (%.2f of %.2f)" % [age_s, tongue_max, cap])
 		if age_s >= 0.45: _check(white == 0, "no white-hot fire from +0.45 s onward (+%.2f s)" % age_s)
 		if age_s in [0.10, 0.20]:
 			_check(warm >= 20 and warm >= lit * 0.60 and thin >= 20 and dark >= thin * 0.70,
 				"Sunward +%.2f s flame ridges stay warm with dark gaps (%d warm, %d/%d thin pixels dark)" % [age_s, warm, dark, thin])
 		if age_s in [0.30, 0.40]:
-			_check(warm >= 20 and soot >= 20 and dark >= thin * 0.70,
+			_check(warm >= 20 and soot >= warm and dark >= thin * 0.70,
 				"Sunward +%.2f s has bright orange tongues against dark soot, not haze (%d warm, %d soot, %d/%d thin dark)" % [age_s, warm, soot, dark, thin])
 		if age_s == 0.60:
 			_check(warm >= 20, "the Sunward flame is still visible at +0.60 s (%d warm)" % warm)
@@ -402,6 +413,11 @@ func _death(root: Node, key: String, code: String, faction: String) -> void:
 				var pm := puff.material_override as ShaderMaterial
 				var reach := (pm.get_shader_parameter("dimensions") as Vector2).y
 				compact = compact and puff.global_position == p and reach <= fire_span * 0.75
+				# Run 6: each puff leaves the gap toward the hull's top, leaning a little along the tear, never across the
+				# hull through the far half (run 5's detached ")" arc), and rolls with the wider split curl.
+				var lean := (puff.global_basis * (pm.get_shader_parameter("axis_local") as Vector3)).normalized()
+				compact = compact and lean.dot(frame.basis.y.normalized()) >= 0.9 \
+					and is_equal_approx(float(pm.get_shader_parameter("loop_curl")), PILOT.SPLIT_GAS_CURL)
 			_check(puffs.size() == 2 and compact,
 				"Sunward split gas is two compact puffs at the cut, each shorter than 0.75x the fire footprint")
 			_check(gas.render_priority < hot.render_priority, "the cooled vapour sorts behind the fire")

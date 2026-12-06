@@ -266,6 +266,8 @@ uniform float split_fade_start_s = 0.46;
 uniform float fade_in_s = 0.0;
 uniform float sheath_prism = 0.0;
 uniform vec3 split_skin_normal = vec3(0.0);
+// Issue 2908 run 6: how far the loop's gas curls across the plume. A split's compact puffs curl about twice as far.
+uniform float loop_curl = 0.14;
 varying float plume_depth_v;
 varying float plume_skin_distance;
 
@@ -298,7 +300,7 @@ void fragment() {
 	float age = scene_t - born;
 	float s = 1.0 - UV.y;
 	float x = UV.x - 0.5;
-	float curl = sin(s * 4.6 - age * 1.7 + phase * 6.2832) * s * s * 0.14;
+	float curl = sin(s * 4.6 - age * 1.7 + phase * 6.2832) * s * s * loop_curl;
 	vec4 sheet;
 	float foot;
 	float edge_x = x;

@@ -157,20 +157,33 @@ func _opening_blast(quality: String, cold := false) -> void:
 				var old_px := 185.0 * (60.0 / 170.0) / 0.32 * 0.96  # Cruiser peak at bc098360.
 				var gain_px := float(mat.get_shader_parameter("min_pixels")) / old_px
 				var gain_world := float(mat.get_shader_parameter("extent")) / (old_px * DEATH.STAGING_UNITS_PER_PIXEL)
-				# Run 5: no lobe card past 1.3x, and the lobes together still span 1.7x the old fireball along the seam.
-				var span := 0.0
+				# Run 5: no lobe card past 1.3x. Run 6: every side lobe's centre stays on the cut, inside the hull's cross
+				# section there and within SPLIT_LOBE_REACH of the centre lobe's visible flame radius, so all three overlap.
 				var lobes := 0
+				var on_cut := true
+				var worst := 0.0
+				var reach := float(mat.get_shader_parameter("extent")) * PILOT.SPLIT_FLAME_RADIUS * PILOT.SPLIT_LOBE_REACH
+				var hull_xf: Transform3D = node.global_transform * Transform3D(Basis.IDENTITY, -(node.get_meta("piece_cen", Vector3.ZERO) as Vector3))
+				var box: AABB = s.hull.box
+				var root := hull_xf.affine_inverse() * card.global_position
 				for lobe: Node in node.get_children():
 					if not (lobe is MeshInstance3D and lobe.get_meta("pilot_kind", "") == "lw_core_sunward_heavy_hit"): continue
 					var lm := (lobe as MeshInstance3D).material_override as ShaderMaterial
 					var scale := float(lm.get_shader_parameter("min_pixels")) / old_px
 					check(scale <= PILOT.SPLIT_LOBE_MAX + 0.001, "%s no Sunward split fire lobe is magnified past %.2fx (%.2fx)" % [tag, PILOT.SPLIT_LOBE_MAX, scale])
-					span = maxf(span, scale * (2.0 * absf((lm.get_shader_parameter("split_lobe_offset") as Vector2).x) + 1.0))
 					lobes += 1
+					if lobe == card: continue
+					var at := hull_xf.affine_inverse() * (lobe as Node3D).global_position
+					var dist := (lobe as Node3D).global_position.distance_to(card.global_position)
+					worst = maxf(worst, dist / maxf(reach, 0.0001))
+					on_cut = on_cut and dist <= reach + 0.001 and absf(at.x - root.x) <= 0.001 \
+						and at.y >= box.position.y - 0.001 and at.y <= box.end.y + 0.001 \
+						and at.z >= box.position.z - 0.001 and at.z <= box.end.z + 0.001
 				check(is_equal_approx(gain_px, PILOT.SPLIT_LOBE_MAX) and is_equal_approx(gain_px, gain_world)
-					and is_equal_approx(float(mat.get_shader_parameter("split_fire_growth")), gain_px)
-					and lobes == 3 and absf(span - 1.70) < 0.01,
-					"%s Sunward split fireball spans %.2fx the old size from %d lobes, centre lobe %.2fx in world space and at the pixel floor" % [tag, span, lobes, gain_px])
+					and is_equal_approx(float(mat.get_shader_parameter("split_fire_growth")), gain_px) and lobes == 3,
+					"%s Sunward split fireball draws %d lobes, centre lobe %.2fx in world space and at the pixel floor" % [tag, lobes, gain_px])
+				check(on_cut and worst > 0.3,
+					"%s every Sunward side lobe sits on the cut seam inside the hull's cross section (largest offset %.2f of the reach)" % [tag, worst])
 				peak = fire_born - ignition + float(mat.get_shader_parameter("split_fire_peak_s"))
 				break
 			continue
