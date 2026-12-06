@@ -161,6 +161,42 @@ func _init() -> void:
 		codes[code] = int(codes.get(code, 0)) + 1
 		check(bool(r.get("deadstar", false)), "row %s is on the dead-star board" % str(r["id"]))
 	check(int(codes.get("V16_37", 0)) == 4 and int(codes.get("I15_11", 0)) == 4, "four rows each: intact, stage 2, stage 4, wreck (%s)" % str(codes))
+	# Neon on run 1: full-size frames, ships off the Hollow Sun's disc, the attacker on the target's lit (+x) side
+	if lm is Dictionary:
+		var sizes: Array = [lm.get("cell", []), lm.get("crop", {}).get("170", []), lm.get("crop", {}).get("26", [])]
+		check(sizes.all(func(z): return (z as Array).map(func(v): return int(v)) == [1920, 1080]),
+			"look_bench rows save full 1920 x 1080 frames at both cameras (%s)" % str(sizes))
+		for r in lm.get("rows", []):
+			var ta: Array = r.get("tgt_at", [34, 0])
+			var aa: Array = r.get("att_at", [-34, 0])
+			check(Vector2(float(ta[0]), float(ta[1])).length() > S.DISC_R.y * S.DISC_RSH * 1.05 and float(aa[0]) > float(ta[0]),
+				"row %s: target %s outside the disc and haze, attacker %s on its lit side" % [str(r["id"]), str(ta), str(aa)])
+	# the disc model is world.gd's own: these numbers move together or the check fails
+	var wsrc := FileAccess.get_file_as_string("res://world/world.gd")
+	for needle in ["var disc_tilt := %.1f" % S.DISC_TILT_DEG.x, "deg_to_rad(%.1f))" % S.DISC_TILT_DEG.y, "var base_radius := 15.0 * s",
+			"Rsh * %.1f" % S.DISC_R.y, "Rsh * %.2f" % S.DISC_R.x, "+ Vector3(0, -%d, 0), 1.0)" % int(S.DISC_DROP)]:
+		check(wsrc.contains(needle), "world.gd dead_star still has '%s'" % needle)
+	check(FileAccess.get_file_as_string("res://world/sky/hollow_sun_shader.gd").contains("const DEFAULT_SIZE_SCALE := %.1f" % (S.DISC_RSH / 15.0)),
+		"the Hollow Sun's size scale is still %.1f" % (S.DISC_RSH / 15.0))
+	check(FileAccess.get_file_as_string("res://render/board.gd").contains("const HS := %.1f" % S.HEX_S), "board hexes are still %.0f across" % S.HEX_S)
+	check(not S.disc_clear(0.0, 3.0), "a hull three rows in front of the dead star is in the disc (the disc rises toward the camera)")
+	check(S.disc_clear(-5.0, 0.0), "a hull five hexes to the dead star's low side has the disc under it")
+	var ds: Dictionary = solo["deadstar"]
+	var used: Array = [solo["att_start"], solo["tgt_at"]]
+	used.append_array(solo["move"]["path"])
+	for f in R.footOf(T):
+		used.append(f)
+	var bad := used.filter(func(h): return not S.disc_clear(float(h["q"]) - float(ds["q"]), float(h["r"]) - float(ds["r"])))
+	check(bad.is_empty(), "every hex the slice flies through or parks on is clear of the Hollow Sun's disc (%s)" % str(bad))
+	# the silhouette's extent, and the process RAM reader
+	var sil := Image.create_empty(64, 36, false, Image.FORMAT_RGB8)
+	sil.fill_rect(Rect2i(10, 12, 30, 5), Color.WHITE)
+	var ex: Dictionary = S.silhouette_extent(sil)
+	check(int(ex["w"]) == 30 and int(ex["h"]) == 5 and int(ex["x0"]) == 10, "silhouette extent reads a 30 x 5 bar (%s)" % str(ex))
+	check(int(S.silhouette_extent(Image.create_empty(8, 8, false, Image.FORMAT_RGB8))["w"]) == 0, "an empty silhouette is 0 long")
+	var rss: Dictionary = S._process_rss()
+	if OS.get_name() == "Linux" or OS.get_name() == "Windows":
+		check(rss.get("process_rss_mb") != null and float(rss["process_rss_mb"]) > 10.0, "process RAM is read (%s)" % str(rss))
 	bench.free()
 	print("SLICE_SETUP failures=%d" % fails)
 	quit(1 if fails > 0 else 0)

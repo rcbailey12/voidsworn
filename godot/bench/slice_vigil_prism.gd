@@ -6,30 +6,34 @@ extends "res://bench/scene_gate.gd"
 # and the Glasswright Prism (i_song, I15_11) holds near the dead star. place_slice() picks both hexes and facings so that
 # a three-hex move with one 60 degree bend brings the Vigil's broadside (a Sear battery) to bear on the Prism's starboard
 # shield (the rules' own reach, preview_fire_at and shield quadrant), then puts one rock beside the bend and a nebula
-# edge along the last two hexes. Nothing in the battle scene is edited: the bench builds through scene_gate.gd's _build
+# edge along the last two hexes. Every hex the Vigil and the Prism use keeps clear of the Hollow Sun's tilted disc (it
+# passes under them; Neon on run 1 saw it slice the Vigil). Nothing in the battle scene is edited: the bench builds through scene_gate.gd's _build
 # (its _configure_battle hook swaps in this scenario) and plays the move through the battle's own command path.
 #
 # The script (seven beats, Neon section 8):
 #   1 plan          the Vigil selected at round start (the battle's own reach floor), HUD hidden
 #   2 mid-turn      the rules move, caught when the hull has turned half of its bend
-#   3 fire          a Sear battery volley into the Prism's starboard shield, the shells in flight
+#   3 fire          a Sear battery volley into the Prism's starboard shield, taken as its third gun fires (camera 26
+#                   a few units toward the Prism, so the muzzles and outgoing shells share the frame)
 #   4 shield hit    0.09 s after the first shell lands
 #   5 shield break  a second volley; at its first impact the shield breaks on the starboard quadrant (fx.shield_break)
 #   6 hull wound    the bow Oath lance on the unshielded midship, then the hull set to 55% (mid section 35%)
-#   7a breakup      a last Sear volley, then the battle's own death (cause big): the core flash
+#   7a breakup      a last Sear volley, then the battle's own death (cause big, asked to break in two, after the
+#                   hull's damage rebuild has finished with the clock held): the core flash
 #   7b wreck        2.0 s after the split: the cooling wreck
 # The battle's own weapons, effects and death code draw every beat; the bench only says when.
 #
 #   godot --path godot --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 ^
-#         res://bench/slice_vigil_prism.tscn -- --out DIR [--part beats|timing|play|compare|setup] [--crowd]
+#         res://bench/slice_vigil_prism.tscn -- --out DIR [--part beats|timing|play|compare|setup|silhouette] [--crowd]
 #
 # Parts:
 #   beats    (default) the seven beats on a fixed effect clock (fx.manual, 1/60 s a step, as scene_gate --still): each
 #            beat at the battle camera (r 170, b 0.98, fov 45, centred between the two ships) and the closest camera
-#            (r 26, on the Vigil for beats 1 to 3, on the Prism after), HUD hidden. DIR/beats/<n>_<beat>__c<cam>.png
+#            (r 26, aimed at the hull's own height, on the Vigil for beats 1 to 3, on the Prism after), HUD hidden. DIR/beats/<n>_<beat>__c<cam>.png
 #            (full 1920x1080 frames), DIR/sheet_c170.png and DIR/sheet_c26.png (one cell a beat: camera 170 a 1 to 1
 #            crop, camera 26 the whole frame at a third), DIR/slice_beats.json. Plus DIR/beats/1_plan_hud__c170.png,
-#            the plan with the HUD up. --crowd adds the 18 background ships (below) firing, and the two capital deaths.
+#            the plan with the HUD up. --crowd adds the 18 background ships (below), firing once the plan stills are
+#            taken, and the two capital deaths.
 #   timing   the 20-ship stress run on the wall clock (no --fixed-fps, vsync off, no pictures while measuring):
 #            --sessions N (default 5) battles in one launch, each built fresh, warmed (2.5 s plus 120 frames), then
 #            --seconds S (default 30) measured while the exchange plays at its real pace, the background ships fire
@@ -38,7 +42,7 @@ extends "res://bench/scene_gate.gd"
 #            2 on are warm. Per session: frame, GPU and CPU p50, p99 and worst; the worst frame in the second after each
 #            first use (first volley, first shield break, first wound, first death); late shaders; the battle load
 #            (build time and its worst frame); the flash counter's busiest second; texture, buffer and video memory,
-#            Godot's own static allocations (not the Windows process RAM, which Godot cannot read) and the two slice
+#            Godot's own static allocations, the process RAM (working set and its peak, asked of the OS) and the two slice
 #            ships' texture payloads, after each battle and after it is freed. The 3D scale is set before each build,
 #            so the load is timed at the size it reports. The first-use window is one second by the clock; a warm
 #            session missing any of the four first uses leaves that measure unmeasured (first_use_missing).
@@ -51,6 +55,10 @@ extends "res://bench/scene_gate.gd"
 #            script. The same battle a player could fight.
 #   compare  --before DIR --after DIR (two beats runs): DIR/compare/<n>_<beat>__c<cam>.png, control left, slice right,
 #            each 960x540 (camera 170 a 1 to 1 crop, camera 26 the frame at half), with the two commits in the footer.
+#   silhouette  each slice hull broadside at camera 170, white on black, as the battle draws it: DIR/silhouette/
+#            <CODE>_godot_c170.png (the middle 640x360) and silhouette_godot.json. Then contrib/opus/tools/issue3068/
+#            cam170_silhouette.py renders the installed glb with paint_sheet.py's cam170 in Blender and writes the
+#            overlay and both lengths (Neon gate 2: within 3 percent, a target).
 #   setup    builds nothing: places the slice on the rules board (solo and crowd) and writes DIR/slice_setup.json; the
 #            headless check (bench/test/slice_vigil_prism_check.gd) runs the same placement.
 # The background (--crowd and timing): your side Ascendant (capital), Cathedral, Reliquary, two Harrows, four Wardens; the
@@ -94,6 +102,7 @@ var _load_on := false
 var _load_last := 0
 var _load_frames: Array = []
 var _beat_idx := 0
+var R_ds := {}                   # the dead star's hex while place_slice() searches
 var _cells_missing: Array = []   # source frames _cell() could not read (each still drawn as a red placeholder)
 
 
@@ -115,6 +124,8 @@ func _run() -> void:
 			return
 		"compare":
 			ok = _compare_part()
+		"silhouette":
+			ok = await _silhouette_part()
 		_:
 			_sl_fail("unknown --part " + part)
 	if b != null and is_instance_valid(b):
@@ -230,6 +241,7 @@ func place_slice(api, with_crowd: bool) -> Dictionary:
 		if u != A and u != T and not R.jt(u.get("dead")):
 			u["dead"] = true
 			parked.append(u)
+	R_ds = ds
 	var found := _search(api, A, T, ds, playable)
 	if found.is_empty():
 		for u in parked:
@@ -369,13 +381,63 @@ static func _bend_ok(st: Dictionary, f0: int) -> bool:
 	return not bool(last.get("rot", false)) and not bool((path[0] as Dictionary).get("rot", false))
 
 
+# The Hollow Sun's accretion disc, as world.gd dead_star() builds it on a dead-star board (read, the check holds the two
+# in step): centre 10 below the dead star's hex, Rsh = 15 * HS_SKY.DEFAULT_SIZE_SCALE, the disc and its haze from 1.15 to
+# 4.2 Rsh, tilted disc_tilt about x and 6 degrees about z. Board hexes: board.gd hex_world (HS 10, HW = HS * sqrt 3).
+const DISC_DROP := 10.0
+const DISC_RSH := 30.0
+const DISC_R := Vector2(1.15, 4.2)
+const DISC_TILT_DEG := Vector2(-25.0, 6.0)
+const HEX_S := 10.0
+const DISC_BELOW := -4.0      # the disc must pass at least this far under the board plane (hulls fly at y 0 and up)
+const DISC_SAMPLE_R := 12.0   # a cruiser's drawn half length and some: the hull, not only its hex centre, stays clear
+
+
+# true when the disc passes under (or misses) every point of a hull parked on the hex dq, dr away from the dead star
+static func disc_clear(dq: float, dr: float) -> bool:
+	var hw := HEX_S * sqrt(3.0)
+	var c := Vector3(hw * (dq + dr / 2.0), 0.0, 1.5 * HEX_S * dr)
+	var bas := Basis.from_euler(Vector3(deg_to_rad(DISC_TILT_DEG.x), 0.0, deg_to_rad(DISC_TILT_DEG.y)))
+	var n := bas.y
+	var inv := bas.inverse()
+	for k in 7:
+		var p := c
+		if k > 0:
+			var a := TAU * float(k - 1) / 6.0
+			p += Vector3(cos(a), 0.0, sin(a)) * DISC_SAMPLE_R
+		var rel := p - Vector3(0.0, -DISC_DROP, 0.0)
+		var lp := inv * rel
+		var rad := Vector2(lp.x, lp.z).length()
+		if rad < DISC_R.x * DISC_RSH * 0.9 or rad > DISC_R.y * DISC_RSH * 1.05:
+			continue
+		var y_disc := -DISC_DROP - (n.x * p.x + n.z * p.z) / n.y
+		if y_disc > DISC_BELOW:
+			return false
+	return true
+
+
+func _path_disc_clear(path: Array) -> bool:
+	var ds = R_ds
+	for st in path:
+		if not disc_clear(float(st["q"]) - float(ds["q"]), float(st["r"]) - float(ds["r"])):
+			return false
+	return true
+
+
+static func _foot_disc_clear(R, u, ds) -> bool:
+	for f in R.footOf(u):
+		if not disc_clear(float(f["q"]) - float(ds["q"]), float(f["r"]) - float(ds["r"])):
+			return false
+	return true
+
+
 func _search(api, A, T, ds: Dictionary, playable: Dictionary) -> Dictionary:
 	var R = api.R
 	var cands: Array = []
 	for k in playable:
 		var c := _qr(k)
 		var d := _hex_dist(c["q"], c["r"], float(ds["q"]), float(ds["r"]))
-		if d >= 5 and d <= 6 and R.terr(c["q"], c["r"]) == null:
+		if d >= 5 and d <= 6 and R.terr(c["q"], c["r"]) == null and disc_clear(c["q"] - float(ds["q"]), c["r"] - float(ds["r"])):
 			cands.append([d, int(c["q"]), int(c["r"])])
 	cands.sort()
 	var a0 := {"q": A["q"], "r": A["r"], "facing": A["facing"]}
@@ -384,13 +446,13 @@ func _search(api, A, T, ds: Dictionary, playable: Dictionary) -> Dictionary:
 		T["r"] = float(c[2])
 		for tf in 6:
 			T["facing"] = float(tf)
-			if not _foot_free(R, T, playable):
+			if not _foot_free(R, T, playable) or not _foot_disc_clear(R, T, ds):
 				continue
 			var starts: Array = []
 			for k in playable:
 				var s := _qr(k)
 				var sd := _hex_dist(s["q"], s["r"], T["q"], T["r"])
-				if sd >= 5 and sd <= 7 and R.terr(s["q"], s["r"]) == null:
+				if sd >= 5 and sd <= 7 and R.terr(s["q"], s["r"]) == null and disc_clear(s["q"] - float(ds["q"]), s["r"] - float(ds["r"])):
 					# nearest the dead star first, so the battle camera between the two ships keeps the Hollow Sun in frame
 					starts.append([_hex_dist(s["q"], s["r"], float(ds["q"]), float(ds["r"])), sd, int(s["q"]), int(s["r"])])
 			starts.sort()
@@ -421,6 +483,10 @@ func _search_from(api, A, T, _playable: Dictionary) -> Dictionary:
 			continue
 		# a broadside across open space: at least three hexes between the two ships at the end of the move
 		if _hex_dist(float(st["q"]), float(st["r"]), float(T["q"]), float(T["r"])) < 3:
+			continue
+		# Neon on run 1: the Hollow Sun's tilted disc sliced the Vigil at the end of the move; every hex it flies through
+		# stays clear of the disc (the disc passes below the ships there, so the close camera sees it behind them)
+		if not _path_disc_clear(st["path"]):
 			continue
 		for wi in weapons.size():
 			if str(weapons[wi].get("k", weapons[wi].get("kind", ""))) != "battery":
@@ -676,7 +742,8 @@ func _beats_part() -> bool:
 	var cap_deaths: Array = []
 	for i in capital_ids.size():
 		cap_deaths.append({"id": capital_ids[i], "step": 520 + 260 * i, "done": false})
-	var clock := {"step": 0, "caps": cap_deaths}
+	# Neon on run 1: the background fleet holds fire until the plan stills are taken (a beam crossed the plan frame)
+	var clock := {"step": 0, "caps": cap_deaths, "crowd_fire": false}
 	await _ticks(clock, 60)
 	# 1 plan: the Vigil picked, the battle's own reach floor shown
 	b.select(att_id)
@@ -685,6 +752,7 @@ func _beats_part() -> bool:
 	b.hud.visible = true
 	await _still_one("1_plan_hud__c170.png", _pair_focus(), 170.0)
 	b.hud.visible = false
+	clock["crowd_fire"] = true
 	# 2 the move, through the battle's command path
 	var mv: Dictionary = layout.get("move", {})
 	var sv = b.views[att_id]
@@ -717,7 +785,14 @@ func _beats_part() -> bool:
 	var first: float = float(imp[0]) if not imp.is_empty() else 0.6
 	if imp.is_empty():
 		sl_report["warnings"].append("the first volley reported no impact time; 0.6 s used")
-	await _until(clock, t0 + maxf(0.05, first * 0.5))
+	# Neon on run 1: half way to the first impact the bolts had left the close frame. Take the fire beat as the third
+	# gun of the broadside goes off (muzzles lit, the first bolts just clear of the hull), always before the first impact.
+	var fires: Array = (v1.get("fires", []) as Array).duplicate()
+	fires.sort()
+	var t_fire: float = float(fires[mini(2, fires.size() - 1)]) + 0.05 if not fires.is_empty() else first * 0.25
+	t_fire = clampf(t_fire, 0.03, maxf(0.03, first - 0.05))
+	sl_report["fire_beat_after_s"] = snappedf(t_fire, 0.001)
+	await _until(clock, t0 + t_fire)
 	await _capture(2, clock)
 	await _until(clock, t0 + first + 0.09)
 	await _capture(3, clock)
@@ -750,10 +825,7 @@ func _beats_part() -> bool:
 	while ts != null and fx.now <= float(ts.busy_until) + 0.1 and guard < 480:
 		await _ticks(clock, 1)
 		guard += 1
-	if ts != null:
-		for k in 3:
-			ts.flush_damage(fx)
-			await _ticks(clock, 1)
+	await _damage_done(tgt_id, "wound")
 	await _until(clock, hit3 + 1.5)
 	await _capture(5, clock)
 	# 7: a last broadside, then the battle's own death
@@ -761,6 +833,13 @@ func _beats_part() -> bool:
 	var v4: Dictionary = _fire(bw, _hull_hits(5))
 	var imp4: Array = v4.get("impacts", [])
 	await _until(clock, t3 + (float(imp4[0]) if not imp4.is_empty() else 0.6) + 0.3)
+	# Neon on run 1: solo broke in two and crowd in three. The death read a hull whose damage rebuild was still on a
+	# worker thread (its labelled layout then decides) in one run and not the other. Finish the rebuild with the effect
+	# clock held, then ask for the two-piece break the look bench and breakup_check force (fx_death.gd _pick_breakup).
+	await _damage_done(tgt_id, "death")
+	var tsd = fx.ship(tgt_id)
+	if tsd != null:
+		tsd.set_meta("breakup_force", "two")
 	b._play_death({"unit": tgt_id, "cause": "big"})
 	_event(clock, "first_death")
 	var core := -1.0
@@ -778,7 +857,7 @@ func _beats_part() -> bool:
 	await _capture(6, clock)
 	var sh2 = fx.ship(tgt_id)
 	var split_t: float = float(sh2.get_meta("death_split", maxf(core, fx.now))) if sh2 != null else fx.now
-	sl_report["death"] = {"core": core, "split": split_t, "breakup": str(sh2.get_meta("death_breakup", "")) if sh2 != null else ""}
+	sl_report["death"] = {"core": core, "split": split_t, "breakup": str(sh2.get_meta("death_breakup", "")) if sh2 != null else "", "breakup_asked": "two"}
 	await _until(clock, maxf(split_t, core) + 2.0)
 	await _capture(7, clock)
 	sl_report["late_shaders"] = HULL.late_shader_count()
@@ -789,6 +868,24 @@ func _beats_part() -> bool:
 		_sheets()
 	_sl_log("beats done: %d stills, %d warnings" % [sl_report["stills"].size(), sl_report["warnings"].size()])
 	return true
+
+
+# The target's damage rebuild runs on a worker thread. Wait for it on drawn frames with the effect clock held (nothing
+# moves), then apply it (flush_damage), so a beat never reads a half-built hull and the flush never hits its deadline.
+func _damage_done(id: String, why: String) -> void:
+	var fx = b.gfx
+	var s = fx.ship(id)
+	var t0 := Time.get_ticks_msec()
+	var rounds := 0
+	while s != null and is_instance_valid(s) and s.damage_pending() and Time.get_ticks_msec() - t0 < 60000:
+		if WorkerThreadPool.is_task_completed(int(s._dmg_task)):
+			s.flush_damage(fx)
+			rounds += 1
+		await get_tree().process_frame
+	var waited := Time.get_ticks_msec() - t0
+	if s != null and is_instance_valid(s) and s.damage_pending():
+		sl_report["warnings"].append("%s: the damage rebuild of %s was still running after %d ms" % [why, id, waited])
+	sl_report.get_or_add("damage_waits", []).append({"at": why, "ms": waited, "applied": rounds})
 
 
 func _event(clock: Dictionary, what: String) -> void:
@@ -802,7 +899,7 @@ func _ticks(clock: Dictionary, n: int) -> void:
 	for k in n:
 		_settle(fx)
 		var st := int(clock["step"])
-		if crowd and st % 21 == 0:
+		if crowd and st % 21 == 0 and bool(clock.get("crowd_fire", true)):
 			_volley()
 		for c in clock["caps"]:
 			if not bool(c["done"]) and st >= int(c["step"]) and fx.ships.has(str(c["id"])):
@@ -840,7 +937,9 @@ func _set_cam(focus: Vector3, r: float) -> void:
 	b.cam.b = CAM_B
 	b.cam.r = r
 	b.cam.fov = CAM_FOV
-	b.cam.t = Vector3(focus.x, 0, focus.z)
+	# Neon on run 1: the close camera aims at the hull's own height (a lifted hull sat above the frame when y went to 0);
+	# the pair focus at camera 170 already sits on the board plane
+	b.cam.t = focus
 	b.cam.snap()
 
 
@@ -849,6 +948,12 @@ func _capture(i: int, clock: Dictionary) -> void:
 	var beat: Array = BEATS[i]
 	for c in CAMS:
 		var focus: Vector3 = _pair_focus() if int(c) == 170 else _ship_focus(att_id if beat[2] == "att" else tgt_id)
+		if int(c) != 170 and beat[0] == "fire":
+			# the broadside's side of the Vigil: a few units toward the Prism, so the muzzles and the outgoing bolts share the frame
+			var to_t: Vector3 = _ship_focus(tgt_id) - focus
+			to_t.y = 0.0
+			if to_t.length() > 0.01:
+				focus += to_t.normalized() * 6.0
 		var name := "%d_%s__c%d.png" % [i + 1, beat[0], int(c)]
 		await _still_one(name, focus, float(c))
 		sl_report["stills"].append({"beat": beat[0], "label": beat[1], "camera": int(c), "file": "beats/" + name,
@@ -960,6 +1065,135 @@ func _compare_part() -> bool:
 	return made == BEATS.size() * CAMS.size()
 
 
+# ------------------------------------------------------------------------------------------------ silhouette (Neon gate 2)
+
+const HT := preload("res://render/hull_table.gd")
+const SIL_FRAME := Vector2i(1920, 1080)
+const SIL_CROP := Vector2i(640, 360)   # the middle of the frame, never scaled: paint_sheet.py cam170's own 640 x 360
+
+# Neon gate 2: each slice hull as the battle draws it (the built ship view's meshes, with every scale the game applies),
+# broadside at camera 170 (pitch 0.98, fov 45) on black, white and unlit. contrib/opus/tools/issue3068/cam170_silhouette.py
+# then renders the same installed glb with paint_sheet.py's cam170 camera in Blender and writes the overlay and lengths.
+func _silhouette_part() -> bool:
+	if DisplayServer.get_name() == "headless":
+		return _sl_fail("the silhouette part draws: run it windowed")
+	if not await _slice_build("silhouette"):
+		return false
+	var d := out.path_join("silhouette")
+	DirAccess.make_dir_recursive_absolute(d)
+	var rep := {"commit": str(args.get("commit", "")), "godot": Engine.get_version_info().get("string", ""),
+		"camera": {"r": 170.0, "b": CAM_B, "fov": CAM_FOV, "frame": [SIL_FRAME.x, SIL_FRAME.y], "crop": [SIL_CROP.x, SIL_CROP.y]},
+		"ships": []}
+	for id in [att_id, tgt_id]:
+		var sv = b.views.get(id)
+		if sv == null:
+			return _sl_fail("no ship view for " + str(id))
+		var u := _unit_view(id)
+		var code := str(sv.code)
+		var cls := str(u.get("cls", ""))
+		var row: Dictionary = await _godot_silhouette(sv, d.path_join("%s_godot_c170.png" % code))
+		if row.is_empty():
+			return _sl_fail("could not draw the silhouette of " + code)
+		row.merge({"code": code, "cls": cls, "class_length": HT.length_for(code, cls), "drawn_length": HT.drawn_length(code, cls),
+			"view_L": float(sv.L), "mask": "%s_godot_c170.png" % code})
+		rep["ships"].append(row)
+		_sl_log("silhouette %s: %d px long, %d px tall at camera 170 (drawn length %.2f)" % [code, int(row["length_px"]), int(row["height_px"]), float(row["drawn_length"])])
+	var f := FileAccess.open(d.path_join("silhouette_godot.json"), FileAccess.WRITE)
+	if f == null:
+		return _sl_fail("could not write silhouette_godot.json")
+	f.store_string(JSON.stringify(rep, "  ") + "\n")
+	f.close()
+	return true
+
+
+func _godot_silhouette(sv: Node3D, path: String) -> Dictionary:
+	var vp := SubViewport.new()
+	vp.size = SIL_FRAME
+	vp.own_world_3d = true
+	vp.transparent_bg = false
+	vp.msaa_3d = Viewport.MSAA_DISABLED
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(vp)
+	var we := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color.BLACK
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	we.environment = env
+	vp.add_child(we)
+	var root := Node3D.new()
+	vp.add_child(root)
+	var white := StandardMaterial3D.new()
+	white.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	white.albedo_color = Color.WHITE
+	white.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# the hull's meshes about the view's own origin, its yaw taken out: every scale the battle draws it with is kept
+	var unyaw := Transform3D(Basis(Vector3.UP, -sv.global_rotation.y), Vector3.ZERO) * Transform3D(Basis(), -sv.global_position)
+	var src: Node = sv.hull if sv.hull != null else sv
+	var box := AABB()
+	var first := true
+	var n := 0
+	for mi in src.find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m == null or m.mesh == null or not m.is_visible_in_tree():
+			continue
+		var c := MeshInstance3D.new()
+		c.mesh = m.mesh
+		c.transform = unyaw * m.global_transform
+		c.material_override = white
+		c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(c)
+		var wb: AABB = c.transform * m.mesh.get_aabb()
+		box = wb if first else box.merge(wb)
+		first = false
+		n += 1
+	if n == 0:
+		vp.queue_free()
+		return {}
+	# broadside: the long axis across the screen, its middle on the camera's target
+	var yaw := 0.0 if box.size.x >= box.size.z else PI / 2.0
+	root.transform = Transform3D(Basis(Vector3.UP, yaw), Vector3.ZERO) * Transform3D(Basis(), -box.get_center())
+	var cam := Camera3D.new()
+	cam.fov = CAM_FOV
+	cam.near = 1.0
+	cam.far = 2000.0
+	vp.add_child(cam)
+	var a := -PI / 2.0
+	cam.look_at_from_position(Vector3(cos(a) * sin(CAM_B), cos(CAM_B), -sin(a) * sin(CAM_B)) * 170.0, Vector3.ZERO, Vector3.UP)
+	cam.current = true
+	for k in 4:
+		await RenderingServer.frame_post_draw
+	var img := vp.get_texture().get_image()
+	vp.queue_free()
+	if img == null or img.is_empty():
+		return {}
+	img.convert(Image.FORMAT_RGB8)
+	var crop := img.get_region(Rect2i((SIL_FRAME - SIL_CROP) / 2, SIL_CROP))
+	var ext := silhouette_extent(crop)
+	if preload("res://tools/picture_provenance.gd").save_png(crop, path, PICTURE.capture_stage()) != OK:
+		return {}
+	return {"meshes": n, "length_px": ext["w"], "height_px": ext["h"], "box": [ext["x0"], ext["y0"], ext["x1"], ext["y1"]],
+		"cut_by_crop": ext["x0"] == 0 or ext["y0"] == 0 or ext["x1"] == SIL_CROP.x - 1 or ext["y1"] == SIL_CROP.y - 1}
+
+
+# the columns and rows that hold any lit pixel (over half white); w and h are 0 for an empty mask
+static func silhouette_extent(img: Image) -> Dictionary:
+	var x0 := img.get_width()
+	var y0 := img.get_height()
+	var x1 := -1
+	var y1 := -1
+	for y in img.get_height():
+		for x in img.get_width():
+			if img.get_pixel(x, y).get_luminance() > 0.5:
+				x0 = mini(x0, x)
+				x1 = maxi(x1, x)
+				y0 = mini(y0, y)
+				y1 = maxi(y1, y)
+	if x1 < 0:
+		return {"x0": 0, "y0": 0, "x1": -1, "y1": -1, "w": 0, "h": 0}
+	return {"x0": x0, "y0": y0, "x1": x1, "y1": y1, "w": x1 - x0 + 1, "h": y1 - y0 + 1}
+
+
 func _read_json(path: String) -> Dictionary:
 	var v = JSON.parse_string(FileAccess.get_file_as_string(path))
 	return v if v is Dictionary else {}
@@ -1014,11 +1248,39 @@ func _mem() -> Dictionary:
 	return {"texture_mb": snappedf(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0, 0.01),
 		"buffer_mb": snappedf(Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED) / 1048576.0, 0.01),
 		"video_mb": snappedf(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, 0.01),
-		# Godot's own static allocations; the Windows process RAM (RSS) is not readable from inside Godot and is not
-		# measured here (the PC watchdog's log has the process)
-		"godot_static_mb": snappedf(Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, 0.01),
-		"process_rss_mb": null,
-		"objects": int(Performance.get_monitor(Performance.OBJECT_COUNT))}
+		# Godot's own static allocations, and the operating system's view of this process (working set / RSS and its peak)
+		"godot_static_mb": snappedf(Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, 0.01)}.merged(
+		_process_rss()).merged({"objects": int(Performance.get_monitor(Performance.OBJECT_COUNT))})
+
+
+# Neon on run 1: the process RAM beside texture and buffer memory. Godot has no call for it, so ask the OS about this
+# process id: Windows through Get-Process (WorkingSet64, PeakWorkingSet64; about half a second, only ever called after
+# a session's measured window), Linux from /proc/self/status (VmRSS, VmHWM). Anything else stays null and says so.
+static func _process_rss() -> Dictionary:
+	var out := {"process_rss_mb": null, "process_rss_peak_mb": null}
+	if OS.get_name() == "Windows":
+		var o: Array = []
+		var cmd := "$p = Get-Process -Id %d; '{0} {1}' -f $p.WorkingSet64, $p.PeakWorkingSet64" % OS.get_process_id()
+		if OS.execute("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", cmd], o, true) == 0 and not o.is_empty():
+			var parts := str(o[0]).strip_edges().split(" ", false)
+			if parts.size() == 2 and parts[0].is_valid_int() and parts[1].is_valid_int():
+				out["process_rss_mb"] = snappedf(float(parts[0]) / 1048576.0, 0.1)
+				out["process_rss_peak_mb"] = snappedf(float(parts[1]) / 1048576.0, 0.1)
+	elif FileAccess.file_exists("/proc/self/status"):
+		# a /proc file reports no length, so read it line by line (get_file_as_string reads nothing)
+		var pf := FileAccess.open("/proc/self/status", FileAccess.READ)
+		var lines: Array = []
+		while pf != null and not pf.eof_reached() and lines.size() < 200:
+			lines.append(pf.get_line())
+		for line in lines:
+			var kv := (line as String).split(":", false, 1)
+			if kv.size() == 2 and kv[0] in ["VmRSS", "VmHWM"]:
+				var kb := kv[1].strip_edges().split(" ", false)[0]
+				if kb.is_valid_int():
+					out["process_rss_mb" if kv[0] == "VmRSS" else "process_rss_peak_mb"] = snappedf(float(kb) / 1024.0, 0.1)
+	if out["process_rss_mb"] == null:
+		out["process_rss_unread"] = "no process memory reader on " + OS.get_name()
+	return out
 
 
 func _ship_textures(id: String) -> Dictionary:
@@ -1282,9 +1544,31 @@ func _timing_summary(rows: Array) -> Dictionary:
 				driftb = maxf(driftb, (float(r["memory_after_free"]["buffer_mb"]) - baseb) / baseb * 100.0)
 		sm["texture_drift_after_battle2_pct"] = snappedf(drift, 0.01)
 		sm["buffer_drift_after_battle2_pct"] = snappedf(driftb, 0.01)
+		# the process RAM the same way (null when any session could not read it)
+		var rb = rows[1]["memory_after_free"].get("process_rss_mb")
+		var driftr = null
+		if rb != null and float(rb) > 0.0:
+			driftr = 0.0
+			for r in rows.slice(2):
+				var v = r["memory_after_free"].get("process_rss_mb")
+				if v == null:
+					driftr = null
+					break
+				driftr = maxf(float(driftr), (float(v) - float(rb)) / float(rb) * 100.0)
+		sm["rss_drift_after_battle2_pct"] = snappedf(float(driftr), 0.01) if driftr != null else null
+	var rss_live: Array = []
+	for r in rows:
+		var v = r.get("memory_live", {}).get("process_rss_peak_mb", r.get("memory_live", {}).get("process_rss_mb"))
+		if v != null:
+			rss_live.append(float(v))
+	sm["process_rss_peak_mb_max"] = rss_live.max() if rss_live.size() == rows.size() and not rss_live.is_empty() else null
 	sm["ship_texture_mb"] = {ATT_CODE: rows[-1]["ship_textures"].get(ATT_CODE, {}).get("payload_mb"),
 		TGT_CODE: rows[-1]["ship_textures"].get(TGT_CODE, {}).get("payload_mb")}
 	return sm
+
+
+static func _or_na(v) -> String:
+	return "not measured" if v == null else str(v)
 
 
 # Neon's bars next to what was measured. A bar is a target to measure, not a claim: "meets" only compares two numbers.
@@ -1309,6 +1593,15 @@ func _write_md(name: String, rep: Dictionary) -> void:
 	if not (sm.get("first_use_missing", []) as Array).is_empty():
 		lines.append("First use not measured: missing %s." % ", ".join(PackedStringArray(sm["first_use_missing"])))
 		lines.append("")
+	lines.append("| Session | Warmth | Texture MB | Buffer MB | Process RAM MB (live) | Peak MB | Process RAM MB (after free) |")
+	lines.append("|---|---|---|---|---|---|---|")
+	for r in rep.get("sessions", []):
+		var ml: Dictionary = r.get("memory_live", {})
+		var mf: Dictionary = r.get("memory_after_free", {})
+		lines.append("| %d | %s | %s | %s | %s | %s | %s |" % [int(r.get("session", 0)), str(r.get("warmth", "")),
+			str(ml.get("texture_mb")), str(ml.get("buffer_mb")), _or_na(ml.get("process_rss_mb")),
+			_or_na(ml.get("process_rss_peak_mb")), _or_na(mf.get("process_rss_mb"))])
+	lines.append("")
 	lines.append("Per session: see %s.json (frame, GPU and CPU p50/p99/worst, first-use windows, load, memory)." % name.get_basename())
 	var f := FileAccess.open(out.path_join(name), FileAccess.WRITE)
 	if f != null:
