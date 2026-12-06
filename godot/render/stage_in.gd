@@ -507,14 +507,10 @@ func seen_count() -> int:
 	return _seen.size() + _warmed.size()
 
 
-static var _id_re: RegEx = null
-
 # a key's object ids: material and shader tokens "m<id>" and "s<id>" (_mat_key; a resource's id is negative), split on
 # the key's own separators; in a _seen key, a whole "|" part of digits is a particle node's id (_key). Surface formats
 # always follow a ":".
 static func _key_alive(key: String, node_parts: bool) -> bool:
-	if _id_re == null:
-		_id_re = RegEx.create_from_string("^[sm](-?\\d+)$")
 	var parts := key.split("|")
 	for i in parts.size():
 		var part := parts[i]
@@ -523,8 +519,8 @@ static func _key_alive(key: String, node_parts: bool) -> bool:
 				return false
 			continue
 		for tok in part.replace("+", ":").replace(",", ":").split(":"):
-			var m := _id_re.search(tok)
-			if m != null and not is_instance_id_valid(int(m.get_string(1))):
+			if tok.length() > 1 and (tok[0] == "s" or tok[0] == "m") and tok.substr(1).is_valid_int() \
+					and not is_instance_id_valid(int(tok.substr(1))):
 				return false
 	return true
 

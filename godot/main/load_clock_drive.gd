@@ -173,7 +173,8 @@ func _stage_shots(b: Node, n: int) -> void:
 		await RenderingServer.frame_post_draw
 		var img := get_viewport().get_texture().get_image()
 		var file := LoadClock.path.get_basename() + "_b%d_%s.png" % [n, pose[0]]
-		var err := img.save_png(file)
+		# the shared provenance stamp (picture_provenance_selftest); loaded here only, so the player's game never loads it
+		var err: Error = load("res://tools/picture_provenance.gd").save_png(img, file, load("res://tools/picture_provenance.gd").capture_stage())
 		print("[loadclock] shot battle %d %s %s (%s)" % [n, pose[0], file, error_string(err)])
 
 
