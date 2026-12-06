@@ -185,3 +185,59 @@ overhang, bays and strut underside out of #000000 and still the darkest parts of
 fleet sheets show no washed-out recesses now that the 0.3 floor really reaches every hull (first time on the PC); lit
 contrast as run 3. If the nozzle cone is still black with the floor live, the next step is easing `fr_trough`'s cut
 of `fleet_shade_floor` in world_sky.gd, not more flat ambient.
+
+# Issue 3020 r5: the sky floor straight up, the last O1_37 pockets (code 15e9ac63, base 9749e39b)
+
+Answers Neon's run 4 look (contrib/neon/reviews/look_3020r4_2ef82f93.md on neon/issue-3020-look-r4-2ef82f93-partial,
+FIX FIRST). Lights, SSAO, bias and the run 4 AO plumbing are unchanged.
+
+## Cause (checked in source)
+
+Neon's numbers hold. world_sky.gd gated `fleet_shade_floor` by `1 - smoothstep(-0.5, 0.1, sun_side)`. The V2 sun sits
+at +0.13 straight up, so the gate is exactly 0 at the zenith, and also 0 on every reflection that leans the least bit
+sunward. Summed over the whole sky cubemap, the floor was 0 on about five eighths of all directions, and the darkest
+radiance anywhere was 0.0012 straight up and 0.0023 on the band square to the sun at the bench pitch, against 0.15 on
+the far side. Easing `fr_trough` alone could not change that, because the gate multiplies it by 0.
+
+## What changed
+
+| Value | Run 4 | Run 5 | Why |
+| --- | --- | --- | --- |
+| sky shade floor share (world_sky.gd `fleet_shade_min`, cubemap pass only) | 0 where sun_side >= 0.1 and straight up | at least 0.4 in every direction | the darkest sky reflection rises from 0.0012 to 0.051 (linear); the far side and the sun side lobes stay as they were |
+| baked AO floor (look.gd V2 `ao_floor`) | 0.3 | 0.4 | the O1_37 overhang fold and upper-right bay are rock and bay walls, not only metal; 0.3 showed no washed-out recess on any faction, and it only moves texels the map bakes dark |
+
+`fleet_shade_min` scales `fleet_shade_floor`, which is zero with V2 off, and the visible sky pass never draws the
+reflection gradient, so what the sky shows is unchanged (Ryan's approved sky). The lower sky gets the same share: under
+the bench pitch (polar 0.98) walls facing the camera reflect the lower sky at the same angle, gated the same way.
+
+Which O1_37 pockets each part should lift (to be confirmed on the PC): the lower-right groove (dark metal) and the
+metal walls of the upper-right bay by the sky floor; the overhang fold (deck in the overhang's cast shadow plus the
+crease) by both; the bay's deep interior by the AO floor. No change to the model: the black is lighting and AO, and the
+geometry reads well once lifted (Neon kept the ridge and mottling as asset notes).
+
+## Checks (cloud, Godot 4.7.2)
+
+- `ship_look_v2_check.gd`: new assertion that the sky floor keeps 0.35 to 0.5 of itself in every direction. Fails on
+  9749e39b (no `fleet_shade_min`), passes on 15e9ac63. `sky_r512_check.gd` passes (sky shader isolation and cubemap rules).
+- `shadow_floor_probe.gd`: a dark metal ball wholly in the cast shadow of a block, seen at the look bench's pitch (view
+  7), reflects every direction of the cubemap, so it shows the zenith hole directly. A "run4" row puts the share back to 0.
+  Numbers: `probe_stats_15e9ac63.txt`. Sheet: `3020r5_sky_floor_cloud_15e9ac63.jpg` (x3 brightness, left run 4, right run 5).
+
+| Stand-in, view | Darkest third run 4 / r5 | Lit top tenth run 4 / r5 |
+| --- | --- | --- |
+| metal ball in cast shadow, view 7 | 7.6 / 12.1 (darkest 5 % of its top quarter 5.1 / 9.9) | 44.7 / 45.4 |
+| nozzle bell, shadow quarter, view 1 | 7.0 / 11.8 | 95.5 / 97.5 |
+| Corsair slots, shadow quarter, view 1 | 18.1 / 18.6 | 151.3 / 151.6 |
+| O1_37 real mesh, view 3 | 36.1 / 38.8 | 183.9 / 184.7 |
+| C14s_23 real mesh, stern view 6 | 8.4 / 9.6 | 75.7 / 78.4 |
+
+Lit tenths move under 3 levels everywhere. Lavapipe never drew the PC's pure black (other meshes, no A4 paint, its own
+SSAO), so this is direction only. The probe's mask tints are now 28 apart, so all eight parts are measured.
+
+## PC look for the Board to queue (pc-out-3020r5, LOOK3020R5)
+
+Same set and pocket boxes as pc-out-3020r4, main vs this head: six pilots at cams 26 and 170, fleet sheets on all six
+skies, moments d_cruiser and p_crit, full-size crops 33_O1_37, 03_H10_23, 12_C14s_23, 23_I15_11, with Neon's run 4 boxes
+re-measured (C14s_23 nozzle cone 75..112 x 150..205 and fluted core 78..108 x 158..198; O1_37 overhang fold 450..690 x
+415..510, lower-right groove 1260..1380 x 680..850, upper-right bay 1490..1630 x 360..440). Pass: each under about 3 %
+pure black and still the darkest part of its hull, no washed-out recess on any faction, empty sky within 2 levels of main.
