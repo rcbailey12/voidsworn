@@ -917,7 +917,7 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 	for k in active:
 		if _cancelled(cancel):
 			return {}
-		out_s[k] = _surface(surface_cache[k], ents, parts, edges, q, cell, float(job.get("ovl", 0.02)), q * 8.0, cancel, sprof)
+		out_s[k] = _surface(surface_cache[k], ents, parts, edges, q, cell, float(job.get("ovl", 0.02)), q * 8.0, cancel, sprof, k << 32)
 	if _cancelled(cancel):
 		return {}
 	var t_surf := Time.get_ticks_msec() - t_ms
@@ -1092,7 +1092,7 @@ static func _prepare_surface(sd: Dictionary, cell: float) -> void:
 
 # Displace the skin near the damage, mark removed triangles zero-area and collect cavities and overlay skins.
 static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionary, q: float, cell: float,
-		ovl: float, tess_min: float, cancel: HULL.GeometryCancel, prof := {}):
+		ovl: float, tess_min: float, cancel: HULL.GeometryCancel, prof := {}, tbase := 0):
 	var t_us := Time.get_ticks_usec()
 	var arr: Array = sd["arrays"]
 	var xf: Transform3D = sd["xf"]
@@ -1222,7 +1222,7 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 	# as one pass in candidate order.
 	var cx := {"P": P, "idx": idx, "N": N, "has_n": has_n, "nb": nb, "back": back, "cand": cand, "tl": tl, "tf": tf,
 		"lists": lists, "maps": maps, "lin": lin, "ents": ents, "q": q, "ovl": ovl, "cancel": cancel,
-		"authored": bool(sd.get("authored", false))}
+		"authored": bool(sd.get("authored", false)), "tbase": tbase}
 	var nch := PROXY.chunks(cand.size())
 	var outs: Array = []
 	for k in nch:
@@ -1285,14 +1285,17 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 			if ed.is_empty():
 				edges[key] = src_e
 				continue
-			# the later slice writes last, as the one pass did: counts add, the rest is the later writer's
+			# counts add; the rest is the highest triangle's, as in one pass
 			if src_e.has("k"):
 				ed["k"] = int(ed.get("k", 0)) + int(src_e["k"])
-				for f in ["a", "b", "na", "nb", "kc"]:
-					ed[f] = src_e[f]
+				if int(src_e["kt"]) >= int(ed.get("kt", -1)):
+					for f in ["kt", "a", "b", "na", "nb", "kc"]:
+						ed[f] = src_e[f]
 			if src_e.has("r"):
 				ed["r"] = int(ed.get("r", 0)) + int(src_e["r"])
-				ed["own"] = src_e["own"]
+				if int(src_e["rt"]) >= int(ed.get("rt", -1)):
+					ed["own"] = src_e["own"]
+					ed["rt"] = src_e["rt"]
 	t_us = PROXY.lap(prof, "tris", t_us)
 	prof["slices"] = int(prof.get("slices", 0)) + nch
 	if not changed and not removed_any:
@@ -1420,6 +1423,7 @@ static func _tris_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
 	var NR: PackedVector3Array = cx["NR"]
 	var N: PackedVector3Array = cx["N"] if cx["has_n"] else PackedVector3Array()
 	var nb: Basis = cx["nb"]
+	var tbase: int = cx.get("tbase", 0)   # a shared edge's owner: the later surface, then the higher triangle
 	var q: float = cx["q"]
 	var ovl: float = cx["ovl"]
 	var authored: bool = cx["authored"]
@@ -1460,7 +1464,10 @@ static func _tris_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
 				var key := _edge_key(pr[0], pr[1], q)
 				var ed: Dictionary = edges.get(key, {})
 				ed["r"] = int(ed.get("r", 0)) + 1
-				ed["own"] = ri
+				# issue 3080: where several triangles share an edge key, the highest triangle owns it, in any visit order
+				if tbase + t >= int(ed.get("rt", -1)):
+					ed["own"] = ri
+					ed["rt"] = tbase + t
 				edges[key] = ed
 			if not E.through and not authored:
 				_cup_tri(_part_of(parts, ri), E, lents, a, b, c, n0 + n1 + n2)
@@ -1494,11 +1501,13 @@ static func _tris_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
 			var key := _edge_key(P[ia], P[ib], q)
 			var ed: Dictionary = edges.get(key, {})
 			ed["k"] = int(ed.get("k", 0)) + 1
-			ed["a"] = Dp[ia]
-			ed["b"] = Dp[ib]
-			ed["na"] = n0 if e3 == 0 else (n1 if e3 == 1 else n2)
-			ed["nb"] = n1 if e3 == 0 else (n2 if e3 == 1 else n0)
-			ed["kc"] = DQ
+			if tbase + t >= int(ed.get("kt", -1)):
+				ed["kt"] = tbase + t
+				ed["a"] = Dp[ia]
+				ed["b"] = Dp[ib]
+				ed["na"] = n0 if e3 == 0 else (n1 if e3 == 1 else n2)
+				ed["nb"] = n1 if e3 == 0 else (n2 if e3 == 1 else n0)
+				ed["kc"] = DQ
 			edges[key] = ed
 		var ow := owner_of(Q, lents)
 		if ow < 0:
