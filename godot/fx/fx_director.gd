@@ -112,6 +112,26 @@ func note_death(now: float, id: String) -> void:
 	_stale = true
 
 
+# The next battle on a kept stage (issue 3055/3079 reset_encounter calls this through fx): no key pair, no dying ships,
+# no load and no counts carry over, so battle B is idle until its own first volley (Artoo on PR 3085). The measured
+# frame time stays: it is the machine's, and it eases on the next frames.
+func reset() -> void:
+	pair = []
+	_old_pair = []
+	_pair_at = -INF
+	_pair_off = INF
+	_old_until = -1.0
+	_dying.clear()
+	_volleys = PackedFloat64Array()
+	busy = 0.0
+	_acc.clear()
+	counts.clear()
+	shadows_cast = 0
+	_spheres.clear()
+	_lines.clear()
+	_stale = false
+
+
 func idle() -> bool:
 	return not enabled or pair.is_empty()
 

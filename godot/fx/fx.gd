@@ -1498,6 +1498,7 @@ func _update_lights() -> void:
 	var ev: Array = []
 	var keep: Array = []
 	var cp = camera.global_position if camera != null else Vector3.ZERO
+	var fresh: Array = []   # [light, its ev index] of the lights that show for the first time this frame
 	for e in _lev:
 		var a: float = now - float(e[1])
 		if a < 0.0:
@@ -1522,7 +1523,8 @@ func _update_lights() -> void:
 						break
 		e[7] = true
 		if e.size() < 9:
-			e.append(_claim_blast_shadow(e))   # issue 3063 (R555): decided once, when the light first shows
+			e.append(false)   # issue 3063 (R555): its shadow is decided once, below, when the light first shows
+			fresh.append([e, ev.size()])
 		keep.append(e)
 		var u = a / float(e[2])
 		var I = 0.0
@@ -1533,6 +1535,13 @@ func _update_lights() -> void:
 			3: I = smoothstep(0.0, 0.25, u) if u < 0.25 else pow(1.0 - (u - 0.25) / 0.75, 2.0)   # issue 504: soft rise
 		ev.append([e[0], I * float(e[3]), e[4], float(e[6]) if e.size() > 6 else 0.0, false, bool(e[8])])
 	_lev = keep
+	# Issue 3063 (Artoo on PR 3085): this frame's new blasts claim the free shadow slots biggest first, not in the
+	# order they were queued; a winner keeps its shadow for its whole life.
+	fresh.sort_custom(func(a: Array, b: Array) -> bool: return _blast_score(a[0]) > _blast_score(b[0]))
+	for f in fresh:
+		var won := _claim_blast_shadow(f[0])
+		f[0][8] = won
+		ev[int(f[1])][5] = won
 	var ks: Array = []
 	for s in _lsrc:
 		if not bool(s["on"]) or not is_instance_valid(s["node"]):
@@ -1585,8 +1594,7 @@ func _update_lights() -> void:
 func _claim_blast_shadow(e: Array) -> bool:
 	if compat or quality == "low":
 		return false
-	var score: float = DIRECTOR.shadow_score(float(e[3]), float(e[6]), int(e[5]))
-	if score <= 0.0:
+	if _blast_score(e) <= 0.0:
 		return false
 	if camera != null and camera.is_inside_tree() and not camera.is_position_in_frustum(e[0]):
 		return false
@@ -1598,6 +1606,18 @@ func _claim_blast_shadow(e: Array) -> bool:
 		return false
 	director.shadows_cast += 1
 	return true
+
+
+# Issue 3063 (Artoo on PR 3085): the director's per-battle state for a kept stage. The stage reset (issue 3055/3079
+# reset_encounter) calls this, so the next battle starts idle with an empty gas batch.
+func reset_director() -> void:
+	director.reset()
+	if gas_batch != null and gas_batch.ok:
+		gas_batch.clear()
+
+
+func _blast_score(e: Array) -> float:
+	return DIRECTOR.shadow_score(float(e[3]), float(e[6]) if e.size() > 6 else 0.0, int(e[5]))
 
 
 func shadowed_lights() -> int:

@@ -138,6 +138,14 @@ func flush(now: float) -> void:
 			_ends[i] = -1.0
 
 
+# A kept stage's next battle (with fx_director.reset): every slot parked at once.
+func clear() -> void:
+	for i in cap:
+		_park(i)
+		_ends[i] = -1.0
+	head = 0
+
+
 func live(now: float) -> int:
 	var n := 0
 	for i in cap:

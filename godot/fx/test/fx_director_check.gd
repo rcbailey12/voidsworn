@@ -180,8 +180,59 @@ func _units() -> void:
 	check(off.idle() and off.keep("spark", Vector3(900, 0, 900)), "with the setting off nothing thins")
 
 
+# Artoo on PR 3085: two blasts born on the same frame, the smaller queued first, one shadow slot: the bigger one wins
+# and keeps it. Then a kept stage's next battle starts idle after battle A fired.
+func _rank_and_reset() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var cam := Camera3D.new()
+	world.add_child(cam)
+	cam.position = Vector3(0.0, 120.0, 120.0)
+	cam.look_at(Vector3.ZERO)
+	cam.current = true
+	var fx = FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "max", "shake": 0.0, "camera": cam, "seed": 3063, "director": true})
+	if fx.compat:
+		check(true, "compat renderer: blast shadows are off, rank check skipped")
+	else:
+		fx.light(Vector3(-10, 0, 0), fx.now, 1.2, 6.0, Color.WHITE, 0, 30.0, true)   # smaller, queued first
+		fx.light(Vector3(10, 0, 0), fx.now, 1.2, 9.0, Color.WHITE, 0, 52.0, true)    # bigger, same frame
+		fx.director.frame_ms = 11.0
+		check(fx.director.shadow_slots() == 1, "one shadow slot between 10 ms and the gate")
+		fx._update_lights()
+		var won: Array = []
+		for e in fx._lev:
+			won.append(float(e[3]) if e.size() > 8 and bool(e[8]) else 0.0)
+		check(won.count(0.0) == 1 and won.has(9.0), "the bigger of two same-frame blasts takes the one shadow (%s)" % str(won))
+		fx.director.frame_ms = 0.0
+		fx._update_lights()
+		var still := 0
+		for e in fx._lev:
+			if e.size() > 8 and bool(e[8]):
+				still += 1
+		check(still == 1, "a blast keeps or never gets its shadow for its whole life, even when a slot frees (%d)" % still)
+	# battle A fires and a ship dies; the stage reset leaves battle B idle until its own first volley
+	fx.director.note_volley(fx.now, "a1", "a2")
+	fx.director.note_death(fx.now, "a2")
+	fx.director.busy = 1.0
+	fx.director.keep("spark", Vector3(500, 0, 500))
+	fx.reset_director()
+	var rep: Dictionary = fx.director.report()
+	check(fx.director.idle() and (rep["dying"] as Array).is_empty() and int(rep["volleys_in_flight"]) == 0 and float(rep["busy"]) == 0.0
+		and (rep["counts"] as Dictionary).is_empty(), "after the stage reset battle B starts idle (%s)" % JSON.stringify(rep))
+	check(fx.director.keep("spark", Vector3(500, 0, 500)), "battle B's first spark far from anything is kept before its first volley")
+	check(fx.gas_batch == null or not fx.gas_batch.ok or fx.gas_batch.live(fx.now) == 0, "the reset parks every batched puff")
+	fx.release()
+	world.queue_free()
+	for i in 4:
+		await process_frame
+
+
 func _run() -> void:
 	_units()
+	await _rank_and_reset()
 	var a: Dictionary = await _stress(false)
 	var b: Dictionary = await _stress(true)
 	var ca: Dictionary = a["director"]["counts"]
