@@ -639,7 +639,7 @@ exterior lighting, per-faction micro-detail, PBR separation and Godot 4.7 engine
 default-on Space PBR reflection IBL and per-faction `ao_light_affect`, zoom-tracked crisp contact shadows without `LookRim`
 plastic glare, BC5 ship normal compression (already true BC5: S3TC with the normal source, as Godot 4.7 has no RGTC mode; guarded by `ship_look_v2_check`), native per-faction PBR channels and six faction tiling micro-detail
 normal/roughness maps, true paint-vs-metal separation, massive-scale cues, a hard export ban on lossy `.jpg` normal and ORM
-maps, battle 3D LUT + kill-cam DoF + selective SSR/CompositorEffect (R554, Ryan Dec 6 2026: BattleLens lensing and shockwaves, SSR, close-up DoF and scorch decals go on after one look test each, the LUT grade is already on; the key and rim light follow the board's landmark, the Hollow Sun or planet, and reflections come from the real battle sky), plus cached `.gdshader` PSOs, BC7 world VRAM
+maps, battle 3D LUT + kill-cam DoF + selective SSR/CompositorEffect (R554, Ryan Dec 6 2026: BattleLens shockwaves, SSR and close-up DoF go on after one look test each, the LUT grade is already on, gravity lensing and scorch decals stay off until Ryan picks from the same sheet; the key and rim light follow the board's landmark, the Hollow Sun or planet, and reflections come from the real battle sky), plus cached `.gdshader` PSOs, BC7 world VRAM
 compression, FSR 2.2 AA option and empty volumetric fog gating). A fix for one faction is made at the shared root for all
 six. Why: silo patches kept drifting (chalk-white Directorate corridors, neon Chorus organs from diagram colours, clay-ish
 ship exteriors under black-space reflection defaults, purple and mustard leaks, unwired 8K planet maps, runtime shader

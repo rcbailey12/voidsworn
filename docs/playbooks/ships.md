@@ -114,8 +114,8 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    reflective champagne pearl ribbons (warm, never lilac grey: issue 1282), many and fine, each a bundle of strands with silver
    lines and a colour shift, over a core of emissive amber, violet and emerald stained-glass mosaic panels lit from behind (hot
    in the middle, dark at the lead edge), one colour per leaf as on I8_37 (`parts.MIX` 'blocks', R431; the Nov 21 marble read as pastel confetti in game); the pearl is the shell, built on every hull, strike craft included (Ryan Nov 24), with the kit's `hull.i8_field` and `hull.i8_shell` (the CD5 Ark's twelve fine pillowed ribbons spiralling round the body with crossing leaves that curl up, scaled to the hull; Ryan Nov 23: the white "more detailed and wrapping" like I8_37), in I8_37's warm white, not gold (`stack.LOOK` pearl) and the glass shows only in the seams and openings between
-   ribbons, as on I8_37: [R555, Ryan Dec 6 2026: the bare-glass cap is removed for the blown-glass direction; `hull.mosaic_share` is reported only] formerly at most `stack.MOSAIC_MAX` (0.42) of the outside was bare glass from above or from the battle camera,
-   measured by the kit review (`hull.mosaic_share`; R431, Ryan Nov 23 2026: "the top is how we want it to look
+   ribbons, as on I8_37: at most `stack.MOSAIC_MAX` (0.42) of the outside is bare glass from above or from the battle camera,
+   measured and enforced by the kit review (`hull.mosaic_share`; R431, Ryan Nov 23 2026: "the top is how we want it to look
    ascross the board", after the Prism I15_11 showed about 0.77 glass; the old "ribbons cover under half" wording let it
    through); a slender spindle, about 4 to 1; stones are cut and
    glowing, and optics are small glints, never domes (round 5 outside read, Nov 19). Judge each round at camera 170 beside the
@@ -628,14 +628,15 @@ we don't run into the issues of before with just empty looking husks". What he w
   the glow and the area light budget; the stack only picks the trim set per role (`interior_trim.py`: panels, flesh, bone,
   glass; albedo, ORM, normal, emission). Rooms
   differ by their modeled pieces, roughness and panel contrast, and a fixed per-zone shift of at most 15 percent, never by
-  colour coding. Shared starting values (sheet warnings, never fails, R555): every role but bone and glass about 0.11 linear albedo (`WALL_MAX`), trim light about
+  colour coding. Shared budgets: every role but bone and glass at most 0.11 linear albedo (`WALL_MAX`), trim light at most
   0.25 area weighted (`EMISSION_AREA_MAX`), and only the core keeps a constant light. The values match the 1741 breach interior
   (faction_looks.json `wound`). Chorus bone is dry ochre-ivory with no glow and its tissue deep wet crimson-umber with a few
   dim olive-amber pores (Ryan, Nov 22, insides only; the hull keeps its olive hide); the Directorate is cool brushed steel-slate
   with blue strips. Stage 7 writes one `<CODE>_inside_<style>_<key>_*` set per trim style, records each interior map's
   measured mean and copies each room material's role into the contract as `interior_roles` (Godot's glTF import drops material
   extras; the game's breach shader reads this, PR 1755), and `check_export.py` fails a V2 export with a room surface without UVs, a painted room material without the
-  trim maps or without its `interior_role`, a role that does not match its zone, a room off its faction's table, a non-core constant light, a lit unlit role, a Chorus room with metal,
+  trim maps or without its `interior_role`, a role that does not match its zone, a room off its faction's table, a wall over the
+  ceiling, a non-core constant light, a lit unlit role or trim light over the faction's budget, a Chorus room with metal,
   magenta, neon lime or glowing bone, a Glasswright room with metal, or an Eclipse room whose green is not its lowest channel;
   interior triangles over 45 percent of the ship are reported, never a fail (rule 3.9). Review the result with
   `python tools/blender/build_sheets/cutaway.py <blend> <out> "<title>"` (centreline section, plan section, close cutaway;
