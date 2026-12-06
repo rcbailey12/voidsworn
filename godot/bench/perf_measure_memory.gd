@@ -8,7 +8,6 @@ const WORLD := preload("res://world/world.gd")
 const MAPS := ["planet", "storm", "belt"]
 const STAGES := ["map", "battle_1", "leave_1", "battle_2", "leave_2"]
 const CAMPAIGN_SEED := 2691
-const PICTURES := preload("res://tools/picture_provenance.gd")
 
 
 class Fixture extends GATE:
@@ -70,7 +69,8 @@ func _snapshot(stage: String, map_ui: CanvasLayer, battle: Node, shown: SubViewp
 	var timing := await _frame_times(240) if shown != null else {}
 	if shown != null and "--pictures" in OS.get_cmdline_user_args():
 		var shot := argument("--out").get_basename() + "_" + stage + ".png"
-		if PICTURES.save_png(shown.get_texture().get_image(), shot, PICTURES.capture_stage()) != OK:
+		var stamp := preload("res://tools/picture_provenance.gd")
+		if preload("res://tools/picture_provenance.gd").save_png(shown.get_texture().get_image(), shot, stamp.capture_stage()) != OK:
 			fail("Cannot save " + shot)
 			return {}
 	var snapshot := {"stage": stage, "frame_time": timing, "bake_trial": OS.get_environment("VS_PLANET_BAKE_TRIAL"), "video_bytes": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED),
