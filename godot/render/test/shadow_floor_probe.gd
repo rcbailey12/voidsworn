@@ -193,12 +193,12 @@ func _run() -> void:
 		_light({})
 		_mask(true)
 		mask = await _grab()
-		mask.save_png(out.path_join("mask_v%d.png" % view))
+		preload("res://tools/picture_provenance.gd").save_png(mask, out.path_join("mask_v%d.png" % view), preload("res://tools/picture_provenance.gd").capture_stage())
 		_mask(false)
 		for row in rows:
 			_light(row[1])
 			var img := await _grab()
-			img.save_png(out.path_join("%s_v%d.png" % [row[0], view]))
+			preload("res://tools/picture_provenance.gd").save_png(img, out.path_join("%s_v%d.png" % [row[0], view]), preload("res://tools/picture_provenance.gd").capture_stage())
 			report += "%s view %d: ambient %.4f fill %.4f key %.2f blur %.2f\n" % [row[0], view, env.ambient_light_energy,
 				fill.light_energy, key.light_energy, key.shadow_blur]
 			report += _stats(img, mask, "%s v%d" % [row[0], view])
