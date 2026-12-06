@@ -38,7 +38,10 @@ extends "res://bench/scene_gate.gd"
 #            2 on are warm. Per session: frame, GPU and CPU p50, p99 and worst; the worst frame in the second after each
 #            first use (first volley, first shield break, first wound, first death); late shaders; the battle load
 #            (build time and its worst frame); the flash counter's busiest second; texture, buffer and video memory,
-#            Godot's static memory and the two slice ships' texture payloads, after each battle and after it is freed.
+#            Godot's own static allocations (not the Windows process RAM, which Godot cannot read) and the two slice
+#            ships' texture payloads, after each battle and after it is freed. The 3D scale is set before each build,
+#            so the load is timed at the size it reports. The first-use window is one second by the clock; a warm
+#            session missing any of the four first uses leaves that measure unmeasured (first_use_missing).
 #            --res 2160 draws the 3D scene at 3840x2160 (scaling_3d_scale 2.0, HUD at 1080p: scene_gate's res_2160).
 #            --solo measures the two ships alone. Writes DIR/slice_timing_<res>.json and DIR/slice_timing_<res>.md (each
 #            measure next to Neon's bar from bench/slice_vigil_prism_targets.json: targets to measure, not claims).
@@ -996,7 +999,10 @@ func _mem() -> Dictionary:
 	return {"texture_mb": snappedf(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0, 0.01),
 		"buffer_mb": snappedf(Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED) / 1048576.0, 0.01),
 		"video_mb": snappedf(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, 0.01),
-		"static_mb": snappedf(Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, 0.01),
+		# Godot's own static allocations; the Windows process RAM (RSS) is not readable from inside Godot and is not
+		# measured here (the PC watchdog's log has the process)
+		"godot_static_mb": snappedf(Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, 0.01),
+		"process_rss_mb": null,
 		"objects": int(Performance.get_monitor(Performance.OBJECT_COUNT))}
 
 
@@ -1024,15 +1030,21 @@ func _timing_session(s: int, res: String, secs: float) -> Dictionary:
 	volleys_on = false
 	volley_t = 0.0
 	stage = "slice timing session %d (%s)" % [s + 1, res]
+	# the resolution is set before the build, so the load (and its worst frame) is timed at the size it reports
+	var vp := get_viewport()
+	vp.scaling_3d_scale = 2.0 if res == "2160" else 1.0
 	if not await _slice_build("timing_%s_s%d" % [res, s + 1]):
 		return {}
 	if PG.stop_if_any():
 		_sl_fail("a ship drew as a placeholder block")
 		return {}
-	var vp := get_viewport()
-	vp.scaling_3d_scale = 2.0 if res == "2160" else 1.0
 	var row := {"session": s + 1, "warmth": "cold" if s == 0 else "warm", "codes": _codes(),
-		"load": {"build_ms": snappedf(build_ms, 0.1), "frames": _load_frames.size(), "worst_frame_ms": snappedf(_max(_load_frames), 0.1)}}
+		"load": {"build_ms": snappedf(build_ms, 0.1), "frames": _load_frames.size(), "worst_frame_ms": snappedf(_max(_load_frames), 0.1),
+			"viewport": [vp.get_visible_rect().size.x, vp.get_visible_rect().size.y], "scaling_3d": vp.scaling_3d_scale,
+			"render_3d": [int(vp.get_visible_rect().size.x * vp.scaling_3d_scale), int(vp.get_visible_rect().size.y * vp.scaling_3d_scale)]}}
+	if absf(vp.scaling_3d_scale - (2.0 if res == "2160" else 1.0)) > 0.001:
+		_sl_fail("the battle build changed the 3D scale to %.2f (asked %s)" % [vp.scaling_3d_scale, res])
+		return {}
 	if b.gfx != null and "prep_clock" in b.gfx:
 		row["load"]["prep_clock"] = b.gfx.prep_clock   # issue 3038's warm-up clock, when the commit has it
 	_set_cam(_pair_focus(), 170.0)
@@ -1048,6 +1060,7 @@ func _timing_session(s: int, res: String, secs: float) -> Dictionary:
 		(fx.flash_area_log as Array).clear()
 	var rid := vp.get_viewport_rid()
 	var cols := {"frame": [], "gpu": [], "cpu": []}
+	var ends: Array = []   # each measured frame's end, seconds since the window opened
 	var events := {}
 	var plan := {"move": 2.0}
 	var mv: Dictionary = layout.get("move", {})
@@ -1125,6 +1138,7 @@ func _timing_session(s: int, res: String, secs: float) -> Dictionary:
 		await get_tree().process_frame
 		var now := Time.get_ticks_usec()
 		cols["frame"].append((now - last) / 1000.0)
+		ends.append((now - t_start) / 1000000.0)
 		last = now
 		cols["gpu"].append(RenderingServer.viewport_get_measured_render_time_gpu(rid))
 		cols["cpu"].append(RenderingServer.viewport_get_measured_render_time_cpu(rid))
@@ -1132,15 +1146,12 @@ func _timing_session(s: int, res: String, secs: float) -> Dictionary:
 	row["frames"] = cols["frame"].size()
 	for k in cols:
 		row[k + "_ms"] = _stats(cols[k])
-	# the worst frame in the second after each first use (60 frames, or to the end)
+	# the worst frame that ends within one second (by the clock, not a frame count) after each first use
 	var first_use := {}
 	for k in events:
-		var fi := int(events[k]["frame"])
-		var win: Array = cols["frame"].slice(fi, mini(fi + 60, cols["frame"].size()))
-		var e: Dictionary = events[k].duplicate()
-		e["worst_frame_ms"] = snappedf(_max(win), 0.001)
-		first_use[k] = e
+		first_use[k] = window_worst(events[k], cols["frame"], ends, 1.0)
 	row["events"] = first_use
+	row["missing_events"] = FIRST_USE.filter(func(k): return not first_use.has(k))
 	row["script_reached"] = phase
 	row["late_shaders"] = HULL.late_shader_count()
 	row["late_shader_names"] = HULL.late_shader_names()
@@ -1159,6 +1170,23 @@ func _timing_session(s: int, res: String, secs: float) -> Dictionary:
 		float(row["frame_ms"].get("worst", 0)), float(row["gpu_ms"].get("p99", 0)), float(row["load"]["worst_frame_ms"]),
 		int(row["late_shaders"]), float(row["memory_live"]["texture_mb"])])
 	return row
+
+
+# the event's receipt plus the worst frame among the frames from the event's own frame to the last that ends inside
+# `secs` of the event; "frames" says how many that was
+static func window_worst(ev: Dictionary, frames: Array, ends: Array, secs: float) -> Dictionary:
+	var e: Dictionary = ev.duplicate()
+	var fi := int(ev["frame"])
+	var t0 := float(ev["t"])
+	var win: Array = []
+	for j in range(fi, mini(frames.size(), ends.size())):
+		if j > fi and float(ends[j]) > t0 + secs:
+			break
+		win.append(frames[j])
+	e["window_s"] = secs
+	e["window_frames"] = win.size()
+	e["worst_frame_ms"] = snappedf(_max(win), 0.001) if not win.is_empty() else null
+	return e
 
 
 static func _max(v: Array) -> float:
@@ -1200,6 +1228,7 @@ func _timing_summary(rows: Array) -> Dictionary:
 	sm["cold_worst_frame_ms"] = snappedf(cold_worst, 0.1)
 	var wl := 0.0
 	var wf := 0.0
+	var missing: Array = []
 	var wp99 := 0.0
 	var ww := 0.0
 	var late := 0
@@ -1210,12 +1239,17 @@ func _timing_summary(rows: Array) -> Dictionary:
 		ww = maxf(ww, float(r["frame_ms"].get("worst", 0.0)))
 		late = maxi(late, int(r["late_shaders"]))
 		for k in FIRST_USE:
-			if r["events"].has(k):
-				wf = maxf(wf, float(r["events"][k]["worst_frame_ms"]))
+			var ev: Dictionary = r["events"].get(k, {})
+			if ev.is_empty() or ev.get("worst_frame_ms") == null:
+				missing.append("session %d: %s" % [int(r.get("session", 0)), k])
+			else:
+				wf = maxf(wf, float(ev["worst_frame_ms"]))
 	for r in rows:
 		flash = maxi(flash, int(r["flash"].get("busiest_second", 0)))
 	sm["warm_load_worst_frame_ms"] = snappedf(wl, 0.1)
-	sm["warm_first_use_worst_frame_ms"] = snappedf(wf, 0.1)
+	# a warm run without all four first-use receipts leaves the measure unmeasured, never green on what it did reach
+	sm["warm_first_use_worst_frame_ms"] = snappedf(wf, 0.1) if missing.is_empty() and not warm.is_empty() else null
+	sm["first_use_missing"] = missing
 	sm["warm_p99_frame_ms"] = snappedf(wp99, 0.01)
 	sm["warm_worst_frame_ms"] = snappedf(ww, 0.01)
 	sm["warm_late_shaders_max"] = late
@@ -1257,6 +1291,9 @@ func _write_md(name: String, rep: Dictionary) -> void:
 			meets = "yes" if float(got) <= float(t["max"]) else "no"
 		lines.append("| %s | %s | %s | %s |" % [key, str(t["bar"]), str(got), meets])
 	lines.append("")
+	if not (sm.get("first_use_missing", []) as Array).is_empty():
+		lines.append("First use not measured: missing %s." % ", ".join(PackedStringArray(sm["first_use_missing"])))
+		lines.append("")
 	lines.append("Per session: see %s.json (frame, GPU and CPU p50/p99/worst, first-use windows, load, memory)." % name.get_basename())
 	var f := FileAccess.open(out.path_join(name), FileAccess.WRITE)
 	if f != null:

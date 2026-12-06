@@ -117,7 +117,8 @@ func _init() -> void:
 	check(tg is Dictionary and (tg.get("numeric", []) as Array).size() >= 10, "Neon's numeric targets load")
 	var row := func(late: int, p99: float, worst: float, load_w: float, fu: float, tex: float, buf: float, fl: int) -> Dictionary:
 		return {"load": {"worst_frame_ms": load_w}, "frame_ms": {"p99": p99, "worst": worst}, "late_shaders": late,
-			"events": {"first_volley": {"worst_frame_ms": fu}, "first_death": {"worst_frame_ms": fu * 0.5}},
+			"events": {"first_volley": {"worst_frame_ms": fu}, "first_shield_break": {"worst_frame_ms": fu * 0.9},
+				"first_wound": {"worst_frame_ms": fu * 0.8}, "first_death": {"worst_frame_ms": fu * 0.5}},
 			"flash": {"busiest_second": fl}, "memory_after_free": {"texture_mb": tex, "buffer_mb": buf},
 			"ship_textures": {"V16_37": {"payload_mb": 40.0}, "I15_11": {"payload_mb": 30.0}}}
 	var rows: Array = [row.call(9, 30.0, 1400.0, 1200.0, 900.0, 100.0, 50.0, 2), row.call(0, 7.0, 15.0, 200.0, 12.0, 100.0, 50.0, 3),
@@ -132,6 +133,22 @@ func _init() -> void:
 	check(is_equal_approx(float(sm["texture_drift_after_battle2_pct"]), 4.0), "texture drift after battle 2 is 4%% (%s)" % str(sm["texture_drift_after_battle2_pct"]))
 	check(is_equal_approx(float(sm["buffer_drift_after_battle2_pct"]), 2.0), "buffer drift after battle 2 is 2%% (%s)" % str(sm["buffer_drift_after_battle2_pct"]))
 	check(int(sm["flash_busiest_second_max"]) == 3, "busiest flash second over every session (%s)" % str(sm["flash_busiest_second_max"]))
+	# Artoo on 2c2d9b7d: a warm run that never reached a first use leaves the measure unmeasured, never green
+	var short: Array = rows.duplicate(true)
+	(short[2]["events"] as Dictionary).erase("first_wound")
+	var sm2: Dictionary = bench._timing_summary(short)
+	check(sm2["warm_first_use_worst_frame_ms"] == null, "a warm run without its wound leaves first use unmeasured (%s)" % str(sm2["warm_first_use_worst_frame_ms"]))
+	check(str(sm2["first_use_missing"]) == str(["session 0: first_wound"]), "and names what is missing (%s)" % str(sm2["first_use_missing"]))
+	# the first-use window is one second by the clock: at 4 ms frames it holds about 250 frames, not 60
+	var frames: Array = []
+	var ends: Array = []
+	for j in 600:
+		frames.append(50.0 if j == 200 else 4.0)
+		ends.append((j + 1) * 0.004)
+	var w: Dictionary = S.window_worst({"frame": 10, "t": 0.04}, frames, ends, 1.0)
+	check(absi(int(w["window_frames"]) - 250) <= 1 and is_equal_approx(float(w["worst_frame_ms"]), 50.0), "a one-second window by the clock (%d frames, worst %s)" % [int(w["window_frames"]), str(w["worst_frame_ms"])])
+	var w2: Dictionary = S.window_worst({"frame": 590, "t": 2.36}, frames, ends, 1.0)
+	check(int(w2["window_frames"]) == 10, "a window cut by the end of the run keeps what it has (%d frames)" % int(w2["window_frames"]))
 	# the beat list and the look_bench rows
 	check(bench.BEATS.size() == 8 and str(bench.BEATS[0][0]) == "plan" and str(bench.BEATS[7][0]) == "wreck", "seven beats, the last as breakup and wreck")
 	var lm = JSON.parse_string(FileAccess.get_file_as_string("res://bench/look_moments_slice_vigil_prism.json"))
