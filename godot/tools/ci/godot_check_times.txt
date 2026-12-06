@@ -290,6 +290,7 @@ throwaway_profile_check 1
 title_continue_test 4
 title_settings_test 2
 torpedo_flat_flight_check 1
+launch_speed_curve_check 1
 trail_kit_isolation_check 1
 tree_gun_limits_2171_test 1
 tree_prompt_test 2

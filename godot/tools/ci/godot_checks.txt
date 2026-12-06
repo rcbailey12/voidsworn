@@ -256,6 +256,7 @@ headless|fx/test/capability_loss_check.gd|-|-|issue 1741 M3 (R416, Wounds V2): a
 headless|fx/test/playtest_batch3_check.gd|-|-|hits keep the skin, heavy damage opens a break, exhaust stays in space
 headless|fx/test/squadron_check.gd|-|-|451 squadron and carrier checks on stand-in craft
 headless|fx/test/torpedo_flat_flight_check.gd|-|-|issue 1713 (Ryan, Nov 22: "I'd think we'd keep it flat"): a torpedo or rocket slides out of a deck tube at most about 20 degrees up, then never climbs above the higher of its ignition point and its target
+headless|fx/test/launch_speed_curve_check.gd|-|-|issue 3112 (Ryan, Dec 6: rockets and torpedoes "jump out of the ship, stop and then accerlate"): a torpedo, rockets and a star round traced per frame from the tube mouth to impact; speed only rises, no stop at ignition, no position jump
 headless|render/test/arrival_warm_check.gd|-|-|issue 1289: the arrival warm kit builds the reinforcement's hull into the effects for the load, then parks it hidden and keeps it loaded
 headless|render/test/install_refresh_check.gd|-|-|issue 592: the stage 7 install route in user://: the real asset builder (--ships-only) rebuilds a replaced hull's cache entry, drops its old damage and wreck scenes, and ShipView draws the new hull
 headless|render/test/fallback_finish_cache_check.gd|-|-|issue 2392 (Artoo, PR 2689): the real asset builder bakes hull_table FINISH into a plain fallback hull, records the finish in the cache entry, rebuilds a reused entry carrying another finish, and keeps a matching entry warm
