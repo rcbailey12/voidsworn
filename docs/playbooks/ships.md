@@ -786,7 +786,7 @@ Build sheet: docs/ship_pipeline/build_sheets/SHIP/ (passed standard.md on <date>
 Route per part: kit, hand-built, or generated (generated names its reviewed part-library entry, R96 Q5)
 Inside: the sheet's INSIDE section (decks, frames, spaces and machinery through the whole hull, armour, break lines by the faction's rule, breach anchors)
 Paint stack: the faction paint by name (sheet ships: tools/blender/kits/FACTION/stack.py, "bake": "stack"; traced hulls: paint.py), its masks, trim sheets and decals (R96 Q1)
-Budget: triangles, draw calls and surfaces reported; scene gate ms measured on the 5080 (R111)
+Budget: triangles, draw calls and surfaces reported; scene gate ms measured on the 5080 (R111); a triangle count alone never cuts detail that reads on screen (R553)
 ```
 
 The four last lines are filled in before the build starts. A change to the sheet during the build is written on the sheet,
