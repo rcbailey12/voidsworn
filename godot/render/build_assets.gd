@@ -382,7 +382,32 @@ func _build_a4_ships() -> void:
 			_save_manifest()
 			print("[assets] A4 ship %s%s" % [code, " (+ breach parts)" if e.has("damage") else ""])
 	manifest.erase("next_ship")
+	_prune_stale_parts()
 	_check_a4_ships()
+
+
+# Issue 3081: a hull re-exported without breach parts or wreck chunks loses its manifest's damage and wreck rows, but the
+# old scene files stayed in gen/damage and gen/wreck (19 of each on the PC, Dec 6). Nothing loads them, yet the export
+# packed them, and they still named maps the package no longer carries. Remove every damage or wreck scene no manifest
+# row names; they are build output, rebuilt from the hull's own glb if it comes back.
+func _prune_stale_parts() -> void:
+	var named := {}
+	for code in manifest["ships"]:
+		var e = manifest["ships"][code]
+		if e is Dictionary:
+			for k in ["damage", "wreck"]:
+				if e.has(k):
+					named[str(e[k])] = true
+	for d in ["damage", "wreck"]:
+		var dir := gen_root.path_join(d)
+		var da := DirAccess.open(dir)
+		if da == null:
+			continue
+		for f in da.get_files():
+			var p := dir.path_join(f)
+			if f.ends_with("_%s.scn" % d) and not named.has(p):
+				if DirAccess.remove_absolute(ProjectSettings.globalize_path(p)) == OK:
+					print("[assets] removed stale %s scene %s (no manifest row names it)" % [d, p])
 
 
 # Shared by the builder and the install readback. The new stamp format also refreshes older ship scenes once.
