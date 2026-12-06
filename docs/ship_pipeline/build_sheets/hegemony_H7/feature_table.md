@@ -170,6 +170,7 @@ Written from the concept before modelling; ticked per blob-sweep cell (present, 
 - **Flat belly through all three modules.** Ryan, Nov 22 2026: flatten the speedboat keel into a space hull (rule 4.1).
 - **The armour skin now carries the seams and counterbores itself, at or below the loft datum.** R540 and R551: three long deck courses taper with the dart, with cuts on the frame register rather than a patchwork of overlaid plates.
 - **A blue-lit intake is milled into the bow above the fixed plasma casemate, with dark segment bands inset at the original break joints.** Carry the approved H10_23 family cues at frigate scale with the same kit finish, without changing the outline, cannon, or break paths.
+- **Run 6 finish only.** The Picket deck uses the standard Meridian satin coat again. The kit brings out the already milled lips and recesses with its bare steel tone and geometry masks instead of adding a second grain layer. The collar bands, intake, outline, and internal build stay as in run 5.
 - **Three visible flak emitters on a low eight-sided plinth.** designs.md: three emitters; the plinth lifts their firing plane over the receiver (R240).
 - **No drone doors, window slits or deck louvres over the capacitors: Astra's light races and boarding doors carry the lights and the access.** Ryan, Nov 23 2026: the added Opus fittings read as a different colour and patched on at random; fewer, placed with intent (R442 follow-up).
 

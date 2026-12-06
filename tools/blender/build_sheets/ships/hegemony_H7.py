@@ -45,6 +45,7 @@ FACE = 3.22
 BARB = (-.81, .08, .36)          # the flak barbette plinth: x, height, radius
 BAND = .09                      # half width of each dark segment collar
 REGISTER = (-2.66, -2.10, -1.31, -.40, .14, .71, 1.31, 1.98, 2.42)
+INTAKE_START = 2.63
 INTAKE_DEPTH = .068
 
 
@@ -135,7 +136,7 @@ def engraving(face):
         # The bow's open field window, at frigate scale. Its milled floor
         # carries the chilled intake contacts, ahead of the hatch and above
         # the unchanged plasma bores. Neither light projects onto the roof.
-        slot(2.63, 3.12, .21, .79, .070, .085, INTAKE_DEPTH, 'dark')
+        slot(INTAKE_START, 3.12, .21, .79, .070, .085, INTAKE_DEPTH, 'dark')
     return cuts
 
 
@@ -227,6 +228,13 @@ def machined_skin(K):
     bm.to_mesh(ob.data)
     bm.free()
     ob.data.update()
+    # Let the kit finish this continuous milled skin without touching the
+    # separately finished break collars or the recessed blue bow intake.
+    finish_faces = ob.data.attributes.new('meridian_milled_skin', 'FLOAT', 'FACE')
+    finish_faces.data.foreach_set('value', [
+        float(p.center.x < INTAKE_START and all(abs(p.center.x - x) >= BAND for x in SEAMS))
+        for p in ob.data.polygons
+    ])
     skin = ob.modifiers.new('shell', 'SOLIDIFY')
     skin.thickness = SHELL
     skin.offset = -1
