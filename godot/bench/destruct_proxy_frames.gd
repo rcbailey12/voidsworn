@@ -3,7 +3,8 @@ extends SceneTree
 ## both installed hulls side by side on one fx, in a game window (Forward+, vsync off), both hit on the same frame.
 ## Phases: cold (the session's first wound on each hull: stand-ins and grids built), then warm twice (another section
 ## each time). Per phase: each ship's time from the hit to its rebuilt wound on screen (the apply has run and no rebuild
-## is pending), the worst frame, frames over 33 ms and the mean frame, from the hit until both are on screen plus 0.5 s.
+## is pending); then, separately, the worst frame, the hit frame itself (its clock starts before the sync calls), frames over
+## 33 ms and the mean frame, from the hit until both are on screen plus 0.5 s.
 ## Runs on a commit without the stand-in too (the PC job copies it onto the control side).
 ## Cloud smoke with two dense synthetic hulls: ... -- <out.json> synthetic 1024 640
 ##   godot --path godot --rendering-method forward_plus --windowed --resolution 1920x1080 --disable-vsync \
@@ -140,15 +141,20 @@ func _phase(name: String, section: String) -> Dictionary:
 	var before := {}
 	for e in ships:
 		before[e[0]] = (e[2].mark_ms as Array).size()
+	# the hit lands at the start of a frame, and that frame's clock starts before the sync calls, so the hit's own
+	# main-thread cost is in the first frame sample (Artoo, PR 3093)
+	await process_frame
 	var t0 := Time.get_ticks_usec()
+	var last := t0
 	for e in ships:
 		fx.sync_ship(e[0], _state(_hp["eng"], _hp["mid"], _hp["prow"]))
+	var hit_call_ms := (Time.get_ticks_usec() - t0) / 1000.0
 	var shown := {}
 	var worst := 0.0
+	var hit_frame_ms := -1.0
 	var over := 0
 	var n := 0
 	var sum := 0.0
-	var last := Time.get_ticks_usec()
 	var done_at := -1
 	while true:
 		await process_frame
@@ -156,6 +162,8 @@ func _phase(name: String, section: String) -> Dictionary:
 		var dt := (now - last) / 1000.0
 		last = now
 		worst = maxf(worst, dt)
+		if hit_frame_ms < 0.0:
+			hit_frame_ms = dt
 		over += 1 if dt > 33.3 else 0
 		sum += dt
 		n += 1
@@ -174,9 +182,10 @@ func _phase(name: String, section: String) -> Dictionary:
 		vis[e[1]] = shown.get(e[0], -1.0)
 		var mm: Array = e[2].mark_ms
 		print("FRAMES %s %s visible=%.0f ms rebuilds=%s" % [name, e[1], float(vis[e[1]]), str(mm.slice(int(before[e[0]])))])
-	var r := {"phase": name, "section": section, "visible_ms": vis, "worst_ms": worst, "frames_over_33ms": over, "frames": n,
-		"mean_ms": sum / maxf(n, 1), "shown": shown.size() == ships.size()}
-	print("FRAMES %s worst=%.1f ms over33=%d frames=%d mean=%.1f ms" % [name, worst, over, n, r["mean_ms"]])
+	var r := {"phase": name, "section": section, "visible_ms": vis, "worst_ms": worst, "hit_frame_ms": hit_frame_ms,
+		"hit_call_ms": hit_call_ms, "frames_over_33ms": over, "frames": n, "mean_ms": sum / maxf(n, 1), "shown": shown.size() == ships.size()}
+	print("FRAMES %s worst=%.1f ms hit_frame=%.1f ms (sync calls %.1f ms) over33=%d frames=%d mean=%.1f ms" % [name, worst,
+		hit_frame_ms, hit_call_ms, over, n, r["mean_ms"]])
 	return r
 
 

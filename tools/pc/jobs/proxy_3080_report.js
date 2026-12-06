@@ -109,20 +109,23 @@ if (!off || !on || !ctl) {
 
 // 3. two dense hulls hit in the same battle, in a game window
 lines.push('## Two dense hulls hit together, game window (destruct_proxy_frames.gd)', '');
-lines.push('| run | phase | time to wound on screen (per hull) | worst frame | frames over 33 ms | mean frame |', '|---|---|---|---|---|---|');
+lines.push('Time to the wound on screen, then frame pacing from the hit frame on (the hit frame is timed from before the sync calls).', '');
+lines.push('| run | phase | time to wound on screen (per hull) | worst frame | hit frame (sync calls) | frames over 33 ms | mean frame |', '|---|---|---|---|---|---|---|');
 for (const [run, file, optional] of [['head, stand-in on', 'head/frames_on.json'], ['head, stand-in off', 'head/frames_off.json'],
   ['main', 'control/frames.json'], ['head, stand-in on, wound pass on free lanes (VS_DESTRUCT_LANES=1, information)', 'head/frames_lanes.json', true]]) {
   const f = readJson(path.join(out, file));
-  if (!f && optional) { lines.push(`| ${run} | not run | | | | |`); continue; }
-  if (!f) { problems.push(`${file} is missing or unreadable`); lines.push(`| ${run} | INCOMPLETE | | | | |`); continue; }
+  if (!f && optional) { lines.push(`| ${run} | not run | | | | | |`); continue; }
+  if (!f) { problems.push(`${file} is missing or unreadable`); lines.push(`| ${run} | INCOMPLETE | | | | | |`); continue; }
   if (f.display === 'headless') problems.push(`${file} ran headless, not in a game window`);
   for (const p of f.phases || []) {
     const vis = Object.entries(p.visible_ms || {}).map(([h, ms]) => `${h} ${ms < 0 ? 'NOT SHOWN' : Math.round(ms) + ' ms'}`).join(', ');
     if (!p.shown) problems.push(`${file} ${p.phase}: a wound never reached the screen`);
-    lines.push(`| ${run} | ${p.phase} | ${vis} | ${p.worst_ms.toFixed(1)} ms | ${p.frames_over_33ms} | ${p.mean_ms.toFixed(1)} ms |`);
+    if (typeof p.hit_frame_ms !== 'number' || p.hit_frame_ms < 0) problems.push(`${file} ${p.phase}: no hit frame timing`);
+    const hit = typeof p.hit_frame_ms === 'number' ? `${p.hit_frame_ms.toFixed(1)} ms (${Number(p.hit_call_ms || 0).toFixed(1)} ms)` : '-';
+    lines.push(`| ${run} | ${p.phase} | ${vis} | ${p.worst_ms.toFixed(1)} ms | ${hit} | ${p.frames_over_33ms} | ${p.mean_ms.toFixed(1)} ms |`);
   }
   if ((f.phases || []).length < 3) problems.push(`${file}: ${(f.phases || []).length} phases, expected cold, warm, warm2`);
-  lines.push(`| ${run} | baseline | | ${f.baseline ? f.baseline.worst_ms.toFixed(1) : '-'} ms | | ${f.baseline ? f.baseline.mean_ms.toFixed(1) : '-'} ms |`);
+  lines.push(`| ${run} | baseline | | ${f.baseline ? f.baseline.worst_ms.toFixed(1) : '-'} ms | | | ${f.baseline ? f.baseline.mean_ms.toFixed(1) : '-'} ms |`);
 }
 lines.push('');
 
