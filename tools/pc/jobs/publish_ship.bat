@@ -250,6 +250,9 @@ fc /b "%P%\real_opts_before.txt" "%P%\real_opts_after.txt" > nul || set "OPTSBAD
 if defined OPTSBAD if defined FAILED set "FAILED=%FAILED%; %OPTSBAD%"
 if defined OPTSBAD if not defined FAILED set "FAILED=%OPTSBAD%"
 :ending
+rem Issue 3056: whatever the outcome, compare build\godot's ship manifest with main's and relay a patch per drifting row
+rem (manifest_drift.bat; a report that never fails the publish)
+if defined TLV if exist "%V%\tools_live\%TLV%\pc\manifest_drift.bat" call "%V%\tools_live\%TLV%\pc\manifest_drift.bat" publish-%CODE% >> "%RES%" 2>&1
 if defined PUBLISH_SLOT if exist "%P%\slot.txt" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_HEAD%" slotrelease "%P%" >> "%RES%" 2>&1
 if defined FAILED goto failed
 if defined PUBLISH_SLOT goto published
