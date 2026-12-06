@@ -225,6 +225,9 @@ func _glsl_check() -> void:
 	# the field's box holds every live trail with its 3-radius reach, and is empty with none
 	var w = WAKE.new("max")
 	check(w.field_rect(w.uniforms()) == Vector4.ZERO, "field: no live trail, no box")
+	check(WAKE.field_update_mode(Vector4.ZERO) == RenderingServer.VIEWPORT_UPDATE_DISABLED
+		and WAKE.field_update_mode(Vector4(0, 0, 40, 30)) == RenderingServer.VIEWPORT_UPDATE_ALWAYS,
+		"field: the viewport stops drawing with no live trail and draws while one is live (issue 3063, Neon)")
 	w.hold_full([Vector3(10, 0, -20), Vector3(-40, 0, 30)], 20.0)
 	var r: Vector4 = w.field_rect(w.uniforms())
 	check(r.x <= -40.0 - 60.0 + 0.01 and r.y <= -20.0 - 60.0 + 0.01 and r.x + r.z >= 10.0 + WAKE.SEG + 60.0 - 0.01 and r.y + r.w >= 30.0 + 60.0 - 0.01,

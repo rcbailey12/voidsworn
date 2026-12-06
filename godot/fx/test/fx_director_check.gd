@@ -16,6 +16,9 @@ const FX := preload("res://fx/fx.gd")
 const DIRECTOR := preload("res://fx/fx_director.gd")
 const GAS := preload("res://fx/fx_gas_batch.gd")
 const SH := preload("res://fx/fx_shaders.gd")
+const FLIPS := preload("res://fx/fx_flipbook_batch.gd")
+const INST := preload("res://fx/fx_instance_shader.gd")
+const WEAP := preload("res://fx/fx_weapons.gd")
 const FACTIONS := ["voidsworn", "ithar", "corsair", "hegemony", "deathless", "chorus"]
 const DT := 1.0 / 60.0
 var failures := 0
@@ -129,13 +132,20 @@ func _stress(director_on: bool) -> Dictionary:
 	var rep: Dictionary = fx.director.report()
 	var out := {"peak": peak, "mean_draws": float(sum_draws) / maxf(frames, 1.0), "sparks_and_streaks": (fx.pools["stk"]).emitted,
 		"sprites": (fx.pools["spr"]).emitted, "pictures_made": fx.pictures().made, "pictures_taken": fx.pictures().made + fx.pictures().reused,
-		"gas_batched": fx.gas_batch.emitted if fx.gas_batch != null else 0, "director": rep}
+		"gas_batched": fx.gas_batch.emitted if fx.gas_batch != null else 0, "flipbooks_batched": _flips(fx), "director": rep}
 	print("[director] %s %s" % ["ON " if director_on else "OFF", JSON.stringify(out)])
 	fx.release()
 	world.queue_free()
 	for i in 4:
 		await process_frame
 	return out
+
+
+func _flips(fx) -> int:
+	var n := 0
+	for k in fx.flip_batches:
+		n += int(fx.flip_batches[k].emitted)
+	return n
 
 
 func _units() -> void:
@@ -145,6 +155,11 @@ func _units() -> void:
 	for u in GAS.PER_INSTANCE:
 		check(not RegEx.create_from_string("uniform\\s+\\w+\\s+" + u + "\\b").search(code), "the batch reads %s per instance" % u)
 	check(code.contains("INSTANCE_CUSTOM") and code.contains("varying flat vec4 b_clock;"), "the batch shader reads its instances")
+	# Neon (Dec 6 review): exact lines, not a pattern search; a missing line turns the batch off and is named
+	var broken := SH.DAMAGE_PLUME.replace("uniform float density = 0.0;", "uniform float density = 0.5;")
+	check(GAS.batched_code(broken, false).is_empty(), "a changed per-puff line turns the gas batch off instead of matching loosely")
+	check(INST.make("void vertex() {}\nuniform float a = 1.0;", "probe", ["uniform float a = 1.0;"], "missing anchor", "", "", false).is_empty(),
+		"a missing anchor turns a batch off")
 	# the key shot is never thinned, whatever the pressure; the background keeps its floor share, spread evenly
 	var d = DIRECTOR.new()
 	d.note_volley(0.0, "a", "t")
@@ -198,6 +213,18 @@ func _rank_and_reset() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "max", "shake": 0.0, "camera": cam, "seed": 3063, "director": true})
+	WEAP._weapon_shader(fx)
+	var flip_code := FLIPS.batched_code(fx.dstate["weapon_flipbook_code"])
+	check(not flip_code.is_empty() and flip_code.contains("f_clock = INSTANCE_CUSTOM;"), "the weapon flipbook batch shader is made from the weapon flipbook")
+	for d in FLIPS.DECLS:
+		check(not flip_code.contains(d), "the flipbook batch reads per instance: " + d)
+	var fb = WEAP._flip_batch(fx, "muzzle")
+	check(fb != null and fb.ok and not fb.node.visible, "the muzzle flipbook batch is made, hidden while idle")
+	if fb != null:
+		fb.emit(Vector3.ZERO, fx.now, 0.4, 1.0, 0.0, 1.0, 0.0, Vector3.UP, Vector3.ZERO, Color.WHITE, 1.0, 0.0)
+		check(fb.node.visible and fb.live(fx.now) == 1, "a live flipbook shows its batch")
+		fb.flush(fx.now + 1.0)
+		check(not fb.node.visible and fb.live(fx.now + 1.0) == 0, "an ended flipbook parks and the idle batch hides (no draw call)")
 	if fx.compat:
 		check(true, "compat renderer: blast shadows are off, rank check skipped")
 	else:
@@ -278,6 +305,8 @@ func _run() -> void:
 		check(int(row[0]) + int(row[1]) == total_off, "director on asks for the same %s as off (%d + %d vs %d)" % [ch, row[0], row[1], total_off])
 		check(int(row[2]) > 0, "director on: the key shot spawned %s and kept every one" % ch)
 	check(int(b["gas_batched"]) > 0, "director on: background gas goes to the batch")
+	check(int(a["flipbooks_batched"]) == 0, "director off: every weapon flipbook is today's picture")
+	check(int(b["flipbooks_batched"]) > 0, "director on: background weapon flipbooks go to their batch (%d)" % b["flipbooks_batched"])
 	check(int(b["peak"]["draws"]) < int(a["peak"]["draws"]), "fewer effect draws with the director on (%d vs %d)" % [b["peak"]["draws"], a["peak"]["draws"]])
 	check(int(b["peak"]["shadows"]) <= DIRECTOR.SHADOW_MAX, "at most two blast shadows at once (%d)" % b["peak"]["shadows"])
 	check(int(b["director"]["shadows_cast"]) >= 1, "a capital core flash on screen cast a shadow")

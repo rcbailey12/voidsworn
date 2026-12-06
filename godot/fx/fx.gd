@@ -267,6 +267,7 @@ var stats = {"volleys": 0, "deaths": 0}
 # Issue 3063: thins background effects by camera distance, load and the frame gate; the key shot stays whole
 var director = DIRECTOR.new()
 var gas_batch = null   # issue 3063: background gas puffs, one MultiMesh (fx_gas_batch.gd)
+var flip_batches := {}   # issue 3063: kind -> background weapon gas flipbooks, one MultiMesh each (fx_flipbook_batch.gd)
 var rng = RandomNumberGenerator.new()
 
 # --- lights
@@ -596,6 +597,7 @@ func setup(opts := {}) -> void:
 	director.blast_shadows = bool(opts.get("blast_shadows", OS.get_environment("VS_FX_BLAST_SHADOWS") != "off"))
 	director.bind(self)
 	gas_batch = GAS_BATCH.new(self, 512 if big else 256)
+	flip_batches = {}
 	for k in (64 if big else (24 if rich else 8)):
 		var l = OmniLight3D.new()
 		l.light_energy = 0.0
@@ -749,6 +751,9 @@ func step(delta: float) -> void:
 			(pools[k] as POOLS.Pool).flush()
 	if gas_batch != null:
 		gas_batch.flush(now)
+	for k in flip_batches:
+		if flip_batches[k].ok:
+			flip_batches[k].flush(now)
 	pend("lights_pools", t0)
 	if manual:
 		_remember_displayed_contacts()
@@ -1620,6 +1625,9 @@ func reset_director() -> void:
 	director.reset()
 	if gas_batch != null and gas_batch.ok:
 		gas_batch.clear()
+	for k in flip_batches:
+		if flip_batches[k].ok:
+			flip_batches[k].clear()
 
 
 # A pool light is in the shared cube-shadow group exactly while it casts, so other cube-shadow users count it.
@@ -2723,6 +2731,15 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	_warm_fragment_finish(at, T, c)
 	dst(at, T, 0.5, 0.5, 1.0, 0, 0.1)
 	dst(at, T, 0.5, 0.5, 1.0, 1, 0.1)
+	# Issue 3063: the background batches (gas puffs, weapon flipbooks; every flipbook kind shares one shader) draw one
+	# faint instance here, so their MultiMesh pipelines are built under the cover, not at the first busy volley
+	if director.enabled:
+		for wk in ["muzzle", "impact"]:
+			var fb = WEAP._flip_batch(self, wk)
+			if fb != null:
+				fb.emit(at, T, 0.5, 0.02 * unit, 0.0, 0.01, 0.0, Vector3.UP, Vector3.ZERO, Color.WHITE, 0.01, 0.0)
+		if gas_batch != null and gas_batch.ok:
+			gas_batch.emit("voidsworn", at, Vector3.UP, T, 1.0, 0.5, 0.02, Vector3.ZERO, 0.01, 0.2, false)
 	if warmup_batch > 0:   # issue 1434: the sliced load spreads the warm-up's setup
 		await get_tree().process_frame
 		if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)

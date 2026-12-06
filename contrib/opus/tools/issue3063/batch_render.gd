@@ -6,6 +6,7 @@ extends SceneTree
 const FX := preload("res://fx/fx.gd")
 const PLUME := preload("res://fx/fx_damage_plume.gd")
 const WAKE := preload("res://world/nebula_wake.gd")
+const WEAP := preload("res://fx/fx_weapons.gd")
 
 
 func _init() -> void:
@@ -35,6 +36,10 @@ func _run() -> void:
 	print("[3063] gas batch ok=", fx.gas_batch.ok)
 	# the same three puffs (one heated) drawn either as today's pictures or as the batch (VS_3063_MODE=picture|batch)
 	var mode := OS.get_environment("VS_3063_MODE")
+	if mode.begins_with("flip"):
+		await _flips(fx, out, mode)
+		quit(0)
+		return
 	for i in 3:
 		var t: float = fx.now + i * 0.15
 		var heated := i == 1
@@ -77,3 +82,28 @@ void fragment() { vec4 wk = wake_at(vW); ALBEDO = vec3(0.5 + wk.x * 0.08, wk.w, 
 	print("[3063] wake rect ", w.rect)
 	root.get_viewport().get_texture().get_image().save_png(out.path_join("wake_field_top.png"))
 	quit(0)
+
+
+# VS_3063_MODE=flip_picture | flip_batch: the same four weapon gas flipbooks (muzzle and impact, one directional, one
+# moving) through fx_weapons._weapon_gas. flip_batch gives the director a key pair far away, so these are background and
+# go to the batch; flip_picture leaves it idle, so they are today's pictures. Same calls, same fx.rng draws.
+func _flips(fx, out: String, mode: String) -> void:
+	if mode == "flip_batch":
+		fx.director.note_volley(fx.now, "far_a", "far_b")
+	var t: float = fx.now + 0.05
+	WEAP._weapon_gas(fx, Vector3(-6, 2, 0), Vector3.UP, t, 3.0, "muzzle", 1.2, Color(1.0, 0.6, 0.25), 1.0)
+	WEAP._weapon_gas(fx, Vector3(-2, 3, -2), Vector3(1, 0.3, 0).normalized(), t + 0.1, 3.5, "muzzle", 1.2, Color(0.4, 0.7, 1.0), 1.0,
+		Vector3.ZERO, 0.8, 1.0, 0.0)
+	WEAP._weapon_gas(fx, Vector3(2, 2, 0), Vector3(0, 1, 0.4).normalized(), t, 4.0, "impact", 1.4, Color(1.0, 0.5, 0.2), 1.2,
+		Vector3(0.6, 0.2, 0), 0.9, 0.0, 0.0)
+	WEAP._weapon_gas(fx, Vector3(6, 3, -1), Vector3.UP, t + 0.2, 3.0, "impact", 1.0, Color(0.9, 0.9, 0.5), 0.8)
+	for f in 70:
+		fx.step(1.0 / 60.0)
+		await process_frame
+		if f in [15, 35, 60]:
+			await RenderingServer.frame_post_draw
+			root.get_viewport().get_texture().get_image().save_png(out.path_join("%s_f%02d.png" % [mode, f]))
+	var n := 0
+	for k in fx.flip_batches:
+		n += int(fx.flip_batches[k].emitted)
+	print("[3063] %s batched=%d draws in frame: %d" % [mode, n, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)])

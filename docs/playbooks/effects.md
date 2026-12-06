@@ -152,6 +152,9 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
   read off the key shot (a flash that says who fired, a kill) goes through a path the director does not thin, or keeps its
   ship key. Background gas puffs are one MultiMesh (godot/fx/fx_gas_batch.gd, made from DAMAGE_PLUME): a new per-puff
   uniform in DAMAGE_PLUME needs a per-instance slot there, or the batch turns itself off and fx_director_check fails.
+  Plain background weapon gas flipbooks (fx_weapons._weapon_gas) are one MultiMesh per kind (fx_flipbook_batch.gd,
+  hidden while idle); booked flash pieces and the key shot stay pictures. Both batch shaders are made by
+  fx_instance_shader.gd from exact declaration lines: a changed line turns that batch off with an error naming it.
   The one or two biggest blast lights on screen cast shadows inside the frame gate (R555, fx.gd _claim_blast_shadow):
   each frame's new blasts claim slots biggest first and keep them for life; the warm-up light casts one so the shadow
   pass compiles before the fight. VS_FX_DIRECTOR=off turns the director off, VS_FX_BLAST_SHADOWS=off only the shadows

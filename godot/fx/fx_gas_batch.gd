@@ -15,8 +15,8 @@ extends RefCounted
 #   CUSTOM       born, life, width, length
 # The phase is worked out from the root exactly as the picture path does (fposmod(p . (0.13, 0.71, 0.29), 1)).
 # The shader is made from fx_shaders.gd DAMAGE_PLUME by batched_code(): its per-puff uniforms become per-instance values.
-# If the shader ever stops matching what batched_code() expects, ok is false and every puff takes the picture path
-# (godot/fx/test/fx_director_check.gd fails on it).
+# If the shader ever stops matching what batched_code() expects (exact lines, fx_instance_shader.gd), an error names the
+# missing line, ok is false and every puff takes the picture path (godot/fx/test/fx_director_check.gd fails on it).
 
 const SH := preload("res://fx/fx_shaders.gd")
 const PLUME := preload("res://fx/fx_damage_plume.gd")
@@ -26,6 +26,12 @@ const BIG := AABB(Vector3(-4000, -4000, -4000), Vector3(8000, 8000, 8000))
 const PER_INSTANCE := ["axis_local", "dimensions", "colour_core", "colour_sheath", "born", "phase", "life_s",
 	"world_velocity", "heated_sheath", "density"]
 const VERTEX_ROOT := "vec3 root = MODELVIEW_MATRIX[3].xyz"
+const INST := preload("res://fx/fx_instance_shader.gd")
+# Their exact declaration lines in DAMAGE_PLUME (each must be there once, or the batch is off and says why).
+const DECLS := ["uniform vec3 axis_local = vec3(0.0, 1.0, 0.0);", "uniform vec2 dimensions = vec2(1.0);",
+	"uniform vec3 colour_core = vec3(1.0);", "uniform vec3 colour_sheath = vec3(0.0);", "uniform float born = 0.0;",
+	"uniform float phase = 0.0;", "uniform float life_s = 0.0;", "uniform vec3 world_velocity = vec3(0.0);",
+	"uniform bool heated_sheath = false;", "uniform float density = 0.0;"]
 
 var ok := false
 var cap := 0
@@ -40,7 +46,6 @@ var _dirty := false
 func _init(fx, capacity: int) -> void:
 	var code := batched_code(SH.DAMAGE_PLUME)
 	if code.is_empty():
-		push_error("Issue 3063: DAMAGE_PLUME no longer matches the gas batch; background gas uses pictures")
 		return
 	cap = capacity
 	mm = MultiMesh.new()
@@ -68,17 +73,9 @@ func _init(fx, capacity: int) -> void:
 	ok = true
 
 
-# DAMAGE_PLUME with its per-puff uniforms read from the instance. Empty if the source no longer has what it replaces.
-static func batched_code(src: String) -> String:
-	var code := src
-	for u in PER_INSTANCE:
-		var re := RegEx.new()
-		re.compile("uniform\\s+\\w+\\s+" + u + "\\s*(=[^;]*)?;")
-		if re.search_all(code).size() != 1:
-			return ""
-		code = re.sub(code, "")
-	if code.count("void vertex() {") != 1 or code.count(VERTEX_ROOT) != 1 or code.count("vec4 vent_cell(") != 1:
-		return ""
+# DAMAGE_PLUME with its per-puff uniforms read from the instance (fx_instance_shader.gd: exact lines, loud when
+# missing). Empty if the source no longer has what it replaces.
+static func batched_code(src: String, loud := true) -> String:
 	var block := """// Issue 3063: one puff per MultiMesh instance (fx/fx_gas_batch.gd)
 varying flat vec4 b_clock;
 varying flat vec4 b_sheath;
@@ -96,13 +93,15 @@ varying flat vec2 b_dims;
 #define axis_local MODEL_MATRIX[1].xyz
 #define MODELVIEW_MATRIX (VIEW_MATRIX * mat4(vec4(1.0, 0.0, 0.0, 0.0), vec4(0.0, 1.0, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(MODEL_MATRIX[3].xyz, 1.0)))
 """
-	code = code.replace("vec4 vent_cell(", block + "\nvec4 vent_cell(")
-	var start := """void vertex() {
-	b_clock = vec4(INSTANCE_CUSTOM.x, INSTANCE_CUSTOM.y, fract(dot(MODEL_MATRIX[3].xyz, vec3(0.13, 0.71, 0.29))), COLOR.a < 0.0 ? 1.0 : 0.0);
+	var prologue := """	b_clock = vec4(INSTANCE_CUSTOM.x, INSTANCE_CUSTOM.y, fract(dot(MODEL_MATRIX[3].xyz, vec3(0.13, 0.71, 0.29))), COLOR.a < 0.0 ? 1.0 : 0.0);
 	b_sheath = vec4(COLOR.rgb, abs(COLOR.a));
 	b_core = MODEL_MATRIX[2].xyz;
 	b_dims = INSTANCE_CUSTOM.zw;"""
-	return code.replace("void vertex() {", start)
+	if src.count(VERTEX_ROOT) != 1:
+		if loud:
+			push_error("Issue 3063: damage plume batch is off, its shader no longer has exactly one of: " + VERTEX_ROOT)
+		return ""
+	return INST.make(src, "damage plume", DECLS, "vec4 vent_cell(", block, prologue, loud)
 
 
 # A dead slot: no size, born never.

@@ -404,6 +404,7 @@ var _item := RID()
 var _field_mat: ShaderMaterial = null
 var _tex := RID()
 var rect := Vector4.ZERO      # the field's world box this frame (x, z corner; x, z size), zero when no trail is live
+var field_updating := false   # Neon (Dec 6 review): the field viewport draws only while a trail is live
 
 
 func _field() -> bool:
@@ -417,7 +418,7 @@ func _field() -> bool:
 	rs.viewport_set_disable_3d(_vp, true)
 	rs.viewport_set_use_hdr_2d(_vp, true)
 	rs.viewport_set_transparent_background(_vp, true)
-	rs.viewport_set_update_mode(_vp, RenderingServer.VIEWPORT_UPDATE_ALWAYS)
+	rs.viewport_set_update_mode(_vp, RenderingServer.VIEWPORT_UPDATE_DISABLED)   # apply() turns it on with a live trail
 	rs.viewport_set_clear_mode(_vp, RenderingServer.VIEWPORT_CLEAR_ALWAYS)
 	_canvas = rs.canvas_create()
 	rs.viewport_attach_canvas(_vp, _canvas)
@@ -458,6 +459,11 @@ func field_rect(u: PackedFloat32Array) -> Vector4:
 	return Vector4(lo.x, lo.y, maxf(hi.x - lo.x, 1.0), maxf(hi.y - lo.y, 1.0))
 
 
+# The field viewport draws every frame while a trail is live, and not at all when none is (rect zero).
+static func field_update_mode(r: Vector4) -> int:
+	return RenderingServer.VIEWPORT_UPDATE_ALWAYS if r.z > 0.0 else RenderingServer.VIEWPORT_UPDATE_DISABLED
+
+
 func apply(mats: Array) -> void:
 	var u := uniforms()
 	rect = field_rect(u)
@@ -465,6 +471,11 @@ func apply(mats: Array) -> void:
 	if live:
 		_field_mat.set_shader_parameter("wake_d", u)
 		_field_mat.set_shader_parameter("wake_rect", rect)
+		# Idle (no live trail, so the gas reads no wake): the field stops drawing; the gas skips it at wake_rect 0
+		var mode := field_update_mode(rect)
+		if (mode == RenderingServer.VIEWPORT_UPDATE_ALWAYS) != field_updating:
+			field_updating = mode == RenderingServer.VIEWPORT_UPDATE_ALWAYS
+			RenderingServer.viewport_set_update_mode(_vp, mode)
 	for m in mats:
 		var sm := m as ShaderMaterial
 		sm.set_shader_parameter("wake_rect", rect if live else Vector4.ZERO)
