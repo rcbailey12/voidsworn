@@ -261,13 +261,31 @@ def frame_finish(c, col, amount, finish):
     # thin etched hairlines running the part's length (constant distance around it), two offset pitches so they never
     # space evenly; they never cross the part, so no lattice forms with the sheet's cut seams
     hair = finish.get('hairline')
+    relief = seam
     if hair:
         from paint_stack import surface_line
         pitch, width = hair
         _, h1 = surface_line(c, around, pitch, width, phase=.21)
         _, h2 = surface_line(c, around, pitch * 1.618, width * .8, phase=.67)
-        seam = math_(nt, 'MAXIMUM', seam, math_(nt, 'MULTIPLY', math_(nt, 'MAXIMUM', h1, h2), amount, clamp=True))
-    return col, seam, has
+        lines = math_(nt, 'MAXIMUM', h1, h2)
+        brk = finish.get('hairline_break')
+        if brk:
+            # Run 12 (Neon on pc-out-1423r11: the unbroken hairlines baked as concentric "vinyl" fluting on the hoop crown and
+            # pinstripes down the blades): each etched line runs in short dashes that start and stop along the part, each line
+            # on its own pattern (the noise also reads the distance around), so no run of parallel grooves forms.
+            scale, lo, hi = brk
+            bv = node(nt, 'ShaderNodeCombineXYZ')
+            nt.links.new(math_(nt, 'MULTIPLY', along, scale), bv.inputs[0])
+            nt.links.new(math_(nt, 'MULTIPLY', around, 1.0 / max(pitch, 1e-4)), bv.inputs[1])
+            bn = node(nt, 'ShaderNodeTexNoise'); bn.inputs['Scale'].default_value = 1.0; bn.inputs['Detail'].default_value = 1.0
+            nt.links.new(bv.outputs[0], bn.inputs['Vector'])
+            lines = math_(nt, 'MULTIPLY', lines, ramp(nt, bn.outputs['Fac'], lo, hi))
+        lines = math_(nt, 'MULTIPLY', lines, amount, clamp=True)
+        seam = math_(nt, 'MAXIMUM', seam, lines)
+        # the etched lines are colour and only a share of the relief (hairline_relief, 1 when unset), so the crown's light
+        # never catches a stack of grooves
+        relief = math_(nt, 'MAXIMUM', relief, math_(nt, 'MULTIPLY', lines, finish.get('hairline_relief', 1.0)))
+    return col, seam, has, relief
 
 
 def panel_nodes(c, col, amount, families=None, cells=None):
@@ -278,8 +296,11 @@ def panel_nodes(c, col, amount, families=None, cells=None):
     nt = c.nt
     if SHIP_FINISH.get('frame'):
         lattice_col, lattice_seam = _lattice(c, col, amount, cells)
-        own_col, own_seam, has = frame_finish(c, col, amount, SHIP_FINISH)
-        seam = math_(nt, 'ADD', math_(nt, 'MULTIPLY', lattice_seam, math_(nt, 'SUBTRACT', 1, has)), math_(nt, 'MULTIPLY', own_seam, has))
+        own_col, own_seam, has, own_relief = frame_finish(c, col, amount, SHIP_FINISH)
+        rest = math_(nt, 'MULTIPLY', lattice_seam, math_(nt, 'SUBTRACT', 1, has))
+        seam = math_(nt, 'ADD', rest, math_(nt, 'MULTIPLY', own_seam, has))
+        # paint_stack carves the normal from c.seam_normal when a kit sets it (as the Sunward kit does)
+        c.seam_normal = math_(nt, 'ADD', rest, math_(nt, 'MULTIPLY', own_relief, has))
         return mixc(nt, lattice_col, own_col, has), seam
     return _lattice(c, col, amount, cells)
 
@@ -327,6 +348,9 @@ GLOW_STRENGTH = dict(corona=1.05, ecore=1.35, lens=1.25)     # only for a glow s
 GLOW_HULL = ('corona',)
 CORONA = dict(base=1.0, arc=1.1, arc_scale=9.0, arc_band=(.48, .78), breaks_scale=26.0, breaks=(.20, .25), rest_width=.75,
               arc_width=.50, hot=1.25)
+# A sheet ship's own corona settings (recipe json "eclipse_finish": {"corona": {...}}; issue 1423 run 12: E15's rim lines read as
+# white tape, so it dims them); none for every other ship.
+CORONA.update(SHIP_FINISH.get('corona', {}))
 CORE = dict(edge=.9, falloff=2.0, hot_radius=.18)
 
 

@@ -14,7 +14,7 @@ BEAUTY = 'docs/shots/issue-1423-codex/E15-E_full.png'
 CONCEPT_SHEET = BEAUTY
 CONCEPT_VIEWS = dict(top=dict(box=(235, 87, 1300, 445), flip=True),
                      side=dict(box=(235, 455, 1300, 654), flip=True))
-SHEET = dict(version=7, round='Gatehouse pilot r11', date='2026-12-06', blend='recipe stage 4')
+SHEET = dict(version=7, round='Gatehouse pilot r12', date='2026-12-06', blend='recipe stage 4')
 
 TAU = 2 * math.pi
 CANT = math.radians(24)
@@ -203,6 +203,33 @@ def band(K, name, point, cross_seams, along_seams, depth, mats, wrap_base=120):
     return ob
 
 
+# Run 12: the hoop's corona lines sit in its two recessed edge courses (u .07 and .93, half width .035, floor within .55 of
+# that). Half width of the lit line across the band (in the band's 0..1 across), its seat above the course floor and its height.
+CORONA_COURSES = (.07, .93)
+CORONA_HALF = .010
+CORONA_SEAT = .003
+CORONA_T = .030
+
+
+def seated_corona(K, cross_seams, wrap_base=88):
+    """One closed corona ring per edge course: four vertices per hoop station (base left, base right, top right, top left, as
+    kit.strip writes them for the glow bake), on exactly the stations of the band's own wrap. guard() is affine in (across,
+    inset) at each station, so the ring's base stays CORONA_SEAT above the flat course floor everywhere and its lit top stays
+    BAND - CORONA_SEAT - CORONA_T (a hair) below the plate face: inside the groove, never through a plate."""
+    wrap = courses(cross_seams, wrap_base, closed=True)
+    for u, tag in zip(CORONA_COURSES, ('fore', 'aft')):
+        lo, hi = 2 * (u - CORONA_HALF) - 1, 2 * (u + CORONA_HALF) - 1
+        base, top = BAND - CORONA_SEAT, BAND - CORONA_SEAT - CORONA_T
+        V = []
+        for t, _, _ in wrap:
+            th = TAU * t
+            V += [guard(th, lo, base), guard(th, hi, base), guard(th, hi, top), guard(th, lo, top)]
+        n = len(wrap)
+        F = [(i * 4 + j, i * 4 + (j + 1) % 4, ((i + 1) % n) * 4 + (j + 1) % 4, ((i + 1) % n) * 4 + j)
+             for i in range(n) for j in range(4)]
+        K._obj('E15_corona_hoop_' + tag, V, F, 'corona')
+
+
 def blend(stations, s):
     """Interpolate the approved stations without moving the extrema."""
     for a, b in zip(stations, stations[1:]):
@@ -357,16 +384,13 @@ def build(K):
                  ('shade2',), cheek=True, base=(30, 36))
     # The guard: dark gunmetal, one value step off the spine, standing free of it. Thin corona lines run in its two
     # recessed edge courses, as on the concept and the installed Eclipse rims.
-    band(K, 'Guard hoop', guard, [(i / 6 + .03, .003, E) for i in range(6)],
+    hoop_seams = [(i / 6 + .03, .003, E) for i in range(6)]
+    band(K, 'Guard hoop', guard, hoop_seams,
          [(.07, .035, B), (.93, .035, B), (.50, .02, E)], .28, ('gunv',), wrap_base=88)
-    for u, tag in ((.07, 'fore'), (.93, 'aft')):
-        pts, nrm = [], []
-        for i in range(97):
-            th = TAU * i / 96
-            a_ = Vector(guard(th, 2 * u - 1, .035 * .2))
-            b_ = Vector(guard(th, 2 * u - 1, .035 * .2 + .1))
-            pts.append(tuple(a_)); nrm.append(tuple((a_ - b_).normalized()))
-        K.strip('E15_corona_hoop_' + tag, pts, w=.045, t=.012, normals=nrm)
+    # Run 12 (Neon look on pc-out-1423r11: white tape clipping through the guard, a white tab behind TS): each corona line is
+    # seated on the floor of its recessed edge course, built on the hoop's own stations and its own (across, inset) frame,
+    # so it can never cut a plate. A closed ring (no end caps to stack into a tab), narrow, its lit top below the plate face.
+    seated_corona(K, hoop_seams)
     band(K, 'Drive collar', drive, [(i / 6, .004, E) for i in range(6)],
          [(.12, .05, B), (.88, .05, B)], .16, ('shade',), wrap_base=64)
 
@@ -374,7 +398,7 @@ def build(K):
         # The four truss ends ride the belt's underside and the enclosed pressure spine.
         for end, s, theta in (('fore', 7.9, -1.10 if side > 0 else -2.13),
                               ('aft', 14.7, 1.06 if side > 0 else 2.08)):
-            target = guard(theta, -.33 if end == 'fore' else .32, .15)
+            target = guard(theta, -.33 if end == 'fore' else .32, .19)   # run 12: the strut end stays inside the band (foreS poked out)
             mount_strut(K, end + letter, (x(s), side*.94, -.18 if end == 'fore' else .25),
                         target, w=.34, r=.055, inv='guard_roots')
         mount_strut(K, 'Yoke' + letter, (x(17.9), side*.46, -.62),

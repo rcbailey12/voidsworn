@@ -18,7 +18,8 @@
   "lights": {},
   "light_min_px": 2.0,
   "parts": [],
-  "eclipse_finish": {"_note": "issue 1423 run 11: the finish follows each part's own frame (ps_frame from the sheet), not world X stripes",
-                     "frame": true, "grain_around": 450, "grain_along": 12, "brush": 0.3, "trace": 0.3, "trace_band": [0.6, 0.72],
-                     "hairline": [0.016, 0.0016], "zones": {"gunv": {"patchwork": 1.0}}}
+  "eclipse_finish": {"_note": "issue 1423 run 11: the finish follows each part's own frame (ps_frame from the sheet), not world X stripes. Run 12: the hairlines break into dashes and carry a fifth of the relief (no crown fluting); the corona lines are dimmer",
+                     "frame": true, "grain_around": 450, "grain_along": 12, "brush": 0.3, "trace": 0.7, "trace_band": [0.6, 0.72],
+                     "hairline": [0.016, 0.0016], "hairline_relief": 0.2, "hairline_break": [30, 0.28, 0.40],
+                     "corona": {"hot": 0.85}, "zones": {"gunv": {"patchwork": 1.0}}}
 }
