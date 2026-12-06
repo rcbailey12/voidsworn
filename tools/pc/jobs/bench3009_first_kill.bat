@@ -9,8 +9,8 @@ rem sessions with --trace (the first death is a frigate at measured frame 144), 
 rem claim (R293). first_kill_3009.ps1 then reads the traces into first_kill.txt: per session the worst frame from the first
 rem kill to the second, the kill frame and the vapour frame with their effect sections, and a VERDICT line for the after
 rem side (no frame over 33 ms in all three sessions).
-rem Exit: 0 when every step ran (the VERDICT line says whether the target is met), 1 when a step failed (FAILED line in
-rem status.txt), 2 for a bad start. A bench that stops drawing prints "[scene_gate] STALLED" and the watchdog stops it.
+rem Exit: 0 when every step ran and VERDICT is PASS, 3 when the target is missed (VERDICT FAIL), 1 when a step failed
+rem (FAILED line in status.txt), 2 for a bad start. Every log and trace stays in the out folder either way. A bench that stops drawing prints "[scene_gate] STALLED" and the watchdog stops it.
 setlocal EnableExtensions DisableDelayedExpansion
 set "VT=%USERPROFILE%\Downloads\voidsworn_test"
 set "J=%VT%\job3009"
@@ -32,6 +32,7 @@ if not exist "%TMO%" (echo bench3009: no watchdog at %TMO% & exit /b 2)
 mkdir "%OUT%" || exit /b 2
 set "ST=%OUT%\status.txt"
 set "FAILS="
+set "MISSED="
 > "%ST%" echo BENCH3009 start %DATE% %TIME%
 if not exist "%SRC%\.git" git clone -q https://github.com/rcbailey12/voidsworn "%SRC%" > "%OUT%\git_log.txt" 2>&1
 if not exist "%SRC%\.git" (set "FAILS=clone" & goto finish)
@@ -65,12 +66,15 @@ git -C "%SRC%" checkout -q --detach %AFTER_SHA%
 
 rem 3. the first-kill summary (the summary script comes from the after commit)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%SRC%\tools\pc\jobs\first_kill_3009.ps1" -Out "%OUT%" > "%OUT%\first_kill.txt" 2>&1
-if errorlevel 1 (set "FAILS=summary; see first_kill.txt" & goto finish)
+set "SUMRC=%ERRORLEVEL%"
 type "%OUT%\first_kill.txt"
+if "%SUMRC%"=="2" (set "FAILS=target missed: a first-kill frame over 33 ms; see first_kill.txt" & set "MISSED=1" & goto finish)
+if not "%SUMRC%"=="0" (set "FAILS=summary exit %SUMRC%; see first_kill.txt" & goto finish)
 
 :finish
 if defined FAILS >> "%ST%" echo BENCH3009 FAILED: %FAILS%
 if defined FAILS echo BENCH3009 FAILED: %FAILS%
+if defined MISSED exit /b 3
 if defined FAILS exit /b 1
 >> "%ST%" echo BENCH3009 DONE %DATE% %TIME%
 exit /b 0

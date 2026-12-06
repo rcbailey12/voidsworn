@@ -904,12 +904,14 @@ func _mode(mode: String, s: int) -> Dictionary:
 	for k in warm:
 		await get_tree().process_frame
 	var deaths: Array = []
+	var death_cls := {}
 	if mode == "deaths":
 		# a frigate, a destroyer and a cruiser, spread through the measured frames
 		for want in ["Frigate", "Destroyer", "Cruiser"]:
 			for u in b.V.get("units", []):
 				if str(u.get("cls", "")) == want and not deaths.has(str(u["id"])):
 					deaths.append(str(u["id"]))
+					death_cls[str(u["id"])] = want
 					break
 	var cols := {"gpu": [], "cpu": [], "frame": [], "dc_vis": [], "dc_sh": [], "prim_vis": [], "prim_sh": [], "obj_vis": [],
 		"obj_sh": [], "proc": []}
@@ -942,9 +944,12 @@ func _mode(mode: String, s: int) -> Dictionary:
 		EngineDebugger.profiler_enable("scripts", true)
 	stage = "session %d %s: %d measured frames" % [s + 1, mode, n]
 	for i in n:
+		# Issue 3009 (Artoo on PR 3017): the trace marks a kill only when one was dispatched, and names it (id:class).
+		var killed := ""
 		if mode == "deaths" and b.gfx != null:
 			for d in deaths.size():
 				if i == int(n * (0.2 + 0.25 * d)) and b.gfx.ships.has(deaths[d]):
+					killed = "%s:%s" % [deaths[d], death_cls.get(deaths[d], "?")]
 					b.gfx.death(deaths[d], "big" if d == 2 else "blast")
 					side_ids["player"].erase(deaths[d])
 					side_ids["enemy"].erase(deaths[d])
@@ -980,7 +985,7 @@ func _mode(mode: String, s: int) -> Dictionary:
 			tr.append({"i": i, "frame": snappedf(cols["frame"][-1], 0.001), "proc": snappedf(cols["proc"][-1], 0.001),
 				"phys": snappedf(Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, 0.001),
 				"rcpu": snappedf(cols["cpu"][-1], 0.001), "gpu": snappedf(cols["gpu"][-1], 0.001), "fx": pf, "pipes": dp,
-				"volleys": vol - vol0, "looks": vol_looks.duplicate(), "objects": obj - obj0, "death": mode == "deaths" and i in [int(n * 0.2), int(n * 0.45), int(n * 0.7)]})
+				"volleys": vol - vol0, "looks": vol_looks.duplicate(), "objects": obj - obj0, "death": not killed.is_empty(), "killed": killed})
 			vol0 = vol
 			obj0 = obj
 		vol_looks.clear()

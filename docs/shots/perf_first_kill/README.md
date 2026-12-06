@@ -59,7 +59,9 @@ fx_correctness_1933, arrival_warm, install_refresh: all PASS, and the check list
 `tools\pc\jobs\bench3009_first_kill.bat <new out folder> [after commit] [before commit]` (before defaults to main
 5a3be861). One warm launch per side, then scene_gate deaths with 3 sessions and --trace per side, solo GPU.
 `first_kill_3009.ps1` writes first_kill.txt: per session the worst first-kill frame, its sections and pipelines, and
-`VERDICT: PASS` when no first-kill frame is over 33 ms in all three after sessions.
+`VERDICT: PASS` when no first-kill frame is over 33 ms in all three after sessions. The first kill is the first trace row
+whose `killed` field names a dispatched Frigate (scene_gate now marks only dispatched kills; Artoo on PR 3017). Exit 0 is
+PASS, 3 a missed target (VERDICT FAIL), 1 a failed step or a missing kill, 2 a bad start; the logs stay either way.
 
 Watch: the first break-up frame was 26 to 32 ms on the PC (split:pop 15 ms, 6 specialization and 10 surface pipelines).
 It is under 33 ms but close; if the after run shows it over, that is the next prewarm.
