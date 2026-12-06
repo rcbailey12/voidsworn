@@ -263,15 +263,23 @@ class Dresser:
                     z = head + 0.3 * t if has_frame else hi.z - 1.72 * t
                     self.fixture(frames, lamps, (x, c.y, z), (1, 0, 0), (0, 0, -1),
                                  min(dx * 0.37, 4.5 * t), 1.65 * t, 1.05 * t)
-                else:
-                    # Issue 2966 r9 (Neon look r8: no lamp shows on the wreck): a ceiling lamp faces straight down, so
-                    # cameras 26 and 60 looking into a broken bay from above and the side never see its lens. The
-                    # other bays carry a bulkhead lamp on each side's lintel, facing across the room, so a bay torn
-                    # open from any side shows some lenses.
-                    for side in (-1, 1):
-                        y = c.y + side * (d.y * 0.5 - 2.92 * t)
+                # Issue 2966 r10 (Neon look r9: still no lamp in any pilot frame). A replay of the pilot rows traced
+                # it: 640 of the 650 lens faces survive the cut and sit inside the frame, but only one lamp's faces are
+                # not hidden behind decks and walls, because the break shows the side walls, their sills and lintels
+                # and the bulkhead faces, and the lamps hung under the ceilings and high on odd lintels. Every bay
+                # now carries a lamp on each side wall where the cameras look in: a big sconce at mid wall on an
+                # inspection bay (tilted up into the room), else one on the lintel or the sill, alternating.
+                for side in (-1, 1):
+                    y = c.y + side * (d.y * 0.5 - 2.92 * t)
+                    if i % 3 == 1:
+                        self.fixture(frames, lamps, (x, y, c.z + 0.08 * d.z), (1, 0, 0),
+                                     Vector((0, -side, 0.42)).normalized(), min(dx * 0.36, 5.5 * t), 2.2 * t, 1.2 * t)
+                    elif (i + (side > 0)) % 2:
                         self.fixture(frames, lamps, (x, y, hi.z - 3 * t), (1, 0, 0), (0, -side, 0),
-                                     min(dx * 0.22, 2.6 * t), 1.05 * t, 0.9 * t)
+                                     min(dx * 0.36, 5.0 * t), 1.15 * t, 1.0 * t)
+                    else:
+                        self.fixture(frames, lamps, (x, y, lo.z + 3 * t), (1, 0, 0),
+                                     Vector((0, -side, 0.3)).normalized(), min(dx * 0.36, 5.0 * t), 1.15 * t, 1.0 * t)
             if has_frame:
                 # A bulkhead has an actual hatch throat. The crosspiece and
                 # two cheeks are thick enough to cast distinct shadows.
@@ -281,6 +289,12 @@ class Dresser:
                     y = c.y + side * (throat + width * 0.5)
                     member(frames, (x, y, (head + lo.z) * 0.5 + 1.3 * t),
                            (r, width * 0.45, (head - lo.z) * 0.5 - 0.7 * t))
+                    if habitable:
+                        # Issue 2966 r10: a bulkhead faces along the ship, so a break across the hull looks straight
+                        # at it. A lamp on each face of each cheek, upright, at shoulder height.
+                        for f in (-1, 1):
+                            self.fixture(frames, lamps, (x + f * r, y, lo.z + (head - lo.z) * 0.58), (0, 0, 1), (f, 0, 0),
+                                         min((head - lo.z) * 0.16, 3.4 * t), min(width * 0.16, 1.3 * t), 1.0 * t)
                 member(frames, (x, c.y, (head + hi.z) * 0.5 - t),
                        (r * 0.85, d.y * 0.5 - 1.35 * t, (hi.z - head) * 0.5 - 1.2 * t))
         # Services run down the upper corners, not across the walkway. The
@@ -320,7 +334,8 @@ class Dresser:
             # down out of its bezel, so the battle cameras (26 and 60, looking in from above and the side) never saw it.
             # The lens is now a shallow block that stands proud of the bezel's lip: its sides show from any angle into
             # the bay, its face still points out of the fixture.
-            lens = loop(hx * 0.62, hy * 0.46, depth * 0.47) + loop(hx * 0.62, hy * 0.46, depth * 1.22)
+            # Issue 2966 r10: the lens fills its recess (was 0.62 by 0.46 of the bezel), so more of each lamp is light.
+            lens = loop(hx * 0.71, hy * 0.53, depth * 0.47) + loop(hx * 0.71, hy * 0.53, depth * 1.22)
             sides = [(i, (i + 1) % 4, 4 + (i + 1) % 4, 4 + i) for i in range(4)]
             self.piece(glass, (lens, sides + [(4, 5, 6, 7)]))
 

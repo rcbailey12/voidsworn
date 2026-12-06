@@ -1,5 +1,27 @@
 # V16_37 wreck pilot
 
+## Run 10
+
+Stage: code, kit and cloud trace only. Nothing installed and no GPU pilot yet; PILOT2966R10 (pc-out-2966r10) proves the look. Base: main merged into codex/issue-2966 f891499a (one conflict, the A16 record; main's taken, then rebaked).
+
+**Lamps: present, bound, but hidden.** The export is fine (lamp lenses carry their emission map; the core glows at 2.2) and the game binds the lamp material on the wreck (`fixture_floor` 0.72, emission map bound; `godot/bench/wreck_split_shot.gd` prints it as `LAMPMAT`). A headless replay of the r9 pilot rows (same seed and framing as the PC stills, triangle dump) found about 640 lamp triangles in the split, about 570 in frame, but only 5 to 10 not hidden by other geometry: the lamps hung under ceilings and on high lintels, and a break shows side walls, sills and bulkheads. Fix (`interior_kit.py` `open_room`): every bay now has a wall lamp on each side (a sconce on inspection bays, else a lintel or sill lamp, alternating), and each bulkhead gets a lamp on both cheeks; ceiling lamps stay on even bays. The lens fills its recess and is frosted (`interior_trim.py`, roughness about 0.8), and its colour is a deep orange (`voidsworn/stack.py` `LAMP_RGB` 1.0, 0.30, 0.06; the r9 colour went beige through the game's AgX).
+
+Visible lamp pixels on the same replay frames, run 9 export vs run 10 export, same game code: split fore c26 8 to 268; fore c60 12 to 60; r6 split c26 +0.8 s 4 to 28 (+2.0 s 52; aft c26 120, aft c60 20 on r10). A card drawn with the wreck's own lamp material: lights off it reads deep orange (sRGB 165, 86, 36); under the 6.9 battle key it reads lit tan (211, 173, 151).
+
+**For the Board and Ryan:** inside R420's 0.25 cap on non-core interior glow, a lamp cannot outshine lit iron when the key falls straight on it; it shows as a warm lens in shade and on dark faces. A brighter lamp would need Ryan's call on R420 (now maybe under his R556 "no artificial limits" ruling, but its reason was legibility, so it is his call).
+
+**Stern white orb: a wreck secondary.** fx_nodes on the replay put it at the stern nozzle: `lw_flash_sunward_heavy_hit`, `lw_core_sunward_heavy_hit` and a 6.3 omni light, from a wreck secondary at t 4.600 after a split at 2.597, so the +2.0 s still lands 0.003 s after it fires. Fix (`fx/layers/core.gd` `sunward_chain_blast`): a wreck secondary keeps its flash (route B, RULEBOOK 6.3; `destruction_staging_check` needs it) but its fireball burns calm and its light is a soft 2.0 instead of 7.0. A switch, `wreck_secondary_hot`, puts the old one back. Cloud render ([r10_secondary_hot_vs_calm_cloud.jpg](r10_secondary_hot_vs_calm_cloud.jpg), before top, run 10 bottom, +0.02 to +0.4 s, `contrib/opus/tools/issue2966/secondary_render.gd`): lavapipe never blew it to white, so the PC pilot has to show the orb is gone.
+
+**Bow triangles.** Long frames and walls (over the r9 small-part size) were still cut along the wavy tear, leaving half-square steps. They now tear at their own quad joints (`fx_death.gd` `_whole_quads`): a flat quad up to 0.06 L whose corners all sit on one piece goes whole to it; one the tear runs through is thrown out with the torn strip. A quad lying along the break keeps the r8 path (sending it whole to its middle's piece left 2 inside triangles outside their piece). Bigger faces tear as before.
+
+**Breach rims.** The fore lower fold Neon flagged is mostly hull plating plus the torn cap, not the breach rim (pixel trace on the r9 frame); not changed further. The breach rim and its plate parts now use the same darker Sunward plate finish as the cut lips (`fx_shaders.gd`: lip darker toward the edge, metal 0.6), and both rims get geometric specular antialiasing (roughness rises where the normal turns fast within a pixel) for the bevel sparkle. WRECK_SHADOW_FILL now stays off the newer wound shader (Sunward only, as meant).
+
+**Glasswright control row.** `contrib/opus/tools/issue2966/moments_2966r10.json` is the r9 rows plus `c2966_I15_11_split_ctrl` (one I15_11 split at cam 26, also drawn at 60 and 170).
+
+**Not done.** The floating sliver and the untextured slabs (carry-overs) are not addressed.
+
+Checks in the cloud (Godot 4.7.2, r10 export 133k triangles): check_export PASS; death seam 0 failures; authored interiors `--open-bays` 94.07 percent kept (floor 90); A16 fixture rebaked, record fresh, death seam on it 0 failures; death_interiors, wounds_v2, cut_rim_2425, death_authored, destruction_staging, faction_death_style, death_variety_1586, multi_death, weapon_layer_atlas all pass. Earlier in the run (shader changes unchanged since): battle_frame_2336, battle_deaths_2336, damage_surface, damage_plume, graphics_correctness, death_retirement, death_damage_2170, death_cookoff pass.
+
 ## Run 9
 
 Stage: code and cloud trace only. Nothing installed and no GPU pilot yet; the PC pilot proves the look.

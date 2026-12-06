@@ -2767,10 +2767,19 @@ void fragment() {
 			// Issue 2966 r7: the lip is the same iron as the plate (no 2.2x edge lift: it read chalky silver at cam 26)
 			// Issue 2966 r8: forged iron is dull (the grain's roughness, metal 0.35 to 0.45), and the torn lip is
 			// scorched darker than the plate behind it, never paler.
-			if (part > 0.95) { base = plate * 0.7; rough = plate_r; metal = 0.42; ao = 0.85; }
-			else if (part > 0.2 && part < 0.3) { base = plate * 0.8; rough = plate_r; metal = 0.4; }
-			else if (dress > 0.2 && dress < 0.3) { base = plate * 0.9; rough = plate_r; metal = 0.42; ao = 0.85; }
+			// Issue 2966 r10 (Neon look r9: the breach rows were pixel-identical to r8; r9 only changed the split's
+			// rims): the breach lip, plate back and struts take the split rim's dark forged iron too: metal 0.6 (0.4
+			// lit flat facets pale under the 6.9 key), scorched darker toward the torn lip, never paler than the plate.
+			float lip_n = clamp(0.55 + 0.3 * (n2 - 0.5), 0.0, 1.0);
+			if (part > 0.95) { base = plate * mix(1.0, 0.45, lip_n) * 0.85; rough = min(1.0, plate_r * 1.08); metal = 0.6; ao = 0.8; }
+			else if (part > 0.2 && part < 0.3) { base = plate * 0.7; rough = plate_r; metal = 0.6; }
+			else if (dress > 0.2 && dress < 0.3) { base = plate * 0.75; rough = min(1.0, plate_r * 1.05); metal = 0.6; ao = 0.8; }
 			else if (part < 0.2) { base = plate * mix(0.35, 0.8, vC.g); rough = max(plate_r, 0.8); metal = 0.35; }
+			// Issue 2966 r10 (Neon: a harsh aliased silver streak on the pinched bevel, a white hotspot on the lip): a
+			// thin bevel's normal turns faster than a pixel, so its highlight sparkles. Widen the roughness by the
+			// normal's change across the pixel (geometric specular antialiasing) so it reads as a dull worked edge.
+			vec3 dn = fwidth(NORMAL);
+			rough = sqrt(clamp(rough * rough + min(2.0 * dot(dn, dn), 0.25), 0.0, 1.0));
 		}
 		if (wound_v2 != 3 && style != 14 && !plate_part) {
 			vec4 finish;
@@ -3754,7 +3763,9 @@ void fragment() {
 	// shadow side drew at 3 percent of a lit deck (pixel value 8 against 90), a black cut-out shape. A broken-open room
 	// is open to space and to the lit plating round it: its shadow side keeps a dim fill of its own colour, about a
 	// fifth of a lit deck, so a rib in shadow reads as dark iron, not as a hole. Open-bay kit trim on a wreck only.
-	if (stock_trim && fx_wreck > 0.0) { EMISSION += ALBEDO * AO * WRECK_SHADOW_FILL * clamp(fx_wreck, 0.0, 1.0); }
+	// Issue 2966 r10 (Neon look r9, scope note): Sunward (wound_v2 0) only, so a later open-bay kit on another faction
+	// (the Glasswrights' pearl glass) never picks up this fill by accident.
+	if (stock_trim && fx_wreck > 0.0 && wound_v2 == 0) { EMISSION += ALBEDO * AO * WRECK_SHADOW_FILL * clamp(fx_wreck, 0.0, 1.0); }
 }
 """
 

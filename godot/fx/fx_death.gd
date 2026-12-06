@@ -302,6 +302,10 @@ void fragment() {
 			ALBEDO = plate * (backing ? 0.7 : 1.0) * mix(1.0, 0.45, clamp(scorch, 0.0, 1.0));
 			AO = backing ? 0.7 : 0.8;
 			ROUGHNESS = mix(plate_r, min(1.0, plate_r * 1.08), scorch);
+			// Issue 2966 r10: geometric specular antialiasing (the breach's plate parts do the same, fx_shaders.gd), so
+			// a thin bent lip never sparkles silver where its normal turns faster than a pixel.
+			vec3 dn = fwidth(NORMAL);
+			ROUGHNESS = sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(dn, dn), 0.25), 0.0, 1.0));
 			METALLIC = 0.6;
 			SPECULAR = 0.35 * AO;
 		}
@@ -2694,7 +2698,7 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 	var m := PackedInt32Array([-1, -1, -1])
 	var refined := 0
 	var calm := _calm_plan(plan) if interior and whole_faces else {}
-	var part_piece := _small_parts(plan, vl, idx, abort) if interior and whole_faces else PackedInt32Array()
+	var part_piece := _small_parts(plan, vl, idx, abort, calm) if interior and whole_faces else PackedInt32Array()
 	if interior and whole_faces and part_piece.is_empty() and idx.size() >= 3: return {}
 	for t in range(0, idx.size() - 2, 3):
 		if (t & 255) == 0 and abort != null and abort.cancelled(): return {}
@@ -2855,7 +2859,7 @@ const SMALL_PART_DROP := -2
 const SMALL_PART_WELD := 0.0005     # of the length: corners closer than this are one corner (flat-shaded parts)
 
 
-static func _small_parts(plan: Dictionary, vl: PackedVector3Array, idx: PackedInt32Array, abort: CutAbort) -> PackedInt32Array:
+static func _small_parts(plan: Dictionary, vl: PackedVector3Array, idx: PackedInt32Array, abort: CutAbort, calm := {}) -> PackedInt32Array:
 	var L := float(plan["L"])
 	var q := maxf(L * SMALL_PART_WELD, 1e-6)
 	var weld := {}
@@ -2908,7 +2912,85 @@ static func _small_parts(plan: Dictionary, vl: PackedVector3Array, idx: PackedIn
 	out.resize(idx.size() / 3)
 	for t in range(0, idx.size() - 2, 3):
 		out[t / 3] = int(decided.get(_uf_find(root, wid[idx[t]]), -1))
+	_whole_quads(plan, calm, vl, idx, wid, wpos, out, abort)
 	return out
+
+
+# Issue 2966 r10 (Neon look r9: 8 to 10 dark right triangles still across the bow plate). After r9 the small parts break
+# whole, but a long frame web or wall (over SMALL_PART) was still bisected along the wavy tear, and the bisection leaves
+# half-square steps, each turned edge-on to the key on a tumbling fragment: a dark right triangle. The kit's faces are
+# small flat quads (frames: 99 percent under 0.055 L), so a long part now tears at its own quad joints: a quad whose four
+# corners lie on one piece goes whole to it, and a quad the tear runs through is blown out with the strip. A quad lying
+# along the break (a bulkhead the tear runs through edgewise) keeps the r8 path: sending it whole to the piece of its
+# middle left 2 inside triangles outside their piece (death_seam_check). Faces bigger than WHOLE_QUAD still tear by
+# bisection as before.
+const WHOLE_QUAD := 0.06            # of the length: a big part's flat quad (or lone triangle) at most this long tears whole
+
+
+static func _whole_quads(plan: Dictionary, calm: Dictionary, vl: PackedVector3Array, idx: PackedInt32Array, wid: PackedInt32Array,
+		wpos: PackedVector3Array, out: PackedInt32Array, abort: CutAbort) -> void:
+	var L := float(plan["L"])
+	var lim2 := L * WHOLE_QUAD * L * WHOLE_QUAD
+	var nt := idx.size() / 3
+	var diag := {}        # welded longest edge -> first triangle with it
+	var mate := PackedInt32Array()
+	mate.resize(nt)
+	mate.fill(-1)
+	for k in nt:
+		if out[k] != -1: continue
+		var w := [wid[idx[k * 3]], wid[idx[k * 3 + 1]], wid[idx[k * 3 + 2]]]
+		var best := -1.0
+		var key := 0
+		for e in 3:
+			var a: int = w[e]
+			var b: int = w[(e + 1) % 3]
+			var l2 := wpos[a].distance_squared_to(wpos[b])
+			if l2 > best:
+				best = l2
+				key = mini(a, b) * 16777216 + maxi(a, b)
+		if best > lim2: continue
+		var other: int = int(diag.get(key, -1))
+		if other < 0:
+			diag[key] = k
+		elif mate[other] < 0:
+			var n0 := (vl[idx[k * 3 + 1]] - vl[idx[k * 3]]).cross(vl[idx[k * 3 + 2]] - vl[idx[k * 3]])
+			var n1 := (vl[idx[other * 3 + 1]] - vl[idx[other * 3]]).cross(vl[idx[other * 3 + 2]] - vl[idx[other * 3]])
+			if n0.length_squared() > 1e-20 and n1.length_squared() > 1e-20 and absf(n0.normalized().dot(n1.normalized())) > 0.995:
+				mate[k] = other
+				mate[other] = k
+	var wp := PackedInt32Array()    # the piece of each welded corner, found once
+	wp.resize(wpos.size())
+	wp.fill(-9)
+	for k in nt:
+		if (k & 1023) == 0 and abort != null and abort.cancelled(): return
+		if out[k] != -1: continue
+		var tri := [k] if mate[k] < 0 else [k, mate[k]]
+		var corners := PackedVector3Array()
+		var big := false
+		for q in tri:
+			for j in 3:
+				corners.append(vl[idx[q * 3 + j]])
+		for i in corners.size():
+			for j in range(i + 1, corners.size()):
+				if corners[i].distance_squared_to(corners[j]) > lim2 * 2.0: big = true
+		if big: continue      # a large face: the bisection tear as before
+		var pk := -9
+		var whole := true
+		for q in tri:
+			for j in 3:
+				var w: int = wid[idx[q * 3 + j]]
+				if wp[w] == -9: wp[w] = _piece_at(plan, wpos[w])
+				if pk == -9: pk = wp[w]
+				elif wp[w] != pk: whole = false
+		if not whole:
+			var along := false
+			if not calm.is_empty():
+				for q in tri:
+					if _along_break(calm, vl[idx[q * 3]], vl[idx[q * 3 + 1]], vl[idx[q * 3 + 2]]): along = true
+			if along: continue    # a bulkhead along the break keeps the r8 path below (its whole-to-middle send failed the seam check)
+			pk = SMALL_PART_DROP
+		for q in tri:
+			out[q] = pk
 
 
 static func _uf_find(root: PackedInt32Array, i: int) -> int:

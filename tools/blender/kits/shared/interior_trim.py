@@ -204,7 +204,9 @@ def maps(spec, n=SIZE):
         glass = 0.8 + grain * 0.32
         diffuser = (0.18 + 0.82 * fade) * (0.48 + 0.52 * np.sin(np.pi * x)) * glass
         alb = np.repeat(glass[..., None], 3, axis=2)
-        ao, rough, metal = 0.74 + 0.26 * fade, 0.38 + 0.16 * grain, np.zeros_like(grain)
+        # Issue 2966 r10: a frosted diffuser, not polished glass. At rough 0.38 the battle key's highlight on the lens
+        # was as bright as its own glow (held at R420's 0.25), so a lit lamp read beige; frosted, the orange shows.
+        ao, rough, metal = 0.74 + 0.26 * fade, 0.8 + 0.12 * grain, np.zeros_like(grain)
         nrm = _normal(grain * 0.06, 2.0)
         em = np.array(spec['glow']['rgb'], float)[None, None] * diffuser[..., None]
     else:
