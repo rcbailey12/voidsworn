@@ -1,8 +1,9 @@
 """Issue 3056: manifest_drift.py against a stand-in installed game and a stand-in main manifest (no Godot, no Windows).
 
   python tools/recipe/test/manifest_drift_selftest.py
-No drift reports NONE with key "none". A newer installed row (the PR 3054 case) gets a manifest_patch that apply-patch
-puts into main's manifest, after which drift is NONE again. A hull new on the PC gets a patch; a row only main has is
+No drift reports NONE with key "none". A newer installed row (the PR 3054 case) gets a manifest_patch carrying main_row
+that apply-patch puts into main's manifest, after which drift is NONE again; the same patch is refused once main's row has
+moved on. Rows that agree while the installed glb differs are "wrong files" with --check-files only, never a patch. A hull new on the PC gets a patch; a row only main has is
 listed with no patch; a row whose installed files do not match it (V16_37 on Nov 30) is refused with no patch and exit 0;
 a row with the same glb but other fields changed carries the "check main is not the newer row" note. The drift key is
 the same for the same drift and changes when the drift changes. An unreadable main manifest fails with exit 1.
@@ -73,9 +74,17 @@ def main():
         old = dict(a, files={k: dict(v, sha256='0' * 64) for k, v in a['files'].items()})
         write(main_path, dict(version=3, ships=dict(A1_11=old, B2_22=b)))
         code, log = run(TOOL, game, main_path, tmp / 'd1')
-        assert code == 0 and 'MANIFEST DRIFT 1 rows: 1 patched, 0 refused, 0 main only' in log, log
+        assert code == 0 and 'MANIFEST DRIFT 1 rows: 1 patched, 0 refused, 0 main only, 0 wrong files' in log, log
         patch = tmp / 'd1' / 'manifest_patch_A1_11.json'
-        assert json.loads(patch.read_text())['row'] == a
+        assert json.loads(patch.read_text())['row'] == a and json.loads(patch.read_text())['main_row'] == old
+        assert 'different glb, direction unknown' in log, log
+        # main moved on after the report: the patch is refused and main's newer row stays (Artoo on PR 3059)
+        newer = dict(old, hardpoints=dict(hp_w=9))
+        write(main_path, dict(version=3, ships=dict(A1_11=newer, B2_22=b)))
+        moved = main_path.read_bytes()
+        code, log = run(PUBLISH, 'apply-patch', patch, main_path)
+        assert code != 0 and 'main moved on' in log and main_path.read_bytes() == moved, log
+        write(main_path, dict(version=3, ships=dict(A1_11=old, B2_22=b)))
         key1 = (tmp / 'd1' / 'drift_key.txt').read_text()
         code, log = run(TOOL, game, main_path, tmp / 'd1b')
         assert code == 0 and (tmp / 'd1b' / 'drift_key.txt').read_text() == key1, log
@@ -85,6 +94,20 @@ def main():
         assert code == 0 and 'MANIFEST DRIFT NONE' in log, log
         ok('older row on main: one patch, same key on a rerun, NONE after apply-patch')
 
+        # both rows agree but the installed glb is not the one they list (V16_37 before PR 3054): only --check-files sees it
+        glb = game / 'assets' / 'ships' / 'B2_22' / 'B2_22.glb'
+        glb.write_bytes(b'glb B swapped on disk')
+        code, log = run(TOOL, game, main_path, tmp / 'd1d')
+        assert code == 0 and 'MANIFEST DRIFT NONE' in log, log
+        code, log = run(TOOL, game, main_path, tmp / 'd1e', '--check-files')
+        assert code == 0 and '1 wrong files' in log and 'B2_22 wrong files' in log, log
+        assert not list((tmp / 'd1e').glob('manifest_patch_*.json'))
+        assert (tmp / 'd1e' / 'drift_key.txt').read_text().strip() != 'none'
+        glb.write_bytes(b'glb B')
+        code, log = run(TOOL, game, main_path, tmp / 'd1f', '--check-files')
+        assert code == 0 and 'MANIFEST DRIFT NONE' in log, log
+        ok('rows agree, installed glb differs: wrong files with --check-files only, no patch; NONE once fixed')
+
         # a hull new on the PC, a row only main has, and a same-glb row with another field changed
         c = put_ship(game, 'C3_33', b'glb C')
         live['ships']['C3_33'] = c
@@ -92,7 +115,7 @@ def main():
         b_main = dict(b, hardpoints=dict(hp_w=4))
         write(main_path, dict(version=3, ships=dict(A1_11=a, B2_22=b_main, Z9_99=dict(files={}))))
         code, log = run(TOOL, game, main_path, tmp / 'd2')
-        assert code == 0 and 'MANIFEST DRIFT 3 rows: 2 patched, 0 refused, 1 main only' in log, log
+        assert code == 0 and 'MANIFEST DRIFT 3 rows: 2 patched, 0 refused, 1 main only, 0 wrong files' in log, log
         text = (tmp / 'd2' / 'drift.txt').read_text()
         assert 'C3_33 patch' in text and 'new on the PC' in text, text
         assert 'Z9_99 main only' in text and not (tmp / 'd2' / 'manifest_patch_Z9_99.json').exists(), text

@@ -190,7 +190,8 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   `manifest_patch_<CODE>.json` for every row that differs, plus `drift.txt`, under `voidsworn_test\manifest_drift\`. When
   anything drifts, and the drift is not the one relayed last, it relays the folder to `pc-out-manifest-<yyyymmdd>`. The
   Board applies the patches with `publish_ship.py apply-patch` on the PC (it rechecks the live row) in one PR; a row
-  listed "refused" (its files do not match it) or "same glb, other fields differ" needs a look first. It is a report,
+  listed "refused" or "wrong files" (installed files do not match the row; nightly and by-hand runs hash every hull) or
+  "direction unknown" needs a look first; a patch made against a main row that has since changed is refused. It is a report,
   never a gate: no caller fails on it. Run by hand: `manifest_drift.bat` (reason defaults to by-hand).
 - `opus_job_head.ps1 survey` lists every job checkout and ship clone on the PC with its size and state, read only, for
   a Board one-off cleanup request to Ryan.

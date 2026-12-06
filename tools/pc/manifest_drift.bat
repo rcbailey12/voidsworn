@@ -43,8 +43,11 @@ set "MAIN_SHA="
 set /p MAIN_SHA=<"%D%\in\main_sha.txt"
 if not defined MAIN_SHA (echo manifest drift: FAILED, no main commit & exit /b 1)
 
-rem 2. the comparison and the patches
-"%BPY%" -B "%DRIFT_PY%" "%GAME%" "%MAIN_JSON%" "%D%" %MAIN_SHA% >> "%D%\log_drift.txt" 2>&1
+rem 2. the comparison and the patches; nightly and by-hand runs also hash every hull against rows that agree
+set "CHECK="
+if /i "%REASON%"=="nightly" set "CHECK=--check-files"
+if /i "%REASON%"=="by-hand" set "CHECK=--check-files"
+"%BPY%" -B "%DRIFT_PY%" "%GAME%" "%MAIN_JSON%" "%D%" %MAIN_SHA% %CHECK% >> "%D%\log_drift.txt" 2>&1
 if errorlevel 1 (echo manifest drift: FAILED, see %D%\log_drift.txt & exit /b 1)
 set "SUMMARY="
 set /p SUMMARY=<"%D%\drift.txt"
