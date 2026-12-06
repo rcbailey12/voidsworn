@@ -511,9 +511,15 @@ void fragment() {
 		float gw = style == 3 ? 1.0 : 0.0;
 		float bp = 1.0 - clamp((ba - 0.08) / max(brk_close - 0.08, 0.05), 0.0, 1.0);
 		float env = smoothstep(0.06, 0.18, ba) * step(0.001, bp) * mix(1.0, 0.6, fx_calm);
-		float bw = 0.028 + 0.022 * bp;
-		// the flare where it gave way (at the breach only, never the whole cage)
-		float add = exp(-ba * 9.0) * exp(-dist * dist * 45.0) * 1.5 * calm;
+		float bw = (0.028 + 0.022 * bp) * mix(1.0, 0.8, gw);
+		// the breach line in hull space: how far a point sits across the hull from it (in tenths of the radius), and
+		// whether it is on the breach side. The flare and the closing knot use it, never the ellipsoid dist, which
+		// squeezes a long broadside to almost one value and paints it as a slab (Neon r1 and r2).
+		vec3 kd = snorm(rad * snorm(brk_dir));
+		float ka = dot(lp, kd);
+		float kr = length(lp - kd * ka) / (0.1 * maxR);
+		// the flare where it gave way: a local burst at the breach, broken up by the field's own pattern
+		float add = ka > 0.0 ? exp(-ba * 9.0) * exp(-kr * kr / 3.0) * 1.5 * calm * (0.45 + 0.55 * pat) * (0.4 + 0.6 * fres) : 0.0;
 		float alive = 1.0 - smoothstep(bp - bw * 0.85, bp + bw * 0.85, dist);
 		float bd = (dist - bp) / bw;
 		float band = exp(-bd * bd) * 2.0 * env;
@@ -533,23 +539,27 @@ void fragment() {
 			add += ahead + pop * (0.6 + 0.4 * edge) + rim_tear * 0.3;
 			hot += pop * 0.35;
 		} else if (style == 3) {
-			// Glasswrights: a prism cascade; the band splits into three clean hues and the glass facets behind it glint out
-			// in their own colours. Kept well under white per layer, since a twin hull stacks several walls (Neon r1).
-			float o = bw * 1.6;
-			float dr = (dist - bp + o) / bw;
-			float dg = (dist - bp) / bw;
-			float db = (dist - bp - o) / bw;
+			// Glasswrights: a prism cascade, built from glass facets: each facet takes the band at its own moment (so the
+			// band breaks into plates, not a smooth sleeve), its ridges catch bright, its face stays mostly clear, and it
+			// carries the hue of the part of the band it sits in. Kept well under white per layer (Neon r1, r2).
+			vec3 fc;
+			vec2 fv = vor3(lp * 0.42 + vec3(3.1, 7.7, 1.9), fc);
+			float fr = h21(fc.xy * 0.71 + fc.z * 0.13);
+			float fd = dist + (fr - 0.5) * bw * 2.2;
+			float o = bw * 1.2;
+			float dr = (fd - bp + o) / bw;
+			float dg = (fd - bp) / bw;
+			float db = (fd - bp - o) / bw;
 			float br = exp(-dr * dr);
 			float bg = exp(-dg * dg);
 			float bb = exp(-db * db);
-			vec3 fc;
-			vec2 fv = vor3(lp * 0.42 + vec3(3.1, 7.7, 1.9), fc);
-			float glint = smoothstep(0.0, 0.02, passed) * exp(-max(passed - fv.y * 0.06, 0.0) / 0.05)
-				* smoothstep(0.12, 0.0, fv.x) * 0.7 * calm;
+			float ridge = smoothstep(0.07, 0.0, fv.x);
+			float face = 0.15 + 0.35 * fr;
+			float glint = smoothstep(0.0, 0.02, passed) * exp(-max(passed - fv.y * 0.06, 0.0) / 0.05) * ridge * 0.7 * calm;
 			float hs = br + bg + bb;
 			vec3 hue = vec3(1.0, 0.16, 0.22) * br + vec3(0.18, 1.0, 0.42) * bg + vec3(0.22, 0.38, 1.0) * bb;
-			vec3 gc = rainbow(h21(fc.xy * 0.71 + fc.z * 0.13));
-			add += hs * 0.5 * env + glint * env;
+			vec3 gc = rainbow(fr);
+			add += hs * (face + 0.9 * ridge) * env + glint * env;
 			C = mix(C, (hue / max(hs, 1e-3) * hs + gc * glint) / max(hs + glint, 1e-3) * length(col) * 0.5,
 				clamp(hs + glint, 0.0, 1.0) * (1.0 - 0.6 * fx_calm));
 			alive = 1.0 - smoothstep(bp - bw, bp + bw * 0.5, dist);
@@ -575,15 +585,13 @@ void fragment() {
 		// the knot where the field closes into the breach: measured across the hull from the breach line, so a long
 		// broadside never turns into a slab, and gone a few tenths of a second after the close (Neon r1)
 		float kt = ba - brk_close;
-		vec3 kd = snorm(rad * snorm(brk_dir));
-		float ka = dot(lp, kd);
-		float kr = length(lp - kd * ka) / (0.1 * maxR);
 		add += kt > 0.0 && ka > 0.0 ? exp(-kr * kr) * exp(-kt * 14.0) * 2.0 * calm : 0.0;
 		// what is left glows faintly only next to the band, never as a whole-cage fill
-		add += alive * exp(-max(bp - dist, 0.0) / 0.1) * 0.3 * pat * env;
-		// and the whole break ends clean shortly after the close
+		add += alive * exp(-max(bp - dist, 0.0) / 0.1) * mix(0.3, 0.1, gw) * pat * env;
+		// and the whole break ends clean shortly after the close; glass keeps its light at the grazing edges, not on
+		// the faces turned to the camera
 		float endf = 1.0 - smoothstep(brk_close + 0.1, brk_close + 0.35, ba);
-		total = total * alive + add * life * (0.6 + 0.4 * fres) * endf;
+		total = total * alive + add * life * mix(0.6 + 0.4 * fres, 0.25 + 0.75 * fres, gw) * endf;
 		contact *= alive;
 		hot += (band * 0.25 + rim_tear * 0.3) * (1.0 - gw);
 	}

@@ -4,7 +4,7 @@ rem   OPUS3061_CAGE.bat <head commit> <control commit>
 rem   head:    PR 3091's head (has godot/bench/look_moments_3061.json and tools/pc/jobs/cage_3061_report.js)
 rem   control: main before the PR
 rem Every Godot start runs under the watchdog, its throwaway profile and the solo GPU claim (PC_GPU_MODE=solo), on the
-rem installed V16_37 and I15_11. Four sides, one rows file (copied from the head before the slot moves):
+rem installed V16_37 and I15_11 (plus H9_23 Meridian and C15s_23 Hullbreakers for their collapse rows). Four sides, one rows file (copied from the head before the slot moves):
 rem   head         the cage (default): shape check on the installed glbs, then the look rows
 rem   head_fitted  the same checkout with VS_SHIELD_LOOK=fitted (today's fitted shell, the control row in the head)
 rem   head_edge    the same checkout with VS_SHIELD_REST=edge (Neon's mid option: thin edge while hovered or selected)
@@ -27,7 +27,7 @@ set "OJ_SLOT_KIND=gpu"
 set "OJ_LEAN_SLOT=1"
 set "OJ_SHARED_WORLD=1"
 set "OJ_TEMPLATE_DEFAULTS=1"
-set "OJ_NEED_HULLS=V16_37 I15_11"
+set "OJ_NEED_HULLS=V16_37 I15_11 H9_23 C15s_23"
 
 set "VT=%USERPROFILE%\Downloads\voidsworn_test"
 set "HEAD="
