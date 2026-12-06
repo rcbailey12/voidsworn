@@ -985,6 +985,11 @@ def finish_surfaces(K, *, audit=None):
     """Cut the machined register before unwrap, paint, LOD and damage export."""
     from eclipse.machining import machine
 
+    if getattr(K, 'own_surface_finish', False):
+        # issue 1423 run 14: a sheet with its own reviewed Eclipse finish (E15's frame finish) takes no machined register:
+        # on E15 it cut corrugated grooves down the spine, which Neon rejected in run 10
+        return
+
     bands = getattr(K, '_eclipse_bands', {})
     for ob in K.coll.objects:
         if ob.type != 'MESH' or not ob.data.materials or ob.get('inside'):

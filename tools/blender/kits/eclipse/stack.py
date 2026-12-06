@@ -186,6 +186,28 @@ ZONES = dict(
     dark=dict(rust=0, grime=.2, wear=.10, scuff=.05, rivets=0, metal=.05, rough=.92),
     bell=dict(base='gunv', rust=0, metal=.18, rough=.59, wear=.6, grime=.7),     # engine bells and housings stay matte (a coat)
 )
+# Issue 1423 run 14: a frame-finish sheet ship (E15, recipe json "eclipse_finish": {"frame": true}) keeps the coat its own finish
+# was built and reviewed on (Neon looks r11 to r13), the kit's values before 2851's clean coat. Main's 2851 coat on E15 dropped
+# its colour contrast to 0.30 (floor 0.40), and 2851's fine honing (605 per ship length) and cut register read as crinkled foil and
+# corrugation on a ship this long. Moving E15 to the 2851 language is its own job, after a look; every other Eclipse ship is unchanged.
+FRAME_COAT_LAYERS = dict(
+    side_dark=.18, grain=.015, mottle_range=.05, wear=1.25, grime=.50, ao_dark=.78, parts_ao_dark=.70,
+    rough_floor=.30, rough_grain=.10, coat_roughness=.15, cavity_roughness=.20, recess_streaks=1.25,
+    patch_big=(.090, .060, .050), patch_small=(.040, .026, .022), patch_over=(.110, .070, .060), patch_over_share=.06,
+    patch_region=3.0, patch_seam=.0020, seam_dark=.95, scuff=.08, rivet_pitch=.016, rivet_band=(.0015, .0045),
+)
+FRAME_COAT_ZONES = dict(
+    shade=dict(rust=0, grime=.50, patchwork=1.0, rough=.49, metal=.15),
+    shade2=dict(rust=0, grime=.55, patchwork=1.0, rough=.43, metal=.20),
+    violet=dict(rust=0, grime=.50, patchwork=.9, rough=.35, metal=.32),
+    mauve=dict(rust=0, grime=.50, patchwork=.7, rough=.37, metal=.28),
+    lilac=dict(rust=0, grime=.60, patchwork=.6, rough=.40, metal=.24),
+    gunv=dict(rust=0, metal=.88, rough=.27, wear=1.42, handling_wear=.45),
+    steel=dict(rust=0, metal=.92, rough=.23, wear=1.40, handling_wear=.55),
+)
+if SHIP_FINISH.get('frame'):
+    LAYERS.update(FRAME_COAT_LAYERS)
+    ZONES.update({k: dict(z) for k, z in FRAME_COAT_ZONES.items()})
 _BASE = dict(shade='shade', shade2='shade2', violet='violet', mauve='mauve', lilac='lilac', gunv='gunv', steel='steel', iron='iron',
              dark='grime', bell='gunv')
 # A sheet ship's own zone overrides (recipe json "eclipse_finish": {"zones": {...}}); none for every other ship.
@@ -244,6 +266,9 @@ METAL_VALUE_CEILING = .30  # linear luma, well below near-white even at the hue'
 def authored_albedo(c, colour):
     """Lift the authored metal without filling the cuts or tinting the bands."""
     from paint_stack import math_, mulc, node, ramp
+
+    if SHIP_FINISH.get('frame'):
+        return colour       # issue 1423 run 14: E15 keeps the coat it was reviewed on (FRAME_COAT below)
 
     nt = c.nt
     value = node(nt, 'ShaderNodeRGBToBW')

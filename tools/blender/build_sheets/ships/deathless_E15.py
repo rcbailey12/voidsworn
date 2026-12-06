@@ -380,6 +380,9 @@ def build(K):
     import kit
     from mathutils import Vector
 
+    # Run 14: E15 carries its own frame finish (recipe json eclipse_finish), so the kit's 2851 machined register stays off it
+    K.own_surface_finish = True
+
     # The spine, hoop and the twin cheek pairs are separately serviceable, closed armour masses.
     # Long bands down the spine: recessed courses at the deck edges, waterline and keel, a few etched lines between,
     # and only five frame seams across its length (2851 run 13 Eclipse language; no tiled grid).
