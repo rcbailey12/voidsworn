@@ -87,6 +87,15 @@ const RIM := {"energy": 0.35, "spec": 8.0, "alpha": 20.0, "color": Color(0.85, 0
 const RIM_LAYER := 1 << 15
 const RIM_SOFT_LAYER := 1 << 14      # issue 601: the stack-painted surfaces (RIM soft); nothing else uses layer 15
 const RIM_SCRIPT := "res://render/look_rim.gd"
+# Issue 3062 (taking over issue 3020's last black pockets): the front fill. A shadowless light from just above and behind
+# the battle camera, on the hull layers only (look_rim.gd with front set), tinted by the board's landmark. Metal has almost
+# no diffuse (albedo x (1 - metallic)), so a recess that faces the camera but neither the key nor the fill (the Corsair
+# nozzle cone, O1_37's bays) only shows through specular, and only a light near the camera puts a specular lobe back into
+# the camera there; a dark rock pocket in the same place takes its diffuse. share is its energy as a share of the key
+# (0.045: about the 3020 fill's own strength, so a lit face gains under 5 percent); spec is its Light3D light_specular;
+# alpha tips it up from the camera's line of sight (degrees); tint mixes the landmark's light into the cool fill colour.
+# Tuning values for the PC look (black-box share under about 3 percent), RULEBOOK 0.4.
+const FRONT := {"share": 0.045, "spec": 1.0, "alpha": 20.0, "tint": 0.5}
 # Bench probes only (contrib/opus/reviews/readability_362/): numbers laid over READ and RIM for one run, never saved. The game
 # never sets this.
 static var tune := {}   # not GPU: look numbers read from json
@@ -414,7 +423,15 @@ static func landmark_rig(key: DirectionalLight3D, ctx: Dictionary) -> Dictionary
 		var fcol := FILL_COL
 		if kind == "planet" and ctx.get("planet_dir") is Vector3 and not (ctx["planet_dir"] as Vector3).is_zero_approx():
 			var to_planet: Vector3 = (ctx["planet_dir"] as Vector3).normalized()
-			fdir = -to_planet   # the fill shines from the planet toward the board
+			# Issue 3020's floor needs the fill from almost straight opposite the key (it lifts the turned-away
+			# hemisphere). The planet's bounce keeps that: a planet on the key's side is mirrored across the plane square
+			# to the key, then the source sits halfway between that and straight opposite the key.
+			var to_key: Vector3 = (out.get("key_dir", -KEY_DIR) as Vector3).normalized()
+			var far := to_planet
+			if to_planet.dot(to_key) > 0.0:
+				far = to_planet - 2.0 * to_planet.dot(to_key) * to_key
+			var src := (far.normalized() - to_key).normalized() if (far.normalized() - to_key).length() > 0.001 else -to_key
+			fdir = -src   # the fill shines from the planet's side, away from the key, toward the board
 			fcol = planet_fill_colour(ctx.get("planet_col", FILL_COL))
 		var up := Vector3.RIGHT if absf(fdir.y) > 0.999 else Vector3.UP
 		fill.transform = Transform3D(Basis.looking_at(fdir, up), Vector3.ZERO)
@@ -455,6 +472,12 @@ static func landmark_rig(key: DirectionalLight3D, ctx: Dictionary) -> Dictionary
 	for r in [rim, rim_soft]:
 		if r != null and r.has_method("set_landmark"):
 			r.call("set_landmark", rim_col, float(L.get("rim_mix", 0.0)), float(L.get("rim_turn", 0.0)), lm_pos, lm_dir)
+	# issue 3062: the front fill takes the landmark's light (the disc's amber or the planet's hue), never turned
+	var front := key.get_parent().get_node_or_null("LookFront") if key != null and key.get_parent() != null else null
+	if front != null and front.has_method("set_landmark"):
+		var front_col: Color = L.get("col", FILL_COL) if kind == "deadstar" else (out.get("fill_col", FILL_COL) as Color)
+		front.call("set_landmark", front_col, float(front_of()["tint"]) if kind != "open" else 0.0, 0.0)
+		out["front_col"] = (front as Light3D).light_color
 	if rim != null:
 		out["rim_col"] = (rim as Light3D).light_color
 		out["rim_turn"] = float(L.get("rim_turn", 0.0))
@@ -601,6 +624,12 @@ static func read_of(faction: String) -> Dictionary:
 		var g: Dictionary = t["*"]
 		if g.has("lift_k"):
 			r["lift"] = float(r.get("lift", 1.0)) * float(g["lift_k"])
+	return r
+
+
+static func front_of() -> Dictionary:
+	var r := FRONT.duplicate()
+	r.merge(tune.get("front", {}), true)
 	return r
 
 
@@ -796,6 +825,15 @@ static func rim_light(key: DirectionalLight3D) -> DirectionalLight3D:
 		s.name = "LookRimSoft"
 		parent.add_child(s)
 	s.call("configure")
+	# issue 3062: the front fill (see FRONT)
+	var f := parent.get_node_or_null("LookFront") as DirectionalLight3D
+	if f == null:
+		f = DirectionalLight3D.new()
+		f.set_script(load(RIM_SCRIPT))
+		f.set("front", true)
+		f.name = "LookFront"
+		parent.add_child(f)
+	f.call("configure")
 	return l
 
 

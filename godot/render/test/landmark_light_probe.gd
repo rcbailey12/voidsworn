@@ -93,6 +93,16 @@ func _toward(l: Light3D) -> Vector3:
 	return l.global_transform.basis.z.normalized()   # a directional light shines along -Z: +Z points at its source
 
 
+# Issue 3020's floor keeps the fill almost opposite the key; a planet board leans it toward the planet's side (mirrored
+# across the plane square to the key when the planet sits on the key's side).
+func _planet_fill_ok(fill: Light3D, key: Light3D, to_planet: Vector3) -> bool:
+	var f := _toward(fill)
+	var k := _toward(key)
+	var p := to_planet.normalized()
+	var far := p - 2.0 * p.dot(k) * k if p.dot(k) > 0.0 else p
+	return f.dot(k) < -0.5 and f.dot(far.normalized()) >= (-k).dot(far.normalized()) - 0.001
+
+
 func _report(name: String, w, st: Dictionary) -> Dictionary:
 	var info: Dictionary = w.landmark_info()
 	var key: DirectionalLight3D = st["key"]
@@ -196,7 +206,23 @@ func _run() -> void:
 	sky_mat = w._sky_mat
 	check(env.sky != null and env.sky.sky_material == sky_mat, "the new board's sky is the reflection source")
 	var pdir: Vector3 = sky_mat.get_shader_parameter("refl_planet_dir")
-	check(_toward(fill).dot(pdir) > 0.99, "the fill comes from the planet")
+	check(_planet_fill_ok(fill, st["key"], pdir), "the fill comes from the planet's side, away from the key (3020's floor)")
+	# the front fill (issue 3020's last black pockets): above and behind the camera, hull layers only, planet-tinted
+	var front := (st["parent"] as Node).get_node_or_null("LookFront") as DirectionalLight3D
+	check(front != null, "the front fill exists beside the rim lights")
+	if front != null:
+		front.call("_follow")
+		var fcam: Camera3D = st["cam"]
+		var back := fcam.global_transform.basis.z.normalized()
+		var src := _toward(front)
+		print("  front toward (%.3f, %.3f, %.3f), colour %s, energy %.3f, spec %.2f" % [src.x, src.y, src.z,
+			str(front.light_color), front.light_energy, front.light_specular])
+		check(src.dot(back) > 0.8 and src.y > back.y, "the front fill sits just above and behind the camera")
+		check(front.visible and not front.shadow_enabled and front.light_cull_mask == (LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER),
+			"the front fill is shadowless and lights hulls only")
+		var fc: Color = fill.light_color
+		check(front.light_color.is_equal_approx(LOOK.FILL_COL.lerp(fc, float(LOOK.front_of()["tint"]))),
+			"the front fill takes the planet's tint")
 	check(absf(fill.light_color.get_luminance() - LOOK.FILL_COL.get_luminance()) < 0.03 and fill.light_color != LOOK.FILL_COL,
 		"the fill takes the planet's colour at the calibrated fill's brightness")
 	check(sky_mat != null and float(sky_mat.get_shader_parameter("refl_planet_k")) > 0.0
@@ -212,7 +238,7 @@ func _run() -> void:
 	_aim_camera(st, w._center)
 	info = _report("open map (backdrop planet)", w, st)
 	check(info.get("kind") == "planet" and w._planet_dir != Vector3.ZERO, "an open map's backdrop planet gives the fill")
-	check(_toward(fill).dot(w._planet_dir) > 0.99, "the fill comes from the backdrop planet")
+	check(_planet_fill_ok(fill, st["key"], w._planet_dir), "the fill comes from the backdrop planet's side, away from the key")
 	check(absf(fill.light_energy - (st["key"] as DirectionalLight3D).light_energy * float(LOOK.v2_of("fill"))) < 1e-4,
 		"the fill keeps its calibrated share")
 	# with no planet at all the calibrated rig is untouched

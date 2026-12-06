@@ -23,6 +23,7 @@ const STAGE_IN := preload("res://render/stage_in.gd")
 var _cfg := {}
 # issue 601: the soft rim light (LookRimSoft) lights only the stack-painted surfaces, with RIM soft of the specular
 var soft := false
+var front := false   # issue 3062: the front fill (LOOK.FRONT), from just above and behind the camera
 var _soft_seen := false
 # Issue 3062 (R554 item 2): the board's landmark (LOOK.landmark_rig). A share of its colour, and a turn of the light toward
 # it (around the vertical, at most `_lm_turn` degrees) so the bright edge sits on the landmark's side when the landmark is
@@ -42,6 +43,9 @@ func _ready() -> void:
 
 
 func configure() -> void:
+	if front:
+		_configure_front()
+		return
 	_cfg = LOOK.rim_of()
 	light_color = (_cfg.get("color", Color(0.85, 0.9, 1.0)) as Color).lerp(_lm_col, clampf(_lm_mix, 0.0, 1.0))
 	light_energy = float(_cfg.get("energy", 0.35)) * (float(_cfg.get("soft_energy", 1.0)) if soft else 1.0)
@@ -51,6 +55,17 @@ func configure() -> void:
 	light_cull_mask = LOOK.RIM_SOFT_LAYER if soft else LOOK.RIM_LAYER
 	shadow_enabled = false
 	visible = light_energy > 0.0 and (not soft or _soft_seen)
+
+
+func _configure_front() -> void:
+	_cfg = LOOK.front_of()
+	light_color = LOOK.FILL_COL.lerp(_lm_col, clampf(_lm_mix, 0.0, 1.0))
+	light_energy = float(_cfg.get("share", 0.045)) * LOOK.key_energy()
+	light_volumetric_fog_energy = 0.0   # a camera light has no place in the fog
+	light_specular = float(_cfg.get("spec", 2.0))
+	light_cull_mask = LOOK.RIM_LAYER | LOOK.RIM_SOFT_LAYER
+	shadow_enabled = false
+	visible = light_energy > 0.0
 
 
 func _process(_dt: float) -> void:
@@ -90,7 +105,10 @@ func _follow() -> void:
 		return
 	var b := cam.global_transform.basis
 	var to_light := (-b.z).rotated(b.x.normalized(), deg_to_rad(float(_cfg.get("alpha", 20.0)))).normalized()
-	if _lm_turn > 0.0:
+	if front:
+		# toward the camera, tipped up over it: the source sits above and behind the camera's eye
+		to_light = b.z.rotated(b.x.normalized(), -deg_to_rad(float(_cfg.get("alpha", 30.0)))).normalized()
+	if _lm_turn > 0.0 and not front:
 		var lm := _landmark_bearing(cam)
 		var flat := Vector3(to_light.x, 0.0, to_light.z)
 		if lm != Vector3.ZERO and flat.length() > 0.001:
