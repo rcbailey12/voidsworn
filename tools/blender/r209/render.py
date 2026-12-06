@@ -10,7 +10,7 @@ from picture_provenance import stamp_file as _stamp_picture
 # usage: blender -b CELL.blend -P render.py -- OUT_DIR CELL [--preview]
 # Views (bow on the left in all of them, like the concept; round 4 adds 'concept', the concept's own fitted camera):
 #   hero   concept angle (front-port, above), paint and clay        side/top/below  orthographic, paint and clay (cut in thirds for the 9 cells)
-#   battle the battle camera's height angle at about 180 px of ship length (1080p), paint      break  the four break pieces pulled apart
+#   battle the game's battle camera and light (build_sheets/battle_view.py, as paint_sheet cam170), paint      break  the four break pieces pulled apart
 import os, sys, math, json
 import bpy, bmesh
 from mathutils import Vector, Matrix
@@ -90,12 +90,24 @@ for nm, kw in views:
     for cl in (False, True):
         clay(cl); shot(nm + ('_clay' if cl else ''))
 clay(False)
-# battle: height angle 55 degrees, from front-port; ortho so the ship is about 180 px long in a 1080p frame (crop 400x260 rendered direct)
-el, az = math.radians(55), math.radians(150)
-d = Vector((math.cos(el) * math.cos(az), math.cos(el) * math.sin(az), math.sin(el)))
+# battle (issue 3078, R554 parity): the game's own battle camera and V2 light from build_sheets/battle_view.py, the same view as
+# paint_sheet.py's cam170: radius 170, fov 45, pitch b 0.98, the hull at its drawn length (hull_table.gd), the middle 640 x 360
+# of a 1920 x 1080 screen at true pixel size, and the faction's V2 diffuse lift. It replaces the 55 degree orthographic shot
+# under the studio light (rounds 4 to 8), which showed ships unlike the game. Godot look_bench c170 still approves a look.
 if not ONLY or 'battle' in ONLY:
-    o = cam('battle', target + d * 6, target, ortho=400 / 180, res=(400, 260)); sc.render.resolution_percentage = 100
+    sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'build_sheets')); import battle_view
+    Lw, cls, fac = battle_view.scene_ship(sc)
+    if not Lw: print('[209] battle: the blend has no r209_length_world; drawn as class length 1', flush=True); Lw = 1.0
+    hidden = [o for o in sc.objects if o.type == 'MESH' and o.get('role') == 'interior' and not o.hide_render]
+    for o in hidden: o.hide_render = True
+    o = battle_view.add_camera(sc, Lw, cls, 'battle'); battle_view.add_light(sc, o, fac)
+    lift = battle_view.look_numbers()['read'].get(fac, [1.0])[0]; undo = battle_view.lift_albedo(sc, lift)
+    print('[209] battle: faction %s, V2 diffuse lift %.2f' % (fac or 'unknown', lift), flush=True)
     shot('battle')
+    undo()
+    for o in hidden: o.hide_render = False
+    for ob in [ob for ob in sc.objects if ob.type == 'LIGHT']: bpy.data.objects.remove(ob)
+    setup()   # the studio light back for the break views
 if ONLY and 'break' not in ONLY:
     print('[209] RENDER DONE', CELL, flush=True); sys.exit(0)
 
