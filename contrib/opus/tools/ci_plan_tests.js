@@ -120,6 +120,12 @@ function replayA16() {
   const replay = '84b8018ee';
   const base = replay + '^';
   const git = (...args) => execFileSync('git', args, { cwd: root, maxBuffer: 16 * 1024 * 1024 });
+  // Main runs from a shallow prepared tree that lacks this old commit; fetch it and its parent by full sha.
+  const replaySha = '84b8018eef1fb7fb395de36a31b1fa1941361943';
+  if (spawnSync('git', ['cat-file', '-e', `${replaySha}^{commit}`], { cwd: root }).status !== 0 ||
+      spawnSync('git', ['cat-file', '-e', `${replaySha}^^{commit}`], { cwd: root }).status !== 0) {
+    git('fetch', '--no-tags', '--depth=2', 'origin', replaySha);
+  }
   const beforeScript = runBlock(git('show', `${base}:.github/workflows/checks.yml`).toString(), recordStep, 10);
   const branchPaths = git('diff', '--name-only', '--no-renames', '-z', `${base}...${replay}`, '--').toString().split('\0').filter(Boolean);
 
