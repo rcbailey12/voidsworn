@@ -9,7 +9,11 @@ rem             (pass line "death_debris_hull_probe: PASS", generic=0)
 rem   look      look_bench rows bench/look_moments_3064.json: V16_37, I15_11 and the Directorate H9_23 die by blast,
 rem             clips (4 s at 30 fps) and stills at +0.6, +1.2, +2.0, +3.0 s, cameras 170 and 26
 rem Then control: the same rows file (copied from the head before the slot moves) on the control commit.
-rem summary.md in the out folder: the probe lines, each side's rows and frames side by side, any bench failure.
+rem summary.md in the out folder: the probe lines, each side's rows and frames side by side, any bench failure. Every row
+rem of the rows file at both cameras must exist on both sides (a clip with all its frames), and both sides must have measured
+rem the same installed fleet, or the summary says INCOMPLETE and the job fails. On a slot (OJ_SLOTS=1) the installed fleet
+rem is synced by the slot reset, so "ships" only verifies it; opus_job_head already fails a second checkout whose fleet
+rem differs from the first.
 setlocal EnableExtensions DisableDelayedExpansion
 set "JOB=opus3064"
 set "LABEL=3064"
@@ -37,9 +41,12 @@ if not exist "%HEAD%" (echo FAILED: no head at %HEAD% & exit /b 2)
 call "%HEAD%" init "%JOB%" "%LABEL%" "%TOOLS%"
 if errorlevel 1 exit /b %ERRORLEVEL%
 
+rem Artoo on PR 3083 (22aa42d6): a side that stops early is recorded as a failure, and the other side still runs.
 set "PC_GPU_MODE=solo"
 call :one head %PIN_HEAD%
+if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "head side %PIN_HEAD% stopped early, see status.txt")
 call :one control %PIN_CONTROL%
+if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "control side %PIN_CONTROL% stopped early, see status.txt")
 set "PC_GPU_MODE="
 call :report
 call "%HEAD%" tail
@@ -53,13 +60,16 @@ call "%HEAD%" ships
 if errorlevel 1 exit /b 1
 set "O=%OJ_OUT%\%1"
 if not exist "%O%" mkdir "%O%"
+if not exist "%O%" (call "%JW%" fail "could not make %O%" & exit /b 1)
 set "JW_STEP=%1 import" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\import.txt" 2>&1
 if errorlevel 1 exit /b 1
 if "%OJ_SLOTS%"=="1" if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" slotpayloads "%OJ_OUT%" imports "%OJ_SIDE%_ships_identity.txt" "%JW_GODOT%" >> "%OJ_ST%" 2>&1
 if /i not "%1"=="head" goto one_look
 if not exist "%OJ_REPO%\godot\bench\look_moments_3064.json" (call "%JW%" fail "head %2 has no godot/bench/look_moments_3064.json" & exit /b 1)
 copy /y "%OJ_REPO%\godot\bench\look_moments_3064.json" "%OJ_OUT%\look_moments_3064.json" > nul
+if errorlevel 1 (call "%JW%" fail "could not copy the rows file into %OJ_OUT%" & exit /b 1)
 copy /y "%OJ_REPO%\tools\pc\jobs\debris_3064_report.js" "%OJ_OUT%\debris_3064_report.js" > nul
+if errorlevel 1 (call "%JW%" fail "could not copy the report script into %OJ_OUT%" & exit /b 1)
 set "JW_STEP=head probe" & set "JW_CONTINUE=1" & set "JW_EXPECT=" & call "%JW%" run 1200 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --script res://fx/test/death_debris_hull_probe.gd -- "%OJ_REPO%\godot\gen" > "%O%\probe.txt" 2>&1
 findstr /l /c:"death_debris_hull_probe: PASS" "%O%\probe.txt" > nul
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "head probe did not pass, see head\probe.txt")
@@ -70,7 +80,9 @@ findstr /l /c:"SCRIPT ERROR" "%O%\look.txt" > "%O%\script_errors.txt"
 if not errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "%1: the look bench logged a script error, see %1\script_errors.txt")
 exit /b 0
 
-rem ---- summary.md: probe lines, rows and frames per side
+rem ---- summary.md: probe lines, every expected row and camera per side, the two sides' fleets. Exit 1 = INCOMPLETE.
 :report
+if not exist "%OJ_OUT%\debris_3064_report.js" (set "JW_CONTINUE=1" & call "%JW%" fail "no report script: the head side never got that far" & exit /b 1)
 set "JW_STEP=summary" & set "JW_CONTINUE=1" & set "JW_EXPECT=%OJ_OUT%\summary.md" & call "%JW%" run 120 "%JW_NODE%" "%OJ_OUT%\debris_3064_report.js" "%OJ_OUT%" %PIN_HEAD% %PIN_CONTROL% > "%OJ_OUT%\summary_console.txt" 2>&1
+if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "summary: INCOMPLETE, see summary.md")
 exit /b 0
