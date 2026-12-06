@@ -75,9 +75,15 @@ set "H_DIR=pilot3122_H9_23"
 echo 1 ship job H9_23 (hegemony_H9E) stages 1-7 at %PIN_ARG% >> "%RES%"
 set "SHIP=hegemony_H9E" & set "CODE=H9_23" & set "BRANCH=%BR%" & set "JOB_DIR=%H_DIR%" & set "PIN=%PIN_ARG%" & set "PC_GPU_ISSUE=3122"
 call "%TL%\pc\jobs\ship_job.bat"
+set "SJ_EXIT=%ERRORLEVEL%"
 set "SJ=%VT%\%H_DIR%\out\result.txt"
+rem Artoo on PR 3134: a ship job that fails before it renames the old out folder leaves the previous run's PASS and hull
+rem in place, so trust the folder only when this call exited 0 and its result names this exact commit.
+if not "%SJ_EXIT%"=="0" (set "FAILED=ship job exit %SJ_EXIT%, see %VT%\%H_DIR%" & goto done)
 if not exist "%SJ%" (set "FAILED=ship job wrote no result" & goto done)
 copy /y "%SJ%" "%D%\ship_jobs\H9_23_result.txt" > nul
+findstr /x /c:"commit=%PIN_ARG%" "%SJ%" > nul
+if errorlevel 1 (set "FAILED=ship job result does not name commit=%PIN_ARG% (an older run's folder?)" & goto done)
 if exist "%VT%\%H_DIR%\out\recipe\shots" robocopy "%VT%\%H_DIR%\out\recipe\shots" "%D%\shots\H9_23" *.png *.jpg *.json /S /NFL /NDL /NJH /NJS /R:1 /W:1 > nul
 findstr /b /c:"done PASS" "%SJ%" > nul
 if errorlevel 1 (set "FAILED=ship job, ship_jobs\H9_23_result.txt" & goto done)
