@@ -106,6 +106,7 @@ func _quick(n: int) -> void:
 		if b == null:
 			return
 		await _pause(2.0)
+		await _stage_shots(b, i + 1)
 		if is_instance_valid(b) and main.battle == b:
 			b._on_action("to_title", null)
 	if await _title_quiet():
@@ -149,6 +150,33 @@ func _campaign() -> void:
 	await _pause(2.0)
 
 
+# Issue 3055: VS_LOAD_CLOCK_SHOTS="1,4" saves the listed Quick battles' pictures beside the log, at the battle camera
+# (radius 170, as the player sees it) and at camera 26 on the first ship by id, so battle 1 and battle 4 of the same seed
+# on the kept stage can be compared for anything one battle leaves on the next. Windowed only; after the first order.
+func _stage_shots(b: Node, n: int) -> void:
+	var spec := OS.get_environment("VS_LOAD_CLOCK_SHOTS")
+	if spec == "" or not str(n) in spec.split(",") or DisplayServer.get_name() == "headless":
+		return
+	if not is_instance_valid(b) or b.get("cam") == null or (b.views as Dictionary).is_empty():
+		return
+	var cam = b.cam
+	var ids: Array = (b.views as Dictionary).keys()
+	ids.sort()
+	var first = b.views[ids[0]]
+	for pose in [["c170", cam.home_r, cam.home], ["c26", 26.0, (first as Node3D).global_position if first is Node3D else cam.home]]:
+		if not is_instance_valid(b):
+			return
+		cam.focus(pose[2], pose[1])
+		cam.snap()
+		for _f in 10:
+			await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		var img := get_viewport().get_texture().get_image()
+		var file := LoadClock.path.get_basename() + "_b%d_%s.png" % [n, pose[0]]
+		var err := img.save_png(file)
+		print("[loadclock] shot battle %d %s %s (%s)" % [n, pose[0], file, error_string(err)])
+
+
 # Issue 3055: the 10-battle soak. Before each Quick battle press (the title quiet, the last battle freed or parked), one
 # line of what the process holds: nodes, orphans, objects, resources, RAM and video memory, and the nodes of the title's
 # backdrop battle and of the kept battle stage apart (the backdrop changes faction and map each visit).
@@ -168,7 +196,8 @@ func _soak_row(i: int) -> void:
 		"tex_mb": snappedf(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0, 0.1),
 		"buf_mb": snappedf(Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED) / 1048576.0, 0.1),
 		"backdrop_nodes": count.call(sc), "stage_nodes": count.call(stage),
-		"stage_battles": int(stage.get("stage_battles")) if stage != null and is_instance_valid(stage) else 0}
+		"stage_battles": int(stage.get("stage_battles")) if stage != null and is_instance_valid(stage) else 0,
+		"stager_keys": int(stage.stage.seen_count()) if stage != null and is_instance_valid(stage) and stage.get("stage") != null else 0}
 	print("[loadclock] soak %s" % JSON.stringify(row))
 	var f: FileAccess = null
 	var p := LoadClock.path.get_basename() + "_soak.jsonl"

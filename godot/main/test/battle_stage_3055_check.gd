@@ -12,6 +12,7 @@ const BATTLE := preload("res://scenes/battle/battle.tscn")
 const FX := preload("res://fx/fx.gd")
 const SV := preload("res://render/ship_view.gd")
 const MAP3D := preload("res://ui/campaign/map3d.gd")
+const StageIn := preload("res://render/stage_in.gd")
 
 var failures := 0
 
@@ -57,6 +58,7 @@ func _run() -> void:
 	var env_bg: int = b.env.background_mode
 	var key_energy: float = b.key_light.light_energy
 	var nodes_after_reset: Array = []
+	var seen_after_reset: Array = []
 	var fx_kids: int = b.gfx.get_child_count()
 	for k in range(1, 5):
 		b.start_default()
@@ -72,10 +74,32 @@ func _run() -> void:
 		b.park_stage()
 		_check(not b.visible and not b.can_process(), "battle %d: the parked stage is hidden and off" % k)
 		_check(not b._world_environment.is_inside_tree() and not b.cam.current, "battle %d: the parked stage gives up the sky and the camera" % k)
+		# Artoo on PR 3079: the kept first-draw stager must not keep keys of objects a battle freed. Plant one freed
+		# material, one freed particle node and one live shader key, as a windowed load would
+		var gone_mat := StandardMaterial3D.new()
+		var gone_mat_id := gone_mat.get_instance_id()
+		gone_mat = null
+		var gone_node := Node3D.new()
+		var gone_node_id := gone_node.get_instance_id()
+		gone_node.free()
+		var live_sh := Shader.new()   # held by this variable through the reset
+		var k_mat := "MeshInstance3D|-|m%d:34359742487" % gone_mat_id
+		var k_node := "GPUParticles3D|-|%d" % gone_node_id
+		var k_live := "MeshInstance3D|-|s%d:34359742487" % live_sh.get_instance_id()
+		b.stage._seen[k_mat] = true
+		b.stage._seen[k_node] = true
+		b.stage._seen[k_live] = true
+		b.stage._warmed["m%d:-:5:0:1:0:false:true" % gone_mat_id] = true
 		for n in b.stage_encounter_nodes():
 			if is_instance_valid(n):
 				(n as Node).free()
 		_check(b.reset_encounter(), "battle %d: the stage resets" % k)
+		_check(not b.stage._seen.has(k_mat) and not b.stage._seen.has(k_node) and b.stage._seen.has(k_live) and b.stage._warmed.size() == 0,
+			"battle %d: the stager dropped the freed material and particle keys and kept the live shader key" % k)
+		b.stage._seen.erase(k_live)
+		for key in b.stage._seen.keys():
+			_check(StageIn._key_alive(String(key), true), "battle %d: stager key of a freed object kept: %s" % [k, key])
+		seen_after_reset.append(b.stage.seen_count())
 		_check((b.gfx.ships as Dictionary).is_empty() and (b.gfx.wrecks as Array).is_empty(), "battle %d: no ship or wreck left in the effects" % k)
 		_check(b.gfx.get_child_count() <= fx_kids + 64, "battle %d: the effects hold only their pools, lights and stock (%d children, %d at setup)" % [k, b.gfx.get_child_count(), fx_kids])
 		_check(b.world == null and (b.views as Dictionary).is_empty() and b.api == null, "battle %d: no world, ship view or rules left" % k)
@@ -91,7 +115,9 @@ func _run() -> void:
 		b.args = _args_for(k + 1)
 		b.unpark_stage()
 		_check(b.visible and b.can_process() and b._world_environment.is_inside_tree() and b.cam.current, "battle %d: the stage is back for the next battle" % k)
-	print("battle_stage_3055_check: nodes after each reset %s" % str(nodes_after_reset))
+	print("battle_stage_3055_check: nodes after each reset %s, stager keys %s" % [str(nodes_after_reset), str(seen_after_reset)])
+	if seen_after_reset.size() >= 3:
+		_check(int(seen_after_reset[-1]) <= int(seen_after_reset[1]), "the first-draw stager's keys do not grow battle over battle (%s)" % str(seen_after_reset))
 	if nodes_after_reset.size() >= 3:
 		_check(int(nodes_after_reset[-1]) <= int(nodes_after_reset[1]), "the node count does not grow battle over battle (%s)" % str(nodes_after_reset))
 	b.queue_free()

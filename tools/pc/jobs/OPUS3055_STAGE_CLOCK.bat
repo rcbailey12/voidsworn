@@ -4,8 +4,9 @@ rem The Board queues it with the reviewed head: OPUS3055_STAGE_CLOCK.bat <40-cha
 rem Same launches as OPUS3010_LOAD_CLOCK.bat (PR 3015's clock, seed 1001, campaign seed 31, GPU solo, fresh profile):
 rem   loadclock_stage    quick:4, campaign, second (quick:2) with the battle stage on (the game's default)
 rem   loadclock_nostage  the same three with VS_BATTLE_STAGE=0: every battle built fresh, the "before" in the same build
-rem   loadclock_stage soak  quick:10 with the stage on; soak_soak.jsonl holds nodes, orphans, RAM and VRAM after
-rem                     each return to the title (load_clock_drive.gd _soak_row)
+rem   loadclock_stage soak  quick:10 with the stage on; soak_soak.jsonl holds nodes, orphans, stager keys, RAM and VRAM
+rem                     before each battle and after the last (load_clock_drive.gd _soak_row); soak_b1_c26.png and
+rem                     soak_b4_c26.png (and c170) compare battle 1 with battle 4 on the same stage; soak.md sums it up
 rem load_clock_report.js writes summary.md in each folder. Done when (issue 3055): stage repeat click to first order
 rem under 2.0 s (target 1.5 s), soak nodes and VRAM flat. The packaged-exe run is a separate Board job.
 setlocal EnableExtensions DisableDelayedExpansion
@@ -62,7 +63,13 @@ call :launch quick quick:4
 call :launch campaign campaign
 call :launch second quick:2
 call :report
+rem the soak: ten Quick battles on one stage, pictures of battle 1 and battle 4 (camera 170 and camera 26) beside the log;
+rem stage_soak_report.js fails the job unless all ten finished, the final row after the last return is there and the
+rem stage was used for all ten (Artoo on PR 3079); its leak numbers are measurements in soak.md
+set "VS_LOAD_CLOCK_SHOTS=1,4"
 call :launch soak quick:10
+set "VS_LOAD_CLOCK_SHOTS="
+set "JW_STEP=soak report" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\soak.md" & call "%JW%" run 120 "%JW_NODE%" "%OJ_REPO%\tools\pc\jobs\stage_soak_report.js" "%O%" soak 10 > "%O%\soak_report_console.txt" 2>&1
 set "PC_GPU_MODE="
 set "VS_LOAD_CLOCK="
 set "VS_LOAD_CLOCK_DRIVE="

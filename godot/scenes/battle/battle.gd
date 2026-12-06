@@ -10705,7 +10705,8 @@ func reset_encounter() -> bool:
 	gfx.reset_encounter()
 	ShipView.clear_look_cache()   # as _exit_tree: the per-hull look copies are keyed by the last battle's materials
 	# the first-draw stager stays (what it has seen is keyed by shader and material instance, so it never skips a new
-	# one); only its per-load counts start again
+	# one); only its per-load counts start again, and keys of objects the last battle freed go (Artoo on PR 3079)
+	stage.prune_freed()
 	stage.given = 0
 	stage.waiting_peak = 0
 	stage.late = 0
