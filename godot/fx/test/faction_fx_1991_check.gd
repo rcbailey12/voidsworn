@@ -5,6 +5,7 @@ const LOOK := preload("res://fx/faction_look.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
+const CORE := preload("res://fx/layers/core.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const BLOCKERS := preload("res://world/blocker_visuals.gd")
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -33,8 +34,16 @@ func _ship(world: Node3D, fx: FX, faction: String, cls: String):
 	var part := MeshInstance3D.new()
 	var box := BoxMesh.new()
 	box.size = Vector3(24, 5, 8) if cls == "Cruiser" else Vector3(3, 1, 2)
-	part.mesh = box
-	part.material_override = StandardMaterial3D.new()
+	var paint := StandardMaterial3D.new()
+	if cls == "Squadron":
+		paint.albedo_texture = GradientTexture2D.new()
+		var geometry := ArrayMesh.new()
+		geometry.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
+		geometry.surface_set_material(0, paint)
+		part.mesh = geometry
+	else:
+		part.mesh = box
+		part.material_override = paint
 	body.add_child(part)
 	var core := Marker3D.new()
 	core.name = "hp_core"
@@ -85,24 +94,38 @@ func _check_fire(fx: FX, s) -> void:
 			_check(emitter.mat.get_shader_parameter("core_power") == 0.0, "Glasswright breach has no thermal core")
 
 
+func _metal_droplets(fx: FX) -> Array[ShaderMaterial]:
+	var droplets: Array[ShaderMaterial] = []
+	for child in fx.get_children():
+		if child.get_meta("metal_hit_ejecta", "") == "droplets":
+			droplets.append((child as MeshInstance3D).material_override as ShaderMaterial)
+	return droplets
+
+
 func _check_directorate_hits(fx: FX, s) -> void:
 	var glow: Color = s.fac.damage_glow
 	_check(glow.b > glow.g and glow.g > glow.r and glow.r >= 0.55, "Directorate damage glow is bright blue-white")
 	var at := {"p": Vector3(0, 2.5, 0), "n": Vector3.UP, "gk": 1.0, "tk": 1.0}
+	var streaks: int = fx.pools["stk"].emitted
+	var before := _metal_droplets(fx).size()
 	WEAP._shell_hit(fx, "macro", 2, s, at, fx.now, Color(1.0, 0.4, 0.1), Vector3.FORWARD, 1.0)
-	var shell_sparks: int = fx.pools["stk"].emitted
+	var shell_motes := _metal_droplets(fx).size()
 	WEAP._crit(fx, s, at, fx.now + 0.3, 1.0, Color(1.0, 0.4, 0.1))
 	_check(fx._lev.size() == 2, "Directorate shell hit and crit each light the hull")
 	for light in fx._lev:
 		_check((light[4] as Color).is_equal_approx(glow), "Directorate shell and crit light match the damage glow")
-	var sparks := _particles(fx, "stk")
-	_check(shell_sparks > 0 and fx.pools["stk"].emitted > shell_sparks, "Directorate shell hit and crit each throw sparks")
-	for row in sparks:
-		_check(Vector3(row.x, row.y, row.z).is_equal_approx(_rgb(glow)), "Directorate shell and crit sparks match the damage glow")
+	var droplets := _metal_droplets(fx)
+	_check(shell_motes > before and droplets.size() > shell_motes, "Directorate shell hit and crit each throw compact droplets")
+	_check(fx.pools["stk"].emitted == streaks, "Directorate shell and crit do not throw streaks")
+	for i in range(before, droplets.size()):
+		var tint: Color = droplets[i].get_shader_parameter("metal_mote_tint")
+		_check(tint.is_equal_approx(glow), "Directorate shell and crit droplets match the damage glow")
 	fx.now += 0.05
 	fx._run_later()
 	var body := fx.get_node_or_null("fx_staged_body") as MeshInstance3D
-	_check(body != null and body.material_override.get_shader_parameter("impact_tinted") == 1.0 and body.material_override.get_shader_parameter("impact_tint").is_equal_approx(_rgb(glow)), "Directorate shell fire body uses the same cool glow")
+	var mat := body.material_override as ShaderMaterial if body != null else null
+	_check(mat != null and mat.get_shader_parameter("metal_fire") == true
+		and mat.get_shader_parameter("mid_col").is_equal_approx(_rgb(glow)), "Directorate shell fire body uses the same cool glow")
 
 
 func _check_thrusters(world: Node3D, fx: FX) -> void:
@@ -174,7 +197,7 @@ func _check_death_overlays(fx: FX, s) -> void:
 	s.remove_meta("death_melt")
 	DEATH._tell(fx, s, fx.now, timeline, "melt", PackedVector3Array())
 	var tear := mesh.material_overlay as ShaderMaterial
-	_check(tear != null and tear.get_shader_parameter("tip").is_equal_approx(_rgb(DEATH.dstyle(s).fire)),
+	_check(tear != null and tear.get_shader_parameter("tip").is_equal_approx(_rgb(LOOK.core(s.faction).lerp(Color.WHITE, 0.58))),
 		"a tear reads its death style rather than picking green from the kill cause")
 	var restored := StandardMaterial3D.new()
 	mesh.material_overlay = restored
@@ -198,10 +221,10 @@ func _check_wreck(world: Node3D) -> void:
 			var mat := (segment as MeshInstance3D).material_override as StandardMaterial3D
 			_check(not mat.no_depth_test and mat.emission_enabled, key + " segment depth-tests and keeps its emission")
 	# faction_death_style_check also advances the real seam clock and checks the six material families.
-	_check(DEATH.SLAG.contains("base = scorch_tint") and DEATH.SLAG.contains("seam = edge *")
+	_check(DEATH.SLAG.contains("ALBEDO = section_colour") and DEATH.SLAG.contains("seam = edge *")
 		and DEATH.SLAG.contains("pow(temperature, cool_pow) * seam * structure")
 		and DEATH.SLAG.contains("EMISSION = min(hot * glow, vec3(heat_peak)) * fx_gain")
-		and not DEATH.SLAG.contains("face_glow"), "cold caps take dark hull pigment and emit bounded heat only along the cooling seam")
+		and not DEATH.SLAG.contains("face_glow"), "cold caps take dark interior kit pigment and emit bounded heat only along the cooling seam")
 
 
 func _run() -> void:
@@ -230,23 +253,35 @@ func _run() -> void:
 	_check(SH.TRAIL.contains("col += trail_ember * spow") and SH.TRAIL.contains("st == 3 ? vec3(1.0)"), "ship trail keeps the palette and a neutral core")
 	_check(FX.spark_colour("deathless", FX.SparkRole.ENGINE).is_equal_approx(eclipse.fac.accent), "Eclipse drive sparks keep their white-gold accent")
 	DEATH.BEATS._implode(fx, eclipse, Vector3.ZERO, fx.now)
-	var implosion := _particles(fx, "smk")
-	_check(implosion.size() == 1 and implosion[0].w == 8 and implosion[0].z > implosion[0].x, "Eclipse implosion ends in a violet puff without an orange birth flash")
+	var implosions := fx.get_children().filter(func(node): return node.get_meta("death_core_beat", 0.0) == 0.14)
+	var implosion := (implosions[0] as MeshInstance3D).material_override as ShaderMaterial if implosions.size() == 1 else null
+	_check(implosion != null and implosion.get_shader_parameter("mode") == CORE.GUTTER
+		and implosion.get_shader_parameter("mid_col").is_equal_approx(_rgb(violet))
+		and implosion.get_shader_parameter("soft_flash") == 1.0 and _particles(fx, "smk").is_empty(),
+		"Eclipse implosion ends in one calm violet core without an orange birth flash or smoke")
 	fx.pools["smk"].flush()
 	var wing = _ship(world, fx, "chorus", "Squadron")
 	var before_sparks: int = fx.pools["stk"].emitted
 	var before_shards: int = fx.pools["shd"].emitted
-	var before_callbacks: int = fx._later.size()
+	var before_callbacks: int = fx._later_serial
 	DEATH.death(fx, wing, "blast")
 	var spores := _particles(fx, "smk")
-	_check(spores.size() == 3 and fx.pools["stk"].emitted == before_sparks and fx.pools["shd"].emitted == before_shards
-		and fx._later.size() == before_callbacks, "Chorus wing releases spores and wet flecks without metal or a delayed fire picture")
+	var scutes := fx.get_children().filter(func(node): return node.get_meta("rupture_part", "") == "scute_chip")
+	var callbacks := fx._later.filter(func(row): return int(row[2]) >= before_callbacks)
+	_check(spores.size() == 1 and scutes.size() == 2 and fx.pools["stk"].emitted == before_sparks and fx.pools["shd"].emitted == before_shards
+		and callbacks.size() == 2 and callbacks.all(func(row): return (row[1] as Callable).get_method() == &"_expire"),
+		"Chorus wing releases spores and wet flecks without metal or a delayed fire picture")
 	for row in spores:
-		_check(row.w == 20 and row.y > row.x and row.x > row.z, "Chorus wing spills bile-coloured organic sprites")
+		_check(row.w == 20 and Vector3(row.x, row.y, row.z).is_equal_approx(_rgb(LOOK.ichor("chorus"))),
+			"Chorus wing spills muted ichor-coloured organic sprites")
+	for scute in scutes:
+		var finish := (scute as MeshInstance3D).material_override as ShaderMaterial
+		_check(finish.get_shader_parameter("painted") == true, "Chorus wing flecks keep the live scute finish")
 	fx.pools["smk"].flush()
 	_check_thrusters(world, fx)
 	_check_chorus_tidal_and_boarding(fx)
-	_check_death_overlays(fx, fx.ship("voidsworn"))
+	# The Sunward pilot uses a dedicated seam mesh. Check overlay teardown on a hull that still uses the overlay.
+	_check_death_overlays(fx, fx.ship("corsair"))
 	_check_directorate_hits(fx, fx.ship("hegemony"))
 	_check_wreck(world)
 	world.free()

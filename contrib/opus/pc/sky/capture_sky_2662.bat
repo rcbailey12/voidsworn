@@ -62,6 +62,7 @@ if defined CODEX_SLOT_ATTEMPT (call "%JW%" fail "queue sky separately from a Cod
 set "RAW=%OJ_OUT%\raw"
 if not defined SKY_REVIEW_ROOT set "SKY_REVIEW_ROOT=%VT%\board\issue-2662\shots"
 set "SKY_FILES=%~dp0sky_2662_files.py"
+if not exist "%SKY_FILES%" (call "%JW%" fail "sky_2662_files.py missing next to this launcher; queue the launcher with its companion files (Artoo, PR 2746)" & goto tail)
 set "CACHE_NEW=%OJ_OUT%\world_cache_new"
 set "CACHE_OLD=%OJ_OUT%\world_cache_old"
 set "BUILDER=%OJ_OUT%\build_sky_2662_sheets.py"
@@ -122,7 +123,9 @@ if %SKY_SHEET_RUN% GEQ 16 (
 set "VS_SKY_HDR_BAKE=0"
 
 rem 1. Sheet H uses native 1080p HUD frames of both heroes at both radii plus the unsearched Home view in three seeds.
-call :shot "context_1080" 1920x1080 "%RAW%\spread_1080.json;%RAW%\context_1080.json;%RAW%\spread_2662_default_c170.png;%RAW%\spread_2663_default_c170.png;%RAW%\spread_2664_default_c170.png"
+set "CONTEXT_EXPECT=%RAW%\spread_1080.json;%RAW%\context_1080.json;%RAW%\spread_2662_default_c170.png;%RAW%\spread_2663_default_c170.png;%RAW%\spread_2664_default_c170.png"
+if %SKY_SHEET_RUN% GEQ 19 set "CONTEXT_EXPECT=%CONTEXT_EXPECT%;%RAW%\seeded_sun_1080.json"
+call :shot "context_1080" 1920x1080 "%CONTEXT_EXPECT%"
 if errorlevel 1 goto tail
 
 rem Extra 4K native 1:1 hero crops (HS1..3, P1 export A/B, ST-B stars, gas detail, motion, variants, orbit).

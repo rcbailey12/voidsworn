@@ -278,11 +278,18 @@ func _arg_of(list: Array, act: String) -> String:   # the arg of the first butto
 	for x in list:
 		if x[0] == act: return x[1]
 	return ""
-# The number key that picks this action in a dialog (1 to 9 pick the dialog's enabled actions in order, _unhandled_input)
+# These dialogs require a button press. Keep the hints and dispatch on the same rule.
+const NO_NUMBER_KEYS := ["intro", "sector", "abandon", "brokenRun", "sell", "lineagePick", "lineageRespec",
+	"retreat", "eatCore", "relic_pick"]
+
+func _number_actions(list: Array) -> Array:
+	if C.modal_d == null or C.modal_d["kind"] in NO_NUMBER_KEYS: return []
+	return list.filter(func(a): return a[2] == 1)
+
+# The number key that picks this action in a dialog (1 to 9 pick the numbered actions in order).
 func _key_for(list, act: String, arg) -> String:
 	if list == null or C.modal_d == null or list != _modal_acts: return ""
-	if C.modal_d["kind"] in ["intro", "sector", "abandon", "brokenRun", "sell", "lineagePick", "lineageRespec"]: return ""
-	var on = list.filter(func(a): return a[2] == 1)
+	var on := _number_actions(list)
 	var a0 = "" if arg == null else str(arg)
 	for i in range(min(9, on.size())):
 		if on[i][0] == act and on[i][1] == a0: return str(i + 1)
@@ -1427,9 +1434,8 @@ func _briefing_column() -> Control:
 func _objective_line(r: Dictionary) -> String:
 	var short = {"Engagement": "Break their fleet to make it flee.", "Ambush": "Break the fleets closing in from both sides.", "Hold the station": "Keep enemies off the station through round 6.", "Hunt": "Destroy their flagship before round 6 ends.", "Intercept": "Destroy the transports before they escape.", "Breakthrough": "Get your ships onto the far jump hexes.", "Relay": "Hold the relay, unopposed, for 3 rounds.", "Decapitation": "Destroy their flagship to scatter the fleet.", "Sector flagship": "Beat the command ship to end the sector."}
 	var be := str(r.get("boss_enc", ""))
-	if be != "" and short.has(be):   # issue 1175: the flagship stop names the fight it rolled with the map
-		var o := str(short[be]).trim_suffix(".")
-		return be + ": " + o.substr(0, 1).to_lower() + o.substr(1) + ", or destroy the command ship."
+	if be != "":   # Keep the rolled encounter name, but only the command ship's death wins.
+		return be + ": destroy the command ship to win."
 	return str(short.get(r["name"], str(r["objective"]).split(". ")[0].trim_suffix(".") + ".")) if r["objective"] != "" else ""
 
 func _route_row(r: Dictionary) -> Control:
@@ -1480,7 +1486,7 @@ func _route_row(r: Dictionary) -> Control:
 			_route_click_rect = b.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, b.size)
 		elif e is InputEventKey and e.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
 			b.accept_event()
-			if e.pressed and not e.echo: _confirm_map_jump())
+			if e.pressed and not e.echo: _confirm_map_jump(id))   # issue 3000 (UX03): Enter jumps to the focused route
 	b.tooltip_text = _wrap_words(_detail_text(r)); v.add_child(b)
 	if on:
 		if r.get("nemesis", false):
@@ -1618,7 +1624,12 @@ func cover_confirm() -> void:
 	if C == null or C.page.get("kind") != "map" or C.modal_d != null or _overlay != "" or not is_same(C.modal_d, _shown_modal): return
 	_confirm_map_jump()
 
-func _confirm_map_jump() -> void:
+# route_id: the route row that had the keyboard when Enter or Space was pressed. It becomes the pick first, so the
+# Jump goes where the focus is, not to the route picked before (issue 3000, Astra UX03).
+func _confirm_map_jump(route_id := "") -> void:
+	if route_id != "" and route_id != picked:
+		pick_route(route_id)
+		if picked != route_id: return   # the pick was refused (the fleet is already flying): no Jump to the old pick
 	if not _can_jump(): return
 	Kit.play("ui_confirm")
 	_jump()
@@ -3040,6 +3051,6 @@ func _unhandled_input(e: InputEvent) -> void:
 		var n = e.keycode - KEY_1
 		if n < 0 or n >= 9: n = e.keycode - KEY_KP_1   # the keypad's digits too, as on the map (item 26)
 		if n >= 0 and n < 9:
-			var on = acts.filter(func(a): return a[2] == 1)
+			var on := _number_actions(acts)
 			if n < on.size():
 				Kit.play(Kit.press_cue(cue_role(str(on[n][0]), "quiet"))); C.act(on[n][0], on[n][1]); get_viewport().set_input_as_handled()

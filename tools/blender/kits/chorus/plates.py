@@ -1,6 +1,7 @@
 """Grown shell and bone for rounded Chorus sheets, in the build sheet's frame."""
 
 import math
+import os
 import random
 
 from mathutils import Vector
@@ -142,21 +143,26 @@ def _socket(section, x, angle, radius):
     return vertices, faces
 
 
-def dorsal_spines(section, coverage, count_range, seed):
-    """Build a row of bone blades and sockets. Coverage is (bow x, aft x, height range)."""
+def dorsal_spine_layout(coverage, count_range, seed):
+    """The authored root stations, angles and blade sizes, from bow to stern."""
     bow, aft, heights = coverage
     rng = random.Random(seed)
     count = rng.randint(*count_range)
-    bone, sockets = ([], []), ([], [])
     pitch = (bow - aft) / count
     for i in range(count):
         x = bow - pitch * (i + rng.uniform(0.28, 0.73))
         angle = math.pi / 2 + rng.uniform(-0.082, 0.082)
-        root, normal = section(x, angle, out=-0.06)
         height = rng.uniform(*heights) * (1.0 - 0.23 * i / count)
         width = pitch * rng.uniform(0.19, 0.26)
-        _append(bone, *_spine(root, normal, height, height * rng.uniform(0.64, 0.91),
-                             width, rng.uniform(-0.18, 0.18)))
+        yield x, angle, height, height * rng.uniform(0.64, 0.91), width, rng.uniform(-0.18, 0.18)
+
+
+def dorsal_spines(section, coverage, count_range, seed):
+    """Build a row of bone blades and sockets. Coverage is (bow x, aft x, height range)."""
+    bone, sockets = ([], []), ([], [])
+    for x, angle, height, sweep, width, lean in dorsal_spine_layout(coverage, count_range, seed):
+        root, normal = section(x, angle, out=-0.06)
+        _append(bone, *_spine(root, normal, height, sweep, width, lean))
         _append(sockets, *_socket(section, x, angle, width))
     return bone, sockets
 
@@ -394,6 +400,16 @@ def dome_caps(K, kit_module, domes, seed, name='armour_caps', note='', inv='hide
     from mathutils import Vector
     from mathutils.bvhtree import BVHTree
     register(kit_module)
+    if K.code == 'chorus_C11':
+        from chorus.armour_variants import FUSED_SPINE, grow_sac_chitin
+        variant = os.environ.get('R209_LOOK_VARIANT')
+        if variant in FUSED_SPINE:
+            K.armour_sac_roots = domes
+            if variant == 'C1+A3b':
+                K.mark('armour_caps', 'chitin', ('plate', 'rim', 'growth'), fid='sac_skin')
+            else:
+                grow_sac_chitin(K, kit_module, domes)
+            return None
     rng = random.Random(seed)
     mesh, attrs = ([], []), dict(scute_tone=[], scute_progress=[], scute_ridge=[])
     for dome in domes:
@@ -615,6 +631,11 @@ def armadillo(K, kit_module, x_bow, x_aft, seed, lo=None, band=0.42, lap=1.4, th
         K.mass('Armour shell', shell, 'grown chitin bands', note=note or 'armadillo bands of grown chitin over the back, lips aft (issue 1291)')
         _attributes(shell, attrs)
     sk = K.hull_detail('armour_skirt', skirt, 'flesh2') if skirt[1] else None
+    if K.code == 'chorus_C11':
+        variant = os.environ.get('R209_LOOK_VARIANT', '')
+        if variant.startswith('A') or variant == 'C1+A3b':
+            from chorus.armour_variants import replace_after_finish
+            replace_after_finish(K, kit_module, shell, sk)
     return shell, sk
 
 

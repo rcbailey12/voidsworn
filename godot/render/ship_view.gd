@@ -1220,7 +1220,10 @@ func revive() -> void:
 	for node in _live_hull_poses:
 		if is_instance_valid(node):
 			node.transform = _live_hull_poses[node]
-	for m: MeshInstance3D in meshes:
+	for part in meshes:
+		if not is_instance_valid(part) or part.is_queued_for_deletion():
+			continue
+		var m: MeshInstance3D = part
 		if _live_hull_meshes.has(m):
 			var saved: Array = _live_hull_meshes[m]
 			m.mesh = saved[0]

@@ -1,6 +1,6 @@
 """Issues 889, 957 and 1064: image saves, per-output revisions, and runner reports.
 
-All test files and the isolated git index stay in TEMP. No commits or pushes.
+All test files, Git fixtures and their refs stay in TEMP. No pushes.
 """
 import json
 import os
@@ -247,7 +247,7 @@ script = ExtResource("1")
 ''')
     (project / 'test.gd').write_text(NATIVE_TEST_GD)
     env = dict(os.environ)
-    for key in ('PICTURE_SOURCE_REPO', 'PICTURE_STAMP_TOOL', 'PICTURE_PYTHON'):
+    for key in ('PICTURE_SOURCE_REPO', 'PICTURE_STAMP_TOOL', 'PICTURE_PYTHON', 'PICTURE_PREVIEW_ASSET'):
         env.pop(key, None)
 
     def invoke(command, name, settings, expected=0, moments=False):
@@ -302,34 +302,36 @@ script = ExtResource("1")
                                                 (' + working ' if record['source_dirty'] else ' | '))
     print('PASS checkout stamp keeps its Git revision, working tree state and shared font')
 
-    # Reuse existing commits in an isolated, sparse checkout. The job checkout and its refs stay untouched.
+    # Use a tiny isolated checkout so this test does not depend on the job checkout's history or refs.
     bench = folder / 'bench checkout'
-    git(ROOT, 'clone', '--shared', '--no-checkout', '--quiet', str(ROOT), str(bench))
-    git(bench, 'sparse-checkout', 'set', '--no-cone', '/__no_picture_fixture_files__')
-    git(bench, 'checkout', '--quiet', '--detach', 'HEAD')
-    head = git(bench, 'rev-parse', 'HEAD').decode().strip()
+    bench.mkdir()
+    git(bench, 'init', '--quiet', '--initial-branch=main')
+    tree = git(bench, 'write-tree').decode().strip()
+    commit_tree = ('-c', 'user.name=Picture Fixture', '-c', 'user.email=picture@example.invalid',
+                   '-c', 'commit.gpgsign=false', 'commit-tree', tree)
+    parent = git(bench, *commit_tree, '-m', 'Installed fixture').decode().strip()
+    head = git(bench, *commit_tree, '-p', parent, '-m', 'Capture fixture').decode().strip()
+    git(bench, 'update-ref', 'HEAD', head)
     main_ref = 'refs/remotes/origin/main'
-    git(bench, 'update-ref', '-d', main_ref)
-    parent = subprocess.run(['git', '-C', str(bench), 'rev-parse', '--verify', 'HEAD^'], capture_output=True, text=True)
-    if parent.returncode == 0:
-        git(bench, 'update-ref', main_ref, parent.stdout.strip())
-    # A shallow fixture exercises the missing-main fallback instead.
+    git(bench, 'update-ref', main_ref, parent)
     bench_env = dict(checkout_env, PICTURE_SOURCE_REPO=str(bench))
     expected_pixels = Image.new('RGB', (1920, 216), '#203044')
     expected_pixels.paste('#d38c45', (0, 150, 384, 216))
-    for label, stage in (('pre-merge', 'pre-merge capture'), ('on main', 'installed in game')):
-        if label == 'on main':
+    for label, stage in (('pre-merge', 'pre-merge capture'), ('installed on main', 'installed in game'),
+                         ('preview on main', 'pre-merge capture')):
+        if label == 'installed on main':
             git(bench, 'update-ref', main_ref, head)
-        path = invoke(editor, 'moments ' + label, bench_env, moments=True)
+        settings = dict(bench_env, PICTURE_PREVIEW_ASSET='1') if label == 'preview on main' else bench_env
+        path = invoke(editor, 'moments ' + label, settings, moments=True)
         record = verify(path)
         assert record.keys() == checkout_records[0].keys(), record.keys()
         assert record['stage'] == record['sources'][0]['stage'] == stage, record['stage']
-        assert record['source_commit'] == head, record['source_commit']
+        assert record['source_commit'] == head and not record['source_dirty'], record
         assert record['stamp_box'][1] == 216, record['stamp_box']
         with Image.open(path) as stamped:
             assert stamped.size == (1920, record['stamp_box'][3]) and stamped.height > 216, stamped.size
             assert ImageChops.difference(stamped.crop((0, 0, 1920, 216)).convert('RGB'), expected_pixels).getbbox() is None
-    print('PASS headless moments stamp distinguishes pre-merge and main, preserves all cell pixels, and keeps schema 1')
+    print('PASS clean main stamps installed assets as installed and preview assets as pre-merge, preserving pixels and schema')
 
     # Issue 2025 (Artoo 7123643915): the commit is on main here, but the working tree is dirty, so it is never "installed in game"
     (bench / 'dirty_fixture.py').write_text('# a source edit that main does not have\n')
@@ -347,6 +349,23 @@ script = ExtResource("1")
             assert text_lines(record)[1] == 'built from ' + BUILD_COMMIT[:12] + ' | ' + record['sources'][0]['stage']
 
     check_build(invoke(editor, 'archive captures', dict(env, PICTURE_PYTHON='missing-python')))
+    archive_stages = []
+    variant_review = Review('pre-merge capture')
+    for label, stage in (('installed', 'installed in game'), ('preview', 'pre-merge capture')):
+        settings = dict(env, PICTURE_PREVIEW_ASSET='1') if label == 'preview' else env
+        path = invoke(editor, 'archive ' + label, settings, moments=True)
+        record = verify(path)
+        assert record['stage'] == record['sources'][0]['stage'] == stage, record
+        check_build([record])
+        archive_stages.append(stage)
+        image = variant_review.open(path)
+    sheet = folder / 'VARIANT_SHEET.png'
+    variant_review.save(image, sheet)
+    record = verify(sheet)
+    assert record['stage'] == 'pre-merge capture'
+    assert text_lines(record)[1:-1] == ['built from ' + BUILD_COMMIT[:12] + ' | pre-merge capture']
+    assert [entry['stage'] for entry in record['inputs']] == archive_stages
+    print('PASS pinned archive stamps preview frames and all mixed-sheet source lines pre-merge')
     # Artoo on PR 1757: a save that fails (the output folder is a file here) ends Godot at once and non-zero
     blocked = folder / 'blocked output'
     blocked.write_text('a file where the output folder should be')
@@ -641,6 +660,7 @@ def checks(folder):
         assert {s['source_commit'] for s in output['sources']} == commits, (name, output['sources'])
         expected_stage = 'pre-merge capture' if name in pre_merge_sheets else 'installed in game'
         assert output['stage'] == expected_stage, (name, output['stage'])
+        assert {s['stage'] for s in output['sources']} == {expected_stage}, (name, text_lines(output))
     print('PASS real look-bench moments, overviews and fleet skies isolate inputs while retaining reused captures')
     print('PASS real look-bench sheets retain both revisions and compare original pixels with zero label noise')
 

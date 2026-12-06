@@ -1,0 +1,60 @@
+{
+  "source_commit": "f864012894491ffefb02ecfd82ff90eec59e8bee",
+  "source_dirty": true,
+  "source_diff_sha256": "a5b09ae306cd25a3179f19b8224500e702e5028ac9171ba4f8eed66d663abeb8",
+  "source_dirty_files": {
+    "godot/campaign/data/campaign_tables.json": "df13767d6b6806e49153fa9e15eb1f4558215bc7",
+    "godot/rules/data/tables.json": "05d63b54074121434310654062835253459b69d3",
+    "godot/rules/test/scenarios.json": "76282498f01366edbbc2e1700ddce81d7b82a3cb",
+    "godot/rules/test/totality_1423_check.gd": "dc54aa9b7ef7f8f70c6f082ebfd8d220ca076a11"
+  },
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "E15-C_full.png",
+  "date": "2026-12-04T11:58:03Z",
+  "sources": [
+    {
+      "source_commit": "f864012894491ffefb02ecfd82ff90eec59e8bee",
+      "source_dirty": true,
+      "source_diff_sha256": "a5b09ae306cd25a3179f19b8224500e702e5028ac9171ba4f8eed66d663abeb8",
+      "source_dirty_files": {
+        "godot/campaign/data/campaign_tables.json": "df13767d6b6806e49153fa9e15eb1f4558215bc7",
+        "godot/rules/data/tables.json": "05d63b54074121434310654062835253459b69d3",
+        "godot/rules/test/scenarios.json": "76282498f01366edbbc2e1700ddce81d7b82a3cb",
+        "godot/rules/test/totality_1423_check.gd": "dc54aa9b7ef7f8f70c6f082ebfd8d220ca076a11"
+      },
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    1030,
+    684,
+    1128
+  ],
+  "strip_size": [
+    684,
+    98
+  ],
+  "strip_sha256": [
+    "bfa7b629ebf897df59ee0244a165eef3b15a0706e6e1224389f4c920b661de52"
+  ],
+  "stamp_template_sha256": "bfa7b629ebf897df59ee0244a165eef3b15a0706e6e1224389f4c920b661de52",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAqwAAABiCAIAAAAa3RaKAAABtElEQVR4nO3WMQ0AIADAMOAn4cS/UmRwrFWwc/PsOwCAnvU7AAD4wwQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgBgND29zAD5aVqBSQAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "8b32d14f0265b62468ed85b891ec695d0b472cfab500841eb1af8fc3ffc46728",
+  "concept_stage": "concept, not built",
+  "generator": "Codex built-in image generation",
+  "prompt": "Generate original video game spaceship concept art, a single clearly separated three-view turnaround on a pure black background. Wide landscape image. TOP THIRD is exact orthographic dorsal top view, nose to LEFT, stern to right. MIDDLE THIRD is exact orthographic port side profile, nose to LEFT, stern to right. BOTTOM THIRD is 45-degree front-above three-quarter view, nose to LEFT foreground. Use three equal-height horizontal bands with clean black gutters at one-third and two-thirds so each view can be cropped at the third boundaries. Show the COMPLETE ship three times with clear margins in every direction; minimize unused width. No dividers, no text, no letters, no people, no debris, no effects or starfield. All views must represent the same consistent designed spacecraft. Eclipse Totality, a slow heavy battleship whose silhouette is larger and more massive than a cruiser, but clearly below a huge circular flagship: low broad triple-tier sunshade shielding a flat belly. The forward two thirds are three massive smooth machined violet-black armour bands with fine curved etched seams, NOT raised rectangular paneling, no squares, no busy greebles. The thin leading edge is white-violet, with just a white-hot almost champagne glint and faint pale violet glow in seams. Nothing green, cyan or red. The matched turret pair sits on the fan shoulders, two forward violet-white Corona projector housings aligned to fire straight through matching cutouts in the fan, a single short central spire, low command blister, short blunt antennas, recessed dark radiators, one Archive core visible only through narrow white-violet slits under the fan. Matched aft engine bells sit in dark visible Eclipse ring collars edged in violet-white, with no exhaust. Spacecraft, no naval motifs. Directional studio lighting for readable dark metal. Beautiful premium industrial product render, detailed enough to compare silhouette but plain black background stays black.\nVariant C, Mantle Ring: broad U-shaped triple-banded continuous sunshade that wraps down and back along the sides of a long low keel, leaving two thin black crescent slots behind the bow and a wide open stern framing the matched eclipse-ring engines. Two forward firing notches stay clearly visible. Distinct from a closed disc or flagship: an elongated bow crescent and a squared-off open stern. Same smooth machined violet-black Eclipse metal and thin etched lines, dark ring interiors and restrained violet-white glow.",
+  "reference_files": [
+    "docs/shots/issue-1422-codex/eclipse_stack_run2.png",
+    "docs/shots/issue-1035-codex/D22_23_satin.jpg"
+  ],
+  "raw_sha256": "a63732d7b6681dd3a11240958d5ffb78c1a0aed67c8020f5736753583ea2d1e3",
+  "artwork_native_px": [
+    1672,
+    941
+  ]
+}

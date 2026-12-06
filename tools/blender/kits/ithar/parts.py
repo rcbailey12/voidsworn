@@ -18,7 +18,7 @@ from mathutils import Vector
 TAU = 2 * math.pi
 
 
-def outward(core, x, a, lift, eps=1e-3):
+def outward(core, x, a, lift, eps=1e-3, section_normal=False):
     """core point pushed `lift` along its outward normal (finite differences, so any core shape works)"""
     p = Vector(core(x, a))
     if not lift:
@@ -29,7 +29,9 @@ def outward(core, x, a, lift, eps=1e-3):
     if n.length < 1e-9:
         n = Vector((0, math.cos(a), math.sin(a)))
     n.normalize()
-    radial = Vector((0, p.y, p.z))
+    # A parallel pod's inner flank faces the cleft, not away from the
+    # ship-wide origin. Its section angle, not its position, chooses the side.
+    radial = Vector((0, math.cos(a), math.sin(a))) if section_normal else Vector((0, p.y, p.z))
     if radial.length > 1e-6 and n.dot(radial) < 0:
         n = -n
     return p + n * lift
@@ -44,17 +46,26 @@ class Ribbon:
     lift(t, v)  height above the core at t and across-coordinate v = -1..1 (curl a leaf edge up for a crest)
     """
 
-    def __init__(self, x0, x1, centre, half, lift, name='ribbon', clamp=None):
+    def __init__(self, x0, x1, centre, half, lift, name='ribbon', clamp=None, seat_width=None):
         self.x0, self.x1, self.centre, self.half, self.lift, self.name = x0, x1, centre, half, lift, name
         self.clamp = clamp  # optional clamp(x, point, lift) -> lift, keeps clear of grown optics
+        self.seat_width = seat_width
+
+    def angle(self, x, t, v):
+        half = self.seat_width(t, 1 if v >= 0 else -1) if self.seat_width else self.half(t)
+        return self.centre(x) + v * half
 
     def point(self, core, t, v):
         x = self.x0 + (self.x1 - self.x0) * t
-        a = self.centre(x) + v * self.half(t)
+        a = self.angle(x, t, v)
         h = self.lift(t, v)
         if self.clamp:
             h = self.clamp(x, core(x, a), h)
-        return outward(core, x, a, h)
+        return outward(core, x, a, h, section_normal=self.seat_width is not None)
+
+    def root(self, core, t, v, depth):
+        x = self.x0 + (self.x1 - self.x0) * t
+        return outward(core, x, self.angle(x, t, v), -depth, section_normal=True)
 
     def mesh(self, core, nu=160, nv=12):
         """open strip (the sheet solidifies it into a thick ribbon); attributes: along (0..1), across (-1..1)"""
@@ -75,11 +86,11 @@ class Ribbon:
         for i in range(nu + 1):
             t = i / nu
             x = self.x0 + (self.x1 - self.x0) * t
-            a = self.centre(x) + side * self.half(t)
+            a = self.angle(x, t, side)
             h = self.lift(t, side)
             if self.clamp:
                 h = self.clamp(x, core(x, a), h)
-            out.append(outward(core, x, a, h + raise_))
+            out.append(outward(core, x, a, h + raise_, section_normal=self.seat_width is not None))
         return out
 
     def covers(self, x, a, pad=0.0):

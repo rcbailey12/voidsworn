@@ -1,447 +1,625 @@
-# hegemony_H7: the Picket frigate, the Hegemony Navy's smallest escort (godot/rules/data/tables.json h_picket, "Directorate
-# picket", class Frigate, 6.5 world units). Issue 1412. Shape of record: Muse run 3 (issue 1146, PR 1707):
-# contrib/muse/design/class_family_hegemony_2026_11/picket_sheet.webp and picket_beauty.webp, copied to
-# docs/ship_pipeline/build_sheets/hegemony_H7/concept_*.jpg; designs.md "PICKET" governs where a picture differs.
-# Ryan, Nov 22 2026, on run 3: "Agree with picket changes", and the speedboat keel goes: flatten it into a space hull (issue
-# 1412 brief). Rules: laser F (the Plasma cannon, 2 shots), flak T (Picket lasers, 3 shots); ability evasive; no hangar.
-# Designer of record: the Opus builder, the Board the final designer (R205, R207, R233, R236): the concept is a base.
-# Family pattern: the Dominion (hegemony_H10.py) and the Convoy and Relay (O2, O3): pale grey module plate, the faceted section
-# round a vertical flank band with the blue line, module bands with a deep seam, the flush panel grid, machined latches.
-# Read off the picket sheet (top view on the right, BOW AT THE TOP; port side view lower left, BOW ON THE LEFT; 1110 px = 6.5
-# units in the top view): the bow face about 0.43 of the widest beam in the top view (the table's 55 percent followed), the
-# widest point a little aft of middle, a flat transom about 78 percent of the widest beam; the side view about 1.0 tall, a flat
-# top line with one chamfer down to the stern. +X bow, +Y port, +Z up. Bow face x = +3.25, transom x = -3.25; the flank band
-# straddles z 0.
-import math
+# hegemony_H7: the Picket frigate, the Meridian Directorate Navy's smallest escort (godot/rules/data/tables.json h_picket,
+# "Directorate picket", class Frigate, 6.5 world units). Issue 1412. Shape of record: Muse run 3 (PR 1707):
+# contrib/muse/design/class_family_hegemony_2026_11/picket_sheet.webp and picket_beauty.webp (copies in
+# docs/ship_pipeline/build_sheets/hegemony_H7/concept_*.jpg). Rules: laser F (the Plasma cannon, 2 shots), flak T (Picket
+# lasers, 3 shots); ability evasive; no hangar.
+# Version 2, the merged Picket (Ryan, Nov 23 2026, R442): "i like the extra detail and additional plates/bumps/lights/ship
+# accessories on opus but the shape and detail on astra with the engines, the radiator grills, the deep line cutouts in the
+# ship for plates are much better". So the base is Astra's blind build (contrib/codex/picket_astra_1122/hegemony_H7A.py,
+# PR 1745): its nine lofted cross-sections, the deep plate-line cuts, the paired nozzle pods, the slatted belly coolers with
+# the removable centreline covers, the segmented light races broken at the boarding doors, its joints and insides (R443).
+# On top sit the Opus H7 fittings (PR 1716): the bow face armour plates, retro and attitude thrusters, module latch rows
+# against the joint collars, deck hatches on the centreline and the raised flak barbette plinth.
+# Version 3 (Ryan, Nov 23 2026: the Opus fittings "seem like a different color or like they're patched on randomly"): the
+# bright-framed window slits, the drone doors and the dark capacitor louvres are cut; what stays sits on Astra's structure.
+# +X bow, +Y port, +Z up. Bow face x = +3.22, nozzle exits x = -3.25.
 
 CODE = 'hegemony_H7'
-NAME = 'Picket frigate (Hegemony Navy escort)'
-FACTION = 'Hegemony Navy (hegemony)'
+NAME = 'Picket frigate (Meridian Directorate Navy escort)'
+FACTION = 'Meridian Directorate (hegemony)'
 CLASS = 'Frigate'
 LENGTH = 6.5
 GAME = "data.js h_picket (cls 'Frigate', 'Directorate picket'; the Godot rules table godot/rules/data/tables.json carries it); length from godot/render/hull_table.gd CLS_LEN['Frigate'] = 6.5; game folder H7_23 (AI_HULLS hegemony|Frigate)"
 BEAUTY = 'docs/ship_pipeline/build_sheets/hegemony_H7/concept_beauty.jpg'
 KIT = 'hegemony'
 CONCEPT_SHEET = 'docs/ship_pipeline/build_sheets/hegemony_H7/concept_sheet.jpg'
-# the true views on the picket sheet (x0, y0, x1, y1): the top view drawn bow up (turned a quarter to bow left), the side view bow left
 CONCEPT_VIEWS = dict(top=dict(box=(1290, 45, 1700, 1180), largest=True, flip=False, rot=90), side=dict(box=(80, 735, 1100, 950), largest=True, flip=False))
-CROPS = [('bow (the blunt face and the casemate)', (380, 620, 1000, 950)), ('midships (the fin and the barbette)', (650, 380, 1300, 850)),
-         ('stern (the chamfer, the transom and the nozzle pods)', (1100, 280, 1600, 700))]
-SHEET = dict(version=1, round='first sheet', date='2026-11-22', blend='opus1412',
-             blend_where='rendered in the issue 1412 cloud copy (Blender 4.5 as the bpy module, Cycles CPU); `build.py hegemony_H7 <out> render` rebuilds it from this file',
-             before='First full layout', before_note='The first complete layout, built with the Hegemony kit and run through the fit check before any fix.',
-             during='The table above is every finding, in the order the check made them.')
+CROPS = [('bow (the blunt face and the casemate)', (380, 620, 1000, 950)), ('midships (the receiver and the barbette)', (650, 380, 1300, 850)),
+         ('stern (the taper and the nozzle pods)', (1100, 280, 1600, 700))]
+SHEET = dict(version=8, round='Picket v3 dart plated bow to stern, plates fitted to every fitting, dark framed collars', date='2026-12-06', blend='1412-pilot-r8',
+             blend_where='Blender 4.5, Cycles CPU build-sheet proof; `build.py hegemony_H7 <out> render` rebuilds it from this file',
+             before='Run 7 Picket', before_note='Flush plates midships, but the bow, fin and stern shredded into crumbs round padded keep-out circles, glossy trim plates baked black, and the collars read as pale blue stripes.',
+             during='Run 8 passed the fit check, the stage 4 audit, the sheet contract, check_export and the death seam check in the cloud.')
 
-XF, XS = 3.25, -3.25            # the bow face and the stern transom
-XB = 2.63                       # the casemate's back wall: the dart's loft ends here, the bow frame runs on to the face
-CAS = dict(w=0.78, h=0.3, zc=-0.05)
-BANDS = (0.95, -1.3)            # the bulkhead rings at 35 and 70 percent (designs.md)
-BARB = (-0.2, 0.12, 0.5)        # the flak barbette: x, its plinth's height, its plinth's radius
-FIN = (1.65, 0.17, 1.0)         # the sensor fin: x, height, length
-SHELL = 0.08
-C1, C2 = 0.08, 0.09             # the deck-edge chamfer and the chine
-
-# the plan and profile keys (x, half-beam at the flank band, deck z, belly z): straight flanks from the bow face out to the
-# widest point at 58 percent, then in to the transom; the top line flat to 74 percent, then one chamfer down to the stern;
-# the belly flat (Ryan: no keel), lifting a little to the bow face
-KEYS = [(3.25, 0.605, 0.40, -0.40), (2.6, 0.690, 0.40, -0.47), (2.0, 0.769, 0.40, -0.50), (0.3, 0.992, 0.40, -0.50), (-0.52, 1.10, 0.40, -0.50),
-        (-1.56, 1.009, 0.40, -0.50), (-2.4, 0.935, 0.30, -0.49), (-3.25, 0.86, 0.20, -0.48)]
-
-
-def key_at(x):
-    s = KEYS
-    if x >= s[0][0]:
-        return list(s[0])
-    if x <= s[-1][0]:
-        return list(s[-1])
-    for a, b in zip(s, s[1:]):
-        if a[0] >= x >= b[0]:
-            t = (a[0] - x) / (a[0] - b[0]) if a[0] != b[0] else 0.0
-            return [a[i] + (b[i] - a[i]) * t for i in range(4)]
+# Astra's loft (station x, half beam, deck height), stern first. The last two strips turn in to show the drive pods; every
+# lower chine ends on the same belly datum.
+STATIONS = [
+    (-2.89, .87, .31), (-2.38, 1.06, .35), (-1.65, 1.135, .38),
+    (-.52, 1.15, .38), (.38, 1.145, .36), (1.12, 1.06, .32),
+    (1.92, .88, .26), (2.59, .68, .20), (3.22, .465, .15),
+]
+SOLE = -.33
+SEAMS = (-1.76, 1.57)
+SHELL = .041
+FACE = 3.22
+BARB = (-.81, .08, .36)          # the flak barbette plinth: x, height, radius
+BAND = .09                      # half width of each dark segment collar
+COLLAR = (.026, .084)            # run 8: the framed trim collars either side of each seam (from, to), inside the band
+REGISTER = (-2.66, -2.10, -1.31, -.40, .14, .71, 1.31, 1.98, 2.42)
+INTAKE_X = (2.63, 3.10)          # run 7: the recessed ion intake through the bow deck, aft and forward walls
+INTAKE_U = .58                   # its width as a fraction of the deck face
+INTAKE_DEPTH = .072
+PANEL_PITCH = .32                # the flush plate register, a little finer than the Cordon's .36 on the smaller hull
+PLATE_TOP = .008                 # run 8: the plate caps' rise over the skin (module_panels rise at unit .68); deck fittings sit on it
 
 
-def st_at(x):
-    """H10's section fields at x: (x, hw, zt, zb, kt, kb, dw, bw, y1, y1b, sd); no terraces on the Picket"""
-    _, hw, zt, zb = key_at(x)
-    dw = hw - 0.2; bw = hw - 0.16
-    return [x, hw, zt, zb, 0.10, -0.14, dw, bw, dw * 0.45, dw * 0.7, 0.0]
+def station(x):
+    for a, b in zip(STATIONS, STATIONS[1:]):
+        if x <= b[0]:
+            u = max(0, (x - a[0]) / (b[0] - a[0]))
+            return tuple(a[i] + u * (b[i] - a[i]) for i in (1, 2))
+    return STATIONS[-1][1:]
 
 
-ST = [st_at(k[0]) for k in KEYS]
-HULL = [(r[0], r[1], r[1], r[3], r[2], 0.0, 0.0) for r in ST]
+def deck_z(x):
+    return station(x)[1]
 
 
-def half_ring(x, inset=0.0):
-    """the port half of the dart's section at x, deck centre to belly centre: [(y, z)] (H10's section, without the terrace)"""
-    _, hw, zt, zb, kt, kb, dw, bw, y1, y1b, sd = st_at(x)
-    hw -= inset; zt -= inset; zb += inset; dw -= inset * 0.5; bw -= inset * 0.5; y1 -= inset * 0.5; y1b -= inset * 0.5
-    kt_ = min(kt, zt - C1 - 0.02); kb_ = max(kb, zb + C2 + 0.02)
-    return [(0.0, zt), (y1, zt), (y1b, zt), (dw, zt), (dw + C1, zt - C1), (hw, kt_), (hw, kb_), (bw + C2, zb + C2), (bw, zb), (0.0, zb)]
+def ring(x):
+    w, z = station(x)
+    return [(x, y, h) for y, h in (
+        (-.83*w, z), (.83*w, z), (w, .036), (w, -.09),
+        (.87*w, SOLE + .055), (.77*w, SOLE), (-.77*w, SOLE),
+        (-.87*w, SOLE + .055), (-w, -.09), (-w, .036))]
 
 
-def ring(x, inset=0.0):
-    h = half_ring(x, inset)
-    full = h + [(-y, z) for (y, z) in reversed(h[1:-1])]
-    return [(x, y, z) for (y, z) in full]
-
-
-def hw_at(x, z, inset=0.0):
-    h = half_ring(x, inset)
-    best = 0.0
-    for (y0, z0), (y1, z1) in zip(h, h[1:]):
-        if min(z0, z1) - 1e-6 <= z <= max(z0, z1) + 1e-6:
-            if abs(z1 - z0) < 1e-6:
-                best = max(best, y0, y1)
-            else:
-                best = max(best, y0 + (y1 - y0) * (z - z0) / (z1 - z0))
-    return best
-
-
-def deck_z(x, y=0.0):
-    return half_ring(x)[0][1]
-
-
-def belly_z(x):
-    return st_at(x)[3]
-
-
-def facet(x, i, side, frac=0.5):
-    """a point on the port (side +1) or starboard edge i of the half section at x (between points i and i+1), and its outward normal"""
+def face_point(x, j, u, depth=0.):
     from mathutils import Vector
-    h = half_ring(x)
-    (ya, za), (yb, zb) = h[i], h[i + 1]
-    p = Vector((x, side * (ya + (yb - ya) * frac), za + (zb - za) * frac))
-    n = Vector((0, side * (zb - za), -(yb - ya)))
-    if n.length < 1e-6:
-        n = Vector((0, side, 0))
-    n.normalize()
-    if (n.y * side) < 0 and abs(n.z) < 0.9:
-        n = -n
+    pts = ring(x)
+    a, b = (Vector(pts[i]) for i in (j, (j+1) % len(pts)))
+    normal = Vector((0., a.z-b.z, b.y-a.y)).normalized()
+    return a.lerp(b, u) - normal*depth
+
+
+def facet(x, side, frac=.5):
+    """a point on the upper facet (deck edge to the flank band) at x, frac 0 at the deck edge, and its outward normal"""
+    from mathutils import Vector
+    w, z = station(x)
+    ya, za, yb, zb = .83*w, z, w, .036
+    p = Vector((x, side*(ya + (yb-ya)*frac), za + (zb-za)*frac))
+    n = Vector((0, side*(za-zb), yb-ya)).normalized()
     return p, n
 
 
+def frame(K, name, x, width, inside):
+    """A transverse frame with a clear passage all the way through."""
+    outer = [(y * .93, z * .89) for _, y, z in ring(x)]
+    inner = [(y * .83, z * .75) for y, z in outer]
+    n = len(outer)
+    verts = [(u, y, z) for u in (x-width/2, x+width/2)
+             for loop in (outer, inner) for y, z in loop]
+    faces = []
+    for i in range(n):
+        j = (i + 1) % n
+        faces.extend([(i, j, 2*n+j, 2*n+i), (n+j, n+i, 3*n+i, 3*n+j),
+                      (j, i, n+i, n+j), (2*n+i, 2*n+j, 3*n+j, 3*n+i)])
+    return K._obj(name, verts, faces, 'frame', inside=inside)
+
+
+def intake_outline(x):
+    """the half width of the bow intake opening at station x (a fixed fraction of the deck, so it tapers with the dart)"""
+    return INTAKE_U * .83 * station(x)[0]
+
+
+def machined_skin(K):
+    """The plain pressure hull under the plates: one loft with the module collars grooved in and the intake opened through.
+    Run 7: the deck and flank finish comes from real flush plates laid on this skin (HP.module_panels, as H8 and H10), not
+    from cuts in a dissolved skin, so nothing here is milled except the two collar grooves."""
+    from kit import mat
+    from mathutils import Vector
+
+    verts, faces, finish, index = [], [], [], {}
+    n = len(ring(FACE))
+    bands = {s+d for s in SEAMS for d in (-BAND, -.062, -.022, .022, .062, BAND)}
+    xs = sorted({round(x, 7) for x in ({x for x, _, _ in STATIONS} | bands | set(INTAKE_X))})
+    # the deck face is cut at the intake's sides so the opening is a clean hole in the grid, never a carved notch
+    lip = .5 - INTAKE_U / 2
+
+    def vertex(key, p):
+        if key not in index:
+            index[key] = len(verts)
+            verts.append(tuple(p))
+        return index[key]
+
+    def mesh_face(ids, material):
+        faces.append(tuple(ids))
+        finish.append(material)
+
+    def band_depth(x, u):
+        d = min(abs(x-s) for s in SEAMS)
+        return .012 * max(0., min(1., (BAND-d)/.028, u/.055, (1-u)/.055))
+
+    stern = []
+    bore = [(-.265, .070), (.265, .070), (.275, .060), (.275, -.125), (.265, -.14),
+            (.245, -.14), (-.245, -.14), (-.265, -.14), (-.275, -.125), (-.275, .060)]
+    for j in range(n):
+        k = (j+1) % n
+        us = sorted({0., .055, .945, 1.} | ({round(lip, 7), round(1-lip, 7), .25, .75} if j == 0 else {.5}))
+        ids = []
+        for x in xs:
+            ids.append([vertex((x, round((j+u) % n, 8)), face_point(x, j, u, band_depth(x, u))) for u in us])
+        for i, (a, b) in enumerate(zip(xs, xs[1:])):
+            x = (a+b)/2
+            active_band = next((abs(x-s) for s in SEAMS if abs(x-s) < BAND), None)
+            for q, (c, d) in enumerate(zip(us, us[1:])):
+                u = (c+d)/2
+                if j == 0 and INTAKE_X[0] < x < INTAKE_X[1] and lip < u < 1-lip:
+                    continue        # the intake opening: the well below carries the floor and walls
+                material = 'hgrey'
+                if active_band is not None:
+                    # run 8: the whole groove is dark; the framed htrim collar tubes (collars()) sit on its shoulders, as on H8
+                    material = 'dark'
+                mesh_face((ids[i][q], ids[i+1][q], ids[i+1][q+1], ids[i][q+1]), material)
+        stern.extend(ids[0][:-1])
+        a, b = (Vector((FACE, *bore[i])) for i in (j, k))
+        inner = [vertex(('mouth', round((j+u) % n, 8)), a.lerp(b, u)) for u in us]
+        for q in range(len(us)-1):
+            mesh_face((ids[-1][q], inner[q], inner[q+1], ids[-1][q+1]), 'hgrey')
+    mesh_face(stern, 'hgrey2')
+    ob = K._obj('H7_dart_skin', verts, faces, 'hgrey', recalc_normals=False)
+    slots = {'hgrey': 0}
+    for zone in ('hgrey2', 'dark'):
+        slots[zone] = len(ob.data.materials)
+        ob.data.materials.append(mat(zone))
+    for poly, zone in zip(ob.data.polygons, finish):
+        poly.material_index = slots[zone]
+    skin = ob.modifiers.new('shell', 'SOLIDIFY')
+    skin.thickness = SHELL
+    skin.offset = -1
+    return ob
+
+
+def joint_inlays(K):
+    # The Meridian paint stack reads the physical bandseam parts as the joints.
+    # These runners sit inside the collar grooves, never on the skin plane.
+    def inlay(face, x0, x1, u0, u1, depth):
+        return [face_point(x, face, u, depth) for x, u in ((x0, u0), (x1, u0), (x1, u1), (x0, u1))]
+
+    for i, x in enumerate(SEAMS):
+        verts, faces = [], []
+        for face in range(len(ring(x))):
+            top = inlay(face, x-.018, x+.018, .055, .945, .008)
+            start = len(verts)
+            a, b, _, d = top
+            inset = (b-a).cross(d-a).normalized() * .009
+            verts.extend(top + [p-inset for p in top])
+            faces.extend(tuple(start+i for i in q) for q in ((0, 1, 2, 3), (7, 6, 5, 4),
+                         (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)))
+        K._obj('H7_bandseam_%d' % i, verts, faces, 'dark', recalc_normals=False)
+
+
 def offset_loop(pts, d):
-    """a closed (y, z) loop moved out by d along each vertex's bisector (H10's helper)"""
+    """a closed (y, z) loop moved out by d along each vertex's bisector (H8 and H10's helper)"""
+    import math
     n = len(pts)
-    cy = sum(p[0] for p in pts) / n; cz = sum(p[1] for p in pts) / n
+    cy = sum(p[0] for p in pts) / n
+    cz = sum(p[1] for p in pts) / n
     out = []
     for i in range(n):
         p0, p1, p2 = pts[i - 1], pts[i], pts[(i + 1) % n]
         nrm = []
-        for (a, b) in ((p0, p1), (p1, p2)):
-            ey, ez = b[0] - a[0], b[1] - a[1]; L = math.hypot(ey, ez) or 1.0
+        for a, b in ((p0, p1), (p1, p2)):
+            ey, ez = b[0] - a[0], b[1] - a[1]
+            L = math.hypot(ey, ez) or 1.0
             ny, nz = ez / L, -ey / L
             if (ny * (p1[0] - cy) + nz * (p1[1] - cz)) < 0:
                 ny, nz = -ny, -nz
             nrm.append((ny, nz))
-        my, mz = nrm[0][0] + nrm[1][0], nrm[0][1] + nrm[1][1]; L = math.hypot(my, mz) or 1.0
+        my, mz = nrm[0][0] + nrm[1][0], nrm[0][1] + nrm[1][1]
+        L = math.hypot(my, mz) or 1.0
         my, mz = my / L, mz / L
-        cosh = max(0.35, my * nrm[0][0] + mz * nrm[0][1])
+        cosh = max(.35, my * nrm[0][0] + mz * nrm[0][1])
         out.append((p1[0] + my * d / cosh, p1[1] + mz * d / cosh))
     return out
 
 
-def dedupe(loop, eps=1e-4):
-    out = []
-    for p in loop:
-        if not out or math.hypot(p[0] - out[-1][0], p[1] - out[-1][1]) > eps:
-            out.append(p)
-    if len(out) > 1 and math.hypot(out[0][0] - out[-1][0], out[0][1] - out[-1][1]) < eps:
-        out.pop()
-    return out
+def collars(K):
+    """Run 8 (Neon, look 1412 r7 item 3): each module joint is a dark charcoal structural band like H8 and H10: two framed
+    steel trim collars proud of the skin either side of the dark groove and its seam runner, not broad pale shoulders."""
+    for i, s in enumerate(SEAMS):
+        loop = [(y, z) for _, y, z in ring(s)]
+        for k, (a, b) in enumerate(((s + COLLAR[0], s + COLLAR[1]), (s - COLLAR[1], s - COLLAR[0]))):
+            outer, inner = offset_loop(loop, .024), offset_loop(loop, -.018)
+            n = len(loop)
+            V = [(a, y, z) for y, z in outer] + [(b, y, z) for y, z in outer] + [(a, y, z) for y, z in inner] + [(b, y, z) for y, z in inner]
+            F = []
+            for q in range(n):
+                r = (q + 1) % n
+                F += [(q, r, n + r, n + q), (2 * n + r, 2 * n + q, 3 * n + q, 3 * n + r), (r, q, 2 * n + q, 2 * n + r), (n + q, n + r, 3 * n + r, 3 * n + q)]
+            K._obj('H7_collar_%d_%d' % (i, k), V, F, 'htrim', grp='hull')
 
 
-def tube(K, name, x0, x1, outer, inner, m, grp='hull'):
-    n = len(outer)
-    V = [(x0, y, z) for (y, z) in outer] + [(x1, y, z) for (y, z) in outer] + [(x0, y, z) for (y, z) in inner] + [(x1, y, z) for (y, z) in inner]
-    F = []
-    for i in range(n):
-        j = (i + 1) % n
-        F.append((i, j, n + j, n + i))
-        F.append((2 * n + j, 2 * n + i, 3 * n + i, 3 * n + j))
-        F.append((j, i, 2 * n + i, 2 * n + j))
-        F.append((n + i, n + j, 3 * n + j, 3 * n + i))
-    return K._obj(name, V, F, m, grp=grp)
+def ion_intake(K):
+    """Run 7: the bow intake as a real recessed ion intake, the H8 and H10 trench parts at frigate scale and seen from above:
+    a lined well through the deck, a broad blue lens in a trim bezel on its aft wall, three U-shaped capacitor bands across it
+    with recessed blue field contacts between them, a dim blue bus low on each wall and a machined lip on the forward wall.
+    The lens and field contacts take the same emission and the same graded ion lens bake as the H8 and H10 trench (ion_lens)."""
+    import bpy
+    import kit
+    from mathutils import Vector
+    x0, x1 = INTAKE_X
+    D = INTAKE_DEPTH
+
+    def top(x):
+        return deck_z(x) - SHELL * .5
+
+    def floor(x):
+        return deck_z(x) - D
+
+    def hw(x):
+        return intake_outline(x)
+
+    def quad_box(name, x_a, x_b, f_lo, f_hi, f_y, zone, grp='hull'):
+        """a box between stations x_a and x_b whose y half width and z range follow the well (f_y(x) -> (y0, y1))"""
+        V = []
+        for x in (x_a, x_b):
+            y0, y1 = f_y(x)
+            z0, z1 = f_lo(x), f_hi(x)
+            V += [(x, y0, z0), (x, y1, z0), (x, y1, z1), (x, y0, z1)]
+        F = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+        return K._obj(name, V, F, zone, grp=grp)
+
+    # the well: floor and four walls, a closed liner from the skin's rim down, its outer faces inside the hull
+    t = .012
+    quad_box('H7_intake_floor', x0 - t, x1 + t, lambda x: floor(x) - t, floor, lambda x: (-hw(x) - t, hw(x) + t), 'dark')
+    for side in (-1, 1):
+        quad_box('H7_intake_wall_%d' % (side > 0), x0, x1, floor, top,
+                 (lambda x, s=side: (hw(x), hw(x) + t) if s > 0 else (-hw(x) - t, -hw(x))), 'hgrey2')
+    quad_box('H7_intake_wall_aft', x0 - t, x0, floor, top, lambda x: (-hw(x) - t, hw(x) + t), 'hgrey2')
+    quad_box('H7_intake_wall_fwd', x1, x1 + t, floor, top, lambda x: (-hw(x) - t, hw(x) + t), 'hgrey2')
+    # the emitter on the aft wall: a machined back block, a trim bezel, the broad lens; the lens faces the bow
+    quad_box('H7_intake_emitter', x0, x0 + .040, floor, lambda x: floor(x) + D * .78, lambda x: (-hw(x) * .86, hw(x) * .86), 'hmetal')
+    bez = lambda x: (-hw(x) * .80, hw(x) * .80)
+    quad_box('H7_intake_bezel', x0 + .040, x0 + .052, lambda x: floor(x) + D * .06, lambda x: floor(x) + D * .70, bez, 'htrim')
+    lens = quad_box('H7_intake_lens', x0 + .040, x0 + .060, lambda x: floor(x) + D * .14, lambda x: floor(x) + D * .62,
+                    lambda x: (-hw(x) * .68, hw(x) * .68), 'hblue')
+    glow = [lens]
+    # the capacitor bands: U frames across the well (floor bar and two wall bars), a recessed field contact ahead of each
+    for i, xc in enumerate((x0 + .15, x0 + .27, x0 + .39)):
+        a, b = xc - .016, xc + .016
+        quad_box('H7_intake_band%d_floor' % i, a, b, floor, lambda x: floor(x) + .014, lambda x: (-hw(x), hw(x)), 'hmetal')
+        for side in (-1, 1):
+            quad_box('H7_intake_band%d_%d' % (i, side > 0), a, b, floor, lambda x: top(x) - .010,
+                     (lambda x, s=side: (hw(x) - .022, hw(x)) if s > 0 else (-hw(x), -hw(x) + .022)), 'hmetal')
+        # run 8 (Neon item 5): each contact fills the floor up to the next band, so the well reads as one glowing pool
+        # crossed by dark capacitor bands rather than three thin stripes; no wall bus bars (the port one showed as a sliver)
+        nxt = (x0 + .27, x0 + .39, x1 - .036)[i] - .016
+        glow.append(quad_box('H7_intake_field%d' % i, b + .004, nxt - .004, floor, lambda x: floor(x) + .006,
+                             lambda x: (-hw(x) + .024, hw(x) - .024), 'hlining'))
+    glow.append(quad_box('H7_intake_pool', x0 + .062, x0 + .15 - .020, floor, lambda x: floor(x) + .006,
+                         lambda x: (-hw(x) * .80, hw(x) * .80), 'hlining'))
+    quad_box('H7_intake_lip', x1 - .030, x1, lambda x: top(x) - .022, top, lambda x: (-hw(x), hw(x)), 'htrim')
+    # R287 run 2 (as ion_trench): the light is part of the design. The same emission as the H8 and H10 lens and contacts.
+    for zone, rgb, strength in (('hblue', (0.02, 0.16, 1.0), 4.0), ('hlining', (0.004, 0.09, 1.0), 2.2)):
+        src = kit.mat(zone)
+        light = bpy.data.materials.get('IN_' + zone)
+        if light is None:
+            light = src.copy()
+            light.name = 'IN_' + zone
+            b = light.node_tree.nodes['Principled BSDF']
+            b.inputs['Base Color'].default_value = (0.001, 0.004, 0.015, 1)
+            b.inputs['Emission Color'].default_value = (*rgb, 1)
+            b.inputs['Emission Strength'].default_value = strength
+        for ob in glow:
+            if ob.data.materials[0] == src:
+                ob.data.materials[0] = light
+                ob['emissive_zone'] = zone
+                ob['ion_lens'] = 1
+    K.keepouts.append((Vector(((x0 + x1) / 2, 0, deck_z((x0 + x1) / 2))), .05))
+
+
+def shell(K):
+    K.hull_sections = [(x, w, w, SOLE, z, .07, .07) for x, w, z in reversed(STATIONS)]
+    K.mass('Hull: the three-module dart', machined_skin(K), 'chamfered pressure hull')
+    joint_inlays(K)
+    collars(K)
+    ion_intake(K)
+    for side in (-1, 1):
+        runs = [(-2.876, SEAMS[0]-BAND), (SEAMS[0]+BAND, -.19), (.15, SEAMS[1]-BAND), (SEAMS[1]+BAND, FACE-.014)]
+        for i, (a, b) in enumerate(runs):
+            xs = [a] + [x for x, _, _ in STATIONS if a < x < b] + [b]
+            pts = [(x, side*(station(x)[0]+.003), -.028) for x in xs]
+            normal = [(0, side, 0)] * len(xs)
+            K.strip('race_%s_%d' % (side, i), pts, .081, .008, normal, 'htrim')
+            K.strip('light_%s_%d' % (side, i), [(x, y+side*.009, z) for x, y, z in pts], .023, .004, normal, 'hblue')
+    K.mark('dart', 'hull', ['facet', 'step', 'chamfer'])
+    K.mark('blue_line', 'band', ['band', 'seam', 'strip'])
+    K.box('H7_casemate_backplate', 2.915, 2.935, -.285, .285, -.155, .086, 'hgrey2', ch=.01, grp='hull')
+    for k, (y0, y1, z0, z1) in enumerate(((-.3, .3, .085, .13), (-.3, .3, -.29, -.165))):
+        K.box('H7_bowplate_%d' % k, FACE - .005, FACE + .022, y0, y1, z0, z1, 'hgrey', ch=.008, grp='hull')
+    K.mark('bow_face', 'hull', ['facet', 'step', 'chamfer'])
+    K.mark('module_bands', 'band', ['band', 'seam', 'strip'])
+    K.mark('bow_intake', 'hull', ['facet', 'step', 'chamfer', 'opening'])
+
+
+def slim_latch(n=3, pitch=.10, w=.05):
+    """run 7: the Navy latch row (HP.latch) slimmed for the frigate: a low base and low flush clamp heads, not chunky studs"""
+    from kit import HP
+    p = HP.Part('latch')
+    span = (n - 1) * pitch
+    p.add('base', 'mount', 'hgrey2', HP._zblock(-w * .9, w * .9, -span / 2 - w * .8, span / 2 + w * .8, -.04, .012, ch=.008))
+    for k in range(n):
+        y = -span / 2 + pitch * k
+        p.add('clamp%d' % k, 'body', 'hgrey2', HP._zblock(-w * .5, w * .5, y - w * .35, y + w * .35, .008, .032, ch=.012))
+    return p
+
+
+def machinery(K):
+    import math
+    from kit import HP
+    from mathutils import Vector
+    K.gun('bow', (2.94, 0, -.035), 0, 0, slot='F', weapon='laser', barrels=2, cal=.052, fixed=True, inv='casemate',
+          part=HP.casemate(.28, w=.55, h=.21, cal=.052, out=.025),
+          note='the Plasma cannon (laser F, 2 shots): two short bores in a lined recess in the blunt bow face')
+    K.features[-1]['what'] = 'plasma cannon, twin casemate in the bow face (fixed)'
+    # Opus: a low eight-sided plinth under the flak turret
+    bx, bh, br = BARB
+    zd = deck_z(bx)
+    oct_ = [(bx + br*math.cos(math.pi/8 + k*math.pi/4), br*math.sin(math.pi/8 + k*math.pi/4)) for k in range(8)]
+    pv, pf = HP._poly_prism(oct_, zd - .04, zd + bh, inset=.03)
+    K.mass('Flak barbette plinth', K._obj('H7_barbette', pv, pf, 'hgrey2', grp='hull'), 'recessed grey', note='the low faceted barbette the Picket lasers turn on')
+    pv, pf = HP._poly_prism([(bx + (x-bx)*1.02, y*1.02) for (x, y) in oct_], zd + bh*.4, zd + bh*.6)
+    K._obj('H7_barbetteband', pv, pf, 'htrim', grp='hull')
+    K.keepouts.append((Vector((bx, 0, zd)), br + .02))
+    K.mark('barbette', 'tier', ['face', 'roof', 'opening'], fid='barbette_plinth')
+    K.gun('dorsal', (bx, 0, zd + bh), 0, 5, slot='T', weapon='flak', barrels=3, cal=.035, blen=.25, size=.75, inv='barbette',
+          note='the Picket lasers (flak T, 3 shots over 3 emitters) on the raised dorsal barbette')
+    K._surface_part('receiver', HP.antenna(.12, L=.38, t=.075), (1.10, 0, deck_z(1.10)+PLATE_TOP+.008), (0, 0, 1), (1, 0, 0),
+                    'sensor_fin', 'low swept sensor', 'antenna', 'picture', 'the one low sensor receiver, ahead of the barbette')
+    for i, side in enumerate((-1, 1)):
+        sn = 'p' if side > 0 else 's'
+        y = side * .485
+        K.engine('drive'+str(i), (-3.25, y, -.004), .245, .65, bell=1, kw=dict(w=.50, h=.49, vane_start=.15), inv='engines',
+                 note='rectangular nozzle pod seated in the stern')
+        K.features[-1]['what'] = 'engine, rectangular nozzle 0.50 x 0.49'
+        K.vent('intake'+str(i), (-2.35, y, deck_z(-2.35)+.019), (0, 0, 1), .27, .45, slats=6, inv='vents', note='drive feed louvre')
+        K.hatch('transfer'+str(i), (-.02, side*station(-.02)[0], -.035), (0, side, 0), .21, .19, inv='hatches',
+                note='boarding door: the waist light breaks round it')
+        for j, x in enumerate((-2.22, -1.17, .02, 1.10, 2.12)):
+            K.vent('cooler%d_%d' % (i, j), (x, side*station(x)[0]*.49, SOLE-.015), (0, 0, -1), .19, .32, slats=5, inv='coolers',
+                   note='slatted cooler cassette on the belly')
+        K.thruster('Q1'+sn, (FACE+.004, side*.395, -.035), (1, 0, 0), inv='thrusters', r=.05,
+                   note='retro thruster on the bow face beside the casemate (lore 3.4; the evasive burn)')
+        K.features[-1]['what'] = 'retro thruster, two rectangular nozzles'
+        for q, x in (('Q2', 2.3), ('Q3', -2.6)):
+            p, nrm = facet(x, side, .5)
+            K.thruster(q+sn, tuple(p + nrm*.004), tuple(nrm), inv='thrusters', r=.08, note='attitude thruster on the upper facet')
+            K.features[-1]['what'] = 'attitude thruster, two rectangular nozzles'
+        # the latch rows sit against each joint collar and run along it, so they read as part of the joint, not scattered
+        for k, xs in enumerate(SEAMS):
+            for d in (.12, -.12):
+                x = xs + d
+                K.organ('LW%d%s%s' % (k, sn, 'f' if d > 0 else 'a'), slim_latch(), (x, side*.42, deck_z(x)+PLATE_TOP), (0, 0, 1),
+                        fwd=(1, 0, 0), inv='latches', what='module latch row (3 clamps)', kind='latch', note='locks two hull modules together across the joint')
+    K.hatch('H1', (2.45, 0, deck_z(2.45)+.004), (0, 0, 1), .26, .2, inv='hatches', note='deck hatch over the cannon room')
+    K.hatch('H2', (.3, 0, deck_z(.3)+.004), (0, 0, 1), .26, .2, inv='hatches', note='deck hatch to the control deck')
+    K.hatch('H3', (-2.55, 0, deck_z(-2.55)+.004), (0, 0, 1), .26, .2, inv='hatches', note='deck hatch to the drive room')
+    # A flat, bolted race cover between the paired heat exchangers (Astra).
+    for j, (a, b) in enumerate(((-2.65, -1.80), (-1.72, -.61), (-.57, .53), (.57, 1.53), (1.61, 2.48))):
+        K.box('belly_spine_'+str(j), a, b, -.115, .115, SOLE-.032, SOLE+.01, 'htrim', ch=.022)
+        for side in (-1, 1):
+            K.box('sole_runner_%d_%d' % (j, side), a+.035, b-.035, side*.095-.012, side*.095+.012, SOLE-.041, SOLE-.026, 'hmetal', ch=.004)
+    K.mark('belly_floor', 'hull', ['facet', 'step', 'chamfer'])
+
+
+def interior(K):
+    for n, (a, b) in enumerate(zip((-2.80, *SEAMS), (*SEAMS, 2.88))):
+        K.deck(str(n), -.145, a+.032, b-.032, inset=.25, t=.034)
+    for i, x in enumerate((-2.6, SEAMS[0], -.70, .45, SEAMS[1], 2.51)):
+        name = 'F'+str(i + 1)
+        frame(K, 'in_bh_'+name, x, .068, True)
+        K.inside.append(dict(kind='bulkhead', name=name, x=x))
+    for x, room, kind in ((-2.27, 'drive', 'engroom'), (-1.25, 'reactor', 'core'),
+                          (-.25, 'control', 'bridge'), (.73, 'sensors', 'hcorr'),
+                          (1.88, 'capacitors', 'magazine'), (2.52, 'feed', 'hrack')):
+        width = station(x)[0]
+        for s in (-1, 1):
+            y = s*.52*width
+            K.room(room+str(s), kind, x-.18, x+.18, y-.10, y+.10, -.13, .072)
+            K.room(room+'_light'+str(s), 'hemerg', x-.16, x+.16, y-.016, y+.016, .145, .158)
+    K.armour('belly', SHELL, 'Flat sole, chamfered bilges and replaceable cooler cassettes.')
+    for n, (x, side, section) in enumerate(zip(SEAMS, (-1, 1), ('eng', 'prow'))):
+        w = station(x)[0]
+        K.break_line('ring'+str(n), x, 'Navy module joint at an open transverse frame.',
+                     path=[(x, -w), (x+.035, -w*.4), (x-.024, w*.4), (x, w)])
+        K.point('breach', 'hp_breach_'+str(n), (x, side*w, -.05), side='P' if side > 0 else 'S', section=section)
+    # the note goes after the break lines, so the sheet's break line table stays one table
+    K.inside.append(dict(kind='note', name='insides', note='Insides through the hull, hidden until a piece breaks: feed racks and capacitor banks forward, sensors, control and the reactor midships, the drive racks aft, a deck through each module, open frames, blue emergency strips on the racks. The Navy breaks in modules at its joints (factions.md).'))
+    for n, side in enumerate((-1, 1)):
+        tag = 'P' if side > 0 else 'S'
+        K.point('rcs', 'hp_rcs_'+str(n), (FACE+.05, side*.395, -.035), side=tag)
+        K.point('board', 'hp_board_'+str(n), (-.02, side*station(-.02)[0], -.035), side=tag)
+    K.point('core', 'hp_core', (-1.25, 0, -.04))
+
+
+# run 8 (Neon, look 1412 r7 item 1): the deck is cut into strips that line up with what sits on it, so whole plates stop at
+# a hatch, the barbette, the louvres and the intake instead of shredding into crumbs round a padded keep-out circle
+DECK_SPLITS = dict(aft=lambda x: (.195, .335, .635), mid=lambda x: (.195, .40), bow=lambda x: (.195, intake_outline(x)))
+# and each module's frame stops sit just outside the fore and aft edges of those fittings: aft, the drive room hatch H3
+# (-2.70 to -2.40) and the feed louvres (-2.575 to -2.125); midships, the barbette (-1.17 to -.45), the boarding doors
+# (-.165 to .125), hatch H2 (.15 to .45) and the receiver (.88 to 1.31); forward, hatch H1 (2.30 to 2.60) and the intake
+STOPS = dict(aft=(-2.715, -2.59, -2.385, -2.11), mid=(-1.185, -.81, -.435, -.18, .135, .465, .865, 1.325),
+             bow=(1.92, 2.285, 2.615, INTAKE_X[1] + .01))
+FIT_GAP = .008
+
+
+def plate_ring(x, splits):
+    """ring(x) with its deck face cut at the given half widths (same surface, more stations across the deck)"""
+    pts = ring(x)
+    z = pts[0][2]
+    cuts = sorted({-c for c in splits} | set(splits))
+    return [pts[0]] + [(x, y, z) for y in cuts] + pts[1:]
+
+
+def plate_skin(name, rings):
+    """the loft under one module's plates as a mesh laid out ring by ring (module_panels' skin_mesh), not linked to the scene:
+    it is the same surface as the machined skin, cut where the plate strips are"""
+    import bpy
+    n = len(rings[0])
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([p for r in rings for p in r], [], [(i*n + j, i*n + (j+1) % n, (i+1)*n + (j+1) % n, (i+1)*n + j)
+                                                      for i in range(len(rings) - 1) for j in range(n)])
+    me.update()
+    return me
+
+
+def fitting_footprints(K):
+    """Every fitting's outer surface: the vertices of each part that lie on or outside the hull section at their station
+    (what a plate would collide with), with a box round each part for the ground it covers. Skins, plates, the light races,
+    the collars and the latch rows (which sit on the plate tops) are left out."""
+    from mathutils import Vector
+    from mathutils.kdtree import KDTree
+    skip = ('H7_dart_skin', 'H7_collar', 'H7_bandseam', 'race_', 'light_', 'LW', 'receiver')
+
+    def outside(v):
+        if not STATIONS[0][0] + .01 < v.x < FACE - .01:
+            return False
+        pts = [(y, z) for _, y, z in ring(v.x)]
+        inside, best = False, 1e9
+        for (y0, z0), (y1, z1) in zip(pts, pts[1:] + pts[:1]):
+            if (z0 > v.z) != (z1 > v.z) and v.y < y0 + (v.z - z0) * (y1 - y0) / (z1 - z0):
+                inside = not inside
+            dy, dz = y1 - y0, z1 - z0
+            t = max(0., min(1., ((v.y - y0) * dy + (v.z - z0) * dz) / (dy * dy + dz * dz)))
+            best = min(best, ((v.y - y0 - t * dy) ** 2 + (v.z - z0 - t * dz) ** 2) ** .5)
+        return not inside or best < .012
+    pts, boxes = [], []
+    for o in K.coll.objects:
+        if o.type != 'MESH' or o.name.startswith(skip) or '_panels_' in o.name or (o.get('grp') or '').startswith(('LW', 'receiver')):
+            continue
+        out = [v for v in (o.matrix_world @ w.co for w in o.data.vertices) if outside(v)]
+        if not out:
+            continue
+        pts += out
+        lo = Vector([min(v[i] for v in out) for i in range(3)])
+        hi = Vector([max(v[i] for v in out) for i in range(3)])
+        boxes.append((lo, hi))
+    tree = KDTree(max(1, len(pts)))
+    for i, v in enumerate(pts):
+        tree.insert(v, i)
+    tree.balance()
+    return tree, boxes
+
+
+def plates(K):
+    """The deck, flanks and belly from real flush plates, the H8 and H10 way (HP.module_panels over the module's own loft,
+    skin_mesh passed): each module its own register between the collars, the cells taper with the dart, engraved seams
+    between them, flush fasteners and narrow milled service slots with dark floors and return walls. Laid last, so every
+    fitting has claimed its ground. Run 8: the matte small plates (hpanel) as H10, the deck strips and frame stops line up
+    with the fittings, and a cell is held back only where a fitting's own surface or ground reaches it."""
+    import math
+    import bpy
+    import kit
+    HP = kit.HP
+    spans = []
+    tree, boxes = fitting_footprints(K)
+    lo = STATIONS[0][0]
+    modules = (('aft', lo, SEAMS[0] - BAND), ('mid', SEAMS[0] + BAND, SEAMS[1] - BAND), ('bow', SEAMS[1] + BAND, FACE))
+    x0, x1 = INTAKE_X
+    import surface_layout
+    real_rect, cell = surface_layout.rect, {}
+
+    def rect(a, b, c, d):
+        # module_panels asks for each cell's outline just before it asks keep() about it: note it, so keep() tests the
+        # fittings against the cell itself rather than a circle round its centre
+        cell['uv'] = (a, b, c, d)
+        return real_rect(a, b, c, d)
+
+    def keep(pc, hd):
+        a, b, _, _ = cell['uv']
+        hx = (b - a) / 2
+        whole = next(((q - p) / 2 for p, q in zip(spans, spans[1:]) if p - 1e-6 <= pc.x <= q + 1e-6), hx)
+        if hx < whole * .3:
+            return True                  # never a quarter cell: a fitting's margin is a half plate or bare skin, not crumbs
+        reach = hd * .6 - .012 * .68
+        hy = max(0., reach * reach - hx * hx) ** .5
+        if pc.z > 0 and x0 < pc.x < x1 and abs(pc.y) < intake_outline(pc.x):
+            return True                                          # the intake opening
+        if any(all(b0[i] - .004 < pc[i] < b1[i] + .004 for i in range(3)) for b0, b1 in boxes):
+            return True                                          # under a fitting
+        for v, _, _ in tree.find_range(pc, reach + FIT_GAP):
+            if abs(v.x - pc.x) < hx + FIT_GAP and ((v.y - pc.y) ** 2 + (v.z - pc.z) ** 2) ** .5 < hy + FIT_GAP:
+                return True                                      # a fitting's surface reaches into the cell
+        return False
+
+    for name, a, b in modules:
+        xs = [a, *STOPS[name], b]
+        spans = [xs[0]]                  # the whole cells' stops, as module_panels lays them
+        for p, q in zip(xs, xs[1:]):
+            m = max(1, math.ceil((q - p) / (PANEL_PITCH * 1.45)))
+            spans += [p + (q - p) * i / m for i in range(1, m + 1)]
+        rings = [plate_ring(x, DECK_SPLITS[name](x)) for x in xs]
+        k = len(DECK_SPLITS[name](a))
+        deck = tuple(range(0, 2 * k + 2)) + (9 + 2 * k,)
+        skin = plate_skin('H7_%s_plate_skin' % name, rings)
+        for group, faces in (('deck', deck), ('flank', (3 + 2 * k, 7 + 2 * k)), ('belly', (4 + 2 * k, 5 + 2 * k, 6 + 2 * k))):
+            floors = {}
+            surface_layout.rect = rect
+            try:
+                acc, laid = HP.module_panels(rings, faces, pv=PANEL_PITCH, floor_faces=floors, line_returns=True, keep=keep,
+                                             unit=.68, skin_mesh=skin)
+            finally:
+                surface_layout.rect = real_rect
+            for m, (V, F) in acc.items():
+                if V:
+                    obj = K._obj('H7_%s_%s_panels_%s' % (name, group, m), V, F, m, grp='hull', recalc_normals=False)
+                    HP.finish_wells(obj, floors[m], kit.mat('dark'))
+            K.built.append(dict(id='H7_%s_%s_panels' % (name, group), kind='plate', type='plate', inv=[group + '_panels'],
+                                shaped=True, detailed=laid > 0, subs=['panel', 'seam', 'module']))
+        bpy.data.meshes.remove(skin)
 
 
 def build(K):
-    import bpy
-    import kit as _k
-    from mathutils import Vector
-    HP = _k.HP
-    for k_, v_ in getattr(HP, 'MATS', {}).items():
-        _k.MATS.setdefault(k_, v_)
-    K.hull_sections = list(HULL)
+    import kit
+    kit.MATS.update(kit.HP.MATS)
     K.hull_rounded = False
-    plate_jobs = []
-
-    # ---------------- the dart: one loft from the casemate's back wall to the stern transom ----------------
-    xs = sorted({k[0] for k in KEYS if XS <= k[0] <= XB} | {XB, XS} | {x / 5 for x in range(-16, 14)}, reverse=True)
-    xs = [x for x in xs if XS <= x <= XB]
-    hull = K.loft_rings(CODE + '_hull', [ring(x) for x in xs], 'hgrey')
-    md = hull.modifiers.new('shell', 'SOLIDIFY'); md.thickness = SHELL; md.offset = -1; md.use_rim = True
-    K.mass('Hull: the dart', hull, 'pale grey module plate',
-           note='one solid dart: a flat deck, chamfered deck edges, upper facets out to the flank band with the blue line, short lower facets, a flat worked belly; the top line chamfered down to the stern')
-    K.mark('dart', 'hull', ['facet', 'step', 'chamfer'])
-    grid = [XB - 0.05 - 0.32 * i for i in range(20)]
-    grid = [x for x in grid if x >= XS + 0.05 and not any(abs(x - b) < 0.14 for b in BANDS)] + [XS + 0.05]
-    plate_jobs.append(('deck', [ring(x) for x in grid], dict(faces=[0, 1, 2, 15, 16, 17], inv='deck_panels')))
-    plate_jobs.append(('flank', [ring(x) for x in grid], dict(faces=[4, 13, 6, 11], inv='flank_panels')))
-    plate_jobs.append(('belly', [ring(x) for x in grid], dict(faces=[8, 9], inv='belly_panels')))
-
-    # ---------------- the bow: a blunt armoured face round the casemate mouth (R183 (1)) ----------------
-    tw, th, tz = CAS['w'] / 2, CAS['h'] / 2, CAS['zc']
-
-    def rect_match(loop):
-        out = []
-        for (y, z) in loop:
-            dy, dz = y, z - tz
-            k = min(tw / abs(dy) if abs(dy) > 1e-9 else 1e9, th / abs(dz) if abs(dz) > 1e-9 else 1e9)
-            out.append((dy * k, tz + dz * k))
-        return out
-    xs_b = [XB, 2.85, 3.05, XF]
-    loops = [[(y, z) for (_, y, z) in ring(x)] for x in xs_b]
-    inner = rect_match(loops[-1])
-    n = len(inner)
-    V, F = [], []
-    for x, lp in zip(xs_b, loops):
-        V += [(x, y, z) for (y, z) in lp]
-    for x in xs_b:
-        V += [(x, y, z) for (y, z) in inner]
-    m = len(xs_b)
-    for k in range(m - 1):
-        for i in range(n):
-            j = (i + 1) % n
-            F.append((k * n + i, k * n + j, (k + 1) * n + j, (k + 1) * n + i))
-            F.append(((m + k) * n + j, (m + k) * n + i, (m + k + 1) * n + i, (m + k + 1) * n + j))
-    for i in range(n):
-        j = (i + 1) % n
-        F.append(((m - 1) * n + i, (m - 1) * n + j, (2 * m - 1) * n + j, (2 * m - 1) * n + i))   # the bow face
-        F.append((j, i, m * n + i, m * n + j))                                                   # its back, on the dart's end
-    bowf = K._obj(CODE + '_bowframe', V, F, 'hgrey', grp='hull')
-    K.mass('Bow face round the casemate', bowf, 'pale grey module plate', note='the blunt bow face (never a ship\'s stem): the dart\'s facets run to it, the casemate recessed low in its middle')
-    K.mark('bow_face', 'hull', ['facet', 'step', 'chamfer'])
-    # armour plates on the face above and beside the casemate mouth
-    for k, (y0, y1, z0, z1) in enumerate(((-tw - 0.05, tw + 0.05, tz + th + 0.07, tz + th + 0.13), (-tw - 0.05, tw + 0.05, tz - th - 0.18, tz - th - 0.07),
-                                          (tw + 0.07, tw + 0.16, tz - th, tz + th), (-tw - 0.16, -tw - 0.07, tz - th, tz + th))):
-        K.box('H7_bowplate_%d' % k, XF - 0.01, XF + 0.025, y0, y1, z0, z1, 'hpanel', ch=0.01, grp='hull')
-    K.gun('L1', (XB, 0.0, tz), 0.0, 0.0, barrels=2, cal=0.075, slot='F', weapon='laser', inv='casemate', fixed=True,
-          part=HP.casemate(XF - XB, w=CAS['w'], h=CAS['h'], cal=0.075, out=0.07),
-          note='the Plasma cannon (laser F, 2 shots): a low casemate inside the bow face, two short thick barrels side by side that barely clear the face; one shot a barrel each volley')
-    K.features[-1]['what'] = 'plasma cannon, twin casemate in the bow face (fixed)'
-
-    # ---------------- the module bands: the bulkhead rings where the hull gives way ----------------
-    for i, x in enumerate(BANDS):
-        loop = dedupe([(y, z) for (_, y, z) in ring(x)])
-        for k, (a, b) in enumerate(((x + 0.1, x + 0.025), (x - 0.025, x - 0.1))):
-            tube(K, 'H7_band_%d_%d' % (i, k), b, a, offset_loop(loop, 0.04), offset_loop(loop, -0.02), 'htrim')
-        tube(K, 'H7_bandseam_%d' % i, x - 0.03, x + 0.03, offset_loop(loop, 0.012), offset_loop(loop, -0.02), 'hgrey2')
-    K.mark('module_bands', 'band', ['band', 'seam', 'strip'])
-
-    # ---------------- the blue line along each flank band, broken at the bands ----------------
-    for side in (1, -1):
-        sn = 'p' if side > 0 else 's'
-        cuts = sorted([XF - 0.25] + [b + d for b in BANDS for d in (0.16, -0.16)] + [XS + 0.25], reverse=True)
-        for k in range(0, len(cuts) - 1, 2):
-            xa, xb_ = cuts[k], cuts[k + 1]
-            pts = []
-            for j in range(9):
-                x = xa + (xb_ - xa) * j / 8
-                h = half_ring(x)
-                pts.append((x, side * (h[5][0] + 0.003), (h[5][1] + h[6][1]) / 2))
-            K.strip('H7_blue_%s%d' % (sn, k), pts, w=0.045, t=0.016, normals=[(0, side, 0)] * len(pts), m='hblue', grp='hull')
-    K.mark('blue_line', 'band', ['band', 'seam', 'strip'], fid='blue_line')
-
-    # ---------------- the flak barbette: a low faceted plinth, the picket turret on it ----------------
-    bx, bh, br = BARB
-    zd = deck_z(bx)
-    oct_ = [(bx + br * math.cos(math.pi / 8 + k * math.pi / 4), br * math.sin(math.pi / 8 + k * math.pi / 4)) for k in range(8)]
-    pv, pf = HP._poly_prism(oct_, zd - 0.05, zd + bh, inset=0.04)
-    K.mass('Flak barbette plinth', K._obj('H7_barbette', pv, pf, 'hgrey2', grp='hull'), 'recessed grey', note='the low faceted barbette the Picket lasers turn on')
-    pv, pf = HP._poly_prism([(bx + (x - bx) * 1.02, y * 1.02) for (x, y) in oct_], zd + bh * 0.45, zd + bh * 0.6)
-    K._obj('H7_barbetteband', pv, pf, 'htrim', grp='hull')
-    K.mark('barbette', 'tier', ['face', 'roof', 'opening'], fid='barbette_plinth')
-    K.gun('F1', (bx, 0.0, zd + bh), 0.0, 10.0, barrels=3, cal=0.04, blen=0.28, size=0.8, slot='T', weapon='flak', inv='barbette',
-          note='the Picket lasers (flak T, 3 shots over 3 emitters, one each volley) on the dorsal barbette; the plinth lifts the emitters over the low sensor fin (R240)')
-
-    # ---------------- the sensor fin: one, low, forward of the barbette ----------------
-    fx, fh, fl = FIN
-    K.organ('A1', HP.antenna(fh, L=fl, t=0.16), (fx, 0.0, deck_z(fx)), (0, 0, 1), fwd=(1, 0, 0), inv='sensor_fin',
-            what='sensor fin, %.2f tall, %.1f long' % (fh, fl), kind='antenna', note='the one low sensor fin: the Picket\'s search sensors, the command deck under it')
-
-    # ---------------- the drives: two rectangular nozzle pods seated in the stern block ----------------
-    for k, side in enumerate((1, -1)):
-        K.engine('E%d' % (k + 1), (XS - 0.25, side * 0.4, -0.1), 0.2, 0.5, bell=1.0, body_r=0.24, kw=dict(w=0.46, h=0.36),
-                 inv='engines', note='%s nozzle pod: a rectangular nozzle, blue-white throat, seated in the stern block' % ('port' if side > 0 else 'starboard'))
-        K.features[-1]['what'] = 'engine, rectangular nozzle 0.46 x 0.36'
-    h0 = half_ring(XS)
-    K.box('H7_transomframe', XS - 0.025, XS + 0.005, -h0[3][0] + 0.06, h0[3][0] - 0.06, h0[8][1] + 0.06, h0[0][1] - 0.04, 'hgrey2', grp='hull')
-
-    # ---------------- fittings ----------------
-    for side in (1, -1):
-        sn = 'p' if side > 0 else 's'
-        K.thruster('Q1' + sn, (XF + 0.005, side * 0.24, 0.25), (1, 0, 0), inv='thrusters', r=0.09,
-                   note='retro thruster on the bow face (lore 3.4: backing off is cheap; the Picket\'s evasive burn)')
-        K.features[-1]['what'] = 'retro thruster, two rectangular nozzles'
-        p, nrm = facet(2.35, 4, side)
-        K.thruster('Q2' + sn, tuple(p + nrm * 0.004), tuple(nrm), inv='thrusters', r=0.1, note='bow attitude thruster on the upper facet')
-        K.features[-1]['what'] = 'attitude thruster, two rectangular nozzles'
-        p, nrm = facet(-2.8, 4, side)
-        K.thruster('Q3' + sn, tuple(p + nrm * 0.004), tuple(nrm), inv='thrusters', r=0.1, note='stern attitude thruster on the upper facet')
-        K.features[-1]['what'] = 'attitude thruster, two rectangular nozzles'
-        p, nrm = facet(-1.85, 4, side, 0.55)
-        K._surface_part('D1' + sn, HP.bay(0.16, 0.4), tuple(p + nrm * 0.025), tuple(nrm), (1, 0, 0), 'drone_doors', 'flush drone doors 0.4 x 0.16', 'bay', 'picture',
-                        'the faction\'s small drone bay: flush armoured doors on the upper facet (designs.md); no hangar in the rules, so no craft fly', aperture=0.6)
-        for i, x in enumerate((-2.25, -2.5)):
-            h = half_ring(x)
-            K.slit('W%d%s' % (i + 1, sn), (x, side * (h[5][0] + 0.01), (h[5][1] + h[6][1]) / 2 + 0.06), (0, side, 0), 0.16, 0.05, inv='windows',
-                   note='blue-white window of the aft crew deck, over the blue line')
-        K.vent('V1' + sn, (2.05, side * 0.22, deck_z(2.25) + 0.004), (0, 0, 1), 0.14, 0.4, slats=5, inv='vents', note='heat louvre over the cannon\'s capacitors')
-        K.vent('V2' + sn, (-2.05, side * 0.42, deck_z(-2.05) + 0.004), (-0.119, 0, 1), 0.16, 0.5, slats=5, inv='vents', note='heat louvre over the engine room')
-        K.vent('V3' + sn, (-0.35, side * 0.5, belly_z(-0.35) - 0.05), (0, 0, -1), 0.16, 0.5, slats=5, inv='vents', note='belly heat louvre under the reactor')
-        K.vent('V4' + sn, (1.7, side * 0.4, belly_z(1.7) - 0.05), (0, 0, -1), 0.14, 0.4, slats=4, inv='vents', note='belly heat louvre under the command deck')
-        for i, xb_ in enumerate(BANDS):
-            for d in (0.22, -0.22):
-                K.organ('LW%d%s%s' % (i, sn, 'f' if d > 0 else 'a'), HP.latch(n=3, pitch=0.13, w=0.08), (xb_ + d, side * 0.42, deck_z(xb_ + d) + 0.004), (0, 0, 1),
-                        fwd=(1, 0, 0), inv='latches', what='module latch row (3 clamps)', kind='latch', note='locks two hull modules together across the band')
-        p, nrm = facet(0.4, 6, side)
-        K.hatch('H5' + sn, tuple(p + nrm * 0.004), tuple(nrm), 0.3, 0.14, inv='hatches', note='flank hatch on the lower facet: stores to the lower deck')
-    K.hatch('H1', (2.47, 0.0, deck_z(2.47) + 0.004), (0, 0, 1), 0.3, 0.24, inv='hatches', note='deck hatch over the cannon room')
-    K.hatch('H2', (0.55, 0.0, deck_z(0.55) + 0.004), (0, 0, 1), 0.3, 0.24, inv='hatches', note='deck hatch to the main deck')
-    K.hatch('H3', (-1.75, 0.0, deck_z(-1.75) + 0.004), (0, 0, 1), 0.3, 0.24, inv='hatches', note='deck hatch to the engine room')
-    K.hatch('H4', (0.55, 0.0, belly_z(0.55) - 0.05), (0, 0, -1), 0.36, 0.26, inv='hatches', note='belly hatch on the armour step: stores and the reactor\'s spares')
-
-    # ---------------- the belly: an armour step under the flat belly (Ryan: a flat worked belly, no keel) ----------------
-    belly = []
-    for x, k in ((2.3, 0.0), (2.1, 1.0), (1.0, 1.0), (-1.2, 1.0), (-2.5, 1.0), (-2.7, 0.0)):
-        zb = belly_z(x); bw = st_at(x)[7] - 0.22
-        belly.append([(x, bw, zb + 0.01), (x, bw - 0.04 * k, zb - 0.045 * k), (x, -bw + 0.04 * k, zb - 0.045 * k), (x, -bw, zb + 0.01)])
-    K.mass('Belly armour step', K.loft_rings('H7_belly', belly, 'hgrey2'), 'recessed grey', note='a second armour layer on the flat belly (Ryan Nov 22: flatten the keel into a space hull)')
-    K.mark('belly_step', 'hull', ['facet', 'step', 'chamfer'])
-    plate_jobs.append(('belly_step', belly, dict(faces=[1], inv='belly_panels', closed=False)))
-
-    # ---------------- colour zones ----------------
-    K.colour('pale grey module plate, steel-blue trim (paint stage)', XF, XS, 'whole hull')
-    K.colour('implant-blue light strips (the blue line), blue-white nozzles and windows', XF, XS, 'the flank bands, the stern')
-    K.colour('no rust, no warm light, no asymmetry', XF, XS, 'factions.md Never')
-
-    # ---------------- INSIDE: white corridors, blue emergency light, racks of identical equipment ----------------
-    IN = SHELL + 0.05
-
-    def slab(name, z, x0, x1, kind_name, n=4):
-        rs = []
-        for x in [x0 + (x1 - x0) * i / n for i in range(n + 1)]:
-            w = min(hw_at(x, z - 0.03, IN), hw_at(x, z + 0.03, IN)) - 0.02
-            rs.append([(x, w, z - 0.03), (x, w, z + 0.03), (x, -w, z + 0.03), (x, -w, z - 0.03)])
-        K.loft_rings('in_deck_' + name, rs, 'deck', inside=True)
-        K.inside.append(dict(kind='deck', name=kind_name, z=z, x=(x1, x0)))
-
-    def frame_at(name, x):
-        ho = dedupe(half_ring(x, IN)); hi = dedupe(half_ring(x, IN + 0.06))
-        fo = ho + [(-y, z) for (y, z) in reversed(ho[1:-1])]
-        fi = hi + [(-y, z) for (y, z) in reversed(hi[1:-1])]
-        V, F = [], []
-        nn = min(len(fo), len(fi))
-        for k in range(nn):
-            a_, b_ = k, (k + 1) % nn
-            q = [fo[a_], fo[b_], fi[b_], fi[a_]]
-            if math.hypot(fo[b_][0] - fo[a_][0], fo[b_][1] - fo[a_][1]) < 1e-4:
-                continue
-            o = len(V)
-            V += [(x + 0.03, y_, z_) for (y_, z_) in q] + [(x - 0.03, y_, z_) for (y_, z_) in q]
-            F += [(o, o + 1, o + 2, o + 3), (o + 7, o + 6, o + 5, o + 4), (o, o + 4, o + 5, o + 1), (o + 1, o + 5, o + 6, o + 2), (o + 2, o + 6, o + 7, o + 3), (o + 3, o + 7, o + 4, o)]
-        K._obj('in_bh_' + name, V, F, 'frame', inside=True)
-        K.inside.append(dict(kind='bulkhead', name=name, x=x))
-
-    def room(name, kind, x0, x1, z0, z1, ymax=None, y0=None, note=''):
-        w = min(hw_at(x, z, IN) for x in (x0, x1, (x0 + x1) / 2) for z in (z0, z1)) - 0.04
-        if ymax is not None:
-            w = min(w, ymax)
-        if y0 is None:
-            K.room(name, kind, min(x0, x1), max(x0, x1), -w, w, z0, z1, note=note)
-        else:
-            for side in (1, -1):
-                ya, yb = (y0, w) if side > 0 else (-w, -y0)
-                K.room('%s_%s' % (name, 'p' if side > 0 else 's'), kind, min(x0, x1), max(x0, x1), ya, yb, z0, z1, note=note)
-    G = 0.12
-    # the bow compartment (the casemate's back wall to B-1): the cannon room, the command deck under the fin
-    slab('bow_main', -0.12, XB - 0.08, BANDS[0] + G, 'main')
-    frame_at('F1', 2.0)
-    room('cannon_room', 'machinery', XB - 0.08, 2.08, -0.38, -0.16, ymax=0.45, note='the plasma cannon\'s capacitor banks and feed behind the casemate')
-    room('command', 'bridge', 1.92, BANDS[0] + G, -0.08, 0.28, ymax=0.5, note='the command deck under the sensor fin')
-    room('bow_stores', 'hold', 1.92, BANDS[0] + G, -0.38, -0.16, ymax=0.55, note='bow stores and the retro thrusters\' feeds')
-    # the mid compartment (B-1 to B-2): the crew deck, the reactor under the barbette, the racks
-    slab('mid_main', -0.12, BANDS[0] - G, BANDS[1] + G, 'main')
-    frame_at('F2', 0.3); frame_at('F3', -0.75)
-    room('crew_corridor', 'hcorr', BANDS[0] - G, 0.38, -0.08, 0.3, note='white corridors and crew berths of the main deck, numbered posts')
-    room('flak_room', 'magazine', 0.22, -0.68, -0.08, 0.28, ymax=0.4, note='the Picket lasers\' power cells under the barbette')
-    room('reactor', 'core', 0.22, -0.82, -0.38, -0.16, ymax=0.5, note='the reactor (hp_core): its power runs forward to the cannon and up to the barbette')
-    for k in range(3):
-        x0 = 0.22 - k * 0.36
-        room('rack_%d' % k, 'hrack', x0, x0 - 0.26, -0.06, 0.24, y0=0.48, note='racks of identical equipment beside the flak room (factions.md "Inside")')
-    room('emerg_mid', 'hemerg', BANDS[0] - G, 0.38, 0.3, 0.33, ymax=0.06, note='the blue emergency light strip along the corridor ceiling')
-    # the aft compartment (B-2 to the transom): the engine room
-    slab('aft_main', -0.12, BANDS[1] - G, XS + 0.6, 'main')
-    frame_at('F4', -2.2)
-    room('engine_room', 'engroom', BANDS[1] - G, XS + 0.6, -0.38, -0.16, note='the engine room: the feeds to the two nozzle pods')
-    room('aft_crew', 'hcorr', BANDS[1] - G, -2.1, -0.08, 0.2, note='the aft crew deck, white and numbered')
-    K.armour('deck and facets', 0.08, 'machined plate in modules, flush panels over it')
-    K.armour('bow face', 0.15, 'the blunt bow round the casemate, the thickest plate')
-    K.armour('belly and armour step', 0.1, 'the flat worked belly')
-    R = 1.4
-    K.break_line('B-1', BANDS[0], 'the bow module tears off at the first bulkhead ring, the casemate and the command deck with it',
-                 path=[(BANDS[0], R), (BANDS[0], 1.0), (BANDS[0] + 0.06, 0.45), (BANDS[0] - 0.06, 0.0), (BANDS[0] + 0.05, -0.45), (BANDS[0], -1.0), (BANDS[0], -R)])
-    K.break_line('B-2', BANDS[1], 'the stern module falls away at the second bulkhead ring, the nozzles and the engine room with it',
-                 path=[(BANDS[1], R), (BANDS[1], 1.05), (BANDS[1] - 0.06, 0.5), (BANDS[1] + 0.06, 0.0), (BANDS[1] - 0.05, -0.5), (BANDS[1], -1.05), (BANDS[1], -R)])
-    K.inside.append(dict(kind='note', name='insides', note='Full interiors throughout the hull (R215), hidden until a piece breaks: the cannon room, the command deck, white corridors with blue emergency light, racks of identical equipment, the reactor, the engine room. The Hegemony breaks in modules at the bulkhead rings (factions.md).'))
-    K.point('core', 'hp_core', (-0.3, 0, -0.27))
-    for i, (x, sec, side) in enumerate(((BANDS[0], 'prow', 1), (BANDS[1], 'eng', -1))):
-        h = half_ring(x)
-        K.point('breach', 'hp_breach_%d' % i, (x, side * (h[5][0] + 0.06), (h[5][1] + h[6][1]) / 2 + 0.12), side='port' if side > 0 else 'stbd', section=sec, note='on a module joint')
-    for i, side in enumerate((1, -1)):
-        K.point('rcs', 'hp_rcs_%d' % i, (XF + 0.1, side * 0.24, 0.25), side='port' if side > 0 else 'stbd')
-        h = half_ring(-0.6)
-        K.point('board', 'hp_board_%d' % i, (-0.6, side * (h[5][0] + 0.05), 0.0), side='port' if side > 0 else 'stbd')
-
-    for m_ in getattr(HP, 'METALLIC', ()):
-        if m_ in bpy.data.materials:
-            bpy.data.materials[m_].node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = 0.35
-
-    # ---------- the flush panel grid, laid last so every mount has claimed its ground (keep-outs) ----------
-    def keep(pc, hd):
-        if abs(pc.x - bx) < br + 0.06 and abs(pc.y) < br + 0.06 and pc.z > deck_z(bx) - 0.05:
-            return True   # the barbette plinth
-        return any((pc - c).length < r + hd * 0.6 for c, r in K.keepouts)
-    for nm_, rs_, spec in plate_jobs:
-        acc, laid = HP.module_panels(rs_, spec['faces'], pv=0.3, keep=keep, closed=spec.get('closed', True), unit=0.6)
-        for m_, (V_, F_) in acc.items():
-            if V_:
-                K._obj('H7_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull')
-        K.built.append(dict(id='H7_%s_panels' % nm_, kind='plate', type='plate', inv=[spec['inv']], shaped=True, detailed=laid > 0,
-                            subs=['panel', 'seam', 'module']))
-
-    # ---------- changed from the picture (designer's decisions, R207, R233, R236) ----------
-    K.change('The concept\'s V keel (the speedboat underside in the side view) becomes a flat worked belly: short lower facets, a chine, a flat belly with an armour step, panels, hatches and louvres on it',
-             'Ryan, Nov 22 2026, on run 3: flatten the speedboat keel into a space hull; rule 4.1: space ships, never sea ships')
-    K.change('The bow casemate is a fixed twin plasma cannon in a lined recess low in the blunt face, its two barrels clearing the face by 0.07; the concept\'s two dark ports read as the mouth',
-             'designs.md: two short thick barrels side by side, recessed so they barely protrude, never the ion trench; tables.json h_picket laser F, 2 shots, one a barrel')
-    K.change('The flak barbette is a low eight-sided plinth (0.12 high) with the picket turret on it, three short emitters; the concept\'s smooth mound is not followed',
-             'designs.md: three short emitters (the beauty\'s mound hides them, a picture slip); R240: the plinth lifts the emitters\' firing plane clear over the low sensor fin, so no gun aims through a sensor')
-    K.change('The sensor fin sits at 25 percent (x 1.65), 0.17 tall and 1.0 long, ahead of the first bulkhead ring; the table put it at 40 percent, 1.2 long',
-             'the top view draws the fin well forward of the barbette (about 28 percent); at 40 percent a 1.2 fin crosses the 35 percent bulkhead ring and crowds the barbette')
-    K.change('The two nozzle pods sit side by side in the stern transom, their lips 0.25 proud; the sheet\'s top view pods on a crossbar are not followed',
-             'designs.md: two rectangular pods in one flat row, seated flush in the single stern block (the forked look is a picture slip)')
-    K.change('Flush drone doors on the upper facets aft, one a side, are kept with no craft: the rules give the Picket no hangar',
-             'designs.md: flush flank doors only, the faction\'s small drone bays; nothing launches from them in the game')
-    K.change('Retro thrusters on the bow face over the casemate (the concept\'s two small dark ports there), attitude thrusters on the facets, window slits aft, louvres, hatches and module latch rows added',
-             'a ship in space needs thrusters and access (lore 3.4; ability evasive); every part has a job (R221)')
-    K.change('Even panel grid of two module sizes, bulkhead rings as raised bands with a deep seam at 35 and 70 percent', 'paint direction hegemony.md; designs.md break lines; the concept\'s scattered greebles are not built one for one')
-    # ---------- the fit report's fix column: every finding the check made while this sheet was designed (issue 1412) ----------
-    K.fix('Nozzle pods E1 and E2: their inner walls inside the stern block (the exits 0.16 aft of the transom)', 'the exits moved to 0.25 aft of the transom; the housings still sit in the stern block')
-    K.fix('Drone doors D1 inside the upper facet, which tapers in plan', 'the doors 0.4 long and set 0.025 proud of the facet')
-    K.fix('Deck louvres V2 inside the stern chamfer; belly louvres V3 inside the belly armour step', 'V2 tilted to the chamfer\'s slope; V3 and V4 seated on the step\'s face')
-    K.fix('Stern thrusters Q3 against the windows W2, then against the nozzle pods and firing into the hull at the transom', 'Q3 forward to 2.8 aft of middle, the windows to 2.25 and 2.5, the doors to 1.85')
-    K.fix('Deck louvres V1 against the deck hatch H1', 'V1 aft to 2.05, H1 forward to 2.47')
+    shell(K)
+    machinery(K)
+    interior(K)
+    plates(K)
+    K.colour('Navy grey and steel-blue trim', -3.25, 3.25, 'outer armour and panel edges')
+    K.colour('Implant blue', -2.89, 3.22, 'segmented flank race')
+    K.colour('no rust, no warm light, no asymmetry', -3.25, 3.25, 'factions.md Never')
+    K.change('The hull, its plate-line cuts, the nozzle pods, the belly coolers and covers, the light races and the joints are Astra\'s blind build (hegemony_H7A, PR 1745)',
+             'Ryan, Nov 23 2026 (R442): Astra\'s shape, engines, radiator grills and deep plate-line cutouts are better; R443 adopts the method')
+    K.change('The Opus fittings sit on that hull, placed on its structure: bow face plates round the mouth, retro thrusters at the face corners, attitude thrusters on the bevels, latch rows against the joint collars, deck hatches on the centreline and a raised barbette plinth',
+             'Ryan, Nov 23 2026 (R442): he likes the extra plates, bumps, lights and accessories of the Opus build; every part has a job (R221)')
+    K.change('Flat belly through all three modules', 'Ryan, Nov 22 2026: flatten the speedboat keel into a space hull (rule 4.1)')
+    K.change('The armour skin now carries the seams and counterbores itself, at or below the loft datum',
+             'R540 and R551: three long deck courses taper with the dart, with cuts on the frame register rather than a patchwork of overlaid plates')
+    K.change('A blue-lit intake is milled into the bow above the fixed plasma casemate, with dark segment bands inset at the original break joints',
+             'Carry the approved H10_23 family cues at frigate scale with the same kit finish, without changing the outline, cannon, or break paths')
+    K.fix('Run 7: the bow deck, the ground round the intake, hatch H1, the receiver fin and the whole stern deck shredded into stepped tiles and crumbs or lay bare, because the plates were held back by padded circles round every fitting (the casemate and nozzle circles reached over the deck)',
+          'Run 8: the deck is cut into strips and frame stops that line up with the hatches, the barbette, the louvres, the doors and the intake; a plate is held back only where a fitting\'s own outer surface reaches it, never as a quarter cell; the plates are laid on the module\'s own loft (skin_mesh), and the receiver and latch rows sit on the plate tops')
+    K.fix('Run 7: every fourth plate was glossy trim metal (htrim) that reflected black space and fizzed on its bevels',
+          'Run 8: the small plates are the matte naval armour (hpanel), as on H10')
+    K.fix('Run 7: the collar shoulders were broad blue-grey hull shade and read as pale painted stripes on the lit flank',
+          'Run 8: each joint is a dark groove with two framed steel trim collars proud of the skin either side, the H8 and H10 band')
+    K.fix('Run 7: the service wells were wide (0.055) and read as a row of pale blue tiles', 'Run 8: the kit\'s narrow slot (0.030), as on H10')
+    K.fix('Run 7: the intake read as three thin stripes with a bright bus sliver on the port wall',
+          'Run 8: the field contacts fill the floor between the capacitor bands as one glowing pool; the wall bus bars are gone')
+    K.fix('Run 6: the deck read as mottled slate, one dissolved skin with no plate breaks for the finish to step between',
+          'Run 7: the deck, flanks and belly are real flush plates (HP.module_panels, the H8 and H10 register) on a plain skin; the Picket-only albedo pass is gone')
+    K.fix('Run 6: the bow intake was four flat blue quads that baked to grey slate, with a black notch at the aft corners of its carved well',
+          'Run 7: a lined well opened through the skin grid (no carve, no dissolve) holding a lens in a bezel, three capacitor bands and field contacts, lit and baked like the H8 and H10 trench lens')
+    K.fix('Run 6: the collar shoulders on bare bright metal flashed silver on the lit flank; the latch rows read as chunky studs',
+          'Run 7: the collar shoulders take the hull metal; the latch rows are low flush clamps')
+    K.fix('Run 6: the deck access pockets read as glazed blue tiles', 'Run 7: they are gone with the milled skin; the plate register carries milled service slots with dark floors and return walls, as on H8')
+    K.fix('Run 4 panels lay almost on top of the midship deck, including the patch aft of the flak plinth',
+          'Remove the second deck layer. The continuous hull mesh now owns the plate caps, seams and counterbores.')
+    K.change('Three visible flak emitters on a low eight-sided plinth', 'designs.md: three emitters; the plinth lifts their firing plane over the receiver (R240)')
+    K.change('No drone doors, window slits or deck louvres over the capacitors: Astra\'s light races and boarding doors carry the lights and the access',
+             'Ryan, Nov 23 2026: the added Opus fittings read as a different colour and patched on at random; fewer, placed with intent (R442 follow-up)')
     K.open_item('Stencil marks and the steel-blue trim tone are paint (the Hegemony stack), not modelled')
 
 

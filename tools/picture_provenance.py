@@ -219,16 +219,25 @@ def save_picture(image, path, stage, sources=None, repo=None, *, commit_label_on
     path = Path(path)
     if path.suffix.lower() not in EXTENSIONS:
         raise ValueError('unsupported review image: ' + str(path))
+    sources = list(sources or [])
+    pre_merge = any(picture['stage'] == PRE_MERGE_STAGE or
+                    any(src['stage'] == PRE_MERGE_STAGE for src in picture['sources'])
+                    for picture in sources)
+    if pre_merge:
+        stage = PRE_MERGE_STAGE
     source_list = []
-    for record in sources or []:
+    for record in sources:
         for src in record['sources']:
+            # The output strip describes the whole sheet. Input receipts keep their original stages.
+            if pre_merge:
+                src = dict(src, stage=PRE_MERGE_STAGE)
             if src not in source_list:
                 source_list.append(src)
     if not source_list:
         source_list = [dict(revision(str(Path(repo or ROOT).resolve())), stage=stage)]
     record = dict(source_list[0], schema=1, picture_name=path.name, stage=stage,
                   date=datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
-                  sources=source_list, inputs=[summary(s) for s in sources or []])
+                  sources=source_list, inputs=[summary(s) for s in sources])
     if commit_label_only:
         record['commit_label_only'] = True
     strip = strip_for(record, image.size)
@@ -301,11 +310,7 @@ class Review:
                 output_sources.append(source)
         if not output_sources:
             raise ValueError('review sheet needs stamped source pictures; rerun the capture, do not relabel an old picture')
-        stage = self.stage
-        if stage == 'installed in game' and any(
-                source['stage'] == PRE_MERGE_STAGE for picture in output_sources for source in picture['sources']):
-            stage = PRE_MERGE_STAGE
-        record = save_picture(image, path, stage, sources=output_sources, **options)
+        record = save_picture(image, path, self.stage, sources=output_sources, **options)
         self.sources.clear()
         return record
 

@@ -1107,7 +1107,7 @@ func _draw_overlay() -> void:
 			overlay.draw_rect(body.grow(3.0 * s), color, false, max(2.0, 2.0 * s))
 
 func _sun_rect() -> Rect2:
-	var r = SUN_R * float(sys.approach["sun_scale"]) * float(sys.approach["disc_outer"])
+	var r = sys.sun_core_radius(SUN_R) * float(sys.approach["disc_outer"])
 	var centre = _screen(sys.sun_pos)
 	var rx = absf(_screen(sys.sun_pos + Vector3(r, 0, 0)).x - centre.x)
 	var ry = absf(_screen(sys.sun_pos + Vector3(0, 0, r)).y - centre.y)

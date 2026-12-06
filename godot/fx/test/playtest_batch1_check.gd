@@ -4,6 +4,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
+const DEATH := preload("res://fx/fx_death.gd")
 const HD := preload("res://world/hull_debris.gd")
 const BAKE := preload("res://world/world_bake.gd")
 var failures := 0
@@ -135,11 +136,9 @@ func _run() -> void:
 		var body: Node3D = remains[0].nodes[0]
 		var piece := body.get_node_or_null(^"WreckHull") as MeshInstance3D
 		check(piece != null and piece.mesh != null and piece.mesh.get_surface_count() > 1, "organic wreck retains painted skin and sealed torn faces")
-		var cards := body.find_children("*", "MeshInstance3D", true, false)
-		var venting := cards.any(func(card: Node) -> bool:
-			return (card.get_meta("fx_picture_kind", "") == "split_gas" and card.get_meta("pic_live", false)
-				and card.get_parent().get_parent() == body))
-		check(venting, "organic wreck vents on a separate mount while its hull is inspectable")
+		for section: Node3D in remains[0].nodes:
+			check(section.get_node_or_null(DEATH.SPLIT_GAS_MOUNT) == null,
+				"organic rupture leaves no smoke mount on any inspectable wreck piece")
 		fx.remove_ship("organic")
 		await process_frame
 		check(is_instance_valid(body) and is_instance_valid(piece), "organic pieces survive removing the live ship")

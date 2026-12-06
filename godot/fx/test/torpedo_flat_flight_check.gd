@@ -5,6 +5,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # target: no point of its flight rises above the higher of its ignition point and its target.
 const FX := preload("res://fx/fx.gd")
 const FXW := preload("res://fx/fx_weapons.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")
 var failures := 0
 
 func _init() -> void:
@@ -17,6 +18,18 @@ func check(ok: bool, message: String) -> void:
 		push_error(message)
 
 func _run() -> void:
+	var old := OS.get_environment("VS_LAYER_SPLIT")
+	for mode in ["off", "all"]:
+		OS.set_environment("VS_LAYER_SPLIT", mode)
+		LAYERS.reset()
+		await _check_mode(mode)
+	OS.set_environment("VS_LAYER_SPLIT", old)
+	LAYERS.reset()
+	FX.clear_static()
+	quit(1 if failures else 0)
+
+func _check_mode(mode: String) -> void:
+	var before := failures
 	var world := Node3D.new()
 	root.add_child(world)
 	var fx = FX.new()
@@ -69,15 +82,17 @@ func _run() -> void:
 					check(is_equal_approx(float(p["k"]) / base, want), "%s trail and ignition scale %.3f should match the drawn round %.3f" % [c[0], float(p["k"]) / base, want])
 					check(is_equal_approx(drawn_pulse, want),
 						"%s drawn size %.3f should be %.3f (size product %.3f, torpedo cap %.2f)" % [c[0], drawn_pulse, want, pulse, FXW.TORP_PULSE_CAP])
+					check(p.has("baked_wake") == (mode == "all"), "%s uses the wake for layer mode %s" % [c[0], mode])
+					if mode == "all":
+						check(is_equal_approx(float(p.get("layer_pulse", 0.0)), want),
+							"%s baked flight layers use the same capped or uncapped pulse %.3f" % [c[0], want])
 					round_node.queue_free()
 				else:
 					check(false, "%s launches without a drawn round" % c[0])
 	check(accented.has("torp") and accented.has("rockets") and accented.has("star"), "size check exercises the accent for all three torpedo looks")
 	fx.dstate["proj"] = []
-	print("TORPEDO_FLAT_FLIGHT failures=%d rounds=%d" % [failures, checked])
+	print("TORPEDO_FLAT_FLIGHT mode=%s failures=%d rounds=%d" % [mode, failures - before, checked])
 	fx.queue_free()
 	await process_frame
 	world.queue_free()
 	await process_frame
-	FX.clear_static()
-	quit(1 if failures else 0)

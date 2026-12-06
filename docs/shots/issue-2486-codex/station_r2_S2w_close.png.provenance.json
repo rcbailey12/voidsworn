@@ -1,0 +1,126 @@
+{
+  "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "station_r2_S2w_close.png",
+  "date": "2026-12-04T12:31:10Z",
+  "sources": [
+    {
+      "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "S2w generated artwork",
+      "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-04T12:31:06Z",
+      "image_sha256": "649f7aa2077d8268fea66c2f440552b2466fe66919eabc685b0e49237cb8e660",
+      "sources": [
+        {
+          "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "S2 generated artwork",
+      "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-04T12:31:06Z",
+      "image_sha256": "2437672fe8b7a8d40746571b92cebc840dcfb19c9c7590fd4e9aeab32f8d1cf9",
+      "sources": [
+        {
+          "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ],
+  "commit_label_only": true,
+  "stamp_box": [
+    0,
+    1182,
+    552,
+    1280
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "e538eae92868a083885aa47ff5cc7f093e0ca7c25ba3dfb2437d1bcfd648833c"
+  ],
+  "stamp_template_sha256": "e538eae92868a083885aa47ff5cc7f093e0ca7c25ba3dfb2437d1bcfd648833c",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABhElEQVR4nO3XMREAIBADwQcFlJT4V4mLq3YNpLzJOvcNAFR2tgQAwgNAzeMBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeACY0gfM7wEMi/2QzgAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "1e339f4e6a96b1e82fff2302db9cbd19aaaeb59cfbc06a51b66d50d824d94b49",
+  "review_stage": "concept, not built",
+  "variants": [
+    "S2w"
+  ],
+  "size_px": [
+    1600,
+    1280
+  ],
+  "generation": [
+    {
+      "variant": "S2w",
+      "tool": "Codex built-in image generation",
+      "prompt": "Use case: stylized-concept. Edit the input image into a directly comparable derelict variant of this SAME structure. Match camera, orientation, position, framing, image dimensions, remaining parts, scale, light direction and weathered neutral materials. Preserve the outer span across farthest surviving extremities so its size can be compared without reframing. This is aged structural damage, not an event. Local blackened scorch, warped and peeled plate edges, cut supporting ribs and bent pipes around one or two major breaks. Keep most of the mass intact and identifiable next to its original. Several visible small floating fragments close to the breaks, all inside the original silhouette envelope, localized and sparse. Lights almost entirely dead, at most a few tiny desaturated cold-white failed service lamps, not fire. Absolutely no flames, sparks, smoke, glowing hot metal or red/orange damage glow. Use real transparent background and open negative spaces, no environment, no textures outside the silhouette, text, frame or captions. Do not add extra stations, ships or weapons. Clear realistic materials readable on a near-black battle map. Keep this exact twin-bay yard and skeletal civilian hull clamped in the left bay. In the right open bay, snap the outer diagonal truss midway with a clear gap and rip through a short section of lower crane rail from the same damage. Leave the two far corner nodes and intact left bay readable. Fold the nearby crane boom in on itself, show the right bay's buckled truss ends, drifting metal scraps in the empty bay and black scars on adjacent service panels. Keep the civilian hull cold and partially stripped, with clamps still attached.",
+      "original_size_px": [
+        1536,
+        1024
+      ],
+      "original_sha256": "649f7aa2077d8268fea66c2f440552b2466fe66919eabc685b0e49237cb8e660",
+      "references": [
+        "S2 generated original"
+      ],
+      "visible_art_bounds": [
+        6,
+        12,
+        1531,
+        1013
+      ]
+    }
+  ],
+  "design_reference_captures": [
+    {
+      "repo_path": "docs/shots/issue-2486-codex/ST-B_close.png",
+      "picture_name": "ST-B_close.png",
+      "source_commit": "9f6125108a4e503986cdc04a0da2b04225138a8e",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-04T12:10:53Z",
+      "image_sha256": "b09c6e4254f84563636b72eb2a677cbbb31fae19dfe742696708f87651efacea",
+      "sources": [
+        {
+          "source_commit": "9f6125108a4e503986cdc04a0da2b04225138a8e",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ]
+}

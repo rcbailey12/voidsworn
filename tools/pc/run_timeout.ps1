@@ -697,6 +697,34 @@ function Write-JobStepEvidence($line) {
   try { [IO.File]::AppendAllText($jobStatus, "[$([DateTime]::UtcNow.ToString('o'))] $line`r`n") }
   catch { Write-Output "run_timeout: status line not written: $($_.Exception.Message)" }
 }
+
+function Get-GpuSlotImportProject($arguments, $root) {
+  $engineArgs = ($arguments -split '(?:^|\s)--(?:\s|$)', 2)[0]
+  if ($engineArgs -notmatch '(?:^|\s)--import(?:\s|$)') { return }
+  $path = if ($engineArgs -match '(?:^|\s)--path(?:\s+|=)(?:"([^"]+)"|([^\s"]+))') {
+    if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+  } else { (Get-Location).Path }
+  try { $project = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path).TrimEnd('\', '/') }
+  catch { return } # Leave invalid paths to Godot's own argument handling.
+  $slots = [regex]::Escape((Join-Path $root 'slots'))
+  if ($project -match ('\A' + $slots + '[\\/]slot_gpu_[0-9]+[\\/]repo[\\/]godot\z')) {
+    return $project
+  }
+}
+
+function Get-SlotImportCeiling($seconds, $state) {
+  # The Dec 4 full import was still progressing at 1800 s. Give both full and partial seeds the cold budget.
+  if ($state -ceq 'warm import') { return $seconds }
+  return [Math]::Max($seconds, 7200)
+}
+
+function Invoke-SlotImportPhase($phase) {
+  if (-not $slotImportAttempt) { return }
+  $head = Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1'
+  if (-not [IO.File]::Exists($head)) { return }
+  try { & $head slotimport $slotImportAttempt $phase $slotImportProject $slotImportExe }
+  catch { Write-KillLog $log "slot import ${phase}: $($_.Exception.Message)" }
+}
 function Write-StepRecord {
   # PC_STEP_RECORD (the PC daemon, issue 1662): the watchdog's own account of the step, separate from the child's
   # output, so a log line that quotes an old failure can never set a quarantine (Astra finding F). treeEmpty is true
@@ -837,6 +865,24 @@ if ($LASTEXITCODE -ne 0) { throw 'GPU command classification failed' }
 $gpuClass = $gpuClass | ConvertFrom-Json
 $gpuMode = $gpuClass.mode
 $jobGpu = if ($gpuMode) { $gpuMode } else { 'none' }
+$slotImportProject = $null
+if (-not $watch -and ($requireGodotProof -or (Test-GodotExecutable $Exe))) {
+  $slotRoot = if ($env:PC_RUNNER_TEST -eq '1' -and $env:PC_TEST_HELPER_VT) { $env:PC_TEST_HELPER_VT } else { $root }
+  $slotImportProject = Get-GpuSlotImportProject $argLine $slotRoot
+  if ($slotImportProject) {
+    $slotImportAttempt = if ($env:TMO_SLOT_ATTEMPT) { $env:TMO_SLOT_ATTEMPT }
+      elseif ($env:OJ_OUT) { $env:OJ_OUT } else { $env:CODEX_SLOT_ATTEMPT }
+    $env:TMO_SLOT_ATTEMPT = ''
+    $slotImportExe = if (Test-Path -LiteralPath $Exe -PathType Leaf) { (Get-Item -LiteralPath $Exe).FullName }
+      else { (Get-Command -Name $Exe -CommandType Application | Select-Object -First 1 -ErrorAction Stop).Source }
+    $importState = Invoke-SlotImportPhase 'begin' | Select-Object -Last 1
+    if ($importState -cnotmatch '\A(?:warm import|cold import, seeded from slot_gpu_[0-9]+)\z') { $importState = 'cold import, full' }
+    $Seconds = Get-SlotImportCeiling $Seconds $importState
+    $importNote = "step $stepName`: $importState (ceiling $Seconds s)"
+    Write-JobStepEvidence $importNote
+    Write-Output "run_timeout: $importNote"
+  }
+}
 Write-JobStepEvidence "step $stepName start gpu=$jobGpu (watchdog)"
 $soloMax = 0
 if ($gpuMode -and $watch) { throw 'a GPU claim must wrap one step; clear TMO_REPO, TMO_OUT and TMO_LOG' }
@@ -1007,6 +1053,7 @@ if (-not $watch) {
           }
         }
         Set-StepRec exit ($code); Set-StepRec reason ($reason)
+        if ($slotImportProject -and $code -eq 0) { $null = Invoke-SlotImportPhase 'complete' }
         if ($jobStatus -and $code -eq 0 -and $godotProof -and $argLine -match '(?:^|\s)--import(?:\s|$)') {
           try { $reimported = " reimported=$(Get-GodotReimportCount $outPath)" }
           catch { $reimported = ' reimported=unknown' }

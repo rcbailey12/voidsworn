@@ -1,0 +1,114 @@
+{
+  "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "pre-merge capture",
+  "schema": 1,
+  "picture_name": "GW-camera-contact-r8.png",
+  "date": "2026-12-04T22:58:00Z",
+  "sources": [
+    {
+      "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "pre-merge capture"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "GW-I8_37-GW-R1A-O1-close-r8.png",
+      "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:57:59Z",
+      "image_sha256": "a0ebfb85948308e61a0774a8fffbcfdd96a9ba54accc3dcb0f694a437576c316",
+      "sources": [
+        {
+          "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "GW-I8_37-GW-R1B-O1-close-r8.png",
+      "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:57:59Z",
+      "image_sha256": "d6b534933952beb67e5cda2ac43379d8f918ca2b30f35abf8d8f7f900a8590a8",
+      "sources": [
+        {
+          "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "GW-I8_37-GW-R2A-O3-close-r8.png",
+      "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:58:00Z",
+      "image_sha256": "4e26200ea70cf4b4d2ed28a1b3bb0fd31f174fbd9ef9236d7b16b71b3f1694cf",
+      "sources": [
+        {
+          "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    },
+    {
+      "picture_name": "GW-I8_37-GW-R2B-O3-close-r8.png",
+      "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "pre-merge capture",
+      "date": "2026-12-04T22:58:00Z",
+      "image_sha256": "1f1c3e5279d84d8c503884988a8ba5d87133bc851056d11f7d0a445a64f19476",
+      "sources": [
+        {
+          "source_commit": "507d50e174267b24fb83cdb5a46388bb1a0be0ea",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "pre-merge capture"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    622,
+    504,
+    720
+  ],
+  "strip_size": [
+    504,
+    98
+  ],
+  "strip_sha256": [
+    "758abeed0e05a63e54d86d17983f46a121e7bf1eb47c956f99d1fea31c659e5f"
+  ],
+  "stamp_template_sha256": "758abeed0e05a63e54d86d17983f46a121e7bf1eb47c956f99d1fea31c659e5f",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAfgAAABiCAIAAAAzwFa5AAABeklEQVR4nO3UMQ0AIQDAQHgJLKz4V/kqCElzp6BT59pnAND1vQ4A4C6jB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gDijB4gzeoA4oweIM3qAOKMHiDN6gNH2AzvDAQ029UbiAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "d6582c497c3fce161d3480a7519d49e2d921f4fea47e6e75a73f8dadd1fb6531",
+  "concept_source": {
+    "method": "Rest frames cropped from the four linked Run 8 concept edits."
+  }
+}

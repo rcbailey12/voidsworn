@@ -32,6 +32,7 @@ func _run() -> void:
 	await _no_lost_triangles("Cruiser", "chorus", false)
 	await _no_lost_triangles("Cruiser", "corsair", true)
 	_tapered_section_kit()
+	_glass_authored_faces()
 	await _lance_joint()
 	await _leave_physics_damp()
 	print("DEATH_AUTHORED failures=%d" % failures)
@@ -167,9 +168,9 @@ func _tapered_section_kit() -> void:
 		var roles := _cap_roles(pc)
 		var tag := ["metal", "glass", "flesh"][kind] as String
 		check(roles.has(DEATH.CAP_WALL.r), tag + ": a tapered tear has a backing")
-		var metal: bool = kind == DEATH.CAP_METAL
-		check(roles.has(DEATH.CAP_DECK.r) == metal and roles.has(DEATH.CAP_RIB.r) == metal,
-			tag + ": only metal gets the deck and frame profiles")
+		var layered: bool = kind != DEATH.CAP_FLESH
+		check(roles.has(DEATH.CAP_DECK.r) == layered and roles.has(DEATH.CAP_RIB.r) == layered,
+			tag + ": metal and glass get deck and frame profiles")
 		if not pc.has("cap"): continue
 		var verts: PackedVector3Array = pc["cap"][Mesh.ARRAY_VERTEX]
 		var cols: PackedColorArray = pc["cap"][Mesh.ARRAY_COLOR]
@@ -193,6 +194,42 @@ func _tapered_section_kit() -> void:
 	var old_lip: PackedColorArray = old_opening["cap"][Mesh.ARRAY_COLOR]
 	check(not old_lip.is_empty() and old_lip.count(DEATH.CAP_LIP_INSET) == old_lip.size(),
 		"an existing kit opening is neither filled nor heated")
+
+
+func _glass_authored_faces() -> void:
+	var skin := []
+	skin.resize(Mesh.ARRAY_MAX)
+	skin[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(0, -2, -3), Vector3(0, 2, -3), Vector3(0, 2, 3), Vector3(0, -2, 3),
+		Vector3(3, -2, -3), Vector3(3, 2, -3), Vector3(3, 2, 3), Vector3(3, -2, 3)])
+	skin[Mesh.ARRAY_INDEX] = PackedInt32Array([4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+		1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7])
+	var cards := []
+	cards.resize(Mesh.ARRAY_MAX)
+	var v := PackedVector3Array()
+	# Authored room plates on the same surface, both in the mouth and behind the backing.
+	for x in [0.2, 2.0]:
+		v.append_array(PackedVector3Array([Vector3(x, -1, -1), Vector3(x, 1, -1),
+			Vector3(x, 1, 1), Vector3(x, -1, 1)]))
+	# Wider off-centre plates span the entire mouth without crossing the wall.
+	for x in [0.2, 2.0]:
+		v.append_array(PackedVector3Array([Vector3(x, -10, -11), Vector3(x, 46, -11),
+			Vector3(x, 46, 37), Vector3(x, -10, 37)]))
+	# A tilted plate has a shallow edge outside the mouth.
+	v.append_array(PackedVector3Array([Vector3(-1.5, -10, -35), Vector3(-1.5, 46, -35),
+		Vector3(2.4, 46, 4), Vector3(2.4, -10, 4)]))
+	cards[Mesh.ARRAY_VERTEX] = v
+	cards[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7,
+		8, 9, 10, 8, 10, 11, 12, 13, 14, 12, 14, 15, 16, 17, 18, 16, 18, 19])
+	for frag in [false]:
+		var pc := {"surfs": [{"arrays": skin, "skin": true},
+			{"arrays": cards.duplicate(), "interior": true}], "authored": true,
+			"frag": frag, "cap_kind": DEATH.CAP_GLASS}
+		DEATH._seal_piece(pc)
+		check(_cap_roles(pc).has(DEATH.CAP_WALL.r), "glass: a main piece has the shared CAP_WALL")
+		var remaining: PackedInt32Array = pc.surfs[1].arrays[Mesh.ARRAY_INDEX] if pc.surfs.size() == 2 else PackedInt32Array()
+		check(remaining == cards[Mesh.ARRAY_INDEX],
+			"glass: sealing keeps all room plates, even ones spanning the mouth")
 
 
 func _lance_joint() -> void:

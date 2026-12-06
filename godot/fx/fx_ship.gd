@@ -8,6 +8,7 @@ const SH := preload("res://fx/fx_shaders.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const SHIELD_CACHE := preload("res://fx/fx_shield_cache.gd")
 const WOUNDS := preload("res://fx/fx_wounds_flag.gd")
@@ -16,6 +17,7 @@ const STATUS_TICK := preload("res://fx/fx_status_tick.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
 const SHIP_VIEW := preload("res://render/ship_view.gd")
 const HT := preload("res://render/hull_table.gd")
+const WEAP := preload("res://fx/fx_weapons.gd")
 
 const TRAIL_PTS := 96
 const SHIELD_CONTACT_GRID := 9
@@ -32,6 +34,7 @@ const SCALE_K_MAX := 2.5
 var id = ""
 var root: Node3D
 var hull_pivot: Node3D
+var last_displayed_contact_frame := Transform3D(Basis.IDENTITY, Vector3.INF)
 var meshes: Array = []
 var faction = "voidsworn"
 var fac: Dictionary
@@ -266,6 +269,7 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 	if flagship:
 		weight = maxi(weight, 3)
 	var prepared: Dictionary = info.get("hull_analysis", {})
+	var geometry := {}
 	if prepared.is_empty():
 		meshes = info.get("meshes", [])
 		if meshes.is_empty():
@@ -274,12 +278,24 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 			meshes = meshes.filter(_live_mesh)
 		hull = _new_hull(fx, root, sid, squadron)
 	else:
-		meshes = prepared["meshes"]
-		hull = prepared["analysis"]
+		var prepared_meshes: Array = prepared["meshes"]
+		meshes = prepared_meshes.filter(_live_mesh)
+		# Prepared surface ranges index the old list. Rebuild rather than applying them to shifted parts.
+		if meshes.size() == prepared_meshes.size():
+			hull = prepared["analysis"]
+			geometry = prepared.get("geometry", {})
+		else:
+			# Some callers hand over an analysis without a worker build; only a live build needs retiring.
+			var stale: Dictionary = prepared.get("geometry", {})
+			var tid := int(stale.get("tid", -1))
+			if tid >= 0:
+				stale["cancel"].stop()
+				SHIP_VIEW.retire_build([], [{"tid": tid}])
+			hull = _new_hull(fx, root, sid, squadron)
 	hull.fx_class = "Squadron" if squadron else cls
 	_seed = hash(sid)
 	var t_a := Time.get_ticks_usec()   # issue 1289: an arriving ship's parts, named in fx.prof (the arrival bench reads them)
-	hull.analyse(root, meshes, _seed, prepared.get("geometry", {}))
+	hull.analyse(root, meshes, _seed, geometry)
 	_group_interior_rooms()
 	t_a = fx.pend("add:analyse", t_a)
 	# issue 370: ShipView's movement jets (braking, side, turning) ask the same attach point service
@@ -473,7 +489,10 @@ static func _find_meshes(n: Node) -> Array:
 	return out
 
 
-static func _live_mesh(node: Node) -> bool:
+static func _live_mesh(node) -> bool:
+	# ShipView can keep meshless mounts, and a prepared list can outlive its nodes.
+	if not is_instance_valid(node) or not node is MeshInstance3D or node.is_queued_for_deletion() or node.mesh == null:
+		return false
 	var extras = node.get_meta("extras", {})
 	return not (extras is Dictionary and extras.get("kind") == "joint_face")
 
@@ -698,6 +717,8 @@ func update(fx, dt: float) -> void:
 	_step_rift_pose(fx.now)
 	if not dead:
 		if not hull.turrets.is_empty():
+			if not hull.flank_sacs.is_empty():
+				hull.step_flank_target(fx.now, xf().affine_inverse())
 			hull.turret_step(fx.now)    # issue 560: each turret's node at its pose for the effect clock
 		if not hull.doors.is_empty():
 			hull.door_step(fx.now)      # issue 1543: each launch mouth's door lobes at their pose for the effect clock
@@ -745,6 +766,14 @@ func update(fx, dt: float) -> void:
 	_update_trails(fx, moved > 1e-4)
 	if _shield_mi != null:
 		_shield_mi.visible = fx.now < _shield_until or fx.now < _ion_until or (_route_on != Vector4.ZERO and not dead and not gone)
+
+
+func stop_dead_drive(clock) -> void:
+	engine_level = 0.0
+	_eng_cur = 0.0
+	remove_meta("death_flare_until")
+	if clock != null:
+		_write_engine_gate(clock, 0.0)
 
 
 func _write_engine_gate(fx, gate: float) -> void:
@@ -1373,7 +1402,7 @@ func sampled_shield_point(from_world: Vector3, hp: Dictionary) -> Dictionary:
 		n = rim_n
 	if not lp.is_finite():
 		return shield_point(from_world, hp["p"], false)
-	return {"p": frame * (lp + centre), "n": (frame.basis * n).normalized(), "local": lp}
+	return _book_shield_contact(lp, n)
 
 
 # Where a shot from `from_world` meets the bubble (world point and outward normal).
@@ -1412,7 +1441,7 @@ func shield_point(from_world: Vector3, aim_local := Vector3.INF, exact := true) 
 			var hp: Vector3 = hit["position"]
 			var hn: Vector3 = hit["normal"]
 			if hn.dot(d) > 0.0: hn = -hn
-			return {"p": xf() * (hp + hull.shield_centre()), "n": (xf().basis * hn).normalized(), "local": hp}
+			return _book_shield_contact(hp, hn)
 	# ray against the unit sphere in scaled space
 	var os = o / rad
 	var ds = (d / rad)
@@ -1421,13 +1450,21 @@ func shield_point(from_world: Vector3, aim_local := Vector3.INF, exact := true) 
 	var cc = os.dot(os) - 1.0
 	var disc = b * b - 4.0 * a * cc
 	var lp: Vector3
-	if disc < 0.0:
-		lp = (-d) * rad
+	var near: float = (-b - sqrt(maxf(disc, 0.0))) / (2.0 * a) if a > 0.0 else -1.0
+	var far: float = (-b + sqrt(maxf(disc, 0.0))) / (2.0 * a) if a > 0.0 else -1.0
+	if disc < 0.0 or far < 0.0:
+		# Find the nearest point on the aim line in unit-sphere space, then project it to the shell.
+		var rim: Vector3 = os + ds * maxf(-b / (2.0 * a), 0.0) if a > 0.0 else os
+		lp = (Vector3.UP if rim.is_zero_approx() else rim.normalized()) * rad
 	else:
-		var tt = (-b - sqrt(disc)) / (2.0 * a)
-		lp = o + d * tt
-	var n = (lp / (rad * rad)).normalized()
-	return {"p": xf() * (lp + hull.shield_centre()), "n": (xf().basis * n).normalized(), "local": lp}
+		lp = o + d * (near if near >= 0.0 else far)
+	return _book_shield_contact(lp, (lp / (rad * rad)).normalized())
+
+
+func _book_shield_contact(lp: Vector3, ln: Vector3) -> Dictionary:
+	var contact := {"local": lp, "lp": lp + hull.shield_centre(), "ln": ln, "shield": true, "miss": false}
+	WEAP._set_surface_contact_frame(contact, WEAP._contact_frame(self))
+	return contact
 
 
 func shield_hit(fx, local_p: Vector3, T: float, strength: float, spread: float, life := 0.6, fraction := -1.0) -> void:
@@ -1478,8 +1515,7 @@ static func wounds_v2_setting() -> bool:
 func chorus_gas(glow: Color) -> Color:
 	if not wounds_v2:
 		return glow
-	var a = (fac.get("wound", {}) as Dictionary).get("interior_accent", [0.6, 0.52, 0.14]) if fac.get("wound") is Dictionary else [0.6, 0.52, 0.14]
-	return Color(float(a[0]), float(a[1]), float(a[2]))
+	return RUPTURE.light_colour(fac.get("interior", {}))
 
 
 static func fail_look_setting() -> int:
@@ -1538,34 +1574,48 @@ func shield_break(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	fx.shake(T, 0.18, wp)
 	match st:
 		0:
-			# Voidsworn: the gold veil tears with crackling arcs running over the surface
-			for i in 40:
-				var tang = fx.rcone(wn, 1.4)
-				fx.spark(wp + fx.rdir() * 3.0 * k, T + fx.rng.randf() * 0.4, 0.3 + fx.rng.randf() * 0.4, faction, 6.0,
-					0.08, 0.14, tang * (8 + fx.rng.randf() * 16) * k, 1.8, 0.0, 0.0, fx.SparkRole.SHIELD)
-			for i in 24:
-				fx.spark(wp + fx.rdir() * 4.0 * k, T + fx.rng.randf() * 0.5, 0.9 + fx.rng.randf() * 0.6, faction,
-					2.0, 0.06, 0.05 * k, fx.rcone(wn, 1.0) * 3.0 * k, 0.5, 0.0, 0.0, fx.SparkRole.SHIELD)
-		1:
-			# Hegemony: the hex lattice shatters into cells that fly apart
-			for i in 36:
-				fx.spr(wp + fx.rdir() * 5.0 * k, T + fx.rng.randf() * 0.15, 0.6 + fx.rng.randf() * 0.5, sc, 3.0, 0.5 * k, 0.3 * k, 16,
-					fx.rcone(wn, 0.9) * (6 + fx.rng.randf() * 10) * k, 0.8)
+			# The gold veil cracks at the contact, then sparks move away from the live shield.
+			for i in 64:
+				var fine := i >= 40
+				var offset: Vector3 = fx.rdir() * (4.0 if fine else 3.0) * k
+				var at: float = T + fx.rng.randf() * (0.5 if fine else 0.4)
+				var life: float = (0.9 if fine else 0.3) + fx.rng.randf() * (0.6 if fine else 0.4)
+				fx.later(at, func l_veil_break() -> void:
+					WEAP._refresh_surface_contact(self, contact)
+					var speed: float = 3.0 if fine else 8.0 + fx.rng.randf() * 16.0
+					var v: Vector3 = fx.rcone(contact["n"], 1.0 if fine else 1.4) * speed * k
+					fx.spark((contact["p"] as Vector3) + offset, at, life, faction, 2.0 if fine else 6.0,
+						0.06 if fine else 0.08, 0.05 * k if fine else 0.14, v, 0.5 if fine else 1.8,
+						0.0, 0.0, fx.SparkRole.SHIELD))
 		2:
 			# Corsair: it sputters, flickers and dies in patches, with sparks only (R297).
 			for j in 5:
-				var tj = T + j * 0.12 + fx.rng.randf() * 0.05
-				var pj = wp + fx.rdir() * 4.0 * k
-				_shield_flash(fx, pj, tj, sc.lerp(Color(1, 0.6, 0.3), 0.4), 3.0 * k, 4.0, 0.1)
-				for i in 8:
-					fx.spark(pj, tj, 0.3 + fx.rng.randf() * 0.3, faction, 6.0, 0.05, 0.12, fx.rcone(wn, 1.0) * (8 + fx.rng.randf() * 12) * k, 2.0, 0.0, 0.0, fx.SparkRole.SHIELD)
+				var at: float = T + j * 0.12 + fx.rng.randf() * 0.05
+				var outward: Vector3 = (qd + fx.rdir() * 0.3).normalized()
+				var patch := shield_point(to_world(hull.shield_centre() + outward * rad.length() * 2.0))
+				fx.later(at, func l_patch_break() -> void:
+					WEAP._refresh_surface_contact(self, patch)
+					var p: Vector3 = patch["p"]
+					var n: Vector3 = patch["n"]
+					_shield_flash(fx, p, at, sc.lerp(Color(1, 0.6, 0.3), 0.4), 3.0 * k, 4.0, 0.1)
+					for i in 8:
+						fx.spark(p, at, 0.3 + fx.rng.randf() * 0.3, faction, 6.0, 0.05, 0.12,
+							fx.rcone(n, 1.0) * (8 + fx.rng.randf() * 12) * k, 2.0, 0.0, 0.0, fx.SparkRole.SHIELD))
 		_:
-			# Ithar: the mint veil folds and sheets away in prismatic glints
-			for i in 30:
-				fx.spr(wp + fx.rdir() * 5.0 * k, T + fx.rng.randf() * 0.5, 1.2 + fx.rng.randf() * 0.8, sc, 2.2, 0.7 * k, 0.2 * k, 16,
-					fx.rcone(wn, 1.2) * (2 + fx.rng.randf() * 4) * k, 0.4, 1.5)
-			fx.spr(wp, T, 1.0, sc, 1.6, 6.0 * k, 14.0 * k, 18)
-
+			# Meridian lattice cells and Glasswright glints travel freely only once shed.
+			var lattice := st == 1
+			for i in (36 if lattice else 30):
+				var offset: Vector3 = fx.rdir() * 5.0 * k
+				var at: float = T + fx.rng.randf() * (0.15 if lattice else 0.5)
+				var life: float = (0.6 if lattice else 1.2) + fx.rng.randf() * (0.5 if lattice else 0.8)
+				fx.later(at, func l_shield_shard() -> void:
+					WEAP._refresh_surface_contact(self, contact)
+					var speed: float = 6.0 + fx.rng.randf() * 10.0 if lattice else 2.0 + fx.rng.randf() * 4.0
+					var v: Vector3 = fx.rcone(contact["n"], 0.9 if lattice else 1.2) * speed * k
+					fx.spr((contact["p"] as Vector3) + offset, at, life, sc, 3.0 if lattice else 2.2,
+						(0.5 if lattice else 0.7) * k, (0.3 if lattice else 0.2) * k, 16, v,
+						0.8 if lattice else 0.4, 0.0 if lattice else 1.5))
+			if not lattice: fx.spr(wp, T, 1.0, sc, 1.6, 6.0 * k, 14.0 * k, 18)
 
 # Issue 1078, shear: one crack network runs from the struck side over the whole field (the shader draws it, timed by
 # how far each point is from the struck facing); sparks race along the surface with the front, so the failure reads as
@@ -1602,21 +1652,31 @@ func _break_shear(fx, quad: int, hit_lp := Vector3.INF) -> void:
 		var d: Vector3 = (qd + fx.rdir() * spread).normalized()
 		var ti: float = T + (1.0 - d.dot(qd)) * 0.5 * SHEAR_FRONT
 		var pi := shield_point(to_world(hull.shield_centre() + d * reach))
-		var pw: Vector3 = pi["p"]
-		var nw: Vector3 = pi["n"]
-		var run: Vector3 = (pw - wp).slide(nw)
-		run = run.normalized() if run.length() > 1e-3 else fx.rcone(nw, 1.5).slide(nw).normalized()
 		var stut := 1.0 if st != 2 else (0.5 + 0.5 * float(i % 2))
 		for j in 3:
-			fx.spark(pw, ti + j * 0.03, 0.22 + fx.rng.randf() * 0.12, faction, 6.0 * stut, 0.1, 0.12,
-				(run + fx.rdir() * 0.25) * (14 + fx.rng.randf() * 10) * k, 2.2, 0.0, 0.0, fx.SparkRole.SHIELD)
-		if st == 1:
-			# Navy: a cell of the lattice comes loose where the crack passes
-			fx.spr(pw, ti, 0.6 + fx.rng.randf() * 0.4, sc, 2.6, 0.45 * k, 0.25 * k, 16, (nw + run * 0.5) * (4 + fx.rng.randf() * 4) * k, 0.8)
-		elif st == 3:
-			# Glasswrights: a prismatic glint rides the crack
-			fx.spr(pw, ti, 0.9 + fx.rng.randf() * 0.5, sc, 2.0, 0.6 * k, 0.2 * k, 16, nw * (1.5 + fx.rng.randf() * 2) * k, 0.4, 1.5)
-
+			var at: float = ti + j * 0.03
+			fx.later(at, func l_shear_spark() -> void:
+				WEAP._refresh_surface_contact(self, contact)
+				WEAP._refresh_surface_contact(self, pi)
+				var pw: Vector3 = pi["p"]
+				var nw: Vector3 = pi["n"]
+				var run := (pw - (contact["p"] as Vector3)).slide(nw).normalized()
+				if run.is_zero_approx(): run = fx.rcone(nw, 1.5).slide(nw).normalized()
+				fx.spark(pw, at, 0.22 + fx.rng.randf() * 0.12, faction, 6.0 * stut, 0.1, 0.12,
+					(run + fx.rdir() * 0.25) * (14 + fx.rng.randf() * 10) * k, 2.2, 0.0, 0.0, fx.SparkRole.SHIELD))
+		if st in [1, 3]:
+			fx.later(ti, func l_shear_shard() -> void:
+				WEAP._refresh_surface_contact(self, contact)
+				WEAP._refresh_surface_contact(self, pi)
+				var pw: Vector3 = pi["p"]
+				var nw: Vector3 = pi["n"]
+				if st == 1:
+					var run := (pw - (contact["p"] as Vector3)).slide(nw).normalized()
+					fx.spr(pw, ti, 0.6 + fx.rng.randf() * 0.4, sc, 2.6, 0.45 * k, 0.25 * k, 16,
+						(nw + run * 0.5) * (4 + fx.rng.randf() * 4) * k, 0.8)
+				else:
+					fx.spr(pw, ti, 0.9 + fx.rng.randf() * 0.5, sc, 2.0, 0.6 * k, 0.2 * k, 16,
+						nw * (1.5 + fx.rng.randf() * 2) * k, 0.4, 1.5))
 
 # Issue 1078, collapse: the cleaner failure. The field flashes once, evenly, then one bright band closes over it from the
 # far side into the breach and the field pinches out there in a small knot and a flat ring of sparks. No crackle, no
@@ -1650,12 +1710,13 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	var rad = hull.shield_radii()
 	var contact := shield_point(to_world(hull.shield_centre() + qd * rad.length() * 2.0))
 	var lp: Vector3 = contact["local"]
-	var wp: Vector3 = contact["p"]
 	if hit_lp.is_finite() and hit_lp.length() > 1e-4:
 		# the knot and its sparks sit where the shot struck, not where the radial ray met the skin (a fitted skin is not
 		# convex, so the two can differ)
 		lp = hit_lp
-		wp = xf() * (hit_lp + hull.shield_centre())
+		contact["lp"] = hit_lp + hull.shield_centre()
+	WEAP._refresh_surface_contact(self, contact)
+	var wp: Vector3 = contact["p"]
 	var wn: Vector3 = contact["n"]
 	shield_hit(fx, lp, T, 0.7, rad.length() * 0.3 / fx.unit, 0.5, 0.0)
 	var sc: Color = fac["shield"]
@@ -1667,14 +1728,18 @@ func _break_collapse(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	var Tk: float = T + close
 	# the Glasswrights' pale field needs a bigger knot to read against their pale hulls (matches the shader's band)
 	var gk: float = 1.5 if int(fac["shield_style"]) == 3 and not fx.reduce_flashing else 1.0
-	_shield_flash(fx, wp, Tk, sc.lerp(Color.WHITE, 0.5), 5.0 * k * gk, 7.0, 0.14)
-	fx.light(wp + wn * 1.5, Tk, 0.35, 5.0 * gk, sc, 0)
-	var t1: Vector3 = wn.cross(Vector3.UP if absf(wn.y) < 0.9 else Vector3.RIGHT).normalized()
-	var t2: Vector3 = wn.cross(t1)
-	for i in 18:
-		var a: float = TAU * (float(i) + fx.rng.randf() * 0.4) / 18.0
-		var v: Vector3 = (t1 * cos(a) + t2 * sin(a) + wn * 0.15) * (10 + fx.rng.randf() * 6) * k
-		fx.spark(wp, Tk, 0.25 + fx.rng.randf() * 0.1, faction, 5.0, 0.08, 0.12, v, 2.5, 0.0, 0.0, fx.SparkRole.SHIELD)
+	fx.later(Tk, func l_shield_knot() -> void:
+		WEAP._refresh_surface_contact(self, contact)
+		var p: Vector3 = contact["p"]
+		var n: Vector3 = contact["n"]
+		_shield_flash(fx, p, Tk, sc.lerp(Color.WHITE, 0.5), 5.0 * k * gk, 7.0, 0.14)
+		fx.light(p + n * 1.5, Tk, 0.35, 5.0 * gk, sc, 0)
+		var t1 := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
+		var t2 := n.cross(t1)
+		for i in 18:
+			var a: float = TAU * (float(i) + fx.rng.randf() * 0.4) / 18.0
+			var v: Vector3 = (t1 * cos(a) + t2 * sin(a) + n * 0.15) * (10 + fx.rng.randf() * 6) * k
+			fx.spark(p, Tk, 0.25 + fx.rng.randf() * 0.1, faction, 5.0, 0.08, 0.12, v, 2.5, 0.0, 0.0, fx.SparkRole.SHIELD))
 
 
 # Match pop's comfort booking and soft fallback, without its free-standing disc.
@@ -2008,7 +2073,7 @@ func ensure_damage_surfaces(fx) -> void:
 		return
 	var static_meshes: Array = []
 	for mi in meshes:
-		if is_instance_valid(mi) and not BREACH.is_moving_damage_mesh(self, mi):
+		if _live_mesh(mi) and not BREACH.is_moving_damage_mesh(self, mi):
 			static_meshes.append(mi)
 	BREACH._inside_overlay(fx, self, static_meshes, [], fac.get("damage_glow", Color(1.0, 0.45, 0.12)))
 	_wear_shown = -1.0
@@ -2769,62 +2834,74 @@ func _hit_marks(look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3, s
 	return marks
 
 
-func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3, hatch_k := 1.0, dealt := -1.0) -> void:
+func add_mark(fx, look: String, w: int, lp: Vector3, ln: Vector3, ldir: Vector3, hatch_k := 1.0, dealt := -1.0,
+		heavy_rupture := false) -> void:
 	if squadron or weight <= 0 or dead or gone:
 		return
 	_mark_n += 1
 	var t_m := Time.get_ticks_usec()
-	var es := _hit_marks(look, w, lp, ln, ldir, float(posmod(_seed, 997)) * 0.013 + _mark_n * 1.37,
-		hit_mark_growth(dealt), 1.0 - section_fraction[hull.section_of(lp.x)], hatch_k)
-	if es.is_empty():
+	var mark_seed := float(posmod(_seed, 997)) * 0.013 + float(_mark_n) * 1.37
+	var growth := hit_mark_growth(dealt)
+	var es := [] if heavy_rupture else _hit_marks(look, w, lp, ln, ldir, mark_seed,
+		growth, 1.0 - section_fraction[hull.section_of(lp.x)], hatch_k)
+	if not heavy_rupture and es.is_empty():
 		return
 	if absf(lp.z) > 1e-3:
 		_hull_side = signf(lp.z)
-	for e in es:
-		e.t0 = fx.now
-		e.sec = hull.section_of(e.c.x)
-		_place_mark(fx, e)
-	_v2_heavy_hole(fx, look, w, es)
+	if heavy_rupture:
+		# The layered lip shows the hit immediately. Leave no weapon halo or far-side mark under it.
+		if not _try_v2_hole(fx, lp, ln, growth, mark_seed, w):
+			return
+	else:
+		for e in es:
+			e.t0 = fx.now
+			e.sec = hull.section_of(e.c.x)
+			_place_mark(fx, e)
+		_v2_heavy_hole(fx, look, w, es)
 	t_m = fx.pend("mark", t_m)
 	_dmg_request(fx)
 	fx.pend("dmg_request", t_m)
 
 
 # R416 5.1 (issue 1741, Wounds V2 on): a heavy hit (torpedo, lance, null lance, star, a gauss exit, or any weight 3+
-# weapon) on a section under 80% HP opens a real cutout where it struck, on an authored-interior hull only, at most
+# weapon) or a heavy layered Chorus rupture on a section under 80% HP opens a real cutout, on an authored hull only, at most
 # V2_HOLES_SHIP per ship and V2_HOLES_SEC per section counting the stage cutouts, clear of turrets and bay doors.
 func _v2_heavy_hole(fx, look: String, w: int, es: Array) -> void:
-	if not BREACH.v2_on() or fx.compat or not hull.authored or es.is_empty():
-		return
 	if not (look in ["torp", "lance", "nlance", "star", "gauss"] or w >= 3):
 		return
 	var at = es[0]
 	for e in es:
 		if e.style == BREACH.S_GAUSS_OUT:
 			at = e
-	if look == "gauss" and at.style != BREACH.S_GAUSS_OUT:
-		return
-	var sec: int = hull.section_of(at.c.x)
+	if look != "gauss" or at.style == BREACH.S_GAUSS_OUT:
+		_try_v2_hole(fx, at.c, at.n, at.grow, at.seed_v, w)
+
+
+func _try_v2_hole(fx, contact: Vector3, normal: Vector3, growth: float, mark_seed: float, w: int) -> bool:
+	if not BREACH.v2_on() or fx.compat or not hull.authored:
+		return false
+	var sec: int = hull.section_of(contact.x)
 	if section_fraction[sec] >= 0.8:
-		return
+		return false
 	var all: Array = []
 	for i in 3:
 		all.append_array(_ents[i])
 	all.append_array(_marks)
 	if BREACH.count_holes(all) >= BREACH.V2_HOLES_SHIP or BREACH.count_holes(all, sec) >= BREACH.V2_HOLES_SEC:
-		return
-	var R: float = hull.L * float(BREACH.V2_HOLE_L[0]) * minf(at.grow, 1.0)
-	if not _clear_spot(at.c, R):
-		return
-	var eh = BREACH.place_hole(hull, at.c, at.n, R, at.seed_v + 0.77, faction)
+		return false
+	var R: float = hull.L * float(BREACH.V2_HOLE_L[0]) * minf(growth, 1.0)
+	if not _clear_spot(contact, R):
+		return false
+	var eh = BREACH.place_hole(hull, contact, normal, R, mark_seed + 0.77, faction)
 	if not eh.has_cut() or not _clear_spot(eh.c, eh.R):
-		return
+		return false
 	eh.t0 = fx.now
 	eh.sec = sec
 	eh.look = "v2hole"
 	eh.wt = maxi(w, 3)
 	eh.section_damage = 1.0 - section_fraction[sec]
 	_marks.append(eh)
+	return true
 
 
 # One new mark into the ship's list (R43 budget). A repeat of the same style close by (anywhere in the section for a
@@ -2903,8 +2980,14 @@ func damage_surface(fx, mi: MeshInstance3D, si: int, src: Material) -> ShaderMat
 
 
 # Scene readers get the drawn hull. A death cut can also use the final joined rebuild that never touched the scene.
-func current_arrays(mi: MeshInstance3D, si: int, for_cut := false) -> Array:
-	var src: Mesh = mi.mesh
+func current_arrays(part, si: int, for_cut := false) -> Array:
+	if not is_instance_valid(part) or not part is MeshInstance3D:
+		return []
+	var mi: MeshInstance3D = part
+	var drawn_mesh := mi.mesh
+	if drawn_mesh == null:
+		return []
+	var src := drawn_mesh
 	var death_snapshot := for_cut and not _dmg_death_out.is_empty()
 	var surfs: Array = _dmg_death_out["surfs"] if death_snapshot else _dmg_drawn_surfs
 	for k in _orig.size():
@@ -2913,10 +2996,12 @@ func current_arrays(mi: MeshInstance3D, si: int, for_cut := false) -> Array:
 			continue
 		src = sd["mesh"]
 		if int(sd["si"]) == si:
-			var has_rebuild: bool = _dmg_death_out["mesh_src"].has(sd["mid"]) if death_snapshot else mi.mesh != src
+			var has_rebuild: bool = _dmg_death_out["mesh_src"].has(sd["mid"]) if death_snapshot else drawn_mesh != src
 			if has_rebuild and k < surfs.size() and surfs[k] != null:
 				return surfs[k]
 			return sd["arrays"]
+	if si < 0 or si >= src.get_surface_count():
+		return []
 	return arrays_of(src, si) if src is ArrayMesh else src.surface_get_arrays(si)
 
 
@@ -2951,6 +3036,7 @@ func _build_section(fx, i: int, up: bool) -> void:
 	_ents[i] = _plan(fx, i, st)
 	for e in _ents[i]: e.wound_kind = int(fac.get("wound_kind", 0))
 	if not up or st < 1 or fx.compat: return
+	if not DEATH.rupture_palette(self).is_empty(): return   # the contact already threw its own wet material
 	var a := _anchor(i, "a")
 	if a.is_empty(): return
 	var wp := to_world(a.p)
@@ -3065,6 +3151,8 @@ func _build_damage_emitter(fx, e: Dictionary) -> bool:
 	if e.has("tur") or e.has("mp"):
 		_build_wisp(fx, e)
 		return true
+	if not DEATH.rupture_palette(self).is_empty():
+		return false   # the lip and short leak replace the generic heat and haze over this wound
 	var a := _anchor(e.sec, "a")
 	if a.is_empty(): return false
 	var p: Vector3 = a.p
@@ -3100,7 +3188,7 @@ func _plume_glow() -> Color:
 	if faction == "chorus":
 		return chorus_gas(glow)
 	if wounds_v2 and faction in ["hegemony", "deathless"]:
-		return BREACH.wound_col(fac["wound"], "interior_accent", glow)
+		return RUPTURE.light_colour(fac.get("interior", {}))
 	return glow
 
 
@@ -3125,7 +3213,7 @@ func _attach_damage_plume(fx, e: Dictionary, p: Vector3, axis: Vector3, length: 
 
 
 func _update_damage_emitters(fx) -> void:
-	if gone or (dead and has_meta("death_hidden")):
+	if gone or (dead and (has_meta("death_hidden") or has_meta("death_rupture"))):
 		for emitters in [_damage_emitters, _fading_emitters]:
 			for e in emitters:
 				if is_instance_valid(e.get("node")):
@@ -3596,6 +3684,9 @@ func power_flicker(t: float, reduce := false) -> float:
 func _blowout(fx, i: int) -> void:
 	if squadron or hull == null:
 		return
+	if not DEATH.rupture_palette(self).is_empty():
+		_wlog(["blowout", i, fx.now])
+		return   # keep the wound and its stage, with no second puff over the contact
 	var a := _anchor(i, "a")
 	if a.is_empty():
 		return
@@ -3607,7 +3698,7 @@ func _blowout(fx, i: int) -> void:
 	var kind := 7
 	var eclipse_wound := wounds_v2 and faction == "deathless"
 	if eclipse_wound:
-		glow = BREACH.wound_col(fac["wound"], "interior_accent", glow)
+		glow = RUPTURE.light_colour(fac.get("interior", {}))
 		col = glow
 	if faction == "chorus":
 		col = chorus_gas(glow) * 0.6; kind = 20

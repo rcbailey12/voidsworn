@@ -306,9 +306,10 @@ class Pictures:
 		quad.size = Vector2.ONE
 
 	# A picture for `key`. `make` builds its material the first time (it is called only when the pool has none free).
-	func take(parent: Node, key: String, make: Callable, node_name: String) -> MeshInstance3D:
+	func take(parent: Node, key: String, make: Callable, node_name: String, variant := "") -> MeshInstance3D:
 		var mi: MeshInstance3D = null
-		var free: Array = free_by_key.get(key, [])
+		var bank := key if variant.is_empty() else key + "|" + variant
+		var free: Array = free_by_key.get(bank, [])
 		while not free.is_empty() and mi == null:
 			var c = free.pop_back()
 			if is_instance_valid(c) and not c.is_queued_for_deletion():
@@ -328,6 +329,7 @@ class Pictures:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.material_override = make.call()
 		mi.set_meta("pic_key", key)
+		if bank != key: mi.set_meta("pic_bank", bank)
 		mi.set_meta("pic_gen", 1)
 		mi.set_meta("pic_live", true)
 		parent.add_child(mi)
@@ -338,7 +340,7 @@ class Pictures:
 		if not is_instance_valid(mi) or mi.is_queued_for_deletion() or not bool(mi.get_meta("pic_live", false)): return
 		if gen >= 0 and int(mi.get_meta("pic_gen", 0)) != gen: return
 		live = maxi(live - 1, 0)
-		var key: String = mi.get_meta("pic_key", "")
+		var key: String = mi.get_meta("pic_bank") if mi.has_meta("pic_bank") else mi.get_meta("pic_key", "")
 		var free: Array = free_by_key.get(key, [])
 		if free.size() >= KEEP:
 			mi.queue_free()
@@ -346,7 +348,7 @@ class Pictures:
 		mi.visible = false
 		mi.name = NAME
 		for m in mi.get_meta_list():
-			if not m in [&"pic_key", &"pic_gen"]: mi.remove_meta(m)
+			if not m in [&"pic_key", &"pic_bank", &"pic_gen"]: mi.remove_meta(m)
 		mi.set_meta("pic_live", false)
 		mi.transform = Transform3D.IDENTITY
 		var mat := mi.material_override as ShaderMaterial

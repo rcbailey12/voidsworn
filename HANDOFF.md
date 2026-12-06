@@ -1,45 +1,51 @@
 # Voidsworn: start page (the only required startup read)
 
-## 0. Start here (true at main 587e60b1, Dec 3 2026 18:15 UTC; Board thread "Run the board Dec 3", handing off)
+## 0. Start here (true at main 54d5d7b2, Dec 6 2026 03:40 UTC; Board thread "Run the board Dec 4 PM", handing off)
 
 **Read next, only what your job needs.** docs/RULEBOOK.md wins on rules (.claude/rules/ holds 3.5 to 9). LOOP.md "The
 seats". Rulings: open the R-numbered file in contrib/opus/findings/. Nothing under docs/archive/ is followed. **Order of
 all open work and who owns what: contrib/opus/plans/backlog_path.md sections 0 and 0a (R498).**
 **Board:** one Opus thread merges (2.1), swaps at milestones or about 12 h (R480). One reviewer per PR, two rounds at most
-(R532). Muse may give an outside review of finished work, design especially (Ryan Dec 3 14:18 UTC); Neon is key visual
-re-checks only (last account). Ryan's sign-off lets pictures and sounds merge (R536). Ruleset 28588337 needs All checks
-and one approval, stale approvals dismissed; the Board merges with `gh api -X PUT .../pulls/N/merge -f merge_method=squash
--f sha=<head>` (admin bypass). Small fixes go on the branch, not a new run (R534).
+(R532). Ruleset 28588337 needs All checks and one approval; the Board merges with `gh api -X PUT .../pulls/N/merge -f
+merge_method=squash -f sha=<head>` (admin bypass). Small fixes go on the branch, not a new run (R534). A Board PR must not
+say "Refs #N" for an issue with a queued Codex job (it blocks the run, exit 14).
+
+**Ryan's standing test (Dec 4 20:12 UTC): everything is one model.** Damage, material, exterior, fine detail and weapons
+come from the ship's own geometry, kit and hull finish, never a separate shader or paint standing in for shape.
+R547: Ryan sees final cam 26/170 views of every ship before its final rebake. R551: plates and seams fit the hull.
+
+**Who builds now (Ryan, Dec 6 00:37 and 01:35 UTC):** Opus is reset, so builds and fixes go to Opus worker threads
+("yes opus for builds"); Codex is low (about 18 percent weekly), so keep it for jobs that need the PC lanes. Neon is back
+and reviews every new visual result before Ryan sees it (Dec 6 00:59 UTC); the PC watcher board\neon_look_1206.ps1 starts
+a Neon look on each relayed pilot by itself. Pattern this run: the issue body says "Owner: opus (run N)", the coordinator
+starts a worker based on the codex/ branch tip, the worker pushes its own claude/ branch, the Board fast-forwards the
+codex/ branch to it (git push origin FETCH_HEAD:refs/heads/codex/issue-N), and the PC queues the pilot or look by RC note.
+Never push a codex/ branch while its PC job is queued: ship_job pins the tip and fails on a move.
 
 **This page does not copy the queue.** Live state is the open PRs, each PR's newest Board comment, the issue bodies (the
-runner reads only the "THIS IS THE JOB NOW" heading) and the roadmap. Full playtest after phases 0 to 3 plus finite
-content (R515).
+runner reads only the "THIS IS THE JOB NOW" heading) and the roadmap.
 
-**PC (Remote Control session in the Board thread).** New root watcher since Dec 3 15:38 UTC; tools_live c469902b (main
-30719591): staged GPU mode is live (a job books the GPU only for renders) and two GPU jobs can run side by side. GPU use
-was 16.5 percent before staged; the RC is measuring the first staged jobs (sky 2662 r16 was the first). Smoke timeouts
-are warnings now (PR 2867); issue 2864 stays open until a busy run shows one. Capture waiters wait for checked_push, then
-All checks, then queue the capture staged and relay to pc-out-<issue>r<run>. Stopping a run needs Ryan's typed words;
-2870 builds the one stop command (it must clear the running label too). 8 GB free-RAM floor; Codex lane count follows board\queue_max_lanes.txt and free RAM.
+**PC (Remote Control session in the Board thread; a new Board starts its own).** GPU slots 1 to 4 free (slot 2 reset on
+Ryan's @PC words, Dec 6 02:44 UTC); C: about 88 GB free. GPU jobs take turns through a serial lock; waiters wait for a
+green All checks on the pinned commit. PC deletes need Ryan's own line starting "@PC". He has not yet run
+board\ALLOW_BOARD_AUTO2.bat (watcher restart and slot clears without him); don't ask again soon.
 
-**Phase 0:** done except the 2698 three-death timing row (queued GPU-solo before 2851 r1). 2569 contrast moved to
-lighting (R545): run 6 tunes render/look.gd and look_rim.gd, no paint; PR 2836 becomes the lighting PR.
-
-**Effects merge order (hot file fx_death.gd):** 2826 (2533 r18 running: Glasswright debris, cracking, stray patch;
-Sunward signed off by Ryan 17:27 UTC), then 2831 (2827 r9 running: heavy hit torn pocket, streak; r10 = Chorus debris in
-the ship's own colours; death signed off 17:47 UTC) rebased on it (five files conflict), then 2824 (2822 r3 clips; it
-now carries 2533 r16, never merge it first). Then 2863 (hits re-resolve contacts at play time) and 2866 (the one
-interior owner for every faction but the Chorus, R544; Ryan 17:27 and 17:29 UTC: "one thread together").
-
-**Ships:** 2851 r1 (per-faction surfaces, Base main, GPU-solo starter armed), then 2483 r9 (PR 2849 Bastion and Hearth;
-re-check it against 2851's surfaces). Sky 2662 r16 (PR 2746): Sun size A/B and gradual lensing; Ryan signs off.
+**In flight, Dec 6 03:40 UTC (each worker reports its sha to the Board thread):**
+- 2908 Sunward break fire r6 (Opus worker; PR 2979). Ryan: run 4 was "a smokey firey haze". The r5 look (pc-out-2908r5)
+  was hotter but cream, lobes floated off the cut, no soot. Brief in the issue.
+- 2851 Vigil plating r19 (Neon recipe contrib/neon/reviews/sunward_and_fire_1206.md 1.4; Ryan: "Sunward needs to be
+  improved, not return"). On codex/issue-2851 27467ca0; PC BENCH2851R19 queued (pc-out-2851r19). Meridian and Eclipse
+  stay as approved.
+- 2966 Sunward wreck insides r6 (Opus worker; PR 2969). r5 fixed the paint wash and blur Ryan saw.
+- 2964 Glasswright weapons r9 (Opus worker; PR 2968): baked black UV margins and shadow acne on I8_37, I15_11 pylons.
+- 1412 Picket H7 r7 (Opus worker; PR 2975): real flush plates, recessed intake. Cordon H8_23 approved (R547 OK in body).
+- 1423 Eclipse battleship E15 r11 (Opus worker; PR 2978): free-standing dark hoop, no corrugation, mesh budget.
+- Not briefed yet, next for Opus workers: Neon sweep 2 FIX FIRST items on installed work (contrib/neon/reviews/
+  visual_sweep2_1206.md: 2894 Chorus waxy, 2914 lattice nubs, 2483 Hammer/Hearth painted decals, 2827 Chorus wound, 2569
+  crushed shadows). Parked: 3005 debrief text reflow. PR 2922 needs an A16 --bake after its main merge.
 
 **Anchor overlay (Ryan Dec 3 17:56 UTC liked it as the shared tracker):** contrib/opus/pc/2861/anchor_overlay.bat (scene godot/bench/anchor_overlay.gd) shows
 every fitted hit, gun, engine, RCS and light anchor on a ship at cameras 26, 60 and 170 with off-hull marks ringed. Effects, damage,
 interior and exterior jobs that move anchors show it for their ships; rebuilt ships show 0 off the hull. It checks fitted anchors, not every live effect spawn: live
 placement is 2863's play-time check.
-**Pictures the Board owes Ryan (runs still going; deliver labelled crops when each capture relays):** 2533 r18, 2827 r9,
-2822 r3 clips, sky r16, 2569 r6 before/after. **Waiting on Ryan now:** nothing.
-**Board to-dos:** merge PR 2868 (R545, interiors owner, ruleset line); review 2869 (workflow edits, PC seat) and 2870;
-close 2858 after tonight's janitor proof and 2777 after the staged numbers; a daily runner_timing_report.js run and GPU
-job timing are still open (2792 follow-up); refresh the roadmap page (it still shows Nov 30).
+**Waiting on Ryan now:** nothing. Show him each pilot only after its Neon look, one labelled picture with a card.

@@ -94,7 +94,7 @@ func _init() -> void:
 	quit(0)
 
 
-# Artoo (PR 2689): a plain fallback hull bakes hull_table FINISH into its material, so a finish-only change must refresh
+# Artoo (PR 2689): a plain fallback hull bakes its faction finish into its material, so a finish-only change must refresh
 # that hull even while GEN_VERSION stays current. The finish key is checked for the hull cache only; other caches pass "".
 func _cached(table: Dictionary, code: String, out: String, finish := "") -> bool:
 	if force or not table.has(code) or not FileAccess.file_exists(out) or int(table[code].get("v", 0)) < GEN_VERSION:
@@ -246,14 +246,14 @@ func _fac_of(code: String) -> String:
 	for k in HT.AI_HULLS:
 		if HT.AI_HULLS[k] == code:
 			var f: String = k.split("|")[0]
-			return f if HT.FINISH.has(f) else "hegemony"
+			return f
 	return "hegemony"
 
 
 func _build_hull(code: String) -> void:
 	var out := gen_root.path_join("hulls/%s.res" % code)
 	var fac := _fac_of(code)
-	var fin: Array = HT.FINISH[fac]
+	var fin := HT.finish(fac)
 	if _current(manifest["hulls"], code, out, HT.finish_key(fin)):
 		return
 	var jp := _find(code + ".json")

@@ -15,6 +15,7 @@ const HULL := preload("res://fx/fx_hull.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const PILOT := preload("res://fx/layers/pilot.gd")
 const BOARDING := preload("res://fx/fx_boarding.gd")
 const EVENT_PATHS := preload("res://fx/fx_event_paths.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
@@ -150,7 +151,6 @@ signal torpedo_shot_down(pos: Vector3)
 # palette can change without touching code. Styles are Claude's calls (vetoable).
 const FLOOK := preload("res://fx/faction_look.gd")
 const SPECIAL := preload("res://fx/fx_special.gd")
-const KEY_DIR := Vector3(-0.45, -0.70, -0.55)
 const LIGHT_K := 0.9
 const LIGHT_REACH := 30.0   # an event light's standing reach in world units (hexes are 17.3 across)
 # Issue 461: a light given its own reach also falls off more slowly (Godot's omni light dims as distance to the power of
@@ -235,6 +235,8 @@ var fx_atlas := ""
 # landed more than a small share of that ship's hull length from its real plating (see record_spawn).
 var check_radius := false
 var effect_spawns: Array = []
+# Optional headless probe. Each row keeps the real hull and the emission point in its analysis frame.
+var surface_origins: Variant = null
 var well = Vector3.INF     # the dead star, when the board has one (world.gd sets it): tidal deaths fall toward it
 var event_paths := EVENT_PATHS.new()
 var dstate = {}
@@ -580,6 +582,7 @@ func setup(opts := {}) -> void:
 	pools["shd"] = POOLS.Pool.new(768 if big else 384, _mat(SH.SHARD, 0), self, "fx_chips", POOLS.shard_shape(srng), func() -> Array: return POOLS.shard_shape(srng))
 	var finish_slots := FRAGMENTS.COMPAT_FINISH_SLOTS if compat else FRAGMENTS.FINISH_SLOTS
 	var fragment_mat := _mat(SH.hit_fragment_code(finish_slots), 0, "", "hit fragments")
+	FRAGMENTS.bind_interiors(fragment_mat)
 	pools["plate"] = FRAGMENTS.Pool.new(384 if big else 192, fragment_mat, finish_slots, self, FRAGMENTS.templates()[0], FRAGMENTS.atlas())
 	if big:
 		pools["dst"] = POOLS.Pool.new(256, _mat(SH.DISTORT, -20), self, "fx_distort", POOLS.quad_shape())
@@ -671,6 +674,8 @@ func late_shader_names() -> Array:
 func _process(delta: float) -> void:
 	if not manual:
 		step(delta)
+		# ShipView can still bob, bank or move after the FX clock runs this frame.
+		_remember_displayed_contacts.call_deferred()
 
 
 var step_count := 0   # fx steps taken (issue 1237: the shared power-down budget is per step, manual tests included)
@@ -731,7 +736,18 @@ func step(delta: float) -> void:
 		else:
 			(pools[k] as POOLS.Pool).flush()
 	pend("lights_pools", t0)
+	if manual:
+		_remember_displayed_contacts()
 	pend("frame_cpu", frame_start)
+
+
+func _remember_displayed_contacts() -> void:
+	for ship: SHIP in ships.values():
+		if not WEAP._surface_hull_present(ship) or not ship.root.is_visible_in_tree():
+			continue
+		var pose := WEAP._contact_frame(ship)
+		if pose.is_finite() and not is_zero_approx(pose.basis.determinant()):
+			ship.last_displayed_contact_frame = pose
 
 
 # Issue 1279: Jolt runs its step jobs on the shared worker lanes and keeps each job in a fixed table (2048) until a
@@ -1037,6 +1053,7 @@ func spark(p: Vector3, t: float, life: float, faction: String, intensity: float,
 		vel: Vector3, drag := 0.0, wpx := 0.0, lpx := 0.0, role := SparkRole.HULL, tint := Color.TRANSPARENT) -> void:
 	if closed or not p.is_finite() or not vel.is_finite() or life <= 0.0 or intensity <= 0.0:
 		return
+	if role == SparkRole.DEATH and faction == "ithar": return
 	var data := spark_particle(p, t, life, faction, intensity, shutter, width * unit, vel, drag, wpx, lpx, role, 0.0, tint)
 	if not data.is_empty():
 		(pools["stk"] as POOLS.Pool).emit(data)
@@ -1775,18 +1792,26 @@ func dark_interior(source: Material) -> Material:
 # R416 5.3 (issue 1741, Wounds V2 on): instead, the faction's own interior shader settled into its wreck look (sooted iron
 # for the metal factions, pale bone and wet tissue for the Chorus, frosted glass for the Glasswrights, cold obsidian for
 # Eclipse), the same shader the live breach used, so the inside reads the same from the live hole into the wreck.
-func wreck_interior(source: Material, faction := "", L := 1.0) -> Material:
-	if source == null: return source
+func wreck_interior(source: Material, faction := "", L := 1.0, finish := []) -> Material:
 	if faction != "" and BREACH.v2_on():
 		# Fable review M2: the wreck look settles in over WRECK_SETTLE seconds from the death, not in one step, so the
 		# material is kept per death moment (a tenth of a second) as well as per surface, faction and length
 		var t0 := snappedf(now, 0.1)
-		var key := [source, faction, snappedf(L, 0.01), t0]
+		var key := [source, faction, snappedf(L, 0.01), t0, finish]
 		if not _wreck_interiors.has(key):
 			var m := HULL.interior_material_v2(source, Transform3D.IDENTITY, {}, BREACH.wound_of(faction), L, 1.0)
+			# Legacy room geometry has a fresh chart but no trim of its own.
+			if not finish.is_empty():
+				if finish[0] != null:
+					m.set_shader_parameter("base_normal", finish[0])
+					m.set_shader_parameter("has_normal", true)
+				if finish[1] != null:
+					m.set_shader_parameter("base_orm", finish[1])
+					m.set_shader_parameter("has_orm", true)
 			m.set_shader_parameter("fx_wreck_t0", t0)
 			_wreck_interiors[key] = m
 		return _wreck_interiors[key]
+	if source == null: return source
 	if not _wreck_interiors.has(source):
 		var dark: Material = (dark_interior(source) as Material).duplicate()
 		if dark is BaseMaterial3D:
@@ -1813,7 +1838,8 @@ func prioritize_death_pieces(ship: SHIP, job: Dictionary) -> void:
 				_piece_builds.push_front(_piece_builds.pop_at(i))
 			return
 	# A death with base geometry needs an actual queue entry, not just a priority flag.
-	if job.get("out") != null and job.has("meshes") and not job.get("built", false):
+	var painting: bool = job.has("paint_next") and not job.get("paint_ready", false)
+	if job.get("out") != null and job.has("meshes") and (not job.get("built", false) or painting):
 		queue_death_pieces(ship, job)
 
 
@@ -1981,6 +2007,15 @@ func prepare_battle_hulls() -> bool:
 				await get_tree().process_frame
 				if _parked(): return false   # issues 1434 and 1519: a left battle stops here
 				deadline = Time.get_ticks_usec() + LOAD_PIECE_BUDGET
+	# Issue 3009: the baked pilot maps a kill draws (flash, core, vapour), loaded here, not on the first kill
+	prep_step = "pilot cards"
+	var t_p := Time.get_ticks_usec()
+	dstate["pilot_cards"] = PILOT.prepare_cards(self)
+	pend("prep:pilot_cards", t_p)
+	if Time.get_ticks_usec() >= deadline:
+		await get_tree().process_frame
+		if _parked(): return false   # issues 1434 and 1519: a left battle stops here
+		deadline = Time.get_ticks_usec() + LOAD_PIECE_BUDGET
 	for value in ships.values():
 		var ship: SHIP = value
 		prep_step = "surfaces " + str(ship.id)
@@ -2105,6 +2140,7 @@ func add_ship(id: String, root: Node3D, info := {}) -> void:
 	# Issue 462 (deaths_and_hits.md): a cruiser parts into two halves, a capital into three pieces.
 	s.set_meta("death_cut_count", 2 if s.death_tier == "capital" else 1)
 	ships[id] = s
+	PILOT.cache_fallback_finish(self, s)
 	var t_col := Time.get_ticks_usec()
 	DEATH.add_collider(self, s)
 	if s.hull_pivot != null and s.has_meta("collider"):
@@ -2291,6 +2327,11 @@ func stray_spawns() -> Array:
 	return out
 
 
+func record_surface_origin(src: SHIP, kind: String, p: Vector3, frame: Transform3D) -> void:
+	if surface_origins is Array and src != null:
+		surface_origins.append([src.hull, kind, frame.affine_inverse() * p])
+
+
 # ---------------------------------------------------------------- weapons, shields, deaths (API.md 3 to 6)
 
 func volley(attacker_id: String, kind: String, target_id: String, opts := {}) -> Dictionary:
@@ -2331,6 +2372,10 @@ func shield_break(id: String, quad: int, hit_lp := Vector3.INF) -> void:
 
 
 # kill carries the rules weapon and source unit ids, plus the hull-local contact if it was drawn.
+func station_fall(station: Node3D, faction: String) -> void:
+	DEATH.station_fall(self, station, faction)
+
+
 func death(id: String, cause := "blast", kill: Dictionary = {}) -> float:
 	var s: SHIP = ships.get(id)
 	if s == null or s.dead or s.gone:
@@ -2640,7 +2685,12 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 			await get_tree().process_frame
 			if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	mats.append(mat(SH.TEAR, 1))   # issue 462: the dying hull's tear overlay
-	for lname in FX_LAYERS.LAYERS:   # issue 2419 r4: the layers' own picture and plate materials, when on
+	var shared_core = load("res://fx/layers/core.gd")
+	var shared_debris = load("res://fx/layers/debris.gd")
+	mats.append_array(shared_core.warm_mats(self))
+	mats.append_array(shared_debris.warm_mats(self))
+	for lname in FX_LAYERS.LAYERS:
+		if lname in ["core", "debris"]: continue   # issue 2419 r4: the layers' own picture and plate materials, when on
 		var LW = FX_LAYERS.mod(lname)
 		if LW != null and LW.has_method("warm_mats"): mats.append_array(LW.warm_mats(self))
 	# issue 220: the torpedo and rocket bodies (drive glow, star torpedo body, exhaust plume) and the weapon bursts' atlas
@@ -2687,7 +2737,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		var mi = MeshInstance3D.new()
 		mi.mesh = box
 		# The no-pieces pop uses the same pooled quad and stage shader as the normal core flash.
-		if death_cards.has(mats[i]):
+		if death_cards.has(mats[i]) or mats[i].shader.code == shared_core.CORE_BODY:
 			mi.mesh = pictures().quad
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.material_override = mats[i]
@@ -2718,9 +2768,12 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	var cap_mesh := ArrayMesh.new()
 	cap_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, cap_arr)
 	var cap_mi := MeshInstance3D.new()
+	cap_mi.name = "DeathWarmCap"
 	cap_mi.mesh = cap_mesh
 	cap_mi.material_override = mat(DEATH.SLAG, 0)
 	tmp.add_child(cap_mi)
+	# The approved pilots also run with the experimental layer switch off.
+	dstate["pilot_warm_resources"] = PILOT.warm_draws(self, tmp)
 	var c4 = PackedFloat32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1])
 	for ci in [Mesh.ARRAY_CUSTOM0, Mesh.ARRAY_CUSTOM1, Mesh.ARRAY_CUSTOM2, Mesh.ARRAY_CUSTOM3]:
 		harr[ci] = c4

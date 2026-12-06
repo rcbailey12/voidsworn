@@ -1,0 +1,125 @@
+{
+  "source_commit": "f864012894491ffefb02ecfd82ff90eec59e8bee",
+  "source_dirty": true,
+  "source_diff_sha256": "a5b09ae306cd25a3179f19b8224500e702e5028ac9171ba4f8eed66d663abeb8",
+  "source_dirty_files": {
+    "godot/campaign/data/campaign_tables.json": "df13767d6b6806e49153fa9e15eb1f4558215bc7",
+    "godot/rules/data/tables.json": "05d63b54074121434310654062835253459b69d3",
+    "godot/rules/test/scenarios.json": "76282498f01366edbbc2e1700ddce81d7b82a3cb",
+    "godot/rules/test/totality_1423_check.gd": "dc54aa9b7ef7f8f70c6f082ebfd8d220ca076a11"
+  },
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "E15_concept_sheet.png",
+  "date": "2026-12-04T11:58:05Z",
+  "sources": [
+    {
+      "source_commit": "f864012894491ffefb02ecfd82ff90eec59e8bee",
+      "source_dirty": true,
+      "source_diff_sha256": "a5b09ae306cd25a3179f19b8224500e702e5028ac9171ba4f8eed66d663abeb8",
+      "source_dirty_files": {
+        "godot/campaign/data/campaign_tables.json": "df13767d6b6806e49153fa9e15eb1f4558215bc7",
+        "godot/rules/data/tables.json": "05d63b54074121434310654062835253459b69d3",
+        "godot/rules/test/scenarios.json": "76282498f01366edbbc2e1700ddce81d7b82a3cb",
+        "godot/rules/test/totality_1423_check.gd": "dc54aa9b7ef7f8f70c6f082ebfd8d220ca076a11"
+      },
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "E15-A_full.png",
+      "source_commit": "f864012894491ffefb02ecfd82ff90eec59e8bee",
+      "source_dirty": true,
+      "source_diff_sha256": "a5b09ae306cd25a3179f19b8224500e702e5028ac9171ba4f8eed66d663abeb8",
+      "stage": "cloud direction check",
+      "date": "2026-12-04T11:58:00Z",
+      "image_sha256": "0492aadc2114017f92fc44fb57dd9aa4c668ce89d696849b3eb1166f30ea22be",
+      "sources": [
+        {
+          "source_commit": "f864012894491ffefb02ecfd82ff90eec59e8bee",
+          "source_dirty": true,
+          "source_diff_sha256": "a5b09ae306cd25a3179f19b8224500e702e5028ac9171ba4f8eed66d663abeb8",
+          "source_dirty_files": {
+            "godot/campaign/data/campaign_tables.json": "df13767d6b6806e49153fa9e15eb1f4558215bc7",
+            "godot/rules/data/tables.json": "05d63b54074121434310654062835253459b69d3",
+            "godot/rules/test/scenarios.json": "76282498f01366edbbc2e1700ddce81d7b82a3cb",
+            "godot/rules/test/totality_1423_check.gd": "dc54aa9b7ef7f8f70c6f082ebfd8d220ca076a11"
+          },
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "E15-B_full.png",
+      "source_commit": "f864012894491ffefb02ecfd82ff90eec59e8bee",
+      "source_dirty": true,
+      "source_diff_sha256": "a5b09ae306cd25a3179f19b8224500e702e5028ac9171ba4f8eed66d663abeb8",
+      "stage": "cloud direction check",
+      "date": "2026-12-04T11:58:01Z",
+      "image_sha256": "a470abb5a099fb4e86c78d0578f889552ce7f5c89673fbdbc46910933a8c8555",
+      "sources": [
+        {
+          "source_commit": "f864012894491ffefb02ecfd82ff90eec59e8bee",
+          "source_dirty": true,
+          "source_diff_sha256": "a5b09ae306cd25a3179f19b8224500e702e5028ac9171ba4f8eed66d663abeb8",
+          "source_dirty_files": {
+            "godot/campaign/data/campaign_tables.json": "df13767d6b6806e49153fa9e15eb1f4558215bc7",
+            "godot/rules/data/tables.json": "05d63b54074121434310654062835253459b69d3",
+            "godot/rules/test/scenarios.json": "76282498f01366edbbc2e1700ddce81d7b82a3cb",
+            "godot/rules/test/totality_1423_check.gd": "dc54aa9b7ef7f8f70c6f082ebfd8d220ca076a11"
+          },
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "E15-C_full.png",
+      "source_commit": "f864012894491ffefb02ecfd82ff90eec59e8bee",
+      "source_dirty": true,
+      "source_diff_sha256": "a5b09ae306cd25a3179f19b8224500e702e5028ac9171ba4f8eed66d663abeb8",
+      "stage": "cloud direction check",
+      "date": "2026-12-04T11:58:03Z",
+      "image_sha256": "8b32d14f0265b62468ed85b891ec695d0b472cfab500841eb1af8fc3ffc46728",
+      "sources": [
+        {
+          "source_commit": "f864012894491ffefb02ecfd82ff90eec59e8bee",
+          "source_dirty": true,
+          "source_diff_sha256": "a5b09ae306cd25a3179f19b8224500e702e5028ac9171ba4f8eed66d663abeb8",
+          "source_dirty_files": {
+            "godot/campaign/data/campaign_tables.json": "df13767d6b6806e49153fa9e15eb1f4558215bc7",
+            "godot/rules/data/tables.json": "05d63b54074121434310654062835253459b69d3",
+            "godot/rules/test/scenarios.json": "76282498f01366edbbc2e1700ddce81d7b82a3cb",
+            "godot/rules/test/totality_1423_check.gd": "dc54aa9b7ef7f8f70c6f082ebfd8d220ca076a11"
+          },
+          "stage": "cloud direction check"
+        }
+      ]
+    }
+  ],
+  "stamp_box": [
+    0,
+    622,
+    684,
+    720
+  ],
+  "strip_size": [
+    684,
+    98
+  ],
+  "strip_sha256": [
+    "41fc8bb225d3b13e48742a1d4e990fecdf3a634bed5b5296955c1bab4730f132"
+  ],
+  "stamp_template_sha256": "41fc8bb225d3b13e48742a1d4e990fecdf3a634bed5b5296955c1bab4730f132",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAqwAAABiCAIAAAAa3RaKAAABtElEQVR4nO3WMQ0AIADAMOAn4cS/UmRwrFWwc/PsOwCAnvU7AAD4wwQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgAgygQAQJQJAIAoEwAAUSYAAKJMAABEmQAAiDIBABBlAgBgND29zAD5aVqBSQAAAABJRU5ErkJggg=="
+  ],
+  "image_sha256": "cf1d3bdf69a627c66b5fca0dad43f01c8f00c4c05bb0cd0d1ef11ff25019bda1",
+  "concept_stage": "concept, not built",
+  "generator": "Codex built-in image generation; labelled contact sheet",
+  "reference_files": [
+    "docs/shots/issue-1422-codex/eclipse_stack_run2.png",
+    "docs/shots/issue-1035-codex/D22_23_satin.jpg"
+  ],
+  "scale_law": "R491/R496, with R497 two-hex top tier"
+}

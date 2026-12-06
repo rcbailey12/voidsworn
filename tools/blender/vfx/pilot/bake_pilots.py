@@ -48,12 +48,19 @@ def ramp(stops, t):
     return mix(stops[i], stops[i + 1], x - i)
 
 
+def death_fire(look):
+    """R546 (issue 2886): damage_glow is the one shared core hue; fire_mid is it, fire is it lifted toward white."""
+    glow = look['damage_glow']
+    return tuple(c + .55 * (1 - c) for c in glow), tuple(glow)
+
+
 def cooling(look):
     death = look['death']
-    red = tuple(c * k for c, k in zip(death['fire_mid'], (.43, .10, .28)))
+    fire, fire_mid = death_fire(look)
+    red = tuple(c * k for c, k in zip(fire_mid, (.43, .10, .28)))
     ash = mix(scale(look['fragment_paint'], .095), scale(look['accent'], .055), .35)
     violet = tuple(c * k for c, k in zip(ash, (.95, .65, 1.22)))
-    return death['fire'], death['spark'], red, violet
+    return fire, death['spark'], red, violet
 
 
 def emission(name, rgb, strength=1, opacity=1, radial=False):
@@ -172,20 +179,20 @@ def light_pass(name, point, tint, rim, seconds, start, core=False, shatter=False
     return objects, pose
 
 
-def mote_pass(point, palette, rng, glass, hit):
-    """Compact molten droplets or glass glints. No trails or velocity-aligned streaks."""
+def hit_droplets(point, palette, rng):
+    """Compact molten weapon hit droplets, without trails or velocity-aligned streaks."""
     parts = []
-    for i in range(38 if hit else 30):
+    for i in range(38):
         obj = route.lumpy(1, (0, 0, 0), rng, subdivisions=1, amount=.18)
-        obj.name = f'{"Optic glint" if glass else "Molten chip"} {i:02d}'
+        obj.name = f'Molten chip {i:02d}'
         mat, col, gain, alpha = emission(obj.name, palette[0])
         obj.data.materials.append(mat)
-        angle = rng.uniform(0, math.tau) if glass else rng.uniform(-.71, .71)
+        angle = rng.uniform(-.71, .71)
         ray = Vector((math.cos(angle), math.sin(angle), rng.uniform(-.15, .27)))
         lateral = Vector((-ray.y, ray.x, 0))
         bend = rng.choice([-1, 1]) * rng.uniform(.21, .52)
-        reach = rng.uniform(.45, 1.31 if hit else 1.15)
-        delay = rng.uniform(-.04, .10) if hit else rng.uniform(.054, .21)
+        reach = rng.uniform(.45, 1.31)
+        delay = rng.uniform(-.04, .10)
         life = rng.uniform(.37, .87)
         radius = rng.uniform(.009, .029) * (1.22 if i % 8 == 0 else 1)
         head = Vector(point) + Vector((rng.uniform(-.06, .06), rng.uniform(-.20, .20), rng.uniform(-.04, .04)))
@@ -200,7 +207,7 @@ def mote_pass(point, palette, rng, glass, hit):
             obj.rotation_euler = (i*.91 + 6*u, i*.24 + 4*u, i*.83 + 5*u)
             falloff = (1-u)**.74
             rad = radius * (.14 + .86*falloff)
-            obj.scale = (rad, rad*(.69 if glass else .86), rad*.79)
+            obj.scale = (rad, rad*.86, rad*.79)
             alpha.default_value = clamp(age*18) * min(1, falloff*2.4)
             gain.default_value = (1 + .38*math.cos(i*2 + u*10)**2) * (.64 + .71*falloff)
             col.default_value = (*ramp(palette, u), 1)
@@ -279,7 +286,7 @@ def gas_pass(sc, origin, look, rng, folder, smoke, hit, phase, inputs):
         if phase == 'sim':
             gas_cache.save(folder, cache, dom, ds, inputs, elapsed)
             return None, None
-    tint = mix(look['accent'], look['fragment_paint'], .40)
+    tint = mix(death_fire(look)[1], look['fragment_paint'], .40)
     density = look['death']['smoke'] * (6.9 if hit else 7.5)
     route.smoke_material(dom, colour=scale(tint, .83), density=density, soft_bounds=True, glow=.78)
     return ([dom], lambda t: None), dict(solver='Mantaflow CPU', grid=res, noise=not smoke,
@@ -334,13 +341,15 @@ def bake_one(args, name, recipe):
     pieces, solid_pose, records = [], None, []
     if not hit:
         pieces_out = None if args.phase == 'sim' else folder / 'pieces'
-        movers, records, solid_pose = fracture.pieces(hull, source, point, look, rng, pieces_out, glass)
+        movers, records, solid_pose = fracture.pieces(hull, source, point, rng, pieces_out, glass)
         pieces = [row[0] for row in movers]
+        if args.phase == 'pieces':
+            return records
     for obj in original + pieces:
         obj.hide_render = True
     for obj in original:
         obj.hide_set(True)
-    if not glass:
+    if hit:
         inputs = gas_cache.fingerprint(dict(name=name, recipe=recipe, smoke=smoke, source=source),
                                        [__file__, gas_cache.__file__, route.__file__, fracture.__file__, LOOK_FILE])
         gas, sim = gas_pass(sc, point, look, rng, folder, smoke, hit, args.phase, inputs)
@@ -349,22 +358,23 @@ def bake_one(args, name, recipe):
     else:
         gas, sim = None, dict(solver=None, smoke_share=0, flame=False)
 
-    flash_tint = (look['death']['fire'] if hit or glass else mix(look['accent'], (1, 1, 1), .72))
-    core_tint = look['death']['fire'] if glass else mix(flash_tint, look['death']['fire_mid'], .17 if hit else .05)
-    palette = ([look['death']['fire'], look['death']['spark'], look['death']['fire_mid'], scale(look['death']['rim'], .32)]
-               if glass else cooling(look))
+    flash_tint = (death_fire(look)[0] if hit or glass else mix(look['accent'], (1, 1, 1), .72))
+    core_tint = death_fire(look)[0] if glass else mix(flash_tint, death_fire(look)[1], .17 if hit else .05)
     delay = 0 if hit else .058 if glass else .095
     layers = {
         'flash': light_pass('White stored light' if glass else 'Contact flash' if hit else 'Blue-white reactor',
                             point, flash_tint, look['death']['rim'] if hit or glass else look['accent'],
                             .23 if not hit else .18, delay, shatter=glass),
-        'core': light_pass('Stored-light core' if glass else 'Cooling core',
-                           point, core_tint, look['death']['rim'] if not glass else look['death']['fire_mid'],
-                           .34 if glass else .43, delay+.035, core=True, shatter=glass, heat=not glass),
-        'sparks': mote_pass(point, palette, rng, glass, hit),
     }
+    if glass or hit:
+        layers['core'] = light_pass('Stored-light core' if glass else 'Cooling core',
+                           point, core_tint, look['death']['rim'] if not glass else death_fire(look)[1],
+                           .34 if glass else .43, delay+.035, core=True, shatter=glass, heat=not glass)
+    if hit:
+        layers['sparks'] = hit_droplets(point, cooling(look), rng)
     if gas:
         layers['smoke'] = gas
+    if hit:
         layers['scorch'] = scorch_pass(point, surface, look, rng, hit)
     for objects, _ in layers.values():
         for obj in objects:
@@ -412,13 +422,17 @@ def main():
     p.add_argument('out', type=Path)
     p.add_argument('--cpu', action='store_true', help='256 px renders, short CPU sim')
     p.add_argument('--ship-root', type=Path, required=True)
-    p.add_argument('--phase', choices=('all', 'sim', 'render'), default='all')
+    p.add_argument('--phase', choices=('all', 'sim', 'render', 'pieces'), default='all')
     a = p.parse_args(sys.argv[sys.argv.index('--')+1:])
     a.out = a.out.resolve()
     a.out.mkdir(parents=True, exist_ok=True)
+    if a.phase == 'pieces':
+        records = {name: bake_one(a, name, recipe) for name, recipe in PILOTS.items() if not name.endswith('_hit')}
+        (a.out / 'pieces.json').write_text(json.dumps(records, indent=2) + '\n', encoding='utf-8')
+        return
     if a.phase == 'sim':
         for name, recipe in PILOTS.items():
-            if recipe['faction'] != 'ithar':
+            if name.endswith('_hit'):
                 bake_one(a, name, recipe)
         return
     records = {name: bake_one(a, name, recipe) for name, recipe in PILOTS.items()}

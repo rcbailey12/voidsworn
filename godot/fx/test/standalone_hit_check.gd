@@ -4,7 +4,6 @@ extends SceneTree
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const FLOOK := preload("res://fx/faction_look.gd")
-const WEAP := preload("res://fx/fx_weapons.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
 const BOOK := preload("res://fx/layers/book.gd")
 const SV := preload("res://render/ship_view.gd")
@@ -114,12 +113,17 @@ func _check_faction(faction: String) -> void:
 	await battle._play_batch({"events": [hull_hit], "view": {}})
 	fx.step(0.02)
 	var flash := fx.get_node_or_null("fx_staged_flash") as MeshInstance3D
-	_check(battle.generic_pops == 0 and flash != null, faction + " hull impact uses the weapon FX")
+	var wet := not FX.DEATH.rupture_palette(ship).is_empty()
+	_check(battle.generic_pops == 0 and (flash == null if wet else flash != null),
+		faction + " hull impact uses the right contact path")
+	if wet and LAYERS.on("debris"):
+		var notes: Array = fx.dstate.get("hit_log", [])
+		_check(notes.any(func(row): return row.what == "drop"), "Chorus standalone reaches the debris layer")
 	_check(not ship._marks.is_empty(), faction + " hull impact leaves a mark")
 	if flash != null:
 		var tint: Color = FLOOK.of(faction).damage_glow
 		if faction == "chorus":
-			tint = WEAP.IMPACT_RESPONSE.bio.tint
+			tint = FLOOK.ichor(faction)
 		var mat := flash.material_override as ShaderMaterial
 		var actual: Vector3 = mat.get_shader_parameter("impact_tint")
 		_check(actual.is_equal_approx(Vector3(tint.r, tint.g, tint.b)), faction + " hull flash carries its own tint")

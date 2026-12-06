@@ -20,6 +20,7 @@ const Podium := preload("res://ui/campaign/flagship_podium.gd")
 const FrontEndShots := preload("res://ui/test/front_end_shots.gd")
 const ShipView := preload("res://render/ship_view.gd")
 const WorldShaders := preload("res://world/world_shaders.gd")
+const HollowSunShader := preload("res://world/sky/hollow_sun_shader.gd")
 var fails := 0
 
 
@@ -176,8 +177,8 @@ func flagship_checks() -> void:
 		for node in star.find_children("*", "MeshInstance3D", true, false):
 			var material := (node as MeshInstance3D).material_override as ShaderMaterial
 			if material != null:
-				disc = disc or material.shader.code == WorldShaders.DISC
-				lens = lens or material.shader.code == WorldShaders.LENS
+				disc = disc or material.shader.code == HollowSunShader.shared_disc_shader(WorldShaders.DISC)
+				lens = lens or material.shader.code == HollowSunShader.shared_lens_shader(WorldShaders.LENS)
 	var needs_lens := RenderingServer.get_current_rendering_method() != "gl_compatibility"
 	var core := star.get_child(0) as MeshInstance3D if star != null else null
 	check(core != null and core.mesh is SphereMesh and disc and (lens or not needs_lens),
@@ -735,11 +736,12 @@ func map_input_checks(C, ui, snd: FakeSound) -> void:
 	for down in [true, false]:
 		var space := InputEventKey.new(); space.keycode = KEY_SPACE; space.pressed = down
 		root.push_input(space)
-	check(chart.flown == chosen, "Space on a focused route jumps to the picked stop")
+	# issue 3000 (Astra UX03): Space or Enter on a focused route row picks and jumps to that route, not the earlier pick
+	check(chart.flown == first and ui.picked == first, "Space on a focused route jumps to the focused route (%s, wanted %s)" % [chart.flown, first])
 	var real_acts: Array = ui._acts
 	ui._acts = real_acts.duplicate(true)
 	for offer in ui._acts:
-		if offer[0] == "enterNode" and offer[1] == chosen: offer[2] = 0
+		if offer[0] == "enterNode" and offer[1] == ui.picked: offer[2] = 0
 	var disabled_jump: Button = ui._jump_button()
 	check(disabled_jump.disabled and disabled_jump.mouse_default_cursor_shape == Control.CURSOR_ARROW
 		and ui._jump_lbl.get_theme_color("font_color") == GS.TEXT3, "disabled Jump uses muted ink and the arrow cursor")

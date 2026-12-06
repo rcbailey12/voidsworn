@@ -1,0 +1,270 @@
+{
+  "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "station_r2_S1w_battle.png",
+  "date": "2026-12-04T12:31:10Z",
+  "sources": [
+    {
+      "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    },
+    {
+      "source_commit": "697a4a69a72320048e03837df0d94de0e66ace0f",
+      "source_diff_sha256": "ca3c002245c221e29b8fd9bf5dcc92b89b46d6814fb2d65a7c3c1bc44e0a4400",
+      "source_dirty": true,
+      "stage": "installed in game"
+    },
+    {
+      "source_commit": "d04603239d3d96addeea96c83855cfcda52d9f18",
+      "source_diff_sha256": "12b147625d2ee32aa764c5983816bab9278abc408199f7b59b584e8043440d02",
+      "source_dirty": true,
+      "stage": "installed in game"
+    }
+  ],
+  "inputs": [
+    {
+      "picture_name": "S1w generated artwork",
+      "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-04T12:31:06Z",
+      "image_sha256": "97df15c13c09c2c09e1c1aee6fcdd14f71276a2a0fbbb2ccf09b1a511e4cfc09",
+      "sources": [
+        {
+          "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "S1 generated artwork",
+      "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "stage": "cloud direction check",
+      "date": "2026-12-04T12:31:06Z",
+      "image_sha256": "41d5502f4cfc6fb1eec5bc5c88c963a163adbb1537e8ee174149de97f589d5d8",
+      "sources": [
+        {
+          "source_commit": "84308b20748d449071d296dd3197e0a0b59b7532",
+          "source_dirty": false,
+          "source_diff_sha256": "",
+          "source_dirty_files": {},
+          "stage": "cloud direction check"
+        }
+      ]
+    },
+    {
+      "picture_name": "V17_37_battle.png",
+      "source_commit": "697a4a69a72320048e03837df0d94de0e66ace0f",
+      "source_dirty": true,
+      "source_diff_sha256": "ca3c002245c221e29b8fd9bf5dcc92b89b46d6814fb2d65a7c3c1bc44e0a4400",
+      "stage": "installed in game",
+      "date": "2026-11-18T07:14:48Z",
+      "image_sha256": "006352a7a8a2af8212b79f6969fa0deb4bd50d9f94b461b0d79ec650f68c2ee5",
+      "sources": [
+        {
+          "source_commit": "697a4a69a72320048e03837df0d94de0e66ace0f",
+          "source_diff_sha256": "ca3c002245c221e29b8fd9bf5dcc92b89b46d6814fb2d65a7c3c1bc44e0a4400",
+          "source_dirty": true,
+          "stage": "installed in game"
+        }
+      ]
+    },
+    {
+      "picture_name": "H10_23_battle.png",
+      "source_commit": "d04603239d3d96addeea96c83855cfcda52d9f18",
+      "source_dirty": true,
+      "source_diff_sha256": "12b147625d2ee32aa764c5983816bab9278abc408199f7b59b584e8043440d02",
+      "stage": "installed in game",
+      "date": "2026-11-18T03:34:53Z",
+      "image_sha256": "ad8546a242a137ec247dcd3ded76ca62ac861f40a61c3da54028213314de03a2",
+      "sources": [
+        {
+          "source_commit": "d04603239d3d96addeea96c83855cfcda52d9f18",
+          "source_diff_sha256": "12b147625d2ee32aa764c5983816bab9278abc408199f7b59b584e8043440d02",
+          "source_dirty": true,
+          "stage": "installed in game"
+        }
+      ]
+    }
+  ],
+  "commit_label_only": true,
+  "stamp_box": [
+    0,
+    1090,
+    576,
+    1240
+  ],
+  "strip_size": [
+    576,
+    150
+  ],
+  "strip_sha256": [
+    "7c831933932c3ae6164e3e341c58596789adb673089a780ec428aec5e6eb8918"
+  ],
+  "stamp_template_sha256": "7c831933932c3ae6164e3e341c58596789adb673089a780ec428aec5e6eb8918",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAkAAAACWCAIAAAC5AKB6AAACVUlEQVR4nO3VMQ0AIQDAQHgFjIz4V/keWEiTOwXdOtc+AwBqvtcBAHDDwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDAyDJwABIMjAAkgwMgCQDA2AU/bE4AXSdx7i1AAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "e0c5dcb89c8d9077659b23386494ed315270650f7e6c79c75d7810d4174c4147",
+  "review_stage": "concept, not built",
+  "variants": [
+    "S1w"
+  ],
+  "size_px": [
+    1920,
+    1240
+  ],
+  "generation": [
+    {
+      "variant": "S1w",
+      "tool": "Codex built-in image generation",
+      "prompt": "Use case: stylized-concept. Edit the input image into a directly comparable derelict variant of this SAME structure. Match camera, orientation, position, framing, image dimensions, remaining parts, scale, light direction and weathered neutral materials. Preserve the outer span across farthest surviving extremities so its size can be compared without reframing. This is aged structural damage, not an event. Local blackened scorch, warped and peeled plate edges, cut supporting ribs and bent pipes around one or two major breaks. Keep most of the mass intact and identifiable next to its original. Several visible small floating fragments close to the breaks, all inside the original silhouette envelope, localized and sparse. Lights almost entirely dead, at most a few tiny desaturated cold-white failed service lamps, not fire. Absolutely no flames, sparks, smoke, glowing hot metal or red/orange damage glow. Use real transparent background and open negative spaces, no environment, no textures outside the silhouette, text, frame or captions. Do not add extra stations, ships or weapons. Clear realistic materials readable on a near-black battle map. Retain the whole distinctive open drum, two tall paired towers, and the long docking spine. Break one large arc segment out of the lower front-left sweep of the ring, distinct from the existing front-right entrance. Expose twisted frames and hollow decks at the two severed ends, bend one local radial truss, and float a few torn pieces within the gap. Black soot radiates onto the bottom of the drum from the break, with the spine and drum silhouette otherwise preserved.",
+      "original_size_px": [
+        1536,
+        1024
+      ],
+      "original_sha256": "97df15c13c09c2c09e1c1aee6fcdd14f71276a2a0fbbb2ccf09b1a511e4cfc09",
+      "references": [
+        "S1 generated original"
+      ],
+      "visible_art_bounds": [
+        72,
+        11,
+        1429,
+        997
+      ]
+    }
+  ],
+  "design_reference_captures": [
+    {
+      "repo_path": "docs/shots/look_bench/station/station_T2_compare170.png",
+      "picture_name": "station_T2_compare170.png",
+      "source_commit": "93edaff2d0e200276a35f116ba3a82b3b822dfab",
+      "source_dirty": true,
+      "source_diff_sha256": "ba3bbdbff1375fa7cce9fc0dcec30808d0a8ecf431e3ed3434a14491034d99dd",
+      "stage": "installed in game",
+      "date": "2026-11-17T18:34:00Z",
+      "image_sha256": "6e1bfa2aace934cd3ed501df4dab311b0cf19aee4823ab264ac7ff95e76b3889",
+      "sources": [
+        {
+          "source_commit": "93edaff2d0e200276a35f116ba3a82b3b822dfab",
+          "source_diff_sha256": "ba3bbdbff1375fa7cce9fc0dcec30808d0a8ecf431e3ed3434a14491034d99dd",
+          "source_dirty": true,
+          "stage": "installed in game"
+        }
+      ]
+    },
+    {
+      "repo_path": "docs/shots/look_bench/station/station_T2_compare60.png",
+      "picture_name": "station_T2_compare60.png",
+      "source_commit": "93edaff2d0e200276a35f116ba3a82b3b822dfab",
+      "source_dirty": true,
+      "source_diff_sha256": "ba3bbdbff1375fa7cce9fc0dcec30808d0a8ecf431e3ed3434a14491034d99dd",
+      "stage": "installed in game",
+      "date": "2026-11-17T18:34:00Z",
+      "image_sha256": "341a108d7765155ce4150e9b6ade214710c53c5a0ff252e5c201897177f4d246",
+      "sources": [
+        {
+          "source_commit": "93edaff2d0e200276a35f116ba3a82b3b822dfab",
+          "source_diff_sha256": "ba3bbdbff1375fa7cce9fc0dcec30808d0a8ecf431e3ed3434a14491034d99dd",
+          "source_dirty": true,
+          "stage": "installed in game"
+        }
+      ]
+    }
+  ],
+  "scale_basis": {
+    "kind": "same-depth 2D projection, nominal station span, not Godot",
+    "cam_radius": 170,
+    "vertical_fov_deg": 45,
+    "full_viewport_height_px": 1080,
+    "pixels_per_world_unit": 7.668678374596891,
+    "station_nominal_span_world": 46,
+    "ship_span_world": 20,
+    "station_design_width_px": 353,
+    "ship_width_px": 153,
+    "legacy_T2_mesh_width_world": 99.2,
+    "wreck_scale": "same source framing and magnification as corresponding intact design"
+  },
+  "reference_captures": [
+    {
+      "ship": "V17_37",
+      "repo_path": "docs/shots/ship_finish_sunward/V17_37_satin.jpg",
+      "crop_ltrb": [
+        820,
+        161,
+        1084,
+        217
+      ],
+      "reference_sheet": {
+        "picture_name": "V17_37_satin.jpg",
+        "source_commit": "7b5db2797655f03cbe5bdc530dcccc22a9852b9c",
+        "source_dirty": false,
+        "source_diff_sha256": "",
+        "stage": "installed in game",
+        "date": "2026-11-18T07:21:37Z",
+        "image_sha256": "9ae1b0df3c0a2c2ec92c9a127121f8f3c1374225939d0482c5f96449131d8b2b",
+        "sources": [
+          {
+            "source_commit": "7b5db2797655f03cbe5bdc530dcccc22a9852b9c",
+            "source_diff_sha256": "",
+            "source_dirty": false,
+            "stage": "installed in game"
+          },
+          {
+            "source_commit": "697a4a69a72320048e03837df0d94de0e66ace0f",
+            "source_diff_sha256": "ca3c002245c221e29b8fd9bf5dcc92b89b46d6814fb2d65a7c3c1bc44e0a4400",
+            "source_dirty": true,
+            "stage": "installed in game"
+          }
+        ]
+      }
+    },
+    {
+      "ship": "H10_23",
+      "repo_path": "docs/shots/ship_finish_1118/H10_23_satin.jpg",
+      "crop_ltrb": [
+        821,
+        90,
+        1089,
+        172
+      ],
+      "reference_sheet": {
+        "picture_name": "H10_23_satin.jpg",
+        "source_commit": "4a6c172caf4cfc319ecfecb34777b1b7d2c970c0",
+        "source_dirty": false,
+        "source_diff_sha256": "",
+        "stage": "installed in game",
+        "date": "2026-11-18T03:35:57Z",
+        "image_sha256": "df96ab23a9dccc64963c85ce07958d782c683bbaee6ca6786eae2e344656d831",
+        "sources": [
+          {
+            "source_commit": "4a6c172caf4cfc319ecfecb34777b1b7d2c970c0",
+            "source_diff_sha256": "",
+            "source_dirty": false,
+            "stage": "installed in game"
+          },
+          {
+            "source_commit": "d04603239d3d96addeea96c83855cfcda52d9f18",
+            "source_diff_sha256": "12b147625d2ee32aa764c5983816bab9278abc408199f7b59b584e8043440d02",
+            "source_dirty": true,
+            "stage": "installed in game"
+          }
+        ]
+      }
+    }
+  ]
+}

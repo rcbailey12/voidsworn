@@ -672,6 +672,51 @@ function Set-RunnerSparseProfile($repo, $patterns) {
   $now = @(Get-ManagedSparseExclusions $repo)
   if (((Code-CheckoutPatterns $now) -join "`n") -cne (@($patterns) -join "`n")) { throw 'sparse checkout profile change did not apply; checkout kept as is' }
 }
+function Get-DeliverySparseChanges($repo, $excluded) {
+  # Read actual paths, not quoted status output or collapsed untracked directories.
+  $encoding = [Console]::OutputEncoding
+  try {
+    [Console]::OutputEncoding = $utf8
+    $status = @(Read-CleanupGit (@('-C',$repo,'status','--porcelain=v1','-z','--no-renames','--untracked-files=all','--') +
+      @($excluded | ForEach-Object { ":(literal)$_/" })))
+    if ($gitExit -ne 0) { throw 'could not check for work in sparse checkout exclusions' }
+  } finally { [Console]::OutputEncoding = $encoding }
+  foreach ($line in (($status -join '') -split "`0")) {
+    if ($line) { $line.Substring(3) }
+  }
+}
+function Expand-DeliverySparseProfile($repo) {
+  $prep = Read (Join-Path $out 'prepare.json') | ConvertFrom-Json
+  if (-not $prep.sparsePatterns -or $prep.repo -ne $repo) { return }
+  $excluded = @(Get-ManagedSparseExclusions $repo)
+  $normal = @(Code-CheckoutPatterns $excluded) -join "`n"
+  if (-not $normal -or $normal -cne ($prep.sparsePatterns -join "`n")) { return }
+  $paths = @(Get-DeliverySparseChanges $repo $excluded)
+  if (-not $paths.Count) { return }
+  # Non-cone patterns are ordered. Include only the changed paths, even in very large excluded folders.
+  $extra = @($paths | ForEach-Object { '/' + ($_ -creplace '([\\*?\[\] ])', '\$1') })
+  $wide = (@($normal) + $extra) -join "`n"
+  Put (Join-Path $out "sparse-delivery-$($prep.run).json") (@{ normal = $normal; wide = $wide } | ConvertTo-Json)
+  Put (Join-Path $repo '.git/info/sparse-checkout') "$wide`n"
+  Must-Git @('-C',$repo,'sparse-checkout','reapply')
+  foreach ($path in $paths) { Log "widened checkout for $path" }
+}
+function Restore-DeliverySparseProfile($repo, $run) {
+  if ($run -cnotmatch '\A[0-9a-f]{32}\z') { return }
+  $receipt = Read (Join-Path $out "sparse-delivery-$run.json")
+  if (-not $receipt) { return }
+  $profile = $receipt | ConvertFrom-Json
+  $file = Join-Path $repo '.git/info/sparse-checkout'
+  if ((Read $file) -cne $profile.wide) { return }
+  $excluded = @($codeCheckoutDirs | Where-Object { ($profile.normal -split "`n") -ccontains "!/$_/" })
+  if (@(Get-DeliverySparseChanges $repo $excluded).Count) {
+    # Leave pending work visible for failed-run recovery. Restore after recovery saves that work.
+    Log 'sparse checkout still widened for undelivered work; files kept'
+    return
+  }
+  Set-RunnerSparseProfile $repo ($profile.normal -split "`n")
+  Log 'restored normal sparse checkout profile'
+}
 function Get-RepoCleanupState($repo, $mirror, $patterns = @(), $allowWork = $false, $forRemoval = $false) {
   if ((Get-Item -LiteralPath $repo -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'checkout is a linked path' }
   $gitDir = Join-Path $repo '.git'
@@ -1183,6 +1228,8 @@ function Get-PcStorageMirrors($root) {
 function Get-MirrorGcArgs($gitDir) {
   @('--git-dir',$gitDir,'-c','gc.autoDetach=false','-c','gc.reflogExpire=never','-c','gc.reflogExpireUnreachable=never',
     'gc','--prune=2.weeks.ago')
+  # Keep the shared base during both manual compaction and nightly GC after a lane's pack count drops.
+  if ((Split-Path -Leaf $gitDir) -cmatch '\Arepo-mirror(?:-[e-l])?\.git\z') { '--keep-largest-pack' }
 }
 function Test-PathInsideRepo($path, $repo) {
   $separator = [IO.Path]::DirectorySeparatorChar
@@ -2164,15 +2211,20 @@ function Invoke-BoundedMirrorGit([string[]]$words, $seconds, $step = 'mirror fet
   } finally { $proc.Dispose() }
   } finally { Stop-RunnerTiming $gitSpan }
 }
-function Get-MirrorTempPacks($mirror) {
+function Get-MirrorTempPacks($mirror, [switch]$Repack) {
   $pack = $mirror
   foreach ($part in @('', 'objects', 'pack')) {
     if ($part) { $pack = Join-Path $pack $part }
     if (-not (Test-Path -LiteralPath $pack)) { return }
     Assert-PlainDirectory (Get-Item -LiteralPath $pack -Force)
   }
-  Get-ChildItem -LiteralPath $pack -File -Force -Filter 'tmp_pack_*' -ErrorAction Stop |
-    Where-Object { $_.Name -clike 'tmp_pack_*' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }
+  $files = @(Get-ChildItem -LiteralPath $pack -File -Force -Filter 'tmp_pack_*' -ErrorAction Stop |
+    Where-Object Name -clike 'tmp_pack_*')
+  if ($Repack) {
+    $files += @(Get-ChildItem -LiteralPath $pack -File -Force -Filter '.tmp-*-pack-*' -ErrorAction Stop |
+      Where-Object Name -cmatch '\A\.tmp-[0-9]+-pack-[0-9a-f]{40}(?:[0-9a-f]{24})?\.(?:pack|idx|rev|bitmap|mtimes|promisor)\z')
+  }
+  $files | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }
 }
 function Open-UnusedGitTempPack($file) {
   Assert-PlainDirectory $file.Directory
@@ -2186,7 +2238,7 @@ function Open-UnusedGitTempPack($file) {
 }
 function Remove-FailedGitTempPacks($mirror, [string[]]$before, $operation) {
   $left = @()
-  foreach ($file in @(Get-MirrorTempPacks $mirror)) {
+  foreach ($file in @(Get-MirrorTempPacks $mirror -Repack:($operation -ceq 'repack'))) {
     if ($file.Name -in $before) { continue }
     try {
       $keep = Get-BoardKeepReason $file.FullName
@@ -2203,11 +2255,137 @@ function Remove-FailedGitTempPacks($mirror, [string[]]$before, $operation) {
   }
   return $left
 }
-function Invoke-NightlyMirrorGc($mirror, [int]$seconds, [UInt64]$memoryLimitBytes) {
+function Get-NightlyMirrorPacks($mirror) {
+  $dir = $mirror
+  foreach ($part in @('objects', 'pack')) {
+    $dir = Join-Path $dir $part
+    if (-not (Test-Path -LiteralPath $dir)) { return }
+    Assert-PlainDirectory (Get-Item -LiteralPath $dir -Force)
+  }
+  foreach ($pack in Get-ChildItem -LiteralPath $dir -File -Force -Filter 'pack-*.pack' -ErrorAction Stop) {
+    if ($pack.Name -cnotmatch '\Apack-[0-9a-f]{40}(?:[0-9a-f]{24})?\.pack\z') { continue }
+    foreach ($ext in @('.pack','.idx','.keep','.mtimes','.promisor','.rev','.bitmap')) {
+      $path = Join-Path $dir ($pack.BaseName + $ext)
+      $file = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+      if (($file -and ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint))) -or
+          (-not $file -and $ext -in @('.pack','.idx'))) { throw "pack or companion is missing or linked: $path" }
+    }
+    $pack
+  }
+}
+function Get-MirrorFileTrailer($file, [int]$bytes) {
+  $stream = [IO.File]::Open($file, 'Open', 'Read', 'Read')
+  try {
+    $null = $stream.Seek(-$bytes, 'End')
+    $tail = New-Object byte[] $bytes
+    if ($stream.Read($tail, 0, $bytes) -ne $bytes) { throw "could not read pack checksum: $file" }
+    return [BitConverter]::ToString($tail).Replace('-','').ToLowerInvariant()
+  } finally { $stream.Dispose() }
+}
+function Initialize-MirrorLinkSwap {
+  if ('VoidswornMirrorLinkSwap' -as [type]) { return }
+  # NTFS read-only attributes belong to the file, not the link. A normal File.Replace or Delete cannot
+  # handle these pack links without clearing the flag on the shared source.
+  Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+public static class VoidswornMirrorLinkSwap {
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint mode, uint flags, IntPtr template);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool SetFileInformationByHandle(SafeFileHandle handle, int info, byte[] buffer, int length);
+  static void Set(string path, int info, byte[] buffer) {
+    using (var handle = CreateFileW(@"\\?\" + path, 0x10000, 7, IntPtr.Zero, 3, 0, IntPtr.Zero)) {
+      if (handle.IsInvalid || !SetFileInformationByHandle(handle, info, buffer, buffer.Length))
+        throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+  }
+  public static void Replace(string link, string target) {
+    byte[] name = Encoding.Unicode.GetBytes(target);
+    int lengthOffset = 2 * IntPtr.Size;
+    byte[] data = new byte[lengthOffset + 4 + name.Length + 2];
+    BitConverter.GetBytes(0x41).CopyTo(data, 0); // Replace existing, even read-only.
+    BitConverter.GetBytes(name.Length).CopyTo(data, lengthOffset);
+    name.CopyTo(data, lengthOffset + 4);
+    Set(link, 22, data); // FileRenameInfoEx
+  }
+  public static void Unlink(string link) {
+    Set(link, 21, BitConverter.GetBytes(0x13)); // FileDispositionInfoEx: delete this name, ignore read-only.
+  }
+}
+'@ -ErrorAction Stop
+}
+function Set-NightlyMirrorBaseLink($mirror, $base) {
+  # Both writers are locked. Install the index first so an interrupted install cannot expose an unindexed pack.
+  $dir = Join-Path $mirror 'objects/pack'
+  $null = [IO.Directory]::CreateDirectory($dir)
+  Assert-PlainDirectory (Get-Item -LiteralPath $dir -Force)
+  foreach ($ext in @('.idx','.pack')) {
+    $name = $base.BaseName + $ext
+    $source = Join-Path $base.DirectoryName $name
+    $target = Join-Path $dir $name
+    $existing = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+    if (-not $existing) {
+      $null = New-Item -ItemType HardLink -Path $target -Target $source -ErrorAction Stop
+      continue
+    }
+    if ($existing -isnot [IO.FileInfo] -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "base pack path is not a plain file: $target"
+    }
+    $sourceId = Get-FileIdentity $source
+    $targetId = Get-FileIdentity $target
+    if (-not $sourceId -or -not $targetId) { throw "cannot read base pack file identity: $target" }
+    if ($sourceId.Id -eq $targetId.Id -or $ext -eq '.idx') { continue }
+    # Git names a pack by its checksum. Replace an independent copy only when both trailers and lengths agree.
+    $hash = $base.BaseName.Substring(5)
+    if ($existing.Length -ne $base.Length -or (Get-MirrorFileTrailer $source ($hash.Length / 2)) -cne $hash -or
+        (Get-MirrorFileTrailer $target ($hash.Length / 2)) -cne $hash) { throw "base pack checksum differs: $target" }
+    $link = Join-Path $dir ('janitor-base-' + [guid]::NewGuid().ToString('N'))
+    $windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+    if ($windows) { Initialize-MirrorLinkSwap }
+    try {
+      $null = New-Item -ItemType HardLink -Path $link -Target $source -ErrorAction Stop
+      if ($windows) { [VoidswornMirrorLinkSwap]::Replace($link, $target) }
+      else { [IO.File]::Replace($link, $target, [NullString]::Value) }
+    } finally {
+      if ([IO.File]::Exists($link)) {
+        if ($windows) { [VoidswornMirrorLinkSwap]::Unlink($link) }
+        else { [IO.File]::Delete($link) }
+      }
+    }
+  }
+}
+function Set-NightlyMirrorBaseKeep($dir, $name) {
+  $path = Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($name) + '.keep')
+  # A later manual Git GC must also leave this pack alone, even when another pack is larger.
+  if ([IO.File]::Exists($path)) { return }
+  $stream = [IO.File]::Open($path, 'CreateNew', 'Write', 'None')
+  try {
+    $bytes = [Text.Encoding]::ASCII.GetBytes("Voidsworn nightly shared base`n")
+    $stream.Write($bytes, 0, $bytes.Length)
+  } finally { $stream.Dispose() }
+}
+function Invoke-NightlyMirrorRepack($mirror, [int]$seconds, [UInt64]$memoryLimitBytes, [string[]]$keepPacks) {
   # The janitor holds the mirror writer lock from this snapshot through cleanup.
-  $before = @(Get-MirrorTempPacks $mirror | ForEach-Object { $_.Name })
-  # The delta window is per thread. The Windows job caps the whole process tree.
-  $words = @('-c','pack.windowMemory=512m','-c','pack.threads=1') + (Get-MirrorGcArgs $mirror)
+  $before = @(Get-MirrorTempPacks $mirror -Repack | ForEach-Object { $_.Name })
+  # Git rolls up only the selected packs. It excludes objects in the retained packs, keeps unreachable objects,
+  # reuses existing deltas and skips new delta searches. Git installs the output before unlinking any input.
+  $words = @('--git-dir',$mirror,'-c','pack.threads=1','-c','pack.compression=1',
+    'repack','-a','-d','-k','-n','--local','--window=0','--no-pack-kept-objects','--no-write-bitmap-index')
+  $words += @($keepPacks | ForEach-Object { "--keep-pack=$_" })
+  $result = $null
+  try { $result = Invoke-BoundedMirrorGit $words $seconds 'nightly git repack' -MemoryLimitBytes $memoryLimitBytes }
+  finally {
+    if (-not $result -or $result.Code -ne 0) { $null = Remove-FailedGitTempPacks $mirror $before 'repack' }
+  }
+  return $result
+}
+function Invoke-NightlyMirrorGc($mirror, [int]$seconds, [UInt64]$memoryLimitBytes) {
+  $before = @(Get-MirrorTempPacks $mirror | ForEach-Object Name)
+  $words = @('-c','pack.windowMemory=512m','-c','pack.threads=1') + @(Get-MirrorGcArgs $mirror)
   $result = $null
   try { $result = Invoke-BoundedMirrorGit $words $seconds 'nightly git gc' -MemoryLimitBytes $memoryLimitBytes }
   finally {
@@ -2215,12 +2393,14 @@ function Invoke-NightlyMirrorGc($mirror, [int]$seconds, [UInt64]$memoryLimitByte
   }
   return $result
 }
-function Invoke-MirrorFetch($mirror, $from, [string[]]$refspecs, $seconds, [switch]$Prune, [switch]$NativeGit, [string[]]$Tips) {
+function Invoke-MirrorFetch($mirror, $from, [string[]]$refspecs, $seconds, [switch]$Prune, [switch]$NativeGit,
+    [string[]]$Tips, [switch]$NoWriteFetchHead) {
   # Called under the mirror writer lock. Once the Git tree has stopped, only this attempt's new pack files can go.
   $before = @(Get-MirrorTempPacks $mirror | ForEach-Object { $_.Name })
   $words = @('--git-dir',$mirror,'-c','http.lowSpeedLimit=1000','-c','http.lowSpeedTime=60',
     '-c','fetch.writeCommitGraph=false','fetch','--no-auto-maintenance','--no-tags','--no-prune-tags','--refmap=')
   $words += if ($Prune) { '--prune' } else { '--no-prune' }
+  if ($NoWriteFetchHead) { $words += '--no-write-fetch-head' }
   foreach ($tip in $Tips) { $words += "--negotiation-tip=$tip" }
   $result = $null
   try { $result = Invoke-BoundedMirrorGit ($words + @($from) + $refspecs) $seconds -NativeGit:$NativeGit }
@@ -2363,7 +2543,7 @@ function Copy-PreparedGitObjects($fromGitDir, $toGitDir, [string[]]$tips, [strin
   foreach ($tip in $missing) { Must-Git @('--git-dir',$toGitDir,'cat-file','-e',"${tip}^{commit}") }
   Log "prepared local objects: $pack"
 }
-function Preserve-LastPublication($repo, $mirror, $main) {
+function Preserve-LastPublication($repo, $mirror) {
   $receipt = Get-Item -LiteralPath (Join-Path (Split-Path -Parent $repo) 'repo.published-tip.txt') -Force -ErrorAction SilentlyContinue
   if ($receipt -isnot [IO.FileInfo] -or ($receipt.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
       -not (Test-Path -LiteralPath (Join-Path $repo '.git') -PathType Container)) { return }
@@ -2377,10 +2557,11 @@ function Preserve-LastPublication($repo, $mirror, $main) {
     Assert-NoGitLocalState $repo
     $null = Git @('--git-dir',$gitDir,'cat-file','-e',"${tip}^{commit}")
     if ($gitExit -ne 0) { return }
-    $null = Git @('--git-dir',$gitDir,'cat-file','-e',"${main}^{commit}")
-    $known = if ($gitExit -eq 0) { @($main) } else { @() }
-    Copy-PreparedGitObjects $gitDir $mirror @($tip) $known
-    Must-Git @('--git-dir',$mirror,'update-ref',"refs/voidsworn/published/$tip",$tip)
+    # The just-fetched main is often absent from the old checkout. Packing with no common base copied its entire
+    # history back into the mirror. Let local Git negotiate against all the mirror's refs, including older main history.
+    $fetch = Invoke-MirrorFetch $mirror $gitDir @("+${tip}:refs/voidsworn/published/$tip") 180 -NativeGit -NoWriteFetchHead
+    Write-GitLog $fetch.Lines
+    if ($fetch.Code -ne 0) { throw "local publication fetch exited $($fetch.Code); see git_log.txt" }
   } catch { Log "could not preserve previously confirmed publication $tip; ordinary checkout preservation still applies: $($_.Exception.Message)" }
 }
 function Initialize-LookBenchCheckout($checkout, $mirror, $source, [string[]]$extra = @()) {
@@ -2884,10 +3065,10 @@ function Find-DeadClaim($issue, $state, $comments, $author) {
   return $receipt
 }
 function Archive-CodexRecord($folder) {
-  # Keep each prior record separately, including a failed push patch. Clear stale current output only after all copies land.
+  # Keep each prior record separately, including failure patches. Clear stale current output only after all copies land.
   Assert-PlainDirectory (Get-Item -LiteralPath $folder -Force)
   $names = @('last.md','result.txt','log.txt','git_log.txt','status.json','exit.txt','CODEX_TASK.md','push.txt','push_failed.patch','limit_wip.patch',
-    'preflight_log.txt','preflight_kill_log.txt','agent_tree_log.txt','agent_tree_start.txt',
+    'base_conflict.patch','base_conflicts.txt','preflight_log.txt','preflight_kill_log.txt','agent_tree_log.txt','agent_tree_start.txt',
     'resume.txt','stop_reason.txt','confirmed_commit.txt','run_commit.txt','checks_node.txt','checks_parity.txt','checks.txt','smoke_exit.txt','prepare.json')
   $files = @(foreach ($name in $names) {
     $file = Get-Item -LiteralPath (Join-Path $folder $name) -Force -ErrorAction SilentlyContinue
@@ -2904,7 +3085,7 @@ function Archive-CodexRecord($folder) {
   foreach ($file in $files) { $null = $file.CopyTo((Join-Path $previous.FullName $file.Name)) }
   foreach ($file in $files) {
     if ($file.Name -in @('last.md','log.txt','exit.txt','CODEX_TASK.md','push.txt','push_failed.patch','limit_wip.patch',
-        'preflight_log.txt','preflight_kill_log.txt','agent_tree_log.txt','agent_tree_start.txt')) { $file.Delete() }
+        'base_conflict.patch','base_conflicts.txt','preflight_log.txt','preflight_kill_log.txt','agent_tree_log.txt','agent_tree_start.txt')) { $file.Delete() }
   }
 }
 function Open-HeldLock($path) {
@@ -3039,6 +3220,7 @@ function Complete-CodexFailedRun($repo, $folder, $state, [switch]$Real) {
   $receipt = Join-Path $folder "recovered-$($state.run).txt"
   if (Test-Path -LiteralPath $receipt) { return }
   Save-CodexFailedCheckout $repo $folder $state.branch $state.run
+  Restore-DeliverySparseProfile $repo $state.run
   # Only a non-partial commit that made it through the normal delivery guard is eligible.
   # This retry does not turn a failed or crashed run into a passed delivery or release a chain.
   $rescue = Read (Join-Path $folder 'rescue_commit.txt')
@@ -3618,7 +3800,7 @@ try {
       $delay = 120; if ($test -and $env:PC_TEST_RETRY_SECONDS) { $delay = [int]$env:PC_TEST_RETRY_SECONDS }
       try {
         $received = Receive-JobMirror $mirror $source $jobBranches $required
-        Preserve-LastPublication $repo $mirror $received.tips['main']
+        Preserve-LastPublication $repo $mirror
         $reuse = Can-ReuseRepo $repo $mirror $patterns
         for ($attempt = 1; -not $reuse -and $attempt -le 3; $attempt++) {
           Log "local clone attempt $attempt/3"
@@ -3696,7 +3878,7 @@ try {
     Put (Join-Path $out 'base_commit.txt') $base
     Put (Join-Path $out 'branch_tip.txt') $(if ($continuing) { $earlier })
     $run = (Read (Join-Path $out 'status.json') | ConvertFrom-Json).run
-    $record = @{ run = $run; branch = $br; repo = $repo; refs = $tips; checkout = $base; reuse = $reuse;
+    $record = @{ run = $run; branch = $br; repo = $repo; refs = $tips; checkout = $base; reuse = $reuse; sparsePatterns = $patterns;
       mirror = $mirror; mirrorLocks = 1; exactFetchAttempts = $received.fetchAttempts; watchdogVersion = $env:PC_PREPARED_TOOLS_VERSION }
     # This receipt authorizes lane checkout recovery only. A warm slot keeps unproven work via its own reset.
     if (-not $warm -and $env:PC_RUNNER_LOCKED_ISSUE -and (Test-Path -LiteralPath (Join-Path $out 'status.json') -PathType Leaf)) {
@@ -3800,12 +3982,32 @@ try {
     if ($held -notmatch '\Aheld (.+)\|[0-9a-f]{32}\z' -or (Join-Path $Matches[1] 'repo') -ne $repo) {
       throw 'Codex slot lease does not match the publication repo'
     }
-    # Only confirmed commits are mirrored here. Keep them reachable even after GitHub retires the delivery branch.
+    $snapshot = Read (Join-Path $out 'validated_issue.json')
+    $body = if ($snapshot) { ($snapshot | ConvertFrom-Json).body } else { '' }
+    $baseLines = @(Find-BaseLines $body)
+    if ($baseLines.Count -gt 1) { throw 'Codex slot publication requires at most one Base branch' }
+    $base = if ($baseLines.Count) { $baseLines[0].Groups[1].Value.Trim() } else { 'main' }
+    $null = Git @('check-ref-format',"refs/heads/$base")
+    if (-not $base -or $gitExit -ne 0 -or $base -clike 'board/pc-out-*') { throw 'invalid Base branch for Codex slot publication' }
     $mirror = Repo-Mirror
+    $source = if ($test) { $env:PC_TEST_SOURCE } else { 'https://github.com/rcbailey12/voidsworn' }
+    if (-not $mirror -or -not $source) { throw 'Codex slot publication fetch needs a source and mirror' }
     $ref = "refs/slot-published/$published"
+    Set-PCGitNonInteractive
     $lock = Open-MirrorWriterLock $mirror $br 'record confirmed GPU slot commit' 1800 -ReportWait
-    try { Must-Git @('--git-dir',$mirror,'fetch','-q','--no-tags','--no-auto-maintenance','--no-write-fetch-head',$repo,"${pin}:$ref") }
-    finally { $lock.Dispose() }
+    try {
+      try {
+        $fetch = Invoke-MirrorFetch $mirror $source @(Get-JobMirrorRefspecs @($base,$published)) 180 -NoWriteFetchHead
+        Write-GitLog $fetch.Lines
+        if ($fetch.Code -ne 0) { throw "git fetch exited $($fetch.Code)" }
+      } catch {
+        throw "confirmed push to $published, but mirror fetch failed for $base and ${published}: $($_.Exception.Message); see git_log.txt"
+      }
+      # Keep the confirmed commit, not a newer branch tip, even after GitHub retires the delivery branch.
+      $null = Git @('--git-dir',$mirror,'update-ref',$ref,$pin)
+      if ($gitExit -ne 0) { throw "confirmed push to $published, but could not record $pin in the mirror; see git_log.txt" }
+    } finally { $lock.Dispose() }
+    & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotwrite $warm published codex $pin -Paths $published
     Must-Git @('-C',$repo,'checkout','--detach','-q',$pin)
     $tip = @(Git @('-C',$repo,'rev-parse','--verify','--quiet',"refs/heads/$br"))
     if ($gitExit -eq 0 -and $tip[0] -eq $pin) { Must-Git @('-C',$repo,'update-ref','-d',"refs/heads/$br",$pin) }
@@ -3873,7 +4075,36 @@ try {
     }
     # --no-ff makes the runner commit a real merge even when a fast-forward is possible. No editor or signing prompt.
     $null = Git @('-C',$repo,'-c','commit.gpgsign=false','merge','--no-ff','--no-edit','--no-gpg-sign','-m',"Runner Base: origin/$base", $tip)
-    if ($gitExit -ne 0) { throw "Base merge failed for origin/$base; checkout and conflict kept; no agent started (see git_log.txt)" }
+    if ($gitExit -ne 0) {
+      $mergeError = "Base merge failed for origin/$base"
+      $files = if (Merge-Pending $repo) { @(Merge-Conflicts $repo) }
+      if ($files) {
+        # Lane checkouts keep the live conflict for inspection. Only a leased slot must go back clean.
+        $slotAttempt = if ($env:CODEX_SLOT_ATTEMPT) { $env:CODEX_SLOT_ATTEMPT } else { $out }
+        if ((Read (Join-Path $slotAttempt 'slot_repo.txt')) -ne $repo) {
+          throw "$mergeError; checkout and conflict kept; no agent started (see git_log.txt)"
+        }
+        $patch = Join-Path $out 'base_conflict.patch'
+        try {
+          # Diff against HEAD to include both the clash on disk and the files the merge already staged.
+          Must-Git @('-C',$repo,'diff','--binary','--no-ext-diff','--no-textconv','--no-color',("--output=$patch"),'HEAD')
+          if (-not [IO.File]::Exists($patch)) { throw 'no base_conflict.patch was written' }
+          Put (Join-Path $out 'base_conflicts.txt') ($files -join "`n")
+        } catch {
+          throw "$mergeError; could not save conflict evidence ($($_.Exception.Message)); merge kept, no agent started"
+        }
+        try {
+          $held = & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotcheck $slotAttempt
+          if ($held -notmatch '\Aheld (.+)\|[0-9a-f]{32}\z' -or (Join-Path $Matches[1] 'repo') -ne $repo) {
+            throw 'GPU slot lease does not match the Base merge checkout'
+          }
+          Must-Git @('-C',$repo,'merge','--abort')
+        }
+        catch { throw "$mergeError; saved $patch but could not abort ($($_.Exception.Message)); no agent started" }
+        throw "$mergeError; saved $patch and base_conflicts.txt, then aborted the merge; no agent started (see git_log.txt)"
+      }
+      throw "$mergeError; no agent started (see git_log.txt)"
+    }
     $note = "Base already merged by the runner: origin/$base ($tip). The merge is committed; do not merge it yourself."
     $resume = Read (Join-Path $out 'resume.txt')
     Put (Join-Path $out 'resume.txt') ("$resume`n$note".Trim())
@@ -3906,6 +4137,8 @@ try {
       State 'failed' $mergeFailure
       exit 13
     }
+    # Both launchers run this check before their first git add, and again after staging.
+    if ($args[3] -ne 'staged') { Expand-DeliverySparseProfile ([IO.Path]::GetFullPath($repo)) }
     exit 0
   }
   elseif ($mode -eq 'board-dryrun') {
@@ -4538,6 +4771,10 @@ try {
   elseif ($mode -eq 'finish') {
     $script:out = $args[1]; $code = $args[2]; $partial = $args[3]; $push = $args[4]; $checks = $args[5]
     $old = Get-Content -LiteralPath (Join-Path $out 'status.json') -Raw | ConvertFrom-Json
+    if ($args[6]) {
+      try { Restore-DeliverySparseProfile $args[6] $old.run }
+      catch { Log "sparse checkout restore failed: $($_.Exception.Message)" }
+    }
     $status = 'failed'; $reason = "runner exit $code"
     $confirmedPush = ''
     $reviewComment = ''; $finishExit = 0
@@ -4659,7 +4896,8 @@ try {
   }
   if ($script:out) {
     Log $why
-    if (Test-Path (Join-Path $out 'status.json')) {
+    # Slot recording runs after confirmation and is best effort. Leave the push verdict to finish.
+    if ($mode -ne 'slot-codex-published' -and (Test-Path (Join-Path $out 'status.json'))) {
       $failureLog = switch ($mode) {
         'preflight' { 'preflight_log.txt' }
         'checkout' { if ($why -like 'checkout rename still held*') { 'result.txt' } else { 'git_log.txt' } }

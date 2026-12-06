@@ -1,7 +1,8 @@
 # Voidsworn: working notes for Claude
 
 Start with HANDOFF.md section 0 (the start page), then the live issues and pull requests (the job board, R75) and your
-job's current issue body. Read only the `docs/RULEBOOK.md` section and playbook your job needs, by heading; the rulebook wins
+job's current issue brief. For live chats with Ryan, follow the scope-question rule in AGENTS.md.
+Read only the `docs/RULEBOOK.md` section and playbook your job needs, by heading; the rulebook wins
 over every other document. `AGENTS.md` below holds the safety lines every agent keeps. This file only keeps what is specific
 to Claude.
 

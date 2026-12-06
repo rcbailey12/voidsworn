@@ -5,6 +5,8 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const DEBRIS := preload("res://fx/layers/debris.gd")
+const PILOT := preload("res://fx/layers/pilot.gd")
 
 var failures := 0
 
@@ -75,9 +77,13 @@ func _run() -> void:
 	var dm = HULL.damage_material(StandardMaterial3D.new(), Transform3D.IDENTITY, {}, 1.0)
 	check(dm is ShaderMaterial and HULL.late_shader_count() == 4 and _has_line(HULL.late_shader_names(), "damage "),
 		"the hull damage helper names a late shader")
+	var plate := DEBRIS.plate_material()
+	check(plate.shader != null and HULL.late_shader_count() == 5 and _has_line(HULL.late_shader_names(), "death debris plate"),
+		"the shared death plate names a late shader")
+	check(DEBRIS.plate_material() == plate and HULL.late_shader_count() == 5, "the shared plate is not logged twice")
 	# The flag does not clear the list, but a new run does.
 	HULL.pause_late_watch()
-	check(HULL.late_shader_count() == 4, "a pause keeps the names already found")
+	check(HULL.late_shader_count() == 5, "a pause keeps the names already found")
 	HULL.reset_late()
 	check(HULL.late_shader_count() == 0 and HULL.late_shader_names().is_empty() and not HULL.late_watch,
 		"a reset starts a new run clean")
@@ -119,3 +125,39 @@ func _check_damage_warmup(fx, world: Node3D) -> void:
 		var power: ShaderMaterial = warm.hull_damage_template(source, 10.0, false, true)
 		check(power.shader.code.contains("fog_disabled"), "the power-down variant keeps the source fog mode")
 	check(HULL.late_shader_count() == 0, "opaque and alpha fogless damage and power shaders are still warm")
+	_check_pilot_warmup(warm)
+
+
+func _stage_material(stage: Node, name: String, surface := -1) -> Material:
+	var part := stage.get_node_or_null(name)
+	if part == null: return null
+	var draw := part as MeshInstance3D
+	if draw == null:
+		var meshes := part.find_children("*", "MeshInstance3D", true, false)
+		if not meshes.is_empty(): draw = meshes[0] as MeshInstance3D
+	if draw == null or not draw.is_visible_in_tree() or draw.mesh == null: return null
+	return draw.material_override if surface < 0 else draw.get_active_material(surface)
+
+
+func _check_pilot_warmup(fx: FX) -> void:
+	# With zero closing frames, the warm-up tree is queued for removal, but not freed yet.
+	var stage := fx.get_node_or_null("fx_warmup")
+	check(stage != null and fx.warmed, "the pilot draws use the battle's warm-up stage")
+	if stage == null: return
+	var kept: Array = fx.dstate.get("pilot_warm_resources", [])
+	var live: Dictionary = {
+		"layer pilot": ["PilotWarmCard", -1, PILOT.card_material(fx, {})],
+		"Sunward cut tell": ["PilotWarmTell", -1, PILOT.tell_material(fx)],
+	}
+	for label in live:
+		var row: Array = live[label]
+		var mat := _stage_material(stage, row[0], row[1]) as ShaderMaterial
+		var warmed: bool = mat != null and mat in kept and mat.shader == row[2].shader
+		check(warmed, label + " was drawn and shares its live shader")
+		if warmed: print("  warmed " + label)
+	var cap := _stage_material(stage, "DeathWarmCap") as ShaderMaterial
+	var backing := DEATH._slag_material({"cap_kind": DEATH.CAP_GLASS})
+	var cap_warmed := cap != null and cap.shader == backing.shader
+	check(cap_warmed, "the Glasswright backing still shares the existing warm death cap shader")
+	if cap_warmed: print("  warmed death piece slag (Glasswright backing)")
+	check(HULL.late_shader_count() == 0, "first use of the live pilot materials creates no late shaders")

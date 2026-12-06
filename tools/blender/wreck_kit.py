@@ -21,13 +21,18 @@ import hs_lib as kit
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 OUT = os.path.abspath(args[0]) if args else os.path.join(ROOT, "godot", "world", "wreckage")
-HULL = (0.24, 0.28, 0.30, 0.0)
-INNER = (0.085, 0.10, 0.115, 0.0)
-FRAME = (0.16, 0.175, 0.18, 0.0)
-EDGE = (0.38, 0.39, 0.37, 0.0)
-RUST = (0.22, 0.095, 0.038, 0.0)
-PAINT = (0.34, 0.18, 0.055, 0.0)
-TORN = (0.055, 0.037, 0.026, 0.8)
+# No live victim exists for these map props. Author the stock kit with the
+# Sunward palette, the same room roles as a live break, and bake it into RGB.
+with open(os.path.join(ROOT, "godot", "fx", "faction_looks.json"), encoding="utf-8") as look_file:
+    LOOK = json.load(look_file)["voidsworn"]
+ROLES = LOOK["interior"]["roles"]
+HULL = (*LOOK["fragment_paint"], 0.0)
+INNER = (*ROLES["wall"], 0.0)
+FRAME = (*ROLES["frame"], 0.0)
+EDGE = (*LOOK["wound"]["rim_metal"], 0.0)
+RUST = (*LOOK["wound"]["scorch_col"], 0.0)
+PAINT = (*ROLES["trim"], 0.0)
+TORN = (*ROLES["cut_edge"], 0.8)
 
 
 def colour(obj, col):

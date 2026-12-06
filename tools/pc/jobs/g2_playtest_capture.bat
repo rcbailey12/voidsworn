@@ -17,7 +17,7 @@ powershell -NoProfile -Command ^
   "$ErrorActionPreference = 'Stop';" ^
   "if ($env:VS_BUILD_COMMIT -cnotmatch '\A(?!0+\z)(?:[0-9a-f]{40}|[0-9a-f]{64})\z' -or -not $env:VS_BUILD_DATE) { throw 'Build provenance requires the full archive commit and its git %%cI date' };" ^
   "$culture = [Globalization.CultureInfo]::InvariantCulture;" ^
-  "$date = [DateTimeOffset]::ParseExact($env:VS_BUILD_DATE, 'yyyy-MM-ddTHH:mm:sszzz', $culture);" ^
+  "$date = [DateTimeOffset]::ParseExact($env:VS_BUILD_DATE, [string[]]@('yyyy-MM-ddTHH:mm:sszzz', 'yyyy-MM-ddTHH:mm:ssK'), $culture, [Globalization.DateTimeStyles]::None);" ^
   "Copy-Item -LiteralPath 'tools/picture_font.json' -Destination 'godot/tools/picture_font.json' -Force;" ^
   "@{commit = $env:VS_BUILD_COMMIT; commit_date = $date.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ', $culture)} | ConvertTo-Json -Compress | Set-Content -LiteralPath 'godot/build_info.json' -Encoding Ascii"
 exit /b %ERRORLEVEL%

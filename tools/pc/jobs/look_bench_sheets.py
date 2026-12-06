@@ -151,10 +151,12 @@ def main():
         if not have:
             continue
         n = max(len(A[(rid, c)][0]) for c in have)
+        # Review rows keep the full source strip but show just the named beats.
+        picks = [i for i, sample in enumerate(A[(rid, have[0])][1]) if sample.get("review")] or list(range(n))
         line_h = cell[1] + LABEL_H + (LABEL_H if before else 0)
         per_cam = (2 if before else 1)
         H = 34 + len(have) * per_cam * line_h
-        W = 90 + n * cell[0]
+        W = 90 + len(picks) * cell[0]
         sheet = Image.new("RGB", (W, H), BG)
         dr = ImageDraw.Draw(sheet)
         text(dr, (8, 6), "%s   [%s]   %s" % (r["label"], r["group"], ("before %s (top) / after %s (bottom)" % (lb, la)) if before else la), FB)
@@ -170,20 +172,31 @@ def main():
                 text(dr, (6, y + cell[1] // 2 - 18), "cam %d" % c, FB)
                 if which:
                     text(dr, (6, y + cell[1] // 2 + 6), which, F, DIM)
-                for i, im in enumerate(cells):
-                    sheet.paste(im, (90 + i * cell[0], y))
+                for col, i in enumerate(picks):
+                    if i >= len(cells):
+                        continue
+                    x = 90 + col * cell[0]
+                    sheet.paste(cells[i], (x, y))
                     if which != "before" and i < len(times):
-                        text(dr, (92 + i * cell[0], y + cell[1] + 2), "t %+.3f s" % times[i]["t"], F, DIM)
+                        sample = times[i]
+                        label = "%st %+.3f s" % (sample["review"] + "  " if sample.get("review") else "", sample["t"])
+                        pixels = sample.get("rupture_pixels")
+                        if pixels is not None:
+                            label += "  |  %d px, mean RGB %s" % (pixels["pixel_area"], pixels["mean_rgb"])
+                        text(dr, (x + 2, y + cell[1] + 2), label, F, DIM)
                 if which == "after":
-                    for i, im in enumerate(cells):
-                        d = diff(cb[i] if i < len(cb) else None, im)
+                    for col, i in enumerate(picks):
+                        if i >= len(cells):
+                            continue
+                        x = 90 + col * cell[0]
+                        d = diff(cb[i] if i < len(cb) else None, cells[i])
                         diffs.append({"part": "moments", "id": rid, "group": r["group"], "cam": c, "cell": i,
                                       "t": times[i]["t"] if i < len(times) else None, "diff": d})
                         if d is not None:
                             col = RED if d > a.tol else GREEN
-                            text(dr, (92 + i * cell[0] + 110, y + cell[1] + 2), "diff %.2f" % d, F, col)
+                            text(dr, (x + (390 if times[i].get("review") else 112), y + cell[1] + 2), "diff %.2f" % d, F, col)
                             if d > a.tol:
-                                dr.rectangle((90 + i * cell[0], y, 90 + (i + 1) * cell[0] - 1, y + cell[1] - 1), outline=RED, width=3)
+                                dr.rectangle((x, y, x + cell[0] - 1, y + cell[1] - 1), outline=RED, width=3)
                 y += line_h
         PICTURES.save(sheet, os.path.join(a.out, "moments", rid + ".jpg"), sources=sheet_sources, quality=a.quality)
 

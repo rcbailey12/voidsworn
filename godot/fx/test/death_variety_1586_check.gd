@@ -2,7 +2,7 @@ extends SceneTree
 const GUARD = preload("res://tools/ci/check_guard.gd")
 # Issue 1586 (Neon's Nov 21-22 death audit): death variety from beats, on box stand-ins with the strained death on.
 # 1. faction beats on a big hull: Sunward ember ticks, Navy blackout on one frame at the split, Hullbreaker tether snap and
-#    cook-offs, Glasswright fracture web without long rays (issue 2814), Eclipse inward snap, Chorus twitches;
+#    cook-offs, Glasswright fracture web on the pane material (issue 2533), Eclipse inward snap, Chorus twitches;
 #    the scene dim stays Eclipse only (R389)
 # 2. kill causes: flay (jets along the shot and extra shreds), ram (crush sparks and an off-centre spin on the pieces),
 #    tidal (with a star), dark (corridor lights, beacon) and board (a dark hulk with airlock vents, no breaking blast)
@@ -16,17 +16,9 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const BEATS := preload("res://fx/fx_death_beats.gd")
-const POOLS := preload("res://fx/fx_pool.gd")
+const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const CAM_RIG := preload("res://render/camera_rig.gd")
 var failures := 0
-
-
-class RibSpy extends FX:
-	var longest_rib := 0.0
-
-	func rib(p: Vector3, dir: Vector3, length: float, t: float, life: float, col: Color, i: float, w0: float, w1: float, kind: int) -> void:
-		longest_rib = maxf(longest_rib, length)
-		super.rib(p, dir, length, t, life, col, i, w0, w1, kind)
 
 
 func _init() -> void:
@@ -62,11 +54,9 @@ func _run() -> void:
 			continue
 		for radius in [170.0, 60.0, 26.0]:
 			var glass := await _kill(fac, "Cruiser", 1.0, "blast", 12.0, false, Vector3.INF, "k", false, false, -1, false, radius)
-			check(glass.overlay_on and glass.overlay_off, "ithar c%d: tear overlays attach to both hull meshes, then detach at the split" % radius)
-			check(int(glass.web_ribs) >= 5, "ithar c%d: %d white fracture lines before the split" % [radius, glass.web_ribs])
-			# Hull-bound fracture lines reach 0.18 L. The removed rays reached 0.50 L.
-			check(float(glass.longest_rib_fraction) <= 0.20,
-				"ithar c%d: longest death rib is %.3f hull lengths (limit 0.20)" % [radius, glass.longest_rib_fraction])
+			check(glass.pane_webs == 2 and not glass.overlay_on and glass.overlay_off,
+				"ithar c%d: both hull surfaces shade the pane web with no separate overlay" % radius)
+			check(glass.tell_ribs == 0, "ithar c%d: no pre-break ribbons (%d)" % [radius, glass.tell_ribs])
 			if radius == 170.0:
 				res[fac] = glass
 	check(_has(res["voidsworn"]["beats"], "embers"), "voidsworn: ember ticks on the hot seams")
@@ -76,7 +66,7 @@ func _run() -> void:
 	check(_count(res["corsair"]["beats"], "cookoff") == 2, "corsair: two late cook-offs (%d)" % _count(res["corsair"]["beats"], "cookoff"))
 	check(res["hegemony"]["strain_runs"], "hegemony: the plating strain keeps its clock through the blackout tell (Neon on PR 1666)")
 	check(_has(res["ithar"]["beats"], "web"), "ithar: fracture web in the tell")
-	check(int(res["voidsworn"]["web_ribs"]) == 0, "voidsworn: no Glasswright web")
+	check(res["voidsworn"]["pane_webs"] == 0, "voidsworn: no Glasswright web")
 	check(_has(res["deathless"]["beats"], "implode"), "deathless: the core snaps inward")
 	check(_count(res["chorus"]["beats"], "twitch") >= 1 and _count(res["chorus"]["beats"], "twitch_step") >= 16, "chorus: two or three eased twitches really turn the pieces (%d steps)" % _count(res["chorus"]["beats"], "twitch_step"))
 	check(int(res["ithar"]["smoke"]) == 0, "ithar: no smoke or vapour from the beats (clean collapse; %d)" % int(res["ithar"]["smoke"]))
@@ -114,12 +104,12 @@ func _run() -> void:
 	check(_has(rp["beats"], "ram_prow"), "ram recoil: the rammer's crush is at its prow (%s)" % str(rp["beats"]))
 	# Glasswright flay: no vapour from the jets
 	var gf := await _kill("ithar", "Cruiser", 1.0, "flay", 4.0, true)
-	check(_has(gf["beats"], "flay") and int(gf["smoke"]) == 0, "ithar flay: glass glints, no vapour (%d smoke)" % int(gf["smoke"]))
+	check(_has(gf["beats"], "flay") and int(gf["smoke"]) == 0, "ithar flay: no vapour (%d smoke)" % int(gf["smoke"]))
 	# acid melt (R398, Neon on PR 1666): no faction beat, archetype, smoke or vapour on top of the melt
 	for fac in ["corsair", "voidsworn", "hegemony", "ithar"]:
 		var ml := await _kill(fac, "Cruiser", 1.0, "melt", 12.0)
 		check(ml["beats"] == ["melt"], "melt %s: only the melt's own look (%s)" % [fac, str(ml["beats"])])
-		check(int(ml["smoke"]) == 0, "melt %s: no smoke or vapour sprites from the beats (%d)" % [fac, int(ml["smoke"])])
+		check(int(ml["smoke"]) == 0, "melt %s: no gas cards from the beats (%d)" % [fac, int(ml["smoke"])])
 		check(ml["overlay_on"] and ml["overlay_off"], "melt %s: acid overlays attach to both hull meshes, then detach at the split" % fac)
 	var ms := await _kill("corsair", "Destroyer", 0.6, "melt", 2.0, false, Vector3.INF, "m1")
 	check(ms["beats"] == ["melt"], "melt small: no archetype (%s)" % str(ms["beats"]))
@@ -129,7 +119,7 @@ func _run() -> void:
 	# the roll dies without the big fireball: its own spark end, no smoke body
 	var rl := await _kill("corsair", "Destroyer", 0.6, "blast", 2.0, false, Vector3.INF, "r1", false, false, 2)
 	check(_has(rl["beats"], "arch_roll") and _has(rl["beats"], "roll_end"), "roll: the small spark end (%s)" % str(rl["beats"]))
-	check(int(rl["smoke"]) <= 5, "roll: no smoke body or fireball (%d smoke sprites, the five flank vents only)" % int(rl["smoke"]))
+	check(int(rl["smoke"]) <= 5, "roll: no smoke body or fireball (%d gas cards, flank vents only)" % int(rl["smoke"]))
 	# the torch keeps its exhaust trail through the flare
 	var tc := await _kill("hegemony", "Destroyer", 0.6, "blast", 0.5, false, Vector3.INF, "t1", false, false, 0)
 	check(_has(tc["beats"], "arch_torch") and int(tc["trail_pts"]) >= 3, "torch: the drive trail keeps drawing through the flare (%d new points after the kill)" % int(tc["trail_pts"]))
@@ -157,13 +147,13 @@ func _run() -> void:
 	var wg := await _kill("hegemony", "Squadron", 0.3, "blast", 1.0, true, Vector3.INF, "wing", true)
 	check(_has(wg["beats"], "corkscrew") and wg.smoke > 0 and wg.puff, "strike craft: a blast leaves a corkscrew and a puff")
 	var acid := await _kill("hegemony", "Squadron", 0.3, "melt", 1.0, true, Vector3.INF, "wing", true)
-	check(acid.melting and acid.smoke == 0 and not acid.puff, "acid-killed metal wing: melt, %d smoke sprites, delayed puff %s" % [acid.smoke, acid.puff])
+	check(acid.melting and acid.smoke == 0 and not acid.puff, "acid-killed metal wing: melt, %d gas cards, delayed puff %s" % [acid.smoke, acid.puff])
 	for fac in ["ithar", "chorus"]:
 		var wing := await _kill(fac, "Squadron", 0.3, "blast", 1.0, true, Vector3.INF, "wing", true)
 		if fac == "ithar":
-			check(wing.shard_tints == [2.0, 2.0], "Glasswright wing sheds two glass shards")
+			check(wing.shard_profiles.size() == 2 and wing.shard_profiles.all(func(profile): return profile >= FRAGMENTS.GLASS), "Glasswright wing sheds two glass shards")
 		else:
-			check(wing.shard_tints.is_empty() and wing.bile_flecks == 2, "Chorus wing sheds two wet flecks in its damage colour")
+			check(wing.shard_profiles.is_empty() and wing.scutes == 2, "Chorus wing sheds two scutes from its own skin")
 	# 6. the battle's view cause: _play_batch reads the marks with view_causes over the whole batch, so these batches are
 	# exactly what playback sees, the grouped volley path included (Artoo on PR 1666, recheck of 852fbd8a)
 	var B = load("res://scenes/battle/battle.gd")
@@ -218,8 +208,7 @@ func _debris_check() -> void:
 	fx.manual = true
 	fx.setup({"quality": "high", "camera": cam, "shake": 0.0})
 	fx.spr_kinds = {}
-	var want := {"voidsworn": [1, 0.0], "hegemony": [1, 0.0], "corsair": [1, 0.0], "ithar": [1, 2.0], "deathless": [1, 0.0], "chorus": [0, -1.0]}
-	for fac in want:
+	for fac: String in ["voidsworn", "hegemony", "corsair", "ithar", "deathless", "chorus"]:
 		var holder := Node3D.new()
 		world.add_child(holder)
 		var mi := MeshInstance3D.new()
@@ -235,28 +224,29 @@ func _debris_check() -> void:
 			var nb: int = DEATH.seeds_for(s, "big", r1).size()
 			var nr: int = DEATH.seeds_for(s, "ram", r2).size()
 			check(nr == nb, "ram: cut into as many pieces as a big kill (%d, big %d)" % [nr, nb])
-		var pool = fx.pools["shd"]
-		var n0: int = int(pool.emitted)
-		var k0: int = int((fx.spr_kinds as Dictionary).get(20, 0))
+		var pool := fx.pools["plate"] as FRAGMENTS.Pool
+		var n0 := pool.emitted
+		var scutes := _scute_count(fx)
 		var launch_heat := 0.6
 		BEATS.debris(fx, s, Vector3.ZERO, fx.now, 1.0, Vector3.UP, 0.1, launch_heat)
-		var pend: PackedFloat32Array = pool.pending   # one row repeated per vertex: the last 20 floats are the new shard
-		var shards: int = int(pool.emitted) - n0
-		var w: Array = want[fac]
-		check(shards == int(w[0]), "%s: %d debris shard (want %d)" % [fac, shards, int(w[0])])
+		var shards := pool.emitted - n0
+		check(shards == (0 if fac == "chorus" else 1), "%s: fragments come from its shared source" % fac)
 		if shards == 1:
-			var tint: float = pend[pend.size() - 20 + 18]
-			var heat: float = pend[pend.size() - 20]
-			check(is_equal_approx(tint, float(w[1])), "%s: shard look %.1f (want %.1f)" % [fac, tint, float(w[1])])
-			var want_heat := 0.0 if fac in ["deathless", "hegemony"] else launch_heat
+			var fragment: PackedFloat32Array = pool.particles.back()
+			var profile := int(fragment[18])
+			var heat: float = fragment[3]
+			check((profile >= FRAGMENTS.GLASS) == (fac == "ithar"), "%s: glass only uses the glass shard profile" % fac)
+			var want_heat := launch_heat if fac in ["voidsworn", "corsair"] else 0.0
 			check(is_equal_approx(heat, want_heat), "%s: shard heat %.2f (want %.2f)" % [fac, heat, want_heat])
 		else:
-			check(int((fx.spr_kinds as Dictionary).get(20, 0)) > k0, "%s: a wet fleck in place of the shard" % fac)
+			check(_scute_count(fx) == scutes + 1, "%s: a live-painted scute in place of a plate" % fac)
 		var sparks = fx.pools["stk"]
 		var spark_before: int = sparks.emitted
 		BEATS._ram(fx, s, fx.now)
 		if fac == "chorus":
 			check(sparks.emitted == spark_before, "Chorus ram throws wet flecks, no sparks")
+		elif fac == "ithar":
+			check(sparks.emitted == spark_before, "Glasswright ram death does not throw free glints")
 		else:
 			var last: PackedFloat32Array = sparks.pending.slice(sparks.pending.size() - 20)
 			var expected: Color = fx.spark_colour(fac, fx.SparkRole.DEATH)
@@ -306,7 +296,7 @@ func _kill(fac: String, cls: String, size: float, cause: String, secs: float, sh
 	mi2.scale = Vector3(0.5, 0.5, 0.5)
 	mi2.set_surface_override_material(0, StandardMaterial3D.new())
 	holder.add_child(mi2)
-	var fx := RibSpy.new()
+	var fx := FX.new()
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "camera": cam, "shake": 0.0, "reduce_flashing": calm})
@@ -326,10 +316,9 @@ func _kill(fac: String, cls: String, size: float, cause: String, secs: float, sh
 	if shot:
 		s.set_meta("last_hit", [s.hull.c + Vector3(0, 0, s.hull.W * 0.5), Vector3(0, 0, -1), fx.now])
 	fx.rib_log.clear()
-	fx.longest_rib = 0.0
 	var spr0 := _kinds(fx)
-	var shard_start: int = fx.pools["shd"].pending.size()
-	var smoke_start: int = fx.pools["smk"].pending.size()
+	var fragments := fx.pools["plate"] as FRAGMENTS.Pool
+	var shard_start := fragments.particles.size()
 	fx.death(sid, cause)
 	var T: float = fx.now
 	var res := {"fac": fac, "dimmed": false, "lit_before": true, "dark_after": false, "strain_runs": false, "power_mats": 0, "smoke": 0, "corridor_sprites": 0, "trail_pts": 0}
@@ -337,25 +326,27 @@ func _kill(fac: String, cls: String, size: float, cause: String, secs: float, sh
 	if wing:
 		res["melting"] = DEATH.melting(s)
 		res["puff"] = false
-		res["shard_tints"] = []
-		# Read one packed vertex per new particle. Shards carry the tint at 18, sprites carry the kind there and RGB at 12.
-		var shards: PackedFloat32Array = fx.pools["shd"].pending
-		for row in range(shard_start, shards.size(), fx.pools["shd"].vpp * POOLS.STRIDE):
-			res.shard_tints.append(shards[row + 18])
-		var smoke: PackedFloat32Array = fx.pools["smk"].pending
-		var bile: Color = s.fac.damage_glow * 0.6
-		res["bile_flecks"] = 0
-		for row in range(smoke_start, smoke.size(), fx.pools["smk"].vpp * POOLS.STRIDE):
-			if smoke[row + 18] == 20 and Vector3(smoke[row + 12], smoke[row + 13], smoke[row + 14]).is_equal_approx(Vector3(bile.r, bile.g, bile.b)):
-				res.bile_flecks += 1
+		res["shard_profiles"] = []
+		for row in range(shard_start, fragments.particles.size()):
+			res.shard_profiles.append(int(fragments.particles[row][18]))
+		res["scutes"] = _scute_count(fx)
+	var seen_gas := {}
 	var split_t := T + (float(s.get_meta("death_timeline").cut) if s.has_meta("death_timeline") else 0.72)
+	res["pane_webs"] = 0
 	for i in int(secs * 60.0):
 		fx.step(1.0 / 60.0)
 		await process_frame
-		if wing and not res.puff:
-			for pic in world.find_children("fx_beat_impact*", "MeshInstance3D", true, false):
-				if pic.visible and pic.get_meta("fx_picture_kind", "") == "impact":
-					res.puff = true
+		if i == 29:
+			for hull_mesh in [mi, mi2]:
+				var m := hull_mesh.get_active_material(0) as ShaderMaterial
+				if m != null:
+					var span: Variant = m.get_shader_parameter("glass_web_span")
+					if span is Vector2 and span.y > 0.0 and float(m.get_shader_parameter("death_age")) >= 0.4:
+						res["pane_webs"] += 1
+		for pic in fx.find_children("fx_shared_gas*", "MeshInstance3D", false, false):
+			if pic.get_meta("pic_live", false):
+				seen_gas[Vector2i(pic.get_instance_id(), int(pic.get_meta("pic_gen", 0)))] = true
+				if wing: res["puff"] = true
 		if fx.get("_dim_t0") != null and float(fx.get("_dim_t0")) >= 0.0: res["dimmed"] = true
 		if s.has_meta("death_blackout_at"):
 			var at: float = s.get_meta("death_blackout_at")
@@ -380,14 +371,11 @@ func _kill(fac: String, cls: String, size: float, cause: String, secs: float, sh
 				res["trail_pts"] = maxi(int(res["trail_pts"]), fresh)
 	res["beats"] = BEATS.beats(s)
 	res["overlay_off"] = mi.material_overlay == null and mi2.material_overlay == null
-	var web_c := Color(0.95, 0.97, 1.0)
-	res["web_ribs"] = 0
+	res["tell_ribs"] = 0
 	for r in fx.rib_log:
-		var rt: float = float(r[0])
-		if (r[1] as Color).is_equal_approx(web_c) and rt < split_t: res["web_ribs"] += 1
-	res["longest_rib_fraction"] = fx.longest_rib / s.hull.L
+		if float(r[0]) < split_t: res["tell_ribs"] += 1
 	var spr1 := _kinds(fx)
-	res["smoke"] = int(spr1.get(3, 0)) - int(spr0.get(3, 0)) + int(spr1.get(7, 0)) - int(spr0.get(7, 0))
+	res["smoke"] = seen_gas.size()
 	res["corridor_sprites"] = int(spr1.get(18, 0)) - int(spr0.get(18, 0))
 	res["spin"] = s.get_meta("death_spin", 0.0)
 	res["hulk"] = bool(s.get_meta("death_hulk", false))
@@ -399,6 +387,11 @@ func _kill(fac: String, cls: String, size: float, cause: String, secs: float, sh
 	world.queue_free()
 	await process_frame
 	return res
+
+
+func _scute_count(fx: Node) -> int:
+	return fx.find_children("*", "MeshInstance3D", true, false).filter(
+		func(node): return node.get_meta("rupture_part", "") == "scute_chip").size()
 
 
 # Sprites emitted so far, by kind (fx.spr_kinds, on for this check).

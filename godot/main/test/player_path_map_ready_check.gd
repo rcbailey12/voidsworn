@@ -3,6 +3,7 @@ extends SceneTree
 # profile the map was still loading when the recorder pressed Jump, map3d.fly_to dropped it, and every recording failed
 # at "jump to 0-0 did not open" (SND1B and LOAD14, Nov 21). This drives the recorder's own _map_ready with a stand-in map.
 const PlayerPath := preload("res://main/player_path.gd")
+const BattleHud := preload("res://ui/battle/hud.gd")
 var fails := 0
 
 
@@ -90,7 +91,24 @@ func _run() -> void:
 		check(retry.search(timeout_row) != null, "the launcher retries a map still loading at battle zero: " + timeout_row)
 		check(retry.search(jump_row) != null, "the launcher retries a dropped first jump: " + jump_row)
 		check(retry.search(later_row) == null, "the launcher does not retry a later battle's failure")
+	# 5. Issue 2985: use the real end card so a change to the HUD button's name breaks this test.
+	var hud := BattleHud.new()
+	root.add_child(hud)
+	var actions := []
+	hud.action.connect(func(act: String, _arg: Variant): actions.append(act))
+	hud.show_end("Victory", "Test", true, true, "A new win card caption")
+	fm.quit_code = -1
+	check(pp._press(hud.endcard, "BattleResultContinue", true) and actions == ["continue"] and fm.quit_code == -1,
+		"the recorder presses the win card button by name, regardless of its caption")
+	hud.show_end("Victory", "Test", true)   # this card has Fight again and Quit, but no Continue
+	pp.report_file = FileAccess.open(log_path, FileAccess.WRITE)
+	check(not pp._press(hud.endcard, "BattleResultContinue", true) and fm.quit_code == 1 and actions == ["continue"],
+		"a missing win card button ends the recording without pressing another button")
+	var failure = JSON.parse_string(FileAccess.get_file_as_string(log_path))
+	check(failure is Dictionary and failure.get("kind") == "failure" and failure.get("battle") == 1
+		and str(failure.get("reason")).contains("button named 'BattleResultContinue' is missing"),
+		"the trace names the missing button and the battle")
 	DirAccess.remove_absolute(log_path)
-	pp.free(); ui.free(); fm.free()
+	pp.free(); ui.free(); fm.free(); hud.free()
 	print("PLAYER PATH MAP READY " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 	quit(0 if fails == 0 else 1)

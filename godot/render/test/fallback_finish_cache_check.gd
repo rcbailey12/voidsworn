@@ -1,7 +1,7 @@
 extends SceneTree
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const HT := preload("res://render/hull_table.gd")
-# Artoo (PR 2689, issue 2392): hull_table FINISH is baked into every plain fallback hull in gen/hulls. The builder's cache
+# Artoo (PR 2689, issue 2392): the faction finish is baked into every plain fallback hull in gen/hulls. The builder's cache
 # used to key only on GEN_VERSION, so a changed finish left the old colour on a reused build. This proves a fresh build
 # bakes the current finish, a cache entry carrying another finish is rebuilt, and a matching entry is kept.
 # Runs the real builder against a temp repo holding only the Chorus bio-titan JSON, in its own user:// folder.
@@ -106,19 +106,20 @@ func _run() -> void:
 	# Neon (review 7346228380): the fallback finish is a mid-dark weathered horn, and both FACTIONS copies carry the
 	# same hull hex, so a drift in any one of the three files fails here.
 	var want_hex := "#574a38"
-	check(str(HT.FINISH["chorus"][0]) == want_hex, "the Chorus fallback finish is the weathered horn %s" % want_hex)
+	var finish := HT.finish("chorus")
+	check(str(finish[0]) == want_hex, "the Chorus fallback finish is the weathered horn %s" % want_hex)
 	# Neon (review at 12e53fe0): Chorus is a non-metal matte hard shell, so the finish and the baked material must both
 	# carry metallic 0.0 and roughness 0.58.
-	check(is_equal_approx(float(HT.FINISH["chorus"][1]), 0.0), "the Chorus fallback finish is non-metal (metallic 0.0)")
-	check(is_equal_approx(float(HT.FINISH["chorus"][2]), 0.58), "the Chorus fallback finish is matte (roughness 0.58)")
+	check(is_equal_approx(float(finish[1]), 0.0), "the Chorus fallback finish is non-metal (metallic 0.0)")
+	check(is_equal_approx(float(finish[2]), 0.58), "the Chorus fallback finish is matte (roughness 0.58)")
 	for path in ["res://rules/data/tables.json", "res://campaign/data/campaign_tables.json"]:
 		var doc = JSON.parse_string(FileAccess.get_file_as_string(path))
 		check(doc is Dictionary, "reads %s" % path)
 		if doc is Dictionary:
 			var fac: Dictionary = doc.get("tables", {}).get("FACTIONS", {}).get("chorus", {})
 			check(str(fac.get("hull", "")) == want_hex, "%s Chorus hull is the weathered horn %s" % [path, want_hex])
-	var want := Color.html(str(HT.FINISH["chorus"][0]))
-	var key := HT.finish_key(HT.FINISH["chorus"])
+	var want := Color.html(str(finish[0]))
+	var key := HT.finish_key(finish)
 	# 1. a fresh build bakes the current finish and records it in the cache entry
 	builder()
 	check(manifest().has("version"), "the full build finished the manifest under --gen")
@@ -129,13 +130,13 @@ func _run() -> void:
 	var mat1 := material(str(e1.get("res", "")))
 	check(mat1 != null, "the fresh fallback hull holds a StandardMaterial3D")
 	if mat1 != null:
-		check(is_equal_approx(mat1.metallic, float(HT.FINISH["chorus"][1])), "the fresh fallback hull metallic is %s" % HT.FINISH["chorus"][1])
-		check(is_equal_approx(mat1.roughness, float(HT.FINISH["chorus"][2])), "the fresh fallback hull roughness is %s" % HT.FINISH["chorus"][2])
+		check(is_equal_approx(mat1.metallic, float(finish[1])), "the fresh fallback hull metallic is %s" % finish[1])
+		check(is_equal_approx(mat1.roughness, float(finish[2])), "the fresh fallback hull roughness is %s" % finish[2])
 	# 2. a reused entry from another finish is rebuilt, restoring the current colour
 	var m := manifest()
 	var hulls: Dictionary = m.get("hulls", {})
 	if hulls.has(CODE):
-		hulls[CODE]["finish"] = "#000000|0|0"   # any finish other than hull_table FINISH, as an older cache would carry
+		hulls[CODE]["finish"] = "#000000|0|0"   # any finish other than the current one, as an older cache would carry
 		write_manifest(m)
 		var log2 := builder()
 		check("[assets] hull %s" % CODE in log2, "a reused cache entry with another finish rebuilds the fallback hull")

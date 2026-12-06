@@ -357,14 +357,12 @@ static func hit_embers(fx, p: Vector3, n: Vector3, T: float, k: float, n_pts: in
 
 # fx_death.tear_particles: the thermal tear's sparks off its normal.
 static func tear(fx, p: Vector3, n: Vector3, L: float, inherited: Vector3, faction: String) -> void:
+	if is_glass(faction): return
 	var tint: Color = fx.spark_colour(faction, fx.SparkRole.DEATH)
 	if tint.a <= 0.0:
 		return
 	var r := _rng(p, fx.now, 0x7ea1)
 	var count := 26 if fx.quality == "max" else 13
-	if is_glass(faction):
-		glints(fx, r, p, n, n, fx.now, tint, count, L * 0.5, 0.45, L * 0.0028, 0.5, 1.0, 3.0, 0.1, inherited)
-		return
 	spray(fx, r, p, n, n, fx.now, tint, count, L * 0.40, 0.55, L * 0.0021, 0.5, 1.1, 2.4, 0.1, inherited)
 	ember_drift(fx, r, p, n, fx.now + 0.05, tint, count / 5, L * 0.08, L * 0.003, 1.2, 2.2, 2.0, inherited)
 
@@ -372,17 +370,14 @@ static func tear(fx, p: Vector3, n: Vector3, L: float, inherited: Vector3, facti
 # fx_death._big_core: the core's shrapnel sparks. A torn burst: a cone away from a big or ram kill, otherwise a ring in the
 # plane of the break. Returns nothing; the caller burns today's draws.
 static func core_sparks(fx, s, p: Vector3, capital: bool, cause: String, away: Vector3, axis_w: Vector3) -> void:
-	var key := PILOT.death_key(s)
-	if not key.is_empty() and PILOT.draw(fx, key, "sparks", p, away, fx.now, s.hull.L * 0.85, 1.2, 1.5,
-			0.0, false, s, null, s.get_meta("death_velocity", Vector3.ZERO) * 0.5) != null:
-		return
+	if is_glass(s.faction): return
+	if PILOT.death_key(s) == PILOT.SUNWARD: return
 	var tint: Color = fx.spark_colour(s.faction, fx.SparkRole.DEATH)
 	if tint.a <= 0.0:
 		return
 	var L: float = s.hull.L
 	var r := _rng(p, fx.now, 0xc0e5)
 	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO) * 0.5
-	var glass := is_glass(s.faction)
 	var many := (40 if capital else 32) if fx.quality == "max" else (20 if capital else 16)
 	# directions: the break's own plane, or a cone away from the impact
 	var dirs := []
@@ -400,38 +395,15 @@ static func core_sparks(fx, s, p: Vector3, capital: bool, cause: String, away: V
 		var sp := L * lerpf(0.16, 0.62, pow(f, 1.7))
 		var v := d * sp
 		var t: float = fx.now + r.randf() * 0.07
-		if glass:
-			emit(fx, p, t, r.randf_range(0.7, 1.4), tint, 4.2 * r.randf_range(0.7, 1.2), inherited + v * 0.7,
-				r.randf_range(0.04, 0.08), maxf(L * 0.0035, 0.05), r.randf_range(1.5, 2.4),
-				r.randf_range(0.5, 1.5) * (1.0 if r.randf() < 0.5 else -1.0), _curl_axis(r, v), GLINT, r.randf())
-			continue
 		var life := lerpf(0.65, 1.5, clampf(0.3 * r.randf() + 0.7 * f, 0.0, 1.0))
 		var curl := lerpf(6.0, 3.2, f) * (1.0 if r.randf() < 0.5 else -1.0) * r.randf_range(0.75, 1.2)
 		emit(fx, p, t, life, tint, lerpf(2.2, 3.2, f), inherited + v, lerpf(0.18, 0.30, f), maxf(L * 0.0022, 0.03) * lerpf(0.8, 1.2, f),
 			lerpf(3.0, 2.1, f), curl, _curl_axis(r, v), STREAK, r.randf())
-	if not glass:
-		# the cooling coals the burst leaves: a slow loose shell of embers drifting off the core
-		var few := (12 if capital else 9) if fx.quality == "max" else (6 if capital else 4)
-		for j in few:
-			var d := _rdir(r)
-			var v := d * L * r.randf_range(0.05, 0.22)
-			emit(fx, p + d * L * 0.03, fx.now + 0.05 + r.randf() * 0.25, r.randf_range(1.6, 2.8), tint, 2.2 * r.randf_range(0.7, 1.2),
-				inherited + v, r.randf_range(0.10, 0.16), maxf(L * 0.004, 0.05), r.randf_range(0.8, 1.4),
-				r.randf_range(0.8, 2.0) * (1.0 if r.randf() < 0.5 else -1.0), _curl_axis(r, v), EMBER, r.randf())
-
-
-# fx_death._glitter_inner: the Glasswrights' stored light spilling as glittering dust that drifts and fades slowly.
-static func glitter(fx, s, p: Vector3, L: float) -> void:
-	var tint: Color = fx.spark_colour(s.faction, fx.SparkRole.DEATH)
-	if tint.a <= 0.0:
-		return
-	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
-	var r := _rng(p, fx.now, 0x9117)
-	var count := 44   # today throws 36 at every quality above low
-	for j in count:
+	# the cooling coals the burst leaves: a slow loose shell of embers drifting off the core
+	var few := (12 if capital else 9) if fx.quality == "max" else (6 if capital else 4)
+	for j in few:
 		var d := _rdir(r)
-		d.y *= 0.4
-		var v := d.normalized() * L * r.randf_range(0.03, 0.20)
-		emit(fx, p + d * L * 0.05, fx.now + r.randf() * 0.45, r.randf_range(1.6, 3.2), tint, 3.0 * r.randf_range(0.6, 1.3),
-			inherited + v, r.randf_range(0.04, 0.09), maxf(L * 0.0022, 0.03), r.randf_range(0.6, 1.1),
-			r.randf_range(0.4, 1.4) * (1.0 if r.randf() < 0.5 else -1.0), _curl_axis(r, v), GLINT, r.randf())
+		var v := d * L * r.randf_range(0.05, 0.22)
+		emit(fx, p + d * L * 0.03, fx.now + 0.05 + r.randf() * 0.25, r.randf_range(1.6, 2.8), tint, 2.2 * r.randf_range(0.7, 1.2),
+			inherited + v, r.randf_range(0.10, 0.16), maxf(L * 0.004, 0.05), r.randf_range(0.8, 1.4),
+			r.randf_range(0.8, 2.0) * (1.0 if r.randf() < 0.5 else -1.0), _curl_axis(r, v), EMBER, r.randf())

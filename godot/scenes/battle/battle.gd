@@ -719,7 +719,10 @@ func start_default() -> void:
 	var maps := ["open", "belt", "station", "planet", "storm", "graveyard"]
 	var g: Array = groups.get(fac, groups["hegemony"])[rng.randi() % 3]
 	var sc := {"seed": seed, "sector": 1, "admiral": "vex", "fleet": ["penitent", "harrow", "warden"], "fac": fac,
-		"obj": "rout", "shape": "open", "map": str(args.get("map", maps[rng.randi() % maps.size()])), "dep": "line", "kind": "battle"}
+		"obj": "rout", "shape": "open", "map": str(args.get("map", maps[rng.randi() % maps.size()])), "dep": "line", "kind": "battle", "undo": true}
+	# The enemy fleet is rolled during scenario setup, before _begin applies the scene settings.
+	if ai_level in ["standard", "veteran"]:
+		sc["ai"] = ai_level
 	# #271 HUD captures (docs/shots/ui_redesign/build/CAPTURES.md): --fleet-size N repeats the default trio to N ships (the
 	# 20-ship fleet list); --ui-demo adds a Nemesis (Hegemony, built like test scenario s38 with current names) and Heat 3 (Hunted, Vengeful
 	# flagships), so every block of the shell has real rules state to show
@@ -773,6 +776,7 @@ func start_battle(run: Dictionary, cfg: Dictionary) -> void:
 
 # A battle with its rules initialized, including one handed over by the campaign.
 func begin_with(a) -> void:
+	_note_report_seed(a)
 	if a.phase == "halted":
 		_stop_before_battle(str(a.halted))
 		return
@@ -824,6 +828,7 @@ func _begin(a) -> void:
 	_threat_version = -1
 	_threat_one_ver = -1
 	api = a
+	_note_report_seed(a)
 	_sync_handoff()
 	last_progress = Time.get_ticks_msec() / 1000.0
 	_retire_room_task()
@@ -974,6 +979,13 @@ func _begin(a) -> void:
 		var world_opts := {"biome": wi.get("biome", {}) if wi.get("biome") is Dictionary else {}, "fac": _enemy_fac_of(vb), "hex_world": board.hex_world, "camera": cam, "environment": env,
 			"quality": str(args.get("quality", "max")), "pano": pano, "seed": int(wi.get("seed", 1)) if wi.get("seed") != null else 1, "finale": finale_fight,
 			"nebula_wake": args.has("nebula-wake") or str(args.get("nebula_wake", "false")) == "true"}
+		world_opts["title_backdrop"] = title_backdrop
+		world_opts["legacy_sky_control"] = args.has("legacy-sky-control")
+		world_opts["key_light"] = key_light
+		world_opts["reduce_motion"] = reduce_motion
+		world_opts["reduce_flashing"] = reduce_flashing
+		# The campaign passes a stage separately from its shared, stable bake setting.
+		world_opts["sky_stage"] = args.get("sky_stage", battle_cfg.get("sector", 1))
 		if args.has("sector_setting"): world_opts["sector_setting"] = args["sector_setting"]
 		if args.get("stop") is Dictionary: world_opts["stop"] = args["stop"]   # issue 1272: the stop's sky mood
 		if sliced:
@@ -2379,6 +2391,8 @@ var shake_scale := 1.0
 func set_fx_opts(rf: bool, sh: float) -> void:
 	reduce_flashing = rf
 	shake_scale = sh
+	if world != null:
+		world.set_sky_accessibility(reduce_motion, reduce_flashing, float(gfx.now) if gfx != null else 0.0)
 	if gfx != null:
 		if "reduce_flashing" in gfx:
 			gfx.reduce_flashing = rf
@@ -5284,6 +5298,16 @@ func _end_flow() -> void:
 	hud.set_target({})
 	if board != null:
 		board.set_process_unhandled_input(false)
+		if is_instance_valid(fx) and V.get("endCause") == "station_lost":
+			var hex: Dictionary = V.get("obj", {}).get("hex", {})
+			if not hex.is_empty():
+				var station := board.station_at(board.hex_world(hex.q, hex.r)) as Node3D
+				var faction := FLOOK.FALLBACK
+				for unit: Dictionary in V.get("units", []):
+					if unit.get("side") == "player":
+						faction = str(unit.get("fac", FLOOK.FALLBACK))
+						break
+				fx.station_fall(station, faction)
 	# issue 1559 item 8: Fight again (the menu) during the victory beat starts a new battle while this one still waits; its
 	# end card must not land in the new fight
 	var g := _gen
@@ -6844,7 +6868,7 @@ func _unhandled_input(e: InputEvent) -> void:
 func _on_key(k: int) -> void:
 	if _rules_halt_shown:
 		return
-	if hud.menu != null and is_instance_valid(hud.menu):
+	if is_instance_valid(hud.get("menu")):
 		# issue 1559 item 1: the menu is modal. Its own buttons take Enter, Space and the arrows; only Esc reaches the
 		# battle (it closes the menu). No order key (B, X, G, C, Q, E, 1 to 6, Backspace) acts behind it.
 		if k == KEY_ESCAPE:
@@ -6864,7 +6888,7 @@ func _on_key(k: int) -> void:
 		if k == KEY_ESCAPE:
 			_open_menu()
 		return
-	if hud.ask_panel != null and is_instance_valid(hud.ask_panel):
+	if is_instance_valid(hud.get("ask_panel")):
 		# issue 529: a tree prompt is open; 1 to 3 answer it, nothing else acts until it is answered
 		var a: Dictionary = V.get("ask") if V.get("ask") is Dictionary else {}
 		var opts: Array = a.get("opts", [])
@@ -8129,6 +8153,26 @@ func _attack_tip(t_id: String) -> String:
 	return t
 
 
+# The browser's Report a problem: the battle's facts, the errors and the log, ready to paste. Issue 3000 (Astra QA-06):
+# the version is project.godot's application/config/version (it read "dev" while that line was missing), and the seed is
+# the one noted when the battle began, so a report copied from the recovery menu still names it (the rules are not read
+# after a halt).
+func problem_report() -> Dictionary:
+	var lines: Array = Array(hud.log_text.get_parsed_text().split("\n"))
+	return {"version": str(ProjectSettings.get_setting("application/config/version", "dev")), "round": V.get("round"), "phase": api.phase if api != null else "",
+		"seed": _report_seed, "errors": errors, "log": lines.slice(maxi(0, lines.size() - 60))}
+
+
+var _report_seed = null   # the battle's seed, noted on begin (issue 3000)
+
+
+func _note_report_seed(a) -> void:
+	_report_seed = null
+	# a battle halted while it was set up may have no board yet: world_info() would fail on it
+	if a == null or not a.has_method("world_info") or a.get("R") == null or not (a.R.get("B") is Dictionary): return
+	_report_seed = a.world_info().get("seed")
+
+
 func _on_action(name: String, arg) -> void:
 	if _rules_halt_shown and name not in ["halt_exit", "report"]:
 		return
@@ -8255,11 +8299,7 @@ func _on_action(name: String, arg) -> void:
 		"menu_close":
 			hud.hide_menu()
 		"report":
-			# the browser's Report a problem: the battle's facts, the errors and the log, ready to paste
-			var lines: Array = Array(hud.log_text.get_parsed_text().split("\n"))
-			var rep := {"version": ProjectSettings.get_setting("application/config/version", "dev"), "round": V.get("round"), "phase": api.phase if api != null else "",
-				"seed": api.world_info().get("seed") if not _rules_halt_shown and api != null and api.has_method("world_info") else null, "errors": errors, "log": lines.slice(maxi(0, lines.size() - 60))}
-			DisplayServer.clipboard_set(JSON.stringify(rep, "  "))
+			DisplayServer.clipboard_set(JSON.stringify(problem_report(), "  "))
 			hud.toast("Problem report copied to the clipboard. Paste it wherever you report bugs.")
 		"opt":
 			_toggle_opt(str(arg))
@@ -8543,6 +8583,8 @@ func _toggle_opt(k: String) -> void:
 					vv.calm = reduce_motion
 			if gfx != null and "reduce_motion" in gfx:
 				gfx.reduce_motion = reduce_motion
+			if world != null:
+				world.set_sky_accessibility(reduce_motion, reduce_flashing, float(gfx.now) if gfx != null else 0.0)
 			option_changed.emit("reduce_motion", reduce_motion)
 		"uiscale":
 			var i := 0

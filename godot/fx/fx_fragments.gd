@@ -1,7 +1,10 @@
 extends RefCounted
+
+const RUPTURE := preload("res://fx/layers/rupture.gd")
 ## Closed pieces with a shared index layout, drawn by one MultiMesh.
 ## Each control point is (x, bend height, z, half thickness), ordered around the cap centre.
 
+const LOOK := preload("res://fx/faction_look.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const PLATE := 0
@@ -15,6 +18,7 @@ const WALL_LEVELS := Vector4(0.66, 0.38, -0.44, -0.66)
 const WALL_RINGS := 4
 const VERTICES := 2 * CAP + 2 * RIM * WALL_RINGS
 const DATA_COLUMNS := 9
+const INTERIOR_ROW := DATA_COLUMNS * 4 - 1
 const FINISH_SLOTS := 8
 const COMPAT_FINISH_SLOTS := 3
 const PROFILES := [
@@ -165,30 +169,64 @@ static func _add_face(vertices: PackedVector3Array, normals: PackedVector3Array,
 
 
 # The hull BVH keeps the shipping mesh's triangle order. Resolve its hit back to the
-# original part (the live hull may already have a damage material over that part).
-static func source(target, at: Vector3, normal: Vector3) -> Dictionary:
+# original part. Chorus scutes use the live paint on that part with their own chitin shading.
+static func source(target, at: Vector3, normal: Vector3, live := false, frame = null) -> Dictionary:
 	if target == null or target.hull.tm == null:
 		return {}
-	var inv: Transform3D = target.xf().affine_inverse()
+	var pose: Transform3D = frame if frame is Transform3D else target.xf()
+	var inv := pose.affine_inverse()
 	var p := inv * at
 	var out := (inv.basis * normal).normalized()
-	var finish := _source_at(target, p, out)
+	var finish := _source_at(target, p, out, live)
 	if not finish.is_empty():
 		return finish
 	# Running lights and other unpainted fittings can sit over the plate.
 	var u := out.cross(Vector3.UP if absf(out.y) < 0.8 else Vector3.RIGHT).normalized() * 0.22
 	var v := out.cross(u)
 	for shift: Vector3 in [u, -u, v, -v]:
-		finish = _source_at(target, p + shift, out)
+		finish = _source_at(target, p + shift, out, live)
 		if not finish.is_empty():
 			return finish
 	return {}
 
 
-static func _source_at(target, p: Vector3, out: Vector3) -> Dictionary:
+static func _source_at(target, p: Vector3, out: Vector3, live: bool) -> Dictionary:
 	var hit: Dictionary = target.hull.tm.intersect_segment(p + out * 0.13, p - out * 0.22)
 	if hit.is_empty():
 		return {}
+	return _finish_hit(target, hit, live)
+
+
+# A pilot mesh was cut from the dorsal shell. Locate its source patch on the installed
+# hull, even if a damage rebuild has replaced the visible triangles since arrival.
+static func paint_patch(target, p: Vector3, out: Vector3) -> Dictionary:
+	if target.hull.tm == null: return {}
+	var length: float = target.hull.L
+	var hit: Dictionary = target.hull.tm.intersect_segment(p + out * length, p - out * length)
+	if hit.is_empty(): return {}
+	var patch := _face_patch(target, hit)
+	if patch.is_empty(): return {}
+	var a: Vector3i = patch["corners"]
+	var row: Dictionary = patch["row"]
+	var si := int(row["surface"])
+	var material := _live_material(row)
+	if material == null: return {}
+	var arrays: Array = target.arrays_of(row["mesh"], si)
+	var ids: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	if not ids.is_empty(): a = Vector3i(ids[a.x], ids[a.y], ids[a.z])
+	var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV] if arrays[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var weights := Geometry3D.get_triangle_barycentric_coords(patch["point"], vertices[a.x], vertices[a.y], vertices[a.z])
+	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] != null else PackedColorArray()
+	var chart := PackedVector2Array([uv[a.x], uv[a.y], uv[a.z]]) if not uv.is_empty() else PackedVector2Array()
+	var from_part: Transform3D = (row["to_part"] as Transform3D).affine_inverse()
+	return {"material": material, "source": row["paint"], "uv": chart, "weights": weights,
+		"triangle": PackedVector3Array([from_part * vertices[a.x], from_part * vertices[a.y], from_part * vertices[a.z]]),
+		"contact": hit["position"],
+		"colors": PackedColorArray([colors[a.x], colors[a.y], colors[a.z]]) if not colors.is_empty() else PackedColorArray()}
+
+
+static func _face_patch(target, hit: Dictionary) -> Dictionary:
 	var face := int(hit["face_index"])
 	# Face numbers belong to the BVH. A damage rebuild can replace or split the live mesh's triangles.
 	for row in target.hull.bvh_ranges:
@@ -199,12 +237,33 @@ static func _source_at(target, p: Vector3, out: Vector3) -> Dictionary:
 				return {}
 			var at: Vector3 = (row["to_part"] as Transform3D) * (hit["position"] as Vector3)
 			var corners := HULL.face_corners(face - start, row["strip"])
-			var paint: BaseMaterial3D = row["paint"]
-			if paint == null or paint.albedo_texture == null:
-				return {}
-			var arrays: Array = target.arrays_of(row["mesh"], int(row["surface"]))
-			return _finish(mi.global_transform.basis, arrays, paint, corners, at)
+			return {"row": row, "point": at, "corners": corners}
 	return {}
+
+
+static func _live_material(row: Dictionary) -> Material:
+	var mi := row["mi"] as MeshInstance3D
+	var surface := int(row["surface"])
+	if mi.mesh == null or surface >= mi.mesh.get_surface_count(): return null
+	return mi.get_active_material(surface)
+
+
+static func _finish_hit(target, hit: Dictionary, live: bool) -> Dictionary:
+	var patch := _face_patch(target, hit)
+	if patch.is_empty(): return {}
+	var row: Dictionary = patch["row"]
+	var paint := row["paint"] as BaseMaterial3D
+	var shader: ShaderMaterial
+	if live:
+		var material := _live_material(row)
+		if material is BaseMaterial3D:
+			paint = material
+		elif material is ShaderMaterial and material.has_meta("fx_hull_source"):
+			paint = material.get_meta("fx_hull_source") as BaseMaterial3D
+			shader = material
+	if paint == null: return {}
+	var arrays: Array = target.arrays_of(row["mesh"], int(row["surface"]))
+	return _finish(row["mi"].global_transform.basis, arrays, paint, patch["corners"], patch["point"], shader)
 
 
 # Use the original BVH ranges. Damage can replace the visible surface, but the
@@ -216,10 +275,11 @@ static func warm_source(target) -> void:
 			target.arrays_of(row["mesh"], int(row["surface"]))
 
 
-static func _finish(world: Basis, arrays: Array, material: BaseMaterial3D, corners: Vector3i, at: Vector3) -> Dictionary:
+static func _finish(world: Basis, arrays: Array, material: BaseMaterial3D, corners: Vector3i, at: Vector3,
+		live: ShaderMaterial = null) -> Dictionary:
 	var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV] if arrays[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
-	if uv.is_empty():
-		return {}
+	if uv.is_empty() or material.albedo_texture == null:
+		return material_finish(material)
 	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
 	var a := corners.x
@@ -233,6 +293,19 @@ static func _finish(world: Basis, arrays: Array, material: BaseMaterial3D, corne
 	var centre := uv[a] * weights.x + uv[b] * weights.y + uv[c] * weights.z
 	var scale := Vector2(material.uv1_scale.x, material.uv1_scale.y)
 	var offset := Vector2(material.uv1_offset.x, material.uv1_offset.y)
+	var tint := material.albedo_color
+	var maps := finish_maps(material)
+	if live != null:
+		var colour: Variant = live.get_shader_parameter("hull_albedo")
+		var texture := live.get_shader_parameter("hull_color") as Texture2D
+		if colour is Color and texture != null:
+			tint = colour
+			maps[0] = texture
+			var live_scale: Vector3 = live.get_shader_parameter("hull_uv_scale")
+			var live_offset: Vector3 = live.get_shader_parameter("hull_uv_offset")
+			scale = Vector2(live_scale.x, live_scale.y)
+			offset = Vector2(live_offset.x, live_offset.y)
+	if maps[0] == null: return {}
 	var edge := world * (vertices[b] - vertices[a])
 	var across := world * (vertices[c] - vertices[a])
 	var tangent := edge.normalized()
@@ -241,11 +314,71 @@ static func _finish(world: Basis, arrays: Array, material: BaseMaterial3D, corne
 		return {}
 	var along_uv := (uv[b] - uv[a]) / edge.length()
 	var across_uv := (uv[c] - uv[a] - along_uv * across.dot(tangent)) / rise
-	var maps := finish_maps(material)
 	return {"maps": maps, "uv": centre * scale + offset, "u": (along_uv * scale).limit_length(0.4),
-		"v": (across_uv * scale).limit_length(0.4), "tint": material.albedo_color.srgb_to_linear(),
+		"v": (across_uv * scale).limit_length(0.4), "tint": tint.srgb_to_linear(),
 		"finish": Vector4(material.roughness, material.metallic, material.metallic_specular, 1.0 if maps[1] != null else 0.0),
 		"normal_scale": material.normal_scale if material.normal_enabled else 0.0, "slot": -1}
+
+
+# A solid authored material is still a live finish. Only missing source
+# geometry/material/atlas capacity falls through to the faction palette.
+static func material_finish(material: BaseMaterial3D) -> Dictionary:
+	return {"maps": [null, null, null], "tint": material.albedo_color.srgb_to_linear(),
+		"uv": Vector2.ZERO, "u": Vector2.ZERO, "v": Vector2.ZERO, "normal_scale": 0.0,
+		"finish": Vector4(material.roughness, material.metallic, material.metallic_specular, 0.0), "slot": -1}
+
+
+static func fallback_paint(faction: String) -> Color:
+	var look := LOOK.of(faction)
+	return look.get("fragment_paint", LOOK.ichor(faction) if faction == "chorus" else LOOK.core(faction))
+
+
+# The break and its later beats may be in a moving wreck frame or outlive
+# the original node. Save the first live hit patch while that node still exists.
+static func death_source(ship, p: Vector3, n: Vector3, frame = null) -> Dictionary:
+	var saved: Dictionary = ship.get_meta("death_debris", {})
+	if ship.has_meta("death_hidden"):
+		return saved.get("surface_finish", {}).duplicate()
+	var finish := source(ship, p, n, true, frame)
+	if not finish.is_empty(): return finish
+	return saved.get("surface_finish", {}).duplicate()
+
+
+# Stations are board props, not live ShipViews. Sample actual authored
+# triangles and their active materials without inventing a victim ship.
+static func station_sites(station: Node3D, count: int) -> Array[Dictionary]:
+	var meshes: Array[Node] = station.find_children("*", "MeshInstance3D", true, false)
+	if station is MeshInstance3D: meshes.push_front(station)
+	meshes.sort_custom(func(a: MeshInstance3D, b: MeshInstance3D) -> bool:
+		return _world_span(a) > _world_span(b))
+	var sites: Array[Dictionary] = []
+	for node in meshes:
+		var mi := node as MeshInstance3D
+		if mi.mesh == null: continue
+		for i in mi.mesh.get_surface_count():
+			var material := mi.get_active_material(i) as BaseMaterial3D
+			if material == null: continue
+			var arrays := mi.mesh.surface_get_arrays(i)
+			var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+			var triangles := (indices.size() if not indices.is_empty() else v.size()) / 3
+			if triangles < 1: continue
+			for j in count - sites.size():
+				var t := mini(roundi((j + 0.5) * triangles / count), triangles - 1) * 3
+				var a := indices[t] if not indices.is_empty() else t
+				var b := indices[t + 1] if not indices.is_empty() else t + 1
+				var c := indices[t + 2] if not indices.is_empty() else t + 2
+				var point := (v[a] + v[b] + v[c]) / 3.0
+				var axis := (mi.global_basis * (v[c] - v[a])).cross(mi.global_basis * (v[b] - v[a])).normalized()
+				if axis.is_zero_approx(): continue
+				sites.append({"p": mi.to_global(point), "n": axis,
+					"finish": _finish(mi.global_basis, arrays, material, Vector3i(t, t + 1, t + 2), point)})
+			if sites.size() >= count: return sites
+	return sites
+
+
+static func _world_span(mi: MeshInstance3D) -> float:
+	return (mi.get_aabb().size * mi.global_basis.get_scale().abs()).length_squared() if mi.mesh != null else 0.0
 
 
 static func finish_maps(material: BaseMaterial3D) -> Array:
@@ -258,6 +391,29 @@ static func finish_maps(material: BaseMaterial3D) -> Array:
 				and material.metallic_texture_channel == BaseMaterial3D.TEXTURE_CHANNEL_BLUE:
 			orm = rough
 	return [material.albedo_texture, orm, material.normal_texture if material.normal_enabled else null]
+
+
+# Keep the victim's profile even when there is no exterior atlas patch or an atlas slot is full.
+static func with_interior(finish: Dictionary, faction: String) -> Dictionary:
+	finish["interior"] = maxi(0, RUPTURE.INTERIOR_FACTIONS.find(faction))
+	return finish
+
+
+static func bind_interiors(mat: ShaderMaterial) -> void:
+	var roles := PackedVector3Array()
+	var cut := PackedVector3Array()
+	var light := PackedVector4Array()
+	for faction: String in RUPTURE.INTERIOR_FACTIONS:
+		var look := RUPTURE.interior_of(faction)
+		var rooms := RUPTURE.section_roles(look)
+		var edge := RUPTURE.section_cut(look)
+		roles.append_array(PackedVector3Array([rooms.x, rooms.y, rooms.z]))
+		cut.append_array(PackedVector3Array([edge.x, edge.y, edge.z]))
+		var glow := RUPTURE.light_rgb(look)
+		light.append(Vector4(glow.x, glow.y, glow.z, float(look.get("wall_max", 0.11))))
+	mat.set_shader_parameter("fragment_roles", roles)
+	mat.set_shader_parameter("fragment_cut", cut)
+	mat.set_shader_parameter("fragment_light", light)
 
 
 class Pool:
@@ -310,6 +466,7 @@ class Pool:
 		if finish.is_empty():
 			return
 		var maps: Array = finish["maps"]
+		if maps[0] == null: return
 		var available := -1
 		for i in _slots.size():
 			if _slots[i] == maps:
@@ -334,7 +491,7 @@ class Pool:
 		var tint: Color = finish.get("tint", Color.WHITE)
 		var factors: Vector4 = finish.get("finish", Vector4.ONE)
 		particle.append_array(PackedFloat32Array([uv.x, uv.y, u.x, u.y, v.x, v.y, slot, finish.get("normal_scale", 0.0),
-			tint.r, tint.g, tint.b, factors.x, factors.y, factors.z, factors.w, 0.0]))
+			tint.r, tint.g, tint.b, factors.x, factors.y, factors.z, factors.w, float(finish.get("interior", 0))]))
 		if particles.size() == cap:
 			_drop_expired(_now)
 		if particles.size() == cap:

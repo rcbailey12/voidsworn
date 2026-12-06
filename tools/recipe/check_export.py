@@ -54,7 +54,7 @@ import lossless_maps as LOSSLESS  # noqa: E402 (issue 2391: normal and ORM maps 
 import destruct_v2 as DESTRUCT_V2  # noqa: E402 (issue 2404: the v2 payload's check)
 
 CT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
-NC = dict(SCALAR=1, VEC2=2, VEC3=3, VEC4=4)
+NC = dict(SCALAR=1, VEC2=2, VEC3=3, VEC4=4, MAT4=16)
 
 def accessor(g, blob, i):
     a = g['accessors'][i]; bv = g['bufferViews'][a['bufferView']]; dt = np.dtype(CT[a['componentType']]); nc = NC[a['type']]
@@ -310,13 +310,19 @@ def main():
     T = []; PT = []; IT = []; rooms = []; interior_seen = set(); hull_seen = False
     WM, parent = world_matrices(g)
     turret_ids = [i for i, n in enumerate(nodes) if re.fullmatch(HP_CONTRACT.TURRET_PATTERN, str(n.get('name', ''))) or (n.get('extras') or {}).get('kind') == 'turret']
-    turn_meshes = [(i, nodes[i]) for i, n in enumerate(nodes) if 'mesh' in n and parent.get(i) in turret_ids]
-    prims = [(pr, None) for pr in g['meshes'][nodes[root]['mesh']]['primitives']]
+    def turret_parent(i):
+        while i in parent:
+            i = parent[i]
+            if i in turret_ids:
+                return i
+        return None
+    turn_meshes = [(i, n) for i, n in enumerate(nodes) if 'mesh' in n and turret_parent(i) is not None]
+    prims = [(pr, None, False) for pr in g['meshes'][nodes[root]['mesh']]['primitives']]
     # issue 1543: a door lobe's mesh hangs under its hinge node (HARDPOINTS.md "Doors"); shut, it is part of the ship's surface
     lobe_ids = {i for i, n in enumerate(nodes) if re.fullmatch(r'door_\d+_lobe_\d+', str(n.get('name', '')))}
     turn_meshes += [(i, nodes[i]) for i, n in enumerate(nodes) if 'mesh' in n and parent.get(i) in lobe_ids]
-    for i, n in turn_meshes: prims += [(pr, WM[i]) for pr in g['meshes'][n['mesh']]['primitives']]
-    for pr, M in prims:
+    for i, n in turn_meshes: prims += [(pr, WM[i], 'skin' in n) for pr in g['meshes'][n['mesh']]['primitives']]
+    for pr, M, flex in prims:
         pos = accessor(g, blob, pr['attributes']['POSITION']).astype(np.float64)
         if M is not None: pos = pos @ M[:3, :3].T + M[:3, 3]
         idx = accessor(g, blob, pr['indices']).reshape(-1, 3).astype(np.int64) if 'indices' in pr else np.arange(len(pos)).reshape(-1, 3)
@@ -330,6 +336,9 @@ def main():
         T.append(pos[idx])
         trim = 'material' in pr and (g['materials'][pr['material']].get('extras') or {}).get('hull_surface')
         if mat == code + '_hull' and M is None: hull_seen = True
+        # This is the same hull plating under its original UVs, not a new
+        # obstacle for fitted points. Live holes use the turret footprint.
+        elif flex and code == 'B21_11': pass
         elif trim and M is None: pass                 # issue 642: the hull's own glowing trim (the Eclipse rim line), marked by the paint stack
         else: PT.append(pos[idx])                     # every surface but the hull is a part surface (parts, glow, turrets)
     if not hull_seen: probs.append(f'no {code}_hull surface: the hull cannot be told from the parts, so breach clearance cannot be measured')
@@ -356,7 +365,7 @@ def main():
         n_in = sum(len(t) for t in IT); n_all = n_in + len(T)
         share = n_in / max(n_all, 1)
         kit_v = int(contract.get('interior_kit', 0) or 0)
-        room_prims = [pr for pr, M in prims if 'material' in pr and g['materials'][pr['material']].get('name', '') in interiors
+        room_prims = [pr for pr, _, _ in prims if 'material' in pr and g['materials'][pr['material']].get('name', '') in interiors
                       and g['materials'][pr['material']].get('name', '') != code + '_inside_skin']
         uv = sum(1 for pr in room_prims if 'TEXCOORD_0' in pr['attributes'])
         trimmed = []
@@ -483,24 +492,49 @@ def main():
         else: probs.append(f'{nm}: not a hard point name the contract defines')
         rows.append(row)
     # turrets (issue 560): every turret the kit marks reaches the glb as its own node with its turning mesh and its muzzles
-    trows = []; tinfo = []
+    trows = []; tinfo = []; flank_seats = []; flank_muzzles = []
     for t in turret_ids:
         n = nodes[t]; nm = str(n.get('name', '')); ex = n.get('extras') or {}; M = WM[t]; p = M[:3, 3]
         R3 = M[:3, :3] / np.linalg.norm(M[:3, :3], axis=0)[None, :]; fwd = R3 @ np.array((0, 0, -1.0)); ax = R3 @ np.array((0, 1.0, 0))
         if parent.get(t) != root: probs.append(f'{nm} is not a child of the ship node')
         ch = n.get('children', [])
         mz = [c for c in ch if str(nodes[c].get('name', '')).startswith('hp_w')]
+        k = re.fullmatch(HP_CONTRACT.TURRET_PATTERN, nm)
+        if ex.get('skin_bone'):
+            pending = list(ch)
+            moving = []
+            while pending:
+                c = pending.pop()
+                pending.extend(nodes[c].get('children', []))
+                if 'mesh' in nodes[c]:
+                    moving.append(c)
+            skin = g.get('skins', [])[nodes[moving[0]]['skin']] if len(moving) == 1 and 'skin' in nodes[moving[0]] else {}
+            names = {nodes[j].get('name') for j in skin.get('joints', [])}
+            if code != 'B21_11' or len(mz) != 1 or names != {ex['skin_bone'], ex.get('skin_anchor')} or not 30 <= ex.get('skin_yaw', 0) <= 40:
+                probs.append(f'{nm}: expected one flank skin with a fixed joint, an aim joint, and one fitted mouth')
+            flank_seats.append(ex.get('flank_seat', 0))
+            for c in mz:
+                point = nodes[c]; hx = point.get('extras') or {}
+                f = -WM[c][[0, 2], 2]; f /= max(np.linalg.norm(f), 1e-9)
+                if hx.get('weapon') != 'tendril' or hx.get('socket') != ex.get('id') or not k or hx.get('turret') != int(k.group(1)) \
+                        or not 0 < hx.get('radius', 0) < LEN * .05 or np.dot(f, fwd[[0, 2]]) < .999:
+                    probs.append(f'{point["name"]}: expected a fitted tendril mouth facing along {nm}')
+                flank_muzzles.append(c)
+            tinfo.append(dict(name=nm, id=ex.get('id'), skin_yaw=ex.get('skin_yaw'), muzzles=[nodes[c]['name'] for c in mz]))
+            continue
         has_mesh = any('mesh' in nodes[c] and nodes[c].get('name') == nm + '_turn' for c in ch)
         trows.append(dict(name=nm, extras=ex, has_mesh=has_mesh, muzzles=len(mz)))
         d = float(tri_dist(p, A, B, C).min())
         if d > TOL: probs.append(f'{nm}: its pivot is {d:.4f} off the mesh (limit {TOL:.4f}): the turret must turn about its own ring')
         if fwd[0] < -.05: probs.append(f'{nm} rests aimed backward (x {fwd[0]:+.2f}): no gun faces backward (RULEBOOK 4.2)')
-        k = re.fullmatch(HP_CONTRACT.TURRET_PATTERN, nm)
         for c in mz:
             if k and (nodes[c].get('extras') or {}).get('turret') != int(k.group(1)):
                 probs.append(f'{nodes[c]["name"]}: extras.turret is {(nodes[c].get("extras") or {}).get("turret")!r}, its turret is {nm}')
         tinfo.append(dict(name=nm, id=ex.get('id'), socket=ex.get('socket'), p=[round(v, 4) for v in p], fwd=[round(v, 3) for v in fwd],
                           axis=[round(v, 3) for v in ax], arc=[ex.get('arc_lo'), ex.get('arc_hi')], muzzles=[nodes[c]['name'] for c in mz], off_mesh=round(d, 4)))
+    if flank_seats and (sorted(flank_seats) != list(range(1, 7)) or set(flank_muzzles) != {
+            i for i, n in hps if (n.get('extras') or {}).get('weapon') == 'tendril'}):
+        probs.append('B21_11 needs six unique flank seats and no tendril points away from their mouths')
     probs += HP_CONTRACT.turret_problems(trows)
     marked = set(g.get('asset', {}).get('extras', {}).get('turrets_marked') or [])
     for e in ship.get('parts', []):

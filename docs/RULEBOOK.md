@@ -817,8 +817,7 @@ Nov 27 to 29 touched rules, yet every PR paid 11 to 14 minutes (issue 2383).
 12.4 **A rules or data change is made in Godot only and passes the saved-results checks (3.1); a pull request that updates
 the saved results says why each changed battle or run moved.** Why: the oracle copies drifted (R155); the browser twin is
 retired (R405). Set: Board; Ryan, Nov 22 (R405).
-Use a nonempty `Rules change:` line in the PR body for a saved-result change. The R466 workflow patch enforces this once the
-Board applies it (issue 2341).
+CI requires a nonempty `Rules change:` line in the PR body for a saved-result change (R466, issue 2341).
 Id: R155b.
 
 12.5 **The look bench: bench a commit twice and keep the second run; a change differs where it is meant to and nowhere else;

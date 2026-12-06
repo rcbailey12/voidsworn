@@ -301,6 +301,13 @@ def faction_look():
     return d.get(FACTION) or d.get('factions', {}).get(FACTION)
 
 
+def death_fire(f):
+    """R546 (issue 2886): the death block no longer carries fire and fire_mid; damage_glow is the one shared core hue.
+    fire_mid is damage_glow; fire is damage_glow lifted toward white, matching the old hot colour."""
+    glow = f['damage_glow']
+    return tuple(c + .55 * (1 - c) for c in glow), tuple(glow)
+
+
 def core_hot_colour(f):
     # A small step toward the damage glow lifts the centre without washing out the rim violet.
     return tuple(rim + .25 * (glow - rim) for rim, glow in zip(f['death']['rim'], f['damage_glow']))
@@ -410,7 +417,7 @@ def engine_glow_nodes(nt, r, e, d, a, tc, H):
     lh = math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', math_(nt, 'ADD', C['base'], math_(nt, 'MULTIPLY', arc, C['arc'])), prof), brk)
     # Cap intensity before scaling RGB so the emission map cannot clip the blue first and bleach the rim.
     arc_colour = math_(nt, 'MULTIPLY', arc, prof)
-    line = mulc(nt, mixc(nt, tuple(f['death']['fire_mid']), tuple(f['death']['rim']), arc_colour),
+    line = mulc(nt, mixc(nt, death_fire(f)[1], tuple(f['death']['rim']), arc_colour),
                 math_(nt, 'MULTIPLY', lh, C['hot'], clamp=True))
     core_edge, core_hot = tuple(f['death']['rim']), core_hot_colour(f)
     k = math_(nt, 'POWER', ramp(nt, d, CORE['hot_radius'], 0.0), CORE['falloff'])
@@ -447,7 +454,7 @@ def inside_trims():
     if _TRIMS is None:
         _TRIMS = dict(main=dict(style='panels', seed=1746, panel=8, split=0.3, var=0.1, grime=0.15, grille=0.1, conduit_rows=1, metal=0.3,
                     rough=(0.28, 0.55), relief=5.0, tones=((1.0, 0.9, 1.1), (0.86, 0.8, 0.96)),
-                    strip=dict(rgb=tuple(faction_look()['death']['fire']), every=4, strength=interior_trim.faction_interior(FAC_KEY)['strip'])))
+                    strip=dict(rgb=death_fire(faction_look())[0], every=4, strength=interior_trim.faction_interior(FAC_KEY)['strip'])))
     return _TRIMS
 
 

@@ -128,7 +128,7 @@ func _check_bursts(fx) -> void:
 
 # Under the 2419 debris layer: every plate or glass hit paints its pieces from the target, picks the mesh family by
 # target, throws everything outward of the struck face, leads with the larger, slower, gentler plates and keeps its
-# hands off fx.rng; the Chorus hit stays today's wet drop.
+# hands off fx.rng. The Chorus uses tissue and ichor only when the full rupture recipe is on.
 func _check_layer_debris(fx, pool: FRAGMENTS.Pool, rng_before: int) -> void:
 	_check(fx.rng.state == rng_before, "debris layer: the hit draws its own generator, not fx.rng")
 	var first_slot := 0
@@ -140,8 +140,14 @@ func _check_layer_debris(fx, pool: FRAGMENTS.Pool, rng_before: int) -> void:
 	var smoke_before: int = fx.pools["smk"].emitted
 	var plates_before: int = pool.emitted
 	WEAP._throw_debris(fx, Vector3.ZERO, Vector3.UP, Vector3.RIGHT, 2.0, 1.0, 4, 11.0, 0.16, 0.7, "shell", "chorus")
-	_check(pool.emitted == plates_before and fx.pools["smk"].emitted - smoke_before == 4,
-		"debris layer: a Chorus hit keeps today's four wet sprites and throws no plates")
+	var wet_count: int = fx.pools["smk"].emitted - smoke_before
+	if WEAP.DEATH.rupture_palette(null, "chorus").is_empty():
+		_check(pool.emitted == plates_before and wet_count == 4,
+			"debris layer: a Chorus hit without rupture keeps four wet sprites and throws no plates")
+	else:
+		var parts: Array = fx.get_children().map(func(node): return node.get_meta("rupture_part", ""))
+		_check(pool.emitted == plates_before and wet_count == 0 and "ichor" in parts and "tissue" in parts,
+			"debris layer: Chorus rupture throws tissue and ichor instead of wet sprites or plates")
 	for hit in hits:
 		var faction: String = hit[0]
 		var count: int = hit[1]
@@ -185,26 +191,14 @@ func _check_sparks(fx) -> void:
 	var streaks: POOLS.Pool = fx.pools["stk"]
 	var glow: POOLS.Pool = fx.pools["spr"]
 	var glow_before: int = glow.emitted
-	if LAYERS.on("impact"):
-		# issue 2436 run 2: the impact layer draws hull sparks as a baked spray of curved threads (logged in
-		# fx.dstate["impact_layer_log"]); shield sprays stay on today's analytic streak
-		var s0: int = streaks.emitted
-		fx.dstate["impact_layer_log"] = []
-		WEAP._throw_sparks(fx, Vector3.ZERO, Vector3.UP, Vector3.UP, 1.0, 1.0, "voidsworn", 4, 28.0, 0.45, "shell")
-		_check(_lw_kinds(fx).get("lw_impact_threads_macro", 0) > 0 and streaks.emitted == s0 and glow.emitted == glow_before,
-			"impact layer: hull sparks are a baked thread spray, with no streak or sprite copy")
-		WEAP._throw_sparks(fx, Vector3.ZERO, Vector3.UP, Vector3.UP, 1.0, 1.0, "voidsworn", 4, 28.0, 0.45, "shield")
-		if not LAYERS.on("sparks"):   # the 2419 sparks layer, when on, draws the shield spray its own way
-			_check(streaks.emitted == s0 + 6 and glow.emitted == glow_before, "impact layer: the shield spray keeps today's streak")
-		return
+	var s0: int = streaks.emitted
+	var start: int = streaks.pending.size()
 	WEAP._throw_sparks(fx, Vector3.ZERO, Vector3.UP, Vector3.UP, 1.0, 1.0, "voidsworn", 4, 28.0, 0.45, "shell")
-	_check(streaks.emitted == 6 and glow.emitted == glow_before, "Each hull spark uses one analytic streak")
-	var stride: int = POOLS.STRIDE * streaks.vpp
-	_check(streaks.pending[19] == 8.0 and streaks.pending[stride + 19] == 8.0
-		and streaks.pending[16] != streaks.pending[stride + 16], "Hull sparks use distinct motion-trail lengths")
+	_check(fx.get_children().any(func(n): return n.get_meta("metal_hit_ejecta", "") == "droplets")
+		and streaks.emitted == s0 and glow.emitted == glow_before, "Metal throws authored droplets with no streak or sprite copy")
 	WEAP._throw_sparks(fx, Vector3.ZERO, Vector3.UP, Vector3.UP, 1.0, 1.0, "voidsworn", 4, 28.0, 0.45, "shield")
-	_check(glow.emitted == glow_before and streaks.emitted == 12 and streaks.pending[6 * stride + 19] == 8.0,
-		"Shield breakup spray uses the same analytic streak without a duplicate sprite")
+	_check(glow.emitted == glow_before and streaks.emitted == s0 + 6 and streaks.pending[start + 19] == 8.0,
+		"Shield breakup spray is unchanged and has no duplicate sprite")
 
 
 func _swatch(color: Color) -> ImageTexture:

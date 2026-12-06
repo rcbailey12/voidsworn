@@ -139,8 +139,8 @@ has smoke. Acid kills stay dry.
 
 R529 (Ryan, Dec 2 2026, issue 2698) allows a brief flame at the blast or first vent after an explosive kill. A heavy
 torpedo flashes more than a light gun. Vent heat fades within 0.20 s and never repeats. Reduced Flashing removes the
-vent flash. Glasswright vapour stays clean and prismatic after the flash. Chorus mist stays muted, and any flash is warm
-and dim, never a lime ball (R506).
+vent flash. Glasswright vapour stays clean and prismatic after the flash. With layered effects on, Chorus ruptures
+have no flash, mist or soot (R506). The switch-off path keeps the old look.
 
 ### Cruiser (and any flagship of cruiser size)
 
@@ -234,8 +234,10 @@ check. Board picks where section 11 left a choice open:
 - Hull classes map to sizes: carrier and battleship are capital; battle-barge, bio-titan, ark, tomb-ark, dreadnought and
   super-dreadnought are flagship; squadrons are a wing pop only.
 - Small-hull archetype by cause: blast and flay pop, dark roll, cut torch, big snap, melt and tidal none (their own looks).
-- The Chorus takes its palette from `damage_glow` (it has no `death` entry) and swaps shrapnel, glints, hot glow and melted
-  flaps for bone shards, flesh strands, seared tissue and torn veins. Glasswrights swap hot glow for a cold edge and shrapnel
+- The big-death core uses the faction's shared `damage_glow`. The Chorus does not draw that core. Its table maps the slot to
+  `interior.roles.ichor`, rim to tissue, and spark and light to chitin. Those keys pick colours, not emitters.
+  The table swaps shrapnel, glints, hot glow and melted flaps for chitin shards, flesh strands, seared tissue and torn veins.
+  Glasswrights swap hot glow for a cold edge and shrapnel
   for pane shards; the Directorate swaps hot glow and melted flaps for its cold edge.
 - `sparks` is written `glints` (R473: no straight-line sparks).
 - Melt's acid green is a weapon mark (R398) and is exempt from the faction hue rule, Eclipse included; the cook-off colours
@@ -317,20 +319,42 @@ surfaces and the hit contacts (Ryan, Dec 3 17:27 and 17:29 UTC). Hit and death j
   the Doom gun's core was the last green and is deep violet since Nov 21, issue 1503), the scene around it dims for an instant, then one small hard flash and it is
   out. No fire. The plates drift.
   (In sector 3 the Nemesis's plates drift back together: the comeback.)
-- **The Chorus.** It bursts. Sacs rupture in jets of dark, murky olive to amber-green ichor (never bright green-yellow or lime);
-  the body tears and trails wet strands; dark chitin and gristle show at the break, never white or cream bone (R542).
-  A pale bloom, never a hard white. The pieces twitch for about a second. The glow in the sacs fades last.
-  Timing today (issue 1238): a Chorus hull holds for its class's tell before it ruptures (frigate and destroyer 0.35 s,
-  cruiser 1.38 s, capital and Bio-Titan 2.0 s, the same as the shared rows), bleeding spores faster as it nears the burst,
-  with no metal beats (no vent, chain blasts, fireball or secondaries). The kill slow-motion beat lands 0.1 s after the
-  burst. Check: godot/audio/test/faction_death_check.gd.
+- **The Chorus, CH-DEATH-C (R506, narrowed by R542: never white or cream bone, never bright green-yellow or lime ichor).** A leak quickens at the wound, then the torn faces part. Maroon and oxblood sit in
+  the depths, changing to dark brown-red and umber at the ragged edges. Folded muscle and vessels sit behind
+  thinner brown-red membranes, dark chitin ribs and sacs with pockets of murky olive ichor. The ruptured
+  interior darkens away from the tear, and wet catches break up across the different surfaces. Strands
+  stretch across the opening and snap. Dark umber chitin and gristle stay with both lips, with a slight wet sheen like
+  the hull's scutes. Thin chitin plates and broken scutes carry the struck hull's paint. The loose tissue runs from
+  maroon to brown-red, with a few dark gristle strands. Two or three dark, murky olive-amber bursts leave the tear at different angles and times.
+  The thick clumps stretch, pinch off and slow into smaller, partly transparent drops before fading in about a second.
+  The wreck keeps its existing twitch. The ichor flipbook
+  carries a shaded body and soft edges, with curved normals for wet scene-light highlights and zero emission.
+  No flash, smoke, sparks, fireball, soot or round glow. The tell lasts 0.35 s for frigates and destroyers, 1.38 s for
+  cruisers, and 2.0 s for capitals and the Bio-Titan. The large-ship kill cue still lands 0.10 s after the actual break.
+  Wings keep their short pop and boarding still leaves a cold hulk.
+
+  On a living Chorus hull, a graze lifts a fibre and a solid hit leaves a small wet lip. A heavy hit opens a ragged
+  pocket a few scutes across at the struck face. The lip follows the local skin and curls above darker maroon
+  tissue, shaded with the same folds, vessels and depth as the split interior. The olive-amber spill fades, but
+  the wet lip stays on the living hull. Heavy bioplasma also approaches a Chorus hull in murky olive-amber.
+  The pocket scales with hit weight. It leaves no broad weapon mark underneath. On eligible sections it also opens a checked hull
+  cutout at the strike. No pale bone or free red streaks. Shells, flak
+  and energy, beams, gauss, torpedoes, crits and standalone hits use the same victim palette. A shield block makes no wound.
+  An acid weapon keeps its mark without picking the hull's material. Scorch places the lip, core plays the tear at the death split, and debris
+  handles fibres, chitin chips and ichor. Exposed ribs at the wound and in the wreck take the same dark chitin colour.
+  Low quality throws fewer pieces. Enable core, debris and scorch together for this recipe.
+  Off stays the player default.
+
+  The current sheets in `godot/fx/atlases/death/chorus/` are labelled placeholders in the manifest. They prove the
+  4 by 4 binding contract, not the final look. The Board runs `tools/blender/vfx/chorus/bake_chorus.bat` on the RTX 5080,
+  then reviews the real-hull look with the baked sheets.
 
 Faction deaths (R367, Ryan, Nov 20 2026, "Full faction deaths"; issue 1399): every metal faction gets its own colours and break
 as written above, replacing the shared orange fire; Glasswrights and Eclipse first, then Sunward Crusade, Hegemony and the
 Hullbreakers. A faction's death lives in faction_looks.json ("death": style, fire, fire_mid, prism, smoke, spark, light,
 rim), the same file its ships, engines, shields and damage read, and applies to every hull of that faction, old and new,
 player and enemy, on top of the shared timing and the one-crack strained death above. A faction without a "death" entry
-keeps the shared orange fire (since round 2 every metal faction has one; the Chorus keeps its own organic death). Built (issue 1399, round 1):
+keeps the shared orange fire. The Chorus rupture is the separate material recipe above. Built (issue 1399, round 1):
 - Glasswrights (shatter): the death's fire pictures keep their baked shape and take white light with a rainbow edge; no
   smoke is drawn; the fracture plan gives more, smaller fragments (bite 7 or 9, four chips per break); the shards catch
   the light (the old glittering dust is retired by R546); torn faces, plate rims and scorch glow its stored light.
@@ -441,7 +465,7 @@ Three upgrades run through all of them:
    (a) **Real mid-battle cutouts into authored interiors (RULEBOOK 6.14):** light grazes and healthy armor take surface marks
    only; heavy hits on weakened sections and Stage 2+ section wear (~55% section HP) cut real 3D openings through outer
    plating and `_inside_skin` with thick faction-shaped rims and faction-specific 3D breach-mouth dressing (snapped I-beams
-   and sparking conduits on metal hulls, snapped bone ribs and wet tendon strands on Chorus, faceted crystal shards on
+   and sparking conduits on metal hulls, snapped ribs and wet tendon strands on Chorus, faceted crystal shards on
    Glasswrights, sheared obsidian plates and violet power buses on Eclipse), exposing the modeled decks, bulkheads, organs
    and light cores (legacy hollow hulls keep the 20% guard). (b) **Unified triplanar PBR breach-lit and wreck interior
    shader plus cavity lights (Layers 1 + 2 in #1741 across all 45 installed ships; Layer 3 Blender kit upgrade in #1743):**
@@ -455,7 +479,8 @@ Three upgrades run through all of them:
    slabs, and clears turrets and bay doors on all marks. (d) **Six distinct faction material failures:** Sunward forged iron
    over ember galleries; Directorate rectilinear panel shear over pale-grey/white corridors and pulsing blue strips (zero
    orange); Hullbreakers ripped patchwork over rusted girders and dirty red-amber glow; Chorus splintered chitin over muddy
-   olive-umber hide, ivory bone hoops and pulsing yellow-green bile sacs (zero magenta, zero soot); Glasswrights straight-edged
+   olive-umber hide, ribs shaded as dark horn in the layered path, and pulsing bile sacs (zero magenta, zero soot).
+   Glasswrights use straight-edged
    crystalline fracture facets and popped mosaic panes over braided light cores glowing white-gold (zero soot, zero black
    holes, zero radial sine webs); Eclipse stepped obsidian shade delamination with thin cold violet-white rim bleed over dark
    archive vaults or truss ribs (zero neon grids, zero green). (e) **Capability-loss coupling:** disabled weapon slots
@@ -581,12 +606,24 @@ jobs 1690 (Wave 1A), 1691 (1B), 1692 (2A), 1693 (2B); the combat sound targets r
 5. **Firing has weight.** Heavy guns push the shooter back a little (about a fifth of the target's push) and the turret barrel
    kicks. A miss streaks past with a fading tail and never just vanishes.
 6. **The target's material decides the impact** (with R402). One substance table (metal, glass, bio, obsidian) feeds every
-   impact path. Glass flashes in stored white light and throws shard glints. Flesh gets bile and mist. Eclipse sparks and
+   impact path. Glass flashes in stored white light and throws shard glints. With layered effects on, flesh uses the
+   CH-DEATH-C wound, tissue, chitin and ichor recipe above. Eclipse sparks and
    Directorate damage light, sparks and fire use their own `damage_glow` (issue 1991). Soot and wear patches are for metal ships only.
 7. **Each weapon reads as itself.** The heavy battery has a shock ring and heat vent, the plasma cannon its own cyan-white
    pulse, the tendril an organic lash, and prism, star and nlance their own hull marks. salvo_check fails on any skipped volley.
 8. **Status shows on the board.** Acid leaves a light caustic mist while it burns, an ion lock flickers pale-blue arcs on the
    shield, and a hit on a shield quadrant under 25% strains and crackles. Healthy shields stay hidden at rest.
+9. **Layered ordnance (issue 2822).** With `VS_LAYER_SPLIT=all`, torpedoes and rockets keep their kit casings and leave
+   detached baked wakes. The Glasswright star uses its baked facets and glints for a pointed seam-glass core, with a short
+   attached prismatic wake after ignition. Its hull flash lets the plating show through by the second 60 Hz frame, before
+   the baked fracture. Its release and shield arc are unchanged. The baked flight layers use the round's carried weapon
+   force on the shared curve. Torpedoes still fly flat
+   and cap the drawn accent at `min(pulse, 1.12)` for the small casemate (R503, R504). With the impact layer on, torpedo
+   and rocket hull bursts and debris start at the live hull contact. The rocket is the smallest burst, the torpedo
+   is next, and the star has the largest footprint with visible fracture. The short flash keeps the hull visible
+   by the second frame. Conventional ordnance reuses the shared fireball. Its heat fades within a quarter second,
+   leaving a scorch, sparks and one ember-lit puff that cools to soot and clears within about two seconds.
+   A shield block ripples on the bubble and leaves no hull fire or scorch. The switch stays off by default.
 
 Order: 1A now; 1B after the held PRs 1646, 1631 and 1666 merge; 2A and 2B after 1A and 1B. Sizes and timings above are starting
 points judged by eye (R187).

@@ -262,14 +262,14 @@ try {
     assert(fs.existsSync(kept), `expected low-space keep ${kept}\n${log}`);
   }
   assert.match(log, /GPU slot hold released: slot_gpu_1/);
-  assert.match(log, /GPU slot hold kept: slot_gpu_2 .*2 leftover\(s\) not proven rebuildable/);
+  assert.match(log, /GPU slot hold kept: slot_gpu_2 .*2 leftover\(s\) not proven by the write ledger/);
   for (const rel of sceneFiles) assert.deepEqual(fs.readFileSync(path.join(path.dirname(editedHold), 'repo', 'godot', rel)), Buffer.alloc(4096, 42));
   assert.match(log, /ElevenLabs take folder is kept/);
 
   const resetAttempt = attempt(469, 1);
   const slotHead = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(tools, 'jobs/opus_job_head.ps1')];
   const pin = git('--git-dir', mirror, 'rev-parse', 'HEAD');
-  const slotEnv = { PC_TEST_SLOT_OWNER_PID: String(process.pid), PC_TEST_LEFTOVER_CAP: '100', OJ_SLOT_WAIT_MINUTES: '0' };
+  const slotEnv = { PC_TEST_SLOT_OWNER_PID: String(process.pid), OJ_SLOT_WAIT_MINUTES: '0' };
   try {
     const checkout = run(shell, [...slotHead, 'slot', resetAttempt, 'new', pin], undefined, slotEnv);
     assert.match(checkout, /slot slot_gpu_1 taken/);
@@ -281,20 +281,32 @@ try {
     const shipSource = path.join(root, 'build', 'godot');
     const newGlb = path.join('assets', 'ships', 'next', 'next.glb');
     put(path.join(shipSource, newGlb), Buffer.alloc(4096, 54));
+    const rel = newGlb.split(path.sep).join('/');
+    const slotWrite = (...args) => run(shell, [...slotHead, 'slotwrite', resetAttempt, ...args], undefined, slotEnv);
+    const out = path.join(resetAttempt, 'out_new');
+    slotWrite('begin', 'fixture-copy', 'godot/' + rel);
     const installed = put(path.join(slotGodot, newGlb), fs.readFileSync(path.join(shipSource, newGlb)));
-    const attemptRecord = path.join(resetAttempt, 'new_ships_copied.txt');
-    ps('jobs/opus_job_head.ps1', 'shiprecord', slotRepo, attemptRecord, shipSource);
-    assert.match(fs.readFileSync(path.join(path.dirname(slotRepo), 'ships_copied.txt'), 'utf8'), /^last use [0-9a-f]{64}/);
-    fs.unlinkSync(attemptRecord); // The per-attempt copy can go with relayed results while the warm slot stays.
+    slotWrite('end', 'fixture-copy');
+    put(path.join(out, newGlb), fs.readFileSync(installed));
+    slotWrite('saved', 'fixture-copy', out, '-Evidence', 'godot/' + rel + '=' + rel);
+    const ledger = JSON.parse(fs.readFileSync(path.join(path.dirname(slotRepo), 'write_ledger.json'), 'utf8'));
+    assert.match(ledger.clean, /^[0-9a-f]{64}$/);
+    assert.equal(ledger.receipts[0].writer, 'fixture-copy');
     put(path.join(shipSource, newGlb), 'repainted after the install');
     // The ignored scene has new bytes. The untracked resource matches a tracked file at another path only.
-    const unproved = { 'job-edit.scn': 'unique scene', 'job-edit.res': 'tracked' };
+    const unproved = { 'job-edit.scn': 'unique scene', 'job-edit.res': 'tracked', 'empty-marker': '' };
     for (const [name, bytes] of Object.entries(unproved)) put(path.join(slotGodot, 'gen', name), bytes);
-    const reset = run(shell, [...slotHead, 'slot', resetAttempt, 'next', pin], undefined, slotEnv);
-    assert(!fs.existsSync(installed), 'the slot receipt proves the old copy after the attempt receipt is gone');
+    // The verified ship copy must not be counted. The three loose files together fit the exact byte cap.
+    const cap = Object.values(unproved).reduce((sum, bytes) => sum + Buffer.byteLength(bytes), 0);
+    const reset = run(shell, [...slotHead, 'slot', resetAttempt, 'next', pin], undefined,
+      { ...slotEnv, PC_TEST_LEFTOVER_CAP: String(cap) });
+    assert.match(reset, /slot repo reused/);
+    const leftovers = path.join(out, 'slot_leftovers', 'files', 'godot');
+    assert(!fs.existsSync(installed), 'the saved ledger proves the old copy after the source changes');
+    assert(!fs.existsSync(path.join(leftovers, newGlb)), 'the verified output is not saved again');
     for (const [name, bytes] of Object.entries(unproved)) {
       assert(!fs.existsSync(path.join(slotGodot, 'gen', name)), 'the slot is reusable once its unproved file is saved');
-      assert.equal(fs.readFileSync(path.join(resetAttempt, 'out_new', 'slot_leftovers', 'files', 'godot', 'gen', name), 'utf8'), bytes, reset);
+      assert.equal(fs.readFileSync(path.join(leftovers, 'gen', name), 'utf8'), bytes, reset);
     }
   } finally {
     if (fs.existsSync(path.join(resetAttempt, 'slot.txt'))) run(shell, [...slotHead, 'slotrelease', resetAttempt]);

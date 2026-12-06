@@ -19,6 +19,8 @@ extends RefCounted
 #
 # Each beat that fires is noted on the ship (meta "death_beats"; a few short strings a death) for the checks.
 
+const LOOK := preload("res://fx/faction_look.gd")
+const DEBRIS := preload("res://fx/layers/debris.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const ARCH_TORCH := 0      # about 25%: the drive over-flares for 0.6 s and drives the hull into an arcing spiral
 const ARCH_SNAP := 1       # about 30%: a sharp mid-hull flash and 2 or 3 spinning pieces thrown clean apart
@@ -87,7 +89,7 @@ static func on_death(fx, s, cause: String, T: float, cut_at: float) -> void:
 			for j in 5:
 				fx.later(T + 0.08 + j * 0.11, _roll_vent.bind(fx, s))
 	if s.death_big and s.faction == "ithar":
-		_web(fx, s, T, cut_at)
+		note(s, "web")   # fx_death shades the cracks directly on the glass's baked pane seams
 	if s.death_big and s.faction == "hegemony":
 		_blackout(s, T + maxf(cut_at - 0.05, 0.0))   # all dark a few frames before the pieces part
 
@@ -126,7 +128,9 @@ static func _flay(fx, s, T: float, cut_at: float) -> void:
 	var L: float = h.L
 	var exit_hit: Dictionary = h.ray(lp + ld * (L + h.W + 2.0), -ld)
 	var lx: Vector3 = exit_hit.get("p", lp + ld * h.W)
-	var pts: Array = [lp, lx]
+	var entry: Dictionary = h.contact_surface(lp, -ld, true)
+	var pts: Array = [entry.p] if not entry.is_empty() else []
+	if not exit_hit.is_empty(): pts.append(exit_hit.p)
 	for u in [0.33, 0.66]:
 		var q: Vector3 = lp.lerp(lx, u) + Vector3(L * 0.08 * (u - 0.5), 0.0, 0.0)
 		var up: Dictionary = h.ray(q + Vector3.UP * (h.H + L * 0.2), Vector3.DOWN)
@@ -134,52 +138,38 @@ static func _flay(fx, s, T: float, cut_at: float) -> void:
 			pts.append(up["p"])
 	var span: float = maxf(cut_at, 0.4)
 	var dw: Vector3 = s.dir_world(ld)
-	var glow: Color = _col(s, "light", Color(0.9, 0.92, 1.0))
+	var glow: Color = _col(s, "light", LOOK.core(s.faction))
 	for i in pts.size():
 		var t := T + span * (0.15 + 0.7 * float(i) / float(maxi(pts.size() - 1, 1)))
 		fx.later(t, _jet.bind(fx, s, pts[i], dw, glow, i == 0))
 	note(s, "flay_jets_%d" % pts.size())
 
 
-static func _jet(fx, s, lp: Vector3, dw: Vector3, glow: Color, entry: bool) -> void:
+static func _jet(fx, s, lp: Vector3, dw: Vector3, _glow: Color, entry: bool) -> void:
 	if not is_instance_valid(s.root):
 		return
-	var p: Vector3 = s.to_world(lp)
+	if s.has_meta("death_hidden"): return
+	var frame: Transform3D = _death().rupture_pose(s)
+	var p: Vector3 = frame * lp
 	var L: float = s.hull.L
-	var vap := glow.lerp(Color.WHITE, 0.6)
 	for j in 5:
-		_wisp(fx, s, p, fx.now + j * 0.03, 0.55, vap, 0.5, L * 0.006, L * 0.045, fx.rcone(dw, 0.12) * L * (0.9 - j * 0.1), 2.2)
+		_wisp(fx, s, p, fx.now + j * 0.03, 0.55, L * 0.045, fx.rcone(dw, 0.12) * L * (0.9 - j * 0.1), 0.5, frame)
 	var away: Vector3 = -dw if entry else dw
 	for j in 8:
 		fx.spark(p, fx.now + fx.rng.randf() * 0.04, 0.3 + fx.rng.randf() * 0.2, s.faction, 4.0, 0.05, maxf(L * 0.003, 0.03),
 			fx.rcone(away, 0.5) * L * fx.rng.randf_range(0.5, 1.0), 1.2, 0.0, 0.0, fx.SparkRole.DEATH)
 
 
-# A vapour wisp (the smoke pool's kind 7), or on a Glasswright hull, which never smokes (clean collapse, Codex review of
-# PR 1666), a soft light glow and a few glass glints along the same line.
-static func _wisp(fx, s, p: Vector3, t: float, life: float, col: Color, i: float, s0: float, s1: float, vel: Vector3, drag: float) -> void:
-	if s.faction != "ithar":
-		fx.spr(p, t, life, col, i, s0, s1, 7, vel, drag)
-		return
-	fx.spr(p, t, life * 0.6, Color(0.92, 0.96, 1.0), i * 0.8, s0, s1 * 0.5, 18, vel * 0.5, drag)
-	for k in 2:
-		fx.spark(p, t + k * 0.03, life * 0.5, s.faction, 2.0, 0.03, maxf(s1 * 0.05, 0.02), vel + fx.rdir() * s1, drag, 0.0, 0.0, fx.SparkRole.DEATH)
+static func _wisp(fx, s, p: Vector3, t: float, life: float, reach: float, vel: Vector3, density: float, frame = null) -> void:
+	_death().gas_puff(fx, s, p, (Vector3.UP + vel.normalized()).normalized(), t, reach, life, vel, frame, density)
+	# Preserve the old sprite's draws so the next gameplay-facing scatter stays seeded.
+	fx.rng.randf()
+	for k in 2: fx.rdir()
 
 
-# R367 and R402 (Fable audit of PRs 1631 and 1666): loose hull debris is the faction's own matter, read from its wound_kind
-# (fx/faction_looks.json). Metal hulls throw dark hot metal shards; Glasswrights throw glass shards (shard tint 2) with
-# their cold light; the Chorus throws wet bile flecks, never plate; Eclipse throws its own dark machine shards, never
-# orange hot. tint is the metal look's shard tint, kept for metal hulls only.
-static func debris(fx, s, p: Vector3, t: float, life: float, vel: Vector3, size: float, heat: float, spin := 4.0, drag := 0.3, tint := 0.0) -> void:
-	match int(s.fac.get("wound_kind", 0)):
-		1:
-			fx.spr(p, t, life * 0.5, (s.fac.damage_glow as Color) * 0.6, 0.3, size * 0.6, size * 2.0, 20, vel * 0.6, 1.2)
-		2:
-			fx.shd(p, t, life, vel, size, heat, spin, drag, 2.0)
-		3:
-			fx.shd(p, t, life, vel, size, 0.0, spin, drag, 0.0)
-		_:
-			fx.shd(p, t, life, vel, size, 0.0 if s.faction == "hegemony" else heat, spin, drag, tint)
+static func debris(fx, s, p: Vector3, t: float, life: float, vel: Vector3, size: float, heat: float,
+		spin := 4.0, drag := 0.3, _tint := 0.0) -> void:
+	DEBRIS.death_fragment(fx, s, p, t, life, vel, size, heat, spin, drag)
 
 
 
@@ -197,6 +187,13 @@ static func _ram(fx, s, T: float) -> void:
 	var dw: Vector3 = s.dir_world(sh[1])
 	var L: float = s.hull.L
 	s.set_meta("death_spin", 1.0 if posmod(hash(str(s.id)), 2) == 0 else -1.0)
+	if s.has_meta("death_rupture"):
+		return   # the torn hull keeps the spin. Its recipe owns all thrown matter.
+	if _death()._pilot_surface_death(s):
+		var hit: Dictionary = s.hull.contact_surface(sh[0], -Vector3(sh[1]), true)
+		if hit.is_empty(): return
+		p = s.to_world(hit.p)
+		fx.record_surface_origin(s, "death debris", p, s.xf())
 	var wet: bool = int(s.fac.get("wound_kind", 0)) == 1
 	var col: Color = s.fac.damage_glow if wet else fx.spark_colour(s.faction, fx.SparkRole.DEATH)
 	for j in 26:
@@ -204,7 +201,7 @@ static func _ram(fx, s, T: float) -> void:
 		d = (d - dw * d.dot(dw) * 0.8).normalized()
 		if wet:   # the Chorus tears, it does not spark: wet flecks along the hide
 			if j % 2 == 0:
-				fx.spr(p, T + fx.rng.randf() * 0.12, 0.5, col * 0.7, 0.3, L * 0.004, L * 0.018, 20, d * L * fx.rng.randf_range(0.2, 0.5), 1.2)
+				debris(fx, s, p, T + fx.rng.randf() * 0.12, 0.5, d * L * fx.rng.randf_range(0.2, 0.5), L * 0.018, 0.0)
 			continue
 		fx.spark(p, T + fx.rng.randf() * 0.12, 0.25 + fx.rng.randf() * 0.3, s.faction, 5.0, 0.06, maxf(L * 0.003, 0.03),
 			d * L * fx.rng.randf_range(0.4, 1.0), 1.5, 0.0, 0.0, fx.SparkRole.DEATH)
@@ -218,12 +215,18 @@ static func _tidal(fx, s, T: float, cut_at: float) -> void:
 	if fx.well == Vector3.INF:
 		return
 	note(s, "tidal")
+	if s.has_meta("death_rupture"):
+		return   # keep the pull on the pieces without the gold flare and spall
 	var h = s.hull
 	var dl: Vector3 = (s.root.global_transform.affine_inverse().basis * (fx.well - s.to_world(h.c))).normalized()
 	var edge: Dictionary = h.ray(h.c + dl * (h.L + 2.0), -dl)
+	if _death()._pilot_surface_death(s):
+		edge = h.contact_surface(h.c, dl, true)
+		if edge.is_empty(): return
 	var p: Vector3 = s.to_world(edge.get("p", h.c + dl * h.L * 0.5))
+	if _death()._pilot_surface_death(s): fx.record_surface_origin(s, "death flash", p, s.xf())
 	var to_sun: Vector3 = (fx.well - p).normalized()
-	var gold := Color(1.0, 0.86, 0.55)
+	var gold := LOOK.core(s.faction).lerp(Color.WHITE, 0.55)
 	var L: float = h.L
 	fx.light(p, T + 0.1, maxf(cut_at, 0.6), 3.0, gold, 1)
 	fx.spr(p, T + 0.1, maxf(cut_at, 0.6), gold, 1.2, L * 0.05, L * 0.12, 18)
@@ -234,32 +237,20 @@ static func _tidal(fx, s, T: float, cut_at: float) -> void:
 
 # A small hull rolling over vents hard from one flank.
 static func _roll_vent(fx, s) -> void:
-	if not is_instance_valid(s.root):
+	if not is_instance_valid(s.root) or s.has_meta("death_hidden"):
 		return
 	var pose: Transform3D = s.get_meta("death_motion", Transform3D.IDENTITY)
 	var xf: Transform3D = s.root.global_transform * pose
 	var p: Vector3 = xf * (s.hull.c + Vector3(0, 0, s.hull.W * 0.5))
 	var n: Vector3 = (xf.basis * Vector3(0, 0, 1)).normalized()
-	var glow: Color = s.fac.damage_glow
-	_wisp(fx, s, p, fx.now, 0.45, glow.lerp(Color.WHITE, 0.7), 0.6, s.hull.L * 0.02, s.hull.L * 0.12, n * s.hull.L * 0.9, 2.0)
-
-
-# The Glasswrights' white fracture web races across the panels through the tell (no fire, no smoke).
-static func _web(fx, s, T: float, cut_at: float) -> void:
-	note(s, "web")
-	var n := 10 if s.death_tier == "capital" else 7
-	var L: float = s.hull.L
-	for j in n:
-		var at := T + maxf(cut_at, 0.5) * (0.1 + 0.8 * float(j) / float(n))
-		fx.later(at, func l_web() -> void:
-			if not is_instance_valid(s.root): return
-			var c: Dictionary = s.hull.random_sample(-1, 2.0)
-			if c.is_empty(): return
-			var p: Vector3 = s.to_world(c["p"])
-			var nw: Vector3 = s.dir_world(c["n"])
-			var t: Vector3 = fx.rdir()
-			t = (t - nw * t.dot(nw)).normalized()
-			fx.rib(p + nw * L * 0.004, t, L * fx.rng.randf_range(0.08, 0.18), fx.now, 0.5, Color(0.95, 0.97, 1.0), 1.4, L * 0.0015 / maxf(fx.unit, 1e-4), L * 0.0006 / maxf(fx.unit, 1e-4), 6))
+	if _death()._pilot_surface_death(s):
+		var hit: Dictionary = s.hull.contact_surface(s.hull.c, Vector3.BACK, true)
+		if hit.is_empty(): return
+		xf = _death()._death_pose(s, pose)
+		p = xf * hit.p
+		n = (xf.basis * Vector3(hit.n)).normalized()
+		fx.record_surface_origin(s, "death vent", p, xf)
+	_wisp(fx, s, p, fx.now, 0.45, s.hull.L * 0.12, n * s.hull.L * 0.9, 0.6)
 
 
 # A scuttled hull vents through its airlocks along the mid hull, one after another.
@@ -276,7 +267,7 @@ static func _airlock(fx, s, ref: WeakRef, j: int) -> void:
 	var p: Vector3 = node.global_transform * (hit["p"] as Vector3)
 	var n: Vector3 = (node.global_transform.basis * (hit["n"] as Vector3)).normalized()
 	for k in 4:
-		_wisp(fx, s, p, fx.now + k * 0.05, 1.1, Color(0.82, 0.86, 0.9), 0.45, h.L * 0.006, h.L * 0.05, n * h.L * 0.35, 1.8)
+		_wisp(fx, s, p, fx.now + k * 0.05, 1.1, h.L * 0.05, n * h.L * 0.35, 0.45)
 	note(s, "airlock")
 
 
@@ -325,21 +316,19 @@ static func _beacon(fx, s, ref: WeakRef) -> void:
 
 # A strike craft's loss: a 0.35 s smoky corkscrew from where it was hit and two small faction flecks.
 static func corkscrew(fx, s, p: Vector3, frame: Transform3D) -> void:
-	if _death().melting(s):
-		return   # R398: no smoke on an acid melt
 	note(s, "corkscrew")
 	var L: float = maxf(s.hull.L, 0.5)
 	var fwd: Vector3 = frame.basis.x.normalized()
 	var side: Vector3 = frame.basis.z.normalized()
 	var up: Vector3 = frame.basis.y.normalized()
+	var life := 0.6
 	for j in 6:
 		var u := float(j) / 5.0
 		var a := u * TAU * 1.5
-		var q: Vector3 = p + fwd * L * 0.6 * u - up * L * 0.5 * u * u + (side * cos(a) + up * sin(a)) * L * 0.12
-		if s.faction != "ithar":   # a Glasswright craft leaves glints instead of smoke
-			var kind := 8 if s.faction == "deathless" else (7 if s.faction == "hegemony" else 3)
-			var smoke: Color = Color(0.12, 0.11, 0.1) if kind == 3 else s.fac.damage_glow * 0.18
-			fx.spr(q, fx.now + u * 0.35, 0.6, smoke, 0.4, L * 0.04, L * 0.14, kind, Vector3.ZERO, 0.5)
+		var trail: Vector3 = fwd * L * 0.6 * u - up * L * 0.5 * u * u + (side * cos(a) + up * sin(a)) * L * 0.12
+		# Build the trail through drift. Every wisp is born at the craft, not already out on the corkscrew.
+		var vel := fwd * L * 0.1 + trail / life
+		_wisp(fx, s, p, fx.now + u * 0.35, life, L * 0.14, vel, 0.4, frame)
 	for j in 2:
 		debris(fx, s, p, fx.now, 1.2, (fwd + fx.rdir() * 0.6).normalized() * L * 0.8, L * 0.04, 0.4, 6.0, 0.3, 0.6)
 		fx.spark(p, fx.now, 0.35, s.faction, 2.0, 0.04, L * 0.02, fx.rdir() * L * 0.7, 1.0, 0.0, 0.0, fx.SparkRole.DEATH)
@@ -354,6 +343,10 @@ static func on_break(fx, s, wreck: Dictionary, cause: String, center: Vector3, x
 	var nodes: Array = wreck.get("nodes", [])
 	var L: float = s.hull.L
 	var T: float = fx.now
+	if s.has_meta("death_rupture"):
+		if s.death_big:
+			_twitch(fx, s, nodes, T)
+		return
 	if cause == "flay":
 		var sh := _shot(fx, s)
 		spawn_shreds(fx, s, center, (xf.basis * (sh[1] as Vector3)).normalized() * L * 0.35, 5 if s.death_big else 2)
@@ -375,7 +368,7 @@ static func on_break(fx, s, wreck: Dictionary, cause: String, center: Vector3, x
 	match int(s.get_meta("death_arch", -1)):
 		ARCH_SNAP:
 			spawn_shreds(fx, s, center, Vector3.ZERO, 3)
-			fx.light(center, T, 0.12, 3.5, _col(s, "light", Color(1.0, 0.9, 0.7)), 1)
+			fx.light(center, T, 0.12, 3.5, _col(s, "light", LOOK.core(s.faction)), 1)
 		ARCH_POP:
 			_mini_pop(fx, s, center, T)
 
@@ -384,14 +377,15 @@ static func on_break(fx, s, wreck: Dictionary, cause: String, center: Vector3, x
 # burst and a short light, the hull's own spark colour
 static func roll_end(fx, s, p: Vector3, inherited: Vector3) -> void:
 	var L: float = s.hull.L
-	var col: Color = _col(s, "spark", Color(1.0, 0.75, 0.4))
+	var col: Color = _col(s, "spark", LOOK.core(s.faction))
 	for k in 10:
 		fx.spark(p, fx.now, 0.4, s.faction, 3.0, 0.04, maxf(L * 0.004, 0.03), inherited * 0.5 + fx.rdir() * L * 0.6, 1.2, 0.0, 0.0, fx.SparkRole.DEATH)
 	# a short counted flash (the staging rule's core beat, small), refused in calm mode like every other
 	if fx.flash_at(p, fx.now, L * 0.45, 40.0, 0.10):
 		fx.light(p, fx.now, 0.10, 2.5, col, 1)
 		var kind: int = fx.HOT_FLECK_SPRITE if s.faction in ["voidsworn", "corsair"] else SH.TICK_EMBER
-		fx.spr(p, fx.now, 0.12, col.lerp(Color.WHITE, 0.5), 2.0, L * 0.05, L * 0.12, kind)
+		if s.faction != "ithar": fx.spr(p, fx.now, 0.12, col.lerp(Color.WHITE, 0.5), 2.0, L * 0.05, L * 0.12, kind)
+		else: fx.rng.randf()
 	note(s, "roll_end")
 
 
@@ -435,7 +429,7 @@ static func _tether(fx, s, wreck: Dictionary, nodes: Array, T: float) -> void:
 	if nodes.size() >= 2:
 		var ra := weakref(nodes[0])
 		var rb := weakref(nodes[1])
-		var col: Color = _col(s, "rim", Color(1.0, 0.3, 0.08))
+		var col: Color = _col(s, "rim", LOOK.core(s.faction))
 		for j in 9:
 			fx.later(T + j * 0.05, _cables.bind(fx, s, wreck, ra, rb, col, j == 8))
 	spawn_shreds(fx, s, s.to_world(s.hull.c), Vector3.ZERO, 3)
@@ -444,9 +438,13 @@ static func _tether(fx, s, wreck: Dictionary, nodes: Array, T: float) -> void:
 			if nodes.is_empty(): return
 			var nd = nodes[posmod(int(t * 10.0), nodes.size())]
 			if not is_instance_valid(nd): return
-			var p: Vector3 = (nd as Node3D).global_position
-			fx.spr(p, fx.now, 0.35, _col(s, "fire_mid", Color(0.95, 0.2, 0.06)), 1.4, s.hull.L * 0.02, s.hull.L * 0.07, 25)
-			fx.spr(p, fx.now + 0.12, 1.4, Color(0.08, 0.07, 0.06), 0.4, s.hull.L * 0.03, s.hull.L * 0.12, 3, Vector3.UP * s.hull.L * 0.05)
+			var core = load("res://fx/layers/core.gd")
+			var anchor: Vector3 = nd.to_global(nd.get_meta("tear_site", Vector3.ZERO))
+			# The smoke guard measures this detached burst against the moving piece, not the old ship.
+			var frame: Transform3D = nd.global_transform * Transform3D(Basis.IDENTITY, -Vector3(nd.get_meta("piece_cen", Vector3.ZERO)))
+			var soft: bool = fx.reduce_flashing or not fx.flash_at(anchor, fx.now, s.hull.L * 0.08, 28.0, 0.16)
+			core.death_body(fx, s, anchor, Vector3.UP, fx.now, s.death_tier, soft, frame, 0.16, 0.28)
+			_wisp(fx, s, anchor, fx.now + 0.12, 1.4, s.hull.L * 0.12, Vector3.UP * s.hull.L * 0.05, 0.8, frame)
 			note(s, "cookoff"))
 
 
@@ -508,7 +506,11 @@ static func _implode(fx, s, center: Vector3, T: float) -> void:
 		d = d.normalized()
 		var p0: Vector3 = center + d * L * 0.25
 		fx.spr(p0, at, 0.28, vi, 1.1, L * 0.02, L * 0.004, 18, -d * L * 0.9, 0.0)
-	fx.spr(center, at + 0.25, 0.4, vi * 0.04, 0.9, L * 0.12, L * 0.02, 8)
+	var frame: Transform3D = s.xf()
+	var contact: Dictionary = s.hull.contact_surface(frame.affine_inverse() * center, Vector3.UP, true)
+	if not contact.is_empty():
+		load("res://fx/layers/core.gd").death_body(fx, s, frame * contact.p, frame.basis * contact.n,
+			at + 0.25, s.death_tier, true, frame, 0.14, 0.30)
 
 
 # Chorus: two or three slow chitin twitches after the break (a piece jerks a little about a random axis), with a wet puff.
@@ -531,14 +533,20 @@ static func _twitch(fx, s, nodes: Array, T: float) -> void:
 					if is_instance_valid(nd2):
 						nd2.rotate(axis, 0.07 * w)
 						note(s, "twitch_step"))
-			fx.spr(nd.global_position, fx.now, 1.6, s.fac.damage_glow * Color(0.4, 0.5, 0.3), 0.3, s.hull.L * 0.02, s.hull.L * 0.1, 20, Vector3.UP * s.hull.L * 0.04, 0.6))
+			if s.has_meta("death_rupture"):
+				var face: Array = nd.get_meta("rupture_face", [])
+				var debris = _death().LAYERS.mod("debris")
+				if debris != null and face.size() == 2:
+					debris.organic_jet(fx, s.get_meta("death_rupture"), nd.to_global(face[0]),
+						(nd.global_basis * (face[1] as Vector3)).normalized(), fx.now, s.hull.L * 0.065, 0.24, "twitch", nd)
+			else:
+				fx.spr(nd.global_position, fx.now, 1.6, LOOK.ichor(s.faction), 0.3, s.hull.L * 0.02, s.hull.L * 0.1, 20, Vector3.UP * s.hull.L * 0.04, 0.6))
 
 
 # The cooling battlefield (issue 1587 section 4): 2 or 3 quiet pops on the wreck between AFTER_FROM and AFTER_TO seconds
 # after the break: a tiny ember burst or a faint short vent wisp. Pool sprites only.
 static func _afterlife(fx, s, nodes: Array, T: float) -> void:
 	var n := 2 + posmod(hash(str(s.id)) >> 3, 2)
-	var glow: Color = s.fac.damage_glow
 	var ember: bool = s.faction not in ["ithar", "chorus"]
 	for j in n:
 		if nodes.is_empty():
@@ -554,7 +562,8 @@ static func _afterlife(fx, s, nodes: Array, T: float) -> void:
 				for k in 3:
 					fx.spark(p, fx.now + k * 0.04, 0.35, s.faction, 2.0, 0.02, maxf(L * 0.002, 0.02), fx.rdir() * L * 0.06, 1.5, 0.0, 0.0, fx.SparkRole.DEATH)
 			else:
-				_wisp(fx, s, p, fx.now, 0.9, glow.lerp(Color.WHITE, 0.6), 0.22, L * 0.004, L * 0.025, Vector3.UP * L * 0.04, 1.0)
+				var frame := nd.global_transform * Transform3D(Basis.IDENTITY, -Vector3(nd.get_meta("piece_cen", Vector3.ZERO)))
+				_wisp(fx, s, p, fx.now, 0.9, L * 0.025, Vector3.UP * L * 0.04, 0.22, frame)
 			note(s, "after"))
 	note(s, "after_%d" % n)
 
@@ -566,12 +575,12 @@ static func _mini_pop(fx, s, p: Vector3, T: float) -> void:
 	match s.faction:
 		"hegemony":
 			for j in 2:
-				fx.rib(p, fx.rdir(), L * 0.4, T + j * 0.06, 0.18, Color(0.62, 0.8, 1.0), 1.4, L * 0.004 / maxf(fx.unit, 1e-4), L * 0.0015 / maxf(fx.unit, 1e-4), 6)
+				fx.rib(p, fx.rdir(), L * 0.4, T + j * 0.06, 0.18, LOOK.core(s.faction), 1.4, L * 0.004 / maxf(fx.unit, 1e-4), L * 0.0015 / maxf(fx.unit, 1e-4), 6)
 		"ithar":
 			for j in 10:
 				fx.spark(p, T, 0.5, s.faction, 4.0, 0.04, maxf(L * 0.004, 0.03), fx.rdir() * L * 0.8, 1.0, 0.0, 0.0, fx.SparkRole.DEATH)
 		"chorus":
-			fx.spr(p, T, 0.9, s.fac.damage_glow * 0.6, 0.6, L * 0.08, L * 0.3, 20, Vector3.ZERO, 0.5)
+			fx.spr(p, T, 0.9, LOOK.ichor(s.faction), 0.6, L * 0.08, L * 0.3, 20, Vector3.ZERO, 0.5)
 		"voidsworn":
 			fx.spark(p, T, 0.4, s.faction, 1.3, 0.055, L * 0.006, Vector3.UP * L * 0.15,
 				1.0, 0.0, 0.0, fx.SparkRole.DEATH)
