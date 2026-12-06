@@ -34,6 +34,7 @@ func _run() -> void:
 		await _case(authored)
 	_two_ships()
 	_evicted()
+	_soup_bounded()
 	PROXY.enabled_override = -1
 	PROXY.serial = false
 	PROXY.lanes_override = -1
@@ -44,6 +45,37 @@ func _run() -> void:
 		return
 	print("destruct_proxy_3080_check PASS")
 	quit()
+
+
+# Kept overlay copies stay inside their budget however many ship poses use one stand-in, and the least recently used
+# go first (a copy used again outlives newer ones).
+func _soup_bounded() -> void:
+	PROXY.clear_session()
+	var sm := SphereMesh.new()
+	var arr: Array = sm.get_mesh_arrays()
+	var P: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	var N: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var st = PROXY._get_or_build(PROXY._cache, PROXY._order, PROXY.CACHE_MAX, ["t3080b", 0], P, idx, N, Basis(), null)
+	var per := PROXY.LEAF * 3
+	PROXY.soup_cap = per * 10
+	var pose := func(k: int) -> Transform3D: return Transform3D(Basis(), Vector3(k, 0, 0))
+	var over := 0
+	for k in 10:
+		PROXY.lifted(st, 0, P, idx, N, Basis(), 0.01, pose.call(k))
+	PROXY.lifted(st, 0, P, idx, N, Basis(), 0.01, pose.call(0))   # used again: now the most recent
+	var lift := int(round(0.01 * 1e7))
+	PROXY.lifted(st, 0, P, idx, N, Basis(), 0.01, pose.call(10))   # over the budget: the least recently used make room
+	_ok(st.soup.has([0, lift, pose.call(0)]) and not st.soup.has([0, lift, pose.call(1)]),
+		"the copy used again outlives older unused ones")
+	for k in range(11, 60):
+		PROXY.lifted(st, 0, P, idx, N, Basis(), 0.01, pose.call(k))
+		if PROXY._soup_verts > PROXY.soup_cap:
+			over += 1
+	_ok(over == 0 and PROXY._soup_verts <= PROXY.soup_cap, "60 ship poses on one stand-in keep at most the copy budget (%d of %d vertices)" % [PROXY._soup_verts, PROXY.soup_cap])
+	_ok(st.soup.has([0, lift, pose.call(59)]) and not st.soup.has([0, lift, pose.call(1)]), "the newest copy is kept and an old unused one is gone")
+	PROXY.soup_cap = PROXY.SOUP_MAX
+	PROXY.clear_session()
 
 
 # A worker still holding a stand-in after it was evicted gets its overlay copy, but keeps and charges none (Artoo, PR 3093).

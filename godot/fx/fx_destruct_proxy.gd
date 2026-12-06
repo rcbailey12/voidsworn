@@ -16,7 +16,7 @@ const GROUP := 32           # patches per group
 const MIN_TRIS := 20000     # surfaces at least this dense use the stand-in
 const CACHE_MAX := 24       # wound stand-ins kept for the session (one per hull surface), least recently used goes first
 const CUT_MAX := 4          # death-cut stand-ins kept apart from them (a wounded hull's cut rarely repeats; Duet, PR 3093)
-const SOUP_MAX := 3000000   # lifted overlay vertices kept for the session across every stand-in (about 72 MB)
+const SOUP_MAX := 1500000   # lifted overlay vertices kept across every stand-in (about 36 MB), least recently used out
 
 # patch flags
 const F_NEAR := 1           # a mark's influence reaches it (its vertices may dent, buckle or peel)
@@ -38,6 +38,8 @@ static var _spread := PackedInt64Array()
 static var builds := 0              # stand-ins built this session (checks read it)
 static var last_slack := 0.0        # the last stand_for's slack (checks read it)
 static var _soup_verts := 0
+static var soup_cap := SOUP_MAX     # checks lower it
+static var _soup_clock := 0         # use stamp for kept overlay copies
 static var serial := false          # checks: run the wound pass's slices one after another on the calling thread
 # The wound pass's slices go to free lanes only when asked (VS_DESTRUCT_LANES=1, or lanes_override 1): on a 4-core cloud
 # box the lanes made the pass slower (GDScript on helper threads), so the PC job measures them before they become the default.
@@ -152,6 +154,7 @@ static func stand_for(sd: Dictionary, P: PackedVector3Array, idx: PackedInt32Arr
 	var st := _get_or_build(_cache, _order, CACHE_MAX, key, P, idx, N, nb, mesh, xf)
 	var slack := slack_for(st, xf) if st != null else 0.0
 	if st != null and slack > st.span * 1e-3:
+		key = key.duplicate()   # the cache's order list may hold the first key itself: never change it in place
 		key.append(xf)   # a real second pose of the same mesh (a moving part): its own stand-in, exact
 		st = _get_or_build(_cache, _order, CACHE_MAX, key, P, idx, N, nb, mesh, xf)
 		slack = 0.0
@@ -512,6 +515,9 @@ static func lifted(st: Stand, l: int, P: PackedVector3Array, idx: PackedInt32Arr
 	var key := [l, int(round(ovl * 1e7)), pose]   # per exact pose: ships sharing a stand-in keep their own copies
 	_mutex.lock()
 	var got = st.soup.get(key)
+	if got != null:
+		_soup_clock += 1
+		got[2] = _soup_clock
 	_mutex.unlock()
 	if got != null:
 		return got
@@ -551,11 +557,35 @@ static func lifted(st: Stand, l: int, P: PackedVector3Array, idx: PackedInt32Arr
 	var out := [pos, nrm]
 	_mutex.lock()
 	# past the session's budget a patch's copy is made each time instead of kept (the same result, a little slower)
-	if st.live and not st.soup.has(key) and _soup_verts + pos.size() <= SOUP_MAX:
+	# a copy is kept per ship pose, so over a long session the least recently used ones make room (reviewer, PR 3093)
+	if st.live and not st.soup.has(key) and pos.size() <= soup_cap:
+		if _soup_verts + pos.size() > soup_cap:
+			_soup_evict(soup_cap * 3 / 4 - pos.size())
+		_soup_clock += 1
+		out.append(_soup_clock)
 		st.soup[key] = out
 		_soup_verts += pos.size()
 	_mutex.unlock()
 	return out
+
+
+# Drop the least recently used kept overlay copies, across every cached stand-in, until at most target vertices stay
+# (under the lock). Runs in a batch down to three quarters of the cap, so it is rare.
+static func _soup_evict(target: int) -> void:
+	var all: Array = []
+	for entry in _cache.values():
+		var st: Stand = entry[0]
+		if st == null:
+			continue
+		for k in st.soup:
+			all.append([int(st.soup[k][2]), st, k])
+	all.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	for e in all:
+		if _soup_verts <= target:
+			break
+		var st: Stand = e[1]
+		_soup_verts -= (st.soup[e[2]][0] as PackedVector3Array).size()
+		st.soup.erase(e[2])
 
 
 # ---------------------------------------------------------------- the death cut

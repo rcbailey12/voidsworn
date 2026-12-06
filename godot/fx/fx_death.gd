@@ -2655,7 +2655,9 @@ static func _refine(plan: Dictionary, vl_in: PackedVector3Array, arr: Array, idx
 		var p1 := vl[b0]
 		var p2 := vl[c0]
 		if maxf(p0.distance_squared_to(p1), maxf(p1.distance_squared_to(p2), p2.distance_squared_to(p0))) < eps2:
-			# a triangle whose whole patch is in one piece is never torn across two (issue 3080)
+			# issue 3080: a triangle whose whole patch is in one piece (pre >= 0) takes that piece and is never torn across
+			# two; every other triangle keeps the old tear test and lookup. Combining with another change to this branch:
+			# keep "known >= 0 wins", and run that change's own per-triangle test only where known < 0.
 			var known := pre[t / 3] if not pre.is_empty() else -1
 			if interior and known < 0 and _torn(plan, vl, vp, a0, b0, c0): continue
 			out_idx.append(a0)
