@@ -268,6 +268,9 @@ uniform float sheath_prism = 0.0;
 uniform vec3 split_skin_normal = vec3(0.0);
 // Issue 2908 run 6: how far the loop's gas curls across the plume. A split's compact puffs curl about twice as far.
 uniform float loop_curl = 0.14;
+// Issue 2908 run 7: where the loop's outer end starts to thin. A split's puffs thin from halfway, so they stay
+// compact curls at the cut instead of long ribbons arching off the ship.
+uniform float loop_tip = 0.87;
 varying float plume_depth_v;
 varying float plume_skin_distance;
 
@@ -304,7 +307,7 @@ void fragment() {
 	vec4 sheet;
 	float foot;
 	float edge_x = x;
-	float tip = 1.0 - smoothstep(0.87, 1.0, s);
+	float tip = 1.0 - smoothstep(loop_tip, 1.0, s);
 	vec3 sheath_light = colour_sheath;
 	if (split_stream) {
 		// Pull two young atlas layers from the lip on different curves. Their soft cores never

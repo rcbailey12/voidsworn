@@ -6600,14 +6600,18 @@ const CORE_LIGHT_REACH := {"small": 26.0, "destroyer": 30.0, "cruiser": 35.0, "c
 
 # Issue 2908 run 6: the glowing scrap must read through the flame: larger motes (about 2 to 3 px at camera 170)
 # and brighter than the orange tongues behind them.
+# Run 7 (Neon on 47609af1): the second burst still barely read at +0.3 s. It is now two sprays, one each way across
+# the tear, each larger and brighter than run 6's single one, so there are about twice the motes through the hold.
 const SPLIT_SPARK_PX := 0.55
-const SPLIT_SPARK_PX_SECOND := 0.48
+const SPLIT_SPARK_PX_SECOND := 0.62
 const SPLIT_SPARK_POWER := 2.6
+const SPLIT_SPARK_POWER_SECOND := 3.4
+const SPLIT_SPARK_SIDE := 0.55  # how far each second spray leans across the tear
 
 
 static func _split_sparks(fx, src, p: Vector3, dir: Vector3, frame, width: float, life: float, pixels: float,
-		soft: bool, velocity: Vector3, extra := false) -> void:
-	var sparks := PILOT.draw(fx, PILOT.HIT, "sparks", p, dir, fx.now, width, life, SPLIT_SPARK_POWER, pixels, soft, src, null,
+		soft: bool, velocity: Vector3, extra := false, power := SPLIT_SPARK_POWER) -> void:
+	var sparks := PILOT.draw(fx, PILOT.HIT, "sparks", p, dir, fx.now, width, life, power, pixels, soft, src, null,
 		velocity, frame, true, true)
 	if sparks == null: return
 	sparks.set_meta("split_extra", extra)
@@ -6735,20 +6739,26 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 			var inv: Transform3D = wreck.global_transform.affine_inverse() if wref != null else Transform3D.IDENTITY
 			var p_loc := inv * p
 			var frame_loc = (inv * frame) if frame is Transform3D else frame
-			var dir_loc := inv.basis * (away + side * 0.55).normalized()
+			var spray_loc: Array[Vector3] = []
+			for lean_sign in [1.0, -1.0]:
+				spray_loc.append(inv.basis * (away + side * SPLIT_SPARK_SIDE * lean_sign).normalized())
 			fx.later(fx.now + PILOT.SPLIT_SPARK_SECOND, func l_split_scrap() -> void:
 				var at := p
 				var at_frame = frame
-				var dir := (away + side * 0.55).normalized()
+				var g := Transform3D.IDENTITY
+				var live := false
 				if wref != null:
 					var w: Node3D = wref.get_ref()
 					if is_instance_valid(w):
-						var g := w.global_transform
+						g = w.global_transform
+						live = true
 						at = g * p_loc
 						at_frame = (g * frame_loc) if frame_loc is Transform3D else frame
-						dir = (g.basis * dir_loc).normalized()
-				_split_sparks(fx, src, at, dir, at_frame, L * 0.44 * growth, 0.36,
-					fire_px * SPLIT_SPARK_PX_SECOND * growth, soft, dir * L * 0.11, true))
+				for i in spray_loc.size():
+					var dir: Vector3 = (g.basis * spray_loc[i]).normalized() if live \
+						else (away + side * SPLIT_SPARK_SIDE * (1.0 if i == 0 else -1.0)).normalized()
+					_split_sparks(fx, src, at, dir, at_frame, L * 0.44 * growth, 0.36,
+						fire_px * SPLIT_SPARK_PX_SECOND * growth, soft, dir * L * 0.11, true, SPLIT_SPARK_POWER_SECOND))
 		# R518 (issue 2669): no death of any size or faction draws the grey death front ring.
 		# Both faces catch the same brief flash. A refused flash gives a gentle lift at the joint instead.
 		var light_col := dcol(src, "light", FLOOK_W.core(src.faction))
