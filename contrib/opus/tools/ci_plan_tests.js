@@ -19,7 +19,8 @@ const policyFiles = [...planFiles, 'tools/pc/facts.json',
     .map(name => 'contrib/opus/tools/' + name + '.js')];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-plan-2787-'));
 const allShards = '[1,2,3,4,5]';
-const pcRows = 'opus_job_head_tests,runner_cleanup_tests,opus_job_slots_tests,janitor_free_space_1739_tests,janitor_r455_tests,runner_job_tests';
+const pcRows = 'opus_job_head_tests,runner_cleanup_tests,opus_job_slots_tests,janitor_free_space_1739_tests,janitor_r455_tests,' +
+  'runner_job_tests,janitor_r505_tests,helper_clone_tests,relay_push_tests,mirror_lock_tests,lane_tools_refresh_selftest';
 const bookRows = 'seat_facts_tests,retired_names_lint';
 const browserRows = BROWSER_ROWS.join(',');
 const values = text => Object.fromEntries(text.trim().split(/\r?\n/).map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
@@ -47,7 +48,7 @@ function samples() {
     ['docs', 'docs/notes.md', 'none', '[]', 0, false, pcRows + ',r1_tests,naming_lint_game,seat_facts_tests'],
     ['docs plan', 'docs/plans/pc/guard.md', 'none', '[]', 0, false, pcRows + ',r1_tests,naming_lint_game'],
     ['effects', 'godot/fx/fx_weapons.gd', 'full', allShards, 1, false, pcRows + ',r1_tests,' + bookRows, true],  // any fx script feeds the seam test (Artoo, PR 2820)
-    ['tools', 'tools/pc/runner.ps1', 'full', allShards, 1, false, 'naming_lint_game,' + bookRows],
+    ['tools', 'tools/pc/runner.ps1', 'full', allShards, 1, false, 'r1_tests,naming_lint_game,' + bookRows],
     ['core', 'godot/rules/data/tables.json', 'full', allShards, 1, true, pcRows + ',' + bookRows, true],
     ['audio', 'godot/audio/cues.json', 'area', '[4]', 4, false, pcRows + ',r1_tests,' + bookRows],
     ['kit', 'tools/blender/build_sheets/kit.py', 'full', allShards, 1, false, pcRows + ',r1_tests,naming_lint_game,' + bookRows, true],

@@ -177,9 +177,11 @@ function buildChecks() {
     'runner_job_tests.js': 900,
   };
   // Hosted Linux rows that run within 100 s of the 300 s limit on a quiet day and time out under load (Dec 4 2026:
-  // opus_job_slots_tests 219 s, runner_cleanup_tests 153 s with janitor calls, r1_tests 253 s then a 300 s timeout on
+  // opus_job_head_tests hit 300 s, opus_job_slots_tests 219 s, runner_cleanup_tests 153 s with janitor calls,
+  // r1_tests 253 s then a 300 s timeout on
   // codex/issue-2914). Give only these headroom so a busy runner stops failing green work.
   const hostedRunnerTimeouts = {
+    'opus_job_head_tests.js': 600,
     'opus_job_slots_tests.js': 600,
     'r1_tests.js': 600,
     'runner_cleanup_tests.js': 600,
