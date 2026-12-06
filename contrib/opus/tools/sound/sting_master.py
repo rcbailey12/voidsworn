@@ -55,7 +55,8 @@ def master(x, end_override=None):
         how = "cut by hand at %.2f s" % end_override
     else:
         quiet = np.nonzero(e[last_loud:] < peak - 45)[0]
-        end = (last_loud + int(quiet[0])) * k if len(quiet) else len(y)
+        # keep the whole first quiet block, so the 40 ms release below sits inside audio already 45 dB down
+        end = min(len(y), (last_loud + int(quiet[0]) + 1) * k) if len(quiet) else len(y)
         how = "natural decay to -45 dB" if len(quiet) else "file ended before -45 dB"
     y = y[:end].copy()
     r = int(0.040 * SR)
@@ -115,6 +116,8 @@ def main(a):
             flags.append("shorter than %.0f s" % lo)
         if info["sec"] > hi:
             flags.append("longer than %.0f s: check for bars after the final chord, cut with --end" % hi)
+        if lp > -1.0:
+            flags.append("encoded peak %.1f dBFS over the -1 dBFS ceiling" % lp)
         if info["ending"] != "natural decay to -45 dB":
             flags.append(info["ending"])
         info["flags"] = flags
