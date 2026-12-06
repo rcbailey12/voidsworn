@@ -180,11 +180,23 @@ static func usable(mat: Material) -> bool:
 	if mat is ShaderMaterial:
 		return mat.has_meta("look_hull")
 	var ex: Dictionary = mat.get_meta("extras", {})
-	var folder := str(mat.get_meta("trim_dir", ""))
+	var folder := folder_of(mat)
 	if folder == "" or str(ex.get("trim_aux", "")) == "" or not FileAccess.file_exists(folder.path_join(str(ex["trim_aux"]))):
 		push_warning("trim pilot: %s takes its plain maps (no mask beside it in '%s')" % [mat.resource_name, folder])
 		return false
 	return not trim_set(folder, str(ex.get("trim_faction", ""))).is_empty()
+
+
+# Where a pilot surface's masks and trim set sit: the folder its loader named (prepare), else the ship's install folder
+# res://assets/ships/<code>/, the code read from its mask's name (<code>_aux.png, <code>_parts_aux.png), which is where the
+# game's ship cache (render/build_assets.gd) found the glb.
+static func folder_of(mat: Material) -> String:
+	var folder := str(mat.get_meta("trim_dir", ""))
+	if folder != "":
+		return folder
+	var ex: Dictionary = mat.get_meta("extras", {})
+	var code := str(ex.get("trim_aux", "")).trim_suffix("_parts_aux.png").trim_suffix("_aux.png")
+	return "res://assets/ships".path_join(code) if code != "" and not code.ends_with(".png") else ""
 
 
 # The loader of a pilot glb tells its materials where the glb's folder is (the aux maps and the trim set sit beside it).
@@ -288,7 +300,7 @@ static func material(src: Material, faction: String, _read := {}) -> Material:
 		return src
 	var bm := src as BaseMaterial3D
 	var ex: Dictionary = src.get_meta("extras", {})
-	var folder := str(src.get_meta("trim_dir", ""))
+	var folder := folder_of(src)
 	var trim := trim_set(folder, str(ex.get("trim_faction", faction))) if folder != "" else []
 	var aux_name := str(ex.get("trim_aux", ""))
 	if bm == null or trim.is_empty() or aux_name == "":

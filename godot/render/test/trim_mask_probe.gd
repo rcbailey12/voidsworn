@@ -9,10 +9,11 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # --pilot it says SKIP and exits 0 (it is a probe, not a gate).
 #   godot --path godot --script res://render/test/trim_mask_probe.gd -- --control <folder> --pilot <folder> --code V16_37
 #       --out <folder> [--length 14.5] [--size 1280x720] [--cams 170,26]
-
+#       --out <folder> [--length 14.5] [--size 1280x720] [--cams 170,26] [--faction <id>] [--stage <picture stage>]
 const LOOK := preload("res://render/look.gd")
 const TM := preload("res://render/trim_mask_material.gd")
 const BA := preload("res://render/build_assets.gd")
+const PROV := preload("res://tools/picture_provenance.gd")
 
 var args := {}
 
@@ -133,7 +134,10 @@ func _shoot(cam: Camera3D, r: float, path: String) -> void:
 	cam.look_at_from_position(p, Vector3.ZERO, Vector3.UP)
 	await _frames(6)
 	var img := root.get_texture().get_image()
-	img.save_png(path)
+	# the picture's stage (issue 1567): a software renderer is a cloud direction check; the PC's look is a pre-merge capture
+	var stage := str(args.get("stage", "cloud direction check" if RenderingServer.get_video_adapter_name().containsn("llvmpipe") else "pre-merge capture"))
+	if PROV.save_png(img, path, stage) != OK:
+		push_error("trim_mask_probe: could not save " + path)
 	print("trim_mask_probe: wrote " + path)
 
 

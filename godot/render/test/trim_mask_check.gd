@@ -104,6 +104,9 @@ func _init() -> void:
 		_ok(code.contains("tm_tint") and code.contains("fx_soot") and code.contains("fx_hull_p"),
 			"fx_hull.gd builds the wound shader on top of the pilot shader")
 		_ok(dmg != null and dmg.get_shader_parameter("tm_trim") == arr, "the wounded surface keeps the trim")
+	var bare := StandardMaterial3D.new()
+	bare.set_meta("extras", {"trim_pilot": 1, "trim_aux": "V16_37_parts_aux.png"})
+	_ok(TM.folder_of(bare) == "res://assets/ships/V16_37", "a pilot surface from the game's ship cache finds its install folder")
 	var plain := StandardMaterial3D.new()
 	_ok(not TM.is_pilot(plain) and LOOK.hull(plain, "voidsworn", true) is BaseMaterial3D, "an installed ship's surface is untouched")
 	var lost := _pilot(folder.path_join("missing"), "X_aux.png")
