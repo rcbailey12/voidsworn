@@ -48,7 +48,7 @@ func _args_for(k: int) -> Dictionary:
 
 func _run() -> void:
 	var b = BATTLE.instantiate()
-	b.stage_mode = OS.get_environment("T_NOSTAGE") == ""
+	b.stage_mode = true
 	b.external = true
 	b.args.merge(_args_for(1), true)
 	root.add_child(b)
