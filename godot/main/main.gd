@@ -1284,7 +1284,8 @@ func _stage_free_in_slices(b: Node, parts: Dictionary) -> void:
 	var gen := _stage_slice_gen
 	_stage_slicing = true
 	# Duet on PR 3079: as _free_after_title_draws, the title paints twice before the first slice
-	var draws := 0
+	# A window that cannot draw (headless) never paints the title, so the slices start at once there.
+	var draws := 0 if DisplayServer.window_can_draw() else 2
 	while draws < 2:
 		await _title_drawn()
 		if quitting or gen != _stage_slice_gen or not is_instance_valid(b):
