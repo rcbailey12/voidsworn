@@ -11,6 +11,9 @@ This page is how to write that bat so the Board accepts it first time (issue 130
    never a branch.
 3. Replace the example step with the job's own steps. Every Godot start is a job_wrap step:
    `set "JW_STEP=<name>" & set "JW_EXPECT=<output>" & call "%JW%" run <seconds> "%JW_GODOT%" ...`
+   Any capture script the job adds saves pictures only through the shared stamp, `res://tools/picture_provenance.gd`
+   (`save_png(image, path, stage)` or `save_jpg(image, path, quality, stage)`); a bare `Image.save_png` fails
+   `picture_provenance_tests` on GitHub (RULEBOOK 2.3, issue 3050).
 4. Send the path to the Board. Once the Board has queued a bat, it is never edited: a change ships under a new name.
 
 ## Capture preflight (issue 2386)

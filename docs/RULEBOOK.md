@@ -144,7 +144,9 @@ the Godot rules and their saved results, every UI path, which tests really ran),
 job has finished. Why: a merged change left existing profiles with Heat closed (R129); PR 542 merged before its parity jobs
 ended (LOOP, Nov 12). Set: Board (R129); Ryan's project instructions. Ids: R129a, loop-03.
 
-Pictures carry their revision and stage. Every picture shown to Ryan is labelled with the revision that produced it and its
+Pictures carry their revision and stage. Every capture script saves its pictures only through the shared stamp,
+`res://tools/picture_provenance.gd` (`save_png` or `save_jpg`, naming the stage); a bare `Image.save_png` or `save_jpg` fails
+`picture_provenance_tests` (six times Dec 4 to 6 2026, every one a real catch, issue 3050). Every picture shown to Ryan is labelled with the revision that produced it and its
 stage (sheet built, paint proof, installed in game, cloud direction check for a cloud, software or placeholder render (issue 1567), Ryan accepted); a stale picture is never shown as current, and if the
 picture is stale the review stops there rather than judging it. A visual pull request merges only after its picture has been
 compared with the concept and the ruling it answers, in a view that actually shows the feature being judged, and the Board
@@ -156,7 +158,8 @@ passed fit, weapon match, triangles and density while missing their rulings, and
 2.4 **The job board is GitHub issues with owner labels, each opening with the fixed block** (Owner, Brief, Deliver to, Branch,
 Effort or Models, Done when; optional `Base: <branch>`; ship builds add Route per part, Inside, Paint stack, Budget, R214). Agents deliver on
 `codex/`, `muse/`, `work/`, `opus/issue-N`, `neon/` or `claude/` branches (Claude cloud threads push
-`claude/project-thread-*`; checks.yml runs on them, but auto_pr.yml does not open their pull request, so the thread opens it);
+`claude/project-thread-*`; auto_pr.yml does not open their pull request, so the thread opens it, and checks.yml runs on them
+only once that pull request is open, started by claude_pr_checks.yml on open and on every push, issue 3050);
 nobody pushes to main except the Board's bookkeeping commits, limited to `contrib/opus/findings/` ruling files,
 `contrib/opus/loop/` LATEST files and the `contrib/opus/LOOP.md` standing state. Why: any agent can
 pick up a job without asking, and main stays reviewed. Set: Ryan, Nov 2 and 4 (R75, R102). Ids: agents-04, agents-05,
@@ -171,7 +174,8 @@ A missing receipt or failed transfer does not let the runner skip its checkout s
 The PC runner merges a non-main branch named in the optional Base line and commits that merge before starting the agent;
 a clash in that separate Base merge still stops before the agent with the checkout kept. A rerun starts at the earlier
 delivery tip and merges `origin/main` only if `git merge-tree` reports a conflict, including when the Base line says
-`main` (issue 2786). A clash in that merge or in a saved `-partial` merge starts the agent with the merge in progress.
+`main` (issue 2786, R538), or when GitHub's checks fail the branch with "Take main first" because its own `checks.yml` or
+`auto_pr.yml` is older than main's (R552, 12.3). A clash in that merge or in a saved `-partial` merge starts the agent with the merge in progress.
 The resume note starts with the clashing files and tells the agent to resolve and commit that merge first, then merge any remaining pinned resume
 or Base refs in order. If only the two rules table files clash, the runner can merge their entries and reseal them itself
 when the two sides changed different entries; two different edits to the same entry go to the agent, named in the note. An unfinished merge, missing required merge, or leftover conflict marker fails
@@ -801,7 +805,19 @@ main runs every check. Main always runs A16 and prepares its Godot import, even 
 Why: docs-only pushes ran 45 runner-minutes of Godot work for nothing (audit GH-03, issues 1487 and 2787).
 Real-hull coverage is reported as skipped when the hulls are absent. `tools/ci/plan.js` routes branches for both
 workflows, pins main once and produces all job and skip decisions. A conflict with pinned main fails the run. Without
-proof of an exact open PR head outside main, the Godot jobs are skipped and `All checks` fails (R466).
+proof of an exact open PR head outside main, the Godot jobs are skipped and `All checks` fails (R466). Issue 3050 (Duet's
+Dec 6 queue audit): `checks.yml` does not run on `claude/` pushes, because a worker's `claude/` push usually has no PR and
+the Board moves the job branch to that commit, which runs the real checks. Opening a PR from a `claude/` branch, or pushing to
+one, starts `checks.yml` for its head with base main (`claude_pr_checks.yml`); until that run reports, the required
+`All checks` shows as expected, never as passed (a skipped job would count as passing, Artoo on PR 3052). A thread that
+pushes a `claude/` branch with an open PR does not start checks by hand. A branch whose own copy of `checks.yml` or `auto_pr.yml` differs from pinned main,
+where the branch did not change that file itself, fails "Take main first" (R552): a push runs the branch's own workflow copy, and #2975,
+cut before the #2993 A16 guard, merged without it. A PR that carries a runner base (`Runner Base: origin/<branch>`) whose own PR
+is still open is held until that PR merges or closes, or until the Board adds "Carries #N on purpose" to the PR body and reruns
+checks (#2975 merged 18 of 2851's commits under review). A stale A16 fixture record bakes A16 on GitHub and compares the model
+bytes with the committed fixture: an identical model passes with a note (only the record's digest line is stale, #2972 and
+#3046), a changed one fails on main and on a branch that changed a hashed input, as before (issues 2790 and 2988). An empty,
+truncated or hand-broken record is not a stale digest: it fails before any bake.
 The #2818 workflow prepares the planner's exact merged tree once and passes it to every check job. When Godot
 is needed, prepare restores the engine, imports the project and verifies that scripts and scenes load once.
 The game shards, A16 fixture and both rules jobs use that same result. Main and branches can save a validated
