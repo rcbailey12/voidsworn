@@ -621,9 +621,9 @@ tools_live version) and pushes it as one parentless commit to branch `pc-status`
 (once, from tools_live) installs the scheduled task "Voidsworn PC Status", every 10 minutes from the current tools_live.
 `contrib/opus/tools/pc_status_check.js` reads the file in `stale_work.yml` with the secret `RELAY2_READ_TOKEN` (read-only
 contents on voidsworn-relay-2) and lists: a status file over 30 minutes old, GPU or CPU jobs queued with none running, a
-paused GPU queue, a job running over 3 hours or quiet over an hour, a quiet Codex lane, Codex rows with no lane running,
+paused GPU queue, a queue job running over 3 hours (its queue log is no progress sign), a quiet Codex lane, Codex rows with no lane running,
 the janitor not finishing its last 3 runs (a real skip, a failure or a log with no end; the nightly window, disk at target
 and allowance used don't count) or no clean janitor run in 26 hours. A status file over 30 minutes old gives one stale
-warning and a last-seen summary, nothing else. The tracking issue is public, so the report shows only plain job names that
-carry an issue number, Codex rows, counts, ages and fixed reason codes; raw pause text, janitor lines and paths stay in
+warning and a last-seen summary, nothing else. The tracking issue is public, so the report shows only job names in the
+Board's queue-label shape (q_gpu3212r1_smoke_e627464c_1207.bat, plus the q_gpud2 pilot), Codex rows, counts, ages and fixed reason codes; raw pause text, janitor lines and paths stay in
 the private file (Artoo on PR 3231). Without the secret the section says the PC cannot be read.
