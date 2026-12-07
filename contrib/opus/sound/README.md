@@ -274,3 +274,9 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   23 rows, 4 takes each, 92 takes, 120.8 s. Dry run estimate 4,832 credits; real cost about 1,350 at the measured 11 a second.
 - `sound_j1.bat` runs the dry run by default; `sound_j1.bat --live <folder>` is the paid run, started by the Board only on
   Ryan's own words in the Board thread. `wiring_wavei.json` holds the J1 wiring, which waits for 3118 and 3125 to merge.
+- Run 2 re-roll (Dec 7 2026): Neon passed 14 rows and failed 9 (`ear_3147_sound_j1_1206.md` on
+  neon/issue-3147-ear). `elevenlabs_j1_reroll.json` stages those 9 rows (ids end `_j1r2`, `reroll_of` names the
+  `wiring_wavei.json` route), 4 takes each, plus 3-take top-ups for the two PASS rows with one keeper (death_vent_chorus,
+  lance_charge nlance): 42 takes, 49.3 s, with the trap-free prompts (docs/playbooks/sound.md 2b). Dry run estimate 1,972
+  credits; real about 545 at 11 a second. `sound_j1_reroll.bat` dry runs by default; `--live <folder>` is the
+  paid run (standing OK, R457). The 14 passed rows keep their run 1 takes.

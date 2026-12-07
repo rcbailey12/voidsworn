@@ -70,6 +70,25 @@ What that means for every sound:
 - Acid Thorns (issues 1877 and 2327, Nov 29 2026): wave T take 3 for all three beats. `chorus.tendril` fires on
   `gun_spine` at Bioplasma's level, bites on `hit_acid`, and plays `hit_thorn_crumble` 1.15 effect seconds after contact.
 
+## 2b. ElevenLabs prompt traps (issue 3147, Neon ear review Dec 6 2026)
+
+Words that made the sound-effect model (eleven_text_to_sound_v3) give the wrong sound. Leave them out of every prompt, and
+check a new list against this before a paid run. Source: Neon's J1 ear review (ear_3147_sound_j1_1206.md on branch neon/issue-3147-ear, 9 of 23 rows failed).
+- **Vent, air or pressure wording makes hiss.** "Air pulse", "pressure escapes", "bleeds trapped pressure", "air release",
+  "residual pressure", "narrow seam" gave 4 to 11 kHz aerosol or steam static. Describe the body instead: a low hollow hum,
+  a damp groan or a settling rumble with its range in Hz, and say "no air, no hiss, no steam".
+- **Small-impact words make crackle.** "Ticks", "snaps", "chips", "taps" (and "dry" next to them) gave brittle 3 to 9 kHz
+  twig, cellophane or coin clicks. Ask for heavy muffled thuds or knocks with their range in Hz, and say "no clicks, no
+  clinking".
+- **"Exhale" or "breath" makes a human sigh.** The model voices a person breathing into a microphone (also Wave H's Eclipse
+  vents). Use "settling groan" and add "no human voice".
+- **"Energy shield", "falters", "stutter" make radio static.** Describe smooth low-mid hum pulses fading in volume, with
+  "zero buzz, zero interference".
+- Smaller ones: "lock" or "seats" adds a gun-bolt latch click (J1 lance charge); hollow or tapping wording on stone gives wood
+  or door knocks (Wave H re-roll 4).
+- What works: a named range in Hz for the body, "muffled", "warm dark top", and the closing line "No static, no crackle, no
+  sputter, no shrill or harsh high end."
+
 ## 2a. The first two jobs (as first planned)
 
 1. Muse: a sourcing and palette study. Where each family of sound can come from at no cost and with a licence that allows
