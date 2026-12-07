@@ -283,6 +283,11 @@ side, `docs/shots/look_bench` for the baseline.
 
 Put one declaration in the queued wrapper. Use `rem PC_GPU_QUEUE=staged 1 4` for a look bench, clip or contrast capture,
 `rem PC_GPU_QUEUE=shared 1 4` for a job that needs an uninterrupted booking, or `rem PC_GPU_QUEUE=solo` for a speed test.
+A solo step (a timed step in a staged job, or a direct speed test) waits only for GPU steps live now, so it starts at the
+next step boundary; while it waits or runs, other jobs' next steps (a shared job's stages too) and new queue dispatch hold
+behind it (issue 3182). Set `PC_GPU_MODE=solo` only around steps that measure frame or load time, never around picture
+captures or clips; `node tools/pc/solo_steps_lint.js` checks every job bat, and a step that needs solo for another reason
+says so on the line above the set: `rem PC_GPU_SOLO_WHY=<reason>`.
 A staged job checks RAM, disk, GPU clearance and warm checkout availability before launch. It reserves no GPU or VRAM.
 Each windowed Godot render books through `tmo.bat`, then releases as soon as that render exits. Checkout, headless import,
 sheets and relay do not book. An unmarked batch still runs serially, so mark the outer queued wrapper to allow overlap.

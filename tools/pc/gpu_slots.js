@@ -24,6 +24,7 @@ const slotName = index => 'gpu_slot_' + index;
 const realClock = { now: () => performance.now(), sleep };
 const POLL_MS = 1000;
 const RELEASE_WAIT_MS = 30000;
+const VERDICT_GRACE_MS = 30000;
 const MAX_WAIT_SECONDS = positiveInteger(facts.gpu.maxWaitSeconds, 'facts.json GPU wait limit');
 function readFacts() {
   try {
@@ -342,9 +343,20 @@ class Slots {
     const ownStages = own ? groups.get(parent.token).filter(item => !item.queue) : [];
     const others = [...groups.entries()].filter(([key]) => !own || key !== parent.token).map(([, items]) => items);
     const lockedSolo = others.some(items => items.some(item => item.mode === 'solo'));
-    const pendingAhead = pending && pending.token !== holder.token && pending.token !== parent?.token && !own;
+    // Issue 3182: a pending or active solo is ahead of every other job's next step, a shared queue job's own stages
+    // included, so it gets the GPU at the next step boundary. Only the solo itself, its queue job and that job's other
+    // stages pass it.
+    const pendingAhead = !!pending && pending.token !== holder.token &&
+      (!parent || (pending.token !== parent.token && pending.queueToken !== parent.token));
+    // Issue 3182: a solo step waits for GPU work that is live now (any stage or direct claim, or a solo queue job), not
+    // for a shared queue job's whole booking between its stages; that job's next stage waits behind the solo instead.
+    // A solo queue job books its whole batch, so it still waits for every other booking.
+    const busy = holder.queue ? others : others.filter(items => items.some(item => !item.queue || item.mode === 'solo'));
     const reserved = { ram: 0, vram: 0 };
-    for (const items of others) {
+    // A booking with no live step cannot start one while this solo waits or runs, so a solo step does not reserve its
+    // declared demand (Artoo on PR 3186: under tight VRAM that reservation kept the solo and the job's next stage both
+    // waiting). The live readings still count what that job really uses.
+    for (const items of holder.mode === 'solo' ? busy : others) {
       // The live reading accounts for running children. Reserve declared demand during preparation
       // and for a short time after the watchdog registers a child, before it has allocated memory.
       const stages = items.filter(item => !item.queue);
@@ -363,25 +375,27 @@ class Slots {
     else if (previousAttempts.length) {
       blocked = 'previous attempt filing';
       ahead = previousAttempts;
-    } else if (lockedSolo || pendingAhead || (holder.mode === 'solo' && others.length)) {
+    } else if (lockedSolo || pendingAhead || (holder.mode === 'solo' && busy.length)) {
       blocked = lockedSolo || pendingAhead ? 'solo' : 'waiting to run solo';
-      ahead = others.flat();
+      ahead = (blocked === 'solo' ? others : busy).flat();
       if (pendingAhead && !ahead.some(item => item.token === pending.token)) ahead.push(pending);
     } else if (ownStages.length) {
       blocked = 'queue job already has a GPU step';
       ahead = ownStages;
     }
-    // A direct solo waiter gets priority over new jobs, but already admitted queue jobs
-    // may finish their stages while it drains. Queued solo jobs stay at the head of the queue.
-    if (blocked === 'waiting to run solo' && !pending && !holder.queue && !own) {
+    // A solo step waiting for live GPU work marks itself pending (issue 3182: a step inside a queue job too), so new
+    // steps and new queue dispatch hold behind it. Queued solo jobs stay at the head of the queue.
+    if (blocked === 'waiting to run solo' && !pending && !holder.queue) {
       this.write('gpu_solo', { ...holder, ...waiter });
     }
     const verdict = decision(holder, resources, others.length, blocked, reserved, this.limits);
     if (!blocked && verdict.capacityBlocked) ahead = others.flat();
-    // Only a shared job held behind a live solo claim may wait past PC_GPU_WAIT_SECONDS (issue 2891, Artoo on PR 2892).
-    // A solo waiter, a capacity hold, a disk floor or a failed probe keeps the normal limit.
+    // Time held behind a live solo claim (active or pending) does not count toward PC_GPU_WAIT_SECONDS, for shared and
+    // solo waiters alike (issue 3182: LIGHT3062R3 timed out behind other jobs' 34 to 123 minute solo steps; issue 2891 and
+    // Artoo on PR 2892 for shared). That solo step has its own watchdog ceiling. Waiting to run solo behind shared work,
+    // a capacity hold, a disk floor or a failed probe keeps the clock running.
     // A surviving child keeps its claim, but cannot explain an extended wait on a dead owner.
-    const extend = holder.mode === 'shared' && blocked === 'solo' && !verdict.independent;
+    const extend = blocked === 'solo' && !verdict.independent;
     report(verdict.line, ahead, extend && ahead.length > 0 && ahead.every(item => matches(item, identities)));
     if (!verdict.ok) return null;
     let index = 1;
@@ -556,13 +570,25 @@ async function main() {
 async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWait = () => {}, report = () => {}, waiter = holder,
   clock = realClock, tx = transaction } = {}) {
   const start = clock.now();
-  let limit = waitSeconds;
   let ahead = [];
-  const deadline = () => start + limit * 1000;
+  // Issue 3182: the clock pauses while the last verdict was a hold behind verified live solo work. A poll with no verdict
+  // (changed snapshot, failed process lookup) keeps that pause for at most VERDICT_GRACE_MS after the last verified hold,
+  // then the clock runs again until a new verdict proves the solo is still live (Artoo on PR 3186).
+  let paused = 0, pausing = false, mark = start, verifiedAt = start;
+  const tick = () => {
+    const now = clock.now();
+    if (pausing) paused += Math.max(0, Math.min(now, verifiedAt + VERDICT_GRACE_MS) - mark);
+    mark = now;
+  };
+  const deadline = () => start + waitSeconds * 1000 + paused;
   let handedOff = false;
   const check = () => {
     if (cancelled()) throw new Error('GPU admission cancelled');
-    if (clock.now() >= deadline()) throw new AdmissionTimeout(`GPU admission timed out after ${limit} seconds`);
+    tick();
+    if (clock.now() >= deadline()) {
+      const behind = paused ? ` (plus ${Math.round(paused / 1000)} s behind live solo work)` : '';
+      throw new AdmissionTimeout(`GPU admission timed out after ${waitSeconds} seconds${behind}`);
+    }
   };
   // Capacity can take the full admission wait. A slot-lock transaction should take at most five seconds.
   const acquireLock = (fn, guard) => tx(fn, guard, Math.min(deadline(), clock.now() + 5000), clock);
@@ -573,10 +599,12 @@ async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWa
       check();
       const claim = await slots.step(holder, waiter, { check, clock, tx: acquireLock, report: (line, blockers, allLive) => {
         const admitted = line.startsWith('GPU admit ');
-        // A changed snapshot or failed lookup has no verdict. Retry with the last verified limit.
+        // A changed snapshot or failed lookup has no verdict. Retry with the last verified state.
         if (!admitted) {
           ahead = blockers;
-          limit = allLive ? MAX_WAIT_SECONDS : waitSeconds;
+          tick();
+          pausing = allLive;
+          verifiedAt = clock.now();
         }
         if (admitted || clock.now() - lastReport >= 60000) {
           report(line); lastReport = clock.now();
