@@ -1235,6 +1235,35 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 				NR[i] = nn
 				if has_n:
 					N2[i] = (back * nn).normalized()
+	# Issue 2966 r13: the step normal above samples the folded skin a fixed eps away, and across a buckle fold, a petal
+	# tooth or a finely split plate that step can land on the far side of the crease, so the vertex normal turned into
+	# the hull while the triangle still faced out (PC dump r12c: 633 hull and 91 part triangles round the breach). The
+	# outside plating then took the inside lamps head on and read as cool silver puddles. Check each moved vertex
+	# against the faces it really sits on (front faces wind clockwise) and take their normal when the two disagree.
+	if changed:
+		var FN := PackedVector3Array()
+		FN.resize(nv)
+		for t in cand:
+			var j0 := idx[t * 3]
+			var j1 := idx[t * 3 + 1]
+			var j2 := idx[t * 3 + 2]
+			if near[j0] == 0 and near[j1] == 0 and near[j2] == 0:
+				continue
+			# a triangle the cut removes below is left out: only the skin that stays sets the shading
+			if (near[j0] == 2 or near[j1] == 2 or near[j2] == 2) and removed_by((P[j0] + P[j1] + P[j2]) / 3.0, lists[tl[t]]) >= 0:
+				continue
+			var fn := (Dp[j2] - Dp[j0]).cross(Dp[j1] - Dp[j0])
+			FN[j0] += fn
+			FN[j1] += fn
+			FN[j2] += fn
+		for i in nv:
+			if near[i] == 0 or FN[i].length_squared() < 1e-24:
+				continue
+			var fv := FN[i].normalized()
+			if NR[i].dot(fv) < 0.2:
+				NR[i] = fv
+				if has_n:
+					N2[i] = (back * fv).normalized()
 	var nidx := idx.duplicate()
 	var removed_any := false
 	var tri_i := PackedInt32Array([0, 0, 0])
@@ -1318,6 +1347,27 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 	na[Mesh.ARRAY_VERTEX] = xf.affine_inverse() * Dp
 	if has_n:
 		na[Mesh.ARRAY_NORMAL] = N2
+		# Issue 2966 r13: the hull is stored with compressed attributes, which pack the normal and tangent together and
+		# expect the tangent to lie across the normal. A moved vertex kept its old tangent, and where its new normal
+		# turned far from that tangent the packing came back with the normal flipped into the hull (cloud probe: about
+		# 1,450 of the V16_37 hull's normals round one breach), so the outside plating took the inside lamps and read as
+		# cool silver puddles (Neon r11 and r12c). Square each moved vertex's tangent to its new normal, keeping its sign.
+		var T = na[Mesh.ARRAY_TANGENT]
+		if T is PackedFloat32Array and (T as PackedFloat32Array).size() == nv * 4:
+			var T2: PackedFloat32Array = (T as PackedFloat32Array).duplicate()
+			for i in nv:
+				if near[i] == 0:
+					continue
+				var n := N2[i]
+				var tv := Vector3(T2[i * 4], T2[i * 4 + 1], T2[i * 4 + 2])
+				tv -= n * n.dot(tv)
+				if tv.length_squared() < 1e-8:
+					tv = n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT)
+				tv = tv.normalized()
+				T2[i * 4] = tv.x
+				T2[i * 4 + 1] = tv.y
+				T2[i * 4 + 2] = tv.z
+			na[Mesh.ARRAY_TANGENT] = T2
 	na[Mesh.ARRAY_INDEX] = nidx
 	return na
 

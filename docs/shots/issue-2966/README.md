@@ -1,5 +1,23 @@
 # V16_37 wreck pilot
 
+## Run 13 (cause of the breach glare, cloud proof only, no pictures yet)
+
+Neon r12c eye (FIX FIRST): cool silver-white puddles round the c26 breach, from inverted hull normals. The r12c dump
+agreed: under 33 of the 37 hot pixels the hull triangle just behind the scorch overlay had vertex normals pointing into
+the hull while the triangle faced out, so the plating took the inside lamps and the sky at full Fresnel. That is why the
+r12, r12b and r12c matte changes did nothing.
+
+Cause (godot/fx/fx_breach.gd `_surface`): the hull surfaces use compressed attributes, which pack normal and tangent
+together and assume the tangent lies across the normal. Damage gave moved vertices new normals but kept their old
+tangents; where the two drifted far apart the packing came back with the normal flipped. A second, smaller source: the
+step-sampled normal of a buckled vertex could land past a fold. Fix: square each moved vertex's tangent to its new
+normal, and check each moved vertex's normal against the faces it sits on (taking their normal when they disagree).
+
+Cloud probe (headless, cloud V16_37 unbaked export, mid section at 30 percent): hull triangles with a normal turned
+against their face 787 to 73, parts 172 to 100, inside skin 34 to 27; every one left is a real fold of the skin (its
+normal agrees with its neighbours). Normals flipped by the mesh packing: 1,458 to 0. damage_surface_check,
+death_damage_2170_check, damage_worker_flicker_2199_check and death_interiors_check pass. The PC pilot is the proof.
+
 ## Run 12
 
 Stage: code and cloud direction check only. Nothing installed; PILOT2966R12 (pc-out-2966r12, `contrib/opus/tools/issue2966/RUN_2966R12_PILOT.bat`) benches run 10's painted export again on the run 12 head, every Sunward split and breach row (Artoo on PR 2969). Base: codex/issue-2966 d995febd (run 11 plus main). Neon's run 11 look: contrib/neon/reviews/look_2966r11_009dbef7.md.
