@@ -112,8 +112,8 @@ func _run() -> void:
 			var r: Dictionary = await _fly(route, float(c), seconds, out)
 			if numbers.is_empty():
 				numbers = r
-				print("TURN3066 route=%s ship=%s digest=%s done=%s dur=%.2f still_start=%.2f still_end=%.2f end_err=%.4f yaw_err=%.5f bank=%.2f mass=%.2f unit_s=%.3f" % [
-					route, r.code, r.digest, str(r.done), r.dur, r.still_start, r.still_end, r.end_err, r.yaw_err, r.bank, r.mass, r.unit_s])
+				print("TURN3066 route=%s ship=%s digest=%s done=%s dur=%.2f still_start=%.2f still_end=%.2f end_err=%.4f yaw_err=%.5f bank=%.2f mass=%.2f unit_s=%.3f swing_back=%.2f slip=%.2f turn_after_stop=%.2f" % [
+					route, r.code, r.digest, str(r.done), r.dur, r.still_start, r.still_end, r.end_err, r.yaw_err, r.bank, r.mass, r.unit_s, r.swing_back, r.slip, r.turn_after_stop])
 			elif r.digest != numbers.digest:
 				printerr("TURN3066 FAIL %s: camera %s flew a different motion (%s vs %s)" % [route, c, r.digest, numbers.digest])
 				code = 1
@@ -346,11 +346,77 @@ func _fly(route: String, r_cam: float, seconds: float, out: String) -> Dictionar
 		sat += 1
 	still_end = sat * STEP if finished_at >= 0.0 else 0.0
 	var keep := int(maxf(finished_at, 0.0) / STEP) * 16 + 16
+	# Neon on 3066 r4: the heading's shape. swing_back is the biggest stretch the nose turns back against its own previous
+	# swing (an overshoot swung back, or a wrong-way swing before the turn), in degrees; slip is how far the course runs
+	# off the nose (either side) while the hull moves over a quarter of its top speed (issue 1581's skid); turn_after_stop
+	# is how long the nose still turns once the hull has all but stopped at the end (the end creep)
+	var heads := PackedFloat32Array()
+	var speeds := PackedFloat32Array()
+	var courses := PackedFloat32Array()
+	var nf := trace.size() / 4
+	var h_un := 0.0
+	for i in nf:
+		var y := float(trace[i * 4 + 2])
+		h_un = y if i == 0 else h_un + angle_difference(float(trace[(i - 1) * 4 + 2]), y)
+		heads.append(h_un)
+		var dx := float(trace[i * 4]) - (float(trace[(i - 1) * 4]) if i > 0 else start_pos.x)
+		var dz := float(trace[i * 4 + 1]) - (float(trace[(i - 1) * 4 + 1]) if i > 0 else start_pos.z)
+		speeds.append(Vector2(dx, dz).length() / STEP)
+		courses.append(atan2(-dz, dx))
+	var vpk := 0.0
+	for v in speeds:
+		vpk = maxf(vpk, v)
+	# (the heading split into monotone runs, a run ending once the nose has come back 0.3 degrees off its extreme; a
+	# run against the move's net turn is a swing back: 0 for a clean turn. A straight move counts any run.)
+	var swing_back := 0.0
+	var net := heads[nf - 1] - heads[0] if nf > 0 else 0.0
+	var runs: Array = []
+	var anchor := heads[0] if nf > 0 else 0.0
+	var ext := anchor
+	var dir_r := 0.0
+	for i in range(1, nf):
+		var h := heads[i]
+		if dir_r == 0.0:
+			if absf(h - anchor) > deg_to_rad(0.3):
+				dir_r = signf(h - anchor)
+				ext = h
+		elif (h - ext) * dir_r > 0.0:
+			ext = h
+		elif absf(h - ext) > deg_to_rad(0.3):
+			runs.append(ext - anchor)
+			anchor = ext
+			ext = h
+			dir_r = -dir_r
+	if dir_r != 0.0:
+		runs.append(ext - anchor)
+	for rr: float in runs:
+		if absf(net) < deg_to_rad(1.0) or signf(rr) != signf(net):
+			swing_back = maxf(swing_back, rad_to_deg(absf(rr)))
+	var slip := 0.0
+	for i in nf:
+		if speeds[i] > 0.25 * vpk:
+			slip = maxf(slip, absf(rad_to_deg(angle_difference(heads[i], courses[i]))))
+	var stop_i := nf - 1
+	while stop_i > 0 and speeds[stop_i] < 0.02 * vpk:
+		stop_i -= 1
+	var turn_i := nf - 1
+	while turn_i > 0 and absf(heads[turn_i] - heads[turn_i - 1]) < deg_to_rad(0.02):
+		turn_i -= 1
+	var turn_after_stop := maxf(turn_i - stop_i, 0) * STEP
+	if args.has("trace"):
+		var f := FileAccess.open("%s/%s_trace.csv" % [out, route], FileAccess.WRITE)
+		if f != null:
+			f.store_line("t,x,z,heading_deg,course_deg,speed_of_peak")
+			for i in nf:
+				f.store_line("%.4f,%.3f,%.3f,%.3f,%.3f,%.4f" % [(i + 1) * STEP, trace[i * 4], trace[i * 4 + 1], rad_to_deg(heads[i]),
+					rad_to_deg(heads[i] + angle_difference(heads[i], courses[i])) if speeds[i] > 0.01 * vpk else rad_to_deg(heads[i]), speeds[i] / maxf(vpk, 1e-6)])
+			f.close()
 	var digest := trace.to_byte_array().slice(0, keep).hex_encode().md5_text().substr(0, 12)
 	var res := {"digest": digest, "done": finished_at >= 0.0, "dur": finished_at, "still_start": still_start, "still_end": still_end,
 		"end_err": Vector2(sv.position.x - end.x, sv.position.z - end.z).length(),
 		"yaw_err": absf(angle_difference(float(sv.cur_yaw), SV.yaw_of(path[-1]["f"]))), "bank": bank,
-		"mass": float(data.opts.mass), "unit_s": float(data.unit_s), "frames": frames, "frame_errors": frame_errors, "code": ship.code}
+		"mass": float(data.opts.mass), "unit_s": float(data.unit_s), "frames": frames, "frame_errors": frame_errors, "code": ship.code,
+		"swing_back": swing_back, "slip": slip, "turn_after_stop": turn_after_stop}
 	if drawn:
 		if fx.has_method("remove_ship"):
 			fx.remove_ship(u.id)

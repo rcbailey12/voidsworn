@@ -71,12 +71,13 @@ const stillDir = path.join(cmpDir, 'stills');
 fs.mkdirSync(stillDir, { recursive: true });
 
 lines.push('## Numbers (seconds; still = time within 0.05 hex of the start or end hex while the move runs)', '');
-lines.push('| route | hull | control: time, still start, still end, bank | head: time, still start, still end, bank | motion |', '|---|---|---|---|---|');
+lines.push('(Neon on r4: swing back = degrees the nose turns back against its own turn, an overshoot or a wrong-way swing; slip = degrees the course runs off the nose above a quarter of top speed; after stop = seconds the nose still turns once the hull has stopped)', '');
+lines.push('| route | hull | control: time, still start, still end, bank; swing back, slip, after stop | head: the same | motion |', '|---|---|---|---|---|');
 for (const route of [...ROUTES, ...REFS]) {
   const ref = REFS.includes(route);
   const c = nums.control[route];
   const h = nums.head[route];
-  const cell = (n) => n ? `${n.dur}, ${n.still_start}, ${n.still_end}, ${n.bank} deg` : 'missing';
+  const cell = (n) => n ? `${n.dur}, ${n.still_start}, ${n.still_end}, ${n.bank} deg; ${n.swing_back ?? '?'} deg, ${n.slip ?? '?'} deg, ${n.turn_after_stop ?? '?'}` : 'missing';
   let verdict = ref ? 'reference: matches main' : 'differs';
   if (!c || !h) { verdict = 'INCOMPLETE: missing'; problems.push(`${route}: no numbers on ${!c ? 'control' : 'head'}`); }
   else if (ref && c.digest !== h.digest) verdict = 'reference: DIFFERS from main (look)';
