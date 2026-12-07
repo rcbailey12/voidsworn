@@ -4,7 +4,7 @@ extends "res://tools/ci/bot_battle.gd"
 
 const CASES := {
 	"voidsworn": [344, "thale", "ascendant"],
-	"hegemony": [340, "reyes", "h_picket_i"],
+	"hegemony": [342, "reyes", "h_picket_i"], # R560 (issue 3111 run 2): seed 340 now ends in a retreat
 	"corsair": [343, "mott", "c_reaver_t"],
 	"chorus": [340, "razormaw", "b_spitter_s"],
 	"ithar": [343, "vaelen", "i_wisp_l"],

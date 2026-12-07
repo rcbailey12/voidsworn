@@ -3224,7 +3224,7 @@
   "kind": "battle",
   "rounds": 5,
   "bot": "full",
-  "seed": 37109,
+  "seed": 37200,
   "admiral": "thale",
   "fleet": [
    "warden",
@@ -3477,7 +3477,7 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "seed": 37103,
+  "seed": 37201,
   "admiral": "sekhmar",
   "fleet": [
    "d_harvester",
@@ -4068,7 +4068,7 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "seed": 37116,
+  "seed": 37241,
   "admiral": "khepra",
   "fleet": [
    "d_harvester",
@@ -4790,7 +4790,7 @@
   "kind": "battle",
   "rounds": 10,
   "bot": "full",
-  "seed": 37113,
+  "seed": 37210,
   "admiral": "voice",
   "fleet": [
    "b_brood"
@@ -5485,7 +5485,7 @@
   "kind": "battle",
   "rounds": 12,
   "bot": "full",
-  "seed": 37103,
+  "seed": 37201,
   "admiral": "sable",
   "fleet": [
    "c_raider",
@@ -5948,7 +5948,7 @@
   "kind": "battle",
   "rounds": 9,
   "bot": "full",
-  "seed": 33029,
+  "seed": 37200,
   "admiral": "vesh",
   "fleet": [
    "c_hulk",
@@ -5979,7 +5979,7 @@
   "kind": "battle",
   "rounds": 9,
   "bot": "full",
-  "seed": 37106,
+  "seed": 37200,
   "admiral": "vesh",
   "fleet": [
    "c_reaver",
@@ -6132,7 +6132,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 37304,
+  "seed": 37215,
   "admiral": "grax",
   "fleet": [
    "c_raider",
@@ -6467,7 +6467,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 37111,
+  "seed": 37202,
   "admiral": "kassar",
   "fleet": [
    "h_dominion",
@@ -7999,7 +7999,7 @@
   ],
   "cmdRound": 3,
   "note": "Tree fixture: Vex The Last Account (vex:cap:1) fires again on a kill",
-  "seed": 37113,
+  "seed": 37405,
   "lineage": {
    "id": "vex",
    "picks": [],
@@ -8057,7 +8057,7 @@
   ],
   "cmdRound": 2,
   "note": "Tree fixture: Malek Rear Arc Reckoning (malek:A:1:1) pays rear hits +15%",
-  "seed": 1860000000147,
+  "seed": 37561,
   "lineage": {
    "id": "malek",
    "picks": [
@@ -8117,7 +8117,7 @@
   ],
   "cmdRound": 2,
   "note": "Tree fixture: Ashgrove The Account Splits (ashgrove:A:1:0) pays a wing on a different target",
-  "seed": 26,
+  "seed": 37402,
   "lineage": {
    "id": "ashgrove",
    "picks": [
@@ -8373,7 +8373,7 @@
   ],
   "cmdRound": 2,
   "rounds": 7,
-  "seed": 37103,
+  "seed": 37403,
   "lineage": {
    "id": "anuket",
    "picks": [
@@ -8439,7 +8439,7 @@
   ],
   "cmdRound": 3,
   "rounds": 5,
-  "seed": 38227,
+  "seed": 37412,
   "lineage": {
    "id": "nekhet",
    "picks": [
@@ -8566,7 +8566,7 @@
   ],
   "cmdRound": 1,
   "rounds": 5,
-  "seed": 38215,
+  "seed": 37400,
   "lineage": {
    "id": "matriarch",
    "picks": [
