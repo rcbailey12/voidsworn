@@ -1,11 +1,13 @@
-# Stale work sweep (ways-of-working audit, Nov 25 2026). Every two hours, list work that was done but is not moving
+# Stale work sweep (ways-of-working audit, Nov 25 2026). Every hour, list work that was done but is not moving
 # (contrib/opus/tools/stale_work.js) and send any job branch that never got a pull request back through auto-pr
 # (codex/issue-2148 and 2149 were pushed during the Nov 25 GitHub outage and sat with none). Reads with REST only.
-# The report goes to this run's summary and, when the STALE_ISSUE variable names an issue, replaces that issue's body.
+# The report goes to this run's summary and replaces the tracking issue's body (STALE_ISSUE variable, else issue 3222).
+# Since Dec 7 2026 (Ryan; Neon audit 3214) it runs hourly and opens with waiting_work.js: work waiting with nobody moving
+# it, aged, with anything over 2 hours flagged for the Board to take to Ryan. No model calls, no comments: one body edit.
 name: stale-work
 on:
   schedule:
-    - cron: '17 */2 * * *'
+    - cron: '17 * * * *'
   workflow_dispatch:
 concurrency:
   group: stale-work
@@ -26,12 +28,13 @@ jobs:
           sparse-checkout: |
             .github/workflows
             contrib/opus/tools/stale_work.js
+            contrib/opus/tools/waiting_work.js
             tools/ci
           sparse-checkout-cone-mode: false
       - name: Sweep
         env:
           GH_TOKEN: ${{ github.token }}
-          STALE_ISSUE: ${{ vars.STALE_ISSUE }}
+          STALE_ISSUE: ${{ vars.STALE_ISSUE || '3222' }}
         run: |
           set -e
           args=(--github --dispatch)
