@@ -1,5 +1,5 @@
 'use strict';
-// Invoked by the root watcher, which owns the queue lock and chooses the oldest batch.
+// The root watcher owns the queue lock. The scanner tries batches oldest first.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -35,38 +35,27 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
   const admissionLog = path.join(q, 'logs', 'gpu_admission.log');
   const log = path.join(q, 'logs', name + '.log');
   const source = fs.lstatSync(pending);
-  if (!source.isFile() || source.isSymbolicLink()) throw new Error('GPU queue entry is not a plain file');
-  const spec = queueSpec(fs.readFileSync(pending, 'utf8'), name);
-  if (!spec) return 4;
+  const report = line => append(admissionLog, `GPU hold ${name}: ${line}`);
+  if (!source.isFile() || source.isSymbolicLink()) { report('queue entry is not a plain file'); return 4; }
+  let spec;
+  try { spec = queueSpec(fs.readFileSync(pending, 'utf8'), name); }
+  catch (e) { report(e.message); return 4; }
+  if (!spec) { report('missing rem PC_GPU_QUEUE mode mark'); return 4; }
   if (fs.existsSync(running)) return 3;
-  const holder = { ...spec, queue: true, issue: name, token: randomUUID(), pid: process.pid, started: new Date().toISOString() };
-  const staged = spec.mode === 'staged';
-  let reported = false;
-  const report = line => { append(admissionLog, line); reported = true; };
-  if (staged) {
-    // The watcher serializes dispatch decisions, not jobs. Bound concurrent staged jobs that
-    // have not yet acquired their warm checkout, without reserving a GPU or any VRAM.
-    const active = fs.readdirSync(path.dirname(running), { withFileTypes: true }).filter(entry => {
-      if (!entry.isFile() || !/\.bat$/i.test(entry.name)) return false;
-      try { return queueSpec(fs.readFileSync(path.join(path.dirname(running), entry.name), 'utf8'), entry.name)?.mode === 'staged'; }
-      catch { return false; } // A different worker may have just filed its batch.
-    });
-    const { ram, disk, diskFloor } = await slots.measure(root);
-    const why = !slots.cleared() ? 'gpu_go.txt' : active.length >= slots.limits.maxJobs ? 'staged job ceiling'
-      : !(ram >= slots.ramFloorGiB + spec.needs.ram) ? 'RAM' : !(disk > diskFloor) ? 'disk' : '';
-    if (why) { report(`GPU hold ${name}: staged checkout/import; ${why}`); return 3; }
-  } else if (!await slots.step(holder, holder, { report })) {
-    if (!reported) report(`GPU hold ${name}: claim snapshot changed or process identities unavailable; rechecking`);
-    return 3;
-  }
+  const holder = { ...spec, token: randomUUID() };
+  // All three labels describe steps, not a booking for the batch. Setup needs host resources, never VRAM.
+  const { ram, disk, diskFloor } = await slots.measure(root, { gpu: false });
+  const why = !slots.cleared() ? 'gpu_go.txt' : !(ram >= slots.ramFloorGiB + spec.needs.ram) ? 'RAM'
+    : !(disk > diskFloor) ? 'disk' : '';
+  if (why) { report(`setup; ${why}`); return 3; }
   let fd;
   try {
-    if (!slots.cleared()) { report(`GPU hold ${name}: gpu_go.txt changed before launch`); return 3; }
+    if (!slots.cleared()) { report('gpu_go.txt changed before launch'); return 3; }
     // Use the same claim, retry count and verdict as the serial watcher.
-    try { await operate('queue-start', q, name, 'gpu-warm', String(process.pid)); }
+    try { await operate('queue-start', q, name, 'gpu-warm', String(process.pid), holder.token); }
     catch (e) { if (e.code === 3) return 3; throw e; }
     if (!slots.cleared()) {
-      report(`GPU hold ${name}: gpu_go.txt changed while claiming the batch`);
+      report('gpu_go.txt changed while claiming the batch');
       await operate('queue-defer', q, name);
       return 3;
     }
@@ -75,7 +64,10 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     fd = fs.openSync(log, 'a');
     const toolsVersion = process.env.PC_PREPARED_TOOLS_VERSION || toolStamp(root, 'tools_live/current.txt');
     append(log, `started, build tools=${toolStamp(root, 'build/tools_version.txt')} tools_live=${toolsVersion}`);
-    if (staged) append(log, 'staged job started without a GPU booking; the watchdog admits each render');
+    if (process.env.PC_QUEUE_TOOLS_PREPARED === '1') {
+      fs.appendFileSync(log, `prepare tools refresh: build and tools_live; verified version=${toolsVersion}\r\n`);
+    }
+    append(log, `${holder.mode} job started without a GPU booking; the watchdog admits each GPU step`);
     let code = 1;
     try {
       const child = launch(running, holder, fd, root);
@@ -83,20 +75,15 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
         child.once('error', e => append(log, 'launch failed: ' + e.message));
         child.once('close', code => resolve(code ?? 1));
       });
-      if (!staged && child.pid) {
-        try { await slots.trackProcess(holder.token, child.pid); }
-        catch (e) { append(log, 'GPU queue command identity: ' + e.message); }
-      }
       started(0);
       code = await completion;
     } catch (e) { append(log, 'launch failed: ' + e.message); }
     fs.closeSync(fd);
     fd = undefined;
-    await operate('queue-finish', q, name, String(code));
+    await operate('queue-finish', q, name, String(code), holder.token);
     return 0;
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
-    if (!staged) await slots.release(holder.token);
   }
 }
 
@@ -109,27 +96,58 @@ function launchBatch(batch, holder, log, root) {
   return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', '""%PC_GPU_QUEUE_BAT%""'], {
     windowsVerbatimArguments: true, windowsHide: true, cwd: path.join(root, 'build'), stdio: ['ignore', log, log],
     env: { ...process.env, JW_NO_REFRESH: '1', PC_GPU_QUEUE_BAT: batch,
-      PC_GPU_QUEUE_TOKEN: holder.mode === 'staged' ? '' : holder.token,
+      PC_GPU_QUEUE_TOKEN: holder.token, PC_GPU_QUEUE_MODE: holder.mode, PC_GPU_QUEUE_JOB: path.basename(batch).toLowerCase(),
       PC_GPU_RAM_GB: String(holder.needs.ram), PC_GPU_VRAM_GB: String(holder.needs.vram) }
   });
 }
 
-async function main([action, root, name]) {
-  if (process.platform !== 'win32' || !root || !name) throw new Error('GPU queue needs a Windows root and batch name');
-  if (action === 'dispatch') {
-    // The watcher waits for the decision, not the batch. The worker and its command
-    // keep their own lifetime and log, including if the watcher closes.
+function queuedNames(root) {
+  const q = path.join(root, 'queue');
+  return fs.readdirSync(q).filter(name => /\.bat$/i.test(name)).map(name => {
+    try { return { name, time: fs.lstatSync(path.join(q, name)).mtimeMs }; }
+    catch (e) { if (e.code !== 'ENOENT') throw e; return null; }
+  }).filter(Boolean).sort((a, b) => a.time - b.time || a.name.localeCompare(b.name)).map(row => row.name);
+}
+
+async function scan(root, { slots = new Slots(root), dispatch = name => dispatchWorker(root, name) } = {}) {
+  for (const name of queuedNames(root)) {
+    if (await dispatch(name) === 0) return name;
+  }
+  if (slots.cleared()) await slots.pictureQueueIdle();
+  return null;
+}
+
+function dispatchWorker(root, name) {
+  // Wait for the decision, not the batch. The worker and its command keep their own lifetime and log.
+  return new Promise(resolve => {
     const worker = spawn(process.execPath, [__filename, 'worker', root, name], {
       cwd: os.tmpdir(), detached: true, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc']
     });
-    worker.on('error', e => { console.error(e.message); process.exitCode = 1; });
+    worker.on('error', e => { console.error(e.message); resolve(1); });
     worker.on('message', ({ code, error }) => {
       if (error) console.error(error);
-      process.exitCode = code;
       if (worker.connected) worker.disconnect();
       worker.unref();
+      resolve(code);
     });
-    worker.on('exit', () => { process.exitCode ??= 1; });
+    worker.on('exit', () => resolve(1));
+  });
+}
+
+async function main([action, root, name]) {
+  if (process.platform !== 'win32' || !root) throw new Error('GPU queue needs a Windows root');
+  if (action === 'scan') {
+    try {
+      const started = await scan(root);
+      if (started) fs.writeFileSync(path.join(root, 'queue', 'dispatch-result.txt'), `queue: ${started} started\r\n`);
+      // A disconnected worker is independent. The watcher must never wait for its batch's process tree.
+      process.exit(started ? 0 : 3);
+    } catch (e) {
+      append(path.join(root, 'queue', 'logs', 'gpu_admission.log'), 'GPU scan failed: ' + e.message);
+      throw e;
+    }
+  } else if (action === 'dispatch' && name) {
+    process.exitCode = await dispatchWorker(root, name);
   } else if (action === 'worker' && process.send) {
     let sent = false;
     const reply = (code, error) => {
@@ -144,4 +162,4 @@ async function main([action, root, name]) {
 }
 
 if (require.main === module) main(process.argv.slice(2)).catch(e => { console.error(e.message); process.exitCode = 1; });
-module.exports = { queueSpec, runNext, launchBatch };
+module.exports = { queueSpec, runNext, launchBatch, scan };

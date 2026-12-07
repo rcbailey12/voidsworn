@@ -51,6 +51,15 @@ func hovered_ship(at: Vector2) -> String:
 	return ""
 
 
+# Screen rects of the plates on show, so the hover tip can stay off them (issue 3225 item 1).
+func visible_rects() -> Array:
+	var out: Array = []
+	for p: Plate in plates.values():
+		if p.visible and p.is_visible_in_tree():
+			out.append(p.get_global_rect())
+	return out
+
+
 func overlap_count() -> int:
 	var rects: Array[Rect2] = []
 	for p: Plate in plates.values():

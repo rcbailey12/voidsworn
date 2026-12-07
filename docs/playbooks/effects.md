@@ -22,11 +22,21 @@ effect: a weapon hit, a shield response, a trail, a death.
   it is a comfort rule for every player, not only under reduce flashing.
 - **Hits must read at camera 170 (R208 (1)).** Ryan picked "Merge, then push harder" on the first hits build; subtle is a
   fail. Light on neighbouring hulls stays faint for now (R208 (3)).
-- Shields (R554, Ryan, Dec 6 2026, replacing R246 Rim and Gap): clear at rest, a smoothed cage further out than the hull, a hit lights only the
-  struck side and the break runs toward the killing blow; shields keep faction colours (R163), with Glacier pale blue only for screen
+- Shields (R554, Ryan, Dec 6 2026, issue 3061; RULEBOOK 6.11): the shield is a smoothed cage further out than the old
+  fitted shell (fx/fx_shield_cage.gd: `CLEARANCE` of the hull's smaller cross span, its distance field blurred and the mesh
+  smoothed, so a waist or a gap between parts never pinches in), clear at rest (nothing drawn, no rim, no haze), and a hit
+  lights only the struck side: a soft ripple from the impact, a thin bright edge where the lit cage meets anything behind
+  it (the depth texture; dropped on Compatibility or `VS_SHIELD_QUALITY=low`), tighter and hotter as the shield runs low.
+  Faction patterns sit in triplanar or 3D cell space in the hull frame, never a wrapped angle. Dev only, for sheets:
+  `VS_SHIELD_LOOK=fitted` (or `rendering/effects/shield_look`) draws the old shell, its shader and Rim and Gap as the
+  control; `VS_SHIELD_REST=edge` shows Neon's mid option (a thin edge on the live sides while hovered or selected).
+  `fx/test/shield_cage_3061_check.gd -- --glb <ship glb>` prints a hull's clearance and smoothness numbers.
+  Superseded by R554: the resting Rim and Gap of R246 (Ryan, Nov 14: a faint rim in the faction edge colour on live sides,
+  a dark gap where a side is open). Shields keep faction colours (R163), with Glacier pale blue only for screen
   readouts (R210). The rules are one pool per ship with per-side coverage and lossy routing (issue 371); the look is issue
   372. A shield hit makes no smoke, only an energy crackle (R271, issue 815). Settled: do not reopen the options sheet.
-- Ryan, Nov 18 (issue 1045): the R303 fitted skin replaces the R297 egg default.
+- Ryan, Nov 18 (issue 1045): the R303 fitted skin replaces the R297 egg default (since R554 it is offset further out and
+  smoothed into the cage above; the cage's skins carry its shape parameters in their cache key).
   The fitted skin offsets sampled hull surfaces at a uniform gap, preserving
   waists and ring openings. Select the egg with `VS_SHIELD_SHAPE=egg` or
   `rendering/effects/shield_shape="egg"`.
@@ -36,7 +46,10 @@ effect: a weapon hit, a shield response, a trail, a death.
 - Shield failure (R340, Ryan Nov 19 2026, issue 1078): every shielded ship fails with the clean collapse, on both shapes:
   one even flash, then one band closes from the far side into the breach in 1.225 s (R358, Ryan Nov 20 2026, issue 1239:
   75% slower than the first 0.7 s, picked on the pace sheet; `COLLAPSE_CLOSE` in fx_ship.gd, the shader's `brk_close`),
-  a knot and a flat ring of sparks there, nothing left behind. The collapse closes where the breaking shot struck, and a
+  a knot and a flat ring of sparks there, nothing left behind. On the cage (R554) the flash is local to the breach, there
+  is no whole-cage fill, and each faction breaks its own way inside the band: Meridian hex cells light and pop whole,
+  Glasswright prism cascade (three hue bands, glass facets glinting out), Sunward gold veil cracking into sheets,
+  Hullbreaker patches sputtering out; fx_ship.gd `_cage_break_bits` throws the matching pieces as the band reaches them. The collapse closes where the breaking shot struck, and a
   ship killed by that volley keeps it to its end (issue 1239). Faction colour stays (R163); hits are unchanged. It lives only in the shared shield code
   (fx_ship.gd `_break_collapse`, the SHIELD shader), so Sunward, Hegemony, Ashfall and the Glasswrights all pick up any
   change to it; never add a per-ship failure. The old per-faction break (`today`) and the energy shear (`shear`) stay
@@ -118,6 +131,7 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
   (death_spawn_check.gd, PR 404).
 - Frame time on the bench is reported against the baseline. Costs are reported; a regression is the Board's call.
 - The standing checks pass, and any new script under godot/**/test/ has its line in godot/tools/ci/godot_checks.txt.
+  Never add or change a line in godot_check_times.txt; the Board refreshes it from measured runs (RULEBOOK 12.3).
 - The reduce-flashing variant keeps the same sizes with the softer rise and fall the table gives per row.
 - An approved look is live only when the game plays it with no switch set and battle.gd calls it (Ryan, Nov 21 2026:
   "make sure all of the damage, death, hit effects, etc are being appropriately brought in and used").
@@ -158,7 +172,7 @@ from the repo root. The check also runs from `godot/tools/ci/godot_checks.txt`.
 ## 7. Job template (one effect to its row)
 
 ```
-Owner: codex (GPU bakes and bench runs) or opus/deepseek for code-only changes
+Owner: codex (GPU bakes and bench runs) or opus for builds and code changes (R557); deepseek for small exact fixes until its API credit runs out (R557)
 Brief: docs/playbooks/effects.md; contrib/muse/design/hit_staging_2026_11/synthesis.md (the row: EVENT); FINDINGS R170
 Deliver to: godot/fx/ (the effect), godot/bench/look_moments.json (if a moment is added), docs/shots/look_bench/EFFECT/ (before and after strips)
 Branch: codex/issue-<number>
@@ -177,5 +191,5 @@ beams and flares: issue 367, then rounds 2 and 3 (800, 815). 7. Issue 362: every
 
 ## 9. Seat
 
-Codex bakes, benches and builds effects from a row. DeepSeek does code-only parts (services, checks, tables). Muse researches
+Codex bakes and benches effects from a row on the PC. An Opus worker builds them (R557); DeepSeek does small code-only parts (services, checks, tables) until its API credit runs out (R557). Muse researches
 and checks from outside. The Board makes the options sheets, looks at every strip and brings Ryan one image.

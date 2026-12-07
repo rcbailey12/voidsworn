@@ -5,7 +5,7 @@
 //     stage, install or check never reaches the shots; the shots line sits right behind that guard;
 //   all three installed-glb checks (readback, interiors, death seam) count toward the guard (S10_RUN_1157.bat let a failed
 //     death seam through to the shots);
-//   the GPU wait default (3600, the gpu_slots.js MAX_WAIT_SECONDS that every ship checkout's helper accepts) is set before any GPU step;
+//   the GPU wait default (3600, the gpu_slots.js JOB_WAIT_SECONDS that every ship checkout's helper accepts) is set before any GPU step;
 //   the last line: every way out of the main job writes "done PASS" or "done FAILED: ..." and then "all done";
 //   the ship job uses the shared warm-slot reset, and the look bench uses the exact pins from runner_common;
 //   the ship job collects only deliverables, and nothing when no recipe stage ran (1516); it lists backups older than the newest two for the janitor;
@@ -91,8 +91,8 @@ pass('the guard: a failed fetch, merge, import, stage, install or check never re
 const wait = code.findIndex(l => /^if not defined PC_GPU_WAIT_SECONDS set PC_GPU_WAIT_SECONDS=3600$/.test(l.s));
 assert(wait > 0, 'PC_GPU_WAIT_SECONDS defaults to 3600');
 assert(wait < code.findIndex(l => /tmo\.bat/.test(l.s)), 'the wait default is set before the first GPU step');
-const { MAX_WAIT_SECONDS } = require(path.join(ROOT, 'tools/pc/gpu_slots.js'));
-assert.equal(MAX_WAIT_SECONDS, 3600, 'the default is the most gpu_slots.js accepts');
+const { JOB_WAIT_SECONDS } = require(path.join(ROOT, 'tools/pc/gpu_slots.js'));
+assert.equal(JOB_WAIT_SECONDS, 3600, 'the ship job uses the default resource wait');
 pass('the GPU wait: 3600 s by default for every GPU step, accepted by gpu_slots.js');
 
 // the last line

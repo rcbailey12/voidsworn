@@ -103,9 +103,9 @@ function Get-CodexStartHold([string]$Lane, [string]$PcRoot) {
   if ($LASTEXITCODE -ne 0 -or "$bytes" -notmatch '^\d+$') { throw 'could not read free physical RAM' }
   if ([long]$bytes -lt ($floor * 1GB)) { return "only $('{0:N1}' -f ([long]$bytes / 1GB)) GB of RAM free (need $floor GB)" }
   if ($Lane -and $facts.lanes.waitForSolo.Contains($Lane)) {
-    $claim = & node.exe (Join-Path $PSScriptRoot 'gpu_slots.js') solo-busy $PcRoot
-    if ($LASTEXITCODE -ne 0 -or $claim -notin @('busy', 'clear')) { throw 'could not check the solo GPU claim' }
-    if ($claim -eq 'busy') { return 'a solo GPU bench claim is active or waiting' }
+    $claim = & node.exe (Join-Path $PSScriptRoot 'gpu_slots.js') window-measuring $PcRoot
+    if ($LASTEXITCODE -ne 0 -or $claim -notin @('busy', 'clear')) { throw 'could not check the GPU timing window' }
+    if ($claim -eq 'busy') { return 'a GPU timing window step is measuring' }
   }
 }
 function Wait-CodexLaneStart([string]$Lane, [string]$PcRoot) {
@@ -376,7 +376,6 @@ if ($mode -eq 'prep') {
   $resume = ''; $rp = Join-Path $out 'resume.txt'
   if (Test-Path -LiteralPath $rp) { $resume = [IO.File]::ReadAllText($rp) }
   $effort = Get-CodexFixedEffort $body
-  $gpuMaxJobs = (Get-PcFacts).gpu.maxJobs
   $godot = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test\godot\Godot_v4.7.2-stable_win64_console.exe'
   $evidence = if ($i.review) { $i.review.rules } else { @"
 - Keep scratch output (logs, temp checks) in %TEMP%, not in this folder.
@@ -404,7 +403,7 @@ $tierBrief
 - Never edit anything under .github/workflows (the PC token has no workflow scope, so the push is refused): if CI needs a change, say exactly what in your report.
 - The runner handles Base and resume merges before you start unless Step one says otherwise. Do not run git merge except for the pinned follow-up merges named in that note. Report a missing base in your report.
 - GPU work must use tools/pc/tmo.bat <seconds> <exe> [args]. Admission checks available RAM, VRAM and C: space.
-  The ceiling is $gpuMaxJobs jobs in tools/pc/facts.json. Declare extra demand with PC_GPU_RAM_GB and PC_GPU_VRAM_GB.
+  There is no job-count ceiling: declare your real demand with PC_GPU_RAM_GB and PC_GPU_VRAM_GB.
   Legacy PC_GPU_WEIGHT multiplies the default VRAM need.
   frame-time scripts take solo automatically. For a new timing script set PC_GPU_MODE=solo before calling tmo.bat.
   gpu_go.txt must say GPU cleared. Code-only lanes are listed in tools/pc/facts.json. Never launch GPU executables directly.

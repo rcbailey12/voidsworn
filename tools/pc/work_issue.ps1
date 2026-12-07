@@ -600,7 +600,7 @@ Before you finish, check how your change reaches the rest of the game (the revie
 - Saves: a player profile or run save written before your change must still load and behave; say how you checked.
 - Rules (R405): change Godot and its tables. Reseal edited tables with res://rules/tools/reseal_tables.gd and check the saved Godot results. Keep the browser rules frozen. Follow RULEBOOK 3.1 for the current ship-data exception.
 - UI: every screen that shows what you changed (campaign map, intel, panels, HUD) must read the new value the same way.
-- CI: contrib/opus/tools/run_all_checks.js auto-discovers *_tests.js in contrib/opus/tools/. Add a row to godot/tools/ci/godot_checks.txt for each new Godot test. Say which checks GitHub runs.
+- CI: contrib/opus/tools/run_all_checks.js auto-discovers *_tests.js in contrib/opus/tools/. Add a row to godot/tools/ci/godot_checks.txt for each new Godot test; never edit godot/tools/ci/godot_check_times.txt (the Board refreshes it from measured runs). Say which checks GitHub runs.
 Put one line per item in your report with what you found.
 
 How to run things on this PC (Windows 10; your shell is Git Bash):

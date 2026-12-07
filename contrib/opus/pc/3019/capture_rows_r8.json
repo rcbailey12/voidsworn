@@ -1,0 +1,320 @@
+{
+  "about": "Refs #3019 run 8. Rows for tools/pc/jobs/OPUS3019_LOOK8.bat (LOOK3019R8, pc-out-3019r8): run 5 (main) vs run 7 (0564c188) vs run 8, every side benched with run 8's look bench script. Run 8 keeps run 7's real 3D wound and fixes Neon's five r7 problems: run 5's curved lobed mouth (never bigger), a deep dark recessed cavity with no clay apron or rosette, a broken lip with no double black seam, soft chipped cracks, bigger shards that follow the hull, no pale bulge or rim speckle on B21_11's pod, overlapping wounds merged into one cavity, and wet sinew never thinner than about 1.6 px. B21_11's row aims each shot at the flank facing the attacker (broadside), so its three heavy hits land on three separate broadside sites, not twice on the aft ventral pod. Review crops save each wound's place beside the PNG.",
+  "cameras": [
+    60,
+    26
+  ],
+  "cell": [
+    600,
+    300
+  ],
+  "crop": {
+    "60": [
+      1280,
+      640
+    ],
+    "26": [
+      1920,
+      960
+    ]
+  },
+  "rows": [
+    {
+      "id": "chorus_capital_three_heavy_hits",
+      "group": "Chorus rupture",
+      "label": "B16_23 | three Chorus heavy bioplasma hits | 3019 r8 in-game capture, not signed off",
+      "att": [
+        "chorus",
+        "Cruiser"
+      ],
+      "tgt": [
+        "chorus",
+        "Bio-titan"
+      ],
+      "expect_att_code": "B21_11",
+      "expect_code": "B16_23",
+      "tgt_flagship": true,
+      "att_at": [
+        -10,
+        58
+      ],
+      "tgt_at": [
+        0,
+        0
+      ],
+      "tgt_facing": 0,
+      "do": "volley",
+      "kind": "bio",
+      "weapon": "bioplasma",
+      "on": "hull",
+      "shield_left": 0,
+      "crit": true,
+      "shots": 3,
+      "focus": "impact",
+      "fov_by_camera": {
+        "26": 58
+      },
+      "crop": {
+        "60": [
+          1280,
+          640
+        ],
+        "26": [
+          1920,
+          960
+        ]
+      },
+      "strict": true,
+      "save_review_crops": true,
+      "measure_rupture": true,
+      "review_times": [
+        [
+          "peak",
+          "impact",
+          0.16
+        ],
+        [
+          "settle",
+          "impact",
+          1.2
+        ],
+        [
+          "late",
+          "impact",
+          2.5
+        ]
+      ],
+      "windows": [
+        [
+          "impact",
+          0.16,
+          1
+        ],
+        [
+          "impact",
+          0.7,
+          1
+        ],
+        [
+          "impact",
+          1.2,
+          1
+        ],
+        [
+          "impact",
+          2.5,
+          1
+        ]
+      ],
+      "key": 4,
+      "crit_all": true,
+      "sections": [
+        "mid",
+        "prow",
+        "eng"
+      ]
+    },
+    {
+      "id": "chorus_cruiser_three_heavy_hits",
+      "group": "Chorus rupture",
+      "label": "B21_11 | three Chorus heavy bioplasma hits | 3019 r8 in-game capture, not signed off",
+      "att": [
+        "chorus",
+        "Cruiser"
+      ],
+      "tgt": [
+        "chorus",
+        "Cruiser"
+      ],
+      "expect_att_code": "B21_11",
+      "expect_code": "B21_11",
+      "att_at": [
+        -10,
+        58
+      ],
+      "tgt_at": [
+        0,
+        0
+      ],
+      "tgt_facing": 0,
+      "do": "volley",
+      "kind": "bio",
+      "weapon": "bioplasma",
+      "on": "hull",
+      "shield_left": 0,
+      "crit": true,
+      "shots": 3,
+      "focus": "impact",
+      "fov_by_camera": {
+        "26": 58
+      },
+      "crop": {
+        "60": [
+          1280,
+          640
+        ],
+        "26": [
+          1920,
+          960
+        ]
+      },
+      "strict": true,
+      "save_review_crops": true,
+      "measure_rupture": true,
+      "review_times": [
+        [
+          "peak",
+          "impact",
+          0.16
+        ],
+        [
+          "settle",
+          "impact",
+          1.2
+        ],
+        [
+          "late",
+          "impact",
+          2.5
+        ]
+      ],
+      "windows": [
+        [
+          "impact",
+          0.16,
+          1
+        ],
+        [
+          "impact",
+          0.7,
+          1
+        ],
+        [
+          "impact",
+          1.2,
+          1
+        ],
+        [
+          "impact",
+          2.5,
+          1
+        ]
+      ],
+      "key": 24,
+      "crit_all": true,
+      "sections": [
+        "mid",
+        "prow",
+        "eng"
+      ],
+      "broadside": true
+    },
+    {
+      "id": "chorus_capital_death",
+      "group": "Chorus rupture",
+      "label": "B16_23 | Chorus capital death | 3019 r8 in-game capture, not signed off",
+      "att": [
+        "chorus",
+        "Cruiser"
+      ],
+      "tgt": [
+        "chorus",
+        "Bio-titan"
+      ],
+      "expect_code": "B16_23",
+      "tgt_flagship": true,
+      "do": "death",
+      "cause": "blast",
+      "focus": "target",
+      "fov_by_camera": {
+        "26": 64
+      },
+      "strict": true,
+      "review_times": [
+        [
+          "tell",
+          "event",
+          1.85
+        ],
+        [
+          "peak",
+          "split",
+          0.28
+        ],
+        [
+          "settle",
+          "split",
+          1.6
+        ]
+      ],
+      "windows": [
+        [
+          "event",
+          0,
+          1
+        ],
+        [
+          "event",
+          0.55,
+          1
+        ],
+        [
+          "event",
+          1.25,
+          1
+        ],
+        [
+          "event",
+          1.85,
+          1
+        ],
+        [
+          "split",
+          0,
+          1
+        ],
+        [
+          "split",
+          0.05,
+          1
+        ],
+        [
+          "split",
+          0.12,
+          1
+        ],
+        [
+          "split",
+          0.28,
+          1
+        ],
+        [
+          "split",
+          0.55,
+          1
+        ],
+        [
+          "split",
+          0.9,
+          1
+        ],
+        [
+          "split",
+          1.6,
+          1
+        ],
+        [
+          "split",
+          2.5,
+          1
+        ],
+        [
+          "split",
+          4.5,
+          1
+        ]
+      ],
+      "key": 7
+    }
+  ]
+}

@@ -11,7 +11,7 @@ rem The step idle limit is 300 s for Godot and 600 s for other tools. TMO_IDLE_S
 rem For agent runs set TMO_REPO, TMO_OUT and TMO_LOG. The seconds argument is then the hard ceiling (runners default
 rem to 21600), and STALL_MIN (default 30) stops a run only after no file, commit or log progress. TMO_ERR_LOG is optional.
 rem A stopped agent writes resume.txt and stop_reason.txt in TMO_OUT. Clear these TMO variables before runner checks.
-rem GPU admission uses available RAM, VRAM and C: disk. The job ceiling is in facts.json.
+rem GPU admission uses available RAM, VRAM and C: disk against the declared need; no job-count ceiling (issue 3095).
 rem Set PC_GPU_RAM_GB and PC_GPU_VRAM_GB for this command. Legacy PC_GPU_WEIGHT multiplies the default VRAM need.
 rem For a CPU-only Blender command set PC_GPU_MODE=none. Godot still classifies its own GPU work.
 rem Timing scripts take solo once per command and wait for all slots. The step ceiling applies to its claim.
