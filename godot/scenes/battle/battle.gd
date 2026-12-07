@@ -10345,6 +10345,7 @@ func _breach_shots() -> void:
 	# Issue 3212: --death-shots also frames the first two ship deaths in play (the exported game's own layered deaths,
 	# a Chorus rupture with --fac chorus), close, from the moment the rules mark the ship dead.
 	var want_deaths := args.has("death-shots")
+	var death_fac := str(args.get("death-fac", ""))   # e.g. chorus: only that faction's deaths take the two slots
 	var seen_dead := {}
 	var deaths := 0
 	while not ended and (done.size() < 3 or (want_deaths and deaths < 2)):
@@ -10356,7 +10357,7 @@ func _breach_shots() -> void:
 			for u in V.get("units", []):
 				if u["dead"] and not u["squadron"] and not seen_dead.has(u["id"]):
 					seen_dead[u["id"]] = true
-					if dead_id == "" and views.has(u["id"]):
+					if dead_id == "" and views.has(u["id"]) and (death_fac == "" or str(u.get("fac", "")) == death_fac):
 						dead_id = u["id"]
 			if dead_id != "":
 				hold = true
