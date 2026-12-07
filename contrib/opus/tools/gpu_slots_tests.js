@@ -631,6 +631,29 @@ async function soloStarvation3182() {
   await big.release(huge.token, { tx });
   pass('3254: a due timing step that cannot fit keeps its place without blocking pictures that fit');
 
+  // Artoo recheck (93c7e8de): a window opened for two timers; RAM then drops so only the second fits. The second runs,
+  // the first keeps its place and runs first among later timers once RAM is back.
+  now = 0;
+  const pair = setup('3254-two-timers-ram-drop');
+  put(path.join(pair.root, 'gpu_test_resources.json'), JSON.stringify({ ram: 64, vram: 16 }));
+  const firstT = job(93, 'first timing', { mode: 'solo', needs: { ram: 14, vram: 4 } });
+  const secondT = job(94, 'second timing', { mode: 'solo', needs: { ram: 1, vram: 4 } });
+  const blocker = job(95, 'picture running');
+  assert(await pair.step(blocker, undefined, { tx }));
+  assert.equal(await pair.step(firstT, undefined, { tx }), null);
+  assert.equal(await pair.step(secondT, undefined, { tx }), null);
+  now = wait;
+  assert.equal(await pair.windowOpen(), true, 'both timers due: window opens');
+  await pair.release(blocker.token, { tx });
+  put(path.join(pair.root, 'gpu_test_resources.json'), JSON.stringify({ ram: 12, vram: 16 }));
+  assert.equal(await pair.step(firstT, undefined, { tx }), null, 'the first no longer fits: held for RAM');
+  assert(await pair.step(secondT, undefined, { tx }), 'the second fits and runs instead of the window sitting idle');
+  await pair.release(secondT.token, { tx });
+  put(path.join(pair.root, 'gpu_test_resources.json'), JSON.stringify({ ram: 64, vram: 16 }));
+  assert(await pair.step(firstT, undefined, { tx }), 'the first runs once RAM is back');
+  await pair.release(firstT.token, { tx });
+  pass('3254: two-timer window with a RAM drop runs the timer that fits and keeps the other in line');
+
   // Artoo on PR 3186: a live batch that is between steps reserves nothing. With VRAM for one step, both jobs finish.
   now = 0;
   const tight = setup('3186-one-demand');

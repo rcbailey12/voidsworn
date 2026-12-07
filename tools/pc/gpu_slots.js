@@ -371,7 +371,7 @@ class Slots {
     const tokens = holdingWindow && stored ? old : this.cleared() && ready.length && (!stored || due || (pictureIdle && !pictureReady))
       ? ready.map(item => item.token) : [];
     if (old.join() !== tokens.join()) this.write('gpu_timing_window', tokens.length ? { tokens } : null);
-    return { steps, reserved, timings, ready, next: timings.find(item => tokens.includes(item.token)), open: holdingWindow || tokens.length > 0 };
+    return { steps, reserved, timings, ready, next: timings.find(item => tokens.includes(item.token) && fits(item)), open: holdingWindow || tokens.length > 0 };
   }
   async pictureQueueIdle() {
     // The watcher calls this only after a complete scan found no admissible picture batch. A watchdog's waiting
@@ -455,8 +455,9 @@ class Slots {
       blocked = 'timing window'; scheduled = true;
       ahead = [...activeTiming, ...(next ? [next] : [])];
     } else if (holder.mode === 'solo') {
-      if (!activeTiming.length && !open && !ready.some(item => item.token === holder.token)) {
+      if (!activeTiming.length && !ready.some(item => item.token === holder.token)) {
         // Cannot fit even on a drained card: only the resource shortfall holds it, and that time counts (R293, #3199).
+        // It keeps its token (its place in the cohort); a later timer that fits runs meanwhile (Artoo, PR 3254 93c7e8de).
         blocked = '';
       } else if (activeTiming.length || next?.token !== holder.token) {
         blocked = open ? 'timing window' : 'waiting for timing window'; scheduled = true;
