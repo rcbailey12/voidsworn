@@ -45,8 +45,8 @@ echo start OPUS2916_PILOT head %PIN_HEAD% branch %BR% control %PIN_CONTROL% labe
 set "LIST=%J%\overlay_list.txt"
 rem the pilot's stage 6 numbers are never read; no solo timing claim for them (6_lod.bat RECIPE_LOD_TIMING, carried from PR 3143)
 set "RECIPE_LOD_TIMING=off"
-rem a detail-floor FAIL is reported, not a stop, so Ryan sees every hull at cam 26/170 (a no-op where 5_paint_bake.bat
-rem does not read it yet, PR 3143; the floor still binds publishing, R555). Each such hull is named in result.txt.
+rem a measured detail-floor FAIL is reported, not a stop, so Ryan sees every hull at cam 26/170 (5_paint_bake.bat
+rem RECIPE_DETAIL_PILOT, carried from PR 3143; the floor still binds publishing, R555). Each such hull is named in result.txt.
 set "RECIPE_DETAIL_PILOT=1"
 if exist "%LIST%" del /q "%LIST%"
 set "FAILED="
