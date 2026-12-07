@@ -159,7 +159,8 @@ function claimEvidence(lines, claims, stream) {
   let waitingMs = 0;
   let observedWait = false;
   for (const row of lines) {
-    const m = /^GPU:\s+(acquired|released)\s+(shared|solo)\s+([\w-]+)\b/i.exec(row.text);
+    // run_timeout.ps1 writes 'GPU: acquired <mode> claim <token>' (Artoo on PR 3251); the word 'claim' is not the token.
+    const m = /^GPU:\s+(acquired|released)\s+(shared|solo)\s+(?:claim\s+)?([\w-]+)\b/i.exec(row.text);
     const waiting = /^GPU:\s+waiting for solo claim\b/i.test(row.text);
     if (waiting) { wait = row; heartbeats = 0; }
     if (wait && /^GPU:\s+still waiting for solo claim\b/.test(row.text)) heartbeats++;
@@ -314,6 +315,8 @@ function gateFor(why) {
   if (/\b(?:lock|claim snapshot changed)\b/i.test(why)) return 'lock';
   if (/\bsolo\b|timing window/i.test(why)) return 'solo';
   if (/\bwarm (?:slot|checkout)|waiting to run serially/i.test(why)) return 'warm_slots';
+  const res = [/\bVRAM\b/.test(why) && 'vram', /(?:^|[^V])\bRAM\b/.test(why) && 'ram', /\bdisk\b|\bC: /i.test(why) && 'disk'].filter(Boolean);
+  if (res.length === 1) return res[0];
   if (/\b(?:RAM|VRAM|disk|reservation|GPU step)\b/i.test(why)) return 'gpu_slot';
   return null;
 }
@@ -611,4 +614,4 @@ function main(argv) {
 if (require.main === module) {
   try { main(process.argv.slice(2)); } catch (e) { console.error('pc_status: ' + e.message); process.exit(1); }
 }
-module.exports = { collect, push, readQueue, readJanitor, readCodex, readGpuGo, sampleLoad, pinChecks, BRANCH, SCHEMA };
+module.exports = { collect, push, readQueue, readJanitor, readCodex, readGpuGo, sampleLoad, pinChecks, claimEvidence, BRANCH, SCHEMA };

@@ -80,19 +80,19 @@ const attempt = (name, evidence, { end = 1, mode = 'staged', outcome = 'failed',
   put(`queue/logs/${name}.bat.status.json`, JSON.stringify({ status: outcome, exit }), end);
   put(`queue/logs/${name}.bat.log`, `[${ago(end + 2)}] started, build tools=x tools_live=y\n${evidence}\n[${ago(end)}] finished, exit ${exit}; moved running/${name}.bat to ${outcome}/${name}.bat\n`, end);
 };
-attempt('CEIL3201', `[${ago(2.25)}] GPU: acquired shared cap\nrun_timeout: TIMEOUT CEILING after 4500 s`);
-attempt('STOP3202', `[${ago(1.5)}] GPU: acquired shared stop\nstopped by operator`);
+attempt('CEIL3201', `[${ago(2.25)}] GPU: acquired shared claim cap\nrun_timeout: TIMEOUT CEILING after 4500 s`);
+attempt('STOP3202', `[${ago(1.5)}] GPU: acquired shared claim stop\nstopped by operator`);
 attempt('PREF3203', 'done FAILED: capture preflight');
 attempt('CHECK3204', 'FAILED: checks not green');
 attempt('MISC3205', 'preflight OK\nstep import: cold import, full (ceiling 7200 s)\ndone FAILED: texture missing');
 attempt('OLD3206', 'stopped by operator', { end: 25 });
-attempt('TIMING3207', `step import: cold import, full (ceiling 7200 s)\n[${ago(2.5)}] GPU: waiting for solo claim\n[${ago(2.25)}] GPU: acquired solo good\n[${ago(2)}] GPU: released solo good`,
+attempt('TIMING3207', `step import: cold import, full (ceiling 7200 s)\n[${ago(2.5)}] GPU: waiting for solo claim\n[${ago(2.25)}] GPU: acquired solo claim good\n[${ago(2)}] GPU: released solo claim good`,
   { end: 2, outcome: 'done', exit: 0, extra: 'rem frametime capture' });
 const idleb = 'IDLE3157R6';
 const target = key => `call "${path.join(root, key, 'run.bat')}"`;
 attempt(idleb, 'staged job started without a GPU booking', { end: 0.5, extra: target(idleb) });
 put(`${idleb}/out_20261207_150000_1/status.txt`, `[${ago(2.4)}] job start\n[${ago(0.6)}] step idle clips end gpu=shared booking=released exit=124\n`, 0.6);
-put(`${idleb}/out_20261207_150000_1/clip.txt`, 'GPU: acquired shared cap-from-step\nrun_timeout: TIMEOUT idle clip: CEILING at 1800.009 s\nGPU: released shared cap-from-step', 0.6);
+put(`${idleb}/out_20261207_150000_1/clip.txt`, 'GPU: acquired shared claim cap-from-step\nrun_timeout: TIMEOUT idle clip: CEILING at 1800.009 s\nGPU: released shared claim cap-from-step', 0.6);
 put('queue/running/WRAP3208.bat', target('WRAP3208'), 99);
 put('queue/logs/WRAP3208.bat.status.json', '{"status":"running"}', 2);
 put('queue/logs/WRAP3208.bat.log', 'fresh watcher line (not job progress)', 0.01);
@@ -357,3 +357,16 @@ assert.ok(sweep.includes(liveReport), 'the hourly sweep shows the load, wait rea
 
 fs.rmSync(root, { recursive: true, force: true });
 console.log('pc_status_tests: all passed');
+
+// Artoo on PR 3251: two real-format claim pairs in one log keep both tokens (the word 'claim' is not the token).
+{
+  const { claimEvidence } = require(path.join(__dirname, '..', '..', '..', 'tools', 'pc', 'pc_status.js'));
+  const t0 = NOW - 3 * 3600e3, H = 3600e3;
+  const lines = [[t0, 'GPU: acquired shared claim aaa111'], [t0 + 0.5 * H, 'GPU: released shared claim aaa111'],
+    [t0 + H, 'GPU: acquired shared claim bbb222'], [t0 + 1.5 * H, 'GPU: released shared claim bbb222']].map(([at, text]) => ({ at, text }));
+  const claims = new Map();
+  claimEvidence(lines, claims, 'LOOK3000.bat');
+  assert.deepStrictEqual([...claims.keys()].sort(), ['aaa111', 'bbb222'], 'two claims keep their own tokens');
+  for (const k of ['aaa111', 'bbb222']) assert.strictEqual(claims.get(k).release - claims.get(k).at, 0.5 * H);
+}
+console.log('pc_status_tests: claim token check passed');

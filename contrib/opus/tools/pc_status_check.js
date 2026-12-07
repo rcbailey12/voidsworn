@@ -41,7 +41,7 @@ const measure = v => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v 
 const shown = v => measure(v) ?? 'unknown';
 const WAIT = { checks: 'checks', gpu: 'GPU slot', solo: 'solo', hold: 'hold' };
 const GATE = { solo: 'solo wait', warm_slots: 'warm slot count', lock: 'lock', dead_slot_lease: 'dead slot lease',
-  pause: 'gpu_go.txt pause', checks: 'checks', hold: 'held job or open pick', gpu_slot: 'GPU slot or resource floor' };
+  pause: 'gpu_go.txt pause', checks: 'checks', hold: 'held job or open pick', gpu_slot: 'GPU slot or resource floor', ram: 'RAM floor', vram: 'VRAM free', disk: 'disk floor' };
 const label = (dict, key) => typeof key === 'string' && Object.hasOwn(dict, key) ? dict[key] : null;
 const LOSS_REASONS = new Set(['ceiling', 'stopped', 'failed_preflight', 'failed_check', 'other']);
 const lossJob = j => {
