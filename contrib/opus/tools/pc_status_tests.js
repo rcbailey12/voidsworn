@@ -154,10 +154,11 @@ const liveReport = reportPc(analyzePc(previous, NOW + 4200e3));
 assert.match(liveReport, /GPU idle under 50% for 50 min.*warm slot count.*\*\*OVER 2 H\*\*/);
 assert.match(liveReport, /GPU time lost passed 60 min.*\*\*OVER 2 H\*\*/);
 assert.match(liveReport, /Load: GPU 12%, VRAM 2700\/16384 MiB, CPU 23%/);
-assert.match(liveReport, /GPU time lost in the last 24 h: 135 min \(top 3: CEIL3201\.bat \(75 min, ceiling\)/);
-assert.match(liveReport, /Other failed or stopped attempts:.*PREF3203\.bat \(0 min, failed_preflight\)/);
-assert.match(liveReport, /GPU wait: PICK3210.bat waiting on hold/);
-assert.match(liveReport, /GPU queue: WRAP3208.bat stalled/);
+assert.match(liveReport, /GPU time lost in the last 24 h: 135 min \(top 3: a job \(name withheld\) \(75 min, ceiling\)/);
+assert.match(liveReport, /Other failed or stopped attempts:.*\(0 min, failed_preflight\)/);
+assert.match(liveReport, /GPU wait: a job \(name withheld\) waiting on hold/);
+assert.match(liveReport, /GPU queue: a job \(name withheld\) stalled/);
+// Fixture names are not in the queue-label shape, so the public report withholds them (PR 3248).
 assert.match(liveReport, /#3249 GPU before\/after .*before 1 finished captures, 15 min timing-step wait/);
 
 save(previous);
@@ -237,7 +238,7 @@ assert.deepStrictEqual(execFileSync('git', ['--git-dir', bare, 'for-each-ref', '
 const base = () => JSON.parse(JSON.stringify({
   schema: 1, generated_at: ago(0.1), tools_version: 'abc', ram_free_gb: 12, disk_free_gb: 77,
   gpu: { go: { state: 'cleared', text: 'GPU cleared', since: ago(10) }, exists: true,
-    queued: [{ name: 'LOOK3136.bat', since: ago(0.5) }], running: [{ name: 'PILOT3124.bat', since: ago(1), last_write: ago(0.1) }], recent: [] },
+    queued: [{ name: 'q_gpu3136r1_look_6747b64b_1207.bat', since: ago(0.5) }], running: [{ name: 'q_gpu3124r2_pilot_b03f16da_1207.bat', since: ago(1), last_write: ago(0.1) }], recent: [] },
   cpu: { exists: true, queued: [], running: [], recent: [] },
   codex: { lanes: [{ lane: 'A', issue: 3111, status: 'running', since: ago(2), last_write: ago(0.2) }], waiting_count: 1, waiting_rows: ['3066 r3 gpt-6.2-sol'], last_dispatch: '' },
   janitor: { runs: [{ at: ago(1), mode: '--after-job', result: 'ran', reason: '' }, { at: ago(2), mode: '--nightly', result: 'skipped', reason_code: 'nightly_window', reason: 'janitor skipped: outside the nightly window' }] },
@@ -254,16 +255,22 @@ t.gpu.running[0].last_write = ago(3.1); t.gpu.running[0].since = ago(9); t.janit
 assert.strictEqual(texts(t).length, 1, 'no escalations from an old file');
 assert.match(analyzePc(t, NOW).summary, /^Last seen: PC at 15:00 UTC/);
 
-t = base(); t.gpu.running = []; t.gpu.queued = [{ name: 'LOOK3136.bat', since: ago(4) }];
-assert.deepStrictEqual(texts(t), ['GPU queue: 1 queued, none running (oldest LOOK3136.bat, waiting 4 h)'], 'idle GPU queue');
+t = base(); t.gpu.running = []; t.gpu.queued = [{ name: 'q_gpu3136r1_look_6747b64b_1207.bat', since: ago(4) }];
+assert.deepStrictEqual(texts(t), ['GPU queue: 1 queued, none running (oldest q_gpu3136r1_look_6747b64b_1207.bat, waiting 4 h)'], 'idle GPU queue');
 t.gpu.go = { state: 'paused', text: 'GPU not cleared: paused by the Board', since: ago(3) };
 t.gpu.go.code = 'board_pause';
 assert.deepStrictEqual(texts(t), ['GPU queue paused (board_pause, since 3 h)'], 'paused queue is not also idle');
 
 t = base(); t.gpu.running[0].since = ago(5);
-assert.deepStrictEqual(texts(t), ['GPU queue: PILOT3124.bat running 5 h'], 'long run');
-t.gpu.running[0].last_write = ago(2);
-assert.deepStrictEqual(texts(t), ['GPU queue: PILOT3124.bat running 5 h, no log write for 2 h'], 'quiet run');
+assert.deepStrictEqual(texts(t), ['GPU queue: q_gpu3124r2_pilot_b03f16da_1207.bat running 5 h'], 'long run');
+t.gpu.running[0].last_write = ago(2); t.gpu.running[0].since = ago(2);
+assert.deepStrictEqual(texts(t), [], 'a queue log with no writes is not a stall (live sweep Dec 7 18:38 UTC)');
+// Real Board job names are shown.
+t = base(); t.gpu.running = ['q_gpu3212r1_smoke_e627464c_1207.bat', 'q_gpud2_pilot_174449bc_1207.bat', 'q_gpu3157r6b_idle_41d3b6d8_1207.bat',
+  'PrivateProjectName.bat', 'PILOTD2.bat', 'q_gpu3212r1_smoke_e627464c_1207_notes.bat'].map(name => ({ name, since: ago(4), last_write: ago(4) }));
+assert.deepStrictEqual(texts(t), ['GPU queue: q_gpu3212r1_smoke_e627464c_1207.bat running 4 h', 'GPU queue: q_gpud2_pilot_174449bc_1207.bat running 4 h',
+  'GPU queue: q_gpu3157r6b_idle_41d3b6d8_1207.bat running 4 h', 'GPU queue: a job (name withheld) running 4 h',
+  'GPU queue: a job (name withheld) running 4 h', 'GPU queue: a job (name withheld) running 4 h'], 'only the queue-label shape shows (Artoo on PR 3248)');
 
 t = base(); t.codex.lanes[0].last_write = ago(1.5);
 assert.deepStrictEqual(texts(t), ['Codex lane A: issue #3111 running 2 h, no write for 2 h'], 'quiet Codex lane');
@@ -336,7 +343,7 @@ assert.strictEqual(good.status.schema, 1);
 t = base(); t.gpu.running[0].since = ago(5);
 const rep = reportPc(analyzePc(t, NOW));
 assert.match(rep, /^## PC queue, from the PC's own status file \(1\)/);
-assert.match(rep, /- GPU queue: PILOT3124.bat running 5 h \*\*OVER 2 H\*\*/);
+assert.match(rep, /- GPU queue: q_gpu3124r2_pilot_b03f16da_1207.bat running 5 h \*\*OVER 2 H\*\*/);
 
 // stale_work.js --data runs the full section when the data carries pcStatus.
 const dataFile = path.join(root, 'data.json');
