@@ -101,7 +101,8 @@ void fragment() {
 	float ends = 1.0 - smoothstep(0.62, 1.0, abs(u));
 	float sheen = exp(-v * v / 3.0) * 0.16 * (1.0 - smoothstep(0.30, 1.0, abs(u)));
 	float strobe = mix(0.72 + 0.28 * step(0.45, h21(vec2(floor(t * 24.0), seed))), 1.0, fx_calm);
-	float env = smoothstep(0.0, 0.05, k) * pow(1.0 - k, 2.0) * strobe;
+	float rest = 1.0 - k;
+	float env = smoothstep(0.0, 0.05, k) * rest * rest * strobe;
 	float lit = (core * 2.4 + fork * 1.3) * ends + sheen;
 	vec3 col = mix(hot, vec3(1.0), clamp(core * 0.75, 0.0, 1.0)) * lit * env * power * mix(1.0, 0.45, soft) * fx_gain;
 	ALBEDO = col;
