@@ -67,12 +67,15 @@ func _run() -> void:
 	if yard == null or yard._podium == null: printerr("no shipyard bay"); quit(1); return
 	yard._podium.spin = false
 	# the bay's sky nebula bakes after the page opens (issue 3136 r2); wait for it, as a player would see it a moment later
-	var waited := 0
-	while yard._podium.sky_pending() and waited < 3000:
-		await process_frame
-		waited += 1
-	if yard._podium.sky_pending(): printerr("SY-A bay shots: FAIL the bay sky never finished baking"); quit(1); return
-	if not yard._podium.sky_installed(): printerr("SY-A bay shots: FAIL the bay sky bake returned no nebula map"); quit(1); return
+	# The "today" side of a capture runs this script against main's podium, which has no bay sky (LOOK3136R2): only
+	# wait for and require the sky where the podium has one.
+	if yard._podium.has_method("sky_pending"):
+		var waited := 0
+		while yard._podium.sky_pending() and waited < 3000:
+			await process_frame
+			waited += 1
+		if yard._podium.sky_pending(): printerr("SY-A bay shots: FAIL the bay sky never finished baking"); quit(1); return
+		if not yard._podium.sky_installed(): printerr("SY-A bay shots: FAIL the bay sky bake returned no nebula map"); quit(1); return
 	for i in 30: await process_frame
 	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
