@@ -878,6 +878,8 @@ func _begin(a) -> void:
 			gfx.passive = title_backdrop   # issue 1434: the backdrop takes no death cuts
 		if "defer_shields" in gfx:
 			gfx.defer_shields = gfx.defer_initial_cuts   # issue 1434: shields wait for prepare_battle_hulls, sliced
+		if "async_shield_skins" in gfx:
+			gfx.async_shield_skins = bot and not sliced   # issue 3197: no shield skin bake on the main thread in a bot run
 		if "warmup_batch" in gfx:
 			gfx.warmup_batch = 2 if gfx.defer_initial_cuts else 0   # issue 1434: warm pipelines a few per frame (LOAD20: 4 cost up to 0.8 s)
 	# Neon (PR 1776 review, item 1): maps a freed title showcase, sector map or earlier battle left waiting would run
@@ -2209,16 +2211,22 @@ func _runner() -> void:
 func _think() -> Variant:
 	var rules = api
 	return await _think_batch(func() -> Dictionary:
-		return {"events": rules.step(), "view": rules.view()})
+		return {"events": rules.step(), "view": rules.view()}, true)
 
 
 # The enemy and the replay bot use the same worker slot. The main thread plays the completed batch.
-func _think_batch(collect: Callable) -> Variant:
+# detachable (issue 3107): collect reads only the rules object it captured, so a leave may hand the task off (_join_think);
+# the bot's commands may touch the battle itself, so they are always waited on.
+func _think_batch(collect: Callable, detachable := false) -> Variant:
 	var gen := _gen
 	var out := [null]
 	thinking = true
-	var tid := WorkerThreadPool.add_task(func() -> void: out[0] = collect.call())
+	# Issue 3197: high priority. Death cuts, hull geometry and shield skins share the pool's low-priority lanes (one of four
+	# threads in the cloud), and a turn queued behind a fleet's cuts never started: the bot's first move in seed 1000
+	# battle 10 waited over 60 s and softlocked, and the export's bot run overran with "AI thinking". The rules come first.
+	var tid := WorkerThreadPool.add_task(func() -> void: out[0] = collect.call(), true, "rules think")
 	_think_tid = tid
+	_think_detachable = detachable
 	while _think_tid == tid and not WorkerThreadPool.is_task_completed(tid):
 		await get_tree().process_frame
 	if _think_tid != tid:
@@ -2266,11 +2274,63 @@ var _think_tid := -1
 var _threat_tid := -1
 
 
+# Issue 3107: the enemy's step still thinking is handed off, never waited on (leaving mid AI turn held the leave frame about 5.5 s,
+# from _exit_tree or any other leave that joins here). Its task reads only the rules object it captured, so it finishes
+# on its own and reap_thinks joins it; _handed_off keeps this battle's own, for recovery_worker_active.
 func _join_think() -> void:
 	if _think_tid >= 0:
-		WorkerThreadPool.wait_for_task_completion(_think_tid)
+		if not _think_detachable or WorkerThreadPool.is_task_completed(_think_tid):
+			WorkerThreadPool.wait_for_task_completion(_think_tid)
+		else:
+			_handed_off.append(_think_tid)
+			_detach_think(_think_tid)
 		_think_tid = -1
 	thinking = false
+
+
+var _handed_off: Array[int] = []
+var _think_detachable := false   # issue 3107: the running think is the enemy's own step (see _think_batch)
+
+
+# Issue 3107: a step this battle handed off that the reaper has not joined yet (it may still be changing the rules)
+func handed_off_running() -> bool:
+	_handed_off = _handed_off.filter(func(t: int) -> bool: return _detached_thinks.has(t))
+	return not _handed_off.is_empty()
+
+
+# Issue 3107: rules steps handed off by a battle that left while they ran. Each is joined once it completes (every frame
+# while any is left), and the quit joins the rest before the engine exits: a task never joined keeps its lambda, and
+# with it this script, until the engine frees it after the GDScript language (the abort 134 class).
+static var _detached_thinks: Array[int] = []   # not GPU: task ids only
+
+
+static func _detach_think(tid: int) -> void:
+	_detached_thinks.append(tid)
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null:
+		reap_thinks(true)
+		return
+	if not tree.process_frame.is_connected(reap_thinks):
+		tree.process_frame.connect(reap_thinks)
+	if tree.root != null and not tree.root.tree_exiting.is_connected(_reap_thinks_at_exit):
+		tree.root.tree_exiting.connect(_reap_thinks_at_exit)
+
+
+# Joins every finished handed-off step (every one with block, waiting as long as it takes); returns how many are left.
+static func reap_thinks(block := false) -> int:
+	for tid in _detached_thinks.duplicate():
+		if block or WorkerThreadPool.is_task_completed(tid):
+			WorkerThreadPool.wait_for_task_completion(tid)
+			_detached_thinks.erase(tid)
+	if _detached_thinks.is_empty():
+		var tree := Engine.get_main_loop() as SceneTree
+		if tree != null and tree.process_frame.is_connected(reap_thinks):
+			tree.process_frame.disconnect(reap_thinks)
+	return _detached_thinks.size()
+
+
+static func _reap_thinks_at_exit() -> void:
+	reap_thinks(true)
 
 
 # The rules only through battle_api.gd (the verifier's rule, Oct 26): the wrappers below are the API's; until each lands
@@ -2453,7 +2513,7 @@ func _exit_tree() -> void:
 		WorkerThreadPool.wait_for_task_completion(_threat_tid)
 		_threat_tid = -1
 	_threat_busy = false
-	_join_think()
+	_join_think()   # issue 3107: hands a step still thinking off instead of waiting on it
 	# issue 1204: the per-hull look copies are keyed by this battle's materials; drop them so a run does not grow them
 	ShipView.clear_look_cache()
 	last_exit_us = Time.get_ticks_usec() - t_exit
@@ -2563,7 +2623,7 @@ func _watch_progress(now: float) -> bool:
 
 
 func recovery_worker_active() -> bool:
-	return (_think_tid >= 0 and not WorkerThreadPool.is_task_completed(_think_tid)) or (_threat_tid >= 0 and not WorkerThreadPool.is_task_completed(_threat_tid))
+	return handed_off_running() or (_think_tid >= 0 and not WorkerThreadPool.is_task_completed(_think_tid)) or (_threat_tid >= 0 and not WorkerThreadPool.is_task_completed(_threat_tid))
 
 
 # Keep the battle alive for its worker, but remove its rendering from the shared title viewport immediately.
@@ -4467,7 +4527,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 		parts.append("%d shot down by point defense" % int(e["pd"]))
 	if hits.is_empty():
 		parts.append("all shots miss")
-		_float(t_id, "Miss", Color("#9a9384"))
+		_float(t_id, "Near miss" if e.get("burst", false) else "Miss", Color("#9a9384"))   # issue 3111: a torpedo burst follows
 	else:
 		if sh_sum > 0:
 			parts.append("%d to %s shields" % [int(sh_sum), QUAD_NAME[int(e["quad"])]])
@@ -4534,25 +4594,44 @@ static func hit_arrivals(shots: Array, impacts: Array, n_hits: int) -> Array:
 # The volley a fire event at i carries: its hits, systems, fires, section losses and breaks on the target, and the notes a
 # section loss sends between two of its hits (issue 1481 review: so the later hits keep their own impacts). Returns the
 # index after the last one.
+# Issue 3111 (Ryan, Dec 6 playtest: "miss" on a volley that hit): an ignite callout before the first hit, a shooter's
+# rider callout ("+10% flank") or a system hit between two hits ended the group early, so the volley played as "Miss"
+# while its hits landed afterwards on their own. Notes over the target or the shooter now carry on to any of the volley's
+# own events, and the group holds no more hits than the shots that landed (a torpedo burst after a miss stays its own).
 static func volley_end(evs: Array, i: int) -> int:
 	var tgt := str(evs[i]["target"])
+	var by := str(evs[i].get("unit"))
+	var left := 0
+	for s in evs[i].get("shots", []):
+		if s:
+			left += 1
+	if not evs[i].has("shots"):
+		left = 1 << 30   # a hand-made fire event with no shot list: no cap (the rules always send one)
 	var j := i + 1
 	while j < evs.size():
-		if evs[j]["t"] in ["hit", "system", "shield_down", "burning", "section_down"] and str(evs[j].get("target", evs[j].get("unit"))) == tgt:
+		if _volley_own(evs[j], tgt):
+			if evs[j]["t"] == "hit" and not evs[j].get("shield_short", false):
+				if left <= 0:
+					break
+				left -= 1
 			j += 1
 			continue
 		var k := j
-		while k < evs.size() and volley_note(evs[k], tgt):
+		while k < evs.size() and volley_note(evs[k], tgt, by):
 			k += 1
-		if k > j and k < evs.size() and evs[k]["t"] in ["hit", "shield_down"] and str(evs[k].get("target", evs[k].get("unit"))) == tgt:
+		if k > j and k < evs.size() and _volley_own(evs[k], tgt) and (left > 0 or evs[k]["t"] == "shield_down"):
 			j = k
 			continue
 		break
 	return j
 
 
-static func volley_note(g: Dictionary, target) -> bool:
-	return g["t"] == "log" or (g["t"] == "float" and str(g.get("unit")) == str(target))
+static func _volley_own(g: Dictionary, tgt: String) -> bool:
+	return g["t"] in ["hit", "system", "shield_down", "burning", "section_down"] and str(g.get("target", g.get("unit"))) == tgt
+
+
+static func volley_note(g: Dictionary, target, by = null) -> bool:
+	return g["t"] == "log" or (g["t"] == "float" and (str(g.get("unit")) == str(target) or (by != null and str(g.get("unit")) == str(by))))
 
 
 static func section_break_hit(grp: Array, k: int) -> int:
@@ -7215,10 +7294,17 @@ func _end_ship(how: String) -> void:
 		return
 	var active := _active_id()
 	var id := sel
+	if not _classic() and active == "" and not _usable(_sel_unit()):
+		# issue 3141: the card can show a ship that is done (a fleet list pick) or nothing at all. End still ends the ship
+		# that is up, and with no ship up it does nothing: it never passes with no ship ended (a free enemy step, a second turn).
+		id = _up_ship()
+		if id == "":
+			hud.toast("Pick one of your ready ships first.")
+			return
 	_tip_retire_seen("fired", "end_ship")
 	if _classic():
 		_cmd(func(): api.end_turn(); return true)
-	elif active == "" and sel != "" and _usable(_sel_unit()):
+	elif active == "" and id != "":
 		plog.close(how if plog.has_acted() else how + "_pass")
 		_cmd(func(): api.end_activation(id); return true)
 	else:
@@ -7232,6 +7318,12 @@ func _end_ship(how: String) -> void:
 
 func _end_activation() -> void:
 	_end_ship("button")
+
+
+# issue 3141: the ship that is up when the card shows another one: the play log's open entry. With none, no ship is up.
+func _up_ship() -> String:
+	var open := plog.open_for()
+	return open if open != "" and _usable(VU.get(open, {})) else ""
 
 
 # Issue 1450 (Ryan, Nov 21 2026, R376): Backspace or the Undo move button takes the ship's last move or turn back. The rules
@@ -7774,6 +7866,9 @@ func _after_batches() -> void:
 			_auto_end(active)
 		return
 	if sel != "" and _usable(_sel_unit()):
+		# issue 3141: a ship picked in the fleet list during the enemy's step stays up without a hand-over; give it its entry
+		if plog.open_for() != sel:
+			plog.open(_sel_unit(), int(V.get("round", 0)), "roster")
 		return
 	_hand_over()
 
@@ -8202,6 +8297,8 @@ func _attack_tip(t_id: String) -> String:
 		elif not tg.get("los", false):
 			right = "[color=#7c8674]blocked[/color]"
 		rows += "%s  %s\n" % [str(vw["name"]), right]
+		if i in firing:   # issue 3111: why this hit chance, every part in plain words, adding up to the number above
+			rows += "[color=#9aa393][font_size=%d]%s[/font_size][/color]\n" % [hud.s(13), api.R.hitWhyText(ru if shot == null else api.R.stateView(ru, shot), w, tu, float(tg.get("hit", 0)))]
 	if shot != null:
 		# Codex on PR 1643: the side it hits and the rear arc are read from the ghost, as the damage is
 		var gsrc = api.R.stateView(ru, shot)

@@ -32,7 +32,7 @@ with the plan, both views stay in the file.
 | Fact | Evidence |
 |---|---|
 | Ship Exteriors V2 Godot side (issue 1777) is merged and on by default: lower ambient, crisp contact shadows, reflection lobes, per-faction micro-detail maps, clearcoat on Chorus, Glasswrights, Eclipse | PR 1786 and 1861 merged (2fa55ac3, 7c542ab8); R426; `godot/render/look.gd` |
-| Left over from 1777: anisotropy is wired but set to 0 (the atlas tangents gave blotches; it needs a flow map from Blender); Glasswright refraction was dropped for good | contrib/opus/tools/issue1777/README.md; memory note on PR 1786 |
+| Left over from 1777: anisotropy is wired but set to 0 (the atlas tangents gave blotches; it needs a flow map from Blender); Glasswright refraction is allowed again (R555); 2964 run 13 owns it | contrib/opus/tools/issue1777/README.md; memory note on PR 1786 |
 | PRs 2417, 2422 and 2426 supplied the six faction stacks. Accepted paint proofs still need installed readback and the 2569 contrast comparison. | R487 and R489, Wave 1 below |
 | Stacks still sit in the "painted clay" middle: base `metal` 0.48 (Sunward, Directorate), 0.40 (Hullbreakers, Eclipse) | `tools/blender/kits/*/stack.py` line ~114 and 83 |
 | Only Chorus and Glasswright stacks set `AUTHORED_LOOK = True`; the other four still lean on look.gd READ lifts (Navy 0.4x, Eclipse 2.2x) | `grep AUTHORED_LOOK tools/blender/kits/*/stack.py`; RULEBOOK 5.18 item 3 |
@@ -210,8 +210,8 @@ joint-label change on an accepted pilot needs only a stage 7 re-export (R499).
   apart. Include eight capitals, two-hex top tiers and repeat kills with up to 24 wrecks. Measure peak dedicated and
   shared memory. After Phase 3 changes the sky and cache, repeat the pinned timing and memory cases at the same
   settings. Results go in `contrib/opus/reviews/r411_rollout.md`.
-- **Strike craft triangles.** The package (Codex and Astra independent backlog review) found strike craft over their triangle
-  target; the craft rebakes at 1024 cut them back, with the count reported.
+- **Strike craft triangles.** Strike craft triangles are reported, never cut to a target (R553). (The package, the Codex and
+  Astra independent backlog review, had found them over an old target.)
 - **4K memory and first launch.** Fold the package's fresh 4K memory and first-launch measurement (issue 1439) into the same
   scene gate run, so the before/after table shows load time and memory at 4K too; that needs its own fresh-cache, native 4K
   first launch, since `res_2160` is scaled 3D (Astra).

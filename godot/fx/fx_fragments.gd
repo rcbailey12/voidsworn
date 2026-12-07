@@ -317,7 +317,18 @@ static func _finish(world: Basis, arrays: Array, material: BaseMaterial3D, corne
 	return {"maps": maps, "uv": centre * scale + offset, "u": (along_uv * scale).limit_length(0.4),
 		"v": (across_uv * scale).limit_length(0.4), "tint": tint.srgb_to_linear(),
 		"finish": Vector4(material.roughness, material.metallic, material.metallic_specular, 1.0 if maps[1] != null else 0.0),
-		"normal_scale": material.normal_scale if material.normal_enabled else 0.0, "slot": -1}
+		"normal_scale": material.normal_scale if material.normal_enabled else 0.0, "slot": -1,
+		"detail": detail_layer(material, world)}
+
+
+# Issue 3064 run 2 (Neon look r1: the plates read soft, with no seams): the hull's faction micro-detail layer (issue 1777,
+# the triplanar detail maps the live hull draws over its paint), as [albedo, normal, cycles per world unit], or [].
+static func detail_layer(material: BaseMaterial3D, world: Basis) -> Array:
+	if not material.detail_enabled or not material.uv2_triplanar or material.detail_albedo == null or material.detail_normal == null:
+		return []
+	var s := world.get_scale().abs()
+	var per_unit := (absf(material.uv2_scale.x) + absf(material.uv2_scale.z)) * 0.5 / maxf((s.x + s.y + s.z) / 3.0, 1e-6)
+	return [material.detail_albedo, material.detail_normal, per_unit]
 
 
 # A solid authored material is still a live finish. Only missing source
@@ -335,13 +346,98 @@ static func fallback_paint(faction: String) -> Color:
 
 # The break and its later beats may be in a moving wreck frame or outlive
 # the original node. Save the first live hit patch while that node still exists.
+# Issue 3064: a throw from inside the break or off a fitting still finds the hull, by casting through it from outside
+# along the throw and then along the hull's axes.
 static func death_source(ship, p: Vector3, n: Vector3, frame = null) -> Dictionary:
 	var saved: Dictionary = ship.get_meta("death_debris", {})
 	if ship.has_meta("death_hidden"):
 		return saved.get("surface_finish", {}).duplicate()
 	var finish := source(ship, p, n, true, frame)
-	if not finish.is_empty(): return finish
-	return saved.get("surface_finish", {}).duplicate()
+	if finish.is_empty(): finish = _through_hull(ship, p, n, frame)
+	if finish.is_empty(): finish = saved.get("surface_finish", {}).duplicate()
+	return finish
+
+
+# The Jolt death plates' finish: the death source, or for a hull with no material Godot's default surface it is drawn in.
+# Issue 3064 run 2: it also carries the hull's own inside material for the plate's back face (inner_finish).
+static func plate_source(ship, p: Vector3, n: Vector3, frame = null) -> Dictionary:
+	var finish := death_source(ship, p, n, frame)
+	if finish.is_empty() and _unpainted(ship): finish = material_finish(StandardMaterial3D.new()).merged({"default": true})
+	if not finish.is_empty(): finish["inner"] = inner_finish(ship)
+	return finish
+
+
+# The hull's own authored inside (the Interior Kit liner, or a Glasswright's glass, the same surface the pilot scrap and
+# the wreck interior read): its maps, tint, whether its colour is trusted (role table) and its chart cycles per world
+# unit, so a plate's back face is that material, not a flat section colour (Neon look r1, one-model rule). {} if none.
+static func inner_finish(ship) -> Dictionary:
+	if ship.has_meta("plate_inner"): return ship.get_meta("plate_inner")
+	var out := {}
+	for mi in ship.meshes:
+		if not out.is_empty(): break
+		if not is_instance_valid(mi) or not ((mi as MeshInstance3D).mesh is ArrayMesh): continue
+		var am := (mi as MeshInstance3D).mesh as ArrayMesh
+		for i in am.get_surface_count():
+			var m := am.surface_get_material(i)
+			if m != null and m.has_meta("fx_hull_source"): m = m.get_meta("fx_hull_source")
+			if not (m is BaseMaterial3D) or (m as BaseMaterial3D).albedo_texture == null or not HULL.interior_material(m): continue
+			var role: Array = HULL.interior_role(m)
+			if not int(role[0]) in [0, 3]: continue
+			var b := m as BaseMaterial3D
+			var density := _uv_density((mi as MeshInstance3D).global_basis, ship.arrays_of(am, i))
+			if density <= 0.0: continue
+			out = {"maps": finish_maps(b), "tint": b.albedo_color.srgb_to_linear(), "trusted": bool(role[1]),
+				"finish": Vector2(b.roughness, b.metallic), "normal_scale": b.normal_scale if b.normal_enabled else 0.0,
+				"density": density}
+			break
+	ship.set_meta("plate_inner", out)
+	return out
+
+
+# Mean chart length per world unit over up to 64 triangles of a surface (0 with no UVs).
+static func _uv_density(world: Basis, arrays: Array) -> float:
+	var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV] if arrays[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+	var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var ids: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	if uv.is_empty(): return 0.0
+	var tris := (ids.size() if not ids.is_empty() else v.size()) / 3
+	var step := maxi(1, tris / 64)
+	var chart := 0.0
+	var length := 0.0
+	for t in range(0, tris, step):
+		for k in 3:
+			var a := ids[t * 3 + k] if not ids.is_empty() else t * 3 + k
+			var b := ids[t * 3 + (k + 1) % 3] if not ids.is_empty() else t * 3 + (k + 1) % 3
+			chart += uv[a].distance_to(uv[b])
+			length += (world * (v[a] - v[b])).length()
+	return chart / length if length > 1e-6 else 0.0
+
+
+static func _through_hull(target, at: Vector3, normal: Vector3, frame = null) -> Dictionary:
+	if target == null or target.hull.tm == null: return {}
+	var pose: Transform3D = frame if frame is Transform3D else target.xf()
+	var inv := pose.affine_inverse()
+	var p := inv * at
+	var c: Vector3 = target.hull.c
+	if not p.is_finite(): p = c
+	var reach := maxf(float(target.hull.L), 1.0) * 2.0
+	for dir: Vector3 in [(inv.basis * normal).normalized(), (p - c).normalized(), Vector3.UP, Vector3.RIGHT, Vector3.LEFT,
+			Vector3.FORWARD, Vector3.BACK, Vector3.DOWN]:
+		if not dir.is_finite() or dir.is_zero_approx(): continue
+		for from: Vector3 in [p, c]:
+			var hit: Dictionary = target.hull.tm.intersect_segment(from + dir * reach, from)
+			if hit.is_empty(): continue
+			var finish := _finish_hit(target, hit, true)
+			if not finish.is_empty(): return finish
+	return {}
+
+
+static func _unpainted(target) -> bool:
+	for mi in target.meshes:
+		if not is_instance_valid(mi) or (mi as MeshInstance3D).mesh == null: continue
+		for i in (mi as MeshInstance3D).mesh.get_surface_count():
+			if (mi as MeshInstance3D).get_active_material(i) == null: return true
+	return false
 
 
 # Stations are board props, not live ShipViews. Sample actual authored
