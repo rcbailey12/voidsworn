@@ -808,15 +808,47 @@ func _place_tip() -> void:
 	for c in [log_panel, tipcard, legend, aichip]:
 		if c != null and is_instance_valid(c) and c.visible and c.modulate.a >= 0.01:
 			avoid.append(c.get_global_rect())
-	for i in 3:
+	# issue 3225 item 1: the ship plates on show are blockers too, so the tip never covers one
+	if plates_root != null and is_instance_valid(plates_root) and plates_root.visible:
+		avoid.append_array(plates_root.visible_rects())
+	# Try the cursor's right side first, then its left; keep the first spot that clears everything,
+	# else the one that covers least.
+	var tries: Array = [p]
+	var left_x := clampf(_tip_at.x - w - s(18), col.x, maxf(col.x, col.y - w))
+	if absf(left_x - p.x) > 1.0:
+		tries.append(Vector2(left_x, p.y))
+	var best := p
+	var best_cover := INF
+	for start: Vector2 in tries:
+		var q := _tip_shift(start, Vector2(w, h), avoid, gap, t)
+		var cover := _tip_cover(Rect2(q, Vector2(w, h)), avoid)
+		if cover < best_cover:
+			best = q
+			best_cover = cover
+		if cover <= 0.0:
+			break
+	tip.position = best.round()
+
+
+# Moves the tip up (or down when no room) off whatever it covers; a few passes settle stacked blockers.
+func _tip_shift(p: Vector2, size: Vector2, avoid: Array, gap: float, top: float) -> Vector2:
+	for i in 6:
 		var moved := false
-		for cr in avoid:
-			if Rect2(p, Vector2(w, h)).intersects(cr):
-				p.y = cr.position.y - h - gap if cr.position.y - h - gap >= t else cr.end.y + gap
+		for cr: Rect2 in avoid:
+			if Rect2(p, size).intersects(cr):
+				var up := cr.position.y - size.y - gap
+				p.y = up if up >= top else cr.end.y + gap
 				moved = true
 		if not moved:
 			break
-	tip.position = p.round()
+	return p
+
+
+func _tip_cover(r: Rect2, avoid: Array) -> float:
+	var total := 0.0
+	for cr: Rect2 in avoid:
+		total += r.intersection(cr).get_area()
+	return total
 
 
 # The clear board now spans the full width.
