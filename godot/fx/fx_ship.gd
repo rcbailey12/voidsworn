@@ -1044,7 +1044,7 @@ func _shield_skin(fx = null) -> ArrayMesh:
 		arrays = SHIELD_CACHE.read_skin(key)
 		if not arrays.is_empty():
 			_remember_shield_skin(key, arrays)
-		elif fx != null and fx.defer_initial_cuts:
+		elif fx != null and (fx.defer_initial_cuts or bool(fx.get("async_shield_skins"))):
 			fx.queue_shield_skin(self, key, box, faces, bob)
 			return null
 		else:

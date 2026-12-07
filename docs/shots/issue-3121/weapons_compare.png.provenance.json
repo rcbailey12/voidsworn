@@ -1,0 +1,114 @@
+{
+  "source_commit": "27eb7e2deb2ee5a7a860d4e2112d9a348c419d5c",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "weapons_compare.png",
+  "date": "2026-12-06T21:16:35Z",
+  "sources": [
+    {
+      "source_commit": "27eb7e2deb2ee5a7a860d4e2112d9a348c419d5c",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    622,
+    552,
+    720
+  ],
+  "strip_size": [
+    552,
+    98
+  ],
+  "strip_sha256": [
+    "f85de0e3c19ed8818d6f4d22f74f840abaaa192801c325be63f801474a8cd3e5"
+  ],
+  "stamp_template_sha256": "f85de0e3c19ed8818d6f4d22f74f840abaaa192801c325be63f801474a8cd3e5",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAAigAAABiCAIAAAD1M7/xAAABg0lEQVR4nO3XoREAIBADwQeLwdJ/o3RxareByJusc98AQGVnSwAgPADUPB4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4CU8ACQEh4AUsIDQEp4AEgJDwAp4QEgJTwApIQHgJTwAJASHgBSwgNASngASAkPACnhASAlPACkhAeAlPAAkBIeAFLCA0BKeABICQ8AKeEBICU8AKSEB4ApfTvSAPgSF8HdAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "acac2d1e162152371ed3ab4206e8d89a454a4de67b42e37b0ca521d0e1c7ce7c",
+  "issue": 3121,
+  "concept_source": {
+    "method": "Procedural effects studies over composited game captures with identical shot paths and source hull crops",
+    "design_report_commit": "908f3c43",
+    "reference": {
+      "relay": "pc-out-3068r1",
+      "path": "slice_20261206_r1_e3628a03/control/beats_solo/beats/1_plan__c170.png",
+      "local_filename": "sun_1_plan__c170.png",
+      "image_sha256": "4c3fb7f1259ba519d78768a42212ac6228ec6b58e8129f38e83d00ad25ee0b5b",
+      "relay_commit": "960e196e599f2f79d5625f7d54163832cb73344f",
+      "capture_revision": "e3628a037aa5cf4e7206f8fb7ac6796921ee48ce",
+      "capture_overlay": ""
+    },
+    "references": [
+      {
+        "relay": "pc-out-3068r1",
+        "path": "slice_20261206_r1_e3628a03/control/beats_solo/beats/1_plan__c170.png",
+        "local_filename": "sun_1_plan__c170.png",
+        "image_sha256": "4c3fb7f1259ba519d78768a42212ac6228ec6b58e8129f38e83d00ad25ee0b5b",
+        "relay_commit": "960e196e599f2f79d5625f7d54163832cb73344f",
+        "capture_revision": "e3628a037aa5cf4e7206f8fb7ac6796921ee48ce",
+        "capture_overlay": ""
+      },
+      {
+        "relay": "pc-out-3068r1",
+        "path": "slice_20261206_r1_e3628a03/control/beats_solo/beats/3_fire__c170.png",
+        "local_filename": "sun_3_fire__c170.png",
+        "image_sha256": "0b9d2ace144378b1d1f62d6af0a14d108e7f2f64ac8bff802a15a8a48ca88297",
+        "relay_commit": "960e196e599f2f79d5625f7d54163832cb73344f",
+        "capture_revision": "e3628a037aa5cf4e7206f8fb7ac6796921ee48ce",
+        "capture_overlay": ""
+      },
+      {
+        "relay": "pc-out-3068r1",
+        "path": "slice_20261206_r1_e3628a03/control/beats_solo/beats/3_fire__c26.png",
+        "local_filename": "sun_3_fire__c26.png",
+        "image_sha256": "06030087692efc6164766ae9162e515d668ba6a48d0ac765578148d2ba443166",
+        "relay_commit": "960e196e599f2f79d5625f7d54163832cb73344f",
+        "capture_revision": "e3628a037aa5cf4e7206f8fb7ac6796921ee48ce",
+        "capture_overlay": ""
+      },
+      {
+        "relay": "pc-out-2964r12",
+        "path": "bench_20261206_r12_872519d5/rest60/I15_11_O1_rest__c60.png",
+        "local_filename": "prism60.png",
+        "image_sha256": "e7e4ab381ab8e745babd13cc79282b2b518a623444805ff9e68dfe496fc05912",
+        "relay_commit": "d2a8b0c8ef1985fa6dcda754b39b38cbea307d38",
+        "capture_revision": "872519d527ba8d03f2997e27defc5b59fcbe4390",
+        "capture_overlay": "cea01eb72b39bf777b0b463eaa5aa9ff9ab23930a196180e862982ab484c82f3"
+      },
+      {
+        "path": "contrib/neon/reviews/effects_sweep_1124_pics/FX01_bolts_ballistic.jpg",
+        "image_sha256": "9195822387558408e2427bd8079f66909580dc4d17cd72cb7a96e3a02af13e2c"
+      },
+      {
+        "path": "contrib/neon/reviews/effects_sweep_1124_pics/FX02_bolts_energy_bio.jpg",
+        "image_sha256": "9c16c72e556c54dccdd79d9b7c93fee00318e62cdbd6dd42a0f36c5ecdc9b075"
+      },
+      {
+        "path": "contrib/neon/reviews/effects_sweep_1124_pics/FX03_beams_all_factions.jpg",
+        "image_sha256": "3204332d979da4e96a74eb6f0a0c886e3db6decc8b95a309d5bab2e35cd62f10"
+      },
+      {
+        "path": "godot/fx/faction_looks.json",
+        "file_sha256": "337a31d6c291b48f01c97f721d35f68a1ecfdf1b876fe9540ac8c6080faacbe3"
+      }
+    ],
+    "directions": [
+      "TODAY",
+      "W1",
+      "W2",
+      "W3"
+    ],
+    "today_note": "Reference-based reconstruction at matched framing. Not a fresh in-game capture.",
+    "direction": "W1/W2/W3"
+  }
+}

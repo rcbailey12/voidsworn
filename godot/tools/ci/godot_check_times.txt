@@ -139,6 +139,7 @@ graphics_correctness_check 2
 hazard_edge_check 1
 heat_test 1
 hit_fragments_check 2
+death_debris_hull_check 50
 hit_recipe_check 51
 hit_timing_check 49
 hold_beacon_check 2
@@ -291,6 +292,7 @@ throwaway_profile_check 1
 title_continue_test 4
 title_settings_test 2
 torpedo_flat_flight_check 1
+launch_speed_curve_check 1
 trail_kit_isolation_check 1
 tree_gun_limits_2171_test 1
 tree_prompt_test 2

@@ -10,7 +10,14 @@ const WeaponMix := preload("res://audio/weapon_mix.gd")
 # synth take when listed, exactly as SFX._layers and SFX.play do, with the voice caps, gaps, salvo thinning and buses.
 # Panning comes from the ship's place on screen (3D players heard from the camera).
 
-const BUSES := {"weapons": 0.8, "impacts": 0.8, "explosions": 1.0, "ui": 1.0, "ambient": 0.5, "engines": 0.8}
+const BUSES := {"weapons": 0.8, "impacts": 0.8, "explosions": 1.0, "ui": 1.0, "ambient": 0.25, "engines": 0.8}
+# Issue 3118: where the battle effects sit against the music. The weight ladder (weapon_mix.gd FIRE_RMS_DB, trimmed by
+# audio/test/weapon_loudness.js) places cues against each other and was never set against the score, so at the default
+# settings a 60 s battle measured effects about 4 LU under the music (bench/mix_capture.gd). This lift is the one place
+# that balance lives: it rides the Effects channel (battle_sfx and death buses, after the battle compressor, so the
+# compressor and the ladder are unchanged) and leaves the Tactical cues and the music alone. Measure before moving it:
+# tools/pc/mix_capture.bat, target effects about 3 to 6 LU over the music in combat.
+const EFFECTS_LIFT_DB := 6.0
 const DIST_REF := 230.0         # camera distance at which a positional sound is at full level (issue 2034: one place)
 const FOCUS_RADIUS := 15.0      # world units (a hex is 10): a voice this close to the selected ship is kept when voices run out
 const FOCUS_WEIGHT := 4.0
@@ -384,7 +391,7 @@ func _apply_mix() -> void:
 	var beat_db := -6.0 if _beat else 0.0
 	var mix := minf(beat_db, _duck_db)
 	var eg := channel_gain(effects_vol)
-	var effects_db := linear_to_db(maxf(eg, 1e-5))
+	var effects_db := linear_to_db(maxf(eg, 1e-5)) + EFFECTS_LIFT_DB
 	for b in ["battle_sfx", "music_duck"]:
 		var i := AudioServer.get_bus_index(b)
 		if i >= 0:
