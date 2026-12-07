@@ -29,6 +29,7 @@ const ACCENTS := {"breach": [0.68, 2.0], "shield_break": [0.76, 2.5], "capital_d
 
 var man := {}
 var vol := 0.7
+var master := 1.0            # issue 3118: the settings' master Volume (main.gd "volume"); it scales the music too
 var on := true
 var intensity := 0.0         # target, set by the game
 var _ival := 0.0             # smoothed
@@ -115,13 +116,21 @@ func set_on(v: bool) -> void:
 	_apply_bus()
 
 
+# Issue 3118: the master Volume slider turns the music down with everything else, on the same curve as the sound.
+func set_master(v: float) -> void:
+	if not is_finite(v):
+		return
+	master = clampf(v, 0.0, 1.0)
+	_apply_bus()
+
+
 func _apply_bus() -> void:
 	var i := AudioServer.get_bus_index(BUS)
 	if i < 0:
 		return
-	var g := pow(vol, 1.6) if on else 0.0
+	var g := pow(vol, 1.6) * pow(master, 1.6) if on else 0.0
 	AudioServer.set_bus_volume_db(i, linear_to_db(maxf(g, 1e-5)))
-	AudioServer.set_bus_mute(i, not on or vol <= 0.001)
+	AudioServer.set_bus_mute(i, not on or vol <= 0.001 or master <= 0.001)
 
 
 # ---------- tracks ----------

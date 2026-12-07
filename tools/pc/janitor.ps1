@@ -4,6 +4,8 @@
 . (Join-Path $PSScriptRoot 'janitor_neon.ps1')
 . (Join-Path $PSScriptRoot 'janitor_relay.ps1')
 . (Join-Path $PSScriptRoot 'janitor_export.ps1')
+. (Join-Path $PSScriptRoot 'janitor_relay_trim.ps1')
+. (Join-Path $PSScriptRoot 'janitor_relay2_retention.ps1')
 
 function Log($line) {
   if ($script:log) { $script:log.WriteLine($line) }
@@ -67,7 +69,7 @@ function Install-JanitorTask([bool]$preview) {
   $action = New-ScheduledTaskAction -Execute $execute -Argument $arguments
   $daily = New-ScheduledTaskTrigger -Daily -At $at
   $daily.StartBoundary = $boundary
-  # Retry inside the nightly window after a GPU solo claim, a pause or another cleanup at 3:30.
+  # Retry inside the nightly window after a pause or another cleanup at 3:30.
   $retry = New-ScheduledTaskTrigger -Once -At $at -RepetitionInterval $interval -RepetitionDuration $duration
   $daily.Repetition = $retry.Repetition
   # Use Ryan's signed-in session so Git can use its existing credentials for private relay checks.
@@ -93,9 +95,14 @@ function Get-CleanupRuns($root) {
       if ($job.Name -notmatch '^issue-([1-9][0-9]*)(?:-[a-z0-9]+)?$' -or
           ($job.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
       $issue = $Matches[1]
-      $runs = if ($lane -eq 'work217') {
-        $job.EnumerateDirectories() | Where-Object { $_.Name -match '^\d{8}_\d{6}$' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }
-      } else { $job }
+      try {
+        $runs = if ($lane -eq 'work217') {
+          @($job.EnumerateDirectories() | Where-Object { $_.Name -match '^\d{8}_\d{6}$' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
+        } else { $job }
+      } catch {
+        if (Skip-VanishedFolder $_ $job) { continue }
+        throw
+      }
       foreach ($run in $runs) {
         $out = if ($lane -eq 'work217') { Join-Path $run.FullName 'out' } else { $run.FullName }
         $s = $null
@@ -163,6 +170,8 @@ function Clear-WorkRunRepos($runs, $mirror, $dryRun, $now, $temp, $salvageRoot, 
         $reason = 'run ending could not be verified or issue is active'
       }
       Clear-KeptCheckout $repo $mirror $dryRun $now $salvageRoot "work217_$($run.Name)" $reason
+    } catch {
+      if (-not (Skip-VanishedFolder $_ $repo)) { throw }
     } finally {
       if ($checkoutLock) { $checkoutLock.Dispose() }
       if ($issueLock) { $issueLock.Dispose() }
@@ -190,19 +199,33 @@ function Reserve-AutomaticRun($lock, $trigger, $now, $night) {
 }
 function Test-JanitorGpuClaim([switch]$SoloOnly) {
   if (-not $automatic) { return $false }
-  # gpu_slots.js empties claims on release. An unreadable claim is treated as active.
+  # gpu_slots.js empties claims on release. An unreadable claim is treated as active. Only the solo claim matters now
+  # (issue 3192); -SoloOnly stays for older callers.
   try {
-    $names = if ($SoloOnly -or $trigger -ne '--after-job') { '^gpu_solo$' } else { '^(gpu_slot_[1-9][0-9]*|gpu_solo)$' }
-    foreach ($file in (Get-Item -LiteralPath $root -Force).EnumerateFiles('gpu_*')) {
-      if ($file.Name -notmatch $names) { continue }
-      if ([IO.File]::ReadAllText($file.FullName).Trim()) { return $true }
-    }
-    return $false
+    $file = Get-Item -LiteralPath (Join-Path $root 'gpu_solo') -Force -ErrorAction SilentlyContinue
+    if (-not $file) { return $false }
+    return [bool][IO.File]::ReadAllText($file.FullName).Trim()
   } catch { return $true }
 }
-function Assert-GpuQuiet([switch]$SoloOnly) {
-  if (Test-JanitorGpuClaim -SoloOnly:$SoloOnly) { throw "a GPU claim started; deferred the remaining $($trigger.Substring(2)) cleanup in this pass" }
+function Test-JanitorSolo {
+  # Issue 3192 (Board, Dec 7 2026): removing files does not need the GPU. A GPU claim, solo or shared, never stops or
+  # defers a removal (every 15-minute run was skipped behind back-to-back solo claims while 198 GB of Neon worktrees
+  # piled up). While a solo frame-time step is live the janitor runs at idle CPU priority, so a timed frame does not wait
+  # on it, and skips only the heavy Git work (nightly repack and GC, the relay mirror trim). True while a solo claim is live.
+  $solo = Test-JanitorGpuClaim -SoloOnly
+  if ($solo -ne [bool]$script:soloYielded) {
+    $script:soloYielded = $solo
+    $class = if ($solo) { 'Idle' } else { 'Normal' }
+    try {
+      [Diagnostics.Process]::GetCurrentProcess().PriorityClass = [Diagnostics.ProcessPriorityClass]$class
+      $how = "$($class.ToLowerInvariant()) priority"
+    } catch { $how = "the same priority ($($_.Exception.Message))" }
+    if ($solo) { Log "GPU solo claim active: cleanup continues at $how; heavy Git upkeep waits for a run without one" }
+    else { Log "GPU solo claim released: cleanup continues at $how" }
+  }
+  return $solo
 }
+function Step-JanitorGpu { $null = Test-JanitorSolo }
 function Open-JanitorLock($path, $wait) {
   $deadline = [DateTime]::UtcNow.AddMinutes(10)
   while ($true) {
@@ -250,23 +273,29 @@ function Get-RelayReceipts($mirror, $dryRun) {
     $refs = @(Select-ConfirmedRelayRefs $refs $live)
   }
   # Issue 1657: the private relay repo's own mirror (relay-mirror.git beside the shared one), branches pc-out-*.
+  # Dec 7 2026: new relays go to voidsworn-relay-2 (relay2-mirror.git); both relay repos count.
   $relayMirror = Join-Path (Split-Path -Parent $mirror) 'relay-mirror.git'
-  $relayRefs = @()
-  if (Test-Path -LiteralPath (Join-Path $relayMirror 'HEAD')) {
-    Assert-PlainDirectory (Get-Item -LiteralPath $relayMirror -Force)
-    $relayRefs = @(Read-CleanupGit @('--git-dir',$relayMirror,'for-each-ref','--format=%(objectname) %(refname)','refs/heads/pc-out-*'))
+  $relay2Mirror = Join-Path (Split-Path -Parent $mirror) 'relay2-mirror.git'
+  $relayRefs = @(); $relay2Refs = @()
+  foreach ($second in @($false, $true)) {
+    $m = if ($second) { $relay2Mirror } else { $relayMirror }
+    if (-not (Test-Path -LiteralPath (Join-Path $m 'HEAD'))) { continue }
+    Assert-PlainDirectory (Get-Item -LiteralPath $m -Force)
+    $got = @(Read-CleanupGit @('--git-dir',$m,'for-each-ref','--format=%(objectname) %(refname)','refs/heads/pc-out-*'))
     if ($gitExit -ne 0) { throw 'relay repo branches could not be read' }
-    if ($relayRefs.Count -and -not $dryRun) {
+    if ($got.Count -and -not $dryRun) {
       # Confirm every local ref against one fresh origin advertisement under the private relay writers' lock.
-      $live = Read-OriginRelayRefs 'refs/heads/pc-out-*'
-      $relayRefs = @(Select-ConfirmedRelayRefs $relayRefs $live)
+      $live = Read-OriginRelayRefs 'refs/heads/pc-out-*' -Second:$second
+      $got = @(Select-ConfirmedRelayRefs $got $live)
     }
+    if ($second) { $relay2Refs = $got } else { $relayRefs = $got }
   }
-  $key = ($refs + @('relay') + $relayRefs) -join "`n"
+  $key = ($refs + @('relay') + $relayRefs + @('relay2') + $relay2Refs) -join "`n"
   if ($null -ne $script:relayReceipts -and $script:relayReceiptsKey -ceq $key) { return ,$script:relayReceipts }
   $set = New-Object 'Collections.Generic.HashSet[string]'
   Add-RelayReceiptObjects $set $mirror $refs
   Add-RelayReceiptObjects $set $relayMirror $relayRefs
+  Add-RelayReceiptObjects $set $relay2Mirror $relay2Refs
   $script:relayReceipts = $set; $script:relayReceiptsKey = $key
   return ,$set
 }
@@ -386,7 +415,7 @@ function Assert-HelperScratchInactive($dir) {
   if ($lease) { $lease.Dispose() }
 }
 function Clear-ScratchFolder($dir, $issue, $why, $hours, $temp, $now, $dryRun, $activeLegacy, [switch]$tempScratch, $records, $hasOwner, [switch]$legacy, [switch]$helper, $mirror) {
-  $size = 'size unavailable'; $issueLock = $null; $helperLease = $null; $leaseBusy = $false; $mirrorLock = $null; $relayLock = $null
+  $size = 'size unavailable'; $issueLock = $null; $helperLease = $null; $leaseBusy = $false; $mirrorLock = $null; $relayLock = $null; $relay2Lock = $null
   try {
     if ($helper) {
       # Taken first and held through the decision and the deletion, so helper_clone cannot start a run here meanwhile
@@ -433,6 +462,7 @@ function Clear-ScratchFolder($dir, $issue, $why, $hours, $temp, $now, $dryRun, $
       if (-not $dryRun) {
         $mirrorLock = Open-MirrorWriterLock $mirror
         $relayLock = Open-CleanupLock (Join-Path $root 'relay-mirror.git.lock')
+        $relay2Lock = Open-CleanupLock (Join-Path $root 'relay2-mirror.git.lock')
         # Capture after the helper lease is held, so creating the lease cannot look like a late file.
         $snapshot = Measure-CleanupDirectory (Get-Item -LiteralPath $dir.FullName -Force) -Snapshot
       }
@@ -478,7 +508,7 @@ function Clear-ScratchFolder($dir, $issue, $why, $hours, $temp, $now, $dryRun, $
         $action = "removed all but $($stats.Unreadable.Count) folders another account owns:"
       } elseif ($helper) {
         Assert-NoProcessUses $dir (Get-CommandLines)
-        Assert-GpuQuiet
+        Step-JanitorGpu
         Assert-CleanupSnapshot $dir $snapshot
         Remove-HelperFolder $dir $helperLease; $helperLease = $null; $action = 'removed'
       }
@@ -493,6 +523,7 @@ function Clear-ScratchFolder($dir, $issue, $why, $hours, $temp, $now, $dryRun, $
     Log "$action $($dir.FullName) ($size; $($_.Exception.Message))"
   }
   finally {
+    if ($relay2Lock) { $relay2Lock.Dispose() }
     if ($relayLock) { $relayLock.Dispose() }
     if ($mirrorLock) { $mirrorLock.Dispose() }
     if ($issueLock) { $issueLock.Dispose() }
@@ -577,7 +608,7 @@ function Clear-JobCheckouts($dir, $issue, $temp, $now, $dryRun, $activeLegacy, $
     Assert-NoProcessUses $dir
     if (Cleanup-Paused) { throw 'PC pause is active' }
     foreach ($checkout in $checkouts) {
-      Assert-GpuQuiet
+      Step-JanitorGpu
       $head = @(Read-CleanupGit @('-C',$checkout.FullName,'rev-parse','HEAD'))
       $headText = if ($gitExit -eq 0 -and $head.Count) { $head[0] } else { 'unreadable' }
       $status = @(Read-CleanupGit @('-C',$checkout.FullName,'-c','core.quotePath=false','status','--porcelain=v1','--untracked-files=all','--ignored','--ignore-submodules=none'))
@@ -741,6 +772,14 @@ function Test-VanishedFolder($record, $dir) {
   }
   return -not (Test-Path -LiteralPath $dir.FullName)
 }
+function Skip-VanishedFolder($record, $dir) {
+  # Issue 3192: a folder (or a file inside it) that a runner, a job's own cleanup or a person removes while the janitor
+  # scans it is logged and skipped in every pass, never a reason to stop the run (Dec 6 21:30 UTC: one vanished TEMP
+  # folder stopped the last full run).
+  if ($null -eq $dir -or -not (Test-VanishedFolder $record $dir)) { return $false }
+  Log "skipped $($dir.FullName): it vanished during the scan ($($record.Exception.Message))"
+  return $true
+}
 function Write-FolderTime($dir, $since) {
   $s = [int]($script:clock.Elapsed.TotalSeconds - $since)
   if ($s -ge 10 -or $test) { Log "folder time: $($dir.FullName) $s s" }
@@ -775,10 +814,11 @@ function Clear-BenchResults($now, $dryRun, $temp, $limit) {
     })
     foreach ($d in (Get-Rotated $results @($results | ForEach-Object { $_.FullName }) $resumeAt.bench)) {
       if (Test-JanitorCap 'bench' $d.FullName $limit) { break }
-      Assert-GpuQuiet
+      Step-JanitorGpu
       $part = $d.Parent.Name
       $donePattern = if ($part -eq 'runs') { '\A[0-9a-f]{8}\z' } else { '\APASS\z' }
-      Clear-DirectRelayResult $d $bench "look-bench-$part" $donePattern '' $dryRun @() $temp -DoneName 'DONE.txt'
+      try { Clear-DirectRelayResult $d $bench "look-bench-$part" $donePattern '' $dryRun @() $temp -DoneName 'DONE.txt' }
+      catch { if (-not (Skip-VanishedFolder $_ $d)) { throw } }
     }
   } catch { Log "look bench kept: $($_.Exception.Message)" }
 }
@@ -788,7 +828,7 @@ function Clear-CodexShots($runs, $dryRun, $temp, $limit) {
     (Test-Path -LiteralPath (Join-Path $_.Out 'shots') -PathType Container) })
   foreach ($run in (Get-Rotated $ready @($ready | ForEach-Object { $_.Out }) $resumeAt.shots)) {
     if (Test-JanitorCap 'shots' $run.Out $limit) { break }
-    if (Test-JanitorGpuClaim) { $script:resume.shots = $run.Out; break }
+    Step-JanitorGpu
     $laneLock = $null
     try {
       $guard = Get-Item -LiteralPath $run.Out -Force
@@ -809,7 +849,8 @@ function Get-DeepChildren($path, $pattern) {
   if (-not $dir) { return }
   try { Assert-PlainDirectory $dir }
   catch { Log "deep cleanup kept: $path ($($_.Exception.Message))"; return }
-  $dir.EnumerateDirectories() | Where-Object { $_.Name -match $pattern }
+  try { @($dir.EnumerateDirectories()) | Where-Object { $_.Name -match $pattern } }
+  catch { if (-not (Skip-VanishedFolder $_ $dir)) { throw } }
 }
 function Read-DeepFile($path) {
   $file = Get-Item -LiteralPath $path -Force
@@ -1014,7 +1055,6 @@ function Assert-DeepCapture($row, $dryRun, $primary) {
     RelayedRuns = [Collections.Generic.List[IO.DirectoryInfo]]::new()
   }
   if ($runsDir -and -not $dryRun) { $plan.Snapshot = Measure-CleanupDirectory $runsDir -Snapshot }
-  $relayMirror = Join-Path $root 'relay-mirror.git'
   $captureRelayed = $false
   if ($row.Kind -eq 'lane capture') {
     $state = Get-DeepFinishedJob $row
@@ -1022,7 +1062,7 @@ function Assert-DeepCapture($row, $dryRun, $primary) {
       $tree = Get-DeepPublishedTree $row $state $primary
       if (-not $sheets -and -not $tree.Count) { throw 'no pushed review pictures or local sheets' }
     } catch {
-      Assert-DirectRelayProof $dir "codex-$($row.Lane)-$($row.Issue)" $relayMirror $dryRun -RequireAllFiles
+      Assert-DirectRelayProof $dir "codex-$($row.Lane)-$($row.Issue)" (Select-DirectRelayMirror $root "codex-$($row.Lane)-$($row.Issue)" $dir.Name) $dryRun -RequireAllFiles
       $captureRelayed = $true
     }
   } else {
@@ -1037,7 +1077,7 @@ function Assert-DeepCapture($row, $dryRun, $primary) {
         if ((Read-DeepFile (Join-Path $run.FullName 'DONE.txt')) -notmatch '\A[0-9a-f]{8}\z') {
           throw 'capture run has no completed pin'
         }
-        if (-not $captureRelayed) { Assert-DirectRelayProof $run 'look-bench-runs' $relayMirror $dryRun -RequireAllFiles }
+        if (-not $captureRelayed) { Assert-DirectRelayProof $run 'look-bench-runs' (Select-DirectRelayMirror $root 'look-bench-runs' $run.Name) $dryRun -RequireAllFiles }
         $plan.RelayedRuns.Add($run)
       } catch {
         $plan.KeepParent = $true
@@ -1135,6 +1175,8 @@ function Clear-DeepCandidate($row, $dryRun, $primary) {
     if ($row.Kind -in @('lane capture', 'look bench home', 'old shots') -and -not $dryRun) {
       $relayLock = Open-CleanupLock (Join-Path $root 'relay-mirror.git.lock')
       if ($relayLock) { $locks.Add($relayLock) }
+      $relay2Lock = Open-CleanupLock (Join-Path $root 'relay2-mirror.git.lock')
+      if ($relay2Lock) { $locks.Add($relay2Lock) }
     }
     switch ($row.Kind) {
       { $_ -in @('kept checkout','retired checkout','idle slot') } { Save-DeepCheckout $dir $mirror $dryRun }
@@ -1147,11 +1189,11 @@ function Clear-DeepCandidate($row, $dryRun, $primary) {
       'old shots' {
         $state = Get-DeepFinishedJob $row
         if (-not $dryRun) { $locks.Add((Open-CleanupLock ($primary + '.lock'))) }
-        try { Assert-DirectRelayProof $dir "codex-$($row.Lane)-$($row.Issue)" (Join-Path $root 'relay-mirror.git') $dryRun -RequireAllFiles }
+        try { Assert-DirectRelayProof $dir "codex-$($row.Lane)-$($row.Issue)" (Select-DirectRelayMirror $root "codex-$($row.Lane)-$($row.Issue)" $dir.Name) $dryRun -RequireAllFiles }
         catch { Assert-PushedShots $dir (Get-DeepPublishedTree $row $state $primary) $primary }
       }
     }
-    Assert-GpuQuiet -SoloOnly
+    Step-JanitorGpu
     if (Cleanup-Paused) { throw 'PC pause is active' }
     if (-not $dryRun) {
       if ($row.Kind -eq 'old shots') { Assert-CleanupSnapshot $dir $stats }
@@ -1212,10 +1254,11 @@ function Invoke-DeepCleanup($dryRun, $primary, $limit) {
     if (Test-DeepTarget) { return }
     if (Test-JanitorCap 'deep' $row.Dir.FullName $limit) { break }
     if (Cleanup-Paused) { throw 'PC pause is active' }
-    Assert-GpuQuiet -SoloOnly
+    Step-JanitorGpu
     $script:cleanupKind = "deep $($row.Kind)"
     $since = $script:clock.Elapsed.TotalSeconds
-    Clear-DeepCandidate $row $dryRun $primary
+    try { Clear-DeepCandidate $row $dryRun $primary }
+    catch { if (Skip-VanishedFolder $_ $row.Dir) { continue }; throw }
     Write-FolderTime $row.Dir $since
   }
 }
@@ -1232,7 +1275,8 @@ function Review-HeldGpuSlots($dryRun) {
       $listed = Get-BoardKeepReason $slot.FullName
       if ($listed) { throw $listed }
       Assert-NoProcessUses $slot (Get-CommandLines)
-      Assert-GpuQuiet -SoloOnly
+      # The job head rechecks a GPU slot with Godot: not while a solo frame-time step is live.
+      if (Test-JanitorSolo) { throw 'a GPU solo claim is active' }
       if (Cleanup-Paused) { throw 'PC pause is active' }
       $exe = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { 'powershell.exe' } else { 'pwsh' }
       $words = @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1'),'slotrehabilitate',$name)
@@ -1297,7 +1341,7 @@ function Clear-StaleGitPacks($root, $now, $dryRun) {
   $script:cleanupKind = 'other existing cleanup'
   foreach ($store in ($mirrors + @(Get-JanitorCheckoutStores $root))) {
     if (-not $dryRun -and (Cleanup-Paused)) { return }
-    Assert-GpuQuiet -SoloOnly
+    Step-JanitorGpu
     $lock = $null
     try {
       $files = @(Get-MirrorTempPacks $store | Where-Object { $_.LastWriteTimeUtc -lt $cutoff })
@@ -1411,7 +1455,7 @@ function Invoke-MirrorPackBatches($mirror, $packs, $baseName, $passClock, $night
     $seconds = [int][Math]::Floor([Math]::Min(900 - $clock.Elapsed.TotalSeconds, 5400 - $passClock.Elapsed.TotalSeconds))
     if ($seconds -lt 300 -or $spent -ge $nightBytes) { $reason = 'nightly repack budget'; break }
     if (Cleanup-Paused) { $reason = 'PC pause'; break }
-    Assert-GpuQuiet -SoloOnly
+    if (Test-JanitorSolo) { $reason = 'GPU solo claim'; break }
     $selected = @{}
     $bytes = $loose
     $batchLimit = [Math]::Min(6GB, $nightBytes - $spent)
@@ -1503,7 +1547,7 @@ function Invoke-StorageUpkeep($root, $now, $dryRun) {
       continue
     }
     if (Cleanup-Paused) { break }
-    Assert-GpuQuiet -SoloOnly
+    if (Test-JanitorSolo) { Log "nightly git $operation deferred until next night: a GPU solo claim is active ($mirror)"; break }
     $lock = $null; $laneLock = $null
     try {
       if (Test-ProtectedMirror $mirror) { throw 'on the Board keep list' }
@@ -1527,7 +1571,7 @@ function Invoke-StorageUpkeep($root, $now, $dryRun) {
         break
       }
       if (Cleanup-Paused) { break }
-      Assert-GpuQuiet -SoloOnly
+      if (Test-JanitorSolo) { Log "nightly git $operation deferred until next night: a GPU solo claim is active ($mirror)"; break }
       $packs = @(Get-NightlyMirrorPacks $mirror)
       $before = Get-MirrorPackBytes $packs
       $base = Get-PrimaryMirrorPack $packs
@@ -1556,7 +1600,7 @@ function Invoke-StorageUpkeep($root, $now, $dryRun) {
           continue
         }
         if (Cleanup-Paused) { break }
-        Assert-GpuQuiet -SoloOnly
+        if (Test-JanitorSolo) { Log "nightly git gc deferred until next night: a GPU solo claim is active ($mirror)"; break }
         $result = Invoke-NightlyMirrorGc $mirror 300 ($budget * 1GB)
         if ($result.Code -ne 0) { throw "git gc exit $($result.Code): $($result.Lines -join ' ')" }
         $after = Get-MirrorPackBytes @(Get-NightlyMirrorPacks $mirror)
@@ -1621,7 +1665,7 @@ $root = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
 $temp = Get-JanitorTemp
 $now = [DateTime]::UtcNow
 $salvageRoot = Join-Path $root 'salvage'
-$soloClaim = $false
+$script:soloYielded = $false
 $lock = $null; $drive = $null; $script:log = $null
 $freeBefore = $null; $after = $null; $exitCode = 0
 $script:diskReasons = [Collections.Generic.List[string]]::new()
@@ -1663,25 +1707,15 @@ try {
       Log "janitor lock in use or unavailable: $($_.Exception.Message)"
       exit 0
     }
-    $soloClaim = Test-JanitorGpuClaim -SoloOnly
-    # A solo deferral leaves the nightly date or hourly allowance available for a later run.
-    if ($automatic -and -not $soloClaim -and -not (Reserve-AutomaticRun $lock $trigger $now $night)) {
+    # Issue 3192: a GPU claim no longer defers the run (Test-JanitorSolo); every admitted run spends its allowance.
+    if ($automatic -and -not (Reserve-AutomaticRun $lock $trigger $now $night)) {
       $allowance = if ($trigger -eq '--nightly') { 'nightly' } elseif ($script:emergencyDisk) { '10-minute emergency' } else { 'hourly' }
       Log "janitor skipped: $allowance allowance already used"
       exit 0
     }
   }
-  if ($soloClaim -and $trigger -eq '--nightly') {
-    Log 'deferred nightly: a GPU solo claim is active'
-    exit 0
-  }
-  if ($soloClaim) {
-    Log "deferred $($trigger.Substring(2)) disk scans: a GPU solo claim is active"
-    exit 0
-  }
-  if ($trigger -eq '--nightly' -and -not $test) { Invoke-ManifestDrift }
-  $deferJobs = $trigger -eq '--after-job' -and (Test-JanitorGpuClaim)
-  if ($deferJobs) { Log 'deferred after-job job-folder pass: a GPU claim is active' }
+  if ((Test-JanitorSolo) -and $trigger -eq '--nightly') { Log 'manifest drift deferred until next night: a GPU solo claim is active' }
+  elseif ($trigger -eq '--nightly' -and -not $test) { Invoke-ManifestDrift }
   $startedScan = $true
   $script:wouldFreeBytes = 0L; $script:wouldFreeCount = 0; $script:cannotRemoveCount = 0
   $script:freedByKind = @{}
@@ -1720,7 +1754,7 @@ try {
   $activeLegacy = @(Get-ActiveLegacyIssues $runs)
   $script:commandLines = Get-CommandLines
   if ($deepRun) { Invoke-DeepCleanup $dryRun $mirror ([int]($capSeconds * 0.72)) }
-  if (-not $deferJobs -and -not (Test-DeepTarget)) {
+  if (-not (Test-DeepTarget)) {
     try { Review-HeldGpuSlots $dryRun }
     catch { Log "GPU slot holds kept: $($_.Exception.Message)" }
   }
@@ -1730,7 +1764,7 @@ try {
   foreach ($lane in (Get-Rotated $lanes $lanes $resumeAt.lane)) {
     if (Test-DeepTarget) { break }
     if (Test-JanitorCap 'lane' $lane ([int]($capSeconds / 4))) { break }
-    Assert-GpuQuiet -SoloOnly
+    Step-JanitorGpu
     $script:cleanupKind = if ($lane -like 'work217*') { 'other existing cleanup' } else { 'Codex sandbox' }
     if ($lane -eq 'work217-runs') {
       Clear-WorkRunRepos @($runs | Where-Object { $_.Lane -eq 'work217' }) $mirror $dryRun $now $temp $salvageRoot $activeLegacy
@@ -1755,7 +1789,7 @@ try {
       if (Test-DeepTarget) { break }
       if (Test-JanitorCap 'temp' $dir.Name ([int]($capSeconds * 0.6))) { break }
       $since = $script:clock.Elapsed.TotalSeconds
-      Assert-GpuQuiet -SoloOnly
+      Step-JanitorGpu
       $records = $recordedScratch[$dir.FullName]
       $script:cleanupKind = if (@($records | Where-Object { $_ -and $_.Lane -ne 'work217' }).Count -or
         (-not $records -and $dir.Name -match '^voidsworn-run-[1-9][0-9]*-')) { 'Codex sandbox' } else { 'other existing cleanup' }
@@ -1780,15 +1814,14 @@ try {
   }
   Log "time: TEMP folders done at $([int]$script:clock.Elapsed.TotalSeconds) s"
   $script:cleanupKind = 'relayed jobs and pictures'
-  if (-not $deferJobs -and -not (Test-DeepTarget)) {
+  if (-not (Test-DeepTarget)) {
     Clear-BenchResults $now $dryRun $temp ([int]($capSeconds * 0.78))
     if (-not $deepRun) { Clear-CodexShots $runs $dryRun $temp ([int]($capSeconds * 0.84)) }
   } else {
     $script:resume.bench = $resumeAt.bench
     $script:resume.shots = $resumeAt.shots
   }
-  $jobFolders = if (-not $deferJobs) { Get-RotatedFolders $root $resumeAt.root }
-  if ($deferJobs) { $script:resume.root = $resumeAt.root }
+  $jobFolders = Get-RotatedFolders $root $resumeAt.root
   foreach ($dir in $jobFolders) {
     try {
       if (Test-DeepTarget) { break }
@@ -1800,12 +1833,7 @@ try {
       if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { Log "$(if ($dryRun) { 'would keep' } else { 'kept' }) $($dir.FullName) (a linked job folder is never entered)"; continue }
       if (Test-JanitorCap 'root' $dir.Name $capSeconds) { break }
       $since = $script:clock.Elapsed.TotalSeconds
-      if (Test-JanitorGpuClaim) {
-        Log "deferred $($trigger.Substring(2)) job-folder pass: a GPU claim is active"
-        $deferJobs = $true
-        $script:resume.root = $dir.Name
-        break
-      }
+      Step-JanitorGpu
       $script:helperGone = $false
       Clear-ScratchFolder $dir $issue 'helper folder with its results relayed' 24 $temp $now $dryRun $activeLegacy -Helper -Mirror $mirror
       if (-not $script:helperGone) {
@@ -1827,13 +1855,24 @@ try {
       throw
     }
   }
-  if (-not $deferJobs) { Log "time: job folders done at $([int]$script:clock.Elapsed.TotalSeconds) s" }
+  Log "time: job folders done at $([int]$script:clock.Elapsed.TotalSeconds) s"
   if (-not $dryRun) {
     if (-not $deepRun) { $script:resume.deep = $resumeAt.deep }
     $lines = @(foreach ($k in @('lane','temp','neon','bench','shots','root','deep')) { if ($script:resume[$k]) { "$k $($script:resume[$k])" } })
     Write-JanitorResume $resumePath ([string[]]$lines)
     # Save every scan cursor before doing mirror maintenance outside the scan budget.
     if ($trigger -eq '--nightly') { Invoke-StorageUpkeep $root $now $false }
+  }
+  # Issue 3192: its own logged step after every scan, outside the scan budget. Previews until the Board's switch file.
+  if ($dryRun -or $trigger -in @('--nightly','--live')) {
+    try { Invoke-RelayMirrorTrim $dryRun }
+    catch { Log "relay mirror trim skipped: $($_.Exception.Message)" }
+  }
+  # Dec 7 2026: voidsworn-relay-2's size every run; its retention prune with the trim (previews until the Board's switch).
+  Write-Relay2Size
+  if ($dryRun -or $trigger -in @('--nightly','--live')) {
+    try { Invoke-Relay2Retention $dryRun }
+    catch { Log "relay retention skipped: $($_.Exception.Message)" }
   }
 } catch {
   $exitCode = 1
