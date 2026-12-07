@@ -284,3 +284,11 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   `elevenlabs_j1_reroll3.json` re-rolls the other 2 with Neon's prompts: `hit_heavy_debris` 3 takes beside keeper
   `hit_heavy_debris_j1r2_t2`, `shield_sputter` 4 takes. 7 takes, 4.8 s; dry run estimate 192 credits, real about 55.
   `sound_j1_reroll3.bat --live <folder>` is the paid run (standing OK, R457).
+- Run 3 wiring (Dec 7 2026, Ryan's picks on voidsworn-relay-2 pc-out-3147picks 1a2e8f05): `keepers_j1.json` masters 25
+  picked takes (40 Hz high-pass, 8 kHz soft top, 3 kHz on the Null Lance charge); `wire_j1.py` wires 19 routes and 23
+  clips, each level-matched to the layers it replaces (old layers at their own rate). New branches: `lance_charge`
+  `deathless.nlance`, `wreck.deathless` (all four takes), `hit_heavy.deathless` (take gains rebuilt by
+  `weapon_loudness.js --write-mix`). `hit_heavy_debris_j1` is mastered but held: its 0.8 s takes end the heavy hit at 1.13 s,
+  under the 2.4 s capital-hit tail in `sound_weight_check.gd`; the old debris stays live until the Board settles it.
+  hulk_vent_ithar, acid_sizzle and shield_sputter keep today's sound; `elevenlabs_j1_reroll4.json` re-rolls them with
+  Ryan's notes (12 takes, 36 s; dry run 448 credits, real about 130), run by `sound_j1_reroll4.bat --live <folder>`.

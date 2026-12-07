@@ -935,6 +935,20 @@
     ],
     "synth": [],
     "duration": 0.32
+   },
+   "deathless.nlance": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "lance_charge_deathless_nlance_j1",
+      "g": 0.727,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ],
+    "synth": [],
+    "duration": 0.32
    }
   }
  },
@@ -1551,6 +1565,19 @@
      }
     ],
     "synth": []
+   },
+   "deathless": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "hit_heavy_deathless_j1",
+      "g": 1.226,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ],
+    "synth": []
    }
   },
   "take_gain_db": {
@@ -1577,6 +1604,14 @@
     "3": { "weapon_body_crystal_waveh": [2.68, 2.67, 2.74, 2.81] },
     "4": { "weapon_body_crystal_waveh": [3.41, 3.37, 3.5, 3.56] },
     "5": { "weapon_body_crystal_waveh": [6.88, 6.81, 7.02, 7.08] }
+   },
+   "deathless": {
+    "0": [-1.23, -1.34, -1.08, -1.49],
+    "1": [-0.23, -0.34, -0.08, -0.49],
+    "2": { "weapon_body_obsidian_waveh": [0.74, 0.63, 0.87, 0.5] },
+    "3": { "weapon_body_obsidian_waveh": [1.69, 1.57, 1.82, 1.45] },
+    "4": { "weapon_body_obsidian_waveh": [2.56, 2.43, 2.67, 2.32] },
+    "5": { "weapon_body_obsidian_waveh": [6.25, 6.11, 6.34, 6.01] }
    }
   }
  },
@@ -2013,23 +2048,9 @@
     "replace": true,
     "layers": [
      {
-      "s": "gunGlob",
-      "g": 0.9,
-      "r": 0.8,
-      "d": 0,
-      "pj": null
-     },
-     {
-      "s": "hitWet",
-      "g": 0.6,
-      "r": 0.7,
-      "d": 0.03,
-      "pj": null
-     },
-     {
-      "s": "boomLow",
-      "g": 0.35,
-      "r": 1.0,
+      "s": "boom_s_chorus_j1",
+      "g": 0.57,
+      "r": 1,
       "d": 0,
       "pj": null
      }
@@ -2040,23 +2061,9 @@
     "replace": true,
     "layers": [
      {
-      "s": "shieldShatter",
-      "g": 0.7,
-      "r": 1.0,
-      "d": 0,
-      "pj": null
-     },
-     {
-      "s": "hitGlass",
-      "g": 0.5,
-      "r": 0.8,
-      "d": 0,
-      "pj": null
-     },
-     {
-      "s": "boomLow",
-      "g": 0.3,
-      "r": 1.2,
+      "s": "boom_s_ithar_j1",
+      "g": 0.603,
+      "r": 1,
       "d": 0,
       "pj": null
      }
@@ -2180,31 +2187,10 @@
     "replace": true,
     "layers": [
      {
-      "s": "shieldShatter",
-      "g": 0.9,
-      "r": 0.75,
+      "s": "boom_l_ithar_j1",
+      "g": 0.835,
+      "r": 1,
       "d": 0,
-      "pj": null
-     },
-     {
-      "s": "crackGlass",
-      "g": 0.7,
-      "r": 0.6,
-      "d": 0.05,
-      "pj": null
-     },
-     {
-      "s": "boomLow",
-      "g": 0.5,
-      "r": 0.8,
-      "d": 0,
-      "pj": null
-     },
-     {
-      "s": "starShimmer",
-      "g": 0.4,
-      "r": 0.6,
-      "d": 0.25,
       "pj": null
      }
     ],
@@ -2876,6 +2862,19 @@
      }
     ],
     "synth": []
+   },
+   "deathless": {
+    "replace": true,
+    "layers": [
+     {
+      "s": "wreck_deathless_j1",
+      "g": 1.678,
+      "r": 1,
+      "d": 0,
+      "pj": null
+     }
+    ],
+    "synth": []
    }
   }
  },
@@ -3047,24 +3046,10 @@
     "replace": true,
     "layers": [
      {
-      "s": "puff",
-      "g": 0.5,
-      "r": 0.45,
+      "s": "death_tail_chorus_j1",
+      "g": 0.592,
+      "r": 1,
       "d": 0,
-      "pj": 0.025
-     },
-     {
-      "s": "hitWet",
-      "g": 0.3,
-      "r": 0.4,
-      "d": 0.5,
-      "pj": 0.025
-     },
-     {
-      "s": "boomLow",
-      "g": 0.35,
-      "r": 0.5,
-      "d": 1.1,
       "pj": 0.025
      }
     ],
@@ -3074,24 +3059,10 @@
     "replace": true,
     "layers": [
      {
-      "s": "starShimmer",
-      "g": 0.35,
-      "r": 0.45,
+      "s": "death_tail_ithar_j1",
+      "g": 0.471,
+      "r": 1,
       "d": 0,
-      "pj": 0.025
-     },
-     {
-      "s": "choirBell",
-      "g": 0.3,
-      "r": 0.4,
-      "d": 0.4,
-      "pj": 0.025
-     },
-     {
-      "s": "boomLow",
-      "g": 0.3,
-      "r": 0.5,
-      "d": 1.1,
       "pj": 0.025
      }
     ],
@@ -3179,20 +3150,11 @@
     "replace": true,
     "layers": [
      {
-      "s": "puff",
-      "g": 0.5,
-      "r": 0.55,
+      "s": "death_powerdown_chorus_j1",
+      "g": 0.425,
+      "r": 1,
       "d": 0,
-      "pj": 0.025,
-      "end_rate": 0.35
-     },
-     {
-      "s": "torpSac",
-      "g": 0.4,
-      "r": 0.45,
-      "d": 0.1,
-      "pj": 0.025,
-      "end_rate": 0.3
+      "pj": 0.025
      }
     ],
     "synth": [],
@@ -3202,20 +3164,11 @@
     "replace": true,
     "layers": [
      {
-      "s": "shieldShimmer",
-      "g": 0.45,
-      "r": 0.7,
+      "s": "death_powerdown_ithar_j1",
+      "g": 1.044,
+      "r": 1,
       "d": 0,
-      "pj": 0.025,
-      "end_rate": 0.3
-     },
-     {
-      "s": "choirBell",
-      "g": 0.3,
-      "r": 0.5,
-      "d": 0,
-      "pj": 0.025,
-      "end_rate": 0.3
+      "pj": 0.025
      }
     ],
     "synth": [],
@@ -3304,17 +3257,10 @@
     "replace": true,
     "layers": [
      {
-      "s": "puff",
-      "g": 0.45,
-      "r": 0.9,
+      "s": "death_vent_chorus_j1",
+      "g": 0.316,
+      "r": 1,
       "d": 0,
-      "pj": 0.025
-     },
-     {
-      "s": "hitWet",
-      "g": 0.3,
-      "r": 0.6,
-      "d": 0.15,
       "pj": 0.025
      }
     ],
@@ -3324,17 +3270,10 @@
     "replace": true,
     "layers": [
      {
-      "s": "whoosh",
-      "g": 0.45,
-      "r": 1.7,
+      "s": "death_vent_ithar_j1",
+      "g": 0.338,
+      "r": 1,
       "d": 0,
-      "pj": 0.025
-     },
-     {
-      "s": "starShimmer",
-      "g": 0.25,
-      "r": 0.8,
-      "d": 0.1,
       "pj": 0.025
      }
     ],
@@ -3422,24 +3361,10 @@
     "replace": true,
     "layers": [
      {
-      "s": "grappleWet",
-      "g": 0.6,
-      "r": 0.6,
+      "s": "death_crack_chorus_j1",
+      "g": 0.618,
+      "r": 1,
       "d": 0,
-      "pj": 0.025
-     },
-     {
-      "s": "gunGlob",
-      "g": 0.45,
-      "r": 0.5,
-      "d": 0.12,
-      "pj": 0.025
-     },
-     {
-      "s": "hitWet",
-      "g": 0.35,
-      "r": 0.5,
-      "d": 0.2,
       "pj": 0.025
      }
     ],
@@ -3531,17 +3456,10 @@
     "replace": true,
     "layers": [
      {
-      "s": "grappleWet",
-      "g": 0.4,
-      "r": 0.8,
+      "s": "death_run_chorus_j1",
+      "g": 0.352,
+      "r": 1,
       "d": 0,
-      "pj": 0.025
-     },
-     {
-      "s": "hitWet",
-      "g": 0.2,
-      "r": 0.7,
-      "d": 0.12,
       "pj": 0.025
      }
     ],
@@ -3551,17 +3469,10 @@
     "replace": true,
     "layers": [
      {
-      "s": "shieldShimmer",
-      "g": 0.35,
-      "r": 0.8,
+      "s": "death_run_ithar_j1",
+      "g": 0.811,
+      "r": 1,
       "d": 0,
-      "pj": 0.025
-     },
-     {
-      "s": "hitGlass",
-      "g": 0.25,
-      "r": 0.7,
-      "d": 0.1,
       "pj": 0.025
      }
     ],
@@ -3649,17 +3560,10 @@
     "replace": true,
     "layers": [
      {
-      "s": "hitWet",
-      "g": 0.3,
-      "r": 0.55,
+      "s": "chunk_cool_chorus_j1",
+      "g": 0.195,
+      "r": 1,
       "d": 0,
-      "pj": 0.025
-     },
-     {
-      "s": "puff",
-      "g": 0.2,
-      "r": 0.7,
-      "d": 0.2,
       "pj": 0.025
      }
     ],
@@ -3669,17 +3573,10 @@
     "replace": true,
     "layers": [
      {
-      "s": "hitGlass",
-      "g": 0.35,
-      "r": 0.6,
+      "s": "chunk_cool_ithar_j1",
+      "g": 0.361,
+      "r": 1,
       "d": 0,
-      "pj": 0.025
-     },
-     {
-      "s": "starShimmer",
-      "g": 0.2,
-      "r": 0.7,
-      "d": 0.2,
       "pj": 0.025
      }
     ],
@@ -3787,17 +3684,10 @@
     "replace": true,
     "layers": [
      {
-      "s": "puff",
-      "g": 0.5,
-      "r": 0.9,
+      "s": "hulk_vent_chorus_j1",
+      "g": 0.32,
+      "r": 1,
       "d": 0,
-      "pj": 0.025
-     },
-     {
-      "s": "hitWet",
-      "g": 0.3,
-      "r": 0.5,
-      "d": 0.45,
       "pj": 0.025
      }
     ],
@@ -3907,18 +3797,14 @@
    "chorus": {
     "layers": [
      {
-      "s": "grappleWet",
-      "g": 0.35,
+      "s": "board_grapple_chorus_j1",
+      "g": 0.415,
       "r": 1,
       "d": 0,
       "pj": null
      }
     ],
-    "synth": [
-     "hit_wet_0.ogg",
-     "hit_wet_1.ogg",
-     "hit_wet_2.ogg"
-    ]
+    "synth": []
    }
   },
   "duration": 0.7

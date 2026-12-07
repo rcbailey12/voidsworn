@@ -90,6 +90,10 @@ check a new list against this before a paid run. Source: Neon's J1 ear reviews (
 - **"Magnetic hum" or "field power" make mains buzz.** They gave a flat 50 Hz transformer buzz with a hiss floor and no
   separate pulses (J1 r2 shield_sputter). Ask for short separate tonal pulses with clean gaps and add "no 50 Hz hum, no AC
   transformer buzz, no electrical drone".
+- **Ryan's ear, J1 picks (Dec 7 2026).** "Bubbling pops" on acid came out cartoonish: acid in space is heard through the
+  hull, a dark strain in the plate, no bubbles. Resonant pulses stepping down in pitch ("muffled", "magnetic") came out as a
+  whale underwater: a shield sound reuses the shield family's words (soft rounded energy thud, clear harmonic ripple,
+  steady pitch). A glass hum held at 500 Hz came out whistle-y: keep glass bodies low (80 to 250 Hz) and say "no singing tone".
 - Smaller ones: "lock" or "seats" adds a gun-bolt latch click (J1 lance charge); hollow or tapping wording on stone gives wood
   or door knocks (Wave H re-roll 4).
 - What works: a named range in Hz for the body, "muffled", "warm dark top", and the closing line "No static, no crackle, no
