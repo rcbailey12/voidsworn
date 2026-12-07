@@ -592,10 +592,12 @@ float fx_lip_wide = 0.0;     // run 8: a wider band round a heavy wound where gr
 	// turns away from it (a tight pod curving off), the wound mesh finds no skin and draws no bowl, so the cut there only
 	// opened a hole onto the pale surface behind. That skin stays; the bowl's edge is the hull there. Only the outer skin
 	// round the mouth's edge: inside it the bowl covers everything, and walls there are still cut (run 2's z-fight).
-	if (fx_bowl && !fx_back_face && h < -R * 0.3 && plane2 > (R * 0.7) * (R * 0.7)
-			&& dot(normalize(fx_hull_n), fx_axes[i].xyz) < 0.2) { continue; }
+	// Run 10 (Neon look r9: white blades on B16_23's rib walls): only skin curving outward, away from the wound centre (a
+	// silhouette falling off), never a rib's side wall, and the kept skin still gets the lip's matte, no-sheen finish below.
+	bool fx_keep_skin = fx_bowl && !fx_back_face && h < -R * 0.3 && plane2 > (R * 0.7) * (R * 0.7)
+			&& dot(normalize(fx_hull_n), fx_axes[i].xyz) < 0.2 && dot(normalize(fx_hull_n), normalize(plane_d)) > 0.55;
 	float edge = fx_mouth_edge(i, x, y, R);
-	if (fx_bowl && h > -R * 0.5 && h < R * 0.5) {
+	if (fx_bowl && !fx_keep_skin && h > -R * 0.5 && h < R * 0.5) {
 		// Issue 3019 run 6/7: broken armour round the wound (the broken plate outline and its cracks, real cuts).
 		bool fx_gone;
 		vec2 fx_lean = vec2(0.0);
@@ -606,7 +608,7 @@ float fx_lip_wide = 0.0;     // run 8: a wider band round a heavy wound where gr
 		fx_crack = max(fx_crack, fx_seam);
 		fx_tilt += fx_tangents[i].xyz * fx_lean.x + cross(fx_axes[i].xyz, fx_tangents[i].xyz) * fx_lean.y;
 	}
-	if (edge < -R * 0.035) { discard; }
+	if (edge < -R * 0.035 && !fx_keep_skin) { discard; }
 	if (fx_bowl) {
 		fx_lip = max(fx_lip, 1.0 - smoothstep(0.0, R * 0.16, max(edge + R * 0.035, 0.0)));
 		fx_lip_wide = max(fx_lip_wide, 1.0 - smoothstep(R * 0.1, R * 0.5, max(edge + R * 0.035, 0.0)));
@@ -642,6 +644,9 @@ if (!fx_back_face && (fx_crack > 0.0 || dot(fx_tilt, fx_tilt) > 0.0)) {
 	SPECULAR *= 1.0 - 0.9 * fx_crack;
 	vec3 fx_lean_view = mat3(VIEW_MATRIX) * (mat3(MODEL_MATRIX) * (inverse(mat3(fx_hull_frame)) * fx_tilt));
 	NORMAL = normalize(NORMAL + fx_lean_view);
+	// Run 10 (Neon look r9: a white dashed seam above B21_11 wound 3): a leaning plate keeps the lip's grazing-sheen hold,
+	// so a bent normal never swings a glossy seam into the sun.
+	SPECULAR *= mix(1.0, smoothstep(0.06, 0.32, abs(dot(NORMAL, VIEW))), clamp(length(fx_tilt) / 0.08, 0.0, 1.0));
 }
 if (fx_weather > 0.0 && fx_v2 != 1) { fx_surface_tone *= 1.0 - fx_weather * (0.25 + 0.65 * burnt_hash(fx_hull_p * 1.7)); }
 ALBEDO *= fx_surface_tone;

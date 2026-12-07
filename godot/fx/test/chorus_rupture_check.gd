@@ -613,7 +613,10 @@ func _check_skin_cut() -> void:
 				"a shard's top takes the hull's own normal map, not a flat untextured face (issue 3019 run 9)")
 		# Run 9 (Neon look r8): cracks about halfway back toward run 7's contrast; the skin round a pod curving off stays.
 		_check(code.contains("fx_surface_tone *= 1.0 - 0.72 * fx_crack;") and code.contains("band * 0.62 + core * 0.30")
-			and code.contains("h < -R * 0.3 && plane2 > (R * 0.7) * (R * 0.7)"),
+			and code.contains("h < -R * 0.3 && plane2 > (R * 0.7) * (R * 0.7)")
+			and code.contains("dot(normalize(fx_hull_n), normalize(plane_d)) > 0.55")
+			and code.contains("if (edge < -R * 0.035 && !fx_keep_skin) { discard; }")
+			and code.contains("clamp(length(fx_tilt) / 0.08, 0.0, 1.0)"),
 			"cracks read at native size as shaded bevels, and skin falling away at the mouth's edge is not cut (issue 3019 run 9)")
 	for x in [-7.5, -4.5, 4.5, 7.5]:
 		_wound_at(target, look, fx.now + 0.01, x, 0.0)
