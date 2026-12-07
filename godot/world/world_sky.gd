@@ -918,9 +918,10 @@ const SKY_SALT := 5122662
 const MIN_HERO_SEPARATION := PI * 0.5
 const SPREAD_SEPARATION_DEG := 101.0
 const BATTLE_VIEW_DIAGONAL := 2.0 * atan(tan(deg_to_rad(22.5)) * sqrt(1.0 + (16.0 / 9.0) ** 2))
-# Plate width. Ryan Dec 3: smaller and blended into the gas; issue 3120 (was 15.6 to 17.6).
-const GALAXY_WIDTH_MIN_DEG := 7.0
-const GALAXY_WIDTH_MAX_DEG := 9.5
+# Plate width. Ryan Dec 3: smaller and blended into the gas; issue 3120 (was 15.6 to 17.6). Ryan Dec 7 15:49 UTC
+# picked medium, 12 to 14 degrees (run 1 had 7 to 9.5; the 0.82 plate framing makes the visible spiral about 2 hexes).
+const GALAXY_WIDTH_MIN_DEG := 12.0
+const GALAXY_WIDTH_MAX_DEG := 14.0
 const GALAXY_HERO_RADIUS_DEG := 10.0
 const GALAXY_VEIL_RADIUS_DEG := 12.0
 const NEBULA_HERO_RADIUS_DEG := 14.0

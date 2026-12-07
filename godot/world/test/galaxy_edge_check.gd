@@ -64,8 +64,8 @@ func _run() -> void:
 	_check(sh.contains("float radial_mask = fray * (1.0 - smoothstep(0.80, 0.98, length((guv - 0.5) * 2.0)));"),
 		"the sky shader clips the plate with its inscribed ellipse")
 	_check(not sh.contains("(0.14 * rim)"), "the rim warp stays small so it never samples the clamped edge")
-	_check(SKY.GALAXY_WIDTH_MIN_DEG >= 7.0 and SKY.GALAXY_WIDTH_MAX_DEG <= 9.5,
-		"the plate stays 7.0 to 9.5 degrees wide (now %.1f to %.1f)" % [SKY.GALAXY_WIDTH_MIN_DEG, SKY.GALAXY_WIDTH_MAX_DEG])
+	_check(SKY.GALAXY_WIDTH_MIN_DEG >= 12.0 and SKY.GALAXY_WIDTH_MAX_DEG <= 14.0,
+		"the plate stays 12 to 14 degrees wide (Ryan Dec 7, medium) (now %.1f to %.1f)" % [SKY.GALAXY_WIDTH_MIN_DEG, SKY.GALAXY_WIDTH_MAX_DEG])
 	var hw := deg_to_rad(SKY.GALAXY_WIDTH_MAX_DEG * 0.5)
 	_check(is_equal_approx(SKY.galaxy_support_radius(hw, hw * 0.5), asin(hw * 1.02)),
 		"the shader cone just encloses the ellipse's long half-axis")

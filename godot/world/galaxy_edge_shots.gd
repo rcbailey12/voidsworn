@@ -1,10 +1,12 @@
 extends SceneTree
 # Issue 3120: before/after pictures of the P1 galaxy in the battle sky (Ryan Dec 6: "the galaxy just looks like a
-# superimposed rectangle"). Boots a battle in the deep region or on a dead-star map, hides the ships (the cloud copy
-# has no built hulls), sets camera 170 and puts the galaxy above the board in view with the player's own sky
-# settings, then saves the full frame, a full-size crop around the galaxy and the same crop stretched x8.
-# Run the same script on main for "before".
-# godot --path godot --resolution 2560x1440 --script res://world/galaxy_edge_shots.gd -- --out DIR --region deep --tag after
+# superimposed rectangle"). Boots a battle in one board (deep, frontier or a dead-star map), hides the ships, and for
+# each camera puts the galaxy in view with the player's own sky settings, then saves the full frame, a full-size crop
+# around the galaxy and the same crop stretched x8. With --ships (PC, built hulls) it also saves a frame with the ships
+# shown and the galaxy placed right behind the ship nearest the --at point. Run the same script on main for "before".
+# godot --path godot --resolution 2560x1440 --script res://world/galaxy_edge_shots.gd -- --out DIR --region deep
+#   --tag after [--cams 170,26] [--at 0.66,0.15] [--ships]
+# Exits 1 when any picture or its provenance receipt fails to save.
 const BATTLE := preload("res://scenes/battle/battle.tscn")
 const API := preload("res://rules/battle_api.gd")
 const BL := preload("res://world/board_look.gd")
@@ -15,9 +17,20 @@ var out := "user://galaxy_edge"
 var region := "deep"
 var tag := "after"
 var res := Vector2i(2560, 1440)
-# Where on screen the galaxy goes (share of width and height); the dead-star disc fills the middle and right.
-var at := Vector2(0.66, 0.15)
+# Where on screen the galaxy goes (share of width and height). The dead-star disc and its lensing shell fill the
+# middle and upper right, so a dead-star board defaults to the upper left (Neon r1 review, issue 3120).
+var at := Vector2(-1.0, -1.0)
+var cams: Array[float] = [170.0, 26.0]
+var ships := false
 var started := 0
+var failed := 0
+# Each board's biome is picked so world_sky.region_for lands on that region (same picks as bench/look_bench.gd SKIES).
+const BOARDS := {
+	"deep": {"rock": "carbon", "planet": 6},
+	"deadstar": {"rock": "carbon", "planet": 6},
+	"frontier": {"rock": "stone", "planet": 4},
+	"nebula": {"rock": "crystal", "planet": 2},
+}
 
 
 func _init() -> void:
@@ -33,7 +46,11 @@ func _process(_delta: float) -> bool:
 
 
 func _save(img: Image, name: String) -> void:
-	preload("res://tools/picture_provenance.gd").save_png(img, out.path_join(name), PROV.capture_stage())
+	var err: Error = PROV.save_png(img, out.path_join(name), PROV.capture_stage())
+	if err != OK:
+		failed += 1
+		printerr("galaxy shots: FAILED to save %s (error %d)" % [name, err])
+		return
 	print("galaxy shots: ", name)
 
 
@@ -43,6 +60,19 @@ func _run() -> void:
 		if argv[i] == "--out": out = argv[i + 1]
 		if argv[i] == "--region": region = argv[i + 1]
 		if argv[i] == "--tag": tag = argv[i + 1]
+		if argv[i] == "--at":
+			var p := argv[i + 1].split(",")
+			if p.size() == 2: at = Vector2(float(p[0]), float(p[1]))
+		if argv[i] == "--cams":
+			cams.clear()
+			for c in argv[i + 1].split(","): cams.append(float(c))
+	if argv.has("--ships"): ships = true
+	if not BOARDS.has(region):
+		printerr("galaxy shots: unknown --region %s (use %s)" % [region, ", ".join(BOARDS.keys())])
+		quit(1)
+		return
+	if at.x < 0.0:
+		at = Vector2(0.25, 0.14) if region == "deadstar" else Vector2(0.66, 0.15)
 	# Boot at 720p (the battle's warm-up renders many frames, very slow at 1440p on a software renderer), then
 	# switch to the capture size for the shots.
 	root.mode = Window.MODE_WINDOWED
@@ -65,7 +95,7 @@ func _run() -> void:
 		"enemies": ["h_picket", "h_dominion"], "fac": "hegemony", "obj": "rout",
 		"shape": "deadstar" if deadstar else "open", "map": "open", "dep": "line", "kind": "battle"}
 	api.new_battle_scenario(sc, 3120)
-	var biome := {"rock": "carbon", "planet": 6}
+	var biome: Dictionary = BOARDS[region].duplicate()
 	api.R.B["biome"] = biome
 	b.battle_cfg = sc
 	b.begin_with(api)
@@ -95,24 +125,46 @@ func _run() -> void:
 		await process_frame
 	print("galaxy shots: battle ready after %d s" % ((Time.get_ticks_msec() - t0) / 1000))
 	b.hud.visible = false
-	for v in b.views.values(): v.visible = false
 	root.size = res
 	root.content_scale_size = res
 	b.cam.input_enabled = false
 	b.cam.screen_shift = 0.0
-	b.cam.r = 170.0
+	for r in cams:
+		await _shot(b, r, false)
+		if ships:
+			await _shot(b, r, true)
+	if failed > 0:
+		printerr("galaxy shots: %d picture(s) failed to save" % failed)
+		quit(1)
+		return
+	quit(0)
+
+
+func _shot(b, r: float, with_ships: bool) -> void:
+	for v in b.views.values(): v.visible = with_ships
+	b.cam.r = r
 	b.cam.t = b.world._center
 	b.cam.snap()
 	for i in 4: await process_frame
-	# The galaxy sits in the upper right of the frame, about where Ryan's playtest frame had it.
-	var gal_dir: Vector3 = b.cam.project_ray_normal(Vector2(res) * at).normalized()
+	var point: Vector2 = Vector2(res) * at
+	if with_ships:
+		# Put the galaxy right behind the ship nearest the --at point, so the frame shows a hull over the spiral.
+		var best := INF
+		for v in b.views.values():
+			if b.cam.is_position_behind(v.global_position): continue
+			var sp: Vector2 = b.cam.unproject_position(v.global_position)
+			if sp.x < 0.0 or sp.y < 0.0 or sp.x > res.x or sp.y > res.y: continue
+			if sp.distance_to(Vector2(res) * at) < best:
+				best = sp.distance_to(Vector2(res) * at)
+				point = sp
+	var gal_dir: Vector3 = b.cam.project_ray_normal(point).normalized()
 	var info: Dictionary = b.world.apply_sky_preview({"stage": 3, "companion": "P1", "galaxy_res": 2048,
 		"star_style": "STB", "quality": "high", "gas_detail": true, "force_on_deadstar": true,
 		"gal_dir_world": gal_dir, "gal_roll_deg": -18.0, "viewport_height": float(res.y)})
 	for i in 40: await process_frame
 	await RenderingServer.frame_post_draw
 	var img := root.get_texture().get_image()
-	var stem := "%s_%s_c170" % [region, tag]
+	var stem := "%s_%s_c%d%s" % [region, tag, int(r), "_ships" if with_ships else ""]
 	_save(img, stem + ".png")
 	# Full-size crop around the galaxy's place on screen, and the same crop stretched x8 to show any edge.
 	var sp: Vector2 = b.cam.unproject_position(b.cam.global_position + gal_dir * 100.0)
@@ -127,7 +179,11 @@ func _run() -> void:
 			x8.set_pixel(x, y, Color(minf(p.r * 8.0, 1.0), minf(p.g * 8.0, 1.0), minf(p.b * 8.0, 1.0)))
 	_save(x8, stem + "_crop_x8.png")
 	var f := FileAccess.open(out.path_join(stem + ".json"), FileAccess.WRITE)
-	f.store_string(JSON.stringify({"region": region, "tag": tag, "gal_half_w_deg": rad_to_deg(float(info.get("gal_half_w", 0.0))),
+	if f == null:
+		failed += 1
+		printerr("galaxy shots: FAILED to write %s.json" % stem)
+		return
+	f.store_string(JSON.stringify({"region": region, "tag": tag, "cam": r, "ships": with_ships, "at": [at.x, at.y],
+		"gal_half_w_deg": rad_to_deg(float(info.get("gal_half_w", 0.0))),
 		"gal_dir": [gal_dir.x, gal_dir.y, gal_dir.z], "screen": [sp.x, sp.y]}, "  "))
 	f.close()
-	quit(0)
