@@ -1983,6 +1983,23 @@ func _build_death_pieces(deadline := -1) -> void:
 
 # issue 1434 (LOAD15: one 3 to 6 s draw inside prepare_hulls, 83 pipelines): the step under way, read by the load bench
 var prep_step := ""
+# Issue 3038: prepare_battle_hulls' own clock, wall microseconds and frames per step (shields, pilot cards, surfaces, cuts,
+# pieces), read by battle.gd for its [load] line and the load clock
+var prep_clock := {}
+var _prep_on := ""
+var _prep_at := 0
+
+
+func _prep_to(step: String) -> void:
+	var t := Time.get_ticks_usec()
+	if _prep_on != "":
+		prep_clock[_prep_on] = int(prep_clock.get(_prep_on, 0)) + (t - _prep_at)
+	_prep_on = step
+	_prep_at = t
+
+
+func _prep_frame() -> void:
+	prep_clock["frames:" + _prep_on] = int(prep_clock.get("frames:" + _prep_on, 0)) + 1
 
 
 # issue 1519: a left battle stays in the tree, switched off (PROCESS_MODE_DISABLED), while main.gd frees it in slices
@@ -1992,10 +2009,24 @@ func _parked() -> bool:
 
 
 func prepare_battle_hulls() -> bool:
+	prep_running = true
+	var ok: bool = await _prepare_battle_hulls()
+	prep_running = false
+	cut_hold = false
+	if _late_watch_after_prep and not ok:
+		_late_watch_after_prep = false
+	return ok
+
+
+func _prepare_battle_hulls() -> bool:
 	if _parked():
 		return false
+	prep_clock = {}
+	_prep_on = ""
+	_prep_to("adapters")
 	HULL.pause_late_watch()
 	_warm_hull_adapters()
+	_prep_to("shields")
 	var pending: Array[SHIP] = []
 	var deadline := Time.get_ticks_usec() + LOAD_PIECE_BUDGET
 	# issue 1434: the shields the load put off (fx_ship.setup with defer_shields), one ship at a time between frames
@@ -2008,18 +2039,22 @@ func prepare_battle_hulls() -> bool:
 			count_install("shield built")
 			pend("prep:shield", t_s)
 			if Time.get_ticks_usec() >= deadline:
+				_prep_frame()
 				await get_tree().process_frame
 				if _parked(): return false   # issues 1434 and 1519: a left battle stops here
 				deadline = Time.get_ticks_usec() + LOAD_PIECE_BUDGET
 	# Issue 3009: the baked pilot maps a kill draws (flash, core, vapour), loaded here, not on the first kill
 	prep_step = "pilot cards"
+	_prep_to("pilot_cards")
 	var t_p := Time.get_ticks_usec()
 	dstate["pilot_cards"] = PILOT.prepare_cards(self)
 	pend("prep:pilot_cards", t_p)
 	if Time.get_ticks_usec() >= deadline:
+		_prep_frame()
 		await get_tree().process_frame
 		if _parked(): return false   # issues 1434 and 1519: a left battle stops here
 		deadline = Time.get_ticks_usec() + LOAD_PIECE_BUDGET
+	_prep_to("surfaces")
 	for value in ships.values():
 		var ship: SHIP = value
 		prep_step = "surfaces " + str(ship.id)
@@ -2045,6 +2080,7 @@ func prepare_battle_hulls() -> bool:
 					ship.damage_surface(self, mi, si, source)
 		pending.append(ship)
 		if Time.get_ticks_usec() >= deadline:
+			_prep_frame()
 			await get_tree().process_frame
 			if _parked():
 				return false
@@ -2056,14 +2092,29 @@ func prepare_battle_hulls() -> bool:
 	var shared_cuts := {}
 	var worker_deadline := Time.get_ticks_msec() + LOAD_WORKER_LIMIT_MS
 	prep_step = "cuts"
-	while not pending.is_empty() or not active.is_empty():
-		if Time.get_ticks_msec() >= worker_deadline:
+	_prep_to("cuts")
+	# Issue 3038: while battle.gd holds the installs (cut_hold, during the effect and wreck warm-ups) a finished cut only
+	# frees its worker slot for the next ship; its pieces wait in done_held and install, one cut a frame, once released
+	var done_held: Array[SHIP] = []
+	var held := false
+	while not pending.is_empty() or not active.is_empty() or not done_held.is_empty():
+		if held and not cut_hold:
+			worker_deadline = Time.get_ticks_msec() + LOAD_WORKER_LIMIT_MS   # the hold's own time is not the workers'
+			active.append_array(done_held)
+			done_held.clear()
+		held = cut_hold
+		if Time.get_ticks_msec() >= worker_deadline and not held:
 			return false
 		while active.size() < cut_limit and not pending.is_empty():
 			var ship: SHIP = pending.pop_front()
 			DEATH.precompute(self, ship, "blast", true, shared_cuts)
 			active.append(ship)
 		for i in range(active.size() - 1, -1, -1):
+			if held:
+				if _cut_worker_done(active[i]):
+					done_held.append(active[i])
+					active.remove_at(i)
+				continue
 			if DEATH.finish_precompute(self, active[i]):
 				active.remove_at(i)
 				count_install("cut finished")
@@ -2072,21 +2123,43 @@ func prepare_battle_hulls() -> bool:
 				if warmup_batch > 0:
 					break
 		_finish_shield_skins()
+		_prep_frame()
 		await get_tree().process_frame
 		if _parked():
 			return false
 	shared_cuts.clear()
 	prep_step = "shield skins and pieces"
+	_prep_to("pieces")
 	while not _piece_builds.is_empty() or not _shield_jobs.is_empty():
 		if Time.get_ticks_msec() >= worker_deadline:
 			return false
 		_finish_shield_skins()
+		_prep_frame()
 		await get_tree().process_frame
 		if _parked():
 			return false
 	defer_initial_cuts = false
 	prep_step = ""
+	_prep_to("")
+	if _late_watch_after_prep:
+		_late_watch_after_prep = false
+		HULL.start_late_watch()   # issue 3038: the effect warm-up ended first; the late shader watch starts now
 	return true
+
+
+# Issue 3038: battle.gd lets the cut workers run on through the effect warm-up (fx_warmup, wreck hulks) and holds only
+# the piece installs, so the cuts no longer stand in line before it. prep_running is true from the start of
+# prepare_battle_hulls to its end.
+var cut_hold := false
+var prep_running := false
+var _late_watch_after_prep := false
+
+
+func _cut_worker_done(s: SHIP) -> bool:
+	if not s.has_meta("cut_task"):
+		return true
+	var tid := int(s.get_meta("cut_task"))
+	return not _death_cut_tasks.has(tid) or WorkerThreadPool.is_task_completed(tid)
 
 
 # A cut belongs to this session until joined, even after it loses its ship or its result is discarded.
@@ -2895,7 +2968,10 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		return
 	warmed = true
 	tmp.queue_free()
-	HULL.start_late_watch()
+	if prep_running:
+		_late_watch_after_prep = true   # issue 3038: the hull prep's held cuts still install; it starts the watch at its end
+	else:
+		HULL.start_late_watch()
 
 
 func _settle_warm_debris(rb_ref: WeakRef, below: float) -> void:

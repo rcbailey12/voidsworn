@@ -22,6 +22,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'r209'))
 from cycles_devices import configure_cycles_device
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from full_crops import save_with_crops
 
 
 def bounds(objects):
@@ -45,7 +47,7 @@ def render(path, destination, target, scale, below=False):
         configure_cycles_device(scene)
     scene.cycles.samples = 16
     scene.cycles.use_denoising = True
-    scene.render.resolution_x, scene.render.resolution_y = 620, 550
+    scene.render.resolution_x, scene.render.resolution_y = 1240, 1100  # 2x the sheet panel: the full-size crop (issue 3095, R556)
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = 'PNG'
     scene.render.film_transparent = False
@@ -91,6 +93,8 @@ def main():
             image = proof / (code + '_' + label + '_review.png')
             render(path, image, target, scale, below=code.endswith('E13'))
             panels.append(PICTURES.open(image).convert('RGB'))
+        full = [(label, im) for label, im in zip(('base', 'variant'), panels)]
+        panels = [im.resize((620, 550), Image.LANCZOS) for im in panels]
         sheet = Image.new('RGB', (1280, 720), (23, 27, 33))
         draw = ImageDraw.Draw(sheet)
         draw.text((20, 12), code.replace('deathless_', '') + ' / ' + game, font=font, fill='white')
@@ -100,7 +104,7 @@ def main():
             sheet.paste(panel, (10 + i * 640, 78))
         draw.text((20, 641), change, font=font, fill='white')
         draw.text((20, 683), 'Actual exported GLBs / same scale and camera / unbaked geometry proof / CPU render', font=small, fill='#b6c0cb')
-        PICTURES.save(sheet, shots / (code + '_variant.png'))
+        save_with_crops(PICTURES, sheet, str(shots / (code + '_variant.png')), full)
         print('WROTE', shots / (code + '_variant.png'), flush=True)
 
 

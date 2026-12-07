@@ -112,6 +112,12 @@ var _shield_pose := Transform3D.IDENTITY
 const SHIELD_SKIN_CACHE_LIMIT := 48
 static var _shield_skin_arrays: Dictionary = {}   # not GPU: mesh arrays on the CPU, size capped
 static var _warned_shield_factions := {}   # not GPU: faction ids already reported
+# Issue 3038 (load clock, Dec 6: the shields step of the hull prep cost every repeat battle again): each mesh set's
+# skin key (every hull triangle read, a third of a second for a quick battle's fleet in the cloud) is kept for the
+# session as well as the battle (fx.shield_keys), so the same hull in a later battle finds its cached skin at once.
+# The pose itself stays per battle: it follows the hull's bob at the moment it is built, which differs every battle.
+const SESSION_KEY_LIMIT := 128
+static var _session_shield_keys: Dictionary = {}   # not GPU: mesh set and frames -> skin key text
 var _hit_i = 0
 var _hits = PackedVector4Array()
 var _hitw = PackedVector4Array()
@@ -1016,14 +1022,21 @@ func _shield_skin(fx = null) -> ArrayMesh:
 			parts.append("%d@%s" % [(mi as MeshInstance3D).mesh.get_instance_id(), str(frames[mi])])
 		fkey = "|".join(parts)
 	var key: String = (keys as Dictionary).get(fkey, "") if fkey != "" else ""
+	if key == "" and fkey != "":
+		key = _session_shield_keys.get(fkey, "")   # issue 3038: this mesh set's key from an earlier battle
 	var faces := PackedVector3Array()
 	if key == "":
+		var t_f := Time.get_ticks_usec()
 		faces = HULL.faces_of(root, meshes, null, frames)
 		if faces.is_empty():
 			return null
 		key = SHIELD_CACHE.key_for(box, faces)
+		if fx != null: fx.pend("shield_key", t_f)
 		if fkey != "":
 			keys[fkey] = key
+			if _session_shield_keys.size() >= SESSION_KEY_LIMIT:
+				_session_shield_keys.erase(_session_shield_keys.keys()[0])
+			_session_shield_keys[fkey] = key
 	var arrays: Array = _shield_skin_arrays.get(key, [])
 	if arrays.is_empty() and faces.is_empty():
 		faces = HULL.faces_of(root, meshes, null, frames)

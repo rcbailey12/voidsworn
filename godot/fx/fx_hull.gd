@@ -4,6 +4,7 @@ const SKEEP := preload("res://render/shader_keep.gd")
 const FX_LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419
 const RUPTURE := preload("res://fx/layers/rupture.gd")
 const HT := preload("res://render/hull_table.gd")
+const LOOK := preload("res://render/look.gd")   # issue 3020 r3: ao_floor_mask
 # Where effects sit on a hull, found from the hull's own triangles (in the ship root's frame: bow +X, up +Y, port +Z).
 #
 # The triangles go into a TriangleMesh (Godot's native BVH), so a ray against the real hull costs microseconds:
@@ -229,7 +230,8 @@ float fx_scorch_at(vec3 p) {
 		// The three wobble terms can move the stain out by at most 0.37 R.
 		if (dot(d, d) >= (1.38 * R) * (1.38 * R)) { continue; }
 		vec3 q = d / R;
-		float wob = 0.20 * sin(dot(q, vec3(7.1, 3.3, 5.9))) + 0.12 * sin(dot(q, vec3(-4.3, 13.7, 9.1))) + 0.10 * (burnt_hash(floor(q * 14.0)) - 0.5);
+		// Issue 3047: the third wobble is smooth (it was a hash of a 3D grid, which stepped the soot edge in blocks)
+		float wob = 0.20 * sin(dot(q, vec3(7.1, 3.3, 5.9))) + 0.12 * sin(dot(q, vec3(-4.3, 13.7, 9.1))) + 0.05 * sin(dot(q, vec3(11.3, -6.1, 15.7)) + 1.3);
 		s = max(s, 1.0 - smoothstep(0.2, 1.0, length(q) + wob));
 	}
 	return s;
@@ -584,22 +586,9 @@ if (fx_scorch_count > 0) {
 	float fx_sw = clamp(fx_v2_soot, 0.0, 1.0);
 	ALBEDO *= mix(vec3(1.0), vec3(0.80, 0.72, 0.70), smoothstep(0.0, 0.35, fx_sc) * fx_sw) * (1.0 - 0.9 * smoothstep(0.25, 0.75, fx_sc) * fx_sw);
 	ROUGHNESS = mix(ROUGHNESS, 1.0, fx_sc * fx_sw);
-	float fx_em = smoothstep(0.65, 1.0, fx_sc) * step(0.72, burnt_hash(floor(fx_hull_p / max(fx_burnt_cell, vec3(0.001)) * 5.0)));
-	// issue 1741 (JOINT_B): a quarter of tiny cells lit read as glitter at camera 26 and 170; with V2, embers stay only
-	// on steel (Sunward, Hullbreakers), one cell in twenty, each cell two and a half times bigger
-	// Issue 2966 r6: the cell step drew sharp orange voxel blocks across curved pods and barrels. With V2 the heat is a
-	// smooth, thin seam that follows the scorch's hot core and the plate's own surface, never a grid.
-	if (fx_v2 >= 0) {
-		vec3 fx_q = fx_hull_p / max(fx_burnt_cell, vec3(0.001));
-		float fx_vein = 0.5 + 0.5 * sin(dot(fx_q, vec3(2.3, 1.7, 2.9)) + 1.7 * sin(dot(fx_q, vec3(-1.1, 2.6, 0.7))));
-		// Issue 2966 r7 (Neon look r6, FIX FIRST 4): the vein drew soft orange ovals on intact pods, barrels and loose
-		// armour. Heat now lives only on real torn steel: the lip band of a cut mouth (fx_soot near 1 sits inside 0.1 R
-		// of the torn edge). Plating with no mouth near it, and every wreck piece's skin (its torn faces are the slag
-		// cap, which has its own heat seam), keeps no glow.
-		float fx_torn = smoothstep(0.86, 0.98, fx_soot);
-		fx_em = (fx_v2 == 0 || fx_v2 == 2) ? fx_torn * smoothstep(0.55, 1.0, fx_sc) * smoothstep(0.6, 0.95, fx_vein) * 0.5 : 0.0;
-	}
-	EMISSION += fx_scorch_col * fx_em * clamp(fx_scorch_heat, 0.0, 1.0) * 2.0;
+	// Issue 3047: the plating itself never glows. Its old embers lit whole cubes of a 3D hash grid in flat rim colour,
+	// cut by the hull into blocky orange patches (sin hash clusters on big coordinates). The heat lives on the real torn
+	// faces (fx_death SLAG lip), so the plating keeps only its soot and heat stain round the wound.
 }
 // Mirrored ship models reverse raster winding; keep their outside as the outside.
 if (fx_back_face) {
@@ -722,6 +711,9 @@ static func _exterior(src: Material) -> ShaderMaterial:
 		if int(pair[1]) < 4: channel[int(pair[1])] = 1.0
 		else: channel = Vector4(0.333333, 0.333333, 0.333333, 0.0)
 		mat.set_shader_parameter("hull_" + pair[0] + "_channel", channel)
+	# issue 3020 r3: a wounded hull keeps LOOK.ao_floor's floor under its baked AO (the same channel mask trick)
+	if m.ao_enabled and m.has_meta("look_ao_floor"):
+		mat.set_shader_parameter("hull_ao_channel", LOOK.ao_floor_mask(m.ao_texture_channel, float(m.get_meta("look_ao_floor"))))
 	return mat
 
 

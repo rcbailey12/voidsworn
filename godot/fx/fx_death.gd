@@ -1864,6 +1864,177 @@ static func _label_faces(s, layout: Dictionary) -> Variant:
 	return out
 
 
+# Issue 3038 (load clock, Dec 6: prepare_hulls 6.8 s of a 15.1 s first quick battle and 4.1 s of every repeat, most of
+# it waiting on these cuts): a cut under the load cover depends only on its inputs (the hull's surfaces, the ship id's
+# seeds and plan, the faction), so the session keeps each finished cover cut and a later battle with the same hull and
+# id takes it at once instead of cutting again. Materials are the battle's own: the kept pieces hold each surface's
+# material as its index among the inputs' materials and take the new battle's in its place. The same pieces, LOD-free as
+# every cover cut is, so a wreck looks exactly as a fresh cut would. Kept until the cap (oldest out first) or the quit.
+const SESSION_CUT_LIMIT := 24
+static var _session_cuts: Dictionary = {}   # bucket [faction, L, seeds] -> Array of entries (see _remember_session_cut)
+static var _session_cut_count := 0
+static var session_cut_hits := 0   # not GPU: a count for the load bench and checks
+static var session_cut_off := false   # not GPU: a switch for checks that need a fresh cut every time
+
+
+static func clear_static() -> void:
+	_session_cuts.clear()
+	_session_cut_count = 0
+
+
+# The inputs' materials in one fixed order (surfaces, then label faces); a cached cut stores indexes into this list.
+static func _cut_mats(inputs: Dictionary) -> Array:
+	var mats: Array = []
+	for sd: Dictionary in inputs["surfs"]:
+		if not mats.has(sd["mat"]): mats.append(sd["mat"])
+	var labels: Dictionary = inputs.get("labels", {})
+	if labels.get("faces") is Array:
+		for f: Dictionary in labels["faces"]:
+			if not mats.has(f["mat"]): mats.append(f["mat"])
+	return mats
+
+
+# The inputs with every material reference taken out: what two battles must share for one cut to serve both.
+static func _cut_key(inputs: Dictionary) -> Dictionary:
+	var key := inputs.duplicate()
+	var surfs: Array = []
+	for sd: Dictionary in inputs["surfs"]:
+		surfs.append(_key_surf(sd))
+	key["surfs"] = surfs
+	if inputs.has("labels"):
+		var labels: Dictionary = (inputs["labels"] as Dictionary).duplicate()
+		if labels.get("faces") is Array:
+			var faces: Array = []
+			for f: Dictionary in labels["faces"]:
+				faces.append(_key_surf(f))
+			labels["faces"] = faces
+		key["labels"] = labels
+	# Which surfaces share a material (Artoo on PR 3049): the kept pieces name materials by their place in _cut_mats, so
+	# two inputs match only when their surfaces share materials the same way, whatever the materials themselves are.
+	var mats := _cut_mats(inputs)
+	var pattern := PackedInt32Array()
+	for sd: Dictionary in inputs["surfs"]:
+		pattern.append(mats.find(sd["mat"]))
+	if _faces_in(inputs) is Array:
+		for f: Dictionary in _faces_in(inputs):
+			pattern.append(mats.find(f["mat"]))
+	key["mat_pattern"] = pattern
+	return key
+
+
+static func _faces_in(inputs: Dictionary) -> Variant:
+	return (inputs.get("labels", {}) as Dictionary).get("faces")
+
+
+# A surface without its material, its pose snapped to a ten-thousandth: the same hull settled in another battle reads
+# its parts' poses through that battle's own board transform, a millionth off, which is the same cut.
+const KEY_SNAP := 0.0001
+
+
+static func _key_surf(sd: Dictionary) -> Dictionary:
+	var d := sd.duplicate()
+	d.erase("mat")
+	if d.get("xf") is Transform3D:
+		var t: Transform3D = d["xf"]
+		d["xf"] = [t.basis.x.snapped(Vector3.ONE * KEY_SNAP), t.basis.y.snapped(Vector3.ONE * KEY_SNAP),
+			t.basis.z.snapped(Vector3.ONE * KEY_SNAP), t.origin.snapped(Vector3.ONE * KEY_SNAP)]
+	if d.get("anchor") is Vector3:
+		d["anchor"] = (d["anchor"] as Vector3).snapped(Vector3.ONE * KEY_SNAP)
+	return d
+
+
+static func _swap_piece_mats(pieces: Array, mats: Array, to_index: bool) -> Variant:
+	var out: Array = []
+	for pc: Dictionary in pieces:
+		var copy := pc.duplicate()
+		var surfs: Array = []
+		for sd: Dictionary in pc["surfs"]:
+			var d := sd.duplicate()
+			if to_index:
+				var i := mats.find(d["mat"])
+				if i < 0: return null
+				d["mat"] = i
+			else:
+				var i := int(d["mat"])
+				if i < 0 or i >= mats.size(): return null   # never remap past the new list: cut afresh instead
+				d["mat"] = mats[i]
+			surfs.append(d)
+		copy["surfs"] = surfs
+		out.append(copy)
+	return out
+
+
+# A finished cover cut joins the session's store (once per inputs).
+static func _remember_session_cut(cut: CutWork) -> void:
+	if session_cut_off or not cut.cover_cut or cut.pieces.is_empty() or cut.build_live_meshes:
+		return
+	var inputs := cut.inputs
+	var bucket_key := [inputs["faction"], inputs["L"], inputs["seeds"]]
+	var key := _cut_key(inputs)
+	var bucket: Array = _session_cuts.get_or_add(bucket_key, [])
+	for e: Dictionary in bucket:
+		if e["key"] == key:
+			return
+	var pieces = _swap_piece_mats(cut.pieces, _cut_mats(inputs), true)
+	if pieces == null:
+		return   # a piece drew a material its inputs never named: never keep what cannot be mapped back
+	if _session_cut_count >= SESSION_CUT_LIMIT:
+		_drop_oldest_session_cut()
+		bucket = _session_cuts.get_or_add(bucket_key, [])
+	bucket.append({"key": key, "pieces": pieces, "lods": cut.lods, "route": cut.split_route,
+		"plan": inputs["plan"], "seeds": inputs["seeds"], "cut_usec": cut.cut_usec, "hulls_usec": cut.hulls_usec,
+		"at": Time.get_ticks_usec()})
+	_session_cut_count += 1
+
+
+static func _drop_oldest_session_cut() -> void:
+	var at_bucket: Variant = null
+	var at_i := -1
+	var oldest := 0
+	for bk in _session_cuts:
+		var b: Array = _session_cuts[bk]
+		for i in b.size():
+			if at_i < 0 or int(b[i]["at"]) < oldest:
+				oldest = int(b[i]["at"])
+				at_bucket = bk
+				at_i = i
+	if at_i < 0:
+		return
+	var b: Array = _session_cuts[at_bucket]
+	b.remove_at(at_i)
+	if b.is_empty():
+		_session_cuts.erase(at_bucket)
+	_session_cut_count -= 1
+
+
+# A finished CutWork for these inputs from an earlier battle this session, with this battle's materials, or null.
+static func _session_cut(inputs: Dictionary) -> CutWork:
+	if session_cut_off:
+		return null
+	var bucket: Array = _session_cuts.get([inputs["faction"], inputs["L"], inputs["seeds"]], [])
+	if bucket.is_empty():
+		return null
+	var key := _cut_key(inputs)
+	for e: Dictionary in bucket:
+		if e["key"] != key:
+			continue
+		var pieces = _swap_piece_mats(e["pieces"], _cut_mats(inputs), false)
+		if pieces == null:
+			return null
+		var cut := CutWork.new()
+		cut.inputs = inputs
+		cut.split_route = e["route"]
+		cut.lods = e["lods"]
+		cut.cut_usec = e["cut_usec"]
+		cut.hulls_usec = e["hulls_usec"]
+		cut.skip_lods()
+		cut.publish_base(pieces, [] as Array[ArrayMesh])
+		e["at"] = Time.get_ticks_usec()
+		session_cut_hits += 1
+		return cut
+	return null
+
+
 # Gather the hull's settled surfaces on the main thread, then give the worker a read-only snapshot.
 static func precompute(fx, s, cause := "blast", under_cover := false, shared_cuts: Variant = null, refresh := false) -> void:
 	if fx.get("closed") == true:   # issue 1435: a released fx takes no new cuts
@@ -1971,9 +2142,14 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 			if inputs == candidate.inputs:
 				cut = candidate
 				break
+	if cut == null and under_cover and shared_cuts != null:
+		cut = _session_cut(inputs)   # issue 3038: the same hull and id cut earlier this session
+		if cut != null:
+			matches.append(cut)
 	if cut == null:
 		cut = CutWork.new()
 		cut.inputs = inputs
+		cut.cover_cut = under_cover and shared_cuts != null   # issue 3038: only the load cover's cuts join the session store
 		# Load cover can share cut arrays across ships. Live cuts own their meshes so each wreck can paint its own surfaces.
 		cut.build_live_meshes = not under_cover and shared_cuts == null
 		if not s.dead:
@@ -2043,6 +2219,7 @@ class CutWork extends RefCounted:
 	var task := -1
 	var inputs: Dictionary
 	var build_live_meshes := false
+	var cover_cut := false   # issue 3038: made by the load cover's hull prep (precompute under_cover with shared_cuts)
 	var use_helpers := true
 	var split_route := "cut"
 	# The progress lock publishes the immutable base once the cut, seals and shapes are ready.
@@ -2241,6 +2418,8 @@ static func finish_precompute(fx, s) -> bool:
 			job["seeds"] = cut.inputs["seeds"]
 		job["cut_usec"] = cut.cut_usec
 		job["hulls_usec"] = cut.hulls_usec
+		if worker_done and cut.task >= 0:
+			_remember_session_cut(cut)   # issue 3038: a later battle with this hull and id reuses it
 		if cut.build_live_meshes:
 			job["prepared_meshes"] = cut.lod_meshes if worker_done and not cut.lod_meshes.is_empty() else cut.base_meshes
 		if worker_done:

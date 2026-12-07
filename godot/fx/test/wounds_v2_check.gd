@@ -460,7 +460,10 @@ func _run() -> void:
 	for u in dm.shader.get_shader_uniform_list():
 		dn.append(u["name"])
 	check(dn.has("fx_v2") and dn.has("fx_v2_soot"), "the hull damage shader parses with its V2 uniforms")
-	check(dm.shader.code.contains("(fx_v2 == 0 || fx_v2 == 2) ? fx_torn * smoothstep(0.55, 1.0, fx_sc) * smoothstep(0.6, 0.95, fx_vein)") and dm.shader.code.contains("float fx_torn = smoothstep(0.86, 0.98, fx_soot);") and dm.shader.code.contains("float fx_sw = clamp(fx_v2_soot, 0.0, 1.0);"), "JOINT_B: with V2 the scorch keeps the faction soot weight and only steel keeps sparse embers")
+	check(dm.shader.code.contains("float fx_sw = clamp(fx_v2_soot, 0.0, 1.0);"), "JOINT_B: with V2 the scorch keeps the faction soot weight")
+	# Issue 3047: no hash-cell embers on the plating (they drew blocky orange patches on Sunward wrecks); heat stays on
+	# the real torn faces
+	check(not dm.shader.code.contains("fx_scorch_col * fx_em") and not dm.shader.code.contains("burnt_hash(floor(fx_hull_p"), "issue 3047: the scorched plating has no flat-emissive hash cells")
 	var want_b := {0: 0.25, 1: 0.25, 2: 0.25, 3: 0.5, 4: 0.75, 5: 1.0}
 	for faction in ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]:
 		var eh = BREACH.place_hole(slab, Vector3(0, 3, 0), Vector3.UP, 1.0, 2.0, faction)
