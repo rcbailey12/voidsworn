@@ -38,11 +38,11 @@ Live seat state (the one seats table; when a seat changes, revise this table fir
 | Seat | Model and lanes | Live state (Dec 6 2026) |
 |---|---|---|
 | Board | Opus 5.5 at high effort | One thread owns reviews, merges, specs and picks put to Ryan. See HANDOFF.md section 0 for the shift handover (R480). |
-| Opus 5.5 workers | Opus 5.5 | on: builds and fixes go here (R557, Ryan Dec 6 2026) |
+| Opus 5.5 workers | Opus 5.5 | on: builds and fixes go here (R557, Ryan Dec 6 2026); from Dec 7 17:46 UTC new jobs go to Neon or Codex where possible, running workers finish (R563) |
 | opus and sonnet API arms | Claude API, opus and sonnet | on: monthly credit renewed (R250, R449) |
-| Codex | GPT 6.2 Sol builds and reviews Claude code. GPT 6.2 Astra reviews big plans and roadmaps (R501, R502). | Only jobs that need the PC lanes: captures, benches, PC GPU and Blender runs (R557, Dec 6 2026). Normal speed, no fast mode (R559). Lanes A to L are installed; A and B can take GPU work; C to L are code only (R514, PC playbook). |
+| Codex | GPT 6.2 Sol builds and reviews Claude code. GPT 6.2 Astra reviews big plans and roadmaps (R501, R502). | New pure-code and image-gen jobs go here while Opus usage is high (R563, Dec 7 2026); otherwise only jobs that need the PC lanes: captures, benches, PC GPU and Blender runs (R557, Dec 6 2026). Normal speed, no fast mode (R559). Lanes A to L are installed; A and B can take GPU work; C to L are code only (R514, PC playbook). |
 | DeepSeek | DeepSeek V4.1 Flash in OpenCode | On for small, exact, cheap fixes until its API credit runs out (R519, R557; $1.54 left at Dec 6 20:17 UTC); then Opus workers take them |
-| Neon | Gemini via T3 on Google AI Pro, Claude Opus fallback | Reviews visuals, sound and effects before Ryan sees or hears them and checks progress at big milestones. Muse also reviews this work (R516, issues 2652 to 2654). |
+| Neon | Gemini via T3 on Google AI Pro, Claude Opus fallback | New visual and audio work goes here while Opus usage is high (R563, Dec 7 2026). Reviews visuals, sound and effects before Ryan sees or hears them and checks progress at big milestones. Muse also reviews this work (R516, issues 2652 to 2654). |
 | Muse | Rey chairs; DeepSeek, Qwen, Grok and Google Flash legs | on: design, research, outside checks and audits (R89, R231); no concept pictures (R451) |
 | Artoo | ChatGPT (OpenAI) | on: independent technical review (R295) |
 | Ryan | human | picks, looks, money |

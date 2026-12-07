@@ -143,6 +143,8 @@ R194); and "you own the codebase and github. you are my orchestrator and control
 The next full playtest build follows roadmap phases 0 to 3 and all finite content, including the engine loops and Wave H redo wired in (2366)
 and the admiral portraits in game (2484, Glasswrights 2621). Standing reviews, runner fixes and cleanup sit outside this gate.
 A separate bug-only smoke build may follow phase 0 (R515, `contrib/opus/plans/backlog_path.md` section 0).
+The UI rebuild from the Dec 7 direction pick (issues 3137, 3224) is not a playtest gate: it goes in if it is ready alongside
+the other work, otherwise it follows the playtest (R564; Ryan, Dec 7 2026 18:03 UTC, "fine if that waits").
 R484 allowed post-playtest work into the Nov 30 build window through about 16:00 UTC. The Board keeps it connected: each delivery PR is reviewed and merged or sent back in its own round, no more than about six delivery PRs wait at once, only finished features go into the exe, a look change still needs Ryan's pick before it merges, and no V2 paint stack rolls past its pilot until the pilot passes (R484; Ryan, Nov 30 2026 03:51 UTC (project chat), "If we can get work that was scheduled for after the playtest done prior to playtest in 12 or so hours and then incorporate it in, let's do it ... Keep it all connected"). Why: the cloud and PC lanes had room overnight, and the last disjointed PR backlog cost a full closeout pass.
 
 2.2 **Nobody grades their own work.** Workers never merge their own pull requests. An Opus-built, game-facing change gets an
@@ -228,8 +230,12 @@ those old jobs were already merged? That's a big miss."). Set: Board (R288).
 
 The standing seat rules (rewritten Nov 15 from Muse's opus_check_719; dated seat state, such as whether this month's API
 credit is live, is status and lives in LOOP.md "The seats"):
+- R563 (Ryan, Dec 7 2026 17:46 UTC, Opus weekly usage at 66 percent): new work goes to Neon and Codex where possible, and Opus
+  keeps only what needs it. Visual and audio work (looks, sound picks, re-roll staging, mastering, sheets) goes to Neon; pure
+  code and image generation go to Codex on the PC lanes. Running Opus workers and threads finish their jobs; this applies to
+  new dispatches only. Ends when Ryan says Opus usage has reset or changed. Under it:
 - Codex takes only jobs that need the PC lanes (captures, benches, PC GPU and Blender runs); builds and fixes go to Opus worker
-  threads (R557, Ryan Dec 6 2026). Small, exact, cheap code fixes stay with the DeepSeek workhorse until its API credit runs out
+  threads (R557, Ryan Dec 6 2026; for new jobs R563 sends pure code to Codex and visual or audio work to Neon). Small, exact, cheap code fixes stay with the DeepSeek workhorse until its API credit runs out
   (R519, kept by R557: Ryan Dec 6 2026 20:14 UTC, "If DeepSeek is done with API credits, sure. If not finish it out"); then Opus workers take them. R234 ("Codex only when nothing else can") stays retired (R478). Ends when Ryan says Codex usage or Opus
   usage has changed.
 - Kimi is no longer a seat. Nothing is sent to Kimi (R257, Ryan, Nov 15: "Kimi is maxed out until 12/12. I just cancelled. I don't think it's worth continuing given the usage issues"). Route its former jobs through the current seat list in LOOP.md.
@@ -591,6 +597,12 @@ the gaming pause in 3.11 is unchanged. Why: "that one GPU job at a time is an ou
 graphicsa card can actually handle as a 5080. we don't want to overwhelm it but we don't want to artificially restrict small
 jobs and extend things out" (Ryan, Nov 16, R293). Solo measurements keep speed numbers honest. Replaces the two-job cap
 (R276, Nov 15) and the one-job limit before it (R173b, effects-09); the gaming pause (R173) remains. Set: Ryan, Nov 16 (R293).
+GPU time is the playtest bottleneck, so the Board spends it on real work only (R565; Ryan, Dec 7 2026 18:03 to 18:04 UTC,
+"nothing we can do to speed up the GPU time?", then "no renting cloud GPU, just 1-4"): (1) cut GPU time lost to tooling
+failures (hangs, stale tools, wrong pins, minimized windows, deadlocks) and show the lost minutes in the hourly sweep (issue
+3241); (2) one final rebake per faction, only after every look for that faction is approved; (3) when the queue is backed up,
+CPU-only steps (geometry, exports, plain bakes, checks) run in cloud threads instead; (4) a low-resolution pilot before a
+full-quality bake where it saves a run. No rented cloud GPU.
 
 Each wrapped step has a ceiling sized to its work. A solo claim follows that ceiling by default.
 `PC_GPU_SOLO_MAX_S` can set an earlier limit from acquisition. A job with several timed sessions claims the card once
