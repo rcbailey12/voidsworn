@@ -511,7 +511,7 @@ void fragment() {
 		float gw = style == 3 ? 1.0 : 0.0;
 		float bp = 1.0 - clamp((ba - 0.08) / max(brk_close - 0.08, 0.05), 0.0, 1.0);
 		float env = smoothstep(0.06, 0.18, ba) * step(0.001, bp) * mix(1.0, 0.6, fx_calm);
-		float bw = (0.028 + 0.022 * bp) * mix(1.0, 0.8, gw);
+		float bw = 0.028 + 0.022 * bp;
 		// the breach line in hull space: how far a point sits across the hull from it (in tenths of the radius), and
 		// whether it is on the breach side. The flare and the closing knot use it, never the ellipsoid dist, which
 		// squeezes a long broadside to almost one value and paints it as a slab (Neon r1 and r2).
@@ -554,17 +554,22 @@ void fragment() {
 			float br = exp(-dr * dr);
 			float bg = exp(-dg * dg);
 			float bb = exp(-db * db);
-			float ridge = smoothstep(max(0.1, wpx * 0.42 * 1.5), 0.0, fv.x);   // at least about 1.5 px wide
+			float ridge = smoothstep(max(0.14, wpx * 0.42 * 2.2), 0.0, fv.x);   // at least about 2 px wide
 			float face = 0.15 + 0.35 * fr;
-			float glint = smoothstep(0.0, 0.02, passed) * exp(-max(passed - fv.y * 0.06, 0.0) / 0.05) * ridge * 0.7 * calm;
+			// one facet in five flashes whole as it sheds (a bevel catching the light), the rest along their ridges
+			float glint = smoothstep(0.0, 0.02, passed) * exp(-max(passed - fv.y * 0.06, 0.0) / 0.05)
+				* max(ridge, step(0.8, fr) * 0.4) * 0.7 * calm;
 			float hs = br + bg + bb;
 			vec3 hue = vec3(1.0, 0.16, 0.22) * br + vec3(0.18, 1.0, 0.42) * bg + vec3(0.22, 0.38, 1.0) * bb;
 			vec3 gc = rainbow(fr);
 			// the faces stay faint and grazing-lit; the ridges and glints keep most of their light face-on, so the cascade
 			// still reads at the battle camera and over a pale hull (Neon r3)
 			add += hs * face * env;
-			add2 += hs * 1.2 * ridge * env + glint * 1.3 * env;
-			C = mix(C, (hue / max(hs, 1e-3) * hs + gc * glint) / max(hs + glint, 1e-3) * length(col) * 0.5,
+			// the band fades with life as it sweeps; glass holds its weight to the close so the late sweep over a pale
+			// pod still reads at the battle camera (Neon r4)
+			float hold = 1.0 / max(life, 0.45);
+			add2 += (hs * 2.5 * ridge + glint * 1.6) * env * hold;
+			C = mix(C, (hue / max(hs, 1e-3) * hs + gc * glint) / max(hs + glint, 1e-3) * length(col) * 0.9,
 				clamp(hs + glint, 0.0, 1.0) * (1.0 - 0.6 * fx_calm));
 			alive = 1.0 - smoothstep(bp - bw, bp + bw * 0.5, dist);
 		} else if (style == 0) {
