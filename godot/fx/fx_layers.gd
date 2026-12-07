@@ -13,11 +13,14 @@
 # to project.godot) picks another set for a run:
 #   unset or empty   DEFAULT, the weapon layers (what the player sees)
 #   "off"            no layers at all: the old flat weapon look, for a before/after control arm
-#   "all"            every layer, the death and hit experiment layers too
+#   "all"            every layer but scorch (NEVER_ALL), the death and hit experiment layers too
 #   a comma list     exactly those layers, e.g. "muzzle,impact" or "weapons,sparks" ("weapons" names DEFAULT)
 # A before/after run must set "off" for its control arm, never empty (Artoo on issue 3123), and log resolved().
 const LAYERS := ["flash", "core", "debris", "smoke", "sparks", "scorch", "muzzle", "body", "trail", "impact", "shield"]
 const DEFAULT := ["muzzle", "body", "trail", "impact", "shield"]   # issue 3123: the layered weapon effects
+# Issue 3123 (Neon blocker 3 on issue 3146): the scorch layer would undo PR 3051 (flat orange patches on broken hulls),
+# so "all" leaves it out; a run that needs it (the Chorus rupture recipe) names it: "all,scorch".
+const NEVER_ALL := ["scorch"]
 
 static var _set: Dictionary = {}   # not GPU: layer names
 static var _read := false   # not GPU: a flag
@@ -82,7 +85,8 @@ static func _load() -> void:
 		var k := part.strip_edges()
 		if k == "all" or k == "1" or k == "true":
 			for l in LAYERS:
-				_set[l] = true
+				if not l in NEVER_ALL:
+					_set[l] = true
 		elif k == "weapons" or k == "default":
 			for l in DEFAULT:
 				_set[l] = true

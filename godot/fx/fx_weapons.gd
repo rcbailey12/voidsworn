@@ -26,6 +26,7 @@ const POOLS := preload("res://fx/fx_pool.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419: the layer-split experiment switch (off by default)
+const MISS := preload("res://fx/layers/miss.gd")   # issue 3123: misses carry past the target
 const HULL := preload("res://fx/fx_hull.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const DEATH := preload("res://fx/fx_death.gd")
@@ -394,6 +395,8 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 		var tgt = _target(fx, Tg, to_c, from, hit, hd, quad, kt, pattern[i], rhythm, clusters, false, exact, hero_torp)
 		tgt["gk"] = gk
 		tgt["tk"] = tk
+		if not hit and bool(opts.get("burst", false)):
+			tgt["burst"] = true   # issue 3111: the rules burst this volley on the target (fx/layers/miss.gd)
 		shot_pts.append(tgt["p"])
 		if hk >= 0:
 			hit_pts.append(_shield_lp(tgt))
@@ -573,6 +576,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 	ka *= size
 	col = Color(col.r * power, col.g * power, col.b * power, col.a)
 	var beam_end_col := _shield_contact_color(Tg) if bool(tg.get("shield", false)) else col
+	MISS.carry(fx, load("res://fx/fx_weapons.gd"), lk, tg, from, Tg, hd)   # issue 3123: a miss flies on past the target
 	var to: Vector3 = tg["p"]
 	var dv = to - from
 	var dist = maxf(dv.length(), 0.01)
@@ -4212,7 +4216,7 @@ const TURRET_LIGHT_KICK := 0.14   # a turreted gun outside SHOOTER_RECOIL: its b
 static func _miss_fade(fx, lk: String, Tg, tg: Dictionary, from: Vector3, fire_at: float, T: float, col: Color, dir: Vector3, k: float) -> float:
 	var exit: Vector3 = tg["p"]
 	if family_of(lk) == "lance":
-		if lk != "needle":
+		if lk != "needle" and not tg.has("carried"):   # issue 3123: a carried beam fades at its far end, no flare
 			fx.spr(exit, T, 0.4, col, 2.0, 2.0 * k, 3.0 * k, 18)
 		return T
 	if lk == "ram":
@@ -4224,6 +4228,9 @@ static func _miss_fade(fx, lk: String, Tg, tg: Dictionary, from: Vector3, fire_a
 		fx.shot_pass_by(pass_at, point)
 		if Tg != null and Tg.shielded:
 			fx.later(pass_at, func l_graze() -> void: _shield_graze(fx, Tg, from, dir, fx.now, k))
+	var carried := MISS.finish(fx, load("res://fx/fx_weapons.gd"), lk, Tg, tg, T, col, dir, k)   # issue 3123
+	if carried >= 0.0:
+		return carried
 	# Gauss has its own cooling wake. Guided rounds and craft leave persistent exhaust, and flak bursts in the air.
 	# The Acid Thorn draws its own built body flying on past (fx_acid_thorn.gd), so no streak over it (Artoo on PR 1904).
 	if lk in ["gauss", "torp", "star", "rockets", "guns", "bombs", "sporeb", "tendril"] or family_of(lk) == "flak":

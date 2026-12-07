@@ -714,7 +714,7 @@ func _scrap_prep_fallback(root: Node) -> void:
 
 
 func _hit(root: Node, mode: String, hd: Dictionary, faction: String, expected: bool, look := "macro") -> void:
-	OS.set_environment("VS_LAYER_SPLIT", mode)
+	OS.set_environment("VS_LAYER_SPLIT", "all,scorch" if mode == "all" else mode)   # issue 3123: "all" leaves scorch out; the full recipe names it
 	LAYERS.reset()
 	var world := Node3D.new()
 	root.add_child(world)
@@ -1703,7 +1703,7 @@ func _blast_scale() -> void:
 func run(root: Node, unbound: bool) -> int:
 	_fault = unbound
 	var old := OS.get_environment("VS_LAYER_SPLIT")
-	OS.set_environment("VS_LAYER_SPLIT", "all")
+	OS.set_environment("VS_LAYER_SPLIT", "all,scorch")   # issue 3123: "all" leaves scorch out
 	LAYERS.reset()
 	_blast_scale()
 	_death(root, PILOT.SUNWARD, "V16_37", "voidsworn")
@@ -1724,7 +1724,7 @@ func run(root: Node, unbound: bool) -> int:
 	_hit_surface_fallback(root, true)
 	_hit_survives_shield_break_kill(root)
 	await _hit_survives_target_removal(root, true)
-	OS.set_environment("VS_LAYER_SPLIT", "all")
+	OS.set_environment("VS_LAYER_SPLIT", "all,scorch")   # issue 3123: "all" leaves scorch out
 	LAYERS.reset()
 	await _hit_survives_target_removal(root, false)
 	_hit(root, "off", {"hull": 30.0}, "voidsworn", false, "torp")
@@ -1745,7 +1745,7 @@ func run(root: Node, unbound: bool) -> int:
 		_installed_paint(root, "V17_37", "voidsworn", SUNWARD_PLATES)
 		_installed_paint(root, "V18_51", "voidsworn", SUNWARD_PLATES)
 		_installed_paint(root, "I15_11", "ithar", 21)
-	OS.set_environment("VS_LAYER_SPLIT", "all")
+	OS.set_environment("VS_LAYER_SPLIT", "all,scorch")   # issue 3123: "all" leaves scorch out
 	LAYERS.reset()
 	for look in ["torp", "rockets"]:
 		_ordnance_surface(root, look, "--ordnance-detached" in OS.get_cmdline_user_args())

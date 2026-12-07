@@ -805,11 +805,11 @@ func _moment_volley(row: Dictionary, faction: String) -> Dictionary:
 	var shots := []
 	var pd := int(row.get("pd", 0))
 	for i in n:
-		shots.append(i >= pd)
+		shots.append(i >= pd and not bool(row.get("miss", false)))   # issue 3123: a "miss" row fires every shot wide
 	var old_casing := WEAP._old_casing
 	if row.has("fallback_casing"):
 		WEAP._old_casing = bool(row["fallback_casing"])
-	var hits := _hits(n - pd, str(row.get("on", "hull")) == "shield", bool(row.get("crit", false)))
+	var hits := [] if bool(row.get("miss", false)) else _hits(n - pd, str(row.get("on", "hull")) == "shield", bool(row.get("crit", false)))
 	if row.has("armor_fraction"):
 		for hit in hits:
 			hit["armorFraction"] = float(row["armor_fraction"])

@@ -26,7 +26,7 @@ func _shot(name: String) -> void:
 	print("saved ", name)
 
 func _run():
-	OS.set_environment("VS_LAYER_SPLIT", "all")
+	OS.set_environment("VS_LAYER_SPLIT", "all,scorch")   # issue 3123: "all" leaves scorch out
 	LAYERS.reset()
 	root.size = Vector2i(1280, 720)
 	var world := Node3D.new(); root.add_child(world)

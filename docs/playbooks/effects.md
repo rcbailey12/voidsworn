@@ -62,7 +62,8 @@ effect: a weapon hit, a shield response, a trail, a death.
   runtime default only in its switch-on PR, after a PC frame-time check with every layer on passes. Issue 3123 switched on
   the weapon layers (muzzle, body, trail, impact, shield: waves 2436 and 2822), so unset now means those; `off` is the
   old flat look and is the only valid control arm for a before/after run (never empty); `all` adds the 2419 death and
-  hit layers, which stay opt-in until their own switch-on. Receipts log the resolved list (`fx_layers.gd resolved()`).
+  hit layers except scorch, which stay opt-in until their own switch-on; scorch is never in `all` (it undoes PR 3051's
+  fix) and a run names it only on purpose (`all,scorch`, the Chorus rupture recipe). Receipts log the resolved list (`fx_layers.gd resolved()`).
   Frame-time job: contrib/opus/pc/3123/OPUS3123_FRAMETIME.bat (off, default and all arms). Method and costs:
   contrib/opus/experiments/layer_split_fx/NOTES.md (issue 2419, PR 2428). The rollout to the other factions and hit types
   runs on the PC queue so each layer agent gets GPU clips.
@@ -75,6 +76,11 @@ effect: a weapon hit, a shield response, a trail, a death.
   projectile or beam body, trail, impact, and the shield response, each with its own layer agent and close clip, then a
   combined pass in a crowded fight. Lasers, macro shells, missiles, torpedoes, lances and gauss all follow it, inside the
   flash counter and the flame cap.
+- **A miss carries past the target (issue 3123, Ryan's Dec 6 playtest: a miss "just stops a little off the ship").**
+  Beams and lasers run on past the hull and fade; shells and bolts fly on and fade (2.4 to 3.6 hull lengths past the pass
+  point); torpedoes, rockets and the star fly about 1.5 hull lengths on and self-destruct in the air with the weapon kits
+  already in game. A Spread Pattern burst (issue 3111 "Near miss") draws on the target, never a second burst past it.
+  Code: godot/fx/layers/miss.gd; check fx/test/miss_carry_3123_check.gd.
 
 ## 2. Inputs
 

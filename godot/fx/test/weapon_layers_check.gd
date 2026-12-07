@@ -392,7 +392,7 @@ func _ordnance_impact_ladder() -> void:
 # Issue 3123: with nothing set the game draws the weapon layers (R485); "off" is the only control arm.
 func _switch_default() -> void:
 	var cases := [["", LAYERS.DEFAULT], ["off", []], ["none", []], ["weapons", LAYERS.DEFAULT],
-		["weapons,sparks", ["sparks"] + LAYERS.DEFAULT], ["all", LAYERS.LAYERS], ["muzzle,impact", ["muzzle", "impact"]]]
+		["weapons,sparks", ["sparks"] + LAYERS.DEFAULT], ["all", LAYERS.LAYERS.filter(func(l): return l != "scorch")], ["all,scorch", LAYERS.LAYERS], ["muzzle,impact", ["muzzle", "impact"]]]
 	for c in cases:
 		OS.set_environment("VS_LAYER_SPLIT", c[0])
 		LAYERS.reset()

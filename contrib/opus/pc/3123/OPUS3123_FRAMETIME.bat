@@ -7,7 +7,7 @@ rem Three arms on ONE pinned commit, the switch is the only difference (Artoo on
 rem the control, because empty now means the new default):
 rem   off      VS_LAYER_SPLIT=off   the old flat weapon look (today on main)
 rem   default  VS_LAYER_SPLIT unset  what the player gets after this PR: muzzle,body,trail,impact,shield
-rem   all      VS_LAYER_SPLIT=all   every layer on (the playbook's "frame-time check with every layer on")
+rem   all      VS_LAYER_SPLIT=all   every layer on but scorch (fx_layers NEVER_ALL; Neon blocker 3 on issue 3146)
 rem Every receipt's layer_split must match its arm or the step fails, so a no-op comparison can never pass.
 rem
 rem Steps (each Godot start through job_wrap; a failed step is reported and later steps still run):
@@ -39,7 +39,7 @@ set "FT_SELF=%~f0"
 rem the layer lists each arm's receipts must show (fx_layers.gd LAYERS order); always pass them quoted (cmd splits at commas)
 set "EXPECT_off=none"
 set "EXPECT_default=muzzle,body,trail,impact,shield"
-set "EXPECT_all=flash,core,debris,smoke,sparks,scorch,muzzle,body,trail,impact,shield"
+set "EXPECT_all=flash,core,debris,smoke,sparks,muzzle,body,trail,impact,shield"
 
 set "VT=%USERPROFILE%\Downloads\voidsworn_test"
 set "HEAD="
