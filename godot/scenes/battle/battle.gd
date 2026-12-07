@@ -1027,6 +1027,7 @@ func _begin(a) -> void:
 		grade_region = "deadstar" if world.setting["deadstar"] else str(world.setting["region"])
 	LOOK.battle_grade(env, grade_region)
 	V = api.view()
+	_v_rev += 1
 	# Issue 2466: apply SSR before ship warm-up so the warm viewport matches the live battle pass.
 	LOOK.battle_ssr(env, str(args.get("quality", "max")), V.get("units", []))
 	_index_view()
@@ -2118,6 +2119,7 @@ func _display_snapshot(u: Dictionary) -> Dictionary:
 func _sync(v: Dictionary) -> void:
 	LOOK.battle_ssr(env, str(args.get("quality", "max")), v.get("units", []))
 	V = v
+	_v_rev += 1
 	_index_view()
 	_music_feed()
 	for u in V["units"]:
@@ -5691,7 +5693,15 @@ func _red_ring_targets() -> Dictionary:
 # Issue 3111 run 2 (R560): the best ready gun's chance on every enemy a gun can fire at now or from the planned hex, for
 # its marker (ship_plate.gd), worked out when the overlay changes, never per frame
 var plate_odds := {}
+var _v_rev := 0           # bumps whenever V is replaced, so _plan_odds can skip repeat work
+var _odds_key := ""
+var _odds_last := {}
 func _plan_odds() -> void:
+	# Artoo on PR 3161: hover redraws the overlay on every crossed hex; reuse the last answer while nothing it reads changed
+	var key := "%d|%s|%s|%s|%s|%s|%s|%d" % [_v_rev, str(sel), str(plan), str(atk), str(target), mode, str(aims), armed]
+	if key == _odds_key:
+		plate_odds = _odds_last.duplicate()
+		return
 	for e in V["units"]:
 		var tid := str(e["id"])
 		if e["side"] != "enemy" or e["dead"]: continue
@@ -5701,6 +5711,8 @@ func _plan_odds() -> void:
 		var best := -1
 		for i in set: best = maxi(best, int((pv.get(i, {}) as Dictionary).get("hit", -1)))
 		if best >= 0: plate_odds[tid] = best
+	_odds_key = key
+	_odds_last = plate_odds.duplicate()
 
 
 func _red_ring_guns() -> int:
@@ -6175,6 +6187,7 @@ func _fan_edge(a0: float, a1: float, rad: float, col: Color, w := 0.55, alpha :=
 
 
 func _clear_overlay() -> void:
+	plate_odds = {}   # Artoo on PR 3161: no stale hit odds on the markers once planning ends
 	_fans("")
 	_enemy_fans("")
 	board.set_overlay({}, {})
