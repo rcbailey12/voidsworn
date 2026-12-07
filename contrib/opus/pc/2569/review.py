@@ -54,6 +54,8 @@ def ship_crop(image, length, radius):
 def empty_sky(before, after):
     # Use flat pixels in both top corners, away from the hull and its engine wake.
     # Reject local contrast in either frame so stars and moving dust are not sky samples.
+    # The deep sky carries fixed per-pixel grain (local range 8 to 13), so flatness is judged on a 3x3 mean:
+    # the grain averages out, stars and dust still stand out. The delta stays on the raw pixels (issue 3031).
     w, h = before.size
     if after.size != before.size:
         raise ValueError('sky comparison needs matching framing')
@@ -61,7 +63,7 @@ def empty_sky(before, after):
     r, g, b = diff.split()
     largest = ImageChops.lighter(ImageChops.lighter(r, g), b)
     local_range = Image.new('L', before.size)
-    for band in (*before.split(), *after.split()):
+    for band in (*before.filter(ImageFilter.BoxBlur(1)).split(), *after.filter(ImageFilter.BoxBlur(1)).split()):
         span = ImageChops.subtract(band.filter(ImageFilter.MaxFilter(3)), band.filter(ImageFilter.MinFilter(3)))
         local_range = ImageChops.lighter(local_range, span)
     samples = []

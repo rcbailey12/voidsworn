@@ -167,7 +167,7 @@ func _i_new_battle_scenario(sc, seed_override: int = -1) -> void:
 		for tpl in S.enemies: en.append({"tpl": tpl})
 		cfg["enemies"] = en
 	new_battle(run, cfg)
-	R.UNDO_ON = S.get("undo") == true   # issue 1450: only the undo fixtures; the other scenarios play exactly as before
+	R.UNDO_ON = S.get("undo") == true   # Quick Battle and Undo fixtures opt in without changing other scenarios.
 
 # The config is the one input the rules take from outside (G3's campaign, G2's scenes, saves). The rules compare these fields with
 # string literals, and GDScript stops the call on a cross-type ==, so a wrong type is reported here and dropped (treated as unset,

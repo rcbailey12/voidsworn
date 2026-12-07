@@ -1,0 +1,154 @@
+{
+ "code": "V16_37",
+ "ship_json": "tools/recipe/ships/voidsworn_S10.json",
+ "variant": null,
+ "env_flags": [],
+ "built_by": "tools/blender/r209/sheet_hull.py build_geometry (recipe stage 4, no variant, no look flag)",
+ "inputs": {
+  "tools/blender/build_sheets/ships/voidsworn_S10.py": "409d4ae0493f817c",
+  "tools/blender/kits/voidsworn/parts.py": "19eb9b003780201e",
+  "tools/blender/kits/voidsworn/stack.py": "ba5f738d60df31fa"
+ },
+ "counts": {
+  "clinker_strakes": 782,
+  "chevron_lames": 290,
+  "clinker_jobs": 17,
+  "lame_jobs": 8,
+  "collar_tiers": 4,
+  "clean_band_tiers": 18,
+  "rivet_objects": 34,
+  "rivet_heads": 1562,
+  "edge_rails": 4,
+  "bronze_pieces": 18,
+  "separate_lip_strips": 0,
+  "exterior_triangles_stage4": 107994,
+  "all_triangles_stage4": 132034
+ },
+ "jobs": {
+  "S10_band": {
+   "kind": "clinker",
+   "pieces": 76,
+   "objects": 1
+  },
+  "S10_bandfa": {
+   "kind": "lames",
+   "pieces": 28,
+   "objects": 1
+  },
+  "S10_belly": {
+   "kind": "lames",
+   "pieces": 14,
+   "objects": 1
+  },
+  "S10_bellyc": {
+   "kind": "clinker",
+   "pieces": 22,
+   "objects": 1
+  },
+  "S10_bellyramp": {
+   "kind": "clinker",
+   "pieces": 36,
+   "objects": 1
+  },
+  "S10_boardpad": {
+   "kind": "clinker",
+   "pieces": 4,
+   "objects": 1
+  },
+  "S10_cheekp": {
+   "kind": "lames",
+   "pieces": 4,
+   "objects": 1
+  },
+  "S10_cheekpad": {
+   "kind": "clinker",
+   "pieces": 4,
+   "objects": 1
+  },
+  "S10_cheeks": {
+   "kind": "lames",
+   "pieces": 4,
+   "objects": 1
+  },
+  "S10_deck": {
+   "kind": "lames",
+   "pieces": 132,
+   "objects": 1
+  },
+  "S10_hull_v": {
+   "kind": "lames",
+   "pieces": 56,
+   "objects": 1
+  },
+  "S10_hull_vp": {
+   "kind": "clinker",
+   "pieces": 18,
+   "objects": 1
+  },
+  "S10_hull_vs": {
+   "kind": "clinker",
+   "pieces": 18,
+   "objects": 1
+  },
+  "S10_lip_lower_p": {
+   "kind": "clinker",
+   "pieces": 48,
+   "objects": 1
+  },
+  "S10_lip_lower_s": {
+   "kind": "clinker",
+   "pieces": 48,
+   "objects": 1
+  },
+  "S10_lip_upper_p": {
+   "kind": "clinker",
+   "pieces": 48,
+   "objects": 1
+  },
+  "S10_lip_upper_s": {
+   "kind": "clinker",
+   "pieces": 48,
+   "objects": 1
+  },
+  "S10_lower": {
+   "kind": "lames",
+   "pieces": 44,
+   "objects": 1
+  },
+  "S10_lowerc": {
+   "kind": "clinker",
+   "pieces": 84,
+   "objects": 1
+  },
+  "S10_namepad": {
+   "kind": "clinker",
+   "pieces": 8,
+   "objects": 1
+  },
+  "S10_ridge": {
+   "kind": "clinker",
+   "pieces": 78,
+   "objects": 2
+  },
+  "S10_spine": {
+   "kind": "clinker",
+   "pieces": 52,
+   "objects": 2
+  },
+  "S10_spinetop": {
+   "kind": "clinker",
+   "pieces": 26,
+   "objects": 1
+  },
+  "S10_upper": {
+   "kind": "lames",
+   "pieces": 8,
+   "objects": 1
+  },
+  "S10_upperc": {
+   "kind": "clinker",
+   "pieces": 164,
+   "objects": 1
+  }
+ }
+}

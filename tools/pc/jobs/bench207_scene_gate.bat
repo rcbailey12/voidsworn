@@ -51,6 +51,8 @@ git -C "%R%" log -1 --format=%%H > "%O%\commit.txt" 2>&1
 if not exist "%R%\godot\bench\scene_gate.tscn" (set "FAILMSG=clone has no godot\bench\scene_gate.tscn; see %O%\git_log.txt" & goto fail)
 rem Use the installed watchdog, never the old checkout being measured.
 set "TMO=%~dp0..\tmo.bat"
+rem Issue 3009: the bench prints "[scene_gate] STALLED" when no frame is drawn for --stall-s seconds; stop the step there.
+set "TMO_FATAL_PATTERN=\[scene_gate\] STALLED"
 nvidia-smi > "%O%\gpu_before.txt" 2>&1
 robocopy "%VT%\build\godot\assets\ships" "%R%\godot\assets\ships" /E /XF manifest.json README.md a4_props.gd *.uid /XD test previews /NP /NDL /R:1 /W:1 > "%O%\a4copy_log.txt" 2>&1
 if errorlevel 8 (set "FAILMSG=the A4 ship copy failed (robocopy code %ERRORLEVEL%); see %O%\a4copy_log.txt" & goto fail)

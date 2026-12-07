@@ -7,6 +7,8 @@ const DIRECTORY := "user://shield_skins"
 const VERSION := "2"
 const MAX_BYTES := 32 * 1024 * 1024
 const MAX_CACHE_BYTES := 128 * 1024 * 1024
+# Checks only (issue 3197): true makes every skin a cache miss and writes nothing, so a check sees a cold bake.
+static var off := false
 
 
 static func key_for(box: AABB, faces: PackedVector3Array) -> String:
@@ -18,6 +20,8 @@ static func key_for(box: AABB, faces: PackedVector3Array) -> String:
 
 
 static func read_skin(key: String) -> Array:
+	if off:
+		return []
 	var file := FileAccess.open(_path(key), FileAccess.READ)
 	if file == null or file.get_length() < 32 or file.get_length() > MAX_BYTES:
 		return []
@@ -39,6 +43,8 @@ static func read_skin(key: String) -> Array:
 
 
 static func write_skin(key: String, arrays: Array) -> void:
+	if off:
+		return
 	var bytes := var_to_bytes(arrays)
 	if bytes.size() + 32 > MAX_BYTES:
 		return

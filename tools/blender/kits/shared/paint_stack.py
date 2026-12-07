@@ -561,6 +561,8 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
     # 2. the trim sheet: scuffs everywhere, rivet rows set back from plate edges, the zone's own rows (grille, tread, stripes)
     sc_c, sc_a = c.tile(tiles['scuffs'], L['scuff_size'])
     scuff = math_(nt, 'MULTIPLY', sc_a, z.get('scuff', L['scuff']))
+    if base_image is None and L.get('scuffs_on_edges'):
+        scuff = math_(nt, 'MULTIPLY', scuff, ramp(nt, c.edge, .32, .75))
     col = mixc(nt, col, S.BARE, math_(nt, 'MULTIPLY', scuff, .55))
     height = math_(nt, 'ADD', height, math_(nt, 'MULTIPLY', scuff, -.25))
     if L.get('scuff_roughness'):
@@ -648,6 +650,10 @@ def zone_material(S, zone, group, masks, tiles, decals, decal_atlas, joints, *, 
     col = mixc(nt, col, S.BARE, wear)
     if bare_roughness is None:
         rough = math_(nt, 'SUBTRACT', rough, math_(nt, 'MULTIPLY', wear, .30))
+    if getattr(c, 'tool_profiles', None) is not None:
+        col, height, rough, c.tool_ao = c.tool_profiles.apply(col, height, rough)
+    if base_image is None and hasattr(S, 'authored_albedo'):
+        col = S.authored_albedo(c, col)
     rough = math_(nt, 'MAXIMUM', math_(nt, 'MINIMUM', rough, 1.0), L.get('rough_floor', .05))
     if bare_roughness is not None:
         # Coat and exposed metal have separate finishes. The paint's
@@ -699,6 +705,9 @@ def _zone_outputs(m, bs, c, S, zone, group, col, height, rough, metal, normal_im
     # the bake's labelled outputs (paint3's names, so the same emit switch bakes them)
     orm = node(nt, 'ShaderNodeCombineColor'); orm.label = 'ORM'
     occ = math_(nt, 'MULTIPLY', c.ao, math_(nt, 'ADD', .5, math_(nt, 'MULTIPLY', c.aol, .5)))
+    if getattr(c, 'tool_ao', None) is not None:
+        occ = math_(nt, 'MULTIPLY', occ, c.tool_ao)
+        occ.node.label = 'TOOL_PROFILE_AO'
     if getattr(S, 'AO_FLOOR', 0.0) > 0:
         # issue 2964 run 10 (Neon r9 look): the mask floor alone left the ORM's occlusion at 0.4 x 0.7 and the zones'
         # own occlusion ramps took island texels down to 3 of 255. The stack's floor holds for the baked occlusion too.

@@ -444,7 +444,7 @@ def i8_shell(K, skin, field, x0, x1, tag, scale=1.0, leaves=8, seed=0, clamp=Non
     and pillowed (a rounded fold, not a strap); `leaves` swells ride on top of chosen long ribbons,
     growing out of their width to a chunkier middle, so the shell is layered and wraps the hull like I8_37. `scale` is the body's
     radius against the Ark's (about 2.6), so lifts and silver lines keep the Ark's proportion. `width` widens every ribbon
-    for a rounder body than the Ark's, where the same angles leave more glass showing (the kit gate, MOSAIC_MAX, decides).
+    for a rounder body than the Ark's, where the same angles leave more glass showing (mosaic_share reports it; no cap, R555).
     Returns the pearl ribbons."""
     gw = gw_kit('parts')
     L = x1 - x0
@@ -1332,8 +1332,8 @@ def ragged_break(K, name, x, width, note, jitter=None):
 # ------------------------------------------------------------------------------------------------------------ review renders
 def mosaic_share(objs, res=160):
     """R431 (Ryan Nov 23 2026): the share of the visible outside that is bare stained glass (gw_mosaic), by rays from the top,
-    the side and the battle camera's tilt (34 degrees up), over the hull's bounding box. Every Glasswright hull reads as I8_37:
-    a pearl shell with the coloured glass only in the seams and openings, so this stays at or under stack.MOSAIC_MAX."""
+    the side and the battle camera's tilt (34 degrees up), over the hull's bounding box. R555 (Ryan Dec 6 2026): a report
+    line only, no cap (the blown-glass pick may show far more glass than the old 0.42)."""
     import bpy
     from mathutils import Vector
     objs = [o for o in objs if o.type == 'MESH']
@@ -1368,15 +1368,16 @@ def mosaic_share(objs, res=160):
     return out
 
 
+def mosaic_report(code, share):
+    """the bare-glass report line (R555: no cap, nothing fails on it)"""
+    return 'MOSAIC SHARE %s %s (report only, no cap: R555)' % (code, share)
+
+
 def mosaic_gate(K, code):
-    """R431: measure the bare-glass share and stop the build above stack.MOSAIC_MAX (the review and the recipe's stage 4 build,
-    tools/blender/r209/sheet_hull.py, both call this, so no Glasswright hull exports over it)"""
+    """R431 measure, R555 report: the bare-glass share, printed on the review and the recipe's stage 4 build
+    (tools/blender/r209/sheet_hull.py both call this); the old 0.42 cap is gone, so it never stops a build"""
     share = mosaic_share(list(K.coll.objects))
-    cap = gw_kit('stack').MOSAIC_MAX
-    print('MOSAIC SHARE', code, share, 'max', cap)
-    if max(share['top'], share['battle']) > cap:
-        raise ValueError('R431: %s shows %s bare stained glass from above or the battle camera (max %.2f); widen the pearl '
-                         'so the glass shows only in the seams (kit README)' % (code, share, cap))
+    print(mosaic_report(code, share))
     return share
 
 
@@ -1399,7 +1400,7 @@ def review(mod, out):
     (out / 'fit.json').write_text(json.dumps(fit, indent=2))
     if any(fit['counts'].values()):
         raise ValueError('Fit failed: ' + str(fit['counts']))
-    share = mosaic_gate(K, mod.CODE)   # R431: pearl shell, glass only in the seams
+    share = mosaic_gate(K, mod.CODE)   # R431 measure, R555 report only (no bare-glass cap)
     dg = bpy.context.evaluated_depsgraph_get()
 
     def cost(coll):

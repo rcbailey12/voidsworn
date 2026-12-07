@@ -8,7 +8,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const { JOBS, checkPlan, makePlan, verify } = require('../../../tools/ci/plan');
 const { selectionSkips } = require('./run_all_checks');
-const { prepareTexts } = require('./workflow_patch_fixture');
+const { prepareTexts, runBlock } = require('./workflow_patch_fixture');
 const { BROWSER_ROWS } = require('../../../tools/ci/select_checks');
 
 const root = path.resolve(__dirname, '../../..');
@@ -19,9 +19,13 @@ const policyFiles = [...planFiles, 'tools/pc/facts.json',
     .map(name => 'contrib/opus/tools/' + name + '.js')];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-plan-2787-'));
 const allShards = '[1,2,3,4,5]';
-const pcRows = 'opus_job_head_tests,runner_cleanup_tests,opus_job_slots_tests,janitor_free_space_1739_tests,janitor_r455_tests,runner_job_tests';
+const pcRows = 'opus_job_head_tests,runner_cleanup_tests,opus_job_slots_tests,janitor_free_space_1739_tests,janitor_r455_tests,' +
+  'runner_job_tests,janitor_r505_tests,helper_clone_tests,relay_push_tests,mirror_lock_tests,lane_tools_refresh_selftest';
 const bookRows = 'seat_facts_tests,retired_names_lint';
 const browserRows = BROWSER_ROWS.join(',');
+const python = process.platform === 'win32' ? 'python' : 'python3';
+const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git/bin/bash.exe') : 'bash';
+const hashScript = 'tools/recipe/sheet_fixture_hash.py';
 const values = text => Object.fromEntries(text.trim().split(/\r?\n/).map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
 const write = (name, contents) => {
   const file = path.join(tmp, name);
@@ -47,7 +51,7 @@ function samples() {
     ['docs', 'docs/notes.md', 'none', '[]', 0, false, pcRows + ',r1_tests,naming_lint_game,seat_facts_tests'],
     ['docs plan', 'docs/plans/pc/guard.md', 'none', '[]', 0, false, pcRows + ',r1_tests,naming_lint_game'],
     ['effects', 'godot/fx/fx_weapons.gd', 'full', allShards, 1, false, pcRows + ',r1_tests,' + bookRows, true],  // any fx script feeds the seam test (Artoo, PR 2820)
-    ['tools', 'tools/pc/runner.ps1', 'full', allShards, 1, false, 'naming_lint_game,' + bookRows],
+    ['tools', 'tools/pc/runner.ps1', 'full', allShards, 1, false, 'r1_tests,naming_lint_game,' + bookRows],
     ['core', 'godot/rules/data/tables.json', 'full', allShards, 1, true, pcRows + ',' + bookRows, true],
     ['audio', 'godot/audio/cues.json', 'area', '[4]', 4, false, pcRows + ',r1_tests,' + bookRows],
     ['kit', 'tools/blender/build_sheets/kit.py', 'full', allShards, 1, false, pcRows + ',r1_tests,naming_lint_game,' + bookRows, true],
@@ -61,7 +65,8 @@ function samples() {
     assert.deepEqual(actual, {
       eligible: 'true', main_sha: 'a'.repeat(40), pr_head_sha: orphan ? '' : 'b'.repeat(40),
       run_standing: 'true', run_parity: String(rules), run_rules_safety: String(rules), run_game: String(game),
-      run_a16: String(a16), run_campaign_reads: String(game && !rules), game_mode: mode, game_shards: shards,
+      run_a16: String(a16), require_fresh_a16: String(label === 'kit'),
+      run_campaign_reads: String(game && !rules), game_mode: mode, game_shards: shards,
       game_core_shard: String(core), game_shard_count: '5', skip_rows: skip + ',' + browserRows,
     }, label);
     console.log(`PASS ${label}: standing=${actual.run_standing} parity=${actual.run_parity} safety=${actual.run_rules_safety} ` +
@@ -83,10 +88,9 @@ function samples() {
 
 function a16Inputs() {
   const dir = 'godot/fx/test/fixtures/';
-  const record = fs.readFileSync(path.join(root, dir, 'C19_51_unbaked.sheet.txt'), 'utf8').split(/\r?\n/);
-  const files = record.slice(1, record.findIndex(line => line.startsWith('#')));
-  assert.ok(files.length, 'record contains the hashed input paths from sheet_fixture_hash.py');
-  const runA16 = (file, options) => makePlan({ paths: [file], prHead: 'b'.repeat(40), ...options }).outputs.run_a16;
+  const files = execFileSync(python, ['-B', hashScript, '--files'], { cwd: root, encoding: 'utf8' }).trim().split(/\r?\n/);
+  const a16Plan = (file, options) => makePlan({ paths: [file], prHead: 'b'.repeat(40), ...options }).outputs;
+  const runA16 = (file, options) => a16Plan(file, options).run_a16;
   for (const file of [...files, dir + 'nested/new.glb.gz', 'godot/fx/fx_death.gd', 'godot/rules/data/tables.json']) {
     assert.equal(runA16(file), true, file);
   }
@@ -95,7 +99,76 @@ function a16Inputs() {
   assert.equal(runA16('godot/fx/fx_damage_plume.gd'), true, 'the shared plume material feeds the seam test (Artoo, PR 2820)');
   assert.equal(runA16('docs/notes.md', { forceFull: true }), true, 'forced full checks run A16');
   assert.equal(runA16(files[0], { ahead: false }), false, 'nothing ahead of main');
+  for (const file of files) assert.equal(a16Plan(file).require_fresh_a16, true, file);
+  for (const file of [hashScript, dir + 'nested/new.glb.gz', 'godot/rules/data/tables.json', files[0] + '.bak']) {
+    assert.equal(a16Plan(file, { forceFull: true }).require_fresh_a16, false, file);
+  }
+  assert.equal(a16Plan(files[0], { branchPaths: ['godot/fx/fx_death.gd'] }).require_fresh_a16, false,
+    'a hashed input found only in the broader selection must not make a stale record blocking');
+  assert.equal(a16Plan('docs/notes.md', { forceFull: true, branchPaths: null }).require_fresh_a16, true,
+    'an unreadable branch diff is unknown, so a stale record still blocks (Artoo, PR 2993)');
   console.log('PASS A16 inputs: every hashed path, fixture folder, seam dependencies and full-check override');
+}
+
+function replayA16() {
+  const checks = fs.readFileSync(path.join(root, 'contrib/codex/workflows/issue-2988/checks.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const recordStep = 'Is the A16 fixture record fresh?';
+  assert.ok(checks.includes('require_fresh_a16: ${{ steps.plan.outputs.require_fresh_a16 }}'));
+  assert.ok(checks.slice(checks.indexOf(recordStep)).startsWith(`${recordStep} (sheet_fixture_hash.py --check)\n` +
+    '        id: record\n        env:\n          REQUIRE_FRESH_A16: ${{ needs.changes.outputs.require_fresh_a16 }}\n'));
+  const script = runBlock(checks, recordStep, 10);
+  const replay = '84b8018ee';
+  const base = replay + '^';
+  const git = (...args) => execFileSync('git', args, { cwd: root, maxBuffer: 16 * 1024 * 1024 });
+  // Main runs from a shallow prepared tree that lacks this old commit; fetch it and its parent by full sha.
+  const replaySha = '84b8018eef1fb7fb395de36a31b1fa1941361943';
+  if (spawnSync('git', ['cat-file', '-e', `${replaySha}^{commit}`], { cwd: root }).status !== 0 ||
+      spawnSync('git', ['cat-file', '-e', `${replaySha}^^{commit}`], { cwd: root }).status !== 0) {
+    git('fetch', '--no-tags', '--depth=2', 'origin', replaySha);
+  }
+  const beforeScript = runBlock(git('show', `${base}:.github/workflows/checks.yml`).toString(), recordStep, 10);
+  const branchPaths = git('diff', '--name-only', '--no-renames', '-z', `${base}...${replay}`, '--').toString().split('\0').filter(Boolean);
+
+  // Materialize only the files read by the real hash check, without a historical checkout or a Blender bake.
+  const fixture = 'godot/fx/test/fixtures/C19_51_unbaked';
+  write('a16-replay/' + hashScript, git('show', `${base}:${hashScript}`));
+  const cwd = path.join(tmp, 'a16-replay');
+  const files = execFileSync(python, ['-B', hashScript, '--files'], { cwd, encoding: 'utf8' }).trim().split(/\r?\n/);
+  assert.deepEqual(branchPaths.filter(file => files.includes(file)), ['tools/recipe/export7.py']);
+  for (const file of [...files, 'godot/rules/data/tables.json', fixture + '.sheet.txt', fixture + '.glb.gz']) {
+    write('a16-replay/' + file, git('show', `${base}:${file}`));
+  }
+  const runRecord = (body, plan, ref = 'refs/heads/codex/issue-2988') => {
+    fs.writeFileSync(output, '');
+    fs.writeFileSync(summary, '');
+    const r = spawnSync(bash, ['-e', '-c', `python3() { command ${python} -B "$@"; }\n${body}`], {
+      cwd, encoding: 'utf8', timeout: 60000,
+      env: { ...process.env, GITHUB_REF: ref, REQUIRE_FRESH_A16: String(plan.require_fresh_a16),
+        GITHUB_OUTPUT: output.replace(/\\/g, '/'), GITHUB_STEP_SUMMARY: summary.replace(/\\/g, '/') },
+    });
+    assert.ifError(r.error);
+    return { status: r.status, state: values(fs.readFileSync(output, 'utf8')).state, log: r.stdout + r.stderr };
+  };
+  const prHead = 'b'.repeat(40);
+  const changed = makePlan({ paths: branchPaths, prHead }).outputs;
+  assert.equal(changed.run_a16, true);
+  const fresh = runRecord(script, changed);
+  assert.equal(fresh.status, 0, fresh.log);
+  assert.equal(fresh.state, 'fresh', 'a fresh record passes even when required');
+  write('a16-replay/tools/recipe/export7.py', git('show', `${replay}:tools/recipe/export7.py`));
+  const before = runRecord(beforeScript, changed);
+  assert.equal(before.status, 0, before.log);
+  assert.equal(before.state, 'stale', 'old branch check proceeds to the temporary bake');
+  const failed = runRecord(script, changed);
+  assert.equal(failed.status, 1);
+  assert.equal(failed.state, undefined, 'failure cannot trigger the temporary bake');
+  assert.match(failed.log, /refresh with sheet_fixture_hash\.py --bake on the PC/);
+  const unrelated = makePlan({ paths: ['godot/fx/fx_death.gd'], prHead }).outputs;
+  assert.equal(unrelated.run_a16, true);
+  assert.deepEqual(runRecord(script, unrelated), runRecord(beforeScript, unrelated), 'unrelated branch still gets the temporary bake');
+  const main = makePlan({ main: true }).outputs;
+  assert.deepEqual(runRecord(script, main, 'refs/heads/main'), runRecord(beforeScript, main, 'refs/heads/main'));
+  console.log('PASS 84b8018ee replay: stale A16 record now fails on the input-changing branch, with unrelated branch and main unchanged');
 }
 
 function standingPlan(skipRows, { planRows = skipRows, status = 0 } = {}) {
@@ -133,7 +206,8 @@ async function realGit() {
   for (const file of changedPolicy) write('candidate/' + file, fs.readFileSync(path.join(root, file)));
   git('add', '--', ...changedPolicy);
   commit('godot/rules/core.gd', 'main code edit');
-  for (let i = 2; i < 47; i++) git('commit', '-qm', 'advance main ' + i, '--allow-empty');
+  commit('tools/recipe/export7.py', 'main-only A16 input edit');
+  for (let i = 3; i < 47; i++) git('commit', '-qm', 'advance main ' + i, '--allow-empty');
   const pin = git('rev-parse', 'HEAD');
   git('remote', 'add', 'origin', '.');
   git('clone', '-q', cwd, trusted);
@@ -200,6 +274,7 @@ async function realGit() {
     assert.equal(exact.outputs.pr_head_sha, head);
     assert.equal(exact.outputs.game_shards, '[4]', 'main-only code must not pollute branch selection');
     assert.equal(exact.outputs.game_core_shard, 4);
+    assert.equal(exact.outputs.require_fresh_a16, false, 'a hashed input changed only on main');
     assert.equal(git('rev-list', '--count', `${head}..${pin}`), '47');
     const tree = git('merge-tree', '--write-tree', head, pin);
     const branchDiff = git('diff', '--name-only', `${pin}...${head}`);
@@ -228,6 +303,14 @@ async function realGit() {
     await assert.rejects(checkCandidate(branchEnv, { pulls: () => { throw Error('API unavailable'); } }), /API unavailable/);
     const manual = await checkCandidate({ ...branchEnv, GITHUB_EVENT_NAME: 'workflow_dispatch' }, { pulls: () => [pr] });
     assert.equal(manual.outputs.game_shards, allShards);
+    assert.equal(manual.outputs.run_a16, true);
+    assert.equal(manual.outputs.require_fresh_a16, false, 'forcing A16 does not require a fresh record');
+    const a16Head = commit('tools/recipe/paint_guard.py', 'branch A16 input edit');
+    const a16Pr = { ...pr, head: { ...pr.head, sha: a16Head } };
+    const a16 = await checkCandidate({ ...branchEnv, GITHUB_SHA: a16Head }, { pulls: () => [a16Pr] });
+    assert.equal(a16.outputs.run_a16, true);
+    assert.equal(a16.outputs.require_fresh_a16, true, 'a branch-only hashed edit requires a fresh record');
+    git('checkout', '-q', '--detach', head);
 
     const resultsFor = outputs => Object.fromEntries([
       ['changes', { result: 'success', outputs: Object.fromEntries(Object.entries(outputs).map(([k, v]) => [k, String(v)])) }],
@@ -454,6 +537,7 @@ function godotWiring() {
   try {
     samples();
     a16Inputs();
+    replayA16();
     await realGit();
     godotWiring();
   } finally {

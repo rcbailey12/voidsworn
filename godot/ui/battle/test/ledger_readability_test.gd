@@ -455,6 +455,14 @@ func _fixed_orders(h, tag: String) -> void:
 	burn.merge({"burn_line": "3-hex burn: 1 of 1 guns", "line": "In reach after a 3-hex burn: 1 of 1 guns."}, true)
 	feed(h, {"card": card, "target": burn, "ship": ship("Unyielding Oath", "Vigil", ws, orders(true).filter(func(o): return o.act != "ability") + [reload])})
 	var dense := _order_cells(L)
+	# issue 3001 (UX07): the plan's key row meets the 17 px floor and clears every other word on the sheet
+	var key_rows: Array = L.items.filter(func(it): return it.role == "keys")
+	check(key_rows.size() == 1 and float(key_rows[0].size) >= 17.0,
+		"%s: UX07: the plan-key row is 17 px or more (%s)" % [tag, str(key_rows[0].size) if key_rows.size() == 1 else "missing"])
+	if key_rows.size() == 1:
+		var kr := Rect2(key_rows[0].x, key_rows[0].y, key_rows[0].w, key_rows[0].h).grow(-1)
+		var hits_words: Array = L.items.filter(func(it): return it != key_rows[0] and kr.intersects(Rect2(it.x, it.y, it.w, it.h).grow(-1)))
+		check(hits_words.is_empty(), "%s: UX07: the plan-key row overlaps no other words (%s)" % [tag, str(hits_words.map(func(it): return it.t))])
 	var reload_hit: Array = L.hits.filter(func(hit): return hit.act == "ability")
 	check(first == dense and first.size() == 2, "%s: Council 13: End ship and Next ship stay put with more orders and plan keys" % tag)
 	check(L.items.any(func(it): return it.t == "Reload") and reload_hit.size() == 1 and str(reload_hit[0].tip).contains("Use after launching"),

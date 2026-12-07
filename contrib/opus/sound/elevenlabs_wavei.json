@@ -1,12 +1,12 @@
 {
  "batch": "elevenlabs_wavei",
  "gate": 3,
- "made_for": "issue 2612, Sound Wave I",
- "note": "Stage only. Four candidates per row. The Board runs generation, Neon ear-reviews, and Ryan picks before wiring ships.",
+ "made_for": "issue 3147, Sound J1 (old sounds out); first staged as Wave I in issue 2612",
+ "note": "Stage only. Four candidates per row. The Board runs generation on the PC after Ryan's own words in the Board thread (R457), Neon ear-reviews, Ryan picks the Chorus and Glasswright rows, then wiring waits for 3118 and 3125. Neon 2652 preflight applied: no stone wording on Eclipse rows, no-static rule and soft top on every prompt, acid_sizzle, shield_sputter and hit_heavy.deathless added. Sting rows dropped (issue 3115). engine_pack dropped: every faction and craft engine route already plays an ElevenLabs keeper. Masters trim to the onset and take the 8 kHz soft top (master_keepers.py).",
  "sfx_model": "eleven_text_to_sound_v3",
- "max_credits": 5744,
+ "max_credits": 5074,
  "waves": {
-  "I": [
+  "J1": [
    "boom_s_chorus_wavei",
    "death_tail_chorus_wavei",
    "death_vent_chorus_wavei",
@@ -27,9 +27,9 @@
    "hit_heavy_debris_wavei",
    "lance_charge_deathless_nlance_wavei",
    "wreck_deathless_wavei",
-   "sting_win_wavei",
-   "sting_loss_wavei",
-   "engine_pack_wavei"
+   "hit_heavy_deathless_j1",
+   "acid_sizzle_j1",
+   "shield_sputter_j1"
   ]
  },
  "items": [
@@ -42,7 +42,7 @@
    "material": "bio",
    "seconds": 1.1,
    "influence": 0.7,
-   "prompt": "A living starship's escort-sized chitin hull bursts in one compact pressure hit, with a thick wet body and a short scatter of hard cartilage fragments. Immediate attack, soft top, quick natural decay.",
+   "prompt": "A living starship's escort-sized chitin hull bursts in one compact pressure hit, with a thick wet body and a short scatter of hard cartilage fragments. Immediate attack, soft top, quick natural decay. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
@@ -54,7 +54,7 @@
    "material": "bio",
    "seconds": 4,
    "influence": 0.7,
-   "prompt": "Residual pressure after a living starship has already split. Heavy folds of tissue settle slowly with a damp low-mid resonance and faint fibrous movement that fades smoothly to silence. No new impact.",
+   "prompt": "Residual pressure after a living starship has already split. Heavy folds of tissue settle slowly with a damp low-mid resonance and faint fibrous movement that fades smoothly to silence. No new impact. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
@@ -66,7 +66,7 @@
    "material": "bio",
    "seconds": 0.6,
    "influence": 0.7,
-   "prompt": "A brief pulse of dense air escapes a split pressure sac deep inside a living starship. Soft low-mid texture with a damp edge. Starts immediately and exhausts quickly in one beat.",
+   "prompt": "A brief pulse of dense air escapes a split pressure sac deep inside a living starship. Soft low-mid texture with a damp edge. Starts immediately and exhausts quickly in one beat. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
@@ -78,7 +78,7 @@
    "material": "bio",
    "seconds": 0.8,
    "influence": 0.7,
-   "prompt": "One short chain of dull fibrous snaps travels down the cartilage ribs of a living starship. Each thud is smaller than the last. Damp, close and dry, with a clean stop and no explosion.",
+   "prompt": "One short chain of dull fibrous snaps travels down the cartilage ribs of a living starship. Each thud is smaller than the last. Damp, close and dry, with a clean stop and no explosion. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
@@ -90,7 +90,7 @@
    "material": "bio",
    "seconds": 1.5,
    "influence": 0.7,
-   "prompt": "Broken chitin plates drifting off a living starship contract as the tissue cools. Sparse muted cartilage ticks and a short, soft fibrous creak, all much quieter than the hull break.",
+   "prompt": "Broken chitin plates drifting off a living starship contract as the tissue cools. Sparse muted cartilage ticks and a short, soft fibrous creak, all much quieter than the hull break. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
@@ -102,7 +102,7 @@
    "material": "bio",
    "seconds": 1.2,
    "influence": 0.7,
-   "prompt": "Pressure bleeds from a deep chamber in a wrecked living starship. A single soft, hollow exhale through collapsed tissue tapers slowly to silence. Restrained and close, with no blast.",
+   "prompt": "Pressure bleeds from a deep chamber in a wrecked living starship. A single soft, hollow exhale through collapsed tissue tapers slowly to silence. Restrained and close, with no blast. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
@@ -114,7 +114,7 @@
    "material": "bio",
    "seconds": 0.6,
    "influence": 0.7,
-   "prompt": "One massive cartilage rib gives way under load inside a living starship. A short, fibrous snap with a damp low-mid knock and quick decay. Immediate attack, no explosion.",
+   "prompt": "One massive cartilage rib gives way under load inside a living starship. A short, fibrous snap with a damp low-mid knock and quick decay. Immediate attack, no explosion. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
@@ -126,7 +126,7 @@
    "material": "bio",
    "seconds": 1.2,
    "influence": 0.7,
-   "prompt": "The living drive inside a great chitin starship loses its steady resonant pulse. A damp muscular contraction drops in pitch and level in one smooth motion and fades to silence, without a burst.",
+   "prompt": "The living drive inside a great chitin starship loses its steady resonant pulse. A damp muscular contraction drops in pitch and level in one smooth motion and fades to silence, without a burst. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
@@ -138,7 +138,7 @@
    "material": "glass",
    "seconds": 1.1,
    "influence": 0.7,
-   "prompt": "An escort-sized prism starship's thick crystal hull bursts in one short pressure hit. Heavy glass facets fracture with a compact low-mid knock and a brief muted scatter. Immediate attack, soft top, quick natural decay.",
+   "prompt": "An escort-sized prism starship's thick crystal hull bursts in one short pressure hit. Heavy glass facets fracture with a compact low-mid knock and a brief muted scatter. Immediate attack, soft top, quick natural decay. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
@@ -150,7 +150,7 @@
    "material": "glass",
    "seconds": 2.2,
    "influence": 0.7,
-   "prompt": "A capital starship made of ten-meter-thick optical crystal ruptures in one colossal pressure hit. The prism lattice collapses with a dense low-mid body and broad, dark glass resonance that decays smoothly. Soft top.",
+   "prompt": "A capital starship made of ten-meter-thick optical crystal ruptures in one colossal pressure hit. The prism lattice collapses with a dense low-mid body and broad, dark glass resonance that decays smoothly. Soft top. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
@@ -162,7 +162,7 @@
    "material": "glass",
    "seconds": 4,
    "influence": 0.7,
-   "prompt": "Residual resonance after a capital prism hull has already split. Deep optical crystal slabs sustain a dark, uneven chord that thins slowly to silence, like vibration passing through thick glass. No new impact.",
+   "prompt": "Residual resonance after a capital prism hull has already split. Deep optical crystal slabs sustain a dark, uneven chord that thins slowly to silence, like vibration passing through thick glass. No new impact. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
@@ -174,7 +174,7 @@
    "material": "glass",
    "seconds": 0.6,
    "influence": 0.7,
-   "prompt": "Trapped pressure escapes briefly through a narrow seam in a thick prism-starship hull. A short dry air pulse carries a faint, low glass resonance, starting at once and fading smoothly.",
+   "prompt": "Trapped pressure escapes briefly through a narrow seam in a thick prism-starship hull. A short dry air pulse carries a faint, low glass resonance, starting at once and fading smoothly. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
@@ -186,7 +186,7 @@
    "material": "glass",
    "seconds": 0.8,
    "influence": 0.7,
-   "prompt": "Stress runs down a line of thick glass ribs inside a prism starship. A tight series of muted crystal ticks in descending pitch, close and dry, with no explosion.",
+   "prompt": "Stress runs down a line of thick glass ribs inside a prism starship. A tight series of muted crystal ticks in descending pitch, close and dry, with no explosion. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
@@ -198,7 +198,7 @@
    "material": "glass",
    "seconds": 1.5,
    "influence": 0.7,
-   "prompt": "Thick optical crystal fragments from a prism starship contract as they cool. Two or three quiet, rounded glass ticks with short dark resonances and space between them. Much softer than the hull break.",
+   "prompt": "Thick optical crystal fragments from a prism starship contract as they cool. Two or three quiet, rounded glass ticks with short dark resonances and space between them. Much softer than the hull break. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
@@ -210,7 +210,7 @@
    "material": "glass",
    "seconds": 1.2,
    "influence": 0.7,
-   "prompt": "A fractured prism-starship wreck slowly bleeds trapped pressure through a long channel in its crystal hull. One hollow air release with a faint low glass resonance that tapers to silence.",
+   "prompt": "A fractured prism-starship wreck slowly bleeds trapped pressure through a long channel in its crystal hull. One hollow air release with a faint low glass resonance that tapers to silence. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
@@ -222,7 +222,7 @@
    "material": "glass",
    "seconds": 1,
    "influence": 0.7,
-   "prompt": "A thick optical prism in a starship drive loses its field. Two low glass harmonics sag and fade together in one smooth motion, ending in a soft, muted resonant stop.",
+   "prompt": "A thick optical prism in a starship drive loses its field. Two low glass harmonics sag and fade together in one smooth motion, ending in a soft, muted resonant stop. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
@@ -234,7 +234,7 @@
    "material": "bio",
    "seconds": 0.7,
    "influence": 0.7,
-   "prompt": "A sixty-meter bone-and-sinew tendril takes tension against a starship hull. A close, wet fibrous cinch and muted cartilage flex, one quick gesture with a soft top and no explosion.",
+   "prompt": "A sixty-meter bone-and-sinew tendril takes tension against a starship hull. A close, wet fibrous cinch and muted cartilage flex, one quick gesture with a soft top and no explosion. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
@@ -245,7 +245,7 @@
    "group": "wave_i_replacements",
    "seconds": 0.8,
    "influence": 0.7,
-   "prompt": "A brief scatter of dense armor chips settling against a steel starship hull just after a heavy hit. Muted low-mid taps thin fast into silence. This is the quiet debris decay only, with no primary impact.",
+   "prompt": "A brief scatter of dense armor chips settling against a steel starship hull just after a heavy hit. Muted low-mid taps thin fast into silence. This is the quiet debris decay only, with no primary impact. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
@@ -254,10 +254,10 @@
    "cue": "lance_charge variant deathless.nlance",
    "today": "lance_charge",
    "group": "wave_i_replacements",
-   "material": "obsidian",
+   "material": "alloy",
    "seconds": 0.5,
    "influence": 0.7,
-   "prompt": "An Eclipse starship's Null Lance takes load in a dark obsidian throat. A compact hollow low-mid resonance tightens immediately and seats with a muted stone lock, then decays. One controlled charging gesture, no discharge.",
+   "prompt": "An Eclipse starship's Null Lance takes load in a thick matte dark-alloy monolith throat. A compact hollow low-mid resonance tightens immediately and seats with a muted heavy lock, then decays. One controlled charging gesture, no discharge. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
@@ -266,45 +266,46 @@
    "cue": "wreck variant deathless",
    "today": "wreck",
    "group": "wave_i_replacements",
-   "material": "obsidian",
+   "material": "alloy",
    "seconds": 2.2,
    "influence": 0.7,
-   "prompt": "The obsidian ribs of a dead Eclipse starship settle against broad basalt slabs. A slow, dry low-mid grind ends in one dull stone knock and a short hollow decay. Close and restrained, with a soft top.",
+   "prompt": "The dark-alloy ribs of a dead Eclipse starship settle against broad matte monolith plates. A slow, dry low-mid grind ends in one dull heavy thud and a short cold hollow decay. Close and restrained, dark top. No wood or door knocks. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
-   "id": "sting_win_wavei",
+   "id": "hit_heavy_deathless_j1",
    "kind": "sfx",
-   "cue": "sting_win",
-   "today": "sting_win",
-   "group": "wave_i_replacements",
-   "seconds": 1.1,
+   "cue": "hit_heavy variant deathless",
+   "today": "hit_heavy (Eclipse falls back to imp_metal_heavy plus old pack debris)",
+   "group": "j1_new",
+   "material": "alloy",
+   "seconds": 1,
    "influence": 0.7,
-   "prompt": "A short, quiet tabletop-style victory cue for a fleet tactics game. Two warm, dry felted strikes form a small upward interval and resolve immediately. Soft top and natural decay, no fanfare.",
+   "prompt": "A heavy blow drives into the thick matte dark-alloy monolith hull of an Eclipse starship. One dense, cold hollow low-mid impact with a short dark cavity resonance underneath. Starts at once, close and centered, firm attack with a short soft decay. No wood or door knocks. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
-   "id": "sting_loss_wavei",
+   "id": "acid_sizzle_j1",
    "kind": "sfx",
-   "cue": "sting_loss",
-   "today": "sting_loss",
-   "group": "wave_i_replacements",
-   "seconds": 1.2,
+   "cue": "acid_sizzle",
+   "today": "acid_sizzle (old pack lasSear, sfx.gd ACID_SIZZLE)",
+   "group": "j1_new",
+   "material": "bio",
+   "seconds": 1,
    "influence": 0.7,
-   "prompt": "A short, quiet tabletop-style defeat cue for a fleet tactics game. Two subdued felted strikes form a small downward interval and come to rest. Soft top and natural decay, no fanfare.",
+   "prompt": "Corrosive acid eats into a starship armor plate, heard close through the hull. A quiet, damp low-mid seethe with a few soft bubbling pops, starting at once and fading smoothly to silence. Muffled and dark, one short beat, no sharp hiss, no fire. No static, no crackle, no sputter, no shrill or harsh high end.",
    "takes": 4
   },
   {
-   "id": "engine_pack_wavei",
+   "id": "shield_sputter_j1",
    "kind": "sfx",
-   "cue": "engine variant pack",
-   "today": "engine",
-   "group": "wave_i_engines",
-   "seconds": 6,
-   "influence": 0.65,
-   "prompt": "A steady starship drive heard close through a solid hull. A rounded low-mid turbine body under a faint air-bearing texture. Constant pitch and level, identical start and finish, no ramp, pass-by or rhythm.",
-   "takes": 4,
-   "loop": true
+   "cue": "shield_sputter",
+   "today": "shield_sputter (old pack arc plus patterShield, sfx.gd SHIELD_SPUTTER)",
+   "group": "j1_new",
+   "seconds": 0.6,
+   "influence": 0.7,
+   "prompt": "A damaged starship energy shield falters for a moment. Three quick, soft low-mid pressure pulses stutter, weaken and drop out, starting at once. Close and centered with a rounded dark top. A failing barrier, not an impact. No static, no crackle, no electric buzz, no shrill or harsh high end.",
+   "takes": 4
   }
  ]
 }

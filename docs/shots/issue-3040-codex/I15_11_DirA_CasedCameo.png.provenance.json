@@ -1,0 +1,100 @@
+{
+  "source_commit": "2fe5a6c99d7264a8309b37179c1b924bffec43aa",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "I15_11_DirA_CasedCameo.png",
+  "date": "2026-12-06T13:00:03Z",
+  "sources": [
+    {
+      "source_commit": "2fe5a6c99d7264a8309b37179c1b924bffec43aa",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    671,
+    276,
+    720
+  ],
+  "strip_size": [
+    276,
+    49
+  ],
+  "strip_sha256": [
+    "5679fc97c977a2688013e196a8f924fceafad0bb6154c9976a9d205170bb573e"
+  ],
+  "stamp_template_sha256": "5679fc97c977a2688013e196a8f924fceafad0bb6154c9976a9d205170bb573e",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARQAAAAxCAIAAACUBMEfAAAAoklEQVR4nO3VMREAIAADMUAAKwLw7xEN/JzsHf8697kD+LfCBhAPdJ4HIvFAJB6IxAOReCASD0TigUg8EIkHIvFAJB6IxAOReCASD0TigUg8EIkHIvFAJB6IxAOReCASD0TigUg8EIkHIvFAJB6IxAOReCASD0TigUg8EIkHIvFAJB6IxAOReCASD0TigUg8EIkHIvFAJB6IxAOReCASD4zmAaIyAKrUDq4sAAAAAElFTkSuQmCC"
+  ],
+  "image_sha256": "2eb2d51197a9ae2bc7edfdb5ad2c9b017a257c180d605b98f7cb4d93cbaa9db8",
+  "issue": 3040,
+  "ship": "I15_11",
+  "concept_source": {
+    "method": "Built-in Codex image generation with editorial labels and matched crops",
+    "direction": "A",
+    "reference": {
+      "relay": "pc-out-2964r12",
+      "path": "bench_20261206_r12_872519d5/rest60/I15_11_O1_rest__c60.png",
+      "local_filename": "I15_11_O1_rest__c60.png",
+      "camera": 60,
+      "image_sha256": "e7e4ab381ab8e745babd13cc79282b2b518a623444805ff9e68dfe496fc05912",
+      "capture_revision": "872519d527ba8d03f2997e27defc5b59fcbe4390",
+      "capture_overlay": "cea01eb72b39bf777b0b463eaa5aa9ff9ab23930a196180e862982ab484c82f3",
+      "relay_commit": "d2a8b0c8ef1985fa6dcda754b39b38cbea307d38"
+    },
+    "references": [
+      {
+        "relay": "pc-out-2964r12",
+        "path": "bench_20261206_r12_872519d5/rest60/I15_11_O1_rest__c60.png",
+        "local_filename": "I15_11_O1_rest__c60.png",
+        "camera": 60,
+        "image_sha256": "e7e4ab381ab8e745babd13cc79282b2b518a623444805ff9e68dfe496fc05912",
+        "capture_revision": "872519d527ba8d03f2997e27defc5b59fcbe4390",
+        "capture_overlay": "cea01eb72b39bf777b0b463eaa5aa9ff9ab23930a196180e862982ab484c82f3",
+        "relay_commit": "d2a8b0c8ef1985fa6dcda754b39b38cbea307d38"
+      },
+      {
+        "relay": "pc-out-2964r12",
+        "path": "bench_20261206_r12_872519d5/iris_front/I15_11_lance0_iris_open_front__c60.png",
+        "local_filename": "I15_11_lance0_iris_open_front__c60.png",
+        "camera": 60,
+        "image_sha256": "ae2598446d410d9ec2db513a58a201c62a60ff10df2d617b393ec26a58f3d35a",
+        "capture_revision": "872519d527ba8d03f2997e27defc5b59fcbe4390",
+        "capture_overlay": "cea01eb72b39bf777b0b463eaa5aa9ff9ab23930a196180e862982ab484c82f3",
+        "relay_commit": "d2a8b0c8ef1985fa6dcda754b39b38cbea307d38"
+      },
+      {
+        "relay": "pc-out-2964r8",
+        "path": "proof_20261206_r8_c6fe3599/cam170/I15_11_battle__c170.png",
+        "local_filename": "I15_11_battle__c170.png",
+        "camera": 170,
+        "image_sha256": "0f6fac4d906704950990cdb4c316a97b68dad857611825bffadb036f1f08dc6b",
+        "capture_revision": "c6fe3599b904c685fd8e6bb9fc2ef9c16a207d09",
+        "capture_overlay": "0fc50d0a564a93b13a3bd34a5eeb95e37caf8978ca412737a1e634b7e2cdd867",
+        "relay_commit": "d30423b5163fb3a444423ff70cba4cec7ca93bc0"
+      }
+    ],
+    "design_report_commit": "ff5368bf",
+    "studies": [
+      {
+        "direction": "A",
+        "concept": "I15_11_DirA_CasedCameo.png",
+        "generated_sha256": "b803c1960dd7afe77231fe18af080f425676d3fb1bbf372fda02abd1497f36e5"
+      }
+    ],
+    "prompts": {
+      "A": [
+        "Create a wide landscape 3:2 photoreal game vehicle concept STUDY, image-to-image paintover of the Glasswright Prism I15_11. Reference 1 is the EXACT cam 60 main panel framing, reference 2 is existing Iris open closeup (replace plug), reference 3 is battle distance reference confirming the complete short-nose twin-pod silhouette. Layout precise as a clean two-tier design board with straight panel divisions and NO labels or text (typography added later). Top 65% is ONE unbroken main image. Lock cam 60 angle, object positions and direction to reference 1. Bows point RIGHT, two lances at right and stern cropped at LEFT as in ref 1. Keep exact pair of parallel pods and width/spacing and bow shank length, two curved fused bridges over a dark seafoam-lit cleft, aft small folded bud and forward O1 dorsal barrel above cleft. Bottom 35% is a three-panel strip in equal column widths: 1) closeup twin mini-views same continuous lance neck, closed and open with 7 flush spiral pearl blades and optical center; 2) main O1 R1B rolled-flute barrel in two mini-views side by side, forward rest and yawed 90 degrees on the identical smooth round glass neck; 3) close detail of small R2B folded bud on aft dorsal shoulder. Weapon silhouette is sci-fi optical glass. Absolutely no photomontage pieces in the main view, no diagrams or callouts. Show that every feature flows out of one integral blown-glass gather, satin etched warm pearl with slight rose-lilac nacre, fine optical micro-etch, warm ivory vs deep marbled swirls of amber, amethyst, emerald and sapphire. Jewel material is dense opaque marbled glass with reflected depth, not hollow and not gems sewn into jewelry. Convincing sculpted depth and fire-polished slopes. Elite crafted space warship, lighting comparable to reference 1, subtle reflections, no excessive glowing lines, no seams, no fixtures, no bolts, no straps, no drop shadows from free ribbons, no plaster bridge, no white bow sock, no rosettes, no cartilage, no wear. Keep main image dark navy starfield and panels dark navy.\nDirection A. Cased Cameo Gather. Thick continuous cameo pearl vessel for each pod with rolling sculpted helical swells, well-carved long sweeping meniscus windows revealing deeply recessed molten-marbled core. Smooth hourglass-filleted glass bridges, flowing swells at roots. Shell necks seamlessly into subtly fluted Iris. Taut concave swept collar extends into sleek canted R1B flute. Small flame-folded R2B.",
+        "Revision: preserve camera and layout. Remove the plug-shaped color border at both lance roots and in the iris insets. Carry nacre and jewel threads through an uninterrupted glass neck. Reinforce the separate pods, fused mounts, and the specific direction's hull treatment."
+      ]
+    }
+  }
+}

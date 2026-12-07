@@ -34,6 +34,12 @@
 #   - an Interior Kit V2 export (issue 1743: voidsworn_destruct.interior_kit 2) has a room surface without interior UVs, a painted
 #     room material without the shared trim maps (base colour, ORM, normal, occlusion), or a room off the faction's interior
 #     table in godot/fx/faction_looks.json (R420); interior triangles over INTERIOR_SHARE_MAX of the ship are reported only (rule 3.9).
+#     Look numbers never fail (R555, R556, Ryan Dec 6 2026): a wall over the WALL_MAX value or trim light over the emission area
+#     guide is a WARNING line (judged by eye on the sheet), exit 0.
+#   - a hull or parts map is smaller than its R411 band (hardpoints.map_size, the floor; RULEBOOK 5.18). A map LARGER than the
+#     band passes (R555: bands are minimums, never ceilings). A trim+mask pilot ship (issue 3065: the ship json sets trim_mask,
+#     R554, on V16_37 or I15_11 only: TRIM_MASK_PILOTS; the mark on any other hull fails) is checked for its trim sheet and mask
+#     instead of the per-ship floor (trim_mask_problems).
 #   - turrets (issue 560, RULEBOOK 6.17; docs/ship_pipeline/HARDPOINTS.md "Turrets"): a turret the kit marks (a ship json part
 #     whose part is 'turret', or the asset extras turrets_marked the export recorded from the blend) has no turret_<n> node of its
 #     own (the export merged it into the ship mesh), or one of its muzzles hangs on the ship node instead of under its turret; a
@@ -203,9 +209,10 @@ def _map_mean(g, out, contract, tex):
 
 def interior_palette(g, out, contract, fac, mats, notes):
     """R420 (Ryan, Nov 22; contrib/opus/plans/global_cohesion_standard.md 6.1): every painted V2 room material names its role
-    (interior_role, from the faction's role table, never a kit.py zone colour); walls stay under the shared value ceiling; no
-    surface but the core carries a constant light and trim light stays inside the area budget; the faction guards hold
-    (Chorus: no metal, no glowing bone, no magenta or neon lime; Glasswrights: no metal; Eclipse: no green)."""
+    (interior_role, from the faction's role table, never a kit.py zone colour); no surface but the core carries a constant light;
+    the faction guards hold (Chorus: no metal, no glowing bone, no magenta or neon lime; Glasswrights: no metal; Eclipse: no green).
+    R555 (Ryan Dec 6 2026): a wall over the value guide (WALL_MAX) or trim light over the area guide (EMISSION_AREA_MAX) is a
+    look number, so it goes to notes as a WARNING line for the sheet and never fails the export."""
     import interior_trim as IT
     probs = []; rows = []
     chorus = fac in ('chorus',); glass = fac in ('ithar', 'glasswright', 'glasswrights'); eclipse = fac in ('deathless', 'eclipse')
@@ -242,8 +249,8 @@ def interior_palette(g, out, contract, fac, mats, notes):
         orm = _map_mean(g, out, contract, pbr.get('metallicRoughnessTexture'))
         metal = float(pbr.get('metallicFactor', 1.0)) * (orm[2] if orm is not None else 1.0)
         rows.append(f'{name} {role} albedo {alb.mean():.3f} light {light.mean():.3f}')
-        if role not in IT.EXEMPT and alb.mean() > table.get('wall_max', IT.WALL_MAX) + .005:
-            probs.append(f'interior palette: {name} ({role}) albedo {alb.mean():.3f} is over the {table.get("wall_max", IT.WALL_MAX)} wall ceiling')
+        if role not in IT.EXEMPT and alb.mean() > table.get('wall_max', IT.WALL_MAX) + .005:      # R555: a warning, never a fail
+            notes.append(f'WARNING: interior palette: {name} ({role}) albedo {alb.mean():.3f} is over the {table.get("wall_max", IT.WALL_MAX)} wall value guide (judge by eye)')
         if role not in table['roles']:
             probs.append(f'interior palette: {name} role {role} is not in this faction\'s interior table')
         else:      # the albedo is the table's colour for that role and zone, within the zone shift (and the map's rounding)
@@ -256,8 +263,8 @@ def interior_palette(g, out, contract, fac, mats, notes):
                 probs.append(f'interior palette: {name} ({role}) has a constant light; only the core may')
             elif role in table.get('unlit', []) and light.max() > 1e-4:
                 probs.append(f'interior palette: {name} ({role}) is lit; the faction table keeps {role} unlit')
-            elif light.mean() > area_max + .005:
-                probs.append(f'interior palette: {name} ({role}) light {light.mean():.3f} is over the faction\'s {area_max} emission budget')
+            elif light.mean() > area_max + .005:      # R555: a warning, never a fail
+                notes.append(f'WARNING: interior palette: {name} ({role}) light {light.mean():.3f} is over the faction\'s {area_max} emission guide (judge by eye)')
         if chorus:
             if metal > .01: probs.append(f'interior palette: Chorus {name} carries metal ({metal:.2f})')
             if role == 'bone' and light.max() > 0: probs.append(f'interior palette: Chorus bone {name} glows')
@@ -269,6 +276,57 @@ def interior_palette(g, out, contract, fac, mats, notes):
                 if green(c): probs.append(f'interior palette: Eclipse {name} {what} is green')
     notes.append('interior palette (R420): ' + '; '.join(rows))
     return probs
+
+def map_floor_split(sizes, floor):
+    """R411 floors (R555: never ceilings): the maps with a side under the floor (fail) and those over it (passed, reported)"""
+    return sorted(u for u, v in sizes.items() if min(v) < floor), sorted(u for u, v in sizes.items() if max(v) > floor)
+
+
+# R554 (Ryan Dec 6 2026): the trim+mask pilot runs on these two hulls only (Artoo on PR 3074: a copied ship json must not opt
+# another hull out of the R411 floor). A third hull joins only when the fleet standard changes after Ryan sees the pilot.
+TRIM_MASK_PILOTS = ('V16_37', 'I15_11')
+
+
+def trim_mask_ship(ship):
+    """issue 3065 (R554 pilot): the ship json marks a trim+mask pilot ship (one shared faction trim sheet plus one small mask
+    per ship) and the hull is one of TRIM_MASK_PILOTS, so the per-ship R411 map floor does not apply to it"""
+    return bool(ship.get('trim_mask')) and (ship.get('game_code') or ship.get('ship')) in TRIM_MASK_PILOTS
+
+
+def trim_mask_refused(ship):
+    """a trim_mask mark on a hull outside the R554 pilot: a problem (the normal floor still applies to it)"""
+    code = ship.get('game_code') or ship.get('ship')
+    if ship.get('trim_mask') and code not in TRIM_MASK_PILOTS:
+        return [f'trim+mask pilot: {code} sets trim_mask but R554 pilots it on {" and ".join(TRIM_MASK_PILOTS)} only']
+    return []
+
+
+def trim_mask_problems(ship, out, code, imgs):
+    """the trim+mask pilot (issue 3065, R554): stage 7's report (<code>_export.json) lists the shared trim sheet maps and the
+    ship's mask maps under "trim_mask": {"sheet": [uri, ...], "mask": [uri, ...]}. Each list holds at least one map, every map
+    is one the glb names, is in the folder and has a readable size. No size floor or ceiling binds a pilot map (R556); the
+    sizes are reported. Returns (problems, notes)."""
+    probs, notes = [], []
+    rep = os.path.join(out, code + '_export.json')
+    tm = (json.load(open(rep)).get('trim_mask') if os.path.exists(rep) else None) or {}
+    if not isinstance(tm, dict):
+        return ['trim+mask pilot: the export report\'s "trim_mask" is not a {"sheet": [...], "mask": [...]} block'], notes
+    named = {u for u in imgs if u}
+    for part in ('sheet', 'mask'):
+        uris = tm.get(part) or []
+        if not uris:
+            probs.append(f'trim+mask pilot: the export report lists no trim_mask {part} maps (the ship json sets trim_mask)'); continue
+        rows = []
+        for u in uris:
+            if u not in named: probs.append(f'trim+mask pilot: {part} map {u} is not named by the glb'); continue
+            if not os.path.exists(os.path.join(out, u)): probs.append(f'trim+mask pilot: {part} map {u} is not in the folder'); continue
+            wh = image_size(os.path.join(out, u))
+            if not wh: probs.append(f'trim+mask pilot: {part} map {u} size could not be read from its header'); continue
+            rows.append(f'{u} {wh[0]}x{wh[1]}')
+        if rows: notes.append(f'trim+mask pilot {part} maps: ' + ', '.join(rows))
+    notes.append('trim+mask pilot (issue 3065): the per-ship R411 map floor is not applied to this ship')
+    return probs, notes
+
 
 def main():
     a = sys.argv[1:]; shipj, out = a[0], a[1]; kw = dict(x.split('=', 1) for x in a[2:] if '=' in x)
@@ -600,11 +658,16 @@ def main():
     if not unb:
         sp, sn = LOSSLESS.source_problems(kw.get('src'), ship.get('cell') or ship['ship'], code, need=bool(kw.get('src')) and ship.get('bake') == 'stack')
         probs.extend(sp); notes.extend(sn)
-    # Artoo on PR 1724: the hull and parts maps are measured as written, against the R411 band target (stage 7's own report
+    # Artoo on PR 1724: the hull and parts maps are measured as written, against the R411 band floor (stage 7's own report
     # target when it ran with maps=); a smaller older bake is never upscaled, so it fails here until stage 5 rebakes it
     # Board audit on PR 1724: strike craft are checked too (their band is 1024, the point of R411 for craft), and both sides of
-    # every map count: a 4096 x 2048 map is under a 4096 target, and anything over the target was not resized
-    if not unb:
+    # every map count: a 4096 x 2048 map is under a 4096 target. R555 (Ryan Dec 6 2026): the band is a floor, never a ceiling,
+    # so a map larger than its band passes (reported in the notes). A trim+mask pilot ship (issue 3065) is checked for its
+    # trim sheet and mask instead (trim_mask_problems).
+    if not unb and trim_mask_ship(ship):
+        tp, tn = trim_mask_problems(ship, out, code, imgs); probs.extend(tp); notes.extend(tn)
+    elif not unb:
+        probs.extend(trim_mask_refused(ship))
         rep = os.path.join(out, code + '_export.json')
         target = json.load(open(rep)).get('maps_target') if os.path.exists(rep) else None
         target = target or HP_CONTRACT.map_size(cls, ship.get('length_world'))
@@ -615,11 +678,10 @@ def main():
                 # Artoo on PR 1724: a map whose size cannot be read fails loudly, never skipped
                 if wh: sizes[u] = tuple(wh)
                 else: probs.append(f'map {u} size could not be read from its header (not a readable PNG or JPEG)')
-        under = sorted(u for u, v in sizes.items() if min(v) < target)
-        over = sorted(u for u, v in sizes.items() if max(v) > target)
-        notes.append(f'maps measured: {", ".join(f"{u} {v[0]}x{v[1]}" for u, v in sorted(sizes.items())) or "none"} (target {target})')
-        if under: probs.append(f'maps under the {target} target on a side (a smaller source bake; rebake at stage 5): ' + ', '.join(f'{u} {sizes[u][0]}x{sizes[u][1]}' for u in under))
-        if over: probs.append(f'maps over the {target} target (stage 7 did not resize them): ' + ', '.join(f'{u} {sizes[u][0]}x{sizes[u][1]}' for u in over))
+        under, over = map_floor_split(sizes, target)
+        notes.append(f'maps measured: {", ".join(f"{u} {v[0]}x{v[1]}" for u, v in sorted(sizes.items())) or "none"} (floor {target})')
+        if under: probs.append(f'maps under the {target} floor on a side (a smaller source bake; rebake at stage 5): ' + ', '.join(f'{u} {sizes[u][0]}x{sizes[u][1]}' for u in under))
+        if over: notes.append(f'maps over the {target} floor (allowed, R555: bands are minimums): ' + ', '.join(f'{u} {sizes[u][0]}x{sizes[u][1]}' for u in over))
     mp = os.path.join(out, 'manifest_entry.json')
     if not os.path.exists(mp):
         probs.append('no manifest_entry.json: the export must write the point counts into the ship\'s manifest entry')

@@ -2,7 +2,10 @@
 name: checks
 on:
   push:
-    branches-ignore: [main]  # Static push envelope; plan.js owns branch policy.
+    # Static push envelope; plan.js owns branch policy. Issue 3050: a claude/ push starts no run at all, so a worker push
+    # whose job branch the Board moves to the same commit leaves no false red, and a claude/ PR shows All checks as
+    # expected (pending) until claude_pr_checks.yml starts this workflow for the PR head. A skipped job would count as passing.
+    branches-ignore: [main, 'claude/**']
   workflow_call:      # main_checks.yml tests main after each merge
   workflow_dispatch:
     inputs:
@@ -37,6 +40,7 @@ jobs:
       run_rules_safety: ${{ steps.plan.outputs.run_rules_safety }}
       run_game: ${{ steps.plan.outputs.run_game }}
       run_a16: ${{ steps.plan.outputs.run_a16 }}
+      require_fresh_a16: ${{ steps.plan.outputs.require_fresh_a16 }}
       run_campaign_reads: ${{ steps.plan.outputs.run_campaign_reads }}
       game_mode: ${{ steps.plan.outputs.game_mode }}
       game_shards: ${{ steps.plan.outputs.game_shards }}
@@ -393,13 +397,10 @@ jobs:
       - name: Campaign read checks (when rules jobs skip)
         if: ${{ !cancelled() && steps.prepared.outcome == 'success' && needs.changes.outputs.run_campaign_reads == 'true' && matrix.shard == fromJSON(needs.changes.outputs.game_core_shard) }}
         run: sh tools/ci/campaign_checks.sh reads
-  # (d) the A16 death seam (issue 600) on its own job, so a stale fixture record never fails a branch by itself (issue 1174).
-  # The record (tools/recipe/sheet_fixture_hash.py) hashes shared kit files (kit.py, export7.py, contract.py, variants.py,
-  # gamedata.py, shared hardpoints.py and turrets.py), so every shared kit fix (R333) used to fail here until someone rebaked
-  # on the PC: 6 of 8 failed runs on Nov 19 14:00 to 15:51 UTC. Now: a fresh record runs the seam check on the committed
-  # fixture, as before. A stale record bakes A16 again here with pinned Blender 4.5.14 (one copy cached on main, issue 1487), into the runner's temp
-  # folder only, and runs the same seam check on that bake: a clean seam passes, with "fixture record stale: refresh before
-  # merge" in the summary; a seam failure on the fresh bake fails. A broken record (missing or unreadable) still fails.
+  # A16 death seam (issue 600). Check the committed fixture when its record is fresh.
+  # A stale record bakes A16 fresh and compares the model bytes with the committed fixture (issue 3050). On main or on a
+  # branch that changes a hashed input (issue 2988) a changed model fails; a byte-identical model passes with a note, since
+  # only the record's digest line is stale. Other branches keep the temporary bake and seam check. A broken record fails.
   # godot/tools/ci/godot_checks.txt marks death_seam_check.gd "step:" so the list step does not run it a second time.
   a16-fixture:
     name: A16 death seam (fixture or fresh bake)
@@ -431,18 +432,22 @@ jobs:
           echo "Using the import prepared for $MERGED_TREE." >> "$GITHUB_STEP_SUMMARY"
       - name: Is the A16 fixture record fresh? (sheet_fixture_hash.py --check)
         id: record
+        env:
+          REQUIRE_FRESH_A16: ${{ needs.changes.outputs.require_fresh_a16 }}
         timeout-minutes: 2
         run: |
           set +e
           python3 tools/recipe/sheet_fixture_hash.py --check --quiet-stale; code=$?
           case $code in
             0) echo "state=fresh" >> "$GITHUB_OUTPUT" ;;
-            3) if [ "$GITHUB_REF" = refs/heads/main ]; then   # issue 2790: a temporary bake must not pass a stale record on main
-                 echo "::error::A16 fixture record is stale on main. Rebuild and commit the fixture pair."
-                 exit 1
-               fi
-               echo "state=stale" >> "$GITHUB_OUTPUT"
-               echo "fixture record stale: refresh before merge (this run bakes A16 fresh and checks the seam on that bake)" | tee -a "$GITHUB_STEP_SUMMARY" ;;
+            3) echo "state=stale" >> "$GITHUB_OUTPUT"
+               # issue 2790 kept a temporary bake from passing a stale record on main; issue 3050 lets an identical model pass
+               if [ "$GITHUB_REF" = refs/heads/main ] || [ "$REQUIRE_FRESH_A16" = true ]; then
+                 echo "same_model_required=true" >> "$GITHUB_OUTPUT"
+                 echo "fixture record stale: this run bakes A16 fresh and fails unless the model is byte-identical to the committed fixture" | tee -a "$GITHUB_STEP_SUMMARY"
+               else
+                 echo "fixture record stale: refresh before merge (this run bakes A16 fresh and checks the seam on that bake)" | tee -a "$GITHUB_STEP_SUMMARY"
+               fi ;;
             *) echo "The fixture record is missing or unreadable (exit $code): repair it, a rebake alone will not." | tee -a "$GITHUB_STEP_SUMMARY"; exit 1 ;;
           esac
       - name: Get Blender 4.5.14 from main's cache (stale record only)
@@ -457,6 +462,24 @@ jobs:
           code=$?
           tail -40 "$RUNNER_TEMP/a16_bake.log"
           exit $code
+      # Issue 3050: most stale records were a kit.py text edit with a byte-identical model (#2972, #3046).
+      - name: Compare the fresh bake with the committed model (stale record only)
+        if: steps.record.outputs.state == 'stale'
+        timeout-minutes: 2
+        env:
+          SAME_MODEL_REQUIRED: ${{ steps.record.outputs.same_model_required }}
+        run: |
+          set +e
+          python3 tools/recipe/sheet_fixture_hash.py --compare "$RUNNER_TEMP/a16" | tee "$RUNNER_TEMP/a16_compare.log"; code=${PIPESTATUS[0]}
+          cat "$RUNNER_TEMP/a16_compare.log" >> "$GITHUB_STEP_SUMMARY"
+          case $code in
+            0) echo "::notice::A16 model unchanged: only the fixture record's digest line is stale. Not blocking; refresh it with sheet_fixture_hash.py --bake (a cloud thread can) when convenient." ;;
+            4) if [ "$SAME_MODEL_REQUIRED" = true ]; then
+                 echo "::error::The A16 model changed and its fixture record is stale. Refresh the fixture pair with sheet_fixture_hash.py --bake (a cloud thread can) and commit both files."
+                 exit 1
+               fi ;;
+            *) exit 1 ;;
+          esac
       - name: Death seam check (fx/test/death_seam_check.gd)
         timeout-minutes: 5
         run: |

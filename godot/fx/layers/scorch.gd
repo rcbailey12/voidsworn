@@ -51,10 +51,21 @@ static func _fit_pocket(target, fx, look: Dictionary, local: Vector3, n: Vector3
 	if x.is_zero_approx():
 		x = n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
 	var y := n.cross(x)
-	var seat := {"hull": target.hull, "frame": Transform3D(Basis(x, y, n), local)}
-	var wound := RUPTURE.draw(fx, "heavy_wound", "wound_lip", look, frame * (local + n * size * 0.022),
-		frame.basis * x, frame.basis * y, Vector2(size, size * 0.94), fx.now, 1.1, Vector3.ZERO, null,
+	# Issue 3019: one mouth shape for the bowl and for the hull skin it is cut through.
+	var seed_v := fposmod(local.dot(Vector3(1.73, 3.11, 2.37)), TAU)
+	var mouth := Vector4(size * RUPTURE.MOUTH_SHARE, seed_v, seed_v * 1.7 + 0.9, seed_v * 2.3 + 2.1)
+	var seat := {"hull": target.hull, "frame": Transform3D(Basis(x, y, n), local), "mouth": mouth}
+	var wound := RUPTURE.draw(fx, "heavy_wound", "wound_lip", look, frame * (local + n * size * 0.008),
+		frame.basis * x, frame.basis * y, Vector2(size, size), fx.now, 1.1, Vector3.ZERO, null,
 		Vector2(0, 9), true, seat)
+	if wound != null:
+		# Issue 3019 run 4: the cut floor sits a bowl depth below the deepest skin inside the mouth, not a bowl depth
+		# below the hit plane. Where B16_23's flank curves away, the skin under the old floor (0.63 R) was left over the
+		# bowl as a straight glossy bar and a tan tab across the top of the wound (Neon look r3).
+		var floor_depth := mouth.x * RUPTURE.BOWL_DEPTH * 1.15 + float(seat.get("skin_drop", 0.0))
+		wound.set_meta("skin_mouth", [Vector4(local.x, local.y, local.z, mouth.x),
+			Vector4(n.x, n.y, n.z, floor_depth), Vector4(x.x, x.y, x.z, 0.0),
+			Vector4(0.0, mouth.y, mouth.z, mouth.w)])
 	RUPTURE.follow_hull(fx, wound, pose)
 	return wound
 
@@ -173,7 +184,7 @@ vec2 fx_ls_scorch(vec3 p) {
 float fx_scorch_at(vec3 p) {"""
 
 const HULL_OLD_BLOCK_START := "if (fx_scorch_count > 0) {\n\t// issue 484: soot black at the wound"
-const HULL_OLD_BLOCK_END := "EMISSION += fx_scorch_col * fx_em * clamp(fx_scorch_heat, 0.0, 1.0) * 2.0;\n}\n"
+const HULL_OLD_BLOCK_END := "so the plating keeps only its soot and heat stain round the wound.\n}\n"
 
 const HULL_BLOCK := """if (fx_scorch_count > 0) {
 	// issue 2419 scorch layer: soot fans out from the wound in streaks; a light heat stain edges it; steel keeps a few
