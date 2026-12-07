@@ -12,9 +12,11 @@ const script = path.join(root, 'tools/pc/helper_clone.ps1');
 const ps = fs.readFileSync(script, 'utf8');
 const bat = fs.readFileSync(path.join(root, 'tools/pc/helper_clone.bat'), 'utf8');
 const code = ps.split(/\r?\n/).filter(line => !line.trim().startsWith('#')).join('\n');
-assert.match(code, /clone --local -q --no-checkout --single-branch --branch main --no-tags \$mirror \$repo/, 'clones from the shared mirror with shared objects');
+assert.match(code, /clone --shared -q --no-checkout --single-branch --branch main --no-tags \$mirror \$repo/, 'clones from the shared mirror, borrowing its objects (issue 3180)');
+assert.doesNotMatch(code, /clone --local/, 'a helper clone never hard-links the mirror packs again (issue 3180)');
+assert.match(code, /Open-MirrorWriterLock \$mirror \$job 'prepare helper checkout'[\s\S]*?Set-HelperHoldRefs\n[\s\S]*?finally \{ \$lock.Dispose\(\) \}/, 'hold refs are set under the mirror lock');
 assert.match(code, /Open-MirrorWriterLock[\s\S]*?Receive-JobMirror \$mirror \$source \$refs \$refs/, 'prepares exact refs under the shared mirror lock');
-assert.match(code, /Open-MirrorWriterLock \$mirror \$job 'prepare helper checkout'[\s\S]*?clone --local[\s\S]*?finally \{ \$lock.Dispose\(\) \}/, 'serializes local hardlinks with mirror writers');
+assert.match(code, /Open-MirrorWriterLock \$mirror \$job 'prepare helper checkout'[\s\S]*?clone --shared[\s\S]*?finally \{ \$lock.Dispose\(\) \}/, 'serializes the shared clone with mirror writers');
 assert.match(code, /--unshallow \$mirror \$tip[\s\S]*?Copy-PreparedGitObjects \$mirror[\s\S]*?finally \{ \$lock.Dispose\(\) \}/,
   'only a legacy shallow helper needs a local fetch; normal reuse copies the prepared objects under the same lock');
 assert.match(code, /'\.voidsworn-run-active'\), 'OpenOrCreate', 'ReadWrite', 'None'/, 'holds the job lease');
@@ -79,6 +81,39 @@ try {
   assert.equal(read(cloneShip), 'build v1', 'first run copies the ship');
   assert(!fs.existsSync(path.join(job, 'repo', 'godot', 'assets', 'ships', 'manifest.json')), 'the copy follows get_ship_files exclusions');
   assert.match(read(path.join(job, 'ships_copied.txt')), /T1_11\.glb/);
+  // Issue 3180: the clone borrows the mirror's objects, holds no pack of its own, has gc off, and the mirror holds a ref
+  // on every commit the clone names, so a pruned branch plus a pruning mirror gc leave it readable.
+  {
+    const gitDir = path.join(job, 'repo', '.git');
+    const mirrorDir = path.join(vt, 'repo-mirror.git');
+    assert.equal(path.resolve(read(path.join(gitDir, 'objects', 'info', 'alternates')).trim()), path.resolve(mirrorDir, 'objects'), 'the helper clone borrows the mirror objects');
+    assert.deepEqual(fs.readdirSync(path.join(gitDir, 'objects', 'pack')), [], 'the helper clone holds no pack of its own');
+    assert.equal(git(['config', '--get', 'gc.auto'], path.join(job, 'repo')), '0', 'gc is off in the helper clone');
+    const head = git(['rev-parse', 'HEAD'], path.join(job, 'repo'));
+    assert.equal(git(['--git-dir', mirrorDir, 'rev-parse', `refs/voidsworn/helpers/opus901/${head}`]), head, 'the mirror holds the clone HEAD');
+    // a later commit on the job branch moves the hold: the old commit's ref goes only once no clone ref names it
+    const work2 = path.join(tmp, 'work3180');
+    git(['clone', '-q', '--branch', 'opus/issue-901', source, work2]);
+    write(path.join(work2, 'godot', 'topic3180.txt'), 'second commit\n');
+    git(['add', '-A'], work2);
+    git(['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '-m', 'second'], work2);
+    git(['push', '-q', 'origin', 'opus/issue-901'], work2);
+    r = run();
+    assert.equal(r.status, 0, r.out);
+    const head2 = git(['rev-parse', 'HEAD'], path.join(job, 'repo'));
+    assert.notEqual(head2, head);
+    assert.deepEqual(fs.readdirSync(path.join(gitDir, 'objects', 'pack')), [], 'a reused clone copies no objects: the mirror lends them');
+    const held = git(['--git-dir', mirrorDir, 'for-each-ref', '--format=%(refname)', 'refs/voidsworn/helpers/opus901/']).split('\n').sort();
+    assert.deepEqual(held, [`refs/voidsworn/helpers/opus901/${head}`, `refs/voidsworn/helpers/opus901/${head2}`].sort(), 'held: main (still the first commit) and the new job tip: ' + held);
+    // the job branch is deleted upstream and in the mirror, then the mirror is gc'd with --prune=now
+    git(['--git-dir', source, 'branch', '-D', 'opus/issue-901']);
+    git(['--git-dir', mirrorDir, 'update-ref', '-d', 'refs/heads/opus/issue-901']);
+    git(['--git-dir', mirrorDir, '-c', 'gc.reflogExpire=now', '-c', 'gc.reflogExpireUnreachable=now', 'gc', '-q', '--prune=now']);
+    git(['fsck', '--no-dangling', '--connectivity-only'], path.join(job, 'repo'));
+    assert.equal(git(['cat-file', '-p', 'HEAD:godot/topic3180.txt'], path.join(job, 'repo')), 'second commit', 'the clone still reads its pinned tree');
+    git(['--git-dir', source, 'branch', 'opus/issue-901', head2]);
+    console.log('PASS helper clone shares the mirror objects and its commits survive a branch prune and mirror gc');
+  }
 
   write(buildShip, 'build v2');
   r = run();
