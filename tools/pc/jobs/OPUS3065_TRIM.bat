@@ -73,7 +73,7 @@ if errorlevel 1 exit /b 1
 set "O=%OJ_OUT%\%1"
 if not exist "%O%" mkdir "%O%"
 if not exist "%O%" (call "%JW%" fail "could not make %O%" & exit /b 1)
-set "JW_STEP=%1 import" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\import.txt" 2>&1
+set "JW_STEP=%1 import" & call "%JW%" run 3600 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\import.txt" 2>&1
 if errorlevel 1 exit /b 1
 if /i not "%1"=="head" goto one_look
 if not exist "%OJ_REPO%\godot\bench\look_moments_3065.json" (call "%JW%" fail "head %2 has no godot/bench/look_moments_3065.json" & exit /b 1)
@@ -123,7 +123,7 @@ for %%C in (%PILOTS%) do (
   if errorlevel 8 (call "%JW%" fail "could not lay the pilot copy of %%C over the checkout" & exit /b 1)
   >> "%SWAPLOG%" echo %%C: pilot files laid over %SH%\%%C, installed copy kept in head\installed\%%C
 )
-set "JW_STEP=head ship cache with the pilot copies" & set "JW_CONTINUE=" & set "JW_EXPECT=" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --script res://render/build_assets.gd -- --ships-only > "%O%\ships_cache.txt" 2>&1
+set "JW_STEP=head ship cache with the pilot copies" & set "JW_CONTINUE=" & set "JW_EXPECT=" & call "%JW%" run 3600 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --script res://render/build_assets.gd -- --ships-only > "%O%\ships_cache.txt" 2>&1
 if errorlevel 1 exit /b 1
 findstr /l /c:"A4 ship V16_37" "%O%\ships_cache.txt" > nul
 if errorlevel 1 (call "%JW%" fail "the ship cache did not rebuild V16_37 from the pilot copy, see head\ships_cache.txt" & exit /b 1)
