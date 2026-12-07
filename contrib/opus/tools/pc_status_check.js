@@ -14,12 +14,28 @@ const LONG_RUN_HOURS = 3;     // a GPU or CPU queue job running longer than this
 const QUIET_HOURS = 1;        // a running job with no log or record write for this long
 const JANITOR_GAP_HOURS = 26; // the janitor runs hourly after jobs and nightly; a day with no real run is a miss
 const JANITOR_SKIP_STREAK = 3;
-// Skips that mean the janitor had nothing to do: outside its nightly window, disk already at target, hourly allowance used.
-const BENIGN_SKIP = /outside the nightly window|already meets target|allowance already used/i;
 const RELAY2 = 'rcbailey12/voidsworn-relay-2';
 
 const age = (now, t) => (t && Number.isFinite(Date.parse(t)) ? (now - Date.parse(t)) / HOUR : null);
 const hrs = h => (h == null ? 'unknown age' : h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} days`);
+
+// The report goes to a public issue and the public Actions log, so nothing free-form from the PC reaches it (Artoo on
+// PR 3231): job names only when they are a plain Board job name carrying an issue number, Codex rows only as
+// "<issue> r<run> <model>", pause and janitor reasons only as fixed codes, numbers only as numbers.
+const JOB_NAME = /^[A-Za-z]{0,16}\d{3,5}[A-Za-z0-9_]{0,16}\.bat$/;
+const job = n => (JOB_NAME.test(String(n)) ? String(n) : 'a job (name withheld)');
+const ROW = /^\d{2,5} r\d{1,3} gpt-[a-z0-9.-]{1,24}$/;
+const CODES = new Set(['nightly_window', 'at_target', 'allowance_used', 'pc_pause', 'lock_in_use', 'stopped', 'other',
+  'board_pause', 'not_cleared']);
+const code = c => (CODES.has(c) ? c : 'other');
+const MODES = new Set(['--nightly', '--low-space', '--after-job', '--after-export', '--live', 'manual', 'dry run']);
+const mode = m => (MODES.has(m) ? m : 'other');
+const RESULTS = new Set(['ran', 'skipped', 'failed', 'running', 'incomplete']);
+const num = v => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : '?');
+const count = a => (Array.isArray(a) ? a.length : 0);
+// Skips that mean the janitor had nothing to do.
+const BENIGN = new Set(['nightly_window', 'at_target', 'allowance_used']);
+const REAL_MODES = new Set(['--nightly', '--low-space', '--after-job', '--live', 'manual']);
 
 function analyzePc(status, now, error = '') {
   const items = [];
@@ -28,63 +44,77 @@ function analyzePc(status, now, error = '') {
     add(`PC status not readable: ${error || 'no file'}. The sweep cannot see the PC queue.`, null);
     return { items, summary: '', stale: true };
   }
-  const fileAge = age(now, status.generated_at);
-  const stale = fileAge == null || fileAge > STALE_HOURS;
-  if (stale) add(`PC status file not updated for ${hrs(fileAge)} (PC off or asleep, or the Voidsworn PC Status task stopped). The rest of this section is as of then.`, fileAge);
-
   const gpu = status.gpu || {};
   const go = gpu.go || {};
-  if (go.state === 'paused') add(`GPU queue paused: "${go.text}" (since ${hrs(age(now, go.since))})`, age(now, go.since));
+  const codex = status.codex || {};
+  const runs = ((status.janitor && status.janitor.runs) || []).filter(r => r && typeof r === 'object');
+  const last = runs[0];
+  const tools = /^[0-9a-f]{7,40}$/.test(status.tools_version || '') ? status.tools_version : '?';
+  const at = Number.isFinite(Date.parse(status.generated_at)) ? new Date(status.generated_at).toISOString().slice(11, 16) : '?';
+  const summary = `PC at ${at} UTC: GPU ${count(gpu.running)} running, ${count(gpu.queued)} queued` +
+    ` (${go.state === 'cleared' ? 'cleared' : go.state === 'missing' ? 'no gpu_go.txt' : 'paused, ' + code(go.code)});` +
+    ` CPU queue ${count(status.cpu?.running)} running, ${count(status.cpu?.queued)} queued;` +
+    ` Codex ${count(codex.lanes)} lanes running, ${num(codex.waiting_count || 0)} rows waiting;` +
+    ` janitor last ${last ? `${RESULTS.has(last.result) ? last.result : 'other'} ${hrs(age(now, last.at))} ago (${mode(last.mode)})` : 'unknown'};` +
+    ` RAM ${num(status.ram_free_gb)} GB free, C: ${num(status.disk_free_gb)} GB free; tools ${tools}.`;
+
+  // An old file says nothing about now: one stale warning and the last-seen summary, no job escalations (Artoo, PR 3231).
+  const fileAge = age(now, status.generated_at);
+  if (fileAge == null || fileAge > STALE_HOURS) {
+    add(`PC status file not updated for ${hrs(fileAge)} (PC off or asleep, or the Voidsworn PC Status task stopped). Last seen below; nothing else is judged until it updates.`, fileAge);
+    return { items, summary: 'Last seen: ' + summary, stale: true };
+  }
+
+  if (go.state === 'paused') add(`GPU queue paused (${code(go.code)}, since ${hrs(age(now, go.since))})`, age(now, go.since));
   if (go.state === 'missing') add('GPU queue has no gpu_go.txt, so nothing is admitted', null);
   const queueItems = (label, q, open) => {
     if (!q || !q.exists) return;
     const queued = q.queued || []; const running = q.running || [];
     if (open && queued.length && !running.length) {
       const oldest = queued[0];
-      add(`${label}: ${queued.length} queued, none running (oldest ${oldest.name}, waiting ${hrs(age(now, oldest.since))})`, age(now, oldest.since));
+      add(`${label}: ${queued.length} queued, none running (oldest ${job(oldest.name)}, waiting ${hrs(age(now, oldest.since))})`, age(now, oldest.since));
     }
     for (const r of running) {
       const ran = age(now, r.since); const quiet = age(now, r.last_write);
-      if (quiet != null && quiet > QUIET_HOURS) add(`${label}: ${r.name} running ${hrs(ran)}, no log write for ${hrs(quiet)}`, quiet);
-      else if (ran != null && ran > LONG_RUN_HOURS) add(`${label}: ${r.name} running ${hrs(ran)}`, ran);
+      if (quiet != null && quiet > QUIET_HOURS) add(`${label}: ${job(r.name)} running ${hrs(ran)}, no log write for ${hrs(quiet)}`, quiet);
+      else if (ran != null && ran > LONG_RUN_HOURS) add(`${label}: ${job(r.name)} running ${hrs(ran)}`, ran);
     }
   };
   queueItems('GPU queue', gpu, go.state === 'cleared');
   queueItems('CPU queue (queue_b)', status.cpu, true);
 
-  const codex = status.codex || {};
   for (const l of codex.lanes || []) {
     const quiet = age(now, l.last_write);
-    if (quiet != null && quiet > QUIET_HOURS) add(`Codex lane ${l.lane}: issue #${l.issue} running ${hrs(age(now, l.since))}, no write for ${hrs(quiet)}`, quiet);
+    const lane = /^[A-L]$/.test(l.lane) ? l.lane : '?';
+    if (quiet != null && quiet > QUIET_HOURS) add(`Codex lane ${lane}: issue #${num(l.issue)} running ${hrs(age(now, l.since))}, no write for ${hrs(quiet)}`, quiet);
   }
-  if ((codex.waiting_count || 0) > 0 && !(codex.lanes || []).length) {
-    const last = /^(\S+Z)\s/.exec(codex.last_dispatch || '');
-    const a = last ? age(now, last[1]) : null;
-    add(`Codex queue: ${codex.waiting_count} rows not started (${(codex.waiting_rows || []).slice(0, 3).join(', ')}) and no lane running; last dispatcher line ${hrs(a)} ago`, a);
+  if (num(codex.waiting_count || 0) > 0 && !count(codex.lanes)) {
+    const lastLine = /^(\S+Z)\s/.exec(codex.last_dispatch || '');
+    const a = lastLine ? age(now, lastLine[1]) : null;
+    const rows = (codex.waiting_rows || []).filter(r => ROW.test(r)).slice(0, 3);
+    add(`Codex queue: ${num(codex.waiting_count)} rows not started${rows.length ? ' (' + rows.join(', ') + ')' : ''} and no lane running; last dispatcher line ${hrs(a)} ago`, a);
   }
 
-  const runs = (status.janitor && status.janitor.runs) || [];
-  const real = runs.find(r => r.result === 'ran');
+  const real = runs.find(r => r.result === 'ran' && REAL_MODES.has(r.mode));
   if (!runs.length) add('Janitor: no run log found on the PC', null);
   else {
     const streak = [];
-    for (const r of runs) { if (r.result === 'skipped' && !BENIGN_SKIP.test(r.reason)) streak.push(r); else break; }
+    for (const r of runs) {
+      if (r.result === 'running') continue; // a run in progress neither breaks nor extends a streak
+      if ((r.result === 'skipped' && !BENIGN.has(r.reason_code)) || r.result === 'failed' || r.result === 'incomplete') streak.push(r); else break;
+    }
     if (streak.length >= JANITOR_SKIP_STREAK) {
       const a = age(now, streak[streak.length - 1].at);
-      add(`Janitor skipped its last ${streak.length} runs: "${streak[0].reason}" (first ${hrs(a)} ago)`, a);
+      const why = [...new Set(streak.map(r => (r.result === 'skipped' ? 'skipped: ' + code(r.reason_code) : r.result)))].join(', ');
+      add(`Janitor has not finished its last ${streak.length} runs (${why}; first ${hrs(a)} ago)`, a);
     }
     const realAge = real ? age(now, real.at) : age(now, runs[runs.length - 1].at);
-    if (!real || realAge > JANITOR_GAP_HOURS) add(`Janitor has not done a real run for ${real ? hrs(realAge) : 'over ' + hrs(realAge)} (last: ${runs[0].mode}, ${runs[0].result}${runs[0].reason ? ': ' + runs[0].reason : ''})`, realAge);
+    if (!real || realAge > JANITOR_GAP_HOURS) {
+      add(`Janitor has not finished a real run for ${real ? hrs(realAge) : 'over ' + hrs(realAge)} (last: ${mode(last.mode)}, ${RESULTS.has(last.result) ? last.result : 'other'}${last.reason_code ? ', ' + code(last.reason_code) : ''})`, realAge);
+    }
   }
-
-  const last = runs[0];
-  const summary = `PC at ${String(status.generated_at || '?').slice(11, 16)} UTC: GPU ${(gpu.running || []).length} running, ${(gpu.queued || []).length} queued` +
-    ` (${go.state || 'unknown'}); CPU queue ${(status.cpu?.running || []).length} running, ${(status.cpu?.queued || []).length} queued;` +
-    ` Codex ${(codex.lanes || []).length} lanes running, ${codex.waiting_count || 0} rows waiting;` +
-    ` janitor last ${last ? `${last.result} ${hrs(age(now, last.at))} ago (${last.mode})` : 'unknown'};` +
-    ` RAM ${status.ram_free_gb ?? '?'} GB free, C: ${status.disk_free_gb ?? '?'} GB free; tools ${status.tools_version || '?'}.`;
   items.sort((a, b) => (b.age ?? 99) - (a.age ?? 99));
-  return { items, summary, stale };
+  return { items, summary, stale: false };
 }
 
 function reportPc(r) {

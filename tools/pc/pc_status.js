@@ -59,7 +59,10 @@ function readGpuGo(root) {
   const text = read(p);
   if (text == null) return { state: 'missing', text: '', since: null };
   const first = clip(text.split(/\r?\n/)[0]);
-  return { state: /^GPU cleared(?:\s*:.*)?$/i.test(first) ? 'cleared' : 'paused', text: first, since: iso(stat(p)?.mtimeMs) };
+  const cleared = /^GPU cleared(?:\s*:.*)?$/i.test(first);
+  // text stays in this private file; the public sweep shows code only (Artoo on PR 3231).
+  return { state: cleared ? 'cleared' : 'paused', code: cleared ? '' : /paused by the Board/i.test(first) ? 'board_pause' : 'not_cleared',
+    text: first, since: iso(stat(p)?.mtimeMs) };
 }
 
 // Codex lanes (queue_1202.ps1): lane A works in board\, lane X in board_x\. A running job keeps issue-N\status.json.
@@ -90,8 +93,15 @@ function readCodex(root) {
   return { lanes, queue_rows: rows.length, waiting_rows: waiting.slice(0, 20), waiting_count: waiting.length, max_lanes: cap, last_dispatch: clip(lastDispatch) };
 }
 
-// janitor.ps1 gives each run its own janitor_<stamp>-<guid>.txt; the first line is "janitor <mode> at <ISO time>".
-function readJanitor(root, keep = 8) {
+// janitor.ps1 gives each run its own janitor_<stamp>-<guid>.txt; the first line is "janitor <mode> at <ISO time>" and the
+// finally block ends it with "janitor exited with code N". A run is: skipped (a skip line, with a fixed reason code),
+// failed ("janitor stopped:", "finalization failed" or a non-zero exit), ran (exit 0 or "all done"), running (no end yet,
+// written in the last hour) or incomplete (no end and quiet: killed or the PC went off). Artoo on PR 3231: only a clean
+// end counts as a run. The raw skip line stays in this private file; the public sweep shows reason_code only.
+const SKIP_CODES = [[/outside the nightly window/i, 'nightly_window'], [/already meets target/i, 'at_target'],
+  [/allowance already used/i, 'allowance_used'], [/during the PC pause/i, 'pc_pause'], [/lock in use/i, 'lock_in_use']];
+function skipCode(line) { for (const [re, code] of SKIP_CODES) if (re.test(line)) return code; return 'other'; }
+function readJanitor(root, keep = 8, now = Date.now()) {
   const files = list(root, /^janitor_\d{8}-\d{4}-[0-9a-f]{32}\.txt$/i)
     .map(name => ({ name, mtime: stat(path.join(root, name))?.mtimeMs || 0 }))
     .sort((a, b) => b.mtime - a.mtime).slice(0, keep);
@@ -99,9 +109,14 @@ function readJanitor(root, keep = 8) {
     const lines = (read(path.join(root, name)) || '').split(/\r?\n/);
     const head = /^janitor (.+?) at (\S+)/.exec(lines[0] || '');
     const skip = lines.find(l => /^janitor skipped|^janitor lock in use/.test(l));
+    const exit = lines.map(l => /^janitor exited with code (-?\d+)/.exec(l)).filter(Boolean).pop();
+    const failed = lines.some(l => /^janitor stopped:|^janitor finalization failed/.test(l)) || (exit && exit[1] !== '0');
+    const done = (exit && exit[1] === '0') || lines.includes('all done');
     const freed = lines.map(l => /^space freed: (\d+) bytes/.exec(l)).filter(Boolean).pop();
-    return { at: head ? head[2] : iso(mtime), mode: head ? head[1] : 'unknown', result: skip ? 'skipped' : 'ran',
-      reason: skip ? clip(skip) : '', freed_gb: freed ? Math.round(Number(freed[1]) / GiB * 10) / 10 : null, last_write: iso(mtime) };
+    const result = failed ? 'failed' : skip ? 'skipped' : done ? 'ran' : now - mtime < 3600e3 ? 'running' : 'incomplete';
+    return { at: head ? head[2] : iso(mtime), mode: head ? head[1] : 'unknown', result,
+      reason_code: skip ? skipCode(skip) : failed ? 'stopped' : '', reason: skip ? clip(skip) : '',
+      freed_gb: freed ? Math.round(Number(freed[1]) / GiB * 10) / 10 : null, last_write: iso(mtime) };
   });
 }
 
@@ -120,7 +135,7 @@ function collect(root, now = Date.now()) {
       last_admission: clip(lastLine(path.join(root, 'queue', 'logs', 'gpu_admission.log'))) },
     cpu: readQueue(path.join(root, 'queue_b')),
     codex: readCodex(root),
-    janitor: { runs: readJanitor(root) },
+    janitor: { runs: readJanitor(root, 8, now) },
   };
 }
 
