@@ -112,7 +112,8 @@ func _run() -> void:
 			last_phase = phase
 			cut_since = Time.get_ticks_msec()
 		elif phase in ["prepare_hulls", "fx_warmup", "cut_finish", "hull_debris"]:
-			if Time.get_ticks_msec() - cut_since > 90000:
+			# Only a sky-only run may skip: a ships-on run needs the real hulls built (Artoo on PR 3126).
+			if not ships and Time.get_ticks_msec() - cut_since > 90000:
 				print("galaxy shots: skipping stalled ship step '%s' (placeholder hulls)" % phase)
 				break
 		if Time.get_ticks_msec() - said > 30000:
@@ -147,16 +148,25 @@ func _shot(b, r: float, with_ships: bool) -> void:
 	b.cam.snap()
 	for i in 4: await process_frame
 	var point: Vector2 = Vector2(res) * at
+	var hull := ""
 	if with_ships:
 		# Put the galaxy right behind the ship nearest the --at point, so the frame shows a hull over the spiral.
+		# Only a built hull counts (hull_res is "" for the placeholder block); with none on screen the row fails
+		# instead of saving a sky-only frame labelled ships (Artoo on PR 3126).
 		var best := INF
 		for v in b.views.values():
+			if str(v.get("hull_res")) == "" or v.get("hull_res") == null: continue
 			if b.cam.is_position_behind(v.global_position): continue
 			var sp: Vector2 = b.cam.unproject_position(v.global_position)
 			if sp.x < 0.0 or sp.y < 0.0 or sp.x > res.x or sp.y > res.y: continue
 			if sp.distance_to(Vector2(res) * at) < best:
 				best = sp.distance_to(Vector2(res) * at)
 				point = sp
+				hull = str(v.hull_res)
+		if hull == "":
+			failed += 1
+			printerr("galaxy shots: FAILED %s cam %d ships row: no built hull on screen" % [region, int(r)])
+			return
 	var gal_dir: Vector3 = b.cam.project_ray_normal(point).normalized()
 	var info: Dictionary = b.world.apply_sky_preview({"stage": 3, "companion": "P1", "galaxy_res": 2048,
 		"star_style": "STB", "quality": "high", "gas_detail": true, "force_on_deadstar": true,
@@ -183,7 +193,7 @@ func _shot(b, r: float, with_ships: bool) -> void:
 		failed += 1
 		printerr("galaxy shots: FAILED to write %s.json" % stem)
 		return
-	f.store_string(JSON.stringify({"region": region, "tag": tag, "cam": r, "ships": with_ships, "at": [at.x, at.y],
+	f.store_string(JSON.stringify({"region": region, "tag": tag, "cam": r, "ships": with_ships, "hull_res": hull, "at": [at.x, at.y],
 		"gal_half_w_deg": rad_to_deg(float(info.get("gal_half_w", 0.0))),
 		"gal_dir": [gal_dir.x, gal_dir.y, gal_dir.z], "screen": [sp.x, sp.y]}, "  "))
 	f.close()
