@@ -214,7 +214,10 @@ function Clear-DirectRelayResult($dir, $guard, $branch, $donePattern, $issue, $d
     Assert-PlainDirectory $guard
     if ((Get-BoardKeepReason $dir.FullName)) { throw 'on the Board keep list' }
     # Match the helper/job-head lock order for a GPU attempt: job lease, issue, code mirror, relay mirror.
-    if ($codeMirror) { $lease = Open-CleanupLock (Join-Path $guard.FullName '.voidsworn-run-active') $dryRun }
+    if ($codeMirror) {
+      try { $lease = Open-CleanupLock (Join-Path $guard.FullName '.voidsworn-run-active') $dryRun }
+      catch { throw 'a helper run holds this folder''s lease' }
+    }
     if ($issue) {
       if ($activeLegacy -contains $issue) { throw 'an older runner holds this issue' }
       $issueLock = Open-CleanupLock (Issue-LockPath $issue $temp) $dryRun

@@ -22,7 +22,8 @@ const { fixtureGitHub, testNeonDryRun } = require(path.join(tools, 'janitor_neon
 const { testExportCleanup, testVanishedTemp } = require(path.join(tools, 'janitor_export_tests.js'));
 const { testRelayTrim, testVanishedPasses } = require(path.join(tools, 'janitor_trim_tests.js'));
 const { testRelay2Retention } = require(path.join(tools, 'janitor_relay2_tests.js'));
-const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'janitor-r455-proof-'));
+// Leave room for Git's temporary Neon index and its .lock under a runner's long TEMP path on Windows.
+const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'r455-'));
 const profile = path.join(fixture, 'profile');
 const root = path.join(profile, 'Downloads', 'voidsworn_test');
 const temp = path.join(fixture, 'temp');
@@ -100,6 +101,8 @@ try {
   git('init', '-q', '--bare', relay2);
   git('init', '-q', '--bare', source);
   git('init', '-q', '-b', 'main', workspace);
+  // Verify restored bytes, independent of the PC's Git line-ending defaults.
+  git('-C', workspace, 'config', '--local', 'core.autocrlf', 'false');
   put(path.join(workspace, 'tracked.txt'), 'tracked');
   put(path.join(workspace, '.gitignore'), 'godot/gen/*\n!godot/gen/job-edit.res\ngodot/assets/ships/*/\n');
   git('-C', workspace, 'add', '.');
