@@ -58,6 +58,9 @@ set "JW_STEP=shots" & set "JW_EXPECT=%O%\shots.json" & call "%JW%" run 900 "%JW_
 set "O=%OJ_OUT%\quit"
 if not exist "%O%" mkdir "%O%"
 set "JW_STEP=campaign quit" & set "JW_EXPECT=%O%\quit.json" & call "%JW%" run 900 "%JW_GODOT%" --path "%OJ_REPO%\godot" -s %S% -- --mode3102 quit --out3102 "%O%" > "%O%\console.txt" 2>&1
+rem Artoo on PR 3105: both pictures and a zero quit count are required, not only the json sidecars
+if not exist "%OJ_OUT%\shots\c26.png" (set "JW_CONTINUE=1" & call "%JW%" fail "shots\c26.png missing")
+if not exist "%OJ_OUT%\shots\c170.png" (set "JW_CONTINUE=1" & call "%JW%" fail "shots\c170.png missing")
 findstr /l /c:"[3102] FAIL" /c:"SCRIPT ERROR" "%OJ_OUT%\texture\console.txt" "%OJ_OUT%\shots\console.txt" "%OJ_OUT%\quit\console.txt" > "%OJ_OUT%\errors.txt"
 if not errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "a step logged [3102] FAIL or a script error: see errors.txt")
 exit /b 0

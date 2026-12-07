@@ -125,6 +125,8 @@ func _shots(main: Node) -> void:
 			row["hull_box"] = [hull.position.x, hull.position.y, hull.size.x, hull.size.y]
 			row["plate_on_hull_share"] = r.intersection(hull).get_area() / maxf(1.0, r.get_area())
 		report[pose[0]] = row
+		if err != OK:
+			printerr("[3102] FAIL %s.png did not save: %s" % [pose[0], error_string(err)])   # Artoo on PR 3105
 	_write("shots.json", report)
 	main.quit_clean(0)
 
@@ -175,6 +177,8 @@ func _finalize() -> void:
 	if _quit_report:
 		OS.remove_logger(errors)
 		_write("quit.json", {"material_errors": errors.count, "by_call": errors.methods})
+		if errors.count > 0:   # Artoo on PR 3105: the wrapper fails the job on this line
+			printerr("[3102] FAIL the campaign quit logged %d material errors" % errors.count)
 
 
 func _texture() -> void:
