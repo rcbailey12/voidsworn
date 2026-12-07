@@ -14,9 +14,13 @@
 #        - voidsworn_test\relay2_keep.txt does not list it (one branch per line, # for notes; the Board adds anything
 #          Ryan still has to see), and no file in a voidsworn_test\queue* folder or its running\ folder names it.
 #      A name with no issue number (board_logs, look-bench-runs, manifest-<date>) and any failed GitHub lookup keep it.
-#   3. The delete is a GitHub push with a lease on that exact commit (a branch pushed again since stays), like
-#      prune_relay_branches.ps1, then the PC mirror's ref goes too. The PC's own result folders are never touched here: a
-#      folder whose relay was deleted simply stays on the PC (the janitor's relay proofs then keep it).
+#   3. Just before each delete the keep file, the queues, the issue's state and the open pull requests are read again
+#      (Artoo on PR 3196: an issue reopened or a new PR naming it since the plan keeps the branch). The delete is a GitHub
+#      push with a lease on that exact commit (a branch pushed again since stays), like prune_relay_branches.ps1.
+#   4. The PC keeps a named recovery copy: the mirror's branch moves to refs/relay2-deleted/<name> (never a branch, so no
+#      relay proof reads it) and is never pruned here. Restore with
+#      git --git-dir relay2-mirror.git push origin refs/relay2-deleted/<name>:refs/heads/<name>.
+#      The PC's own result folders are never touched here: a folder whose relay was deleted simply stays on the PC.
 # Until the Board writes voidsworn_test\relay2_prune_on.txt after Ryan's yes, every run only previews ("would delete").
 $relay2KeepDays = 14
 $relay2WarnGb = 40
@@ -168,6 +172,15 @@ function Invoke-Relay2Retention($dryRun) {
       # Checked again just before the delete: a keep line or queued job added since the plan still keeps the branch.
       $named = Get-Relay2Named $root
       if ($named.ContainsKey($row.Name)) { Log "relay retention kept $($row.Name): $($named[$row.Name])"; continue }
+      $why = ''
+      try {
+        if ([string](Invoke-Relay2Gh @("repos/rcbailey12/voidsworn/issues/$($row.Issue)")).state -cne 'closed') { $why = 'its issue is open again' }
+        elseif ((Get-Relay2OpenPrIssues).Contains($row.Issue)) { $why = 'an open pull request now names its issue' }
+      } catch { $why = "GitHub could not confirm it again ($($_.Exception.Message))" }
+      if ($why) { Log "relay retention kept $($row.Name): $why"; continue }
+      # The named recovery copy first: if it cannot be made, nothing is deleted.
+      $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'update-ref',"refs/relay2-deleted/$($row.Name)",$row.Sha)
+      if ($gitExit -ne 0) { Log "relay retention kept $($row.Name): the PC recovery copy could not be made"; continue }
       $ea = $ErrorActionPreference
       try {
         $ErrorActionPreference = 'Continue'
@@ -176,7 +189,7 @@ function Invoke-Relay2Retention($dryRun) {
       if ($code -ne 0) { Log "relay retention kept $($row.Name): GitHub refused the delete ($(($o | Select-Object -First 2) -join ' '))"; continue }
       $null = Read-CleanupGit @('--git-dir',$relay2Mirror,'update-ref','-d',"refs/heads/$($row.Name)",$row.Sha)
       $gone++
-      Log "relay retention deleted: $($row.Name) $($row.Sha) (issue $($row.Issue) closed)"
+      Log "relay retention deleted: $($row.Name) $($row.Sha) (issue $($row.Issue) closed; PC copy refs/relay2-deleted/$($row.Name))"
     }
     Log "relay retention deleted $gone of $($plan.Drop.Count) branch(es) on voidsworn-relay-2"
   } finally { if ($lock) { $lock.Dispose() } }

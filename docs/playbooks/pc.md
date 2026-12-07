@@ -466,8 +466,10 @@ about 117 GB). Right after the trim, nightly, `--live` and `--dry-run` runs plan
 retention <mode>: N pc-out branches on voidsworn-relay-2, M would go, kept: ...` plus one `would delete` line per branch
 (rules in the header of `tools/pc/janitor_relay2_retention.ps1`). To keep a branch Ryan still has to see, add it to
 `voidsworn_test\relay2_keep.txt`. It only previews until the Board writes `voidsworn_test\relay2_prune_on.txt` after
-Ryan's own yes; then each delete is a push with a lease on the planned commit, and the keep file and queues are read
-again just before it. A PC result folder whose relay branch was deleted stays on the PC (its relay proof then fails).
+Ryan's own yes; then each delete is a push with a lease on the planned commit, and the keep file, queues, issue state and
+open pull requests are read again just before it (Artoo on PR 3196). The PC keeps every deleted branch as
+`refs/relay2-deleted/<name>` in `relay2-mirror.git`; restore one with `git --git-dir relay2-mirror.git push origin
+refs/relay2-deleted/<name>:refs/heads/<name>`. A PC result folder whose relay branch was deleted stays on the PC (its relay proof then fails).
 
 Each janitor run has a 45 minute budget checked between items, not a hard timeout: the board lanes and the Workhorse runs (one lane at a time) until a quarter of it, the TEMP folders until half, the job folders until the end. A lane or folder already started runs to its end. Past a stop point the run starts no new item of that kind, says where it stopped, and a live run writes that name to `janitor_resume.txt` (replaced whole, never through a link), so the next run starts there and wraps around; it never removes more for stopping early. Folders that take 10 s or more get a `folder time` line (issue 1396: the first full dry run ran 1 h 47 min unfinished).
 Janitor sizes say what removal would really free (issue 1739: the Nov 23 dry run said 49.9 GB, about 4.6 GB came back). A file counts once, and only when every hard link to it is inside the folder, so a checkout's links shared with the mirror count nothing. A folder another account owns (the Codex sandbox scratch) is logged as `cannot remove` and never counted. Each row reads `<N> bytes would be freed, <M> listed, ...`, and the run closes with `space would be freed: <total>`, the sum of its would-remove rows (`tools/pc/disk_space.ps1`).

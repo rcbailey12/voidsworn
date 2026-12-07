@@ -45,7 +45,8 @@ function testRelay2Retention({ root, relay2, put, run, shell, tools, fixture }) 
     'pc-out-opus3007': branch('pc-out-opus3007', { when: '2026-11-20T00:00:00Z' }), // under 14 days old
     'pc-out-opus3008': branch('pc-out-opus3008'), // GitHub cannot say the issue's state
   };
-  const states = { 3001: 'closed', 3002: 'open', 3003: 'closed', 3004: 'closed', 3005: 'closed', 3006: 'closed', 3007: 'closed' };
+  const reopened = branch('pc-out-opus3009'); // closed at the plan, open again at the delete-time recheck
+  const states = { 3009: 'closed', 3001: 'closed', 3002: 'open', 3003: 'closed', 3004: 'closed', 3005: 'closed', 3006: 'closed', 3007: 'closed' };
   put(path.join(fixture, 'relay2-issues.json'), JSON.stringify(states));
   put(path.join(fixture, 'relay2-pulls.json'), JSON.stringify([[{ title: 'Wound look run 2', body: 'Refs #3003', head: { ref: 'claude/x' } }]]));
   const gh = put(path.join(fixture, 'relay2-gh.ps1'), `
@@ -53,6 +54,7 @@ $global:LASTEXITCODE = 1
 if ($args[0] -ne 'api') { return }
 $rest = @($args | Select-Object -Skip 1)
 if ($rest[0] -ceq 'repos/rcbailey12/voidsworn-relay-2') { $global:LASTEXITCODE = 0; return ('{"size":' + $env:R2_SIZE_KB + '}') }
+if ($rest[0] -ceq 'repos/rcbailey12/voidsworn/issues/3009' -and $env:R2_REOPEN) { $global:LASTEXITCODE = 0; return '{"state":"open"}' }
 if ($rest[0] -cmatch '^repos/rcbailey12/voidsworn/issues/([0-9]+)$') {
   $s = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'relay2-issues.json') | ConvertFrom-Json).PSObject.Properties[$Matches[1]]
   if (-not $s) { return }
@@ -75,6 +77,9 @@ if ($rest -contains 'repos/rcbailey12/voidsworn/pulls?state=open&per_page=100' -
     "Log 'fixture: dry'", 'Invoke-Relay2Retention $true',
     "Log 'fixture: off'", 'Invoke-Relay2Retention $false',
     "[IO.File]::WriteAllText((Join-Path $root 'relay2_prune_on.txt'), 'Board fixture')",
+    // The live plan sees 3009 closed; the recheck right before its delete sees it open again.
+    "$original = (Get-Command Get-Relay2Plan -CommandType Function).ScriptBlock",
+    "function Get-Relay2Plan($vt, $m, $o, $n) { $p = & $original $vt $m $o $n; $env:R2_REOPEN = '1'; return $p }",
     "Log 'fixture: live'", 'Invoke-Relay2Retention $false',
   ].join('\n'));
   const log = run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], undefined,
@@ -85,9 +90,10 @@ if ($rest -contains 'repos/rcbailey12/voidsworn/pulls?state=open&per_page=100' -
   assert.match(head, /^URGENT WARNING: relay repo size: voidsworn-relay-2 is 85\.8 GB/m, log);
   assert.match(head, /^pick new: relay2-mirror\.git$/m, log);
   assert.match(head, new RegExp(`^pick old: ${fs.existsSync(path.join(root, 'relay-mirror.git', 'HEAD')) ? 'relay-mirror' : 'relay2-mirror'}\\.git$`, 'm'), log);
-  assert.match(dry, /^relay retention preview \(dry run\): \d+ pc-out branches on voidsworn-relay-2, 1 would go, kept: /m, log);
+  assert.match(dry, /^relay retention preview \(dry run\): \d+ pc-out branches on voidsworn-relay-2, 2 would go, kept: /m, log);
   assert.match(dry, /^relay retention would delete: pc-out-opus3001 /m, log);
-  assert.equal((dry.match(/would delete: /g) || []).length, 1, log);
+  assert.match(dry, /^relay retention would delete: pc-out-opus3009 /m, log);
+  assert.equal((dry.match(/would delete: /g) || []).length, 2, log);
   for (const why of ['its issue is open', 'an open pull request names its issue', 'in relay2_keep.txt', 'named by a queued or running job',
     'no single issue number in its name', 'not in the PC mirror at the GitHub commit', 'under 14 days old', 'its issue state could not be read']) {
     assert(dry.includes(why), `kept because ${why}\n${log}`);
@@ -95,9 +101,13 @@ if ($rest -contains 'repos/rcbailey12/voidsworn/pulls?state=open&per_page=100' -
   assert.match(off, /preview \(switched off until relay2_prune_on\.txt exists\)/, log);
   assert.doesNotMatch(off, /deleted/, log);
   assert.match(live, /^relay retention deleted: pc-out-opus3001 /m, log);
-  assert.match(live, /^relay retention deleted 1 of 1 branch/m, log);
+  assert.match(live, /^relay retention deleted 1 of 2 branch/m, log);
   assert.equal(run('git', ['ls-remote', relay2, 'refs/heads/pc-out-opus3001']), '', 'the branch left GitHub (the fixture origin)');
-  assert.equal(run('git', ['--git-dir', mirror, 'for-each-ref', 'refs/heads/pc-out-opus3001']), '', 'and the PC mirror');
+  assert.equal(run('git', ['--git-dir', mirror, 'for-each-ref', 'refs/heads/pc-out-opus3001']), '', 'and the PC mirror branch');
+  assert.equal(run('git', ['--git-dir', mirror, 'rev-parse', 'refs/relay2-deleted/pc-out-opus3001']), gone, 'the PC keeps a named recovery copy');
+  // Artoo on PR 3196: an issue reopened after the plan keeps the branch at the delete-time recheck.
+  assert.match(live, /^relay retention kept pc-out-opus3009: its issue is open again/m, log);
+  assert.notEqual(run('git', ['ls-remote', relay2, 'refs/heads/pc-out-opus3009']), '', 'the reopened branch stays on GitHub');
   assert.ok(gone);
   for (const name of Object.keys(kept)) assert.notEqual(run('git', ['ls-remote', relay2, `refs/heads/${name}`]), '', `${name} stays on GitHub`);
   for (const f of ['relay2_prune_on.txt', 'relay2_keep.txt']) fs.rmSync(path.join(root, f));
