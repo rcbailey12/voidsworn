@@ -318,6 +318,10 @@ async function main() {
   assert.equal(classify(`${slice} -- --part timing --res 1080`).mode, 'solo');
   assert.equal(classify(`${slice} -- --part timing --res 2160`, 'shared', 'not a picture').mode, 'solo');
   assert.equal(classify(`${postfx} -- --out "${root}" --timing`).mode, 'solo');
+  const lookScene = `--path "${game}" ${windowed} res://bench/look_bench.tscn`;
+  assert.equal(classify(`${lookScene} -- --part moments`).mode, 'shared');
+  assert.equal(classify(`${lookScene} -- --part moments --measure`).mode, 'solo', 'an explicit bench flag wins over the picture shortcut');
+  assert.equal(classify(`${postfx} -- --out "${root}" --benchmark`).mode, 'solo');
   pass('3280: the three reported watchdog steps are shared, but the actual slice and postfx timing modes are solo');
 
   const raceRoot = path.join(root, 'race');

@@ -569,6 +569,9 @@ function modeFor(exe, args, cwd = process.cwd(), requested = '', sharedWhy = '')
   const blender = /^blender(?:\.exe)?$/i.test(path.win32.basename(exe));
   if (!godot && !blender) return requested === 'solo' || requested === 'shared' ? requested : '';
   if (godot && /(?:^|\s)--headless(?:\s|$)/i.test(args)) return '';
+  // An explicit bench flag wins over the known picture steps below (Artoo on PR 3281).
+  // Known benches remain solo even if their checkout has not been prepared yet.
+  if (godot && /--(?:bench|benchmark|measure)\b|bench209|scene_gate|bench\d|frame[_-]?time|speed[_-]?test|performance|perf_probe/i.test(args) && !/--still\b/.test(args)) return 'solo';
   // Pinned launchers can still carry stale solo settings for these known capture steps.
   const known = godot && knownGodotMode(args);
   if (known) return known;
@@ -576,8 +579,6 @@ function modeFor(exe, args, cwd = process.cwd(), requested = '', sharedWhy = '')
   // Only explicitly marked CPU-only Blender steps can skip a Blender claim.
   // Godot still detects GPU work and takes solo for timing scripts.
   if (blender) return requested === 'none' ? '' : 'shared';
-  // Known benches remain solo even if their checkout has not been prepared yet.
-  if (/--(?:bench|benchmark|measure)\b|bench209|scene_gate|bench\d|frame[_-]?time|speed[_-]?test|performance|perf_probe/i.test(args) && !/--still\b/.test(args)) return 'solo';
   // A stated reason overrides only the source-text scan below, never an explicit bench flag or entry point (Artoo on PR 3252).
   if (sharedOverride(requested, sharedWhy)) return 'shared';
   const project = /--path\s+(?:"([^"]+)"|(\S+))/.exec(args);
