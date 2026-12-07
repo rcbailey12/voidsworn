@@ -2,7 +2,6 @@
  "note": "Aligned mixes switch linearly from calm to full. Issue 2485: boss is the sector flagship and finale pair; map_loops is the campaign map loop per sector. Issue 2659: full, maps and stings target -21 LUFS; calm starts 2.5 LU lower for room to build. Sting gain overrides keep the generated legacy manifest intact.",
  "gain_overrides_db": {
   "sting_victory": -5.0,
-  "sting_fanfare": -4.9,
   "sting_champion": -5.0,
   "sting_lose": -5.0
  },
