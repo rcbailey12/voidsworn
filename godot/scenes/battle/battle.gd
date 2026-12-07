@@ -878,6 +878,8 @@ func _begin(a) -> void:
 			gfx.passive = title_backdrop   # issue 1434: the backdrop takes no death cuts
 		if "defer_shields" in gfx:
 			gfx.defer_shields = gfx.defer_initial_cuts   # issue 1434: shields wait for prepare_battle_hulls, sliced
+		if "async_shield_skins" in gfx:
+			gfx.async_shield_skins = bot and not sliced   # issue 3197: no shield skin bake on the main thread in a bot run
 		if "warmup_batch" in gfx:
 			gfx.warmup_batch = 2 if gfx.defer_initial_cuts else 0   # issue 1434: warm pipelines a few per frame (LOAD20: 4 cost up to 0.8 s)
 	# Neon (PR 1776 review, item 1): maps a freed title showcase, sector map or earlier battle left waiting would run
@@ -2219,7 +2221,10 @@ func _think_batch(collect: Callable, detachable := false) -> Variant:
 	var gen := _gen
 	var out := [null]
 	thinking = true
-	var tid := WorkerThreadPool.add_task(func() -> void: out[0] = collect.call())
+	# Issue 3197: high priority. Death cuts, hull geometry and shield skins share the pool's low-priority lanes (one of four
+	# threads in the cloud), and a turn queued behind a fleet's cuts never started: the bot's first move in seed 1000
+	# battle 10 waited over 60 s and softlocked, and the export's bot run overran with "AI thinking". The rules come first.
+	var tid := WorkerThreadPool.add_task(func() -> void: out[0] = collect.call(), true, "rules think")
 	_think_tid = tid
 	_think_detachable = detachable
 	while _think_tid == tid and not WorkerThreadPool.is_task_completed(tid):
