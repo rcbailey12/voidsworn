@@ -1,18 +1,31 @@
 @echo off
 rem Issue 3157 (R474 redo): ship idle motion clips, off against on, one capital per faction. Clips only: idle motion stays
-rem off by default in the game. The Board queues it with the reviewed head: OPUS3157_IDLE.bat <40-character commit>
-rem One pinned checkout on the installed hulls, under the watchdog with the solo GPU claim: one windowed Godot run of
+rem off by default in the game. The Board queues it with the reviewed head and, to run in stages, a faction list:
+rem   OPUS3157_IDLE.bat <40-character commit> [hegemony+voidsworn+corsair+ithar+deathless+chorus]
+rem (joined with +, since cmd splits arguments at commas)
+rem Each stage runs its factions' off and on clips as pairs (about 3.5 min a faction), so a long run never holds the GPU
+rem for hours (Artoo 7471259335). No solo GPU claim: these are look clips, not frame timing (fleet timing is its own job,
+rem fx/test/idle_motion_probe.gd). One pinned checkout on the installed hulls, under the watchdog: one windowed Godot run of
 rem godot/bench/idle_clip_3157.gd, 1920x1080 at a fixed 60 Hz clock, on the battle board with the battle's world (Hollow
 rem Sun sky) and the effects on. Hulls: Meridian H10_23, Sunward V17_37, Hullbreaker C16s_23, Glasswright I16_11, Eclipse
 rem D22_23, Chorus B22_11, each parked 10 s at cameras 170 and 26 with VS_IDLE_MOTION=0 (today) then 1 (this issue), the
-rem same seeds. Then summary.md (idle_3157_report.js): an off-vs-on mp4 per faction and camera, the on clip alone, stills
-rem at 2, 5 and 8 s, and the numbers (how far the hull moved and turned, jets fired).
+rem same seeds. A stage with deathless adds the control row: the Eclipse cruiser D21_23 turning and sidestepping with idle
+rem off (the shared RCS ring jet fixed in this issue). Then summary.md (idle_3157_report.js), written even after a
+rem timeout: an off-vs-on mp4 per faction and camera, the on clip alone, stills at 2, 5 and 8 s, the numbers (move, roll,
+rem pitch, yaw, heave, jets, trims from authored nozzles, lamp fixtures), and the exact rerun line for any missing pair.
 rem INCOMPLETE (the job fails) if a frame folder or clip is missing, a hull drew as a placeholder, or on equals off.
 setlocal EnableExtensions DisableDelayedExpansion
 set "JOB=opus3157"
 set "LABEL=3157"
 set "TOOLS=godot node ffmpeg"
 set "PIN_HEAD=%~1"
+set "FACS=%~2"
+if not defined FACS set "FACS=hegemony+voidsworn+corsair+ithar+deathless+chorus"
+powershell.exe -NoProfile -Command "if ($env:FACS -notmatch '^(hegemony|voidsworn|corsair|ithar|deathless|chorus)([+](hegemony|voidsworn|corsair|ithar|deathless|chorus))*$') { exit 2 }"
+if errorlevel 1 (echo FAILED: the faction list is faction ids joined with + & exit /b 2)
+set "CONTROL_ARG="
+powershell.exe -NoProfile -Command "if ($env:FACS -match 'deathless') { exit 0 } else { exit 1 }"
+if not errorlevel 1 set "CONTROL_ARG=--control"
 powershell.exe -NoProfile -Command "if ($env:PIN_HEAD -notmatch '^[0-9a-f]{40}$') { exit 2 }"
 if errorlevel 1 (echo FAILED: pass the reviewed 40-character head commit & exit /b 2)
 set "OJ_SLOTS=1"
@@ -20,7 +33,7 @@ set "OJ_SLOT_KIND=gpu"
 set "OJ_LEAN_SLOT=1"
 set "OJ_SHARED_WORLD=1"
 set "OJ_TEMPLATE_DEFAULTS=1"
-set "OJ_NEED_HULLS=H10_23 V17_37 C16s_23 I16_11 D22_23 B22_11"
+set "OJ_NEED_HULLS=H10_23 V17_37 C16s_23 I16_11 D22_23 B22_11 D21_23"
 
 set "VT=%USERPROFILE%\Downloads\voidsworn_test"
 set "HEAD="
@@ -34,10 +47,8 @@ if not exist "%HEAD%" (echo FAILED: no head at %HEAD% & exit /b 2)
 call "%HEAD%" init "%JOB%" "%LABEL%" "%TOOLS%"
 if errorlevel 1 exit /b %ERRORLEVEL%
 
-set "PC_GPU_MODE=solo"
 call :one
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "the clip side %PIN_HEAD% stopped early, see status.txt")
-set "PC_GPU_MODE="
 call :report
 call "%HEAD%" tail
 exit /b %ERRORLEVEL%
@@ -55,7 +66,7 @@ copy /y "%OJ_REPO%\tools\pc\jobs\idle_3157_report.js" "%OJ_OUT%\idle_3157_report
 if errorlevel 1 (call "%JW%" fail "could not copy the report script into %OJ_OUT%" & exit /b 1)
 set "SHA=%PIN_HEAD%"
 set "TAG=HEAD %SHA:~0,8%"
-set "JW_STEP=idle clips" & set "JW_EXPECT=%OJ_OUT%\clips" & call "%JW%" run 7200 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 --script res://bench/idle_clip_3157.gd -- --out "%OJ_OUT%\clips" --tag "%TAG%" > "%OJ_OUT%\clip.txt" 2>&1
+set "JW_STEP=idle clips" & set "JW_EXPECT=%OJ_OUT%\clips" & call "%JW%" run 3600 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 --script res://bench/idle_clip_3157.gd -- --out "%OJ_OUT%\clips" --tag "%TAG%" --facs %FACS% %CONTROL_ARG% > "%OJ_OUT%\clip.txt" 2>&1
 if errorlevel 1 exit /b 1
 findstr /l /c:"IDLE3157_DONE" "%OJ_OUT%\clip.txt" > nul
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "the clip run did not finish, see clip.txt")
@@ -66,6 +77,6 @@ exit /b 0
 rem ---- summary.md, off-vs-on clips and stills. Exit 1 = INCOMPLETE.
 :report
 if not exist "%OJ_OUT%\idle_3157_report.js" (set "JW_CONTINUE=1" & call "%JW%" fail "no report script: the clip side never got that far" & exit /b 1)
-set "JW_STEP=summary" & set "JW_CONTINUE=1" & set "JW_EXPECT=%OJ_OUT%\summary.md" & call "%JW%" run 1800 "%JW_NODE%" "%OJ_OUT%\idle_3157_report.js" "%OJ_OUT%" %PIN_HEAD% "%JW_FFMPEG%" > "%OJ_OUT%\summary_console.txt" 2>&1
+set "JW_STEP=summary" & set "JW_CONTINUE=1" & set "JW_EXPECT=%OJ_OUT%\summary.md" & call "%JW%" run 1800 "%JW_NODE%" "%OJ_OUT%\idle_3157_report.js" "%OJ_OUT%" %PIN_HEAD% "%JW_FFMPEG%" %FACS% > "%OJ_OUT%\summary_console.txt" 2>&1
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "summary: INCOMPLETE, see summary.md")
 exit /b 0

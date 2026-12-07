@@ -6,12 +6,15 @@ extends SceneTree
 # "off" is the game today and "on" is this issue's motion. Stepped at 60 Hz on a fixed clock, drawn at 30 fps, 1920x1080,
 # with a stamped label (tag, faction, hull, off or on, camera, time). The same idle seed and RNG seed for off and on.
 # A settle of PRE_S runs first and is not recorded, so the motion has faded in (ShipView fades it in over 3 s at rest).
-# Every clip prints one IDLE3157 line: how far the drawn hull moved and turned from its start (max), how many station-
-# keeping jets fired, and a digest of the hull's motion, so the summary can prove on differs from off.
+# Every clip prints one IDLE3157 line: how far the drawn hull moved and turned from its start (max), each axis apart (roll,
+# pitch, yaw in degrees, heave in world units; Neon r3), how many jets fired and how many station-keeping trims found an
+# authored nozzle, how many lamp fixtures the hull has, and a digest of the hull's motion, so the summary can prove on
+# differs from off. --control adds the Eclipse cruiser D21_23 flying a turn and a sidestep with idle motion off (cam 170
+# and 26): the shared RCS ring jet fixed in this issue, seen in an ordinary move (Artoo 7475435832).
 # --numbers skips the drawing and the world (a headless proof of the same motion; jets are counted, not drawn).
 #   godot --path godot --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080
 #     --script res://bench/idle_clip_3157.gd -- --out <dir> --tag "HEAD 1234abcd" [--facs a,b] [--cams 170,26]
-#     [--seconds 10] [--modes off,on] [--numbers]
+#     [--seconds 10] [--modes off,on] [--control] [--numbers]
 const BATTLE := preload("res://scenes/battle/battle.gd")
 const BOARD := preload("res://render/board.gd")
 const SV := preload("res://render/ship_view.gd")
@@ -29,6 +32,8 @@ const SHIPS := {
 	"chorus": {"cls": "Carrier", "tpl": "b_brood", "size": 0.9, "code": "B22_11", "show": "Chorus"},
 }
 const DEFAULT_FACS := "hegemony,voidsworn,corsair,ithar,deathless,chorus"
+const CONTROL := {"cls": "Cruiser", "tpl": "d_harvester", "size": 0.82, "code": "D21_23", "show": "Eclipse"}
+const DIRS := [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]]
 const W := 1920
 const H := 1080
 const STEP := 1.0 / 60.0
@@ -76,7 +81,7 @@ func _init() -> void:
 func _run() -> void:
 	var out := str(args.get("out", "user://idle_clip_3157"))
 	DirAccess.make_dir_recursive_absolute(out)
-	var facs := str(args.get("facs", DEFAULT_FACS)).split(",")
+	var facs := str(args.get("facs", DEFAULT_FACS)).replace("+", ",").split(",")   # + joins them on the PC (cmd splits at commas)
 	var cams := str(args.get("cams", "170,26")).split(",")
 	var modes := str(args.get("modes", "off,on")).split(",")
 	var seconds := float(args.get("seconds", "10"))
@@ -85,6 +90,7 @@ func _run() -> void:
 		await _setup_view()
 	else:
 		board = BOARD.new()
+	battle.board = board
 	var code := 0
 	for fac in facs:
 		if not SHIPS.has(fac):
@@ -95,14 +101,20 @@ func _run() -> void:
 		for mode in modes:
 			for c in (cams if drawn else PackedStringArray(["0"])):
 				var r: Dictionary = await _park(fac, mode == "on", float(c), seconds, out)
-				print("IDLE3157 fac=%s code=%s mode=%s cam=%s L=%.2f move=%.3f move_share=%.4f turn_deg=%.2f jets=%d digest=%s frames=%d errors=%d" % [
-					fac, r.code, mode, c, r.L, r.move, r.move / maxf(r.L, 0.01), r.turn, r.jets, r.digest, r.frames, r.frame_errors])
+				print("IDLE3157 fac=%s code=%s mode=%s cam=%s L=%.2f move=%.3f move_share=%.4f turn_deg=%.2f roll_deg=%.2f pitch_deg=%.2f yaw_deg=%.2f heave=%.3f jets=%d trims=%d lamps=%d digest=%s frames=%d errors=%d" % [
+					fac, r.code, mode, c, r.L, r.move, r.move / maxf(r.L, 0.01), r.turn, r.roll, r.pitch, r.yaw, r.heave, r.jets, r.trims, r.lamps, r.digest, r.frames, r.frame_errors])
 				if int(r.frame_errors) > 0:
 					code = 1
 				digests[mode] = r.digest
 		if digests.has("off") and digests.has("on") and digests["off"] == digests["on"]:
 			printerr("IDLE3157 FAIL %s: on moved exactly like off (%s)" % [fac, digests["on"]])
 			code = 1
+	if args.has("control"):
+		for c in (cams if drawn else PackedStringArray(["0"])):
+			var r: Dictionary = await _control(float(c), out)
+			print("IDLE3157 control code=%s cam=%s done=%s frames=%d errors=%d" % [CONTROL.code, c, str(r.done), r.frames, r.frame_errors])
+			if int(r.frame_errors) > 0 or not bool(r.done):
+				code = 1
 	OS.set_environment("VS_IDLE_MOTION", "")
 	print("IDLE3157_DONE")
 	if not drawn:
@@ -226,7 +238,12 @@ func _park(fac: String, on: bool, r_cam: float, seconds: float, out: String) -> 
 	var t := 0.0
 	var move := 0.0
 	var turn := 0.0
+	var roll := 0.0
+	var pitch := 0.0
+	var yaw := 0.0
+	var heave := 0.0
 	var jets0 := 0
+	var trims0 := 0
 	var start_xf := Transform3D.IDENTITY
 	var tag := str(args.get("tag", "?"))
 	for n in total:
@@ -240,9 +257,17 @@ func _park(fac: String, on: bool, r_cam: float, seconds: float, out: String) -> 
 		if n == pre:
 			start_xf = xf
 			jets0 = int(sv.jet_count)
+			trims0 = int(sv.trim_jets)
 		if n >= pre:
 			move = maxf(move, xf.origin.distance_to(start_xf.origin))
-			turn = maxf(turn, rad_to_deg((start_xf.basis.orthonormalized().inverse() * xf.basis.orthonormalized()).get_rotation_quaternion().get_angle()))
+			var rel: Basis = start_xf.basis.orthonormalized().inverse() * xf.basis.orthonormalized()
+			turn = maxf(turn, rad_to_deg(rel.get_rotation_quaternion().get_angle()))
+			# in the hull's own frame: x along the keel (roll), y up (yaw), z across the beam (pitch)
+			var e := rel.get_euler(EULER_ORDER_YZX)
+			roll = maxf(roll, absf(rad_to_deg(e.x)))
+			yaw = maxf(yaw, absf(rad_to_deg(e.y)))
+			pitch = maxf(pitch, absf(rad_to_deg(e.z)))
+			heave = maxf(heave, absf(xf.origin.y - start_xf.origin.y))
 			trace.append(snappedf(xf.origin.x, 0.001))
 			trace.append(snappedf(xf.origin.y, 0.001))
 			trace.append(snappedf(xf.origin.z, 0.001))
@@ -263,7 +288,11 @@ func _park(fac: String, on: bool, r_cam: float, seconds: float, out: String) -> 
 				frames += 1
 		elif drawn:
 			await process_frame
-	var res := {"code": ship.code, "L": float(sv.L), "move": move, "turn": turn, "jets": int(sv.jet_count) - jets0,
+	var lamps := 0
+	if drawn and fx.ship(u.id) != null:
+		lamps = (fx.ship(u.id)._idle_lamps as Array).size()
+	var res := {"code": ship.code, "L": float(sv.L), "move": move, "turn": turn, "roll": roll, "pitch": pitch, "yaw": yaw,
+		"heave": heave, "jets": int(sv.jet_count) - jets0, "trims": int(sv.trim_jets) - trims0, "lamps": lamps,
 		"digest": trace.to_byte_array().hex_encode().md5_text().substr(0, 12), "frames": frames, "frame_errors": frame_errors}
 	if drawn:
 		fx.remove_ship(u.id)
@@ -276,3 +305,101 @@ func _park(fac: String, on: bool, r_cam: float, seconds: float, out: String) -> 
 	if not drawn:
 		holder.queue_free()
 	return res
+
+
+# The control row: the Eclipse cruiser turns to starboard, sidesteps and runs ahead with idle motion off, through the
+# battle's own plan adapter, so its RCS ring jets (fx_shaders RCS_JET kind 3) show in an ordinary move.
+func _control(r_cam: float, out: String) -> Dictionary:
+	OS.set_environment("VS_IDLE_MOTION", "0")
+	var u := {"id": "c3157", "fac": "deathless", "cls": CONTROL.cls, "tpl": CONTROL.tpl, "code": CONTROL.code, "facing": 0,
+		"size": CONTROL.size, "q": 0, "r": 0, "side": "player", "hp": 100, "maxHp": 100, "squadron": false}
+	seed(3157)
+	var sv = SV.new()
+	var holder: Node3D = world if drawn else Node3D.new()
+	if not drawn:
+		root.add_child(holder)
+	holder.add_child(sv)
+	sv.setup(u, board.hex_world(0, 0), true)
+	sv.set_process(false)
+	sv.bob_seed = BOB_SEED
+	sv.snap_to(board.hex_world(0, 0), SV.yaw_of(0))
+	battle.views = {u.id: sv}
+	battle.VU = {u.id: u}
+	battle._set_rest_band(u, sv)
+	# turn to starboard, sidestep, ahead
+	var path: Array = [{"q": 0, "r": 0, "f": 1, "rot": true}]
+	var q := int(DIRS[2][0])
+	var r := int(DIRS[2][1])
+	path.append({"q": q, "r": r, "f": 1, "slip": 1})
+	q += int(DIRS[1][0])
+	r += int(DIRS[1][1])
+	path.append({"q": q, "r": r, "f": 1})
+	if drawn:
+		fx = FX.new()
+		world.add_child(fx)
+		fx.manual = true
+		fx.setup({"camera": cam, "quality": str(args.get("quality", "max")), "reduce_flashing": false, "shake": 0.0, "unit": 1.0, "seed": 20261206})
+		sv.fx_engines = true
+		sv.set_fallback_drive(0.0)
+		var info := {"faction": u.fac, "cls": u.cls, "size": u.size, "squadron": false, "flagship": false, "code": sv.code}
+		if not sv.a4:
+			info["meshes"] = sv.meshes
+		fx.add_ship(u.id, sv, info)
+		fx.set_engine(u.id, BATTLE.ENGINE_IDLE)
+	var data: Dictionary = battle._glide_plan_data(sv, u, path, false)
+	var dir := "%s/control_eclipse_turn_c%d" % [out, int(r_cam)]
+	var mid: Vector3 = (board.hex_world(0, 0) + board.hex_world(q, r)) * 0.5
+	if drawn:
+		DirAccess.make_dir_recursive_absolute(dir)
+		cam.a = -PI / 2.0
+		cam.b = 0.98
+		cam.fov = 45.0
+		cam.r = r_cam
+		cam.t = Vector3(mid.x, 0, mid.z)
+		cam.snap()
+	var frames := 0
+	var frame_errors := 0
+	var t := 0.0
+	var started := false
+	var finished_at := -1.0
+	var total := int(round(12.0 / STEP))
+	var tag := str(args.get("tag", "?"))
+	for n in total:
+		if not started and t >= 0.5:
+			sv.play_glide(data.steps, data.unit_s, data.opts)
+			started = true
+		sv._process(STEP)
+		t += STEP
+		if started and finished_at < 0.0 and not sv.burning():
+			finished_at = t
+		if drawn:
+			fx.set_engine(u.id, BATTLE.ENGINE_COLD if bool(sv.drive_cold) else lerpf(BATTLE.ENGINE_IDLE, 2.0, float(sv.thrust)))
+			fx.step(STEP)
+			if wld != null and wld.has_method("step"):
+				wld.step(STEP)
+			if r_cam <= 60.0:
+				cam.t = sv.visual_position()
+				cam.t.y = 0.0
+				cam.snap()
+			label.text = "%s   Eclipse   %s   control: turn and sidestep, idle motion OFF   cam %d   t = %.2f s" % [tag, CONTROL.code, int(r_cam), t]
+			await RenderingServer.frame_post_draw
+			if n % 2 == 1:
+				var img := vp.get_texture().get_image()
+				var err := ERR_CANT_ACQUIRE_RESOURCE
+				if img != null and not img.is_empty():
+					img.convert(Image.FORMAT_RGB8)
+					err = preload("res://tools/picture_provenance.gd").save_png(img, "%s/f_%04d.png" % [dir, frames], PICTURE.capture_stage())
+				if err != OK:
+					frame_errors += 1
+				frames += 1
+	if drawn:
+		fx.remove_ship(u.id)
+		world.remove_child(fx)
+		fx.queue_free()
+		await RenderingServer.frame_post_draw
+	battle.views.clear()
+	battle.VU.clear()
+	sv.queue_free()
+	if not drawn:
+		holder.queue_free()
+	return {"done": finished_at >= 0.0, "frames": frames, "frame_errors": frame_errors}

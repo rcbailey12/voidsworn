@@ -1418,6 +1418,17 @@ var _sway_last := {}
 var _sway_v := Vector3.ZERO
 var _trim_cool := 0.0
 var _sway_level := -1         # 1 for a capital class (no roll at rest, RULEBOOK 7.5), read on first use
+# Issue 3157: how far the sway can carry the drawn hull past its rest box (zero with the flag off, for a wing, or under
+# Reduce motion); battle.gd _flight_half adds it so clearance holds while the hull wanders.
+func idle_reach() -> Vector3:
+	if not idle_sway or not squad_kind.is_empty() or campaign_map or calm or flight_half == Vector3.ZERO:
+		return Vector3.ZERO
+	var cls := str(u.get("cls", ""))
+	return IDLE_MOTION.reach(fac, L, cls in ALT_BAND.PLANE or cls == "Carrier", flight_half)
+
+
+var _jets_hp_only := false    # set only while a station-keeping trim fires: authored hp_rcs nozzles only (Neon r3)
+var trim_jets := 0            # station-keeping trim jets that found an authored nozzle (the clip bench counts them)
 var puffs: Array = []
 var _thrust_spark_sink := Callable()
 
@@ -2964,6 +2975,8 @@ func _jet_analysed_point(aim: Vector3, out: Vector3) -> Vector3:
 	var o := out.normalized()
 	var through := aim - o * (aim - (a.core as Vector3)).dot(o)
 	var h: Dictionary = a.jet(aim, through, o)
+	if _jets_hp_only and String(h.get("src", "")) != "hp":
+		return Vector3.INF   # issue 3157: a station-keeping trim fires only from an authored nozzle, never a ray onto armour
 	return Vector3.INF if h.is_empty() else h["p"]
 
 
@@ -3052,6 +3065,8 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 	var nozzle := _jet_analysed_point(aim, out if out != Vector3.ZERO else dir)
 	if nozzle == Vector3.INF:
 		return
+	if _jets_hp_only:
+		trim_jets += 1
 	var motion := _jet_motion()
 	var at := motion * nozzle
 	# issue 1581: an escort's movement jets read at r 170: a floor on their strength, brighter and bigger at the nozzle
@@ -3217,9 +3232,10 @@ func _process(dt: float) -> void:
 		_trace_motion_cpu(trace_us, flying)
 
 
-# Issue 3157: a station-keeping trim at each turn of the drift. Where the sway's sideways, vertical or yaw speed changes
-# sign, the hull is being pushed back the other way: fire that push's own jets (the side pair, the lift pair or the yaw
-# couple, the same pieces a move uses) at the faction's trim strength. One burst per TRIM_GAP at most.
+# Issue 3157: a station-keeping trim at each turn of the drift. Where the sway's sideways or yaw speed changes sign, the
+# hull is being pushed back the other way: fire that push's own jets (the side pair or the yaw couple, the same pieces a
+# move uses) at the faction's trim strength, only from authored hp_rcs nozzles (Neon r3: ray fallbacks put jets through
+# decks and turrets). The heave fires nothing: no hull has dorsal or ventral nozzles. One burst per TRIM_GAP at most.
 func _sway_trims(sw: Dictionary, step: float) -> void:
 	_trim_cool = maxf(_trim_cool - step, 0.0)
 	if _sway_last.is_empty():
@@ -3229,7 +3245,7 @@ func _sway_trims(sw: Dictionary, step: float) -> void:
 		return
 	var o: Vector3 = sw["off"]
 	var o0: Vector3 = _sway_last["off"]
-	var v := Vector3(o.z - o0.z, o.y - o0.y, float(sw["yaw"]) - float(_sway_last["yaw"]))
+	var v := Vector3(o.z - o0.z, 0.0, float(sw["yaw"]) - float(_sway_last["yaw"]))
 	_sway_last = sw
 	var k := float(IDLE_MOTION.sway_of(fac)["trim"]) * _sway_mix
 	for axis in 3:
@@ -3238,10 +3254,11 @@ func _sway_trims(sw: Dictionary, step: float) -> void:
 		if absf(now) < 1e-7:
 			continue
 		if was != 0.0 and signf(was) != signf(now) and _trim_cool <= 0.0:
+			_jets_hp_only = true
 			match axis:
 				0: _side_puffs(signf(now), k)
-				1: _jets("lift", signf(now), k)
 				2: _couple_puffs(signf(now), k)
+			_jets_hp_only = false
 			_trim_cool = IDLE_MOTION.TRIM_GAP
 		_sway_v[axis] = now
 

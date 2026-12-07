@@ -7,9 +7,10 @@ extends RefCounted
 #    lays it over the rest pose only while the ship is at rest (it fades out for a move and back after) and fires the
 #    hull's own manoeuvring jets (the same RCS pieces a move uses, fx/thrust_profile.gd) at each turn of the drift, so the
 #    jets visibly hold the ship on station. Reduce motion holds the hull still and fires nothing.
-# 2. Running lights: a few small lamps on the hull's own extremities (bow, stern, mast, the two sides), found by rays onto
-#    the plating (RULEBOOK 6.7), blinking in a per-faction rhythm. One batch per ship (one draw call, SH.IDLE_MOTION),
-#    hung under the damage root so it rides the hull; no per-frame CPU work.
+# 2. Running lights: the hull's own lamp fixtures (the kit's lamp parts and p3_light / chorus_light_bile surfaces) nearest
+#    its extremities (bow, stern, mast, the two sides) blink in a per-faction rhythm. A hull with no lamp fixtures shows
+#    none (Neon r3: lamps placed by rays read as stickers or floated off curved hulls). One batch per ship (one draw call,
+#    SH.IDLE_MOTION), hung under the damage root so it rides the hull; no per-frame CPU work.
 # Comfort (RULEBOOK 6.2, checked by fx/test/idle_motion_check.gd and idle_layers_2048_check.gd): every lamp sits under the
 # flash counter's brightness line, none lasts under MIN_LIFE, one ship starts at most MAX_STARTS_PER_S a second, and the
 # whole thing spends no counted flash. Reduce flashing makes the lamps longer, dimmer and slower; Reduce motion stops the
@@ -70,7 +71,7 @@ const MOTIONS := {
 # Every number is a tuning value chosen by eye at camera 170 (RULEBOOK 7.7).
 const SWAY := {
 	# Meridian Directorate: disciplined, small and exact; crisp trims on a steady beat
-	"hegemony": {"period": 9.0, "drift": 0.035, "heave": 0.022, "surge": 0.015, "roll": 2.0, "pitch": 0.8, "yaw": 1.2,
+	"hegemony": {"period": 9.0, "drift": 0.05, "heave": 0.03, "surge": 0.02, "roll": 2.0, "pitch": 0.8, "yaw": 1.2,
 		"rough": 0.0, "trim": 0.55, "breath": 0.0},
 	# Sunward Crusade: ponderous industrial weight, a long slow wallow, chunky trims
 	"voidsworn": {"period": 13.0, "drift": 0.04, "heave": 0.03, "surge": 0.012, "roll": 2.6, "pitch": 1.3, "yaw": 0.9,
@@ -143,6 +144,24 @@ static func sway(faction: String, t: float, seed_v: float, length: float, level 
 	}
 
 
+# Issue 3157 (Artoo 7466349926): the most the drawn hull can reach past its solved rest box while it sways, as extra half
+# extents (x along the keel, y up, z across the beam), for a box `half`. The battle's clearance adds it (battle.gd
+# _flight_half), so a rest pose or a flight path cleared by the solver stays clear while the hull wanders.
+static func reach(faction: String, length: float, level: bool, half: Vector3) -> Vector3:
+	var m := sway_of(faction)
+	var big := clampf((length - SIZE_SMALL) / (SIZE_BIG - SIZE_SMALL), 0.0, 1.0)
+	var ang_k := lerpf(1.0, CAPITAL_K, big)
+	var rough := 1.0 + float(m["rough"]) * 0.4
+	var yaw := deg_to_rad(float(m["yaw"]) * ang_k * rough)
+	var pitch := deg_to_rad(float(m["pitch"]) * ang_k)
+	var roll := 0.0 if level else deg_to_rad(float(m["roll"]) * ang_k * rough)
+	var grow := float(m["breath"])
+	return Vector3(
+		float(m["surge"]) * length + half.x * grow,
+		float(m["heave"]) * length * 1.3 + half.x * sin(pitch) + half.z * sin(roll) + half.y * grow,
+		float(m["drift"]) * length * rough + half.x * sin(yaw) + half.y * sin(roll) + half.z * grow)
+
+
 # A plating point: a ray straight down onto the top of the hull at a share of its length ahead of (+) or behind (-) the
 # middle, and a share of its width to starboard. {} when the ray misses.
 static func _top(h, along: float, across := 0.0) -> Dictionary:
@@ -151,50 +170,101 @@ static func _top(h, along: float, across := 0.0) -> Dictionary:
 	return h.surface(Vector3(x, h.c.y, z), Vector3.UP)
 
 
-# A plating point on one of the hull's extremities, by a ray from outside the box toward its middle line.
-static func _light_spot(h, where: String) -> Dictionary:
-	var mid_x: float = h.box.position.x + h.L * 0.5
-	match where:
-		"bow":
-			return h.surface(Vector3(mid_x, h.c.y, h.c.z), Vector3(1, 0, 0))
-		"stern":
-			return h.surface(Vector3(mid_x, h.c.y + h.H * 0.15, h.c.z), Vector3(-1, 0, 0))
-		"mast":
-			return _top(h, 0.08)
-		"port", "stbd", "port_fore", "port_aft", "stbd_fore", "stbd_aft":
-			var sgn := -1.0 if where.begins_with("port") else 1.0
-			var along := 0.0
-			if where.ends_with("_fore"):
-				along = 0.22
-			elif where.ends_with("_aft"):
-				along = -0.22
-			return h.surface(Vector3(mid_x + h.L * along, h.c.y + h.H * 0.1, h.c.z), Vector3(0, 0, sgn))
-	return {}
+const LAMP_MATERIALS := ["p3_light", "chorus_light_bile"]   # the kit's lamp surfaces (bench/anchor_overlay.gd lists them too)
+const LAMP_CELL := 0.015                                     # lamp vertices this share of the hull length apart are one lamp
+# where each named light looks for a lamp: the fixture furthest along this direction (hull frame, port is -z)
+const LIGHT_DIR := {"bow": Vector3(1, 0, 0), "stern": Vector3(-1, 0, 0), "mast": Vector3(0.25, 1, 0),
+	"port": Vector3(0, 0.15, -1), "stbd": Vector3(0, 0.15, 1), "port_fore": Vector3(0.6, 0, -1), "port_aft": Vector3(-0.6, 0, -1),
+	"stbd_fore": Vector3(0.6, 0, 1), "stbd_aft": Vector3(-0.6, 0, 1)}
 
 
-# The lamp spots for a faction, each {p, n} in the hull frame, in blink order. May be fewer than the table lists (a ray
-# that misses); empty means the ship has no lamps (nothing is drawn, nothing is faked at a box corner). Reduce motion
-# (still) keeps only the first lamp of a strobe chase, steady.
-static func spots(h, m: Dictionary, still: bool) -> Array:
+# Every lamp fixture on the hull, each {p, n} in the hull analysis frame (root-local): nodes the kit marks as lamps
+# (extras part_kind "lamp", names lamp_* or *_body_light) and each connected patch of a lamp-material surface. fx_ship
+# reads it once per ship; an empty list means the hull has no lamps and gets no running lights.
+static func lamp_points(root: Node3D, meshes: Array, length: float) -> Array:
+	var out: Array = []
+	if root == null:
+		return out
+	var inv := root.global_transform.affine_inverse()
+	for nd in root.find_children("*", "Node3D", true, false):
+		if nd is Light3D:
+			continue
+		var ex = nd.get_meta("extras", {})
+		var nm := str(nd.name).to_lower()
+		if (ex is Dictionary and ex.get("part_kind") == "lamp") or nm.begins_with("lamp_") or nm.contains("_body_light"):
+			var pos: Vector3 = (nd as Node3D).global_position
+			if nd is MeshInstance3D and (nd as MeshInstance3D).mesh != null:
+				pos = (nd as MeshInstance3D).to_global((nd as MeshInstance3D).mesh.get_aabb().get_center())
+			out.append({"p": inv * pos, "n": Vector3.ZERO})
+	var cell := maxf(length * LAMP_CELL, 0.01)
+	for mi in meshes:
+		if not (mi is MeshInstance3D) or not is_instance_valid(mi) or not ((mi as MeshInstance3D).mesh is ArrayMesh):
+			continue
+		var mesh := (mi as MeshInstance3D).mesh as ArrayMesh
+		var xf: Transform3D = inv * (mi as MeshInstance3D).global_transform
+		for si in mesh.get_surface_count():
+			var mat := mesh.surface_get_material(si)
+			if mat == null or not (mat.resource_name in LAMP_MATERIALS):
+				continue
+			var arr := mesh.surface_get_arrays(si)
+			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var ns = arr[Mesh.ARRAY_NORMAL]
+			var groups := {}
+			for vi in vs.size():
+				var p: Vector3 = xf * vs[vi]
+				var key := Vector3i((p / cell).floor())
+				if not groups.has(key):
+					groups[key] = [Vector3.ZERO, Vector3.ZERO, 0]
+				var g: Array = groups[key]
+				g[0] += p
+				if ns is PackedVector3Array and vi < (ns as PackedVector3Array).size():
+					g[1] += xf.basis * (ns as PackedVector3Array)[vi]
+				g[2] += 1
+			for g in groups.values():
+				out.append({"p": (g[0] as Vector3) / float(g[2]), "n": (g[1] as Vector3)})
+	return out
+
+
+# The lamp spots for a faction, each {p, n} in the hull frame, in blink order: for each named light the hull's lamp
+# fixture furthest that way, each fixture used once. May be fewer than the table lists; empty means the ship has no
+# lamps (nothing is drawn, nothing is faked on bare armour). Reduce motion (still) keeps only the first lamp of the
+# Directorate's strobe chase, steady.
+static func spots(h, m: Dictionary, still: bool, lamps: Array = []) -> Array:
 	var out: Array = []
 	var names: Array = m.get("lights", [])
 	if still and String(m.get("order", "")) == "seq" and String(m.get("name", "")) == "nav_strobe":
 		names = names.slice(0, 1)
+	var used := {}
+	var centre: Vector3 = h.c if h != null else Vector3.ZERO
 	for where in names:
-		var hit := _light_spot(h, String(where))
-		if not hit.is_empty():
-			out.append(hit)
+		var d: Vector3 = (LIGHT_DIR.get(String(where), Vector3.UP) as Vector3).normalized()
+		var best := -1
+		var best_v := -INF
+		for i in lamps.size():
+			if used.has(i):
+				continue
+			var v := ((lamps[i]["p"] as Vector3) - centre).dot(d)
+			if v > best_v:
+				best_v = v
+				best = i
+		if best < 0:
+			break
+		used[best] = true
+		var n: Vector3 = lamps[best]["n"]
+		if n.length() < 1e-4:
+			n = (lamps[best]["p"] as Vector3) - centre
+		out.append({"p": lamps[best]["p"], "n": n.normalized() if n.length() > 1e-6 else Vector3.UP})
 	return out
 
 
 # Every scheduled lamp of a ship, as rows {p, n, t (start offset, 0 to period), life, period, i, s0, s1, col, kind,
 # style, layers, still}: the table and the comfort check both read these. `seed_v` is the ship's own hash (its phase,
 # so a fleet does not blink together); `softened` is Reduce flashing, `still` is Reduce motion.
-static func rows(h, faction: String, fac: Dictionary, seed_v: int, softened: bool, still: bool) -> Array:
+static func rows(h, faction: String, fac: Dictionary, seed_v: int, softened: bool, still: bool, lamps: Array = []) -> Array:
 	var m := motion_of(faction)
 	if m.is_empty() or h == null:
 		return []
-	var sp := spots(h, m, still)
+	var sp := spots(h, m, still, lamps)
 	var out: Array = []
 	var life: float = float(m["life"]) * (SOFT_LIFE if softened else 1.0)
 	var period: float = float(m["period"]) * (SOFT_PERIOD if softened else 1.0)
@@ -226,8 +296,8 @@ static func rows(h, faction: String, fac: Dictionary, seed_v: int, softened: boo
 		var s0: float = h.L * float((m["size"] as Vector2).x)
 		var s1: float = h.L * float((m["size"] as Vector2).y)
 		var normal: Vector3 = (sp[j]["n"] as Vector3).normalized()
-		# set a little off the plating along its normal, so the lamp is not cut by the hull it sits on
-		var pos: Vector3 = (sp[j]["p"] as Vector3) + normal * s1 * 0.2
+		# a hair off the fixture along its normal, so the lamp is not cut by the hull it sits on
+		var pos: Vector3 = (sp[j]["p"] as Vector3) + normal * s1 * 0.05
 		out.append({"p": pos, "n": normal, "t": off, "life": minf(l, period * 0.95), "period": period, "i": bright,
 			"s0": s0, "s1": s1, "col": tint, "kind": KIND, "style": style_id, "layers": LAYERS_PER_SPOT, "still": still})
 	return out
@@ -286,8 +356,8 @@ static func stats(r: Array) -> Dictionary:
 
 # Build the ship's layered batch under `parent` (its damage root). Returns {} (nothing built) when the ship has no motion;
 # else {node, mat, rows, motion, layers, particles}. `fx` supplies the shared IDLE_MOTION material and the clock.
-static func build(fx, parent: Node3D, h, faction: String, fac: Dictionary, seed_v: int, softened: bool, still: bool) -> Dictionary:
-	var r := rows(h, faction, fac, seed_v, softened, still)
+static func build(fx, parent: Node3D, h, faction: String, fac: Dictionary, seed_v: int, softened: bool, still: bool, lamps: Array = []) -> Dictionary:
+	var r := rows(h, faction, fac, seed_v, softened, still, lamps)
 	if r.is_empty():
 		return {}
 	var b := POOLS.Batch.new()
@@ -313,8 +383,8 @@ static func build(fx, parent: Node3D, h, faction: String, fac: Dictionary, seed_
 			Vector4(period, style_f, still_f, slot_f)))
 		# Layer 1: the lamp's soft halo, in the same pulse window (no extra flash starts).
 		b.add(POOLS.quad_shape(), POOLS.pack(Vector4(p.x, p.y, p.z, t),
-			Vector4(n.x, n.y, n.z, life), Vector4(c.r, c.g, c.b, bright * 0.45),
-			Vector4(s0 * 2.6, s1 * 3.0, 1.0, fmod(float(j) * 0.137 + 0.5, 0.99)),
+			Vector4(n.x, n.y, n.z, life), Vector4(c.r, c.g, c.b, bright * 0.35),
+			Vector4(s0 * 1.4, s1 * 1.6, 1.0, fmod(float(j) * 0.137 + 0.5, 0.99)),
 			Vector4(period, style_f, still_f, slot_f)))
 		j += 1
 	var holder := Node3D.new()

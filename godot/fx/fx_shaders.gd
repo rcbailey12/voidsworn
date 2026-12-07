@@ -1661,8 +1661,12 @@ void fragment() {
 		vec2 p = vec2(s * 2.0 - 1.0, vUv.y * 2.0);
 		float r = length(p);
 		if (r > 1.0) { discard; }
-		float r1 = exp(-spow((r - 0.78) / 0.08, 2.0));
-		float r2 = exp(-spow((r - 0.56) / 0.05, 2.0)) * 0.55;
+		// issue 3157 (Neon r3, Artoo 7475435832): square the signed ring distance; spow clamps negatives to 0, which
+		// filled every disc inside the ring solid (huge lavender discs on Eclipse turns and trims)
+		float d1 = (r - 0.78) / 0.08;
+		float d2 = (r - 0.56) / 0.05;
+		float r1 = exp(-d1 * d1);
+		float r2 = exp(-d2 * d2) * 0.55;
 		float env = spow(1.0 - u, 1.8);
 		col = (core_col * r1 * 1.5 + wash_col * r2 * 1.2) * env;
 	}

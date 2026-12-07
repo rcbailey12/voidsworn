@@ -67,6 +67,7 @@ func _ship(sid: String, faction: String, pos: Vector3, breach: bool, cls := "Cru
 			hp.name = "hp_breach_%d" % i
 			hp.transform = Transform3D(spots[i][1], spots[i][0])
 			body.add_child(hp)
+	add_lamps(body)
 	fx.add_ship(sid, body, {"faction": faction, "cls": cls, "size": 0.8, "meshes": [hull], "shielded": false})
 	fx._later.clear()
 	return fx.ship(sid)
@@ -229,7 +230,7 @@ func _run() -> void:
 			for r in rows:
 				lo = lo.min(r["p"])
 				hi = hi.max(r["p"])
-			check(rows.size() == (IDLE.motion_of(faction)["lights"] as Array).size(), "%s: every listed lamp found the plating (%d)" % [faction, rows.size()])
+			check(rows.size() == (IDLE.motion_of(faction)["lights"] as Array).size(), "%s: every listed light found a lamp fixture (%d)" % [faction, rows.size()])
 			check(hi.x - lo.x >= s.hull.L * 0.3 or hi.z - lo.z >= s.hull.W * 0.8,
 				"%s: the lamps spread over the hull (%.1f along, %.1f across)" % [faction, hi.x - lo.x, hi.z - lo.z])
 			# 3. comfort
@@ -241,6 +242,20 @@ func _run() -> void:
 	var sq = _ship("on_squad", "hegemony", Vector3(x, 0, 80), true, "Squadron")
 	settle(0.2)
 	check(sq.squadron and sq._idle.is_empty() and _idle_nodes(sq) == 0, "a strike craft wing has no idle motion")
+
+	# issue 3157 (Neon r3): a hull with no lamp fixtures gets no running lights (nothing on bare armour)
+	var bb := Node3D.new()
+	bb.set_script(_calm_script)
+	world.add_child(bb)
+	bb.position = Vector3(0, 0, 300)
+	var bm := MeshInstance3D.new()
+	bm.mesh = _box(Vector3(24, 5, 8), 17)
+	bb.add_child(bm)
+	fx.add_ship("bare", bb, {"faction": "voidsworn", "cls": "Cruiser", "size": 0.8, "meshes": [bm], "shielded": false})
+	fx._later.clear()
+	settle(0.2)
+	check(fx.ship("bare")._idle.is_empty(), "a hull with no lamp fixtures shows no running lights")
+	fx.remove_ship("bare")
 
 	# phase: the same faction's ships do not pulse together
 	var offs := {}
@@ -347,3 +362,14 @@ func _run() -> void:
 	print("idle_motion_check: ", "PASS" if failures == 0 else "FAIL (%d)" % failures)
 	OS.unset_environment("VS_IDLE_MOTION")
 	quit(1 if failures > 0 else 0)
+
+
+# Issue 3157: the stand-in's lamp fixtures (nodes named lamp_*, as the kit marks them) on its ends, deck and sides.
+static func add_lamps(body: Node3D) -> void:
+	var at := [Vector3(12, 0, 0), Vector3(-12, 0.5, 0), Vector3(2, 2.5, 0), Vector3(0, 0.5, -4), Vector3(0, 0.5, 4),
+		Vector3(6, 0, -4), Vector3(-6, 0, -4), Vector3(6, 0, 4), Vector3(-6, 0, 4)]
+	for i in at.size():
+		var lamp := Node3D.new()
+		lamp.name = "lamp_%d" % i
+		lamp.position = at[i]
+		body.add_child(lamp)

@@ -35,6 +35,7 @@ func _ship(world: Node3D, fx, sid: String, faction: String, pos: Vector3, calm_s
 	bm.size = Vector3(24, 5, 8)
 	mi.mesh = bm
 	body.add_child(mi)
+	add_lamps(body)
 	fx.add_ship(sid, body, {"faction": faction, "cls": "Cruiser", "size": 0.8, "meshes": [mi], "shielded": false})
 	fx._later.clear()
 	return fx.ship(sid)
@@ -117,3 +118,14 @@ func _run() -> void:
 	FX.clear_static()
 	print("idle_layers_2048_check: " + ("PASS" if failures == 0 else "FAIL (%d)" % failures))
 	quit(1 if failures > 0 else 0)
+
+
+# Issue 3157: the stand-in's lamp fixtures (nodes named lamp_*, as the kit marks them) on its ends, deck and sides.
+static func add_lamps(body: Node3D) -> void:
+	var at := [Vector3(12, 0, 0), Vector3(-12, 0.5, 0), Vector3(2, 2.5, 0), Vector3(0, 0.5, -4), Vector3(0, 0.5, 4),
+		Vector3(6, 0, -4), Vector3(-6, 0, -4), Vector3(6, 0, 4), Vector3(-6, 0, 4)]
+	for i in at.size():
+		var lamp := Node3D.new()
+		lamp.name = "lamp_%d" % i
+		lamp.position = at[i]
+		body.add_child(lamp)
