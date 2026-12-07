@@ -1,0 +1,168 @@
+{
+ "about": "Issue 3212: one big cruiser death per faction at camera 26, as clips. The PC job OPUS3212_SMOKE.bat runs it with VS_LAYER_SPLIT unset on main and on the PR head, so the pair shows what the shipped default changes (Chorus: the R506 rupture, no lime orbs).",
+ "cameras": [
+  26
+ ],
+ "cell": [
+  960,
+  540
+ ],
+ "crop": {
+  "26": [
+   960,
+   540
+  ]
+ },
+ "rows": [
+  {
+   "id": "d3212_voidsworn",
+   "group": "issue 3212 default deaths",
+   "label": "Sunward Crusade cruiser death (big), layered default",
+   "att": [
+    "deathless",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "clip": true,
+   "windows": [
+    [
+     "event",
+     0.0,
+     105
+    ]
+   ],
+   "key": 40
+  },
+  {
+   "id": "d3212_corsair",
+   "group": "issue 3212 default deaths",
+   "label": "Ashfall Hullbreakers cruiser death (big), layered default",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "corsair",
+    "Cruiser"
+   ],
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "clip": true,
+   "windows": [
+    [
+     "event",
+     0.0,
+     105
+    ]
+   ],
+   "key": 40
+  },
+  {
+   "id": "d3212_ithar",
+   "group": "issue 3212 default deaths",
+   "label": "Glasswrights cruiser death (big), layered default",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "clip": true,
+   "windows": [
+    [
+     "event",
+     0.0,
+     105
+    ]
+   ],
+   "key": 40
+  },
+  {
+   "id": "d3212_deathless",
+   "group": "issue 3212 default deaths",
+   "label": "Eclipse cruiser death (big), layered default",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "clip": true,
+   "windows": [
+    [
+     "event",
+     0.0,
+     105
+    ]
+   ],
+   "key": 40
+  },
+  {
+   "id": "d3212_chorus",
+   "group": "issue 3212 default deaths",
+   "label": "Chorus cruiser death (big), layered default",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "chorus",
+    "Cruiser"
+   ],
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "clip": true,
+   "windows": [
+    [
+     "event",
+     0.0,
+     105
+    ]
+   ],
+   "key": 40
+  },
+  {
+   "id": "d3212_hegemony",
+   "group": "issue 3212 default deaths",
+   "label": "Meridian Directorate cruiser death (big), layered default",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "do": "death",
+   "cause": "big",
+   "focus": "target",
+   "clip": true,
+   "windows": [
+    [
+     "event",
+     0.0,
+     105
+    ]
+   ],
+   "key": 40
+  }
+ ]
+}

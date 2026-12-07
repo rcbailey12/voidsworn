@@ -363,6 +363,15 @@ func _check_export() -> void:
 			print("[export-check] ", line)
 	if not FileAccess.file_exists("res://music/music.json"):
 		bad.append("note: no music content yet (res://music/music.json)")
+	# Issue 3212: with nothing set, the shipped build draws every layered effect "all" gives and the Chorus rupture death.
+	var layers = load("res://fx/fx_layers.gd")
+	layers.reset()
+	var drawn: Array = layers.resolved()
+	var rupture: bool = load("res://fx/layers/rupture.gd").enabled()
+	var env := OS.get_environment("VS_LAYER_SPLIT")
+	print("[export-check] layers %s rupture=%s VS_LAYER_SPLIT=%s" % [",".join(drawn), rupture, env if env != "" else "<unset>"])
+	if env.is_empty() and (drawn != layers.DEFAULT or not rupture):
+		bad.append("layers: a plain run draws %s, rupture %s (want every layer but scorch and the rupture)" % [drawn, rupture])
 	var fails := bad.filter(func(x): return not str(x).begins_with("note:"))
 	print("[export-check] %s %s" % ["OK" if fails.is_empty() else "FAIL", JSON.stringify(bad)])
 	quit_clean(0 if fails.is_empty() else 1)
