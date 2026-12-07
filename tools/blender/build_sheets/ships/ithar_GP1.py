@@ -279,7 +279,7 @@ def blown_build(K, hl):
         if g in pod_of:
             pod = pod_of[g]; mx, my, mz, rake, rr = pod.mouth
             cut = ((P[:, 0] - mx) + rake * (P[:, 2] - mz)) / np.sqrt(1 + rake * rake)
-            return (np.hypot(P[:, 1] - my, P[:, 2] - mz) < rr + 0.012) & (cut > -pod.pocket - 0.02)
+            return (np.hypot(P[:, 1] - my, P[:, 2] - mz) < rr + 0.004) & (cut > -pod.pocket - 0.02)   # not the squashed lance top
         if g == 'crown':
             return (np.hypot(P[:, 1] - O1_TIP[1], P[:, 2] - O1_TIP[2]) < 0.097) & (P[:, 0] > O1_TIP[0] - 0.2)
         return np.zeros(len(P), bool)
