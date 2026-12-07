@@ -5,7 +5,7 @@ rem run 3 changed; the rest of r2 passed and is not re-run (no gas, no timing, n
 rem reviewed 40-character commits:
 rem   OPUS3062R3_LIGHT.bat <head commit> <control commit>
 rem   head:    PR 3089's run 3 head;   control: main
-rem Everything runs under PC_GPU_MODE=solo. Head: probe (fill direction per board type), look_light (planet rows),
+rem No timing, so no solo claim (each render books the GPU as a staged job does). Head: probe (fill direction per board type), look_light (planet rows),
 rem black_boxes (issue 3020's five boxes; the front fill's energy and spec changed), stations and hulks (look_bench --part
 rem props: ST1 to ST5, HK_*, HH1, WF1 at cameras 170 and 26), then postfx DECALS (station_T2 and asteroid, off vs on).
 rem Control: look_light, black_boxes and props. Then hulk_boxes: the dark share (max RGB at most 4) in Neon's r2 boxes on
@@ -38,7 +38,7 @@ if not exist "%HEAD%" (echo FAILED: no head at %HEAD% & exit /b 2)
 call "%HEAD%" init "%JOB%" "%LABEL%" "%TOOLS%"
 if errorlevel 1 exit /b %ERRORLEVEL%
 
-set "PC_GPU_MODE=solo"
+set "PC_GPU_MODE="
 set "LB=--rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 res://bench/look_bench.tscn"
 set "PFX=--rendering-method forward_plus --windowed --resolution 1920x1080 res://bench/battle_post_fx_bench.tscn"
 call :one head %PIN_HEAD%
