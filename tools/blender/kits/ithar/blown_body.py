@@ -207,8 +207,8 @@ class Canes:
     """n drawn canes round a body. Neighbours sway in opposite senses and swell and thin out of step, so between them the
     pearl opens in long lens-shaped coves onto the core and closes again where they press together (Murano cane work)."""
 
-    def __init__(self, n, twist, start=0.0, sway=0.20, sway_f=0.85, swell=0.30, swell_f=0.9, seed=0.0, calm=None):
-        self.n, self.twist, self.start = n, twist, start
+    def __init__(self, n, twist, start=0.0, sway=0.20, sway_f=0.85, swell=0.30, swell_f=0.9, seed=0.0, calm=None, fill=1.0):
+        self.n, self.twist, self.start, self.fill = n, twist, start, fill
         self.sway, self.sway_f, self.swell, self.swell_f, self.seed = sway, sway_f, swell, swell_f, seed
         self.calm = calm or (lambda x: np.zeros_like(x))     # 0..1: canes even out and close up (toward a drawn point)
 
@@ -219,17 +219,19 @@ class Canes:
         base = self.start + self.twist(x)
         u = (a - base) / step
         k0 = np.floor(u).astype(np.int64)
-        best_c = np.full(x.shape, -1.0); best_u = np.zeros(x.shape); best_k = np.zeros(x.shape, dtype=np.int64)
+        best_c = np.full(x.shape, -1.0); best_s = np.full(x.shape, -9.0); best_u = np.zeros(x.shape); best_k = np.zeros(x.shape, dtype=np.int64)
         for dk in (-1, 0, 1, 2):
             k = k0 + dk
             sign = np.where(k % 2 == 0, 1.0, -1.0)
             ph = (k % self.n).astype(np.float64)
             centre = base + k * step + (1 - calm) * self.sway * sign * np.sin(self.sway_f * x + 1.7 * ph + self.seed)
-            width = 0.5 * step * (1.0 + (1 - calm) * self.swell * np.sin(self.swell_f * x + 2.3 * ph + 0.6 * self.seed)
+            width = 0.5 * step * (self.fill + (1 - self.fill) * calm) * (1.0 + (1 - calm) * self.swell * np.sin(self.swell_f * x + 2.3 * ph + 0.6 * self.seed)
                                   + 0.16 * calm)
             uu = (a - centre) / width
             cover = np.sqrt(np.clip(1.0 - uu * uu, 0.0, 1.0)) ** 0.55
-            take = cover > best_c
+            score = cover - 1e-4 * np.abs(uu)        # in a cove every cover is 0: the nearer cane edge owns the point
+            take = score > best_s
+            best_s = np.where(take, score, best_s)
             best_c = np.where(take, cover, best_c); best_u = np.where(take, uu, best_u); best_k = np.where(take, k % self.n, best_k)
         return best_c, np.clip(best_u, -1.0, 1.0), best_k
 
@@ -366,6 +368,48 @@ def cap(bm, faces, centre, z, dz):
         a, b = loop.vert, loop.link_loop_next.vert
         made.append(bm.faces.new((b, a, tip)))
     return made
+
+
+def merge_crumbs(groups, keep=200, rounds=4):
+    """hand every small island of a face group (a few faces left behind where the dominant part flips along a fillet) to
+    the group it borders most, so each object is one solid for the contact check; groups: {name: [BMFace]}"""
+    for _ in range(rounds):
+        owner = {f: g for g, fs in groups.items() for f in fs}
+        moved = 0
+        for g, fs in list(groups.items()):
+            left, seen = set(fs), set()
+            for f in fs:
+                if f in seen:
+                    continue
+                isl, st = [], [f]
+                seen.add(f)
+                while st:
+                    h = st.pop(); isl.append(h)
+                    for e in h.edges:
+                        for k in e.link_faces:
+                            if k in left and k not in seen:
+                                seen.add(k); st.append(k)
+                if len(isl) >= keep:
+                    continue
+                votes = {}
+                for h in isl:
+                    for e in h.edges:
+                        for k in e.link_faces:
+                            o = owner.get(k)
+                            if o is not None and o != g:
+                                votes[o] = votes.get(o, 0) + 1
+                if votes:
+                    to = max(votes, key=votes.get)
+                    for h in isl:
+                        left.discard(h); owner[h] = to
+                    groups[to].extend(isl); moved += len(isl)
+                elif len(isl) < 20:          # a loose speck of the net with no neighbour at all: drop it
+                    for h in isl:
+                        left.discard(h); owner.pop(h, None)
+            groups[g] = [f for f in fs if f in left]
+        if not moved:
+            break
+    return groups
 
 
 def objects_from(K, name_of, groups, bm, materials, attrs, normals):

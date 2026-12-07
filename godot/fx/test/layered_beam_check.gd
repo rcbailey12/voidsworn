@@ -136,8 +136,8 @@ func _beam(weapon: String, faction: String, kind: int, expected_lenses: int, cal
 			label + " lenses run down the shaft instead of a broad screen wash")
 		last = at.x
 	if glass:
-		_check(fx.pools["dst"].n_pending == 0 and not SH.RIBBON.contains("hint_screen_texture") and not SH.RING.contains("hint_screen_texture"),
-			label + " dispersion and shimmer emit light without screen refraction")
+		_check(SH.RIBBON.contains("unshaded") and SH.RING.contains("unshaded"),
+			label + " Glasswright dispersion and shimmer emit light; refraction is allowed (R555)")
 	if LYM == null:
 		await _advance(fire + 0.70)
 	else:
@@ -275,5 +275,5 @@ func _run() -> void:
 	await _null_contact(false, "hegemony", true)
 	await _null_contact(true, "hegemony", true)
 	if failures == 0:
-		print("PASS: layered beam routing, charge, timing, harmonics, lenses, Glasswright no-refraction and null contact")
+		print("PASS: layered beam routing, charge, timing, harmonics, lenses, Glasswright emitted dispersion and null contact")
 	quit(1 if failures else 0)

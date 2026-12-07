@@ -144,7 +144,8 @@ def bridge(K, hl, x, name):
 BLOWN = True
 CANES = 11                    # drawn canes round each pod
 CANE_TWIST = 0.17             # radians per unit along the pod (the spiral), opposite hands on the two pods
-CREST, COVE = 0.05, 0.16      # the canes stand this proud of the old skin; the coves sink this far to the core
+CANE_FILL = 0.55              # cane width share: coves open on about 0.40 of each pod (Neon 3037, Muse 3043: core share 0.28 to 0.36)
+CREST, COVE = 0.05, 0.12      # canes stand this proud of the old skin; coves sink this far (Muse 3043 recess band 0.08 to 0.14)
 LANCE_R = 1.13 * 0.25         # the drawn lance's barrel (run 12's rolled flute radius)
 MOUTH_R = 0.205               # the mouth's pocket, the Iris's seat
 RAKE = 1.2                    # the mouth is cut on a bevel that faces up to the battle camera (weapons.IRIS_RAKE was 2.2)
@@ -160,7 +161,7 @@ def gather_parts(mouth_x):
 
     def canes(side):
         return bb.Canes(CANES, lambda x, s=side: s * CANE_TWIST * x, start=0.15 if side > 0 else 0.4,
-                        seed=1.3 if side > 0 else 4.1, swell=0.38,
+                        seed=1.3 if side > 0 else 4.1, swell=0.38, fill=CANE_FILL,
                         calm=lambda x: np.maximum(bb.ease((x - (XB - 2.4)) / 2.0), 0.7 * bb.ease(((XS + 1.6) - x) / 1.4)))
     pods = [bb.Pod(side * YP, 0.0, radius, XS, XB, canes(side), (mouth_x, side * YP, 0.0, RAKE, MOUTH_R), LANCE_R,
                    lance_from=XB - 1.7, crest=CREST, cove=COVE) for side in (1, -1)]
@@ -208,27 +209,30 @@ def gather_parts(mouth_x):
     return dict(pods=pods, aft=aft, fwd=fwd, neck=neck, swan=swan, parts=parts, field=field, crown=crown_field)
 
 
-def marble(x, a, cover, seed):
-    """the molten marbled core seen in a cove: long swirled currents of amber, violet, green and blue glass drawn along the
-    canes (Murano zanfirico, never cells), deep where it tucks under the pearl lip and hot in the middle of the cove"""
+def marble(x, a, cover, seed, gap):
+    """the molten marbled core seen in a cove: each cove runs one deep-to-hot glass colour that melts into the next along
+    the pod (amber, violet, green and blue by the stack weights), crossed by a few swirled veins of a neighbouring colour
+    (Murano marble, never cells or barcode stripes), deep where it tucks under the pearl lip and hot in the middle"""
     np = hk('blown_body').np
     st = hk('stack')
-    # drawn streaks: they run along the canes (slow in x, fast round the pod) and swirl where the canes twist
-    flow = (np.sin(0.35 * x + 26.0 * a + 2.2 * np.sin(0.45 * x + 3.0 * a + seed)) * 0.55
-            + np.sin(0.9 * x - 11.0 * a + 1.5 * np.sin(0.3 * x + seed)) * 0.30 + np.sin(0.17 * x + 5.0 * a + seed) * 0.15)
-    u = (flow + 1) / 2
-    w = np.asarray(st.WEIGHTS, dtype=float); cuts = np.cumsum(w / w.sum())[:-1]
-    k = np.searchsorted(cuts, np.clip(u, 0, 0.9999))
-    glow = 0.15 + 0.80 * np.clip(1 - cover / 0.45, 0, 1) ** 0.8
+    w = np.asarray(st.WEIGHTS, dtype=float); cuts = np.concatenate([[0.0], np.cumsum(w / w.sum())])
     deep = np.array([st.TONES[n][0] for n in st.PALETTE]); hot = np.array([st.TONES[n][1] for n in st.PALETTE])
-    rgb = deep[k] + (hot[k] - deep[k]) * (glow ** 1.5)[:, None]
-    # soft seams where two currents run together
-    for i, c in enumerate(cuts):
-        near = np.abs(u - c) < 0.03
-        t = np.clip(0.5 + 0.5 * (u - c) / 0.03, 0, 1)[near][:, None]
-        lo = deep[i] + (hot[i] - deep[i]) * (glow[near] ** 1.5)[:, None]
-        hi = deep[i + 1] + (hot[i + 1] - deep[i + 1]) * (glow[near] ** 1.5)[:, None]
-        rgb[near] = lo + (hi - lo) * t
+    m = len(st.PALETTE)
+    # the cove's own colour: changes slowly along the pod (about two colours per cove) and differs cove to cove
+    u = np.mod(0.381966 * gap + 0.085 * x + 0.17 * seed + 0.05 * np.sin(0.6 * x + 1.3 * gap), 1.0)
+    glow = 0.15 + 0.80 * np.clip(1 - cover / 0.45, 0, 1) ** 0.8
+    g = (glow ** 1.5)[:, None]
+
+    def colour(v):
+        """deep-to-hot glass of band v, melting into the next band over the last fifth of each"""
+        k = np.clip(np.searchsorted(cuts, v, side='right') - 1, 0, m - 1)
+        t = np.clip(((v - cuts[k]) / (cuts[k + 1] - cuts[k]) - 0.8) / 0.2, 0, 1); t = (t * t * (3 - 2 * t))[:, None]
+        k2 = (k + 1) % m
+        return (deep[k] + (hot[k] - deep[k]) * g) * (1 - t) + (deep[k2] + (hot[k2] - deep[k2]) * g) * t
+    # swirled veins of the colour half a cycle on, thin and sparse, drawn along the canes
+    swirl = np.sin(1.1 * x + 6.0 * a + 1.9 * np.sin(0.45 * x + 2.0 * a + seed) + 0.7 * gap)
+    vein = (np.clip((np.abs(swirl) - 0.86) / 0.1, 0, 1) * 0.75)[:, None]
+    rgb = colour(u) * (1 - vein) + colour(np.mod(u + 0.5, 1.0)) * vein
     return rgb, glow
 
 
@@ -268,6 +272,7 @@ def blown_build(K, hl):
     own = np.argmin(np.stack([d[n] for n in names]), axis=0)
     groups = {n: [f for f, k in zip(rest, own) if names[k] == n] for n in names}
     groups['fwd'] += collar_cap
+    bb.merge_crumbs(groups)
     pod_of = dict(port=G['pods'][0], stbd=G['pods'][1])
 
     def pocket(P, g):
@@ -298,7 +303,8 @@ def blown_build(K, hl):
             _, a = pod.polar(P)
             _, cover, u, k = pod.relief(P[:, 0], a)
             across, along = u, (P[:, 0] - XS) / (pod.mouth[0] - XS)
-            rgb, glow = marble(P[:, 0], a, cover, 1.0 if g == 'port' else 2.6)
+            gap = np.where(u >= 0, k, k - 1) % CANES       # the cove between cane k and its neighbour on that side
+            rgb, glow = marble(P[:, 0], a, cover, 1.0 if g == 'port' else 2.6, gap)
             tint[:, :3] = rgb
         elif g in ('aft', 'fwd'):
             line = G[g]
