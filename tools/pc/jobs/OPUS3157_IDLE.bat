@@ -26,6 +26,11 @@ if errorlevel 1 (echo FAILED: the faction list is faction ids joined with + & ex
 set "CONTROL_ARG="
 powershell.exe -NoProfile -Command "if ($env:FACS -match 'deathless') { exit 0 } else { exit 1 }"
 if not errorlevel 1 set "CONTROL_ARG=--control"
+rem The clip ceiling fits the stage: a faction is four clips (about 15 min on the PC, r4: 16 rows in 60 min), plus 10 min
+rem to start and 10 min for the Eclipse control. Two factions: 3600 s.
+set "CLIP_CAP="
+for /f %%c in ('powershell.exe -NoProfile -Command "$n = ($env:FACS -split '[+]').Count; $c = 600 + 1200 * $n; if ($env:FACS -match 'deathless') { $c += 600 }; $c"') do set "CLIP_CAP=%%c"
+if not defined CLIP_CAP (echo FAILED: could not size the clip ceiling & exit /b 2)
 powershell.exe -NoProfile -Command "if ($env:PIN_HEAD -notmatch '^[0-9a-f]{40}$') { exit 2 }"
 if errorlevel 1 (echo FAILED: pass the reviewed 40-character head commit & exit /b 2)
 set "OJ_SLOTS=1"
@@ -66,8 +71,9 @@ copy /y "%OJ_REPO%\tools\pc\jobs\idle_3157_report.js" "%OJ_OUT%\idle_3157_report
 if errorlevel 1 (call "%JW%" fail "could not copy the report script into %OJ_OUT%" & exit /b 1)
 set "SHA=%PIN_HEAD%"
 set "TAG=HEAD %SHA:~0,8%"
-set "JW_STEP=idle clips" & set "JW_EXPECT=%OJ_OUT%\clips" & call "%JW%" run 3600 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 --script res://bench/idle_clip_3157.gd -- --out "%OJ_OUT%\clips" --tag "%TAG%" --facs %FACS% %CONTROL_ARG% > "%OJ_OUT%\clip.txt" 2>&1
-if errorlevel 1 exit /b 1
+rem Fail but continue (PR 3073's pattern; Artoo 7481978148): a clip step that times out or errors stays FAILED, and the
+rem checks and the report below still run, so summary.md names the rows made and the rerun line for the rest.
+set "JW_STEP=idle clips" & set "JW_CONTINUE=1" & set "JW_EXPECT=%OJ_OUT%\clips" & call "%JW%" run %CLIP_CAP% "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 --script res://bench/idle_clip_3157.gd -- --out "%OJ_OUT%\clips" --tag "%TAG%" --facs %FACS% %CONTROL_ARG% > "%OJ_OUT%\clip.txt" 2>&1
 findstr /l /c:"IDLE3157_DONE" "%OJ_OUT%\clip.txt" > nul
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "the clip run did not finish, see clip.txt")
 findstr /l /c:"SCRIPT ERROR" "%OJ_OUT%\clip.txt" > "%OJ_OUT%\script_errors.txt"
