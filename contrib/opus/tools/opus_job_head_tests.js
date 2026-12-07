@@ -75,7 +75,7 @@ console.log('PASS template: five fill lines, head from tools_live, every step th
 
 // ---------------------------------------------------------------- static contract: the PowerShell half
 assert(psCode.includes("$mirror + '.lock', 'OpenOrCreate', 'ReadWrite', 'None'"), 'takes the shared mirror lock');
-assert(psCode.includes("clone --shared -q --no-checkout $mirror $repo"), 'clones from the shared mirror, borrowing its objects (issue 3180)');
+assert(psCode.includes("clone --shared -q --no-checkout --single-branch --no-tags $mirror $repo"), 'clones from the shared mirror, borrowing its objects (issue 3180)');
 assert(!/'checkout' \{[\s\S]*?clone --local[\s\S]*?\n  'slot' \{/.test(psCode), 'a fresh checkout never hard-links the mirror packs again (issue 3180)');
 assert(psCode.includes("'\\A[0-9a-f]{40}\\z'"), 'a pin must be a full commit');
 const walk = psCode.slice(psCode.indexOf('function Remove-LinkSafeTree'), psCode.indexOf('switch ($Action)'));
@@ -322,6 +322,34 @@ assert.equal(fs.readFileSync(path.join(attempt, 'new', 'godot', 'project.godot')
   assert.equal(git(['rev-parse', 'HEAD'], path.join(attempt, 'new')), two, 'after a mirror repack the checkout is still at its pin');
   assert.equal(git(['status', '--porcelain'], path.join(attempt, 'new')), '', 'after a mirror repack the checkout is clean');
   console.log(`PASS fresh checkout shares the mirror objects: .git ${bytes} bytes, whole after a mirror repack`);
+  // Artoo on PR 3181: a pin already cached on a topic branch gets its own hold ref too, so deleting that branch and a
+  // pruning gc in the mirror leave the borrowed objects readable; the hold ref is not a branch the rebuild check trusts.
+  const mirrorDir = path.join(vt, 'repo-mirror.git');
+  const holdNew = 'refs/voidsworn/checkouts/opus1303/out_1/new';
+  assert.equal(git(['--git-dir', mirrorDir, 'rev-parse', holdNew]), two, 'the mirror holds the pin for the checkout');
+  const topicWork = path.join(tmp, 'topic3180');
+  git(['clone', '-q', source, topicWork]);
+  git(['checkout', '-q', '-b', 'topic3180'], topicWork);
+  write(path.join(topicWork, 'godot', 'topic3180.txt'), 'only on a topic branch\n');
+  git(['add', '-A'], topicWork);
+  git(['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '-m', 'topic'], topicWork);
+  const topic = git(['rev-parse', 'HEAD'], topicWork);
+  git(['push', '-q', 'origin', 'topic3180'], topicWork);
+  git(['--git-dir', mirrorDir, 'fetch', '-q', 'origin', '+refs/heads/topic3180:refs/heads/topic3180']);
+  const tAttempt = path.join(vt, 'opus3180', 'out_1');
+  r = run('checkout', tAttempt, 'topic', topic);
+  assert.equal(r.status, 0, r.out);
+  assert(!/fetching the shared mirror/.test(r.out), 'the topic pin was a cache hit: ' + r.out);
+  assert.equal(git(['--git-dir', mirrorDir, 'rev-parse', 'refs/voidsworn/checkouts/opus3180/out_1/topic'], tmp), topic, 'a cache hit still gets a hold ref');
+  assert.equal(git(['for-each-ref', '--format=%(refname)'], path.join(tAttempt, 'topic')), 'refs/heads/main\nrefs/remotes/origin/HEAD\nrefs/remotes/origin/main', 'the checkout takes main only, no other branch or tag refs');
+  git(['push', '-q', 'origin', '--delete', 'topic3180'], topicWork);
+  git(['--git-dir', mirrorDir, 'update-ref', '-d', 'refs/heads/topic3180']);
+  git(['--git-dir', mirrorDir, '-c', 'gc.reflogExpire=now', '-c', 'gc.reflogExpireUnreachable=now', 'gc', '-q', '--prune=now']);
+  git(['fsck', '--no-dangling', '--connectivity-only'], path.join(tAttempt, 'topic'));
+  assert.equal(git(['cat-file', '-p', 'HEAD:godot/topic3180.txt'], path.join(tAttempt, 'topic')), 'only on a topic branch', 'the pinned tree stays readable after the branch is gone and the mirror is pruned');
+  assert.equal(git(['status', '--porcelain'], path.join(tAttempt, 'topic')), '', 'and the checkout is clean');
+  assert(/StartsWith\('refs\/voidsworn\/checkouts\/'\)/.test(psCode), 'a hold ref never proves a commit rebuildable');
+  console.log('PASS a cached topic pin survives its branch deletion and a pruning mirror gc');
 }
 assert.notEqual(run('checkout', attempt, 'new', two).status, 0, 'a checkout folder is never reused');
 assert.notEqual(run('checkout', attempt, 'short', two.slice(0, 8)).status, 0, 'a short pin is refused');
@@ -544,6 +572,7 @@ assert(fs.existsSync(path.join(failedBefore, 'new')) && fs.existsSync(path.join(
   r = run('dropcheckouts', named);
   assert.equal(r.status, 0, r.out);
   assert(!fs.existsSync(path.join(named, 'new')) && /checkout new removed after the job/.test(r.out) && !fs.existsSync(path.join(named, 'relay_receipt.txt')), 'the job branch at the attempt folder clears the checkout, no receipt written: ' + r.out);
+  assert.equal(spawnSync('git', ['--git-dir', path.join(vt, 'repo-mirror.git'), 'rev-parse', '-q', '--verify', 'refs/voidsworn/checkouts/opus1535a/out_1/new'], { encoding: 'utf8' }).status, 1, 'the mirror hold ref goes with the checkout (issue 3180)');
   assert.equal(fs.readFileSync(path.join(named, 'out_new', 'result.txt'), 'utf8'), 'opus1535a result\n', 'results stay');
   // the head's relay_branch.txt wins over the job name; wrong bytes on it keep the checkout
   const recorded = job1535('opus1535b', 'out_20261122_041500_123');
