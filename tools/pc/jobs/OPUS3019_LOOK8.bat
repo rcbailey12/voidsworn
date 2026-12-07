@@ -42,7 +42,7 @@ if not exist "%HEAD%" (echo FAILED: no head at %HEAD% & exit /b 2)
 call "%HEAD%" init "%JOB%" "%LABEL%" "%TOOLS%"
 if errorlevel 1 exit /b %ERRORLEVEL%
 
-set "PC_GPU_MODE=solo"
+rem No solo GPU claim: a picture job shares the GPU through gpu_slots.js; only timing steps claim solo (issue 3182).
 call :one r8 %PIN_R8%
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "run 8 side %PIN_R8% stopped early, see status.txt")
 call :one r7 %PIN_R7%
