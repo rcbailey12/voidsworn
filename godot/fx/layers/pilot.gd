@@ -134,6 +134,7 @@ uniform vec3 grow;
 uniform vec3 centre;
 uniform float half_span;
 uniform float lift;
+uniform float lift_px = 0.35;   // issue 3139 r3: the pull's pixel cap (a Meridian tell clears stepped decks)
 uniform vec3 pigment;
 uniform vec3 tip_col = vec3(1.0, 0.46, 0.16);  // issue 3139: Meridian's tip runs white cyan
 varying float across;
@@ -145,7 +146,7 @@ void vertex() {
 	vec2 dir = tangent / max(length(tangent), 0.00001);
 	float pixel = px_world(1.0, max(-pv.z, 0.01), PROJECTION_MATRIX);
 	pv.xy += pixel * (vec2(-dir.y, dir.x) * UV.y * 1.65 + dir * UV.x * 0.55);
-	pv.z += min(pixel * 0.35, lift);
+	pv.z += min(pixel * lift_px, lift);
 	POSITION = PROJECTION_MATRIX * vec4(pv, 1.0);
 	across = UV.y;
 	along = clamp(0.5 + dot(VERTEX - centre, grow) / (2.0 * half_span), 0.0, 1.0);

@@ -5089,10 +5089,13 @@ static func _show_exact_tell(fx, s, job: Dictionary) -> float:
 	m.set_shader_parameter("grow", grow[0])
 	m.set_shader_parameter("half_span", grow[1])
 	m.set_shader_parameter("centre", s.hull.c)
-	m.set_shader_parameter("lift", minf(s.hull.L * 0.0006, 0.025))
-	var rim := dcol(s, "rim", Color.WHITE)
+	var merid := MERIDIAN.active(s)
+	# Issue 3139 r3 (Neon look 3139r2 item 5): a Meridian tell sits a little proud of stepped decks, in saturated blue.
+	m.set_shader_parameter("lift", minf(s.hull.L * 0.0015, MERIDIAN.TELL_LIFT) if merid else minf(s.hull.L * 0.0006, 0.025))
+	m.set_shader_parameter("lift_px", MERIDIAN.TELL_LIFT_PX if merid else 0.35)
+	var rim := MERIDIAN.TELL if merid else dcol(s, "rim", Color.WHITE)
 	m.set_shader_parameter("pigment", Vector3(rim.r, rim.g, rim.b))
-	var tip := MERIDIAN.TIP if MERIDIAN.active(s) else Color(1.0, 0.46, 0.16)
+	var tip := MERIDIAN.TIP if merid else Color(1.0, 0.46, 0.16)
 	m.set_shader_parameter("tip_col", Vector3(tip.r, tip.g, tip.b))
 	var node := MeshInstance3D.new()
 	node.name = "SunwardCutTell"
@@ -5473,9 +5476,12 @@ static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color
 	var tier: String = src.death_tier
 	core.death_body(fx, src, p, n, fx.now, tier, soft, frame, px / core.death_pixels(tier), 0.27)
 	# issue 1077 (prototype): Ryan on pass 4B, "way too much smoke": a strained death's blasts keep one smaller puff
-	if not compact and not MERIDIAN.active(src):   # issue 3139: a Meridian pop is crisp, no gas clump
-		if fx.death_story: _smoke_clump(fx, src, p, n, px * 0.6, 0.55, frame, 0.06, 1, 1)
-		else: _smoke_clump(fx, src, p, n, px * 0.9, 0.70, frame, 0.06, 2, 3)
+	if not compact:
+		# Issue 3139: a Meridian pop is crisp, no gas clump; it still rolls the clump's draws (dry), so the shared and the
+		# ship's own random sequences, and every chip and wreck spin rolled from them, stay as they were (r3).
+		var dry := MERIDIAN.active(src)
+		if fx.death_story: _smoke_clump(fx, src, p, n, px * 0.6, 0.55, frame, 0.06, 1, 1, dry)
+		else: _smoke_clump(fx, src, p, n, px * 0.9, 0.70, frame, 0.06, 2, 3, dry)
 	if tell:
 		fx.light(p, fx.now, 0.13, 1.8, tint, 3, CORE_LIGHT_REACH[src.death_tier] * share)
 	else:
@@ -5710,7 +5716,8 @@ static func _death_rng(s) -> RandomNumberGenerator:
 
 # Issue 484: unequal smoke pictures leave the blast at staggered times. Prefer the asymmetric baked seed and
 # stretch the small round ones, so the secondary blasts don't leave a ring of matching puffs.
-static func _smoke_clump(fx, src, p: Vector3, n: Vector3, px: float, life: float, frame, delay: float, lo: int, hi: int) -> void:
+static func _smoke_clump(fx, src, p: Vector3, n: Vector3, px: float, life: float, frame, delay: float, lo: int, hi: int,
+		dry := false) -> void:
 	if dsmoke(src) <= 0.0: return   # R367: a faction whose death has no smoke (the Glasswrights)
 	if not p.is_finite(): return
 	var r := _death_rng(src)
@@ -5730,7 +5737,7 @@ static func _smoke_clump(fx, src, p: Vector3, n: Vector3, px: float, life: float
 			"shape": Vector2(r.randf_range(1.2, 1.6), r.randf_range(0.6, 0.85)) if seed_i != 0 else Vector2(r.randf_range(0.85, 1.25), r.randf_range(0.85, 1.25))}
 		var t: float = delay + (0.0 if j == 0 else r.randf_range(0.04, 0.32))
 		var l: float = life * r.randf_range(0.75, 1.0)
-		fx.later(fx.now + t, _smoke_one.bind(fx, src, p, size, l, frame, vel, look))
+		if not dry: fx.later(fx.now + t, _smoke_one.bind(fx, src, p, size, l, frame, vel, look))
 
 
 static func _smoke_one(fx, src, p: Vector3, px: float, life: float, frame, vel: Vector3, _look: Dictionary) -> void:
@@ -5763,6 +5770,7 @@ static func _big_core(fx, s, node_ref: WeakRef, local: Vector3, R: float, tint: 
 	var away_w: Vector3 = (s.xf().basis * away_l).normalized() if away_l.length() > 0.01 else Vector3.UP
 	# One light spills across both faces from just inside the open joint. The fire still starts on the lip.
 	var light_at := p + (frame * joint - p).limit_length(float(s.hull.L) * 0.10) if joint.is_finite() else p
+	if joint.is_finite() and MERIDIAN.active(s): light_at = frame * joint   # issue 3139 r3: the bar sits on the joint, not the bite
 	_core_flash(fx, p, R, 70.0, tint, null, Vector3.ZERO, s, tl.tier, frame, node, away_w, light_at)
 	fx.resolve_death_core(s, true)
 	# Labelled hulls only vent through their open joints. Keep the short body fallback for v1 hulls.
@@ -5978,9 +5986,15 @@ static func _arc_strike_inner(fx, s, ra: WeakRef, rb: WeakRef) -> void:
 	if d < 1e-3: return
 	var L: float = s.hull.L
 	var col := dcol(s, "spark", FLOOK_W.core(s.faction))
-	fx.rib(a, (b - a) / d, d, fx.now, 0.2, col, 3.4, maxf(L * 0.008, 0.08), maxf(L * 0.006, 0.06), 6)
-	fx.spr(a, fx.now, 0.12, col, 2.4, L * 0.01, L * 0.03, 0, Vector3.ZERO, 0.0, 0.0, 0.0, 8.0)
-	if MERIDIAN.active(s): MERIDIAN.fork(fx, s, a, b, col)   # issue 3139: the busbar arcs branch
+	if MERIDIAN.active(s):
+		# Issue 3139 r3 (Neon look 3139r2 item 2): kinked capacitor bolts with a fork, never the weapon ribbon's straight
+		# needles and 64 px slab. Burn the ribbon's and the sprite's draws so the shared sequence stays as it was.
+		MERIDIAN.arc(fx, s, a, b)
+		fx.rng.randf()
+		fx.rng.randf()
+	else:
+		fx.rib(a, (b - a) / d, d, fx.now, 0.2, col, 3.4, maxf(L * 0.008, 0.08), maxf(L * 0.006, 0.06), 6)
+		fx.spr(a, fx.now, 0.12, col, 2.4, L * 0.01, L * 0.03, 0, Vector3.ZERO, 0.0, 0.0, 0.0, 8.0)
 	(s.get_meta("death_arcs", []) as Array).append([a, b, na, nb])
 
 
@@ -6515,7 +6529,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			_make_frags(fx, s, wreck, job, pieces, n_main, xf, inherited, T, T + tl.core_delay)
 			fx.later(T + tl.core_delay, _throw_frags.bind(fx, s, wreck, plan, weakref(lip), tl))
 		var joint := Vector3.INF
-		if tl.core_delay == 0.0 and not plan.is_empty(): joint = plan["breaks"][_first_crack(s, plan)]["at"]
+		if (tl.core_delay == 0.0 or MERIDIAN.active(s)) and not plan.is_empty(): joint = plan["breaks"][_first_crack(s, plan)]["at"]
 		fx.later(T + tl.core_delay, _big_core.bind(fx, s, weakref(lip), local, R, tint, cause, tl, gas_vents, joint))
 		_schedule_secondaries(fx, s, wreck, pieces, seeds, T, tl)
 		return
