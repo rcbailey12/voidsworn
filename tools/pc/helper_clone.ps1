@@ -9,7 +9,7 @@
 #   - Makes <job folder>\repo once with `git clone --shared` (issue 3180: it borrows the mirror's objects through
 #     objects\info\alternates; a `clone --local` hardlink became a private full copy of the history once the nightly
 #     mirror repack replaced the shared packs), then reuses it on later runs: fetch the branch and switch to it. Under the
-#     same lock the mirror keeps refs/voidsworn/helpers/<job>/<commit> on every commit the clone's refs name, so no
+#     same lock the mirror keeps refs/voidsworn/helpers/<job>-<path key>/<commit> on every commit the clone's refs name, so no
 #     branch prune or mirror gc can take an object the clone borrows. gc and maintenance are off in the clone. A clone with local changes or local-only commits
 #     is never reset; the run stops and says so.
 #   - With "ships": first checks every ship or gen file the copy would replace. A file that differs from the shared build
@@ -186,14 +186,20 @@ function Release-Copies {
 
 function Set-HelperHoldRefs {
   # Issue 3180 (Artoo on PR 3181): a clone that borrows the mirror's objects (objects/info/alternates) needs every commit
-  # its refs name kept in the mirror. Under the mirror writer lock, refs/voidsworn/helpers/<job>/<commit> is set for each
+  # its refs name kept in the mirror. Under the mirror writer lock, refs/voidsworn/helpers/<job>-<key>/<commit> is set for each
   # of them and this job's stale ones go; the mirror fetches only prune refs/heads and refs/tags. A hardlinked clone
   # from before issue 3180 owns its objects and needs none. The janitor removing a helper folder leaves its few refs,
   # which only keep those commits in the mirror.
   if (-not (Test-Path -LiteralPath (Join-Path $repo '.git/objects/info/alternates') -PathType Leaf)) { return }
-  $leaf = Split-Path -Leaf $job
-  if ($leaf -notmatch '\A[A-Za-z0-9_-]{1,80}\z') { throw "no mirror hold ref name for job folder $leaf" }
-  $prefix = "refs/voidsworn/helpers/$leaf/"
+  # Keyed by the whole job folder below voidsworn_test (Artoo on PR 3184): wave-a\opus901 and wave-b\opus901 lease
+  # apart, so they must hold apart too. Windows paths ignore case, so the key does too.
+  $rel = $job.Substring($vt.Length + 1).Replace('\', '/').ToLowerInvariant()
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try { $key = (($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($rel)) | ForEach-Object { $_.ToString('x2') }) -join '').Substring(0, 16) }
+  finally { $sha.Dispose() }
+  $leaf = (Split-Path -Leaf $job) -replace '[^A-Za-z0-9_-]', '_'
+  if ($leaf.Length -gt 60) { $leaf = $leaf.Substring(0, 60) }
+  $prefix = "refs/voidsworn/helpers/$leaf-$key/"
   $tips = @(@((Run-Git -C $repo rev-parse HEAD) | Select-Object -Last 1) + @(Run-Git -C $repo for-each-ref '--format=%(objectname)') |
     Where-Object { "$_" -match '\A[0-9a-f]{40,64}\z' } | Sort-Object -Unique)
   foreach ($t in $tips) { Run-Git --git-dir $mirror update-ref "$prefix$t" $t | Out-Null }

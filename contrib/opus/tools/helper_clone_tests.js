@@ -90,7 +90,10 @@ try {
     assert.deepEqual(fs.readdirSync(path.join(gitDir, 'objects', 'pack')), [], 'the helper clone holds no pack of its own');
     assert.equal(git(['config', '--get', 'gc.auto'], path.join(job, 'repo')), '0', 'gc is off in the helper clone');
     const head = git(['rev-parse', 'HEAD'], path.join(job, 'repo'));
-    assert.equal(git(['--git-dir', mirrorDir, 'rev-parse', `refs/voidsworn/helpers/opus901/${head}`]), head, 'the mirror holds the clone HEAD');
+    const holdsOf = name => git(['--git-dir', mirrorDir, 'for-each-ref', '--format=%(refname)', 'refs/voidsworn/helpers/']).split('\n').filter(x => x.startsWith(`refs/voidsworn/helpers/${name}-`)).sort();
+    const prefix901 = (holdsOf('opus901')[0] || '').replace(/[0-9a-f]{40}$/, '');
+    assert.match(prefix901, /^refs\/voidsworn\/helpers\/opus901-[0-9a-f]{16}\/$/, 'holds are keyed by the folder name plus its path key');
+    assert.equal(git(['--git-dir', mirrorDir, 'rev-parse', `${prefix901}${head}`]), head, 'the mirror holds the clone HEAD');
     // a later commit on the job branch moves the hold: the old commit's ref goes only once no clone ref names it
     const work2 = path.join(tmp, 'work3180');
     git(['clone', '-q', '--branch', 'opus/issue-901', source, work2]);
@@ -103,8 +106,8 @@ try {
     const head2 = git(['rev-parse', 'HEAD'], path.join(job, 'repo'));
     assert.notEqual(head2, head);
     assert.deepEqual(fs.readdirSync(path.join(gitDir, 'objects', 'pack')), [], 'a reused clone copies no objects: the mirror lends them');
-    const held = git(['--git-dir', mirrorDir, 'for-each-ref', '--format=%(refname)', 'refs/voidsworn/helpers/opus901/']).split('\n').sort();
-    assert.deepEqual(held, [`refs/voidsworn/helpers/opus901/${head}`, `refs/voidsworn/helpers/opus901/${head2}`].sort(), 'held: main (still the first commit) and the new job tip: ' + held);
+    const held = holdsOf('opus901');
+    assert.deepEqual(held, [`${prefix901}${head}`, `${prefix901}${head2}`].sort(), 'held: main (still the first commit) and the new job tip: ' + held);
     // the job branch is deleted upstream and in the mirror, then the mirror is gc'd with --prune=now
     git(['--git-dir', source, 'branch', '-D', 'opus/issue-901']);
     git(['--git-dir', mirrorDir, 'update-ref', '-d', 'refs/heads/opus/issue-901']);
@@ -112,6 +115,32 @@ try {
     git(['fsck', '--no-dangling', '--connectivity-only'], path.join(job, 'repo'));
     assert.equal(git(['cat-file', '-p', 'HEAD:godot/topic3180.txt'], path.join(job, 'repo')), 'second commit', 'the clone still reads its pinned tree');
     git(['--git-dir', source, 'branch', 'opus/issue-901', head2]);
+    // Artoo on PR 3184: two job folders with the same name under different parents lease apart and hold apart. Each has
+    // its own tip; a run of one never drops the other's hold, so the other survives its branch removal and a mirror gc.
+    const twinA = path.join(vt, 'wave-a', 'opus902'), twinB = path.join(vt, 'wave-b', 'opus902');
+    const tipOf = (branch, text) => {
+      git(['checkout', '-q', '-B', branch, head2], work2);
+      write(path.join(work2, 'godot', 'twin.txt'), text);
+      git(['add', '-A'], work2);
+      git(['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '-m', text], work2);
+      git(['push', '-q', 'origin', branch], work2);
+      return git(['rev-parse', 'HEAD'], work2);
+    };
+    const tipA = tipOf('opus/issue-902a', 'twin a\n'), tipB = tipOf('opus/issue-902b', 'twin b\n');
+    r = helper(['-JobDir', twinA, '-Branch', 'opus/issue-902a']);
+    assert.equal(r.status, 0, r.out);
+    r = helper(['-JobDir', twinB, '-Branch', 'opus/issue-902b']);
+    assert.equal(r.status, 0, r.out);
+    const twins = holdsOf('opus902');
+    assert(twins.some(x => x.endsWith(tipA)) && twins.some(x => x.endsWith(tipB)), 'both twins keep their holds after each ran: ' + twins);
+    assert.equal(new Set(twins.map(x => x.replace(/[0-9a-f]{40}$/, ''))).size, 2, 'the twins hold under two keys: ' + twins);
+    git(['--git-dir', source, 'branch', '-D', 'opus/issue-902a']);
+    git(['--git-dir', mirrorDir, 'update-ref', '-d', 'refs/heads/opus/issue-902a']);
+    r = helper(['-JobDir', twinB, '-Branch', 'opus/issue-902b']);
+    assert.equal(r.status, 0, r.out);
+    git(['--git-dir', mirrorDir, '-c', 'gc.reflogExpire=now', '-c', 'gc.reflogExpireUnreachable=now', 'gc', '-q', '--prune=now']);
+    git(['fsck', '--no-dangling', '--connectivity-only'], path.join(twinA, 'repo'));
+    assert.equal(git(['cat-file', '-p', 'HEAD:godot/twin.txt'], path.join(twinA, 'repo')), 'twin a', 'the twin whose branch went still reads its tree after the other ran and the mirror was pruned');
     console.log('PASS helper clone shares the mirror objects and its commits survive a branch prune and mirror gc');
   }
 
