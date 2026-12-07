@@ -150,6 +150,25 @@ func _sway_checks() -> void:
 	for k in 600:
 		level_roll = maxf(level_roll, absf(float(IDLE.sway("ithar", float(k) * 0.1, 3.3, 30.0, true)["roll"])))
 	check(level_roll == 0.0, "a capital class never rolls at rest (RULEBOOK 7.5)")
+	# Artoo 7475601418: every corner of the swayed box stays inside the rest box grown by IDLE.reach, on every axis
+	var half := Vector3(10.0, 2.5, 4.0)
+	var worst := ""
+	for faction in FACS:
+		for level in [false, true]:
+			for length in [7.0, 20.0, 34.0]:
+				var rch := IDLE.reach(faction, length, level, half)
+				var lim := half + rch + Vector3.ONE * 1e-4
+				for k in 2400:
+					var sw: Dictionary = IDLE.sway(faction, float(k) * 0.05, 3.3, length, level)
+					var b := (Basis(Vector3.UP, float(sw["yaw"])) * Basis(Vector3(0, 0, 1), float(sw["pitch"]))
+						* Basis(Vector3.RIGHT, float(sw["roll"]))).scaled(Vector3.ONE * float(sw["scale"]))
+					for cx in [-1.0, 1.0]:
+						for cy in [-1.0, 1.0]:
+							for cz in [-1.0, 1.0]:
+								var p: Vector3 = b * Vector3(cx * half.x, cy * half.y, cz * half.z) + (sw["off"] as Vector3)
+								if absf(p.x) > lim.x or absf(p.y) > lim.y or absf(p.z) > lim.z:
+									worst = "%s L%.0f level=%s t=%.2f corner %s past %s" % [faction, length, str(level), float(k) * 0.05, str(p), str(lim)]
+	check(worst == "", "every swayed corner stays inside the rest box plus IDLE.reach on all three axes%s" % ("" if worst == "" else ": " + worst))
 	check(is_equal_approx(float(IDLE.sway("voidsworn", 3.0, 1.0, 12.0)["scale"]), 1.0) and IDLE.SWAY["chorus"]["breath"] > 0.0,
 		"only the Chorus breathes (a living hull)")
 

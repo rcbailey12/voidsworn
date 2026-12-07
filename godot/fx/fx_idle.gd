@@ -151,15 +151,23 @@ static func reach(faction: String, length: float, level: bool, half: Vector3) ->
 	var m := sway_of(faction)
 	var big := clampf((length - SIZE_SMALL) / (SIZE_BIG - SIZE_SMALL), 0.0, 1.0)
 	var ang_k := lerpf(1.0, CAPITAL_K, big)
-	var rough := 1.0 + float(m["rough"]) * 0.4
-	var yaw := deg_to_rad(float(m["yaw"]) * ang_k * rough)
+	var rough := float(m["rough"])
+	# each axis's largest swing (the sines in sway() at their peaks, the rough wobble added)
+	var yaw := deg_to_rad(float(m["yaw"]) * ang_k * (1.0 + rough * 0.3))
 	var pitch := deg_to_rad(float(m["pitch"]) * ang_k)
-	var roll := 0.0 if level else deg_to_rad(float(m["roll"]) * ang_k * rough)
-	var grow := float(m["breath"])
-	return Vector3(
-		float(m["surge"]) * length + half.x * grow,
-		float(m["heave"]) * length * 1.3 + half.x * sin(pitch) + half.z * sin(roll) + half.y * grow,
-		float(m["drift"]) * length * rough + half.x * sin(yaw) + half.y * sin(roll) + half.z * grow)
+	var roll := 0.0 if level else deg_to_rad(float(m["roll"]) * ang_k * (1.0 + rough * 0.4))
+	var grow := 1.0 + float(m["breath"])
+	# Artoo 7475601418: bound the whole rotated box on all three axes. For angles this small every entry of the rotation
+	# grows with each angle, so the box turned by all three at their peaks bounds every pose in between.
+	var r := Basis(Vector3.UP, yaw) * Basis(Vector3(0, 0, 1), pitch) * Basis(Vector3.RIGHT, roll)
+	var turned := Vector3(
+		absf(r.x.x) * half.x + absf(r.y.x) * half.y + absf(r.z.x) * half.z,
+		absf(r.x.y) * half.x + absf(r.y.y) * half.y + absf(r.z.y) * half.z,
+		absf(r.x.z) * half.x + absf(r.y.z) * half.y + absf(r.z.z) * half.z) * grow
+	var heave_k := 2.0 if faction == "ithar" else 1.0 + rough * 0.3   # the Glasswright heave is a single full sine
+	var moved := Vector3(float(m["surge"]) * length, float(m["heave"]) * length * heave_k,
+		float(m["drift"]) * length * (1.0 + rough * 0.35))
+	return (turned - half).max(Vector3.ZERO) + moved
 
 
 # A plating point: a ray straight down onto the top of the hull at a share of its length ahead of (+) or behind (-) the
