@@ -10342,9 +10342,29 @@ func _breach_shots() -> void:
 	user_speed = 0.45  # the game's Fast speed: the job fits its time and the pictures are the same
 	bot = true
 	var done := {}
-	while not ended and done.size() < 3:
+	# Issue 3212: --death-shots also frames the first two ship deaths in play (the exported game's own layered deaths,
+	# a Chorus rupture with --fac chorus), close, from the moment the rules mark the ship dead.
+	var want_deaths := args.has("death-shots")
+	var seen_dead := {}
+	var deaths := 0
+	while not ended and (done.size() < 3 or (want_deaths and deaths < 2)):
 		await get_tree().process_frame
 		if hold:
+			continue
+		if want_deaths and deaths < 2:
+			var dead_id := ""
+			for u in V.get("units", []):
+				if u["dead"] and not u["squadron"] and not seen_dead.has(u["id"]):
+					seen_dead[u["id"]] = true
+					if dead_id == "" and views.has(u["id"]):
+						dead_id = u["id"]
+			if dead_id != "":
+				hold = true
+				deaths += 1
+				await _death_snaps(dead_id)
+				hold = false
+				continue
+		if done.size() >= 3:
 			continue
 		var pick := ""
 		for u in V.get("units", []):
@@ -10379,6 +10399,26 @@ func _breach_shots() -> void:
 			await _closeups(u["id"], st[1])
 	print("[breach] in play: %d ships, forced: %d ships" % [done.size(), forced])
 	_quit_report()
+
+
+# Issue 3212 (--death-shots): five frames of one ship's death, close from its port side, over its first 3 s.
+func _death_snaps(id: String) -> void:
+	var sv = views.get(id)
+	if sv == null or not is_instance_valid(sv):
+		return
+	var save := [cam.a, cam.b, cam.r, cam.t]
+	var nm := "death_%s_%s_%s" % [str(VU.get(id, {}).get("fac", "x")), str(VU.get(id, {}).get("cls", "ship")).replace(" ", ""), id]
+	cam.a = float(sv.rotation.y) + PI / 2.0; cam.b = 0.45; cam.r = clampf(float(sv.L) * 1.8, cam.min_r, 140.0)
+	cam.t = sv.visual_position()
+	cam.snap()
+	var t0 := 0.0
+	for at in [0.15, 0.5, 1.0, 1.8, 3.0]:
+		await get_tree().create_timer(at - t0).timeout
+		t0 = at
+		await _snap("%s_t%.2f" % [nm, at])
+	print("[death-shots] %s framed" % nm)
+	cam.a = save[0]; cam.b = save[1]; cam.r = save[2]; cam.t = save[3]
+	cam.snap()
 
 
 # --move-frames <dir> [--movement cinematic|brisk]: the player's biggest and smallest ship each make a long burn with a
