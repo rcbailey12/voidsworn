@@ -111,7 +111,7 @@ for (const route of [...ROUTES, ...REFS]) {
       if (e2 || !fs.existsSync(jpg)) problems.push(`${key} ${beat} still failed (${e2 || 'no file'})`);
       else got.push(`compare/stills/${key}_${beat}.jpg (frame ${idx}, t ${((idx + 1) / FPS - PARK_S).toFixed(2)} s)`);
     }
-    lines.push(`- ${key}: compare/${key}.mp4 (frames control ${n[0]}, head ${n[1]}); full-size frames in <side>/clips/${key}/`);
+    lines.push(`- ${key}: compare/${key}.mp4 (frames control ${n[0]}, head ${n[1]}); full-size frames kept on the PC (frames_<out folder>/<side>/clips/${key}/)`);
     for (const g of got) lines.push(`  - ${g}`);
   }
 }

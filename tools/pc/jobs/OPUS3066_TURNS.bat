@@ -49,6 +49,7 @@ call :one control %PIN_CONTROL% CONTROL
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "control side %PIN_CONTROL% stopped early, see status.txt")
 set "PC_GPU_MODE="
 call :report
+call :keep_frames
 call "%HEAD%" tail
 exit /b %ERRORLEVEL%
 
@@ -94,4 +95,17 @@ rem ---- summary.md, side-by-side clips and stills. Exit 1 = INCOMPLETE.
 if not exist "%OJ_OUT%\turns_3066_report.js" (set "JW_CONTINUE=1" & call "%JW%" fail "no report script: the head side never got that far" & exit /b 1)
 set "JW_STEP=summary" & set "JW_CONTINUE=1" & set "JW_EXPECT=%OJ_OUT%\summary.md" & call "%JW%" run 1800 "%JW_NODE%" "%OJ_OUT%\turns_3066_report.js" "%OJ_OUT%" %PIN_HEAD% %PIN_CONTROL% "%JW_FFMPEG%" > "%OJ_OUT%\summary_console.txt" 2>&1
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "summary: INCOMPLETE, see summary.md")
+exit /b 0
+
+rem ---- Artoo on PR 3073 (r4: 41 min to relay 438 MB of raw frames): the raw frames stay on the PC. Each side's clips\
+rem folder moves beside the out folder (frames_<out leaf>\<side>\clips), so the relay carries compare\ (the side-by-side
+rem mp4s and stills), summary.md, the identity records and the status logs. A move that fails is noted; the frames then
+rem relay as before.
+:keep_frames
+for %%L in ("%OJ_OUT%") do set "KF=%%~dpLframes_%%~nxL"
+for %%S in (head control) do if exist "%OJ_OUT%\%%S\clips" (
+  if not exist "%KF%\%%S" mkdir "%KF%\%%S"
+  move "%OJ_OUT%\%%S\clips" "%KF%\%%S\clips" > nul
+  if exist "%OJ_OUT%\%%S\clips" (call "%JW%" note "%%S raw frames could not move out of the relay folder; they relay as before") else (call "%JW%" note "%%S raw frames kept on the PC: %KF%\%%S\clips")
+)
 exit /b 0
