@@ -288,10 +288,13 @@ void fx_crack_run(vec2 p, vec2 a, vec2 b, float s0, float len, float stop, float
 	float w = scale * fx_crack_w(s, stop, R);
 	if (d.x < w - px * 0.75) { gone = true; }
 	float band = 1.0 - smoothstep(max(w - px, 0.0), w * 2.6 + px * 1.5, d.x);
-	crack = max(crack, band * 0.45);
+	// Run 9 (Neon look r8: cracks near invisible at native size): about halfway back toward run 7's contrast, still a
+	// soft chipped bevel: a darker core a pixel or so wide inside the shaded band, never a hard black line.
+	float core = 1.0 - smoothstep(max(w * 0.5 - px * 0.5, 0.0), w + px * 1.25, d.x);
+	crack = max(crack, min(band * 0.62 + core * 0.30, 1.0));
 	vec2 e = normalize(b - a);
 	vec2 across = vec2(-e.y, e.x);
-	tilt -= across * sign(dot(p - a, across)) * 0.16 * band;
+	tilt -= across * sign(dot(p - a, across)) * 0.22 * band;
 }
 // Returns the signed distance to the broken outline less the cut margin (the skin is cut where it is under -0.035 R).
 float fx_armour(int i, float x, float y, float R, float px, inout float crack, inout vec2 tilt, out bool gone) {
@@ -585,6 +588,12 @@ float fx_lip_wide = 0.0;     // run 8: a wider band round a heavy wound where gr
 	// Issue 3019 run 2: a heavy wound's bowl lies under its mouth, so every face inside the mouth down to the cut depth
 	// goes, rib sides and walls included; a wall left standing crossed the bowl and z-fought with it.
 	if (fx_v2 >= 0 && (h > R * (fx_bowl ? 1.6 : 0.45) || (!fx_bowl && dot(plane_d, plane_d) > (R * 0.6) * (R * 0.6) && abs(dot(normalize(fx_hull_n), fx_axes[i].xyz)) < 0.25))) { continue; }
+	// Issue 3019 run 9 (Neon look r8: B21_11's pale pod bulge at 7:30): where the skin falls well below the hit plane and
+	// turns away from it (a tight pod curving off), the wound mesh finds no skin and draws no bowl, so the cut there only
+	// opened a hole onto the pale surface behind. That skin stays; the bowl's edge is the hull there. Only the outer skin
+	// round the mouth's edge: inside it the bowl covers everything, and walls there are still cut (run 2's z-fight).
+	if (fx_bowl && !fx_back_face && h < -R * 0.3 && plane2 > (R * 0.7) * (R * 0.7)
+			&& dot(normalize(fx_hull_n), fx_axes[i].xyz) < 0.2) { continue; }
 	float edge = fx_mouth_edge(i, x, y, R);
 	if (fx_bowl && h > -R * 0.5 && h < R * 0.5) {
 		// Issue 3019 run 6/7: broken armour round the wound (the broken plate outline and its cracks, real cuts).
@@ -627,7 +636,8 @@ if (fx_wound_back > 0.0) {
 // light as broken fragments. The skin's own normal is bent, nothing is painted on.
 if (!fx_back_face && (fx_crack > 0.0 || dot(fx_tilt, fx_tilt) > 0.0)) {
 	// Run 8: a shaded chipped bevel, not ink (r7's 0.85 made every crack a pitch-black line).
-	fx_surface_tone *= 1.0 - 0.55 * fx_crack;
+	// Run 9: halfway back (r8's 0.55 times its 0.45 cap left about 25%, near invisible, Neon look r8).
+	fx_surface_tone *= 1.0 - 0.72 * fx_crack;
 	// A seam is a shadowed gap: no sheen in it (a rough seam spread the light and read as a pale outline).
 	SPECULAR *= 1.0 - 0.9 * fx_crack;
 	vec3 fx_lean_view = mat3(VIEW_MATRIX) * (mat3(MODEL_MATRIX) * (inverse(mat3(fx_hull_frame)) * fx_tilt));
@@ -2112,7 +2122,7 @@ func hit_point(from: Vector3, sec: int, quad: int = -1, view := Vector3.ZERO) ->
 # Routine fire chooses real plating from the cached section. Prefer points first seen
 # from the approach side and keep close shots in the same patch of plating.
 func sampled_hit(from: Vector3, sec: int, quad: int = -1, view := Vector3.ZERO, near := Vector3.INF,
-		volley_aim := false, hero := false) -> Dictionary:
+		volley_aim := false, hero := false, avoid := PackedVector3Array()) -> Dictionary:
 	if sp.is_empty():
 		return {"p": c, "n": (from - c).normalized()}
 	var section := PackedInt32Array()
@@ -2147,6 +2157,10 @@ func sampled_hit(from: Vector3, sec: int, quad: int = -1, view := Vector3.ZERO, 
 			s += n.dot(incoming) * 0.65 + (p - c).dot(incoming) / reach + entry.dot(approach) * 0.8
 		if clustered:
 			s -= minf(p.distance_squared_to(near) / patch_radius_sq, 4.0)
+		# Issue 3019 run 9 (Neon look r8: two of B21_11's three heavy hits on its aft ventral pod): a heavy hit keeps
+		# clear of the ship's earlier heavy wounds, so each tears its own place. Scores only; the draws are unchanged.
+		for q: Vector3 in avoid:
+			s -= 3.0 * maxf(1.0 - p.distance_squared_to(q) / (L * L * 0.03), 0.0)
 		# A sample shot from the other side of a hollow hull can be hidden by
 		# its near rim. Prefer first-entry samples from this approach before
 		# taking view, clumping or the rolled facing into account.

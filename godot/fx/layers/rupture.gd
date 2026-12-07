@@ -207,6 +207,11 @@ uniform vec3 paint_tint = vec3(1.0);
 uniform vec2 paint_uv;
 uniform vec2 paint_u;
 uniform vec2 paint_v;
+// Run 9 (Neon look r8: flat untextured pebbles): a shard's top and the band under the skin cut also take the hull's own
+// normal map from the same plate, so the carapace grain reads across them as it does on the hull.
+uniform bool paint_bumped = false;
+uniform sampler2D hull_normal : hint_normal, filter_linear_mipmap;
+uniform float paint_bump = 1.0;
 varying vec4 wound_layers;         // bowl: fibre, muscle, membrane weights and the bundle crest; sinew: slack, along
 varying float pocket_depth;
 varying float wound_kind;
@@ -232,7 +237,8 @@ void vertex() {
 		float dist = length((MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
 		float per_px = 2.0 * dist / max(PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE.y, 1.0);
 		float scale = max(length(MODEL_MATRIX[0].xyz), 1e-5);
-		VERTEX += normalize(NORMAL) * clamp(1.6 * per_px / scale - CUSTOM0.z, 0.0, mouth_shape.x * 0.04);
+		// Run 9 (Neon look r8: that floor made every strand a 3+ px bar): about a 1.4 px floor, and it never adds much.
+		VERTEX += normalize(NORMAL) * clamp(0.7 * per_px / scale - CUSTOM0.z, 0.0, mouth_shape.x * 0.012);
 	}
 #endif
 #ifndef LIP
@@ -366,10 +372,16 @@ void fragment() {
 		// A pried shard's top: the hull's own paint, a little darker where it broke loose.
 		// Run 8: the band under the skin cut (0.50) is the hull exactly, so the cut's pixel steps read as hull, not seam.
 		float loose = wound_kind < 0.48 ? 0.82 : 1.0;
-		col = painted ? texture(hull_paint, paint_uv + UV2.x * mouth_shape.x * paint_u + UV2.y * mouth_shape.x * paint_v).rgb
-			* paint_tint * loose : scute * mix(0.75, 1.1, g) * loose;
+		vec2 puv = paint_uv + UV2.x * mouth_shape.x * paint_u + UV2.y * mouth_shape.x * paint_v;
+		col = painted ? texture(hull_paint, puv).rgb * paint_tint * loose : scute * mix(0.75, 1.1, g) * loose;
+		// Run 9: a loose shard darkens toward its broken rim (pocket_depth carries 0.3 there), so it reads as a broken
+		// piece of the plate, not a pale tab laid on it.
+		col *= wound_kind < 0.48 ? mix(1.0, 0.72, smoothstep(0.0, 0.3, pocket_depth)) : 1.0;
 		rough = 0.58;
 		spec = 0.30 * smoothstep(0.10, 0.40, ndv);
+		if (painted && paint_bumped) {
+			NORMAL_MAP = texture(hull_normal, puv).rgb;
+		}
 	} else if (wound_kind > 0.15) {
 		// The shell's broken cross-section: laminated horn, its outer finish a thin dark line on top, the laminae in
 		// bands through the plate's depth, wandering per broken plate.
@@ -420,7 +432,8 @@ void fragment() {
 	AO = occl;
 	// Run 8: stronger cavity shadow and fibre relief (r7's 0.6 and 0.22 left the tissue smooth, Neon look r7).
 	AO_LIGHT_AFFECT = 0.85;
-	NORMAL_MAP_DEPTH = wound_kind < 0.15 ? 0.45 * body.a * (1.0 - 0.5 * smoothstep(0.5, 0.97, pocket_depth)) : 0.0;
+	NORMAL_MAP_DEPTH = wound_kind < 0.15 ? 0.45 * body.a * (1.0 - 0.5 * smoothstep(0.5, 0.97, pocket_depth))
+		: (wound_kind > 0.38 && wound_kind < 0.75 && painted && paint_bumped ? paint_bump : 0.0);
 #endif
 #ifndef GASH
 #ifdef LIP
@@ -680,6 +693,10 @@ static func draw(fx, part: String, asset: String, look: Dictionary, p: Vector3, 
 			m.set_shader_parameter("paint_uv", paint.get("uv", Vector2.ZERO))
 			m.set_shader_parameter("paint_u", paint.get("u", Vector2.ZERO))
 			m.set_shader_parameter("paint_v", paint.get("v", Vector2.ZERO))
+			if maps.size() > 2 and maps[2] is Texture2D:
+				m.set_shader_parameter("paint_bumped", true)
+				m.set_shader_parameter("hull_normal", maps[2])
+				m.set_shader_parameter("paint_bump", maxf(float(paint.get("normal_scale", 1.0)), 0.5))
 	# The moving bakes start at the left edge. The lip is centred on the wound contact.
 	mesh.center_offset.x = 0.0 if centered else size.x * (0.44 if asset == "ichor_jet" else 0.40)
 	if gash:

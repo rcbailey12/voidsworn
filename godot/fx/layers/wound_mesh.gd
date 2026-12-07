@@ -134,7 +134,7 @@ static func build(seat: Dictionary, size: float) -> ArrayMesh:
 	var shell := _Strip.new()
 	var others: Array = seat.get("others", [])
 	_plate_edge(shell, mouth, cells, T, skin, ray_at, others)
-	_shards(shell, mouth, cells, T, variant, skin, others)
+	_shards(shell, mouth, cells, T, variant, skin, others, ray_at)
 	for g: Array in cracks.grooves:
 		_groove(shell, g, T, R, others)
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, shell.arrays(size), [], {}, fmt)
@@ -744,8 +744,12 @@ static func _v3(q: Vector2, z: float) -> Vector3:
 # pieces whose tops follow the hull's own ribbed surface (sampled from the skin under them, so ribs and swells carry on
 # across the shard) and carry the hull's own paint. Pried ones are hinged on the lip and stand proud of the skin, inner
 # edge up; sunk ones broke in and rest on the fibre shelf. Every shard shows its plate thickness on all sides.
+# Run 9 (Neon look r8: one shard floated free below B16_23 wound 3; the rest read as flat grey or beige pebbles and a
+# stuck-on tab): a shard is made only where the skin was really found under every point of it, on a plate that does not
+# fall away under it, so it always sits on the hull. Its top takes the hull's own normal at each point (tilted with the
+# piece), so the ribs and swells light across it as they do on the plate it broke from; pried ones lift only a little.
 static func _shards(shell: _Strip, mouth: Vector4, cells: float, T: float, variant: Dictionary, skin: Dictionary,
-		others: Array) -> void:
+		others: Array, ray_at: Callable) -> void:
 	var R := mouth.x
 	var sd := mouth.y
 	var nc := int(cells * 2.0)
@@ -756,7 +760,6 @@ static func _shards(shell: _Strip, mouth: Vector4, cells: float, T: float, varia
 	var want := int(variant.get("shards", 3))
 	var used := {}
 	var made := 0
-	const GR := 4
 	for bb: Array in bites:
 		if made >= want:
 			break
@@ -771,7 +774,6 @@ static func _shards(shell: _Strip, mouth: Vector4, cells: float, T: float, varia
 		var radial := Vector2(cos(a), sin(a))
 		if _in_others(others, radial * C):
 			continue
-		used[c] = true
 		var along := Vector2(-radial.y, radial.x)
 		var hs := sh(float(c) * 6.1 + sd * 0.53)
 		var lifted := made % 2 == 0
@@ -780,7 +782,7 @@ static func _shards(shell: _Strip, mouth: Vector4, cells: float, T: float, varia
 		var centre := radial * (C - half_r * (1.05 if lifted else 1.6) - R * (0.0 if lifted else 0.03))
 		var hinge := centre + radial * half_r
 		var thick := T * 0.85 * R
-		var tilt := deg_to_rad(lerpf(18.0, 30.0, hs)) if lifted else -deg_to_rad(lerpf(20.0, 34.0, hs))
+		var tilt := deg_to_rad(lerpf(8.0, 15.0, hs)) if lifted else -deg_to_rad(lerpf(16.0, 26.0, hs))
 		var drop := 0.0 if lifted else (T + 0.05) * R
 		var rnd := sh(float(c) * 7.3 + sd)
 		# A broken outline for the piece: a jagged polygon round a small grid, so its top bends with the hull.
@@ -789,24 +791,54 @@ static func _shards(shell: _Strip, mouth: Vector4, cells: float, T: float, varia
 			var ang := float(k) / 7.0 * TAU + (sh(float(k) * 3.7 + float(c) + sd) - 0.5) * 0.5
 			var rad := lerpf(0.72, 1.0, sh(float(k) * 5.3 + float(c) * 1.9 + sd))
 			rim.append(Vector2(cos(ang) * half_t * rad, sin(ang) * half_r * rad))
+		# Seat it: every point of the piece (and the hinge) must stand over skin a ray really found, facing out, and the
+		# skin under it must not drop or rise away from the hinge (a curve falling off the silhouette, a rib edge).
+		var pts: Array = [Vector2.ZERO]
+		for p: Vector2 in rim:
+			pts.append(p * 0.5)
+			pts.append(p)
+		var normals := {}
+		var seated := true
+		var h_hinge := _skin_h(skin, hinge)
+		if _skin_seated(skin, hinge) < 0.999:
+			seated = false
+		for p: Vector2 in pts:
+			if not seated:
+				break
+			var w: Vector2 = centre + along * p.x + radial * p.y
+			var hit: Dictionary = ray_at.call(w)
+			if hit.is_empty() or _skin_seated(skin, w) < 0.999 or (hit.n as Vector3).z < 0.55 \
+					or absf(float(hit.h) - h_hinge) > R * 0.12:
+				seated = false
+				break
+			normals[p] = hit.n
+		if not seated:
+			continue
+		used[c] = true
 		var place := func(p: Vector2) -> Vector3:
 			var w: Vector2 = centre + along * p.x + radial * p.y
 			var back := (hinge - w).dot(radial)
 			return Vector3(w.x, w.y, _skin_h(skin, w) - drop + back * tan(tilt))
+		var turn := Basis(Vector3(along.x, along.y, 0.0), -tilt)
 		var up := Vector3(-radial.x * sin(tilt), -radial.y * sin(tilt), cos(tilt)).normalized()
-		# Top: a fan from the centre over the jagged rim, subdivided once so it follows the hull's curve.
+		var n_at := func(p: Vector2) -> Vector3:
+			return (turn * (normals.get(p, Vector3.BACK) as Vector3)).normalized()
+		# Top: a fan from the centre over the jagged rim, subdivided once so it follows the hull's curve; each point takes
+		# the hull's own normal there, so the plate's ribs and swells shade across the piece.
 		var ctop: Vector3 = place.call(Vector2.ZERO)
-		var ci := shell.vert(ctop, up, KIND_SHARD, 0.0, rnd, Vector2(ctop.x, ctop.y) / R)
+		var ci := shell.vert(ctop, n_at.call(Vector2.ZERO), KIND_SHARD, 0.0, rnd, Vector2(ctop.x, ctop.y) / R)
 		var mids := []
 		var tops := []
 		for p: Vector2 in rim:
 			var mp: Vector3 = place.call(p * 0.5)
 			var tp: Vector3 = place.call(p)
-			mids.append(shell.vert(mp, up, KIND_SHARD, 0.0, rnd, Vector2(mp.x, mp.y) / R))
+			mids.append(shell.vert(mp, n_at.call(p * 0.5), KIND_SHARD, 0.0, rnd, Vector2(mp.x, mp.y) / R))
 			tops.append(tp)
 		var top_i := []
-		for tp: Vector3 in tops:
-			top_i.append(shell.vert(tp, up, KIND_SHARD, 0.0, rnd, Vector2(tp.x, tp.y) / R))
+		for k in rim.size():
+			var tp: Vector3 = tops[k]
+			# The rim of the top carries a little of the break (lam 0.3: shaded darker at the broken edge).
+			top_i.append(shell.vert(tp, n_at.call(rim[k]), KIND_SHARD, 0.3, rnd, Vector2(tp.x, tp.y) / R))
 		for k in rim.size():
 			var k2 := (k + 1) % rim.size()
 			shell.tri(ci, mids[k], mids[k2])
@@ -879,7 +911,8 @@ static func _strands(sinew: _Strip, mouth: Vector4, cells: float, T: float, D: f
 		if _in_others(others, Vector2(p0.x, p0.y)) or _in_others(others, Vector2(p1.x, p1.y)):
 			k += 1
 			continue
-		var thick := maxf(R * float(spec[3]) * 1.1, R * 0.022)
+		# Run 9 (Neon look r8: stick-like tubes 6-12 px wide at cam 26): thin wet strands, the thickness as drawn.
+		var thick := maxf(R * float(spec[3]), R * 0.008)
 		# It sags into the bowl but stays clear of the membrane floor (run 6's could sink out of sight).
 		var room := maxf(D * 1.0 - root_z - 0.06, 0.06)
 		var sag := R * minf(0.10 + float(spec[2]) * 0.9, room)
@@ -888,7 +921,7 @@ static func _strands(sinew: _Strip, mouth: Vector4, cells: float, T: float, D: f
 			var reach := p0.lerp(p1, 0.45)
 			p1 = Vector3(reach.x, reach.y, reach.z - sag * 0.9)
 		_tube(sinew, p0, p1, thick, sag if not snapped else sag * 0.25, bow, snapped, phase, R, D)
-		if sh(phase * 11.0 + k * 1.3) > 0.45 and not snapped:
+		if sh(phase * 11.0 + k * 1.3) > 0.70 and not snapped:
 			var off := Vector3(-(p1 - p0).y, (p1 - p0).x, 0.0).normalized() * thick * 2.6
 			_tube(sinew, p0 + off, p1 + off * 0.6, thick * 0.38, sag * 1.08, -bow * 0.7, false, phase + 0.37, R, D)
 		k += 1
@@ -917,8 +950,9 @@ static func _tube(sinew: _Strip, p0: Vector3, p1: Vector3, thick: float, sag: fl
 		var e1 := along.cross(ref).normalized()
 		var e2 := along.cross(e1)
 		# Flared roots, a thin wet middle, uneven along its length; a snapped end frays to a point.
-		var w := thick * (0.42 + 0.58 * pow(absf(2.0 * t - 1.0), 1.6)) if not snapped else thick * (1.0 - 0.85 * pow(t, 0.8))
-		w *= 1.0 + 0.6 * (1.0 - smoothstep(0.0, 0.10, t)) + (0.6 * smoothstep(0.90, 1.0, t) if not snapped else 0.0)
+		# Run 9: a finer middle and smaller root flares, so each strand tapers like wet tissue, not a rod.
+		var w := thick * (0.32 + 0.68 * pow(absf(2.0 * t - 1.0), 1.8)) if not snapped else thick * (1.0 - 0.9 * pow(t, 0.7))
+		w *= 1.0 + 0.35 * (1.0 - smoothstep(0.0, 0.10, t)) + (0.35 * smoothstep(0.90, 1.0, t) if not snapped else 0.0)
 		w *= 0.85 + 0.15 * sin(t * 13.0 + phase * 9.0)
 		var depth := clampf(-(pts[i] as Vector3).z / maxf(D * R, 1e-4), 0.0, 1.0)
 		var slack := (1.0 - absf(2.0 * t - 1.0)) if not snapped else t

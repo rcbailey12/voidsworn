@@ -72,3 +72,31 @@ Pictures (each left run 7, right run 8):
 - 3019r8_cloud_probe_m4_grazing_r7_vs_r8.jpg: grazing view (lip thickness on the far side).
 - 3019r8_cloud_probe_m0_hull_r7_vs_r8.jpg: the whole stand-in hull with three wounds.
 - 3019r8_cloud_probe_overlap.jpg: run 8 only, two heavy hits half a mouth apart merged into one cavity.
+
+# Issue 3019 run 9: fix Neon's five run 8 items
+
+Stage: cloud direction check only (stand-in capsule hull, lavapipe Forward+), run 8 (11a5623f) vs run 9. Not B16_23 or
+B21_11 and not the PC look. The PC look is tools/pc/jobs/OPUS3019_LOOK9.bat (LOOK3019R9, pc-out-3019r9) with
+contrib/opus/pc/3019/capture_rows_r9.json (run 8's rows): run 5 (main) vs run 8 vs run 9, cams 60 and 26, close crops
+round every wound. It takes a shared GPU slot, not a solo claim.
+
+What run 9 changes (Neon look r8 on pc-out-3019r8 0c9d9471, FIX FIRST on five):
+1. Shards: one is made only where a ray found the skin under every point of it and the plate does not drop or rise away
+   from its hinge, so none floats past the silhouette. Each top point takes the hull's own normal there (tilted with the
+   piece) and the hull's own normal map, and darkens toward its broken rim. Pried ones lift 8 to 15 degrees, not 18 to 30.
+2. Sinew: at most two intact and one snapped strand, about 0.45 of run 8's thickness, a finer middle and smaller root
+   flares, fewer companion strands, and the on-screen floor is about 1.4 px (run 8's forced 3+ px bars).
+3. The mouth's lobes are turned (eight tries round the hit normal) to lie on the plate the hit landed on, away from a
+   raised rib or a curve falling off; only if no turn fits does the mouth shrink, never below 0.8. Never bigger.
+4. A heavy hit keeps clear of the ship's last few heavy hits (fx_hull sampled_hit, scores only, the draws unchanged), so
+   B21_11's three land in three places. Skin that falls well below the hit plane and turns away at the mouth's edge is
+   no longer cut (it opened onto the pale pod surface behind, where the wound mesh had no bowl).
+5. Cracks: about halfway back toward run 7's contrast (up to about 45% darker with a darker core, from about 25%), still a
+   soft shaded bevel, no 1 px ink.
+
+Pictures (each left run 8, right run 9): 3019r9_cloud_probe_m0_hull_r8_vs_r9.jpg (three wounds; the middle one sits under a
+raised shelf and now turns and shrinks off it), m1_close (the shelf wound: no shard on the shelf, thin strands), m2_close
+(thin strands, stronger cracks), m4_grazing.
+
+Checks: fx/test/chorus_rupture_check.gd passes (0 failures) with new run 9 checks: every shard point sits on the skin,
+strands under 0.035 R, three heavy hits on one side land apart, the mouth turns or shrinks off a raised rib.

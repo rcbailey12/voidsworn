@@ -604,9 +604,16 @@ func _check_skin_cut() -> void:
 			"thin cracks shade not alias, the hull's inside stays dark, no grazing speckle at the lip (issue 3019 run 8)")
 		if wound != null:
 			var wcode: String = (wound.material_override as ShaderMaterial).shader.code
-			_check(wcode.contains("1.6 * per_px / scale - CUSTOM0.z") and wcode.contains("clip_mouths[k]")
+			# Run 9 (Neon look r8: stick-like strands): the floor is about 1.4 px, not run 8's 3+ px.
+			_check(wcode.contains("0.7 * per_px / scale - CUSTOM0.z") and wcode.contains("clip_mouths[k]")
 				and not wcode.contains("float cap = "),
-				"sinew holds a minimum on-screen thickness, overlapping wounds clear each other's shell, no brightness cap (issue 3019 run 8)")
+				"sinew holds a thin minimum on-screen thickness, overlapping wounds clear each other's shell, no brightness cap (issue 3019 run 9)")
+			_check(wcode.contains("NORMAL_MAP = texture(hull_normal, puv).rgb;"),
+				"a shard's top takes the hull's own normal map, not a flat untextured face (issue 3019 run 9)")
+		# Run 9 (Neon look r8): cracks about halfway back toward run 7's contrast; the skin round a pod curving off stays.
+		_check(code.contains("fx_surface_tone *= 1.0 - 0.72 * fx_crack;") and code.contains("band * 0.62 + core * 0.30")
+			and code.contains("h < -R * 0.3 && plane2 > (R * 0.7) * (R * 0.7)"),
+			"cracks read at native size as shaded bevels, and skin falling away at the mouth's edge is not cut (issue 3019 run 9)")
 	for x in [-7.5, -4.5, 4.5, 7.5]:
 		_wound_at(target, look, fx.now + 0.01, x, 0.0)
 	await _advance(0.2, look)
@@ -629,6 +636,29 @@ func _check_skin_cut() -> void:
 		and v1.hash() != SCORCH.wound_variant(Vector3(-2.0, 0.4, 0.5), 3).hash(),
 		"a wound's variation is seeded by its hit id and place, so a replay matches (issue 3019 run 6)")
 	_check(RUPTURE.skin_mouths(target).size() == RUPTURE.MAX_HULL_POCKETS, "evicted pockets close their skin cut")
+	# Run 9 (Neon look r8: two of B21_11's three heavy hits on one pod): heavy hits keep clear of earlier ones.
+	var aims := PackedVector3Array()
+	var from := Vector3(0.0, 2.0, 40.0)
+	for k in 3:
+		var hp: Dictionary = target.hull.sampled_hit(from, -1, 1, Vector3.ZERO, Vector3.INF, true, false, aims)
+		aims.append(hp["p"])
+	var spread := INF
+	for a in 3:
+		for b in range(a + 1, 3):
+			spread = minf(spread, aims[a].distance_to(aims[b]))
+	_check(spread > float(target.hull.L) * 0.08,
+		"three heavy hits on one side land apart, never twice on one spot (%.2f of L %.2f, issue 3019 run 9)" % [spread, float(target.hull.L)])
+	# Run 9 (Neon look r8: B16_23 wound 1 climbed the dorsal rib): on a plate with a raised rib over half the mouth, the
+	# mouth's lobes turn off the rib (or the mouth shrinks a little); it never gets bigger.
+	var ribbed := _RibHull.new()
+	var m9 := Vector4(1.0, 0.4, 1.58, 3.02)
+	var bad0: float = SCORCH._mouth_misfit(ribbed, Vector3.ZERO, Vector3.RIGHT, Vector3.UP, Vector3.BACK, m9, 1.0 / RUPTURE.MOUTH_SHARE)
+	var fit: Array = SCORCH._lie_on_plate(ribbed, Vector3.ZERO, Vector3.RIGHT, Vector3.UP, Vector3.BACK, m9, 1.0 / RUPTURE.MOUTH_SHARE)
+	var m_fit := m9
+	m_fit.x = float(fit[2])
+	var bad1: float = SCORCH._mouth_misfit(ribbed, Vector3.ZERO, fit[0], fit[1], Vector3.BACK, m_fit, 1.0 / RUPTURE.MOUTH_SHARE)
+	_check(bad1 < bad0 and float(fit[2]) <= 1.0 and float(fit[2]) >= 0.79,
+		"a heavy wound's mouth turns or shrinks off a raised rib, never grows (%.2f to %.2f, issue 3019 run 9)" % [bad0, bad1])
 	await _close()
 	# Run 6 (Artoo on PR 3045): two hits on one spot are different wounds: the second replaces the first with its own
 	# detail and crack seed, and the bowl and the skin cut still share one mouth.
@@ -766,6 +796,15 @@ func _check_wound_geometry(target, wound: MeshInstance3D, spec: Array) -> void:
 	_check(on_edge >= int(cells) * 3 and deepest > 0.07,
 		"the shell's broken edge stands on the skin's cut outline with the plate's thickness below (%d, %.2f R, issue 3019 run 7)" % [on_edge, deepest])
 	_check(shard_tops >= 10, "a few shell shards are pried up or sunk at the lip (issue 3019 run 7)")
+	# Run 9 (Neon look r8: a shard floated free below B16_23 wound 3): every shard point stands over skin, near it.
+	var loose := 0
+	for i in sv.size():
+		if absf(sc[i].g - WM.KIND_SHARD) > 0.01:
+			continue
+		var gap: float = float(skin_at.call(sv[i])) - sv[i].z
+		if is_inf(gap) or absf(gap) > R * 0.25:
+			loose += 1
+	_check(loose == 0, "every shard sits on the skin, none floats off the hull (%d loose, issue 3019 run 9)" % loose)
 	var sinew: Array = wound.mesh.surface_get_arrays(2)
 	var tv: PackedVector3Array = sinew[Mesh.ARRAY_VERTEX]
 	var tc: PackedFloat32Array = sinew[Mesh.ARRAY_CUSTOM0]
@@ -785,6 +824,14 @@ func _check_wound_geometry(target, wound: MeshInstance3D, spec: Array) -> void:
 		var chord := (a + b) * 0.5
 		sag_ok = (chord.z - m.z) > R * 0.05 and Vector2(m.x - chord.x, m.y - chord.y).length() > R * 0.02
 		taper_ok = float(ring_w[1][1]) > 1.4 * float(ring_w[10][1]) or float(ring_w[19][1]) < 0.5 * float(ring_w[1][1])
+	var widest := 0.0
+	for i in range(0, tv.size(), 8):
+		var c := Vector3.ZERO
+		for j in 8:
+			c += tv[i + j]
+		widest = maxf(widest, tv[i].distance_to(c / 8.0))
+	# Run 9 (Neon look r8: strands 6-12 px thick at cam 26 hid the inside): thin strands, flares included.
+	_check(widest < R * 0.035, "torn sinew is thin wet strands, not sticks (%.3f R, issue 3019 run 9)" % (widest / R))
 	_check(sag_ok and taper_ok and tc.size() == tv.size() * 4,
 		"torn sinew sags, bows and tapers from flared roots, never a straight rod (issue 3019 run 7)")
 	# Cracks: packed stops round trip, and a march stops at a step in the hull.
@@ -976,3 +1023,13 @@ func _check_wreck_dressing() -> void:
 			and (mat.get_shader_parameter("v2_rupture_ichor") as Vector3).is_equal_approx(_rgb(look.ichor)),
 			zones[i] + " keeps its authored material family and the wreck palette")
 	await _close()
+
+
+# Issue 3019 run 9: a flat plate (z = 0, normal +z) with a raised rib over it for y > 0.45 (0.5 high, its top flat).
+class _RibHull:
+	func ray(from: Vector3, dir: Vector3) -> Dictionary:
+		if dir.z >= 0.0:
+			return {}
+		var top := 0.5 if from.y > 0.45 else 0.0
+		var t := (top - from.z) / dir.z
+		return {"p": from + dir * t, "n": Vector3.BACK}
