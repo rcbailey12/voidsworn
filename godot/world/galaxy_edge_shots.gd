@@ -5,7 +5,7 @@ extends SceneTree
 # around the galaxy and the same crop stretched x8. With --ships (PC, built hulls) it also saves a frame with the ships
 # shown and the galaxy placed right behind the ship nearest the --at point. Run the same script on main for "before".
 # godot --path godot --resolution 2560x1440 --script res://world/galaxy_edge_shots.gd -- --out DIR --region deep
-#   --tag after [--cams 170,26] [--at 0.66,0.15] [--ships]
+#   --tag after [--cams 170,26] [--at 0.66,0.15] [--ships] [--any-hull: cloud framing test, placeholder hulls count]
 # Exits 1 when any picture or its provenance receipt fails to save.
 const BATTLE := preload("res://scenes/battle/battle.tscn")
 const API := preload("res://rules/battle_api.gd")
@@ -22,6 +22,7 @@ var res := Vector2i(2560, 1440)
 var at := Vector2(-1.0, -1.0)
 var cams: Array[float] = [170.0, 26.0]
 var ships := false
+var any_hull := false
 var started := 0
 var failed := 0
 # Each board's biome is picked so world_sky.region_for lands on that region (same picks as bench/look_bench.gd SKIES).
@@ -67,6 +68,7 @@ func _run() -> void:
 			cams.clear()
 			for c in argv[i + 1].split(","): cams.append(float(c))
 	if argv.has("--ships"): ships = true
+	if argv.has("--any-hull"): any_hull = true
 	if not BOARDS.has(region):
 		printerr("galaxy shots: unknown --region %s (use %s)" % [region, ", ".join(BOARDS.keys())])
 		quit(1)
@@ -113,7 +115,7 @@ func _run() -> void:
 			cut_since = Time.get_ticks_msec()
 		elif phase in ["prepare_hulls", "fx_warmup", "cut_finish", "hull_debris"]:
 			# Only a sky-only run may skip: a ships-on run needs the real hulls built (Artoo on PR 3126).
-			if not ships and Time.get_ticks_msec() - cut_since > 90000:
+			if (not ships or any_hull) and Time.get_ticks_msec() - cut_since > 90000:
 				print("galaxy shots: skipping stalled ship step '%s' (placeholder hulls)" % phase)
 				break
 		if Time.get_ticks_msec() - said > 30000:
@@ -150,23 +152,37 @@ func _shot(b, r: float, with_ships: bool) -> void:
 	var point: Vector2 = Vector2(res) * at
 	var hull := ""
 	if with_ships:
-		# Put the galaxy right behind the ship nearest the --at point, so the frame shows a hull over the spiral.
-		# Only a built hull counts (hull_res is "" for the placeholder block); with none on screen the row fails
-		# instead of saving a sky-only frame labelled ships (Artoo on PR 3126).
-		var best := INF
-		for v in b.views.values():
-			if str(v.get("hull_res")) == "" or v.get("hull_res") == null: continue
-			if b.cam.is_position_behind(v.global_position): continue
-			var sp: Vector2 = b.cam.unproject_position(v.global_position)
-			if sp.x < 0.0 or sp.y < 0.0 or sp.x > res.x or sp.y > res.y: continue
-			if sp.distance_to(Vector2(res) * at) < best:
-				best = sp.distance_to(Vector2(res) * at)
-				point = sp
+		# The fleets deploy at the board's left and right edges, outside the centred frame (LOOK3120R2 failed every
+		# ships row on that), so aim the camera at one ship and put the galaxy just above it on screen: the hull sits
+		# over the lower part of the spiral. Only a built hull counts (hull_res is "" for the placeholder block);
+		# with none the row fails instead of saving a sky-only frame labelled ships (Artoo on PR 3126).
+		# --any-hull (cloud framing test only) accepts the placeholder block and labels it.
+		var pick = null
+		var list: Array = b.views.values()
+		list.sort_custom(func(x, y): return str(x.name) < str(y.name))
+		for v in list:
+			if str(v.get("hull_res")) != "" and v.get("hull_res") != null:
+				pick = v
 				hull = str(v.hull_res)
-		if hull == "":
+				break
+			if pick == null and any_hull:
+				pick = v
+				hull = "placeholder (--any-hull)"
+		if pick == null:
 			failed += 1
-			printerr("galaxy shots: FAILED %s cam %d ships row: no built hull on screen" % [region, int(r)])
+			printerr("galaxy shots: FAILED %s cam %d ships row: no built hull in the battle" % [region, int(r)])
 			return
+		b.cam.t = pick.global_position
+		b.cam.snap()
+		for i in 4: await process_frame
+		var ship_sp: Vector2 = b.cam.unproject_position(pick.global_position)
+		if b.cam.is_position_behind(pick.global_position) or not Rect2(Vector2.ZERO, Vector2(res)).has_point(ship_sp):
+			failed += 1
+			printerr("galaxy shots: FAILED %s cam %d ships row: %s not on screen after aiming (%s)" % [region, int(r), pick.name, ship_sp])
+			return
+		# Close in, the hull fills the lower middle of the frame, so the galaxy goes higher to clear most of it.
+		point = ship_sp - Vector2(0.0, (0.08 if r >= 100.0 else 0.30) * res.y)
+		print("galaxy shots: %s cam %d ships row aims at %s (%s) on screen at %s" % [region, int(r), pick.name, hull, ship_sp])
 	var gal_dir: Vector3 = b.cam.project_ray_normal(point).normalized()
 	var info: Dictionary = b.world.apply_sky_preview({"stage": 3, "companion": "P1", "galaxy_res": 2048,
 		"star_style": "STB", "quality": "high", "gas_detail": true, "force_on_deadstar": true,
