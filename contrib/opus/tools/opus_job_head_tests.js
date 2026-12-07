@@ -75,7 +75,8 @@ console.log('PASS template: five fill lines, head from tools_live, every step th
 
 // ---------------------------------------------------------------- static contract: the PowerShell half
 assert(psCode.includes("$mirror + '.lock', 'OpenOrCreate', 'ReadWrite', 'None'"), 'takes the shared mirror lock');
-assert(psCode.includes("clone --local -q --no-checkout $mirror $repo"), 'clones from the shared mirror');
+assert(psCode.includes("clone --shared -q --no-checkout $mirror $repo"), 'clones from the shared mirror, borrowing its objects (issue 3180)');
+assert(!/'checkout' \{[\s\S]*?clone --local[\s\S]*?\n  'slot' \{/.test(psCode), 'a fresh checkout never hard-links the mirror packs again (issue 3180)');
 assert(psCode.includes("'\\A[0-9a-f]{40}\\z'"), 'a pin must be a full commit');
 const walk = psCode.slice(psCode.indexOf('function Remove-LinkSafeTree'), psCode.indexOf('switch ($Action)'));
 const outsideWalk = psCode.replace(walk, '');
@@ -299,6 +300,29 @@ assert.equal(git(['rev-parse', 'HEAD'], path.join(attempt, 'old')), one1, 'the o
 r = run('checkout', attempt, 'new', two);
 assert.equal(r.status, 0, r.out);
 assert.equal(fs.readFileSync(path.join(attempt, 'new', 'godot', 'project.godot'), 'utf8'), 'fixture two\n');
+// Issue 3180: a fresh checkout borrows the mirror's objects. Its .git holds no object or pack of its own (TRIM3065R2's
+// two hard-linked checkouts held 26.6 GB of packs each once the nightly mirror repack replaced the shared ones), gc is
+// off in it, and a full repack of the mirror (the nightly upkeep) leaves it whole and at its pin.
+{
+  const gitDir = path.join(attempt, 'new', '.git');
+  const alt = fs.readFileSync(path.join(gitDir, 'objects', 'info', 'alternates'), 'utf8').trim();
+  assert.equal(path.resolve(alt), path.resolve(vt, 'repo-mirror.git', 'objects'), 'the checkout borrows the shared mirror objects: ' + alt);
+  const own = [];
+  const walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const f = path.join(dir, e.name); if (e.isDirectory()) walk(f); else own.push(f); } };
+  for (const e of fs.readdirSync(path.join(gitDir, 'objects'), { withFileTypes: true })) if (e.isDirectory() && e.name !== 'info') walk(path.join(gitDir, 'objects', e.name));
+  assert.deepEqual(own, [], 'the checkout .git holds no object or pack of its own');
+  let bytes = 0;
+  const size = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const f = path.join(dir, e.name); if (e.isDirectory()) size(f); else bytes += fs.statSync(f).size; } };
+  size(gitDir);
+  assert(bytes < 1024 * 1024, `the checkout .git stays small: ${bytes} bytes`);
+  assert.equal(git(['config', '--get', 'gc.auto'], path.join(attempt, 'new')), '0', 'gc is off in a checkout');
+  assert.equal(git(['config', '--get', 'maintenance.auto'], path.join(attempt, 'new')), 'false', 'maintenance is off in a checkout');
+  git(['--git-dir', path.join(vt, 'repo-mirror.git'), 'repack', '-a', '-d', '-q']);
+  git(['fsck', '--no-dangling', '--connectivity-only'], path.join(attempt, 'new'));
+  assert.equal(git(['rev-parse', 'HEAD'], path.join(attempt, 'new')), two, 'after a mirror repack the checkout is still at its pin');
+  assert.equal(git(['status', '--porcelain'], path.join(attempt, 'new')), '', 'after a mirror repack the checkout is clean');
+  console.log(`PASS fresh checkout shares the mirror objects: .git ${bytes} bytes, whole after a mirror repack`);
+}
 assert.notEqual(run('checkout', attempt, 'new', two).status, 0, 'a checkout folder is never reused');
 assert.notEqual(run('checkout', attempt, 'short', two.slice(0, 8)).status, 0, 'a short pin is refused');
 assert.notEqual(run('checkout', attempt, 'ghost', 'f'.repeat(40)).status, 0, 'an unknown commit is refused');

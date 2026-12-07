@@ -8,8 +8,9 @@
 #   watchdog <tools pc folder>                 tmo.bat and run_timeout.ps1 must both exist; prints each path and sha256
 #   checkout <attempt folder> <name> <sha>     a fresh checkout of one exact commit in <attempt>\<name>, never reused:
 #                                              the shared repo-mirror.git (same lock as helper_clone.ps1 and the runners)
-#                                              is fetched only when the commit is missing, then `git clone --local` and a
-#                                              detached checkout; HEAD must equal the pin
+#                                              is fetched only when the commit is missing, then `git clone --shared` (the
+#                                              checkout borrows the mirror's objects, a .git of a few MB, issue 3180) and a
+#                                              detached checkout with gc off; HEAD must equal the pin
 #   tracked <repo>                             fails when any tracked file differs from the pinned commit
 #   shipcheck <repo> <out file> [codes]        after the ships copy: every gen\manifest.json ship whose glb was copied
 #                                              must name a cached scene that exists and a source stamp ("src": time and
@@ -2234,7 +2235,16 @@ switch ($Action) {
     if (-not $attempt.StartsWith($vt + $sep, [StringComparison]::OrdinalIgnoreCase)) { throw "attempt folder must be under $vt" }
     $repo = Join-Path $attempt $B
     if (Test-Path -LiteralPath $repo) { throw "checkout $repo already exists; every attempt gets a new folder" }
-    Invoke-WithPinnedMirror $C { Run-Git -c core.autocrlf=false clone --local -q --no-checkout $mirror $repo | Out-Null }
+    # Issue 3180: borrow the mirror's objects (objects\info\alternates) instead of hard-linking its packs. A `clone
+    # --local` checkout shared its packs only until the nightly mirror repack replaced them; after that every checkout
+    # held its own full copy of the history (26.6 GB each, 53 GB for TRIM3065R2's two). The pin stays reachable in the
+    # mirror for the job (a branch, or refs/voidsworn/pins/<pin> when fetched above), and the mirror's upkeep only adds
+    # packs before it drops old ones, so a repack there never takes an object the checkout borrows. Nothing in a job
+    # repacks the checkout: gc and maintenance are off in it, and a gc there would still pack local objects only.
+    # Removal is unchanged: deleting the folder leaves the mirror untouched (the link points one way).
+    Invoke-WithPinnedMirror $C { Run-Git -c core.autocrlf=false clone --shared -q --no-checkout $mirror $repo | Out-Null }
+    Run-Git -C $repo config gc.auto 0 | Out-Null
+    Run-Git -C $repo config maintenance.auto false | Out-Null
     Run-Git -C $repo -c core.autocrlf=false -c advice.detachedHead=false checkout -q --detach $C | Out-Null
     $head = (Run-Git -C $repo rev-parse HEAD) | Select-Object -Last 1
     if ($head -ne $C) { throw "checkout $repo is at $head, not the pin $C" }
