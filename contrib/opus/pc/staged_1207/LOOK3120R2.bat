@@ -37,12 +37,15 @@ exit /b %ERRORLEVEL%
 
 :one
 call "%HEAD%" checkout %1 %2
+if errorlevel 1 exit /b 1
+if "%OJ_REPO%"=="" exit /b 1
 call "%HEAD%" ships
+if errorlevel 1 exit /b 1
 set "O=%OJ_OUT%\out_%1"
 if not exist "%O%" mkdir "%O%"
 set "SHOTS=%OJ_OUT%\galaxy_edge_shots.gd"
-if "%1"=="new" copy /y "%OJ_REPO%\godot\world\galaxy_edge_shots.gd" "%SHOTS%" > nul
-if "%1"=="old" copy /y "%SHOTS%" "%OJ_REPO%\godot\world\galaxy_edge_shots.gd" > nul
+if "%1"=="new" copy /y "%OJ_REPO%\godot\world\galaxy_edge_shots.gd" "%SHOTS%" > nul || (call "%JW%" fail "%1 capture script copy failed" & exit /b 1)
+if "%1"=="old" copy /y "%SHOTS%" "%OJ_REPO%\godot\world\galaxy_edge_shots.gd" > nul || (call "%JW%" fail "%1 capture script copy failed" & exit /b 1)
 if not exist "%OJ_REPO%\godot\world\galaxy_edge_shots.gd" (call "%JW%" fail "%1 capture script missing" & exit /b 1)
 set "JW_STEP=%1 import" & call "%JW%" run 1800 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\import.txt" 2>&1
 if errorlevel 1 exit /b 1

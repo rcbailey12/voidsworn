@@ -32,7 +32,7 @@ mode for new Codex jobs.
 - Only "Depends on" cells in /mnt/project-files/audits/1206/IMPLEMENTATION_BLOCK_1206.md are binding (Rev 6).
 - Muse has no Godot: sims go to an Opus cloud thread (issue 3164).
 
-**Who builds:** Opus worker threads build and fix (R557); Codex only for PC-lane jobs; DeepSeek keeps small exact fixes
+**Who builds:** while Opus usage is high (R563, Ryan Dec 7 17:46 UTC), NEW jobs go to Neon (visual and audio) or Codex (pure code, image gen) where possible; running Opus workers finish. Otherwise Opus worker threads build and fix (R557); Codex only for PC-lane jobs; DeepSeek keeps small exact fixes
 until its credit runs out (Ryan Dec 6 20:14 UTC). Neon reviews every visual and sound result before Ryan.
 
 **Dec 7 day additions:**
