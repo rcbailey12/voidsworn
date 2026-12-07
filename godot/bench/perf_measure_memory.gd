@@ -9,6 +9,7 @@ const MAPS := ["planet", "storm", "belt"]
 const STAGES := ["map", "battle_1", "leave_1", "battle_2", "leave_2"]
 const CAMPAIGN_SEED := 2691
 const PERF := preload("res://bench/performance_1780.gd")
+const SKY := preload("res://world/world_sky.gd")
 
 
 class Fixture extends GATE:
@@ -107,6 +108,36 @@ func _dry() -> void:
 	finish("memory", {"maps": MAPS, "stages": STAGES, "held_image_bytes": bytes})
 
 
+# Issue 3096 (Neon r2): the P1 galaxy sits 4 to 10 degrees below the horizon, 105 to 145 degrees round from the sky's
+# anchor (world_sky.gd place_landmarks), so the battle camera, which looks down at the board, never frames it; the campaign
+# map draws no galaxy at all. After the timed snapshot, one untimed extra picture per battle aims at it the way
+# stop_sky_shots.gd does, then hands the camera back.
+func _galaxy_picture(b, shown: SubViewport, stage: String) -> bool:
+	var dome: Dictionary = SKY.place_landmarks(b.world._sky_seed, b.world.setting, b.world._yaw, b.world._planet_dir, b.world._planet_ang)
+	var eye := Vector3(0, 600, 0)
+	b.cam.set_process(false)
+	b.cam.h_offset = 0.0
+	b.cam.v_offset = 0.0
+	b.cam.look_at_from_position(eye, eye + (dome["gal_world"] as Vector3) * 100.0, Vector3.UP)
+	var fov: float = b.cam.fov
+	b.cam.fov = 45.0
+	RenderingServer.global_shader_parameter_set(&"cam_eye", b.cam.global_position)
+	RenderingServer.global_shader_parameter_set(&"cam_fwd", -b.cam.global_basis.z)
+	RenderingServer.global_shader_parameter_set(&"cam_near", b.cam.near)
+	await drawn_frames(12)
+	var shot := argument("--out").get_basename() + "_" + stage + "_galaxy.png"
+	var stamp := preload("res://tools/picture_provenance.gd")
+	var ok: bool = stamp.save_png(shown.get_texture().get_image(), shot, stamp.capture_stage()) == OK
+	b.cam.fov = fov
+	b.cam.set_process(true)
+	b.cam.reset_view()
+	b.cam.snap()
+	await drawn_frames(12)
+	if not ok:
+		fail("Cannot save " + shot)
+	return ok
+
+
 func _run() -> void:
 	if is_dry():
 		_dry()
@@ -181,6 +212,8 @@ func _run() -> void:
 			return
 		scene_checks.append({"battle": turn, "planet_code": planet, "fog_volumes": fogs.size(), "msaa": view.msaa_3d})
 		rows.append(await _snapshot("battle_%d" % turn, ui, b, view))
+		if "--pictures" in OS.get_cmdline_user_args() and not await _galaxy_picture(b, view, "battle_%d" % turn):
+			return
 		fixture.queue_free()
 		ui.show()
 		await drawn_frames(60)

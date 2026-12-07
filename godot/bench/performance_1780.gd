@@ -15,8 +15,10 @@ const DEATH_FRAME := 360
 const DEATH_TRACE_USEC := 12_000_000
 # Issue 3096 (Neon r1 on PR 3099): --board-look picks the planet map's board world. board.gd takes the look from the battle
 # seed (PLANET_LOOKS[seed mod 5]), so each look is one seed; rocky draws the authored R01 maps, the rest bake through
-# world_planet.gd board_job(). Value: [battle seed, the planet_code the board must report].
-const BOARD_LOOK_SEEDS := {"rocky": [4210, "R01"], "terran": [4211, "BAKE2"], "ice": [4212, "BAKE5"], "volcanic": [4213, "BAKE3"]}
+# world_planet.gd board_job(). Value: [battle seed, the planet_code the board must report]. The seed also places the
+# planet: 4212 put the ice world at the board's bottom edge (map planet r 26, under the HUD, Neon r2), so ice uses 4217,
+# whose planet sits at the top edge like rocky, terran and volcanic (r -5, q 15 to 20).
+const BOARD_LOOK_SEEDS := {"rocky": [4210, "R01"], "terran": [4211, "BAKE2"], "ice": [4217, "BAKE5"], "volcanic": [4213, "BAKE3"]}
 
 
 class Fixture extends GATE:
