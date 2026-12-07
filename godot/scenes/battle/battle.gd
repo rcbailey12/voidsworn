@@ -4553,7 +4553,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 		parts.append("%d shot down by point defense" % int(e["pd"]))
 	if hits.is_empty():
 		parts.append("all shots miss")
-		_float(t_id, "Miss", Color("#9a9384"))
+		_float(t_id, "Near miss" if e.get("burst", false) else "Miss", Color("#9a9384"))   # issue 3111: a torpedo burst follows
 	else:
 		if sh_sum > 0:
 			parts.append("%d to %s shields" % [int(sh_sum), QUAD_NAME[int(e["quad"])]])
@@ -4620,25 +4620,44 @@ static func hit_arrivals(shots: Array, impacts: Array, n_hits: int) -> Array:
 # The volley a fire event at i carries: its hits, systems, fires, section losses and breaks on the target, and the notes a
 # section loss sends between two of its hits (issue 1481 review: so the later hits keep their own impacts). Returns the
 # index after the last one.
+# Issue 3111 (Ryan, Dec 6 playtest: "miss" on a volley that hit): an ignite callout before the first hit, a shooter's
+# rider callout ("+10% flank") or a system hit between two hits ended the group early, so the volley played as "Miss"
+# while its hits landed afterwards on their own. Notes over the target or the shooter now carry on to any of the volley's
+# own events, and the group holds no more hits than the shots that landed (a torpedo burst after a miss stays its own).
 static func volley_end(evs: Array, i: int) -> int:
 	var tgt := str(evs[i]["target"])
+	var by := str(evs[i].get("unit"))
+	var left := 0
+	for s in evs[i].get("shots", []):
+		if s:
+			left += 1
+	if not evs[i].has("shots"):
+		left = 1 << 30   # a hand-made fire event with no shot list: no cap (the rules always send one)
 	var j := i + 1
 	while j < evs.size():
-		if evs[j]["t"] in ["hit", "system", "shield_down", "burning", "section_down"] and str(evs[j].get("target", evs[j].get("unit"))) == tgt:
+		if _volley_own(evs[j], tgt):
+			if evs[j]["t"] == "hit" and not evs[j].get("shield_short", false):
+				if left <= 0:
+					break
+				left -= 1
 			j += 1
 			continue
 		var k := j
-		while k < evs.size() and volley_note(evs[k], tgt):
+		while k < evs.size() and volley_note(evs[k], tgt, by):
 			k += 1
-		if k > j and k < evs.size() and evs[k]["t"] in ["hit", "shield_down"] and str(evs[k].get("target", evs[k].get("unit"))) == tgt:
+		if k > j and k < evs.size() and _volley_own(evs[k], tgt) and (left > 0 or evs[k]["t"] == "shield_down"):
 			j = k
 			continue
 		break
 	return j
 
 
-static func volley_note(g: Dictionary, target) -> bool:
-	return g["t"] == "log" or (g["t"] == "float" and str(g.get("unit")) == str(target))
+static func _volley_own(g: Dictionary, tgt: String) -> bool:
+	return g["t"] in ["hit", "system", "shield_down", "burning", "section_down"] and str(g.get("target", g.get("unit"))) == tgt
+
+
+static func volley_note(g: Dictionary, target, by = null) -> bool:
+	return g["t"] == "log" or (g["t"] == "float" and (str(g.get("unit")) == str(target) or (by != null and str(g.get("unit")) == str(by))))
 
 
 static func section_break_hit(grp: Array, k: int) -> int:
@@ -7305,10 +7324,17 @@ func _end_ship(how: String) -> void:
 		return
 	var active := _active_id()
 	var id := sel
+	if not _classic() and active == "" and not _usable(_sel_unit()):
+		# issue 3141: the card can show a ship that is done (a fleet list pick) or nothing at all. End still ends the ship
+		# that is up, and with no ship up it does nothing: it never passes with no ship ended (a free enemy step, a second turn).
+		id = _up_ship()
+		if id == "":
+			hud.toast("Pick one of your ready ships first.")
+			return
 	_tip_retire_seen("fired", "end_ship")
 	if _classic():
 		_cmd(func(): api.end_turn(); return true)
-	elif active == "" and sel != "" and _usable(_sel_unit()):
+	elif active == "" and id != "":
 		plog.close(how if plog.has_acted() else how + "_pass")
 		_cmd(func(): api.end_activation(id); return true)
 	else:
@@ -7322,6 +7348,12 @@ func _end_ship(how: String) -> void:
 
 func _end_activation() -> void:
 	_end_ship("button")
+
+
+# issue 3141: the ship that is up when the card shows another one: the play log's open entry. With none, no ship is up.
+func _up_ship() -> String:
+	var open := plog.open_for()
+	return open if open != "" and _usable(VU.get(open, {})) else ""
 
 
 # Issue 1450 (Ryan, Nov 21 2026, R376): Backspace or the Undo move button takes the ship's last move or turn back. The rules
@@ -7864,6 +7896,9 @@ func _after_batches() -> void:
 			_auto_end(active)
 		return
 	if sel != "" and _usable(_sel_unit()):
+		# issue 3141: a ship picked in the fleet list during the enemy's step stays up without a hand-over; give it its entry
+		if plog.open_for() != sel:
+			plog.open(_sel_unit(), int(V.get("round", 0)), "roster")
 		return
 	_hand_over()
 
@@ -8292,6 +8327,8 @@ func _attack_tip(t_id: String) -> String:
 		elif not tg.get("los", false):
 			right = "[color=#7c8674]blocked[/color]"
 		rows += "%s  %s\n" % [str(vw["name"]), right]
+		if i in firing:   # issue 3111: why this hit chance, every part in plain words, adding up to the number above
+			rows += "[color=#9aa393][font_size=%d]%s[/font_size][/color]\n" % [hud.s(13), api.R.hitWhyText(ru if shot == null else api.R.stateView(ru, shot), w, tu, float(tg.get("hit", 0)))]
 	if shot != null:
 		# Codex on PR 1643: the side it hits and the rear arc are read from the ghost, as the damage is
 		var gsrc = api.R.stateView(ru, shot)
