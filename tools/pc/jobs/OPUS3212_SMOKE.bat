@@ -1,7 +1,9 @@
 @echo off
+rem PC_GPU_QUEUE=staged
 rem Issue 3212 run 1 (PR 3215): PC smoke of the layered effects default. Built from tools/pc/jobs/opus_job_template.bat,
 rem the export steps follow tools/pc/jobs/g2_export.bat and the clip step contrib/opus/pc/3123/OPUS3123_FRAMETIME.bat.
-rem Staged on the shared GPU slots: no solo claim (no timing here). Results relay to pc-out-3212r1.
+rem Staged on the shared GPU slots: no solo claim (no timing here). Results relay to pc-out-3212r1. The rem line above
+rem is the queue declaration (Artoo on PR 3215: look_bench refuses a whole-job GPU booking).
 rem
 rem VS_LAYER_SPLIT stays UNSET in every step: the point is what a player gets with nothing set.
 rem   1. PIN_NEW (PR 3215 head code): checkout, ships, import, then export the Windows build into this job's own folder
@@ -10,6 +12,9 @@ rem   2. The exported console exe: --check-export must print OK and the layers l
 rem      rupture=true, VS_LAYER_SPLIT=<unset> (main.gd, issue 3212). Out: out_new\check_export.txt
 rem   3. The exported console exe: 2 bot battles, fresh report with 2 runs, 0 errors, 0 softlocks and no script errors
 rem      (the g2_export.bat gate). Out: out_new\smoke_report.json, smoke_output.txt
+rem   3b. The exported game, windowed 1920x1080 (Artoo on PR 3215: pictures from the package itself): a Sunward fleet
+rem      against the Chorus (--fac chorus, seed 4242), --breach-shots with --death-shots 2: fire frames (the layered weapon
+rem      hits), in-play wound close-ups and five close frames of each of the first two Chorus deaths. Out: out_new\package_shots\
 rem   4. look_bench.bat PIN_NEW PIN_OLD with bench\look_moments_3212.json: one big cruiser death per faction at camera 26,
 rem      as clips, head against main, switch unset. Out: out_new\clips\ (sheets and both runs' moments, for Neon then Ryan)
 setlocal EnableExtensions
@@ -19,8 +24,8 @@ rem ---- FILL 2: the GPU label every claim carries (the issue number)
 set "LABEL=3212"
 rem ---- FILL 3: tools the preflight must find: any of godot blender ffmpeg node pil
 set "TOOLS=godot"
-rem ---- FILL 4 and 5: PIN_NEW = PR 3215 code (export check layers line, look_moments_3212.json); PIN_OLD = main
-set "PIN_NEW=f71222b521176da3d0113c6a5697eebfd9a6d231"
+rem ---- FILL 4 and 5: PIN_NEW = PR 3215 code (export check layers line, --death-shots, look_moments_3212.json); PIN_OLD = main
+set "PIN_NEW=8c286c50566702cf134ae2b6579d6ac6e8de5eba"
 set "PIN_OLD=0976fdc5020201636fcba4ea8b4f65c08e10da47"
 powershell -NoProfile -Command "if ($env:PIN_NEW -notmatch '^[0-9a-f]{40}$' -or $env:PIN_OLD -notmatch '^[0-9a-f]{40}$') { exit 2 }"
 if errorlevel 1 (echo FAILED: a pin is not a full 40-character commit & exit /b 2)
@@ -94,7 +99,23 @@ powershell -NoProfile -Command ^
   "if ($bad.Count) { Write-Output ('FAIL: smoke output has a script error: ' + $bad[0].Line.Trim()); exit 1 };" ^
   "Write-Output 'smoke report checked: 2 runs, 0 errors, 0 softlocks, no script errors'" > "%O%\smoke_verdict.txt" 2>&1
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "bot smoke on the exported build, see smoke_verdict.txt")
-rem the exported files are rebuildable and big: keep only the logs
+rem ---- 3b. the exported game's own pictures: layered hits and two Chorus deaths
+set "PS=%O%\package_shots"
+if not exist "%PS%" mkdir "%PS%"
+set "PC_GPU_ISSUE=%LABEL%"
+rem the run usually ends at --quit-after (exit 3) before the battle does, so the verdict below decides, not the exit code
+set "JW_CONTINUE=1"
+set "JW_OPTIONAL=1"
+set "JW_STEP=%1 package shots" & call "%JW%" run 720 "%EX%\Voidsworn.console.exe" --resolution 1920x1080 -- --seed 4242 --fac chorus --map open --breach-shots "%PS%" --death-shots 2 --window 1920x1080 --quit-after 600 > "%O%\package_shots_log.txt" 2>&1
+powershell -NoProfile -Command ^
+  "$d = $env:PS; $deaths = @(Get-ChildItem -LiteralPath $d -Filter '*death_chorus_*.png' -ErrorAction SilentlyContinue);" ^
+  "$fire = @(Get-ChildItem -LiteralPath $d -Filter '*fire_*.png' -ErrorAction SilentlyContinue);" ^
+  "$all = @(Get-ChildItem -LiteralPath $d -Filter '*.png' -ErrorAction SilentlyContinue); $bare = @($all | Where-Object { -not (Test-Path -LiteralPath ($_.FullName + '.provenance.json')) });" ^
+  "$bad = @(Select-String -LiteralPath (Join-Path $env:O 'package_shots_log.txt') -Pattern 'SCRIPT ERROR|Parse Error|placeholder hull');" ^
+  "Write-Output ('{0} Chorus death frames, {1} fire frames, {2} pictures, {3} without provenance, {4} error lines' -f $deaths.Count, $fire.Count, $all.Count, $bare.Count, $bad.Count);" ^
+  "if ($deaths.Count -lt 5 -or $fire.Count -lt 1 -or $bare.Count -gt 0 -or $bad.Count -gt 0) { exit 1 }" > "%O%\package_shots_verdict.txt" 2>&1
+if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "package shots: want 5 or more Chorus death frames, a fire frame, provenance on all and no errors, see package_shots_verdict.txt")
+rem the exported files are rebuildable and big: keep only the logs and pictures
 rmdir /s /q "%EX%" 2> nul
 exit /b 0
 
