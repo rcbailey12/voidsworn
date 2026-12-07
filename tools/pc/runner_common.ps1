@@ -1238,7 +1238,7 @@ function Get-PcStorageMirrors($root) {
   Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
   foreach ($name in @('repo-mirror.git','repo-mirror-b.git','repo-mirror-c.git','repo-mirror-d.git',
       'repo-mirror-e.git','repo-mirror-f.git','repo-mirror-g.git','repo-mirror-h.git',
-      'repo-mirror-i.git','repo-mirror-j.git','repo-mirror-k.git','repo-mirror-l.git','relay-mirror.git')) {
+      'repo-mirror-i.git','repo-mirror-j.git','repo-mirror-k.git','repo-mirror-l.git','relay-mirror.git','relay2-mirror.git')) {
     $dir = Get-Item -LiteralPath (Join-Path $root $name) -Force -ErrorAction SilentlyContinue
     if (-not $dir) { continue }
     try {
@@ -3268,7 +3268,7 @@ function Complete-CodexFailedRun($repo, $folder, $state, [switch]$Real) {
 function Runner-HashFiles {
   @('codex_issue.bat','codex_issue.ps1','runner_common.ps1','work_issue.bat','work_issue.ps1','review_evidence.ps1',
     'run_timeout.ps1','tmo.bat','gpu_slots.js','facts.json','disk_space.ps1','janitor.ps1','janitor_salvage.ps1',
-    'janitor_neon.ps1','janitor_relay.ps1','janitor_export.ps1','neon_idle_threads.js','janitor.bat','sandbox_handoff.ps1')
+    'janitor_neon.ps1','janitor_relay.ps1','janitor_export.ps1','janitor_relay_trim.ps1','janitor_relay2_retention.ps1','neon_idle_threads.js','janitor.bat','sandbox_handoff.ps1')
 }
 function End-Announcement($s, $code = '', [hashtable]$diagnostic = $null, [switch]$KeepComment) {
   $g = $s.github

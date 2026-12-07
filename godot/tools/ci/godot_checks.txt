@@ -152,6 +152,8 @@ headless|scenes/battle/test/brisk_camera_check.gd|-|-|issue 1871: brisk off matc
 headless|scenes/battle/test/council_1404_check.gd|-|-|issue 1404: opening midpoint, camera clearance from the shelf and Log, off-screen enemy and objective markers, enemy follow Log fold and read-only enemy-turn card
 headless|scenes/battle/test/shield_overlap_check.gd|-|-|issue 1211: two overlapping volleys on the fitted and the egg shield, reduced flashing off and on; the clean collapse starts once, on the draining hit
 headless|scenes/battle/test/shield_handoff_check.gd|-|-|issue 1239: the clean collapse aims at the breaking shot, lays no extra ripple on its flash, finishes on a lethal volley, plays on a storm drop; every torpedo warhead lands; ripples keep their slots; fitted and egg
+headless|scenes/battle/test/bot_shield_load_3197_check.gd|-|-|issue 3197: a cold headless load bakes shield skins on the main thread; a bot battle bakes them on a worker (under a quarter of the main-thread time) and every fitted skin still installs
+headless|scenes/battle/test/think_priority_3197_check.gd|-|-|issue 3197: a rules turn (bot move, enemy step) starts at once and returns in under 1.5 s while slow effect jobs fill every low-priority pool lane
 headless|scenes/battle/test/battle_feedback_1481_check.gd|-|-|issue 1481: a shield drop with no volley zeroes every side of the readout, a ram updates the shield readout, quiet hits tick the plate with no second number, the end banner counts ships not wings, the report toast has no developer wording
 headless|scenes/battle/test/miss_on_hit_3111_check.gd|-|-|issue 3111: an ignite, rider or system note inside a volley no longer splits it into a Miss plus loose hits; a missed torpedo that bursts reads Near miss; the hover hit breakdown adds up to the hit chance
 headless|scenes/battle/test/exit_timers_1482_check.gd|-|-|issue 1482: leaving a battle with the Command timer, a kill hold, an impact and the end card focus beat running logs no freed or null-tree errors; an end card closed inside its beat logs nothing
@@ -237,6 +239,7 @@ headless|fx/test/shared_death_sources_check.gd|-|-|issue 2886 (R546): shared dea
 headless|fx/test/fx_correctness_1933_check.gd|-|-|issue 1933: early brownout and wear on battle-prepared hulls, one shield-blocked ram, shader patch text, equal-time callbacks and boarding on the manual clock
 headless|fx/test/fx_kind_registry_check.gd|-|-|issue 2176: shared IDs, named emitters and competing shader arms, with collision fixtures
 headless|fx/test/death_interiors_check.gd|-|-|issue 2866: visible fitted decks, frames, liner and machinery, shared colour variance, and flat and run 3 tile controls
+headless|fx/test/death_debris_hull_check.gd|-|-|issue 3064 (R546): every Jolt death debris body, fallback shard and low quality chip wears the dying hull's own colour, ORM and normal maps outside and its faction's shared interior roles on the inner face and torn wall; 0 in generic faction paint
 headless|fx/test/chorus_rupture_check.gd|-|-|issue 2827: victim-coloured rupture hit and death layers, bindings and missing-binding rejection, switch-off parity
 headless|fx/test/pixel_scale_check.gd|-|-|issues 1968 and 2047: layered beam details, trail floors, star and dust sizes and well chroma retain their 1080-line scales at 2160p
 headless|fx/test/fx_attachments_1965_check.gd|-|-|issue 1965: hinged doors and rotating turrets keep their materials, the shield follows the hull in the same frame, and delayed wreck debris keeps its faction rim after teardown
@@ -336,6 +339,7 @@ headless|scenes/battle/test/death_kill_check.gd|-|-|issue 2345: battle FX gets t
 gpu|assets/ships/test/a4_shots.gd|scene:res://assets/ships/test/a4_shots.tscn|--out {out}|in-game ship sheet: needs the built ship files and a window
 gpu|campaign/test/capstone_mastery_shots.gd|-|{out}|campaign screenshots: needs a window
 gpu|render/test/door_check.gd|-|-|issue 1543: the installed C14 (B22_11) launch doors: each tied to its bay, shut at rest, only the launching door opens, no lobe rises past its shut height, smooth, shut after; needs the built ship files (says SKIP on a ship built before the doors)
+gpu|fx/test/death_debris_hull_probe.gd|-|-|issue 3064 done-when: death_debris_hull_check on the built V16_37 and I15_11 (every debris body wears its own hull, generic=0); needs the built ship files
 gpu|campaign/test/debrief_mock_shots.gd|-|{out}|debrief mock screenshots for issue 92 (still open): needs a window
 gpu|campaign/test/heat_ui_shots.gd|-|{out}|run setup Heat card screenshots: needs a window
 gpu|campaign/test/nem_col4_shots.gd|-|{out}|issue 1175: the orders rail with a column 4 shipyard holding the Nemesis meeting and the flagship stop with its objective and board; needs a window, draws no ship

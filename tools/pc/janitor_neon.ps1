@@ -220,7 +220,6 @@ function Clear-NeonThreadData($thread, $data, $now, $dryRun) {
   # The Board can relay a staged copy with relay_push.ps1 <neon-issue-N> <thread UUID folder> results.
   # Use the thread's delivery branch name (slash changed to hyphen), including any run suffix.
   $relayBranch = $thread.branch.Replace('/', '-')
-  $relayMirror = Join-Path $root 'relay-mirror.git'
   foreach ($id in $thread.ids) {
     if ($id -notmatch '\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z') { continue }
     # Provider event logs are not backed up by the attachment relay and stay on disk.
@@ -237,10 +236,11 @@ function Clear-NeonThreadData($thread, $data, $now, $dryRun) {
       Assert-NoProcessUses $parent
       $stats = Measure-CleanupDirectory $item -Snapshot:(-not $dryRun)
       if ($stats.Latest -ge $now.AddDays(-1)) { continue }
+      $relayMirror = Select-DirectRelayMirror $root $relayBranch $id
       if (-not $dryRun) { $relayLock = Open-CleanupLock ($relayMirror + '.lock') }
       # A published code branch does not back up T3 attachments. Require an exact copy of every file.
       Assert-DirectRelayProof $item $relayBranch $relayMirror $dryRun -RequireAllFiles
-      Assert-GpuQuiet -SoloOnly
+      Step-JanitorGpu
       if (Cleanup-Paused) { throw 'PC pause is active' }
       if (-not $dryRun) {
         Assert-CleanupSnapshot $item $stats
@@ -275,7 +275,7 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
     $registered = Get-NeonWorktrees $workspace
     foreach ($thread in (Get-Rotated $threads @($threads | ForEach-Object { $_.path }) $start)) {
       if (Test-JanitorCap 'neon' $thread.path $limit) { break }
-      Assert-GpuQuiet -SoloOnly
+      Step-JanitorGpu
       try {
         $full = [IO.Path]::GetFullPath($thread.path)
         $stem = [regex]::Escape($thread.branch.Replace('/', '-'))
@@ -324,7 +324,7 @@ function Clear-NeonThreads($now, $dryRun, $start, $limit) {
           }
           if (Cleanup-Paused) { throw 'PC pause is active' }
           if (-not $dryRun) {
-            Assert-GpuQuiet -SoloOnly
+            Step-JanitorGpu
             $latest = (Get-NeonWorktrees $workspace)[$full]
             if (-not $latest -or $latest.Head -cne $git.Head -or $latest.Branch -cne $git.Branch) {
               throw 'worktree branch, HEAD or lock changed'

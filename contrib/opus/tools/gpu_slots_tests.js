@@ -502,15 +502,47 @@ async function liveClaimWaits() {
   pass('time behind a live solo claim does not count toward the wait (shared and solo waiters); other holds still do; ' +
     'a lost verdict resumes the clock after 30 s');
 
-  // Artoo on PR 2892: a solo waiter behind a live shared job keeps the normal limit with the gate open.
+  // Issue 3195 (replaces Artoo on PR 2892's 300 s limit here): LIGHT3062R3 try 3 timed out its solo step after 3600 s
+  // behind IDLE3157R4B, a long shared job admitted before the wait; 3157 ended about a minute later. Draining shared work
+  // admitted before the wait does not count, since the pending solo stops anything new starting.
   const soloWait = setup('solo-behind-shared');
-  assert(await soloWait.step({ ...holder(3), issue: 'render' }, undefined, { tx }));
-  const soloWaitClock = fakeClock();
-  await fails(admit(soloWait, { ...holder(4, 'solo'), issue: 'timing run' }, { waitSeconds: 300, clock: soloWaitClock, tx }),
-    /admission timed out after 300 seconds/);
-  assert.equal(soloWaitClock.t, 300000);
-  assert.equal(soloWait.read('gpu_solo'), null, 'timeout must release the pending solo reservation');
-  pass('a solo waiter behind a live shared job still times out at 300 s');
+  assert(await soloWait.step({ ...holder(3), issue: 'IDLE3157R4B' }, undefined, { tx }));
+  const waits = [];
+  const soloWaitClock = fakeClock(() => { if (soloWaitClock.t === 3660000) soloWait.write('gpu_slot_1', null); });
+  const drainedIn = await admit(soloWait, { ...holder(4, 'solo'), issue: 'control fleet c26' },
+    { waitSeconds: 3600, clock: soloWaitClock, tx, onWait: line => waits.push(line) });
+  assert.equal(drainedIn.token, '4');
+  assert.equal(soloWaitClock.t, 3660000, 'the solo starts when the shared job admitted before it ends, past the 3600 s limit');
+  assert(waits.some(line => /WAIT behind IDLE3157R4B \(shared\) \(draining time: jobs admitted before this wait, clock paused\)/.test(line)),
+    'the wait log must mark draining time: ' + waits[0]);
+  pass('issue 3195: a solo waiter draining a shared job admitted before its wait is admitted when that job ends, past the timeout');
+
+  // A claim that appears after the wait began does not pause the clock, nor does a capacity hold once the drain is done.
+  const late = setup('solo-behind-late-shared');
+  assert(await late.step({ ...holder(3), issue: 'early render' }, undefined, { tx }));
+  const lateClock = fakeClock(() => {
+    if (lateClock.t === 1000000) { late.write('gpu_slot_1', null); late.write('gpu_slot_2', { ...holder(1), issue: 'late render' }); }
+  });
+  await fails(admit(late, { ...holder(4, 'solo'), issue: 'timing run' }, { waitSeconds: 300, clock: lateClock, tx }),
+    /timed out after 300 seconds \(plus 1000 s draining jobs admitted before this wait\)/);
+  assert.equal(lateClock.t, 1300000, 'only the drain of the early job is paused');
+  assert.equal(late.read('gpu_solo'), null, 'timeout must release the pending solo reservation');
+  const short = setup('solo-drain-then-ram');
+  assert(await short.step({ ...holder(3), issue: 'render' }, undefined, { tx }));
+  const shortClock = fakeClock(() => {
+    if (shortClock.t === 2000000) { short.write('gpu_slot_1', null); capacity(short.root, 0); }
+  });
+  await fails(admit(short, { ...holder(4, 'solo'), issue: 'timing run' }, { waitSeconds: 300, clock: shortClock, tx }),
+    /timed out after 300 seconds \(plus 2000 s draining/);
+  assert.equal(shortClock.t, 2300000, 'a VRAM shortfall alone counts toward the timeout');
+  // A dead owner's claim does not pause the drain clock.
+  const stale = setup('solo-behind-dead-shared');
+  stale.write('gpu_slot_1', { ...holder(9), issue: 'dead render', child: identity(3) });
+  const staleClock = fakeClock();
+  await fails(admit(stale, { ...holder(4, 'solo'), issue: 'timing run' }, { waitSeconds: 300, clock: staleClock, tx }),
+    /admission timed out after 300 seconds$/);
+  assert.equal(staleClock.t, 300000);
+  pass('issue 3195: a later claim, a capacity hold after the drain and a dead owner\'s claim keep the clock running');
 }
 
 async function soloStarvation3182() {

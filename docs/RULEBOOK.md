@@ -521,9 +521,13 @@ janitor keeps for one day. While their tools run, both put `tools/pc/pysite` on 
 Python's `tempfile.mkdtemp` folders with a plain mkdir that inherits the TEMP folder's access (only inside the job's own `voidsworn-run-*` scratch; any other folder keeps Python's private one, Artoo after PR 1537), and the picture
 provenance self-test removes its own folder after a PASS (issue 1535: Python 3.12.4+ on Windows gives mkdtemp folders a
 private access list, and 31 such folders, about 49 GB, could not be removed by cleanup 4 on Nov 21; the PC proof board/pc-out-1535 showed that private list alone is the cause, with no elevation involved). When a job_wrap job ends, the janitor runs once more with `--after-job` in a
-hidden window. That run shares the hourly allowance with the low-space trigger, skips without a word while another
-janitor holds its lock, any `gpu_slot_N` or `gpu_solo` claim file is non-empty or the Board's pause is on, and stops
-between folders if a GPU claim starts, so a solo measurement is never timed alongside it. The watchdog and scratch_done.ps1 check the
+hidden window. That run shares the hourly allowance with the low-space trigger and skips without a word while another
+janitor holds its lock or the Board's pause is on. A GPU claim, shared or solo, never stops or defers a janitor run or
+pass: removing files does not need the GPU. While a `gpu_solo` claim is live the janitor runs at idle CPU priority and
+leaves its heavy Git work (nightly repack and GC, the relay mirror trim) for the next night. A folder that vanishes while
+the janitor scans it is logged and skipped, never a reason to stop the run (issue 3192, Board Dec 7 2026: the last full run
+crashed on a vanished TEMP folder on Dec 6 and every run after it was skipped behind solo claims while 198 GB of idle Neon
+worktrees piled up). The watchdog and scratch_done.ps1 check the
 Board's pause right before each removal and keep the folder for a later pass. Why: these four leftovers
 refilled C: by about 120 GB a day between nightly runs (issue 1180 dry run 2).
 The log gives each candidate's size, decision and reason, along with free space before and after. The Board reads the dry
@@ -544,6 +548,19 @@ added after the dry run still keeps an unmoved branch. Why: the main repo was 22
 the plan: "Route binary PC outputs ... to a disposable private relay repo (`rcbailey12/voidsworn-relay`, wiped monthly) ...
 Ship a safe double-click Windows `.bat` script (dry-run default first) ... to prune the 447 stale `board/pc-out-*` and
 `board/pin-*` branches" (12:09 UTC). Set: Ryan, Nov 22 (R410).
+Since Dec 7 2026 every new relay goes to the private `rcbailey12/voidsworn-relay-2` instead (same branch and folder
+layout, PC mirror `relay2-mirror.git`, receipts and init guesses `relay2/pc-out-<job>`). Nothing is pushed to
+`voidsworn-relay` any more; a `relay/` receipt or one with no relay prefix still proves only against the repo it names, so
+old results stay valid there. The janitor logs voidsworn-relay-2's size on GitHub every run, warns from 40 GB and urgently
+from 80 GB, and plans a retention prune (`tools/pc/janitor_relay2_retention.ps1`): a pc-out branch goes only when it is
+14 or more days old, the PC mirror holds it at GitHub's commit, its name carries one issue number and that issue is
+closed, no open pull request names the issue, and neither `voidsworn_test\relay2_keep.txt` nor a queued or running job
+names it; the issue and open pull requests are read again just before each delete, the delete is a leased push on that
+exact commit, and the PC mirror keeps the branch as `refs/relay2-deleted/<name>` for recovery. It only previews until the Board writes
+`voidsworn_test\relay2_prune_on.txt` after Ryan's own yes. Why: voidsworn-relay was refused by GitHub's size quota at
+about 117 GB (123,045,475 KB) after about three weeks, stopping every PC result push (about 12:17 UTC); Ryan picked "New
+relay repo now, ask GitHub too" (12:52 UTC) and then said the old repo need not be fixed, "just use" the new one (12:58
+UTC). Set: Ryan, Dec 7 (Board thread "Run the board Dec 7", R561).
 
 3.4 **GPU work is sized to the job and to what the RTX 5080 can hold, not to a fixed job count; frame-time measurements run
 solo. Lanes C to L stay code only.** The Board decides per job how many share the card: light captures and probes can run side by
