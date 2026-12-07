@@ -28,8 +28,8 @@ set "LABEL=3212"
 rem ---- FILL 3: tools the preflight must find: any of godot blender ffmpeg node pil
 set "TOOLS=godot"
 rem ---- FILL 4 and 5: PIN_NEW = PR 3215 code (export check layers line, --death-shots and --death-fac, the capture-only --warm-softlock option); PIN_OLD = main
-set "PIN_NEW=c5ff86639291f10a34501b1494784c4e482cae1a"
-set "PIN_OLD=f5d964e5b461a0bdba20722ad3210e95d4c868c8"
+set "PIN_NEW=5fdd55852ea151e19c7fe8c363e29d25303975d8"
+set "PIN_OLD=1d171de433f5cd8d5c0f7853e9e44b43b4dd4c64"
 powershell -NoProfile -Command "if ($env:PIN_NEW -notmatch '^[0-9a-f]{40}$' -or $env:PIN_OLD -notmatch '^[0-9a-f]{40}$') { exit 2 }"
 if errorlevel 1 (echo FAILED: a pin is not a full 40-character commit & exit /b 2)
 set "OJ_SLOTS=1"
