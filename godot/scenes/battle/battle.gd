@@ -238,6 +238,7 @@ var finale_fight := false  # R78 Q18: the run's final battle lights the new sun 
 var external := false      # run by godot/main (campaign or quick battle): no own restart, the end card says Continue
 var last_progress := 0.0   # real time of the last event batch or intentional wait for player input
 var softlock_s := 60.0
+var warm_softlock_s := 60.0  # --warm-softlock <s>: capture jobs on a shared GPU slot may load slower (issue 3212); players keep 60 s
 # ---- F1 activation layer (UI only; the rules are untouched): the ship that is up, a rehearsed move, a target
 var plan = null               # a rehearsed move: the reach state the ghost shows; nothing goes to the rules until it is confirmed
 var plan_k := ""              # its hex
@@ -285,6 +286,8 @@ func _ready() -> void:
 	t_start = Time.get_ticks_msec() / 1000.0
 	bot = bot or args.has("bot")
 	shots_dir = str(args.get("shots", ""))
+	if args.has("warm-softlock"):
+		warm_softlock_s = maxf(softlock_s, float(str(args["warm-softlock"])))
 	if args.has("breach-shots"):
 		shots_dir = str(args["breach-shots"])
 	if args.has("move-frames"):
@@ -2609,11 +2612,12 @@ func _watch_progress(now: float) -> bool:
 	if not bot and (hold or _battle_modal_open() or not (busy or opening or warming or thinking or _threat_busy or api.phase == "enemy")):
 		last_progress = now
 		return false
-	# Issue 3212: a battle still loading (warming) gets three times the limit. On a busy PC (a shared GPU slot) the
-	# hull builds and warm-ups took over 60 s and tripped this before the first turn (SMOKE3212R1 package shots).
-	if last_progress <= 0.0 or now - last_progress <= softlock_s * (3.0 if warming else 1.0):
+	# Issue 3212: only a capture run that passes --warm-softlock waits longer while loading (a shared GPU slot made the
+	# hull builds and warm-ups overrun 60 s in SMOKE3212R1). Players always keep softlock_s.
+	var limit := warm_softlock_s if warming else softlock_s
+	if last_progress <= 0.0 or now - last_progress <= limit:
 		return false
-	var why := "softlock: no progress for %d s (phase %s, busy %s, round %s)" % [int(softlock_s), str(api.phase), str(busy), str(V.get("round"))]
+	var why := "softlock: no progress for %d s (phase %s, busy %s, round %s)" % [int(limit), str(api.phase), str(busy), str(V.get("round"))]
 	if not bot:
 		_show_recovery("Battle stopped responding. You can return to the title.", why)
 	else:
