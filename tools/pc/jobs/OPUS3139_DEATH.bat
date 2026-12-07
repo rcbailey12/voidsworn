@@ -9,7 +9,8 @@ rem picture job, so gpu_slots.js admits it beside others (no solo claim, RULEBOO
 rem   look      look_bench rows bench/look_moments_3139.json: H10_23 dies by blast, stills at hit-to-wreck +0.1, +0.3,
 rem             +0.6, +1.2, +2.0 s and a 5 s clip at 30 fps; V17_37 (Sunward) stills as the standard; cameras 170 and 26
 rem             plus H10_23 stills at kill +2.3 to +4.5 s (the split lands about 2 s after a capital's kill, its flash about 0.3 s later)
-rem Each clip row also becomes a 30 fps mp4 per camera (<side>\clips).
+rem Each clip row also becomes a 30 fps mp4 per camera (<side>\clips), encoded by the report script (Artoo on PR 3204):
+rem node calls ffmpeg directly, since a frame pattern passed through "call" lost its percents (DEATH3139R1).
 rem summary.md in the out folder: each side's rows, frames and clips side by side, any bench failure. Every row at both cameras
 rem must exist on both sides and both sides must have measured the same installed fleet, or it says INCOMPLETE and the
 rem job fails.
@@ -72,18 +73,11 @@ set "JW_STEP=%1 look bench rows" & set "JW_EXPECT=%O%\look\bench.json" & call "%
 if errorlevel 1 exit /b 1
 findstr /l /c:"SCRIPT ERROR" "%O%\look.txt" > "%O%\script_errors.txt"
 if not errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "%1: the look bench logged a script error, see %1\script_errors.txt")
-rem Artoo on PR 3204: the clip Ryan reviews is a playable file, not a folder of frames. One 30 fps mp4 per clip row and
-rem camera in %1\clips; the summary requires each one.
-if not exist "%O%\clips" mkdir "%O%\clips"
-for %%c in (170 26) do (
-  set "JW_STEP=%1 clip c%%c" & set "JW_EXPECT=%O%\clips\d3139_H10_23_clip__c%%c.mp4" & call "%JW%" run 300 "%JW_FFMPEG%" -y -loglevel error -framerate 30 -i "%O%\look\moments\d3139_H10_23_clip__c%%c\f%%03d.png" -c:v libx264 -pix_fmt yuv420p -crf 18 "%O%\clips\d3139_H10_23_clip__c%%c.mp4"
-  if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "%1: could not encode the c%%c clip")
-)
 exit /b 0
 
 rem ---- summary.md: every expected row and camera per side, the two sides' fleets. Exit 1 = INCOMPLETE.
 :report
 if not exist "%OJ_OUT%\death_3139_report.js" (set "JW_CONTINUE=1" & call "%JW%" fail "no report script: the head side never got that far" & exit /b 1)
-set "JW_STEP=summary" & set "JW_CONTINUE=1" & set "JW_EXPECT=%OJ_OUT%\summary.md" & call "%JW%" run 120 "%JW_NODE%" "%OJ_OUT%\death_3139_report.js" "%OJ_OUT%" %PIN_HEAD% %PIN_CONTROL% > "%OJ_OUT%\summary_console.txt" 2>&1
+set "JW_STEP=summary" & set "JW_CONTINUE=1" & set "JW_EXPECT=%OJ_OUT%\summary.md" & call "%JW%" run 900 "%JW_NODE%" "%OJ_OUT%\death_3139_report.js" "%OJ_OUT%" %PIN_HEAD% %PIN_CONTROL% "%JW_FFMPEG%" > "%OJ_OUT%\summary_console.txt" 2>&1
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "summary: INCOMPLETE, see summary.md")
 exit /b 0

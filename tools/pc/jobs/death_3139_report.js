@@ -1,12 +1,13 @@
 'use strict';
-// Issue 3139: summary.md for OPUS3139_DEATH.bat. Usage: node death_3139_report.js <out folder> <head sha> <control sha>
+// Issue 3139: summary.md for OPUS3139_DEATH.bat. Usage: node death_3139_report.js <out folder> <head sha> <control sha> [ffmpeg]
 // Every row of the job's rows file (look_moments_3139.json, copied into <out>) at every camera must exist on both
 // sides: a clip row with all its frames, a still row with its strip, and both sides must have measured the same
 // installed fleet. Anything missing is INCOMPLETE and the script exits 1 (the debris report's rules, without a probe).
 const fs = require('fs');
 const path = require('path');
 
-const [out, head, control] = process.argv.slice(2);
+const [out, head, control, ffmpeg] = process.argv.slice(2);
+const { spawnSync } = require('child_process');
 if (!out) { console.error('usage: death_3139_report.js <out> <head> <control>'); process.exit(2); }
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
 const problems = [];
@@ -19,6 +20,24 @@ const expected = [];
 for (const row of (spec && spec.rows) || []) {
   const frames = (row.windows || []).reduce((n, w) => n + Number(w[2] || 0), 0);
   for (const cam of (spec && spec.cameras) || []) expected.push({ key: `${row.id}__c${cam}`, clip: !!row.clip, frames });
+}
+
+// Artoo on PR 3204: each clip row at each camera becomes a playable 30 fps mp4 (<side>/clips/<key>.mp4). Node runs
+// ffmpeg itself, so the f%03d.png frame pattern never passes through a batch "call" (DEATH3139R1 lost its percents).
+const encoded = [];
+for (const side of ['head', 'control']) {
+  for (const want of expected.filter((w) => w.clip)) {
+    const frames = path.join(out, side, 'look', 'moments', want.key);
+    if (!fs.existsSync(frames)) continue;
+    const clips = path.join(out, side, 'clips');
+    fs.mkdirSync(clips, { recursive: true });
+    const mp4 = path.join(clips, `${want.key}.mp4`);
+    if (!ffmpeg) { problems.push(`no ffmpeg given, so ${side}/clips/${want.key}.mp4 was not made`); continue; }
+    const r = spawnSync(ffmpeg, ['-y', '-loglevel', 'error', '-framerate', '30', '-i', path.join(frames, 'f%03d.png'),
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', mp4], { encoding: 'utf8' });
+    if (r.status !== 0) problems.push(`ffmpeg failed on ${side}/${want.key}: ${(r.stderr || r.error || '').toString().trim().slice(0, 300)}`);
+    else encoded.push(`${side}/clips/${want.key}.mp4`);
+  }
 }
 
 function cell(side, want) {
