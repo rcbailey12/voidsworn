@@ -1,5 +1,41 @@
 # Glasswright weapons
 
+## Run 13, the Prism as one blown-glass gather (Direction B "Drawn cane")
+
+Ryan picked Direction B on Dec 6 ("the whole ship should look like blown glass grown out of the body, never glued on");
+Neon 3037 sections 2 and 3 and the Muse 3043 review (PR 3048) set the build. The Prism I15_11 is the pilot; I8_37 and
+I16_11 follow once it passes the Neon look and Ryan's OK (R547).
+
+**Construction (`kits/ithar/blown_body.py`, `build_sheets/ships/ithar_GP1.py` BLOWN).** Each pod, both bridge arches, the
+O1 swan neck and the two cane lances are one signed-distance gather joined with smooth fillets and meshed in one pass
+(surface nets, projected and relaxed), then split into named objects only for export. Eleven drawn canes per pod are swells
+of that one wall: they spiral in opposite hands on the two pods, swell and thin out of step, and pull together into the
+fluted lance with no nose plug; the Iris sits in the lance's raked mouth (`weapons.blown_mouth`). Between the canes the wall
+rolls inward in meniscus coves 0.12 deep onto the marbled core: each cove runs one deep-to-hot glass colour that melts into
+the next along the pod, with broad molten currents and a few swirled veins (no Voronoi crackle, no leading lines; `gw_blown`
+opens them in `stack.py`). The bridges are pulled arches drawn out of both pods. O1's R1B head sits on a swan neck drawn from
+the forward bridge; the crown is cut level at the waist on an exact circle round the yaw axis, so it turns rigidly over the
+flexing neck (`weapons.blown_crown`, gw_flex 0 on the rim, `shared/flex_root.py` at export).
+
+**Muse 3043 conditions inside Direction B, folded in:** 1 wall, not straps (one manifold, the core is the wall rolled in);
+2 core share 0.28 to 0.36 (seen 0.296 top, 0.304 side, 0.286 battle; `CANE_FILL` 0.55); 3 recess band 0.08 to 0.14 (0.12);
+6 the neck reads as a weapon mount (R1B barrel kept, bore lined silver); 7 the G3s etch stays on the canes; 8 the AO floor
+holds 0.4 under the cores; 9 the Voronoi crackle is gone. Not in this run: 5 (radial grain on the collar) and the
+destruction cut-cap pattern.
+
+**Cloud pilot (4096, four samples):** bake margin PASS (hull pad 8, parts 12, AO min 102, 0 black); detail check PASS
+(normal relief 2.54 deg, albedo contrast 0.104, roughness spread 0.068); contact check PASS (51 pieces, 71 joins, 0 failed);
+check_export PASS; death seam 0 failures. Triangles 2,521,670 (run 12: 579,536; report only, no budget, R553); the glb is
+104 MB and the cloud death cut worker took 21.8 s (run 12: 4.0 s), so this hull wants the destruct proxy before it ships.
+Guns, the O1 turret and the engines match #2894; the board, breach and RCS marks are re-placed on the new skin.
+The private pilot is on voidsworn-relay-2 `pc-in-2964r13` with `pilots_sha256.txt` (run JOIN_BLENDS.bat: the blend and glb
+are split); bench rows [moments-r13.json](moments-r13.json) add cams 26 and 170, O1 at full aim and the lance roots.
+
+**Also in this run:** R555 refraction is allowed: `layered_beam_check.gd` now checks that Glasswright dispersion and shimmer
+emit light, and `godot_checks.txt` drops "no Glasswright refraction". PR 2968's `shared/flex_root.py` stays: it is the
+Chorus flank rig's bind moved to a shared file, which export7 now calls for the Glasswright flexing roots too
+(`chorus/flank_rig.py` calls it unchanged apart from the modifier name).
+
 ## Run 12, clean silver edges, eased lance lands, Prism bridges that stop at the knot
 
 Neon's run 11 look (`neon/issue-2964-look-r11-af03f89b-partial`, look_2964r11_af03f89b.md) was FIX FIRST on four points.
