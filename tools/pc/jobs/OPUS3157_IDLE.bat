@@ -55,7 +55,7 @@ copy /y "%OJ_REPO%\tools\pc\jobs\idle_3157_report.js" "%OJ_OUT%\idle_3157_report
 if errorlevel 1 (call "%JW%" fail "could not copy the report script into %OJ_OUT%" & exit /b 1)
 set "SHA=%PIN_HEAD%"
 set "TAG=HEAD %SHA:~0,8%"
-set "JW_STEP=idle clips" & set "JW_EXPECT=%OJ_OUT%\clips" & call "%JW%" run 3600 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 --script res://bench/idle_clip_3157.gd -- --out "%OJ_OUT%\clips" --tag "%TAG%" > "%OJ_OUT%\clip.txt" 2>&1
+set "JW_STEP=idle clips" & set "JW_EXPECT=%OJ_OUT%\clips" & call "%JW%" run 7200 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 --script res://bench/idle_clip_3157.gd -- --out "%OJ_OUT%\clips" --tag "%TAG%" > "%OJ_OUT%\clip.txt" 2>&1
 if errorlevel 1 exit /b 1
 findstr /l /c:"IDLE3157_DONE" "%OJ_OUT%\clip.txt" > nul
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "the clip run did not finish, see clip.txt")

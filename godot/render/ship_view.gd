@@ -1417,6 +1417,7 @@ var _sway_mix := 0.0
 var _sway_last := {}
 var _sway_v := Vector3.ZERO
 var _trim_cool := 0.0
+var _sway_level := -1         # 1 for a capital class (no roll at rest, RULEBOOK 7.5), read on first use
 var puffs: Array = []
 var _thrust_spark_sink := Callable()
 
@@ -3328,7 +3329,10 @@ func _step_motion(dt: float) -> void:
 		var want := 0.0 if calm or dead or path_dur > 0.0 or not visible else 1.0
 		_sway_mix = move_toward(_sway_mix, want, fx_dt / (3.0 if want > _sway_mix else 0.5))
 		if _sway_mix > 0.0:
-			sw = IDLE_MOTION.sway(fac, tt, bob_seed, L)
+			if _sway_level < 0:
+				var cls := str(u.get("cls", ""))
+				_sway_level = 1 if cls in ALT_BAND.PLANE or cls == "Carrier" else 0
+			sw = IDLE_MOTION.sway(fac, tt, bob_seed, L, _sway_level == 1)
 			bob += (sw["off"] as Vector3) * _sway_mix
 			if want > 0.0:
 				_sway_trims(sw, fx_dt)

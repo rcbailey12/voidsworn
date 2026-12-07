@@ -145,6 +145,10 @@ func _sway_checks() -> void:
 	var a0: Dictionary = IDLE.sway("hegemony", 5.0, 1.0, 12.0)
 	var a1: Dictionary = IDLE.sway("hegemony", 5.0, 6.0, 12.0)
 	check(not is_equal_approx(float(a0["roll"]), float(a1["roll"])), "two ships of one faction sway out of step")
+	var level_roll := 0.0
+	for k in 600:
+		level_roll = maxf(level_roll, absf(float(IDLE.sway("ithar", float(k) * 0.1, 3.3, 30.0, true)["roll"])))
+	check(level_roll == 0.0, "a capital class never rolls at rest (RULEBOOK 7.5)")
 	check(is_equal_approx(float(IDLE.sway("voidsworn", 3.0, 1.0, 12.0)["scale"]), 1.0) and IDLE.SWAY["chorus"]["breath"] > 0.0,
 		"only the Chorus breathes (a living hull)")
 

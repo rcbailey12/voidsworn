@@ -65,6 +65,8 @@ const MOTIONS := {
 # trim: the strength of the station-keeping jet fired at each turn of the drift (the move jets' own scale, 1 = a move's).
 # breath: the hull swells by this share (the Chorus only: a living ship).
 # A small hull takes the full amount; a capital (SIZE_BIG long) takes CAPITAL_K of the angles and a slower period.
+# A capital class (the battle's level set: render/altitude_band.gd PLANE and carriers, battle.gd _bank_limit) never rolls
+# at rest (RULEBOOK 7.5: capitals stay level; Board, Dec 7, after Neon's r1 look found 0.9 to 2.8 degrees).
 # Every number is a tuning value chosen by eye at camera 170 (RULEBOOK 7.7).
 const SWAY := {
 	# Meridian Directorate: disciplined, small and exact; crisp trims on a steady beat
@@ -112,8 +114,9 @@ static func sway_of(faction: String) -> Dictionary:
 
 # The hull's station-keeping pose at time t: {off (Vector3 in the hull pivot's frame: x along the keel, y up, z across
 # the beam), roll (about the keel), pitch (about the beam), yaw (about up), all radians, scale (1 + breath)}. seed is the
-# ship's own (ShipView.bob_seed, 0 to 10), so a fleet never sways together. L is the drawn length.
-static func sway(faction: String, t: float, seed_v: float, length: float) -> Dictionary:
+# ship's own (ShipView.bob_seed, 0 to 10), so a fleet never sways together. L is the drawn length. level: a capital
+# class, whose roll is zero (RULEBOOK 7.5).
+static func sway(faction: String, t: float, seed_v: float, length: float, level := false) -> Dictionary:
 	var m := sway_of(faction)
 	var big := clampf((length - SIZE_SMALL) / (SIZE_BIG - SIZE_SMALL), 0.0, 1.0)
 	var ang_k := lerpf(1.0, CAPITAL_K, big)
@@ -133,7 +136,7 @@ static func sway(faction: String, t: float, seed_v: float, length: float) -> Dic
 	var lin := length
 	return {
 		"off": Vector3(surge * float(m["surge"]) * lin, heave * float(m["heave"]) * lin, drift * float(m["drift"]) * lin),
-		"roll": deg_to_rad(roll * float(m["roll"]) * ang_k),
+		"roll": 0.0 if level else deg_to_rad(roll * float(m["roll"]) * ang_k),
 		"pitch": deg_to_rad(pitch * float(m["pitch"]) * ang_k),
 		"yaw": deg_to_rad(yaw * float(m["yaw"]) * ang_k),
 		"scale": 1.0 + float(m["breath"]) * sin(t * w * 0.9 + ph * 0.5),
