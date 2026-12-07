@@ -313,7 +313,6 @@ wreck_hex_check 35
 wreck_ledger_1402_test 5
 yard_repair_partial_2029_test 1
 plan_ghost_2464_check 3
-battle_stage_3055_check 40
 exit_after_leave_3107_check 20
 leave_mid_think_3107_check 5
 space_ends_up_ship_3141_check 8
