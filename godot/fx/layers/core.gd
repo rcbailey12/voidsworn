@@ -33,11 +33,9 @@ const DEATH_SCALE := {"wing": 0.22, "small": 0.78, "destroyer": 1.05, "cruiser":
 # (times the beat for a follow-on pop). A cruiser's 273 px core was 1.8 hull lengths across and buried the split at
 # camera 26 as one white disc; the pixel floor still keeps it readable at battle distance.
 const DEATH_BODY_MAX_L := 0.5
-# Run 3 (Neon look r2): the screen floor that keeps a death core readable far away. The full death_pixels (273 px for a
-# cruiser) overrode the hull cap at camera 170 (a card 1.55 hull lengths across); a death core's floor is at most this,
-# times the beat (a pop never under MIN), so the hull cap holds at battle distance too.
-const DEATH_FLOOR_PX := 42.0
-const DEATH_FLOOR_MIN_PX := 12.0
+# Run 3 (Neon look r2): the screen floor (min_pixels, 273 px for a cruiser) overrode the hull cap at camera 170, a card
+# 1.55 hull lengths across. The shader now clamps the floored size to the hull cap (max_extent), so the floor still
+# ranks the tiers (deaths above a heavy hit) but never draws a core wider than half its hull.
 
 const CORE_BODY := """
 shader_type spatial;
@@ -48,6 +46,7 @@ uniform float lifetime = 0.66;
 uniform float heat_hold = 0.20;
 uniform float extent = 1.0;
 uniform float min_pixels = 0.0;
+uniform float max_extent = 0.0;   // issue 3064 run 3: a death core's hull cap, which the pixel floor cannot pass (0: none)
 uniform float intensity = 3.8;
 uniform float punch = 1.0;   // follow-up r3: extra peak and size while at full heat (heavy hits)
 uniform float calm_intensity = 1.0;
@@ -70,6 +69,7 @@ void vertex() {
 	vec3 centre = MODEL_MATRIX[3].xyz + velocity * max(elapsed, 0.0);
 	vec3 view_c = (VIEW_MATRIX * vec4(centre, 1.0)).xyz;
 	float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));
+	if (max_extent > 0.0) { size = min(size, max_extent); }
 	vec3 pd = (VIEW_MATRIX * vec4(push_dir, 0.0)).xyz;
 	push2 = length(pd.xy) > 0.05 ? normalize(pd.xy) * min(length(pd.xy) / max(length(pd), 1e-3), 1.0) : vec2(0.0);
 	float sp = seed * 6.2831853;
@@ -419,17 +419,18 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 	world = minf(world, booked)
 	if src != null and death_scale > 0.0:
 		world = minf(world, float(src.hull.L) * DEATH_BODY_MAX_L * clampf(death_beat if death_beat > 0.0 else 1.0, 0.0, 1.0))
-	var floor_px: float = body_px * (0.8 if layered else 1.0)
-	if death_scale > 0.0:
-		var beat_k := clampf(death_beat if death_beat > 0.0 else 1.0, 0.0, 1.0)
-		floor_px = minf(floor_px, maxf(DEATH_FLOOR_PX * beat_k, DEATH_FLOOR_MIN_PX))
-	var mi := _body(fx, src, centre, at, life, world, floor_px, "fx_death_core" if death_scale > 0.0 else "fx_staged_body", mode, n, hot, mid, soot, soft, power, frame, velocity, anchor)
+		# the hull cap is applied again in the shader, after the pixel floor (max_extent below)
+	var hull_cap := 0.0
+	if src != null and death_scale > 0.0:
+		hull_cap = float(src.hull.L) * DEATH_BODY_MAX_L * clampf(death_beat if death_beat > 0.0 else 1.0, 0.0, 1.0)
+	var mi := _body(fx, src, centre, at, life, world, body_px * (0.8 if layered else 1.0), "fx_death_core" if death_scale > 0.0 else "fx_staged_body", mode, n, hot, mid, soot, soft, power, frame, velocity, anchor)
 	if death_scale > 0.0:
 		mi.set_meta("death_core_tier", death_tier)
 		mi.set_meta("death_core_beat", death_beat)
 	# the checks read the clock and power the baked body would have had. The punch (below) only brightens a booked, bright
 	# hit: a soft or refused one runs calm in the shader, where punch has no effect
 	var m := mi.material_override as ShaderMaterial
+	m.set_shader_parameter("max_extent", hull_cap)   # pooled cards: a hit or stray death resets it to no cap
 	m.set_shader_parameter("lifetime", duration if duration <= 0.70 else life)
 	m.set_shader_parameter("impact_star", hit_profile == "star")
 	m.set_shader_parameter("impact_tight", hit_profile == "tight")
