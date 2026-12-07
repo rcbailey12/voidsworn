@@ -392,11 +392,17 @@ class Slots {
     if (!blocked && verdict.capacityBlocked) ahead = others.flat();
     // Time held behind a live solo claim (active or pending) does not count toward PC_GPU_WAIT_SECONDS, for shared and
     // solo waiters alike (issue 3182: LIGHT3062R3 timed out behind other jobs' 34 to 123 minute solo steps; issue 2891 and
-    // Artoo on PR 2892 for shared). That solo step has its own watchdog ceiling. Waiting to run solo behind shared work,
-    // a capacity hold, a disk floor or a failed probe keeps the clock running.
+    // Artoo on PR 2892 for shared). That solo step has its own watchdog ceiling. Since issue 3195 a solo step draining
+    // shared work admitted before its wait pauses too (below); a capacity hold, a disk floor or a failed probe keeps the
+    // clock running.
     // A surviving child keeps its claim, but cannot explain an extended wait on a dead owner.
     const extend = blocked === 'solo' && !verdict.independent;
-    report(verdict.line, ahead, extend && ahead.length > 0 && ahead.every(item => matches(item, identities)));
+    // Issue 3195: a solo step marked pending drains the shared work ahead of it; nothing new starts in that time (the
+    // pending claim and the dispatch hold), so the wait is bounded by those jobs' own watchdogs and is paused too, but only
+    // behind claims admitted before the wait began (admit() checks that). A capacity or disk hold alone still counts.
+    const draining = blocked === 'waiting to run solo' && !holder.queue && !verdict.independent;
+    const kind = extend ? 'solo' : draining ? 'draining' : '';
+    report(verdict.line, ahead, !!kind && ahead.length > 0 && ahead.every(item => matches(item, identities)), kind);
     if (!verdict.ok) return null;
     let index = 1;
     while (held.has(slotName(index))) index++;
@@ -571,13 +577,23 @@ async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWa
   clock = realClock, tx = transaction } = {}) {
   const start = clock.now();
   let ahead = [];
+  // Issue 3195: the claims already held when this wait began. Draining them pauses the clock; a claim admitted later
+  // does not.
+  let before;
+  try { before = new Set([...slots.snapshot().values()].map(({ item }) => item?.token).filter(Boolean)); }
+  catch { before = new Set(); }
+  const drained = { solo: 0, draining: 0 };
+  let kind = '';
   // Issue 3182: the clock pauses while the last verdict was a hold behind verified live solo work. A poll with no verdict
   // (changed snapshot, failed process lookup) keeps that pause for at most VERDICT_GRACE_MS after the last verified hold,
   // then the clock runs again until a new verdict proves the solo is still live (Artoo on PR 3186).
   let paused = 0, pausing = false, mark = start, verifiedAt = start;
   const tick = () => {
     const now = clock.now();
-    if (pausing) paused += Math.max(0, Math.min(now, verifiedAt + VERDICT_GRACE_MS) - mark);
+    if (pausing) {
+      const step = Math.max(0, Math.min(now, verifiedAt + VERDICT_GRACE_MS) - mark);
+      paused += step; drained[kind] += step;
+    }
     mark = now;
   };
   const deadline = () => start + waitSeconds * 1000 + paused;
@@ -586,7 +602,9 @@ async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWa
     if (cancelled()) throw new Error('GPU admission cancelled');
     tick();
     if (clock.now() >= deadline()) {
-      const behind = paused ? ` (plus ${Math.round(paused / 1000)} s behind live solo work)` : '';
+      const parts = [drained.solo && `${Math.round(drained.solo / 1000)} s behind live solo work`,
+        drained.draining && `${Math.round(drained.draining / 1000)} s draining jobs admitted before this wait`].filter(Boolean);
+      const behind = parts.length ? ` (plus ${parts.join(', plus ')})` : '';
       throw new AdmissionTimeout(`GPU admission timed out after ${waitSeconds} seconds${behind}`);
     }
   };
@@ -597,13 +615,14 @@ async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWa
   try {
     for (;;) {
       check();
-      const claim = await slots.step(holder, waiter, { check, clock, tx: acquireLock, report: (line, blockers, allLive) => {
+      const claim = await slots.step(holder, waiter, { check, clock, tx: acquireLock, report: (line, blockers, allLive, why = '') => {
         const admitted = line.startsWith('GPU admit ');
         // A changed snapshot or failed lookup has no verdict. Retry with the last verified state.
         if (!admitted) {
           ahead = blockers;
           tick();
-          pausing = allLive;
+          pausing = allLive && (why !== 'draining' || blockers.every(item => before.has(item.token)));
+          if (pausing) kind = why;
           verifiedAt = clock.now();
         }
         if (admitted || clock.now() - lastReport >= 60000) {
@@ -614,7 +633,8 @@ async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWa
       if (claim) { handedOff = true; return claim; }
       if (clock.now() - heartbeat >= 60000) {
         const names = [...new Set(ahead.map(item => `${item.issue || '(unlabelled)'} (${item.mode})`))];
-        onWait(names.length ? `WAIT behind ${names.join(', ')}` : 'WAIT');
+        const note = pausing && kind === 'draining' ? ' (draining time: jobs admitted before this wait, clock paused)' : '';
+        onWait((names.length ? `WAIT behind ${names.join(', ')}` : 'WAIT') + note);
         heartbeat = clock.now();
       }
       await clock.sleep(Math.min(POLL_MS, Math.max(0, deadline() - clock.now())));
