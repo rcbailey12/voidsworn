@@ -1,16 +1,18 @@
 extends SceneTree
-# Issue 3225 cloud stills at 2560x1440: the battle shelf (long weapon names, captain with no perk), the empty-selection
-# prompt, the hover tip beside a ship plate, and the shipyard with the CP-blocked hull list. Run the same script against
-# main (before) and the branch (after):
-#   xvfb-run -a -s "-screen 0 2560x1440x24" godot --rendering-driver opengl3 --resolution 2560x1440 --path <godot> \
-#     --script /abs/ui_shots.gd -- <out prefix>
-# Compatibility renderer, UI only (no 3D board): a direction check, not the PC capture the Board takes.
+# Issue 3225 stills at 2560x1440: the battle shelf (long weapon names, captain with no perk), the empty-selection
+# prompt, the hover tip beside a ship plate (its box outlined in ember), and the shipyard with a damaged fleet and a
+# CP-blocked hull list. The battle shots are the KEEL HUD alone, fed the same data battle.gd hands it (no 3D board).
+# The PC bat (project files board/1207/3225/pc/UI3225R1.bat) runs it on the PR head and on main for before and after:
+#   godot --path godot --rendering-method forward_plus --windowed --resolution 2560x1440 \
+#     --script res://bench/ui_bugs_3225_shots.gd -- <out prefix>
+# Pictures save through the shared stamp (tools/picture_provenance.gd); a cloud or compatibility run says so on it.
 
 const HUD := preload("res://ui/battle/hud.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
 const Tips := preload("res://ui/campaign/campaign_tips.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
+const Picture := preload("res://tools/picture_provenance.gd")
 
 var out := ""
 
@@ -51,12 +53,17 @@ func snap(name: String) -> void:
 	for i in 6: await process_frame
 	await RenderingServer.frame_post_draw
 	var img := root.get_texture().get_image()
-	img.save_png(out + name + ".png")
-	print("saved ", out + name + ".png ", img.get_size())
+	var err := Picture.save_png(img, out + name + ".png", Picture.capture_stage())
+	print(("saved " if err == OK else "FAILED to save ") + out + name + ".png " + str(img.get_size()))
 
 
 func _run() -> void:
-	out = OS.get_cmdline_user_args()[0]
+	var argv := OS.get_cmdline_user_args()
+	if argv.is_empty():
+		printerr("usage: -- <out prefix>")
+		quit(2)
+		return
+	out = argv[0]
 	root.size = Vector2i(2560, 1440)
 	root.content_scale_size = Vector2i.ZERO
 	RenderingServer.set_default_clear_color(Color("#10141a"))
@@ -106,6 +113,12 @@ func _run() -> void:
 	C.RUN["credits"] = 650
 	C.RUN["fleet"].append(C.newShip("ascendant"))
 	C.RUN["cpCap"] = int(C.fleetCP())
+	# a damaged fleet: the flagship down a third with its prow broken, a second ship at half hull
+	var flag: Dictionary = C.flagshipOf()
+	flag["hp"] = floorf(C.derive(flag)["maxHp"] * 0.66)
+	flag["yard_sections"] = {"prow": {"hp": 0.0, "max": 40.0, "broken": true}}
+	var second: Dictionary = C.RUN["fleet"][1] if C.RUN["fleet"][0] == flag else C.RUN["fleet"][0]
+	second["hp"] = floorf(C.derive(second)["maxHp"] * 0.5)
 	C.modal_d = null
 	C.shipyardScreen({"id": "SY-A", "type": "shipyard", "stock": {"hulls": ["warden", "harrow", "penitent"], "cap": [], "mods": [], "sold": []}})
 	var ui := CampaignUI.new()
@@ -120,4 +133,4 @@ func _run() -> void:
 	ui._rescale()
 	ui.render()
 	await snap("shipyard")
-	quit(0)
+	quit(1 if not FileAccess.file_exists(out + "shipyard.png") else 0)
