@@ -143,6 +143,8 @@ R194); and "you own the codebase and github. you are my orchestrator and control
 The next full playtest build follows roadmap phases 0 to 3 and all finite content, including the engine loops and Wave H redo wired in (2366)
 and the admiral portraits in game (2484, Glasswrights 2621). Standing reviews, runner fixes and cleanup sit outside this gate.
 A separate bug-only smoke build may follow phase 0 (R515, `contrib/opus/plans/backlog_path.md` section 0).
+The UI rebuild from the Dec 7 direction pick (issues 3137, 3224) is not a playtest gate: it goes in if it is ready alongside
+the other work, otherwise it follows the playtest (R564; Ryan, Dec 7 2026 18:03 UTC, "fine if that waits").
 R484 allowed post-playtest work into the Nov 30 build window through about 16:00 UTC. The Board keeps it connected: each delivery PR is reviewed and merged or sent back in its own round, no more than about six delivery PRs wait at once, only finished features go into the exe, a look change still needs Ryan's pick before it merges, and no V2 paint stack rolls past its pilot until the pilot passes (R484; Ryan, Nov 30 2026 03:51 UTC (project chat), "If we can get work that was scheduled for after the playtest done prior to playtest in 12 or so hours and then incorporate it in, let's do it ... Keep it all connected"). Why: the cloud and PC lanes had room overnight, and the last disjointed PR backlog cost a full closeout pass.
 
 2.2 **Nobody grades their own work.** Workers never merge their own pull requests. An Opus-built, game-facing change gets an
