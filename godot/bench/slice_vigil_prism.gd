@@ -996,8 +996,8 @@ func _label(img: Image, text: String) -> void:
 	img.blit_rect(strip, Rect2i(Vector2i.ZERO, strip.get_size()), Vector2i(8, 8))
 
 
-# one cell a beat: camera 170 a 1 to 1 crop around the centre, camera 26 the whole frame shrunk to a third
-func _cell(path: String, cam_r: int, size: Vector2i, label: String) -> Image:
+# one cell a beat: the whole frame fitted into the cell at every camera
+func _cell(path: String, _cam_r: int, size: Vector2i, label: String) -> Image:
 	var img := Image.load_from_file(path)
 	var cell := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGB8)
 	if img == null or img.is_empty():
@@ -1006,14 +1006,13 @@ func _cell(path: String, cam_r: int, size: Vector2i, label: String) -> Image:
 		_label(cell, label + " (missing)")
 		return cell
 	img.convert(Image.FORMAT_RGB8)
-	if cam_r == 170:
-		var o := (img.get_size() - size) / 2
-		cell.blit_rect(img, Rect2i(o, size), Vector2i.ZERO)
-	else:
-		var w := size.x
-		var h := int(round(float(img.get_height()) * float(w) / float(img.get_width())))
-		img.resize(w, h, Image.INTERPOLATE_LANCZOS)
-		cell.blit_rect(img, Rect2i(Vector2i(0, maxi(0, (h - size.y) / 2)), size), Vector2i.ZERO)
+	# Neon look_3068r2: a fixed 1 to 1 centre crop at camera 170 cut both ships off once the pair moved apart. Every
+	# camera now fits the whole frame into the cell (letterboxed); the native frames keep the full-size detail.
+	var k := minf(float(size.x) / float(img.get_width()), float(size.y) / float(img.get_height()))
+	var w := maxi(1, int(round(float(img.get_width()) * k)))
+	var h := maxi(1, int(round(float(img.get_height()) * k)))
+	img.resize(w, h, Image.INTERPOLATE_LANCZOS)
+	cell.blit_rect(img, Rect2i(Vector2i.ZERO, Vector2i(w, h)), Vector2i((size.x - w) / 2, (size.y - h) / 2))
 	_label(cell, label)
 	return cell
 
