@@ -3,6 +3,7 @@ setlocal enableextensions disabledelayedexpansion
 rem Issue 3115 run 1 remaster: the 12 sting takes again through sting_master.py with the 32 Hz high-pass and the gentle
 rem limiter (Neon ear review of PR 3117: defeat t2 sat at -18.7 LUFS behind one sub-bass drum hit). No ElevenLabs call,
 rem no credits. CPU only, under a minute.
+rem Fails unless all 12 take ids (victory, champion, lose t1 to t4) are found once each and mastered (Artoo, PR 3117).
 rem   stings_3115_remaster.bat <folder with the raw take mp3s> [output folder]
 rem The raw folder is the stings_3115.bat --live output folder (or a copy of relay pc-out-stings3115 stings_3115_r1_83855e72).
 rem Output (default voidsworn_test\stings_3115_r2) must sit under voidsworn_test: page\*.mp3 (listening), game\*.ogg
@@ -43,7 +44,7 @@ echo stings remaster %DATE% %TIME% > "%OUT%\log_remaster.txt"
 echo python %PY% >> "%OUT%\log_remaster.txt"
 echo ffmpeg %FFMPEG% >> "%OUT%\log_remaster.txt"
 set "PYTHONDONTWRITEBYTECODE=1"
-"%PY%" -I "%MASTER%" "%SRC%" "%OUT%" >> "%OUT%\log_remaster.txt" 2>&1
+"%PY%" -I "%MASTER%" "%SRC%" "%OUT%" --require-all >> "%OUT%\log_remaster.txt" 2>&1
 set "RC=%errorlevel%"
 type "%OUT%\log_remaster.txt"
 if not "%RC%"=="0" (echo stings remaster: FAILED, exit %RC%, see %OUT%\log_remaster.txt & exit /b %RC%)

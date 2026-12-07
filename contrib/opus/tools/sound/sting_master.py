@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Issue 3115: trim and level ElevenLabs sting takes (victory, boss victory, defeat).
 
-Usage: python3 sting_master.py <folder with the take mp3s> <out folder> [--end <take>=<seconds> ...]
+Usage: python3 sting_master.py <folder with the take mp3s> <out folder> [--require-all] [--end <take>=<seconds> ...]
 
 For every <id>_tN.mp3 under the input folder (searched recursively):
 - cuts the leading silence (ElevenLabs takes open with up to 1.9 s of it; 2485 lesson), keeping 10 ms before the first note;
@@ -14,6 +14,8 @@ For every <id>_tN.mp3 under the input folder (searched recursively):
   instead; takes with headroom never touch it (Neon ear review of PR 3117, defeat t2);
 - writes <out>/game/<id>_tN.ogg (stereo Vorbis q4, the game's music format) and <out>/page/<id>_tN.mp3 (page preview),
   plus <out>/report.json with each take's length, lead trimmed, tail length and flags against the issue's target lengths.
+--require-all fails (exit 1) unless exactly the 12 run 1 takes (TAKES below) were found and mastered; the full-run
+remaster bat uses it. Two files with the same take name anywhere under the input folder always fail.
 --end <id>_tN=<s> cuts a take at a chosen second (after the lead trim) when it runs on past its final chord; it is reported.
 """
 import json, os, re, subprocess, sys
@@ -26,6 +28,7 @@ CEILING_DB = -1.2  # limiter ceiling; the encode check below keeps the Ogg under
 MAX_LIMIT_DB = 6.0  # most the limiter may take off a peak; past that the take stays quieter and is flagged
 TARGET = {"sting_victory_3115": (4.0, 8.0), "sting_champion_3115": (6.0, 10.0), "sting_lose_3115": (4.0, 6.0)}
 LUFS = -16.0
+TAKES = sorted("%s_t%d" % (sid, n) for sid in TARGET for n in range(1, 5))
 
 
 def load(p):
@@ -118,8 +121,13 @@ def main(a):
         return 2
     src, out = a[0], a[1]
     ends = {}
+    require_all = False
     rest = a[2:]
     while rest:
+        if rest[0] == "--require-all":
+            require_all = True
+            rest = rest[1:]
+            continue
         if rest[0] != "--end" or len(rest) < 2:
             print(__doc__)
             return 2
@@ -131,6 +139,15 @@ def main(a):
     takes = []
     for d, _, fs in os.walk(src):
         takes += [os.path.join(d, f) for f in fs if re.match(r"sting_\w+_3115_t\d+\.mp3$", f)]
+    names = [os.path.basename(p)[:-4] for p in takes]
+    dup = sorted({n for n in names if names.count(n) > 1})
+    if dup:
+        print("FAILED: the same take found twice under", src, ":", ", ".join(dup))
+        return 1
+    if require_all and sorted(names) != TAKES:
+        print("FAILED: --require-all needs exactly the 12 takes; missing:",
+              ", ".join(sorted(set(TAKES) - set(names))) or "none", "; extra:", ", ".join(sorted(set(names) - set(TAKES))) or "none")
+        return 1
     rep = {}
     for p in sorted(takes):
         name = os.path.basename(p)[:-4]
@@ -169,6 +186,11 @@ def main(a):
     if not rep:
         print("no sting takes found under", src)
         return 1
+    if require_all and sorted(rep) != TAKES:
+        print("FAILED: mastered", len(rep), "of the 12 takes")
+        return 1
+    if require_all:
+        print("all 12 takes mastered:", ", ".join(TAKES))
     return 0
 
 

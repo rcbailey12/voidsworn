@@ -72,7 +72,7 @@ def main(a):
             shutil.copy(os.path.join(out, "page", n + ".mp3"), os.path.join(page, "audio", n + ".mp3"))
         for t in s["today"]:
             mp3(os.path.join(TRACKS, t + ".ogg"), os.path.join(page, "audio", "today_" + t + ".mp3"))
-        slots.append(dict(s, takes=[dict(id=n, sec=rep[n]["sec"]) for n in takes]))
+        slots.append(dict(s, takes=[dict(id=n, n=int(n.rsplit("_t", 1)[1]), sec=rep[n]["sec"]) for n in takes]))
     html = STYLE + """
 <div class="wrap">
 <header>
@@ -90,24 +90,25 @@ const root=document.getElementById("slots");
 const card=(id,lab,tag,cls)=>`<div class="card ${cls}"><span class="tag">${tag}</span><span class="lbl">${lab}</span><audio controls preload="none" src="audio/${id}.mp3"></audio><span class="code">${id}</span></div>`;
 for(const s of SLOTS){
  const sec=document.createElement("section");
- const opts=s.takes.map((t,i)=>"Take "+(i+1)).concat(["Redo all","Keep today"]);
+ // chips carry the real take id (never a position), so a missing take can't shift labels or picks (Artoo, PR 3117)
+ const opts=s.takes.map(t=>[t.id,"Take "+t.n]).concat([["Redo all","Redo all"],["Keep today","Keep today"]]);
  sec.innerHTML=`<div class="head"><h2>${s.name}</h2><span class="sub">${s.sub}</span></div>
- <div class="row">${s.today.map(t=>card("today_"+t,"Today","old fanfare","today")).join("")}${s.takes.map((t,i)=>card(t.id,"Take "+(i+1)+" ("+t.sec.toFixed(1)+" s)","new","")).join("")}</div>
- <div class="chips" role="group" aria-label="${s.name} pick">${opts.map(o=>`<button type="button" data-k="${s.k}" data-v="${o}" aria-pressed="false">${o}</button>`).join("")}</div>`;
+ <div class="row">${s.today.map(t=>card("today_"+t,"Today","old fanfare","today")).join("")}${s.takes.map(t=>card(t.id,"Take "+t.n+" ("+t.sec.toFixed(1)+" s)","new","")).join("")}</div>
+ <div class="chips" role="group" aria-label="${s.name} pick">${opts.map(([v,l])=>`<button type="button" data-k="${s.k}" data-v="${v}" aria-pressed="false">${l}</button>`).join("")}</div>`;
  root.appendChild(sec);
 }
 function render(){
  document.querySelectorAll(".chips button").forEach(b=>b.setAttribute("aria-pressed",(picks[b.dataset.k]||[]).includes(b.dataset.v)));
  const txt=SLOTS.filter(s=>(picks[s.k]||[]).length).map(s=>`${s.name}: ${picks[s.k].join(" + ")}`).join("; ");
  document.getElementById("out").textContent=txt?"Sting picks: "+txt:"No picks yet.";
- try{localStorage.setItem("picks3115",JSON.stringify(picks))}catch(e){}
+ try{localStorage.setItem("picks3115_ids",JSON.stringify(picks))}catch(e){}
 }
-try{Object.assign(picks,JSON.parse(localStorage.getItem("picks3115")||"{}"))}catch(e){}
+try{Object.assign(picks,JSON.parse(localStorage.getItem("picks3115_ids")||"{}"))}catch(e){}
 root.addEventListener("click",e=>{const b=e.target.closest(".chips button");if(!b)return;
- const s=SLOTS.find(x=>x.k===b.dataset.k);let p=picks[s.k]||[];const v=b.dataset.v;const take=v.startsWith("Take");
+ const s=SLOTS.find(x=>x.k===b.dataset.k);let p=picks[s.k]||[];const v=b.dataset.v;const take=v.startsWith("sting_");
  if(p.includes(v))p=p.filter(x=>x!==v);
  else if(!take||s.multi<2)p=[v];
- else{p=p.filter(x=>x.startsWith("Take"));p.push(v);if(p.length>s.multi)p=p.slice(-s.multi)}
+ else{p=p.filter(x=>x.startsWith("sting_"));p.push(v);if(p.length>s.multi)p=p.slice(-s.multi)}
  picks[s.k]=p;render()});
 document.addEventListener("play",e=>{document.querySelectorAll("audio").forEach(a=>{if(a!==e.target)a.pause()})},true);
 document.getElementById("copy").addEventListener("click",()=>{const o=document.getElementById("out");const txt=o.textContent;
