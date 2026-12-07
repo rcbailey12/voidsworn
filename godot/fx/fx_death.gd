@@ -23,6 +23,7 @@ const BEATS := preload("res://fx/fx_death_beats.gd")   # issue 1586: cause, fact
 const LABELS := preload("res://fx/fx_destruct_labels.gd")
 const RUPTURE := preload("res://fx/layers/rupture.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
+const MERIDIAN := preload("res://fx/layers/meridian.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 
 const HULL_LAYER := 1
@@ -2120,7 +2121,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		"plan": layout["plan"], "authored": s.hull.authored,
 		"ragged": s.death_big, "warp": layout["warp"],
 		"sites": s.death_big and s.faction != "chorus", "sp": s.hull.sp, "sn": s.hull.sn}
-	inputs["seam_tell"] = s.faction == "voidsworn" and s.death_big
+	inputs["seam_tell"] = (s.faction == "voidsworn" or MERIDIAN.active(s)) and s.death_big   # issue 3139: Meridian too
 	if not label_layout.is_empty():
 		label_layout["faces"] = _label_faces(s, label_layout)
 		label_layout["scorch_r"] = minf(s.hull.W, s.hull.L * 0.12) * 0.5
@@ -5091,6 +5092,8 @@ static func _show_exact_tell(fx, s, job: Dictionary) -> float:
 	m.set_shader_parameter("lift", minf(s.hull.L * 0.0006, 0.025))
 	var rim := dcol(s, "rim", Color.WHITE)
 	m.set_shader_parameter("pigment", Vector3(rim.r, rim.g, rim.b))
+	var tip := MERIDIAN.TIP if MERIDIAN.active(s) else Color(1.0, 0.46, 0.16)
+	m.set_shader_parameter("tip_col", Vector3(tip.r, tip.g, tip.b))
 	var node := MeshInstance3D.new()
 	node.name = "SunwardCutTell"
 	node.mesh = mesh
@@ -5174,7 +5177,8 @@ static func _tell(fx, s, T: float, tl: DeathTimeline, cause: String, seeds: Pack
 		m.set_shader_parameter("tip", Vector3(tip.r, tip.g, tip.b))
 	elif cause == "cut":
 		m.set_shader_parameter("ember", Vector3(1.0, 0.72, 0.45))
-	if s.faction == "voidsworn":
+	# Issue 3139: the Meridian tell also traces the exact cut seams (ice blue, white-cyan tip), as Sunward's does.
+	if s.faction == "voidsworn" or MERIDIAN.active(s):
 		s.set_meta("death_exact_tell", true)
 	if s.faction != "ithar":
 		_set_death_overlays(s, m)
@@ -5469,7 +5473,7 @@ static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color
 	var tier: String = src.death_tier
 	core.death_body(fx, src, p, n, fx.now, tier, soft, frame, px / core.death_pixels(tier), 0.27)
 	# issue 1077 (prototype): Ryan on pass 4B, "way too much smoke": a strained death's blasts keep one smaller puff
-	if not compact:
+	if not compact and not MERIDIAN.active(src):   # issue 3139: a Meridian pop is crisp, no gas clump
 		if fx.death_story: _smoke_clump(fx, src, p, n, px * 0.6, 0.55, frame, 0.06, 1, 1)
 		else: _smoke_clump(fx, src, p, n, px * 0.9, 0.70, frame, 0.06, 2, 3)
 	if tell:
@@ -5948,6 +5952,9 @@ static func _arcs(fx, s) -> void:
 	s.set_meta("death_arcs", [])
 	for j in n:
 		fx.later(fx.now + 0.36 * float(j) / float(n), _arc_strike.bind(fx, s, weakref(nodes[0]), weakref(nodes[1])))
+	if MERIDIAN.active(s):
+		s.set_meta("death_ticks", [])
+		MERIDIAN.late_ticks(fx, s, nodes[0], nodes[1])   # issue 3139: late capacitor ticks in the drifting halves
 
 
 static func _arc_strike(fx, s, ra: WeakRef, rb: WeakRef) -> void:
@@ -5973,6 +5980,7 @@ static func _arc_strike_inner(fx, s, ra: WeakRef, rb: WeakRef) -> void:
 	var col := dcol(s, "spark", FLOOK_W.core(s.faction))
 	fx.rib(a, (b - a) / d, d, fx.now, 0.2, col, 3.4, maxf(L * 0.008, 0.08), maxf(L * 0.006, 0.06), 6)
 	fx.spr(a, fx.now, 0.12, col, 2.4, L * 0.01, L * 0.03, 0, Vector3.ZERO, 0.0, 0.0, 0.0, 8.0)
+	if MERIDIAN.active(s): MERIDIAN.fork(fx, s, a, b, col)   # issue 3139: the busbar arcs branch
 	(s.get_meta("death_arcs", []) as Array).append([a, b, na, nb])
 
 
@@ -6872,6 +6880,10 @@ static func _core_flash_inner(fx, p: Vector3, R: float, px: float, tint: Color, 
 		allowed = fx.flash_ok(fx.now, p, span * STAGING_UNITS_PER_PIXEL, span, float(row[1]), hero)
 	if src != null:
 		src.set_meta("ls_core_refused", not allowed)
+	if not authored and staged and MERIDIAN.active(src):
+		# Issue 3139 (Neon 3116 sec 3.2): a capacitor bar inside the parting gap, its cold held light and mist.
+		MERIDIAN.split(fx, src, p, away, fx.reduce_flashing or not allowed, frame, CORE_LIGHT_REACH[band], light_at)
+		return false
 	if not authored:
 		var core = load("res://fx/layers/core.gd")
 		var soft: bool = fx.reduce_flashing or not allowed

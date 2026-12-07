@@ -1,0 +1,11 @@
+{
+ "about": "Issue 3139 run 1 (Neon 3116 sec 3.2): the Meridian H10_23 death at the Sunward standard. H10_23 dies by blast; stills at hit-to-wreck +0.1, +0.3, +0.6, +1.2 and +2.0 s, and a 4 s clip at 30 fps, cameras 170 and 26. The Sunward V17_37 rows are the standard it is judged against. Run control (main) and the PR head from the same rows file, same seeds.",
+ "cameras": [170, 26],
+ "cell": [960, 540],
+ "crop": {"170": [960, 540], "26": [1920, 1080]},
+ "rows": [
+  {"id": "d3139_H10_23_stills", "group": "3139 Meridian death", "label": "H10_23 Meridian death +0.1 / +0.3 / +0.6 / +1.2 / +2.0 s", "tgt": ["hegemony", "Battleship"], "expect_code": "H10_23", "do": "death", "cause": "blast", "strict": true, "windows": [["event", 0.1, 1], ["event", 0.3, 1], ["event", 0.6, 1], ["event", 1.2, 1], ["event", 2.0, 1]], "key": 1},
+  {"id": "d3139_H10_23_clip", "group": "3139 Meridian death", "label": "H10_23 Meridian death, 4 s clip", "tgt": ["hegemony", "Battleship"], "expect_code": "H10_23", "do": "death", "cause": "blast", "clip": true, "strict": true, "windows": [["event", 0, 121]]},
+  {"id": "d3139_V17_37_stills", "group": "3139 Sunward standard", "label": "V17_37 Sunward death +0.1 / +0.3 / +0.6 / +1.2 / +2.0 s (the standard)", "tgt": ["voidsworn", "Battleship"], "expect_code": "V17_37", "do": "death", "cause": "blast", "strict": true, "windows": [["event", 0.1, 1], ["event", 0.3, 1], ["event", 0.6, 1], ["event", 1.2, 1], ["event", 2.0, 1]], "key": 1}
+ ]
+}

@@ -17,6 +17,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
+const MERIDIAN := preload("res://fx/layers/meridian.gd")
 const BEATS := preload("res://fx/fx_death_beats.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
@@ -154,6 +155,15 @@ func _run() -> void:
 	check(int(heg.get("arcs", 0)) >= 6 and int(heg.get("arcs_pinned", 0)) == int(heg.get("arcs", 0)), "hegemony: every arc ran from one piece's torn face to the other's (%d of %d pinned)" % [heg.get("arcs_pinned", 0), heg.get("arcs", 0)])
 	check(bool(heg_cold.get("held", false)) and int(heg_cold.get("arcs", 0)) >= 6 and int(heg_cold.get("arcs_pinned", 0)) == int(heg_cold.get("arcs", 0)), "hegemony, cold cut split 1.5 s late: arcs still jump the gap (%d of %d pinned, held %s)" % [heg_cold.get("arcs_pinned", 0), heg_cold.get("arcs", 0), heg_cold.get("held", false)])
 	check((heg["ember"] as Vector3).z > 0.9 if heg.get("ember") is Vector3 else false, "hegemony: its tear is blue-white")
+	# Issue 3139 (Neon 3116 sec 3.2): the Meridian pilot death
+	check(int(heg.get("gutter", 0)) == 0, "hegemony: no GUTTER glow ball at the split or on any pop (%d)" % int(heg.get("gutter", 0)))
+	check(float(heg.get("gap_half_len", INF)) <= float(heg["beam"]) * MERIDIAN.GAP_SHARE + 1e-4,
+		"hegemony: the split's capacitor bar stays inside the gap (half length %.2f, beam %.2f)" % [float(heg.get("gap_half_len", INF)), float(heg["beam"])])
+	check(int(heg.get("meridian_bars", 0)) >= 3, "hegemony: chain pops and the split draw capacitor bars (%d)" % int(heg.get("meridian_bars", 0)))
+	var tip: Variant = heg.get("tell_tip")
+	check(tip is Vector3 and (tip as Vector3).z >= 0.99 and (tip as Vector3).x > 0.8, "hegemony: the exact seam tell runs a white-cyan tip (%s)" % str(tip))
+	check(int(heg.get("mist", 0)) >= 2, "hegemony: coolant mist leaves the gap (%d cards)" % int(heg.get("mist", 0)))
+	check(int(heg.get("ticks", 0)) >= 2, "hegemony: late capacitor ticks snap in the drifting halves (%d)" % int(heg.get("ticks", 0)))
 	# Hullbreakers
 	check(int(ash["plates_before_split"]) > int(today["plates_before_split"]), "corsair: patch plates tear loose before the split (%d against plain %d)" % [ash["plates_before_split"], today["plates_before_split"]])
 	_wreck_caps([ecl, sun, heg, ash], glass, flesh)
@@ -259,6 +269,8 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 			_cut_hold = false
 			hold_task = -1
 		if fx.get("_dim_t0") != null and float(fx.get("_dim_t0")) >= 0.0: res["dimmed"] = true
+		if res.get("tell_tip") == null and s.has_meta("death_tell_mesh") and is_instance_valid(s.get_meta("death_tell_mesh")):
+			res["tell_tip"] = ((s.get_meta("death_tell_mesh") as MeshInstance3D).material_override as ShaderMaterial).get_shader_parameter("tip_col")
 		if res.get("ember") == null:
 			if s.has_meta("death_tell_mesh"):
 				var tell := s.get_meta("death_tell_mesh") as MeshInstance3D
@@ -332,11 +344,25 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 				PILOT.event(PILOT.SUNWARD)["maps"]["flash"]["kind"], PILOT.event(PILOT.GLASS)["maps"]["flash"]["kind"]]
 			var shared := n.has_meta("death_core_tier")
 			var gas: bool = n.get_meta("fx_picture_kind", "") == "gas"
-			if not (pilot_flash or shared or gas or n.get_meta("pic_key", "").begins_with("fbs|")): continue
+			# Issue 3139: a Meridian death draws capacitor bars (layers/meridian.gd), never the shared core card.
+			var merid := n.has_meta("meridian_gap")
+			if not (pilot_flash or shared or gas or merid or n.get_meta("pic_key", "").begins_with("fbs|")): continue
 			seen[n.get_instance_id() * 1000 + int(n.get_meta("pic_gen", 0))] = true
 			var m := (n as MeshInstance3D).material_override as ShaderMaterial
 			if m == null: continue
+			if merid:
+				res["pics"] += 1
+				res["meridian_bars"] = int(res.get("meridian_bars", 0)) + 1
+				if nm == "meridian_gap_flash":
+					res["core_flash"] += 1
+					res["gap_half_len"] = maxf(float(res.get("gap_half_len", 0.0)), float(m.get_shader_parameter("half_len")))
+				var spark := MERIDIAN.spark_col()
+				if m.get_shader_parameter("hot") == Vector3(spark.r, spark.g, spark.b): res["styled"] += 1
+				continue
+			if shared and fac == "hegemony" and m.get_shader_parameter("mode") == SHARED_CORE.GUTTER:
+				res["gutter"] = int(res.get("gutter", 0)) + 1
 			if gas:
+				if n.has_meta("meridian_mist"): res["mist"] = int(res.get("mist", 0)) + 1
 				res["smoke"] += 1
 				if float(m.get_shader_parameter("life_s")) == 1.0:
 					res["body_smoke"] += 1
@@ -356,6 +382,8 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 	res["split_core_seen"] = split_core_seen
 	res["core_refused"] = s.get_meta("ls_core_refused") if s.has_meta("ls_core_refused") else null
 	res["ribbons"] = _emitted(fx, "rib") - rib0
+	res["ticks"] = (s.get_meta("death_ticks", []) as Array).size()
+	res["beam"] = float(s.hull.W)
 	var arcs: Array = s.get_meta("death_arcs", [])
 	res["arcs"] = arcs.size()
 	res["arcs_pinned"] = arcs_pinned

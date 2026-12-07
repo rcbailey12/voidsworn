@@ -135,6 +135,7 @@ uniform vec3 centre;
 uniform float half_span;
 uniform float lift;
 uniform vec3 pigment;
+uniform vec3 tip_col = vec3(1.0, 0.46, 0.16);  // issue 3139: Meridian's tip runs white cyan
 varying float across;
 varying float along;
 
@@ -155,7 +156,7 @@ void fragment() {
 	float passed = opened - along;
 	float mask = smoothstep(0.0, 0.09, passed) * (1.0 - smoothstep(0.22, 1.0, abs(across)));
 	float tip = 1.0 - smoothstep(0.03, 0.24, passed);
-	ALBEDO = mix(pigment, vec3(1.0, 0.46, 0.16), tip * 0.6) * fx_gain;
+	ALBEDO = mix(pigment, tip_col, tip * 0.6) * fx_gain;
 	ALPHA = mask * mix(0.65 + tip * 0.26, 0.55, fx_calm);
 }
 """
