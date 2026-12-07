@@ -1,5 +1,21 @@
 # V16_37 wreck pilot
 
+## Run 12
+
+Stage: code and cloud direction check only. Nothing installed; PILOT2966R12 (pc-out-2966r12, `contrib/opus/tools/issue2966/RUN_2966R12_PILOT.bat`) benches run 10's painted export again on the run 12 head, every Sunward split and breach row (Artoo on PR 2969). Base: codex/issue-2966 d995febd (run 11 plus main). Neon's run 11 look: contrib/neon/reviews/look_2966r11_009dbef7.md.
+
+**Breach glare (Neon 1).** Only a heavy wound's bowl lip went matte; round a plain hole the soot darkened the plating to near black but kept the hull's gloss and metal, and fx_breach buckles that plating out to 1.4 R with fast-turning normals, so it mirrored the sky as wet mercury and caught the key as aliased white. `fx_hull.gd`: a new `fx_buckle` term covers the buckled ring; soot and buckle push the plate to roughness 0.82 or more and cut metal by up to 0.6, and geometric specular antialiasing runs over the buckle. Plating away from a wound is unchanged. `orb_check.py` now fails any pixel over 220 in Neon's run 11 breach boxes (mouth, bevel, apron, deck box at c26; bevel at c60): the run 11 frames fail two of them (16 and 20 px).
+
+**Breach lip (Neon 2).** The peeled petals are the hull's own coarse triangles bent, one or two flat facets each. Sunward holes now split their plating at R/5 (was 2R/5) before peeling (`fx_breach.gd` `place_hole`), so a petal curls as bent plate. The cavity itself is unchanged.
+
+**Rims (Neon 3).** Sunward forged rims peel a plate on a quarter of their stretches (was 0.42), each 0.5 to 1.0 of the old length, and the torn ends' points and notches sit at uneven places and heights (`fx_death.gd` `_cap_petals`, `_thick_petal`). The aft ridge's six spikes may be the cut through the hull's own scale plating rather than petals; not traced this run.
+
+**Slabs (Neon 4).** A metal fragment of an open-bay ship now opens with the forged lip like a main piece, instead of the flat untextured 0.9 backing slab, rooms or not (`fx_death.gd` `open_bay`).
+
+Cloud pictures (project files board/1207/2966r12/): lavapipe Forward+, the unbaked cloud V16_37 export, one key and fill, before d995febd vs run 12; `contrib/opus/tools/issue2966/breach_shot.gd` holds the breach row's hull state (mid at 30 percent) and frames each mouth. The orange glossy facets in the mouth go dark and matte and the petals curl; the split's lower rim has fewer peeled plates. A thin bright sliver shows in the oblique breach view on run 12. The full look bench row replay did not finish under lavapipe (segfault at env quality max; at high it stalled past 45 minutes).
+
+Checks in the cloud (Godot 4.7.2, fresh unbaked V16_37 export): death seam 0 failures (11 pieces, 0 inside triangles outside the hull); death_interiors, wounds_v2, damage_surface, destruction_staging, cut_rim_2425, death_authored, hull_wear, first_hit_scars, death_damage_2170 pass.
+
 ## Run 11
 
 Stage: code and cloud trace only. Nothing installed and no GPU pilot yet; PILOT2966R11 (pc-out-2966r11, `contrib/opus/tools/issue2966/RUN_2966R11_PILOT.bat`) proves the look. Base: codex/issue-2966 0b69fa7c. Renders here are lavapipe or a ray redraw of the game's own triangles, never the PC look.
