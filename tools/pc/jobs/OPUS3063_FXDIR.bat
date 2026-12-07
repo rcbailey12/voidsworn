@@ -4,7 +4,7 @@ rem   OPUS3063_FXDIR.bat <head commit> <control commit>
 rem   head:    the PR 3085 head (has godot/bench/look_moments_3063.json and tools/pc/jobs/fxdir3063_summary.js)
 rem   control: main, the commit the head was built on or later
 rem Head first, then control, on the same installed hulls, every Godot start under the watchdog with its throwaway profile
-rem and the solo GPU claim:
+rem and the shared GPU claim, solo only while a scene_gate step measures frame time (issue 3182 lint):
 rem   look   look_bench rows V16_37 on I15_11 (battery and lance on the hull, shield break, death) at cameras 170 and 26
 rem          (the control reads the head's rows file, copied into the out folder, so both draw the same rows)
 rem   gate   scene_gate (20 ships, real battle scene, volleys about 3 a second): base, deaths and res_2160, 3 sessions
@@ -42,7 +42,7 @@ if not exist "%HEAD%" (echo FAILED: no head at %HEAD% & exit /b 2)
 call "%HEAD%" init "%JOB%" "%LABEL%" "%TOOLS%"
 if errorlevel 1 exit /b %ERRORLEVEL%
 
-set "PC_GPU_MODE=solo"
+rem Issue 3182 lint: solo only around the scene_gate timing step (in :gate); checkout, import and look rows share the GPU.
 call :one head %PIN_HEAD%
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "head side %PIN_HEAD% stopped early, see status.txt" & goto control)
 set "VS_FX_DIRECTOR=off"
@@ -58,7 +58,6 @@ set "VS_FX_DIRECTOR="
 set "VS_FX_BLAST_SHADOWS="
 call :one control %PIN_CONTROL%
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "control side %PIN_CONTROL% stopped early, see status.txt")
-set "PC_GPU_MODE="
 call :report
 call "%HEAD%" tail
 exit /b %ERRORLEVEL%
@@ -94,8 +93,10 @@ rem ---- scene_gate timing on the current checkout, into %OJ_OUT%\<name>\gate
 set "O=%OJ_OUT%\%1"
 if not exist "%O%" mkdir "%O%"
 set "TMO_FATAL_PATTERN=\[scene_gate\] STALLED"
+set "PC_GPU_MODE=solo"
 set "JW_STEP=%1 scene gate" & set "JW_EXPECT=%O%\gate\scene_gate.json" & call "%JW%" run 3600 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --windowed --resolution 1920x1080 res://bench/scene_gate.tscn -- --out "%O%\gate" --modes base,deaths,res_2160 --sessions 3 > "%O%\gate.txt" 2>&1
 set "RC=%ERRORLEVEL%"
+set "PC_GPU_MODE="
 set "TMO_FATAL_PATTERN="
 if not "%RC%"=="0" exit /b 1
 findstr /l /c:"SCRIPT ERROR" "%O%\gate.txt" > "%O%\gate_script_errors.txt"
