@@ -27,8 +27,8 @@ rem ---- FILL 2: the GPU label every claim carries (the issue number)
 set "LABEL=3212"
 rem ---- FILL 3: tools the preflight must find: any of godot blender ffmpeg node pil
 set "TOOLS=godot"
-rem ---- FILL 4 and 5: PIN_NEW = PR 3215 code (export check layers line, --death-shots and --death-fac, the loading softlock allowance); PIN_OLD = main
-set "PIN_NEW=bc5dead45cd7965fe903de35b0fb1d9a446db21b"
+rem ---- FILL 4 and 5: PIN_NEW = PR 3215 code (export check layers line, --death-shots and --death-fac, the capture-only --warm-softlock option); PIN_OLD = main
+set "PIN_NEW=c5ff86639291f10a34501b1494784c4e482cae1a"
 set "PIN_OLD=f5d964e5b461a0bdba20722ad3210e95d4c868c8"
 powershell -NoProfile -Command "if ($env:PIN_NEW -notmatch '^[0-9a-f]{40}$' -or $env:PIN_OLD -notmatch '^[0-9a-f]{40}$') { exit 2 }"
 if errorlevel 1 (echo FAILED: a pin is not a full 40-character commit & exit /b 2)
@@ -105,7 +105,7 @@ set "PC_GPU_ISSUE=%LABEL%"
 rem the run usually ends at --quit-after (exit 3) before the battle does, so the verdict below decides, not the exit code
 set "JW_CONTINUE=1"
 set "JW_OPTIONAL=1"
-set "JW_STEP=%1 package shots" & call "%JW%" run 720 "%EX%\Voidsworn.console.exe" --resolution 1920x1080 -- --seed 4242 --fac chorus --map open --breach-shots "%PS%" --death-shots 2 --death-fac chorus --window 1920x1080 --quit-after 600 > "%O%\package_shots_log.txt" 2>&1
+set "JW_STEP=%1 package shots" & call "%JW%" run 720 "%EX%\Voidsworn.console.exe" --resolution 1920x1080 -- --seed 4242 --fac chorus --map open --breach-shots "%PS%" --death-shots 2 --death-fac chorus --warm-softlock 180 --window 1920x1080 --quit-after 600 > "%O%\package_shots_log.txt" 2>&1
 powershell -NoProfile -Command ^
   "$d = $env:PS; $deaths = @(Get-ChildItem -LiteralPath $d -Filter '*death_chorus_*.png' -ErrorAction SilentlyContinue);" ^
   "$fire = @(Get-ChildItem -LiteralPath $d -Filter '*fire_*.png' -ErrorAction SilentlyContinue);" ^
