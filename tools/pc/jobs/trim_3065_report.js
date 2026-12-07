@@ -28,6 +28,19 @@ for (const code of ['V16_37', 'I15_11']) {
   if (!c || !p) { problems.push(`head/probe/${code}_trim_probe.json is missing or has no control and pilot`); lines.push(`| ${code} | INCOMPLETE | INCOMPLETE | |`); continue; }
   lines.push(`| ${code} | ${mb(c.texture_mem_bytes)} | ${mb(p.texture_mem_bytes)} | ${Math.round(100 * Number(rep.saving))}% |`);
 }
+lines.push('', '## Trim relief on wreck chunks (run 4, trim_relief_probe.gd, cam 26, +2.0 s)', '');
+lines.push('| ship | intact hull relief | wreck chunk relief | chunk share | tilt scale hull / wreck | verdict |', '|---|---|---|---|---|---|');
+for (const code of ['V16_37', 'I15_11']) {
+  let rel = null;
+  try { rel = JSON.parse(read(path.join(out, 'head', 'probe', `${code}_relief.json`)) || ''); } catch { rel = null; }
+  if (!rel || !rel.intact || !rel.wreck) { problems.push(`head/probe/${code}_relief.json is missing: trim relief not measured`); lines.push(`| ${code} | INCOMPLETE | | | | |`); continue; }
+  const pc = (v) => (100 * Number(v)).toFixed(2) + '%';
+  const share = Number(rel.wreck_share);
+  const ok = share >= Number(rel.min_share || 0.5) && Number(rel.wreck.surfaces_wreck) > 0;
+  if (!ok) problems.push(`${code}: wreck chunks keep ${Math.round(100 * share)}% of the intact trim relief (under ${Math.round(100 * Number(rel.min_share || 0.5))}%, or no wreck trim surface)`);
+  lines.push(`| ${code} | ${pc(rel.intact.relief)} (noise ${pc(rel.intact.noise)}) | ${pc(rel.wreck.relief)} (noise ${pc(rel.wreck.noise)}) | ${Math.round(100 * share)}% | ${Number(rel.intact.tilt_scale_hull).toFixed(2)} / ${Number(rel.wreck.tilt_scale_wreck).toFixed(2)} | ${ok ? 'PASS' : 'FAIL'} |`);
+}
+lines.push('', 'Relief = sum |trim tilt on - off| / sum on, luma, over the drawn trim pixels only. Frames: head/probe/<code>_relief_<intact|wreck_2.0s>_<on|off>.png.');
 lines.push('', 'Per-texture lists: head/probe/<code>_trim_probe.json ("textures"). Probe frames: head/probe/<code>_<control|pilot>_c<cam>.png.', '');
 
 let spec = null;

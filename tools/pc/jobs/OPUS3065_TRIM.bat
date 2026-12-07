@@ -10,6 +10,8 @@ rem            claude/project-thread-n8s1ya, pinned to RELAY_PIN below, folder p
 rem            installed folder in head\installed\, lays the pilot files over the checkout's assets\ships\<code>\ (the
 rem            installed breach and wreck parts stay), and rebuilds the checkout's ship cache (build_assets --ships-only)
 rem   probe    trim_mask_probe.gd per ship: Performance texture memory, installed copy against pilot, on this PC
+rem   relief   trim_relief_probe.gd per ship (run 4, Neon look r3): the trim's normal relief on the intact pilot hull and on its
+rem            wreck chunks at +2.0 s, cam 26; summary.md fails if a chunk keeps under half the hull's relief
 rem   look     look_bench rows bench/look_moments_3065.json: each ship at rest, under one hull hit and in a blast death,
 rem            cameras 170 and 26
 rem   restore  puts the installed folders and the cache files back in the head checkout
@@ -86,6 +88,7 @@ if errorlevel 1 (call "%JW%" fail "could not copy the report script into %OJ_OUT
 call :swap
 if errorlevel 1 exit /b 1
 for %%C in (%PILOTS%) do call :probe %%C
+for %%C in (%PILOTS%) do call :relief %%C
 :one_look
 set "JW_STEP=%1 look bench rows" & set "JW_CONTINUE=" & set "JW_EXPECT=%O%\look\bench.json" & call "%JW%" run 3600 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 res://bench/look_bench.tscn -- --out "%O%\look" --part moments --moments "%OJ_OUT%\look_moments_3065.json" --commit %2 > "%O%\look.txt" 2>&1
 if errorlevel 1 exit /b 1
@@ -149,6 +152,15 @@ set "PC_GPU_MODE=solo"
 set "JW_STEP=head memory probe %1" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\probe\%1_trim_probe.json" & call "%JW%" run 900 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --windowed --resolution 1920x1080 --script res://render/test/trim_mask_probe.gd -- --control "%O%\installed\%1" --pilot "%RP%\%1" --code %1 --faction %PF% --out "%O%\probe" --size 1920x1080 > "%O%\probe_%1.txt" 2>&1
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "head memory probe %1 failed, see head\probe_%1.txt")
 set "PC_GPU_MODE="
+exit /b 0
+
+rem ---- trim relief, intact pilot hull against its wreck chunks (writes probe\<code>_relief.json and its on/off frames)
+:relief
+set "PF=-"
+if /i "%1"=="I15_11" set "PF=ithar"
+if /i "%1"=="V16_37" set "PF=voidsworn"
+set "JW_STEP=head trim relief %1" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\probe\%1_relief.json" & call "%JW%" run 900 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --windowed --resolution 1920x1080 --script res://render/test/trim_relief_probe.gd -- --pilot "%RP%\%1" --code %1 --faction %PF% --out "%O%\probe" --size 1920x1080 > "%O%\relief_%1.txt" 2>&1
+if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "head trim relief %1 failed, see head\relief_%1.txt and probe\%1_relief.json")
 exit /b 0
 
 rem ---- the installed folders and cache files back in the head checkout, so its own copy proof holds at the tail

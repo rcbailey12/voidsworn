@@ -169,6 +169,40 @@ func _run() -> void:
 	_ok(pcode.contains("uniform bool wreck_part_space") and pcode.contains("v = (wreck_to_part * vec4(VERTEX, 1.0)).xyz;"),
 		"a wreck piece of the trimmed hull can take its part space back (fx_death _prepare_wreck_surface)")
 
+	# run 4 (Neon look r3): a wreck piece keeps the hull's trim relief. The intact hull's node carries the fit scale and the
+	# tilt rides it; a piece has the pose baked into its vertices and a unit node, so the pose's scale must come back.
+	var fit := 14.5
+	var hull_node := Node3D.new()
+	hull_node.transform = Transform3D(Basis(Vector3.UP, 0.7).scaled(Vector3(fit, fit, -fit)), Vector3(3.0, 0.0, -2.0))
+	var piece_node := Node3D.new()
+	var piece_mat := (pilot as ShaderMaterial).duplicate() as ShaderMaterial
+	piece_mat.set_shader_parameter("wreck_part_space", true)
+	piece_mat.set_shader_parameter("wreck_to_part", hull_node.transform.affine_inverse())
+	piece_mat.set_shader_parameter("wreck_normal_to_part", hull_node.transform.basis.transposed())
+	var th := TM.tilt_scale(hull_node, pilot as ShaderMaterial)
+	var tw := TM.tilt_scale(piece_node, piece_mat)
+	_ok(absf(tw - th) < 1e-3 * th, "a wreck piece's trim tilt rides the same scale as its intact hull (%.3f vs %.3f)" % [tw, th])
+	_ok(not TM.SHADER_CODE.contains("/ max(length(wreck_normal_to_part[0])"),
+		"the trim shader does not divide the pose's scale out of a wreck piece's tilt")
+	# a flying scrap plate (fx/layers/pilot.gd) painted from the trimmed hull: card space at a small node scale; it takes the
+	# hull's part space when thrown, so its tilt rides the hull's scale too
+	var holder := Node3D.new()
+	root.add_child(holder)
+	holder.add_child(hull_node)
+	var plate := MeshInstance3D.new()
+	plate.mesh = BoxMesh.new()
+	holder.add_child(plate)
+	plate.transform = Transform3D(Basis(Vector3(0.3, 1.0, 0.2).normalized(), 1.1).scaled(Vector3.ONE * 1.4), Vector3(4.0, 1.0, 0.5))
+	plate.set_surface_override_material(0, pilot)
+	var frame = TM.part_frame([plate, hull_node])
+	var set_n := TM.adopt_part_space(plate, hull_node.global_transform)
+	var plate_mat := plate.get_active_material(0) as ShaderMaterial
+	var tp := TM.tilt_scale(plate, plate_mat)
+	_ok(frame is Transform3D and set_n == 1 and plate_mat != pilot and absf(tp - th) < 1e-3 * th,
+		"a scrap plate thrown from the trimmed hull takes its part space and the hull's tilt scale (%.3f vs %.3f)" % [tp, th])
+	holder.free()
+	piece_node.free()
+
 	fx.remove_ship("trimmed")
 	target.free()
 	fx.free()

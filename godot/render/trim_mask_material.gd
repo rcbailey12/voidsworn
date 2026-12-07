@@ -164,8 +164,12 @@ void fragment() {
 	// the macro normal (tangent space) with the trim's fine tilt laid over it
 	vec3 nm = texture(tm_normal, UV).xyz * 2.0 - 1.0;
 	if (wreck_part_space) {
-		// the tilt was worked in part space; turn it back into the piece's pose (rotation only)
-		grad = transpose(wreck_normal_to_part) * grad / max(length(wreck_normal_to_part[0]), 1e-5);
+		// the tilt was worked in part space; turn it back into the piece's pose with the pose's own scale. On the intact hull,
+		// MODEL_MATRIX carries the ship's fit scale (ship_view _fit, about 14.5 on a cruiser) and the tilt rides it; a death
+		// piece has that pose baked into its vertices and a unit-scale node, so the pose's scale must come back here, or the
+		// piece's relief is about 14.5 times flatter than the hull it broke from (Neon look r3 on issue 3065). transpose of
+		// wreck_normal_to_part is the pose's own basis, scale included: piece and hull tilt the same.
+		grad = transpose(wreck_normal_to_part) * grad;
 	}
 	vec3 gv = mat3(VIEW_MATRIX) * mat3(MODEL_MATRIX) * grad;
 	nm.xy += vec2(dot(gv, TANGENT), dot(gv, BINORMAL));
@@ -236,6 +240,58 @@ static func prepare(root: Node, folder: String) -> int:
 				m.set_meta("trim_dir", folder)
 				n += 1
 	return n
+
+
+# The scale the shader's tilt rides on one drawn surface (what fragment() multiplies the trim tilt by before it turns into
+# view space): the node's world scale, times the pose's scale on a death piece whose vertices carry the pose. An intact hull
+# and its wreck pieces must give the same number (trim_relief_probe.gd logs both; trim_fragments_check.gd pins it).
+static func tilt_scale(mi: Node3D, mat: ShaderMaterial) -> float:
+	var s := (mi.global_transform if mi.is_inside_tree() else mi.transform).basis.x.length()
+	if mat != null and mat.get_shader_parameter("wreck_part_space") == true:
+		var w = mat.get_shader_parameter("wreck_normal_to_part")
+		if w is Basis:
+			s *= (w as Basis).transposed().x.length()
+	return s
+
+
+# A flying scrap plate painted from a pilot hull (fx/layers/pilot.gd: the authored Sunward plates and Glasswright shards)
+# has its vertices in its own card space at a small node scale, so the box projection and the tilt would run in card units:
+# detail the wrong size and about ten times flatter than the hull it came from. This gives each trim surface of the plate the
+# hull's part space at the moment it is thrown (the same three uniforms a death piece takes), so its fine detail keeps the
+# hull's metres and relief. part_global: the hull mesh's global transform. Returns how many surfaces it set.
+static func adopt_part_space(node: MeshInstance3D, part_global: Transform3D) -> int:
+	if node == null or node.mesh == null or not node.is_inside_tree():
+		return 0
+	var to_part := part_global.affine_inverse() * node.global_transform
+	if not is_finite(to_part.basis.determinant()) or is_zero_approx(to_part.basis.determinant()):
+		return 0
+	var n := 0
+	for si in node.mesh.get_surface_count():
+		var mat := node.get_active_material(si) as ShaderMaterial
+		if mat == null or mat.shader == null or not mat.shader.code.contains("vec3 tm_dye(") or not mat.shader.code.contains("uniform bool wreck_part_space"):
+			continue
+		if mat.get_shader_parameter("wreck_part_space") == true:
+			continue
+		var own := mat.duplicate() as ShaderMaterial   # plates can share one prepared skin; each gets its own frame
+		own.set_shader_parameter("wreck_part_space", true)
+		own.set_shader_parameter("wreck_to_part", to_part)
+		own.set_shader_parameter("wreck_normal_to_part", to_part.affine_inverse().basis.transposed())
+		node.set_surface_override_material(si, own)
+		n += 1
+	return n
+
+
+# The global transform of a ship's first drawn trim pilot surface (its part space), or null when it has none.
+static func part_frame(meshes: Array) -> Variant:
+	for m in meshes:
+		var mi := m as MeshInstance3D
+		if mi == null or not is_instance_valid(mi) or not mi.is_inside_tree() or mi.mesh == null:
+			continue
+		for si in mi.mesh.get_surface_count():
+			var mat := mi.get_active_material(si) as ShaderMaterial
+			if mat != null and mat.shader != null and mat.shader.code.contains("vec3 tm_dye("):
+				return mi.global_transform
+	return null
 
 
 static func shader() -> Shader:
