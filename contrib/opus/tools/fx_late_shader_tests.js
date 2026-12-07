@@ -49,7 +49,11 @@ ok(/func late_shader_count\(\) -> int:\s*\n\s*return HULL\.late_shader_count\(\)
 const warm = fx.indexOf('func warmup(');
 const warmBody = warm >= 0 ? fx.slice(warm, fx.indexOf('\nfunc ', warm + 10)) : '';
 ok(/HULL\.pause_late_watch\(\)/.test(warmBody), 'the warm-up does not pause the late watch');
-ok(/tmp\.queue_free\(\)\n\tHULL\.start_late_watch\(\)/.test(warmBody), 'the warm-up does not start the late watch when it ends');
+ok(/tmp\.queue_free\(\)\n(\tif prep_running:\n\t\t_late_watch_after_prep = true[^\n]*\n\telse:\n\t)?\tHULL\.start_late_watch\(\)/.test(warmBody), 'the warm-up does not start the late watch when it ends');
+// Issue 3038: when the hull prep still runs, it starts the watch at its own end instead.
+const prep = fx.indexOf('func _prepare_battle_hulls(');
+const prepBody = prep >= 0 ? fx.slice(prep, fx.indexOf('\nfunc ', prep + 10)) : '';
+ok(!/_late_watch_after_prep = true/.test(warmBody) || /if _late_watch_after_prep:\n\t\t_late_watch_after_prep = false\n\t\tHULL\.start_late_watch\(\)/.test(prepBody), 'a warm-up that defers the late watch is never started by the hull prep');
 
 // The hull and death helpers name their own materials.
 ok(/static func shared_shader\(code: String, label := ""\)/.test(hull), 'the shared shader cache takes no label');

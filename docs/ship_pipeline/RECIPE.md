@@ -204,7 +204,7 @@ R225: one home per fact):
    trim=True)` instead (R420): each zone takes its role's colour from the faction's `interior` table in
    `godot/fx/faction_looks.json` and its trim set from the stack through
    `interior_trim.role_material()` (`tools/blender/kits/shared/interior_trim.py`), never the kit's zone colour or light, inside
-   the shared wall ceiling and emission budget, the core alone keeping a constant light; the paint report records
+   the shared wall and emission guides, which warn and never fail (R555), the core alone keeping a constant light; the paint report records
    `interior_kit`. Stage 7 writes one set per trim style as `<CODE>_inside_<style>_<key>_base`, `_orm`, `_normal` and
    `_emission`, records `voidsworn_destruct.interior_kit` and each interior map's measured mean (`interior_map_means`);
    check_export.py holds a V2 export to them (docs/playbooks/ships.md 2b);
@@ -506,7 +506,7 @@ never bent to raise it (5.10).
 
 ## Stage 7: the game export (issue 209 round 7; FINDINGS R155, R156)
 
-**Map size by band, a floor (R411, R555; RULEBOOK 5.18; issues 1680, 3069).** Stage 5 bakes at 4096. Each ship's length
+**Map size by band, a floor (R411, R555; RULEBOOK 5.18; issues 1680, 3069).** Stage 5 bakes at 4096 by default; a ship may bake larger (`bake_res` in its json), since band sizes are minimums (R555). Each ship's length
 band sets its SMALLEST map size: 4096 for length 21 and up (flagships, battleships), 2048 for 6.5 to 16.5 (cruisers,
 carriers, destroyers, frigates), 1024 for strike craft (1.6); a length between bands takes the lower one. The length is
 the ship json's `length_world`, else the class length (`hardpoints.CLASS_LENGTH`, kept equal to hull_table.gd CLS_LEN by

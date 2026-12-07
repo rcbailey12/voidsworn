@@ -25,7 +25,8 @@ t('ST4 station counts', () => {
   const j = read('station_audit.json');
   ok(j.variants.fleet.triangles_roundtrip === 11636, 'fleet triangle count changed: ' + j.variants.fleet.triangles_roundtrip);
   ok(j.variants.refinery.triangles_roundtrip === 6656, 'refinery triangle count changed: ' + j.variants.refinery.triangles_roundtrip);
-  ok(j.variants.fleet.triangles_roundtrip < 20000 && j.variants.refinery.triangles_roundtrip < 20000, 'a station is over the 20k target');
+  // issue 3095 (R553): no triangle budget; the counts are reported, never held to a target
+  console.log('  station triangles: fleet ' + j.variants.fleet.triangles_roundtrip + ', refinery ' + j.variants.refinery.triangles_roundtrip);
 });
 
 t('ST4 station timing', () => {

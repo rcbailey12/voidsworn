@@ -1,7 +1,7 @@
 {
- "made_for": "issue 2612, Sound Wave I",
- "stage": "Staging only. Index four approved takes per route before replacing any live sound. Re-roll any shortfall. The next_hooks list has no generation or wiring rows.",
- "verified_main": "c1070ec6e1d97a16d1a1c508a56ecdc25c2f6244",
+ "made_for": "issue 3147, Sound J1 (old sounds out); first staged as Wave I in issue 2612",
+ "stage": "Staging only. Wiring waits for 3118 (mix) and 3125 (shield breaks, scrape, vent) to merge: all three edit godot/audio/sfx.gd and cues.json. Index four approved takes per route before replacing any live sound. Re-roll any shortfall. Masters trim to the onset. The next_hooks list has no generation or wiring rows (they are J4).",
+ "verified_main": "a6373268140215b65bed77b56641ad43a64f2844",
  "wires": [
   {
    "id": "boom_s_chorus_wavei",
@@ -432,70 +432,63 @@
    "mode": "add_variant",
    "replaces": {
     "layers": [
-     "scrape",
-     "wreckSettle"
+     "wreck_metal_waveh"
     ],
-    "synth": [
-     "wreck_0.ogg"
-    ],
+    "synth": [],
     "variant": "base fallback"
    },
-   "note": "Add an Eclipse-only variant. It currently inherits the scrape, wreckSettle and wreck_0.ogg base, or the steel keeper once Wave H is wired. Match the wreck cue's level without changing other factions or the wreck beat."
+   "note": "Add an Eclipse-only variant. Today Eclipse wrecks inherit the steel Wave H keeper (wreck_metal_waveh). Match the wreck cue level without changing other factions or the wreck beat."
   },
   {
-   "id": "sting_win_wavei",
-   "group": "Wave I replacements",
+   "id": "hit_heavy_deathless_j1",
+   "group": "J1 new",
    "takes": 4,
-   "today": "sting_win",
-   "cue": "sting_win",
-   "mode": "replace",
-   "replaces": {
-    "layers": [
-     "victory"
-    ],
-    "synth": [
-     "sting_win_0.ogg"
-    ]
-   },
-   "note": "Replace the entire base sting and clear its synth array. It remains a fallback when the victory music cannot play."
-  },
-  {
-   "id": "sting_loss_wavei",
-   "group": "Wave I replacements",
-   "takes": 4,
-   "today": "sting_loss",
-   "cue": "sting_loss",
-   "mode": "replace",
-   "replaces": {
-    "layers": [
-     "enemyTurn"
-    ],
-    "synth": [
-     "sting_loss_0.ogg"
-    ]
-   },
-   "note": "Replace the entire base sting and clear its synth array. It remains a fallback when the defeat music cannot play."
-  },
-  {
-   "id": "engine_pack_wavei",
-   "group": "Wave I engines",
-   "takes": 4,
-   "today": "engine",
-   "cue": "engine",
+   "today": "hit_heavy",
+   "cue": "hit_heavy",
    "variants": [
-    "pack"
+    "deathless"
    ],
+   "mode": "add_variant",
+   "replaces": {
+    "layers": [
+     "imp_metal_heavy",
+     "debris"
+    ],
+    "synth": [],
+    "variant": "base fallback"
+   },
+   "note": "Add a deathless branch with replace true, shaped like the chorus and ithar branches (one layer, no debris). Add its take_gain_db rows the same way the chorus and ithar rows were measured."
+  },
+  {
+   "id": "acid_sizzle_j1",
+   "group": "J1 new",
+   "takes": 4,
+   "today": "acid_sizzle",
+   "cue": "acid_sizzle",
    "mode": "replace",
    "replaces": {
     "layers": [
-     "engineLoop"
+     "lasSear"
     ],
     "synth": []
    },
-   "timing": {
-    "loop": true
+   "note": "acid_sizzle is a const in godot/audio/sfx.gd (ACID_SIZZLE), not in cues.json. Swap its one layer for the new set. Keep g 0.14, max 2, gap 0.45 and the fx_ship.gd ACID_SIZZLE_GAINS falloff; level-match the old layer first."
+  },
+  {
+   "id": "shield_sputter_j1",
+   "group": "J1 new",
+   "takes": 4,
+   "today": "shield_sputter",
+   "cue": "shield_sputter",
+   "mode": "replace",
+   "replaces": {
+    "layers": [
+     "arc",
+     "patterShield"
+    ],
+    "synth": []
    },
-   "note": "Replace the engineLoop layer in the pack variant with a seamless mono loop at the same playback level. Keep the base engine and Wave H faction routes. The new pack content is only for the current alternate fallback branch."
+   "note": "shield_sputter is a const in godot/audio/sfx.gd (SHIELD_SPUTTER). Replace both layers with the one new set. Keep g 0.21, max 2, gap 0.12 and the fx_ship.gd sputter timing."
   }
  ],
  "runtime_wiring": [
@@ -530,23 +523,28 @@
    ],
    "hook": "godot/audio/death_audio.gd",
    "action": "The existing faction argument selects the new branch. Keep the same cue slot after the core split.",
-   "check": "Eclipse wrecks settle as stone. Base, Chorus and Glasswright wrecks keep their own sounds."
+   "check": "Eclipse wrecks settle as dark alloy, never stone or steel. Base, Chorus and Glasswright wrecks keep their own sounds."
   },
   {
-   "cue": "sting_win",
-   "related_cue": "sting_loss",
-   "hook": "godot/scenes/battle/battle.gd:_end_sound",
-   "action": "Replace only the fallback stings. Keep music first and preserve the existing single outcome sound.",
-   "check": "With music unavailable each outcome plays its matching recorded sting and no synth. With music available neither sting plays."
-  },
-  {
-   "cue": "engine",
+   "cue": "hit_heavy",
    "variants": [
-    "pack"
+    "deathless"
    ],
-   "hook": "godot/audio/sfx.gd:move_engine",
-   "action": "Master the four takes as mono full-length loops. Keep the fallback branch, its tag and anchor, and Wave H ship and craft selection where present.",
-   "check": "A missing faction route can use the new loop without a seam or a repeated adjacent take. Known faction routes, jets-only puff and stop_tag behave as before."
+   "hook": "godot/audio/sfx.gd (crit beat plays hit_heavy with variant target_fac)",
+   "action": "The existing variant lookup selects the new branch. Do not touch the base, chorus or ithar branches.",
+   "check": "A critical on an Eclipse ship plays the new dark-alloy hit with no imp_metal_heavy or debris under it. Other factions are unchanged."
+  },
+  {
+   "cue": "acid_sizzle",
+   "hook": "godot/audio/sfx.gd ACID_SIZZLE, called from godot/fx/fx_ship.gd acid ticks",
+   "action": "Swap the layer in the const and drop lasSear from the loaded clips if nothing else uses it.",
+   "check": "An acid tick plays the new seethe at the same two falling gains; lasSear is never heard."
+  },
+  {
+   "cue": "shield_sputter",
+   "hook": "godot/audio/sfx.gd SHIELD_SPUTTER, called from godot/fx/fx_ship.gd shield sputter",
+   "action": "Swap both layers in the const and drop arc and patterShield from the loaded clips if nothing else uses them.",
+   "check": "A failing shield plays the new stutter only; arc and patterShield are never heard."
   }
  ],
  "next_hooks": [
@@ -685,5 +683,8 @@
    "cue": "evt_asteroid_scrape",
    "note": "Existing banked cue only. The current movement path clears rocks and provides no contact event."
   }
+ ],
+ "zero_credit_with_wiring": [
+  "sting_win and sting_loss fallback point at issue 3115 picks (no credits, not this list)"
  ]
 }

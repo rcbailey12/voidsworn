@@ -373,14 +373,18 @@ def wall_warning(fac, role, zone, value, wall_max):
     return f'WARNING: {fac}: interior role {role} ({zone}) albedo {value:.3f} is over the {wall_max} wall value guide (judge by eye)'
 
 
-def fit_strength(want, mean, cap, area_fit=True):
+def fit_strength(want, mean, cap, area_fit=True, role=''):
     """a lit trim's strength: by default fitted down so its area light sits just under the faction's guide (cap). This fit sets
     today's approved Glasswright crystal room glow (strength about 0.73 to 0.81, Ryan Nov 24), so it stays the default; a trim
     that sets area_fit False on its strip or glow takes its strength as written (R556: the guide never stops a brighter pick;
-    check_export.py then shows a warning line)"""
+    check_export.py then shows a warning line). Issue 3095: the fit is never silent; a fitted-down strength prints a line"""
     if not area_fit or mean <= 0:
         return want
-    return min(want, cap * 0.98 / mean)
+    got = min(want, cap * 0.98 / mean)
+    if got < want:
+        print(f'trim {role or "?"} strength fitted from {want:.3f} to {got:.3f} to the area guide; '
+              f'set area_fit False to keep the pick (R556)')
+    return got
 
 
 def role_material(name, fac, zone, roles, trims, core=None, zones=None):
@@ -408,7 +412,8 @@ def role_material(name, fac, zone, roles, trims, core=None, zones=None):
             mean = sum(ims['emission'].get('mean_linear', [0, 0, 0])) / 3
             want = spec.get('strip', spec.get('glow', {})).get('strength', 1.0)
             cap = min(EMISSION_AREA_MAX, faction_interior(fac).get('light_area_max', EMISSION_AREA_MAX))
-            strength = fit_strength(want, mean, cap, spec.get('strip', spec.get('glow', {})).get('area_fit', True))
+            strength = fit_strength(want, mean, cap, spec.get('strip', spec.get('glow', {})).get('area_fit', True),
+                                    f'{role} ({zone})')
     m = trim_material(name, fac, spec, rgb, emission=emission, strip_strength=strength, light=light)
     m['interior_role'] = role; m['interior_zone'] = zone
     return m

@@ -282,6 +282,8 @@ CONCEPT_REGISTERS = {
 # the per-ship registers) is held under VIOLET's value cap and over its saturation floor (HSV of the sRGB show-tone), keeping
 # its hue. Rev 2 of the cloud proof (cap .46, floor .40) still read lilac on A19, so the cap is .40 and the floor .48; the
 # lit tone of a pair sets one scale for both, so a pair keeps its shadow-to-lit range (violet_pair).
+# Issue 3095: value_max .40 is an authored palette value (the deep stolen violet Ryan's council picked), not a cap (R555);
+# a tone it darkens prints its before and after value, so a brighter violet is a palette change made in plain sight.
 VIOLET = dict(value_max=.40, sat_min=.48)
 
 
@@ -297,6 +299,9 @@ def violet_pair(p):
     """a (shadow, lit) violet pair held deep: both scaled by the one factor that brings the lit tone under the value cap, so
     the pair keeps its own tone range"""
     k = min(1.0, VIOLET['value_max'] / (max(p[-1]) / 255.0))
+    if k < 1.0:
+        print(f'Hullbreakers violet: lit tone value {max(p[-1]) / 255.0:.3f} set to the palette value {VIOLET["value_max"]:.2f} '
+              f'(authored palette value, not a cap; R555)')
     return tuple(deep_violet(c, k) for c in p)
 
 

@@ -241,3 +241,12 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   map 3 t1. Lessons from mastering them: every take had a drums stem, but takes open with up to 1.9 s of silence and
   end on a final chord one to three bars before the requested length, then fade. Loop from the first note to the final
   downbeat, not on the requested bar grid from zero. Listening page: https://claude.ai/artifact/GRfmHrGXjGq4qZ2XCCkBpz.
+
+## Sound J1: old sounds out (issue 3147, staged Dec 6 2026)
+
+- `elevenlabs_wavei.json` is now J1: Wave I's rows with Neon's 2652 preflight (no stone wording on Eclipse rows, the
+  no-static and soft-top line on every prompt) plus `acid_sizzle`, `shield_sputter` and `hit_heavy.deathless`. The two
+  sting rows moved to issue 3115; `engine_pack` was dropped because every faction and craft engine already plays a keeper.
+  23 rows, 4 takes each, 92 takes, 120.8 s. Dry run estimate 4,832 credits; real cost about 1,350 at the measured 11 a second.
+- `sound_j1.bat` runs the dry run by default; `sound_j1.bat --live <folder>` is the paid run, started by the Board only on
+  Ryan's own words in the Board thread. `wiring_wavei.json` holds the J1 wiring, which waits for 3118 and 3125 to merge.
