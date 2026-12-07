@@ -56,7 +56,7 @@ set "OJ_NEED_HULLS=V16_37 D20_23 D21_23"
 set "JW_CAPTURE_FIRST=1"
 call "%HEAD%" init sky2662 2662 "godot pil"
 if errorlevel 1 exit /b %ERRORLEVEL%
-if defined PC_GPU_QUEUE_TOKEN (call "%JW%" fail "queue sky with PC_GPU_QUEUE=staged" & goto tail)
+if defined PC_GPU_QUEUE_TOKEN if /i not "%PC_GPU_QUEUE_MODE%"=="staged" (call "%JW%" fail "queue sky with PC_GPU_QUEUE=staged" & goto tail)
 if defined CODEX_SLOT_ATTEMPT (call "%JW%" fail "queue sky separately from a Codex slot" & goto tail)
 
 set "RAW=%OJ_OUT%\raw"
