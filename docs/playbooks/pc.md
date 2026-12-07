@@ -11,6 +11,9 @@ This page is how to write that bat so the Board accepts it first time (issue 130
    never a branch.
 3. Replace the example step with the job's own steps. Every Godot start is a job_wrap step:
    `set "JW_STEP=<name>" & set "JW_EXPECT=<output>" & call "%JW%" run <seconds> "%JW_GODOT%" ...`
+   Any capture script the job adds saves pictures only through the shared stamp, `res://tools/picture_provenance.gd`
+   (`save_png(image, path, stage)` or `save_jpg(image, path, quality, stage)`); a bare `Image.save_png` fails
+   `picture_provenance_tests` on GitHub (RULEBOOK 2.3, issue 3050).
 4. Send the path to the Board. Once the Board has queued a bat, it is never edited: a change ships under a new name.
 
 ## Capture preflight (issue 2386)
@@ -184,6 +187,15 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   one-off. A second publish from the same job folder needs a new ship run; it also writes `manifest_patch_<CODE>.json`
   in its publish folder, which the Board applies with `publish_ship.py apply-patch` and commits with the publish so
   `godot/assets/ships/manifest.json` follows every publish (issue 1357).
+- `tools/pc/manifest_drift.bat` (issue 3056) keeps that from depending on memory: at the end of every `publish_ship.bat`,
+  after every stage 7 install whose `INSTALL_TO` is build\godot (`7_export.bat`), and once a night in the janitor, it
+  compares build\godot's `assets/ships/manifest.json` with main's (downloaded at main's commit) and writes
+  `manifest_patch_<CODE>.json` for every row that differs, plus `drift.txt`, under `voidsworn_test\manifest_drift\`. When
+  anything drifts, and the drift is not the one relayed last, it relays the folder to `pc-out-manifest-<yyyymmdd>`. The
+  Board applies the patches with `publish_ship.py apply-patch` on the PC (it rechecks the live row) in one PR; a row
+  listed "refused" or "wrong files" (installed files do not match the row; nightly and by-hand runs hash every hull) or
+  "direction unknown" needs a look first; a patch made against a main row that has since changed is refused. It is a report,
+  never a gate: no caller fails on it. Run by hand: `manifest_drift.bat` (reason defaults to by-hand).
 - `opus_job_head.ps1 survey` lists every job checkout and ship clone on the PC with its size and state, read only, for
   a Board one-off cleanup request to Ryan.
 
@@ -301,9 +313,10 @@ path and keeps the copy. The step boundaries and actual render claim and release
 The RAM floor is 8 GiB after the declared need, set by `ramFloorGb` for all PC launchers (R539).
 A job preparing to use the GPU reserves its declared
 memory until the live reading can account for its child. A queue reservation and its watchdog step count as one job.
-The four-job ceiling is set in `tools/pc/facts.json`. The old `gpu_slots.json` count is no longer read. Slots 3 and 4 are
-seeded only when first needed and disk clears the same threshold. The janitor follows the same list and hold rules
-for all four. GPU clearance still wins, timing still runs solo, and the decision and numbers go to
+There is no job-count ceiling (issue 3095, R556): declared RAM and VRAM, the RAM floor, live free VRAM on the 16 GB card
+and disk decide. Six warm slots are listed in `tools/pc/facts.json`; a queue job needs its own, so they bound queue jobs.
+The old `gpu_slots.json` count is no longer read. Slots 3 and up are seeded only when first needed and disk clears the
+same threshold. The janitor follows the same list and hold rules for all of them. GPU clearance still wins, timing still runs solo, and the decision and numbers go to
 `queue/logs/gpu_admission.log` and, for the watchdog's check, the job log.
 
 New capture bats from `tools/pc/jobs/opus_job_template.bat` use a warm checkout and a shared world bake cache.
