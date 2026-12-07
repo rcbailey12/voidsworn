@@ -1,0 +1,50 @@
+{
+ "batch": "elevenlabs_stings_3115",
+ "made_for": "issue 3115: new victory, boss victory and defeat stings to replace the old Spring Spring fanfares, in the style of the 2485 battle music. Four takes each; the listening page shows old vs new and Ryan picks (one or two victory takes, since the game picks one of the victory slots at random).",
+ "note": "Stage only. Paid generation runs on the PC under R457 (sound runs standing OK). Each take is generated a few seconds longer than the target because ElevenLabs takes open with up to 1.9 s of silence and can end with a fade (2485 lesson); sting_master.py trims the lead silence and cuts after the final chord's natural decay, never a fade cut. Key D, the home of the game's four-note motif D, A, F, E (boss and map music).",
+ "music_model": "music_v2",
+ "max_credits": 2400,
+ "waves": {
+  "S": [
+   "sting_victory_3115",
+   "sting_champion_3115",
+   "sting_lose_3115"
+  ]
+ },
+ "run_order": [
+  "S"
+ ],
+ "after": "python3 contrib/opus/tools/sound/sting_master.py <relay folder with the mp3s> <out folder>, then sting_page.py builds the listening page with today's sting beside each take.",
+ "items": [
+  {
+   "id": "sting_victory_3115",
+   "kind": "music",
+   "cue": "battle victory sting (target 4 to 8 s after trimming)",
+   "today": "godot/music/tracks/sting_victory.ogg",
+   "group": "music",
+   "seconds": 10.0,
+   "takes": 4,
+   "prompt": "A short triumphant victory fanfare for a space fleet battle game set around a dying sun. Cinematic acoustic orchestra, warm and proud rather than cheerful, like the last bars of a film score battle cue. Starts instantly on the first beat with full brass and strings already playing, no intro, no silence and no build. Bold French horns and trumpets play a rising heroic phrase that echoes the four notes D, A, F, E, turning to D major, over sweeping strings, a cymbal swell and orchestral bass drum hits. Ends on one big held D major chord from full brass and strings that rings out and decays naturally into silence within two seconds, with no fade-out and nothing after it. Real acoustic orchestra, instrumental, no electronic sounds, no synths, no choir, no vocals."
+  },
+  {
+   "id": "sting_champion_3115",
+   "kind": "music",
+   "cue": "boss victory sting (target 6 to 10 s after trimming)",
+   "today": "godot/music/tracks/sting_champion.ogg",
+   "group": "music",
+   "seconds": 12.0,
+   "takes": 4,
+   "prompt": "An epic victory fanfare after defeating a fleet flagship boss in a space game set around a dying sun. Massive cinematic acoustic orchestra with deep pipe organ, grand and hard won. Starts instantly on the first beat with full orchestra already playing, no intro, no silence and no build. Massive low brass state the grave four-note motif D, A, F, E, then trumpets and high strings answer it in triumph and lift it into D major, with thundering war drums, taiko and a rising cymbal swell. Ends on one huge held D major chord from full brass, strings and organ that rings out and decays naturally into silence within three seconds, with no fade-out and nothing after it. Real acoustic orchestra, instrumental, no electronic sounds, no synths, no choir, no vocals."
+  },
+  {
+   "id": "sting_lose_3115",
+   "kind": "music",
+   "cue": "defeat sting (target 4 to 6 s after trimming)",
+   "today": "godot/music/tracks/sting_lose.ogg",
+   "group": "music",
+   "seconds": 8.0,
+   "takes": 4,
+   "prompt": "A short somber defeat sting for a space fleet battle game set around a dying sun: the fleet is lost. Cinematic acoustic orchestra, grave and dignified, never comic. Starts instantly on the first beat, no intro, no silence. Low French horns and cellos play the four notes D, A, F, E slowly falling, over dark low strings and one soft deep bass drum hit, sinking to a low D minor chord. Ends on that one held D minor chord in low strings and horns that decays naturally into silence within two seconds, with no fade-out and nothing after it. Real acoustic orchestra, instrumental, no electronic sounds, no synths, no choir, no vocals."
+  }
+ ]
+}

@@ -184,7 +184,7 @@ vec2 fx_ls_scorch(vec3 p) {
 float fx_scorch_at(vec3 p) {"""
 
 const HULL_OLD_BLOCK_START := "if (fx_scorch_count > 0) {\n\t// issue 484: soot black at the wound"
-const HULL_OLD_BLOCK_END := "EMISSION += fx_scorch_col * fx_em * clamp(fx_scorch_heat, 0.0, 1.0) * 2.0;\n}\n"
+const HULL_OLD_BLOCK_END := "so the plating keeps only its soot and heat stain round the wound.\n}\n"
 
 const HULL_BLOCK := """if (fx_scorch_count > 0) {
 	// issue 2419 scorch layer: soot fans out from the wound in streaks; a light heat stain edges it; steel keeps a few

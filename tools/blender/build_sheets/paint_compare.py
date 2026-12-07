@@ -14,6 +14,8 @@ PICTURES = Review('paint proof')
 # usage: python paint_compare.py PAINT_DIR CONCEPT_JPG SHOTS_DIR|- GAME_CODE OUT_DIR [name=A16] [stack=Hullbreaker] [issue=601]
 import os, sys
 from PIL import Image, ImageDraw, ImageFont
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from full_crops import save_crops, save_with_crops
 
 BG = (14, 15, 18); FG = (225, 228, 232); DIM = (165, 170, 178)
 # region windows (fractions of the concept camera's frame), the same on the concept and the render
@@ -72,7 +74,7 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     con = PICTURES.open(CON, reference=True).convert('RGB')
     concept_sources = PICTURES.take_sources()
-    bea = PICTURES.open(os.path.join(P, 'paint_beauty.png')).convert('RGB').resize(con.size)
+    bea_full = PICTURES.open(os.path.join(P, 'paint_beauty.png')).convert('RGB'); bea = bea_full.resize(con.size)
     pair_sources = concept_sources + PICTURES.take_sources()
     js0 = os.path.join(P, 'paint_shots.json')
     lift = __import__('json').load(open(js0)).get('lift', 1.25) if os.path.exists(js0) else 1.25
@@ -80,6 +82,7 @@ def main():
     made = [pair(con, bea, f'{N} paint: concept (left) and the painted build (right), same camera',
                  f'{stack} paint stack (issue {issue}): game light, battle lift {lift:g}; colours sampled from the concept, never projected',
                  os.path.join(OUT, f'{N}_paint_full.jpg'), sources=pair_sources)]
+    made += save_crops(PICTURES, made[0], [('painted build', bea_full)], pair_sources)   # issue 3095 (R556): full-size crops
     W, H = con.size
     js = os.path.join(P, 'paint_shots.json')
     win = dict(WIN)
@@ -102,24 +105,28 @@ def main():
              ('below', 'paint_below.png'), ('bow on', 'paint_bow.png'), ('stern on', 'paint_stern.png')]
     img = Image.new('RGB', (1280, 60 + 2 * 326), BG)
     head(img, f'{N} paint: the six views beside the concept', 'bow left on the port side, top and below; the far side shows the bow on the right')
+    full = []
     for i, (lab, f) in enumerate(views):
         src = con if f is None else (PICTURES.open(os.path.join(P, f)).convert('RGB') if os.path.exists(os.path.join(P, f)) else None)
         if src is None: continue
+        if f is not None: full.append((lab, src))
         t = fit(src, 316, 300); x, y = (i % 4) * 321, 60 + (i // 4) * 326
         img.paste(t, (x, y + 22)); ImageDraw.Draw(img).text((x + 6, y + 2), lab, fill=DIM, font=font(14))
-    p = os.path.join(OUT, f'{N}_paint_views.jpg'); PICTURES.save(img, p, sources=concept_sources, quality=90); made.append(p)
+    p = os.path.join(OUT, f'{N}_paint_views.jpg'); made += [p] + save_with_crops(PICTURES, img, p, full, sources=concept_sources, quality=90)
     zs, bl = os.path.join(P, 'paint_stern_zoom.png'), os.path.join(P, 'paint_bell.png')
     if os.path.exists(zs) and os.path.exists(bl):      # the engines up close: every bell stern-on, and the biggest bell at a close camera
         img = Image.new('RGB', (1280, 60 + 600), BG)
         head(img, f'{N} engines: every bell stern-on (left), the biggest bell up close (right)', ENGINE_NOTE.get(stack, ENGINE_NOTE['Hullbreaker']))
-        img.paste(fit(PICTURES.open(zs).convert('RGB'), 636, 600), (0, 60)); img.paste(fit(PICTURES.open(bl).convert('RGB'), 636, 600), (644, 60))
-        p = os.path.join(OUT, f'{N}_paint_engines.jpg'); PICTURES.save(img, p, quality=92); made.append(p)
+        zi, bi = PICTURES.open(zs).convert('RGB'), PICTURES.open(bl).convert('RGB')
+        img.paste(fit(zi, 636, 600), (0, 60)); img.paste(fit(bi, 636, 600), (644, 60))
+        p = os.path.join(OUT, f'{N}_paint_engines.jpg'); made += [p] + save_with_crops(PICTURES, img, p, [('stern', zi), ('bell', bi)], quality=92)
     cr, cc = os.path.join(P, 'paint_close_rim.png'), os.path.join(P, 'paint_close_core.png')
     if os.path.exists(cr) and os.path.exists(cc):      # issue 642: the glow a faction stack asks to see close (the corona line, the core)
         img = Image.new('RGB', (1280, 60 + 600), BG)
         head(img, f'{N} close: the corona line on a shade rim (left), the core in its port or cage (right)', f'game light, battle lift {lift:g}; the green is a thin line on the rim and the core, never pooled in hollows')
-        img.paste(fit(PICTURES.open(cr).convert('RGB'), 636, 600), (0, 60)); img.paste(fit(PICTURES.open(cc).convert('RGB'), 636, 600), (644, 60))
-        p = os.path.join(OUT, f'{N}_paint_close.jpg'); PICTURES.save(img, p, quality=92); made.append(p)
+        ri, ci = PICTURES.open(cr).convert('RGB'), PICTURES.open(cc).convert('RGB')
+        img.paste(fit(ri, 636, 600), (0, 60)); img.paste(fit(ci, 636, 600), (644, 60))
+        p = os.path.join(OUT, f'{N}_paint_close.jpg'); made += [p] + save_with_crops(PICTURES, img, p, [('rim', ri), ('core', ci)], quality=92)
     c170 = os.path.join(P, 'paint_cam170.png')
     if os.path.exists(c170):      # issue 642: the battle camera's pixel size (paint_sheet.py cam170=1), true pixels and enlarged 2x
         g = PICTURES.open(c170).convert('RGB'); img = Image.new('RGB', (1280, 60 + 360 + 4 + 240), BG)

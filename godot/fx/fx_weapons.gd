@@ -1407,7 +1407,16 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 			var side: Vector3 = fx.rdir() * (3.0 if lk == "rockets" else 1.0) * k * spread
 			side.y = 0.0
 			var reach := maxf(e0.distance_to(to), 0.001)
-			mid = e0.lerp(to, clampf(lead / reach, 0.0, 0.9)) + side
+			# Issue 3112: the flight leaves along the tube's own heading (level), so the round does not snap round at
+			# ignition, and bends onto the target. The control point sits at most halfway, so the drive never slows
+			# toward the end of a short shot. Its height stays on the straight slope to the target (flat, 1713).
+			var span := minf(lead, 0.5 * reach)
+			var heading := Vector3(ed.x, 0.0, ed.z)
+			if heading.length() < 1e-4:
+				heading = Vector3(to.x - e0.x, 0.0, to.z - e0.z)
+			heading = heading.normalized() if heading.length() > 1e-4 else Vector3.RIGHT
+			mid = e0 + heading * span + side
+			mid.y = lerpf(e0.y, to.y, span / reach)
 		var scatter: Vector3 = fx.rdir() * 0.6 * (k if old else rk) if lk == "rockets" else Vector3.ZERO
 		var end := to if contact else to + scatter
 		var stop: float = last if contact else ti + float(shot["phase"]) * 0.03
@@ -1453,14 +1462,92 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 	return last
 
 
-# The push out (launch steps 1 and 2): the round slides from the tube mouth to its ignition point, slowing, drive dark.
+# Issue 3112 (Ryan, Dec 6: "rockets/torpedoes seem to jump out of the ship, stop and then accerlate, it doesnt look
+# smooth"). The push out used to ease out (fastest at the mouth, zero speed at ignition) and the flight eased in from zero
+# again, so the round popped out, stopped and only then took off. Now one speed curve runs from the mouth to the target:
+# the round leaves the mouth from rest, gathers speed along the tube (u^slide_pow), reaches ignition at exactly the speed
+# the flight starts with (C1, no zero-speed frame), and the drive keeps accelerating it. The hatch, ignition and impact
+# times do not move. LAUNCH_HANDOFF caps the hand-off speed to a share of the flight's opening pace so the lit drive
+# still visibly pulls away.
+const LAUNCH_HANDOFF := 0.8
+
+
+# The shared launch speed curve, fixed once per round at its first launch frame (after the live mouth refresh) so the
+# body, its exhaust samples, the shoot-down point and the tumble all read the same travel progress. A call before the
+# refresh (point defence booking its streaks at the order) gets a prediction that is not kept (Artoo on PR 3135).
+static func _launch_curve(p: Dictionary) -> Dictionary:
+	if p.has("launch_curve"):
+		return p["launch_curve"]
+	var curve := {"slide_pow": 2.0, "s0": 0.0}
+	if p.has("lt"):
+		var ts := maxf(float(p["t0"]) - float(p["lt"]), 0.001)
+		var tf := maxf(float(p["t1"]) - float(p["t0"]), 0.001)
+		var push := (p["a"] as Vector3).distance_to(p["l0"])
+		var open := _arc_length(p) / tf   # the flight's mean world speed
+		if push > 1e-5 and open > 1e-5:
+			var exit_speed := minf(2.0 * push / ts, LAUNCH_HANDOFF * open)   # a steady push (u^2) unless that outruns the drive
+			curve["slide_pow"] = clampf(exit_speed * ts / push, 1.0, 2.0)
+			curve["s0"] = clampf(float(curve["slide_pow"]) * push / ts / open, 0.0, 1.0)
+	if not p.has("mouth"):
+		p["launch_curve"] = curve
+	return curve
+
+
+# Flight progress along the bezier for a launched round: the old boost ease, lifted so it starts at the hand-off speed,
+# taken along the path's own length (a bend or a short shot no longer slows the round where the bezier bunches up).
+static func _flight_e(p: Dictionary, u: float) -> float:
+	if u >= 1.0:
+		return 1.0
+	if not p.has("lt"):
+		return _ease(u)
+	var s0: float = _launch_curve(p)["s0"]
+	return _arc_e(p, s0 * u + (1.0 - s0) * _ease(u))
+
+
+const ARC_STEPS := 24
+
+
+static func _arc_length(p: Dictionary) -> float:
+	var total := 0.0
+	var prev: Vector3 = p["a"]
+	for i in range(1, ARC_STEPS + 1):
+		var at := _bez(p["a"], p["b"], p["c"], float(i) / ARC_STEPS)
+		total += prev.distance_to(at)
+		prev = at
+	return total
+
+
+# The bezier parameter at a share f of the path's length (the path is re-read each call: a homing round's end moves).
+static func _arc_e(p: Dictionary, f: float) -> float:
+	if f <= 0.0:
+		return 0.0
+	if f >= 1.0:
+		return 1.0
+	var lengths := PackedFloat32Array([0.0])
+	var prev: Vector3 = p["a"]
+	for i in range(1, ARC_STEPS + 1):
+		var at := _bez(p["a"], p["b"], p["c"], float(i) / ARC_STEPS)
+		lengths.append(lengths[i - 1] + prev.distance_to(at))
+		prev = at
+	var want := f * lengths[ARC_STEPS]
+	if lengths[ARC_STEPS] < 1e-6:
+		return f
+	for i in range(1, ARC_STEPS + 1):
+		if lengths[i] >= want:
+			var seg := maxf(lengths[i] - lengths[i - 1], 1e-9)
+			return (float(i - 1) + (want - lengths[i - 1]) / seg) / ARC_STEPS
+	return 1.0
+
+
+# The push out (launch steps 1 and 2): the round slides from the tube mouth to its ignition point, gathering speed,
+# drive dark (issue 3112: no longer slowing to a stop before the drive lights).
 static func _launch_step(fx, p: Dictionary, now: float) -> void:
 	var node = p["mesh"]
 	if not is_instance_valid(node):
 		return
 	var n3 := node as Node3D
 	var u := clampf((now - float(p["lt"])) / maxf(float(p["t0"]) - float(p["lt"]), 0.001), 0.0, 1.0)
-	var e := 1.0 - (1.0 - u) * (1.0 - u)
+	var e := pow(u, float(_launch_curve(p)["slide_pow"]))
 	var d: Vector3 = p["ed"]
 	var pos: Vector3 = (p["l0"] as Vector3).lerp(p["a"], e)
 	var z := d.cross(Vector3.UP if absf(d.y) < 0.95 else Vector3.FORWARD).normalized()
@@ -1666,7 +1753,7 @@ static func _dark_nozzle(mat: Material) -> Material:
 	# nozzle material p3_glow either way
 	if not ("engine_emission" in t.resource_name or "engine_emission" in t.resource_path or m.resource_name == "p3_glow"):
 		return null
-	var d := m.duplicate() as BaseMaterial3D
+	var d := HULL.LOOK.hull_copy(m)   # issue 3020 r4: the dark nozzle keeps the hull's AO floor
 	d.emission_enabled = false
 	return d
 
@@ -1993,7 +2080,7 @@ static func update(fx, dt: float) -> void:
 			continue
 		keep.append(p)
 		var u := clampf((now-t0) / maxf(t1-t0, 0.001), 0.0, 1.0)
-		var e := _ease(u)
+		var e := _flight_e(p, u)
 		var d := Vector3.RIGHT
 		if is_instance_valid(p["mesh"]):
 			var node: Node3D = p["mesh"]
@@ -2034,7 +2121,7 @@ static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
 	var rng_state: int = fx.rng.state if wake_layer != null else 0
 	for i in count:
 		var tt: float = last - float(count-i-1)/rate
-		var e := _ease(clampf((tt-float(p["t0"])) / maxf(float(p["t1"])-float(p["t0"]),0.001),0.0,1.0))
+		var e := _flight_e(p, clampf((tt-float(p["t0"])) / maxf(float(p["t1"])-float(p["t0"]),0.001),0.0,1.0))
 		var at := _bez(p["a"],p["b"],p["c"],e)
 		var d: Vector3 = ((p["b"] as Vector3)-(p["a"] as Vector3)).lerp((p["c"] as Vector3)-(p["b"] as Vector3),e).normalized()
 		if d.length_squared() < 0.01: d = dir
@@ -2204,7 +2291,7 @@ const PD_PUFF_LIFE := 0.42
 
 static func _down_point(p: Dictionary) -> Vector3:
 	var u0 := clampf((float(p["dead_at"]) - float(p["t0"])) / maxf(float(p["t1"]) - float(p["t0"]), 0.001), 0.0, 1.0)
-	return _bez(p["a"], p["b"], p["c"], _ease(u0))
+	return _bez(p["a"], p["b"], p["c"], _flight_e(p, u0))
 
 
 static func _pd_origin(defender, toward: Vector3) -> Vector3:
@@ -2279,7 +2366,7 @@ static func _shot_down(fx, p: Dictionary) -> void:
 	if is_instance_valid(node) and (node as Node3D).has_meta("motor"):
 		((node as Node3D).get_meta("motor") as ShaderMaterial).set_shader_parameter("throttle", 0.0)
 		_ordnance_layers(node, false)
-	var e := _ease(clampf((now - float(p["t0"])) / maxf(float(p["t1"]) - float(p["t0"]), 0.001), 0.0, 1.0))
+	var e := _flight_e(p, clampf((now - float(p["t0"])) / maxf(float(p["t1"]) - float(p["t0"]), 0.001), 0.0, 1.0))
 	var vd: Vector3 = ((p["b"] as Vector3) - (p["a"] as Vector3)).lerp((p["c"] as Vector3) - (p["b"] as Vector3), e)
 	p["down_v"] = vd.normalized() * minf(vd.length(), 40.0 * k * fx.unit) * 0.35 + Vector3(0, -0.8 * k * fx.unit, 0)
 	p["down_p"] = pp

@@ -58,6 +58,9 @@ async function main() {
     assert.deepEqual(queueSpec('rem PC_GPU_QUEUE=shared', 'Trellis'), { mode: 'shared', needs: { ram: 18, vram: 4 } });
     assert.deepEqual(queueSpec(' REM PC_GPU_QUEUE=shared 2.5 6', 'look'), { mode: 'shared', needs: { ram: 2.5, vram: 6 } });
     assert.deepEqual(queueSpec('rem PC_GPU_QUEUE=staged 2 5', 'look'), { mode: 'staged', needs: { ram: 2, vram: 5 } });
+    // issue 3095 (Artoo on PR 3100): a declared zero takes the normal defaults, never a free reservation
+    assert.deepEqual(queueSpec('rem PC_GPU_QUEUE=shared 0 0', 'paint'), { mode: 'shared', needs: { ram: 1, vram: 4 } });
+    assert.deepEqual(queueSpec('rem PC_GPU_QUEUE=shared 0 0', 'Trellis'), { mode: 'shared', needs: { ram: 18, vram: 4 } });
     assert.throws(() => queueSpec('rem PC_GPU_QUEUE=auto', 'test'), /expected one/);
     assert.equal(modeFor('Godot.exe', '--script speed_test.gd'), 'solo');
     go('GPU cleared');
@@ -87,15 +90,20 @@ async function main() {
     const a = await add('look-1', 'shared').start();
     const b = await add('look-2', 'shared').start();
     const direct = { issue: 'direct speed', mode: 'solo', token: 'direct', pid: process.pid };
-    assert.equal(await slots.step(direct), null);
     const stage = { issue: 'look-1 render', mode: 'shared', token: 'stage', pid: process.pid,
       queueToken: jobs.get('look-1').queueToken };
-    // A pending direct speed test blocks arrivals, but must let existing queued jobs finish their GPU steps.
     await assert.rejects(slots.step({ ...stage, mode: 'solo' }), /Timing step in a shared queue job/);
     assert(await slots.step(stage));
     assert.equal(await slots.step({ ...stage, token: 'overlap' }), null, 'one queue reservation cannot host two GPU steps');
+    // Issue 3182: a direct speed test waits for the live stage, not for the shared queue jobs to end. Once it is
+    // pending, the queue jobs' next stages wait behind it.
+    assert.equal(await slots.step(direct), null, 'the speed test waits for the live stage');
     await slots.release(stage.token);
+    assert.equal(await slots.step({ ...stage, token: 'next stage' }), null, 'the next stage waits behind the pending speed test');
+    assert(await slots.step(direct), 'the speed test starts between the queue jobs\' stages');
     await slots.release(direct.token);
+    assert(await slots.step({ ...stage, token: 'next stage' }));
+    await slots.release('next stage');
     const c = add('look-3', 'shared');
     for (const bad of [{ ram: 10.99 }, { vram: 11.99 }, { disk: 72 }, { vram: null }]) {
       readings = { ...good, ...bad };
@@ -111,28 +119,35 @@ async function main() {
     readings = good;
     const fourth = await add('look-4', 'shared').start();
     const fifth = add('look-5', 'shared');
-    readings = { ...good, ram: 50, vram: 40 };
+    // issue 3095: no job-count ceiling; a fifth job waits only for real room (here VRAM), never for a count
+    readings = { ...good, ram: 50, vram: 7 };
     assert.equal(await fifth.try(), 3);
+    readings = { ...good, ram: 50, vram: 40 };
+    // and with room, a fifth shared job really starts beside the four (no count ceiling)
+    const fifthRun = await fifth.start();
+    assert.equal(fs.readdirSync(path.join(q, 'running')).length, 5);
+    await fifthRun.finish();
+    const sixth = add('look-6', 'shared');
     const speed = add('speed-test', 'solo');
     assert.equal(await speed.try(), 3);
     await a.finish(); await b.finish(); await third.finish(7); await fourth.finish();
     assert(fs.existsSync(path.join(q, 'failed', 'look-3.bat')), 'the worker must file the real exit status');
     const solo = await speed.start();
-    assert.equal(await fifth.try(), 3);
+    assert.equal(await sixth.try(), 3);
     await solo.finish();
-    await (await fifth.start()).finish();
+    await (await sixth.start()).finish();
     const evidence = fs.readFileSync(path.join(q, 'logs', 'gpu_admission.log'), 'utf8').trim().split(/\r?\n/);
     assert(evidence.some(line => /hold look-3.*; RAM$/.test(line)));
     assert(evidence.some(line => /hold look-3.*; VRAM$/.test(line)));
     assert(evidence.some(line => /hold look-3.*; disk$/.test(line)));
     assert(evidence.some(line => /hold look-3.*; gpu_go\.txt$/.test(line)));
-    assert(evidence.some(line => /admit look-3.*jobs 2 \/ 4/.test(line)));
-    assert(evidence.some(line => /hold look-5.*; job ceiling$/.test(line)));
+    assert(evidence.some(line => /admit look-3.*jobs 2 running/.test(line)));
+    assert(evidence.some(line => /hold look-5.*; VRAM$/.test(line)));
     assert(evidence.some(line => /hold speed-test.*waiting to run solo/.test(line)));
-    assert(evidence.some(line => /admit speed-test.*jobs 0 \/ 4/.test(line)));
-    assert(evidence.some(line => /hold look-5.*; solo$/.test(line)));
-    for (const line of evidence.filter(line => /look-3|speed-test|hold look-5/.test(line))) console.log(line);
-    console.log('PASS GPU queue: third and fourth overlap, resource floors and ceiling hold, pause wins, speed runs alone');
+    assert(evidence.some(line => /admit speed-test.*jobs 0 running/.test(line)));
+    assert(evidence.some(line => /hold look-6.*; solo$/.test(line)));
+    for (const line of evidence.filter(line => /look-3|speed-test|look-5|hold look-6/.test(line))) console.log(line);
+    console.log('PASS GPU queue: third and fourth overlap, resource floors hold, a fifth starts with room (no count ceiling), pause wins, speed runs alone');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }
 main().catch(e => { console.error(e); process.exitCode = 1; });

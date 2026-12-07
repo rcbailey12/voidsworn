@@ -285,14 +285,15 @@ exit /b 0
 
 :relay
 echo [%date% %time%] relay start gpu=none "%~2" >> "%ST%"
+rem Artoo on PR 2969: the relay log lives in this run's locked LB_HOME, not a shared %%TEMP%% file another look can overwrite.
 set "LB_STRICT_RELAY="
 if "%LB_FRESH%"=="1" set "LB_STRICT_RELAY=-RequireAllFiles"
-powershell -NoProfile -ExecutionPolicy Bypass -File "%JW_TOOLS%\relay_push.ps1" "%~1" "%~2" results %LB_STRICT_RELAY% > "%TEMP%\look_bench_relay.txt" 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -File "%JW_TOOLS%\relay_push.ps1" "%~1" "%~2" results %LB_STRICT_RELAY% > "%LB_HOME%\relay_log.txt" 2>&1
 set "LB_RC=%ERRORLEVEL%"
-type "%TEMP%\look_bench_relay.txt" >> "%ST%"
+type "%LB_HOME%\relay_log.txt" >> "%ST%"
 if not "%LB_RC%"=="0" set "LB_RELAY_MISSING=1"
 rem The relay helper confirms the origin tip after sending. A skip is not a copy.
-findstr /b /r /c:"relayed: [0-9][0-9]* file(s).*; 0 over 10 MB listed as skipped" "%TEMP%\look_bench_relay.txt" > nul
+findstr /b /r /c:"relayed: [0-9][0-9]* file(s).*; 0 over 10 MB listed as skipped" "%LB_HOME%\relay_log.txt" > nul
 if errorlevel 1 set "LB_RELAY_MISSING=1"
 echo [%date% %time%] relay end gpu=none exit=%LB_RC% "%~2" >> "%ST%"
 exit /b 0
