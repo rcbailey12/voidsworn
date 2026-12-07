@@ -3,7 +3,8 @@ extends SceneTree
 # four ages across one frame, over a stand-in hull strip so its size reads against the hull length. Cloud Forward+ only:
 # no battle sky or lights. Before/after: run once on main's core.gd and once on the head.
 #   VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver vulkan \
-#     --resolution 1280x480 --path godot --script <abs path>/core_shot.gd -- <out.png> <faction>
+#     --resolution 1280x480 --path godot --script <abs path>/core_shot.gd -- <out.png> <faction> [camera distance, 70] [beat, 1]
+#     (run 3: a far camera, about 400, shows the pixel floor at battle distance)
 
 const FX := preload("res://fx/fx.gd")
 const RL := preload("res://render/look.gd")
@@ -38,7 +39,7 @@ func _setup() -> void:
 	var cam := Camera3D.new()
 	world.add_child(cam)
 	cam.fov = 45.0
-	cam.position = Vector3(0, 0, 70)
+	cam.position = Vector3(0, 0, float(args[2]) if args.size() > 2 else 70.0)
 	cam.current = true
 	fx = FX.new()
 	fx.manual = true
@@ -66,7 +67,9 @@ func _setup() -> void:
 		strip.material_override = grey
 		world.add_child(strip)
 		strip.position = Vector3(0, y, -6)
-		CORE.death_body(fx, s, Vector3(0, y, 0), Vector3.UP, -[0.08, 0.2, 0.35, 0.5][i], "cruiser", false)
+		var beat := float(OS.get_cmdline_user_args()[3]) if OS.get_cmdline_user_args().size() > 3 else 1.0
+		CORE.death_body(fx, s, Vector3(0, y, 0), Vector3.UP, -[0.08, 0.2, 0.35, 0.5][i] * (1.0 if beat == 1.0 else 0.4), "cruiser",
+			false, null, beat, 0.66 if beat == 1.0 else 0.27)
 	RenderingServer.global_shader_parameter_set("scene_t", 0.0)
 	process_frame.connect(_tick)
 

@@ -953,7 +953,8 @@ static func _scrap_data(fx, part: Node3D, source, spec: Dictionary, card_length:
 	# plates, the hull's own authored inside at its chart scale (debris.gd backing_material).
 	var back: ShaderMaterial = load("res://fx/layers/debris.gd").backing_material(fx, source, source.faction)
 	return {"mesh": mesh, "surface": patch["material"], "skin": _cold_shell(patch["material"]), "uv": patch["uv"],
-		"interior": back, "depth": depth, "inner_density": float(FRAGMENTS.inner_finish(source).get("density", 0.0))}
+		"interior": back, "depth": depth, "inner_density": float(FRAGMENTS.inner_finish(source).get("density", 0.0)),
+		"glass": source.faction == "ithar"}
 
 
 static func _mount_scrap(data: Dictionary) -> MeshInstance3D:
@@ -968,6 +969,8 @@ static func _mount_scrap(data: Dictionary) -> MeshInstance3D:
 	part.set_meta("pilot_interior", data["interior"])
 	part.set_instance_shader_parameter(&"rupture_depth_plane", data["depth"])
 	part.set_meta("pilot_inner_density", float(data.get("inner_density", 0.0)))
+	# Run 3 (Neon look r2: the Prism scrap backs read pale grey putty): a Glasswright scrap's back is its own glass.
+	part.set_instance_shader_parameter(&"glass", 1.0 if data.get("glass", false) else 0.0)
 	return part
 
 

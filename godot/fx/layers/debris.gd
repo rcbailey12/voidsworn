@@ -179,9 +179,11 @@ void fragment() {
 		METALLIC = 0.10;
 		ROUGHNESS = clamp(rough * 0.55, 0.08, 0.32);
 		SPECULAR = 0.9;
-		float stored = exp(-age / 2.6);
+		// Issue 3064 run 3 (Neon look r2): the stored light fades in about a second, and only the torn edge holds it, so a
+		// fresh pane reads as cut glass, not a glowing white paper strip (it was 2.6 s with a 1.1 edge)
+		float stored = exp(-age / 0.9);
 		float edge = smoothstep(0.55, 1.0, rim) * (0.55 + 0.45 * edge_n);
-		vec3 light = rim_col * (0.10 + 1.1 * edge) * stored;
+		vec3 light = rim_col * (0.04 + 0.6 * edge) * stored;
 		EMISSION = (light + mix(rim_col, spectral, 0.75) * fres * (0.35 + 0.65 * stored)) * fx_gain;
 	} else {
 		// the torn rim starts white-hot along most of the edge, narrows and reddens to the faction rim colour, then goes
