@@ -31,9 +31,11 @@ const HOLD := 0.60           # the cold light held on the torn faces after the s
 const HOLD_PEAK := 3.6       # r3 (Neon look 3139r2 item 6): 1.5 barely lit the ribs
 const MIST_AT := 0.20        # coolant mist leaves the gap this long after the split (r3: 0.5 came after the halves had parted)
 const MIST_LIFE := 1.60
-const MIST_SHARE := 0.80     # the mist's length, as a share of the beam
-const MIST_DENSITY := 0.95
-const MIST := Color(0.55, 0.68, 0.82)   # pale cool slate ozone, so it reads against space (the faction scorch is near black)
+const MIST_SHARE := 0.50     # the mist's length, as a share of the beam
+const MIST_DENSITY := 0.40
+const MIST_WIDTH := 0.40     # r4 (Neon look 3139r3): a thin stream like the split vents, not a pillow
+const MIST_FADE := 0.55      # its split-stream fade start (s), as fx_death _vent_split_face
+const MIST := Color(0.32, 0.42, 0.54)   # cool slate ozone (r4: 0.55-0.82 pillowed); the faction scorch is near black
 const TICKS := [0.85, 1.30, 1.75]   # late capacitor ticks after the arcs start (seconds)
 const TELL := Color(0.16, 0.52, 1.0)  # the seam tell's body: saturated electric blue, so AgX keeps it blue on pale steel
 const TIP := Color(0.62, 0.92, 1.0)   # the seam tell's running tip: cyan (Sunward's is orange)
@@ -311,9 +313,11 @@ static func split(fx, s, p: Vector3, away: Vector3, soft: bool, frame, reach: fl
 		var vel: Vector3 = inherited + lean * W * 0.10
 		var root: Vector3 = c.lerp(bar, 0.35) + along * half * (0.35 if i == 0 else -0.35)
 		var plume := PLUME.puff(fx, FACTION, root, lean, fx.now + MIST_AT + 0.08 * i, W * MIST_SHARE, MIST_LIFE, 1.0,
-			vel, MIST_DENSITY, 1.0, false)
+			vel, MIST_DENSITY, MIST_WIDTH, false)
 		if plume != null:
 			var m := plume.material_override as ShaderMaterial
+			m.set_shader_parameter("split_stream", true)
+			m.set_shader_parameter("split_fade_start_s", MIST_FADE)
 			m.set_shader_parameter("colour_sheath", Vector3(MIST.r, MIST.g, MIST.b))
 			m.set_shader_parameter("split_wisp_tint", Vector3(MIST.r, MIST.g, MIST.b))
 			plume.set_meta("meridian_mist", true)
@@ -345,6 +349,16 @@ static func pop(fx, src, p: Vector3, n: Vector3, at: float, soft: bool, frame = 
 		var r := SPARKS._rng(p, at, 0x3140)
 		SPARKS.spray(fx, r, p + nn * L * 0.004, nn, nn, at, tint, 4, half * 2.2, 0.8, L * 0.0012, 0.18, 0.32, 2.0, 0.1,
 			src.get_meta("death_velocity", Vector3.ZERO) * 0.5, 0.0)
+
+
+## A chain blast's crisp release before the split (fx_death _chain_blast): curved sparks off the plating, in place of
+## the shared kind 20 puff that read as white cotton on a Meridian hull (Neon look 3139r3). Its own seeded stream.
+static func chain_sparks(fx, s, p: Vector3, n: Vector3, inherited: Vector3) -> void:
+	var tint: Color = fx.spark_colour(FACTION, fx.SparkRole.DEATH)
+	if tint.a <= 0.0: return
+	var L: float = s.hull.L
+	SPARKS.spray(fx, SPARKS._rng(p, fx.now, 0x3141), p + n * L * 0.01, n, n, fx.now, tint, 6, L * 0.12, 0.7,
+		L * 0.0014, 0.2, 0.4, 2.2, 0.1, inherited, 0.02)
 
 
 ## A busbar arc across the gap (fx_death _arc_strike_inner): a bolt in place of the weapon ribbon, plus its fork.
