@@ -86,6 +86,12 @@ if not exist "%J%\repo\.git" git -c core.autocrlf=false clone -q --no-checkout "
 git -C "%J%\repo" cat-file -e %PIN_ARG% 2> nul || git -C "%J%\repo" fetch -q "%VT%\repo-mirror.git" %PIN_ARG% >> "%D%\log_receipt_clone.txt" 2>&1
 git -C "%J%\repo" checkout -q --force --detach %PIN_ARG% >> "%D%\log_receipt_clone.txt" 2>&1
 if errorlevel 1 (set "FAILED=preflight: receipt checkout at %PIN_ARG%, log_receipt_clone.txt" & goto done)
+rem ship_job runs every stage as %C%\tools\recipe\<stage>.bat from its slot checkout AT THE PIN (env.bat: REPO = that
+rem checkout), not from tools_live, so the pilot switches come from the pinned code. Prove the pin carries them.
+findstr /c:"RECIPE_DETAIL_PILOT" "%J%\repo\tools\recipe\5_paint_bake.bat" > nul || (set "FAILED=preflight: the pin's 5_paint_bake.bat has no RECIPE_DETAIL_PILOT" & goto done)
+findstr /c:"RECIPE_LOD_TIMING" "%J%\repo\tools\recipe\6_lod.bat" > nul || (set "FAILED=preflight: the pin's 6_lod.bat has no RECIPE_LOD_TIMING" & goto done)
+findstr /c:"MEASURED FLOOR MISS" "%J%\repo\tools\recipe\detail_check.py" > nul || (set "FAILED=preflight: the pin's detail_check.py has no floor-miss marker" & goto done)
+echo 0 the pin carries RECIPE_DETAIL_PILOT, RECIPE_LOD_TIMING and the floor-miss marker (stages run from the pinned slot) >> "%RES%"
 echo 0 preflight PASS >> "%RES%"
 
 rem ---- 1 and 2. every hull: ship job, then its receipt
