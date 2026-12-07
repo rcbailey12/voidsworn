@@ -50,6 +50,7 @@ if "%OJ_LEAN_SLOT%"=="1" powershell -NoProfile -ExecutionPolicy Bypass -File "%O
 set "VS_WORLD_CACHE="
 set "VS_LOAD_CLOCK_SEED=31"
 set "VS_LOAD_CLOCK_QUICK_SEED=1001"
+rem PC_GPU_SOLO_WHY=times battle loading from the click to the first order, stage off and on (main/load_clock.gd)
 set "PC_GPU_MODE=solo"
 set "VS_BATTLE_STAGE=0"
 call :set loadclock_nostage
