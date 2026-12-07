@@ -519,6 +519,7 @@ void fragment() {
 		float ka = dot(lp, kd);
 		float kr = length(lp - kd * ka) / (0.1 * maxR);
 		// the flare where it gave way: a local burst at the breach, broken up by the field's own pattern
+		float add2 = 0.0;   // light that keeps its strength face-on (glass ridges and glints), see the end of the break
 		float add = ka > 0.0 ? exp(-ba * 9.0) * exp(-kr * kr / 3.0) * 1.5 * calm * (0.45 + 0.55 * pat) * (0.4 + 0.6 * fres) : 0.0;
 		float alive = 1.0 - smoothstep(bp - bw * 0.85, bp + bw * 0.85, dist);
 		float bd = (dist - bp) / bw;
@@ -553,13 +554,16 @@ void fragment() {
 			float br = exp(-dr * dr);
 			float bg = exp(-dg * dg);
 			float bb = exp(-db * db);
-			float ridge = smoothstep(0.07, 0.0, fv.x);
+			float ridge = smoothstep(max(0.1, wpx * 0.42 * 1.5), 0.0, fv.x);   // at least about 1.5 px wide
 			float face = 0.15 + 0.35 * fr;
 			float glint = smoothstep(0.0, 0.02, passed) * exp(-max(passed - fv.y * 0.06, 0.0) / 0.05) * ridge * 0.7 * calm;
 			float hs = br + bg + bb;
 			vec3 hue = vec3(1.0, 0.16, 0.22) * br + vec3(0.18, 1.0, 0.42) * bg + vec3(0.22, 0.38, 1.0) * bb;
 			vec3 gc = rainbow(fr);
-			add += hs * (face + 0.9 * ridge) * env + glint * env;
+			// the faces stay faint and grazing-lit; the ridges and glints keep most of their light face-on, so the cascade
+			// still reads at the battle camera and over a pale hull (Neon r3)
+			add += hs * face * env;
+			add2 += hs * 1.2 * ridge * env + glint * 1.3 * env;
 			C = mix(C, (hue / max(hs, 1e-3) * hs + gc * glint) / max(hs + glint, 1e-3) * length(col) * 0.5,
 				clamp(hs + glint, 0.0, 1.0) * (1.0 - 0.6 * fx_calm));
 			alive = 1.0 - smoothstep(bp - bw, bp + bw * 0.5, dist);
@@ -573,14 +577,19 @@ void fragment() {
 			add += crack + sheet * pat + band * 0.6 + rim_tear * 0.5;
 			hot += crack * 0.4;
 		} else {
-			// Hullbreakers: the field sputters out in patches; each patch stutters (slow breathing under reduce flashing)
+			// Hullbreakers: the field sputters out in patches. Each patch dies at its own moment, stutters as it goes (slow
+			// breathing under reduce flashing) and is dark once dead; only patches still holding show their seams (Neon r3:
+			// the seams stayed lit behind the band and after the close)
 			vec3 pc;
 			vec2 pv = vor3(lp * 0.4 + vec3(2.3, 5.1, 0.7), pc);
-			float stut = mix(mix(0.35, 1.0, step(0.45, h21(vec2(pv.y * 31.0, floor(scene_t * 4.5))))), 0.8, fx_calm);
+			float stut = mix(mix(0.05, 1.0, step(0.45, h21(vec2(pv.y * 31.0, floor(scene_t * 4.5))))), 0.8, fx_calm);
 			float pdie = passed + pv.y * 0.07;
 			alive = 1.0 - smoothstep(-0.02, 0.02, pdie);
-			float seam = smoothstep(0.06, 0.0, pv.x) * exp(-max(-pdie, 0.0) / 0.1) * 0.9;
-			add += (band * 0.8 + seam) * stut + rim_tear * 0.6;
+			float holding = step(pdie, 0.02);
+			float pd = pdie / bw;
+			float pband = exp(-pd * pd) * 2.0 * env;
+			float seam = smoothstep(0.06, 0.0, pv.x) * exp(-max(-pdie, 0.0) / 0.06) * holding * 0.9 * env;
+			add += (pband * 0.8 + seam + exp(-pd * pd * 4.5) * 0.66 * env) * stut;
 		}
 		// the knot where the field closes into the breach: measured across the hull from the breach line, so a long
 		// broadside never turns into a slab, and gone a few tenths of a second after the close (Neon r1)
@@ -591,7 +600,7 @@ void fragment() {
 		// and the whole break ends clean shortly after the close; glass keeps its light at the grazing edges, not on
 		// the faces turned to the camera
 		float endf = 1.0 - smoothstep(brk_close + 0.1, brk_close + 0.35, ba);
-		total = total * alive + add * life * mix(0.6 + 0.4 * fres, 0.25 + 0.75 * fres, gw) * endf;
+		total = total * alive + (add * mix(0.6 + 0.4 * fres, 0.25 + 0.75 * fres, gw) + add2 * (0.55 + 0.45 * fres)) * life * endf;
 		contact *= alive;
 		hot += (band * 0.25 + rim_tear * 0.3) * (1.0 - gw);
 	}
