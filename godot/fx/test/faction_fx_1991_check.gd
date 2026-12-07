@@ -9,6 +9,7 @@ const CORE := preload("res://fx/layers/core.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const BLOCKERS := preload("res://world/blocker_visuals.gd")
 const GUARD := preload("res://tools/ci/check_guard.gd")
+const LAYERS := preload("res://fx/fx_layers.gd")
 
 var failures := 0
 
@@ -111,8 +112,14 @@ func _check_directorate_hits(fx: FX, s) -> void:
 	WEAP._shell_hit(fx, "macro", 2, s, at, fx.now, Color(1.0, 0.4, 0.1), Vector3.FORWARD, 1.0)
 	var shell_motes := _metal_droplets(fx).size()
 	WEAP._crit(fx, s, at, fx.now + 0.3, 1.0, Color(1.0, 0.4, 0.1))
-	_check(fx._lev.size() == 2, "Directorate shell hit and crit each light the hull")
-	for light in fx._lev:
+	# Issue 3212: the flash layer is on by default, and its hit adds one short white-lifted kiss of the same glow (the
+	# 2419 flash look every approved capture used). The hull lights themselves still match the glow exactly.
+	var kiss := Color(glow.r, glow.g, glow.b).lerp(Color(1, 1, 1), 0.55)
+	var hull_lights := fx._lev.filter(func(l): return not (l[4] as Color).is_equal_approx(kiss))
+	var kisses := fx._lev.size() - hull_lights.size()
+	_check(hull_lights.size() == 2, "Directorate shell hit and crit each light the hull")
+	_check(kisses == (1 if LAYERS.on("flash") else 0), "the flash layer adds one glow-tinted kiss, only when on (got %d)" % kisses)
+	for light in hull_lights:
 		_check((light[4] as Color).is_equal_approx(glow), "Directorate shell and crit light match the damage glow")
 	var droplets := _metal_droplets(fx)
 	_check(shell_motes > before and droplets.size() > shell_motes, "Directorate shell hit and crit each throw compact droplets")
