@@ -288,7 +288,9 @@ Put one declaration in the queued wrapper. Use `rem PC_GPU_QUEUE=staged 1 4` for
 `rem PC_GPU_QUEUE=shared 1 4` for a job that needs an uninterrupted booking, or `rem PC_GPU_QUEUE=solo` for a speed test.
 A solo step (a timed step in a staged job, or a direct speed test) waits only for GPU steps live now, so it starts at the
 next step boundary; while it waits or runs, other jobs' next steps (a shared job's stages too) and new queue dispatch hold
-behind it (issue 3182). Set `PC_GPU_MODE=solo` only around steps that measure frame or load time, never around picture
+behind it (issue 3182). Its admission timeout pauses while it waits behind a live solo claim or drains live jobs admitted
+before its wait began; the wait log marks that as draining time. A job admitted later, a dead claim, or a RAM, VRAM or disk
+shortfall alone still counts (issue 3195). Set `PC_GPU_MODE=solo` only around steps that measure frame or load time, never around picture
 captures or clips; `node tools/pc/solo_steps_lint.js` checks every job bat, and a step that needs solo for another reason
 says so on the line above the set: `rem PC_GPU_SOLO_WHY=<reason>`.
 A staged job checks RAM, disk, GPU clearance and warm checkout availability before launch. It reserves no GPU or VRAM.
