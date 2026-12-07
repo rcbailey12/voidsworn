@@ -614,8 +614,8 @@ func _check_skin_cut() -> void:
 		# Run 9 (Neon look r8): cracks about halfway back toward run 7's contrast; the skin round a pod curving off stays.
 		_check(code.contains("fx_surface_tone *= 1.0 - 0.72 * fx_crack;") and code.contains("band * 0.62 + core * 0.30")
 			and code.contains("h < -R * 0.3 && plane2 > (R * 0.7) * (R * 0.7)")
-			and code.contains("dot(normalize(fx_hull_n), normalize(plane_d)) > 0.55")
-			and code.contains("&& edge > -R * 0.12 && abs(dot(NORMAL, VIEW)) < 0.25;")
+			and code.contains("fx_ax < 0.2 && fx_ax > -0.2 && dot(normalize(fx_hull_n), normalize(plane_d)) > 0.75")
+			and code.contains("&& edge > -R * 0.12;") and not code.contains("abs(dot(NORMAL, VIEW)) < 0.25")
 			and code.contains("if (fx_kept > 0.0) {")
 			and code.contains("if (edge < -R * 0.035 && !fx_keep_skin) { discard; }")
 			and code.contains("clamp(length(fx_tilt) / 0.08, 0.0, 1.0)"),

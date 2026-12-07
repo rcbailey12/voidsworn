@@ -596,12 +596,16 @@ float fx_kept = 0.0;         // run 11: skin kept at a heavy wound's edge where 
 	// Run 10 (Neon look r9: white blades on B16_23's rib walls): only skin curving outward, away from the wound centre (a
 	// silhouette falling off), never a rib's side wall, and the kept skin still gets the lip's matte, no-sheen finish below.
 	// Run 11 (Neon look r10: one white bar left across B16_23 wound 1 at 12:00, an upward rib ledge inside the mouth that
-	// passed that test): only a thin band just inside the outline, and only skin turned nearly edge-on to the camera (a
-	// silhouette curving off), is kept; it is fully matte with no sheen, rim or coat (fx_kept below). The rest is cut.
+	// passed that test): only a thin band just inside the outline is kept, and it is fully matte with no sheen, rim or coat
+	// (fx_kept below), so a ledge left there reads as the dark torn lip, never a lit bar. The rest is cut.
+	// Run 11b (Artoo on PR 3045): the cut is decided in hull space only (no view term), so skin never pops in and out as the
+	// camera turns: the kept skin must curve off the wound's plane (its normal between the plane and the axis, mostly
+	// outward along the plane), not stand as a wall facing back across it.
 	float edge = fx_mouth_edge(i, x, y, R);
+	float fx_ax = dot(normalize(fx_hull_n), fx_axes[i].xyz);
 	bool fx_keep_skin = fx_bowl && !fx_back_face && h < -R * 0.3 && plane2 > (R * 0.7) * (R * 0.7)
-			&& dot(normalize(fx_hull_n), fx_axes[i].xyz) < 0.2 && dot(normalize(fx_hull_n), normalize(plane_d)) > 0.55
-			&& edge > -R * 0.12 && abs(dot(NORMAL, VIEW)) < 0.25;
+			&& fx_ax < 0.2 && fx_ax > -0.2 && dot(normalize(fx_hull_n), normalize(plane_d)) > 0.75
+			&& edge > -R * 0.12;
 	if (fx_keep_skin) { fx_kept = 1.0; }
 	if (fx_bowl && !fx_keep_skin && h > -R * 0.5 && h < R * 0.5) {
 		// Issue 3019 run 6/7: broken armour round the wound (the broken plate outline and its cracks, real cuts).
