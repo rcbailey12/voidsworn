@@ -60,9 +60,12 @@ effect: a weapon hit, a shield response, a trail, a death.
   example no smoke on Glasswright), and keep each faction's own cue in its layer (Eclipse's violet-white fire, Chorus
   acid fume). The layers live in `godot/fx/layers/`, picked by `VS_LAYER_SPLIT` (godot/fx/fx_layers.gd). A set becomes the
   runtime default only in its switch-on PR, after a PC frame-time check with every layer on passes. Issue 3123 switched on
-  the weapon layers (muzzle, body, trail, impact, shield: waves 2436 and 2822), so unset now means those; `off` is the
-  old flat look and is the only valid control arm for a before/after run (never empty); `all` adds the 2419 death and
-  hit layers except scorch, which stay opt-in until their own switch-on; scorch is never in `all` (it undoes PR 3051's
+  the weapon layers (muzzle, body, trail, impact, shield: waves 2436 and 2822); issue 3212 widened the default to
+  everything `all` gives, the 2419 death and hit layers too, because every approved look (Chorus death R506, weapon
+  layers 2436, deaths and hits since 2419) was captured that way. So unset, the shipped exe and an editor run all mean
+  `all`; `weapons` keeps the weapon-only set for comparisons; `off` is the old single-pass look and is the only valid
+  control arm for a before/after run (never empty). fx/test/layer_default_3212_check.gd fails if a plain run loses a
+  layer or if project.godot, the export presets or a root launcher sets the switch. Scorch is never in `all` (it undoes PR 3051's
   fix) and a run names it only on purpose (`all,scorch`, the Chorus rupture recipe). Receipts log the resolved list (`fx_layers.gd resolved()`).
   Frame-time job: contrib/opus/pc/3123/OPUS3123_FRAMETIME.bat (off, default and all arms). Method and costs:
   contrib/opus/experiments/layer_split_fx/NOTES.md (issue 2419, PR 2428). The rollout to the other factions and hit types

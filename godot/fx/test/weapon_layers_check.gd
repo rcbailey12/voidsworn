@@ -389,18 +389,19 @@ func _ordnance_impact_ladder() -> void:
 	_check(widths[0] < widths[1] and widths[1] < widths[2], "rocket < torpedo < star hull flash widths: %s" % [widths])
 
 
-# Issue 3123: with nothing set the game draws the weapon layers (R485); "off" is the only control arm.
+# Issue 3123, widened by issue 3212: with nothing set the game draws every layer "all" gives (R485); "off" is the only
+# control arm and "weapons" keeps the issue 3123 weapon-only set for comparisons.
 func _switch_default() -> void:
-	var cases := [["", LAYERS.DEFAULT], ["off", []], ["none", []], ["weapons", LAYERS.DEFAULT],
-		["weapons,sparks", ["sparks"] + LAYERS.DEFAULT], ["all", LAYERS.LAYERS.filter(func(l): return l != "scorch")], ["all,scorch", LAYERS.LAYERS], ["muzzle,impact", ["muzzle", "impact"]]]
+	var all_but_scorch: Array = LAYERS.LAYERS.filter(func(l): return l != "scorch")
+	var cases := [["", all_but_scorch], ["off", []], ["none", []], ["weapons", LAYERS.WEAPONS],
+		["weapons,sparks", ["sparks"] + LAYERS.WEAPONS], ["all", all_but_scorch], ["all,scorch", LAYERS.LAYERS], ["muzzle,impact", ["muzzle", "impact"]]]
 	for c in cases:
 		OS.set_environment("VS_LAYER_SPLIT", c[0])
 		LAYERS.reset()
 		var got: Array = LAYERS.resolved()
 		_check(got == c[1], "VS_LAYER_SPLIT=%s resolves to %s (got %s)" % [c[0] if c[0] != "" else "<unset>", c[1], got])
 	# Neon blocker 3 (issue 3146): scorch on would undo PR 3051 (flat orange hull patches), so it is never a default
-	var opt_in := ["flash", "core", "debris", "smoke", "sparks", "scorch"]
-	_check(opt_in.all(func(l): return not LAYERS.DEFAULT.has(l)), "the 2419 death and hit layers (scorch too) stay opt-in")
+	_check(not LAYERS.DEFAULT.has("scorch"), "scorch stays opt-in")
 	OS.set_environment("VS_LAYER_SPLIT", "")
 	LAYERS.reset()
 	_check(not LAYERS.on("scorch") and LAYERS.mod("scorch") == null, "unset leaves the scorch layer off and unloaded")
