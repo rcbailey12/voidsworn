@@ -1,0 +1,14 @@
+{
+ "about": "Issue 3064: death debris wears the dying hull. The slice ships V16_37 (Sunward Vigil) and I15_11 (Glasswright Prism) die by blast, plus the Directorate cruiser H9_23 whose death throws the most Jolt plates; clips sample each kill through 4 s at 30 fps, stills at +0.6, +1.2, +2.0 and +3.0 s. Run control (main) and the PR head from the same rows file, same seeds.",
+ "cameras": [170, 26],
+ "cell": [960, 540],
+ "crop": {"170": [960, 540], "26": [1920, 1080]},
+ "rows": [
+  {"id": "d3064_V16_37_clip", "group": "3064 death debris", "label": "V16_37 Sunward Vigil death, debris clip", "tgt": ["voidsworn", "Cruiser"], "expect_code": "V16_37", "do": "death", "cause": "blast", "clip": true, "strict": true, "windows": [["event", 0, 121]]},
+  {"id": "d3064_I15_11_clip", "group": "3064 death debris", "label": "I15_11 Glasswright Prism death, debris clip", "tgt": ["ithar", "Cruiser"], "expect_code": "I15_11", "do": "death", "cause": "blast", "clip": true, "strict": true, "windows": [["event", 0, 121]]},
+  {"id": "d3064_H9_23_clip", "group": "3064 death debris", "label": "H9_23 Directorate cruiser death, Jolt plate clip", "tgt": ["hegemony", "Cruiser"], "expect_code": "H9_23", "do": "death", "cause": "blast", "clip": true, "strict": true, "windows": [["event", 0, 121]]},
+  {"id": "d3064_V16_37_stills", "group": "3064 death debris", "label": "V16_37 death +0.6 / +1.2 / +2.0 / +3.0 s", "tgt": ["voidsworn", "Cruiser"], "expect_code": "V16_37", "do": "death", "cause": "blast", "strict": true, "windows": [["event", 0.6, 1], ["event", 1.2, 1], ["event", 2.0, 1], ["event", 3.0, 1]], "key": 1},
+  {"id": "d3064_I15_11_stills", "group": "3064 death debris", "label": "I15_11 death +0.6 / +1.2 / +2.0 / +3.0 s", "tgt": ["ithar", "Cruiser"], "expect_code": "I15_11", "do": "death", "cause": "blast", "strict": true, "windows": [["event", 0.6, 1], ["event", 1.2, 1], ["event", 2.0, 1], ["event", 3.0, 1]], "key": 1},
+  {"id": "d3064_H9_23_stills", "group": "3064 death debris", "label": "H9_23 death +0.6 / +1.2 / +2.0 / +3.0 s", "tgt": ["hegemony", "Cruiser"], "expect_code": "H9_23", "do": "death", "cause": "blast", "strict": true, "windows": [["event", 0.6, 1], ["event", 1.2, 1], ["event", 2.0, 1], ["event", 3.0, 1]], "key": 1}
+ ]
+}

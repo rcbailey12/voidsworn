@@ -28,16 +28,43 @@ global uniform float fx_gain;
 instance uniform float spawn_t = -100.0;
 instance uniform vec3 rim_col = vec3(0.0);
 instance uniform vec3 paint = vec3(0.0);
-instance uniform vec3 cut_col = vec3(0.0);
 instance uniform vec3 scorch_col = vec3(0.0);
 instance uniform vec4 chart_u = vec4(0.0);
 instance uniform vec2 chart_v = vec2(0.0);
-instance uniform vec2 finish = vec2(0.64, 0.4);
-uniform bool textured = false;
-uniform sampler2D hull_color : source_color, filter_linear_mipmap, repeat_enable;
+// Issue 3064: the struck hull's own finish (roughness, metallic, specular, normal-map strength).
+instance uniform vec4 skin_finish = vec4(0.64, 0.4, 0.5, 0.0);
 instance uniform float glass = 0.0;
+// Issue 3064 run 2: x the hull's micro-detail cycles per world unit, y its inside chart's cycles per world unit, z this
+// mesh's world units per mesh unit (1 on a Jolt plate, the throw scale on a pilot scrap).
+instance uniform vec3 surface_k = vec3(0.0, 0.0, 1.0);
+uniform bool textured = false;
+uniform bool has_orm = false;
+uniform sampler2D hull_color : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D hull_orm : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D hull_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+// The hull's faction micro-detail layer (issue 1777), as the live hull draws it over its paint.
+uniform bool has_detail = false;
+uniform sampler2D detail_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D detail_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+// The back face: the hull's own authored inside (Interior Kit liner or Glasswright glass), never a flat colour.
+uniform bool has_inner = false;
+uniform bool inner_trusted = false;
+uniform bool inner_has_orm = false;
+uniform vec3 inner_tint = vec3(1.0);
+uniform vec3 inner_finish = vec3(0.7, 0.3, 0.0);
+uniform bool inner_glass = false;
+uniform sampler2D inner_color : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D inner_orm : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D inner_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+// A pilot scrap's cut and underside surface: every face of it is the plate's back (no rim, wall or outer face).
+uniform bool backing = false;
+""" + RUPTURE.SECTION_UNIFORMS + RUPTURE.SECTION + """
 varying vec3 lp;
 varying float rim;
+varying float wall;
+varying float side;
+varying vec2 flat_uv;
+varying vec3 local_n;
 float eh(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
 float en(vec3 p) {
 	vec3 i = floor(p);
@@ -46,35 +73,125 @@ float en(vec3 p) {
 	return mix(mix(mix(eh(i), eh(i + vec3(1.0, 0.0, 0.0)), f.x), mix(eh(i + vec3(0.0, 1.0, 0.0)), eh(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
 		mix(mix(eh(i + vec3(0.0, 0.0, 1.0)), eh(i + vec3(1.0, 0.0, 1.0)), f.x), mix(eh(i + vec3(0.0, 1.0, 1.0)), eh(i + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z);
 }
-void vertex() { lp = VERTEX; rim = COLOR.r; }
+// The hit fragments' normal-map basis: built from the hull chart's own screen gradients.
+vec3 mapped_normal(vec3 n, vec3 dx, vec3 dy, vec2 ux, vec2 uy, vec2 tilt) {
+	vec3 t = cross(dy, n) * ux.x + cross(n, dx) * uy.x;
+	vec3 b = cross(dy, n) * ux.y + cross(n, dx) * uy.y;
+	float scale = max(dot(t, t), dot(b, b));
+	return normalize(n + (t * tilt.x + b * tilt.y) * inversesqrt(max(scale, 1e-12)));
+}
+// COLOR: r 0 at the plate's middle to 1 on its torn rim, g 1 on the torn wall, b 1 on the outer face (across the wall, 0
+// at the inner face). UV is the flat plate before its fold, in world units, so the hull chart does not stretch over the bend.
+void vertex() {
+	lp = VERTEX;
+	local_n = NORMAL;
+	rim = COLOR.r; wall = COLOR.g; side = COLOR.b * 2.0 - 1.0; flat_uv = UV;
+	if (backing) {
+		// The scrap's own geometry has no plate chart: project its local shape along its flattest axis instead.
+		vec3 a = abs(NORMAL);
+		flat_uv = a.y >= max(a.x, a.z) ? VERTEX.xz : (a.x >= a.z ? VERTEX.zy : VERTEX.xy);
+		rim = 0.0; wall = 0.0; side = -1.0;
+	}
+}
 void fragment() {
 	float age = max(scene_t - spawn_t, 0.0);
 	float g = en(lp * 9.0);
 	float edge_n = en(lp * 5.0 + 3.0);
-	vec2 chart = chart_u.xy + lp.x * chart_u.zw + lp.z * chart_v;
-	vec3 skin = paint * (textured ? texture(hull_color, chart).rgb : vec3(1.0));
-	vec3 base = mix(skin, cut_col, smoothstep(0.80, 1.0, rim));
+	vec2 chart = chart_u.xy + flat_uv.x * chart_u.zw + flat_uv.y * chart_v;
+	vec2 cdx = dFdx(chart);
+	vec2 cdy = dFdy(chart);
+	vec3 px = dFdx(VERTEX);
+	vec3 py = dFdy(VERTEX);
+	// Outside: the dying ship's own paint, ORM and normal map at the patch the plate tore from (issue 3064, R546).
+	vec3 skin = paint;
+	vec3 orm = vec3(1.0);
+	vec2 tilt = vec2(0.0);
+	if (textured) {
+		skin *= textureGrad(hull_color, chart, cdx, cdy).rgb;
+		orm = has_orm ? textureGrad(hull_orm, chart, cdx, cdy).rgb : vec3(1.0);
+		tilt = (textureGrad(hull_normal, chart, cdx, cdy).xy * 2.0 - 1.0) * skin_finish.w;
+	}
+	float scorch = smoothstep(0.78, 1.0, rim) * mix(0.25, 0.69, g) * (1.0 - wall);
+	// The hull's micro-detail layer over the paint, at the hull's own scale (the live hull's grain and fine seams).
+	vec2 dc = flat_uv * surface_k.z * surface_k.x;
+	vec2 ddx = dFdx(dc);
+	vec2 ddy = dFdy(dc);
+	vec4 dt = has_detail ? textureGrad(detail_albedo, dc, ddx, ddy) : vec4(1.0, 1.0, 1.0, 0.0);
+	vec2 dtilt = has_detail ? (textureGrad(detail_normal, dc, ddx, ddy).xy * 2.0 - 1.0) * dt.a * max(skin_finish.w, 1.0) : vec2(0.0);
+	skin = mix(skin, skin * dt.rgb, dt.a);
+	vec3 outside = mix(skin * (1.0 - 0.58 * scorch), scorch_col, 0.3 * scorch);
+	// Inside and torn faces: the shared interior path (the same section roles as the hit fragments, wound and wreck).
+	float back = (1.0 - wall) * (1.0 - step(0.0, side));
+	vec4 room_finish;
+	vec3 room = section_colour(lp * 4.0, wall > 0.5 ? clamp(0.5 - side * 0.5, 0.0, 1.0) : 0.72, wall > 0.5 ? 3 : 0,
+		interior_roles, interior_cut, 0.0, interior_wall_max, room_finish);
+	// The back face (Neon look r1): the hull's own inside material on its own chart scale, with its ORM and normal relief.
+	// Untrusted (older) inside keeps only its texture's light and dark in the liner role, as the wreck interior does.
+	// With no authored inside, the same plate seen bare: the hull map's light and dark in the liner role, its relief.
+	vec3 lum = vec3(0.2126, 0.7152, 0.0722);
+	vec2 ic = flat_uv * surface_k.z * surface_k.y + chart_u.xy * 3.7;
+	vec2 idx = dFdx(ic);
+	vec2 idy = dFdy(ic);
+	vec3 inner;
+	vec3 iorm;
+	vec2 itilt;
+	if (has_inner) {
+		vec3 it = textureGrad(inner_color, ic, idx, idy).rgb;
+		float im = dot(textureLod(inner_color, ic, 14.0).rgb, lum);
+		inner = inner_trusted ? inner_tint * it : room * clamp(dot(it, lum) / max(im, 0.02), 0.4, 1.8);
+		iorm = inner_has_orm ? textureGrad(inner_orm, ic, idx, idy).rgb : vec3(1.0, inner_finish.x, inner_finish.y);
+		itilt = (textureGrad(inner_normal, ic, idx, idy).xy * 2.0 - 1.0) * inner_finish.z;
+	} else {
+		float sm = textured ? dot(textureLod(hull_color, chart, 14.0).rgb, lum) : 1.0;
+		float sl = textured ? dot(textureGrad(hull_color, chart, cdx, cdy).rgb, lum) : 1.0;
+		inner = (wall > 0.5 ? interior_roles[0] * room_finish.x : room) * clamp(sl / max(sm, 0.02), 0.4, 1.8) * mix(0.82, 1.12, g);
+		iorm = vec3(room_finish.x * orm.r, clamp(0.62 + 0.16 * g, 0.0, 1.0), 0.36);
+		itilt = -tilt;
+	}
+	// R420: an inside wall is at most the faction's ceiling, held by scaling so the hue stays (the wreck interior's rule).
+	float inner_mean = (inner.r + inner.g + inner.b) / 3.0;
+	inner *= inner_mean > interior_wall_max && !(has_inner && inner_glass) ? interior_wall_max / inner_mean : 1.0;
+	vec3 base = mix(outside, inner, back);
+	float metal = mix(clamp(skin_finish.y * (has_orm ? orm.b : 1.0), 0.0, 1.0), clamp(iorm.b, 0.0, 1.0), back);
+	float rough = mix(clamp(skin_finish.x * (has_orm ? orm.g : 1.0) + 0.13 * scorch, 0.18, 0.96), clamp(iorm.g, 0.18, 0.96), back);
+	float ao = mix(has_orm ? orm.r : 1.0, iorm.r, back);
+	vec3 n = mapped_normal(NORMAL, px, py, cdx, cdy, tilt * (1.0 - back));
+	n = mapped_normal(n, px, py, ddx, ddy, dtilt);
+	n = mapped_normal(n, px, py, idx, idy, itilt * back);
+	if (wall > 0.5) {
+		// The torn wall: thin paint on the outer face, the darker liner on the inner face, bright torn alloy between.
+		float skin_band = smoothstep(0.34, 0.42, side);
+		float liner = 1.0 - smoothstep(-0.48, -0.40, side);
+		vec3 torn = room * mix(0.74, 1.18, g);
+		base = mix(mix(torn, inner, liner), outside * 0.59, skin_band);
+		metal = mix(0.83, 0.27, max(skin_band, liner));
+		rough = mix(0.32 + 0.15 * g, 0.72, max(skin_band, liner));
+		ao = room_finish.x;
+	}
+	NORMAL = n;
+	AO = ao;
 	if (glass > 0.5) {
-		// a pane of pearl glass: smooth, bright where it faces the light, a rainbow fringe at grazing angles, and the
-		// stored light inside fading slowly from the torn edge inward (never orange)
+		// a pane of the Glasswright's own glass: smooth, bright where it faces the light, a rainbow fringe at grazing angles,
+		// and the stored light inside fading slowly from the torn edge inward (never orange)
 		float fres = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 3.0);
 		vec3 spectral = clamp(abs(fract(fres * 1.4 + lp.x * 0.9 + lp.z * 0.6 + vec3(0.0, 0.333, 0.667)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-		ALBEDO = base * mix(0.55, 0.85, g);
-		METALLIC = 0.0;
-		ROUGHNESS = 0.08 + 0.1 * g;
+		ALBEDO = base * mix(0.82, 1.0, g);
+		METALLIC = 0.10;
+		ROUGHNESS = clamp(rough * 0.55, 0.08, 0.32);
 		SPECULAR = 0.9;
-		float stored = exp(-age / 2.6);
+		// Issue 3064 run 3 (Neon look r2): the stored light fades in about a second, and only the torn edge holds it, so a
+		// fresh pane reads as cut glass, not a glowing white paper strip (it was 2.6 s with a 1.1 edge)
+		float stored = exp(-age / 0.9);
 		float edge = smoothstep(0.55, 1.0, rim) * (0.55 + 0.45 * edge_n);
-		vec3 light = rim_col * (0.10 + 1.1 * edge) * stored;
+		vec3 light = rim_col * (0.04 + 0.6 * edge) * stored;
 		EMISSION = (light + mix(rim_col, spectral, 0.75) * fres * (0.35 + 0.65 * stored)) * fx_gain;
 	} else {
-		// torn plate of the ship's own metal, sooted toward the tear; the torn rim starts white-gold along most of the
-		// edge, narrows and reddens to the faction rim colour, then goes dark (about two seconds)
-		float soot = smoothstep(0.25, 0.75, en(lp * 3.0 + 7.0)) * (0.45 + 0.55 * rim);
-		vec3 metal = base * (0.75 + 0.5 * g);
-		ALBEDO = mix(metal, scorch_col, soot * 0.5);
-		METALLIC = mix(finish.y, finish.y * 0.4, soot);
-		ROUGHNESS = mix(finish.x, 0.9, soot);
+		// the torn rim starts white-hot along most of the edge, narrows and reddens to the faction rim colour, then goes
+		// dark (about two seconds)
+		ALBEDO = base;
+		METALLIC = metal;
+		ROUGHNESS = rough;
+		SPECULAR = mix(skin_finish.z, 0.5, max(back, wall));
 		float hot = exp(-age / 0.22);
 		float warm = exp(-age / 1.25);
 		float reach = mix(0.9, 0.55, hot);
@@ -370,8 +487,12 @@ static func organic_death_throw(fx, look: Dictionary, paint: Dictionary, p: Vect
 # The core throw out of the bite (fx_death.gd _throw_frags): today's physics plates (same calls, same counts) plus a
 # graded cloud of pooled fragments painted from the hull at the bite. p is just outside the bite, out_w its outward.
 static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3, big: bool, frame = null) -> void:
-	# The real cut supplies all solid glass. A full-size second hull of pilot plates hides it.
-	if D._glass_shard_death(s): return
+	# The real cut supplies the big solid glass. A full-size second hull of pilot plates hides it, so only a few small
+	# panes of the hull's own glass fly with the cut (issue 3064 run 2: the slice Prism threw no Jolt debris at all).
+	if D._glass_shard_death(s):
+		D._spawn_ship_debris(fx, s, p, inherited + out_w * s.hull.L * 0.05, 3 if big else 2, s.hull.L * 0.03,
+			D.STORY_DEBRIS_DAMP if fx.death_story else 0.0, false, frame)
+		return
 	var L: float = s.hull.L
 	var wet: Dictionary = D.rupture_palette(s)
 	if not wet.is_empty():
@@ -383,6 +504,9 @@ static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3
 	if D._sunward_tear(s):
 		if PILOT.fracture(fx, s, key, pose, inherited, p):
 			if on_surface: fx.record_surface_origin(s, "death debris", p, pose)
+			# Issue 3064 run 2: a few Jolt plates in the Vigil's own finish fly with the authored scrap.
+			D._spawn_ship_debris(fx, s, p, inherited + out_w * L * 0.05, 3 if big else 2, L * 0.025,
+				D.STORY_DEBRIS_DAMP if fx.death_story else 0.0, false, frame)
 		else:
 			D._spawn_pilot_fallback(fx, s, p, inherited + out_w, L * 0.03, D.STORY_DEBRIS_DAMP, frame)
 		return
@@ -475,35 +599,80 @@ static func shed(fx, faction: String, p: Vector3, t: float, life: float, vel: Ve
 		paint, _profile(r, faction == "ithar", false), false, finish)
 
 
-# One material per live colour map, shared by all body plates. UV patch,
-# finish and cooling are per instance, so a recycled plate cannot keep old paint.
+# One material per hull finish (colour, ORM and normal map) and faction, shared by all body plates of that hull. The UV
+# patch, finish and cooling are per instance, so a recycled plate cannot keep old paint (issue 3064, R546).
 static func dress_plate(fx, mesh: MeshInstance3D, piece: Dictionary, rim: Color) -> void:
 	var faction := str(piece.get("faction", LOOK.FALLBACK))
 	var skin: Dictionary = piece.get("surface_finish", {})
-	var maps: Array = skin.get("maps", [null])
-	var texture := maps[0] as Texture2D
-	var mat := plate_material()
-	if texture != null:
-		var cache: Dictionary = fx.dstate.get_or_add("body_plate_materials", {})
-		if not cache.has(texture):
-			var textured := mat.duplicate() as ShaderMaterial
-			textured.set_shader_parameter("textured", true)
-			textured.set_shader_parameter("hull_color", texture)
-			cache[texture] = textured
-		mat = cache[texture]
-	mesh.material_override = mat
+	var maps: Array = skin.get("maps", [null, null, null])
+	mesh.material_override = plate_for(fx, maps, faction, skin.get("detail", []), skin.get("inner", {}))
+	# What the plate wears, for the probes: the hull's texture, its solid material, or (no hull to read) the faction paint.
+	mesh.set_meta("debris_finish", "hull_texture" if maps[0] != null else ("hull_solid" if not skin.is_empty() else "faction_fallback"))
 	if DisplayServer.get_name() == "headless" or RenderingServer.get_current_rendering_method() == "dummy": return
 	var uv: Vector2 = skin.get("uv", Vector2.ZERO)
 	var u: Vector2 = skin.get("u", Vector2.ZERO)
 	var v: Vector2 = skin.get("v", Vector2.ZERO)
 	var factors: Vector4 = skin.get("finish", Vector4(0.64, 0.40, 0.5, 0.0))
-	var rooms := RUPTURE.section_roles(RUPTURE.interior_of(faction))
+	var detail: Array = skin.get("detail", [])
+	mesh.set_instance_shader_parameter("surface_k", Vector3(float(detail[2]) if detail.size() == 3 else 0.0,
+		float(skin.get("inner", {}).get("density", 0.0)), 1.0))
 	mesh.set_instance_shader_parameter("spawn_t", fx.now)
 	mesh.set_instance_shader_parameter("rim_col", rim)
-	mesh.set_instance_shader_parameter("cut_col", rooms.z)
 	mesh.set_instance_shader_parameter("scorch_col", LOOK.scorch(faction))
 	mesh.set_instance_shader_parameter("paint", skin.get("tint", FRAGMENTS.fallback_paint(faction)))
 	mesh.set_instance_shader_parameter("chart_u", Vector4(uv.x, uv.y, u.x, u.y))
 	mesh.set_instance_shader_parameter("chart_v", v)
-	mesh.set_instance_shader_parameter("finish", Vector2(factors.x, factors.y))
+	mesh.set_instance_shader_parameter("skin_finish", Vector4(factors.x, factors.y, factors.z, float(skin.get("normal_scale", 0.0))))
 	mesh.set_instance_shader_parameter("glass", 1.0 if faction == "ithar" else 0.0)
+
+
+# The plate material for one hull finish: its own maps and micro-detail outside, the hull's own authored inside on the
+# back face, its faction's interior roles on the torn wall. The cache key leads with the faction and the three hull
+# maps (the kept-stage check reads them there).
+static func plate_for(fx, maps: Array, faction: String, detail := [], inner := {}, backing := false) -> ShaderMaterial:
+	var cache: Dictionary = fx.dstate.get_or_add("body_plate_materials", {})
+	var inner_maps: Array = inner.get("maps", [null, null, null])
+	var key := [faction, maps[0], maps[1], maps[2], detail.slice(0, 2), inner_maps, inner.get("tint"), backing]
+	if not cache.has(key):
+		var mat := plate_material().duplicate() as ShaderMaterial
+		RUPTURE.bind_interior(mat, RUPTURE.interior_of(faction))
+		if maps[0] != null:
+			mat.set_shader_parameter("textured", true)
+			mat.set_shader_parameter("hull_color", maps[0])
+			mat.set_shader_parameter("has_orm", maps[1] != null)
+			if maps[1] != null: mat.set_shader_parameter("hull_orm", maps[1])
+			if maps[2] != null: mat.set_shader_parameter("hull_normal", maps[2])
+		if detail.size() == 3:
+			mat.set_shader_parameter("has_detail", true)
+			mat.set_shader_parameter("detail_albedo", detail[0])
+			mat.set_shader_parameter("detail_normal", detail[1])
+		if inner_maps[0] != null:
+			var tint: Color = inner.get("tint", Color.WHITE)
+			var f: Vector2 = inner.get("finish", Vector2(0.7, 0.3))
+			mat.set_shader_parameter("has_inner", true)
+			mat.set_shader_parameter("inner_trusted", bool(inner.get("trusted", false)))
+			mat.set_shader_parameter("inner_glass", faction == "ithar")
+			mat.set_shader_parameter("inner_tint", Vector3(tint.r, tint.g, tint.b))
+			mat.set_shader_parameter("inner_finish", Vector3(f.x, f.y, float(inner.get("normal_scale", 0.0)) if inner_maps[2] != null else 0.0))
+			mat.set_shader_parameter("inner_color", inner_maps[0])
+			mat.set_shader_parameter("inner_has_orm", inner_maps[1] != null)
+			if inner_maps[1] != null: mat.set_shader_parameter("inner_orm", inner_maps[1])
+			if inner_maps[2] != null: mat.set_shader_parameter("inner_normal", inner_maps[2])
+		mat.set_shader_parameter("backing", backing)
+		cache[key] = mat
+	return cache[key]
+
+
+# Issue 3064 run 2 (Neon look r1: the pilot scrap's backs were dull flat grey): a pilot scrap's cut and underside surface
+# wears the same back face as a Jolt plate, the hull's own authored inside on its chart scale, never a flat colour.
+# The thrower sets the scrap's world units per mesh unit per instance (pilot.gd _scale_backing, surface_k.z).
+static func backing_material(fx, source, faction: String) -> ShaderMaterial:
+	var finish: Dictionary = source.get_meta("plate_backing_finish", {})
+	if not source.has_meta("plate_backing_finish"):
+		finish = FRAGMENTS.plate_source(source, source.xf() * source.hull.c, Vector3.UP)
+		source.set_meta("plate_backing_finish", finish)
+	return plate_for(fx, finish.get("maps", [null, null, null]), faction, finish.get("detail", []),
+		FRAGMENTS.inner_finish(source), true)
+
+
+

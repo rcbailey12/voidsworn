@@ -289,6 +289,7 @@ func _finish_launch(prefetch := false) -> void:
 		music.name = "Music"
 		add_child(music)
 		music.set_volume(float(settings.get("music_volume", 0.7)))
+		music.set_master(float(settings.get("volume", 0.8)))   # issue 3118: the master Volume scales the music too
 		music.set_on(bool(settings.get("music", true)))
 	if not args.has("bot-runs"):
 		ui_sound = Sfx.new()
@@ -503,6 +504,7 @@ func _apply_settings() -> void:
 		_settings_to_battle(battle)
 	if music != null:
 		music.set_volume(float(settings.get("music_volume", 0.7)))
+		music.set_master(float(settings.get("volume", 0.8)))   # issue 3118: the master Volume scales the music too
 		music.set_on(bool(settings.get("music", true)))
 	_settings_to_ui_sound()
 
@@ -529,6 +531,7 @@ func _apply_display() -> void:
 func apply_volumes() -> void:
 	if music != null:
 		music.set_volume(float(settings.get("music_volume", 0.7)))
+		music.set_master(float(settings.get("volume", 0.8)))   # issue 3118: the master Volume scales the music too
 	if battle != null and is_instance_valid(battle) and battle.sfx != null:
 		battle.sfx.set_volume(float(settings["volume"]))
 		battle.sfx.set_effects_volume(float(settings.get("effects_volume", 1.0)))
@@ -1284,6 +1287,9 @@ func _hang_check(report: Dictionary) -> void:
 	if b != null and b.get("api") != null:
 		where["battle"] = {"phase": str(b.api.get("phase")), "round": b.get("V").get("round") if b.get("V") is Dictionary else "?", "busy": b.get("busy"),
 			"thinking": b.get("thinking"), "warming": b.get("warming"), "ended": b.get("ended"), "idle_s": Time.get_ticks_msec() / 1000.0 - float(b.get("last_progress"))}
+		# Issue 3197: a battle that moved within its own 60 s softlock window was still playing; the run overran the limit
+		# (slow), it did not stall. Say which, so a slow run is never read as a hang.
+		where["verdict"] = "slow: the battle was still moving" if float(where["battle"]["idle_s"]) < float(b.get("softlock_s")) else "stalled"
 	print("[botrun] HANG ", JSON.stringify(where))
 	report["errors"] += 1
 	print("[botrun] SUMMARY %d runs finished before a hang at seed %d" % [(report["runs"] as Array).size(), hang_seed])
