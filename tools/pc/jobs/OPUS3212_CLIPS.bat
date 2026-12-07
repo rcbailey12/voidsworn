@@ -14,8 +14,8 @@ set "LABEL=3212"
 rem ---- FILL 3: tools the preflight must find
 set "TOOLS=godot"
 rem ---- FILL 4 and 5: PIN_NEW = PR 3215 code; PIN_OLD = main
-set "PIN_NEW=fa27312251e36c48809289f62ce4ad09a77e3193"
-set "PIN_OLD=0976fdc5020201636fcba4ea8b4f65c08e10da47"
+set "PIN_NEW=bc5dead45cd7965fe903de35b0fb1d9a446db21b"
+set "PIN_OLD=f5d964e5b461a0bdba20722ad3210e95d4c868c8"
 powershell -NoProfile -Command "if ($env:PIN_NEW -notmatch '^[0-9a-f]{40}$' -or $env:PIN_OLD -notmatch '^[0-9a-f]{40}$') { exit 2 }"
 if errorlevel 1 (echo FAILED: a pin is not a full 40-character commit & exit /b 2)
 rem No slot of its own: the only checkout here is read for the rows file; a slot held by this job would make look_bench
