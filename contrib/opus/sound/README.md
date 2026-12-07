@@ -257,6 +257,14 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   `board/stings_3115/`; listening page https://claude.ai/artifact/UrNJME9gZxHKtgThZEoFi3. Every take runs 1 to 2 s past its
   target length because the music plays loud to the final chord (about 9 s victory, 10 s boss, 5 s defeat); none were cut.
   Defeat takes 2 to 4 sit at -18 to -20 LUFS: they are peak bound (sharp first hit), so they stay under -16.
+- Run 1 remaster (Neon ear review, `contrib/neon/reviews/ear_3115_stings_1206.md` on neon/issue-3115-ear): `sting_master.py`
+  now cuts rumble under 32 Hz on every take and, when one short peak holds the level down, lets a gentle limiter (ceiling
+  -1.2 dBFS, at most 6 dB) take it. Victory and boss takes never reach the limiter and keep their level within 0.1 LU;
+  defeat t2 goes from -18.7 to -16.1 LUFS (its horn body after 1 s from -24.4 to -20.6). Cloud result:
+  `stings_3115_r2_report.json`, page mp3s in project files `board/stings_3115/r2/`. The PC remaster is
+  `stings_3115_remaster.bat <raw folder>` (no credits; writes only under voidsworn_test, default `stings_3115_r2`).
+- Length is still Ryan's call: victory takes run 9.8 to 10.5 s (target 4 to 8), boss 10.6 to 11.2 s (target 10), defeat
+  6.95 to 8.05 s (target 6), because each plays loud to its final chord. Natural ends are kept, never cut mid chord.
 
 ## Sound J1: old sounds out (issue 3147, staged Dec 6 2026)
 

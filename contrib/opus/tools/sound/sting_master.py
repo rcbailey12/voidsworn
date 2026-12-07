@@ -8,7 +8,10 @@ For every <id>_tN.mp3 under the input folder (searched recursively):
 - finds the final chord (the last moment within 20 dB of the take's loudest 50 ms) and keeps its natural ring until it has
   decayed 45 dB below that peak, so the sting ends on the chord itself and never on a fade cut; a 40 ms release starts only
   once the level is already 45 dB down, where it cannot be heard;
-- levels to -16 LUFS integrated (the README's sting level), true peak under -1 dBFS;
+- cuts rumble under 32 Hz (2-pole high-pass, every take: a sub-bass drum hit must not set the level), then levels to
+  -16 LUFS integrated (the README's sting level), true peak under -1 dBFS. When a short transient peak would hold the
+  level down, a gentle look-ahead limiter (ceiling -1.2 dBFS, 5 ms attack, 60 ms release) takes up to 6 dB off that peak
+  instead; takes with headroom never touch it (Neon ear review of PR 3117, defeat t2);
 - writes <out>/game/<id>_tN.ogg (stereo Vorbis q4, the game's music format) and <out>/page/<id>_tN.mp3 (page preview),
   plus <out>/report.json with each take's length, lead trimmed, tail length and flags against the issue's target lengths.
 --end <id>_tN=<s> cuts a take at a chosen second (after the lead trim) when it runs on past its final chord; it is reported.
@@ -17,23 +20,36 @@ import json, os, re, subprocess, sys
 import numpy as np
 
 SR = 48000
+FFMPEG = os.environ.get("FFMPEG") or "ffmpeg"  # the PC bat points this at its ffmpeg.exe
+HIGHPASS = "highpass=f=32:poles=2"
+CEILING_DB = -1.2  # limiter ceiling; the encode check below keeps the Ogg under -1 dBFS true peak
+MAX_LIMIT_DB = 6.0  # most the limiter may take off a peak; past that the take stays quieter and is flagged
 TARGET = {"sting_victory_3115": (4.0, 8.0), "sting_champion_3115": (6.0, 10.0), "sting_lose_3115": (4.0, 6.0)}
 LUFS = -16.0
 
 
 def load(p):
-    r = subprocess.run(["ffmpeg", "-v", "error", "-i", p, "-f", "f32le", "-ac", "2", "-ar", str(SR), "-"],
+    r = subprocess.run([FFMPEG, "-v", "error", "-i", p, "-f", "f32le", "-ac", "2", "-ar", str(SR), "-"],
                        capture_output=True, check=True)
     return np.frombuffer(r.stdout, dtype=np.float32).reshape(-1, 2).astype(np.float64)
 
 
 def loudness(x):
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-f", "f64le", "-ac", "2", "-ar", str(SR), "-i", "-",
+    r = subprocess.run([FFMPEG, "-hide_banner", "-nostats", "-f", "f64le", "-ac", "2", "-ar", str(SR), "-i", "-",
                         "-af", "ebur128=peak=true", "-f", "null", "-"], input=x.tobytes(), capture_output=True)
     t = r.stderr.decode()
     i = float(re.findall(r"I:\s+(-?[\d.]+) LUFS", t)[-1])
     pk = float(re.findall(r"Peak:\s+(-?[\d.inf]+) dBFS", t)[-1])
     return i, pk
+
+
+def filt(x, af):
+    r = subprocess.run([FFMPEG, "-v", "error", "-f", "f64le", "-ac", "2", "-ar", str(SR), "-i", "-", "-af", af,
+                        "-f", "f64le", "-ac", "2", "-ar", str(SR), "-"], input=x.tobytes(), capture_output=True, check=True)
+    y = np.frombuffer(r.stdout, dtype=np.float64).reshape(-1, 2).copy()
+    if len(y) < len(x):
+        y = np.vstack([y, np.zeros((len(x) - len(y), 2))])
+    return y[: len(x)]
 
 
 def env_db(x, win=0.05):
@@ -46,7 +62,7 @@ def env_db(x, win=0.05):
 
 def master(x, end_override=None):
     lead = max(0, int(np.argmax(np.abs(x).max(1) > 0.01)) - int(0.010 * SR))
-    y = x[lead:]
+    y = filt(x[lead:], HIGHPASS)
     e, k = env_db(y)
     peak = e.max()
     last_loud = int(np.nonzero(e > peak - 20)[0][-1])
@@ -66,19 +82,33 @@ def master(x, end_override=None):
     y[:g3] *= np.linspace(0, 1, g3)[:, None]
     i, pk = loudness(y)
     g = LUFS - i
-    if pk + g > -1.0:
-        g = -1.0 - pk
-    y *= 10 ** (g / 20)
+    limited = 0.0
+    if pk + g > CEILING_DB:
+        limited = min(pk + g - CEILING_DB, MAX_LIMIT_DB)
+        g = CEILING_DB - pk + limited
+    y0 = y
+    y = y0 * 10 ** (g / 20)
+    for _ in range(3):
+        if limited <= 0:
+            break
+        # the limiter shaves a little loudness off with the peak: measure, add back the shortfall, limit again
+        y = filt(y0 * 10 ** (g / 20), "alimiter=limit=%sdB:attack=5:release=60:level=false:latency=1" % CEILING_DB)
+        short = LUFS - loudness(y)[0]
+        if short < 0.15 or limited >= MAX_LIMIT_DB:
+            break
+        step = min(short, MAX_LIMIT_DB - limited)
+        g += step
+        limited += step
     # how the file itself ended: the last 0.5 s level relative to the peak shows a vendor fade or a hard stop
     end_db = float(env_db(x[-int(0.5 * SR):])[0].mean() - peak)
     return y, dict(lead_trimmed_s=round(lead / SR, 3), final_chord_s=round(last_loud * k / SR, 2),
                    tail_s=round((end - last_loud * k) / SR, 2), sec=round(len(y) / SR, 2), ending=how,
-                   gain_db=round(g, 2), raw_sec=round(len(x) / SR, 2), raw_last_half_s_db=round(end_db, 1))
+                   gain_db=round(g, 2), limiter_db=round(limited, 2), raw_sec=round(len(x) / SR, 2), raw_last_half_s_db=round(end_db, 1))
 
 
 def enc(y, path, codec):
     args = ["-c:a", "libvorbis", "-q:a", "4"] if codec == "ogg" else ["-c:a", "libmp3lame", "-b:a", "192k"]
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f64le", "-ac", "2", "-ar", str(SR), "-i", "-", *args, path],
+    subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "f64le", "-ac", "2", "-ar", str(SR), "-i", "-", *args, path],
                    input=y.tobytes(), check=True)
 
 
@@ -124,6 +154,8 @@ def main(a):
             flags.append("shorter than %.0f s" % lo)
         if info["sec"] > hi:
             flags.append("longer than %.0f s: check for bars after the final chord, cut with --end" % hi)
+        if info["limiter_db"] >= MAX_LIMIT_DB:
+            flags.append("limiter at its %.0f dB cap: still under -16 LUFS" % MAX_LIMIT_DB)
         if lp > -1.0:
             flags.append("encoded peak %.1f dBFS over the -1 dBFS ceiling" % lp)
         if info["ending"] != "natural decay to -45 dB":
