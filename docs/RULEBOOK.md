@@ -228,8 +228,12 @@ those old jobs were already merged? That's a big miss."). Set: Board (R288).
 
 The standing seat rules (rewritten Nov 15 from Muse's opus_check_719; dated seat state, such as whether this month's API
 credit is live, is status and lives in LOOP.md "The seats"):
+- R563 (Ryan, Dec 7 2026 17:46 UTC, Opus weekly usage at 66 percent): new work goes to Neon and Codex where possible, and Opus
+  keeps only what needs it. Visual and audio work (looks, sound picks, re-roll staging, mastering, sheets) goes to Neon; pure
+  code and image generation go to Codex on the PC lanes. Running Opus workers and threads finish their jobs; this applies to
+  new dispatches only. Ends when Ryan says Opus usage has reset or changed. Under it:
 - Codex takes only jobs that need the PC lanes (captures, benches, PC GPU and Blender runs); builds and fixes go to Opus worker
-  threads (R557, Ryan Dec 6 2026). Small, exact, cheap code fixes stay with the DeepSeek workhorse until its API credit runs out
+  threads (R557, Ryan Dec 6 2026; for new jobs R563 sends pure code to Codex and visual or audio work to Neon). Small, exact, cheap code fixes stay with the DeepSeek workhorse until its API credit runs out
   (R519, kept by R557: Ryan Dec 6 2026 20:14 UTC, "If DeepSeek is done with API credits, sure. If not finish it out"); then Opus workers take them. R234 ("Codex only when nothing else can") stays retired (R478). Ends when Ryan says Codex usage or Opus
   usage has changed.
 - Kimi is no longer a seat. Nothing is sent to Kimi (R257, Ryan, Nov 15: "Kimi is maxed out until 12/12. I just cancelled. I don't think it's worth continuing given the usage issues"). Route its former jobs through the current seat list in LOOP.md.
