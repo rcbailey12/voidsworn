@@ -25,7 +25,8 @@ BOXES = [
     ("c2966_V16_37_split_aft", 60, "stern orb (new in r10)", 100, 760, 420, 1080),
     ("c2966_V16_37_split_aft", 170, "whole still, stars included", 0, 0, 99999, 99999),
     # Issue 2966 r12: the breach moved in run 11 (its own seeded site stream); boxes from Neon's run 11 look
-    # (contrib/neon/reviews/look_2966r11_009dbef7.md). A pixel over 220 in a glare box fails the job, as an orb does.
+    # (contrib/neon/reviews/look_2966r11_009dbef7.md). r12d: a glare box only warns (R555: look numbers warn, never fail);
+    # the orb boxes still fail, as the Board asked for the orb. Neon judges the breach by eye.
     ("c2966_V16_37_breach", 26, "breach glare: mouth and cavity", 1020, 520, 1360, 760),
     ("c2966_V16_37_breach", 26, "breach glare: fore-left bevel", 985, 720, 1065, 825),
     ("c2966_V16_37_breach", 26, "breach glare: lower-right apron", 1135, 680, 1345, 820),
@@ -63,11 +64,13 @@ def main(folders):
             continue
         for h in sorted(hits):
             over, white, size = count(h, box)
-            orb = "orb" in label or "glare" in label
+            orb = "orb" in label
+            glare = "glare" in label
             if orb and over > 0:
                 bad += 1
+            tag = "FAIL" if orb and over > 0 else ("WARN" if glare and over > 0 else "ok")
             print("%s %s c%d %s: %d px over 220, %d pure white (%dx%d) %s" % (
-                "FAIL" if orb and over > 0 else "ok", row, cam, label, over, white, size[0], size[1], h))
+                tag, row, cam, label, over, white, size[0], size[1], h))
     if not folders or not all(os.path.isdir(f) for f in folders):
         bad += 1
         print("FAIL no run folder: %s" % folders)
