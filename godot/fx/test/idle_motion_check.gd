@@ -15,6 +15,10 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #    without leaking a node
 # 5. a dead ship's motion is hidden, a revived one's is back, a removed ship's node is freed
 # 6. ships pulse out of step; the per-ship step costs next to nothing
+# 8. (run 6, Neon idle r5 item 2) a station-keeping trim on a hull with only the contract's forward hp_rcs pair finds that
+#    side's authored nozzle for its aft aim too (fx_hull.jet any_end), where an ordinary move's jet keeps to its own end
+# 7. (run 6, Neon idle r5 item 1) each faction capital's exported lamp surfaces count as lamps: the material names and marks
+#    the kits export (read from cloud bakes of H10_23, V17_37, I16_11, D22_23), so every capital gets lamps > 0
 const FX := preload("res://fx/fx.gd")
 const IDLE := preload("res://fx/fx_idle.gd")
 const FACS := ["hegemony", "voidsworn", "corsair", "ithar", "deathless", "chorus"]
@@ -176,6 +180,8 @@ func _sway_checks() -> void:
 func _run() -> void:
 	_worst_window_checks()
 	_sway_checks()
+	_lamp_material_checks()
+	_trim_nozzle_checks()
 	world = Node3D.new()
 	root.add_child(world)
 	_calm_script = GDScript.new()
@@ -381,6 +387,80 @@ func _run() -> void:
 	print("idle_motion_check: ", "PASS" if failures == 0 else "FAIL (%d)" % failures)
 	OS.unset_environment("VS_IDLE_MOTION")
 	quit(1 if failures > 0 else 0)
+
+
+# 7. Issue 3157 run 6: each faction capital's lamp surfaces as its export names and marks them (tools/recipe/export7.py keeps
+# a kit's own glow materials; the hull's lit trim is p3_glow_hull or <CODE>_glow with extras ps_glow and hull_surface).
+const KIT_LAMPS := {
+	"hegemony": [["H10_23_glow", {"rim_soft": 1, "ps_glow": 1}, false], ["p3_glow_hull", {"rim_soft": 1, "hull_surface": 1, "ps_glow": 1}, true],
+		["p3_hwin", {"ps_glow": 1, "rim_soft": 1}, true], ["p3_hlens", {"ps_glow": 1, "rim_soft": 1}, false]],
+	"voidsworn": [["V17_37_glow", {"rim_soft": 1, "ps_glow": 1}, false], ["p3_window", {"ps_glow": 1}, false], ["p3_frost", {"ps_glow": 1}, true]],
+	"corsair": [["C16s_23_glow", {"ps_glow": 1}, false], ["p3_light", {"ps_glow": 1}, true], ["p3_lamp", {"ps_glow": 1}, false]],
+	"ithar": [["ithar_glow_gw_drive", {"ps_glow": 1}, false], ["ithar_glow_gw_beam", {"ps_glow": 1}, false],
+		["ithar_glow_gw_light", {"ps_glow": 1}, true], ["ithar_glow_gw_gem_amber", {"ps_glow": 1}, true]],
+	"deathless": [["p3_glow", {"rim_soft": 1, "ps_glow": 1}, false], ["D22_23_glow", {"rim_soft": 1, "hull_surface": 1, "ps_glow": 1}, true]],
+	"chorus": [["chorus_light_bile", {"ps_glow": 1}, true], ["chorus_light_membrane", {"ps_glow": 1, "hull_surface": 1}, false]],
+}
+
+
+func _lamp_material_checks() -> void:
+	var holder := Node3D.new()
+	root.add_child(holder)
+	for faction in FACS:
+		var body := Node3D.new()
+		holder.add_child(body)
+		var meshes: Array = []
+		var x := -10.0
+		var want := 0
+		for row in KIT_LAMPS[faction]:
+			var mat := StandardMaterial3D.new()
+			mat.resource_name = str(row[0])
+			mat.set_meta("extras", row[1])
+			check(IDLE.is_lamp_material(mat, faction) == bool(row[2]), "%s: %s %s a lamp surface" % [faction, row[0], "is" if row[2] else "is not"])
+			var mi := MeshInstance3D.new()
+			mi.mesh = _box(Vector3(0.5, 0.5, 0.5), 1)
+			mi.mesh.surface_set_material(0, mat)
+			mi.position = Vector3(x, 0, 0)
+			x += 6.0
+			body.add_child(mi)
+			meshes.append(mi)
+			want += 1 if bool(row[2]) else 0
+		var got := IDLE.lamp_points(body, meshes, 24.0, faction)
+		check(got.size() >= want and want > 0, "%s: the capital's exported lamp surfaces give lamps (%d fixtures)" % [faction, got.size()])
+		check(not IDLE.spots(null, IDLE.motion_of(faction), false, got).is_empty(), "%s: its running lights find lamp spots" % faction)
+	# a Blender copy name (p3_frost.001) is still the frost lamp; a hull-trim mark counts only for the two trim factions
+	var copy := StandardMaterial3D.new()
+	copy.resource_name = "p3_frost.001"
+	check(IDLE.is_lamp_material(copy, "voidsworn"), "a Blender copy of a lamp material (p3_frost.001) is a lamp surface")
+	var trim := StandardMaterial3D.new()
+	trim.resource_name = "p3_glow_hull"
+	trim.set_meta("extras", {"ps_glow": 1, "hull_surface": 1})
+	check(not IDLE.is_lamp_material(trim, "corsair"), "a lit hull trim is not a lamp for a faction with its own lamps")
+	# two spots never share one fixture split over two cells (run 6: I16_11's bow stone lit as bow and mast)
+	var close := [{"p": Vector3(0.48, 0, 0), "n": Vector3.ZERO}, {"p": Vector3(0.47, 0.02, 0), "n": Vector3.ZERO},
+		{"p": Vector3(-0.48, 0, 0), "n": Vector3.ZERO}]   # no hull given: shares of a length of 1
+	var sp := IDLE.spots(null, IDLE.motion_of("ithar"), false, close)
+	var apart := true
+	for i in sp.size():
+		for j in range(i + 1, sp.size()):
+			apart = apart and ((sp[i]["p"] as Vector3) - (sp[j]["p"] as Vector3)).length() >= IDLE.SPOT_GAP
+	check(apart and sp.size() == 2, "running-light spots stay at least SPOT_GAP apart (%d spots)" % sp.size())
+	holder.queue_free()
+
+
+func _trim_nozzle_checks() -> void:
+	var h = preload("res://fx/fx_hull.gd").new()
+	h.L = 24.0
+	h.core = Vector3.ZERO
+	h.points = {"rcs": [{"p": Vector3(7, 0, -3), "f": Vector3(0, 0, -1), "name": "hp_rcs_0"},
+		{"p": Vector3(7, 0, 3), "f": Vector3(0, 0, 1), "name": "hp_rcs_1"}]}
+	var aft := Vector3(-8.6, 0.2, -3)   # the aft aim of a side pair venting to port
+	var plain: Dictionary = h.jet(aft, Vector3(-8.6, 0, 0), Vector3(0, 0, -1))
+	var trim: Dictionary = h.jet(aft, Vector3(-8.6, 0, 0), Vector3(0, 0, -1), true)
+	check(str(plain.get("src", "none")) != "hp", "a move's aft jet keeps to the aft end (no authored nozzle there)")
+	check(str(trim.get("src", "")) == "hp" and (trim["p"] as Vector3).z < 0.0, "a trim's aft aim takes the port nozzle at the bow (got %s)" % str(trim.get("p")))
+	var wrong: Dictionary = h.jet(aft, Vector3(-8.6, 0, 0), Vector3(0, 0, 1), true)
+	check(str(wrong.get("src", "")) != "hp" or (wrong["p"] as Vector3).z > 0.0, "a trim never vents from a nozzle on the other side")
 
 
 # Issue 3157: the stand-in's lamp fixtures (nodes named lamp_*, as the kit marks them) on its ends, deck and sides.

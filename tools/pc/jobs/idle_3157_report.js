@@ -70,15 +70,15 @@ const stillDir = path.join(cmpDir, 'stills');
 fs.mkdirSync(stillDir, { recursive: true });
 
 lines.push('## Numbers (the drawn hull over the clip at cam 170: furthest from its start, each axis apart, jets)', '');
-lines.push('Degrees for roll, pitch and yaw; heave and move in world units. Trims: station-keeping jets that found an authored nozzle. Lamps: the hull\'s lamp fixtures (none means no running lights).', '');
-lines.push('| faction | hull | off: move, jets | on: move (share of length), roll, pitch, yaw, heave | on: jets, trims, lamps | motion |', '|---|---|---|---|---|---|');
+lines.push('Degrees for roll, pitch and yaw; heave and move in world units. Trims: station-keeping jets placed on an authored nozzle, of those asked, and the hull\'s hp_rcs count. Lamps: the hull\'s lamp fixtures (none means no running lights).', '');
+lines.push('| faction | hull | off: move, jets | on: move (share of length), roll, pitch, yaw, heave | on: jets, trims placed/asked (hp_rcs), lamps | motion |', '|---|---|---|---|---|---|');
 for (const fac of FACS) {
   const o = nums[`${fac}_off_c170`];
   const n = nums[`${fac}_on_c170`];
   const f2 = (v) => Number(v).toFixed(2);
   const offCell = o ? `${f2(o.move)}, ${o.jets}` : 'missing';
   const onCell = n ? `${f2(n.move)} (${(Number(n.move_share) * 100).toFixed(1)}%), ${f2(n.roll_deg)}, ${f2(n.pitch_deg)}, ${f2(n.yaw_deg)}, ${f2(n.heave)}` : 'missing';
-  const jetCell = n ? `${n.jets}, ${n.trims}, ${n.lamps}` : 'missing';
+  const jetCell = n ? `${n.jets}, ${n.trims}/${n.trims_asked ?? '?'} (${n.rcs_hp ?? '?'}), ${n.lamps}` : 'missing';
   let verdict = 'differs';
   if (!o || !n) { verdict = 'INCOMPLETE: missing'; problems.push(`${fac}: no numbers for ${!o ? 'off' : 'on'}`); missing.add(fac); }
   else if (o.digest === n.digest) { verdict = 'INCOMPLETE: on equals off'; problems.push(`${fac}: on motion equals off (digest ${n.digest})`); }

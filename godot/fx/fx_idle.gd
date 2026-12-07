@@ -7,7 +7,7 @@ extends RefCounted
 #    lays it over the rest pose only while the ship is at rest (it fades out for a move and back after) and fires the
 #    hull's own manoeuvring jets (the same RCS pieces a move uses, fx/thrust_profile.gd) at each turn of the drift, so the
 #    jets visibly hold the ship on station. Reduce motion holds the hull still and fires nothing.
-# 2. Running lights: the hull's own lamp fixtures (the kit's lamp parts and p3_light / chorus_light_bile surfaces) nearest
+# 2. Running lights: the hull's own lamp fixtures (the kit's lamp parts, its lamp surfaces and its lit hull trim) nearest
 #    its extremities (bow, stern, mast, the two sides) blink in a per-faction rhythm. A hull with no lamp fixtures shows
 #    none (Neon r3: lamps placed by rays read as stickers or floated off curved hulls). One batch per ship (one draw call,
 #    SH.IDLE_MOTION), hung under the damage root so it rides the hull; no per-frame CPU work.
@@ -178,8 +178,23 @@ static func _top(h, along: float, across := 0.0) -> Dictionary:
 	return h.surface(Vector3(x, h.c.y, z), Vector3.UP)
 
 
-const LAMP_MATERIALS := ["p3_light", "chorus_light_bile"]   # the kit's lamp surfaces (bench/anchor_overlay.gd lists them too)
+# The kits' lamp surfaces, by their exported material names (issue 3157 run 6: read from cloud bakes and exports of H10_23,
+# V17_37, I16_11 and D22_23 with the kits' own stack.py; Neon idle r5 found 4 of 6 capitals dark when only the first two
+# were listed). Hullbreakers p3_light (their red running lamps, R228), Chorus chorus_light_bile, Sunward p3_frost (the frost
+# running points on the blade's edge, voidsworn stack.py), Directorate p3_hwin (the window slits; its strips are the running
+# lights, below), Glasswrights ithar_glow_gw_light and the gw_gem stones (the lit stones on mounts, capsules and eyes; the
+# light stones alone sit on the fore half of I16_11, the amber gems reach aft).
+const LAMP_MATERIALS := ["p3_light", "chorus_light_bile", "p3_frost", "p3_hwin", "ithar_glow_gw_light",
+	"ithar_glow_gw_gem_amber", "ithar_glow_gw_gem_violet", "ithar_glow_gw_gem_green"]
+# A glow surface marked as the hull's own lit trim (glTF material extras ps_glow and hull_surface, paint_stack GLOW_HULL):
+# the Directorate's blue strip line ("the strips are the running lights", hegemony stack.py) and the Eclipse corona line
+# (their only lights: the Eclipse carry no added lamps, eclipse stack.py, R233). The export names it p3_glow_hull or
+# <CODE>_glow, so it is found by its marks, not its name. Only these two factions: the Chorus hull glows carry the same marks
+# (bile, membrane) and keep their one lamp surface, chorus_light_bile (Neon idle r5 passed them).
+const LAMP_TRIM_MARKS := ["ps_glow", "hull_surface"]
+const LAMP_TRIM_FACTIONS := ["hegemony", "deathless"]
 const LAMP_CELL := 0.015                                     # lamp vertices this share of the hull length apart are one lamp
+const SPOT_GAP := 0.06                                       # two running-light spots never sit closer than this share of the length
 # where each named light looks for a lamp: the fixture furthest along this direction (hull frame, port is -z)
 const LIGHT_DIR := {"bow": Vector3(1, 0, 0), "stern": Vector3(-1, 0, 0), "mast": Vector3(0.25, 1, 0),
 	"port": Vector3(0, 0.15, -1), "stbd": Vector3(0, 0.15, 1), "port_fore": Vector3(0.6, 0, -1), "port_aft": Vector3(-0.6, 0, -1),
@@ -189,7 +204,7 @@ const LIGHT_DIR := {"bow": Vector3(1, 0, 0), "stern": Vector3(-1, 0, 0), "mast":
 # Every lamp fixture on the hull, each {p, n} in the hull analysis frame (root-local): nodes the kit marks as lamps
 # (extras part_kind "lamp", names lamp_* or *_body_light) and each connected patch of a lamp-material surface. fx_ship
 # reads it once per ship; an empty list means the hull has no lamps and gets no running lights.
-static func lamp_points(root: Node3D, meshes: Array, length: float) -> Array:
+static func lamp_points(root: Node3D, meshes: Array, length: float, faction := "") -> Array:
 	var out: Array = []
 	if root == null:
 		return out
@@ -211,9 +226,13 @@ static func lamp_points(root: Node3D, meshes: Array, length: float) -> Array:
 		var mesh := (mi as MeshInstance3D).mesh as ArrayMesh
 		var xf: Transform3D = inv * (mi as MeshInstance3D).global_transform
 		for si in mesh.get_surface_count():
-			var mat := mesh.surface_get_material(si)
-			if mat == null or not (mat.resource_name in LAMP_MATERIALS):
-				continue
+			var mat := (mi as MeshInstance3D).get_active_material(si)
+			if mat != null and mat.has_meta("fx_hull_source"):
+				mat = mat.get_meta("fx_hull_source")
+			if not is_lamp_material(mat, faction):
+				mat = mesh.surface_get_material(si)
+				if not is_lamp_material(mat, faction):
+					continue
 			var arr := mesh.surface_get_arrays(si)
 			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 			var ns = arr[Mesh.ARRAY_NORMAL]
@@ -233,8 +252,31 @@ static func lamp_points(root: Node3D, meshes: Array, length: float) -> Array:
 	return out
 
 
+# A lamp surface: a kit lamp material (LAMP_MATERIALS, a Blender ".001" copy too) or, for LAMP_TRIM_FACTIONS, a glow marked
+# as the hull's own lit trim.
+static func is_lamp_material(mat: Material, faction := "") -> bool:
+	if mat == null:
+		return false
+	var nm := mat.resource_name
+	var dot := nm.rfind(".")
+	if dot > 0 and nm.substr(dot + 1).is_valid_int():
+		nm = nm.substr(0, dot)
+	if nm in LAMP_MATERIALS:
+		return true
+	if not (faction in LAMP_TRIM_FACTIONS):
+		return false
+	var ex = mat.get_meta("extras", {})
+	if not (ex is Dictionary):
+		return false
+	for k in LAMP_TRIM_MARKS:
+		if int((ex as Dictionary).get(k, 0)) != 1:
+			return false
+	return true
+
+
 # The lamp spots for a faction, each {p, n} in the hull frame, in blink order: for each named light the hull's lamp
-# fixture furthest that way, each fixture used once. May be fewer than the table lists; empty means the ship has no
+# fixture furthest that way, each fixture used once and no two spots closer than SPOT_GAP of the hull length (run 6: one
+# Glasswright stone split into two cells lit as bow and mast). May be fewer than the table lists; empty means the ship has no
 # lamps (nothing is drawn, nothing is faked on bare armour). Reduce motion (still) keeps only the first lamp of the
 # Directorate's strobe chase, steady.
 static func spots(h, m: Dictionary, still: bool, lamps: Array = []) -> Array:
@@ -244,6 +286,7 @@ static func spots(h, m: Dictionary, still: bool, lamps: Array = []) -> Array:
 		names = names.slice(0, 1)
 	var used := {}
 	var centre: Vector3 = h.c if h != null else Vector3.ZERO
+	var gap := SPOT_GAP * (float(h.L) if h != null else 1.0)
 	for where in names:
 		var d: Vector3 = (LIGHT_DIR.get(String(where), Vector3.UP) as Vector3).normalized()
 		var best := -1
@@ -251,12 +294,19 @@ static func spots(h, m: Dictionary, still: bool, lamps: Array = []) -> Array:
 		for i in lamps.size():
 			if used.has(i):
 				continue
+			var near := false
+			for s in out:
+				if ((s["p"] as Vector3) - (lamps[i]["p"] as Vector3)).length() < gap:
+					near = true
+					break
+			if near:
+				continue
 			var v := ((lamps[i]["p"] as Vector3) - centre).dot(d)
 			if v > best_v:
 				best_v = v
 				best = i
 		if best < 0:
-			break
+			continue
 		used[best] = true
 		var n: Vector3 = lamps[best]["n"]
 		if n.length() < 1e-4:

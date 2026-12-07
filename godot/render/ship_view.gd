@@ -1429,6 +1429,8 @@ func idle_reach() -> Vector3:
 
 var _jets_hp_only := false    # set only while a station-keeping trim fires: authored hp_rcs nozzles only (Neon r3)
 var trim_jets := 0            # station-keeping trim jets that found an authored nozzle (the clip bench counts them)
+var trim_asked := 0           # station-keeping trim jets asked for, one per distinct nozzle of a burst (placed = trim_jets)
+var _trim_burst := {}         # the authored nozzles one trim burst has already fired (a pair's two aims may find one nozzle)
 var puffs: Array = []
 var _thrust_spark_sink := Callable()
 
@@ -2974,7 +2976,7 @@ func _jet_analysed_point(aim: Vector3, out: Vector3) -> Vector3:
 	aim.y += _attach_band_y
 	var o := out.normalized()
 	var through := aim - o * (aim - (a.core as Vector3)).dot(o)
-	var h: Dictionary = a.jet(aim, through, o)
+	var h: Dictionary = a.jet(aim, through, o, _jets_hp_only)
 	if _jets_hp_only and String(h.get("src", "")) != "hp":
 		return Vector3.INF   # issue 3157: a station-keeping trim fires only from an authored nozzle, never a ray onto armour
 	return Vector3.INF if h.is_empty() else h["p"]
@@ -3059,10 +3061,24 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 	var style := str(tp.get("style", "gas"))
 	if fac == "chorus" and style == "gas":
 		return
+	var nozzle := Vector3.INF
+	var found := false
+	if _jets_hp_only:
+		# issue 3157 run 6: a trim fires each authored nozzle once a burst; the pair's second aim landing on the same
+		# nozzle (a hull with one nozzle on that side) is not a second jet and not a dropped one
+		nozzle = _jet_analysed_point(aim, out if out != Vector3.ZERO else dir)
+		found = true
+		if nozzle != Vector3.INF:
+			var key := Vector3i((nozzle * 1000.0).round())
+			if _trim_burst.has(key):
+				return
+			_trim_burst[key] = true
+		trim_asked += 1
 	jet_count += 1
 	if dead or not visible or DisplayServer.get_name() == "headless":
 		return
-	var nozzle := _jet_analysed_point(aim, out if out != Vector3.ZERO else dir)
+	if not found:
+		nozzle = _jet_analysed_point(aim, out if out != Vector3.ZERO else dir)
 	if nozzle == Vector3.INF:
 		return
 	if _jets_hp_only:
@@ -3235,7 +3251,8 @@ func _process(dt: float) -> void:
 # Issue 3157: a station-keeping trim at each turn of the drift. Where the sway's sideways or yaw speed changes sign, the
 # hull is being pushed back the other way: fire that push's own jets (the side pair or the yaw couple, the same pieces a
 # move uses) at the faction's trim strength, only from authored hp_rcs nozzles (Neon r3: ray fallbacks put jets through
-# decks and turrets). The heave fires nothing: no hull has dorsal or ventral nozzles. One burst per TRIM_GAP at most.
+# decks and turrets). An aim with no authored nozzle at its own end takes the nearest one on its side (run 6), and each
+# nozzle fires once a burst. The heave fires nothing: no hull has dorsal or ventral nozzles. One burst per TRIM_GAP at most.
 func _sway_trims(sw: Dictionary, step: float) -> void:
 	_trim_cool = maxf(_trim_cool - step, 0.0)
 	if _sway_last.is_empty():
@@ -3255,6 +3272,7 @@ func _sway_trims(sw: Dictionary, step: float) -> void:
 			continue
 		if was != 0.0 and signf(was) != signf(now) and _trim_cool <= 0.0:
 			_jets_hp_only = true
+			_trim_burst.clear()
 			match axis:
 				0: _side_puffs(signf(now), k)
 				2: _couple_puffs(signf(now), k)

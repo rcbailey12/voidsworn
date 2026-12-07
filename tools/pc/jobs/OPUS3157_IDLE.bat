@@ -3,9 +3,9 @@ rem Issue 3157 (R474 redo): ship idle motion clips, off against on, one capital 
 rem off by default in the game. The Board queues it with the reviewed head and, to run in stages, a faction list:
 rem   OPUS3157_IDLE.bat <40-character commit> [hegemony+voidsworn+corsair+ithar+deathless+chorus]
 rem (joined with +, since cmd splits arguments at commas)
-rem Each stage runs its factions' off and on clips as pairs (about 3.5 min a faction), so a long run never holds the GPU
-rem for hours (Artoo 7471259335). No solo GPU claim: these are look clips, not frame timing (fleet timing is its own job,
-rem fx/test/idle_motion_probe.gd). One pinned checkout on the installed hulls, under the watchdog: one windowed Godot run of
+rem Each faction runs as its own clip step (run 6), so a long run never holds one step for an hour (Artoo 7471259335). No
+rem solo GPU claim: these are look clips, not frame timing (fleet timing is its own job, fx/test/idle_motion_probe.gd).
+rem One pinned checkout on the installed hulls, under the watchdog: one windowed Godot run per faction of
 rem godot/bench/idle_clip_3157.gd, 1920x1080 at a fixed 60 Hz clock, on the battle board with the battle's world (Hollow
 rem Sun sky) and the effects on. Hulls: Meridian H10_23, Sunward V17_37, Hullbreaker C16s_23, Glasswright I16_11, Eclipse
 rem D22_23, Chorus B22_11, each parked 10 s at cameras 170 and 26 with VS_IDLE_MOTION=0 (today) then 1 (this issue), the
@@ -26,11 +26,11 @@ if errorlevel 1 (echo FAILED: the faction list is faction ids joined with + & ex
 set "CONTROL_ARG="
 powershell.exe -NoProfile -Command "if ($env:FACS -match 'deathless') { exit 0 } else { exit 1 }"
 if not errorlevel 1 set "CONTROL_ARG=--control"
-rem The clip ceiling fits the stage: a faction is four clips (about 15 min on the PC, r4: 16 rows in 60 min), plus 10 min
-rem to start and 10 min for the Eclipse control. Two factions: 3600 s.
-set "CLIP_CAP="
-for /f %%c in ('powershell.exe -NoProfile -Command "$n = ($env:FACS -split '[+]').Count; $c = 600 + 1200 * $n; if ($env:FACS -match 'deathless') { $c += 600 }; $c"') do set "CLIP_CAP=%%c"
-if not defined CLIP_CAP (echo FAILED: could not size the clip ceiling & exit /b 2)
+rem Run 6 (Neon idle r5 item 3: r4 ran four factions in one 60 min step and timed out): every faction is its own clip step
+rem with its own ceiling, one after another on the same checkout and the same shared GPU slot (no solo claim). A faction is
+rem four clips (about 15 min on the PC, r4: 16 rows in 60 min) plus 10 min to start: 1800 s; the Eclipse step adds 600 s
+rem for the control row. A step that fails or times out stays FAILED and the next faction still runs.
+set "CLIP_CAP=1800"
 powershell.exe -NoProfile -Command "if ($env:PIN_HEAD -notmatch '^[0-9a-f]{40}$') { exit 2 }"
 if errorlevel 1 (echo FAILED: pass the reviewed 40-character head commit & exit /b 2)
 set "OJ_SLOTS=1"
@@ -72,12 +72,24 @@ if errorlevel 1 (call "%JW%" fail "could not copy the report script into %OJ_OUT
 set "SHA=%PIN_HEAD%"
 set "TAG=HEAD %SHA:~0,8%"
 rem Fail but continue (PR 3073's pattern; Artoo 7481978148): a clip step that times out or errors stays FAILED, and the
-rem checks and the report below still run, so summary.md names the rows made and the rerun line for the rest.
-set "JW_STEP=idle clips" & set "JW_CONTINUE=1" & set "JW_EXPECT=%OJ_OUT%\clips" & call "%JW%" run %CLIP_CAP% "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 --script res://bench/idle_clip_3157.gd -- --out "%OJ_OUT%\clips" --tag "%TAG%" --facs %FACS% %CONTROL_ARG% > "%OJ_OUT%\clip.txt" 2>&1
-findstr /l /c:"IDLE3157_DONE" "%OJ_OUT%\clip.txt" > nul
-if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "the clip run did not finish, see clip.txt")
-findstr /l /c:"SCRIPT ERROR" "%OJ_OUT%\clip.txt" > "%OJ_OUT%\script_errors.txt"
-if not errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "the clip run logged a script error, see script_errors.txt")
+rem next faction, the checks and the report below still run, so summary.md names the rows made and the rerun line for the rest.
+if exist "%OJ_OUT%\clip.txt" del /q "%OJ_OUT%\clip.txt"
+type nul > "%OJ_OUT%\script_errors.txt"
+for %%f in (%FACS:+= %) do call :clip %%f
+exit /b 0
+
+rem ---- one faction's off and on clips at both cameras (and the Eclipse control row), its own step and ceiling
+:clip
+set "FAC=%~1"
+set "CAP=%CLIP_CAP%"
+set "CTRL="
+if "%FAC%"=="deathless" (set "CAP=2400" & set "CTRL=%CONTROL_ARG%")
+set "JW_STEP=idle clips %FAC%" & set "JW_CONTINUE=1" & set "JW_EXPECT=%OJ_OUT%\clips" & call "%JW%" run %CAP% "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --fixed-fps 60 --disable-vsync --windowed --resolution 1920x1080 --script res://bench/idle_clip_3157.gd -- --out "%OJ_OUT%\clips" --tag "%TAG%" --facs %FAC% %CTRL% > "%OJ_OUT%\clip_%FAC%.txt" 2>&1
+type "%OJ_OUT%\clip_%FAC%.txt" >> "%OJ_OUT%\clip.txt"
+findstr /l /c:"IDLE3157_DONE" "%OJ_OUT%\clip_%FAC%.txt" > nul
+if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "the %FAC% clip step did not finish, see clip_%FAC%.txt")
+findstr /l /c:"SCRIPT ERROR" "%OJ_OUT%\clip_%FAC%.txt" >> "%OJ_OUT%\script_errors.txt"
+if not errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "the %FAC% clip step logged a script error, see script_errors.txt")
 exit /b 0
 
 rem ---- summary.md, off-vs-on clips and stills. Exit 1 = INCOMPLETE.

@@ -389,7 +389,7 @@ func _idle_refresh(fx) -> void:
 	if squadron or hull == null or not is_instance_valid(_dmg_root):
 		return
 	if _idle_lamps.is_empty() and not _idle_lamps_read:
-		_idle_lamps = IDLE.lamp_points(root, meshes, hull.L)   # issue 3157: the hull's own lamp fixtures, read once
+		_idle_lamps = IDLE.lamp_points(root, meshes, hull.L, faction)   # issue 3157: the hull's own lamp fixtures, read once
 		_idle_lamps_read = true
 	_idle = IDLE.build(fx, _dmg_root, hull, faction, fac, _seed, fx.reduce_flashing, _reduce_motion(), _idle_lamps)
 

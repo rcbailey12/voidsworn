@@ -7,8 +7,9 @@ extends SceneTree
 # with a stamped label (tag, faction, hull, off or on, camera, time). The same idle seed and RNG seed for off and on.
 # A settle of PRE_S runs first and is not recorded, so the motion has faded in (ShipView fades it in over 3 s at rest).
 # Every clip prints one IDLE3157 line: how far the drawn hull moved and turned from its start (max), each axis apart (roll,
-# pitch, yaw in degrees, heave in world units; Neon r3), how many jets fired and how many station-keeping trims found an
-# authored nozzle, how many lamp fixtures the hull has, and a digest of the hull's motion, so the summary can prove on
+# pitch, yaw in degrees, heave in world units; Neon r3; roll is the beam's world tilt, run 6), how many jets fired, how many
+# station-keeping trims were asked and found an authored nozzle, the hull's hp_rcs count, how many lamp fixtures it has (a
+# drawn "on" clip with no lamps or a dropped trim prints FAIL, run 6), and a digest of the hull's motion, so the summary can prove on
 # differs from off. --control adds the Eclipse cruiser D21_23 flying a turn and a sidestep with idle motion off (cam 170
 # and 26): the shared RCS ring jet fixed in this issue, seen in an ordinary move (Artoo 7475435832).
 # --numbers skips the drawing and the world (a headless proof of the same motion; jets are counted, not drawn).
@@ -101,9 +102,18 @@ func _run() -> void:
 		for mode in modes:
 			for c in (cams if drawn else PackedStringArray(["0"])):
 				var r: Dictionary = await _park(fac, mode == "on", float(c), seconds, out)
-				print("IDLE3157 fac=%s code=%s mode=%s cam=%s L=%.2f move=%.3f move_share=%.4f turn_deg=%.2f roll_deg=%.2f pitch_deg=%.2f yaw_deg=%.2f heave=%.3f jets=%d trims=%d lamps=%d digest=%s frames=%d errors=%d" % [
-					fac, r.code, mode, c, r.L, r.move, r.move / maxf(r.L, 0.01), r.turn, r.roll, r.pitch, r.yaw, r.heave, r.jets, r.trims, r.lamps, r.digest, r.frames, r.frame_errors])
+				print("IDLE3157 fac=%s code=%s mode=%s cam=%s L=%.2f move=%.3f move_share=%.4f turn_deg=%.2f roll_deg=%.2f pitch_deg=%.2f yaw_deg=%.2f heave=%.3f jets=%d trims=%d trims_asked=%d rcs_hp=%d lamps=%d digest=%s frames=%d errors=%d" % [
+					fac, r.code, mode, c, r.L, r.move, r.move / maxf(r.L, 0.01), r.turn, r.roll, r.pitch, r.yaw, r.heave, r.jets, r.trims,
+					r.trims_asked, r.rcs_hp, r.lamps, r.digest, r.frames, r.frame_errors])
 				if int(r.frame_errors) > 0:
+					code = 1
+				# issue 3157 run 6 (Neon idle r5 items 1 and 2): every capital shows its own lamps, and every trim it asks for
+				# finds an authored nozzle
+				if drawn and mode == "on" and int(r.lamps) <= 0:
+					printerr("IDLE3157 FAIL %s %s c%s: no lamp fixtures found on the hull" % [fac, r.code, c])
+					code = 1
+				if drawn and mode == "on" and int(r.trims) < int(r.trims_asked):
+					printerr("IDLE3157 FAIL %s %s c%s: %d of %d trim jets placed" % [fac, r.code, c, r.trims, r.trims_asked])
 					code = 1
 				digests[mode] = r.digest
 		if digests.has("off") and digests.has("on") and digests["off"] == digests["on"]:
@@ -244,6 +254,7 @@ func _park(fac: String, on: bool, r_cam: float, seconds: float, out: String) -> 
 	var heave := 0.0
 	var jets0 := 0
 	var trims0 := 0
+	var asked0 := 0
 	var start_xf := Transform3D.IDENTITY
 	var tag := str(args.get("tag", "?"))
 	for n in total:
@@ -258,13 +269,17 @@ func _park(fac: String, on: bool, r_cam: float, seconds: float, out: String) -> 
 			start_xf = xf
 			jets0 = int(sv.jet_count)
 			trims0 = int(sv.trim_jets)
+			asked0 = int(sv.trim_asked)
 		if n >= pre:
 			move = maxf(move, xf.origin.distance_to(start_xf.origin))
 			var rel: Basis = start_xf.basis.orthonormalized().inverse() * xf.basis.orthonormalized()
 			turn = maxf(turn, rad_to_deg(rel.get_rotation_quaternion().get_angle()))
 			# in the hull's own frame: x along the keel (roll), y up (yaw), z across the beam (pitch)
 			var e := rel.get_euler(EULER_ORDER_YZX)
-			roll = maxf(roll, absf(rad_to_deg(e.x)))
+			# issue 3157 run 6 (Neon r5 item 5): roll is the beam's tilt out of level in the world. The relative Euler x
+			# mixed the start pose's pitch with the yaw change and read 0.01 to 0.03 degrees on hulls held level.
+			var beam: Vector3 = xf.basis.z.normalized()
+			roll = maxf(roll, absf(rad_to_deg(asin(clampf(beam.y, -1.0, 1.0)))))
 			yaw = maxf(yaw, absf(rad_to_deg(e.y)))
 			pitch = maxf(pitch, absf(rad_to_deg(e.z)))
 			heave = maxf(heave, absf(xf.origin.y - start_xf.origin.y))
@@ -291,8 +306,14 @@ func _park(fac: String, on: bool, r_cam: float, seconds: float, out: String) -> 
 	var lamps := 0
 	if drawn and fx.ship(u.id) != null:
 		lamps = (fx.ship(u.id)._idle_lamps as Array).size()
+	# issue 3157 run 6: the hull's authored hp_rcs nozzles, so the log shows trims placed against what the hull carries
+	var rcs_hp := 0
+	var att = sv._attach_hull()
+	if att != null:
+		rcs_hp = (att.points.get("rcs", []) as Array).size()
 	var res := {"code": ship.code, "L": float(sv.L), "move": move, "turn": turn, "roll": roll, "pitch": pitch, "yaw": yaw,
-		"heave": heave, "jets": int(sv.jet_count) - jets0, "trims": int(sv.trim_jets) - trims0, "lamps": lamps,
+		"heave": heave, "jets": int(sv.jet_count) - jets0, "trims": int(sv.trim_jets) - trims0,
+		"trims_asked": int(sv.trim_asked) - asked0, "rcs_hp": rcs_hp, "lamps": lamps,
 		"digest": trace.to_byte_array().hex_encode().md5_text().substr(0, 12), "frames": frames, "frame_errors": frame_errors}
 	if drawn:
 		fx.remove_ship(u.id)
