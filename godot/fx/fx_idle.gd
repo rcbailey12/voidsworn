@@ -187,12 +187,14 @@ static func _top(h, along: float, across := 0.0) -> Dictionary:
 const LAMP_MATERIALS := ["p3_light", "chorus_light_bile", "p3_frost", "p3_hwin", "ithar_glow_gw_light",
 	"ithar_glow_gw_gem_amber", "ithar_glow_gw_gem_violet", "ithar_glow_gw_gem_green"]
 # A glow surface marked as the hull's own lit trim (glTF material extras ps_glow and hull_surface, paint_stack GLOW_HULL):
-# the Directorate's blue strip line ("the strips are the running lights", hegemony stack.py) and the Eclipse corona line
-# (their only lights: the Eclipse carry no added lamps, eclipse stack.py, R233). The export names it p3_glow_hull or
-# <CODE>_glow, so it is found by its marks, not its name. Only these two factions: the Chorus hull glows carry the same marks
-# (bile, membrane) and keep their one lamp surface, chorus_light_bile (Neon idle r5 passed them).
+# the Directorate's blue strip line ("the strips are the running lights", hegemony stack.py). The export names it
+# p3_glow_hull or <CODE>_glow, so it is found by its marks, not its name. Only the Directorate: the Chorus hull glows carry
+# the same marks (bile, membrane) and keep their one lamp surface, chorus_light_bile (Neon idle r5 passed them), and the
+# Eclipse carry no running lamps by their kit rule (eclipse stack.py, R233; Board Dec 7 2026 on run 6): their corona line
+# stays as it is and they show no idle lamps.
 const LAMP_TRIM_MARKS := ["ps_glow", "hull_surface"]
-const LAMP_TRIM_FACTIONS := ["hegemony", "deathless"]
+const LAMP_TRIM_FACTIONS := ["hegemony"]
+const LAMPLESS := ["deathless"]   # factions whose kit carries no running lamps (R233): no idle lamps, by design
 const LAMP_CELL := 0.015                                     # lamp vertices this share of the hull length apart are one lamp
 const SPOT_GAP := 0.06                                       # two running-light spots never sit closer than this share of the length
 # where each named light looks for a lamp: the fixture furthest along this direction (hull frame, port is -z)

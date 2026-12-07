@@ -23,6 +23,7 @@ const CAMRIG := preload("res://render/camera_rig.gd")
 const LOOK := preload("res://render/look.gd")
 const FX := preload("res://fx/fx.gd")
 const PICTURE := preload("res://tools/picture_provenance.gd")
+const IDLE_MOTION := preload("res://fx/fx_idle.gd")
 # one capital per faction, the rules' own templates and sizes (rules/data/tables.json HULLS), the installed hulls
 const SHIPS := {
 	"hegemony": {"cls": "Battleship", "tpl": "h_dominion", "size": 0.98, "code": "H10_23", "show": "Meridian Directorate"},
@@ -107,9 +108,9 @@ func _run() -> void:
 					r.trims_asked, r.rcs_hp, r.lamps, r.digest, r.frames, r.frame_errors])
 				if int(r.frame_errors) > 0:
 					code = 1
-				# issue 3157 run 6 (Neon idle r5 items 1 and 2): every capital shows its own lamps, and every trim it asks for
-				# finds an authored nozzle
-				if drawn and mode == "on" and int(r.lamps) <= 0:
+				# issue 3157 run 6 (Neon idle r5 items 1 and 2): every capital shows its own lamps (the Eclipse carry none, R233),
+				# and every trim it asks for finds an authored nozzle
+				if drawn and mode == "on" and int(r.lamps) <= 0 and not (fac in IDLE_MOTION.LAMPLESS):
 					printerr("IDLE3157 FAIL %s %s c%s: no lamp fixtures found on the hull" % [fac, r.code, c])
 					code = 1
 				if drawn and mode == "on" and int(r.trims) < int(r.trims_asked):

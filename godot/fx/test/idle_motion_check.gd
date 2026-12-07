@@ -18,7 +18,8 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # 8. (run 6, Neon idle r5 item 2) a station-keeping trim on a hull with only the contract's forward hp_rcs pair finds that
 #    side's authored nozzle for its aft aim too (fx_hull.jet any_end), where an ordinary move's jet keeps to its own end
 # 7. (run 6, Neon idle r5 item 1) each faction capital's exported lamp surfaces count as lamps: the material names and marks
-#    the kits export (read from cloud bakes of H10_23, V17_37, I16_11, D22_23), so every capital gets lamps > 0
+#    the kits export (read from cloud bakes of H10_23, V17_37, I16_11, D22_23), so every capital gets lamps > 0 but the
+#    Eclipse, which carry none by their kit rule (R233)
 const FX := preload("res://fx/fx.gd")
 const IDLE := preload("res://fx/fx_idle.gd")
 const FACS := ["hegemony", "voidsworn", "corsair", "ithar", "deathless", "chorus"]
@@ -398,7 +399,7 @@ const KIT_LAMPS := {
 	"corsair": [["C16s_23_glow", {"ps_glow": 1}, false], ["p3_light", {"ps_glow": 1}, true], ["p3_lamp", {"ps_glow": 1}, false]],
 	"ithar": [["ithar_glow_gw_drive", {"ps_glow": 1}, false], ["ithar_glow_gw_beam", {"ps_glow": 1}, false],
 		["ithar_glow_gw_light", {"ps_glow": 1}, true], ["ithar_glow_gw_gem_amber", {"ps_glow": 1}, true]],
-	"deathless": [["p3_glow", {"rim_soft": 1, "ps_glow": 1}, false], ["D22_23_glow", {"rim_soft": 1, "hull_surface": 1, "ps_glow": 1}, true]],
+	"deathless": [["p3_glow", {"rim_soft": 1, "ps_glow": 1}, false], ["D22_23_glow", {"rim_soft": 1, "hull_surface": 1, "ps_glow": 1}, false]],
 	"chorus": [["chorus_light_bile", {"ps_glow": 1}, true], ["chorus_light_membrane", {"ps_glow": 1, "hull_surface": 1}, false]],
 }
 
@@ -426,6 +427,9 @@ func _lamp_material_checks() -> void:
 			meshes.append(mi)
 			want += 1 if bool(row[2]) else 0
 		var got := IDLE.lamp_points(body, meshes, 24.0, faction)
+		if faction in IDLE.LAMPLESS:
+			check(got.is_empty(), "%s: no running lamps by its kit rule (R233), its corona line is not one" % faction)
+			continue
 		check(got.size() >= want and want > 0, "%s: the capital's exported lamp surfaces give lamps (%d fixtures)" % [faction, got.size()])
 		check(not IDLE.spots(null, IDLE.motion_of(faction), false, got).is_empty(), "%s: its running lights find lamp spots" % faction)
 	# a Blender copy name (p3_frost.001) is still the frost lamp; a hull-trim mark counts only for the two trim factions
@@ -436,6 +440,7 @@ func _lamp_material_checks() -> void:
 	trim.resource_name = "p3_glow_hull"
 	trim.set_meta("extras", {"ps_glow": 1, "hull_surface": 1})
 	check(not IDLE.is_lamp_material(trim, "corsair"), "a lit hull trim is not a lamp for a faction with its own lamps")
+	check(not IDLE.is_lamp_material(trim, "deathless"), "the Eclipse corona line is not a lamp (R233)")
 	# two spots never share one fixture split over two cells (run 6: I16_11's bow stone lit as bow and mast)
 	var close := [{"p": Vector3(0.48, 0, 0), "n": Vector3.ZERO}, {"p": Vector3(0.47, 0.02, 0), "n": Vector3.ZERO},
 		{"p": Vector3(-0.48, 0, 0), "n": Vector3.ZERO}]   # no hull given: shares of a length of 1
