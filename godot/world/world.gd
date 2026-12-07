@@ -62,6 +62,9 @@ var _lo := Vector3.ZERO
 var _hi := Vector3.ZERO
 var _yaw := 0.0
 var _sky_tex: Texture2D = null
+# Issue 1502 run 2: the Image format of the last sky panorama this world bound (-1 before the bake lands), so checks
+# can prove an ordinary battle drew the RGBA16F bake and not an RGBA8 fallback.
+var sky_bake_format := -1
 var _old_clouds: Array = []     # today's faint cloud billboards on nebula and storm hexes
 var _under_mat: ShaderMaterial = null
 var _under_mi: MeshInstance3D = null
@@ -605,12 +608,15 @@ func _bake_sky(lamps: Array) -> void:
 	pending_bakes -= 1
 
 
+# Issue 1502 run 2 (R556): every battle bakes its sky panorama in RGBA16F, so the gas and the Sun's glow keep their
+# fine steps instead of banding in 8 bits. The bake worker itself keeps RGBA8 on the Compatibility renderer.
+# VS_SKY_HDR_BAKE=0 forces the old RGBA8 bake (a control arm for measurements); a look-dev preview may opt out too.
 func _sky_hdr_enabled() -> bool:
 	if OS.get_environment("VS_SKY_HDR_BAKE") == "1":
 		return true
 	if OS.get_environment("VS_SKY_HDR_BAKE") == "0":
 		return false
-	return not _sky_preview_cfg.is_empty() and bool(_sky_preview_cfg.get("hdr_sky_bake", true))
+	return _sky_preview_cfg.is_empty() or bool(_sky_preview_cfg.get("hdr_sky_bake", true))
 
 
 func _sky_bake_inputs(lamps: Array, key_tag := "") -> Dictionary:
@@ -629,11 +635,12 @@ func _sky_bake_inputs(lamps: Array, key_tag := "") -> Dictionary:
 func _load_sky(lamps: Array) -> void:
 	var inp := _sky_bake_inputs(lamps)
 	var mat := _sky_mat
-	# Issue 1502 / 2662 (Run 1 preview-only gate): ordinary battles keep RGBA8; preview or VS_SKY_HDR_BAKE=1 uses RGBA16F.
+	# Issue 1502 run 2: RGBA16F in every battle unless VS_SKY_HDR_BAKE=0 (see _sky_hdr_enabled).
 	var use_hdr := _sky_hdr_enabled()
 	var img: Image = await _baker.bake(inp["key"], inp["code"], inp["params"], inp["size"], 32, false, false, use_hdr)
 	if not is_inside_tree() or img == null or not is_instance_valid(mat) or mat != _sky_mat: return
 	var tex := BAKER.texture(img)
+	sky_bake_format = img.get_format()
 	mat.set_shader_parameter("neb_tex", tex)
 	SKEEP.event("sky nebula map set (%dx%d)" % [img.get_width(), img.get_height()])
 	mat.set_shader_parameter("has_neb", 1.0)
