@@ -514,6 +514,7 @@ static func _damage_code(source: String, disable_fog := false, fixed_wreck := fa
 	var soot := """
 float fx_soot = 0.0;
 float fx_lip = 0.0;   // issue 3019 run 2: the hull's own skin at a heavy wound's torn edge
+float fx_buckle = 0.0;   // issue 2966 r12: the buckled plating round a hole (fx_breach buckle_at reaches 1.4 R)
 float fx_near = 0.0;
 float fx_inner_depth = 0.78;   // R416: how close this pixel is to an open mouth (the V2 back-face look stays at the wounds)
 // cull_disabled flips back-facing normals in the renderer, including mirrored exteriors.
@@ -562,6 +563,7 @@ if (fx_mirrored) { NORMAL = -NORMAL; }
 	if (edge < -R * 0.035) { discard; }
 	if (fx_bowl) { fx_lip = max(fx_lip, 1.0 - smoothstep(0.0, R * 0.16, max(edge + R * 0.035, 0.0))); }
 	fx_soot = max(fx_soot, 1.0 - smoothstep(0.0, R * 0.65, max(edge, 0.0)));
+	fx_buckle = max(fx_buckle, 1.0 - smoothstep(R * 0.9, R * 1.6, max(edge, 0.0)));
 }
 """
 	var inside := """
@@ -571,6 +573,17 @@ float fx_surface_tone = 1.0 - fx_soot * 0.94 * clamp(fx_v2_soot, 0.0, 1.0);
 fx_surface_tone *= 1.0 - 0.45 * fx_lip;
 // Run 3: matte, not glossy (a glossy lip caught the sun as a white bar, Neon look r2).
 ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.7), fx_lip);
+// Issue 2966 r12 (Neon look r11, FIX FIRST 1: wet-mercury smears and an aliased white triangle on the bevel, apron
+// and deck box round a breach). fx_breach buckles the plating out to 1.4 R and gives it fast-turning normals, while
+// only a heavy wound's bowl lip went matte: the soot round a plain hole kept the hull's own gloss and metal, so its
+// near-black buckled faces mirrored the sky and caught the key as white scanline glints. Burnt, buckled plate is dull:
+// soot and buckle push it toward rough, less metallic iron, and geometric specular antialiasing (roughness rises where
+// the normal turns within a pixel) covers the buckled ring. Plating away from a wound is unchanged (both terms 0).
+vec3 fx_dn = fwidth(NORMAL);
+float fx_matte = max(fx_soot, fx_buckle * 0.75);
+ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.82), smoothstep(0.0, 0.5, fx_matte));
+METALLIC *= 1.0 - 0.6 * fx_matte;
+ROUGHNESS = mix(ROUGHNESS, sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(fx_dn, fx_dn), 0.35), 0.0, 1.0)), fx_buckle);
 if (fx_weather > 0.0 && fx_v2 != 1) { fx_surface_tone *= 1.0 - fx_weather * (0.25 + 0.65 * burnt_hash(fx_hull_p * 1.7)); }
 ALBEDO *= fx_surface_tone;
 EMISSION *= (1.0 - fx_soot) * clamp(fx_power, 0.0, 1.0) * fx_flick;

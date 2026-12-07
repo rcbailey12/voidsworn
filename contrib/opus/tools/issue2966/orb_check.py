@@ -1,4 +1,4 @@
-"""Issue 2966 r11: count near-white pixels (every channel over 220) in the regions Neon named on the run 10 pilot.
+"""Issue 2966 r11 (breach glare boxes r12): count near-white pixels (every channel over 220) in the regions Neon named on the run 10 pilot.
 
     python orb_check.py <this run's look bench folder> > orb_check.txt
 
@@ -24,8 +24,13 @@ BOXES = [
     ("c2966_V16_37_split_fore", 170, "whole still, stars included", 0, 0, 99999, 99999),
     ("c2966_V16_37_split_aft", 60, "stern orb (new in r10)", 100, 760, 420, 1080),
     ("c2966_V16_37_split_aft", 170, "whole still, stars included", 0, 0, 99999, 99999),
-    ("c2966_V16_37_breach", 26, "breach cavity", 1030, 300, 1280, 500),
-    ("c2966_V16_37_breach", 26, "breach bevel", 1340, 210, 1460, 340),
+    # Issue 2966 r12: the breach moved in run 11 (its own seeded site stream); boxes from Neon's run 11 look
+    # (contrib/neon/reviews/look_2966r11_009dbef7.md). A pixel over 220 in a glare box fails the job, as an orb does.
+    ("c2966_V16_37_breach", 26, "breach glare: mouth and cavity", 1020, 520, 1360, 760),
+    ("c2966_V16_37_breach", 26, "breach glare: fore-left bevel", 985, 720, 1065, 825),
+    ("c2966_V16_37_breach", 26, "breach glare: lower-right apron", 1135, 680, 1345, 820),
+    ("c2966_V16_37_breach", 26, "breach glare: deck box", 1355, 590, 1405, 625),
+    ("c2966_V16_37_breach", 60, "breach glare: bevel triangle", 995, 590, 1040, 630),
     ("c2966_V16_37_breach", 60, "whole still, stars included", 0, 0, 99999, 99999),
 ]
 
@@ -58,7 +63,7 @@ def main(folders):
             continue
         for h in sorted(hits):
             over, white, size = count(h, box)
-            orb = "orb" in label
+            orb = "orb" in label or "glare" in label
             if orb and over > 0:
                 bad += 1
             print("%s %s c%d %s: %d px over 220, %d pure white (%dx%d) %s" % (

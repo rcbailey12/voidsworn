@@ -2257,6 +2257,12 @@ static func place_hole(hull, c: Vector3, n: Vector3, R: float, seed_v: float, fa
 			e.w = r * 0.22
 	var L: float = hull.L if hull != null else r * 20.0
 	e.th = minf(maxf(Dt * 0.14, L * 0.008), r * 0.24) if Dt < 1e8 else r * 0.24
+	if faction == "voidsworn" and absf(bend) > 0.05:
+		# Issue 2966 r12 (Neon look r11, FIX FIRST 2: the breach lip read as flat paper and origami triangles): the peeled
+		# plating bends across the hull's own coarse triangles, so each bent petal was one or two flat facets. Sunward
+		# plating is split finer round its holes (edges over a fifth of R, not two fifths), so the petals curl as bent
+		# plate with their real thickness behind them (the back of the skin, th in).
+		e.tess = r * 0.2
 	if bool(fp["thin"]):
 		# R416 4.1: a thin structure chips its outer layer over a frame strip; nothing cuts through to open space
 		e.thin_shear = true

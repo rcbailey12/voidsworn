@@ -3918,7 +3918,11 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 	# Sealing that volume across the mouth would hide the authored interior.
 	# Issue 2966 r11 (Neon look r10: smooth untextured slabs on the thrown fragments): a fragment that carries the
 	# ship's authored rooms opens on them like a main piece, instead of a flat backing seal across its torn face.
-	var open_bay := torn and authored and pc.has("wreck_skin") and (not bool(pc.get("frag", false)) or _carries_rooms(pc))
+	# Issue 2966 r12 (Neon look r11, FIX FIRST 4: a thrown armour fragment with no rooms still sealed its torn face with
+	# one flat untextured slab, the 0.9 backing). A metal fragment of an open-bay ship is a torn shell of the same plate:
+	# it opens too, with the forged lip's real skin thickness, and its inside reads as the back of that plate (the wreck
+	# shader's forged iron), never a flat seal across it.
+	var open_bay := torn and authored and pc.has("wreck_skin") and (not bool(pc.get("frag", false)) or _carries_rooms(pc) or kind == CAP_METAL)
 	if open_bay: depth = minf(float(pc["wreck_skin"]), radius * 0.35)
 	# Issue 2966 r6 (Neon on the r5 pilot: black triangles fighting across the bow plate): on a cut across the hull the
 	# lip ran from the skin straight along the cut normal, which lies in the skin's own plane, so the lip band sat on the
@@ -4104,7 +4108,9 @@ static func _cap_petals(cap: Dictionary, outline: PackedVector3Array, centre: Ve
 		var j := (i + span) % m
 		var a := outline[i]
 		var b := outline[j]
-		if a.distance_to(b) > quantum * 3.0 and _rand01(a, 2.0) < (0.42 if thick > 0.0 else 0.62):
+		# Issue 2966 r12 (Neon look r11: the fore lower rim still a ribbon of even pale teeth, six like spikes on the aft
+		# ridge): a forged rim peels a plate here and there, a quarter of the stretches, not a fringe.
+		if a.distance_to(b) > quantum * 3.0 and _rand01(a, 2.0) < (0.25 if thick > 0.0 else 0.62):
 			var mid := (a + b) * 0.5
 			var radial := mid - centre
 			radial -= inward * radial.dot(inward)
@@ -4112,6 +4118,11 @@ static func _cap_petals(cap: Dictionary, outline: PackedVector3Array, centre: Ve
 			var out := (radial * lerpf(0.4, 0.9, _rand01(mid, 3.0)) - inward * lerpf(0.5, 1.0, _rand01(mid, 4.0))).normalized()
 			# bench round 1: long petals on a capital's big faces read as white lace; keep them short plates
 			var reach := minf(minf(radius * lerpf(0.06, 0.18, _rand01(b, 5.0)), a.distance_to(b) * 1.6 + radius * 0.03), span_len * 0.025)
+			if thick > 0.0:
+				# Issue 2966 r12: forged plates are uneven in length (a few long, most shorter), so no row of equal
+				# wedges stands along the rim and no big pale fold catches the key.
+				var rr := _rand01(mid, 22.0)
+				reach *= lerpf(0.5, 1.0, rr * rr)
 			# under a pixel and a half at the battle camera nobody sees it: skip the geometry
 			if reach < STAGING_UNITS_PER_PIXEL * 1.5:
 				i += maxi(span, 1)
@@ -4150,11 +4161,13 @@ static func _thick_petal(cap: Dictionary, a: Vector3, b: Vector3, a2: Vector3, b
 	var bc := b.lerp(b2, lerpf(0.4, 0.58, _rand01(mid, 17.0))) + bend * lerpf(0.6, 1.2, _rand01(mid, 18.0))
 	var a3 := a2 + bend * 1.6
 	var b3 := b2 + bend * 1.4
-	var t1 := a3.lerp(b3, lerpf(0.14, 0.24, _rand01(mid, 10.0))) + out * reach * lerpf(0.1, 0.3, _rand01(mid, 11.0))
-	var n1 := a3.lerp(b3, lerpf(0.3, 0.38, _rand01(mid, 19.0))) + out * reach * 0.02
-	var t2 := a3.lerp(b3, lerpf(0.46, 0.56, _rand01(mid, 13.0))) + out * reach * lerpf(0.06, 0.22, _rand01(mid, 14.0))
-	var n2 := a3.lerp(b3, lerpf(0.64, 0.72, _rand01(mid, 12.0))) + out * reach * 0.04
-	var t3 := a3.lerp(b3, lerpf(0.78, 0.9, _rand01(mid, 20.0))) + out * reach * lerpf(0.04, 0.18, _rand01(mid, 21.0))
+	# Issue 2966 r12 (Neon look r11: even teeth read as a saw): the torn end's points sit anywhere along it and stand
+	# from nearly flush to well out, and some notches cut back into the plate, so no two ends match.
+	var t1 := a3.lerp(b3, lerpf(0.08, 0.3, _rand01(mid, 10.0))) + out * reach * lerpf(0.0, 0.32, _rand01(mid, 11.0))
+	var n1 := a3.lerp(b3, lerpf(0.32, 0.4, _rand01(mid, 19.0))) - out * reach * lerpf(0.0, 0.12, _rand01(mid, 23.0))
+	var t2 := a3.lerp(b3, lerpf(0.42, 0.6, _rand01(mid, 13.0))) + out * reach * lerpf(-0.04, 0.26, _rand01(mid, 14.0))
+	var n2 := a3.lerp(b3, lerpf(0.62, 0.74, _rand01(mid, 12.0))) - out * reach * lerpf(0.0, 0.1, _rand01(mid, 24.0))
+	var t3 := a3.lerp(b3, lerpf(0.76, 0.94, _rand01(mid, 20.0))) + out * reach * lerpf(-0.02, 0.2, _rand01(mid, 21.0))
 	# outline: base a b, crease bc, free end b3 .. a3 with its teeth, crease ac
 	var front := PackedVector3Array([a, b, bc, b3, t3, n2, t2, n1, t1, a3, ac])
 	var back := PackedVector3Array()
