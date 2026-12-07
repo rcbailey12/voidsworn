@@ -1,15 +1,16 @@
 {
  "batch": "elevenlabs_j1_reroll4",
  "gate": 3,
- "made_for": "issue 3147 run 3, re-roll of the 3 rows Ryan picked none on (Dec 7 2026 16:35 UTC)",
+ "made_for": "issue 3147 run 3, re-roll of the 3 rows Ryan picked none on (Dec 7 2026 16:35 UTC); plus hit_heavy_debris at 2 s (Board pick a, Dec 7)",
  "note": "Stage only. 4 takes each. Today's sound stays live on all three routes until Ryan picks. Prompts carry his notes and avoid the playbook 2b traps. Sound runs are standing OK (R457); the Board queues sound_j1_reroll4.bat --live on the PC.",
  "sfx_model": "eleven_text_to_sound_v3",
- "max_credits": 493,
+ "max_credits": 845,
  "waves": {
   "J1_reroll4": [
    "hulk_vent_ithar_j1r4",
    "acid_sizzle_j1r4",
-   "shield_sputter_j1r4"
+   "shield_sputter_j1r4",
+   "hit_heavy_debris_j1r4"
   ]
  },
  "items": [
@@ -53,6 +54,19 @@
    "takes": 4,
    "reroll_of": "shield_sputter_j1",
    "ryan_note": "Ryan Dec 7: sounds like a whale underwater, not in line with the rest of the shield sounds. Matched to shd_hit_absorb and shd_break_energy wording."
+  },
+  {
+   "id": "hit_heavy_debris_j1r4",
+   "kind": "sfx",
+   "cue": "hit_heavy",
+   "today": "hit_heavy",
+   "group": "wave_i_replacements",
+   "seconds": 2,
+   "influence": 0.7,
+   "prompt": "Three or four heavy muffled low-frequency structural thuds and dull rumbling debris settling inside a massive armoured ship hull over two full seconds after a hit. Heavily damped dark rumble strictly under 450 Hz thinning smoothly to silence, quiet post-impact settle with no primary blast, no metal clang, no pipe ring, no clinking, no bells. No static, no crackle, no sputter, no shrill or harsh high end.",
+   "takes": 4,
+   "reroll_of": "hit_heavy_debris_wavei",
+   "ryan_note": "Ryan Dec 7 liked r3 t3 and t2 (0.8 s); the heavy hit needs a 2.4 s tail (sound_weight_check, R187), so the same prompt at 2 s. r3 t3 + t2 stay mastered as the fallback (keepers_j1.json)."
   }
  ]
 }

@@ -1,6 +1,6 @@
 @echo off
 setlocal enableextensions disabledelayedexpansion
-rem Issue 3147 run 3, Sound J1 re-roll 4: hulk_vent_ithar, acid_sizzle, shield_sputter (4 takes each), generation only. Dry run by default.
+rem Issue 3147 run 3, Sound J1 re-roll 4: hulk_vent_ithar, acid_sizzle, shield_sputter, hit_heavy_debris at 2 s (4 takes each), generation only. Dry run by default.
 rem Paid run: sound runs are standing OK (R457); the Board queues it on the PC.
 rem   sound_j1_reroll4.bat --live <output-folder>
 rem Reuse the same output folder to resume; never a second folder for the same takes.

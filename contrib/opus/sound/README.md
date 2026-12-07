@@ -291,4 +291,6 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   `weapon_loudness.js --write-mix`). `hit_heavy_debris_j1` is mastered but held: its 0.8 s takes end the heavy hit at 1.13 s,
   under the 2.4 s capital-hit tail in `sound_weight_check.gd`; the old debris stays live until the Board settles it.
   hulk_vent_ithar, acid_sizzle and shield_sputter keep today's sound; `elevenlabs_j1_reroll4.json` re-rolls them with
-  Ryan's notes (12 takes, 36 s; dry run 448 credits, real about 130), run by `sound_j1_reroll4.bat --live <folder>`.
+  Ryan's notes, plus `hit_heavy_debris_j1r4` (the r3 prompt Ryan liked, at 2 s, so the heavy hit keeps its 2.4 s tail;
+  r3 t3 + t2 stay mastered as the fallback). 16 takes, 44 s; dry run 768 credits, real about 485. Run by
+  `sound_j1_reroll4.bat --live <folder>`.
