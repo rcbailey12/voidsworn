@@ -8240,10 +8240,11 @@ func _ship_tip(u: Dictionary) -> String:
 	var d: Dictionary = disp.get(u["id"], {"hp": u["hp"], "sh": u["sh"]})
 	var t := "[b][color=%s]%s%s[/color][/b]\n[color=#a7b09d]%s[/color]\nHull [color=#ffad3b]%s/%s[/color]" % [col, "\u2605 " if u["flagship"] else "", str(u["name"]), _class_label(u["cls"]), Campaign.hull_text(d["hp"]), Campaign.hull_text(u["maxHp"])]
 	if float(u["shMax"]) > 0:
-		var parts: Array = []
-		for i in 4:
-			parts.append(str(int(d["sh"][i])))
-		t += "   Shield pool [color=#92b8e8]%d[/color]/%d; sides [color=#92b8e8]%s[/color]" % [int(_z0(u.get("shp"))), int(u["shMax"]), " ".join(parts)]
+		t += "   Shield pool [color=#92b8e8]%d[/color]/%d" % [int(_z0(u.get("shp"))), int(u["shMax"])]
+		# issue 3225 item 2: name the sides in words, and say nothing when none catch (was raw "sides 0 0 0 0")
+		var sh: Array = d.get("sh", [])
+		if sh.size() >= 4 and (sh as Array).any(func(v) -> bool: return int(v) > 0):
+			t += "\nSides catch prow [color=#92b8e8]%d[/color], port [color=#92b8e8]%d[/color], starboard [color=#92b8e8]%d[/color], rear [color=#92b8e8]%d[/color]" % [int(sh[0]), int(sh[3]), int(sh[1]), int(sh[2])]
 	if u["side"] == "player" and u["activated"]:
 		t += "\n[color=#7c8674]Already acted this round.[/color]"
 	return t

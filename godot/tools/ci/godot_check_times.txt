@@ -319,3 +319,4 @@ plan_ghost_2464_check 3
 exit_after_leave_3107_check 20
 leave_mid_think_3107_check 5
 space_ends_up_ship_3141_check 8
+ui_bugs_3225_check 4
