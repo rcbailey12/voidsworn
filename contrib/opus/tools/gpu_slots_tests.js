@@ -10,6 +10,7 @@ const os = require('os');
 const path = require('path');
 const net = require('net');
 const { spawn, spawnSync } = require('child_process');
+const { EventEmitter } = require('events');
 const { killTestChild, killTestPid, onTestChildError, testPidExists } = require('./test_teardown');
 const pc = path.resolve(__dirname, '../../../tools/pc');
 const helper = path.join(pc, 'gpu_slots.js');
@@ -424,6 +425,7 @@ async function main() {
   pass('real concurrent clients: mixed weights fill capacity, a setting increase admits a waiter, solo drains every slot');
 
   await soloStarvation3182();
+  await soloWarmQueue3280();
   // Issues 947, 2057 and 2389: main and B may take GPU work; C to L refuse by flag or by folder.
   const lanes = [['', 'C:\\v\\board\\repo', ''], ['B', 'C:\\v\\board_b\\repo', ''], ['', 'C:\\v\\board_c\\repo', 'C'],
     ['', 'C:\\v\\board_d\\repo', 'D'], ['', 'C:\\v\\board_e\\repo', 'E'], ['', 'C:\\v\\board_f\\repo', 'F'],
@@ -705,6 +707,103 @@ async function soloStarvation3182() {
   const { lintFiles, defaultFiles } = require(path.join(pc, 'solo_steps_lint.js'));
   assert.deepEqual(lintFiles(defaultFiles()), [], 'GPU steps lint found a problem in a live job bat');
   pass('GPU steps lint checks unneeded solo claims and shared override reasons in live job bats');
+}
+
+async function soloWarmQueue3280() {
+  const { runNext, scan } = require(path.join(pc, 'gpu_queue'));
+  const home = path.join(root, '3280-warm-queue');
+  const queue = path.join(home, 'queue');
+  const checkoutCount = 6;
+  const live = new Set();
+  const slots = new Slots(home, pids => new Map(pids.filter(pid => live.has(pid)).map(pid => [pid, identity(pid)])),
+    { now: () => 0 });
+  put(path.join(home, 'gpu_go.txt'), 'GPU cleared');
+  for (const dir of ['running', 'done', 'logs']) fs.mkdirSync(path.join(queue, dir), { recursive: true });
+  let stamp = 0;
+  function add(label, mode) {
+    const name = label + '.bat';
+    const file = path.join(queue, name);
+    put(file, `rem PC_GPU_QUEUE=${mode}\r\nexit /b 0\r\n`);
+    const time = new Date(++stamp * 1000);
+    fs.utimesSync(file, time, time);
+    return name;
+  }
+  const running = () => fs.readdirSync(path.join(queue, 'running')).sort();
+  const pending = () => fs.readdirSync(queue).filter(name => name.endsWith('.bat')).sort();
+  const children = new Map();
+  const completions = new Map();
+  const claimed = [];
+  const operate = (action, q, name) => {
+    assert.equal(q, queue);
+    if (action === 'queue-start') {
+      if (running().length >= checkoutCount) throw Object.assign(new Error('no free warm checkout'), { code: 3 });
+      claimed.push(name);
+      fs.renameSync(path.join(q, name), path.join(q, 'running', name));
+    } else {
+      assert.equal(action, 'queue-finish');
+      fs.renameSync(path.join(q, 'running', name), path.join(q, 'done', name));
+    }
+  };
+  const dispatch = name => {
+    let started;
+    const ready = new Promise(resolve => { started = resolve; });
+    const launch = () => {
+      const child = new EventEmitter();
+      children.set(name, child);
+      return child;
+    };
+    const done = runNext(home, name, { slots, operate, launch, started });
+    completions.set(name, done);
+    return Promise.race([ready, done]);
+  };
+  const poll = () => scan(home, { slots, dispatch });
+  const finish = async name => {
+    children.get(name).emit('close', 0);
+    assert.equal(await completions.get(name), 0);
+  };
+  const step = (pid, name, mode = 'shared') => {
+    live.add(pid);
+    return { ...holder(pid, mode), issue: name, jobKey: name.toLowerCase() };
+  };
+
+  const pictures = [add('picture-1', 'shared'), add('picture-2', 'staged')];
+  const [a, b] = pictures.map((name, i) => step(i + 1, name));
+  for (const picture of pictures) assert.equal(await poll(), picture);
+  assert(await slots.step(a));
+  assert(await slots.step(b));
+  const solos = [1, 2, 3].map(n => add('solo-' + n, 'solo'));
+  const morePictures = [add('picture-3', 'shared'), add('picture-4', 'staged'), add('picture-5', 'shared')];
+  const [first, second, third] = solos;
+  assert.equal(await poll(), first);
+  assert.equal(await poll(), morePictures[0], 'only the first solo gets a checkout even before its watchdog waits');
+  const firstTiming = step(3, first, 'solo');
+  assert.equal(await slots.step(firstTiming), null, 'both pictures are still using the GPU');
+  assert.equal(await slots.windowOpen(), false, 'the waiter has not opened its timing window yet');
+  for (const picture of morePictures.slice(1)) assert.equal(await poll(), picture);
+  assert.deepEqual(running(), [...pictures, first, ...morePictures].sort(), 'pictures can use every other checkout');
+  assert.deepEqual(pending(), [second, third]);
+  assert.deepEqual(claimed, [...pictures, first, ...morePictures], 'held solos did not spend an attempt');
+
+  const stagedTiming = step(4, morePictures[1], 'solo');
+  assert.equal(await slots.step(stagedTiming), null, 'an already-running staged job can join the timing line');
+  assert.equal(await poll(), null, 'there are no more admissible picture batches');
+  assert.equal(await slots.windowOpen(), true, 'deferred solos do not keep the timing window from opening');
+  await slots.release(a.token);
+  await slots.release(b.token);
+  await finish(pictures[0]);
+  assert.equal(await slots.step(stagedTiming), null, 'the staged job cannot jump the older timing waiter');
+  assert(await slots.step(firstTiming));
+  await slots.release(firstTiming.token);
+  await finish(first);
+  assert.equal(await poll(), null, 'the staged solo waiter now holds off another solo checkout');
+  assert(await slots.step(stagedTiming));
+  assert.equal(await poll(), null, 'the staged solo is still measuring');
+  await slots.release(stagedTiming.token);
+  assert.equal(await poll(), second, 'the next solo resumes in order after the timing window closes');
+  await finish(second);
+  assert.equal(await poll(), third);
+  for (const name of [third, pictures[1], ...morePictures]) await finish(name);
+  pass('3280: two shared steps, three queued solos, one solo checkout, and pictures fill the other slots');
 }
 
 async function lookupContention() {

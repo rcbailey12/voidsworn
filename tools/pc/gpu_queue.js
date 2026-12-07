@@ -27,6 +27,23 @@ async function queueOp(action, queue, name, ...args) {
     action, queue, name, ...args], { windowsHide: true });
 }
 
+async function soloQueueBusy(queue, slots) {
+  const running = path.join(queue, 'running');
+  const jobs = new Set();
+  for (const entry of fs.readdirSync(running, { withFileTypes: true })) {
+    if (!entry.isFile() || !/\.bat$/i.test(entry.name)) continue;
+    let source;
+    try { source = fs.readFileSync(path.join(running, entry.name), 'utf8'); }
+    catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+    // A solo batch holds the queue place during setup too, before it has a watchdog waiter.
+    // Use the running entry so finish, defer and startup recovery clear the hold as usual.
+    try { if (queueSpec(source, entry.name)?.mode === 'solo') return true; }
+    catch { continue; } // A malformed mark is not a solo reservation.
+    jobs.add(entry.name.toLowerCase());
+  }
+  return slots.hasSoloQueueStep(jobs);
+}
+
 async function runNext(root, name, { slots = new Slots(root), launch, operate = queueOp, started = () => {} } = {}) {
   if (!/^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i.test(name)) throw new Error('unsafe GPU queue batch name');
   const q = path.join(root, 'queue');
@@ -50,6 +67,10 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
   if (why) { report(`setup; ${why}`); return 3; }
   let fd;
   try {
+    if (spec.mode === 'solo' && await soloQueueBusy(q, slots)) {
+      report('another solo queue job is preparing, waiting or measuring');
+      return 3;
+    }
     if (!slots.cleared()) { report('gpu_go.txt changed before launch'); return 3; }
     // Use the same claim, retry count and verdict as the serial watcher.
     try { await operate('queue-start', q, name, 'gpu-warm', String(process.pid), holder.token); }

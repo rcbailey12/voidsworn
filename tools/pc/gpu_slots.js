@@ -329,6 +329,17 @@ class Slots {
     return [...held].filter(([name, item]) => name.startsWith('gpu_wait_') && item.mode === 'solo')
       .map(([, item]) => item).sort((a, b) => a.heldAt - b.heldAt || a.order - b.order || a.token.localeCompare(b.token));
   }
+  async hasSoloQueueStep(jobs) {
+    if (!jobs.size) return false;
+    const belongsToQueue = item => item?.mode === 'solo' && jobs.has(item.jobKey);
+    const snapshot = this.snapshot();
+    if (![...snapshot.values()].some(({ item }) => belongsToQueue(item))) return false;
+    const identities = await this.claimIdentities(snapshot);
+    // Uncertain state defers only a new solo batch. Running jobs still use the normal timing order.
+    if (!identities || !sameClaims(snapshot, this.snapshot())) return true;
+    const live = this.liveClaims(snapshot, identities);
+    return this.timingWaiters(live).some(belongsToQueue) || this.activeSteps(live).some(belongsToQueue);
+  }
   activeSteps(held) {
     const steps = new Map([...held].filter(([name]) => /^gpu_slot_\d+$/.test(name)).map(([, item]) => [item.token, item]));
     const solo = held.get('gpu_solo');
