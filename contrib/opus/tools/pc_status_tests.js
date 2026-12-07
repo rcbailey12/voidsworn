@@ -110,8 +110,11 @@ assert.deepStrictEqual(texts(t), ['GPU queue paused (board_pause, since 3 h)'], 
 
 t = base(); t.gpu.running[0].since = ago(5);
 assert.deepStrictEqual(texts(t), ['GPU queue: PILOT3124.bat running 5 h'], 'long run');
-t.gpu.running[0].last_write = ago(2);
-assert.deepStrictEqual(texts(t), ['GPU queue: PILOT3124.bat running 5 h, no log write for 2 h'], 'quiet run');
+t.gpu.running[0].last_write = ago(2); t.gpu.running[0].since = ago(2);
+assert.deepStrictEqual(texts(t), [], 'a queue log with no writes is not a stall (live sweep Dec 7 18:38 UTC)');
+// Real Board job names are shown.
+t = base(); t.gpu.running = ['q_gpu3212r1_smoke_e627464c_1207.bat', 'PILOTD2.bat'].map(name => ({ name, since: ago(4), last_write: ago(4) }));
+assert.deepStrictEqual(texts(t), ['GPU queue: q_gpu3212r1_smoke_e627464c_1207.bat running 4 h', 'GPU queue: PILOTD2.bat running 4 h']);
 
 t = base(); t.codex.lanes[0].last_write = ago(1.5);
 assert.deepStrictEqual(texts(t), ['Codex lane A: issue #3111 running 2 h, no write for 2 h'], 'quiet Codex lane');

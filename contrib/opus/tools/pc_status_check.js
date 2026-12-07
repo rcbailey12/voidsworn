@@ -11,7 +11,7 @@ const HOUR = 3600e3;
 const FLAG_HOURS = 2;
 const STALE_HOURS = 0.5;      // the task pushes every 10 minutes
 const LONG_RUN_HOURS = 3;     // a GPU or CPU queue job running longer than this
-const QUIET_HOURS = 1;        // a running job with no log or record write for this long
+const QUIET_HOURS = 1;        // a Codex lane job with no write in its issue folder for this long
 const JANITOR_GAP_HOURS = 26; // the janitor runs hourly after jobs and nightly; a day with no real run is a miss
 const JANITOR_SKIP_STREAK = 3;
 const RELAY2 = 'rcbailey12/voidsworn-relay-2';
@@ -20,9 +20,10 @@ const age = (now, t) => (t && Number.isFinite(Date.parse(t)) ? (now - Date.parse
 const hrs = h => (h == null ? 'unknown age' : h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} days`);
 
 // The report goes to a public issue and the public Actions log, so nothing free-form from the PC reaches it (Artoo on
-// PR 3231): job names only when they are a plain Board job name carrying an issue number, Codex rows only as
+// PR 3231): job names only in the Board's plain job-name characters (letters, digits, _ . -; no spaces, slashes or
+// colons, so no paths or messages), Codex rows only as
 // "<issue> r<run> <model>", pause and janitor reasons only as fixed codes, numbers only as numbers.
-const JOB_NAME = /^[A-Za-z]{0,16}\d{3,5}[A-Za-z0-9_]{0,16}\.bat$/;
+const JOB_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\.bat$/; // q_gpu3212r1_smoke_e627464c_1207.bat, PILOTD2.bat
 const job = n => (JOB_NAME.test(String(n)) ? String(n) : 'a job (name withheld)');
 const ROW = /^\d{2,5} r\d{1,3} gpt-[a-z0-9.-]{1,24}$/;
 const CODES = new Set(['nightly_window', 'at_target', 'allowance_used', 'pc_pause', 'lock_in_use', 'stopped', 'other',
@@ -74,10 +75,11 @@ function analyzePc(status, now, error = '') {
       const oldest = queued[0];
       add(`${label}: ${queued.length} queued, none running (oldest ${job(oldest.name)}, waiting ${hrs(age(now, oldest.since))})`, age(now, oldest.since));
     }
+    // Long runs only. queue\logs\NAME.bat.log is not where a running job writes progress (the live sweep at 18:38 UTC
+    // Dec 7 showed every running job "quiet" for its whole run), so it is no sign of a stall.
     for (const r of running) {
-      const ran = age(now, r.since); const quiet = age(now, r.last_write);
-      if (quiet != null && quiet > QUIET_HOURS) add(`${label}: ${job(r.name)} running ${hrs(ran)}, no log write for ${hrs(quiet)}`, quiet);
-      else if (ran != null && ran > LONG_RUN_HOURS) add(`${label}: ${job(r.name)} running ${hrs(ran)}`, ran);
+      const ran = age(now, r.since);
+      if (ran != null && ran > LONG_RUN_HOURS) add(`${label}: ${job(r.name)} running ${hrs(ran)}`, ran);
     }
   };
   queueItems('GPU queue', gpu, go.state === 'cleared');
