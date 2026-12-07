@@ -619,9 +619,9 @@ func _run() -> void:
 	s.set_volume(NAN)
 	_ok(is_finite(AudioServer.get_bus_volume_db(si)), "NaN volume cannot poison bus")
 	s.death_beat(true)
-	_ok(is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("battle_sfx")), -6.0), "R73 ordinary cues dip 6 dB")
+	_ok(is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("battle_sfx")), Sfx.EFFECTS_LIFT_DB - 6.0), "R73 ordinary cues dip 6 dB (from the issue 3118 effects lift)")
 	_ok(is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("music_duck")), -6.0), "R73 music dips 6 dB")
-	_ok(is_zero_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("death"))), "death stages exempt from beat dip")
+	_ok(is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("death")), Sfx.EFFECTS_LIFT_DB), "death stages exempt from beat dip (at the issue 3118 effects lift)")
 	s.death_beat(false)
 	_ok(is_zero_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("music_duck"))), "beat restores music")
 
