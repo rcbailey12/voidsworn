@@ -487,7 +487,20 @@ async function liveClaimWaits() {
   await fails(admit(ended, { ...holder(2, 'solo'), issue: 'next step' }, { waitSeconds: 300, clock: endedClock, tx }),
     /timed out after 300 seconds \(plus 5000 s behind live solo work\)/);
   assert.equal(endedClock.t, 5300000, 'only the time not behind live solo work counts toward the 300 s');
-  pass('time behind a live solo claim does not count toward the wait (shared and solo waiters); other holds still do');
+  // Artoo on PR 3186: one verified solo hold, then process lookups that keep failing. The pause lasts 30 s past the last
+  // verdict, then the clock runs and the waiter times out without GPU access.
+  const blind = setup('live-solo-then-blind');
+  assert(await blind.step(solo, undefined, { tx }));
+  const blindClock = fakeClock();
+  const seeing = blind.identify;
+  let looks = 0;
+  blind.identify = pids => { if (++looks > 1) throw new Error('simulated lookup failure'); return seeing(pids); };
+  await fails(admit(blind, { ...holder(2, 'solo'), issue: 'next step' }, { waitSeconds: 300, clock: blindClock, tx }),
+    /timed out after 300 seconds \(plus 30 s behind live solo work\)/);
+  assert.equal(blindClock.t, 330000, 'no-verdict polls may extend the wait by the 30 s grace only');
+  assert(!blind.snapshot('2').size, 'a blind waiter never gets the GPU');
+  pass('time behind a live solo claim does not count toward the wait (shared and solo waiters); other holds still do; ' +
+    'a lost verdict resumes the clock after 30 s');
 
   // Artoo on PR 2892: a solo waiter behind a live shared job keeps the normal limit with the gate open.
   const soloWait = setup('solo-behind-shared');

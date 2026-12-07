@@ -24,6 +24,7 @@ const slotName = index => 'gpu_slot_' + index;
 const realClock = { now: () => performance.now(), sleep };
 const POLL_MS = 1000;
 const RELEASE_WAIT_MS = 30000;
+const VERDICT_GRACE_MS = 30000;
 const MAX_WAIT_SECONDS = positiveInteger(facts.gpu.maxWaitSeconds, 'facts.json GPU wait limit');
 function readFacts() {
   try {
@@ -570,11 +571,13 @@ async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWa
   clock = realClock, tx = transaction } = {}) {
   const start = clock.now();
   let ahead = [];
-  // Issue 3182: the clock pauses while the last verdict was a hold behind verified live solo work.
-  let paused = 0, pausing = false, mark = start;
+  // Issue 3182: the clock pauses while the last verdict was a hold behind verified live solo work. A poll with no verdict
+  // (changed snapshot, failed process lookup) keeps that pause for at most VERDICT_GRACE_MS after the last verified hold,
+  // then the clock runs again until a new verdict proves the solo is still live (Artoo on PR 3186).
+  let paused = 0, pausing = false, mark = start, verifiedAt = start;
   const tick = () => {
     const now = clock.now();
-    if (pausing) paused += now - mark;
+    if (pausing) paused += Math.max(0, Math.min(now, verifiedAt + VERDICT_GRACE_MS) - mark);
     mark = now;
   };
   const deadline = () => start + waitSeconds * 1000 + paused;
@@ -601,6 +604,7 @@ async function admit(slots, holder, { waitSeconds, cancelled = () => false, onWa
           ahead = blockers;
           tick();
           pausing = allLive;
+          verifiedAt = clock.now();
         }
         if (admitted || clock.now() - lastReport >= 60000) {
           report(line); lastReport = clock.now();

@@ -1109,7 +1109,9 @@ function Get-QueueSoloHold($root) {
     Where-Object { $_ } | ForEach-Object { Join-Path (Split-Path -Parent $_) 'gpu_slots.js' } |
     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
   if (-not $helper) { return }
-  $node = if ($env:GPU_NODE) { $env:GPU_NODE } else { 'node.exe' }
+  $node = if ($env:GPU_NODE) { $env:GPU_NODE }
+    else { (Get-Command -Name 'node.exe','node' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
+  if (-not $node) { return 'solo GPU claim unreadable (no node)' }
   $ea = $ErrorActionPreference
   try {
     $ErrorActionPreference = 'Continue'
