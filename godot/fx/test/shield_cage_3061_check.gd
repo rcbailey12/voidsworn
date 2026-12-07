@@ -522,6 +522,37 @@ func _run() -> void:
 	OS.set_environment("VS_SHIELD_REST", "")
 	_check(not CAGE.rest_edge(), "the game look is clear at rest")
 
+	# 4b. Issue 3061 run 6 (Neon r5): the Glasswright bow blew out at cam 26. Mirror the glass light of the cascade at
+	# its brightest (all three hue bands on one ridge, a glint) and at its faintest read, r5 against now.
+	_check(code.contains("float ridge = smoothstep(clamp(wpx * 0.42 * 2.2, 0.14, 0.25), 0.0, fv.x);"),
+		"the glass ridge never widens past a quarter cell on a grazing bow spire")
+	_check(code.contains("float hold = mix(0.65, 1.0 / max(life, 0.45), smoothstep(0.65, 0.30, bp));"),
+		"the glass hold ramps in over the second half of the sweep only")
+	_check(code.contains("add2 = add2 <= GLASS_KNEE ? add2 : GLASS_KNEE + (GLASS_CEIL - GLASS_KNEE)"),
+		"the glass light has a soft ceiling")
+	var peak_r5 := 0.0
+	var peak_now := 0.0
+	var faint_same := true
+	for step_i in 33:
+		var ba := 0.1 + step_i * 0.035
+		var life := 1.0 - ba / 1.6
+		var bp := 1.0 - clampf((ba - 0.08) / (1.225 - 0.08), 0.0, 1.0)
+		var hold_r5 := 1.0 / maxf(life, 0.45)
+		var hold_now := lerpf(0.65, hold_r5, smoothstep(0.65, 0.30, bp))
+		for hs: float in [0.2, 0.6, 1.0, 1.4, 1.8]:
+			var raw := hs * 2.5 * 1.0 + 0.7 * 1.6
+			var r5 := raw * hold_r5 * life
+			var now := CAGE.glass_soft(raw * hold_now) * life
+			peak_r5 = maxf(peak_r5, r5)
+			peak_now = maxf(peak_now, now)
+		# the faint edge of the cascade at the battle camera (+0.95 s): a third of a band on a ridge, no glint
+		if absf(ba - 0.95) < 0.02:
+			var faint := 0.3 * 2.5 * 0.3 * hold_r5
+			faint_same = faint_same and is_equal_approx(CAGE.glass_soft(faint), faint) and is_equal_approx(hold_now, hold_r5)
+	print("   glass peak (linear, before C and gain): r5 %.2f, now %.2f" % [peak_r5, peak_now])
+	_check(peak_now <= CAGE.GLASS_CEIL and peak_now < peak_r5 * 0.5, "the glass peak is at most half of r5's and under the ceiling (%.2f vs %.2f)" % [peak_now, peak_r5])
+	_check(faint_same, "the late sweep's faint ridges at +0.95 s keep r5's light (the battle camera read)")
+
 	# 5. Cache keys.
 	var box := AABB(Vector3(-11, -2.25, -3.75), Vector3(22, 4.5, 7.5))
 	var bf := _box_faces(Vector3.ZERO, box.size)

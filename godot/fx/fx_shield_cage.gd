@@ -268,13 +268,26 @@ static func unfold(v: PackedVector3Array, indices: PackedInt32Array, links: Arra
 
 
 # ---------------------------------------------------------------- shader
+# Glasswright collapse light (issue 3061 run 6, Neon r5): the glass ridges and glints pass unchanged up to GLASS_KNEE and
+# bend softly toward GLASS_CEIL above it, so the cascade keeps its read at the battle camera but never stacks past white
+# at the close camera; GLASS_SAT pushes overlapping hue bands back toward their colour. Reason for the ceiling: the
+# blown white bulb on the I15_11 bow at cam 26 (legibility, R556).
+const GLASS_KNEE := 0.8
+const GLASS_CEIL := 1.7
+const GLASS_SAT := 1.3
+
+static func glass_soft(x: float) -> float:
+	if x <= GLASS_KNEE:
+		return x
+	return GLASS_KNEE + (GLASS_CEIL - GLASS_KNEE) * (1.0 - exp(-(x - GLASS_KNEE) / (GLASS_CEIL - GLASS_KNEE)))
+
 # One cage per shielded ship. Clear at rest: nothing draws until a hit, a break, an ion arc or a regen plays (the mesh is
 # hidden then too). Up to 6 hits at once, each lighting only the struck side; faction patterns live in triplanar or 3D
 # cell space in the hull frame, so nothing pinches at the bow or stern.
 const SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_back, shadows_disabled, fog_disabled;
-""" + SH.COMMON + """
+""" + SH.COMMON + ("const float GLASS_KNEE = %.3f;\nconst float GLASS_CEIL = %.3f;\nconst float GLASS_SAT = %.3f;\n" % [GLASS_KNEE, GLASS_CEIL, GLASS_SAT]) + """
 #ifndef CAGE_LOW
 uniform sampler2D cage_depth : hint_depth_texture, filter_nearest;
 #endif
@@ -554,7 +567,9 @@ void fragment() {
 			float br = exp(-dr * dr);
 			float bg = exp(-dg * dg);
 			float bb = exp(-db * db);
-			float ridge = smoothstep(max(0.14, wpx * 0.42 * 2.2), 0.0, fv.x);   // at least about 2 px wide
+			// at least about 2 px wide, and never wider than a quarter cell: on a grazing bow spire at the close camera
+			// fwidth grows until the ridge filled the whole spire cap and it bloomed to a white bulb (Neon r5)
+			float ridge = smoothstep(clamp(wpx * 0.42 * 2.2, 0.14, 0.25), 0.0, fv.x);
 			float face = 0.15 + 0.35 * fr;
 			// one facet in five flashes whole as it sheds (a bevel catching the light), the rest along their ridges
 			float glint = smoothstep(0.0, 0.02, passed) * exp(-max(passed - fv.y * 0.06, 0.0) / 0.05)
@@ -567,9 +582,17 @@ void fragment() {
 			add += hs * face * env;
 			// the band fades with life as it sweeps; glass holds its weight to the close so the late sweep over a pale
 			// pod still reads at the battle camera (Neon r4)
-			float hold = 1.0 / max(life, 0.45);
+			// It only ramps in over the second half of the sweep, so the bright early sweep keeps r4's crisp facets (Neon r5).
+			float hold = mix(0.65, 1.0 / max(life, 0.45), smoothstep(0.65, 0.30, bp));
 			add2 += (hs * 2.5 * ridge + glint * 1.6) * env * hold;
-			C = mix(C, (hue / max(hs, 1e-3) * hs + gc * glint) / max(hs + glint, 1e-3) * length(col) * 0.9,
+			// a soft ceiling on the glass light: faint ridges and glints pass unchanged (they carry the read at the battle
+			// camera), the peaks bend toward GLASS_CEIL so overlapping hue bands never stack past white and bloom (Neon r5)
+			add2 = add2 <= GLASS_KNEE ? add2 : GLASS_KNEE + (GLASS_CEIL - GLASS_KNEE) * (1.0 - exp(-(add2 - GLASS_KNEE) / (GLASS_CEIL - GLASS_KNEE)));
+			// where the three hue bands overlap their sum turns grey-white; push it back toward its hue so the facets
+			// stay coloured glass, not a white headlight
+			vec3 hn = hue / max(hs, 1e-3);
+			hn = max(mix(vec3(dot(hn, vec3(0.333))), hn, GLASS_SAT), vec3(0.0));
+			C = mix(C, (hn * hs + gc * glint) / max(hs + glint, 1e-3) * length(col) * 0.8,
 				clamp(hs + glint, 0.0, 1.0) * (1.0 - 0.6 * fx_calm));
 			alive = 1.0 - smoothstep(bp - bw, bp + bw * 0.5, dist);
 		} else if (style == 0) {
