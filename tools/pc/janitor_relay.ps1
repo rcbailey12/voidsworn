@@ -134,11 +134,11 @@ function Clear-DirectRelayResult($dir, $guard, $branch, $donePattern, $issue, $d
     if (-not $dryRun) { $relayLock = Open-CleanupLock ($relayMirror + '.lock') }
     $stats = Measure-CleanupDirectory $dir -Snapshot:(-not $dryRun)
     Assert-DirectRelayProof $dir $branch $relayMirror $dryRun
-    Assert-GpuQuiet
+    Step-JanitorGpu
     if (Cleanup-Paused) { throw 'PC pause is active' }
     if (-not $dryRun) {
       Assert-CleanupSnapshot $dir $stats
-      Assert-GpuQuiet
+      Step-JanitorGpu
       $processes = Get-CommandLines
       Assert-NoProcessUses $guard $processes
       Assert-NoProcessUses $dir $processes

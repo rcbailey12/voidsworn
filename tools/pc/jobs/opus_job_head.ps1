@@ -116,8 +116,9 @@ function Lock-RelayMirror {
   }
   return $lock
 }
-function Update-RelayMirror {
+function Update-RelayMirror($branch) {
   # The relay repo's own mirror: made on first use, fetched under its own lock. Never touches the shared repo mirror.
+  # Issue 3192: only the one branch a proof needs (fetching every branch grew the PC's relay mirror to 121 GB).
   if (-not $relaySource) { return }
   # A removal already holds the lock ($script:relayLock): make and fetch the mirror under it (the first relay proof of a
   # PC happens inside a removal, so the mirror must be made there too). Otherwise take the lock for this fetch only.
@@ -129,7 +130,18 @@ function Update-RelayMirror {
       Run-Git --git-dir $relayMirror remote add --mirror=fetch origin $relaySource | Out-Null
     }
     if ((Run-Git --git-dir $relayMirror config --get remote.origin.url) -ne $relaySource) { throw 'relay repo copy has an unexpected origin' }
-    Run-Git --git-dir $relayMirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --prune --no-auto-maintenance --no-tags --refmap= origin '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' | Out-Null
+    if ($branch -cnotmatch '\Apc-out-[A-Za-z0-9._-]+\z') { throw "not a relay branch: $branch" }
+    $ref = "refs/heads/$branch"
+    $remote = @(Run-Git ls-remote $relaySource $ref) | Where-Object { "$_" -cmatch "\A[0-9a-f]{40}\t$([regex]::Escape($ref))\z" }
+    if ($remote) {
+      Run-Git --git-dir $relayMirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --no-auto-maintenance --no-tags --refmap= origin "+${ref}:$ref" | Out-Null
+    } else {
+      # As the old all-branch fetch --prune did: a branch gone from GitHub proves nothing here.
+      $ErrorActionPreference = 'Continue'
+      $null = & $gitExe --git-dir $relayMirror rev-parse --verify -q $ref 2>$null
+      $local = $LASTEXITCODE -eq 0; $ErrorActionPreference = 'Stop'
+      if ($local) { Run-Git --git-dir $relayMirror update-ref -d $ref | Out-Null }
+    }
   } finally { if ($lock) { $lock.Dispose() } }
 }
 $gitExe = 'git.exe'; if ($unix) { $gitExe = @(Get-Command git -CommandType Application)[0].Source }
@@ -650,7 +662,7 @@ function Assert-Relayed($base, [string[]]$dirs, $skip, $job = '', $tree = '', $r
   if (-not $receipt) { throw "results not relayed yet: no relay branch named for $base" }
   $bad = $null; $big = @()
   for ($try = 0; $try -lt 2; $try++) {
-    if ($try) { if ($script:dropDry) { break }; if ($receipt.Ref -like 'relay/*') { Update-RelayMirror } else { Update-Mirror } }
+    if ($try) { if ($script:dropDry) { break }; if ($receipt.Ref -like 'relay/*') { Update-RelayMirror $receipt.Ref.Substring(6) } else { Update-Mirror } }
     $r = Test-ReceiptTree $receipt $base $dirs $skip
     if ($null -eq $r) { $bad = @("branch $($receipt.Ref) (from $($receipt.From)) is not on origin at the shared mirror's commit"); continue }
     $want = $r.Got.Want

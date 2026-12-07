@@ -1,0 +1,113 @@
+'use strict';
+// Issue 3192. Driven by contrib/opus/tools/janitor_r455_tests.js, inside its TEMP fixture (local Git remotes only).
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+// Load the janitor's functions without running a pass, as the r455 race harness does.
+const prelude = [
+  "$source = [IO.File]::ReadAllText((Join-Path $env:R455_TOOLS 'janitor.ps1'))",
+  "$definitions = $source.Substring(0, $source.IndexOf([string][char]10 + '$trigger = $args[0]')).Replace('$PSScriptRoot', '$env:R455_TOOLS')",
+  '. ([scriptblock]::Create($definitions))',
+  "$root = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'",
+  '$now = [DateTime]::Parse($env:PC_TEST_JANITOR_NOW).ToUniversalTime()',
+  '$disk = @{ Floor = 1; Target = 1 }',
+  '$drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($root))',
+].join('\n');
+
+function testRelayTrim({ root, relay, put, run, shell, tools, fixture, publish }) {
+  const relayMirror = path.join(root, 'relay-mirror.git');
+  // A fresh relay makes the mirror and one branch under 14 days old.
+  const fresh = path.join(root, 'trimfresh');
+  put(path.join(fresh, 'done.txt'), 'PASS\n');
+  put(path.join(fresh, 'proof.png'), 'fresh relay picture');
+  publish('trimfresh-results', fresh);
+  const git = (args, extra = {}) => run('git', ['--git-dir', relayMirror, ...args], undefined, extra);
+  const tree = run('git', ['--git-dir', relayMirror, 'mktree'], '');
+  const oldDate = { GIT_COMMITTER_DATE: '2026-10-01T00:00:00Z', GIT_AUTHOR_DATE: '2026-10-01T00:00:00Z' };
+  const branch = (name, { local = true, origin = true, moved = false } = {}) => {
+    const sha = git(['commit-tree', tree, '-m', name], oldDate);
+    if (local) git(['update-ref', `refs/heads/${name}`, sha]);
+    if (origin) {
+      const at = moved ? git(['commit-tree', tree, '-m', name + ' moved'], oldDate) : sha;
+      git(['push', '-q', relay, `${at}:refs/heads/${name}`]);
+    }
+    return sha;
+  };
+  const gone = branch('pc-out-oldsaved');
+  const kept = {
+    'pc-out-oldlocal': branch('pc-out-oldlocal', { origin: false }),
+    'pc-out-oldmoved': branch('pc-out-oldmoved', { moved: true }),
+    'pc-out-oldkept': branch('pc-out-oldkept'),
+    'pc-out-trimjob': branch('pc-out-trimjob'),
+    'pc-out-oldnamed': branch('pc-out-oldnamed'),
+    'pc-out-neon-issue-1': branch('pc-out-neon-issue-1'),
+    'pc-out-oldqueued': branch('pc-out-oldqueued'),
+    'board-logs-old': branch('board-logs-old'),
+  };
+  put(path.join(root, 'relay_mirror_keep.txt'), '# Board keep\nrelay/pc-out-oldkept\n');
+  fs.mkdirSync(path.join(root, 'trimjob'), { recursive: true });
+  put(path.join(root, 'opus3192', 'out_20261201_000000_1', 'relay_branch.txt'), 'relay/pc-out-oldnamed out_20261201_000000_1\r\n');
+  put(path.join(root, 'queue_trim3192', 'NEXT.bat'), 'call relay_push.bat oldqueued out (pc-out-oldqueued)\n');
+  const script = put(path.join(fixture, 'relay-trim.ps1'), [prelude,
+    "Log 'fixture: dry'", 'Invoke-RelayMirrorTrim $true',
+    "Log 'fixture: off'", 'Invoke-RelayMirrorTrim $false',
+    "[IO.File]::WriteAllText((Join-Path $root 'relay_mirror_trim_on.txt'), 'Board fixture')",
+    "Log 'fixture: live'", 'Invoke-RelayMirrorTrim $false',
+  ].join('\n'));
+  const log = run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], undefined,
+    { R455_TOOLS: tools, PC_TEST_SPACE_FREE_MB: '100000' });
+  const [, dry, off, live] = log.split(/^fixture: .*\r?\n/m);
+  assert.match(dry, /^relay mirror trim preview \(dry run\): \d+ local branches, 1 would go, kept: .*not on GitHub at the same commit [2-9]/m, log);
+  assert.match(dry, /^relay mirror trim would drop: pc-out-oldsaved /m, log);
+  assert.equal((dry.match(/would drop: /g) || []).length, 1, log);
+  assert.match(off, /preview \(switched off until relay_mirror_trim_on\.txt exists\)/, log);
+  assert.doesNotMatch(off, /dropped/, log);
+  assert.match(live, /^relay mirror trim live: .*1 would go/m, log);
+  assert.match(live, /^relay mirror trim dropped 1 local branches/m, log);
+  assert.match(live, /^relay mirror compaction done: /m, log);
+  const local = run('git', ['--git-dir', relayMirror, 'for-each-ref', '--format=%(refname:lstrip=2) %(objectname)']);
+  assert.doesNotMatch(local, /^pc-out-oldsaved /m, 'the saved old branch left the PC mirror');
+  for (const [name, sha] of Object.entries(kept)) assert.match(local, new RegExp(`^${name} ${sha}$`, 'm'), `${name} kept\n${log}`);
+  assert.match(local, /^pc-out-trimfresh-results [0-9a-f]{40}$/m, 'a branch under 14 days old stays');
+  const remote = run('git', ['ls-remote', relay, 'refs/heads/pc-out-oldsaved']);
+  assert(remote.startsWith(gone), 'GitHub (the fixture origin) still has the dropped branch');
+  const probe = require('node:child_process').spawnSync('git', ['--git-dir', relayMirror, 'cat-file', '-e', gone]);
+  assert.notEqual(probe.status, 0, 'compaction removed the dropped commit from the PC mirror');
+  for (const f of ['relay_mirror_trim_on.txt', 'relay_mirror_keep.txt']) fs.rmSync(path.join(root, f));
+  fs.rmSync(path.join(root, 'queue_trim3192'), { recursive: true });
+  console.log('PASS janitor_trim_tests: the relay mirror trim previews when off, drops only old branches GitHub holds at the same commit that nothing on the PC names, and compacts');
+}
+
+function testVanishedPasses({ root, put, run, shell, tools, fixture, temp }) {
+  // Dec 6 21:30 UTC: one folder removed mid-scan stopped the whole run. Each pass now logs and skips it.
+  const bench = path.join(root, 'look_bench', 'runs', 'vanishing_bench');
+  put(path.join(bench, 'DONE.txt'), '0123abcd\n');
+  const lanes = path.join(root, 'work217', 'issue-3192', '20261201_000000');
+  put(path.join(lanes, 'repo', 'file.txt'), 'checkout');
+  const script = put(path.join(fixture, 'vanish.ps1'), [prelude,
+    '$script:clock = [Diagnostics.Stopwatch]::StartNew(); $script:resume = @{}; $resumeAt = @{ bench = "" }',
+    'function Clear-DirectRelayResult($dir, $guard, $branch, $donePattern, $issue, $dryRun, $activeLegacy, $temp, [switch]$recordedRunner, $doneName) {',
+    '  [IO.Directory]::Delete($dir.FullName, $true)',
+    '  throw [IO.DirectoryNotFoundException]::new("Could not find a part of the path $($dir.FullName)")',
+    '}',
+    'function Clear-KeptCheckout($copy) {',
+    '  [IO.Directory]::Delete($copy.FullName, $true)',
+    '  throw [Management.Automation.ItemNotFoundException]::new("Cannot find path $($copy.FullName)")',
+    '}',
+    'Clear-BenchResults $now $true $env:PC_RUN_TEMP 9999',
+    '$run = [pscustomobject]@{ Issue = "3192"; State = [pscustomobject]@{ finished = "x"; status = "checked_push" }',
+    "  Repo = (Join-Path $root 'work217/issue-3192/20261201_000000/repo'); Lane = 'work217'; Name = 'issue-3192_20261201_000000' }",
+    'Clear-WorkRunRepos @($run) "" $true $now $env:PC_RUN_TEMP "" @()',
+    "Log 'fixture: finished'",
+  ].join('\n'));
+  const log = run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], undefined, { R455_TOOLS: tools, PC_RUN_TEMP: temp });
+  assert.match(log, new RegExp(`skipped .*vanishing_bench: it vanished during the scan`), log);
+  assert.match(log, /skipped .*20261201_000000[\\/]repo: it vanished during the scan/, log);
+  assert.doesNotMatch(log, /look bench kept/, log);
+  assert.match(log, /^fixture: finished/m, log);
+  fs.rmSync(path.join(root, 'work217', 'issue-3192'), { recursive: true });
+  console.log('PASS janitor_trim_tests: folders that vanish mid-scan in the bench and Workhorse passes are logged and skipped');
+}
+
+module.exports = { testRelayTrim, testVanishedPasses };

@@ -1101,31 +1101,29 @@ function checkJanitorSchedule() {
   assert.match(nightRun('2026-11-19T09:00:00Z'), /janitor --nightly/);
   assert.match(nightRun('2026-07-19T10:59:59Z'), /janitor --nightly/);
   assert.match(nightRun('2026-07-19T10:59:59Z'), /janitor skipped: nightly allowance already used/);
-  // Issue 1907: a solo timing leaves the nightly date and the hourly allowance available for a retry.
+  // Issue 3192 (replaces issue 1907's deferral): removing files does not need the GPU. A solo claim no longer defers any
+  // run or pass; the janitor notes it, drops to idle priority and spends its allowance like any other run.
   const nightLock = path.join(nightVt, 'janitor.lock');
-  const previousAdmission = read(nightLock);
   const soloPath = path.join(nightVt, 'gpu_solo');
   const soloClaim = '{"token":"t","issue":"bench","pid":1,"mode":"solo"}\n';
   const slotPath = path.join(nightVt, 'gpu_slot_2');
   const sharedClaim = '{"token":"u","issue":"render","pid":2,"mode":"shared"}\n';
-  const deferral = 'deferred nightly: a GPU solo claim is active';
+  const soloNote = /^GPU solo claim active: cleanup continues at .*; heavy Git upkeep waits for a run without one/m;
   write(soloPath, soloClaim);
-  assert(nightRun('2026-11-20T09:30:00Z').includes(deferral));
+  const soloNight = nightRun('2026-11-20T09:30:00Z');
+  assert.match(soloNight, soloNote);
+  assert.doesNotMatch(soloNight, /deferred nightly|disk scans: a GPU solo claim/);
+  assert.match(soloNight, /^all done$/m, 'a solo claim does not stop the nightly run');
+  assert.match(read(nightLock), / 20261120$/, 'the run spent the nightly allowance');
   const janitorLogLines = () => fs.readdirSync(nightVt).filter(name => janitorLogName.test(name))
     .flatMap(name => read(path.join(nightVt, name)).split(/\r?\n/));
-  assert.equal(janitorLogLines().filter(line => line === deferral).length, 1, 'the nightly deferral is saved once');
-  assert.match(scanJanitor('--low-space', lockPath, {
-    PC_TEST_JANITOR_NOW: '2026-11-20T09:30:00Z', PC_RUN_TEMP: nightTemp,
-    JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
-  }), /deferred low-space disk scans: a GPU solo claim is active/m);
-  assert.equal(read(nightLock), previousAdmission, 'the solo claim spends neither allowance');
+  assert(janitorLogLines().some(line => soloNote.test(line)), 'the solo note is saved to the janitor log');
+  assert.match(nightRun('2026-11-20T09:45:00Z'), /janitor skipped: nightly allowance already used/);
   write(soloPath, '');
   write(slotPath, sharedClaim);
-  assert.match(nightRun('2026-11-20T09:45:00Z'), /^all done$/m, 'a shared claim allows the same-night retry');
-  assert.match(read(nightLock), / 20261120$/);
   assert.match(nightRun('2026-11-20T10:00:00Z'), /janitor skipped: nightly allowance already used/);
   write(slotPath, '');
-  // --after-job logs GPU deferrals and still checks TEMP during shared GPU work.
+  // --after-job runs every pass during solo and shared GPU work alike.
   const afterTime = seconds => new Date(fixtureNow.getTime() + seconds * 1000).toISOString();
   const afterJob = seconds => scanJanitor('--after-job', lockPath, {
     PC_TEST_JANITOR_NOW: afterTime(seconds), PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
@@ -1134,8 +1132,10 @@ function checkJanitorSchedule() {
   write(path.join(nightVt, 'gpu_slot_1'), '');
   const sharedScratch = scratch(nightTemp, 'issue-311-gpu-shared', 4);
   markOwned(sharedScratch, 4);
-  assert.match(afterJob(0), /deferred after-job disk scans: a GPU solo claim is active/);
-  assert(fs.existsSync(sharedScratch), 'solo timing defers TEMP cleanup too');
+  const soloAfter = afterJob(0);
+  assert.match(soloAfter, soloNote);
+  assert.match(soloAfter, /time: job folders done/, 'a solo claim does not defer the job-folder pass');
+  assert(!fs.existsSync(sharedScratch), 'a solo claim does not defer TEMP cleanup');
   write(soloPath, '');
   write(slotPath, sharedClaim);
   const legacyJob = path.join(nightVt, 'opus311legacy');
@@ -1145,17 +1145,15 @@ function checkJanitorSchedule() {
     PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
   });
   for (const repo of legacyRepos) assert(inventory.includes(`legacy job repo (inventory only): ${repo}`), inventory);
-  const sharedRun = afterJob(1);
-  assert.match(sharedRun, /deferred after-job job-folder pass: a GPU claim is active/);
-  assert(!sharedRun.includes(legacyJob), 'shared GPU work defers the job-folder pass');
-  assert(!fs.existsSync(sharedScratch), 'shared GPU work allows TEMP cleanup');
-  assert(janitorLogLines().includes('deferred after-job job-folder pass: a GPU claim is active'), 'the deferral is saved to the janitor log');
+  const sharedRun = afterJob(3602);
+  assert.match(sharedRun, /time: job folders done/, 'shared GPU work does not defer the job-folder pass');
+  assert.doesNotMatch(sharedRun, /deferred after-job|GPU solo claim active/);
   write(slotPath, '');
-  assert.match(afterJob(1800), /janitor skipped: hourly allowance already used/, 'once an hour');
+  assert.match(afterJob(3602 + 1800), /janitor skipped: hourly allowance already used/, 'once an hour');
   assert.match(scanJanitor('--low-space', lockPath, {
-    PC_TEST_JANITOR_NOW: afterTime(2400), PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
+    PC_TEST_JANITOR_NOW: afterTime(3602 + 2400), PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')
   }), /janitor skipped: hourly allowance already used/, 'the low-space trigger shares the hour');
-  assert.match(afterJob(3602), /time: job folders done/, 'empty claim files: the next admitted run checks job folders');
+  assert.match(afterJob(7204), /time: job folders done/, 'the next admitted run checks job folders');
   const heldLock = path.join(nightVt, 'janitor.lock');
   assert.match(scanJanitor('--after-job', heldLock, {
     PC_TEST_JANITOR_NOW: afterTime(10800), PC_RUN_TEMP: nightTemp, JANITOR_PROOF_ACTIVE: '', USERPROFILE: path.join(root, 'night-profile')

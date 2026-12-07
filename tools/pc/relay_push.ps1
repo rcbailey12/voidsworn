@@ -49,6 +49,20 @@ function Run-GitChunks($fixed, $items) {
   if ($chunk.Count) { $out += @(Run-Git @fixed @chunk) }
   $out
 }
+function Sync-RelayMirrorBranch($name) {
+  # Issue 3192: bring the relay mirror's copy of one branch in line with GitHub, as the old all-branch fetch --prune did
+  # for it: fetched when GitHub has it, its stale local ref removed when GitHub no longer does.
+  $ref = "refs/heads/$name"
+  $remote = @(Run-Git ls-remote $relaySource $ref) | Where-Object { "$_" -cmatch "\A[0-9a-f]{40}\t$([regex]::Escape($ref))\z" }
+  if ($remote) {
+    Run-Git --git-dir $relayMirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --no-auto-maintenance --no-tags --refmap= origin "+${ref}:$ref" | Out-Null
+  } else {
+    $ErrorActionPreference = 'Continue'
+    $null = & $gitExe --git-dir $relayMirror rev-parse --verify -q $ref 2>$null
+    $local = $LASTEXITCODE -eq 0; $ErrorActionPreference = 'Stop'
+    if ($local) { Run-Git --git-dir $relayMirror update-ref -d $ref | Out-Null }
+  }
+}
 function Test-CheckoutRoot($dir) {
   # A worktree's .git is a file. A Voidsworn checkout can also have its project one level down in godot/.
   if ((Test-Path -LiteralPath (Join-Path $dir.FullName '.git')) -or
@@ -274,7 +288,8 @@ try {
   for ($b = 0; $b -lt $batches.Count; $b++) {
     $part = @($batches[$b]); $last = $b -eq $batches.Count - 1
     for ($try = 0; $try -lt 2; $try++) {
-      Run-Git --git-dir $relayMirror -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --prune --no-auto-maintenance --no-tags --refmap= origin '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' | Out-Null
+      # Issue 3192: only this relay's own branch. Fetching every branch grew the PC's relay mirror to 121 GB.
+      Sync-RelayMirrorBranch $branch
       $ErrorActionPreference = 'Continue'
       $parent = (& $gitExe @gitLongPaths --git-dir $relayMirror rev-parse --verify -q "refs/heads/$branch^{commit}" 2>$null) | Select-Object -Last 1
       $ErrorActionPreference = 'Stop'

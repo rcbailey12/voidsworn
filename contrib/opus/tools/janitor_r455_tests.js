@@ -20,6 +20,7 @@ if (spawnSync(process.execPath, [...sqliteArgs, '-e', "require('node:sqlite')"])
 const tools = path.resolve(__dirname, '../../../tools/pc');
 const { fixtureGitHub, testNeonDryRun } = require(path.join(tools, 'janitor_neon_tests.js'));
 const { testExportCleanup, testVanishedTemp } = require(path.join(tools, 'janitor_export_tests.js'));
+const { testRelayTrim, testVanishedPasses } = require(path.join(tools, 'janitor_trim_tests.js'));
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'janitor-r455-proof-'));
 const profile = path.join(fixture, 'profile');
 const root = path.join(profile, 'Downloads', 'voidsworn_test');
@@ -119,6 +120,15 @@ try {
   }
   if (process.argv.includes('--export-only')) {
     testExports();
+    return;
+  }
+  // Issue 3192: the relay mirror trim and vanished folders in the bench and Workhorse passes.
+  const testTrim = () => {
+    testRelayTrim({ root, relay, put, run, shell, tools, fixture, publish });
+    testVanishedPasses({ root, put, run, shell, tools, fixture, temp });
+  };
+  if (process.argv.includes('--trim-only')) {
+    testTrim();
     return;
   }
 
@@ -443,6 +453,7 @@ Clear-ScratchFolder $helper '' 'fixture' 24 $env:PC_RUN_TEMP ([DateTime]::UtcNow
   assert.match(totals, /--nightly/);
   testNeon();
   testExports();
+  testTrim();
   console.log('PASS janitor_r455_tests: schedules, fresh relays, entry/process races, Neon attachment proof and log retention, scratch, slots, legacy origin proof, resume cursors, busy mirrors and per-kind totals');
 } finally {
   // Only the isolated fixture from mkdtemp. Windows Git worktree roots here are plain directories.
