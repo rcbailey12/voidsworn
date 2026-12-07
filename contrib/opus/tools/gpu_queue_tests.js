@@ -90,15 +90,20 @@ async function main() {
     const a = await add('look-1', 'shared').start();
     const b = await add('look-2', 'shared').start();
     const direct = { issue: 'direct speed', mode: 'solo', token: 'direct', pid: process.pid };
-    assert.equal(await slots.step(direct), null);
     const stage = { issue: 'look-1 render', mode: 'shared', token: 'stage', pid: process.pid,
       queueToken: jobs.get('look-1').queueToken };
-    // A pending direct speed test blocks arrivals, but must let existing queued jobs finish their GPU steps.
     await assert.rejects(slots.step({ ...stage, mode: 'solo' }), /Timing step in a shared queue job/);
     assert(await slots.step(stage));
     assert.equal(await slots.step({ ...stage, token: 'overlap' }), null, 'one queue reservation cannot host two GPU steps');
+    // Issue 3182: a direct speed test waits for the live stage, not for the shared queue jobs to end. Once it is
+    // pending, the queue jobs' next stages wait behind it.
+    assert.equal(await slots.step(direct), null, 'the speed test waits for the live stage');
     await slots.release(stage.token);
+    assert.equal(await slots.step({ ...stage, token: 'next stage' }), null, 'the next stage waits behind the pending speed test');
+    assert(await slots.step(direct), 'the speed test starts between the queue jobs\' stages');
     await slots.release(direct.token);
+    assert(await slots.step({ ...stage, token: 'next stage' }));
+    await slots.release('next stage');
     const c = add('look-3', 'shared');
     for (const bad of [{ ram: 10.99 }, { vram: 11.99 }, { disk: 72 }, { vram: null }]) {
       readings = { ...good, ...bad };

@@ -87,6 +87,10 @@ CONCEPT = dict(
     worked=((30, 28, 27), (88, 87, 86)),
     wear=((101, 101, 100), (132, 131, 130)),    # dulled bright iron at the edges, #656564 to #848382 (S8's lit-edge clusters)
     soot=((8, 8, 7), (20, 18, 17)),             # carbon soot: the iron_shade dark end, never rust streaks
+    # Direction A (issue 2851 run 21, Neon 3033 sec 4.3): dark heat-tinted foundry bronze, only on the weapon collars and the
+    # spire roots (the kit's zone sbronze); tarnished, never bright gold
+    # run 22 (Neon's r21 look: the Sear bezels read as cool grey steel): warmer oil-rubbed bronze, still dark, never gold
+    bronze=((46, 28, 12), (142, 94, 46)),
     liner=((13, 11, 10), (26, 21, 18)),         # interior liner #0d0b0a / #1a1512, dark with a faint warm tint
     frost=((231, 244, 255), (231, 244, 255)),   # frost markings (paint, not light): #e7f4ff, the sRGB read of the game accent
 )
@@ -194,8 +198,9 @@ _Z = dict(
     siron2=dict(rust=0, grime=.70, patchwork=.8, rough=.62, metal=.12, wear=.48),
     sworn=dict(rust=0, grime=.45, patchwork=1.0, rough=.22, metal=.90, wear=1.32, handling_wear=.50),
     dark=dict(rust=0, grime=.2, wear=.10, scuff=.05, rivets=0, metal=0.0, rough=.92),
+    sbronze=dict(rust=0, grime=.50, patchwork=1.0, rough=.34, metal=.86, wear=.95),
 )
-_BASE = dict(siron='iron', siron2='iron_shade', sworn='worked', dark='soot')
+_BASE = dict(siron='iron', siron2='iron_shade', sworn='worked', dark='soot', sbronze='bronze')
 # sunward.md 3 grime by place: gun decks .60, spire roots .20 (heat burns them cleaner), bells .30. A part kind's plates take
 # their own zone (ZONE_BY_KIND, read by the shared bake): the guns' ports and mantlets, the radiator spires' sockets and posts,
 # the engine bells' drums and housings.
@@ -215,7 +220,7 @@ FALLBACK = 'siron'
 MODULE_TONES = dict(body=1.0, dark_cast=.94, worked=1.02)
 HULL_FAMILIES = ('body', 'dark_cast')
 PART_FAMILIES = dict(gun='worked', engine='worked', radiator='worked')
-SURFACE_DUTIES = dict(siron='panel', siron2='recess', sworn='band', dark='recess')
+SURFACE_DUTIES = dict(siron='panel', siron2='recess', sworn='band', dark='recess', sbronze='band')
 for (_kind, _zone), _part_zone in ZONE_BY_KIND.items():
     SURFACE_DUTIES[_part_zone] = dict(siron='machinery', siron2='recess', sworn='edge')[_zone]
 BARE = lin(wear_tone(CONCEPT['wear'][1]))   # the wear tone, dulled bright iron (the shared wear and scuff layers and the
@@ -314,10 +319,32 @@ def for_ship(code):
 
     from types import SimpleNamespace
 
-    layers = dict(LAYERS, grain=.62, grain_scale=395., rivets=0, scuff=.24, scuffs_on_edges=True,
+    # run 22 (Neon's r21 look: the relief floor passed by 0.004 deg): a deeper, broader hammered and rolled breakup in the
+    # Vigil's iron (the grain layer's normal only; no colour, no seams), so grazing light breaks up on the broad plates
+    layers = dict(LAYERS, grain=.80, grain_scale=320., rivets=0, scuff=.24, scuffs_on_edges=True,
                   parts_patchwork=1.0)
     return SimpleNamespace(**{**globals(), 'LAYERS': layers, 'panel_nodes': vigil_panel_nodes,
-                              'hull_bump_distance': lambda _: .0014})
+                              'hull_bump_distance': lambda _: .0014, 'DECALS': vigil_decals()})
+
+
+# Run 22 (Neon's r21 look): on the Vigil the hull number sat across two lame steps and the heat-shed marks across a band.
+# Run 23 adds the half-sun crest (below).
+# The sheet now carries calm plates for them (voidsworn_S10.py NAME_PAD, HEAT_PADS); these stations aim the two rules at those
+# plates, as shares of the hull's own box (x from the bow, z up the side) and y in ship lengths, the way place_decals reads
+# them. Measured on the run 22 build: hull box x 6.312 to -6.454, z -1.150 to 1.159, ship 14.485 long.
+VIGIL_DECAL_AT = {
+    # run 23 (Neon's r22 note): the half-sun crest sat on the lance trunk where the bow collar and a trunk band cross it (x 3.25).
+    # It moves aft onto the flat trunk bay between the trunk bands at x 1.98 and 1.36 (centre x 1.67, clear of the 1.09 clean
+    # band); same rule, size, look and paint, only the station changes.
+    'half-sun crest': dict(x=(.3636, .3675, .3597), y=(0.0,)),
+    'hull number': dict(x=(.112, .104, .120, .098, .126), z=(.478, .500)),
+    'heat-shed marks port': dict(x=(.651, .648, .654), y=(.0435, .0430, .0440)),
+    'heat-shed marks starboard': dict(x=(.651, .648, .654), y=(-.0435, -.0430, -.0440)),
+}
+
+
+def vigil_decals():
+    return [dict(r, **VIGIL_DECAL_AT.get(r['name'], {})) for r in DECALS]
 
 
 def vigil_panel_nodes(c, col, amount, families=None, cells=None):
@@ -334,10 +361,12 @@ def vigil_panel_nodes(c, col, amount, families=None, cells=None):
     col = mulc(nt, col, math_(nt, 'ADD', 1, math_(nt, 'MULTIPLY', plates, step)))
     # Darken occluded seats and expose a little bare iron on the actual cut
     # lips. Broad plate faces keep the same value and get no painted seam.
+    # Run 20 (Neon's r19 look): the bare-iron lip was a pale halo round every light strake, so the courses read as
+    # separate plaques; a thinner lip and darker seats let the light and dark strakes interlock like the Hammer's.
     cavity = ramp(nt, c.ao, .97, .82)
-    lip = math_(nt, 'MULTIPLY', ramp(nt, c.edge, .18, .65), math_(nt, 'SUBTRACT', 1, cavity))
-    col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', lip, .26 * amount))
-    cavity = math_(nt, 'MULTIPLY', cavity, .46 * amount)
+    lip = math_(nt, 'MULTIPLY', ramp(nt, c.edge, .30, .75), math_(nt, 'SUBTRACT', 1, cavity))
+    col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', lip, .12 * amount))
+    cavity = math_(nt, 'MULTIPLY', cavity, .58 * amount)
     col = mixc(nt, col, GRIME, cavity)
     return col, None
 

@@ -1,0 +1,101 @@
+{
+  "source_commit": "27eb7e2deb2ee5a7a860d4e2112d9a348c419d5c",
+  "source_dirty": false,
+  "source_diff_sha256": "",
+  "source_dirty_files": {},
+  "stage": "cloud direction check",
+  "schema": 1,
+  "picture_name": "nebula_N2_close.png",
+  "date": "2026-12-06T21:16:31Z",
+  "sources": [
+    {
+      "source_commit": "27eb7e2deb2ee5a7a860d4e2112d9a348c419d5c",
+      "source_dirty": false,
+      "source_diff_sha256": "",
+      "source_dirty_files": {},
+      "stage": "cloud direction check"
+    }
+  ],
+  "inputs": [],
+  "stamp_box": [
+    0,
+    573,
+    276,
+    622
+  ],
+  "strip_size": [
+    276,
+    49
+  ],
+  "strip_sha256": [
+    "94e8a8e3c0e02adc36145a4900567517320ba552fd664ce4ca233213a1eb0847"
+  ],
+  "stamp_template_sha256": "94e8a8e3c0e02adc36145a4900567517320ba552fd664ce4ca233213a1eb0847",
+  "covered_pixels": [
+    "iVBORw0KGgoAAAANSUhEUgAAARQAAAAxCAIAAACUBMEfAAAAoUlEQVR4nO3VoREAIAADMcBisOy/KDPwOvGVf5373AH8W2EDiAc6zwOReCASD0TigUg8EIkHIvFAJB6IxAOReCASD0TigUg8EIkHIvFAJB6IxAOReCASD0TigUg8EIkHIvFAJB6IxAOReCASD0TigUg8EIkHIvFAJB6IxAOReCASD0TigUg8EIkHIvFAJB6IxAOReCASD0TigUg8EIkHRvMAPCkAlmKnTHwAAAAASUVORK5CYII="
+  ],
+  "image_sha256": "f7e8e7564fbb4e54179f4400d67947dce9c1bb93927c4e779c672e5710fdfa62",
+  "issue": 3121,
+  "concept_source": {
+    "method": "Built-in Codex image generation for local cloud textures, with editorial compositing and locked board and hull registration",
+    "design_report_commit": "908f3c43",
+    "reference": {
+      "relay": "pc-out-3068r1",
+      "path": "slice_20261206_r1_e3628a03/control/beats_solo/beats/1_plan__c170.png",
+      "local_filename": "sun_1_plan__c170.png",
+      "image_sha256": "4c3fb7f1259ba519d78768a42212ac6228ec6b58e8129f38e83d00ad25ee0b5b",
+      "relay_commit": "960e196e599f2f79d5625f7d54163832cb73344f",
+      "capture_revision": "e3628a037aa5cf4e7206f8fb7ac6796921ee48ce",
+      "capture_overlay": ""
+    },
+    "references": [
+      {
+        "relay": "pc-out-3068r1",
+        "path": "slice_20261206_r1_e3628a03/control/beats_solo/beats/1_plan__c170.png",
+        "local_filename": "sun_1_plan__c170.png",
+        "image_sha256": "4c3fb7f1259ba519d78768a42212ac6228ec6b58e8129f38e83d00ad25ee0b5b",
+        "relay_commit": "960e196e599f2f79d5625f7d54163832cb73344f",
+        "capture_revision": "e3628a037aa5cf4e7206f8fb7ac6796921ee48ce",
+        "capture_overlay": ""
+      },
+      {
+        "relay": "pc-out-3068r1",
+        "path": "slice_20261206_r1_e3628a03/control/beats_solo/beats/1_plan__c26.png",
+        "local_filename": "sun_1_plan__c26.png",
+        "image_sha256": "ca74139260ed059f8a275bcb3dfea4a3390225aeb7c9741730b243cf07afb2a1",
+        "relay_commit": "960e196e599f2f79d5625f7d54163832cb73344f",
+        "capture_revision": "e3628a037aa5cf4e7206f8fb7ac6796921ee48ce",
+        "capture_overlay": ""
+      },
+      {
+        "relay": "pc-out-neon2035gas5",
+        "path": "out_20261128_230819_29799/out_new/gas2035_nebula_c170_calm.png",
+        "local_filename": "gas2035_nebula_c170_calm.png",
+        "image_sha256": "673ba6391173ba480e10fed2ab26abd9a69c5ada7806fb314cadfb9d182c463a",
+        "relay_commit": "8e85ff9d5596dd0e0f506f07cdfce2380b8ac6b3",
+        "capture_revision": "025a9efae6a3e335ce211dba6041e989ae1b8fc9",
+        "capture_overlay": ""
+      },
+      {
+        "relay": "pc-out-neon2035gas5",
+        "path": "out_20261128_230819_29799/out_new/gas2035_nebula_c26_calm.png",
+        "local_filename": "gas2035_nebula_c26_calm.png",
+        "image_sha256": "bc6b8f255d0b911cd973f84e34192e5b48a2aa09c056aab63a5788be7f5a2b38",
+        "relay_commit": "8e85ff9d5596dd0e0f506f07cdfce2380b8ac6b3",
+        "capture_revision": "025a9efae6a3e335ce211dba6041e989ae1b8fc9",
+        "capture_overlay": ""
+      }
+    ],
+    "directions": [
+      "TODAY",
+      "N1",
+      "N2",
+      "N3"
+    ],
+    "today_note": "Reference-based reconstruction at matched framing. Not a fresh in-game capture.",
+    "direction": "N2",
+    "generated_sha256": "be5017805330aa88fb57a253ce90cb1a100ef760a6f762ebd7a6c3021cf546a8",
+    "prompt_summary": "Isolated local AAA space cloud effects on black: stacked crimson hydrogen shelves, sculpted rose billows, continuous rose volume, buried cyan sheet pulses, braided indigo plasma, and twin turbulent vortices. No ships, boards, planets, or text generated."
+  },
+  "ship": "V16_37"
+}
