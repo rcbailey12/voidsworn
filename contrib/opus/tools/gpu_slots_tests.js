@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const net = require('net');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { killTestChild, killTestPid, onTestChildError, testPidExists } = require('./test_teardown');
 const pc = path.resolve(__dirname, '../../../tools/pc');
 const helper = path.join(pc, 'gpu_slots.js');
@@ -249,6 +249,48 @@ async function main() {
   put(path.join(project, 'project.godot'), '[application]\nrun/main_scene="res://timing.tscn"');
   assert.equal(modeFor(gd, `--path "${project}"`), 'solo');
   pass('launch classification: capture shared, timing scene and known benches solo, headless and code skip');
+
+  const skyJob = path.resolve(pc, '../../contrib/opus/pc/staged_1207/OPUS3217_LOOK.bat');
+  const skyStep = fs.readFileSync(skyJob, 'utf8').split(/\r?\n/).find(line => line.includes('--part map_podium'));
+  const skyArgs = skyStep.split('"%JW_GODOT%" ')[1].split(' > ')[0]
+    .replace('%OJ_REPO%\\godot', () => game).replaceAll('%O%', () => root);
+  const timingArgs = skyArgs.replace('stop_sky_shots.gd', 'stop_sky_timing.gd').replace('--part map_podium', '--part timing');
+  function classify(args, requested = '', why = '') {
+    const result = spawnSync(process.execPath, [helper, 'classify'], {
+      input: JSON.stringify({ exe: gd, args, cwd: root, requested }), encoding: 'utf8',
+      env: { ...process.env, PC_GPU_MODE: requested, PC_GPU_SHARED_WHY: why }
+    });
+    assert.equal(result.status, 0, result.error?.message || result.stderr);
+    return JSON.parse(result.stdout);
+  }
+  assert.equal(classify(skyArgs).mode, 'shared');
+  assert.equal(classify(timingArgs).mode, 'solo');
+  assert.equal(classify(timingArgs, 'shared').mode, 'solo');
+  assert.equal(classify(timingArgs, 'shared', '  ').mode, 'solo');
+  assert.equal(classify(timingArgs, '', 'reason alone does not override').mode, 'solo');
+  assert.equal(classify(timingArgs, 'solo', 'explicit solo still wins').mode, 'solo');
+  assert.equal(classify('--headless ' + timingArgs, 'shared', 'headless has no GPU claim').mode, '');
+  const reason = 'picture probe shares a script with timing';
+  const override = classify(timingArgs, 'shared', reason);
+  assert.equal(override.mode, 'shared');
+  // Artoo on PR 3252: a reason never shares an explicit bench flag or known bench entry point.
+  for (const bench of [timingArgs + ' --measure', timingArgs + ' --bench', '--script res://scene_gate.gd -- --measure', 'res://bench/scene_gate.tscn'])
+    assert.equal(classify(bench, 'shared', reason).mode, 'solo', bench);
+  const overrideRoot = path.join(root, 'shared-override');
+  put(path.join(overrideRoot, 'gpu_go.txt'), 'GPU cleared');
+  const acquire = ['acquire', overrideRoot, override.label, String(process.pid)];
+  const log = path.join(overrideRoot, 'queue', 'logs', 'gpu_admission.log');
+  const fallback = await client([...acquire, 'solo', '1'], { PC_GPU_MODE: 'shared', PC_GPU_SHARED_WHY: '' }).result;
+  assert.equal(fallback.code, 0, fallback.error);
+  assert.equal((await client(['release', overrideRoot, fallback.text]).result).code, 0);
+  assert(!fs.existsSync(log), 'no override is logged without a reason');
+  const forced = await client([...acquire, override.mode, String(override.weight)], {
+    PC_GPU_MODE: 'shared', PC_GPU_SHARED_WHY: `  ${reason}  `
+  }).result;
+  assert.equal(forced.code, 0, forced.error);
+  assert.equal((await client(['release', overrideRoot, forced.text]).result).code, 0);
+  assert(fs.readFileSync(log, 'utf8').includes(`GPU shared override "${override.label}": "${reason}"`));
+  pass('issue 3242: LOOK3217 pictures share, timing is solo, and only a reasoned override is shared and logged');
 
   const raceRoot = path.join(root, 'race');
   put(path.join(raceRoot, 'gpu_go.txt'), 'GPU cleared');
@@ -638,9 +680,13 @@ async function soloStarvation3182() {
   assert.equal(lintText(bat('set "PC_GPU_MODE=solo"', look.replace('%LB%', '--headless --script res://x.gd'))).length, 0);
   assert.equal(lintText(bat('rem PC_GPU_SOLO_WHY=load timing', 'set "PC_GPU_MODE=solo"', look)).length, 0);
   assert.equal(lintText(bat('set "PC_GPU_MODE=solo"', 'set "PC_GPU_MODE="', look)).length, 0);
+  assert.match(lintText(bat('set "PC_GPU_MODE=shared"', look))[0], /requires a nonempty PC_GPU_SHARED_WHY/);
+  assert.equal(lintText(bat('set "PC_GPU_SHARED_WHY=  "', 'set "PC_GPU_MODE=shared"', look)).length, 1);
+  assert.equal(lintText(bat('rem set "PC_GPU_SHARED_WHY=not an assignment"', 'set "PC_GPU_MODE=shared"', look)).length, 1);
+  assert.equal(lintText(bat('set "PC_GPU_SHARED_WHY=picture only" & set PC_GPU_MODE=shared', look)).length, 0);
   const { lintFiles, defaultFiles } = require(path.join(pc, 'solo_steps_lint.js'));
-  assert.deepEqual(lintFiles(defaultFiles()), [], 'a live job bat forces solo on a step that times nothing');
-  pass('issue 3182: solo steps lint flags forced solo on untimed steps (through subroutines) and passes the live job bats');
+  assert.deepEqual(lintFiles(defaultFiles()), [], 'GPU steps lint found a problem in a live job bat');
+  pass('GPU steps lint checks unneeded solo claims and shared override reasons in live job bats');
 }
 
 async function lookupContention() {
