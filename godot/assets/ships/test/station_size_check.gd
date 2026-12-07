@@ -369,6 +369,23 @@ func _hulk_checks() -> void:
 	_report(burnt["corsair"] > burnt["voidsworn"] and burnt["voidsworn"] > burnt["hegemony"] and burnt["hegemony"] > 0.0
 		and burnt["chorus"] == 0.0 and burnt["ithar"] == 0.0 and burnt["deathless"] == 0.0,
 		"burn patches by wreck_soot: %s; hulk band ceiling %.3f (Chorus %.3f), a look guide" % [str(burnt), PROPS.HULK_BAND.y, PROPS.CHORUS_HULK_BAND.y])
+	# issue 3062 run 4 (Neon r3 blocker 1, R425): the scorch never takes a hulk under the 0.005 floor. A dark paint already at
+	# the floor (the Hullbreaker and Sunward hulks) sat at 0.0001 to 0.0002 linear where burnt, pure black off the key's side
+	var under := []
+	for fac in ["voidsworn", "hegemony", "corsair"]:
+		for paint in [Color(0.36, 0.12, 0.10), Color(0.22, 0.21, 0.2), Color(0.5, 0.55, 0.6), Color.WHITE]:
+			var src := StandardMaterial3D.new()
+			src.albedo_color = paint
+			var dmf := PROPS.derelict(src, fac)
+			var ramp := (dmf.detail_albedo as NoiseTexture2D).color_ramp if dmf.detail_albedo is NoiseTexture2D else null
+			if ramp == null:
+				under.append("%s %s: no scorch" % [fac, paint])
+				continue
+			var y := PROPS.effective_luma(Color.WHITE, dmf.albedo_color) * PROPS.linear_luma(ramp.colors[0])
+			if y < PROPS.HULK_BAND.x - 2e-4:
+				under.append("%s %s: %.5f" % [fac, paint, y])
+	_report(under.is_empty(), "a burnt hulk's scorch stays at or over the R425 floor (%.3f linear)%s" % [PROPS.HULK_BAND.x,
+		"" if under.is_empty() else ": " + ", ".join(under)])
 	# one burnt material per source material and faction, shared by every hulk of that hull (LOAD probe, Board Nov 22)
 	var sh1 := PROPS.derelict_shared(plain, "corsair")
 	_report(sh1 == PROPS.derelict_shared(plain, "corsair") and sh1 != PROPS.derelict_shared(plain, "voidsworn"),

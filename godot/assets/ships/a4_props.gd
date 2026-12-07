@@ -778,7 +778,12 @@ static func derelict(src: BaseMaterial3D, fac: String) -> BaseMaterial3D:
 		b.detail_enabled = true
 		b.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
 		b.detail_uv_layer = BaseMaterial3D.DETAIL_UV_1
-		b.detail_albedo = burn_texture(fac, soot, sc)
+		# issue 3062 run 4 (Neon r3 blocker 1): R425's floor holds where the hull is burnt too. The patch multiplier is
+		# never darker than the floor over this material's own base albedo, so a scorch patch lands at 0.005 linear at the
+		# least, never under it (it sat at 0.0001 to 0.0002 on Hullbreaker and Sunward hulks: off the key's side only black)
+		var base_y := effective_luma(mean, b.albedo_color)
+		var band := CHORUS_HULK_BAND if fac == "chorus" else HULK_BAND
+		b.detail_albedo = burn_texture(fac, soot, sc, clampf(band.x / maxf(base_y, 1e-5), 0.0, 1.0))
 		# the detail layer mixes its own normal in where it lays scorch, and with none it would flatten the hull's relief
 		# (Fable on PR 1772, item 5): it gets the hull's own normal map on the same UVs, so the relief is unchanged
 		if src.normal_enabled and src.normal_texture != null:
@@ -795,12 +800,16 @@ static func clear_static() -> void:
 	_o1_cache.clear()
 
 
-# one scorch-patch texture per faction (white = untouched paint, the scorch multiplier where burnt), built once
-static func burn_texture(fac: String, soot: float, sc: Array) -> Texture2D:
-	if _burn_cache.has(fac):
-		return _burn_cache[fac]
-	var dark := Color(minf(1.0, float(sc[0]) * BURN_DARK), minf(1.0, float(sc[1]) * BURN_DARK),
-		minf(1.0, float(sc[2]) * BURN_DARK))
+# one scorch-patch texture per faction (white = untouched paint, the scorch multiplier where burnt), built once per faction
+# and floor step. `min_mul` (linear luma) is the darkest multiplier the hull's base albedo allows before its scorch would
+# fall under R425's floor (issue 3062 run 4): the patch keeps the faction's scorch hue and is lifted to that luma, so a hull
+# already at the floor keeps the scorch as a hue shift, not as pure black. Steps of 0.05, rounded up, so the floor holds.
+static func burn_texture(fac: String, soot: float, sc: Array, min_mul := 0.0) -> Texture2D:
+	var step := ceilf(clampf(min_mul, 0.0, 1.0) * 20.0 - 1e-4) / 20.0
+	var ck := "%s|%.2f" % [fac, step]
+	if _burn_cache.has(ck):
+		return _burn_cache[ck]
+	var dark := burn_dark(sc, step)
 	var edge := clampf(BURN_EDGE.x + BURN_EDGE.y * soot, 0.05, 0.9)
 	var g := Gradient.new()
 	g.offsets = PackedFloat32Array([0.0, edge, minf(edge + 0.12, 1.0), 1.0])
@@ -816,5 +825,22 @@ static func burn_texture(fac: String, soot: float, sc: Array) -> Texture2D:
 	t.seamless = true
 	t.noise = nz
 	t.color_ramp = g
-	_burn_cache[fac] = t
+	_burn_cache[ck] = t
 	return t
+
+
+# The scorch multiplier (sRGB, as the detail texture stores it): the faction's scorch colour times BURN_DARK, lifted in
+# linear light, hue kept, to at least `min_luma` (then toward white if a channel caps at 1).
+static func burn_dark(sc: Array, min_luma := 0.0) -> Color:
+	var dark := Color(minf(1.0, float(sc[0]) * BURN_DARK), minf(1.0, float(sc[1]) * BURN_DARK),
+		minf(1.0, float(sc[2]) * BURN_DARK))
+	var l := dark.srgb_to_linear()
+	var y := 0.2126 * l.r + 0.7152 * l.g + 0.0722 * l.b
+	if min_luma <= y or y <= 1e-6:
+		return dark
+	var k := min_luma / y
+	l = Color(minf(l.r * k, 1.0), minf(l.g * k, 1.0), minf(l.b * k, 1.0))
+	y = 0.2126 * l.r + 0.7152 * l.g + 0.0722 * l.b
+	if y < min_luma:
+		l = l.lerp(Color.WHITE, clampf((min_luma - y) / maxf(1.0 - y, 1e-6), 0.0, 1.0))
+	return Color(l.r, l.g, l.b).linear_to_srgb()

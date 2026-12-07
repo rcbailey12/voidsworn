@@ -1,6 +1,7 @@
 'use strict';
 // Issue 3062 run 3: summary.md for OPUS3062R3_LIGHT.bat. Usage: node light_3062r3_report.js <out folder> <head sha> <control sha>
-// Every expected picture and number must exist: a missing one makes the verdict INCOMPLETE. Hulk rows PASS when head's
+// Every expected picture and number must exist: a missing one makes the verdict INCOMPLETE. A hulk row over 1.5x control
+// or a 3020 box at 3% or more makes it FAIL and the exit code 1 (run 4). Hulk rows PASS when head's
 // dark share (max RGB at most 4) is within 1.5x of control's (Neon r2 FIX FIRST, Board's run 3 brief).
 const fs = require('fs');
 const path = require('path');
@@ -11,7 +12,7 @@ const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return 
 const has = (p) => { try { return fs.statSync(p).size > 0; } catch { return false; } };
 const missing = [];
 const L = [`# 3062 run 3 (LIGHT3062R3): head ${(head || '').slice(0, 8)} vs control ${(control || '').slice(0, 8)}`, ''];
-L.push('Stage: PC look, not yet Neon-reviewed. Everything ran with PC_GPU_MODE=solo.', '');
+L.push('Stage: PC look, not yet Neon-reviewed. GPU claims as the job bat set them (no timing steps).', '');
 
 const rcs = read(path.join(out, 'returns.txt')).split(/\r?\n/).filter(Boolean);
 const bad = rcs.filter((l) => !/ rc=0$/.test(l.trim()));
@@ -107,8 +108,11 @@ for (const f of ['control/look_light.txt', 'head/look_light.txt', 'control/props
 }
 L.push('## Bench failures', '', fails.length ? fails.map((f) => `- ${f}`).join('\n') : 'None logged.', '');
 
-const verdict = missing.length ? 'INCOMPLETE' : (bad.length || fails.length ? 'FAILED' : 'COMPLETE');
-L.splice(2, 0, `**Verdict: ${verdict}**${missing.length ? ` (${missing.length} missing: ${missing.slice(0, 12).join('; ')}${missing.length > 12 ? '; ...' : ''})` : ''}. Hulk rows over 1.5x control: ${hulkFail}.`, '');
+// Issue 3062 run 4 (Board brief item 3): a hulk row over 1.5x control, or a 3020 box at 3% or more, is a FAIL, never COMPLETE
+let box20Fail = 0;
+for (const box of B20) if (bh[box] && bh[box].pct >= 3) box20Fail += 1;
+const verdict = missing.length ? 'INCOMPLETE' : (bad.length || fails.length ? 'FAILED' : (hulkFail || box20Fail ? 'FAIL' : 'COMPLETE'));
+L.splice(2, 0, `**Verdict: ${verdict}**${missing.length ? ` (${missing.length} missing: ${missing.slice(0, 12).join('; ')}${missing.length > 12 ? '; ...' : ''})` : ''}. Hulk rows over 1.5x control: ${hulkFail}. Issue 3020 boxes at 3% or more: ${box20Fail}.`, '');
 fs.writeFileSync(path.join(out, 'summary.md'), L.join('\n'));
 console.log(`summary.md written: ${verdict}, ${missing.length} missing, ${bad.length} nonzero returns, ${fails.length} bench failures, ${hulkFail} hulk rows over 1.5x`);
 process.exit(verdict === 'COMPLETE' ? 0 : 1);
