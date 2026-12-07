@@ -53,7 +53,8 @@ if not exist "%HEAD%" (echo FAILED: no head at %HEAD% & exit /b 2)
 call "%HEAD%" init "%JOB%" "%LABEL%" "%TOOLS%"
 if errorlevel 1 exit /b %ERRORLEVEL%
 
-set "PC_GPU_MODE=solo"
+rem the look rows and copies share the GPU; only the memory probe below takes it alone (solo_steps_lint, issue 3182)
+set "PC_GPU_MODE="
 call :one head %PIN_HEAD%
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "head side %PIN_HEAD% stopped early, see status.txt")
 if defined SWAPPED call :restore
@@ -143,8 +144,11 @@ rem ---- texture memory, installed copy against pilot, on this PC (the probe wri
 set "PF=-"
 if /i "%1"=="I15_11" set "PF=ithar"
 if /i "%1"=="V16_37" set "PF=voidsworn"
+rem PC_GPU_SOLO_WHY=texture memory probe needs the GPU alone
+set "PC_GPU_MODE=solo"
 set "JW_STEP=head memory probe %1" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\probe\%1_trim_probe.json" & call "%JW%" run 900 "%JW_GODOT%" --path "%OJ_REPO%\godot" --rendering-method forward_plus --windowed --resolution 1920x1080 --script res://render/test/trim_mask_probe.gd -- --control "%O%\installed\%1" --pilot "%RP%\%1" --code %1 --faction %PF% --out "%O%\probe" --size 1920x1080 > "%O%\probe_%1.txt" 2>&1
 if errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "head memory probe %1 failed, see head\probe_%1.txt")
+set "PC_GPU_MODE="
 exit /b 0
 
 rem ---- the installed folders and cache files back in the head checkout, so its own copy proof holds at the tail
