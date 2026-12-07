@@ -296,6 +296,30 @@ async function main() {
   assert(fs.readFileSync(log, 'utf8').includes(`GPU shared override "${override.label}": "${reason}"`));
   pass('issue 3242: LOOK3217 pictures share, timing is solo, and only a reasoned override is shared and logged');
 
+  // The three watchdog lines in #3280, with the pinned job bats' args expanded. The slice and drop-lines pins
+  // are not in this checkout. Reproduce the attached timing source and the copied-out shots script, respectively.
+  put(path.join(project, 'bench/slice_vigil_prism.tscn'), '[ext_resource path="res://bench/slice_vigil_prism.gd"]');
+  put(path.join(project, 'bench/slice_vigil_prism.gd'), 'func _timing_part():\n\tvar now := Time.get_ticks_usec()\n');
+  const copiedShots = path.join(root, 'drop_lines_3067.gd');
+  put(copiedShots, 'extends SceneTree\n');
+  const windowed = '--rendering-method forward_plus --windowed --resolution 1920x1080';
+  const fixed = windowed + ' --fixed-fps 60 --disable-vsync';
+  const slice = `--path "${project}" ${fixed} res://bench/slice_vigil_prism.tscn`;
+  const postfx = `--path "${game}" ${windowed} res://bench/battle_post_fx_bench.tscn`;
+  const steps = [
+    ['head postfx DECALS', `${postfx} -- --out "${root}/head/postfx/DECALS" --treat DECALS`, 'solo'],
+    ['control beats solo', `${slice} -- --part beats --out "${root}/control/beats_solo" --commit 4787fc08`, ''],
+    ['head shots', `--path "${project}" ${fixed} --script "${copiedShots}" -- --part shots --out "${root}/head/shots" --commit fbafe1c3 --seed 1206 --no-tips`, 'solo']
+  ];
+  for (const [step, args, requested] of steps) assert.equal(classify(args, requested).mode, 'shared', `step ${step} start gpu=shared (watchdog)`);
+  assert.equal(classify(steps[0][1]).mode, 'shared', 'DECALS stays shared even after its stale mode mark is removed');
+  assert.equal(classify(`${slice} -- --part beats --crowd`).mode, 'shared');
+  assert.equal(classify(`${slice} -- --part silhouette`).mode, 'shared');
+  assert.equal(classify(`${slice} -- --part timing --res 1080`).mode, 'solo');
+  assert.equal(classify(`${slice} -- --part timing --res 2160`, 'shared', 'not a picture').mode, 'solo');
+  assert.equal(classify(`${postfx} -- --out "${root}" --timing`).mode, 'solo');
+  pass('3280: the three reported watchdog steps are shared, but the actual slice and postfx timing modes are solo');
+
   const raceRoot = path.join(root, 'race');
   put(path.join(raceRoot, 'gpu_go.txt'), 'GPU cleared');
   const closed = path.join(root, 'closed');
@@ -710,7 +734,7 @@ async function soloStarvation3182() {
 }
 
 async function soloWarmQueue3280() {
-  const { runNext, scan } = require(path.join(pc, 'gpu_queue'));
+  const { queueSpec, runNext, scan } = require(path.join(pc, 'gpu_queue'));
   const home = path.join(root, '3280-warm-queue');
   const queue = path.join(home, 'queue');
   const checkoutCount = 6;
@@ -720,10 +744,10 @@ async function soloWarmQueue3280() {
   put(path.join(home, 'gpu_go.txt'), 'GPU cleared');
   for (const dir of ['running', 'done', 'logs']) fs.mkdirSync(path.join(queue, dir), { recursive: true });
   let stamp = 0;
-  function add(label, mode) {
+  function add(label, mode, timingAfter) {
     const name = label + '.bat';
     const file = path.join(queue, name);
-    put(file, `rem PC_GPU_QUEUE=${mode}\r\nexit /b 0\r\n`);
+    put(file, `rem PC_GPU_QUEUE=${mode}\r\n${timingAfter ? `rem PC_GPU_TIMING_AFTER=${timingAfter}\r\n` : ''}exit /b 0\r\n`);
     const time = new Date(++stamp * 1000);
     fs.utimesSync(file, time, time);
     return name;
@@ -804,6 +828,56 @@ async function soloWarmQueue3280() {
   assert.equal(await poll(), third);
   for (const name of [third, pictures[1], ...morePictures]) await finish(name);
   pass('3280: two shared steps, three queued solos, one solo checkout, and pictures fill the other slots');
+
+  const staged = 'staged 6 8';
+  const timingMark = after => `rem PC_GPU_QUEUE=${staged}\r\nrem PC_GPU_TIMING_AFTER=${after}\r\n`;
+  for (const after of ['../pictures.bat', 'timer.bat', '']) {
+    assert.throws(() => queueSpec(timingMark(after), 'timer.bat'), /PC_GPU_TIMING_AFTER/);
+  }
+  assert.throws(() => queueSpec(timingMark('pictures.bat').replace('staged', 'solo'), 'timer.bat'), /PC_GPU_TIMING_AFTER/);
+  assert.throws(() => queueSpec(timingMark('pictures.bat') + 'rem PC_GPU_TIMING_AFTER=other.bat', 'timer.bat'), /PC_GPU_TIMING_AFTER/);
+
+  // Make the timing wrappers older to prove they cannot claim while their own picture work is still running.
+  const prefixes = ['stage-a', 'stage-b', 'stage-c'];
+  const timers = prefixes.map(p => add(`${p}-timing`, staged, `${p}-pictures.bat`));
+  const producers = prefixes.map(p => add(`${p}-pictures`, staged));
+  const draining = [add('drain-1', 'shared'), add('drain-2', 'shared')];
+  capacity(home, 4);
+  for (const name of [...producers, ...draining]) assert.equal(await poll(), name);
+  assert.deepEqual(pending(), timers, 'no timing continuation has entered setup');
+  const stagedStep = (pid, name, mode) => ({ ...step(pid, name, mode), needs: { ram: 6, vram: 8 } });
+  for (const [i, name] of producers.entries()) {
+    const render = stagedStep(41 + i, name, 'shared');
+    assert(await slots.step(render), 'the staged picture phase has no timing gate');
+    await slots.release(render.token);
+  }
+  const drainSteps = draining.map((name, i) => step(21 + i, name));
+  for (const active of drainSteps) assert(await slots.step(active));
+  for (const name of producers) await finish(name);
+  assert.equal(await poll(), timers[0]);
+  const extraPictures = [add('extra-1', staged), add('extra-2', staged), add('extra-3', staged)];
+  assert.equal(await poll(), extraPictures[0], 'the first timing checkout counts even before it has a waiter');
+  const stagedTimers = timers.map((name, i) => stagedStep(31 + i, name, 'solo'));
+  assert.equal(await slots.step(stagedTimers[0]), null, 'the first staged timing step waits for both shared steps');
+  for (const picture of extraPictures.slice(1)) assert.equal(await poll(), picture);
+  assert.deepEqual(running(), [...draining, timers[0], ...extraPictures].sort(), 'only one of three timing continuations holds a warm checkout');
+  assert.deepEqual(pending(), timers.slice(1));
+  assert(timers.slice(1).every(name => !claimed.includes(name)), 'no extra warm reservations or attempts while timing is busy');
+  assert.equal(await poll(), null, 'held timing continuations do not prevent the first window from opening');
+  await slots.release(drainSteps[0].token);
+  assert.equal(await slots.step(stagedTimers[0]), null, 'one remaining shared step keeps the timing step waiting');
+  await slots.release(drainSteps[1].token);
+  for (const name of draining) await finish(name);
+  assert(await slots.step(stagedTimers[0]));
+  assert.equal(await poll(), null, 'later continuations still wait while the first measures');
+  await slots.release(stagedTimers[0].token);
+  await finish(timers[0]);
+  assert.equal(await poll(), timers[1], 'the next timing continuation takes its own checkout');
+  assert.equal(await poll(), null, 'the last continuation is still queued when the second starts');
+  await finish(timers[1]);
+  assert.equal(await poll(), timers[2]);
+  for (const name of [timers[2], ...extraPictures]) await finish(name);
+  pass('3280: staged 6 8 picture phases run first, then only one of three timing continuations holds a checkout');
 }
 
 async function lookupContention() {

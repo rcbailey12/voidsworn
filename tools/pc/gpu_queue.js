@@ -8,13 +8,24 @@ const { randomUUID } = require('crypto');
 const { promisify } = require('util');
 const { Slots, needsFor } = require('./gpu_slots');
 const exec = promisify(execFile);
+const batchName = /^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i;
 
 function queueSpec(source, label) {
-  const lines = source.split(/\r?\n/).filter(line => /^\s*rem\s+PC_GPU_QUEUE\b/i.test(line));
-  if (!lines.length) return null;
-  const m = /^\s*rem\s+PC_GPU_QUEUE=(shared|solo|staged)(?:\s+(\d+(?:\.\d+)?)(?:\s+(\d+(?:\.\d+)?))?)?\s*$/i.exec(lines[0]);
-  if (!m || lines.length !== 1) throw new Error('expected one rem PC_GPU_QUEUE=shared|solo|staged [RAM_GiB [VRAM_GiB]] line');
-  return { mode: m[1].toLowerCase(), needs: needsFor(label, 1, m[2], m[3]) };
+  const lines = source.split(/\r?\n/);
+  const marks = lines.filter(line => /^\s*rem\s+PC_GPU_QUEUE\b/i.test(line));
+  if (!marks.length) return null;
+  const m = /^\s*rem\s+PC_GPU_QUEUE=(shared|solo|staged)(?:\s+(\d+(?:\.\d+)?)(?:\s+(\d+(?:\.\d+)?))?)?\s*$/i.exec(marks[0]);
+  if (!m || marks.length !== 1) throw new Error('expected one rem PC_GPU_QUEUE=shared|solo|staged [RAM_GiB [VRAM_GiB]] line');
+  const mode = m[1].toLowerCase();
+  // Split a mixed job at a real checkout boundary. The first wrapper finishes its shared work and releases its
+  // checkout normally. The timing-only continuation names that run's unique batch filename, then takes its own lease.
+  const timing = lines.filter(line => /^\s*rem\s+PC_GPU_TIMING_AFTER\b/i.test(line));
+  const timingAfter = timing.length ? /^\s*rem\s+PC_GPU_TIMING_AFTER=(.*?)\s*$/i.exec(timing[0])?.[1] : undefined;
+  if (timing.length && (timing.length !== 1 || mode !== 'staged' || !batchName.test(timingAfter || '') ||
+      timingAfter.toLowerCase() === label.toLowerCase())) {
+    throw new Error('expected one rem PC_GPU_TIMING_AFTER=<picture-batch.bat> line on a staged timing continuation');
+  }
+  return { mode, needs: needsFor(label, 1, m[2], m[3]), ...(timingAfter ? { timingAfter } : {}) };
 }
 
 function append(file, line) {
@@ -27,7 +38,7 @@ async function queueOp(action, queue, name, ...args) {
     action, queue, name, ...args], { windowsHide: true });
 }
 
-async function soloQueueBusy(queue, slots) {
+async function soloQueueBusy(queue, slots, includeDirect) {
   const running = path.join(queue, 'running');
   const jobs = new Set();
   for (const entry of fs.readdirSync(running, { withFileTypes: true })) {
@@ -35,17 +46,20 @@ async function soloQueueBusy(queue, slots) {
     let source;
     try { source = fs.readFileSync(path.join(running, entry.name), 'utf8'); }
     catch (e) { if (e.code === 'ENOENT') continue; throw e; }
-    // A solo batch holds the queue place during setup too, before it has a watchdog waiter.
+    // A timing-only batch holds the queue place during setup too, before it has a watchdog waiter.
     // Use the running entry so finish, defer and startup recovery clear the hold as usual.
-    try { if (queueSpec(source, entry.name)?.mode === 'solo') return true; }
+    try {
+      const spec = queueSpec(source, entry.name);
+      if (spec?.mode === 'solo' || spec?.timingAfter) return true;
+    }
     catch { continue; } // A malformed mark is not a solo reservation.
     jobs.add(entry.name.toLowerCase());
   }
-  return slots.hasSoloQueueStep(jobs);
+  return slots.hasSoloQueueStep(includeDirect ? undefined : jobs);
 }
 
 async function runNext(root, name, { slots = new Slots(root), launch, operate = queueOp, started = () => {} } = {}) {
-  if (!/^[a-z0-9_-][a-z0-9_ .-]*\.bat$/i.test(name)) throw new Error('unsafe GPU queue batch name');
+  if (!batchName.test(name)) throw new Error('unsafe GPU queue batch name');
   const q = path.join(root, 'queue');
   const pending = path.join(q, name);
   const running = path.join(q, 'running', name);
@@ -59,6 +73,10 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
   catch (e) { report(e.message); return 4; }
   if (!spec) { report('missing rem PC_GPU_QUEUE mode mark'); return 4; }
   if (fs.existsSync(running)) return 3;
+  if (spec.timingAfter && !fs.lstatSync(path.join(q, 'done', spec.timingAfter), { throwIfNoEntry: false })?.isFile()) {
+    report(`timing setup waits for ${spec.timingAfter} to finish`);
+    return 3;
+  }
   const holder = { ...spec, token: randomUUID() };
   // All three labels describe steps, not a booking for the batch. Setup needs host resources, never VRAM.
   const { ram, disk, diskFloor } = await slots.measure(root, { gpu: false });
@@ -67,8 +85,8 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
   if (why) { report(`setup; ${why}`); return 3; }
   let fd;
   try {
-    if (spec.mode === 'solo' && await soloQueueBusy(q, slots)) {
-      report('another solo queue job is preparing, waiting or measuring');
+    if ((spec.mode === 'solo' || spec.timingAfter) && await soloQueueBusy(q, slots, !!spec.timingAfter)) {
+      report('another solo step is preparing, waiting or measuring');
       return 3;
     }
     if (!slots.cleared()) { report('gpu_go.txt changed before launch'); return 3; }

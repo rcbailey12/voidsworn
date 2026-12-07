@@ -330,15 +330,15 @@ class Slots {
       .map(([, item]) => item).sort((a, b) => a.heldAt - b.heldAt || a.order - b.order || a.token.localeCompare(b.token));
   }
   async hasSoloQueueStep(jobs) {
-    if (!jobs.size) return false;
-    const belongsToQueue = item => item?.mode === 'solo' && jobs.has(item.jobKey);
+    if (jobs && !jobs.size) return false;
+    const matchesTimingStep = item => item?.mode === 'solo' && (!jobs || jobs.has(item.jobKey));
     const snapshot = this.snapshot();
-    if (![...snapshot.values()].some(({ item }) => belongsToQueue(item))) return false;
+    if (![...snapshot.values()].some(({ item }) => matchesTimingStep(item))) return false;
     const identities = await this.claimIdentities(snapshot);
-    // Uncertain state defers only a new solo batch. Running jobs still use the normal timing order.
+    // Uncertain state defers new timing-only work. Running jobs still use the normal timing order.
     if (!identities || !sameClaims(snapshot, this.snapshot())) return true;
     const live = this.liveClaims(snapshot, identities);
-    return this.timingWaiters(live).some(belongsToQueue) || this.activeSteps(live).some(belongsToQueue);
+    return this.timingWaiters(live).some(matchesTimingStep) || this.activeSteps(live).some(matchesTimingStep);
   }
   activeSteps(held) {
     const steps = new Map([...held].filter(([name]) => /^gpu_slot_\d+$/.test(name)).map(([, item]) => [item.token, item]));
@@ -537,6 +537,31 @@ function sharedOverride(requested, reason) {
   return requested === 'shared' && typeof reason === 'string' ? reason.trim() : '';
 }
 
+function knownGodotMode(args) {
+  const words = (args.match(/"[^"]*"|[^\s"]+/g) || []).map(word => word.replace(/^"|"$/g, ''));
+  const separator = words.indexOf('--');
+  const launch = separator < 0 ? words : words.slice(0, separator);
+  const user = separator < 0 ? [] : words.slice(separator + 1);
+  const script = launch.findIndex(word => word === '--script' || word === '-s');
+  const partIndex = user.lastIndexOf('--part');
+  const part = partIndex < 0 ? '' : user[partIndex + 1];
+  if (script < 0) {
+    // These benches share a script between pictures and timing. Classify the selected part, not the whole file.
+    if (launch.includes('res://bench/battle_post_fx_bench.tscn')) return user.includes('--timing') ? 'solo' : 'shared';
+    if (launch.includes('res://bench/slice_vigil_prism.tscn')) {
+      if (part === 'timing') return 'solo';
+      if (partIndex < 0 || ['beats', 'silhouette', 'play', 'setup', 'compare', 'silhouette_overlay'].includes(part)) return 'shared';
+    }
+    if (launch.includes('res://bench/look_bench.tscn') && ['moments', 'props', 'fleet'].includes(part)) return 'shared';
+  } else {
+    // 3067 copies the script out of the head checkout to use the same capture against its control pin.
+    const entry = launch[script + 1] || '';
+    if (path.win32.basename(entry) === 'drop_lines_3067.gd' && part === 'shots') return 'shared';
+    if (entry === 'res://render/test/thrust_puff_check.gd') return 'shared';
+  }
+  return '';
+}
+
 // Benchmarks take solo themselves, including direct tmo launches. Follow scene
 // and script resources, so a scene's script cannot hide timing behind a .tscn.
 function modeFor(exe, args, cwd = process.cwd(), requested = '', sharedWhy = '') {
@@ -544,6 +569,9 @@ function modeFor(exe, args, cwd = process.cwd(), requested = '', sharedWhy = '')
   const blender = /^blender(?:\.exe)?$/i.test(path.win32.basename(exe));
   if (!godot && !blender) return requested === 'solo' || requested === 'shared' ? requested : '';
   if (godot && /(?:^|\s)--headless(?:\s|$)/i.test(args)) return '';
+  // Pinned launchers can still carry stale solo settings for these known capture steps.
+  const known = godot && knownGodotMode(args);
+  if (known) return known;
   if (requested === 'solo') return 'solo';
   // Only explicitly marked CPU-only Blender steps can skip a Blender claim.
   // Godot still detects GPU work and takes solo for timing scripts.
