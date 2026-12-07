@@ -88,9 +88,34 @@ def face_launcher(K, fid, pos, tubes, r, reach, depth, variant, inv, note):
                            count=tubes, pos=tuple(p), aim=(0.0, 0.0), slot='F', weapon='torp', src='picture', note=note, inv=[inv]))
 
 
+_fs = importlib.util.spec_from_file_location('hullbreaker_identity',
+    os.path.join(os.path.dirname(__file__), '..', '..', 'kits', 'hullbreakers', 'identity.py'))
+_identity = importlib.util.module_from_spec(_fs); _fs.loader.exec_module(_identity)
+
+
+def fs_edges(_k):
+    """FS-corsair (issue 2916 run 3): the long edges the scraped bare metal runs on: the hull's top chamfers, the spine blocks'
+    top chamfers and the stern block's top chamfers, each as (x aft, x fore, at(x) -> (point, outward normal))"""
+    from mathutils import Vector
+    r = math.sqrt(0.5)
+    out = []
+    for side in (1, -1):
+        def hull_at(x, side=side):
+            s = _k.sec_at(HULL, x); hw = s[1] if side > 0 else s[2]; zt, ct = s[4], s[5]
+            return (x, side * (hw - ct / 2), zt - ct / 2), (0, side * r, r)
+        out.append((-3.0, 2.4, hull_at))
+        for (nm, x0, x1, hw, top, slope, yo) in SPINE:
+            out.append((x1 + 0.1, x0 - slope * 0.8 - 0.05, lambda x, hw=hw, top=top, yo=yo, side=side: ((x, yo + side * (hw - 0.045), top - 0.045), (0, side * r, r))))
+        out.append((-3.9, -3.2, lambda x, side=side: ((x, side * (1.24 - 0.075), SB_TOP - 0.075), (0, side * r, r))))
+    return out
+
+
 def build(K):
     import kit as _k
     _plating.install(K, _k.HP)
+    # FS-corsair (issue 2916 run 3; Ryan Dec 5 2026 01:52 UTC "Build those three"): dim red markers, scraped edges and small
+    # welded repair plates, placed by the Hullbreaker kit (tools/blender/kits/hullbreakers/identity.py) on the finished ship
+    _identity.install(K, dict(edges=fs_edges(_k), seed=2916))
     from mathutils import Vector
     sy = lambda x, side: _k.sec_at(HULL, x)[1 if side > 0 else 2] * side  # noqa: E731
     K.mass('Base hull (blunt bow, chin, long body)', K.hull(HULL, 'soot', shell=0.1, plates=dict(PL, seed=19, inv=['hull_plates', 'belly_plates'])),

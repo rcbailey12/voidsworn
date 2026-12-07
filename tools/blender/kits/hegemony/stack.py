@@ -188,9 +188,13 @@ _Z = dict(
     htrim=dict(rust=0, grime=.22, patchwork=1.0, rough=.24, metal=.88, wear=1.32, handling_wear=.45),
     hmetal=dict(rust=0, grime=.20, patchwork=0, rough=.20, metal=.92, wear=1.23, handling_wear=.65),
     dark=dict(rust=0, grime=.20, patchwork=0, rough=.80, metal=.08, wear=.10, scuff=.03),
+    # FS-hegemony (issue 2916 run 3, Ryan Dec 5 2026 01:52 UTC "Build those three"): the thin blue-steel inlay laid in the
+    # existing seams (identity.py seam_inlay). Polished bare metal, smoother and a step lighter than the trim bands, so the fine
+    # line catches the key light along its length; a metal, never a light (the blue line stays the one light strip)
+    hinlay=dict(rust=0, grime=.10, patchwork=0, rough=.14, metal=.94, wear=.40, handling_wear=.20),
 )
-_BASE = dict(hgrey='hull', hpanel='hull', hroof='hull', hgrey2='hull_shade', htrim='trim', hmetal='trim', dark='hull_shade')
-_AT = dict(hgrey=TONE_AT, hpanel=TONE_AT, hroof=TONE_AT, hgrey2=TONE_AT, htrim=TONE_AT, hmetal=.80, dark=.15)
+_BASE = dict(hgrey='hull', hpanel='hull', hroof='hull', hgrey2='hull_shade', htrim='trim', hmetal='trim', dark='hull_shade', hinlay='trim')
+_AT = dict(hgrey=TONE_AT, hpanel=TONE_AT, hroof=TONE_AT, hgrey2=TONE_AT, htrim=TONE_AT, hmetal=.80, dark=.15, hinlay=1.15)
 ZONES = dict(_Z)
 # the nozzle housings (hegemony.md 2 nozzle pair, 3 metal .48 and grime .30): every plate of an engine or a thruster takes the
 # nozzle zone (ZONE_BY_KIND, read by the shared bake), so the stern's housings read as one machined family
@@ -210,7 +214,7 @@ FALLBACK = 'hgrey'
 MODULE_TONES = dict(body=1.0, steel=.95, machinery=.97)
 HULL_FAMILIES = ('body', 'steel')
 PART_FAMILIES = dict(engine='machinery', thruster='machinery', gun='machinery', spinal='machinery')
-SURFACE_DUTIES = dict(hgrey='panel', hpanel='panel', hroof='panel', hgrey2='recess', htrim='band', hmetal='edge', dark='recess')
+SURFACE_DUTIES = dict(hgrey='panel', hpanel='panel', hroof='panel', hgrey2='recess', htrim='band', hmetal='edge', dark='recess', hinlay='edge')
 for _nozzle_zone in ZONE_BY_KIND.values():
     SURFACE_DUTIES[_nozzle_zone] = 'recess' if _nozzle_zone.endswith('_hgrey2') else 'machinery'
 # Exposed housings, mounts and bands are all casts of the same steel blue.

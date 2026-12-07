@@ -169,9 +169,13 @@ ZONES = dict(
     iron=dict(rust=0, metal=.86, rough=.30, rivets=0, scuff=.05, handling_wear=.40),
     dark=dict(rust=0, grime=.2, wear=.10, scuff=.05, rivets=0, metal=.05, rough=.92),
     bell=dict(base='gunv', rust=0, metal=.18, rough=.59, wear=.6, grime=.7),     # engine bells and housings stay matte (a coat)
+    # FS-deathless (issue 2916 run 3, Ryan Dec 5 2026 01:52 UTC "Build those three"): the smoked glass set in the arcs' lower
+    # band (identity.py glass_band): near black violet, very smooth and not metal, so it reads as dark glass by its sharp
+    # reflection of the key light, never by a painted tone
+    esmoke=dict(rust=0, grime=.05, wear=.05, scuff=.03, rivets=0, patchwork=0, metal=.04, rough=.07),
 )
 _BASE = dict(shade='shade', shade2='shade2', violet='violet', mauve='mauve', lilac='lilac', gunv='gunv', steel='steel', iron='iron',
-             dark='grime', bell='gunv')
+             dark='grime', bell='gunv', esmoke='grime')
 for _k, _z in ZONES.items():
     _z['lo'], _z['hi'] = pair(_BASE[_k])
 FALLBACK = 'shade'
@@ -179,7 +183,7 @@ MODULE_TONES = dict(body=1.0, shaded=.96, machinery=.98)
 HULL_FAMILIES = ('body', 'shaded')
 PART_FAMILIES = dict(engine='machinery', thruster='machinery', gun='machinery')
 SURFACE_DUTIES = dict(shade='panel', shade2='panel', violet='panel', mauve='band', lilac='band',
-                      gunv='machinery', steel='edge', iron='edge', dark='recess', bell='machinery')
+                      gunv='machinery', steel='edge', iron='edge', dark='recess', bell='machinery', esmoke='recess')
 ZONE_BY_KIND = {('engine', 'gunv'): 'bell', ('engine', 'shade'): 'bell', ('engine', 'shade2'): 'bell'}
 BARE = lin(CONCEPT['bare'][1])
 GRIME = lin(CONCEPT['grime'][0])

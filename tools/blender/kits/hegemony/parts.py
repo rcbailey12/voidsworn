@@ -60,12 +60,13 @@ MATS = {
     'hnozzle': ((0.62, 0.86, 1.0), 6.0),     # nozzle throat glow, blue-white
     'hlining': ((0.18, 0.40, 0.85), 1.2),    # nozzle inner walls, a dimmer blue so the dark lip reads
     'hwin': ((0.72, 0.88, 1.0), 1.4),        # blue-white windows
+    'hinlay': ((0.26, 0.34, 0.46), 0),       # FS-hegemony (issue 2916 run 3): thin polished blue-steel inlay in the existing seams
     # insides (cutaway only; factions.md "Inside: white corridors, blue emergency light, racks of identical equipment")
     'hcorr': ((0.70, 0.73, 0.76), 0),        # white corridors and crew decks
     'hrack': ((0.30, 0.38, 0.48), 0),        # racks of identical equipment
     'hemerg': ((0.15, 0.40, 0.95), 0.6),     # blue emergency light strips
 }
-METALLIC = ('hmetal', 'htrim')
+METALLIC = ('hmetal', 'htrim', 'hinlay')
 
 SUBPARTS = {
     'engine': ['housing', 'lip', 'lining', 'throat', 'vane', 'band'],

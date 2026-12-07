@@ -128,6 +128,35 @@ def build(K):
             narc += 1
     K.mark('arc_plates', 'plate', ['slab', 'step', 'bevel', 'fastener'])
 
+    # ---------------- FS-deathless (issue 2916 run 3): smoked glass, faint edge light and violet ports in the arcs' lower band ----------------
+    # Ryan, Dec 5 2026 01:52 UTC: build "violet port rows, faint edge light, smoked glass in the existing bands" as real hull
+    # detail. The kit (tools/blender/kits/eclipse/identity.py) draws them; this sheet says where: along each arc's outer wall, in
+    # the machined band under the clamp row (the clamps stand from 0.18 to 0.82 of the wall's height), two ports under each clamp.
+    import importlib.util as _ilu, os as _os
+    _sp = _ilu.spec_from_file_location('eclipse_identity', _os.path.join(_os.path.dirname(_os.path.abspath(_k.HP.__file__)), 'identity.py'))
+    FS = _ilu.module_from_spec(_sp); _sp.loader.exec_module(FS)
+    zg = zb + 0.012 + FS.GLASS['lip'] + FS.GLASS['h'] / 2
+    for side in (1, -1):
+        for nm, t0, t1 in ARCS_T:
+            n = max(4, int((t1 - t0) / 4.5))
+            ts = [side * (t0 + (t1 - t0) * i / n) for i in range(n + 1)]
+            pts, nrms = [], []
+            for t in ts:
+                x, y = ring_pt(t, 0.0)
+                a_, b_ = AR, BR
+                nrms.append(tuple(Vector(((x - XC) / a_ ** 2, y / b_ ** 2, 0.0)).normalized()))
+                pts.append((x, y, zg))
+            ups = [(0.0, 0.0, 1.0)] * len(pts)
+            tag = 'E12_fs_%s_%s' % (nm, 'p' if side > 0 else 's')
+            FS.glass_band(K, tag, pts, nrms, ups)
+            FS.edge_light(K, tag + '_edge', pts, nrms, ups)
+            # two ports a wall face, at its thirds (a row of small lights, under each clamp's two shoulders)
+            mids = [tuple(Vector(a).lerp(Vector(b), f)) for a, b in zip(pts, pts[1:]) for f in (1 / 3, 2 / 3)]
+            mn = [tuple(Vector(a).lerp(Vector(b), f).normalized()) for a, b in zip(nrms, nrms[1:]) for f in (1 / 3, 2 / 3)]
+            FS.ports(K, tag + '_port', mids, mn)
+    K.mark('fs_glass', 'belt', ['band', 'plate'], fid='fs_glass')
+    K.mark('fs_ports', 'lamp', ['housing', 'lens'], fid='fs_ports')
+
     # ---------------- the struts: every arc on its own truss (R207) ----------------
     def spine_y(x):
         if x > 1.8:

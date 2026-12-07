@@ -522,6 +522,55 @@ def build(K):
         K.hatch('H5' + ('p' if side > 0 else 's'), (-4.3, side * RY, RZB), (0, 0, -1), 0.7, 0.45, inv='hatches', note='rail belly hatch: the engine room\'s stores')
     K.hatchbox('HB1', (6.1, 0.0, deck_z(6.1, 0)), 0.9, 1.1, 0.26, inv='lift_heads', note='the bow lift head: stores up to the forward decks')
 
+    # ---------------- FS-hegemony (issue 2916 run 3): window groups and blue-steel seam inlay ----------------
+    # Ryan, Dec 5 2026 01:52 UTC: build "blue-white window rows, thin blue-steel seam inlay, no badge" as real hull detail. The
+    # kit (tools/blender/kits/hegemony/identity.py) draws them; this sheet says where: one window cluster centred in each module
+    # of the flank band's upper tier and the rails' lower tier, on the lines the crew windows W1 to W6 already set, and the inlay
+    # in the seams the hull already has (the flank band's two edges, the deck-edge chamfer, the rails' top chamfer).
+    import importlib.util as _ilu, os as _os
+    _sp = _ilu.spec_from_file_location('hegemony_identity', _os.path.join(_os.path.dirname(_os.path.abspath(HP.__file__)), 'identity.py'))
+    FS = _ilu.module_from_spec(_sp); _sp.loader.exec_module(FS)
+
+    def hw_slope(x):
+        return (half_ring(x + 0.05)[5][0] - half_ring(x - 0.05)[5][0]) / 0.1
+
+    def flank_at(side, zfn, out=0.004, steep=0.12):
+        def at(x):
+            k = hw_slope(x)
+            if steep is not None and abs(k) > steep:
+                return None, None
+            h = half_ring(x); nrm = Vector((-k, side, 0)).normalized()
+            return Vector((x, side * h[5][0], zfn(h))) + nrm * out, nrm
+        return at
+    wedge_stops = [(8.9, 0.2), (8.2, 0.2), (7.5, 0.2), (-0.55, 0.3)]        # the W1 to W3 crew windows, seam B-2
+    rail_stops = [(-1.6, 0.25), (-4.3, 0.25), (-0.55, 0.3)]               # W4, W5, seam B-2
+    rail_stops += [(x, 0.33) for x in (-2.5, -5.1, -7.7)]                 # the rail flank hatches H60 to H62 under the row
+    for side in (1, -1):
+        sn = 'p' if side > 0 else 's'
+        # the breach anchors on this side's rail (hp_breach_3 to 5 below) keep open hull round them: export7 looks for a spot
+        # 0.03 of the length clear of every part within 0.04 of the authored point
+        anchors = [(x, 1.2) for x, s_ in ((-3.0, -1), (-5.6, 1), (-8.2, -1)) if s_ == side]
+        FS.window_groups(K, 'FW%s' % sn, FS.group_stations(0.2, XB - 0.1, BANDS_W, wedge_stops, per_group=1),
+                         flank_at(side, lambda h: h[5][1] - 0.13, out=0.035, steep=0.04), inv='fs_windows',
+                         note='FS-hegemony: crew windows along the flank band\'s upper tier, one cluster a module (issue 2916 run 3)')
+        FS.window_groups(K, 'FR%s' % sn, FS.group_stations(RX1 + 0.2, RX0, BANDS_R, rail_stops + anchors, per_group=1),
+                         lambda x, side=side: (Vector((x, side * (RY + RHW + 0.004), -0.55)), Vector((0, side, 0))), inv='fs_windows',
+                         note='FS-hegemony: crew windows along the rail\'s lower tier, one cluster a module (issue 2916 run 3)')
+        # the inlay: the flank band's top and bottom edges on the wedge
+        FS.seam_inlay(K, 'H10_fs_inlay_kt%s' % sn, XA + 0.15, XB - 0.1, BANDS_W, [(-0.55, 0.3)], flank_at(side, lambda h: h[5][1] - 0.03, out=0.001, steep=None))
+        FS.seam_inlay(K, 'H10_fs_inlay_kb%s' % sn, XA + 0.15, XB - 0.1, BANDS_W, [(-0.55, 0.3)], flank_at(side, lambda h: h[6][1] + 0.03, out=0.001, steep=None))
+
+        def chamfer(x, side=side):
+            h = half_ring(x); a, b = Vector((side * h[3][0], h[3][1])), Vector((side * h[4][0], h[4][1]))
+            m = (a + b) / 2; d = (b - a).normalized()
+            nrm = Vector((0, side * abs(d.y), abs(d.x))).normalized()
+            return Vector((x, m.x, m.y)) + nrm * 0.001, nrm
+        FS.seam_inlay(K, 'H10_fs_inlay_ch%s' % sn, XA + 0.15, XB - 0.1, BANDS_W, [(TURRET[0], 1.55), (8.0, 0.35), (-0.55, 0.3)], chamfer)
+        a_ = RHW
+        FS.seam_inlay(K, 'H10_fs_inlay_rc%s' % sn, RX1 + 0.15, RX0 - 0.15, BANDS_R, [(-0.55, 0.3)],
+                      lambda x, side=side: (Vector((x, side * (RY + a_ - 0.15 + 0.0007), RZT - 0.15 + 0.0007)), Vector((0, side * 0.7071, 0.7071))))
+    K.mark('fs_inlay', 'band', ['band', 'seam', 'strip'], fid='fs_inlay')
+
     # ---------------- colour zones ----------------
     K.colour('pale grey module plate, steel-blue trim (paint stage)', 10.5, -10.5, 'whole hull')
     K.colour('implant-blue light strips (the blue line), blue-white nozzles and windows', 10.5, -10.5, 'the flank bands, the rails, the stern')
