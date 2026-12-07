@@ -54,7 +54,7 @@ func snap(name: String) -> void:
 	for i in 6: await process_frame
 	await RenderingServer.frame_post_draw
 	var img := root.get_texture().get_image()
-	var err := Picture.save_png(img, out + name + ".png", Picture.capture_stage())
+	var err := preload("res://tools/picture_provenance.gd").save_png(img, out + name + ".png", Picture.capture_stage())
 	print(("saved " if err == OK else "FAILED to save ") + out + name + ".png " + str(img.get_size()))
 	if err != OK or not FileAccess.file_exists(out + name + ".png"):
 		failed += 1   # Artoo on PR 3229: every capture counts toward the exit code
