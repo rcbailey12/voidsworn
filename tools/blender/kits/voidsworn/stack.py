@@ -326,6 +326,7 @@ def for_ship(code):
     if not code or code in OLD_STRAKES:
         return None
 
+    from functools import partial
     from types import SimpleNamespace
 
     # run 22 (Neon's r21 look: the relief floor passed by 0.004 deg): a deeper, broader hammered and rolled breakup in the
@@ -335,7 +336,13 @@ def for_ship(code):
     # flat value. Real forging variation, no painted seams or rivets.
     layers = dict(LAYERS, grain=.80, grain_scale=320., rivets=0, scuff=.24, scuffs_on_edges=True,
                   parts_patchwork=1.0, colour_grain=.14, colour_grain_scale=70.)
-    return SimpleNamespace(**{**globals(), 'LAYERS': layers, 'panel_nodes': vigil_panel_nodes,
+    panels = vigil_panel_nodes
+    if code == 'V16_37':
+        # the approved Vigil (2851 r22/r23, R547) keeps its recipe exactly: it passes the floor without the lift (0.246),
+        # and the lift showed as a faint mottle in the no-drift crops (Artoo on b99ed299; board/1207/3155r2)
+        layers = dict(layers, colour_grain=0.)
+        panels = partial(vigil_panel_nodes, span=.08, seat=.58)
+    return SimpleNamespace(**{**globals(), 'LAYERS': layers, 'panel_nodes': panels,
                               'hull_bump_distance': lambda _: .0014,
                               'DECALS': vigil_decals() if code == 'V16_37' else DECALS})
 
@@ -360,7 +367,7 @@ def vigil_decals():
     return [dict(r, **VIGIL_DECAL_AT.get(r['name'], {})) for r in DECALS]
 
 
-def vigil_panel_nodes(c, col, amount, families=None, cells=None):
+def vigil_panel_nodes(c, col, amount, families=None, cells=None, span=.16, seat=.75):
     """Keep the satin iron values and shade only modeled plates and recesses."""
     from paint_stack import node, math_, mixc, mulc, ramp
 
@@ -370,7 +377,6 @@ def vigil_panel_nodes(c, col, amount, families=None, cells=None):
     island = c.geo.outputs['Random Per Island']
     # A small value change per real plate, not alternating blocks of paint (issue 3155 run 2: .08 to .16, so the light and
     # dark plates interlock as clearly on the rolled-out hulls as on the Vigil's narrower courses)
-    span = .16
     step = math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', island, .5), span)
     col = mulc(nt, col, math_(nt, 'ADD', 1, math_(nt, 'MULTIPLY', plates, step)))
     # Darken occluded seats and expose a little bare iron on the actual cut
@@ -380,7 +386,7 @@ def vigil_panel_nodes(c, col, amount, families=None, cells=None):
     cavity = ramp(nt, c.ao, .97, .82)
     lip = math_(nt, 'MULTIPLY', ramp(nt, c.edge, .30, .75), math_(nt, 'SUBTRACT', 1, cavity))
     col = mixc(nt, col, BARE, math_(nt, 'MULTIPLY', lip, .12 * amount))
-    cavity = math_(nt, 'MULTIPLY', cavity, .75 * amount)   # issue 3155 run 2: .58 to .75, deeper seats under each lap
+    cavity = math_(nt, 'MULTIPLY', cavity, seat * amount)   # issue 3155 run 2: .58 to .75, deeper seats under each lap
     col = mixc(nt, col, GRIME, cavity)
     return col, None
 
