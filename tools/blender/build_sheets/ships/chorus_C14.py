@@ -375,7 +375,7 @@ def build(K):
     # ---------- INSIDE: flesh, bone and organs; the hangar is the sac's own chambers ----------
     K.septum('lower', -1.3, 4.8, -4.0)
     K.septum('upper', 1.25, 4.7, -4.1)
-    for i, x in enumerate((5.0, 3.5, 2.75, 1.0, -0.3, -1.6, -2.8, -4.3)):   # clear of the three seams
+    for i, x in enumerate((5.0, 3.5, 2.75, 1.7, -0.3, -1.6, -2.8, -4.3)):   # clear of the three seams (run 8: F3 from 1.0 to 1.7, off B-2)
         K.hoop('F%d' % i, x)
     K.organ_room('spine_gland', 'gland', (4.85, 0.0, -0.1), (0.55, 0.45, 0.45), note='the spine pore\'s bile gland: the shot\'s magazine', seed=1)
     K.organ_room('ganglion', 'ganglion', (4.0, 0.0, 1.9), (0.6, 0.5, 0.38), note='the Node: the knot of nerve that steers the body (no bridge)', seed=2)
@@ -400,8 +400,12 @@ def build(K):
     K.armour('stern', 0.2, '')
     K.break_line('B-1', 4.3, 'behind the front: the front folds tear away, opening the spine gland and the Node',
                  path=[(4.45, 7.0), (4.45, 2.9), (4.1, 1.8), (4.55, 0.7), (4.1, -0.4), (4.5, -1.5), (4.15, -2.6), (4.15, -7.0)])
-    K.break_line('B-2', 1.95, 'across the middle, ahead of the pore patch: the sac tears open through the heart vat\'s front and the gut, the teardrops bursting first',
-                 path=[(2.1, 7.0), (2.1, 3.2), (1.9, 1.6), (2.05, 0.0), (1.85, -1.6), (2.0, -3.2), (2.0, -7.0)])
+    # issue 3018 run 8: B-2 ran at x 1.95, through the aft side of the forward launch openings L4 and L5 (their pits reach back
+    # to x 1.5, their rings to 1.8), so the split opened a bay ring into a hollow gap with loose flaps (Neon, FINAL3018R7). It
+    # now runs at x 1.0: behind the L4/L5 pits and just ahead of the forward siphons Q1 (machines, which may not cross: their
+    # bodies end at x 0.93; only their flesh mounts reach on to 1.14), and it only grazes the aft tip of the honeycomb field.
+    K.break_line('B-2', 1.0, 'across the middle, just behind the forward openings: the sac tears open through the heart vat\'s front and the gut, the teardrops bursting first',
+                 path=[(1.0, 7.0), (1.0, 2.3), (1.08, 1.2), (0.94, 0.0), (1.08, -1.2), (1.0, -2.3), (1.0, -7.0)])
     # issue 3018 run 4: B-3 runs just behind the stern launch opening L1, not under it (it was at x -3.65, through the middle
     # of L1's hole). Under an open mouth no plating lies over the rooms and the liner, so where the tear crossed under the
     # hole they stood outside their own piece (death seam check: 146 inside triangles). Between L1's hole (back to x -4.2)
@@ -469,6 +473,8 @@ def build(K):
     K.change('Siphons added, a pair low on the flanks amidships and a pair low aft', 'a ship in space must turn; the picture shows none; siphons, not nozzles')
     K.change('Insides: a brood chamber under each opening, the spore store under the patch, the heart vat, two guts, spore feed stores over the sacs, regrowth tissue and the pulse bladder',
              'R209, R215: flesh, bone and organs through the whole body; the hangar is the body\'s own chambers')
+    K.change('The middle tear B-2 runs at x 1.0, just behind the forward launch openings L4 and L5, instead of at x 1.95 through their aft rims; the frame hoop F3 moves from x 1.0 to 1.7, off the tear',
+             'issue 3018 run 8 (Neon on FINAL3018R7): the old tear sliced the starboard forward bay ring into a hollow gap with loose flaps; x 1.0 is behind the L4/L5 pits (from x 1.5) and ahead of the siphon bodies Q1 (to x 0.93), the one gap between the forward openings and the siphons; the death seam check passes with the tear forced there')
     K.change('The stern tear B-3 runs at x -4.44, just behind the stern launch opening L1, instead of at x -3.65 through it; the stern piece is the stern cap with the four vents and the membranes',
              'issue 3018 run 4: under L1\'s open hole no plating lies over the insides, so the old tear left 146 inside triangles outside their piece (death seam check, PC final bake FINAL3018R3); L1\'s hole reaches back to x -4.2 and the vent mounts start at x -4.53, so this is the one place the stern tear has plating above it')
     K.open_item('The belly between the sacs is designed here; the sheet has no underside view')

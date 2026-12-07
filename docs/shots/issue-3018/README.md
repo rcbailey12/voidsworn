@@ -89,3 +89,43 @@ unit behind the open stern launch mouth (run 4), and the 0.022 deep Chorus teeth
 at the plain 0.012 every forced case is 0. With the plain 0.004 to 0.012 waves these forced joints all passed in run 4.
 So the deep Chorus tooth itself is deeper than the clearance the sheets give their joints. That is a look call on the
 3019 split (approved by Ryan at 0.022), so it is not changed here.
+
+## Run 8: the B22_11 death capture (Neon FIX FIRST on FINAL3018R7)
+
+Stage: cloud checks and a cloud direction render only (unbaked export, lavapipe Forward+). Not installed, not the PC bake.
+
+1. **Layers off in the capture.** The Board's `bench_final.bat` for FINAL3018R7 never set `VS_LAYER_SPLIT`, so the death
+   ran the retired legacy Chorus death (`bench.json` `"layer_split": []`). Fixed copy: `contrib/opus/pc/3018/bench_final.bat`
+   (sets `VS_LAYER_SPLIT=all`, reads the pin from `job3018r8\pin.txt`, and fails a capture whose `bench.json` still has an
+   empty `layer_split`). Its rows file `contrib/opus/pc/3018/rows_3018r8.json` says `"layer_split": "all"`, and
+   `godot/bench/look_bench.gd` now refuses any rows file with that key when those layers are off (`LOOK_BENCH_FAILED`,
+   before anything is drawn). Rows files without the key run as before.
+2. **B-2 sliced the forward launch bay ring.** Measured on the build: the L4/L5 pits reach back to x 1.51 and their rings to
+   x 1.83, so B-2 at x 1.85 to 2.10 cut through them. B-2 now runs at x 1.0 (small zigzag 0.94 to 1.08): behind the pits,
+   just ahead of the siphon bodies Q1 (machines, to x 0.93), and it only grazes the aft tip of the honeycomb field instead
+   of tearing through its middle. Frame hoop F3 moves from x 1.0 to 1.7, off the tear. Stage 4 audit PASS (no machine
+   across a seam). Picture: `3018r8_B22_11_B2_before_after_c26.png` (cloud direction check, unbaked white export).
+3. **Straight grey strip.** Not reproduced in the cloud with the layers on, at either B-2 position. The section kit
+   (`_section_members`, `_section_loft`) is not on the Chorus path (`fx_death.gd` builds it only for non-Chorus insides),
+   so it cannot be the source. The R7 strip sat where the old B-2 tore through the sunk honeycomb field on the legacy death;
+   both are gone. FINAL3018R8 with the layers on is the proof.
+4. **Tear depth.** Per the Board, this branch drops PR 3036's copy of the tear hunk (PR 3045 owns it). The return to 0.012
+   lands as its own commit after 3045 merges.
+5. **A16 fixture.** No hashed input changed: `sheet_fixture_hash.py --check` PASS after merging main.
+
+Death seam inside-outside on B22_11 (cloud unbaked export of this branch; check's own kill, then each joint forced open):
+
+| Tear | Own kill | B-3 forced | B-2 forced | B-1 forced |
+|---|---|---|---|---|
+| main today (0.022, 4 octaves) | 34 | 0 | 23 | 0 |
+| PR 3045 (0.022, 3 octaves, double wavelength) | 0 | 363 | 43 | 0 |
+| 0.012, 3 octaves (item 4) | **0** | **0** | **0** | **0** |
+| 0.012, old B-2 at x 1.95 (for reference) | 0 | 0 | 8 | 0 |
+
+Open, for the Board: forcing B-2 with eight other tear seeds (ship ids), a few seeds still leave inside triangles on the
+port and starboard upper flanks near the L4/L5 neck flares (x 1.0: 0, 0, 0, 41, 0, 0, 23, 0; old x 1.95: 8, 0, 0, 0, 0, 10,
+2, 0; every spot between the siphons and the bays behaves the same). The B22_11 hull wall is 0.3 thick (0.018 of the
+length), deeper than the check's 0.012 tolerance, so where the waves run steeply across the beam the liner can tear apart
+from the plating above it. A first try at reading the waves straight through the wall made it far worse and was dropped.
+The check's own seed and every forced joint pass; this is a separate job if the Board wants every seed clean.
+Tools: `contrib/opus/tools/issue3018/forced_seam.py` (forced joint and seed copy of the check), `death_render.gd`.
