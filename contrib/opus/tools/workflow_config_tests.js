@@ -86,7 +86,9 @@ if (duet) {
   assert.match(stale, /workflow_dispatch:/);
   assert.match(stale, /args=\(--github --dispatch\)/);
   assert.match(stale, /^  checks: read\b/m);
-  assert.match(stale, /STALE_ISSUE: \$\{\{ vars\.STALE_ISSUE \}\}/);
+  assert.match(stale, /STALE_ISSUE: \$\{\{ vars\.STALE_ISSUE \|\| '3222' \}\}/);
+  assert.match(stale, /cron: '17 \* \* \* \*'/);  // hourly (Ryan, Dec 7 2026)
+  assert.match(stale, /contrib\/opus\/tools\/waiting_work\.js/);
   const main = read('main_checks.yml');
   assert.match(main, /push:\n    branches: \[main\]\n    paths-ignore:\n      - 'contrib\/opus\/LOOP\.md'\n      - 'contrib\/opus\/FINDINGS\.md'/);
   assert.match(main, /uses: \.\/\.github\/workflows\/checks\.yml/);

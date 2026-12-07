@@ -610,3 +610,20 @@ both. Nothing starts during the Board pause or while Voidsworn runs. The only fi
 own in-flight marker. Stop it between jobs with `voidsworn_test\pc_daemon\stop.txt`. Run 1 still calls the tools_live
 PowerShell for the slot lease, the ships checks, the preflight, the watchdog and the relay; later runs move each one into
 Node and retire its wrapper. The selftest's Windows group runs the real watchdog with a Node stand-in.
+
+## PC status for the hourly sweep (issue 3230)
+
+The hourly waiting-work sweep (issue 3222) sees the PC through one file. `tools/pc/pc_status.bat` writes
+`voidsworn_test\pc_status.json` (GPU queue and `gpu_go.txt`, CPU queue `queue_b`, Codex lanes with a running
+`issue-N\status.json`, rows of `board\queue_1202.txt` not yet started, the newest janitor logs, free RAM and C:, the
+tools_live version) and pushes it as one parentless commit to branch `pc-status` on voidsworn-relay-2 through
+`relay2-mirror.git`. It reads only and deletes nothing; the relay-2 prune never touches `pc-status`. `pc_status_task.bat`
+(once, from tools_live) installs the scheduled task "Voidsworn PC Status", every 10 minutes from the current tools_live.
+`contrib/opus/tools/pc_status_check.js` reads the file in `stale_work.yml` with the secret `RELAY2_READ_TOKEN` (read-only
+contents on voidsworn-relay-2) and lists: a status file over 30 minutes old, GPU or CPU jobs queued with none running, a
+paused GPU queue, a queue job running over 3 hours (its queue log is no progress sign), a quiet Codex lane, Codex rows with no lane running,
+the janitor not finishing its last 3 runs (a real skip, a failure or a log with no end; the nightly window, disk at target
+and allowance used don't count) or no clean janitor run in 26 hours. A status file over 30 minutes old gives one stale
+warning and a last-seen summary, nothing else. The tracking issue is public, so the report shows only job names in the
+Board's queue-label shape (q_gpu3212r1_smoke_e627464c_1207.bat, plus the q_gpud2 pilot), Codex rows, counts, ages and fixed reason codes; raw pause text, janitor lines and paths stay in
+the private file (Artoo on PR 3231). Without the secret the section says the PC cannot be read.

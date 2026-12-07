@@ -1097,47 +1097,18 @@ function Get-RunningQueueJobs($root) {
 function Get-QueueGpuMode($job) {
   if ($job.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
   $lines = @((Read-QueueText $job.FullName) -split '\r?\n' | Where-Object { $_ -match '^\s*rem\s+PC_GPU_QUEUE\b' })
-  # The watcher routes only the literal "rem PC_GPU_QUEUE=" prefix to the GPU helper.
-  if ($lines.Count -eq 1 -and $lines[0] -match '^\s*rem PC_GPU_QUEUE=(shared|solo|staged)(?:\s+[0-9]+(?:\.[0-9]+)?(?:\s+[0-9]+(?:\.[0-9]+)?)?)?\s*$') {
+  # Keep the queue mark grammar in step with gpu_queue.js.
+  if ($lines.Count -eq 1 -and $lines[0] -match '^\s*rem\s+PC_GPU_QUEUE=(shared|solo|staged)(?:\s+[0-9]+(?:\.[0-9]+)?(?:\s+[0-9]+(?:\.[0-9]+)?)?)?\s*$') {
     return $Matches[1].ToLowerInvariant()
   }
 }
-function Get-QueueSoloHold($root) {
-  # Issue 3182: a solo GPU step that is waiting or running holds new dispatch, so jobs started now cannot keep it
-  # waiting (RULEBOOK 3.4). Use the helper the watcher dispatches with; with no GPU helper installed there is no claim.
-  $helper = @($env:GPU_JS, (Join-Path $PSScriptRoot 'gpu_queue.js'), (Join-Path (Split-Path -Parent $root) 'build\tools\pc\gpu_queue.js')) |
-    Where-Object { $_ } | ForEach-Object { Join-Path (Split-Path -Parent $_) 'gpu_slots.js' } |
-    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-  if (-not $helper) { return }
-  $node = if ($env:GPU_NODE) { $env:GPU_NODE }
-    else { (Get-Command -Name 'node.exe','node' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
-  if (-not $node) { return 'solo GPU claim unreadable (no node)' }
-  $ea = $ErrorActionPreference
-  try {
-    $ErrorActionPreference = 'Continue'
-    $claim = (& $node $helper solo-busy (Split-Path -Parent $root) 2>&1 | ForEach-Object { [string]$_ }) -join ' '
-    $code = $LASTEXITCODE
-  } catch { $claim = $_.Exception.Message; $code = -1 }
-  finally { $ErrorActionPreference = $ea }
-  if ($code -ne 0 -or $claim -notin @('busy', 'clear')) { return "solo GPU claim unreadable ($claim)" }
-  if ($claim -eq 'busy') { return 'a solo GPU step is waiting or running' }
-}
-function Get-QueueDispatchHold($root, $job) {
-  $running = @(Get-RunningQueueJobs $root)
-  if (-not $running.Count) { return (Get-QueueSoloHold $root) }
-  # Issue 3095 (R556): no separate job-count ceiling; a queue job needs its own warm checkout, so the warm slots bound it
-  # (each seeded only when disk allows), and gpu_slots.js admits by declared RAM, VRAM and disk.
-  $cap = @((Get-PcGpuFacts).warmSlots).Count
-  if ($cap -lt 1) { throw 'facts.json lists no GPU warm slots' }
-  $mode = Get-QueueGpuMode $job
-  if ($mode -eq 'solo') { return 'waiting to run solo' }
-  if ($mode -notin @('shared','staged')) { return 'waiting to run serially' }
-  if ($running.Count -ge $cap) { return 'every warm slot taken' }
-  foreach ($active in $running) {
-    if ((Get-QueueGpuMode $active) -notin @('shared','staged') -and
-        (Test-Path -LiteralPath $active.FullName)) { return 'solo or serial job is active' }
-  }
-  Get-QueueSoloHold $root
+function Get-QueueDispatchHold($root, $job, $worker = '', $reservation = '') {
+  if (-not (Get-QueueGpuMode $job)) { return 'missing or invalid PC_GPU_QUEUE mode mark' }
+  if (Test-Path -LiteralPath (Join-Path $root "running/$($job.Name)")) { return 'previous attempt still running' }
+  # All marks dispatch CPU setup. The same warm lease/reservation check serves preview and commit.
+  & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotqueuecheck $root $job.Name $worker $reservation | Out-Host
+  if ($LASTEXITCODE -eq 3) { return 'no free warm checkout' }
+  if ($LASTEXITCODE -ne 0) { throw 'warm checkout check failed' }
 }
 function Test-QueueWorker($state) {
   if ($state.status -ne 'running' -or -not $state.worker) { return $false }
@@ -3423,14 +3394,12 @@ try {
     if ($mode -in @('queue-start','queue-slot-check')) {
       if ((Split-Path -Leaf $root) -eq 'queue' -and ($mode -eq 'queue-slot-check' -or $args[3] -eq 'gpu-warm')) {
         $job = Get-QueueJob (Join-Path $root $name)
-        $hold = Get-QueueDispatchHold $root $job
+        $hold = Get-QueueDispatchHold $root $job $args[4] $args[5]
         if ($hold) {
           $line = "[$([DateTime]::Now.ToString('s'))] GPU hold ${name}: $hold"
           [IO.File]::AppendAllText((Join-Path $root 'logs/gpu_admission.log'), $line + [Environment]::NewLine)
           exit 3
         }
-        & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotqueuecheck $root $job.Name
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       }
       if ($mode -eq 'queue-start') { Start-QueueJob $root $name $args[4] }
     }
@@ -3443,6 +3412,10 @@ try {
       # and the startup recovery probe (which still requires an exclusive open).
       $stream = Open-QueueLog $root $name 'Read'
       try { Complete-QueueJob $root $job $stream $code $kind } finally { $stream.Dispose() }
+      if ($mode -eq 'queue-finish' -and $code -ne 0 -and $args[4] -and (Split-Path -Leaf $root) -eq 'queue') {
+        try { & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotqueuefailed $args[4] }
+        catch { Write-Warning "failed warm checkout was not marked: $($_.Exception.Message)" }
+      }
     }
   }
   elseif ($mode -eq 'wait-file') {

@@ -1278,6 +1278,9 @@ func _hang_check(report: Dictionary) -> void:
 	if b != null and b.get("api") != null:
 		where["battle"] = {"phase": str(b.api.get("phase")), "round": b.get("V").get("round") if b.get("V") is Dictionary else "?", "busy": b.get("busy"),
 			"thinking": b.get("thinking"), "warming": b.get("warming"), "ended": b.get("ended"), "idle_s": Time.get_ticks_msec() / 1000.0 - float(b.get("last_progress"))}
+		# Issue 3197: a battle that moved within its own 60 s softlock window was still playing; the run overran the limit
+		# (slow), it did not stall. Say which, so a slow run is never read as a hang.
+		where["verdict"] = "slow: the battle was still moving" if float(where["battle"]["idle_s"]) < float(b.get("softlock_s")) else "stalled"
 	print("[botrun] HANG ", JSON.stringify(where))
 	report["errors"] += 1
 	print("[botrun] SUMMARY %d runs finished before a hang at seed %d" % [(report["runs"] as Array).size(), hang_seed])
