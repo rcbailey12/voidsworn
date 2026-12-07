@@ -57,3 +57,35 @@ death seam). Death seam inside-outside, with the check's own kill, then with eac
 
 The exporter changed, so the A16 seam fixture and its record are rebaked (sheet_fixture_hash.py --check PASS; the A16
 fixture's death seam check PASS).
+
+## Run 5: the last death seam triangles (B21_11 1, B22_11 18) are gone
+
+Stage: cloud checks only (unbaked export at 1024 from this branch with main merged). Not installed, not the PC bake.
+
+Cause: main's PR 3023 (issue 3019) gave every Chorus split deeper tear waves with a fine fourth octave. Each octave tilts
+the tear by its amplitude times 2 pi over its wavelength, so the four octaves together tilted it about 2.5 times as steeply
+as a plain joint. Across the hull's thickness (the dark liner sits about 0.005 of the length inside the plating) the
+liner then tore up to about 0.02 of the length away from the plating over it, past the check's 0.012 tolerance. The cloud
+export reproduced the PC numbers exactly (1 and 18); with plain joint waves both are 0.
+
+Fix: the same change PR 3045 (issue 3019 run 7) already carries, line for line, so the two merge cleanly in either order.
+The Chorus tear keeps its depth (0.022 of the length) in three octaves at twice the wavelength, no steeper than a plain
+joint. The check is unchanged.
+
+Death seam inside-outside, the check's own kill (what the PC final bake runs):
+
+| Hull | Before (main + run 4) | Run 5 |
+|---|---|---|
+| B21_11 (C11) | 1 | 0 |
+| B22_11 (C14) | 18 | 0 |
+| B16_23 (C10) | | 0 |
+| B19_11 (C12) | | 0 |
+| B20_11 (C13) | | 0 |
+| CS1BA2 | | 0 (no breakup) |
+
+Open, for the Board: with a hit forced near each other joint (last hit at -0.4, -0.2, 0, 0.2, 0.4 of the length), C10, C12
+and C13 stay 0, but B21_11 fails 5 on its aft joint and B22_11 fails 363 on its stern joint B-3. B-3 sits about 0.24 of a
+unit behind the open stern launch mouth (run 4), and the 0.022 deep Chorus teeth reach into it; at 0.016 it is still 102,
+at the plain 0.012 every forced case is 0. With the plain 0.004 to 0.012 waves these forced joints all passed in run 4.
+So the deep Chorus tooth itself is deeper than the clearance the sheets give their joints. That is a look call on the
+3019 split (approved by Ryan at 0.022), so it is not changed here.
