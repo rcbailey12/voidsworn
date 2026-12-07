@@ -139,6 +139,7 @@ graphics_correctness_check 2
 hazard_edge_check 1
 heat_test 1
 hit_fragments_check 2
+death_debris_hull_check 50
 hit_recipe_check 51
 hit_timing_check 49
 hold_beacon_check 2
@@ -255,6 +256,7 @@ sfx_parse_once_2161_check 1
 shadow_xp_test 1
 shared_spark_check 1
 shield_cache_check 8
+shield_cage_3061_check 60
 shield_flash_booking 1
 shield_handoff_check 39
 shield_overlap_check 61
@@ -291,6 +293,7 @@ throwaway_profile_check 1
 title_continue_test 4
 title_settings_test 2
 torpedo_flat_flight_check 1
+launch_speed_curve_check 1
 trail_kit_isolation_check 1
 tree_gun_limits_2171_test 1
 tree_prompt_test 2
@@ -316,3 +319,4 @@ plan_ghost_2464_check 3
 exit_after_leave_3107_check 20
 leave_mid_think_3107_check 5
 space_ends_up_ship_3141_check 8
+ui_bugs_3225_check 4

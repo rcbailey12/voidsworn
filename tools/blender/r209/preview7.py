@@ -2,7 +2,8 @@
 # renders the views the round 7 sheets need. The PC run (bakeAb6.py, render.py) is the full-quality version of the same pictures.
 # usage: python3.11 preview7.py OUT_DIR MODULE [name=TAG] [res=1024] [samples=16] [views=concept,side,top,...] [clay=0|1]
 #                               [light=studio|concept|game] [paint=paint] [crop=x0,y0,x1,y1] [save=1]
-#   views: concept (the concept's own fitted camera), side, top, below, front (orthographic, bow on the left), battle,
+#   views: concept (the concept's own fitted camera), side, top, below, front (orthographic, bow on the left), battle (retired,
+#          issue 3078: render.py and paint_sheet.py cam170 hold the game's battle view),
 #          cas, bow, drums, aft, hull (close-ups along the concept's viewing direction)
 #   crop:  for the concept view only: render just this box of the 1024 px concept frame, at res px per full frame (a close crop
 #          at the concept camera without paying for the whole frame)
@@ -88,10 +89,10 @@ for v in VIEWS:
     elif v == 'below': cam(v, T0 + Vector((0, 0, -3)), T0, ortho=1.2, res=WIDE, up=(0, 1, 0))
     elif v == 'front': cam(v, T0 + Vector((3, 0, 0)), T0, ortho=.62, res=(RES, RES))
     elif v == 'bowside': cam(v, Vector((.34, 3, -.04)), Vector((.34, 0, -.04)), ortho=.42, res=WIDE)   # the bow third from the side
-    elif v == 'battle':     # as render.py: height angle 55 degrees, orthographic, the ship about 180 px long
-        e2 = math.radians(55); a2 = math.radians(150)
-        d2 = Vector((math.cos(e2) * math.cos(a2), math.cos(e2) * math.sin(a2), math.sin(e2)))
-        cam(v, T0 + d2 * 6, T0, ortho=400 / 180, res=(400, 260))
+    elif v == 'battle':     # issue 3078: the 55 degree orthographic studio battle shot is retired (it showed ships unlike the game)
+        print('[prev] battle view retired (issue 3078): use render.py --views=battle or paint_sheet.py cam170=1, the game camera and '
+              'light from build_sheets/battle_view.py', flush=True)
+        continue
     else:
         tgt, dist = CLOSE[v]; cam(v, Vector(tgt) + D * dist, tgt, lens=50)
     sfx = ('_clay' if CLAY else '') + ('_cl' if LIGHT == 'concept' else '') + ('_gl' if LIGHT == 'game' else '') + ('_crop' if (v == 'concept' and 'crop' in kw) else '')

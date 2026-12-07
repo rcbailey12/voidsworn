@@ -236,7 +236,7 @@ if /i "%S_PART%"=="player_1080" (
   set "S_DONE=SKY_R512_PLAYER_DONE"
   set "S_QUALITY="
 )
-set "PC_GPU_MODE=shared"
+set "PC_GPU_MODE="
 call "%JW%" run 1800 "%JW_GODOT%" --path "%NEW_REPO%\godot" --rendering-method forward_plus --disable-vsync --windowed --resolution %S_RES% --script res://world/stop_sky_shots.gd -- --mode %S_MODE% --part %S_PART% --res %S_RES% %S_QUALITY% --out "%RAW%" > "%S_LOG%" 2>&1
 set "S_RC=%ERRORLEVEL%"
 set "PC_GPU_MODE="
@@ -253,7 +253,7 @@ set "MP_PREFIX=%~2"
 set "JW_EXPECT=%~3"
 set "JW_STEP=map_podium_%MP_PREFIX%"
 set "MP_LOG=%OJ_OUT%\log_map_podium_%MP_PREFIX%.txt"
-set "PC_GPU_MODE=shared"
+set "PC_GPU_MODE="
 call "%JW%" run 900 "%JW_GODOT%" --path "%MP_REPO%\godot" --rendering-method forward_plus --disable-vsync --windowed --resolution 1280x720 --script "%MP_SCRIPT%" -- --out "%RAW%" --prefix %MP_PREFIX% > "%MP_LOG%" 2>&1
 set "MP_RC=%ERRORLEVEL%"
 set "PC_GPU_MODE="
@@ -270,7 +270,7 @@ set "BD_PREFIX=%~2"
 set "JW_EXPECT=%~3"
 set "JW_STEP=banding_ab_%BD_PREFIX%"
 set "BD_LOG=%OJ_OUT%\log_banding_ab_%BD_PREFIX%.txt"
-set "PC_GPU_MODE=shared"
+set "PC_GPU_MODE="
 call "%JW%" run 1200 "%JW_GODOT%" --path "%BD_REPO%\godot" --rendering-method forward_plus --disable-vsync --windowed --resolution 1920x1080 --script "%BAND_SCRIPT%" -- --out "%RAW%" --prefix %BD_PREFIX% --quality max --legacy-sky-control > "%BD_LOG%" 2>&1
 set "BD_RC=%ERRORLEVEL%"
 set "PC_GPU_MODE="

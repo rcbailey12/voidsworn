@@ -1097,26 +1097,18 @@ function Get-RunningQueueJobs($root) {
 function Get-QueueGpuMode($job) {
   if ($job.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
   $lines = @((Read-QueueText $job.FullName) -split '\r?\n' | Where-Object { $_ -match '^\s*rem\s+PC_GPU_QUEUE\b' })
-  # The watcher routes only the literal "rem PC_GPU_QUEUE=" prefix to the GPU helper.
-  if ($lines.Count -eq 1 -and $lines[0] -match '^\s*rem PC_GPU_QUEUE=(shared|solo|staged)(?:\s+[0-9]+(?:\.[0-9]+)?(?:\s+[0-9]+(?:\.[0-9]+)?)?)?\s*$') {
+  # Keep the queue mark grammar in step with gpu_queue.js.
+  if ($lines.Count -eq 1 -and $lines[0] -match '^\s*rem\s+PC_GPU_QUEUE=(shared|solo|staged)(?:\s+[0-9]+(?:\.[0-9]+)?(?:\s+[0-9]+(?:\.[0-9]+)?)?)?\s*$') {
     return $Matches[1].ToLowerInvariant()
   }
 }
-function Get-QueueDispatchHold($root, $job) {
-  $running = @(Get-RunningQueueJobs $root)
-  if (-not $running.Count) { return }
-  # Issue 3095 (R556): no separate job-count ceiling; a queue job needs its own warm checkout, so the warm slots bound it
-  # (each seeded only when disk allows), and gpu_slots.js admits by declared RAM, VRAM and disk.
-  $cap = @((Get-PcGpuFacts).warmSlots).Count
-  if ($cap -lt 1) { throw 'facts.json lists no GPU warm slots' }
-  $mode = Get-QueueGpuMode $job
-  if ($mode -eq 'solo') { return 'waiting to run solo' }
-  if ($mode -notin @('shared','staged')) { return 'waiting to run serially' }
-  if ($running.Count -ge $cap) { return 'every warm slot taken' }
-  foreach ($active in $running) {
-    if ((Get-QueueGpuMode $active) -notin @('shared','staged') -and
-        (Test-Path -LiteralPath $active.FullName)) { return 'solo or serial job is active' }
-  }
+function Get-QueueDispatchHold($root, $job, $worker = '', $reservation = '') {
+  if (-not (Get-QueueGpuMode $job)) { return 'missing or invalid PC_GPU_QUEUE mode mark' }
+  if (Test-Path -LiteralPath (Join-Path $root "running/$($job.Name)")) { return 'previous attempt still running' }
+  # All marks dispatch CPU setup. The same warm lease/reservation check serves preview and commit.
+  & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotqueuecheck $root $job.Name $worker $reservation | Out-Host
+  if ($LASTEXITCODE -eq 3) { return 'no free warm checkout' }
+  if ($LASTEXITCODE -ne 0) { throw 'warm checkout check failed' }
 }
 function Test-QueueWorker($state) {
   if ($state.status -ne 'running' -or -not $state.worker) { return $false }
@@ -1217,7 +1209,7 @@ function Get-PcStorageMirrors($root) {
   Assert-PlainDirectory (Get-Item -LiteralPath $root -Force)
   foreach ($name in @('repo-mirror.git','repo-mirror-b.git','repo-mirror-c.git','repo-mirror-d.git',
       'repo-mirror-e.git','repo-mirror-f.git','repo-mirror-g.git','repo-mirror-h.git',
-      'repo-mirror-i.git','repo-mirror-j.git','repo-mirror-k.git','repo-mirror-l.git','relay-mirror.git')) {
+      'repo-mirror-i.git','repo-mirror-j.git','repo-mirror-k.git','repo-mirror-l.git','relay-mirror.git','relay2-mirror.git')) {
     $dir = Get-Item -LiteralPath (Join-Path $root $name) -Force -ErrorAction SilentlyContinue
     if (-not $dir) { continue }
     try {
@@ -3247,7 +3239,7 @@ function Complete-CodexFailedRun($repo, $folder, $state, [switch]$Real) {
 function Runner-HashFiles {
   @('codex_issue.bat','codex_issue.ps1','runner_common.ps1','work_issue.bat','work_issue.ps1','review_evidence.ps1',
     'run_timeout.ps1','tmo.bat','gpu_slots.js','facts.json','disk_space.ps1','janitor.ps1','janitor_salvage.ps1',
-    'janitor_neon.ps1','janitor_relay.ps1','neon_idle_threads.js','janitor.bat','sandbox_handoff.ps1')
+    'janitor_neon.ps1','janitor_relay.ps1','janitor_export.ps1','janitor_relay_trim.ps1','janitor_relay2_retention.ps1','neon_idle_threads.js','janitor.bat','sandbox_handoff.ps1')
 }
 function End-Announcement($s, $code = '', [hashtable]$diagnostic = $null, [switch]$KeepComment) {
   $g = $s.github
@@ -3402,14 +3394,12 @@ try {
     if ($mode -in @('queue-start','queue-slot-check')) {
       if ((Split-Path -Leaf $root) -eq 'queue' -and ($mode -eq 'queue-slot-check' -or $args[3] -eq 'gpu-warm')) {
         $job = Get-QueueJob (Join-Path $root $name)
-        $hold = Get-QueueDispatchHold $root $job
+        $hold = Get-QueueDispatchHold $root $job $args[4] $args[5]
         if ($hold) {
           $line = "[$([DateTime]::Now.ToString('s'))] GPU hold ${name}: $hold"
           [IO.File]::AppendAllText((Join-Path $root 'logs/gpu_admission.log'), $line + [Environment]::NewLine)
           exit 3
         }
-        & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotqueuecheck $root $job.Name
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       }
       if ($mode -eq 'queue-start') { Start-QueueJob $root $name $args[4] }
     }
@@ -3422,6 +3412,10 @@ try {
       # and the startup recovery probe (which still requires an exclusive open).
       $stream = Open-QueueLog $root $name 'Read'
       try { Complete-QueueJob $root $job $stream $code $kind } finally { $stream.Dispose() }
+      if ($mode -eq 'queue-finish' -and $code -ne 0 -and $args[4] -and (Split-Path -Leaf $root) -eq 'queue') {
+        try { & (Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1') slotqueuefailed $args[4] }
+        catch { Write-Warning "failed warm checkout was not marked: $($_.Exception.Message)" }
+      }
     }
   }
   elseif ($mode -eq 'wait-file') {
