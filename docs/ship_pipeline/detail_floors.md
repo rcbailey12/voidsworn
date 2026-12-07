@@ -38,7 +38,7 @@ the paint R540 replaced (Eclipse from the old E11 paint, 0.502). On the R540 mac
 D20_23 0.352, D22_23 0.297, d_scythe_s 0.326, d_jackal_h 0.353 (floor 0.400) and O3_11 0.093 (floor 0.130); cloud 2048 bakes
 read the same. Plate value steps and texel grain move the number by 0.00 to 0.03; only denser engraving does, and twice the
 register (E13 0.406, E11 0.332) busies Ryan's "smooth machined bands" pick. The floors stay fails (R555): a pilot may set
-RECIPE_DETAIL_PILOT=1 (tools/recipe/5_paint_bake.bat) to report a FAIL and go on to Ryan's cam 26/170 views (R547), and
+RECIPE_DETAIL_PILOT=1 (tools/recipe/5_paint_bake.bat) to report a measured floor miss (its own MEASURED FLOOR MISS line; a check that could not measure still stops) and go on to Ryan's cam 26/170 views (R547), and
 publish_ship.py and offer_sheet.py still refuse the ship. Follow-up: once Ryan has judged those views, recalibrate the
 Eclipse and Meridian floors by this file's method on the R540 ships he accepts, with his dated words.
 

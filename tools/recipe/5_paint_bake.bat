@@ -77,9 +77,10 @@ if /i "%BAKE%"=="bake_sheet.py" call "%REPO%\tools\pc\tmo.bat" %RECIPE_CHECK_CAP
 set "DETAIL_ERR=%ERRORLEVEL%"
 rem RECIPE_DETAIL_PILOT=1 (a pilot for Ryan's cam 26/170 look, R547; issue 3124 run 2): a clean "detail check FAIL" verdict
 rem is reported and the pilot goes on, so he sees the pictures. The floor still binds (R555: detail floors stay fails): the
-rem FAIL line stays in log_detail.txt, so offer_sheet.py and publish_ship.py refuse the ship. A check that wrote no verdict
-rem still stops the stage.
-if /i "%BAKE%"=="bake_sheet.py" if not "%DETAIL_ERR%"=="0" if "%RECIPE_DETAIL_PILOT%"=="1" findstr /b /c:"detail check FAIL" "%JOB%\log_detail.txt" > nul && (findstr /b /c:"detail check FAIL" "%JOB%\log_detail.txt" & echo Stage 5: detail check FAIL kept for a pilot ^(RECIPE_DETAIL_PILOT=1^): this ship cannot be offered or published & goto detail_done)
+rem FAIL line stays in log_detail.txt, so offer_sheet.py and publish_ship.py refuse the ship. Only a MEASURED floor miss goes
+rem on: detail_check.py prints its "MEASURED FLOOR MISS:" line only then (Artoo on PR 3143: an unreadable ship json, a missing
+rem map, no skin or a bad opt-out print the same FAIL prefix and must still stop the stage).
+if /i "%BAKE%"=="bake_sheet.py" if not "%DETAIL_ERR%"=="0" if "%RECIPE_DETAIL_PILOT%"=="1" findstr /b /c:"MEASURED FLOOR MISS:" "%JOB%\log_detail.txt" > nul && findstr /b /c:"detail check FAIL: a flat clay surface" "%JOB%\log_detail.txt" > nul && (findstr /b /c:"detail check FAIL" "%JOB%\log_detail.txt" & echo Stage 5: detail check FAIL ^(a measured floor miss^) kept for a pilot ^(RECIPE_DETAIL_PILOT=1^): this ship cannot be offered or published & goto detail_done)
 if /i "%BAKE%"=="bake_sheet.py" if not "%DETAIL_ERR%"=="0" (findstr /c:"detail check" "%JOB%\log_detail.txt" & echo Stage 5 FAILED: the surface-detail check failed: a flat clay surface. See %JOB%\log_detail.txt & goto bad)
 if /i "%BAKE%"=="bake_sheet.py" (findstr /b /c:"PASS detail check" /c:"OPT-OUT detail check" "%JOB%\log_detail.txt" || (echo Stage 5 FAILED: the surface-detail check wrote no PASS line. See %JOB%\log_detail.txt & goto bad))
 :detail_done
