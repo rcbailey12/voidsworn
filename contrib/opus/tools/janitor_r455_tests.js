@@ -19,6 +19,8 @@ if (spawnSync(process.execPath, [...sqliteArgs, '-e', "require('node:sqlite')"])
 }
 const tools = path.resolve(__dirname, '../../../tools/pc');
 const { fixtureGitHub, testNeonDryRun } = require(path.join(tools, 'janitor_neon_tests.js'));
+const { testExportCleanup, testVanishedTemp } = require(path.join(tools, 'janitor_export_tests.js'));
+const { testRelayTrim, testVanishedPasses } = require(path.join(tools, 'janitor_trim_tests.js'));
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'janitor-r455-proof-'));
 const profile = path.join(fixture, 'profile');
 const root = path.join(profile, 'Downloads', 'voidsworn_test');
@@ -108,8 +110,25 @@ try {
   const testNeon = () => testNeonDryRun({ git, workspace, t3, source, old, put, dateTree, seedThreads, github,
     simulate: (processLines, probe) => run(shell, [...janitorArgs.slice(0, -1), put(path.join(fixture, 'neon-preview.ps1'), probe)],
       undefined, { PC_TEST_COMMAND_LINES: processLines, R455_TOOLS: tools }, tools) });
+  const testExports = () => {
+    testExportCleanup({ root, put, dateTree, run, shell, tools, fixture, now, env });
+    testVanishedTemp({ run, shell, tools, temp });
+  };
   if (process.argv.includes('--neon-only')) {
     testNeon();
+    return;
+  }
+  if (process.argv.includes('--export-only')) {
+    testExports();
+    return;
+  }
+  // Issue 3192: the relay mirror trim and vanished folders in the bench and Workhorse passes.
+  const testTrim = () => {
+    testRelayTrim({ root, relay, put, run, shell, tools, fixture, publish });
+    testVanishedPasses({ root, put, run, shell, tools, fixture, temp });
+  };
+  if (process.argv.includes('--trim-only')) {
+    testTrim();
     return;
   }
 
@@ -343,9 +362,14 @@ try {
   assert.equal(stable(relayMirror), relayRefs);
 
   log = run(shell, [...janitorArgs, '--nightly']);
-  for (const removed of [bench, path.dirname(eligible.attachment), ...[eligible, notRelayed, changedAttachment, partialAttachment, staleAttachment]
-    .map(t => t.local)]) assert(!fs.existsSync(removed), `expected nightly removal ${removed}\n${log}`);
-  for (const kept of [busy.local, fresh.local, unpushed.local, dirty.local, settings, signIn, db, workspace, mirror, runnerStatus,
+  // Issue 3076: a day-idle worktree with unpushed work goes too, after its patches are saved. The dirty one was just
+  // written (its untracked file has the real time), so it stays.
+  for (const removed of [bench, path.dirname(eligible.attachment), ...[eligible, notRelayed, changedAttachment, partialAttachment, staleAttachment,
+    unpushed].map(t => t.local)]) assert(!fs.existsSync(removed), `expected nightly removal ${removed}\n${log}`);
+  const savedNeon = fs.readdirSync(path.join(root, 'board', 'saved_neon_patches'));
+  assert(savedNeon.some(f => f.startsWith(path.basename(unpushed.local) + '-')), `work saved for ${unpushed.local}\n${log}`);
+  assert.match(log, /neon-issue-459-[0-9a-f]+ \(worktree files changed in the last 2 hours\)/);
+  for (const kept of [busy.local, fresh.local, dirty.local, settings, signIn, db, workspace, mirror, runnerStatus,
     notRelayed.attachment, changedAttachment.attachment, partialAttachment.attachment, extraPicture, staleAttachment.attachment]) {
     assert(fs.existsSync(kept), `expected nightly keep ${kept}\n${log}`);
   }
@@ -428,6 +452,8 @@ Clear-ScratchFolder $helper '' 'fixture' 24 $env:PC_RUN_TEMP ([DateTime]::UtcNow
   assert.match(totals, /--low-space/);
   assert.match(totals, /--nightly/);
   testNeon();
+  testExports();
+  testTrim();
   console.log('PASS janitor_r455_tests: schedules, fresh relays, entry/process races, Neon attachment proof and log retention, scratch, slots, legacy origin proof, resume cursors, busy mirrors and per-kind totals');
 } finally {
   // Only the isolated fixture from mkdtemp. Windows Git worktree roots here are plain directories.

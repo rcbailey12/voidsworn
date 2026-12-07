@@ -283,6 +283,11 @@ side, `docs/shots/look_bench` for the baseline.
 
 Put one declaration in the queued wrapper. Use `rem PC_GPU_QUEUE=staged 1 4` for a look bench, clip or contrast capture,
 `rem PC_GPU_QUEUE=shared 1 4` for a job that needs an uninterrupted booking, or `rem PC_GPU_QUEUE=solo` for a speed test.
+A solo step (a timed step in a staged job, or a direct speed test) waits only for GPU steps live now, so it starts at the
+next step boundary; while it waits or runs, other jobs' next steps (a shared job's stages too) and new queue dispatch hold
+behind it (issue 3182). Set `PC_GPU_MODE=solo` only around steps that measure frame or load time, never around picture
+captures or clips; `node tools/pc/solo_steps_lint.js` checks every job bat, and a step that needs solo for another reason
+says so on the line above the set: `rem PC_GPU_SOLO_WHY=<reason>`.
 A staged job checks RAM, disk, GPU clearance and warm checkout availability before launch. It reserves no GPU or VRAM.
 Each windowed Godot render books through `tmo.bat`, then releases as soon as that render exits. Checkout, headless import,
 sheets and relay do not book. An unmarked batch still runs serially, so mark the outer queued wrapper to allow overlap.
@@ -435,10 +440,20 @@ A clean merge with main is left to hosted checks. Only a conflict starts a main 
 A separate non-main Base still follows the usual dependency merge rules.
 
 Low space triggers `--low-space` from the runner, and enabled job tails trigger `--after-job`. They share one run per hour.
-Helper jobs enable their after-job trigger with Ryan's approval via `OPUS_JOB_JANITOR=1`. An admitted after-job run logs
-a deferral and skips the job-folder pass while shared GPU claims are active. It can still check lane and TEMP leftovers.
-A solo GPU claim defers after-job and low-space disk scans and leaves the hourly run available, since disk reads can skew
-frame-time measurements.
+Helper jobs enable their after-job trigger with Ryan's approval via `OPUS_JOB_JANITOR=1`. GPU claims never defer a
+janitor run or pass (issue 3192). While a solo claim is live the janitor logs `GPU solo claim active`, drops to idle CPU
+priority and defers only the nightly repack/GC, the manifest drift check and the relay mirror trim to the next night.
+
+**Relay mirror trim (issue 3192).** `voidsworn_test\relay-mirror.git` is the PC's local copy of the relay repo. Relays and
+relay proofs fetch only their own branch, and the janitor's last step (nightly, `--live`, and as a preview on `--dry-run`)
+drops local branches the relay tools no longer need and compacts the mirror under the relay writers' lock. A branch goes
+only when GitHub shows it at the same commit, its newest commit is 14 days old or more, and nothing on the PC names it
+(rules in the header of `tools/pc/janitor_relay_trim.ps1`; `voidsworn_test\relay_mirror_keep.txt` keeps any branch).
+It checks the solo claim, the pause and free space (floor plus every kept object) before any branch changes, anchors
+older objects no branch reaches under `refs/relay-recovery/` and never expires reflogs, so the immediate prune removes only
+what the dropped branches alone reached; `voidsworn_test\relay_mirror_trim_pending.txt` makes a stopped compaction run
+again next time (Artoo on PR 3193). It changes nothing on GitHub. It only previews until the Board writes `voidsworn_test\relay_mirror_trim_on.txt` after
+Ryan's yes; every run logs `relay mirror trim <mode>: N local branches, M would go, kept: ...`.
 
 Each janitor run has a 45 minute budget checked between items, not a hard timeout: the board lanes and the Workhorse runs (one lane at a time) until a quarter of it, the TEMP folders until half, the job folders until the end. A lane or folder already started runs to its end. Past a stop point the run starts no new item of that kind, says where it stopped, and a live run writes that name to `janitor_resume.txt` (replaced whole, never through a link), so the next run starts there and wraps around; it never removes more for stopping early. Folders that take 10 s or more get a `folder time` line (issue 1396: the first full dry run ran 1 h 47 min unfinished).
 Janitor sizes say what removal would really free (issue 1739: the Nov 23 dry run said 49.9 GB, about 4.6 GB came back). A file counts once, and only when every hard link to it is inside the folder, so a checkout's links shared with the mirror count nothing. A folder another account owns (the Codex sandbox scratch) is logged as `cannot remove` and never counted. Each row reads `<N> bytes would be freed, <M> listed, ...`, and the run closes with `space would be freed: <total>`, the sum of its would-remove rows (`tools/pc/disk_space.ps1`).

@@ -17,7 +17,7 @@ PICTURES = Review('sheet built')
 #                     the bow, midships and stern crops at the same windows (the Board's part-by-part look, R198, R213)
 #   cells.jpg         the nine blob-sweep cells: the concept sheet's top and side views over the blockout's, cut into bow,
 #                     midships and stern thirds, the underside below, and each cell's inventory ticks (R218)
-import sys, os, json, math, glob, textwrap
+import sys, os, json, math, glob, textwrap, re
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
@@ -259,11 +259,17 @@ RND = SH.get('round', 'round 3')
 def side_by_side():
     con = PICTURES.open(os.path.join(REPO, M['beauty']), reference=True).convert('RGB')
     b = PICTURES.open(os.path.join(RD, 'beauty_cam.png')).convert('RGBA')
+    sources = PICTURES.take_sources()
     bg = Image.new('RGBA', b.size, (14, 14, 16, 255)); bg.alpha_composite(b); bld = bg.convert('RGB').resize(con.size)
     W = 1920; half = W // 2
     rows = [('full view', con.resize((half, half * con.height // con.width)), bld.resize((half, half * con.height // con.width)))]
+    crops_dir = os.path.join(OUT, 'crops')
+    os.makedirs(crops_dir, exist_ok=True)
     for nm, box in CROPS.get(CODE, []):
         a = con.crop(box); c = bld.crop(box)
+        slug = re.sub(r'[^a-z0-9]+', '_', nm.lower())
+        PICTURES.save(a, os.path.join(crops_dir, slug + '_concept.png'), sources=sources)
+        PICTURES.save(c, os.path.join(crops_dir, slug + '_build.png'), sources=sources)
         h = half * a.height // a.width
         rows.append((nm, a.resize((half, h)), c.resize((half, h))))
     for alt in sorted(glob.glob(os.path.join(RD, 'beauty_cam_*.png'))):
@@ -282,7 +288,7 @@ def side_by_side():
         d.text((10, y + 8), nm, font=F_M, fill=YELLOW)
         out.paste(a, (10, y + 45)); out.paste(c, (20 + half, y + 45))
         y += a.height + 50
-    PICTURES.save(out, os.path.join(OUT, 'side_by_side.jpg'), quality=88)
+    PICTURES.save(out, os.path.join(OUT, 'side_by_side.jpg'), sources=sources, quality=88)
 
 
 # ---------------------------------------------------------------- nine cells
