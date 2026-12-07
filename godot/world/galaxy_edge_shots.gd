@@ -46,7 +46,7 @@ func _process(_delta: float) -> bool:
 
 
 func _save(img: Image, name: String) -> void:
-	var err: Error = PROV.save_png(img, out.path_join(name), PROV.capture_stage())
+	var err: Error = preload("res://tools/picture_provenance.gd").save_png(img, out.path_join(name), PROV.capture_stage())
 	if err != OK:
 		failed += 1
 		printerr("galaxy shots: FAILED to save %s (error %d)" % [name, err])
