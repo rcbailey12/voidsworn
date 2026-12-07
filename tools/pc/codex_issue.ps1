@@ -103,9 +103,9 @@ function Get-CodexStartHold([string]$Lane, [string]$PcRoot) {
   if ($LASTEXITCODE -ne 0 -or "$bytes" -notmatch '^\d+$') { throw 'could not read free physical RAM' }
   if ([long]$bytes -lt ($floor * 1GB)) { return "only $('{0:N1}' -f ([long]$bytes / 1GB)) GB of RAM free (need $floor GB)" }
   if ($Lane -and $facts.lanes.waitForSolo.Contains($Lane)) {
-    $claim = & node.exe (Join-Path $PSScriptRoot 'gpu_slots.js') solo-busy $PcRoot
-    if ($LASTEXITCODE -ne 0 -or $claim -notin @('busy', 'clear')) { throw 'could not check the solo GPU claim' }
-    if ($claim -eq 'busy') { return 'a solo GPU bench claim is active or waiting' }
+    $claim = & node.exe (Join-Path $PSScriptRoot 'gpu_slots.js') window-measuring $PcRoot
+    if ($LASTEXITCODE -ne 0 -or $claim -notin @('busy', 'clear')) { throw 'could not check the GPU timing window' }
+    if ($claim -eq 'busy') { return 'a GPU timing window step is measuring' }
   }
 }
 function Wait-CodexLaneStart([string]$Lane, [string]$PcRoot) {
