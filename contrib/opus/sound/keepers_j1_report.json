@@ -273,5 +273,27 @@
   "loud_db": -14.1,
   "from": "picks t4",
   "cat": "impact"
+ },
+ "hit_heavy_debris_j1r4_t2": {
+  "corr": 0.74,
+  "src": "fold",
+  "gain_db": -4.9,
+  "limited": false,
+  "trim_ms": 0.0,
+  "seconds": 2.0,
+  "loud_db": -14.0,
+  "from": "r4 t2",
+  "cat": "impact"
+ },
+ "shield_sputter_j1r4_t2": {
+  "corr": 0.64,
+  "src": "fold",
+  "gain_db": -1.0,
+  "limited": false,
+  "trim_ms": 0.0,
+  "seconds": 0.6,
+  "loud_db": -14.0,
+  "from": "r4 t2",
+  "cat": "shield"
  }
 }

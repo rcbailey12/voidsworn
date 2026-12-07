@@ -1,5 +1,5 @@
 {
- "note": "Issue 3147 run 3: Ryan's Sound J1 picks (Dec 7 2026 16:35 UTC), relay voidsworn-relay-2 pc-out-3147picks 1a2e8f05 folder picks_20261207_ryan/audio. One keeper per picked take; 'set' is the clip set it joins in clips/index.json. 40 Hz high-pass and the 8 kHz soft top on every take; the Null Lance charge takes 3 kHz (Neon r2: faint 6 kHz sheen on r2 t3).",
+ "note": "Issue 3147 run 3: Ryan's Sound J1 picks (Dec 7 2026 16:35 UTC), relay voidsworn-relay-2 pc-out-3147picks 1a2e8f05 folder picks_20261207_ryan/audio. One keeper per picked take; 'set' is the clip set it joins in clips/index.json. 40 Hz high-pass and the 8 kHz soft top on every take; the Null Lance charge takes 3 kHz (Neon r2: faint 6 kHz sheen on r2 t3). Run 4 (Ryan Dec 7 17:43 UTC): hit_heavy_debris r4 t2 (2 s, no head trim so the heavy hit keeps its tail) and shield_sputter r4 t2 come from relay_r4 (wave r4). The r3 debris picks stay mastered as the fallback set, not wired.",
  "relay": {
   "repo": "rcbailey12/voidsworn-relay-2",
   "branch": "pc-out-3147picks",
@@ -212,7 +212,7 @@
    "out": "hit_heavy_debris_j1r3_t3",
    "hp": 40,
    "lp": 8000,
-   "set": "hit_heavy_debris_j1"
+   "set": "hit_heavy_debris_j1_r3_fallback"
   },
   {
    "id": "hit_heavy_debris_j1r3",
@@ -223,7 +223,7 @@
    "out": "hit_heavy_debris_j1r3_t2",
    "hp": 40,
    "lp": 8000,
-   "set": "hit_heavy_debris_j1"
+   "set": "hit_heavy_debris_j1_r3_fallback"
   },
   {
    "id": "lance_charge_deathless_nlance_j1r2",
@@ -290,6 +290,35 @@
    "hp": 40,
    "lp": 8000,
    "set": "hit_heavy_deathless_j1"
+  },
+  {
+   "id": "hit_heavy_debris_j1r4",
+   "wave": "r4",
+   "take": "t2",
+   "cat": "impact",
+   "src": "auto",
+   "out": "hit_heavy_debris_j1r4_t2",
+   "hp": 40,
+   "lp": 8000,
+   "notrim": true,
+   "set": "hit_heavy_debris_j1"
+  },
+  {
+   "id": "shield_sputter_j1r4",
+   "wave": "r4",
+   "take": "t2",
+   "cat": "shield",
+   "src": "auto",
+   "out": "shield_sputter_j1r4_t2",
+   "hp": 40,
+   "lp": 8000,
+   "set": "shield_sputter_j1"
   }
- ]
+ ],
+ "relay_r4": {
+  "repo": "rcbailey12/voidsworn-relay-2",
+  "branch": "pc-out-3147r4",
+  "commit": "fe70d9b2b0c10709faec93fe2d5db7339a6c4905",
+  "folder": "sound_j1r4_86ff1771"
+ }
 }

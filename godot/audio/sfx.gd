@@ -94,8 +94,8 @@ const ACID_SIZZLE := {
 const SHIELD_SPUTTER := {
 	"g": 0.21, "pri": 1, "max": 2, "gap": 0.12, "defer": 0.0, "bus": "impacts",
 	"salvo": null, "duck": 0.0, "spj": 0.07, "synth": [],
-	"layers": [{"s": "arc", "d": 0.0, "g": 0.35, "r": 1.2, "pj": 0.07},
-		{"s": "patterShield", "d": 0.085, "g": 0.5, "r": 0.78, "pj": 0.05}],
+	# Issue 3147 run 4: Ryan's pick (shield_sputter r4 t2), level-matched to the old arc and patterShield pair.
+	"layers": [{"s": "shield_sputter_j1", "d": 0.0, "g": 0.688, "r": 1.0, "pj": 0.05}],
 }
 const LEGACY_TAIL_CUES := ["hit_heavy", "shield_break"]
 const LEGACY_PITCH_CUES := ["death_powerdown", "death_vent", "death_crack", "death_run", "chunk_cool", "hulk_vent"]

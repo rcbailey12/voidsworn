@@ -9,6 +9,7 @@ Rows (contrib/opus/sound/wiring_wavei.json):
   overlay   board_grapple.chorus: only the additive overlay swaps (replace stays false) and its synth array clears.
   layer     hit_heavy base: only the delayed "debris" layer swaps; delay and jitter stay. Rebuild take_gain_db after
             (node godot/audio/test/weapon_loudness.js --write-mix).
+  const     shield_sputter lives in godot/audio/sfx.gd (SHIELD_SPUTTER), not cues.json: its layers line swaps there.
   new       a new replace branch matched to the level that faction hears today (the base fallback).
 Needs numpy and ffmpeg. Prints WIRE J1 PASS and every level.
 """
@@ -36,9 +37,9 @@ ROWS = [
     ("chunk_cool_ithar_j1", "chunk_cool", "ithar", "variant"),
     ("death_powerdown_ithar_j1", "death_powerdown", "ithar", "variant"),
     ("board_grapple_chorus_j1", "board_grapple", "chorus", "overlay"),
-    # HELD: ("hit_heavy_debris_j1", "hit_heavy", None, "layer"). The picked takes are 0.8 s, so the heavy hit would end
-    # at 1.13 s and fail the capital-hit tail rule (sound_weight_check: 2.4 s, issue 771, R187). The old debris (1.4 s
-    # at rate 0.6) stays live until the Board settles a longer take or the rule.
+    # Run 4 (Ryan Dec 7 17:43): the 2 s debris take. The r3 picks (0.8 s) stay mastered as a fallback set, not wired.
+    ("hit_heavy_debris_j1", "hit_heavy", None, "layer"),
+    ("shield_sputter_j1", "shield_sputter", None, "const"),
     ("lance_charge_deathless_nlance_j1", "lance_charge", "deathless.nlance", "new"),
     ("wreck_deathless_j1", "wreck", "deathless", "new"),
     ("hit_heavy_deathless_j1", "hit_heavy", "deathless", "new"),
@@ -92,6 +93,8 @@ def main():
     a = ap.parse_args()
     cue_file, idx_file = os.path.join(G, "cues.json"), os.path.join(G, "clips", "index.json")
     cues, idx = json.load(open(cue_file)), json.load(open(idx_file))
+    sfx_file = os.path.join(G, "sfx.gd")
+    sfx = open(sfx_file, encoding="utf-8").read()
     keepers = json.load(open(os.path.join(SOUND, "keepers_j1.json")))["keepers"]
     files = {}
     wired = {r[0] for r in ROWS}
@@ -102,8 +105,8 @@ def main():
         if sid in idx:
             raise SystemExit(sid + " is already indexed: run on a checkout without J1")
     for sid, cue, var, mode in ROWS:
-        c = cues[cue]
-        vs = c.setdefault("variants", {})
+        c = cues.get(cue, {})
+        vs = c.setdefault("variants", {}) if mode != "const" else {}
         names = files[sid]
         for n in names:
             shutil.copyfile(os.path.join(a.mastered, n), os.path.join(G, "clips", n))
@@ -126,7 +129,21 @@ def main():
             i = next(i for i, L in enumerate(c["layers"]) if L.get("s") == "debris")
             L = c["layers"][i]
             target = level([dict(L, d=0)], idx)
-            c["layers"][i] = {"s": sid, "g": round(10 ** ((target - new_db) / 20), 3), "r": 1, "d": L["d"], "pj": L.get("pj")}
+            # Rate 0.92 (about 1.4 semitones down): the 2 s take then still ends the heavy hit past its 2.4 s
+            # capital-hit tail under the layer's own pitch jitter (sound_weight_check, issue 771).
+            c["layers"][i] = {"s": sid, "g": round(10 ** ((target - new_db) / 20), 3), "r": 0.92, "d": L["d"], "pj": L.get("pj")}
+        elif mode == "const":
+            # The old pair: arc (r 1.2) then patterShield 0.085 s later (r 0.78).
+            old = [{"s": "arc", "d": 0.0, "g": 0.35, "r": 1.2}, {"s": "patterShield", "d": 0.085, "g": 0.5, "r": 0.78}]
+            target = level(old, idx)
+            head = "const SHIELD_SPUTTER := {"
+            i = sfx.index(head)
+            j = sfx.index("\n}\n", i)
+            block = sfx[i:j]
+            k = block.index('\t"layers": ')
+            g = round(10 ** ((target - new_db) / 20), 3)
+            sfx = sfx[:i] + block[:k] + f'\t# Issue 3147 run 4: Ryan\'s pick (shield_sputter r4 t2), level-matched to the old arc and patterShield pair.\n' \
+                f'\t"layers": [{{"s": "{sid}", "d": 0.0, "g": {g}, "r": 1.0, "pj": 0.05}}],' + sfx[j:]
         else:
             if var in vs:
                 raise SystemExit(f"{cue}.{var} already exists")
@@ -141,6 +158,8 @@ def main():
               f"layer g {10 ** ((target - new_db) / 20):.3f}")
     with open(cue_file, "w", encoding="utf-8", newline="\n") as f:
         f.write(dump_cues(cues))
+    with open(sfx_file, "w", encoding="utf-8", newline="\n") as f:
+        f.write(sfx)
     with open(idx_file, "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(idx, indent=0) + "\n")
     print(f"WIRE J1 PASS: {len(ROWS)} routes, {sum(len(v) for v in files.values())} clips")

@@ -987,6 +987,12 @@
 "board_grapple_chorus_j1": [
 "board_grapple_chorus_wavei_t4.ogg"
 ],
+"hit_heavy_debris_j1": [
+"hit_heavy_debris_j1r4_t2.ogg"
+],
+"shield_sputter_j1": [
+"shield_sputter_j1r4_t2.ogg"
+],
 "lance_charge_deathless_nlance_j1": [
 "lance_charge_deathless_nlance_j1r2_t3.ogg"
 ],

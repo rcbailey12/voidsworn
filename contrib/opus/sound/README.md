@@ -294,3 +294,10 @@ The prompts follow sections 2 to 8 of the [sound plan](../plans/cohesive_audio_v
   Ryan's notes, plus `hit_heavy_debris_j1r4` (the r3 prompt Ryan liked, at 2 s, so the heavy hit keeps its 2.4 s tail;
   r3 t3 + t2 stay mastered as the fallback). 16 takes, 44 s; dry run 768 credits, real about 485. Run by
   `sound_j1_reroll4.bat --live <folder>`.
+- Run 4 picks (Ryan Dec 7 17:43 UTC, relay voidsworn-relay-2 pc-out-3147r4 fe70d9b2): `shield_sputter_j1` (r4 t2) replaces
+  the old arc and patterShield pair in `sfx.gd` SHIELD_SPUTTER; `hit_heavy_debris_j1` (r4 t2, 2 s, no head trim) replaces
+  the base heavy-hit debris layer at rate 0.92, so the heavy hit still ends past its 2.4 s tail; base take gains rebuilt.
+  The r3 debris picks stay mastered as `hit_heavy_debris_j1_r3_fallback`, not wired. `wire_j1.py` now wires 21 routes.
+- Run 5 (staged): `elevenlabs_j1_reroll5.json` redoes acid_sizzle (toward r4 t3, Ryan's "closest") and hulk_vent_ithar
+  (no glass-shard clinks or held whistles), 4 takes each at 1.2 s; dry run 384 credits, real about 105.
+  `sound_j1_reroll5.bat --live <folder>`, relayed as pc-out-3147r5. Today's sound stays live on both.
