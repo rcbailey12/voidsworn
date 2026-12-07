@@ -8,8 +8,9 @@
 #   watchdog <tools pc folder>                 tmo.bat and run_timeout.ps1 must both exist; prints each path and sha256
 #   checkout <attempt folder> <name> <sha>     a fresh checkout of one exact commit in <attempt>\<name>, never reused:
 #                                              the shared repo-mirror.git (same lock as helper_clone.ps1 and the runners)
-#                                              is fetched only when the commit is missing, then `git clone --local` and a
-#                                              detached checkout; HEAD must equal the pin
+#                                              is fetched only when the commit is missing, then `git clone --shared` (the
+#                                              checkout borrows the mirror's objects, a .git of a few MB, issue 3180) and a
+#                                              detached checkout with gc off; HEAD must equal the pin
 #   tracked <repo>                             fails when any tracked file differs from the pinned commit
 #   shipcheck <repo> <out file> [codes]        after the ships copy: every gen\manifest.json ship whose glb was copied
 #                                              must name a cached scene that exists and a source stamp ("src": time and
@@ -750,6 +751,9 @@ function Drop-Proven($attempt, $list, $outs, $pins, $place, [ref]$followUp) {
       $gone = Remove-Owned $repo -Commit $pin
       $script:freed += $gone
       Write-Output ("checkout {0} removed after the job ({1:N1} GB): {2}" -f $name, ($gone / 1GB), $repo)
+      # Issue 3180: the mirror's hold ref for this checkout goes with it (only while it still names this pin).
+      try { $hold = Get-CheckoutHoldRef $attempt $name; Run-Git --git-dir $mirror update-ref -d $hold $pin | Out-Null }
+      catch { Write-Output "note: hold ref for checkout $name not dropped ($($_.Exception.Message))" }
     } catch { Write-Output "checkout $name kept: $repo ($($_.Exception.Message))" }
   }
 }
@@ -845,8 +849,18 @@ function Test-InMirror($sha, [switch]$Slot) {
     $refs = @(& $gitExe --git-dir $mirror for-each-ref --contains $sha '--format=%(refname)' refs/heads refs/tags refs/slot-published 2>$null)
     return ($LASTEXITCODE -eq 0 -and @($refs | Where-Object { $_ -cnotlike 'refs/heads/board/pc-out-*' }).Count -gt 0)
   }
-  $refs = @(& $gitExe --git-dir $mirror for-each-ref --contains $sha '--format=%(refname)' --count=1 2>$null)
-  return ($LASTEXITCODE -eq 0 -and $refs.Count -gt 0 -and "$($refs[0])".Trim())
+  # A checkout's own hold ref (issue 3180) goes with the checkout, so it never proves the commit rebuildable.
+  $refs = @(& $gitExe --git-dir $mirror for-each-ref --contains $sha '--format=%(refname)' 2>$null)
+  return ($LASTEXITCODE -eq 0 -and @($refs | Where-Object { "$_".Trim() -and -not "$_".StartsWith('refs/voidsworn/checkouts/') }).Count -gt 0)
+}
+function Get-CheckoutHoldRef($attempt, $name) {
+  # Issue 3180 (Artoo on PR 3181): a fresh checkout borrows the mirror's objects, so the mirror keeps one ref per checkout
+  # on its pin for as long as the checkout is kept, even when the pin was already cached on a branch that may later be
+  # deleted, force-pushed and pruned. Dropped with the checkout (Drop-Proven); the mirror fetches never touch refs/voidsworn.
+  $job = Split-Path -Leaf (Split-Path -Parent $attempt)
+  $leaf = Split-Path -Leaf $attempt
+  if ("$job/$leaf/$name" -notmatch '\A[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_-]{1,40}\z' -or $leaf.EndsWith('.')) { throw "no hold ref name for checkout $attempt $name" }
+  return "refs/voidsworn/checkouts/$job/$leaf/$name"
 }
 function Assert-Rebuildable($repo) {
   # Every local branch and HEAD is a commit the shared mirror holds, or a two-parent merge (PAINT_BASE) of mirror commits
@@ -2234,7 +2248,20 @@ switch ($Action) {
     if (-not $attempt.StartsWith($vt + $sep, [StringComparison]::OrdinalIgnoreCase)) { throw "attempt folder must be under $vt" }
     $repo = Join-Path $attempt $B
     if (Test-Path -LiteralPath $repo) { throw "checkout $repo already exists; every attempt gets a new folder" }
-    Invoke-WithPinnedMirror $C { Run-Git -c core.autocrlf=false clone --local -q --no-checkout $mirror $repo | Out-Null }
+    # Issue 3180: borrow the mirror's objects (objects\info\alternates) instead of hard-linking its packs. A `clone
+    # --local` checkout shared its packs only until the nightly mirror repack replaced them; after that every checkout
+    # held its own full copy of the history (26.6 GB each, 53 GB for TRIM3065R2's two). Under the same lock the mirror
+    # gets a hold ref on the pin for this checkout (Get-CheckoutHoldRef), so no branch prune or mirror gc can take an
+    # object it borrows; the clone takes only the mirror's HEAD branch, no tags. Nothing in a job repacks the checkout:
+    # gc and maintenance are off in it, and a gc there would still pack local objects only. Deleting the folder leaves
+    # the mirror untouched (the link points one way); Drop-Proven then drops the hold ref.
+    $hold = Get-CheckoutHoldRef $attempt $B
+    Invoke-WithPinnedMirror $C {
+      Run-Git --git-dir $mirror update-ref $hold $C | Out-Null
+      Run-Git -c core.autocrlf=false clone --shared -q --no-checkout --single-branch --no-tags $mirror $repo | Out-Null
+    }
+    Run-Git -C $repo config gc.auto 0 | Out-Null
+    Run-Git -C $repo config maintenance.auto false | Out-Null
     Run-Git -C $repo -c core.autocrlf=false -c advice.detachedHead=false checkout -q --detach $C | Out-Null
     $head = (Run-Git -C $repo rev-parse HEAD) | Select-Object -Last 1
     if ($head -ne $C) { throw "checkout $repo is at $head, not the pin $C" }
