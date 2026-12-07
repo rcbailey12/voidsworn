@@ -164,8 +164,19 @@ func _run() -> void:
 	_check(R.hitChance(sh, lw, tg) == 75.0 and not stxt.contains("95") and stxt.contains("Surge -20") and stxt.ends_with("= 75%") and _text_sum(stxt) == 75,
 		"the sure-hit lance against a Surge fleet reads 75%% with the Surge cut named (%s)" % stxt)
 	R.B.erase("cmdE"); sh["fx"].erase("lanceSure")
-	_check(txt.contains("Target evasion (frigate, doubled against torpedoes) -40") and txt.contains("Target in nebula -15") and txt.contains("Target has not moved +10"),
-		"the example names evasion, nebula and a still target in plain words")
+	_check(txt.contains("Target evasion (frigate, x1.5 against this weapon) -30") and txt.contains("Distance 4 hexes -6") and txt.contains("Target in nebula -15") and txt.contains("Target has not moved +10"),
+		"the example names distance, evasion (x1.5 for torpedoes, R560), nebula and a still target in plain words")
+	# run 2 (Ryan's station shot): a line through the station map's big station outlines all 19 station hexes, not one
+	var sapi = API.new(); sapi.load_rules()
+	sapi.new_battle_scenario("s983_station_plain", 98322)
+	var SR = sapi.R
+	var c: Dictionary = SR.TERRAIN_META["station"]
+	var a: Dictionary = SR.alive("player")[0]; var b: Dictionary = SR.alive("enemy")[0]
+	a.merge({"q": int(c.q) - 4, "r": int(c.r) + 3}, true); b.merge({"q": int(c.q) + 2, "r": int(c.r) - 1}, true)
+	var lb: Array = sapi.line_blockers(a, b)
+	var area: Array = sapi.blocker_area(lb)
+	_check(not lb.is_empty() and lb.all(func(h): return str(h.kind) == "station") and lb.size() < 19 and area.size() == 19,
+		"a shot past the station names the station and outlines its whole 19-hex body (%d on the line, %d outlined)" % [lb.size(), area.size()])
 	_done()
 
 

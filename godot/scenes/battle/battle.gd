@@ -4312,6 +4312,10 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 	var wid := str(e.get("weapon_id", ""))   # issue 1752: the weapon's own recorded sound (a faction.weapon_id cue variant)
 	var shots: Array = e["shots"]
 	var n := shots.size()
+	# issue 3111 run 2 telemetry: every attack's chance, each shot's result and the enemies its gun could not see, in the
+	# game log (godot.log on the PC), so a "miss that hit" or a blocked shot can be checked after a playtest
+	print("[shot] r%s %s %s at %s: %s%% %s blocked=%s" % [str(V.get("round", "?")), str(a_id), str(e.get("weapon_id", "")), str(t_id),
+		str(e.get("hc", "?")), "".join(shots.map(func(x): return "H" if x else "m")), str(e.get("blocked", []))])
 	var from := _pos(a_id) + Vector3(0, 1.6, 0)
 	var to := _pos(t_id) + Vector3(0, 1.2, 0)
 	var vk := 1.0
@@ -5684,6 +5688,21 @@ func _red_ring_targets() -> Dictionary:
 	return targets
 
 
+# Issue 3111 run 2 (R560): the best ready gun's chance on every enemy a gun can fire at now or from the planned hex, for
+# its marker (ship_plate.gd), worked out when the overlay changes, never per frame
+var plate_odds := {}
+func _plan_odds() -> void:
+	for e in V["units"]:
+		var tid := str(e["id"])
+		if e["side"] != "enemy" or e["dead"]: continue
+		var set := _shown_set(tid)
+		if set.is_empty(): continue
+		var pv := _volley_preview(sel, set, tid, _shot_state(tid), _aim_sec(tid))
+		var best := -1
+		for i in set: best = maxi(best, int((pv.get(i, {}) as Dictionary).get("hit", -1)))
+		if best >= 0: plate_odds[tid] = best
+
+
 func _red_ring_guns() -> int:
 	var guns := {}
 	for firing in _red_ring_targets().values():
@@ -6201,12 +6220,15 @@ func _overlay() -> void:
 		for h in u.get("foot", [u]):
 			out[board.key(h.q, h.r)] = true
 		board.set_outline(out if reach_map.size() > 0 else {})
+		plate_odds = {}
 		for tid in _red_ring_targets():
 			var e: Dictionary = VU[tid]
 			for h in e.get("foot", [e]):   # R497: both hexes of a two-hex target
 				rings[board.key(int(h["q"]), int(h["r"]))] = TARGET_RING
+		_plan_odds()
 	else:
 		board.set_outline({})
+		plate_odds = {}
 	if ability_mode:
 		for h in _ability_hexes():
 			fills[board.key(h["q"], h["r"])] = Color(0.92, 0.92, 1.0, 0.26)
@@ -6304,7 +6326,8 @@ func _overlay() -> void:
 	var shot_target := _unit_at(hover.x, hover.y)
 	if shot_target.is_empty() and target != "": shot_target = VU.get(target, {})
 	if not shot_target.is_empty() and shot_target.get("side") == "enemy":
-		board.show_blockers(_shot_blockers(shot_target))
+		var lb := _shot_blockers(shot_target)
+		board.show_blockers(lb, api.blocker_area(lb))   # issue 3111 run 2: the whole station or rock area, faintly
 	else:
 		board.show_blockers([])
 	# issue 1446: an inspected enemy you are not aiming at shows every hex its guns can reach next turn, faintly, under
@@ -8107,7 +8130,10 @@ func _blocker_text(t: Dictionary) -> String:
 	for h in _shot_blockers(t):
 		kinds.append(str(h.kind))
 	var names := TERRAIN_WORDS.marked(TBL, kinds, {"deadstar": api.R.dead_star_name(api.R.RUN, true)})
-	return "Blocked by %s." % " and ".join(names) if not names.is_empty() else "Line of sight is blocked."
+	if names.is_empty(): return "Line of sight is blocked."
+	# issue 3111 run 2: a station or rock field blocks its whole outlined area, not only the piece drawn there
+	var area := " Its whole outlined area blocks shots, not only the part you can see." if not api.blocker_area(_shot_blockers(t)).is_empty() else ""
+	return "Blocked by %s.%s" % [" and ".join(names), area]
 
 
 func _tip() -> String:
@@ -9702,6 +9728,7 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 		data["spent"] = bool(u.get("activated", false))
 		data["shield"] = float(d.get("shp", 0.0))
 		data["hull_fraction"] = clampf(float(d.get("hp", u["hp"])) / maxf(1.0, float(u["maxHp"])), 0.0, 1.0)
+		data["odds"] = plate_odds.get(str(id), -1) if not data["friend"] else -1   # issue 3111 run 2: the best ready gun's chance on each enemy in reach
 		var priority := 4 if cut_target else (3 if in_cut or id == sel else (2 if full else 0))
 		hud.plates_root.set_ship(str(id), sp, data, full, cam.r, hud.k, priority)
 		if id == target and not kill_cut and not data["friend"]:
@@ -9987,11 +10014,15 @@ func _target_info() -> Dictionary:
 	var best_index := -1
 	var gun := ""
 	var kind := ""
+	var lo := 101   # issue 3111 run 2 (Dec 5 verified list item 10): the lowest gun too, and each gun's own chance
+	var per_gun: Array = []
 	for i in set:
 		var p: Dictionary = volley[i]
 		es += float(p.get("shield", 0))
 		eh += float(p.get("hull", 0))
 		var weapon: Dictionary = VU[sel]["weapons"][i]
+		lo = mini(lo, int(p.get("hit", 0)))
+		per_gun.append([str(weapon["name"]), int(p.get("hit", 0))])
 		if int(p.get("hit", 0)) > best:
 			best = int(p.get("hit", 0))
 			best_index = int(i)
@@ -10015,7 +10046,7 @@ func _target_info() -> Dictionary:
 			line = "%s%s: about %d damage" % [who, " from the planned hex" if plan != null else "", total]
 			line += ": %d to shields, %d to hull." % [shields, hull] if shields > 0 else ", all to hull."
 	return {"name": str(tu["name"]), "flag": tu["flagship"], "nem": bool(tu.get("nemesis", false)), "hp": float(d["hp"]), "maxHp": float(tu["maxHp"]), "sh": d["sh"], "shMax": float(tu["shMax"]), "shp": float(_z0(tu.get("shp"))),
-		"defenses": _target_defenses(foe), "exp_hull": hull, "exp_shields": shields, "line": line, "burn_line": burn_line, "bearing": set.size(), "hit": best, "gun_index": best_index, "gun": gun, "kind": kind,
+		"defenses": _target_defenses(foe), "exp_hull": hull, "exp_shields": shields, "line": line, "burn_line": burn_line, "bearing": set.size(), "hit": best, "hit_lo": lo if lo <= 100 else best, "per_gun": per_gun, "gun_index": best_index, "gun": gun, "kind": kind,
 		"quad": quad, "routed": routed, "struck_routed": quad >= 0 and quad in routed, "called": _called_info(tid)}
 
 

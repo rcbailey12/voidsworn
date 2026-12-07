@@ -13,6 +13,22 @@ Use matching `PAIRSEED`, difficulty, mode, cell filters, and battles per cell fo
 before printing paired deltas. Report the ability id, the seeds where it fired, and the counts from those `TRIAL`
 rows with the result. Use firing evidence from the arm that received the ability change.
 
+## Hit chance (R560)
+
+Ryan's Dec 6 pick (issue 3111 run 2) keeps hit odds readable and makes distance count. `R._hitChance_raw` in
+`godot/rules/rules.gd` builds the chance from these parts, and `R.hitWhy` lists the same parts in the firing tooltip:
+
+- Weapon accuracy plus crew aim, plus or minus the lock or full-ahead modifiers.
+- **Distance.** Each hex past the first costs `RANGE_STEP` points (2, `tables.json`), up to the gun's best range
+  (`opt` plus any long-aim bonus). Past best range the older falloff adds on top. Guns that ignore falloff skip both.
+- **Target evasion** times the weapon's `evMult`. Torpedoes, heavy torpedoes and star torpedoes use 1.5 (it was 2).
+  Big hulls have little or no evasion, so they stay easier to hit than escorts at the same distance.
+- Cover, storms, squadron, still or fast-moving target, sync, marks and tree skills, then the 5 to 95 clamp and Surge.
+- Two-hex ships are measured to their nearest hex.
+
+Balance changes to these numbers apply to every faction at once. Rerun the parity results and a paired `fmatrix` or
+`run` sim after any change, and report the per-faction deltas.
+
 ## Full-run faction balance
 
 Ryan's Nov 24 pick (issue 1992) gives all six factions the same full-run win-rate target at each difficulty.
