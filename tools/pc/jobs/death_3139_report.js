@@ -26,7 +26,12 @@ function cell(side, want) {
   if (want.clip) {
     if (!fs.existsSync(base)) return { ok: false, text: 'missing' };
     const n = fs.readdirSync(base).filter((f) => f.endsWith('.png')).length;
-    return { ok: n >= want.frames, text: `${side}/look/moments/${want.key} (${n} of ${want.frames} frames)` };
+    // Artoo on PR 3204: the playable mp4 is the deliverable; the frames only feed it.
+    const mp4 = path.join(out, side, 'clips', `${want.key}.mp4`);
+    let size = 0;
+    try { size = fs.statSync(mp4).size; } catch { size = 0; }
+    return { ok: n >= want.frames && size > 0,
+      text: `${side}/clips/${want.key}.mp4 (${size > 0 ? Math.round(size / 1024) + ' KB' : 'no mp4'}; ${n} of ${want.frames} frames)` };
   }
   return fs.existsSync(base + '.png') ? { ok: true, text: `${side}/look/moments/${want.key}.png` } : { ok: false, text: 'missing' };
 }
