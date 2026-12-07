@@ -550,6 +550,7 @@ if (fx_mirrored) { NORMAL = -NORMAL; }
 float fx_px = length(fwidth(fx_hull_p));
 float fx_wound_back = 0.0;   // run 8: the hull's inside seen through a heavy wound stays dark (B21_11 pale pod bulge)
 float fx_lip_wide = 0.0;     // run 8: a wider band round a heavy wound where grazing sheen is held off (white speckle)
+float fx_kept = 0.0;         // run 11: skin kept at a heavy wound's edge where it curves off (matte, no sheen, rim or coat)
 """
 	if not fixed_wreck:
 		soot += """for (int i = 0; i < 64; i++) {
@@ -594,9 +595,14 @@ float fx_lip_wide = 0.0;     // run 8: a wider band round a heavy wound where gr
 	// round the mouth's edge: inside it the bowl covers everything, and walls there are still cut (run 2's z-fight).
 	// Run 10 (Neon look r9: white blades on B16_23's rib walls): only skin curving outward, away from the wound centre (a
 	// silhouette falling off), never a rib's side wall, and the kept skin still gets the lip's matte, no-sheen finish below.
-	bool fx_keep_skin = fx_bowl && !fx_back_face && h < -R * 0.3 && plane2 > (R * 0.7) * (R * 0.7)
-			&& dot(normalize(fx_hull_n), fx_axes[i].xyz) < 0.2 && dot(normalize(fx_hull_n), normalize(plane_d)) > 0.55;
+	// Run 11 (Neon look r10: one white bar left across B16_23 wound 1 at 12:00, an upward rib ledge inside the mouth that
+	// passed that test): only a thin band just inside the outline, and only skin turned nearly edge-on to the camera (a
+	// silhouette curving off), is kept; it is fully matte with no sheen, rim or coat (fx_kept below). The rest is cut.
 	float edge = fx_mouth_edge(i, x, y, R);
+	bool fx_keep_skin = fx_bowl && !fx_back_face && h < -R * 0.3 && plane2 > (R * 0.7) * (R * 0.7)
+			&& dot(normalize(fx_hull_n), fx_axes[i].xyz) < 0.2 && dot(normalize(fx_hull_n), normalize(plane_d)) > 0.55
+			&& edge > -R * 0.12 && abs(dot(NORMAL, VIEW)) < 0.25;
+	if (fx_keep_skin) { fx_kept = 1.0; }
 	if (fx_bowl && !fx_keep_skin && h > -R * 0.5 && h < R * 0.5) {
 		// Issue 3019 run 6/7: broken armour round the wound (the broken plate outline and its cracks, real cuts).
 		bool fx_gone;
@@ -629,6 +635,14 @@ SPECULAR *= 1.0 - 0.8 * fx_lip;
 // Run 8: the curved skin round a heavy wound (B21_11's pod rim) loses its sheen at grazing view, where one pixel's
 // normal swings past the sun and sparkled white (Neon look r7).
 SPECULAR *= mix(1.0, smoothstep(0.06, 0.32, abs(dot(NORMAL, VIEW))), fx_lip_wide);
+if (fx_kept > 0.0) {
+	// Issue 3019 run 11: kept edge skin is the dark matte torn lip, never a lit ledge.
+	ALBEDO *= 0.45;
+	SPECULAR = 0.0;
+	ROUGHNESS = 1.0;
+	RIM = 0.0;
+	CLEARCOAT = 0.0;
+}
 if (fx_wound_back > 0.0) {
 	ALBEDO *= 0.22;
 	SPECULAR = 0.0;

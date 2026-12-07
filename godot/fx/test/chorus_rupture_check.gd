@@ -615,6 +615,8 @@ func _check_skin_cut() -> void:
 		_check(code.contains("fx_surface_tone *= 1.0 - 0.72 * fx_crack;") and code.contains("band * 0.62 + core * 0.30")
 			and code.contains("h < -R * 0.3 && plane2 > (R * 0.7) * (R * 0.7)")
 			and code.contains("dot(normalize(fx_hull_n), normalize(plane_d)) > 0.55")
+			and code.contains("&& edge > -R * 0.12 && abs(dot(NORMAL, VIEW)) < 0.25;")
+			and code.contains("if (fx_kept > 0.0) {")
 			and code.contains("if (edge < -R * 0.035 && !fx_keep_skin) { discard; }")
 			and code.contains("clamp(length(fx_tilt) / 0.08, 0.0, 1.0)"),
 			"cracks read at native size as shaded bevels, and skin falling away at the mouth's edge is not cut (issue 3019 run 9)")
