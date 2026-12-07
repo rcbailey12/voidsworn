@@ -8141,6 +8141,8 @@ func _blocker_text(t: Dictionary) -> String:
 	# the one terrain words lookup in the singular or plural
 	var kinds: Array = []
 	for h in _shot_blockers(t):
+		# issue 3111 run 2: the station map's big station is one station however many of its hexes the line crosses
+		if str(h.kind) == "station" and "station" in kinds and str(api.R.terr(int(h.q), int(h.r))) == "station": continue
 		kinds.append(str(h.kind))
 	var names := TERRAIN_WORDS.marked(TBL, kinds, {"deadstar": api.R.dead_star_name(api.R.RUN, true)})
 	if names.is_empty(): return "Line of sight is blocked."
