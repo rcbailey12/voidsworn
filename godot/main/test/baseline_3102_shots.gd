@@ -1,6 +1,6 @@
 extends SceneTree
 # Issue 3102 (Neon on pc-out-3055r1): the PC look for the four baseline battle glitches. Windowed, on the PC's built
-# hulls (tools/pc/jobs/OPUS3102_LOOK.bat runs every mode). Pass after the user args separator:
+# hulls (tools/pc/jobs/OPUS3102_LOOK2.bat runs every mode). Pass after the user args separator:
 #   --mode3102 shots --out3102 <folder> --seed 1001
 #       the Quick battle Neon saw (seed 1001); camera 170 at home, then camera 26 on a Hullbreaker C13s_23 (or the
 #       first enemy off the plane) with its full plate up. Writes c170.png, c26.png and shots.json: the ship, whether its

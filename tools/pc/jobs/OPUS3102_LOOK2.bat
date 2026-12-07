@@ -1,6 +1,6 @@
 @echo off
-rem Issue 3102 run 1: the PC look for the baseline battle glitches Neon found on pc-out-3055r1. Look only, no bake.
-rem The Board queues it with the reviewed head: OPUS3102_LOOK.bat <40-character commit>
+rem Issue 3102 run 1 (r2 of the bat: pictures share the GPU, no solo claim; OPUS3102_LOOK.bat retired): the PC look for the baseline battle glitches Neon found on pc-out-3055r1. Look only, no bake.
+rem The Board queues it with the reviewed head: OPUS3102_LOOK2.bat <40-character commit>
 rem One commit; Neon's soak_b1_c26.png (pc-out-3055r1 a5e5b1a8) is the "before". Every step runs
 rem godot/main/test/baseline_3102_shots.gd from the checkout, windowed, on the installed ships:
 rem   shots\    Quick battle seed 1001 (Neon's battle): c170.png at home, c26.png on Hullbreaker C13s_23 with its full
@@ -52,14 +52,12 @@ set "S=res://main/test/baseline_3102_shots.gd"
 set "O=%OJ_OUT%\texture"
 if not exist "%O%" mkdir "%O%"
 set "JW_STEP=texture" & set "JW_EXPECT=%O%\texture.json" & call "%JW%" run 300 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" -s %S% -- --mode3102 texture --out3102 "%O%" > "%O%\console.txt" 2>&1
-set "PC_GPU_MODE=solo"
 set "O=%OJ_OUT%\shots"
 if not exist "%O%" mkdir "%O%"
 set "JW_STEP=shots" & set "JW_EXPECT=%O%\shots.json" & call "%JW%" run 900 "%JW_GODOT%" --path "%OJ_REPO%\godot" -s %S% -- --seed 1001 --mode3102 shots --out3102 "%O%" > "%O%\console.txt" 2>&1
 set "O=%OJ_OUT%\quit"
 if not exist "%O%" mkdir "%O%"
 set "JW_STEP=campaign quit" & set "JW_EXPECT=%O%\quit.json" & call "%JW%" run 900 "%JW_GODOT%" --path "%OJ_REPO%\godot" -s %S% -- --mode3102 quit --out3102 "%O%" > "%O%\console.txt" 2>&1
-set "PC_GPU_MODE="
 findstr /l /c:"[3102] FAIL" /c:"SCRIPT ERROR" "%OJ_OUT%\texture\console.txt" "%OJ_OUT%\shots\console.txt" "%OJ_OUT%\quit\console.txt" > "%OJ_OUT%\errors.txt"
 if not errorlevel 1 (set "JW_CONTINUE=1" & call "%JW%" fail "a step logged [3102] FAIL or a script error: see errors.txt")
 exit /b 0
