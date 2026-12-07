@@ -597,6 +597,12 @@ the gaming pause in 3.11 is unchanged. Why: "that one GPU job at a time is an ou
 graphicsa card can actually handle as a 5080. we don't want to overwhelm it but we don't want to artificially restrict small
 jobs and extend things out" (Ryan, Nov 16, R293). Solo measurements keep speed numbers honest. Replaces the two-job cap
 (R276, Nov 15) and the one-job limit before it (R173b, effects-09); the gaming pause (R173) remains. Set: Ryan, Nov 16 (R293).
+GPU time is the playtest bottleneck, so the Board spends it on real work only (R565; Ryan, Dec 7 2026 18:03 to 18:04 UTC,
+"nothing we can do to speed up the GPU time?", then "no renting cloud GPU, just 1-4"): (1) cut GPU time lost to tooling
+failures (hangs, stale tools, wrong pins, minimized windows, deadlocks) and show the lost minutes in the hourly sweep (issue
+3241); (2) one final rebake per faction, only after every look for that faction is approved; (3) when the queue is backed up,
+CPU-only steps (geometry, exports, plain bakes, checks) run in cloud threads instead; (4) a low-resolution pilot before a
+full-quality bake where it saves a run. No rented cloud GPU.
 
 Each wrapped step has a ceiling sized to its work. A solo claim follows that ceiling by default.
 `PC_GPU_SOLO_MAX_S` can set an earlier limit from acquisition. A job with several timed sessions claims the card once
