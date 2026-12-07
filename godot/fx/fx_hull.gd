@@ -558,12 +558,17 @@ if (fx_mirrored) { NORMAL = -NORMAL; }
 	vec3 plane_d = d - fx_axes[i].xyz * h;
 	// Issue 3019 run 2: a heavy wound's bowl lies under its mouth, so every face inside the mouth down to the cut depth
 	// goes, rib sides and walls included; a wall left standing crossed the bowl and z-fought with it.
-	if (fx_v2 >= 0 && (h > R * (fx_bowl ? 1.6 : 0.45) || (!fx_bowl && dot(plane_d, plane_d) > (R * 0.6) * (R * 0.6) && abs(dot(normalize(fx_hull_n), fx_axes[i].xyz)) < 0.25))) { continue; }
 	float edge = fx_mouth_edge(i, x, y, R);
+	// Issue 2966 r12c (PILOT2966R12 and R12B: the glare boxes unchanged by the r12 matte): the buckle ring was only
+	// reached below the facing test, which skips faces at right angles to the cut out past 0.6 R. Steeply buckled
+	// apron plating and the side of the deck box beside the hole are exactly those faces, so they kept the hull's
+	// polished bare-iron roughness (0.16) and mirrored the sky. The matte buckle term now covers every face round the
+	// hole; the cut and the soot keep the facing test.
+	fx_buckle = max(fx_buckle, 1.0 - smoothstep(R * 0.9, R * 1.6, max(edge, 0.0)));
+	if (fx_v2 >= 0 && (h > R * (fx_bowl ? 1.6 : 0.45) || (!fx_bowl && dot(plane_d, plane_d) > (R * 0.6) * (R * 0.6) && abs(dot(normalize(fx_hull_n), fx_axes[i].xyz)) < 0.25))) { continue; }
 	if (edge < -R * 0.035) { discard; }
 	if (fx_bowl) { fx_lip = max(fx_lip, 1.0 - smoothstep(0.0, R * 0.16, max(edge + R * 0.035, 0.0))); }
 	fx_soot = max(fx_soot, 1.0 - smoothstep(0.0, R * 0.65, max(edge, 0.0)));
-	fx_buckle = max(fx_buckle, 1.0 - smoothstep(R * 0.9, R * 1.6, max(edge, 0.0)));
 }
 """
 	var inside := """
@@ -583,6 +588,7 @@ vec3 fx_dn = fwidth(NORMAL);
 float fx_matte = max(fx_soot, fx_buckle * 0.75);
 ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.82), smoothstep(0.0, 0.5, fx_matte));
 METALLIC *= 1.0 - 0.6 * fx_matte;
+CLEARCOAT *= 1.0 - fx_matte;   // r12c: a lacquer coat would keep the mirror the matte took away
 ROUGHNESS = mix(ROUGHNESS, sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(fx_dn, fx_dn), 0.35), 0.0, 1.0)), fx_buckle);
 if (fx_weather > 0.0 && fx_v2 != 1) { fx_surface_tone *= 1.0 - fx_weather * (0.25 + 0.65 * burnt_hash(fx_hull_p * 1.7)); }
 ALBEDO *= fx_surface_tone;
@@ -655,6 +661,9 @@ if (fx_back_face) {
 	# already-instanced mesh. Only zero the back face when the source actually writes SSS.
 	if not source.contains("SSS_STRENGTH"):
 		inside = inside.replace(" SSS_STRENGTH = 0.0;", "")
+	# Issue 2966 r12c: likewise only damp a clearcoat the source draws (a write turns the coat pass on).
+	if not source.contains("CLEARCOAT"):
+		inside = inside.replace("CLEARCOAT *= 1.0 - fx_matte;   // r12c: a lacquer coat would keep the mirror the matte took away\n", "")
 	if fixed_wreck:
 		inside = inside.replace(" * fx_flick", "")
 	var LYS = FX_LAYERS.mod("scorch")
