@@ -21,12 +21,15 @@ const tools = path.resolve(__dirname, '../../../tools/pc');
 const { fixtureGitHub, testNeonDryRun } = require(path.join(tools, 'janitor_neon_tests.js'));
 const { testExportCleanup, testVanishedTemp } = require(path.join(tools, 'janitor_export_tests.js'));
 const { testRelayTrim, testVanishedPasses } = require(path.join(tools, 'janitor_trim_tests.js'));
+const { testRelay2Retention } = require(path.join(tools, 'janitor_relay2_tests.js'));
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'janitor-r455-proof-'));
 const profile = path.join(fixture, 'profile');
 const root = path.join(profile, 'Downloads', 'voidsworn_test');
 const temp = path.join(fixture, 'temp');
 const source = path.join(fixture, 'origin.git');
 const relay = path.join(fixture, 'relay.git');
+// Dec 7 2026: new relays go to voidsworn-relay-2 (relay2.git here, relay2-mirror.git on the PC).
+const relay2 = path.join(fixture, 'relay2.git');
 const mirror = path.join(root, 'repo-mirror.git');
 const t3 = path.join(profile, '.t3');
 const workspace = path.join(root, 't3_neon');
@@ -37,7 +40,7 @@ const recent = '2026-11-25T08:30:00Z';
 const sha = '0123456789abcdef';
 const env = { ...process.env, USERPROFILE: profile, PC_RUNNER_TEST: '1', PC_TEST_MIRROR: mirror,
   PC_RUN_TEMP: temp, PC_RUN_SCRATCH: '', PC_TEST_JANITOR_NOW: now, PC_TEST_COMMAND_LINES: 'fixture',
-  PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: root, PC_TEST_SOURCE: source, PC_TEST_RELAY_SOURCE: relay, PC_TEST_GIT: '',
+  PC_TEST_HELPER: '1', PC_TEST_HELPER_VT: root, PC_TEST_SOURCE: source, PC_TEST_RELAY_SOURCE: relay, PC_TEST_RELAY2_SOURCE: relay2, PC_TEST_GIT: '',
   GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'f@example.invalid',
   GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'f@example.invalid' };
 function run(exe, args, input, extra = {}, cwd = fixture) {
@@ -94,6 +97,7 @@ try {
   fs.mkdirSync(root, { recursive: true });
   fs.mkdirSync(temp);
   git('init', '-q', '--bare', relay);
+  git('init', '-q', '--bare', relay2);
   git('init', '-q', '--bare', source);
   git('init', '-q', '-b', 'main', workspace);
   put(path.join(workspace, 'tracked.txt'), 'tracked');
@@ -125,6 +129,7 @@ try {
   // Issue 3192: the relay mirror trim and vanished folders in the bench and Workhorse passes.
   const testTrim = () => {
     testRelayTrim({ root, relay, put, run, shell, tools, fixture, publish });
+    testRelay2Retention({ root, relay2, put, run, shell, tools, fixture });
     testVanishedPasses({ root, put, run, shell, tools, fixture, temp });
   };
   if (process.argv.includes('--trim-only')) {
@@ -153,7 +158,7 @@ try {
   put(path.join(staleWholeJob, 'done.txt'), 'PASS\n');
   put(path.join(staleWholeJob, 'out', 'picture.png'), 'only on the stale relay tip');
   publish('opus464', staleWholeJob);
-  git('--git-dir', relay, 'update-ref', '-d', 'refs/heads/pc-out-opus464');
+  git('--git-dir', relay2, 'update-ref', '-d', 'refs/heads/pc-out-opus464');
   function legacyJob(issue) {
     const dir = path.join(root, `opus${issue}`);
     put(path.join(dir, 'done.txt'), 'PASS\n');
@@ -234,8 +239,8 @@ try {
   dateTree(path.dirname(partialAttachment.attachment), new Date(old));
   const staleAttachment = thread(463, 'completed', old);
   publishAttachment(staleAttachment);
-  git('--git-dir', relay, 'update-ref', '-d', 'refs/heads/pc-out-neon-issue-463');
-  git('--git-dir', path.join(root, 'relay-mirror.git'), 'rev-parse', '--verify', 'refs/heads/pc-out-neon-issue-463');
+  git('--git-dir', relay2, 'update-ref', '-d', 'refs/heads/pc-out-neon-issue-463');
+  git('--git-dir', path.join(root, 'relay2-mirror.git'), 'rev-parse', '--verify', 'refs/heads/pc-out-neon-issue-463');
   const threads = [eligible, busy, fresh, unpushed, dirty, notRelayed, changedAttachment, partialAttachment, staleAttachment];
   const settings = put(path.join(t3, 'userdata', 'settings.json'), 'settings stay');
   const signIn = put(path.join(t3, 'userdata', 'secrets', 'fixture'), 'sign-in stays');
@@ -342,7 +347,7 @@ try {
   put(resume, ['neon ' + eligible.local, 'bench ' + bench, 'shots ' + cappedOut].join('\n') + '\n');
   const capTime = '2026-11-24T09:30:00Z';
   const stable = dir => git('--git-dir', dir, 'show-ref');
-  const relayMirror = path.join(root, 'relay-mirror.git');
+  const relayMirror = path.join(root, 'relay2-mirror.git');
   const mirrorRefs = stable(mirror);
   const relayRefs = stable(relayMirror);
   const capped = run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', [
@@ -397,7 +402,7 @@ $root = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
 $trigger = '--low-space'
 $guard = Get-Item -LiteralPath (Join-Path $root 'race-fixture')
 $dir = Get-Item -LiteralPath (Join-Path $guard.FullName 'result')
-$relayMirror = Join-Path $root 'relay-mirror.git'
+$relayMirror = Join-Path $root 'relay2-mirror.git'
 $script:commandLines = Get-CommandLines
 $originalProof = (Get-Command Assert-DirectRelayProof -CommandType Function).ScriptBlock
 function Assert-DirectRelayProof($dir, $branch, $relayMirror, $dryRun) {
@@ -419,7 +424,7 @@ $env:PC_TEST_COMMAND_LINES = 'fixture'; $script:race = ''
 # Warm the dry cache, then delete the ref on origin without touching the mirror.
 $null = Get-DirectRelayTree 'race-fixture' 'result' $relayMirror $true
 $gitExe = (Get-Command git -CommandType Application | Select-Object -First 1).Source
-& $gitExe --git-dir $env:PC_TEST_RELAY_SOURCE update-ref -d refs/heads/pc-out-race-fixture
+& $gitExe --git-dir $env:PC_TEST_RELAY2_SOURCE update-ref -d refs/heads/pc-out-race-fixture
 if ($LASTEXITCODE -ne 0) { throw 'could not remove fixture ref' }
 Clear-DirectRelayResult $dir $guard 'race-fixture' '\\APASS\\z' '' $false @() $env:PC_RUN_TEMP
 

@@ -17,12 +17,18 @@ const prelude = [
 
 function testRelayTrim({ root, relay, put, run, shell, tools, fixture, publish }) {
   const relayMirror = path.join(root, 'relay-mirror.git');
-  // A fresh relay makes the mirror and one branch under 14 days old.
-  const fresh = path.join(root, 'trimfresh');
-  put(path.join(fresh, 'done.txt'), 'PASS\n');
-  put(path.join(fresh, 'proof.png'), 'fresh relay picture');
-  publish('trimfresh-results', fresh);
+  // Dec 7 2026: relay_push.ps1 now sends to voidsworn-relay-2, so the old relay's PC mirror is set up here as the PC
+  // already has it, with one branch under 14 days old.
+  if (!fs.existsSync(path.join(relayMirror, 'HEAD'))) {
+    run('git', ['init', '-q', '--bare', relayMirror]);
+    run('git', ['--git-dir', relayMirror, 'remote', 'add', '--mirror=fetch', 'origin', relay]);
+  }
   const git = (args, extra = {}) => run('git', ['--git-dir', relayMirror, ...args], undefined, extra);
+  {
+    const freshSha = git(['commit-tree', run('git', ['--git-dir', relayMirror, 'mktree'], ''), '-m', 'fresh relay']);
+    git(['update-ref', 'refs/heads/pc-out-trimfresh-results', freshSha]);
+    git(['push', '-q', relay, `${freshSha}:refs/heads/pc-out-trimfresh-results`]);
+  }
   const tree = run('git', ['--git-dir', relayMirror, 'mktree'], '');
   const oldDate = { GIT_COMMITTER_DATE: '2026-10-01T00:00:00Z', GIT_AUTHOR_DATE: '2026-10-01T00:00:00Z' };
   const branch = (name, { local = true, origin = true, moved = false } = {}) => {
@@ -72,8 +78,12 @@ function testRelayTrim({ root, relay, put, run, shell, tools, fixture, publish }
     "$env:PC_TEST_SPACE_FREE_MB = '1'",
     "Log 'fixture: low'", 'Invoke-RelayMirrorTrim $false',
     // Git stops at once: the branches are gone, the receipt stays, the next run with nothing to drop compacts.
+    // A live gc.pid (this shell's own process) makes git gc refuse before it touches anything. A zero-second limit alone
+    // raced: on a fast runner a tiny mirror's repack and prune could finish before the kill (PR 3196 CI).
     "$env:PC_TEST_SPACE_FREE_MB = '100000'; $env:PC_TEST_RELAY_GC_SECONDS = '0'",
+    "$gcPid = Join-Path $root 'relay-mirror.git/gc.pid'; [IO.File]::WriteAllText($gcPid, \"$PID $([Environment]::MachineName)\")",
     "Log 'fixture: stopped'", 'try { Invoke-RelayMirrorTrim $false } catch { Log "trim error: $($_.Exception.Message)" }',
+    "[IO.File]::Delete($gcPid)",
     "Log ('pending receipt: ' + (Test-Path (Join-Path $root 'relay_mirror_trim_pending.txt')))",
     "Remove-Item Env:PC_TEST_RELAY_GC_SECONDS",
     "& (Get-Command git -CommandType Application | Select-Object -First 1).Source --git-dir $env:PC_TEST_RELAY_SOURCE update-ref -d refs/heads/pc-out-oldlastcopy",
@@ -94,7 +104,7 @@ function testRelayTrim({ root, relay, put, run, shell, tools, fixture, publish }
   assert.match(stopped, /^relay mirror trim live: .*2 would go/m, log);
   assert.match(stopped, /^relay mirror trim kept [1-9][0-9]* groups of objects no branch reached .* under refs\/relay-recovery\//m, log);
   assert.match(stopped, /^relay mirror trim dropped 2 local branches/m, log);
-  assert.match(stopped, /^trim error: git gc exit 124, compaction stays pending/m, log);
+  assert.match(stopped, /^trim error: git gc exit (?:124|128), compaction stays pending/m, log);
   assert.match(stopped, /^pending receipt: True/m, log);
   assert.match(live, /^relay mirror trim live: .*0 would go.*an earlier compaction is still pending/m, log);
   assert.match(live, /^relay mirror trim keeps pc-out-oldlastcopy [0-9a-f]{40}: GitHub no longer shows that branch/m, log);
